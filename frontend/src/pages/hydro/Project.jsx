@@ -26,6 +26,7 @@ export default function Project() {
   const ps = useMemo(() => (d?.projects || []).filter(p => !kind || p.kind === kind), [d, kind])
   const cur = ps.find(p => p.id === sel) || ps[0]
   const dues = ps.filter(p => p.due)
+  const capped = (d?.projects?.length || 0) < (k.projects || 0) // 后端风险列表只返回前 40 项
   const curIr = cur ? (cur.inspectPlan ? cur.inspectDone / cur.inspectPlan * 100 : 100) : 0
 
   const [ref, map] = useSupMap({ zoom: 10 })
@@ -89,7 +90,7 @@ export default function Project() {
           <div className="sup-ovl bl"><div className="row">
             {[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}
             <span className="sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行</span></div></div>
-          <div className="sup-ovl tr"><div className="row">{kind || '全部'} <b className="num" style={{ color: '#3ff2ff' }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: '#ffc53d' }}>{dues.length}</b> 处</div></div>
+          <div className="sup-ovl tr"><div className="row">{kind || '全部'}{capped && <span className="sup-mute">（风险前 {d.projects.length} 项内）</span>} <b className="num" style={{ color: '#3ff2ff' }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: '#ffc53d' }}>{dues.length}</b> 处</div></div>
         </SupMap>
       </Panel>
       <div className="sup-row" style={{ gridTemplateColumns: '1.6fr 1fr', flex: 0.8 }}>
