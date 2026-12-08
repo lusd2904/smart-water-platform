@@ -1,5 +1,5 @@
 /* 污水厂三维孪生舞台（类名 t3- 前缀） */
-.t3-stage{position:relative;width:100%;height:100%;overflow:hidden;background:#0b2448}
+.t3-stage{position:relative;width:100%;height:100%;overflow:hidden;background:transparent}
 .t3-host{position:absolute;inset:0}
 .t3-canvas{display:block;outline:none}
 .t3-loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#9cd6ff;font-size:14px;
@@ -23,12 +23,13 @@
 .t3-hover{position:absolute;left:12px;bottom:44px;z-index:5;background:rgba(3,22,52,.88);border:1px solid rgba(63,242,255,.55);padding:4px 10px;color:#fff;font-size:13px;pointer-events:none}
 .t3-hover small{color:#7fb0dd;margin-left:8px}
 
-/* 图例 */
-.t3-legend{position:absolute;left:12px;bottom:10px;z-index:5;display:flex;gap:12px;align-items:center;padding:4px 10px;font-size:12px;color:#cfe8ff;
-  background:rgba(3,22,52,.78);border:1px solid rgba(0,170,255,.3);white-space:nowrap}
+/* 图例（居中悬浮科技胶囊） */
+.t3-legend{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:10px;align-items:center;padding:5px 16px;font-size:12px;color:#cfe8ff;
+  border-radius:999px;background:rgba(3,18,44,.80);border:1px solid rgba(63,242,255,.34);box-shadow:0 6px 22px rgba(0,0,0,.48),inset 0 0 12px rgba(0,170,255,.12);backdrop-filter:blur(8px);white-space:nowrap}
+.t3-legend .sep{width:1px;height:12px;background:rgba(63,242,255,.28);flex:none}
 .t3-legend .ring{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid;margin-right:4px;vertical-align:-1px}
 .t3-legend .ln{display:inline-block;width:16px;height:4px;margin-right:4px;vertical-align:middle;border-radius:2px}
-.t3-legend .tip{color:#7fa6cc}
+.t3-legend .tip{color:#8ab6e0}
 .ring.st-run{border-color:#22d39a}.ring.st-maint{border-color:#3b9cff}.ring.st-fault{border-color:#ff4d4f}
 
 /* 三维标签 */
@@ -48,8 +49,8 @@
 .t3-label.is-alarm .flt{animation:t3blink 1.1s infinite}
 .t3-label.is-sel .t3-label-box{border-color:#3ff2ff;background:rgba(0,90,170,.92);box-shadow:0 0 14px rgba(63,242,255,.6)}
 .t3-label.is-patrol .t3-label-box{border-color:#ffd166;box-shadow:0 0 14px rgba(255,209,102,.55)}
-.t3-lb-aux .t3-label-box{background:rgba(255,255,255,.82);color:#1f3b5c;border-color:rgba(31,79,143,.4);font-size:11.5px;padding:1px 6px}
-.t3-lb-aux .t3-label-stem{background:rgba(31,79,143,.5)}.t3-lb-aux .t3-label-stem::after{display:none}
+.t3-lb-aux .t3-label-box{background:rgba(4,24,56,.84);color:#9cd6ff;border-color:rgba(47,180,255,.45);font-size:11.5px;padding:1px 6px}
+.t3-lb-aux .t3-label-stem{background:rgba(47,180,255,.55)}.t3-lb-aux .t3-label-stem::after{display:none}
 .t3-lb-eq .t3-label-box{font-size:11.5px;padding:1px 6px;background:rgba(4,26,60,.8);border-color:rgba(63,242,255,.35)}
 .t3-lb-eq.is-sel .t3-label-box{border-color:#3ff2ff;background:rgba(0,110,200,.95)}
 .t3-labels .dot,.t3-side .dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;margin-right:4px;background:#22d39a;box-shadow:0 0 6px currentColor}

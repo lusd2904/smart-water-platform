@@ -34,29 +34,29 @@ export class TwinWorld {
 
   // ---------- 渲染器 / 场景 ----------
   initRenderer() {
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    r.setClearColor(0x000000, 0)
     try {
       const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info')
       const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''
       this.lowGpu = /swiftshader|llvmpipe|software/i.test(name)
     } catch (e) { this.lowGpu = false }
     r.setPixelRatio(this.lowGpu ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
-    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.02
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0
     r.shadowMap.enabled = true; r.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
     r.domElement.className = 't3-canvas'
     // 软件渲染：阴影只在场景装配后烘一次（静态阴影），降低帧率，保证可交互
     if (this.lowGpu) r.shadowMap.autoUpdate = false
     const scene = this.scene = new THREE.Scene()
-    this.skyTex = skyTexture(); scene.background = this.skyTex
-    scene.fog = new THREE.Fog(0xb9cfe3, 380, 1100)
+    this.skyTex = null; scene.background = null; scene.fog = null
     const pm = new THREE.PMREMGenerator(r); this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose()
-    scene.environment = this.envTex; scene.environmentIntensity = 0.5
+    scene.environment = this.envTex; scene.environmentIntensity = 0.4
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 3000)
-    scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x8a8f7a, 0.95))
-    const sun = this.sun = new THREE.DirectionalLight(0xfff3e0, 2.6); sun.castShadow = true
+    scene.add(new THREE.HemisphereLight(0xa6d8ff, 0x0e2950, 0.98))
+    const sun = this.sun = new THREE.DirectionalLight(0xe4f3ff, 2.15); sun.castShadow = true
     sun.shadow.mapSize.set(this.lowGpu ? 2048 : 4096, this.lowGpu ? 2048 : 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05
     scene.add(sun, sun.target)
-    const fill = new THREE.DirectionalLight(0xd9e8ff, 0.55); fill.position.set(-200, 160, -120); scene.add(fill)
+    const fill = new THREE.DirectionalLight(0x38b6ff, 0.85); fill.position.set(-200, 160, -120); scene.add(fill)
     this.labels = new LabelLayer()
     this.host.appendChild(r.domElement); this.host.appendChild(this.labels.el)
     this.raycaster = new THREE.Raycaster()
@@ -122,8 +122,8 @@ export class TwinWorld {
     this.flow = new FlowLines()
     for (const c of connections(this.items)) this.flow.add(c.kind, routeOf(c, L))
     const first = this.items.filter(it => it.water && !it.aux).sort((a, b) => a.order - b.order || a.x - b.x)[0]
-    if (first) this.flow.add('water', [[L.bounds.x0 - 20, first.z], [first.x - first.w / 2, first.z]])
-    if (last) this.flow.add('water', [[last.x + last.w / 2, last.z], [L.bounds.x1 + 6, last.z]])
+    if (first) this.flow.add('water', [[L.bounds.x0, first.z], [first.x - first.w / 2, first.z]])
+    if (last) this.flow.add('water', [[last.x + last.w / 2, last.z], [L.bounds.x1, last.z]])
     this.scene.add(this.flow.group)
     this.fitShadow()
     this.buildViews()
@@ -136,13 +136,13 @@ export class TwinWorld {
   }
   addRing(it) {
     const round = it.type === 'circular_clarifier'
-    const mat = new THREE.MeshBasicMaterial({ color: ST_COLOR.run, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide })
+    const mat = new THREE.MeshBasicMaterial({ color: ST_COLOR.run, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide })
     let geo
-    if (round) { const r = Math.max(it.w, it.d) / 2; geo = new THREE.RingGeometry(r + 1.2, r + 2.0, 72) }
+    if (round) { const r = Math.max(it.w, it.d) / 2; geo = new THREE.RingGeometry(r + 0.9, r + 1.28, 72) }
     else {
-      const hw = it.w / 2 + 2.2, hd = it.d / 2 + 2.2, s = rr(hw, hd, 2.5); s.holes.push(rr(hw - 0.8, hd - 0.8, 1.8)); geo = new THREE.ShapeGeometry(s, 8)
+      const hw = it.w / 2 + 1.45, hd = it.d / 2 + 1.45, s = rr(hw, hd, 1.9); s.holes.push(rr(hw - 0.38, hd - 0.38, 1.55)); geo = new THREE.ShapeGeometry(s, 8)
     }
-    const ring = new THREE.Mesh(geo, mat); ring.rotation.x = -Math.PI / 2; ring.position.set(it.x, 0.22, it.z); ring.renderOrder = 3; ring.userData.noPick = true
+    const ring = new THREE.Mesh(geo, mat); ring.rotation.x = -Math.PI / 2; ring.position.set(it.x, 0.06, it.z); ring.renderOrder = 3; ring.userData.noPick = true
     it.ring = ring; it.ringMat = mat; this.scene.add(ring)
     if (it.type === 'office' || it.type === 'power_room') ring.visible = false
   }
@@ -157,7 +157,7 @@ export class TwinWorld {
   // ---------- 视角 ----------
   buildViews() {
     const boxOf = list => { const b = new THREE.Box3(); list.forEach(it => b.union(it.box)); return b }
-    this.views = { all: { box: new THREE.Box3(new THREE.Vector3(this.L.bounds.x0, 0, this.L.bounds.z0), new THREE.Vector3(this.L.bounds.x1, 10, this.L.bounds.z1)), k: 0.6 } }
+    this.views = { all: { box: new THREE.Box3(new THREE.Vector3(this.L.bounds.x0, 0, this.L.bounds.z0), new THREE.Vector3(this.L.bounds.x1, 10, this.L.bounds.z1)), k: 1.04 } }
     for (const z of Object.keys(ZONES)) { const list = this.items.filter(it => it.zone === z); if (list.length) this.views[z] = { box: boxOf(list), k: 1.0 } }
   }
   camFor(box, { dir = [0.28, 0.82, 1], k = 1, minDist = 40, inset = 0 } = {}) {
@@ -168,7 +168,7 @@ export class TwinWorld {
     const r = Math.max(rx, rz * 0.85, s.y * 0.6, 6)
     const dist = Math.max(minDist, r / Math.tan(fov / 2) * k)
     const d = new THREE.Vector3(...dir).normalize()
-    const target = new THREE.Vector3(c.x, Math.min(c.y, 2), c.z + s.z * 0.04)
+    const target = new THREE.Vector3(c.x, Math.min(c.y, 2), c.z + s.z * 0.02)
     // 右侧浮动面板遮挡：把目标点向屏幕右侧平移，使对象落在可见区中部
     if (inset && this.size) {
       const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d).normalize().negate()
@@ -180,7 +180,7 @@ export class TwinWorld {
   setView(name, instant = false) {
     const v = this.views?.[name]; if (!v) return
     this.stopPatrol(); this.currentView = name
-    const { pos, target } = this.camFor(v.box, { k: v.k, dir: name === 'all' ? [0.22, 0.95, 1] : [0.3, 0.85, 1] })
+    const { pos, target } = this.camFor(v.box, { k: v.k, dir: name === 'all' ? [0.16, 0.86, 1] : [0.3, 0.85, 1] })
     this.flyTo(pos, target, instant ? 0 : 1.6)
     this.emit('view', name)
   }
@@ -263,7 +263,7 @@ export class TwinWorld {
       if (!it.ringMat) continue
       const sel = this.selected != null && it.unitId === this.selected, hov = this.hovered?.unitId != null && it.unitId === this.hovered.unitId
       it.ringMat.color.setHex(sel ? ST_COLOR.sel : ST_COLOR[it.status] ?? ST_COLOR.run)
-      it.ring.scale.setScalar(1); it.ringMat.opacity = sel || hov ? 0.95 : 0.7
+      it.ring.scale.setScalar(1); it.ringMat.opacity = sel || hov ? 0.95 : 0.55
     }
   }
   setLabels(on) { this.labelsOn = on; this.labels.visible = on }
@@ -464,8 +464,8 @@ export class TwinWorld {
     const blink = 0.5 + 0.5 * Math.sin(t * 6)
     for (const it of this.items) {
       if (!it.ringMat) continue
-      if (this.selected != null && it.unitId === this.selected) { it.ringMat.opacity = 0.7 + 0.3 * blink; const s = 1 + 0.015 * blink; it.ring.scale.set(s, s, 1) }
-      else if (it.status === 'fault') it.ringMat.opacity = 0.25 + 0.7 * blink
+      if (this.selected != null && it.unitId === this.selected) { it.ringMat.opacity = 0.68 + 0.3 * blink; const s = 1 + 0.015 * blink; it.ring.scale.set(s, s, 1) }
+      else if (it.status === 'fault') it.ringMat.opacity = 0.28 + 0.48 * blink
     }
     for (const m of this.faultMarks) { const s = 2.2 + 0.6 * blink; m.scale.set(s, s, 1) }
     const r0 = performance.now()
@@ -520,12 +520,6 @@ function rr(hw, hd, r) {
   const s = new THREE.Shape()
   s.moveTo(-hw + r, -hd); s.lineTo(hw - r, -hd); s.quadraticCurveTo(hw, -hd, hw, -hd + r); s.lineTo(hw, hd - r); s.quadraticCurveTo(hw, hd, hw - r, hd)
   s.lineTo(-hw + r, hd); s.quadraticCurveTo(-hw, hd, -hw, hd - r); s.lineTo(-hw, -hd + r); s.quadraticCurveTo(-hw, -hd, -hw + r, -hd); return s
-}
-function skyTexture() {
-  const c = document.createElement('canvas'); c.width = 4; c.height = 512; const g = c.getContext('2d')
-  const gr = g.createLinearGradient(0, 0, 0, 512)
-  gr.addColorStop(0, '#0d2a52'); gr.addColorStop(0.42, '#3f6f9f'); gr.addColorStop(0.75, '#a9c6e2'); gr.addColorStop(1, '#c9dcec')
-  g.fillStyle = gr; g.fillRect(0, 0, 4, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
 }
 function faultTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')

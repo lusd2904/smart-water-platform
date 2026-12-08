@@ -2,11 +2,11 @@
 import * as THREE from 'three'
 
 export const LINE_STYLE = {
-  water: { name: '水线', color: '#2f8fd8', arrow: '#bfeaff', r: 0.42, y: 1.3, elevated: true, speed: 0.9 },
-  air: { name: '空气线', color: '#b9c4cf', arrow: '#ffffff', r: 0.3, y: 3.2, elevated: true, speed: 1.6 },
-  sludge: { name: '污泥线', color: '#b0702e', arrow: '#ffd49a', w: 1.1, speed: 0.5 },
-  odor: { name: '臭气线', color: '#2fae6e', arrow: '#c9ffe0', w: 0.9, speed: 0.7 },
-  chem: { name: '加药线', color: '#8a63d2', arrow: '#eadcff', w: 0.7, speed: 0.6 },
+  water: { name: '水线', color: '#22b8ff', arrow: '#d8fbff', r: 0.42, y: 1.3, elevated: true, speed: 0.9 },
+  air: { name: '空气线', color: '#7ab8eb', arrow: '#eefaff', r: 0.3, y: 3.2, elevated: true, speed: 1.6 },
+  sludge: { name: '污泥线', color: '#e08232', arrow: '#ffe2b5', w: 1.1, speed: 0.5 },
+  odor: { name: '臭气线', color: '#22d39a', arrow: '#c8ffeb', w: 0.9, speed: 0.7 },
+  chem: { name: '加药线', color: '#a878ff', arrow: '#f0e4ff', w: 0.7, speed: 0.6 },
 }
 
 function arrowTexture(base, arrow, ribbon) {
@@ -26,10 +26,10 @@ export class FlowLines {
     for (const [k, s] of Object.entries(LINE_STYLE)) {
       const tex = this.tex[k] = arrowTexture(s.color, s.arrow, !s.elevated)
       this.mats[k] = s.elevated
-        ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, metalness: 0.35, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.18 })
-        : new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+        ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.3, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45 })
+        : new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     }
-    this.support = new THREE.MeshStandardMaterial({ color: 0x8f9aa6, roughness: 0.5, metalness: 0.6 })
+    this.support = new THREE.MeshStandardMaterial({ color: 0x2b4b73, roughness: 0.5, metalness: 0.5 })
     this.on = true
   }
   // pts: [[x,z],...]（平面折线）

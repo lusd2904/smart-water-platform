@@ -88,12 +88,10 @@ export function makePlan(units, plant) {
       name: n > 1 ? `${name} ${k + 1}#` : name, zone: zoneOf(type, variant, u.stage), col: colOf(type, variant), water: colOf(type, variant) != null })
   })
   const has = t => items.some(it => it.type === t)
-  // 辅助建筑：鼓风机房（有生物池/MBR 时）、加药间、综合楼/中控室、配电间
+  // 辅助建筑：仅保留与工艺管线直接绑定的鼓风机房与加药间（去除综合楼、配电间等非工艺建筑）
   const aux = (type, zone, col, extra = {}) => items.push({ key: 'aux-' + type, unitId: null, type, name: TYPE_NAME[type], zone, col, aux: true, idx: 0, count: 1, ...extra })
   if (['aao_tank', 'ifas_tank', 'ags_reactor', 'mbr_tank'].some(has)) aux('blower_house', 'bio', 'bio')
   aux('dosing_house', 'adv', items.some(it => it.col === 'dis') ? 'dis' : items.some(it => it.col === 'adv') ? 'adv' : 'sec')
-  aux('office', null, 'front')
-  aux('power_room', null, 'front')
   return items
 }
 
@@ -149,27 +147,18 @@ export function arrange(items, footprint) {
   const bioX = colCx('bio') ?? 0
   let fx = bioX - 30
   front.forEach(it => { const f = fp(it); it.x = fx - f.w / 2; it.z = mainZ1 + ROW_GAP + frontD / 2; it.w = f.w; it.d = f.d; fx = it.x - f.w / 2 - 14 })
-  // 4. 外围：围墙内边界
+  // 4. 外围：紧凑工艺集群边界（无底台、无厂外冗余）
   const all = items.filter(it => it.x != null)
   const minX = Math.min(...all.map(it => it.x - it.w / 2)), maxX = Math.max(...all.map(it => it.x + it.w / 2))
   const minZ = Math.min(...all.map(it => it.z - it.d / 2)), maxZ = Math.max(...all.map(it => it.z + it.d / 2))
-  const M = 26
-  const bounds = { x0: minX - M, x1: maxX + M + 10, z0: minZ - M, z1: maxZ + M + 6 }
-  // 5. 道路：环路 + 列间南北路 + 主行南北两侧东西路
-  const R = 7 // 路宽
+  const M = 8
+  const bounds = { x0: minX - M, x1: maxX + M, z0: minZ - M, z1: maxZ + M }
+  // 5. 管廊路由基准（ezN/ezS 供 flow.js 路由使用，不绘制地面道路实体）
   const roads = []
-  const rr = (x0, z0, x1, z1) => roads.push({ x0, z0, x1, z1 })
-  const ringIn = 12
-  const rx0 = bounds.x0 + ringIn, rx1 = bounds.x1 - ringIn, rz0 = bounds.z0 + ringIn, rz1 = bounds.z1 - ringIn
-  rr(rx0 - R / 2, rz0 - R / 2, rx1 + R / 2, rz0 + R / 2); rr(rx0 - R / 2, rz1 - R / 2, rx1 + R / 2, rz1 + R / 2)
-  rr(rx0 - R / 2, rz0 - R / 2, rx0 + R / 2, rz1 + R / 2); rr(rx1 - R / 2, rz0 - R / 2, rx1 + R / 2, rz1 + R / 2)
+  const rx0 = minX - 6, rx1 = maxX + 6
   const ezN = mainZ0 - ROW_GAP / 2, ezS = mainZ1 + ROW_GAP / 2
-  rr(rx0, ezN - R / 2, rx1, ezN + R / 2); rr(rx0, ezS - R / 2, rx1, ezS + R / 2)
-  for (let i = 0; i < cols.length - 1; i++) { const gx = (cols[i].x1 + cols[i + 1].x0) / 2; rr(gx - R / 2, ezN, gx + R / 2, ezS) }
-  // 大门：南侧围墙，正对前排与主行之间的南北路
   const gate = { x: (front[0]?.x ?? bioX) + 30, z: bounds.z1 }
-  rr(gate.x - R / 2, ezS, gate.x + R / 2, bounds.z1 + 30)
-  return { items: all, bounds, roads, cols, gate, mainZ0, mainZ1, ezN, ezS, ring: { x0: rx0, x1: rx1, z0: rz0, z1: rz1 }, roadW: R }
+  return { items: all, bounds, roads, cols, gate, mainZ0, mainZ1, ezN, ezS, ring: { x0: rx0, x1: rx1, z0: ezN, z1: ezS }, roadW: 0 }
 }
 
 // 工艺连接：水线（相邻工艺单元依次连接）、污泥线（沉淀/膜池/高效沉淀 → 脱水）、空气线（鼓风机房 → 生物池）、臭气线（预处理/脱水 → 除臭）

@@ -123,8 +123,10 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
 
     <div className="t3-legend">
       {[['run', '运行'], ['maint', '检修'], ['fault', '故障']].map(([k, n]) => <span key={k}><i className={'ring st-' + k} />{n}</span>)}
+      <i className="sep" />
       {Object.entries(LINE_STYLE).map(([k, s]) => <span key={k}><i className="ln" style={{ background: s.color }} />{s.name}</span>)}
-      <span className="tip">左键旋转 · 右键平移 · 滚轮缩放 · 单击单元/设备查看</span>
+      <i className="sep" />
+      <span className="tip">旋转 · 平移 · 缩放 · 点击查看</span>
       {ready?.models?.placeholder?.length > 0 && <span className="tip" title={ready.models.placeholder.join(', ')}>精细模型 {ready.models.real.length}/{ready.models.real.length + ready.models.placeholder.length}</span>}
     </div>
   </div>
