@@ -2,9 +2,15 @@
 import Overview from './Overview.jsx'
 import Source from './Source.jsx'
 import Leak from './Leak.jsx'
+import Secondary from './Secondary.jsx'
+import Quality from './Quality.jsx'
+import Dispatch from './Dispatch.jsx'
 
 export default {
   '/supply/overview': Overview,
   '/supply/source': Source,
   '/supply/leak': Leak,
+  '/supply/secondary': Secondary,
+  '/supply/quality': Quality,
+  '/supply/dispatch': Dispatch,
 }
