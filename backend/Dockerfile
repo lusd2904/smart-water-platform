@@ -1,5 +1,5 @@
 # 后端：多阶段构建，最终镜像只含二进制
-FROM golang:1.23-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 ENV GOPROXY=https://goproxy.cn,direct CGO_ENABLED=0
 COPY go.mod go.sum ./

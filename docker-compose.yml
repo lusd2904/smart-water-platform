@@ -2,6 +2,7 @@
 # 启动：cp deploy/.env.example .env && docker compose up -d --build
 # 首次启动自动建表并生成苏州演示数据（约 120 万条，1-2 分钟）；库里已有数据时跳过
 # 上线使用云上 MySQL：在 .env 填 SW_DB_*，并用 `docker compose up -d backend web` 不启动内置 mysql
+name: sw-platform
 services:
   mysql:
     image: mysql:8.0
@@ -12,7 +13,7 @@ services:
       TZ: Asia/Shanghai
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--innodb-buffer-pool-size=1G", "--max-allowed-packet=64M"]
     volumes: [mysql-data:/var/lib/mysql]
-    ports: ["${MYSQL_PORT:-13306}:3306"]
+    ports: ["127.0.0.1:${MYSQL_PORT:-13306}:3306"]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-Sw@Root2026}"]
       interval: 5s

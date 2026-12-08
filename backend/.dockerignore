@@ -1,0 +1,6 @@
+*.db
+*.db-journal
+sw-server
+tile_cache/
+*.log
+.DS_Store
