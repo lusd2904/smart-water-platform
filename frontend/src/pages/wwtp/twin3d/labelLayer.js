@@ -29,24 +29,37 @@ export class LabelLayer {
       if (it.dirty || !it.w) { it.w = it.box.offsetWidth; it.h = it.box.offsetHeight; it.dirty = false }
       list.push({ it, sx: (_v.x + 1) / 2 * width, sy: (1 - _v.y) / 2 * height, depth: _v.z })
     }
-    list.sort((a, b) => (b.it.priority - a.it.priority) || (a.depth - b.depth))
-    const pad = 4
+    list.sort((a, b) => ((b.it.priority + (b.it.boost || 0)) - (a.it.priority + (a.it.boost || 0))) || (a.depth - b.depth))
+    const pad = 4, STEM0 = 10, LEVELS = 4
     for (const L of list) {
-      const { it, sx, sy } = L; let ok = false, stem = 12, dx = 0
-      for (let k = 0; k < 14 && !ok; k++) {
-        for (const ox of [0, -0.55, 0.55]) {
-          const x = sx - it.w / 2 + ox * it.w * (k > 3 ? 1 : 0)
-          const r = { x, y: sy - stem - it.h, w: it.w, h: it.h }
-          if (r.y < 2) break
+      const { it, sx, sy } = L
+      // 候选位置：短引线优先，其次左右错开（锚点始终落在铭牌宽度内，引线保持竖直），最后才逐层抬高；
+      // 错开方向优先朝屏幕外侧，形成左右交错而不是一路向上叠
+      const out = sx < width / 2 ? -1 : 1, maxDx = Math.max(0, it.w / 2 - 10)
+      const dxs = [0, out * 0.5 * maxDx, -out * 0.5 * maxDx, out * maxDx, -out * maxDx]
+      let best = null
+      for (let lv = 0; lv < LEVELS && !best; lv++) {
+        const stem = STEM0 + lv * (it.h + pad)
+        const y = sy - stem - it.h
+        if (y < 2) break
+        for (const dx of dxs) {
+          const r = { x: sx - it.w / 2 + dx, y, w: it.w, h: it.h }
           if (r.x < 2 || r.x + r.w > width - 2) continue
-          if (!placed.some(q => r.x < q.x + q.w + pad && r.x + r.w + pad > q.x && r.y < q.y + q.h + pad && r.y + r.h + pad > q.y)) { placed.push(r); ok = true; dx = r.x - (sx - it.w / 2); break }
-          if (k <= 3) break
+          if (!placed.some(q => r.x < q.x + q.w + pad && r.x + r.w + pad > q.x && r.y < q.y + q.h + pad && r.y + r.h + pad > q.y)) { best = { r, stem, dx }; break }
         }
-        if (!ok) stem += it.h * 0.6 + 4
       }
-      if (!ok && it.priority < 10) { it.wrap.style.display = 'none'; continue }
-      it.wrap.style.transform = `translate(${Math.round(sx - it.w / 2 + dx)}px, ${Math.round(sy - stem - it.h)}px)`
-      it.stem.style.height = stem + 'px'; it.stem.style.left = Math.round(it.w / 2 - dx) + 'px'
+      if (!best) {
+        if (it.priority + (it.boost || 0) < 10) { it.wrap.style.display = 'none'; continue }
+        const stem = STEM0; best = { r: { x: sx - it.w / 2, y: sy - stem - it.h, w: it.w, h: it.h }, stem, dx: 0 }
+      }
+      placed.push(best.r)
+      it.wrap.style.transform = `translate(${Math.round(best.r.x)}px, ${Math.round(best.r.y)}px)`
+      it.stem.style.height = best.stem + 'px'; it.stem.style.left = Math.round(it.w / 2 - best.dx) + 'px'
     }
+  }
+  // 切换 class（如远景紧凑态/悬停展开），尺寸随之变化需重新测量
+  setClass(it, cls, on) {
+    if (it.wrap.classList.contains(cls) === !!on) return
+    it.wrap.classList.toggle(cls, !!on); it.dirty = true
   }
 }

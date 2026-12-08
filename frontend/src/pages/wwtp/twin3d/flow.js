@@ -123,7 +123,14 @@ export function routeOf(c, L) {
     const wx = Math.min(a.x - a.w / 2, b.x - b.w / 2) - 5 - lane * 1.0
     return [[a.x - a.w / 2, a.z], [wx, a.z], [wx, b.z], [b.x - b.w / 2, b.z]]
   }
-  const zr = kind === 'chem' ? L.ezS + 2 + lane * 1.3 : L.ezN - 2.5 - lane * 1.3
+  // 地面管廊一律走厂区边界内：加药线贴主行南缘（无前排后 ezS 已落在边界外）；
+  // 污泥线/臭气线走主行与后排之间的通道，分列通道中线两侧避免重叠
+  const B = L.bounds
+  let zr
+  if (kind === 'chem') zr = Math.min((L.mainZ1 ?? L.ezS) + 2.5 + lane * 1.3, B.z1 - 1.5)
+  else if (kind === 'odor') zr = L.ezN + 1.5 + lane * 1.3
+  else zr = L.ezN - 1.5 - lane * 1.3
+  zr = Math.max(B.z0 + 1.5, Math.min(B.z1 - 1.5, zr))
   const side = it => (zr < it.z ? it.z - it.d / 2 : it.z + it.d / 2)
   const ax = a.x + (kind === 'chem' ? 0 : lane * 1.5 - 3), bx = b.x + lane * 1.6 - 4
   return [[ax, side(a)], [ax, zr], [bx, zr], [bx, side(b)]]

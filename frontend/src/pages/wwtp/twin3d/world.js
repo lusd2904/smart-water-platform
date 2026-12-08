@@ -45,8 +45,8 @@ export class TwinWorld {
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0
     r.shadowMap.enabled = true; r.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
     r.domElement.className = 't3-canvas'
-    // 软件渲染：阴影只在场景装配后烘一次（静态阴影），降低帧率，保证可交互
-    if (this.lowGpu) r.shadowMap.autoUpdate = false
+    // 静态阴影：场景装配后只烘一次（build 末尾 needsUpdate），结构变化时再手动刷新；软件渲染另外降帧
+    r.shadowMap.autoUpdate = false
     const scene = this.scene = new THREE.Scene()
     this.skyTex = null; scene.background = null; scene.fog = null
     const pm = new THREE.PMREMGenerator(r); this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose()
@@ -157,8 +157,49 @@ export class TwinWorld {
   // ---------- 视角 ----------
   buildViews() {
     const boxOf = list => { const b = new THREE.Box3(); list.forEach(it => b.union(it.box)); return b }
-    this.views = { all: { box: new THREE.Box3(new THREE.Vector3(this.L.bounds.x0, 0, this.L.bounds.z0), new THREE.Vector3(this.L.bounds.x1, 10, this.L.bounds.z1)), k: 1.04 } }
-    for (const z of Object.keys(ZONES)) { const list = this.items.filter(it => it.zone === z); if (list.length) this.views[z] = { box: boxOf(list), k: 1.0 } }
+    // 全景：模型群实际包围盒 ∪ 工艺管线包围盒（不再用带边距的 bounds + 固定 k）
+    const all = boxOf(this.items)
+    if (this.flow?.group) { const fb = new THREE.Box3().setFromObject(this.flow.group); if (!fb.isEmpty()) all.union(fb) }
+    this.views = { all: { box: all, fill: 0.97 } }
+    for (const z of Object.keys(ZONES)) { const list = this.items.filter(it => it.zone === z); if (list.length) this.views[z] = { box: boxOf(list), fill: 0.86 } }
+  }
+  // 投影拟合：给定观察方向，求使包围盒 8 个角点全部落入可视区（扣除浮层边距）的最小距离，
+  // 并平移目标点让投影外框居中于可视区；迭代 4 次收敛
+  fitBox(box, { dir = [0.16, 0.86, 1], fill = 0.97, pad = { t: 58, b: 52, l: 18, r: 18 } } = {}) {
+    const w = this.size?.w || 1600, h = this.size?.h || 1000
+    const d = new THREE.Vector3(...dir).normalize()
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d).normalize()
+    const up = new THREE.Vector3().crossVectors(d, right).normalize()
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2), tanH = tanV * (w / h)
+    // 可视区（NDC）
+    const nx0 = -1 + 2 * pad.l / w, nx1 = 1 - 2 * pad.r / w, ny0 = -1 + 2 * pad.b / h, ny1 = 1 - 2 * pad.t / h
+    const cxN = (nx0 + nx1) / 2, cyN = (ny0 + ny1) / 2, hx = (nx1 - nx0) / 2 * fill, hy = (ny1 - ny0) / 2 * fill
+    const corners = []
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z))
+    const c = box.getCenter(new THREE.Vector3())
+    const target = new THREE.Vector3(c.x, Math.min(c.y, 2), c.z)
+    let dist = 60
+    for (let it = 0; it < 4; it++) {
+      dist = 10
+      for (const p of corners) {
+        const v = p.clone().sub(target), px = v.dot(right), py = v.dot(up), pz = v.dot(d)
+        const ex = px >= 0 ? cxN + hx : -(cxN - hx), ey = py >= 0 ? cyN + hy : -(cyN - hy)
+        dist = Math.max(dist, pz + Math.abs(px) / (tanH * ex), pz + Math.abs(py) / (tanV * ey))
+      }
+      let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity
+      for (const p of corners) {
+        const v = p.clone().sub(target), dep = dist - v.dot(d)
+        const sx = v.dot(right) / (dep * tanH), sy = v.dot(up) / (dep * tanV)
+        mnx = Math.min(mnx, sx); mxx = Math.max(mxx, sx); mny = Math.min(mny, sy); mxy = Math.max(mxy, sy)
+      }
+      // 投影外框中心对齐可视区中心（屏幕偏移换算为目标点平移）
+      target.addScaledVector(right, ((mnx + mxx) / 2 - cxN) * dist * tanH).addScaledVector(up, ((mny + mxy) / 2 - cyN) * dist * tanV)
+    }
+    // 目标点沿视线滑回地面附近（相机位置与画面不变），避免被 controls 的 y 限位截断
+    const pos = target.clone().addScaledVector(d, dist)
+    const s = (Math.min(c.y, 2) - target.y) / d.y
+    target.addScaledVector(d, s)
+    return { pos, target }
   }
   camFor(box, { dir = [0.28, 0.82, 1], k = 1, minDist = 40, inset = 0 } = {}) {
     const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3())
@@ -180,11 +221,13 @@ export class TwinWorld {
   setView(name, instant = false) {
     const v = this.views?.[name]; if (!v) return
     this.stopPatrol(); this.currentView = name
-    const { pos, target } = this.camFor(v.box, { k: v.k, dir: name === 'all' ? [0.16, 0.86, 1] : [0.3, 0.85, 1] })
+    const { pos, target } = this.fitBox(v.box, { fill: v.fill, dir: name === 'all' ? [0.16, 0.86, 1] : [0.3, 0.85, 1] })
+    if (name === 'all') this._allDist = pos.distanceTo(target)
     this.flyTo(pos, target, instant ? 0 : 1.6)
     this.emit('view', name)
   }
   flyTo(pos, target, dur = 1.5) {
+    this.markActive()
     if (!this.controls || dur <= 0) { this.camera.position.copy(pos); this._target0 = target.clone(); if (this.controls) this.controls.target.copy(target); this.camera.lookAt(target); this.tween = null; return }
     this.tween = { t: 0, dur, p0: this.camera.position.clone(), p1: pos.clone(), t0: this.controls.target.clone(), t1: target.clone() }
   }
@@ -273,19 +316,25 @@ export class TwinWorld {
   mount() {
     const c = this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     c.enableDamping = true; c.dampingFactor = 0.08; c.maxPolarAngle = 1.36; c.minDistance = 10; c.maxDistance = this.radius * 3.2; c.screenSpacePanning = false
+    c.addEventListener('change', () => this.markActive()); c.addEventListener('start', () => this.markActive())
     c.zoomSpeed = 1.1; c.rotateSpeed = 0.6
     c.target.copy(this._target0 || this.center)
     c.addEventListener('start', () => { this.tween = null; if (this.patrol) { this.stopPatrol(); this.emit('patrol', null) } })
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.host); this.resize()
     const dom = this.renderer.domElement
     this._h = {
-      move: e => this.onMove(e), down: e => { this._down = [e.clientX, e.clientY] },
+      move: e => { this.markActive(); this.onMove(e) }, down: e => { this.markActive(); this._down = [e.clientX, e.clientY] },
       up: e => { if (this._down && Math.hypot(e.clientX - this._down[0], e.clientY - this._down[1]) < 5) this.onClick(e); this._down = null },
       leave: () => this.setHover(null),
     }
     dom.addEventListener('pointermove', this._h.move); dom.addEventListener('pointerdown', this._h.down); dom.addEventListener('pointerup', this._h.up); dom.addEventListener('pointerleave', this._h.leave)
     this.clock = new THREE.Clock(); this.running = true
-    this.loop = this.loop.bind(this); this._raf = requestAnimationFrame(this.loop)
+    this.loop = this.loop.bind(this); this.markActive(); this._raf = requestAnimationFrame(this.loop)
+    this._onVis = () => {
+      if (document.hidden || !this._paused || !this.running) return
+      this._paused = false; this.clock.getDelta(); this.markActive(); this._raf = requestAnimationFrame(this.loop)
+    }
+    document.addEventListener('visibilitychange', this._onVis)
   }
   resize() {
     const el = this.host; const w = el.clientWidth || 1, h = el.clientHeight || 1
@@ -436,10 +485,21 @@ export class TwinWorld {
   stopPatrol() { if (!this.patrol) return; this.patrol = null; const u = this.patrolUnit; this.patrolUnit = null; if (u != null) this.refreshLabel(u) }
 
   // ---------- 主循环 ----------
+  // 帧调度：标签页隐藏时停帧（visibilitychange 恢复）；镜头静止 1.5s 后降到约 10fps（状态闪烁/流向动画仍在走），
+  // 交互、飞行、巡检时恢复 rAF 满帧；软件渲染固定 220ms
+  markActive() { this._lastActive = performance.now() }
+  schedule() {
+    if (!this.running) return
+    if (typeof document !== 'undefined' && document.hidden) { this._paused = true; return }
+    const idle = !this.tween && !this.patrol && performance.now() - (this._lastActive || 0) > 1500
+    const iv = this.lowGpu ? 220 : idle ? 100 : 0
+    this.idle = idle
+    if (iv) this._timer = setTimeout(() => { this._raf = requestAnimationFrame(this.loop) }, iv)
+    else this._raf = requestAnimationFrame(this.loop)
+  }
   loop() {
     if (!this.running) return
-    if (this.lowGpu) this._timer = setTimeout(() => { this._raf = requestAnimationFrame(this.loop) }, 220)
-    else this._raf = requestAnimationFrame(this.loop)
+    this.schedule()
     const dt = Math.min(this.clock.getDelta(), 0.12); this.t += dt; const t = this.t
     if (this.tween) {
       const tw = this.tween; tw.t += dt; const k = ease(Math.min(1, tw.t / tw.dur))
@@ -480,6 +540,15 @@ export class TwinWorld {
     const far = d > this.radius * 1.1
     for (const lb of this.auxLabels || []) lb.hidden = far
     for (const lb of this.equipLabels) lb.hidden = d > 120
+    // 单元铭牌：全景（距离接近全景镜头）只显示“名称 + 故障数”一行；拉近、悬停、选中、巡检时展开参数行
+    const compact = d > (this._allDist || this.radius * 1.2) * 0.62
+    const hov = this.hovered?.unitId
+    for (const [uid, lb] of this.unitLabels) {
+      const st = this.byUnit.get(uid)?.[0]?.status
+      const focus = uid === hov || uid === this.selected || uid === this.patrolUnit
+      this.labels.setClass(lb, 'is-compact', compact && !focus)
+      lb.boost = focus ? 8 : st === 'fault' ? 2 : 0
+    }
   }
   getBlockers() {
     const now = performance.now(); if (this._blk && now - this._blkT < 300) return this._blk
@@ -496,6 +565,7 @@ export class TwinWorld {
   dispose() {
     this.disposed = true; this.running = false
     cancelAnimationFrame(this._raf); clearTimeout(this._timer)
+    if (this._onVis) document.removeEventListener('visibilitychange', this._onVis)
     this.ro?.disconnect(); this.controls?.dispose()
     const dom = this.renderer.domElement
     if (this._h) { dom.removeEventListener('pointermove', this._h.move); dom.removeEventListener('pointerdown', this._h.down); dom.removeEventListener('pointerup', this._h.up); dom.removeEventListener('pointerleave', this._h.leave) }

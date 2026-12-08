@@ -46,6 +46,10 @@
 .t3-lb-unit .l2 b{color:#3ff2ff;font-family:var(--font-num);font-weight:500}
 .t3-lb-unit .l2 .dv{color:#7fa6cc}
 .t3-lb-unit .flt{color:#fff;background:#e5484d;border-radius:8px;padding:0 6px;font-size:11px;line-height:16px}
+/* 远景紧凑态：只保留“状态点 + 名称 + 故障数”一行 */
+.t3-lb-unit.is-compact .l2{display:none}
+.t3-lb-unit.is-compact .t3-label-box{padding:2px 7px}
+.t3-lb-unit.is-compact .l1{font-size:12.5px}
 .t3-label.is-alarm .flt{animation:t3blink 1.1s infinite}
 .t3-label.is-sel .t3-label-box{border-color:#3ff2ff;background:rgba(0,90,170,.92);box-shadow:0 0 14px rgba(63,242,255,.6)}
 .t3-label.is-patrol .t3-label-box{border-color:#ffd166;box-shadow:0 0 14px rgba(255,209,102,.55)}
