@@ -13,10 +13,14 @@ export default function Layout({ children }) {
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => { api.alarms({ status: 'open' }).then(r => setTodo(r.total)).catch(() => {}) }, [ver])
   const first = nav.find(n => n.code === nav1)
+  // 顶栏标题：集团驾驶舱为“驾驶舱总览”，其余板块为“<板块>驾驶舱”（如 污水厂驾驶舱、排水驾驶舱）
+  const isCockpit = first?.code === 'cockpit'
+  const title = first ? (isCockpit ? '驾驶舱总览' : `${first.name}驾驶舱`) : '智慧水务AI综合管控平台'
+  const en = first ? (isCockpit ? 'COCKPIT OVERVIEW' : `${(first.nameEn || '').toUpperCase()} COCKPIT`) : 'SMART WATER · AI INTEGRATED CONTROL PLATFORM'
   return <>
     <div className="topbar">
-      <div className="t">{first ? first.name : '智慧水务AI综合管控平台'}</div>
-      <div className="st">{first?.nameEn?.toUpperCase() || 'SMART WATER · AI INTEGRATED CONTROL PLATFORM'}</div>
+      <div className="t">{title}</div>
+      <div className="st">{en}</div>
       <div className="deco" />
       <div className="left">
         <button className="tb-btn" onClick={() => go('/')}>⌂ 门户</button>
