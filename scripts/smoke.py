@@ -11,7 +11,8 @@ routes.txt 每行一个路径（如 /api/plants/:id/units）。release 模式不
 import argparse, json, os, re, sys, time, urllib.request, urllib.error, urllib.parse
 
 PASSWORD = os.environ.get('SW_SMOKE_PASSWORD') or ('Sw@' + '2026')  # 演示账号统一密码（见交接文档）
-SKIP = ('/api/tiles/',)  # 外网瓦片代理
+SKIP = ('/api/tiles/',  # 外网瓦片代理
+        '/api/open/bookings/query', '/api/open/complaints/query')  # 需编号+手机后4位，由 open_check.py 覆盖
 
 # 参数路径前缀 → 取 id 的列表接口（按顺序尝试）
 RESOLVE = [
@@ -32,6 +33,24 @@ RESOLVE = [
     ('/api/drainage/rivers/sections/', ['/api/drainage/rivers/sections', '/api/drainage/rivers']),
     ('/api/drainage/flood/points/', ['/api/drainage/flood/overview']),
     ('/api/equipment/spares/', ['/api/equipment/spares']),
+    # T17–T21（`接口>字段` 表示从 data 的该字段取 id）
+    ('/api/biz/assess/scores/', ['/api/biz/assess/scores']),
+    ('/api/biz/config/forms/', ['/api/biz/config/forms']),
+    ('/api/biz/config/report-tpls/', ['/api/biz/config/report-tpls']),
+    ('/api/biz/material/purchases/', ['/api/biz/material/purchases']),
+    ('/api/biz/order/workorders/', ['/api/biz/order/workorders']),
+    ('/api/biz/report/inspections/', ['/api/biz/report/inspections']),
+    ('/api/data/asset/', ['/api/data/asset/list']),
+    ('/api/public/appeals/', ['/api/public/appeals']),
+    ('/api/open/quality/', ['/api/open/quality']),
+    ('/api/open/science/', ['/api/open/science']),
+    ('/api/hydro/rain/stations/', ['/api/hydro/rain/overview>stations']),
+    ('/api/hydro/reservoir/reservoirs/', ['/api/hydro/reservoir/overview>reservoirs']),
+    ('/api/hydro/levee/levees/', ['/api/hydro/levee/overview>levees']),
+    ('/api/supply/leak/dmas/', ['/api/supply/leak/overview>dmas']),
+    ('/api/supply/quality/points/', ['/api/supply/quality/overview>list']),
+    ('/api/supply/secondary/pumphouses/', ['/api/supply/secondary/overview>list']),
+    ('/api/supply/source/plants/', ['/api/supply/source/overview>plants']),
 ]
 # 需要查询参数的接口；值为列表时逐组调用
 SZ_BBOX = {'w': '120.40', 's': '31.10', 'e': '120.90', 'n': '31.50'}
@@ -42,6 +61,14 @@ QUERY = {
     '/api/wwtp/safety': {'plantId': '{plant}'},
     '/api/wwtp/staff/roster': {'plantId': '{plant}'},
     '/api/wwtp/safety/gas/:id/series': {'hours': '24'},
+    # {month}=本月 YYYY-MM；{id:接口>字段} 取当前账号可见的第一条记录 id
+    '/api/biz/assess/scores/form': {'contractId': '{id:/api/biz/assess/contracts>list}', 'month': '{month}'},
+    '/api/open/quality/:id/trend': {'code': 'cod_out'},
+}
+# 按设计应被拦截（403）的接口：返回 403 计为通过，返回其他状态计为 BAD
+EXPECT_DENY = {
+    'quyu': ('/api/biz/system/audit',),  # 安全审计仅集团级
+    'jinhu': ('/api/biz/system/audit', '/api/biz/system/roles', '/api/biz/system/users'),  # 厂长无 system 菜单
 }
 
 
@@ -116,8 +143,22 @@ def main():
         tok = j['data']['token']
         s2, j2, _, _ = call(a.base, '/api/plants', tok)
         plant = first_id(j2.get('data')) if ok_json(s2, j2) else None
-        sub = lambda s: s.replace('{plant}', str(plant))
-        cache, ok, bad, slow, skipped = {}, 0, [], [], []
+        cache, ok, bad, slow, skipped, denied = {}, 0, [], [], [], 0
+
+        def rid_of(lp):
+            url, _, key = lp.partition('#')
+            url, _, fld = url.partition('>')
+            if lp not in cache:
+                s3, j3, _, _ = call(a.base, url, tok)
+                d3 = j3.get('data') if ok_json(s3, j3) else None
+                if fld and isinstance(d3, dict):
+                    d3 = d3.get(fld)
+                cache[lp] = first_id(d3, key=key or 'id')
+            return cache[lp]
+
+        def sub(s):
+            s = s.replace('{plant}', str(plant)).replace('{month}', time.strftime('%Y-%m'))
+            return re.sub(r'\{id:([^}]+)\}', lambda m: str(rid_of(m.group(1))), s)
         for r in routes:
             if any(r.startswith(s) for s in SKIP):
                 continue
@@ -126,13 +167,8 @@ def main():
                 lists = next((ls for p, ls in RESOLVE if r.startswith(p)), None)
                 rid = None
                 for lp in lists or []:
-                    lp = sub(lp)
-                    url, _, key = lp.partition('#')
-                    if lp not in cache:
-                        s3, j3, _, _ = call(a.base, url, tok)
-                        cache[lp] = first_id(j3.get('data'), key=key or 'id') if ok_json(s3, j3) else None
-                    if cache[lp] is not None:
-                        rid = cache[lp]
+                    rid = rid_of(sub(lp))
+                    if rid is not None:
                         break
                 if rid is None:
                     skipped.append(r)
@@ -143,14 +179,20 @@ def main():
             for q in variants:
                 p = path + ('?' + urllib.parse.urlencode({k: sub(v) for k, v in q.items()}) if q else '')
                 st, j, err, dt = call(a.base, p, tok)
-                if ok_json(st, j):
+                if r in EXPECT_DENY.get(user, ()):
+                    if st == 403:
+                        ok += 1
+                        denied += 1
+                    else:
+                        bad.append((p, st, '应返回 403（越权拦截）'))
+                elif ok_json(st, j):
                     ok += 1
                 else:
                     bad.append((p, st, err or (j or {}).get('msg')))
                 if dt > a.slow:
                     slow.append((p, round(dt, 2)))
         total_bad += len(bad)
-        print(f'=== [{user}] plant={plant} ok={ok} bad={len(bad)} slow={len(slow)} 无法取id跳过={len(skipped)}')
+        print(f'=== [{user}] plant={plant} ok={ok}（含按设计拦截 {denied}） bad={len(bad)} slow={len(slow)} 无法取id跳过={len(skipped)}')
         for p, s, m in bad:
             print(f'  BAD  {s} {p}  {m}')
         for p, t in slow:
