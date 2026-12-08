@@ -3,7 +3,7 @@ import React, { useState } from 'react'
 import { Panel, Chart, DataTable, Pager, fmt } from '../../components/ui'
 import { useApp } from '../../ctx'
 import { dataApi } from './api'
-import { useData, Kpi, Kpis, Sel, Seg, Box, Msg, RateRow, ISSUE_STATUS, LEVEL, stTag, scoreColor, lineOpt, barOpt, grad, hgrad, tsLabel, canDo } from './common'
+import { useData, Kpi, Kpis, Sel, Seg, Box, Msg, RateRow, ISSUE_STATUS, LEVEL, stTag, scoreColor, lineOpt, barOpt, grad, tsLabel, canDo } from './common'
 import './data.css'
 
 const SIZE = 8
