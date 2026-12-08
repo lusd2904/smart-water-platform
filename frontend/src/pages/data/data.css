@@ -1,0 +1,78 @@
+/* 数据中台样式（T18），类名统一 dp- 前缀；页面放在 1872×920 的 .page 内，整页不滚动 */
+.dp-grid{display:grid;gap:14px;height:100%;min-height:0}
+.dp-col{display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0}
+.dp-col>.panel{min-height:0}
+.dp-fill{display:flex;flex-direction:column;min-height:0}
+.dp-fill>.dp-grow{flex:1;min-height:0}
+.dp-nos{overflow:hidden!important}
+
+.dp-kpis{display:grid;gap:10px}
+.dp-kpi{background:linear-gradient(180deg,rgba(0,90,200,.22),rgba(0,40,100,.08));border:1px solid rgba(0,170,255,.22);padding:8px 10px;position:relative;min-width:0}
+.dp-kpi::before{content:"";position:absolute;left:0;top:0;width:3px;height:100%;background:linear-gradient(180deg,#3ff2ff,transparent)}
+.dp-kpi .k{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dp-kpi .v{font-size:23px;color:#fff;margin-top:2px;text-shadow:0 0 10px rgba(0,200,255,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dp-kpi .v small{font-size:12px;color:var(--muted);margin-left:3px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;text-shadow:none}
+.dp-kpi .s{font-size:11px;color:#7fa9d0;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.dp-seg{display:inline-flex;border:1px solid rgba(0,170,255,.45);flex:none}
+.dp-seg button{background:transparent;border:0;color:#9cc9f0;padding:3px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+.dp-seg button+button{border-left:1px solid rgba(0,170,255,.3)}
+.dp-seg button.on{background:linear-gradient(180deg,rgba(0,140,255,.6),rgba(0,70,170,.4));color:#fff}
+.dp-sel,.dp-inp{background:rgba(0,30,80,.8);border:1px solid var(--line);color:var(--text);padding:3px 8px;font-size:12px;border-radius:2px;outline:none;height:26px}
+.dp-inp{width:140px}
+.dp-bar-tools{display:flex;gap:8px;align-items:center;flex-wrap:nowrap;margin-bottom:8px;flex:none}
+.dp-bar-tools .sp{flex:1}
+.dp-bar-tools .lb{font-size:12px;color:var(--muted)}
+
+.dp-rate{display:flex;align-items:center;gap:8px;font-size:12px;height:24px}
+.dp-rate .n{width:96px;color:#9cc9f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.dp-rate .p{width:96px;text-align:right;font-family:var(--font-num);color:#e3f3ff;flex:none;white-space:nowrap}
+.dp-rate .p em{font-style:normal;color:var(--muted);margin-left:4px;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+.dp-bar{flex:1;height:6px;background:rgba(0,120,255,.15);border-radius:3px;overflow:hidden}
+.dp-bar i{display:block;height:100%;border-radius:3px}
+
+.dp-tb{flex:1;min-height:0;overflow:hidden}
+.dp-tb table{width:100%;table-layout:fixed}
+.dp-tb td,.dp-tb th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;padding-top:6px;padding-bottom:6px}
+.dp-ops{display:flex;gap:4px}
+.dp-ops .btn{padding:1px 8px;font-size:12px}
+
+.dp-list{display:flex;flex-direction:column;gap:6px}
+.dp-li{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid rgba(0,170,255,.16);background:rgba(0,60,140,.15);font-size:12px;min-width:0}
+.dp-li.click{cursor:pointer}
+.dp-li.click:hover,.dp-li.on{border-color:var(--cyan);background:rgba(0,160,255,.18)}
+.dp-li .no{width:22px;height:22px;line-height:22px;text-align:center;font-family:var(--font-num);background:rgba(0,140,255,.35);font-size:12px;flex:none}
+.dp-li .no.top{background:linear-gradient(180deg,#ff6a4d,#b3261e)}
+.dp-li .m{flex:1;min-width:0}
+.dp-li .m b{display:block;font-weight:500;color:#e3f3ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.dp-li .m span{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dp-li .r{flex:none;text-align:right;font-family:var(--font-num);color:#e3f3ff;white-space:nowrap}
+.dp-li .r small{display:block;font-size:11px;color:var(--muted);font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+
+.dp-cards{display:grid;gap:10px}
+.dp-card{border:1px solid rgba(0,170,255,.25);background:rgba(0,50,120,.2);padding:8px 10px;min-width:0}
+.dp-card .t{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#e3f3ff;margin-bottom:4px;white-space:nowrap}
+.dp-card .t b{font-family:var(--font-num);font-size:18px;font-weight:500}
+.dp-card .d{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.dp-score{display:flex;align-items:center;gap:16px;height:100%}
+.dp-score .ring{width:132px;height:132px;border-radius:50%;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:radial-gradient(circle,rgba(2,22,56,1) 0 58%,transparent 59%),conic-gradient(var(--c) calc(var(--p)*1%),rgba(0,120,255,.15) 0);box-shadow:0 0 24px rgba(0,180,255,.25)}
+.dp-score .ring b{font-family:var(--font-num);font-size:36px;color:#fff;text-shadow:0 0 12px var(--c);font-weight:500;line-height:1}
+.dp-score .ring span{font-size:12px;color:var(--muted);margin-top:4px}
+.dp-score .side{flex:1;min-width:0}
+
+.dp-tip{font-size:12px;color:#7fa9d0}
+.dp-msg{position:absolute;right:14px;bottom:8px;z-index:5;font-size:12px;padding:4px 10px;border:1px solid;background:rgba(2,22,56,.95)}
+.dp-msg.ok{color:var(--green);border-color:rgba(46,230,166,.5)}
+.dp-msg.err{color:var(--red);border-color:rgba(255,77,79,.5)}
+.dp-lock{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;color:var(--muted);font-size:13px;text-align:center}
+.dp-lock i{font-style:normal;font-size:28px;color:rgba(0,170,255,.5)}
+.dp-code{font-family:var(--font-num);color:#9cd6ff}
+.dp-method{display:inline-block;width:40px;text-align:center;font-size:11px;border:1px solid;margin-right:6px;font-family:var(--font-num)}
+.dp-method.GET{color:#2ee6a6;border-color:rgba(46,230,166,.5)}
+.dp-method.POST{color:#ffc53d;border-color:rgba(255,197,61,.5)}
+.dp-layer{display:inline-block;padding:0 6px;font-size:11px;border-radius:2px;color:#021028;font-weight:600;font-family:var(--font-num)}
+.dp-field{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px dashed rgba(0,170,255,.14);font-size:12px;min-width:0}
+.dp-field span{color:var(--muted);flex:none}
+.dp-field b{font-weight:500;color:#e3f3ff;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
