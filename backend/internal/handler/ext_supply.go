@@ -55,14 +55,14 @@ type SupSource struct {
 	Code       string  `gorm:"size:32" json:"code"`
 	Name       string  `gorm:"size:64" json:"name"`
 	Kind       string  `gorm:"size:16" json:"kind"` // 湖库|河道|应急备用
-	Capacity   float64 `json:"capacity"`             // 取水规模 万m³/d
-	Level      float64 `json:"level"`                // 基准水位 m
-	LowLevel   float64 `json:"lowLevel"`             // 取水口最低运行水位 m
-	WaterClass int     `json:"waterClass"`           // 地表水环境质量类别
-	NH3        float64 `json:"nh3"`                  // 氨氮 mg/L
-	CODMn      float64 `json:"codMn"`                // 高锰酸盐指数 mg/L
-	Algae      float64 `json:"algae"`                // 藻密度 万个/L
-	ProtectKm2 float64 `json:"protectKm2"`           // 一级保护区面积
+	Capacity   float64 `json:"capacity"`            // 取水规模 万m³/d
+	Level      float64 `json:"level"`               // 基准水位 m
+	LowLevel   float64 `json:"lowLevel"`            // 取水口最低运行水位 m
+	WaterClass int     `json:"waterClass"`          // 地表水环境质量类别
+	NH3        float64 `json:"nh3"`                 // 氨氮 mg/L
+	CODMn      float64 `json:"codMn"`               // 高锰酸盐指数 mg/L
+	Algae      float64 `json:"algae"`               // 藻密度 万个/L
+	ProtectKm2 float64 `json:"protectKm2"`          // 一级保护区面积
 	Lng        float64 `json:"lng"`
 	Lat        float64 `json:"lat"`
 }
@@ -121,7 +121,7 @@ type SupLeakOrder struct {
 	DmaName  string     `gorm:"size:64" json:"dmaName"`
 	Location string     `gorm:"size:128" json:"location"`
 	Kind     string     `gorm:"size:16" json:"kind"`   // 明漏|暗漏|爆管|表计异常
-	Loss     float64    `json:"loss"`                   // 估算漏失 m³/h
+	Loss     float64    `json:"loss"`                  // 估算漏失 m³/h
 	Source   string     `gorm:"size:16" json:"source"` // 夜间流量分析|听漏|巡检|热线
 	Status   string     `gorm:"size:16;index" json:"status"`
 	Finder   string     `gorm:"size:64" json:"finder"`
@@ -142,10 +142,10 @@ type SupPumphouse struct {
 	Mode       string  `gorm:"size:16" json:"mode"` // 变频|叠压|水箱+变频
 	Households int     `json:"households"`
 	Status     string  `gorm:"size:16" json:"status"` // running|standby|fault|offline
-	InP        float64 `json:"inP"`                    // 进水压力 MPa
-	SetP       float64 `json:"setP"`                   // 出水设定压力 MPa
-	Tank       float64 `json:"tank"`                   // 水箱液位基准 %
-	Cl         float64 `json:"cl"`                     // 余氯基准 mg/L
+	InP        float64 `json:"inP"`                   // 进水压力 MPa
+	SetP       float64 `json:"setP"`                  // 出水设定压力 MPa
+	Tank       float64 `json:"tank"`                  // 水箱液位基准 %
+	Cl         float64 `json:"cl"`                    // 余氯基准 mg/L
 	Turb       float64 `json:"turb"`
 	LastClean  string  `gorm:"size:10" json:"lastClean"` // 上次水箱清洗日期
 	Door       string  `gorm:"size:8" json:"door"`       // closed|open
@@ -162,7 +162,7 @@ type SupQualityPoint struct {
 	Code string  `gorm:"size:32" json:"code"`
 	Name string  `gorm:"size:64" json:"name"`
 	Kind string  `gorm:"size:16" json:"kind"` // factory|network|tap
-	Cl   float64 `json:"cl"`                   // 余氯基准
+	Cl   float64 `json:"cl"`                  // 余氯基准
 	Turb float64 `json:"turb"`
 	PH   float64 `json:"ph"`
 	Lng  float64 `json:"lng"`
@@ -325,7 +325,7 @@ func supSeed(tx *gorm.DB, units []supUnit) error {
 			at := now.Add(-time.Duration(6+r.Intn(110)) * time.Hour)
 			o := SupLeakOrder{SupOrgRef: ref, Code: fmt.Sprintf("LK%s%s%02d", at.Format("060102"), u.Code, k+1), DmaID: d.ID, DmaName: d.Name,
 				Location: fmt.Sprintf("%s与%s交叉口 DN%d", supRoads[r.Intn(len(supRoads))], supRoads[r.Intn(len(supRoads))], []int{200, 300, 400, 600}[r.Intn(4)]),
-				Kind: kinds[r.Intn(len(kinds))], Loss: supR(d.Leak*(0.3+r.Float64()*0.3), 1), Source: srcs[r.Intn(len(srcs))], Status: st, Finder: supStaff[r.Intn(len(supStaff))]}
+				Kind:     kinds[r.Intn(len(kinds))], Loss: supR(d.Leak*(0.3+r.Float64()*0.3), 1), Source: srcs[r.Intn(len(srcs))], Status: st, Finder: supStaff[r.Intn(len(supStaff))]}
 			if st != "pending" {
 				o.Handler = u.Short + "抢修队"
 				o.LastBy = "演示数据"

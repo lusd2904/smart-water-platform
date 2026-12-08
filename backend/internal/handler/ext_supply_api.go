@@ -405,8 +405,8 @@ func (h *H) supLeakOverview(c *gin.Context) {
 		nrw = (ySup - ySal) / ySup * 100
 	}
 	resp.OK(c, gin.H{
-		"kpi":    gin.H{"nrw": supR(nrw, 2), "dmas": len(dmas), "high": high, "leakDay": supR(leakDay, 0), "supplyY": supR(ySup/1e4, 2)},
-		"dmas":   list, "byUnit": aggs.list(), "groupBy": supGroupLabel(sc.Org), "trend": trend, "orderStatus": st,
+		"kpi":  gin.H{"nrw": supR(nrw, 2), "dmas": len(dmas), "high": high, "leakDay": supR(leakDay, 0), "supplyY": supR(ySup/1e4, 2)},
+		"dmas": list, "byUnit": aggs.list(), "groupBy": supGroupLabel(sc.Org), "trend": trend, "orderStatus": st,
 	})
 }
 
@@ -770,8 +770,8 @@ func (h *H) supQualityOverview(c *gin.Context) {
 		return supR(float64(n)/float64(len(qps))*100, 1)
 	}
 	resp.OK(c, gin.H{
-		"kpi":    gin.H{"points": len(qps), "rate": rate(allOK), "clRate": rate(clOK), "turbRate": rate(turbOK), "phRate": rate(phOK), "over": len(qps) - allOK},
-		"list":   list, "byKind": byKind, "byUnit": byUnit, "pass": pass, "alarms": supSortAlarms(alarms, 20), "groupBy": supGroupLabel(sc.Org),
+		"kpi":  gin.H{"points": len(qps), "rate": rate(allOK), "clRate": rate(clOK), "turbRate": rate(turbOK), "phRate": rate(phOK), "over": len(qps) - allOK},
+		"list": list, "byKind": byKind, "byUnit": byUnit, "pass": pass, "alarms": supSortAlarms(alarms, 20), "groupBy": supGroupLabel(sc.Org),
 		"limits": gin.H{"clFactory": supClFactoryMin, "clTap": supClTapMin, "turb": supTurbMax, "phMin": 6.5, "phMax": 8.5},
 	})
 }
