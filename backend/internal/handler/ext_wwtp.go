@@ -143,7 +143,7 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 	}
 	plants := map[uint]*plantRow{}
 	heat := map[uint]map[string]map[string]float64{} // plant → code → day → max ratio
-	hourDist := map[string][]int{}                      // code → 24 小时预警/超限次数
+	hourDist := map[string][]int{}                   // code → 24 小时预警/超限次数
 	for _, cd := range complianceCodes {
 		hourDist[cd] = make([]int, 24)
 	}
