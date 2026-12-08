@@ -1,6 +1,8 @@
 // 公众服务大屏公共组件与字典（T19，样式前缀 pub-）
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import L from 'leaflet'
 import { Tag } from '../../components/ui'
+import { TILE_URL } from '../../api'
 
 // 校验规则与后端保持一致（ext_public.go）
 export const PHONE_RE = /^1[3-9]\d{9}$/
@@ -105,3 +107,36 @@ export function Bars({ rows, empty = '暂无数据' }) {
 
 // 前端分页（后端一次返回全部时使用）
 export const slicePage = (list, page, size) => (list || []).slice((page - 1) * size, page * size)
+
+// 诉求分类配色（顺序与后端 pubCategories 一致）
+export const CAT_C = ['#ff4d4f', '#ff8a3d', '#ffc53d', '#2fb4ff', '#b37feb', '#3ff2ff', '#2ee6a6', '#8aa4c0']
+
+// 地图：Leaflet + 后端瓦片代理 + 暗色滤镜（ScreenFit 缩放下尺寸变化时刷新）
+const SUZHOU = [31.3, 120.62]
+export function usePubMap({ zoom = 11, center = SUZHOU } = {}) {
+  const ref = useRef()
+  const [map, setMap] = useState(null)
+  useEffect(() => {
+    const m = L.map(ref.current, { preferCanvas: true, zoomControl: false, attributionControl: false, center, zoom, minZoom: 8, maxZoom: 17, zoomSnap: 0.5 })
+    L.control.zoom({ position: 'bottomright' }).addTo(m)
+    L.tileLayer(TILE_URL(), { maxZoom: 18 }).addTo(m)
+    setMap(m)
+    const ro = new ResizeObserver(() => m.invalidateSize()); ro.observe(ref.current)
+    return () => { ro.disconnect(); m.remove() }
+    // eslint-disable-next-line
+  }, [])
+  return [ref, map]
+}
+
+export function PubMap({ mref, children }) {
+  return <div className="pub-map"><div ref={mref} className="pub-map-in map-dark" />{children}</div>
+}
+
+// 星级（ro=只读）
+export function Stars({ v, onChange, ro }) {
+  return <span className={'pub-stars' + (ro ? ' ro' : '')}>{[1, 2, 3, 4, 5].map(i =>
+    <button key={i} type="button" className={i <= v ? 'on' : ''} onClick={ro ? undefined : () => onChange(i)}>★</button>)}</span>
+}
+
+// 时长（小时）→ “x.x 小时 / x.x 天”
+export const hoursFmt = h => h == null ? '--' : h >= 48 ? `${(h / 24).toFixed(1)} 天` : `${Number(h).toFixed(1)} 小时`
