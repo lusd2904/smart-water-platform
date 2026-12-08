@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { api } from '../../../api'
 import { Panel, Stat, Chart, DataTable, Drawer, Tag, statusTag, fmt } from '../../../components/ui'
 import { usePlants, PlantPicker, NoPlant, LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
 import TwinStage from './TwinStage'
-import Twin3D from '../twin3d/Twin3D'
 import '../shared/wwtp.css'
+
+// three 只在进入三维模式时按需加载，不进入首屏依赖
+const Twin3D = lazy(() => import('../twin3d/Twin3D'))
 
 const DEV_ST = [['running', '运行', '#2ee6a6'], ['stopped', '备用/停机', '#6f8fae'], ['maintain', '检修', '#ffc53d'], ['fault', '故障', '#ff4d4f']]
 const OUT = [['cod_out', 'COD', 1], ['nh3_out', '氨氮', 2], ['tn_out', '总氮', 2], ['tp_out', '总磷', 3]]
@@ -57,7 +59,7 @@ export default function Twin() {
     grid: { left: 50, right: 46, top: 42, bottom: 24 },
     legend: { ...LEG, data: ['进水流量', 'COD'], top: 0, left: 'center' },
     xAxis: { type: 'category', data: series.inflow.map(p => p[0].slice(6)), axisLabel: { color: '#7fb0dd', interval: 5 } },
-    yAxis: [{ type: 'value', name: 'm³/h', nameTextStyle: { color: '#7fb0dd' } }, { type: 'value', name: 'mg/L', splitLine: { show: false }, nameTextStyle: { color: '#7fb0dd' } }],
+    yAxis: [{ type: 'value', name: 'm³/h', splitNumber: 3, nameTextStyle: { color: '#7fb0dd' } }, { type: 'value', name: 'mg/L', splitNumber: 3, splitLine: { show: false }, nameTextStyle: { color: '#7fb0dd' } }],
     series: [
       { name: '进水流量', type: 'line', smooth: true, symbol: 'none', data: series.inflow.map(p => p[1]), areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(47,180,255,.5)' }, { offset: 1, color: 'rgba(47,180,255,0)' }] } } },
       { name: 'COD', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: series.cod_in.map(p => p[1]), lineStyle: { color: '#ffc53d' }, itemStyle: { color: '#ffc53d' } },
@@ -67,7 +69,7 @@ export default function Twin() {
     grid: { left: 40, right: 16, top: 42, bottom: 24 },
     legend: { ...LEG, data: ['氨氮', '总氮', '总磷×10'], top: 0, left: 'center' },
     xAxis: { type: 'category', data: series.nh3_in.map(p => p[0].slice(6)), axisLabel: { color: '#7fb0dd', interval: 5 } },
-    yAxis: { type: 'value', name: 'mg/L', nameTextStyle: { color: '#7fb0dd' } },
+    yAxis: { type: 'value', name: 'mg/L', splitNumber: 3, nameTextStyle: { color: '#7fb0dd' } },
     series: [
       { name: '氨氮', type: 'line', smooth: true, symbol: 'none', data: series.nh3_in.map(p => p[1]), lineStyle: { color: '#3ff2ff' }, itemStyle: { color: '#3ff2ff' } },
       { name: '总氮', type: 'line', smooth: true, symbol: 'none', data: series.tn_in.map(p => p[1]), lineStyle: { color: '#2ee6a6' }, itemStyle: { color: '#2ee6a6' } },
@@ -80,7 +82,7 @@ export default function Twin() {
     legend: { ...LEG, top: 0, left: 'center' },
     tooltip: { trigger: 'axis', valueFormatter: v => v + '%' },
     xAxis: { type: 'category', data: series.cod_out.map(p => p[0].slice(6)), axisLabel: { color: '#7fb0dd', interval: 5 } },
-    yAxis: { type: 'value', max: 100, name: '占限值%', nameTextStyle: { color: '#7fb0dd' } },
+    yAxis: { type: 'value', min: 0, max: 100, interval: 50, name: '占限值%', nameTextStyle: { color: '#7fb0dd' } },
     series: OUT.map(([c, n], i) => ({
       name: n, type: 'line', smooth: true, symbol: 'none', data: series[c].map(p => +(p[1] / limits[c] * 100).toFixed(1)),
       ...(i === 0 ? { markLine: { silent: true, symbol: 'none', label: { color: '#ffc53d', formatter: '预警线80%', position: 'insideEndTop' }, lineStyle: { color: '#ffc53d', type: 'dashed' }, data: [{ yAxis: 80 }] } } : {}),
@@ -115,11 +117,11 @@ export default function Twin() {
   </Panel>
   const alarmPanel = <Panel title="当前预警" ext={<span>未关闭 {ov?.alarms?.length ?? '--'} 条</span>}>
     {!ov ? <div className="loading">加载中…</div> : !ov.alarms.length ? <div className="empty">暂无预警</div> :
-      ov.alarms.map(a => <div key={a.id} className="ww-alarm">
+      <div className="ww-alarm-list">{ov.alarms.map(a => <div key={a.id} className="ww-alarm">
         <Tag c={a.level === 1 ? 'red' : a.level === 2 ? 'orange' : 'yellow'}>{['', '紧急', '重要', '一般'][a.level]}</Tag>
         <div className="t"><div>{a.source === 'ai' && <Tag c="blue">AI</Tag>} {a.title}</div><div className="c">{a.category} · {a.content}</div></div>
         <span className="tm">{ago(a.createdAt)}</span>
-      </div>)}
+      </div>)}</div>}
   </Panel>
   return <div className="grid" style={{ gridTemplateColumns: '372px 1fr 392px', gridTemplateRows: '50px 1fr' }}>
     <div className="ww-top" style={{ gridColumn: '1/4' }}>
@@ -157,7 +159,7 @@ export default function Twin() {
         <span><i style={{ background: '#2ee6a6' }} />臭气线</span><span>点击单元查看设备</span></div>}
         <div className="t3-mode"><button className={mode === '3d' ? 'on' : ''} onClick={() => setMode('3d')}>三维孪生</button><button className={mode === '2d' ? 'on' : ''} onClick={() => { setMode('2d'); setUnit(null) }}>二维流程</button></div></>}>
       {!units.length ? <div className="loading">孪生模型加载中…</div>
-        : mode === '3d' ? <Twin3D plant={plant} units={units} stats={ustats} latest={L} />
+        : mode === '3d' ? <Suspense fallback={<div className="loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} /></Suspense>
         : <TwinStage units={units} stats={ustats} latest={L} limits={limits} selected={unit?.id} onSelect={setUnit} />}
     </Panel>
 

@@ -1,5 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import * as echarts from 'echarts'
+// echarts 按需引入：只注册平台实际用到的图表/组件（新增图表类型需在此登记），避免整包进入首屏
+import * as echarts from 'echarts/core'
+import { LineChart, BarChart, PieChart, HeatmapChart, GraphChart, RadarChart, CustomChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent, LegendComponent, TitleComponent, MarkLineComponent, MarkPointComponent, DataZoomComponent, VisualMapComponent, RadarComponent } from 'echarts/components'
+import { LabelLayout } from 'echarts/features'
+import { CanvasRenderer } from 'echarts/renderers'
+echarts.use([LineChart, BarChart, PieChart, HeatmapChart, GraphChart, RadarChart, CustomChart,
+  GridComponent, TooltipComponent, LegendComponent, TitleComponent, MarkLineComponent, MarkPointComponent, DataZoomComponent, VisualMapComponent, RadarComponent,
+  LabelLayout, CanvasRenderer])
 
 // ScreenFit：1920×1080 设计稿等比缩放铺满窗口
 export function ScreenFit({ children }) {

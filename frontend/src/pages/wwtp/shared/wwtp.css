@@ -57,6 +57,11 @@
 .ww-alarm .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ww-alarm .t .c{color:var(--muted);font-size:12px;margin-top:2px}
 .ww-alarm .tm{color:var(--muted);font-size:12px;white-space:nowrap}
+/* 预警列表：面板内独立滚动，按条吸附；底部渐隐提示还有更多，不再出现半截条目突兀截断 */
+.ww-alarm-list{position:absolute;inset:6px 14px 4px;overflow-y:auto;scroll-snap-type:y proximity;padding-bottom:14px;
+  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 22px),transparent);mask-image:linear-gradient(180deg,#000 calc(100% - 22px),transparent);scrollbar-width:thin;scrollbar-color:rgba(0,170,255,.45) transparent}
+.ww-alarm-list .ww-alarm{scroll-snap-align:start}
+.ww-alarm-list::-webkit-scrollbar{width:4px}.ww-alarm-list::-webkit-scrollbar-thumb{background:rgba(0,170,255,.45);border-radius:2px}
 .ww-hbar{display:inline-block;width:60px;height:6px;background:rgba(0,60,140,.6);vertical-align:middle;margin-right:6px}
 .ww-hbar i{display:block;height:100%}
 .ww-kv{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}

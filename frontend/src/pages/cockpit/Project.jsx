@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core' // 仅用 graphic 工具；图表注册见 components/ui.jsx
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { Panel, Chart, fmt, Tag, Drawer } from '../../components/ui'
