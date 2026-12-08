@@ -1,0 +1,157 @@
+// 加药间：剖开的轻钢厂房（后墙/左墙全高，前墙/右墙剖到 1.2 m），
+// 后部防腐围堰内 PAC 溶药罐（顶装减速搅拌机）+ PAC 储罐 + 2 台碳源（乙酸钠）储罐，
+// 前部隔膜计量泵撬 PAC 2 台 + 碳源 2 台（各 1 用 1 备），吸药总管 → 计量泵 → 脉冲阻尼器 → 出药管沿屋架引出右墙，
+// 碳源卸料管、现场控制柜、MCC 柜、洗眼器。管道色标：PAC 黄、碳源绿。
+import * as THREE from 'three'
+import { M } from '../core/materials.js'
+import { PartBuilder } from '../core/builder.js'
+import { std, pipe, pipeRun, flange, valve, cabinet, statusDriver, blinkRed, waterMat, plate, vTank, meteringPump, shed } from './_kit.js'
+
+// 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
+const SS = std(0xc8d0d8, 0.38, 0.35)
+const PE = std(0xeae6d8, 0.62, 0.0)                                   // PE 储罐（米白）
+const PE_IN = std(0xeae6d8, 0.62, 0.0, { side: THREE.DoubleSide, shadowSide: THREE.BackSide })    // 敞口溶药罐（内壁可见）
+const FRP = std(0x5b8fd6, 0.5, 0.05)                                  // 玻璃钢碳源罐
+const EPOXY = std(0x8fb3a0, 0.7, 0.0)                                 // 围堰环氧地坪
+
+export const meta = {
+  type: 'dosing_house',
+  name: '加药间',
+  refs: [
+    '污水厂加药间常见布置：PAC（聚合氯化铝）溶药罐 + 储罐、碳源（乙酸钠）储罐置于防腐围堰内，前部隔膜计量泵撬 1 用 1 备',
+    '外形参照 PE 立式储罐（5–10 m³）、顶装减速搅拌机、ProMinent / 米顿罗隔膜计量泵（立式电机 + 减速箱 + 泵头）',
+    '药剂管按介质色标：PAC 黄色、碳源绿色，出药管设脉冲阻尼器，沿屋架引至生化池投加点',
+  ],
+  size: { w: 17.3, d: 10.4, h: 6.6 },
+}
+
+export function build(opts = {}) {
+  const group = new THREE.Group(); group.name = opts.id || meta.type
+  const pb = new PartBuilder(), equip = []
+  const W = 16, D = 10, HH = 6, X = W / 2, Z = D / 2
+  const yf = shed(pb, W, D, HH, { cut: 1.2, roofFrac: 0.4, col: M.midGray })
+  const BEAM = yf + HH - 0.32
+
+  // ── 围堰（环氧地坪 + 挡墙） ──
+  const TZ = -2.8, BZ0 = -Z + 0.2, BZ1 = -0.9, BX0 = -X + 0.2, BX1 = 3.9
+  pb.box(BX1 - BX0, 0.02, BZ1 - BZ0, (BX0 + BX1) / 2, yf, (BZ0 + BZ1) / 2, EPOXY)
+  pb.box(BX1 - BX0, 0.35, 0.15, (BX0 + BX1) / 2, yf, BZ1 - 0.075, M.concrete)
+  pb.box(0.15, 0.35, BZ1 - BZ0, BX1 - 0.075, yf, (BZ0 + BZ1) / 2, M.concrete)
+
+  // ── 储罐位置 ──
+  const XM = -6.2, XP = -3.5, XC1 = -0.6, XC2 = 2.3, TR = 1.1, MR = 1.0, MH = 2.6, MY0 = yf + 0.2
+  pb.cyl(MR + 0.12, 0.2, XM, yf + 0.1, TZ, M.concreteLight, 28)
+
+  // ── 计量泵撬 ──
+  const PZ = 1.8, ZH = 1.2, PY = yf + 0.15, YS = 1.0
+  pb.box(7.0, 0.15, 1.2, -2.4, yf, PZ, M.concrete)
+  for (const s of [-1, 1]) pb.box(7.4, 0.01, 0.06, -2.4, yf, PZ + s * 0.8, M.floorLine)
+  for (const x of [-6.1, 1.3]) pb.box(0.06, 0.01, 1.6, x, yf, PZ, M.floorLine)
+  const PUMPS = [
+    { x: -5.4, key: 'pump-pac-1', label: 'PAC 计量泵 1#', mat: M.pipeYellow },
+    { x: -3.9, key: 'pump-pac-2', label: 'PAC 计量泵 2#（备）', mat: M.pipeYellow },
+    { x: -0.9, key: 'pump-c-1', label: '碳源计量泵 1#', mat: M.pipeGreen },
+    { x: 0.6, key: 'pump-c-2', label: '碳源计量泵 2#（备）', mat: M.pipeGreen },
+  ]
+
+  // ── 吸药管：储罐出口（手动阀）→ 吸药总管 → 各泵泵头 ──
+  for (const tx of [XP, XC1, XC2]) valve(pb, [tx, YS, BZ1 - 0.45], 'z', 0.045, SS, M.red, { act: 'wheel' })
+  pipeRun(pb, [[XP, YS, TZ + TR - 0.02], [XP, YS, ZH], [PUMPS[0].x + 0.14, YS, ZH]], 0.045, M.pipeYellow, 10)
+  pipe(pb, [XC1, YS, TZ + TR - 0.02], [XC1, YS, ZH], 0.045, M.pipeGreen, 10)
+  pipeRun(pb, [[XC2, YS, TZ + TR - 0.02], [XC2, YS, ZH], [PUMPS[2].x + 0.14, YS, ZH]], 0.045, M.pipeGreen, 10)
+  for (const p of PUMPS) {
+    const hx = p.x + 0.14
+    pipeRun(pb, [[hx, YS, ZH], [hx, PY + 0.21, ZH], [hx, PY + 0.21, PZ - 0.11]], 0.035, p.mat, 8)
+  }
+  // PAC 溶药罐 → PAC 储罐 转输管
+  pipe(pb, [XM + MR, 0.9, TZ], [XP - TR, 0.9, TZ], 0.045, M.pipeYellow, 10)
+  valve(pb, [(XM + MR + XP - TR) / 2, 0.9, TZ], 'x', 0.045, SS, M.red, { act: 'wheel' })
+
+  // ── 出药管：泵出口 → 出药汇管（脉冲阻尼器）→ 立管 → 沿屋架 → 出右墙下地 ──
+  const dx = (i) => PUMPS[i].x + 0.22, YD = PY + 0.51, YH = 1.5, YP = 4.6, YC = 4.2, ZC = PZ - 0.3
+  pipeRun(pb, [[dx(0), YD, PZ], [dx(0), YH, PZ], [dx(1), YH, PZ], [dx(1), YP, PZ], [X + 0.9, YP, PZ], [X + 0.9, 0.05, PZ]], 0.04, M.pipeYellow, 10)
+  pipe(pb, [dx(1), YD, PZ], [dx(1), YH, PZ], 0.04, M.pipeYellow, 10)
+  pipeRun(pb, [[dx(2), YD, PZ], [dx(2), YH, PZ], [dx(3), YH, PZ], [dx(3), YC, PZ], [dx(3), YC, ZC], [X + 0.5, YC, ZC], [X + 0.5, 0.05, ZC]], 0.04, M.pipeGreen, 10)
+  pipe(pb, [dx(3), YD, PZ], [dx(3), YH, PZ], 0.04, M.pipeGreen, 10)
+  for (const [a, b] of [[0, 1], [2, 3]]) {
+    const mx = (dx(a) + dx(b)) / 2
+    pb.cyl(0.02, 0.08, mx, YH + 0.08, PZ, SS, 8)
+    pb.cyl(0.085, 0.34, mx, YH + 0.29, PZ, M.ivory, 16)                 // 脉冲阻尼器
+    pb.add(new THREE.SphereGeometry(0.085, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.ivory, mx, YH + 0.46, PZ)
+  }
+  for (const [x, y, z] of [[-2.6, YP, PZ], [2.6, YP, PZ], [2.6, YC, ZC]]) pb.cyl(0.015, BEAM - y, x, (BEAM + y) / 2, z, SS, 6)   // 吊架
+  for (const [x, z] of [[X + 0.9, PZ], [X + 0.5, ZC]]) { flange(pb, [x, 0.35, z], 'y', 0.09, SS, 0.04); pb.box(0.36, 0.08, 0.36, x, 0, z, M.concreteLight) }
+
+  // ── 碳源卸料管（罐顶侧 → 出右墙 → 卸料快接口） ──
+  pipeRun(pb, [[XC2 + TR, 3.2, TZ], [X + 0.6, 3.2, TZ], [X + 0.6, 1.0, TZ]], 0.05, M.pipeGreen, 10)
+  valve(pb, [6.0, 3.2, TZ], 'x', 0.05, SS, M.red, { act: 'wheel' })
+  flange(pb, [X + 0.6, 0.98, TZ], 'y', 0.09, SS, 0.05)
+  pb.box(0.12, 0.98, 0.12, X + 0.6, 0, TZ + 0.2, M.steel)
+
+  // ── 控制柜、MCC 柜、洗眼器 ──
+  const lamps = cabinet(pb, group, 5.4, yf, -Z + 0.5, { face: '+z', w: 1.0, h: 2.0, d: 0.5 })
+  pb.box(0.9, 2.1, 0.5, 6.7, yf, -Z + 0.5, M.ivory)
+  pb.boxC(0.012, 1.8, 0.012, 6.7, yf + 1.05, -Z + 0.76, M.darkGray)
+  { const ex = 6.6, ez = 1.0
+    pb.cyl(0.05, 1.0, ex, yf + 0.5, ez, M.pipeGreen, 10)
+    pb.cyl(0.24, 0.1, ex, yf + 1.05, ez, M.pipeGreen, 16, 0, 0, 0, 0.12)
+    pipeRun(pb, [[ex, yf + 1.0, ez], [ex, yf + 2.3, ez], [ex, yf + 2.3, ez + 0.4]], 0.03, M.pipeGreen, 8)
+    pb.cyl(0.16, 0.06, ex, yf + 2.24, ez + 0.4, M.pipeGreen, 16, 0, 0, 0, 0.05) }
+
+  plate(group, '加药间', 4.2, 0.9, Z + 0.012, 2.4, 0.6, 0)
+  { const a = 0.42, R = TR + 0.02   // 贴罐壁切向放置，避开前方 PAC 出药立管
+    plate(group, 'PAC', XP + Math.sin(a) * R, 2.6, TZ + Math.cos(a) * R, 0.7, 0.36, a, { bg: '#b7791f' }) }
+  plate(group, '碳源', XC1, 2.6, TZ + TR + 0.02, 0.8, 0.4, 0, { bg: '#2e7d4f' })
+  pb.build(group)
+
+  // ── PAC 溶药罐（敞口 + 顶装搅拌机，液面半透明可见桨叶） ──
+  const mix = new THREE.Group(); mix.name = 'PAC 溶药罐'
+  { const p = new PartBuilder()
+    p.add(new THREE.CylinderGeometry(MR, MR, MH, 28, 1, true), PE_IN, XM, MY0 + MH / 2, TZ)
+    p.add(new THREE.CircleGeometry(MR, 28), PE_IN, XM, MY0 + 0.02, TZ, -Math.PI / 2)
+    for (const y of [MY0 + MH, MY0 + MH * 0.5]) p.add(new THREE.TorusGeometry(MR + 0.01, 0.035, 6, 28), SS, XM, y, TZ, Math.PI / 2)
+    p.boxC(2 * MR + 0.3, 0.14, 0.24, XM, MY0 + MH + 0.07, TZ, SS)                     // 搅拌桥架
+    p.box(0.36, 0.26, 0.36, XM, MY0 + MH + 0.14, TZ, M.orange)                        // 减速机
+    p.cyl(0.15, 0.5, XM, MY0 + MH + 0.65, TZ, M.motorBlue, 16)                        // 立式电机
+    p.cyl(0.16, 0.04, XM, MY0 + MH + 0.92, TZ, M.darkGray, 16)
+    const sl = MH - 0.26; p.cyl(0.035, sl, XM, MY0 + 0.4 + sl / 2, TZ, SS, 8)        // 搅拌轴
+    p.build(mix) }
+  const liq = waterMat('#b8923e', 0.72, 'rgba(255,240,200,0.25)')
+  const lm = new THREE.Mesh(new THREE.CircleGeometry(MR - 0.03, 28), liq)
+  lm.rotation.x = -Math.PI / 2; lm.position.set(XM, MY0 + MH - 0.45, TZ); lm.renderOrder = 2; lm.userData.noPick = true; mix.add(lm)
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.05, 0.24), SS.clone())
+  blade.position.set(XM, MY0 + MH - 0.72, TZ); mix.add(blade)
+  group.add(mix)
+  equip.push({ key: 'mixer-1', category: '搅拌器', object: mix, label: 'PAC 溶药搅拌器' })
+
+  // ── 储罐 ──
+  for (const t of [
+    { x: XP, mat: PE, key: 'tank-pac', label: 'PAC 储罐' },
+    { x: XC1, mat: FRP, key: 'tank-c-1', label: '碳源储罐 1#' },
+    { x: XC2, mat: FRP, key: 'tank-c-2', label: '碳源储罐 2#' },
+  ]) {
+    const g = new THREE.Group(); g.name = t.label
+    const p = new PartBuilder(); vTank(p, t.x, TZ, TR, 3.0, t.mat, { y0: yf, top: 'dome', rings: 2, trim: SS }); p.build(g)
+    group.add(g)
+    equip.push({ key: t.key, category: '加药装置', object: g, label: t.label })
+  }
+
+  // ── 计量泵 ──
+  for (const p of PUMPS) {
+    const g = new THREE.Group(); g.name = p.label
+    const b = new PartBuilder(); meteringPump(b, 0, 0, 0, { s: 1 }); b.build(g)
+    g.position.set(p.x, PY, PZ); group.add(g)
+    equip.push({ key: p.key, category: '加药泵', object: g, label: p.label })
+  }
+
+  group.userData.size = meta.size
+  group.userData.labelAnchor = new THREE.Vector3(0, 7.4, 0)
+  group.userData.equip = equip
+  const drv = statusDriver(group, lamps, opts.status || 'run')
+  group.userData.animate = (t, dt, status) => {
+    drv.set(status); const st = drv.get()
+    if (st === 'run') { blade.rotation.y += dt * 3.0; lm.rotation.z += dt * 0.4 }
+    if (st === 'fault') blinkRed(lamps, t)
+  }
+  return group
+}
