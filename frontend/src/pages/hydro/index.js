@@ -2,9 +2,13 @@
 import Rain from './Rain.jsx'
 import Reservoir from './Reservoir.jsx'
 import Levee from './Levee.jsx'
+import Flood from './Flood.jsx'
+import Project from './Project.jsx'
 
 export default {
   '/hydro/rain': Rain,
   '/hydro/reservoir': Reservoir,
   '/hydro/levee': Levee,
+  '/hydro/flood': Flood,
+  '/hydro/project': Project,
 }
