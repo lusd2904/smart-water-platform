@@ -7,13 +7,15 @@ import '../shared/wwtp.css'
 
 const RANGES = [{ k: '7d', t: '近7天', preset: 'last_7d' }, { k: '30d', t: '近30天', preset: 'last_30d' }, { k: 'tm', t: '本月', preset: 'this_month' }]
 const EF = 0.5703 // 全国电网平均排放因子 tCO2/MWh（生态环境部 2022 年度），用于电耗间接碳排估算
-const M = ['inflow', 'sludge', 'power', 'carbon', 'pac']
+const M = ['inflow', 'sludge', 'power', 'carbon', 'pac', 'pv_gen']
+// 光伏：自发自用率 = 光伏发电量 / 用电量（%），光伏减排 = 光伏发电量 / 1000 × EF（tCO₂e）
+const pvOf = r => r && r.pv_gen != null ? { pvr: r.power ? r.pv_gen / r.power * 100 : null, pvco2: r.pv_gen / 1000 * EF } : {}
 // 吨水指标：泥量 t/万m³，电耗 kWh/m³，药耗 g/m³
 const per = r => r && r.inflow ? {
-  sl: r.sludge / (r.inflow / 1e4), kwh: r.power / r.inflow, c: r.carbon * 1000 / r.inflow, p: r.pac * 1000 / r.inflow,
-} : {}
+  sl: r.sludge / (r.inflow / 1e4), kwh: r.power / r.inflow, c: r.carbon * 1000 / r.inflow, p: r.pac * 1000 / r.inflow, ...pvOf(r),
+} : pvOf(r)
 const CMP = [
-  ['kwh', '吨水电耗', 'kWh/m³', 3], ['c', '吨水碳源', 'g/m³', 1], ['p', '吨水PAC', 'g/m³', 1], ['sl', '吨水泥量', 't/万m³', 2], ['sludge', '污泥产量', 't', 1],
+  ['kwh', '吨水电耗', 'kWh/m³', 3], ['c', '吨水碳源', 'g/m³', 1], ['p', '吨水PAC', 'g/m³', 1], ['sl', '吨水泥量', 't/万m³', 2], ['sludge', '污泥产量', 't', 1], ['pvr', '自发自用率', '%', 1],
 ]
 
 // 污泥能源：污泥产量、电耗、药耗趋势与吨水指标，按厂对比
@@ -45,7 +47,8 @@ export default function Sludge() {
         series: [{ name: '污泥产量', type: 'bar', barMaxWidth: 14, data: t.col('sludge'), itemStyle: { color: grad('#ffb35c', 'rgba(255,138,61,.15)') } },
           { name: '吨水泥量', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.sl && +v.sl.toFixed(3)), lineStyle: { color: '#3ff2ff' }, itemStyle: { color: '#3ff2ff' } }] },
       power: { ...g, yAxis: [{ type: 'value', name: 'MWh' }, { type: 'value', name: 'kWh/m³', splitLine: { show: false }, min: v => +(v.min * .95).toFixed(2) }],
-        series: [{ name: '用电量', type: 'bar', barMaxWidth: 14, data: t.col('power').map(v => v && +(v / 1000).toFixed(1)), itemStyle: { color: grad('#2fb4ff', 'rgba(47,123,255,.15)') } },
+        series: [{ name: '用电量', type: 'bar', barMaxWidth: 14, data: t.col('power').map(v => v == null ? null : +(v / 1000).toFixed(1)), itemStyle: { color: grad('#2fb4ff', 'rgba(47,123,255,.15)') } },
+          { name: '光伏发电', type: 'line', smooth: true, symbol: 'circle', symbolSize: 4, data: t.col('pv_gen').map(v => v == null ? null : +(v / 1000).toFixed(2)), lineStyle: { color: '#2ee6a6' }, itemStyle: { color: '#2ee6a6' }, areaStyle: { color: grad('rgba(46,230,166,.35)', 'rgba(46,230,166,0)') } },
           { name: '吨水电耗', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.kwh && +v.kwh.toFixed(3)), lineStyle: { color: '#ffc53d' }, itemStyle: { color: '#ffc53d' } }] },
       chem: { ...g, yAxis: [{ type: 'value', name: 't' }, { type: 'value', name: 'g/m³', splitLine: { show: false } }],
         series: [{ name: '碳源', type: 'bar', stack: 'c', barMaxWidth: 14, data: t.col('carbon').map(v => v && +(v / 1000).toFixed(2)), itemStyle: { color: '#ff8a3d' } },
@@ -77,7 +80,7 @@ export default function Sludge() {
       <span className="muted" style={{ fontSize: 12 }}>吨水指标 = 期间累计量 / 期间处理水量</span>
       <span style={{ marginLeft: 'auto' }} /><RangeTabs value={rk} onChange={setRk} ranges={RANGES} />
     </div>
-    <div className="ww-kpis" style={{ gridColumn: '1/4', gridTemplateColumns: 'repeat(8,1fr)' }}>
+    <div className="ww-kpis" style={{ gridColumn: '1/4', gridTemplateColumns: 'repeat(11,1fr)' }}>
       <Stat k="处理水量" v={fmt(s.inflow / 1e4, 1)} unit="万m³" />
       <Stat k="污泥产量" v={fmt(s.sludge, 1)} unit="t" color="#ffb35c" />
       <Stat k="吨水泥量" v={fmt(ps.sl, 2)} unit="t/万m³" />
@@ -85,12 +88,15 @@ export default function Sludge() {
       <Stat k="吨水电耗" v={fmt(ps.kwh, 3)} unit="kWh/m³" color="#3ff2ff" />
       <Stat k="碳源 / 吨水" v={fmt(s.carbon / 1000, 1)} unit={`t · ${fmt(ps.c, 1)}g/m³`} />
       <Stat k="PAC / 吨水" v={fmt(s.pac / 1000, 1)} unit={`t · ${fmt(ps.p, 1)}g/m³`} />
-      <Stat k="电耗间接碳排" v={fmt(s.power / 1000 * EF, 0)} unit="tCO₂e" color="#2ee6a6" d={<span className="muted">因子 {EF} t/MWh</span>} />
+      <Stat k="电耗间接碳排" v={fmt(s.power / 1000 * EF, 0)} unit="tCO₂e" color="#ff8a3d" d={<span className="muted">因子 {EF} t/MWh</span>} />
+      <Stat k="光伏发电量" v={fmt(s.pv_gen / 1e4, 1)} unit="万kWh" color="#2ee6a6" />
+      <Stat k="自发自用率" v={fmt(ps.pvr, 1)} unit="%" color="#2ee6a6" d={<span className="muted">光伏 / 用电量</span>} />
+      <Stat k="光伏减排" v={fmt(ps.pvco2, 0)} unit="tCO₂e" color="#2ee6a6" d={<span className="muted">因子 {EF} t/MWh</span>} />
     </div>
     <Panel title={`污泥产量趋势 · ${r.t}`}><Chart option={opts.sludge} /></Panel>
-    <Panel title={`电耗趋势 · ${r.t}`}><Chart option={opts.power} /></Panel>
+    <Panel title={`电耗 / 光伏趋势 · ${r.t}`}><Chart option={opts.power} /></Panel>
     <Panel title={`碳源 / PAC 药耗趋势 · ${r.t}`}><Chart option={opts.chem} /></Panel>
-    <Panel title="按厂对比（吨水指标）" ext={<div className="ww-seg sm">{CMP.map(([k, n]) => <button key={k} className={ck === k ? 'on' : ''} onClick={() => setCk(k)}>{n}</button>)}</div>}>
+    <Panel title="按厂对比" ext={<div className="ww-seg sm">{CMP.map(([k, n]) => <button key={k} className={ck === k ? 'on' : ''} onClick={() => setCk(k)}>{n}</button>)}</div>}>
       {cmpOpt ? <Chart option={cmpOpt} /> : <div className="loading">加载中…</div>}
     </Panel>
     <Panel title="各厂污泥能源指标" style={{ gridColumn: '2/4' }} bodyStyle={{ padding: '6px 10px' }}>
@@ -103,7 +109,10 @@ export default function Sludge() {
         { k: 'kwh', t: 'kWh/m³', r: x => <b className="num" style={{ color: '#3ff2ff' }}>{fmt(x.kwh, 3)}</b> },
         { k: 'c', t: '碳源 g/m³', r: x => <span className="num">{fmt(x.c, 1)}</span> },
         { k: 'p', t: 'PAC g/m³', r: x => <span className="num">{fmt(x.p, 1)}</span> },
-        { k: 'co2', t: '碳排 tCO₂e', r: x => <span className="num" style={{ color: '#2ee6a6' }}>{fmt(x.power / 1000 * EF, 0)}</span> },
+        { k: 'co2', t: '碳排 tCO₂e', r: x => <span className="num" style={{ color: '#ff8a3d' }}>{fmt(x.power / 1000 * EF, 0)}</span> },
+        { k: 'pv_gen', t: '光伏 万kWh', r: x => <span className="num" style={{ color: '#2ee6a6' }}>{fmt(x.pv_gen / 1e4, 1)}</span> },
+        { k: 'pvr', t: '自发自用率 %', r: x => <b className="num" style={{ color: '#2ee6a6' }}>{fmt(x.pvr, 1)}</b> },
+        { k: 'pvco2', t: '光伏减排 tCO₂e', r: x => <span className="num" style={{ color: '#2ee6a6' }}>{fmt(x.pvco2, 0)}</span> },
         { k: 'route', t: '污泥处置路线', r: x => <span className="muted">{x.route || '--'}</span> },
       ]} />
     </Panel>
