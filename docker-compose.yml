@@ -1,0 +1,59 @@
+# 智慧水务 AI 综合管控平台 - Demo 一键部署
+# 启动：cp deploy/.env.example .env && docker compose up -d --build
+# 首次启动自动建表并生成苏州演示数据（约 120 万条，1-2 分钟）；库里已有数据时跳过
+# 上线使用云上 MySQL：在 .env 填 SW_DB_*，并用 `docker compose up -d backend web` 不启动内置 mysql
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Sw@Root2026}
+      MYSQL_DATABASE: sw_platform
+      TZ: Asia/Shanghai
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--innodb-buffer-pool-size=1G", "--max-allowed-packet=64M"]
+    volumes: [mysql-data:/var/lib/mysql]
+    ports: ["${MYSQL_PORT:-13306}:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-Sw@Root2026}"]
+      interval: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+    environment:
+      SW_ADDR: ":8080"
+      SW_DB_DRIVER: mysql
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-Sw@Root2026}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_JWT_SECRET: ${SW_JWT_SECRET:-change-me-in-prod}
+      SW_SEED_DEMO: "true"
+      SW_LLM_BASE_URL: ${SW_LLM_BASE_URL:-}
+      SW_LLM_API_KEY: ${SW_LLM_API_KEY:-}
+      SW_LLM_MODEL: ${SW_LLM_MODEL:-}
+      SW_LLM_DISPLAY_NAME: ${SW_LLM_DISPLAY_NAME:-苏水智脑·水务大模型}
+      GIN_MODE: release
+      TZ: Asia/Shanghai
+      SW_TILE_CACHE: /app/tile_cache
+      # SW_TILE_URL: 自定义底图瓦片模板（含 {s}{x}{y}{z}），默认高德
+    volumes: [tile-cache:/app/tile_cache]
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on: [backend]
+    ports: ["${WEB_PORT:-8088}:80"]
+
+  # 生产时序库（二期接入，当前 Demo 用 MySQL 存时序）
+  # tdengine:
+  #   image: tdengine/tdengine:3.3.2.0
+  #   volumes: [td-data:/var/lib/taos]
+
+volumes:
+  mysql-data:
+  tile-cache:

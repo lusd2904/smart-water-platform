@@ -1,0 +1,294 @@
+// 鼓风机房：门式钢架厂房（前墙与屋面剖开）+ 磁悬浮离心鼓风机 5 台（4 用 1 备）+ 出口止回阀/电动蝶阀 + 空气总管引出
+// + 变频/MCC 控制柜 + 轴流排风机 + 检修单梁起重机
+import * as THREE from 'three'
+import { M, lampMat, statusColor } from '../core/materials.js'
+import { PartBuilder, roundedBoxGeo } from '../core/builder.js'
+import { vents } from '../core/common.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { bioMats, uvBox, wall, canvasTex, railing, pipeRun, pipe, flange, signBoards, setLamp, runK } from './aao_tank.js'
+
+export const meta = {
+  type: 'blower_house',
+  name: '鼓风机房',
+  refs: [
+    '磁悬浮鼓风机产品结构：主机 + 电控 + 机柜，一体化箱式，磁轴承 + 高速永磁电机 + 三元流叶轮 https://file.jgvogel.cn/2018/08/01/5b6167ad7cae5.pdf',
+    'Sulzer HST 磁悬浮离心鼓风机（集成变频器、消音放空阀、触摸屏）https://www.sulzer.com/zh-cn/-/media/files/products/compressors-and-aeration/brochures/hst_turbocompressors_family_e10600.pdf',
+    '磁悬浮鼓风机机房布置：多台并列同向摆放、间距≥1500mm、距墙≥1000mm、两侧百叶窗通风、风管包岩棉 https://www.raetts.com/news-show/company-news/65864',
+    '磁悬浮鼓风机基础与布局设计：检修空间、软连接、独立支撑管路 http://m.zqblower.cn/article/684.html',
+    'HJ 576-2010 鼓风机与鼓风机房条文 https://www.mee.gov.cn/ywgz/fgbz/bz/bzwb/other/hjbhgc/201010/W020130204569098080889.pdf',
+  ],
+  size: { w: 24, d: 12, h: 8 },
+}
+
+export function build(opts = {}) {
+  const mats = bioMats()
+  const group = new THREE.Group(); group.name = opts.id || meta.type
+  const pb = new PartBuilder()
+  const equip = []
+  const W = 24, D = 12, EH = 7.0, RH = 8.0       // 檐口高 / 屋脊高
+  const x0 = -W / 2, x1 = W / 2, z0 = -D / 2, z1 = D / 2
+  const FY = 0.3                                    // 室内地坪
+  const L = {
+    floor: new THREE.MeshStandardMaterial({ color: 0x9fb7ad, roughness: 0.55, metalness: 0.05 }),
+    panel: new THREE.MeshStandardMaterial({ color: 0xf0f3f6, roughness: 0.6, metalness: 0.1, map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, w, h); g.fillStyle = '#d5dbe2'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 2, h) }) }),
+    frame: new THREE.MeshStandardMaterial({ color: 0x5d7fa6, roughness: 0.45, metalness: 0.4 }),
+    roof: new THREE.MeshStandardMaterial({ color: 0x5e7a99, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }),
+    glass: M.glassTint,
+    body: new THREE.MeshStandardMaterial({ color: 0xf3f5f8, roughness: 0.38, metalness: 0.12 }),
+    accent: new THREE.MeshStandardMaterial({ color: 0x1f6fd1, roughness: 0.4, metalness: 0.2 }),
+    grille: new THREE.MeshStandardMaterial({ color: 0x3a414b, roughness: 0.6, metalness: 0.4 }),
+    airPipe: new THREE.MeshStandardMaterial({ color: 0x3f86c6, roughness: 0.4, metalness: 0.35 }),
+    insul: new THREE.MeshStandardMaterial({ color: 0xc8ced6, roughness: 0.35, metalness: 0.75 }),
+  }
+
+  // ---------- 土建与厂房 ----------
+  pb.add(uvBox(W + 0.6, FY, D + 0.6, 3), mats.concTop, 0, FY / 2, 0)
+  pb.add(new THREE.BoxGeometry(W - 0.4, 0.02, D - 0.4), L.floor, 0, FY + 0.01, 0)
+  // 地面通道黄线
+  for (const z of [1.9, -2.6]) pb.boxC(W - 2, 0.012, 0.1, 0, FY + 0.025, z, M.floorLine)
+  // 钢柱（门式刚架），柱距 6m
+  const colX = [-12, -6, 0, 6, 12].map(x => Math.max(x0 + 0.2, Math.min(x1 - 0.2, x)))
+  for (const x of colX) for (const z of [z0 + 0.2, z1 - 0.2]) {
+    pb.box(0.35, EH - FY, 0.3, x, FY, z, L.frame)
+    pb.box(0.6, 0.25, 0.6, x, FY, z, mats.conc)
+  }
+  // 屋面刚架梁（双坡）
+  for (const x of colX) for (const s of [-1, 1]) {
+    const len = Math.hypot(D / 2, RH - EH), a = Math.atan2(RH - EH, D / 2)
+    pb.add(new THREE.BoxGeometry(0.3, 0.45, len), L.frame, x, (EH + RH) / 2, s * D / 4, s * a, 0, 0)
+  }
+  // 檩条 + 屋脊
+  for (let k = 0; k <= 6; k++) for (const s of [-1, 1]) {
+    const f = k / 6, z = s * (D / 2) * (1 - f), y = EH + (RH - EH) * f + 0.28
+    pb.boxC(W, 0.14, 0.1, 0, y, z, L.frame)
+  }
+  // 屋面板：仅后坡后半段（剖开展示内部）
+  {
+    const len = Math.hypot(D / 2, RH - EH) * 0.55, a = Math.atan2(RH - EH, D / 2)
+    const zc = -D / 2 + (D / 2) * 0.275, yc = EH + (RH - EH) * 0.275 + 0.38
+    pb.add(new THREE.BoxGeometry(W + 0.6, 0.08, len), L.roof, 0, yc, zc, -a, 0, 0)
+  }
+  // 后墙（-Z）：1.2m 砌体裙墙 + 压型板 + 高窗带
+  pb.add(uvBox(W, 1.2, 0.25, 2), mats.conc, 0, FY + 0.6, z0 + 0.1)
+  pb.add(uvBox(W, 3.0, 0.12, 2), L.panel, 0, FY + 1.2 + 1.5, z0 + 0.1)
+  pb.add(new THREE.BoxGeometry(W, 1.3, 0.06), L.glass, 0, FY + 4.2 + 0.65, z0 + 0.1)
+  pb.add(uvBox(W, EH - FY - 5.5, 0.12, 2), L.panel, 0, FY + 5.5 + (EH - FY - 5.5) / 2, z0 + 0.1)
+  for (let x = x0 + 2; x < x1; x += 2) pb.boxC(0.08, 1.3, 0.12, x, FY + 4.85, z0 + 0.1, L.frame)
+  // 侧墙（±X）：-X 侧实墙，+X 侧开卷帘门 + 百叶
+  for (const s of [-1, 1]) {
+    pb.add(uvBox(0.25, 1.2, D, 2), mats.conc, s * (x1 - 0.1), FY + 0.6, 0)
+    if (s < 0) pb.add(uvBox(0.12, EH - FY - 1.2, D, 2), L.panel, x0 + 0.1, FY + 1.2 + (EH - FY - 1.2) / 2, 0)
+    else {
+      pb.add(uvBox(0.12, EH - FY - 1.2, D * 0.35, 2), L.panel, x1 - 0.1, FY + 1.2 + (EH - FY - 1.2) / 2, -D / 2 + D * 0.175)
+      pb.add(uvBox(0.12, EH - FY - 4.6, D * 0.65, 2), L.panel, x1 - 0.1, FY + 4.6 + (EH - FY - 4.6) / 2, D / 2 - D * 0.325)
+      pb.add(uvBox(0.14, 0.25, D * 0.65 - 3.6, 1), L.panel, x1 - 0.1, FY + 4.6, D / 2 - D * 0.325)
+    }
+    // 山墙三角
+    const sh = new THREE.Shape(); sh.moveTo(-D / 2, 0); sh.lineTo(D / 2, 0); sh.lineTo(0, RH - EH); sh.closePath()
+    const tg = new THREE.ShapeGeometry(sh); tg.rotateY(Math.PI / 2)
+    pb.add(tg, L.panel, s * (x1 - 0.1), EH, 0); pb.add(tg.clone().rotateY(Math.PI), L.panel, s * (x1 - 0.1), EH, 0)
+  }
+  // +X 卷帘门（半开）
+  pb.add(uvBox(0.1, 1.6, 3.4, 0.5), L.insul, x1 - 0.05, FY + 3.4 - 0.8 + 0.4, 2.1)
+  pb.boxC(0.4, 0.5, 3.8, x1 - 0.1, FY + 4.35, 2.1, L.frame)
+  // 前墙（+Z）剖开：仅裙墙 + 柱间压顶
+  pb.add(uvBox(W, 1.0, 0.25, 2), mats.conc, 0, FY + 0.5, z1 - 0.1)
+  pb.boxC(W, 0.35, 0.3, 0, EH - 0.2, z1 - 0.2, L.frame)
+  pb.boxC(W, 0.35, 0.3, 0, EH - 0.2, z0 + 0.2, L.frame)
+  // 剖切面（前墙被切的板边示意）
+  for (const x of colX) pb.boxC(0.4, 0.06, 0.36, x, FY + 1.03, z1 - 0.1, mats.dark)
+  // 室外踏步 + 散水
+  pb.add(uvBox(3.8, 0.15, 1.4, 1), mats.concTop, x1 + 0.7, 0.075, 2.1)
+
+  // ---------- 空气总管（后墙侧，包岩棉外护）+ 出机房 ----------
+  const HY = 3.6, HZ = z0 + 1.2, HR = 0.38
+  pipeRun(pb, [[x0 + 2.0, HY, HZ], [x1 - 1.2, HY, HZ], [x1 + 1.5, HY, HZ], [x1 + 1.5, 0.9, HZ], [x1 + 5, 0.9, HZ]], HR, L.insul, { flangeEvery: 4 })
+  flange(pb, new THREE.Vector3(x0 + 2.0, HY, HZ), new THREE.Vector3(1, 0, 0), HR, L.insul)
+  pb.add(new THREE.SphereGeometry(HR * 1.02, 16, 10, 0, Math.PI), L.insul, x0 + 2.0, HY, HZ, 0, -Math.PI / 2, 0)
+  for (let x = x0 + 3; x < x1 - 1; x += 3) { pb.box(0.2, HY - HR - FY, 0.2, x, FY, HZ, L.frame); pb.boxC(0.8, 0.12, 0.25, x, HY - HR - 0.06, HZ, L.frame) }
+  pb.box(0.9, 0.6, 1.0, x1 + 1.5, 0, HZ, mats.conc)
+  // 总管电动调节阀 + 流量计（出机房前）
+  pb.add(new THREE.CylinderGeometry(HR * 1.3, HR * 1.3, 0.25, 24), mats.dark, x1 - 2.4, HY, HZ, 0, 0, Math.PI / 2)
+  pb.add(new THREE.BoxGeometry(0.5, 0.5, 0.45), mats.actuator, x1 - 2.4, HY + 0.75, HZ)
+  pb.add(new THREE.CylinderGeometry(HR * 1.15, HR * 1.15, 0.6, 24), mats.ss, x1 - 3.8, HY, HZ, 0, 0, Math.PI / 2)
+  pb.add(new THREE.BoxGeometry(0.3, 0.25, 0.2), mats.cabinet, x1 - 3.8, HY + 0.6, HZ)
+  // 气流指示（总管外半透明流向箭头套管）
+  const arrowTex = canvasTex(256, 64, (g, w, h) => {
+    g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(80,220,255,0.95)'
+    for (let x = 0; x < w; x += 64) { g.beginPath(); g.moveTo(x + 10, 14); g.lineTo(x + 40, 32); g.lineTo(x + 10, 50); g.lineTo(x + 20, 32); g.closePath(); g.fill() }
+  }, false)
+  arrowTex.repeat.set(10, 2)
+  const flowG = new THREE.CylinderGeometry(HR + 0.04, HR + 0.04, x1 - 1.2 - (x0 + 2.0), 20, 1, true)
+  // 圆柱 UV：u 绕周向，v 沿轴向 → 旋转贴图使箭头沿轴
+  arrowTex.rotation = Math.PI / 2; arrowTex.center.set(0.5, 0.5)
+  const flow = new THREE.Mesh(flowG, new THREE.MeshBasicMaterial({ map: arrowTex, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }))
+  flow.rotation.z = Math.PI / 2; flow.position.set((x0 + 2.0 + x1 - 1.2) / 2, HY, HZ); flow.renderOrder = 4; flow.userData.noPick = true
+  group.add(flow)
+
+  // ---------- 磁悬浮鼓风机 ×5 ----------
+  const BX = [-8.4, -4.6, -0.8, 3.0, 6.8], BW = 1.45, BD = 2.3, BH = 1.95, BZ = -0.2
+  const blowers = []
+  BX.forEach((bx, i) => {
+    const g = new THREE.Group(); g.name = `blower-${i + 1}`
+    const b = new PartBuilder()
+    const zb = BZ
+    // 底座
+    b.add(new THREE.BoxGeometry(BW + 0.1, 0.12, BD + 0.1), L.grille, bx, FY + 0.06, zb)
+    // 机柜（圆角箱体）
+    b.add(roundedBoxGeo(BW, BH - 0.12, BD, 0.05), L.body, bx, FY + 0.12 + (BH - 0.12) / 2, zb)
+    // 顶部蓝色饰带 + 前门分缝
+    b.add(new THREE.BoxGeometry(BW + 0.02, 0.12, BD + 0.02), L.accent, bx, FY + BH - 0.32, zb)
+    b.add(new THREE.BoxGeometry(BW + 0.02, 0.05, BD + 0.02), L.accent, bx, FY + 0.32, zb)
+    b.add(new THREE.BoxGeometry(0.012, BH - 0.7, 0.01), L.grille, bx, FY + 0.35 + (BH - 0.7) / 2, zb + BD / 2 + 0.005)
+    // HMI 触摸屏 + 急停 + 电源开关
+    b.add(new THREE.BoxGeometry(0.42, 0.3, 0.03), L.grille, bx - 0.3, FY + 1.35, zb + BD / 2 + 0.015)
+    b.add(new THREE.BoxGeometry(0.36, 0.24, 0.01), M.screen, bx - 0.3, FY + 1.35, zb + BD / 2 + 0.032)
+    b.add(new THREE.CylinderGeometry(0.035, 0.04, 0.03, 14), L.accent, bx + 0.05, FY + 1.35, zb + BD / 2 + 0.02, Math.PI / 2, 0, 0)
+    b.add(new THREE.BoxGeometry(0.12, 0.16, 0.04), L.grille, bx + 0.35, FY + 1.3, zb + BD / 2 + 0.02)
+    // 进风过滤百叶（两侧）+ 冷却风百叶（前门下部）
+    for (const s of [-1, 1]) {
+      b.add(new THREE.BoxGeometry(0.02, 0.9, 1.4), L.grille, bx + s * (BW / 2 + 0.01), FY + 0.95, zb - 0.2)
+      for (let k = 0; k < 9; k++) b.boxC(0.03, 0.03, 1.36, bx + s * (BW / 2 + 0.025), FY + 0.55 + k * 0.1, zb - 0.2, L.body)
+    }
+    vents(b, bx, FY + 0.42, zb + BD / 2 + 0.012, BW * 0.75, 0.42, 6, L.grille, 'z')
+    // 顶部：冷却风扇格栅（风扇单独旋转）、放空消音器、出风口锥管
+    b.add(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 24), L.grille, bx, FY + BH + 0.02, zb + 0.55)
+    b.add(new THREE.TorusGeometry(0.36, 0.025, 6, 24), L.body, bx, FY + BH + 0.05, zb + 0.55, Math.PI / 2, 0, 0)
+    b.add(new THREE.CylinderGeometry(0.16, 0.16, 0.55, 16), L.body, bx + 0.45, FY + BH + 0.28, zb + 0.05)
+    b.add(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), L.grille, bx + 0.45, FY + BH + 0.58, zb + 0.05)
+    b.add(new THREE.CylinderGeometry(0.2, 0.28, 0.35, 20), L.grille, bx, FY + BH + 0.17, zb - 0.7)
+    // 铭牌
+    b.add(new THREE.BoxGeometry(0.3, 0.12, 0.01), L.accent, bx + 0.35, FY + 1.65, zb + BD / 2 + 0.01)
+    b.build(g)
+    // 冷却风扇叶
+    const fan = new THREE.Mesh(fanGeo(0.3, 5), new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.5, metalness: 0.4 }))
+    fan.position.set(bx, FY + BH + 0.06, zb + 0.55); fan.userData.noPick = true; g.add(fan)
+    // 状态灯
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), lampMat(statusColor.run))
+    lamp.position.set(bx - 0.55, FY + BH + 0.08, zb + BD / 2 - 0.15); lamp.userData.noPick = true; g.add(lamp)
+    group.add(g); blowers.push({ g, fan, lamp, standby: i === BX.length - 1, ang: i })
+    equip.push({ key: `blower-${i + 1}`, category: '鼓风机', object: g, label: `${i + 1}# 磁悬浮鼓风机${i === BX.length - 1 ? '（备用）' : ''}` })
+    // 出口管：锥管 -> 软接头 -> 止回阀 -> 电动蝶阀 -> 弯头 -> 总管
+    const px = bx, pz = zb - 0.7, py0 = FY + BH + 0.35
+    pipeRun(pb, [[px, py0, pz], [px, HY + 1.0, pz], [px, HY + 1.0, HZ], [px, HY + HR * 0.6, HZ]], 0.2, L.insul, { flanges: false })
+    pb.add(new THREE.CylinderGeometry(0.24, 0.24, 0.22, 20), mats.black, px, py0 + 0.25, pz)                       // 软接头
+    pb.add(new THREE.CylinderGeometry(0.27, 0.27, 0.12, 20), mats.dark, px, py0 + 0.75, pz)                        // 止回阀
+    pb.add(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 20), mats.dark, px, py0 + 1.25, pz)                        // 蝶阀
+    pb.add(new THREE.BoxGeometry(0.3, 0.26, 0.24), mats.actuator, px + 0.38, py0 + 1.25, pz)
+    pb.add(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 8), mats.steel, px + 0.2, py0 + 1.25, pz, 0, 0, Math.PI / 2)
+    pb.add(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 10), mats.dark, px - 0.24, py0 + 0.95, pz, 0, 0, Math.PI / 2)  // 压力表接口
+    pb.add(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 16), mats.cabinet, px - 0.31, py0 + 0.95, pz, 0, 0, Math.PI / 2)
+    // 电缆桥架落线
+    pb.boxC(0.3, 0.08, BD * 0.6, bx - 0.5, 5.6, zb - 0.2, L.frame)
+    pb.boxC(0.12, 5.6 - FY - BH, 0.08, bx - 0.5, (5.6 + FY + BH) / 2, zb - 0.9, L.frame)
+    // 检修区地面黄框
+    for (const s of [-1, 1]) { pb.boxC(0.06, 0.012, BD + 0.9, bx + s * (BW / 2 + 0.45), FY + 0.025, zb + 0.1, M.floorLine); pb.boxC(BW + 0.96, 0.012, 0.06, bx, FY + 0.025, zb + 0.1 + s * (BD / 2 + 0.45), M.floorLine) }
+  })
+  // 电缆桥架主线
+  pb.boxC(BX[BX.length - 1] - BX[0] + 2, 0.1, 0.5, (BX[0] + BX[BX.length - 1]) / 2 - 0.5, 5.6, -0.2 - 0.0, L.frame)
+
+  // ---------- 控制柜（-X 端：变频/MCC/PLC） ----------
+  for (let k = 0; k < 6; k++) {
+    const z = -3.6 + k * 0.85
+    pb.add(uvBox(0.65, 2.2, 0.8, 1), mats.cabinet, x0 + 0.8, FY + 1.1, z)
+    pb.boxC(0.02, 1.9, 0.72, x0 + 1.13, FY + 1.15, z, mats.cabinet)
+    pb.boxC(0.02, 0.02, 0.6, x0 + 1.15, FY + 2.0, z, L.grille)
+    pb.boxC(0.03, 0.12, 0.03, x0 + 1.15, FY + 1.2, z + 0.28, mats.ss)
+    if (k === 2) pb.boxC(0.01, 0.22, 0.32, x0 + 1.15, FY + 1.6, z, M.screen)
+    else for (let j = 0; j < 3; j++) pb.add(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 10), mats.dark, x0 + 1.15, FY + 1.6, z - 0.15 + j * 0.15, 0, 0, Math.PI / 2)
+  }
+  pb.boxC(0.8, 0.1, 5.4, x0 + 0.8, FY + 2.3, -1.45, L.frame)
+  // 绝缘胶垫
+  pb.boxC(1.0, 0.015, 5.2, x0 + 1.7, FY + 0.02, -1.45, mats.black)
+  const mainLamp = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), lampMat(statusColor.run))
+  mainLamp.position.set(x0 + 0.8, FY + 2.48, -1.45); mainLamp.userData.noPick = true; group.add(mainLamp)
+
+  // ---------- 轴流排风机（+X 墙上部）与进风百叶（后墙下部） ----------
+  const wallFans = []
+  for (const z of [-3.6, -1.4]) {
+    const fg = new THREE.Group(); fg.name = `exhaust-fan-${wallFans.length + 1}`
+    const f = new PartBuilder()
+    f.add(new THREE.CylinderGeometry(0.5, 0.5, 0.35, 24, 1, true), L.frame, x1 - 0.3, 5.6, z, 0, 0, Math.PI / 2)
+    f.add(new THREE.BoxGeometry(0.06, 1.15, 1.15), L.frame, x1 - 0.12, 5.6, z)
+    f.add(new THREE.CylinderGeometry(0.12, 0.12, 0.3, 14), L.frame, x1 - 0.32, 5.6, z, 0, 0, Math.PI / 2)
+    f.build(fg)
+    const blade = new THREE.Mesh(fanGeo(0.45, 6), new THREE.MeshStandardMaterial({ color: 0x9aa5b1, roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide }))
+    blade.rotation.z = Math.PI / 2; blade.position.set(x1 - 0.45, 5.6, z); blade.userData.noPick = true
+    const spin = new THREE.Group(); spin.position.copy(blade.position); blade.position.set(0, 0, 0); spin.add(blade); fg.add(spin)
+    group.add(fg); wallFans.push(spin)
+    equip.push({ key: fg.name, category: '风机', object: fg, label: '轴流排风机' })
+  }
+  for (let x = x0 + 3; x < x1 - 2; x += 6) {
+    pb.boxC(1.6, 0.9, 0.05, x, FY + 1.7, z0 + 0.04, L.grille)
+    for (let k = 0; k < 6; k++) pb.boxC(1.56, 0.04, 0.08, x, FY + 1.33 + k * 0.15, z0 + 0.0, L.panel)
+  }
+
+  // ---------- 检修单梁起重机（沿 X 行走） ----------
+  const crane = new THREE.Group(); crane.name = 'crane'
+  {
+    const c = new PartBuilder(), cy = 6.2
+    c.boxC(0.4, 0.5, D - 0.8, 0, cy, 0, mats.yellow)
+    for (const s of [-1, 1]) c.boxC(1.4, 0.4, 0.4, 0, cy, s * (D / 2 - 0.6), mats.yellow)
+    c.boxC(0.6, 0.5, 0.6, 0, cy - 0.5, -0.2, mats.dark)
+    c.add(new THREE.CylinderGeometry(0.15, 0.15, 0.6, 14), mats.dark, 0, cy - 0.5, -0.2, Math.PI / 2, 0, 0)
+    c.add(new THREE.CylinderGeometry(0.012, 0.012, 2.2, 6), mats.dark, 0, cy - 1.85, -0.2)
+    c.add(new THREE.TorusGeometry(0.1, 0.03, 6, 12, Math.PI * 1.5), mats.yellow, 0, cy - 3.0, -0.2)
+    c.build(crane); group.add(crane)
+    for (const s of [-1, 1]) {
+      pb.boxC(W - 0.6, 0.3, 0.3, 0, cy - 0.35, s * (D / 2 - 0.6), L.frame)
+      for (const x of colX) pb.boxC(0.4, 0.15, 0.4, x, cy - 0.57, s * (D / 2 - 0.45), L.frame)
+    }
+  }
+  crane.position.x = x0 + 3.2
+
+  group.add(signBoards([{ text: '鼓风机房', x: 0, y: EH + 0.35, z: z1 - 0.02, w: 5, h: 0.9, bg: '#1d5fbf' }]))
+
+  pb.build(group)
+  if (opts.scale) group.scale.setScalar(opts.scale)
+  group.userData.size = meta.size
+  group.userData.labelAnchor = new THREE.Vector3(0, RH + 1.2, 0)
+  group.userData.equip = equip
+  let status = opts.status || 'run'
+  const unitState = i => {
+    const b = blowers[i]
+    if (status === 'run') return b.standby ? 'idle' : 'run'
+    if (status === 'fault') return i === 1 ? 'fault' : (b.standby ? 'run' : 'run')   // 2# 故障，备用机自动投入
+    return status
+  }
+  group.userData.setStatus = s => {
+    status = s
+    blowers.forEach((b, i) => setLamp(b.lamp, unitState(i)))
+    setLamp(mainLamp, s)
+  }
+  group.userData.setStatus(status)
+  group.userData.animate = (t, dt, st) => {
+    if (st && st !== status) group.userData.setStatus(st)
+    const k = runK(status)
+    blowers.forEach((b, i) => {
+      const us = unitState(i), kk = runK(us) >= 1 ? 1 : 0
+      b.ang += dt * 14 * kk; b.fan.rotation.y = b.ang
+      b.g.position.y = kk ? Math.sin(t * 90 + i) * 0.0015 : 0
+      b.lamp.visible = us === 'fault' ? Math.floor(t * 3) % 2 === 0 : true
+    })
+    for (const f of wallFans) f.rotation.x += dt * 10 * (k > 0 || status === 'fault' ? 1 : 0)
+    const kf = status === 'maint' ? 0 : status === 'idle' ? 0.4 : 1
+    arrowTex.offset.x = -t * 0.6 * kf
+    flow.visible = kf > 0
+    flow.material.opacity = 0.35 + 0.5 * kf
+    mainLamp.visible = status === 'fault' ? Math.floor(t * 2.5) % 2 === 0 : true
+    crane.position.x = x0 + 3.2 + (status === 'maint' ? (Math.sin(t * 0.25) * 0.5 + 0.5) * 10 : 0)
+  }
+  return group
+}
+
+// 扇叶几何（绕 Y 轴旋转）
+function fanGeo(r, n) {
+  const list = []
+  for (let i = 0; i < n; i++) {
+    const b = new THREE.BoxGeometry(r * 0.85, 0.015, r * 0.32); b.translate(r * 0.5, 0, 0); b.rotateX(0.35); b.rotateY(i * Math.PI * 2 / n)
+    list.push(b.toNonIndexed())
+  }
+  const h = new THREE.CylinderGeometry(r * 0.18, r * 0.18, 0.06, 14); list.push(h.toNonIndexed())
+  for (const g of list) for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k)
+  return mergeGeometries(list)
+}

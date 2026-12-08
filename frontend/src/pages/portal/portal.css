@@ -1,0 +1,74 @@
+/* 门户：1:1 移植 demo-design/ui/portal.html + common.css，全部限定在 .pt 下避免污染全局 */
+.pt{position:absolute;inset:0;overflow:hidden;background:#010a1c;color:#cfe8ff}
+.pt canvas.pt-bg{position:absolute;inset:0;z-index:0}
+.pt .pt-vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 55%,rgba(0,90,200,.28) 0%,rgba(1,10,28,0) 55%),radial-gradient(ellipse at 50% 120%,rgba(0,180,255,.25),transparent 60%);z-index:1;pointer-events:none}
+.pt .pt-floor{position:absolute;left:-50%;right:-50%;bottom:-120px;height:520px;z-index:1;transform:perspective(600px) rotateX(72deg);background-image:linear-gradient(rgba(0,200,255,.22) 1px,transparent 1px),linear-gradient(90deg,rgba(0,200,255,.22) 1px,transparent 1px);background-size:60px 60px;animation:pt-floor 4s linear infinite;-webkit-mask-image:linear-gradient(to top,#000 30%,transparent);mask-image:linear-gradient(to top,#000 30%,transparent);pointer-events:none}
+@keyframes pt-floor{to{background-position:0 60px}}
+.pt .pt-scan{position:absolute;left:0;right:0;height:180px;z-index:2;background:linear-gradient(to bottom,transparent,rgba(0,220,255,.06),transparent);animation:pt-scan 6s linear infinite;pointer-events:none}
+@keyframes pt-scan{from{top:-200px}to{top:1080px}}
+
+/* 顶栏 */
+.pt-hd{position:absolute;top:0;left:0;right:0;height:96px;z-index:10}
+.pt-hd svg.hbar{position:absolute;inset:0;pointer-events:none}
+.pt-hd .title{position:absolute;top:14px;left:0;right:0;text-align:center;font-size:40px;font-weight:900;letter-spacing:6px;background:linear-gradient(180deg,#fff 20%,#7fd4ff 60%,#2b8cff);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 12px rgba(0,170,255,.7));pointer-events:none}
+.pt-hd .subtitle{position:absolute;top:66px;left:0;right:0;text-align:center;font-size:12px;letter-spacing:8px;color:#58b7ff;opacity:.8;pointer-events:none}
+.pt-hd .hl{position:absolute;left:40px;top:28px;font-size:16px;color:#8fd0ff;display:flex;gap:22px;align-items:center}
+.pt-hd .hl b{font-family:monospace;font-size:24px;color:#fff;letter-spacing:2px}
+.pt-hd .hr{position:absolute;right:40px;top:26px;display:flex;gap:18px;align-items:center;font-size:15px}
+.pt-chip{border:1px solid rgba(0,180,255,.5);background:rgba(0,60,140,.35);padding:7px 14px;border-radius:3px;box-shadow:inset 0 0 12px rgba(0,160,255,.35);position:relative;white-space:nowrap;color:#cfe8ff;font-size:15px;cursor:pointer;font-family:inherit}
+.pt-chip:hover{border-color:#3ff2ff;color:#fff;box-shadow:inset 0 0 16px rgba(0,220,255,.55)}
+select.pt-chip{appearance:none;-webkit-appearance:none;padding-right:28px;background:rgba(0,60,140,.35) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%23cfe8ff'/></svg>") no-repeat right 10px center;outline:none}
+select.pt-chip option{background:#03163a;color:#cfe8ff}
+.pt-chip .badge{position:absolute;top:-8px;right:-8px;background:#ff4d4f;color:#fff;border-radius:10px;font-size:11px;padding:1px 6px;box-shadow:0 0 8px #ff4d4f}
+.pt-user{position:relative}
+.pt-menu{position:absolute;right:0;top:42px;min-width:160px;background:rgba(2,24,60,.97);border:1px solid rgba(0,200,255,.6);z-index:30;padding:6px 0;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.pt-menu div{padding:8px 16px;font-size:14px;cursor:pointer;white-space:nowrap}
+.pt-menu div.info{color:#6f9cc8;font-size:12px;cursor:default}
+.pt-menu div:not(.info):hover{background:rgba(0,140,255,.25);color:#fff}
+
+/* 侧边装饰 */
+.pt-side{position:absolute;top:120px;bottom:90px;width:120px;z-index:3;height:870px}
+.pt-side.l{left:20px}.pt-side.r{right:20px;transform:scaleX(-1)}
+
+/* 舞台 */
+.pt-stage{position:absolute;inset:0;z-index:5}
+.pt .disc{position:absolute;left:50%;top:640px;border-radius:50%;transform:translate(-50%,-50%) perspective(900px) rotateX(70deg)}
+.pt .d1{width:1180px;height:1180px;border:2px solid rgba(0,170,255,.35);box-shadow:0 0 40px rgba(0,150,255,.25) inset}
+.pt .d2{width:900px;height:900px;border:6px dashed rgba(0,200,255,.35);animation:pt-spin 40s linear infinite}
+.pt .d3{width:640px;height:640px;border:2px solid rgba(80,220,255,.6);background:radial-gradient(circle,rgba(0,150,255,.35),rgba(0,60,160,.05) 60%,transparent 70%);box-shadow:0 0 60px rgba(0,180,255,.5)}
+.pt .d4{width:460px;height:460px;border:14px solid transparent;border-top-color:rgba(63,240,255,.7);border-bottom-color:rgba(63,240,255,.35);animation:pt-spin 8s linear infinite reverse}
+.pt .d5{width:300px;height:300px;border:2px dotted rgba(180,240,255,.8);animation:pt-spin 14s linear infinite}
+@keyframes pt-spin{from{transform:translate(-50%,-50%) perspective(900px) rotateX(70deg) rotate(0)}to{transform:translate(-50%,-50%) perspective(900px) rotateX(70deg) rotate(360deg)}}
+.pt .beam{position:absolute;left:50%;top:300px;width:220px;height:340px;transform:translateX(-50%);background:linear-gradient(to top,rgba(0,200,255,.45),rgba(0,200,255,0));clip-path:polygon(30% 0,70% 0,100% 100%,0 100%);animation:pt-beam 3s ease-in-out infinite;filter:blur(2px)}
+@keyframes pt-beam{50%{opacity:.5}}
+.pt .core{position:absolute;left:50%;top:470px;transform:translateX(-50%);width:380px;text-align:center;animation:pt-float 4s ease-in-out infinite;z-index:5}
+@keyframes pt-float{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,-12px)}}
+.pt .hex{width:170px;height:190px;margin:0 auto;position:relative}
+.pt .hex svg{position:absolute;inset:0}
+.pt .core .lab{font-size:28px;font-weight:900;letter-spacing:4px;color:#fff;text-shadow:0 0 16px #00c8ff,0 0 30px #0080ff;margin-top:6px}
+.pt .core .en{font-size:11px;letter-spacing:4px;color:#5fc8ff}
+.pt .orbit{position:absolute;left:50%;top:95px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:#fff;box-shadow:0 0 12px 4px #3ff;offset-path:path('M -120 0 A 120 36 0 1 0 120 0 A 120 36 0 1 0 -120 0');animation:pt-orb 4s linear infinite}
+.pt .orbit.b{animation-delay:-2s;background:#7ff}
+@keyframes pt-orb{from{offset-distance:0%}to{offset-distance:100%}}
+.pt svg.links{position:absolute;inset:0;z-index:4;pointer-events:none}
+
+/* 一级入口节点 */
+.pt .node{position:absolute;width:260px;margin-left:-130px;text-align:center;z-index:6;cursor:pointer}
+.pt .ped{position:relative;width:200px;height:200px;margin:0 auto}
+.pt .ring{position:absolute;left:50%;bottom:10px;border-radius:50%;transform:translateX(-50%) perspective(500px) rotateX(72deg)}
+.pt .r1{width:200px;height:200px;border:2px solid rgba(0,200,255,.7);background:radial-gradient(circle,rgba(0,170,255,.55),rgba(0,80,200,.1) 60%,transparent 70%);box-shadow:0 0 30px rgba(0,180,255,.7)}
+.pt .r2{width:150px;height:150px;border:5px dashed rgba(120,240,255,.8);animation:pt-rs 6s linear infinite}
+@keyframes pt-rs{from{transform:translateX(-50%) perspective(500px) rotateX(72deg) rotate(0)}to{transform:translateX(-50%) perspective(500px) rotateX(72deg) rotate(360deg)}}
+.pt .ico{position:absolute;left:50%;top:20px;width:112px;height:112px;margin-left:-56px;display:flex;align-items:center;justify-content:center;color:#bff4ff;background:linear-gradient(160deg,rgba(40,150,255,.55),rgba(0,40,120,.6));clip-path:polygon(25% 3%,75% 3%,100% 50%,75% 97%,25% 97%,0 50%);animation:pt-bob 3s ease-in-out infinite;filter:drop-shadow(0 0 12px #00b4ff);transition:filter .2s}
+.pt .ico:before{content:"";position:absolute;inset:3px;clip-path:polygon(25% 3%,75% 3%,100% 50%,75% 97%,25% 97%,0 50%);background:linear-gradient(160deg,rgba(10,60,150,.9),rgba(2,20,60,.95));z-index:-1}
+.pt .ico svg{filter:drop-shadow(0 0 6px #4ff);position:relative}
+@keyframes pt-bob{50%{transform:translateY(-10px)}}
+.pt .light{position:absolute;left:50%;bottom:30px;width:90px;height:110px;margin-left:-45px;background:linear-gradient(to top,rgba(0,220,255,.5),transparent);clip-path:polygon(20% 0,80% 0,100% 100%,0 100%)}
+.pt .nname{font-size:30px;font-weight:800;letter-spacing:6px;color:#fff;text-shadow:0 0 14px #09f;margin-top:-6px}
+.pt .nen{font-size:11px;letter-spacing:3px;color:#5ab8ff;margin:2px 0 8px}
+.pt .node.off{filter:grayscale(.85) brightness(.75);cursor:not-allowed}
+.pt .node.off .tag{display:inline-block;font-size:12px;color:#ffd27a;border:1px solid #ffb84d;padding:2px 10px;border-radius:10px;background:rgba(120,80,0,.3);line-height:normal}
+.pt .node:not(.off):hover .ico{filter:drop-shadow(0 0 24px #3ff)}
+.pt .node:not(.off):hover .nname{color:#bff8ff;text-shadow:0 0 20px #3ff}
+.pt .node .sub{font-size:12px;color:#6fa8d8;letter-spacing:1px;opacity:0;transition:opacity .2s;height:16px}
+.pt .node:not(.off):hover .sub{opacity:1}

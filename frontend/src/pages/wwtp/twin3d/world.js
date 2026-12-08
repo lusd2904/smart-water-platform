@@ -1,0 +1,536 @@
+// 污水厂三维孪生世界：渲染器/灯光/天空/相机/控制器、模型动态加载与占位兜底、厂区总图装配、工艺管线流动、
+// 拾取（悬停高亮/点击选中，单元与设备两级）、HTML 标签避让、视角预设、自动巡检漫游、状态光环/告警闪烁、性能与 dispose 清理
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { makePlan, arrange, connections, ZONES, TYPE_NAME } from './layout.js'
+import { buildSite, buildOffice, buildPowerRoom } from './site.js'
+import { buildPlaceholder } from './placeholder.js'
+import { FlowLines, routeOf } from './flow.js'
+import { LabelLayer } from './labelLayer.js'
+
+const MODS = import.meta.glob('./models/*.js')
+const modCache = {}
+export function loadModel(type) {
+  const k = `./models/${type}.js`
+  if (!MODS[k]) return Promise.resolve(null)
+  return (modCache[type] ||= MODS[k]().then(m => (typeof m.build === 'function' ? m : null)).catch(e => { console.warn('[twin3d] 模型加载失败', type, e); delete modCache[type]; return null }))
+}
+export const availableModels = () => Object.keys(MODS).map(k => k.replace('./models/', '').replace('.js', '')).filter(t => !t.startsWith('_'))
+
+export const ST_COLOR = { run: 0x22d39a, idle: 0xfb923c, maint: 0x3b9cff, fault: 0xff4d4f, sel: 0x3ff2ff }
+export const VIEW_NAMES = { all: '全景', ...ZONES }
+const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+const DEV_ST = { running: 'run', stopped: 'idle', maintain: 'maint', fault: 'fault' }
+
+export class TwinWorld {
+  constructor(host, { plant, units, onEvent = () => {} }) {
+    this.host = host; this.plant = plant; this.units = units; this.emit = onEvent
+    this.items = []; this.byUnit = new Map(); this.unitStat = new Map(); this.labelsOn = true; this.flowOn = true
+    this.hovered = null; this.selected = null; this.selEquip = null; this.t = 0; this.disposed = false
+    this.tintCache = new Map(); this.panelInset = { unit: 350, equip: 470 }; this.unitLabels = new Map(); this.equipLabels = []; this.faultMarks = []
+    this.initRenderer()
+  }
+
+  // ---------- 渲染器 / 场景 ----------
+  initRenderer() {
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    try {
+      const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info')
+      const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''
+      this.lowGpu = /swiftshader|llvmpipe|software/i.test(name)
+    } catch (e) { this.lowGpu = false }
+    r.setPixelRatio(this.lowGpu ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.02
+    r.shadowMap.enabled = true; r.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
+    r.domElement.className = 't3-canvas'
+    // 软件渲染：阴影只在场景装配后烘一次（静态阴影），降低帧率，保证可交互
+    if (this.lowGpu) r.shadowMap.autoUpdate = false
+    const scene = this.scene = new THREE.Scene()
+    this.skyTex = skyTexture(); scene.background = this.skyTex
+    scene.fog = new THREE.Fog(0xb9cfe3, 380, 1100)
+    const pm = new THREE.PMREMGenerator(r); this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose()
+    scene.environment = this.envTex; scene.environmentIntensity = 0.5
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 3000)
+    scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x8a8f7a, 0.95))
+    const sun = this.sun = new THREE.DirectionalLight(0xfff3e0, 2.6); sun.castShadow = true
+    sun.shadow.mapSize.set(this.lowGpu ? 2048 : 4096, this.lowGpu ? 2048 : 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05
+    scene.add(sun, sun.target)
+    const fill = new THREE.DirectionalLight(0xd9e8ff, 0.55); fill.position.set(-200, 160, -120); scene.add(fill)
+    this.labels = new LabelLayer()
+    this.host.appendChild(r.domElement); this.host.appendChild(this.labels.el)
+    this.raycaster = new THREE.Raycaster()
+  }
+
+  // ---------- 场景装配 ----------
+  async build() {
+    const plan = makePlan(this.units, this.plant)
+    const types = [...new Set(plan.map(it => it.type).filter(t => t !== 'office' && t !== 'power_room'))]
+    let done = 0
+    this.emit('progress', { done, total: types.length })
+    const mods = {}
+    await Promise.all(types.map(t => loadModel(t).then(m => { mods[t] = m; this.emit('progress', { done: ++done, total: types.length }) })))
+    if (this.disposed) return
+    this.modelStat = { real: types.filter(t => mods[t]), placeholder: types.filter(t => !mods[t]) }
+    // 辅助建筑归属：鼓风机房 → 生物池单元，加药间 → 高效沉淀/消毒单元（设备台账中鼓风机、加药装置挂在这些单元下）
+    const firstOf = ts => plan.find(it => !it.aux && ts.includes(it.type))
+    const bio = firstOf(['aao_tank', 'ifas_tank', 'ags_reactor', 'mbr_tank'])
+    const dos = firstOf(['high_eff_sed', 'hypo_disinfect', 'deep_bed_filter', 'uv_channel'])
+    for (const it of plan) {
+      if (it.type === 'blower_house' && bio) { it.unitId = bio.unitId; it.unit = bio.unit; it.order = bio.order }
+      if (it.type === 'dosing_house' && dos) { it.unitId = dos.unitId; it.unit = dos.unit; it.order = dos.order }
+    }
+    // 构建模型（失败兜底占位）
+    for (const it of plan) {
+      const opts = { id: it.key, name: it.name, status: 'run', code: it.unit?.code || it.type, variant: it.variant }
+      let obj = null
+      try {
+        if (it.type === 'office') obj = buildOffice(opts)
+        else if (it.type === 'power_room') obj = buildPowerRoom(opts)
+        else if (mods[it.type]) obj = mods[it.type].build(opts)
+      } catch (e) { console.warn('[twin3d] 模型构建失败，使用占位', it.type, e); obj = null }
+      if (!obj || !obj.isObject3D) obj = buildPlaceholder(it.type, opts)
+      obj.traverse(o => { if (o.isMesh && o.castShadow === false && !o.material?.transparent) o.castShadow = true })
+      obj.updateMatrixWorld(true)
+      const box = new THREE.Box3()
+      obj.traverse(o => { if ((o.isMesh || o.isInstancedMesh) && !o.userData.noPick && o.geometry) { o.geometry.computeBoundingBox?.(); const b = o.geometry.boundingBox; if (b) box.union(b.clone().applyMatrix4(o.matrixWorld)) } })
+      if (box.isEmpty()) box.setFromObject(obj)
+      const sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3())
+      it.obj = obj; it.fp = { w: Math.max(4, sz.x), d: Math.max(4, sz.z) }; it.off = c; it.h = box.max.y
+      it.status = 'run'
+      obj.userData.__item = it
+    }
+    const L = this.L = arrange(plan, it => it.fp)
+    this.items = L.items
+    for (const it of this.items) {
+      it.obj.position.set(it.x - it.off.x, 0, it.z - it.off.z)
+      this.scene.add(it.obj); it.obj.updateMatrixWorld(true)
+      it.box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(it.x, it.h / 2, it.z), new THREE.Vector3(it.w, it.h, it.d))
+      if (it.unitId != null) { if (!this.byUnit.has(it.unitId)) this.byUnit.set(it.unitId, []); this.byUnit.get(it.unitId).push(it) }
+      // 可点击设备
+      const eq = Array.isArray(it.obj.userData.equip) ? it.obj.userData.equip : []
+      it.equip = eq.filter(e => e && e.object && e.object.isObject3D).map((e, i) => ({ ...e, item: it, i }))
+      it.equip.forEach(e => { e.object.userData.__equip = e })
+      this.addRing(it)
+    }
+    // 出水口位置（东侧，最后一个水线单元）
+    const waterItems = this.items.filter(it => it.water)
+    const last = waterItems.sort((a, b) => b.x - a.x)[0]
+    L.outfall = { z: last ? last.z : 0 }
+    this.site = buildSite(L, this.plant?.name); this.scene.add(this.site)
+    // 工艺管线
+    this.flow = new FlowLines()
+    for (const c of connections(this.items)) this.flow.add(c.kind, routeOf(c, L))
+    const first = this.items.filter(it => it.water && !it.aux).sort((a, b) => a.order - b.order || a.x - b.x)[0]
+    if (first) this.flow.add('water', [[L.bounds.x0 - 20, first.z], [first.x - first.w / 2, first.z]])
+    if (last) this.flow.add('water', [[last.x + last.w / 2, last.z], [L.bounds.x1 + 6, last.z]])
+    this.scene.add(this.flow.group)
+    this.fitShadow()
+    this.buildViews()
+    this.buildLabels()
+    this.mount()
+    this.setView('all', true)
+    this.renderer.shadowMap.needsUpdate = true
+    if (typeof window !== 'undefined') window.__twin3d = this
+    this.emit('ready', { models: this.modelStat, items: this.items.length })
+  }
+  addRing(it) {
+    const round = it.type === 'circular_clarifier'
+    const mat = new THREE.MeshBasicMaterial({ color: ST_COLOR.run, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide })
+    let geo
+    if (round) { const r = Math.max(it.w, it.d) / 2; geo = new THREE.RingGeometry(r + 1.2, r + 2.0, 72) }
+    else {
+      const hw = it.w / 2 + 2.2, hd = it.d / 2 + 2.2, s = rr(hw, hd, 2.5); s.holes.push(rr(hw - 0.8, hd - 0.8, 1.8)); geo = new THREE.ShapeGeometry(s, 8)
+    }
+    const ring = new THREE.Mesh(geo, mat); ring.rotation.x = -Math.PI / 2; ring.position.set(it.x, 0.22, it.z); ring.renderOrder = 3; ring.userData.noPick = true
+    it.ring = ring; it.ringMat = mat; this.scene.add(ring)
+    if (it.type === 'office' || it.type === 'power_room') ring.visible = false
+  }
+  fitShadow() {
+    const B = this.L.bounds, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = Math.max(B.x1 - B.x0, B.z1 - B.z0) / 2 + 30
+    const s = this.sun; s.position.set(cx + R * 0.55, R * 1.4, cz + R * 0.75); s.target.position.set(cx, 0, cz)
+    Object.assign(s.shadow.camera, { left: -R * 1.05, right: R * 1.05, top: R * 0.9, bottom: -R * 0.9, near: 10, far: R * 4 })
+    s.shadow.camera.updateProjectionMatrix()
+    this.center = new THREE.Vector3(cx, 0, cz); this.radius = R
+  }
+
+  // ---------- 视角 ----------
+  buildViews() {
+    const boxOf = list => { const b = new THREE.Box3(); list.forEach(it => b.union(it.box)); return b }
+    this.views = { all: { box: new THREE.Box3(new THREE.Vector3(this.L.bounds.x0, 0, this.L.bounds.z0), new THREE.Vector3(this.L.bounds.x1, 10, this.L.bounds.z1)), k: 0.6 } }
+    for (const z of Object.keys(ZONES)) { const list = this.items.filter(it => it.zone === z); if (list.length) this.views[z] = { box: boxOf(list), k: 1.0 } }
+  }
+  camFor(box, { dir = [0.28, 0.82, 1], k = 1, minDist = 40, inset = 0 } = {}) {
+    const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3())
+    const aspect = this.size ? this.size.w / this.size.h : 1.6
+    const fov = THREE.MathUtils.degToRad(this.camera.fov)
+    const rx = s.x / 2 / aspect, rz = s.z / 2
+    const r = Math.max(rx, rz * 0.85, s.y * 0.6, 6)
+    const dist = Math.max(minDist, r / Math.tan(fov / 2) * k)
+    const d = new THREE.Vector3(...dir).normalize()
+    const target = new THREE.Vector3(c.x, Math.min(c.y, 2), c.z + s.z * 0.04)
+    // 右侧浮动面板遮挡：把目标点向屏幕右侧平移，使对象落在可见区中部
+    if (inset && this.size) {
+      const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d).normalize().negate()
+      const viewW = 2 * dist * Math.tan(fov / 2) * aspect
+      target.addScaledVector(right, -(inset / 2) / this.size.w * viewW)
+    }
+    return { pos: target.clone().addScaledVector(d, dist), target }
+  }
+  setView(name, instant = false) {
+    const v = this.views?.[name]; if (!v) return
+    this.stopPatrol(); this.currentView = name
+    const { pos, target } = this.camFor(v.box, { k: v.k, dir: name === 'all' ? [0.22, 0.95, 1] : [0.3, 0.85, 1] })
+    this.flyTo(pos, target, instant ? 0 : 1.6)
+    this.emit('view', name)
+  }
+  flyTo(pos, target, dur = 1.5) {
+    if (!this.controls || dur <= 0) { this.camera.position.copy(pos); this._target0 = target.clone(); if (this.controls) this.controls.target.copy(target); this.camera.lookAt(target); this.tween = null; return }
+    this.tween = { t: 0, dur, p0: this.camera.position.clone(), p1: pos.clone(), t0: this.controls.target.clone(), t1: target.clone() }
+  }
+  unitBox(unitId) { const b = new THREE.Box3(); (this.byUnit.get(unitId) || []).forEach(it => b.union(it.box)); return b }
+  flyToUnit(unitId, dur = 1.6) {
+    const list = this.byUnit.get(unitId); if (!list) return
+    const main = list.filter(it => !it.aux); const b = new THREE.Box3(); (main.length ? main : list).forEach(it => b.union(it.box))
+    const { pos, target } = this.camFor(b, { k: 0.85, dir: [0.42, 0.72, 1], minDist: 34, inset: this.panelInset.unit })
+    this.flyTo(pos, target, dur)
+  }
+  flyToEquip(e) {
+    const b = new THREE.Box3().setFromObject(e.object); if (b.isEmpty()) return
+    const sz = b.getSize(new THREE.Vector3()); if (Math.max(sz.x, sz.z) < 6) b.expandByVector(new THREE.Vector3(3, 1, 3))
+    const { pos, target } = this.camFor(b, { k: 1.5, dir: [0.45, 0.62, 1], minDist: 14, inset: this.panelInset.equip })
+    target.y = Math.min((b.min.y + b.max.y) / 2, 4); this.flyTo(pos, target, 1.3)
+  }
+
+  // ---------- 标签 ----------
+  buildLabels() {
+    for (const [unitId, list] of this.byUnit) {
+      const main = list.filter(it => !it.aux); if (!main.length) continue
+      const anchor = new THREE.Vector3(); main.forEach(it => anchor.add(new THREE.Vector3(it.x, 0, it.z))); anchor.multiplyScalar(1 / main.length)
+      anchor.y = Math.max(...main.map(it => it.h)) + 2
+      const it = this.labels.add({ id: 'u' + unitId, anchor, priority: 5, cls: 't3-lb-unit', onClick: () => this.selectUnit(unitId, { fly: true }) })
+      this.unitLabels.set(unitId, it); this.refreshLabel(unitId)
+    }
+    this.auxLabels = this.items.filter(it => it.aux).map(it => {
+      const lb = this.labels.add({ id: it.key, anchor: new THREE.Vector3(it.x, it.h + 1.5, it.z), priority: 1, cls: 't3-lb-aux', html: `<span>${TYPE_NAME[it.type] || it.name}</span>` })
+      return lb
+    })
+  }
+  setStats(stats = [], latest = {}) {
+    this.latest = latest
+    for (const s of stats) this.unitStat.set(s.unitId, s)
+    for (const [unitId, list] of this.byUnit) {
+      const s = this.unitStat.get(unitId), st = s?.status || {}
+      const ust = st.fault > 0 ? 'fault' : st.maintain > 0 ? 'maint' : st.running > 0 ? 'run' : s ? 'idle' : 'run'
+      const mst = st.running > 0 ? 'run' : st.fault > 0 ? 'fault' : st.maintain > 0 ? 'maint' : s ? 'idle' : 'run'
+      for (const it of list) {
+        it.status = ust
+        if (it.modelStatus !== mst) { it.modelStatus = mst; try { it.obj.userData.setStatus?.(mst) } catch (e) { /* 模型状态接口异常时忽略 */ } }
+      }
+      this.refreshLabel(unitId)
+    }
+    this.refreshRings()
+  }
+  keyValue(unitId) {
+    const it = this.byUnit.get(unitId)?.[0]; if (!it) return ''
+    const L = this.latest || {}, f = (v, n) => (v == null ? '--' : (+v).toFixed(n))
+    const s = this.unitStat.get(unitId)
+    switch (it.type) {
+      case 'bar_screen': case 'membrane_screen': return `进水 <b>${f(L.inflow, 0)}</b> m³/h`
+      case 'fine_screen_grit': return `进水COD <b>${f(L.cod_in, 0)}</b> mg/L`
+      case 'aao_tank': case 'ifas_tank': case 'ags_reactor': return `DO <b>${f(L.do_avg, 2)}</b> · MLSS <b>${f(L.mlss, 0)}</b>`
+      case 'mbr_tank': return `MLSS <b>${f(L.mlss, 0)}</b> mg/L`
+      case 'circular_clarifier': return it.variant === 'primary' ? `进水TP <b>${f(L.tp_in, 2)}</b> mg/L` : `出水氨氮 <b>${f(L.nh3_out, 2)}</b> mg/L`
+      case 'high_eff_sed': case 'buffer_tank': return `出水TP <b>${f(L.tp_out, 3)}</b> mg/L`
+      case 'deep_bed_filter': return `出水TN <b>${f(L.tn_out, 2)}</b> mg/L`
+      case 'uv_channel': case 'hypo_disinfect': return `出水COD <b>${f(L.cod_out, 1)}</b> mg/L`
+      default: return s ? `健康度 <b>${f(s.avgHealth, 1)}</b>` : ''
+    }
+  }
+  refreshLabel(unitId) {
+    const lb = this.unitLabels.get(unitId); if (!lb) return
+    const list = this.byUnit.get(unitId), it = list[0], s = this.unitStat.get(unitId)
+    const st = it.status || 'run', flt = s?.status?.fault || 0
+    const name = it.unit?.name || it.name
+    const dev = s ? `<span class="dv">设备 ${s.total} · 健康 ${(+s.avgHealth).toFixed(1)}</span>` : ''
+    this.labels.setHtml(lb, `<div class="l1"><i class="dot st-${st}"></i><b>${name}</b>${flt ? `<span class="flt">故障 ${flt}</span>` : ''}</div><div class="l2">${this.keyValue(unitId)}${dev}</div>`)
+    lb.wrap.classList.toggle('is-sel', this.selected === unitId)
+    lb.wrap.classList.toggle('is-alarm', st === 'fault')
+    lb.wrap.classList.toggle('is-patrol', this.patrolUnit === unitId)
+  }
+  refreshRings() {
+    for (const it of this.items) {
+      if (!it.ringMat) continue
+      const sel = this.selected != null && it.unitId === this.selected, hov = this.hovered?.unitId != null && it.unitId === this.hovered.unitId
+      it.ringMat.color.setHex(sel ? ST_COLOR.sel : ST_COLOR[it.status] ?? ST_COLOR.run)
+      it.ring.scale.setScalar(1); it.ringMat.opacity = sel || hov ? 0.95 : 0.7
+    }
+  }
+  setLabels(on) { this.labelsOn = on; this.labels.visible = on }
+  setFlow(on) { this.flowOn = on; this.flow?.setVisible(on) }
+
+  // ---------- 交互 ----------
+  mount() {
+    const c = this.controls = new OrbitControls(this.camera, this.renderer.domElement)
+    c.enableDamping = true; c.dampingFactor = 0.08; c.maxPolarAngle = 1.36; c.minDistance = 10; c.maxDistance = this.radius * 3.2; c.screenSpacePanning = false
+    c.zoomSpeed = 1.1; c.rotateSpeed = 0.6
+    c.target.copy(this._target0 || this.center)
+    c.addEventListener('start', () => { this.tween = null; if (this.patrol) { this.stopPatrol(); this.emit('patrol', null) } })
+    this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.host); this.resize()
+    const dom = this.renderer.domElement
+    this._h = {
+      move: e => this.onMove(e), down: e => { this._down = [e.clientX, e.clientY] },
+      up: e => { if (this._down && Math.hypot(e.clientX - this._down[0], e.clientY - this._down[1]) < 5) this.onClick(e); this._down = null },
+      leave: () => this.setHover(null),
+    }
+    dom.addEventListener('pointermove', this._h.move); dom.addEventListener('pointerdown', this._h.down); dom.addEventListener('pointerup', this._h.up); dom.addEventListener('pointerleave', this._h.leave)
+    this.clock = new THREE.Clock(); this.running = true
+    this.loop = this.loop.bind(this); this._raf = requestAnimationFrame(this.loop)
+  }
+  resize() {
+    const el = this.host; const w = el.clientWidth || 1, h = el.clientHeight || 1
+    this.renderer.setSize(w, h, false); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px'
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }
+  }
+  pick(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const v = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
+    this.raycaster.setFromCamera(v, this.camera)
+    const hits = this.raycaster.intersectObjects(this.items.map(it => it.obj), true)
+    for (const h of hits) {
+      if (h.object.userData.noPick || !h.object.visible) continue
+      let o = h.object, equip = null
+      while (o) { if (!equip && o.userData.__equip) equip = o.userData.__equip; if (o.userData.__item) break; o = o.parent }
+      if (!o) continue
+      const item = o.userData.__item
+      if (item.unitId == null) return { item, unitId: null, equip: null }
+      return { item, unitId: item.unitId, equip }
+    }
+    return null
+  }
+  onMove(e) { if (this._down) return; const now = performance.now(); if (now - (this._lastPick || 0) < 50) return; this._lastPick = now; this.setHover(this.pick(e)) }
+  onClick(e) {
+    const p = this.pick(e)
+    if (!p || p.unitId == null) { if (!p) this.emit('blank'); return }
+    if (p.equip && this.selected === p.unitId) { this.selectEquip(p.equip); return }
+    this.selectUnit(p.unitId, { fly: true })
+    if (p.equip) this.selectEquip(p.equip, { fly: false })
+  }
+  setHover(p) {
+    const key = p ? (p.equip ? 'e' + p.equip.item.key + p.equip.i : 'u' + p.unitId) : null
+    if (this._hoverKey === key) return
+    this._hoverKey = key
+    if (this.hovered) this.applyTint(this.hovered, 0)
+    this.hovered = p
+    if (p && p.unitId != null) this.applyTint(p, 1)
+    this.renderer.domElement.style.cursor = p && p.unitId != null ? 'pointer' : ''
+    this.refreshRings()
+    this.emit('hover', p ? { unitId: p.unitId, equip: p.equip ? this.equipInfo(p.equip) : null, name: p.item.unit?.name || p.item.name } : null)
+  }
+  // 高亮：临时替换材质（缓存克隆），取消时只恢复我们替换过的材质，兼容模型自身的材质切换
+  applyTint(p, on) {
+    const roots = p.equip ? [p.equip.object] : (this.byUnit.get(p.unitId) || []).map(it => it.obj)
+    const k = p.equip ? 0.55 : (this.selected === p.unitId ? 0 : 0.18)
+    for (const root of roots) root.traverse(o => {
+      if (!o.isMesh || o.userData.noPick) return
+      if (on && k > 0) {
+        if (o.userData.__tint) return
+        const m0 = o.material; if (Array.isArray(m0) || !m0) return
+        const ck = m0.uuid + ':' + k
+        let m1 = this.tintCache.get(ck)
+        if (!m1) {
+          m1 = m0.clone()
+          if (m1.emissive) { m1.emissive = new THREE.Color(p.equip ? 0x18c8ff : 0x2f7cf6); m1.emissiveIntensity = k }
+          else if (m1.color) m1.color = m1.color.clone().lerp(new THREE.Color(0x4fc3ff), k * 0.6)
+          this.tintCache.set(ck, m1)
+        }
+        o.userData.__tint = { m0, m1 }; o.material = m1
+      } else if (o.userData.__tint) {
+        if (o.material === o.userData.__tint.m1) o.material = o.userData.__tint.m0
+        delete o.userData.__tint
+      }
+    })
+  }
+  selectUnit(unitId, { fly = true, silent = false } = {}) {
+    if (this.selEquip) this.selectEquip(null)
+    const prev = this.selected; this.selected = unitId
+    if (prev != null) this.refreshLabel(prev)
+    if (unitId != null) { this.refreshLabel(unitId); if (fly) this.flyToUnit(unitId) }
+    this.clearEquipLabels()
+    if (unitId != null) this.buildEquipLabels(unitId)
+    this.refreshRings()
+    if (!silent) this.emit('select', unitId)
+  }
+  selectEquip(e, { fly = true } = {}) {
+    if (this.selEquip) this.applyTint({ equip: this.selEquip }, 0)
+    this.selEquip = e
+    if (e) { this.applyTint({ equip: e }, 1); if (fly) this.flyToEquip(e) }
+    this.equipLabels.forEach(lb => lb.wrap.classList.toggle('is-sel', lb.equip === e))
+    this.emit('equip', e ? this.equipInfo(e) : null)
+  }
+  focusEquipByDevice(devId) {
+    const list = this.byUnit.get(this.selected) || []
+    for (const it of list) for (const e of it.equip) if (e.device?.id === devId) { this.selectEquip(e); return true }
+    return false
+  }
+  equipInfo(e) { return { key: e.key, category: e.category, item: e.item.name, unitId: e.item.unitId, device: e.device || null } }
+  // 设备台账绑定：同类别按实例编号（n#）优先匹配，其余依次分配
+  bindDevices(unitId, devices = []) {
+    const list = this.byUnit.get(unitId) || []
+    const used = new Set()
+    const alias = { 刮泥机: ['刮泥机', '吸泥机'], 吸泥机: ['吸泥机', '刮泥机'], 脱水机: ['脱水机', '离心机'], 离心机: ['离心机', '脱水机'], 风机: ['风机', '鼓风机'], 加药装置: ['加药装置', '加药泵'] }
+    for (const it of list) for (const e of it.equip) {
+      const cats = alias[e.category] || [e.category]
+      const cand = devices.filter(d => cats.includes(d.category))
+      const num = `${it.idx + 1}#`
+      e.device = cand.find(d => !used.has(d.id) && it.count > 1 && d.name.includes(num)) || cand.find(d => !used.has(d.id)) || cand[e.i % Math.max(1, cand.length)] || null
+      if (e.device) used.add(e.device.id)
+    }
+    this.refreshEquipLabels(); this.refreshFaultMarks(unitId)
+  }
+  buildEquipLabels(unitId) {
+    for (const it of this.byUnit.get(unitId) || []) for (const e of it.equip.slice(0, 16)) {
+      const anchor = () => { const b = e._box || (e._box = new THREE.Box3().setFromObject(e.object)); return new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y + 0.6, (b.min.z + b.max.z) / 2) }
+      const lb = this.labels.add({ id: 'e' + it.key + e.i, anchor, priority: 3, cls: 't3-lb-eq', onClick: () => this.selectEquip(e) })
+      lb.equip = e; this.equipLabels.push(lb)
+    }
+    this.refreshEquipLabels()
+  }
+  refreshEquipLabels() {
+    for (const lb of this.equipLabels) {
+      const e = lb.equip, d = e.device, st = d ? DEV_ST[d.status] || 'idle' : 'none'
+      this.labels.setHtml(lb, `<i class="dot st-${st}"></i>${d ? d.name.replace(/^.*?(?=\d+#)/, '') : e.category}`)
+    }
+  }
+  clearEquipLabels() { this.equipLabels.forEach(lb => this.labels.remove(lb)); this.equipLabels = []; this.faultMarks.forEach(m => { m.parent?.remove(m); m.material.dispose() }); this.faultMarks = [] }
+  refreshFaultMarks(unitId) {
+    this.faultMarks.forEach(m => { m.parent?.remove(m); m.material.dispose() }); this.faultMarks = []
+    if (!this.faultTex) this.faultTex = faultTexture()
+    for (const it of this.byUnit.get(unitId) || []) for (const e of it.equip) {
+      if (e.device?.status !== 'fault') continue
+      const b = new THREE.Box3().setFromObject(e.object); if (b.isEmpty()) continue
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.faultTex, depthTest: false, transparent: true }))
+      sp.position.set((b.min.x + b.max.x) / 2, b.max.y + 3.2, (b.min.z + b.max.z) / 2); sp.scale.set(2.6, 2.6, 1); sp.renderOrder = 20
+      this.scene.add(sp); this.faultMarks.push(sp)
+    }
+  }
+
+  // ---------- 自动巡检 ----------
+  startPatrol() {
+    const ids = [...this.byUnit.keys()].filter(id => this.byUnit.get(id).some(it => !it.aux))
+    ids.sort((a, b) => this.byUnit.get(a)[0].order - this.byUnit.get(b)[0].order)
+    if (!ids.length) return
+    if (this.selected != null) this.selectUnit(null)
+    this.patrol = { ids, i: -1, phase: 'dwell', left: 0 }
+    this.nextPatrol()
+  }
+  nextPatrol() {
+    const p = this.patrol; if (!p) return
+    p.i = (p.i + 1) % p.ids.length
+    const id = p.ids[p.i], prev = this.patrolUnit; this.patrolUnit = id
+    if (prev != null) this.refreshLabel(prev)
+    this.refreshLabel(id)
+    this.flyToUnit(id, 2.4); p.phase = 'fly'; p.left = 2.4 + 5.5
+    this.emit('patrol', { unitId: id, i: p.i, n: p.ids.length, name: this.byUnit.get(id)[0].unit?.name })
+  }
+  stopPatrol() { if (!this.patrol) return; this.patrol = null; const u = this.patrolUnit; this.patrolUnit = null; if (u != null) this.refreshLabel(u) }
+
+  // ---------- 主循环 ----------
+  loop() {
+    if (!this.running) return
+    if (this.lowGpu) this._timer = setTimeout(() => { this._raf = requestAnimationFrame(this.loop) }, 220)
+    else this._raf = requestAnimationFrame(this.loop)
+    const dt = Math.min(this.clock.getDelta(), 0.12); this.t += dt; const t = this.t
+    if (this.tween) {
+      const tw = this.tween; tw.t += dt; const k = ease(Math.min(1, tw.t / tw.dur))
+      this.camera.position.lerpVectors(tw.p0, tw.p1, k); this.controls.target.lerpVectors(tw.t0, tw.t1, k)
+      if (k >= 1) this.tween = null
+    }
+    if (this.patrol) {
+      const p = this.patrol; p.left -= dt
+      if (!this.tween) { const c = this.controls; const off = this.camera.position.clone().sub(c.target); off.applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.07); this.camera.position.copy(c.target).add(off) }
+      if (p.left <= 0) this.nextPatrol()
+    }
+    // 目标点限位在厂区内
+    const B = this.L.bounds, tg = this.controls.target
+    tg.x = THREE.MathUtils.clamp(tg.x, B.x0 - 20, B.x1 + 20); tg.z = THREE.MathUtils.clamp(tg.z, B.z0 - 20, B.z1 + 20); tg.y = THREE.MathUtils.clamp(tg.y, 0, 25)
+    this.controls.update()
+    for (const it of this.items) {
+      const f = it.obj.userData.animate
+      if (f) try { f(t, dt, it.modelStatus || 'run') } catch (e) { it.obj.userData.animate = null; console.warn('[twin3d] 动画异常已停用', it.type, e) }
+    }
+    this.flow.update(this.flowOn ? dt : 0)
+    // 光环：故障闪烁、选中呼吸
+    const blink = 0.5 + 0.5 * Math.sin(t * 6)
+    for (const it of this.items) {
+      if (!it.ringMat) continue
+      if (this.selected != null && it.unitId === this.selected) { it.ringMat.opacity = 0.7 + 0.3 * blink; const s = 1 + 0.015 * blink; it.ring.scale.set(s, s, 1) }
+      else if (it.status === 'fault') it.ringMat.opacity = 0.25 + 0.7 * blink
+    }
+    for (const m of this.faultMarks) { const s = 2.2 + 0.6 * blink; m.scale.set(s, s, 1) }
+    const r0 = performance.now()
+    this.renderer.render(this.scene, this.camera)
+    this.frameMs = performance.now() - r0
+    this.updateLabelLod()
+    if (this.size) this.labels.update(this.camera, this.size.w, this.size.h, this.getBlockers())
+  }
+  // 远景只显示单元标签；拉近才显示辅助建筑与设备标签
+  updateLabelLod() {
+    const d = this.camera.position.distanceTo(this.controls.target)
+    const far = d > this.radius * 1.1
+    for (const lb of this.auxLabels || []) lb.hidden = far
+    for (const lb of this.equipLabels) lb.hidden = d > 120
+  }
+  getBlockers() {
+    const now = performance.now(); if (this._blk && now - this._blkT < 300) return this._blk
+    const out = [], sel = this.host.dataset.blockers
+    if (sel) {
+      const r0 = this.host.getBoundingClientRect(), sc = r0.width / (this.host.clientWidth || 1)
+      const root = this.host.parentElement || this.host
+      root.querySelectorAll(sel).forEach(e => { if (!e.offsetParent) return; const r = e.getBoundingClientRect(); out.push({ x: (r.left - r0.left) / sc, y: (r.top - r0.top) / sc, w: r.width / sc, h: r.height / sc }) })
+    }
+    this._blk = out; this._blkT = now; return out
+  }
+
+  // ---------- 清理 ----------
+  dispose() {
+    this.disposed = true; this.running = false
+    cancelAnimationFrame(this._raf); clearTimeout(this._timer)
+    this.ro?.disconnect(); this.controls?.dispose()
+    const dom = this.renderer.domElement
+    if (this._h) { dom.removeEventListener('pointermove', this._h.move); dom.removeEventListener('pointerdown', this._h.down); dom.removeEventListener('pointerup', this._h.up); dom.removeEventListener('pointerleave', this._h.leave) }
+    for (const it of this.items) try { it.obj.userData.dispose?.() } catch (e) { /* ignore */ }
+    const mats = new Set(), geos = new Set(), texs = new Set()
+    this.scene.traverse(o => {
+      if (o.geometry) geos.add(o.geometry)
+      const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : []
+      ms.forEach(m => { mats.add(m); for (const k of ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap', 'aoMap']) if (m[k]) texs.add(m[k]) })
+      if (o.userData?.__tint) mats.add(o.userData.__tint.m0)
+    })
+    this.tintCache.forEach(m => mats.add(m))
+    geos.forEach(g => g.dispose()); mats.forEach(m => m.dispose()); texs.forEach(t => t.dispose())
+    this.flow?.dispose(); this.faultTex?.dispose(); this.skyTex?.dispose(); this.envTex?.dispose()
+    this.labels.clear(); this.labels.el.remove()
+    this.renderer.dispose(); this.renderer.forceContextLoss(); dom.remove()
+    this.scene.clear(); this.items = []; this.byUnit.clear(); this.tintCache.clear()
+  }
+}
+
+function rr(hw, hd, r) {
+  const s = new THREE.Shape()
+  s.moveTo(-hw + r, -hd); s.lineTo(hw - r, -hd); s.quadraticCurveTo(hw, -hd, hw, -hd + r); s.lineTo(hw, hd - r); s.quadraticCurveTo(hw, hd, hw - r, hd)
+  s.lineTo(-hw + r, hd); s.quadraticCurveTo(-hw, hd, -hw, hd - r); s.lineTo(-hw, -hd + r); s.quadraticCurveTo(-hw, -hd, -hw + r, -hd); return s
+}
+function skyTexture() {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 512; const g = c.getContext('2d')
+  const gr = g.createLinearGradient(0, 0, 0, 512)
+  gr.addColorStop(0, '#0d2a52'); gr.addColorStop(0.42, '#3f6f9f'); gr.addColorStop(0.75, '#a9c6e2'); gr.addColorStop(1, '#c9dcec')
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
+}
+function faultTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')
+  g.fillStyle = 'rgba(255,77,79,0.25)'; g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill()
+  g.fillStyle = '#ff4d4f'; g.beginPath(); g.arc(64, 64, 40, 0, Math.PI * 2); g.fill()
+  g.fillStyle = '#fff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', 64, 68)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
+}

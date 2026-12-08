@@ -1,0 +1,211 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../../../api'
+import { Chart, Tag, statusTag, fmt } from '../../../components/ui'
+import { eqApi } from '../equipment/api'
+import { TwinWorld, VIEW_NAMES } from './world.js'
+import { LINE_STYLE } from './flow.js'
+import './twin3d.css'
+
+const healthColor = h => h >= 85 ? '#2ee6a6' : h >= 78 ? '#ffc53d' : '#ff8a3d'
+const ST_N = { running: '运行', stopped: '备用', maintain: '检修', fault: '故障' }
+const SERIES = [
+  { code: 'vibration', name: '振动', unit: 'mm/s', color: '#3ff2ff' },
+  { code: 'current', name: '电流', unit: 'A', color: '#2fb4ff' },
+  { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: '#ff8a3d' },
+  { code: 'freq', name: '频率', unit: 'Hz', color: '#2ee6a6' },
+]
+
+// 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
+export default function Twin3D({ plant, units, stats, latest, onUnit }) {
+  const hostRef = useRef(null), worldRef = useRef(null)
+  const [prog, setProg] = useState({ done: 0, total: 0 })
+  const [ready, setReady] = useState(null)
+  const [err, setErr] = useState(null)
+  const [view, setView] = useState('all')
+  const [patrol, setPatrol] = useState(null)
+  const [opt, setOpt] = useState({ labels: true, flow: true })
+  const [hover, setHover] = useState(null)
+  const [sel, setSel] = useState(null)          // unitId
+  const [devs, setDevs] = useState(null)
+  const [equip, setEquip] = useState(null)       // 选中设备 info
+  const [devQ, setDevQ] = useState('all')
+  const unitKey = (units || []).map(u => u.id + u.name).join(',')
+
+  // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
+  useEffect(() => {
+    if (!hostRef.current || !units?.length) return
+    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all')
+    const w = new TwinWorld(hostRef.current, {
+      plant, units,
+      onEvent: (ev, a) => {
+        if (ev === 'progress') setProg(a)
+        else if (ev === 'ready') setReady(a)
+        else if (ev === 'select') { setSel(a); setEquip(null); setDevQ('all') }
+        else if (ev === 'equip') setEquip(a)
+        else if (ev === 'hover') setHover(a)
+        else if (ev === 'patrol') setPatrol(a)
+        else if (ev === 'view') setView(a)
+        else if (ev === 'blank') { w.selectUnit(null); }
+      },
+    })
+    worldRef.current = w
+    w.build().catch(e => { console.error(e); setErr(e.message || String(e)) })
+    return () => { w.dispose(); worldRef.current = null }
+  }, [plant?.id, unitKey])
+
+  useEffect(() => { if (ready && worldRef.current) worldRef.current.setStats(stats || [], latest || {}) }, [ready, stats, latest])
+  useEffect(() => { onUnit?.(sel) }, [sel])
+
+  // 单元设备清单
+  useEffect(() => {
+    if (sel == null || !plant) { setDevs(null); return }
+    let alive = true; setDevs(null)
+    api.plantDevices(plant.id, sel).then(d => { if (!alive) return; setDevs(d); worldRef.current?.bindDevices(sel, d) }).catch(() => alive && setDevs([]))
+    return () => { alive = false }
+  }, [sel, plant?.id])
+
+  const W = () => worldRef.current
+  const goView = k => { W()?.selectUnit(null); W()?.setView(k); setPatrol(null) }
+  const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { w.startPatrol() } }
+  const toggle = k => { const v = !opt[k]; setOpt({ ...opt, [k]: v }); if (k === 'labels') W()?.setLabels(v); else W()?.setFlow(v) }
+  const ust = stats?.find(s => s.unitId === sel)
+  const unit = units?.find(u => u.id === sel)
+  const devShown = useMemo(() => (devs || []).filter(d => devQ === 'all' || d.status === devQ).sort((a, b) => (a.status === 'fault' ? 0 : 1) - (b.status === 'fault' ? 0 : 1) || a.health - b.health), [devs, devQ])
+
+  const pickDevice = d => {
+    const w = W(); if (!w) return
+    if (!w.focusEquipByDevice(d.id)) setEquip({ key: 'dev' + d.id, category: d.category, unitId: sel, device: d, noModel: true })
+  }
+
+  return <div className="t3-stage" >
+    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol" />
+    {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
+    {err && <div className="t3-loading err">三维场景初始化失败：{err}<br /><small>可切换“二维流程”查看</small></div>}
+
+    <div className="t3-bar">
+      {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
+      <i className="sep" />
+      <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 自动巡检'}</button>
+      <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
+      <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
+    </div>
+
+    {patrol && <div className="t3-patrol"><i className="pulse" />自动巡检 <b>{patrol.i + 1}/{patrol.n}</b> · {patrol.name}
+      {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? '#ff4d4f' : '#2ee6a6' }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
+    </div>}
+
+    {hover && !sel && hover.unitId != null && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
+
+    {sel != null && unit && <div className={'t3-side' + (equip ? ' wide' : '')}>
+      {equip ? <DevicePanel equip={equip} plant={plant} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} /> : <>
+      <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span><button className="x" onClick={() => W()?.selectUnit(null)}>✕</button></div>
+      <div className="kv">
+        <div><span>设备</span><b>{ust?.total ?? '--'}</b></div>
+        <div><span>运行</span><b style={{ color: '#2ee6a6' }}>{ust?.status?.running ?? 0}</b></div>
+        <div><span>故障</span><b style={{ color: '#ff4d4f' }}>{ust?.status?.fault ?? 0}</b></div>
+        <div><span>检修</span><b style={{ color: '#ffc53d' }}>{ust?.status?.maintain ?? 0}</b></div>
+        <div><span>健康度</span><b style={{ color: healthColor(ust?.avgHealth ?? 100) }}>{fmt(ust?.avgHealth, 1)}</b></div>
+      </div>
+      <div className="flt">{[['all', '全部'], ['fault', '故障'], ['maintain', '检修'], ['running', '运行']].map(([k, n]) =>
+        <button key={k} className={devQ === k ? 'on' : ''} onClick={() => setDevQ(k)}>{n}{k !== 'all' && devs ? ` ${devs.filter(d => d.status === k).length}` : ''}</button>)}</div>
+      <div className="list">
+        {!devs ? <div className="loading">加载设备…</div> : !devShown.length ? <div className="empty">暂无设备</div> :
+          devShown.map(d => <div key={d.id} className={'row' + (equip?.device?.id === d.id ? ' on' : '')} onClick={() => pickDevice(d)}>
+            <i className={'dot st-' + d.status} />
+            <div className="nm"><div>{d.name}</div><small className="num">{d.code} · {d.category}</small></div>
+            <div className="hb"><span className="bar"><i style={{ width: d.health + '%', background: healthColor(d.health) }} /></span><span className="num">{fmt(d.health, 1)}</span></div>
+            <span className={'st st-' + d.status}>{ST_N[d.status] || d.status}</span>
+          </div>)}
+      </div>
+      <div className="ft">点击三维设备或列表定位 · 红色“!”为故障设备</div>
+      </>}
+    </div>}
+
+    <div className="t3-legend">
+      {[['run', '运行'], ['maint', '检修'], ['fault', '故障']].map(([k, n]) => <span key={k}><i className={'ring st-' + k} />{n}</span>)}
+      {Object.entries(LINE_STYLE).map(([k, s]) => <span key={k}><i className="ln" style={{ background: s.color }} />{s.name}</span>)}
+      <span className="tip">左键旋转 · 右键平移 · 滚轮缩放 · 单击单元/设备查看</span>
+      {ready?.models?.placeholder?.length > 0 && <span className="tip" title={ready.models.placeholder.join(', ')}>精细模型 {ready.models.real.length}/{ready.models.real.length + ready.models.placeholder.length}</span>}
+    </div>
+  </div>
+}
+
+// 设备详情：基本信息 + 苏水智脑 PHM 结论卡 + 遥测曲线
+function DevicePanel({ equip, plant, onBack }) {
+  const d0 = equip.device
+  const [tele, setTele] = useState(null), [phm, setPhm] = useState(null), [tab, setTab] = useState('vibration'), [toast, setToast] = useState(null)
+  useEffect(() => {
+    if (!d0) return
+    let alive = true; setTele(null); setPhm(null)
+    api.deviceTelemetry(d0.id).then(r => alive && setTele(r)).catch(() => alive && setTele({ series: {} }))
+    eqApi.phm(d0.id).then(r => alive && setPhm(r)).catch(e => alive && setPhm({ error: e.message }))
+    return () => { alive = false }
+  }, [d0?.id])
+  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
+  const d = tele?.device || d0
+  const series = tele?.series || {}
+  const avail = SERIES.filter(s => series[s.code]?.length)
+  const cur = avail.find(s => s.code === tab) || avail[0]
+  const chartOpt = useMemo(() => {
+    if (!cur) return null
+    const v = series[cur.code]
+    const base = {
+      grid: { left: 38, right: 10, top: 22, bottom: 22 }, legend: { show: false }, tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: v.map(p => p[0]), axisLabel: { color: '#7fb0dd', interval: 47, formatter: x => x.slice(0, 5), fontSize: 10 } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: '#7fb0dd', fontSize: 10 }, name: cur.unit, nameTextStyle: { color: '#7fb0dd', fontSize: 10 } },
+      series: [{ name: cur.name, type: 'line', showSymbol: false, data: v.map(p => p[1]), lineStyle: { width: 1.2, color: cur.color }, itemStyle: { color: cur.color },
+        areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: cur.color + '55' }, { offset: 1, color: cur.color + '00' }] } } }],
+    }
+    if (cur.code === 'vibration' && phm && !phm.error && phm.projection?.length) {
+      const proj = phm.projection.slice(1).map(p => p[0] + ' 预测')
+      base.xAxis.data = [...base.xAxis.data, ...proj]
+      base.xAxis.axisLabel.interval = 'auto'
+      base.series.push({ name: '外推预测', type: 'line', showSymbol: false, data: [...Array(v.length - 1).fill(null), v[v.length - 1][1], ...phm.projection.slice(1).map(p => p[1])], lineStyle: { type: 'dashed', color: '#ff8a3d', width: 1.6 }, itemStyle: { color: '#ff8a3d' } })
+      base.series[0].markLine = { symbol: 'none', silent: true, data: [
+        { yAxis: phm.alarmThreshold ?? 4.5, lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { formatter: '报警', color: '#ffc53d', fontSize: 10, position: 'insideStartTop' } },
+        { yAxis: phm.tripThreshold ?? 7.1, lineStyle: { color: '#ff4d4f', type: 'dashed' }, label: { formatter: '停机', color: '#ff4d4f', fontSize: 10, position: 'insideStartTop' } }] }
+    }
+    return base
+  }, [tele, phm, cur?.code])
+  const ai = phm && !phm.error ? {
+    conclusion: phm.conclusion,
+    evidence: phm.hasData ? `当前振动 ${phm.current} mm/s，趋势 ${phm.slopePerDay > 0 ? '+' : ''}${phm.slopePerDay} mm/s/天（R²=${phm.r2}），24h 峰值 ${phm.max24h}，轴承温度 ${phm.tempNow}℃；${phm.method}` : `${phm.method || '无在线振动数据'}；健康度 ${fmt(d?.health, 1)}`,
+    confidence: phm.hasData ? Math.round(55 + (phm.r2 || 0) * 40) : 60,
+    action: (phm.advice || []).join('；'),
+    level: phm.level,
+  } : null
+  const draftWo = () => {
+    const pri = { danger: 1, warning: 2 }[phm?.level] || 3
+    const content = [`设备：${d.code} ${d.name}（${plant?.name || ''} · ${d.category}）`, `健康度：${fmt(d.health, 1)}；状态：${ST_N[d.status] || d.status}`,
+      ai ? `苏水智脑结论：${ai.conclusion}` : '', ai ? `依据：${ai.evidence}` : '', ai ? `建议：${ai.action}` : ''].filter(Boolean).join('\n')
+    api.workorderCreate({ plantId: d.plantId, type: '维修', priority: pri, title: `【预测性维护】${d.name}（${d.code}）`, content, fromAi: true, status: 'draft' })
+      .then(w => setToast({ ok: true, msg: `已生成工单草稿 ${w.code || ''}，需人工确认后派发` })).catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
+  }
+  return <div className="t3-dev">
+    <div className="hd"><button className="back" onClick={onBack}>‹ 设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b></div>
+    {toast && <div className={'t3-toast' + (toast.ok ? '' : ' err')}>{toast.msg}</div>}
+    {!d ? <div className="empty">该部件在设备台账中暂无对应记录</div> : <div className="bd">
+      <div className="kv">
+        <div><span>编号</span><b className="num">{d.code}</b></div>
+        <div><span>状态</span><b>{statusTag(d.status)}{d.critical && <Tag c="red">关键</Tag>}</b></div>
+        <div><span>健康度</span><b style={{ color: healthColor(d.health) }} className="num">{fmt(d.health, 1)}</b></div>
+        <div><span>型号/厂家</span><b>{d.model} · {d.maker}</b></div>
+        <div><span>功率</span><b className="num">{fmt(d.powerKw, 1)} kW</b></div>
+        <div><span>累计运行</span><b className="num">{fmt(d.runHours, 0)} h</b></div>
+      </div>
+      <div className="sec-t">预测性维护</div>
+      {!phm ? <div className="loading">苏水智脑·水务大模型 分析中…</div> : phm.error ? <div className="empty">{phm.error}</div> :
+        <div className={'t3-ai ' + (ai.level === 'danger' ? 'red' : ai.level === 'warning' ? 'orange' : '')}>
+          <div className="h"><i className="spark" /><span className="brand">苏水智脑·水务大模型</span>
+            {phm.hasData && <span className="rul">剩余寿命 <b className="num">{phm.daysToTrip === 0 ? '0' : phm.daysToTrip < 0 || phm.rulDays >= 365 ? '>365' : fmt(phm.rulDays, 0)}</b> 天</span>}
+            <span className="cf">置信度 <b className="num">{ai.confidence}%</b></span></div>
+          <div className="c"><span>结论</span>{ai.conclusion}</div>
+          <div className="e"><span>依据</span>{ai.evidence}</div>
+          <div className="a"><span>建议</span>{ai.action}</div>
+          <div className="ops"><button className="btn" onClick={draftWo}>生成维修工单草稿</button><span className="hint">需人工确认后派发</span></div>
+        </div>}
+      <div className="sec-t">运行曲线 · 近7天 {avail.length > 0 && <span className="tabs">{avail.map(s => <button key={s.code} className={cur?.code === s.code ? 'on' : ''} onClick={() => setTab(s.code)}>{s.name}</button>)}</span>}</div>
+      <div className="chart">{!tele ? <div className="loading">加载中…</div> : chartOpt ? <Chart option={chartOpt} /> : <div className="empty">该设备未接入在线监测</div>}</div>
+    </div>}
+  </div>
+}

@@ -1,0 +1,151 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import { api, useApi } from '../../api'
+import { useApp } from '../../ctx'
+import { Panel, Chart, fmt, DataTable } from '../../components/ui'
+import { RANGES, rangeDays, LIMITS_KEYS, ratioColor, byPlantMap, todayStr } from './common'
+import './cockpit.css'
+
+// 对标考核：各厂吨水电耗、吨水药耗、出水四项均值/限值占比、负荷率（/metrics/query groupBy=plant）
+// 综合得分（演示口径）：电耗 30 + 药耗 20 + 出水水质 40 + 负荷率 10
+function score(r, best) {
+  const e = r.kwh_t ? 30 * Math.min(best.kwh_t / r.kwh_t, 1) : 0
+  const d = r.drug_t ? 20 * Math.min(best.drug_t / r.drug_t, 1) : 0
+  const ratios = LIMITS_KEYS.map(({ k }) => r['r_' + k]).filter(x => x != null)
+  const q = ratios.length ? 40 * Math.max(0, 1 - ratios.reduce((s, x) => s + x, 0) / ratios.length) / Math.max(1e-6, 1 - best.qr) : 0
+  const l = r.load != null ? 10 * Math.max(0, 1 - Math.abs(r.load - 85) / 85) : 0 // 负荷率 85% 附近最优
+  return Math.min(100, e + d + Math.min(q, 40) + l)
+}
+
+function Bar({ v, max = 1, color }) {
+  return <div className="ck-cell"><div className="ck-bar"><i style={{ width: `${Math.min(v / max, 1) * 100}%`, background: color }} /></div>
+    <span className="num" style={{ width: 46, textAlign: 'right', color }}>{fmt(v * 100, 1)}%</span></div>
+}
+
+export default function Benchmark() {
+  const { ver } = useApp()
+  const [preset, setPreset] = useState('last_30d')
+  const [sel, setSel] = useState(null)
+  const [metric, setMetric] = useState('kwh_t')
+  const plants = useApi(() => api.plants(), [ver]).data
+  const defs = useApi(() => api.metricDefs(), []).data
+  const q1 = useApi(() => api.metricQuery({ metrics: ['inflow', 'power', 'pac', 'carbon', 'sludge'], groupBy: 'plant', timeRange: { preset } }), [ver, preset]).data
+  const q2 = useApi(() => api.metricQuery({ metrics: LIMITS_KEYS.map(x => x.k), groupBy: 'plant', timeRange: { preset } }), [ver, preset]).data
+  const limits = useMemo(() => Object.fromEntries((defs || []).map(d => [d.code, d.limit])), [defs])
+
+  const rows = useMemo(() => {
+    if (!plants || !q1 || !q2 || !defs) return null
+    const a = byPlantMap(q1.rows), b = byPlantMap(q2.rows), days = rangeDays(preset)
+    const list = plants.map(p => {
+      const r = { ...a[p.id], ...b[p.id], id: p.id, name: p.shortName, full: p.name, capacity: p.capacity, process: p.process }
+      if (r.inflow > 0) {
+        r.kwh_t = r.power / r.inflow
+        r.drug_t = ((r.pac || 0) + (r.carbon || 0)) / r.inflow * 1000 // g/m³
+        r.sludge_t = (r.sludge || 0) / r.inflow * 1e4 // t/万m³
+        r.load = r.inflow / days / (p.capacity * 1e4) * 100
+      }
+      LIMITS_KEYS.forEach(({ k }) => { if (r[k] != null && limits[k]) r['r_' + k] = r[k] / limits[k] })
+      return r
+    }).filter(r => r.inflow > 0)
+    const best = {
+      kwh_t: Math.min(...list.map(r => r.kwh_t)), drug_t: Math.min(...list.map(r => r.drug_t)),
+      qr: Math.min(...list.map(r => { const xs = LIMITS_KEYS.map(({ k }) => r['r_' + k]).filter(x => x != null); return xs.reduce((s, x) => s + x, 0) / xs.length })),
+    }
+    list.forEach(r => { r.score = score(r, best) })
+    list.sort((x, y) => y.score - x.score).forEach((r, i) => { r.rank = i + 1 })
+    return list
+  }, [plants, q1, q2, defs, preset])
+
+  useEffect(() => { if (rows?.length && !rows.find(r => r.id === sel)) setSel(rows[0].id) }, [rows])
+  const cur = rows?.find(r => r.id === sel)
+  const avg = useMemo(() => {
+    if (!rows?.length) return null
+    const keys = ['kwh_t', 'drug_t', 'load', 'sludge_t', ...LIMITS_KEYS.map(x => 'r_' + x.k)], o = {}
+    keys.forEach(k => { const xs = rows.map(r => r[k]).filter(x => x != null); o[k] = xs.reduce((s, x) => s + x, 0) / xs.length })
+    return o
+  }, [rows])
+
+  // 雷达：各维度归一为 0-100 的"表现分"，越外越好
+  const radarOpt = useMemo(() => {
+    if (!cur || !avg || !rows) return null
+    // 越低越好的指标：在各厂区间内线性映射到 40~100
+    const inv = (v, k) => { const xs = rows.map(r => r[k] || 0), mx = Math.max(...xs), mn = Math.min(...xs); return mx > mn ? 40 + 60 * (mx - v) / (mx - mn) : 80 }
+    const dims = [
+      ['电耗', r => inv(r.kwh_t, 'kwh_t')], ['药耗', r => inv(r.drug_t, 'drug_t')],
+      ...LIMITS_KEYS.map(({ k, n }) => [n + '余量', r => 100 * (1 - Math.min(r['r_' + k] ?? 1, 1))]),
+      ['负荷率', r => Math.min(r.load || 0, 100)],
+    ]
+    return {
+      tooltip: { trigger: 'item' }, legend: { bottom: 0, top: 'auto', right: 'center', textStyle: { color: '#9cc9f0' } },
+      radar: { center: ['50%', '50%'], radius: '66%', indicator: dims.map(d => ({ name: d[0], max: 100 })), splitNumber: 4,
+        axisName: { color: '#9cc9f0' }, splitLine: { lineStyle: { color: 'rgba(0,170,255,.25)' } },
+        splitArea: { areaStyle: { color: ['rgba(0,90,200,.05)', 'rgba(0,90,200,.12)'] } }, axisLine: { lineStyle: { color: 'rgba(0,170,255,.3)' } } },
+      series: [{ type: 'radar', data: [
+        { name: cur.name, value: dims.map(d => +d[1](cur).toFixed(1)), lineStyle: { color: '#3ff2ff' }, itemStyle: { color: '#3ff2ff' }, areaStyle: { color: 'rgba(63,242,255,.25)' } },
+        { name: '对标均值', value: dims.map(d => +d[1](avg).toFixed(1)), lineStyle: { color: '#ffc53d', type: 'dashed' }, itemStyle: { color: '#ffc53d' }, areaStyle: { color: 'rgba(255,197,61,.08)' } },
+      ] }],
+    }
+  }, [cur, avg, rows])
+
+  const tr = useApi(() => sel ? api.metricQuery({ metrics: ['inflow', 'power', 'pac', 'carbon'], plantIds: [sel], groupBy: 'time', granularity: 'day', timeRange: { preset: 'last_30d' } }) : Promise.resolve(null), [ver, sel]).data
+  const trendOpt = useMemo(() => {
+    if (!tr) return null
+    const rs = tr.rows.filter(r => r.inflow > 0 && r.dim !== todayStr()) // 去掉当日不完整
+    return {
+      grid: { left: 50, right: 50, top: 36, bottom: 26 }, legend: { top: 0, left: 'center', textStyle: { color: '#9cc9f0' } },
+      xAxis: { type: 'category', data: rs.map(r => r.dim.slice(5)) },
+      yAxis: [{ type: 'value', name: 'kWh/m³', scale: true, nameTextStyle: { color: '#7fb0dd' } }, { type: 'value', name: 'g/m³', scale: true, splitLine: { show: false }, nameTextStyle: { color: '#7fb0dd' } }],
+      series: [
+        { name: '吨水电耗', type: 'line', smooth: true, symbol: 'none', data: rs.map(r => +(r.power / r.inflow).toFixed(3)), lineStyle: { color: '#3ff2ff', width: 2 }, itemStyle: { color: '#3ff2ff' }, areaStyle: { color: 'rgba(63,242,255,.12)' } },
+        { name: '吨水药耗', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', data: rs.map(r => +(((r.pac || 0) + (r.carbon || 0)) / r.inflow * 1000).toFixed(1)), lineStyle: { color: '#2ee6a6', width: 2 }, itemStyle: { color: '#2ee6a6' } },
+      ],
+    }
+  }, [tr])
+
+  const M = { kwh_t: ['吨水电耗', 'kWh/m³', 3], drug_t: ['吨水药耗', 'g/m³', 1], load: ['负荷率', '%', 1], sludge_t: ['万吨水产泥', 't/万m³', 2] }
+  const barOpt = useMemo(() => {
+    if (!rows) return null
+    const [n, u, d] = M[metric], list = [...rows].sort((a, b) => (a[metric] || 0) - (b[metric] || 0))
+    return {
+      grid: { left: 50, right: 64, top: 30, bottom: 26 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: { type: 'category', data: list.map(r => r.name) }, yAxis: { type: 'value', name: u, nameTextStyle: { color: '#7fb0dd' } },
+      series: [{ name: n, type: 'bar', barWidth: 22, data: list.map(r => ({ value: +(r[metric] || 0).toFixed(d),
+        itemStyle: { color: r.id === sel ? '#3ff2ff' : { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#2fb4ff' }, { offset: 1, color: 'rgba(47,180,255,.15)' }] } } })),
+        label: { show: true, position: 'top', color: '#cfe8ff', fontSize: 11 },
+        markLine: { symbol: 'none', lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { formatter: '均值 {c}', color: '#ffc53d' }, data: [{ yAxis: +avg[metric].toFixed(d) }] } }],
+    }
+  }, [rows, metric, sel])
+
+  const cols = [
+    { k: 'rank', t: '排名', w: 50, r: r => <span className="ck-score" style={{ color: r.rank <= 3 ? '#ffc53d' : '#9cc9f0' }}>{r.rank}</span> },
+    { k: 'name', t: '厂站', r: r => <span title={r.full}>{r.name}</span> },
+    { k: 'capacity', t: '规模(万m³/d)', r: r => <span className="num">{r.capacity}</span> },
+    { k: 'process', t: '工艺' },
+    { k: 'inflow', t: '处理水量(万m³)', r: r => <span className="num">{fmt(r.inflow / 1e4, 2)}</span> },
+    { k: 'load', t: '负荷率', r: r => <Bar v={r.load / 100} color={r.load > 100 ? '#ff4d4f' : r.load < 60 ? '#ffc53d' : '#2ee6a6'} /> },
+    { k: 'kwh_t', t: '吨水电耗', r: r => <span className="num" style={{ color: r.kwh_t > avg.kwh_t * 1.05 ? '#ff8a3d' : '#cfe8ff' }}>{fmt(r.kwh_t, 3)}</span> },
+    { k: 'drug_t', t: '吨水药耗(g/m³)', r: r => <span className="num" style={{ color: r.drug_t > avg.drug_t * 1.1 ? '#ff8a3d' : '#cfe8ff' }}>{fmt(r.drug_t, 1)}</span> },
+    ...LIMITS_KEYS.map(({ k, n }) => ({ k: 'r_' + k, t: `${n}/限值`, w: 130, r: r => <span title={`均值 ${fmt(r[k], 3)} / 限值 ${limits[k]}`}><Bar v={r['r_' + k] || 0} color={ratioColor(r['r_' + k])} /></span> })),
+    { k: 'score', t: '综合得分', r: r => <span className="ck-score">{fmt(r.score, 1)}</span> },
+  ]
+
+  return <div className="grid" style={{ gridTemplateRows: (rows?.length || 8) > 4 ? '400px 1fr' : '280px 1fr' }}>
+    <Panel title="厂站对标考核表" bodyStyle={{ padding: '6px 10px' }}
+      ext={<><span>统计范围</span><div className="ck-seg">{RANGES.map(r => <button key={r.v} className={preset === r.v ? 'on' : ''} onClick={() => setPreset(r.v)}>{r.n}</button>)}</div>
+        <span>点击行查看雷达对标</span></>}>
+      <DataTable columns={cols} rows={rows} onRow={r => setSel(r.id)} selected={sel} />
+      <div className="ck-note" style={{ marginTop: 8 }}>口径：吨水电耗=用电量/处理水量；吨水药耗=(除磷剂+碳源)/处理水量；负荷率=日均处理水量/设计规模；出水指标为统计期均值与排放限值之比（&lt;80% 绿，80–100% 黄，≥100% 红）；综合得分（演示口径）=电耗30+药耗20+出水水质40+负荷率10。</div>
+    </Panel>
+    <div className="grid" style={{ gridTemplateColumns: '520px 1fr 1fr' }}>
+      <Panel title={`雷达对标 · ${cur?.full || ''}`} ext={cur && <span>综合得分 <b className="ck-score" style={{ color: '#3ff2ff' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span>} bodyStyle={{ overflow: 'hidden' }}>
+        {radarOpt ? <Chart option={radarOpt} /> : <div className="loading">加载中…</div>}
+      </Panel>
+      <Panel title="单项指标对比" bodyStyle={{ overflow: 'hidden' }}
+        ext={<div className="ck-seg">{Object.entries(M).map(([k, m]) => <button key={k} className={metric === k ? 'on' : ''} onClick={() => setMetric(k)}>{m[0]}</button>)}</div>}>
+        {barOpt ? <Chart option={barOpt} /> : <div className="loading">加载中…</div>}
+      </Panel>
+      <Panel title={`吨水电耗 / 药耗日趋势 · ${cur?.name || ''}`} ext={<span>近30天</span>} bodyStyle={{ overflow: 'hidden' }}>
+        {trendOpt ? <Chart option={trendOpt} /> : <div className="loading">加载中…</div>}
+      </Panel>
+    </div>
+  </div>
+}
