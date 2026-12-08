@@ -72,3 +72,31 @@ select.pt-chip option{background:#03163a;color:#cfe8ff}
 .pt .node:not(.off):hover .nname{color:#bff8ff;text-shadow:0 0 20px #3ff}
 .pt .node .sub{font-size:12px;color:#6fa8d8;letter-spacing:1px;opacity:0;transition:opacity .2s;height:16px}
 .pt .node:not(.off):hover .sub{opacity:1}
+
+/* 一级导航 */
+.pt-tabs{position:absolute;top:100px;left:50%;transform:translateX(-50%);display:flex;gap:12px;z-index:12}
+.pt-tab{display:flex;align-items:center;gap:8px;min-width:136px;justify-content:center;height:36px;padding:0 22px;font-size:17px;letter-spacing:3px;font-family:inherit;color:#9fd2ff;cursor:pointer;
+  background:linear-gradient(180deg,rgba(0,70,160,.45),rgba(0,30,80,.55));border:1px solid rgba(0,170,255,.45);clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%);transition:all .2s}
+.pt-tab:hover{color:#fff;border-color:#3ff2ff}
+.pt-tab.on{color:#fff;font-weight:700;background:linear-gradient(180deg,rgba(0,170,255,.75),rgba(0,80,200,.7));border-color:#7ff;text-shadow:0 0 10px #3ff}
+.pt-tab.off{opacity:.55}
+.pt .pt-stage.dim{opacity:.35;pointer-events:none}
+
+/* 板块模块卡片 */
+.pt-panel{position:absolute;left:50%;top:180px;transform:translateX(-50%);width:1400px;z-index:8}
+.pt-ph{text-align:center;margin-bottom:44px}
+.pt-ph .nm{font-size:38px;font-weight:900;letter-spacing:8px;color:#fff;text-shadow:0 0 16px #00c8ff,0 0 30px #0080ff}
+.pt-ph .en{font-size:12px;letter-spacing:6px;color:#5fc8ff;margin-top:2px}
+.pt-ph .ds{font-size:15px;color:#8fbfe8;letter-spacing:2px;margin-top:12px}
+.pt-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:28px}
+.pt-card{width:320px;height:200px;box-sizing:border-box;padding:26px 24px;position:relative;cursor:pointer;
+  background:linear-gradient(160deg,rgba(10,70,170,.6),rgba(2,24,70,.8));border:1px solid rgba(0,180,255,.45);box-shadow:inset 0 0 24px rgba(0,160,255,.3);
+  clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px));transition:all .2s}
+.pt-card:hover{border-color:#3ff2ff;box-shadow:inset 0 0 36px rgba(0,220,255,.55);transform:translateY(-4px)}
+.pt-card .ic{color:#bff4ff;filter:drop-shadow(0 0 6px #4ff);height:44px}
+.pt-card .nm{font-size:24px;font-weight:800;letter-spacing:4px;color:#fff;margin-top:14px;display:flex;align-items:center;gap:10px}
+.pt-card .tg{font-size:12px;font-weight:400;letter-spacing:1px;color:#ffd27a;border:1px solid #ffb84d;padding:1px 8px;border-radius:10px}
+.pt-card .ds{font-size:14px;color:#8fbfe8;line-height:1.6;margin-top:8px}
+.pt-card.off{filter:grayscale(.85) brightness(.75);cursor:not-allowed}
+.pt-card.off:hover{transform:none}
+.pt-empty{text-align:center;color:#ffd27a;font-size:18px;letter-spacing:4px;margin-top:120px}

@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import { api } from '../../api'
 import { Icon } from './icons'
+import { groupNav } from '../../navGroups'
 import './portal.css'
 
-// 门户首页：六个一级入口环绕"数据中心"枢纽（1:1 移植 demo-design/ui/portal.html）
-// 入口来自 useApp().nav，位置按一级 code 固定布局；status=reserved 的置灰为"建设中"
+// 门户首页：顶部一级导航（驾驶舱 / 业务办理 / 数据中台 / 公众服务，见 navGroups.js）
+// 驾驶舱：各驾驶舱入口环绕"数据中心"枢纽（1:1 移植 demo-design/ui/portal.html），位置按 code 固定布局；status=reserved 的置灰为"建设中"
+// 其余一级：中部展示该板块的模块卡片；当前一级记在 ?tab= 上，返回时保持
 const POS = {
   cockpit: [600, 140], ai: [1320, 140], drainage: [330, 440], wwtp: [1590, 440], supply: [640, 700], hydro: [1280, 700],
 }
@@ -91,25 +93,35 @@ export default function Portal() {
   const go = useNavigate()
   const cv = useRef()
   const [now, setNow] = useState(new Date())
+  const [sp, setSp] = useSearchParams()
   useParticles(cv)
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
 
+  const groups = groupNav(nav)
+  const cur = groups.find(g => g.code === sp.get('tab')) || groups[0]
+  const isCockpit = cur === groups[0]
+
   const used = new Set()
-  const nodes = nav.map(n => {
+  const nodes = groups[0].items.map(n => {
     let p = POS[n.code]
     if (!p || used.has(p.join())) p = SLOTS.find(s => !used.has(s.join())) || [960, 900]
     used.add(p.join())
     const off = n.status === 'reserved' || !n.children?.length
-    return { ...n, x: p[0], y: p[1], off, ic: ICON_OF[n.code] || n.icon }
+    // 集团驾驶舱在一级"驾驶舱"下显示为"驾驶舱总览"，与顶栏标题一致、避免与一级重名
+    const ov = n.code === 'cockpit' ? { name: '驾驶舱总览', nameEn: 'COCKPIT OVERVIEW' } : null
+    return { ...n, ...ov, x: p[0], y: p[1], off, ic: ICON_OF[n.code] || n.icon }
   })
   const enter = d => { if (!d.off) go(d.children[0].path) }
 
   return <div className="pt">
     <canvas ref={cv} className="pt-bg" /><div className="pt-vig" /><div className="pt-floor" /><div className="pt-scan" />
     <Header now={now} />
+    <div className="pt-tabs">{groups.map(g => <button key={g.code} className={'pt-tab' + (g === cur ? ' on' : '') + (g.off ? ' off' : '')}
+      onClick={() => setSp(g === groups[0] ? {} : { tab: g.code })}><Icon n={g.icon} s={20} />{g.name}</button>)}</div>
     <SideDeco />
-    <div className="pt-stage">
+    <div className={'pt-stage' + (isCockpit ? '' : ' dim')}>
       <div className="disc d1" /><div className="disc d2" /><div className="disc d3" /><div className="disc d4" /><div className="disc d5" />
+      {isCockpit && <>
       <div className="beam" />
       <div className="core">
         <div className="hex">
@@ -147,6 +159,21 @@ export default function Portal() {
         <div className="nen">{(d.nameEn || '').toUpperCase()}</div>
         {d.off ? <span className="tag">建设中 · 预留扩展</span> : <div className="sub">{d.children.length} 个业务模块 · {d.desc}</div>}
       </div>)}
+      </>}
     </div>
+    {!isCockpit && <Panel g={cur} go={go} />}
+  </div>
+}
+
+// 非驾驶舱一级：板块模块卡片
+function Panel({ g, go }) {
+  return <div className="pt-panel">
+    <div className="pt-ph"><div className="nm">{g.name}</div><div className="en">{g.en}</div><div className="ds">{g.desc}</div></div>
+    {g.items.length ? <div className="pt-grid">{g.items.map(it => <div key={it.path} className={'pt-card' + (it.off ? ' off' : '')}
+      onClick={() => !it.off && go(it.path)} title={it.off ? '建设中' : `进入${it.name}`}>
+      <div className="ic"><Icon n={it.icon} s={40} /></div>
+      <div className="nm">{it.name}{it.tag && <span className="tg">{it.tag}</span>}</div>
+      <div className="ds">{it.desc}</div>
+    </div>)}</div> : <div className="pt-empty">建设中 · 预留扩展</div>}
   </div>
 }

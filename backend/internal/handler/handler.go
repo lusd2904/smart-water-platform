@@ -30,6 +30,12 @@ var extRoutes []func(h *H, a *gin.RouterGroup)
 // AddRoutes 供模块文件在 init() 中调用
 func AddRoutes(f func(h *H, a *gin.RouterGroup)) { extRoutes = append(extRoutes, f) }
 
+// publicRoutes 免登录接口（挂在 /api/open 下，如公众信息公开、预约与投诉提交），只能返回可公开数据
+var publicRoutes []func(h *H, p *gin.RouterGroup)
+
+// AddPublicRoutes 供模块文件在 init() 中注册免登录接口
+func AddPublicRoutes(f func(h *H, p *gin.RouterGroup)) { publicRoutes = append(publicRoutes, f) }
+
 type H struct {
 	DB     *gorm.DB
 	Signer *auth.Signer
@@ -41,6 +47,10 @@ func (h *H) Register(r *gin.Engine) {
 	api := r.Group("/api")
 	api.GET("/health", func(c *gin.Context) { resp.OK(c, gin.H{"status": "up", "model": h.AI.DisplayName()}) })
 	api.POST("/auth/login", h.login)
+	open := api.Group("/open")
+	for _, f := range publicRoutes {
+		f(h, open)
+	}
 	a := api.Group("", mw.Auth(h.Signer, h.DB))
 	a.GET("/auth/me", h.me)
 	a.GET("/orgs/tree", h.orgTree)

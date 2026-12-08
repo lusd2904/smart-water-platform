@@ -3,5 +3,9 @@ import cockpit from './cockpit/index.js'
 import wwtp from './wwtp/index.js'
 import drainage from './drainage/index.js'
 import ai from './ai/index.js'
+import supply from './supply/index.js'
+import hydro from './hydro/index.js'
+import data from './data/index.js'
+import pub from './public/index.js'
 
-export default { ...cockpit, ...wwtp, ...drainage, ...ai }
+export default { ...cockpit, ...wwtp, ...drainage, ...ai, ...supply, ...hydro, ...data, ...pub }

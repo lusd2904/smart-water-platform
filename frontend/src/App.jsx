@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { ScreenFit } from './components/ui'
 import Layout, { Building } from './components/Layout'
@@ -7,6 +7,10 @@ import Login from './pages/Login'
 import Portal from './pages/portal/Portal'
 import Workbench from './pages/workbench/Workbench'
 import registry from './pages/registry'
+
+// 业务办理端（浅色后台）与公众免登录页：不套 ScreenFit，按需加载
+const BizApp = lazy(() => import('./pages/biz/BizApp'))
+const OpenApp = lazy(() => import('./pages/open/OpenApp'))
 
 function Biz() {
   const { nav1, nav2 } = useParams()
@@ -21,7 +25,7 @@ function Authed({ children }) {
   return <AppProvider>{children}</AppProvider>
 }
 
-export default function App() {
+function Screen() {
   return <ScreenFit><Routes>
     <Route path="/login" element={<Login />} />
     <Route path="/" element={<Authed><Portal /></Authed>} />
@@ -29,4 +33,12 @@ export default function App() {
     <Route path="/:nav1/:nav2" element={<Authed><Biz /></Authed>} />
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></ScreenFit>
+}
+
+export default function App() {
+  return <Suspense fallback={null}><Routes>
+    <Route path="/biz/*" element={<Authed><BizApp /></Authed>} />
+    <Route path="/open/*" element={<OpenApp />} />
+    <Route path="*" element={<Screen />} />
+  </Routes></Suspense>
 }

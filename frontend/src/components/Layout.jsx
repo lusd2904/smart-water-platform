@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../ctx'
 import { api } from '../api'
+import { STANDALONE } from '../navGroups'
 
 // 业务页统一框架：顶栏（标题/组织切换/工作台/用户）+ 二级导航
 export default function Layout({ children }) {
@@ -17,6 +18,8 @@ export default function Layout({ children }) {
   const isCockpit = first?.code === 'cockpit'
   const title = first ? (isCockpit ? '驾驶舱总览' : `${first.name}驾驶舱`) : '智慧水务AI综合管控平台'
   const en = first ? (isCockpit ? 'COCKPIT OVERVIEW' : `${(first.nameEn || '').toUpperCase()} COCKPIT`) : 'SMART WATER · AI INTEGRATED CONTROL PLATFORM'
+  const opt = n => <option key={n.code} value={n.code} disabled={n.status === 'reserved' || !n.children?.length}>
+    {n.code === 'cockpit' ? '驾驶舱总览' : n.name}{n.status === 'reserved' ? '（建设中）' : ''}</option>
   return <>
     <div className="topbar">
       <div className="t">{title}</div>
@@ -24,9 +27,13 @@ export default function Layout({ children }) {
       <div className="deco" />
       <div className="left">
         <button className="tb-btn" onClick={() => go('/')}>⌂ 门户</button>
-        {nav.filter(n => n.code !== nav1).map(n => <button key={n.code} className="tb-btn" disabled={n.status === 'reserved'}
-          style={n.status === 'reserved' ? { opacity: .45, cursor: 'not-allowed' } : null}
-          onClick={() => { const c = n.children?.[0]; c && go(c.path) }}>{n.name}</button>)}
+        {/* 板块较多，平铺按钮会压到居中标题，改为下拉切换；按导航页一级分组（驾驶舱 / 数据中台 / 公众服务） */}
+        <select className="tb-sel" value={nav1 || ''} title="切换板块"
+          onChange={e => { const c = nav.find(n => n.code === e.target.value)?.children?.[0]; c && go(c.path) }}>
+          {!first && <option value="">切换板块</option>}
+          <optgroup label="驾驶舱">{nav.filter(n => !STANDALONE.includes(n.code)).map(opt)}</optgroup>
+          {nav.filter(n => STANDALONE.includes(n.code)).map(opt)}
+        </select>
       </div>
       <div className="right">
         <span className="num" style={{ color: '#8fd0ff', fontSize: 16 }}>{now.toLocaleString('zh-CN', { hour12: false })}</span>
