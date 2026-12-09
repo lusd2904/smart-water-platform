@@ -1,20 +1,15 @@
-// 管网漏损：DMA 产销差排名、入口流量/压力与夜间最小流量研判、AI 疑似暗漏 → 漏损工单（待确认 → 已确认 → 抢修中 → 已修复 → 核销，核销扣减分区漏失）
+// 管网漏损：DMA 产销差排名、入口流量/压力与夜间最小流量研判、AI 疑似暗漏 → 发起漏损工单
+// T22-3：工单确认/驳回/抢修/修复/核销已迁到业务系统「工单任务 › 漏损工单」(/biz/order/leak)，此处工单表只读
 import React, { useMemo, useState } from 'react'
 import { Panel, Chart, DataTable, Pager, Tag, fmt } from '../../components/ui'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import {
-  SupKpi, SupSeg, SupAi, SupRole, SupOps, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
+  SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supPie, supTs,
 } from './common'
 
 export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue', '已确认'], repairing: ['orange', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
-const NEXT = {
-  pending: [['confirmed', '确认', 'leakConfirm'], ['rejected', '驳回', 'leakConfirm']],
-  confirmed: [['repairing', '开始抢修', 'leakRepair']],
-  repairing: [['done', '修复完成', 'leakRepair']],
-  done: [['closed', '核销', 'leakVerify']],
-}
 const ST_COLOR = { pending: '#ffc53d', confirmed: '#2fb4ff', repairing: '#ff8a3d', done: '#2ee6a6', closed: '#7a9ab8', rejected: '#ff4d4f' }
 
 export default function Leak() {
@@ -43,11 +38,6 @@ export default function Leak() {
     supApi.leakCreate({ dmaId: dt.dma.id, kind: s.kind, loss: s.loss, source: s.source, remark: 'AI 夜间流量研判生成' })
       .then(o => { say(`已发起漏损工单 ${o.code}，待确认`); setSt('open'); setPage(1); setVer(v => v + 1) })
       .catch(e => say('发起失败：' + e.message, true)).finally(() => setBusy(false))
-  }
-  const move = (o, s) => {
-    setBusy(true)
-    supApi.leakUpdate(o.id, s).then(r => { say(`${r.code} → ${SUP_LEAK_ST[r.status]?.[1]}${s === 'closed' ? '，分区漏失流量已扣减' : ''}`); setVer(v => v + 1) })
-      .catch(e => say(e.message, true)).finally(() => setBusy(false))
   }
 
   const flowO = useMemo(() => dt && {
@@ -86,7 +76,6 @@ export default function Leak() {
     { k: 'kind', t: '类型', w: 54, r: r => <Tag c={r.kind === '爆管' ? 'red' : r.kind === '明漏' ? 'orange' : 'blue'}>{r.kind}</Tag> },
     { k: 'loss', t: '漏失', w: 64, r: r => <span className="num">{fmt(r.loss, 1)}</span> },
     { k: 'status', t: '状态', w: 96, r: r => <span title={r.lastBy ? `${r.lastBy} ${supTs(r.lastAt)}` : ''}>{supStatusTag(SUP_LEAK_ST, r.status)}</span> },
-    { k: 'op', t: '操作', w: 116, r: r => <SupOps row={r} next={NEXT} caps={caps} onMove={move} busy={busy} /> },
   ]
 
   return <div className="sup-grid" style={{ gridTemplateColumns: '420px 1fr 600px' }}>
@@ -132,7 +121,7 @@ export default function Leak() {
 
     <div className="sup-col">
       <Panel title="漏损工单" style={{ flex: 1.45 }}
-        ext={<><SupRole perm={perm} /><SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['open', '在办'], ['pending', '待确认'], ['repairing', '抢修中'], ['closed', '已核销'], ['', '全部']]} /></>}>
+        ext={<><a className="sup-ext" href="/biz/order/leak" style={{ color: '#3ff2ff', marginRight: 8 }}>在业务系统办理 ›</a><SupRole perm={perm} /><SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['open', '在办'], ['pending', '待确认'], ['repairing', '抢修中'], ['closed', '已核销'], ['', '全部']]} /></>}>
         {orders.error && <div className="empty">{orders.error}</div>}
         <div className="sup-tb"><DataTable columns={cols} rows={orders.data?.list} /></div>
         {orders.data && <Pager page={page} size={8} total={orders.data.total} onChange={setPage} />}

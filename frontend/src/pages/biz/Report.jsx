@@ -6,10 +6,13 @@ import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Area, Select, PlantSelect, askText, fmtN, fmtT, today, light,
 } from './kit'
+import { Rural, Fault } from './ReportRural' // T22-3
 
 export default function Report({ sub }) {
   if (sub === 'daily') return <Daily />
   if (sub === 'inspect') return <Inspect />
+  if (sub === 'rural') return <Rural /> // T22-3
+  if (sub === 'fault') return <Fault /> // T22-3
   return <Lab />
 }
 
