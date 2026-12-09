@@ -1,26 +1,24 @@
-// 堤防河湖：堤段水位对比警戒/保证、堤防一张图、单段水位过程（72h + 预报 24h）、险情上报 → 处置 → 销号（真实写库，按角色能力控制）
+// 堤防河湖：堤段水位对比警戒/保证、堤防一张图、单段水位过程（72h + 预报 24h）、险情态势（只读）
+// T22-2：险情上报 → 处置 → 销号在业务系统 › 安全应急 › 堤防险情办理（按角色能力控制），驾驶舱提供入口
 import React, { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import L from 'leaflet'
-import { Panel, Chart, DataTable, Pager, Tag, Drawer, fmt } from '../../components/ui'
+import { Panel, Chart, DataTable, Pager, Tag, fmt } from '../../components/ui'
 import { useApi } from '../../api'
 import { hydApi } from './api'
 import {
-  useSupMap, SupMap, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, SupOps, usePerm, useSupToast, supStatusTag, SUP_LEGEND,
+  useSupMap, SupMap, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supPie, supTs,
 } from '../supply/common'
 import { HYD_STATE_C, hydStateTag, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
 
 export const HYD_HAZ_ST = { reported: ['yellow', '已上报'], handling: ['orange', '处置中'], closed: ['gray', '已销号'] }
-const NEXT = {
-  reported: [['handling', '开始处置', 'hazHandle']],
-  handling: [['closed', '销号', 'hazClose']],
-}
 const GRADE_C = { 一般: 'blue', 较大: 'orange', 重大: 'red' }
 const KIND_C = ['#2fb4ff', '#3ff2ff', '#ffc53d', '#ff8a3d', '#b37feb', '#ff4d4f']
 
 export default function Levee() {
-  const [ver, setVer] = useState(0)
-  const ov = useApi(() => hydApi.levee(), [ver])
+  const go = useNavigate()
+  const ov = useApi(() => hydApi.levee(), [])
   const perm = usePerm(hydApi.perm)
   const caps = perm.caps || {}
   const d = ov.data
@@ -28,13 +26,10 @@ export default function Levee() {
   const ls = d?.levees || []
   const [sel, setSel] = useState(null)
   const cur = ls.find(x => x.id === sel) || ls[0]
-  const ser = useApi(() => cur ? hydApi.leveeSeries(cur.id) : Promise.resolve(null), [cur?.id, ver])
+  const ser = useApi(() => cur ? hydApi.leveeSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const [st, setSt] = useState('open')
   const [page, setPage] = useState(1)
-  const hz = useApi(() => hydApi.hazards({ page, size: 8, status: st }), [page, st, ver])
-  const [busy, setBusy] = useState(false)
-  const [form, setForm] = useState(null)
-  const [toast, say] = useSupToast()
+  const hz = useApi(() => hydApi.hazards({ page, size: 8, status: st }), [page, st])
 
   const [ref, map] = useSupMap({ zoom: 10 })
   useSupLayer(map, g => {
@@ -50,18 +45,7 @@ export default function Levee() {
   }, [d, cur?.id])
   useSupFit(map, ls.flatMap(l => [[l.lat, l.lng], [l.lat2, l.lng2]]), d && 'ok')
 
-  const move = (o, s) => {
-    setBusy(true)
-    hydApi.hazUpdate(o.id, s).then(r => { say(`${r.code} → ${HYD_HAZ_ST[r.status]?.[1]}`); setVer(v => v + 1) })
-      .catch(e => say(e.message, true)).finally(() => setBusy(false))
-  }
-  const openForm = () => setForm({ leveeId: cur?.id, kind: '渗水', grade: '一般', location: '', remark: '' })
-  const submit = () => {
-    setBusy(true)
-    hydApi.hazCreate({ ...form, leveeId: Number(form.leveeId) })
-      .then(o => { say(`已上报险情 ${o.code}（${o.leveeName}），待处置`); setForm(null); setSt('open'); setPage(1); setVer(v => v + 1) })
-      .catch(e => say('上报失败：' + e.message, true)).finally(() => setBusy(false))
-  }
+  const toBiz = (q = '') => go(`/biz/safety/levee${q}`)
 
   const serO = useMemo(() => {
     const s = ser.data
@@ -94,11 +78,10 @@ export default function Levee() {
     { k: 'kind', t: '类型', w: 46, r: r => <Tag c={r.kind === '管涌' || r.kind === '滑坡' || r.kind === '漫溢' ? 'red' : 'orange'}>{r.kind}</Tag> },
     { k: 'grade', t: '等级', w: 46, r: r => <Tag c={GRADE_C[r.grade] || 'blue'}>{r.grade}</Tag> },
     { k: 'status', t: '状态', w: 64, r: r => <span title={r.lastBy ? `${r.lastBy} ${supTs(r.lastAt)}` : ''}>{supStatusTag(HYD_HAZ_ST, r.status)}</span> },
-    { k: 'op', t: '操作', w: 76, r: r => <SupOps row={r} next={NEXT} caps={caps} onMove={move} busy={busy} /> },
+    { k: 'op', t: '办理', w: 60, r: r => r.status !== 'closed' && (caps.hazHandle || caps.hazClose) ? <button className="btn ghost sup-sm" onClick={() => toBiz(`?leveeId=${r.leveeId}`)}>办理 ›</button> : <span className="sup-hint">—</span> },
   ]
 
   return <div className="sup-grid" style={{ gridTemplateColumns: '410px 1fr 580px' }}>
-    {toast}
     <div className="sup-col">
       <div className="sup-kpis" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
         <SupKpi k="堤防" v={k.levees} unit="段" sub={`堤线 ${fmt(k.length, 1)} km`} />
@@ -137,9 +120,9 @@ export default function Levee() {
     </div>
 
     <div className="sup-col">
-      <Panel title="险情处置" style={{ flex: 1.4 }}
+      <Panel title="险情台账" style={{ flex: 1.4 }}
         ext={<>
-          {caps.hazReport ? <button className="btn sup-sm" disabled={busy || !ls.length} onClick={openForm}>上报险情</button> : <span className="sup-hint" title={(perm.rules || []).join('\n')}>只读</span>}
+          {caps.hazReport || caps.hazHandle || caps.hazClose ? <button className="btn sup-sm" onClick={() => toBiz(cur ? `?leveeId=${cur.id}` : '')}>上报/处置：在业务系统办理 ›</button> : <span className="sup-hint" title={(perm.rules || []).join('\n')}>只读</span>}
           <SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />
         </>}>
         {hz.error && <div className="empty">{hz.error}</div>}
@@ -152,20 +135,5 @@ export default function Levee() {
       </div>
     </div>
 
-    {form && <Drawer title="上报堤防险情" width={440} onClose={() => !busy && setForm(null)}>
-      <div className="hyd-form">
-        <label>堤段<select className="hyd-in" value={form.leveeId || ''} onChange={e => setForm(f => ({ ...f, leveeId: e.target.value }))}>
-          {ls.map(l => <option key={l.id} value={l.id}>{l.name}（{l.unit}）</option>)}</select></label>
-        <label>险情类型<select className="hyd-in" value={form.kind} onChange={e => setForm(f => ({ ...f, kind: e.target.value }))}>
-          {(d?.hazKinds || []).map(x => <option key={x}>{x}</option>)}</select></label>
-        <label>险情等级<select className="hyd-in" value={form.grade} onChange={e => setForm(f => ({ ...f, grade: e.target.value }))}>
-          {(d?.hazGrades || []).map(x => <option key={x}>{x}</option>)}</select></label>
-        <label>桩号位置<input className="hyd-in" maxLength={32} placeholder="如 K3+250 迎水坡" value={form.location} onChange={e => setForm(f => ({ ...f, location: e.target.value }))} /></label>
-        <label>情况描述<input className="hyd-in" maxLength={200} placeholder="巡堤查险发现" value={form.remark} onChange={e => setForm(f => ({ ...f, remark: e.target.value }))} /></label>
-        <div className="sup-mute">上报后写入险情台账（状态：已上报），并刷新该堤段最近巡查日期；厂站级开始处置，区域级及以上销号。</div>
-        <div className="ft"><button className="btn ghost" disabled={busy} onClick={() => setForm(null)}>取消</button>
-          <button className="btn" disabled={busy || !form.leveeId} onClick={submit}>{busy ? '提交中…' : '确认上报'}</button></div>
-      </div>
-    </Drawer>}
   </div>
 }

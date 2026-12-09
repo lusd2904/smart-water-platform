@@ -6,7 +6,7 @@ import { Panel, Stat, Chart, DataTable, Pager, Tag, fmt } from '../../../compone
 import { eqApi, tfmt } from './api'
 import { PlantSelect } from './Spares'
 
-// 巡检管理：巡检计划（路线/周期/启停）、巡检记录（完成/异常/漏检）、异常转维修工单
+// 巡检管理（驾驶舱）：巡检计划（路线/周期，只读）、巡检记录（完成/异常/漏检）、异常一键转维修工单；计划启停在业务系统 › 设备资产 › 巡检计划办理（T22-2）
 const RS = { done: ['green', '已完成'], abnormal: ['red', '发现异常'], missed: ['gray', '漏检'], doing: ['blue', '进行中'] }
 const CY = { 每班: 'orange', 每日: 'blue', 每周: 'green', 每月: 'gray' }
 
@@ -58,8 +58,6 @@ export default function Inspect() {
       label: { show: true, position: 'right', color: '#cfe8ff', formatter: '{c}%' } }],
   }, [stats])
 
-  const toggle = p => eqApi.inspectPlanSet(p.plan.id, p.plan.status === 'enabled' ? 'paused' : 'enabled')
-    .then(() => { setMsg({ ok: true, t: `${p.plan.name} 已${p.plan.status === 'enabled' ? '暂停' : '启用'}` }); setTick(x => x + 1) }).catch(e => setMsg({ ok: false, t: e.message }))
   const toWO = r => eqApi.inspectToWO(r.id).then(w => { setMsg({ ok: true, t: `已生成维修工单 ${w.code}（待派发）`, wo: true }); setTick(x => x + 1) }).catch(e => setMsg({ ok: false, t: e.message }))
 
   return <div className="eq-ins">
@@ -77,7 +75,8 @@ export default function Inspect() {
     <Panel className="ins-l1" title="近14天巡检执行"><Chart option={trendOpt} /></Panel>
     <Panel className="ins-l2" title={single ? '各计划巡检完成率（近14天）' : '各厂巡检完成率'} ext={<span>完成 /（完成 + 漏检）</span>}><Chart option={single ? planOpt : plantOpt} /></Panel>
     <Panel className="ins-r1" title="巡检计划" ext={<><PlantSelect plants={plants} value={pf} onChange={v => { setPf(v); setPlanSel(null); setPage(1) }} />
-      {planSel && <button className="btn ghost" onClick={() => { setPlanSel(null); setPage(1) }}>取消计划筛选</button>}</>} bodyStyle={{ padding: '6px 10px' }}>
+      {planSel && <button className="btn ghost" onClick={() => { setPlanSel(null); setPage(1) }}>取消计划筛选</button>}
+      <button className="btn ghost" onClick={() => go(`/biz/equip/inspect${pf ? `?plantId=${pf}` : ''}`)}>在业务系统办理 ›</button></>} bodyStyle={{ padding: '6px 10px' }}>
       <DataTable rows={plans} rowKey="key" onRow={p => { setPlanSel(p.plan); setPage(1) }} selected={planSel?.id}
         columns={[
           { k: 'code', t: '编号', w: 70, r: p => <span className="num" style={{ color: '#8fd0ff' }}>{p.plan.code}</span> },
@@ -90,7 +89,7 @@ export default function Inspect() {
           { k: 'rate', t: '14天完成率', w: 76, r: p => <span className="num" style={{ color: p.rate14 >= 98 ? '#2ee6a6' : p.rate14 >= 90 ? '#ffc53d' : '#ff8a3d' }}>{fmt(p.rate14, 1)}%</span> },
           { k: 'ab', t: '异常', w: 40, r: p => <span className="num" style={{ color: p.abnormal14 ? '#ff8a3d' : undefined }}>{p.abnormal14}</span> },
           { k: 'next', t: '下次', w: 92, r: p => <span className="num">{p.plan.status === 'enabled' ? tfmt(p.plan.nextAt) : '—'}</span> },
-          { k: 'op', t: '状态', w: 64, r: p => <button className={'btn ghost ins-sw' + (p.plan.status === 'enabled' ? ' on' : '')} onClick={e => { e.stopPropagation(); toggle(p) }}>{p.plan.status === 'enabled' ? '启用中' : '已暂停'}</button> },
+          { k: 'op', t: '状态', w: 64, r: p => <Tag c={p.plan.status === 'enabled' ? 'green' : 'gray'}>{p.plan.status === 'enabled' ? '启用中' : '已暂停'}</Tag> },
         ]} />
     </Panel>
     <Panel className="ins-r2" title={<>巡检记录{planSel && <span className="muted" style={{ fontWeight: 400, fontSize: 13, marginLeft: 8 }}>· {planSel.name}</span>}</>}
