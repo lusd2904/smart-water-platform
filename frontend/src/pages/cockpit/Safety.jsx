@@ -1,28 +1,30 @@
 import React, { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
-import { Panel, Chart, Stat, fmt, DataTable, statusTag, Tag, Drawer } from '../../components/ui'
-import { Icon } from '../portal/icons'
+import { fmt, DataTable, Drawer } from '../../components/ui'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudTag, HudAiCard, HudDeepLink, levelTag, deepLink } from '../../components/hud'
 import { ck } from './api'
-import { Seg, Load, AiCard, dstr, mdhm } from './widgets'
+import { Load, CtxBar, dstr, mdhm } from './widgets'
 import { HZ_LEVEL_C, HZ_STATUS_C, GAS_OK } from './common'
 import './cockpit.css'
 
-// 安全监管（详细设计 2.6）：隐患排查闭环 + 有限空间/危险作业票 + 危化品台账 + 有毒气体监测 + 视频 AI 事件
+// 安全监管（E 范式，详细设计 2.6）：隐患排查闭环 + 有限空间/危险作业票 + 危化品台账 + 有毒气体监测 + 视频 AI 事件
 // 数据：/cockpit/safety（表 safety_hazards / safety_permits / safety_chemicals；alarms 中 category=安全 或 source=video；monitor_points kind=gas）
-// T22-2：隐患流转/验收、作业票审批、危化品盘点在业务系统 › 安全应急办理；驾驶舱保留态势与监测，详情抽屉提供办理入口
-const lk = { color: '#3ff2ff', cursor: 'pointer', marginLeft: 8 }
+// 驾驶舱只读：隐患流转/验收、作业票审批、危化品盘点一律深链到业务系统 › 安全应急办理（带 id / plantId / from）
 const HZ_FLOW = ['待整改', '整改中', '待验收', '已闭环']
 const PERMIT_C = { 待审批: 'yellow', 作业中: 'blue', 已完成: 'green', 已作废: 'gray' }
-const LV = { 1: ['red', '一级'], 2: ['orange', '二级'], 3: ['yellow', '三级'] }
+const ALM_ST = { open: ['red', '未处理'], ack: ['yellow', '已确认'], processing: ['blue', '处理中'], closed: ['gray', '已关闭'] }
+const almTag = s => { const x = ALM_ST[s] || ['gray', s]; return <HudTag c={x[0]}>{x[1]}</HudTag> }
 const gasOk = p => p.kind !== '有限空间' || (p.gasO2 >= GAS_OK.o2[0] && p.gasO2 <= GAS_OK.o2[1] && p.gasH2S < GAS_OK.h2s && p.gasCH4 < GAS_OK.ch4)
+const LV_ORD = { 重大: 3, 较大: 2, 一般: 1 }
 
 export default function Safety() {
   const { ver } = useApp()
-  const go = useNavigate()
+  const go = useNavigate(), { pathname } = useLocation()
   const st = useApi(() => ck.safety(), [ver]), d = st.data
   const [hs, setHs] = useState('open')
+  const [chartBy, setChartBy] = useState('cat')
   const [cur, setCur] = useState(null)
 
   const hz = d?.hazards || [], pm = d?.permits || [], ch = d?.chemicals || [], gas = d?.gas || []
@@ -37,7 +39,7 @@ export default function Safety() {
   }, [d])
 
   const hzRows = useMemo(() => hz.filter(h => hs === 'all' ? true : hs === 'open' ? h.status !== '已闭环' : hs === 'overdue' ? h.overdue : h.status === '已闭环')
-    .sort((a, b) => (b.overdue - a.overdue) || ({ 重大: 3, 较大: 2, 一般: 1 }[b.level] - { 重大: 3, 较大: 2, 一般: 1 }[a.level]) || new Date(a.deadline) - new Date(b.deadline)), [d, hs])
+    .sort((a, b) => (b.overdue - a.overdue) || (LV_ORD[b.level] - LV_ORD[a.level]) || new Date(a.deadline) - new Date(b.deadline)), [d, hs])
 
   const catOpt = useMemo(() => {
     const cats = [...new Set(hz.map(h => h.category))]
@@ -65,101 +67,121 @@ export default function Safety() {
   }, [d])
 
   const hzCols = [
-    { k: 'level', t: '等级', w: 54, r: h => <Tag c={HZ_LEVEL_C[h.level]}>{h.level}</Tag> },
+    { k: 'level', t: '等级', w: 54, r: h => <HudTag c={HZ_LEVEL_C[h.level]}>{h.level}</HudTag> },
     { k: 'category', t: '类别', w: 72 },
     { k: 'title', t: '隐患描述', r: h => <span title={h.title}>{h.title}</span> },
     { k: 'plantName', t: '厂站', w: 70 },
     { k: 'location', t: '位置', w: 110 },
     { k: 'finder', t: '发现人', w: 70 },
-    { k: 'deadline', t: '整改期限', w: 92, r: h => <span className="num" style={{ color: h.overdue ? '#ff4d4f' : undefined }}>{dstr(h.deadline)}{h.overdue ? ' 逾期' : ''}</span> },
-    { k: 'status', t: '状态', w: 70, r: h => <Tag c={HZ_STATUS_C[h.status]}>{h.status}</Tag> },
+    { k: 'deadline', t: '整改期限', w: 92, r: h => <span className="ck-num" style={{ color: h.overdue ? 'var(--hud-danger)' : undefined }}>{dstr(h.deadline)}{h.overdue ? ' 逾期' : ''}</span> },
+    { k: 'status', t: '状态', w: 70, r: h => <HudTag c={HZ_STATUS_C[h.status]}>{h.status}</HudTag> },
   ]
   const pmCols = [
-    { k: 'code', t: '作业票号', w: 100, r: p => <span className="num">{p.code}</span> },
-    { k: 'kind', t: '类型', w: 76, r: p => <Tag c={p.kind === '有限空间' ? 'orange' : 'blue'}>{p.kind}</Tag> },
+    { k: 'code', t: '作业票号', w: 100, r: p => <span className="ck-num">{p.code}</span> },
+    { k: 'kind', t: '类型', w: 76, r: p => <HudTag c={p.kind === '有限空间' ? 'orange' : 'blue'}>{p.kind}</HudTag> },
     { k: 'plantName', t: '厂站', w: 64 },
     { k: 'location', t: '作业位置' },
     { k: 'leader', t: '负责/监护', w: 96, r: p => `${p.leader}/${p.guardian}` },
-    { k: 'gas', t: 'O₂ / H₂S / CH₄', w: 130, r: p => p.kind !== '有限空间' ? <span className="muted">—</span> :
-      <span className="num" style={{ color: gasOk(p) ? '#2ee6a6' : '#ff4d4f' }}>{p.gasO2}% / {p.gasH2S} / {p.gasCH4}</span> },
-    { k: 'startAt', t: '作业时段', w: 118, r: p => <span className="num">{mdhm(p.startAt).slice(0, 8)}–{mdhm(p.endAt).slice(6, 8)}时</span> },
-    { k: 'status', t: '状态', w: 64, r: p => <Tag c={PERMIT_C[p.status]}>{p.status}</Tag> },
+    { k: 'gas', t: 'O₂ / H₂S / CH₄', w: 130, r: p => p.kind !== '有限空间' ? <span style={{ color: 'var(--hud-t3)' }}>—</span> :
+      <span className="ck-num" style={{ color: gasOk(p) ? 'var(--hud-ok)' : 'var(--hud-danger)' }}>{p.gasO2}% / {p.gasH2S} / {p.gasCH4}</span> },
+    { k: 'startAt', t: '作业时段', w: 118, r: p => <span className="ck-num">{mdhm(p.startAt).slice(0, 8)}–{mdhm(p.endAt).slice(6, 8)}时</span> },
+    { k: 'status', t: '状态', w: 64, r: p => <HudTag c={PERMIT_C[p.status]}>{p.status}</HudTag> },
   ]
   const chCols = [
     { k: 'name', t: '品名' }, { k: 'plantName', t: '厂站', w: 64 },
     { k: 'hazard', t: '危险类别', w: 96 },
-    { k: 'stock', t: '库存/上限', w: 150, r: c => { const r = c.stock / c.maxStock * 100; return <div className="ck-cell"><div className="ck-bar"><i style={{ width: Math.min(100, r) + '%', background: r > 90 ? '#ff4d4f' : r > 75 ? '#ffc53d' : '#2ee6a6' }} /></div><span className="num" style={{ whiteSpace: 'nowrap' }}>{fmt(c.stock, 1)}/{c.maxStock}{c.unit}</span></div> } },
+    { k: 'stock', t: '库存/上限', w: 160, r: c => { const r = c.stock / c.maxStock * 100
+      return <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><div className="ck-pbar"><i style={{ width: Math.min(100, r) + '%', background: r > 90 ? 'var(--hud-danger)' : r > 75 ? 'var(--hud-warn)' : 'var(--hud-ok)' }} /></div>
+        <span className="ck-num" style={{ whiteSpace: 'nowrap' }}>{fmt(c.stock, 1)}/{c.maxStock}{c.unit}</span></div> } },
     { k: 'keeper', t: '保管人', w: 70 },
-    { k: 'checkedAt', t: '最近盘点', w: 92, r: c => <span className="num" style={{ color: now - new Date(c.checkedAt) > 30 * 864e5 ? '#ffc53d' : undefined }}>{dstr(c.checkedAt)}</span> },
+    { k: 'checkedAt', t: '最近盘点', w: 92, r: c => <span className="ck-num" style={{ color: now - new Date(c.checkedAt) > 30 * 864e5 ? 'var(--hud-warn)' : undefined }}>{dstr(c.checkedAt)}</span> },
   ]
+  const chRows = useMemo(() => [...ch].sort((a, b) => b.stock / b.maxStock - a.stock / a.maxStock), [d])
   const ok = st.error ? null : d
+  const colBody = { display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+  const chartBody = { ...colBody, padding: '6px 10px' }
+  const cnt = x => ok ? x : null
 
-  return <div className="grid" style={{ gridTemplateRows: '100px 1fr 1fr' }}>
-    <div className="stats" style={{ gridTemplateColumns: 'repeat(8,1fr)' }}>
-      <Stat k="隐患总数" v={ok ? hz.length : null} unit="项" d="近60天排查" />
-      <Stat k="未闭环隐患" v={ok ? k.open.length : null} unit="项" color="#ff8a3d" d={ok ? `其中重大 ${k.major.length} 项` : ''} />
-      <Stat k="逾期未整改" v={ok ? k.overdue.length : null} unit="项" color={k.overdue?.length ? '#ff4d4f' : undefined} d="超过整改期限" />
-      <Stat k="隐患闭环率" v={fmt(k.closeRate, 1)} unit="%" color="#2ee6a6" />
-      <Stat k="作业中作业票" v={ok ? k.active.length : null} unit="张" d={ok ? `近7天有限空间 ${k.conf7.length} 张` : ''} />
-      <Stat k="危化品品种" v={ok ? ch.length : null} unit="项" d={ok ? `近上限 ${k.highStock.length} · 超期未盘点 ${k.stale.length}` : ''} color={k.highStock?.length ? '#ffc53d' : undefined} />
-      <Stat k="有毒气体超限" v={ok ? k.gasOver.length : null} unit="点" color={k.gasOver?.length ? '#ff4d4f' : '#2ee6a6'} d={ok ? `近24h · 预警 ${k.gasWarn.length} · 共 ${gas.length} 点` : ''} />
-      <Stat k="视频AI事件" v={ok ? video.length : null} unit="起" d="未戴安全帽/闯入/烟火" />
-    </div>
+  return <div className="ck-e">
+    <CtxBar icon={<Icon n="shield" s={15} />} title="安全监管" note="隐患近 60 天排查 · 气体为近 24h 峰值/限值 · 整改流转、作业票审批、危化品盘点在业务系统办理" />
+    <HudKpis>
+      <HudKpi k="未闭环隐患" icon="clipboard" v={cnt(k.open.length)} n={0} unit="项" glow={k.major.length ? 'warn' : null}
+        sub={ok ? `共 ${hz.length} 项 · 其中重大 ${k.major.length} 项` : ''} />
+      <HudKpi k="逾期未整改" icon="clock" v={cnt(k.overdue.length)} n={0} unit="项" glow={k.overdue.length ? 'danger' : null}
+        color={k.overdue.length ? 'var(--hud-danger)' : undefined} sub="超过整改期限" />
+      <HudKpi kind="gauge" k="隐患闭环率" icon="checkSq" v={ok ? k.closeRate : null} n={1} unit="%" pct={k.closeRate || 0}
+        sub={ok ? `已闭环 ${hz.length - k.open.length} / ${hz.length} 项` : ''} />
+      <HudKpi kind="dual" k="作业票 / 危化品" icon="file"
+        sv={[{ k: '作业中作业票', v: cnt(k.active.length), unit: '张', n: 0 },
+          { k: '危化品近上限', v: cnt(k.highStock.length), unit: '项', n: 0, color: k.highStock.length ? 'var(--hud-warn)' : undefined }]} />
+      <HudKpi kind="dual" k="气体超限 / 视频 AI" icon="wind" glow={k.gasOver.length ? 'danger' : null}
+        sv={[{ k: '有毒气体超限', v: cnt(k.gasOver.length), unit: '点', n: 0, color: k.gasOver.length ? 'var(--hud-danger)' : 'var(--hud-ok)' },
+          { k: '视频AI事件', v: cnt(video.length), unit: '起', n: 0, color: 'var(--hud-ai)' }]} />
+    </HudKpis>
 
-    <div className="grid" style={{ gridTemplateColumns: '1fr 400px 470px', minHeight: 0 }}>
-      <Panel title="隐患排查闭环" ext={<><Seg value={hs} onChange={setHs} options={[['open', '未闭环'], ['overdue', '逾期'], ['closed', '已闭环'], ['all', '全部']]} /><a style={lk} onClick={() => go('/biz/safety/hazards?src=group')}>在业务系统办理 ›</a></>}>
-        <Load st={st} data={d && hzRows} empty="当前筛选下无隐患"><DataTable columns={hzCols} rows={hzRows} onRow={setCur} /></Load>
-      </Panel>
-      <div className="grid" style={{ gridTemplateRows: '1fr 1fr', minHeight: 0 }}>
-        <Panel title="隐患类别 × 等级" bodyStyle={{ overflow: 'hidden', padding: 6 }}><Load st={st} data={d && hz} empty="暂无隐患"><Chart option={catOpt} /></Load></Panel>
-        <Panel title="各厂隐患闭环情况" bodyStyle={{ overflow: 'hidden', padding: 6 }}><Load st={st} data={d && hz} empty="暂无隐患"><Chart option={plantOpt} /></Load></Panel>
-      </div>
-      <Panel title="视频 AI 识别事件" ext={<span>alarms.source = video</span>}>
+    <div className="ck-row" style={{ flex: 1.1, gridTemplateColumns: 'minmax(0,1fr) 400px 470px' }}>
+      <HudPanel title="隐患排查闭环" icon="clipboard" bodyStyle={colBody}
+        ext={<><HudSeg items={[{ k: 'open', t: '未闭环' }, { k: 'overdue', t: '逾期' }, { k: 'closed', t: '已闭环' }, { k: 'all', t: '全部' }]} value={hs} onChange={setHs} />
+          <HudDeepLink inline to="/biz/safety/hazards" params={{ src: 'group' }}>去业务系统办理</HudDeepLink></>}>
+        <Load st={st} data={d && hzRows} empty="当前筛选下无隐患"><div className="ck-scroll"><DataTable columns={hzCols} rows={hzRows} onRow={setCur} /></div></Load>
+      </HudPanel>
+      <HudPanel title={chartBy === 'cat' ? '隐患类别 × 等级' : '各厂隐患闭环情况'} icon="chart" bodyStyle={chartBody}
+        ext={<HudSeg items={[{ k: 'cat', t: '类别' }, { k: 'plant', t: '各厂' }]} value={chartBy} onChange={setChartBy} />}>
+        <Load st={st} data={d && hz} empty="暂无隐患"><HudChart key={chartBy} option={chartBy === 'cat' ? catOpt : plantOpt} /></Load>
+      </HudPanel>
+      <HudPanel title="视频 AI 识别事件" icon="video" ai bodyStyle={colBody} ext={<span>点击去「我的工作」处置</span>}>
         <Load st={st} data={d && video} empty="暂无视频 AI 识别事件">
-          <div className="ck-vgrid">{video.map(a => <div key={a.id} className="ck-vcard" title={a.content}>
-            <div className="shot"><Icon n="eye" s={30} /><span>视频截图占位</span><em className="rec">● REC</em><em className="ts num">{mdhm(a.createdAt)}</em></div>
+          <div className="ck-scroll"><div className="ck-vgrid">{video.map(a => <div key={a.id} className="ck-vcard" title={a.content}
+            onClick={() => go(deepLink('/biz/work/alarms', { status: 'all', id: a.id, plantId: a.plantId }, pathname))}>
+            <div className="shot"><Icon n="camera" s={30} /><span>视频截图占位</span><em className="rec">REC</em><em className="ts">{mdhm(a.createdAt)}</em></div>
             <div className="t">{a.title}</div>
-            <div className="m"><span>{a.plantName}</span><Tag c={LV[a.level]?.[0]}>{LV[a.level]?.[1]}</Tag>{statusTag(a.status)}</div>
-          </div>)}</div>
+            <div className="m"><span>{a.plantName}</span>{levelTag(a.level)}{almTag(a.status)}</div>
+          </div>)}</div></div>
         </Load>
-      </Panel>
+      </HudPanel>
     </div>
 
-    <div className="grid" style={{ gridTemplateColumns: '1fr 640px 380px', minHeight: 0 }}>
-      <Panel title="有限空间 / 危险作业票" ext={<span>有限空间需 O₂ 19.5–23.5%、H₂S &lt; {GAS_OK.h2s}ppm、CH₄ &lt; {GAS_OK.ch4}%LEL<a style={lk} onClick={() => go('/biz/safety/permits?src=group')}>审批办理 ›</a></span>}>
-        <Load st={st} data={d && pm} empty="暂无作业票"><DataTable columns={pmCols} rows={pm} /></Load>
-      </Panel>
-      <Panel title="危化品台账" ext={<a style={lk} onClick={() => go('/biz/safety/chemicals')}>盘点办理 ›</a>}>
-        <Load st={st} data={d && ch} empty="暂无危化品"><DataTable columns={chCols} rows={[...ch].sort((a, b) => b.stock / b.maxStock - a.stock / a.maxStock)} /></Load>
-      </Panel>
-      <Panel title="有毒气体监测（近24h 峰值/限值）" bodyStyle={{ padding: '4px 12px' }}>
+    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) 600px 400px' }}>
+      <HudPanel title="有限空间 / 危险作业票" icon="file" bodyStyle={colBody}
+        ext={<><span>作业中 {cnt(k.active.length) ?? '--'} · 近7天有限空间 {cnt(k.conf7.length) ?? '--'}</span>
+          <HudDeepLink inline to="/biz/safety/permits" params={{ src: 'group' }}>审批办理</HudDeepLink></>}>
+        <div className="ck-note" style={{ flex: 'none', marginBottom: 4 }}>有限空间需 O₂ {GAS_OK.o2[0]}–{GAS_OK.o2[1]}%、H₂S &lt; {GAS_OK.h2s}ppm、CH₄ &lt; {GAS_OK.ch4}%LEL</div>
+        <Load st={st} data={d && pm} empty="暂无作业票"><div className="ck-scroll"><DataTable columns={pmCols} rows={pm} /></div></Load>
+      </HudPanel>
+      <HudPanel title="危化品台账" icon="flask" bodyStyle={colBody}
+        ext={<><span>近上限 {cnt(k.highStock.length) ?? '--'} · 超期未盘点 {cnt(k.stale.length) ?? '--'}</span>
+          <HudDeepLink inline to="/biz/safety/chemicals" params={{ src: 'group' }}>盘点办理</HudDeepLink></>}>
+        <Load st={st} data={d && ch} empty="暂无危化品"><div className="ck-scroll"><DataTable columns={chCols} rows={chRows} /></div></Load>
+      </HudPanel>
+      <HudPanel title="有毒气体监测（近24h 峰值/限值）" icon="wind" bodyStyle={colBody}
+        ext={<span>预警 {cnt(k.gasWarn.length) ?? '--'} · 共 {cnt(gas.length) ?? '--'} 点</span>}>
         <Load st={st} data={d && gas} empty="暂无气体监测点">
-          {gas.slice(0, 30).map(g => { const r = g.peak24 * 100, c = r >= 100 ? '#ff4d4f' : r >= 80 ? '#ffc53d' : '#2ee6a6'
-            return <div key={g.id} className="ck-gas"><span className="nm" title={g.name}>{g.name}</span>
-              <div className="ck-bar"><i style={{ width: Math.min(100, r) + '%', background: c }} /></div><b className="num" style={{ color: c }}>{fmt(r, 0)}%</b></div> })}
+          <div className="ck-scroll ck-gas"><div className="hud-bars">
+            {[...gas].sort((a, b) => b.peak24 - a.peak24).slice(0, 30).map(g => <HudBar key={g.id} name={g.name} v={+(g.peak24 * 100).toFixed(0)} limit={100} unit="%" n={0} />)}
+          </div></div>
         </Load>
-      </Panel>
+      </HudPanel>
     </div>
 
     {cur && <Drawer title={cur.title} onClose={() => setCur(null)} width={500}>
-      <div className="ck-f"><span>隐患编号</span><b className="num">{cur.code}</b></div>
+      <div className="ck-f"><span>隐患编号</span><b>{cur.code}</b></div>
       <div className="ck-f"><span>厂站 / 位置</span><b>{cur.plantName} · {cur.location}</b></div>
-      <div className="ck-f"><span>类别 / 等级</span><b>{cur.category} <Tag c={HZ_LEVEL_C[cur.level]}>{cur.level}</Tag></b></div>
+      <div className="ck-f"><span>类别 / 等级</span><b>{cur.category} <HudTag c={HZ_LEVEL_C[cur.level]}>{cur.level}</HudTag></b></div>
       <div className="ck-f"><span>发现人 / 整改责任人</span><b>{cur.finder} / {cur.owner}</b></div>
-      <div className="ck-f"><span>发现时间</span><b className="num">{mdhm(cur.foundAt)}</b></div>
-      <div className="ck-f"><span>整改期限</span><b className="num" style={{ color: cur.overdue ? '#ff4d4f' : undefined }}>{dstr(cur.deadline)}{cur.overdue ? '（已逾期）' : ''}</b></div>
+      <div className="ck-f"><span>发现时间</span><b>{mdhm(cur.foundAt)}</b></div>
+      <div className="ck-f"><span>整改期限</span><b style={{ color: cur.overdue ? 'var(--hud-danger)' : undefined }}>{dstr(cur.deadline)}{cur.overdue ? '（已逾期）' : ''}</b></div>
       <div className="ck-f"><span>整改措施</span><b>{cur.measure}</b></div>
-      {cur.closedAt && <div className="ck-f"><span>闭环时间</span><b className="num">{mdhm(cur.closedAt)}</b></div>}
+      {cur.closedAt && <div className="ck-f"><span>闭环时间</span><b>{mdhm(cur.closedAt)}</b></div>}
       <div className="ck-sub" style={{ marginTop: 14 }}>闭环流程</div>
       <div className="ck-flow">{HZ_FLOW.map((s, i) => <React.Fragment key={s}>{i > 0 && <i />}<span className={HZ_FLOW.indexOf(cur.status) >= i ? 'on' : ''}>{s}</span></React.Fragment>)}</div>
-      <div className="flex" style={{ marginTop: 10 }}>
-        {cur.status !== '已闭环' && <button className="btn" onClick={() => go(`/biz/safety/hazards?src=group&id=${cur.id}`)}>在业务系统办理 ›</button>}
+      <div className="ck-acts">
+        {cur.status !== '已闭环' && <HudDeepLink inline to="/biz/safety/hazards" params={{ src: 'group', id: cur.id, plantId: cur.plantId }}>去业务系统办理</HudDeepLink>}
         <span className="ck-note">整改流转与验收在业务系统 › 安全应急 › 隐患排查治理办理</span>
       </div>
-      {cur.status !== '已闭环' && <AiCard title="隐患处置建议" confidence={0.76}
+      {cur.status !== '已闭环' && <HudAiCard title="隐患处置建议" conf={0.76} style={{ marginTop: 12 }}
         conclusion={`${cur.level}隐患「${cur.title}」${cur.overdue ? '已逾期，需升级督办' : '应在期限内完成整改'}。`}
-        basis={[`类别：${cur.category}，位置：${cur.location}`, `整改期限 ${dstr(cur.deadline)}，当前状态「${cur.status}」`]}
-        advice={[cur.measure, cur.category === '有限空间' ? '整改期间该区域作业须先审批作业票、先通风再检测后作业' : '整改完成后拍照上传，由安全员现场验收']} />}
+        basis={`类别：${cur.category}，位置：${cur.location}；整改期限 ${dstr(cur.deadline)}，当前状态「${cur.status}」`}
+        tips={[cur.measure, cur.category === '有限空间' ? '整改期间该区域作业须先审批作业票、先通风再检测后作业' : '整改完成后拍照上传，由安全员现场验收'].filter(Boolean)} />}
     </Drawer>}
   </div>
 }

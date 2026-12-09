@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
-import { Panel, Chart, fmt, DataTable } from '../../components/ui'
-import { RANGES, rangeDays, LIMITS_KEYS, ratioColor, byPlantMap, todayStr } from './common'
+import { fmt, DataTable } from '../../components/ui'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar } from '../../components/hud'
+import { RANGES, rangeDays, LIMITS_KEYS, byPlantMap, todayStr } from './common'
+import { CtxBar } from './widgets'
 import './cockpit.css'
 
-// 对标考核：各厂吨水电耗、吨水药耗、出水四项均值/限值占比、负荷率（/metrics/query groupBy=plant）
+// 对标考核（E 范式：上下文条 + KPI + 2 行面板）：各厂吨水电耗、吨水药耗、出水四项均值/限值占比、负荷率（/metrics/query groupBy=plant）
 // 综合得分（演示口径）：电耗 30 + 药耗 20 + 出水水质 40 + 负荷率 10
 function score(r, best) {
   const e = r.kwh_t ? 30 * Math.min(best.kwh_t / r.kwh_t, 1) : 0
@@ -16,10 +18,9 @@ function score(r, best) {
   return Math.min(100, e + d + Math.min(q, 40) + l)
 }
 
-function Bar({ v, max = 1, color }) {
-  return <div className="ck-cell"><div className="ck-bar"><i style={{ width: `${Math.min(v / max, 1) * 100}%`, background: color }} /></div>
-    <span className="num" style={{ width: 46, textAlign: 'right', color }}>{fmt(v * 100, 1)}%</span></div>
-}
+// 出水占限值比：<80% 绿，80–100% 黄，≥100% 红（与原 ratioColor 口径一致）
+const ratioCls = r => r == null ? '' : r >= 1 ? 'danger' : r >= .8 ? 'warn' : 'ok'
+const Pct = ({ v, c }) => <div style={{ minWidth: 120 }}><HudBar v={v == null ? null : v * 100} max={100} unit="%" n={1} c={c} /></div>
 
 export default function Benchmark() {
   const { ver } = useApp()
@@ -103,7 +104,7 @@ export default function Benchmark() {
 
   const M = { kwh_t: ['吨水电耗', 'kWh/m³', 3], drug_t: ['吨水药耗', 'g/m³', 1], load: ['负荷率', '%', 1], sludge_t: ['万吨水产泥', 't/万m³', 2] }
   const barOpt = useMemo(() => {
-    if (!rows) return null
+    if (!rows?.length || !avg) return null
     const [n, u, d] = M[metric], list = [...rows].sort((a, b) => (a[metric] || 0) - (b[metric] || 0))
     return {
       grid: { left: 50, right: 64, top: 30, bottom: 26 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -116,36 +117,49 @@ export default function Benchmark() {
   }, [rows, metric, sel])
 
   const cols = [
-    { k: 'rank', t: '排名', w: 50, r: r => <span className="ck-score" style={{ color: r.rank <= 3 ? '#ffc53d' : '#9cc9f0' }}>{r.rank}</span> },
+    { k: 'rank', t: '排名', w: 50, r: r => <span className={'ck-rank' + (r.rank <= 3 ? ' top' : '')}>{r.rank}</span> },
     { k: 'name', t: '厂站', r: r => <span title={r.full}>{r.name}</span> },
-    { k: 'capacity', t: '规模(万m³/d)', r: r => <span className="num">{r.capacity}</span> },
+    { k: 'capacity', t: '规模(万m³/d)', r: r => <span className="ck-num">{r.capacity}</span> },
     { k: 'process', t: '工艺' },
-    { k: 'inflow', t: '处理水量(万m³)', r: r => <span className="num">{fmt(r.inflow / 1e4, 2)}</span> },
-    { k: 'load', t: '负荷率', r: r => <Bar v={r.load / 100} color={r.load > 100 ? '#ff4d4f' : r.load < 60 ? '#ffc53d' : '#2ee6a6'} /> },
-    { k: 'kwh_t', t: '吨水电耗', r: r => <span className="num" style={{ color: r.kwh_t > avg.kwh_t * 1.05 ? '#ff8a3d' : '#cfe8ff' }}>{fmt(r.kwh_t, 3)}</span> },
-    { k: 'drug_t', t: '吨水药耗(g/m³)', r: r => <span className="num" style={{ color: r.drug_t > avg.drug_t * 1.1 ? '#ff8a3d' : '#cfe8ff' }}>{fmt(r.drug_t, 1)}</span> },
-    ...LIMITS_KEYS.map(({ k, n }) => ({ k: 'r_' + k, t: `${n}/限值`, w: 130, r: r => <span title={`均值 ${fmt(r[k], 3)} / 限值 ${limits[k]}`}><Bar v={r['r_' + k] || 0} color={ratioColor(r['r_' + k])} /></span> })),
-    { k: 'score', t: '综合得分', r: r => <span className="ck-score">{fmt(r.score, 1)}</span> },
+    { k: 'inflow', t: '处理水量(万m³)', r: r => <span className="ck-num">{fmt(r.inflow / 1e4, 2)}</span> },
+    { k: 'load', t: '负荷率', w: 150, r: r => <Pct v={r.load / 100} c={r.load > 100 ? 'danger' : r.load < 60 ? 'warn' : 'ok'} /> },
+    { k: 'kwh_t', t: '吨水电耗', r: r => <span className="ck-num" style={{ color: r.kwh_t > avg.kwh_t * 1.05 ? 'var(--hud-orange)' : undefined }}>{fmt(r.kwh_t, 3)}</span> },
+    { k: 'drug_t', t: '吨水药耗(g/m³)', r: r => <span className="ck-num" style={{ color: r.drug_t > avg.drug_t * 1.1 ? 'var(--hud-orange)' : undefined }}>{fmt(r.drug_t, 1)}</span> },
+    ...LIMITS_KEYS.map(({ k, n }) => ({ k: 'r_' + k, t: `${n}/限值`, w: 150, r: r => <span title={`均值 ${fmt(r[k], 3)} / 限值 ${limits[k]}`}><Pct v={r['r_' + k]} c={ratioCls(r['r_' + k])} /></span> })),
+    { k: 'score', t: '综合得分', r: r => <span className="ck-rank" style={{ color: 'var(--hud-primary)' }}>{fmt(r.score, 1)}</span> },
   ]
+  const top1 = rows?.[0]
 
-  return <div className="grid" style={{ gridTemplateRows: (rows?.length || 8) > 4 ? '400px 1fr' : '280px 1fr' }}>
-    <Panel title="厂站对标考核表" bodyStyle={{ padding: '6px 10px' }}
-      ext={<><span>统计范围</span><div className="ck-seg">{RANGES.map(r => <button key={r.v} className={preset === r.v ? 'on' : ''} onClick={() => setPreset(r.v)}>{r.n}</button>)}</div>
-        <span>点击行查看雷达对标</span></>}>
-      <DataTable columns={cols} rows={rows} onRow={r => setSel(r.id)} selected={sel} />
-      <div className="ck-note" style={{ marginTop: 8 }}>口径：吨水电耗=用电量/处理水量；吨水药耗=(除磷剂+碳源)/处理水量；负荷率=日均处理水量/设计规模；出水指标为统计期均值与排放限值之比（&lt;80% 绿，80–100% 黄，≥100% 红）；综合得分（演示口径）=电耗30+药耗20+出水水质40+负荷率10。</div>
-    </Panel>
-    <div className="grid" style={{ gridTemplateColumns: '520px 1fr 1fr' }}>
-      <Panel title={`雷达对标 · ${cur?.full || ''}`} ext={cur && <span>综合得分 <b className="ck-score" style={{ color: '#3ff2ff' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span>} bodyStyle={{ overflow: 'hidden' }}>
-        {radarOpt ? <Chart option={radarOpt} /> : <div className="loading">加载中…</div>}
-      </Panel>
-      <Panel title="单项指标对比" bodyStyle={{ overflow: 'hidden' }}
-        ext={<div className="ck-seg">{Object.entries(M).map(([k, m]) => <button key={k} className={metric === k ? 'on' : ''} onClick={() => setMetric(k)}>{m[0]}</button>)}</div>}>
-        {barOpt ? <Chart option={barOpt} /> : <div className="loading">加载中…</div>}
-      </Panel>
-      <Panel title={`吨水电耗 / 药耗日趋势 · ${cur?.name || ''}`} ext={<span>近30天</span>} bodyStyle={{ overflow: 'hidden' }}>
-        {trendOpt ? <Chart option={trendOpt} /> : <div className="loading">加载中…</div>}
-      </Panel>
+  return <div className="ck-e">
+    <CtxBar icon={<Icon n="target" s={15} />} title="厂站对标考核" note="点击考核表行，切换下方雷达对标与日趋势">
+      <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
+    </CtxBar>
+    <HudKpis>
+      <HudKpi k="参评厂站" icon="factory" v={rows ? rows.length : null} n={0} unit="座" sub="统计期内有处理水量" />
+      <HudKpi k="吨水电耗均值" icon="zap" v={avg?.kwh_t} n={3} unit="kWh/m³" sub="各厂算术平均" />
+      <HudKpi k="吨水药耗均值" icon="flask" v={avg?.drug_t} n={1} unit="g/m³" sub="(除磷剂+碳源)/处理水量" />
+      <HudKpi kind="gauge" k="平均负荷率" icon="gauge" v={avg?.load} n={1} unit="%" pct={avg?.load} sub="日均处理水量/设计规模" />
+      <HudKpi k="综合第一" icon="flag" v={top1?.name} sub={top1 ? `综合得分 ${fmt(top1.score, 1)}` : ''} glow={top1 ? 'ok' : null} />
+    </HudKpis>
+    <div className="ck-row" style={{ flex: 1.25, gridTemplateColumns: 'minmax(0,1fr)' }}>
+      <HudPanel title="厂站对标考核表" icon="list" ext={<span>综合得分（演示口径）= 电耗30 + 药耗20 + 出水水质40 + 负荷率10</span>}
+        bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="ck-scroll"><DataTable columns={cols} rows={rows} onRow={r => setSel(r.id)} selected={sel} /></div>
+        <div className="ck-note" style={{ flex: 'none' }}>口径：吨水电耗=用电量/处理水量；吨水药耗=(除磷剂+碳源)/处理水量；负荷率=日均处理水量/设计规模；出水指标为统计期均值与排放限值之比（&lt;80% 绿，80–100% 黄，≥100% 红）。</div>
+      </HudPanel>
+    </div>
+    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: '520px minmax(0,1fr) minmax(0,1fr)' }}>
+      <HudPanel title={`雷达对标 · ${cur?.full || ''}`} icon="target" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        ext={cur && <span>综合得分 <b className="ck-num" style={{ color: 'var(--hud-primary)' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span>}>
+        {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : radarOpt ? <HudChart option={radarOpt} /> : <div className="hud-skel" style={{ flex: 1 }} />}
+      </HudPanel>
+      <HudPanel title="单项指标对比" icon="chart" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        ext={<HudSeg items={Object.entries(M).map(([k, m]) => ({ k, t: m[0] }))} value={metric} onChange={setMetric} />}>
+        {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : barOpt ? <HudChart option={barOpt} /> : <div className="hud-skel" style={{ flex: 1 }} />}
+      </HudPanel>
+      <HudPanel title={`吨水电耗 / 药耗日趋势 · ${cur?.name || ''}`} icon="trendUp" ext={<span>近30天</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : trendOpt ? <HudChart option={trendOpt} /> : <div className="hud-skel" style={{ flex: 1 }} />}
+      </HudPanel>
     </div>
   </div>
 }

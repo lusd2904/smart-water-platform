@@ -4,7 +4,8 @@ import { TILE_URL } from '../../api'
 
 // 厂站分布地图：Leaflet + 高德底图（theme.css 的 .map-dark 暗色滤镜）
 // items: [{ id, name, lat, lng, size(0-1), color, label, popup(html), onEnter }]
-export default function PlantMap({ items, height = '100%' }) {
+// fitPad：全屏舞台下两侧浮层遮挡区域（Leaflet fitBounds 的 paddingTopLeft / paddingBottomRight）
+export default function PlantMap({ items, height = '100%', fitPad }) {
   const el = useRef(), map = useRef(), layer = useRef()
   useEffect(() => {
     const m = L.map(el.current, { zoomControl: false, attributionControl: false, zoomSnap: .25 }).setView([31.32, 120.65], 10.5)
@@ -31,7 +32,7 @@ export default function PlantMap({ items, height = '100%' }) {
         mk.bindPopup(div, { closeButton: false })
       }
     })
-    if (pts.length > 1) m.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])).pad(.15), { maxZoom: 12 })
+    if (pts.length > 1) m.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])).pad(.15), { maxZoom: 12, ...fitPad })
     else if (pts.length === 1) m.setView([pts[0].lat, pts[0].lng], 13)
   }, [items])
   return <div className="ck-map-wrap" style={{ height }}><div ref={el} className="ck-map map-dark" /></div>
