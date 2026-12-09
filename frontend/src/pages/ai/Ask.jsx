@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useApp } from '../../ctx'
-import { Panel, Stat, fmt } from '../../components/ui'
+import { HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
-import { AutoChart, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
+import { AutoChart, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
 import './ai.css'
 
+// T23 · D AI 研判范式：顶部 KPI + 左（推荐问题 / 可问指标）+ 中（问数会话）+ 右（AI 结论卡 / 明细）
+// 写操作：原「保存为报表」改为深链到 业务系统 › 基础配置 › AI 智能报表 办理
 const SUGGEST = [
   { tag: '排名', q: '上周各厂处理水量排名' },
   { tag: '趋势', q: '金湖厂近7天出水总氮趋势' },
@@ -17,8 +19,10 @@ const SUGGEST = [
   { tag: '汇总', q: '东湖厂昨天出水氨氮' },
 ]
 const THINK = ['理解问题语义', '匹配指标语义层与厂站', '生成查询口径并做权限校验', '取数计算', '生成结论与图表']
+const REPORT = '/biz/config/ai-report'
 
 let seq = 0
+const onePlant = dsl => dsl?.plantIds?.length === 1 ? dsl.plantIds[0] : undefined
 
 export default function Ask() {
   const { me } = useApp()
@@ -61,115 +65,111 @@ export default function Ask() {
     } finally { setBusy(false) }
   }
 
-  const history = msgs.filter(m => m.role === 'user').slice(-6).reverse()
-  return <div className="grid ai-ask" style={{ gridTemplateColumns: '340px 1fr 480px' }}>
-    <div className="grid" style={{ gridTemplateRows: '1fr 300px', minHeight: 0 }}>
-      <Panel title="推荐问题" ext={<span>点击即问</span>}>
-        <div className="ai-sugg">{SUGGEST.map(s => <div key={s.q} className="it" onClick={() => ask(s.q)}>
-          <span className="tg">{s.tag}</span><span>{s.q}</span><i>›</i></div>)}</div>
-      </Panel>
-      <Panel title="可问指标" ext={<span>语义层 {defs.length} 项</span>}>
-        <div className="ai-chips">{defs.map(d => <span key={d.code} className="chip" title={d.synonyms ? '也可说：' + d.synonyms : ''}
-          onClick={() => setInput(v => v + d.name)}>{d.name}</span>)}</div>
-        {history.length > 0 && <><div className="ai-sub">最近提问</div>
-          {history.map(h => <div key={h.id} className="ai-hist" onClick={() => ask(h.text)}>↻ {h.text}</div>)}</>}
-      </Panel>
+  const asked = msgs.filter(m => m.role === 'user')
+  const answered = msgs.filter(m => m.role === 'ai' && m.result).length
+  const history = asked.slice(-6).reverse()
+  return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+    <HudKpis>
+      <HudKpi k="语义层指标" icon="db" v={defs.length} unit="项" sub="已登记、可直接提问的指标" />
+      <HudKpi k="可问厂站" icon="factory" v={plants.length} unit="座" sub="按当前组织视角的数据权限" />
+      <HudKpi k="本次会话提问" icon="search" v={asked.length} unit="次" sub={`取数成功 ${answered} 次`} />
+      <HudKpi k="口径置信度" icon="spark" kind="gauge" v={sel?.confidence != null ? Math.round(sel.confidence * 100) : null} unit="%"
+        pct={sel?.confidence != null ? sel.confidence * 100 : 0} ringColor="var(--hud-ai)" sub={sel ? '当前选中回答' : '提问后显示'} />
+      <HudKpi k="当前结果" icon="list" kind="dual" sv={[{ k: '结果行数', v: sel?.result ? sel.result.rows.length : null, n: 0 }, { k: '耗时', v: sel ? sel.ms / 1000 : null, unit: 's', n: 1 }]} />
+    </HudKpis>
+
+    <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px', minHeight: 0 }}>
+      <div className="ai-col">
+        <HudPanel title="推荐问题" icon="compass" ext="点击即问" flex={1}>
+          <div className="ai-sugg">{SUGGEST.map(s => <div key={s.q} className="it" onClick={() => ask(s.q)}>
+            <HudTag c="cyan">{s.tag}</HudTag><span className="t">{s.q}</span><Icon n="chevRight" s={14} /></div>)}</div>
+        </HudPanel>
+        <HudPanel title="可问指标" icon="db" ext={<span>语义层 <b className="num">{defs.length}</b> 项</span>} flex={1}>
+          {!defs.length ? <div className="hud-empty">暂无已登记指标</div> :
+            <div className="hud-chips">{defs.map(d => <span key={d.code} className="hud-chip" title={d.synonyms ? '也可说：' + d.synonyms : ''}
+              onClick={() => setInput(v => v + d.name)}>{d.name}</span>)}</div>}
+          {history.length > 0 && <><div className="ai-sub">最近提问</div>
+            {history.map(h => <div key={h.id} className="ai-hist" onClick={() => ask(h.text)}><Icon n="refresh" s={12} />{h.text}</div>)}</>}
+        </HudPanel>
+      </div>
+
+      <HudPanel ai title={<>智能问数<EngineBadge /></>} ext={<PageAbility nav2="智能问数" />} noPad bodyStyle={{ overflow: 'hidden' }}>
+        <div className="ai-chat" ref={listRef}>
+          {msgs.map(m => m.role === 'user'
+            ? <ChatRow key={m.id} me>{m.text}</ChatRow>
+            : m.welcome ? <ChatRow key={m.id}><Welcome name={engine} onAsk={ask} /></ChatRow>
+              : <Answer key={m.id} m={m} active={sel?.id === m.id} onSelect={() => setSel(m)} defs={defs} plants={plants} limits={limits} admin={isAdmin(me)} onAsk={ask} />)}
+          {busy && <ChatRow busy><ThinkSteps steps={THINK} cur={think} /></ChatRow>}
+        </div>
+        <div className="ai-input">
+          <input className="ipt" value={input} placeholder="输入你的问题，例如：上周各厂处理水量排名" disabled={busy}
+            onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} />
+          <button className="hud-btn" disabled={busy || !input.trim()} onClick={() => ask()}><Icon n="send" s={14} />{busy ? '分析中…' : '发送'}</button>
+        </div>
+      </HudPanel>
+
+      <Detail m={sel} limits={limits} defs={defs} plants={plants} />
     </div>
-
-    <Panel title={<>智能问数<EngineBadge /></>} ext={<PageAbility nav2="智能问数" />} bodyStyle={{ display: 'flex', flexDirection: 'column', padding: 0 }}>
-      <div className="ai-msgs" ref={listRef}>
-        {msgs.map(m => m.role === 'user'
-          ? <div key={m.id} className="ai-msg me"><div className="av me">我</div><div className="bub me">{m.text}</div></div>
-          : <div key={m.id} className="ai-msg"><div className="av ai">智</div>
-            {m.welcome ? <Welcome name={engine} onAsk={ask} /> :
-              <Answer m={m} active={sel?.id === m.id} onSelect={() => setSel(m)} defs={defs} plants={plants} limits={limits} admin={isAdmin(me)} onAsk={ask} />}
-          </div>)}
-        {busy && <div className="ai-msg"><div className="av ai spin">智</div><div className="bub ai think">
-          {THINK.map((t, i) => <div key={t} className={'st ' + (i < think ? 'ok' : i === think ? 'on' : '')}>{i < think ? '✓' : i === think ? '◌' : '·'} {t}</div>)}
-        </div></div>}
-      </div>
-      <div className="ai-input">
-        <input className="ipt" value={input} placeholder="输入你的问题，例如：上周各厂处理水量排名" disabled={busy}
-          onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} />
-        <button className="btn" disabled={busy || !input.trim()} onClick={() => ask()}>{busy ? '分析中…' : '发送'}</button>
-      </div>
-    </Panel>
-
-    <Detail m={sel} limits={limits} />
   </div>
 }
 
 function Welcome({ name, onAsk }) {
-  return <div className="bub ai">
-    <div className="ai-ans">你好，我是 <b className="hl">{name}</b>。用一句话描述你想看的指标，我会自动理解问题、生成查询口径、在你的数据权限范围内取数，并给出结论和图表。</div>
-    <div className="muted" style={{ margin: '8px 0 6px' }}>可以这样问：</div>
-    <div className="flex" style={{ flexWrap: 'wrap', gap: 8 }}>
-      {SUGGEST.slice(0, 3).map(s => <button key={s.q} className="btn ghost" onClick={() => onAsk(s.q)}>{s.q}</button>)}
-    </div>
-  </div>
+  return <>
+    <div>你好，我是 <b className="t-ai">{name}</b>。用一句话描述你想看的指标，我会自动理解问题、生成查询口径、在你的数据权限范围内取数，并给出结论和图表。</div>
+    <div className="ai-sub">可以这样问：</div>
+    <div className="hud-chips">{SUGGEST.slice(0, 3).map(s => <span key={s.q} className="hud-chip" onClick={() => onAsk(s.q)}>{s.q}</span>)}</div>
+  </>
 }
 
 function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
   const [open, setOpen] = useState(false)
   const [raw, setRaw] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [name, setName] = useState(m.q)
-  const [saved, setSaved] = useState(null)
-  const save = async () => {
-    const q = { ...m.dsl }
-    if (q.timeRange?.preset) q.timeRange = { preset: q.timeRange.preset } // 相对时间，运行时重算
-    if (!q.plantIds || q.plantIds.length >= plants.length) delete q.plantIds // 未指定厂站则按运行时视角
-    try {
-      const t = await api.reportSave({ name, prompt: m.q, dsl: JSON.stringify(q) })
-      setSaved({ ok: true, text: `已保存为报表模板「${t.name}」，可在「业务系统 › 基础配置 › AI 智能报表」中运行` }); setSaving(false)
-    } catch (e) { setSaved({ ok: false, text: '保存失败：' + e.message }) }
-  }
-  return <div className={'bub ai ans' + (active ? ' act' : '') + (m.denied ? ' deny' : '')} onClick={onSelect}>
-    <div className="ai-ans">{m.denied && <b className="no">⛔ 数据权限拦截　</b>}{m.answer}</div>
+  const stop = e => e.stopPropagation()
+  return <ChatRow wide className={(m.result ? 'click' : '') + (active ? ' act' : '') + (m.denied ? ' deny' : '')} onClick={onSelect}>
+    <div>{m.denied && <HudTag c="red" icon="lock" style={{ marginRight: 6 }}>数据权限拦截</HudTag>}{m.answer}</div>
     {m.result && <>
-      <div className="ai-meta"><span>{rangeText(m.dsl?.timeRange)}</span><span>{m.result.rows.length} 条结果</span><span>耗时 {(m.ms / 1000).toFixed(1)}s</span>
-        {m.confidence != null && <ConfBar v={m.confidence} label="口径置信度" />}</div>
-      <div className="ai-chart"><AutoChart result={m.result} limits={limits} height={250} /></div>
-      <div className="ai-acts" onClick={e => e.stopPropagation()}>
-        <button className={'btn ghost' + (open ? ' on' : '')} onClick={() => setOpen(!open)}>{open ? '▾' : '▸'} 查询口径</button>
-        {admin && open && <button className="btn ghost" onClick={() => setRaw(!raw)}>{raw ? '隐藏' : '查看'} DSL 原文</button>}
+      <div className="ai-meta"><HudTag c="cyan" icon="calendar">{rangeText(m.dsl?.timeRange)}</HudTag>
+        <span><b className="num">{m.result.rows.length}</b> 条结果</span><span>耗时 <b className="num">{(m.ms / 1000).toFixed(1)}</b>s</span>
+        {m.confidence != null && <ConfBar v={m.confidence} label="口径置信度" w={200} />}</div>
+      <div className="ai-chartbox"><AutoChart result={m.result} limits={limits} height={230} /></div>
+      <div className="ai-acts" onClick={stop}>
+        <button className="hud-btn ghost sm" onClick={() => setOpen(!open)}><Icon n={open ? 'chevDown' : 'chevRight'} s={13} />查询口径</button>
+        {admin && open && <button className="hud-btn ghost sm" onClick={() => setRaw(!raw)}><Icon n="file" s={13} />{raw ? '隐藏' : '查看'} DSL 原文</button>}
         <span style={{ flex: 1 }} />
-        {saved?.ok ? <span className="ok">✓ {saved.text}</span> : <button className="btn" onClick={() => setSaving(!saving)}>☆ 保存为报表</button>}
+        <HudDeepLink inline to={REPORT} params={{ plantId: onePlant(m.dsl), prompt: m.q }}>保存为报表 · 去业务系统办理</HudDeepLink>
       </div>
-      {m.advice?.length > 0 && <div className="ai-adv">{m.advice.map((a, i) => <div key={i}>{a}</div>)}</div>}
-      {m.followUps?.length > 0 && <div className="ai-follow" onClick={e => e.stopPropagation()}><span>继续追问：</span>
-        {m.followUps.map(f => <span key={f} className="chip" onClick={() => onAsk(f)}>{f}</span>)}</div>}
-      {saving && !saved?.ok && <div className="ai-save" onClick={e => e.stopPropagation()}>
-        <span className="muted">报表名称</span><input className="ipt" value={name} onChange={e => setName(e.target.value)} />
-        <button className="btn" disabled={!name.trim()} onClick={save}>确认保存</button><button className="btn ghost" onClick={() => setSaving(false)}>取消</button>
-        {saved && !saved.ok && <span style={{ color: 'var(--red)' }}>{saved.text}</span>}
-      </div>}
-      {open && <div onClick={e => e.stopPropagation()}><DslView q={m.dsl} defs={defs} plants={plants} scopeCount={plants.length} />
+      {m.followUps?.length > 0 && <div className="ai-follow" onClick={stop}><span>继续追问：</span>
+        <div className="hud-chips">{m.followUps.map(f => <span key={f} className="hud-chip" onClick={() => onAsk(f)}>{f}</span>)}</div></div>}
+      {open && <div onClick={stop}><DslView q={m.dsl} defs={defs} plants={plants} scopeCount={plants.length} />
         {raw && <pre className="ai-raw">{JSON.stringify(m.dsl, null, 2)}</pre>}
-        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>依据说明：模型只生成结构化查询口径，指标须在语义层登记、厂站经数据权限校验后才执行取数，不直接生成 SQL。</div></div>}
+        <div className="ai-tip">依据说明：模型只生成结构化查询口径，指标须在语义层登记、厂站经数据权限校验后才执行取数，不直接生成 SQL。</div></div>}
     </>}
-    {!m.result && m.dsl && <div className="muted" style={{ marginTop: 6 }}>（已识别口径，但未通过校验）</div>}
-  </div>
+    {!m.result && m.dsl && <div className="ai-tip">（已识别口径，但未通过校验）</div>}
+  </ChatRow>
 }
 
-function Detail({ m, limits }) {
+function Detail({ m, limits, defs, plants }) {
   const r = m?.result
   const fk = focusKey(r)
   const vals = (r?.rows || []).map(x => x[fk]).filter(v => v != null)
   const col = r?.columns.find(c => c.key === fk)
-  return <div className="grid" style={{ gridTemplateRows: '136px 1fr', minHeight: 0 }}>
-    <Panel title="结果概览">
-      <div className="stats" style={{ gridTemplateColumns: '96px 1fr 1fr' }}>
-        <Stat k="结果行数" v={r ? r.rows.length : '--'} />
-        <Stat k={`${col?.name || '指标'}·最大`} v={vals.length ? fmt(Math.max(...vals), Math.max(...vals) > 100 ? 0 : 3) : '--'} unit={col?.unit} />
-        <Stat k={`${col?.name || '指标'}·最小`} v={vals.length ? fmt(Math.min(...vals), Math.min(...vals) > 100 ? 0 : 3) : '--'} unit={col?.unit} />
-      </div>
-    </Panel>
-    <Panel title="数据明细" ext={r && <button className="btn ghost" onClick={() => exportCSV(r, m.q)}>导出 CSV</button>}>
-      {r ? <>
-        <div className="ai-q">“{m.q}”</div>
-        <ResultTable result={r} limits={limits} />
-      </> : <div className="empty">提问后在这里查看明细数据</div>}
-    </Panel>
+  const mx = vals.length ? Math.max(...vals) : null, mn = vals.length ? Math.min(...vals) : null
+  const rows = dslRows(m?.dsl, defs, plants, plants.length)
+  return <div className="ai-col">
+    <HudPanel ai title="问数研判结论" ext={m && <span title={m.q}>“{m.q.slice(0, 14)}”</span>} flex={1.15}>
+      {!m ? <div className="hud-empty">提问后，这里给出结论、口径依据与建议</div> : <>
+        <Verdict conclusion={m.answer} confidence={m.confidence} advice={m.advice || []}
+          basis={rows.slice(0, 3).map(([k, v]) => `${k}：${v}`)}
+          extra={<HudDeepLink inline to={REPORT} params={{ plantId: onePlant(m.dsl), prompt: m.q }}>存为报表模板</HudDeepLink>} />
+        {r && <div style={{ marginTop: 12 }}><HudKv cols={3} items={[
+          { k: '结果行数', v: r.rows.length, n: 0 },
+          { k: `${col?.name || '指标'} · 最大`, v: mx, unit: col?.unit, n: mx > 100 ? 0 : 3 },
+          { k: `${col?.name || '指标'} · 最小`, v: mn, unit: col?.unit, n: mn > 100 ? 0 : 3 },
+        ]} /></div>}
+      </>}
+    </HudPanel>
+    <HudPanel title="数据明细" icon="list" flex={1} ext={r && <button className="hud-btn ghost sm" onClick={() => exportCSV(r, m.q)}><Icon n="file" s={13} />导出 CSV</button>}>
+      {r ? <ResultTable result={r} limits={limits} /> : <div className="hud-empty">提问后在这里查看明细数据</div>}
+    </HudPanel>
   </div>
 }
