@@ -157,7 +157,8 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
 		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit",
 		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
-		"data.quality.fix", "data.share.approve"}, "subtree"},
+		"data.quality.fix", "data.share.approve",
+		"safety.levee.report"}, "subtree"}, // T22-5：原水利堤防页集团/区域可上报（hazReport = lv >= 厂站），迁移后保留
 	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
@@ -571,44 +572,63 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 		fmt.Println("biz migrate: t22_2 buttons applied")
 	}
 	h.bizMigrateT223() // T22-3：已有库追加新按钮码
+	if ok, err := h.bizMigrateT22_5(); err != nil {
+		fmt.Println("biz migrate t22_5:", err)
+	} else if ok {
+		fmt.Println("biz migrate: t22_5 levee report applied")
+	}
 }
 
 // bizMigrateT22_2 已有库一次性追加 T22-2 新按钮码：每个角色行只追加默认矩阵里有、该行还没有的 bizButtonsT22_2，
 // 不删、不改其他按钮；buttons 为 * 的行不动；sw_migrations 标记 t22_2_biz_buttons，之后人工去掉的按钮不会被加回。
 func (h *H) bizMigrateT22_2() (bool, error) {
 	return h.migrateOnce("t22_2_biz_buttons", func(tx *gorm.DB) error {
-		var rows []BizRolePerm
-		if err := tx.Find(&rows).Error; err != nil {
+		return bizAppendDefaultButtons(tx, bizButtonsT22_2)
+	})
+}
+
+// bizMigrateT22_5 T22-5 验收补漏：group_mgr 默认矩阵补 safety.levee.report（原水利堤防页集团/区域可上报险情），
+// 规则同 bizMigrateT22_2；sw_migrations 标记 t22_5_levee_report。
+func (h *H) bizMigrateT22_5() (bool, error) {
+	return h.migrateOnce("t22_5_levee_report", func(tx *gorm.DB) error {
+		return bizAppendDefaultButtons(tx, []string{"safety.levee.report"})
+	})
+}
+
+// bizAppendDefaultButtons 给已有 biz_role_perms 行追加 codes 中「默认矩阵里有、该行还没有」的按钮码；
+// 不删、不改其他按钮，buttons 为 * 的行与默认矩阵外的角色不动。
+func bizAppendDefaultButtons(tx *gorm.DB, codes []string) error {
+	var rows []BizRolePerm
+	if err := tx.Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, r := range rows {
+		d, ok := bizDefaultPerms[r.RoleCode]
+		if !ok || strings.TrimSpace(r.Buttons) == "*" {
+			continue
+		}
+		have, want := map[string]bool{}, map[string]bool{}
+		bs := bizSplit(r.Buttons)
+		for _, x := range bs {
+			have[x] = true
+		}
+		for _, x := range d.buttons {
+			want[x] = true
+		}
+		added := false
+		for _, x := range codes {
+			if want[x] && !have[x] {
+				bs, have[x], added = append(bs, x), true, true
+			}
+		}
+		if !added {
+			continue
+		}
+		if err := tx.Model(&BizRolePerm{}).Where("id = ?", r.ID).Update("buttons", strings.Join(bs, ",")).Error; err != nil {
 			return err
 		}
-		for _, r := range rows {
-			d, ok := bizDefaultPerms[r.RoleCode]
-			if !ok || strings.TrimSpace(r.Buttons) == "*" {
-				continue
-			}
-			have, want := map[string]bool{}, map[string]bool{}
-			bs := bizSplit(r.Buttons)
-			for _, x := range bs {
-				have[x] = true
-			}
-			for _, x := range d.buttons {
-				want[x] = true
-			}
-			added := false
-			for _, x := range bizButtonsT22_2 {
-				if want[x] && !have[x] {
-					bs, have[x], added = append(bs, x), true, true
-				}
-			}
-			if !added {
-				continue
-			}
-			if err := tx.Model(&BizRolePerm{}).Where("id = ?", r.ID).Update("buttons", strings.Join(bs, ",")).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // bizMigrateT22 已有库一次性追加 T22 新菜单组：每个角色行只追加默认矩阵里有、该行还没有的新组，
