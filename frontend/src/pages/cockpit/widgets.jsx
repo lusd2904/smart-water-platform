@@ -1,35 +1,18 @@
-// 驾驶舱模块内部通用小组件（T12）
+// 驾驶舱模块内部工具（T23-C1：KPI / 分段 / AI 卡已统一到 components/hud，这里只留加载态与日期格式）
 import React from 'react'
-import { Icon } from '../portal/icons'
 
-export function Kpi({ ic, k, v, unit, d, cls = '', onClick }) {
-  return <div className={'ck-kpi ' + cls + (onClick ? ' click' : '')} onClick={onClick}>
-    {ic && <div className="ic"><Icon n={ic} s={42} /></div>}
-    <div className="k">{k}</div><div className="v">{v ?? '--'}{unit && <small>{unit}</small>}</div>{d && <div className="d">{d}</div>}
-  </div>
-}
-
-export function Seg({ value, options, onChange }) {
-  return <div className="ck-seg">{options.map(([v, t]) => <button key={v} className={value === v ? 'on' : ''} onClick={() => onChange(v)}>{t}</button>)}</div>
-}
-
-// 统一的加载 / 报错 / 空 提示
+// 统一的加载 / 报错 / 空 提示（HUD 骨架与空态）
 export function Load({ st, data, empty = '暂无数据', children }) {
-  if (st?.error) return <div className="ck-err">加载失败：{st.error}</div>
-  if (data == null) return <div className="loading">加载中…</div>
-  if (Array.isArray(data) && !data.length) return <div className="empty">{empty}</div>
+  if (st?.error) return <div className="hud-empty" style={{ color: 'var(--hud-danger)' }}>加载失败：{st.error}</div>
+  if (data == null) return <div className="hud-skel" style={{ flex: 1, minHeight: 60 }} />
+  if (Array.isArray(data) && !data.length) return <div className="hud-empty">{empty}</div>
   return children
 }
 
-// AI 结论卡：结论 + 依据 + 置信度 + 建议（只给建议，不直接执行）
-export function AiCard({ title = 'AI 研判', conclusion, basis = [], confidence, advice = [], children }) {
-  return <div className="ck-ai">
-    <div className="ck-ai-h"><span className="lg">AI</span>苏水智脑·水务大模型 · {title}
-      {confidence != null && <span className="cf">置信度 <b>{Math.round(confidence * 100)}%</b></span>}</div>
-    <div className="ck-ai-c">{conclusion}</div>
-    {!!basis.length && <div className="ck-ai-s"><i>依据</i>{basis.map((b, i) => <div key={i}>· {b}</div>)}</div>}
-    {!!advice.length && <div className="ck-ai-s"><i>建议</i>{advice.map((b, i) => <div key={i}>· {b}</div>)}</div>}
-    {children}
+// 顶部上下文条（E 范式）：标题 + 周期/筛选 + 口径说明
+export function CtxBar({ icon, title, children, note }) {
+  return <div className="ck-ctx">
+    <span className="lb">{icon}{title}</span>{children}<span className="sp" />{note && <span title={typeof note === 'string' ? note : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 900 }}>{note}</span>}
   </div>
 }
 

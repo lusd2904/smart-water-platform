@@ -2,14 +2,15 @@ import React, { useCallback, useMemo, useState } from 'react'
 import * as echarts from 'echarts/core' // 仅用 graphic 工具；图表注册见 components/ui.jsx
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
-import { Panel, Chart, fmt, Tag, Drawer } from '../../components/ui'
+import { fmt, Drawer } from '../../components/ui'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudDropdown, HudTag, HudAiCard } from '../../components/hud'
 import { ck } from './api'
-import { Kpi, Seg, Load, AiCard, dstr } from './widgets'
+import { Load, CtxBar, dstr } from './widgets'
 import { PROJ_TYPES, PROJ_STATUS, PROJ_STATUS_C } from './common'
 import './cockpit.css'
 
-// 项目建设：在建/拟建项目进度看板（详细设计 2.5）
-// 数据：/cockpit/projects（表 projects，空表时后端自动生成演示数据；也可 POST /cockpit/projects/init）
+// 项目建设（E 范式）：在建/拟建项目进度看板（详细设计 2.5）
+// 数据：/cockpit/projects（表 projects，空表时后端自动生成演示数据）；驾驶舱只读，不调用 POST /cockpit/projects/init
 const TYPE_C = { 提标改造: '#2fb4ff', 管网修复: '#ffb547', 泵站: '#2ee6a6', 农污: '#9be15d', 信息化: '#b37feb' }
 const riskC = r => r >= 40 ? '#ff4d4f' : r >= 20 ? '#ffc53d' : '#2ee6a6'
 
@@ -74,7 +75,7 @@ export default function Project() {
       xAxis: { type: 'time', position: 'top', min: min - 15 * 864e5, max: max + 15 * 864e5, axisLabel: { color: '#7fb0dd', fontSize: 11, formatter: '{yyyy}-{MM}' }, splitLine: { show: true, lineStyle: { color: 'rgba(0,170,255,.08)' } } },
       yAxis: { type: 'category', inverse: true, data: rows.map(r => r.name), axisTick: { show: false },
         axisLabel: { color: '#cfe8ff', fontSize: 12, width: 196, overflow: 'truncate', formatter: (v, i) => `{${rows[i].delayRisk >= 40 ? 'r' : 'n'}|${v}}`, rich: { r: { color: '#ff8a8a' }, n: { color: '#cfe8ff' } } } },
-      dataZoom: rows.length > 26 ? [{ type: 'inside', yAxisIndex: 0, startValue: 0, endValue: 25, zoomOnMouseWheel: false, moveOnMouseWheel: true }, { type: 'slider', yAxisIndex: 0, width: 8, right: 4, startValue: 0, endValue: 25, showDetail: false, borderColor: 'transparent', fillerColor: 'rgba(47,180,255,.4)', handleSize: 0, backgroundColor: 'rgba(0,170,255,.08)' }] : [],
+      dataZoom: rows.length > 16 ? [{ type: 'inside', yAxisIndex: 0, startValue: 0, endValue: 15, zoomOnMouseWheel: false, moveOnMouseWheel: true }, { type: 'slider', yAxisIndex: 0, width: 8, right: 4, startValue: 0, endValue: 15, showDetail: false, borderColor: 'transparent', fillerColor: 'rgba(47,180,255,.4)', handleSize: 0, backgroundColor: 'rgba(0,170,255,.08)' }] : [],
       series: [{ type: 'custom', renderItem: render, encode: { x: [1, 2], y: 0 }, data,
         markLine: { silent: true, symbol: 'none', lineStyle: { color: '#ffc53d', type: 'dashed', width: 1.5 }, label: { formatter: '今天', color: '#ffc53d', position: 'end' }, data: [{ xAxis: now }] } }],
     }
@@ -82,57 +83,64 @@ export default function Project() {
   const onGantt = useCallback(x => x?.data?.p && setCur(x.data.p), [])
 
   const top = risky[0]
-  return <div className="grid" style={{ gridTemplateRows: '96px 1fr' }}>
-    <div className="ck-kpis" style={{ gridTemplateColumns: 'repeat(6,1fr)' }}>
-      <Kpi ic="layout" k="项目总数" v={d ? s.count : null} unit="个" d={d ? `在建 ${s.byStatus?.['在建'] || 0} · 规划/招标 ${(s.byStatus?.['规划'] || 0) + (s.byStatus?.['招标'] || 0)}` : ''} />
-      <Kpi ic="report" k="总投资" v={fmt(s.budget / 1e4, 2)} unit="亿元" d="概算合计" />
-      <Kpi ic="trend" k="已完成投资" v={fmt(s.spent / 1e4, 2)} unit="亿元" d={s.budget ? `投资完成率 ${fmt(s.spent / s.budget * 100, 1)}%` : ''} />
-      <Kpi ic="shield" k="按期率" v={fmt(s.onTimeRate, 1)} unit="%" cls={s.onTimeRate < 80 ? 'warn' : ''} d={d ? `跟踪 ${s.tracked} 个 · 滞后 ${s.delayed} 个` : ''} />
-      <Kpi ic="eye" k="延期风险项目" v={d ? riskN : null} unit="个" cls={riskN ? 'bad' : ''} d="风险评分 ≥ 40" />
-      <Kpi ic="pipe" k="管网修复类" v={d ? s.byType?.['管网修复'] || 0 : null} unit="个" d={d ? `投资 ${fmt((s.typeBudget?.['管网修复'] || 0) / 1e4, 2)} 亿元` : ''} />
-    </div>
-    <div className="grid" style={{ gridTemplateColumns: '400px 1fr 440px', minHeight: 0 }}>
-      <div className="grid" style={{ gridTemplateRows: '1fr 0.9fr 1fr', minHeight: 0 }}>
-        <Panel title="项目类型分布" bodyStyle={{ overflow: 'hidden', padding: 6 }}><Load st={st} data={d && all} empty="暂无项目"><Chart option={typeOpt} /></Load></Panel>
-        <Panel title="项目状态分布" bodyStyle={{ overflow: 'hidden', padding: 6 }}><Load st={st} data={d && all} empty="暂无项目"><Chart option={statusOpt} /></Load></Panel>
-        <Panel title="分类投资完成（万元）" bodyStyle={{ overflow: 'hidden', padding: 6 }}><Load st={st} data={d && all} empty="暂无项目"><Chart option={investOpt} /></Load></Panel>
-      </div>
-      <Panel title="项目进度甘特图" bodyStyle={{ overflow: 'hidden', padding: '4px 8px', display: 'flex', flexDirection: 'column' }}
-        ext={<><Seg value={tp} onChange={setTp} options={[['', '全部类型'], ...PROJ_TYPES.map(t => [t, t])]} /><Seg value={ps} onChange={setPs} options={[['', '全部状态'], ...PROJ_STATUS.map(t => [t, t])]} /></>}>
-        <div style={{ flex: 1, minHeight: 0 }}><Load st={st} data={d && list} empty="当前筛选下无项目"><Chart option={gantt} onClick={onGantt} /></Load></div>
-        <div className="ck-gl">{PROJ_STATUS.map(x => <span key={x}><i style={{ background: PROJ_STATUS_C[x] }} />{x}</span>)}<span><i style={{ background: 'transparent', border: '1.5px solid #ff4d4f' }} />延期风险</span><span className="ck-note">亮条=实际进度 · 底条=计划工期</span></div>
-      </Panel>
-      <Panel title="延期风险 Top" ext={<span>计划完工临近且进度偏低</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+  const chartBody = { display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '6px 10px' }
+  const ST_TAG = { 完工: 'green', 验收: 'yellow', 在建: 'blue', 招标: 'gray', 规划: 'gray' }
+
+  return <div className="ck-e">
+    <CtxBar icon={<Icon n="building" s={15} />} title="项目建设" note="点击甘特条或风险项目查看详情">
+      <HudDropdown value={tp} onChange={setTp} icon="grid" width={150} items={[{ k: '', t: '全部类型' }, ...PROJ_TYPES.map(t => ({ k: t, t }))]} />
+      <HudDropdown value={ps} onChange={setPs} icon="flag" width={150} items={[{ k: '', t: '全部状态' }, ...PROJ_STATUS.map(t => ({ k: t, t }))]} />
+    </CtxBar>
+    <HudKpis>
+      <HudKpi k="项目总数" icon="folder" v={d ? s.count : null} n={0} unit="个" sub={d ? `在建 ${s.byStatus?.['在建'] || 0} · 规划/招标 ${(s.byStatus?.['规划'] || 0) + (s.byStatus?.['招标'] || 0)}` : ''} />
+      <HudKpi k="总投资" icon="money" v={s.budget != null ? s.budget / 1e4 : null} n={2} unit="亿元" sub="概算合计" />
+      <HudKpi kind="gauge" k="已完成投资" icon="trendUp" v={s.spent != null ? s.spent / 1e4 : null} n={2} unit="亿元"
+        pct={s.budget ? s.spent / s.budget * 100 : 0} sub={s.budget ? `投资完成率 ${fmt(s.spent / s.budget * 100, 1)}%` : ''} />
+      <HudKpi k="按期率" icon="clock" v={s.onTimeRate} n={1} unit="%" glow={s.onTimeRate < 80 ? 'warn' : null} sub={d ? `跟踪 ${s.tracked} 个 · 滞后 ${s.delayed} 个` : ''} />
+      <HudKpi k="延期风险项目" icon="alert" v={d ? riskN : null} n={0} unit="个" glow={riskN ? 'danger' : null} color={riskN ? 'var(--hud-danger)' : undefined} sub="风险评分 ≥ 40" />
+    </HudKpis>
+    <div className="ck-row" style={{ flex: 1.35, gridTemplateColumns: 'minmax(0,1fr) 440px' }}>
+      <HudPanel title="项目进度甘特图" icon="calendar" ext={<span>{tp || '全部类型'} · {ps || '全部状态'} · {list.length} 个</span>}
+        bodyStyle={{ overflow: 'hidden', padding: '4px 10px 8px', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}><Load st={st} data={d && list} empty="当前筛选下无项目"><HudChart option={gantt} onClick={onGantt} /></Load></div>
+        <div className="ck-gl">{PROJ_STATUS.map(x => <span key={x}><i style={{ background: PROJ_STATUS_C[x] }} />{x}</span>)}<span><i style={{ background: 'transparent', border: '1.5px solid var(--hud-danger)' }} />延期风险</span><span className="ck-note">亮条=实际进度 · 底条=计划工期</span></div>
+      </HudPanel>
+      <HudPanel title="延期风险 Top" icon="alert" ext={<span>计划完工临近且进度偏低</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <Load st={st} data={d && risky} empty="暂无延期风险项目">
-          <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          <div className="ck-scroll">
             {risky.slice(0, 10).map((p, i) => <div key={p.id} className="ck-risk" onClick={() => setCur(p)}>
-              <div className="r1"><span className="ix" style={{ background: riskC(p.delayRisk) }}>{i + 1}</span><span className="nm" title={p.name}>{p.name}</span><b className="num" style={{ color: riskC(p.delayRisk) }}>{fmt(p.delayRisk, 0)}</b></div>
-              <div className="r2"><span>{p.plantName} · {p.status}</span><span>{p.daysLeft < 0 ? <em style={{ color: '#ff4d4f' }}>已超期 {-p.daysLeft} 天</em> : `剩 ${p.daysLeft} 天`}</span></div>
-              <div className="r3"><div className="ck-bar"><i style={{ width: Math.min(100, p.planProgress) + '%', background: 'rgba(255,197,61,.35)' }} /><i style={{ width: p.progress + '%', background: riskC(p.delayRisk) }} /></div>
-                <span className="num">{fmt(p.progress, 0)}% / 计划 {fmt(p.planProgress, 0)}%</span></div>
+              <div className="r1"><span className={'ix' + (i < 3 ? ' top' : '')}>{i + 1}</span><span className="nm" title={p.name}>{p.name}</span><b style={{ color: riskC(p.delayRisk) }}>{fmt(p.delayRisk, 0)}</b></div>
+              <div className="r2"><span>{p.plantName} · {p.status}</span><span>{p.daysLeft < 0 ? <em>已超期 {-p.daysLeft} 天</em> : `剩 ${p.daysLeft} 天`}</span></div>
+              <div className="r3"><div className="ck-pbar"><i style={{ width: Math.min(100, p.planProgress) + '%', background: 'rgba(251,191,36,.35)' }} /><i style={{ width: p.progress + '%', background: riskC(p.delayRisk) }} /></div>
+                <span>{fmt(p.progress, 0)}% / 计划 {fmt(p.planProgress, 0)}%</span></div>
             </div>)}
           </div>
-          {top && <AiCard title="延期风险研判" confidence={0.82}
+          {top && <HudAiCard title="延期风险研判" conf={0.82} style={{ flex: 'none' }}
             conclusion={`${riskN} 个项目存在较高延期风险，${top.name} 最为突出（评分 ${fmt(top.delayRisk, 0)}）。`}
-            basis={[top.riskReason, d.formula]}
-            advice={['对 Top3 项目召开专题推进会，倒排工期', '核查滞后原因（征拆/管线迁改/资金拨付），形成督办单草稿待确认']} />}
+            basis={[top.riskReason, d.formula].filter(Boolean).join('；')}
+            tips={['对 Top3 项目召开专题推进会，倒排工期', '核查滞后原因（征拆/管线迁改/资金拨付），形成督办单草稿待确认']} />}
         </Load>
-      </Panel>
+      </HudPanel>
+    </div>
+    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>
+      <HudPanel title="项目类型分布" icon="grid" bodyStyle={chartBody}><Load st={st} data={d && all} empty="暂无项目"><HudChart option={typeOpt} /></Load></HudPanel>
+      <HudPanel title="项目状态分布" icon="flag" bodyStyle={chartBody}><Load st={st} data={d && all} empty="暂无项目"><HudChart option={statusOpt} /></Load></HudPanel>
+      <HudPanel title="分类投资完成（万元）" icon="money" bodyStyle={chartBody}><Load st={st} data={d && all} empty="暂无项目"><HudChart option={investOpt} /></Load></HudPanel>
     </div>
     {cur && <Drawer title={cur.name} onClose={() => setCur(null)} width={480}>
       <div className="ck-f"><span>项目编号</span><b>{cur.code}</b></div>
       <div className="ck-f"><span>所属厂站</span><b>{cur.plantName}</b></div>
-      <div className="ck-f"><span>类型 / 状态</span><b><Tag c="blue">{cur.type}</Tag> <Tag c={{ 完工: 'green', 验收: 'yellow', 在建: 'blue', 招标: 'gray', 规划: 'gray' }[cur.status]}>{cur.status}</Tag></b></div>
+      <div className="ck-f"><span>类型 / 状态</span><b><HudTag c="blue">{cur.type}</HudTag> <HudTag c={ST_TAG[cur.status] || 'gray'}>{cur.status}</HudTag></b></div>
       <div className="ck-f"><span>负责人</span><b>{cur.owner}</b></div>
-      <div className="ck-f"><span>开工 / 计划完工</span><b className="num">{dstr(cur.start)} → {dstr(cur.planEnd)}</b></div>
-      {cur.actEnd && <div className="ck-f"><span>实际完工</span><b className="num">{dstr(cur.actEnd)}</b></div>}
-      <div className="ck-f"><span>实际 / 计划进度</span><b className="num">{fmt(cur.progress, 1)}% / {fmt(cur.planProgress, 1)}%</b></div>
-      <div className="ck-f"><span>投资（万元）</span><b className="num">{fmt(cur.spent, 0)} / {fmt(cur.budget, 0)}（{fmt(cur.spendRate, 1)}%）</b></div>
-      <div className="ck-f"><span>距计划完工</span><b className="num">{cur.daysLeft < 0 ? `已超期 ${-cur.daysLeft} 天` : `${cur.daysLeft} 天`}</b></div>
-      {cur.delayRisk > 0 && <AiCard title="延期风险" confidence={0.8}
+      <div className="ck-f"><span>开工 / 计划完工</span><b>{dstr(cur.start)} → {dstr(cur.planEnd)}</b></div>
+      {cur.actEnd && <div className="ck-f"><span>实际完工</span><b>{dstr(cur.actEnd)}</b></div>}
+      <div className="ck-f"><span>实际 / 计划进度</span><b>{fmt(cur.progress, 1)}% / {fmt(cur.planProgress, 1)}%</b></div>
+      <div className="ck-f"><span>投资（万元）</span><b>{fmt(cur.spent, 0)} / {fmt(cur.budget, 0)}（{fmt(cur.spendRate, 1)}%）</b></div>
+      <div className="ck-f"><span>距计划完工</span><b>{cur.daysLeft < 0 ? `已超期 ${-cur.daysLeft} 天` : `${cur.daysLeft} 天`}</b></div>
+      {cur.delayRisk > 0 && <HudAiCard title="延期风险" conf={0.8} style={{ marginTop: 12 }}
         conclusion={`延期风险评分 ${fmt(cur.delayRisk, 0)}，${cur.delayRisk >= 40 ? '较高，建议重点督办' : cur.delayRisk >= 20 ? '中等，需持续关注' : '较低'}。`}
-        basis={[cur.riskReason, `投资完成率 ${fmt(cur.spendRate, 1)}%，实际进度 ${fmt(cur.progress, 1)}%`]}
-        advice={cur.delayRisk >= 20 ? ['调整施工组织、增加作业面', '每周跟踪进度偏差，偏差 >10 个百分点自动预警'] : ['按计划推进']} />}
+        basis={[cur.riskReason, `投资完成率 ${fmt(cur.spendRate, 1)}%，实际进度 ${fmt(cur.progress, 1)}%`].filter(Boolean).join('；')}
+        tips={cur.delayRisk >= 20 ? ['调整施工组织、增加作业面', '每周跟踪进度偏差，偏差 >10 个百分点自动预警'] : ['按计划推进']} />}
     </Drawer>}
   </div>
 }

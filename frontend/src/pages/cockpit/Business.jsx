@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
-import { Panel, Chart, Stat, fmt, DataTable } from '../../components/ui'
+import { fmt, DataTable } from '../../components/ui'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv } from '../../components/hud'
 import { PRICE_TEXT, RANGES, TARIFF, COST_ITEMS, fullCost, budgetOf, byPlantMap, todayStr } from './common'
 import { ck } from './api'
-import { Seg, Load } from './widgets'
+import { Load, CtxBar } from './widgets'
 import './cockpit.css'
 
-// 经营管理（详细设计 2.4）
+// 经营管理（E 范式；详细设计 2.4）
 // 吨水全成本 = (电费 + 药剂 + 污泥处置 + 人工 + 维修) / 处理水量
 //   电/药/泥：/metrics/query 运行量 × common.js 单价；人工、维修：/cockpit/cost 汇总 maint_records.cost（按厂、按月）
 // 水费收入 = 处理量 × TARIFF（common.js）；预算执行率 = 实际 / 预算（BUDGET 单价 × 设计规模 × 区间天数）
 const METRICS = ['inflow', 'power', 'pac', 'carbon', 'sludge']
 const w = v => v / 1e4 // 元 → 万元
-const rateC = r => r == null ? undefined : r > 105 ? '#ff4d4f' : r > 100 ? '#ffc53d' : '#2ee6a6'
+const rateC = r => r == null ? undefined : r > 105 ? '#f87171' : r > 100 ? '#fbbf24' : '#34d399'
+const rateCls = r => r == null ? '' : r > 105 ? 'danger' : r > 100 ? 'warn' : 'ok'
 
 export default function Business() {
   const { ver } = useApp()
@@ -93,44 +95,59 @@ export default function Business() {
 
   const cols = [
     { k: 'name', t: '厂站' },
-    { k: 'inflow', t: '水量(万m³)', r: r => <span className="num">{fmt(r.inflow / 1e4, 1)}</span> },
-    { k: 'revenue', t: '收入(万元)', r: r => <span className="num">{fmt(w(r.revenue), 1)}</span> },
-    { k: 'direct', t: '电药泥(万元)', r: r => <span className="num">{fmt(w(r.power + r.drug + r.sludge), 1)}</span> },
-    { k: 'mt', t: '人工维修(万元)', r: r => <span className="num">{fmt(w(r.labor + r.repair), 1)}</span> },
-    { k: 'total', t: '总成本(万元)', r: r => <span className="num">{fmt(w(r.total), 1)}</span> },
-    { k: 'ton', t: '吨水成本', r: r => <span className="num" style={{ color: '#3ff2ff' }}>{fmt(r.ton, 3)}</span> },
-    { k: 'margin', t: '毛利率', r: r => <span className="num" style={{ color: r.margin < 0 ? '#ff4d4f' : '#2ee6a6' }}>{fmt(r.margin, 1)}%</span> },
-    { k: 'exec', t: '预算执行', r: r => <div className="ck-cell"><div className="ck-bar"><i style={{ width: Math.min(100, r.exec) + '%', background: rateC(r.exec) }} /></div><span className="num" style={{ color: rateC(r.exec), width: 46, textAlign: 'right' }}>{fmt(r.exec, 1)}%</span></div> },
+    { k: 'inflow', t: '水量(万m³)', r: r => <span className="ck-num">{fmt(r.inflow / 1e4, 1)}</span> },
+    { k: 'revenue', t: '收入(万元)', r: r => <span className="ck-num">{fmt(w(r.revenue), 1)}</span> },
+    { k: 'direct', t: '电药泥(万元)', r: r => <span className="ck-num">{fmt(w(r.power + r.drug + r.sludge), 1)}</span> },
+    { k: 'mt', t: '人工维修(万元)', r: r => <span className="ck-num">{fmt(w(r.labor + r.repair), 1)}</span> },
+    { k: 'total', t: '总成本(万元)', r: r => <span className="ck-num">{fmt(w(r.total), 1)}</span> },
+    { k: 'ton', t: '吨水成本', r: r => <span className="ck-num" style={{ color: 'var(--hud-primary)' }}>{fmt(r.ton, 3)}</span> },
+    { k: 'margin', t: '毛利率', r: r => <span className="ck-num" style={{ color: r.margin < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{fmt(r.margin, 1)}%</span> },
+    { k: 'exec', t: '预算执行', w: 150, r: r => <div style={{ minWidth: 120 }}><HudBar v={r.exec} max={120} unit="%" n={1} c={rateCls(r.exec)} /></div> },
   ]
   const rn = RANGES.find(r => r.v === preset)?.n
   const err = totSt.error || bpSt.error || costSt.error
+  const errBox = <div className="hud-empty" style={{ color: 'var(--hud-danger)' }}>加载失败：{err}</div>
+  const skel = <div className="hud-skel" style={{ flex: 1 }} />
+  const records = mc?.byPlant?.reduce((s, x) => s + x.records, 0)
+  const chartBody = { display: 'flex', flexDirection: 'column', overflow: 'hidden' }
 
-  return <div className="grid" style={{ gridTemplateRows: '100px 1fr 1fr' }}>
-    <div className="stats" style={{ gridTemplateColumns: 'repeat(8,1fr)' }}>
-      <Stat k="处理水量" v={fmt(g?.inflow / 1e4, 1)} unit="万m³" d={rn} />
-      <Stat k="水费收入（估算）" v={fmt(w(g?.revenue), 1)} unit="万元" d={`结算单价 ${TARIFF} 元/m³`} />
-      <Stat k="总成本" v={fmt(w(g?.total), 1)} unit="万元" color="#ffc53d" d={g ? `人工维修 ${fmt(w(g.labor + g.repair), 1)} 万元` : ''} />
-      <Stat k="吨水全成本" v={fmt(g?.ton, 3)} unit="元/m³" color="#3ff2ff" d={g ? `直接 ${fmt((g.power + g.drug + g.sludge) / g.inflow, 3)} · 人工维修 ${fmt((g.labor + g.repair) / g.inflow, 3)}` : ''} />
-      <Stat k="毛利" v={fmt(w(g?.profit), 1)} unit="万元" color={g?.profit < 0 ? '#ff4d4f' : '#2ee6a6'} d="收入 − 总成本" />
-      <Stat k="毛利率" v={fmt(g?.margin, 1)} unit="%" color={g?.margin < 0 ? '#ff4d4f' : '#2ee6a6'} />
-      <Stat k="预算执行率" v={fmt(g?.exec, 1)} unit="%" color={rateC(g?.exec)} d={g ? `预算 ${fmt(w(g.budgetTotal), 1)} 万元` : ''} />
-      <Stat k="维保记录" v={fmt(mc?.byPlant?.reduce((s, x) => s + x.records, 0), 0)} unit="条" d="人工/维修费用来源" />
+  return <div className="ck-e">
+    <CtxBar icon={<Icon n="money" s={15} />} title="经营管理" note={PRICE_TEXT}>
+      <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
+    </CtxBar>
+    <HudKpis>
+      <HudKpi k="处理水量" icon="drop" v={g ? g.inflow / 1e4 : null} n={1} unit="万m³" sub={rn} />
+      <HudKpi k="水费收入（估算）" icon="money" v={g ? w(g.revenue) : null} n={1} unit="万元" sub={`结算单价 ${TARIFF} 元/m³`} />
+      <HudKpi k="总成本" icon="file" v={g ? w(g.total) : null} n={1} unit="万元" color="var(--hud-warn)" sub={g ? `人工维修 ${fmt(w(g.labor + g.repair), 1)} 万元` : ''} />
+      <HudKpi k="吨水全成本" icon="gauge" v={g?.ton} n={3} unit="元/m³" color="var(--hud-primary)"
+        sub={g ? `直接 ${fmt((g.power + g.drug + g.sludge) / g.inflow, 3)} · 人工维修 ${fmt((g.labor + g.repair) / g.inflow, 3)}` : ''} />
+      <HudKpi kind="dual" k="毛利 / 毛利率" icon="trendUp" glow={g ? (g.profit < 0 ? 'danger' : 'ok') : null}
+        sv={[{ k: '收入 − 总成本', v: g ? w(g.profit) : null, unit: '万元', n: 1, color: g?.profit < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' },
+          { k: '毛利率', v: g?.margin, unit: '%', n: 1, color: g?.margin < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' }]} />
+    </HudKpis>
+    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) 640px' }}>
+      <HudPanel title="近30天直接成本与水费收入（日）" icon="chart" bodyStyle={chartBody}>
+        <Load st={trendSt} data={trend && trendOpt}><HudChart option={trendOpt} /></Load>
+      </HudPanel>
+      <HudPanel title="近12个月人工与维修费用" icon="wrench" ext={<span>来源：维保记录 maint_records.cost</span>} bodyStyle={chartBody}>
+        <Load st={costSt} data={mc && monthOpt}><HudChart option={monthOpt} /></Load>
+      </HudPanel>
     </div>
-    <div className="grid" style={{ gridTemplateColumns: '1fr 640px', minHeight: 0 }}>
-      <Panel title="近30天直接成本与水费收入（日）" ext={<span>{PRICE_TEXT}</span>} bodyStyle={{ overflow: 'hidden' }}>
-        <Load st={trendSt} data={trend && trendOpt}><Chart option={trendOpt} /></Load>
-      </Panel>
-      <Panel title="近12个月人工与维修费用" ext={<span>来源：维保记录 maint_records.cost</span>} bodyStyle={{ overflow: 'hidden' }}>
-        <Load st={costSt} data={mc && monthOpt}><Chart option={monthOpt} /></Load>
-      </Panel>
-    </div>
-    <div className="grid" style={{ gridTemplateColumns: '400px 500px 1fr', minHeight: 0 }}>
-      <Panel title="成本构成" bodyStyle={{ overflow: 'hidden' }}>{err ? <div className="ck-err">加载失败：{err}</div> : pieOpt ? <Chart option={pieOpt} /> : <div className="loading">加载中…</div>}</Panel>
-      <Panel title="预算执行" ext={<span>预算单价见 common.js</span>} bodyStyle={{ overflow: 'hidden' }}>{err ? <div className="ck-err">加载失败：{err}</div> : budgetOpt ? <Chart option={budgetOpt} /> : <div className="loading">加载中…</div>}</Panel>
-      <Panel title="各厂经营对比（按吨水全成本排序）" ext={<Seg value={preset} onChange={setPreset} options={RANGES.map(r => [r.v, r.n])} />}>
-        {err ? <div className="ck-err">加载失败：{err}</div> : <DataTable columns={cols} rows={rows} />}
-      </Panel>
+    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: '400px 500px minmax(0,1fr)' }}>
+      <HudPanel title="成本构成" icon="chart" bodyStyle={chartBody}>{err ? errBox : pieOpt ? <HudChart option={pieOpt} /> : skel}</HudPanel>
+      <HudPanel title="预算执行" icon="target" ext={<span>预算单价见 common.js</span>} bodyStyle={{ ...chartBody, gap: 8 }}>
+        {err ? errBox : !budgetOpt ? skel : <>
+          <HudKv cols={3} items={[
+            { k: '预算执行率', v: g.exec, unit: '%', n: 1, color: rateC(g.exec) },
+            { k: '区间预算', v: w(g.budgetTotal), unit: '万元', n: 1 },
+            { k: '维保记录', v: records, unit: '条', n: 0 },
+          ]} />
+          <HudChart option={budgetOpt} />
+        </>}
+      </HudPanel>
+      <HudPanel title="各厂经营对比（按吨水全成本排序）" icon="list">
+        {err ? errBox : <DataTable columns={cols} rows={rows} />}
+      </HudPanel>
     </div>
   </div>
 }
-

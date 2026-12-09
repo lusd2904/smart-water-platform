@@ -3,16 +3,17 @@ import { useNavigate } from 'react-router-dom'
 import L from 'leaflet'
 import { useApi, TILE_URL } from '../../api'
 import { useApp } from '../../ctx'
-import { Chart, Tag, fmt } from '../../components/ui'
+import { fmt } from '../../components/ui'
+import { Icon, HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudTag, HudRankBar, HudAiCard, HudDeepLink } from '../../components/hud'
 import { ck } from './api'
-import { AiCard } from './widgets'
 import './cockpit.css'
 
-// 城市数字孪生：厂-站-网-河一张图（详细设计 2.2）
+// 城市数字孪生（A 范式：全屏 GIS + 两侧浮层）：厂-站-网-河一张图（详细设计 2.2）
 // 数据：/cockpit/twin/summary（图层计数、片区内涝风险评分、厂站点位）、/cockpit/twin/layer（按视窗取要素，管网口径同 /network/geo）、
 //      /cockpit/twin/plant/:id（汇水片区+上游主干管）、/cockpit/twin/replay（近72h 降雨/液位/超限帧）、/monitor/points/:id/series
 // 渲染：Leaflet canvas，单次渲染要素 ≤ 8000（点要素优先，管网取剩余额度，按管径从大到小）
 const BUDGET = 8000
+const KPI_H = 96, GAP = 14, COL_W = 410, TL_BOTTOM = 58 // TL_BOTTOM：回放条底边让出全局 AI 提问条（bottom 18 + 高 44）
 const minDiaOf = z => z <= 12 ? 800 : z <= 14 ? 400 : 0
 
 const LAYERS = [
@@ -42,7 +43,8 @@ const ST_N = { running: '运行', standby: '待机', stopped: '停机', fault: '
 const OUT_N = { rain: '雨水排口', cso: '合流溢流口', plant: '厂区排口' }
 const cntText = (l, s) => { const v = l.cnt?.(s); return typeof v === 'number' ? fmt(v, 0) : (v ?? '') }
 const heatC = h => h >= 75 ? '#ff4d4f' : h >= 45 ? '#ff8a3d' : h >= 20 ? '#ffc53d' : '#2ee6a6'
-const gradeTag = g => <Tag c={{ 高: 'red', 中: 'orange', 低: 'yellow', 正常: 'green' }[g] || 'gray'}>{g}</Tag>
+const heatCls = h => h >= 75 ? 'danger' : h >= 20 ? 'warn' : 'ok'
+const gradeTag = g => <HudTag c={{ 高: 'red', 中: 'orange', 低: 'yellow', 正常: 'green' }[g] || 'gray'}>{g}</HudTag>
 
 function pointStyle(layer, f) {
   switch (layer) {
@@ -240,106 +242,118 @@ export default function CityTwin() {
   const onTl = useCallback(p => { if (p?.dataIndex != null) { setPlaying(false); setFrame(p.dataIndex) } }, [])
 
   const s = sum?.counts || {}
-  const top = (sum?.zones || []).slice(0, 6)
-  const hi = (sum?.zones || []).filter(z => z.grade === '高')
+  const zones = sum?.zones || []
+  const hi = zones.filter(z => z.grade === '高')
+  const zoneById = useMemo(() => Object.fromEntries(zones.map(z => [z.id, z])), [sum])
+  const pipeKm = k => sum?.pipes?.[k]?.km
+  const flyZone = z => { select('zone', z); mapR.current?.flyTo([z.lat, z.lng], 13.5, { duration: 0.6 }) }
+  const errBox = t => <div className="hud-empty" style={{ color: 'var(--hud-danger)' }}>{t}</div>
 
-  return <div className="ck-twin">
-    <div className="ck-map-wrap"><div ref={el} className="ck-map map-dark" /></div>
-
-    {/* 左：图层树 */}
-    <div className="ck-tw-left ck-glass">
-      <div className="ck-tw-h">图层</div>
-      {sumSt.error ? <div className="ck-err">加载失败：{sumSt.error}</div> : !sum ? <div className="loading">加载中…</div> :
+  const left = <>
+    <HudPanel title="图层" icon="layers" flex={1.5} ext={<span>点位按视窗加载 ≤ {BUDGET}</span>}>
+      {sumSt.error ? errBox('加载失败：' + sumSt.error) : !sum ? <div className="hud-skel" style={{ height: 200 }} /> :
         <div className="ck-tree">
           {[...new Set(LAYERS.map(l => l.g))].map(g => <div key={g} className="ck-tree-g"><div className="gt">{g}</div>
             {LAYERS.filter(l => l.g === g).map(l => <label key={l.k} className={'ck-tree-i' + (on[l.k] ? ' on' : '')}>
               <input type="checkbox" checked={!!on[l.k]} onChange={() => setOn(o => ({ ...o, [l.k]: o[l.k] ? 0 : 1 }))} />
-              <i className={l.line ? 'ln' : ''} style={{ background: l.c }} /><span>{l.n}{l.ai && <em className="ck-aitag">AI</em>}</span>
-              <b className="num">{cntText(l, s)}</b>
+              <i className={l.line ? 'ln' : ''} style={{ background: l.c }} /><span>{l.n}{l.ai && <HudTag c="ai">AI</HudTag>}</span>
+              <b>{cntText(l, s)}</b>
             </label>)}</div>)}
         </div>}
-      <div className="ck-tw-h" style={{ marginTop: 6 }}>片区内涝风险 Top<span className="ck-note" style={{ marginLeft: 'auto', fontWeight: 400 }}>点击定位</span></div>
-      <div className="ck-ztop">
-        {!sum ? null : !top.length ? <div className="empty">暂无片区</div> : top.map((z, i) => <div key={z.id} className="ck-zrow" onClick={() => { select('zone', z); mapR.current?.flyTo([z.lat, z.lng], 13.5, { duration: 0.6 }) }}>
-          <span className="ix">{i + 1}</span><span className="nm">{z.name}</span>
-          <div className="ck-bar"><i style={{ width: z.heat + '%', background: heatC(z.heat) }} /></div><b className="num" style={{ color: heatC(z.heat) }}>{fmt(z.score, 1)}</b>
-        </div>)}
+    </HudPanel>
+    <HudPanel title="片区内涝风险 Top" icon="cloudRain" flex={1} ext={<span>点击定位</span>}>
+      <HudRankBar items={sum ? zones.slice(0, 6).map(z => ({ id: z.id, name: z.name, v: z.score, c: heatCls(z.heat) })) : null}
+        n={1} limit={6} empty="暂无片区" onItem={x => zoneById[x.id] && flyZone(zoneById[x.id])} />
+    </HudPanel>
+  </>
+
+  const right = <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr}
+    onEnter={p => { setOrgId(p.orgId); go('/wwtp/twin') }} onClear={() => { setSel(null); setPlantHL(null) }} />
+
+  return <HudStage bg={<div className="ck-map-wrap ck-twin-map"><div ref={el} className="ck-map map-dark" /></div>}>
+    <div className="ck-ov-kpis">
+      <HudKpis>
+        <HudKpi k="污水厂" icon="factory" v={s.plant} n={0} unit="座" sub="厂站图层" />
+        <HudKpi kind="dual" k="排水管网" icon="pipe" sv={[{ k: '污水管', v: pipeKm('WS'), unit: 'km', n: 0 }, { k: '雨水管', v: pipeKm('YS'), unit: 'km', n: 0 }]} />
+        <HudKpi kind="dual" k="泵站 / 调蓄池" icon="pump" sv={[{ k: '泵站', v: s.pump, unit: '座', n: 0 }, { k: '调蓄池', v: s.storage, unit: '座', n: 0 }]} />
+        <HudKpi kind="gauge" k="监测点在线" icon="activity" v={s.online} n={0} unit="个"
+          pct={s.monitor ? s.online / s.monitor * 100 : 0} sub={s.monitor ? `共 ${fmt(s.monitor, 0)} 个 · 在线率 ${fmt(s.online / s.monitor * 100, 1)}%` : ''} />
+        <HudKpi k="高风险片区" icon="alert" v={sum ? hi.length : null} n={0} unit="个" glow={hi.length ? 'danger' : null}
+          color={hi.length ? 'var(--hud-danger)' : undefined} sub={sum ? `共 ${zones.length} 个汇水片区` : ''} />
+      </HudKpis>
+    </div>
+
+    <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />
+
+    {/* 顶部渲染状态（两列之间居中） */}
+    <div className="ck-float" style={{ top: KPI_H + GAP, left: '50%', transform: 'translateX(-50%)' }}>
+      <div className="ck-tw-status">
+        <span>缩放 <b>{view ? view.z.toFixed(1) : '--'}</b></span>
+        <span>管径 ≥ <b>{view ? minDiaOf(view.z) : '--'}</b> mm</span>
+        <span>渲染要素 <b>{fmt(feats.total, 0)}</b> / {BUDGET}</span>
+        {loadingL && <span>加载中…</span>}
+        {layerErr && <span className="er">图层加载失败：{layerErr}</span>}
+        {feats.pipeTrunc && <span>管网已按管径截取，放大查看更多</span>}
       </div>
     </div>
 
-    {/* 右：详情卡 */}
-    <div className="ck-tw-right ck-glass">
-      <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr}
-        onEnter={p => { setOrgId(p.orgId); go('/wwtp/twin') }} onClear={() => { setSel(null); setPlantHL(null) }} />
+    {/* 底部 72h 回放：位于两列之间、AI 提问条上方 */}
+    <div className="ck-float" style={{ left: COL_W + 32, right: COL_W + 32, bottom: TL_BOTTOM, height: 176 }}>
+      <HudPanel style={{ height: '100%' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden', padding: '10px 14px' }}>
+        <div className="ck-tl-ctl">
+          <button className="hud-btn sm" onClick={() => setPlaying(p => !p)} disabled={!nF}><Icon n={playing ? 'pause' : 'play'} s={13} />{playing ? '暂停' : '播放'}</button>
+          <div className="ck-tl-t">回放时刻<b>{fr?.t || '--'}</b></div>
+          <div className="ck-tl-t">超限 / 预警<b><em style={{ color: 'var(--hud-danger)' }}>{fr ? fr.over.length : '--'}</em> / <em style={{ color: 'var(--hud-warn)' }}>{fr ? fr.warn.length : '--'}</em></b></div>
+          <div className="ck-tl-t">降雨 · 液位/限值<b>{fr ? `${fmt(fr.rain, 2)} mm · ${fmt(fr.level * 100, 0)}%` : '--'}</b></div>
+          <input type="range" className="ck-range" min={0} max={Math.max(0, nF - 1)} value={frame ?? 0} onChange={e => { setPlaying(false); setFrame(+e.target.value) }} />
+        </div>
+        {repSt.error ? errBox('回放数据加载失败：' + repSt.error) : !rep ? <div className="hud-skel" style={{ flex: 1 }} /> :
+          !nF ? <div className="hud-empty">近 72 小时无监测数据</div> : <HudChart option={tlOpt} onClick={onTl} />}
+      </HudPanel>
     </div>
-
-    {/* 顶部状态 */}
-    <div className="ck-tw-status">
-      <span>当前缩放 <b className="num">{view ? view.z.toFixed(1) : '--'}</b></span>
-      <span>管径 ≥ <b className="num">{view ? minDiaOf(view.z) : '--'}</b> mm</span>
-      <span>渲染要素 <b className="num">{fmt(feats.total, 0)}</b> / {BUDGET}</span>
-      {loadingL && <span className="ck-note">加载中…</span>}
-      {layerErr && <span style={{ color: '#ff6b6b' }}>图层加载失败：{layerErr}</span>}
-      {feats.pipeTrunc && <span className="ck-note">管网已按管径截取，放大查看更多</span>}
-    </div>
-
-    {/* 底：时间轴 */}
-    <div className="ck-tw-tl ck-glass">
-      <div className="ck-tl-ctl">
-        <button className="btn" onClick={() => setPlaying(p => !p)} disabled={!nF}>{playing ? '❚❚ 暂停' : '▶ 播放'}</button>
-        <div className="ck-tl-t"><span>回放时刻</span><b className="num">{fr?.t || '--'}</b></div>
-        <div className="ck-tl-t"><span>超限 / 预警</span><b className="num"><em style={{ color: '#ff4d4f' }}>{fr ? fr.over.length : '--'}</em> / <em style={{ color: '#ffc53d' }}>{fr ? fr.warn.length : '--'}</em></b></div>
-        <div className="ck-tl-t"><span>降雨 · 液位/限值</span><b className="num">{fr ? `${fmt(fr.rain, 2)} mm · ${fmt(fr.level * 100, 0)}%` : '--'}</b></div>
-        <input type="range" className="ck-range" min={0} max={Math.max(0, nF - 1)} value={frame ?? 0} onChange={e => { setPlaying(false); setFrame(+e.target.value) }} />
-      </div>
-      <div className="ck-tl-chart">
-        {repSt.error ? <div className="ck-err">回放数据加载失败：{repSt.error}</div> : !rep ? <div className="loading">加载中…</div> :
-          !nF ? <div className="empty">近 72 小时无监测数据</div> : <Chart option={tlOpt} onClick={onTl} />}
-      </div>
-    </div>
-  </div>
+  </HudStage>
 }
 
-// ---------- 右侧详情 ----------
+// ---------- 右侧详情（A 范式右栏） ----------
+// 详情面板与字段行放在模块级：避免渲染期新建组件类型导致子树（含 PtSeries 请求）在回放播放时反复重挂载
+const F = ({ k, children }) => <div className="ck-f"><span>{k}</span><b>{children}</b></div>
+function DP({ title, icon, sub, children, ai, onClose }) {
+  return <HudPanel title={title} icon={icon} ai={ai} flex={1}
+    ext={<>{sub && <span>{sub}</span>}{onClose && <span className="ck-x" onClick={onClose} title="关闭"><Icon n="x" s={14} /></span>}</>}>{children}</HudPanel>
+}
 function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
+
   if (!sel) {
-    if (!sum) return <div className="loading">加载中…</div>
-    const z = sum.zones, n = z.length, c = sum.counts
+    if (!sum) return <DP onClose={sel ? onClear : null} title="城市排水态势" icon="map"><div className="hud-skel" style={{ height: 160 }} /></DP>
+    const z = sum.zones, c = sum.counts
     const top = z.slice(0, 3)
     const conf = c.monitor ? Math.min(0.92, 0.55 + 0.4 * c.online / c.monitor) : 0.5
     const over = fr?.over?.length
-    return <>
-      <div className="ck-tw-h">城市排水态势</div>
-      <div className="ck-mini" style={{ gridTemplateColumns: 'repeat(2,1fr)', marginBottom: 10 }}>
-        <div><span>汇水片区</span><b>{n}<small>个</small></b></div>
-        <div><span>高风险片区</span><b style={{ color: '#ff4d4f' }}>{hi.length}<small>个</small></b></div>
-        <div><span>监测点在线</span><b>{fmt(c.online, 0)}<small>/{fmt(c.monitor, 0)}</small></b></div>
-        <div><span>超限点 {fr ? fr.t.slice(6) : ''}</span><b style={{ color: over ? '#ff4d4f' : undefined }}>{over ?? '--'}<small>个</small></b></div>
-      </div>
-      {n ? <AiCard title="内涝风险研判" confidence={conf}
-        conclusion={<>{top.map(x => x.name).join('、')} 内涝风险相对最高，{hi.length} 个片区列为高风险，需在下次降雨前重点关注。</>}
+    return <DP onClose={sel ? onClear : null} title="城市排水态势" icon="map">
+      <HudKv cols={2} items={[
+        { k: '汇水片区', v: z.length, unit: '个', n: 0 },
+        { k: `超限点 ${fr ? fr.t.slice(6) : ''}`, v: over, unit: '个', n: 0, color: over ? 'var(--hud-danger)' : undefined },
+      ]} />
+      {z.length ? <HudAiCard title="内涝风险研判" conf={conf} style={{ marginTop: 12 }}
+        conclusion={`${top.map(x => x.name).join('、')} 内涝风险相对最高，${hi.length} 个片区列为高风险，需在下次降雨前重点关注。`}
         basis={[sum.formula, `排名第一 ${top[0].name}：管段平均风险 ${fmt(top[0].avgRisk, 1)}，高风险管段 ${top[0].highRisk}/${top[0].segments} 段，近72h 液位峰值达限值 ${fmt(top[0].levelPeak * 100, 0)}%`,
-          `监测点在线率 ${fmt(c.online / c.monitor * 100, 1)}%，置信度据此折算`]}
-        advice={['高风险片区雨前开展管道疏通与检查井清掏', '对应泵站预降液位、调蓄池腾空', '在一体化调度生成预案草稿，人工确认后下发']} /> : <div className="empty">暂无片区数据</div>}
-      <div className="ck-note" style={{ marginTop: 8 }}>点击地图上的厂站、设施、管段或片区查看详情；选中污水厂高亮其汇水片区与上游主干管。</div>
-    </>
+          `监测点在线率 ${fmt(c.online / c.monitor * 100, 1)}%，置信度据此折算`].filter(Boolean).join('；')}
+        tips={['高风险片区雨前开展管道疏通与检查井清掏', '对应泵站预降液位、调蓄池腾空', '在一体化调度生成预案草稿，人工确认后下发']} />
+        : <div className="hud-empty">暂无片区数据</div>}
+      <div className="ck-note" style={{ marginTop: 10 }}>点击地图上的厂站、设施、管段或片区查看详情；选中污水厂高亮其汇水片区与上游主干管。</div>
+    </DP>
   }
   const { type, data: d } = sel
-  const head = (t, sub) => <div className="ck-tw-h">{t}<span className="ck-note" style={{ marginLeft: 'auto', fontWeight: 400 }}>{sub}</span>
-    <button className="btn ghost" style={{ marginLeft: 8, padding: '1px 8px' }} onClick={onClear}>×</button></div>
-  const F = ({ k, children }) => <div className="ck-f"><span>{k}</span><b>{children}</b></div>
 
   if (type === 'plant') {
     const h = plantHL?.geo?.id === d.id ? plantHL : null, st = h?.stats, lt = h?.latest || {}
-    return <>
-      {head(d.name, '污水厂')}
+    return <DP onClose={sel ? onClear : null} title={d.name} icon="factory" sub="污水厂">
       <F k="设计规模">{d.capacity} 万m³/d</F><F k="所在区域">{d.district || '--'}</F><F k="工艺">{d.process || '--'}</F>
-      {!h ? <div className="loading">加载汇水片区…</div> : h.error ? <div className="ck-err">{h.error}</div> : <>
-        <div className="ck-mini" style={{ gridTemplateColumns: 'repeat(3,1fr)', margin: '8px 0' }}>
-          <div><span>汇水片区</span><b>{h.zones.length}</b></div><div><span>管网</span><b>{fmt(st.pipeKm, 0)}<small>km</small></b></div>
-          <div><span>泵站/调蓄</span><b>{st.pumps}</b></div><div><span>排口</span><b>{st.outfalls}</b></div>
-          <div><span>排水户</span><b>{fmt(st.households, 0)}</b></div><div><span>农污站</span><b>{st.rural}</b></div>
-        </div>
+      {!h ? <div className="hud-skel" style={{ height: 120, marginTop: 10 }} /> : h.error ? <div className="hud-empty" style={{ color: 'var(--hud-danger)' }}>{h.error}</div> : <>
+        <div style={{ margin: '10px 0' }}><HudKv cols={3} items={[
+          { k: '汇水片区', v: h.zones.length, n: 0 }, { k: '管网', v: st.pipeKm, unit: 'km', n: 0 }, { k: '泵站/调蓄', v: st.pumps, n: 0 },
+          { k: '排口', v: st.outfalls, n: 0 }, { k: '排水户', v: st.households, n: 0 }, { k: '农污站', v: st.rural, n: 0 },
+        ]} /></div>
         <div className="ck-sub">实时进出水</div>
         <F k="进水流量">{fmt(lt.inflow, 0)} m³/h</F>
         <F k="出水 COD / 氨氮">{fmt(lt.cod_out, 1)} / {fmt(lt.nh3_out, 2)} mg/L</F>
@@ -347,59 +361,56 @@ function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
         <F k="未关闭预警">{st.openAlarms} 条</F>
         <div className="ck-note" style={{ margin: '6px 0' }}>地图已高亮其 {h.zones.length} 个汇水片区及 {fmt(h.lines.length, 0)} 段上游主干管（≥600mm 污水/合流）</div>
       </>}
-      <button className="btn" style={{ marginTop: 6 }} onClick={() => onEnter(d)}>进入厂级孪生 ›</button>
-    </>
+      <div className="ck-acts"><button className="hud-btn sm" onClick={() => onEnter(d)}><Icon n="layers" s={13} />进入厂级孪生</button></div>
+    </DP>
   }
   if (type === 'zone') {
     const conf = Math.min(0.9, 0.6 + Math.min(d.segments, 1500) / 1500 * 0.25)
-    return <>
-      {head(d.name, d.plantName)}
-      <div className="ck-zscore"><div><span>风险评分</span><b className="num" style={{ color: heatC(d.heat) }}>{fmt(d.score, 1)}</b></div><div><span>等级</span>{gradeTag(d.grade)}</div><div><span>热力</span><b className="num">{fmt(d.heat, 0)}</b></div></div>
-      <F k="片区面积">{fmt(d.areaKm2, 2)} km²</F><F k="所属区域">{d.district || '--'}</F>
-      <F k="管网长度">{fmt(d.pipeKm, 1)} km（{fmt(d.segments, 0)} 段）</F>
-      <F k="管段平均风险">{fmt(d.avgRisk, 1)}</F><F k="高风险管段(≥70)">{fmt(d.highRisk, 0)} 段 · {fmt(d.highRisk / d.segments * 100, 1)}%</F>
-      <F k="近72h 液位峰值/限值">{fmt(d.levelPeak * 100, 0)}%</F>
-      <AiCard title="片区内涝风险" confidence={conf}
+    return <DP onClose={sel ? onClear : null} title={d.name} icon="cloudRain" sub={d.plantName}>
+      <HudKv cols={3} items={[{ k: '风险评分', v: d.score, n: 1, color: heatC(d.heat) }, { k: '等级', v: gradeTag(d.grade) }, { k: '热力', v: d.heat, n: 0 }]} />
+      <div style={{ marginTop: 8 }}>
+        <F k="片区面积">{fmt(d.areaKm2, 2)} km²</F><F k="所属区域">{d.district || '--'}</F>
+        <F k="管网长度">{fmt(d.pipeKm, 1)} km（{fmt(d.segments, 0)} 段）</F>
+        <F k="管段平均风险">{fmt(d.avgRisk, 1)}</F><F k="高风险管段(≥70)">{fmt(d.highRisk, 0)} 段 · {fmt(d.highRisk / d.segments * 100, 1)}%</F>
+        <F k="近72h 液位峰值/限值">{fmt(d.levelPeak * 100, 0)}%</F>
+      </div>
+      <HudAiCard title="片区内涝风险" conf={conf} style={{ marginTop: 12 }}
         conclusion={`${d.name}内涝风险${d.grade === '正常' ? '处于正常水平' : '等级为「' + d.grade + '」'}，评分 ${fmt(d.score, 1)}。`}
-        basis={[`管段平均风险 ${fmt(d.avgRisk, 1)}（权重 0.6）`, `高风险管段占比 ${fmt(d.highRisk / d.segments * 100, 1)}%（权重 0.25）`, `近72h 检查井液位峰值达限值 ${fmt(d.levelPeak * 100, 0)}%（权重 0.15）`]}
-        advice={d.grade === '高' || d.grade === '中' ? ['安排高风险管段 CCTV 检测与疏通', '雨前对片区检查井液位加密监测', '生成巡检工单草稿，待人工确认派发'] : ['保持常规巡检频次']} />
-    </>
+        basis={`管段平均风险 ${fmt(d.avgRisk, 1)}（权重 0.6）；高风险管段占比 ${fmt(d.highRisk / d.segments * 100, 1)}%（权重 0.25）；近72h 检查井液位峰值达限值 ${fmt(d.levelPeak * 100, 0)}%（权重 0.15）`}
+        tips={d.grade === '高' || d.grade === '中' ? ['安排高风险管段 CCTV 检测与疏通', '雨前对片区检查井液位加密监测', '生成巡检工单草稿，待人工确认派发'] : ['保持常规巡检频次']} />
+    </DP>
   }
-  if (type === 'pipe') return <>
-    {head(`管段 #${d.id}`, d.kind === 'YS' ? '雨水管' : d.kind === 'WS' ? '污水管' : '合流管')}
+  if (type === 'pipe') return <DP onClose={sel ? onClear : null} title={`管段 #${d.id}`} icon="pipe" sub={d.kind === 'YS' ? '雨水管' : d.kind === 'WS' ? '污水管' : '合流管'}>
     <F k="管径">DN{d.d}</F><F k="风险评分"><span style={{ color: heatC(d.risk) }}>{fmt(d.risk, 1)}</span></F>
-    <div className="ck-note" style={{ marginTop: 8 }}>管段明细与 CCTV 缺陷请到 排水 › 管网 查看。</div>
-  </>
-  if (type === 'monitor' || type === 'river' || type === 'rp') return <>
-    {head(d.name, PT_N[d.kind] || '监测点')}
+    <div className="ck-acts"><HudDeepLink inline to="/drainage/network" params={{ id: d.id }}>管段明细与 CCTV 缺陷</HudDeepLink></div>
+  </DP>
+  if (type === 'monitor' || type === 'river' || type === 'rp') return <DP onClose={sel ? onClear : null} title={d.name} icon="activity" sub={PT_N[d.kind] || '监测点'}>
     {type !== 'rp' && <F k="最新值">{fmt(d.x, 2)}</F>}
     {type === 'rp' && <F k="限值">{d.limit} {d.unit}</F>}
     <div className="ck-sub">近 72 小时曲线</div>
-    <div style={{ height: 220 }}><PtSeries id={d.id} /></div>
-  </>
+    <div style={{ height: 220, display: 'flex', flexDirection: 'column' }}><PtSeries id={d.id} /></div>
+  </DP>
   const T = { pump: '泵站', storage: '调蓄池', outfall: '排口', rural: '农污站', household: '排水户' }[type]
-  return <>
-    {head(d.name, T)}
+  return <DP onClose={sel ? onClear : null} title={d.name} icon={type === 'pump' || type === 'storage' ? 'pump' : 'pin'} sub={T}>
     {type === 'pump' || type === 'storage' ? <><F k="类型">{PUMP_N[d.kind] || d.kind}</F><F k="状态">{ST_N[d.status] || d.status}</F><F k="规模">{fmt(d.x, 0)} m³/h</F></> : null}
-    {type === 'outfall' ? <><F k="类型">{OUT_N[d.kind] || d.kind}</F><F k="状态">{ST_N[d.status] || d.status}</F><F k="旱天出流">{d.x ? <span style={{ color: '#ff4d4f' }}>有</span> : '无'}</F></> : null}
+    {type === 'outfall' ? <><F k="类型">{OUT_N[d.kind] || d.kind}</F><F k="状态">{ST_N[d.status] || d.status}</F><F k="旱天出流">{d.x ? <span style={{ color: 'var(--hud-danger)' }}>有</span> : '无'}</F></> : null}
     {type === 'rural' ? <><F k="工艺">{d.kind}</F><F k="状态">{ST_N[d.status] || d.status}</F><F k="规模">{fmt(d.x, 0)} t/d</F></> : null}
     {type === 'household' ? <><F k="行业">{d.kind}</F><F k="风险等级">{d.status}</F><F k="日排水量">{fmt(d.x, 1)} m³/d</F></> : null}
     <F k="坐标">{d.lng?.toFixed(5)}, {d.lat?.toFixed(5)}</F>
-  </>
+  </DP>
 }
 
 function PtSeries({ id }) {
   const st = useApi(() => ck.pointSeries(id, 72), [id]), d = st.data
-  if (st.error) return <div className="ck-err">{st.error}</div>
-  if (!d) return <div className="loading">加载中…</div>
-  if (!d.series?.length) return <div className="empty">近 72 小时无数据</div>
+  if (st.error) return <div className="hud-empty" style={{ color: 'var(--hud-danger)' }}>{st.error}</div>
+  if (!d) return <div className="hud-skel" style={{ flex: 1 }} />
+  if (!d.series?.length) return <div className="hud-empty">近 72 小时无数据</div>
   const lim = d.point?.limit
-  return <Chart option={{
+  return <HudChart option={{
     grid: { left: 40, right: 12, top: 24, bottom: 22 }, tooltip: { trigger: 'axis' },
-    xAxis: { type: 'time', axisLabel: { color: '#7fb0dd', fontSize: 10, formatter: '{MM}-{dd}' } },
-    yAxis: { type: 'value', name: d.point?.unit, scale: true, nameTextStyle: { color: '#7fb0dd' }, axisLabel: { fontSize: 10 } },
-    series: [{ type: 'line', showSymbol: false, smooth: true, data: d.series.map(r => [r.ts, r.value]), lineStyle: { color: '#3ff2ff' }, areaStyle: { color: 'rgba(63,242,255,.12)' },
-      markLine: lim > 0 ? { silent: true, symbol: 'none', lineStyle: { color: '#ff4d4f', type: 'dashed' }, label: { color: '#ff4d4f', formatter: '限值 ' + lim, position: 'insideEndTop' }, data: [{ yAxis: lim }] } : undefined }],
+    xAxis: { type: 'time', axisLabel: { fontSize: 10, formatter: '{MM}-{dd}' } },
+    yAxis: { type: 'value', name: d.point?.unit, scale: true, axisLabel: { fontSize: 10 } },
+    series: [{ type: 'line', showSymbol: false, smooth: true, data: d.series.map(r => [r.ts, r.value]), lineStyle: { color: '#38bdf8' }, areaStyle: { color: 'rgba(56,189,248,.12)' },
+      markLine: lim > 0 ? { silent: true, symbol: 'none', lineStyle: { color: '#f87171', type: 'dashed' }, label: { color: '#f87171', formatter: '限值 ' + lim, position: 'insideEndTop' }, data: [{ yAxis: lim }] } : undefined }],
   }} />
 }
-

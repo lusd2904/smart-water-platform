@@ -1,27 +1,22 @@
 import React, { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
-import { Panel, Chart, fmt, Tag } from '../../components/ui'
-import { Icon } from '../portal/icons'
+import { fmt } from '../../components/ui'
+import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink } from '../../components/hud'
 import PlantMap from './PlantMap'
 import { LIMITS_KEYS, byPlantMap } from './common'
+import { mdhm } from './widgets'
 import './cockpit.css'
 
-// 综合驾驶舱：集团/区域视角运营全景（数据：/dashboard/group、/network/stats、/devices/stats、/alarms、/metrics/defs）
-const LV = { 1: ['#ff4d4f', '一级'], 2: ['#ff8a3d', '二级'], 3: ['#ffc53d', '三级'] }
-const SRC = { ai: 'AI', rule: '规则', video: '视频' }
-
-function Kpi({ ic, k, v, unit, d, cls = '', onClick }) {
-  return <div className={'ck-kpi ' + cls + (onClick ? ' click' : '')} onClick={onClick}>
-    <div className="ic"><Icon n={ic} s={42} /></div>
-    <div className="k">{k}</div><div className="v">{v ?? '--'}{unit && <small>{unit}</small>}</div>{d && <div className="d">{d}</div>}
-  </div>
-}
+// 综合驾驶舱（A 范式：全屏 GIS + 两侧浮层）
+// 数据：/dashboard/group、/network/stats、/devices/stats、/alarms、/metrics/defs（口径与 T12 一致）
+const KPI_H = 96, GAP = 14, COL_W = 410
+const C = { ok: '#3ff2ff', warn: '#ffc53d', bad: '#ff4d4f' }
 
 export default function Overview() {
   const { ver, setOrgId, org } = useApp()
-  const go = useNavigate()
+  const go = useNavigate(), { pathname } = useLocation()
   const dash = useApi(() => api.groupDashboard(), [ver]).data
   const net = useApi(() => api.netStats(), [ver]).data
   const dev = useApi(() => api.deviceStats(), [ver]).data
@@ -42,69 +37,75 @@ export default function Overview() {
     return n ? ok / n * 100 : null
   }, [dash, defs])
   const drug = (yd.pac || 0) + (yd.carbon || 0)
+  const loadPct = dash && dash.capacity ? yd.inflow / (dash.capacity * 1e4) * 100 : null
 
-  // 30 天趋势
-  const trendOpt = useMemo(() => {
+  // 30 天趋势（剔除当日不完整数据）
+  const trendRows = useMemo(() => {
     const today = new Date(), p2 = n => String(n).padStart(2, '0')
     const td = `${today.getFullYear()}-${p2(today.getMonth() + 1)}-${p2(today.getDate())}`
-    const rows = (dash?.trend?.rows || []).filter(r => r.dim !== td) // 剔除当日不完整数据
-    return {
-      grid: { left: 46, right: 46, top: 40, bottom: 24 },
-      legend: { top: 0, left: 'center', textStyle: { color: '#9cc9f0' }, itemWidth: 12, itemHeight: 8 },
-      xAxis: { type: 'category', data: rows.map(r => r.dim.slice(5)), axisLabel: { color: '#7fb0dd', fontSize: 11 } },
-      yAxis: [{ type: 'value', name: '万m³', nameTextStyle: { color: '#7fb0dd' } }, { type: 'value', name: '万kWh', nameTextStyle: { color: '#7fb0dd' }, splitLine: { show: false } }],
-      series: [
-        { name: '处理水量', type: 'bar', barWidth: '55%', data: rows.map(r => +(r.inflow / 1e4).toFixed(2)),
-          itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#3ff2ff' }, { offset: 1, color: 'rgba(47,180,255,.15)' }] } } },
-        { name: '用电量', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', data: rows.map(r => +(r.power / 1e4).toFixed(2)),
-          lineStyle: { color: '#ffc53d', width: 2 }, itemStyle: { color: '#ffc53d' }, areaStyle: { color: 'rgba(255,197,61,.08)' } },
-      ],
-    }
+    return (dash?.trend?.rows || []).filter(r => r.dim !== td)
   }, [dash])
+  const trendOpt = useMemo(() => ({
+    grid: { left: 42, right: 42, top: 34, bottom: 22 },
+    legend: { top: 0, left: 'center', itemWidth: 12, itemHeight: 8 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: trendRows.map(r => r.dim.slice(5)), axisLabel: { fontSize: 11 } },
+    yAxis: [{ type: 'value', name: '万m³' }, { type: 'value', name: '万kWh', splitLine: { show: false } }],
+    series: [
+      { name: '处理水量', type: 'bar', barWidth: '55%', data: trendRows.map(r => +(r.inflow / 1e4).toFixed(2)),
+        itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#38bdf8' }, { offset: 1, color: 'rgba(56,189,248,.12)' }] } } },
+      { name: '用电量', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', data: trendRows.map(r => +(r.power / 1e4).toFixed(2)),
+        lineStyle: { color: '#fbbf24', width: 2 }, itemStyle: { color: '#fbbf24' }, areaStyle: { color: 'rgba(251,191,36,.08)' } },
+    ],
+  }), [trendRows])
 
-  // 各厂对标排行
+  // 各厂对标排行（昨日）：asc=true 表示越低越优
   const RANK = {
-    kwh_t: { n: '吨水电耗', u: 'kWh/m³', asc: true, f: p => bp[p.id]?.kwh_t, d: 3 },
-    inflow: { n: '处理水量', u: '万m³', f: p => bp[p.id]?.inflow / 1e4, d: 2 },
-    load: { n: '负荷率', u: '%', f: p => bp[p.id]?.inflow / (p.capacity * 1e4) * 100, d: 1 },
+    kwh_t: { n: '电耗', u: 'kWh/m³', asc: true, f: p => bp[p.id]?.kwh_t, d: 3 },
+    inflow: { n: '水量', u: '万m³', f: p => bp[p.id]?.inflow / 1e4, d: 2 },
+    load: { n: '负荷', u: '%', f: p => bp[p.id]?.inflow / (p.capacity * 1e4) * 100, d: 1 },
   }
-  const rankOpt = useMemo(() => {
+  const rank = useMemo(() => {
+    if (!dash) return { items: null }
     const R = RANK[rankBy]
-    const list = plants.map(p => ({ n: p.shortName, v: R.f(p) })).filter(x => x.v != null && !isNaN(x.v))
-      .sort((a, b) => R.asc ? b.v - a.v : a.v - b.v) // 横向条形图自下而上，最优在顶部
-    const avg = list.length ? list.reduce((s, x) => s + x.v, 0) / list.length : 0
-    return {
-      grid: { left: 70, right: 56, top: 22, bottom: 4 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      xAxis: { type: 'value', show: false }, yAxis: { type: 'category', data: list.map(x => x.n), axisTick: { show: false }, axisLabel: { color: '#cfe8ff' } },
-      series: [{ type: 'bar', barWidth: 12, data: list.map(x => +x.v.toFixed(R.d)),
-        label: { show: true, position: 'right', color: '#fff', fontFamily: 'monospace' },
-        itemStyle: { borderRadius: [0, 6, 6, 0], color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: 'rgba(47,180,255,.25)' }, { offset: 1, color: '#3ff2ff' }] } },
-        markLine: { symbol: 'none', label: { formatter: '均值 {c}', color: '#ffc53d', fontSize: 11 }, lineStyle: { color: '#ffc53d', type: 'dashed' }, data: [{ xAxis: +avg.toFixed(R.d) }] } }],
-    }
+    const list = plants.map(p => ({ id: p.id, name: p.shortName, v: R.f(p) })).filter(x => x.v != null && !isNaN(x.v))
+      .sort((a, b) => R.asc ? a.v - b.v : b.v - a.v) // 最优在前
+    const avg = list.length ? list.reduce((s, x) => s + x.v, 0) / list.length : null
+    return { items: list.map(x => ({ ...x, v: +x.v.toFixed(R.d) })), avg, R }
   }, [dash, rankBy])
 
-  // 地图
+  // 未关闭预警按厂聚合（地图着色 / 弹窗）
+  const openBy = useMemo(() => {
+    const n = {}, lv1 = {}
+    ;(alarms?.list || []).forEach(a => { n[a.plantId] = (n[a.plantId] || 0) + 1; if (a.level === 1) lv1[a.plantId] = 1 })
+    return { n, lv1 }
+  }, [alarms])
+
+  // 地图点位 + 气泡
   const mapItems = useMemo(() => {
     if (!dash) return null
     const orgById = Object.fromEntries((dash.plantOrgs || []).map(o => [o.id, o]))
     const maxCap = Math.max(...plants.map(p => p.capacity), 1)
-    const openBy = {}, lv1 = {}
-    ;(alarms?.list || []).forEach(a => { openBy[a.plantId] = (openBy[a.plantId] || 0) + 1; if (a.level === 1) lv1[a.plantId] = 1 })
     return plants.map(p => {
       const o = orgById[p.orgId] || {}, r = bp[p.id] || {}
       const bad = LIMITS_KEYS.some(({ k }) => limits[k] && r[k] > limits[k])
-      const color = bad ? '#ff4d4f' : lv1[p.id] ? '#ffc53d' : '#3ff2ff'
+      const color = bad ? C.bad : openBy.lv1[p.id] ? C.warn : C.ok
+      const st = bad ? '昨日出水超限' : openBy.lv1[p.id] ? '存在一级预警' : '运行正常'
       return {
         id: p.id, name: p.name, lat: o.lat, lng: o.lng, size: p.capacity / maxCap, color, label: p.shortName,
-        popup: `<h4>${p.name}</h4><div>规模 <b>${p.capacity}</b> 万m³/d · ${p.district || ''}</div>
-          <div>昨日处理 <b>${fmt(r.inflow / 1e4, 2)}</b> 万m³ · 负荷率 <b>${fmt(r.inflow / (p.capacity * 1e4) * 100, 1)}%</b></div>
-          <div>吨水电耗 <b>${fmt(r.kwh_t, 3)}</b> kWh/m³ · 未处理预警 <b>${openBy[p.id] || 0}</b></div>
-          <div>出水 COD <b>${fmt(r.cod_out, 1)}</b> 氨氮 <b>${fmt(r.nh3_out, 2)}</b> TN <b>${fmt(r.tn_out, 1)}</b> TP <b>${fmt(r.tp_out, 2)}</b></div>
-          <div style="margin-top:6px"><button class="btn" data-enter>进入厂级孪生 ›</button></div>`,
+        popup: `<h4>${p.name}</h4>
+          <div class="r"><span>运行状态</span><b style="color:${color}">${st}</b></div>
+          <div class="r"><span>设计规模</span><b>${p.capacity} 万m³/d${p.district ? ' · ' + p.district : ''}</b></div>
+          <div class="r"><span>昨日处理水量（负荷）</span><b>${fmt(r.inflow / 1e4, 2)} 万m³（${fmt(r.inflow / (p.capacity * 1e4) * 100, 1)}%）</b></div>
+          <div class="r"><span>吨水电耗</span><b>${fmt(r.kwh_t, 3)} kWh/m³</b></div>
+          <div class="r"><span>出水 COD / 氨氮</span><b>${fmt(r.cod_out, 1)} / ${fmt(r.nh3_out, 2)} mg/L</b></div>
+          <div class="r"><span>出水 TN / TP</span><b>${fmt(r.tn_out, 1)} / ${fmt(r.tp_out, 2)} mg/L</b></div>
+          <div class="r"><span>未关闭预警</span><b>${openBy.n[p.id] || 0} 条</b></div>
+          <div class="acts"><button class="hud-btn sm" data-enter>进入厂级孪生 ›</button></div>`,
         onEnter: () => { setOrgId(p.orgId); go('/wwtp/twin') },
       }
     })
-  }, [dash, alarms, defs])
+  }, [dash, openBy, defs])
 
   // 管网 / 设备
   const sum = (arr, f = x => x.n) => (arr || []).reduce((s, x) => s + f(x), 0)
@@ -113,98 +114,108 @@ export default function Overview() {
   const devHealth = devTotal ? sum(dev?.byStatus, s => s.n * s.health) / devTotal : null
   const devOpt = useMemo(() => {
     if (!dev) return null
-    const ST = [['plant', '厂内'], ['pump', '泵站'], ['rural', '农污']], STS = [['running', '运行', '#2ee6a6'], ['stopped', '备用/停机', '#5b8ff9'], ['maintain', '检修', '#ffc53d'], ['fault', '故障', '#ff4d4f']]
+    const ST = [['plant', '厂内'], ['pump', '泵站'], ['rural', '农污']], STS = [['running', '运行', '#34d399'], ['stopped', '备用/停机', '#38bdf8'], ['maintain', '检修', '#fbbf24'], ['fault', '故障', '#f87171']]
     return {
-      grid: { left: 40, right: 10, top: 26, bottom: 4, containLabel: false }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { top: 0, right: 0, textStyle: { color: '#9cc9f0', fontSize: 11 }, itemWidth: 10, itemHeight: 6 },
+      grid: { left: 40, right: 10, top: 24, bottom: 4 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { top: 0, right: 0, textStyle: { fontSize: 11 }, itemWidth: 10, itemHeight: 6 },
       xAxis: { type: 'value', show: false }, yAxis: { type: 'category', data: ST.map(s => s[1]), axisTick: { show: false } },
-      series: STS.map(([k, n, c]) => ({ name: n, type: 'bar', stack: 'a', barWidth: 12, itemStyle: { color: c },
+      series: STS.map(([k, n, c]) => ({ name: n, type: 'bar', stack: 'a', barWidth: 10, itemStyle: { color: c },
         data: ST.map(([t]) => dev.byStatus.find(x => x.stationType === t && x.status === k)?.n || 0) })),
     }
   }, [dev])
 
-  const alarmList = (alarms?.list || []).slice(0, 14)
-  const kOk = comp == null ? '' : comp >= 99 ? '' : comp >= 95 ? 'warn' : 'bad'
+  const alarmItems = alarms ? (alarms.list || []).slice(0, 14).map(a => ({
+    id: a.id, lv: a.level, src: a.source, title: `${a.plantName || ''} · ${a.title}`, time: mdhm(a.createdAt),
+    onClick: () => go(deepLink('/biz/work/alarms', { status: 'all', id: a.id, plantId: a.plantId }, pathname)),
+  })) : null
+  const glowComp = comp == null ? null : comp >= 99 ? 'ok' : comp >= 95 ? 'warn' : 'danger'
+  const toAlarms = extra => go(deepLink('/biz/work/alarms', { status: 'active', ...extra }, pathname))
 
-  return <div className="grid" style={{ gridTemplateRows: '96px 1fr' }}>
-    <div className="ck-kpis">
-      <Kpi ic="plant" k="接入厂站" v={dash?.plantCount} unit="座" d={org?.name} />
-      <Kpi ic="layout" k="总设计规模" v={fmt(dash?.capacity, 1)} unit="万m³/d" d="设计处理能力合计" />
-      <Kpi ic="river" k="昨日处理水量" v={fmt(yd.inflow / 1e4, 2)} unit="万m³" d={dash ? `负荷率 ${fmt(yd.inflow / (dash.capacity * 1e4) * 100, 1)}%` : ''} />
-      <Kpi ic="trend" k="吨水电耗 kWh/m³" v={fmt(yd.kwh_t, 3)} d={`用电 ${fmt(yd.power / 1e4, 2)} 万kWh`} />
-      <Kpi ic="flask" k="昨日药耗" v={fmt(drug / 1e3, 1)} unit="t" d={yd.inflow ? `吨水药耗 ${fmt(drug / yd.inflow * 1e3, 1)} g/m³` : ''} />
-      <Kpi ic="shield" k="出水达标率" v={fmt(comp, 1)} unit="%" cls={kOk} d="昨日四项出水均值" />
-      <Kpi ic="eye" k="未关闭预警" v={fmt(dash?.openAlarms, 0)} unit="条" cls={dash?.openAlarms > 0 ? 'warn' : ''} d="含已确认处置中" onClick={() => go('/biz/work/alarms?status=active')} />
-      <Kpi ic="ai" k="AI 预警" v={fmt(dash?.aiAlarms, 0)} unit="条" d="AI 模型研判未关闭" onClick={() => go('/biz/work/alarms?status=active&source=ai')} />
-      <Kpi ic="report" k="待办工单" v={fmt(dash?.pendingWorkOrders, 0)} unit="件" d="未完成工单" onClick={() => go('/biz/work/board')} />
+  const left = <>
+    <HudPanel title="近30天处理水量与用电量" icon="chart" flex={1.15} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '8px 10px' }}>
+      {!dash ? <div className="hud-skel" style={{ flex: 1 }} /> : !trendRows.length ? <div className="hud-empty">暂无趋势数据</div> : <HudChart option={trendOpt} />}
+    </HudPanel>
+    <HudPanel title="排水管网概况" icon="pipe" flex={1} ext={<span>来源：管网台账</span>}>
+      {!net ? <div className="hud-skel" style={{ height: 120 }} /> : <HudKv cols={3} items={[
+        { k: '管网总长', v: segLen, unit: 'km', n: 0 },
+        { k: '污水/雨水管', v: `${fmt(ws?.len, 0)} / ${fmt(ys?.len, 0)}`, unit: 'km' },
+        { k: '检查井', v: net.manholes, unit: '座', n: 0 },
+        { k: '泵站', v: sum(net.pumps), unit: '座', n: 0 },
+        { k: '排口', v: sum(net.outfalls), unit: '个', n: 0 },
+        { k: '排水户', v: sum(net.households), unit: '户', n: 0 },
+        { k: '高风险管段', v: net.highRiskSegments, unit: '段', n: 0, color: 'var(--hud-warn)' },
+        { k: '监测点在线', v: `${fmt(net.monitorOnline, 0)} / ${fmt(net.monitorPoints, 0)}` },
+        { k: '农污站点运行', v: `${fmt(net.rural?.find(r => r.k === 'running')?.n, 0)} / ${fmt(sum(net.rural), 0)}` },
+      ]} />}
+    </HudPanel>
+    <HudPanel title="设备运行完好率" icon="cpu" flex={1} ext={devTotal ? <span className="ck-num">完好率 {fmt((devTotal - devFault) / devTotal * 100, 1)}%</span> : null}
+      bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+      {!dev ? <div className="hud-skel" style={{ flex: 1 }} /> : !devTotal ? <div className="hud-empty">暂无设备数据</div> : <>
+        <HudKv cols={4} items={[
+          { k: '设备总数', v: devTotal, unit: '台', n: 0 },
+          { k: '运行中', v: devRun, unit: '台', n: 0, color: 'var(--hud-ok)' },
+          { k: '故障', v: devFault, unit: '台', n: 0, color: devFault ? 'var(--hud-danger)' : undefined },
+          { k: '平均健康度', v: devHealth, n: 1 },
+        ]} />
+        <HudChart option={devOpt} />
+      </>}
+    </HudPanel>
+  </>
+
+  const right = <>
+    <HudPanel title="各厂对标排行（昨日）" icon="target" flex={1}
+      ext={<HudSeg items={Object.entries(RANK).map(([k, r]) => ({ k, t: r.n }))} value={rankBy} onChange={setRankBy} />}>
+      {rank.R && <div className="ck-note" style={{ marginBottom: 6 }}>{rank.R.asc ? '越低越优' : '越高越优'} · 单位 {rank.R.u} · 竖线为均值{rank.avg != null ? ` ${fmt(rank.avg, rank.R.d)}` : ''}</div>}
+      <HudRankBar items={rank.items} unit={rank.R?.u === '%' ? '%' : ''} n={rank.R?.d ?? 1} avg={rank.avg ?? undefined} limit={plants.length || 8} />
+    </HudPanel>
+    <HudPanel title="实时分级预警" icon="alert" flex={1.1} bodyStyle={{ display: 'flex', flexDirection: 'column' }}
+      ext={<span>未关闭 <b className="ck-num" style={{ color: dash?.openAlarms > 0 ? 'var(--hud-warn)' : undefined }}>{fmt(alarms?.total ?? dash?.openAlarms, 0)}</b> 条</span>}>
+      <HudAlertList items={alarmItems} empty="暂无未关闭预警"
+        act={a => a.src === 'ai' ? <HudTag c="ai">AI</HudTag> : a.src === 'video' ? <HudTag c="orange">视频</HudTag> : null}
+        deep={{ to: '/biz/work/alarms', params: { status: 'active' }, text: '去业务系统「我的工作」处置' }} />
+    </HudPanel>
+  </>
+
+  return <HudStage bg={<div className="ck-stage-map" style={{ position: 'absolute', inset: 0 }}>
+    <PlantMap items={mapItems} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} /></div>}>
+    <div className="ck-ov-kpis">
+      <HudKpis>
+        <HudKpi kind="dual" k="接入厂站 / 总设计规模" icon="factory" title={org?.name}
+          sv={[{ k: '接入厂站', v: dash?.plantCount, unit: '座', n: 0 }, { k: '设计规模', v: dash?.capacity, unit: '万m³/d', n: 1 }]} />
+        <HudKpi kind="gauge" k="昨日处理水量" icon="drop" v={yd.inflow != null ? yd.inflow / 1e4 : null} n={2} unit="万m³"
+          pct={loadPct} sub={loadPct != null ? `负荷率 ${fmt(loadPct, 1)}%` : ''} />
+        <HudKpi k="吨水电耗" icon="zap" v={yd.kwh_t} n={3} unit="kWh/m³" sub={yd.power != null ? `用电 ${fmt(yd.power / 1e4, 2)} 万kWh` : ''} />
+        <HudKpi k="出水达标率" icon="shield" v={comp} n={1} unit="%" glow={glowComp} sub="昨日各厂四项出水均值 ≤ 限值" />
+        <HudKpi kind="dual" k="运行预警 / AI 研判" icon="alert" glow={dash?.openAlarms > 0 ? 'warn' : null} onClick={() => toAlarms()} title="去业务系统查看未关闭预警"
+          sv={[{ k: '未关闭预警', v: dash?.openAlarms, unit: '条', n: 0, color: dash?.openAlarms > 0 ? 'var(--hud-warn)' : undefined },
+            { k: 'AI 预警', v: dash?.aiAlarms, unit: '条', n: 0, color: 'var(--hud-ai)' }]} />
+      </HudKpis>
     </div>
 
-    <div className="grid" style={{ gridTemplateColumns: '500px 1fr 480px', minHeight: 0 }}>
-      <div className="grid" style={{ gridTemplateRows: '1.15fr 1fr 1fr', minHeight: 0 }}>
-        <Panel title="近30天处理水量 / 用电量" bodyStyle={{ padding: '6px 8px', overflow: 'hidden' }}>
-          {dash ? <Chart option={trendOpt} /> : <div className="loading">加载中…</div>}
-        </Panel>
-        <Panel title="排水管网概况" ext={<span>来源：管网台账</span>} bodyStyle={{ overflow: 'hidden' }}>
-          {net ? <div className="ck-mini">
-            <div><span>管网总长</span><b>{fmt(segLen, 0)}<small>km</small></b></div>
-            <div><span>污水 / 雨水管</span><b>{fmt(ws?.len, 0)}<small>/</small>{fmt(ys?.len, 0)}</b></div>
-            <div><span>检查井</span><b>{fmt(net.manholes, 0)}<small>座</small></b></div>
-            <div><span>泵站</span><b>{fmt(sum(net.pumps), 0)}<small>座</small></b></div>
-            <div><span>排口</span><b>{fmt(sum(net.outfalls), 0)}<small>个</small></b></div>
-            <div><span>排水户</span><b>{fmt(sum(net.households), 0)}<small>户</small></b></div>
-            <div><span>高风险管段</span><b style={{ color: '#ff8a3d' }}>{fmt(net.highRiskSegments, 0)}<small>段</small></b></div>
-            <div><span>监测点在线</span><b>{fmt(net.monitorOnline, 0)}<small>/{fmt(net.monitorPoints, 0)}</small></b></div>
-            <div><span>农污站点运行</span><b>{fmt(net.rural?.find(r => r.k === 'running')?.n, 0)}<small>/{fmt(sum(net.rural), 0)}</small></b></div>
-          </div> : <div className="loading">加载中…</div>}
-        </Panel>
-        <Panel title="设备概况" ext={devTotal ? <span>完好率 {fmt((devTotal - devFault) / devTotal * 100, 1)}%</span> : null} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden' }}>
-          {dev ? <>
-            <div className="ck-mini">
-              <div><span>设备总数</span><b>{fmt(devTotal, 0)}<small>台</small></b></div>
-              <div><span>运行中</span><b style={{ color: '#2ee6a6' }}>{fmt(devRun, 0)}<small>台</small></b></div>
-              <div><span>故障 · 平均健康度</span><b><span style={{ color: '#ff4d4f', display: 'inline', fontSize: 20 }}>{fmt(devFault, 0)}</span><small>·</small>{fmt(devHealth, 1)}</b></div>
-            </div>
-            <div style={{ flex: 1, minHeight: 0 }}><Chart option={devOpt} /></div>
-          </> : <div className="loading">加载中…</div>}
-        </Panel>
-      </div>
+    <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />
 
-      <Panel title="厂站分布" ext={<span>点击厂站查看详情 · 进入厂级孪生</span>} bodyStyle={{ padding: 0, overflow: 'hidden' }}>
-        <PlantMap items={mapItems} />
-        <div className="ck-map-legend">
-          <div><i style={{ background: '#3ff2ff' }} />运行正常</div>
-          <div><i style={{ background: '#ffc53d' }} />存在一级未处理预警</div>
-          <div><i style={{ background: '#ff4d4f' }} />昨日出水超限</div>
-          <div className="muted">圆点大小 = 设计规模</div>
-        </div>
-        {dash && <div className="ck-map-sum">
-          <div>厂站<b>{dash.plantCount}</b></div>
-          <div>昨日污泥<b>{fmt(yd.sludge, 0)}<small style={{ fontSize: 12, color: '#6f9cc8' }}> t</small></b></div>
-          <div>昨日碳源<b>{fmt(yd.carbon / 1e3, 1)}<small style={{ fontSize: 12, color: '#6f9cc8' }}> t</small></b></div>
-        </div>}
-      </Panel>
-
-      <div className="grid" style={{ gridTemplateRows: '1fr 1.05fr', minHeight: 0 }}>
-        <Panel title="各厂对标排行（昨日）" bodyStyle={{ padding: '4px 8px', overflow: 'hidden' }}
-          ext={<div className="ck-seg">{Object.entries(RANK).map(([k, r]) => <button key={k} className={rankBy === k ? 'on' : ''} onClick={() => setRankBy(k)}>{r.n}</button>)}</div>}>
-          {dash ? <Chart option={rankOpt} /> : <div className="loading">加载中…</div>}
-        </Panel>
-        <Panel title="最新预警" ext={<a onClick={() => go('/biz/work/alarms?status=active')} style={{ cursor: 'pointer' }}>全部 {alarms?.total ?? ''} ›</a>} bodyStyle={{ padding: '2px 12px' }}>
-          {!alarms ? <div className="loading">加载中…</div> : !alarmList.length ? <div className="empty">暂无未处理预警</div> :
-            alarmList.map(a => <div key={a.id} className="ck-alarm" title={a.content} onClick={() => go(`/biz/work/alarms?status=all&id=${a.id}`)}>
-              <div className="lv" style={{ background: LV[a.level]?.[0] || '#5b8ff9', boxShadow: `0 0 6px ${LV[a.level]?.[0] || '#5b8ff9'}` }} />
-              <div className="bd"><div className="t">{a.title}</div>
-                <div className="m"><span>{a.plantName}</span><Tag c={a.source === 'ai' ? 'blue' : a.source === 'video' ? 'orange' : 'gray'}>{SRC[a.source] || a.source}</Tag>
-                  <span>{a.category}</span><span style={{ marginLeft: 'auto' }}>{fmtTime(a.createdAt)}</span></div></div>
-            </div>)}
-        </Panel>
-      </div>
+    {/* 地图内浮层：其余运行指标 + 图例（位于两侧列之间，避开底部 AI 提问条） */}
+    <div className="ck-float" style={{ top: KPI_H + GAP, right: COL_W + 32, width: 268 }}>
+      <HudPanel title="昨日运行补充" icon="flask" bodyStyle={{ overflow: 'hidden' }}>
+        {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
+          <HudKv cols={2} items={[
+            { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
+            { k: '吨水药耗', v: yd.inflow ? drug / yd.inflow * 1e3 : null, unit: 'g/m³', n: 1 },
+            { k: '昨日污泥', v: yd.sludge, unit: 't', n: 0 },
+            { k: '昨日碳源', v: yd.carbon != null ? yd.carbon / 1e3 : null, unit: 't', n: 1 },
+          ]} />
+          <div className="ck-acts" style={{ justifyContent: 'space-between' }}>
+            <span className="ck-note">待办工单 <b className="ck-num" style={{ color: '#e2e8f0' }}>{fmt(dash.pendingWorkOrders, 0)}</b> 件</span>
+            <HudDeepLink inline to="/biz/work/board">去办理</HudDeepLink>
+          </div>
+        </>}
+      </HudPanel>
     </div>
-  </div>
-}
-
-export function fmtTime(s) {
-  const d = new Date(s); if (isNaN(d)) return ''
-  const p = n => String(n).padStart(2, '0')
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+    <div className="ck-float ck-legend" style={{ left: COL_W + 32, bottom: 0 }}>
+      <div><i style={{ background: C.ok }} />运行正常</div>
+      <div><i style={{ background: C.warn }} />存在一级未处理预警</div>
+      <div><i style={{ background: C.bad }} />昨日出水超限</div>
+      <div className="mu">圆点大小 = 设计规模 · 点击厂站查看详情</div>
+    </div>
+  </HudStage>
 }
