@@ -95,7 +95,7 @@ export default function Flood() {
   useEffect(() => {
     if (!ready || !map || !o) return
     setData(map, 'res', fc(o.resources.filter(x => x.kind !== '防汛物资' && x.lng && x.lat).map(x => pointFeature(x.lng, x.lat, { name: x.name, kind: x.kind, qty: x.qty, unit: x.unit, status: x.status }))))
-    const fit = () => { map.resize(); m.fitPoints(o.points.filter(p => p.lng && p.lat).map(p => [p.lng, p.lat]), { pad: [40, 40, 40, 40], maxZoom: 14 }) }
+    const fit = () => { map.resize(); m.fitPoints(o.points.filter(p => p.lng && p.lat).map(p => [p.lng, p.lat]), { pad: [60, 40, 80, 40], maxZoom: 14 }) }
     fit(); const t = setTimeout(fit, 400)
     return () => clearTimeout(t)
     // eslint-disable-next-line
