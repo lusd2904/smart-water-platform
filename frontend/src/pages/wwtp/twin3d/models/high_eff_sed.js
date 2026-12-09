@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
 import { signalTower, applyLamps } from '../core/common.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'high_eff_sed',
@@ -92,7 +93,7 @@ function ringWall(pb, r0, r1, y0, y1, mat, { seg = 96, a0 = 0, al = Math.PI * 2,
   if (top) pb.add(new THREE.RingGeometry(r0, r1, seg, 1, a0 - Math.PI / 2, al), mat, cx, y1, cz, -Math.PI / 2, 0, 0)
 }
 // 水面贴图（canvas 波纹，可做 offset 流动）
-function waterTex(base = '#3d8fa8', hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
+function waterTex(base = C.clarified, hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
   const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')
   g.fillStyle = base; g.fillRect(0, 0, size, size)
   let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280
@@ -116,7 +117,7 @@ function waterMat(base, opacity = 0.85, hi) {
 // 铭牌（贴图平面）
 function plate(group, text, x, y, z, w, h, ry = 0, opts = {}) {
   const cw = 1024, ch = Math.round(cw * h / w), fs = Math.min(ch * 0.62, (cw * 0.9) / Math.max(1, [...text].length * 0.98))
-  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || '#1d3f72', color: opts.color || '#ffffff', font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
+  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || C.labelBg, color: opts.color || C.labelText, font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
   m.position.set(x, y, z); m.rotation.y = ry; group.add(m); return m
 }
@@ -171,8 +172,8 @@ const TW = 7.5                                       // 单系列内宽
 
 function tubeTex() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')
-  g.fillStyle = '#dfeaf2'; g.fillRect(0, 0, 128, 128)
-  g.strokeStyle = '#8fa9bd'; g.lineWidth = 2
+  g.fillStyle = C.lamella; g.fillRect(0, 0, 128, 128)
+  g.strokeStyle = C.lamellaLine; g.lineWidth = 2
   const r = 8, w = Math.sqrt(3) * r
   for (let row = -1; row < 128 / (1.5 * r) + 1; row++) for (let col = -1; col < 128 / w + 1; col++) {
     const cx = col * w + (row % 2 ? w / 2 : 0), cy = row * 1.5 * r
@@ -186,10 +187,10 @@ export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const C = M.concrete, CD = M.concreteDark
-  const ss = std(0xcfd6dd, 0.3, 0.7)
-  const peTank = std(0xe9eef2, 0.6, 0.0)
-  const pamTank = std(0x3a7bd5, 0.5, 0.1)
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.4, metalness: 0.3, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })
+  const ss = std(P.stainless, 0.3, 0.7)
+  const peTank = std(P.pe, 0.6, 0.0)
+  const pamTank = std(P.blueLight, 0.5, 0.1)
+  const roofMat = new THREE.MeshStandardMaterial({ color: P.roofLight, roughness: 0.4, metalness: 0.3, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })
 
   // ── 底板 & 外墙 ──
   pb.box(XE - X0 + 0.6, 0.3, 2 * ZW + 0.9, (X0 + XE) / 2, -0.15, 0, CD)
@@ -315,7 +316,7 @@ export function build(opts = {}) {
   for (let i = 0; i < 3; i++) { const x = pamX - 1.2 + i * 1.2; pb.box(0.5, 0.06, 0.5, x, 1.8, pamZ, M.steel); pb.cyl(0.13, 0.4, x, 2.05, pamZ, M.motorBlue, 16); pb.cyl(0.1, 0.12, x, 2.31, pamZ, M.darkGray, 16) }
   pb.boxC(0.6, 0.8, 0.6, pamX + 2.2, 1.2, pamZ, M.steel)   // 干粉料斗
   pb.add(new THREE.CylinderGeometry(0.35, 0.1, 0.5, 16), M.steel, pamX + 2.2, 1.85, pamZ)
-  plate(group, 'PAM 制备装置', pamX, 1.2, pamZ + 0.66, 1.8, 0.32, 0, { bg: '#2f6fb5' })
+  plate(group, 'PAM 制备装置', pamX, 1.2, pamZ + 0.66, 1.8, 0.32, 0, { bg: C.labelBg })
   // PAC 储罐（立式 PE 罐）
   const pacX = EX1 - 2.0, pacZ = -4.4
   pb.box(3.4, 0.4, 3.4, pacX, 0.2, pacZ, M.concreteDark)   // 围堰
@@ -324,7 +325,7 @@ export function build(opts = {}) {
   pb.add(new THREE.SphereGeometry(1.2, 32, 10, 0, Math.PI * 2, 0, Math.PI / 2), peTank, pacX, 4.2, pacZ, 0, 0, 0, 1, 0.3, 1)
   for (let i = 0; i < 4; i++) pb.add(new THREE.TorusGeometry(1.21, 0.03, 6, 40), M.gray, pacX, 1.2 + i * 0.85, pacZ, Math.PI / 2, 0, 0)
   pb.boxC(0.08, 3.2, 0.08, pacX + 1.25, 2.4, pacZ, ss)   // 液位管
-  plate(group, 'PAC', pacX, 3.0, pacZ + 1.22, 0.9, 0.36, 0, { bg: '#ffffff', color: '#1d3f72' })
+  plate(group, 'PAC', pacX, 3.0, pacZ + 1.22, 0.9, 0.36, 0, { bg: C.labelBg, color: C.labelBg })
   // 加药计量泵撬
   const dsX = EX1 - 5.0, dsZ = -1.6
   pb.box(2.6, 0.12, 1.0, dsX, 0.2, dsZ, M.steel)
@@ -360,9 +361,9 @@ export function build(opts = {}) {
   placeInst(0, false)
 
   // ── 水面 ──
-  const wMix = waterMat('#6b6a3e', 0.9, 'rgba(255,250,220,0.2)'); wMix.map.repeat.set(1, 1)
-  const wFloc = waterMat('#5e5a3c', 0.92, 'rgba(230,220,190,0.28)'); wFloc.map.repeat.set(2, 2)
-  const wClr = waterMat('#4fb0c2', 0.42, 'rgba(255,255,255,0.22)'); wClr.map.repeat.set(3, 3)
+  const wMix = waterMat(C.influent, 0.9, 'rgba(255,250,220,0.2)'); wMix.map.repeat.set(1, 1)
+  const wFloc = waterMat(C.influentDeep, 0.92, 'rgba(230,220,190,0.28)'); wFloc.map.repeat.set(2, 2)
+  const wClr = waterMat(C.clarified, 0.42, 'rgba(255,255,255,0.22)'); wClr.map.repeat.set(3, 3)
   const wPb = { mix: [], floc: [], clr: [] }
   for (const zc of TRAINS) {
     const s = Math.sign(zc)

@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
 import { signalTower, applyLamps } from '../core/common.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'circular_clarifier',
@@ -94,7 +95,7 @@ function ringWall(pb, r0, r1, y0, y1, mat, { seg = 96, a0 = 0, al = Math.PI * 2,
   if (top) pb.add(new THREE.RingGeometry(r0, r1, seg, 1, a0 - Math.PI / 2, al), mat, cx, y1, cz, -Math.PI / 2, 0, 0)
 }
 // 水面贴图（canvas 波纹，可做 offset 流动）
-function waterTex(base = '#3d8fa8', hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
+function waterTex(base = C.clarified, hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
   const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')
   g.fillStyle = base; g.fillRect(0, 0, size, size)
   let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280
@@ -118,7 +119,7 @@ function waterMat(base, opacity = 0.85, hi) {
 // 铭牌（贴图平面）
 function plate(group, text, x, y, z, w, h, ry = 0, opts = {}) {
   const cw = 1024, ch = Math.round(cw * h / w), fs = Math.min(ch * 0.62, (cw * 0.9) / Math.max(1, [...text].length * 0.98))
-  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || '#1d3f72', color: opts.color || '#ffffff', font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
+  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || C.labelBg, color: opts.color || C.labelText, font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
   m.position.set(x, y, z); m.rotation.y = ry; group.add(m); return m
 }
@@ -197,10 +198,10 @@ export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const concrete = M.concrete, cLight = M.concreteLight
-  const stainless = std(0xc9d1d9, 0.3, 0.75)
-  const weirMat = std(0xd5dbe1, 0.3, 0.7, { side: THREE.DoubleSide })
-  const paint = std(variant === 'secondary' ? 0x2f6fbf : 0x3b8e6a, 0.45, 0.35)   // 桥架涂装
-  const frp = std(0x8aa0b4, 0.5, 0.2)
+  const stainless = std(P.stainless, 0.3, 0.75)
+  const weirMat = std(P.stainless, 0.3, 0.7, { side: THREE.DoubleSide })
+  const paint = std(variant === 'secondary' ? P.blue : P.teal, 0.45, 0.35)   // 桥架涂装
+  const frp = std(P.frpLight, 0.5, 0.2)
 
   // ── 地坪与池体 ──
   pb.add(new THREE.RingGeometry(R_IN + WALL_T, R_IN + WALL_T + 1.6, 96), cLight, 0, 0.02, 0, -Math.PI / 2, 0, 0)
@@ -257,14 +258,14 @@ export function build(opts = {}) {
   pb.build(group)
 
   // ── 水面（中心区与出水槽） ──
-  const wMat = variant === 'primary' ? waterMat('#77735c', 0.92, 'rgba(240,235,215,0.2)') : waterMat('#3f8ea3', 0.84)
+  const wMat = variant === 'primary' ? waterMat(C.influent, 0.92, 'rgba(240,235,215,0.2)') : waterMat(C.clarified, 0.84)
   wMat.map.repeat.set(10, 10)
   const water = new THREE.Mesh(new THREE.RingGeometry(R_FEED + 0.03, R_LAUNDER_IN - 0.02, 128, 1), wMat)
   water.rotation.x = -Math.PI / 2; water.position.y = WL; water.renderOrder = 2; water.receiveShadow = true; group.add(water)
-  const feedW = new THREE.Mesh(new THREE.CircleGeometry(R_FEED, 48), variant === 'primary' ? waterMat('#5f5a3a', 0.92) : waterMat('#55704f', 0.9))
+  const feedW = new THREE.Mesh(new THREE.CircleGeometry(R_FEED, 48), variant === 'primary' ? waterMat(C.influentDeep, 0.92) : waterMat(C.bioDeep, 0.9))
   feedW.material.map.repeat.set(2, 2)
   feedW.rotation.x = -Math.PI / 2; feedW.position.y = WL + 0.02; group.add(feedW)
-  const lMat = waterMat('#58bccc', 0.78); lMat.map.repeat.set(60, 1)
+  const lMat = waterMat(C.effluent, 0.78); lMat.map.repeat.set(60, 1)
   const launder = new THREE.Mesh(new THREE.RingGeometry(R_LAUNDER_IN + 0.18, R_IN, 128, 1), lMat)
   launder.rotation.x = -Math.PI / 2; launder.position.y = WL - 0.45; group.add(launder)
 
@@ -366,7 +367,7 @@ export function build(opts = {}) {
   const mlist = []; bridge.traverse(o => { if (o.isMesh) mlist.push(o) })
 
   // ── 铭牌 ──
-  plate(group, variant === 'secondary' ? '二沉池 · 周边传动刮吸泥机' : '初沉池 · 周边传动刮泥机', 0, 1.9, R_IN + WALL_T + 0.12, 5.2, 0.75, 0, { bg: '#1d3f72' })
+  plate(group, variant === 'secondary' ? '二沉池 · 周边传动刮吸泥机' : '初沉池 · 周边传动刮泥机', 0, 1.9, R_IN + WALL_T + 0.12, 5.2, 0.75, 0, { bg: C.labelBg })
 
   // ── 元数据 / 交互 ──
   group.userData.size = meta.size

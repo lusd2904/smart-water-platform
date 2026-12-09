@@ -1,12 +1,13 @@
 // 工艺管线：水线/空气线为架空管道（管内流向箭头贴图动画），污泥线/臭气线/加药线为埋地标识带（地面流动箭头）
 import * as THREE from 'three'
+import { P, C } from './core/palette.js'
 
 export const LINE_STYLE = {
-  water: { name: '水线', color: '#22b8ff', arrow: '#d8fbff', r: 0.42, y: 1.3, elevated: true, speed: 0.9 },
-  air: { name: '空气线', color: '#7ab8eb', arrow: '#eefaff', r: 0.3, y: 3.2, elevated: true, speed: 1.6 },
-  sludge: { name: '污泥线', color: '#e08232', arrow: '#ffe2b5', w: 1.1, speed: 0.5 },
-  odor: { name: '臭气线', color: '#22d39a', arrow: '#c8ffeb', w: 0.9, speed: 0.7 },
-  chem: { name: '加药线', color: '#a878ff', arrow: '#f0e4ff', w: 0.7, speed: 0.6 },
+  water: { name: '水线', color: C.lineWater, arrow: C.lineWaterArrow, r: 0.42, y: 1.3, elevated: true, speed: 0.9 },
+  air: { name: '空气线', color: C.lineAir, arrow: C.lineAirArrow, r: 0.3, y: 3.2, elevated: true, speed: 1.6 },
+  sludge: { name: '污泥线', color: C.lineSludge, arrow: C.lineSludgeArrow, w: 1.1, speed: 0.5 },
+  odor: { name: '臭气线', color: C.lineOdor, arrow: C.lineOdorArrow, w: 0.9, speed: 0.7 },
+  chem: { name: '加药线', color: C.lineChem, arrow: C.lineChemArrow, w: 0.7, speed: 0.6 },
 }
 
 function arrowTexture(base, arrow, ribbon) {
@@ -29,7 +30,7 @@ export class FlowLines {
         ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.3, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45 })
         : new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     }
-    this.support = new THREE.MeshStandardMaterial({ color: 0x2b4b73, roughness: 0.5, metalness: 0.5 })
+    this.support = new THREE.MeshStandardMaterial({ color: P.lineSupport, roughness: 0.5, metalness: 0.5 })
     this.on = true
   }
   // pts: [[x,z],...]（平面折线）

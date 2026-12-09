@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
 import { signalTower, applyLamps } from '../core/common.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'uv_channel',
@@ -92,7 +93,7 @@ function ringWall(pb, r0, r1, y0, y1, mat, { seg = 96, a0 = 0, al = Math.PI * 2,
   if (top) pb.add(new THREE.RingGeometry(r0, r1, seg, 1, a0 - Math.PI / 2, al), mat, cx, y1, cz, -Math.PI / 2, 0, 0)
 }
 // 水面贴图（canvas 波纹，可做 offset 流动）
-function waterTex(base = '#3d8fa8', hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
+function waterTex(base = C.clarified, hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
   const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')
   g.fillStyle = base; g.fillRect(0, 0, size, size)
   let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280
@@ -116,7 +117,7 @@ function waterMat(base, opacity = 0.85, hi) {
 // 铭牌（贴图平面）
 function plate(group, text, x, y, z, w, h, ry = 0, opts = {}) {
   const cw = 1024, ch = Math.round(cw * h / w), fs = Math.min(ch * 0.62, (cw * 0.9) / Math.max(1, [...text].length * 0.98))
-  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || '#1d3f72', color: opts.color || '#ffffff', font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
+  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || C.labelBg, color: opts.color || C.labelText, font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
   m.position.set(x, y, z); m.rotation.y = ry; group.add(m); return m
 }
@@ -172,8 +173,8 @@ export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const C = M.concrete, CD = M.concreteDark
-  const ss = std(0xd3d9df, 0.28, 0.75)
-  const frpBox = std(0x8b97a3, 0.5, 0.15)
+  const ss = std(P.stainless, 0.28, 0.75)
+  const frpBox = std(P.midGray, 0.5, 0.15)
 
   // ── 渠道土建 ──
   pb.box(XF1 - XI0 + 0.8, 0.3, 5.2, (XI0 + XF1) / 2, 0, -0.2, CD)
@@ -202,14 +203,14 @@ export function build(opts = {}) {
     for (const dx of [-LAMP_L / 2 - 0.15, LAMP_L / 2 + 0.15]) pb.boxC(0.1, 0.1, Z1 - Z0 + 0.6, bx + dx, TOP + 0.05, ZC, ss)
   }
   // 遮光盖板：第 2 组盖上（一块掀开），渠道其余部分铝盖板
-  pb.boxC(LAMP_L + 0.4, 0.04, Z1 - Z0 + 0.4, BANKS[1] + 0.0, TOP + 0.75, ZC, std(0xb8c2cc, 0.35, 0.6))
-  pb.add(new THREE.BoxGeometry(0.7, 0.04, Z1 - Z0 + 0.4), std(0xb8c2cc, 0.35, 0.6), BANKS[0] - LAMP_L / 2 - 0.15 - 0.33, TOP + 0.6, ZC, 0, 0, 1.1)
+  pb.boxC(LAMP_L + 0.4, 0.04, Z1 - Z0 + 0.4, BANKS[1] + 0.0, TOP + 0.75, ZC, std(P.metal, 0.35, 0.6))
+  pb.add(new THREE.BoxGeometry(0.7, 0.04, Z1 - Z0 + 0.4), std(P.metal, 0.35, 0.6), BANKS[0] - LAMP_L / 2 - 0.15 - 0.33, TOP + 0.6, ZC, 0, 0, 1.1)
   // PDC 配电中心（玻璃钢箱，横跨渠道，位于两组之间）
   const px = (BANKS[0] + BANKS[1]) / 2
   pb.add(roundedBoxGeo(0.8, 0.9, Z1 - Z0 + 1.2, 0.05), frpBox, px, TOP + 0.55, ZC)
   for (const dz of [Z0 - 0.4, Z1 + 0.4]) pb.boxC(0.08, 0.2, 0.08, px, TOP + 0.1, dz, M.steel)
   for (let k = 0; k < 4; k++) pb.add(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 10), M.darkGray, px + 0.41, TOP + 0.35, Z0 + 0.1 + k * 0.5, 0, 0, Math.PI / 2)
-  plate(group, 'UV PDC', px + 0.41, TOP + 0.75, ZC, 0.9, 0.22, Math.PI / 2, { bg: '#ffffff', color: '#6d28d9' })
+  plate(group, 'UV PDC', px + 0.41, TOP + 0.75, ZC, 0.9, 0.22, Math.PI / 2, { bg: C.labelBg, color: C.labelChem })
   // 电缆桥架：PDC → 控制柜区
   pipeRun(pb, [[px, TOP + 1.0, Z1 + 0.6], [px, TOP + 1.0, 2.0], [px, 0.5, 2.0]], 0.06, M.darkGray, 8)
   // 固定溢流堰（水位控制）+ 放空阀
@@ -251,28 +252,28 @@ export function build(opts = {}) {
   // ── 控制柜区（+Z 侧地面） ──
   pb.box(6.4, 0.15, 1.4, -0.4, 0, 2.2, M.concreteLight)
   for (let i = 0; i < 3; i++) { const x = -2.3 + i * 0.95; pb.add(roundedBoxGeo(0.9, 2.0, 0.6, 0.03), M.ivory, x, 1.15, 2.25); pb.boxC(0.82, 1.9, 0.01, x, 1.15, 1.94, M.gray); for (let k = 0; k < 4; k++) pb.boxC(0.6, 0.04, 0.01, x, 0.4 + k * 0.08, 1.93, M.darkGray) }
-  plate(group, '镇流器柜', -1.35, 2.0, 1.93, 1.6, 0.25, Math.PI, { bg: '#1d3f72' })
+  plate(group, '镇流器柜', -1.35, 2.0, 1.93, 1.6, 0.25, Math.PI, { bg: C.labelBg })
   // SCC 系统控制中心（带触摸屏 + 三色灯）
   const lamps = controlBox(pb, group, 1.3, 0.15, 2.25, Math.PI, { w: 0.9, h: 1.7, d: 0.45, legs: false })
   // 清洗气动站（空压机箱）
-  pb.add(roundedBoxGeo(1.0, 0.9, 0.7, 0.05), std(0x2f6fb5, 0.45, 0.2), 2.6, 0.6, 2.2)
+  pb.add(roundedBoxGeo(1.0, 0.9, 0.7, 0.05), std(P.blue, 0.45, 0.2), 2.6, 0.6, 2.2)
   pipeRun(pb, [[2.6, 1.05, 1.9], [2.6, TOP + 0.95, 1.9], [BANKS[1], TOP + 0.95, 1.9], [BANKS[1], TOP + 0.95, Z1 + 0.5]], 0.025, M.steel, 6)
   pb.build(group)
 
   // ── 水面（紫外渠清水，低不透明度以透见灯管） ──
-  const wUv = waterMat('#58b8c8', 0.3, 'rgba(255,255,255,0.3)'); wUv.map.repeat.set(10, 1)
+  const wUv = waterMat(C.effluent, 0.3, 'rgba(255,255,255,0.3)'); wUv.map.repeat.set(10, 1)
   const wPl = new THREE.Mesh(new THREE.PlaneGeometry(XU1 - XI1, Z1 - Z0), wUv); wPl.rotation.x = -Math.PI / 2; wPl.position.set((XI1 + XU1) / 2, WL, ZC); wPl.renderOrder = 4; group.add(wPl)
-  const wIn = waterMat('#4c9fb0', 0.8); wIn.map.repeat.set(2, 1)
+  const wIn = waterMat(C.clarified, 0.8); wIn.map.repeat.set(2, 1)
   const wInP = new THREE.Mesh(new THREE.PlaneGeometry(XI1 - XI0, Z1 - Z0), wIn); wInP.rotation.x = -Math.PI / 2; wInP.position.set((XI0 + XI1) / 2, WL + 0.05, ZC); group.add(wInP)
   // 巴氏槽水面（按平面形状）
   const sh = new THREE.Shape(); sh.moveTo(XU1 + 0.35, -half); sh.lineTo(XF0, -half); sh.lineTo(XF0 + 1.8, -thr); sh.lineTo(XF0 + 2.4, -thr); sh.lineTo(XF1, -half * 0.85); sh.lineTo(XF1, half * 0.85); sh.lineTo(XF0 + 2.4, thr); sh.lineTo(XF0 + 1.8, thr); sh.lineTo(XF0, half); sh.lineTo(XU1 + 0.35, half); sh.closePath()
   const fGeo = new THREE.ShapeGeometry(sh); fGeo.rotateX(Math.PI / 2)
-  const wF = waterMat('#5cc0cf', 0.8, 'rgba(255,255,255,0.35)'); wF.side = THREE.DoubleSide
+  const wF = waterMat(C.effluent, 0.8, 'rgba(255,255,255,0.35)'); wF.side = THREE.DoubleSide
   const flume = new THREE.Mesh(fGeo, wF); flume.position.set(0, FL + 0.55, ZC); group.add(flume)
   // UV 设计 UV 坐标简化：ShapeGeometry uv 来自 xy，重复较密
   wF.map.repeat.set(0.6, 0.6)
   // 溢流跌水水帘
-  const fallMat = waterMat('#a5e3ec', 0.6, 'rgba(255,255,255,0.6)'); fallMat.side = THREE.DoubleSide; fallMat.map.repeat.set(3, 1)
+  const fallMat = waterMat(C.effluentHi, 0.6, 'rgba(255,255,255,0.6)'); fallMat.side = THREE.DoubleSide; fallMat.map.repeat.set(3, 1)
   const fall = new THREE.Mesh(new THREE.PlaneGeometry(Z1 - Z0, WL - FL - 0.2), fallMat); fall.rotation.y = Math.PI / 2; fall.position.set(XU1 + 0.38, (WL + FL) / 2 - 0.05, ZC); group.add(fall)
 
   // ── 紫外灯模块组（每组 7 模块 × 8 灯） ──
@@ -280,8 +281,8 @@ export function build(opts = {}) {
   BANKS.forEach((bx, bi) => {
     const bank = new THREE.Group(); bank.name = `${bi + 1}#紫外灯模块组`
     const bp = new PartBuilder()
-    const glow = new THREE.MeshStandardMaterial({ color: 0xc4b5fd, emissive: 0x7c5cff, emissiveIntensity: 2.2, roughness: 0.3, toneMapped: false })
-    const sleeve = new THREE.MeshStandardMaterial({ color: 0xe9e4ff, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35, depthWrite: false })
+    const glow = new THREE.MeshStandardMaterial({ color: P.uvLamp, emissive: P.uvEmissive, emissiveIntensity: 2.2, roughness: 0.3, toneMapped: false })
+    const sleeve = new THREE.MeshStandardMaterial({ color: P.uvSleeve, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35, depthWrite: false })
     const lampGeo = [], sleeveGeo = []
     for (let m = 0; m < NMOD; m++) {
       const z = Z0 + 0.13 + m * (Z1 - Z0 - 0.26) / (NMOD - 1)
@@ -308,10 +309,10 @@ export function build(opts = {}) {
     bank.position.x = bx; group.add(bank); banks.push(bank); glowMats.push(glow)
   })
   // 紫外光照射效果（渠内淡紫光晕）
-  const haloMat = new THREE.MeshBasicMaterial({ color: 0x9d7bff, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending })
+  const haloMat = new THREE.MeshBasicMaterial({ color: P.uvHalo, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending })
   const halo = new THREE.Mesh(new THREE.BoxGeometry(BANKS[1] - BANKS[0] + LAMP_L + 0.3, WL - FL - 0.05, Z1 - Z0 - 0.05), haloMat)
   halo.position.set((BANKS[0] + BANKS[1]) / 2, (WL + FL) / 2, ZC); halo.renderOrder = 1; group.add(halo)
-  const uvLight = new THREE.PointLight(0x8b5cf6, 6, 6, 1.5); uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight)
+  const uvLight = new THREE.PointLight(P.uvLight, 6, 6, 1.5); uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight)
 
   const equip = banks.map((b, i) => ({ key: `uv-bank-${i + 1}`, category: '紫外模块', object: b }))
   const pxy = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.9, 1.4), new THREE.MeshBasicMaterial({ visible: false })); pxy.position.set(lgx, TOP + 0.5, ZC + 0.6); pxy.name = '巴氏槽超声波流量计'; group.add(pxy)
@@ -329,7 +330,7 @@ export function build(opts = {}) {
   const setStatus = (st) => {
     cur = st; applyLamps(lamps, st)
     const on = st === 'run' || st === 'idle'
-    for (const g of glowMats) { g.emissive.setHex(st === 'fault' ? 0x3b1d6e : 0x7c5cff); g.emissiveIntensity = on ? 2.2 : 0.05; g.color.setHex(on ? 0xc4b5fd : 0x9ca3af) }
+    for (const g of glowMats) { g.emissive.setHex(st === 'fault' ? P.uvFault : P.uvEmissive); g.emissiveIntensity = on ? 2.2 : 0.05; g.color.setHex(on ? P.uvLamp : P.uvOff) }
     halo.visible = on; uvLight.intensity = on ? 6 : 0
   }
   setStatus(cur); group.userData.setStatus = setStatus

@@ -5,12 +5,13 @@ import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
 import { std, pipe, pipeRun, flange, valve, railLine, stairs, cabinet, statusDriver, blinkRed, waterMat, waterPlane, plate, vTank, meteringPump } from './_kit.js'
+import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
-const SS = std(0xc8d0d8, 0.38, 0.35)
-const PE = std(0xe8e2c0, 0.6, 0.0)          // NaClO 储罐（PE，淡黄）
-const HYPO = std(0x8a6cc0, 0.45, 0.2)       // 次氯酸钠药液管（紫色色标）
-const EPOXY = std(0x8fb3a0, 0.7, 0.0)       // 围堰环氧地坪
+const SS = std(P.stainless, 0.38, 0.35)
+const PE = std(P.peWarm, 0.6, 0.0)          // NaClO 储罐（PE，淡黄）
+const HYPO = std(P.violet, 0.45, 0.2)       // 次氯酸钠药液管（紫色色标）
+const EPOXY = std(P.epoxy, 0.7, 0.0)       // 围堰环氧地坪
 
 export const meta = {
   type: 'hypo_disinfect',
@@ -96,11 +97,11 @@ export function build(opts = {}) {
   // ── 控制柜 + 铭牌 ──
   const lamps = cabinet(pb, group, 2.2, 0, 6.6, { face: '+z', w: 1.0, h: 1.9, d: 0.5 })
   plate(group, '次氯酸钠消毒', 1.0, WY - 0.45, WZ1 + 0.07, 3.2, 0.6, 0)
-  for (const tx of TXS) plate(group, 'NaClO', tx, 2.0, TZK + TR + 0.02, 0.8, 0.36, 0, { bg: '#6b4fa0' })
+  for (const tx of TXS) plate(group, 'NaClO', tx, 2.0, TZK + TR + 0.02, 0.8, 0.36, 0, { bg: C.labelBg })
   pb.build(group)
 
   // ── 水面（流动贴图） ──
-  const wm = waterMat('#4f9fb0', 0.82); wm.map.repeat.set(4, 3)
+  const wm = waterMat(C.clarified, 0.82); wm.map.repeat.set(4, 3)
   waterPlane(group, wm, XI1 - XI0, 2 * ZI, CXT, WL, 0)
 
   // ── NaClO 储罐 ──

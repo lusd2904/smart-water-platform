@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { M } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
+import { C, P } from '../core/palette.js'
 
 // ───────── 本文件内部工具（程序化几何/贴图，零外部资源）─────────
 const _UP = new THREE.Vector3(0, 1, 0), _Q = new THREE.Quaternion(), _EU = new THREE.Euler()
@@ -19,7 +20,7 @@ let _seed = 7
 function rnd() { _seed = (_seed * 16807) % 2147483647; return (_seed - 1) / 2147483646 }
 function concreteTex() {
   return canvasTex('concrete', 256, (g, s) => {
-    g.fillStyle = '#cfd3d6'; g.fillRect(0, 0, s, s)
+    g.fillStyle = C.concreteLight; g.fillRect(0, 0, s, s)
     for (let i = 0; i < 2600; i++) { const v = 180 + rnd() * 50 | 0; g.fillStyle = `rgba(${v},${v + 2},${v + 4},0.35)`; g.fillRect(rnd() * s, rnd() * s, 1 + rnd() * 3, 1 + rnd() * 3) }
     g.strokeStyle = 'rgba(120,128,136,0.35)'; g.lineWidth = 1.2
     g.beginPath(); g.moveTo(0, s / 2); g.lineTo(s, s / 2); g.moveTo(s / 2, 0); g.lineTo(s / 2, s / 2); g.moveTo(0, 0); g.lineTo(0, s); g.stroke()
@@ -28,12 +29,12 @@ function concreteTex() {
 }
 function gratingTex() {
   return canvasTex('grating', 128, (g, s) => {
-    g.fillStyle = '#3e4650'; g.fillRect(0, 0, s, s)
-    g.fillStyle = '#9aa4ae'; for (let i = 0; i < 16; i++) g.fillRect(i * 8, 0, 2.5, s)
-    g.fillStyle = '#87919b'; for (let j = 0; j < 4; j++) g.fillRect(0, j * 32, s, 2)
+    g.fillStyle = C.graphite; g.fillRect(0, 0, s, s)
+    g.fillStyle = C.steelLight; for (let i = 0; i < 16; i++) g.fillRect(i * 8, 0, 2.5, s)
+    g.fillStyle = C.steel; for (let j = 0; j < 4; j++) g.fillRect(0, j * 32, s, 2)
   })
 }
-function waterTex(base = '#5d7468') {
+function waterTex(base = C.influent) {
   return canvasTex('water' + base, 256, (g, s) => {
     g.fillStyle = base; g.fillRect(0, 0, s, s)
     for (let i = 0; i < 260; i++) {
@@ -43,7 +44,7 @@ function waterTex(base = '#5d7468') {
     }
   })
 }
-function frpTex(color = '#5e86b8') {
+function frpTex(color = C.blueLight) {
   return canvasTex('frp' + color, 128, (g, s) => {
     g.fillStyle = color; g.fillRect(0, 0, s, s)
     for (let i = 0; i < 900; i++) { const a = rnd() * 0.08; g.fillStyle = `rgba(255,255,255,${a})`; g.fillRect(rnd() * s, rnd() * s, 2, 2) }
@@ -130,7 +131,7 @@ function taperBox(wTop, dTop, wBot, dBot, h) {
   g.computeVertexNormals(); return g
 }
 function lampMaterial(status) {
-  const c = { run: 0x22c55e, idle: 0xfb923c, fault: 0xef4444, maint: 0x3b82f6 }[status] ?? 0x22c55e
+  const c = { run: P.run, idle: P.idle, fault: P.fault, maint: P.maint }[status] ?? P.run
   return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4, roughness: 0.3 })
 }
 // 现场控制箱（立杆安装），lampPb 收集指示灯
@@ -239,17 +240,17 @@ export function build(opts = {}) {
   _seed = 7
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const status = opts.status || 'run'
-  const conc = new THREE.MeshStandardMaterial({ color: 0xc9cdd1, map: concreteTex(), roughness: 0.93 })
-  const concCut = new THREE.MeshStandardMaterial({ color: 0x8f969e, map: concreteTex(), roughness: 0.95 })
+  const conc = new THREE.MeshStandardMaterial({ color: P.concreteTint, map: concreteTex(), roughness: 0.93 })
+  const concCut = new THREE.MeshStandardMaterial({ color: P.concreteDark, map: concreteTex(), roughness: 0.95 })
   const grate = new THREE.MeshStandardMaterial({ color: 0xffffff, map: gratingTex(), roughness: 0.55, metalness: 0.3 })
-  const ss = new THREE.MeshStandardMaterial({ color: 0xdde3e9, roughness: 0.42, metalness: 0.25 })
-  const stl = new THREE.MeshStandardMaterial({ color: 0xa7b1bb, roughness: 0.5, metalness: 0.25 })
-  const ssD = new THREE.MeshStandardMaterial({ color: 0xd5dce3, roughness: 0.42, metalness: 0.25, side: THREE.DoubleSide })
-  const wtex = waterTex('#6b8475').clone(); wtex.needsUpdate = true
-  const water = new THREE.MeshStandardMaterial({ color: 0x9fb4aa, map: wtex, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55, depthWrite: false })
-  const steelBlue = new THREE.MeshStandardMaterial({ color: 0x4f6f94, roughness: 0.5, metalness: 0.4 })
-  const panel = new THREE.MeshStandardMaterial({ color: 0xe9eef3, roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide })
-  const mats = { ss, ss2: ss, bar: ss, dark: M.darkGray, motor: M.motorBlue, yellow: M.darkGray, rake: stl, volute: new THREE.MeshStandardMaterial({ color: 0x32507a, roughness: 0.5, metalness: 0.35 }) }
+  const ss = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.42, metalness: 0.25 })
+  const stl = new THREE.MeshStandardMaterial({ color: P.metal, roughness: 0.5, metalness: 0.25 })
+  const ssD = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.42, metalness: 0.25, side: THREE.DoubleSide })
+  const wtex = waterTex(C.influent).clone(); wtex.needsUpdate = true
+  const water = new THREE.MeshStandardMaterial({ color: P.influentTint, map: wtex, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55, depthWrite: false })
+  const steelBlue = new THREE.MeshStandardMaterial({ color: P.steelBlue, roughness: 0.5, metalness: 0.4 })
+  const panel = new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide })
+  const mats = { ss, ss2: ss, bar: ss, dark: M.darkGray, motor: M.motorBlue, yellow: M.darkGray, rake: stl, volute: new THREE.MeshStandardMaterial({ color: P.navy, roughness: 0.5, metalness: 0.35 }) }
 
   const pb = new PartBuilder(), lampPb = new PartBuilder()
   // ════════ 粗格栅渠道（x ∈ [-15,-2.4]）════════
@@ -327,7 +328,7 @@ export function build(opts = {}) {
   for (const z of [Z1 + 0.6, Z1 + 2.3]) for (const s of [-1, 1]) pp.boxC(0.06, CY - DECK + (z - Z1) * 0.28, 0.06, CX + s * 0.22, DECK + (CY - DECK + (z - Z1) * 0.28) / 2 - 0.25, z, ss)
   pp.build(press); group.add(press)
   const BZ = Z1 + 2.95
-  pb.add(taperBox(1.6, 1.3, 1.3, 1.0, 0.95), new THREE.MeshStandardMaterial({ color: 0x3f7f5a, roughness: 0.55, metalness: 0.3 }), CX, DECK + 0.25 + 0.475, BZ)
+  pb.add(taperBox(1.6, 1.3, 1.3, 1.0, 0.95), new THREE.MeshStandardMaterial({ color: P.green, roughness: 0.55, metalness: 0.3 }), CX, DECK + 0.25 + 0.475, BZ)
   for (const sx of [-0.5, 0.5]) for (const sz of [-0.38, 0.38]) pb.add(new THREE.CylinderGeometry(0.09, 0.09, 0.06, 12), M.black, CX + sx, DECK + 0.12, BZ + sz, Math.PI / 2, 0, 0)
   pb.add(taperBox(1.45, 1.15, 1.45, 1.15, 0.12), M.sludgeCake, CX, DECK + 1.08, BZ)
   // 外挑平台 + 楼梯
@@ -419,7 +420,7 @@ export function build(opts = {}) {
     pb.add(new THREE.CylinderGeometry(0.3, 0.3, 0.16, 6), stl, x, 6.6, -4.5, 0, 0, Math.PI / 2)
     pb.boxC(0.1, EY - DECK, 0.06, x, (EY + DECK) / 2, -0.02, concCut)
   }
-  const sign = new THREE.MeshBasicMaterial({ map: textTexture('进水泵房', { w: 512, h: 128, color: '#ffffff', bg: '#1d4e89' }) })
+  const sign = new THREE.MeshBasicMaterial({ map: textTexture('进水泵房', { w: 512, h: 128, color: C.labelText, bg: C.labelBg }) })
   pb.add(new THREE.PlaneGeometry(3.6, 0.9), sign, 5.8, 7.2, -6.88)
   // 单轨吊车梁 + 电动葫芦
   const MZ = PZc, MY = 7.4

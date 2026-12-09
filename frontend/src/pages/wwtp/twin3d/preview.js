@@ -1,18 +1,19 @@
 // 模型预览（仅开发自测用）：/twin-preview.html?type=<type>&view=iso|front|top|side&status=run|idle|fault|maint
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { P, LOOK } from './core/palette.js'
 const mods = import.meta.glob('./models/*.js')
 const q = new URLSearchParams(location.search)
 const type = q.get('type') || 'clarifier', view = q.get('view') || 'iso', status = q.get('status') || 'run'
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
 renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true
-renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = LOOK.exposure
 document.body.appendChild(renderer.domElement)
-const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b1830)
-scene.add(new THREE.HemisphereLight(0xdbeafe, 0x334155, 1.1))
-const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(30, 50, 20); sun.castShadow = true
+const scene = new THREE.Scene(); scene.background = new THREE.Color(P.bg)
+scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi + 0.3))
+const sun = new THREE.DirectionalLight(P.sun, LOOK.sun + 0.2); sun.position.set(30, 50, 20); sun.castShadow = true
 sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, far: 200 }); scene.add(sun)
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x8d949c, roughness: 0.95 }))
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: P.ground, roughness: 0.95 }))
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground)
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 2000)
 const ctl = new OrbitControls(camera, renderer.domElement)

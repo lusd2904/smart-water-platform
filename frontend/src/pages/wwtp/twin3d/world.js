@@ -8,6 +8,11 @@ import { buildSite, buildOffice, buildPowerRoom } from './site.js'
 import { buildPlaceholder } from './placeholder.js'
 import { FlowLines, routeOf } from './flow.js'
 import { LabelLayer } from './labelLayer.js'
+import { P, C, LOOK, rgba } from './core/palette.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 
 const MODS = import.meta.glob('./models/*.js')
 const modCache = {}
@@ -18,7 +23,7 @@ export function loadModel(type) {
 }
 export const availableModels = () => Object.keys(MODS).map(k => k.replace('./models/', '').replace('.js', '')).filter(t => !t.startsWith('_'))
 
-export const ST_COLOR = { run: 0x22d39a, idle: 0xfb923c, maint: 0x3b9cff, fault: 0xff4d4f, sel: 0x3ff2ff }
+export const ST_COLOR = { run: P.run, idle: P.idle, maint: P.maint, fault: P.fault, sel: P.sel }
 export const VIEW_NAMES = { all: '全景', ...ZONES }
 const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 const DEV_ST = { running: 'run', stopped: 'idle', maintain: 'maint', fault: 'fault' }
@@ -35,14 +40,14 @@ export class TwinWorld {
   // ---------- 渲染器 / 场景 ----------
   initRenderer() {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
-    r.setClearColor(0x000000, 0)
+    r.setClearColor(P.bg, 0)
     try {
       const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info')
       const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''
       this.lowGpu = /swiftshader|llvmpipe|software/i.test(name)
     } catch (e) { this.lowGpu = false }
     r.setPixelRatio(this.lowGpu ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
-    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LOOK.exposure
     r.shadowMap.enabled = true; r.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
     r.domElement.className = 't3-canvas'
     // 静态阴影：场景装配后只烘一次（build 末尾 needsUpdate），结构变化时再手动刷新；软件渲染另外降帧
@@ -50,16 +55,32 @@ export class TwinWorld {
     const scene = this.scene = new THREE.Scene()
     this.skyTex = null; scene.background = null; scene.fog = null
     const pm = new THREE.PMREMGenerator(r); this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose()
-    scene.environment = this.envTex; scene.environmentIntensity = 0.4
+    scene.environment = this.envTex; scene.environmentIntensity = LOOK.envIntensity
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 3000)
-    scene.add(new THREE.HemisphereLight(0xa6d8ff, 0x0e2950, 0.98))
-    const sun = this.sun = new THREE.DirectionalLight(0xe4f3ff, 2.15); sun.castShadow = true
+    scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi))
+    const sun = this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); sun.castShadow = true
     sun.shadow.mapSize.set(this.lowGpu ? 2048 : 4096, this.lowGpu ? 2048 : 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05
     scene.add(sun, sun.target)
-    const fill = new THREE.DirectionalLight(0x38b6ff, 0.85); fill.position.set(-200, 160, -120); scene.add(fill)
+    const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-200, 160, -120); scene.add(fill)
     this.labels = new LabelLayer()
     this.host.appendChild(r.domElement); this.host.appendChild(this.labels.el)
     this.raycaster = new THREE.Raycaster()
+    if (!this.lowGpu) this.initBloom()
+  }
+  // 辉光：仅非低端 GPU；高阈值低强度，只让状态灯/流向箭头/紫外灯等发光件微微泛光。
+  // 画布保持透明叠加：自定义合成把辉光亮度写入 alpha，透明区域也能看到光晕而不会整体变黑。
+  initBloom() {
+    try {
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
+      const comp = this.composer = new EffectComposer(this.renderer, rt)
+      comp.addPass(new RenderPass(this.scene, this.camera))
+      const b = this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), LOOK.bloom.strength, LOOK.bloom.radius, LOOK.bloom.threshold)
+      const bm = b.blendMaterial
+      bm.blending = THREE.CustomBlending; bm.blendSrc = bm.blendDst = bm.blendSrcAlpha = bm.blendDstAlpha = THREE.OneFactor
+      bm.fragmentShader = 'uniform float opacity; uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb * opacity; gl_FragColor = vec4(c, clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0)); }'
+      bm.needsUpdate = true
+      comp.addPass(b); comp.addPass(this.outPass = new OutputPass())
+    } catch (e) { console.warn('[twin3d] 辉光初始化失败，降级为直接渲染', e); this.composer = null }
   }
 
   // ---------- 场景装配 ----------
@@ -152,6 +173,8 @@ export class TwinWorld {
     Object.assign(s.shadow.camera, { left: -R * 1.05, right: R * 1.05, top: R * 0.9, bottom: -R * 0.9, near: 10, far: R * 4 })
     s.shadow.camera.updateProjectionMatrix()
     this.center = new THREE.Vector3(cx, 0, cz); this.radius = R
+    // 轻量线性雾：远处构筑物向 HUD 底色收敛，与地台渐隐一起消除硬边
+    this.scene.fog = new THREE.Fog(P.fog, R * LOOK.fogNear, R * LOOK.fogFar)
   }
 
   // ---------- 视角 ----------
@@ -338,7 +361,7 @@ export class TwinWorld {
   }
   resize() {
     const el = this.host; const w = el.clientWidth || 1, h = el.clientHeight || 1
-    this.renderer.setSize(w, h, false); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px'
+    this.renderer.setSize(w, h, false); this.composer?.setSize(w, h); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px'
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }
   }
   pick(e) {
@@ -389,8 +412,8 @@ export class TwinWorld {
         let m1 = this.tintCache.get(ck)
         if (!m1) {
           m1 = m0.clone()
-          if (m1.emissive) { m1.emissive = new THREE.Color(p.equip ? 0x18c8ff : 0x2f7cf6); m1.emissiveIntensity = k }
-          else if (m1.color) m1.color = m1.color.clone().lerp(new THREE.Color(0x4fc3ff), k * 0.6)
+          if (m1.emissive) { m1.emissive = new THREE.Color(p.equip ? P.hoverEquip : P.hoverUnit); m1.emissiveIntensity = k }
+          else if (m1.color) m1.color = m1.color.clone().lerp(new THREE.Color(P.hoverTint), k * 0.6)
           this.tintCache.set(ck, m1)
         }
         o.userData.__tint = { m0, m1 }; o.material = m1
@@ -529,7 +552,7 @@ export class TwinWorld {
     }
     for (const m of this.faultMarks) { const s = 2.2 + 0.6 * blink; m.scale.set(s, s, 1) }
     const r0 = performance.now()
-    this.renderer.render(this.scene, this.camera)
+    if (this.composer) this.composer.render(dt); else this.renderer.render(this.scene, this.camera)
     this.frameMs = performance.now() - r0
     this.updateLabelLod()
     if (this.size) this.labels.update(this.camera, this.size.w, this.size.h, this.getBlockers())
@@ -579,7 +602,7 @@ export class TwinWorld {
     })
     this.tintCache.forEach(m => mats.add(m))
     geos.forEach(g => g.dispose()); mats.forEach(m => m.dispose()); texs.forEach(t => t.dispose())
-    this.flow?.dispose(); this.faultTex?.dispose(); this.skyTex?.dispose(); this.envTex?.dispose()
+    this.flow?.dispose(); this.faultTex?.dispose(); this.bloom?.dispose(); this.outPass?.dispose?.(); this.composer?.dispose?.(); this.skyTex?.dispose(); this.envTex?.dispose()
     this.labels.clear(); this.labels.el.remove()
     this.renderer.dispose(); this.renderer.forceContextLoss(); dom.remove()
     this.scene.clear(); this.items = []; this.byUnit.clear(); this.tintCache.clear()
@@ -593,8 +616,8 @@ function rr(hw, hd, r) {
 }
 function faultTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')
-  g.fillStyle = 'rgba(255,77,79,0.25)'; g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill()
-  g.fillStyle = '#ff4d4f'; g.beginPath(); g.arc(64, 64, 40, 0, Math.PI * 2); g.fill()
-  g.fillStyle = '#fff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', 64, 68)
+  g.fillStyle = rgba(P.fault, 0.25); g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill()
+  g.fillStyle = C.fault; g.beginPath(); g.arc(64, 64, 40, 0, Math.PI * 2); g.fill()
+  g.fillStyle = C.labelText; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', 64, 68)
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
 }

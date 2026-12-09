@@ -1,6 +1,7 @@
 // 占位模型：模型文件尚未到位或加载失败时使用。按类别给出“像样”的简洁构筑物（混凝土水池/圆池/厂房）+ 名称铭牌，不报错。
 import * as THREE from 'three'
 import { M } from './core/materials.js'
+import { C } from './core/palette.js'
 import { PartBuilder, textTexture } from './core/builder.js'
 import { DEFAULT_SIZE, TYPE_NAME } from './layout.js'
 
@@ -52,7 +53,7 @@ export function buildPlaceholder(type, opts = {}) {
   pb.build(g)
   // 铭牌（顶面朝上，远景可读）
   const name = opts.name || TYPE_NAME[type] || type
-  const tex = textTexture(name.replace(/\s*\d+#$/, ''), { w: 1024, h: 160, color: '#24476e', font: 'bold 84px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' })
+  const tex = textTexture(name.replace(/\s*\d+#$/, ''), { w: 1024, h: 160, color: C.labelInk, font: 'bold 84px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' })
   const pw = Math.min(w * 0.8, 24), plate = new THREE.Mesh(new THREE.PlaneGeometry(pw, pw * 0.16), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }))
   plate.rotation.x = -Math.PI / 2; plate.position.set(0, (type === 'circular_clarifier' ? h + 2.3 : h + 0.45), type === 'circular_clarifier' ? w / 4 : 0); plate.userData.noPick = true
   g.add(plate)

@@ -4,15 +4,16 @@ import { Chart, Tag, statusTag, fmt } from '../../../components/ui'
 import { eqApi } from '../equipment/api'
 import { TwinWorld, VIEW_NAMES } from './world.js'
 import { LINE_STYLE } from './flow.js'
+import { C } from './core/palette.js'
 import './twin3d.css'
 
-const healthColor = h => h >= 85 ? '#2ee6a6' : h >= 78 ? '#ffc53d' : '#ff8a3d'
+const healthColor = h => h >= 85 ? C.health : h >= 78 ? C.healthWarn : C.healthBad
 const ST_N = { running: '运行', stopped: '备用', maintain: '检修', fault: '故障' }
 const SERIES = [
-  { code: 'vibration', name: '振动', unit: 'mm/s', color: '#3ff2ff' },
-  { code: 'current', name: '电流', unit: 'A', color: '#2fb4ff' },
-  { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: '#ff8a3d' },
-  { code: 'freq', name: '频率', unit: 'Hz', color: '#2ee6a6' },
+  { code: 'vibration', name: '振动', unit: 'mm/s', color: C.seriesVib },
+  { code: 'current', name: '电流', unit: 'A', color: C.seriesCurrent },
+  { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: C.seriesTemp },
+  { code: 'freq', name: '频率', unit: 'Hz', color: C.seriesFreq },
 ]
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
@@ -91,7 +92,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
     </div>
 
     {patrol && <div className="t3-patrol"><i className="pulse" />自动巡检 <b>{patrol.i + 1}/{patrol.n}</b> · {patrol.name}
-      {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? '#ff4d4f' : '#2ee6a6' }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
+      {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? C.fault : C.run }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
     </div>}
 
     {hover && !sel && hover.unitId != null && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
@@ -101,9 +102,9 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
       <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span><button className="x" onClick={() => W()?.selectUnit(null)}>✕</button></div>
       <div className="kv">
         <div><span>设备</span><b>{ust?.total ?? '--'}</b></div>
-        <div><span>运行</span><b style={{ color: '#2ee6a6' }}>{ust?.status?.running ?? 0}</b></div>
-        <div><span>故障</span><b style={{ color: '#ff4d4f' }}>{ust?.status?.fault ?? 0}</b></div>
-        <div><span>检修</span><b style={{ color: '#ffc53d' }}>{ust?.status?.maintain ?? 0}</b></div>
+        <div><span>运行</span><b style={{ color: C.run }}>{ust?.status?.running ?? 0}</b></div>
+        <div><span>故障</span><b style={{ color: C.fault }}>{ust?.status?.fault ?? 0}</b></div>
+        <div><span>检修</span><b style={{ color: C.maint }}>{ust?.status?.maintain ?? 0}</b></div>
         <div><span>健康度</span><b style={{ color: healthColor(ust?.avgHealth ?? 100) }}>{fmt(ust?.avgHealth, 1)}</b></div>
       </div>
       <div className="flt">{[['all', '全部'], ['fault', '故障'], ['maintain', '检修'], ['running', '运行']].map(([k, n]) =>
@@ -153,8 +154,8 @@ function DevicePanel({ equip, plant, onBack }) {
     const v = series[cur.code]
     const base = {
       grid: { left: 38, right: 10, top: 22, bottom: 22 }, legend: { show: false }, tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: v.map(p => p[0]), axisLabel: { color: '#7fb0dd', interval: 47, formatter: x => x.slice(0, 5), fontSize: 10 } },
-      yAxis: { type: 'value', scale: true, axisLabel: { color: '#7fb0dd', fontSize: 10 }, name: cur.unit, nameTextStyle: { color: '#7fb0dd', fontSize: 10 } },
+      xAxis: { type: 'category', data: v.map(p => p[0]), axisLabel: { color: C.axis, interval: 47, formatter: x => x.slice(0, 5), fontSize: 10 } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: C.axis, fontSize: 10 }, name: cur.unit, nameTextStyle: { color: C.axis, fontSize: 10 } },
       series: [{ name: cur.name, type: 'line', showSymbol: false, data: v.map(p => p[1]), lineStyle: { width: 1.2, color: cur.color }, itemStyle: { color: cur.color },
         areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: cur.color + '55' }, { offset: 1, color: cur.color + '00' }] } } }],
     }
@@ -162,10 +163,10 @@ function DevicePanel({ equip, plant, onBack }) {
       const proj = phm.projection.slice(1).map(p => p[0] + ' 预测')
       base.xAxis.data = [...base.xAxis.data, ...proj]
       base.xAxis.axisLabel.interval = 'auto'
-      base.series.push({ name: '外推预测', type: 'line', showSymbol: false, data: [...Array(v.length - 1).fill(null), v[v.length - 1][1], ...phm.projection.slice(1).map(p => p[1])], lineStyle: { type: 'dashed', color: '#ff8a3d', width: 1.6 }, itemStyle: { color: '#ff8a3d' } })
+      base.series.push({ name: '外推预测', type: 'line', showSymbol: false, data: [...Array(v.length - 1).fill(null), v[v.length - 1][1], ...phm.projection.slice(1).map(p => p[1])], lineStyle: { type: 'dashed', color: C.healthBad, width: 1.6 }, itemStyle: { color: C.healthBad } })
       base.series[0].markLine = { symbol: 'none', silent: true, data: [
-        { yAxis: phm.alarmThreshold ?? 4.5, lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { formatter: '报警', color: '#ffc53d', fontSize: 10, position: 'insideStartTop' } },
-        { yAxis: phm.tripThreshold ?? 7.1, lineStyle: { color: '#ff4d4f', type: 'dashed' }, label: { formatter: '停机', color: '#ff4d4f', fontSize: 10, position: 'insideStartTop' } }] }
+        { yAxis: phm.alarmThreshold ?? 4.5, lineStyle: { color: C.idle, type: 'dashed' }, label: { formatter: '报警', color: C.idle, fontSize: 10, position: 'insideStartTop' } },
+        { yAxis: phm.tripThreshold ?? 7.1, lineStyle: { color: C.fault, type: 'dashed' }, label: { formatter: '停机', color: C.fault, fontSize: 10, position: 'insideStartTop' } }] }
     }
     return base
   }, [tele, phm, cur?.code])

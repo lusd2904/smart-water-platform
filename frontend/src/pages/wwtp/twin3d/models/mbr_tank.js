@@ -8,6 +8,7 @@ import {
   bioMats, uvBox, wall, canvasTex, railing, railingBroken, pipe, pipeRun, flange, valve, walkway, stair,
   bubbleField, boilField, waterSurface, signBoards, controlBox, setLamp, runK,
 } from './aao_tank.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'mbr_tank',
@@ -26,7 +27,7 @@ let _fiberTex
 function fiberTex() {
   if (_fiberTex) return _fiberTex
   _fiberTex = canvasTex(128, 128, (g, w, h) => {
-    g.fillStyle = '#f7f8f6'; g.fillRect(0, 0, w, h)
+    g.fillStyle = C.white; g.fillRect(0, 0, w, h)
     for (let x = 0; x < w; x += 2) { g.fillStyle = `rgba(150,158,166,${0.15 + Math.random() * 0.35})`; g.fillRect(x, 0, 1, h) }
     g.fillStyle = 'rgba(120,110,90,0.18)'; g.fillRect(0, h * 0.85, w, h * 0.15)
   })
@@ -203,8 +204,8 @@ export function build(opts = {}) {
   pipeRun(pb, [[14.2, 2.8, -8.4], [14.2, 2.8, 8.4]], 0.2, mats.effluent)
   pipeRun(pb, [[14.2, 2.8, 8.4], [14.2, 2.8, 10.2], [14.2, 0.8, 10.2], [xG1 + 2.5, 0.8, 10.2]], 0.2, mats.effluent, { flanges: false })
   // 膜清洗加药：NaClO 与柠檬酸储罐 + 计量泵撬
-  const tanks = [[16.8, -6.6, 0x2f6fb5, 'NaClO'], [16.8, -3.6, 0xf1f5f9, '柠檬酸']]
-  const tankMat = { blue: new THREE.MeshStandardMaterial({ color: 0x3a78c2, roughness: 0.55, metalness: 0.05 }), white: new THREE.MeshStandardMaterial({ color: 0xeef2f5, roughness: 0.5, metalness: 0.05 }) }
+  const tanks = [[16.8, -6.6, P.blue, 'NaClO'], [16.8, -3.6, P.white, '柠檬酸']]
+  const tankMat = { blue: new THREE.MeshStandardMaterial({ color: P.blueLight, roughness: 0.55, metalness: 0.05 }), white: new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.5, metalness: 0.05 }) }
   tanks.forEach(([x, z, , ], i) => {
     const tm = i === 0 ? tankMat.blue : tankMat.white
     pb.add(new THREE.CylinderGeometry(0.9, 0.9, 2.6, 26), tm, x, 0.2 + 1.3 + 0.2, z)
@@ -258,8 +259,8 @@ export function build(opts = {}) {
 
   // ---------- 水面、吹扫气泡、翻腾 ----------
   const rects = []
-  for (let i = 0; i < NL; i++) rects.push({ x0: xT0 + tI / 2, x1: xT1 - tO / 2, z0: laneZ[i] - laneW / 2, z1: laneZ[i] + laneW / 2, y: WY, color: 0x9a8a62 })
-  rects.push({ x0: xL + tO, x1: xT0 - tI / 2, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY + 0.1, color: 0x7a6f4e })
+  for (let i = 0; i < NL; i++) rects.push({ x0: xT0 + tI / 2, x1: xT1 - tO / 2, z0: laneZ[i] - laneW / 2, z1: laneZ[i] + laneW / 2, y: WY, color: P.bioLight })
+  rects.push({ x0: xL + tO, x1: xT0 - tI / 2, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY + 0.1, color: P.bio })
   const water = waterSurface(rects, 0.42); group.add(water)
   const bub = bubbleField({ src: scourSrc, n: 1700, yMin: 0.45, yMax: WY, size: 0.1, speed: 2.0, spread: 0.6, seed: 31 })
   const boil = boilField({ src: scourSrc.map(([x, z]) => [x + 0.0, z]), n: 140, y: WY, r: 0.55, seed: 32 })
@@ -270,8 +271,8 @@ export function build(opts = {}) {
   for (const a of [-0.6, 0.6]) for (const b of [-0.55, 0.55]) pb.box(0.1, HT + 0.1, 0.1, xT1 + 2.0 - (HT + 0.15) * 0.9 - 0.7 + a, 0, zIn + 1.3 + b, mats.steel)
   walkway(pb, xT1 + 2.0 - (HT + 0.15) * 0.9 - 1.3, zIn + 0.7, xT1 + 2.0 - (HT + 0.15) * 0.9, zIn + 1.9, HT + 0.15, mats)
   group.add(signBoards([
-    { text: 'MBR 膜池', x: (xL + xT1) / 2 - 2, y: HT - 1.4, z: D / 2 + 0.02, w: 6, h: 1.1, bg: '#1d5fbf' },
-    { text: '产水泵房 · 膜清洗加药', x: 13, y: 4.2, z: -D / 2 + 0.9, w: 6.5, h: 0.9, bg: '#1d7f5a' },
+    { text: 'MBR 膜池', x: (xL + xT1) / 2 - 2, y: HT - 1.4, z: D / 2 + 0.02, w: 6, h: 1.1, bg: C.labelBg },
+    { text: '产水泵房 · 膜清洗加药', x: 13, y: 4.2, z: -D / 2 + 0.9, w: 6.5, h: 0.9, bg: C.labelBg },
   ]))
 
   pb.build(group)

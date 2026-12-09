@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildBioTank, canvasTex, uvBox, rng } from './aao_tank.js'
+import { P } from '../core/palette.js'
 
 export const meta = {
   type: 'ifas_tank',
@@ -26,7 +27,7 @@ function sieveMat() {
       for (let y = 0; y < h; y += 16) g.fillRect(0, y, w, 2)
     })
   }
-  return new THREE.MeshStandardMaterial({ color: 0xcfd6de, map: _sieveTex, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.8, roughness: 0.3 })
+  return new THREE.MeshStandardMaterial({ color: P.stainless, map: _sieveTex, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.8, roughness: 0.3 })
 }
 
 export function build(opts = {}) {
@@ -34,7 +35,7 @@ export function build(opts = {}) {
   const cfg = {
     type: meta.type, W: meta.size.w, D: meta.size.d, size: meta.size,
     fAna: 0.12, fAnox: 0.24, bubbles: 1300, dropStep: 5, foamK: 0.35, boilN: 120,
-    zoneColors: { ana: 0x55563c, anox: 0x6e6643, aer: 0x857a55 },
+    zoneColors: { ana: P.bioDeep, anox: P.bio, aer: P.bioLight },
     signs: ['厌氧区', '缺氧区', '好氧区 · IFAS 悬浮填料'],
     extra: ({ group, pb, mats, equip, laneZ, laneW, xT1, xB, aerX0, aerX1, WY, HT, NL, tI }) => {
       // ---------- 拦截筛网（好氧区出口，竖向平板筛 + 不锈钢框；兼带水平圆筒筛） ----------
@@ -72,7 +73,7 @@ export function build(opts = {}) {
       // ---------- 悬浮填料（InstancedMesh：随曝气翻滚循环） ----------
       const R = rng(23), N = 4200
       const cg = new THREE.CylinderGeometry(0.16, 0.16, 0.1, 10)
-      const cm = new THREE.MeshStandardMaterial({ color: 0xf6edc8, roughness: 0.55, metalness: 0, emissive: 0x3a3420, emissiveIntensity: 0.25 })
+      const cm = new THREE.MeshStandardMaterial({ color: P.media, roughness: 0.55, metalness: 0, emissive: P.mediaGlow, emissiveIntensity: 0.25 })
       carriers = new THREE.InstancedMesh(cg, cm, N)
       carriers.frustumCulled = false; carriers.userData.noPick = true; carriers.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       const x0 = aerX0, x1 = xs - 0.4, yc = (WY + 0.5) / 2, ryM = (WY - 0.6) / 2

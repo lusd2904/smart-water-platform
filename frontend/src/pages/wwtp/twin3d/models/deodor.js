@@ -6,11 +6,12 @@ import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
 import { std, rng, pipe, pipeRun, valve, railLine, railArc, stairs, cabinet, statusDriver, blinkRed, plate, vTank, centrifugalPump, stripeTex } from './_kit.js'
+import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
-const SS = std(0xc8d0d8, 0.38, 0.35)
-const FRPG = std(0xd3d8cf, 0.55, 0.05)     // 玻璃钢风管/风机/排气筒（浅灰绿）
-const PE = std(0xeae6d8, 0.62, 0.0)        // 碱液罐
+const SS = std(P.stainless, 0.38, 0.35)
+const FRPG = std(P.frpPale, 0.55, 0.05)     // 玻璃钢风管/风机/排气筒（浅灰绿）
+const PE = std(P.pe, 0.62, 0.0)        // 碱液罐
 
 // 填料贴图（树皮/火山岩混合填料）
 function mediaMat() {
@@ -144,7 +145,7 @@ export function build(opts = {}) {
     p.cyl(0.39, 0.06, 8.72, FY, FZ, M.darkGray, 20, 0, 0, Math.PI / 2)
     p.box(0.9, FY - 0.38 - (G + 0.3), 0.6, 8.2, G + 0.3, FZ, M.midGray)
     p.build(fan) }
-  const cplMat = new THREE.MeshStandardMaterial({ map: stripeTex('#e2a33a', '#3a3f46', 6, true), roughness: 0.5, metalness: 0.1 })
+  const cplMat = new THREE.MeshStandardMaterial({ map: stripeTex(C.yellow, C.graphite, 6, true), roughness: 0.5, metalness: 0.1 })
   const coupling = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.24, 20), cplMat)
   coupling.rotation.z = Math.PI / 2; coupling.position.set(7.66, FY, FZ); fan.add(coupling)
   group.add(fan)
@@ -161,7 +162,7 @@ export function build(opts = {}) {
   equip.push({ key: 'gas-1', category: '气体检测', object: det, label: 'H₂S 在线检测仪' })
 
   // ── 喷淋水滴（运行时下落） ──
-  const N = 140, drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 5, 4), new THREE.MeshStandardMaterial({ color: 0xd8eefc, roughness: 0.2, transparent: true, opacity: 0.8, depthWrite: false }), N)
+  const N = 140, drops = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 5, 4), new THREE.MeshStandardMaterial({ color: P.bubble, roughness: 0.2, transparent: true, opacity: 0.8, depthWrite: false }), N)
   drops.userData.noPick = true; drops.frustumCulled = false; drops.renderOrder = 3
   const rd = rng(9), D = [], m4 = new THREE.Matrix4(), Y0 = SY - 0.12, Y1 = MY + 0.02
   for (let i = 0; i < N; i++) D.push([NX[i % NX.length] + (rd() - 0.5) * 0.5, Y1 + rd() * (Y0 - Y1), SZ[(i / NX.length | 0) % 2] + (rd() - 0.5) * 0.5, 0.7 + rd() * 0.6])

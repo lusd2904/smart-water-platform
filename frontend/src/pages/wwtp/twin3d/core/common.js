@@ -1,12 +1,13 @@
 // 设备通用部件：信号灯塔、状态光环、显示器支臂、地脚
 import * as THREE from 'three';
 import { M, lampMat, statusColor } from './materials.js';
+import { P } from './palette.js';
 
 export function signalTower(group, x, y, z, h = 0.28) {
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, h, 8), M.metal);
   pole.position.set(x, y + h / 2, z); pole.castShadow = true; group.add(pole);
   const seg = 0.055, lamps = {};
-  const order = [['green', 0x16b364], ['yellow', 0xfb923c], ['red', 0xf04438], ['blue', 0x2e90fa]];
+  const order = [['green', P.run], ['yellow', P.idle], ['red', P.fault], ['blue', P.maint]];
   order.forEach(([k, c], i) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, seg * 0.92, 16), M.lampOff.clone());
     m.position.set(x, y + h + seg * (i + 0.5), z); m.userData.lampColor = c; group.add(m); lamps[k] = m;
@@ -30,9 +31,9 @@ export function statusRing(w, d) {
   const g = new THREE.Group(); g.name = 'statusRing';
   const shape = rr(w / 2 + 0.25, d / 2 + 0.25, 0.25), hole = rr(w / 2 + 0.17, d / 2 + 0.17, 0.2);
   shape.holes.push(hole);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0x16b364, transparent: true, opacity: 0.85, depthWrite: false });
+  const ringMat = new THREE.MeshBasicMaterial({ color: P.run, transparent: true, opacity: 0.85, depthWrite: false });
   const ring = new THREE.Mesh(new THREE.ShapeGeometry(shape, 6), ringMat); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012;
-  const fillMat = new THREE.MeshBasicMaterial({ color: 0x16b364, transparent: true, opacity: 0.1, depthWrite: false });
+  const fillMat = new THREE.MeshBasicMaterial({ color: P.run, transparent: true, opacity: 0.1, depthWrite: false });
   const fill = new THREE.Mesh(new THREE.ShapeGeometry(rr(w / 2 + 0.17, d / 2 + 0.17, 0.2), 6), fillMat); fill.rotation.x = -Math.PI / 2; fill.position.y = 0.01;
   ring.renderOrder = fill.renderOrder = 1; ring.userData.noPick = fill.userData.noPick = true;
   g.add(fill, ring); g.userData = { ringMat, fillMat };
@@ -44,7 +45,7 @@ function rr(hw, hd, r) {
   s.lineTo(-hw + r, hd); s.quadraticCurveTo(-hw, hd, -hw, hd - r); s.lineTo(-hw, -hd + r); s.quadraticCurveTo(-hw, -hd, -hw + r, -hd); return s;
 }
 export function setRingStatus(ring, status) {
-  if (!ring) return; const c = statusColor[status] ?? 0x16b364;
+  if (!ring) return; const c = statusColor[status] ?? P.run;
   ring.userData.ringMat.color.setHex(c); ring.userData.fillMat.color.setHex(c);
 }
 // 显示器 + 支臂（PartBuilder）
