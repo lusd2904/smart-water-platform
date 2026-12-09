@@ -51,6 +51,15 @@ RESOLVE = [
     ('/api/supply/quality/points/', ['/api/supply/quality/overview>list']),
     ('/api/supply/secondary/pumphouses/', ['/api/supply/secondary/overview>list']),
     ('/api/supply/source/plants/', ['/api/supply/source/overview>plants']),
+    # T22 业务系统新组
+    ('/api/biz/work/alarms/', ['/api/biz/work/alarms?status=all', '/api/biz/work/alarms']),
+    ('/api/biz/equip/devices/', ['/api/biz/equip/ledger']),
+    ('/api/biz/equip/spares/', ['/api/biz/equip/spares']),
+    ('/api/biz/safety/hazards/', ['/api/biz/safety/hazards?status=all', '/api/biz/safety/hazards']),
+    ('/api/biz/safety/levee/hazards/', ['/api/biz/safety/levee/hazards?status=all', '/api/biz/safety/levee/hazards']),
+    ('/api/biz/archive/households/', ['/api/biz/archive/households']),
+    ('/api/biz/public/appeals/', ['/api/biz/public/appeals']),
+    ('/api/biz/data/asset/', ['/api/biz/data/asset/list', '/api/biz/data/asset']),
 ]
 # 需要查询参数的接口；值为列表时逐组调用
 SZ_BBOX = {'w': '120.40', 's': '31.10', 'e': '120.90', 'n': '31.50'}
@@ -60,6 +69,7 @@ QUERY = {
                                 ('pipe', 'pump', 'storage', 'outfall', 'household', 'rural', 'river', 'monitor')],
     '/api/wwtp/safety': {'plantId': '{plant}'},
     '/api/wwtp/staff/roster': {'plantId': '{plant}'},
+    '/api/biz/assess/staff/roster': {'plantId': '{plant}'},  # T22-2：排班按单厂查看，前端选厂后才调用
     '/api/wwtp/safety/gas/:id/series': {'hours': '24'},
     # {month}=本月 YYYY-MM；{id:接口>字段} 取当前账号可见的第一条记录 id
     '/api/biz/assess/scores/form': {'contractId': '{id:/api/biz/assess/contracts>list}', 'month': '{month}'},
