@@ -41,7 +41,7 @@ export class TwinWorld {
 
   // ---------- 渲染器 / 场景 ----------
   initRenderer() {
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
     r.setClearColor(P.bg, 0)
     try {
       const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info')
@@ -73,7 +73,9 @@ export class TwinWorld {
   // 画布保持透明叠加：自定义合成把辉光亮度写入 alpha，透明区域也能看到光晕而不会整体变黑。
   initBloom() {
     try {
-      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 0 })   // T23 性能：去掉 4×MSAA 离屏缓冲
+      const gl2 = this.renderer.capabilities.isWebGL2 !== false   // 多重采样渲染缓冲需 WebGL2（新版 three 恒为 WebGL2）
+      this._msaa = gl2
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: gl2 ? 4 : 0 })   // T24：默认档恢复 4×MSAA（composer 离屏不吃 antialias，靠 samples）
       const comp = this.composer = new EffectComposer(this.renderer, rt)
       comp.addPass(new RenderPass(this.scene, this.camera))
       const b = this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), LOOK.bloom.strength, LOOK.bloom.radius, LOOK.bloom.threshold)
@@ -301,7 +303,7 @@ export class TwinWorld {
       }
       this.refreshLabel(unitId)
     }
-    this.refreshRings()
+    this.refreshRings(); this.markActive()
   }
   keyValue(unitId) {
     const it = this.byUnit.get(unitId)?.[0]; if (!it) return ''
@@ -338,8 +340,8 @@ export class TwinWorld {
       it.ring.scale.setScalar(1); it.ringMat.opacity = sel || hov ? 0.95 : 0.55
     }
   }
-  setLabels(on) { this.labelsOn = on; this.labels.visible = on }
-  setFlow(on) { this.flowOn = on; this.flow?.setVisible(on) }
+  setLabels(on) { this.labelsOn = on; this.labels.visible = on; this.markActive() }
+  setFlow(on) { this.flowOn = on; this.flow?.setVisible(on); this.markActive() }
 
   // ---------- 摄像头（T23-T） ----------
   // 布点：spot=unit 放所属单元包围盒外角（依次右前、左前、右后、左后，超过 4 台向外错开一圈），朝向单元中心；
@@ -352,7 +354,7 @@ export class TwinWorld {
     const key = list.map(c => c.id).join(',')
     if (this.camGroup && key === this._camKey) {
       for (const cam of list) { const r = this.camById.get(cam.id); if (r) { r.cam = cam; r.obj.userData.setState({ online: !!cam.online, pending: cam.pending24h > 0 }) } }
-      return
+      this.markActive(); return
     }
     const actId = this.camActive?.cam.id
     this.clearCameras(); this._camKey = key
@@ -460,7 +462,7 @@ export class TwinWorld {
     return true
   }
   attachCamView(id, canvas) { this._camView = { id, canvas }; this._camViewT = 0; this.markActive() }
-  detachCamView(canvas) { if (!canvas || this._camView?.canvas === canvas) { this._camView = null; this.disposeCamView() } }
+  detachCamView(canvas) { if (!canvas || this._camView?.canvas === canvas) { this._camView = null; this.disposeCamView(); this.markActive() } }
   disposeCamView() {
     const cv = this._cv; if (!cv) return
     try { cv.out.dispose?.(); cv.comp.dispose?.() } catch (e) { /* ignore */ }
@@ -475,7 +477,7 @@ export class TwinWorld {
     // 只把「拖动中 + 松手后 1.2s」算作交互（满帧），之后剩下的亚像素惯性按空闲帧率收尾；标签照常按相机矩阵变化重排
     c.addEventListener('start', () => { this._ctlOn = true; this.markActive() })
     c.addEventListener('end', () => { this._ctlOn = false; this._ctlEnd = performance.now(); this.markActive() })
-    c.addEventListener('change', () => { if (this._ctlOn || performance.now() - (this._ctlEnd || 0) < 1200) this.markActive(); else this._lbDirty = true })
+    c.addEventListener('change', () => { if (this._ctlOn || performance.now() - (this._ctlEnd || 0) < 1200) this.markActive(); else { this._lbDirty = true; this._wake() } })
     c.zoomSpeed = 1.1; c.rotateSpeed = 0.6
     c.target.copy(this._target0 || this.center)
     c.addEventListener('start', () => { this.tween = null; if (this.patrol) { this.stopPatrol(); this.emit('patrol', null) } })
@@ -501,13 +503,13 @@ export class TwinWorld {
   }
   resize() {
     const el = this.host; const w = el.clientWidth || 1, h = el.clientHeight || 1
-    // T23 性能：舞台经 ScreenFit 缩放，像素比按「屏幕实际像素 / 舞台 CSS 像素」取并封顶 1.25，避免 Retina 上按 1920×1.5 超采样
+    // T23 性能：舞台经 ScreenFit 缩放，像素比按「屏幕实际像素 / 舞台 CSS 像素」取并限制在 0.75~1.5，避免 Retina 上按 1920×1.5 超采样
     const sc = el.getBoundingClientRect().width / w || 1
-    const base = Math.min(1.25, Math.max(0.6, (window.devicePixelRatio || 1) * sc))
-    const pr = this.lowGpu ? 1 : Math.max(0.6, base * [1, 0.85, 0.85, 0.7][this.qTier || 0])
+    const base = Math.min(1.5, Math.max(0.75, (window.devicePixelRatio || 1) * sc))
+    const pr = this.lowGpu ? 1 : Math.max(0.5, base * ((this.qTier || 0) >= 3 ? 0.75 : 1))   // T24：仅 3 档缩像素比
     if (Math.abs(pr - this.renderer.getPixelRatio()) > 0.01) { this.renderer.setPixelRatio(pr); this.composer?.setPixelRatio(pr) }
     this.renderer.setSize(w, h, false); this.composer?.setSize(w, h); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px'
-    this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }; this._lbDirty = true
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }; this._lbDirty = true; this.markActive()
   }
   pick(e) {
     const rect = this.renderer.domElement.getBoundingClientRect()
@@ -548,7 +550,7 @@ export class TwinWorld {
   setHover(p) {
     const key = p ? (p.equip ? 'e' + p.equip.item.key + p.equip.i : 'u' + (p.unitId ?? p.item.key)) : null
     if (this._hoverKey === key) return
-    this._hoverKey = key
+    this._hoverKey = key; this.markActive()
     if (this.hovered) this.applyTint(this.hovered, 0)
     this.hovered = p
     if (p && p.unitId != null) this.applyTint(p, 1)
@@ -590,7 +592,7 @@ export class TwinWorld {
     this.clearEquipLabels()
     if (unitId != null) this.buildEquipLabels(unitId)
     this.syncCut()
-    this.refreshRings()
+    this.refreshRings(); this.markActive()
     if (!silent) this.emit('select', unitId)
   }
   // T23：选中单元去顶（隐藏屋面板与屋顶构件，露出内部设备），取消选中时恢复
@@ -652,7 +654,7 @@ export class TwinWorld {
     if (stale.size) for (const [k, m] of this.tintCache) if (stale.has(k.slice(0, k.lastIndexOf(':')))) { m.dispose(); this.tintCache.delete(k) }
     if (hv && hv.unitId != null) this.applyTint(hv, 1)
   }
-  setCutAll(on) { this.cutAll = !!on; this.syncCut() }
+  setCutAll(on) { this.cutAll = !!on; this.syncCut(); this.markActive() }
   // T23：多层建筑分层展开（模型 userData.floors 为各楼层组）：去顶 + 楼层按层号上抬，主循环里插值动画
   setExplode(it) {
     const prev = this.exploded || null; it = it || null
@@ -685,6 +687,7 @@ export class TwinWorld {
     this.selEquip = e
     if (e) { this.applyTint({ equip: e }, 1); if (fly) this.flyToEquip(e) }
     this.equipLabels.forEach(lb => lb.wrap.classList.toggle('is-sel', lb.equip === e))
+    this.markActive()
     this.emit('equip', e ? this.equipInfo(e) : null)
   }
   focusEquipByDevice(devId) {
@@ -705,7 +708,7 @@ export class TwinWorld {
       e.device = cand.find(d => !used.has(d.id) && it.count > 1 && d.name.includes(num)) || cand.find(d => !used.has(d.id)) || cand[e.i % Math.max(1, cand.length)] || null
       if (e.device) used.add(e.device.id)
     }
-    this.refreshEquipLabels(); this.refreshFaultMarks(unitId)
+    this.refreshEquipLabels(); this.refreshFaultMarks(unitId); this.markActive()
   }
   buildEquipLabels(unitId) {
     for (const it of this.byUnit.get(unitId) || []) for (const e of it.equip.slice(0, 16)) {
@@ -732,6 +735,7 @@ export class TwinWorld {
       sp.position.set((b.min.x + b.max.x) / 2, b.max.y + 3.2, (b.min.z + b.max.z) / 2); sp.scale.set(2.6, 2.6, 1); sp.renderOrder = 20
       this.scene.add(sp); this.faultMarks.push(sp)
     }
+    this.markActive()
   }
 
   // ---------- 自动巡检 ----------
@@ -755,25 +759,35 @@ export class TwinWorld {
   stopPatrol() { if (!this.patrol) return; this.patrol = null; const u = this.patrolUnit; this.patrolUnit = null; if (u != null) this.refreshLabel(u) }
 
   // ---------- 主循环 ----------
-  // 帧调度：标签页隐藏时停帧（visibilitychange 恢复）；镜头静止 1.5s 后降到约 10fps（状态闪烁/流向动画仍在走），
+  // 帧调度：标签页隐藏时停帧（visibilitychange 恢复）；镜头静止 1.5s 后：有常驻动画降到约 10fps，无常驻动画则完全停绘（markActive 唤醒），
   // 交互、飞行、巡检时恢复 rAF 满帧；软件渲染固定 220ms
   // T23 性能：按实际帧间隔自动调画质（不猜显卡型号）。只统计交互态（rAF 满帧）的帧，每 45 帧取中位数：
-  // 连续 2 窗 >30ms（低于约 33fps）降一档；连续 8 窗 <20ms 升一档（最多回升 2 次，防止来回跳）。
-  // 档位：0 原画（像素比≤1.25 + 泛光 + 阴影 2048）→ 1 像素比×0.85 → 2 关泛光（直接渲染）、阴影 1024 → 3 像素比×0.7。交互、标签、摄像头、分层展开等功能各档都保留
+  // 连续 3 窗 >30ms（低于约 33fps）降一档；连续 8 窗 <18ms 升一档（最多回升 2 次，防止来回跳）。
+  // 档位（T24）：0 默认（抗锯齿 + 4×MSAA 泛光 + 像素比≤1.5 + 阴影 2048）→ 1 MSAA 降到 2× → 2 关泛光改直出 renderer.render（保留 antialias）、阴影 1024 → 3 像素比×0.75。交互、标签、摄像头、分层展开等功能各档都保留
   sampleFrame(gap) {
     const a = this._fs || (this._fs = [])
     a.push(gap); if (a.length < 45) return
     const m = a.sort((x, y) => x - y)[22]; a.length = 0
-    if (m > 30) { this._fsGood = 0; this._fsBad = (this._fsBad || 0) + 1; if (this._fsBad >= 2) this.setQualityTier((this.qTier || 0) + 1) }
-    else if (m < 20) {
+    if (m > 30) { this._fsGood = 0; this._fsBad = (this._fsBad || 0) + 1; if (this._fsBad >= 3) this.setQualityTier((this.qTier || 0) + 1) }
+    else if (m < 18) {
       this._fsBad = 0; this._fsGood = (this._fsGood || 0) + 1
       if (this._fsGood >= 8 && (this.qTier || 0) > 0 && (this._fsUps || 0) < 2) { this._fsUps = (this._fsUps || 0) + 1; this.setQualityTier(this.qTier - 1) }
     } else { this._fsBad = 0; this._fsGood = 0 }
+  }
+  // T24：离屏缓冲 MSAA 采样数随档位变化（0 档 4 → 1 档 2 → 2 档起不走 composer，释放为 0）。
+  // samples 改动后必须 dispose，three 在下一次渲染时按新采样数重建帧缓冲 / 渲染缓冲（同时释放旧显存）
+  applyMsaa(n) {
+    if (!this.composer || !this._msaa) return
+    const s = n >= 2 ? 0 : n === 1 ? 2 : 4
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt && rt.samples !== s) { rt.samples = s; rt.dispose() }
+    }
   }
   setQualityTier(n) {
     n = Math.max(0, Math.min(3, n | 0)); if (n === (this.qTier || 0)) return
     this.qTier = n; this._fs = []; this._fsBad = 0; this._fsGood = 0
     if (this.bloom) this.bloom.enabled = n < 2
+    this.applyMsaa(n)
     const ms = n >= 2 ? 1024 : 2048, sh = this.sun && this.sun.shadow
     if (sh && sh.mapSize.x !== ms) { sh.mapSize.set(ms, ms); if (sh.map) { sh.map.dispose(); sh.map = null } this.renderer.shadowMap.needsUpdate = true }
     this.resize(); this.markActive()
@@ -786,14 +800,21 @@ export class TwinWorld {
     for (const it of this.items) if (it.obj.userData.animate || (it.ringMat && it.status === 'fault')) return true
     return false
   }
-  markActive() { this._lastActive = performance.now(); this._lbDirty = true }
+  // T24：停绘后的唤醒（重新排一帧 rAF；loop 渲染完该帧后若仍静止会再次入睡）
+  _wake() {
+    if (!this._sleeping || !this.running || this.disposed) return
+    this._sleeping = false; this.clock?.getDelta(); this._raf = requestAnimationFrame(this.loop)
+  }
+  markActive() { this._lastActive = performance.now(); this._lbDirty = true; this._wake() }
   schedule() {
     if (!this.running) return
     if (typeof document !== 'undefined' && document.hidden) { this._paused = true; return }
     const idle = !this.tween && !this.patrol && performance.now() - (this._lastActive || 0) > 1500
-    // T23 性能：静止时有常驻动画约 10fps；连常驻动画都没有时约 4fps
-    const iv = this.lowGpu ? 220 : idle ? (this.hasAnim() ? 100 : 250) : 0
+    // T23 性能：静止时有常驻动画约 10fps；连常驻动画都没有时停绘（T24）
     this.idle = idle
+    // T24：镜头静止且无常驻动画时停止重绘（不再 250ms 空转）；markActive()/_wake() 在所有会改变画面的入口唤醒。lowGpu 路径保持 220ms 原样
+    if (!this.lowGpu && idle && !this.hasAnim()) { this._sleeping = true; return }
+    const iv = this.lowGpu ? 220 : idle ? 100 : 0
     if (iv) this._timer = setTimeout(() => { this._raf = requestAnimationFrame(this.loop) }, iv)
     else this._raf = requestAnimationFrame(this.loop)
   }
