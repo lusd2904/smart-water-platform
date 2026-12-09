@@ -9,6 +9,7 @@
 .sup-ce{display:flex;flex-direction:column;gap:14px;height:100%;min-height:0;min-width:0}
 .sup-ce>.hud-kpis{flex:none}
 .sup-ce>.sup-grid{flex:1;height:auto}
+.sup-fbar{display:flex;align-items:center;gap:10px;flex:none;min-height:36px;min-width:0}
 
 /* ===== 页面布局：A 范式（HudStage 全屏地图 + HudCols 两侧浮层） ===== */
 .sup-map.full{background:var(--hud-bg)}
