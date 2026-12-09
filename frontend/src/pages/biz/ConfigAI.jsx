@@ -9,8 +9,7 @@ import { Chart } from '../../components/ui'
 import { aiApi } from '../ai/api'
 import { CHART_LABEL, dslRows, exportCSV, focusKey, limitMap, rangeText, tm, useEngine, valueCols } from '../ai/common'
 import {
-  useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Empty, Table, Drawer, Input, toast, fmtN, light,
-} from './kit'
+  useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Empty, Table, Drawer, Input, toast, fmtN, light, BizIcon } from './kit'
 
 const GREEN = '#16a34a', RED = '#dc2626', ORANGE = '#d97706', BLUE = '#1677ff'
 const ellip = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
@@ -430,7 +429,7 @@ export function AIPage() {
           onKeyDown={e => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && generate()} />
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '8px 0' }}>
           <span className="biz-muted" style={{ fontSize: 12 }}>大模型输出页面 JSON，组件绑定指标 DSL · Ctrl/⌘+Enter 生成</span>
-          <Btn kind="pri" disabled={busy || !prompt.trim()} onClick={() => generate()}>{busy ? '生成中…' : '✦ 生成页面'}</Btn></div>
+          <Btn kind="pri" icon={busy ? undefined : 'zap'} disabled={busy || !prompt.trim()} onClick={() => generate()}>{busy ? '生成中…' : '生成页面'}</Btn></div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{EXAMPLES.map(x => <Btn key={x} sm disabled={busy} onClick={() => generate(x)}>{x}</Btn>)}</div>
       </Card>
       <Card title="生成结果校验" ext={gen?.checks && <Tag c={okAll ? 'green' : 'red'}>{okAll ? '全部通过' : '存在未通过组件'}</Tag>}>
@@ -439,7 +438,7 @@ export function AIPage() {
             ['布局', `${sp.cols} 列 × ${sp.rows} 行 · ${sp.components.length} 个组件 · 耗时 ${gen.ms} ms`, true]]} />
           <Conf v={gen.confidence} label="生成置信度" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '8px 0' }}>{gen.checks.map(c => <div key={c.id} style={{ display: 'flex', gap: 8, fontSize: 13, lineHeight: 1.6 }}>
-            <b style={{ color: c.ok ? GREEN : RED, flex: 'none' }}>{c.ok ? '✓' : '✗'}</b><span><b style={{ fontWeight: 600 }}>{c.title}</b> <span className="biz-muted">{c.msg}</span></span></div>)}</div>
+            <b style={{ color: c.ok ? GREEN : RED, flex: 'none' }}><BizIcon n={c.ok ? 'checkCircle' : 'xCircle'} s={15} style={{ verticalAlign: '-3px' }} /></b><span><b style={{ fontWeight: 600 }}>{c.title}</b> <span className="biz-muted">{c.msg}</span></span></div>)}</div>
           <div className="biz-alert">每个组件的指标须在语义层登记、厂站须在当前数据权限内，校验通过才取数；页面 JSON 不含 SQL。</div>
         </> : <Desc items={[['已保存页面', gen.saved?.name, true], ['原始描述', gen.prompt, true], ['创建', `${gen.saved?.creator || '--'} · ${tm(gen.saved?.createdAt)}`, true],
           ['说明', '按当前组织视角与数据权限实时取数', true]]} />}
@@ -460,7 +459,7 @@ export function AIPage() {
       <Input value={name} onChange={setName} style={{ width: 240 }} placeholder="页面名称" />
       <Btn sm onClick={() => setShowJson(!showJson)}>{showJson ? '隐藏' : '查看'}页面 JSON</Btn>
       {gen.checks && <Btn sm kind="pri" disabled={!okAll || !name.trim()} onClick={save}>保存页面</Btn>}
-      {msg && <span style={{ color: msg.startsWith('✓') ? GREEN : RED, fontSize: 13 }}>{msg}</span>}
+      {msg && <span style={{ color: msg.startsWith('✓') ? GREEN : RED, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 4 }}>{msg.startsWith('✓') && <BizIcon n="checkCircle" s={14} />}{msg.replace(/^✓ ?/, '')}</span>}
     </> : <PageAbility nav2="页面生成" />}>
       {busy ? <div className="biz-loading" style={{ padding: '80px 0' }}><div style={{ fontSize: 16, color: '#102a4c', marginBottom: 8 }}>正在理解需求并编排组件…</div>
         <div>识别厂站 → 匹配指标语义层 → 选择布局模板 → 生成组件 DSL → 权限校验</div></div>

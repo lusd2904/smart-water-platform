@@ -4,8 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, askText, fmtT, prioTag, woStatusColor,
-} from './kit'
+  Input, Area, Select, PlantSelect, Search, Check, askText, fmtT, prioTag, woStatusColor, BizIcon } from './kit'
 import { Leak, Dispatch } from './OrderOps' // T22-3
 
 export default function Order({ sub }) {
@@ -80,8 +79,8 @@ export function WoDetail({ id, onClose, onChanged }) {
     {!d ? <Loading st={st} /> : <>
       <div className="biz-steps">
         {(d.flow || []).map((n, i) => <div key={n.key} className={'biz-step' + (i < flowIdx ? ' biz-done' : i === flowIdx ? ' biz-cur' : '')}>
-          <div className="biz-step-dot">{i < flowIdx ? '✓' : i + 1}</div>{n.name}<div className="biz-muted" style={{ fontSize: 12 }}>{n.role} · {n.hours}h</div></div>)}
-        <div className={'biz-step' + (w.status === 'done' ? ' biz-done' : '')}><div className="biz-step-dot">{w.status === 'done' ? '✓' : '✔'}</div>结案</div>
+          <div className="biz-step-dot">{i < flowIdx ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n.name}<div className="biz-muted" style={{ fontSize: 12 }}>{n.role} · {n.hours}h</div></div>)}
+        <div className={'biz-step' + (w.status === 'done' ? ' biz-done' : '')}><div className="biz-step-dot">{<BizIcon n="check" s={14} w={2.4} />}</div>结案</div>
       </div>
       <dl className="biz-desc">
         <div className="biz-full"><dt>标题</dt><dd><b>{w.title}</b></dd></div>
@@ -230,7 +229,7 @@ function Overdue() {
         { k: 'op', t: '操作', r: w => can('order.supervise') && <Btn sm kind="danger" disabled={busy} onClick={e => { e.stopPropagation(); supWo(w) }}>督办</Btn> },
       ]} />
     </Card>
-    <Card flush title="超时任务" ext={<a onClick={() => go('/biz/order/tasks?status=overdue')}>任务中心 ›</a>}>
+    <Card flush title="超时任务" ext={<a onClick={() => go('/biz/order/tasks?status=overdue')}>任务中心<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>}>
       <Table rows={d.tasks} empty="没有超时任务" columns={[
         { k: 'title', t: '任务' }, { k: 'kind', t: '类别' }, { k: 'plantName', t: '厂站' }, { k: 'assignee', t: '执行人' },
         { k: 'dueAt', t: '截止', r: t => <span className="biz-over">{fmtT(t.dueAt)}</span> }, { k: 'supervise', t: '已督办', r: t => t.supervise ? `${t.supervise} 次` : '' },

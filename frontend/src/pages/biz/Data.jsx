@@ -6,8 +6,7 @@ import React, { useMemo, useState } from 'react'
 import { http, api } from '../../api'
 import { Chart } from '../../components/ui'
 import {
-  biz, useLoad, useQS, useAct, useBiz, Card, Tag, Btn, Loading, Empty, Table, Pager, Drawer, Select, Search, askText, fmtN, fmtT, light,
-} from './kit'
+  biz, useLoad, useQS, useAct, useBiz, Card, Tag, Btn, Loading, Empty, Table, Pager, Drawer, Select, Search, askText, fmtN, fmtT, light, BizIcon } from './kit'
 
 export default function Data({ sub }) {
   if (sub === 'asset') return <Asset />
@@ -290,7 +289,7 @@ function Asset() {
             { k: 'name', t: '资产名称' }, { k: 'table', t: '物理表', r: r => <code>{r.table}</code> }, { k: 'topic', t: '主题' },
             { k: 'security', t: '分级', r: r => <span style={{ color: SEC_COLOR[r.security] }}>{r.security || '--'}</span> },
             { k: 'rows', t: '记录数', num: true, r: r => big(r.rows) }, { k: 'plantName', t: '厂站' }, { k: 'owner', t: '负责人' },
-            { k: 'op', t: '', r: () => <span className="biz-muted">血缘 ›</span> },
+            { k: 'op', t: '', r: () => <span className="biz-muted">血缘<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></span> },
           ]} />
           <Pager page={page} size={10} total={list.data.total} onChange={setPage} />
         </>}

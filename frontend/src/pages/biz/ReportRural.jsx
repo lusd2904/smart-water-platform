@@ -5,8 +5,7 @@
 import React, { useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Modal, Field,
-  Input, Select, PlantSelect, Search, toast, fmtN, fmtT, today,
-} from './kit'
+  Input, Select, PlantSelect, Search, toast, fmtN, fmtT, today, BizIcon } from './kit'
 
 const SIZE = 20
 const ts = t => { if (!t) return '--'; const d = new Date(t); return isNaN(d) || d.getFullYear() < 1971 ? '--' : fmtT(t) }
@@ -76,7 +75,7 @@ export function Rural() {
         <Pager page={page} size={SIZE} total={d.total} onChange={setPage} />
       </>}
     </Card>
-    <div className="biz-muted">单位 mg/L。农污站运行态势与出水趋势在驾驶舱「排水 › 农村污水」查看 <a href="/drainage/rural">进入驾驶舱 ›</a></div>
+    <div className="biz-muted">单位 mg/L。农污站运行态势与出水趋势在驾驶舱「排水 › 农村污水」查看 <a href="/drainage/rural">进入驾驶舱<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a></div>
     {adding && <SampleCreate meta={meta.data} onClose={() => setAdding(false)} onDone={x => { setAdding(false); list.reload(); toast.ok(`已登记，判定${x.pass ? '合格' : '不合格'}`) }} />}
   </>
 }

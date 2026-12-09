@@ -3,8 +3,7 @@
 import React, { useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, askText, fmtN, fmtT,
-} from './kit'
+  Input, Area, Select, PlantSelect, Search, askText, fmtN, fmtT, BizIcon } from './kit'
 
 export default function Safety({ sub }) {
   if (sub === 'permits') return <Permits />
@@ -101,7 +100,7 @@ function HazardDrawer({ id, src, onClose, onChanged }) {
   </>}>
     {!x ? <Loading st={st} /> : <>
       <div className="biz-steps">{x.steps.map((n, i) => <div key={n} className={'biz-step' + (i < cur || x.closed ? ' biz-done' : i === cur ? ' biz-cur' : '')}>
-        <div className="biz-step-dot">{i < cur || x.closed ? '✓' : i + 1}</div>{n}</div>)}</div>
+        <div className="biz-step-dot">{i < cur || x.closed ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n}</div>)}</div>
       {x.overdue && <div className="biz-alert biz-err">已超过整改期限 {fmtD(x.deadline)}，请尽快整改并提交验收。</div>}
       <dl className="biz-desc">
         <div className="biz-full"><dt>隐患</dt><dd><b>{x.title}</b></dd></div>

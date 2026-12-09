@@ -4,7 +4,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { biz, useLoad, useQS, useAct, Card, Tag, Btn, Loading, Empty, Modal, Field, Select, Area, PlantSelect, Search, Check,
-  askText, fmtT, prioTag, woStatusColor } from '../kit'
+  askText, fmtT, prioTag, woStatusColor, BizIcon } from '../kit'
 import './work.css'
 
 const COLS = [['draft', '待确认'], ['pending', '待接单'], ['processing', '处理中'], ['review', '待审核'], ['done', '已结案']]
@@ -41,7 +41,7 @@ export default function Board() {
         <div className={'bw-kb-hd bw-c-' + (woStatusColor[k] || 'gray')}><span>{n}</span><span className="biz-badge">{cnt}</span></div>
         <div className="bw-kb-bd">
           {!cards.length ? <Empty text="无" /> : cards.map(w => <WoCard key={w.id} w={w} busy={busy} onAct={a => act(w, a)} onOpen={() => open(w)} />)}
-          {cnt > cards.length && <div className="biz-muted bw-more">仅显示 {cards.length} / {cnt} 条，<a onClick={() => go(`/biz/order/workorders?status=${k}`)}>到工单中心查看 ›</a></div>}
+          {cnt > cards.length && <div className="biz-muted bw-more">仅显示 {cards.length} / {cnt} 条，<a onClick={() => go(`/biz/order/workorders?status=${k}`)}>到工单中心查看<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a></div>}
         </div>
       </div>
     })}</div>}

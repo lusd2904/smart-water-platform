@@ -1,8 +1,14 @@
 // T17 业务办理端公共层：接口封装、身份/权限上下文、浅色组件（表格、分页、弹窗、表单、提示、图表配置）
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+// T23 kit 2.0（Clean Azure & Aqua Light）：外观按设计稿 02 业务系统规范升级，原有导出与 props 全部向后兼容；
+//   新增 BizIcon / Spark / Kpi / BizChart / FilterBar / SlaBadge / Steps / Stars / useEsc，
+//   Table 加 loading 骨架、数值右对齐、右侧固定操作列、空态行动按钮；Drawer / Modal 支持 Esc 关闭与 dirty 离开确认；
+//   Btn 支持 icon / loading，并把旧写法里的字符图标（「+ 新建」「下一页 ›」「‹ 上一周」「清除 ×」「↻」「↑」「↓」）自动换成 SVG。
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { http, api } from '../../api'
 import { useApp } from '../../ctx'
+import Icon, { PATHS } from '../../components/hud/Icon'
+import { Chart } from '../../components/ui'
 
 // ---------------------------------------------------------------- 接口
 export const biz = {
@@ -67,6 +73,47 @@ export function useQS() {
   return [get, set]
 }
 
+// ---------------------------------------------------------------- 图标
+// 优先用公共 components/hud/Icon.jsx 的 PATHS；公共库没有的少量图标在这里私有补齐（不改公共 Icon.jsx）
+const PRIV = {
+  star: '<path d="M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.3L12 17.3l-5.7 3 1.1-6.3L2.8 9.5l6.4-.9z"/>',
+  arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  message: '<path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-6.2A8 8 0 1 1 21 12z"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
+  checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.8-5.2"/>',
+  xCircle: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
+  loader: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+  corner: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+}
+export function BizIcon({ n, s = 16, c = 'currentColor', w = 1.8, fill, style, className, title }) {
+  if (!PRIV[n]) return <Icon n={n} s={s} c={c} w={w} style={style} className={className} title={title} />
+  return <svg width={s} height={s} viewBox="0 0 24 24" fill={fill || 'none'} stroke={c} strokeWidth={w}
+    strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none', ...style }} className={className}
+    aria-hidden={title ? undefined : true} role={title ? 'img' : undefined}
+    dangerouslySetInnerHTML={{ __html: (title ? `<title>${title}</title>` : '') + PRIV[n] }} />
+}
+export const hasIcon = n => !!(PRIV[n] || PATHS[n])
+
+// ---------------------------------------------------------------- Esc 栈：只关最上层的抽屉/弹窗/面板
+const escStack = []
+let escBound = false
+export function useEsc(fn, on = true) {
+  const ref = useRef(fn); ref.current = fn
+  useEffect(() => {
+    if (!on) return
+    if (!escBound) {
+      escBound = true
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' || !escStack.length) return
+        e.preventDefault(); escStack[escStack.length - 1].current?.()
+      })
+    }
+    escStack.push(ref)
+    return () => { const i = escStack.lastIndexOf(ref); if (i >= 0) escStack.splice(i, 1) }
+  }, [on])
+}
+
 // ---------------------------------------------------------------- 提示
 const toastSubs = new Set()
 export const toast = { ok: m => toastSubs.forEach(f => f({ m, err: false })), err: m => toastSubs.forEach(f => f({ m, err: true })) }
@@ -80,7 +127,8 @@ export function ToastHost() {
     }
     toastSubs.add(f); return () => toastSubs.delete(f)
   }, [])
-  return <div className="biz-toast-box">{list.map(t => <div key={t.id} className={'biz-toast' + (t.err ? ' biz-err' : '')}>{t.m}</div>)}</div>
+  return <div className="biz-toast-box">{list.map(t => <div key={t.id} className={'biz-toast' + (t.err ? ' biz-err' : '')}>
+    <BizIcon n={t.err ? 'xCircle' : 'checkCircle'} s={16} />{t.m}</div>)}</div>
 }
 // 写操作统一包装：busy 防重复提交，成功提示，失败弹错
 export function useAct() {
@@ -94,66 +142,167 @@ export function useAct() {
 }
 
 // ---------------------------------------------------------------- 基础组件
-export function Card({ title, ext, children, flush, style }) {
-  return <div className="biz-card" style={style}>
-    {(title || ext) && <div className="biz-card-hd"><h3>{title}</h3>{ext && <div className="biz-ext">{ext}</div>}</div>}
-    <div className={'biz-card-bd' + (flush ? ' biz-flush' : '')}>{children}</div>
+// 卡片：title / ext 兼容旧用法；2.0 增加 icon（标题前图标）、sub（标题后灰字）、className、bodyStyle
+export function Card({ title, ext, children, flush, style, icon, sub, className, bodyStyle }) {
+  return <div className={'biz-card' + (className ? ' ' + className : '')} style={style}>
+    {(title || ext) && <div className="biz-card-hd">
+      <h3>{icon && <BizIcon n={icon} s={16} />}{title}</h3>{sub && <span className="biz-card-sub">{sub}</span>}
+      {ext && <div className="biz-ext">{ext}</div>}</div>}
+    <div className={'biz-card-bd' + (flush ? ' biz-flush' : '')} style={bodyStyle}>{children}</div>
   </div>
 }
-export function Stat({ k, v, unit, onClick, color }) {
-  return <div className={'biz-stat' + (onClick ? ' biz-click' : '')} onClick={onClick}>
-    <div className="biz-stat-k">{k}</div>
-    <div className="biz-stat-v" style={color ? { color } : null}>{v ?? '--'}{unit && <small>{unit}</small>}</div>
+
+// 迷你趋势折线（不依赖 ECharts）；data 为数值数组
+export function Spark({ data, color = '#1677ff', w = 96, h = 34 }) {
+  const vs = (data || []).map(Number).filter(v => !isNaN(v))
+  if (vs.length < 2) return null
+  const mx = Math.max(...vs), mn = Math.min(...vs), sp = mx - mn || 1
+  const pts = vs.map((v, i) => [i * (w - 4) / (vs.length - 1) + 2, h - 3 - (v - mn) / sp * (h - 8)])
+  const line = pts.map(p => p.map(x => x.toFixed(1)).join(',')).join(' ')
+  const last = pts[pts.length - 1]
+  return <svg className="biz-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden>
+    <polygon points={`2,${h} ${line} ${w - 2},${h}`} fill={color} fillOpacity=".1" />
+    <polyline points={line} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
+    <circle cx={last[0]} cy={last[1]} r="2.6" fill="#fff" stroke={color} strokeWidth="1.6" />
+  </svg>
+}
+
+const TONE = {
+  blue: ['#eff6ff', '#1677ff'], aqua: ['#ecfeff', '#0891b2'], green: ['#ecfdf5', '#10b981'], orange: ['#fffbeb', '#d97706'],
+  red: ['#fef2f2', '#ef4444'], purple: ['#f5f3ff', '#7c3aed'], gray: ['#f1f5f9', '#64748b'],
+}
+// 统计卡 / KPI 卡：k v unit onClick color 兼容旧用法；2.0 增加 icon、tone、sub、spark（数组）
+export function Stat({ k, v, unit, onClick, color, icon, tone, sub, spark }) {
+  const [bg, fg] = TONE[tone] || TONE.blue
+  return <div className={'biz-stat' + (onClick ? ' biz-click' : '') + (icon || spark ? ' biz-stat-lg' : '')} onClick={onClick}>
+    <div className="biz-stat-top"><span className="biz-stat-k">{k}</span>
+      {icon && <span className="biz-stat-ico" style={{ background: bg, color: fg }}><BizIcon n={icon} s={17} /></span>}</div>
+    <div className="biz-stat-mid">
+      <div style={{ minWidth: 0 }}>
+        <div className="biz-stat-v" style={color ? { color } : null}>{v ?? '--'}{unit && <small>{unit}</small>}</div>
+        {sub && <div className="biz-stat-sub">{sub}</div>}
+      </div>
+      {spark && <Spark data={spark} color={color || fg} />}
+    </div>
   </div>
 }
-export function Tag({ c = 'blue', children }) { return <span className={'biz-tag ' + c}>{children}</span> }
-export function Btn({ kind, sm, children, ...p }) {
-  const cls = ['biz-btn', kind && 'biz-' + kind, sm && 'biz-sm'].filter(Boolean).join(' ')
-  return <button type="button" className={cls} {...p}>{children}</button>
+export const Kpi = Stat
+
+// 语义胶囊：c = green|blue|orange|red|purple|gray；2.0 增加 dot（前置圆点）、icon
+export function Tag({ c = 'blue', children, dot, icon, title }) {
+  return <span className={'biz-tag ' + c} title={title}>{dot && <i className="biz-tag-dot" />}{icon && <BizIcon n={icon} s={12} w={2} />}{children}</span>
 }
+
+// 旧代码里的字符图标 → SVG（只处理首尾的固定写法，其余文字原样保留）
+const HEAD = [['+ ', 'plus'], ['‹ ', 'chevLeft'], ['↻ ', 'refresh']]
+const TAIL = [[' ›', 'chevRight'], [' ×', 'x']]
+const ONLY = { '×': 'x', '↑': 'chevUp', '↓': 'chevDown', '↻': 'refresh', '›': 'chevRight', '‹': 'chevLeft' }
+function glyph(children) {
+  if (typeof children === 'string' && ONLY[children.trim()]) return [ONLY[children.trim()], null, null]
+  const arr = Array.isArray(children) ? [...children] : [children]
+  let pre = null, post = null
+  if (typeof arr[0] === 'string') {
+    const h = HEAD.find(([g]) => arr[0].startsWith(g))
+    if (h) { pre = h[1]; arr[0] = arr[0].slice(h[0].length) }
+  }
+  const li = arr.length - 1
+  if (typeof arr[li] === 'string') {
+    const t = TAIL.find(([g]) => arr[li].endsWith(g))
+    if (t) { post = t[1]; arr[li] = arr[li].slice(0, -t[0].length) }
+  }
+  return [pre, pre || post ? (Array.isArray(children) ? arr : arr[0]) : children, post]
+}
+// 按钮：kind = pri|danger|ok|link|soft，sm 小号；2.0 增加 icon（图标名）、loading（转圈并锁定）
+export function Btn({ kind, sm, children, icon, loading, disabled, className, ...p }) {
+  const cls = ['biz-btn', kind && 'biz-' + kind, sm && 'biz-sm', className].filter(Boolean).join(' ')
+  const [pre, body, post] = glyph(children)
+  const ic = loading ? 'loader' : icon || pre
+  const s = sm ? 13 : 15
+  return <button type="button" className={cls + (body == null || body === '' ? ' biz-btn-ic' : '')} disabled={disabled || loading} {...p}>
+    {ic && <BizIcon n={ic} s={s} w={2} className={loading ? 'biz-spin' : undefined} />}{body}{post && <BizIcon n={post} s={s} w={2} />}
+  </button>
+}
+
 export function Loading({ st }) {
   if (st?.error && !st.data) return <div className="biz-alert biz-err">加载失败：{st.error}</div>
-  return <div className="biz-loading">加载中…</div>
+  return <div className="biz-loading"><BizIcon n="loader" s={18} w={2.2} className="biz-spin" />加载中…</div>
 }
-export function Empty({ text = '暂无数据' }) { return <div className="biz-empty">{text}</div> }
+// 空态：text 兼容旧用法；2.0 增加 icon、sub、act（行动引导按钮，如「+ 立即新建」）
+export function Empty({ text = '暂无数据', icon = 'inbox', sub, act }) {
+  return <div className="biz-empty">
+    <span className="biz-empty-ic"><BizIcon n={icon} s={22} /></span>
+    <div className="biz-empty-t">{text}</div>{sub && <div className="biz-empty-s">{sub}</div>}{act && <div className="biz-empty-a">{act}</div>}
+  </div>
+}
 
+// 标签页：items [{k, n, c}]，c 为计数徽章
 export function Tabs({ items, value, onChange }) {
   return <div className="biz-tabs">{items.map(t => <div key={t.k} className={'biz-tab' + (t.k === value ? ' biz-on' : '')} onClick={() => onChange(t.k)}>
-    {t.n}{t.c ? <span className="biz-badge" style={{ marginLeft: 6 }}>{t.c}</span> : null}</div>)}</div>
+    {t.icon && <BizIcon n={t.icon} s={15} />}{t.n}{t.c ? <span className="biz-tab-cnt">{t.c}</span> : null}</div>)}</div>
 }
 
-// Table：columns [{k, t, w, num, r:(row)=>node}]
-export function Table({ columns, rows, onRow, rowKey = 'id', selected, rowClass, empty }) {
-  return <div className="biz-table-wrap"><table className="biz-table">
-    <thead><tr>{columns.map(c => <th key={c.k || c.t} style={{ width: c.w, textAlign: c.num ? 'right' : undefined }}>{c.t}</th>)}</tr></thead>
-    <tbody>{(rows || []).map((r, i) => <tr key={r[rowKey] ?? i} onClick={onRow ? () => onRow(r) : undefined}
+// Table：columns [{k, t, w, num, r:(row)=>node, fixed:'right', align}]
+//   num 列右对齐 + 等宽数字；k === 'op' 或 fixed === 'right' 的列在窄屏横向滚动时固定在右侧
+//   2.0 增加 loading（无数据时显示骨架行）、emptyAct（空态行动按钮）、maxH（限高后表头吸顶）
+export function Table({ columns, rows, onRow, rowKey = 'id', selected, rowClass, empty, emptyAct, loading, maxH }) {
+  const fix = c => c.fixed === 'right' || c.k === 'op'
+  const cls = c => [c.num ? 'biz-num' : c.align === 'center' ? 'biz-ctr' : '', fix(c) ? 'biz-fix-r' : ''].filter(Boolean).join(' ') || undefined
+  const skel = loading && !rows?.length
+  return <div className={'biz-table-wrap' + (maxH ? ' biz-table-scroll' : '')} style={maxH ? { maxHeight: maxH } : null}><table className="biz-table">
+    <thead><tr>{columns.map(c => <th key={c.k || c.t} className={cls(c)} style={{ width: c.w, textAlign: c.num ? 'right' : undefined }}>{c.t}</th>)}</tr></thead>
+    <tbody>{skel ? [0, 1, 2, 3, 4].map(i => <tr key={'sk' + i} className="biz-skel-row">{columns.map(c => <td key={c.k || c.t}><i className="biz-skel" /></td>)}</tr>)
+      : (rows || []).map((r, i) => <tr key={r[rowKey] ?? i} onClick={onRow ? () => onRow(r) : undefined}
       className={[onRow && 'biz-row-click', selected != null && r[rowKey] === selected && 'biz-row-on', rowClass?.(r)].filter(Boolean).join(' ')}>
-      {columns.map(c => <td key={c.k || c.t} className={c.num ? 'biz-num' : undefined}>{c.r ? c.r(r) : (r[c.k] ?? '')}</td>)}
+      {columns.map(c => <td key={c.k || c.t} className={cls(c)}>{c.r ? c.r(r) : (r[c.k] ?? '')}</td>)}
     </tr>)}</tbody>
-  </table>{!rows?.length && <Empty text={empty} />}</div>
+  </table>{!skel && !rows?.length && <Empty text={empty} act={emptyAct} />}</div>
+}
+
+// 分页：右对齐，带页码；page 从 1 开始
+function pageList(p, n) {
+  if (n <= 7) return Array.from({ length: n }, (_, i) => i + 1)
+  const s = new Set([1, n, p - 1, p, p + 1].filter(x => x >= 1 && x <= n))
+  const a = [...s].sort((x, y) => x - y), r = []
+  a.forEach((x, i) => { if (i && x - a[i - 1] > 1) r.push('…' + x); r.push(x) })
+  return r
 }
 export function Pager({ page, size, total, onChange }) {
   const pages = Math.max(1, Math.ceil((total || 0) / size))
-  return <div className="biz-pager">共 {total || 0} 条
-    <Btn sm disabled={page <= 1} onClick={() => onChange(page - 1)}>上一页</Btn>
-    <span>{page} / {pages}</span>
-    <Btn sm disabled={page >= pages} onClick={() => onChange(page + 1)}>下一页</Btn>
+  return <div className="biz-pager"><span className="biz-pager-t">共 <b>{total || 0}</b> 条</span>
+    <Btn sm icon="chevLeft" disabled={page <= 1} onClick={() => onChange(page - 1)} title="上一页" />
+    {pageList(page, pages).map(x => typeof x === 'string' ? <span key={x} className="biz-pager-gap">…</span>
+      : <button type="button" key={x} className={'biz-pager-n' + (x === page ? ' biz-on' : '')} onClick={() => x !== page && onChange(x)}>{x}</button>)}
+    <Btn sm icon="chevRight" disabled={page >= pages} onClick={() => onChange(page + 1)} title="下一页" />
   </div>
 }
 
-export function Drawer({ title, onClose, children, footer, width = 640 }) {
-  return <div className="biz-mask" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-    <div className="biz-drawer" style={{ width }}>
-      <div className="biz-dlg-hd">{title}<span className="biz-x" onClick={onClose}>×</span></div>
+// 抽屉 / 弹窗：Esc 关闭最上层；dirty 为真时关闭前二次确认（未保存表单离开提醒）
+function useGuardClose(onClose, dirty) {
+  return useCallback(() => {
+    if (dirty && !window.confirm('有未保存的修改，确定关闭吗？')) return
+    onClose && onClose()
+  }, [onClose, dirty])
+}
+export function Drawer({ title, onClose, children, footer, width = 640, dirty, sub, ext }) {
+  const close = useGuardClose(onClose, dirty)
+  useEsc(close)
+  return <div className="biz-mask" onMouseDown={e => e.target === e.currentTarget && close()}>
+    <div className="biz-drawer" style={{ width }} role="dialog" aria-modal="true">
+      <div className="biz-dlg-hd"><div className="biz-dlg-tt">{title}{sub && <div className="biz-dlg-sub">{sub}</div>}</div>
+        {ext && <div className="biz-dlg-ext">{ext}</div>}
+        <button type="button" className="biz-x" onClick={close} title="关闭（Esc）"><BizIcon n="x" s={18} /></button></div>
       <div className="biz-dlg-bd">{children}</div>
       {footer && <div className="biz-dlg-ft">{footer}</div>}
     </div>
   </div>
 }
-export function Modal({ title, onClose, children, footer, width = 560 }) {
-  return <div className="biz-mask biz-center" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-    <div className="biz-modal" style={{ width }}>
-      <div className="biz-dlg-hd">{title}<span className="biz-x" onClick={onClose}>×</span></div>
+export function Modal({ title, onClose, children, footer, width = 560, dirty }) {
+  const close = useGuardClose(onClose, dirty)
+  useEsc(close)
+  return <div className="biz-mask biz-center" onMouseDown={e => e.target === e.currentTarget && close()}>
+    <div className="biz-modal" style={{ width }} role="dialog" aria-modal="true">
+      <div className="biz-dlg-hd"><div className="biz-dlg-tt">{title}</div>
+        <button type="button" className="biz-x" onClick={close} title="关闭（Esc）"><BizIcon n="x" s={18} /></button></div>
       <div className="biz-dlg-bd">{children}</div>
       {footer && <div className="biz-dlg-ft">{footer}</div>}
     </div>
@@ -208,8 +357,55 @@ export function PlantSelect({ value, onChange, all = '全部厂站', plants }) {
 export function Search({ value, onChange, placeholder = '关键字' }) {
   const [v, setV] = useState(value || '')
   useEffect(() => setV(value || ''), [value])
-  return <input className="biz-in" style={{ width: 180 }} placeholder={placeholder + '，回车搜索'} value={v}
-    onChange={e => setV(e.target.value)} onKeyDown={e => e.key === 'Enter' && onChange(v.trim())} onBlur={() => v.trim() !== (value || '') && onChange(v.trim())} />
+  return <span className="biz-search"><BizIcon n="search" s={14} />
+    <input className="biz-in" style={{ width: 200 }} placeholder={placeholder + '，回车搜索'} value={v}
+      onChange={e => setV(e.target.value)} onKeyDown={e => e.key === 'Enter' && onChange(v.trim())} onBlur={() => v.trim() !== (value || '') && onChange(v.trim())} /></span>
+}
+
+// 紧凑筛选工具栏：左侧 children（下拉、搜索），右侧 right（刷新 / 导出 / + 新建）
+export function FilterBar({ children, right, style, className }) {
+  return <div className={'biz-bar biz-filter' + (className ? ' ' + className : '')} style={style}>
+    {children}{right && <><span className="biz-sp" />{right}</>}
+  </div>
+}
+
+// SLA 剩余 / 超时胶囊：dueAt 为截止时间（每分钟刷新）；没有 dueAt 时只按 overdue 显示「已超时」；done 显示已完成
+const dur = ms => {
+  const m = Math.max(1, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), mm = m % 60
+  return d ? `${d} 天 ${h}h` : h ? `${h}h ${mm}m` : `${mm}m`
+}
+export function SlaBadge({ dueAt, overdue, done, warnHours = 4, text }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { if (!dueAt || done) return; const t = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(t) }, [dueAt, done])
+  if (done) return <span className="biz-sla biz-norm">已完成</span>
+  const due = dueAt ? new Date(dueAt).getTime() : NaN
+  if (!isNaN(due)) {
+    const diff = due - now
+    if (diff < 0) return <span className="biz-sla biz-over" title={'截止 ' + fmtT(dueAt)}>已超时 {dur(-diff)}</span>
+    const d = new Date(due), td = new Date(now)
+    if (diff < warnHours * 3600000) return <span className="biz-sla" title={'截止 ' + fmtT(dueAt)}>剩余 {dur(diff)}</span>
+    const same = d.toDateString() === td.toDateString()
+    return <span className="biz-sla biz-norm" title={'截止 ' + fmtT(dueAt)}>{same ? `今日 ${pad(d.getHours())}:${pad(d.getMinutes())} 截止` : `剩余 ${dur(diff)}`}</span>
+  }
+  if (overdue) return <span className="biz-sla biz-over">已超时</span>
+  return text ? <span className="biz-sla biz-norm">{text}</span> : null
+}
+
+// 水平步骤条：items [{n, sub}] 或字符串数组；cur 为当前节点下标，finished 为全部完成
+export function Steps({ items, cur = 0, finished }) {
+  return <div className="biz-steps">{(items || []).map((x, i) => {
+    const it = typeof x === 'object' ? x : { n: x }
+    const done = finished || i < cur, on = !finished && i === cur
+    return <div key={i} className={'biz-step' + (done ? ' biz-done' : on ? ' biz-cur' : '')}>
+      <div className="biz-step-dot">{done ? <BizIcon n="check" s={14} w={2.6} /> : i + 1}</div>{it.n}
+      {it.sub && <div className="biz-muted" style={{ fontSize: 12 }}>{it.sub}</div>}</div>
+  })}</div>
+}
+// 评级星：n 颗实心 + (max - n) 颗空心
+export function Stars({ n = 0, max = 5, s = 14 }) {
+  const k = Math.max(0, Math.min(max, Math.round(Number(n) || 0)))
+  return <span className="biz-stars" title={`${k} / ${max}`}>{Array.from({ length: max }, (_, i) =>
+    <BizIcon key={i} n="star" s={s} w={1.6} c={i < k ? '#f59e0b' : '#cbd5e1'} fill={i < k ? '#f59e0b' : 'none'} />)}</span>
 }
 
 // 简单表单状态
@@ -236,17 +432,31 @@ export const prioName = { 1: '紧急', 2: '重要', 3: '一般' }
 export const prioTag = p => <Tag c={p === 1 ? 'red' : p === 2 ? 'orange' : 'gray'}>{prioName[p] || '一般'}</Tag>
 export const woStatusColor = { draft: 'gray', pending: 'orange', processing: 'blue', review: 'purple', done: 'green' }
 
-// ---------------------------------------------------------------- 浅色图表配置（覆盖 ui.jsx Chart 的深色默认值）
-const lightAxis = { axisLine: { lineStyle: { color: '#c9d3df' } }, axisLabel: { color: '#5b6b80' }, splitLine: { lineStyle: { color: '#eef2f6' } }, nameTextStyle: { color: '#5b6b80' } }
+// ---------------------------------------------------------------- 浅色图表（覆盖 ui.jsx Chart 的深色默认值）
+// 设计稿色盘：清透蓝 / 青 / 绿 / 琥珀 / 紫 / 红，网格线 #eef2f6、轴线 #cbd5e1、文字 #64748b
+export const BIZ_COLORS = ['#1677ff', '#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#14b8a6', '#6366f1']
+const lightAxis = {
+  axisLine: { lineStyle: { color: '#cbd5e1' } }, axisTick: { show: false }, axisLabel: { color: '#64748b' },
+  splitLine: { lineStyle: { color: '#eef2f6' } }, nameTextStyle: { color: '#64748b' },
+}
 export function light(o) {
+  o = o || {}
   const ax = a => a && (Array.isArray(a) ? a : [a]).map(x => ({ ...lightAxis, ...x }))
   return {
-    color: ['#1677ff', '#13c2c2', '#52c41a', '#faad14', '#f5222d', '#722ed1', '#fa8c16', '#2f54eb'],
-    textStyle: { color: '#4b5b70' },
-    tooltip: { trigger: 'axis', backgroundColor: '#fff', borderColor: '#e5eaf0', textStyle: { color: '#1f2d3d' }, extraCssText: 'box-shadow:0 4px 12px rgba(0,0,0,.12)' },
-    legend: { textStyle: { color: '#4b5b70' }, top: 0, right: 10, itemWidth: 12, itemHeight: 8 },
+    color: BIZ_COLORS,
+    textStyle: { color: '#475569', fontFamily: '"PingFang SC","Microsoft YaHei",sans-serif' },
+    tooltip: { trigger: 'axis', backgroundColor: '#fff', borderColor: '#e6ecf5', borderWidth: 1, padding: [8, 12], textStyle: { color: '#0f172a', fontSize: 12 },
+      extraCssText: 'border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.10);',
+      axisPointer: { lineStyle: { color: '#94a3b8' }, shadowStyle: { color: 'rgba(22,119,255,.06)' } } },
+    legend: { textStyle: { color: '#475569' }, top: 0, right: 10, itemWidth: 12, itemHeight: 8, icon: 'roundRect' },
     grid: { left: 50, right: 20, top: 34, bottom: 28 },
     ...o,
     xAxis: ax(o.xAxis), yAxis: ax(o.yAxis),
   }
+}
+// 浅色 ECharts 封装：<BizChart option={...} height={280} />（option 按 light() 补齐浅色默认值）
+export function BizChart({ option, height = 280, onClick, style }) {
+  const o = useMemo(() => option ? light(option) : null, [option])
+  if (!o) return <div className="biz-chart" style={{ height, ...style }}><Empty text="暂无图表数据" icon="chart" /></div>
+  return <div className="biz-chart" style={{ height, ...style }}><Chart option={o} onClick={onClick} /></div>
 }
