@@ -109,7 +109,23 @@ var bizButtons = []bizBtnDef{
 	{"system.user.edit", "用户管理", "system", ""},
 	{"system.role.edit", "角色权限配置", "system", ""},
 	{"system.audit.view", "安全审计查看", "system", "group"},
+	// T22-2 设备资产 / 安全应急 / 人员（已有库由 bizMigrateT22_2 按默认矩阵追加）
+	{"equip.spare.txn", "备件出入库登记", "equip", ""},
+	{"equip.inspect.edit", "巡检计划启停", "equip", ""},
+	{"equip.inspect.towo", "巡检异常转工单", "equip", ""},
+	{"safety.hazard.handle", "隐患整改流转", "safety", ""},
+	{"safety.hazard.accept", "隐患验收/退回", "safety", ""},
+	{"safety.permit.approve", "作业票审批/关闭", "safety", ""},
+	{"safety.chemical.edit", "危化品盘点", "safety", ""},
+	{"safety.levee.report", "堤防险情上报", "safety", ""},
+	{"safety.levee.handle", "堤防险情处置", "safety", ""},
+	{"safety.levee.close", "堤防险情销号", "safety", "region"},
+	{"assess.staff.edit", "证书复审换证登记", "assess", ""},
 }
+
+// T22-2 新增按钮码：已有库的 biz_role_perms 行由 bizMigrateT22_2 按默认矩阵一次性追加
+var bizButtonsT22_2 = []string{"equip.spare.txn", "equip.inspect.edit", "equip.inspect.towo", "safety.hazard.handle", "safety.hazard.accept",
+	"safety.permit.approve", "safety.chemical.edit", "safety.levee.report", "safety.levee.handle", "safety.levee.close", "assess.staff.edit"}
 
 var bizScopes = []bizMenuDef{{"subtree", "本组织及下级"}, {"self", "仅本人经办"}}
 
@@ -123,14 +139,18 @@ var bizDefaultPerms = map[string]bizPermDef{
 	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{"*"}, "subtree"},
 	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
-		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view"}, "subtree"},
+		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
+		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit"}, "subtree"},
 	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
-		"material.item.edit", "material.txn", "material.purchase.apply"}, "subtree"},
+		"material.item.edit", "material.txn", "material.purchase.apply",
+		"equip.spare.txn", "equip.inspect.edit", "equip.inspect.towo", "safety.hazard.handle", "safety.hazard.accept", "safety.permit.approve",
+		"safety.chemical.edit", "safety.levee.report", "safety.levee.handle", "assess.staff.edit"}, "subtree"},
 	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
-		"order.create", "order.handle", "order.comment", "task.done", "material.txn"}, "self"},
+		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
+		"equip.spare.txn", "equip.inspect.towo", "safety.hazard.handle", "safety.levee.report"}, "self"},
 }
 
 // ---------------------------------------------------------------- 表
@@ -503,6 +523,8 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	h.bizRegMaterial(b.Group("/material", bizMenuGuard("material")))
 	h.bizRegAssess(b.Group("/assess", bizMenuGuard("assess")))
 	h.bizRegConfig(b.Group("/config", bizMenuGuard("config")))
+	h.bizRegEquip(b.Group("/equip", bizMenuGuard("equip")))    // T22-2 ext_biz_equip.go
+	h.bizRegSafety(b.Group("/safety", bizMenuGuard("safety"))) // T22-2 ext_biz_safety.go
 
 	s := b.Group("/system", bizMenuGuard("system"))
 	bizR(s, "GET", "/users", "用户列表", h.bizUsers)
@@ -518,6 +540,49 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	} else if ok {
 		fmt.Println("biz migrate: t22 menus applied")
 	}
+	if ok, err := h.bizMigrateT22_2(); err != nil {
+		fmt.Println("biz migrate t22_2:", err)
+	} else if ok {
+		fmt.Println("biz migrate: t22_2 buttons applied")
+	}
+}
+
+// bizMigrateT22_2 已有库一次性追加 T22-2 新按钮码：每个角色行只追加默认矩阵里有、该行还没有的 bizButtonsT22_2，
+// 不删、不改其他按钮；buttons 为 * 的行不动；sw_migrations 标记 t22_2_biz_buttons，之后人工去掉的按钮不会被加回。
+func (h *H) bizMigrateT22_2() (bool, error) {
+	return h.migrateOnce("t22_2_biz_buttons", func(tx *gorm.DB) error {
+		var rows []BizRolePerm
+		if err := tx.Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			d, ok := bizDefaultPerms[r.RoleCode]
+			if !ok || strings.TrimSpace(r.Buttons) == "*" {
+				continue
+			}
+			have, want := map[string]bool{}, map[string]bool{}
+			bs := bizSplit(r.Buttons)
+			for _, x := range bs {
+				have[x] = true
+			}
+			for _, x := range d.buttons {
+				want[x] = true
+			}
+			added := false
+			for _, x := range bizButtonsT22_2 {
+				if want[x] && !have[x] {
+					bs, have[x], added = append(bs, x), true, true
+				}
+			}
+			if !added {
+				continue
+			}
+			if err := tx.Model(&BizRolePerm{}).Where("id = ?", r.ID).Update("buttons", strings.Join(bs, ",")).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // bizMigrateT22 已有库一次性追加 T22 新菜单组：每个角色行只追加默认矩阵里有、该行还没有的新组，

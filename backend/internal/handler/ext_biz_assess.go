@@ -163,6 +163,7 @@ func (h *H) bizRegAssess(g *gin.RouterGroup) {
 	bizR(g, "GET", "/scores/trend", "考核得分趋势", h.bizScoreTrend)
 	bizR(g, "GET", "/scores/:id", "考核评分详情", h.bizScoreDetail)
 	bizR(g, "POST", "/scores", "月度考核评分", bizNeed("assess.score"), h.bizScoreSave)
+	h.bizRegAssessStaff(g) // T22-2 人员档案 / 班组排班 / 证书管理（ext_biz_assess_staff.go）
 	h.bizSeedAssess()
 }
 
