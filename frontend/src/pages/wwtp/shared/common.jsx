@@ -34,7 +34,7 @@ export function RangeTabs({ value, onChange, ranges = RANGES }) {
 }
 
 export function NoPlant() {
-  return <div className="empty" style={{ paddingTop: 200 }}>当前组织视角下没有污水厂，请在右上角切换组织</div>
+  return <div className="hud-empty" style={{ height: '100%' }}>当前组织视角下没有污水厂，请在右上角切换组织</div>
 }
 
 // 指标查询结果 → { dims, col(key) }

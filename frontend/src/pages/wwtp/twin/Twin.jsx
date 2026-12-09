@@ -1,24 +1,35 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../../../api'
-import { Panel, Stat, Chart, DataTable, Drawer, Tag, statusTag, fmt } from '../../../components/ui'
-import { usePlants, PlantPicker, NoPlant, LEG } from '../shared/common'
+import { useApp } from '../../../ctx'
+import { DataTable, Drawer, fmt } from '../../../components/ui'
+import { HudStage, HudCols, HudPanel, HudKv, HudChart, HudBar, HudSeg, HudTag, HudAiCard, HudAlertList, HudDeepLink, Icon, deepLink } from '../../../components/hud'
+import { usePlants, NoPlant, LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
+import { w2api, hasPerm } from '../control/api'
+import { HudPlantPicker, WwTop, WwCap, WwToast } from '../shared/hud'
 import TwinStage from './TwinStage'
 import '../shared/wwtp.css'
+import './twin.css'
 
 // three 只在进入三维模式时按需加载，不进入首屏依赖
 const Twin3D = lazy(() => import('../twin3d/Twin3D'))
 
-const DEV_ST = [['running', '运行', '#2ee6a6'], ['stopped', '备用/停机', '#6f8fae'], ['maintain', '检修', '#ffc53d'], ['fault', '故障', '#ff4d4f']]
+const DEV_ST = [['running', '运行', '#34d399'], ['stopped', '备用/停机', '#7f9bb8'], ['maintain', '检修', '#fbbf24'], ['fault', '故障', '#f87171']]
+const ST_TAG = { running: ['green', '运行'], stopped: ['gray', '停机'], standby: ['gray', '备用'], maintain: ['amber', '检修'], fault: ['red', '故障'], offline: ['gray', '离线'] }
 const OUT = [['cod_out', 'COD', 1], ['nh3_out', '氨氮', 2], ['tn_out', '总氮', 2], ['tp_out', '总磷', 3]]
-const healthColor = h => h >= 85 ? '#2ee6a6' : h >= 78 ? '#ffc53d' : '#ff8a3d'
+const LV_TAG = { 1: ['red', '紧急'], 2: ['orange', '重要'], 3: ['amber', '一般'] }
 const ago = t => {
   const m = Math.round((Date.now() - new Date(t)) / 60000)
   return m < 60 ? `${m}分钟前` : m < 1440 ? `${Math.floor(m / 60)}小时前` : `${Math.floor(m / 1440)}天前`
 }
+const axisX = arr => ({ type: 'category', data: arr.map(p => p[0].slice(6)), axisLabel: { color: '#7f9bb8', interval: 5 } })
+const line = (name, data, color, extra = {}) => ({ name, type: 'line', smooth: true, symbol: 'none', data, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra })
 
-// 孪生总览：厂站选择 + 工艺孪生 + 进水/出水/能耗药耗/设备/预警
+// 孪生总览 /wwtp/twin（B 范式）：全屏三维 / 二维舞台 + 顶部厂站与工艺胶囊 + 左右可折叠浮层 + 底部控制条
 export default function Twin() {
+  const go = useNavigate(), { pathname } = useLocation()
+  const { me } = useApp()
   const { plants, pid, plant, setPid } = usePlants()
   const [ov, setOv] = useState(null)
   const [units, setUnits] = useState([])
@@ -27,6 +38,15 @@ export default function Twin() {
   const [unit, setUnit] = useState(null)
   const [devs, setDevs] = useState(null)
   const [mode, setMode] = useState('3d')   // 3d 三维孪生 | 2d 二维流程
+  const [hide, setHide] = useState(false)  // 收起两侧浮层
+  const [legend, setLegend] = useState(true)
+  const [inTab, setInTab] = useState('flow')
+  const [outTab, setOutTab] = useState('now')
+  const [sg, setSg] = useState(null)       // AI 控制建议（只读，复用智能管控接口）
+  const [cfm, setCfm] = useState(null)     // 一键采纳确认气泡 {res, rej}
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState(null)
+  const canIssue = hasPerm(me, 'control.issue')
 
   useEffect(() => {
     if (!pid) return
@@ -41,10 +61,18 @@ export default function Twin() {
   }, [pid])
 
   useEffect(() => {
+    if (!pid) return
+    setSg(null); setCfm(null)
+    w2api.suggest(pid).then(setSg).catch(() => setSg({ loops: [] }))
+  }, [pid])
+
+  useEffect(() => {
     if (!unit || mode === '3d') return
     setDevs(null)
     api.plantDevices(pid, unit.id).then(setDevs).catch(() => setDevs([]))
   }, [unit])
+
+  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
 
   const L = ov?.latest || {}
   const limits = useMemo(() => Object.fromEntries((ov?.metricDefs || []).map(d => [d.code, d.limit])), [ov])
@@ -56,157 +84,208 @@ export default function Twin() {
   const loadRate = plant && L.inflow ? L.inflow * 24 / (plant.capacity * 10000) * 100 : null
 
   const inOpt = useMemo(() => series && {
-    grid: { left: 50, right: 46, top: 42, bottom: 24 },
+    grid: { left: 44, right: 40, top: 30, bottom: 22 },
     legend: { ...LEG, data: ['进水流量', 'COD'], top: 0, left: 'center' },
-    xAxis: { type: 'category', data: series.inflow.map(p => p[0].slice(6)), axisLabel: { color: '#7fb0dd', interval: 5 } },
-    yAxis: [{ type: 'value', name: 'm³/h', splitNumber: 3, nameTextStyle: { color: '#7fb0dd' } }, { type: 'value', name: 'mg/L', splitNumber: 3, splitLine: { show: false }, nameTextStyle: { color: '#7fb0dd' } }],
+    xAxis: axisX(series.inflow),
+    yAxis: [{ type: 'value', name: 'm³/h', splitNumber: 3 }, { type: 'value', name: 'mg/L', splitNumber: 3, splitLine: { show: false } }],
     series: [
-      { name: '进水流量', type: 'line', smooth: true, symbol: 'none', data: series.inflow.map(p => p[1]), areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(47,180,255,.5)' }, { offset: 1, color: 'rgba(47,180,255,0)' }] } } },
-      { name: 'COD', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: series.cod_in.map(p => p[1]), lineStyle: { color: '#ffc53d' }, itemStyle: { color: '#ffc53d' } },
+      line('进水流量', series.inflow.map(p => p[1]), '#38bdf8', { areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(56,189,248,.4)' }, { offset: 1, color: 'rgba(56,189,248,0)' }] } } }),
+      line('COD', series.cod_in.map(p => p[1]), '#fbbf24', { yAxisIndex: 1 }),
     ],
   }, [series])
   const nOpt = useMemo(() => series && {
-    grid: { left: 40, right: 16, top: 42, bottom: 24 },
+    grid: { left: 36, right: 12, top: 30, bottom: 22 },
     legend: { ...LEG, data: ['氨氮', '总氮', '总磷×10'], top: 0, left: 'center' },
-    xAxis: { type: 'category', data: series.nh3_in.map(p => p[0].slice(6)), axisLabel: { color: '#7fb0dd', interval: 5 } },
-    yAxis: { type: 'value', name: 'mg/L', splitNumber: 3, nameTextStyle: { color: '#7fb0dd' } },
+    xAxis: axisX(series.nh3_in),
+    yAxis: { type: 'value', name: 'mg/L', splitNumber: 3 },
     series: [
-      { name: '氨氮', type: 'line', smooth: true, symbol: 'none', data: series.nh3_in.map(p => p[1]), lineStyle: { color: '#3ff2ff' }, itemStyle: { color: '#3ff2ff' } },
-      { name: '总氮', type: 'line', smooth: true, symbol: 'none', data: series.tn_in.map(p => p[1]), lineStyle: { color: '#2ee6a6' }, itemStyle: { color: '#2ee6a6' } },
-      { name: '总磷×10', type: 'line', smooth: true, symbol: 'none', data: series.tp_in.map(p => +(p[1] * 10).toFixed(2)), lineStyle: { color: '#b37feb' }, itemStyle: { color: '#b37feb' } },
+      line('氨氮', series.nh3_in.map(p => p[1]), '#2dd4bf'),
+      line('总氮', series.tn_in.map(p => p[1]), '#34d399'),
+      line('总磷×10', series.tp_in.map(p => +(p[1] * 10).toFixed(2)), '#a78bfa'),
     ],
   }, [series])
   // 出水四项 24h 限值占比
   const outOpt = useMemo(() => series && Object.keys(limits).length && {
-    grid: { left: 42, right: 12, top: 42, bottom: 24 },
+    grid: { left: 40, right: 10, top: 30, bottom: 22 },
     legend: { ...LEG, top: 0, left: 'center' },
     tooltip: { trigger: 'axis', valueFormatter: v => v + '%' },
-    xAxis: { type: 'category', data: series.cod_out.map(p => p[0].slice(6)), axisLabel: { color: '#7fb0dd', interval: 5 } },
-    yAxis: { type: 'value', min: 0, max: 100, interval: 50, name: '占限值%', nameTextStyle: { color: '#7fb0dd' } },
+    xAxis: axisX(series.cod_out),
+    yAxis: { type: 'value', min: 0, max: 100, interval: 50, name: '占限值%' },
     series: OUT.map(([c, n], i) => ({
-      name: n, type: 'line', smooth: true, symbol: 'none', data: series[c].map(p => +(p[1] / limits[c] * 100).toFixed(1)),
-      ...(i === 0 ? { markLine: { silent: true, symbol: 'none', label: { color: '#ffc53d', formatter: '预警线80%', position: 'insideEndTop' }, lineStyle: { color: '#ffc53d', type: 'dashed' }, data: [{ yAxis: 80 }] } } : {}),
+      ...line(n, series[c].map(p => +(p[1] / limits[c] * 100).toFixed(1)), ['#38bdf8', '#2dd4bf', '#34d399', '#a78bfa'][i]),
+      ...(i === 0 ? { markLine: { silent: true, symbol: 'none', label: { color: '#fbbf24', formatter: '预警线80%', position: 'insideEndTop' }, lineStyle: { color: '#fbbf24', type: 'dashed' }, data: [{ yAxis: 80 }] } } : {}),
     })),
   }, [series, limits])
   const devOpt = useMemo(() => ustats.length > 0 && {
     tooltip: { trigger: 'item' }, legend: { show: false },
     series: [{
-      type: 'pie', radius: ['58%', '82%'], center: ['50%', '50%'], label: { show: false },
-      itemStyle: { borderColor: '#031533', borderWidth: 2 },
+      type: 'pie', radius: ['70%', '88%'], center: ['50%', '50%'], label: { show: false },
+      itemStyle: { borderColor: '#071426', borderWidth: 2 },
       data: DEV_ST.map(([k, n, c]) => ({ name: n, value: devMap[k] || 0, itemStyle: { color: c } })),
     }],
   }, [ustats])
 
   if (plants && !plants.length) return <NoPlant />
-  const ust = ustats.find(s => s.unitId === unit?.id)
-  const devPanel = <Panel title="设备状态统计" ext={<span>厂内工艺设备 {fmt(devTotal, 0)} 台</span>}>
-    <div style={{ display: 'flex', height: '100%', alignItems: 'center' }}>
-      <div style={{ width: 136, height: 136, position: 'relative', flex: 'none' }}>
-        <Chart option={devOpt} />
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-          <div className="num" style={{ fontSize: 22, color: '#fff' }}>{devTotal ? fmt((devMap.running || 0) / devTotal * 100, 1) : '--'}%</div>
-          <div className="muted" style={{ fontSize: 12 }}>运行率</div>
-        </div>
-      </div>
-      <div style={{ flex: 1, paddingLeft: 12 }}>
-        {DEV_ST.map(([k, n, c]) => <div key={k} className="flex" style={{ justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px dashed rgba(0,170,255,.15)' }}>
-          <span><i style={{ display: 'inline-block', width: 8, height: 8, background: c, marginRight: 8, boxShadow: `0 0 6px ${c}` }} />{n}</span>
-          <b className="num" style={{ fontSize: 17, color: c }}>{fmt(devMap[k] || 0, 0)}</b></div>)}
-      </div>
-    </div>
-  </Panel>
-  const alarmPanel = <Panel title="当前预警" ext={<span>未关闭 {ov?.alarms?.length ?? '--'} 条</span>}>
-    {!ov ? <div className="loading">加载中…</div> : !ov.alarms.length ? <div className="empty">暂无预警</div> :
-      <div className="ww-alarm-list">{ov.alarms.map(a => <div key={a.id} className="ww-alarm">
-        <Tag c={a.level === 1 ? 'red' : a.level === 2 ? 'orange' : 'yellow'}>{['', '紧急', '重要', '一般'][a.level]}</Tag>
-        <div className="t"><div>{a.source === 'ai' && <Tag c="blue">AI</Tag>} {a.title}</div><div className="c">{a.category} · {a.content}</div></div>
-        <span className="tm">{ago(a.createdAt)}</span>
-      </div>)}</div>}
-  </Panel>
-  return <div className="grid" style={{ gridTemplateColumns: '372px 1fr 392px', gridTemplateRows: '50px 1fr' }}>
-    <div className="ww-top" style={{ gridColumn: '1/4' }}>
-      <span className="lbl">厂站</span>
-      <PlantPicker plants={plants} pid={pid} setPid={setPid} />
-      {plant && <div className="ww-chips">
-        <div className="ww-chip">工艺<b>{plant.process}</b></div>
-        <div className="ww-chip">设计规模<b>{plant.capacity} 万m³/d</b></div>
-        <div className="ww-chip">排放标准<b>{plant.standard}</b></div>
-        <div className="ww-chip">污泥处置<b>{plant.sludgeRoute}</b></div>
-        <div className="ww-chip">投运<b>{plant.builtYear}</b></div>
+
+  // ---------- AI 工艺优化建议（白名单第 4 类：采纳 AI 建议，带确认气泡） ----------
+  const loop = sg?.loops?.find(l => l.loop === 'aeration') || sg?.loops?.[0]
+  const askAdopt = () => new Promise((res, rej) => setCfm({ res, rej }))
+  const cancelAdopt = () => { cfm?.rej(new Error('cancel')); setCfm(null) }
+  const doAdopt = () => {
+    const c = cfm, l = loop
+    setBusy(true)
+    w2api.adopt(pid, { loop: l.loop, before: l.current, after: l.suggest, suggest: l.suggest, savingPct: l.savingPct, confidence: l.confidence, reason: '驾驶舱孪生总览一键采纳' })
+      .then(r => { c.res(); setToast({ ok: true, msg: `${r.loopName}：${r.param} 由 ${r.before} 调整为 ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` }) })
+      .catch(e => { c.rej(e); setToast({ ok: false, msg: '提交失败：' + e.message }) })
+      .finally(() => { setBusy(false); setCfm(null) })
+  }
+
+  // ---------- 出水达标 ----------
+  const outRows = OUT.map(([c, n, dg]) => { const v = L[c], lim = limits[c]; return { c, n, dg, v, lim, r: v != null && lim ? v / lim * 100 : null } })
+  const overN = outRows.filter(x => x.r > 100).length, nearN = outRows.filter(x => x.r >= 80 && x.r <= 100).length
+  const outTag = !ov ? null : overN ? <HudTag c="red">{overN} 项超标</HudTag> : nearN ? <HudTag c="amber">{nearN} 项接近限值</HudTag> : <HudTag c="green">全部达标</HudTag>
+
+  const alarms = ov ? ov.alarms.map(a => ({
+    id: a.id, lv: a.level, time: ago(a.createdAt),
+    tag: <HudTag c={LV_TAG[a.level]?.[0] || 'cyan'}>{LV_TAG[a.level]?.[1] || '提示'}</HudTag>,
+    title: `${a.source === 'ai' ? 'AI · ' : ''}${a.category} · ${a.title}`,
+  })) : null
+
+  const leftCol = <>
+    <HudPanel title="进水实时监测" icon="drop" flex="none" ext={<span>小时值 · {plant?.shortName || '--'}</span>}>
+      <HudKv cols={3} items={[
+        { k: '进水流量', v: L.inflow, unit: 'm³/h', n: 0, color: 'var(--hud-primary)' },
+        { k: '运行负荷率', v: loadRate, unit: '%', n: 1, color: loadRate > 100 ? 'var(--hud-orange)' : undefined },
+        { k: '进水 COD', v: L.cod_in, unit: 'mg/L', n: 1 },
+        { k: '氨氮', v: L.nh3_in, unit: 'mg/L', n: 2 },
+        { k: '总氮', v: L.tn_in, unit: 'mg/L', n: 2 },
+        { k: '总磷', v: L.tp_in, unit: 'mg/L', n: 2 },
+      ]} />
+    </HudPanel>
+    <HudPanel title={inTab === 'flow' ? '进水流量 / COD · 24h' : '进水氮磷 · 24h'} icon="wave" flex={1}
+      ext={<HudSeg items={[{ k: 'flow', t: '水量/COD' }, { k: 'n', t: '氮磷' }]} value={inTab} onChange={setInTab} />} bodyStyle={{ padding: '8px 10px' }}>
+      {!series ? <div className="hud-skel" style={{ flex: 1 }} /> : <HudChart key={inTab} option={inTab === 'flow' ? inOpt : nOpt} />}
+    </HudPanel>
+    <HudPanel title="厂内工艺设备状态" icon="cpu" flex="none" ext={<HudDeepLink inline to="/biz/equip/ledger" params={{ plantId: pid }}>设备台账</HudDeepLink>} bodyStyle={{ height: 150 }}>
+      {!ustats.length ? <div className="hud-empty">{ov ? '暂无设备统计' : '加载中…'}</div> : <div className="tw-dev">
+        <div className="ring"><HudChart option={devOpt} height={120} />
+          <div className="c"><b>{devTotal ? fmt((devMap.running || 0) / devTotal * 100, 1) : '--'}%</b><span>运行率</span></div></div>
+        <div className="ls">{DEV_ST.map(([k, n, c]) => <div key={k}><span><i style={{ background: c }} />{n}</span><b style={{ color: c }}>{fmt(devMap[k] || 0, 0)}</b></div>)}
+          <div style={{ gridColumn: '1/3' }}>共 <b className="num" style={{ fontSize: 14, color: '#f8fafc' }}>{fmt(devTotal, 0)}</b> 台</div></div>
       </div>}
-    </div>
+    </HudPanel>
+    <HudPanel title="今日电耗药耗" icon="zap" flex="none" ext={<span>今日 0 点至今</span>}>
+      <HudKv cols={3} items={[
+        { k: '处理水量', v: today.inflow != null ? today.inflow / 10000 : null, unit: '万m³', n: 2 },
+        { k: '用电量', v: today.power, unit: 'kWh', n: 0 },
+        { k: '吨水电耗', v: today.kwh_t, unit: 'kWh/m³', n: 3, color: 'var(--hud-primary)' },
+        { k: '除磷剂 PAC', v: today.pac, unit: 'kg', n: 0 },
+        { k: '碳源', v: today.carbon, unit: 'kg', n: 0 },
+        { k: '吨水药耗', v: today.inflow ? ((today.pac || 0) + (today.carbon || 0)) / today.inflow * 1000 : null, unit: 'g/m³', n: 1 },
+      ]} />
+    </HudPanel>
+  </>
 
-    {/* 左：进水 + 设备 */}
-    <div className="grid" style={{ gridTemplateRows: '250px 1fr 1fr 190px', minHeight: 0 }}>
-      <Panel title="进水实时" ext={<span>小时值 · {plant?.shortName}</span>}>
-        <div className="ww-stats" style={{ gridTemplateColumns: '1fr 1fr' }}>
-          <Stat k="进水流量" v={fmt(L.inflow, 0)} unit="m³/h" color="#3ff2ff" />
-          <Stat k="负荷率" v={fmt(loadRate, 1)} unit="%" color={loadRate > 100 ? '#ff8a3d' : undefined} />
-          <Stat k="COD" v={fmt(L.cod_in, 1)} unit="mg/L" />
-          <Stat k="氨氮" v={fmt(L.nh3_in, 2)} unit="mg/L" />
-          <Stat k="总氮" v={fmt(L.tn_in, 2)} unit="mg/L" />
-          <Stat k="总磷" v={fmt(L.tp_in, 2)} unit="mg/L" />
-        </div>
-      </Panel>
-      <Panel title="进水水量 / COD · 24h"><Chart option={inOpt} /></Panel>
-      <Panel title="进水氮磷 · 24h"><Chart option={nOpt} /></Panel>
-      {devPanel}
-    </div>
+  const rightCol = <>
+    <HudPanel title="出水水质达标监控" icon="checkSq" flex="none" bodyStyle={{ height: 168 }}
+      ext={<>{outTag}<HudSeg items={[{ k: 'now', t: '实时' }, { k: '24h', t: '24h' }]} value={outTab} onChange={setOutTab} /></>}>
+      {outTab === 'now' ? <>
+        <div className="hud-bars">{outRows.map(x => <HudBar key={x.c} name={x.n} v={x.v} limit={x.lim} unit="mg/L" n={x.dg} />)}</div>
+        <div className="tw-out-sum">占限值：{outRows.map(x => `${x.n} ${x.r == null ? '--' : fmt(x.r, 0) + '%'}`).join(' · ')}</div>
+      </> : !outOpt ? <div className="hud-empty">暂无 24h 数据</div> : <HudChart key="out24" option={outOpt} />}
+    </HudPanel>
+    <HudPanel title="AI 智能工艺优化建议" ai flex="none" ext={<HudTag c="ai">节能研判</HudTag>}>
+      {!sg ? <div className="hud-skel" style={{ height: 150 }} /> : !loop ? <div className="hud-empty">{sg.error || '暂无控制建议'}</div> :
+        <HudAiCard key={`${pid}-${loop.loop}`} title={loop.name} conf={loop.confidence}
+          conclusion={`${loop.action}，${loop.savingText}`}
+          basis={`${loop.model || '控制模型'} · 近 24h 在线数据 · 模型准确率 ${fmt(loop.accuracy * 100, 0)}%`}
+          tips={(loop.reasons || []).slice(0, 2)}
+          onAdopt={canIssue ? askAdopt : undefined} adoptText="一键采纳工艺调控指令"
+          extra={canIssue ? null : <><span className="t-muted" style={{ fontSize: 12 }}>需「控制下发」权限</span><HudDeepLink inline to="/wwtp/control">去智能管控</HudDeepLink></>}>
+          <HudKv cols={3} items={[
+            { k: '当前设定', v: loop.current, unit: loop.unit, n: 2 },
+            { k: 'AI 建议', v: loop.suggest, unit: loop.unit, n: 2, color: 'var(--hud-ai)' },
+            { k: '预计节省', v: loop.savingPct, unit: '%', n: 1, color: loop.savingPct >= 0 ? 'var(--hud-ok)' : 'var(--hud-orange)' },
+          ]} />
+        </HudAiCard>}
+      {cfm && loop && <div className="ww-confirm" style={{ inset: 8, width: 'auto' }}>
+        <div className="t">确认采纳 · {loop.name}</div>
+        <div className="m">{loop.param}：<b className="num">{loop.current}</b> <Icon n="arrowRight" s={12} /> <b className="num t-ai">{loop.suggest}</b> {loop.unit}<br />
+          控制指令须人工确认；演示环境仅写入控制日志，不向 PLC/DCS 下发。需修改设定值请到「智能管控」。</div>
+        <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={cancelAdopt}>取消</button>
+          <button className="hud-btn ai sm" disabled={busy} onClick={doAdopt}><Icon n="check" s={13} />{busy ? '提交中…' : '确认采纳'}</button></div>
+      </div>}
+    </HudPanel>
+    <HudPanel title="当前厂内预警" icon="alert" flex={1} ext={<span>未关闭 <b className="num" style={{ color: 'var(--hud-warn)' }}>{ov?.alarms?.length ?? '--'}</b> 条</span>}>
+      <HudAlertList items={alarms} onItem={a => go(deepLink('/biz/work/alarms', { id: a.id, plantId: pid }, pathname))}
+        deep={{ to: '/biz/work/alarms', params: { plantId: pid }, text: '去业务系统「预警中心」处置' }} />
+    </HudPanel>
+  </>
 
-    {/* 中：孪生舞台 */}
-    <Panel title={`${mode === '3d' ? '三维孪生' : '工艺流程孪生'}${plant ? ' · ' + plant.name + ' · ' + plant.process : ''}`} bodyStyle={{ padding: 0, overflow: 'hidden' }}
-      ext={<>{mode === '2d' && <div className="ww-legend"><span><i style={{ background: '#3ff2ff' }} />水线</span><span><i style={{ background: '#ff9a3d' }} />污泥线</span>
-        <span><i style={{ background: '#2ee6a6' }} />臭气线</span><span>点击单元查看设备</span></div>}
-        <div className="t3-mode"><button className={mode === '3d' ? 'on' : ''} onClick={() => setMode('3d')}>三维孪生</button><button className={mode === '2d' ? 'on' : ''} onClick={() => { setMode('2d'); setUnit(null) }}>二维流程</button></div></>}>
-      {!units.length ? <div className="loading">孪生模型加载中…</div>
-        : mode === '3d' ? <Suspense fallback={<div className="loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} /></Suspense>
-        : <TwinStage units={units} stats={ustats} latest={L} limits={limits} selected={unit?.id} onSelect={setUnit} />}
-    </Panel>
+  // 底部页面控制条：按钮数组 {k, t, icon?, on?, onClick?, dot?, sep?}
+  // 三维视角 / 巡检 / 标签 / 水流由 Twin3D 自带 .t3-bar 提供（twin.css 定位到本条上方）；
+  // T23-T 摄像头等按钮直接追加到本数组（// T23-T camera）
+  const ctlBtns = [
+    ...(mode === '3d' ? [
+      { k: 'legend', t: `图例:${legend ? '开' : '关'}`, icon: 'layers', on: legend, onClick: () => setLegend(v => !v) },
+    ] : [
+      { k: 'l-water', t: '水线', dot: '#3ff2ff' }, { k: 'l-sludge', t: '污泥线', dot: '#ff9a3d' }, { k: 'l-odor', t: '臭气线', dot: '#2ee6a6' },
+      { k: 'tip', t: '点击单元查看设备' },
+    ]),
+    { k: 'sep-panels', sep: true },
+    { k: 'panels', t: hide ? '展开面板' : '收起面板', icon: 'panelToggle', on: hide, onClick: () => setHide(v => !v) },
+  ]
 
-    {/* 右：出水、能耗、预警 */}
-    <div className="grid" style={{ gridTemplateRows: '262px 200px 1fr 1fr', minHeight: 0 }}>
-      <Panel title="出水四项 · 对比限值" ext={<span>黄线=80%预警线</span>}>
-        {OUT.map(([c, n, dg]) => {
-          const v = L[c], lim = limits[c], r = v != null && lim ? v / lim * 100 : 0
-          return <div key={c} className="ww-lim">
-            <span className="n">{n}</span>
-            <div className="ww-bar"><i className={r > 100 ? 'over' : r >= 80 ? 'warn' : ''} style={{ width: Math.min(100, r) + '%' }} /><em /></div>
-            <span className="v">{fmt(v, dg)}<small>mg/L</small></span>
-            <span className="sub">限值 {lim ?? '--'} mg/L · 占比 <b style={{ color: r > 100 ? '#ff4d4f' : r >= 80 ? '#ffc53d' : '#2ee6a6' }}>{fmt(r, 1)}%</b> · {r > 100 ? '超标' : r >= 80 ? '接近限值' : '达标'}</span>
-          </div>
-        })}
-      </Panel>
-      <Panel title="今日电耗药耗" ext={<span>今日0点至今</span>}>
-        <div className="ww-stats" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-          <Stat k="处理水量" v={fmt(today.inflow / 10000, 2)} unit="万m³" />
-          <Stat k="用电量" v={fmt(today.power, 0)} unit="kWh" />
-          <Stat k="吨水电耗" v={fmt(today.kwh_t, 3)} unit="kWh/m³" color="#3ff2ff" />
-          <Stat k="除磷剂PAC" v={fmt(today.pac, 0)} unit="kg" />
-          <Stat k="碳源" v={fmt(today.carbon, 0)} unit="kg" />
-          <Stat k="吨水药耗" v={today.inflow ? fmt(((today.pac || 0) + (today.carbon || 0)) / today.inflow * 1000, 1) : '--'} unit="g/m³" />
-        </div>
-      </Panel>
-      <Panel title="出水限值占比 · 24h"><Chart option={outOpt || null} /></Panel>
-      {alarmPanel}
-    </div>
+  const bg = <div className={'tw-bg' + (hide ? ' full' : '') + (legend ? '' : ' nolegend')}>
+    {!units.length ? <div className="tw-loading">孪生模型加载中…</div>
+      : mode === '3d' ? <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} /></Suspense>
+        : <div className="tw-2d"><TwinStage units={units} stats={ustats} latest={L} limits={limits} selected={unit?.id} onSelect={setUnit} /></div>}
+  </div>
+
+  const ust = ustats.find(s => s.unitId === unit?.id)
+  return <>
+    <HudStage bg={bg}>
+      <div className="tw-top">
+        <WwTop left={<>
+          <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
+          {plant && <>
+            <WwCap k="工艺" v={plant.process} />
+            <WwCap k="设计规模" v={plant.capacity} unit="万m³/d" />
+            <WwCap k="排放标准" v={plant.standard} />
+            <WwCap k="污泥路线" v={plant.sludgeRoute} />
+            <WwCap k="投运" v={plant.builtYear} />
+          </>}
+        </>} right={<>
+          <HudSeg items={[{ k: '3d', t: '三维孪生' }, { k: '2d', t: '二维流程' }]} value={mode} onChange={m => { setMode(m); setUnit(null) }} />
+          <button className={'hud-pill' + (hide ? ' active' : '')} onClick={() => setHide(v => !v)}><Icon n="panelToggle" s={15} />{hide ? '展开面板' : '收起面板'}</button>
+        </>} />
+      </div>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 52 }}><WwToast t={toast} /></div>
+      {!hide && <HudCols top={54} width={360} left={leftCol} right={rightCol} />}
+      <div className="tw-ctl">{ctlBtns.map(b => b.sep ? <i key={b.k} className="sep" />
+        : b.onClick ? <button key={b.k} className={'tw-ctl-btn' + (b.on ? ' on' : '')} onClick={b.onClick} title={b.title}>{b.icon && <Icon n={b.icon} s={14} />}{b.t}</button>
+          : <span key={b.k} className="tw-ctl-chip">{b.dot && <i style={{ background: b.dot }} />}{b.t}</span>)}</div>
+    </HudStage>
 
     {unit && mode === '2d' && <Drawer title={`${unit.name} · 设备清单`} width={640} onClose={() => setUnit(null)}>
-      <div className="ww-kv">
-        <div><div className="k">工艺段</div><div className="v" style={{ fontSize: 16, paddingTop: 4 }}>{unit.stage}</div></div>
-        <div><div className="k">设备总数</div><div className="v">{ust?.total ?? 0}</div></div>
-        <div><div className="k">运行</div><div className="v" style={{ color: '#2ee6a6' }}>{ust?.status?.running ?? 0}</div></div>
-        <div><div className="k">故障</div><div className="v" style={{ color: '#ff4d4f' }}>{ust?.status?.fault ?? 0}</div></div>
-        <div><div className="k">检修</div><div className="v" style={{ color: '#ffc53d' }}>{ust?.status?.maintain ?? 0}</div></div>
-        <div><div className="k">平均健康度</div><div className="v" style={{ color: healthColor(ust?.avgHealth ?? 100) }}>{fmt(ust?.avgHealth, 1)}</div></div>
-      </div>
+      <HudKv cols={3} items={[
+        { k: '工艺段', v: unit.stage },
+        { k: '设备总数', v: ust?.total ?? 0, n: 0 },
+        { k: '平均健康度', v: ust?.avgHealth, n: 1 },
+        { k: '运行', v: ust?.status?.running ?? 0, n: 0, color: 'var(--hud-ok)' },
+        { k: '故障', v: ust?.status?.fault ?? 0, n: 0, color: 'var(--hud-danger)' },
+        { k: '检修', v: ust?.status?.maintain ?? 0, n: 0, color: 'var(--hud-warn)' },
+      ]} />
+      <div style={{ height: 14 }} />
       <DataTable rows={devs} columns={[
-        { k: 'code', t: '编号', w: 130 },
+        { k: 'code', t: '编号', w: 130, r: d => <span className="num">{d.code}</span> },
         { k: 'name', t: '设备名称' },
         { k: 'category', t: '类别', w: 70 },
-        { k: 'status', t: '状态', w: 80, r: d => statusTag(d.status) },
-        { k: 'health', t: '健康度', w: 120, r: d => <span><span className="ww-hbar"><i style={{ width: d.health + '%', background: healthColor(d.health) }} /></span><span className="num">{fmt(d.health, 1)}</span></span> },
-        { k: 'critical', t: '关键', w: 44, r: d => d.critical ? <Tag c="orange">是</Tag> : '' },
+        { k: 'status', t: '状态', w: 80, r: d => <HudTag c={ST_TAG[d.status]?.[0] || 'gray'}>{ST_TAG[d.status]?.[1] || d.status || '--'}</HudTag> },
+        { k: 'health', t: '健康度', w: 70, r: d => <span className="num" style={{ color: d.health >= 85 ? 'var(--hud-ok)' : d.health >= 78 ? 'var(--hud-warn)' : 'var(--hud-orange)' }}>{fmt(d.health, 1)}</span> },
+        { k: 'critical', t: '关键', w: 50, r: d => d.critical ? <HudTag c="orange">是</HudTag> : '' },
       ]} />
+      <HudDeepLink to="/biz/equip/ledger" params={{ plantId: pid, unitId: unit.id }}>去业务系统「设备台账」办理</HudDeepLink>
     </Drawer>}
-  </div>
+  </>
 }

@@ -1,21 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Panel, Stat, Chart, DataTable, Drawer, Tag, statusTag, fmt } from '../../../components/ui'
-import { usePlants, PlantPicker, NoPlant, LEG } from '../shared/common'
+import { DataTable, Drawer, fmt } from '../../../components/ui'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDeepLink, Icon } from '../../../components/hud'
+import { usePlants, NoPlant, LEG } from '../shared/common'
+import { HudPlantPicker, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import { wapi } from '../shared/wapi'
 import { w2api, tfmt, dfmt } from '../control/api'
 import '../shared/wwtp.css'
 import './safety.css'
 
-// 安全应急 /wwtp/safety：有毒气体监测、隐患态势、有限空间作业票、应急预案库、演练记录、视频 AI 事件（按当前厂）
-// T22-2：隐患流转、作业票审批、预案台账在业务系统 › 安全应急办理，驾驶舱只读并提供入口
-const LV = { normal: ['#2ee6a6', '正常'], warn: ['#ffc53d', '预警'], alarm: ['#ff4d4f', '报警'], offline: ['#6f8fae', '离线/检修'] }
+// 安全应急 /wwtp/safety（E 范式，驾驶舱只读）：顶部厂站条 + 5 张 KPI + 2 行 × 3 列卡片
+// 隐患流转、作业票审批、预案台账在业务系统（安全应急）办理，驾驶舱只提供带 plantId / from 的深链
+const LV = { normal: ['#34d399', '正常'], warn: ['#fbbf24', '预警'], alarm: ['#f87171', '报警'], offline: ['#7f9bb8', '离线/检修'] }
 const HZ_TAG = { 待整改: 'red', 整改中: 'orange', 已整改: 'blue', 已验收: 'green' }
-const PM_TAG = { 作业中: 'orange', 待审批: 'yellow', 已关闭: 'gray' }
+const PM_TAG = { 作业中: 'orange', 待审批: 'amber', 已关闭: 'gray' }
+const PLAN_TAG = { 综合预案: 'blue', 专项预案: 'orange' }
 const SRC = { video: '视频AI', rule: '规则', ai: 'AI' }
+const DEV_ST = { running: ['green', '运行'], stopped: ['gray', '停机'], standby: ['gray', '待机'], fault: ['red', '故障'], maintain: ['amber', '检修'], offline: ['gray', '离线'] }
+const AL_ST = { open: ['red', '未处理'], ack: ['amber', '已确认'], processing: ['blue', '处理中'], closed: ['gray', '已关闭'] }
+const AL_LV = { 1: ['red', '紧急'], 2: ['orange', '重要'], 3: ['amber', '一般'] }
+const tagOf = (m, k) => <HudTag c={m[k]?.[0] || 'gray'}>{m[k]?.[1] || k}</HudTag>
+const GAS_C = { h2s: '#fb923c', ch4: '#38bdf8', nh3: '#a78bfa' }
+const HZ_SEG = [{ k: 'open', t: '未验收' }, { k: '待整改', t: '待整改' }, { k: '整改中', t: '整改中' }, { k: 'all', t: '全部' }]
 
 export default function Safety() {
-  const go = useNavigate()
   const { plants, pid, setPid } = usePlants()
   const [d, setD] = useState(null)
   const [err, setErr] = useState(null)
@@ -46,20 +53,20 @@ export default function Safety() {
     if (!gs?.series) return null
     const keys = Object.keys(gs.series).sort()
     if (!keys.length) return null
-    const cols = { h2s: '#ff8a3d', ch4: '#3ff2ff', nh3: '#b37feb' }
     const t = gs.series[keys[0]].map(p => p[0].slice(6))
     return {
       grid: { left: 40, right: 40, top: 34, bottom: 22 }, legend: { ...LEG, top: 0, left: 'center' },
-      xAxis: { type: 'category', data: t, axisLabel: { color: '#7fb0dd', interval: 3 } },
-      yAxis: [{ type: 'value', name: 'ppm', nameTextStyle: { color: '#6f9cc8' } }, { type: 'value', name: keys.includes('ch4') ? '%LEL' : '', splitLine: { show: false }, nameTextStyle: { color: '#6f9cc8' } }],
+      tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: t, axisLabel: { color: '#7f9bb8', interval: 3 } },
+      yAxis: [{ type: 'value', name: 'ppm', nameTextStyle: { color: '#7f9bb8' } }, { type: 'value', name: keys.includes('ch4') ? '%LEL' : '', splitLine: { show: false }, nameTextStyle: { color: '#7f9bb8' } }],
       series: keys.map(k => {
         const lim = gs.limits[k]
         return {
           name: `${lim[0]}（${gs.units[k]}）`, type: 'line', smooth: true, symbol: 'none', yAxisIndex: k === 'ch4' ? 1 : 0, data: gs.series[k].map(p => p[1]),
-          lineStyle: { color: cols[k], width: 2 }, itemStyle: { color: cols[k] },
+          lineStyle: { color: GAS_C[k], width: 2 }, itemStyle: { color: GAS_C[k] },
           markLine: k === 'ch4' ? undefined : { symbol: 'none', silent: true, data: [
-            { yAxis: lim[1], lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { formatter: `${lim[0]}预警 ${lim[1]}`, color: '#ffc53d', position: 'insideEndTop' } },
-            { yAxis: lim[2], lineStyle: { color: '#ff4d4f', type: 'dashed' }, label: { formatter: `${lim[0]}报警 ${lim[2]}`, color: '#ff4d4f', position: 'insideEndTop' } }] },
+            { yAxis: lim[1], lineStyle: { color: '#fbbf24', type: 'dashed' }, label: { formatter: `${lim[0]}预警 ${lim[1]}`, color: '#fbbf24', position: 'insideEndTop' } },
+            { yAxis: lim[2], lineStyle: { color: '#f87171', type: 'dashed' }, label: { formatter: `${lim[0]}报警 ${lim[2]}`, color: '#f87171', position: 'insideEndTop' } }] },
         }
       }),
     }
@@ -67,109 +74,123 @@ export default function Safety() {
 
   if (plants && !plants.length) return <NoPlant />
   const st = d?.stats || {}
+  const gst = d?.gasStat || {}
   const hz = (d?.hazards || []).filter(x => hzF === 'all' ? true : hzF === 'open' ? x.status !== '已验收' : x.status === hzF)
   const now = Date.now()
-  const toBiz = (sub, q = '') => go(`/biz/safety/${sub}?plantId=${pid}${q}`)
   const selGas = d?.gas.find(g => g.deviceId === gasSel)
+  const drillsOf = p => (d?.drills || []).filter(x => x.planId === p.id)
 
-  return <div className="grid sf" style={{ gridTemplateColumns: '500px 1fr 470px', gridTemplateRows: '50px 96px 1fr 1fr' }}>
-    <div className="ww-top" style={{ gridColumn: '1/4' }}>
-      <span className="lbl">厂站</span><PlantPicker plants={plants} pid={pid} setPid={setPid} />
-      {d && <div className="ww-chips">
-        {['alarm', 'warn', 'normal', 'offline'].map(k => <span key={k} className="ww-chip"><i className="sf-dot" style={{ background: LV[k][0] }} />{LV[k][1]}<b className="num">{d.gasStat[k] || 0}</b></span>)}
-        <span className="ww-chip">安全管理人员<b className="num">{st.safetyStaff}</b> 人</span>
-      </div>}
-    </div>
-    <div className="ww-kpis" style={{ gridColumn: '1/4', gridTemplateColumns: 'repeat(8,1fr)' }}>
-      <Stat k="气体检测仪" v={d ? d.gas.length : null} unit="台" d={d && <span className="muted">预警/报警 <b style={{ color: '#ffc53d' }}>{(d.gasStat.warn || 0) + (d.gasStat.alarm || 0)}</b></span>} />
-      <Stat k="有限空间 · 作业中" v={st.permitActive} unit="张" color="#ff8a3d" d={<span className="muted">待审批 {st.permitPending ?? '--'}</span>} />
-      <Stat k="近30天作业票" v={st.permit30d} unit="张" />
-      <Stat k="未闭环隐患" v={st.hazardOpen} unit="项" color="#ff4d4f" d={<span className="muted">超期 <b style={{ color: '#ff4d4f' }}>{st.hazardOverdue ?? '--'}</b></span>} />
-      <Stat k="隐患整改率" v={fmt(st.hazardRate, 1)} unit="%" color="#2ee6a6" d={<span className="muted">累计 {st.hazardTotal ?? '--'} 项</span>} />
-      <Stat k="应急预案" v={st.planCount} unit="项" />
-      <Stat k="近一年演练" v={st.drillDone} unit="次" d={<span className="muted">计划中 {st.drillPlan ?? '--'}</span>} />
-      <Stat k="安全类预警(未关闭)" v={st.safetyAlarmOpen} unit="条" color="#ffc53d" />
-    </div>
+  return <div className="ww-e sf">
+    <WwTop style={{ gridColumn: '1/-1' }} left={<>
+      <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
+      {d && <>{['alarm', 'warn', 'normal', 'offline'].map(k => <WwCap key={k} k={<><i className="sf-dot" style={{ background: LV[k][0] }} />{LV[k][1]}</>} v={gst[k] || 0} unit="台" color={k === 'alarm' && gst[k] ? LV.alarm[0] : undefined} />)}
+        <WwCap k="安全管理人员" v={st.safetyStaff ?? '--'} unit="人" />
+        <WwCap k="安全类预警（未关闭）" v={st.safetyAlarmOpen ?? '--'} unit="条" color={st.safetyAlarmOpen ? 'var(--hud-warn)' : undefined} /></>}
+    </>} right={<HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant' }}>隐患 / 作业票 / 预案：去业务系统办理</HudDeepLink>} />
 
-    {err && <div className="empty" style={{ gridColumn: '1/4' }}>加载失败：{err}</div>}
-
-    <Panel title="有毒有害气体监测" ext={<span>H₂S 预警 5 / 报警 10 ppm · CH₄ 10 / 25 %LEL</span>}>
-      {!d ? <div className="loading">加载中…</div> : !d.gas.length ? <div className="empty">本厂未配置气体检测仪</div> :
-        <div className="sf-gas">{d.gas.map(g => <div key={g.deviceId} className={'it' + (g.deviceId === gasSel ? ' sel' : '')} onClick={() => setGasSel(g.deviceId)}>
-          <i className="sf-dot" style={{ background: LV[g.level][0], boxShadow: `0 0 8px ${LV[g.level][0]}` }} />
-          <div className="nm"><div title={g.name}>{g.name.replace(g.unit, '')}</div><small>{g.unit} · {g.code}</small></div>
-          {g.level === 'offline' ? <div className="vals muted">{statusTag(g.status)}</div> :
-            <div className="vals">{g.gases.map(x => <span key={x.gas} style={{ color: LV[x.level][0] }}>{x.name}<b className="num">{fmt(x.value, 1)}</b><small>{x.unit}</small></span>)}</div>}
-        </div>)}</div>}
-    </Panel>
-
-    <Panel title="隐患排查治理" ext={<span className="sf-seg">{[['open', '未验收'], ['待整改', '待整改'], ['整改中', '整改中'], ['all', '全部']].map(([k, t]) =>
-      <button key={k} className={hzF === k ? 'on' : ''} onClick={() => setHzF(k)}>{t}</button>)}
-      <button onClick={() => toBiz('hazards', '&src=plant')}>在业务系统办理 ›</button></span>} bodyStyle={{ padding: '6px 10px' }}>
-      <DataTable rows={d ? hz : null} columns={[
-        { k: 'code', t: '编号', w: 76, r: x => <span className="num">{x.code}</span> },
-        { k: 'level', t: '等级', w: 46, r: x => <Tag c={x.level === '一般' ? 'yellow' : 'red'}>{x.level}</Tag> },
-        { k: 'category', t: '类别', w: 66 },
-        { k: 'desc', t: '隐患描述', r: x => <span title={x.desc}><span className="muted">{x.location}：</span>{x.desc}</span> },
-        { k: 'deadline', t: '整改期限', w: 92, r: x => <span className="num" style={{ color: x.status !== '已验收' && x.status !== '已整改' && new Date(x.deadline).getTime() < now ? '#ff4d4f' : undefined }}>{dfmt(x.deadline).slice(5)}</span> },
-        { k: 'rectifier', t: '责任人', w: 58 },
-        { k: 'status', t: '状态', w: 60, r: x => <Tag c={HZ_TAG[x.status]}>{x.status}</Tag> },
-        { k: 'op', t: '办理', w: 60, r: x => x.status !== '已验收' ? <button className="btn ghost sm" onClick={e => { e.stopPropagation(); toBiz('hazards', `&src=plant&id=${x.id}`) }}>办理 ›</button> : <span className="muted">—</span> },
+    <HudKpis style={{ gridColumn: '1/-1' }}>
+      <HudKpi k="有毒有害气体监测" icon="wind" kind="dual" sv={[
+        { k: '检测仪', v: d ? d.gas.length : null, n: 0, unit: '台' },
+        { k: '预警 / 报警', v: d ? (gst.warn || 0) + (gst.alarm || 0) : null, n: 0, unit: '台', color: (gst.warn || 0) + (gst.alarm || 0) ? 'var(--hud-warn)' : 'var(--hud-ok)' },
       ]} />
-    </Panel>
-
-    <Panel title="应急预案库" ext={<span>点击查看处置流程 · <a className="sf-link" onClick={() => toBiz('plans')}>预案台账 ›</a></span>}>
-      {!d ? <div className="loading">加载中…</div> : <div className="sf-plans">{d.plans.map(p => <div key={p.id} className="it" onClick={() => setPlan(p)}>
-        <div className="hd"><Tag c={p.kind === '综合预案' ? 'blue' : p.kind === '专项预案' ? 'orange' : 'green'}>{p.kind}</Tag><span className="lvl">{p.level}级响应</span></div>
-        <div className="nm" title={p.name}>{p.name}</div>
-        <div className="sub">修订 {dfmt(p.revisedAt)} · {p.owner}</div>
-      </div>)}</div>}
-    </Panel>
-
-    <Panel title={<>气体 24h 曲线 · <span style={{ color: '#3ff2ff' }}>{selGas?.name || '--'}</span></>} ext={selGas && <span>{selGas.unit}</span>}>
-      {!gasSel ? <div className="empty">请选择检测仪</div> : !gs ? <div className="loading">加载中…</div> : gasOpt ? <Chart option={gasOpt} /> : <div className="empty">无在线数据</div>}
-    </Panel>
-
-    <Panel title="有限空间作业票" ext={<span>作业前气体检测：O₂ 19.5–23.5% · H₂S &lt; 10ppm · CH₄ &lt; 10%LEL · <a className="sf-link" onClick={() => toBiz('permits', '&src=plant')}>审批办理 ›</a></span>} bodyStyle={{ padding: '6px 10px' }}>
-      <DataTable rows={d?.permits} columns={[
-        { k: 'code', t: '票号', w: 112, r: x => <span className="num">{x.code}</span> },
-        { k: 'place', t: '作业地点', r: x => <span>{x.place} <span className="muted">· {x.workType}</span></span> },
-        { k: 'people', t: '作业/监护', w: 120, r: x => <span>{x.applicant}<span className="muted"> 等{x.workers}人 / </span>{x.guardian}</span> },
-        { k: 'gas', t: 'O₂% / H₂S / CH₄', w: 130, r: x => x.status === '待审批' ? <span className="muted">待检测</span> : <span className="num"><span style={{ color: x.o2 < 19.5 ? '#ff4d4f' : '#2ee6a6' }}>{x.o2}</span> / {x.h2s} / {x.ch4}</span> },
-        { k: 'startAt', t: '开始时间', w: 100, r: x => <span className="num">{tfmt(x.startAt)}</span> },
-        { k: 'status', t: '状态', w: 60, r: x => <Tag c={PM_TAG[x.status]}>{x.status}</Tag> },
+      <HudKpi k="有限空间作业票" icon="clipboard" kind="dual" sv={[
+        { k: '作业中', v: st.permitActive, n: 0, unit: '张', color: 'var(--hud-orange)' },
+        { k: '待审批', v: st.permitPending, n: 0, unit: '张', color: 'var(--hud-warn)' },
       ]} />
-    </Panel>
+      <HudKpi k="未闭环隐患" icon="alert" v={st.hazardOpen} n={0} unit="项" color="var(--hud-danger)" sub={d ? `超期 ${st.hazardOverdue ?? '--'} 项` : null} />
+      <HudKpi k="隐患整改率" icon="checkSq" kind="gauge" v={st.hazardRate} pct={st.hazardRate || 0} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"
+        sub={d ? `累计 ${st.hazardTotal ?? '--'} 项` : null} />
+      <HudKpi k="应急准备" icon="shield" kind="dual" sv={[
+        { k: '应急预案', v: st.planCount, n: 0, unit: '项' },
+        { k: '近一年演练', v: st.drillDone, n: 0, unit: '次', color: 'var(--hud-primary)' },
+      ]} />
+    </HudKpis>
 
-    <Panel title={rtab === 'drill' ? '应急演练记录' : '视频 AI / 安全类事件'} ext={<span className="sf-seg">
-      <button className={rtab === 'drill' ? 'on' : ''} onClick={() => setRtab('drill')}>演练记录</button>
-      <button className={rtab === 'ev' ? 'on' : ''} onClick={() => setRtab('ev')}>安全事件{ev ? `(${ev.total})` : ''}</button></span>} bodyStyle={{ padding: '6px 10px' }}>
-      {rtab === 'drill' ? <DataTable rows={d?.drills} columns={[
-        { k: 'date', t: '日期', w: 86, r: x => <span className="num">{dfmt(x.date)}</span> },
-        { k: 'name', t: '演练', r: x => <span title={x.issues}>{x.name}<span className="muted"> · {x.kind}</span></span> },
-        { k: 'participants', t: '人数', w: 44, r: x => <span className="num">{x.participants}</span> },
-        { k: 'score', t: '评分', w: 46, r: x => x.status === '计划中' ? <Tag c="blue">计划中</Tag> : <span className="num" style={{ color: x.score >= 90 ? '#2ee6a6' : x.score >= 80 ? '#ffc53d' : '#ff8a3d' }}>{fmt(x.score, 1)}</span> },
-      ]} /> : !ev ? <div className="loading">加载中…</div> : !ev.list.length ? <div className="empty">近期无安全类事件</div> :
-        <div className="sf-ev">{ev.list.map(a => <div key={a.id} className="it">
-          <div className="shot">{a.source === 'video' ? <svg viewBox="0 0 120 68"><rect width="120" height="68" fill="#06203f" /><path d="M0 52 L40 30 L70 44 L120 20 L120 68 L0 68Z" fill="#0b3463" />
-            <rect x="46" y="14" width="26" height="44" fill="none" stroke="#ff4d4f" strokeWidth="1.5" /><circle cx="59" cy="22" r="5" fill="#9cc9f0" /><rect x="53" y="28" width="12" height="20" fill="#5b8ff9" />
-            <text x="47" y="11" fill="#ff4d4f" fontSize="7">未戴安全帽 0.93</text></svg> : <div className="noimg">{SRC[a.source] || a.source}</div>}</div>
-          <div className="t"><div><Tag c={a.level === 1 ? 'red' : a.level === 2 ? 'orange' : 'yellow'}>{['', '紧急', '重要', '一般'][a.level]}</Tag> {a.title}</div>
-            <div className="c" title={a.content}>{a.content}</div>
-            <div className="c">{SRC[a.source] || a.source} · {tfmt(a.createdAt)} · {statusTag(a.status)}</div></div>
-        </div>)}</div>}
-    </Panel>
+    {err ? <div className="sf-err"><Empty text={`加载失败：${err}`} /></div> : <>
+      <HudPanel title="有毒有害气体监测" icon="wind" ext={<span>H₂S 预警 5 / 报警 10 ppm · CH₄ 10 / 25 %LEL</span>} bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+        {!d ? <Loading /> : !d.gas.length ? <Empty text="本厂未配置气体检测仪" /> :
+          <div className="ww-scroll sf-gas">{d.gas.map(g => <div key={g.deviceId} className={'it' + (g.deviceId === gasSel ? ' sel' : '')} onClick={() => setGasSel(g.deviceId)}>
+            <i className="sf-dot" style={{ background: LV[g.level][0] }} />
+            <div className="nm"><div title={g.name}>{g.name.replace(g.unit, '')}</div><small>{g.unit} · <span className="num">{g.code}</span></small></div>
+            {g.level === 'offline' ? <div className="vals">{tagOf(DEV_ST, g.status)}</div> :
+              <div className="vals">{g.gases.map(x => <span key={x.gas} style={{ color: LV[x.level][0] }}>{x.name}<b className="num">{fmt(x.value, 1)}</b><small>{x.unit}</small></span>)}</div>}
+          </div>)}</div>}
+      </HudPanel>
 
-    {plan && <Drawer title={<>{plan.name} <Tag c="blue">{plan.kind}</Tag></>} onClose={() => setPlan(null)} width={620}>
+      <HudPanel title="隐患排查治理" icon="shield" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
+        ext={<span className="ww-row"><HudSeg items={HZ_SEG} value={hzF} onChange={setHzF} />
+          <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant' }}>办理</HudDeepLink></span>}>
+        {!d ? <Loading /> : !hz.length ? <Empty text="暂无符合条件的隐患" /> : <div className="ww-scroll"><DataTable rows={hz} columns={[
+          { k: 'code', t: '编号', w: 76, r: x => <span className="num">{x.code}</span> },
+          { k: 'level', t: '等级', w: 50, r: x => <HudTag c={x.level === '一般' ? 'amber' : 'red'}>{x.level}</HudTag> },
+          { k: 'category', t: '类别', w: 66 },
+          { k: 'desc', t: '隐患描述', r: x => <span title={x.desc}><span className="t-muted">{x.location}：</span>{x.desc}</span> },
+          { k: 'deadline', t: '整改期限', w: 76, r: x => <span className="num" style={{ color: x.status !== '已验收' && x.status !== '已整改' && new Date(x.deadline).getTime() < now ? 'var(--hud-danger)' : undefined }}>{dfmt(x.deadline).slice(5)}</span> },
+          { k: 'rectifier', t: '责任人', w: 58 },
+          { k: 'status', t: '状态', w: 64, r: x => <HudTag c={HZ_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
+          { k: 'op', t: '办理', w: 64, r: x => x.status !== '已验收' ? <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant', id: x.id }}>办理</HudDeepLink> : <span className="t-muted">--</span> },
+        ]} /></div>}
+      </HudPanel>
+
+      <HudPanel title="应急预案库" icon="book" bodyStyle={{ display: 'flex', flexDirection: 'column' }}
+        ext={<HudDeepLink inline to="/biz/safety/plans" params={{ plantId: pid }}>预案台账</HudDeepLink>}>
+        {!d ? <Loading /> : !d.plans?.length ? <Empty text="暂无应急预案" /> :
+          <div className="ww-scroll"><div className="sf-plans">{d.plans.map(p => <div key={p.id} className="it" onClick={() => setPlan(p)} title="点击查看处置流程">
+            <div className="hd"><HudTag c={PLAN_TAG[p.kind] || 'green'}>{p.kind}</HudTag><span className="lvl">{p.level} 级响应</span></div>
+            <div className="nm" title={p.name}>{p.name}</div>
+            <div className="sub">修订 <span className="num">{dfmt(p.revisedAt)}</span> · {p.owner}</div>
+          </div>)}</div></div>}
+      </HudPanel>
+
+      <HudPanel title={<>气体 24h 曲线 · <span style={{ color: 'var(--hud-aqua)' }}>{selGas?.name || '--'}</span></>} icon="chart" ext={selGas && <span>{selGas.unit}</span>}>
+        {!d ? <div className="hud-skel" style={{ flex: 1 }} /> : !gasSel ? <Empty text="请选择检测仪" /> : !gs ? <div className="hud-skel" style={{ flex: 1 }} /> : gasOpt ? <HudChart option={gasOpt} /> : <Empty text="无在线数据" />}
+      </HudPanel>
+
+      <HudPanel title={<>有限空间作业票{st.permit30d != null && <span className="t-muted sf-ttl"> · 近 30 天 <span className="num">{st.permit30d}</span> 张</span>}</>} icon="clipboard"
+        bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
+        ext={<span className="ww-row"><span>作业前检测：O₂ 19.5–23.5% · H₂S &lt; 10ppm · CH₄ &lt; 10%LEL</span>
+          <HudDeepLink inline to="/biz/safety/permits" params={{ plantId: pid, src: 'plant' }}>审批办理</HudDeepLink></span>}>
+        {!d ? <Loading /> : !d.permits?.length ? <Empty text="暂无作业票" /> : <div className="ww-scroll"><DataTable rows={d.permits} columns={[
+          { k: 'code', t: '票号', w: 112, r: x => <span className="num">{x.code}</span> },
+          { k: 'place', t: '作业地点', r: x => <span>{x.place} <span className="t-muted">· {x.workType}</span></span> },
+          { k: 'people', t: '作业/监护', w: 120, r: x => <span>{x.applicant}<span className="t-muted"> 等{x.workers}人 / </span>{x.guardian}</span> },
+          { k: 'gas', t: 'O₂% / H₂S / CH₄', w: 124, r: x => x.status === '待审批' ? <span className="t-muted">待检测</span> : <span className="num"><span style={{ color: x.o2 < 19.5 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{x.o2}</span> / {x.h2s} / {x.ch4}</span> },
+          { k: 'startAt', t: '开始时间', w: 96, r: x => <span className="num">{tfmt(x.startAt)}</span> },
+          { k: 'status', t: '状态', w: 64, r: x => <HudTag c={PM_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
+        ]} /></div>}
+      </HudPanel>
+
+      <HudPanel title={rtab === 'drill' ? <>应急演练记录{st.drillPlan != null && <span className="t-muted sf-ttl"> · 计划中 <span className="num">{st.drillPlan}</span> 次</span>}</> : '视频 AI / 安全类事件'}
+        icon={rtab === 'drill' ? 'flag' : 'camera'} bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
+        ext={<HudSeg items={[{ k: 'drill', t: '演练记录' }, { k: 'ev', t: `安全事件${ev ? `（${ev.total}）` : ''}` }]} value={rtab} onChange={setRtab} />}>
+        {rtab === 'drill' ? (!d ? <Loading /> : !d.drills?.length ? <Empty text="近一年无演练记录" /> : <div className="ww-scroll"><DataTable rows={d.drills} columns={[
+          { k: 'date', t: '日期', w: 86, r: x => <span className="num">{dfmt(x.date)}</span> },
+          { k: 'name', t: '演练', r: x => <span title={x.issues}>{x.name}<span className="t-muted"> · {x.kind}</span></span> },
+          { k: 'participants', t: '人数', w: 44, r: x => <span className="num">{x.participants}</span> },
+          { k: 'score', t: '评分', w: 56, r: x => x.status === '计划中' ? <HudTag c="blue">计划中</HudTag> : <span className="num" style={{ color: x.score >= 90 ? 'var(--hud-ok)' : x.score >= 80 ? 'var(--hud-warn)' : 'var(--hud-orange)' }}>{fmt(x.score, 1)}</span> },
+        ]} /></div>)
+        : !ev ? <Loading /> : !ev.list.length ? <Empty text="近期无安全类事件" /> :
+          <div className="ww-scroll sf-ev">{ev.list.map(a => <div key={a.id} className="it">
+            <div className="shot"><Icon n={a.source === 'video' ? 'camera' : a.source === 'ai' ? 'bot' : 'sliders'} s={18} /><span>{SRC[a.source] || a.source}</span></div>
+            <div className="t"><div>{tagOf(AL_LV, a.level)} {a.title}</div>
+              <div className="c" title={a.content}>{a.content}</div>
+              <div className="c"><span className="num">{tfmt(a.createdAt)}</span> · {tagOf(AL_ST, a.status)}
+                <HudDeepLink inline to="/biz/work/alarms" params={{ id: a.id, plantId: pid }} style={{ marginLeft: 8 }}>去业务系统处置</HudDeepLink></div></div>
+          </div>)}</div>}
+      </HudPanel>
+    </>}
+
+    {plan && <Drawer title={<>{plan.name} <HudTag c={PLAN_TAG[plan.kind] || 'green'}>{plan.kind}</HudTag></>} onClose={() => setPlan(null)} width={620}>
       <div className="sf-plan">
         <div className="kv"><span>编号</span><b className="num">{plan.code}</b><span>响应级别</span><b>{plan.level} 级</b><span>责任人</span><b>{plan.owner}</b><span>修订日期</span><b className="num">{dfmt(plan.revisedAt)}</b></div>
-        <h4>适用范围</h4><p>{plan.summary}</p>
-        <h4>处置流程</h4>
-        <ol>{plan.steps.split('；').map((s, i) => <li key={i}><i>{i + 1}</i>{s}</li>)}</ol>
-        <h4>应急资源</h4><p>{plan.resources}</p>
-        <h4>演练情况</h4>
-        {(d?.drills || []).filter(x => x.planId === plan.id).length ? <ul>{d.drills.filter(x => x.planId === plan.id).map(x =>
-          <li key={x.id}>{dfmt(x.date)} {x.kind}，{x.participants} 人参加，评分 {fmt(x.score, 1)}；发现问题：{x.issues}</li>)}</ul> : <p className="muted">近一年未组织该预案演练</p>}
+        <h4><Icon n="target" s={14} />适用范围</h4><p>{plan.summary}</p>
+        <h4><Icon n="route" s={14} />处置流程</h4>
+        <ol>{plan.steps.split('；').map((s, i) => <li key={i}><i className="num">{i + 1}</i>{s}</li>)}</ol>
+        <h4><Icon n="box" s={14} />应急资源</h4><p>{plan.resources}</p>
+        <h4><Icon n="flag" s={14} />演练情况</h4>
+        {drillsOf(plan).length ? <ul>{drillsOf(plan).map(x =>
+          <li key={x.id}><span className="num">{dfmt(x.date)}</span> {x.kind}，{x.participants} 人参加，评分 {fmt(x.score, 1)}；发现问题：{x.issues}</li>)}</ul> : <p className="t-muted">近一年未组织该预案演练</p>}
+        <div className="ft"><HudDeepLink inline to="/biz/safety/plans" params={{ id: plan.id, plantId: pid }}>预案修订：去业务系统办理</HudDeepLink></div>
       </div>
     </Drawer>}
   </div>
