@@ -40,6 +40,8 @@ opts：`center`（默认苏州 [120.66, 31.3]）、`zoom`(10)、`pitch`(50)、`b
 - maxPitch 为 65；2D 即 pitch 0、bearing 0。
 - 低端 GPU 自动降级：WebGL renderer 含 swiftshader / llvmpipe，或连续 90 帧平均帧时 >33ms，则 `lowEnd=true`、pitch 0、禁用 3D 按钮，并关闭流向动画与缓动。
 - `fadeDuration: 0`、`antialias: false`。
+- 底图默认暗色（`dark: true`）：用 raster 调色参数复现旧版 Leaflet `.map-dark` 的 CSS 滤镜，只作用于底图；`dark: false` 为原色。常量 `DARK_RASTER` 已导出。
+- Worker：`loadMapLibre()` 用 vite `?url` 引入 `maplibre-gl/dist/maplibre-gl-worker.mjs` 并调用 `setWorkerUrl`；vite.config 把这个 .mjs 资源改成 .js 后缀产出（nginx 没有 .mjs 的 MIME 映射）；dev 下需要 `optimizeDeps.exclude: ['maplibre-gl']`（已配置）。
 - `flyTo(lngLat, z?)`、`fitPoints(pts, { pad:[上,右,下,左], maxZoom })`。fitPoints 默认 padding 与 drainage 的 fitStage 一致。
 - 另导出 `loadMapLibre()`、`isLowEndRenderer(gl)`、`rasterStyle()`。
 

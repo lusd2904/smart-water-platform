@@ -11,7 +11,12 @@ export const MAX_PITCH = 65
 let mlPromise = null
 // 按需加载 maplibre-gl 及样式；多处调用共享同一个 Promise
 export function loadMapLibre() {
-  if (!mlPromise) mlPromise = Promise.all([import('maplibre-gl'), import('maplibre-gl/dist/maplibre-gl.css')]).then(([m]) => m.default || m)
+  if (!mlPromise) mlPromise = Promise.all([import('maplibre-gl'), import('maplibre-gl/dist/maplibre-gl-worker.mjs?url'), import('maplibre-gl/dist/maplibre-gl.css')]).then(([m, w]) => {
+    const ml = m.default || m
+    // maplibre 6 默认按 import.meta.url 找同目录的 maplibre-gl-worker.mjs，打包后该文件不存在；显式指定 vite 产出的 worker 地址
+    ;(m.setWorkerUrl || ml.setWorkerUrl)?.(w.default)
+    return ml
+  }).catch(e => { mlPromise = null; throw e })
   return mlPromise
 }
 
@@ -24,13 +29,16 @@ export function isLowEndRenderer(gl) {
   } catch { return false }
 }
 
-export function rasterStyle() {
+// 暗色底图：用 raster 调色复现旧版 Leaflet 的 .map-dark 滤镜（invert + hue-rotate 185° + brightness .8 + saturate .55 + contrast .95），只作用于底图，不影响矢量图层
+export const DARK_RASTER = { 'raster-brightness-min': 0.8, 'raster-brightness-max': 0, 'raster-hue-rotate': 185, 'raster-saturation': -0.45, 'raster-contrast': -0.05 }
+
+export function rasterStyle({ dark = true } = {}) {
   return {
     version: 8,
     sources: { base: { type: 'raster', tiles: [TILE_URL()], tileSize: 256, maxzoom: 18 } },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#021028' } },
-      { id: 'basemap', type: 'raster', source: 'base', paint: { 'raster-fade-duration': 0 } },
+      { id: 'basemap', type: 'raster', source: 'base', paint: { 'raster-fade-duration': 0, ...(dark ? DARK_RASTER : {}) } },
     ],
   }
 }
@@ -40,6 +48,7 @@ export function rasterStyle() {
  * opts:
  *   center [lng,lat]  zoom  pitch(默认 50)  bearing(默认 -15)  minZoom(9) maxZoom(18)
  *   tiles(true)      是否加栅格底图
+ *   dark(true)       底图暗色调色（等效旧版 .map-dark 滤镜）
  *   mode '3d'|'2d'    初始模式；2D 即 pitch 0、bearing 0
  *   onReady(map, ml)  样式加载完成后回调（一次）；在这里 addLayer
  *   moveDebounce(300) 视窗变化防抖毫秒，bbox 与 onViewport 使用
@@ -47,7 +56,7 @@ export function rasterStyle() {
  * 低端 GPU（renderer 含 swiftshader/llvmpipe，或持续帧时 >33ms）自动：pitch 0、关闭动画（lowEnd=true）。
  */
 export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PITCH, bearing = DEFAULT_BEARING, minZoom = 9, maxZoom = 18, tiles = true,
-  mode: mode0 = '3d', onReady, moveDebounce = 300, onViewport } = {}) {
+  mode: mode0 = '3d', dark = true, onReady, moveDebounce = 300, onViewport } = {}) {
   const ref = useRef()
   const [map, setMap] = useState(null)
   const [ml, setMl] = useState(null)
@@ -63,7 +72,7 @@ export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PI
     loadMapLibre().then(maplibre => {
       if (dead || !ref.current) return
       m = new maplibre.Map({
-        container: ref.current, style: tiles ? rasterStyle() : { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#021028' } }] },
+        container: ref.current, style: tiles ? rasterStyle({ dark }) : { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#021028' } }] },
         center, zoom, minZoom, maxZoom, maxPitch: MAX_PITCH,
         pitch: mode0 === '3d' ? pitch : 0, bearing: mode0 === '3d' ? bearing : 0,
         fadeDuration: 0, attributionControl: false, antialias: false, maxTileCacheSize: 80,

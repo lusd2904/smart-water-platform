@@ -39,12 +39,12 @@ function addLayerOnce(map, spec, before) {
 // ---- 线：宽度随管径插值、颜色按 kind、dasharray 流向动画 ----
 // opts: { data, colors, widthStops:[[d,w],...], opacity, flow:true, before }
 export function addLineLayer(map, id, opts = {}) {
-  const { data, colors = NET_COLOR, widthStops = [[300, 1], [800, 2], [1200, 3.2], [2000, 5]], opacity = 0.8, flow = true, before } = opts
+  const { data, colors = NET_COLOR, widthStops = [[0, 1.2], [300, 1.4], [800, 2.2], [1200, 3.2], [2000, 5]], opacity = 0.9, flow = true, before } = opts
   upsertSource(map, id, data)
   const colorExpr = ['match', ['get', 'kind'], ...Object.entries(colors).flat(), '#8aa']
   // 底层：实线；上层：dasharray 流向（亮色，细）
   addLayerOnce(map, { id: id + '-base', type: 'line', source: id, layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': colorExpr, 'line-opacity': opacity * 0.55, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat()] } }, before)
+    paint: { 'line-color': colorExpr, 'line-opacity': opacity * 0.8, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat()] } }, before)
   if (flow) addLayerOnce(map, { id: id + '-flow', type: 'line', source: id, layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat().map((v, i) => i % 2 ? Math.max(0.8, v * 0.4) : v)], 'line-dasharray': [0, 4, 3] } }, before)
   return { ids: flow ? [id + '-base', id + '-flow'] : [id + '-base'], hitId: id + '-base', flowId: flow ? id + '-flow' : null }
