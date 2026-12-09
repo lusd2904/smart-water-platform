@@ -88,11 +88,12 @@ export default function Quality() {
   }, [d])
 
   const unitO = useMemo(() => d && {
-    grid: { left: 76, right: 46, top: 8, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 76, right: 46, top: 22, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     xAxis: supValAxis('', { scale: false }),
     yAxis: { ...supCatAxis((d.byUnit || []).map(x => x.name)), inverse: true },
     series: [supBar('末梢平均余氯', (d.byUnit || []).map(x => ({ value: x.tapCl, itemStyle: { borderRadius: [0, 3, 3, 0], color: x.tapCl < lim.clTap ? SUP_C.danger : x.tapCl < lim.clTap * 2 ? SUP_C.warn : SUP_C.ok } })), SUP_C.ok,
-      { barMaxWidth: 12, label: { show: true, position: 'right', color: SUP_C.t2, fontSize: 11, formatter: p => fmt(p.value, 2) }, markLine: supLimit(lim.clTap, '下限 ' + lim.clTap) })],
+      { barMaxWidth: 12, label: { show: true, position: 'right', color: SUP_C.t2, fontSize: 11, formatter: p => fmt(p.value, 2) }, markLine: { ...supLimit(lim.clTap, '下限 ' + lim.clTap), data: [{ xAxis: lim.clTap }],
+        label: { color: SUP_C.danger, formatter: '下限 ' + lim.clTap, position: 'start', fontSize: 11 } } })],  // Y 轴 inverse，start 在图顶，避开底部 X 轴刻度
   }, [d])
 
   const serO = useMemo(() => {

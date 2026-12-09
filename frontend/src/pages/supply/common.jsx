@@ -99,7 +99,8 @@ export const supTs = t => { if (!t) return '--'; const d = new Date(t); return `
 export const supHH = t => { const d = new Date(t); return `${pad2(d.getHours())}:00` }
 
 // ===== 图表 option 构造（深色 HUD 配色） =====
-export const SUP_LEGEND = { textStyle: { color: '#94b2d0', fontSize: 11 }, top: 0, right: 10, itemWidth: 12, itemHeight: 8, type: 'scroll' }
+// 图例居中：左右两侧顶部是 Y 轴名称（双轴图右侧也有），靠边放会与轴名重叠
+export const SUP_LEGEND = { textStyle: { color: '#94b2d0', fontSize: 11 }, top: 0, left: 'center', itemWidth: 12, itemHeight: 8, type: 'scroll' }
 export const supGrad = (rgb, a = 0.35) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: `rgba(${rgb},${a})` }, { offset: 1, color: `rgba(${rgb},0)` }] })
 export const supHGrad = (a, b) => ({ type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: a }, { offset: 1, color: b }] })
 const AX = '#7f9bb8'
