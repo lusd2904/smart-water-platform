@@ -179,3 +179,11 @@
 .biz-chips { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .biz-perm-menu { border: 1px solid var(--biz-border); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
 .biz-perm-menu > .biz-check { font-weight: 600; margin-bottom: 6px; }
+
+/* T22-0：侧栏 4 段、当前组高亮、迁入中占位 */
+.biz-side-sec { padding: 16px 18px 4px; margin-top: 8px; border-top: 1px solid var(--biz-line, #e8edf3); font-size: 12px; color: var(--biz-muted); letter-spacing: 2px; }
+.biz-side > div:first-child .biz-side-sec { padding-top: 4px; margin-top: 0; border-top: 0; }
+.biz-side-group.biz-cur { color: var(--biz-primary); }
+.biz-side-wip { margin-left: auto; font-size: 11px; color: var(--biz-muted); border: 1px solid var(--biz-border); border-radius: 8px; padding: 0 6px; line-height: 16px; }
+.biz-wip { background: #fff; border: 1px dashed var(--biz-border); border-radius: 8px; padding: 48px 24px; text-align: center; display: flex; flex-direction: column; gap: 10px; }
+.biz-wip-t { font-size: 18px; font-weight: 700; color: #102a4c; }

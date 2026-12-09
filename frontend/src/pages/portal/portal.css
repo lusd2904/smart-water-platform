@@ -100,3 +100,12 @@ select.pt-chip option{background:#03163a;color:#cfe8ff}
 .pt-card.off{filter:grayscale(.85) brightness(.75);cursor:not-allowed}
 .pt-card.off:hover{transform:none}
 .pt-empty{text-align:center;color:#ffd27a;font-size:18px;letter-spacing:4px;margin-top:120px}
+
+/* T22-0：业务系统 12 组按 4 段（2×2）展示 */
+.pt-secs{display:grid;grid-template-columns:1fr 1fr;gap:26px 40px}
+.pt-sec .st{font-size:16px;letter-spacing:4px;color:#7fe6ff;margin:0 0 12px 4px;border-left:3px solid #3ff2ff;padding-left:10px}
+.pt-sec .pt-grid{justify-content:flex-start;gap:18px}
+.pt-card.sm{width:208px;height:150px;padding:18px 16px}
+.pt-card.sm .ic{height:32px}
+.pt-card.sm .nm{font-size:20px;letter-spacing:3px;margin-top:10px}
+.pt-card.sm .ds{font-size:12.5px;line-height:1.5;margin-top:6px}

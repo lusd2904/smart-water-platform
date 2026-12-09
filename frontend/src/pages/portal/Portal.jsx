@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApp } from '../../ctx'
-import { api } from '../../api'
+import { api, http } from '../../api'
 import { Icon } from './icons'
 import { groupNav } from '../../navGroups'
 import './portal.css'
 
-// 门户首页：顶部一级导航（驾驶舱 / 业务办理 / 数据中台 / 公众服务，见 navGroups.js）
+// 门户首页：顶部一级导航（驾驶舱 / 业务系统 / 公众门户，见 navGroups.js；T22 由 4 个改为 3 个）
 // 驾驶舱：各驾驶舱入口环绕"数据中心"枢纽（1:1 移植 demo-design/ui/portal.html），位置按 code 固定布局；status=reserved 的置灰为"建设中"
 // 其余一级：中部展示该板块的模块卡片；当前一级记在 ?tab= 上，返回时保持
 const POS = {
@@ -66,13 +66,13 @@ function Header({ now }) {
       <select className="pt-chip" value={org?.id || ''} onChange={e => setOrgId(e.target.value)} title="切换组织视角">
         {flat.map(o => <option key={o.id} value={o.id}>{'　'.repeat(Math.max(0, o.path.split('/').length - base))}{o.name}</option>)}
       </select>
-      <button className="pt-chip" onClick={() => go('/workbench')}>统一工作台{todo > 0 && <span className="badge">{todo}</span>}</button>
+      <button className="pt-chip" onClick={() => go('/biz')} title={todo > 0 ? `${todo} 条未处理预警` : '进入业务系统办理'}>业务系统{todo > 0 && <span className="badge">{todo}</span>}</button>
       <button className="pt-chip" onClick={() => go('/ai/assistant')}>AI 助手</button>
       <div className="pt-user">
         <button className="pt-chip" onClick={() => setMenu(m => !m)}>{me?.user?.name || '用户'} ▾</button>
         {menu && <div className="pt-menu" onMouseLeave={() => setMenu(false)}>
           <div className="info">{me?.user?.username} · {me?.rootOrg?.name}</div>
-          <div onClick={() => go('/workbench')}>统一工作台</div>
+          <div onClick={() => go('/biz')}>业务系统</div>
           <div onClick={() => { localStorage.clear(); go('/login') }}>退出登录</div>
         </div>}
       </div>
@@ -165,15 +165,36 @@ export default function Portal() {
   </div>
 }
 
-// 非驾驶舱一级：板块模块卡片
+// 非驾驶舱一级：模块卡片。业务系统按 4 段展示 12 组，按 /api/biz/me 的菜单权限置灰；公众门户新窗口打开
 function Panel({ g, go }) {
+  const [perm, setPerm] = useState(null)
+  const [unread, setUnread] = useState(0)
+  useEffect(() => {
+    if (!g.sections) return
+    let alive = true
+    http.get('/biz/me').then(m => {
+      if (!alive) return
+      const ms = m?.menus || []
+      setPerm(new Set(ms))
+      if (ms.includes('work')) http.get('/biz/work/messages', { params: { unread: 1, size: 1 } }).then(d => alive && setUnread(d?.unread || 0)).catch(() => {})
+    }).catch(() => alive && setPerm(new Set()))
+    return () => { alive = false }
+  }, [g.code])
+  const deny = it => !!(g.sections && perm && !perm.has(it.code))
+  const open = it => { if (it.off || deny(it)) return; it.external ? window.open(it.path, '_blank') : go(it.path) }
+  const card = (it, sm) => <div key={it.path} className={'pt-card' + (sm ? ' sm' : '') + (it.off || deny(it) ? ' off' : '')}
+    onClick={() => open(it)} title={deny(it) ? '当前角色无此菜单权限' : it.off ? '建设中' : `进入${it.name}`}>
+    <div className="ic"><Icon n={it.icon} s={sm ? 32 : 40} /></div>
+    <div className="nm">{it.name}{it.tag && <span className="tg">{it.tag}</span>}
+      {it.code === 'work' && unread > 0 && <span className="tg">{unread > 99 ? '99+' : unread} 未读</span>}</div>
+    <div className="ds">{it.desc}</div>
+  </div>
   return <div className="pt-panel">
     <div className="pt-ph"><div className="nm">{g.name}</div><div className="en">{g.en}</div><div className="ds">{g.desc}</div></div>
-    {g.items.length ? <div className="pt-grid">{g.items.map(it => <div key={it.path} className={'pt-card' + (it.off ? ' off' : '')}
-      onClick={() => !it.off && go(it.path)} title={it.off ? '建设中' : `进入${it.name}`}>
-      <div className="ic"><Icon n={it.icon} s={40} /></div>
-      <div className="nm">{it.name}{it.tag && <span className="tg">{it.tag}</span>}</div>
-      <div className="ds">{it.desc}</div>
-    </div>)}</div> : <div className="pt-empty">建设中 · 预留扩展</div>}
+    {g.sections ? <div className="pt-secs">{g.sections.map(sec => <div key={sec.code} className="pt-sec">
+      <div className="st">{sec.name}</div>
+      <div className="pt-grid">{g.items.filter(it => it.section === sec.code).map(it => card(it, true))}</div>
+    </div>)}</div>
+      : g.items.length ? <div className="pt-grid">{g.items.map(it => card(it))}</div> : <div className="pt-empty">建设中 · 预留扩展</div>}
   </div>
 }

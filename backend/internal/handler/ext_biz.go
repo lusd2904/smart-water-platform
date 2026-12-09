@@ -3,7 +3,8 @@ package handler
 // ============================================================================
 // T17 PC 业务办理端（/biz）—— 公共部分：角色权限、安全审计、我的工作、消息中心、系统管理
 //
-// 路由：全部挂在 /api/biz 下，按菜单分组 /api/biz/{work|report|order|material|assess|config|system}/...
+// 路由：全部挂在 /api/biz 下，按菜单分组 /api/biz/{work|report|order|equip|safety|archive|material|assess|public|data|config|system}/...
+//   T22-0 起菜单为 12 组（与前端 pages/biz/menu.js 一致）；equip/safety/archive/public/data 由 T22-2~4 各自在 ext_biz_<组>.go 挂接口
 //   biz 组中间件（只作用于 /api/biz，不改全局）：
 //     bizAudit     记录 /api/biz 下全部写操作（POST/PUT/PATCH/DELETE）到 biz_audit_logs，含被拒绝的请求；请求体中 password 类字段打码
 //     bizLoad      加载当前用户的业务端身份、菜单、按钮
@@ -65,8 +66,15 @@ type bizMenuDef struct {
 	Name string `json:"name"`
 }
 
-var bizMenus = []bizMenuDef{{"work", "我的工作"}, {"report", "运行填报"}, {"order", "工单任务"}, {"material", "物资采购"},
-	{"assess", "运维考核"}, {"config", "基础配置"}, {"system", "系统管理"}}
+// 顺序即 /api/biz/me 返回 menus 的顺序，与前端 menu.js 一致（日常办理 / 资产与安全 / 管理 / 平台）
+var bizMenus = []bizMenuDef{
+	{"work", "我的工作"}, {"report", "运行填报"}, {"order", "工单任务"},
+	{"equip", "设备资产"}, {"safety", "安全应急"}, {"archive", "档案台账"},
+	{"material", "物资采购"}, {"assess", "人员考核"}, {"public", "公众服务"},
+	{"data", "数据治理"}, {"config", "基础配置"}, {"system", "系统管理"}}
+
+// T22 新增的菜单组：已有库的 biz_role_perms 行由 bizMigrateT22 按默认矩阵一次性追加
+var bizMenusT22 = []string{"equip", "safety", "archive", "public", "data"}
 
 type bizBtnDef struct {
 	Code  string `json:"code"`
@@ -111,15 +119,16 @@ type bizPermDef struct {
 }
 
 var bizDefaultPerms = map[string]bizPermDef{
-	"admin": {[]string{"work", "report", "order", "material", "assess", "config", "system"}, []string{"*"}, "subtree"},
-	"group_mgr": {[]string{"work", "report", "order", "material", "assess", "config", "system"}, []string{
+	// T22：按原驾驶舱导航权限授权新组——集团/厂长原有 nav.*，新增 5 组全给；班组原只有 nav.wwtp，只给设备资产、安全应急
+	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{"*"}, "subtree"},
+	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
 		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view"}, "subtree"},
-	"plant_mgr": {[]string{"work", "report", "order", "material", "assess", "config"}, []string{
+	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
 		"material.item.edit", "material.txn", "material.purchase.apply"}, "subtree"},
-	"operator": {[]string{"work", "report", "order", "material"}, []string{
+	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn"}, "self"},
 }
@@ -504,6 +513,60 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	bizR(s, "GET", "/audit", "审计日志", bizNeed("system.audit.view"), h.bizAuditList)
 
 	h.bizSeedCommon()
+	if ok, err := h.bizMigrateT22(); err != nil {
+		fmt.Println("biz migrate t22:", err)
+	} else if ok {
+		fmt.Println("biz migrate: t22 menus applied")
+	}
+}
+
+// bizMigrateT22 已有库一次性追加 T22 新菜单组：每个角色行只追加默认矩阵里有、该行还没有的新组，
+// 不删、不改其他菜单与按钮；sw_migrations 标记 t22_biz_menus，之后人工去掉的菜单不会被加回。
+func (h *H) bizMigrateT22() (bool, error) {
+	return h.migrateOnce("t22_biz_menus", func(tx *gorm.DB) error {
+		var rows []BizRolePerm
+		if err := tx.Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			d, ok := bizDefaultPerms[r.RoleCode]
+			if !ok {
+				continue
+			}
+			have, want := map[string]bool{}, map[string]bool{}
+			for _, m := range bizSplit(r.Menus) {
+				have[m] = true
+			}
+			for _, m := range d.menus {
+				want[m] = true
+			}
+			added := false
+			for _, m := range bizMenusT22 {
+				if want[m] && !have[m] {
+					have[m], added = true, true
+				}
+			}
+			if !added {
+				continue
+			}
+			var ms []string // 按 bizMenus 顺序重排，保留行里已有的（含非目录码，原样放末尾）
+			for _, m := range bizMenus {
+				if have[m.Code] {
+					ms = append(ms, m.Code)
+					delete(have, m.Code)
+				}
+			}
+			for _, m := range bizSplit(r.Menus) {
+				if have[m] {
+					ms = append(ms, m)
+				}
+			}
+			if err := tx.Model(&BizRolePerm{}).Where("id = ?", r.ID).Update("menus", strings.Join(ms, ",")).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // ---------------------------------------------------------------- 身份

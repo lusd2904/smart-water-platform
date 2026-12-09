@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react'
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../ctx'
 import { api } from '../api'
-import { STANDALONE } from '../navGroups'
 
-// 业务页统一框架：顶栏（标题/组织切换/工作台/用户）+ 二级导航
+// 驾驶舱统一框架：顶栏（标题/板块切换/组织切换/业务系统入口/用户）+ 二级导航
+// T22：板块下拉只列驾驶舱 6 个板块（已迁到业务系统的项由 ctx 过滤）；「统一工作台」并入业务系统「我的工作」
 export default function Layout({ children }) {
   const { nav1 } = useParams()
   const { me, flat, org, setOrgId, nav, ver } = useApp()
@@ -27,12 +27,11 @@ export default function Layout({ children }) {
       <div className="deco" />
       <div className="left">
         <button className="tb-btn" onClick={() => go('/')}>⌂ 门户</button>
-        {/* 板块较多，平铺按钮会压到居中标题，改为下拉切换；按导航页一级分组（驾驶舱 / 数据中台 / 公众服务） */}
+        {/* 板块较多，平铺按钮会压到居中标题，改为下拉切换 */}
         <select className="tb-sel" value={nav1 || ''} title="切换板块"
           onChange={e => { const c = nav.find(n => n.code === e.target.value)?.children?.[0]; c && go(c.path) }}>
           {!first && <option value="">切换板块</option>}
-          <optgroup label="驾驶舱">{nav.filter(n => !STANDALONE.includes(n.code)).map(opt)}</optgroup>
-          {nav.filter(n => STANDALONE.includes(n.code)).map(opt)}
+          <optgroup label="驾驶舱">{nav.map(opt)}</optgroup>
         </select>
       </div>
       <div className="right">
@@ -40,7 +39,7 @@ export default function Layout({ children }) {
         <select className="tb-sel" value={org?.id || ''} onChange={e => setOrgId(e.target.value)}>
           {flat.map(o => <option key={o.id} value={o.id}>{'　'.repeat(o.path.split('/').length - 3 - (me ? me.rootOrg.path.split('/').length - 3 : 0))}{o.name}</option>)}
         </select>
-        <button className="tb-btn" onClick={() => go('/workbench')}>统一工作台{todo > 0 && <span className="badge">{todo}</span>}</button>
+        <button className="tb-btn" onClick={() => go('/biz')} title={todo > 0 ? `${todo} 条未处理预警，到「我的工作」处置` : '进入业务系统办理'}>业务系统{todo > 0 && <span className="badge">{todo}</span>}</button>
         <button className="tb-btn" onClick={() => { localStorage.clear(); go('/login') }}>{me?.user?.name || '用户'} · 退出</button>
       </div>
     </div>

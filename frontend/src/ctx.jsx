@@ -5,6 +5,11 @@ import { api } from './api'
 const Ctx = createContext(null)
 export const useApp = () => useContext(Ctx)
 
+// T22：已迁到业务系统的导航项（后端 status=moved，数据保留可恢复）不在驾驶舱出现
+function liveNav(nav) {
+  return (nav || []).filter(n => n.status !== 'moved').map(n => ({ ...n, children: (n.children || []).filter(c => c.status !== 'moved') }))
+}
+
 function flatten(nodes, out = []) {
   nodes?.forEach(n => { out.push(n); flatten(n.children, out) }); return out
 }
@@ -18,7 +23,7 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     Promise.all([api.me(), api.orgTree(), api.nav()]).then(([m, t, n]) => {
-      setMe(m); setOrgs(t); setNav(n)
+      setMe(m); setOrgs(t); setNav(liveNav(n))
       if (!localStorage.getItem('sw_org')) { localStorage.setItem('sw_org', m.rootOrg.id); setOrgIdState(String(m.rootOrg.id)) }
     }).catch(() => {})
   }, [])

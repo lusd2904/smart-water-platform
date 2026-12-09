@@ -2,8 +2,11 @@ package handler
 
 // 导航补齐（T17-0）：seed 只在空库时写导航，已有库（含云上 MySQL）新增的一级/二级导航在这里按 code 幂等补齐。
 //   - 供水、水利：reserved → enabled，并补二级页（T20/T21）
-//   - 新增一级：数据中台 data（T18）、公众服务 public（T19）
+//   - T18/T19 曾在这里新增一级 数据中台 data、公众服务 public；T22 起二者迁到业务系统（/biz/data、/biz/public），已从 navExts 去掉，
+//     否则下面的一级同步会把 navMove 设的 moved 改回 enabled
 // 规则：一级按 code 存在则更新名称/状态/说明/排序，不存在则新建；二级按 code 不存在才新建（不覆盖人工调整）。
+// navMove（T22-0）：驾驶舱里的录入/台账/配置类页面迁到业务系统，导航项 status 设为 moved（不删数据，改回 enabled 即恢复），
+//   前端 ctx.jsx 过滤 moved；只执行一次（sw_migrations 标记 t22_nav_move），之后人工调整不会被覆盖。
 
 import (
 	"fmt"
@@ -34,17 +37,6 @@ var navExts = []navExt{
 		{"levee", "堤防河湖", "river", "堤防巡查、河湖长制、岸线管理"},
 		{"flood", "防汛调度", "shield", "汛情研判、调度方案、应急响应"},
 		{"project", "工程运行", "tool", "水利工程运行管理、安全鉴定、维养"}}},
-	{"data", "数据中台", "DATA PLATFORM", "data", "集成·治理·指标·共享", 6, [][4]string{
-		{"integration", "数据集成", "layout", "SCADA/IoT/视频/化验/外部数据接入与到报率"},
-		{"asset", "数据资产", "report", "资产目录、主题模型、数据分层与血缘"},
-		{"quality", "数据质量", "shield", "质量规则、质量得分、问题清单与整改"},
-		{"metric", "指标语义", "trend", "指标库、维度、计算调度、语义模型发布"},
-		{"share", "数据共享", "dispatch", "数据接口、共享申请审批、主管部门上报"},
-		{"ops", "数据运维", "gear", "链路监控、设备在线率、任务日志、备份"}}},
-	{"public", "公众服务", "PUBLIC SERVICE", "user", "诉求·公开·开放日", 7, [][4]string{
-		{"appeal", "公众诉求", "chat", "12345 与投诉受理、转工单、处置反馈"},
-		{"disclose", "信息公开", "report", "出水水质等运行信息公开与发布记录"},
-		{"openday", "开放日", "house", "参观预约审核、科普内容管理"}}},
 }
 
 func init() {
@@ -53,6 +45,11 @@ func init() {
 			fmt.Println("nav sync:", err)
 		} else if n > 0 {
 			fmt.Printf("nav sync: %d items\n", n)
+		}
+		if ok, err := h.navMove(); err != nil {
+			fmt.Println("nav move:", err)
+		} else if ok {
+			fmt.Println("nav move: t22 applied")
 		}
 	})
 }
@@ -99,4 +96,28 @@ func (h *H) navSync() (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+// T22：迁到业务系统的导航项（一级 data/public 整组，二级按 code）
+var navMoved = []string{"data", "public", "drainage.household", "wwtp.staff", "ai.models", "ai.report", "ai.page"}
+
+// T22：瘦身后改名的驾驶舱二级页：code → {原名, 新名, 新说明}；只在名称仍为原名时改（不覆盖人工改名）
+var navRenamed = map[string][3]string{
+	"wwtp.equipment": {"设备运维", "设备态势", "设备状态与健康度、类别 Top、PHM 预测性维护预警"},
+	"wwtp.safety":    {"安全应急", "安全监测", "有毒有害气体实时监测与报警"},
+}
+
+func (h *H) navMove() (bool, error) {
+	return h.migrateOnce("t22_nav_move", func(tx *gorm.DB) error {
+		if err := tx.Model(&model.NavItem{}).Where("code IN ?", navMoved).Update("status", "moved").Error; err != nil {
+			return err
+		}
+		for code, r := range navRenamed {
+			if err := tx.Model(&model.NavItem{}).Where("code = ? AND name = ?", code, r[0]).
+				Updates(map[string]any{"name": r[1], "desc": r[2]}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
