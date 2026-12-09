@@ -66,6 +66,8 @@ export const M = {
   membrane: std(P.white, 0.7, 0.0),
   frp: std(P.blueLight, 0.5, 0.1),
 };
+// T23：屋顶标记（PartBuilder 克隆材质时 userData 一并复制），选中单元时据此隐藏屋面
+M.roof.userData.roof = true
 // 唯一一套设备状态色（world.ST_COLOR、信号灯塔、状态光环、各模型状态灯都引用这里）
 export const statusColor = { run: P.run, idle: P.idle, fault: P.fault, maint: P.maint };
 export function lampMat(color) {

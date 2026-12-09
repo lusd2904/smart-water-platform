@@ -34,6 +34,8 @@ services:
       SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-Sw@Root2026}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
       SW_JWT_SECRET: ${SW_JWT_SECRET:-change-me-in-prod}
       SW_SEED_DEMO: "true"
+      # T23 演示数据续写：仅对本地 Docker MySQL 生效（DSN 不是本地库时后端自动跳过），云上部署可设 SW_DEMO_FEED=false
+      SW_DEMO_FEED: ${SW_DEMO_FEED:-true}
       SW_LLM_BASE_URL: ${SW_LLM_BASE_URL:-}
       SW_LLM_API_KEY: ${SW_LLM_API_KEY:-}
       SW_LLM_MODEL: ${SW_LLM_MODEL:-}

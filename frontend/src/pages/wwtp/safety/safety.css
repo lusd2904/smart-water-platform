@@ -51,3 +51,9 @@
 .sf-plan ol li i{font-style:normal;flex:none;width:22px;height:22px;border-radius:50%;background:rgba(56,189,248,.18);color:var(--hud-primary);text-align:center;line-height:22px;font-size:12px}
 .sf-plan ul{margin:0;padding-left:18px}
 .sf-plan .ft{margin-top:14px}
+
+/* 演练记录表：固定列宽，演练名称省略号，不出横向滚动（T23） */
+.sf-drill .tb{table-layout:fixed}
+.sf-drill .tb th:nth-child(1){width:98px!important}
+.sf-drill .tb th:nth-child(3){width:52px!important}
+.sf-drill .tb th:nth-child(4){width:70px!important}

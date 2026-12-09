@@ -163,7 +163,7 @@ export default function Safety() {
       <HudPanel title={rtab === 'drill' ? <>应急演练记录{st.drillPlan != null && <span className="t-muted sf-ttl"> · 计划中 <span className="num">{st.drillPlan}</span> 次</span>}</> : '视频 AI / 安全类事件'}
         icon={rtab === 'drill' ? 'flag' : 'camera'} bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
         ext={<HudSeg items={[{ k: 'drill', t: '演练记录' }, { k: 'ev', t: `安全事件${ev ? `（${ev.total}）` : ''}` }]} value={rtab} onChange={setRtab} />}>
-        {rtab === 'drill' ? (!d ? <Loading /> : !d.drills?.length ? <Empty text="近一年无演练记录" /> : <div className="ww-scroll"><DataTable rows={d.drills} columns={[
+        {rtab === 'drill' ? (!d ? <Loading /> : !d.drills?.length ? <Empty text="近一年无演练记录" /> : <div className="ww-scroll sf-drill"><DataTable rows={d.drills} columns={[
           { k: 'date', t: '日期', w: 86, r: x => <span className="num">{dfmt(x.date)}</span> },
           { k: 'name', t: '演练', r: x => <span title={x.issues}>{x.name}<span className="t-muted"> · {x.kind}</span></span> },
           { k: 'participants', t: '人数', w: 44, r: x => <span className="num">{x.participants}</span> },

@@ -118,7 +118,7 @@ function AlgoCard({ a, on, onClick }) {
     <div className="h"><b>{a.name}</b><HudTag c={CAT_C[a.category] || 'gray'}>{a.category}</HudTag></div>
     <div className="acc num">{(a.accuracy * 100).toFixed(1)}<small>% 准确率</small></div>
     <div className="g"><div>摄像头<b className="num">{a.online}/{a.cameras}</b></div><div>今日<b className={'num' + (a.today ? ' t-warn' : '')}>{a.today}</b></div><div>误报率<b className="num">{(a.falseRate * 100).toFixed(0)}%</b></div></div>
-    <div className="sp"><HudChart option={opt} /></div>
+    <div className="sp">{a.trend?.length ? <HudChart option={opt} /> : null}</div>
   </div>
 }
 

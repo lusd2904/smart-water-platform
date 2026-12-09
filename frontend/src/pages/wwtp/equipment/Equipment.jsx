@@ -6,6 +6,7 @@ import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDropdown, HudDe
 import { LEG } from '../shared/common'
 import { WwTop, Loading, Empty } from '../shared/hud'
 import { eqApi } from './api'
+import { procCodes4, procSeries } from './procSeries'
 import Spares from './Spares'
 import Inspect from './Inspect'
 import '../shared/wwtp.css'
@@ -268,8 +269,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
     }
   }, [tele, phm])
 
-  const lineOpt = s => {
-    const v = tele?.series?.[s.code]
+  const lineOpt = (s, v = tele?.series?.[s.code]) => {
     if (!v?.length) return null
     return {
       grid: { left: 40, right: 12, top: 26, bottom: 24 }, legend: { show: false },
@@ -280,8 +280,31 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
         areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: s.color + '55' }, { offset: 1, color: s.color + '00' }] } } }],
     }
   }
-  const opts = useMemo(() => SERIES.map(lineOpt), [tele])
+  const opts = useMemo(() => SERIES.map(s => lineOpt(s)), [tele])
   const hasTele = tele && Object.keys(tele.series || {}).length > 0
+  // T23：设备未接入在线遥测 → 所属单元工艺曲线兜底（厂站级小时值，界面标注来源）
+  const [proc, setProc] = useState(null)
+  useEffect(() => {
+    setProc(null)
+    if (!tele || hasTele) return
+    const pid = d.plantId
+    if (!pid) { setProc({ codes: [], series: {} }); return }
+    let alive = true
+    ;(async () => {
+      let stage = ''
+      if (d.unitId) {
+        try { const us = await api.plantUnits(pid); const arr = Array.isArray(us) ? us : us?.list || us?.items || []; stage = arr.find(u => u.id === d.unitId)?.stage || '' } catch { /* 无单元信息时按设备类别映射 */ }
+      }
+      const codes = procCodes4(stage, d.category)
+      let series = {}
+      try { series = (await api.plantSeries(pid, codes, 168)) || {} } catch { /* 无工艺数据 */ }
+      alive && setProc({ stage, codes, series })
+    })()
+    return () => { alive = false }
+  }, [tele, hasTele])
+  const pOpts = useMemo(() => proc ? procSeries(proc.codes).map(s => lineOpt({ ...s, name: s.name + ' · 工艺' }, proc.series?.[s.code])) : [], [proc])
+  const showProc = !!tele && !hasTele && pOpts.some(Boolean)
+  const waitP = !tele || (!hasTele && !proc)
 
   // 白名单第 2 类：一键派单（生成维修工单草稿，需人工确认后派发）
   const openWo = () => {
@@ -349,9 +372,10 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
       </div>
       <div className="col">
         <div className="charts">
-          <div className="sec">{!tele ? <Loading /> : vibOpt ? <HudChart option={vibOpt} /> : <Empty text="该设备未接入振动在线监测" />}</div>
-          {SERIES.map((s, i) => <div className="sec" key={s.code}>{!tele ? <Loading /> : opts[i] ? <HudChart option={opts[i]} /> :
-            <Empty text={`${s.name}：无在线数据`} />}</div>)}
+          {showProc ? pOpts.map((o, i) => <div className="sec" key={proc.codes[i]}>{o ? <HudChart option={o} /> : <Empty text={`${procSeries([proc.codes[i]])[0].name}：近 7 天无数据`} />}</div>) : <>
+          <div className="sec">{waitP ? <Loading /> : vibOpt ? <HudChart option={vibOpt} /> : <Empty text="该设备未接入振动在线监测" />}</div>
+          {SERIES.map((s, i) => <div className="sec" key={s.code}>{waitP ? <Loading /> : opts[i] ? <HudChart option={opts[i]} /> :
+            <Empty text={`${s.name}：无在线数据`} />}</div>)}</>}
         </div>
         <div className="sec maint"><h4>
           <HudSeg items={[
@@ -360,7 +384,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
           ]} value={mtab} onChange={setMtab} />
           {mtab === 'maint' && maint && <span className="t-muted eq-h4sub">累计费用 ¥{fmt(maint.reduce((s, m) => s + m.cost, 0), 0)}</span>}
           {mtab === 'bom' && <span className="t-muted eq-h4sub">{d.category} 标准部件 · 剩余寿命按运行小时推算</span>}
-          {mtab === 'maint' && !hasTele && tele && <span className="t-muted eq-h4sub" style={{ marginLeft: 'auto' }}>近 7 天无运行曲线</span>}</h4>
+          {!hasTele && tele && (showProc || mtab === 'maint') && <span className="t-muted eq-h4sub" style={{ marginLeft: 'auto' }}>{showProc ? `设备未接入在线遥测 · 曲线为${proc.stage ? `「${proc.stage}」` : '所属厂站'}工艺小时值（厂站级）` : '近 7 天无运行曲线'}</span>}</h4>
           <div className="ww-scroll">
             {mtab === 'maint' ? (!maint ? <Loading /> : !maint.length ? <Empty text="暂无维保记录" /> : <DataTable rows={maint} columns={[
               { k: 'doneAt', t: '日期', r: r => <span className="num">{tfmt(r.doneAt)}</span>, w: 150 },

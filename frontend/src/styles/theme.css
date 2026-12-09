@@ -27,8 +27,9 @@ button{font-family:inherit}
   text-shadow:0 2px 18px rgba(56,189,248,.25);pointer-events:none}
 .topbar .st{position:absolute;left:0;right:0;top:48px;text-align:center;font-size:11px;letter-spacing:2.5px;color:#7ea8d1;pointer-events:none}
 .topbar .deco{display:none}
-.topbar .left,.topbar .right{position:absolute;top:21px;display:flex;gap:10px;align-items:center;z-index:2}
-.topbar .left{left:28px}.topbar .right{right:28px}
+/* T23：用子选择器，避免误命中 .hud-dd-menu.left/.right（曾导致板块下拉横排） */
+.topbar>.left,.topbar>.right{position:absolute;top:21px;display:flex;gap:10px;align-items:center;z-index:2}
+.topbar>.left{left:28px}.topbar>.right{right:28px}
 .tb-btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px;border-radius:8px;cursor:pointer;position:relative;white-space:nowrap;
   border:1px solid rgba(148,195,240,.18);background:rgba(13,30,56,.72);color:#d8e8f8;font-size:13px;backdrop-filter:blur(12px)}
 .tb-btn:hover,.tb-btn.on{border-color:rgba(56,189,248,.45);background:rgba(16,44,82,.78);color:#fff}

@@ -4,6 +4,7 @@ import { DataTable, fmt } from '../../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudChart, HudDeepLink } from '../../../components/hud'
 import { usePlants, NoPlant, toSeries, LEG } from '../shared/common'
 import { wapi, rangeOf, shortDim } from '../shared/wapi'
+import { w2api, tfmt, dfmt } from '../control/api'
 import { HudPlantPicker, HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import '../shared/wwtp.css'
 
@@ -12,7 +13,7 @@ const area = hex => ({ color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorS
 const C = { primary: '#38bdf8', aqua: '#2dd4bf', ok: '#34d399', ai: '#a78bfa', warn: '#fbbf24', orange: '#fb923c', blue: '#3b82f6' }
 
 // 工艺单元关联的在线指标（按单元名称语义挂接）
-function unitParam(u, L, sum) {
+function unitParam(u, L, sum, gas) {
   const n = u.name
   if (n.includes('泵房')) return ['进水流量', fmt(L.inflow, 0), 'm³/h']
   if (n.includes('沉砂') || n.includes('初沉') || n.includes('膜格栅')) return ['进水COD', fmt(L.cod_in, 1), 'mg/L']
@@ -22,6 +23,10 @@ function unitParam(u, L, sum) {
   if (n.includes('滤池')) return ['出水总氮', fmt(L.tn_out, 2), 'mg/L']
   if (n.includes('消毒')) return ['出水氨氮', fmt(L.nh3_out, 2), 'mg/L']
   if (n.includes('污泥')) return ['期间泥量', fmt(sum?.sludge, 1), 't']
+  if (n.includes('除臭')) {
+    const hs = (gas || []).filter(g => g.unit === n).flatMap(g => g.gases || []).filter(x => x.gas === 'h2s' && x.value != null)
+    if (hs.length) return ['H₂S 最高', fmt(Math.max(...hs.map(x => x.value)), 2), hs[0].unit || 'ppm']
+  }
   return ['--', '', '']
 }
 
@@ -34,12 +39,15 @@ export default function Production() {
   const [ov, setOv] = useState(null)
   const [units, setUnits] = useState(null)
   const [ust, setUst] = useState([])
+  const [gas, setGas] = useState([])
 
   useEffect(() => {
     if (!pid) return
     setOv(null); setUnits(null)
     Promise.all([api.plantOverview(pid), api.plantUnits(pid), wapi.unitStats(pid)])
       .then(([o, u, s]) => { setOv(o); setUnits(u); setUst(s) }).catch(() => setUnits([]))
+    // 除臭系统关键参数：取本厂除臭单元气体检测仪 H2S 最新值中的最高值
+    w2api.safety(pid).then(x => setGas(x?.gas || [])).catch(() => setGas([]))
   }, [pid])
 
   useEffect(() => {
@@ -121,7 +129,7 @@ export default function Production() {
   const loadAvg = plant && s.inflow ? s.inflow / days / (plant.capacity * 10000) * 100 : null
   const rows = units?.map(u => {
     const st = ust.find(x => x.unitId === u.id) || { total: 0, status: {} }
-    const [pn, pv, pu] = unitParam(u, L, s)
+    const [pn, pv, pu] = unitParam(u, L, s, gas)
     return { ...u, st, pn, pv, pu }
   })
 

@@ -41,7 +41,7 @@ export class TwinWorld {
 
   // ---------- 渲染器 / 场景 ----------
   initRenderer() {
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
     r.setClearColor(P.bg, 0)
     try {
       const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info')
@@ -61,7 +61,7 @@ export class TwinWorld {
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 3000)
     scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi))
     const sun = this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); sun.castShadow = true
-    sun.shadow.mapSize.set(this.lowGpu ? 2048 : 4096, this.lowGpu ? 2048 : 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05
+    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05
     scene.add(sun, sun.target)
     const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-200, 160, -120); scene.add(fill)
     this.labels = new LabelLayer()
@@ -73,7 +73,7 @@ export class TwinWorld {
   // 画布保持透明叠加：自定义合成把辉光亮度写入 alpha，透明区域也能看到光晕而不会整体变黑。
   initBloom() {
     try {
-      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 0 })   // T23 性能：去掉 4×MSAA 离屏缓冲
       const comp = this.composer = new EffectComposer(this.renderer, rt)
       comp.addPass(new RenderPass(this.scene, this.camera))
       const b = this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), LOOK.bloom.strength, LOOK.bloom.radius, LOOK.bloom.threshold)
@@ -115,12 +115,15 @@ export class TwinWorld {
       if (!obj || !obj.isObject3D) obj = buildPlaceholder(it.type, opts)
       obj.traverse(o => { if (o.isMesh && o.castShadow === false && !o.material?.transparent) o.castShadow = true })
       obj.updateMatrixWorld(true)
+      // T23：屋顶构件（对象或材质带 roof 标记），选中单元 / 分层展开时隐藏
+      const roofs = []
+      obj.traverse(o => { if (o.userData.roof || (o.isMesh && !Array.isArray(o.material) && o.material?.userData?.roof)) roofs.push(o) })
       const box = new THREE.Box3()
       obj.traverse(o => { if ((o.isMesh || o.isInstancedMesh) && !o.userData.noPick && o.geometry) { o.geometry.computeBoundingBox?.(); const b = o.geometry.boundingBox; if (b) box.union(b.clone().applyMatrix4(o.matrixWorld)) } })
       if (box.isEmpty()) box.setFromObject(obj)
       const sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3())
       it.obj = obj; it.fp = { w: Math.max(4, sz.x), d: Math.max(4, sz.z) }; it.off = c; it.h = box.max.y
-      it.status = 'run'
+      it.status = 'run'; it.roofs = roofs
       obj.userData.__item = it
     }
     const L = this.L = arrange(plan, it => it.fp)
@@ -313,7 +316,7 @@ export class TwinWorld {
       case 'high_eff_sed': case 'buffer_tank': return `出水TP <b>${f(L.tp_out, 3)}</b> mg/L`
       case 'deep_bed_filter': return `出水TN <b>${f(L.tn_out, 2)}</b> mg/L`
       case 'uv_channel': case 'hypo_disinfect': return `出水COD <b>${f(L.cod_out, 1)}</b> mg/L`
-      default: return s ? `健康度 <b>${f(s.avgHealth, 1)}</b>` : ''
+      default: return ''   // 设备数/健康度统一由 l2 的 dv 段展示，避免铭牌重复
     }
   }
   refreshLabel(unitId) {
@@ -357,7 +360,7 @@ export class TwinWorld {
     const B = this.L.bounds, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, IN = 3
     const add = (cam, x, z, target, kind) => {
       const obj = buildCctv({ kind, online: !!cam.online, pending: cam.pending24h > 0 })
-      obj.position.set(x, 0, z); aimCctv(obj, target); g.add(obj)
+      obj.position.set(x, 0, z); aimCctv(obj, target); if (this._camS) obj.scale.setScalar(this._camS); g.add(obj)
       const rec = { cam, obj }
       obj.traverse(o => { if (o.userData.cctvHit) { o.userData.__cam = rec; this.camHits.push(o) } })
       this.cams.push(rec); this.camById.set(cam.id, rec)
@@ -456,6 +459,8 @@ export class TwinWorld {
     canvas.getContext('2d').putImageData(cv.img, 0, 0)
     return true
   }
+  attachCamView(id, canvas) { this._camView = { id, canvas }; this._camViewT = 0; this.markActive() }
+  detachCamView(canvas) { if (!canvas || this._camView?.canvas === canvas) { this._camView = null; this.disposeCamView() } }
   disposeCamView() {
     const cv = this._cv; if (!cv) return
     try { cv.out.dispose?.(); cv.comp.dispose?.() } catch (e) { /* ignore */ }
@@ -466,11 +471,19 @@ export class TwinWorld {
   mount() {
     const c = this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     c.enableDamping = true; c.dampingFactor = 0.08; c.maxPolarAngle = 1.36; c.minDistance = 10; c.maxDistance = this.radius * 3.2; c.screenSpacePanning = false
-    c.addEventListener('change', () => this.markActive()); c.addEventListener('start', () => this.markActive())
+    // T23 性能：阻尼惯性收尾时 three 每帧都会发 change（位移判定阈值极小），若一律视为交互会让渲染一直停不下来。
+    // 只把「拖动中 + 松手后 1.2s」算作交互（满帧），之后剩下的亚像素惯性按空闲帧率收尾；标签照常按相机矩阵变化重排
+    c.addEventListener('start', () => { this._ctlOn = true; this.markActive() })
+    c.addEventListener('end', () => { this._ctlOn = false; this._ctlEnd = performance.now(); this.markActive() })
+    c.addEventListener('change', () => { if (this._ctlOn || performance.now() - (this._ctlEnd || 0) < 1200) this.markActive(); else this._lbDirty = true })
     c.zoomSpeed = 1.1; c.rotateSpeed = 0.6
     c.target.copy(this._target0 || this.center)
     c.addEventListener('start', () => { this.tween = null; if (this.patrol) { this.stopPatrol(); this.emit('patrol', null) } })
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(this.host); this.resize()
+    // T23 性能：窗口缩放只改 ScreenFit 的 transform，ResizeObserver 不触发，另听 window resize 重算像素比
+    this._onWin = () => this.resize(); window.addEventListener('resize', this._onWin)
+    // T23 性能：三维页关闭覆盖在画布上的毛玻璃（twin3d.css html.tw-noblur）
+    document.documentElement.classList.add('tw-noblur')
     const dom = this.renderer.domElement
     this._h = {
       move: e => { this.markActive(); this.onMove(e) }, down: e => { this.markActive(); this._down = [e.clientX, e.clientY] },
@@ -488,8 +501,13 @@ export class TwinWorld {
   }
   resize() {
     const el = this.host; const w = el.clientWidth || 1, h = el.clientHeight || 1
+    // T23 性能：舞台经 ScreenFit 缩放，像素比按「屏幕实际像素 / 舞台 CSS 像素」取并封顶 1.25，避免 Retina 上按 1920×1.5 超采样
+    const sc = el.getBoundingClientRect().width / w || 1
+    const base = Math.min(1.25, Math.max(0.6, (window.devicePixelRatio || 1) * sc))
+    const pr = this.lowGpu ? 1 : Math.max(0.6, base * [1, 0.85, 0.85, 0.7][this.qTier || 0])
+    if (Math.abs(pr - this.renderer.getPixelRatio()) > 0.01) { this.renderer.setPixelRatio(pr); this.composer?.setPixelRatio(pr) }
     this.renderer.setSize(w, h, false); this.composer?.setSize(w, h); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px'
-    this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }; this._lbDirty = true
   }
   pick(e) {
     const rect = this.renderer.domElement.getBoundingClientRect()
@@ -502,6 +520,7 @@ export class TwinWorld {
       while (o) { if (!equip && o.userData.__equip) equip = o.userData.__equip; if (o.userData.__item) break; o = o.parent }
       if (!o) continue
       const item = o.userData.__item
+      if (item.cutOn && !equip && h.point.y > item._cutY + 0.02) continue   // T23 去顶：剖切面以上已不可见的部分不参与拾取
       if (item.unitId == null) return { item, unitId: null, equip: null, distance: h.distance }
       return { item, unitId: item.unitId, equip, distance: h.distance }
     }
@@ -520,21 +539,22 @@ export class TwinWorld {
   onClick(e) {
     const { p, c } = this.pickAll(e)
     if (c) { this.setActiveCamera(c.rec.cam.id); this.emit('camera', c.rec.cam); return }
-    if (!p || p.unitId == null) { if (!p) this.emit('blank'); return }
+    if (p && p.unitId == null && p.item.obj.userData.floors) { this.setExplode(this.exploded === p.item ? null : p.item); return }
+    if (!p || p.unitId == null) { if (!p) { this.setExplode(null); this.emit('blank') } return }
     if (p.equip && this.selected === p.unitId) { this.selectEquip(p.equip); return }
     this.selectUnit(p.unitId, { fly: true })
     if (p.equip) this.selectEquip(p.equip, { fly: false })
   }
   setHover(p) {
-    const key = p ? (p.equip ? 'e' + p.equip.item.key + p.equip.i : 'u' + p.unitId) : null
+    const key = p ? (p.equip ? 'e' + p.equip.item.key + p.equip.i : 'u' + (p.unitId ?? p.item.key)) : null
     if (this._hoverKey === key) return
     this._hoverKey = key
     if (this.hovered) this.applyTint(this.hovered, 0)
     this.hovered = p
     if (p && p.unitId != null) this.applyTint(p, 1)
-    this.renderer.domElement.style.cursor = p && p.unitId != null ? 'pointer' : ''
+    this.renderer.domElement.style.cursor = p && (p.unitId != null || p.item.obj.userData.floors) ? 'pointer' : ''
     this.refreshRings()
-    this.emit('hover', p ? { unitId: p.unitId, equip: p.equip ? this.equipInfo(p.equip) : null, name: p.item.unit?.name || p.item.name } : null)
+    this.emit('hover', p ? { unitId: p.unitId, equip: p.equip ? this.equipInfo(p.equip) : null, name: p.item.unit?.name || p.item.name || TYPE_NAME[p.item.type], building: p.unitId == null && !!p.item.obj.userData.floors, exploded: this.exploded === p.item } : null)
   }
   // 高亮：临时替换材质（缓存克隆），取消时只恢复我们替换过的材质，兼容模型自身的材质切换
   applyTint(p, on) {
@@ -563,13 +583,103 @@ export class TwinWorld {
   selectUnit(unitId, { fly = true, silent = false } = {}) {
     if (this.selEquip) this.selectEquip(null)
     const prev = this.selected; this.selected = unitId
+    if (prev !== unitId) { if (prev != null) this.setRoof(prev, true); if (unitId != null) this.setRoof(unitId, false) }
+    if (this.exploded && (this.exploded.unitId == null ? unitId != null : this.exploded.unitId !== unitId)) this.setExplode(null)
     if (prev != null) this.refreshLabel(prev)
     if (unitId != null) { this.refreshLabel(unitId); if (fly) this.flyToUnit(unitId) }
     this.clearEquipLabels()
     if (unitId != null) this.buildEquipLabels(unitId)
+    this.syncCut()
     this.refreshRings()
     if (!silent) this.emit('select', unitId)
   }
+  // T23：选中单元去顶（隐藏屋面板与屋顶构件，露出内部设备），取消选中时恢复
+  setRoof(unitId, on) {
+    let n = 0
+    for (const it of this.byUnit.get(unitId) || []) for (const o of it.roofs || []) if (o.visible !== on) { o.visible = on; n++ }
+    if (n) { this.renderer.shadowMap.needsUpdate = true; this.markActive() }
+  }
+  // T23 去顶：带屋面的厂房在檐口下方按水平面剖切（材质局部裁剪面 + 阴影同步裁剪），屋面、檩条、屋架与上部墙体一并去掉，露出室内设备；
+  // 设备本体（equip）不剖切。选中单元时该单元自动去顶，工具栏「去顶」对全厂生效；分层展开中的建筑不剖切（楼层会上抬）
+  cutInfo(it) {
+    if (it._cutY !== undefined) return it._cutY
+    if (it.type === 'power_room' || !it.roofs || !it.roofs.length) return (it._cutY = null)
+    if (it.explodeK > 0) return null
+    it.obj.updateMatrixWorld(true)
+    let y = -Infinity
+    for (const o of it.roofs) { const b = new THREE.Box3().setFromObject(o); if (!b.isEmpty()) y = Math.max(y, b.min.y) }
+    if (!isFinite(y)) return (it._cutY = null)
+    return (it._cutY = Math.max(y - 0.35, (it.box ? it.box.min.y : 0) + 2.2))
+  }
+  matOwners() {
+    if (this._mo) return this._mo
+    const mo = this._mo = new Map()
+    this.scene.traverse(o => {
+      if (!o.isMesh || !o.material) return
+      let p = o, it = null, eq = false
+      while (p) { if (p.userData.__equip) eq = true; if (p.userData.__item) { it = p.userData.__item; break } p = p.parent }
+      const k = it ? it.key + (eq ? '#e' : '#b') : '#scene'
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) { const v = mo.get(m.uuid); mo.set(m.uuid, v === undefined || v === k ? k : '#multi') }
+    })
+    return mo
+  }
+  setCut(it, on, stale) {
+    on = !!on; if (!!it.cutOn === on) return false
+    const y = this.cutInfo(it); if (y == null) return false
+    it.cutOn = on; this.renderer.localClippingEnabled = true
+    const planes = it._cutPlanes || (it._cutPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), y)])
+    const ex = new Set(); for (const e of it.equip || []) e.object.traverse(o => ex.add(o))
+    const mo = this.matOwners()
+    it.obj.traverse(o => {
+      if (!o.isMesh || !o.material || ex.has(o)) return
+      // 只被本单元建筑使用的材质原地加裁剪面（模型动画仍改得到它）；与其他单元/设备/场景共用的材质先克隆一份再改
+      if (!o.userData.__cutOwn) {
+        const own = m => mo.get(m.uuid) === it.key + '#b' ? m : m.clone()
+        o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material); o.userData.__cutOwn = true
+      }
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) { m.clippingPlanes = on ? planes : null; m.clipShadows = true; m.needsUpdate = true; if (stale) stale.add(m.uuid) }
+    })
+    const keepOff = (it.unitId != null && it.unitId === this.selected) || this.exploded === it
+    for (const o of it.roofs || []) o.visible = on || keepOff ? false : true
+    this.renderer.shadowMap.needsUpdate = true; this.markActive()
+    return true
+  }
+  syncCut() {
+    if (!this.items || !this.items.length || !this.renderer) return
+    const hv = this.hovered; if (hv && hv.unitId != null) this.applyTint(hv, 0)
+    const stale = new Set()
+    for (const it of this.items) this.setCut(it, (this.cutAll || (it.unitId != null && it.unitId === this.selected)) && this.exploded !== it && !(it.explodeK > 0), stale)
+    if (stale.size) for (const [k, m] of this.tintCache) if (stale.has(k.slice(0, k.lastIndexOf(':')))) { m.dispose(); this.tintCache.delete(k) }
+    if (hv && hv.unitId != null) this.applyTint(hv, 1)
+  }
+  setCutAll(on) { this.cutAll = !!on; this.syncCut() }
+  // T23：多层建筑分层展开（模型 userData.floors 为各楼层组）：去顶 + 楼层按层号上抬，主循环里插值动画
+  setExplode(it) {
+    const prev = this.exploded || null; it = it || null
+    if (prev === it) return
+    if (prev) {
+      prev.explodeTo = 0; this.floorTags(prev, false)
+      // 单元建筑仍处于选中时保持去顶
+      if (prev.unitId == null || prev.unitId !== this.selected) for (const o of prev.roofs || []) o.visible = true
+    }
+    this.exploded = null; this._hoverKey = null
+    if (it) {
+      // 非单元建筑（综合楼）展开时取消单元选中；单元建筑（如污泥脱水机房）展开时保持/切换到该单元选中
+      if (it.unitId == null) { if (this.selected != null) this.selectUnit(null) }
+      else if (this.selected !== it.unitId) this.selectUnit(it.unitId, { fly: false })
+      this.exploded = it
+      it.explodeTo = 1; for (const o of it.roofs || []) o.visible = false; this.floorTags(it, true)
+      const fl = it.obj.userData.floors, gap = it.obj.userData.floorGap || 3
+      const b = it.box.clone(); b.max.y += fl.length * gap
+      const { pos, target } = this.camFor(b, { k: 1.15, dir: [0.55, 0.5, 1], minDist: 46, inset: this.selected != null ? this.panelInset.unit : 0 })
+      const dy = b.max.y * 0.45 - target.y; target.y += dy; pos.y += dy
+      this.flyTo(pos, target, 1.4)
+    }
+    this.syncCut()
+    this.renderer.shadowMap.needsUpdate = true; this.markActive()
+    this.emit('explode', it ? { name: it.name || TYPE_NAME[it.type], floors: it.obj.userData.floors.length } : null)
+  }
+  floorTags(it, on) { for (const fl of it.obj.userData.floors || []) if (fl.userData.tag) fl.userData.tag.visible = on }
   selectEquip(e, { fly = true } = {}) {
     if (this.selEquip) this.applyTint({ equip: this.selEquip }, 0)
     this.selEquip = e
@@ -647,19 +757,55 @@ export class TwinWorld {
   // ---------- 主循环 ----------
   // 帧调度：标签页隐藏时停帧（visibilitychange 恢复）；镜头静止 1.5s 后降到约 10fps（状态闪烁/流向动画仍在走），
   // 交互、飞行、巡检时恢复 rAF 满帧；软件渲染固定 220ms
-  markActive() { this._lastActive = performance.now() }
+  // T23 性能：按实际帧间隔自动调画质（不猜显卡型号）。只统计交互态（rAF 满帧）的帧，每 45 帧取中位数：
+  // 连续 2 窗 >30ms（低于约 33fps）降一档；连续 8 窗 <20ms 升一档（最多回升 2 次，防止来回跳）。
+  // 档位：0 原画（像素比≤1.25 + 泛光 + 阴影 2048）→ 1 像素比×0.85 → 2 关泛光（直接渲染）、阴影 1024 → 3 像素比×0.7。交互、标签、摄像头、分层展开等功能各档都保留
+  sampleFrame(gap) {
+    const a = this._fs || (this._fs = [])
+    a.push(gap); if (a.length < 45) return
+    const m = a.sort((x, y) => x - y)[22]; a.length = 0
+    if (m > 30) { this._fsGood = 0; this._fsBad = (this._fsBad || 0) + 1; if (this._fsBad >= 2) this.setQualityTier((this.qTier || 0) + 1) }
+    else if (m < 20) {
+      this._fsBad = 0; this._fsGood = (this._fsGood || 0) + 1
+      if (this._fsGood >= 8 && (this.qTier || 0) > 0 && (this._fsUps || 0) < 2) { this._fsUps = (this._fsUps || 0) + 1; this.setQualityTier(this.qTier - 1) }
+    } else { this._fsBad = 0; this._fsGood = 0 }
+  }
+  setQualityTier(n) {
+    n = Math.max(0, Math.min(3, n | 0)); if (n === (this.qTier || 0)) return
+    this.qTier = n; this._fs = []; this._fsBad = 0; this._fsGood = 0
+    if (this.bloom) this.bloom.enabled = n < 2
+    const ms = n >= 2 ? 1024 : 2048, sh = this.sun && this.sun.shadow
+    if (sh && sh.mapSize.x !== ms) { sh.mapSize.set(ms, ms); if (sh.map) { sh.map.dispose(); sh.map = null } this.renderer.shadowMap.needsUpdate = true }
+    this.resize(); this.markActive()
+    console.info('[twin3d] 画质档位 ->', n)
+  }
+  // 场景是否有常驻动画（水流、故障闪烁、设备动画、选中呼吸、摄像头、监控画面）
+  hasAnim() {
+    if (this.flowOn || this._camView || this.patrol || this.selected != null || this.faultMarks.length) return true
+    if (this.camGroup && this.camGroup.visible && this.cams.length) return true
+    for (const it of this.items) if (it.obj.userData.animate || (it.ringMat && it.status === 'fault')) return true
+    return false
+  }
+  markActive() { this._lastActive = performance.now(); this._lbDirty = true }
   schedule() {
     if (!this.running) return
     if (typeof document !== 'undefined' && document.hidden) { this._paused = true; return }
     const idle = !this.tween && !this.patrol && performance.now() - (this._lastActive || 0) > 1500
-    const iv = this.lowGpu ? 220 : idle ? 100 : 0
+    // T23 性能：静止时有常驻动画约 10fps；连常驻动画都没有时约 4fps
+    const iv = this.lowGpu ? 220 : idle ? (this.hasAnim() ? 100 : 250) : 0
     this.idle = idle
     if (iv) this._timer = setTimeout(() => { this._raf = requestAnimationFrame(this.loop) }, iv)
     else this._raf = requestAnimationFrame(this.loop)
   }
   loop() {
     if (!this.running) return
+    // T23 性能：交互态封顶约 60fps（120Hz 屏不再翻倍渲染）
+    const fn = performance.now()
+    if (!this.lowGpu && this._lastFrame && fn - this._lastFrame < 10) { this._raf = requestAnimationFrame(this.loop); return }
+    const gap = this._lastFrame ? fn - this._lastFrame : 0, wasIdle = this.idle
+    this._lastFrame = fn
     this.schedule()
+    if (!this.lowGpu && !wasIdle && gap > 0 && gap < 500) this.sampleFrame(gap)
     const dt = Math.min(this.clock.getDelta(), 0.12); this.t += dt; const t = this.t
     if (this.tween) {
       const tw = this.tween; tw.t += dt; const k = ease(Math.min(1, tw.t / tw.dur))
@@ -679,6 +825,17 @@ export class TwinWorld {
       const f = it.obj.userData.animate
       if (f) try { f(t, dt, it.modelStatus || 'run') } catch (e) { it.obj.userData.animate = null; console.warn('[twin3d] 动画异常已停用', it.type, e) }
     }
+    // T23：分层展开插值（仅变化期间刷新阴影、保持满帧）
+    for (const it of this.items) {
+      const fl = it.obj.userData.floors; if (!fl || it.explodeTo == null) continue
+      const k0 = it.explodeK || 0, to = it.explodeTo; if (k0 === to) continue
+      let k = k0 + (to - k0) * Math.min(1, dt * 5); if (Math.abs(to - k) < 0.003) k = to
+      it.explodeK = k; if (k === 0 && k0 !== 0) queueMicrotask(() => this.syncCut()); const gap = it.obj.userData.floorGap || 3
+      fl.forEach((g, i) => { g.position.y = i * gap * k })
+      for (const e of it.equip) e._box = null   // 设备标签锚点随楼层重算
+      if (k === to && it.unitId != null && it.unitId === this.selected) this.refreshFaultMarks(it.unitId)
+      this.renderer.shadowMap.needsUpdate = true; this.markActive()
+    }
     this.flow.update(this.flowOn ? dt : 0)
     // 光环：故障闪烁、选中呼吸
     const blink = 0.5 + 0.5 * Math.sin(t * 6)
@@ -688,12 +845,31 @@ export class TwinWorld {
       else if (it.status === 'fault') it.ringMat.opacity = 0.28 + 0.48 * blink
     }
     for (const m of this.faultMarks) { const s = 2.2 + 0.6 * blink; m.scale.set(s, s, 1) }
-    if (this.camGroup?.visible) for (const r of this.cams) r.obj.userData.update(t)
+    if (this.camGroup?.visible) {
+      // T23-T 全景下摄像头随视距放大（近景 1×，全景约 2×），只在变化时更新
+      const cd = this.camera.position.distanceTo(this.controls.target), ref = this._allDist || this.radius * 1.2
+      const cs = Math.round(Math.min(2, Math.max(1, cd / ref * 2)) * 20) / 20
+      if (cs !== this._camS) { this._camS = cs; for (const r of this.cams) r.obj.scale.setScalar(cs); this.renderer.shadowMap.needsUpdate = true }
+      for (const r of this.cams) r.obj.userData.update(t)
+    }
     const r0 = performance.now()
-    if (this.composer) this.composer.render(dt); else this.renderer.render(this.scene, this.camera)
+    if (this.composer && (!this.bloom || this.bloom.enabled)) this.composer.render(dt); else this.renderer.render(this.scene, this.camera)
     this.frameMs = performance.now() - r0
-    this.updateLabelLod()
-    if (this.size) this.labels.update(this.camera, this.size.w, this.size.h, this.getBlockers())
+    // T23：监控模拟画面在主画面渲染后同帧离屏出图（约 10fps），不再由定时器单独驱动 WebGL，避免抢帧闪烁
+    const cvw = this._camView
+    if (cvw && fn - (this._camViewT || 0) >= 95) {
+      this._camViewT = fn
+      try { this.renderCamView(cvw.id, cvw.canvas) } catch (e) { if (!this._cvWarned) { this._cvWarned = true; console.warn('[twin3d] 模拟画面渲染失败', e) } }
+    }
+    // T23 性能：标签 DOM 投影只在相机移动 / 有交互或场景变化（markActive）/ 每 400ms 兜底时重排，静止时不再逐帧写样式
+    const me = this.camera.matrixWorld.elements, lk = this._lbKey || (this._lbKey = new Float64Array(16))
+    let lbGo = this._lbDirty || !this._lbT || fn - this._lbT > 400
+    if (!lbGo) for (let i = 0; i < 16; i++) if (Math.abs(me[i] - lk[i]) > 1e-6) { lbGo = true; break }
+    if (lbGo) {
+      lk.set(me); this._lbT = fn; this._lbDirty = false
+      this.updateLabelLod()
+      if (this.size) this.labels.update(this.camera, this.size.w, this.size.h, this.getBlockers())
+    }
   }
   // 远景只显示单元标签；拉近才显示辅助建筑与设备标签
   updateLabelLod() {
@@ -724,7 +900,7 @@ export class TwinWorld {
 
   // ---------- 清理 ----------
   dispose() {
-    this.disposed = true; this.running = false
+    this.disposed = true; this.running = false; this._camView = null; window.removeEventListener('resize', this._onWin); document.documentElement.classList.remove('tw-noblur')
     cancelAnimationFrame(this._raf); clearTimeout(this._timer)
     if (this._onVis) document.removeEventListener('visibilitychange', this._onVis)
     this.ro?.disconnect(); this.controls?.dispose()

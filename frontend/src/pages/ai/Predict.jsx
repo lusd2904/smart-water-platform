@@ -44,7 +44,7 @@ export default function Predict() {
     <HudKpis>
       <HudKpi k="未来24h预测峰值" icon="trendUp" v={peak?.yhat} n={peak?.yhat > 100 ? 0 : 2} unit={cur?.target?.unit}
         sub={peak ? `${nm} · 峰值时刻 ${peak.t}` : (err[target] || '模型计算中…')} />
-      <HudKpi k="峰值占排放限值" icon="shield" v={limPct} n={1} unit={limPct != null ? '%' : ''}
+      <HudKpi k="峰值占排放限值" icon="shield" v={limPct ?? (cur && !lim ? '不涉及' : null)} n={1} unit={limPct != null ? '%' : ''}
         sub={!cur ? '--' : lim ? `限值 ${lim} ${cur.target.unit || ''} · 80% 为预警线` : '该指标无排放限值'}
         glow={limPct >= 100 ? 'danger' : limPct >= 80 ? 'warn' : undefined}
         color={limPct >= 100 ? 'var(--hud-danger)' : limPct >= 80 ? 'var(--hud-warn)' : undefined} />
@@ -63,7 +63,7 @@ export default function Predict() {
           <span className="lbl">预测对象</span><Seg value={target} onChange={setTarget} items={TARGETS} />
         </div>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          {err[target] ? <div className="hud-empty">{err[target]}</div> : !cur ? <div className="hud-empty">{plant ? '模型计算中…' : '加载中…'}</div> : <ForecastChart r={cur} />}
+          {err[target] ? <div className="hud-empty">{err[target]}</div> : !cur ? <div className="hud-empty">{plant ? '模型计算中…' : '加载中…'}</div> : !cur.forecast?.length ? <div className="hud-empty">暂无预测结果</div> : <ForecastChart r={cur} />}
         </div>
       </HudPanel>
       <HudPanel ai title="AI 预测结论与优化建议" icon="bot" ext={cur && <span>{cur.model?.name}</span>}>
@@ -79,7 +79,7 @@ export default function Predict() {
     <div className="grid" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr)) 440px', minHeight: 0 }}>
       {BT.map(([k, n]) => <HudPanel key={k} title={`${n}回测`} icon="chart"
         ext={res[k] && <span>准确率 <b className="num" style={{ color: accC(res[k].accuracy) }}>{(res[k].accuracy * 100).toFixed(1)}%</b></span>}>
-        {err[k] ? <div className="hud-empty">{err[k]}</div> : res[k] ? <BacktestChart r={res[k]} /> : <div className="hud-empty">计算中…</div>}
+        {err[k] ? <div className="hud-empty">{err[k]}</div> : res[k] ? (res[k].backtest?.length ? <BacktestChart r={res[k]} /> : <div className="hud-empty">暂无回测数据</div>) : <div className="hud-empty">计算中…</div>}
       </HudPanel>)}
       <HudPanel title="各厂预测准确率（回测72h）" icon="factory" ext={<span><b className="num">{acc?.length || 0}</b> 座厂 · 点击切换</span>}>
         {!acc ? <div className="hud-empty">计算中…</div> : !acc.length ? <div className="hud-empty">暂无回测数据</div> :

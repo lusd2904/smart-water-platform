@@ -157,7 +157,7 @@ export default function Control() {
         {!d ? <Loading /> : !(d.models || []).length ? <Empty text="暂无模型信息" /> : <div className="ctl-models">{d.models.map(m => <div key={m.id} className="it">
           <div className="nm">{m.name}<HudTag c={MODEL_ST[m.status]?.[0] || 'cyan'}>{MODEL_ST[m.status]?.[1] || m.status}</HudTag></div>
           <div className="sub" title={m.algorithm}>{m.algorithm}</div>
-          <div className="acc">{m.accuracy > 0 ? <><b className="num">{fmt(m.accuracy * 100, 0)}</b>%<small>准确率</small></> : <small>--</small>}</div>
+          <div className="acc">{m.accuracy > 0 ? <><b className="num">{fmt(m.accuracy * 100, 0)}</b>%<small>准确率</small></> : <small className="st">{m.status === 'training' ? '训练中 · 待评估' : m.status === 'planned' ? '规划中 · 未上线' : '待评估'}</small>}</div>
         </div>)}</div>}
       </HudPanel>
     </div>

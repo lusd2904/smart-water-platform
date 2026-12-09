@@ -12,7 +12,8 @@ export function siteMaterials() {
     bWall2: std(P.bWall2, 0.7, 0.25),
     bGlass: std(P.bGlass, 0.15, 0.45, { emissive: P.bGlassGlow, emissiveIntensity: 0.35 }),
     bFrame: std(P.bFrame, 0.45, 0.55),
-    bRoof: std(P.bRoof, 0.5, 0.35),
+    bRoof: std(P.bRoof, 0.5, 0.35, { userData: { roof: true } }),
+    screen: std(P.screen, 0.35, 0.2, { emissive: P.screenGlow, emissiveIntensity: 0.9 }),
     steel: std(P.bSteel, 0.4, 0.65),
   }
 }
@@ -56,32 +57,62 @@ function fadeTexture(k) {
 export function buildOffice(opts = {}) {
   const g = new THREE.Group(); g.name = opts.id || 'office'
   const MAT = siteMaterials(), pb = new PartBuilder()
-  const W = 34, D = 16, F = 4, FH = 3.8
+  const W = 34, D = 16, F = 4, FH = 3.8, BW = 22, BX = -6, T = 0.3, GAP = 2.6
+  // 基座、东侧单层裙楼、入口雨棚（不参与分层）
   pb.box(W, 0.4, D, 0, 0, 0, MAT.bWall2)
-  pb.box(22, F * FH, D, -6, 0.4, 0, MAT.bWall)
-  for (let f = 0; f < F; f++) {
-    const y = 0.4 + f * FH + 1.0
-    pb.boxC(20.6, 2.0, 0.08, -6, y + 1.0, D / 2 + 0.02, MAT.bGlass)
-    pb.boxC(20.6, 2.0, 0.08, -6, y + 1.0, -D / 2 - 0.02, MAT.bGlass)
-    for (let k = 0; k <= 10; k++) pb.boxC(0.14, 2.1, 0.2, -16.3 + k * 2.06, y + 1.0, D / 2 + 0.06, MAT.bFrame)
-    pb.boxC(22.2, 0.25, 0.4, -6, 0.4 + (f + 1) * FH, D / 2 + 0.1, MAT.bWall2)
-  }
-  pb.box(22.6, 0.5, D + 0.6, -6, 0.4 + F * FH, 0, MAT.bRoof)
-  pb.boxC(3, F * FH - 1, 0.1, 6.2 - 6.3, 0.4 + (F * FH) / 2, D / 2 + 0.05, MAT.bGlass)
   pb.box(12, 6, D - 2, 11, 0.4, 0, MAT.bWall)
   pb.boxC(11.4, 4.2, 0.08, 11, 3.4, (D - 2) / 2 + 0.02, MAT.bGlass)
   pb.box(12.6, 0.4, D - 1.4, 11, 6.4, 0, MAT.bRoof)
-  for (let k = 0; k < 3; k++) pb.box(2.4, 1.4, 1.8, -13 + k * 4, 0.9 + F * FH, -3, MAT.steel)
-  pb.cyl(0.08, 4, -1, 0.9 + F * FH + 2, 3, MAT.steel, 8)
   pb.box(6, 0.3, 3, -6, 3.6, D / 2 + 1.5, MAT.bWall2)
   pb.box(0.4, 3.6, 0.4, -8.7, 0, D / 2 + 2.8, MAT.bFrame)
   pb.box(0.4, 3.6, 0.4, -3.3, 0, D / 2 + 2.8, MAT.bFrame)
   pb.build(g)
+  // T23：主楼按层拆成独立组（楼板 + 外墙窗带 + 室内陈设），分层展开时逐层上抬；屋顶单独成组，展开时隐藏
+  const ROOMS = ['门厅 · 接待', '中控室', '办公 · 会议', '化验室'], floors = []
+  const x0 = BX - BW / 2, x1 = BX + BW / 2, zf = D / 2 - T / 2
+  for (let f = 0; f < F; f++) {
+    const fl = new THREE.Group(); fl.name = 'floor-' + (f + 1); fl.userData.floor = f + 1
+    const p = new PartBuilder(), y = 0.4 + f * FH
+    p.box(BW, 0.25, D, BX, y, 0, MAT.bWall2)                                          // 楼板
+    for (const s of [-1, 1]) {
+      p.box(BW, 0.75, T, BX, y + 0.25, s * zf, MAT.bWall)                             // 窗台
+      p.box(BW, FH - 3.0, T, BX, y + 3.0, s * zf, MAT.bWall)                          // 窗上檐
+      p.boxC(BW - 2 * T, 2.0, 0.08, BX, y + 2.0, s * zf, MAT.bGlass)                  // 玻璃带
+      for (let k = 0; k <= 10; k++) p.boxC(0.14, 2.0, T + 0.1, x0 + 0.7 + k * 2.06, y + 2.0, s * zf, MAT.bFrame)
+      p.box(T, FH - 0.25, D - 2 * T, BX + s * (BW / 2 - T / 2), y + 0.25, 0, MAT.bWall) // 山墙
+    }
+    p.boxC(BW + 0.2, 0.25, 0.4, BX, y + FH, D / 2 + 0.1, MAT.bWall2)                  // 层间线脚
+    p.box(3.4, FH - 0.25, 3.4, x1 - T - 1.7, y + 0.25, -D / 2 + T + 1.7, MAT.bWall2)  // 楼梯 / 电梯核心筒
+    if (f === 0) {          // 门厅：接待台 + 立柱
+      p.box(4.2, 1.1, 1.2, BX - 3, y + 0.25, 2.6, MAT.bFrame)
+      for (const x of [BX - 6, BX, BX + 6]) p.box(0.6, FH - 0.25, 0.6, x, y + 0.25, -1.5, MAT.bWall2)
+    } else if (f === 1) {   // 中控室：大屏 + 三排操作台
+      p.box(13, 2.6, 0.3, BX - 1.5, y + 0.6, -D / 2 + T + 0.6, MAT.steel)
+      p.boxC(12.4, 2.1, 0.06, BX - 1.5, y + 1.9, -D / 2 + T + 0.78, MAT.screen)
+      for (let r = 0; r < 3; r++) p.box(11 - r * 1.6, 0.8, 0.9, BX - 1.5, y + 0.25, -2 + r * 2.4, MAT.bFrame)
+    } else if (f === 2) {   // 办公：工位
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) p.box(2.6, 0.75, 1.3, BX - 8 + i * 3.8, y + 0.25, -2.5 + j * 4.4, MAT.bFrame)
+    } else {                // 化验室：实验台
+      for (let j = 0; j < 3; j++) p.box(13, 0.9, 1.0, BX - 1.5, y + 0.25, -4 + j * 3.4, MAT.steel)
+    }
+    p.build(fl)
+    const tag = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 0.7), new THREE.MeshBasicMaterial({ map: textTexture(`${f + 1}F · ${ROOMS[f]}`, { w: 640, h: 102, color: C.labelGlow, font: 'bold 54px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' }), transparent: true, depthWrite: false }))
+    tag.position.set(x1 - 2.6, y + 3.4, D / 2 + 0.34); tag.visible = false; tag.userData.noPick = true
+    fl.add(tag); fl.userData.tag = tag
+    g.add(fl); floors.push(fl)
+  }
+  const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true
+  const rp = new PartBuilder()
+  rp.box(BW + 0.6, 0.5, D + 0.6, BX, 0.4 + F * FH, 0, MAT.bRoof)
+  for (let k = 0; k < 3; k++) rp.box(2.4, 1.4, 1.8, -13 + k * 4, 0.9 + F * FH, -3, MAT.steel)
+  rp.cyl(0.08, 4, -1, 0.9 + F * FH + 2, 3, MAT.steel, 8)
+  rp.build(roof); g.add(roof)
   const sign = new THREE.Mesh(
     new THREE.PlaneGeometry(12, 1.6),
     new THREE.MeshBasicMaterial({ map: textTexture('综合楼 · 中控室', { w: 1024, h: 136, color: C.labelGlow }), transparent: true }),
   )
-  sign.position.set(-6, 0.4 + F * FH - 0.9, D / 2 + 0.14); g.add(sign)
+  sign.position.set(-6, 0.4 + F * FH - 0.9, D / 2 + 0.14); floors[F - 1].add(sign)
+  g.userData.floors = floors; g.userData.floorGap = GAP
   g.userData.size = { w: W, d: D, h: F * FH + 1 }
   g.userData.labelAnchor = new THREE.Vector3(-6, F * FH + 3, 0)
   return g

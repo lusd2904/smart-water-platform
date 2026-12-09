@@ -9,7 +9,7 @@ import { C } from './core/palette.js'
 
 const ST = { pending: '待处理', confirmed: '已确认', false: '误报' }
 const LV = { 1: '低', 2: '中', 3: '高' }
-const FPS = 15, VW = 640, VH = 360
+const FPS = 15, VW = 480, VH = 270   // T23 性能：模拟画面 480×270 离屏出图，弹窗内按 CSS 缩放显示
 const pad = n => String(n).padStart(2, '0')
 const osdTime = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 const shortTime = t => { const d = new Date(t); return isNaN(d) ? '' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
@@ -25,7 +25,7 @@ export const alarmHref = e => (e?.alarmId ? `/biz/work/alarms?id=${e.alarmId}` :
 
 export default function CameraPopup({ cam, getWorld, onClose }) {
   const ref = useRef(null), cvs = useRef(null)
-  const [pos, setPos] = useState({ x: 12, y: 54 })
+  const [pos, setPos] = useState(null) // null：初始位置由 CSS 决定（B 范式下 twin.css 避开 HUD），拖动后改用内联坐标
   const [now, setNow] = useState(() => new Date())
   const [vidErr, setVidErr] = useState(false)
   const online = !!cam.online
@@ -34,15 +34,14 @@ export default function CameraPopup({ cam, getWorld, onClose }) {
 
   useEffect(() => { setVidErr(false) }, [cam.id, cam.streamUrl])
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
-  // 模拟画面：约 15fps 从镜头位置离屏渲染
+  // Esc 关闭
+  useEffect(() => { const k = e => { if (e.key === 'Escape') onClose?.() }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [onClose])
+  // 模拟画面：交给三维主循环在主画面渲染后同帧离屏出图（约 10fps），不在定时器里单独驱动 WebGL
   useEffect(() => {
     if (!sim) return
-    let warned = false
-    const tick = () => {
-      if (document.hidden || !cvs.current) return
-      try { getWorld()?.renderCamView(cam.id, cvs.current) } catch (e) { if (!warned) { warned = true; console.warn('[twin3d] 模拟画面渲染失败', e) } }
-    }
-    tick(); const iv = setInterval(tick, 1000 / FPS)
+    const w = getWorld(), c = cvs.current; if (!w || !c) return
+    if (w.attachCamView) { w.attachCamView(cam.id, c); return () => w.detachCamView(c) }
+    const iv = setInterval(() => { if (!document.hidden) try { w.renderCamView(cam.id, c) } catch (e) { /* ignore */ } }, 1000 / FPS)
     return () => clearInterval(iv)
   }, [sim, cam.id])
 
@@ -54,7 +53,7 @@ export default function CameraPopup({ cam, getWorld, onClose }) {
     const sx = e.clientX, sy = e.clientY, x0 = el.offsetLeft, y0 = el.offsetTop
     const mv = ev => setPos({
       x: Math.max(0, Math.min(p.clientWidth - el.offsetWidth, x0 + (ev.clientX - sx) / sc)),
-      y: Math.max(0, Math.min(p.clientHeight - el.offsetHeight, y0 + (ev.clientY - sy) / sc)),
+      y: Math.max(+(p.dataset.minTop || 0), Math.min(p.clientHeight - el.offsetHeight, y0 + (ev.clientY - sy) / sc)),
     })
     const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up) }
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); e.preventDefault()
@@ -66,7 +65,7 @@ export default function CameraPopup({ cam, getWorld, onClose }) {
   const algos = (cam.algoNames?.length ? cam.algoNames : cam.algos) || []
   const conf = v => (v == null ? '' : (v * 100).toFixed(0) + '%')
 
-  return <div ref={ref} className="t3-cam" style={{ left: pos.x, top: pos.y }}>
+  return <div ref={ref} className="t3-cam" style={pos ? { left: pos.x, top: pos.y } : undefined}>
     <div className="t3-cam-hd" onPointerDown={drag}>
       <i className={'t3-cam-st ' + (!online ? 'off' : cam.pending24h > 0 ? 'alarm' : 'on')} />
       <b className="nm" title={cam.name}>{cam.name}</b>

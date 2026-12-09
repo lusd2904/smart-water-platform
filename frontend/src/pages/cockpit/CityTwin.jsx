@@ -245,7 +245,7 @@ export default function CityTwin() {
   const zones = sum?.zones || []
   const hi = zones.filter(z => z.grade === '高')
   const zoneById = useMemo(() => Object.fromEntries(zones.map(z => [z.id, z])), [sum])
-  const pipeKm = k => sum?.pipes?.[k]?.km
+  const pipeKm = k => sum?.counts?.pipes?.[k]?.km
   const flyZone = z => { select('zone', z); mapR.current?.flyTo([z.lat, z.lng], 13.5, { duration: 0.6 }) }
   const errBox = t => <div className="hud-empty" style={{ color: 'var(--hud-danger)' }}>{t}</div>
 

@@ -332,7 +332,7 @@ func (h *H) drRuralStats(c *gin.Context) {
 	var town []townRow
 	h.DB.Model(&model.RuralStation{}).Select("town as k, count(*) as n, sum(case when status='running' then 1 else 0 end) as running, "+
 		"sum(case when status='fault' then 1 else 0 end) as fault, sum(case when status='offline' then 1 else 0 end) as offline, "+
-		"sum(case when compliant then 1 else 0 end) as comp, avg(load_rate) as load, sum(capacity) as capacity").
+		"sum(case when compliant then 1 else 0 end) as comp, avg(load_rate) as `load`, sum(capacity) as capacity").
 		Where("plant_id IN ?", ids).Group("town").Order("n desc").Scan(&town)
 	var status, process []drKV
 	h.DB.Model(&model.RuralStation{}).Select("status as k, count(*) as n").Where("plant_id IN ?", ids).Group("status").Scan(&status)
@@ -341,7 +341,7 @@ func (h *H) drRuralStats(c *gin.Context) {
 		N, Comp, HH int64
 		Load, Cap   float64
 	}
-	h.DB.Model(&model.RuralStation{}).Select("count(*) as n, sum(case when compliant then 1 else 0 end) as comp, sum(households) as hh, avg(load_rate) as load, sum(capacity) as cap").
+	h.DB.Model(&model.RuralStation{}).Select("count(*) as n, sum(case when compliant then 1 else 0 end) as comp, sum(households) as hh, avg(load_rate) as `load`, sum(capacity) as cap").
 		Where("plant_id IN ?", ids).Scan(&sum)
 	resp.OK(c, gin.H{"town": town, "status": status, "process": process, "total": sum.N, "compliant": sum.Comp,
 		"households": sum.HH, "avgLoad": sum.Load, "capacity": sum.Cap})

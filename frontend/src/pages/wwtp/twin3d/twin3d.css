@@ -72,6 +72,7 @@
 .t3-side .hd .muted{font-size:12px;color:#7fa6cc}
 .x{margin-left:auto;background:none;border:0;color:#9cc9f0;font-size:14px;cursor:pointer}.x:hover{color:#fff}
 .t3-side .kv{display:grid;grid-template-columns:repeat(5,1fr);padding:8px 10px 4px;gap:4px;text-align:center}
+.t3-side .kv>div{display:block;min-width:0}
 .t3-side .kv span{display:block;font-size:11px;color:#7fa6cc}.t3-side .kv b{display:block;font-family:var(--font-num);font-size:16px;color:#fff;font-weight:500;white-space:nowrap;overflow:visible;text-overflow:clip}
 .t3-side.wide{width:460px}
 .t3-side .flt{display:flex;gap:4px;padding:6px 10px}
@@ -126,7 +127,7 @@
 .t3-legend .cam.on{background:#7dd3fc;box-shadow:0 0 6px #7dd3fc}
 .t3-legend .cam.alarm{background:#f87171;box-shadow:0 0 6px #f87171;animation:t3blink 1s infinite}
 .t3-legend .cam.off{background:#64748b}
-.t3-cam{position:absolute;z-index:7;width:560px;display:flex;flex-direction:column;background:rgba(13,31,58,.9);border:1px solid rgba(125,211,252,.45);
+.t3-cam{position:absolute;z-index:7;left:12px;top:54px;width:560px;display:flex;flex-direction:column;background:rgba(13,31,58,.9);border:1px solid rgba(125,211,252,.45);
   border-radius:12px;overflow:hidden;box-shadow:0 10px 32px rgba(0,0,0,.5);backdrop-filter:blur(6px);color:#dff4ff;font-size:12px;user-select:none}
 .t3-cam-hd{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;cursor:move;border-bottom:1px solid rgba(125,211,252,.22);
   background:linear-gradient(90deg,rgba(56,189,248,.18),rgba(56,189,248,0))}
@@ -177,3 +178,9 @@
 .t3-dev .btn{border:1px solid var(--hud-border-hi);background:rgba(56,189,248,.14);color:var(--hud-t1);border-radius:6px;cursor:pointer}
 .t3-dev .btn:hover{background:rgba(56,189,248,.24)}
 .t3-dev .back,.t3-side .x{display:inline-flex;align-items:center;gap:2px}
+
+/* T23 性能：三维画布逐帧重绘时，覆盖其上的毛玻璃每帧都要重算模糊，GPU 占用极高；三维页挂载期间统一关闭，玻璃底色调深补偿 */
+html.tw-noblur *, html.tw-noblur *::before, html.tw-noblur *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important }
+html.tw-noblur { --hud-glass: rgba(10, 24, 46, .9) }
+/* T23：运行曲线兜底来源说明 */
+.t3-dev .src{margin-top:4px;font-size:11px;line-height:1.5;color:var(--hud-t3)}

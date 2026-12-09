@@ -206,7 +206,7 @@ export default function Flood() {
                 act={a => <button className={'hud-btn sm' + (sugLevel === a.p.level ? ' danger' : ' ghost')} onClick={() => launch(a.p.level)}>生成启动单</button>} />}
             <div className="drh-hint" style={{ margin: '8px 0 6px' }}>启动单为草稿，需防汛指挥人工确认；近期启动记录：</div>
             {launches.error ? <div className="hud-empty">{launches.error}</div>
-              : <HudAlertList items={launchItems} empty="暂无启动记录" act={a => a.x.status === 'draft'
+              : <HudAlertList items={launchItems} empty="暂无启动记录，在上方预案点「生成启动单」后于此确认" act={a => a.x.status === 'draft'
                 ? <><button className="hud-btn sm" onClick={() => setLaunch(a.x.batch, 'confirmed')}>确认启动</button> <button className="hud-btn ghost sm" onClick={() => setLaunch(a.x.batch, 'cancelled')}>撤销</button></>
                 : a.x.status === 'confirmed' ? <button className="hud-btn ghost sm" onClick={() => setLaunch(a.x.batch, 'closed')}>解除</button> : null} />}
           </div>

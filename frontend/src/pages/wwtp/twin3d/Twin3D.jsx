@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
 import { Chart, Tag, statusTag, fmt } from '../../../components/ui'
 import { eqApi } from '../equipment/api'
+import { procCodes, procSeries } from '../equipment/procSeries.js'
 import { TwinWorld, VIEW_NAMES } from './world.js'
 import { LINE_STYLE } from './flow.js'
 import { C } from './core/palette.js'
 import { Icon } from '../../../components/hud'
 import CameraPopup from './CameraPopup.jsx'
+import { createPortal } from 'react-dom'
 import { useTwinCameras } from './camApi.js'
 import './twin3d.css'
 
@@ -21,14 +23,14 @@ const SERIES = [
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
-export default function Twin3D({ plant, units, stats, latest, onUnit, cameras }) {
+export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost }) {
   const hostRef = useRef(null), worldRef = useRef(null)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
   const [err, setErr] = useState(null)
   const [view, setView] = useState('all')
   const [patrol, setPatrol] = useState(null)
-  const [opt, setOpt] = useState({ labels: true, flow: true, cams: true })
+  const [opt, setOpt] = useState({ labels: true, flow: true, cams: true, cut: false })
   const [hover, setHover] = useState(null)
   const [sel, setSel] = useState(null)          // unitId
   const [devs, setDevs] = useState(null)
@@ -39,12 +41,13 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
   const cams = cameras === undefined ? selfCams : cameras
   const [cam, setCam] = useState(null)            // 弹窗中的摄像头
   const [camHover, setCamHover] = useState(null)
+  const [bld, setBld] = useState(null)            // 分层展开中的建筑
   const unitKey = (units || []).map(u => u.id + u.name).join(',')
 
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
   useEffect(() => {
     if (!hostRef.current || !units?.length) return
-    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null)
+    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null); setBld(null)
     const w = new TwinWorld(hostRef.current, {
       plant, units,
       onEvent: (ev, a) => {
@@ -57,6 +60,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
         else if (ev === 'view') setView(a)
         else if (ev === 'camera') setCam(a)
         else if (ev === 'camHover') setCamHover(a)
+        else if (ev === 'explode') setBld(a)
         else if (ev === 'blank') { w.selectUnit(null); }
       },
     })
@@ -64,6 +68,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
     w.build().catch(e => { console.error(e); setErr(e.message || String(e)) })
     return () => { w.dispose(); worldRef.current = null }
   }, [plant?.id, unitKey])
+  // T23 去顶：场景重建后按工具栏开关恢复
+  useEffect(() => { if (ready) worldRef.current?.setCutAll(opt.cut) }, [ready])
 
   useEffect(() => { if (ready && worldRef.current) worldRef.current.setStats(stats || [], latest || {}) }, [ready, stats, latest])
   useEffect(() => { onUnit?.(sel) }, [sel])
@@ -80,13 +86,14 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
   }, [sel, plant?.id])
 
   const W = () => worldRef.current
-  const goView = k => { W()?.selectUnit(null); W()?.setView(k); setPatrol(null) }
-  const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { w.startPatrol() } }
+  const goView = k => { W()?.selectUnit(null); W()?.setExplode(null); W()?.setView(k); setPatrol(null) }
+  const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { w.setExplode(null); w.startPatrol() } }
   const closeCam = () => { W()?.setActiveCamera(null); setCam(null) }
   const toggle = k => {
     const v = !opt[k]; setOpt({ ...opt, [k]: v })
     if (k === 'labels') W()?.setLabels(v)
     else if (k === 'cams') { W()?.setCameraLayer(v); if (!v) { closeCam(); setCamHover(null) } }
+    else if (k === 'cut') W()?.setCutAll(v)
     else W()?.setFlow(v)
   }
   const ust = stats?.find(s => s.unitId === sel)
@@ -109,6 +116,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 自动巡检'}</button>
       <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
       <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
+      <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
       {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
     </div>
 
@@ -116,14 +124,17 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
       {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? C.fault : C.run }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
     </div>}
 
-    {hover && !sel && hover.unitId != null && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
+    {bld && <div className="t3-patrol" style={{ pointerEvents: 'auto' }}><i className="pulse" />{bld.name} · 分层展开 <b>{bld.floors}</b> 层<button className="t3-btn" style={{ marginLeft: 10 }} onClick={() => W()?.setExplode(null)}>收起</button></div>}
+
+    {hover && !sel && (hover.unitId != null || hover.building) && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.building ? (hover.exploded ? '点击收起楼层' : '点击分层展开') : hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
 
     {camHover && opt.cams && <div className="t3-hover">{camHover.name}<small>{camHover.code} · {camHover.online ? (camHover.pending24h ? `待处理 ${camHover.pending24h} · ` : '') + '点击查看监控画面' : '设备离线'}</small></div>}
-    {cam && opt.cams && <CameraPopup cam={cam} getWorld={W} onClose={closeCam} />}
+    {/* T23：监控弹窗挂到宿主层（驾驶舱 HUD 两侧面板之上），不被面板遮挡；无宿主时原地渲染 */}
+    {cam && opt.cams && (popupHost ? createPortal(<CameraPopup cam={cam} getWorld={W} onClose={closeCam} />, popupHost) : <CameraPopup cam={cam} getWorld={W} onClose={closeCam} />)}
 
     {sel != null && unit && <div className={'t3-side' + (equip ? ' wide' : '')}>
-      {equip ? <DevicePanel equip={equip} plant={plant} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} /> : <>
-      <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span><button className="x" onClick={() => W()?.selectUnit(null)}><Icon n="x" s={14} /></button></div>
+      {equip ? <DevicePanel equip={equip} plant={plant} stage={unit?.stage} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} onClose={() => { W()?.selectEquip(null); setEquip(null); W()?.selectUnit(null) }} /> : <>
+      <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span>{(() => { const fi = W()?.byUnit.get(sel)?.find(it => it.obj.userData.floors); return fi ? <button className={'t3-btn' + (bld ? ' on' : '')} style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: 12 }} onClick={() => W()?.setExplode(bld ? null : fi)}>{bld ? '收起楼层' : '分层展开'}</button> : null })()}<button className="x" onClick={() => W()?.selectUnit(null)}><Icon n="x" s={14} /></button></div>
       <div className="kv">
         <div><span>设备</span><b>{ust?.total ?? '--'}</b></div>
         <div><span>运行</span><b style={{ color: C.run }}>{ust?.status?.running ?? 0}</b></div>
@@ -151,7 +162,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
       <i className="sep" />
       {Object.entries(LINE_STYLE).map(([k, s]) => <span key={k}><i className="ln" style={{ background: s.color }} />{s.name}</span>)}
       <i className="sep" />
-      {opt.cams && cams?.length > 0 && <><i className="sep" /><span><i className="cam on" />摄像头</span><span><i className="cam alarm" />待处理</span><span><i className="cam off" />离线</span></>}
+      {opt.cams && cams?.length > 0 && <><span><i className="cam on" />摄像头</span><span><i className="cam alarm" />待处理</span><span><i className="cam off" />离线</span></>}
       <i className="sep" />
       <span className="tip">旋转 · 平移 · 缩放 · 点击查看</span>
       {ready?.models?.placeholder?.length > 0 && <span className="tip" title={ready.models.placeholder.join(', ')}>精细模型 {ready.models.real.length}/{ready.models.real.length + ready.models.placeholder.length}</span>}
@@ -160,7 +171,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
 }
 
 // 设备详情：基本信息 + 苏水智脑 PHM 结论卡 + 遥测曲线
-function DevicePanel({ equip, plant, onBack }) {
+function DevicePanel({ equip, plant, stage, onBack, onClose }) {
   const d0 = equip.device
   const [tele, setTele] = useState(null), [phm, setPhm] = useState(null), [tab, setTab] = useState('vibration'), [toast, setToast] = useState(null)
   useEffect(() => {
@@ -175,6 +186,33 @@ function DevicePanel({ equip, plant, onBack }) {
   const series = tele?.series || {}
   const avail = SERIES.filter(s => series[s.code]?.length)
   const cur = avail.find(s => s.code === tab) || avail[0]
+  // T23：设备未接入在线遥测 → 所属单元工艺曲线兜底（厂站级小时值，界面标注来源）
+  const noTele = !!tele && avail.length === 0
+  const pcodes = procCodes(stage, equip.category || d0?.category)
+  const [proc, setProc] = useState(null)
+  useEffect(() => {
+    setProc(null)
+    if (!noTele) return
+    const pid = d0?.plantId || plant?.id
+    if (!pid) { setProc({}); return }
+    let alive = true
+    api.plantSeries(pid, pcodes, 168).then(r => alive && setProc(r || {})).catch(() => alive && setProc({}))
+    return () => { alive = false }
+  }, [noTele, d0?.id, pcodes.join(',')])
+  const pser = procSeries(pcodes).filter(s => proc?.[s.code]?.length)
+  const pcur = pser.find(s => s.code === tab) || pser[0]
+  const showProc = noTele && pser.length > 0
+  const procOpt = useMemo(() => {
+    if (!showProc || !pcur) return null
+    const v = proc[pcur.code]
+    return {
+      grid: { left: 42, right: 10, top: 22, bottom: 22 }, legend: { show: false }, tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: v.map(p => p[0]), axisLabel: { color: C.axis, interval: 47, formatter: x => x.slice(0, 5), fontSize: 10 } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: C.axis, fontSize: 10 }, name: pcur.unit, nameTextStyle: { color: C.axis, fontSize: 10 } },
+      series: [{ name: pcur.name, type: 'line', showSymbol: false, data: v.map(p => p[1]), lineStyle: { width: 1.2, color: pcur.color }, itemStyle: { color: pcur.color },
+        areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: pcur.color + '55' }, { offset: 1, color: pcur.color + '00' }] } } }],
+    }
+  }, [proc, showProc, pcur?.code])
   const chartOpt = useMemo(() => {
     if (!cur) return null
     const v = series[cur.code]
@@ -211,7 +249,7 @@ function DevicePanel({ equip, plant, onBack }) {
       .then(w => setToast({ ok: true, msg: `已生成工单草稿 ${w.code || ''}，需人工确认后派发` })).catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
   }
   return <div className="t3-dev">
-    <div className="hd"><button className="back" onClick={onBack}><Icon n="chevLeft" s={13} />设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b></div>
+    <div className="hd"><button className="back" onClick={onBack}><Icon n="chevLeft" s={13} />设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b>{onClose && <button className="x" title="关闭" onClick={onClose}><Icon n="x" s={14} /></button>}</div>
     {toast && <div className={'t3-toast' + (toast.ok ? '' : ' err')}>{toast.msg}</div>}
     {!d ? <div className="empty">该部件在设备台账中暂无对应记录</div> : <div className="bd">
       <div className="kv">
@@ -233,8 +271,9 @@ function DevicePanel({ equip, plant, onBack }) {
           <div className="a"><span>建议</span>{ai.action}</div>
           <div className="ops"><button className="btn" onClick={draftWo}>生成维修工单草稿</button><span className="hint">需人工确认后派发</span></div>
         </div>}
-      <div className="sec-t">运行曲线 · 近7天 {avail.length > 0 && <span className="tabs">{avail.map(s => <button key={s.code} className={cur?.code === s.code ? 'on' : ''} onClick={() => setTab(s.code)}>{s.name}</button>)}</span>}</div>
-      <div className="chart">{!tele ? <div className="loading">加载中…</div> : chartOpt ? <Chart option={chartOpt} /> : <div className="empty">该设备未接入在线监测</div>}</div>
+      <div className="sec-t">{showProc ? '所属单元工艺曲线' : '运行曲线'} · 近7天 {(showProc ? pser : avail).length > 0 && <span className="tabs">{(showProc ? pser : avail).map(s => <button key={s.code} className={(showProc ? pcur : cur)?.code === s.code ? 'on' : ''} onClick={() => setTab(s.code)}>{s.name}</button>)}</span>}</div>
+      <div className="chart">{!tele || (noTele && !proc) ? <div className="loading">加载中…</div> : chartOpt ? <Chart option={chartOpt} /> : procOpt ? <Chart option={procOpt} /> : <div className="empty">该设备未接入在线监测，所属单元近 7 天亦无工艺数据</div>}</div>
+      {showProc && <div className="src">设备未接入在线遥测，以上为{stage ? `「${stage}」` : '所属厂站'}工艺监测小时值（厂站级），仅供参考</div>}
     </div>}
   </div>
 }

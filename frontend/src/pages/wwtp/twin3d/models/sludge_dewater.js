@@ -5,7 +5,7 @@
 // 泥流方向 +X，操作面 +Z。
 import * as THREE from 'three'
 import { M } from '../core/materials.js'
-import { PartBuilder } from '../core/builder.js'
+import { PartBuilder, textTexture } from '../core/builder.js'
 import {
   std, pipe, pipeRun, flange, valve, railLine, stairs, cabinet,
   statusDriver, blinkRed, waterMat, plate, screwGeo, stripeTex,
@@ -31,6 +31,9 @@ export function build(opts = {}) {
   group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const equip = []
+  // T23：二层脱水机平台单独成组（分层展开时整体上抬）；检修起重机单独成组并标记为屋顶（去顶时一并隐藏）
+  const fp = new PartBuilder(), cp = new PartBuilder()
+  const fl2 = new THREE.Group(); fl2.name = 'floor-2'; group.add(fl2)
 
   const W = 28.0, D = 16.0, X = W / 2, Z = D / 2
   const yf = 0.3, EH = 8.6, RH = 9.5, cut = 1.2
@@ -83,12 +86,12 @@ export function build(opts = {}) {
 
   // ── 2. 单梁检修起重机（停在二层离心机上方 X = -1.2） ──
   const CY = 7.45
-  for (const s of [-1, 1]) pb.boxC(W - 0.6, 0.28, 0.22, 0, CY, s * (Z - 0.55), M.railing)
-  pb.boxC(0.45, 0.48, D - 1.1, -1.2, CY + 0.35, 0, M.railing) // 桥架主梁
-  for (const sx of [-1, 1]) pb.boxC(0.9, 0.32, 0.28, -1.2 + sx * 0.3, CY + 0.26, Z - 0.65, M.railing)
-  pb.boxC(0.65, 0.45, 0.65, -1.2, CY - 0.1, -1.8, M.motorBlue) // 电动葫芦小车
-  pb.cyl(0.03, 1.3, -1.2, CY - 0.95, -1.8, M.darkGray, 8)      // 钢丝绳
-  pb.boxC(0.18, 0.2, 0.18, -1.2, CY - 1.65, -1.8, M.railing)   // 吊钩滑轮组
+  for (const s of [-1, 1]) cp.boxC(W - 0.6, 0.28, 0.22, 0, CY, s * (Z - 0.55), M.railing)
+  cp.boxC(0.45, 0.48, D - 1.1, -1.2, CY + 0.35, 0, M.railing) // 桥架主梁
+  for (const sx of [-1, 1]) cp.boxC(0.9, 0.32, 0.28, -1.2 + sx * 0.3, CY + 0.26, Z - 0.65, M.railing)
+  cp.boxC(0.65, 0.45, 0.65, -1.2, CY - 0.1, -1.8, M.motorBlue) // 电动葫芦小车
+  cp.cyl(0.03, 1.3, -1.2, CY - 0.95, -1.8, M.darkGray, 8)      // 钢丝绳
+  cp.boxC(0.18, 0.2, 0.18, -1.2, CY - 1.65, -1.8, M.railing)   // 吊钩滑轮组
 
   // ── 3. 运泥车位地面标线 + 厂内自卸运泥车（车头朝 +X 大门） ──
   const BAY_X0 = 4.6, BAY_X1 = 13.4, BAY_Z = 0
@@ -110,9 +113,9 @@ export function build(opts = {}) {
   // ── 4. 二层脱水机钢结构平台（YP = 3.2m）+ 钢梯 + 栏杆 ──
   const PX0 = -4.8, PX1 = 3.2, PZ0 = -5.6, PZ1 = 4.2, PY = 3.2, PT = 0.12
   const yd = PY + PT / 2
-  pb.box(PX1 - PX0, PT, PZ1 - PZ0, (PX0 + PX1) / 2, PY - PT / 2, (PZ0 + PZ1) / 2, M.grating)
+  fp.box(PX1 - PX0, PT, PZ1 - PZ0, (PX0 + PX1) / 2, PY - PT / 2, (PZ0 + PZ1) / 2, M.grating)
   for (const z of [PZ0 + 0.15, -1.4, 1.4, PZ1 - 0.15]) {
-    pb.boxC(PX1 - PX0, 0.24, 0.16, (PX0 + PX1) / 2, PY - 0.18, z, M.midGray)
+    fp.boxC(PX1 - PX0, 0.24, 0.16, (PX0 + PX1) / 2, PY - 0.18, z, M.midGray)
   }
   for (const x of [PX0 + 0.2, -0.8, PX1 - 0.2]) {
     for (const z of [PZ0 + 0.2, -1.4, 1.4, PZ1 - 0.2]) {
@@ -127,13 +130,13 @@ export function build(opts = {}) {
   const LX1 = SX - run, LX0 = LX1 - 1.0
   pb.box(1.0, 0.08, 1.1, (LX0 + LX1) / 2, PY - 0.04, SZ, M.grating)
   pb.box(0.14, PY - yf, 0.14, LX0 + 0.08, yf, SZ + 0.46, M.midGray)
-  railLine(pb, PX0, PZ1, LX0, PZ1, yd)
-  railLine(pb, LX1, PZ1, PX1, PZ1, yd)
+  railLine(fp, PX0, PZ1, LX0, PZ1, yd)
+  railLine(fp, LX1, PZ1, PX1, PZ1, yd)
   railLine(pb, LX0, PZ1, LX0, SZ + 0.55, yd)
   railLine(pb, LX0, SZ + 0.55, LX1, SZ + 0.55, yd)
-  railLine(pb, PX0, PZ0, PX1, PZ0, yd)
-  railLine(pb, PX0, PZ0, PX0, PZ1, yd)
-  railLine(pb, PX1, PZ0, PX1, PZ1, yd)
+  railLine(fp, PX0, PZ0, PX1, PZ0, yd)
+  railLine(fp, PX0, PZ0, PX0, PZ1, yd)
+  railLine(fp, PX1, PZ0, PX1, PZ1, yd)
 
   // ── 5. 进泥管道 + 滤液管 + PAM 药管 ──
   const CZ = [-2.5, 0.1, 2.7]  // 3 台离心脱水机中心 Z（全部避开后屋面投影，俯视全可见）
@@ -181,6 +184,8 @@ export function build(opts = {}) {
   plate(group, '污泥脱水机房', 0, yf + 0.62, Z + 0.02, 3.8, 0.78, 0)
 
   pb.build(group)
+  fp.build(fl2)
+  const crane = new THREE.Group(); crane.name = 'crane'; crane.userData.roof = true; cp.build(crane); group.add(crane)
 
   // ── 8. 可交互/动画设备（equip） ──
   const rotDiscMat = new THREE.MeshStandardMaterial({
@@ -213,7 +218,7 @@ export function build(opts = {}) {
     rotDrums.push(pulley)
 
     g.position.set(-0.5, yd, z)
-    group.add(g)
+    fl2.add(g)
     equip.push({ key: `centrifuge-${idx + 1}`, category: '离心机', object: g, label: `${idx + 1}#卧螺离心脱水机` })
   })
 
@@ -331,6 +336,16 @@ export function build(opts = {}) {
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, 10.2, 0)
   group.userData.equip = equip
+  // T23：分层——1F 地面层（进泥泵/PAM/螺旋输送/料仓）不动，2F 卧螺离心机平台整体上抬
+  const fl1 = new THREE.Group(); fl1.name = 'floor-1'; group.add(fl1)
+  const mkTag = (fl, text, x, y, z) => {
+    const tag = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.0), new THREE.MeshBasicMaterial({ map: textTexture(text, { w: 768, h: 120, color: C.labelGlow, bg: 'rgba(6,28,60,0.9)', font: 'bold 54px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' }), transparent: true, depthTest: false }))
+    tag.position.set(x, y, z); tag.visible = false; tag.renderOrder = 12; tag.userData.noPick = true
+    fl.add(tag); fl.userData.tag = tag
+  }
+  mkTag(fl1, '1F · 进泥 / 加药 / 输送', -9.6, 3.0, Z + 0.4)
+  mkTag(fl2, '2F · 离心脱水平台', -0.8, PY + 2.3, PZ1 + 0.7)
+  group.userData.floors = [fl1, fl2]; group.userData.floorGap = 3
 
   const drv = statusDriver(group, lamps, opts.status || 'run')
   group.userData.animate = (t, dt, status) => {

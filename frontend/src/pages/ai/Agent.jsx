@@ -209,6 +209,6 @@ function MetricCurve({ m }) {
     <div className="ch"><b>{m.name}</b><span className="t-muted">{m.unit}</span>
       <HudTag c={flat ? 'cyan' : m.trend === 'down' ? 'green' : 'orange'}><span className="num">{m.z > 0 ? '+' : ''}{m.z}σ</span></HudTag>
       <span className="num v">{fmt(m.latest, m.latest > 100 ? 0 : 2)}</span></div>
-    <HudChart option={opt} />
+    {m.series?.length ? <HudChart option={opt} /> : <div className="hud-empty">暂无曲线数据</div>}
   </div>
 }

@@ -33,7 +33,7 @@ export function build(opts = {}) {
     floor: new THREE.MeshStandardMaterial({ color: P.epoxy, roughness: 0.55, metalness: 0.05 }),
     panel: new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.6, metalness: 0.1, map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = C.panel; g.fillRect(0, 0, w, h); g.fillStyle = C.panelLine; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 2, h) }) }),
     frame: new THREE.MeshStandardMaterial({ color: P.frame, roughness: 0.45, metalness: 0.4 }),
-    roof: new THREE.MeshStandardMaterial({ color: P.roof, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }),
+    roof: new THREE.MeshStandardMaterial({ color: P.roof, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide, userData: { roof: true } }),
     glass: M.glassTint,
     body: new THREE.MeshStandardMaterial({ color: P.white, roughness: 0.38, metalness: 0.12 }),
     accent: new THREE.MeshStandardMaterial({ color: P.blue, roughness: 0.4, metalness: 0.2 }),

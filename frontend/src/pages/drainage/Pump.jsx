@@ -107,8 +107,8 @@ export default function Pump() {
           { k: '泵组', v: sel.pumpCount, unit: '台', n: 0 },
           { k: '前池液位', v: sel.level, unit: 'm', n: 2, color: sel.level >= 3.5 ? 'var(--hud-orange)' : undefined },
           { k: '值守方式', v: sel.unmanned ? '无人值守' : '有人值守' },
-          { k: '坐标', v: sel.lng != null ? `${sel.lng.toFixed(3)}, ${sel.lat.toFixed(3)}` : '--' },
         ]} />
+        {sel.lng != null && <div className="t-muted" style={{ fontSize: 12, margin: '8px 0 2px' }}>坐标 <span className="num">{sel.lng.toFixed(3)}, {sel.lat.toFixed(3)}</span></div>}
         <HudDeepLink to="/biz/equip/ledger" params={{ id: sel.id }}>设备台账 · 去业务系统办理</HudDeepLink>
       </> : <div className="hud-empty">请在地图或列表中选择泵站</div>}
     </HudPanel>

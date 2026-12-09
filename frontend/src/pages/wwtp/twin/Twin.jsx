@@ -40,6 +40,7 @@ export default function Twin() {
   const [mode, setMode] = useState('3d')   // 3d 三维孪生 | 2d 二维流程
   const [hide, setHide] = useState(false)  // 收起两侧浮层
   const [legend, setLegend] = useState(true)
+  const [popHost, setPopHost] = useState(null)  // 三维监控弹窗挂载层（位于两侧面板之上）
   const [inTab, setInTab] = useState('flow')
   const [outTab, setOutTab] = useState('now')
   const [sg, setSg] = useState(null)       // AI 控制建议（只读，复用智能管控接口）
@@ -105,7 +106,7 @@ export default function Twin() {
     ],
   }, [series])
   // 出水四项 24h 限值占比
-  const outOpt = useMemo(() => series && Object.keys(limits).length && {
+  const outOpt = useMemo(() => series?.cod_out?.length > 0 && Object.keys(limits).length > 0 && {
     grid: { left: 40, right: 10, top: 30, bottom: 22 },
     legend: { ...LEG, top: 0, left: 'center' },
     tooltip: { trigger: 'axis', valueFormatter: v => v + '%' },
@@ -164,14 +165,14 @@ export default function Twin() {
     </HudPanel>
     <HudPanel title={inTab === 'flow' ? '进水流量 / COD · 24h' : '进水氮磷 · 24h'} icon="wave" flex={1}
       ext={<HudSeg items={[{ k: 'flow', t: '水量/COD' }, { k: 'n', t: '氮磷' }]} value={inTab} onChange={setInTab} />} bodyStyle={{ padding: '8px 10px' }}>
-      {!series ? <div className="hud-skel" style={{ flex: 1 }} /> : <HudChart key={inTab} option={inTab === 'flow' ? inOpt : nOpt} />}
+      {!series ? <div className="hud-skel" style={{ flex: 1 }} /> : !series.inflow?.length ? <div className="hud-empty tw-empty">近 24h 暂无监测数据</div> : <HudChart key={inTab} option={inTab === 'flow' ? inOpt : nOpt} />}
     </HudPanel>
     <HudPanel title="厂内工艺设备状态" icon="cpu" flex="none" ext={<HudDeepLink inline to="/biz/equip/ledger" params={{ plantId: pid }}>设备台账</HudDeepLink>} bodyStyle={{ height: 150 }}>
       {!ustats.length ? <div className="hud-empty">{ov ? '暂无设备统计' : '加载中…'}</div> : <div className="tw-dev">
         <div className="ring"><HudChart option={devOpt} height={120} />
           <div className="c"><b>{devTotal ? fmt((devMap.running || 0) / devTotal * 100, 1) : '--'}%</b><span>运行率</span></div></div>
         <div className="ls">{DEV_ST.map(([k, n, c]) => <div key={k}><span><i style={{ background: c }} />{n}</span><b style={{ color: c }}>{fmt(devMap[k] || 0, 0)}</b></div>)}
-          <div style={{ gridColumn: '1/3' }}>共 <b className="num" style={{ fontSize: 14, color: '#f8fafc' }}>{fmt(devTotal, 0)}</b> 台</div></div>
+          <div className="sum" style={{ gridColumn: '1/3' }}>共 <b className="num" style={{ fontSize: 14, color: '#f8fafc' }}>{fmt(devTotal, 0)}</b> 台</div></div>
       </div>}
     </HudPanel>
     <HudPanel title="今日电耗药耗" icon="zap" flex="none" ext={<span>今日 0 点至今</span>}>
@@ -238,7 +239,7 @@ export default function Twin() {
 
   const bg = <div className={'tw-bg' + (hide ? ' full' : '') + (legend ? '' : ' nolegend')}>
     {!units.length ? <div className="tw-loading">孪生模型加载中…</div>
-      : mode === '3d' ? <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} /></Suspense>
+      : mode === '3d' ? <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} popupHost={popHost} /></Suspense>
         : <div className="tw-2d"><TwinStage units={units} stats={ustats} latest={L} limits={limits} selected={unit?.id} onSelect={setUnit} /></div>}
   </div>
 
@@ -262,6 +263,7 @@ export default function Twin() {
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, top: 52 }}><WwToast t={toast} /></div>
       {!hide && <HudCols top={54} width={360} left={leftCol} right={rightCol} />}
+      <div ref={setPopHost} className={'tw-pop' + (hide ? ' full' : '')} data-min-top="54" />
       <div className="tw-ctl">{ctlBtns.map(b => b.sep ? <i key={b.k} className="sep" />
         : b.onClick ? <button key={b.k} className={'tw-ctl-btn' + (b.on ? ' on' : '')} onClick={b.onClick} title={b.title}>{b.icon && <Icon n={b.icon} s={14} />}{b.t}</button>
           : <span key={b.k} className="tw-ctl-chip">{b.dot && <i style={{ background: b.dot }} />}{b.t}</span>)}</div>

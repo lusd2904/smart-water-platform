@@ -12,10 +12,26 @@
 .tw-bg .t3-legend{top:188px;bottom:auto}
 .tw-bg .t3-patrol{top:230px;border-radius:8px}
 .tw-bg .t3-hover{left:420px;bottom:180px;border-radius:6px}
-.tw-bg .t3-side{right:420px;top:188px;bottom:180px;border-radius:12px;overflow:hidden}
+/* T23：单元/设备面板顶边让出图例条（图例 top 188、高约 30），标题栏与关闭按钮不再被压住 */
+.tw-bg .t3-side{right:420px;top:228px;bottom:180px;border-radius:12px;overflow:hidden;z-index:6}
 .tw-bg.full .t3-side{right:40px}
 .tw-bg.full .t3-hover{left:40px}
 .tw-bg.nolegend .t3-legend{display:none}
+/* T23-T 摄像头弹窗：避开顶部页签 / 厂站胶囊行（约 0-180px）、图例（188）与巡检条（230），面板展开时让出左栏 */
+.tw-bg .t3-cam{left:420px;top:272px}
+.tw-bg.full .t3-cam{left:40px}
+/* T23：监控弹窗宿主层（.page 坐标，HUD 面板 z20 / 底部控制条 z30 之上）；拖动上限 data-min-top=54 不进顶栏 */
+.tw-pop{position:absolute;inset:0;z-index:40;pointer-events:none}
+.tw-pop .t3-cam{left:392px;top:142px;pointer-events:auto;max-height:calc(100% - 62px);overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.55)}
+.tw-pop.full .t3-cam{left:12px}
+/* T23-T 三维标签层：裁掉顶部页签 / 厂站胶囊行（约 0-176px）与底部工具条区（约 140px），避免单元标签浮到 HUD 上（clip-path 不影响标签坐标） */
+.tw-bg .t3-labels{clip-path:inset(176px 0 140px 0)}
+/* T23 顶部 HUD 底衬：顶栏 + 板块页签 + 厂站胶囊行（约 0-180px）静止不动，下方三维在动，全透明显得乱；
+   铺在三维画布 / 标签层（z2）之上、图例 / 侧栏 / 弹窗（z5+）之下，底部 1px 细边收口 */
+.tw-bg::before{content:"";position:absolute;left:0;right:0;top:0;height:184px;z-index:3;pointer-events:none;
+  background:linear-gradient(180deg,rgba(4,11,22,.96) 0,rgba(4,11,22,.93) 150px,rgba(4,11,22,.7) 176px,rgba(4,11,22,0) 184px)}
+.tw-bg::after{content:"";position:absolute;left:0;right:0;top:176px;height:1px;z-index:3;pointer-events:none;
+  background:linear-gradient(90deg,rgba(56,189,248,0),rgba(56,189,248,.28) 20%,rgba(56,189,248,.28) 80%,rgba(56,189,248,0))}
 
 /* 二维：流程 SVG 放在两侧浮层之间 */
 .tw-2d{position:absolute;left:420px;right:420px;top:188px;bottom:150px}
@@ -46,5 +62,7 @@
 .tw-dev .ls div{display:flex;flex-direction:column;gap:2px;font-size:12px;color:#88a9ca}
 .tw-dev .ls div i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
 .tw-dev .ls b{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:20px;font-weight:600}
+.tw-dev .ls div.sum{flex-direction:row;align-items:baseline;gap:4px} /* T23：「共 N 台」一行显示 */
+.tw-empty{flex:1;display:flex;align-items:center;justify-content:center}
 .tw-out-sum{margin-top:10px;font-size:12px;color:var(--hud-t3)}
 .tw-confirm{right:0;top:0}

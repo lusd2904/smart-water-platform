@@ -3,7 +3,7 @@
 /* 顶部上下文条：厂站 + 胶囊（左），筛选 / 周期（右） */
 .ww-hudtop{display:flex;align-items:center;justify-content:space-between;gap:12px;height:40px;min-width:0}
 .ww-hudtop .l,.ww-hudtop .r{display:flex;align-items:center;gap:8px;min-width:0}
-.ww-hudtop .l{flex:1;overflow:hidden}
+.ww-hudtop .l{flex:1;overflow-x:clip;overflow-y:visible} /* T23：只裁横向，厂站下拉菜单向下展开不被裁掉 */
 .ww-hudtop .r{flex:none}
 .ww-cap{display:inline-flex;align-items:baseline;gap:6px;height:34px;line-height:34px;padding:0 12px;border-radius:8px;white-space:nowrap;flex:none;
   background:rgba(13,30,56,.62);border:1px solid rgba(148,195,240,.14);backdrop-filter:blur(12px);font-size:12px;color:#88a9ca}

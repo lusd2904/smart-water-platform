@@ -166,7 +166,7 @@
 .hud-kv-grid.cols-4 { grid-template-columns: repeat(4, 1fr); gap: 12px 14px; }
 .hud-kv-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .hud-kv-item .k { font-size: 12px; color: #88a9ca; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hud-kv-item .v { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; color: #f8fafc; white-space: nowrap; }
+.hud-kv-item .v { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-kv-item .v small { font-family: var(--font-sans); font-size: 12px; color: #88a9ca; margin-left: 3px; font-weight: 400; }
 
 /* 圆角水平进度条 & 排行 */

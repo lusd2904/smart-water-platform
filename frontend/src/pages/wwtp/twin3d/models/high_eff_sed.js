@@ -346,7 +346,7 @@ export function build(opts = {}) {
   // 控制柜
   const lamps = controlBox(pb, group, EX0 + 0.8, 0.2, ZW - 0.9, Math.PI / 2, { w: 1.6, h: 2.0, d: 0.5, legs: false })
   // 半透明屋面板
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(EX1 - EX0 + 0.6, 0.06, 2 * ZW + 0.6), roofMat); roof.position.set((EX0 + EX1) / 2, 5.95, 0); roof.renderOrder = 3; group.add(roof)
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(EX1 - EX0 + 0.6, 0.06, 2 * ZW + 0.6), roofMat); roof.position.set((EX0 + EX1) / 2, 5.95, 0); roof.renderOrder = 3; roof.userData.roof = true; group.add(roof)
 
   // 泵轴 / 计量泵泵头（InstancedMesh，单 draw call）
   const _o = new THREE.Object3D()
