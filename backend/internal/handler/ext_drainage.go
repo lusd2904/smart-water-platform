@@ -353,15 +353,17 @@ func (h *H) drRuralStats(c *gin.Context) {
 func (h *H) drRuralGeo(c *gin.Context) {
 	ids := mw.Get(c).PlantIDs
 	var rows []struct {
-		ID        uint
-		Lng, Lat  float64
-		Status    string
-		Compliant bool
+		ID         uint
+		Lng, Lat   float64
+		Status     string
+		Compliant  bool
+		Name, Code string
 	}
-	h.DB.Model(&model.RuralStation{}).Select("id, lng, lat, status, compliant").Where("plant_id IN ?", ids).Scan(&rows)
-	out := make([][5]any, 0, len(rows))
+	h.DB.Model(&model.RuralStation{}).Select("id, lng, lat, status, compliant, name, code").Where("plant_id IN ?", ids).Scan(&rows)
+	// [id,lng,lat,status,compliant,name,code]；name/code 追加在末尾供地图 hover 提示，前五位保持不变
+	out := make([][7]any, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, [5]any{r.ID, r.Lng, r.Lat, r.Status, r.Compliant})
+		out = append(out, [7]any{r.ID, r.Lng, r.Lat, r.Status, r.Compliant, r.Name, r.Code})
 	}
 	resp.OK(c, out)
 }

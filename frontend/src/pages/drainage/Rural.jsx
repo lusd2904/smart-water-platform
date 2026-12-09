@@ -18,9 +18,9 @@ const rTag = s => <HudTag c={{ running: 'green', offline: 'yellow', fault: 'red'
 const DEV_TAG = { running: ['green', '运行'], stopped: ['gray', '停机'], standby: ['gray', '待机'], fault: ['red', '故障'], maintain: ['yellow', '检修'], offline: ['gray', '离线'] }
 const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c={c}>{t}</HudTag> }
 
-// geo 行 [id,lng,lat,st,comp] → 点要素：运行站点小而淡，异常站点大而亮；出水超标用橙色描边
-const ruralFeature = ([id, lng, lat, st, comp]) => pointFeature(lng, lat, {
-  id, st, comp: !!comp, c: STATUS_COLOR[st] || '#8aa', sc: comp ? (STATUS_COLOR[st] || '#8aa') : '#ff8a3d',
+// geo 行 [id,lng,lat,st,comp,name,code] → 点要素：运行站点小而淡，异常站点大而亮；出水超标用橙色描边
+const ruralFeature = ([id, lng, lat, st, comp, name, code]) => pointFeature(lng, lat, {
+  id, st, comp: !!comp, name: name || '', code: code || '', c: STATUS_COLOR[st] || '#8aa', sc: comp ? (STATUS_COLOR[st] || '#8aa') : '#ff8a3d',
   r: st === 'running' ? 3.5 : 5.5, sw: comp ? 1 : 2,
 })
 
@@ -50,7 +50,7 @@ export default function Rural() {
     // 选中环（空心）
     addPointLayer(map, 'sel-ring', { data: EMPTY_FC, color: '#ffffff', radius: 14, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0 })
     const off = bindInteraction(map, ml, ['rural-bad', 'rural-ok'], {
-      tip: f => { const p = f.properties; return `${escapeHtml(RURAL_STATUS[p.st] || p.st)}${p.comp === true || p.comp === 'true' ? '' : '<br/><b style="color:#ff8a3d">出水超标</b>'}` },
+      tip: f => { const p = f.properties; return `${p.name ? `<b>${escapeHtml(p.name)}</b>${p.code ? ` · ${escapeHtml(p.code)}` : ''}<br/>` : p.code ? `<b>${escapeHtml(p.code)}</b><br/>` : ''}${escapeHtml(RURAL_STATUS[p.st] || p.st)}${p.comp === true || p.comp === 'true' ? '' : '<br/><b style="color:#ff8a3d">出水超标</b>'}` },
       onClick: f => { dapi.ruralOne(f.properties.id).then(r => pickRef.current(r)).catch(() => {}) },
     })
     return () => off()
