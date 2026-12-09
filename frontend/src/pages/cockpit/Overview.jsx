@@ -134,9 +134,9 @@ export default function Overview() {
       <Kpi ic="trend" k="吨水电耗 kWh/m³" v={fmt(yd.kwh_t, 3)} d={`用电 ${fmt(yd.power / 1e4, 2)} 万kWh`} />
       <Kpi ic="flask" k="昨日药耗" v={fmt(drug / 1e3, 1)} unit="t" d={yd.inflow ? `吨水药耗 ${fmt(drug / yd.inflow * 1e3, 1)} g/m³` : ''} />
       <Kpi ic="shield" k="出水达标率" v={fmt(comp, 1)} unit="%" cls={kOk} d="昨日四项出水均值" />
-      <Kpi ic="eye" k="未关闭预警" v={fmt(dash?.openAlarms, 0)} unit="条" cls={dash?.openAlarms > 0 ? 'warn' : ''} d="含已确认处置中" onClick={() => go('/biz/work/home')} />
-      <Kpi ic="ai" k="AI 预警" v={fmt(dash?.aiAlarms, 0)} unit="条" d="AI 模型研判未关闭" onClick={() => go('/biz/work/home')} />
-      <Kpi ic="report" k="待办工单" v={fmt(dash?.pendingWorkOrders, 0)} unit="件" d="未完成工单" onClick={() => go('/biz/work/home')} />
+      <Kpi ic="eye" k="未关闭预警" v={fmt(dash?.openAlarms, 0)} unit="条" cls={dash?.openAlarms > 0 ? 'warn' : ''} d="含已确认处置中" onClick={() => go('/biz/work/alarms?status=active')} />
+      <Kpi ic="ai" k="AI 预警" v={fmt(dash?.aiAlarms, 0)} unit="条" d="AI 模型研判未关闭" onClick={() => go('/biz/work/alarms?status=active&source=ai')} />
+      <Kpi ic="report" k="待办工单" v={fmt(dash?.pendingWorkOrders, 0)} unit="件" d="未完成工单" onClick={() => go('/biz/work/board')} />
     </div>
 
     <div className="grid" style={{ gridTemplateColumns: '500px 1fr 480px', minHeight: 0 }}>
@@ -189,9 +189,9 @@ export default function Overview() {
           ext={<div className="ck-seg">{Object.entries(RANK).map(([k, r]) => <button key={k} className={rankBy === k ? 'on' : ''} onClick={() => setRankBy(k)}>{r.n}</button>)}</div>}>
           {dash ? <Chart option={rankOpt} /> : <div className="loading">加载中…</div>}
         </Panel>
-        <Panel title="最新预警" ext={<a onClick={() => go('/biz/work/home')} style={{ cursor: 'pointer' }}>全部 {alarms?.total ?? ''} ›</a>} bodyStyle={{ padding: '2px 12px' }}>
+        <Panel title="最新预警" ext={<a onClick={() => go('/biz/work/alarms?status=active')} style={{ cursor: 'pointer' }}>全部 {alarms?.total ?? ''} ›</a>} bodyStyle={{ padding: '2px 12px' }}>
           {!alarms ? <div className="loading">加载中…</div> : !alarmList.length ? <div className="empty">暂无未处理预警</div> :
-            alarmList.map(a => <div key={a.id} className="ck-alarm" title={a.content} onClick={() => go('/biz/work/home')}>
+            alarmList.map(a => <div key={a.id} className="ck-alarm" title={a.content} onClick={() => go(`/biz/work/alarms?status=all&id=${a.id}`)}>
               <div className="lv" style={{ background: LV[a.level]?.[0] || '#5b8ff9', boxShadow: `0 0 6px ${LV[a.level]?.[0] || '#5b8ff9'}` }} />
               <div className="bd"><div className="t">{a.title}</div>
                 <div className="m"><span>{a.plantName}</span><Tag c={a.source === 'ai' ? 'blue' : a.source === 'video' ? 'orange' : 'gray'}>{SRC[a.source] || a.source}</Tag>
