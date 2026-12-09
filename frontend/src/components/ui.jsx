@@ -20,8 +20,9 @@ export function ScreenFit({ children }) {
   return <div className="screen-fit" style={{ transform: `translate(${left}px,${top}px) scale(${s})` }}>{children}</div>
 }
 
-export function Panel({ title, ext, children, style, bodyStyle, className = '' }) {
-  return <div className={'panel ' + className} style={style}>
+// T23：外观由 theme.css 统一为 HUD 玻璃面板；新增 ai（紫色 AI 面板），旧 props 不变
+export function Panel({ title, ext, children, style, bodyStyle, className = '', ai }) {
+  return <div className={'panel ' + (ai ? 'ai ' : '') + className} style={style}>
     {title && <div className="panel-h">{title}{ext && <div className="ext">{ext}</div>}</div>}
     <div className="panel-b" style={bodyStyle}>{children}</div>
   </div>
@@ -36,13 +37,17 @@ export function Stat({ k, v, unit, d, color }) {
 export const fmt = (v, n = 1) => v == null || isNaN(v) ? '--' : Number(v).toLocaleString('zh-CN', { maximumFractionDigits: n, minimumFractionDigits: 0 })
 
 // 通用 ECharts 封装（深色主题默认值在 baseOption）
-const axisCommon = { axisLine: { lineStyle: { color: 'rgba(0,170,255,.35)' } }, axisLabel: { color: '#7fb0dd' }, splitLine: { lineStyle: { color: 'rgba(0,170,255,.08)' } } }
+// T23：HUD 配色（与 styles/hud-tokens.css 的 --hud-* 对齐），tooltip 玻璃底
+export const HUD_COLORS = ['#38bdf8', '#2dd4bf', '#34d399', '#fbbf24', '#fb923c', '#a78bfa', '#f87171', '#60a5fa']
+const axisCommon = { axisLine: { lineStyle: { color: 'rgba(148,195,240,.22)' } }, axisTick: { show: false }, axisLabel: { color: '#88a9ca' }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.08)', type: 'dashed' } }, nameTextStyle: { color: '#7f9bb8' } }
 export const baseOption = {
-  backgroundColor: 'transparent', textStyle: { color: '#9cc9f0' },
-  color: ['#2fb4ff', '#3ff2ff', '#2ee6a6', '#ffc53d', '#ff8a3d', '#b37feb', '#ff4d4f', '#5b8ff9'],
+  backgroundColor: 'transparent', textStyle: { color: '#94b2d0', fontFamily: '"PingFang SC","Microsoft YaHei",sans-serif' },
+  color: HUD_COLORS,
   grid: { left: 50, right: 20, top: 30, bottom: 28 },
-  tooltip: { trigger: 'axis', backgroundColor: 'rgba(2,24,60,.95)', borderColor: '#2fb4ff', textStyle: { color: '#cfe8ff' } },
-  legend: { textStyle: { color: '#9cc9f0' }, top: 0, right: 10, itemWidth: 12, itemHeight: 8 },
+  tooltip: { trigger: 'axis', backgroundColor: 'rgba(10,24,46,.92)', borderColor: 'rgba(56,189,248,.42)', borderWidth: 1, padding: [8, 12],
+    textStyle: { color: '#e2e8f0', fontSize: 12 }, extraCssText: 'border-radius:10px;backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,.45);',
+    axisPointer: { lineStyle: { color: 'rgba(56,189,248,.45)' }, shadowStyle: { color: 'rgba(56,189,248,.06)' } } },
+  legend: { textStyle: { color: '#94b2d0' }, top: 0, right: 10, itemWidth: 12, itemHeight: 8, icon: 'roundRect' },
 }
 export function Chart({ option, style, onClick }) {
   const ref = useRef(), inst = useRef()

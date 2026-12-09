@@ -1,56 +1,166 @@
-import React, { useEffect, useState } from 'react'
-import { NavLink, useNavigate, useParams } from 'react-router-dom'
+import React, { useEffect, useRef, useState } from 'react'
+import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../ctx'
 import { api } from '../api'
+import { Icon, HudDropdown, deepLink } from './hud'
 
-// 驾驶舱统一框架：顶栏（标题/板块切换/组织切换/业务系统入口/用户）+ 二级导航
+// 驾驶舱统一框架：顶栏（标题/板块切换/组织切换/AI 副驾驶/业务系统入口/用户）+ 二级导航 + 全局 AI 提问条与抽屉
 // T22：板块下拉只列驾驶舱 6 个板块（已迁到业务系统的项由 ctx 过滤）；「统一工作台」并入业务系统「我的工作」
+// T23：原生 select 换玻璃下拉；标题 27px 渐变字；业务系统按钮带红点与当前板块快捷办理菜单；最近访问的驾驶舱路由记入 sessionStorage
+
+export const LAST_COCKPIT_KEY = 'sw_last_cockpit'
+
+// 各板块的「去业务系统办理」快捷入口（驾驶舱只读，办理全部在业务系统）
+const QUICK_COMMON = [['/biz/work/alarms', '预警处置', 'alert'], ['/biz/order/workorders', '工单中心', 'clipboard'], ['/biz/work/home', '我的工作台', 'grid']]
+const QUICK = {
+  cockpit: [['/biz/order/overdue', '超时督办', 'clock'], ['/biz/safety/hazards', '隐患排查治理', 'shield']],
+  wwtp: [['/biz/report/lab', '化验录入', 'flask'], ['/biz/report/daily', '运行日报', 'file'], ['/biz/equip/ledger', '设备台账', 'wrench']],
+  drainage: [['/biz/archive/household', '排水户档案', 'building'], ['/biz/report/rural', '农污抽检', 'drop'], ['/biz/order/dispatch', '调度指令台账', 'dispatch']],
+  supply: [['/biz/order/leak', '漏损工单', 'pipe'], ['/biz/order/dispatch', '调度指令台账', 'dispatch']],
+  hydro: [['/biz/safety/levee', '堤防险情', 'wave'], ['/biz/safety/plans', '应急预案库', 'book']],
+  ai: [['/biz/config/ai-models', 'AI 模型与知识', 'bot'], ['/biz/config/ai-report', 'AI 智能报表', 'chart']],
+}
+const ASK_HINTS = {
+  cockpit: ['本月各厂出水达标率排名', '今日未处理预警有哪些', '本月处理水量同比'],
+  wwtp: ['今日出水 COD 和氨氮均值', '本周电耗最高的厂站', '当前故障设备有哪些'],
+  drainage: ['当前积水点有哪些', '泵站本周运行时长', '液位超警戒的管网点'],
+  supply: ['今日供水量与压力合格率', '本月漏损率', '水质超标监测点'],
+  hydro: ['当前水位超警戒的站点', '未来 24 小时降雨', '在建水利工程进度'],
+  ai: ['今日 AI 识别事件汇总', '本周预警误报率', '模型调用次数排名'],
+}
+
+function TopArc() {
+  return <svg className="arc" width="1920" height="76" viewBox="0 0 1920 76" fill="none">
+    <defs><linearGradient id="tbArc" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stopColor="#38bdf8" stopOpacity="0" /><stop offset=".5" stopColor="#38bdf8" stopOpacity=".85" /><stop offset="1" stopColor="#38bdf8" stopOpacity="0" /></linearGradient></defs>
+    <path d="M560 70 Q 960 84 1360 70" stroke="url(#tbArc)" strokeWidth="1.5" />
+    <path d="M700 73 Q 960 80 1220 73" stroke="#2dd4bf" strokeOpacity=".35" strokeWidth="1" />
+  </svg>
+}
+
+// 「业务系统」入口：点击进入业务系统；悬停展开当前板块的快捷办理菜单
+function BizEntry({ todo, nav1 }) {
+  const go = useNavigate(), { pathname } = useLocation(), { org } = useApp()
+  const [open, setOpen] = useState(false), t = useRef()
+  const enter = () => { clearTimeout(t.current); setOpen(true) }
+  const leave = () => { clearTimeout(t.current); t.current = setTimeout(() => setOpen(false), 180) }
+  useEffect(() => () => clearTimeout(t.current), [])
+  const params = org?.type === 'plant' ? { plantId: org.id } : {}
+  const list = [...(QUICK[nav1] || []), ...QUICK_COMMON]
+  return <div className="hud-dd" onMouseEnter={enter} onMouseLeave={leave}>
+    <button className={'hud-pill' + (open ? ' active' : '')} onClick={() => go(deepLink('/biz/work/home', {}, pathname))}
+      title={todo > 0 ? `${todo} 条未处理预警，到「我的工作」处置` : '进入业务系统办理'}>
+      <Icon n="checkSq" s={15} />业务系统{todo > 0 && <span className="dot-badge">{todo > 99 ? '99+' : todo}</span>}
+    </button>
+    {open && <div className="hud-dd-menu right" style={{ width: 220 }}>
+      <div className="hud-dd-group">快捷办理</div>
+      {list.map(([p, name, ic]) => <button key={p + name} className="hud-dd-item" onClick={() => { setOpen(false); go(deepLink(p, params, pathname)) }}>
+        <Icon n={ic} s={14} />{name}{p === '/biz/work/alarms' && todo > 0 && <span className="r" style={{ color: '#fca5a5' }}>{todo}</span>}</button>)}
+    </div>}
+  </div>
+}
+
+// 全局 AI 副驾驶：底部提问条（仅全屏舞台页显示）+ 右侧抽屉，接 /ai/ask
+function Copilot({ open, setOpen, nav1 }) {
+  const [q, setQ] = useState(''), [msgs, setMsgs] = useState([]), [busy, setBusy] = useState(false)
+  const body = useRef()
+  useEffect(() => { body.current && (body.current.scrollTop = body.current.scrollHeight) }, [msgs, open])
+  useEffect(() => {
+    if (!open) return
+    const k = e => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k)
+  }, [open])
+  const ask = async text => {
+    const s = (text ?? q).trim()
+    if (!s || busy) return
+    setQ(''); setOpen(true); setBusy(true)
+    setMsgs(m => [...m, { r: 'q', t: s }])
+    try {
+      const r = await api.aiAsk(s)
+      setMsgs(m => [...m, { r: 'a', t: r?.answer || '未获得回答', e: r?.engine }])
+    } catch (e) {
+      setMsgs(m => [...m, { r: 'a', t: '请求失败：' + (e?.response?.data?.msg || e?.message || '网络错误') }])
+    } finally { setBusy(false) }
+  }
+  const hints = ASK_HINTS[nav1] || ASK_HINTS.cockpit
+  return <>
+    {!open && <div className="hud-copilot-bar">
+      <Icon n="spark" s={16} c="#a78bfa" />
+      <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} placeholder={`问 AI 副驾驶，例如「${hints[0]}」`} />
+      <button className="send" onClick={() => q.trim() ? ask() : setOpen(true)} title="发送"><Icon n="send" s={15} /></button>
+    </div>}
+    {open && <><div className="hud-drawer-mask" onClick={() => setOpen(false)} />
+      <div className="hud-drawer">
+        <div className="hud-drawer-h"><Icon n="bot" s={18} c="#a78bfa" />AI 副驾驶<span className="x" onClick={() => setOpen(false)} title="关闭（Esc）"><Icon n="x" s={18} /></span></div>
+        <div className="hud-drawer-b" ref={body}>
+          {!msgs.length && <div className="hud-msg a">可以直接用自然语言查询当前组织范围内的运行数据，回答只读、按数据权限过滤。</div>}
+          {msgs.map((m, i) => <div key={i} className={'hud-msg ' + m.r}>{m.t}{m.e && <div className="src">引擎：{m.e}</div>}</div>)}
+          {busy && <div className="hud-msg a" style={{ color: 'var(--hud-t3)' }}>正在分析…</div>}
+          <div className="hud-chips" style={{ marginTop: 'auto' }}>{hints.map(h => <span key={h} className="hud-chip" onClick={() => ask(h)}>{h}</span>)}</div>
+        </div>
+        <div className="hud-drawer-f">
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} placeholder="输入问题，回车发送" />
+          <button className="hud-btn ai" disabled={busy || !q.trim()} onClick={() => ask()}><Icon n="send" s={14} />发送</button>
+        </div>
+      </div></>}
+  </>
+}
+
 export default function Layout({ children }) {
   const { nav1 } = useParams()
   const { me, flat, org, setOrgId, nav, ver } = useApp()
-  const go = useNavigate()
+  const go = useNavigate(), loc = useLocation()
   const [now, setNow] = useState(new Date())
   const [todo, setTodo] = useState(0)
+  const [ai, setAi] = useState(false)
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => { api.alarms({ status: 'open' }).then(r => setTodo(r.total)).catch(() => {}) }, [ver])
+  useEffect(() => { try { sessionStorage.setItem(LAST_COCKPIT_KEY, loc.pathname + loc.search) } catch { /* 隐私模式忽略 */ } }, [loc.pathname, loc.search])
   const first = nav.find(n => n.code === nav1)
   // 顶栏标题：集团驾驶舱为“驾驶舱总览”，其余板块为“<板块>驾驶舱”（如 污水厂驾驶舱、排水驾驶舱）
   const isCockpit = first?.code === 'cockpit'
   const title = first ? (isCockpit ? '驾驶舱总览' : `${first.name}驾驶舱`) : '智慧水务AI综合管控平台'
   const en = first ? (isCockpit ? 'COCKPIT OVERVIEW' : `${(first.nameEn || '').toUpperCase()} COCKPIT`) : 'SMART WATER · AI INTEGRATED CONTROL PLATFORM'
-  const opt = n => <option key={n.code} value={n.code} disabled={n.status === 'reserved' || !n.children?.length}>
-    {n.code === 'cockpit' ? '驾驶舱总览' : n.name}{n.status === 'reserved' ? '（建设中）' : ''}</option>
+  const boardItems = nav.map(n => ({ k: n.code, t: n.code === 'cockpit' ? '驾驶舱总览' : n.name, group: '驾驶舱',
+    disabled: n.status === 'reserved' || !n.children?.length, r: n.status === 'reserved' ? '建设中' : undefined }))
+  const base = me ? me.rootOrg.path.split('/').length - 3 : 0
+  const orgItems = flat.map(o => ({ k: o.id, t: o.name, indent: Math.max(0, o.path.split('/').length - 3 - base),
+    r: o.type === 'plant' ? '厂站' : undefined }))
+  const pad = v => String(v).padStart(2, '0')
+  const clock = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  const wk = '日一二三四五六'[now.getDay()]
   return <>
     <div className="topbar">
+      <TopArc />
       <div className="t">{title}</div>
       <div className="st">{en}</div>
-      <div className="deco" />
       <div className="left">
-        <button className="tb-btn" onClick={() => go('/')}>⌂ 门户</button>
-        {/* 板块较多，平铺按钮会压到居中标题，改为下拉切换 */}
-        <select className="tb-sel" value={nav1 || ''} title="切换板块"
-          onChange={e => { const c = nav.find(n => n.code === e.target.value)?.children?.[0]; c && go(c.path) }}>
-          {!first && <option value="">切换板块</option>}
-          <optgroup label="驾驶舱">{nav.map(opt)}</optgroup>
-        </select>
+        <button className="hud-pill" onClick={() => go('/')} title="返回统一门户"><Icon n="home" s={15} />门户</button>
+        {/* 板块较多，平铺按钮会压到居中标题，用玻璃下拉切换 */}
+        <HudDropdown value={nav1 || ''} items={boardItems} icon="grid" label={first ? undefined : '切换板块'} title="切换板块" menuWidth={200}
+          onChange={code => { const c = nav.find(n => n.code === code)?.children?.[0]; c && go(c.path) }} />
+        <button className={'hud-pill ai-btn' + (ai ? ' active' : '')} onClick={() => setAi(!ai)} title="AI 副驾驶"><Icon n="spark" s={15} c="#c4b5fd" />AI 副驾驶</button>
       </div>
       <div className="right">
-        <span className="num" style={{ color: '#8fd0ff', fontSize: 16 }}>{now.toLocaleString('zh-CN', { hour12: false })}</span>
-        <select className="tb-sel" value={org?.id || ''} onChange={e => setOrgId(e.target.value)}>
-          {flat.map(o => <option key={o.id} value={o.id}>{'　'.repeat(o.path.split('/').length - 3 - (me ? me.rootOrg.path.split('/').length - 3 : 0))}{o.name}</option>)}
-        </select>
-        <button className="tb-btn" onClick={() => go('/biz')} title={todo > 0 ? `${todo} 条未处理预警，到「我的工作」处置` : '进入业务系统办理'}>业务系统{todo > 0 && <span className="badge">{todo}</span>}</button>
-        <button className="tb-btn" onClick={() => { localStorage.clear(); go('/login') }}>{me?.user?.name || '用户'} · 退出</button>
+        <span className="hud-clock">{clock} 周{wk}</span>
+        <HudDropdown value={org?.id || ''} items={orgItems} icon="building" align="right" menuWidth={260} title="切换组织（全站数据按该组织范围取数）"
+          onChange={id => setOrgId(id)} />
+        <BizEntry todo={todo} nav1={nav1} />
+        <span className="hud-avatar" title={me?.user?.name}>{(me?.user?.name || '用')[0]}</span>
+        <button className="hud-pill" style={{ padding: '0 10px' }} onClick={() => { localStorage.clear(); go('/login') }} title={`${me?.user?.name || '用户'} · 退出登录`}>
+          {me?.user?.name || '用户'}<Icon n="logout" s={14} style={{ opacity: .75 }} /></button>
       </div>
     </div>
     {first && <div className="subnav">{first.children?.map(c =>
       <NavLink key={c.code} to={c.path}>{c.name}{c.aiModels > 0 && <span className="n">AI·{c.aiModels}</span>}</NavLink>)}</div>}
     <div className="page" key={ver}>{children}</div>
+    <Copilot open={ai} setOpen={setAi} nav1={nav1} />
   </>
 }
 
 export function Building({ name }) {
   return <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 16 }}>
-    <div style={{ fontSize: 30, color: '#7fd4ff', letterSpacing: 4 }}>{name}</div>
+    <Icon n="box" s={44} c="#38bdf8" w={1.4} />
+    <div style={{ fontSize: 26, color: '#e0f2fe', letterSpacing: 3, fontWeight: 600 }}>{name}</div>
     <div className="muted">该模块属于后续期次，正在建设中</div></div>
 }
