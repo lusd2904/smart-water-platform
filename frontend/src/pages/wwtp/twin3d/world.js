@@ -9,6 +9,7 @@ import { buildPlaceholder } from './placeholder.js'
 import { FlowLines, routeOf } from './flow.js'
 import { LabelLayer } from './labelLayer.js'
 import { P, C, LOOK, rgba } from './core/palette.js'
+import { buildCctv, aimCctv } from './core/cctv.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -34,6 +35,7 @@ export class TwinWorld {
     this.items = []; this.byUnit = new Map(); this.unitStat = new Map(); this.labelsOn = true; this.flowOn = true
     this.hovered = null; this.selected = null; this.selEquip = null; this.t = 0; this.disposed = false
     this.tintCache = new Map(); this.panelInset = { unit: 350, equip: 470 }; this.unitLabels = new Map(); this.equipLabels = []; this.faultMarks = []
+    this.cams = []; this.camById = new Map(); this.camHits = []; this.camLayerOn = true; this.camHover = null; this.camActive = null; this.cameraList = null
     this.initRenderer()
   }
 
@@ -151,6 +153,7 @@ export class TwinWorld {
     this.buildLabels()
     this.mount()
     this.setView('all', true)
+    if (this.cameraList) this.setCameras(this.cameraList)
     this.renderer.shadowMap.needsUpdate = true
     if (typeof window !== 'undefined') window.__twin3d = this
     this.emit('ready', { models: this.modelStat, items: this.items.length })
@@ -335,6 +338,130 @@ export class TwinWorld {
   setLabels(on) { this.labelsOn = on; this.labels.visible = on }
   setFlow(on) { this.flowOn = on; this.flow?.setVisible(on) }
 
+  // ---------- 摄像头（T23-T） ----------
+  // 布点：spot=unit 放所属单元包围盒外角（依次右前、左前、右后、左后，超过 4 台向外错开一圈），朝向单元中心；
+  // perimeter_east / perimeter_west 沿东 / 西边界均布；其余（perimeter、external、未匹配到单元）沿南北边界交替均布，朝向厂内。
+  // 列表 id 集合不变时只刷新在线 / 待处理状态，不重建。
+  setCameras(list = []) {
+    this.cameraList = Array.isArray(list) ? list : []
+    if (!this.L || this.disposed) return
+    list = this.cameraList
+    const key = list.map(c => c.id).join(',')
+    if (this.camGroup && key === this._camKey) {
+      for (const cam of list) { const r = this.camById.get(cam.id); if (r) { r.cam = cam; r.obj.userData.setState({ online: !!cam.online, pending: cam.pending24h > 0 }) } }
+      return
+    }
+    const actId = this.camActive?.cam.id
+    this.clearCameras(); this._camKey = key
+    const g = this.camGroup = new THREE.Group(); g.name = 'cameras'; g.visible = this.camLayerOn; this.scene.add(g)
+    const B = this.L.bounds, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, IN = 3
+    const add = (cam, x, z, target, kind) => {
+      const obj = buildCctv({ kind, online: !!cam.online, pending: cam.pending24h > 0 })
+      obj.position.set(x, 0, z); aimCctv(obj, target); g.add(obj)
+      const rec = { cam, obj }
+      obj.traverse(o => { if (o.userData.cctvHit) { o.userData.__cam = rec; this.camHits.push(o) } })
+      this.cams.push(rec); this.camById.set(cam.id, rec)
+    }
+    const inward = (x, z, d = 28) => { const vx = cx - x, vz = cz - z, n = Math.hypot(vx, vz) || 1; return new THREE.Vector3(x + vx / n * d, 0, z + vz / n * d) }
+    const units = new Map(), east = [], west = [], ns = []
+    for (const cam of list) {
+      if (cam.spot === 'unit' && this.byUnit.has(cam.unitId)) { if (!units.has(cam.unitId)) units.set(cam.unitId, []); units.get(cam.unitId).push(cam) }
+      else if (cam.spot === 'perimeter_east') east.push(cam)
+      else if (cam.spot === 'perimeter_west') west.push(cam)
+      else ns.push(cam)
+    }
+    const CORNER = [[1, 1], [-1, 1], [1, -1], [-1, -1]]
+    for (const [uid, cams] of units) {
+      const all = this.byUnit.get(uid), main = all.filter(it => !it.aux)
+      const b = new THREE.Box3(); (main.length ? main : all).forEach(it => b.union(it.box))
+      const c = b.getCenter(new THREE.Vector3()); c.y = b.max.y * 0.35
+      cams.forEach((cam, i) => {
+        const [sx, sz] = CORNER[i % 4], k = Math.floor(i / 4), off = 2.4 + k * 3.2
+        add(cam, (sx > 0 ? b.max.x : b.min.x) + sx * off - sx * k * 4, (sz > 0 ? b.max.z : b.min.z) + sz * off, c, 'dome')
+      })
+    }
+    const spread = (n, i, a, b) => a + (b - a) * (i + 1) / (n + 1)
+    east.forEach((cam, i) => { const x = B.x1 - IN, z = spread(east.length, i, B.z0, B.z1); add(cam, x, z, inward(x, z), 'bullet') })
+    west.forEach((cam, i) => { const x = B.x0 + IN, z = spread(west.length, i, B.z0, B.z1); add(cam, x, z, inward(x, z), 'bullet') })
+    const nN = Math.ceil(ns.length / 2), nS = ns.length - nN
+    ns.forEach((cam, i) => {
+      const north = i % 2 === 0, j = Math.floor(i / 2)
+      const x = spread(north ? nN : nS, j, B.x0, B.x1), z = north ? B.z0 + IN : B.z1 - IN
+      add(cam, x, z, inward(x, z), 'bullet')
+    })
+    if (actId != null) this.setActiveCamera(actId)
+    this.renderer.shadowMap.needsUpdate = true; this.markActive()
+  }
+  clearCameras() {
+    if (this.camHover) this.setCamHover(null)
+    if (this.camActive) this.setActiveCamera(null)
+    for (const r of this.cams) try { r.obj.userData.dispose?.() } catch (e) { /* ignore */ }
+    if (this.camGroup) { this.scene.remove(this.camGroup); this.camGroup = null }
+    this.cams = []; this.camById.clear(); this.camHits = []; this._camKey = null
+  }
+  setCameraLayer(on) {
+    this.camLayerOn = !!on
+    if (this.camGroup) { this.camGroup.visible = this.camLayerOn; this.renderer.shadowMap.needsUpdate = true }
+    if (!on) this.setCamHover(null)
+    this.markActive()
+  }
+  pickCam() {
+    if (!this.camGroup?.visible || !this.camHits.length) return null
+    const h = this.raycaster.intersectObjects(this.camHits, false)[0]
+    return h ? { rec: h.object.userData.__cam, distance: h.distance } : null
+  }
+  setCamHover(rec) {
+    const dom = this.renderer.domElement
+    if (this.camHover === rec) { if (rec) dom.style.cursor = 'pointer'; return }
+    this.camHover?.obj.userData.setState({ hover: false })
+    this.camHover = rec
+    if (rec) { rec.obj.userData.setState({ hover: true }); dom.style.cursor = 'pointer' }
+    else if (!this.hovered || this.hovered.unitId == null) dom.style.cursor = ''
+    this.markActive()
+    this.emit('camHover', rec ? rec.cam : null)
+  }
+  // 弹窗打开时高亮对应摄像头并显示视场锥；传 null 取消
+  setActiveCamera(id) {
+    this.camActive?.obj.userData.setState({ active: false })
+    this.camActive = id != null ? this.camById.get(id) || null : null
+    this.camActive?.obj.userData.setState({ active: true })
+    this.markActive()
+  }
+  // 模拟画面：复用本 renderer，用独立 PerspectiveCamera 从镜头位置渲染到离屏 RenderTarget（RenderPass + OutputPass，
+  // 色调映射 / sRGB 与主画面一致），读回像素后画到弹窗的 2D canvas。不新开 WebGL 上下文；调用方自行限频（约 15fps）。
+  renderCamView(id, canvas) {
+    const rec = this.camById.get(id); if (!rec || this.disposed || !canvas) return false
+    const w = canvas.width | 0, h = canvas.height | 0; if (w < 2 || h < 2) return false
+    let cv = this._cv
+    if (!cv || cv.w !== w || cv.h !== h) {
+      this.disposeCamView()
+      const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType })
+      const comp = new EffectComposer(this.renderer, rt); comp.renderToScreen = false
+      const cam = new THREE.PerspectiveCamera(56, w / h, 0.3, 1500)
+      const out = new OutputPass()
+      comp.addPass(new RenderPass(this.scene, cam, null, new THREE.Color(P.bg), 1)); comp.addPass(out)
+      cv = this._cv = { w, h, comp, cam, out, buf: new Uint8Array(w * h * 4), img: new ImageData(w, h) }
+    }
+    const o = rec.obj, pv = o.userData.pivot
+    const eye = o.userData.eyeWorld(cv.cam.position)
+    const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(pv.getWorldQuaternion(new THREE.Quaternion()))
+    cv.cam.lookAt(eye.clone().add(dir))
+    const vis = o.visible; o.visible = false
+    try { cv.comp.render(0) } finally { o.visible = vis }
+    const r = this.renderer
+    r.readRenderTargetPixels(cv.comp.readBuffer, 0, 0, w, h, cv.buf)
+    r.setRenderTarget(null)
+    const d = cv.img.data, row = w * 4
+    for (let y = 0; y < h; y++) d.set(cv.buf.subarray((h - 1 - y) * row, (h - y) * row), y * row)
+    canvas.getContext('2d').putImageData(cv.img, 0, 0)
+    return true
+  }
+  disposeCamView() {
+    const cv = this._cv; if (!cv) return
+    try { cv.out.dispose?.(); cv.comp.dispose?.() } catch (e) { /* ignore */ }
+    this._cv = null
+  }
+
   // ---------- 交互 ----------
   mount() {
     const c = this.controls = new OrbitControls(this.camera, this.renderer.domElement)
@@ -348,7 +475,7 @@ export class TwinWorld {
     this._h = {
       move: e => { this.markActive(); this.onMove(e) }, down: e => { this.markActive(); this._down = [e.clientX, e.clientY] },
       up: e => { if (this._down && Math.hypot(e.clientX - this._down[0], e.clientY - this._down[1]) < 5) this.onClick(e); this._down = null },
-      leave: () => this.setHover(null),
+      leave: () => { this.setHover(null); this.setCamHover(null) },
     }
     dom.addEventListener('pointermove', this._h.move); dom.addEventListener('pointerdown', this._h.down); dom.addEventListener('pointerup', this._h.up); dom.addEventListener('pointerleave', this._h.leave)
     this.clock = new THREE.Clock(); this.running = true
@@ -375,14 +502,24 @@ export class TwinWorld {
       while (o) { if (!equip && o.userData.__equip) equip = o.userData.__equip; if (o.userData.__item) break; o = o.parent }
       if (!o) continue
       const item = o.userData.__item
-      if (item.unitId == null) return { item, unitId: null, equip: null }
-      return { item, unitId: item.unitId, equip }
+      if (item.unitId == null) return { item, unitId: null, equip: null, distance: h.distance }
+      return { item, unitId: item.unitId, equip, distance: h.distance }
     }
     return null
   }
-  onMove(e) { if (this._down) return; const now = performance.now(); if (now - (this._lastPick || 0) < 50) return; this._lastPick = now; this.setHover(this.pick(e)) }
+  onMove(e) {
+    if (this._down) return; const now = performance.now(); if (now - (this._lastPick || 0) < 50) return; this._lastPick = now
+    const { p, c } = this.pickAll(e)
+    if (c) { this.setHover(null); this.setCamHover(c.rec) } else { this.setCamHover(null); this.setHover(p) }
+  }
+  // 摄像头与工艺单元同时命中时取更近者（摄像头拾取盒略宽松，给 1m 余量）
+  pickAll(e) {
+    const p = this.pick(e), c = this.pickCam()
+    return c && (!p || c.distance <= p.distance + 1) ? { p: null, c } : { p, c: null }
+  }
   onClick(e) {
-    const p = this.pick(e)
+    const { p, c } = this.pickAll(e)
+    if (c) { this.setActiveCamera(c.rec.cam.id); this.emit('camera', c.rec.cam); return }
     if (!p || p.unitId == null) { if (!p) this.emit('blank'); return }
     if (p.equip && this.selected === p.unitId) { this.selectEquip(p.equip); return }
     this.selectUnit(p.unitId, { fly: true })
@@ -551,6 +688,7 @@ export class TwinWorld {
       else if (it.status === 'fault') it.ringMat.opacity = 0.28 + 0.48 * blink
     }
     for (const m of this.faultMarks) { const s = 2.2 + 0.6 * blink; m.scale.set(s, s, 1) }
+    if (this.camGroup?.visible) for (const r of this.cams) r.obj.userData.update(t)
     const r0 = performance.now()
     if (this.composer) this.composer.render(dt); else this.renderer.render(this.scene, this.camera)
     this.frameMs = performance.now() - r0
@@ -593,6 +731,9 @@ export class TwinWorld {
     const dom = this.renderer.domElement
     if (this._h) { dom.removeEventListener('pointermove', this._h.move); dom.removeEventListener('pointerdown', this._h.down); dom.removeEventListener('pointerup', this._h.up); dom.removeEventListener('pointerleave', this._h.leave) }
     for (const it of this.items) try { it.obj.userData.dispose?.() } catch (e) { /* ignore */ }
+    // 摄像头：私有材质先释放，组留在场景里让下面的遍历一并回收共享几何体 / 材质；再释放模拟画面离屏目标
+    for (const r of this.cams) try { r.obj.userData.dispose?.() } catch (e) { /* ignore */ }
+    this.disposeCamView()
     const mats = new Set(), geos = new Set(), texs = new Set()
     this.scene.traverse(o => {
       if (o.geometry) geos.add(o.geometry)
@@ -605,7 +746,7 @@ export class TwinWorld {
     this.flow?.dispose(); this.faultTex?.dispose(); this.bloom?.dispose(); this.outPass?.dispose?.(); this.composer?.dispose?.(); this.skyTex?.dispose(); this.envTex?.dispose()
     this.labels.clear(); this.labels.el.remove()
     this.renderer.dispose(); this.renderer.forceContextLoss(); dom.remove()
-    this.scene.clear(); this.items = []; this.byUnit.clear(); this.tintCache.clear()
+    this.scene.clear(); this.items = []; this.byUnit.clear(); this.tintCache.clear(); this.cams = []; this.camById.clear(); this.camHits = []
   }
 }
 
