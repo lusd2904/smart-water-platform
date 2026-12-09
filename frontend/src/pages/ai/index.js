@@ -1,18 +1,13 @@
 // ai 模块路由：{ '/ai/xxx': Component }（T11）
+// T22-4：AI 模型与知识 / 智能报表 / 页面生成 已迁入 业务系统 › 基础配置（/biz/config/ai-*），旧地址由 biz/menu.js LEGACY 重定向
 import Ask from './Ask'
-import Report from './Report'
-import Models from './Models'
 import Agent from './Agent'
-import PageGen from './PageGen'
 import Vision from './Vision'
 import Predict from './Predict'
 import Assistant from './Assistant'
 
 export default {
-  '/ai/models': Models,
   '/ai/ask': Ask,
-  '/ai/report': Report,
-  '/ai/page': PageGen,
   '/ai/agent': Agent,
   '/ai/vision': Vision,
   '/ai/predict': Predict,

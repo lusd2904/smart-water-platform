@@ -5,8 +5,12 @@ import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Table, Drawer, Modal, Field,
   Input, Area, Select, PlantSelect, Check, fmtN, fmtT, light,
 } from './kit'
+import { AIModels, AIReport, AIPage } from './ConfigAI'
 
 export default function Config({ sub }) {
+  if (sub === 'ai-models') return <AIModels />
+  if (sub === 'ai-report') return <AIReport />
+  if (sub === 'ai-page') return <AIPage />
   if (sub === 'flows') return <Flows />
   if (sub === 'reports') return <ReportTpls />
   return <Forms />
