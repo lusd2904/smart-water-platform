@@ -1,0 +1,33 @@
+/* T23-C2 污水厂板块 HUD 布局（只放页面布局，组件外观复用 styles/hud-tokens.css） */
+
+/* 顶部上下文条：厂站 + 胶囊（左），筛选 / 周期（右） */
+.ww-hudtop{display:flex;align-items:center;justify-content:space-between;gap:12px;height:40px;min-width:0}
+.ww-hudtop .l,.ww-hudtop .r{display:flex;align-items:center;gap:8px;min-width:0}
+.ww-hudtop .l{flex:1;overflow:hidden}
+.ww-hudtop .r{flex:none}
+.ww-cap{display:inline-flex;align-items:baseline;gap:6px;height:34px;line-height:34px;padding:0 12px;border-radius:8px;white-space:nowrap;flex:none;
+  background:rgba(13,30,56,.62);border:1px solid rgba(148,195,240,.14);backdrop-filter:blur(12px);font-size:12px;color:#88a9ca}
+.ww-cap b{font-size:13px;font-weight:600;color:#f1f5f9}
+.ww-cap small{font-size:11px;color:#88a9ca}
+
+/* E 范式：顶部条 + KPI 行 + 最多 2 行卡片 */
+.ww-e{display:grid;gap:14px;height:100%;min-height:0}
+.ww-e>*{min-height:0;min-width:0}
+.ww-span{grid-column:1/-1}
+
+/* 结果提示 */
+.ww-hudtoast{position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:80;display:flex;align-items:center;gap:8px;max-width:900px;
+  padding:9px 18px;border-radius:10px;font-size:13px;color:#d1fae5;background:rgba(6,40,40,.94);border:1px solid rgba(52,211,153,.45);
+  box-shadow:0 10px 30px rgba(0,0,0,.45);backdrop-filter:blur(16px);animation:slidein .2s}
+.ww-hudtoast.err{color:#fecaca;background:rgba(60,10,16,.94);border-color:rgba(248,113,113,.5)}
+
+/* 确认气泡（白名单写操作二次确认） */
+.ww-confirm{position:absolute;z-index:90;width:340px;padding:14px 16px;border-radius:12px;display:flex;flex-direction:column;gap:10px;
+  background:rgba(10,24,46,.96);border:1px solid rgba(56,189,248,.42);backdrop-filter:blur(18px);box-shadow:0 16px 40px rgba(0,0,0,.52);font-size:13px;color:#e2e8f0}
+.ww-confirm .t{font-size:14px;font-weight:600;color:#f8fafc}
+.ww-confirm .m{font-size:12px;line-height:1.6;color:#a5b4cf}
+.ww-confirm .acts{display:flex;gap:8px;justify-content:flex-end}
+
+/* 表格面板内滚动 */
+.ww-scroll{flex:1;min-height:0;overflow:auto}
+.ww-row{display:flex;align-items:center;gap:8px;min-width:0}
