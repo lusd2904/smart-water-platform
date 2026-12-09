@@ -67,7 +67,7 @@ export default function Inspect() {
   const toWO = () => {
     const r = cfm
     setBusy(true)
-    eqApi.inspectToWO(r.id).then(w => { setCfm(null); setMsg({ ok: true, t: `已生成维修工单 ${w.code}（待派发）`, rec: r }); setTick(x => x + 1) })
+    eqApi.inspectToWO(r.id).then(w => { setCfm(null); setMsg({ ok: true, t: `已生成维修工单 ${w.code}（待派发）`, rec: r, wo: w }); setTick(x => x + 1) })
       .catch(e => setMsg({ ok: false, t: '转工单失败：' + e.message }))
       .finally(() => setBusy(false))
   }
@@ -75,7 +75,7 @@ export default function Inspect() {
 
   return <div className="ww-e eq-ins">
     {msg && <div className="eq-toastwrap"><div className={'ww-hudtoast' + (msg.ok ? '' : ' err')}><Icon n={msg.ok ? 'check' : 'alert'} s={15} />{msg.t}
-      {msg.rec && <HudDeepLink inline to="/biz/equip/inspect" params={{ id: msg.rec.id, plantId: msg.rec.plantId }}>去业务系统派发</HudDeepLink>}</div></div>}
+      {msg.wo?.id && <HudDeepLink inline to="/biz/order/workorders" params={{ id: msg.wo.id, plantId: msg.wo.plantId || msg.rec?.plantId }}>去业务系统派发</HudDeepLink>}</div></div>}
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="巡检计划（启用 / 总数）" icon="clipboard" v={ok ? `${stats.enabled}/${stats.plans}` : null} unit="项" sub={ok ? `近 14 天巡检 ${fmt(stats.total, 0)} 次` : null} />
       <HudKpi k="完成率" icon="checkSq" kind="gauge" v={stats?.rate} pct={stats?.rate || 0} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"

@@ -132,10 +132,10 @@ function Card({ c, limits, go }) {
     {c.list.map(d => <div key={d.id} className="ai-dev"><b title={d.name}>{d.plant} · {d.name}</b><span>{statusTag(d.status)}</span>
       <div><div className="hud-bar-track"><div className={'hud-bar-fill ' + (d.health < 60 ? 'danger' : d.health < 75 ? 'warn' : 'ok')} style={{ width: d.health + '%' }} /></div></div>
       <span className="num" style={{ textAlign: 'right' }}>健康 {d.health.toFixed(1)}</span></div>)}
-    <div className="ai-cardf"><HudDeepLink inline to="/biz/equip/ledger">设备台账 · 去业务系统办理</HudDeepLink></div></div>
+    <div className="ai-cardf"><HudDeepLink inline to="/biz/equip/ledger" params={c.list.length === 1 ? { id: c.list[0].id, plantId: c.list[0].plantId } : undefined}>设备台账 · 去业务系统办理</HudDeepLink></div></div>
   if (c.type === 'alarms') return <div className="ai-card" onClick={stop}><div className="ct"><span>预警</span><span>共 {c.total} 条</span></div>
     {c.list.map(a => <div key={a.id} className="ai-li">{lvTag(a.level)}<b title={a.content}>{a.plantName} · {a.title}</b>{statusTag(a.status)}<span className="num">{tm(a.createdAt)}</span></div>)}
-    <div className="ai-cardf"><HudDeepLink inline to="/biz/work/alarms" params={c.list.length === 1 ? { id: c.list[0].id, plantId: c.list[0].plantId } : undefined}>预警处置 · 去业务系统办理</HudDeepLink></div></div>
+    <div className="ai-cardf"><HudDeepLink inline to="/biz/work/alarms" params={c.list.length === 1 ? { status: 'all', id: c.list[0].id, plantId: c.list[0].plantId } : undefined}>预警处置 · 去业务系统办理</HudDeepLink></div></div>
   if (c.type === 'workorders') return <div className="ai-card" onClick={stop}><div className="ct"><span>工单</span><span>共 {c.total} 条</span></div>
     {c.list.map(w => <div key={w.id} className="ai-li"><span className="num">{w.code}</span><b title={w.title}>{w.plantName} · {w.title}</b>{statusTag(w.status)}</div>)}
     <div className="ai-cardf"><HudDeepLink inline to="/biz/order/workorders" params={c.list.length === 1 ? { id: c.list[0].id, plantId: c.list[0].plantId } : undefined}>工单管理 · 去业务系统办理</HudDeepLink></div></div>
