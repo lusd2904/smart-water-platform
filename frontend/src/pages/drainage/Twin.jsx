@@ -1,16 +1,21 @@
 // 排水孪生总览（T23 A 范式）：全屏片区态势地图 + 左右 HUD 浮层（资产概况 / 在线率 / 片区排行 · 降雨 / 泵站构成 / 超限告警）
-import React, { useEffect, useMemo, useState } from 'react'
-import L from 'leaflet'
+// T24：地图由 Leaflet 迁移到 MapLibre 三维底座（components/map3d）；管网改用 /api/netgeo/lines（按拓扑串链，干管不再断开）
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudBar, HudRankBar, HudAlertList, HudChart, HudTag, HudDeepLink, Icon } from '../../components/hud'
-import { useApi } from '../../api'
-import { api, dapi } from './api'
-import { useMap, StageMap, fitStage, MiniPager, riskColor, PT_KIND, PUMP_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, pieOpt, grad, tsLabel } from './common'
+import { useApi, http } from '../../api'
+import { dapi } from './api'
+import { MiniPager, riskColor, PT_KIND, PUMP_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, pieOpt, grad, tsLabel } from './common'
+import Map3D from '../../components/map3d/Map3D'
+import { useMap3D } from '../../components/map3d/useMap3D'
+import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import './drainage.css'
 import './drainage-hud.css'
 
 const OVER_SIZE = 7
+// 主干管显示等级：缩放越小只显示越大的管径（链等级取链上最大管径，干管不会因局部变细而断开）
+const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 
 export default function Twin() {
   const go = useNavigate()
@@ -19,24 +24,59 @@ export default function Twin() {
   const rain = useApi(() => dapi.rainSeries(72), [])
   const [op, setOp] = useState(1)
   const over = useApi(() => dapi.pointsOver({ page: op, size: OVER_SIZE }), [op])
-  const geo = useApi(() => api.netGeo({ minDiameter: 1200 }), [])
-  const [mref, map] = useMap({ zoom: 10 })
+  const [geo, setGeo] = useState(null)
   const [zone, setZone] = useState(null)
 
-  // 地图：主干管 + 片区风险气泡 + 泵站/混接排口（逻辑同原页面，气泡新增点击弹窗）
+  // 视窗变化 → 请求 /api/netgeo/lines（useMap3D 已防抖；这里取消过期请求）
+  const geoCtl = useRef(null)
+  const loadGeo = useCallback(v => {
+    geoCtl.current?.abort()
+    const c = new AbortController(); geoCtl.current = c
+    const padX = (v.e - v.w) * 0.1, padY = (v.n - v.s) * 0.1
+    http.get('/netgeo/lines', { params: { w: v.w - padX, s: v.s - padY, e: v.e + padX, n: v.n + padY, minDiameter: minDiaOf(v.z) }, signal: c.signal })
+      .then(d => { if (geoCtl.current === c) setGeo(d) }).catch(() => {})
+  }, [])
+  useEffect(() => () => geoCtl.current?.abort(), [])
+
+  const m = useMap3D({ zoom: 10, onViewport: loadGeo })
+  const { map, ml, ready } = m
+  const zonesRef = useRef([]); zonesRef.current = zones.data || []
+  const lowRef = useRef(false); lowRef.current = m.lowEnd
+
+  // 图层只建一次（数据为空），之后只 setData；点击 / hover 交互统一绑定
   useEffect(() => {
-    if (!map || !zones.data || !geo.data) return
-    const r = L.canvas({ padding: 0.2 }), g = L.layerGroup().addTo(map)
-    geo.data.lines.forEach(([, k, d, , c]) => L.polyline([[c[1], c[0]], [c[3], c[2]]], { renderer: r, color: k === 'WS' ? '#ffb547' : '#2fb4ff', weight: d / 600, opacity: 0.55, interactive: false }).addTo(g))
+    if (!ready || !map || !ml) return
+    const line = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true })
+    addPointLayer(map, 'zones', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], opacity: 0.28, strokeColor: ['get', 'color'], strokeWidth: 1.5 })
+    addPointLayer(map, 'pumps', { data: EMPTY_FC, color: ['get', 'c'], radius: 2.5, strokeColor: ['get', 'c'], strokeWidth: 1, opacity: 1 })
+    addPointLayer(map, 'outs-dry', { data: EMPTY_FC, color: '#ff4d4f', radius: 4.5, strokeColor: '#ffffff', strokeWidth: 1, opacity: 1 })
+    const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
+    const off = bindInteraction(map, ml, ['zones'], {
+      tip: f => {
+        const z = zonesRef.current.find(x => x.id === f.properties.id)
+        return z ? `<b>${escapeHtml(z.name)}</b>（${escapeHtml(z.district)}）<br/>管网 ${fmt(z.lengthKm, 1)} km · 高风险 ${z.highRisk} 段<br/>排水户 ${z.households} · 泵站 ${z.pumps} · 排口 ${z.outfalls}` : null
+      },
+      onClick: f => { const z = zonesRef.current.find(x => x.id === f.properties.id); if (z) setZone(z) },
+    })
+    return () => { stopFlow(); off() }
+  }, [ready, map, ml])
+
+  // 管网 + 泵站 + 疑似混接排口（数据同原页面）
+  useEffect(() => {
+    if (!ready || !map || !geo) return
+    setData(map, 'net', linesToFC(geo.lines))
+    setData(map, 'pumps', fc((geo.pumps || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, { c: STATUS_COLOR[p.status] || '#2ee6a6' }))))
+    setData(map, 'outs-dry', fc((geo.outfalls || []).filter(o => o.dryFlow && o.lng && o.lat).map(o => pointFeature(o.lng, o.lat, {}))))
+  }, [ready, map, geo])
+
+  // 片区风险气泡（大小 = 管网规模，颜色 = 平均风险）
+  useEffect(() => {
+    if (!ready || !map || !zones.data) return
     const maxL = Math.max(...zones.data.map(z => z.lengthKm), 1)
-    zones.data.forEach(z => L.circleMarker([z.lat, z.lng], { renderer: r, radius: 8 + 18 * Math.sqrt(z.lengthKm / maxL), color: riskColor(z.avgRisk + 15), weight: 1.5, fillColor: riskColor(z.avgRisk + 15), fillOpacity: 0.25 })
-      .bindTooltip(`<b>${z.name}</b>（${z.district}）<br/>管网 ${fmt(z.lengthKm, 1)} km · 高风险 ${z.highRisk} 段<br/>排水户 ${z.households} · 泵站 ${z.pumps} · 排口 ${z.outfalls}`, { className: 'dr-tt' })
-      .on('click', () => setZone(z)).addTo(g))
-    geo.data.pumps.forEach(p => L.circleMarker([p.lat, p.lng], { renderer: r, radius: 2.5, color: STATUS_COLOR[p.status] || '#2ee6a6', fillOpacity: 1, weight: 1, interactive: false }).addTo(g))
-    geo.data.outfalls.filter(o => o.dryFlow).forEach(o => L.marker([o.lat, o.lng], { icon: L.divIcon({ className: '', html: '<div class="dr-ico out dry"></div>', iconSize: [12, 12], iconAnchor: [6, 6] }), interactive: false }).addTo(g))
-    fitStage(map, zones.data.map(z => [z.lat, z.lng]), 0.12)
-    return () => g.remove()
-  }, [map, zones.data, geo.data])
+    setData(map, 'zones', fc(zones.data.map(z => pointFeature(z.lng, z.lat, { id: z.id, color: riskColor(z.avgRisk + 15), r: 8 + 18 * Math.sqrt(z.lengthKm / maxL) }))))
+    m.fitPoints(zones.data.map(z => [z.lng, z.lat]))
+    // eslint-disable-next-line
+  }, [ready, map, zones.data])
 
   const o = ov.data
   const sumN = a => (a || []).reduce((x, y) => x + y.n, 0)
@@ -61,7 +101,7 @@ export default function Twin() {
   }, [rain.data])
   const pumpO = useMemo(() => o && pieOpt(o.pumps.map(x => ({ name: PUMP_KIND[x.k] || x.k, value: x.n })), { center: ['30%', '52%'], radius: ['42%', '66%'] }), [o])
   const topZones = useMemo(() => zones.data && [...zones.data].sort((a, b) => b.highRisk - a.highRisk).slice(0, 7), [zones.data])
-  const focusZone = z => { setZone(z); map?.setView([z.lat, z.lng], Math.max(map.getZoom(), 12)) }
+  const focusZone = z => { setZone(z); m.flyTo([z.lng, z.lat], Math.max(map ? map.getZoom() : 12, 12)) }
 
   const overItems = over.data ? over.data.list.map(p => ({
     id: p.id, lv: p.kind === 'gas' ? 1 : p.kind === 'quality' ? 2 : 3,
@@ -106,7 +146,7 @@ export default function Twin() {
     </HudPanel>
   </>
 
-  return <HudStage bg={<StageMap mref={mref} />}>
+  return <HudStage bg={<Map3D m={m} />}>
     <HudCols left={left} right={right} />
     <div className="drh-mid">
       <HudKpis>

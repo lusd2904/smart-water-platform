@@ -1,0 +1,145 @@
+// map3d 图层辅助函数：数据一律用 GeoJSON source，setData 式更新，不逐个建 DOM marker。
+// 所有 addXxx 都是幂等的：图层已存在时只更新数据，不会重复增删图层。
+
+export const NET_COLOR = { WS: '#ffb547', YS: '#2fb4ff', HL: '#b37feb' }
+export const EMPTY_FC = { type: 'FeatureCollection', features: [] }
+
+export const fc = features => ({ type: 'FeatureCollection', features: features || [] })
+export const pointFeature = (lng, lat, props = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: props })
+
+// 以经纬度为圆心生成近似圆（fill-extrusion 用，radiusM 单位米）
+export function circlePolygon(lng, lat, radiusM, props = {}, steps = 12) {
+  const dLat = radiusM / 111320, dLng = radiusM / (111320 * Math.cos(lat * Math.PI / 180))
+  const ring = []
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2
+    ring.push([lng + Math.cos(a) * dLng, lat + Math.sin(a) * dLat])
+  }
+  return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: props }
+}
+
+// /api/netgeo/lines 的 lines → GeoJSON LineString
+// 每条：[链id, kind, 最大管径, 最大风险, [[lng,lat],...]]
+export function linesToFC(lines) {
+  return fc((lines || []).filter(l => l[4] && l[4].length > 1).map(([id, kind, d, risk, pts]) => ({
+    type: 'Feature', id, geometry: { type: 'LineString', coordinates: pts }, properties: { id, kind, d, risk },
+  })))
+}
+
+function upsertSource(map, id, data) {
+  const s = map.getSource(id)
+  if (s) { s.setData(data || EMPTY_FC); return s }
+  map.addSource(id, { type: 'geojson', data: data || EMPTY_FC })
+  return map.getSource(id)
+}
+function addLayerOnce(map, spec, before) {
+  if (!map.getLayer(spec.id)) map.addLayer(spec, before && map.getLayer(before) ? before : undefined)
+}
+
+// ---- 线：宽度随管径插值、颜色按 kind、dasharray 流向动画 ----
+// opts: { data, colors, widthStops:[[d,w],...], opacity, flow:true, before }
+export function addLineLayer(map, id, opts = {}) {
+  const { data, colors = NET_COLOR, widthStops = [[300, 1], [800, 2], [1200, 3.2], [2000, 5]], opacity = 0.8, flow = true, before } = opts
+  upsertSource(map, id, data)
+  const colorExpr = ['match', ['get', 'kind'], ...Object.entries(colors).flat(), '#8aa']
+  // 底层：实线；上层：dasharray 流向（亮色，细）
+  addLayerOnce(map, { id: id + '-base', type: 'line', source: id, layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': colorExpr, 'line-opacity': opacity * 0.55, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat()] } }, before)
+  if (flow) addLayerOnce(map, { id: id + '-flow', type: 'line', source: id, layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat().map((v, i) => i % 2 ? Math.max(0.8, v * 0.4) : v)], 'line-dasharray': [0, 4, 3] } }, before)
+  return { ids: flow ? [id + '-base', id + '-flow'] : [id + '-base'], hitId: id + '-base', flowId: flow ? id + '-flow' : null }
+}
+
+// 流向动画：循环切换 dasharray 相位。仅在页面可见、画布在视口内、非低端模式、地图非空闲时运行。
+// 空闲 = 超过 idleMs 无交互（移动/缩放/点击），此时降到 0fps，交互后自动恢复。返回 stop()
+export function startFlow(map, layerId, { fps = 12, idleMs = 15000, enabled = () => true } = {}) {
+  const steps = [[0, 4, 3], [0.5, 4, 2.5], [1, 4, 2], [1.5, 4, 1.5], [2, 4, 1], [2.5, 4, 0.5], [3, 4, 0], [0, 0.5, 3, 3.5], [0, 1, 3, 3], [0, 1.5, 3, 2.5], [0, 2, 3, 2], [0, 2.5, 3, 1.5], [0, 3, 3, 1], [0, 3.5, 3, 0.5]]
+  let raf = 0, last = 0, i = 0, lastAct = performance.now(), visible = true
+  const bump = () => { lastAct = performance.now() }
+  const evs = ['movestart', 'move', 'zoom', 'click', 'mousemove']
+  evs.forEach(e => map.on(e, bump))
+  const io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(es => { visible = es[0]?.isIntersecting !== false }) : null
+  io?.observe(map.getContainer())
+  const tick = t => {
+    raf = requestAnimationFrame(tick)
+    if (document.hidden || !visible || !enabled() || t - lastAct > idleMs || t - last < 1000 / fps) return
+    last = t
+    if (!map.getLayer(layerId)) return
+    i = (i + 1) % steps.length
+    map.setPaintProperty(layerId, 'line-dasharray', steps[i])
+  }
+  raf = requestAnimationFrame(tick)
+  return () => { cancelAnimationFrame(raf); evs.forEach(e => map.off(e, bump)); io?.disconnect() }
+}
+
+// ---- 点：circle 图层，颜色/半径可用表达式 ----
+// opts: { data, color:'#2ee6a6'|expr, radius:3|expr, strokeColor, opacity, before }
+export function addPointLayer(map, id, opts = {}) {
+  const { data, color = '#2ee6a6', radius = 4, strokeColor = '#021028', strokeWidth = 1, opacity = 0.95, before } = opts
+  upsertSource(map, id, data)
+  addLayerOnce(map, { id, type: 'circle', source: id, paint: { 'circle-color': color, 'circle-radius': radius, 'circle-opacity': opacity, 'circle-stroke-color': strokeColor, 'circle-stroke-width': strokeWidth, 'circle-pitch-alignment': 'map' } }, before)
+  return { ids: [id], hitId: id }
+}
+
+// ---- 柱：fill-extrusion，高度按指标 ----
+// data 里每个 Feature 为 Polygon（可用 circlePolygon 生成），properties 需含 heightProp 指定的数值
+// opts: { data, heightProp:'h', scale:1, color:expr|string, base:0, opacity, before }
+export function addExtrusionLayer(map, id, opts = {}) {
+  const { data, heightProp = 'h', scale = 1, color = '#38bdf8', base = 0, opacity = 0.85, before } = opts
+  upsertSource(map, id, data)
+  addLayerOnce(map, { id, type: 'fill-extrusion', source: id, paint: { 'fill-extrusion-color': color, 'fill-extrusion-height': ['*', ['to-number', ['get', heightProp], 0], scale], 'fill-extrusion-base': base, 'fill-extrusion-opacity': opacity, 'fill-extrusion-vertical-gradient': true } }, before)
+  return { ids: [id], hitId: id }
+}
+
+// ---- 面：分区 / DMA（fill + outline）----
+// opts: { data, fillColor:expr|string, fillOpacity, lineColor, lineWidth, before }
+export function addPolygonLayer(map, id, opts = {}) {
+  const { data, fillColor = '#2fb4ff', fillOpacity = 0.18, lineColor = '#2fb4ff', lineWidth = 1.2, before } = opts
+  upsertSource(map, id, data)
+  addLayerOnce(map, { id: id + '-fill', type: 'fill', source: id, paint: { 'fill-color': fillColor, 'fill-opacity': fillOpacity } }, before)
+  addLayerOnce(map, { id: id + '-line', type: 'line', source: id, paint: { 'line-color': lineColor, 'line-width': lineWidth, 'line-opacity': 0.8 } }, before)
+  return { ids: [id + '-fill', id + '-line'], hitId: id + '-fill' }
+}
+
+// ---- 热力图：Point 特征，weightProp 为权重 ----
+export function addHeatLayer(map, id, opts = {}) {
+  const { data, weightProp = 'w', maxWeight = 1, radius = 24, intensity = 1, before } = opts
+  upsertSource(map, id, data)
+  addLayerOnce(map, { id, type: 'heatmap', source: id, paint: {
+    'heatmap-weight': ['interpolate', ['linear'], ['to-number', ['get', weightProp], 0], 0, 0, maxWeight, 1],
+    'heatmap-intensity': intensity, 'heatmap-radius': radius, 'heatmap-opacity': 0.8,
+    'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(0,0,0,0)', 0.2, '#2fb4ff', 0.5, '#2ee6a6', 0.75, '#ffc53d', 1, '#ff4d4f'],
+  } }, before)
+  return { ids: [id], hitId: null }
+}
+
+// 更新数据 / 显隐 / 删除
+export const setData = (map, id, data) => { const s = map.getSource(id); if (s) s.setData(data || EMPTY_FC) }
+export function setVisible(map, ids, vis) { [].concat(ids).forEach(i => map.getLayer(i) && map.setLayoutProperty(i, 'visibility', vis ? 'visible' : 'none')) }
+export function removeLayerGroup(map, id) {
+  ;[id, id + '-base', id + '-flow', id + '-fill', id + '-line'].forEach(l => map.getLayer(l) && map.removeLayer(l))
+  if (map.getSource(id)) map.removeSource(id)
+}
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+export { esc as escapeHtml }
+
+// 统一 hover 提示 + 点击回调
+// layerIds: 命中的图层 id；tip(feature)→HTML 字符串（已自行 escape）或 null；onClick(feature, lngLat, e)
+// 返回 off()。tooltip 用 maplibre Popup（挂在画布容器内，随 ScreenFit 一起缩放）
+export function bindInteraction(map, maplibre, layerIds, { tip, onClick, onHover, cursor = true } = {}) {
+  const ids = layerIds.filter(Boolean)
+  const popup = new maplibre.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'm3d-tt', maxWidth: '320px' })
+  const pick = e => (map.getLayer(ids[0]) || ids.some(i => map.getLayer(i))) ? map.queryRenderedFeatures(e.point, { layers: ids.filter(i => map.getLayer(i)) })[0] : null
+  const move = e => {
+    const f = pick(e)
+    if (cursor) map.getCanvas().style.cursor = f ? 'pointer' : ''
+    onHover?.(f || null, e)
+    const html = f && tip ? tip(f) : null
+    if (html) popup.setLngLat(e.lngLat).setHTML(html).addTo(map); else popup.remove()
+  }
+  const leave = () => { popup.remove(); onHover?.(null) }
+  const click = e => { const f = pick(e); if (f) onClick?.(f, e.lngLat, e) }
+  map.on('mousemove', move); map.on('mouseout', leave); map.on('click', click)
+  return () => { map.off('mousemove', move); map.off('mouseout', leave); map.off('click', click); popup.remove() }
+}
