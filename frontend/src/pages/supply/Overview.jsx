@@ -1,43 +1,72 @@
 // 供水总览（T23 C4：A 范式）：全屏供水一张图（水源—水厂—二供—DMA）+ 顶部 5 张核心 KPI
+// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；水厂 / DMA 为三维柱，水源 / 二供为圆点
 // 左栏：30 日供售水与产销差趋势 / 设施矩阵 / 今日昨日逐时流量；右栏：下级单位产销差排行 / 运行告警流（深链业务系统）
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar } from '../../components/hud'
+import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import {
-  SupStage, SupFloat, supIcon, supTip, useSupMap, useSupLayer, useSupFit, SupKpi, SupRole, usePerm, SupAlarms, SUP_C,
+  SupFloat, SupKpi, SupRole, usePerm, SupAlarms, SUP_C,
   supNrwColor, supRateColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
 } from './common'
+import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 
 const LAYERS = [['source', '水源地', SUP_C.primary], ['plant', '水厂', SUP_C.aqua], ['pumphouse', '二供泵房', SUP_C.ok], ['dma', 'DMA 分区', SUP_C.warn]]
 const nrwCls = v => v > 18 ? 'danger' : v > 12 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
+// 二供泵房状态着色（图例：故障红 / 离线黄；运行绿；备用灰蓝）
+const PH_COLOR = { running: SUP_C.ok, standby: SUP_C.blue, fault: SUP_C.danger, offline: SUP_C.warn }
+// 水厂：接口 points 仅有 info 文本、无逐厂数值字段，故用固定柱高（不编造规模）
+const PLANT_R = 380, PLANT_H = 420
+// DMA：接口只有分区中心点、无边界；以中心点为圆心生成示意柱体——半径 = 昨日供水量，柱高 = 产销差率
+const dmaRadius = supply => 450 + Math.min(1300, Math.sqrt(supply || 0) * 6)
+const DMA_H_PER_PCT = 90
 
 export default function Overview() {
   const ov = useApi(() => supApi.overview(), [])
   const perm = usePerm(supApi.perm)
   const d = ov.data
   const k = d?.kpi || {}
-  const [ref, map] = useSupMap({ zoom: 10 })
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
   const [on, setOn] = useState({ source: true, plant: true, pumphouse: true, dma: true })
 
-  useSupLayer(map, g => {
-    if (!d) return
-    if (on.dma) (d.dmaPoints || []).forEach(p => {
-      const c = supNrwColor(p.nrw)
-      supTip(L.circleMarker([p.lat, p.lng], { radius: 7 + Math.min(16, Math.sqrt(p.supply) / 12), color: c, weight: 1, fillColor: c, fillOpacity: 0.22 }),
-        `<b>${p.name}</b><br/>昨日供水 ${fmt(p.supply, 0)} m³ · 产销差 ${fmt(p.nrw, 1)}%<br/>用户 ${fmt(p.users, 0)} 户`).addTo(g)
+  // 图层只建一次（数据为空），之后只 setData；hover 气泡 tip 的 HTML 先 escapeHtml
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    addExtrusionLayer(map, 'sup-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.55 })
+    addExtrusionLayer(map, 'sup-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.9 })
+    addPointLayer(map, 'sup-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
+    const off = bindInteraction(map, ml, ['sup-dma', 'sup-plant', 'sup-pt'], {
+      tip: f => {
+        const p = f.properties || {}
+        if (p.kind === 'dma') return `<b>${escapeHtml(p.name)}</b><br/>昨日供水 ${escapeHtml(fmt(+p.supply, 0))} m³ · 产销差 ${escapeHtml(fmt(+p.nrw, 1))}%<br/>用户 ${escapeHtml(fmt(+p.users, 0))} 户<br/><span style="opacity:.7">柱体位于分区中心，为示意，非分区边界</span>`
+        return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.info)}`
+      },
     })
-    ;(d.points || []).forEach(p => {
-      if (!on[p.type]) return
-      const size = p.type === 'plant' ? 16 : p.type === 'source' ? 16 : 9
-      supTip(L.marker([p.lat, p.lng], { icon: supIcon(p.type === 'pumphouse' ? (p.status || 'running') : p.type, size), zIndexOffset: p.type === 'plant' ? 500 : 0 }),
-        `<b>${p.name}</b><br/>${p.info}`).addTo(g)
-    })
-  }, [d, on])
-  useSupFit(map, d ? [...(d.points || []), ...(d.dmaPoints || [])].map(p => [p.lat, p.lng]) : [], d && 'ok', true)
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据 / 图层开关变化 → 只 setData（关闭的类型不放入数据）
+  useEffect(() => {
+    if (!ready || !map) return
+    const pts = (d?.points || []).filter(p => p.lng && p.lat && on[p.type])
+    const dmas = on.dma ? (d?.dmaPoints || []).filter(p => p.lng && p.lat) : []
+    setData(map, 'sup-dma', fc(dmas.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply),
+      { kind: 'dma', name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT }))))
+    setData(map, 'sup-plant', fc(pts.filter(p => p.type === 'plant').map(p => circlePolygon(p.lng, p.lat, PLANT_R, { kind: 'plant', name: p.name, info: p.info, h: PLANT_H }))))
+    setData(map, 'sup-pt', fc(pts.filter(p => p.type !== 'plant').map(p => pointFeature(p.lng, p.lat, {
+      kind: p.type, name: p.name, info: p.info,
+      color: p.type === 'source' ? SUP_C.primary : (PH_COLOR[p.status || 'running'] || SUP_C.ok),
+      r: p.type === 'source' ? 8 : 6,
+    }))))
+  }, [ready, map, d, on])
+
+  // 首次数据到达按全部点位适配视野（左右浮层 / 顶部 KPI 留边）
+  const fitPts = useMemo(() => d ? [...(d.points || []), ...(d.dmaPoints || [])].map(p => [p.lng, p.lat]) : [], [d])
+  useSupFit3D(m, fitPts, d && 'ok', { pad: SUP_FIT_PAD })
 
   const trendO = useMemo(() => d && {
     grid: { left: 44, right: 44, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
@@ -103,7 +132,7 @@ export default function Overview() {
     </HudPanel>
   </>
 
-  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
       <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>
         <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
@@ -115,9 +144,9 @@ export default function Overview() {
         <span className="sup-lg"><i style={{ background: SUP_C.danger }} />泵房故障</span>
         <span className="sup-lg"><i style={{ background: SUP_C.warn }} />泵房离线</span>
       </div>
-      <div className="row sup-mute">DMA 圆圈大小 = 昨日供水 · 颜色 = 产销差</div>
+      <div className="row sup-mute">DMA 柱体（分区中心示意）：半径 = 昨日供水 · 柱高 / 颜色 = 产销差 · 水厂柱高为固定值</div>
     </SupFloat>
-  </SupStage>
+  </SupStage3D>
 }
 
 // 合格率类 KPI：环形仪表（≥99% 达标）

@@ -1,55 +1,21 @@
-// 供水（T20）/ 水利（T21）共用前端部件：地图底座、A 范式全屏舞台、角色权限、告警列表、图表 option 构造
+// 供水（T20）/ 水利（T21）共用前端部件：地图悬浮件与点位气泡（MapLibre 三维底座与 A 范式舞台见 stage3d.jsx）、角色权限、告警列表、图表 option 构造
 // 水利页面从 ../supply/common 引用；样式见 supply.css（前缀 sup-，只放页面布局与内容排版）
 // T23 C4：KPI / 分段 / AI 卡 / 预警列表统一由 components/hud 渲染，SupKpi / SupSeg / SupAi / SupAlarms 仅为薄封装（保留旧调用签名）
-import React, { useEffect, useRef, useState } from 'react'
-import L from 'leaflet'
+import React, { useEffect, useState } from 'react'
 import { fmt } from '../../components/ui'
-import { TILE_URL, useApi } from '../../api'
-import { HudStage, HudCols, HudKpi, HudSeg, HudAiCard, HudAlertList, HudTag, Icon } from '../../components/hud'
+import { useApi } from '../../api'
+import { HudKpi, HudSeg, HudAiCard, HudAlertList, HudTag, Icon } from '../../components/hud'
 import './supply.css'
 
-// ===== HUD 配色（与 styles/hud-tokens.css 的 --hud-* 一致；ECharts / Leaflet 需要具体色值） =====
+// ===== HUD 配色（与 styles/hud-tokens.css 的 --hud-* 一致；ECharts / MapLibre 需要具体色值） =====
 export const SUP_C = {
   primary: '#38bdf8', aqua: '#2dd4bf', ai: '#a78bfa', ok: '#34d399', warn: '#fbbf24',
   orange: '#fb923c', danger: '#f87171', blue: '#60a5fa', muted: '#7f9bb8', t2: '#cbd5e1',
 }
 
-// ===== 地图 =====
-export const SUP_CENTER = [31.3, 120.66]
-
-// useSupMap：Leaflet 地图（canvas 渲染 + 后端瓦片代理暗色底图），返回 [ref, map]
-export function useSupMap({ zoom = 10, center = SUP_CENTER } = {}) {
-  const ref = useRef()
-  const [map, setMap] = useState(null)
-  useEffect(() => {
-    const m = L.map(ref.current, { preferCanvas: true, zoomControl: false, attributionControl: false, center, zoom, minZoom: 8, maxZoom: 18, zoomSnap: 0.5 })
-    L.control.zoom({ position: 'bottomright' }).addTo(m)
-    L.tileLayer(TILE_URL(), { maxZoom: 18 }).addTo(m)
-    setMap(m)
-    // ScreenFit 缩放后容器尺寸变化时刷新
-    const ro = new ResizeObserver(() => m.invalidateSize())
-    ro.observe(ref.current)
-    return () => { ro.disconnect(); m.remove() }
-    // eslint-disable-next-line
-  }, [])
-  return [ref, map]
-}
-
-export function SupMap({ mref, children, className = '' }) {
-  return <div className={'sup-map ' + className}><div ref={mref} className="sup-map-in map-dark" />{children}</div>
-}
-
-// SupStage：A 范式（GIS 全屏）——地图铺满 1920×1080 舞台，顶部 ≤5 张 KPI，两侧 HudCols 410px 可折叠浮层
-// children 为地图区内的悬浮件（SupFloat 图例 / SupPop 点位气泡）；底部居中留给全局 AI 提问条
+// ===== 地图（T24-F：Leaflet 版底座已移除，三维底座见 stage3d.jsx）=====
+// A 范式顶部 KPI 条高度（stage3d.jsx 的 SupStage3D 使用）
 export const SUP_KPI_H = 112
-export function SupStage({ mref, kpis, left, right, children }) {
-  return <HudStage bg={<SupMap mref={mref} className="full" />}>
-    {kpis && <div className="sup-a-top">{kpis}</div>}
-    <HudCols left={left} right={right} top={kpis ? SUP_KPI_H : 0} />
-    {children}
-  </HudStage>
-}
-
 // 地图区悬浮件：pos = tl（左上，图层开关 / 图例）| tr（右上）
 export function SupFloat({ pos = 'tl', children, style }) {
   return <div className={'sup-a-float ' + pos} style={style}>{children}</div>
@@ -65,44 +31,6 @@ export function SupPop({ icon = 'pin', title, sub, color = SUP_C.primary, rows =
     {rows.length > 0 && <div className="pb">{rows.map(([k, v, c], i) => <div key={i}><span>{k}</span><b style={c ? { color: c } : null} title={typeof v === 'string' ? v : undefined}>{v ?? '--'}</b></div>)}</div>}
     {foot && <div className="pf">{foot}</div>}
   </div>
-}
-
-export const supIcon = (cls, size = 14) => L.divIcon({ className: '', html: `<div class="sup-ico ${cls}"></div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] })
-// 点位悬停气泡：Leaflet tooltip 套 .hud-map-popup 玻璃样式
-export const supTip = (layer, html) => layer.bindTooltip(html, { className: 'sup-tt hud-map-popup', direction: 'top', offset: [0, -6] })
-
-export function supFit(map, pts, pad = 0.08) {
-  const ok = (pts || []).filter(p => p && p[0] && p[1])
-  if (!map || !ok.length) return
-  if (ok.length === 1) { map.setView(ok[0], 13, { animate: false }); return }
-  map.fitBounds(L.latLngBounds(ok).pad(pad), { animate: false })
-}
-// A 范式下两侧浮层遮住地图左右各 ~440px、顶部 KPI 条：适配视野时留出内边距
-export const SUP_STAGE_PAD = { paddingTopLeft: [470, 260], paddingBottomRight: [470, 90] }
-export function supFitStage(map, pts) {
-  const ok = (pts || []).filter(p => p && p[0] && p[1])
-  if (!map || !ok.length) return
-  if (ok.length === 1) { map.setView(ok[0], 13, { animate: false }); return }
-  map.fitBounds(L.latLngBounds(ok), { animate: false, ...SUP_STAGE_PAD })
-}
-
-// useSupLayer：deps 变化时在地图上重建一个图层组
-export function useSupLayer(map, build, deps) {
-  useEffect(() => {
-    if (!map) return
-    const g = L.layerGroup().addTo(map)
-    build(g)
-    return () => { g.remove() }
-    // eslint-disable-next-line
-  }, [map, ...deps])
-}
-
-// useSupFit：数据到达后按点位自适应视野（key 变化才重新适配，不打断用户缩放）；stage=true 时按 A 范式留边
-export function useSupFit(map, pts, key, stage) {
-  useEffect(() => {
-    if (map && key) (stage ? supFitStage : supFit)(map, pts)
-    // eslint-disable-next-line
-  }, [map, key])
 }
 
 // ===== 小部件（薄封装 components/hud，不自造样式） =====

@@ -1,16 +1,18 @@
 // 二次供水（T23 C4：A 范式）：全屏泵房运行状态一张图（点击看气泡）+ 顶部 5 KPI
+// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；泵房为圆点图层（按状态着色，故障点更大），选中另起描边环图层
 // 左栏：下级单位运行分布 / 加压模式构成；右栏：泵房异常清单（故障/离线/门禁/余氯/清洗逾期，点击定位）/ 单泵房 24h 压力·液位·余氯
 // 泵房台账与处置一律深链业务系统（/biz/equip/ledger、/biz/work/alarms）
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudAlertList, HudDeepLink } from '../../components/hud'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import {
-  SupStage, SupFloat, SupPop, useSupMap, supIcon, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, supRateColor, SUP_C,
+  SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, supRateColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supPie,
 } from './common'
+import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 
 export const SUP_PH_ST = { running: ['green', '运行'], standby: ['gray', '备用'], fault: ['red', '故障'], offline: ['yellow', '离线'] }
 const ST_COLOR = { running: SUP_C.ok, standby: SUP_C.muted, fault: SUP_C.danger, offline: SUP_C.warn }
@@ -31,19 +33,47 @@ export default function Secondary() {
   const cur = all.find(p => p.id === sel) || list[0] || all[0]
   const ser = useApi(() => cur ? supApi.phSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const pick = id => { setSel(id); setPop(true) }
-  const [ref, map] = useSupMap({ zoom: 10 })
+  const pickRef = useRef(pick); pickRef.current = pick
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
 
-  useSupLayer(map, g => {
-    all.forEach(p => {
-      if (!p.lat || !p.lng) return
-      const on = cur?.id === p.id
-      const m = L.marker([p.lat, p.lng], { icon: supIcon(p.status + (on ? ' sel' : ''), on ? 14 : p.status === 'fault' ? 12 : 9), zIndexOffset: on ? 1000 : p.status === 'fault' ? 500 : 0 })
-      supTip(m, `<b>${p.name}</b><br/>${SUP_PH_ST[p.status]?.[1] || p.status} · ${p.mode} · ${fmt(p.households, 0)} 户<br/>出水 ${fmt(p.outP, 3)} MPa · 液位 ${fmt(p.tank, 0)}% · 余氯 ${fmt(p.cl, 2)}`
-        + (p.issues?.length ? `<br/><span style="color:${SUP_C.warn}">${p.issues.join('、')}</span>` : ''))
-      m.on('click', () => pick(p.id)).addTo(g)
+  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    // 选中高亮：圆点图层无选中态，另起一层只放选中泵房的白色描边环（填充透明），置于圆点之下
+    addPointLayer(map, 'sec-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'sec-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
+    const off = bindInteraction(map, ml, ['sec-pt'], {
+      tip: f => {
+        const p = f.properties || {}
+        const issues = p.issues ? String(p.issues) : ''
+        return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.stText)} · ${escapeHtml(p.mode)} · ${escapeHtml(fmt(+p.households, 0))} 户<br/>出水 ${escapeHtml(fmt(+p.outP, 3))} MPa · 液位 ${escapeHtml(fmt(+p.tank, 0))}% · 余氯 ${escapeHtml(fmt(+p.cl, 2))}`
+          + (issues ? `<br/><span style="color:${SUP_C.warn}">${escapeHtml(issues)}</span>` : '')
+      },
+      onClick: f => { const id = f.properties?.id; if (id != null) pickRef.current(typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id) },
     })
-  }, [d, cur?.id])
-  useSupFit(map, all.map(p => [p.lat, p.lng]), d && 'ok', true)
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据变化 → 只 setData；故障点排在最后绘制（置顶），半径 故障 6.5 / 其余 5
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = all.filter(p => p.lat && p.lng)
+    const rank = p => p.status === 'fault' ? 2 : p.issues?.length ? 1 : 0
+    setData(map, 'sec-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => pointFeature(p.lng, p.lat, {
+      id: p.id, name: p.name, status: p.status, stText: SUP_PH_ST[p.status]?.[1] || p.status, mode: p.mode || '--',
+      households: p.households, outP: p.outP, tank: p.tank, cl: p.cl, issues: (p.issues || []).join('、'),
+      color: ST_COLOR[p.status] || SUP_C.primary, r: p.status === 'fault' ? 6.5 : 5,
+    }))))
+  }, [ready, map, d])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const c = cur && cur.lat && cur.lng ? cur : null
+    setData(map, 'sec-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: 11 })] : []))
+  }, [ready, map, d, cur?.id])
+
+  useSupFit3D(m, all.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD })
 
   const modeO = useMemo(() => d && supPie(d.modes || [], { colors: [SUP_C.aqua, SUP_C.primary, SUP_C.ai], center: ['30%', '52%'], radius: ['46%', '70%'] }), [d])
 
@@ -107,7 +137,7 @@ export default function Secondary() {
   const right = <>
     <HudPanel title="泵房运行清单" icon="list" flex={1.1} ext={<SupSeg value={flt} onChange={setFlt} options={FILTERS} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div>
-        : <HudAlertList items={items} empty={flt === 'issue' ? '泵房运行正常，暂无异常' : '暂无泵房'} onItem={a => pick(a.id)}
+        : <HudAlertList items={items} empty={flt === 'issue' ? '泵房运行正常，暂无异常' : '暂无泵房'} onItem={a => { pick(a.id); const p = all.find(x => x.id === a.id); if (p?.lng && p?.lat) m.flyTo([p.lng, p.lat]) }}
           deep={{ to: '/biz/work/alarms', params: { kind: 'pumphouse' }, text: '去业务系统处置泵房预警' }} />}
     </HudPanel>
     <HudPanel title={cur ? `${cur.name} · 近 24h` : '泵房运行曲线'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}
@@ -116,10 +146,10 @@ export default function Secondary() {
     </HudPanel>
   </>
 
-  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
       <div className="row">{Object.keys(SUP_PH_ST).map(s => <span key={s} className="sup-lg"><i style={{ background: ST_COLOR[s] }} />{SUP_PH_ST[s][1]} {k[s] ?? ''}</span>)}</div>
-      <div className="row sup-mute">点击点位查看泵房运行</div>
+      <div className="row sup-mute">点击点位查看泵房运行 · 故障点更大</div>
     </SupFloat>
     {pop && cur && <SupPop icon="pump" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''}`} color={ST_COLOR[cur.status] || SUP_C.primary}
       onClose={() => setPop(false)} rows={[
@@ -131,5 +161,5 @@ export default function Secondary() {
         ['水箱清洗', cur.lastClean ? `${cur.lastClean}（${cur.cleanDays} 天）` : '--'],
       ]}
       foot={<HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink>} />}
-  </SupStage>
+  </SupStage3D>
 }

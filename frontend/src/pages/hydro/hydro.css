@@ -1,13 +1,5 @@
 /* 水利（T21）专用样式，类名前缀 hyd-；通用部件沿用 supply.css 的 sup-
    T23 C4：配色对齐 --hud-* 令牌，去掉内发光；KPI / 分段 / AI 卡走 components/hud */
-.sup-ico.hyd-res{border-radius:2px;transform:rotate(45deg);border:2px solid rgba(255,255,255,.85)}
-.sup-ico.hyd-gate{border-radius:2px;border:1px solid rgba(255,255,255,.7)}
-.sup-ico.hyd-team{background:#38bdf8;box-shadow:0 0 6px rgba(56,189,248,.8);border:2px solid #fff}
-.sup-ico.hyd-store{border-radius:2px;background:#fbbf24;box-shadow:0 0 6px rgba(251,191,36,.8)}
-.sup-ico.hyd-pump{background:#a78bfa;box-shadow:0 0 6px rgba(167,139,250,.8)}
-.sup-ico.hyd-c1{background:#34d399;box-shadow:0 0 5px rgba(52,211,153,.8)}
-.sup-ico.hyd-c2{background:#fbbf24;box-shadow:0 0 6px rgba(251,191,36,.8)}
-.sup-ico.hyd-c3{background:#f87171;box-shadow:0 0 8px #f87171;animation:suppulse 1.2s infinite}
 
 /* ===== 防汛指挥卡（C 范式右侧强高亮卡内排版） ===== */
 .hyd-cur{display:flex;align-items:center;gap:16px;padding:4px 2px}

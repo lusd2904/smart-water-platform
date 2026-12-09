@@ -1,16 +1,18 @@
 // 防汛调度（T23 C4：C 范式）：5 KPI + 主画布（抢险队伍物资一张图 / 面雨量实况+预报 / 各单位预报雨量与风险对象 / 过程记录）
 // 右侧 AI 防汛指挥卡：当前应急响应级别与研判建议、启动 / 升降级 / 解除应急响应（真实写库，按角色能力与上下级关系控制，调整/解除二次确认）
 // 下方风险对象只读 + 深链业务系统（/biz/safety/hazards、/biz/safety/plans）
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+// T24-F:地图由 Leaflet 迁移到 MapLibre 三维底座(Map3D,嵌入面板);站点为圆点图层(按类型着色),选中不适用,tip 先 escapeHtml
+import React, { useEffect, useMemo, useState } from 'react'
 import { Chart, Drawer, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
 import {
-  useSupMap, SupMap, supIcon, supTip, useSupLayer, useSupFit, SupKpi, SupRole, usePerm, useSupToast, SUP_C, SUP_LEGEND,
+  SupKpi, SupRole, usePerm, useSupToast, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supBar, supTs,
 } from '../supply/common'
+import { SupPanelMap3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD_PANEL } from '../supply/stage3d'
 import { HYD_LV, hydRainColor, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
 
 const ACT = { launch: ['启动', SUP_C.orange], upgrade: ['升级', SUP_C.danger], downgrade: ['降级', SUP_C.ok], lift: ['解除', SUP_C.muted] }
@@ -41,16 +43,34 @@ export default function Flood() {
   const defLv = sg?.level > 0 ? (high(sg.level) && !v.canHigh ? 3 : sg.level) : 4
   const launchLv = lvSel ?? defLv
 
-  const [ref, map] = useSupMap({ zoom: 10 })
-  useSupLayer(map, g => {
-    sites.filter(s => on[s.kind]).forEach(s => {
-      if (!s.lat || !s.lng) return
-      const [cls] = SITE[s.kind] || ['hyd-team']
-      supTip(L.marker([s.lat, s.lng], { icon: supIcon(cls, s.kind === '物资仓库' ? 12 : 11) }),
-        `<b>${s.name}</b>（${s.kind}）<br/>${s.kind === '抢险队伍' ? '人数' : s.kind === '移动泵车' ? '排水能力' : '储备'} ${fmt(s.qty, 0)} ${s.unit}`).addTo(g)
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+
+  // 图层只建一次(数据为空),之后只 setData;tip 的 HTML 先 escapeHtml;站点原版无点击,仅保留 hover 提示
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    addPointLayer(map, 'fl-site', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })
+    const off = bindInteraction(map, ml, ['fl-site'], {
+      tip: f => {
+        const p = f.properties || {}
+        return `<b>${escapeHtml(p.name)}</b>(${escapeHtml(p.kind)})<br/>${escapeHtml(p.qtyLabel)} ${escapeHtml(fmt(+p.qty, 0))} ${escapeHtml(p.unit)}`
+      },
     })
-  }, [d, on])
-  useSupFit(map, sites.map(s => [s.lat, s.lng]), d && sites.length && 'ok')
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据 / 站点类型开关变化 → 只 setData(关闭的类型不放入数据)
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = sites.filter(s => on[s.kind] && s.lat && s.lng)
+    setData(map, 'fl-site', fc(ok.map(s => pointFeature(s.lng, s.lat, {
+      name: s.name, kind: s.kind, qty: s.qty, unit: s.unit,
+      qtyLabel: s.kind === '抢险队伍' ? '人数' : s.kind === '移动泵车' ? '排水能力' : '储备',
+      color: SITE[s.kind]?.[1] || SUP_C.primary, r: s.kind === '物资仓库' ? 6 : 5.5,
+    }))))
+  }, [ready, map, d, on])
+
+  useSupFit3D(m, sites.map(s => [s.lng, s.lat]), d && sites.length && 'ok', { pad: SUP_FIT_PAD_PANEL })
 
   const done = (msg) => { say(msg); setVer(x => x + 1) }
   const doLaunch = () => {
@@ -127,7 +147,7 @@ export default function Flood() {
 
     <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 480px' }}>
       <HudPanel title="抢险队伍物资一张图" icon="map" noPad>
-        <SupMap mref={ref}>
+        <SupPanelMap3D m={m}>
           <div className="sup-ovl tl"><div className="row">
             {Object.entries(SITE).map(([n, [, c]]) => <label key={n}><input type="checkbox" checked={on[n]} onChange={e => setOn(x => ({ ...x, [n]: e.target.checked }))} />
               <span className="sup-lg"><i className="sq" style={{ background: c }} />{n}</span></label>)}
@@ -136,7 +156,7 @@ export default function Flood() {
             {d.resources.map(x => <span key={x.kind + x.unit} className="sup-lg"><i style={{ background: SITE[x.kind]?.[1] || SUP_C.primary }} />
               {x.kind} {x.sites} 处 · <b className="num" style={{ color: SUP_C.aqua }}>{fmt(x.qty, 0)}</b> {x.unit}</span>)}
           </div></div>}
-        </SupMap>
+        </SupPanelMap3D>
       </HudPanel>
 
       <div className="sup-col">

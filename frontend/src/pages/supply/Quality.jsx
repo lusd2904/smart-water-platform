@@ -1,19 +1,22 @@
 // 水质保障（T23 C4：E 范式，保留地图面板）：筛选条 + 5 KPI + 2×3 面板网格（地图跨两行）
 // 出厂/管网/末梢三级监测点（GB 5749-2022 余氯·浊度·pH）、分类与近 24h 合格率、下级单位末梢余氯、监测点判定、单点 48h 曲线
 // 超标处置深链业务系统（/biz/work/alarms），驾驶舱只读
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D，嵌入面板）；水质点为圆点图层（按合格 / 超标着色，超标置顶），选中另起描边环图层
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, DataTable, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudTag, HudBar, HudDeepLink } from '../../components/hud'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import {
-  useSupMap, SupMap, supIcon, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, supRateColor, SUP_C,
+  SupKpi, SupSeg, SupRole, usePerm, supRateColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit,
 } from './common'
+import { SupPanelMap3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD_PANEL } from './stage3d'
 
 const KIND = { factory: ['blue', '出厂水'], network: ['green', '管网水'], tap: ['gray', '末梢水'] }
-const KIND_SIZE = { factory: 13, network: 10, tap: 8 }
+// 圆点半径（对应 Leaflet 版 13 / 10 / 8 的图标直径）
+const KIND_R = { factory: 6.5, network: 5, tap: 4 }
 const rateCls = v => v >= 99 ? 'ok' : v >= 95 ? 'warn' : 'danger'
 const rateGlow = v => v == null || v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
 
@@ -31,21 +34,52 @@ export default function Quality() {
   const list = useMemo(() => all.filter(p => (!kind || p.kind === kind) && (!onlyBad || p.issues?.length)), [all, kind, onlyBad])
   const cur = all.find(p => p.id === sel) || list[0] || all[0]
   const ser = useApi(() => cur ? supApi.qpSeries(cur.id) : Promise.resolve(null), [cur?.id])
-  const [ref, map] = useSupMap({ zoom: 10 })
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+  const allRef = useRef([]); allRef.current = all
 
-  useSupLayer(map, g => {
-    all.forEach(p => {
-      if (kind && p.kind !== kind) return
-      if (!p.lat || !p.lng) return
-      const on = cur?.id === p.id
-      const bad = p.issues?.length
-      const m = L.marker([p.lat, p.lng], { icon: supIcon((bad ? 'bad' : 'ok') + (on ? ' sel' : ''), on ? 14 : KIND_SIZE[p.kind] || 9), zIndexOffset: on ? 1000 : bad ? 500 : 0 })
-      supTip(m, `<b>${p.name}</b>（${KIND[p.kind]?.[1] || p.kind}）<br/>余氯 ${fmt(p.cl, 2)} · 浊度 ${fmt(p.turb, 2)} NTU · pH ${fmt(p.ph, 2)}`
-        + (bad ? `<br/><span style="color:${SUP_C.danger}">${p.issues.join('、')}</span>` : ''))
-      m.on('click', () => setSel(p.id)).addTo(g)
+  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 setSel
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    // 选中高亮：圆点图层无选中态，另起一层只放选中点位的白色描边环（填充透明），置于圆点之下
+    addPointLayer(map, 'q-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'q-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })
+    const off = bindInteraction(map, ml, ['q-pt'], {
+      tip: f => {
+        const p = f.properties || {}
+        const issues = p.issues ? String(p.issues) : ''
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.kindText)}）<br/>余氯 ${escapeHtml(fmt(+p.cl, 2))} · 浊度 ${escapeHtml(fmt(+p.turb, 2))} NTU · pH ${escapeHtml(fmt(+p.ph, 2))}`
+          + (issues ? `<br/><span style="color:${SUP_C.danger}">${escapeHtml(issues)}</span>` : '')
+      },
+      onClick: f => {
+        const id = f.properties?.id
+        if (id == null) return
+        const p = allRef.current.find(x => String(x.id) === String(id))
+        if (p) setSel(p.id)
+      },
     })
-  }, [d, cur?.id, kind])
-  useSupFit(map, all.map(p => [p.lat, p.lng]), d && 'ok')
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据 / 类型筛选变化 → 只 setData；超标点排在最后绘制（置顶）
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = all.filter(p => p.lat && p.lng && (!kind || p.kind === kind))
+    const rank = p => p.issues?.length ? 1 : 0
+    setData(map, 'q-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => pointFeature(p.lng, p.lat, {
+      id: p.id, name: p.name, kindText: KIND[p.kind]?.[1] || p.kind, cl: p.cl, turb: p.turb, ph: p.ph,
+      issues: (p.issues || []).join('、'), color: p.issues?.length ? SUP_C.danger : SUP_C.ok, r: KIND_R[p.kind] || 4.5,
+    }))))
+  }, [ready, map, d, kind])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const c = cur && cur.lat && cur.lng && (!kind || cur.kind === kind) ? cur : null
+    setData(map, 'q-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: (KIND_R[c.kind] || 4.5) + 4 })] : []))
+  }, [ready, map, d, cur?.id, kind])
+
+  // 首次数据到达按全部点位适配视野（地图只占一块面板，留小边距）
+  useSupFit3D(m, all.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD_PANEL })
 
   const passO = useMemo(() => d && {
     grid: { left: 40, right: 14, top: 22, bottom: 22 }, tooltip: { trigger: 'axis', valueFormatter: v => fmt(v, 1) + '%' }, legend: { show: false },
@@ -113,13 +147,13 @@ export default function Quality() {
 
     <div className="sup-grid" style={{ gridTemplateColumns: '1.25fr 1fr 1fr', gridTemplateRows: 'minmax(0,1fr) minmax(0,1fr)' }}>
       <HudPanel title="水质监测点分布" icon="map" ext={<span className="sup-ext">点击点位查看曲线</span>} noPad style={{ gridRow: 'span 2' }}>
-        <SupMap mref={ref}>
+        <SupPanelMap3D m={m}>
           <div className="sup-ovl bl"><div className="row">
             <span className="sup-lg"><i style={{ background: SUP_C.ok }} />合格</span>
             <span className="sup-lg"><i style={{ background: SUP_C.danger }} />超标</span>
             <span className="sup-mute">点位大小：出厂 &gt; 管网 &gt; 末梢</span>
           </div></div>
-        </SupMap>
+        </SupPanelMap3D>
       </HudPanel>
 
       <HudPanel title="监测点判定" icon="list" ext={<span className="sup-ext">{d ? `${list.length} 个` : ''}</span>}>

@@ -1,16 +1,18 @@
 // 水利工程运行管理（T23 C4：A 范式）：全屏工程一张图（按安全类别着色，点击工程看档案气泡）+ 顶部 5 KPI
 // 左栏：工程风险排名（按类型筛选）/ 各单位巡检与资金执行 / 建成年代；右栏：安全类别与工程类型构成 / 安全鉴定到期
 // 工程台账、巡检记录深链业务系统（/biz/equip/ledger、/biz/equip/inspect），驾驶舱只读
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；工程为圆点图层（按安全类别 HYD_SAFE 着色，类别越高越靠上），选中另起描边环图层
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
 import {
-  SupStage, SupFloat, SupPop, useSupMap, supIcon, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
+  SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supCatAxis, supValAxis, supLine, supBar, supPie,
 } from '../supply/common'
+import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import { HYD_SAFE, hydLoading } from './common'
 
 const KINDS = [['', '全部'], ['水库', '水库'], ['水闸', '水闸'], ['泵站', '泵站'], ['堤防', '堤防']]
@@ -19,6 +21,8 @@ const SAFE_LV = { 3: 1, 2: 2, 1: 4 }
 const rateC = v => v >= 90 ? SUP_C.ok : v >= 70 ? SUP_C.warn : SUP_C.danger
 const rateGlow = v => v == null || v >= 90 ? undefined : v >= 70 ? 'warn' : 'danger'
 const YEAR = new Date().getFullYear()
+// 圆点半径（对应 Leaflet 版 11 / 16 的图标直径）：普通 5.5，三类工程略大
+const safeR = c => c >= 3 ? 6.5 : 5.5
 
 export default function Project() {
   const ov = useApi(() => hydApi.project(), [])
@@ -34,19 +38,54 @@ export default function Project() {
   const capped = (d?.projects?.length || 0) < (k.projects || 0) // 后端风险列表只返回前 40 项
   const curIr = cur ? (cur.inspectPlan ? cur.inspectDone / cur.inspectPlan * 100 : 100) : 0
   const pick = id => { setSel(id); setPop(true) }
+  const psRef = useRef([]); psRef.current = ps
+  const pickRef = useRef(pick); pickRef.current = pick
 
-  const [ref, map] = useSupMap({ zoom: 10 })
-  useSupLayer(map, g => {
-    ps.forEach(p => {
-      if (!p.lat || !p.lng) return
-      const on = p.id === cur?.id
-      const m = L.marker([p.lat, p.lng], { icon: supIcon('hyd-c' + (p.safetyClass || 1) + (on ? ' sel' : ''), on ? 16 : 11), zIndexOffset: on ? 500 : p.safetyClass * 100 })
-      supTip(m, `<b>${p.name}</b>（${p.kind} · ${p.grade}）· ${HYD_SAFE[p.safetyClass]?.[0] || '--'}<br/>${p.unit} · 建成 ${p.builtYear} 年（${p.age} 年）<br/>` +
-        `安全鉴定 ${p.appraisalYear} 年${p.due ? '（已到期）' : ''} · 缺陷 ${p.defects} 处<br/>巡检 ${p.inspectDone}/${p.inspectPlan} · 资金执行 ${fmt(p.useRate, 1)}% · 风险分 ${fmt(p.score, 1)}`)
-      m.on('click', () => pick(p.id)).addTo(g)
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+
+  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 档案气泡）
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    // 选中高亮：圆点图层无选中态，另起一层只放选中工程的白色描边环（填充透明），置于圆点之下
+    addPointLayer(map, 'prj-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'prj-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })
+    const off = bindInteraction(map, ml, ['prj-pt'], {
+      tip: f => {
+        const p = f.properties || {}
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.kind)} · ${escapeHtml(p.grade)}）· ${escapeHtml(p.safeText)}<br/>${escapeHtml(p.unit)} · 建成 ${escapeHtml(p.builtYear)} 年（${escapeHtml(p.age)} 年）<br/>`
+          + `安全鉴定 ${escapeHtml(p.appraisalYear)} 年${p.due === true || p.due === 'true' ? '（已到期）' : ''} · 缺陷 ${escapeHtml(p.defects)} 处<br/>巡检 ${escapeHtml(p.inspectDone)}/${escapeHtml(p.inspectPlan)} · 资金执行 ${escapeHtml(fmt(+p.useRate, 1))}% · 风险分 ${escapeHtml(fmt(+p.score, 1))}`
+      },
+      onClick: f => {
+        const id = f.properties?.id
+        if (id == null) return
+        const p = psRef.current.find(x => String(x.id) === String(id))
+        if (p) pickRef.current(p.id)
+      },
     })
-  }, [ps, cur?.id])
-  useSupFit(map, ps.map(p => [p.lat, p.lng]), d && ps.length && 'ok' + kind, true)
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据 / 类型筛选变化 → 只 setData；安全类别高的排在最后绘制（置顶）
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = ps.filter(p => p.lat && p.lng)
+    setData(map, 'prj-pt', fc([...ok].sort((a, b) => (a.safetyClass || 1) - (b.safetyClass || 1)).map(p => pointFeature(p.lng, p.lat, {
+      id: p.id, name: p.name, kind: p.kind, grade: p.grade, unit: p.unit, safeText: HYD_SAFE[p.safetyClass]?.[0] || '--',
+      builtYear: p.builtYear, age: p.age, appraisalYear: p.appraisalYear, due: !!p.due, defects: p.defects,
+      inspectDone: p.inspectDone, inspectPlan: p.inspectPlan, useRate: p.useRate, score: p.score,
+      color: HYD_SAFE[p.safetyClass]?.[1] || SUP_C.primary, r: safeR(p.safetyClass),
+    }))))
+  }, [ready, map, ps])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const c = cur && cur.lat && cur.lng ? cur : null
+    setData(map, 'prj-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: safeR(c.safetyClass) + 4.5 })] : []))
+  }, [ready, map, ps, cur?.id])
+
+  // 首次数据到达及切换类型时按当前点位适配视野
+  useSupFit3D(m, ps.map(p => [p.lng, p.lat]), d && ps.length && 'ok' + kind, { pad: SUP_FIT_PAD })
 
   const units = d?.byUnit || []
   const unitO = useMemo(() => d && {
@@ -125,7 +164,7 @@ export default function Project() {
     </HudPanel>
   </>
 
-  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
       <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
       <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
@@ -141,5 +180,5 @@ export default function Project() {
         ['维养经费执行', `${fmt(cur.used, 1)} / ${fmt(cur.budget, 1)} 万元 · ${fmt(cur.useRate, 1)}%`, rateC(cur.useRate)],
       ]}
       foot={<HudDeepLink to="/biz/equip/inspect" params={{ id: cur.id }}>去业务系统查看巡检与缺陷</HudDeepLink>} />}
-  </SupStage>
+  </SupStage3D>
 }

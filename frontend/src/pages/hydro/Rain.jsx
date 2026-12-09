@@ -1,20 +1,28 @@
 // 水雨情（T23 C4：A 范式）：全屏雨量分布一张图（1h/24h/72h/预报 24h，点击测站看气泡）+ 顶部 5 KPI
 // 左栏：面雨量实况+预报 / 单站逐时过程 / 24h 降雨等级；右栏：测站 24h 雨量排名 / 下级单位面雨量对比 / 暴雨预警（只读 + 深链）
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；测站为 extrusion 三维柱（柱高 = 所选时段雨量，颜色按 24h 等级折算口径 hydRainColor）
+//   雨量选 extrusion 而非 heat 热力图：热力图无命中图层，无法按测站 hover / 点击，且无法保持 hydRainColor 的等级配色口径；选中测站另起描边环图层
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudRankBar } from '../../components/hud'
+import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
 import {
-  SupStage, SupFloat, SupPop, useSupMap, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
+  SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supPie,
 } from '../supply/common'
+import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import { HYD_RAIN, HYD_RAIN_C, hydRainColor, hydMarks, hydNowMark, hydNow, HydAlarms, hydLoading } from './common'
 
 const METRICS = [['h1', '1h'], ['h24', '24h'], ['h72', '72h'], ['f24', '预报24h']]
 const FC_C = 'rgba(167,139,250,.7)'
 const rainCls = v => v >= 50 ? 'danger' : v >= 25 ? 'warn' : 'ok'
+// 柱高 = 雨量(mm) × 系数（米）；1h 量级小，系数更大以便与 24h 视觉可比
+const RAIN_H = { h1: 700, h24: 90, h72: 35, f24: 90 }
+const RAIN_R = 500
+// 颜色口径同原页面：1h ×8、72h ÷2、其余原值
+const metricColor = (metric, v) => hydRainColor(metric === 'h1' ? v * 8 : metric === 'h72' ? v / 2 : v)
 
 export default function Rain() {
   const ov = useApi(() => hydApi.rain(), [])
@@ -28,20 +36,52 @@ export default function Rain() {
   const cur = sts.find(s => s.id === sel) || sts[0]
   const ser = useApi(() => cur ? hydApi.stationSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const pick = id => { setSel(id); setPop(true) }
+  const stsRef = useRef([]); stsRef.current = sts
+  const pickRef = useRef(pick); pickRef.current = pick
 
-  const [ref, map] = useSupMap({ zoom: 10 })
-  useSupLayer(map, g => {
-    sts.forEach(s => {
-      if (!s.lat || !s.lng) return
-      const v = s[metric] || 0
-      const c = hydRainColor(metric === 'h1' ? v * 8 : metric === 'h72' ? v / 2 : v)
-      const on = s.id === cur?.id
-      const m = L.circleMarker([s.lat, s.lng], { radius: 5 + Math.min(14, Math.sqrt(v) * 1.6), color: on ? '#fff' : c, weight: on ? 2 : 1, fillColor: c, fillOpacity: 0.55 })
-      supTip(m, `<b>${s.name}</b>（${s.unit}）<br/>1h ${fmt(s.h1, 1)} mm · 24h ${fmt(s.h24, 1)} mm · ${s.class}<br/>72h ${fmt(s.h72, 1)} mm · 预报 24h ${fmt(s.f24, 1)} mm`)
-      m.on('click', () => pick(s.id)).addTo(g)
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+
+  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    addPointLayer(map, 'rain-sel', { data: EMPTY_FC, color: '#ffffff', radius: 16, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addExtrusionLayer(map, 'rain-st', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.8 })
+    const off = bindInteraction(map, ml, ['rain-st'], {
+      tip: f => {
+        const p = f.properties || {}
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.unit)}）<br/>1h ${escapeHtml(fmt(+p.h1, 1))} mm · 24h ${escapeHtml(fmt(+p.h24, 1))} mm · ${escapeHtml(p.cls)}<br/>72h ${escapeHtml(fmt(+p.h72, 1))} mm · 预报 24h ${escapeHtml(fmt(+p.f24, 1))} mm`
+      },
+      onClick: f => {
+        const id = f.properties?.id
+        if (id == null) return
+        const s = stsRef.current.find(x => String(x.id) === String(id))
+        if (s) pickRef.current(s.id)
+      },
     })
-  }, [d, metric, cur?.id])
-  useSupFit(map, sts.map(s => [s.lat, s.lng]), d && 'ok', true)
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据 / 时段切换 → 只 setData（不重建图层）
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = sts.filter(s => s.lat && s.lng)
+    setData(map, 'rain-st', fc(ok.map(s => {
+      const v = s[metric] || 0
+      return circlePolygon(s.lng, s.lat, RAIN_R, {
+        id: s.id, name: s.name, unit: s.unit, cls: s.class, h1: s.h1, h24: s.h24, h72: s.h72, f24: s.f24,
+        color: metricColor(metric, v), h: v * RAIN_H[metric],
+      })
+    })))
+  }, [ready, map, d, metric])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const c = cur && cur.lat && cur.lng ? cur : null
+    setData(map, 'rain-sel', fc(c ? [pointFeature(c.lng, c.lat, {})] : []))
+  }, [ready, map, d, cur?.id])
+
+  useSupFit3D(m, sts.map(s => [s.lng, s.lat]), d && 'ok', { pad: SUP_FIT_PAD })
 
   const areaO = useMemo(() => d && {
     grid: { left: 46, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
@@ -113,7 +153,7 @@ export default function Rain() {
   const right = <>
     <HudPanel title="测站 24h 雨量排名" icon="list" flex={1.2} ext={<SupRole perm={perm} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div>
-        : <HudRankBar items={rank} unit="mm" n={1} avg onItem={x => pick(x.id)} empty="暂无测站数据" />}
+        : <HudRankBar items={rank} unit="mm" n={1} avg onItem={x => { pick(x.id); const s = sts.find(y => y.id === x.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat]) }} empty="暂无测站数据" />}
     </HudPanel>
     <HudPanel title={`各${d?.groupBy || '单位'}面雨量`} icon="chart" flex={0.85} bodyStyle={{ padding: 4 }}>
       {unitO ? (units.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
@@ -123,11 +163,11 @@ export default function Rain() {
     </HudPanel>
   </>
 
-  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
       <div className="row"><span className="sup-mute">时段</span><SupSeg value={metric} onChange={setMetric} options={METRICS} /></div>
       <div className="row">{HYD_RAIN.map(([n, c]) => <span key={n} className="sup-lg"><i style={{ background: c }} />{n}</span>)}</div>
-      <div className="row sup-mute">圆点大小 = 所选时段雨量 · 颜色按 24h 等级折算 · 点击测站查看详情</div>
+      <div className="row sup-mute">三维柱高 = 所选时段雨量 · 颜色按 24h 等级折算 · 点击测站查看详情</div>
     </SupFloat>
     {pop && cur && <SupPop icon="cloudRain" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.kind || ''}`} color={hydRainColor(cur.h24)}
       onClose={() => setPop(false)} rows={[
@@ -136,5 +176,5 @@ export default function Rain() {
         ['72h 雨量', fmt(cur.h72, 1) + ' mm'],
         ['预报 24h', fmt(cur.f24, 1) + ' mm', cur.f24 >= 25 ? SUP_C.warn : undefined],
       ]} />}
-  </SupStage>
+  </SupStage3D>
 }

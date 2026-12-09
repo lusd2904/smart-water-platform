@@ -1,22 +1,27 @@
 // 堤防河湖（T23 C4：A 范式·瘦身）：全屏堤防河湖一张图（颜色=水位状态，点击堤段看气泡）+ 顶部 5 KPI
 // 左栏：堤段水位清单（距警戒）/ 单段水位过程（72h + 预报 24h）；右栏：险情台账（只读）/ 近 30 日险情发现
 // T22-2：险情上报 → 处置 → 销号在业务系统 › 安全应急 › 堤防险情办理（/biz/safety/levee），此处只读 + 深链
-import React, { useMemo, useState } from 'react'
-import L from 'leaflet'
+// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；堤段接口只有两端点坐标，故以两端点连线示意堤线（非真实堤线走向），
+//   颜色按 HYD_STATE_C 状态；选中堤段另起一个描边线图层；有未销号险情的堤段在连线中点画红点
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { addLineLayer, addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
 import {
-  SupStage, SupFloat, SupPop, useSupMap, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_C, SUP_LEGEND,
+  SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supTs,
 } from '../supply/common'
+import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import { HYD_STATE_C, hydStateTag, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
 
 export const HYD_HAZ_ST = { reported: ['yellow', '已上报'], handling: ['orange', '处置中'], closed: ['gray', '已销号'] }
 const GRADE_LV = { 重大: 1, 较大: 2, 一般: 3 }
 const STATE_LV = { 超保证: 1, 超设计: 1, 超警戒: 2, 接近警戒: 3 }
 const SEVERE = ['管涌', '滑坡', '漫溢']
+// 线宽：addLineLayer 按属性 d 插值；d=0 普通 4px，d=1 选中 6px
+const LINE_W = [[0, 4], [1, 6]]
 
 export default function Levee() {
   const ov = useApi(() => hydApi.levee(), [])
@@ -33,21 +38,52 @@ export default function Levee() {
   const [st, setSt] = useState('open')
   const hz = useApi(() => hydApi.hazards({ page: 1, size: 8, status: st }), [st])
   const pick = id => { setSel(id); setPop(true) }
+  const lsRef = useRef([]); lsRef.current = ls
+  const pickRef = useRef(pick); pickRef.current = pick
 
-  const [ref, map] = useSupMap({ zoom: 10 })
-  useSupLayer(map, g => {
-    ls.forEach(l => {
-      if (!l.lat || !l.lng || !l.lat2 || !l.lng2) return
-      const c = HYD_STATE_C[l.state] || SUP_C.ok
-      const on = l.id === cur?.id
-      if (on) L.polyline([[l.lat, l.lng], [l.lat2, l.lng2]], { color: '#fff', weight: 10, opacity: 0.35 }).addTo(g)
-      const p = L.polyline([[l.lat, l.lng], [l.lat2, l.lng2]], { color: c, weight: on ? 6 : 4, opacity: 0.95 })
-      supTip(p, `<b>${l.name}</b>（${l.grade} 级 · ${fmt(l.lengthKm, 1)} km）· ${l.state}<br/>水位 ${fmt(l.level, 2)} m · 警戒 ${fmt(l.warn, 2)} · 保证 ${fmt(l.guard, 2)}<br/>险工险段 ${l.riskPoints} 处 · 未销号险情 ${l.open} 起 · 最近巡查 ${l.lastPatrol}`)
-      p.on('click', () => pick(l.id)).addTo(g)
-      if (l.open > 0) L.circleMarker([(l.lat + l.lat2) / 2, (l.lng + l.lng2) / 2], { radius: 5, color: SUP_C.danger, weight: 2, fillColor: SUP_C.danger, fillOpacity: 0.8, interactive: false }).addTo(g)
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+
+  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    // 选中描边线在最底，其上为堤线，再上为险情红点
+    addLineLayer(map, 'lv-sel', { data: EMPTY_FC, colors: { s: '#ffffff' }, widthStops: [[0, 10], [1, 10]], opacity: 0.45, flow: false })
+    const ln = addLineLayer(map, 'lv-line', { data: EMPTY_FC, colors: HYD_STATE_C, widthStops: LINE_W, opacity: 1, flow: false })
+    addPointLayer(map, 'lv-open', { data: EMPTY_FC, color: SUP_C.danger, radius: 5, strokeColor: SUP_C.danger, strokeWidth: 2, opacity: 0.85 })
+    const off = bindInteraction(map, ml, [ln.hitId], {
+      tip: f => {
+        const p = f.properties || {}
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.grade)} 级 · ${escapeHtml(fmt(+p.lengthKm, 1))} km）· ${escapeHtml(p.kind)}<br/>水位 ${escapeHtml(fmt(+p.level, 2))} m · 警戒 ${escapeHtml(fmt(+p.warn, 2))} · 保证 ${escapeHtml(fmt(+p.guard, 2))}<br/>险工险段 ${escapeHtml(p.riskPoints)} 处 · 未销号险情 ${escapeHtml(p.open)} 起 · 最近巡查 ${escapeHtml(p.lastPatrol)}<br/><span style="opacity:.7">堤线为两端点连线示意</span>`
+      },
+      onClick: f => {
+        const id = f.properties?.id
+        if (id == null) return
+        const l = lsRef.current.find(x => String(x.id) === String(id))
+        if (l) pickRef.current(l.id)
+      },
     })
-  }, [d, cur?.id])
-  useSupFit(map, ls.flatMap(l => [[l.lat, l.lng], [l.lat2, l.lng2]]), d && 'ok', true)
+    return () => off()
+  }, [ready, map, ml])
+
+  // 数据 / 选中变化 → 只 setData（要素 kind = 状态名，供 addLineLayer 的 match 着色）
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = ls.filter(l => l.lat && l.lng && l.lat2 && l.lng2)
+    const seg = l => [[l.lng, l.lat], [l.lng2, l.lat2]]
+    setData(map, 'lv-line', fc(ok.map(l => ({
+      type: 'Feature', geometry: { type: 'LineString', coordinates: seg(l) },
+      properties: {
+        id: l.id, name: l.name, grade: l.grade, lengthKm: l.lengthKm, level: l.level, warn: l.warn, guard: l.guard,
+        riskPoints: l.riskPoints, open: l.open, lastPatrol: l.lastPatrol, kind: l.state, d: l.id === cur?.id ? 1 : 0,
+      },
+    }))))
+    setData(map, 'lv-open', fc(ok.filter(l => l.open > 0).map(l => pointFeature((l.lng + l.lng2) / 2, (l.lat + l.lat2) / 2, { id: l.id }))))
+    const c = ok.find(l => l.id === cur?.id)
+    setData(map, 'lv-sel', fc(c ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: seg(c) }, properties: { kind: 's', d: 1 } }] : []))
+  }, [ready, map, d, cur?.id])
+
+  useSupFit3D(m, ls.flatMap(l => [[l.lng, l.lat], [l.lng2, l.lat2]]), d && 'ok', { pad: SUP_FIT_PAD })
 
   const serO = useMemo(() => {
     const s = ser.data
@@ -115,7 +151,7 @@ export default function Levee() {
     </HudPanel>
   </>
 
-  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
       <div className="row">
         <span className="sup-lg"><i className="ln" style={{ background: SUP_C.ok }} />正常</span>
@@ -124,7 +160,7 @@ export default function Levee() {
         <span className="sup-lg"><i className="ln" style={{ background: SUP_C.danger }} />超保证</span>
         <span className="sup-lg"><i style={{ background: SUP_C.danger }} />有未销号险情</span>
       </div>
-      <div className="row sup-mute">点击堤段查看详情</div>
+      <div className="row sup-mute">点击堤段查看详情 · 堤线为两端点连线示意</div>
     </SupFloat>
     {pop && cur && <SupPop icon="shield" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.grade} 级 · ${fmt(cur.lengthKm, 1)} km`} color={HYD_STATE_C[cur.state] || SUP_C.ok}
       onClose={() => setPop(false)} rows={[
@@ -135,5 +171,5 @@ export default function Levee() {
         ['最近巡查', `${cur.lastPatrol || '--'}（${cur.patrolDays ?? '--'} 天前）`, cur.patrolDays > 7 ? SUP_C.warn : undefined],
       ]}
       foot={<HudDeepLink to="/biz/safety/levee" params={{ id: cur.id, leveeId: cur.id }}>{canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情'}</HudDeepLink>} />}
-  </SupStage>
+  </SupStage3D>
 }

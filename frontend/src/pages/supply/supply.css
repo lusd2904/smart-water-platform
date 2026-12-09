@@ -12,8 +12,6 @@
 .sup-fbar{display:flex;align-items:center;gap:10px;flex:none;min-height:36px;min-width:0}
 
 /* ===== 页面布局：A 范式（HudStage 全屏地图 + HudCols 两侧浮层） ===== */
-.sup-map.full{background:var(--hud-bg)}
-.sup-map.full .leaflet-bottom.leaflet-right{right:452px;bottom:36px}
 .sup-a-top{position:absolute;left:0;right:0;top:0;z-index:21;pointer-events:auto}
 .sup-a-float{position:absolute;z-index:21;pointer-events:auto;max-width:520px;background:var(--hud-glass);border:1px solid var(--hud-border);border-radius:10px;padding:8px 12px;font-size:12px;backdrop-filter:blur(14px)}
 .sup-a-float.tl{left:440px;top:124px}
@@ -38,10 +36,6 @@
 
 /* ===== 地图 ===== */
 .sup-map{position:relative;width:100%;height:100%;overflow:hidden;background:var(--hud-bg2)}
-.sup-map-in{position:absolute;inset:0}
-.sup-map .leaflet-control-zoom{border:1px solid var(--hud-border)!important;border-radius:8px;overflow:hidden}
-.sup-map .leaflet-control-zoom a{background:rgba(13,30,56,.82);color:#9ec5ea;border-color:var(--hud-border)}
-.sup-map .leaflet-control-zoom a:hover{background:rgba(16,44,82,.9);color:#fff}
 .sup-ovl{position:absolute;z-index:600;background:var(--hud-glass);border:1px solid var(--hud-border);border-radius:10px;padding:8px 12px;font-size:12px;backdrop-filter:blur(14px)}
 .sup-a-float.sup-ovl{position:absolute;z-index:21}
 .sup-ovl.tl{left:10px;top:10px}.sup-ovl.tr{right:10px;top:10px}.sup-ovl.bl{left:10px;bottom:10px}.sup-ovl.br{right:56px;bottom:10px}
@@ -51,19 +45,6 @@
 .sup-lg{display:inline-flex;align-items:center;gap:5px;margin-right:8px;color:#94b2d0;white-space:nowrap}
 .sup-lg i{display:inline-block;width:9px;height:9px;border-radius:50%}
 .sup-lg i.sq{border-radius:2px}.sup-lg i.ln{width:18px;height:4px;border-radius:2px}
-.sup-ico{width:100%;height:100%;border-radius:50%;box-sizing:border-box}
-.sup-ico.source{background:radial-gradient(circle,#fff 0 20%,#38bdf8 24% 62%,rgba(56,189,248,.2) 64%);box-shadow:0 0 8px rgba(56,189,248,.8)}
-.sup-ico.plant{border-radius:3px;background:#2dd4bf;border:2px solid #fff;box-shadow:0 0 8px rgba(45,212,191,.8)}
-.sup-ico.pumphouse,.sup-ico.running,.sup-ico.ok{background:#34d399;box-shadow:0 0 5px rgba(52,211,153,.8)}
-.sup-ico.standby{background:#7f9bb8;box-shadow:none}
-.sup-ico.fault,.sup-ico.bad{background:#f87171;box-shadow:0 0 8px #f87171;animation:suppulse 1.2s infinite}
-.sup-ico.offline,.sup-ico.warn{background:#fbbf24;box-shadow:0 0 6px rgba(251,191,36,.8)}
-.sup-ico.sel{outline:2px solid #fff;outline-offset:2px}
-@keyframes suppulse{50%{box-shadow:0 0 2px #f87171,0 0 14px 5px rgba(248,113,113,.45)}}
-/* 点位气泡：Leaflet tooltip 套 .hud-map-popup 玻璃样式（宽度随内容，不定位） */
-.leaflet-tooltip.sup-tt{width:auto;max-width:320px;white-space:normal;padding:10px 13px;border-radius:10px;font-size:12.5px;line-height:1.65;color:var(--hud-t2)}
-.leaflet-tooltip.sup-tt b{color:#fff;font-weight:600}
-.leaflet-tooltip.sup-tt::before{display:none}
 
 /* ===== 列表 / 字段 / 进度（页面内容排版，配色走令牌） ===== */
 .sup-field{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed rgba(148,195,240,.12);font-size:12.5px;min-width:0}
@@ -107,3 +88,5 @@
 .sup-card .d{font-size:11px;color:var(--hud-t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .sup-in{background:rgba(6,16,32,.8);border:1px solid var(--hud-border);border-radius:7px;color:#f1f5f9;padding:0 8px;font-size:12px;height:28px;outline:none;min-width:0;box-sizing:border-box;font-family:inherit}
 .sup-in:focus{border-color:var(--hud-border-hi)}
+/* 面板内嵌 Map3D（Quality / Flood）：maplibre 缩放控件不需要为右侧浮层预留 452px，贴右下并位于 2D/3D 切换按钮上方 */
+.sup-map .m3d-wrap .maplibregl-ctrl-bottom-right{right:42px;bottom:112px}
