@@ -63,7 +63,7 @@ export default function Flood() {
     const { row, action, level } = op
     setBusy(true)
     hydApi.floodUpdate(row.id, { action, level: Number(level), reason: op.reason.trim() })
-      .then(o => { setOp(null); done(action === 'lift' ? `已解除 ${o.orgName} ${lvName(o.level)}应急响应` : `${o.orgName} 应急响应 ${lvName(row.level)} → ${lvName(o.level)}`) })
+      .then(o => { setOp(null); done(action === 'lift' ? `已解除 ${o.orgName} ${lvName(o.level)}应急响应` : `${o.orgName} 应急响应由 ${lvName(row.level)} 调整为 ${lvName(o.level)}`) })
       .catch(e => say('操作失败：' + e.message, true)).finally(() => setBusy(false))
   }
 
@@ -150,7 +150,7 @@ export default function Flood() {
           {!d ? hydLoading(ov) : !logs.length ? <div className="hud-empty">暂无记录</div>
             : logs.map(l => <div key={l.id} className="hyd-log"><em>{supTs(l.at)}</em>
               <div title={`${l.org} ${l.reason}`}><b style={{ color: ACT[l.action]?.[1] }}>{ACT[l.action]?.[0] || l.action}</b>
-                {l.org} {l.action === 'launch' ? lvName(l.toLv) : l.action === 'lift' ? lvName(l.fromLv) : `${lvName(l.fromLv)}→${lvName(l.toLv)}`} · {l.by} · {l.reason}</div></div>)}
+                {l.org} {l.action === 'launch' ? lvName(l.toLv) : l.action === 'lift' ? lvName(l.fromLv) : `由 ${lvName(l.fromLv)} 调整为 ${lvName(l.toLv)}`} · {l.by} · {l.reason}</div></div>)}
         </HudPanel>
       </div>
 
