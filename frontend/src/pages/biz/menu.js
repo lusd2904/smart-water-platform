@@ -32,7 +32,7 @@ const wip = (code, name, from) => ({ code, name, wip: true, from })
 export const BIZ_MENUS = [
   // ---------------- 日常办理
   { code: 'work', name: '我的工作', icon: '☑', pic: 'layout', section: 'daily', desc: '工作台、待办、预警处置、消息中心',
-    subs: [s('home', '工作台'), s('messages', '消息中心')] },
+    subs: [s('home', '工作台'), s('alarms', '预警处置'), s('board', '工单看板'), s('messages', '消息中心')] },
   { code: 'report', name: '运行填报', icon: '✎', pic: 'flask', section: 'daily', desc: '化验录入、运行日报、巡检、农污抽检与故障登记',
     subs: [s('lab', '化验录入'), s('daily', '运行日报'), s('inspect', '巡检记录'),
       wip('rural', '农污抽检', '排水 › 农污（抽检登记）'), wip('fault', '故障登记', '排水 › 农污（故障登记）')] },

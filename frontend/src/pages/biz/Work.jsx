@@ -1,16 +1,19 @@
-// 我的工作：工作台（待办 / 已办 / 我发起 + 消息摘要）、消息中心
+// 我的工作：工作台（待办 / 已办 / 我发起 + 预警与工单概览 + 消息摘要）、预警处置、工单看板、消息中心
+// T22-1：原驾驶舱「统一工作台」的预警研判处置、工单看板并入本组（biz/work/Alarms.jsx、biz/work/Board.jsx）
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Pager, Select, fmtT } from './kit'
+import Alarms from './work/Alarms'
+import Board from './work/Board'
 
-// 预警待办：确认（order.handle / order.supervise）、转工单（order.create），后端同样校验
+// 预警待办：确认（work.alarm）、研判处置（到预警处置页看证据链、生成并派发工单），后端同样校验
 function AlarmActs({ a, onDone }) {
   const go = useNavigate()
   const { can } = useBiz()
   const [run, busy] = useAct()
   return <span style={{ display: 'flex', gap: 6 }}>
-    {(can('order.handle') || can('order.supervise')) && <Btn sm disabled={busy} onClick={() => run(() => biz.post(`/order/alarms/${a.id}/ack`), '预警已确认').then(r => r && onDone())}>确认</Btn>}
-    {can('order.create') && <Btn sm kind="pri" disabled={busy} onClick={() => run(() => biz.post(`/order/alarms/${a.id}/towo`), '已转工单').then(w => w && (w.id ? go(`/biz/order/workorders?id=${w.id}`) : onDone()))}>转工单</Btn>}
+    {can('work.alarm') && <Btn sm disabled={busy} onClick={() => run(() => biz.post(`/work/alarms/${a.id}/ack`), '预警已确认').then(r => r && onDone())}>确认</Btn>}
+    <Btn sm kind="pri" onClick={() => go(`/biz/work/alarms?status=all&id=${a.id}`)}>研判处置</Btn>
   </span>
 }
 
@@ -19,11 +22,29 @@ const kindColor = { workorder: 'blue', alarm: 'red', purchase: 'orange', daily: 
 const KindTag = ({ k }) => <Tag c={kindColor[k] || 'gray'}>{kindName[k] || k}</Tag>
 
 export default function Work({ sub }) {
-  return sub === 'messages' ? <Messages /> : <Home />
+  if (sub === 'messages') return <Messages />
+  if (sub === 'alarms') return <Alarms />
+  if (sub === 'board') return <Board />
+  return <Home />
 }
 
 // todoByKind 兼容 map 与 [{k,n}] 两种形式
 const kv = x => Array.isArray(x) ? x.map(i => [i.k ?? i.kind, i.n ?? i.count]) : Object.entries(x || {})
+const cnt = (arr, k) => (arr || []).find(x => x.k === String(k))?.n || 0
+
+// 预警与工单概览（/work/stats）：点进预警处置、工单看板
+function Overview() {
+  const go = useNavigate()
+  const st = useLoad(() => biz.get('/work/stats'), [])
+  const d = st.data
+  return <div className="biz-stats">
+    <Stat k="未处理预警" v={d ? cnt(d.alarmByStatus, 'open') : null} unit="条" color="#dc2626" onClick={() => go('/biz/work/alarms?status=open')} />
+    <Stat k="AI 研判预警（未关闭）" v={d ? cnt(d.activeBySource, 'ai') : null} unit="条" color="#722ed1" onClick={() => go('/biz/work/alarms?status=active&source=ai')} />
+    <Stat k="工单 待确认 / 待接单" v={d ? `${cnt(d.woByStatus, 'draft')} / ${cnt(d.woByStatus, 'pending')}` : null} onClick={() => go('/biz/work/board')} />
+    <Stat k="工单 处理中 / 待审核" v={d ? `${cnt(d.woByStatus, 'processing')} / ${cnt(d.woByStatus, 'review')}` : null} onClick={() => go('/biz/work/board')} />
+    <Stat k="超时工单" v={d ? d.woOverdue : null} unit="单" color={d?.woOverdue ? '#dc2626' : undefined} onClick={() => go('/biz/order/workorders?overdue=1')} />
+  </div>
+}
 
 function Home() {
   const go = useNavigate()
@@ -45,6 +66,7 @@ function Home() {
       <Stat k="我发起的" v={c.mine} onClick={() => setQs({ tab: 'mine' })} />
       <Stat k="未读消息" v={c.unread} color={c.unread ? '#dc2626' : undefined} onClick={() => go('/biz/work/messages?unread=1')} />
     </div>
+    <Overview />
     <div className="biz-grid3">
       <Card flush title="事项" ext={<>{kv(d.todoByKind).filter(([, n]) => n).map(([k, n]) => <span key={k}><KindTag k={k} /> {n}</span>)}
         <Btn sm onClick={st.reload}>刷新</Btn></>}>
