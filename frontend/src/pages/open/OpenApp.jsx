@@ -3,8 +3,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Routes, Route, NavLink, Link, Navigate, useLocation } from 'react-router-dom'
 import { Chart, fmt } from '../../components/ui'
+import { Icon } from '../../components/hud'
 import { oapi, useOpen, PHONE_RE, NAME_RE, PHONE4_RE, codeRe, len, tsFmt, weekday } from './api'
+import heroArt from './assets/open-hero.jpg'
 import './open.css'
+
+// T23：私有 Logo（圆角渐变底 + 白色水滴）
+const OpenLogo = () => <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+  <defs><linearGradient id="open-logo-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#1677ff" /><stop offset="100%" stopColor="#10b981" /></linearGradient></defs>
+  <rect width="36" height="36" rx="10" fill="url(#open-logo-g)" />
+  <path d="M18 8C18 8 11 16 11 21a7 7 0 0 0 14 0C25 16 18 8 18 8Z" fill="#fff" opacity=".95" />
+</svg>
 
 const NAV = [['/open', '首页', true], ['/open/quality', '出水水质'], ['/open/visit', '开放日预约'], ['/open/complaint', '投诉建议']]
 const FREQ = { hourly: '每小时', daily: '每日' }
@@ -19,7 +28,8 @@ export default function OpenApp() {
   useEffect(() => { const t = document.title; document.title = '公众服务'; return () => { document.title = t } }, [])
   return <div className="open-app" ref={ref}>
     <header className="open-top"><div className="open-top-in">
-      <Link to="/open" className="open-logo"><i>水</i>污水处理公众服务</Link>
+      <Link to="/open" className="open-logo"><OpenLogo /><span>苏水环境 · 污水处理公众服务</span></Link>
+      <span className="open-sub-badge">城镇污水处理信息公开与便民服务平台</span>
       <nav className="open-nav">{NAV.map(([to, t, end]) => <NavLink key={to} to={to} end={!!end}>{t}</NavLink>)}</nav>
     </div></header>
     <main className="open-main">
@@ -58,7 +68,7 @@ function Dlg({ title, onClose, width, children }) {
   }, [onClose])
   return <div className="open-mask" onClick={onClose}>
     <div className="open-dlg" style={width ? { maxWidth: width } : null} onClick={e => e.stopPropagation()}>
-      <div className="open-dlg-h"><b title={title}>{title}</b><button aria-label="关闭" onClick={onClose}>×</button></div>
+      <div className="open-dlg-h"><b title={title}>{title}</b><button aria-label="关闭" title="关闭" onClick={onClose}><Icon n="x" s={18} /></button></div>
       <div className="open-dlg-b">{children}</div>
     </div>
   </div>
@@ -104,10 +114,20 @@ function Home() {
   const [cat, setCat] = useState('')
   const sci = useOpen(() => oapi.science(cat), [cat])
   const [art, setArt] = useState(null)
+  const q = useOpen(() => oapi.quality(), [])
   const d = ov.data, a = d?.appeal, o = d?.openday
   const cats = [['', '全部'], ...(meta.data?.scienceCats || []).map(c => [c, c])]
+  const qPlants = q.data?.plants || []
+  const ENTRY = [
+    ['/open/quality', 'drop', '#1677ff', 'linear-gradient(135deg,#e0f2fe,#dbeafe)', '出水水质公开', '查看各厂站 COD、氨氮、总氮、总磷等出水指标及近 7 日趋势'],
+    ['/open/visit', 'calendar', '#059669', 'linear-gradient(135deg,#d1fae5,#ccfbf1)', '开放日预约', `${o ? `当前 ${o.upcoming} 场开放报名，` : ''}走进污水处理厂，了解水的“重生”`],
+    ['/open/complaint', 'shield', '#0891b2', 'linear-gradient(135deg,#e0f2fe,#cffafe)', '投诉建议', '反映冒溢、异味、噪声等问题，凭受理编号查询处置进度'],
+  ]
+  const APPEAL = a ? [['受理诉求', fmt(a.total, 0), '件'], ['已处置', fmt(a.handled, 0), '件'],
+    ['按时处置率', a.onTimeRate ?? '--', '%', '#059669'], ['回访满意度', a.avgScore ? fmt(a.avgScore, 1) : '--', '分 / 5', '#1677ff']] : []
   return <>
     <section className="open-hero">
+      <div className="open-hero-art" aria-hidden="true"><img src={heroArt} alt="" /></div>
       <h1>让每一滴水都清清楚楚</h1>
       <p>出水水质依法公开，开放日欢迎走进厂站，排水问题随时反映、全程可查。</p>
       <div className="open-hero-stats">
@@ -120,36 +140,66 @@ function Home() {
     {ov.error && <div className="open-note warn" style={{ marginTop: 16 }}>{ov.error}</div>}
 
     <section className="open-sec open-grid open-g3">
-      <Link to="/open/quality" className="open-card open-entry"><i style={{ background: '#e6f4ff', color: '#1677ff' }}>💧</i>
-        <div><b>出水水质公开</b><span>查看各厂站 COD、氨氮、总氮、总磷等出水指标及近 7 日趋势</span></div></Link>
-      <Link to="/open/visit" className="open-card open-entry"><i style={{ background: '#e6fffb', color: '#13c2c2' }}>🏭</i>
-        <div><b>开放日预约</b><span>{o ? `当前 ${o.upcoming} 场开放报名，` : ''}走进污水处理厂，了解水的“重生”</span></div></Link>
-      <Link to="/open/complaint" className="open-card open-entry"><i style={{ background: '#fff4e6', color: '#d46b08' }}>📮</i>
-        <div><b>投诉建议</b><span>反映冒溢、异味、噪声等问题，凭受理编号查询处置进度</span></div></Link>
+      {ENTRY.map(([to, ic, c, bg, t, s]) => <Link key={to} to={to} className="open-card open-entry">
+        <i style={{ background: bg, color: c }}><Icon n={ic} s={24} c={c} /></i>
+        <div><b>{t}</b><span>{s}</span></div>
+        <Icon n="chevRight" s={18} className="open-arr" />
+      </Link>)}
     </section>
 
-    {a && <section className="open-sec">
-      <div className="open-sec-h"><h2>诉求办理情况</h2><span className="open-muted" style={{ fontSize: 13 }}>近 {a.days} 天</span></div>
-      <div className="open-grid open-g4">
-        {[['受理诉求', fmt(a.total, 0), '件'], ['已处置', fmt(a.handled, 0), '件'], ['按时处置率', a.onTimeRate ?? '--', '%'], ['回访满意度', a.avgScore ? fmt(a.avgScore, 1) : '--', '分 / 5']].map(([k, v, u]) =>
-          <div key={k} className="open-card"><div className="open-muted" style={{ fontSize: 13 }}>{k}</div>
-            <div className="open-num" style={{ fontSize: 26, fontWeight: 600, lineHeight: '36px' }}>{v}<small style={{ fontSize: 13, fontWeight: 400, color: '#8492a6', marginLeft: 4 }}>{u}</small></div></div>)}
-      </div>
-    </section>}
-
+    {/* T23：首页出水水质实时公示（取 oapi.quality() 前 2 座厂站，实测值 / 限值进度条） */}
     <section className="open-sec">
-      <div className="open-sec-h"><h2>科普园地</h2><span className="sp" />
-        <div className="open-seg">{cats.map(([v, t]) => <button key={v} className={cat === v ? 'on' : ''} onClick={() => setCat(v)}>{t}</button>)}</div></div>
-      <Load st={sci} empty="该栏目暂无内容">{list => <div className="open-grid open-g3">{list.map(s =>
-        <div key={s.id} className="open-card open-sci" role="button" tabIndex={0} onClick={() => setArt(s.id)} onKeyDown={e => e.key === 'Enter' && setArt(s.id)}>
-          <div><Tag c="blue">{s.category}</Tag></div>
-          <b title={s.title}>{s.title}</b>
-          <p>{s.summary || '点击阅读全文'}</p>
-          <div className="f"><span className="open-num">{tsFmt(s.publishedAt, 'date')}</span><span>阅读 {fmt(s.views, 0)}</span></div>
-        </div>)}</div>}</Load>
+      <div className="open-sec-h"><i className="open-live-dot" /><h2>出水水质实时公示</h2>
+        {q.data?.updatedAt && <span className="open-live-pill open-num">更新于 {tsFmt(q.data.updatedAt)}</span>}<span className="sp" />
+        {qPlants.length > 0 && <Link to="/open/quality" className="open-more">查看全部 {qPlants.length} 座厂站<Icon n="chevRight" s={15} /></Link>}</div>
+      <Load st={q} empty="暂无厂站公开水质信息">{dd => (dd.plants || []).length
+        ? <div className="open-grid open-g2">{dd.plants.slice(0, 2).map(p => <QualityCard key={p.plant.id} p={p} />)}</div>
+        : <div className="open-card open-empty">暂无厂站公开水质信息</div>}</Load>
+    </section>
+
+    {/* T23：诉求办理公示 + 科普园地 */}
+    <section className="open-sec open-grid open-g2 open-bottom">
+      <div className="open-card">
+        <div className="open-card-h"><h2>诉求办理公示</h2><span className="sp" />{a && <span className="open-muted">近 {a.days} 天统计</span>}</div>
+        {a ? <div className="open-appeal-grid">{APPEAL.map(([k, v, u, c]) => <div key={k} className="open-appeal-box">
+          <span>{k}</span><b className="open-num" style={c ? { color: c } : null}>{v}<small>{u}</small></b></div>)}</div>
+          : <div className="open-empty">{ov.loading ? '加载中…' : '暂无诉求办理数据'}</div>}
+      </div>
+      <div className="open-card">
+        <div className="open-card-h"><h2>科普园地</h2><span className="sp" />
+          <div className="open-seg">{cats.map(([v, t]) => <button key={v} className={cat === v ? 'on' : ''} onClick={() => setCat(v)}>{t}</button>)}</div></div>
+        <Load st={sci} empty="该栏目暂无内容">{list => <div className="open-sci-list">{list.map(s =>
+          <div key={s.id} className="open-sci-item" role="button" tabIndex={0} title={s.summary || s.title} onClick={() => setArt(s.id)} onKeyDown={e => e.key === 'Enter' && setArt(s.id)}>
+            <Tag c="blue">{s.category}</Tag>
+            <b>{s.title}</b>
+            <span className="dt open-num">{tsFmt(s.publishedAt, 'date')}</span>
+            <Icon n="chevRight" s={15} className="open-arr" />
+          </div>)}</div>}</Load>
+      </div>
     </section>
     {art && <ScienceDlg id={art} onClose={() => setArt(null)} />}
   </>
+}
+
+// 首页水质公示卡：每项指标显示实测值与「实测 / 限值」进度条；无数据 / 无限值时不画进度
+function QualityCard({ p }) {
+  const ms = (p.metrics || []).slice(0, 4)
+  const meta = [p.plant.standard && `执行标准：${p.plant.standard}`, p.plant.capacity ? `${fmt(p.plant.capacity, 1)} 万m³/日` : ''].filter(Boolean).join(' · ')
+  return <div className="open-card">
+    <div className="open-plant-hd"><b title={p.plant.name}>{p.plant.name}</b>
+      {p.allOk ? <Tag c="green">全部达标</Tag> : <Tag c="red">存在超标</Tag>}
+      {meta && <span className="meta">{meta}</span>}</div>
+    {ms.length ? <div className="open-metrics">{ms.map(m => {
+      const na = m.value == null, bad = !na && !m.ok
+      const pct = !na && m.limit > 0 ? Math.min(100, m.value / m.limit * 100) : 0
+      return <div key={m.code} className={'open-mt' + (na ? ' na' : bad ? ' bad' : '')}>
+        <div className="k">{m.name}</div>
+        <div className="v open-num">{na ? '暂无数据' : fmt(m.value, 2)}{!na && <small>{m.unit}</small>}</div>
+        <div className="open-mt-bar"><i style={{ width: `${pct}%` }} /></div>
+        <div className="lim open-num">限值 ≤ {m.limit ?? '--'}{m.unit ? ` ${m.unit}` : ''}</div>
+      </div>
+    })}</div> : <div className="open-empty">该厂站暂未发布指标</div>}
+  </div>
 }
 
 function ScienceDlg({ id, onClose }) {
