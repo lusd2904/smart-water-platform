@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../api'
-import { Panel, Stat, Chart, DataTable, fmt } from '../../../components/ui'
-import { RangeTabs, toSeries, LEG } from '../shared/common'
+import { DataTable, fmt } from '../../../components/ui'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg } from '../../../components/hud'
+import { toSeries, LEG } from '../shared/common'
 import { shortDim } from '../shared/wapi'
+import { HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import '../shared/wwtp.css'
 
 const RANGES = [{ k: '7d', t: '近7天', preset: 'last_7d' }, { k: '30d', t: '近30天', preset: 'last_30d' }, { k: 'tm', t: '本月', preset: 'this_month' }]
@@ -17,8 +19,9 @@ const per = r => r && r.inflow ? {
 const CMP = [
   ['kwh', '吨水电耗', 'kWh/m³', 3], ['c', '吨水碳源', 'g/m³', 1], ['p', '吨水PAC', 'g/m³', 1], ['sl', '吨水泥量', 't/万m³', 2], ['sludge', '污泥产量', 't', 1], ['pvr', '自发自用率', '%', 1],
 ]
+const nz = v => v == null || isNaN(v) ? null : v
 
-// 污泥能源：污泥产量、电耗、药耗趋势与吨水指标，按厂对比
+// 污泥能源 /wwtp/sludge（E 范式）：顶部范围条 + 5 张 KPI + 2 行 × 3 列卡片（3 趋势图 + 按厂对比 + 指标表）
 export default function Sludge() {
   const [rk, setRk] = useState('30d')
   const [ck, setCk] = useState('kwh')
@@ -38,22 +41,22 @@ export default function Sludge() {
 
   const opts = useMemo(() => {
     if (!d) return {}
-    const t = d.t, x = { type: 'category', data: t.dims.map(shortDim), axisLabel: { color: '#7fb0dd', hideOverlap: true } }
+    const t = d.t, x = { type: 'category', data: t.dims.map(shortDim), axisLabel: { color: '#7f9bb8', hideOverlap: true } }
     const pr = t.rows.map(per)
-    const g = { grid: { left: 54, right: 54, top: 44, bottom: 26 }, legend: { ...LEG, top: 0, left: 'center' }, xAxis: x }
+    const g = { grid: { left: 54, right: 54, top: 40, bottom: 26 }, legend: { ...LEG, top: 0, left: 'center' }, tooltip: { trigger: 'axis' }, xAxis: x }
     const grad = (a, b) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: a }, { offset: 1, color: b }] })
     return {
       sludge: { ...g, yAxis: [{ type: 'value', name: 't' }, { type: 'value', name: 't/万m³', splitLine: { show: false } }],
-        series: [{ name: '污泥产量', type: 'bar', barMaxWidth: 14, data: t.col('sludge'), itemStyle: { color: grad('#ffb35c', 'rgba(255,138,61,.15)') } },
-          { name: '吨水泥量', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.sl && +v.sl.toFixed(3)), lineStyle: { color: '#3ff2ff' }, itemStyle: { color: '#3ff2ff' } }] },
+        series: [{ name: '污泥产量', type: 'bar', barMaxWidth: 14, data: t.col('sludge'), itemStyle: { borderRadius: [3, 3, 0, 0], color: grad('#fb923c', 'rgba(251,146,60,.15)') } },
+          { name: '吨水泥量', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.sl && +v.sl.toFixed(3)), lineStyle: { color: '#38bdf8' }, itemStyle: { color: '#38bdf8' } }] },
       power: { ...g, yAxis: [{ type: 'value', name: 'MWh' }, { type: 'value', name: 'kWh/m³', splitLine: { show: false }, min: v => +(v.min * .95).toFixed(2) }],
-        series: [{ name: '用电量', type: 'bar', barMaxWidth: 14, data: t.col('power').map(v => v == null ? null : +(v / 1000).toFixed(1)), itemStyle: { color: grad('#2fb4ff', 'rgba(47,123,255,.15)') } },
-          { name: '光伏发电', type: 'line', smooth: true, symbol: 'circle', symbolSize: 4, data: t.col('pv_gen').map(v => v == null ? null : +(v / 1000).toFixed(2)), lineStyle: { color: '#2ee6a6' }, itemStyle: { color: '#2ee6a6' }, areaStyle: { color: grad('rgba(46,230,166,.35)', 'rgba(46,230,166,0)') } },
-          { name: '吨水电耗', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.kwh && +v.kwh.toFixed(3)), lineStyle: { color: '#ffc53d' }, itemStyle: { color: '#ffc53d' } }] },
+        series: [{ name: '用电量', type: 'bar', barMaxWidth: 14, data: t.col('power').map(v => v == null ? null : +(v / 1000).toFixed(1)), itemStyle: { borderRadius: [3, 3, 0, 0], color: grad('#38bdf8', 'rgba(56,189,248,.15)') } },
+          { name: '光伏发电', type: 'line', smooth: true, symbol: 'circle', symbolSize: 4, data: t.col('pv_gen').map(v => v == null ? null : +(v / 1000).toFixed(2)), lineStyle: { color: '#34d399' }, itemStyle: { color: '#34d399' }, areaStyle: { color: grad('rgba(52,211,153,.35)', 'rgba(52,211,153,0)') } },
+          { name: '吨水电耗', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.kwh && +v.kwh.toFixed(3)), lineStyle: { color: '#fbbf24' }, itemStyle: { color: '#fbbf24' } }] },
       chem: { ...g, yAxis: [{ type: 'value', name: 't' }, { type: 'value', name: 'g/m³', splitLine: { show: false } }],
-        series: [{ name: '碳源', type: 'bar', stack: 'c', barMaxWidth: 14, data: t.col('carbon').map(v => v && +(v / 1000).toFixed(2)), itemStyle: { color: '#ff8a3d' } },
-          { name: 'PAC', type: 'bar', stack: 'c', barMaxWidth: 14, data: t.col('pac').map(v => v && +(v / 1000).toFixed(2)), itemStyle: { color: '#b37feb' } },
-          { name: '吨水药耗', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.c != null ? +(v.c + v.p).toFixed(1) : null), lineStyle: { color: '#2ee6a6' }, itemStyle: { color: '#2ee6a6' } }] },
+        series: [{ name: '碳源', type: 'bar', stack: 'c', barMaxWidth: 14, data: t.col('carbon').map(v => v && +(v / 1000).toFixed(2)), itemStyle: { color: '#fb923c' } },
+          { name: 'PAC', type: 'bar', stack: 'c', barMaxWidth: 14, data: t.col('pac').map(v => v && +(v / 1000).toFixed(2)), itemStyle: { color: '#a78bfa' } },
+          { name: '吨水药耗', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1, data: pr.map(v => v.c != null ? +(v.c + v.p).toFixed(1) : null), lineStyle: { color: '#34d399' }, itemStyle: { color: '#34d399' } }] },
     }
   }, [d])
 
@@ -63,58 +66,68 @@ export default function Sludge() {
     const [k, n, u, dg] = CMP.find(c => c[0] === ck)
     const sorted = [...rows].sort((a, b) => (b[k] || 0) - (a[k] || 0))
     return {
-      grid: { left: 64, right: 50, top: 26, bottom: 22 }, legend: { show: false },
+      grid: { left: 64, right: 56, top: 26, bottom: 22 }, legend: { show: false },
       tooltip: { trigger: 'axis', valueFormatter: v => `${v} ${u}` },
       xAxis: { type: 'value' }, yAxis: { type: 'category', inverse: true, data: sorted.map(x => x.dim) },
       series: [{ name: n, type: 'bar', barMaxWidth: 16, data: sorted.map(x => x[k] == null ? null : +x[k].toFixed(dg)),
-        label: { show: true, position: 'right', color: '#cfe8ff', fontFamily: 'var(--font-num)' },
-        itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: 'rgba(47,180,255,.25)' }, { offset: 1, color: '#3ff2ff' }] } },
-        markLine: sorted.length > 1 ? { silent: true, symbol: 'none', data: [{ type: 'average', name: '均值' }], lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { color: '#ffc53d', position: 'start', formatter: p => `均值 ${p.value} ${u}` } } : undefined }],
+        label: { show: true, position: 'right', color: '#cbd5e1', fontFamily: 'var(--font-num)' },
+        itemStyle: { borderRadius: [0, 3, 3, 0], color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: 'rgba(56,189,248,.25)' }, { offset: 1, color: '#38bdf8' }] } },
+        markLine: sorted.length > 1 ? { silent: true, symbol: 'none', data: [{ type: 'average', name: '均值' }], lineStyle: { color: '#fbbf24', type: 'dashed' }, label: { color: '#fbbf24', position: 'start', formatter: p => `均值 ${p.value} ${u}` } } : undefined }],
     }
   }, [rows, ck])
 
   const s = d?.s || {}, ps = per(s)
-  return <div className="grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '50px 100px 1fr 1fr' }}>
-    <div className="ww-top" style={{ gridColumn: '1/4' }}>
-      <span className="lbl">统计范围</span><b style={{ color: '#fff' }}>当前组织下 {rows.length || '--'} 座污水厂</b>
-      <span className="muted" style={{ fontSize: 12 }}>吨水指标 = 期间累计量 / 期间处理水量</span>
-      <span style={{ marginLeft: 'auto' }} /><RangeTabs value={rk} onChange={setRk} ranges={RANGES} />
-    </div>
-    <div className="ww-kpis" style={{ gridColumn: '1/4', gridTemplateColumns: 'repeat(11,1fr)' }}>
-      <Stat k="处理水量" v={fmt(s.inflow / 1e4, 1)} unit="万m³" />
-      <Stat k="污泥产量" v={fmt(s.sludge, 1)} unit="t" color="#ffb35c" />
-      <Stat k="吨水泥量" v={fmt(ps.sl, 2)} unit="t/万m³" />
-      <Stat k="用电量" v={fmt(s.power / 1e4, 1)} unit="万kWh" />
-      <Stat k="吨水电耗" v={fmt(ps.kwh, 3)} unit="kWh/m³" color="#3ff2ff" />
-      <Stat k="碳源 / 吨水" v={fmt(s.carbon / 1000, 1)} unit={`t · ${fmt(ps.c, 1)}g/m³`} />
-      <Stat k="PAC / 吨水" v={fmt(s.pac / 1000, 1)} unit={`t · ${fmt(ps.p, 1)}g/m³`} />
-      <Stat k="电耗间接碳排" v={fmt(s.power / 1000 * EF, 0)} unit="tCO₂e" color="#ff8a3d" d={<span className="muted">因子 {EF} t/MWh</span>} />
-      <Stat k="光伏发电量" v={fmt(s.pv_gen / 1e4, 1)} unit="万kWh" color="#2ee6a6" />
-      <Stat k="自发自用率" v={fmt(ps.pvr, 1)} unit="%" color="#2ee6a6" d={<span className="muted">光伏 / 用电量</span>} />
-      <Stat k="光伏减排" v={fmt(ps.pvco2, 0)} unit="tCO₂e" color="#2ee6a6" d={<span className="muted">因子 {EF} t/MWh</span>} />
-    </div>
-    <Panel title={`污泥产量趋势 · ${r.t}`}><Chart option={opts.sludge} /></Panel>
-    <Panel title={`电耗 / 光伏趋势 · ${r.t}`}><Chart option={opts.power} /></Panel>
-    <Panel title={`碳源 / PAC 药耗趋势 · ${r.t}`}><Chart option={opts.chem} /></Panel>
-    <Panel title="按厂对比" ext={<div className="ww-seg sm">{CMP.map(([k, n]) => <button key={k} className={ck === k ? 'on' : ''} onClick={() => setCk(k)}>{n}</button>)}</div>}>
-      {cmpOpt ? <Chart option={cmpOpt} /> : <div className="loading">加载中…</div>}
-    </Panel>
-    <Panel title="各厂污泥能源指标" style={{ gridColumn: '2/4' }} bodyStyle={{ padding: '6px 10px' }}>
-      <DataTable rows={d ? rows : null} rowKey="plantId" columns={[
-        { k: 'dim', t: '厂站', r: x => <span style={{ color: '#fff' }}>{x.dim}</span> },
+  const noTrend = d && !d.t.dims.length
+  const trend = key => !d ? <div className="hud-skel" style={{ flex: 1 }} /> : noTrend ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
+
+  return <div className="ww-e" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto minmax(0,1fr) minmax(0,1fr)' }}>
+    <WwTop style={{ gridColumn: '1/-1' }} left={<>
+      <WwCap k="统计范围" v={rows.length || '--'} unit="座污水厂" />
+      <WwCap k="处理水量" v={s.inflow != null ? fmt(s.inflow / 1e4, 1) : null} unit="万m³" />
+      <span className="t-muted" style={{ fontSize: 12 }}>吨水指标 = 期间累计量 / 期间处理水量 · 碳排因子 {EF} tCO₂/MWh</span>
+    </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
+
+    <HudKpis style={{ gridColumn: '1/-1' }}>
+      <HudKpi k="污泥产量" icon="box" v={nz(s.sludge)} n={1} unit="t" color="var(--hud-orange)"
+        sub={<>吨水泥量 <b className="num">{ps.sl != null ? fmt(ps.sl, 2) : '--'}</b> t/万m³</>} />
+      <HudKpi k="电耗" icon="zap" kind="dual" sv={[
+        { k: '用电量', v: s.power != null ? s.power / 1e4 : null, n: 1, unit: '万kWh' },
+        { k: '吨水电耗', v: nz(ps.kwh), n: 3, unit: 'kWh/m³', color: 'var(--hud-primary)' },
+      ]} />
+      <HudKpi k="药耗（吨水）" icon="flask" kind="dual" sv={[
+        { k: `碳源 · 共 ${s.carbon != null ? fmt(s.carbon / 1000, 1) : '--'} t`, v: nz(ps.c), n: 1, unit: 'g/m³' },
+        { k: `PAC · 共 ${s.pac != null ? fmt(s.pac / 1000, 1) : '--'} t`, v: nz(ps.p), n: 1, unit: 'g/m³' },
+      ]} />
+      <HudKpi k="碳排 / 光伏减排" icon="leaf" kind="dual" sv={[
+        { k: '电耗间接碳排', v: s.power != null ? s.power / 1000 * EF : null, n: 0, unit: 'tCO₂e', color: 'var(--hud-orange)' },
+        { k: '光伏减排', v: nz(ps.pvco2), n: 0, unit: 'tCO₂e', color: 'var(--hud-ok)' },
+      ]} />
+      <HudKpi k="光伏自发自用率" icon="zap" kind="gauge" v={nz(ps.pvr)} pct={Math.min(ps.pvr || 0, 100)} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"
+        sub={`发电 ${s.pv_gen != null ? fmt(s.pv_gen / 1e4, 1) : '--'} 万kWh`} />
+    </HudKpis>
+
+    <HudPanel title={`污泥产量趋势 · ${r.t}`} icon="box">{trend('sludge')}</HudPanel>
+    <HudPanel title={`电耗 / 光伏趋势 · ${r.t}`} icon="zap">{trend('power')}</HudPanel>
+    <HudPanel title={`碳源 / PAC 药耗趋势 · ${r.t}`} icon="flask">{trend('chem')}</HudPanel>
+    <HudPanel title="按厂对比" icon="chart" ext={<HudSeg items={CMP.map(([k, n]) => ({ k, t: n }))} value={ck} onChange={setCk} />}>
+      {!d ? <div className="hud-skel" style={{ flex: 1 }} /> : cmpOpt ? <HudChart key={ck + rk} option={cmpOpt} /> : <Empty text="暂无厂站数据" />}
+    </HudPanel>
+    <HudPanel title="各厂污泥能源指标" icon="list" style={{ gridColumn: '2/4' }} bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}>
+      {!d ? <Loading /> : !rows.length ? <Empty text="暂无厂站数据" /> : <div className="ww-scroll"><DataTable rows={rows} rowKey="plantId" columns={[
+        { k: 'dim', t: '厂站', r: x => <span style={{ color: '#f1f5f9' }}>{x.dim}</span> },
         { k: 'inflow', t: '水量 万m³', r: x => <span className="num">{fmt(x.inflow / 1e4, 1)}</span> },
-        { k: 'sludge', t: '污泥 t', r: x => <span className="num" style={{ color: '#ffb35c' }}>{fmt(x.sludge, 1)}</span> },
+        { k: 'sludge', t: '污泥 t', r: x => <span className="num" style={{ color: 'var(--hud-orange)' }}>{fmt(x.sludge, 1)}</span> },
         { k: 'sl', t: '泥量 t/万m³', r: x => <span className="num">{fmt(x.sl, 2)}</span> },
         { k: 'power', t: '电耗 万kWh', r: x => <span className="num">{fmt(x.power / 1e4, 1)}</span> },
-        { k: 'kwh', t: 'kWh/m³', r: x => <b className="num" style={{ color: '#3ff2ff' }}>{fmt(x.kwh, 3)}</b> },
+        { k: 'kwh', t: 'kWh/m³', r: x => <b className="num" style={{ color: 'var(--hud-primary)' }}>{fmt(x.kwh, 3)}</b> },
         { k: 'c', t: '碳源 g/m³', r: x => <span className="num">{fmt(x.c, 1)}</span> },
         { k: 'p', t: 'PAC g/m³', r: x => <span className="num">{fmt(x.p, 1)}</span> },
-        { k: 'co2', t: '碳排 tCO₂e', r: x => <span className="num" style={{ color: '#ff8a3d' }}>{fmt(x.power / 1000 * EF, 0)}</span> },
-        { k: 'pv_gen', t: '光伏 万kWh', r: x => <span className="num" style={{ color: '#2ee6a6' }}>{fmt(x.pv_gen / 1e4, 1)}</span> },
-        { k: 'pvr', t: '自发自用率 %', r: x => <b className="num" style={{ color: '#2ee6a6' }}>{fmt(x.pvr, 1)}</b> },
-        { k: 'pvco2', t: '光伏减排 tCO₂e', r: x => <span className="num" style={{ color: '#2ee6a6' }}>{fmt(x.pvco2, 0)}</span> },
-        { k: 'route', t: '污泥处置路线', r: x => <span className="muted">{x.route || '--'}</span> },
-      ]} />
-    </Panel>
+        { k: 'co2', t: '碳排 tCO₂e', r: x => <span className="num" style={{ color: 'var(--hud-orange)' }}>{fmt(x.power / 1000 * EF, 0)}</span> },
+        { k: 'pv_gen', t: '光伏 万kWh', r: x => <span className="num" style={{ color: 'var(--hud-ok)' }}>{fmt(x.pv_gen / 1e4, 1)}</span> },
+        { k: 'pvr', t: '自用率 %', r: x => <b className="num" style={{ color: 'var(--hud-ok)' }}>{fmt(x.pvr, 1)}</b> },
+        { k: 'pvco2', t: '减排 tCO₂e', r: x => <span className="num" style={{ color: 'var(--hud-ok)' }}>{fmt(x.pvco2, 0)}</span> },
+        { k: 'route', t: '污泥处置路线', r: x => <span className="t-muted">{x.route || '--'}</span> },
+      ]} /></div>}
+    </HudPanel>
   </div>
 }
