@@ -117,7 +117,7 @@ export default function Network() {
     const ids = Object.entries(checked).filter(([, v]) => v).map(([k]) => +k)
     if (!ids.length) return
     setBusy(true)
-    dapi.repairPlan(ids).then(ws => { say(`已生成 ${ws.length} 张修复工单草稿（${ws.map(w => w.code).join('、')}），请在统一工作台人工确认后派发`); setChecked({}); setRepVer(v => v + 1) })
+    dapi.repairPlan(ids).then(ws => { say(`已生成 ${ws.length} 张修复工单草稿（${ws.map(w => w.code).join('、')}），请在业务系统「我的工作」人工确认后派发`); setChecked({}); setRepVer(v => v + 1) })
       .catch(e => say('生成失败：' + e.message, true)).finally(() => setBusy(false))
   }
 

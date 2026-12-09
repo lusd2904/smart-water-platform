@@ -128,7 +128,7 @@ function EventDetail({ e, algos, onUpdated }) {
     try {
       const wo = await api.workorderCreate(draft)
       onUpdated(await aiApi.visionEventUpdate(e.id, { status: 'workorder', woId: wo.id }))
-      setDraft(null); setMsg(`✓ 已生成工单草稿 ${wo.code}，请到统一工作台确认派发`)
+      setDraft(null); setMsg(`✓ 已生成工单草稿 ${wo.code}，请到业务系统「我的工作」确认派发`)
     } catch (er) { setMsg(er.message) } finally { setBusy(false) }
   }
   return <Panel title="事件详情" ext={stTag(e.status)} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -154,7 +154,7 @@ function Draft({ ana, onSigned }) {
         <label>处置内容</label><textarea className="ipt" rows={7} value={form.content} disabled={!!wo} onChange={e => set('content', e.target.value)} />
       </div>
       {wo && <div className="ai-wo">{wo.status === 'draft' ? '📝 已生成工单草稿' : '✓ 已确认派发'} <b className="num">{wo.code}</b> {statusTag(wo.status)}
-        <div className="muted" style={{ fontSize: 12 }}>{wo.status === 'draft' ? '草稿不会自动流转，请核对后点击“人工确认并派发”。' : '工单已进入统一工作台待办，由处理人接单。'}</div></div>}
+        <div className="muted" style={{ fontSize: 12 }}>{wo.status === 'draft' ? '草稿不会自动流转，请核对后点击“人工确认并派发”。' : '工单已进入业务系统「我的工作」待办，由处理人接单。'}</div></div>}
       <div className="flex" style={{ justifyContent: 'flex-end' }}>
         {!wo && <button className="btn" disabled={busy} onClick={create}>生成工单草稿</button>}
         {wo?.status === 'draft' && <button className="btn" disabled={busy} onClick={confirm}>人工确认并派发</button>}

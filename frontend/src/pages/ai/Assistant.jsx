@@ -108,10 +108,10 @@ function Card({ c, limits, go }) {
       <span className="num" style={{ textAlign: 'right' }}>健康 {d.health.toFixed(1)}</span></div>)}</div>
   if (c.type === 'alarms') return <div className="ai-card" onClick={stop}><div className="ct"><span>预警</span><span>共 {c.total} 条</span></div>
     {c.list.map(a => <div key={a.id} className="ai-li">{lvTag(a.level)}<b title={a.content}>{a.plantName} · {a.title}</b>{statusTag(a.status)}<span>{tm(a.createdAt)}</span></div>)}
-    <div className="flex" style={{ justifyContent: 'flex-end', marginTop: 6 }}><button className="btn ghost" onClick={() => go('/workbench')}>去统一工作台</button></div></div>
+    <div className="flex" style={{ justifyContent: 'flex-end', marginTop: 6 }}><button className="btn ghost" onClick={() => go('/biz/work/home')}>去业务系统</button></div></div>
   if (c.type === 'workorders') return <div className="ai-card" onClick={stop}><div className="ct"><span>工单</span><span>共 {c.total} 条</span></div>
     {c.list.map(w => <div key={w.id} className="ai-li"><span className="num">{w.code}</span><b title={w.title}>{w.plantName} · {w.title}</b>{statusTag(w.status)}</div>)}
-    <div className="flex" style={{ justifyContent: 'flex-end', marginTop: 6 }}><button className="btn ghost" onClick={() => go('/workbench')}>去统一工作台</button></div></div>
+    <div className="flex" style={{ justifyContent: 'flex-end', marginTop: 6 }}><button className="btn ghost" onClick={() => go('/biz/work/home')}>去业务系统</button></div></div>
   if (c.type === 'docs') return <div className="ai-card" onClick={stop}><div className="ct"><span>知识库</span><span>{c.list.length} 篇</span></div>
     {c.list.map(k => <div key={k.code} className="ai-doc"><div className="h"><Tag c="yellow">{k.category}</Tag><b>{k.title}</b></div><div className="c">{k.content}</div><div className="s">出处：{k.source} · {k.version}</div></div>)}</div>
   if (c.type === 'nav') return <div className="ai-card" onClick={stop}><div className="flex"><b style={{ color: '#fff' }}>{c.name}</b><span className="muted" style={{ flex: 1 }}>{c.desc}</span>

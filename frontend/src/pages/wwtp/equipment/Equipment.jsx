@@ -279,7 +279,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t) } }, [toast])
 
   return <Drawer title={<>设备详情 · <span className="num" style={{ color: '#3ff2ff' }}>{d.code}</span> {d.name}</>} onClose={onClose} width={1180}>
-    {toast && <div className={'eq-toast' + (toast.ok ? '' : ' err')}>{toast.msg}{toast.ok && <button className="btn ghost" onClick={() => go('/workbench')}>去工作台确认</button>}</div>}
+    {toast && <div className={'eq-toast' + (toast.ok ? '' : ' err')}>{toast.msg}{toast.ok && <button className="btn ghost" onClick={() => go('/biz/work/home')}>去业务系统确认</button>}</div>}
     <div className="eqd">
       <div className="col">
         <div className="sec"><h4>基本信息</h4>
@@ -354,7 +354,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
     {wo && <div className="eq-modal-mask"><div className="eq-modal">
       <div className="panel-h">生成维修工单 <Tag c="blue">AI 生成</Tag></div>
       <div className="bd">
-        <div className="warn">⚠ 该工单由 AI 根据预测性维护结论自动生成，将以「草稿」状态提交，需在统一工作台人工确认后才会派发执行。</div>
+        <div className="warn">⚠ 该工单由 AI 根据预测性维护结论自动生成，将以「草稿」状态提交，需在业务系统「我的工作」人工确认后才会派发执行。</div>
         <div className="row"><span>标题</span><input className="ipt" value={wo.title} onChange={e => setWo({ ...wo, title: e.target.value })} /></div>
         <div className="row"><span>类型</span><select className="ipt" value={wo.type} onChange={e => setWo({ ...wo, type: e.target.value })}>{['维修', '保养', '巡检'].map(x => <option key={x}>{x}</option>)}</select></div>
         <div className="row"><span>优先级</span><select className="ipt" value={wo.priority} onChange={e => setWo({ ...wo, priority: +e.target.value })}>

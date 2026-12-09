@@ -63,7 +63,7 @@ export default function Inspect() {
   const toWO = r => eqApi.inspectToWO(r.id).then(w => { setMsg({ ok: true, t: `已生成维修工单 ${w.code}（待派发）`, wo: true }); setTick(x => x + 1) }).catch(e => setMsg({ ok: false, t: e.message }))
 
   return <div className="eq-ins">
-    {msg && <div className={'eq-toast' + (msg.ok ? '' : ' err')}>{msg.t}{msg.wo && <button className="btn ghost" onClick={() => go('/workbench')}>去工作台</button>}</div>}
+    {msg && <div className={'eq-toast' + (msg.ok ? '' : ' err')}>{msg.t}{msg.wo && <button className="btn ghost" onClick={() => go('/biz/work/home')}>去业务系统</button>}</div>}
     <div className="sp-stats" style={{ gridTemplateColumns: 'repeat(8,1fr)' }}>
       <Stat k="巡检计划（启用/总数）" v={stats ? `${stats.enabled}/${stats.plans}` : null} unit="项" />
       <Stat k="近14天巡检" v={fmt(stats?.total, 0)} unit="次" />
