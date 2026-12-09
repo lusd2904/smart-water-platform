@@ -89,6 +89,8 @@ var bizButtons = []bizBtnDef{
 	{"report.daily.approve", "日报审核", "report", ""},
 	{"report.inspect.edit", "巡检登记", "report", ""},
 	{"report.inspect.towo", "巡检异常转工单", "report", ""},
+	{"report.rural.edit", "农污抽检登记", "report", ""},     // T22-3
+	{"report.fault.edit", "故障登记/响应/修复", "report", ""}, // T22-3
 	{"order.create", "新建工单", "order", ""},
 	{"order.handle", "派发/接单/提交审核", "order", ""},
 	{"order.review", "审核结案/退回", "order", ""},
@@ -97,6 +99,11 @@ var bizButtons = []bizBtnDef{
 	{"task.template.edit", "周期任务模板维护", "order", ""},
 	{"task.done", "完成任务", "order", ""},
 	{"task.supervise", "超时任务督办", "order", ""},
+	{"order.leak.handle", "漏损工单确认/维修", "order", ""},     // T22-3
+	{"order.leak.verify", "漏损工单核销", "order", ""},        // T22-3
+	{"order.dispatch.edit", "调度指令下达/驳回", "order", ""},   // T22-3
+	{"order.dispatch.exec", "调度指令执行/完成", "order", ""},   // T22-3
+	{"archive.household.edit", "排水许可维护", "archive", ""}, // T22-3
 	{"material.item.edit", "物资档案维护", "material", ""},
 	{"material.txn", "出入库登记", "material", ""},
 	{"material.purchase.apply", "采购申请", "material", ""},
@@ -105,6 +112,10 @@ var bizButtons = []bizBtnDef{
 	{"assess.contract.edit", "外委合同维护", "assess", "region"},
 	{"assess.indicator.edit", "考核指标维护", "assess", "group"},
 	{"assess.score", "月度考核评分", "assess", "region"},
+	{"public.appeal.handle", "诉求受理/转办/处置", "public", ""}, // T22-3
+	{"public.appeal.visit", "诉求回访", "public", ""},        // T22-3
+	{"public.disclose.edit", "信息公开维护", "public", ""},     // T22-3
+	{"public.openday.edit", "开放日与科普维护", "public", ""},    // T22-3
 	{"config.edit", "表单/流程/报表模板维护", "config", "group"},
 	{"system.user.edit", "用户管理", "system", ""},
 	{"system.role.edit", "角色权限配置", "system", ""},
@@ -123,14 +134,18 @@ var bizDefaultPerms = map[string]bizPermDef{
 	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{"*"}, "subtree"},
 	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
-		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view"}, "subtree"},
+		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
+		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit"}, "subtree"}, // T22-3 末行
 	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
-		"material.item.edit", "material.txn", "material.purchase.apply"}, "subtree"},
+		"material.item.edit", "material.txn", "material.purchase.apply",
+		"report.rural.edit", "report.fault.edit", "order.leak.handle", "order.leak.verify", "order.dispatch.edit", "order.dispatch.exec",
+		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit"}, "subtree"}, // T22-3 末两行
 	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
-		"order.create", "order.handle", "order.comment", "task.done", "material.txn"}, "self"},
+		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
+		"report.rural.edit", "report.fault.edit", "order.leak.handle", "order.dispatch.exec"}, "self"}, // T22-3 末行
 }
 
 // ---------------------------------------------------------------- 表
@@ -503,6 +518,8 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	h.bizRegMaterial(b.Group("/material", bizMenuGuard("material")))
 	h.bizRegAssess(b.Group("/assess", bizMenuGuard("assess")))
 	h.bizRegConfig(b.Group("/config", bizMenuGuard("config")))
+	h.bizRegPublic(b.Group("/public", bizMenuGuard("public")))    // T22-3
+	h.bizRegArchive(b.Group("/archive", bizMenuGuard("archive"))) // T22-3
 
 	s := b.Group("/system", bizMenuGuard("system"))
 	bizR(s, "GET", "/users", "用户列表", h.bizUsers)
@@ -518,6 +535,7 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	} else if ok {
 		fmt.Println("biz migrate: t22 menus applied")
 	}
+	h.bizMigrateT223() // T22-3：已有库追加新按钮码
 }
 
 // bizMigrateT22 已有库一次性追加 T22 新菜单组：每个角色行只追加默认矩阵里有、该行还没有的新组，
