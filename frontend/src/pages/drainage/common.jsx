@@ -70,10 +70,12 @@ export function MiniPager({ page, size, total, onChange }) {
     <button className="hud-btn ghost sm" disabled={page >= pages} onClick={() => onChange(page + 1)} title="下一页"><Icon n="chevRight" s={13} /></button></div>
 }
 
-// 后端 ai 结构 { conclusion, evidence, action, confidence(0–100), model } → HudAiCard props
+// 后端 ai 结构 { conclusion, evidence, action, confidence, model } → HudAiCard props
+// confidence 单位混用：drModelAcc 命中模型仓库时为 0–1 小数（ai_models.accuracy），未命中回落默认值为 0–100 百分数；
+// HudAiCard 对 ≤1 自动 ×100，故原样透传即可；0/空视为无置信度不展示
 export const aiProps = ai => ai ? {
   title: ai.model ? `AI 研判 · ${ai.model}` : 'AI 研判', conclusion: ai.conclusion, basis: ai.evidence,
-  conf: ai.confidence != null ? Math.max(ai.confidence, 1.01) : undefined, tips: ai.action ? [ai.action] : undefined,
+  conf: ai.confidence > 0 ? ai.confidence : undefined, tips: ai.action ? [ai.action] : undefined,
 } : {}
 
 export const divIcon = (cls, size = 16) => L.divIcon({ className: '', html: `<div class="dr-ico ${cls}"></div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] })
