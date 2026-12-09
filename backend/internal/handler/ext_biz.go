@@ -84,6 +84,7 @@ type bizBtnDef struct {
 }
 
 var bizButtons = []bizBtnDef{
+	{"work.alarm", "预警确认/关闭", "work", ""}, // T22-1 我的工作 › 预警处置（默认授权见 ext_biz_work.go bizWorkBtnGrants）
 	{"report.lab.edit", "化验录入保存", "report", ""},
 	{"report.daily.edit", "日报填报/提交", "report", ""},
 	{"report.daily.approve", "日报审核", "report", ""},
@@ -497,6 +498,7 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	bizR(w, "GET", "/messages", "消息列表", h.bizMessages)
 	bizR(w, "POST", "/messages/:id/read", "消息标记已读", h.bizMessageRead)
 	bizR(w, "POST", "/messages/read-all", "消息全部已读", h.bizMessageReadAll)
+	h.bizRegWork(w) // T22-1 预警处置、工单看板（ext_biz_work.go）
 
 	h.bizRegReport(b.Group("/report", bizMenuGuard("report")))
 	h.bizRegOrder(b.Group("/order", bizMenuGuard("order")))
