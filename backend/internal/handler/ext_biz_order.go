@@ -138,6 +138,7 @@ func (h *H) bizRegOrder(g *gin.RouterGroup) {
 	bizR(g, "GET", "/overdue", "超时督办清单", h.bizOverdue)
 	bizR(g, "GET", "/tasks", "任务列表", h.bizTasks)
 	bizR(g, "POST", "/tasks/:id/done", "完成任务", bizNeed("task.done"), h.bizTaskDone)
+	h.bizRegOrderT223(g) // T22-3：漏损工单、调度指令台账
 	bizR(g, "POST", "/tasks/:id/supervise", "任务督办", bizNeed("task.supervise"), h.bizTaskSupervise)
 	bizR(g, "GET", "/templates", "周期任务模板", h.bizTemplates)
 	bizR(g, "POST", "/templates", "新增任务模板", bizNeed("task.template.edit"), h.bizTemplateSave)

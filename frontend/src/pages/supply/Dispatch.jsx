@@ -1,19 +1,15 @@
-// 供水调度：全域 24h 实际 + 未来 24h 需水预测、分水厂负荷/高峰/最不利压力、AI 调度建议 → 调度指令（起草 → 审核下发 → 执行 → 完成，真实写库，按角色控制）
+// 供水调度：全域 24h 实际 + 未来 24h 需水预测、分水厂负荷/高峰/最不利压力、AI 调度建议 → 起草调度指令（真实写库，按角色控制）
+// T22-3：审核下发/驳回/执行/完成已迁到业务系统「工单任务 › 调度指令台账」(/biz/order/dispatch)，此处指令表只读
 import React, { useMemo, useState } from 'react'
 import { Panel, Chart, DataTable, Pager, fmt } from '../../components/ui'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import {
-  SupKpi, SupSeg, SupAi, SupRole, SupOps, usePerm, useSupToast, supStatusTag, supLoadColor,
+  SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supLoadColor,
   SUP_LEGEND, supGrad, supTimeAxis, supValAxis, supLine, supLimit, supTs,
 } from './common'
 
 export const SUP_DISP_ST = { draft: ['gray', '草稿·待审核'], issued: ['blue', '已下发'], executing: ['orange', '执行中'], done: ['green', '已完成'], rejected: ['red', '已驳回'] }
-const NEXT = {
-  draft: [['issued', '审核下发', 'dispIssue'], ['rejected', '驳回', 'dispIssue']],
-  issued: [['executing', '开始执行', 'dispExec']],
-  executing: [['done', '执行完成', 'dispExec']],
-}
 
 export default function Dispatch() {
   const [ver, setVer] = useState(0)
@@ -45,11 +41,6 @@ export default function Dispatch() {
       .then(r => { say(`已起草调度指令 ${(r || []).map(o => o.code).join('、')}，待集团审核下发`); setDrafted(x => ({ ...x, [i]: true })); setSt(''); setPage(1); setVer(v => v + 1) })
       .catch(e => say('起草失败：' + e.message, true)).finally(() => setBusy(false))
   }
-  const move = (o, s) => {
-    setBusy(true)
-    supApi.dispUpdate(o.id, s).then(r => { say(`${r.code} → ${SUP_DISP_ST[r.status]?.[1]}`); setVer(v => v + 1) })
-      .catch(e => say(e.message, true)).finally(() => setBusy(false))
-  }
 
   const totalO = useMemo(() => d && {
     grid: { left: 56, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
@@ -76,7 +67,6 @@ export default function Dispatch() {
     { k: 'targetName', t: '对象 / 指令', r: r => <div style={{ minWidth: 0 }}><b className="sup-ell" style={{ maxWidth: 170, display: 'block' }} title={r.reason}>{r.targetName}{r.fromAi && <span className="sup-mute"> · AI</span>}</b>
       <span className="sup-ell sup-mute" style={{ maxWidth: 170, display: 'block' }} title={r.command}>{r.command}</span></div> },
     { k: 'status', t: '状态', w: 92, r: r => <span title={[r.issuer && '起草 ' + r.issuer, r.approver && '审核 ' + r.approver, r.executor && '执行 ' + r.executor].filter(Boolean).join('\n')}>{supStatusTag(SUP_DISP_ST, r.status)}</span> },
-    { k: 'op', t: '操作', w: 120, r: r => <SupOps row={r} next={NEXT} caps={caps} onMove={move} busy={busy} /> },
   ]
 
   return <div className="sup-grid" style={{ gridTemplateColumns: '420px 1fr 600px' }}>
@@ -124,7 +114,7 @@ export default function Dispatch() {
           </SupAi></div>)}
       </Panel>
       <Panel title="调度指令" style={{ flex: 1 }}
-        ext={<SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['', '全部'], ['draft', '待审核'], ['issued', '已下发'], ['executing', '执行中'], ['done', '已完成']]} />}>
+        ext={<><a className="sup-ext" href="/biz/order/dispatch" style={{ color: '#3ff2ff', marginRight: 8 }}>在业务系统办理 ›</a><SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['', '全部'], ['draft', '待审核'], ['issued', '已下发'], ['executing', '执行中'], ['done', '已完成']]} /></>}>
         {orders.error && <div className="empty">{orders.error}</div>}
         <div className="sup-tb"><DataTable columns={cols} rows={orders.data?.list} /></div>
         {orders.data && <Pager page={page} size={6} total={orders.data.total} onChange={setPage} />}

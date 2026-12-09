@@ -542,8 +542,18 @@ func (h *H) supLeakUpdate(c *gin.Context) {
 		resp.Fail(c, 403, "当前角色无此操作权限（"+supLevelName[supLevel(c)]+"）")
 		return
 	}
+	if err := h.supLeakApply(&o, in.Status, in.Remark, supUserName(h, c)); err != nil {
+		resp.Fail(c, 409, err.Error())
+		return
+	}
+	resp.OK(c, o)
+}
+
+// supLeakApply 漏损工单状态流转落库（乐观并发；核销时扣减 DMA 漏失），驾驶舱与业务系统（/api/biz/order/leak）共用。
+// 调用方负责数据范围、流转合法性（supLeakFlow）与操作权限校验；成功后 o 为最新记录。
+func (h *H) supLeakApply(o *SupLeakOrder, status, remark, user string) error {
+	in := struct{ Status, Remark string }{status, remark}
 	now := time.Now()
-	user := supUserName(h, c)
 	upd := map[string]any{"status": in.Status, "last_by": user, "last_at": now}
 	if in.Status == "repairing" {
 		upd["handler"] = user
@@ -577,11 +587,10 @@ func (h *H) supLeakUpdate(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		resp.Fail(c, 409, err.Error())
-		return
+		return err
 	}
-	h.DB.Limit(1).Find(&o, o.ID)
-	resp.OK(c, o)
+	h.DB.Limit(1).Find(o, o.ID)
+	return nil
 }
 
 // ---------------- 二次供水 ----------------
@@ -977,8 +986,17 @@ func (h *H) supDispatchUpdate(c *gin.Context) {
 		resp.Fail(c, 403, "当前角色无此操作权限（"+supLevelName[supLevel(c)]+"）")
 		return
 	}
-	user := supUserName(h, c)
-	upd := map[string]any{"status": in.Status}
+	if err := h.supDispApply(&o, in.Status, cap, supUserName(h, c)); err != nil {
+		resp.Fail(c, 409, err.Error())
+		return
+	}
+	resp.OK(c, o)
+}
+
+// supDispApply 供水调度指令状态流转落库（乐观并发），驾驶舱与业务系统（/api/biz/order/dispatch）共用。
+// cap 为 supDispFlow 给出的能力：dispIssue 记审核人，其余记执行人；调用方负责权限校验。
+func (h *H) supDispApply(o *SupDispatchOrder, status, cap, user string) error {
+	upd := map[string]any{"status": status}
 	if cap == "dispIssue" {
 		upd["approver"] = user
 	} else {
@@ -986,9 +1004,8 @@ func (h *H) supDispatchUpdate(c *gin.Context) {
 	}
 	res := h.DB.Model(&SupDispatchOrder{}).Where("id = ? AND status = ?", o.ID, o.Status).Updates(upd)
 	if res.Error != nil || res.RowsAffected == 0 {
-		resp.Fail(c, 409, "指令状态已变化，请刷新")
-		return
+		return fmt.Errorf("指令状态已变化，请刷新")
 	}
-	h.DB.Limit(1).Find(&o, o.ID)
-	resp.OK(c, o)
+	h.DB.Limit(1).Find(o, o.ID)
+	return nil
 }

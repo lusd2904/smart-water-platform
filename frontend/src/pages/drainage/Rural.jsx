@@ -1,4 +1,5 @@
 // 农村污水：1200 座站点 canvas 点位分布 + 状态/工艺/镇街统计 + 站点列表
+// T22-3：抽检登记、故障登记/响应/修复在业务系统「运行填报 › 农污抽检 / 故障登记」办理，此处只读展示
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { Panel, Chart, DataTable, Pager, Tag, Drawer, fmt, statusTag } from '../../components/ui'
@@ -107,7 +108,7 @@ export default function Rural() {
           : <>{vendors.error && <div className="empty">{vendors.error}</div>}<DataTable columns={vcols} rows={vendors.data} rowKey="vendor" />
             <div className="dr-tip" style={{ marginTop: 4 }}>综合得分 = 在线率×0.3 + 抽检达标率×0.3 + 响应时效 20 分（≤2h 满分）+ 修复时效 20 分（≤12h 满分）</div></>}
       </Panel>
-      <Panel title={`站点列表${f.town ? ' · ' + f.town : ''}`} style={{ flex: 'none', height: 352 }}>
+      <Panel title={`站点列表${f.town ? ' · ' + f.town : ''}`} ext={<span><a href="/biz/report/rural" style={{ color: '#3ff2ff', marginRight: 8 }}>农污抽检登记 ›</a><a href="/biz/report/fault" style={{ color: '#3ff2ff', marginRight: 8 }}>故障登记 ›</a></span>} style={{ flex: 'none', height: 352 }}>
         <div className="toolbar">
           <select className="dr-sel" value={f.status} onChange={e => set('status', e.target.value)}><option value="">全部状态</option>{Object.entries(RURAL_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           {f.town && <button className="btn ghost" style={{ padding: '2px 10px' }} onClick={() => set('town', '')}>清除镇街：{f.town} ✕</button>}
@@ -148,6 +149,7 @@ function RuralDrawer({ id, onClose }) {
         <table className="tb"><thead><tr><th>报修时间</th><th>故障</th><th>响应</th><th>修复</th><th>状态</th></tr></thead>
           <tbody>{d.data.faults.map(x => { const h = (a, b) => b ? ((new Date(b) - new Date(a)) / 36e5).toFixed(1) + 'h' : '--'; return <tr key={x.id}><td>{dateLabel(x.reportedAt)}</td><td>{x.kind}</td>
             <td className="num">{h(x.reportedAt, x.respondedAt)}</td><td className="num">{h(x.reportedAt, x.fixedAt)}</td><td>{x.fixedAt ? <Tag c="green">已修复</Tag> : <Tag c="red">处理中</Tag>}</td></tr> })}</tbody></table>}
+      <div className="dr-tip" style={{ marginTop: 8 }}>在业务系统办理 ›　<a href="/biz/report/rural" style={{ color: '#3ff2ff', marginRight: 8 }}>农污抽检登记 ›</a><a href="/biz/report/fault" style={{ color: '#3ff2ff', marginRight: 8 }}>故障登记 ›</a></div>
     </>}
   </Drawer>
 }

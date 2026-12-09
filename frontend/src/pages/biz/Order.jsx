@@ -6,8 +6,11 @@ import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Area, Select, PlantSelect, Search, Check, askText, fmtT, prioTag, woStatusColor,
 } from './kit'
+import { Leak, Dispatch } from './OrderOps' // T22-3
 
 export default function Order({ sub }) {
+  if (sub === 'leak') return <Leak /> // T22-3
+  if (sub === 'dispatch') return <Dispatch /> // T22-3
   if (sub === 'tasks') return <Tasks />
   if (sub === 'overdue') return <Overdue />
   if (sub === 'templates') return <Templates />

@@ -1,4 +1,5 @@
-// 一体化调度：厂—站—网拓扑、各厂进水负荷率（实测 + 6h 预测）、AI 调度建议 → 调度指令（草稿 → 下发 → 执行 → 完成）
+// 一体化调度：厂—站—网拓扑、各厂进水负荷率（实测 + 6h 预测）、AI 调度建议 → 生成调度指令草稿
+// T22-3：确认下发/驳回/执行/完成已迁到业务系统「工单任务 › 调度指令台账」(/biz/order/dispatch)，此处指令表只读
 import React, { useMemo, useState } from 'react'
 import { Panel, Chart, DataTable, Pager, Tag, fmt } from '../../components/ui'
 import { useApi } from '../../api'
@@ -7,7 +8,6 @@ import { AiCard, Kpi, Seg, useToast, tsLabel, PUMP_KIND } from './common'
 import './drainage.css'
 
 const ST = { draft: ['gray', '草稿·待确认'], issued: ['blue', '已下发'], executing: ['yellow', '执行中'], done: ['green', '已完成'], rejected: ['red', '已驳回'] }
-const NEXT = { draft: [['issued', '确认下发'], ['rejected', '驳回']], issued: [['executing', '开始执行']], executing: [['done', '执行完成']] }
 const NODE_C = { plant: '#3ff2ff', sewage: '#2ee6a6', integrated: '#2fb4ff', storage: '#b37feb', group: '#5a7fa8' }
 const loadColor = v => v > 100 ? '#ff4d4f' : v > 90 ? '#ff8a3d' : v > 75 ? '#ffc53d' : '#2ee6a6'
 
@@ -77,10 +77,9 @@ export default function Dispatch() {
   const issue = (s, i) => {
     if (!s.targets?.length) return
     dapi.dispatchCreate({ reason: s.conclusion, fromAi: true, targets: s.targets.map(t => ({ type: t.type, id: t.id, command: t.command })) })
-      .then(r => { say(`已生成 ${r.length} 条调度指令草稿，请在下方“调度指令”中确认下发`); setDone(x => ({ ...x, [i]: true })); setVer(v => v + 1); setSt(''); setPage(1) })
+      .then(r => { say(`已生成 ${r.length} 条调度指令草稿，请在业务系统「调度指令台账」确认下发`); setDone(x => ({ ...x, [i]: true })); setVer(v => v + 1); setSt(''); setPage(1) })
       .catch(e => say('生成失败：' + e.message, true))
   }
-  const move = (o, s) => dapi.dispatchUpdate(o.id, s).then(() => setVer(v => v + 1)).catch(e => say(e.message, true))
 
   const sugg = d?.suggestions || []
   const over = plants.filter(p => p.peak > 100).length
@@ -90,7 +89,6 @@ export default function Dispatch() {
     { k: 'command', t: '指令', r: r => <span style={{ display: 'inline-block', maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'middle' }} title={r.reason}>{r.command}</span> },
     { k: 'issuer', t: '下达人', r: r => <>{r.issuer}{r.fromAi && <Tag c="blue">AI</Tag>}</> },
     { k: 'status', t: '状态', r: r => <Tag c={ST[r.status]?.[0]}>{ST[r.status]?.[1] || r.status}</Tag> },
-    { k: 'op', t: '操作', w: 132, r: r => <span className="flex" style={{ gap: 4 }}>{(NEXT[r.status] || []).map(([s, n]) => <button key={s} className={'btn sm' + (s === 'rejected' ? ' ghost' : '')} onClick={e => { e.stopPropagation(); move(r, s) }}>{n}</button>)}</span> },
   ]
 
   return <div className="dr-grid" style={{ gridTemplateColumns: '1fr 700px' }}>
@@ -130,7 +128,7 @@ export default function Dispatch() {
             <span className="hint">需人工确认</span></div>}
         </AiCard></div>)}
       </Panel>
-      <Panel title="调度指令" ext={<Seg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['', '全部'], ['draft', '待确认'], ['issued', '已下发'], ['executing', '执行中'], ['done', '已完成']]} />} style={{ flex: 1 }}>
+      <Panel title="调度指令" ext={<><a href="/biz/order/dispatch" style={{ color: '#3ff2ff', marginRight: 8 }}>在业务系统办理 ›</a><Seg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['', '全部'], ['draft', '待确认'], ['issued', '已下发'], ['executing', '执行中'], ['done', '已完成']]} /></>} style={{ flex: 1 }}>
         {orders.error && <div className="empty">{orders.error}</div>}
         <div className="dr-wo"><DataTable columns={cols} rows={orders.data?.list} /></div>
         {orders.data && <Pager page={page} size={8} total={orders.data.total} onChange={setPage} />}
