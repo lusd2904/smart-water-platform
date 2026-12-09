@@ -28,6 +28,7 @@ export const GROUP_PAGES = {
   assess: lazy(() => import('./Assess')),
   config: lazy(() => import('./Config')),
   system: lazy(() => import('./System')),
+  data: lazy(() => import('./Data')),
 }
 
 const s = (code, name, x) => ({ code, name, ...x })
@@ -66,13 +67,13 @@ export const BIZ_MENUS = [
       s('openday', '开放日', { from: '公众服务 › 开放日' })] },
   // ---------------- 平台
   { code: 'data', name: '数据治理', icon: '◫', pic: 'db', section: 'platform', desc: '数据集成、资产、质量整改、指标语义、共享审批、运维',
-    subs: [wip('integration', '数据集成', '数据中台 › 数据集成'), wip('asset', '数据资产', '数据中台 › 数据资产'),
-      wip('quality', '数据质量', '数据中台 › 数据质量'), wip('metric', '指标语义', '数据中台 › 指标语义'),
-      wip('share', '数据共享', '数据中台 › 数据共享'), wip('ops', '数据运维', '数据中台 › 数据运维')] },
+    subs: [s('integration', '数据集成'), s('asset', '数据资产'),
+      s('quality', '数据质量'), s('metric', '指标语义'),
+      s('share', '数据共享'), s('ops', '数据运维')] },
   { code: 'config', name: '基础配置', icon: '⚒', pic: 'ai', section: 'platform', desc: '表单、流程、报表模板、AI 模型知识与智能生成',
     subs: [s('forms', '表单设计'), s('flows', '流程配置'), s('reports', '报表模板'),
-      wip('ai-models', 'AI 模型与知识', 'AI中枢 › 模型与知识'), wip('ai-report', 'AI 智能报表', 'AI中枢 › 智能报表'),
-      wip('ai-page', 'AI 页面生成', 'AI中枢 › 页面生成')] },
+      s('ai-models', 'AI 模型与知识'), s('ai-report', 'AI 智能报表'),
+      s('ai-page', 'AI 页面生成')] },
   { code: 'system', name: '系统管理', icon: '⚑', pic: 'gear', section: 'platform', desc: '用户、角色权限、安全审计',
     subs: [s('users', '用户管理'), s('roles', '角色权限'), s('audit', '安全审计')] },
 ]

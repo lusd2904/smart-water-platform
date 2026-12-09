@@ -689,6 +689,9 @@ func (h *H) dataIssues(c *gin.Context) {
 	sc := mw.Get(c)
 	page, size := dataPage(c, 10)
 	q := h.DB.Model(&DpIssue{}).Where("plant_id IN ?", sc.PlantIDs)
+	if v := c.Query("id"); v != "" { // T22-4：业务系统 ?id= 深链打开详情
+		q = q.Where("id = ?", v)
+	}
 	if v := c.Query("status"); v != "" {
 		if v == "todo" {
 			q = q.Where("status <> ?", "closed")
@@ -911,6 +914,9 @@ func (h *H) dataApplies(c *gin.Context) {
 	sc := mw.Get(c)
 	page, size := dataPage(c, 8)
 	q := h.DB.Model(&DpApply{}).Where("plant_id IN ?", sc.PlantIDs)
+	if v := c.Query("id"); v != "" { // T22-4：业务系统 ?id= 深链打开详情
+		q = q.Where("id = ?", v)
+	}
 	if v := c.Query("status"); v != "" {
 		q = q.Where("status = ?", v)
 	}

@@ -133,6 +133,9 @@ var bizButtons = []bizBtnDef{
 	{"safety.levee.handle", "堤防险情处置", "safety", ""},
 	{"safety.levee.close", "堤防险情销号", "safety", "region"},
 	{"assess.staff.edit", "证书复审换证登记", "assess", ""},
+	// T22-4 数据治理
+	{"data.quality.fix", "数据质量问题整改/闭环", "data", ""},
+	{"data.share.approve", "数据共享申请审批", "data", "region"},
 }
 
 // T22-2 新增按钮码：已有库的 biz_role_perms 行由 bizMigrateT22_2 按默认矩阵一次性追加
@@ -153,7 +156,8 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
 		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
 		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit",
-		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit"}, "subtree"}, // T22-3 末行
+		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
+		"data.quality.fix", "data.share.approve"}, "subtree"},
 	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
@@ -161,7 +165,8 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"equip.spare.txn", "equip.inspect.edit", "equip.inspect.towo", "safety.hazard.handle", "safety.hazard.accept", "safety.permit.approve",
 		"safety.chemical.edit", "safety.levee.report", "safety.levee.handle", "assess.staff.edit",
 		"report.rural.edit", "report.fault.edit", "order.leak.handle", "order.leak.verify", "order.dispatch.edit", "order.dispatch.exec",
-		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit"}, "subtree"}, // T22-3 末两行
+		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
+		"data.quality.fix"}, "subtree"},
 	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
@@ -544,6 +549,7 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	h.bizRegSafety(b.Group("/safety", bizMenuGuard("safety")))    // T22-2 ext_biz_safety.go
 	h.bizRegPublic(b.Group("/public", bizMenuGuard("public")))    // T22-3
 	h.bizRegArchive(b.Group("/archive", bizMenuGuard("archive"))) // T22-3
+	h.bizRegData(b.Group("/data", bizMenuGuard("data")))          // T22-4 ext_biz_data.go
 
 	s := b.Group("/system", bizMenuGuard("system"))
 	bizR(s, "GET", "/users", "用户列表", h.bizUsers)
