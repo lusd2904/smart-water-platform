@@ -35,12 +35,6 @@
 
 /* 地图容器 */
 .ck-map-wrap{position:absolute;inset:0;background:var(--hud-bg)}
-.ck-map{position:absolute;inset:0}
-.ck-map.leaflet-container{background:transparent!important}
-.ck-map .leaflet-control-attribution{display:none}
-/* 舞台地图铺满 1920×1080，缩放控件挪到右侧浮层列内侧、避开底部 AI 提问条 */
-.ck-stage-map .leaflet-bottom.leaflet-right{right:452px;bottom:26px}
-.ck-twin-map .leaflet-top.leaflet-right{right:452px;top:200px}
 
 /* 厂站点位 / 标签 / 气泡 */
 .ck-pulse{width:16px;height:16px;border-radius:50%;position:relative}

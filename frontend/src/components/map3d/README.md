@@ -57,7 +57,7 @@ opts：`center`（默认苏州 [120.66, 31.3]）、`zoom`(10)、`pitch`(50)、`b
 - `addHeatLayer(map, id, { data, weightProp='w', maxWeight, radius, intensity, before })`
 - `setData(map, id, data)`、`setVisible(map, ids, vis)`、`removeLayerGroup(map, id)`
 - `linesToFC(lines)`、`fc(features)`、`pointFeature(lng, lat, props)`、`escapeHtml`、常量 `NET_COLOR`、`EMPTY_FC`
-- `bindInteraction(map, ml, layerIds, { tip, onClick, onHover, cursor })`：用 `queryRenderedFeatures` 拾取，hover 提示为 maplibre Popup（挂在画布容器内，随 ScreenFit 一起缩放）。`tip` 返回的 HTML 须自行 escape。返回 off()。
+- `bindInteraction(map, ml, layerIds, { tip, onClick, onHover, cursor })`：用 `queryRenderedFeatures` 拾取，hover 提示为 maplibre Popup（挂在画布容器内，随 ScreenFit 一起缩放）。`tip` 返回的 HTML 须自行 escape。返回 off()。同一地图上多次调用共用登记表：hover 提示只显示最上层命中所属绑定的 tip，点击只触发最上层命中（限有 onClick 的绑定）所属绑定的回调，光标按全部可交互图层统一判断。
 
 图层开关面板复用 `components/hud`，本目录不重复实现。
 

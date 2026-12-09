@@ -127,19 +127,34 @@ export { esc as escapeHtml }
 // 统一 hover 提示 + 点击回调
 // layerIds: 命中的图层 id；tip(feature)→HTML 字符串（已自行 escape）或 null；onClick(feature, lngLat, e)
 // 返回 off()。tooltip 用 maplibre Popup（挂在画布容器内，随 ScreenFit 一起缩放）
+// 同一张地图上的所有 bindInteraction 共用一张登记表：hover 提示与点击只交给最上层命中所属的那次绑定，
+// 叠放图层（如泵站点压在管线命中层上）不会同时弹出多个提示或同时触发多个点击；光标按全部可交互图层统一计算，
+// 避免后注册的绑定未命中时把光标重置。同一事件的拾取结果缓存在事件对象上，多次绑定不重复查询。
+function topHit(map, e, kind) {
+  const memo = e.__m3d || (e.__m3d = {})
+  if (kind in memo) return memo[kind]
+  const layers = []
+  for (const b of map.__m3dBind || []) if (b[kind]) for (const i of b.ids) if (map.getLayer(i)) layers.push(i)
+  return (memo[kind] = layers.length ? map.queryRenderedFeatures(e.point, { layers })[0] || null : null)
+}
+
 export function bindInteraction(map, maplibre, layerIds, { tip, onClick, onHover, cursor = true } = {}) {
   const ids = layerIds.filter(Boolean)
+  const own = new Set(ids)
+  const me = { ids, hover: !!(tip || onHover), click: !!onClick, any: !!(cursor && (tip || onHover || onClick)) }
+  const reg = map.__m3dBind || (map.__m3dBind = new Set())
+  reg.add(me)
   const popup = new maplibre.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'm3d-tt', maxWidth: '320px' })
-  const pick = e => (map.getLayer(ids[0]) || ids.some(i => map.getLayer(i))) ? map.queryRenderedFeatures(e.point, { layers: ids.filter(i => map.getLayer(i)) })[0] : null
+  const mine = f => (f && own.has(f.layer?.id) ? f : null)
   const move = e => {
-    const f = pick(e)
-    if (cursor) map.getCanvas().style.cursor = f ? 'pointer' : ''
-    onHover?.(f || null, e)
+    if (cursor) map.getCanvas().style.cursor = topHit(map, e, 'any') ? 'pointer' : ''
+    const f = me.hover ? mine(topHit(map, e, 'hover')) : null
+    onHover?.(f, e)
     const html = f && tip ? tip(f) : null
     if (html) popup.setLngLat(e.lngLat).setHTML(html).addTo(map); else popup.remove()
   }
-  const leave = () => { popup.remove(); onHover?.(null) }
-  const click = e => { const f = pick(e); if (f) onClick?.(f, e.lngLat, e) }
+  const leave = () => { popup.remove(); onHover?.(null); if (cursor) map.getCanvas().style.cursor = '' }
+  const click = e => { const f = me.click ? mine(topHit(map, e, 'click')) : null; if (f) onClick(f, e.lngLat, e) }
   map.on('mousemove', move); map.on('mouseout', leave); map.on('click', click)
-  return () => { map.off('mousemove', move); map.off('mouseout', leave); map.off('click', click); popup.remove() }
+  return () => { reg.delete(me); map.off('mousemove', move); map.off('mouseout', leave); map.off('click', click); popup.remove() }
 }
