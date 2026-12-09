@@ -1,14 +1,22 @@
-// 防汛排涝：降雨监测 → 易涝点积水（实时 / 过程回放 / 情景推演）→ 预案启动、应急资源、预警联动
+// 防汛排涝（T23 C 范式）：顶部 KPI + 面板网格。降雨监测 → 易涝点积水（实时 / 过程回放 / 情景推演）→ 预案启动、应急资源、积水预警
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
-import { Panel, Chart, Tag, fmt } from '../../components/ui'
+import { fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, HudDeepLink, Icon } from '../../components/hud'
+import { PATHS } from '../../components/hud/Icon'
 import { useApi } from '../../api'
 import { dapi } from './api'
-import { useMap, MapBox, fitTo, grad, Kpi, Seg, AiCard, useToast, tsLabel, DEPTH_COLOR, depthLevel, LEVEL_NAME, LEVEL_COLOR } from './common'
+import { useMap, MapBox, fitTo, grad, aiProps, useToast, tsLabel, DEPTH_COLOR, depthLevel, LEVEL_NAME, LEVEL_COLOR } from './common'
 import './drainage.css'
+import './drainage-hud.css'
 
-const RES_ICON = { 移动泵车: '泵', 抢险队伍: '队', 防汛物资: '物', 发电车: '电' }
+// 应急资源地图图标：用 Icon PATHS 生成 SVG（替代原「泵/队/物/电」字符图标）
+const RES_ICON = { 移动泵车: 'pump', 抢险队伍: 'users', 防汛物资: 'box', 发电车: 'zap' }
+const resHtml = kind => `<div class="drh-resico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${PATHS[RES_ICON[kind] || 'box']}</svg></div>`
 const SCEN = [[30, 2], [50, 2], [80, 3], [120, 3]]
+const LV_TAG = { 1: 'red', 2: 'orange', 3: 'amber', 4: 'cyan' }
+const LAUNCH_ST = { draft: ['gray', '待确认'], confirmed: ['red', '已启动'], cancelled: ['gray', '已撤销'], closed: ['green', '已解除'] }
+const PUMP_ST = { running: '运行', standby: '待机', fault: '故障', maintain: '检修', stopped: '停机' }
 
 export default function Flood() {
   const ov = useApi(() => dapi.floodOverview(), [])
@@ -60,7 +68,7 @@ export default function Flood() {
     const g = L.layerGroup().addTo(map), sv = L.svg({ padding: 0.3 })
     layers.current = { g, sv }
     o.resources.filter(x => x.kind !== '防汛物资').forEach(x => L.marker([x.lat, x.lng], {
-      icon: L.divIcon({ className: '', html: `<div class="dr-resico">${RES_ICON[x.kind] || '资'}</div>`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+      icon: L.divIcon({ className: '', html: resHtml(x.kind), iconSize: [20, 20], iconAnchor: [10, 10] }),
     }).bindTooltip(`${x.name}<br/>${x.kind} · ${fmt(x.qty, 0)}${x.unit} · ${x.status}`, { className: 'dr-tt', direction: 'top' }).addTo(g))
     const fit = () => { map.invalidateSize(); fitTo(map, o.points.map(p => [p.lat, p.lng]), 0.15) }
     fit(); const t = setTimeout(fit, 400)
@@ -86,9 +94,9 @@ export default function Flood() {
   const curTs = r && idx != null ? r.ts[idx] : null
   const rainO = useMemo(() => r && {
     grid: { left: 36, right: 40, top: 34, bottom: 24 }, tooltip: { trigger: 'axis' },
-    legend: { textStyle: { color: '#9cc9f0' }, top: 0, left: 'center', itemWidth: 12, itemHeight: 8 },
-    xAxis: { type: 'category', data: r.ts.map(tsLabel), axisLabel: { color: '#7fb0dd', fontSize: 10, interval: 23, formatter: v => v.slice(0, 5) } },
-    yAxis: [{ type: 'value', name: 'mm/h', nameTextStyle: { color: '#7fb0dd' } }, { type: 'value', name: 'cm', nameTextStyle: { color: '#7fb0dd' }, splitLine: { show: false } }],
+    legend: { top: 0, left: 'center', itemWidth: 12, itemHeight: 8 },
+    xAxis: { type: 'category', data: r.ts.map(tsLabel), axisLabel: { fontSize: 10, interval: 23, formatter: v => v.slice(0, 5) } },
+    yAxis: [{ type: 'value', name: 'mm/h' }, { type: 'value', name: 'cm', splitLine: { show: false } }],
     series: [
       { name: '面雨量', type: 'bar', data: r.rain, barMaxWidth: 5, itemStyle: { color: grad('#3ff2ff', 'rgba(47,180,255,.2)') },
         markLine: mode === 'replay' && idx != null ? { silent: true, symbol: 'none', lineStyle: { color: '#fff', type: 'solid' }, label: { show: false }, data: [{ xAxis: idx }] } : undefined },
@@ -111,97 +119,124 @@ export default function Flood() {
     o.plans.forEach(p => { if (((curRain || 0) >= p.rain || ds.filter(d => d > p.depth).length >= p.points) && (!lv || p.level < lv)) lv = p.level })
     return lv
   }, [o, mode, pred, depthOf, curRain])
+  const modeTxt = { now: '实时', replay: curTs ? '回放 ' + tsLabel(curTs) : '回放', predict: '推演' }[mode]
+  // 写操作①：启动防汛预案（生成启动单草稿）
   const launch = lv => {
     if (!window.confirm(`确认生成${LEVEL_NAME[lv]}防汛预案启动单？（草稿，需防汛指挥人工确认）`)) return
     const reason = mode === 'predict' && pred?.data ? pred.data.ai.conclusion : `${modeTxt}：面雨量 ${fmt(curRain, 1)} mm/h，积水>27cm ${cntL('red')} 处、15–27cm ${cntL('yellow')} 处`
     dapi.floodLaunch(lv, reason).then(x => { say(`已生成${LEVEL_NAME[lv]}预案启动单 ${x.batch}（覆盖 ${x.plants} 个厂站片区），待人工确认`); setLver(v => v + 1) })
       .catch(e => say('启动失败：' + e.message, true))
   }
+  // 写操作②：确认启动 / 撤销 / 解除
   const setLaunch = (batch, st) => dapi.floodLaunchUpdate(batch, st).then(() => { say({ confirmed: '预案已确认启动', cancelled: '启动单已撤销', closed: '预案已解除' }[st]); setLver(v => v + 1) }).catch(e => say(e.message, true))
-  const modeTxt = { now: '实时', replay: curTs ? '回放 ' + tsLabel(curTs) : '回放', predict: '推演' }[mode]
 
-  return <div className="dr-grid" style={{ gridTemplateColumns: '430px 1fr 440px' }}>
+  const planItems = o ? [...o.plans].reverse().map(p => ({
+    id: p.level, p, lv: p.level, tag: <HudTag c={LV_TAG[p.level]}>{LEVEL_NAME[p.level]}</HudTag>,
+    title: `${p.name} · 雨强≥${p.rain}mm/h 或 ≥${p.points}处积水>${p.depth}cm${p.action ? ' · ' + p.action : ''}`,
+    time: sugLevel === p.level ? '建议' : '',
+  })) : null
+  const launchItems = launches.data ? launches.data.slice(0, 4).map(x => {
+    const [c, t] = LAUNCH_ST[x.status] || ['gray', x.status]
+    return { id: x.batch, x, lv: x.status === 'confirmed' ? 1 : x.status === 'draft' ? 2 : 4, tag: <HudTag c={c}>{t}</HudTag>, title: `${LEVEL_NAME[x.level]} · ${x.batch} · ${x.issuer}` }
+  }) : null
+  const alertItems = o ? alerts.map(p => ({
+    id: p.id, p, lv: p.d > 27 ? 1 : 2, tag: <HudTag c={p.d > 27 ? 'red' : 'yellow'}>{p.d > 27 ? '红色' : '黄色'}</HudTag>,
+    title: `${p.name} · ${p.plant} · 关联泵站 ${p.pumpName || '--'}`, time: `${fmt(p.d, 1)} cm`,
+  })) : null
+  const res = o?.resSum || {}
+
+  return <div className="drh-c">
     {toast}
-    <div className="dr-col">
-      <Panel title="降雨监测" ext={o && <span>雨量站 {o.rain.stations} 座</span>} style={{ height: 330, flex: 'none' }}>
-        {ov.loading && !o && <div className="loading">加载中…</div>}
-        {ov.error && <div className="empty">{ov.error}</div>}
-        {o && <div className="dr-kpis" style={{ gridTemplateColumns: 'repeat(4,1fr)' }}>
-          <Kpi k="近1h" v={fmt(o.rain.last1h, 1)} unit="mm" c="#3ff2ff" />
-          <Kpi k="24h累计" v={fmt(o.rain.cum24h, 1)} unit="mm" />
-          <Kpi k="72h累计" v={fmt(o.rain.cum72h, 1)} unit="mm" />
-          <Kpi k="7日最大雨强" v={fmt(o.rain.peak, 1)} unit="mm/h" c="#ffc53d" />
-        </div>}
-        <div style={{ height: 210, marginTop: 8 }}>{rainO ? <Chart option={rainO} onClick={onChartClick} /> : <div className="loading">加载中…</div>}</div>
-      </Panel>
-      <Panel title="降雨雷达" ext={<Tag c="gray">接入预留</Tag>} style={{ height: 160, flex: 'none' }}>
-        <div className="dr-radar"><div className="disk" /><div className="txt"><b>雷达回波 / 短临预报</b><br />0–2h 分区雨量（二期接入气象雷达）<br />当前以雨量站实测驱动推演</div></div>
-      </Panel>
-      <Panel title="内涝风险推演" ext={<span>降雨情景</span>} style={{ flex: 1 }}>
-        <div className="toolbar">
-          <Seg value={mode === 'predict' ? scen : -1} onChange={k => { setMode('predict'); setPlay(false); runPred(k) }} options={SCEN.map(([a, b], i) => [i, `${a}mm/${b}h`])} />
-        </div>
-        {mode !== 'predict' && <div className="empty" style={{ padding: '20px 0' }}>选择降雨情景，推演各片区内涝风险与易涝点积水</div>}
-        {mode === 'predict' && pred?.loading && <div className="loading">推演中…</div>}
-        {mode === 'predict' && pred?.err && <div className="empty">{pred.err}</div>}
-        {mode === 'predict' && pred?.data && <>
-          <AiCard ai={pred.data.ai} level={pred.data.suggestLevel && pred.data.suggestLevel <= 2 ? 'orange' : 'yellow'} compact />
-          <div className="dr-mini" style={{ marginTop: 6 }}>
-            {pred.data.zones.slice(0, 4).map(z => <div key={z.zoneId} className="row"><span>{z.zone} · {z.plant}</span><b style={{ color: z.level === '高' ? '#ff4d4f' : z.level === '中' ? '#ff8a3d' : '#2ee6a6' }}>{z.level}风险 {fmt(z.score, 0)}</b></div>)}
+    <HudKpis>
+      <HudKpi k="近 1h 面雨量" icon="cloudRain" v={o?.rain.last1h} n={1} unit="mm" sub={`雨量站 ${o?.rain.stations ?? '--'} 座`} />
+      <HudKpi k="累计雨量" icon="drop" kind="dual" sv={[{ k: '24h 累计', v: o?.rain.cum24h, unit: 'mm' }, { k: '72h 累计', v: o?.rain.cum72h, unit: 'mm' }]} />
+      <HudKpi k="7 日最大雨强" icon="trendUp" v={o?.rain.peak} n={1} unit="mm/h" color="var(--hud-warn)" />
+      <HudKpi k={`积水 >27cm（${modeTxt}）`} icon="alert" v={o ? cntL('red') : null} n={0} unit="处" color="var(--hud-danger)" glow={o && cntL('red') ? 'danger' : undefined}
+        sub={`15–27cm ${o ? cntL('yellow') : '--'} 处 · 共 ${pts.length} 个易涝点`} />
+      <HudKpi k="建议预案" icon="shield" v={o ? (sugLevel ? LEVEL_NAME[sugLevel] : '未达条件') : null} color={sugLevel ? LEVEL_COLOR[sugLevel] : 'var(--hud-ok)'}
+        glow={sugLevel && sugLevel <= 2 ? 'danger' : sugLevel ? 'warn' : undefined} sub={modeTxt} />
+    </HudKpis>
+    <div className="drh-grid" style={{ gridTemplateColumns: '420px minmax(0,1fr) 440px' }}>
+      <div className="drh-col">
+        <HudPanel title="降雨过程（近 7 日）" icon="cloudRain" ext={<span>点击柱条跳转回放时刻</span>} flex={1}>
+          {ov.error ? <div className="hud-empty">{ov.error}</div> : rainO ? <HudChart option={rainO} onClick={onChartClick} />
+            : rp.error ? <div className="hud-empty">{rp.error}</div> : <div className="hud-skel" style={{ flex: 1 }} />}
+        </HudPanel>
+        <HudPanel title="降雨雷达" icon="target" ext={<HudTag c="gray">接入预留</HudTag>} style={{ flex: 'none' }}>
+          <div className="drh-hint">雷达回波 / 短临预报：0–2h 分区雨量（二期接入气象雷达）。当前以雨量站实测驱动推演。</div>
+        </HudPanel>
+        <HudPanel title="内涝风险推演" icon="layers" ext={<span>降雨情景</span>} flex={1.3}>
+          <div className="drh-bar">
+            <HudSeg items={SCEN.map(([a, b], i) => ({ k: i, t: `${a}mm/${b}h` }))} value={mode === 'predict' ? scen : -1} onChange={k => { setMode('predict'); setPlay(false); runPred(k) }} />
           </div>
-        </>}
-      </Panel>
-    </div>
+          {mode !== 'predict' && <div className="hud-empty">选择降雨情景，推演各片区内涝风险与易涝点积水</div>}
+          {mode === 'predict' && pred?.loading && <div className="hud-skel" style={{ height: 120 }} />}
+          {mode === 'predict' && pred?.err && <div className="hud-empty">{pred.err}</div>}
+          {mode === 'predict' && pred?.data && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <HudAiCard {...aiProps(pred.data.ai)} style={{ flex: 'none' }} />
+            <HudRankBar items={pred.data.zones.map(z => ({ id: z.zoneId, name: z.zone, v: z.score, c: z.level === '高' ? 'danger' : z.level === '中' ? 'warn' : 'ok' }))} n={0} limit={6} empty="无片区推演结果" />
+          </div>}
+        </HudPanel>
+      </div>
 
-    <Panel title="易涝点积水一张图" ext={<span>{modeTxt} · &gt;27cm <b style={{ color: '#ff4d4f' }}>{cntL('red')}</b> · 15–27cm <b style={{ color: '#ffc53d' }}>{cntL('yellow')}</b> · 共 {pts.length} 个易涝点</span>} bodyStyle={{ padding: 0 }}>
-      <MapBox mref={mref}>
-        <div className="dr-ovl tl"><div className="row"><span className="muted">视图</span>
-          <Seg value={mode} onChange={v => { setMode(v); setPlay(false) }} options={[['now', '实时'], ['replay', '过程回放'], ['predict', '情景推演']]} /></div></div>
-        <div className="dr-ovl tr"><div className="row">
-          {['red', 'yellow', 'blue', 'none'].map(k => <span key={k} className="dr-lg"><i className="dot" style={{ background: DEPTH_COLOR[k] }} />{{ red: '>27cm', yellow: '15–27cm', blue: '0.5–15cm', none: '无积水' }[k]}</span>)}
-          <span className="dr-lg"><span className="dr-resico sm">泵</span>应急资源</span></div></div>
-        {mode === 'replay' && r && <div className="dr-ovl bc"><div className="dr-slider">
-          <button className="btn sm" onClick={() => setPlay(p => !p)}>{play ? '暂停' : '播放'}</button>
-          <input type="range" min={0} max={r.ts.length - 1} value={idx ?? 0} onChange={e => { setPlay(false); setIdx(+e.target.value) }} />
-          <span className="t">{curTs && tsLabel(curTs)}</span><span className="muted">面雨量 <b className="num" style={{ color: '#3ff2ff' }}>{fmt(r.rain[idx], 1)}</b> mm/h</span>
-        </div></div>}
-      </MapBox>
-    </Panel>
+      <HudPanel title="易涝点积水一张图" icon="map" noPad flex={1}
+        ext={<span>{modeTxt} · &gt;27cm <b className="num t-danger">{cntL('red')}</b> · 15–27cm <b className="num" style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 共 {pts.length} 个易涝点</span>}>
+        <div className="drh-mapwrap">
+          <MapBox mref={mref}>
+            <div className="drh-ovl tl drh-float"><div className="row"><span className="t-muted">视图</span>
+              <HudSeg items={[{ k: 'now', t: '实时' }, { k: 'replay', t: '过程回放' }, { k: 'predict', t: '情景推演' }]} value={mode} onChange={v => { setMode(v); setPlay(false) }} /></div></div>
+            <div className="drh-ovl tr drh-float"><div className="row">
+              {['red', 'yellow', 'blue', 'none'].map(k => <span key={k} className="drh-lg"><i className="dot" style={{ background: DEPTH_COLOR[k] }} />{{ red: '>27cm', yellow: '15–27cm', blue: '0.5–15cm', none: '无积水' }[k]}</span>)}
+              <span className="drh-lg"><span className="drh-resico sm"><Icon n="pump" s={9} w={2.4} /></span>应急资源</span></div></div>
+            {mode === 'replay' && r && <div className="drh-ovl bc drh-float"><div className="row" style={{ flexWrap: 'nowrap' }}>
+              <button className="hud-btn sm" onClick={() => setPlay(p => !p)}><Icon n={play ? 'pause' : 'play'} s={13} />{play ? '暂停' : '播放'}</button>
+              <input className="drh-range" type="range" min={0} max={r.ts.length - 1} value={idx ?? 0} onChange={e => { setPlay(false); setIdx(+e.target.value) }} />
+              <span className="num t-cyan" style={{ minWidth: 86 }}>{curTs && tsLabel(curTs)}</span>
+              <span className="t-muted" style={{ whiteSpace: 'nowrap' }}>面雨量 <b className="num t-cyan">{fmt(r.rain[idx], 1)}</b> mm/h</span>
+            </div></div>}
+          </MapBox>
+        </div>
+      </HudPanel>
 
-    <div className="dr-col">
-      <Panel title="防汛预案" ext={sugLevel ? <span style={{ color: LEVEL_COLOR[sugLevel] }}>{modeTxt} · 建议启动 {LEVEL_NAME[sugLevel]}</span> : <span>{modeTxt} · 未达启动条件</span>} style={{ height: 236, flex: 'none' }}>
-        {o && <div className="dr-plans">{[...o.plans].reverse().map(p => <div key={p.level} className={'dr-plan' + (sugLevel === p.level ? ' sug' : '')} style={{ color: LEVEL_COLOR[p.level] }} title={p.action} onClick={() => launch(p.level)}>
-          <b>{p.name.slice(0, 2)}</b><span>雨强≥{p.rain}mm/h</span><span>或≥{p.points}处积水&gt;{p.depth}cm</span></div>)}</div>}
-        <div className="dr-tip" style={{ margin: '6px 0 4px' }}>点击等级生成预案启动单（草稿，需人工确认）</div>
-        <div className="dr-mini">
-          {(launches.data || []).slice(0, 3).map(x => <div key={x.batch} className="row" style={{ alignItems: 'center' }}><span><b style={{ color: LEVEL_COLOR[x.level] }}>{LEVEL_NAME[x.level]}</b> {x.batch} · {x.issuer}</span>
-            <span className="flex" style={{ gap: 4 }}>{{ draft: <Tag c="gray">待确认</Tag>, confirmed: <Tag c="red">已启动</Tag>, cancelled: <Tag c="gray">已撤销</Tag>, closed: <Tag c="green">已解除</Tag> }[x.status]}
-              {x.status === 'draft' && <><button className="btn sm" onClick={() => setLaunch(x.batch, 'confirmed')}>确认启动</button><button className="btn ghost sm" onClick={() => setLaunch(x.batch, 'cancelled')}>撤销</button></>}
-              {x.status === 'confirmed' && <button className="btn ghost sm" onClick={() => setLaunch(x.batch, 'closed')}>解除</button>}</span></div>)}
-          {launches.data && !launches.data.length && <div className="muted" style={{ fontSize: 12 }}>暂无启动记录</div>}
-        </div>
-      </Panel>
-      <Panel title="应急资源" ext={<span>待命</span>} style={{ height: 232, flex: 'none' }}>
-        {o && <><div className="dr-res">
-          <Kpi k="移动泵车" v={fmt(o.resSum['移动泵车'] || 0, 0)} unit="台" c="#3ff2ff" />
-          <Kpi k="抢险队伍" v={fmt(o.resSum['抢险队伍'] || 0, 0)} unit="支" sub={`${fmt(o.resSum['抢险人员'] || 0, 0)} 人`} />
-          <Kpi k="防汛沙袋" v={fmt((o.resSum['防汛物资'] || 0) / 1000, 1)} unit="千袋" />
-          <Kpi k="发电车" v={fmt(o.resSum['发电车'] || 0, 0)} unit="台" />
-        </div>
-        <div className="dr-mini" style={{ marginTop: 6 }}>{(o.rainPumps || []).map(x => <div key={x.k} className="row"><span>雨水泵站 · {{ running: '运行', standby: '待机', fault: '故障', maintain: '检修', stopped: '停机' }[x.k] || x.k}</span><b>{x.n} 座 · {fmt(x.v, 0)} m³/h</b></div>)}</div></>}
-      </Panel>
-      <Panel title="积水预警" ext={<span>{modeTxt}</span>} style={{ flex: 1 }}>
-        {selPt && <div className="dr-trace" style={{ marginTop: 0, marginBottom: 8 }}>
-          <div className="flex" style={{ justifyContent: 'space-between' }}><b>{selPt.name}</b><button className="btn ghost sm" onClick={() => setSelPt(null)}>✕</button></div>
-          <div className="dr-tip">当前 {fmt(depthOf[selPt.id], 1)} cm · 7日最大 {fmt(selPt.max7d, 1)} cm · 历史最大 {selPt.histMax} cm · 关联泵站 {selPt.pumpName || '--'} · 不透水率 {fmt(selPt.imperv * 100, 0)}%</div>
-        </div>}
-        {!alerts.length && <div className="empty">当前视图无积水超 15cm 的易涝点</div>}
-        {alerts.map(p => <div key={p.id} className={'dr-li' + (selPt?.id === p.id ? ' on' : '')} style={{ marginBottom: 6 }} onClick={() => { setSelPt(p); map?.setView([p.lat, p.lng], 14) }}>
-          <span className="no" style={{ background: p.d > 27 ? '#ff4d4f' : '#c9961f' }}>{p.d > 27 ? '红' : '黄'}</span>
-          <div className="m"><b>{p.name}</b><span>{p.plant} · 关联泵站 {p.pumpName || '--'}</span></div>
-          <b className="num" style={{ color: p.d > 27 ? '#ff4d4f' : '#ffc53d', fontSize: 16 }}>{fmt(p.d, 1)}<small className="muted" style={{ fontSize: 11 }}>cm</small></b></div>)}
-        {o?.levelOver?.length > 0 && <div className="dr-tip" style={{ marginTop: 6 }}>另有 {o.levelOver.length} 个检查井液位超限（实时）</div>}
-      </Panel>
+      <div className="drh-col">
+        <HudPanel title="防汛预案" icon="shield" ext={sugLevel ? <span style={{ color: LEVEL_COLOR[sugLevel] }}>{modeTxt} · 建议启动 {LEVEL_NAME[sugLevel]}</span> : <span>{modeTxt} · 未达启动条件</span>} flex={1.25}>
+          <div className="drh-scroll">
+            {ov.error ? <div className="hud-empty">{ov.error}</div>
+              : <HudAlertList items={planItems} empty="暂无预案配置"
+                act={a => <button className={'hud-btn sm' + (sugLevel === a.p.level ? ' danger' : ' ghost')} onClick={() => launch(a.p.level)}>生成启动单</button>} />}
+            <div className="drh-hint" style={{ margin: '8px 0 6px' }}>启动单为草稿，需防汛指挥人工确认；近期启动记录：</div>
+            {launches.error ? <div className="hud-empty">{launches.error}</div>
+              : <HudAlertList items={launchItems} empty="暂无启动记录" act={a => a.x.status === 'draft'
+                ? <><button className="hud-btn sm" onClick={() => setLaunch(a.x.batch, 'confirmed')}>确认启动</button> <button className="hud-btn ghost sm" onClick={() => setLaunch(a.x.batch, 'cancelled')}>撤销</button></>
+                : a.x.status === 'confirmed' ? <button className="hud-btn ghost sm" onClick={() => setLaunch(a.x.batch, 'closed')}>解除</button> : null} />}
+          </div>
+        </HudPanel>
+        <HudPanel title="应急资源" icon="box" ext={<span>待命</span>} style={{ flex: 'none' }}>
+          {!o ? <div className="hud-skel" style={{ height: 90 }} /> : <HudKv cols={4} items={[
+            { k: '移动泵车', v: res['移动泵车'] || 0, unit: '台', n: 0 },
+            { k: '抢险队伍', v: res['抢险队伍'] || 0, unit: '支', n: 0 },
+            { k: '抢险人员', v: res['抢险人员'] || 0, unit: '人', n: 0 },
+            { k: '发电车', v: res['发电车'] || 0, unit: '台', n: 0 },
+            { k: '防汛沙袋', v: (res['防汛物资'] || 0) / 1000, unit: '千袋', n: 1 },
+            ...(o.rainPumps || []).map(x => ({ k: `雨水泵站·${PUMP_ST[x.k] || x.k}`, v: x.n, unit: `座 / ${fmt(x.v, 0)}m³/h`, n: 0, color: x.k === 'fault' ? 'var(--hud-danger)' : undefined })),
+          ]} />}
+        </HudPanel>
+        <HudPanel title="积水预警" icon="alert" ext={<span>{modeTxt}</span>} flex={1}>
+          {selPt && <div style={{ flex: 'none', marginBottom: 8 }}>
+            <div className="drh-pop-h" style={{ marginBottom: 6 }}><span>{selPt.name}</span><span className="drh-x" onClick={() => setSelPt(null)} title="关闭"><Icon n="x" s={14} /></span></div>
+            <HudKv cols={3} items={[
+              { k: '当前积水', v: depthOf[selPt.id], unit: 'cm', n: 1, color: DEPTH_COLOR[depthLevel(depthOf[selPt.id] || 0)] },
+              { k: '7日最大', v: selPt.max7d, unit: 'cm', n: 1 }, { k: '历史最大', v: selPt.histMax, unit: 'cm', n: 0 },
+              { k: '关联泵站', v: selPt.pumpName || '--' }, { k: '不透水率', v: selPt.imperv != null ? selPt.imperv * 100 : null, unit: '%', n: 0 },
+            ]} />
+          </div>}
+          <div className="drh-scroll">
+            <HudAlertList items={alertItems} onItem={a => { setSelPt(a.p); map?.setView([a.p.lat, a.p.lng], 14) }} empty="当前视图无积水超 15cm 的易涝点" />
+            {o?.levelOver?.length > 0 && <div className="drh-hint" style={{ marginTop: 6 }}>另有 {o.levelOver.length} 个检查井液位超限（实时）</div>}
+          </div>
+          <HudDeepLink to="/biz/work/alarms">预警处置 · 去业务系统办理</HudDeepLink>
+        </HudPanel>
+      </div>
     </div>
   </div>
 }
