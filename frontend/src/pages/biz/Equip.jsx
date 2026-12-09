@@ -5,8 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Select, PlantSelect, Search, fmtN, fmtT, light,
-} from './kit'
+  Input, Select, PlantSelect, Search, fmtN, fmtT, light, BizIcon } from './kit'
 
 export default function Equip({ sub }) {
   if (sub === 'spares') return <Spares />
@@ -324,7 +323,7 @@ function Records({ onChanged }) {
         { k: 'status', t: '结果', r: r => recTag(r.status) },
         { k: 'findings', t: '发现问题', r: r => r.findings || '--' },
         { k: 'wo', t: '工单', r: r => r.workOrderId
-          ? <a onClick={() => nav(`/biz/order/workorders?id=${r.workOrderId}`)}>已转工单 ›</a>
+          ? <a onClick={() => nav(`/biz/order/workorders?id=${r.workOrderId}`)}>已转工单<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>
           : r.status === 'abnormal' && can('equip.inspect.towo') ? <Btn sm kind="link" disabled={busy} onClick={() => toWO(r)}>转工单</Btn> : '--' },
       ]} />
       <Pager page={page} size={20} total={d.total} onChange={setPage} />

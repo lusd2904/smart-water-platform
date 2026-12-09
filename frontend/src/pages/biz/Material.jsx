@@ -2,8 +2,7 @@
 import React, { useEffect, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, askText, fmtN, fmtT,
-} from './kit'
+  Input, Area, Select, PlantSelect, Search, askText, fmtN, fmtT, BizIcon, Stars } from './kit'
 
 export default function Material({ sub }) {
   if (sub === 'txns') return <Txns />
@@ -198,7 +197,7 @@ function PurchaseDetail({ id, onClose, onChanged }) {
     {!d ? <Loading st={st} /> : <>
       {p.status !== 'rejected' && <div className="biz-steps">{steps.map(([n, ok], i) => {
         const cur = !ok && (i === 0 || steps[i - 1][1])
-        return <div key={n} className={'biz-step' + (ok ? ' biz-done' : cur ? ' biz-cur' : '')}><div className="biz-step-dot">{ok ? '✓' : i + 1}</div>{n}</div>
+        return <div key={n} className={'biz-step' + (ok ? ' biz-done' : cur ? ' biz-cur' : '')}><div className="biz-step-dot">{ok ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n}</div>
       })}</div>}
       {p.status === 'rejected' && <div className="biz-alert biz-err">该申请已被驳回。</div>}
       <dl className="biz-desc">
@@ -286,7 +285,7 @@ function Suppliers() {
   </>}>
     {!st.data ? <Loading st={st} /> : <Table rows={st.data} columns={[
       { k: 'name', t: '名称' }, { k: 'category', t: '类别' }, { k: 'contact', t: '联系人' }, { k: 'phone', t: '电话' }, { k: 'address', t: '地址' },
-      { k: 'rating', t: '评级', r: s => <span style={{ color: '#faad14' }}>{'★'.repeat(s.rating || 0)}<span style={{ color: '#d9d9d9' }}>{'★'.repeat(5 - (s.rating || 0))}</span></span> },
+      { k: 'rating', t: '评级', r: s => <Stars n={s.rating || 0} /> },
       { k: 'status', t: '状态', r: s => s.status === 'active' ? <Tag c="green">合作中</Tag> : <Tag c="gray">已停用</Tag> },
       { k: 'orgName', t: '维护组织' },
       { k: 'op', t: '操作', r: s => editable && s.writable && <Btn sm kind="link" onClick={() => setEdit(s)}>编辑</Btn> },
@@ -308,7 +307,7 @@ function SupEdit({ s, onClose, onDone }) {
     <div className="biz-form">
       <Field label="名称" req full><Input {...b('name')} /></Field>
       <Field label="类别"><Select {...b('category')} options={supCats} /></Field>
-      <Field label="评级"><Select {...b('rating')} options={[5, 4, 3, 2, 1].map(n => ({ v: String(n), n: '★'.repeat(n) }))} /></Field>
+      <Field label="评级"><Select {...b('rating')} options={[5, 4, 3, 2, 1].map(n => ({ v: String(n), n: `${n} 星` }))} /></Field>
       <Field label="联系人"><Input {...b('contact')} /></Field>
       <Field label="电话"><Input {...b('phone')} /></Field>
       <Field label="地址" full><Input {...b('address')} /></Field>

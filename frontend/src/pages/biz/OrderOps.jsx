@@ -5,8 +5,7 @@
 import React, { useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Select, PlantSelect, Search,
-  askText, toast, fmtN, fmtT,
-} from './kit'
+  askText, toast, fmtN, fmtT, BizIcon } from './kit'
 
 const SIZE = 20
 const ts = t => { if (!t) return '--'; const d = new Date(t); return isNaN(d) || d.getFullYear() < 1971 ? '--' : fmtT(t) }
@@ -85,7 +84,7 @@ export function Leak() {
         <Pager page={page} size={SIZE} total={d.total} onChange={setPage} />
       </>}
     </Card>
-    <div className="biz-muted">漏损研判与发起工单在驾驶舱「供水 › 管网漏损」进行（夜间最小流量 AI 研判） <a href="/supply/leak">进入驾驶舱 ›</a></div>
+    <div className="biz-muted">漏损研判与发起工单在驾驶舱「供水 › 管网漏损」进行（夜间最小流量 AI 研判） <a href="/supply/leak">进入驾驶舱<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a></div>
     {sel && <Drawer title={`漏损工单 ${sel.code}`} onClose={() => setQs({ id: '' })} width={600}
       footer={ops(sel).length ? ops(sel).map(([to, n, , kd]) => <Btn key={to} kind={kd} disabled={busy} onClick={() => move(sel, to, n)}>{n}</Btn>) : null}>
       <dl className="biz-desc">
@@ -165,7 +164,7 @@ export function Dispatch() {
         <Pager page={page} size={SIZE} total={Math.min(d.total, 2000)} onChange={setPage} />
       </>}
     </Card>
-    <div className="biz-muted">指令由驾驶舱 AI 调度建议生成草稿：<a href="/supply/dispatch">供水调度 ›</a> <a href="/drainage/dispatch">排水一体化调度 ›</a>；台账最多翻到第 2000 条，更早的请按条件筛选。</div>
+    <div className="biz-muted">指令由驾驶舱 AI 调度建议生成草稿：<a href="/supply/dispatch">供水调度<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a> <a href="/drainage/dispatch">排水一体化调度<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>；台账最多翻到第 2000 条，更早的请按条件筛选。</div>
     {sel && <Drawer title={`调度指令 ${sel.code}`} onClose={() => setQs({ id: '' })} width={600}
       footer={ops(sel).length ? ops(sel).map(([to, n, , kd]) => <Btn key={to} kind={kd} disabled={busy} onClick={() => move(sel, to, n)}>{n}</Btn>) : null}>
       <dl className="biz-desc">

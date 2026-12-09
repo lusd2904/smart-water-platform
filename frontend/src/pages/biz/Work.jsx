@@ -1,8 +1,9 @@
 // 我的工作：工作台（待办 / 已办 / 我发起 + 预警与工单概览 + 消息摘要）、预警处置、工单看板、消息中心
 // T22-1：原驾驶舱「统一工作台」的预警研判处置、工单看板并入本组（biz/work/Alarms.jsx、biz/work/Board.jsx）
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Pager, Select, fmtT } from './kit'
+import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Pager, Select, fmtT, BizIcon, SlaBadge } from './kit'
+import { bizSub } from './menu'
 import Alarms from './work/Alarms'
 import Board from './work/Board'
 
@@ -32,73 +33,159 @@ export default function Work({ sub }) {
 const kv = x => Array.isArray(x) ? x.map(i => [i.k ?? i.kind, i.n ?? i.count]) : Object.entries(x || {})
 const cnt = (arr, k) => (arr || []).find(x => x.k === String(k))?.n || 0
 
-// 预警与工单概览（/work/stats）：点进预警处置、工单看板
-function Overview() {
-  const go = useNavigate()
-  const st = useLoad(() => biz.get('/work/stats'), [])
-  const d = st.data
-  return <div className="biz-stats">
-    <Stat k="未处理预警" v={d ? cnt(d.alarmByStatus, 'open') : null} unit="条" color="#dc2626" onClick={() => go('/biz/work/alarms?status=open')} />
-    <Stat k="AI 研判预警（未关闭）" v={d ? cnt(d.activeBySource, 'ai') : null} unit="条" color="#722ed1" onClick={() => go('/biz/work/alarms?status=active&source=ai')} />
-    <Stat k="工单 待确认 / 待接单" v={d ? `${cnt(d.woByStatus, 'draft')} / ${cnt(d.woByStatus, 'pending')}` : null} onClick={() => go('/biz/work/board')} />
-    <Stat k="工单 处理中 / 待审核" v={d ? `${cnt(d.woByStatus, 'processing')} / ${cnt(d.woByStatus, 'review')}` : null} onClick={() => go('/biz/work/board')} />
-    <Stat k="超时工单" v={d ? d.woOverdue : null} unit="单" color={d?.woOverdue ? '#dc2626' : undefined} onClick={() => go('/biz/order/workorders?overdue=1')} />
-  </div>
+// ---------------------------------------------------------------- T23 工作台（设计稿 02：欢迎条 → 4 KPI → 待办与预警处置中心 | 快捷办理 / 工单概览 / 最新消息）
+// 数据仍只来自 /work/home 与 /work/stats；sparkline 用接口返回事项的真实时间按天汇总（近 14 天），没有数据时不画。
+const KIND_IC = {
+  workorder: ['wrench', 'blue'], alarm: ['alert', 'red'], purchase: ['box', 'orange'], daily: ['clipboard', 'purple'], report: ['clipboard', 'purple'],
+  task: ['checkSq', 'green'], assess: ['users', 'orange'], system: ['settings', 'gray'], material: ['box', 'aqua'],
 }
+const TONE_BG = { blue: ['#eff6ff', '#1677ff'], red: ['#fef2f2', '#ef4444'], orange: ['#fffbeb', '#d97706'], purple: ['#f5f3ff', '#7c3aed'], green: ['#ecfdf5', '#10b981'], gray: ['#f1f5f9', '#64748b'], aqua: ['#ecfeff', '#0891b2'] }
+const KindIcon = ({ k }) => { const [ic, t] = KIND_IC[k] || ['file', 'gray']; const [bg, fg] = TONE_BG[t]; return <span className="biz-todo-kind" style={{ background: bg, color: fg }} title={kindName[k] || k}><BizIcon n={ic} s={18} /></span> }
+
+// 近 n 天按天计数（真实事项时间），全 0 时返回 null（不画）
+function byDay(items, pick, n = 14) {
+  const day0 = new Date(); day0.setHours(0, 0, 0, 0)
+  const out = Array(n).fill(0)
+  ;(items || []).forEach(x => {
+    const t = new Date(pick(x)); if (isNaN(t)) return
+    t.setHours(0, 0, 0, 0)
+    const i = n - 1 - Math.round((day0 - t) / 86400000)
+    if (i >= 0 && i < n) out[i]++
+  })
+  return out.some(Boolean) ? out : null
+}
+const hello = () => { const h = new Date().getHours(); return h < 6 ? '夜深了' : h < 11 ? '早上好' : h < 13 ? '中午好' : h < 18 ? '下午好' : '晚上好' }
+const WEEK = '日一二三四五六'
+
+// 常用快捷办理：只列当前角色有菜单权限的真实子页
+const QUICK = [
+  ['report', 'lab', 'flask', '化验录入', 'aqua'], ['report', 'daily', 'clipboard', '运行日报', 'blue'], ['order', 'leak', 'drop', '漏损工单', 'blue'],
+  ['safety', 'hazards', 'alert', '隐患上报', 'red'], ['equip', 'ledger', 'cpu', '设备台账', 'purple'], ['data', 'quality', 'db', '数据质量', 'green'],
+]
 
 function Home() {
   const go = useNavigate()
+  const { me, menu } = useBiz()
   const [qs, setQs] = useQS()
-  const tab = qs('tab') || 'todo'
+  const tab = qs('tab') || 'todo', kind = qs('kind')
+  const [kw, setKw] = useState('')
   const st = useLoad(() => biz.get('/work/home'), [])
-  const d = st.data
+  const stats = useLoad(() => biz.get('/work/stats'), [])
+  const d = st.data, s = stats.data
+  const sparks = useMemo(() => d && {
+    todo: byDay(d.todo, x => x.time), done: byDay(d.done, x => x.time),
+    alarm: byDay((d.todo || []).filter(x => x.kind === 'alarm'), x => x.time), msg: byDay(d.messages, x => x.createdAt),
+  }, [d])
   if (!d) return <Loading st={st} />
   const c = d.counts || {}
-  const list = d[tab] || []
+  const todo = d.todo || []
+  const overdueN = todo.filter(x => x.overdue).length, urgentN = todo.filter(x => x.level === 1).length
+  const src = tab === 'alarm' ? todo.filter(x => x.kind === 'alarm') : d[tab] || []
+  const k = kw.trim().toLowerCase()
+  const list = src.filter(x => (!kind || x.kind === kind) && (!k || `${x.title} ${x.sub || ''} ${x.status || ''}`.toLowerCase().includes(k)))
+  const kinds = kv(d.todoByKind).filter(([, n]) => n)
   const read = async m => {
     if (!m.readAt) { await biz.post(`/work/messages/${m.id}/read`).catch(() => {}); window.dispatchEvent(new Event('biz-msg-changed')) }
     if (m.link) go(m.link); else st.reload()
   }
+  const quick = QUICK.filter(([g, sub]) => menu(g) && bizSub(g, sub))
+  const name = me?.user?.name || me?.user?.username || ''
+  const now = new Date()
+  const isTodo = tab === 'todo' || tab === 'alarm'
   return <>
-    <div className="biz-stats">
-      <Stat k="我的待办" v={c.todo} color="#1677ff" onClick={() => setQs({ tab: 'todo' })} />
-      <Stat k="我的已办（近 30 天）" v={c.done} onClick={() => setQs({ tab: 'done' })} />
-      <Stat k="我发起的" v={c.mine} onClick={() => setQs({ tab: 'mine' })} />
-      <Stat k="未读消息" v={c.unread} color={c.unread ? '#dc2626' : undefined} onClick={() => go('/biz/work/messages?unread=1')} />
+    <div className="biz-greet">
+      <div>
+        <h2 className="biz-greet-t">{hello()}，{name}</h2>
+        <div className="biz-greet-s">{now.getMonth() + 1} 月 {now.getDate()} 日 星期{WEEK[now.getDay()]} · 当前有 <b className="biz-blue">{c.todo || 0}</b> 项待办
+          {overdueN > 0 && <>，其中 <b>{overdueN}</b> 项已超时</>}{c.unread > 0 && <>，<b className="biz-blue">{c.unread}</b> 条未读消息</>}</div>
+      </div>
+      <div className="biz-greet-ops">
+        <Btn icon="refresh" onClick={() => { st.reload(); stats.reload() }}>刷新</Btn>
+        {menu('report') && bizSub('report', 'daily') && <Btn icon="clipboard" onClick={() => go('/biz/report/daily')}>运行日报录入</Btn>}
+        {menu('order') && <Btn kind="pri" onClick={() => go('/biz/order/workorders')}>+ 新建工单</Btn>}
+      </div>
     </div>
-    <Overview />
-    <div className="biz-grid3">
-      <Card flush title="事项" ext={<>{kv(d.todoByKind).filter(([, n]) => n).map(([k, n]) => <span key={k}><KindTag k={k} /> {n}</span>)}
-        <Btn sm onClick={st.reload}>刷新</Btn></>}>
-        <div style={{ padding: '0 16px' }}>
-          <Tabs value={tab} onChange={t => setQs({ tab: t })} items={[{ k: 'todo', n: '待办', c: c.todo }, { k: 'done', n: '已办' }, { k: 'mine', n: '我发起' }]} />
+
+    <div className="biz-kpis">
+      <Stat k="我的待办" v={c.todo} icon="calendar" tone="blue" spark={sparks.todo} onClick={() => setQs({ tab: 'todo', kind: '' })}
+        sub={overdueN || urgentN ? `超时 ${overdueN} · 紧急 ${urgentN}` : '暂无超时事项'} />
+      <Stat k="待处置预警" v={s ? cnt(s.alarmByStatus, 'open') : null} unit="条" icon="alert" tone="red" color={s && cnt(s.alarmByStatus, 'open') ? '#dc2626' : undefined}
+        spark={sparks.alarm} onClick={() => go('/biz/work/alarms?status=open')} sub={s ? `AI 研判未关闭 ${cnt(s.activeBySource, 'ai')} 条` : '加载中…'} />
+      <Stat k="近 30 天已办" v={c.done} icon="checkSq" tone="green" spark={sparks.done} onClick={() => setQs({ tab: 'done', kind: '' })} sub={`我发起的 ${c.mine || 0} 项`} />
+      <Stat k="未读消息" v={c.unread} icon="bell" tone="purple" spark={sparks.msg} color={c.unread ? '#7c3aed' : undefined}
+        onClick={() => go('/biz/work/messages?unread=1')} sub="点击进入消息中心" />
+    </div>
+
+    <div className="biz-work-grid">
+      <Card flush title="待办与预警处置中心" icon="checkSq" ext={<Tabs value={tab} onChange={t => setQs({ tab: t, kind: '' })} items={[
+        { k: 'todo', n: '全部待办', c: c.todo }, { k: 'alarm', n: '预警处置', c: todo.filter(x => x.kind === 'alarm').length },
+        { k: 'done', n: '已办' }, { k: 'mine', n: '我发起的', c: c.mine }]} />}>
+        <div className="biz-todo-bar">
+          {tab === 'todo' && <>
+            <button type="button" className={'biz-chip-f' + (!kind ? ' biz-on' : '')} onClick={() => setQs({ kind: '' })}>全部 <b>{c.todo || 0}</b></button>
+            {kinds.map(([kk, n]) => <button type="button" key={kk} className={'biz-chip-f' + (kind === kk ? ' biz-on' : '')}
+              onClick={() => setQs({ kind: kind === kk ? '' : kk })}>{kindName[kk] || kk} <b>{n}</b></button>)}
+          </>}
+          {tab !== 'todo' && <span className="biz-muted" style={{ fontSize: 13 }}>共 {src.length} 项</span>}
+          <span className="biz-sp" />
+          <span className="biz-search"><BizIcon n="search" s={14} />
+            <input className="biz-in" style={{ width: 200, height: 30 }} placeholder="筛选标题 / 内容" value={kw} onChange={e => setKw(e.target.value)} /></span>
+          {menu('order') && <Btn sm kind="soft" icon="grid" onClick={() => go('/biz/work/board')}>工单看板</Btn>}
         </div>
-        {!list.length && <Empty text={tab === 'todo' ? '暂无待办，干得漂亮' : '暂无记录'} />}
-        {list.map(it => <div className="biz-list-item" key={it.kind + it.id}>
-          <KindTag k={it.kind} />
-          <div className="biz-li-main">
-            <div className="biz-li-title" onClick={() => it.link && go(it.link)}>
-              {it.overdue && <Tag c="red">超时</Tag>} {it.level === 1 && <Tag c="red">紧急</Tag>} {it.title}</div>
-            <div className="biz-li-sub">{it.sub}</div>
+        {!list.length && <Empty text={kw || kind ? '没有符合筛选条件的事项' : isTodo ? '暂无待办，干得漂亮' : '暂无记录'} icon={isTodo ? 'checkCircle' : 'inbox'} />}
+        {list.map(it => <div className="biz-todo-item" key={it.kind + it.id}>
+          <KindIcon k={it.kind} />
+          <div className="biz-todo-main" onClick={() => it.link && go(it.link)}>
+            <div className="biz-todo-t"><span>{it.title}</span>
+              {it.overdue && <Tag c="red">超时</Tag>}{it.level === 1 && <Tag c="red" dot>紧急</Tag>}</div>
+            <div className="biz-todo-s"><Tag c={kindColor[it.kind] || 'gray'}>{kindName[it.kind] || it.kind}</Tag> {it.status && <>{it.status} · </>}{it.sub}</div>
           </div>
-          <div className="biz-li-side">
-            <span>{it.status}</span><span>{fmtT(it.time)}</span>
-            {it.kind === 'alarm' && tab === 'todo' ? <AlarmActs a={it} onDone={st.reload} />
-              : it.link && <Btn sm kind={tab === 'todo' ? 'pri' : undefined} onClick={() => go(it.link)}>{tab === 'todo' ? (it.action || '去办理') : '查看'}</Btn>}
-          </div>
-        </div>)}
-      </Card>
-      <Card flush title="最新消息" ext={<a onClick={() => go('/biz/work/messages')}>全部 ›</a>}>
-        {!(d.messages || []).length && <Empty text="暂无消息" />}
-        {(d.messages || []).map(m => <div className="biz-list-item" key={m.id}>
-          <div className="biz-li-main">
-            <div className="biz-li-title" onClick={() => read(m)}>{!m.readAt && <span className="biz-dot" />}{m.title}</div>
-            <div className="biz-li-sub">{m.sender} · {fmtT(m.createdAt)}</div>
+          <div className="biz-todo-side">
+            {isTodo && it.kind === 'task' ? <SlaBadge dueAt={it.time} overdue={it.overdue} />
+              : isTodo && it.overdue ? <SlaBadge overdue />
+                : <span className="biz-todo-time">{fmtT(it.time)}</span>}
+            {it.kind === 'alarm' && isTodo ? <AlarmActs a={it} onDone={() => { st.reload(); stats.reload() }} />
+              : it.link && <Btn sm kind={isTodo ? 'pri' : undefined} onClick={() => go(it.link)}>{isTodo ? (it.action || '去办理') : '查看'}</Btn>}
           </div>
         </div>)}
       </Card>
+
+      <div>
+        {quick.length > 0 && <Card title="常用快捷办理" icon="zap">
+          <div className="biz-quick">{quick.map(([g, sub, ic, n, t]) => {
+            const [bg, fg] = TONE_BG[t]
+            return <div key={g + sub} className="biz-quick-it" onClick={() => go(`/biz/${g}/${sub}`)}>
+              <span className="biz-quick-ic" style={{ background: bg, color: fg }}><BizIcon n={ic} s={20} /></span>{n}</div>
+          })}</div>
+        </Card>}
+        {menu('order') && <Card title="工单概览" icon="wrench" ext={<Btn sm kind="link" onClick={() => go('/biz/work/board')}>看板 ›</Btn>}>
+          {!s ? <Loading st={stats} /> : <div className="biz-quick">
+            {[['draft', '待确认'], ['pending', '待接单'], ['processing', '处理中'], ['review', '待审核']].map(([kk, n]) =>
+              <WoMini key={kk} n={n} v={cnt(s.woByStatus, kk)} onClick={() => go('/biz/work/board')} />)}
+            <WoMini n="超时工单" v={s.woOverdue} over onClick={() => go('/biz/order/workorders?overdue=1')} />
+            <WoMini n="AI 研判预警" v={cnt(s.activeBySource, 'ai')} ai onClick={() => go('/biz/work/alarms?status=active&source=ai')} />
+          </div>}
+        </Card>}
+        <Card flush title="最新消息与通知" icon="bell" ext={<Btn sm kind="link" onClick={() => go('/biz/work/messages')}>全部 ›</Btn>}>
+          {!(d.messages || []).length && <Empty text="暂无消息" icon="bell" />}
+          {(d.messages || []).slice(0, 8).map(m => <div className={'biz-msg-item' + (m.readAt ? '' : ' biz-unread')} key={m.id} onClick={() => read(m)}>
+            <i className="biz-msg-dot" />
+            <div className="biz-msg-main">
+              <div className="biz-msg-t">{m.kind && <Tag c={kindColor[m.kind] || 'gray'}>{kindName[m.kind] || m.kind}</Tag>}<span>{m.title}</span></div>
+              <div className="biz-msg-s">{m.sender || '系统'}</div>
+            </div>
+            <span className="biz-msg-time">{fmtT(m.createdAt).slice(5)}</span>
+          </div>)}
+        </Card>
+      </div>
     </div>
   </>
+}
+
+function WoMini({ n, v, over, ai, onClick }) {
+  const color = over && v ? '#dc2626' : ai && v ? '#7c3aed' : undefined
+  return <div className="biz-quick-it" style={{ height: 72, gap: 2 }} onClick={onClick}>
+    <span style={{ font: '700 22px/1.2 var(--biz-num-font)', color }}>{v ?? '--'}</span><span className="biz-muted" style={{ fontSize: 12 }}>{n}</span></div>
 }
 
 function Messages() {

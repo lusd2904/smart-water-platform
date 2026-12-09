@@ -5,8 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, Search, Check, askText, toast, fmtN, fmtT, light,
-} from './kit'
+  Input, Area, Select, Search, Check, askText, toast, fmtN, fmtT, light, BizIcon, Stars } from './kit'
 
 export default function Public({ sub }) {
   if (sub === 'disclose') return <Disclose />
@@ -132,7 +131,7 @@ function AppealDetail({ id, meta, onClose, onChanged }) {
     {!a ? <Loading st={st} /> : <>
       <div className="biz-steps">
         {steps.map(([n, t], i) => <div key={n} className={'biz-step' + (ts(t) !== '--' ? ' biz-done' : i === cur ? ' biz-cur' : '')}>
-          <div className="biz-step-dot">{ts(t) !== '--' ? '✓' : i + 1}</div>{n}<div className="biz-muted" style={{ fontSize: 12 }}>{ts(t)}</div></div>)}
+          <div className="biz-step-dot">{ts(t) !== '--' ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n}<div className="biz-muted" style={{ fontSize: 12 }}>{ts(t)}</div></div>)}
       </div>
       <dl className="biz-desc">
         <div><dt>状态</dt><dd><STag map={APPEAL_ST} s={a.status} /> {a.urgent && <Tag c="red">紧急</Tag>} {a.overdue && <Tag c="red">{a.handledAt && ts(a.handledAt) !== '--' ? '超时处置' : '已超时'}</Tag>}</dd></div>
@@ -145,9 +144,9 @@ function AppealDetail({ id, meta, onClose, onChanged }) {
         <div className="biz-full"><dt>问题位置</dt><dd>{a.location}</dd></div>
         <div className="biz-full"><dt>诉求内容</dt><dd>{a.content}</dd></div>
         <div className="biz-full"><dt>关联工单</dt><dd>{a.woCode ? <>{a.woCode} {a.woStatus && <Tag c="blue">{a.woStatus}</Tag>} {a.woAssignee}
-          {' '}<a href={`/biz/order/workorders?kw=${encodeURIComponent(a.woCode)}`}>在工单中心查看 ›</a></> : '--'}</dd></div>
+          {' '}<a href={`/biz/order/workorders?kw=${encodeURIComponent(a.woCode)}`}>在工单中心查看<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a></> : '--'}</dd></div>
         {a.feedback && <div className="biz-full"><dt>处置结果</dt><dd>{a.feedback}</dd></div>}
-        {a.status === 'visited' && <div className="biz-full"><dt>回访</dt><dd>{'★'.repeat(a.satisfaction || 0)}{'☆'.repeat(5 - (a.satisfaction || 0))} {a.visitNote}</dd></div>}
+        {a.status === 'visited' && <div className="biz-full"><dt>回访</dt><dd><Stars n={a.satisfaction || 0} /> {a.visitNote}</dd></div>}
       </dl>
       {!footer?.props?.children?.some?.(Boolean) && a.status !== 'visited' && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
     </>}
@@ -215,7 +214,7 @@ function AppealVisit({ a, onClose, onDone }) {
   return <Modal title={`回访 · ${a.code}`} width={520} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={ok}>登记回访</Btn></>}>
     <div className="biz-alert">处置结果：{a.feedback}</div>
     <div className="biz-form biz-one">
-      <Field label="满意度" req><Select value={score} onChange={setScore} options={[5, 4, 3, 2, 1].map(i => ({ v: String(i), n: `${'★'.repeat(i)}${'☆'.repeat(5 - i)}  ${i} 分` }))} /></Field>
+      <Field label="满意度" req><Select value={score} onChange={setScore} options={[5, 4, 3, 2, 1].map(i => ({ v: String(i), n: `${i} 分` }))} /></Field>
       <Field label="回访记录" hint={`${len(note.trim())} / 200 字`}><Area value={note} onChange={setNote} maxLength={220} placeholder={`电话回访 ${a.phone}`} /></Field>
     </div>
   </Modal>

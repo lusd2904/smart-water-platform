@@ -5,13 +5,13 @@ import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../../components/ui'
 import { biz, useLoad, useQS, useAct, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area,
-  askText, fmtT, fmtN, prioName, woStatusColor, light } from '../kit'
+  askText, fmtT, fmtN, prioName, woStatusColor, light, BizIcon } from '../kit'
 import './work.css'
 
 const SRC = { ai: ['AI', 'blue'], rule: ['规则', 'orange'], video: ['视频', 'green'] }
 const LVL = { 1: ['紧急', 'red'], 2: ['重要', 'orange'], 3: ['一般', 'gray'] }
 const AST = { open: ['未处理', 'red'], ack: ['已确认', 'orange'], closed: ['已关闭', 'gray'] }
-const EV = { metric: ['指标数据', '📈'], model: ['AI 模型', '🧠'], doc: ['规程知识', '📘'], rule: ['规则引擎', '⚙'], video: ['视觉算法', '🎥'] }
+const EV = { metric: ['指标数据', 'chart'], model: ['AI 模型', 'bot'], doc: ['规程知识', 'book'], rule: ['规则引擎', 'settings'], video: ['视觉算法', 'video'] }
 const STATUS_OPTS = [['open', '未处理'], ['ack', '已确认跟踪中'], ['active', '未关闭（全部）'], ['closed', '已关闭'], ['all', '全部状态']]
 const WO_TYPES = ['维修', '巡检', '保养', '工艺调整', '安全', '养护', '溯源排查']
 
@@ -124,10 +124,10 @@ const sparkOpt = e => light({
 })
 
 function EvCard({ e, i }) {
-  const [t, ic] = EV[e.type] || [e.type, '◆']
+  const [t, ic] = EV[e.type] || [e.type, 'file']
   const title = (e.type === 'metric' || e.type === 'model') && e.name ? `${e.name}（${e.ref}）` : e.ref
   return <div className="bw-ev-c">
-    <div className="bw-ev-ty"><span className="bw-ev-i">{String(i).padStart(2, '0')}</span>{ic} {t}</div>
+    <div className="bw-ev-ty"><span className="bw-ev-i">{String(i).padStart(2, '0')}</span><BizIcon n={ic} s={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />{t}</div>
     <div className="bw-ev-rf">{title}</div>
     {e.detail && <div className="biz-muted" style={{ fontSize: 12 }}>{e.detail}</div>}
     {e.desc && <div className="bw-ev-ds">{e.desc}</div>}

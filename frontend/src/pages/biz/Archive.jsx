@@ -107,7 +107,7 @@ function Household() {
           { k: 'daysLeft', t: '状态', w: 110, r: h => <DaysLeft d={h.daysLeft} /> },
         ]} />}
       </Card>
-      <Card title="许可证到期分布" ext={<span className="biz-muted"><span style={{ color: '#dc2626' }}>■</span> 已过期月份 <span style={{ color: '#d97706' }}>■</span> 集中到期</span>}>
+      <Card title="许可证到期分布" ext={<span className="biz-muted"><i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#dc2626', verticalAlign: '-1px' }} /> 已过期月份 <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#d97706', verticalAlign: '-1px', marginLeft: 8 }} /> 集中到期</span>}>
         {expO ? <div style={{ height: 280 }}><Chart option={expO} /></div> : <Loading st={stats} />}
       </Card>
     </div>
