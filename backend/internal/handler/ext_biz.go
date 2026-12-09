@@ -753,7 +753,7 @@ func (h *H) bizWorkHome(c *gin.Context) {
 		q.Order("level, created_at desc").Limit(30).Find(&als)
 		for _, a := range als {
 			todo = append(todo, bizWorkItem{Kind: "alarm", ID: a.ID, Title: a.Title, Sub: names[a.PlantID] + " · " + a.Category, Status: "未确认",
-				Action: "确认预警", Level: a.Level, Time: a.CreatedAt, Link: "/biz/work?tab=todo"})
+				Action: "确认预警", Level: a.Level, Time: a.CreatedAt, Link: fmt.Sprintf("/biz/work/alarms?status=all&id=%d", a.ID)})
 		}
 	}
 	// 待办：采购审批
@@ -1240,14 +1240,14 @@ func (h *H) bizSeedCommon() {
 			}
 			pick := func() string { return ps[r.Intn(len(ps))].ShortName }
 			tpl := []struct{ kind, title, content, link, sender string }{
-				{"alarm", pick() + " 出水总磷接近限值", "在线仪表 TP 0.27 mg/L（限值 0.3），已持续 40 分钟，请关注除磷剂投加。", "/biz/work?tab=todo", "预警中心"},
+				{"alarm", pick() + " 出水总磷接近限值", "在线仪表 TP 0.27 mg/L（限值 0.3），已持续 40 分钟，请关注除磷剂投加。", "/biz/work/alarms", "预警中心"},
 				{"workorder", pick() + " 2# 鼓风机振动偏高工单待审核", "处理人已提交处理结果：更换进风过滤棉、紧固底座螺栓，振动降至 2.1 mm/s。", "/biz/order/workorders", "工单中心"},
 				{"task", "今日周期任务已生成", "今日共生成化验采样、巡检、加药核查等周期任务，请按时完成。", "/biz/order/tasks", "任务中心"},
 				{"approve", pick() + " PAC 采购申请待审批", "聚合氯化铝 30 t，金额约 7.2 万元，申请人：设备物资员。", "/biz/material/purchase", "采购管理"},
 				{"report", pick() + " 昨日运行日报已提交", "处理水量、电耗、药耗已填报，请审核。", "/biz/report/daily", "运行填报"},
 				{"system", "业务办理端上线通知", "PC 业务办理端已上线：化验录入、运行日报、巡检、工单、物资、考核等业务可在线办理。", "/biz/work", "系统管理员"},
 				{"workorder", pick() + " 格栅机耙齿断裂工单已督办", "集团调度中心督办：请于今日 18:00 前完成处理并反馈。", "/biz/order/workorders", "集团调度中心"},
-				{"alarm", pick() + " 生物池 DO 偏低", "2# 生物池好氧段 DO 0.8 mg/L，低于控制下限 1.5 mg/L。", "/biz/work?tab=todo", "预警中心"},
+				{"alarm", pick() + " 生物池 DO 偏低", "2# 生物池好氧段 DO 0.8 mg/L，低于控制下限 1.5 mg/L。", "/biz/work/alarms", "预警中心"},
 				{"task", pick() + " 有 2 项任务已超时", "“二沉池出水堰清洁”“加药间安全检查”已超过完成时限。", "/biz/order/tasks", "任务中心"},
 				{"approve", pick() + " 化验试剂采购已审批通过", "区域审批通过，进入采购执行。", "/biz/material/purchase", "采购管理"},
 				{"system", "密码安全提醒", "为保障账号安全，请定期修改登录密码，勿与他人共用账号。", "/biz/work/messages", "系统管理员"},

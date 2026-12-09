@@ -121,7 +121,7 @@ function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
     if (!q.plantIds || q.plantIds.length >= plants.length) delete q.plantIds // 未指定厂站则按运行时视角
     try {
       const t = await api.reportSave({ name, prompt: m.q, dsl: JSON.stringify(q) })
-      setSaved({ ok: true, text: `已保存为报表模板「${t.name}」，可在“智能报表”中运行` }); setSaving(false)
+      setSaved({ ok: true, text: `已保存为报表模板「${t.name}」，可在「业务系统 › 基础配置 › AI 智能报表」中运行` }); setSaving(false)
     } catch (e) { setSaved({ ok: false, text: '保存失败：' + e.message }) }
   }
   return <div className={'bub ai ans' + (active ? ' act' : '') + (m.denied ? ' deny' : '')} onClick={onSelect}>
