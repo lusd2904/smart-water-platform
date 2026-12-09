@@ -1,0 +1,61 @@
+/* T23 排水驾驶舱：仅页面布局（A 全屏舞台浮层定位 / C 面板网格）。
+   视觉一律复用 styles/hud-tokens.css 的 .hud-* 类，这里不再自造 KPI / 分段 / AI 卡样式。 */
+
+/* ===== A 范式：地图铺满 1920×1080 舞台 ===== */
+.drh-bg{position:absolute;inset:0}
+.drh-bg.dr-map{background:transparent}
+.drh-bg.dr-map::after{display:none} /* 去掉旧 .dr-map 的 inset 内发光 */
+/* 缩放控件让开右侧浮层列：.page 右边距 28 + 列宽 410 + 间距 14 */
+.drh-bg .leaflet-bottom.leaflet-right{right:452px;bottom:84px}
+
+/* 中部区域（左右 410 列之间，间距 14） */
+.drh-mid{position:absolute;left:424px;right:424px;top:0;display:flex;flex-direction:column;gap:12px;pointer-events:none}
+.drh-mid>*{pointer-events:auto}
+.drh-mid>.drh-row{pointer-events:none}
+.drh-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.drh-row>*{pointer-events:auto}
+/* 中下部留给全局 AI 提问条（540px 宽、bottom 18），浮层贴左下/右下并抬高 */
+.drh-bl{position:absolute;left:424px;bottom:64px;pointer-events:auto}
+.drh-br{position:absolute;right:424px;bottom:64px;pointer-events:auto}
+.drh-pop{right:424px;bottom:64px;max-height:calc(100% - 300px);overflow:auto;pointer-events:auto;display:flex;flex-direction:column;gap:10px}
+.drh-pop-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:600;color:var(--hud-t1)}
+.drh-x{cursor:pointer;color:var(--hud-t3);display:inline-flex}
+.drh-x:hover{color:var(--hud-t1)}
+
+/* 浮动图例 / 图层开关（玻璃小卡，12px 圆角、1px 细边、无发光） */
+.drh-float{background:var(--hud-glass);border:1px solid var(--hud-border);border-radius:12px;backdrop-filter:blur(16px);
+  padding:8px 12px;font-size:12px;color:var(--hud-t2);display:flex;flex-direction:column;gap:6px;min-width:0}
+.drh-float .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.drh-lg{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.drh-lg i{display:inline-block;width:16px;height:4px;border-radius:2px}
+.drh-lg i.dot{width:9px;height:9px;border-radius:50%}
+.drh-chk{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
+.drh-chk input{accent-color:var(--hud-primary)}
+
+/* 面板内布局辅助 */
+.drh-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;margin-bottom:10px}
+.drh-sp{flex:1}
+.drh-hint{font-size:12px;color:var(--hud-t3);line-height:1.6}
+.drh-split{display:grid;gap:12px;min-height:0}
+.drh-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:none;margin-top:8px;font-size:12px;color:var(--hud-t3)}
+.drh-scroll{flex:1;min-height:0;overflow:auto}
+.drh-ipt{height:28px;padding:0 10px;border-radius:7px;background:rgba(6,16,32,.65);border:1px solid var(--hud-border);color:var(--hud-t1);font-size:12px;outline:none;width:170px}
+.drh-ipt:focus{border-color:var(--hud-border-hi)}
+
+/* ===== C 范式：顶部 KPI + 面板网格，整页不滚动 ===== */
+.drh-c{display:flex;flex-direction:column;gap:14px;height:100%;min-height:0}
+.drh-grid{display:grid;gap:14px;flex:1;min-height:0}
+.drh-col{display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0}
+.drh-col>*{min-height:0}
+.drh-mapwrap{position:relative;flex:1;min-height:0;border-radius:0 0 12px 12px;overflow:hidden}
+.drh-mapwrap .dr-map{background:transparent}
+.drh-mapwrap .dr-map::after{display:none}
+.drh-ovl{position:absolute;z-index:600}
+.drh-ovl.tl{left:10px;top:10px}.drh-ovl.tr{right:10px;top:10px}.drh-ovl.bc{left:10px;right:56px;bottom:10px}
+/* Flood：应急资源 SVG 图标（替代 .dr-resico 字符图标，无发光）、回放滑条 */
+.drh-resico{width:20px;height:20px;display:flex;align-items:center;justify-content:center;color:#021028;background:#2ee6a6;border:1px solid #fff;border-radius:6px}
+.drh-resico.sm{display:inline-flex;width:14px;height:14px;border-radius:4px;vertical-align:middle}
+.drh-range{flex:1;min-width:160px;accent-color:#3ff2ff}
+/* 旧 toast / 资源图标去发光、统一圆角 */
+.dr-toast,.dr-toast.err{box-shadow:none;border-radius:12px}
+.dr-resico{box-shadow:none}

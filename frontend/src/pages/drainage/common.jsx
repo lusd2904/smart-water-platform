@@ -1,7 +1,8 @@
 // 排水模块公共：地图底座、字典、图表 option 构造、时序曲线
 import React, { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
-import { Chart, Tag, fmt } from '../../components/ui'
+import { Chart, fmt } from '../../components/ui'
+import { HudTag as Tag, Icon } from '../../components/hud'
 import { api } from './api'
 import { TILE_URL } from '../../api'
 
@@ -48,6 +49,33 @@ export function MapBox({ mref, children, className = '' }) {
   return <div className={'dr-map ' + className}><div ref={mref} className="dr-map-in map-dark" />{children}</div>
 }
 
+// T23 A 范式：舞台底图（铺满 1920×1080，去掉旧 .dr-map 内发光；样式见 drainage-hud.css）
+export function StageMap({ mref, children }) {
+  return <MapBox mref={mref} className="drh-bg">{children}</MapBox>
+}
+
+// 舞台 fitBounds：只在中部可视区内取景（让开左右 410 浮层列、顶部 KPI 条和底部 AI 提问条）
+export function fitStage(map, pts, pad = 0.05) {
+  const ok = pts.filter(p => p && p[0] && p[1])
+  if (!map || !ok.length) return
+  map.fitBounds(L.latLngBounds(ok).pad(pad), { animate: false, paddingTopLeft: [470, 250], paddingBottomRight: [470, 110] })
+}
+
+// 分页（HUD 按钮 + 图标，替代旧 Pager）
+export function MiniPager({ page, size, total, onChange }) {
+  const pages = Math.max(1, Math.ceil((total || 0) / size))
+  return <div className="drh-pager"><span>共 <b className="num t-cyan">{fmt(total, 0)}</b> 条</span>
+    <button className="hud-btn ghost sm" disabled={page <= 1} onClick={() => onChange(page - 1)} title="上一页"><Icon n="chevLeft" s={13} /></button>
+    <span className="num">{page} / {pages}</span>
+    <button className="hud-btn ghost sm" disabled={page >= pages} onClick={() => onChange(page + 1)} title="下一页"><Icon n="chevRight" s={13} /></button></div>
+}
+
+// 后端 ai 结构 { conclusion, evidence, action, confidence(0–100), model } → HudAiCard props
+export const aiProps = ai => ai ? {
+  title: ai.model ? `AI 研判 · ${ai.model}` : 'AI 研判', conclusion: ai.conclusion, basis: ai.evidence,
+  conf: ai.confidence != null ? Math.max(ai.confidence, 1.01) : undefined, tips: ai.action ? [ai.action] : undefined,
+} : {}
+
 export const divIcon = (cls, size = 16) => L.divIcon({ className: '', html: `<div class="dr-ico ${cls}"></div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] })
 
 export function fitTo(map, pts, pad = 0.05) {
@@ -89,8 +117,8 @@ export function PointSeries({ points, hours = 72, empty = '无关联监测点' }
     return () => { alive = false }
     // eslint-disable-next-line
   }, [key, hours])
-  if (!points?.length) return <div className="empty">{empty}</div>
-  if (!data) return <div className="loading">加载中…</div>
+  if (!points?.length) return <div className="hud-empty">{empty}</div>
+  if (!data) return <div className="hud-skel" style={{ flex: 1, minHeight: 80 }} />
   const twoAxis = new Set(data.map(d => d.point.unit)).size > 1
   const units = [...new Set(data.map(d => d.point.unit))]
   const opt = {
@@ -107,7 +135,7 @@ export function PointSeries({ points, hours = 72, empty = '无关联监测点' }
       markLine: d.point.limit > 0 ? { silent: true, symbol: 'none', lineStyle: { color: '#ff4d4f', type: 'dashed' }, label: { color: '#ff4d4f', formatter: '限值 ' + d.point.limit }, data: [{ yAxis: d.point.limit }] } : undefined,
     })),
   }
-  if (!data.some(d => d.series.length)) return <div className="empty">近 {hours} 小时无数据</div>
+  if (!data.some(d => d.series.length)) return <div className="hud-empty">近 {hours} 小时无数据</div>
   return <Chart option={opt} />
 }
 
