@@ -1,39 +1,54 @@
 import React, { useEffect, useRef } from 'react'
-import L from 'leaflet'
-import { TILE_URL } from '../../api'
+import Map3D from '../../components/map3d/Map3D'
+import { useMap3D } from '../../components/map3d/useMap3D'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 
-// 厂站分布地图：Leaflet + 高德底图（theme.css 的 .map-dark 暗色滤镜）
+// 厂站分布地图：MapLibre 三维底座（Map3D）+ circle 点图层（T24-D 由 Leaflet 迁移）
 // items: [{ id, name, lat, lng, size(0-1), color, label, popup(html), onEnter }]
-// fitPad：全屏舞台下两侧浮层遮挡区域（Leaflet fitBounds 的 paddingTopLeft / paddingBottomRight）
+// fitPad：沿用 Leaflet 语义 { paddingTopLeft:[左,上], paddingBottomRight:[右,下] }，转换为 m.fitPoints 的 pad [上,右,下,左]
+// 厂名标签：底座没有字体 glyphs，不建 DOM marker，改为 hover 提示；点击弹出详情（沿用 items[].popup 与 onEnter）
+const padOf = p => p ? [p.paddingTopLeft?.[1] ?? 250, p.paddingBottomRight?.[0] ?? 470, p.paddingBottomRight?.[1] ?? 110, p.paddingTopLeft?.[0] ?? 470] : undefined
+
 export default function PlantMap({ items, height = '100%', fitPad }) {
-  const el = useRef(), map = useRef(), layer = useRef()
+  const m = useMap3D({ center: [120.65, 31.32], zoom: 10.5 })
+  const { map, ml, ready } = m
+  const itemsRef = useRef([]); itemsRef.current = items || []
+  const popRef = useRef(null)
+
+  // 图层与交互只建一次，之后只 setData
   useEffect(() => {
-    const m = L.map(el.current, { zoomControl: false, attributionControl: false, zoomSnap: .25 }).setView([31.32, 120.65], 10.5)
-    L.tileLayer(TILE_URL(), { maxZoom: 18 }).addTo(m)
-    L.control.zoom({ position: 'bottomright' }).addTo(m)
-    layer.current = L.layerGroup().addTo(m); map.current = m
-    return () => m.remove()
-  }, [])
-  useEffect(() => {
-    const m = map.current, g = layer.current
-    if (!m || !items) return
-    g.clearLayers()
-    const pts = items.filter(i => i.lat && i.lng)
-    pts.forEach(i => {
-      const r = 8 + (i.size || 0) * 10
-      L.circleMarker([i.lat, i.lng], { radius: r * 2.2, color: i.color, weight: 1, opacity: .35, fillColor: i.color, fillOpacity: .08, interactive: false }).addTo(g)
-      const icon = L.divIcon({ className: '', iconSize: [r * 2, r * 2], iconAnchor: [r, r],
-        html: `<div class="ck-pulse" style="width:${r * 2}px;height:${r * 2}px;color:${i.color};background:radial-gradient(circle,${i.color} 0 35%,${i.color}55 36% 100%);box-shadow:0 0 14px ${i.color}"></div>` })
-      const mk = L.marker([i.lat, i.lng], { icon }).addTo(g)
-      mk.bindTooltip(i.label || i.name, { permanent: true, direction: 'right', offset: [r + 2, 0], className: 'ck-lbl' })
-      if (i.popup) {
-        const div = document.createElement('div'); div.className = 'ck-pop'; div.innerHTML = i.popup
-        const btn = div.querySelector('[data-enter]'); if (btn && i.onEnter) btn.onclick = () => i.onEnter()
-        mk.bindPopup(div, { closeButton: false })
-      }
+    if (!ready || !map || !ml) return
+    // 光晕（原 r×2.2 圈）在下，实心圆点在上
+    addPointLayer(map, 'pm-halo', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'rh'], opacity: 0.1, strokeColor: ['get', 'color'], strokeWidth: 1 })
+    addPointLayer(map, 'pm-dot', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], opacity: 0.95, strokeColor: ['get', 'color'], strokeWidth: 2 })
+    const pop = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 16, className: 'ck-popup', maxWidth: '320px' })
+    popRef.current = pop
+    const off = bindInteraction(map, ml, ['pm-dot'], {
+      tip: f => pop.isOpen() ? null : `<b>${escapeHtml(f.properties.label)}</b>`,
+      onClick: f => {
+        const it = itemsRef.current.find(i => String(i.id) === String(f.properties.id))
+        if (!it || !it.popup) return
+        const div = document.createElement('div'); div.className = 'ck-pop'; div.innerHTML = it.popup
+        const btn = div.querySelector('[data-enter]'); if (btn && it.onEnter) btn.onclick = () => it.onEnter()
+        pop.setLngLat([it.lng, it.lat]).setDOMContent(div).addTo(map)
+      },
     })
-    if (pts.length > 1) m.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])).pad(.15), { maxZoom: 12, ...fitPad })
-    else if (pts.length === 1) m.setView([pts[0].lat, pts[0].lng], 13)
-  }, [items])
-  return <div className="ck-map-wrap" style={{ height }}><div ref={el} className="ck-map map-dark" /></div>
+    const away = e => { if (!map.queryRenderedFeatures(e.point, { layers: ['pm-dot'] }).length) pop.remove() }
+    map.on('click', away)
+    return () => { off(); map.off('click', away); pop.remove() }
+  }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !items) return
+    popRef.current?.remove()
+    const pts = items.filter(i => i.lat && i.lng)
+    const prop = i => { const r = 8 + (i.size || 0) * 10; return { id: i.id, color: i.color, label: i.label || i.name, r, rh: r * 2.2 } }
+    setData(map, 'pm-halo', fc(pts.map(i => pointFeature(i.lng, i.lat, prop(i)))))
+    setData(map, 'pm-dot', fc(pts.map(i => pointFeature(i.lng, i.lat, prop(i)))))
+    if (pts.length > 1) m.fitPoints(pts.map(i => [i.lng, i.lat]), { pad: padOf(fitPad), maxZoom: 12 })
+    else if (pts.length === 1) m.flyTo([pts[0].lng, pts[0].lat], 13)
+    // eslint-disable-next-line
+  }, [ready, map, items])
+
+  return <div className='ck-map-wrap' style={{ height }}><Map3D m={m} /></div>
 }
