@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Panel, Stat, Chart, DataTable, Drawer, Tag, statusTag, fmt } from '../../../components/ui'
 import { usePlants, PlantPicker, NoPlant, LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
@@ -6,33 +7,30 @@ import { w2api, tfmt, dfmt } from '../control/api'
 import '../shared/wwtp.css'
 import './safety.css'
 
-// 安全应急 /wwtp/safety：有毒气体监测、隐患排查治理、有限空间作业票、应急预案库、演练记录、视频 AI 事件（按当前厂）
+// 安全应急 /wwtp/safety：有毒气体监测、隐患态势、有限空间作业票、应急预案库、演练记录、视频 AI 事件（按当前厂）
+// T22-2：隐患流转、作业票审批、预案台账在业务系统 › 安全应急办理，驾驶舱只读并提供入口
 const LV = { normal: ['#2ee6a6', '正常'], warn: ['#ffc53d', '预警'], alarm: ['#ff4d4f', '报警'], offline: ['#6f8fae', '离线/检修'] }
 const HZ_TAG = { 待整改: 'red', 整改中: 'orange', 已整改: 'blue', 已验收: 'green' }
-const HZ_NEXT = { 待整改: '整改中', 整改中: '已整改', 已整改: '已验收' }
-const HZ_BTN = { 待整改: '开始整改', 整改中: '整改完成', 已整改: '验收' }
 const PM_TAG = { 作业中: 'orange', 待审批: 'yellow', 已关闭: 'gray' }
 const SRC = { video: '视频AI', rule: '规则', ai: 'AI' }
 
 export default function Safety() {
+  const go = useNavigate()
   const { plants, pid, setPid } = usePlants()
   const [d, setD] = useState(null)
   const [err, setErr] = useState(null)
-  const [tick, setTick] = useState(0)
   const [gasSel, setGasSel] = useState(null)
   const [gs, setGs] = useState(null)
   const [hzF, setHzF] = useState('open')
   const [plan, setPlan] = useState(null)
   const [rtab, setRtab] = useState('drill')
   const [ev, setEv] = useState(null)
-  const [toast, setToast] = useState(null)
 
   useEffect(() => {
     if (!pid) return
-    setErr(null); if (!tick) setD(null)
+    setErr(null); setD(null)
     w2api.safety(pid).then(x => { setD(x); setGasSel(s => x.gas.find(g => g.deviceId === s) ? s : x.gas[0]?.deviceId ?? null) }).catch(e => setErr(e.message))
-  }, [pid, tick])
-  useEffect(() => { setTick(0) }, [pid])
+  }, [pid])
   useEffect(() => {
     if (!pid) return
     setEv(null)
@@ -43,7 +41,6 @@ export default function Safety() {
     setGs(null)
     w2api.gasSeries(gasSel, 24).then(setGs).catch(() => setGs({ series: {} }))
   }, [gasSel])
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t) } }, [toast])
 
   const gasOpt = useMemo(() => {
     if (!gs?.series) return null
@@ -72,12 +69,10 @@ export default function Safety() {
   const st = d?.stats || {}
   const hz = (d?.hazards || []).filter(x => hzF === 'all' ? true : hzF === 'open' ? x.status !== '已验收' : x.status === hzF)
   const now = Date.now()
-  const flowHz = x => w2api.hazardUpdate(x.id, HZ_NEXT[x.status]).then(() => { setToast({ ok: true, msg: `${x.code} → ${HZ_NEXT[x.status]}` }); setTick(t => t + 1) })
-    .catch(e => setToast({ ok: false, msg: e.message }))
+  const toBiz = (sub, q = '') => go(`/biz/safety/${sub}?plantId=${pid}${q}`)
   const selGas = d?.gas.find(g => g.deviceId === gasSel)
 
   return <div className="grid sf" style={{ gridTemplateColumns: '500px 1fr 470px', gridTemplateRows: '50px 96px 1fr 1fr' }}>
-    {toast && <div className={'sf-toast' + (toast.ok ? '' : ' err')}>{toast.msg}</div>}
     <div className="ww-top" style={{ gridColumn: '1/4' }}>
       <span className="lbl">厂站</span><PlantPicker plants={plants} pid={pid} setPid={setPid} />
       {d && <div className="ww-chips">
@@ -109,7 +104,8 @@ export default function Safety() {
     </Panel>
 
     <Panel title="隐患排查治理" ext={<span className="sf-seg">{[['open', '未验收'], ['待整改', '待整改'], ['整改中', '整改中'], ['all', '全部']].map(([k, t]) =>
-      <button key={k} className={hzF === k ? 'on' : ''} onClick={() => setHzF(k)}>{t}</button>)}</span>} bodyStyle={{ padding: '6px 10px' }}>
+      <button key={k} className={hzF === k ? 'on' : ''} onClick={() => setHzF(k)}>{t}</button>)}
+      <button onClick={() => toBiz('hazards', '&src=plant')}>在业务系统办理 ›</button></span>} bodyStyle={{ padding: '6px 10px' }}>
       <DataTable rows={d ? hz : null} columns={[
         { k: 'code', t: '编号', w: 76, r: x => <span className="num">{x.code}</span> },
         { k: 'level', t: '等级', w: 46, r: x => <Tag c={x.level === '一般' ? 'yellow' : 'red'}>{x.level}</Tag> },
@@ -118,11 +114,11 @@ export default function Safety() {
         { k: 'deadline', t: '整改期限', w: 92, r: x => <span className="num" style={{ color: x.status !== '已验收' && x.status !== '已整改' && new Date(x.deadline).getTime() < now ? '#ff4d4f' : undefined }}>{dfmt(x.deadline).slice(5)}</span> },
         { k: 'rectifier', t: '责任人', w: 58 },
         { k: 'status', t: '状态', w: 60, r: x => <Tag c={HZ_TAG[x.status]}>{x.status}</Tag> },
-        { k: 'op', t: '操作', w: 76, r: x => HZ_NEXT[x.status] ? <button className="btn ghost sm" onClick={e => { e.stopPropagation(); flowHz(x) }}>{HZ_BTN[x.status]}</button> : <span className="muted">—</span> },
+        { k: 'op', t: '办理', w: 60, r: x => x.status !== '已验收' ? <button className="btn ghost sm" onClick={e => { e.stopPropagation(); toBiz('hazards', `&src=plant&id=${x.id}`) }}>办理 ›</button> : <span className="muted">—</span> },
       ]} />
     </Panel>
 
-    <Panel title="应急预案库" ext={<span>点击查看处置流程</span>}>
+    <Panel title="应急预案库" ext={<span>点击查看处置流程 · <a className="sf-link" onClick={() => toBiz('plans')}>预案台账 ›</a></span>}>
       {!d ? <div className="loading">加载中…</div> : <div className="sf-plans">{d.plans.map(p => <div key={p.id} className="it" onClick={() => setPlan(p)}>
         <div className="hd"><Tag c={p.kind === '综合预案' ? 'blue' : p.kind === '专项预案' ? 'orange' : 'green'}>{p.kind}</Tag><span className="lvl">{p.level}级响应</span></div>
         <div className="nm" title={p.name}>{p.name}</div>
@@ -134,7 +130,7 @@ export default function Safety() {
       {!gasSel ? <div className="empty">请选择检测仪</div> : !gs ? <div className="loading">加载中…</div> : gasOpt ? <Chart option={gasOpt} /> : <div className="empty">无在线数据</div>}
     </Panel>
 
-    <Panel title="有限空间作业票" ext={<span>作业前气体检测：O₂ 19.5–23.5% · H₂S &lt; 10ppm · CH₄ &lt; 10%LEL</span>} bodyStyle={{ padding: '6px 10px' }}>
+    <Panel title="有限空间作业票" ext={<span>作业前气体检测：O₂ 19.5–23.5% · H₂S &lt; 10ppm · CH₄ &lt; 10%LEL · <a className="sf-link" onClick={() => toBiz('permits', '&src=plant')}>审批办理 ›</a></span>} bodyStyle={{ padding: '6px 10px' }}>
       <DataTable rows={d?.permits} columns={[
         { k: 'code', t: '票号', w: 112, r: x => <span className="num">{x.code}</span> },
         { k: 'place', t: '作业地点', r: x => <span>{x.place} <span className="muted">· {x.workType}</span></span> },

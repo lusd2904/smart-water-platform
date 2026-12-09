@@ -44,3 +44,5 @@
 .sf-toast.err{border-color:var(--red);color:var(--red);background:rgba(60,5,10,.95)}
 .sf .tb td,.st-page .tb td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px}
 .sf .tb th{white-space:nowrap}
+.sf-link{color:#3ff2ff;cursor:pointer;text-decoration:none}
+.sf-link:hover{text-decoration:underline}

@@ -25,12 +25,14 @@ function HBar({ v }) {
 // 设备运维页签：设备台账/PHM（原页面）| 备品备件 | 巡检管理（T10 收尾新增）
 const TABS = [['ledger', '设备台账 · 预测性维护'], ['spares', '备品备件'], ['inspect', '巡检管理']]
 export default function Equipment() {
+  const go = useNavigate()
   const [tab, setTabState] = useState(() => TABS.some(t => t[0] === localStorage.getItem('sw_eq_tab')) ? localStorage.getItem('sw_eq_tab') : 'ledger')
   const setTab = t => { localStorage.setItem('sw_eq_tab', t); setTabState(t) }
   return <div className="eq-wrap">
     <div className="eq-tabs">
       <div className="ww-seg">{TABS.map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
-      <span className="muted">{{ ledger: '设备资产台账、健康度、振动趋势外推剩余寿命，一键生成维修工单（需人工确认）', spares: '备件库存、安全库存预警、领用出库与采购入库；设备 BOM 见设备详情', inspect: '巡检计划（路线/周期）、巡检执行记录，异常一键转维修工单' }[tab]}</span>
+      <span className="muted">{{ ledger: '设备资产台账、健康度、振动趋势外推剩余寿命，一键生成维修工单（需人工确认）', spares: '备件库存、安全库存预警、出入库流水；设备 BOM 见设备详情', inspect: '巡检计划（路线/周期）、巡检执行记录，异常一键转维修工单' }[tab]}</span>
+      <button className="btn ghost" style={{ marginLeft: 'auto' }} onClick={() => go(`/biz/equip/${tab}`)}>台账与办理：在业务系统办理 ›</button>
     </div>
     <div className="eq-body">{tab === 'ledger' ? <Ledger /> : tab === 'spares' ? <Spares /> : <Inspect />}</div>
   </div>

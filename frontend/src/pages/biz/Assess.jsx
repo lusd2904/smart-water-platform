@@ -6,8 +6,12 @@ import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Area, Select, PlantSelect, Search, Check, fmtN, fmtT, thisMonth, prevMonth, light,
 } from './kit'
+import { Staff, Shifts, Certs } from './AssessStaff'
 
 export default function Assess({ sub }) {
+  if (sub === 'staff') return <Staff />
+  if (sub === 'shifts') return <Shifts />
+  if (sub === 'certs') return <Certs />
   if (sub === 'indicators') return <Indicators />
   if (sub === 'score') return <Scores />
   return <Contracts />

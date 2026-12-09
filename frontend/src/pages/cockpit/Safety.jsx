@@ -1,15 +1,18 @@
 import React, { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { Panel, Chart, Stat, fmt, DataTable, statusTag, Tag, Drawer } from '../../components/ui'
 import { Icon } from '../portal/icons'
 import { ck } from './api'
 import { Seg, Load, AiCard, dstr, mdhm } from './widgets'
-import { HZ_LEVEL_C, HZ_STATUS_C, HZ_NEXT, GAS_OK } from './common'
+import { HZ_LEVEL_C, HZ_STATUS_C, GAS_OK } from './common'
 import './cockpit.css'
 
 // 安全监管（详细设计 2.6）：隐患排查闭环 + 有限空间/危险作业票 + 危化品台账 + 有毒气体监测 + 视频 AI 事件
 // 数据：/cockpit/safety（表 safety_hazards / safety_permits / safety_chemicals；alarms 中 category=安全 或 source=video；monitor_points kind=gas）
+// T22-2：隐患流转/验收、作业票审批、危化品盘点在业务系统 › 安全应急办理；驾驶舱保留态势与监测，详情抽屉提供办理入口
+const lk = { color: '#3ff2ff', cursor: 'pointer', marginLeft: 8 }
 const HZ_FLOW = ['待整改', '整改中', '待验收', '已闭环']
 const PERMIT_C = { 待审批: 'yellow', 作业中: 'blue', 已完成: 'green', 已作废: 'gray' }
 const LV = { 1: ['red', '一级'], 2: ['orange', '二级'], 3: ['yellow', '三级'] }
@@ -17,12 +20,10 @@ const gasOk = p => p.kind !== '有限空间' || (p.gasO2 >= GAS_OK.o2[0] && p.ga
 
 export default function Safety() {
   const { ver } = useApp()
-  const [rl, setRl] = useState(0)
-  const st = useApi(() => ck.safety(), [ver, rl]), d = st.data
+  const go = useNavigate()
+  const st = useApi(() => ck.safety(), [ver]), d = st.data
   const [hs, setHs] = useState('open')
   const [cur, setCur] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState(null)
 
   const hz = d?.hazards || [], pm = d?.permits || [], ch = d?.chemicals || [], gas = d?.gas || []
   const video = (d?.alarms || []).filter(a => a.source === 'video')
@@ -37,12 +38,6 @@ export default function Safety() {
 
   const hzRows = useMemo(() => hz.filter(h => hs === 'all' ? true : hs === 'open' ? h.status !== '已闭环' : hs === 'overdue' ? h.overdue : h.status === '已闭环')
     .sort((a, b) => (b.overdue - a.overdue) || ({ 重大: 3, 较大: 2, 一般: 1 }[b.level] - { 重大: 3, 较大: 2, 一般: 1 }[a.level]) || new Date(a.deadline) - new Date(b.deadline)), [d, hs])
-
-  const advance = async (h, to) => {
-    setBusy(true); setMsg(null)
-    try { const x = await ck.hazardUpdate(h.id, { status: to }); setCur(c => c && c.id === h.id ? { ...c, ...x, plantName: h.plantName, overdue: to !== '已闭环' && c.overdue } : c); setRl(r => r + 1); setMsg(`已流转为「${to}」`) }
-    catch (e) { setMsg('操作失败：' + e.message) } finally { setBusy(false) }
-  }
 
   const catOpt = useMemo(() => {
     const cats = [...new Set(hz.map(h => h.category))]
@@ -112,8 +107,8 @@ export default function Safety() {
     </div>
 
     <div className="grid" style={{ gridTemplateColumns: '1fr 400px 470px', minHeight: 0 }}>
-      <Panel title="隐患排查闭环" ext={<Seg value={hs} onChange={setHs} options={[['open', '未闭环'], ['overdue', '逾期'], ['closed', '已闭环'], ['all', '全部']]} />}>
-        <Load st={st} data={d && hzRows} empty="当前筛选下无隐患"><DataTable columns={hzCols} rows={hzRows} onRow={h => { setMsg(null); setCur(h) }} /></Load>
+      <Panel title="隐患排查闭环" ext={<><Seg value={hs} onChange={setHs} options={[['open', '未闭环'], ['overdue', '逾期'], ['closed', '已闭环'], ['all', '全部']]} /><a style={lk} onClick={() => go('/biz/safety/hazards?src=group')}>在业务系统办理 ›</a></>}>
+        <Load st={st} data={d && hzRows} empty="当前筛选下无隐患"><DataTable columns={hzCols} rows={hzRows} onRow={setCur} /></Load>
       </Panel>
       <div className="grid" style={{ gridTemplateRows: '1fr 1fr', minHeight: 0 }}>
         <Panel title="隐患类别 × 等级" bodyStyle={{ overflow: 'hidden', padding: 6 }}><Load st={st} data={d && hz} empty="暂无隐患"><Chart option={catOpt} /></Load></Panel>
@@ -131,10 +126,10 @@ export default function Safety() {
     </div>
 
     <div className="grid" style={{ gridTemplateColumns: '1fr 640px 380px', minHeight: 0 }}>
-      <Panel title="有限空间 / 危险作业票" ext={<span>有限空间需 O₂ 19.5–23.5%、H₂S &lt; {GAS_OK.h2s}ppm、CH₄ &lt; {GAS_OK.ch4}%LEL</span>}>
+      <Panel title="有限空间 / 危险作业票" ext={<span>有限空间需 O₂ 19.5–23.5%、H₂S &lt; {GAS_OK.h2s}ppm、CH₄ &lt; {GAS_OK.ch4}%LEL<a style={lk} onClick={() => go('/biz/safety/permits?src=group')}>审批办理 ›</a></span>}>
         <Load st={st} data={d && pm} empty="暂无作业票"><DataTable columns={pmCols} rows={pm} /></Load>
       </Panel>
-      <Panel title="危化品台账">
+      <Panel title="危化品台账" ext={<a style={lk} onClick={() => go('/biz/safety/chemicals')}>盘点办理 ›</a>}>
         <Load st={st} data={d && ch} empty="暂无危化品"><DataTable columns={chCols} rows={[...ch].sort((a, b) => b.stock / b.maxStock - a.stock / a.maxStock)} /></Load>
       </Panel>
       <Panel title="有毒气体监测（近24h 峰值/限值）" bodyStyle={{ padding: '4px 12px' }}>
@@ -158,9 +153,8 @@ export default function Safety() {
       <div className="ck-sub" style={{ marginTop: 14 }}>闭环流程</div>
       <div className="ck-flow">{HZ_FLOW.map((s, i) => <React.Fragment key={s}>{i > 0 && <i />}<span className={HZ_FLOW.indexOf(cur.status) >= i ? 'on' : ''}>{s}</span></React.Fragment>)}</div>
       <div className="flex" style={{ marginTop: 10 }}>
-        {HZ_NEXT[cur.status] && <button className="btn" disabled={busy} onClick={() => advance(cur, HZ_NEXT[cur.status])}>流转至「{HZ_NEXT[cur.status]}」</button>}
-        {cur.status === '待验收' && <button className="btn ghost" disabled={busy} onClick={() => advance(cur, '整改中')}>验收不通过，退回整改</button>}
-        {msg && <span className="ck-note">{msg}</span>}
+        {cur.status !== '已闭环' && <button className="btn" onClick={() => go(`/biz/safety/hazards?src=group&id=${cur.id}`)}>在业务系统办理 ›</button>}
+        <span className="ck-note">整改流转与验收在业务系统 › 安全应急 › 隐患排查治理办理</span>
       </div>
       {cur.status !== '已闭环' && <AiCard title="隐患处置建议" confidence={0.76}
         conclusion={`${cur.level}隐患「${cur.title}」${cur.overdue ? '已逾期，需升级督办' : '应在期限内完成整改'}。`}

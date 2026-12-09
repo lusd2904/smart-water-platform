@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../../../api'
 import { useApp } from '../../../ctx'
 import { Panel, Stat, Chart, DataTable, Pager, Tag, fmt } from '../../../components/ui'
 import { eqApi, tfmt, dfmt } from './api'
 
-// 备品备件：分类库存、低库存预警、台账、领用出库/采购入库、出入库流水
+// 备品备件（驾驶舱只读）：分类库存、低库存预警、台账、出入库流水；领用出库/采购入库在业务系统 › 设备资产 › 备品备件办理（T22-2）
 const CAT_C = { 密封件: 'blue', 轴承: 'orange', 易损件: 'yellow', 电气: 'red', 仪表耗材: 'green', '膜/灯管': 'blue', 润滑油品: 'gray' }
 
 function StockBar({ s }) {
@@ -21,6 +22,7 @@ export function PlantSelect({ plants, value, onChange }) {
 }
 
 export default function Spares() {
+  const go = useNavigate()
   const { ver } = useApp()
   const [plants, setPlants] = useState(null)
   const [pf, setPf] = useState('')
@@ -31,26 +33,22 @@ export default function Spares() {
   const [list, setList] = useState({ list: null, total: 0 })
   const [sel, setSel] = useState(null)
   const [tx, setTx] = useState(null)
-  const [form, setForm] = useState({ kind: 'out', qty: 1, remark: '' })
-  const [msg, setMsg] = useState(null)
-  const [tick, setTick] = useState(0)
   const size = 17
 
   useEffect(() => { api.plants().then(ps => setPlants(ps.sort((a, b) => a.id - b.id))).catch(() => setPlants([])) }, [ver])
   const pname = useMemo(() => Object.fromEntries((plants || []).map(p => [p.id, p.shortName])), [plants])
-  useEffect(() => { setStats(null); eqApi.spareStats(pf ? { plantId: pf } : {}).then(setStats).catch(() => setStats(null)) }, [pf, tick, ver])
+  useEffect(() => { setStats(null); eqApi.spareStats(pf ? { plantId: pf } : {}).then(setStats).catch(() => setStats(null)) }, [pf, ver])
   useEffect(() => {
     setList(l => ({ ...l, list: null }))
     const p = { page, size }; if (pf) p.plantId = pf
     Object.entries(f).forEach(([k, v]) => { if (v) p[k] = v })
     eqApi.spares(p).then(setList).catch(() => setList({ list: [], total: 0 }))
-  }, [pf, f, page, tick, ver])
+  }, [pf, f, page, ver])
   useEffect(() => {
     if (!sel) { setTx(null); return }
     setTx(null); eqApi.spareTxns(sel.id).then(r => { setTx(r.list); setSel(r.part) }).catch(() => setTx([]))
     // eslint-disable-next-line
-  }, [sel?.id, tick])
-  useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 5000); return () => clearTimeout(t) } }, [msg])
+  }, [sel?.id])
   const setFilter = (k, v) => { setPage(1); setF(o => ({ ...o, [k]: v })) }
 
   const catOpt = useMemo(() => stats && {
@@ -59,13 +57,6 @@ export default function Spares() {
     series: [{ type: 'bar', barWidth: 12, data: stats.byCategory.map(c => +(c.value / 10000).toFixed(2)).reverse(), label: { show: true, position: 'right', color: '#cfe8ff', formatter: p => p.value + '万' },
       itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: 'rgba(47,180,255,.2)' }, { offset: 1, color: '#3ff2ff' }] } } }],
   }, [stats])
-
-  const submit = () => {
-    if (!sel) return
-    eqApi.spareTxn(sel.id, { kind: form.kind, qty: +form.qty, remark: form.remark || (form.kind === 'out' ? '维修领用' : '采购入库') })
-      .then(r => { setMsg({ ok: true, t: `${r.part.name}${form.kind === 'out' ? ' 领用出库 ' : ' 入库 '}${form.qty}${r.part.unit}，当前库存 ${r.part.stock}` }); setForm({ ...form, qty: 1, remark: '' }); setTick(x => x + 1) })
-      .catch(e => setMsg({ ok: false, t: e.message }))
-  }
 
   return <div className="eq-sp">
     <div className="sp-stats">
@@ -86,7 +77,7 @@ export default function Spares() {
           <div className="hv" style={{ fontSize: 15, color: s.stock === 0 ? '#ff4d4f' : '#ffc53d' }}>{fmt(s.stock, 0)}<small style={{ color: '#6f9cc8', fontSize: 11 }}>/{fmt(s.safeStock, 0)}</small></div>
         </div>)}</div>}
     </Panel>
-    <Panel className="sp-mid" title="备件台账" ext={<span>点击行办理领用/入库</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <Panel className="sp-mid" title="备件台账" ext={<span>点击行查看详情与流水</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div className="toolbar">
         <PlantSelect plants={plants} value={pf} onChange={v => { setPage(1); setSel(null); setPf(v) }} />
         <select className="ipt" value={f.category} onChange={e => setFilter('category', e.target.value)}><option value="">全部分类</option>
@@ -109,7 +100,7 @@ export default function Spares() {
       </div>
       <Pager page={page} size={size} total={list.total} onChange={setPage} />
     </Panel>
-    <Panel className="sp-r1" title="备件详情 · 出入库办理">
+    <Panel className="sp-r1" title="备件详情">
       {!sel ? <div className="empty">在台账或预警列表中选择一个备件</div> : <div className="sp-det">
         <div className="hd"><b>{sel.name}</b><span className="muted">{sel.spec}</span><Tag c={CAT_C[sel.category] || 'gray'}>{sel.category}</Tag></div>
         <div className="kv">
@@ -121,14 +112,9 @@ export default function Spares() {
         <div className="big"><StockBar s={sel} /><span className="muted">库存金额 ¥{fmt(sel.stock * sel.price, 0)}</span></div>
         {sel.stock < sel.safeStock && <div className="sp-warn">低于安全库存，建议补货 {fmt(sel.safeStock * 2 - sel.stock, 0)} {sel.unit}（采购周期 {sel.leadDays} 天）</div>}
         <div className="sp-form">
-          <span className="seg-eq"><button className={form.kind === 'out' ? 'on' : ''} onClick={() => setForm({ ...form, kind: 'out' })}>领用出库</button>
-            <button className={form.kind === 'in' ? 'on' : ''} onClick={() => setForm({ ...form, kind: 'in' })}>采购入库</button></span>
-          <input className="ipt" type="number" min="1" value={form.qty} onChange={e => setForm({ ...form, qty: e.target.value })} style={{ width: 70 }} />
-          <span className="muted">{sel.unit}</span>
-          <input className="ipt" placeholder="备注（如领用设备/工单号）" value={form.remark} onChange={e => setForm({ ...form, remark: e.target.value })} style={{ flex: 1, minWidth: 0 }} />
-          <button className="btn" disabled={!(+form.qty > 0)} onClick={submit}>提交</button>
+          <span className="muted">领用出库、采购入库请到业务系统办理</span>
+          <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => go(`/biz/equip/spares?plantId=${sel.plantId}`)}>在业务系统办理 ›</button>
         </div>
-        {msg && <div className={'sp-msg' + (msg.ok ? '' : ' err')}>{msg.t}</div>}
       </div>}
     </Panel>
     <Panel className="sp-r2" title={sel ? `出入库流水 · ${sel.name}` : '最近出入库'} bodyStyle={{ padding: '6px 10px' }}>
