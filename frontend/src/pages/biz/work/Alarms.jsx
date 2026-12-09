@@ -4,8 +4,9 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../../components/ui'
-import { biz, useLoad, useQS, useAct, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area,
+import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area,
   askText, fmtT, fmtN, prioName, woStatusColor, light, BizIcon } from '../kit'
+import AgentSign from './AgentSign'
 import './work.css'
 
 const SRC = { ai: ['AI', 'blue'], rule: ['规则', 'orange'], video: ['视频', 'green'] }
@@ -70,6 +71,7 @@ function AlarmDetail({ id, onChanged }) {
   const go = useNavigate()
   const st = useLoad(() => biz.get(`/work/alarms/${id}`), [id])
   const [run, busy] = useAct()
+  const { can } = useBiz()
   const [toWo, setToWo] = useState(false)
   const d = st.data
   if (!d) return <Card title="预警研判与处置"><Loading st={st} /></Card>
@@ -108,6 +110,8 @@ function AlarmDetail({ id, onChanged }) {
         <Btn sm onClick={() => go(`/biz/order/workorders?id=${w.id}`)}>查看工单</Btn></div>
     </div>
       : <div className="biz-muted">{d.hasWorkorder ? '已生成工单（不在你的数据范围内）' : has('towo') ? '尚未生成工单，可点右上角「生成工单」并直接派发' : '尚未生成工单'}</div>}
+
+    {a.source === 'ai' && <AgentSign alarmId={a.id} woCode={w?.code || a.woCode || ''} canSign={can('work.alarm') && a.status !== 'closed'} onSigned={onChanged} />}
 
     {toWo && <ToWoDlg a={a} draft={d.woDraft || {}} onClose={() => setToWo(false)} onDone={() => { setToWo(false); onChanged() }} />}
   </Card>

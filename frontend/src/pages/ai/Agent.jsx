@@ -7,7 +7,7 @@ import { C, EngineBadge, PageAbility, Seg, Verdict, areaGrad, lvTag, tm } from '
 import './ai.css'
 
 // T23 · D AI 研判范式（样板 6）：顶部 KPI + 左栏研判队列 + 中央 4 步推理 / 证据曲线 / 结论卡（一键采纳）+ 右栏证据链 / 工单草稿与复核签发
-// 写操作（均为原页面已有调用）：采纳→生成工单草稿（workorderCreate）、一键派单（workorderUpdate→pending）、研判报告复核签发（agentSign）
+// 写操作（均为原页面已有调用）：采纳→生成工单草稿（workorderCreate）、一键派单（workorderUpdate→pending）（研判报告复核签发 agentSign 已迁至业务系统「预警处置」详情，此处只读展示最近 3 条并深链跳转）
 // 其余办理（预警处置、工单流转、模型管理）一律深链业务系统
 const EV = { metric: ['指标', 'cyan'], model: ['模型', 'green'], doc: ['知识', 'amber'], device: ['设备', 'orange'], case: ['案例', 'red'] }
 const VERDICT = [['agree', '同意签发'], ['revise', '修改后签发'], ['reject', '驳回']]
@@ -25,8 +25,6 @@ export default function Agent() {
   const [wo, setWo] = useState(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
-  const [verdict, setVerdict] = useState('agree')
-  const [opinion, setOpinion] = useState('')
   const [reports, setReports] = useState([])
 
   const load = () => api.alarms({ source: 'ai' }).then(r => { setAlarms(r.list); return r.list })
@@ -47,7 +45,7 @@ export default function Agent() {
     return () => clearInterval(t)
   }, [ana])
   useEffect(() => {
-    setForm(ana ? { ...ana.draft } : null); setWo(null); setMsg(''); setOpinion(''); setVerdict('agree')
+    setForm(ana ? { ...ana.draft } : null); setWo(null); setMsg('')
     if (ana) aiApi.agentReports({ alarmId: ana.alarm.id }).then(setReports).catch(() => setReports([]))
     else setReports([])
   }, [ana])
@@ -62,13 +60,6 @@ export default function Agent() {
   const confirm = async () => {
     setBusy(true)
     try { setWo(await api.workorderUpdate(wo.id, { status: 'pending', assignee: form.assignee })) } catch (e) { setMsg(e.message) } finally { setBusy(false) }
-  }
-  const sign = async () => {
-    setBusy(true); setMsg('')
-    try {
-      const r = await aiApi.agentSign(ana.alarm.id, { agent: ana.agent, conclusion: ana.conclusion, confidence: ana.confidence, opinion, verdict, woCode: wo?.code || '' })
-      setReports(x => [r, ...x]); load()
-    } catch (e) { setMsg(e.message) } finally { setBusy(false) }
   }
 
   const all = alarms || []
@@ -172,9 +163,8 @@ export default function Agent() {
               {wo.status === 'draft' ? '已生成工单草稿' : '已确认派发'} <b className="num">{wo.code}</b> {statusTag(wo.status)}
               <div className="ai-tip">{wo.status === 'draft' ? '草稿不会自动流转，请核对后点击「一键派单」。' : '工单已进入业务系统待办，由处理人接单。'}</div></div>}
             <div className="ai-sign">
-              <div className="sh"><b>研判报告复核签发</b><span style={{ marginLeft: 'auto' }}><Seg value={verdict} onChange={setVerdict} items={VERDICT} /></span></div>
-              <div className="ai-form-row"><input className="ipt" style={{ flex: 1 }} placeholder="复核意见（可选）" value={opinion} onChange={e => setOpinion(e.target.value)} />
-                <button className="hud-btn ai sm" disabled={busy} onClick={sign}><Icon n="check" s={13} />签发</button></div>
+              <div className="sh"><b>研判报告复核签发记录</b><span style={{ marginLeft: 'auto' }}><HudDeepLink inline to="/biz/work/alarms" params={{ status: 'all', id: ana?.alarm?.id ?? cur?.id, plantId }}>去业务系统复核签发</HudDeepLink></span></div>
+              {!reports.length && <div className="t-muted">暂无签发记录</div>}
               {reports.slice(0, 3).map(r => <div key={r.id} className="rec"><Icon n="check" s={12} c="var(--hud-ok)" /><span className="num">{tm(r.createdAt)}</span> {r.reviewer}「{VERDICT.find(v => v[0] === r.verdict)?.[1]}」{r.opinion && `：${r.opinion}`}{r.woCode && ` · 工单 ${r.woCode}`}</div>)}
             </div>
             {msg && <div className="ai-err">{msg}</div>}

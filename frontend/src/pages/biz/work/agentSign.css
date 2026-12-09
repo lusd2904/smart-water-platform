@@ -1,0 +1,12 @@
+/* T24-B 预警处置 › 研判报告复核签发（浅色，只用 bw-sg 前缀，不改公共 biz.css） */
+.bw-sg { border: 1px solid var(--biz-border, #e5eaf0); border-radius: 10px; padding: 12px 14px; background: #fbfcfe; display: flex; flex-direction: column; gap: 10px; }
+.bw-sg-sum { font-size: 13px; color: #1f2d3d; }
+.bw-sg-con { margin-top: 4px; color: #4b5b70; white-space: pre-wrap; line-height: 1.6; }
+.bw-sg-row { display: flex; align-items: center; }
+.bw-sg-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+.bw-sg-hd { margin: 14px 0 8px; font-size: 13px; font-weight: 600; color: #1f2d3d; }
+.bw-sg-rec { padding: 8px 0; border-bottom: 1px solid #eef2f6; }
+.bw-sg-rec:last-child { border-bottom: 0; }
+.bw-sg-rec-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.bw-sg-t { margin-left: auto; color: var(--biz-muted, #64748b); font-size: 12px; }
+.bw-sg-op { margin-top: 4px; color: #4b5b70; font-size: 13px; white-space: pre-wrap; }
