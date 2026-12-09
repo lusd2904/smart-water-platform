@@ -305,6 +305,8 @@ func hydSeed(tx *gorm.DB, units []supUnit) error {
 	hz := 0
 	for _, u := range units {
 		ref := SupOrgRef{PlantID: u.PlantID, OrgPath: u.Path}
+		// 本单元是否已有「已上报」险情；没有则在堤防循环后补一条（不消耗随机数），保证厂站视角有可处置的险情
+		uRep, uLevee := false, (*HydLevee)(nil)
 		// 雨量 / 水文站：每单元 4 个
 		var sts []HydStation
 		for k, kind := range []string{"雨量站", "雨量站", "水文站", "雨量站"} {
@@ -384,6 +386,10 @@ func hydSeed(tx *gorm.DB, units []supUnit) error {
 			if err := tx.Create(&lv).Error; err != nil {
 				return err
 			}
+			if uLevee == nil {
+				l := lv
+				uLevee = &l
+			}
 			if err := addProj(ref, lv.Code, lv.Name, "堤防", fmt.Sprintf("%d级", lv.Grade), lv.Lng, lv.Lat); err != nil {
 				return err
 			}
@@ -391,6 +397,9 @@ func hydSeed(tx *gorm.DB, units []supUnit) error {
 				hz++
 				at := now.AddDate(0, 0, -1-r.Intn(40)).Add(-time.Duration(r.Intn(20)) * time.Hour)
 				st := []string{"closed", "closed", "handling", "reported"}[r.Intn(4)]
+				if st == "reported" {
+					uRep = true
+				}
 				staff := supStaff[r.Intn(len(supStaff))]
 				o := HydHazard{SupOrgRef: ref, Code: fmt.Sprintf("XQ%s%03d", at.Format("060102"), hz), LeveeID: lv.ID, LeveeName: lv.Name,
 					Kind: hydHazKinds[r.Intn(4)], Location: fmt.Sprintf("K%d+%03d", r.Intn(int(lk)+1), r.Intn(1000)), Grade: hydGrades[r.Intn(2)],
@@ -405,6 +414,18 @@ func hydSeed(tx *gorm.DB, units []supUnit) error {
 				if err := tx.Create(&o).Error; err != nil {
 					return err
 				}
+			}
+		}
+		if !uRep && uLevee != nil {
+			hz++
+			at := now.Add(-time.Duration(3+u.Idx%5) * time.Hour)
+			staff := supStaff[u.Idx%len(supStaff)]
+			o := HydHazard{SupOrgRef: ref, Code: fmt.Sprintf("XQ%s%03d", at.Format("060102"), hz), LeveeID: uLevee.ID, LeveeName: uLevee.Name,
+				Kind: hydHazKinds[u.Idx%4], Location: fmt.Sprintf("K%d+%03d", u.Idx%3, (u.Idx*137+60)%1000), Grade: hydGrades[0],
+				Status: "reported", Remark: "汛期巡堤新发现，待厂站处置", Reporter: staff, LastBy: staff, LastAt: &at}
+			o.CreatedAt = at
+			if err := tx.Create(&o).Error; err != nil {
+				return err
 			}
 		}
 		// 防汛队伍与物资
