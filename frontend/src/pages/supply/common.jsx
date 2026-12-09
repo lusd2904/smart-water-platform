@@ -120,14 +120,6 @@ export function SupRole({ perm }) {
   return <span className="sup-role" title={(perm.rules || []).join('\n')}>{perm.org} · {perm.levelName}</span>
 }
 
-// SupOps：流转按钮。next = { 状态: [[目标状态, 按钮名, 所需能力], ...] }，无能力的按钮不显示
-export function SupOps({ row, next, caps, onMove, busy }) {
-  const ops = (next[row.status] || []).filter(([, , cap]) => caps?.[cap])
-  if (!ops.length) return <span className="sup-mute">—</span>
-  return <span className="sup-ops">{ops.map(([s, n]) => <button key={s} disabled={busy} className={'btn sup-sm' + (s === 'rejected' ? ' ghost' : '')}
-    onClick={e => { e.stopPropagation(); onMove(row, s) }}>{n}</button>)}</span>
-}
-
 // SupStatusTag：dict = { 状态: [颜色, 名称] }
 export const supStatusTag = (dict, s) => <Tag c={dict[s]?.[0] || 'gray'}>{dict[s]?.[1] || s}</Tag>
 
