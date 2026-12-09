@@ -4,9 +4,10 @@ import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
 import { std, pipe, pipeRun, flange, valve, railLine, stairs, cabinet, statusDriver, blinkRed, waterMat, waterPlane, plate, perfTex, screwGeo, centrifugalPump } from './_kit.js'
+import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
-const SS = std(0xc8d0d8, 0.38, 0.35)
+const SS = std(P.stainless, 0.38, 0.35)
 
 export const meta = {
   type: 'membrane_screen',
@@ -107,8 +108,8 @@ export function build(opts = {}) {
   pb.build(group)
 
   // ── 水面（格栅前浑水、格栅后水位略低） ──
-  const wUp = waterMat('#6b6a3e', 0.9, 'rgba(255,250,220,0.22)'); wUp.map.repeat.set(3, 2)
-  const wDn = waterMat('#5c7d6c', 0.85); wDn.map.repeat.set(3, 2)
+  const wUp = waterMat(C.influent, 0.9, 'rgba(255,250,220,0.22)'); wUp.map.repeat.set(3, 2)
+  const wDn = waterMat(C.influent, 0.85); wDn.map.repeat.set(3, 2)
   waterPlane(group, wUp, (XS - 0.6) - (X0 + T), 2 * ZI, ((X0 + T) + (XS - 0.6)) / 2, WL, 0)
   waterPlane(group, wDn, (X1 - T) - (XS + 0.6), 2 * ZI, ((XS + 0.6) + (X1 - T)) / 2, WL - 0.1, 0)
 

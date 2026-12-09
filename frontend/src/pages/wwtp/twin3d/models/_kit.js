@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { textTexture } from '../core/builder.js'
 import { applyLamps } from '../core/common.js'
+import { C, P } from '../core/palette.js'
 
 export const std = (color, roughness = 0.55, metalness = 0.1, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra })
 
@@ -91,7 +92,7 @@ export function stairs(pb, x, z, H, w = 0.9, { dir = 1, axis = 'x', mat = M.grat
 // ───────── 状态灯 / 控制柜 ─────────
 // 一排 4 个指示灯（绿/黄/红/蓝），配合 core/common.js 的 applyLamps 使用
 export function lampSet(group, x, y, z, { axis = 'x', gap = 0.1, r = 0.04 } = {}) {
-  const order = [['green', 0x16b364], ['yellow', 0xfb923c], ['red', 0xf04438], ['blue', 0x2e90fa]], lamps = {}
+  const order = [['green', P.run], ['yellow', P.idle], ['red', P.fault], ['blue', P.maint]], lamps = {}
   order.forEach(([k, c], i) => {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), M.lampOff.clone())
     const o = (i - 1.5) * gap
@@ -135,7 +136,7 @@ function canvasTex(S, draw, { repeat = true } = {}) {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t
 }
 // 水面材质（canvas 波纹贴图，可做 offset 流动）
-export function waterMat(base = '#3d8fa8', opacity = 0.85, hi = 'rgba(255,255,255,0.18)', rough = 0.2) {
+export function waterMat(base = C.clarified, opacity = 0.85, hi = 'rgba(255,255,255,0.18)', rough = 0.2) {
   const map = canvasTex(256, (g, S) => {
     g.fillStyle = base; g.fillRect(0, 0, S, S)
     const rnd = rng(11), wrap = (fn) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) fn(ox, oy) }
@@ -158,7 +159,7 @@ export function waterPlane(group, mat, w, d, x, y, z) {
   group.add(m); return m
 }
 // 冲孔板贴图（膜格栅孔板链带）
-export function perfTex({ base = '#a9b3bd', hole = '#2b3138', seam = '#5f6b78' } = {}) {
+export function perfTex({ base = C.metal, hole = C.graphite, seam = C.steelDark } = {}) {
   return canvasTex(128, (g, S) => {
     g.fillStyle = base; g.fillRect(0, 0, S, S)
     g.fillStyle = hole
@@ -167,14 +168,14 @@ export function perfTex({ base = '#a9b3bd', hole = '#2b3138', seam = '#5f6b78' }
   })
 }
 // 条纹贴图（滤布、百叶、波纹板等）
-export function stripeTex(a = '#d9dee4', b = '#b9c1ca', n = 8, vertical = false) {
+export function stripeTex(a = C.panel, b = C.metal, n = 8, vertical = false) {
   return canvasTex(128, (g, S) => {
     g.fillStyle = a; g.fillRect(0, 0, S, S); g.fillStyle = b
     for (let i = 0; i < n; i++) { const p = (i + 0.5) * S / n; if (vertical) g.fillRect(p - S / n / 4, 0, S / n / 2, S); else g.fillRect(0, p - S / n / 4, S, S / n / 2) }
   })
 }
 // 铭牌（蓝底白字），返回 mesh
-export function plate(group, text, x, y, z, w = 2.4, h = 0.7, ry = 0, { color = '#ffffff', bg = '#1d4e89' } = {}) {
+export function plate(group, text, x, y, z, w = 2.4, h = 0.7, ry = 0, { color = C.labelText, bg = C.labelBg } = {}) {
   const pw = 512, ph = Math.max(64, Math.round(pw * h / w))
   const px = Math.round(Math.min(ph * 0.62, pw * 0.86 / Math.max(1, text.length)))
   const tex = textTexture(text, { w: pw, h: ph, color, bg, font: `bold ${px}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
@@ -184,7 +185,7 @@ export function plate(group, text, x, y, z, w = 2.4, h = 0.7, ry = 0, { color = 
 
 // ───────── 动态效果 ─────────
 // 曝气气泡（InstancedMesh，1 个网格）
-export function bubbles(group, n, { x0, x1, z0, z1, y0, y1 }, { r = 0.07, speed = 0.9, color = 0xeaf6ff, opacity = 0.7, seed = 5 } = {}) {
+export function bubbles(group, n, { x0, x1, z0, z1, y0, y1 }, { r = 0.07, speed = 0.9, color = P.bubble, opacity = 0.7, seed = 5 } = {}) {
   const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(r, 6, 4), new THREE.MeshStandardMaterial({ color, roughness: 0.3, transparent: true, opacity, depthWrite: false }), n)
   mesh.userData.noPick = true; mesh.frustumCulled = false; mesh.renderOrder = 3
   const rnd = rng(seed), P = [], m4 = new THREE.Matrix4()

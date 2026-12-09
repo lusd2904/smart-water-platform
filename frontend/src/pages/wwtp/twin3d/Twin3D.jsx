@@ -4,37 +4,46 @@ import { Chart, Tag, statusTag, fmt } from '../../../components/ui'
 import { eqApi } from '../equipment/api'
 import { TwinWorld, VIEW_NAMES } from './world.js'
 import { LINE_STYLE } from './flow.js'
+import { C } from './core/palette.js'
+import CameraPopup from './CameraPopup.jsx'
+import { useTwinCameras } from './camApi.js'
 import './twin3d.css'
 
-const healthColor = h => h >= 85 ? '#2ee6a6' : h >= 78 ? '#ffc53d' : '#ff8a3d'
+const healthColor = h => h >= 85 ? C.health : h >= 78 ? C.healthWarn : C.healthBad
 const ST_N = { running: '运行', stopped: '备用', maintain: '检修', fault: '故障' }
 const SERIES = [
-  { code: 'vibration', name: '振动', unit: 'mm/s', color: '#3ff2ff' },
-  { code: 'current', name: '电流', unit: 'A', color: '#2fb4ff' },
-  { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: '#ff8a3d' },
-  { code: 'freq', name: '频率', unit: 'Hz', color: '#2ee6a6' },
+  { code: 'vibration', name: '振动', unit: 'mm/s', color: C.seriesVib },
+  { code: 'current', name: '电流', unit: 'A', color: C.seriesCurrent },
+  { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: C.seriesTemp },
+  { code: 'freq', name: '频率', unit: 'Hz', color: C.seriesFreq },
 ]
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
-export default function Twin3D({ plant, units, stats, latest, onUnit }) {
+// cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
+export default function Twin3D({ plant, units, stats, latest, onUnit, cameras }) {
   const hostRef = useRef(null), worldRef = useRef(null)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
   const [err, setErr] = useState(null)
   const [view, setView] = useState('all')
   const [patrol, setPatrol] = useState(null)
-  const [opt, setOpt] = useState({ labels: true, flow: true })
+  const [opt, setOpt] = useState({ labels: true, flow: true, cams: true })
   const [hover, setHover] = useState(null)
   const [sel, setSel] = useState(null)          // unitId
   const [devs, setDevs] = useState(null)
   const [equip, setEquip] = useState(null)       // 选中设备 info
   const [devQ, setDevQ] = useState('all')
+  // 摄像头图层
+  const selfCams = useTwinCameras(cameras === undefined ? plant?.id : null)
+  const cams = cameras === undefined ? selfCams : cameras
+  const [cam, setCam] = useState(null)            // 弹窗中的摄像头
+  const [camHover, setCamHover] = useState(null)
   const unitKey = (units || []).map(u => u.id + u.name).join(',')
 
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
   useEffect(() => {
     if (!hostRef.current || !units?.length) return
-    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all')
+    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null)
     const w = new TwinWorld(hostRef.current, {
       plant, units,
       onEvent: (ev, a) => {
@@ -45,6 +54,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
         else if (ev === 'hover') setHover(a)
         else if (ev === 'patrol') setPatrol(a)
         else if (ev === 'view') setView(a)
+        else if (ev === 'camera') setCam(a)
+        else if (ev === 'camHover') setCamHover(a)
         else if (ev === 'blank') { w.selectUnit(null); }
       },
     })
@@ -55,6 +66,9 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
 
   useEffect(() => { if (ready && worldRef.current) worldRef.current.setStats(stats || [], latest || {}) }, [ready, stats, latest])
   useEffect(() => { onUnit?.(sel) }, [sel])
+  useEffect(() => { if (ready && worldRef.current) worldRef.current.setCameras(cams || []) }, [ready, cams])
+  // 列表刷新后同步弹窗里的摄像头数据；摄像头已不在列表中则关闭弹窗
+  useEffect(() => { if (!cam) return; const c = (cams || []).find(x => x.id === cam.id); if (!c) setCam(null); else if (c !== cam) setCam(c) }, [cams])
 
   // 单元设备清单
   useEffect(() => {
@@ -67,7 +81,13 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
   const W = () => worldRef.current
   const goView = k => { W()?.selectUnit(null); W()?.setView(k); setPatrol(null) }
   const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { w.startPatrol() } }
-  const toggle = k => { const v = !opt[k]; setOpt({ ...opt, [k]: v }); if (k === 'labels') W()?.setLabels(v); else W()?.setFlow(v) }
+  const closeCam = () => { W()?.setActiveCamera(null); setCam(null) }
+  const toggle = k => {
+    const v = !opt[k]; setOpt({ ...opt, [k]: v })
+    if (k === 'labels') W()?.setLabels(v)
+    else if (k === 'cams') { W()?.setCameraLayer(v); if (!v) { closeCam(); setCamHover(null) } }
+    else W()?.setFlow(v)
+  }
   const ust = stats?.find(s => s.unitId === sel)
   const unit = units?.find(u => u.id === sel)
   const devShown = useMemo(() => (devs || []).filter(d => devQ === 'all' || d.status === devQ).sort((a, b) => (a.status === 'fault' ? 0 : 1) - (b.status === 'fault' ? 0 : 1) || a.health - b.health), [devs, devQ])
@@ -78,7 +98,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
   }
 
   return <div className="t3-stage" >
-    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol" />
+    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
     {err && <div className="t3-loading err">三维场景初始化失败：{err}<br /><small>可切换“二维流程”查看</small></div>}
 
@@ -88,22 +108,26 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 自动巡检'}</button>
       <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
       <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
+      {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
     </div>
 
     {patrol && <div className="t3-patrol"><i className="pulse" />自动巡检 <b>{patrol.i + 1}/{patrol.n}</b> · {patrol.name}
-      {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? '#ff4d4f' : '#2ee6a6' }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
+      {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? C.fault : C.run }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
     </div>}
 
     {hover && !sel && hover.unitId != null && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
+
+    {camHover && opt.cams && <div className="t3-hover">{camHover.name}<small>{camHover.code} · {camHover.online ? (camHover.pending24h ? `待处理 ${camHover.pending24h} · ` : '') + '点击查看监控画面' : '设备离线'}</small></div>}
+    {cam && opt.cams && <CameraPopup cam={cam} getWorld={W} onClose={closeCam} />}
 
     {sel != null && unit && <div className={'t3-side' + (equip ? ' wide' : '')}>
       {equip ? <DevicePanel equip={equip} plant={plant} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} /> : <>
       <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span><button className="x" onClick={() => W()?.selectUnit(null)}>✕</button></div>
       <div className="kv">
         <div><span>设备</span><b>{ust?.total ?? '--'}</b></div>
-        <div><span>运行</span><b style={{ color: '#2ee6a6' }}>{ust?.status?.running ?? 0}</b></div>
-        <div><span>故障</span><b style={{ color: '#ff4d4f' }}>{ust?.status?.fault ?? 0}</b></div>
-        <div><span>检修</span><b style={{ color: '#ffc53d' }}>{ust?.status?.maintain ?? 0}</b></div>
+        <div><span>运行</span><b style={{ color: C.run }}>{ust?.status?.running ?? 0}</b></div>
+        <div><span>故障</span><b style={{ color: C.fault }}>{ust?.status?.fault ?? 0}</b></div>
+        <div><span>检修</span><b style={{ color: C.maint }}>{ust?.status?.maintain ?? 0}</b></div>
         <div><span>健康度</span><b style={{ color: healthColor(ust?.avgHealth ?? 100) }}>{fmt(ust?.avgHealth, 1)}</b></div>
       </div>
       <div className="flt">{[['all', '全部'], ['fault', '故障'], ['maintain', '检修'], ['running', '运行']].map(([k, n]) =>
@@ -125,6 +149,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit }) {
       {[['run', '运行'], ['maint', '检修'], ['fault', '故障']].map(([k, n]) => <span key={k}><i className={'ring st-' + k} />{n}</span>)}
       <i className="sep" />
       {Object.entries(LINE_STYLE).map(([k, s]) => <span key={k}><i className="ln" style={{ background: s.color }} />{s.name}</span>)}
+      <i className="sep" />
+      {opt.cams && cams?.length > 0 && <><i className="sep" /><span><i className="cam on" />摄像头</span><span><i className="cam alarm" />待处理</span><span><i className="cam off" />离线</span></>}
       <i className="sep" />
       <span className="tip">旋转 · 平移 · 缩放 · 点击查看</span>
       {ready?.models?.placeholder?.length > 0 && <span className="tip" title={ready.models.placeholder.join(', ')}>精细模型 {ready.models.real.length}/{ready.models.real.length + ready.models.placeholder.length}</span>}
@@ -153,8 +179,8 @@ function DevicePanel({ equip, plant, onBack }) {
     const v = series[cur.code]
     const base = {
       grid: { left: 38, right: 10, top: 22, bottom: 22 }, legend: { show: false }, tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: v.map(p => p[0]), axisLabel: { color: '#7fb0dd', interval: 47, formatter: x => x.slice(0, 5), fontSize: 10 } },
-      yAxis: { type: 'value', scale: true, axisLabel: { color: '#7fb0dd', fontSize: 10 }, name: cur.unit, nameTextStyle: { color: '#7fb0dd', fontSize: 10 } },
+      xAxis: { type: 'category', data: v.map(p => p[0]), axisLabel: { color: C.axis, interval: 47, formatter: x => x.slice(0, 5), fontSize: 10 } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: C.axis, fontSize: 10 }, name: cur.unit, nameTextStyle: { color: C.axis, fontSize: 10 } },
       series: [{ name: cur.name, type: 'line', showSymbol: false, data: v.map(p => p[1]), lineStyle: { width: 1.2, color: cur.color }, itemStyle: { color: cur.color },
         areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: cur.color + '55' }, { offset: 1, color: cur.color + '00' }] } } }],
     }
@@ -162,10 +188,10 @@ function DevicePanel({ equip, plant, onBack }) {
       const proj = phm.projection.slice(1).map(p => p[0] + ' 预测')
       base.xAxis.data = [...base.xAxis.data, ...proj]
       base.xAxis.axisLabel.interval = 'auto'
-      base.series.push({ name: '外推预测', type: 'line', showSymbol: false, data: [...Array(v.length - 1).fill(null), v[v.length - 1][1], ...phm.projection.slice(1).map(p => p[1])], lineStyle: { type: 'dashed', color: '#ff8a3d', width: 1.6 }, itemStyle: { color: '#ff8a3d' } })
+      base.series.push({ name: '外推预测', type: 'line', showSymbol: false, data: [...Array(v.length - 1).fill(null), v[v.length - 1][1], ...phm.projection.slice(1).map(p => p[1])], lineStyle: { type: 'dashed', color: C.healthBad, width: 1.6 }, itemStyle: { color: C.healthBad } })
       base.series[0].markLine = { symbol: 'none', silent: true, data: [
-        { yAxis: phm.alarmThreshold ?? 4.5, lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { formatter: '报警', color: '#ffc53d', fontSize: 10, position: 'insideStartTop' } },
-        { yAxis: phm.tripThreshold ?? 7.1, lineStyle: { color: '#ff4d4f', type: 'dashed' }, label: { formatter: '停机', color: '#ff4d4f', fontSize: 10, position: 'insideStartTop' } }] }
+        { yAxis: phm.alarmThreshold ?? 4.5, lineStyle: { color: C.idle, type: 'dashed' }, label: { formatter: '报警', color: C.idle, fontSize: 10, position: 'insideStartTop' } },
+        { yAxis: phm.tripThreshold ?? 7.1, lineStyle: { color: C.fault, type: 'dashed' }, label: { formatter: '停机', color: C.fault, fontSize: 10, position: 'insideStartTop' } }] }
     }
     return base
   }, [tele, phm, cur?.code])

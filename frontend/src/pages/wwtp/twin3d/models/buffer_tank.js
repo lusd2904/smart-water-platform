@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
 import { signalTower, applyLamps } from '../core/common.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'buffer_tank',
@@ -90,7 +91,7 @@ function ringWall(pb, r0, r1, y0, y1, mat, { seg = 96, a0 = 0, al = Math.PI * 2,
   if (top) pb.add(new THREE.RingGeometry(r0, r1, seg, 1, a0 - Math.PI / 2, al), mat, cx, y1, cz, -Math.PI / 2, 0, 0)
 }
 // 水面贴图（canvas 波纹，可做 offset 流动）
-function waterTex(base = '#3d8fa8', hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
+function waterTex(base = C.clarified, hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
   const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')
   g.fillStyle = base; g.fillRect(0, 0, size, size)
   let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280
@@ -114,7 +115,7 @@ function waterMat(base, opacity = 0.85, hi) {
 // 铭牌（贴图平面）
 function plate(group, text, x, y, z, w, h, ry = 0, opts = {}) {
   const cw = 1024, ch = Math.round(cw * h / w), fs = Math.min(ch * 0.62, (cw * 0.9) / Math.max(1, [...text].length * 0.98))
-  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || '#1d3f72', color: opts.color || '#ffffff', font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
+  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || C.labelBg, color: opts.color || C.labelText, font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
   m.position.set(x, y, z); m.rotation.y = ry; group.add(m); return m
 }
@@ -190,7 +191,7 @@ export function build(opts = {}) {
 
   // ── 潜污泵 ×3（耦合导轨 + 出水立管 + 止回阀 + 闸阀 + 出水总管） ──
   const pumpZ = [-3.6, 0, 3.6], PXp = 6.5
-  const pumpMat = std(0x2b5f9e, 0.45, 0.35)
+  const pumpMat = std(P.blue, 0.45, 0.35)
   pumpZ.forEach((z) => {
     // 泵体（水下）
     pb.cyl(0.42, 1.1, PXp, 0.95, z, pumpMat, 20); pb.cyl(0.5, 0.25, PXp, 1.6, z, pumpMat, 20)
@@ -249,9 +250,9 @@ export function build(opts = {}) {
   pb.build(group)
 
   // ── 水面 ──
-  const wMat = waterMat('#6e6c45', 0.7, 'rgba(255,250,225,0.24)'); wMat.map.repeat.set(4, 3)
+  const wMat = waterMat(C.influent, 0.7, 'rgba(255,250,225,0.24)'); wMat.map.repeat.set(4, 3)
   const water = new THREE.Mesh(new THREE.PlaneGeometry(XP - X0, 2 * ZW), wMat); water.rotation.x = -Math.PI / 2; water.position.set((X0 + XP) / 2, WL, 0); water.renderOrder = 2; group.add(water)
-  const wMat2 = waterMat('#5b5a36', 0.95); wMat2.map.repeat.set(1, 3)
+  const wMat2 = waterMat(C.influentDeep, 0.95); wMat2.map.repeat.set(1, 3)
   const water2 = new THREE.Mesh(new THREE.PlaneGeometry(X1 - XP, 2 * ZW), wMat2); water2.rotation.x = -Math.PI / 2; water2.position.set((XP + X1) / 2, WL, 0); group.add(water2)
 
   // ── 运动件：潜水搅拌器（电机+导流罩+三叶螺旋桨） ──

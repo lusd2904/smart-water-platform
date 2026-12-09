@@ -6,6 +6,7 @@ import { PartBuilder, roundedBoxGeo } from '../core/builder.js'
 import { vents } from '../core/common.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { bioMats, uvBox, wall, canvasTex, railing, pipeRun, pipe, flange, signBoards, setLamp, runK } from './aao_tank.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'blower_house',
@@ -29,16 +30,16 @@ export function build(opts = {}) {
   const x0 = -W / 2, x1 = W / 2, z0 = -D / 2, z1 = D / 2
   const FY = 0.3                                    // 室内地坪
   const L = {
-    floor: new THREE.MeshStandardMaterial({ color: 0x9fb7ad, roughness: 0.55, metalness: 0.05 }),
-    panel: new THREE.MeshStandardMaterial({ color: 0xf0f3f6, roughness: 0.6, metalness: 0.1, map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, w, h); g.fillStyle = '#d5dbe2'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 2, h) }) }),
-    frame: new THREE.MeshStandardMaterial({ color: 0x5d7fa6, roughness: 0.45, metalness: 0.4 }),
-    roof: new THREE.MeshStandardMaterial({ color: 0x5e7a99, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }),
+    floor: new THREE.MeshStandardMaterial({ color: P.epoxy, roughness: 0.55, metalness: 0.05 }),
+    panel: new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.6, metalness: 0.1, map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = C.panel; g.fillRect(0, 0, w, h); g.fillStyle = C.panelLine; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 2, h) }) }),
+    frame: new THREE.MeshStandardMaterial({ color: P.frame, roughness: 0.45, metalness: 0.4 }),
+    roof: new THREE.MeshStandardMaterial({ color: P.roof, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }),
     glass: M.glassTint,
-    body: new THREE.MeshStandardMaterial({ color: 0xf3f5f8, roughness: 0.38, metalness: 0.12 }),
-    accent: new THREE.MeshStandardMaterial({ color: 0x1f6fd1, roughness: 0.4, metalness: 0.2 }),
-    grille: new THREE.MeshStandardMaterial({ color: 0x3a414b, roughness: 0.6, metalness: 0.4 }),
-    airPipe: new THREE.MeshStandardMaterial({ color: 0x3f86c6, roughness: 0.4, metalness: 0.35 }),
-    insul: new THREE.MeshStandardMaterial({ color: 0xc8ced6, roughness: 0.35, metalness: 0.75 }),
+    body: new THREE.MeshStandardMaterial({ color: P.white, roughness: 0.38, metalness: 0.12 }),
+    accent: new THREE.MeshStandardMaterial({ color: P.blue, roughness: 0.4, metalness: 0.2 }),
+    grille: new THREE.MeshStandardMaterial({ color: P.graphite, roughness: 0.6, metalness: 0.4 }),
+    airPipe: new THREE.MeshStandardMaterial({ color: P.airPipe, roughness: 0.4, metalness: 0.35 }),
+    insul: new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.35, metalness: 0.75 }),
   }
 
   // ---------- 土建与厂房 ----------
@@ -161,7 +162,7 @@ export function build(opts = {}) {
     b.add(new THREE.BoxGeometry(0.3, 0.12, 0.01), L.accent, bx + 0.35, FY + 1.65, zb + BD / 2 + 0.01)
     b.build(g)
     // 冷却风扇叶
-    const fan = new THREE.Mesh(fanGeo(0.3, 5), new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.5, metalness: 0.4 }))
+    const fan = new THREE.Mesh(fanGeo(0.3, 5), new THREE.MeshStandardMaterial({ color: P.graphite, roughness: 0.5, metalness: 0.4 }))
     fan.position.set(bx, FY + BH + 0.06, zb + 0.55); fan.userData.noPick = true; g.add(fan)
     // 状态灯
     const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), lampMat(statusColor.run))
@@ -212,7 +213,7 @@ export function build(opts = {}) {
     f.add(new THREE.BoxGeometry(0.06, 1.15, 1.15), L.frame, x1 - 0.12, 5.6, z)
     f.add(new THREE.CylinderGeometry(0.12, 0.12, 0.3, 14), L.frame, x1 - 0.32, 5.6, z, 0, 0, Math.PI / 2)
     f.build(fg)
-    const blade = new THREE.Mesh(fanGeo(0.45, 6), new THREE.MeshStandardMaterial({ color: 0x9aa5b1, roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide }))
+    const blade = new THREE.Mesh(fanGeo(0.45, 6), new THREE.MeshStandardMaterial({ color: P.steelLight, roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide }))
     blade.rotation.z = Math.PI / 2; blade.position.set(x1 - 0.45, 5.6, z); blade.userData.noPick = true
     const spin = new THREE.Group(); spin.position.copy(blade.position); blade.position.set(0, 0, 0); spin.add(blade); fg.add(spin)
     group.add(fg); wallFans.push(spin)
@@ -241,7 +242,7 @@ export function build(opts = {}) {
   }
   crane.position.x = x0 + 3.2
 
-  group.add(signBoards([{ text: '鼓风机房', x: 0, y: EH + 0.35, z: z1 - 0.02, w: 5, h: 0.9, bg: '#1d5fbf' }]))
+  group.add(signBoards([{ text: '鼓风机房', x: 0, y: EH + 0.35, z: z1 - 0.02, w: 5, h: 0.9, bg: C.labelBg }]))
 
   pb.build(group)
   if (opts.scale) group.scale.setScalar(opts.scale)

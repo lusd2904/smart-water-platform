@@ -10,9 +10,10 @@ import {
   std, pipe, pipeRun, flange, valve, railLine, stairs, cabinet,
   statusDriver, blinkRed, waterMat, plate, screwGeo, stripeTex,
 } from './_kit.js'
+import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无复杂环境贴图，低金属度浅灰以免发黑）
-const SS = std(0xc8d0d8, 0.38, 0.35)
+const SS = std(P.stainless, 0.38, 0.35)
 
 export const meta = {
   type: 'sludge_dewater',
@@ -183,7 +184,7 @@ export function build(opts = {}) {
 
   // ── 8. 可交互/动画设备（equip） ──
   const rotDiscMat = new THREE.MeshStandardMaterial({
-    map: stripeTex('#f08a24', '#2c323b', 6, true),
+    map: stripeTex(C.orange, C.graphite, 6, true),
     roughness: 0.45,
     metalness: 0.2,
   })
@@ -247,7 +248,7 @@ export function build(opts = {}) {
     p.box(0.55, 0.48, 0.5, 2.2, 0.14, -0.25, M.motorBlue)     // 集成计量加药撬
     p.build(g)
 
-    const wPam = waterMat('#76b39d', 0.72)
+    const wPam = waterMat(C.pamLiquid, 0.72)
     const liq = new THREE.Mesh(new THREE.PlaneGeometry(3.35, 1.1), wPam)
     liq.rotation.x = -Math.PI / 2
     liq.position.set(-0.1, 1.5, 0)

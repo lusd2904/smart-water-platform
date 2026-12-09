@@ -1,5 +1,6 @@
 // PartBuilder：用基础几何体组合精细设备，按材质合并网格以降低 drawcall
 import * as THREE from 'three';
+import { C } from './palette.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
@@ -49,7 +50,7 @@ export function roundedBoxGeo(w, h, d, r = 0.06, seg = 3) {
   return g;
 }
 // 画布文字贴图（用于设备铭牌、地面区域字）
-export function textTexture(text, { w = 512, h = 128, font = 'bold 64px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif', color = '#1f2a3d', bg = null, align = 'center' } = {}) {
+export function textTexture(text, { w = 512, h = 128, font = 'bold 64px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif', color = C.ink, bg = null, align = 'center' } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
   if (bg) { g.fillStyle = bg; g.fillRect(0, 0, w, h); }
   g.font = font; g.fillStyle = color; g.textAlign = align; g.textBaseline = 'middle';

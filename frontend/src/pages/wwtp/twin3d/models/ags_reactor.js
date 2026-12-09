@@ -6,9 +6,10 @@ import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
 import { std, pipe, pipeRun, flange, valve, railLine, stairs, cabinet, statusDriver, blinkRed, waterMat, waterPlane, plate, bubbles } from './_kit.js'
+import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
-const SS = std(0xc8d0d8, 0.38, 0.35)
+const SS = std(P.stainless, 0.38, 0.35)
 
 export const meta = {
   type: 'ags_reactor',
@@ -107,8 +108,8 @@ export function build(opts = {}) {
   })
 
   // ── 各格：水面、气泡、滗水器、仪表 ──
-  const wBase = waterMat('#cfd3cf', 0.88, 'rgba(255,255,255,0.2)'); wBase.map.repeat.set(3, 6)
-  const CMIX = new THREE.Color(0xa08a55), CCLR = new THREE.Color(0x6fa79a)
+  const wBase = waterMat(C.waterNeutral, 0.88, 'rgba(255,255,255,0.2)'); wBase.map.repeat.set(3, 6)
+  const CMIX = new THREE.Color(P.bioLight), CCLR = new THREE.Color(P.clarified)
   const cells = XA.map((xa, i) => {
     const xb = xa + CW, xc = cx[i], xp = xb - 0.7
     const mat = wBase.clone()

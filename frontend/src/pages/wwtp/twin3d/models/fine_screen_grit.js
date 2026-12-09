@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { M } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
+import { C, P } from '../core/palette.js'
 
 // ───────── 本文件内部工具（程序化几何/贴图，零外部资源）─────────
 const _UP = new THREE.Vector3(0, 1, 0), _Q = new THREE.Quaternion(), _EU = new THREE.Euler()
@@ -19,7 +20,7 @@ let _seed = 7
 function rnd() { _seed = (_seed * 16807) % 2147483647; return (_seed - 1) / 2147483646 }
 function concreteTex() {
   return canvasTex('concrete', 256, (g, s) => {
-    g.fillStyle = '#cfd3d6'; g.fillRect(0, 0, s, s)
+    g.fillStyle = C.concreteLight; g.fillRect(0, 0, s, s)
     for (let i = 0; i < 2600; i++) { const v = 180 + rnd() * 50 | 0; g.fillStyle = `rgba(${v},${v + 2},${v + 4},0.35)`; g.fillRect(rnd() * s, rnd() * s, 1 + rnd() * 3, 1 + rnd() * 3) }
     g.strokeStyle = 'rgba(120,128,136,0.35)'; g.lineWidth = 1.2
     g.beginPath(); g.moveTo(0, s / 2); g.lineTo(s, s / 2); g.moveTo(s / 2, 0); g.lineTo(s / 2, s / 2); g.moveTo(0, 0); g.lineTo(0, s); g.stroke()
@@ -28,12 +29,12 @@ function concreteTex() {
 }
 function gratingTex() {
   return canvasTex('grating', 128, (g, s) => {
-    g.fillStyle = '#3e4650'; g.fillRect(0, 0, s, s)
-    g.fillStyle = '#9aa4ae'; for (let i = 0; i < 16; i++) g.fillRect(i * 8, 0, 2.5, s)
-    g.fillStyle = '#87919b'; for (let j = 0; j < 4; j++) g.fillRect(0, j * 32, s, 2)
+    g.fillStyle = C.graphite; g.fillRect(0, 0, s, s)
+    g.fillStyle = C.steelLight; for (let i = 0; i < 16; i++) g.fillRect(i * 8, 0, 2.5, s)
+    g.fillStyle = C.steel; for (let j = 0; j < 4; j++) g.fillRect(0, j * 32, s, 2)
   })
 }
-function waterTex(base = '#5d7468') {
+function waterTex(base = C.influent) {
   return canvasTex('water' + base, 256, (g, s) => {
     g.fillStyle = base; g.fillRect(0, 0, s, s)
     for (let i = 0; i < 260; i++) {
@@ -43,7 +44,7 @@ function waterTex(base = '#5d7468') {
     }
   })
 }
-function frpTex(color = '#5e86b8') {
+function frpTex(color = C.blueLight) {
   return canvasTex('frp' + color, 128, (g, s) => {
     g.fillStyle = color; g.fillRect(0, 0, s, s)
     for (let i = 0; i < 900; i++) { const a = rnd() * 0.08; g.fillStyle = `rgba(255,255,255,${a})`; g.fillRect(rnd() * s, rnd() * s, 2, 2) }
@@ -130,7 +131,7 @@ function taperBox(wTop, dTop, wBot, dBot, h) {
   g.computeVertexNormals(); return g
 }
 function lampMaterial(status) {
-  const c = { run: 0x22c55e, idle: 0xfb923c, fault: 0xef4444, maint: 0x3b82f6 }[status] ?? 0x22c55e
+  const c = { run: P.run, idle: P.idle, fault: P.fault, maint: P.maint }[status] ?? P.run
   return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4, roughness: 0.3 })
 }
 // 现场控制箱（立杆安装），lampPb 收集指示灯
@@ -169,9 +170,9 @@ const DECK = 3.2, FLOOR = 0.4, WL_S = 2.5, WL_G = 2.3, ANG = 35 * Math.PI / 180
 
 function slotTex() {
   return canvasTex('slots', 128, (g, s) => {
-    g.fillStyle = '#d6dde3'; g.fillRect(0, 0, s, s)
-    g.fillStyle = '#5d6873'; for (let i = 0; i < 32; i++) g.fillRect(0, i * 4, s, 1.6)
-    g.fillStyle = '#b8c1c9'; for (let j = 0; j < 4; j++) g.fillRect(j * 32, 0, 3, s)
+    g.fillStyle = C.stainless; g.fillRect(0, 0, s, s)
+    g.fillStyle = C.steelDark; for (let i = 0; i < 32; i++) g.fillRect(0, i * 4, s, 1.6)
+    g.fillStyle = C.metal; for (let j = 0; j < 4; j++) g.fillRect(j * 32, 0, 3, s)
   })
 }
 function foamTex() {
@@ -224,19 +225,19 @@ export function build(opts = {}) {
   _seed = 11
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const status = opts.status || 'run'
-  const conc = new THREE.MeshStandardMaterial({ color: 0xc9cdd1, map: concreteTex(), roughness: 0.93 })
+  const conc = new THREE.MeshStandardMaterial({ color: P.concreteTint, map: concreteTex(), roughness: 0.93 })
   const grate = new THREE.MeshStandardMaterial({ color: 0xffffff, map: gratingTex(), roughness: 0.55, metalness: 0.3 })
-  const ss = new THREE.MeshStandardMaterial({ color: 0xdde3e9, roughness: 0.42, metalness: 0.25 })
-  const ssD = new THREE.MeshStandardMaterial({ color: 0xd5dce3, roughness: 0.42, metalness: 0.25, side: THREE.DoubleSide })
-  const stl = new THREE.MeshStandardMaterial({ color: 0xa7b1bb, roughness: 0.5, metalness: 0.25 })
-  const blueSteel = new THREE.MeshStandardMaterial({ color: 0x2f6db3, roughness: 0.45, metalness: 0.25 })
+  const ss = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.42, metalness: 0.25 })
+  const ssD = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.42, metalness: 0.25, side: THREE.DoubleSide })
+  const stl = new THREE.MeshStandardMaterial({ color: P.metal, roughness: 0.5, metalness: 0.25 })
+  const blueSteel = new THREE.MeshStandardMaterial({ color: P.blue, roughness: 0.45, metalness: 0.25 })
   const dtex = slotTex().clone(); dtex.needsUpdate = true; dtex.repeat.set(3, 1)
   const mats = {
-    ss, dark: M.darkGray, motor: M.motorBlue, guard: M.yellow, body: new THREE.MeshStandardMaterial({ color: 0x3b6ea8, roughness: 0.45, metalness: 0.25 }),
+    ss, dark: M.darkGray, motor: M.motorBlue, guard: M.yellow, body: new THREE.MeshStandardMaterial({ color: P.blue, roughness: 0.45, metalness: 0.25 }),
     drum: new THREE.MeshStandardMaterial({ color: 0xffffff, map: dtex, roughness: 0.4, metalness: 0.25, side: THREE.DoubleSide }),
   }
-  const wtex = waterTex('#6d8577').clone(); wtex.needsUpdate = true
-  const water = new THREE.MeshStandardMaterial({ color: 0x9db3a6, map: wtex, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.62, depthWrite: false })
+  const wtex = waterTex(C.influent).clone(); wtex.needsUpdate = true
+  const water = new THREE.MeshStandardMaterial({ color: P.influentTint, map: wtex, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.62, depthWrite: false })
   const ftex = foamTex().clone(); ftex.needsUpdate = true
   const foam = new THREE.MeshStandardMaterial({ map: ftex, transparent: true, depthWrite: false, roughness: 0.9 })
   const pb = new PartBuilder(), lampPb = new PartBuilder(), lampB = new PartBuilder(), wpb = new PartBuilder(), fpb = new PartBuilder()
@@ -291,7 +292,7 @@ export function build(opts = {}) {
   const curve = new THREE.Curve(), HL = Z1 - Z0 - 0.2, turns = HL / 0.24
   curve.getPoint = (t, out = new THREE.Vector3()) => out.set(0.17 * Math.cos(t * turns * Math.PI * 2), 0.17 * Math.sin(t * turns * Math.PI * 2), Z0 + 0.1 + t * HL)
   helix.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.round(turns * 24), 0.022, 5, false), stl)); conv.add(helix)
-  const binMat = new THREE.MeshStandardMaterial({ color: 0x3f7f5a, roughness: 0.55, metalness: 0.3 })
+  const binMat = new THREE.MeshStandardMaterial({ color: P.green, roughness: 0.55, metalness: 0.3 })
   pb.add(taperBox(1.5, 1.2, 1.2, 0.95, 1.0), binMat, CX, 0.65, Z1 - 0.3)
   pb.add(taperBox(1.36, 1.06, 1.36, 1.06, 0.1), M.sludgeCake, CX, 1.12, Z1 - 0.3)
   for (const sx of [-0.45, 0.45]) for (const sz of [-0.35, 0.35]) pb.add(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12), M.darkGray, CX + sx, 0.08, Z1 - 0.3 + sz, Math.PI / 2, 0, 0)
@@ -362,7 +363,7 @@ export function build(opts = {}) {
   pipeRun(sp, [[SXc - 0.7, 2.0, SZc], [SXc - 1.2, 2.0, SZc], [SXc - 1.2, 0.3, SZc]], 0.07, ss, 10, false)  // 溢流
   sp.build(sep); group.add(sep)
   pb.add(taperBox(1.3, 1.0, 1.1, 0.85, 0.8), binMat, a1[0] - 0.1, 0.55, SZc)
-  pb.add(taperBox(1.15, 0.85, 1.15, 0.85, 0.08), new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 0.95 }), a1[0] - 0.1, 0.92, SZc)
+  pb.add(taperBox(1.15, 0.85, 1.15, 0.85, 0.08), new THREE.MeshStandardMaterial({ color: P.sand, roughness: 0.95 }), a1[0] - 0.1, 0.92, SZc)
   // 池端栏杆
   rail(pb, GX1, -4.8, GX1, 4.8, DECK, M.railing)
   for (const s of [-1, 1]) rail(pb, GX0, s * 4.8, GX0, s * 3.4, DECK, M.railing)
@@ -408,7 +409,7 @@ export function build(opts = {}) {
     bvel[i] = 0.35 + rnd() * 0.4
   }
   const bgeo = new THREE.BufferGeometry(); bgeo.setAttribute('position', new THREE.BufferAttribute(bpos, 3))
-  const bubbles = new THREE.Points(bgeo, new THREE.PointsMaterial({ map: dotTex(), size: 0.13, transparent: true, opacity: 0.85, depthWrite: false, color: 0xf4fbff }))
+  const bubbles = new THREE.Points(bgeo, new THREE.PointsMaterial({ map: dotTex(), size: 0.13, transparent: true, opacity: 0.85, depthWrite: false, color: P.bubble }))
   bubbles.name = 'bubbles'; bubbles.frustumCulled = false; group.add(bubbles)
 
   pb.build(group)

@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'aao_tank',
@@ -52,19 +53,19 @@ export function bioMats() {
   if (_mats) return _mats
   const R = rng(11)
   const conc = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#d3d7db'; g.fillRect(0, 0, w, h)
+    g.fillStyle = C.concreteLight; g.fillRect(0, 0, w, h)
     for (let i = 0; i < 2600; i++) { const v = 175 + (R() * 70 | 0); g.fillStyle = `rgba(${v},${v + 3},${v + 6},0.35)`; g.fillRect(R() * w, R() * h, 1 + R() * 2, 1 + R() * 2) }
     for (let i = 0; i < 14; i++) { const x = R() * w, y = R() * h, r = 10 + R() * 30, gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(150,156,162,0.18)'); gr.addColorStop(1, 'rgba(150,156,162,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2) }
     g.strokeStyle = 'rgba(128,136,146,0.35)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, 0.5); g.lineTo(w, 0.5); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.moveTo(0.5, 0); g.lineTo(0.5, h); g.stroke()
     g.fillStyle = 'rgba(110,118,126,0.45)'; for (const [x, y] of [[w * .25, h * .25], [w * .75, h * .25], [w * .25, h * .75], [w * .75, h * .75]]) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill() }
   })
   const grate = canvasTex(64, 64, (g, w, h) => {
-    g.fillStyle = '#5d6874'; g.fillRect(0, 0, w, h)
-    g.fillStyle = '#9aa6b2'; for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3, h)
-    g.fillStyle = '#8692a0'; for (let y = 0; y < h; y += 32) g.fillRect(0, y, w, 3)
+    g.fillStyle = C.steelDark; g.fillRect(0, 0, w, h)
+    g.fillStyle = C.steelLight; for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3, h)
+    g.fillStyle = C.steel; for (let y = 0; y < h; y += 32) g.fillRect(0, y, w, 3)
   })
   const ripple = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#dcdcdc'; g.fillRect(0, 0, w, h)
+    g.fillStyle = C.concreteTop; g.fillRect(0, 0, w, h)
     for (let i = 0; i < 170; i++) {
       const x = R() * w, y = R() * h, r = 5 + R() * 24
       for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
@@ -91,20 +92,20 @@ export function bioMats() {
   })
   _mats = {
     conc: new THREE.MeshStandardMaterial({ color: 0xffffff, map: conc, roughness: 0.92, metalness: 0 }),
-    concTop: new THREE.MeshStandardMaterial({ color: 0xe8eaec, map: conc, roughness: 0.9, metalness: 0 }),
-    floor: new THREE.MeshStandardMaterial({ color: 0x6d6a58, roughness: 0.95, metalness: 0 }),
+    concTop: new THREE.MeshStandardMaterial({ color: P.concreteTop, map: conc, roughness: 0.9, metalness: 0 }),
+    floor: new THREE.MeshStandardMaterial({ color: P.concreteDark, roughness: 0.95, metalness: 0 }),
     grate: new THREE.MeshStandardMaterial({ color: 0xffffff, map: grate, roughness: 0.55, metalness: 0.55 }),
-    rail: new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.45, metalness: 0.3 }),
-    steel: M.steel, ss: new THREE.MeshStandardMaterial({ color: 0xc9d1d9, roughness: 0.28, metalness: 0.85 }),
-    air: new THREE.MeshStandardMaterial({ color: 0x3f86c6, roughness: 0.4, metalness: 0.35 }),
-    sludgePipe: new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.5, metalness: 0.3 }),
-    recycle: new THREE.MeshStandardMaterial({ color: 0x2e8b57, roughness: 0.45, metalness: 0.35 }),
-    sewage: new THREE.MeshStandardMaterial({ color: 0x4a5361, roughness: 0.5, metalness: 0.35 }),
-    effluent: new THREE.MeshStandardMaterial({ color: 0x2a9d8f, roughness: 0.45, metalness: 0.35 }),
-    pvc: new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.5, metalness: 0.05 }),
+    rail: new THREE.MeshStandardMaterial({ color: P.yellow, roughness: 0.45, metalness: 0.3 }),
+    steel: M.steel, ss: new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.28, metalness: 0.85 }),
+    air: new THREE.MeshStandardMaterial({ color: P.airPipe, roughness: 0.4, metalness: 0.35 }),
+    sludgePipe: new THREE.MeshStandardMaterial({ color: P.sludgePipe, roughness: 0.5, metalness: 0.3 }),
+    recycle: new THREE.MeshStandardMaterial({ color: P.green, roughness: 0.45, metalness: 0.35 }),
+    sewage: new THREE.MeshStandardMaterial({ color: P.darkGray, roughness: 0.5, metalness: 0.35 }),
+    effluent: new THREE.MeshStandardMaterial({ color: P.teal, roughness: 0.45, metalness: 0.35 }),
+    pvc: new THREE.MeshStandardMaterial({ color: P.pvc, roughness: 0.5, metalness: 0.05 }),
     dark: M.darkGray, black: M.black, motor: M.motorBlue, yellow: M.yellow,
-    actuator: new THREE.MeshStandardMaterial({ color: 0x2c5aa0, roughness: 0.45, metalness: 0.3 }),
-    cabinet: new THREE.MeshStandardMaterial({ color: 0xe6ebf0, roughness: 0.5, metalness: 0.2 }),
+    actuator: new THREE.MeshStandardMaterial({ color: P.blue, roughness: 0.45, metalness: 0.3 }),
+    cabinet: new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.5, metalness: 0.2 }),
     tex: { ripple, foam, fall, conc, grate },
   }
   return _mats
@@ -222,10 +223,10 @@ export function makeMixer({ dia = 1.8, motorR = 0.26, len = 0.9, bodyMat, propMa
   return { group, prop }
 }
 // 曝气气泡场（InstancedMesh，单 drawcall）：src = [[x,z],...] 或 函数 R=>[x,z]
-export function bubbleField({ src, n = 1200, yMin = 0.3, yMax = 5.5, size = 0.09, speed = 1.3, spread = 0.35, seed = 5, color = 0xf2fbff }) {
+export function bubbleField({ src, n = 1200, yMin = 0.3, yMax = 5.5, size = 0.09, speed = 1.3, spread = 0.35, seed = 5, color = P.bubble }) {
   const R = rng(seed)
   const geo = new THREE.IcosahedronGeometry(size, 1)
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.15, metalness: 0.0, emissive: 0xbfe8ff, emissiveIntensity: 0.35 })
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.15, metalness: 0.0, emissive: P.bubbleGlow, emissiveIntensity: 0.35 })
   const mesh = new THREE.InstancedMesh(geo, mat, n)
   mesh.frustumCulled = false; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.userData.noPick = true
   const D = []
@@ -292,9 +293,9 @@ export function signBoards(items) {
   const n = items.length, RH = 128
   const tex = canvasTex(1024, RH * n, (g, w) => {
     items.forEach((it, i) => {
-      g.fillStyle = it.bg || '#1d5fbf'; g.fillRect(0, i * RH, w, RH)
+      g.fillStyle = it.bg || C.labelBg; g.fillRect(0, i * RH, w, RH)
       g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect(8, i * RH + 8, w - 16, 4); g.fillRect(8, i * RH + RH - 12, w - 16, 4)
-      g.font = 'bold 72px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif'; g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle'
+      g.font = 'bold 72px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif'; g.fillStyle = C.labelText; g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText(it.text, w / 2, i * RH + RH / 2 + 4)
     })
   })
@@ -458,7 +459,7 @@ export function buildBioTank(opts, cfg) {
   // 微孔曝气盘（单 drawcall）
   {
     const g = new THREE.CylinderGeometry(0.11, 0.11, 0.04, 14)
-    const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.7 }), discs.length)
+    const im = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: P.graphite, roughness: 0.7 }), discs.length)
     const m = new THREE.Matrix4()
     discs.forEach(([x, z], i) => { m.makeTranslation(x, 0.36, z); im.setMatrixAt(i, m) })
     im.frustumCulled = false; im.userData.noPick = true; group.add(im)
@@ -521,8 +522,8 @@ export function buildBioTank(opts, cfg) {
     rects.push({ x0: xA + tI / 2, x1: xB - tI / 2, z0, z1, y: WY, color: zoneCol.anox })
     rects.push({ x0: xB + tI / 2, x1: xT1 - tI / 2, z0, z1, y: WY, color: zoneCol.aer })
   }
-  rects.push({ x0: xL + tO, x1: xT0 - tI / 2, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY + 0.1, color: 0x6c6c55 })
-  rects.push({ x0: xT1 + tI / 2, x1: xR - tO, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY - 1.0, color: 0x6fa7a6 })
+  rects.push({ x0: xL + tO, x1: xT0 - tI / 2, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY + 0.1, color: P.influent })
+  rects.push({ x0: xT1 + tI / 2, x1: xR - tO, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY - 1.0, color: P.clarified })
   const water = waterSurface(rects, 0.8)
   group.add(water)
   // 好氧区泡沫层
@@ -574,9 +575,9 @@ export function buildBioTank(opts, cfg) {
   walkway(pb, xB - 2.5 - (HT + 0.15) * 0.9 - 1.6, zIn + 0.75, xB - 2.5 - (HT + 0.15) * 0.9, zIn + 2.05, HT + 0.15, mats)
   const lamp = controlBox(pb, group, xB - 1.0, zIn + 2.0, mats)
   const signs = [
-    { text: cfg.signs[0], x: (xT0 + xA) / 2, y: HT - 1.4, z: D / 2 + 0.02, w: Math.min(7, xA - xT0 - 1), h: 1.1, bg: '#4b5d76' },
-    { text: cfg.signs[1], x: (xA + xB) / 2, y: HT - 1.4, z: D / 2 + 0.02, w: Math.min(8, xB - xA - 1), h: 1.1, bg: '#2a6f97' },
-    { text: cfg.signs[2], x: (xB + xT1) / 2 + 3, y: HT - 1.4, z: D / 2 + 0.02, w: 9, h: 1.1, bg: '#1d7f5a' },
+    { text: cfg.signs[0], x: (xT0 + xA) / 2, y: HT - 1.4, z: D / 2 + 0.02, w: Math.min(7, xA - xT0 - 1), h: 1.1, bg: C.labelBg },
+    { text: cfg.signs[1], x: (xA + xB) / 2, y: HT - 1.4, z: D / 2 + 0.02, w: Math.min(8, xB - xA - 1), h: 1.1, bg: C.labelBg },
+    { text: cfg.signs[2], x: (xB + xT1) / 2 + 3, y: HT - 1.4, z: D / 2 + 0.02, w: 9, h: 1.1, bg: C.labelBg },
   ]
   group.add(signBoards(signs))
 
@@ -615,7 +616,7 @@ export function build(opts = {}) {
   return buildBioTank(opts, {
     type: meta.type, W: meta.size.w, D: meta.size.d, size: meta.size,
     fAna: 0.13, fAnox: 0.25,
-    zoneColors: { ana: 0x55563c, anox: 0x6e6643, aer: 0x8c7a52 },
+    zoneColors: { ana: P.bioDeep, anox: P.bio, aer: P.bioLight },
     signs: ['厌氧区', '缺氧区', '好氧区（微孔曝气）'],
   })
 }

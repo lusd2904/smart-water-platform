@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
 import { signalTower, applyLamps } from '../core/common.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'deep_bed_filter',
@@ -92,7 +93,7 @@ function ringWall(pb, r0, r1, y0, y1, mat, { seg = 96, a0 = 0, al = Math.PI * 2,
   if (top) pb.add(new THREE.RingGeometry(r0, r1, seg, 1, a0 - Math.PI / 2, al), mat, cx, y1, cz, -Math.PI / 2, 0, 0)
 }
 // 水面贴图（canvas 波纹，可做 offset 流动）
-function waterTex(base = '#3d8fa8', hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
+function waterTex(base = C.clarified, hi = 'rgba(255,255,255,0.16)', { lines = 70, size = 256 } = {}) {
   const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')
   g.fillStyle = base; g.fillRect(0, 0, size, size)
   let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280
@@ -116,7 +117,7 @@ function waterMat(base, opacity = 0.85, hi) {
 // 铭牌（贴图平面）
 function plate(group, text, x, y, z, w, h, ry = 0, opts = {}) {
   const cw = 1024, ch = Math.round(cw * h / w), fs = Math.min(ch * 0.62, (cw * 0.9) / Math.max(1, [...text].length * 0.98))
-  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || '#1d3f72', color: opts.color || '#ffffff', font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
+  const tex = textTexture(text, { w: cw, h: ch, bg: opts.bg || C.labelBg, color: opts.color || C.labelText, font: `bold ${Math.round(fs)}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif` })
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
   m.position.set(x, y, z); m.rotation.y = ry; group.add(m); return m
 }
@@ -172,7 +173,7 @@ const cellX = (i) => XA + WT + CW / 2 + i * (CW + WT)
 
 function sandTex() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')
-  g.fillStyle = '#b9a47c'; g.fillRect(0, 0, 128, 128)
+  g.fillStyle = C.sand; g.fillRect(0, 0, 128, 128)
   let s = 3; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280
   for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${90 + r() * 80},${70 + r() * 60},${40 + r() * 40},0.5)`; g.fillRect(r() * 128, r() * 128, 1.5, 1.5) }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 6); t.colorSpace = THREE.SRGBColorSpace; return t
@@ -182,10 +183,10 @@ export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const C = M.concrete, CD = M.concreteDark
-  const ss = std(0xcfd6dd, 0.3, 0.7)
+  const ss = std(P.stainless, 0.3, 0.7)
   const sand = new THREE.MeshStandardMaterial({ map: sandTex(), roughness: 0.95 })
-  const valveBody = std(0x30475e, 0.45, 0.5)
-  const actMat = std(0xe8b923, 0.45, 0.2)       // 气动执行器（黄）
+  const valveBody = std(P.navy, 0.45, 0.5)
+  const actMat = std(P.yellow, 0.45, 0.2)       // 气动执行器（黄）
   const pipeAir = M.pipeYellow, pipeBw = M.pipeBlue, pipeEff = M.pipeGreen, pipeDrain = M.pipeBrown
 
   // ── 滤池池体 ──
@@ -207,7 +208,7 @@ export function build(opts = {}) {
   // 进水渠端部进水管 + 碳源投加点
   pipeRun(pb, [[XA - 2.5, 0.8, (ZI0 + ZI1) / 2], [XA - 1.2, 0.8, (ZI0 + ZI1) / 2], [XA - 1.2, 4.6, (ZI0 + ZI1) / 2], [XA, 4.6, (ZI0 + ZI1) / 2]], 0.45, M.pipeGray, 20)
   pb.box(2.2, 2.2, 2.2, XA - 2.6, 0, ZI0 - 2.0, M.ivory)    // 碳源储罐撬（简化）
-  pb.cyl(0.9, 2.6, XA - 2.6, 2.2 + 1.3, ZI0 - 2.0, std(0xe9eef2, 0.6, 0), 28)
+  pb.cyl(0.9, 2.6, XA - 2.6, 2.2 + 1.3, ZI0 - 2.0, std(P.pe, 0.6, 0), 28)
   pipeRun(pb, [[XA - 2.6, 4.9, ZI0 - 2.0], [XA - 2.6, H + 0.6, ZI0 - 2.0], [XA - 0.5, H + 0.6, (ZI0 + ZI1) / 2], [XA - 0.5, WL - 0.2, (ZI0 + ZI1) / 2]], 0.04, M.pipeYellow, 6)
 
   // ── 走道（滤池顶）+ 栏杆 ──
@@ -291,7 +292,7 @@ export function build(opts = {}) {
   const blXs = [12.4, 16.4], bz = -2.6
   for (const x of blXs) {
     pb.box(1.6, 0.25, 3.0, x, 0.2, bz, M.darkGray)
-    pb.add(roundedBoxGeo(1.1, 0.9, 0.9, 0.18), std(0x3a6f8f, 0.45, 0.4), x, 1.05, bz - 0.6)   // 风机本体
+    pb.add(roundedBoxGeo(1.1, 0.9, 0.9, 0.18), std(P.steelBlue, 0.45, 0.4), x, 1.05, bz - 0.6)   // 风机本体
     motor(pb, x + 0.1, 0.85, bz + 0.75, 0.32, 0.9, 'z', M.motorBlue)
     pb.boxC(0.18, 1.2, 1.7, x - 0.62, 1.05, bz + 0.1, actMat)   // 皮带罩
     pb.cyl(0.35, 1.3, x - 0.2, 2.15, bz - 0.6, M.steel, 20)        // 进口消声器
@@ -304,9 +305,9 @@ export function build(opts = {}) {
   }
   pipeRun(pb, [[blXs[1] + 0.3, yAir, zAir], [XB + 0.3, yAir, zAir]], 0.2, pipeAir, 14)
   // 空压机 + 储气罐
-  pb.box(1.4, 0.9, 0.9, 17.8, 0.2, -6.9, std(0x2f5d8a, 0.5, 0.2))
-  pb.cyl(0.45, 1.8, 15.9, 0.2 + 0.9 + 0.3, -7.2, std(0xcf3b3b, 0.45, 0.3), 20)
-  pb.add(new THREE.SphereGeometry(0.45, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), std(0xcf3b3b, 0.45, 0.3), 15.9, 2.3, -7.2)
+  pb.box(1.4, 0.9, 0.9, 17.8, 0.2, -6.9, std(P.blue, 0.5, 0.2))
+  pb.cyl(0.45, 1.8, 15.9, 0.2 + 0.9 + 0.3, -7.2, std(P.red, 0.45, 0.3), 20)
+  pb.add(new THREE.SphereGeometry(0.45, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), std(P.red, 0.45, 0.3), 15.9, 2.3, -7.2)
   for (const dx of [-0.3, 0.3]) pb.boxC(0.06, 0.5, 0.06, 15.9 + dx, 0.45, -7.2, M.steel)
   pipeRun(pb, [[15.9, 2.0, -6.75], [15.9, 2.05, 3.9], [XB + 0.5, 2.05, 3.9]], 0.03, ss, 6)
   // MCC 柜列 + PLC 柜
@@ -317,18 +318,18 @@ export function build(opts = {}) {
   pb.build(group)
 
   // ── 水面：正常过滤格、反洗格（动画）、进水渠、出水渠 ──
-  const wFilt = waterMat('#4a9fb4', 0.55, 'rgba(255,255,255,0.2)'); wFilt.map.repeat.set(1, 2)
+  const wFilt = waterMat(C.clarified, 0.55, 'rgba(255,255,255,0.2)'); wFilt.map.repeat.set(1, 2)
   const filtGeo = []
   for (let i = 0; i < NC; i++) { const g = new THREE.PlaneGeometry(CW, ZG0 - ZI1 - 0.3); g.rotateX(-Math.PI / 2); g.translate(cellX(i), WL - 0.3, (ZI1 + 0.3 + ZG0) / 2); filtGeo.push(g) }
   const cells = filtGeo.map((g) => { const m = new THREE.Mesh(g, wFilt); m.renderOrder = 2; return m })
   // 合并 6 格水面为一个网格；反洗格单独覆盖一层泡沫面
   const pbW = new PartBuilder(); filtGeo.forEach(g => pbW.add(g, wFilt)); const tmpG = new THREE.Group(); pbW.build(tmpG, { cloneMaterials: false, shadow: false })
   const filtWater = tmpG.children[0]; filtWater.renderOrder = 2; group.add(filtWater); void cells
-  const foamMat = waterMat('#9a8f6a', 0.9, 'rgba(255,255,255,0.55)'); foamMat.map.repeat.set(2, 4)
+  const foamMat = waterMat(C.foamDirty, 0.9, 'rgba(255,255,255,0.55)'); foamMat.map.repeat.set(2, 4)
   const foam = new THREE.Mesh(new THREE.PlaneGeometry(CW, ZG0 - ZI1 - 0.3), foamMat); foam.rotation.x = -Math.PI / 2; foam.renderOrder = 3; group.add(foam)
-  const wIn = waterMat('#3f8ea3', 0.8); wIn.map.repeat.set(12, 1)
+  const wIn = waterMat(C.clarified, 0.8); wIn.map.repeat.set(12, 1)
   const inlet = new THREE.Mesh(new THREE.PlaneGeometry(XB - XA, ZI1 - ZI0), wIn); inlet.rotation.x = -Math.PI / 2; inlet.position.set((XA + XB) / 2, WL + 0.15, (ZI0 + ZI1) / 2); group.add(inlet)
-  const wOut = waterMat('#58bccc', 0.75); wOut.map.repeat.set(20, 1)
+  const wOut = waterMat(C.effluent, 0.75); wOut.map.repeat.set(20, 1)
   const outCh = new THREE.Mesh(new THREE.PlaneGeometry(BX1 - XA - 0.2, ZC1 - ZC0), wOut); outCh.rotation.x = -Math.PI / 2; outCh.position.set((XA + BX1) / 2, 1.05, (ZC0 + ZC1) / 2); group.add(outCh)
   // 反洗气泡（Points）
   const NB = 500, bPos = new Float32Array(NB * 3), bSeed = new Float32Array(NB)

@@ -6,13 +6,14 @@ import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
 import { std, pipe, pipeRun, flange, valve, cabinet, statusDriver, blinkRed, waterMat, plate, vTank, meteringPump, shed } from './_kit.js'
+import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
-const SS = std(0xc8d0d8, 0.38, 0.35)
-const PE = std(0xeae6d8, 0.62, 0.0)                                   // PE 储罐（米白）
-const PE_IN = std(0xeae6d8, 0.62, 0.0, { side: THREE.DoubleSide, shadowSide: THREE.BackSide })    // 敞口溶药罐（内壁可见）
-const FRP = std(0x5b8fd6, 0.5, 0.05)                                  // 玻璃钢碳源罐
-const EPOXY = std(0x8fb3a0, 0.7, 0.0)                                 // 围堰环氧地坪
+const SS = std(P.stainless, 0.38, 0.35)
+const PE = std(P.pe, 0.62, 0.0)                                   // PE 储罐（米白）
+const PE_IN = std(P.pe, 0.62, 0.0, { side: THREE.DoubleSide, shadowSide: THREE.BackSide })    // 敞口溶药罐（内壁可见）
+const FRP = std(P.blueLight, 0.5, 0.05)                                  // 玻璃钢碳源罐
+const EPOXY = std(P.epoxy, 0.7, 0.0)                                 // 围堰环氧地坪
 
 export const meta = {
   type: 'dosing_house',
@@ -100,8 +101,8 @@ export function build(opts = {}) {
 
   plate(group, '加药间', 4.2, 0.9, Z + 0.012, 2.4, 0.6, 0)
   { const a = 0.42, R = TR + 0.02   // 贴罐壁切向放置，避开前方 PAC 出药立管
-    plate(group, 'PAC', XP + Math.sin(a) * R, 2.6, TZ + Math.cos(a) * R, 0.7, 0.36, a, { bg: '#b7791f' }) }
-  plate(group, '碳源', XC1, 2.6, TZ + TR + 0.02, 0.8, 0.4, 0, { bg: '#2e7d4f' })
+    plate(group, 'PAC', XP + Math.sin(a) * R, 2.6, TZ + Math.cos(a) * R, 0.7, 0.36, a, { bg: C.labelBg }) }
+  plate(group, '碳源', XC1, 2.6, TZ + TR + 0.02, 0.8, 0.4, 0, { bg: C.labelBg })
   pb.build(group)
 
   // ── PAC 溶药罐（敞口 + 顶装搅拌机，液面半透明可见桨叶） ──
@@ -116,7 +117,7 @@ export function build(opts = {}) {
     p.cyl(0.16, 0.04, XM, MY0 + MH + 0.92, TZ, M.darkGray, 16)
     const sl = MH - 0.26; p.cyl(0.035, sl, XM, MY0 + 0.4 + sl / 2, TZ, SS, 8)        // 搅拌轴
     p.build(mix) }
-  const liq = waterMat('#b8923e', 0.72, 'rgba(255,240,200,0.25)')
+  const liq = waterMat(C.chemLiquid, 0.72, 'rgba(255,240,200,0.25)')
   const lm = new THREE.Mesh(new THREE.CircleGeometry(MR - 0.03, 28), liq)
   lm.rotation.x = -Math.PI / 2; lm.position.set(XM, MY0 + MH - 0.45, TZ); lm.renderOrder = 2; lm.userData.noPick = true; mix.add(lm)
   const blade = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.05, 0.24), SS.clone())

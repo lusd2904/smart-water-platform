@@ -1,25 +1,34 @@
 // 厂区数字孪生沙盘环境：纯透明阴影接收面，无实体底座、网格与外围杂物，透明叠加于驾驶舱大屏背景
 import * as THREE from 'three'
 import { PartBuilder, textTexture } from './core/builder.js'
+import { P, C } from './core/palette.js'
 
 const std = (c, r = 0.75, m = 0.2, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, ...extra })
 
 export function siteMaterials() {
   return {
     // 深蓝科技建筑材质（供兼容导出 buildOffice / buildPowerRoom 使用）
-    bWall: std(0x173257, 0.65, 0.22),
-    bWall2: std(0x102542, 0.7, 0.25),
-    bGlass: std(0x279fe0, 0.15, 0.45, { emissive: 0x1668a8, emissiveIntensity: 0.45 }),
-    bFrame: std(0x28568a, 0.45, 0.55),
-    bRoof: std(0x163863, 0.5, 0.35),
-    steel: std(0x4b77a8, 0.4, 0.65),
+    bWall: std(P.bWall, 0.65, 0.22),
+    bWall2: std(P.bWall2, 0.7, 0.25),
+    bGlass: std(P.bGlass, 0.15, 0.45, { emissive: P.bGlassGlow, emissiveIntensity: 0.35 }),
+    bFrame: std(P.bFrame, 0.45, 0.55),
+    bRoof: std(P.bRoof, 0.5, 0.35),
+    steel: std(P.bSteel, 0.4, 0.65),
   }
 }
 
-export function buildSite() {
+export function buildSite(L) {
   const g = new THREE.Group(); g.name = 'site'
+  // 深色地台：圆角矩形径向渐隐，边缘透出驾驶舱 HUD 底色（#040b16），让厂区"落"在地面上又不出现硬边
+  const B = L?.bounds
+  if (B) {
+    const w = B.x1 - B.x0 + 120, d = B.z1 - B.z0 + 120
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color: P.groundPlate, map: fadeTexture(w / d), transparent: true, depthWrite: false, opacity: 0.9 }))
+    plate.rotation.x = -Math.PI / 2; plate.position.set((B.x0 + B.x1) / 2, -0.06, (B.z0 + B.z1) / 2)
+    plate.renderOrder = -2; plate.userData.noPick = true; g.add(plate)
+  }
   // 透明阴影接收面：仅承接构筑物与管架的柔和接触阴影，画布底色完全透出驾驶舱背景
-  const shadowMat = new THREE.ShadowMaterial({ color: 0x010816, opacity: 0.42, depthWrite: false })
+  const shadowMat = new THREE.ShadowMaterial({ color: P.shadow, opacity: 0.42, depthWrite: false })
   const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), shadowMat)
   shadowPlane.rotation.x = -Math.PI / 2
   shadowPlane.position.y = -0.02
@@ -28,6 +37,19 @@ export function buildSite() {
   shadowPlane.userData.noPick = true
   g.add(shadowPlane)
   return g
+}
+
+// 地台透明度贴图：中心不透明，向四周平滑过渡到透明（宽高比 k 保证边距均匀）
+function fadeTexture(k) {
+  const W = 512, H = Math.max(64, Math.round(512 / Math.max(0.2, k))), c = document.createElement('canvas'); c.width = W; c.height = H
+  const g = c.getContext('2d'), img = g.createImageData(W, H), m = 0.2
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const ex = Math.min(x / W, 1 - x / W) / m, ey = Math.min(y / H, 1 - y / H) / (m * k)
+    const t = Math.max(0, Math.min(1, Math.min(ex, ey))), a = t * t * (3 - 2 * t)
+    const i = (y * W + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = 255; img.data[i + 3] = a * 255
+  }
+  g.putImageData(img, 0, 0)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
 }
 
 // 综合楼/中控室（深蓝科技风：收敛顶板亮度，玻璃微光）
@@ -57,7 +79,7 @@ export function buildOffice(opts = {}) {
   pb.build(g)
   const sign = new THREE.Mesh(
     new THREE.PlaneGeometry(12, 1.6),
-    new THREE.MeshBasicMaterial({ map: textTexture('综合楼 · 中控室', { w: 1024, h: 136, color: '#7fe6ff' }), transparent: true }),
+    new THREE.MeshBasicMaterial({ map: textTexture('综合楼 · 中控室', { w: 1024, h: 136, color: C.labelGlow }), transparent: true }),
   )
   sign.position.set(-6, 0.4 + F * FH - 0.9, D / 2 + 0.14); g.add(sign)
   g.userData.size = { w: W, d: D, h: F * FH + 1 }
@@ -80,7 +102,7 @@ export function buildPowerRoom(opts = {}) {
   pb.build(g)
   const sign = new THREE.Mesh(
     new THREE.PlaneGeometry(5, 0.9),
-    new THREE.MeshBasicMaterial({ map: textTexture('10kV 配电间', { w: 512, h: 92, color: '#7fe6ff', font: 'bold 56px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' }), transparent: true }),
+    new THREE.MeshBasicMaterial({ map: textTexture('10kV 配电间', { w: 512, h: 92, color: C.labelGlow, font: 'bold 56px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' }), transparent: true }),
   )
   sign.position.set(-1, 4.2, 4.58); g.add(sign)
   g.userData.size = { w: 16, d: 9, h: 5.6 }
