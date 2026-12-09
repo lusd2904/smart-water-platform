@@ -1,0 +1,134 @@
+/* T23 登录页样式：所有选择器限定在 .lg-root 下，不影响其它页面。
+   舞台为 ScreenFit 1920×1080，等比缩放，整页不滚动。 */
+.lg-root {
+  position: absolute; inset: 0; overflow: hidden;
+  background: var(--hud-bg, #040b16); color: var(--hud-t1, #f8fafc);
+  font-family: var(--font-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
+  -webkit-font-smoothing: antialiased;
+}
+.lg-root .num { font-variant-numeric: tabular-nums; }
+
+/* 背景：径向渐变叠在 #040b16 上 */
+.lg-root .lg-bg {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 900px 620px at 22% 30%, rgba(56, 189, 248, 0.16), transparent 70%),
+    radial-gradient(ellipse 760px 560px at 82% 62%, rgba(45, 212, 191, 0.10), transparent 70%),
+    radial-gradient(ellipse 1200px 700px at 50% 110%, rgba(14, 116, 184, 0.22), transparent 70%),
+    linear-gradient(180deg, #050f1f 0%, #040b16 100%);
+}
+
+/* 左下等轴插画（素材 600×266，放大到 920×408），上、右两侧渐隐 */
+.lg-root .lg-art {
+  position: absolute; left: 0; bottom: 0; width: 920px; height: 408px; z-index: 1; pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 34%), linear-gradient(90deg, #000 62%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(180deg, transparent 0%, #000 34%), linear-gradient(90deg, #000 62%, transparent 100%);
+  mask-composite: intersect;
+}
+.lg-root .lg-art img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0.9; }
+
+/* 品牌 */
+.lg-root .lg-brand {
+  position: absolute; left: 120px; top: 96px; z-index: 3;
+  display: flex; align-items: center; gap: 16px;
+}
+.lg-root .lg-brand-t b { display: block; font-size: 22px; font-weight: 700; letter-spacing: 2px; color: #fff; }
+.lg-root .lg-brand-t span { display: block; margin-top: 4px; font-size: 12px; letter-spacing: 2.4px; color: var(--hud-t3, #7f9bb8); }
+
+/* 主标题区 */
+.lg-root .lg-hero { position: absolute; left: 120px; top: 380px; z-index: 3; width: 900px; }
+.lg-root .lg-hero h1 {
+  font-size: 54px; line-height: 1.22; font-weight: 800; letter-spacing: 3px;
+  background: linear-gradient(180deg, #ffffff 0%, #cce9ff 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.lg-root .lg-hero p { margin-top: 18px; font-size: 18px; letter-spacing: 1px; color: var(--hud-t2, #cbd5e1); }
+.lg-root .lg-badges { display: flex; gap: 14px; margin-top: 34px; }
+.lg-root .lg-badge {
+  height: 42px; padding: 0 18px; border-radius: 10px;
+  display: inline-flex; align-items: center; gap: 9px;
+  font-size: 15px; color: #e0f2fe;
+  background: rgba(13, 31, 58, 0.62); border: 1px solid rgba(96, 175, 245, 0.28);
+}
+
+/* 底部版权 */
+.lg-root .lg-copy {
+  position: absolute; left: 120px; bottom: 36px; z-index: 3;
+  font-size: 13px; letter-spacing: 1px; color: var(--hud-t3, #7f9bb8);
+}
+
+/* 右侧玻璃登录卡 */
+.lg-root .lg-card {
+  position: absolute; right: 152px; top: 50%; transform: translateY(-50%); z-index: 4;
+  width: 620px; padding: 52px 54px 48px; border-radius: 16px;
+  display: flex; flex-direction: column;
+  background: linear-gradient(160deg, rgba(16, 36, 66, 0.80), rgba(9, 22, 43, 0.86));
+  border: 1px solid rgba(96, 175, 245, 0.34);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+.lg-root .lg-card-h { margin-bottom: 30px; }
+.lg-root .lg-card-h b { display: block; font-size: 30px; font-weight: 700; letter-spacing: 2px; color: #fff; }
+.lg-root .lg-card-h span { display: block; margin-top: 8px; font-size: 14px; color: var(--hud-t3, #7f9bb8); }
+
+.lg-root .lg-field { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
+.lg-root .lg-label { font-size: 14px; color: var(--hud-t2, #cbd5e1); }
+.lg-root .lg-ipt {
+  height: 52px; padding: 0 14px 0 16px; border-radius: 10px;
+  display: flex; align-items: center; gap: 12px;
+  background: rgba(6, 16, 32, 0.72); border: 1px solid rgba(148, 195, 240, 0.22);
+  transition: border-color .15s, box-shadow .15s;
+}
+.lg-root .lg-ipt:focus-within { border-color: rgba(56, 189, 248, 0.6); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14); }
+.lg-root .lg-ipt input {
+  flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent;
+  color: #fff; font-size: 16px; font-family: inherit;
+}
+.lg-root .lg-ipt input::placeholder { color: #5f7a96; }
+.lg-root .lg-ipt input:-webkit-autofill {
+  -webkit-text-fill-color: #fff; caret-color: #fff;
+  -webkit-box-shadow: 0 0 0 1000px #08152a inset; transition: background-color 9999s;
+}
+.lg-root .lg-eye {
+  flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--hud-t3, #7f9bb8); cursor: pointer;
+}
+.lg-root .lg-eye:hover { color: #e0f2fe; background: rgba(56, 189, 248, 0.10); }
+
+.lg-root .lg-err {
+  min-height: 22px; margin: -6px 0 8px;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13.5px; color: var(--hud-danger, #f87171);
+}
+
+.lg-root .lg-submit {
+  height: 54px; border: 0; border-radius: 10px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  font-size: 18px; font-weight: 600; letter-spacing: 4px; color: #fff;
+  background: linear-gradient(90deg, #38bdf8, #0ea5e9, #0284c7);
+  box-shadow: 0 10px 26px rgba(14, 165, 233, 0.30);
+  transition: filter .15s, transform .15s;
+}
+.lg-root .lg-submit:hover { filter: brightness(1.08); }
+.lg-root .lg-submit:active { transform: translateY(1px); }
+.lg-root .lg-submit:disabled { cursor: default; filter: saturate(.6) brightness(.85); }
+
+.lg-root .lg-div { display: flex; align-items: center; gap: 14px; margin: 28px 0 16px; }
+.lg-root .lg-div i { flex: 1; height: 1px; background: rgba(148, 195, 240, 0.18); }
+.lg-root .lg-div span { font-size: 13px; color: var(--hud-t3, #7f9bb8); white-space: nowrap; }
+
+.lg-root .lg-roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.lg-root .lg-role {
+  height: 40px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font-size: 14px; color: var(--hud-t2, #cbd5e1);
+  background: rgba(13, 31, 58, 0.62); border: 1px solid rgba(148, 195, 240, 0.20);
+  transition: border-color .15s, background .15s, color .15s;
+}
+.lg-root .lg-role em { font-style: normal; font-size: 12px; color: var(--hud-t3, #7f9bb8); }
+.lg-root .lg-role:hover { border-color: rgba(56, 189, 248, 0.45); color: #fff; }
+.lg-root .lg-role.on { border-color: rgba(56, 189, 248, 0.6); background: rgba(16, 44, 82, 0.82); color: #fff; }
+.lg-root .lg-role.on em { color: #7dd3fc; }
+.lg-root .lg-tip { margin-top: 14px; text-align: center; font-size: 12.5px; color: #5f7a96; }
