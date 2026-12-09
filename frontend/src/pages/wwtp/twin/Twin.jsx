@@ -229,7 +229,7 @@ export default function Twin() {
     ...(mode === '3d' ? [
       { k: 'legend', t: `图例:${legend ? '开' : '关'}`, icon: 'layers', on: legend, onClick: () => setLegend(v => !v) },
     ] : [
-      { k: 'l-water', t: '水线', dot: '#3ff2ff' }, { k: 'l-sludge', t: '污泥线', dot: '#ff9a3d' }, { k: 'l-odor', t: '臭气线', dot: '#2ee6a6' },
+      { k: 'l-water', t: '水线', dot: '#38bdf8' }, { k: 'l-sludge', t: '污泥线', dot: '#f59e0b' }, { k: 'l-odor', t: '臭气线', dot: '#2dd4bf' },
       { k: 'tip', t: '点击单元查看设备' },
     ]),
     { k: 'sep-panels', sep: true },

@@ -10,11 +10,11 @@
 
 /* 工具条 */
 .t3-bar{position:absolute;left:12px;top:10px;z-index:5;display:flex;gap:4px;align-items:center;padding:5px 6px;background:rgba(3,22,52,.82);
-  border:1px solid rgba(0,170,255,.4);box-shadow:0 4px 18px rgba(0,0,0,.35);backdrop-filter:blur(4px)}
-.t3-bar .sep{width:1px;height:18px;background:rgba(0,170,255,.35);margin:0 4px}
+  border:1px solid rgba(56,189,248,.4);box-shadow:0 4px 18px rgba(0,0,0,.35);backdrop-filter:blur(4px)}
+.t3-bar .sep{width:1px;height:18px;background:rgba(56,189,248,.35);margin:0 4px}
 .t3-btn{border:1px solid transparent;background:transparent;color:#9cc9f0;padding:3px 10px;font-size:13px;cursor:pointer;border-radius:2px;white-space:nowrap}
 .t3-btn:hover:not(:disabled){color:#fff;border-color:rgba(125,211,252,.5)}
-.t3-btn.on{color:#fff;background:linear-gradient(180deg,rgba(0,150,255,.7),rgba(0,80,180,.55));border-color:#7dd3fc;box-shadow:0 0 8px rgba(0,200,255,.45)}
+.t3-btn.on{color:#fff;background:linear-gradient(180deg,rgba(56,189,248,.7),rgba(0,80,180,.55));border-color:#7dd3fc;box-shadow:0 0 8px rgba(0,200,255,.45)}
 .t3-btn:disabled{opacity:.45;cursor:default}
 
 .t3-patrol{position:absolute;left:50%;transform:translateX(-50%);top:56px;z-index:5;background:rgba(3,30,70,.9);border:1px solid #7dd3fc;color:#dff4ff;
@@ -25,7 +25,7 @@
 
 /* 图例（居中悬浮科技胶囊） */
 .t3-legend{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:10px;align-items:center;padding:5px 16px;font-size:12px;color:#cfe8ff;
-  border-radius:999px;background:rgba(3,18,44,.80);border:1px solid rgba(125,211,252,.34);box-shadow:0 6px 22px rgba(0,0,0,.48),inset 0 0 12px rgba(0,170,255,.12);backdrop-filter:blur(8px);white-space:nowrap}
+  border-radius:999px;background:rgba(3,18,44,.80);border:1px solid rgba(125,211,252,.34);box-shadow:0 6px 22px rgba(0,0,0,.48);backdrop-filter:blur(8px);white-space:nowrap}
 .t3-legend .sep{width:1px;height:12px;background:rgba(125,211,252,.28);flex:none}
 .t3-legend .ring{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid;margin-right:4px;vertical-align:-1px}
 .t3-legend .ln{display:inline-block;width:16px;height:4px;margin-right:4px;vertical-align:middle;border-radius:2px}
@@ -63,11 +63,11 @@
 @keyframes t3blink{50%{opacity:.3}}
 
 /* 右侧单元设备面板 */
-.t3-side{position:absolute;right:10px;top:10px;bottom:44px;width:340px;z-index:5;display:flex;flex-direction:column;background:rgba(3,20,48,.9);
+.t3-side{position:absolute;right:10px;top:10px;bottom:44px;width:340px;z-index:5;display:flex;flex-direction:column;background:rgba(13,31,58,.9);
   border:1px solid rgba(0,200,255,.5);box-shadow:0 6px 26px rgba(0,0,0,.45);backdrop-filter:blur(4px);animation:t3in .2s}
 @keyframes t3in{from{transform:translateX(20px);opacity:0}}
-.t3-side .hd,.t3-dev .hd{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid rgba(0,170,255,.25);
-  background:linear-gradient(90deg,rgba(0,120,255,.35),rgba(0,60,160,0))}
+.t3-side .hd,.t3-dev .hd{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid rgba(56,189,248,.25);
+  background:linear-gradient(90deg,rgba(56,189,248,.35),rgba(0,60,160,0))}
 .t3-side .hd b,.t3-dev .hd b{font-size:15px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .t3-side .hd .muted{font-size:12px;color:#7fa6cc}
 .x{margin-left:auto;background:none;border:0;color:#9cc9f0;font-size:14px;cursor:pointer}.x:hover{color:#fff}
@@ -75,22 +75,22 @@
 .t3-side .kv span{display:block;font-size:11px;color:#7fa6cc}.t3-side .kv b{display:block;font-family:var(--font-num);font-size:16px;color:#fff;font-weight:500;white-space:nowrap;overflow:visible;text-overflow:clip}
 .t3-side.wide{width:460px}
 .t3-side .flt{display:flex;gap:4px;padding:6px 10px}
-.t3-side .flt button,.t3-dev .tabs button{border:1px solid rgba(0,170,255,.35);background:rgba(0,40,100,.4);color:#9cc9f0;font-size:12px;padding:1px 8px;cursor:pointer}
-.t3-side .flt button.on,.t3-dev .tabs button.on{color:#fff;border-color:#7dd3fc;background:rgba(0,120,220,.55)}
+.t3-side .flt button,.t3-dev .tabs button{border:1px solid rgba(56,189,248,.35);background:rgba(15,34,62,.4);color:#9cc9f0;font-size:12px;padding:1px 8px;cursor:pointer}
+.t3-side .flt button.on,.t3-dev .tabs button.on{color:#fff;border-color:#7dd3fc;background:rgba(56,189,248,.55)}
 .t3-side .list{flex:1;min-height:0;overflow:auto;padding:0 6px}
-.t3-side .row{display:flex;align-items:center;gap:6px;padding:5px 6px;border-bottom:1px dashed rgba(0,170,255,.15);cursor:pointer;font-size:12.5px}
-.t3-side .row:hover{background:rgba(0,120,255,.15)}.t3-side .row.on{background:rgba(0,150,255,.28);outline:1px solid rgba(125,211,252,.5)}
+.t3-side .row{display:flex;align-items:center;gap:6px;padding:5px 6px;border-bottom:1px dashed rgba(56,189,248,.15);cursor:pointer;font-size:12.5px}
+.t3-side .row:hover{background:rgba(56,189,248,.15)}.t3-side .row.on{background:rgba(56,189,248,.28);outline:1px solid rgba(125,211,252,.5)}
 .t3-side .row .nm{flex:1;min-width:0}.t3-side .row .nm div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e6f4ff}
 .t3-side .row .nm small{color:#6f9cc8;font-size:11px}
 .t3-side .row .hb{display:flex;align-items:center;gap:4px;width:84px;font-size:11.5px}
 .t3-side .row .bar{flex:1;height:4px;background:rgba(255,255,255,.1)}.t3-side .row .bar i{display:block;height:100%}
 .t3-side .row .st{width:30px;text-align:right;font-size:12px}
 .st.st-running{color:#34d399}.st.st-stopped{color:#fbbf24}.st.st-maintain{color:#38bdf8}.st.st-fault{color:#f87171}
-.t3-side .ft{padding:5px 10px;font-size:11px;color:#6f9cc8;border-top:1px solid rgba(0,170,255,.2)}
+.t3-side .ft{padding:5px 10px;font-size:11px;color:#6f9cc8;border-top:1px solid rgba(56,189,248,.2)}
 
 /* 设备详情 */
 .t3-dev{flex:1;min-height:0;display:flex;flex-direction:column}
-.t3-dev .back{border:1px solid rgba(125,211,252,.5);background:rgba(0,60,140,.5);color:#cfe8ff;font-size:12px;padding:1px 8px;cursor:pointer;white-space:nowrap}
+.t3-dev .back{border:1px solid rgba(125,211,252,.5);background:rgba(15,34,62,.5);color:#cfe8ff;font-size:12px;padding:1px 8px;cursor:pointer;white-space:nowrap}
 .t3-dev .back:hover{color:#fff;border-color:#7dd3fc}
 .t3-dev .cat{font-size:11px;color:#7dd3fc;border:1px solid rgba(125,211,252,.5);padding:0 5px;white-space:nowrap}
 .t3-dev .bd{flex:1;min-height:0;overflow:auto;padding:8px 12px 10px}
@@ -101,16 +101,16 @@
 .t3-dev .tabs{margin-left:auto;display:flex;gap:3px;font-weight:400}
 .t3-dev .chart{height:210px}
 .t3-ai{position:relative;border:1px solid rgba(125,211,252,.45);background:linear-gradient(135deg,rgba(0,90,180,.35),rgba(40,0,120,.18));padding:8px 10px 8px 12px;font-size:12px;line-height:1.6}
-.t3-ai::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,#7dd3fc,#b37feb)}
+.t3-ai::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,#7dd3fc,#a78bfa)}
 .t3-ai.orange{border-color:rgba(251,146,60,.6)}.t3-ai.orange::before{background:linear-gradient(180deg,#fb923c,#f87171)}
 .t3-ai.red{border-color:rgba(248,113,113,.7)}.t3-ai.red::before{background:linear-gradient(180deg,#f87171,#b30000)}
 .t3-ai .h{display:flex;align-items:center;gap:6px;color:#9cd6ff;white-space:nowrap}
 .t3-ai .brand{color:#7dd3fc;font-weight:600}.t3-ai .rul{color:#cfe8ff}.t3-ai .rul b{color:#fbbf24;font-size:15px}
 .t3-ai .cf{margin-left:auto;color:#7fa6cc}.t3-ai .cf b{color:#34d399}
-.t3-ai .spark{width:12px;height:12px;flex:none;background:conic-gradient(from 0deg,#7dd3fc,#b37feb,#7dd3fc);border-radius:50%;box-shadow:0 0 8px #7dd3fc;animation:t3spin 3s linear infinite}
+.t3-ai .spark{width:12px;height:12px;flex:none;background:conic-gradient(from 0deg,#7dd3fc,#a78bfa,#7dd3fc);border-radius:50%;box-shadow:0 0 8px #7dd3fc;animation:t3spin 3s linear infinite}
 .t3-ai .c{color:#fff;font-size:13px;margin:3px 0 2px}.t3-ai .e,.t3-ai .a{color:#9cc9f0}
 .t3-ai span:not(.brand):not(.rul):not(.cf):not(.hint){}
-.t3-ai .c>span,.t3-ai .e>span,.t3-ai .a>span{display:inline-block;margin-right:6px;padding:0 4px;font-size:11px;border:1px solid rgba(0,170,255,.45);color:#7fd4ff;line-height:16px}
+.t3-ai .c>span,.t3-ai .e>span,.t3-ai .a>span{display:inline-block;margin-right:6px;padding:0 4px;font-size:11px;border:1px solid rgba(56,189,248,.45);color:#7fd4ff;line-height:16px}
 .t3-ai .a>span{border-color:rgba(52,211,153,.5);color:#34d399}.t3-ai .c>span{border-color:rgba(255,255,255,.4);color:#fff}
 .t3-ai .ops{display:flex;gap:8px;align-items:center;margin-top:6px}.t3-ai .ops .btn{padding:2px 10px;font-size:12px}.t3-ai .hint{font-size:11px;color:#fbbf24}
 .t3-toast{margin:6px 12px 0;padding:4px 10px;font-size:12px;border:1px solid #7dd3fc;color:#dff4ff;background:rgba(0,90,170,.4)}
@@ -118,15 +118,15 @@
 
 /* 二维/三维切换 */
 .t3-mode{display:flex;gap:0}
-.t3-mode button{border:1px solid rgba(0,170,255,.4);background:rgba(0,40,100,.4);color:#9cc9f0;font-size:12px;padding:1px 10px;cursor:pointer}
-.t3-mode button.on{color:#fff;background:rgba(0,130,230,.6);border-color:#7dd3fc}
+.t3-mode button{border:1px solid rgba(56,189,248,.4);background:rgba(15,34,62,.4);color:#9cc9f0;font-size:12px;padding:1px 10px;cursor:pointer}
+.t3-mode button.on{color:#fff;background:rgba(56,189,248,.6);border-color:#7dd3fc}
 
 /* ===== 三维摄像头（T23-T）：图例 + 弹窗 ===== */
 .t3-legend .cam{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:0}
 .t3-legend .cam.on{background:#7dd3fc;box-shadow:0 0 6px #7dd3fc}
 .t3-legend .cam.alarm{background:#f87171;box-shadow:0 0 6px #f87171;animation:t3blink 1s infinite}
 .t3-legend .cam.off{background:#64748b}
-.t3-cam{position:absolute;z-index:7;width:560px;display:flex;flex-direction:column;background:rgba(3,20,48,.9);border:1px solid rgba(125,211,252,.45);
+.t3-cam{position:absolute;z-index:7;width:560px;display:flex;flex-direction:column;background:rgba(13,31,58,.9);border:1px solid rgba(125,211,252,.45);
   border-radius:12px;overflow:hidden;box-shadow:0 10px 32px rgba(0,0,0,.5);backdrop-filter:blur(6px);color:#dff4ff;font-size:12px;user-select:none}
 .t3-cam-hd{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;cursor:move;border-bottom:1px solid rgba(125,211,252,.22);
   background:linear-gradient(90deg,rgba(56,189,248,.18),rgba(56,189,248,0))}
@@ -171,3 +171,9 @@
 .t3-cam-ft{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-top:1px solid rgba(125,211,252,.18);color:#64748b}
 .t3-cam-ft a{color:#7dd3fc;text-decoration:none}
 .t3-cam-ft a:hover{color:#e0f2fe;text-decoration:underline}
+
+/* T23：三维面板内的加载 / 空态 / 按钮收敛到 HUD 令牌（不影响 .t3-cam 弹窗） */
+.t3-side .loading,.t3-side .empty,.t3-dev .loading,.t3-dev .empty{padding:14px 0;text-align:center;font-size:12px;color:var(--hud-t3)}
+.t3-dev .btn{border:1px solid var(--hud-border-hi);background:rgba(56,189,248,.14);color:var(--hud-t1);border-radius:6px;cursor:pointer}
+.t3-dev .btn:hover{background:rgba(56,189,248,.24)}
+.t3-dev .back,.t3-side .x{display:inline-flex;align-items:center;gap:2px}

@@ -5,6 +5,7 @@ import { eqApi } from '../equipment/api'
 import { TwinWorld, VIEW_NAMES } from './world.js'
 import { LINE_STYLE } from './flow.js'
 import { C } from './core/palette.js'
+import { Icon } from '../../../components/hud'
 import CameraPopup from './CameraPopup.jsx'
 import { useTwinCameras } from './camApi.js'
 import './twin3d.css'
@@ -122,7 +123,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras })
 
     {sel != null && unit && <div className={'t3-side' + (equip ? ' wide' : '')}>
       {equip ? <DevicePanel equip={equip} plant={plant} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} /> : <>
-      <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span><button className="x" onClick={() => W()?.selectUnit(null)}>✕</button></div>
+      <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span><button className="x" onClick={() => W()?.selectUnit(null)}><Icon n="x" s={14} /></button></div>
       <div className="kv">
         <div><span>设备</span><b>{ust?.total ?? '--'}</b></div>
         <div><span>运行</span><b style={{ color: C.run }}>{ust?.status?.running ?? 0}</b></div>
@@ -210,7 +211,7 @@ function DevicePanel({ equip, plant, onBack }) {
       .then(w => setToast({ ok: true, msg: `已生成工单草稿 ${w.code || ''}，需人工确认后派发` })).catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
   }
   return <div className="t3-dev">
-    <div className="hd"><button className="back" onClick={onBack}>‹ 设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b></div>
+    <div className="hd"><button className="back" onClick={onBack}><Icon n="chevLeft" s={13} />设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b></div>
     {toast && <div className={'t3-toast' + (toast.ok ? '' : ' err')}>{toast.msg}</div>}
     {!d ? <div className="empty">该部件在设备台账中暂无对应记录</div> : <div className="bd">
       <div className="kv">

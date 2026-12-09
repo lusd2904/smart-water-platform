@@ -34,7 +34,7 @@ function Unit({ u, k, x, w, d, st, sel, onClick, onHover }) {
   const y = Y0
   const cx = x + w / 2, cy = y + d / 2
   const hl = st?.avgHealth ?? 100
-  const glow = hl >= 85 ? '#2ee6a6' : hl >= 78 ? '#ffc53d' : '#ff8a3d'
+  const glow = hl >= 85 ? '#34d399' : hl >= 78 ? '#fbbf24' : '#fb923c'
   const fault = st?.status?.fault || 0
   let body, h = 34
   const inset = 3
@@ -55,7 +55,7 @@ function Unit({ u, k, x, w, d, st, sel, onClick, onHover }) {
       {wins}
       {k === 'odor' && <>
         <rect x={P(x + w * .7, y + d * .5, h)[0] - 5} y={P(x + w * .7, y + d * .5, h + 40)[1]} width="10" height="40" fill="#1f8a6a" stroke="rgba(63,242,255,.5)" />
-        <ellipse cx={P(x + w * .7, y + d * .5, h + 40)[0]} cy={P(x + w * .7, y + d * .5, h + 40)[1]} rx="5" ry="2" fill="#5fffc8" />
+        <ellipse cx={P(x + w * .7, y + d * .5, h + 40)[0]} cy={P(x + w * .7, y + d * .5, h + 40)[1]} rx="5" ry="2" fill="#2dd4bf" />
       </>}
       {k === 'sludge' && <ellipse cx={P(cx, cy, h)[0]} cy={P(cx, cy, h)[1]} rx={w * .18} ry={w * .07} fill="#c08a4a" opacity=".8" />}
     </>
@@ -68,7 +68,7 @@ function Unit({ u, k, x, w, d, st, sel, onClick, onHover }) {
       <ellipse cx={ex} cy={ey - h} rx={rx} ry={ry} fill="#0a5fae" stroke="rgba(63,242,255,.8)" />
       <ellipse cx={ex} cy={ey - h} rx={rx - 3} ry={ry - 2} fill="url(#wwWater)" />
       <g transform={`translate(${ex},${ey - h}) scale(1,${ry / rx})`}>
-        <g className="ww-rot"><line x1="0" y1="0" x2={rx - 4} y2="0" stroke="#ffe27a" strokeWidth="2.5" /><circle r="4" fill="#3ff2ff" /></g>
+        <g className="ww-rot"><line x1="0" y1="0" x2={rx - 4} y2="0" stroke="#fde68a" strokeWidth="2.5" /><circle r="4" fill="#38bdf8" /></g>
       </g>
     </>
   } else {
@@ -94,20 +94,20 @@ function Unit({ u, k, x, w, d, st, sel, onClick, onHover }) {
   return <g className={'ww-unit' + (sel ? ' sel' : '')} onClick={onClick}
     onMouseMove={e => onHover({ u, st, e })} onMouseLeave={() => onHover(null)}>
     <polygon points={pts([P(x - 4, y - 4, 0), P(x + w + 4, y - 4, 0), P(x + w + 4, y + d + 4, 0), P(x - 4, y + d + 4, 0)])}
-      fill="none" stroke={sel ? '#3ff2ff' : glow} strokeOpacity={sel ? 1 : .5} strokeWidth={sel ? 2 : 1} strokeDasharray={sel ? '' : '3 3'} />
+      fill="none" stroke={sel ? '#38bdf8' : glow} strokeOpacity={sel ? 1 : .5} strokeWidth={sel ? 2 : 1} strokeDasharray={sel ? '' : '3 3'} />
     {body}
     <g transform={`translate(${tx},${ty - 14})`}>
       <line x1="0" y1="14" x2="0" y2="4" stroke={glow} strokeOpacity=".6" />
       <rect x="-22" y="-12" width="44" height="16" rx="8" fill="rgba(2,24,60,.9)" stroke={glow} />
       <circle cx="-13" cy="-4" r="3" fill={glow} />
       <text x="4" y="0" fill="#fff" fontSize="11" textAnchor="middle" fontFamily="var(--font-num)">{fmt(hl, 0)}</text>
-      {fault > 0 && <g className="ww-blink"><circle cx="22" cy="-12" r="8" fill="#ff4d4f" /><text x="22" y="-8.5" fill="#fff" fontSize="10" textAnchor="middle">{fault}</text></g>}
+      {fault > 0 && <g className="ww-blink"><circle cx="22" cy="-12" r="8" fill="#f87171" /><text x="22" y="-8.5" fill="#fff" fontSize="10" textAnchor="middle">{fault}</text></g>}
     </g>
-    {lines.map((l, i) => <text key={i} x={lx} y={ly + 16 + i * 14} fill={sel ? '#3ff2ff' : '#cfe8ff'} fontSize="13" textAnchor="middle">{l}</text>)}
+    {lines.map((l, i) => <text key={i} x={lx} y={ly + 16 + i * 14} fill={sel ? '#38bdf8' : '#cfe8ff'} fontSize="13" textAnchor="middle">{l}</text>)}
   </g>
 }
 
-function Tag({ at, dx = 0, dy = -70, title, rows, color = '#3ff2ff', w = 150 }) {
+function Tag({ at, dx = 0, dy = -70, title, rows, color = '#38bdf8', w = 150 }) {
   const [x, y] = at
   const bx = x + dx - w / 2, by = y + dy - (rows.length * 16 + 22)
   return <g>
@@ -167,7 +167,7 @@ export default function TwinStage({ units, stats, latest, limits = {}, selected,
   for (let gy = 0; gy <= back + 34; gy += 14) gridLines.push(<polyline key={'y' + gy} points={pts([P(10, gy), P(960, gy)])} />)
   const outEnd = [oFront[0], oFront[1] + 30]
   // 工艺段色带（顶部）
-  const SC = { 预处理: '#2fb4ff', 生物处理: '#2ee6a6', 深度处理: '#3ff2ff', 消毒: '#b37feb', 污泥处理: '#ff9a3d', 除臭: '#5fffc8' }
+  const SC = { 预处理: '#60a5fa', 生物处理: '#34d399', 深度处理: '#38bdf8', 消毒: '#a78bfa', 污泥处理: '#f59e0b', 除臭: '#2dd4bf' }
   const bands = []
   layout.forEach(l => {
     const b = bands[bands.length - 1]
@@ -178,10 +178,10 @@ export default function TwinStage({ units, stats, latest, limits = {}, selected,
   const weak = (stats || []).filter(x => x.avgHealth < 80).length
   const ratios = ['cod_out', 'nh3_out', 'tn_out', 'tp_out'].filter(c => limits[c] && L[c] != null).map(c => L[c] / limits[c])
   const rmax = ratios.length ? Math.max(...ratios) : null
-  const outSt = rmax == null ? ['--', '#9cc9f0'] : rmax > 1 ? ['超标', '#ff4d4f'] : rmax >= .8 ? ['接近限值', '#ffc53d'] : ['稳定达标', '#2ee6a6']
+  const outSt = rmax == null ? ['--', '#9cc9f0'] : rmax > 1 ? ['超标', '#f87171'] : rmax >= .8 ? ['接近限值', '#fbbf24'] : ['稳定达标', '#34d399']
   const hud = [
     ['工艺单元', layout.length, '个'], ['在册设备', fmt(devTot, 0), '台'], ['设备完好率', devTot ? fmt((devTot - devFault) / devTot * 100, 1) : '--', '%'],
-    ['低健康单元', weak, '个', weak ? '#ffc53d' : '#2ee6a6'], ['出水状态', outSt[0], '', outSt[1]], ['最高限值占比', rmax == null ? '--' : fmt(rmax * 100, 1), '%'],
+    ['低健康单元', weak, '个', weak ? '#fbbf24' : '#34d399'], ['出水状态', outSt[0], '', outSt[1]], ['最高限值占比', rmax == null ? '--' : fmt(rmax * 100, 1), '%'],
   ]
   return <div className="ww-twin" ref={box}>
     <div className="ww-hud">{hud.map(([k, v, u, c]) => <div key={k}><span>{k}</span><b style={c ? { color: c } : null}>{v}<small>{u}</small></b></div>)}</div>
@@ -197,15 +197,15 @@ export default function TwinStage({ units, stats, latest, limits = {}, selected,
         </linearGradient>
         <linearGradient id="wwScan" x1="0" x2="1"><stop offset="0" stopColor="rgba(63,242,255,0)" /><stop offset=".5" stopColor="rgba(63,242,255,.22)" /><stop offset="1" stopColor="rgba(63,242,255,0)" /></linearGradient>
         <clipPath id="wwGroundClip"><polygon points={pts(ground)} /></clipPath>
-        <marker id="wwArrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#3ff2ff" /></marker>
+        <marker id="wwArrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L10,5 L0,10z" fill="#38bdf8" /></marker>
       </defs>
       {/* 地台 */}
       <polygon points={pts(ground)} fill="url(#wwGround)" stroke="rgba(63,242,255,.6)" strokeWidth="1.2" />
-      <g stroke="rgba(0,170,255,.12)" strokeWidth=".6">{gridLines}</g>
+      <g stroke="rgba(56,189,248,.12)" strokeWidth=".6">{gridLines}</g>
       <g clipPath="url(#wwGroundClip)"><rect className="ww-scan" x="0" y="200" width="160" height="300" fill="url(#wwScan)" /></g>
       <polygon points={pts([P(10, 0), P(960, 0), P(960, 0, -8), P(10, 0, -8)])} fill="rgba(0,120,255,.35)" />
       {bands.map((b, i) => {
-        const x1 = P(b.from.x, Y0)[0] - 2, x2 = P(b.to.x + b.to.w, Y0 + b.to.d)[0] + 2, c = SC[b.stage] || '#2fb4ff'
+        const x1 = P(b.from.x, Y0)[0] - 2, x2 = P(b.to.x + b.to.w, Y0 + b.to.d)[0] + 2, c = SC[b.stage] || '#60a5fa'
         return <g key={i}>
           <path d={`M${x1},118 L${x1},110 L${x2},110 L${x2},118`} stroke={c} strokeOpacity=".8" fill="none" strokeWidth="1.5" />
           <rect x={x1} y="110" width={x2 - x1} height="8" fill={c} fillOpacity=".08" />
@@ -213,30 +213,30 @@ export default function TwinStage({ units, stats, latest, limits = {}, selected,
         </g>
       })}
       {/* 管线 */}
-      {sludgeD && <><path d={sludgeD} stroke="#4a2c12" strokeWidth="6" fill="none" /><path d={sludgeD} className="ww-flow slow" stroke="#ff9a3d" strokeWidth="2.5" fill="none" /></>}
-      {odorD && <><path d={odorD} stroke="#0c3d2e" strokeWidth="5" fill="none" /><path d={odorD} className="ww-flow slow" stroke="#2ee6a6" strokeWidth="2" fill="none" /></>}
+      {sludgeD && <><path d={sludgeD} stroke="#4a2c12" strokeWidth="6" fill="none" /><path d={sludgeD} className="ww-flow slow" stroke="#f59e0b" strokeWidth="2.5" fill="none" /></>}
+      {odorD && <><path d={odorD} stroke="#0c3d2e" strokeWidth="5" fill="none" /><path d={odorD} className="ww-flow slow" stroke="#2dd4bf" strokeWidth="2" fill="none" /></>}
       <path d={mainD} stroke="#06315f" strokeWidth="8" fill="none" strokeLinejoin="round" />
-      <path d={mainD} className="ww-flow" stroke="#3ff2ff" strokeWidth="3" fill="none" strokeLinejoin="round" />
+      <path d={mainD} className="ww-flow" stroke="#38bdf8" strokeWidth="3" fill="none" strokeLinejoin="round" />
       {[0, 1, 2, 3, 4, 5, 6, 7].map(i => <circle key={i} r="3.2" fill="#d6fbff" opacity=".95">
         <animateMotion dur="9s" begin={`${-i * 9 / 8}s`} repeatCount="indefinite" path={mainD} />
       </circle>)}
       {/* 单元 */}
       {layout.map(l => <Unit key={l.u.id} {...l} st={sm[l.u.id]} sel={selected === l.u.id} onClick={() => onSelect(l.u)} onHover={hover} />)}
       {/* 进出水 */}
-      <text x={P(8, mid(first), z)[0] - 2} y={P(8, mid(first), z)[1] - 10} fill="#3ff2ff" fontSize="13" fontWeight="700" dy="-6">进水</text>
-      <polyline points={pts([outEnd, [outEnd[0], outEnd[1] + 16]])} stroke="#3ff2ff" strokeWidth="3" markerEnd="url(#wwArrow)" />
-      <text x={outEnd[0]} y={outEnd[1] + 34} fill="#3ff2ff" fontSize="13" fontWeight="700" textAnchor="middle">达标排放</text>
+      <text x={P(8, mid(first), z)[0] - 2} y={P(8, mid(first), z)[1] - 10} fill="#38bdf8" fontSize="13" fontWeight="700" dy="-6">进水</text>
+      <polyline points={pts([outEnd, [outEnd[0], outEnd[1] + 16]])} stroke="#38bdf8" strokeWidth="3" markerEnd="url(#wwArrow)" />
+      <text x={outEnd[0]} y={outEnd[1] + 34} fill="#38bdf8" fontSize="13" fontWeight="700" textAnchor="middle">达标排放</text>
       {/* 实时数据标牌 */}
-      <Tag at={P(first.x + first.w / 2, Y0 + first.d, 116)} dx={40} dy={-24} title="进水实时" color="#3ff2ff"
+      <Tag at={P(first.x + first.w / 2, Y0 + first.d, 116)} dx={40} dy={-24} title="进水实时" color="#38bdf8"
         rows={[['流量 m³/h', fmt(L.inflow, 0)], ['COD mg/L', fmt(L.cod_in, 1)], ['氨氮 mg/L', fmt(L.nh3_in, 2)]]} />
-      {bio && <Tag at={P(bio.x + bio.w / 2, Y0 + bio.d, 60)} dx={10} dy={-70} title={bio.u.name} color="#2ee6a6"
+      {bio && <Tag at={P(bio.x + bio.w / 2, Y0 + bio.d, 60)} dx={10} dy={-70} title={bio.u.name} color="#34d399"
         rows={[['平均DO mg/L', fmt(L.do_avg, 2)], ['MLSS mg/L', fmt(L.mlss, 0)]]} />}
-      <Tag at={P(last.x + last.w / 2, Y0 + last.d, 76)} dx={-20} dy={-40} title="出水实时" color="#ffc53d"
+      <Tag at={P(last.x + last.w / 2, Y0 + last.d, 76)} dx={-20} dy={-40} title="出水实时" color="#fbbf24"
         rows={[['COD', fmt(L.cod_out, 1)], ['氨氮', fmt(L.nh3_out, 2)], ['总氮', fmt(L.tn_out, 2)], ['总磷', fmt(L.tp_out, 3)]]} w={130} />
     </svg>
     {tip && <div className="ww-tip" style={{ left: Math.min(tip.x + 14, (box.current?.offsetWidth || 900) - 300), top: tip.y + 14 }}>
       <div style={{ color: '#fff', fontWeight: 700 }}>{tip.u.name} <span className="muted">· {tip.u.stage}</span></div>
-      {tip.st ? <div>设备 {tip.st.total} 台 · 运行 {tip.st.status.running || 0} · <span style={{ color: '#ff4d4f' }}>故障 {tip.st.status.fault || 0}</span> · 检修 {tip.st.status.maintain || 0}
+      {tip.st ? <div>设备 {tip.st.total} 台 · 运行 {tip.st.status.running || 0} · <span style={{ color: '#f87171' }}>故障 {tip.st.status.fault || 0}</span> · 检修 {tip.st.status.maintain || 0}
         <br />平均健康度 {fmt(tip.st.avgHealth, 1)} · 最低 {fmt(tip.st.minHealth, 1)}</div> : <div className="muted">暂无设备</div>}
       <div className="muted">点击查看设备清单</div>
     </div>}
