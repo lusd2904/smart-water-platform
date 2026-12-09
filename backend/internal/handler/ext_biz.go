@@ -109,6 +109,8 @@ var bizButtons = []bizBtnDef{
 	{"system.user.edit", "用户管理", "system", ""},
 	{"system.role.edit", "角色权限配置", "system", ""},
 	{"system.audit.view", "安全审计查看", "system", "group"},
+	{"data.quality.fix", "数据质量问题整改/闭环", "data", ""},
+	{"data.share.approve", "数据共享申请审批", "data", "region"},
 }
 
 var bizScopes = []bizMenuDef{{"subtree", "本组织及下级"}, {"self", "仅本人经办"}}
@@ -123,11 +125,11 @@ var bizDefaultPerms = map[string]bizPermDef{
 	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{"*"}, "subtree"},
 	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
-		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view"}, "subtree"},
+		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view", "data.quality.fix", "data.share.approve"}, "subtree"},
 	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
-		"material.item.edit", "material.txn", "material.purchase.apply"}, "subtree"},
+		"material.item.edit", "material.txn", "material.purchase.apply", "data.quality.fix"}, "subtree"},
 	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn"}, "self"},
@@ -503,6 +505,7 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	h.bizRegMaterial(b.Group("/material", bizMenuGuard("material")))
 	h.bizRegAssess(b.Group("/assess", bizMenuGuard("assess")))
 	h.bizRegConfig(b.Group("/config", bizMenuGuard("config")))
+	h.bizRegData(b.Group("/data", bizMenuGuard("data")))
 
 	s := b.Group("/system", bizMenuGuard("system"))
 	bizR(s, "GET", "/users", "用户列表", h.bizUsers)
