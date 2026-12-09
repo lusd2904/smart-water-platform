@@ -52,11 +52,12 @@ RESOLVE = [
     ('/api/supply/secondary/pumphouses/', ['/api/supply/secondary/overview>list']),
     ('/api/supply/source/plants/', ['/api/supply/source/overview>plants']),
     # T22 业务系统新组
-    ('/api/biz/work/alarms/', ['/api/biz/work/alarms?status=all', '/api/biz/work/alarms']),
+    # 列表接口不带 status 即全部（前端把 status=all 转成空串再请求，接口本身不认 all）
+    ('/api/biz/work/alarms/', ['/api/biz/work/alarms']),
     ('/api/biz/equip/devices/', ['/api/biz/equip/ledger']),
     ('/api/biz/equip/spares/', ['/api/biz/equip/spares']),
-    ('/api/biz/safety/hazards/', ['/api/biz/safety/hazards?status=all', '/api/biz/safety/hazards']),
-    ('/api/biz/safety/levee/hazards/', ['/api/biz/safety/levee/hazards?status=all', '/api/biz/safety/levee/hazards']),
+    ('/api/biz/safety/hazards/', ['/api/biz/safety/hazards']),
+    ('/api/biz/safety/levee/hazards/', ['/api/biz/safety/levee/hazards']),
     ('/api/biz/archive/households/', ['/api/biz/archive/households']),
     ('/api/biz/public/appeals/', ['/api/biz/public/appeals']),
     ('/api/biz/data/asset/', ['/api/biz/data/asset/list', '/api/biz/data/asset']),
