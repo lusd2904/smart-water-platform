@@ -1,51 +1,53 @@
-// 堤防河湖：堤段水位对比警戒/保证、堤防一张图、单段水位过程（72h + 预报 24h）、险情态势（只读）
-// T22-2：险情上报 → 处置 → 销号在业务系统 › 安全应急 › 堤防险情办理（按角色能力控制），驾驶舱提供入口
+// 堤防河湖（T23 C4：A 范式·瘦身）：全屏堤防河湖一张图（颜色=水位状态，点击堤段看气泡）+ 顶部 5 KPI
+// 左栏：堤段水位清单（距警戒）/ 单段水位过程（72h + 预报 24h）；右栏：险情台账（只读）/ 近 30 日险情发现
+// T22-2：险情上报 → 处置 → 销号在业务系统 › 安全应急 › 堤防险情办理（/biz/safety/levee），此处只读 + 深链
 import React, { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import L from 'leaflet'
-import { Panel, Chart, DataTable, Pager, Tag, fmt } from '../../components/ui'
+import { Chart, fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
 import { useApi } from '../../api'
 import { hydApi } from './api'
 import {
-  useSupMap, SupMap, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_LEGEND,
-  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supPie, supTs,
+  SupStage, SupFloat, SupPop, useSupMap, supTip, useSupLayer, useSupFit, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_C, SUP_LEGEND,
+  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supTs,
 } from '../supply/common'
 import { HYD_STATE_C, hydStateTag, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
 
 export const HYD_HAZ_ST = { reported: ['yellow', '已上报'], handling: ['orange', '处置中'], closed: ['gray', '已销号'] }
-const GRADE_C = { 一般: 'blue', 较大: 'orange', 重大: 'red' }
-const KIND_C = ['#2fb4ff', '#3ff2ff', '#ffc53d', '#ff8a3d', '#b37feb', '#ff4d4f']
+const GRADE_LV = { 重大: 1, 较大: 2, 一般: 3 }
+const STATE_LV = { 超保证: 1, 超设计: 1, 超警戒: 2, 接近警戒: 3 }
+const SEVERE = ['管涌', '滑坡', '漫溢']
 
 export default function Levee() {
-  const go = useNavigate()
   const ov = useApi(() => hydApi.levee(), [])
   const perm = usePerm(hydApi.perm)
   const caps = perm.caps || {}
+  const canBiz = caps.hazReport || caps.hazHandle || caps.hazClose
   const d = ov.data
   const k = d?.kpi || {}
   const ls = d?.levees || []
   const [sel, setSel] = useState(null)
+  const [pop, setPop] = useState(false)
   const cur = ls.find(x => x.id === sel) || ls[0]
   const ser = useApi(() => cur ? hydApi.leveeSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const [st, setSt] = useState('open')
-  const [page, setPage] = useState(1)
-  const hz = useApi(() => hydApi.hazards({ page, size: 8, status: st }), [page, st])
+  const hz = useApi(() => hydApi.hazards({ page: 1, size: 8, status: st }), [st])
+  const pick = id => { setSel(id); setPop(true) }
 
   const [ref, map] = useSupMap({ zoom: 10 })
   useSupLayer(map, g => {
     ls.forEach(l => {
-      const c = HYD_STATE_C[l.state] || '#2ee6a6'
+      if (!l.lat || !l.lng || !l.lat2 || !l.lng2) return
+      const c = HYD_STATE_C[l.state] || SUP_C.ok
       const on = l.id === cur?.id
       if (on) L.polyline([[l.lat, l.lng], [l.lat2, l.lng2]], { color: '#fff', weight: 10, opacity: 0.35 }).addTo(g)
       const p = L.polyline([[l.lat, l.lng], [l.lat2, l.lng2]], { color: c, weight: on ? 6 : 4, opacity: 0.95 })
       supTip(p, `<b>${l.name}</b>（${l.grade} 级 · ${fmt(l.lengthKm, 1)} km）· ${l.state}<br/>水位 ${fmt(l.level, 2)} m · 警戒 ${fmt(l.warn, 2)} · 保证 ${fmt(l.guard, 2)}<br/>险工险段 ${l.riskPoints} 处 · 未销号险情 ${l.open} 起 · 最近巡查 ${l.lastPatrol}`)
-      p.on('click', () => setSel(l.id)).addTo(g)
-      if (l.open > 0) L.circleMarker([(l.lat + l.lat2) / 2, (l.lng + l.lng2) / 2], { radius: 5, color: '#ff4d4f', weight: 2, fillColor: '#ff4d4f', fillOpacity: 0.8, interactive: false }).addTo(g)
+      p.on('click', () => pick(l.id)).addTo(g)
+      if (l.open > 0) L.circleMarker([(l.lat + l.lat2) / 2, (l.lng + l.lng2) / 2], { radius: 5, color: SUP_C.danger, weight: 2, fillColor: SUP_C.danger, fillOpacity: 0.8, interactive: false }).addTo(g)
     })
   }, [d, cur?.id])
-  useSupFit(map, ls.flatMap(l => [[l.lat, l.lng], [l.lat2, l.lng2]]), d && 'ok')
-
-  const toBiz = (q = '') => go(`/biz/safety/levee${q}`)
+  useSupFit(map, ls.flatMap(l => [[l.lat, l.lng], [l.lat2, l.lng2]]), d && 'ok', true)
 
   const serO = useMemo(() => {
     const s = ser.data
@@ -57,83 +59,81 @@ export default function Levee() {
       yAxis: [supValAxis('水位 m', { min: v => Math.floor((Math.min(v.min, l.baseLv) - 0.2) * 10) / 10, max: v => Math.ceil((Math.max(v.max, l.guard) + 0.15) * 10) / 10 }),
         supValAxis('雨量 mm', { position: 'right', splitLine: { show: false }, scale: false, inverse: true, max: v => Math.max(10, Math.ceil(v.max * 2.5)) })],
       series: [
-        supLine('河湖水位', s.series.map(x => [x.ts, x.level]), '#3ff2ff', {
-          markLine: hydMarks([['yAxis', l.warn, '警戒 ' + fmt(l.warn, 2), '#ffc53d'], ['yAxis', l.guard, '保证 ' + fmt(l.guard, 2), '#ff4d4f'], hydNowMark(hydNow(s.series))]),
+        supLine('河湖水位', s.series.map(x => [x.ts, x.level]), SUP_C.aqua, {
+          markLine: hydMarks([['yAxis', l.warn, '警戒 ' + fmt(l.warn, 2), SUP_C.warn], ['yAxis', l.guard, '保证 ' + fmt(l.guard, 2), SUP_C.danger], hydNowMark(hydNow(s.series))]),
         }),
-        supBar('雨量', s.series.map(x => [x.ts, x.rain]), 'rgba(47,180,255,.55)', { yAxisIndex: 1, barMaxWidth: 5 }),
+        supBar('雨量', s.series.map(x => [x.ts, x.rain]), 'rgba(56,189,248,.55)', { yAxisIndex: 1, barMaxWidth: 5 }),
       ],
     }
   }, [ser.data])
 
-  const kindO = useMemo(() => d && supPie((d.kinds || []).map(x => ({ name: x.k, value: x.n })), { center: ['30%', '52%'], radius: ['42%', '68%'], colors: KIND_C }), [d])
+  const daily = d?.daily || []
   const dailyO = useMemo(() => d && {
     grid: { left: 30, right: 8, top: 16, bottom: 22 }, tooltip: { trigger: 'axis' }, legend: { show: false },
-    xAxis: supCatAxis(d.daily.map(x => x.date)), yAxis: supValAxis('', { scale: false, minInterval: 1 }),
-    series: [supBar('发现险情', d.daily.map(x => x.n), '#ff8a3d', { barMaxWidth: 8 })],
+    xAxis: supCatAxis(daily.map(x => x.date)), yAxis: supValAxis('', { scale: false, minInterval: 1 }),
+    series: [supBar('发现险情', daily.map(x => x.n), SUP_C.orange, { barMaxWidth: 8 })],
   }, [d])
 
-  const cols = [
-    { k: 'code', t: '险情编号', w: 122, r: r => <span className="num" title={`上报 ${r.reporter} ${supTs(r.createdAt)}`}>{r.code}</span> },
-    { k: 'leveeName', t: '堤段 / 桩号', r: r => <span className="sup-ell" style={{ maxWidth: 120 }} title={`${r.leveeName} ${r.location}\n${r.remark}`}>{r.leveeName} {r.location}</span> },
-    { k: 'kind', t: '类型', w: 46, r: r => <Tag c={r.kind === '管涌' || r.kind === '滑坡' || r.kind === '漫溢' ? 'red' : 'orange'}>{r.kind}</Tag> },
-    { k: 'grade', t: '等级', w: 46, r: r => <Tag c={GRADE_C[r.grade] || 'blue'}>{r.grade}</Tag> },
-    { k: 'status', t: '状态', w: 64, r: r => <span title={r.lastBy ? `${r.lastBy} ${supTs(r.lastAt)}` : ''}>{supStatusTag(HYD_HAZ_ST, r.status)}</span> },
-    { k: 'op', t: '办理', w: 60, r: r => r.status !== 'closed' && (caps.hazHandle || caps.hazClose) ? <button className="btn ghost sup-sm" onClick={() => toBiz(`?leveeId=${r.leveeId}`)}>办理 ›</button> : <span className="sup-hint">—</span> },
-  ]
+  const leveeItems = d && ls.map(l => ({
+    id: l.id, lv: STATE_LV[l.state] || 4, tag: hydStateTag(l.state),
+    title: `${l.name} · 水位 ${fmt(l.level, 2)} m · 距警戒 ${l.gap > 0 ? '+' : ''}${fmt(l.gap, 2)}${l.open ? ` · 险情 ${l.open}` : ''}`,
+    time: `巡查 ${l.patrolDays ?? '--'} 天前`,
+  }))
+  const hzItems = hz.data && (hz.data.list || []).map(r => ({
+    id: r.id, lv: GRADE_LV[r.grade] || 3, status: r.status, leveeId: r.leveeId,
+    tag: <HudTag c={SEVERE.includes(r.kind) ? 'red' : 'orange'}>{r.kind}</HudTag>,
+    title: `${r.leveeName} ${r.location || ''} · ${r.grade || ''} · ${r.code}`, time: supTs(r.createdAt),
+  }))
 
-  return <div className="sup-grid" style={{ gridTemplateColumns: '410px 1fr 580px' }}>
-    <div className="sup-col">
-      <div className="sup-kpis" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
-        <SupKpi k="堤防" v={k.levees} unit="段" sub={`堤线 ${fmt(k.length, 1)} km`} />
-        <SupKpi k="超警戒" v={k.overWarn} unit="段" c={k.overWarn ? '#ff8a3d' : '#2ee6a6'} />
-        <SupKpi k="超保证" v={k.overGuard} unit="段" c={k.overGuard ? '#ff4d4f' : '#2ee6a6'} />
-        <SupKpi k="未销号险情" v={k.open} unit="起" c={k.open ? '#ffc53d' : '#2ee6a6'} sub={`险工险段 ${k.risk ?? '--'} 处`} />
-        <SupKpi k="巡查超期" v={k.overdue} unit="段" c={k.overdue ? '#ffc53d' : '#2ee6a6'} sub="超过 7 天未巡查" />
-        <SupKpi k="当前角色" v={perm.levelName || '--'} sub={perm.org} />
+  const kpis = <HudKpis>
+    <SupKpi k="堤防" icon="shield" v={k.levees} unit="段" sub={`堤线 ${k.length != null ? fmt(k.length, 1) : '--'} km`} />
+    <SupKpi k="超警戒" icon="alert" v={k.overWarn} unit="段" c={k.overWarn ? SUP_C.orange : SUP_C.ok} glow={k.overWarn ? 'warn' : undefined} />
+    <SupKpi k="超保证" icon="flag" v={k.overGuard} unit="段" c={k.overGuard ? SUP_C.danger : SUP_C.ok} glow={k.overGuard ? 'danger' : undefined} />
+    <SupKpi k="未销号险情" icon="clipboard" v={k.open} unit="起" c={k.open ? SUP_C.warn : SUP_C.ok} sub={`险工险段 ${k.risk ?? '--'} 处`} glow={k.open ? 'warn' : undefined} />
+    <SupKpi k="巡查超期" icon="clock" v={k.overdue} unit="段" c={k.overdue ? SUP_C.warn : SUP_C.ok} sub="超过 7 天未巡查" />
+  </HudKpis>
+
+  const left = <>
+    <HudPanel title="堤段水位（距警戒）" icon="list" flex={1.1} ext={<SupRole perm={perm} />}>
+      {ov.error ? <div className="hud-empty">{ov.error}</div> : <HudAlertList items={leveeItems} empty="暂无堤段" onItem={a => pick(a.id)} />}
+    </HudPanel>
+    <HudPanel title={cur ? `${cur.name} · 水位过程` : '水位过程'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}
+      ext={ser.data && <span className="sup-ext">{ser.data.levee?.river} · 堤顶 {fmt(ser.data.levee?.crest, 2)} m</span>}>
+      {!cur ? (d ? <div className="hud-empty">暂无堤段</div> : hydLoading(ov)) : serO ? <Chart option={serO} /> : hydLoading(ser)}
+    </HudPanel>
+  </>
+
+  const right = <>
+    <HudPanel title="险情台账（只读）" icon="clipboard" flex={1.3}
+      ext={<SupSeg value={st} onChange={setSt} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />}>
+      {hz.error ? <div className="hud-empty">{hz.error}</div>
+        : <HudAlertList items={hzItems} empty="暂无险情" act={a => supStatusTag(HYD_HAZ_ST, a.status)} onItem={a => a.leveeId && pick(a.leveeId)}
+          deep={{ to: '/biz/safety/levee', params: { status: st }, text: canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情' }} />}
+    </HudPanel>
+    <HudPanel title="近 30 日险情发现" icon="chart" flex={0.7} bodyStyle={{ padding: 4 }}>
+      {dailyO ? (daily.length ? <Chart option={dailyO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
+    </HudPanel>
+  </>
+
+  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
+    <SupFloat pos="tl">
+      <div className="row">
+        <span className="sup-lg"><i className="ln" style={{ background: SUP_C.ok }} />正常</span>
+        <span className="sup-lg"><i className="ln" style={{ background: SUP_C.warn }} />接近警戒</span>
+        <span className="sup-lg"><i className="ln" style={{ background: SUP_C.orange }} />超警戒</span>
+        <span className="sup-lg"><i className="ln" style={{ background: SUP_C.danger }} />超保证</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />有未销号险情</span>
       </div>
-      <Panel title="堤段水位（距警戒）" ext={<span className="sup-ext">水位 m · 距警戒 m</span>} style={{ flex: 1 }}>
-        {!d && hydLoading(ov)}
-        {ls.map(l => <div key={l.id} className={'sup-li' + (cur?.id === l.id ? ' on' : '')} style={{ gridTemplateColumns: '1fr 50px 50px 58px' }} onClick={() => setSel(l.id)}>
-          <div className="m"><b title={l.code}>{l.name}</b><span>{l.unit} · {l.grade} 级 · 巡查 {l.patrolDays} 天前{l.open ? ` · 险情 ${l.open}` : ''}</span></div>
-          <span className="v" style={{ color: HYD_STATE_C[l.state], fontSize: 14 }}>{fmt(l.level, 2)}</span>
-          <span className="v" style={{ color: l.gap > 0 ? '#ff8a3d' : '#7fa9d0' }}>{l.gap > 0 ? '+' : ''}{fmt(l.gap, 2)}</span>
-          <span style={{ textAlign: 'right' }}>{hydStateTag(l.state)}</span>
-        </div>)}
-      </Panel>
-    </div>
-
-    <div className="sup-col">
-      <Panel title="堤防河湖一张图" style={{ flex: 1.35 }} bodyStyle={{ padding: 0 }} ext={<SupRole perm={perm} />}>
-        <SupMap mref={ref}>
-          <div className="sup-ovl bl"><div className="row">
-            <span className="sup-lg"><i className="ln" style={{ background: '#2ee6a6' }} />正常</span>
-            <span className="sup-lg"><i className="ln" style={{ background: '#ffc53d' }} />接近警戒</span>
-            <span className="sup-lg"><i className="ln" style={{ background: '#ff8a3d' }} />超警戒</span>
-            <span className="sup-lg"><i className="ln" style={{ background: '#ff4d4f' }} />超保证</span>
-            <span className="sup-lg"><i style={{ background: '#ff4d4f' }} />有未销号险情</span></div></div>
-        </SupMap>
-      </Panel>
-      <Panel title={cur ? `${cur.name} · 水位过程（72h + 预报 24h）` : '水位过程'} style={{ flex: 0.85 }} bodyStyle={{ padding: '6px 8px' }}
-        ext={ser.data && <span className="sup-ext">{ser.data.levee.river} · 堤顶 {fmt(ser.data.levee.crest, 2)} m · 测站 {ser.data.station || '--'}</span>}>
-        {serO ? <Chart option={serO} /> : hydLoading(ser)}
-      </Panel>
-    </div>
-
-    <div className="sup-col">
-      <Panel title="险情台账" style={{ flex: 1.4 }}
-        ext={<>
-          {caps.hazReport || caps.hazHandle || caps.hazClose ? <button className="btn sup-sm" onClick={() => toBiz(cur ? `?leveeId=${cur.id}` : '')}>上报/处置：在业务系统办理 ›</button> : <span className="sup-hint" title={(perm.rules || []).join('\n')}>只读</span>}
-          <SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />
-        </>}>
-        {hz.error && <div className="empty">{hz.error}</div>}
-        <div className="sup-tb"><DataTable columns={cols} rows={hz.data?.list} /></div>
-        {hz.data && <Pager page={page} size={8} total={hz.data.total} onChange={setPage} />}
-      </Panel>
-      <div className="sup-row" style={{ gridTemplateColumns: '1fr 1fr', flex: 0.7 }}>
-        <Panel title="险情类型" bodyStyle={{ padding: 4 }}>{kindO ? <Chart option={kindO} /> : hydLoading(ov)}</Panel>
-        <Panel title="近 30 日险情发现" bodyStyle={{ padding: 4 }}>{dailyO ? <Chart option={dailyO} /> : hydLoading(ov)}</Panel>
-      </div>
-    </div>
-
-  </div>
+      <div className="row sup-mute">点击堤段查看详情</div>
+    </SupFloat>
+    {pop && cur && <SupPop icon="shield" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.grade} 级 · ${fmt(cur.lengthKm, 1)} km`} color={HYD_STATE_C[cur.state] || SUP_C.ok}
+      onClose={() => setPop(false)} rows={[
+        ['状态', cur.state, HYD_STATE_C[cur.state]],
+        ['水位 / 警戒 / 保证', `${fmt(cur.level, 2)} / ${fmt(cur.warn, 2)} / ${fmt(cur.guard, 2)} m`],
+        ['距警戒', `${cur.gap > 0 ? '+' : ''}${fmt(cur.gap, 2)} m`, cur.gap > 0 ? SUP_C.orange : undefined],
+        ['险工险段 · 未销号险情', `${cur.riskPoints ?? '--'} 处 · ${cur.open ?? 0} 起`, cur.open ? SUP_C.danger : undefined],
+        ['最近巡查', `${cur.lastPatrol || '--'}（${cur.patrolDays ?? '--'} 天前）`, cur.patrolDays > 7 ? SUP_C.warn : undefined],
+      ]}
+      foot={<HudDeepLink to="/biz/safety/levee" params={{ id: cur.id, leveeId: cur.id }}>{canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情'}</HudDeepLink>} />}
+  </SupStage>
 }

@@ -1,16 +1,22 @@
-// 管网漏损：DMA 产销差排名、入口流量/压力与夜间最小流量研判、AI 疑似暗漏 → 发起漏损工单
-// T22-3：工单确认/驳回/抢修/修复/核销已迁到业务系统「工单任务 › 漏损工单」(/biz/order/leak)，此处工单表只读
+// 管网漏损（T23 C4：A 范式·瘦身）：全屏 DMA 分区图（颜色=产销差、大小=昨日供水，点击看气泡）+ 顶部 5 KPI
+// 左栏：入口流量与压力 48h / 近 30 日产销差与 MNF / 漏损工单（只读）；右栏：DMA 产销差排行 / AI 夜间流量研判（采纳 → 发起听漏工单）
+// T22-3：工单确认/驳回/抢修/修复/核销在业务系统「工单任务 › 漏损工单」(/biz/order/leak)，此处只读 + 深链
 import React, { useMemo, useState } from 'react'
-import { Panel, Chart, DataTable, Pager, Tag, fmt } from '../../components/ui'
+import L from 'leaflet'
+import { Chart, fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudRankBar, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import {
+  SupStage, SupFloat, SupPop, useSupMap, useSupLayer, useSupFit, supTip, SUP_C,
   SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
-  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supPie, supTs,
+  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs,
 } from './common'
 
 export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue', '已确认'], repairing: ['orange', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
-const ST_COLOR = { pending: '#ffc53d', confirmed: '#2fb4ff', repairing: '#ff8a3d', done: '#2ee6a6', closed: '#7a9ab8', rejected: '#ff4d4f' }
+const nrwCls = v => v > 18 ? 'danger' : v > 12 ? 'warn' : 'ok'
+const KIND_LV = { 爆管: 1, 明漏: 2 }
+const KIND_C = { 爆管: 'red', 明漏: 'orange' }
 
 export default function Leak() {
   const [ver, setVer] = useState(0)
@@ -21,115 +27,124 @@ export default function Leak() {
   const k = d?.kpi || {}
   const dmas = d?.dmas || []
   const [sel, setSel] = useState(null)
+  const [pop, setPop] = useState(false)
   const cur = dmas.find(x => x.id === sel) || dmas[0]
   const det = useApi(() => cur ? supApi.dma(cur.id) : Promise.resolve(null), [cur?.id, ver])
   const [st, setSt] = useState('open')
-  const [page, setPage] = useState(1)
-  const orders = useApi(() => supApi.leakOrders({ page, size: 8, status: st }), [page, st, ver])
+  const orders = useApi(() => supApi.leakOrders({ page: 1, size: 8, status: st }), [st, ver])
   const [busy, setBusy] = useState(false)
   const [toast, say] = useSupToast()
   const dt = det.data
   const open = (d?.orderStatus || []).filter(x => ['pending', 'confirmed', 'repairing'].includes(x.k)).reduce((a, b) => a + b.n, 0)
+  const pick = id => { setSel(id); setPop(true) }
 
+  // 采纳 AI 建议：按夜间流量研判结果发起听漏工单（写入后需人工确认）
   const create = () => {
     const s = dt?.ai?.suggest
-    if (!s) return
+    if (!s || busy) return
     setBusy(true)
     supApi.leakCreate({ dmaId: dt.dma.id, kind: s.kind, loss: s.loss, source: s.source, remark: 'AI 夜间流量研判生成' })
-      .then(o => { say(`已发起漏损工单 ${o.code}，待确认`); setSt('open'); setPage(1); setVer(v => v + 1) })
+      .then(o => { say(`已发起漏损工单 ${o.code}，待确认`); setSt('open'); setVer(v => v + 1) })
       .catch(e => say('发起失败：' + e.message, true)).finally(() => setBusy(false))
   }
 
+  // ===== 地图：DMA 分区圆（颜色=产销差，大小=昨日供水），点击选中 =====
+  const [ref, map] = useSupMap({ zoom: 11 })
+  useSupLayer(map, g => {
+    dmas.forEach(p => {
+      if (!p.lat || !p.lng) return
+      const c = supNrwColor(p.nrw), on = cur?.id === p.id
+      supTip(L.circleMarker([p.lat, p.lng], { radius: 7 + Math.min(16, Math.sqrt(p.supply || 0) / 12), color: on ? '#fff' : c, weight: on ? 2.5 : 1, fillColor: c, fillOpacity: on ? 0.45 : 0.22 }),
+        `<b>${p.name}</b><br/>产销差 ${fmt(p.nrw, 1)}% · MNF ${fmt(p.mnf, 0)} m³/h<br/>昨日供水 ${fmt(p.supply, 0)} m³`)
+        .on('click', () => pick(p.id)).addTo(g)
+    })
+  }, [d, cur?.id])
+  useSupFit(map, dmas.map(p => [p.lat, p.lng]), d && 'ok', true)
+
   const flowO = useMemo(() => dt && {
-    grid: { left: 52, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+    grid: { left: 48, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
     xAxis: supTimeAxis('{dd}日{HH}时'),
     yAxis: [supValAxis('m³/h', { scale: false }), supValAxis('MPa', { position: 'right', splitLine: { show: false } })],
     series: [
-      supLine('入口流量', dt.flow.map(r => [r.ts, r.flow]), '#3ff2ff', { areaStyle: { color: supGrad('63,242,255', 0.3) },
-        markLine: supLimit(dt.nightLegit, '合法夜间用水 ' + fmt(dt.nightLegit, 1), '#2ee6a6') }),
-      supLine('平均压力', dt.flow.map(r => [r.ts, r.press]), '#b37feb', { yAxisIndex: 1, lineStyle: { color: '#b37feb', width: 1.5 } }),
+      supLine('入口流量', dt.flow.map(r => [r.ts, r.flow]), SUP_C.aqua, { areaStyle: { color: supGrad('45,212,191', 0.3) },
+        markLine: supLimit(dt.nightLegit, '合法夜间用水 ' + fmt(dt.nightLegit, 1), SUP_C.ok) }),
+      supLine('平均压力', dt.flow.map(r => [r.ts, r.press]), SUP_C.ai, { yAxisIndex: 1, lineStyle: { color: SUP_C.ai, width: 1.5 } }),
     ],
   }, [dt])
 
   const dayO = useMemo(() => dt && {
-    grid: { left: 44, right: 50, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+    grid: { left: 40, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
     xAxis: supCatAxis(dt.days.map(x => x.date)),
     yAxis: [supValAxis('%'), supValAxis('MNF m³/h', { position: 'right', splitLine: { show: false } })],
     series: [
-      supBar('产销差率', dt.days.map(x => ({ value: x.nrw, itemStyle: { color: supNrwColor(x.nrw) } })), '#2fb4ff', { barMaxWidth: 9 }),
-      supLine('夜间最小流量', dt.days.map(x => x.mnf), '#ff8a3d', { yAxisIndex: 1 }),
+      supBar('产销差率', dt.days.map(x => ({ value: x.nrw, itemStyle: { color: supNrwColor(x.nrw), borderRadius: [3, 3, 0, 0] } })), SUP_C.primary, { barMaxWidth: 8 }),
+      supLine('夜间最小流量', dt.days.map(x => x.mnf), SUP_C.orange, { yAxisIndex: 1 }),
     ],
   }, [dt])
 
-  const pieO = useMemo(() => d && supPie((d.orderStatus || []).map(x => ({ name: SUP_LEAK_ST[x.k]?.[1] || x.k, value: x.n, itemStyle: { color: ST_COLOR[x.k] } })),
-    { center: ['30%', '52%'], radius: ['46%', '70%'] }), [d])
+  const loading = (q, t = '加载中…') => <div className={q.error ? 'hud-empty' : 'loading'}>{q.error || t}</div>
+  const rank = d && dmas.map(x => ({ id: x.id, name: x.name, v: x.nrw, c: nrwCls(x.nrw) }))
+  const orderItems = orders.data && (orders.data.list || []).map(r => ({
+    id: r.id, lv: KIND_LV[r.kind] || 3, tag: <HudTag c={KIND_C[r.kind] || 'cyan'}>{r.kind}</HudTag>,
+    title: `${r.dmaName} · ${fmt(r.loss, 1)} m³/h · ${r.code}`, time: supTs(r.createdAt), status: r.status,
+  }))
 
-  const trendO = useMemo(() => d && {
-    grid: { left: 40, right: 12, top: 26, bottom: 22 }, tooltip: { trigger: 'axis' }, legend: { show: false },
-    xAxis: supCatAxis(d.trend.map(x => x.date)), yAxis: supValAxis('%'),
-    series: [supLine('产销差率', d.trend.map(x => x.nrw), '#ffc53d', { areaStyle: { color: supGrad('255,197,61', 0.25) } })],
-  }, [d])
+  const kpis = <HudKpis>
+    <SupKpi k="综合产销差" icon="trendUp" v={k.nrw != null ? fmt(k.nrw, 2) : null} unit="%" c={k.nrw != null ? supNrwColor(k.nrw) : undefined}
+      sub="昨日 · ≤12% 达标" glow={k.nrw > 18 ? 'danger' : k.nrw > 12 ? 'warn' : undefined} />
+    <SupKpi k="DMA 分区" icon="grid" v={k.dmas} unit="个" sub={`高漏损(>15%) ${k.high ?? '--'} 个`} />
+    <SupKpi k="日漏失水量" icon="pipe" v={k.leakDay != null ? fmt(k.leakDay, 0) : null} unit="m³" c={SUP_C.orange} />
+    <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" />
+    <SupKpi k="在办漏损工单" icon="wrench" v={d ? open : null} unit="单" c={open ? SUP_C.warn : SUP_C.ok} sub="待确认 / 已确认 / 抢修中" glow={open ? 'warn' : undefined} />
+  </HudKpis>
 
-  const cols = [
-    { k: 'code', t: '工单号', w: 128, r: r => <span className="num" title={supTs(r.createdAt)}>{r.code}</span> },
-    { k: 'dmaName', t: '分区 / 位置', r: r => <span className="sup-ell" style={{ maxWidth: 130 }} title={r.location}>{r.dmaName}</span> },
-    { k: 'kind', t: '类型', w: 54, r: r => <Tag c={r.kind === '爆管' ? 'red' : r.kind === '明漏' ? 'orange' : 'blue'}>{r.kind}</Tag> },
-    { k: 'loss', t: '漏失', w: 64, r: r => <span className="num">{fmt(r.loss, 1)}</span> },
-    { k: 'status', t: '状态', w: 96, r: r => <span title={r.lastBy ? `${r.lastBy} ${supTs(r.lastAt)}` : ''}>{supStatusTag(SUP_LEAK_ST, r.status)}</span> },
-  ]
+  const left = <>
+    <HudPanel title={cur ? `${cur.name} · 入口流量与压力（48h）` : '入口流量与压力（48h）'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}>
+      {flowO ? <Chart option={flowO} /> : loading(det)}
+    </HudPanel>
+    <HudPanel title="近 30 日产销差 / 夜间最小流量" icon="chart" flex={0.9} bodyStyle={{ padding: '6px 8px' }}>
+      {dayO ? <Chart option={dayO} /> : loading(det)}
+    </HudPanel>
+    <HudPanel title="漏损工单（只读）" icon="clipboard" flex={1.05}
+      ext={<SupSeg value={st} onChange={setSt} options={[['open', '在办'], ['pending', '待确认'], ['repairing', '抢修中'], ['', '全部']]} />}>
+      {orders.error ? <div className="hud-empty">{orders.error}</div>
+        : <HudAlertList items={orderItems} empty="暂无工单" act={a => supStatusTag(SUP_LEAK_ST, a.status)}
+          deep={{ to: '/biz/order/leak', params: { status: st }, text: '去业务系统办理漏损工单' }} />}
+    </HudPanel>
+  </>
 
-  return <div className="sup-grid" style={{ gridTemplateColumns: '420px 1fr 600px' }}>
+  const right = <>
+    <HudPanel title="DMA 产销差排行" icon="list" ext={<SupRole perm={perm} />} flex={1}>
+      <HudRankBar items={rank} unit="%" n={1} avg limit={12} onItem={x => pick(x.id)} empty="暂无分区数据" />
+    </HudPanel>
+    <HudPanel title="夜间流量研判" ai flex="none" bodyStyle={{ padding: '10px 12px' }}>
+      {!dt ? loading(det, '研判中…') : <SupAi ai={dt.ai} title="苏水智脑"
+        extra={dt.ai?.suggest && <>
+          {caps.leakCreate
+            ? <button className="hud-btn ai sm" disabled={busy} onClick={create}>{busy ? '提交中…' : `采纳 · 发起听漏工单（${fmt(dt.ai.suggest.loss, 1)} m³/h）`}</button>
+            : <span className="sup-hint">当前角色（{perm.levelName || '--'}）无发起工单权限</span>}
+          <span className="sup-mute">写入后需人工确认</span></>} />}
+    </HudPanel>
+  </>
+
+  return <SupStage mref={ref} kpis={kpis} left={left} right={right}>
     {toast}
-    <div className="sup-col">
-      <div className="sup-kpis" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
-        <SupKpi k="综合产销差" v={fmt(k.nrw, 2)} unit="%" c={supNrwColor(k.nrw)} sub="昨日" />
-        <SupKpi k="DMA 分区" v={k.dmas} unit="个" sub={`高漏损(>15%) ${k.high ?? '--'} 个`} />
-        <SupKpi k="日漏失水量" v={fmt(k.leakDay, 0)} unit="m³" c="#ff8a3d" />
-        <SupKpi k="昨日供水" v={fmt(k.supplyY, 2)} unit="万m³" />
-        <SupKpi k="在办工单" v={open} unit="单" c={open ? '#ffc53d' : '#2ee6a6'} />
-        <SupKpi k="当前角色" v={perm.levelName || '--'} sub={perm.org} />
+    <SupFloat pos="tl">
+      <div className="row">
+        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />产销差 ≤12%</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />12–18%</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;18%</span>
       </div>
-      <Panel title="DMA 产销差排名" ext={<span className="sup-ext">产销差 · MNF m³/h</span>} style={{ flex: 1 }}>
-        {!d && <div className={ov.error ? 'empty' : 'loading'}>{ov.error || '加载中…'}</div>}
-        {dmas.map((x, i) => <div key={x.id} className={'sup-li' + (cur?.id === x.id ? ' on' : '')} style={{ gridTemplateColumns: '22px 1fr 60px 52px' }} onClick={() => setSel(x.id)}>
-          <span className={'sup-no' + (i < 3 ? ' top' : '')}>{i + 1}</span>
-          <div className="m"><b title={x.code}>{x.name}</b><span>{x.unit} · {fmt(x.users, 0)} 户 · {fmt(x.pipeKm, 1)} km</span></div>
-          <span className="v" style={{ color: supNrwColor(x.nrw), fontSize: 15 }}>{fmt(x.nrw, 1)}%</span>
-          <span className="v" style={{ color: '#9cc9f0' }}>{fmt(x.mnf, 0)}</span>
-        </div>)}
-      </Panel>
-    </div>
-
-    <div className="sup-col">
-      <Panel title={cur ? `${cur.name} · 入口流量与压力（48h）` : '入口流量与压力'} style={{ flex: 1.1 }} bodyStyle={{ padding: '6px 8px' }}
-        ext={cur && <span className="sup-ext">昨日供水 {fmt(cur.supply, 0)} m³ · 售水 {fmt(cur.sales, 0)} m³</span>}>
-        {flowO ? <Chart option={flowO} /> : <div className={det.error ? 'empty' : 'loading'}>{det.error || '加载中…'}</div>}
-      </Panel>
-      <Panel title="近 30 日产销差 / 夜间最小流量" style={{ flex: 0.85 }} bodyStyle={{ padding: '6px 8px' }}>
-        {dayO ? <Chart option={dayO} /> : <div className="loading">加载中…</div>}
-      </Panel>
-      <Panel title="夜间流量研判" style={{ flex: 'none' }} bodyStyle={{ padding: '8px 12px', overflow: 'hidden' }}>
-        {!dt ? <div className="loading" style={{ height: 96 }}>研判中…</div> : <SupAi ai={dt.ai}>
-          {dt.ai.suggest && <div className="ops">
-            {caps.leakCreate
-              ? <button className="btn sup-sm" disabled={busy} onClick={create}>发起听漏工单（估算 {fmt(dt.ai.suggest.loss, 1)} m³/h）</button>
-              : <span className="sup-hint">当前角色（{perm.levelName}）无发起工单权限</span>}
-            <span className="sup-mute">工单写入后需人工确认</span></div>}
-        </SupAi>}
-      </Panel>
-    </div>
-
-    <div className="sup-col">
-      <Panel title="漏损工单" style={{ flex: 1.45 }}
-        ext={<><a className="sup-ext" href="/biz/order/leak" style={{ color: '#3ff2ff', marginRight: 8 }}>在业务系统办理 ›</a><SupRole perm={perm} /><SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['open', '在办'], ['pending', '待确认'], ['repairing', '抢修中'], ['closed', '已核销'], ['', '全部']]} /></>}>
-        {orders.error && <div className="empty">{orders.error}</div>}
-        <div className="sup-tb"><DataTable columns={cols} rows={orders.data?.list} /></div>
-        {orders.data && <Pager page={page} size={8} total={orders.data.total} onChange={setPage} />}
-      </Panel>
-      <div className="sup-row" style={{ gridTemplateColumns: '1fr 1fr', flex: 0.75 }}>
-        <Panel title="工单状态" bodyStyle={{ padding: 4 }}>{pieO ? <Chart option={pieO} /> : <div className="loading">加载中…</div>}</Panel>
-        <Panel title="全域产销差（30 日）" bodyStyle={{ padding: 4 }}>{trendO ? <Chart option={trendO} /> : <div className="loading">加载中…</div>}</Panel>
-      </div>
-    </div>
-  </div>
+      <div className="row sup-mute">圆圈大小 = 昨日供水 · 点击分区查看详情</div>
+    </SupFloat>
+    {pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.unit || cur.code || ''} · 产销差 ${fmt(cur.nrw, 1)}%`} color={supNrwColor(cur.nrw)}
+      onClose={() => setPop(false)} rows={[
+        ['产销差率', fmt(cur.nrw, 2) + '%', supNrwColor(cur.nrw)],
+        ['夜间最小流量', fmt(cur.mnf, 1) + ' m³/h'],
+        ['MNF / 平均时流量', cur.mnfRatio != null ? fmt(cur.mnfRatio, 1) + '%' : '--'],
+        ['昨日供水 / 售水', `${fmt(cur.supply, 0)} / ${fmt(cur.sales, 0)} m³`],
+        ['用户 · 管长', `${fmt(cur.users, 0)} 户 · ${fmt(cur.pipeKm, 1)} km`],
+      ]}
+      foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
+  </SupStage>
 }

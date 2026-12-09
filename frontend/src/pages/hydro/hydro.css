@@ -1,37 +1,44 @@
-/* 水利（T21）专用样式，类名前缀 hyd-；通用部件沿用 supply.css 的 sup- */
+/* 水利（T21）专用样式，类名前缀 hyd-；通用部件沿用 supply.css 的 sup-
+   T23 C4：配色对齐 --hud-* 令牌，去掉内发光；KPI / 分段 / AI 卡走 components/hud */
 .sup-ico.hyd-res{border-radius:2px;transform:rotate(45deg);border:2px solid rgba(255,255,255,.85)}
 .sup-ico.hyd-gate{border-radius:2px;border:1px solid rgba(255,255,255,.7)}
-.sup-ico.hyd-team{background:#2fb4ff;box-shadow:0 0 8px #2fb4ff;border:2px solid #fff}
-.sup-ico.hyd-store{border-radius:2px;background:#ffc53d;box-shadow:0 0 8px #ffc53d}
-.sup-ico.hyd-pump{background:#b37feb;box-shadow:0 0 8px #b37feb}
-.sup-ico.hyd-c1{background:#2ee6a6;box-shadow:0 0 6px #2ee6a6}
-.sup-ico.hyd-c2{background:#ffc53d;box-shadow:0 0 8px #ffc53d}
-.sup-ico.hyd-c3{background:#ff4d4f;box-shadow:0 0 10px #ff4d4f;animation:suppulse 1.2s infinite}
-.hyd-cur{display:flex;align-items:center;gap:14px;padding:4px 2px}
-.hyd-cur .lv{width:74px;height:74px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:600;color:#fff;border:2px solid currentColor;box-shadow:0 0 18px currentColor inset,0 0 14px currentColor}
-.hyd-cur .lv span{color:#fff;text-shadow:0 0 8px currentColor}
+.sup-ico.hyd-team{background:#38bdf8;box-shadow:0 0 6px rgba(56,189,248,.8);border:2px solid #fff}
+.sup-ico.hyd-store{border-radius:2px;background:#fbbf24;box-shadow:0 0 6px rgba(251,191,36,.8)}
+.sup-ico.hyd-pump{background:#a78bfa;box-shadow:0 0 6px rgba(167,139,250,.8)}
+.sup-ico.hyd-c1{background:#34d399;box-shadow:0 0 5px rgba(52,211,153,.8)}
+.sup-ico.hyd-c2{background:#fbbf24;box-shadow:0 0 6px rgba(251,191,36,.8)}
+.sup-ico.hyd-c3{background:#f87171;box-shadow:0 0 8px #f87171;animation:suppulse 1.2s infinite}
+
+/* ===== 防汛指挥卡（C 范式右侧强高亮卡内排版） ===== */
+.hyd-cur{display:flex;align-items:center;gap:16px;padding:4px 2px}
+.hyd-cur .lv{width:82px;height:82px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;border:2px solid currentColor;background:rgba(148,195,240,.06)}
+.hyd-cur .lv span{color:#fff}
 .hyd-cur .tx{min-width:0;flex:1}
 .hyd-cur .tx b{display:block;font-size:20px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hyd-cur .tx span{display:block;font-size:12px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hyd-launch{display:flex;flex-direction:column;gap:7px;margin-top:8px;font-size:12px}
+.hyd-cur .tx span{display:block;font-size:12px;color:var(--hud-t3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.hyd-sug{display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(167,139,250,.30);background:rgba(167,139,250,.08);font-size:12px;color:var(--hud-t2)}
+.hyd-sug>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:10px;position:relative}
+.hyd-sug>div::before{content:'';position:absolute;left:0;top:50%;width:4px;height:4px;margin-top:-2px;border-radius:50%;background:var(--hud-ai)}
+.hyd-sug:empty{display:none}
+.hyd-launch{display:flex;flex-direction:column;gap:8px;margin-top:10px;font-size:12px}
 .hyd-launch .row{display:flex;gap:8px;align-items:center;min-width:0}
-.hyd-launch .row>span{color:var(--muted);white-space:nowrap}
-.hyd-in{background:rgba(0,30,70,.8);border:1px solid rgba(0,170,255,.45);color:#e3f3ff;padding:0 6px;font-size:12px;height:24px;outline:none;min-width:0;box-sizing:border-box}
-.hyd-in:focus{border-color:#3ff2ff}
+.hyd-launch .row>span{color:var(--hud-t3);white-space:nowrap}
+.hyd-in{background:rgba(6,16,32,.8);border:1px solid var(--hud-border);border-radius:7px;color:#f1f5f9;padding:0 8px;font-size:12px;height:28px;outline:none;min-width:0;box-sizing:border-box;font-family:inherit}
+.hyd-in:focus{border-color:var(--hud-border-hi)}
 input.hyd-in{flex:1}
 .hyd-form{display:flex;flex-direction:column;gap:12px;font-size:13px}
-.hyd-form label{display:grid;grid-template-columns:72px 1fr;gap:10px;align-items:center;color:var(--muted)}
-.hyd-form .hyd-in{height:30px;font-size:13px;width:100%}
+.hyd-form label{display:grid;grid-template-columns:72px 1fr;gap:10px;align-items:center;color:var(--hud-t3)}
+.hyd-form .hyd-in{height:32px;font-size:13px;width:100%}
 .hyd-form .ft{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:6px}
-.hyd-resp{border:1px solid rgba(0,170,255,.25);background:rgba(0,50,120,.2);padding:6px 9px;margin-bottom:8px;font-size:12px;min-width:0}
-.hyd-resp.active{border-color:rgba(255,138,61,.6);background:linear-gradient(90deg,rgba(255,110,40,.16),rgba(0,50,120,.2))}
+.hyd-resp{border:1px solid var(--hud-border);border-radius:8px;background:rgba(16,35,64,.45);padding:7px 10px;margin-bottom:8px;font-size:12px;min-width:0}
+.hyd-resp.active{border-color:rgba(251,146,60,.55);background:rgba(251,146,60,.10)}
 .hyd-resp .t{display:flex;gap:6px;align-items:center;white-space:nowrap;min-width:0}
-.hyd-resp .t b{color:#e3f3ff;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis}
-.hyd-resp .t .st{margin-left:auto;color:var(--muted)}.hyd-resp .t .st.active{color:#ff8a3d}
-.hyd-resp .d{color:#8fb6da;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hyd-resp .ops{display:flex;gap:6px;align-items:center;margin-top:5px}
-.hyd-log{display:grid;grid-template-columns:84px 1fr;gap:8px;padding:4px 2px;border-bottom:1px dashed rgba(0,170,255,.14);font-size:12px;min-width:0}
-.hyd-log em{font-style:normal;color:var(--muted);font-family:var(--font-num);white-space:nowrap}
-.hyd-log div{min-width:0;color:#cfe8ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hyd-resp .t b{color:#e2e8f0;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.hyd-resp .t .st{margin-left:auto;color:var(--hud-t3)}.hyd-resp .t .st.active{color:var(--hud-orange,#fb923c)}
+.hyd-resp .d{color:var(--hud-t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.hyd-resp .ops{display:flex;gap:6px;align-items:center;margin-top:6px}
+.hyd-log{display:grid;grid-template-columns:84px 1fr;gap:8px;padding:5px 2px;border-bottom:1px dashed rgba(148,195,240,.12);font-size:12px;min-width:0}
+.hyd-log em{font-style:normal;color:var(--hud-t3);font-family:var(--font-num);font-variant-numeric:tabular-nums;white-space:nowrap}
+.hyd-log div{min-width:0;color:var(--hud-t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hyd-log b{font-weight:500;margin-right:4px}
 .hyd-res-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
