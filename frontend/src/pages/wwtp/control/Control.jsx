@@ -61,7 +61,7 @@ export default function Control() {
       .then(r => {
         setCfm(null)
         setDone(m => ({ ...m, [l.loop]: { after: r.after, unit: r.unit, mode: r.mode } }))
-        setToast({ ok: true, msg: `${r.loopName}：${r.param} ${r.before} → ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` })
+        setToast({ ok: true, msg: `${r.loopName}：${r.param} 由 ${r.before} 调整为 ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` })
         setPage(1); setTick(x => x + 1)
       })
       .catch(e => setToast({ ok: false, msg: '提交失败：' + e.message }))
@@ -104,7 +104,7 @@ export default function Control() {
           { k: 'createdAt', t: '时间', w: 110, r: r => <span className="num">{tfmt(r.createdAt)}</span> },
           { k: 'loopName', t: '控制回路', w: 120 },
           { k: 'param', t: '参数' },
-          { k: 'chg', t: '调整', r: r => <span className="num">{r.before} → <b style={{ color: r.after < r.before ? 'var(--hud-ok)' : 'var(--hud-warn)' }}>{r.after}</b> <small className="t-muted">{r.unit}</small></span> },
+          { k: 'chg', t: '调整', r: r => <span className="num">{r.before} <Icon n="arrowRight" s={12} /> <b style={{ color: r.after < r.before ? 'var(--hud-ok)' : 'var(--hud-warn)' }}>{r.after}</b> <small className="t-muted">{r.unit}</small></span> },
           { k: 'suggest', t: 'AI 建议', w: 70, r: r => <span className="num">{r.suggest}</span> },
           { k: 'savingPct', t: '预计节省', w: 80, r: r => <span className="num" style={{ color: saveColor(r.savingPct) }}>{fmt(r.savingPct, 1)}%</span> },
           { k: 'mode', t: '方式', w: 84, r: r => <HudTag c={r.mode === '采纳建议' ? 'cyan' : 'orange'}>{r.mode}</HudTag> },
@@ -123,7 +123,7 @@ export default function Control() {
         {state || <>
           <div className="ctl-loops">{loops.map(x => <button key={x.loop} className={'it' + (x.loop === loop.loop ? ' on' : '')} onClick={() => pick(x.loop)}>
             <span className="nm">{x.name}{done[x.loop] && <Icon n="check" s={13} c="var(--hud-ok)" />}</span>
-            <span className="num cv">{fmt(x.current, 2)} → <b>{fmt(x.suggest, 2)}</b><small>{x.unit}</small></span>
+            <span className="num cv">{fmt(x.current, 2)} <Icon n="arrowRight" s={12} /> <b>{fmt(x.suggest, 2)}</b><small>{x.unit}</small></span>
             <span className="num sv" style={{ color: saveColor(x.savingPct) }}>{fmt(x.savingPct, 1)}%</span>
           </button>)}</div>
           <div className="ww-scroll">
@@ -141,7 +141,7 @@ export default function Control() {
         </>}
         {cfm && loop && <div className="ww-confirm ctl-confirm">
           <div className="t">确认采纳 · {loop.name} <HudTag c="ai">AI 建议</HudTag></div>
-          <div className="m">{loop.param}：<b className="num">{loop.current}</b> → <b className="num t-ai">{loop.suggest}</b> {loop.unit} · {loop.savingText}<br />
+          <div className="m">{loop.param}：<b className="num">{loop.current}</b> <Icon n="arrowRight" s={12} /> <b className="num t-ai">{loop.suggest}</b> {loop.unit} · {loop.savingText}<br />
             控制指令须人工确认。演示环境仅写入控制日志，不向 PLC/DCS 下发；正式上线后经厂长权限审批下发。</div>
           <label className="ctl-f"><span>下发设定值</span>
             <input className="ctl-ipt num" type="number" step="0.01" value={cfm.after} onChange={e => setCfm({ ...cfm, after: e.target.value })} />

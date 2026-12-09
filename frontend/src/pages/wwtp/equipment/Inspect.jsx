@@ -9,7 +9,7 @@ import { eqApi, tfmt } from './api'
 import { PlantSelect } from './Spares'
 
 // 巡检管理（E 范式，驾驶舱只读）：5 张 KPI + 2 行卡片（执行趋势 / 完成率 / 巡检计划 / 巡检记录）
-// 异常记录「转维修工单」为白名单第 2 类（一键派单），带确认气泡；计划启停深链业务系统 › 设备资产 › 巡检计划办理
+// 异常记录「转维修工单」为白名单第 2 类（一键派单），带确认气泡；计划启停深链业务系统（设备资产 / 巡检计划）办理
 const RS = { done: ['green', '已完成'], abnormal: ['red', '发现异常'], missed: ['gray', '漏检'], doing: ['blue', '进行中'] }
 const CY = { 每班: 'orange', 每日: 'blue', 每周: 'green', 每月: 'gray' }
 const rc = (v, hi, mid) => v >= hi ? '#34d399' : v >= mid ? '#fbbf24' : '#fb923c'

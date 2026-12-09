@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../../../api'
 import { useApp } from '../../../ctx'
-import { Chart, DataTable, Drawer, statusTag, fmt } from '../../../components/ui'
+import { DataTable, Drawer, fmt } from '../../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKv, HudChart, HudBar, HudSeg, HudTag, HudAiCard, HudAlertList, HudDeepLink, Icon, deepLink } from '../../../components/hud'
 import { usePlants, NoPlant, LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
@@ -16,6 +16,7 @@ import './twin.css'
 const Twin3D = lazy(() => import('../twin3d/Twin3D'))
 
 const DEV_ST = [['running', '运行', '#34d399'], ['stopped', '备用/停机', '#7f9bb8'], ['maintain', '检修', '#fbbf24'], ['fault', '故障', '#f87171']]
+const ST_TAG = { running: ['green', '运行'], stopped: ['gray', '停机'], standby: ['gray', '备用'], maintain: ['amber', '检修'], fault: ['red', '故障'], offline: ['gray', '离线'] }
 const OUT = [['cod_out', 'COD', 1], ['nh3_out', '氨氮', 2], ['tn_out', '总氮', 2], ['tp_out', '总磷', 3]]
 const LV_TAG = { 1: ['red', '紧急'], 2: ['orange', '重要'], 3: ['amber', '一般'] }
 const ago = t => {
@@ -134,7 +135,7 @@ export default function Twin() {
     const c = cfm, l = loop
     setBusy(true)
     w2api.adopt(pid, { loop: l.loop, before: l.current, after: l.suggest, suggest: l.suggest, savingPct: l.savingPct, confidence: l.confidence, reason: '驾驶舱孪生总览一键采纳' })
-      .then(r => { c.res(); setToast({ ok: true, msg: `${r.loopName}：${r.param} ${r.before} → ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` }) })
+      .then(r => { c.res(); setToast({ ok: true, msg: `${r.loopName}：${r.param} 由 ${r.before} 调整为 ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` }) })
       .catch(e => { c.rej(e); setToast({ ok: false, msg: '提交失败：' + e.message }) })
       .finally(() => { setBusy(false); setCfm(null) })
   }
@@ -167,7 +168,7 @@ export default function Twin() {
     </HudPanel>
     <HudPanel title="厂内工艺设备状态" icon="cpu" flex="none" ext={<HudDeepLink inline to="/biz/equip/ledger" params={{ plantId: pid }}>设备台账</HudDeepLink>} bodyStyle={{ height: 150 }}>
       {!ustats.length ? <div className="hud-empty">{ov ? '暂无设备统计' : '加载中…'}</div> : <div className="tw-dev">
-        <div className="ring"><Chart option={devOpt} />
+        <div className="ring"><HudChart option={devOpt} height={120} />
           <div className="c"><b>{devTotal ? fmt((devMap.running || 0) / devTotal * 100, 1) : '--'}%</b><span>运行率</span></div></div>
         <div className="ls">{DEV_ST.map(([k, n, c]) => <div key={k}><span><i style={{ background: c }} />{n}</span><b style={{ color: c }}>{fmt(devMap[k] || 0, 0)}</b></div>)}
           <div style={{ gridColumn: '1/3' }}>共 <b className="num" style={{ fontSize: 14, color: '#f8fafc' }}>{fmt(devTotal, 0)}</b> 台</div></div>
@@ -209,7 +210,7 @@ export default function Twin() {
         </HudAiCard>}
       {cfm && loop && <div className="ww-confirm" style={{ inset: 8, width: 'auto' }}>
         <div className="t">确认采纳 · {loop.name}</div>
-        <div className="m">{loop.param}：<b className="num">{loop.current}</b> → <b className="num t-ai">{loop.suggest}</b> {loop.unit}<br />
+        <div className="m">{loop.param}：<b className="num">{loop.current}</b> <Icon n="arrowRight" s={12} /> <b className="num t-ai">{loop.suggest}</b> {loop.unit}<br />
           控制指令须人工确认；演示环境仅写入控制日志，不向 PLC/DCS 下发。需修改设定值请到「智能管控」。</div>
         <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={cancelAdopt}>取消</button>
           <button className="hud-btn ai sm" disabled={busy} onClick={doAdopt}><Icon n="check" s={13} />{busy ? '提交中…' : '确认采纳'}</button></div>
@@ -280,7 +281,7 @@ export default function Twin() {
         { k: 'code', t: '编号', w: 130, r: d => <span className="num">{d.code}</span> },
         { k: 'name', t: '设备名称' },
         { k: 'category', t: '类别', w: 70 },
-        { k: 'status', t: '状态', w: 80, r: d => statusTag(d.status) },
+        { k: 'status', t: '状态', w: 80, r: d => <HudTag c={ST_TAG[d.status]?.[0] || 'gray'}>{ST_TAG[d.status]?.[1] || d.status || '--'}</HudTag> },
         { k: 'health', t: '健康度', w: 70, r: d => <span className="num" style={{ color: d.health >= 85 ? 'var(--hud-ok)' : d.health >= 78 ? 'var(--hud-warn)' : 'var(--hud-orange)' }}>{fmt(d.health, 1)}</span> },
         { k: 'critical', t: '关键', w: 50, r: d => d.critical ? <HudTag c="orange">是</HudTag> : '' },
       ]} />
