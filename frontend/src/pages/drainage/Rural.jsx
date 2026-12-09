@@ -1,12 +1,15 @@
-// 农村污水（T23 A 范式）：1200 座站点 canvas 点位全屏地图 + HUD 浮层（状态/工艺/镇街/运维考核 · 站点列表 / 站点详情）
+// 农村污水（T23 A 范式）：1200 座站点点位全屏地图 + HUD 浮层（状态/工艺/镇街/运维考核 · 站点列表 / 站点详情）
 // T22-3：抽检登记、故障登记/响应/修复在业务系统「运行填报 › 农污抽检 / 故障登记」办理，此处只读展示
+// T24：地图由 Leaflet 迁到 MapLibre 三维底座（components/map3d）。图层在 ready 后只建一次，之后只 setData；交互统一 bindInteraction。
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import L from 'leaflet'
 import { DataTable, fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
-import { useMap, StageMap, fitStage, MiniPager, RURAL_STATUS, STATUS_COLOR, pieOpt, barOpt, hgrad, dateLabel } from './common'
+import { MiniPager, RURAL_STATUS, STATUS_COLOR, pieOpt, barOpt, hgrad, dateLabel } from './common'
+import Map3D from '../../components/map3d/Map3D'
+import { useMap3D } from '../../components/map3d/useMap3D'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -15,8 +18,15 @@ const rTag = s => <HudTag c={{ running: 'green', offline: 'yellow', fault: 'red'
 const DEV_TAG = { running: ['green', '运行'], stopped: ['gray', '停机'], standby: ['gray', '待机'], fault: ['red', '故障'], maintain: ['yellow', '检修'], offline: ['gray', '离线'] }
 const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c={c}>{t}</HudTag> }
 
+// geo 行 [id,lng,lat,st,comp] → 点要素：运行站点小而淡，异常站点大而亮；出水超标用橙色描边
+const ruralFeature = ([id, lng, lat, st, comp]) => pointFeature(lng, lat, {
+  id, st, comp: !!comp, c: STATUS_COLOR[st] || '#8aa', sc: comp ? (STATUS_COLOR[st] || '#8aa') : '#ff8a3d',
+  r: st === 'running' ? 3.5 : 5.5, sw: comp ? 1 : 2,
+})
+
 export default function Rural() {
-  const [mref, map] = useMap({ zoom: 10 })
+  const m = useMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
   const stats = useApi(() => dapi.ruralStats(), [])
   const geo = useApi(() => dapi.ruralGeo(), [])
   const [f, setF] = useState({ town: '', status: '' })
@@ -26,33 +36,47 @@ export default function Rural() {
   const [only, setOnly] = useState('')
   const list = useApi(() => api.rural({ ...f, page, size: SIZE }), [f.town, f.status, page])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
-  const ring = useRef()
   const fitted = useRef(false)
   const [rtab, setRtab] = useState('town')
   const vendors = useApi(() => dapi.ruralVendors(), [])
   const pick = r => { setSel(r); setPop(true) }
+  const pickRef = useRef(pick); pickRef.current = pick
 
+  // 图层只建一次（数据为空）：先建正常站点，再建异常站点，保证异常在上层；其后只 setData
   useEffect(() => {
-    if (!map || !geo.data) return
-    const r = L.canvas({ padding: 0.2, tolerance: 4 })
-    const g = L.layerGroup().addTo(map)
-    // 先画正常站点，再画异常站点，保证异常在上层
-    const rows = [...geo.data].filter(x => !only || x[3] === only).sort((a, b) => (a[3] === 'running') - (b[3] === 'running')).reverse()
-    rows.forEach(([id, lng, lat, st, comp]) => L.circleMarker([lat, lng], {
-      renderer: r, radius: st === 'running' ? 3.5 : 5.5, weight: comp ? 1 : 2, color: comp ? STATUS_COLOR[st] : '#ff8a3d',
-      fillColor: STATUS_COLOR[st], fillOpacity: st === 'running' ? 0.65 : 0.95,
-    }).on('click', () => dapi.ruralOne(id).then(pick).catch(() => {})).addTo(g))
-    if (!fitted.current) { fitted.current = true; fitStage(map, geo.data.map(x => [x[2], x[1]]), 0.02) }
-    return () => g.remove()
-  }, [map, geo.data, only])
+    if (!ready || !map || !ml) return
+    const pt = id => addPointLayer(map, id, { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: ['get', 'sc'], strokeWidth: ['get', 'sw'], opacity: id === 'rural-ok' ? 0.65 : 0.95 })
+    pt('rural-ok'); pt('rural-bad')
+    // 选中环（空心）
+    addPointLayer(map, 'sel-ring', { data: EMPTY_FC, color: '#ffffff', radius: 14, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0 })
+    const off = bindInteraction(map, ml, ['rural-bad', 'rural-ok'], {
+      tip: f => { const p = f.properties; return `${escapeHtml(RURAL_STATUS[p.st] || p.st)}${p.comp === true || p.comp === 'true' ? '' : '<br/><b style="color:#ff8a3d">出水超标</b>'}` },
+      onClick: f => { dapi.ruralOne(f.properties.id).then(r => pickRef.current(r)).catch(() => {}) },
+    })
+    return () => off()
+  }, [ready, map, ml])
 
+  // 站点数据（按「显示」过滤）
   useEffect(() => {
-    if (!map) return
-    ring.current?.remove(); ring.current = null
-    if (!sel) return
-    ring.current = L.circleMarker([sel.lat, sel.lng], { radius: 14, color: '#fff', weight: 2, fill: false, dashArray: '4 4', interactive: false }).addTo(map)
-    map.setView([sel.lat, sel.lng], Math.max(map.getZoom(), 13))
-  }, [sel, map])
+    if (!ready || !map || !geo.data) return
+    const rows = geo.data.filter(x => x[1] && x[2] && (!only || x[3] === only))
+    setData(map, 'rural-ok', fc(rows.filter(x => x[3] === 'running').map(ruralFeature)))
+    setData(map, 'rural-bad', fc(rows.filter(x => x[3] !== 'running').map(ruralFeature)))
+    if (!fitted.current) {
+      fitted.current = true
+      m.fitPoints(geo.data.filter(x => x[1] && x[2]).map(x => [x[1], x[2]]))
+    }
+    // eslint-disable-next-line
+  }, [ready, map, geo.data, only])
+
+  // 选中环 + 定位
+  useEffect(() => {
+    if (!ready || !map) return
+    if (!sel || sel.lat == null || sel.lng == null) { setData(map, 'sel-ring', EMPTY_FC); return }
+    setData(map, 'sel-ring', fc([pointFeature(sel.lng, sel.lat, {})]))
+    m.flyTo([sel.lng, sel.lat], Math.max(map.getZoom(), 13))
+    // eslint-disable-next-line
+  }, [sel, ready, map])
 
   const s = stats.data
   const n = k => s?.status?.find(x => x.k === k)?.n || 0
@@ -124,7 +148,7 @@ export default function Rural() {
     </HudPanel>
   </>
 
-  return <HudStage bg={<StageMap mref={mref} />}>
+  return <HudStage bg={<Map3D m={m} />}>
     <HudCols left={left} right={right} />
     <div className="drh-mid">
       <HudKpis>
@@ -137,7 +161,7 @@ export default function Rural() {
       <div className="drh-row">
         <div className="drh-float"><div className="row"><span className="t-muted">显示</span>
           <HudSeg items={[{ k: '', t: '全部站点' }, ...Object.entries(RURAL_STATUS).map(([k, v]) => ({ k, t: '仅' + v }))]} value={only} onChange={setOnly} /></div></div>
-        <span className="drh-hint" style={{ pointerEvents: 'none' }}>{fmt(geo.data?.length, 0)} 座站点 · canvas 点位渲染</span>
+        <span className="drh-hint" style={{ pointerEvents: 'none' }}>{fmt(geo.data?.length, 0)} 座站点 · WebGL 点位渲染</span>
       </div>
     </div>
     <div className="drh-bl drh-float"><div className="row">{Object.entries(RURAL_STATUS).map(([k, v]) => <span key={k} className="drh-lg"><i className="dot" style={{ background: STATUS_COLOR[k] }} />{v}</span>)}

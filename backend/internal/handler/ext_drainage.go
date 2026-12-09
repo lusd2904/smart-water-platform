@@ -58,6 +58,8 @@ func init() {
 		g.GET("/dispatch/orders", h.drDispatchOrders)
 		g.POST("/dispatch/orders", mw.RequirePerm(h.DB, "workorder.create"), h.drDispatchCreate)
 		g.PATCH("/dispatch/orders/:id", h.drDispatchUpdate)
+		// T24-E：检查井按视窗查询（只读，高缩放叠加用）
+		g.GET("/manholes/view", h.drManholesView)
 		drMigrate(h)
 	})
 }
@@ -2281,4 +2283,66 @@ func (h *H) drFloodLaunchUpdate(c *gin.Context) {
 	}
 	h.DB.Model(&DrFloodLaunch{}).Where("batch = ? AND plant_id IN ?", c.Param("batch"), ids).Update("status", in.Status)
 	resp.OK(c, gin.H{"batch": c.Param("batch"), "status": in.Status})
+}
+
+// ---------------- T24-E 检查井按视窗查询（只读，高缩放叠加用） ----------------
+
+const (
+	drManholeDefaultLimit = 3000
+	drManholeMaxLimit     = 8000
+)
+
+// drParseBBox 解析并校验视窗参数：必须是有限数、经纬度范围合法且 w<e、s<n
+func drParseBBox(ws, ss, es, ns string) (w, s, e, n float64, ok bool) {
+	var err error
+	vals := [4]float64{}
+	for i, raw := range [4]string{ws, ss, es, ns} {
+		if vals[i], err = strconv.ParseFloat(raw, 64); err != nil || math.IsNaN(vals[i]) || math.IsInf(vals[i], 0) {
+			return 0, 0, 0, 0, false
+		}
+	}
+	w, s, e, n = vals[0], vals[1], vals[2], vals[3]
+	if w >= e || s >= n || w < -180 || e > 180 || s < -90 || n > 90 {
+		return 0, 0, 0, 0, false
+	}
+	return w, s, e, n, true
+}
+
+// drManholeLimit 限量：缺省 3000，上限 8000，非法值回落缺省
+func drManholeLimit(raw string) int {
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return drManholeDefaultLimit
+	}
+	if v > drManholeMaxLimit {
+		return drManholeMaxLimit
+	}
+	return v
+}
+
+// drManholesView GET /api/drainage/manholes/view?w&s&e&n&kind&limit
+// 返回 {list:[[id,code,kind,lng,lat,status,depth],...], truncated}；按 PlantIDs 过滤，异常井优先保留。
+func (h *H) drManholesView(c *gin.Context) {
+	w, s, e, n, ok := drParseBBox(c.Query("w"), c.Query("s"), c.Query("e"), c.Query("n"))
+	if !ok {
+		resp.Fail(c, 400, "视窗参数非法")
+		return
+	}
+	ids := mw.Get(c).PlantIDs
+	limit := drManholeLimit(c.Query("limit"))
+	q := h.DB.Model(&model.Manhole{}).Where("plant_id IN ? AND lng BETWEEN ? AND ? AND lat BETWEEN ? AND ?", ids, w, e, s, n)
+	if k := strings.TrimSpace(c.Query("kind")); k != "" {
+		q = q.Where("kind = ?", k)
+	}
+	var rows []model.Manhole
+	q.Order("CASE WHEN status = 'normal' THEN 1 ELSE 0 END, id").Limit(limit + 1).Find(&rows)
+	truncated := len(rows) > limit
+	if truncated {
+		rows = rows[:limit]
+	}
+	list := make([][7]any, 0, len(rows))
+	for _, m := range rows {
+		list = append(list, [7]any{m.ID, m.Code, m.Kind, m.Lng, m.Lat, m.Status, m.Depth})
+	}
+	resp.OK(c, gin.H{"list": list, "truncated": truncated})
 }

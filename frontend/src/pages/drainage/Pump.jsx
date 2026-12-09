@@ -1,17 +1,21 @@
 // 泵站调蓄（T23 A 范式）：全屏泵站点位地图 + HUD 浮层。泵站列表（类型/状态筛选、分页）→ 详情、前池液位曲线、能效/电耗排行/H2S、泵组设备
+// T24：地图由 Leaflet 迁到 MapLibre 三维底座（components/map3d）。图层在 ready 后只建一次，之后只 setData；交互统一 bindInteraction。
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import L from 'leaflet'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, HudDropdown, HudDeepLink } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
-import { useMap, StageMap, fitStage, MiniPager, aiProps, divIcon, PUMP_KIND, PUMP_STATUS, pumpTag, pieOpt, PointSeries, grad, tsLabel } from './common'
+import { MiniPager, aiProps, PUMP_KIND, PUMP_STATUS, pumpTag, pieOpt, PointSeries, grad, tsLabel } from './common'
+import Map3D from '../../components/map3d/Map3D'
+import { useMap3D } from '../../components/map3d/useMap3D'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import './drainage.css'
 import './drainage-hud.css'
 
 const SIZE = 14
 const DEV_TAG = { running: ['green', '运行'], stopped: ['gray', '备用/停机'], standby: ['gray', '待机'], fault: ['red', '故障'], maintain: ['yellow', '检修'], offline: ['gray', '离线'] }
 const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c={c}>{t}</HudTag> }
+const pumpColor = s => s === 'fault' ? '#ff4d4f' : s === 'standby' ? '#7a9ab8' : '#2ee6a6'
 
 export default function Pump() {
   const [f, setF] = useState({ kind: '', status: '', keyword: '' })
@@ -46,24 +50,44 @@ export default function Pump() {
   } : null, [od])
 
   // 地图：泵站点位（状态着色），点击选中；选中环 + 定位
-  const [mref, map] = useMap({ zoom: 11 })
-  const ring = useRef()
+  const m = useMap3D({ zoom: 11 })
+  const { map, ml, ready } = m
+  const allRef = useRef([])
+  allRef.current = all.data?.list || []
+
+  // 图层只建一次（数据为空），之后只 setData；hover / 点击统一 bindInteraction
   useEffect(() => {
-    if (!map || !all.data) return
-    const g = L.layerGroup().addTo(map)
-    all.data.list.forEach(p => L.marker([p.lat, p.lng], { icon: divIcon('pump ' + (p.status === 'fault' ? 'fault' : p.status === 'standby' ? 'standby' : ''), p.status === 'fault' ? 18 : 14), zIndexOffset: p.status === 'fault' ? 500 : 0 })
-      .bindTooltip(`<b>${p.code} · ${p.name}</b><br/>${PUMP_KIND[p.kind] || p.kind} · ${PUMP_STATUS[p.status] || p.status} · 前池 ${p.level} m`, { className: 'dr-tt', direction: 'top' })
-      .on('click', () => setSel(p)).addTo(g))
-    fitStage(map, all.data.list.map(p => [p.lat, p.lng]), 0.04)
-    return () => g.remove()
-  }, [map, all.data])
+    if (!ready || !map || !ml) return
+    addPointLayer(map, 'pumps', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: ['get', 'sc'], strokeWidth: 1.2, opacity: 1 })
+    // 选中环（空心）
+    addPointLayer(map, 'sel-ring', { data: EMPTY_FC, color: '#ffffff', radius: 16, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0 })
+    const off = bindInteraction(map, ml, ['pumps'], {
+      tip: f => { const p = f.properties; return `<b>${escapeHtml(p.code)} · ${escapeHtml(p.name)}</b><br/>${escapeHtml(PUMP_KIND[p.kind] || p.kind)} · ${escapeHtml(PUMP_STATUS[p.status] || p.status)} · 前池 ${escapeHtml(p.level)} m` },
+      onClick: f => { const p = allRef.current.find(x => x.id === f.properties.id); if (p) setSel(p) },
+    })
+    return () => off()
+  }, [ready, map, ml])
+
+  // 泵站点位：故障红色且更大，待机灰蓝，运行绿
   useEffect(() => {
-    if (!map) return
-    ring.current?.remove()
-    if (!sel || !sel.lat) return
-    ring.current = L.circleMarker([sel.lat, sel.lng], { radius: 16, color: '#fff', weight: 2, fill: false, dashArray: '4 4', interactive: false }).addTo(map)
-    map.setView([sel.lat, sel.lng], Math.max(map.getZoom(), 13))
-  }, [sel, map])
+    if (!ready || !map || !all.data) return
+    const ps = all.data.list.filter(p => p.lng && p.lat)
+    setData(map, 'pumps', fc(ps.map(p => pointFeature(p.lng, p.lat, {
+      id: p.id, code: p.code, name: p.name, kind: p.kind, status: p.status, level: p.level,
+      c: pumpColor(p.status), sc: p.status === 'fault' ? '#ffffff' : '#021028', r: p.status === 'fault' ? 9 : 7,
+    }))))
+    if (ps.length) m.fitPoints(ps.map(p => [p.lng, p.lat]))
+    // eslint-disable-next-line
+  }, [ready, map, all.data])
+
+  // 选中环 + 定位
+  useEffect(() => {
+    if (!ready || !map) return
+    if (!sel || !sel.lat || !sel.lng) { setData(map, 'sel-ring', EMPTY_FC); return }
+    setData(map, 'sel-ring', fc([pointFeature(sel.lng, sel.lat, {})]))
+    m.flyTo([sel.lng, sel.lat], Math.max(map.getZoom(), 13))
+    // eslint-disable-next-line
+  }, [sel, ready, map])
 
   const s = stats.data
   const n = k => s?.status?.find(x => x.k === k)?.n || 0
@@ -153,7 +177,7 @@ export default function Pump() {
     </HudPanel>
   </>
 
-  return <HudStage bg={<StageMap mref={mref} />}>
+  return <HudStage bg={<Map3D m={m} />}>
     <HudCols left={left} right={right} />
     <div className="drh-mid">
       <HudKpis>

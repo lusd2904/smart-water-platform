@@ -37,4 +37,5 @@ export const dapi = {
   ruralVendors: () => http.get('/drainage/rural/vendors'),
   floodLaunchUpdate: (batch, status) => http.patch(`/drainage/flood/launches/${batch}`, { status }),
   geo: (params, signal) => http.get('/network/geo', { params, signal }),
+  manholesView: (params, signal) => http.get('/drainage/manholes/view', { params, signal }),
 }

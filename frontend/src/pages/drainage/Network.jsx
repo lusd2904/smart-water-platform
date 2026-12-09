@@ -1,29 +1,43 @@
-// 管网一张图（T23 A 范式）：全屏地图 + HUD 浮层。视窗 bbox + 缩放分级加载（canvas 渲染），污水/雨水/风险着色，泵站排口，管段上下游追溯
+// 管网一张图（T23 A 范式）：全屏地图 + HUD 浮层。视窗 bbox + 缩放分级加载，污水/雨水/风险着色，泵站排口，管段上下游追溯
+// T24：地图由 Leaflet 迁到 MapLibre 三维底座（components/map3d）；管网改用 /api/netgeo/lines（按拓扑串链，干管不再断开）。
+// netgeo 返回的是整链（链 id，非单段 id），追溯需要单段 id：点击时按点击位置查 /network/geo 小窗口，取最近一段再调 trace。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import L from 'leaflet'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
-import { useMap, StageMap, fitStage, MiniPager, aiProps, divIcon, NET_COLOR, KIND_NET, PUMP_KIND, PUMP_STATUS, OUT_KIND, riskColor, riskTag, pieOpt, barOpt, dateLabel, useToast, GRADE_COLOR } from './common'
+import { MiniPager, aiProps, NET_COLOR, KIND_NET, PUMP_KIND, PUMP_STATUS, OUT_KIND, riskColor, riskTag, pieOpt, barOpt, dateLabel, useToast, GRADE_COLOR } from './common'
+import Map3D from '../../components/map3d/Map3D'
+import { useMap3D } from '../../components/map3d/useMap3D'
+import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { useNetLines, useManholes, minDiaOf, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter } from './geo3d'
 import './drainage.css'
 import './drainage-hud.css'
 
-// 缩放级别 → 最小管径：缩小时只加载大管径
-const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const PR_C = { P1: 'red', P2: 'orange', P3: 'yellow' }
 const GRADE_LV = { A: 4, B: 4, C: 3, D: 1 }
 const GRADE_TAG = { A: 'green', B: 'blue', C: 'yellow', D: 'red' }
+const pumpColor = s => s === 'fault' ? '#ff4d4f' : s === 'standby' ? '#7a9ab8' : '#2ee6a6'
+
+// 点到线段距离（度，经度按纬度余弦缩放）
+function distToSeg(px, py, x1, y1, x2, y2, k) {
+  const ax = (x1 - px) * k, ay = y1 - py, bx = (x2 - px) * k, by = y2 - py
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy
+  const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0
+  return Math.hypot(ax + t * dx, ay + t * dy)
+}
 
 export default function Network() {
-  const [mref, map] = useMap({ zoom: 11 })
+  const { geo, info, load: loadNet } = useNetLines()
+  const { list: mhList, truncated: mhTrunc, load: loadMh } = useManholes()
+  const onView = useCallback(v => { loadNet(v); loadMh(v) }, [loadNet, loadMh])
+  const m = useMap3D({ zoom: 11, onViewport: onView })
+  const { map, ml, ready } = m
   const stats = useApi(() => api.netStats(), [])
   const [mode, setMode] = useState('kind')
-  const [show, setShow] = useState({ WS: true, YS: true, pump: true, out: true })
-  const [info, setInfo] = useState({ z: 11, minD: 1200, n: 0, trunc: false, loading: true })
-  const [lines, setLines] = useState([])
+  const [show, setShow] = useState({ WS: true, YS: true, pump: true, out: true, mh: true })
   const [fac, setFac] = useState(null)
-  const [sel, setSel] = useState(null) // { id, trace, latlng }
+  const [sel, setSel] = useState(null) // { id, trace, lngLat }
   const [riskPage, setRiskPage] = useState(1)
   const risk = useApi(() => api.segments({ sort: 'risk', page: riskPage, size: 7 }), [riskPage])
   const health = useApi(() => dapi.netHealth(), [])
@@ -36,85 +50,100 @@ export default function Network() {
   const [checked, setChecked] = useState({})
   const [busy, setBusy] = useState(false)
   const [toast, say] = useToast()
-  const L_ = useRef({})
-  const ctl = useRef(null), timer = useRef(null), fitted = useRef(false)
+  const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show)
+  const pickCtl = useRef(null), popRef = useRef(null), fitted = useRef(false)
+  lowRef.current = m.lowEnd; hdRef.current = health.data; showRef.current = show
 
-  // 图层初始化
+  // 图层只建一次（数据为空），之后只 setData / setPaintProperty；交互统一 bindInteraction
   useEffect(() => {
-    if (!map) return
-    const r = L.canvas({ padding: 0.3, tolerance: 6 })
-    L_.current = {
-      r, lines: L.layerGroup().addTo(map), fac: L.layerGroup().addTo(map),
-      trace: L.layerGroup().addTo(map), svg: L.svg({ padding: 0.3 }), zones: L.layerGroup().addTo(map),
-    }
-    const load = () => {
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => {
-        const b = map.getBounds().pad(0.15), z = map.getZoom(), minD = minDiaOf(z)
-        ctl.current?.abort(); ctl.current = new AbortController()
-        setInfo(i => ({ ...i, loading: true, z, minD }))
-        dapi.geo({ w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth(), minDiameter: minD }, ctl.current.signal).then(d => {
-          setLines(d.lines)
-          setFac(f => f || { pumps: d.pumps, outfalls: d.outfalls })
-          setInfo({ z, minD, n: d.lines.length, trunc: d.truncated, loading: false })
-          if (!fitted.current) {
-            fitted.current = true
-            fitStage(map, [...d.pumps, ...d.outfalls].map(p => [p.lat, p.lng]), 0.02)
-          }
-        }).catch(() => {})
-      }, 220)
-    }
-    map.on('moveend', load); load()
-    return () => { map.off('moveend', load); ctl.current?.abort() }
-  }, [map])
+    if (!ready || !map || !ml) return
+    const line = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true })
+    // 透明加宽的命中层：细线不易点中
+    if (!map.getLayer('net-hit')) map.addLayer({ id: 'net-hit', type: 'line', source: 'net', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#000000', 'line-width': 12, 'line-opacity': 0.01 } })
+    addPointLayer(map, 'zones', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], opacity: 0.28, strokeColor: ['get', 'color'], strokeWidth: ['get', 'w'] })
+    addPlainLine(map, 'trace-glow', { color: '#3ff2ff', width: 9, opacity: 0.25 })
+    addPlainLine(map, 'trace-line', { color: '#3ff2ff', width: 3.5, opacity: 1, dash: [2, 1.6] })
+    addPlainLine(map, 'trace-seg', { color: '#ffffff', width: 7, opacity: 1 })
+    addPointLayer(map, 'manholes', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 0.8, opacity: 0.9 })
+    addPointLayer(map, 'pumps', { data: EMPTY_FC, color: ['get', 'c'], radius: ['interpolate', ['linear'], ['zoom'], 10, 3.2, 14, 7], strokeColor: '#021028', strokeWidth: 1, opacity: 1 })
+    addPointLayer(map, 'outs', { data: EMPTY_FC, color: ['get', 'c'], radius: ['interpolate', ['linear'], ['zoom'], 10, 2.6, 14, 6], strokeColor: ['get', 'sc'], strokeWidth: 1.2, opacity: 0.95 })
+    addPointLayer(map, 'trace-pts', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: ['get', 'sc'], strokeWidth: 2, opacity: 1 })
+    popRef.current = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'm3d-tt', maxWidth: '320px' })
+    const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
+    const offs = [
+      bindInteraction(map, ml, ['net-hit'], { onClick: (f, ll) => act.current.pickAt?.(ll) }),
+      bindInteraction(map, ml, ['zones'], {
+        tip: f => {
+          const z = hdRef.current?.zones?.find(x => x.zoneId === f.properties.zoneId); if (!z) return null
+          const gc = GRADE_COLOR[z.grade] || '#8aa'
+          return `<b>${escapeHtml(z.zone)}</b>（${escapeHtml(z.plant)}）<br/>健康指数 <b style="color:${gc}">${fmt(z.score, 0)} · ${escapeHtml(z.grade)}级</b><br/>缺陷密度 ${fmt(z.density, 1)} 处/km · 平均风险 ${fmt(z.avgRisk, 0)}<br/>待修复 ${fmt(z.repairKm, 1)} km`
+        },
+        onClick: f => { const z = hdRef.current?.zones?.find(x => x.zoneId === f.properties.zoneId); if (z) act.current.pickZone?.(z) },
+      }),
+      bindInteraction(map, ml, ['pumps'], { tip: f => { const p = f.properties; return `${escapeHtml(p.name)}<br/>${escapeHtml(PUMP_KIND[p.kind] || p.kind)} · ${escapeHtml(PUMP_STATUS[p.status] || p.status)} · 前池 ${escapeHtml(p.level)}m` } }),
+      bindInteraction(map, ml, ['outs'], { tip: f => { const o = f.properties; return `${escapeHtml(o.code)} · ${escapeHtml(OUT_KIND[o.kind] || o.kind)}<br/>${escapeHtml(o.river)}${o.dryFlow === true || o.dryFlow === 'true' ? '<br/><b style="color:#ff4d4f">晴天出流·疑似混接</b>' : ''}` } }),
+      bindInteraction(map, ml, ['manholes'], { tip: f => { const h = f.properties; return `${escapeHtml(h.code)} · ${escapeHtml(h.kind)}<br/>${escapeHtml(MANHOLE_STATUS[h.status] || h.status)}${h.depth != null && h.depth !== 'null' ? ` · 井深 ${escapeHtml(h.depth)}m` : ''}` } }),
+      bindInteraction(map, ml, ['trace-pts'], { tip: f => f.properties.tip || null }),
+    ]
+    return () => { stopFlow(); offs.forEach(f => f()); popRef.current?.remove(); popRef.current = null; pickCtl.current?.abort() }
+  }, [ready, map, ml])
 
-  // 管线渲染（canvas）：仅在数据/着色/图层开关变化时重绘
+  // 管线数据 + 泵站/排口（首次返回即取，后续不覆盖，同原页面）
   useEffect(() => {
-    const g = L_.current; if (!g.lines) return
-    g.lines.clearLayers()
-    for (const [id, kind, d, rk, c] of lines) {
-      if (!show[kind] && !(kind === 'HL')) continue
-      const color = mode !== 'kind' ? riskColor(rk) : NET_COLOR[kind] || '#8aa'
-      const w = Math.max(1, Math.min(6, d / (info.z < 13 ? 260 : 340)))
-      L.polyline([[c[1], c[0]], [c[3], c[2]]], { renderer: g.r, color, weight: w, opacity: mode === 'health' ? 0.3 : mode === 'risk' && rk < 40 ? 0.55 : 0.9, segId: id })
-        .on('click', e => { L.DomEvent.stop(e); pick(id, e.latlng) }).addTo(g.lines)
+    if (!ready || !map || !geo) return
+    setData(map, 'net', linesToFC(geo.lines))
+    setFac(f => f || { pumps: geo.pumps || [], outfalls: geo.outfalls || [] })
+  }, [ready, map, geo])
+
+  useEffect(() => {
+    if (!ready || !map || !fac) return
+    setData(map, 'pumps', fc(fac.pumps.filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, { c: pumpColor(p.status), name: p.name, kind: p.kind, status: p.status, level: p.level }))))
+    setData(map, 'outs', fc(fac.outfalls.filter(o => o.lng && o.lat).map(o => pointFeature(o.lng, o.lat, { c: o.dryFlow ? '#ff4d4f' : o.kind === 'plant' ? '#b37feb' : '#3ff2ff', sc: o.dryFlow ? '#ffffff' : '#021028', code: o.code, kind: o.kind, river: o.river, dryFlow: !!o.dryFlow }))))
+    if (!fitted.current) {
+      fitted.current = true
+      const pts = [...fac.pumps, ...fac.outfalls].filter(p => p.lng && p.lat).map(p => [p.lng, p.lat])
+      if (pts.length) m.fitPoints(pts)
     }
     // eslint-disable-next-line
-  }, [lines, mode, show.WS, show.YS])  // eslint-disable-line
+  }, [ready, map, fac])
 
-  // 泵站 / 排口：缩小时用 canvas 小圆点，放大（z≥13）后切换为发光图标
-  const big = info.z >= 13
+  // 检查井（z≥15 才有数据）
   useEffect(() => {
-    const g = L_.current; if (!g.fac || !fac) return
-    g.fac.clearLayers()
-    const ptip = p => `${p.name}<br/>${PUMP_KIND[p.kind] || p.kind} · ${PUMP_STATUS[p.status] || p.status} · 前池 ${p.level}m`
-    const otip = o => `${o.code} · ${OUT_KIND[o.kind] || o.kind}<br/>${o.river}${o.dryFlow ? '<br/><b style="color:#ff4d4f">晴天出流·疑似混接</b>' : ''}`
-    const pc = p => p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
-    if (show.pump) fac.pumps.forEach(p => (big
-      ? L.marker([p.lat, p.lng], { icon: divIcon('pump ' + (p.status === 'fault' ? 'fault' : p.status === 'standby' ? 'standby' : ''), 16) })
-      : L.circleMarker([p.lat, p.lng], { renderer: g.r, radius: 3.2, color: '#021028', weight: 1, fillColor: pc(p), fillOpacity: 1 }))
-      .bindTooltip(ptip(p), { className: 'dr-tt', direction: 'top' }).addTo(g.fac))
-    if (show.out) fac.outfalls.forEach(o => (big || o.dryFlow
-      ? L.marker([o.lat, o.lng], { icon: divIcon('out ' + (o.dryFlow ? 'dry' : o.kind === 'plant' ? 'plant' : ''), big ? 14 : 11) })
-      : L.circleMarker([o.lat, o.lng], { renderer: g.r, radius: 2.6, color: '#3ff2ff', weight: 1, fillColor: o.kind === 'plant' ? '#b37feb' : '#3ff2ff', fillOpacity: 0.9 }))
-      .bindTooltip(otip(o), { className: 'dr-tt', direction: 'top' }).addTo(g.fac))
-  }, [fac, show.pump, show.out, big])
+    if (!ready || !map) return
+    setData(map, 'manholes', manholesToFC(mhList))
+  }, [ready, map, mhList])
+
+  // 图层开关
+  useEffect(() => {
+    if (!ready || !map) return
+    ;['net-base', 'net-flow', 'net-hit'].forEach(i => map.getLayer(i) && map.setFilter(i, kindFilter(show)))
+    setVisible(map, 'pumps', show.pump)
+    setVisible(map, 'outs', show.out)
+    setVisible(map, 'manholes', show.mh)
+  }, [ready, map, show])
+
+  // 着色模式：类型 / 风险 / 片区健康（管线底色表达式）
+  useEffect(() => {
+    if (!ready || !map || !map.getLayer('net-base')) return
+    const color = mode === 'kind' ? ['match', ['get', 'kind'], ...Object.entries(NET_COLOR).flat(), '#8aa']
+      : mode === 'risk' ? ['step', ['get', 'risk'], riskColor(0), 40, riskColor(40), 70, riskColor(70), 85, riskColor(85)]
+      : '#5b7a99'
+    map.setPaintProperty('net-base', 'line-color', color)
+    map.setPaintProperty('net-base', 'line-opacity', mode === 'health' ? 0.25 : mode === 'risk' ? ['case', ['<', ['get', 'risk'], 40], 0.45, 0.8] : 0.72)
+    setVisible(map, 'net-flow', mode === 'kind')
+  }, [ready, map, mode])
 
   // 片区健康着色：圆圈大小=管长，颜色=健康等级
   useEffect(() => {
-    const g = L_.current; if (!g.zones) return
-    g.zones.clearLayers()
-    if (mode !== 'health' || !health.data) return
-    const maxL = Math.max(...health.data.zones.map(z => z.lengthKm), 1)
-    health.data.zones.forEach(z => L.circleMarker([z.lat, z.lng], { renderer: g.svg, radius: 10 + 22 * Math.sqrt(z.lengthKm / maxL), color: GRADE_COLOR[z.grade], weight: zoneSel?.zoneId === z.zoneId ? 3 : 1.5, fillColor: GRADE_COLOR[z.grade], fillOpacity: 0.28 })
-      .bindTooltip(`<b>${z.zone}</b>（${z.plant}）<br/>健康指数 <b style="color:${GRADE_COLOR[z.grade]}">${fmt(z.score, 0)} · ${z.grade}级</b><br/>缺陷密度 ${z.density} 处/km · 平均风险 ${fmt(z.avgRisk, 0)}<br/>待修复 ${z.repairKm} km`, { className: 'dr-tt' })
-      .on('click', () => pickZone(z)).addTo(g.zones))
-    // eslint-disable-next-line
-  }, [mode, health.data, zoneSel?.zoneId, map])
+    if (!ready || !map) return
+    if (mode !== 'health' || !health.data) { setData(map, 'zones', EMPTY_FC); return }
+    const zs = health.data.zones, maxL = Math.max(...zs.map(z => z.lengthKm), 1)
+    setData(map, 'zones', fc(zs.map(z => pointFeature(z.lng, z.lat, { zoneId: z.zoneId, color: GRADE_COLOR[z.grade] || '#8aa', r: 10 + 22 * Math.sqrt(z.lengthKm / maxL), w: zoneSel?.zoneId === z.zoneId ? 3 : 1.5 }))))
+  }, [ready, map, mode, health.data, zoneSel?.zoneId])
 
   const pickZone = z => {
     setZoneSel(s => s?.zoneId === z.zoneId ? null : z); setRepPage(1); setChecked({}); setRightTab('plan')
-    if (map) map.setView([z.lat, z.lng], Math.max(map.getZoom(), 12.5))
+    if (map) m.flyTo([z.lng, z.lat], Math.max(map.getZoom(), 12.5))
   }
   const repList = rep.data?.list || []
   const nChecked = Object.values(checked).filter(Boolean).length
@@ -128,33 +157,57 @@ export default function Network() {
   }
 
   // 选中管段 → 追溯
-  const pick = useCallback((id, latlng) => {
-    setSel({ id, latlng, trace: null })
+  const pick = useCallback((id, lngLat) => {
+    setSel({ id, lngLat, trace: null })
     api.trace(id).then(t => setSel(s => s?.id === id ? { ...s, trace: t } : s)).catch(e => setSel(s => s?.id === id ? { ...s, err: e.message } : s))
   }, [])
 
+  // 点击管线 → 查点击处小窗口内的单段（/network/geo），取最近一段再追溯
+  const pickAt = useCallback(async ll => {
+    if (!map) return
+    const z = map.getZoom(), tol = 8 * 360 / (512 * Math.pow(2, z)), k = Math.cos(ll.lat * Math.PI / 180), box = tol * 1.5
+    pickCtl.current?.abort(); const c = new AbortController(); pickCtl.current = c
+    try {
+      const d = await dapi.geo({ w: ll.lng - box / k, s: ll.lat - box, e: ll.lng + box / k, n: ll.lat + box, minDiameter: minDiaOf(z) }, c.signal)
+      if (pickCtl.current !== c) return
+      let best = null, bd = box
+      for (const [id, kind, , , p] of d.lines || []) {
+        if (!(kind === 'HL' || showRef.current[kind]) || !p || p.length < 4) continue
+        const dd = distToSeg(ll.lng, ll.lat, p[0], p[1], p[2], p[3], k)
+        if (dd < bd) { bd = dd; best = id }
+      }
+      if (best != null) pick(best, [ll.lng, ll.lat])
+    } catch (e) { /* 已取消或失败：忽略 */ }
+  }, [map, pick])
+  act.current = { pickAt, pickZone }
+
+  // 追溯高亮：独立线图层 + 起终点 + 属性弹窗
   useEffect(() => {
-    const g = L_.current; if (!g.trace || !map) return
-    g.trace.clearLayers()
-    const t = sel?.trace; if (!t) return
+    if (!ready || !map) return
+    const t = sel?.trace
+    if (!t) {
+      ;['trace-glow', 'trace-line', 'trace-seg'].forEach(i => setData(map, i, EMPTY_FC)); setData(map, 'trace-pts', EMPTY_FC); popRef.current?.remove(); return
+    }
     const s = t.segment
-    const path = [[s.lat1, s.lng1], [s.lat2, s.lng2], ...t.downstream.map(x => [x.lat2, x.lng2])]
-    L.polyline(path, { renderer: g.svg, color: '#3ff2ff', weight: 9, opacity: 0.25 }).addTo(g.trace)
-    L.polyline(path, { renderer: g.svg, color: '#3ff2ff', weight: 3.5, dashArray: '10 8', className: 'dr-flow' }).addTo(g.trace)
-    L.polyline([[s.lat1, s.lng1], [s.lat2, s.lng2]], { renderer: g.svg, color: '#fff', weight: 7 }).addTo(g.trace)
-    L.circleMarker([s.lat1, s.lng1], { renderer: g.svg, radius: 6, color: '#fff', fillColor: '#ff8a3d', fillOpacity: 1, weight: 2 }).addTo(g.trace)
+    const path = [[s.lng1, s.lat1], [s.lng2, s.lat2], ...t.downstream.map(x => [x.lng2, x.lat2])]
+    setData(map, 'trace-glow', fc([lineFeature(path)]))
+    setData(map, 'trace-line', fc([lineFeature(path)]))
+    setData(map, 'trace-seg', fc([lineFeature([[s.lng1, s.lat1], [s.lng2, s.lat2]])]))
     const end = path[path.length - 1]
-    L.circleMarker(end, { renderer: g.svg, radius: 8, color: '#3ff2ff', fillColor: '#021028', fillOpacity: 1, weight: 3 })
-      .bindTooltip(t.outfall?.id ? `下游排口 ${t.outfall.code}（${t.outfall.river}）` : `下游追溯终点（${t.downstream.length} 段）`, { className: 'dr-tt', permanent: true, direction: 'right' }).addTo(g.trace)
-    const pop = L.popup({ closeButton: false, autoPan: false, offset: [0, -4] }).setLatLng(sel.latlng || [s.lat1, s.lng1])
-      .setContent(`<b style="color:#38bdf8">${s.code}</b> ${KIND_NET[s.kind] || s.kind}管 DN${s.diameter}<br/>${s.road} · ${s.material} · ${s.builtYear}年<br/>风险 <b style="color:${riskColor(s.risk)}">${fmt(s.risk, 0)}</b> · CCTV ${s.cctvGrade}级 ${s.defect || ''}<br/>上游井 <b>${t.upstreamManholes}</b> 座 · 排水户 <b>${t.upstreamHouseholds}</b> 户`)
-    g.trace.addLayer(pop)
-  }, [sel?.trace, map])
+    const endTip = t.outfall?.id ? `下游排口 ${escapeHtml(t.outfall.code)}（${escapeHtml(t.outfall.river)}）` : `下游追溯终点（${t.downstream.length} 段）`
+    setData(map, 'trace-pts', fc([
+      pointFeature(s.lng1, s.lat1, { c: '#ff8a3d', sc: '#ffffff', r: 6, tip: `起点 ${escapeHtml(s.code)}` }),
+      pointFeature(end[0], end[1], { c: '#021028', sc: '#3ff2ff', r: 8, tip: endTip }),
+    ]))
+    const html = `<b style="color:#38bdf8">${escapeHtml(s.code)}</b> ${escapeHtml(KIND_NET[s.kind] || s.kind)}管 DN${escapeHtml(s.diameter)}<br/>${escapeHtml(s.road)} · ${escapeHtml(s.material)} · ${escapeHtml(s.builtYear)}年<br/>风险 <b style="color:${riskColor(s.risk)}">${fmt(s.risk, 0)}</b> · CCTV ${escapeHtml(s.cctvGrade)}级 ${escapeHtml(s.defect || '')}<br/>上游井 <b>${fmt(t.upstreamManholes, 0)}</b> 座 · 排水户 <b>${fmt(t.upstreamHouseholds, 0)}</b> 户`
+    popRef.current?.setLngLat(sel.lngLat || [s.lng1, s.lat1]).setHTML(html).addTo(map)
+  }, [ready, map, sel?.trace])
 
   const focusSeg = s => {
     if (!map) return
-    map.setView([(s.lat1 + s.lat2) / 2, (s.lng1 + s.lng2) / 2], 15)
-    pick(s.id, L.latLng((s.lat1 + s.lat2) / 2, (s.lng1 + s.lng2) / 2))
+    const c = [(s.lng1 + s.lng2) / 2, (s.lat1 + s.lat2) / 2]
+    m.flyTo(c, 15)
+    pick(s.id, c)
   }
 
   const st = stats.data
@@ -265,7 +318,7 @@ export default function Network() {
 
   return <>
     {toast}
-    <HudStage bg={<StageMap mref={mref} />}>
+    <HudStage bg={<Map3D m={m} />}>
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>
@@ -278,12 +331,13 @@ export default function Network() {
         <div className="drh-row">
           <div className="drh-float">
             <div className="row"><span className="t-muted">着色</span><HudSeg items={[{ k: 'kind', t: '按类型' }, { k: 'risk', t: '按风险' }, { k: 'health', t: '片区健康' }]} value={mode} onChange={setMode} /></div>
-            <div className="row">{[['WS', '污水管'], ['YS', '雨水管'], ['pump', '泵站'], ['out', '排口']].map(([k, n]) =>
+            <div className="row">{[['WS', '污水管'], ['YS', '雨水管'], ['pump', '泵站'], ['out', '排口'], ['mh', '检查井']].map(([k, n]) =>
               <label key={k} className="drh-chk"><input type="checkbox" checked={show[k]} onChange={e => setShow(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}</div>
           </div>
           <div className="drh-float"><div className="row">
             <Icon n="layers" s={13} c="var(--hud-primary)" /><span>视窗分级加载 · z<span className="num">{fmt(info.z, 1)}</span> · 管径≥DN<span className="num">{info.minD}</span></span></div>
             <div className="row"><span>已渲染 <b className="num t-cyan">{fmt(info.n, 0)}</b> 段{info.trunc && '（已截断，放大查看更多）'}</span>{info.loading && <span className="t-muted">加载中…</span>}</div>
+            {info.z >= MANHOLE_MIN_Z && <div className="row"><span>检查井 <b className="num t-cyan">{fmt(mhList.length, 0)}</b> 座{mhTrunc && '（已截断，放大查看更多）'}</span></div>}
           </div>
         </div>
       </div>
@@ -295,6 +349,7 @@ export default function Network() {
           : <div className="row">{[[0, '低<40'], [40, '中 40-70'], [70, '高 70-85'], [85, '极高≥85']].map(([v, n]) => <span key={v} className="drh-lg"><i style={{ background: riskColor(v) }} />{n}</span>)}</div>}
         <div className="row"><span className="drh-lg"><i className="dot" style={{ background: '#2ee6a6' }} />泵站</span><span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />故障泵站</span>
           <span className="drh-lg"><i className="dot" style={{ background: '#3ff2ff', borderRadius: 1 }} />排口</span><span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f', borderRadius: 1 }} />疑似混接</span>
+          <span className="drh-lg"><i className="dot" style={{ background: '#5ec8ff' }} />检查井(z≥15)</span>
           <span className="drh-lg"><i style={{ background: '#3ff2ff' }} />下游追溯</span></div>
         <div className="t-muted">点击管段查看属性并追溯下游；缩小视图仅显示大管径主干</div>
       </div>

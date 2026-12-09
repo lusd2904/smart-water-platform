@@ -1,20 +1,26 @@
 // 排口溯源（T23 A 范式）：全屏排口 / 河道断面 / 溯源图层地图 + HUD 浮层。排口清单（晴天出流疑似混接突出）→ 水质曲线 → 污染溯源
+// T24：地图由 Leaflet 迁到 MapLibre 三维底座（components/map3d）。图层在 ready 后只建一次，之后只 setData；交互统一 bindInteraction。
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import L from 'leaflet'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
-import { useMap, StageMap, fitStage, MiniPager, aiProps, divIcon, OUT_KIND, OUT_STATUS, barOpt, grad, PointSeries, hhRiskTag, permitTag } from './common'
+import { MiniPager, aiProps, OUT_KIND, OUT_STATUS, barOpt, grad, PointSeries, hhRiskTag, permitTag } from './common'
+import Map3D from '../../components/map3d/Map3D'
+import { useMap3D } from '../../components/map3d/useMap3D'
+import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { addPlainLine, lineFeature } from './geo3d'
 import './drainage.css'
 import './drainage-hud.css'
 
 const SIZE = 9
 const CLS_C = { 1: '#2ee6a6', 2: '#2ee6a6', 3: '#3ff2ff', 4: '#ffc53d', 5: '#ff8a3d', 6: '#ff4d4f' }
 const scoreC = v => v >= 60 ? '#ff4d4f' : v >= 40 ? '#ff8a3d' : '#ffc53d'
+const outColor = o => o.dryFlow ? '#ff4d4f' : o.kind === 'plant' ? '#b37feb' : '#3ff2ff'
 
 export default function Outfall() {
-  const [mref, map] = useMap({ zoom: 11 })
+  const m = useMap3D({ zoom: 11 })
+  const { map, ml, ready } = m
   const stats = useApi(() => dapi.outfallStats(), [])
   const all = useApi(() => api.outfalls({ size: 500 }), [])
   const [f, setF] = useState({ kind: '', dry_flow: '' })
@@ -22,63 +28,96 @@ export default function Outfall() {
   const [sel, setSel] = useState(null)
   const list = useApi(() => api.outfalls({ ...f, page, size: SIZE }), [f.kind, f.dry_flow, page])
   const pts = useApi(() => sel ? dapi.pointsByTarget('outfall', sel.id) : Promise.resolve([]), [sel?.id])
-  const ring = useRef()
   const [ltab, setLtab] = useState('out')
   const rivers = useApi(() => dapi.riverSections(), [])
   const [sec, setSec] = useState(null)
   const secSer = useApi(() => sec ? dapi.riverSeries(sec.id) : Promise.resolve(null), [sec?.id])
-  // 河道断面点位（三角形，颜色=当前水质类别）
-  useEffect(() => {
-    if (!map || !rivers.data) return
-    const g = L.layerGroup().addTo(map)
-    rivers.data.list.forEach(x => L.marker([x.lat, x.lng], { icon: L.divIcon({ className: '', html: `<div class="dr-sec" style="--c:${CLS_C[x.cls]}"></div>`, iconSize: [16, 14], iconAnchor: [8, 7] }), zIndexOffset: 300 })
-      .bindTooltip(`<b>${x.name}</b><br/>当前 ${x.class}（目标 ${x.target}）${x.reach ? '' : ' <b style="color:#ff4d4f">未达标</b>'}<br/>COD ${x.cod} · 氨氮 ${x.nh3} · 总磷 ${x.tp} mg/L`, { className: 'dr-tt', direction: 'top' })
-      .on('click', () => { setSec(x); setLtab('river') }).addTo(g))
-    return () => g.remove()
-  }, [map, rivers.data])
   const [tr, setTr] = useState(null) // 溯源结果 { loading, data, err }
   const [sus, setSus] = useState(null)
+  const allRef = useRef([]), riversRef = useRef([]), trRef = useRef(null), selRef = useRef(null), trIdRef = useRef(null)
+  allRef.current = all.data?.list || []; riversRef.current = rivers.data?.list || []; trRef.current = tr; selRef.current = sel; trIdRef.current = tr?.id
+
+  // 图层只建一次（数据为空），之后只 setData；交互统一 bindInteraction
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    // 溯源管网（按追溯深度插值颜色，近→远 青→橙）
+    addPlainLine(map, 'tr-lines', {
+      color: ['interpolate', ['linear'], ['get', 'a'], 0, '#3ff2ff', 1, '#ff7a37'],
+      width: ['interpolate', ['linear'], ['get', 'dia'], 0, 2, 600, 3.5, 1500, 6], opacity: 0.95, dash: [2, 1.6],
+    })
+    addPointLayer(map, 'secs', { data: EMPTY_FC, color: ['get', 'c'], radius: 6, strokeColor: '#ffffff', strokeWidth: 1.2, opacity: 0.95 })
+    addPointLayer(map, 'outs', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: ['get', 'sc'], strokeWidth: 1.2, opacity: 0.95 })
+    addPointLayer(map, 'sus', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#ffffff', strokeWidth: 1.5, opacity: 0.95 })
+    // 选中环（空心）
+    addPointLayer(map, 'sel-ring', { data: EMPTY_FC, color: '#ffffff', radius: 16, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0 })
+    const offs = [
+      bindInteraction(map, ml, ['outs'], {
+        tip: f => { const o = f.properties; return `${escapeHtml(o.code)} · ${escapeHtml(OUT_KIND[o.kind] || o.kind)}<br/>受纳水体：${escapeHtml(o.river)} · DN${escapeHtml(o.diameter)}${o.dryFlow === true || o.dryFlow === 'true' ? '<br/><b style="color:#ff4d4f">晴天出流 · 疑似混接</b>' : ''}` },
+        onClick: f => { const o = allRef.current.find(x => x.id === f.properties.id); if (o) setSel(o) },
+      }),
+      bindInteraction(map, ml, ['secs'], {
+        tip: f => { const p = f.properties; return `<b>${escapeHtml(p.name)}</b><br/>当前 ${escapeHtml(p.class)}（目标 ${escapeHtml(p.target)}）${p.reach === true || p.reach === 'true' ? '' : ' <b style="color:#ff4d4f">未达标</b>'}<br/>COD ${escapeHtml(p.cod)} · 氨氮 ${escapeHtml(p.nh3)} · 总磷 ${escapeHtml(p.tp)} mg/L` },
+        onClick: f => { const x = riversRef.current.find(v => v.id === f.properties.id); if (x) { setSec(x); setLtab('river') } },
+      }),
+      bindInteraction(map, ml, ['sus'], {
+        tip: f => { const p = f.properties; return `<b>${escapeHtml(p.rank)}. ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.industry)} · 可疑度 ${escapeHtml(p.score)}<br/>${escapeHtml(p.reasons)}` },
+        onClick: f => { const x = trRef.current?.data?.suspects?.find(s => s.h.id === f.properties.hid); if (x) setSus(x) },
+      }),
+    ]
+    return () => { offs.forEach(o => o()) }
+  }, [ready, map, ml])
+
+  // 排口：疑似混接红色突出（半径更大）
+  useEffect(() => {
+    if (!ready || !map || !all.data) return
+    setData(map, 'outs', fc(all.data.list.filter(o => o.lng && o.lat).map(o => pointFeature(o.lng, o.lat, {
+      id: o.id, code: o.code, kind: o.kind, river: o.river, diameter: o.diameter, dryFlow: !!o.dryFlow,
+      c: outColor(o), sc: o.dryFlow ? '#ffffff' : '#021028', r: o.dryFlow ? 7 : 5,
+    }))))
+    m.fitPoints(all.data.list.filter(o => o.lng && o.lat).map(o => [o.lng, o.lat]))
+    // eslint-disable-next-line
+  }, [ready, map, all.data])
+
+  // 河道断面（颜色 = 当前水质类别）
+  useEffect(() => {
+    if (!ready || !map || !rivers.data) return
+    setData(map, 'secs', fc(rivers.data.list.filter(x => x.lng && x.lat).map(x => pointFeature(x.lng, x.lat, {
+      id: x.id, name: x.name, class: x.class, target: x.target, reach: !!x.reach, cod: x.cod, nh3: x.nh3, tp: x.tp, c: CLS_C[x.cls] || '#8aa',
+    }))))
+  }, [ready, map, rivers.data])
+
   const runTrace = o => {
     setTr({ loading: true, id: o.id }); setSus(null)
-    dapi.outfallTrace(o.id).then(d => setTr({ data: d, id: o.id })).catch(e => setTr({ err: e.message, id: o.id }))
+    dapi.outfallTrace(o.id).then(d => setTr(t => t?.id === o.id ? { data: d, id: o.id } : t)).catch(e => setTr(t => t?.id === o.id ? { err: e.message, id: o.id } : t))
   }
-  // 溯源图层：反向上游管网（按追溯深度渐变）+ 可疑排水户
+
+  // 溯源图层：反向上游管网（按追溯深度渐变）+ 可疑排水户（原 d.lines = [,,dia,dep,c]，c = [x1,y1,x2,y2]）
   useEffect(() => {
-    if (!map || !tr?.data) return
-    const d = tr.data, r = L.svg({ padding: 0.3 }), g = L.layerGroup().addTo(map)
+    if (!ready || !map) return
+    const d = tr?.data
+    if (!d) { setData(map, 'tr-lines', EMPTY_FC); setData(map, 'sus', EMPTY_FC); return }
     const maxD = Math.max(1, ...d.lines.map(x => x[3]))
-    d.lines.forEach(([, , dia, dep, c]) => {
-      const a = dep / maxD
-      L.polyline([[c[1], c[0]], [c[3], c[2]]], { renderer: r, color: `rgb(${Math.round(63 + a * 192)},${Math.round(242 - a * 120)},${Math.round(255 - a * 200)})`, weight: Math.max(2, Math.min(6, dia / 250)), opacity: 0.95, className: 'dr-flow', dashArray: '8 6' }).addTo(g)
-    })
-    d.suspects.forEach((x, i) => L.circleMarker([x.h.lat, x.h.lng], { renderer: r, radius: i < 3 ? 8 : 5, color: '#fff', weight: 1.5, fillColor: scoreC(x.score), fillOpacity: 0.95 })
-      .bindTooltip(`<b>${i + 1}. ${x.h.name}</b><br/>${x.h.industry} · 可疑度 ${Math.round(x.score)}<br/>${x.reasons.join('；')}`, { className: 'dr-tt', direction: 'top', permanent: i === 0 })
-      .on('click', () => setSus(x)).addTo(g))
-    const pts = d.lines.flatMap(([, , , , c]) => [[c[1], c[0]], [c[3], c[2]]]).concat(d.suspects.map(x => [x.h.lat, x.h.lng]), [[d.outfall.lat, d.outfall.lng]])
-    fitStage(map, pts, 0.25)
-    return () => g.remove()
-  }, [map, tr?.data])
-  useEffect(() => { if (map && sus) map.setView([sus.h.lat, sus.h.lng], Math.max(map.getZoom(), 16)) }, [sus, map])
+    setData(map, 'tr-lines', fc(d.lines.map(([, , dia, dep, c]) => lineFeature([[c[0], c[1]], [c[2], c[3]]], { dia, a: dep / maxD }))))
+    setData(map, 'sus', fc(d.suspects.filter(x => x.h.lng && x.h.lat).map((x, i) => pointFeature(x.h.lng, x.h.lat, {
+      hid: x.h.id, rank: i + 1, name: x.h.name, industry: x.h.industry, score: Math.round(x.score), reasons: x.reasons.join('；'),
+      c: scoreC(x.score), r: i < 3 ? 8 : 5,
+    }))))
+    const ps = d.lines.flatMap(([, , , , c]) => [[c[0], c[1]], [c[2], c[3]]]).concat(d.suspects.filter(x => x.h.lng && x.h.lat).map(x => [x.h.lng, x.h.lat]), [[d.outfall.lng, d.outfall.lat]])
+    m.fitPoints(ps)
+    // eslint-disable-next-line
+  }, [ready, map, tr?.data])
+
+  useEffect(() => { if (map && sus) m.flyTo([sus.h.lng, sus.h.lat], Math.max(map.getZoom(), 16)) /* eslint-disable-next-line */ }, [sus, map])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
 
+  // 选中环 + 定位
   useEffect(() => {
-    if (!map || !all.data) return
-    const g = L.layerGroup().addTo(map)
-    all.data.list.forEach(o => L.marker([o.lat, o.lng], { icon: divIcon('out ' + (o.dryFlow ? 'dry' : o.kind === 'plant' ? 'plant' : ''), o.dryFlow ? 16 : 13), zIndexOffset: o.dryFlow ? 500 : 0 })
-      .bindTooltip(`${o.code} · ${OUT_KIND[o.kind]}<br/>受纳水体：${o.river} · DN${o.diameter}${o.dryFlow ? '<br/><b style="color:#ff4d4f">晴天出流 · 疑似混接</b>' : ''}`, { className: 'dr-tt', direction: 'top' })
-      .on('click', () => setSel(o)).addTo(g))
-    fitStage(map, all.data.list.map(o => [o.lat, o.lng]), 0.03)
-    return () => g.remove()
-  }, [map, all.data])
-
-  useEffect(() => {
-    if (!map) return
-    ring.current?.remove()
-    if (!sel) return
-    ring.current = L.circleMarker([sel.lat, sel.lng], { radius: 16, color: '#fff', weight: 2, fill: false, dashArray: '4 4' }).addTo(map)
-    if (!tr || tr.id !== sel.id) map.setView([sel.lat, sel.lng], Math.max(map.getZoom(), 14))
+    if (!ready || !map) return
+    if (!sel) { setData(map, 'sel-ring', EMPTY_FC); return }
+    setData(map, 'sel-ring', fc([pointFeature(sel.lng, sel.lat, {})]))
+    if (!trIdRef.current || trIdRef.current !== sel.id) m.flyTo([sel.lng, sel.lat], Math.max(map.getZoom(), 14))
     // eslint-disable-next-line
-  }, [sel, map])
+  }, [sel, ready, map])
 
   const s = stats.data
   const k = kk => s?.kind?.find(x => x.k === kk)?.n || 0
@@ -115,7 +154,7 @@ export default function Outfall() {
     title: `${x.name} · 目标 ${x.target} · COD ${x.cod} · 氨氮 ${x.nh3} · 总磷 ${x.tp}`,
     time: x.reach ? '达标' : '超标',
   })) : null
-  const backToList = () => { setTr(null); setSus(null); all.data && fitStage(map, all.data.list.map(o => [o.lat, o.lng]), 0.03) }
+  const backToList = () => { setTr(null); setSus(null); all.data && m.fitPoints(all.data.list.filter(o => o.lng && o.lat).map(o => [o.lng, o.lat])) }
 
   const left = <>
     <HudPanel title="河道排口分布" icon="chart" ext={<span className="num">{s?.river?.length ?? '--'} 条河道</span>} style={{ flex: 'none', height: 250 }}>
@@ -124,7 +163,7 @@ export default function Outfall() {
     <HudPanel title="河道断面水质" icon="wave" ext={rivers.data && <span className="num">达标 {rivers.data.reach}/{rivers.data.total}</span>} flex={1}>
       <div className="drh-scroll">
         {rivers.error ? <div className="hud-empty">{rivers.error}</div>
-          : <HudAlertList items={secItems} onItem={a => { setSec(a.x); setLtab('river'); map?.setView([a.x.lat, a.x.lng], Math.max(map.getZoom(), 13)) }} empty="暂无河道断面" />}
+          : <HudAlertList items={secItems} onItem={a => { setSec(a.x); setLtab('river'); map && m.flyTo([a.x.lng, a.x.lat], Math.max(map.getZoom(), 13)) }} empty="暂无河道断面" />}
       </div>
     </HudPanel>
     <HudPanel title={sec ? `${sec.name} · 近 7 天水质` : '断面水质趋势'} icon="flask" style={{ flex: 'none', height: 230 }}>
@@ -186,7 +225,7 @@ export default function Outfall() {
     </HudPanel>
   </>
 
-  return <HudStage bg={<StageMap mref={mref} />}>
+  return <HudStage bg={<Map3D m={m} />}>
     <HudCols left={left} right={right} />
     <div className="drh-mid">
       <HudKpis>
@@ -201,7 +240,7 @@ export default function Outfall() {
       <span className="drh-lg"><i className="dot" style={{ background: '#3ff2ff', borderRadius: 1 }} />雨水/溢流排口</span>
       <span className="drh-lg"><i className="dot" style={{ background: '#b37feb', borderRadius: 1 }} />厂区排口</span>
       <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f', borderRadius: 1 }} />晴天出流·疑似混接</span>
-      <span className="drh-lg"><span className="dr-sec sm" style={{ '--c': '#ffc53d' }} />河道断面（颜色=水质类别）</span>
+      <span className="drh-lg"><i className="dot" style={{ background: '#ffc53d' }} />河道断面（颜色=水质类别）</span>
       {tr?.data && <span className="drh-lg"><i style={{ background: 'linear-gradient(90deg,#3ff2ff,#ff7a37)' }} />溯源管网（近→远）</span>}</div></div>
     {sus && <div className="hud-map-popup drh-pop">
       <div className="drh-pop-h"><span>{sus.h.name}</span>
