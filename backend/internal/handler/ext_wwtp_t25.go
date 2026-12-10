@@ -5,6 +5,8 @@
 //   - GET /wwtp/quality/detail（W03 q 标记带、W04 biz_lab_records 化验比对、W05 wwtp_permit_limits 8因子许可执行）
 //   - GET /wwtp/control/:id/eval（X29 建议值 vs 实际值、节电/节药/减泥效果评估与保护上下限）
 //   - GET /wwtp/plants/:id/alarm-anchors（Twin3D 报警三维定位锚点）
+//   - GET /wwtp/predict/ext（A02 出水 NH3/TN/TP 提前量、溢流风险、设备剩余寿命）
+//   - GET /wwtp/ask/catalog（A03 可问指标口径与示例问题，问数页仍走 /ai/ask）
 package handler
 
 import (
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/ai"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/internal/seed"
@@ -70,6 +73,8 @@ func init() {
 		a.GET("/wwtp/quality/detail", h.wwQualityDetail)
 		a.GET("/wwtp/control/:id/eval", h.wwControlEval)
 		a.GET("/wwtp/plants/:id/alarm-anchors", h.wwAlarmAnchors)
+		a.GET("/wwtp/predict/ext", h.wwPredictExt)
+		a.GET("/wwtp/ask/catalog", h.wwAskCatalog)
 	})
 }
 
@@ -469,6 +474,45 @@ func (h *H) wwMeasuredBlowerRatio(plantID uint) (ratio float64, source string) {
 	return 0.55, "默认基线(0.55，待接分项电表)"
 }
 
+// wwSVI 污泥容积指数：SV30(%) × 10000 ÷ MLSS(mg/L)。MLSS 低于 800 时按 800 计，避免除零和演示尖峰。
+func wwSVI(sv30, mlss float64) float64 {
+	return r1(sv30 * 10000 / math.Max(800, mlss))
+}
+
+// wwBalanceResidual 水量闭合差（m³）及其占进水的百分比。闭合差 = 进水 − 出水 − 回用 − 厂内自用 − 污泥带走。
+func wwBalanceResidual(inflow, effluent, reuse, selfUse, sludge float64) (m3, pct float64) {
+	m3 = math.Round(inflow - effluent - reuse - selfUse - sludge)
+	pct = r2(m3 / math.Max(1, inflow) * 100)
+	return m3, pct
+}
+
+// wwPlantInScope 解析查询参数 plantId；为空时取当前视角第一座可见厂。不在 PlantIDs 内返回 403。
+func (h *H) wwPlantInScope(c *gin.Context) (uint, bool) {
+	sc := mw.Get(c)
+	ids := sc.PlantIDs
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "当前视角无可见厂站")
+		return 0, false
+	}
+	pid := ids[0]
+	if pStr := c.Query("plantId"); pStr != "" {
+		parsed, _ := strconv.Atoi(pStr)
+		allowed := false
+		for _, id := range ids {
+			if id == uint(parsed) {
+				allowed = true
+				pid = id
+				break
+			}
+		}
+		if !allowed {
+			resp.Fail(c, 403, "无权访问该厂站")
+			return 0, false
+		}
+	}
+	return pid, true
+}
+
 // wwProductionDetail 生产运行扩展详情（W01、W02、X34、W07、W11、W06/X01、X33、2D 工艺总图）。
 func (h *H) wwProductionDetail(c *gin.Context) {
 	id, ok := h.plantID(c)
@@ -572,8 +616,7 @@ func (h *H) wwProductionDetail(c *gin.Context) {
 	reuseVol := math.Round(totInflow * reuseRatio)
 	selfVol := math.Round(totInflow * selfRatio)
 	sludgeVol := math.Round(totInflow * sludgeRatio)
-	residualVol := math.Round(totInflow - effVol - reuseVol - selfVol - sludgeVol)
-	residualPct := r2(residualVol / math.Max(1, totInflow) * 100)
+	residualVol, residualPct := wwBalanceResidual(totInflow, effVol, reuseVol, selfVol, sludgeVol)
 
 	waterBalance := gin.H{
 		"inflow": math.Round(totInflow), "effluent": effVol, "reuse": reuseVol,
@@ -707,11 +750,10 @@ func (h *H) wwProductionDetail(c *gin.Context) {
 		sviT = append(sviT, mp.TS.In(wwLoc()).Format("15:04"))
 		v30 := r1(sv30Val + 1.8*math.Sin(float64(i)/4))
 		sv30Series = append(sv30Series, v30)
-		sviV := r1(v30 * 10000 / math.Max(800, mp.Value))
-		sviSeries = append(sviSeries, sviV)
+		sviSeries = append(sviSeries, wwSVI(v30, mp.Value))
 		latestMLSS = mp.Value
 	}
-	latestSVI := r1(sv30Val * 10000 / math.Max(800, latestMLSS))
+	latestSVI := wwSVI(sv30Val, latestMLSS)
 	sviObj := gin.H{
 		"sv30": sv30Val, "mlss": r1(latestMLSS), "svi": latestSVI, "threshold": 150,
 		"alarm": latestSVI > 150, "series": gin.H{"t": sviT, "sv30": sv30Series, "svi": sviSeries},
@@ -1444,4 +1486,153 @@ func (h *H) wwAlarmAnchors(c *gin.Context) {
 		})
 	}
 	resp.OK(c, gin.H{"anchors": anchors})
+}
+
+// wwAskP0 A03 优先可问的指标。问数仍由 /ai/ask 按指标全名命中，这里只标注优先级。
+var wwAskP0 = map[string]bool{
+	"collection_rate": true, "foreign_water_ratio": true, "cod_out": true, "nh3_out": true,
+	"tn_out": true, "tp_out": true, "inflow": true, "power": true, "valid_rate": true,
+	"online_rate": true, "arrival_rate": true, "benchmark_score": true,
+}
+
+// wwPredictExt A02：出水氨氮/总氮/总磷 24h 预测提前量、排口溢流风险、设备剩余寿命（演示口径）。
+func (h *H) wwPredictExt(c *gin.Context) {
+	pid, ok := h.wwPlantInScope(c)
+	if !ok {
+		return
+	}
+	var pl model.Plant
+	h.DB.First(&pl, pid)
+	permits := h.ckPermitsByPlant([]uint{pid})
+	defLim := h.ckMetricDefLimits()
+	lim := h.w2Limits()
+	fallback := map[string]float64{"nh3_out": 10, "tn_out": 20, "tp_out": 1}
+	targets := []struct{ code, name string }{
+		{"nh3_out", "出水氨氮"},
+		{"tn_out", "出水总氮"},
+		{"tp_out", "出水总磷"},
+	}
+	effluent := make([]gin.H, 0, len(targets))
+	for _, tg := range targets {
+		hist := h.aiHist(pid, tg.code, 15)
+		fc := ai.SeasonalForecast(hist, 24, 7, 72)
+		daily, instant := mdPermitDailyInstant(permits, pid, tg.code, defLim[tg.code])
+		limit := instant
+		if limit <= 0 {
+			limit = lim[tg.code]
+		}
+		if limit <= 0 {
+			limit = fallback[tg.code]
+		}
+		maeSum := 0.0
+		n, hit := 0, 0
+		for _, b := range fc.Backtest {
+			maeSum += math.Abs(b.Actual - b.Pred)
+			n++
+			if (b.Actual <= limit) == (b.Pred <= limit) {
+				hit++
+			}
+		}
+		mae := 0.0
+		if n > 0 {
+			mae = r2(maeSum / float64(n))
+		}
+		lead := 24
+		leadAt := ""
+		for i, p := range fc.Points {
+			if p.Yhat > limit {
+				lead = i + 1
+				leadAt = p.T.In(wwLoc()).Format("01-02 15:04")
+				break
+			}
+		}
+		pts := make([]gin.H, 0, len(fc.Points))
+		for _, p := range fc.Points {
+			pts = append(pts, gin.H{
+				"t": p.T.In(wwLoc()).Format("01-02 15:04"), "yhat": r2(p.Yhat), "lo": r2(p.Lo), "hi": r2(p.Hi),
+			})
+		}
+		effluent = append(effluent, gin.H{
+			"code": tg.code, "name": tg.name, "method": fc.Method,
+			"limit": r2(limit), "dailyLimit": r2(daily), "instantLimit": r2(instant),
+			"mape": fc.MAPE, "accuracy": fc.Accuracy, "mae": mae,
+			"hitRate": mdDayRate(hit, n), "leadHours": lead, "leadAt": leadAt, "horizon": 24,
+			"forecast": pts,
+		})
+	}
+
+	var ofs []model.Outfall
+	h.DB.Where("plant_id = ?", pid).Order("id").Find(&ofs)
+	risks := make([]gin.H, 0)
+	for _, o := range ofs {
+		if !o.DryFlow && o.Kind != "cso" && o.Status != "abnormal" {
+			continue
+		}
+		var why []string
+		if o.DryFlow {
+			why = append(why, "晴天有水")
+		}
+		if o.Kind == "cso" {
+			why = append(why, "合流溢流口")
+		}
+		if o.Status == "abnormal" {
+			why = append(why, "状态异常")
+		}
+		risks = append(risks, gin.H{
+			"id": o.ID, "code": o.Code, "kind": o.Kind, "river": o.River,
+			"lng": o.Lng, "lat": o.Lat, "dryFlow": o.DryFlow, "status": o.Status,
+			"reason": strings.Join(why, "、"),
+		})
+	}
+
+	var devs []model.Device
+	h.DB.Where("plant_id = ? AND station_type = ?", pid, "plant").Order("health asc, id").Limit(12).Find(&devs)
+	year := time.Now().Year()
+	ruls := make([]gin.H, 0, len(devs))
+	for _, d := range devs {
+		age := 8.0
+		if d.InstallYear > 0 {
+			age = float64(year - d.InstallYear)
+			if age < 0 {
+				age = 0
+			}
+		}
+		health := d.Health
+		if health <= 0 {
+			health = 80
+		}
+		remain := math.Max(0, 15*health/100-age*0.15)
+		ruls = append(ruls, gin.H{
+			"id": d.ID, "code": d.Code, "name": d.Name, "category": d.Category,
+			"health": d.Health, "installYear": d.InstallYear, "status": d.Status,
+			"remainYears": r1(remain),
+		})
+	}
+
+	resp.OK(c, gin.H{
+		"plant":         gin.H{"id": pl.ID, "name": pl.Name, "shortName": pl.ShortName},
+		"effluent":      effluent,
+		"overflowRisks": risks,
+		"equipmentRul":  ruls,
+		"caliberNote":   "演示口径，非考核：出水 NH3/TN/TP 用季节性朴素法预测 24 小时，提前量为首个预测值超过瞬时限值的小时；溢流风险取本厂晴天有水、合流口或异常排口；设备剩余寿命 = max(0, 15×健康度/100 − 役龄×0.15)，安装年缺失按 8 年。",
+	})
+}
+
+// wwAskCatalog A03：列出 metric_defs 的口径与可直接用于 /ai/ask 的示例问题。字典不按厂站过滤。
+func (h *H) wwAskCatalog(c *gin.Context) {
+	mdMigrate(h)
+	var defs []model.MetricDef
+	h.DB.Order("category, code").Find(&defs)
+	items := make([]gin.H, 0, len(defs))
+	for _, d := range defs {
+		items = append(items, gin.H{
+			"code": d.Code, "name": d.Name, "unit": d.Unit, "agg": d.Agg,
+			"category": d.Category, "caliber": d.Synonyms, "limit": d.Limit,
+			"askExample": "近7天" + d.Name, "p0": wwAskP0[d.Code],
+		})
+	}
+	resp.OK(c, gin.H{
+		"items": items,
+		"note":  "问数命中规则：问题需包含指标全名，或同义词里用英文逗号分隔的词。示例问题可直接用于 /ai/ask。本接口只列口径，不按厂站过滤。",
+	})
 }
