@@ -178,3 +178,43 @@ export const depthLevel = d => d > 27 ? 'red' : d > 15 ? 'yellow' : d > 0.5 ? 'b
 export const GRADE_COLOR = { A: '#2ee6a6', B: '#2fb4ff', C: '#ffc53d', D: '#ff4d4f' }
 export const LEVEL_NAME = { 4: 'Ⅳ级', 3: 'Ⅲ级', 2: 'Ⅱ级', 1: 'Ⅰ级' }
 export const LEVEL_COLOR = { 4: '#2fb4ff', 3: '#ffc53d', 2: '#ff8a3d', 1: '#ff4d4f' }
+
+// ===== T25 第 2b 批共用字典与轻组件 =====
+export const PERMIT_COLOR = { 有效: '#2ee6a6', 临期: '#ffc53d', 过期: '#ff4d4f', 未办: '#ff8a3d' }
+export const RULE_LABEL = { quality_spike: '水质突变', cond_spike: '电导突变', flow_anomaly: '水量异常' }
+export const RULE_TAG_C = { quality_spike: 'red', cond_spike: 'orange', flow_anomaly: 'cyan' }
+
+export function CaliberNote({ text, style }) {
+  if (!text) return null
+  return <div className="dr2-note" style={style}><Icon n="info" s={12} c="var(--hud-warn)" /><span>{text}</span></div>
+}
+
+// 视频通道预览弹窗（GB/T 28181 通道状态态势展示，用于泵站安防 X40 / 排口视频 O03 / 易涝点视频 F02）
+export function VideoPreviewModal({ video, onClose }) {
+  if (!video) return null
+  return <div className="dr2-modal-bg" onClick={onClose}>
+    <div className="dr2-modal" onClick={e => e.stopPropagation()}>
+      <div className="drh-pop-h">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Icon n="video" s={15} c="var(--hud-primary)" />{video.title || video.name || '视频监控通道'}
+        </span>
+        <span className="drh-x" onClick={onClose} title="关闭"><Icon n="x" s={15} /></span>
+      </div>
+      <div className="dr2-video-box">
+        <div className="dr2-video-grid" />
+        <div className="dr2-video-hud">
+          <div className="row">
+            <Tag c={video.online ? 'green' : 'red'}>{video.online ? 'GB/T 28181 在线' : '通道离线'}</Tag>
+            <span className="num">{video.code || '--'}</span>
+          </div>
+          <div className="center">
+            <Icon n="video" s={32} c={video.online ? '#3ff2ff' : '#ff4d4f'} />
+            <div>{video.online ? '视频通道就绪（流媒体网关待平台侧推流接入，当前展示设备在位与关联传感态势）' : '当前通道离线，请检查边缘视频网关与电源'}</div>
+          </div>
+          {video.metrics && <div className="dr2-video-metrics">{video.metrics}</div>}
+        </div>
+      </div>
+      <div className="drh-hint">只读态势查看 · 通道目录由平台统一管理，不在此处变更云台或流配置</div>
+    </div>
+  </div>
+}

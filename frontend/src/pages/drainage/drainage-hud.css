@@ -73,3 +73,32 @@
 /* 旧 toast / 资源图标去发光、统一圆角 */
 .dr-toast,.dr-toast.err{box-shadow:none;border-radius:12px}
 .dr-resico{box-shadow:none}
+
+/* ===== T25 第 2b 批扩展样式（复用 HUD token） ===== */
+.dr2-note{display:flex;align-items:flex-start;gap:6px;font-size:11px;line-height:1.45;color:var(--hud-t2);background:rgba(255,197,61,.08);border:1px solid rgba(255,197,61,.3);border-radius:8px;padding:5px 8px;flex:none}
+.dr2-note svg{margin-top:2px}
+.dr2-tabs{display:flex;gap:4px;flex-wrap:wrap;flex:none;margin-bottom:8px}
+.dr2-tab{font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid var(--hud-border);background:rgba(6,16,32,.5);color:var(--hud-t2);cursor:pointer;white-space:nowrap}
+.dr2-tab.on{background:rgba(56,189,248,.18);border-color:var(--hud-primary);color:var(--hud-t1);font-weight:600}
+.dr2-env{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.dr2-env-item{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:3px 7px;border-radius:6px;background:rgba(6,16,32,.6);border:1px solid var(--hud-border);color:var(--hud-t2)}
+.dr2-env-item.alarm{border-color:rgba(255,77,79,.6);background:rgba(255,77,79,.14);color:#ff8f91}
+.dr2-scada{background:rgba(4,12,26,.65);border:1px solid var(--hud-border);border-radius:10px;padding:8px;flex:none}
+.dr2-chain{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:6px 0}
+.dr2-chain-node{background:rgba(6,16,32,.7);border:1px solid var(--hud-border);border-radius:8px;padding:5px 8px;font-size:11px;min-width:0}
+.dr2-chain-node b{display:block;color:var(--hud-t1);font-size:12px}
+.dr2-funnel{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.dr2-funnel-row{display:grid;grid-template-columns:62px 1fr 78px;align-items:center;gap:8px;font-size:12px}
+.dr2-funnel-bar{height:12px;background:rgba(148,195,240,.12);border-radius:6px;overflow:hidden}
+.dr2-funnel-bar>i{display:block;height:100%;border-radius:6px}
+.dr2-modal-bg{position:fixed;inset:0;z-index:1200;background:rgba(2,10,24,.72);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center}
+.dr2-modal{width:540px;max-width:92vw;background:#07152b;border:1px solid var(--hud-border-hi);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.dr2-video-box{position:relative;height:250px;border-radius:10px;overflow:hidden;border:1px solid var(--hud-border);background:#030a17}
+.dr2-video-grid{position:absolute;inset:0;background-image:linear-gradient(rgba(56,189,248,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,.07) 1px,transparent 1px);background-size:24px 24px}
+.dr2-video-hud{position:relative;z-index:1;height:100%;padding:12px;display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:var(--hud-t2)}
+.dr2-video-hud .row{display:flex;align-items:center;justify-content:space-between}
+.dr2-video-hud .center{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;max-width:380px;margin:0 auto;color:var(--hud-t2)}
+.dr2-video-metrics{background:rgba(6,16,32,.8);border:1px solid var(--hud-border);border-radius:8px;padding:6px 10px;color:var(--hud-t1);font-size:12px}
+.dr2-card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.dr2-mini-card{background:rgba(6,16,32,.6);border:1px solid var(--hud-border);border-radius:8px;padding:7px 9px;font-size:12px;cursor:pointer}
+.dr2-mini-card:hover{border-color:var(--hud-border-hi)}

@@ -1,0 +1,214 @@
+// 管网一张图辅助面板与弹窗组件（N01-N08、X35、X38、X39）
+import React, { useMemo } from 'react'
+import { fmt } from '../../../components/ui'
+import { HudKv, HudTag, HudAlertList, HudChart, HudRankBar, Icon } from '../../../components/hud'
+import { CaliberNote, KIND_NET } from '../common'
+
+const RI_TAG = { IV: 'red', III: 'orange', II: 'yellow', I: 'green' }
+const CC_TAG = { 待整改: 'red', 整改中: 'orange', 已销号: 'green' }
+
+// 左上：CCTV RI/MI(N05) / 结构诊断(N01+X35) / 管网压力(X38)
+export function NetTopDetail({ tab, analysis, diagnose, onFocusSeg, onFocusPoint }) {
+  if (tab === 'cctv') {
+    const cc = analysis?.cctv
+    if (!cc) return <div className="hud-skel" style={{ height: 150 }} />
+    return <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <HudKv cols={4} items={[
+        { k: '缺陷段', v: cc.defectTotal, unit: '段', n: 0 },
+        { k: '结构性', v: cc.categories?.['结构性'] || 0, unit: '段', n: 0, color: 'var(--hud-orange)' },
+        { k: '功能性', v: cc.categories?.['功能性'] || 0, unit: '段', n: 0, color: 'var(--hud-primary)' },
+        { k: 'RI IV级', v: cc.riGrades?.IV || 0, unit: '段', n: 0, color: 'var(--hud-danger)' },
+      ]} />
+      <div className="drh-bar" style={{ marginBottom: 2 }}>
+        {['IV', 'III', 'II', 'I'].map(g => <HudTag key={g} c={RI_TAG[g]}>RI {g}: {cc.riGrades?.[g] || 0}</HudTag>)}
+      </div>
+      <div className="drh-bar" style={{ marginBottom: 2 }}>
+        {['IV', 'III', 'II', 'I'].map(g => <HudTag key={g} c={RI_TAG[g]}>MI {g}: {cc.miGrades?.[g] || 0}</HudTag>)}
+      </div>
+      <HudAlertList items={(cc.topItems || []).slice(0, 12).map(s => ({
+        id: s.id, s, lv: s.riGrade === 'IV' ? 1 : s.riGrade === 'III' ? 2 : 3,
+        tag: <HudTag c={RI_TAG[s.riGrade] || 'gray'}>RI {s.ri}</HudTag>,
+        title: `${s.code} · ${s.road} · ${s.defectCode || ''}${s.defect || ''} · MI ${s.mi}(${s.miGrade})`,
+        time: `DN${s.diameter}`,
+      }))} onItem={a => onFocusSeg?.(a.s)} empty="暂无缺陷管段" />
+    </div>
+  }
+  if (tab === 'diag') {
+    if (!diagnose) return <div className="hud-skel" style={{ height: 150 }} />
+    return <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div className="drh-bar" style={{ marginBottom: 2 }}>
+        {(diagnose.byType || []).map(x => <HudTag key={x.type} c={x.count > 0 ? 'orange' : 'gray'}>{x.label} {x.count}</HudTag>)}
+      </div>
+      <HudAlertList items={(diagnose.items || []).slice(0, 20).map((it, idx) => ({
+        id: `${it.segmentId}-${it.type}-${idx}`, it, lv: it.type === 'flow_anomaly' || it.type === 'reverse_slope' ? 1 : 2,
+        tag: <HudTag c={it.type === 'loop_ring' ? 'cyan' : 'orange'}>{it.typeLabel}</HudTag>,
+        title: `${it.code} · ${it.road} · ${it.detail}`,
+        time: `DN${it.diameter}`,
+      }))} onItem={a => onFocusSeg?.(a.it)} empty="暂无结构诊断异常" />
+    </div>
+  }
+  if (tab === 'press') {
+    const pr = diagnose?.pressure
+    if (!pr) return <div className="hud-skel" style={{ height: 150 }} />
+    return <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <HudKv cols={3} items={[
+        { k: '压力/倒虹节点', v: pr.total, unit: '处', n: 0 },
+        { k: '超压告警', v: pr.alarmCount, unit: '处', n: 0, color: pr.alarmCount ? 'var(--hud-danger)' : 'var(--hud-ok)' },
+        { k: '标准', v: 'X38' },
+      ]} />
+      <HudAlertList items={(pr.items || []).map(p => ({
+        id: p.id, p, lv: p.alarm ? 1 : 4,
+        tag: <HudTag c={p.alarm ? 'red' : 'cyan'}>{p.subKind}</HudTag>,
+        title: `${p.name} · 压力 ${fmt(p.metrics?.pressureMpa, 2)}/${fmt(p.metrics?.limitMpa, 2)} MPa · 流速 ${fmt(p.metrics?.flowVelMs, 2)} m/s`,
+        time: p.alarm ? '超限' : '正常',
+      }))} onItem={a => onFocusPoint?.(a.p.lng, a.p.lat)} empty="暂无压力管段监测" />
+    </div>
+  }
+  return null
+}
+
+// 左下：充满度(N01) / 晴雨比入渗(N02) / 混错接(N03) / 淤积(N04)
+export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, onFocusSeg }) {
+  if (!analysis) return <div className="hud-skel" style={{ height: 140 }} />
+  if (tab === 'full') {
+    const f = analysis.fullness
+    return <>
+      <HudKv cols={3} items={[
+        { k: '平均充满度', v: (f?.avg || 0) * 100, unit: '%', n: 0 },
+        { k: '超0.8片区', v: f?.over80Zones, unit: '个', n: 0, color: 'var(--hud-danger)' },
+        { k: '口径', v: '水深/管径' },
+      ]} />
+      <div className="drh-scroll" style={{ marginTop: 6 }}>
+        <HudRankBar items={(f?.zones || []).map(z => ({ id: z.zoneId, name: z.zone, v: +(z.fullness * 100).toFixed(0), c: z.high ? 'danger' : 'ok', z }))}
+          unit="%" n={0} limit={10} onItem={x => onFocusZone?.(x.z)} empty="暂无充满度数据" />
+      </div>
+    </>
+  }
+  if (tab === 'infil') {
+    const inf = analysis.infiltration
+    return <>
+      <HudKv cols={3} items={[
+        { k: '估算外水入渗', v: inf?.totalInfilM3d, unit: 'm³/d', n: 0, color: 'var(--hud-warn)' },
+        { k: '高入渗片区', v: (inf?.zones || []).filter(z => z.highInfil).length, unit: '个', n: 0, color: 'var(--hud-danger)' },
+        { k: '判据', v: '晴雨比≥1.5' },
+      ]} />
+      <div className="drh-scroll" style={{ marginTop: 6 }}>
+        <HudAlertList items={(inf?.zones || []).map(z => ({
+          id: z.zoneId, z, lv: z.highInfil ? 1 : 3,
+          tag: <HudTag c={z.highInfil ? 'red' : 'green'}>晴雨比 {z.dryWetRatio}</HudTag>,
+          title: `${z.zone} · 外水占 ${z.foreignPct}% · 入渗 ${fmt(z.infiltrationM3d, 0)} m³/d`,
+          time: `旱 ${fmt(z.dryFlowM3d, 0)}`,
+        }))} onItem={a => onFocusZone?.(a.z)} empty="暂无入流入渗数据" />
+      </div>
+    </>
+  }
+  if (tab === 'cc') {
+    const cc = analysis.crossConnect
+    return <>
+      <HudKv cols={4} items={[
+        { k: '总点数', v: cc?.total, unit: '处', n: 0 },
+        { k: '已销号', v: cc?.closed, unit: '处', n: 0, color: 'var(--hud-ok)' },
+        { k: '待/整改', v: (cc?.pending || 0) + (cc?.fixing || 0), unit: '处', n: 0, color: 'var(--hud-warn)' },
+        { k: '销号率', v: cc?.closeRate, unit: '%', n: 1, color: 'var(--hud-primary)' },
+      ]} />
+      <div className="drh-scroll" style={{ marginTop: 6 }}>
+        <HudAlertList items={(cc?.items || []).slice(0, 20).map(x => ({
+          id: x.id, x, lv: x.status === '待整改' ? 1 : x.status === '整改中' ? 2 : 4,
+          tag: <HudTag c={CC_TAG[x.status] || 'gray'}>{x.status}</HudTag>,
+          title: `${x.code} · ${x.road} · ${x.kind}（${x.trigger}）`,
+        }))} onItem={a => onFocusPoint?.(a.x.lng, a.x.lat)} empty="暂无混错接记录" />
+      </div>
+    </>
+  }
+  if (tab === 'silt') {
+    const si = analysis.siltation
+    return <>
+      <div className="drh-hint" style={{ marginBottom: 4 }}>低流速(&lt;0.6m/s) + 高淤积占比(≥20%) 清疏优先清单（N04）</div>
+      <div className="drh-scroll">
+        <HudAlertList items={(si?.items || []).map(s => ({
+          id: s.id, s, lv: s.siltRatio >= 35 ? 1 : 2,
+          tag: <HudTag c={s.siltRatio >= 35 ? 'red' : 'orange'}>淤积 {fmt(s.siltRatio, 0)}%</HudTag>,
+          title: `${s.code} · ${s.road} · ${KIND_NET[s.kind] || s.kind} DN${s.diameter} · 淤厚 ${fmt(s.siltMm, 0)}mm`,
+          time: `${s.flowVelMs}m/s`,
+        }))} onItem={a => onFocusSeg?.(a.s)} empty="暂无高淤积管段" />
+      </div>
+    </>
+  }
+  return null
+}
+
+// 右上：井盖、管网气体(N06)、水质节点(N07) 列表
+export function NetSensorPanel({ sensors, sensorKind, setSensorKind, onSelectSensor, onFocusPoint }) {
+  if (!sensors) return <div className="hud-skel" style={{ height: 140 }} />
+  const sum = sensors.summary || {}
+  const list = (sensors.items || []).filter(x => sensorKind === 'all' || x.kind === sensorKind)
+  const kindName = { cover: '井盖', gas: '气体', quality: '水质', pressure: '压力' }
+  return <>
+    <div className="dr2-tabs">
+      {[['all', '全部'], ['cover', `井盖 ${sum.cover?.alarm || 0}/${sum.cover?.total || 0}`],
+        ['gas', `气体 ${sum.gas?.alarm || 0}/${sum.gas?.total || 0}`], ['quality', `水质 ${sum.quality?.alarm || 0}/${sum.quality?.total || 0}`]].map(([k, t]) =>
+        <span key={k} className={'dr2-tab' + (sensorKind === k ? ' on' : '')} onClick={() => setSensorKind(k)}>{t}</span>)}
+    </div>
+    {sensorKind === 'gas' && <CaliberNote text={sensors.gasThresholdNote} style={{ marginBottom: 6 }} />}
+    <div className="drh-scroll">
+      <HudAlertList items={list.slice(0, 24).map(s => {
+        const m = s.metrics || {}
+        let desc = s.alarmReason || s.subKind
+        if (!s.alarm) {
+          if (s.kind === 'cover') desc = `倾角 ${m.tiltDeg ?? 0}° · 电池 ${m.batteryV ?? '--'}V`
+          if (s.kind === 'gas') desc = `H2S ${m.h2s ?? 0}ppm · CH4 ${m.ch4 ?? 0}%LEL · CO ${m.co ?? 0}ppm · O2 ${m.o2 ?? 20}% · TVOC ${m.tvoc ?? 0}`
+          if (s.kind === 'quality') desc = `COD ${m.cod ?? 0} · NH3 ${m.nh3 ?? 0} · 电导 ${m.conductivity ?? 0} · pH ${m.ph ?? 7}`
+          if (s.kind === 'pressure') desc = `压力 ${m.pressureMpa ?? 0} MPa（限 ${m.limitMpa ?? '--'}）`
+        }
+        return {
+          id: s.id, s, lv: s.alarm ? 1 : 4,
+          tag: <HudTag c={s.alarm ? 'red' : 'cyan'}>{kindName[s.kind] || s.kind}</HudTag>,
+          title: `${s.name} · ${desc}`,
+          time: s.alarm ? '告警' : s.online ? '在线' : '离线',
+        }
+      })} onItem={a => { onFocusPoint?.(a.s.lng, a.s.lat); onSelectSensor?.(a.s) }} empty="暂无管网感知节点" />
+    </div>
+  </>
+}
+
+// 地图弹窗：管网水质节点 24h 曲线 + 10项全指标 + X39 指纹匹配
+export function QualityNodePopup({ sensor, onClose }) {
+  const opt = useMemo(() => {
+    const ser = sensor?.metrics?.series
+    if (!ser?.length) return null
+    return {
+      grid: { left: 36, right: 40, top: 24, bottom: 22 }, tooltip: { trigger: 'axis' },
+      legend: { top: 0, left: 'center', itemWidth: 10, itemHeight: 7, textStyle: { fontSize: 10 } },
+      xAxis: { type: 'category', data: ser.map(x => x.ts), axisLabel: { fontSize: 9 } },
+      yAxis: [{ type: 'value', name: 'mg/L' }, { type: 'value', name: 'μS/cm', splitLine: { show: false } }],
+      series: [
+        { name: 'COD', type: 'line', showSymbol: false, data: ser.map(x => x.cod), lineStyle: { color: '#3ff2ff' } },
+        { name: '氨氮', type: 'line', showSymbol: false, data: ser.map(x => x.nh3), lineStyle: { color: '#2ee6a6' } },
+        { name: '电导率', type: 'line', yAxisIndex: 1, showSymbol: false, data: ser.map(x => x.cond), lineStyle: { color: '#ffc53d' } },
+      ],
+    }
+  }, [sensor])
+  if (!sensor) return null
+  const m = sensor.metrics || {}
+  return <div className="hud-map-popup drh-pop" style={{ width: 400 }}>
+    <div className="drh-pop-h">
+      <span>{sensor.name} <span className="t-muted" style={{ fontSize: 11 }}>{sensor.code}</span></span>
+      <span className="drh-x" onClick={onClose} title="关闭"><Icon n="x" s={14} /></span>
+    </div>
+    {sensor.kind === 'quality' ? <>
+      <HudKv cols={4} items={[
+        { k: 'COD', v: m.cod, unit: 'mg/L', n: 0 }, { k: '氨氮', v: m.nh3, unit: 'mg/L', n: 1 },
+        { k: '电导率', v: m.conductivity, unit: 'μS', n: 0 }, { k: 'pH', v: m.ph, n: 1 },
+        { k: 'DO', v: m.do, unit: 'mg/L', n: 1 }, { k: '浊度', v: m.turbidity, unit: 'NTU', n: 0 },
+        { k: 'ORP', v: m.orp, unit: 'mV', n: 0 }, { k: 'TP/TN', v: `${m.tp ?? '--'}/${m.tn ?? '--'}` },
+      ]} />
+      {opt && <HudChart option={opt} height={135} />}
+      {sensor.fingerprintTop?.length > 0 && <div style={{ fontSize: 11, color: 'var(--hud-t2)' }}>
+        <b>指纹匹配（X39）：</b>
+        {sensor.fingerprintTop.map(fp => <HudTag key={fp.code} c={fp.similarity >= 80 ? 'orange' : 'cyan'} style={{ marginLeft: 4 }}>
+          {fp.industry}·{fp.name} {fmt(fp.similarity, 0)}%
+        </HudTag>)}
+      </div>}
+    </> : <div className="drh-hint" style={{ color: 'var(--hud-t1)' }}>{sensor.alarmReason || JSON.stringify(m)}</div>}
+  </div>
+}
