@@ -66,10 +66,15 @@ function pointStyle(layer, f) {
     case 'rural': return { radius: 3, color: ST_C[f.status] || '#9be15d', fillColor: f.status === 'running' ? '#9be15d' : ST_C[f.status] || '#9be15d' }
     case 'river': return { radius: 5, color: '#5b8ff9', fillColor: '#5b8ff9' }
     case 'monitor': return { radius: 3, color: PT_C[f.kind] || '#ffd666', fillColor: f.status === 'offline' ? '#555' : PT_C[f.kind] || '#ffd666' }
-    case 'household': return { radius: 2.2, color: HH_C[f.status] || '#ff9c6e', fillColor: HH_C[f.status] || '#ff9c6e' }
+    case 'household': return { radius: f.level === '重点' ? 3.2 : 2.2, color: HH_C[f.status] || '#ff9c6e', fillColor: f._pc || HH_C[f.status] || '#ff9c6e' }
     default: return { radius: 4, color: '#fff', fillColor: '#fff' }
   }
 }
+
+// 排水户图层改读 /drainage/households/geo：填充色按排污许可状态（有效/临期/过期/未办），描边按风险等级；临期/过期/未办与重点户优先返回。字段对齐原 twinLayer 口径（kind/status/x）
+const hhLayer = bb => http.get('/drainage/households/geo', { params: { ...bb, limit: HH_MAX } }).then(r => ({
+  list: (r.list || []).map(h => ({ id: h.id, lng: h.lng, lat: h.lat, name: h.name, code: h.code, kind: h.industry, status: h.risk, x: h.dailyFlow, permit: h.permit, level: h.level, _pc: h.color })),
+}))
 
 export default function CityTwin() {
   const { ver, setOrgId } = useApp()
@@ -195,7 +200,7 @@ export default function CityTwin() {
     const bb = { w: view.w, s: view.s, e: view.e, n: view.n }
     const pls = POINT_LAYERS.filter(k => on[k])
     setLoadingL(true); setLayerErr(null)
-    Promise.all(pls.map(k => ck.twinLayer({ layer: k, ...bb, limit: k === 'household' ? HH_MAX : BUDGET }).then(r => [k, r.list || []])))
+    Promise.all(pls.map(k => (k === 'household' ? hhLayer(bb) : ck.twinLayer({ layer: k, ...bb, limit: BUDGET })).then(r => [k, r.list || []])))
       .then(res => { if (alive) { setPts(Object.fromEntries(res)); setLoadingL(false) } })
       .catch(e => alive && (setLayerErr(e.message), setLoadingL(false)))
     return () => { alive = false }
@@ -491,7 +496,7 @@ function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
     {type === 'pump' || type === 'storage' ? <><F k='类型'>{PUMP_N[d.kind] || d.kind}</F><F k='状态'>{ST_N[d.status] || d.status}</F><F k='规模'>{fmt(d.x, 0)} m³/h</F></> : null}
     {type === 'outfall' ? <><F k='类型'>{OUT_N[d.kind] || d.kind}</F><F k='状态'>{ST_N[d.status] || d.status}</F><F k='旱天出流'>{d.x ? <span style={{ color: 'var(--hud-danger)' }}>有</span> : '无'}</F></> : null}
     {type === 'rural' ? <><F k='工艺'>{d.kind}</F><F k='状态'>{ST_N[d.status] || d.status}</F><F k='规模'>{fmt(d.x, 0)} t/d</F></> : null}
-    {type === 'household' ? <><F k='行业'>{d.kind}</F><F k='风险等级'>{d.status}</F><F k='日排水量'>{fmt(d.x, 1)} m³/d</F></> : null}
+    {type === 'household' ? <><F k='行业'>{d.kind}</F><F k='风险等级'>{d.status}</F><F k='排污许可'>{d.permit || '--'}</F><F k='管理等级'>{d.level || '--'}</F><F k='日排水量'>{fmt(d.x, 1)} m³/d</F></> : null}
     <F k='坐标'>{d.lng?.toFixed(5)}, {d.lat?.toFixed(5)}</F>
   </DP>
 }
