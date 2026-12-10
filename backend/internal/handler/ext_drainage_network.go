@@ -1062,21 +1062,32 @@ func (h *H) drNetSensors(c *gin.Context) {
 		resp.OK(c, gin.H{"items": []gin.H{}, "summary": gin.H{}})
 		return
 	}
-	// [IOT-HOOK: manhole_cover / pipe_gas / manhole_quality] 第 0 批合入后从 iot_device + monitor_readings 读取实时值
+	// [IOT-HOOK: manhole_cover / pipe_gas / manhole_quality 已接入] 同井绑定物联网 IOTC/G/Q 监测点且 30 分钟内有读数的传感器，
+	// 指标、在线与告警改按 monitor_readings 计算；其余回退 dr_pipe_sensors 种子。items[].source 标明 iot|seed
 	kind := strings.TrimSpace(c.Query("kind"))
 	alarmOnly := c.Query("alarmOnly") == "1"
-	q := h.DB.Where("plant_id IN ?", ids)
-	if kind != "" && kind != "all" {
-		q = q.Where("kind = ?", kind)
-	}
-	if alarmOnly {
-		q = q.Where("alarm = ?", true)
-	}
-	var rows []DrPipeSensor
-	q.Order("alarm desc, kind, id").Find(&rows)
-
 	var all []DrPipeSensor
-	h.DB.Where("plant_id IN ?", ids).Select("kind, online, alarm").Find(&all)
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&all)
+	iotHit := h.drPipeSensorIot(all, time.Now())
+	rows := make([]DrPipeSensor, 0, len(all))
+	for _, r := range all {
+		if kind != "" && kind != "all" && r.Kind != kind {
+			continue
+		}
+		if alarmOnly && !r.Alarm {
+			continue
+		}
+		rows = append(rows, r)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Alarm != rows[j].Alarm {
+			return rows[i].Alarm
+		}
+		if rows[i].Kind != rows[j].Kind {
+			return rows[i].Kind < rows[j].Kind
+		}
+		return rows[i].ID < rows[j].ID
+	})
 	summary := map[string]gin.H{}
 	counts := map[string][3]int{} // total, online, alarm
 	for _, r := range all {
@@ -1117,11 +1128,11 @@ func (h *H) drNetSensors(c *gin.Context) {
 			"id": r.ID, "plantId": r.PlantID, "zoneId": r.ZoneID, "manholeId": r.ManholeID, "segmentId": r.SegmentID,
 			"code": r.Code, "name": r.Name, "kind": r.Kind, "subKind": r.SubKind, "road": r.Road,
 			"lng": r.Lng, "lat": r.Lat, "online": r.Online, "alarm": r.Alarm, "alarmReason": r.AlarmReason,
-			"metrics": m, "fingerprintTop": fpTop, "updatedAt": r.UpdatedAt,
+			"metrics": m, "fingerprintTop": fpTop, "updatedAt": r.UpdatedAt, "source": drSensorSrc(iotHit[r.ID]),
 		})
 	}
 	resp.OK(c, gin.H{
-		"dataSource":       "dr_pipe_sensors（第 0 批合入后切 manhole_cover / pipe_gas / manhole_quality）",
+		"dataSource":       "dr_pipe_sensors + monitor_readings（井盖/气体/水质已绑定物联网且 30 分钟内有读数的改读实时值）",
 		"gasThresholdNote": "管网气体采用探测器常用报警阈值：H2S 预警5/报警10 ppm，CH4 预警10/报警25 %LEL，CO 报警35 ppm，O2 正常19.5–23.5%；职业接触限值单位为 mg/m³，下井作业以有限空间规程为准",
 		"summary":          summary,
 		"items":            items,

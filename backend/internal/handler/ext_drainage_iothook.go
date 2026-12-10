@@ -3,6 +3,9 @@ package handler
 // ext_drainage_iothook.go 排水板块 IOT-HOOK 接入：有物联网实时数据就优先用，没有就回退 ext 种子。
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"swplatform/internal/model"
@@ -170,4 +173,139 @@ func (h *H) drMonLatest(pids []uint, since time.Time) map[uint]float64 {
 		}
 	}
 	return out
+}
+
+// drPipeSensorProps 管网传感器种类对应的物联网监测点前缀与属性（属性码 → metrics 键），编码同 iot seed 的 iotPtCode。
+var drPipeSensorProps = map[string]struct {
+	Prefix string
+	Props  [][2]string
+}{
+	"cover": {"C", [][2]string{{"disp", "dispMm"}, {"full", "overflow"}}},
+	"gas":   {"G", [][2]string{{"h2s", "h2s"}, {"ch4", "ch4"}, {"co", "co"}, {"o2", "o2"}, {"tvoc", "tvoc"}}},
+	"quality": {"Q", [][2]string{{"cod", "cod"}, {"nh3", "nh3"}, {"cond", "conductivity"}, {"ph", "ph"}, {"do", "do"},
+		{"turb", "turbidity"}, {"orp", "orp"}, {"tss", "tss"}, {"tn", "tn"}, {"tp", "tp"}}},
+}
+
+func drSensorSrc(iot bool) string {
+	if iot {
+		return "iot"
+	}
+	return "seed"
+}
+
+// drPipeSensorIot 井盖/气体/水质传感器：同一检查井的物联网监测点（IOTC/G/Q{井id}{属性}）在 drWlIotFresh 内有读数时，
+// 原地改写 rows 的 MetricsJSON、Online、Alarm、AlarmReason，返回改读实时值的传感器 id。
+// 水质节点的 24h series 仍为种子曲线；压力节点没有对应物联网点位，不改。
+func (h *H) drPipeSensorIot(rows []DrPipeSensor, now time.Time) map[uint]bool {
+	out := map[uint]bool{}
+	if len(rows) == 0 || !h.DB.Migrator().HasTable("monitor_readings") {
+		return out
+	}
+	type ref struct {
+		row  int
+		prop string
+	}
+	refs := map[string][]ref{}
+	codes := []string{}
+	for i, r := range rows {
+		spec, ok := drPipeSensorProps[r.Kind]
+		if !ok || r.ManholeID == 0 {
+			continue
+		}
+		for _, p := range spec.Props {
+			c := iotPtCode(spec.Prefix, r.ManholeID, p[0])
+			if _, seen := refs[c]; !seen {
+				codes = append(codes, c)
+			}
+			refs[c] = append(refs[c], ref{i, p[0]})
+		}
+	}
+	if len(codes) == 0 {
+		return out
+	}
+	pid2code := map[uint]string{}
+	pids := []uint{}
+	for i := 0; i < len(codes); i += 900 {
+		j := min(i+900, len(codes))
+		var mps []model.MonitorPoint
+		h.DB.Select("id, code").Where("code IN ?", codes[i:j]).Find(&mps)
+		for _, m := range mps {
+			pid2code[m.ID] = m.Code
+			pids = append(pids, m.ID)
+		}
+	}
+	if len(pids) == 0 {
+		return out
+	}
+	vals := map[int]map[string]float64{}
+	for pid, v := range h.drMonLatest(pids, now.Add(-drWlIotFresh)) {
+		for _, rf := range refs[pid2code[pid]] {
+			if vals[rf.row] == nil {
+				vals[rf.row] = map[string]float64{}
+			}
+			vals[rf.row][rf.prop] = v
+		}
+	}
+	for ri, pv := range vals {
+		r := &rows[ri]
+		m := map[string]any{}
+		_ = json.Unmarshal([]byte(r.MetricsJSON), &m)
+		if m == nil {
+			m = map[string]any{}
+		}
+		for _, p := range drPipeSensorProps[r.Kind].Props {
+			v, ok := pv[p[0]]
+			if !ok {
+				continue
+			}
+			if p[1] == "overflow" {
+				m[p[1]] = v >= 0.5
+			} else {
+				m[p[1]] = drRound2(v)
+			}
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			continue
+		}
+		r.MetricsJSON = string(b)
+		r.AlarmReason = drPipeSensorAlarm(r.Kind, pv)
+		r.Alarm = r.AlarmReason != ""
+		r.Online = true
+		r.UpdatedAt = now
+		out[r.ID] = true
+	}
+	return out
+}
+
+// drPipeSensorAlarm 按物联网实时值重算告警。阈值：井盖位移 50 mm、满溢标志；气体 H2S 10 ppm、CH4 25 %LEL、
+// CO 35 ppm、O2 19.5–23.5%；水质 COD 500、氨氮 45、总氮 70、总磷 8、TSS 500 mg/L（同 iot seed 的点位上限）。
+func drPipeSensorAlarm(kind string, v map[string]float64) string {
+	var hit []string
+	chk := func(code, label, unit string, lim float64) {
+		if x, ok := v[code]; ok && x > lim {
+			hit = append(hit, fmt.Sprintf("%s %.1f%s 超阈(%g)", label, x, unit, lim))
+		}
+	}
+	switch kind {
+	case "cover":
+		chk("disp", "井盖位移", " mm", 50)
+		if x, ok := v["full"]; ok && x >= 0.5 {
+			hit = append(hit, "井口满溢告警")
+		}
+	case "gas":
+		chk("h2s", "H2S", " ppm", 10)
+		chk("ch4", "CH4", " %LEL", 25)
+		chk("co", "CO", " ppm", 35)
+		if x, ok := v["o2"]; ok && (x < 19.5 || x > 23.5) {
+			hit = append(hit, fmt.Sprintf("O2 %.1f%% 超出 19.5–23.5%%", x))
+		}
+	case "quality":
+		chk("cod", "COD", " mg/L", 500)
+		chk("nh3", "氨氮", " mg/L", 45)
+		chk("tn", "总氮", " mg/L", 70)
+		chk("tp", "总磷", " mg/L", 8)
+		chk("tss", "TSS", " mg/L", 500)
+	}
+	return strings.Join(hit, " / ")
 }

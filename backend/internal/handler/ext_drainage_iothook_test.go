@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -109,5 +110,56 @@ func TestDrIotOverlayLast(t *testing.T) {
 	n := h.drIotOverlayLast(pts, now)
 	if n != 1 || pts[0].Last != 3.3 || pts[1].Last != 1.1 {
 		t.Fatalf("应只覆盖有新鲜读数的点，得到 n=%d last=%v/%v", n, pts[0].Last, pts[1].Last)
+	}
+}
+
+// 管网传感器：同井绑定物联网气体监测点且 30 分钟内有读数时改读实时值并重算告警；读数过期的水质节点沿用种子。
+func TestDrPipeSensorIot(t *testing.T) {
+	h, p1, _ := dr2bTestDB(t)
+	if err := h.DB.AutoMigrate(&DrPipeSensor{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	gas := DrPipeSensor{PlantID: p1, ManholeID: 901, Code: "QT-T-001", Name: "测试气体", Kind: "gas",
+		MetricsJSON: `{"h2s":2,"ch4":3,"co":5,"o2":20.5,"tvoc":1}`, UpdatedAt: now.Add(-time.Hour)}
+	qual := DrPipeSensor{PlantID: p1, ManholeID: 902, Code: "SZ-T-001", Name: "测试水质", Kind: "quality", Online: true,
+		Alarm: true, AlarmReason: "种子告警", MetricsJSON: `{"cod":560}`, UpdatedAt: now.Add(-time.Hour)}
+	for _, r := range []*DrPipeSensor{&gas, &qual} {
+		if err := h.DB.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for code, v := range map[string]float64{"h2s": 15, "o2": 20.8} {
+		mp := model.MonitorPoint{PlantID: p1, Code: iotPtCode("G", 901, code), Name: "气体" + code, Kind: "iot", Target: "manhole", TargetID: 901}
+		if err := h.DB.Create(&mp).Error; err != nil {
+			t.Fatal(err)
+		}
+		h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-3 * time.Minute), Value: v})
+	}
+	mpq := model.MonitorPoint{PlantID: p1, Code: iotPtCode("Q", 902, "cod"), Name: "水质cod", Kind: "iot", Target: "manhole", TargetID: 902}
+	if err := h.DB.Create(&mpq).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.DB.Create(&model.MonitorReading{PointID: mpq.ID, TS: now.Add(-2 * time.Hour), Value: 100})
+
+	rows := []DrPipeSensor{gas, qual}
+	hit := h.drPipeSensorIot(rows, now)
+	if !hit[gas.ID] || hit[qual.ID] {
+		t.Fatalf("应只有气体传感器改读物联网，得到 %v", hit)
+	}
+	g := rows[0]
+	var m map[string]any
+	if err := json.Unmarshal([]byte(g.MetricsJSON), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["h2s"] != 15.0 || m["o2"] != 20.8 || m["ch4"] != 3.0 {
+		t.Fatalf("气体指标应被物联网值覆盖且保留未上报项，得到 %v", m)
+	}
+	if !g.Online || !g.Alarm || g.AlarmReason == "" {
+		t.Fatalf("H2S 15 ppm 应在线且告警，得到 online=%v alarm=%v reason=%q", g.Online, g.Alarm, g.AlarmReason)
+	}
+	q := rows[1]
+	if q.MetricsJSON != `{"cod":560}` || !q.Alarm || q.AlarmReason != "种子告警" {
+		t.Fatalf("读数过期的水质节点应沿用种子，得到 %+v", q)
 	}
 }
