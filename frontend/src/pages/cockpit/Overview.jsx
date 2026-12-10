@@ -5,6 +5,7 @@ import { useApp } from '../../ctx'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink } from '../../components/hud'
 import PlantMap from './PlantMap'
+import { ck } from './api'
 import { LIMITS_KEYS, byPlantMap } from './common'
 import { mdhm } from './widgets'
 import './cockpit.css'
@@ -22,6 +23,7 @@ export default function Overview() {
   const dev = useApi(() => api.deviceStats(), [ver]).data
   const alarms = useApi(() => api.alarms({ status: 'open' }), [ver]).data
   const defs = useApi(() => api.metricDefs(), []).data
+  const ext = useApi(() => ck.overviewExt(), [ver]).data
   const [rankBy, setRankBy] = useState('kwh_t')
 
   const limits = useMemo(() => Object.fromEntries((defs || []).map(d => [d.code, d.limit])), [defs])
@@ -185,7 +187,7 @@ export default function Overview() {
         <HudKpi kind="gauge" k="昨日处理水量" icon="drop" v={yd.inflow != null ? yd.inflow / 1e4 : null} n={2} unit="万m³"
           pct={loadPct} sub={loadPct != null ? `负荷率 ${fmt(loadPct, 1)}%` : ''} />
         <HudKpi k="吨水电耗" icon="zap" v={yd.kwh_t} n={3} unit="kWh/m³" sub={yd.power != null ? `用电 ${fmt(yd.power / 1e4, 2)} 万kWh` : ''} />
-        <HudKpi k="出水达标率" icon="shield" v={comp} n={1} unit="%" glow={glowComp} sub="昨日各厂四项出水均值 ≤ 限值" />
+        <HudKpi k="出水达标率" icon="shield" v={comp} n={1} unit="%" glow={glowComp} sub="昨日四项均值，许可达标以提质增效条为准" />
         <HudKpi kind="dual" k="运行预警 / AI 研判" icon="alert" glow={dash?.openAlarms > 0 ? 'warn' : null} onClick={() => toAlarms()} title="去业务系统查看未关闭预警"
           sv={[{ k: '未关闭预警', v: dash?.openAlarms, unit: '条', n: 0, color: dash?.openAlarms > 0 ? 'var(--hud-warn)' : undefined },
             { k: 'AI 预警', v: dash?.aiAlarms, unit: '条', n: 0, color: 'var(--hud-ai)' }]} />
@@ -208,6 +210,23 @@ export default function Overview() {
             <span className="ck-note">待办工单 <b className="ck-num" style={{ color: '#e2e8f0' }}>{fmt(dash.pendingWorkOrders, 0)}</b> 件</span>
             <HudDeepLink inline to="/biz/work/board">去办理</HudDeepLink>
           </div>
+        </>}
+      </HudPanel>
+    </div>
+    <div className="ck-float" style={{ left: COL_W + 300, right: COL_W + 32, bottom: 0 }}>
+      <HudPanel title="提质增效与今日达标" icon="target" bodyStyle={{ overflow: 'hidden' }}>
+        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : <>
+          <HudKv cols={4} items={[
+            { k: '收集率', v: ext.efficiency?.summary?.collectionRate, unit: '%', n: 1 },
+            { k: 'BOD>100规模', v: ext.efficiency?.summary?.bodAbove100CapPct, unit: '%', n: 1 },
+            { k: '一厂一策', v: ext.efficiency?.summary?.onePlantCount, unit: '座', n: 0 },
+            { k: '外水比例', v: ext.efficiency?.summary?.avgForeignWaterPct, unit: '%', n: 1 },
+            { k: '今日有效率', v: ext.complianceToday?.summary?.validRateToday, unit: '%', n: 1 },
+            { k: '瞬时超限', v: ext.complianceToday?.summary?.instantOverToday, unit: '次', n: 0 },
+            { k: '预警超时', v: ext.alarmSla?.overdueCount, unit: '条', n: 0 },
+            { k: '工单 新/超期/闭环', v: `${fmt(ext.workOrders?.newToday, 0)}/${fmt(ext.workOrders?.overdue, 0)}/${fmt(ext.workOrders?.closed, 0)}` },
+          ]} />
+          <div className="ck-note">口径：{ext.efficiency?.summary?.basis}。预警：{ext.alarmSla?.caliberNote}。工单闭环率 {fmt(ext.workOrders?.closeRate, 1)}%（X32，来源 /cockpit/overview/ext）。混错接线索 {fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</div>
         </>}
       </HudPanel>
     </div>

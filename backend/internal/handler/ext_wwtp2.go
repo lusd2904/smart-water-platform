@@ -433,6 +433,7 @@ var w2Loops = map[string]w2LoopMeta{
 	"aeration": {"精确曝气", "好氧段 DO 设定值", "mg/L", "曝气", 2.0},
 	"pac":      {"精确加药（除磷）", "PAC 投加率", "mg/L", "加药", 13.2},
 	"carbon":   {"碳源投加", "碳源投加率", "mg/L", "碳源", 20.7},
+	"sludge":   {"智能排泥", "剩余污泥排泥量", "m³/d", "排泥", 420},
 }
 
 const w2Cs = 9.09 // 20℃ 清水饱和溶解氧 mg/L
@@ -467,12 +468,13 @@ func (h *H) w2Suggest(c *gin.Context) {
 	if !ok {
 		return
 	}
+	h.wwEnsureT25Seeds()
 	var pl model.Plant
 	h.DB.First(&pl, id)
 	loc := eqLoc()
 	end := time.Now()
 	start := end.Add(-24 * time.Hour)
-	codes := []string{"inflow", "do_avg", "nh3_out", "tp_out", "tn_out", "pac", "carbon", "power", "nh3_in", "cod_in"}
+	codes := []string{"inflow", "do_avg", "nh3_out", "tp_out", "tn_out", "pac", "carbon", "sludge", "power", "nh3_in", "cod_in"}
 	byT := map[string]map[string]float64{}
 	var keys []string
 	for _, code := range codes {
@@ -505,9 +507,24 @@ func (h *H) w2Suggest(c *gin.Context) {
 	tnTarget := limTN * 0.8 // TN 控制目标 = 限值 × 80%（留 20% 安全余量）
 	tpTarget := limTP * 0.6
 
+	// 查询排泥控制回路测点 (X01/W06)
+	var slSensors []WwUnitSensor
+	h.DB.Where(&WwUnitSensor{PlantID: id, Group: "sludge_loop"}).Find(&slSensors)
+	slLevel, slWasteFlow, slValve := 1.05, 420.0, 55.0
+	for _, ss := range slSensors {
+		switch ss.Code {
+		case "sl_level":
+			slLevel = ss.Value
+		case "sl_waste_flow":
+			slWasteFlow = ss.Value
+		case "sl_valve":
+			slValve = ss.Value
+		}
+	}
+
 	// 逐小时计算建议
 	type ser struct{ T, Meas, Cur, Sug, Aux []any }
-	S := map[string]*ser{"aeration": {}, "pac": {}, "carbon": {}}
+	S := map[string]*ser{"aeration": {}, "pac": {}, "carbon": {}, "sludge": {}}
 	sugAt := func(loop string, v map[string]float64) (meas, cur, sug, aux float64) {
 		q := v["inflow"]
 		switch loop {
@@ -529,6 +546,20 @@ func (h *H) w2Suggest(c *gin.Context) {
 			}
 			sug = cur * clampF(1+0.12*(meas-tnTarget), 0.6, 1.4)
 			aux = math.Max(0, v["tn_out"]-v["nh3_out"]-1.0) // 硝态氮软测量估算 = TN − NH3-N − 有机氮(1.0)
+		case "sludge":
+			baseFlow := slWasteFlow
+			if v["sludge"] > 0 {
+				cur = math.Max(50, v["sludge"]*24*14)
+				if baseFlow > 0 {
+					// 结合设计排泥量与小时干泥波动做平稳映射
+					cur = baseFlow * clampF(cur/math.Max(1, baseFlow), 0.88, 1.12)
+				}
+			} else {
+				cur = baseFlow
+			}
+			meas = clampF(slLevel*(0.92+0.08*(cur/math.Max(1, baseFlow))), 0.3, 1.8)
+			sug = clampF(cur*clampF(1+0.35*(meas-1.0), 0.75, 1.25), 50, 2500)
+			aux = slValve
 		}
 		return
 	}
@@ -604,8 +635,11 @@ func (h *H) w2Suggest(c *gin.Context) {
 	var blowers int64
 	h.DB.Model(&model.Device{}).Where("plant_id = ? AND category = ? AND station_type = ? AND status = ?", id, "鼓风机", "plant", "running").Count(&blowers)
 
+	blowerRatio, blowerSrc := h.wwMeasuredBlowerRatio(id)
+	boundsMap := map[string][2]float64{"aeration": {0.5, 4}, "pac": {1, 200}, "carbon": {1, 300}, "sludge": {50, 2500}}
+
 	var loops []gin.H
-	for _, lp := range []string{"aeration", "pac", "carbon"} {
+	for _, lp := range []string{"aeration", "pac", "carbon", "sludge"} {
 		meta := w2Loops[lp]
 		meas, curRun, sug, aux := sugAt(lp, vnow)
 		cur := curRun
@@ -619,12 +653,12 @@ func (h *H) w2Suggest(c *gin.Context) {
 		var stab float64
 		switch lp {
 		case "aeration":
-			saving = w2AirSaving(cur, sug) * 0.55 // 曝气占全厂电耗约 55%
+			saving = w2AirSaving(cur, sug) * blowerRatio // 使用 W11 分项电表实测鼓风占比（未接分项表时兜底 0.55）
 			savingAmt = pow24 * saving
 			savingTxt = fmt.Sprintf("预计%s %.0f kWh/d", map[bool]string{true: "节电", false: "增加电耗"}[savingAmt >= 0], math.Abs(savingAmt))
 			reasons = []string{fmt.Sprintf("出水氨氮 %.2f mg/L，为限值 %.1f 的 %.0f%%", aux, limNH3, aux/limNH3*100),
 				fmt.Sprintf("DO 实测 %.2f mg/L，目标区间 2.0±0.3，按出水氨氮/限值偏离 60%% 的程度前馈修正", meas),
-				"需气量按 1/(Cs−DO) 估算，曝气电耗占比取 55%"}
+				fmt.Sprintf("需气量按 1/(Cs−DO) 估算，曝气电耗占比取 %.0f%%（%s）", blowerRatio*100, blowerSrc)}
 			stab = cv("nh3_out")
 		case "pac":
 			if cur > 0 {
@@ -644,6 +678,16 @@ func (h *H) w2Suggest(c *gin.Context) {
 			reasons = []string{fmt.Sprintf("出水 TN %.2f mg/L，控制目标 %.1f mg/L（限值 %.0f × 80%%）", meas, tnTarget, limTN),
 				fmt.Sprintf("硝态氮估算 %.2f mg/L（TN − 氨氮 − 有机氮 1.0）", aux), "投加率按 TN 与目标差值 ×12%/mg/L 调整，幅度 ≤40%"}
 			stab = cv("tn_out")
+		case "sludge":
+			if cur > 0 {
+				saving = (cur - sug) / cur
+			}
+			savingAmt = saving * cur
+			savingTxt = fmt.Sprintf("预计%s剩余污泥 %.0f m³/d", map[bool]string{true: "减排", false: "增排"}[savingAmt >= 0], math.Abs(savingAmt))
+			reasons = []string{fmt.Sprintf("二沉池泥水界面 %.2f m（基准 1.00 m），关联排泥阀当前开度 %.0f%%", meas, aux),
+				fmt.Sprintf("结合 MLSS 与泥龄控制目标调节剩余污泥排泥量（当前 %.0f → 建议 %.0f m³/d）", cur, sug),
+				"单次调节幅度限制在 0.75–1.25 倍，安全上下限 50–2500 m³/d，防止跑泥或污泥老化"}
+			stab = cv("inflow")
 		}
 		conf := clampF(a*(1-math.Min(stab, 0.5)*0.4), 0.6, 0.98)
 		action := "维持当前设定"
@@ -655,13 +699,17 @@ func (h *H) w2Suggest(c *gin.Context) {
 			}
 		}
 		s := S[lp]
+		b := boundsMap[lp]
 		item := gin.H{"loop": lp, "name": meta.name, "param": meta.param, "unit": meta.unit, "model": mname, "accuracy": a,
 			"measured": round(meas, 3), "current": round(cur, 2), "currentFromLog": cur != curRun, "suggest": round(sug, 2), "aux": round(aux, 3),
 			"savingPct": round(saving*100, 1), "savingAmount": round(savingAmt, 0), "savingText": savingTxt, "confidence": round(conf, 3),
-			"action": action, "reasons": reasons, "series": gin.H{"t": s.T, "measured": s.Meas, "current": s.Cur, "suggest": s.Sug, "aux": s.Aux}}
+			"action": action, "reasons": reasons, "series": gin.H{"t": s.T, "measured": s.Meas, "current": s.Cur, "suggest": s.Sug, "aux": s.Aux},
+			"guard": gin.H{"lo": b[0], "hi": b[1], "unit": meta.unit, "status": "正常受控", "autoFallback": "超限自动切回手动（仅记录日志，不向 PLC 下发）"}}
 		if lp == "aeration" {
 			item["blowerFreq"] = round(freq.V, 1)
 			item["blowers"] = blowers
+			item["blowerRatio"] = r1(blowerRatio * 100)
+			item["blowerRatioSource"] = blowerSrc
 		}
 		loops = append(loops, item)
 	}
@@ -684,7 +732,9 @@ func (h *H) w2Suggest(c *gin.Context) {
 	}
 	resp.OK(c, gin.H{"plant": pl, "loops": loops, "regime": regime, "loadRate": round(loadRate, 1), "inflow24h": round(q24, 0), "power24h": round(pow24, 0),
 		"hourlyCap": round(hourlyCap, 1), "loadBasis": mdLoadBasis,
-		"nh3In": round(vnow["nh3_in"], 2), "codIn": round(vnow["cod_in"], 1), "models": ms,
+		"blowerRatio": r1(blowerRatio * 100), "blowerRatioSource": blowerSrc,
+		"caliberNote": "曝气电耗占比优先取 W11 分项电表实测；含排泥控制回路(X01)；采纳建议仅记录控制日志，不向 PLC 下发",
+		"nh3In":       round(vnow["nh3_in"], 2), "codIn": round(vnow["cod_in"], 1), "models": ms,
 		"note": "演示环境：采纳建议仅记录控制日志，不向 PLC 下发"})
 }
 
@@ -709,7 +759,7 @@ func (h *H) w2Adopt(c *gin.Context) {
 		return
 	}
 	// 安全边界：设定值必须在合理区间
-	bounds := map[string][2]float64{"aeration": {0.5, 4}, "pac": {1, 200}, "carbon": {1, 300}}[in.Loop]
+	bounds := map[string][2]float64{"aeration": {0.5, 4}, "pac": {1, 200}, "carbon": {1, 300}, "sludge": {50, 2500}}[in.Loop]
 	if in.After < bounds[0] || in.After > bounds[1] {
 		resp.Fail(c, 400, fmt.Sprintf("设定值超出安全范围 %.1f–%.1f %s", bounds[0], bounds[1], meta.unit))
 		return

@@ -23,7 +23,7 @@ const SERIES = [
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
-export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost }) {
+export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors }) {
   const hostRef = useRef(null), worldRef = useRef(null)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
@@ -42,6 +42,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [cam, setCam] = useState(null)            // 弹窗中的摄像头
   const [camHover, setCamHover] = useState(null)
   const [bld, setBld] = useState(null)            // 分层展开中的建筑
+  const [showAlm, setShowAlm] = useState(false)
   const unitKey = (units || []).map(u => u.id + u.name).join(',')
 
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
@@ -118,6 +119,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
       <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
       {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
+      <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => !v)}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
     </div>
 
     {patrol && <div className="t3-patrol"><i className="pulse" />自动巡检 <b>{patrol.i + 1}/{patrol.n}</b> · {patrol.name}
@@ -131,6 +133,16 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     {camHover && opt.cams && <div className="t3-hover">{camHover.name}<small>{camHover.code} · {camHover.online ? (camHover.pending24h ? `待处理 ${camHover.pending24h} · ` : '') + '点击查看监控画面' : '设备离线'}</small></div>}
     {/* T23：监控弹窗挂到宿主层（驾驶舱 HUD 两侧面板之上），不被面板遮挡；无宿主时原地渲染 */}
     {cam && opt.cams && (popupHost ? createPortal(<CameraPopup cam={cam} getWorld={W} onClose={closeCam} />, popupHost) : <CameraPopup cam={cam} getWorld={W} onClose={closeCam} />)}
+
+    {showAlm && <div className="t3-side t3-alarms">
+      <div className="hd"><b>报警定位</b><span className="muted">{anchors?.length || 0} 条</span><button className="x" style={{ marginLeft: 'auto' }} onClick={() => setShowAlm(false)}><Icon n="x" s={14} /></button></div>
+      <div className="list">
+        {(anchors || []).length ? anchors.map(a => <div key={a.alarmId} className="row" onClick={() => { if (a.unitId) W()?.selectUnit(a.unitId) }}>
+          <div className="nm"><div>{a.title}</div><small>{a.unitName || '未匹配单元'}{a.deviceName ? ` · ${a.deviceName}` : ''}{a.cameraName ? ` · ${a.cameraName}${a.cameraOnline ? '' : '（离线）'}` : ''}</small></div>
+        </div>) : <div className="empty">当前厂站无未关闭报警</div>}
+      </div>
+      <div className="ft">点击定位到工艺单元。处置在业务系统，这里不下发控制。</div>
+    </div>}
 
     {sel != null && unit && <div className={'t3-side' + (equip ? ' wide' : '')}>
       {equip ? <DevicePanel equip={equip} plant={plant} stage={unit?.stage} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} onClose={() => { W()?.selectEquip(null); setEquip(null); W()?.selectUnit(null) }} /> : <>

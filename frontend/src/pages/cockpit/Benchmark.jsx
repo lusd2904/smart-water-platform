@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable } from '../../components/ui'
-import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar } from '../../components/hud'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv } from '../../components/hud'
+import { ck } from './api'
 import { RANGES, rangeDays, LIMITS_KEYS, byPlantMap, todayStr } from './common'
 import { CtxBar } from './widgets'
 import './cockpit.css'
@@ -27,6 +28,10 @@ export default function Benchmark() {
   const [preset, setPreset] = useState('last_30d')
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('kwh_t')
+  const [pane, setPane] = useState('run')
+  const [groupBy, setGroupBy] = useState('process')
+  const extSt = useApi(() => ck.benchmarkExt({ preset, groupBy, metric: 'inflow' }), [ver, preset, groupBy])
+  const bx = extSt.data
   const plants = useApi(() => api.plants(), [ver]).data
   const defs = useApi(() => api.metricDefs(), []).data
   const q1 = useApi(() => api.metricQuery({ metrics: ['inflow', 'power', 'pac', 'carbon', 'sludge'], groupBy: 'plant', timeRange: { preset } }), [ver, preset]).data
@@ -131,18 +136,67 @@ export default function Benchmark() {
   const top1 = rows?.[0]
 
   return <div className="ck-e">
-    <CtxBar icon={<Icon n="target" s={15} />} title="厂站对标考核" note="点击考核表行，切换下方雷达对标与日趋势">
+    <CtxBar icon={<Icon n="target" s={15} />} title="厂站对标考核" note={bx?.caliber?.demoScoreNote || '综合得分是演示口径，非考核'}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
+      <HudSeg items={[{ k: 'run', t: '运行对标' }, { k: 'group', t: '规模工艺' }, { k: 'yoy', t: '同环比' }, { k: 'assess', t: '正式考核' }]} value={pane} onChange={setPane} />
     </CtxBar>
     <HudKpis>
       <HudKpi k="参评厂站" icon="factory" v={rows ? rows.length : null} n={0} unit="座" sub="统计期内有处理水量" />
       <HudKpi k="吨水电耗均值" icon="zap" v={avg?.kwh_t} n={3} unit="kWh/m³" sub="各厂算术平均" />
       <HudKpi k="吨水药耗均值" icon="flask" v={avg?.drug_t} n={1} unit="g/m³" sub="(除磷剂+碳源)/处理水量" />
       <HudKpi kind="gauge" k="平均负荷率" icon="gauge" v={avg?.load} n={1} unit="%" pct={avg?.load} sub="日均处理水量/设计规模" />
-      <HudKpi k="综合第一" icon="flag" v={top1?.name} sub={top1 ? `综合得分 ${fmt(top1.score, 1)}` : ''} glow={top1 ? 'ok' : null} />
+      <HudKpi k="综合第一" icon="flag" v={top1?.name} sub={top1 ? `演示口径，非考核 ${fmt(top1.score, 1)}` : ''} glow={top1 ? 'ok' : null} />
     </HudKpis>
-    <div className="ck-row" style={{ flex: 1.25, gridTemplateColumns: 'minmax(0,1fr)' }}>
-      <HudPanel title="厂站对标考核表" icon="list" ext={<span>综合得分（演示口径）= 电耗30 + 药耗20 + 出水水质40 + 负荷率10</span>}
+    {pane !== 'run' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: pane === 'group' ? '280px minmax(0,1fr)' : 'minmax(0,1fr)' }}>
+      {pane === 'group' && <>
+        <HudPanel title="分组" icon="layers" ext={<HudSeg items={[{ k: 'process', t: '工艺' }, { k: 'scale', t: '规模' }]} value={groupBy} onChange={setGroupBy} />}>
+          {(bx?.groups || []).map(g => <div key={g.groupKey} className="ck-f"><span>{g.groupKey}</span><b>{g.count} 座 · 电耗 {fmt(g.avgKwhT, 3)}</b></div>)}
+          <div className="ck-note">{bx?.caliber?.loadBasis}</div>
+        </HudPanel>
+        <HudPanel title="组内厂站" icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="ck-scroll"><DataTable rows={bx?.plants || []} rowKey="plantId" columns={[
+            { k: 'groupRank', t: '组内', w: 48 },
+            { k: 'name', t: '厂站' },
+            { k: 'groupKey', t: '分组' },
+            { k: 'capacity', t: '规模', r: r => <span className="ck-num">{r.capacity}</span> },
+            { k: 'kwhT', t: '吨水电耗', r: r => <span className="ck-num">{fmt(r.kwhT, 3)}</span> },
+            { k: 'drugT', t: '吨水药耗', r: r => <span className="ck-num">{fmt(r.drugT, 1)}</span> },
+            { k: 'dailyCompRate', t: '日均达标%', r: r => <span className="ck-num">{fmt(r.dailyCompRate, 1)}</span> },
+            { k: 'kwhPerKgCod', t: 'kWh/kgCOD', r: r => <span className="ck-num">{fmt(r.kwhPerKgCod, 2)}</span> },
+          ]} /></div>
+        </HudPanel>
+      </>}
+      {pane === 'yoy' && <HudPanel title="水量同环比" icon="trendUp" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+        <HudKv cols={3} items={[
+          { k: '本年累计', v: bx?.yoyMom?.ytdCurrent, n: 0, unit: bx?.yoyMom?.unit },
+          { k: '去年同期', v: bx?.yoyMom?.ytdLastYear, n: 0 },
+          { k: '累计同比', v: bx?.yoyMom?.ytdYoyPct, n: 1, unit: '%' },
+        ]} />
+        <HudChart option={{
+          grid: { left: 48, right: 16, top: 28, bottom: 24 }, tooltip: { trigger: 'axis' }, legend: { top: 0 },
+          xAxis: { type: 'category', data: (bx?.yoyMom?.series || []).map(x => x.month) },
+          yAxis: { type: 'value' },
+          series: [
+            { name: '本期', type: 'bar', data: (bx?.yoyMom?.series || []).map(x => x.current) },
+            { name: '去年', type: 'line', data: (bx?.yoyMom?.series || []).map(x => x.lastYear) },
+          ],
+        }} />
+        <div className="ck-note">{bx?.yoyMom?.note}</div>
+      </HudPanel>}
+      {pane === 'assess' && <HudPanel title="正式绩效考核" icon="flag" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+        <div className="ck-note">{bx?.caliber?.assessSource}。{bx?.caliber?.rateBasis}</div>
+        <div className="ck-scroll"><DataTable rows={bx?.assessRanking || []} rowKey="plantId" columns={[
+          { k: 'rank', t: '名次', w: 48 },
+          { k: 'plantName', t: '厂站' },
+          { k: 'month', t: '月份' },
+          { k: 'total', t: '得分', r: r => <span className="ck-num">{fmt(r.total, 1)} / {fmt(r.fullScore, 0)}</span> },
+          { k: 'grade', t: '等级' },
+          { k: 'vendor', t: '运营方' },
+        ]} /></div>
+      </HudPanel>}
+    </div>}
+    {pane === 'run' && <><div className="ck-row" style={{ flex: 1.25, gridTemplateColumns: 'minmax(0,1fr)' }}>
+      <HudPanel title="厂站对标考核表" icon="list" ext={<span>演示口径，非考核：综合得分 = 电耗30 + 药耗20 + 出水水质40 + 负荷率10</span>}
         bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="ck-scroll"><DataTable columns={cols} rows={rows} onRow={r => setSel(r.id)} selected={sel} /></div>
         <div className="ck-note" style={{ flex: 'none' }}>口径：吨水电耗=用电量/处理水量；吨水药耗=(除磷剂+碳源)/处理水量；负荷率=日均处理水量/设计规模；出水指标为统计期均值与排放限值之比（&lt;80% 绿，80–100% 黄，≥100% 红）。</div>
@@ -160,6 +214,6 @@ export default function Benchmark() {
       <HudPanel title={`吨水电耗 / 药耗日趋势 · ${cur?.name || ''}`} icon="trendUp" ext={<span>近30天</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : trendOpt ? <HudChart option={trendOpt} /> : <div className="hud-skel" style={{ flex: 1 }} />}
       </HudPanel>
-    </div>
+    </div></>}
   </div>
 }

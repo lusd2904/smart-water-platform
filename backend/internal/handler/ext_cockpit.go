@@ -397,7 +397,7 @@ func (h *H) ckTwinLayer(c *gin.Context) {
 	resp.OK(c, gin.H{"list": out, "truncated": len(out) == limit})
 }
 
-// ckTwinPlant 选中污水厂：汇水片区 + 上游主干管网（≥600mm）+ 设施统计
+// ckTwinPlant 选中污水厂：汇水片区 + 上游主干管网（≥600mm）+ 设施统计 + 关联泵站/排口/重点排水户（G04）
 func (h *H) ckTwinPlant(c *gin.Context) {
 	id, ok := h.plantID(c)
 	if !ok {
@@ -419,19 +419,59 @@ func (h *H) ckTwinPlant(c *gin.Context) {
 	}
 	var p model.Plant
 	h.DB.First(&p, id)
-	var pumps, outs, hh, rural, segN int64
+	var pumps, outs, hh, rural, segN, keyHHCount int64
 	var km float64
 	h.DB.Model(&model.PumpStation{}).Where("plant_id = ?", id).Count(&pumps)
 	h.DB.Model(&model.Outfall{}).Where("plant_id = ?", id).Count(&outs)
 	h.DB.Model(&model.Household{}).Where("plant_id = ?", id).Count(&hh)
+	h.DB.Model(&model.Household{}).Where("plant_id = ? AND (level = ? OR risk = ?)", id, "重点", "高").Count(&keyHHCount)
 	h.DB.Model(&model.RuralStation{}).Where("plant_id = ?", id).Count(&rural)
 	h.DB.Model(&model.PipeSegment{}).Where("plant_id = ?", id).Count(&segN)
 	h.DB.Model(&model.PipeSegment{}).Select("coalesce(sum(length),0)/1000").Where("plant_id = ?", id).Scan(&km)
 	latest, _ := h.TS.Latest(id, []string{"inflow", "cod_out", "nh3_out", "tn_out", "tp_out"})
 	var openAlarms int64
 	h.DB.Model(&model.Alarm{}).Where("plant_id = ? AND status <> 'closed'", id).Count(&openAlarms)
-	resp.OK(c, gin.H{"plant": p, "zones": zones, "lines": lines, "stats": gin.H{"pumps": pumps, "outfalls": outs, "households": hh, "rural": rural,
-		"segments": segN, "pipeKm": r1(km), "openAlarms": openAlarms}, "latest": latest})
+
+	// G04：关联泵站液位、排口、重点排水户及摄像头
+	var pumpList []model.PumpStation
+	h.DB.Where("plant_id = ?", id).Order("level desc, id").Limit(30).Find(&pumpList)
+	var pumpPts []model.MonitorPoint
+	h.DB.Where("plant_id = ? AND kind = ? AND target = ?", id, "level", "pump").Find(&pumpPts)
+	pumpLim := map[uint]float64{}
+	for _, pt := range pumpPts {
+		if pt.Limit > 0 {
+			pumpLim[pt.TargetID] = pt.Limit
+		}
+	}
+	pumpOut := make([]gin.H, 0, len(pumpList))
+	for _, pm := range pumpList {
+		lim := pumpLim[pm.ID]
+		if lim <= 0 {
+			lim = 4.0
+		}
+		pumpOut = append(pumpOut, gin.H{
+			"id": pm.ID, "name": pm.Name, "kind": pm.Kind, "status": pm.Status,
+			"level": r2(pm.Level), "limit": lim, "warnRatio": r2(pm.Level / lim),
+			"capacity": pm.Capacity, "lng": pm.Lng, "lat": pm.Lat,
+		})
+	}
+	var outList []model.Outfall
+	h.DB.Where("plant_id = ?", id).Order("dry_flow desc, id").Limit(40).Find(&outList)
+	var hhList []model.Household
+	h.DB.Where("plant_id = ? AND (level = ? OR risk = ?)", id, "重点", "高").Order("daily_flow desc, id").Limit(30).Find(&hhList)
+	var cams []AICamera
+	if h.DB.Migrator().HasTable(&AICamera{}) {
+		h.DB.Where("plant_id = ?", id).Order("id").Limit(8).Find(&cams)
+	}
+
+	resp.OK(c, gin.H{
+		"plant": p, "zones": zones, "lines": lines,
+		"stats": gin.H{
+			"pumps": pumps, "outfalls": outs, "households": hh, "keyHouseholds": keyHHCount,
+			"rural": rural, "segments": segN, "pipeKm": r1(km), "openAlarms": openAlarms,
+		},
+		"latest": latest, "pumps": pumpOut, "outfalls": outList, "keyHouseholds": hhList, "cameras": cams,
+	})
 }
 
 // ckTwinReplay 近 hours 小时回放：每小时降雨均值、监测点超限/预警（≥80%）索引

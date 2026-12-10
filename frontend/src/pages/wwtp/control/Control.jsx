@@ -5,6 +5,7 @@ import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAiCard, Icon } 
 import { usePlants, NoPlant, LEG } from '../shared/common'
 import { HudPlantPicker, WwTop, WwCap, WwToast, Loading, Empty } from '../shared/hud'
 import { w2api, hasPerm, tfmt } from './api'
+import EvalPanel from './EvalPanel'
 import '../shared/wwtp.css'
 import './control.css'
 
@@ -25,6 +26,7 @@ export default function Control() {
   const [err, setErr] = useState(null)
   const [logs, setLogs] = useState({ list: null, total: 0 })
   const [page, setPage] = useState(1)
+  const [tlTab, setTlTab] = useState('log')
   const [tick, setTick] = useState(0)
   const [lk, setLk] = useState(null)        // 当前查看的回路
   const [cfm, setCfm] = useState(null)      // 采纳确认气泡 {after, reason}
@@ -97,8 +99,10 @@ export default function Control() {
     </HudPanel>
 
     {/* 底部时间轴：控制日志 */}
-    <HudPanel className="ctl-tl" title="控制日志 · 时间轴" icon="clock" ext={<span>采纳建议 / 人工修改 记录，可追溯</span>}
+    <HudPanel className="ctl-tl" title={tlTab === 'eval' ? '控制效果评估' : '控制日志 · 时间轴'} icon="clock"
+      ext={<HudSeg items={[{ k: 'log', t: '日志' }, { k: 'eval', t: '效果评估' }]} value={tlTab} onChange={setTlTab} />}
       bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 12px' }}>
+      {tlTab === 'eval' ? <EvalPanel pid={pid} /> : <>
       <div className="ww-scroll">
         <DataTable rows={logs.list} columns={[
           { k: 'createdAt', t: '时间', w: 110, r: r => <span className="num">{tfmt(r.createdAt)}</span> },
@@ -114,6 +118,7 @@ export default function Control() {
         {logs.list && !logs.list.length && <Empty text="暂无控制记录" />}
       </div>
       <Pager page={page} size={4} total={logs.total} onChange={setPage} />
+      </>}
     </HudPanel>
 
     {/* 右侧指挥卡：集中承载白名单动作（采纳 AI 建议），带确认气泡与状态反馈 */}

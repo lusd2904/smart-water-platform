@@ -47,6 +47,7 @@ export default function Twin() {
   const [cfm, setCfm] = useState(null)     // 一键采纳确认气泡 {res, rej}
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState(null)
+  const [anchors, setAnchors] = useState([])
   const canIssue = hasPerm(me, 'control.issue')
 
   useEffect(() => {
@@ -65,6 +66,13 @@ export default function Twin() {
     if (!pid) return
     setSg(null); setCfm(null)
     w2api.suggest(pid).then(setSg).catch(() => setSg({ loops: [] }))
+  }, [pid])
+
+  useEffect(() => {
+    if (!pid) { setAnchors([]); return }
+    let alive = true
+    wapi.alarmAnchors(pid).then(d => { if (alive) setAnchors(d?.anchors || []) }).catch(() => { if (alive) setAnchors([]) })
+    return () => { alive = false }
   }, [pid])
 
   useEffect(() => {
@@ -239,7 +247,7 @@ export default function Twin() {
 
   const bg = <div className={'tw-bg' + (hide ? ' full' : '') + (legend ? '' : ' nolegend')}>
     {!units.length ? <div className="tw-loading">孪生模型加载中…</div>
-      : mode === '3d' ? <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} popupHost={popHost} /></Suspense>
+      : mode === '3d' ? <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} popupHost={popHost} anchors={anchors} /></Suspense>
         : <div className="tw-2d"><TwinStage units={units} stats={ustats} latest={L} limits={limits} selected={unit?.id} onSelect={setUnit} /></div>}
   </div>
 

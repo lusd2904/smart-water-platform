@@ -35,8 +35,9 @@ const LAYERS = [
   { g: '监测', k: 'household', n: '排水户', c: '#ff9c6e', cnt: s => s.household },
   { g: '分析', k: 'zone', n: '内涝风险热力', c: '#ff4d4f', ai: 1 },
   { g: '分析', k: 'replay', n: '72h 超限回放', c: '#ff4d4f' },
+  { g: '分析', k: 'event', n: '关联事件', c: '#ff6b81' },
 ]
-const DEF_ON = { plant: 1, WS: 1, YS: 0, pump: 1, storage: 1, outfall: 0, rural: 0, river: 1, monitor: 0, household: 0, zone: 1, replay: 1 }
+const DEF_ON = { plant: 1, WS: 1, YS: 0, pump: 1, storage: 1, outfall: 0, rural: 0, river: 1, monitor: 0, household: 0, zone: 1, replay: 1, event: 1 }
 const POINT_LAYERS = ['pump', 'storage', 'outfall', 'rural', 'river', 'monitor', 'household']
 const HH_MAX = 3000 // 排水户单次最多 3000
 const PT_PREFIX = 'pt-'
@@ -75,6 +76,7 @@ export default function CityTwin() {
   const go = useNavigate()
   const sumSt = useApi(() => ck.twinSummary(), [ver]), sum = sumSt.data
   const repSt = useApi(() => ck.twinReplay(72), [ver]), rep = repSt.data
+  const evSt = useApi(() => ck.twinEvents(), [ver]), evts = evSt.data?.events
   const [on, setOn] = useState(DEF_ON)
   const [view, setView] = useState(null) // { w,s,e,n,z }
   const [pts, setPts] = useState({}) // 点图层 -> list
@@ -93,6 +95,7 @@ export default function CityTwin() {
   const sumRef = useRef(null); sumRef.current = sum
   const repRef = useRef(null); repRef.current = rep
   const geoCtl = useRef(null)
+  const evRef = useRef(null); evRef.current = evts
 
   const select = useCallback((type, data) => setSel({ type, data }), [])
 
@@ -119,13 +122,15 @@ export default function CityTwin() {
     addPointLayer(map, 'rp-warn', { data: EMPTY_FC, color: '#ffc53d', radius: 5, strokeColor: '#ffc53d', strokeWidth: 1, opacity: 0.8 })
     addPointLayer(map, 'rp-halo', { data: EMPTY_FC, color: '#ff4d4f', radius: 12, strokeColor: '#ff4d4f', strokeWidth: 2, opacity: 0 })
     addPointLayer(map, 'rp-over', { data: EMPTY_FC, color: '#ff4d4f', radius: 6, strokeColor: '#ffffff', strokeWidth: 1, opacity: 0.95 })
+    addPointLayer(map, 'ev', { data: EMPTY_FC, color: ['get', 'color'], radius: 7, strokeColor: '#ffffff', strokeWidth: 1.5, opacity: 0.95 })
     map.setPaintProperty('rp-halo', 'circle-stroke-opacity', 0.8)
 
     const stopFlow = startFlow(map, net.flowId, { enabled: () => !lowRef.current })
     const ptIds = POINT_LAYERS.map(k => PT_PREFIX + k)
-    const off = bindInteraction(map, ml, ['rp-over', 'rp-warn', ...ptIds, 'plants', 'zones', 'net-base'], {
+    const off = bindInteraction(map, ml, ['ev', 'rp-over', 'rp-warn', ...ptIds, 'plants', 'zones', 'net-base'], {
       tip: f => {
         const p = f.properties, id = f.layer.id
+        if (id === 'ev') { const e = (evRef.current || []).find(x => String(x.id) === String(p.id)); return e ? `<b>${escapeHtml(e.title)}</b><br/>${escapeHtml(e.plantName || '')} · ${escapeHtml(e.location || '')}` : null }
         if (id === 'plants') return `<b>${escapeHtml(p.shortName || p.name)}</b>（污水厂）<br/>设计规模 ${escapeHtml(p.capacity)} 万m³/d`
         if (id === 'zones') return `<b>${escapeHtml(p.name)}</b>（片区）<br/>内涝风险 ${escapeHtml(p.grade)} · 热力 ${escapeHtml(fmt(p.h, 0))}`
         if (id === 'net-base') return `<b>${p.kind === 'YS' ? '雨水管' : p.kind === 'WS' ? '污水管' : '合流管'}</b> DN${escapeHtml(p.d)}`
@@ -135,7 +140,8 @@ export default function CityTwin() {
       },
       onClick: (f, lngLat) => {
         const p = f.properties, id = f.layer.id
-        if (id === 'plants') { const pl = sumRef.current?.plants?.find(x => String(x.id) === String(p.id)); if (pl) pickRef.current(pl) }
+        if (id === 'ev') { const e = (evRef.current || []).find(x => String(x.id) === String(p.id)); if (e) select('event', e) }
+        else if (id === 'plants') { const pl = sumRef.current?.plants?.find(x => String(x.id) === String(p.id)); if (pl) pickRef.current(pl) }
         else if (id === 'zones') { const z = sumRef.current?.zones?.find(x => String(x.id) === String(p.id)); if (z) select('zone', z) }
         else if (id === 'net-base') select('pipe', { id: p.id, kind: p.kind, d: p.d, risk: p.risk, lat: lngLat.lat, lng: lngLat.lng })
         else if (id === 'rp-over' || id === 'rp-warn') { const q = repRef.current?.points?.[+p.i]; if (q) select('rp', q) }
@@ -178,6 +184,7 @@ export default function CityTwin() {
     setVisible(map, ['net-base', 'net-flow'], !!(on.WS || on.YS))
     POINT_LAYERS.forEach(k => setVisible(map, PT_PREFIX + k, !!on[k]))
     setVisible(map, ['rp-warn', 'rp-halo', 'rp-over'], !!on.replay)
+    setVisible(map, 'ev', !!on.event)
   }, [ready, map, on])
 
   // ---------- 视窗要素取数：点要素（保持原 twinLayer 口径：按视窗、按勾选、≤ 预算） ----------
@@ -223,6 +230,11 @@ export default function CityTwin() {
       return pointFeature(f.lng, f.lat, { ...f, _r: st.radius, _fc: st.fillColor, _sc: st.color })
     }))))
   }, [ready, map, pts])
+  useEffect(() => {
+    if (!ready || !map) return
+    const color = t => t === 'vision' ? '#b37feb' : t === 'outfall' ? '#ffb547' : '#ff4d4f'
+    setData(map, 'ev', fc((evts || []).filter(e => e.lng && e.lat).map(e => pointFeature(e.lng, e.lat, { id: e.id, color: color(e.eventType) }))))
+  }, [ready, map, evts])
 
   // ---------- 选厂高亮绘制 ----------
   useEffect(() => {
@@ -307,7 +319,7 @@ export default function CityTwin() {
             {LAYERS.filter(l => l.g === g).map(l => <label key={l.k} className={'ck-tree-i' + (on[l.k] ? ' on' : '')}>
               <input type='checkbox' checked={!!on[l.k]} onChange={() => setOn(o => ({ ...o, [l.k]: o[l.k] ? 0 : 1 }))} />
               <i className={l.line ? 'ln' : ''} style={{ background: l.c }} /><span>{l.n}{l.ai && <HudTag c='ai'>AI</HudTag>}</span>
-              <b>{cntText(l, s)}</b>
+              <b>{l.k === 'event' ? (evts ? evts.length : '') : cntText(l, s)}</b>
             </label>)}</div>)}
         </div>}
     </HudPanel>
@@ -396,6 +408,24 @@ function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
   }
   const { type, data: d } = sel
 
+  if (type === 'event') {
+    const cam = d.camera || {}
+    const kindN = d.eventType === 'vision' ? '视频AI' : d.eventType === 'outfall' ? '旱天出流' : '告警'
+    return <DP onClose={sel ? onClear : null} title={d.title} icon='alert' sub={d.plantName}>
+      <F k='类型'>{kindN}</F>
+      <F k='位置'>{d.location || '--'}</F>
+      <F k='说明'>{d.desc || '--'}</F>
+      {cam.name && <>
+        <div className='ck-sub'>关联摄像头</div>
+        <F k='名称'>{cam.name}{cam.online ? ' · 在线' : ' · 离线'}</F>
+        {cam.algoName && <F k='算法'>{cam.algoName}</F>}
+        {cam.confidence != null && <F k='置信度'>{fmt(cam.confidence * 100, 0)}%</F>}
+        {cam.bbox && <F k='识别框'>{typeof cam.bbox === 'string' ? cam.bbox : JSON.stringify(cam.bbox)}</F>}
+      </>}
+      <div className='ck-note' style={{ marginTop: 8 }}>事件来自 /cockpit/twin/events，已按当前组织厂站过滤。驾驶舱只看态势，处置在业务系统。</div>
+      {(d.eventType === 'alarm' || d.eventType === 'vision') && <div className='ck-acts'><HudDeepLink inline to='/biz/work/alarms' params={{ id: d.rawId, plantId: d.plantId }}>去业务系统处置</HudDeepLink></div>}
+    </DP>
+  }
   if (type === 'plant') {
     const h = plantHL?.geo?.id === d.id ? plantHL : null, st = h?.stats, lt = h?.latest || {}
     return <DP onClose={sel ? onClear : null} title={d.name} icon='factory' sub='污水厂'>
@@ -410,7 +440,22 @@ function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
         <F k='出水 COD / 氨氮'>{fmt(lt.cod_out, 1)} / {fmt(lt.nh3_out, 2)} mg/L</F>
         <F k='出水 TN / TP'>{fmt(lt.tn_out, 1)} / {fmt(lt.tp_out, 2)} mg/L</F>
         <F k='未关闭预警'>{st.openAlarms} 条</F>
-        <div className='ck-note' style={{ margin: '6px 0' }}>地图已高亮其 {h.zones.length} 个汇水片区及 {fmt(h.lines.length, 0)} 段上游主干管（≥600mm 污水/合流）</div>
+        <div className='ck-note' style={{ margin: '6px 0' }}>地图已高亮其 {h.zones.length} 个汇水片区及 {fmt(h.lines.length, 0)} 段上游主干管（≥600mm 污水/合流，按拓扑端点连贯）</div>
+        <div className='ck-sub'>关联泵站液位</div>
+        <div className='ck-scroll' style={{ maxHeight: 110 }}>
+          {(h.pumps || []).map(p => <div key={p.id} className='ck-f'><span>{p.name}</span><b>{fmt(p.level, 2)} / {fmt(p.limit, 1)} m · {ST_N[p.status] || p.status}</b></div>)}
+          {!h.pumps?.length && <div className='hud-empty'>暂无关联泵站</div>}
+        </div>
+        <div className='ck-sub'>排口</div>
+        <div className='ck-scroll' style={{ maxHeight: 110 }}>
+          {(h.outfalls || []).map(o => <div key={o.id} className='ck-f'><span>{o.code}</span><b>{OUT_N[o.kind] || o.kind}{o.dryFlow ? ' · 旱天出流' : ''} · {o.river || ''}</b></div>)}
+          {!h.outfalls?.length && <div className='hud-empty'>暂无排口</div>}
+        </div>
+        <div className='ck-sub'>重点排水户</div>
+        <div className='ck-scroll' style={{ maxHeight: 110 }}>
+          {(h.keyHouseholds || []).map(x => <div key={x.id} className='ck-f'><span>{x.name}</span><b>{x.industry} · {fmt(x.dailyFlow, 0)} m³/d · {x.risk || x.level}</b></div>)}
+          {!h.keyHouseholds?.length && <div className='hud-empty'>暂无重点排水户</div>}
+        </div>
       </>}
       <div className='ck-acts'><button className='hud-btn sm' onClick={() => onEnter(d)}><Icon n='layers' s={13} />进入厂级孪生</button></div>
     </DP>
