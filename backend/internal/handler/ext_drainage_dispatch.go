@@ -795,3 +795,284 @@ func (h *H) drDispatchTopology(c *gin.Context) {
 		Stats:      dispTopoStats{Nodes: len(nodes), Edges: len(edges), Verified: verified, Unlinked: len(unl), RainOutfallNoEdge: rainNoEdge},
 	})
 }
+
+// ---------------- 3. balance：全链水量平衡（D04）+ COD/氨氮通量沿程剖面（D05）----------------
+
+const (
+	dispBalHours      = 24    // 平衡窗口（小时）
+	dispPlantOutRatio = 0.985 // 出厂水量 / 进厂水量（污泥带水与损耗，演示口径）
+	dispCSOConcRatio  = 0.3   // 溢流水浓度 / 进厂浓度（雨水稀释，演示口径）
+)
+
+type dispFlux struct {
+	Conc float64 `json:"conc"` // mg/L
+	Flux float64 `json:"flux"` // kg
+	Est  bool    `json:"est"`
+}
+
+type dispProfRow struct {
+	Stage  string   `json:"stage"`
+	Label  string   `json:"label"`
+	Volume float64  `json:"volume"` // 万m³
+	COD    dispFlux `json:"cod"`
+	NH3    dispFlux `json:"nh3"`
+}
+
+type dispSankeyNode struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Stage   string  `json:"stage"`
+	PlantID uint    `json:"plantId,omitempty"`
+	Value   float64 `json:"value"`
+	Est     bool    `json:"est"`
+	Caliber string  `json:"caliber,omitempty"`
+}
+
+type dispSankeyLink struct {
+	Source string  `json:"source"`
+	Target string  `json:"target"`
+	Value  float64 `json:"value"`
+	Est    bool    `json:"est"`
+}
+
+type dispClosure struct {
+	In       float64 `json:"in"`
+	Out      float64 `json:"out"`
+	Diff     float64 `json:"diff"`
+	DiffRate float64 `json:"diffRate"`
+	Caliber  string  `json:"caliber"`
+	Note     string  `json:"note"`
+}
+
+type dispBalPlant struct {
+	ID          uint          `json:"id"`
+	Name        string        `json:"name"`
+	Rain24h     float64       `json:"rain24h"`
+	ZoneIn      float64       `json:"zoneIn"`
+	Lift        float64       `json:"lift"`
+	PlantIn     float64       `json:"plantIn"`
+	CSO         float64       `json:"cso"`
+	Storage     float64       `json:"storage"`
+	Out         float64       `json:"out"`
+	ClosureDiff float64       `json:"closureDiff"`
+	ClosureRate float64       `json:"closureRate"`
+	Profile     []dispProfRow `json:"profile"`
+}
+
+// dispBalanceSplit 纯函数：片区入流 zoneIn 按"进厂实测优先"拆成 泵站提升 / 重力直入 / 调蓄 / 溢流（均为万m³）。
+// 进厂量取 min(入流, 实测进厂)；提升量不超过提升能力；超出进厂的部分先进调蓄（不超过可用容积），再溢流。
+func dispBalanceSplit(zoneIn, plantIn, liftCap, storAvail float64) (lift, gravity, stor, cso float64) {
+	toPlant := math.Max(0, math.Min(zoneIn, plantIn))
+	lift = math.Min(math.Max(0, liftCap), toPlant)
+	gravity = toPlant - lift
+	rem := math.Max(0, zoneIn-toPlant)
+	stor = math.Min(rem, math.Max(0, storAvail))
+	cso = rem - stor
+	return
+}
+
+// dispWeighted 以 q 为权重对同一时刻的浓度求加权平均；没有可匹配的点返回 false。
+func dispWeighted(conc, q map[int64]float64) (float64, bool) {
+	var s, w float64
+	for ts, qv := range q {
+		if c, ok := conc[ts]; ok && qv > 0 {
+			s += c * qv
+			w += qv
+		}
+	}
+	if w == 0 {
+		return 0, false
+	}
+	return s / w, true
+}
+
+// dispMkFlux 浓度 mg/L × 水量 万m³ → 通量 kg（1 mg/L × 1 万m³ = 10 kg）。
+func dispMkFlux(conc, vol float64, est bool) dispFlux {
+	return dispFlux{Conc: dispR2(conc), Flux: dispR2(conc * vol * 10), Est: est}
+}
+
+// drDispatchBalance GET /drainage/dispatch/balance
+func (h *H) drDispatchBalance(c *gin.Context) {
+	ids := mw.Get(c).PlantIDs
+	now := time.Now()
+	from := now.Add(-dispBalHours * time.Hour)
+
+	var plants []model.Plant
+	h.DB.Where("id IN ?", ids).Order("id").Find(&plants)
+	var zones []model.DrainZone
+	h.DB.Where("plant_id IN ?", ids).Find(&zones)
+	area := map[uint]float64{}
+	for _, z := range zones {
+		area[z.PlantID] += z.AreaKm2
+	}
+
+	var stations []model.PumpStation
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&stations)
+	lvPts := h.dispLevelPoints(ids)
+	liftCap := map[uint]float64{}   // 万m³/d
+	storAvail := map[uint]float64{} // 万m³
+	for _, s := range stations {
+		switch {
+		case s.Kind == "storage":
+			lv, _, _, _, _ := dispStationLevel(s, lvPts)
+			storAvail[s.PlantID] += s.Capacity * (1 - dispClamp(lv/dispLevelAlert, 0, 1)) / 1e4
+		case (s.Kind == "sewage" || s.Kind == "integrated") && s.Status == "running":
+			liftCap[s.PlantID] += s.Capacity * dispBalHours / 1e4
+		}
+	}
+
+	codes := []string{"inflow", "cod_in", "nh3_in", "cod_out", "nh3_out"}
+	var pts []model.MetricPoint
+	h.DB.Where("plant_id IN ? AND code IN ? AND ts > ? AND ts <= ?", ids, codes, from, now).Find(&pts)
+	ser := map[uint]map[string]map[int64]float64{}
+	for _, p := range pts {
+		if ser[p.PlantID] == nil {
+			ser[p.PlantID] = map[string]map[int64]float64{}
+		}
+		if ser[p.PlantID][p.Code] == nil {
+			ser[p.PlantID][p.Code] = map[int64]float64{}
+		}
+		ser[p.PlantID][p.Code][p.TS.Unix()] = p.Value
+	}
+
+	stages := []struct{ Key, Label string }{
+		{"zone", "片区入流"}, {"lift", "泵站提升"}, {"plant_in", "进厂"}, {"plant_out", "出厂"}, {"river", "排河"},
+	}
+	var totVol, totCOD, totNH3 [5]float64
+	var totEst [5]bool
+
+	sNodes := []dispSankeyNode{}
+	sLinks := []dispSankeyLink{}
+	addNode := func(id, name, stage string, pid uint, v float64, est bool) {
+		if dispR2(v) > 0 {
+			sNodes = append(sNodes, dispSankeyNode{ID: id, Name: name, Stage: stage, PlantID: pid, Value: dispR2(v), Est: est})
+		}
+	}
+	addLink := func(src, tgt string, v float64) {
+		if dispR2(v) > 0 {
+			sLinks = append(sLinks, dispSankeyLink{Source: src, Target: tgt, Value: dispR2(v), Est: true})
+		}
+	}
+
+	out := []dispBalPlant{}
+	var sumIn, sumOut, sumRiver float64
+	for _, p := range plants {
+		sr := ser[p.ID]
+		qm := sr["inflow"]
+		plantIn := 0.0
+		vals := make([]float64, 0, len(qm))
+		for _, v := range qm {
+			plantIn += v
+			vals = append(vals, v)
+		}
+		plantIn /= 1e4
+		// 旱天基流：窗口内小时进水量 P25 × 24 h（有降雨时 P25 仍接近旱天水平）
+		dry := 0.0
+		if len(vals) > 0 {
+			sort.Float64s(vals)
+			dry = vals[len(vals)/4] * dispBalHours / 1e4
+		}
+		_, hr, _ := h.drRainHourly([]uint{p.ID}, dispBalHours)
+		rain24 := 0.0
+		for _, v := range hr {
+			rain24 += v
+		}
+		// 降雨径流：mm × km² × 1000 m³ × 径流系数 → 万m³
+		runoff := rain24 * area[p.ID] * 1000 * dispRunoffCoef / 1e4
+		zoneIn := dry + runoff
+		lift, gravity, stor, cso := dispBalanceSplit(zoneIn, plantIn, liftCap[p.ID], storAvail[p.ID])
+		_ = gravity
+		plantOut := plantIn * dispPlantOutRatio
+		river := plantOut + cso
+
+		codIn, okIn := dispWeighted(sr["cod_in"], qm)
+		nhIn, _ := dispWeighted(sr["nh3_in"], qm)
+		codOut, _ := dispWeighted(sr["cod_out"], qm)
+		nhOut, _ := dispWeighted(sr["nh3_out"], qm)
+		riverCOD, riverNH := 0.0, 0.0
+		if river > 0 {
+			riverCOD = (plantOut*codOut + cso*codIn*dispCSOConcRatio) / river
+			riverNH = (plantOut*nhOut + cso*nhIn*dispCSOConcRatio) / river
+		}
+
+		vols := [5]float64{zoneIn, lift, plantIn, plantOut, river}
+		codC := [5]float64{codIn, codIn, codIn, codOut, riverCOD}
+		nhC := [5]float64{nhIn, nhIn, nhIn, nhOut, riverNH}
+		ests := [5]bool{true, true, !okIn, true, true}
+		prof := make([]dispProfRow, 0, 5)
+		for i, st := range stages {
+			row := dispProfRow{Stage: st.Key, Label: st.Label, Volume: dispR2(vols[i]),
+				COD: dispMkFlux(codC[i], vols[i], ests[i]), NH3: dispMkFlux(nhC[i], vols[i], ests[i])}
+			prof = append(prof, row)
+			totVol[i] += vols[i]
+			totCOD[i] += codC[i] * vols[i] * 10
+			totNH3[i] += nhC[i] * vols[i] * 10
+			totEst[i] = totEst[i] || ests[i]
+		}
+
+		outSum := plantIn + stor + cso
+		diff := zoneIn - outSum
+		rate := 0.0
+		if zoneIn > 0 {
+			rate = diff / zoneIn * 100
+		}
+		sumIn += zoneIn
+		sumOut += outSum
+		sumRiver += river
+		out = append(out, dispBalPlant{ID: p.ID, Name: p.ShortName, Rain24h: dispR2(rain24), ZoneIn: dispR2(zoneIn), Lift: dispR2(lift),
+			PlantIn: dispR2(plantIn), CSO: dispR2(cso), Storage: dispR2(stor), Out: dispR2(plantOut),
+			ClosureDiff: dispR2(diff), ClosureRate: dispR2(rate), Profile: prof})
+
+		// sankey：片区 → (提升 | 重力直入 | 调蓄 | 溢流)；提升/重力 → 进厂 → 出厂 → 排河；溢流 → 排河
+		zid, lid, pid := dispNodeID("zone", p.ID), dispNodeID("lift", p.ID), dispNodeID("plant", p.ID)
+		sid, cid, oid := dispNodeID("storage", p.ID), dispNodeID("cso", p.ID), dispNodeID("out", p.ID)
+		addNode(zid, p.ShortName+"片区", "zone", p.ID, zoneIn, true)
+		addNode(lid, p.ShortName+"提升泵站", "lift", p.ID, lift, true)
+		addNode(pid, p.ShortName+"进厂", "plant", p.ID, plantIn, false)
+		addNode(sid, p.ShortName+"调蓄", "storage", p.ID, stor, true)
+		addNode(cid, p.ShortName+"溢流(CSO)", "cso", p.ID, cso, true)
+		addNode(oid, p.ShortName+"出厂", "out", p.ID, plantOut, true)
+		addLink(zid, lid, lift)
+		addLink(lid, pid, lift)
+		addLink(zid, pid, gravity)
+		addLink(zid, sid, stor)
+		addLink(zid, cid, cso)
+		addLink(pid, oid, plantOut)
+		addLink(oid, "river", plantOut)
+		addLink(cid, "river", cso)
+	}
+	addNode("river", "排河", "river", 0, sumRiver, true)
+
+	profile := make([]dispProfRow, 0, 5)
+	for i, st := range stages {
+		row := dispProfRow{Stage: st.Key, Label: st.Label, Volume: dispR2(totVol[i])}
+		if totVol[i] > 0 {
+			row.COD = dispFlux{Conc: dispR2(totCOD[i] / totVol[i] / 10), Flux: dispR2(totCOD[i]), Est: totEst[i]}
+			row.NH3 = dispFlux{Conc: dispR2(totNH3[i] / totVol[i] / 10), Flux: dispR2(totNH3[i]), Est: totEst[i]}
+		} else {
+			row.COD, row.NH3 = dispFlux{Est: true}, dispFlux{Est: true}
+		}
+		profile = append(profile, row)
+	}
+
+	diff := sumIn - sumOut
+	rate := 0.0
+	if sumIn > 0 {
+		rate = diff / sumIn * 100
+	}
+	closure := dispClosure{In: dispR2(sumIn), Out: dispR2(sumOut), Diff: dispR2(diff), DiffRate: dispR2(rate), Caliber: dispCaliber,
+		Note: "入=估算片区入流；出=实测进厂+调蓄+溢流；进厂实测大于估算入流时闭合差为负，说明简化水量模型低估入流，不是漏水量"}
+
+	resp.OK(c, gin.H{
+		"note": fmt.Sprintf("水量平衡口径（近 %d h，万m³）：片区入流=旱天基流（窗口内小时进厂水量 P25×24 h）+降雨径流（雨量站近 %d h 累计 mm×片区面积×径流系数 %.2f）；", dispBalHours, dispBalHours, dispRunoffCoef) +
+			"进厂=inflow 指标实测累计；提升=min(运行中污水/一体化泵站能力×24 h, 进厂量)，其余为重力直入；进厂不足部分先进调蓄（按水位线性估算可用容积）再溢流；" +
+			"出厂=进厂×" + fmt.Sprintf("%.3f", dispPlantOutRatio) + "，排河=出厂+溢流；COD/氨氮通量=浓度×水量，溢流浓度按进厂浓度×" + fmt.Sprintf("%.1f", dispCSOConcRatio) +
+			"，浓度按进厂水量加权；标 est 的均为估算（" + dispCaliber + "）；管网沿程浓度衰减未建模，片区/提升段浓度取进厂值",
+		"asOf":    now,
+		"window":  gin.H{"hours": dispBalHours, "from": from, "to": now, "unit": "万m³"},
+		"sankey":  gin.H{"nodes": sNodes, "links": sLinks},
+		"closure": closure,
+		"plants":  out,
+		"profile": profile,
+	})
+}

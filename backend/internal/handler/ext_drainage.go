@@ -56,6 +56,7 @@ func init() {
 		g.POST("/flood/launches", mw.RequirePerm(h.DB, "workorder.create"), h.drFloodLaunch)
 		g.GET("/dispatch/overview", h.drDispatchOverview)
 		g.GET("/dispatch/topology", h.drDispatchTopology)
+		g.GET("/dispatch/balance", h.drDispatchBalance)
 		g.GET("/dispatch/orders", h.drDispatchOrders)
 		g.POST("/dispatch/orders", mw.RequirePerm(h.DB, "workorder.create"), h.drDispatchCreate)
 		g.PATCH("/dispatch/orders/:id", h.drDispatchUpdate)
