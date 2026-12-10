@@ -1,15 +1,22 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -199,6 +206,86 @@ func TestDrParsePlanAndDeviation(t *testing.T) {
 	}
 }
 
+func TestDrDispatchSeedIdempotentAndLinks(t *testing.T) {
+	db := drSimDB(t)
+	db.Create(&model.Plant{OrgID: 1, Name: "平江水质净化厂", ShortName: "平江厂", Capacity: 10})
+	db.Create(&model.Plant{OrgID: 2, Name: "阳澄水质净化厂", ShortName: "阳澄厂", Capacity: 8})
+	db.Create(&model.DrainZone{PlantID: 1, Code: "Z1", Name: "东片区", AreaKm2: 5})
+	db.Create(&model.DrainZone{PlantID: 1, Code: "Z2", Name: "西片区", AreaKm2: 12})
+	db.Create(&model.Household{PlantID: 1, ZoneID: 2, Code: "HH1", Name: "实验学校", Industry: "学校"})
+	db.Create(&model.Outfall{PlantID: 1, ZoneID: 1, Code: "CSO1", Kind: "cso", Diameter: 800, DryFlow: true})
+	db.Create(&model.PumpStation{PlantID: 1, ZoneID: 1, Code: "ST1", Name: "东调蓄池", Kind: "storage", Capacity: 8000, Level: 2})
+	db.Create(&model.Manhole{PlantID: 1, Code: "M1", Kind: "WS"})
+	db.Create(&model.Manhole{PlantID: 1, Code: "M2", Kind: "WS"})
+	db.Create(&model.PipeSegment{PlantID: 1, Code: "S1", Kind: "WS", UpID: 1, DownID: 2, Diameter: 800})
+	kept := DrDispatchOrder{Code: "DD-KEEP", PlantID: 1, TargetType: "plant", TargetID: 1, TargetName: "平江厂", Command: "保持", Status: "done", Issuer: "原种子"}
+	db.Create(&kept)
+
+	h := &H{DB: db}
+	drDispatchSimMigrate(h)
+	drDispatchSimMigrate(h)
+
+	var links, curves, pri, hist, keptN int64
+	db.Model(&DrPlantLink{}).Count(&links)
+	db.Model(&DrStorageCurve{}).Count(&curves)
+	db.Model(&DrOverflowPriority{}).Count(&pri)
+	db.Model(&DrDispatchOrder{}).Where("code LIKE ?", "DDH%").Count(&hist)
+	db.Model(&DrDispatchOrder{}).Where("code = ?", "DD-KEEP").Count(&keptN)
+	if links != 0 {
+		t.Fatalf("同厂管段不应生成互联，得到 %d", links)
+	}
+	if curves != 7 {
+		t.Fatalf("一座调蓄池应有 7 档曲线，得到 %d", curves)
+	}
+	if pri != 3 {
+		t.Fatalf("2 个片区 + 1 个 CSO 应有 3 行优先级，得到 %d", pri)
+	}
+	if hist != 30 || keptN != 1 {
+		t.Fatalf("应补 30 条且保留原指令，历史 %d 保留 %d", hist, keptN)
+	}
+	var school DrOverflowPriority
+	db.Where("object_type = ? AND object_id = ?", "zone", 2).First(&school)
+	if !strings.Contains(school.PeriodRule, "学校假期") || school.Level != "一般" {
+		t.Fatalf("学校片区规则不符：%+v", school)
+	}
+	var small DrOverflowPriority
+	db.Where("object_type = ? AND object_id = ?", "zone", 1).First(&small)
+	if small.Level != "次要" {
+		t.Fatalf("较小片区应为次要，得到 %s", small.Level)
+	}
+	var cso DrOverflowPriority
+	db.Where("object_type = ?", "cso").First(&cso)
+	if cso.Level != "重点" {
+		t.Fatalf("晴天有水的 CSO 应为重点，得到 %s", cso.Level)
+	}
+	var curve DrStorageCurve
+	db.Where("pool_id = ?", 1).Order("level desc").First(&curve)
+	if curve.Volume != 8000 || curve.Remark != drSimCaliber || curve.Level != 4.5 {
+		t.Fatalf("满池库容应等于有效容积：%+v", curve)
+	}
+	var statuses []string
+	db.Model(&DrDispatchOrder{}).Where("code LIKE ?", "DDH%").Distinct("status").Pluck("status", &statuses)
+	got := map[string]bool{}
+	for _, s := range statuses {
+		got[s] = true
+	}
+	for _, s := range []string{"draft", "issued", "executing", "done", "rejected"} {
+		if !got[s] {
+			t.Fatalf("历史指令缺状态 %s：%v", s, statuses)
+		}
+	}
+	var plantIDs []uint
+	db.Model(&DrDispatchOrder{}).Where("code LIKE ?", "DDH%").Distinct("plant_id").Pluck("plant_id", &plantIDs)
+	if len(plantIDs) != 2 {
+		t.Fatalf("两座厂都应出现在历史指令里，得到 %v", plantIDs)
+	}
+	var old DrDispatchOrder
+	db.Where("code = ?", "DDH01").First(&old)
+	if time.Since(old.CreatedAt) < 20*24*time.Hour {
+		t.Fatalf("DDH01 应落在约 29 天前，实际 %s", old.CreatedAt)
+	}
+}
+
 func TestDrPlantLinkSeedFromCrossSegment(t *testing.T) {
 	db := drSimDB(t)
 	db.Create(&model.Plant{OrgID: 11, Name: "甲厂", ShortName: "甲", Capacity: 5})
@@ -216,5 +303,97 @@ func TestDrPlantLinkSeedFromCrossSegment(t *testing.T) {
 	}
 	if math.Abs(rows[0].Capacity-drLinkCapacityM3h(1000)) > 1e-6 || !strings.Contains(rows[0].Source, "pipe_segments") {
 		t.Fatalf("能力或来源不符：%+v", rows[0])
+	}
+}
+
+func drSimScope(c *gin.Context, ids []uint) {
+	c.Set("sw.scope", &mw.Scope{PlantIDs: ids})
+}
+
+func TestDrDispatchSimulateReadonlyAndEffectScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := drSimDB(t)
+	db.Create(&model.Plant{OrgID: 21, Name: "平江水质净化厂", ShortName: "平江厂", Capacity: 10})
+	db.Create(&model.Plant{OrgID: 22, Name: "阳澄水质净化厂", ShortName: "阳澄厂", Capacity: 8})
+	db.Create(&model.DrainZone{PlantID: 1, Code: "Z1", Name: "东片区", AreaKm2: 10})
+	db.Create(&model.PumpStation{PlantID: 1, ZoneID: 1, Code: "P1", Name: "东污水泵站", Kind: "sewage", Capacity: 3000, Level: 2, PumpCount: 3})
+	h := &H{DB: db}
+	drDispatchSimMigrate(h)
+	var before int64
+	db.Model(&DrDispatchOrder{}).Count(&before)
+
+	r := gin.New()
+	r.POST("/simulate", func(c *gin.Context) {
+		drSimScope(c, []uint{1})
+		h.drDispatchSimulate(c)
+	})
+	r.GET("/orders/:id/effect", func(c *gin.Context) {
+		drSimScope(c, []uint{1})
+		h.drDispatchEffect(c)
+	})
+	body := []byte(`{"actions":[{"targetType":"pump","targetId":1,"action":"减泵","params":{"reducePct":80}}]}`)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/simulate", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("simulate %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Code int       `json:"code"`
+		Data drSimResp `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Code != 0 || !strings.Contains(out.Data.Note, drSimCaliber) || !strings.Contains(out.Data.Note, "X25") {
+		t.Fatalf("返回缺少 note 或口径：%s", w.Body.String())
+	}
+	if out.Data.Baseline.Label != "不调度" || out.Data.Draft.Label != "草稿方案" {
+		t.Fatalf("对比标签不符：%s / %s", out.Data.Baseline.Label, out.Data.Draft.Label)
+	}
+	if !(out.Data.Draft.PumpEnergyKwh < out.Data.Baseline.PumpEnergyKwh) || !(out.Data.Draft.OverflowVolume > out.Data.Baseline.OverflowVolume) {
+		t.Fatalf("减泵后电耗应下降、溢流应上升：base %+v draft %+v", out.Data.Baseline, out.Data.Draft)
+	}
+	if len(out.Data.Applied) != 1 || !strings.Contains(out.Data.Applied[0].Detail, "X23") {
+		t.Fatalf("未体现串联同开：%+v", out.Data.Applied)
+	}
+	var after int64
+	db.Model(&DrDispatchOrder{}).Count(&after)
+	var curveN int64
+	db.Model(&DrStorageCurve{}).Count(&curveN)
+	if after != before || curveN != 0 {
+		t.Fatalf("simulate 不应写库，指令 %d→%d，曲线 %d", before, after, curveN)
+	}
+
+	var mine, other DrDispatchOrder
+	db.Where("plant_id = ? AND code LIKE ?", 1, "DDH%").Order("id").First(&mine)
+	db.Where("plant_id = ? AND code LIKE ?", 2, "DDH%").Order("id").First(&other)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/orders/99/effect", nil))
+	if w.Code != 404 {
+		t.Fatalf("不存在的指令应 404，得到 %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/orders/%d/effect", other.ID), nil))
+	if w.Code != 404 {
+		t.Fatalf("他厂指令应 404，得到 %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/orders/%d/effect", mine.ID), nil))
+	if w.Code != 200 {
+		t.Fatalf("本厂指令 effect %d %s", w.Code, w.Body.String())
+	}
+	var eff struct {
+		Data drEffResp `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &eff); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(eff.Data.Note, drSimCaliber) || len(eff.Data.Before.Series) != 6 || len(eff.Data.After.Series) != 6 {
+		t.Fatalf("效果窗口应为前后各 6 小时：%s", w.Body.String())
+	}
+	if eff.Data.Order.PlantID != 1 {
+		t.Fatalf("返回了别的厂：%+v", eff.Data.Order)
 	}
 }

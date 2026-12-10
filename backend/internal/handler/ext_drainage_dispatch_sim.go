@@ -152,6 +152,7 @@ func drDispatchSimMigrate(h *H) {
 	drSeedOverflowPriority(h)
 	drSeedPlantLinks(h)
 	drSeedStorageCurves(h)
+	drSeedDispatchHistory(h)
 }
 
 // ---------- 种子 ----------
@@ -408,7 +409,80 @@ func drStricterPriority(a, b string) string {
 	return b
 }
 
-// drSeedDispatchHistory 补---
+// drSeedDispatchHistory 补 30 天历史指令，不删除已有的 16 条。
+// 编码 DDH01–DDH30，按编码逐条幂等。状态在 draft / issued / executing / done / rejected 间轮转，
+// 厂站按 id 轮转（演示库 8 座都会覆盖）。目标在污水泵站、调蓄池、厂之间轮转，
+// 指令原文带可解析的计划值（液位、库容、削减比例），执行前后由 effect 按 CreatedAt 现算。
+func drSeedDispatchHistory(h *H) {
+	var plants []model.Plant
+	if err := h.DB.Order("id").Find(&plants).Error; err != nil || len(plants) == 0 {
+		return
+	}
+	statuses := []string{"draft", "issued", "executing", "done", "rejected"}
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Now().In(loc)
+	inserted := 0
+	for i := 0; i < drSimHistDays; i++ {
+		code := fmt.Sprintf("%s%02d", drSimHistPrefix, i+1)
+		var n int64
+		if err := h.DB.Model(&DrDispatchOrder{}).Where("code = ?", code).Count(&n).Error; err != nil {
+			log.Printf("[drainage] dispatch history %s: %v", code, err)
+			return
+		}
+		if n > 0 {
+			continue
+		}
+		p := plants[i%len(plants)]
+		typ, id, name, cmd := drHistTarget(h, p, i)
+		when := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, loc).AddDate(0, 0, -(drSimHistDays - 1 - i))
+		o := DrDispatchOrder{
+			Code: code, PlantID: p.ID, TargetType: typ, TargetID: id, TargetName: name,
+			Command: cmd, Reason: "历史调度补数，供执行偏差与前后效果演示（" + drSimCaliber + "）",
+			Issuer: "集团调度中心", Status: statuses[i%len(statuses)], FromAI: i%4 == 0,
+		}
+		o.CreatedAt = when
+		if err := h.DB.Create(&o).Error; err != nil {
+			log.Printf("[drainage] dispatch history %s: %v", code, err)
+			continue
+		}
+		inserted++
+	}
+	if inserted > 0 {
+		log.Printf("[drainage] dispatch history: inserted %d orders over %d days", inserted, drSimHistDays)
+	}
+}
+
+func drHistTarget(h *H, p model.Plant, i int) (typ string, id uint, name, cmd string) {
+	switch i % 3 {
+	case 0:
+		var s model.PumpStation
+		h.DB.Where("plant_id = ? AND kind IN ?", p.ID, []string{"sewage", "integrated"}).Order("id").Limit(1).Find(&s)
+		if s.ID > 0 {
+			cmd = "前池液位降至 1.5m 运行"
+			if i%6 == 3 {
+				cmd = "减泵 20%，前池液位上限放宽至 3.5m"
+			}
+			return "pump", s.ID, s.Name, cmd
+		}
+	case 1:
+		var s model.PumpStation
+		h.DB.Where("plant_id = ? AND kind = ?", p.ID, "storage").Order("id").Limit(1).Find(&s)
+		if s.ID > 0 {
+			cmd = "雨前放空至 20% 库容"
+			if i%6 == 4 {
+				cmd = "调蓄纳蓄至 70% 库容"
+			}
+			return "storage", s.ID, s.Name, cmd
+		}
+	}
+	name = p.ShortName
+	if name == "" {
+		name = p.Name
+	}
+	return "plant", p.ID, name, "进水削减 15%（分流）"
+}
+
+// ---------- 水量模型 ----------
 
 type drSimPlant struct {
 	ID   uint
@@ -1578,6 +1652,3 @@ func (h *H) drDispatchEffect(c *gin.Context) {
 		Before: bw, After: aw,
 	})
 }
-
-// 中间提交引用尚未在本提交使用的常量，避免未使用声明。最终提交没有这段。
-var _ = []any{drSimRunoff, drSimDryFactor, drSimEta, drSimLevelAlarm, drSimHours, drSimHistDays, drSimHistPrefix}
