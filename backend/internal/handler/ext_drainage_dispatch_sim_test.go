@@ -85,6 +85,82 @@ func TestDrStorageCurveAndPriorityRules(t *testing.T) {
 	}
 }
 
+func TestDrSimOverflowCountsAndPumpCut(t *testing.T) {
+	plant := []drSimPlant{{ID: 1, Name: "平江厂", CapH: 1e9}}
+	rain := []float64{10, 10, 10, 10, 10, 10}
+	zone := func(prio string, inter bool) drSimZone {
+		return drSimZone{ID: 1, PlantID: 1, AreaKm2: 1, Priority: prio, Intermittent: inter}
+	}
+	start := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	key := drSimCompute(plant, []drSimZone{zone("重点", false)}, rain, nil, start)
+	minor := drSimCompute(plant, []drSimZone{zone("次要", true)}, rain, nil, start)
+	wantVol := 10 * 1 * drSimRunoff * 1000 * 6
+	if math.Abs(key.OverflowVolume-wantVol) > 1e-6 || math.Abs(minor.OverflowVolume-wantVol) > 1e-6 {
+		t.Fatalf("溢流量 重点 %v 次要 %v，期望 %v", key.OverflowVolume, minor.OverflowVolume, wantVol)
+	}
+	if key.OverflowCount != 1 || minor.OverflowCount != 1 {
+		t.Fatalf("连续 6 小时应各计 1 次，重点 %d 次要 %d", key.OverflowCount, minor.OverflowCount)
+	}
+	if key.KeyOverflowHours != 6 || minor.KeyOverflowHours != 0 {
+		t.Fatalf("重点小时 %d，次要不应计入重点小时 %d", key.KeyOverflowHours, minor.KeyOverflowHours)
+	}
+	alt := []float64{10, 0, 10, 0, 10, 0}
+	key = drSimCompute(plant, []drSimZone{zone("重点", false)}, alt, nil, start)
+	minor = drSimCompute(plant, []drSimZone{zone("次要", true)}, alt, nil, start)
+	if key.OverflowCount != 3 || minor.OverflowCount != 0 {
+		t.Fatalf("间歇：重点应计 3 次、次要计 0 次，得到 %d / %d", key.OverflowCount, minor.OverflowCount)
+	}
+	if minor.OverflowVolume <= 0 {
+		t.Fatal("次要区间歇溢流仍应累计溢流量")
+	}
+
+	z := drSimZone{ID: 2, PlantID: 1, Dry: 100, Pumps: []drSimPump{{ID: 9, Kind: "sewage", Capacity: 100, KwhPerM3: 0.1}}}
+	base := drSimCompute(plant, []drSimZone{z}, make([]float64, 6), nil, start)
+	cut := z
+	cut.Pumps = []drSimPump{{ID: 9, Kind: "sewage", Capacity: 100, KwhPerM3: 0.1, Reduce: 50}}
+	draft := drSimCompute(plant, []drSimZone{cut}, make([]float64, 6), nil, start)
+	if base.OverflowVolume != 0 || draft.OverflowVolume <= 0 {
+		t.Fatalf("减泵应产生溢流，不调度 %v 草稿 %v", base.OverflowVolume, draft.OverflowVolume)
+	}
+	if !(draft.PumpEnergyKwh < base.PumpEnergyKwh) || math.Abs(base.PumpEnergyKwh-60) > 1e-6 {
+		t.Fatalf("电耗 不调度 %v 草稿 %v，期望不调度 60", base.PumpEnergyKwh, draft.PumpEnergyKwh)
+	}
+}
+
+func TestDrApplySeriesAndMissingLink(t *testing.T) {
+	zones := []drSimZone{{
+		ID: 1, PlantID: 1,
+		Pumps: []drSimPump{
+			{ID: 1, Kind: "sewage", Capacity: 100, Level: 3},
+			{ID: 2, Kind: "sewage", Capacity: 80, Level: 2},
+			{ID: 3, Kind: "rain", Capacity: 50, Level: 1},
+		},
+		Pools: []drSimPool{{ID: 8, Capacity: 1000, Stored: 400, Level: 2}},
+	}}
+	applied, warns, diverts := drApplySimActions(zones, nil, []drSimActionIn{
+		{TargetType: "pump", TargetID: 1, Action: "减泵", Params: drSimParams{ReducePct: 20}},
+		{TargetType: "plant", TargetID: 1, Action: "分流", Params: drSimParams{DivertPct: 15, ToPlantID: 2}},
+	})
+	if zones[0].Pumps[0].Reduce != 20 || zones[0].Pumps[1].Reduce != 20 {
+		t.Fatalf("串联泵站应同步减泵，得到 %v %v", zones[0].Pumps[0].Reduce, zones[0].Pumps[1].Reduce)
+	}
+	if zones[0].Pumps[2].Reduce != 0 {
+		t.Fatal("雨水泵站不应被污水串联带上")
+	}
+	if len(diverts) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "X25") {
+		t.Fatalf("无互联边时分流不得落地：%v %v", warns, diverts)
+	}
+	if len(applied) != 1 || !strings.Contains(applied[0].Detail, "X23") {
+		t.Fatalf("应记录串联同开：%+v", applied)
+	}
+	_, _, diverts = drApplySimActions(zones, []drSimLink{{From: 1, To: 2, Capacity: 50}}, []drSimActionIn{
+		{TargetType: "plant", TargetID: 1, Action: "分流", Params: drSimParams{DivertPct: 15, ToPlantID: 2}},
+	})
+	if len(diverts) != 1 || diverts[0].Cap != 50 {
+		t.Fatalf("有台账边时应落地分流：%+v", diverts)
+	}
+}
+
 func TestDrPlantLinkSeedFromCrossSegment(t *testing.T) {
 	db := drSimDB(t)
 	db.Create(&model.Plant{OrgID: 11, Name: "甲厂", ShortName: "甲", Capacity: 5})

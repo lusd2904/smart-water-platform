@@ -85,7 +85,11 @@ import (
 	"strings"
 	"time"
 
+	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
+	"swplatform/pkg/resp"
+
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -403,7 +407,856 @@ func drStricterPriority(a, b string) string {
 	return b
 }
 
-// drSeedDispatchHistory 补
+// drSeedDispatchHistory 补---
+
+type drSimPlant struct {
+	ID   uint
+	Name string
+	CapH float64
+}
+
+type drSimPump struct {
+	ID       uint
+	Kind     string
+	Name     string
+	Capacity float64
+	Level    float64
+	KwhPerM3 float64
+	Reduce   float64 // 0–100，已按 X23 摊到串联泵站
+}
+
+type drSimPool struct {
+	ID       uint
+	Capacity float64
+	Stored   float64
+	Level    float64
+}
+
+type drSimCSO struct {
+	ID       uint
+	Diameter int
+	Priority string
+}
+
+type drSimZone struct {
+	ID           uint
+	PlantID      uint
+	Name         string
+	AreaKm2      float64
+	Priority     string
+	Intermittent bool
+	Dry          float64
+	StorageAvail float64
+	Pumps        []drSimPump
+	Pools        []drSimPool
+	CSOs         []drSimCSO
+}
+
+type drSimLink struct {
+	From, To uint
+	Capacity float64
+}
+
+type drSimStation struct {
+	ID      uint
+	PlantID uint
+	Kind    string
+	Name    string
+}
+
+type drSimWorld struct {
+	Plants   []drSimPlant
+	Zones    []drSimZone
+	Links    []drSimLink
+	Stations map[uint]drSimStation
+	PlantSet map[uint]bool
+}
+
+type drSimActionIn struct {
+	TargetType string      `json:"targetType"`
+	TargetID   uint        `json:"targetId"`
+	Action     string      `json:"action"`
+	Params     drSimParams `json:"params"`
+}
+
+type drSimParams struct {
+	ReducePct    float64 `json:"reducePct"`
+	DivertPct    float64 `json:"divertPct"`
+	ToPlantID    uint    `json:"toPlantId"`
+	TargetLevelM float64 `json:"targetLevelM"`
+	ReleasePct   float64 `json:"releasePct"`
+}
+
+type drSimDivert struct {
+	From, To uint
+	Pct, Cap float64
+}
+
+type drSimApplied struct {
+	Action     string `json:"action"`
+	TargetType string `json:"targetType"`
+	TargetID   uint   `json:"targetId"`
+	Detail     string `json:"detail"`
+}
+
+type drSimPeak struct {
+	PlantID     uint    `json:"plantId"`
+	Name        string  `json:"name"`
+	PeakLoadPct float64 `json:"peakLoadPct"`
+	PeakHour    int     `json:"peakHour"`
+}
+
+type drSimHourPlant struct {
+	PlantID uint    `json:"plantId"`
+	Name    string  `json:"name"`
+	Inflow  float64 `json:"inflow"`
+	LoadPct float64 `json:"loadPct"`
+}
+
+type drSimHour struct {
+	Hour            int              `json:"hour"`
+	TS              time.Time        `json:"ts"`
+	RainMm          float64          `json:"rainMm"`
+	OverflowVolume  float64          `json:"overflowVolume"`
+	OverflowObjects int              `json:"overflowObjects"`
+	Plants          []drSimHourPlant `json:"plants"`
+}
+
+type drSimSide struct {
+	Label            string      `json:"label"`
+	OverflowCount    int         `json:"overflowCount"`
+	OverflowVolume   float64     `json:"overflowVolume"`
+	PumpEnergyKwh    float64     `json:"pumpEnergyKwh"`
+	KeyOverflowHours int         `json:"keyOverflowHours"`
+	PlantPeaks       []drSimPeak `json:"plantPeaks"`
+	Hourly           []drSimHour `json:"hourly"`
+}
+
+type drSimPeakDelta struct {
+	PlantID     uint    `json:"plantId"`
+	Name        string  `json:"name"`
+	PeakLoadPct float64 `json:"peakLoadPct"`
+}
+
+type drSimDelta struct {
+	OverflowCount  int              `json:"overflowCount"`
+	OverflowVolume float64          `json:"overflowVolume"`
+	PumpEnergyKwh  float64          `json:"pumpEnergyKwh"`
+	Peaks          []drSimPeakDelta `json:"peaks"`
+}
+
+type drSimRules struct {
+	X23 string `json:"x23"`
+	X24 string `json:"x24"`
+	X27 string `json:"x27"`
+}
+
+type drSimRain struct {
+	Hour int       `json:"hour"`
+	TS   time.Time `json:"ts"`
+	Mm   float64   `json:"mm"`
+}
+
+type drSimResp struct {
+	Note         string         `json:"note"`
+	Caliber      string         `json:"caliber"`
+	HorizonH     int            `json:"horizonH"`
+	RainForecast []drSimRain    `json:"rainForecast"`
+	Baseline     drSimSide      `json:"baseline"`
+	Draft        drSimSide      `json:"draft"`
+	Delta        drSimDelta     `json:"delta"`
+	Applied      []drSimApplied `json:"applied"`
+	Warnings     []string       `json:"warnings"`
+	Rules        drSimRules     `json:"rules"`
+	LinkCount    int            `json:"linkCount"`
+}
+
+func drSimRuleText() drSimRules {
+	return drSimRules{
+		X23: "同片区污水与一体化泵站视为串联，对其中任意一座减泵则全组同步减同样的比例（同开）；削减摊到整站能力上，不单停一台（均衡磨损）。雨水泵站不并入这条串联。",
+		X24: "重点区出现溢流就记为一次连续过程，不允许间歇豁免；次要区连续不足 2 小时只累计溢流量、不计次数。厂级另按上下级排量差（进入厂的提升量 − 小时处理能力）计溢流，这段不享受次要豁免。片区与 CSO 同时有等级时取更严的一档。",
+		X27: "初雨污染不单独建水质模型，溢流次数和溢流量已经覆盖。",
+	}
+}
+
+// drSimCompute 简化水量：降雨×面积×径流系数 + 旱天基流 − 调蓄消纳 − 提升能力。
+// 未来每个小时独立消纳，调蓄可用容积逐时扣减。厂级排量差在片区汇入之后、分流之后计算。
+// 调用方传入的 zones 不会被改掉。
+func drSimCompute(plants []drSimPlant, zones []drSimZone, rain []float64, diverts []drSimDivert, start time.Time) drSimSide {
+	zones = drCloneZones(zones)
+	acc := map[string]*drOvAcc{}
+	for i := range zones {
+		z := &zones[i]
+		if len(z.CSOs) == 0 {
+			acc["z"+fmt.Sprint(z.ID)] = &drOvAcc{intermittent: z.Intermittent, key: z.Priority == "重点"}
+			continue
+		}
+		for _, c := range z.CSOs {
+			prio := drStricterPriority(z.Priority, c.Priority)
+			acc["c"+fmt.Sprint(c.ID)] = &drOvAcc{intermittent: prio == "次要", key: prio == "重点"}
+		}
+	}
+	for _, p := range plants {
+		acc["p"+fmt.Sprint(p.ID)] = &drOvAcc{}
+	}
+	side := drSimSide{Hourly: make([]drSimHour, 0, len(rain)), PlantPeaks: []drSimPeak{}}
+	peakV := map[uint]float64{}
+	peakH := map[uint]int{}
+	for hi, mm := range rain {
+		inflowP := map[uint]float64{}
+		hit := map[string]float64{}
+		for zi := range zones {
+			z := &zones[zi]
+			inflow := mm*z.AreaKm2*drSimRunoff*1000 + z.Dry
+			lift, kwhNum := 0.0, 0.0
+			for _, p := range z.Pumps {
+				f := 1 - p.Reduce/100
+				if f < 0 {
+					f = 0
+				}
+				cap := p.Capacity * f
+				lift += cap
+				kwhNum += cap * p.KwhPerM3
+			}
+			kwhPer := 0.0
+			if lift > 0 {
+				kwhPer = kwhNum / lift
+			}
+			excess := inflow - lift
+			if excess < 0 {
+				excess = 0
+			}
+			take := excess
+			if take > z.StorageAvail {
+				take = z.StorageAvail
+			}
+			if take < 0 {
+				take = 0
+			}
+			z.StorageAvail -= take
+			ov := excess - take
+			pumped := inflow - take - ov
+			if pumped < 0 {
+				pumped = 0
+			}
+			side.PumpEnergyKwh += pumped * kwhPer
+			inflowP[z.PlantID] += pumped
+			if ov > 0 {
+				drSimSplitOverflow(z, ov, hit)
+			}
+		}
+		for _, d := range diverts {
+			if d.Pct <= 0 || d.Cap <= 0 {
+				continue
+			}
+			moved := inflowP[d.From] * d.Pct / 100
+			if moved > d.Cap {
+				moved = d.Cap
+			}
+			if moved < 0 {
+				moved = 0
+			}
+			inflowP[d.From] -= moved
+			inflowP[d.To] += moved
+		}
+		hourPlants := make([]drSimHourPlant, 0, len(plants))
+		hourVol := 0.0
+		for _, p := range plants {
+			in := inflowP[p.ID]
+			load := 0.0
+			if p.CapH > 0 {
+				load = in / p.CapH * 100
+				if in > p.CapH {
+					hit["p"+fmt.Sprint(p.ID)] += in - p.CapH
+				}
+			}
+			if _, ok := peakH[p.ID]; !ok || load > peakV[p.ID] {
+				peakV[p.ID] = load
+				peakH[p.ID] = hi + 1
+			}
+			hourPlants = append(hourPlants, drSimHourPlant{PlantID: p.ID, Name: p.Name, Inflow: in, LoadPct: load})
+		}
+		hourObj := 0
+		for k, a := range acc {
+			v := hit[k]
+			if v > 1e-6 {
+				a.overflow(v)
+				hourVol += v
+				hourObj++
+			} else {
+				a.dry()
+			}
+		}
+		side.Hourly = append(side.Hourly, drSimHour{
+			Hour: hi + 1, TS: start.Add(time.Duration(hi+1) * time.Hour), RainMm: mm,
+			OverflowVolume: hourVol, OverflowObjects: hourObj, Plants: hourPlants,
+		})
+	}
+	for _, a := range acc {
+		a.dry()
+		side.OverflowCount += a.count
+		side.OverflowVolume += a.vol
+		if a.key {
+			side.KeyOverflowHours += a.hours
+		}
+	}
+	for _, p := range plants {
+		h := peakH[p.ID]
+		if h == 0 {
+			h = 1
+		}
+		side.PlantPeaks = append(side.PlantPeaks, drSimPeak{PlantID: p.ID, Name: p.Name, PeakLoadPct: peakV[p.ID], PeakHour: h})
+	}
+	return side
+}
+
+type drOvAcc struct {
+	open, count, hours int
+	vol                float64
+	intermittent, key  bool
+}
+
+func (a *drOvAcc) overflow(v float64) {
+	a.open++
+	a.hours++
+	a.vol += v
+}
+
+func (a *drOvAcc) dry() {
+	if a.open == 0 {
+		return
+	}
+	if !(a.intermittent && a.open < 2) {
+		a.count++
+	}
+	a.open = 0
+}
+
+func drSimSplitOverflow(z *drSimZone, ov float64, hit map[string]float64) {
+	if len(z.CSOs) == 0 {
+		hit["z"+fmt.Sprint(z.ID)] += ov
+		return
+	}
+	sum := 0
+	for _, c := range z.CSOs {
+		if c.Diameter > 0 {
+			sum += c.Diameter
+		}
+	}
+	if sum <= 0 {
+		each := ov / float64(len(z.CSOs))
+		for _, c := range z.CSOs {
+			hit["c"+fmt.Sprint(c.ID)] += each
+		}
+		return
+	}
+	for _, c := range z.CSOs {
+		w := c.Diameter
+		if w < 0 {
+			w = 0
+		}
+		hit["c"+fmt.Sprint(c.ID)] += ov * float64(w) / float64(sum)
+	}
+}
+
+func drCloneZones(zones []drSimZone) []drSimZone {
+	out := make([]drSimZone, len(zones))
+	for i := range zones {
+		out[i] = zones[i]
+		out[i].Pumps = append([]drSimPump(nil), zones[i].Pumps...)
+		out[i].Pools = append([]drSimPool(nil), zones[i].Pools...)
+		out[i].CSOs = append([]drSimCSO(nil), zones[i].CSOs...)
+	}
+	return out
+}
+
+func drFindSimPump(zones []drSimZone, id uint) (zi, pi int, ok bool) {
+	for i := range zones {
+		for j := range zones[i].Pumps {
+			if zones[i].Pumps[j].ID == id {
+				return i, j, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func drFindSimPool(zones []drSimZone, id uint) (zi, pi int, ok bool) {
+	for i := range zones {
+		for j := range zones[i].Pools {
+			if zones[i].Pools[j].ID == id {
+				return i, j, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func drFindSimLink(links []drSimLink, from, to uint) (drSimLink, bool) {
+	for _, l := range links {
+		if l.From == from && l.To == to && l.Capacity > 0 {
+			return l, true
+		}
+	}
+	return drSimLink{}, false
+}
+
+// drApplySimActions 把草稿动作写进 zones 的削减比例和调蓄可用容积，并给出受台账约束的分流。
+// 校验已在调用前完成。没有互联边的分流只进 warnings，不改变水量。
+func drApplySimActions(zones []drSimZone, links []drSimLink, actions []drSimActionIn) (applied []drSimApplied, warns []string, diverts []drSimDivert) {
+	applied = []drSimApplied{}
+	warns = []string{}
+	for _, a := range actions {
+		switch a.Action {
+		case "减泵":
+			zi, _, ok := drFindSimPump(zones, a.TargetID)
+			if !ok {
+				continue
+			}
+			pct := a.Params.ReducePct
+			kind := ""
+			for _, p := range zones[zi].Pumps {
+				if p.ID == a.TargetID {
+					kind = p.Kind
+				}
+			}
+			if kind == "rain" {
+				for j := range zones[zi].Pumps {
+					if zones[zi].Pumps[j].ID == a.TargetID && zones[zi].Pumps[j].Reduce < pct {
+						zones[zi].Pumps[j].Reduce = pct
+					}
+				}
+				applied = append(applied, drSimApplied{Action: a.Action, TargetType: a.TargetType, TargetID: a.TargetID,
+					Detail: fmt.Sprintf("雨水泵站不并入污水串联，仅该站能力削减 %.0f%%，台间均摊", pct)})
+				continue
+			}
+			var ids []string
+			for j := range zones[zi].Pumps {
+				k := zones[zi].Pumps[j].Kind
+				if k != "sewage" && k != "integrated" {
+					continue
+				}
+				if zones[zi].Pumps[j].Reduce < pct {
+					zones[zi].Pumps[j].Reduce = pct
+				}
+				ids = append(ids, fmt.Sprint(zones[zi].Pumps[j].ID))
+			}
+			applied = append(applied, drSimApplied{Action: a.Action, TargetType: a.TargetType, TargetID: a.TargetID,
+				Detail: fmt.Sprintf("X23 串联同开：片区污水/一体化泵站 %s 同步减泵 %.0f%%，按整站能力均摊（均衡磨损）", strings.Join(ids, ","), pct)})
+		case "分流":
+			lk, ok := drFindSimLink(links, a.TargetID, a.Params.ToPlantID)
+			if !ok {
+				warns = append(warns, fmt.Sprintf("厂 %d → 厂 %d 没有台账互联边，分流未落地（X25 不硬造）", a.TargetID, a.Params.ToPlantID))
+				continue
+			}
+			diverts = append(diverts, drSimDivert{From: a.TargetID, To: a.Params.ToPlantID, Pct: a.Params.DivertPct, Cap: lk.Capacity})
+			applied = append(applied, drSimApplied{Action: a.Action, TargetType: a.TargetType, TargetID: a.TargetID,
+				Detail: fmt.Sprintf("沿台账边转出 %.0f%%，输送能力上限 %.0f m³/h", a.Params.DivertPct, drRound2(lk.Capacity))})
+		case "预降":
+			if zi, pi, ok := drFindSimPump(zones, a.TargetID); ok {
+				p := zones[zi].Pumps[pi]
+				freed := math.Max(0, p.Level-a.Params.TargetLevelM) / drSimMaxDepth * p.Capacity * 0.5
+				zones[zi].StorageAvail += freed
+				applied = append(applied, drSimApplied{Action: a.Action, TargetType: a.TargetType, TargetID: a.TargetID,
+					Detail: fmt.Sprintf("前池由 %.2fm 预降至 %.2fm，腾出管网容积约 %.0f m³（%s）", p.Level, a.Params.TargetLevelM, freed, drSimCaliber)})
+				continue
+			}
+			if zi, pi, ok := drFindSimPool(zones, a.TargetID); ok {
+				pool := zones[zi].Pools[pi]
+				freed := math.Max(0, pool.Level-a.Params.TargetLevelM) / drSimMaxDepth * pool.Capacity
+				if freed > pool.Stored {
+					freed = pool.Stored
+				}
+				zones[zi].StorageAvail += freed
+				applied = append(applied, drSimApplied{Action: a.Action, TargetType: a.TargetType, TargetID: a.TargetID,
+					Detail: fmt.Sprintf("调蓄池预降至 %.2fm，腾出约 %.0f m³（%s）", a.Params.TargetLevelM, freed, drSimCaliber)})
+			}
+		case "调蓄":
+			zi, pi, ok := drFindSimPool(zones, a.TargetID)
+			if !ok {
+				continue
+			}
+			pool := zones[zi].Pools[pi]
+			rel := 0.0
+			detail := ""
+			if a.Params.ReleasePct > 0 {
+				rel = pool.Stored * a.Params.ReleasePct / 100
+				detail = fmt.Sprintf("预放空已蓄水量的 %.0f%%，约 %.0f m³（%s）", a.Params.ReleasePct, rel, drSimCaliber)
+			} else {
+				rel = math.Max(0, pool.Level-a.Params.TargetLevelM) / drSimMaxDepth * pool.Capacity
+				if rel > pool.Stored {
+					rel = pool.Stored
+				}
+				detail = fmt.Sprintf("水位由 %.2fm 降至 %.2fm，腾出约 %.0f m³（%s）", pool.Level, a.Params.TargetLevelM, rel, drSimCaliber)
+			}
+			zones[zi].StorageAvail += rel
+			applied = append(applied, drSimApplied{Action: a.Action, TargetType: a.TargetType, TargetID: a.TargetID, Detail: detail})
+		}
+	}
+	return applied, warns, diverts
+}
+
+func drRoundSide(s drSimSide) drSimSide {
+	s.OverflowVolume = drRound2(s.OverflowVolume)
+	s.PumpEnergyKwh = drRound2(s.PumpEnergyKwh)
+	for i := range s.PlantPeaks {
+		s.PlantPeaks[i].PeakLoadPct = drRound2(s.PlantPeaks[i].PeakLoadPct)
+	}
+	for i := range s.Hourly {
+		s.Hourly[i].RainMm = drRound2(s.Hourly[i].RainMm)
+		s.Hourly[i].OverflowVolume = drRound2(s.Hourly[i].OverflowVolume)
+		for j := range s.Hourly[i].Plants {
+			s.Hourly[i].Plants[j].Inflow = drRound2(s.Hourly[i].Plants[j].Inflow)
+			s.Hourly[i].Plants[j].LoadPct = drRound2(s.Hourly[i].Plants[j].LoadPct)
+		}
+	}
+	return s
+}
+
+func drSimDeltaOf(base, draft drSimSide) drSimDelta {
+	d := drSimDelta{
+		OverflowCount:  draft.OverflowCount - base.OverflowCount,
+		OverflowVolume: drRound2(draft.OverflowVolume - base.OverflowVolume),
+		PumpEnergyKwh:  drRound2(draft.PumpEnergyKwh - base.PumpEnergyKwh),
+		Peaks:          []drSimPeakDelta{},
+	}
+	bm := map[uint]float64{}
+	for _, p := range base.PlantPeaks {
+		bm[p.PlantID] = p.PeakLoadPct
+	}
+	for _, p := range draft.PlantPeaks {
+		d.Peaks = append(d.Peaks, drSimPeakDelta{PlantID: p.PlantID, Name: p.Name, PeakLoadPct: drRound2(p.PeakLoadPct - bm[p.PlantID])})
+	}
+	return d
+}
+
+func drForecastRain(keys []int64, rain map[int64]float64, n int) []float64 {
+	vals := make([]float64, 0, n)
+	if len(keys) > n {
+		keys = keys[len(keys)-n:]
+	}
+	for _, k := range keys {
+		vals = append(vals, rain[k])
+	}
+	for len(vals) < n {
+		vals = append([]float64{0}, vals...)
+	}
+	return vals
+}
+
+func (h *H) drPlantLinkNote(ids []uint) string {
+	var n int64
+	if len(ids) > 0 {
+		h.DB.Model(&DrPlantLink{}).Where("from_plant_id IN ? AND to_plant_id IN ?", ids, ids).Count(&n)
+	}
+	if n > 0 {
+		return fmt.Sprintf("可见厂间互联 %d 条，分流不超过台账输送能力。", n)
+	}
+	var all int64
+	h.DB.Model(&DrPlantLink{}).Count(&all)
+	if all == 0 {
+		return "厂间互联表 dr_plant_links 为空：pipe_segments 按上下游检查井核对后没有跨厂连通管段，netgeo 按厂独立成网，没有台账依据，不硬造互联边（X25）。"
+	}
+	return "当前权限范围内没有厂间互联边。"
+}
+
+func (h *H) drSimWorld(ids []uint, now time.Time) drSimWorld {
+	w := drSimWorld{Stations: map[uint]drSimStation{}, PlantSet: map[uint]bool{}}
+	var plants []model.Plant
+	h.DB.Where("id IN ?", ids).Order("id").Find(&plants)
+	var zones []model.DrainZone
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&zones)
+	var stations []model.PumpStation
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&stations)
+	var csos []model.Outfall
+	h.DB.Where("plant_id IN ? AND kind = ?", ids, "cso").Order("id").Find(&csos)
+	var pris []DrOverflowPriority
+	h.DB.Where("plant_id IN ?", ids).Find(&pris)
+	var curves []DrStorageCurve
+	h.DB.Where("plant_id IN ?", ids).Order("pool_id, level").Find(&curves)
+	var links []DrPlantLink
+	h.DB.Where("from_plant_id IN ? AND to_plant_id IN ?", ids, ids).Find(&links)
+
+	priKey := map[string]DrOverflowPriority{}
+	for _, p := range pris {
+		priKey[p.ObjectType+":"+fmt.Sprint(p.ObjectID)] = p
+	}
+	curveAt := map[uint][]drCurvePt{}
+	for _, c := range curves {
+		curveAt[c.PoolID] = append(curveAt[c.PoolID], drCurvePt{c.Level, c.Volume})
+	}
+	areaOf := map[uint]float64{}
+	for _, z := range zones {
+		areaOf[z.PlantID] += z.AreaKm2
+	}
+	zoneIdx := map[uint]int{}
+	for _, z := range zones {
+		pr := priKey["zone:"+fmt.Sprint(z.ID)]
+		lv, inter := drDispatchPriorityAt(pr.Level, pr.PeriodRule, now)
+		if pr.ID == 0 {
+			lv, inter = "一般", false
+		}
+		w.Zones = append(w.Zones, drSimZone{
+			ID: z.ID, PlantID: z.PlantID, Name: z.Name, AreaKm2: z.AreaKm2,
+			Priority: lv, Intermittent: inter,
+		})
+		zoneIdx[z.ID] = len(w.Zones) - 1
+	}
+	for _, p := range plants {
+		name := p.ShortName
+		if name == "" {
+			name = p.Name
+		}
+		w.Plants = append(w.Plants, drSimPlant{ID: p.ID, Name: name, CapH: p.Capacity * 10000 / 24})
+		w.PlantSet[p.ID] = true
+	}
+	plantCap := map[uint]float64{}
+	for _, p := range w.Plants {
+		plantCap[p.ID] = p.CapH
+	}
+	for i := range w.Zones {
+		z := &w.Zones[i]
+		share := 1.0
+		if areaOf[z.PlantID] > 0 {
+			share = z.AreaKm2 / areaOf[z.PlantID]
+		} else {
+			n := 0
+			for _, q := range w.Zones {
+				if q.PlantID == z.PlantID {
+					n++
+				}
+			}
+			if n > 0 {
+				share = 1 / float64(n)
+			}
+		}
+		z.Dry = plantCap[z.PlantID] * drSimDryFactor * share
+	}
+	for _, s := range stations {
+		w.Stations[s.ID] = drSimStation{ID: s.ID, PlantID: s.PlantID, Kind: s.Kind, Name: s.Name}
+		zi, ok := zoneIdx[s.ZoneID]
+		if !ok {
+			continue
+		}
+		if s.Kind == "storage" {
+			stored := drCurveVolume(curveAt[s.ID], s.Level, s.Capacity)
+			if stored > s.Capacity {
+				stored = s.Capacity
+			}
+			if stored < 0 {
+				stored = 0
+			}
+			w.Zones[zi].Pools = append(w.Zones[zi].Pools, drSimPool{ID: s.ID, Capacity: s.Capacity, Stored: stored, Level: s.Level})
+			w.Zones[zi].StorageAvail += s.Capacity - stored
+			continue
+		}
+		w.Zones[zi].Pumps = append(w.Zones[zi].Pumps, drSimPump{
+			ID: s.ID, Kind: s.Kind, Name: s.Name, Capacity: s.Capacity, Level: s.Level,
+			KwhPerM3: drPumpKwhPerM3(s.ID, s.Kind),
+		})
+	}
+	for _, o := range csos {
+		zi, ok := zoneIdx[o.ZoneID]
+		if !ok {
+			continue
+		}
+		pr := priKey["cso:"+fmt.Sprint(o.ID)]
+		lv, _ := drDispatchPriorityAt(pr.Level, pr.PeriodRule, now)
+		if pr.ID == 0 {
+			lv = "一般"
+		}
+		w.Zones[zi].CSOs = append(w.Zones[zi].CSOs, drSimCSO{ID: o.ID, Diameter: o.Diameter, Priority: lv})
+	}
+	for _, l := range links {
+		w.Links = append(w.Links, drSimLink{From: l.FromPlantID, To: l.ToPlantID, Capacity: l.Capacity})
+	}
+	return w
+}
+
+func drPumpKwhPerM3(id uint, kind string) float64 {
+	return 2.725 * drPumpHead(id, kind) / drSimEta / 1000
+}
+
+type drCurvePt struct {
+	Level, Volume float64
+}
+
+// drCurveVolume 按水位在曲线上线性插值。没有曲线时退回 V = 容积 × 水位/4.5（同样是演示口径）。
+func drCurveVolume(pts []drCurvePt, level, cap float64) float64 {
+	if len(pts) == 0 {
+		if cap <= 0 {
+			return 0
+		}
+		r := level / drSimMaxDepth
+		if r < 0 {
+			r = 0
+		}
+		if r > 1 {
+			r = 1
+		}
+		return cap * r
+	}
+	sort.Slice(pts, func(i, j int) bool { return pts[i].Level < pts[j].Level })
+	if level <= pts[0].Level {
+		return pts[0].Volume
+	}
+	last := pts[len(pts)-1]
+	if level >= last.Level {
+		return last.Volume
+	}
+	for i := 1; i < len(pts); i++ {
+		if level <= pts[i].Level {
+			a, b := pts[i-1], pts[i]
+			if b.Level == a.Level {
+				return b.Volume
+			}
+			t := (level - a.Level) / (b.Level - a.Level)
+			return a.Volume + t*(b.Volume-a.Volume)
+		}
+	}
+	return last.Volume
+}
+
+func drValidateSimActions(w drSimWorld, actions []drSimActionIn) (int, string) {
+	if len(actions) > 20 {
+		return 400, "参数错误"
+	}
+	for _, a := range actions {
+		switch a.Action {
+		case "减泵", "分流", "预降", "调蓄":
+		default:
+			return 400, "动作仅支持减泵、分流、预降、调蓄"
+		}
+		switch a.TargetType {
+		case "pump", "storage", "plant":
+		default:
+			return 400, "调度对象类型仅支持 pump、storage、plant"
+		}
+		pctOK := func(v float64) bool { return v > 0 && v <= 100 }
+		switch a.Action {
+		case "减泵":
+			if a.TargetType != "pump" {
+				return 400, "减泵的对象类型应为 pump"
+			}
+			st, ok := w.Stations[a.TargetID]
+			if !ok {
+				return 403, "调度对象不在权限范围内"
+			}
+			if st.Kind == "storage" {
+				return 400, "调蓄池不支持减泵"
+			}
+			if !pctOK(a.Params.ReducePct) {
+				return 400, "减泵比例应在 0–100 之间"
+			}
+		case "分流":
+			if a.TargetType != "plant" {
+				return 400, "分流的对象类型应为 plant"
+			}
+			if !w.PlantSet[a.TargetID] || !w.PlantSet[a.Params.ToPlantID] {
+				return 403, "调度对象不在权限范围内"
+			}
+			if a.TargetID == a.Params.ToPlantID {
+				return 400, "分流去向不能是本厂"
+			}
+			if !pctOK(a.Params.DivertPct) {
+				return 400, "分流比例应在 0–100 之间"
+			}
+		case "预降":
+			if a.TargetType != "pump" && a.TargetType != "storage" {
+				return 400, "预降的对象类型应为 pump 或 storage"
+			}
+			st, ok := w.Stations[a.TargetID]
+			if !ok {
+				return 403, "调度对象不在权限范围内"
+			}
+			if a.TargetType == "storage" && st.Kind != "storage" {
+				return 400, "预降对象与类型不一致"
+			}
+			if a.TargetType == "pump" && st.Kind == "storage" {
+				return 400, "调蓄池预降请使用 storage"
+			}
+			if a.Params.TargetLevelM < 0 || a.Params.TargetLevelM > 10 {
+				return 400, "目标液位应在 0–10 m"
+			}
+		case "调蓄":
+			if a.TargetType != "storage" {
+				return 400, "调蓄的对象类型应为 storage"
+			}
+			st, ok := w.Stations[a.TargetID]
+			if !ok {
+				return 403, "调度对象不在权限范围内"
+			}
+			if st.Kind != "storage" {
+				return 400, "调蓄对象不是调蓄池"
+			}
+			if a.Params.ReleasePct == 0 && a.Params.TargetLevelM == 0 {
+				return 400, "请给出 releasePct 或 targetLevelM"
+			}
+			if a.Params.ReleasePct != 0 && !pctOK(a.Params.ReleasePct) {
+				return 400, "放空比例应在 0–100 之间"
+			}
+			if a.Params.TargetLevelM < 0 || a.Params.TargetLevelM > 10 {
+				return 400, "目标液位应在 0–10 m"
+			}
+		}
+	}
+	return 0, ""
+}
+
+func (h *H) drDispatchSimulate(c *gin.Context) {
+	var in struct {
+		Actions []drSimActionIn `json:"actions"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			resp.Fail(c, 400, "参数错误")
+			return
+		}
+	}
+	if in.Actions == nil {
+		in.Actions = []drSimActionIn{}
+	}
+	ids := mw.Get(c).PlantIDs
+	now := time.Now()
+	w := h.drSimWorld(ids, now)
+	if code, msg := drValidateSimActions(w, in.Actions); code != 0 {
+		resp.Fail(c, code, msg)
+		return
+	}
+	keys, rainMap, _ := h.drRainHourly(ids, 24)
+	rain := drForecastRain(keys, rainMap, drSimHours)
+	start := now.Truncate(time.Hour)
+	draftZones := drCloneZones(w.Zones)
+	applied, warns, diverts := drApplySimActions(draftZones, w.Links, in.Actions)
+	base := drRoundSide(drSimCompute(w.Plants, w.Zones, rain, nil, start))
+	base.Label = "不调度"
+	draft := drRoundSide(drSimCompute(w.Plants, draftZones, rain, diverts, start))
+	draft.Label = "草稿方案"
+	fc := make([]drSimRain, drSimHours)
+	for i := 0; i < drSimHours; i++ {
+		fc[i] = drSimRain{Hour: i + 1, TS: start.Add(time.Duration(i+1) * time.Hour), Mm: drRound2(rain[i])}
+	}
+	if applied == nil {
+		applied = []drSimApplied{}
+	}
+	if warns == nil {
+		warns = []string{}
+	}
+	note := "未来 6 小时对比为" + drSimCaliber + "。" +
+		"水量 = 降雨(mm)×片区面积(km²)×1000×径流系数 0.55 + 旱天基流 − 本小时调蓄消纳 − 提升能力；" +
+		"旱天基流按厂设计小时能力的 62% 再按片区面积分摊。厂级另计上下级排量差。" +
+		"未来降雨没有预报源，用近 6 小时逐时面雨量顺延，不足 6 小时的前置补 0。" +
+		"泵站电耗 = 提升水量 × 2.725×扬程/效率/1000，效率取 0.70。" +
+		drSimRuleText().X23 + drSimRuleText().X24 + drSimRuleText().X27 +
+		h.drPlantLinkNote(ids)
+	resp.OK(c, drSimResp{
+		Note: note, Caliber: drSimCaliber, HorizonH: drSimHours, RainForecast: fc,
+		Baseline: base, Draft: draft, Delta: drSimDeltaOf(base, draft),
+		Applied: applied, Warnings: warns, Rules: drSimRuleText(), LinkCount: len(w.Links),
+	})
+}
+
+// ---------- 指令效果 -------
 
 // 中间提交引用尚未在本提交使用的常量，避免未使用声明。最终提交没有这段。
 var _ = []any{drSimRunoff, drSimDryFactor, drSimEta, drSimLevelAlarm, drSimHours, drSimHistDays, drSimHistPrefix}
