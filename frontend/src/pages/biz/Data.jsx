@@ -30,8 +30,8 @@ const ST = {
   report: { success: ['已上报', 'green'], failed: ['上报失败', 'red'], pending: ['待上报', 'orange'] },
   level: { 1: ['严重', 'red'], 2: ['一般', 'orange'], 3: ['提示', 'blue'] },
 }
-const DEV_STATUS = { running: '运行', stopped: '停机', standby: '待机', maintain: '检修', fault: '故障', offline: '离线' }
-const DEV_COLOR = { running: '#52c41a', stopped: '#94a3b8', standby: '#1677ff', maintain: '#faad14', fault: '#f5222d', offline: '#64748b' }
+const DEV_STATUS = { online: '在线', running: '运行', stopped: '停机', standby: '待机', maintain: '检修', fault: '故障', offline: '离线' }
+const DEV_COLOR = { online: '#52c41a', running: '#52c41a', stopped: '#94a3b8', standby: '#1677ff', maintain: '#faad14', fault: '#f5222d', offline: '#64748b' }
 const LAYERS = ['ODS', 'DWD', 'DWS', 'ADS']
 const LAYER_DESC = { ODS: '贴源层', DWD: '明细层', DWS: '汇总层', ADS: '应用层' }
 const LAYER_COLOR = { ODS: '#1677ff', DWD: '#13c2c2', DWS: '#52c41a', ADS: '#fa8c16' }
@@ -166,6 +166,7 @@ function Integration() {
         <S k="今日到报率" v={fmtN(d.kpi.rate, 2)} unit="%" color={rateColor(d.kpi.rate)} />
         <S k="平均时延" v={sec(d.kpi.avgDelay)} />
       </div>
+      {d.caliber && <div className="biz-muted" style={{ margin: '-4px 0 12px', fontSize: 12 }}>{d.caliber}</div>}
       <div className="biz-grid2" style={{ marginBottom: 16 }}>
         <Card title="近 14 天到报情况">{d.trend.length ? <Ch option={dual(d.trend.map(x => x.k), d.trend.map(x => x.received), d.trend.map(x => x.rate),
           { barName: '实到条数', lineName: '到报率', barUnit: '条' })} /> : <Empty text="暂无到报记录" />}</Card>
@@ -626,15 +627,16 @@ function Ops() {
   return <>
     {!d ? <Loading st={ov} /> : <>
       <div className="biz-stats">
-        <S k="设备总数" v={fmtN(d.kpi.devices, 0)} unit="台" sub={`在线 ${d.kpi.online}`} />
-        <S k="设备在线率" v={fmtN(d.kpi.onlineRate, 2)} unit="%" color={rateColor(d.kpi.onlineRate)} />
-        <S k="运行率" v={fmtN(d.kpi.runRate, 2)} unit="%" sub={`运行 ${d.kpi.running} · 故障 ${d.kpi.fault}`} />
+        <S k="物联网设备" v={fmtN(d.kpi.devices, 0)} unit="台" sub={`在线 ${d.kpi.online}`} />
+        <S k="物联网在线率" v={fmtN(d.kpi.onlineRate, 2)} unit="%" color={rateColor(d.kpi.onlineRate)} sub={`在线 ${d.kpi.online} / ${d.kpi.devices}`} />
+        <S k="今日有效率" v={fmtN(d.kpi.runRate, 2)} unit="%" sub={d.kpi.received != null ? `有效 ${fmtN(d.kpi.valid, 0)} / 实收 ${fmtN(d.kpi.received, 0)}` : `运行 ${d.kpi.running} · 故障 ${d.kpi.fault}`} />
         <S k="采集链路" v={d.kpi.links} unit="条" sub={`延迟 ${d.kpi.linkDelay} · 离线 ${d.kpi.linkOffline}`} />
         <S k="链路在线率" v={fmtN(d.kpi.linkRate, 2)} unit="%" color={rateColor(d.kpi.linkRate)} />
         <S k="24h 任务" v={d.kpi.jobs} unit="次" color={d.kpi.jobFailed ? ORANGE : undefined} sub={`失败 ${d.kpi.jobFailed} · 运行中 ${d.kpi.jobRunning}`}
           onClick={() => pick({ status: status === 'failed' ? '' : 'failed' })} />
       </div>
-      <Card title="设备在线率（按站点类型）" style={{ marginBottom: 16 }}>
+      {d.caliber && <div className="biz-muted" style={{ margin: '-4px 0 12px', fontSize: 12 }}>{d.caliber}</div>}
+      <Card title="物联网设备在线率（按板块）" style={{ marginBottom: 16 }}>
         {d.deviceTypes.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>{d.deviceTypes.map(x => <div key={x.k} style={{ border: '1px solid #e5eaf0', borderRadius: 6, padding: '10px 12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{x.k}</span><b style={{ color: rateColor(x.rate) }}>{fmtN(x.rate, 2)}%</b></div>
           <Bar rate={x.rate} />
@@ -651,7 +653,7 @@ function Ops() {
             {d.links.map(x => <RateRow key={x.k} name={x.k} rate={x.rate} extra={`${fmtN(x.v, 0)}/${x.n}`} />)}
           </> : <Empty text="暂无采集链路" />}
         </Card>
-        <Card title="设备状态分布">{d.deviceStatus.length ? <Ch h={320} option={pie(d.deviceStatus.map(x => ({ name: DEV_STATUS[x.k] || x.k, value: x.n, itemStyle: { color: DEV_COLOR[x.k] } })), ' 台')} /> : <Empty text="暂无设备" />}</Card>
+        <Card title="物联网设备状态">{d.deviceStatus.length ? <Ch h={320} option={pie(d.deviceStatus.map(x => ({ name: DEV_STATUS[x.k] || x.k, value: x.n, itemStyle: { color: DEV_COLOR[x.k] } })), ' 台')} /> : <Empty text="暂无设备" />}</Card>
       </div>
     </>}
     <div className="biz-grid3">
@@ -678,7 +680,7 @@ function Ops() {
         </Card>}
       </div>
       {d && <div style={col}>
-        <Card title="厂站设备在线率（低 → 高）">
+        <Card title="厂站物联网在线率（低 → 高）">
           {d.devicePlants.length ? <div style={scroll(360)}>{d.devicePlants.map(p => <RateRow key={p.k} name={p.k} rate={p.rate} extra={`${p.n}台`} />)}</div> : <Empty text="暂无厂站" />}
         </Card>
         <Card flush title="数据备份" ext={d.kpi.backupVisible && <span className="biz-muted">近 30 次成功率 {fmtN(d.kpi.backupRate, 1)}% · {fmtN(d.kpi.backupGb, 1)} GB</span>}>

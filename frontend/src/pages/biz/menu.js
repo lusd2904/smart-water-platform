@@ -29,6 +29,7 @@ export const GROUP_PAGES = {
   config: lazy(() => import('./Config')),
   system: lazy(() => import('./System')),
   data: lazy(() => import('./Data')),
+  iot: lazy(() => import('./iot')),
 }
 
 const s = (code, name, x) => ({ code, name, ...x })
@@ -70,6 +71,8 @@ export const BIZ_MENUS = [
     subs: [s('integration', '数据集成'), s('asset', '数据资产'),
       s('quality', '数据质量'), s('metric', '指标语义'),
       s('share', '数据共享'), s('ops', '数据运维')] },
+  { code: 'iot', name: '物联网', icon: 'cpu', pic: 'pump', section: 'platform', desc: '物模型、设备、映射与三个率',
+    subs: [s('overview', '接入总览'), s('product', '产品物模型'), s('device', '设备'), s('bind', '点位映射')] },
   { code: 'config', name: '基础配置', icon: 'sliders', pic: 'ai', section: 'platform', desc: '表单、流程、报表模板、AI 模型知识与智能生成',
     subs: [s('forms', '表单设计'), s('flows', '流程配置'), s('reports', '报表模板'),
       s('ai-models', 'AI 模型与知识'), s('ai-report', 'AI 智能报表'),

@@ -359,93 +359,11 @@ func dayLabel(d string) string {
 // ================= 数据集成 =================
 
 func (h *H) dataIntegration(c *gin.Context) {
-	sc := mw.Get(c)
-	var srcs []DpSource
-	h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id").Find(&srcs)
-	names := h.dataNames(sc.PlantIDs)
-	byKind := newAggs("SCADA", "IoT", "视频", "化验", "外部")
-	byProto := newAggs()
-	byPlant := newAggs()
-	st := map[string]int64{}
-	var pts int64
-	var exp, rec int64
-	var delay float64
-	abnormal := []DpSource{}
-	for _, s := range srcs {
-		st[s.Status]++
-		pts += int64(s.Points)
-		exp += s.Expected
-		rec += s.Received
-		delay += s.Delay
-		for _, a := range []*dataAgg{byKind.get(s.Kind), byProto.get(s.Protocol), byPlant.get(names[s.PlantID])} {
-			a.N++
-			a.V += float64(s.Points)
-			a.Expected += s.Expected
-			a.Received += s.Received
-		}
-		if s.Status != "online" {
-			s.PlantName = names[s.PlantID]
-			abnormal = append(abnormal, s)
-		}
-	}
-	sort.SliceStable(abnormal, func(i, j int) bool { return abnormal[i].Status > abnormal[j].Status }) // offline 在前
-	if len(abnormal) > 10 {
-		abnormal = abnormal[:10]
-	}
-	plants := byPlant.list(false)
-	sort.SliceStable(plants, func(i, j int) bool { return plants[i].Rate < plants[j].Rate })
-
-	// 近 14 天到报率（取库里最近的 14 个日期）
-	var arr []DpArrival
-	h.DB.Where("plant_id IN ?", sc.PlantIDs).Find(&arr)
-	days := newAggs()
-	for _, x := range arr {
-		d := days.get(x.Day)
-		d.Expected += x.Expected
-		d.Received += x.Received
-	}
-	trend := days.list(false)
-	sort.Slice(trend, func(i, j int) bool { return trend[i].K < trend[j].K })
-	if len(trend) > 14 {
-		trend = trend[len(trend)-14:]
-	}
-	for i := range trend {
-		trend[i].K = dayLabel(trend[i].K)
-		trend[i].V = float64(trend[i].Received)
-	}
-	avgDelay := 0.0
-	if len(srcs) > 0 {
-		avgDelay = dataRound(delay/float64(len(srcs)), 1)
-	}
-	resp.OK(c, gin.H{
-		"kpi": gin.H{"sources": len(srcs), "online": st["online"], "delay": st["delay"], "offline": st["offline"],
-			"points": pts, "expected": exp, "received": rec, "rate": dataRate(rec, exp), "avgDelay": avgDelay},
-		"byKind": byKind.list(false), "byProtocol": byProto.list(true), "plants": plants, "trend": trend, "abnormal": abnormal,
-	})
+	h.iotDataIntegration(c, mw.Get(c))
 }
 
 func (h *H) dataSources(c *gin.Context) {
-	sc := mw.Get(c)
-	page, size := dataPage(c, 10)
-	q := h.DB.Model(&DpSource{}).Where("plant_id IN ?", sc.PlantIDs)
-	if v := c.Query("kind"); v != "" {
-		q = q.Where("kind = ?", v)
-	}
-	if v := c.Query("status"); v != "" {
-		q = q.Where("status = ?", v)
-	}
-	if v := strings.TrimSpace(c.Query("keyword")); v != "" {
-		q = q.Where("name LIKE ?", "%"+v+"%")
-	}
-	var total int64
-	q.Count(&total)
-	var list []DpSource
-	q.Order("plant_id, id").Offset((page - 1) * size).Limit(size).Find(&list)
-	names := h.dataNames(sc.PlantIDs)
-	for i := range list {
-		list[i].PlantName = names[list[i].PlantID]
-	}
-	resp.OK(c, resp.Page{List: list, Total: total})
+	h.iotDataSources(c, mw.Get(c))
 }
 
 // ================= 数据资产 =================
@@ -970,107 +888,23 @@ func (h *H) dataApplyUpdate(c *gin.Context) {
 
 // ================= 数据运维 =================
 
-var dataStationLabel = map[string]string{"plant": "厂内设备", "pump": "泵站设备", "rural": "农污设备"}
-
 func (h *H) dataOpsOverview(c *gin.Context) {
 	sc := mw.Get(c)
 	names := h.dataNames(sc.PlantIDs)
 
-	// 链路监控：接入源状态
-	var srcs []DpSource
-	h.DB.Select("id, plant_id, kind, status, delay").Where("plant_id IN ?", sc.PlantIDs).Find(&srcs)
-	link := newAggs("SCADA", "IoT", "视频", "化验", "外部")
-	linkSt := map[string]int64{}
-	for _, s := range srcs {
-		a := link.get(s.Kind)
-		a.N++
-		if s.Status == "online" {
-			a.V++
-		}
-		linkSt[s.Status]++
+	// 链路与设备在线改读 iot_adapter、iot_device.last_seen、iot_stats_hour。任务和备份仍走原表。
+	access, links, types, plants, statusList := h.iotOpsAccess(sc)
+	if links == nil {
+		links = []dataAgg{}
 	}
-	links := link.list(false)
-	for i := range links {
-		links[i].Rate = dataRate(int64(links[i].V), links[i].N)
+	if types == nil {
+		types = []iotDevAgg{}
 	}
-
-	// 设备在线率：按 devices 表统计；在线 = status <> offline，运行 = running
-	type devRow struct {
-		PlantID     uint
-		StationType string
-		Status      string
-		N           int64
+	if plants == nil {
+		plants = []iotDevAgg{}
 	}
-	var drs []devRow
-	h.DB.Model(&model.Device{}).Select("plant_id, station_type, status, count(*) as n").
-		Where("plant_id IN ?", sc.PlantIDs).Group("plant_id, station_type, status").Scan(&drs)
-	type devAgg struct {
-		K       string  `json:"k"`
-		N       int64   `json:"n"`
-		Online  int64   `json:"online"`
-		Running int64   `json:"running"`
-		Fault   int64   `json:"fault"`
-		Rate    float64 `json:"rate"`
-	}
-	byType := map[string]*devAgg{}
-	byPlant := map[uint]*devAgg{}
-	var tot devAgg
-	status := map[string]int64{}
-	for _, r := range drs {
-		st := r.StationType
-		if st == "" {
-			st = "plant"
-		}
-		if byType[st] == nil {
-			byType[st] = &devAgg{K: dataStationLabel[st]}
-			if byType[st].K == "" {
-				byType[st].K = st
-			}
-		}
-		if byPlant[r.PlantID] == nil {
-			byPlant[r.PlantID] = &devAgg{K: names[r.PlantID]}
-		}
-		status[r.Status] += r.N
-		for _, a := range []*devAgg{byType[st], byPlant[r.PlantID], &tot} {
-			a.N += r.N
-			if r.Status != "offline" {
-				a.Online += r.N
-			}
-			if r.Status == "running" {
-				a.Running += r.N
-			}
-			if r.Status == "fault" {
-				a.Fault += r.N
-			}
-		}
-	}
-	fin := func(m map[string]*devAgg, keys []string) []devAgg {
-		out := []devAgg{}
-		for _, k := range keys {
-			if a := m[k]; a != nil {
-				a.Rate = dataRate(a.Online, a.N)
-				out = append(out, *a)
-			}
-		}
-		return out
-	}
-	types := fin(byType, []string{"plant", "pump", "rural"})
-	plants := []devAgg{}
-	for _, a := range byPlant {
-		a.Rate = dataRate(a.Online, a.N)
-		plants = append(plants, *a)
-	}
-	sort.Slice(plants, func(i, j int) bool {
-		if plants[i].Rate != plants[j].Rate {
-			return plants[i].Rate < plants[j].Rate
-		}
-		return plants[i].K < plants[j].K
-	})
-	statusList := []dataAgg{}
-	for _, k := range []string{"running", "stopped", "standby", "maintain", "fault", "offline"} {
-		if status[k] > 0 {
-			statusList = append(statusList, dataAgg{K: k, N: status[k]})
-		}
+	if statusList == nil {
+		statusList = []dataAgg{}
 	}
 
 	// 任务日志：最近一次任务前 24 小时
@@ -1124,15 +958,18 @@ func (h *H) dataOpsOverview(c *gin.Context) {
 			backups = backups[:8]
 		}
 	}
+	kpi := gin.H{
+		"jobs": jobN, "jobOk": jobSt["success"], "jobFailed": jobSt["failed"], "jobRunning": jobSt["running"], "jobRows": rows,
+		"backupVisible": group, "backupRate": dataRate(bkOk, bkN), "backupGb": dataRound(bkSize, 1),
+	}
+	for k, v := range access {
+		kpi[k] = v
+	}
 	resp.OK(c, gin.H{
-		"kpi": gin.H{
-			"devices": tot.N, "online": tot.Online, "running": tot.Running, "fault": tot.Fault, "onlineRate": dataRate(tot.Online, tot.N), "runRate": dataRate(tot.Running, tot.N),
-			"links": len(srcs), "linkOnline": linkSt["online"], "linkDelay": linkSt["delay"], "linkOffline": linkSt["offline"], "linkRate": dataRate(linkSt["online"], int64(len(srcs))),
-			"jobs": jobN, "jobOk": jobSt["success"], "jobFailed": jobSt["failed"], "jobRunning": jobSt["running"], "jobRows": rows,
-			"backupVisible": group, "backupRate": dataRate(bkOk, bkN), "backupGb": dataRound(bkSize, 1),
-		},
+		"kpi":   kpi,
 		"links": links, "deviceTypes": types, "devicePlants": plants, "deviceStatus": statusList,
 		"jobKinds": jobKind.list(false), "jobs": recent, "backups": backups,
+		"caliber": iotDataCaliber,
 	})
 }
 

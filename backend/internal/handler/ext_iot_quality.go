@@ -21,12 +21,15 @@ const (
 )
 
 const (
-	iotFlatRun      = 6   // 连续这么多个相等 analog 才标恒值
-	iotSpikeFrac    = 0.3 // 相邻变化超过量程跨度的这个比例才标突变
-	iotSkewLimit    = 10 * time.Minute
-	iotLateLimit    = 60 * time.Second
-	iotAlarmSustain = 10 * time.Minute
-	iotAlarmGap     = 15 * time.Minute
+	iotFlatRun           = 6   // 连续这么多个相等 analog 才标恒值
+	iotSpikeFrac         = 0.3 // 相邻变化超过量程跨度的这个比例才标突变
+	iotSkewLimit         = 10 * time.Minute
+	iotLateLimit         = 60 * time.Second
+	iotAlarmSustain      = 10 * time.Minute
+	iotAlarmGap          = 15 * time.Minute
+	iotDefaultSampleSec  = 60
+	iotOfflinePeriods    = 3
+	iotAdapterCheckEvery = 30 * time.Second
 )
 
 // iotPropRule 判定一个属性用的量程和种类。Hi<=Lo 时不判超量程、不判突变。
@@ -342,4 +345,120 @@ func iotAggregateGood(agg string, samples []iotMetSample, sampleSec int) (float6
 		vals = append(vals, s.Value)
 	}
 	return iotAggregate(agg, vals, sampleSec)
+}
+
+// iotAdapterHeartbeat 适配器心跳报文（sw/v1/GROUP/adapter/{name}/heartbeat）。
+type iotAdapterHeartbeat struct {
+	TS         int64  `json:"-"`
+	Adapter    string `json:"adapter"`
+	Protocol   string `json:"protocol"`
+	PlantID    uint   `json:"plant_id"`
+	PointCount int    `json:"point_count"`
+	SampleSec  int    `json:"sample_sec"`
+	Status     string `json:"status"`
+}
+
+// iotParseAdapterTopic 解析 sw/v1/GROUP/adapter/{name}/heartbeat。
+func iotParseAdapterTopic(topic string) (string, bool) {
+	parts := strings.Split(topic, "/")
+	if len(parts) != 6 || parts[0] != "sw" || parts[1] != "v1" || parts[2] != "GROUP" || parts[3] != "adapter" || parts[5] != "heartbeat" {
+		return "", false
+	}
+	name := strings.TrimSpace(parts[4])
+	if name == "" || strings.ContainsAny(name, "+#") {
+		return "", false
+	}
+	return name, true
+}
+
+// iotParseAdapterHeartbeat 解析适配器心跳 JSON。ts 必须有效；adapter 缺省时回退主题中的适配器名。
+func iotParseAdapterHeartbeat(raw []byte, topicName string) (iotAdapterHeartbeat, error) {
+	var body struct {
+		TS         json.RawMessage `json:"ts"`
+		Adapter    string          `json:"adapter"`
+		Protocol   string          `json:"protocol"`
+		PlantID    uint            `json:"plant_id"`
+		PointCount int             `json:"point_count"`
+		SampleSec  int             `json:"sample_sec"`
+		Status     string          `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return iotAdapterHeartbeat{}, err
+	}
+	ts, err := iotParseTS(body.TS)
+	if err != nil {
+		return iotAdapterHeartbeat{}, err
+	}
+	name := strings.TrimSpace(body.Adapter)
+	if name == "" {
+		name = strings.TrimSpace(topicName)
+	}
+	if name == "" {
+		return iotAdapterHeartbeat{}, fmt.Errorf("缺少 adapter")
+	}
+	st := strings.ToLower(strings.TrimSpace(body.Status))
+	if st != "online" && st != "offline" && st != "idle" {
+		st = "online"
+	}
+	return iotAdapterHeartbeat{
+		TS:         ts,
+		Adapter:    name,
+		Protocol:   strings.ToLower(strings.TrimSpace(body.Protocol)),
+		PlantID:    body.PlantID,
+		PointCount: body.PointCount,
+		SampleSec:  body.SampleSec,
+		Status:     st,
+	}, nil
+}
+
+// iotTimeoutDuration 超过 3 个采集/心跳周期判离线，周期 <=0 时按默认 60 秒计。
+func iotTimeoutDuration(sampleSec int) time.Duration {
+	if sampleSec <= 0 {
+		sampleSec = iotDefaultSampleSec
+	}
+	return time.Duration(iotOfflinePeriods*sampleSec) * time.Second
+}
+
+func iotAdapterTimeout(sampleSec int) time.Duration { return iotTimeoutDuration(sampleSec) }
+func iotDeviceTimeout(sampleSec int) time.Duration  { return iotTimeoutDuration(sampleSec) }
+
+// iotAdapterEffectiveStatus 实时计算适配器状态：超过 3 个周期未收到心跳（或无心跳时未收到报文）判离线。
+func iotAdapterEffectiveStatus(adp IotAdapter, now time.Time) string {
+	timeout := iotAdapterTimeout(adp.SampleSec)
+	if adp.LastHeartbeatAt != nil {
+		if now.Sub(*adp.LastHeartbeatAt) > timeout || adp.Status == "offline" {
+			return "offline"
+		}
+		return "online"
+	}
+	if adp.LastMsgAt != nil {
+		if now.Sub(*adp.LastMsgAt) > timeout {
+			return "offline"
+		}
+		return "online"
+	}
+	if adp.Status == "offline" {
+		return "offline"
+	}
+	return "idle"
+}
+
+// iotDeviceOnline 实时判断设备是否在线：标记 online 且距上次上报不超过 3 个采集周期。
+func iotDeviceOnline(dev IotDevice, sampleSec int, now time.Time) bool {
+	if !dev.Online || dev.LastSeen == nil {
+		return false
+	}
+	return now.Sub(*dev.LastSeen) <= iotDeviceTimeout(sampleSec)
+}
+
+// iotRate 计算百分率（保留两位小数），cap100=true 时上限 100。
+func iotRate(num, den int64, cap100 bool) float64 {
+	if den <= 0 {
+		return 0
+	}
+	v := float64(num) / float64(den) * 100
+	if cap100 && v > 100 {
+		v = 100
+	}
+	return math.Round(v*100) / 100
 }

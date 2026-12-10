@@ -71,7 +71,7 @@ var bizMenus = []bizMenuDef{
 	{"work", "我的工作"}, {"report", "运行填报"}, {"order", "工单任务"},
 	{"equip", "设备资产"}, {"safety", "安全应急"}, {"archive", "档案台账"},
 	{"material", "物资采购"}, {"assess", "人员考核"}, {"public", "公众服务"},
-	{"data", "数据治理"}, {"config", "基础配置"}, {"system", "系统管理"}}
+	{"data", "数据治理"}, {"iot", "物联网"}, {"config", "基础配置"}, {"system", "系统管理"}}
 
 // T22 新增的菜单组：已有库的 biz_role_perms 行由 bizMigrateT22 按默认矩阵一次性追加
 var bizMenusT22 = []string{"equip", "safety", "archive", "public", "data"}
@@ -136,6 +136,7 @@ var bizButtons = []bizBtnDef{
 	// T22-4 数据治理
 	{"data.quality.fix", "数据质量问题整改/闭环", "data", ""},
 	{"data.share.approve", "数据共享申请审批", "data", "region"},
+	{"iot.bind.edit", "物联映射与阈值维护", "iot", ""},
 }
 
 // T22-2 新增按钮码：已有库的 biz_role_perms 行由 bizMigrateT22_2 按默认矩阵一次性追加
@@ -151,15 +152,15 @@ type bizPermDef struct {
 
 var bizDefaultPerms = map[string]bizPermDef{
 	// T22：按原驾驶舱导航权限授权新组——集团/厂长原有 nav.*，新增 5 组全给；班组原只有 nav.wwtp，只给设备资产、安全应急
-	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{"*"}, "subtree"},
-	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config", "system"}, []string{
+	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "iot", "config", "system"}, []string{"*"}, "subtree"},
+	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "iot", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
 		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
 		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit",
 		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
-		"data.quality.fix", "data.share.approve",
+		"data.quality.fix", "data.share.approve", "iot.bind.edit",
 		"safety.levee.report"}, "subtree"}, // T22-5：原水利堤防页集团/区域可上报（hazReport = lv >= 厂站），迁移后保留
-	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "config"}, []string{
+	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "iot", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
 		"material.item.edit", "material.txn", "material.purchase.apply",
@@ -167,7 +168,7 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"safety.chemical.edit", "safety.levee.report", "safety.levee.handle", "assess.staff.edit",
 		"report.rural.edit", "report.fault.edit", "order.leak.handle", "order.leak.verify", "order.dispatch.edit", "order.dispatch.exec",
 		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
-		"data.quality.fix"}, "subtree"},
+		"data.quality.fix", "iot.bind.edit"}, "subtree"},
 	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
