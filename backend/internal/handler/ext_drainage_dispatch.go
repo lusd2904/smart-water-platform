@@ -23,6 +23,10 @@ package handler
 //   "cso":     { "total": CSO 总数, "risk": 溢流风险点数, "rule": 判定规则,
 //               "items": [{ "id","code","plantId","river","status","dryFlow","lng","lat","reason" }] }（最多 20 条）,
 //   "modes":   { "note", "total", "items": [{ "key": economic|full|joint|preset|local, "name", "n", "pumps": 运行泵数, "ratio": % }] },
+//   "suggestions": [{ "id","plantId","kind": "overload|prelower|low","level","model","confidence",
+//               "conclusion","evidence","action","caliber","triggers": [{ "name","value","limit","unit" }],
+//               "targets": [{ "type": "pump|storage","id","name","command" }]（可直接作 POST orders 的 targets）,
+//               "actions": [{ "targetType","targetId","action","params" }]（可直接作 POST simulate 的 actions） }],
 //   "riverLevel": { "available": false, "note": "第 4 批 Y10 补齐" }
 // }
 //
@@ -57,6 +61,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,15 +184,16 @@ type dispModes struct {
 }
 
 type dispOverviewResp struct {
-	Note       string          `json:"note"`
-	AsOf       time.Time       `json:"asOf"`
-	Plants     []dispPlantLoad `json:"plants"`
-	LevelTop   []dispLevelRow  `json:"levelTop"`
-	Storage    dispStorage     `json:"storage"`
-	Rain       dispRain        `json:"rain"`
-	CSO        dispCSO         `json:"cso"`
-	Modes      dispModes       `json:"modes"`
-	RiverLevel dispNA          `json:"riverLevel"`
+	Note        string           `json:"note"`
+	AsOf        time.Time        `json:"asOf"`
+	Plants      []dispPlantLoad  `json:"plants"`
+	LevelTop    []dispLevelRow   `json:"levelTop"`
+	Storage     dispStorage      `json:"storage"`
+	Rain        dispRain         `json:"rain"`
+	CSO         dispCSO          `json:"cso"`
+	Modes       dispModes        `json:"modes"`
+	RiverLevel  dispNA           `json:"riverLevel"`
+	Suggestions []dispSuggestion `json:"suggestions"`
 }
 
 // dispLatest 取每厂在 (since, until] 内某指标最近的一个点。
@@ -398,10 +404,191 @@ func (h *H) drDispatchOverview(c *gin.Context) {
 		Note: "约束总览口径：负荷率=各厂 inflow 指标最近一个小时点 ÷ 设计小时水量（设计规模万m³/d×10000/24），剩余能力=设计规模−当前小时水量×24/10000；" +
 			"前池液位优先取在线监测点最近值，否则取泵站档案液位，警戒值取监测点 limit（缺省 4.2 m）；" +
 			"调蓄池可用容积率按前池液位/警戒液位线性估算（水位—库容曲线 X28 未建，演示口径，非考核）；" +
-			"未来 6h 降雨、泵站运行模式、溢流风险点的推断规则见各自 note/rule；河道水位约束第 4 批 Y10 补齐",
+			"未来 6h 降雨、泵站运行模式、溢流风险点的推断规则见各自 note/rule；河道水位约束第 4 批 Y10 补齐；调度建议 suggestions 为规则推断（负荷率≥85% 减泵/分流，前池液位≥3.2 m 预降/预放空，负荷率<60% 提示富余；演示口径，非考核）",
 		AsOf: now, Plants: plOut, LevelTop: levelRows, Storage: storage, Rain: rain, CSO: cso, Modes: modes,
-		RiverLevel: dispNA{Available: false, Note: "第 4 批 Y10 补齐"},
+		RiverLevel:  dispNA{Available: false, Note: "第 4 批 Y10 补齐"},
+		Suggestions: h.dispSuggestions(plOut, stations, lvPts, rain),
 	})
+}
+
+// ---------------- 1b. 调度建议：规则推断（演示口径，非考核）----------------
+
+const (
+	dispOverloadLoad = 85.0 // 负荷率关注线 %，与 plants[].status=warn 一致
+	dispLowLoad      = 60.0 // 富余提示线 %
+	dispSpareLoad    = 75.0 // 可承接分流的厂负荷率上限 %
+	dispReducePct    = 20.0 // 中途泵站降频 %
+	dispDivertPct    = 10.0 // 厂间分流 %
+	dispPreLevelM    = 1.5  // 雨前预降目标液位 m
+	dispStorKeepPct  = 20.0 // 调蓄池雨前放空后保留库容 %
+)
+
+type dispSuggTarget struct {
+	Type    string `json:"type"`
+	ID      uint   `json:"id"`
+	Name    string `json:"name"`
+	Command string `json:"command"`
+}
+
+type dispTrigger struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+	Limit float64 `json:"limit,omitempty"`
+	Unit  string  `json:"unit"`
+}
+
+type dispSuggestion struct {
+	ID         string           `json:"id"`
+	PlantID    uint             `json:"plantId"`
+	Kind       string           `json:"kind"`
+	Level      string           `json:"level"`
+	Model      string           `json:"model"`
+	Confidence float64          `json:"confidence"`
+	Conclusion string           `json:"conclusion"`
+	Evidence   string           `json:"evidence"`
+	Action     string           `json:"action"`
+	Caliber    string           `json:"caliber"`
+	Triggers   []dispTrigger    `json:"triggers"`
+	Targets    []dispSuggTarget `json:"targets"`
+	Actions    []drSimActionIn  `json:"actions"`
+}
+
+type dispHLRow struct {
+	s  model.PumpStation
+	lv float64
+}
+
+// dispSuggestions 按当前负荷率、前池液位、调蓄状态和降雨给出调度建议，顺序为 overload → prelower → low。
+// targets 只含泵站/调蓄池，可直接作 POST /drainage/dispatch/orders 的 targets；
+// actions 含厂间分流，可直接作 POST /drainage/dispatch/simulate 的 actions。
+func (h *H) dispSuggestions(plants []dispPlantLoad, stations []model.PumpStation, lvPts map[uint]model.MonitorPoint, rain dispRain) []dispSuggestion {
+	accNet := h.drModelAcc("厂网河联合调度模型", 85)
+	accCSO := h.drModelAcc("溢流风险预测模型", 83)
+	rain12 := dispR2(rain.Recent6h + rain.Forecast6h)
+	byPlant := map[uint][]model.PumpStation{}
+	for _, s := range stations {
+		byPlant[s.PlantID] = append(byPlant[s.PlantID], s)
+	}
+	short := func(p dispPlantLoad) string {
+		if p.Short != "" {
+			return p.Short
+		}
+		return p.Name
+	}
+	spareOf := func(self uint) (dispPlantLoad, bool) {
+		var best dispPlantLoad
+		found := false
+		for _, p := range plants {
+			if p.ID == self || !p.HasData || p.Stale || p.Load >= dispSpareLoad || p.Remain <= 0 {
+				continue
+			}
+			if !found || p.Load < best.Load {
+				best, found = p, true
+			}
+		}
+		return best, found
+	}
+	rainTrig := dispTrigger{Name: "近 6h+未来 6h 降雨", Value: rain12, Unit: "mm"}
+
+	var over, pre, low []dispSuggestion
+	for _, p := range plants {
+		sts := byPlant[p.ID]
+		if p.HasData && p.Load >= dispOverloadLoad {
+			mids := []model.PumpStation{}
+			for _, s := range sts {
+				if (s.Kind == "sewage" || s.Kind == "integrated") && s.Status == "running" {
+					mids = append(mids, s)
+				}
+			}
+			sort.SliceStable(mids, func(i, j int) bool { return mids[i].Capacity > mids[j].Capacity })
+			if len(mids) > 3 {
+				mids = mids[:3]
+			}
+			sg := dispSuggestion{ID: fmt.Sprintf("overload-%d", p.ID), PlantID: p.ID, Kind: "overload", Level: "orange",
+				Model: "厂网河联合调度模型", Confidence: accNet, Caliber: dispCaliber,
+				Triggers: []dispTrigger{{Name: "负荷率", Value: p.Load, Limit: dispOverloadLoad, Unit: "%"}, rainTrig},
+				Targets:  []dispSuggTarget{}, Actions: []drSimActionIn{}}
+			if p.Load >= 100 {
+				sg.Level = "red"
+			}
+			acts, names := []string{}, []string{}
+			for _, s := range mids {
+				sg.Targets = append(sg.Targets, dispSuggTarget{Type: "pump", ID: s.ID, Name: s.Name,
+					Command: fmt.Sprintf("降频 %.0f%% 运行，前池液位上限放宽至 3.5m", dispReducePct)})
+				sg.Actions = append(sg.Actions, drSimActionIn{TargetType: "pump", TargetID: s.ID, Action: "减泵", Params: drSimParams{ReducePct: dispReducePct}})
+				names = append(names, s.Name)
+			}
+			if len(names) > 0 {
+				acts = append(acts, fmt.Sprintf("利用管网在线调蓄削峰：%s 降频 %.0f%%", strings.Join(names, "、"), dispReducePct))
+			}
+			if o, ok := spareOf(p.ID); ok {
+				sg.Actions = append(sg.Actions, drSimActionIn{TargetType: "plant", TargetID: p.ID, Action: "分流", Params: drSimParams{DivertPct: dispDivertPct, ToPlantID: o.ID}})
+				acts = append(acts, fmt.Sprintf("经厂间互联向%s分流 %.0f%%（该厂负荷率 %.0f%%，余 %.2f 万m³/d；互联能力以模拟结果为准）", short(o), dispDivertPct, o.Load, o.Remain))
+			}
+			if len(acts) == 0 {
+				acts = append(acts, "片区内无运行中的污水/一体化中途泵站，也无可承接分流的厂，建议厂内启用应急处理能力")
+			}
+			sg.Conclusion = fmt.Sprintf("%s当前负荷率 %.0f%%，超过 %.0f%% 关注线", short(p), p.Load, dispOverloadLoad)
+			sg.Evidence = fmt.Sprintf("进厂 %.0f m³/h，设计 %.0f m³/h，剩余能力 %.2f 万m³/d；近 6h+未来 6h 降雨 %.1f mm", p.Inflow, p.CapH, p.Remain, rain12)
+			sg.Action = strings.Join(acts, "；")
+			over = append(over, sg)
+		} else if p.HasData && !p.Stale && p.Load < dispLowLoad {
+			low = append(low, dispSuggestion{ID: fmt.Sprintf("low-%d", p.ID), PlantID: p.ID, Kind: "low", Level: "blue",
+				Model: "厂网河联合调度模型", Confidence: accNet, Caliber: dispCaliber,
+				Conclusion: fmt.Sprintf("%s当前负荷率 %.0f%%，有富余处理能力", short(p), p.Load),
+				Evidence:   fmt.Sprintf("剩余能力 %.2f 万m³/d，设计 %.1f 万m³/d", p.Remain, p.Capacity),
+				Action:     "可承接相邻片区转输水量，或安排检修窗口",
+				Triggers:   []dispTrigger{{Name: "负荷率", Value: p.Load, Limit: dispLowLoad, Unit: "%"}},
+				Targets:    []dispSuggTarget{}, Actions: []drSimActionIn{}})
+		}
+
+		hl := []dispHLRow{}
+		for _, s := range sts {
+			if s.Kind == "rain" {
+				continue
+			}
+			if lv, _, _, _, _ := dispStationLevel(s, lvPts); lv >= dispLevelWarn {
+				hl = append(hl, dispHLRow{s: s, lv: lv})
+			}
+		}
+		if len(hl) == 0 {
+			continue
+		}
+		sort.SliceStable(hl, func(i, j int) bool { return hl[i].lv > hl[j].lv })
+		if len(hl) > 3 {
+			hl = hl[:3]
+		}
+		sg := dispSuggestion{ID: fmt.Sprintf("prelower-%d", p.ID), PlantID: p.ID, Kind: "prelower", Level: "yellow",
+			Model: "溢流风险预测模型", Confidence: accCSO, Caliber: dispCaliber,
+			Triggers: []dispTrigger{{Name: "前池最高液位", Value: dispR2(hl[0].lv), Limit: dispLevelWarn, Unit: "m"}, rainTrig},
+			Targets:  []dispSuggTarget{}, Actions: []drSimActionIn{}}
+		if rain12 >= 5 {
+			sg.Level = "orange"
+		}
+		names := []string{}
+		for _, x := range hl {
+			if x.s.Kind == "storage" {
+				fill := dispClamp(x.lv/dispLevelAlert, 0.01, 1)
+				rel := dispClamp((fill-dispStorKeepPct/100)/fill*100, 1, 100)
+				sg.Targets = append(sg.Targets, dispSuggTarget{Type: "storage", ID: x.s.ID, Name: x.s.Name,
+					Command: fmt.Sprintf("雨前放空至 %.0f%% 库容", dispStorKeepPct)})
+				sg.Actions = append(sg.Actions, drSimActionIn{TargetType: "storage", TargetID: x.s.ID, Action: "调蓄", Params: drSimParams{ReleasePct: dispR2(rel)}})
+			} else {
+				sg.Targets = append(sg.Targets, dispSuggTarget{Type: "pump", ID: x.s.ID, Name: x.s.Name,
+					Command: fmt.Sprintf("前池液位降至 %.1fm 运行", dispPreLevelM)})
+				sg.Actions = append(sg.Actions, drSimActionIn{TargetType: "pump", TargetID: x.s.ID, Action: "预降", Params: drSimParams{TargetLevelM: dispPreLevelM}})
+			}
+			names = append(names, fmt.Sprintf("%s(%.1fm)", x.s.Name, x.lv))
+		}
+		sg.Conclusion = fmt.Sprintf("%s片区 %d 座站点前池高液位，降雨时溢流风险上升", short(p), len(hl))
+		sg.Evidence = fmt.Sprintf("前池液位 ≥%.1fm（预警 %.1fm）：%s；近 6h+未来 6h 降雨 %.1f mm", dispLevelWarn, dispLevelAlert, strings.Join(names, "、"), rain12)
+		sg.Action = "建议雨前预降液位、调蓄池预放空，腾出管网调蓄空间"
+		pre = append(pre, sg)
+	}
+	out := make([]dispSuggestion, 0, len(over)+len(pre)+len(low))
+	out = append(out, over...)
+	out = append(out, pre...)
+	return append(out, low...)
 }
 
 // ---------------- 2. topology：厂—泵站—调蓄—CSO—排口连通关系 ----------------
@@ -498,6 +685,7 @@ func dispTrace(down map[uint][]uint, hosts map[uint]bool, start uint, maxHops, m
 
 type dispTopoNode struct {
 	ID       string   `json:"id"`
+	RawID    uint     `json:"rawId"`
 	Type     string   `json:"type"`
 	Subtype  string   `json:"subtype,omitempty"`
 	Code     string   `json:"code,omitempty"`
@@ -628,7 +816,7 @@ func (h *H) drDispatchTopology(c *gin.Context) {
 	// 厂节点（坐标取组织树 orgs 上的厂站坐标）
 	for _, p := range plants {
 		o := orgBy[p.OrgID]
-		nd := dispTopoNode{ID: dispNodeID("plant", p.ID), Type: "plant", Name: p.Name, Lng: o.Lng, Lat: o.Lat, PlantID: p.ID,
+		nd := dispTopoNode{ID: dispNodeID("plant", p.ID), RawID: p.ID, Type: "plant", Name: p.Name, Lng: o.Lng, Lat: o.Lat, PlantID: p.ID,
 			Status: p.Status, CoordOk: dispCoordOk(o.Lng, o.Lat)}
 		nodes = append(nodes, nd)
 		if !nd.CoordOk {
@@ -689,7 +877,7 @@ func (h *H) drDispatchTopology(c *gin.Context) {
 		id := dispNodeID(typ, s.ID)
 		lv, _, _, _, _ := dispStationLevel(s, lvPts)
 		lvv := dispR2(lv)
-		nd := dispTopoNode{ID: id, Type: typ, Subtype: s.Kind, Code: s.Code, Name: s.Name, Lng: s.Lng, Lat: s.Lat, PlantID: s.PlantID,
+		nd := dispTopoNode{ID: id, Type: typ, Subtype: s.Kind, RawID: s.ID, Code: s.Code, Name: s.Name, Lng: s.Lng, Lat: s.Lat, PlantID: s.PlantID,
 			ZoneID: s.ZoneID, Manhole: s.ManholeID, Status: s.Status, Capacity: s.Capacity, Level: &lvv, CoordOk: dispCoordOk(s.Lng, s.Lat)}
 		nodes = append(nodes, nd)
 		zoneEdge(s.ZoneID, id)
@@ -753,7 +941,7 @@ func (h *H) drDispatchTopology(c *gin.Context) {
 			rainNoEdge++
 			continue
 		}
-		nd := dispTopoNode{ID: id, Type: typ, Subtype: o.Kind, Code: o.Code, Name: o.Code, Lng: o.Lng, Lat: o.Lat, PlantID: o.PlantID,
+		nd := dispTopoNode{ID: id, Type: typ, Subtype: o.Kind, RawID: o.ID, Code: o.Code, Name: o.Code, Lng: o.Lng, Lat: o.Lat, PlantID: o.PlantID,
 			ZoneID: o.ZoneID, Manhole: o.ManholeID, Status: o.Status, River: o.River, CoordOk: dispCoordOk(o.Lng, o.Lat)}
 		nodes = append(nodes, nd)
 		switch {
@@ -771,7 +959,7 @@ func (h *H) drDispatchTopology(c *gin.Context) {
 		if !zoneUsed[z.ID] {
 			continue
 		}
-		nd := dispTopoNode{ID: dispNodeID("zone", z.ID), Type: "zone", Code: z.Code, Name: z.Name, Lng: z.Lng, Lat: z.Lat, PlantID: z.PlantID,
+		nd := dispTopoNode{ID: dispNodeID("zone", z.ID), RawID: z.ID, Type: "zone", Code: z.Code, Name: z.Name, Lng: z.Lng, Lat: z.Lat, PlantID: z.PlantID,
 			CoordOk: dispCoordOk(z.Lng, z.Lat)}
 		nodes = append(nodes, nd)
 		if !nd.CoordOk {

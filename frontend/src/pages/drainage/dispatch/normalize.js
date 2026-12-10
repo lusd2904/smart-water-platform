@@ -70,6 +70,8 @@ function modeCount(v) {
 }
 function normalizeModes(raw) {
   const blank = () => MODE_ORDER.map(([k, name]) => ({ k, name, n: null }))
+  // 后端给 {note,total,items[{key,name,n}]}
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.items)) raw = raw.items
   if (raw == null) return blank()
   const entries = Array.isArray(raw)
     ? raw.map(x => [text(x.k ?? x.mode ?? x.key ?? x.name), x])
@@ -89,7 +91,7 @@ function forebayGap(p) {
   const g = num(pick(p, ['gap', 'toWarn', 'toAlarm', 'margin', 'headroom', 'distance']))
   if (g != null) return g
   const level = num(pick(p, ['level', 'wetWell', 'forebay', 'pool']))
-  const warn = num(pick(p, ['warn', 'alarm', 'warning', 'warnLevel', 'alarmLevel', 'limit']))
+  const warn = num(pick(p, ['warn', 'alert', 'alarm', 'warning', 'warnLevel', 'alarmLevel', 'limit']))
   if (level != null && warn != null) return warn - level
   return null
 }
@@ -151,6 +153,13 @@ function normalizeSuggestion(s, i) {
     confidence: num(pick(s, ['confidence', 'conf'])),
     triggers: normalizeTriggers(s),
     targets,
+    actions: arr(pick(s, ['actions', 'simActions'])).map(a => ({
+      targetType: text(pick(a, ['targetType', 'type']) || ''),
+      targetId: num(pick(a, ['targetId', 'id'])),
+      action: text(pick(a, ['action']) || ''),
+      params: a && a.params && typeof a.params === 'object' ? a.params : {},
+    })).filter(a => a.targetType && a.targetId != null && a.action),
+    caliber: text(pick(s, ['caliber']) || ''),
   }
 }
 
@@ -162,14 +171,16 @@ function normalizeForebay(p) {
     plantName: text(pick(p, ['plantName', 'plantShort', 'short']) || ''),
     lng: num(pick(p, ['lng', 'lon'])), lat: num(pick(p, ['lat'])),
     level: num(pick(p, ['level', 'wetWell', 'forebay'])),
-    warn: num(pick(p, ['warn', 'alarm', 'warnLevel', 'alarmLevel', 'limit'])),
+    warn: num(pick(p, ['warn', 'alert', 'alarm', 'warnLevel', 'alarmLevel', 'limit'])),
     gap: forebayGap(p),
     running: num(pick(p, ['running', 'runCount', 'runningPumps', 'pumpsOn', 'onCount'])),
   }
 }
 
 function storageRateOf(p) {
-  const rate = num(pick(p, ['rate', 'availRate', 'availableRate', 'freeRate', 'ratio']))
+  const pct = num(pick(p, ['availRate', 'availablePct']))
+  if (pct != null) return pct
+  const rate = num(pick(p, ['rate', 'availableRate', 'freeRate', 'ratio']))
   if (rate != null) return rate > 1.5 ? rate : rate * 100
   const cap = num(pick(p, ['capacity', 'volumeCap', 'effective', 'effectiveVolume']))
   const avail = num(pick(p, ['available', 'free', 'spare', 'avail']))
@@ -200,6 +211,8 @@ function normalizeCso(p) {
     lng: num(pick(p, ['lng', 'lon'])), lat: num(pick(p, ['lat'])),
     overflowing: flagOverflow(p),
     river: text(pick(p, ['river']) || ''),
+    risk: !!pick(p, ['reason', 'riskReason']),
+    reason: text(pick(p, ['reason', 'riskReason']) || ''),
   }
 }
 
@@ -215,6 +228,14 @@ function normalizeZone(z) {
   }
 }
 
+// rain.recent 是逐时面雨量，最后一个点即最近 1 h
+const lastRainV = list => {
+  const a = arr(list)
+  if (!a.length) return null
+  const p = a[a.length - 1]
+  return num(p && typeof p === 'object' ? (p.v ?? p.value) : p)
+}
+
 function normalizeRain(d) {
   const rain = pick(d, ['rain', 'rainfall'])
   const obj = rain && typeof rain === 'object' && !Array.isArray(rain) ? rain : {}
@@ -227,7 +248,7 @@ function normalizeRain(d) {
   })).filter(p => p.lng != null && p.lat != null)
   return {
     rain6h: num(pick(d, ['rain6h', 'future6h', 'forecast6h'])) ?? num(pick(obj, ['future6h', 'forecast6h', 'h6', 'next6h', 'mm6h'])) ?? fromNum,
-    rain1h: num(pick(d, ['rain1h', 'past1h', 'obs1h'])) ?? num(pick(obj, ['past1h', 'obs1h', 'h1', 'last1h'])),
+    rain1h: num(pick(d, ['rain1h', 'past1h', 'obs1h'])) ?? num(pick(obj, ['past1h', 'obs1h', 'h1', 'last1h'])) ?? lastRainV(obj.recent),
     points,
   }
 }
@@ -244,14 +265,18 @@ function aggregateStorageRate(list, explicit) {
 export function normalizeOverview(raw) {
   const d = raw && typeof raw === 'object' ? raw : {}
   const plants = arr(pick(d, ['plants', 'plantLoads', 'loads'])).map(normalizePlant)
-  const forebays = arr(pick(d, ['forebays', 'forebayTop', 'wetWells', 'pools'])).map(normalizeForebay)
-  const storages = arr(pick(d, ['storages', 'storage', 'tanks'])).map(normalizeStorage)
-  const csos = arr(pick(d, ['csos', 'cso', 'overflows'])).map(normalizeCso)
+  const forebays = arr(pick(d, ['forebays', 'levelTop', 'forebayTop', 'wetWells', 'pools'])).map(normalizeForebay)
+  const storageRaw = pick(d, ['storages', 'storage', 'tanks'])
+  const storageObj = storageRaw && typeof storageRaw === 'object' && !Array.isArray(storageRaw) ? storageRaw : null
+  const storages = arr(storageObj ? storageObj.items : storageRaw).map(normalizeStorage)
+  const csoRaw = pick(d, ['csos', 'cso', 'overflows'])
+  const csoObj = csoRaw && typeof csoRaw === 'object' && !Array.isArray(csoRaw) ? csoRaw : null
+  const csos = arr(csoObj ? csoObj.items : csoRaw).map(normalizeCso)
   const pumps = arr(pick(d, ['pumps', 'stations', 'pumpStations'])).map(p => ({ ...normalizeForebay(p), kind: text(pick(p, ['kind', 'type']) || '') }))
   const rain = normalizeRain(d)
   const river = pick(d, ['riverLevel', 'river']) || {}
   const riverObj = river && typeof river === 'object' ? river : {}
-  const csoRisk = num(pick(d, ['csoRisk', 'csoRiskCount', 'overflowRisk', 'overflowRiskCount']))
+  const csoRisk = num(pick(d, ['csoRisk', 'csoRiskCount', 'overflowRisk', 'overflowRiskCount'])) ?? num(csoObj?.risk)
   const csoKnown = csos.filter(c => c.overflowing != null)
   return {
     note: text(pick(d, ['note', 'notes']) || ''),
@@ -259,7 +284,9 @@ export function normalizeOverview(raw) {
     zones: arr(pick(d, ['zones'])).map(normalizeZone),
     suggestions: arr(pick(d, ['suggestions', 'drafts', 'advice'])).map(normalizeSuggestion),
     modes: normalizeModes(pick(d, ['modes', 'pumpModes', 'runModes', 'modeDist'])),
-    storageRate: aggregateStorageRate(storages, num(pick(d, ['storageRate', 'storageAvail', 'storageAvailableRate']))),
+    storageRate: storageObj && storageObj.availRate != null
+      ? (num(storageObj.count) ? num(storageObj.availRate) : null)
+      : aggregateStorageRate(storages, num(pick(d, ['storageRate', 'storageAvail', 'storageAvailableRate']))),
     rain6h: rain.rain6h, rain1h: rain.rain1h, rainPoints: rain.points,
     csoRisk: csoRisk != null ? csoRisk : (csoKnown.length ? csoKnown.filter(c => c.overflowing).length : null),
     riverLevel: {
@@ -359,29 +386,52 @@ export function normalizeInflow(raw) {
 
 function normalizeSankey(d) {
   const sk = d.sankey && typeof d.sankey === 'object' ? d.sankey : d
-  const nodes = arr(sk.nodes).map((n, i) => ({
-    name: text(typeof n === 'string' ? n : pick(n, ['name', 'id']) || ('节点' + (i + 1))),
-  }))
-  const nameAt = i => nodes[i]?.name
-  const links = arr(pick(sk, ['links', 'edges'])).map(l => {
-    const src = pick(l, ['source', 'from'])
-    const tgt = pick(l, ['target', 'to'])
-    const source = typeof src === 'number' ? nameAt(src) : text(src)
-    const target = typeof tgt === 'number' ? nameAt(tgt) : text(tgt)
-    return { source, target, value: num(pick(l, ['value', 'flow', 'v'])) }
-  }).filter(l => l.source && l.target && l.value != null)
+  // 节点名去重（同名加 #n）；link 的 source/target 是节点 id 时换成对应名称
+  const seen = new Map()
+  const idName = new Map()
+  const nodes = arr(sk.nodes).map((n, i) => {
+    const base = text(typeof n === 'string' ? n : pick(n, ['name', 'id']) || ('节点' + (i + 1)))
+    const c = (seen.get(base) || 0) + 1
+    seen.set(base, c)
+    const name = c > 1 ? `${base}#${c}` : base
+    if (n && typeof n === 'object' && n.id != null) idName.set(sid(n.id), name)
+    return { name, est: !!(n && typeof n === 'object' && n.est === true) }
+  })
+  const names = new Set(nodes.map(n => n.name))
+  const nameOf = v => (typeof v === 'number' ? nodes[v]?.name : idName.get(sid(v)) ?? text(v))
+  const links = arr(pick(sk, ['links', 'edges'])).map(l => ({
+    source: nameOf(pick(l, ['source', 'from'])),
+    target: nameOf(pick(l, ['target', 'to'])),
+    value: num(pick(l, ['value', 'flow', 'v'])),
+  })).filter(l => l.source && l.target && l.value != null && l.source !== l.target && names.has(l.source) && names.has(l.target))
   return { nodes: nodes.filter(n => n.name), links }
+}
+
+// balance.profile[{stage,label,volume,cod{conc,flux,est},nh3{...}}] → 沿程通量折线
+function profileFlux(rows, key) {
+  return arr(rows).map(r => {
+    const f = r && typeof r[key] === 'object' && r[key] ? r[key] : {}
+    return { name: text(pick(r, ['label', 'stage', 'name']) || ''), km: null, flux: num(f.flux), conc: num(f.conc), est: f.est === true }
+  }).filter(p => p.name)
 }
 
 export function normalizeBalance(raw) {
   const d = raw && typeof raw === 'object' ? raw : {}
   const sankey = normalizeSankey(d)
+  const cl = d.closure
+  const closureObj = cl && typeof cl === 'object' ? {
+    in: num(cl.in), out: num(cl.out), diff: num(cl.diff), diffRate: num(cl.diffRate),
+    note: text(cl.note || ''), caliber: text(cl.caliber || ''),
+  } : null
+  const codRaw = pick(d, ['cod', 'codProfile', 'codFlux'])
+  const nh3Raw = pick(d, ['nh3', 'nh3n', 'ammonia', 'nh3Profile', 'anProfile', 'nh3Flux'])
   return {
     note: text(pick(d, ['note', 'notes']) || ''),
     sankey,
-    closure: num(pick(d, ['closure', 'closureGap', 'balanceGap', 'imbalance', 'residual', 'closeError'])),
-    cod: normalizeProfile(pick(d, ['cod', 'codProfile', 'codFlux']), ['flux', 'value', 'cod', 'v']),
-    nh3: normalizeProfile(pick(d, ['nh3', 'nh3n', 'ammonia', 'nh3Profile', 'anProfile', 'nh3Flux']), ['flux', 'value', 'nh3', 'nh3n', 'v']),
+    closure: closureObj ? closureObj.diff : num(pick(d, ['closure', 'closureGap', 'balanceGap', 'imbalance', 'residual', 'closeError'])),
+    closureObj,
+    cod: codRaw != null ? normalizeProfile(codRaw, ['flux', 'value', 'cod', 'v']) : profileFlux(d.profile, 'cod'),
+    nh3: nh3Raw != null ? normalizeProfile(nh3Raw, ['flux', 'value', 'nh3', 'nh3n', 'v']) : profileFlux(d.profile, 'nh3'),
     inflow72: normalizeInflow(pick(d, ['inflow72', 'inflow', 'plantInflow', 'forecast72', 'inflowForecast'])),
   }
 }
@@ -391,11 +441,12 @@ function normalizeSimSide(s) {
   return {
     overflowCount: num(pick(s, ['overflowCount', 'overflows', 'csoCount', 'spillCount', 'count'])),
     overflowVolume: num(pick(s, ['overflowVolume', 'spillVolume', 'overflowM3', 'volume'])),
-    energy: num(pick(s, ['energy', 'power', 'kwh', 'pumpEnergy'])),
-    plants: arr(pick(s, ['plants', 'peaks', 'peakLoads'])).map(p => ({
+    energy: num(pick(s, ['pumpEnergyKwh', 'energy', 'power', 'kwh', 'pumpEnergy'])),
+    plants: arr(pick(s, ['plantPeaks', 'plants', 'peaks', 'peakLoads'])).map(p => ({
       id: pick(p, ['id', 'plantId']),
       name: text(pick(p, ['name', 'short', 'shortName', 'plant']) || ''),
-      peak: num(pick(p, ['peak', 'peakLoad', 'load', 'value'])),
+      peak: num(pick(p, ['peakLoadPct', 'peak', 'peakLoad', 'load', 'value'])),
+      peakHour: num(pick(p, ['peakHour'])),
     })),
   }
 }
@@ -407,17 +458,23 @@ export function normalizeSimulate(raw) {
     note: text(pick(d, ['note', 'notes']) || ''),
     baseline: normalizeSimSide(pick(d, ['baseline', 'none', 'noDispatch', 'without', 'base']) || groups.none || groups.baseline),
     draft: normalizeSimSide(pick(d, ['draft', 'plan', 'with', 'scheduled']) || groups.draft || groups.plan),
+    applied: arr(d.applied).map(a => ({ action: text(a?.action || ''), targetType: text(a?.targetType || ''), targetId: a?.targetId ?? null, detail: text(a?.detail || '') })),
+    warnings: arr(d.warnings).map(w => text(w)).filter(Boolean),
   }
 }
 
-function normalizeWindow(s) {
-  if (!s || typeof s !== 'object') return null
+function normalizeWindow(w) {
+  if (!w || typeof w !== 'object') return null
+  // 后端外层是 {from,to,series,summary}，均值与溢流在 summary 里
+  const s = w.summary && typeof w.summary === 'object' ? { ...w, ...w.summary } : w
   return {
     overflowCount: num(pick(s, ['overflowCount', 'overflows', 'csoCount', 'spillCount'])),
     overflowVolume: num(pick(s, ['overflowVolume', 'spillVolume', 'volume'])),
     energy: num(pick(s, ['energy', 'power', 'kwh', 'pumpEnergy'])),
     compliance: num(pick(s, ['compliance', 'standardRate', 'okRate'])),
     load: num(pick(s, ['load', 'peak', 'peakLoad'])),
+    avgLevel: num(pick(s, ['avgLevel'])),
+    avgFlow: num(pick(s, ['avgFlow'])),
   }
 }
 

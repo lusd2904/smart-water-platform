@@ -45,15 +45,15 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
       .catch(e => setEffect({ id: row.id, loading: false, data: null, error: e.message || '请求失败' }))
   }
   const runSim = () => {
+    // 后端 simulate 只认 actions[{targetType,targetId,action,params}]，最多 20 条
+    const actions = suggestions.flatMap(s => s.actions || []).slice(0, 20)
+      .map(a => ({ targetType: a.targetType, targetId: Number(a.targetId), action: a.action, params: a.params || {} }))
     setSim({ loading: true })
-    const drafts = suggestions.map(s => ({
-      plantId: s.plantId, kind: s.kind, action: s.action, conclusion: s.conclusion, triggers: s.triggers, targets: s.targets,
-    }))
-    dapi.dispatchSimulate({ drafts }).then(d => setSim({ data: normalizeSimulate(d) }))
+    dapi.dispatchSimulate({ actions }).then(d => setSim({ data: normalizeSimulate(d), sent: actions.length }))
       .catch(e => setSim({ error: e.message || '请求失败' }))
   }
   const issue = async () => {
-    const targets = suggestions.flatMap(s => s.targets.map(t => ({ type: t.type, id: t.id, command: t.command })))
+    const targets = suggestions.flatMap(s => s.targets.map(t => ({ type: t.type, id: Number(t.id), command: t.command })))
     if (!targets.length) { say('当前建议没有可生成草稿的调度对象', true); return }
     setBusy(true)
     try {
@@ -101,7 +101,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
                 <div className="t">{s.conclusion || '暂无结论'}</div>
                 {s.action && <div className="drh-hint">建议：{s.action}</div>}
                 <div className="drh-hint">触发约束：{s.triggers.length ? s.triggers.map(triggerText).join('；') : (s.evidence || '暂无')}</div>
-                <div className="drh-hint">对象 {s.targets.length ? s.targets.map(t => t.name || t.command).join('、') : '暂无'}</div>
+                <div className="drh-hint">对象 {s.targets.length ? s.targets.map(t => t.name || t.command).join('、') : '暂无'}{s.actions?.length ? `；可模拟动作 ${s.actions.length} 项` : ''}</div>
               </div>)}
       </div>
     </HudPanel>
@@ -113,6 +113,8 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
             : sim.error ? <div className="hud-empty">{sim.error}</div>
               : <>
                 <NoteLine note={sim.data?.note} />
+                <div className="drh-hint">{sim.sent ? `已按建议套用 ${sim.data?.applied?.length ?? 0} / ${sim.sent} 项动作` : '当前建议没有可模拟动作，草稿与不调度相同'}</div>
+                {!!sim.data?.warnings?.length && <div className="drh-hint">提示：{sim.data.warnings.join('；')}</div>}
                 <div className="drh-cmp">
                   <span /><span className="h">不调度</span><span className="h">草稿</span>
                   <span>溢流次数</span><span className="num">{cell(base?.overflowCount, 0, ' 次')}</span><span className="num">{cell(draft?.overflowCount, 0, ' 次')}</span>

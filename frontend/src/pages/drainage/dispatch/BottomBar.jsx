@@ -12,12 +12,8 @@ echarts.use([SankeyChart])
 function sankeyOption(sk) {
   const links = (sk?.links || []).filter(l => l.value > 0)
   if (!sk?.nodes?.length || !links.length) return null
-  const seen = new Map()
-  const nodes = sk.nodes.map(n => {
-    const c = (seen.get(n.name) || 0) + 1
-    seen.set(n.name, c)
-    return { name: c > 1 ? `${n.name}#${c}` : n.name }
-  })
+  // 节点名已在 normalize 里去重，link 也已换成名称
+  const nodes = sk.nodes.map(n => ({ name: n.name }))
   return {
     tooltip: { trigger: 'item' },
     legend: { show: false },
@@ -88,8 +84,9 @@ export default function BottomBar({ bal, inflowFallback }) {
   const rows = d?.inflow72?.length ? d.inflow72 : (inflowFallback || [])
   const inflow = useMemo(() => inflowOption(rows), [rows])
   const closure = d?.closure
+  const cobj = d?.closureObj
   return <div className="drh-bot">
-    <HudPanel title="水量平衡" icon="wave" ext={<span>闭合差 <b className="num">{closure == null ? '暂无' : fmt(closure, 2)}</b>{demo && <> <HudTag c="yellow">演示口径，非考核</HudTag></>}</span>}>
+    <HudPanel title="水量平衡" icon="wave" ext={<span title={cobj?.note || ''}>闭合差 <b className="num">{closure == null ? '暂无' : `${fmt(closure, 2)} 万m³`}</b>{cobj?.diffRate != null && <>（{fmt(cobj.diffRate, 1)}%）</>}{demo && <> <HudTag c="yellow">演示口径，非考核</HudTag></>}</span>}>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : bal.error ? <div className="hud-empty">{bal.error}</div>
           : sankey ? <HudChart option={sankey} /> : <div className="hud-empty">暂无水量平衡</div>}
