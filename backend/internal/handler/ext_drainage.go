@@ -466,6 +466,7 @@ func drMigrate(h *H) {
 		return
 	}
 	drSeedExtra(h)
+	drDispatchSimMigrate(h)
 	var n int64
 	h.DB.Model(&DrWaterlogPoint{}).Count(&n)
 	if n > 0 {
