@@ -1,0 +1,600 @@
+// 厂站网调度取数归一化。字段名以后端为准，这里只做别名归并。
+// 缺字段保持 null，页面显示「暂无」；不补业务数值。
+// 剩余能力：仅当接口没给 remain、但同时给了设计规模和负荷率时，按 capacity×(100−load)/100 折算，并打上 derived。
+
+export const NA = '暂无'
+export const PLANT_PALETTE = ['#3ff2ff', '#2ee6a6', '#ffb547', '#b37feb', '#60a5fa', '#fb923c', '#f472b6', '#a3e635']
+
+export const num = v => {
+  if (v == null || v === '' || typeof v === 'boolean') return null
+  const n = typeof v === 'number' ? v : Number(v)
+  return Number.isFinite(n) ? n : null
+}
+export const sid = v => (v == null || v === '' ? '' : String(v))
+export const pick = (obj, keys) => {
+  if (!obj || typeof obj !== 'object') return undefined
+  for (const k of keys) {
+    const v = obj[k]
+    if (v != null && v !== '') return v
+  }
+  return undefined
+}
+const arr = v => (Array.isArray(v) ? v : [])
+const text = v => (v == null ? '' : String(v))
+
+export const isDemoNote = note => /估算|演示|简化|非考核|口径/.test(note || '')
+
+export function plantColorOf(id, index = 0) {
+  const n = num(id)
+  const i = n == null ? index : Math.abs(Math.trunc(n))
+  return PLANT_PALETTE[i % PLANT_PALETTE.length]
+}
+
+// 颜色按余量：负荷越高余量越少
+export const loadColor = load => {
+  if (load == null) return '#8aa4be'
+  if (load >= 100) return '#ff4d4f'
+  if (load >= 90) return '#ff8a3d'
+  if (load >= 75) return '#ffc53d'
+  return '#2ee6a6'
+}
+// 距警戒（m）：≤0 已到或超过警戒
+export const gapColor = gap => {
+  if (gap == null) return '#8aa4be'
+  if (gap <= 0) return '#ff4d4f'
+  if (gap <= 0.3) return '#ff8a3d'
+  if (gap <= 0.8) return '#ffc53d'
+  return '#2ee6a6'
+}
+
+export const TYPE_NAME = {
+  plant: '污水厂', wwtp: '污水厂', factory: '污水厂',
+  pump: '泵站', sewage: '泵站', rain: '泵站', integrated: '泵站',
+  storage: '调蓄池', tank: '调蓄池',
+  cso: '溢流口', outfall: '排口',
+  zone: '片区',
+}
+
+const MODE_ORDER = [
+  ['eco', '经济恒液位', ['eco', 'economic', 'level', 'constlevel', '经济恒液位', '经济']],
+  ['storm', '暴雨全负荷', ['storm', 'full', 'rainstorm', '暴雨全负荷', '暴雨']],
+  ['joint', '联调', ['joint', 'coord', 'coordinate', 'linked', '联调']],
+  ['preset', '断网预置', ['preset', 'offline', 'disconnect', 'island', '断网预置', '断网']],
+  ['local', '本地', ['local', '本地']],
+]
+
+function modeCount(v) {
+  if (v == null) return null
+  if (typeof v === 'object') return num(v.n ?? v.count ?? v.value ?? v.v)
+  return num(v)
+}
+function normalizeModes(raw) {
+  const blank = () => MODE_ORDER.map(([k, name]) => ({ k, name, n: null }))
+  if (raw == null) return blank()
+  const entries = Array.isArray(raw)
+    ? raw.map(x => [text(x.k ?? x.mode ?? x.key ?? x.name), x])
+    : typeof raw === 'object' ? Object.entries(raw) : []
+  const hit = aliases => entries.find(([ek]) => aliases.includes(ek) || aliases.includes(ek.toLowerCase()))
+  const mapped = MODE_ORDER.map(([k, name, aliases]) => {
+    const h = hit(aliases)
+    return { k, name, n: h ? modeCount(h[1]) : null }
+  })
+  if (mapped.every(m => m.n == null) && entries.length) {
+    return entries.map(([k, v], i) => ({ k: k || String(i), name: k || NA, n: modeCount(v) }))
+  }
+  return mapped
+}
+
+function forebayGap(p) {
+  const g = num(pick(p, ['gap', 'toWarn', 'toAlarm', 'margin', 'headroom', 'distance']))
+  if (g != null) return g
+  const level = num(pick(p, ['level', 'wetWell', 'forebay', 'pool']))
+  const warn = num(pick(p, ['warn', 'alarm', 'warning', 'warnLevel', 'alarmLevel', 'limit']))
+  if (level != null && warn != null) return warn - level
+  return null
+}
+
+function flagOverflow(p) {
+  const v = pick(p, ['overflowing', 'overflow', 'spilling', 'spill', 'csoOn', 'active'])
+  if (v === true || v === 1 || v === '1' || v === 'true' || v === 'overflow' || v === 'spilling') return true
+  if (v === false || v === 0 || v === '0' || v === 'false' || v === 'normal') return false
+  return null
+}
+
+function normalizePlant(p) {
+  const load = num(pick(p, ['load', 'loadRate', 'rate']))
+  const capacity = num(pick(p, ['capacity', 'cap', 'design']))
+  let remain = num(pick(p, ['remain', 'remainCap', 'spare', 'left', 'surplus']))
+  let remainDerived = false
+  if (remain == null && capacity != null && load != null) {
+    remain = capacity * Math.max(0, 100 - load) / 100
+    remainDerived = true
+  }
+  const id = pick(p, ['id', 'plantId'])
+  return {
+    id, name: text(pick(p, ['name', 'plantName'])), short: text(pick(p, ['short', 'shortName']) || pick(p, ['name']) || ''),
+    lng: num(pick(p, ['lng', 'lon', 'longitude'])), lat: num(pick(p, ['lat', 'latitude'])),
+    load, capacity, remain, remainDerived, remainUnit: text(pick(p, ['remainUnit']) || '万m³/d'),
+    inflow: num(pick(p, ['inflow', 'in'])),
+  }
+}
+
+function normalizeTriggers(s) {
+  const raw = pick(s, ['triggers', 'constraints', 'hits'])
+  return arr(raw).map(t => {
+    if (t == null || typeof t !== 'object') return { name: '约束', value: t, limit: null, unit: '' }
+    return {
+      name: text(pick(t, ['name', 'k', 'key', 'label']) || '约束'),
+      value: pick(t, ['value', 'v', 'actual']) ?? null,
+      limit: pick(t, ['limit', 'threshold', 'max', 'constraint']) ?? null,
+      unit: text(pick(t, ['unit']) || ''),
+    }
+  })
+}
+
+function normalizeSuggestion(s, i) {
+  const targets = arr(pick(s, ['targets', 'orders', 'commands'])).map(t => ({
+    type: text(pick(t, ['type', 'targetType']) || 'pump'),
+    id: pick(t, ['id', 'targetId']),
+    name: text(pick(t, ['name', 'targetName']) || ''),
+    command: text(pick(t, ['command', 'cmd', 'action']) || ''),
+  })).filter(t => t.id != null && t.command)
+  return {
+    id: pick(s, ['id']) ?? i,
+    plantId: pick(s, ['plantId', 'plant']),
+    kind: text(pick(s, ['kind', 'type']) || ''),
+    level: text(pick(s, ['level']) || ''),
+    conclusion: text(pick(s, ['conclusion', 'title', 'text']) || ''),
+    evidence: text(pick(s, ['evidence', 'basis']) || ''),
+    action: text(pick(s, ['action', 'advice']) || ''),
+    model: text(pick(s, ['model']) || ''),
+    confidence: num(pick(s, ['confidence', 'conf'])),
+    triggers: normalizeTriggers(s),
+    targets,
+  }
+}
+
+function normalizeForebay(p) {
+  return {
+    id: pick(p, ['id', 'pumpId', 'stationId']),
+    name: text(pick(p, ['name', 'station', 'pump']) || ''),
+    plantId: pick(p, ['plantId', 'plant']),
+    plantName: text(pick(p, ['plantName', 'plantShort', 'short']) || ''),
+    lng: num(pick(p, ['lng', 'lon'])), lat: num(pick(p, ['lat'])),
+    level: num(pick(p, ['level', 'wetWell', 'forebay'])),
+    warn: num(pick(p, ['warn', 'alarm', 'warnLevel', 'alarmLevel', 'limit'])),
+    gap: forebayGap(p),
+    running: num(pick(p, ['running', 'runCount', 'runningPumps', 'pumpsOn', 'onCount'])),
+  }
+}
+
+function storageRateOf(p) {
+  const rate = num(pick(p, ['rate', 'availRate', 'availableRate', 'freeRate', 'ratio']))
+  if (rate != null) return rate > 1.5 ? rate : rate * 100
+  const cap = num(pick(p, ['capacity', 'volumeCap', 'effective', 'effectiveVolume']))
+  const avail = num(pick(p, ['available', 'free', 'spare', 'avail']))
+  if (cap != null && avail != null && cap > 0) return avail / cap * 100
+  const used = num(pick(p, ['volume', 'stored', 'storage']))
+  if (cap != null && used != null && cap > 0) return Math.max(0, cap - used) / cap * 100
+  return null
+}
+
+function normalizeStorage(p) {
+  return {
+    id: pick(p, ['id']),
+    name: text(pick(p, ['name']) || ''),
+    plantId: pick(p, ['plantId', 'plant']),
+    lng: num(pick(p, ['lng', 'lon'])), lat: num(pick(p, ['lat'])),
+    rate: storageRateOf(p),
+    volume: num(pick(p, ['volume', 'stored', 'storage'])),
+    capacity: num(pick(p, ['capacity', 'volumeCap', 'effective', 'effectiveVolume'])),
+    level: num(pick(p, ['level'])),
+  }
+}
+
+function normalizeCso(p) {
+  return {
+    id: pick(p, ['id']),
+    name: text(pick(p, ['name', 'code']) || ''),
+    plantId: pick(p, ['plantId', 'plant']),
+    lng: num(pick(p, ['lng', 'lon'])), lat: num(pick(p, ['lat'])),
+    overflowing: flagOverflow(p),
+    river: text(pick(p, ['river']) || ''),
+  }
+}
+
+function normalizeZone(z) {
+  const ring = arr(pick(z, ['ring', 'polygon', 'coordinates']))
+  return {
+    id: pick(z, ['id', 'zoneId']),
+    name: text(pick(z, ['name', 'zone']) || ''),
+    plantId: pick(z, ['plantId', 'plant']),
+    lng: num(pick(z, ['lng', 'lon'])), lat: num(pick(z, ['lat'])),
+    areaKm2: num(pick(z, ['areaKm2', 'area'])),
+    ring: ring.length > 2 && Array.isArray(ring[0]) ? ring : null,
+  }
+}
+
+function normalizeRain(d) {
+  const rain = pick(d, ['rain', 'rainfall'])
+  const obj = rain && typeof rain === 'object' && !Array.isArray(rain) ? rain : {}
+  const fromNum = typeof rain === 'number' || typeof rain === 'string' ? num(rain) : null
+  const points = arr(pick(d, ['rainPoints', 'rainStations']) || pick(obj, ['stations', 'points', 'list'])).map(p => ({
+    name: text(pick(p, ['name', 'code']) || ''),
+    lng: num(pick(p, ['lng', 'lon'])), lat: num(pick(p, ['lat'])),
+    w6: num(pick(p, ['w6', 'future6h', 'forecast6h', 'h6', 'next6h', 'forecast'])),
+    w1: num(pick(p, ['w1', 'past1h', 'obs1h', 'h1', 'last1h', 'obs', 'actual'])),
+  })).filter(p => p.lng != null && p.lat != null)
+  return {
+    rain6h: num(pick(d, ['rain6h', 'future6h', 'forecast6h'])) ?? num(pick(obj, ['future6h', 'forecast6h', 'h6', 'next6h', 'mm6h'])) ?? fromNum,
+    rain1h: num(pick(d, ['rain1h', 'past1h', 'obs1h'])) ?? num(pick(obj, ['past1h', 'obs1h', 'h1', 'last1h'])),
+    points,
+  }
+}
+
+function aggregateStorageRate(list, explicit) {
+  if (explicit != null) return explicit > 1.5 ? explicit : explicit <= 1 ? explicit * 100 : explicit
+  const rated = list.filter(s => s.rate != null)
+  if (!rated.length) return null
+  const capSum = rated.reduce((a, s) => a + (s.capacity || 0), 0)
+  if (capSum > 0 && rated.every(s => s.capacity != null)) return rated.reduce((a, s) => a + s.rate * s.capacity, 0) / capSum
+  return rated.reduce((a, s) => a + s.rate, 0) / rated.length
+}
+
+export function normalizeOverview(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {}
+  const plants = arr(pick(d, ['plants', 'plantLoads', 'loads'])).map(normalizePlant)
+  const forebays = arr(pick(d, ['forebays', 'forebayTop', 'wetWells', 'pools'])).map(normalizeForebay)
+  const storages = arr(pick(d, ['storages', 'storage', 'tanks'])).map(normalizeStorage)
+  const csos = arr(pick(d, ['csos', 'cso', 'overflows'])).map(normalizeCso)
+  const pumps = arr(pick(d, ['pumps', 'stations', 'pumpStations'])).map(p => ({ ...normalizeForebay(p), kind: text(pick(p, ['kind', 'type']) || '') }))
+  const rain = normalizeRain(d)
+  const river = pick(d, ['riverLevel', 'river']) || {}
+  const riverObj = river && typeof river === 'object' ? river : {}
+  const csoRisk = num(pick(d, ['csoRisk', 'csoRiskCount', 'overflowRisk', 'overflowRiskCount']))
+  const csoKnown = csos.filter(c => c.overflowing != null)
+  return {
+    note: text(pick(d, ['note', 'notes']) || ''),
+    plants, forebays, storages, pumps, csos,
+    zones: arr(pick(d, ['zones'])).map(normalizeZone),
+    suggestions: arr(pick(d, ['suggestions', 'drafts', 'advice'])).map(normalizeSuggestion),
+    modes: normalizeModes(pick(d, ['modes', 'pumpModes', 'runModes', 'modeDist'])),
+    storageRate: aggregateStorageRate(storages, num(pick(d, ['storageRate', 'storageAvail', 'storageAvailableRate']))),
+    rain6h: rain.rain6h, rain1h: rain.rain1h, rainPoints: rain.points,
+    csoRisk: csoRisk != null ? csoRisk : (csoKnown.length ? csoKnown.filter(c => c.overflowing).length : null),
+    riverLevel: {
+      available: riverObj.available === true,
+      note: text(riverObj.note || ''),
+      value: num(pick(riverObj, ['value', 'level'])),
+    },
+    inflow72: normalizeInflow(pick(d, ['inflow72', 'inflowForecast', 'forecast72'])),
+  }
+}
+
+const NODE_TYPE = t => {
+  const s = text(t).toLowerCase()
+  if (/plant|wwtp|factory|污水厂/.test(s)) return 'plant'
+  if (/storage|tank|调蓄/.test(s)) return 'storage'
+  if (/cso|溢流/.test(s)) return 'cso'
+  if (/outfall|排口/.test(s)) return 'outfall'
+  if (/zone|片区/.test(s)) return 'zone'
+  if (/pump|泵站|sewage|integrated/.test(s)) return 'pump'
+  return s || 'node'
+}
+
+function normalizeNode(n) {
+  return {
+    id: sid(pick(n, ['id'])),
+    rawId: pick(n, ['rawId', 'targetId', 'refId']) ?? null,
+    type: NODE_TYPE(pick(n, ['type', 'kind'])),
+    name: text(pick(n, ['name', 'short', 'shortName']) || ''),
+    lng: num(pick(n, ['lng', 'lon', 'longitude'])),
+    lat: num(pick(n, ['lat', 'latitude'])),
+    plantId: pick(n, ['plantId', 'plant']) ?? null,
+  }
+}
+
+const ARROW_RE = /transfer|divert|suggest|dispatch|arrow|调水|分流/
+export function edgeRole(kind) {
+  return ARROW_RE.test(text(kind).toLowerCase()) ? 'arrow' : 'link'
+}
+
+function normalizeEdge(e) {
+  const from = sid(pick(e, ['from', 'sourceId', 'a', 'start']))
+  const to = sid(pick(e, ['to', 'target', 'targetId', 'b', 'end']))
+  // 约定 edges[].source 是台账来源。旧图的 source 若是节点 id，上面的 from 已经取不到，再退回 source。
+  const fromId = from || (typeof e.source === 'string' || typeof e.source === 'number' ? sid(e.source) : '')
+  return {
+    from: fromId,
+    to,
+    kind: text(pick(e, ['kind', 'type']) || ''),
+    source: text(pick(e, ['ledger', 'origin', 'sourceNote', 'ref']) || (typeof e.source === 'string' && from ? e.source : '')),
+    role: edgeRole(pick(e, ['kind', 'type'])),
+  }
+}
+
+function normalizeUnlinked(raw) {
+  return arr(raw).map(x => {
+    if (x == null || typeof x !== 'object') return { name: text(x) || NA, type: '', reason: '' }
+    return { name: text(pick(x, ['name', 'code', 'id']) || NA), type: text(pick(x, ['type', 'kind']) || ''), reason: text(pick(x, ['reason', 'note', 'why']) || '') }
+  })
+}
+
+export function normalizeTopology(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {}
+  return {
+    note: text(pick(d, ['note', 'notes']) || ''),
+    nodes: arr(d.nodes).map(normalizeNode).filter(n => n.id),
+    edges: arr(pick(d, ['edges', 'links'])).map(normalizeEdge).filter(e => e.from && e.to),
+    unlinked: normalizeUnlinked(d.unlinked),
+  }
+}
+
+function normalizeProfile(raw, valueKeys) {
+  return arr(raw).map(p => ({
+    name: text(pick(p, ['name', 'station', 'label', 'node']) || ''),
+    km: num(pick(p, ['km', 'x', 'chain', 'dist'])),
+    flux: num(pick(p, valueKeys)),
+  })).filter(p => p.name || p.flux != null)
+}
+
+export function normalizeInflow(raw) {
+  if (!raw) return []
+  if (Array.isArray(raw)) {
+    return raw.map(p => ({
+      ts: pick(p, ['ts', 't', 'time']) ?? null,
+      forecast: num(pick(p, ['forecast', 'pred', 'predict', 'plan'])),
+      actual: num(pick(p, ['actual', 'real', 'value', 'v'])),
+      plant: text(pick(p, ['plant', 'plantName', 'name']) || ''),
+    })).filter(p => p.ts && (p.forecast != null || p.actual != null))
+  }
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.series) || Array.isArray(raw.points)) return normalizeInflow(raw.series || raw.points)
+    if (Array.isArray(raw.plants)) {
+      return raw.plants.flatMap(p => normalizeInflow(p.series || p.points || p.data).map(x => ({ ...x, plant: x.plant || text(p.name || p.short || p.shortName || '') })))
+    }
+  }
+  return []
+}
+
+function normalizeSankey(d) {
+  const sk = d.sankey && typeof d.sankey === 'object' ? d.sankey : d
+  const nodes = arr(sk.nodes).map((n, i) => ({
+    name: text(typeof n === 'string' ? n : pick(n, ['name', 'id']) || ('节点' + (i + 1))),
+  }))
+  const nameAt = i => nodes[i]?.name
+  const links = arr(pick(sk, ['links', 'edges'])).map(l => {
+    const src = pick(l, ['source', 'from'])
+    const tgt = pick(l, ['target', 'to'])
+    const source = typeof src === 'number' ? nameAt(src) : text(src)
+    const target = typeof tgt === 'number' ? nameAt(tgt) : text(tgt)
+    return { source, target, value: num(pick(l, ['value', 'flow', 'v'])) }
+  }).filter(l => l.source && l.target && l.value != null)
+  return { nodes: nodes.filter(n => n.name), links }
+}
+
+export function normalizeBalance(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {}
+  const sankey = normalizeSankey(d)
+  return {
+    note: text(pick(d, ['note', 'notes']) || ''),
+    sankey,
+    closure: num(pick(d, ['closure', 'closureGap', 'balanceGap', 'imbalance', 'residual', 'closeError'])),
+    cod: normalizeProfile(pick(d, ['cod', 'codProfile', 'codFlux']), ['flux', 'value', 'cod', 'v']),
+    nh3: normalizeProfile(pick(d, ['nh3', 'nh3n', 'ammonia', 'nh3Profile', 'anProfile', 'nh3Flux']), ['flux', 'value', 'nh3', 'nh3n', 'v']),
+    inflow72: normalizeInflow(pick(d, ['inflow72', 'inflow', 'plantInflow', 'forecast72', 'inflowForecast'])),
+  }
+}
+
+function normalizeSimSide(s) {
+  if (!s || typeof s !== 'object') return null
+  return {
+    overflowCount: num(pick(s, ['overflowCount', 'overflows', 'csoCount', 'spillCount', 'count'])),
+    overflowVolume: num(pick(s, ['overflowVolume', 'spillVolume', 'overflowM3', 'volume'])),
+    energy: num(pick(s, ['energy', 'power', 'kwh', 'pumpEnergy'])),
+    plants: arr(pick(s, ['plants', 'peaks', 'peakLoads'])).map(p => ({
+      id: pick(p, ['id', 'plantId']),
+      name: text(pick(p, ['name', 'short', 'shortName', 'plant']) || ''),
+      peak: num(pick(p, ['peak', 'peakLoad', 'load', 'value'])),
+    })),
+  }
+}
+
+export function normalizeSimulate(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {}
+  const groups = d.groups && typeof d.groups === 'object' ? d.groups : {}
+  return {
+    note: text(pick(d, ['note', 'notes']) || ''),
+    baseline: normalizeSimSide(pick(d, ['baseline', 'none', 'noDispatch', 'without', 'base']) || groups.none || groups.baseline),
+    draft: normalizeSimSide(pick(d, ['draft', 'plan', 'with', 'scheduled']) || groups.draft || groups.plan),
+  }
+}
+
+function normalizeWindow(s) {
+  if (!s || typeof s !== 'object') return null
+  return {
+    overflowCount: num(pick(s, ['overflowCount', 'overflows', 'csoCount', 'spillCount'])),
+    overflowVolume: num(pick(s, ['overflowVolume', 'spillVolume', 'volume'])),
+    energy: num(pick(s, ['energy', 'power', 'kwh', 'pumpEnergy'])),
+    compliance: num(pick(s, ['compliance', 'standardRate', 'okRate'])),
+    load: num(pick(s, ['load', 'peak', 'peakLoad'])),
+  }
+}
+
+export function normalizeEffect(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {}
+  const dev = d.deviation && typeof d.deviation === 'object' ? d.deviation : (d.dev && typeof d.dev === 'object' ? d.dev : {})
+  return {
+    note: text(pick(d, ['note', 'notes']) || ''),
+    deviation: {
+      text: text(pick(dev, ['text', 'summary', 'note']) || pick(d, ['deviationText']) || ''),
+      suggested: num(pick(dev, ['suggested', 'plan', 'command'])),
+      actual: num(pick(dev, ['actual', 'real'])),
+      delta: num(pick(dev, ['delta', 'diff', 'bias'])),
+      items: arr(dev.items || d.deviations).map(x => ({
+        name: text(pick(x, ['name', 'target', 'pump']) || ''),
+        suggested: text(pick(x, ['suggested', 'plan', 'command']) ?? ''),
+        actual: text(pick(x, ['actual', 'real']) ?? ''),
+      })),
+    },
+    before: normalizeWindow(pick(d, ['before', 'pre', 'before6h'])),
+    after: normalizeWindow(pick(d, ['after', 'post', 'after6h'])),
+  }
+}
+
+export function emptyOverview() {
+  return normalizeOverview(null)
+}
+export function emptyTopology() {
+  return normalizeTopology(null)
+}
+export function emptyBalance() {
+  return normalizeBalance(null)
+}
+
+const sameId = (a, b) => sid(a) !== '' && sid(a) === sid(b)
+
+function centroid(list) {
+  const ok = list.filter(p => p.lng != null && p.lat != null)
+  if (!ok.length) return null
+  return {
+    lng: ok.reduce((s, p) => s + p.lng, 0) / ok.length,
+    lat: ok.reduce((s, p) => s + p.lat, 0) / ok.length,
+  }
+}
+
+// 把总览、拓扑、片区、netgeo 收成地图用的一份视图。坐标只取接口里已有的点，厂站无坐标时用其片区质心。
+export function joinView(ov, topo, zoneRows, geo) {
+  const overview = ov || emptyOverview()
+  const topology = topo || emptyTopology()
+  const colorOf = id => plantColorOf(id)
+  const zoneSrc = overview.zones.some(z => z.lng != null) ? overview.zones : arr(zoneRows).map(normalizeZone)
+  const zones = zoneSrc.filter(z => z.lng != null && z.lat != null).map(z => ({ ...z, color: colorOf(z.plantId) }))
+
+  const plants = overview.plants.map(p => {
+    let lng = p.lng, lat = p.lat
+    if (lng == null || lat == null) {
+      const node = topology.nodes.find(n => n.type === 'plant' && (sameId(n.id, p.id) || sameId(n.rawId, p.id) || sameId(n.plantId, p.id)))
+      if (node?.lng != null) { lng = node.lng; lat = node.lat }
+    }
+    if (lng == null || lat == null) {
+      const c = centroid(zones.filter(z => sameId(z.plantId, p.id)))
+      if (c) { lng = c.lng; lat = c.lat }
+    }
+    return { ...p, lng, lat, color: loadColor(p.load) }
+  })
+
+  const metric = new Map()
+  overview.forebays.forEach(f => { if (f.id != null) metric.set(sid(f.id), f) })
+  overview.pumps.forEach(f => { if (f.id != null && !metric.has(sid(f.id))) metric.set(sid(f.id), f) })
+
+  const geoPumps = arr(geo?.pumps)
+  const geoOuts = arr(geo?.outfalls)
+  const pumpSeen = new Set()
+  const pumps = []
+  const storages = []
+  const pushPump = (base, extra = {}) => {
+    const id = base.id
+    if (id == null || pumpSeen.has(sid(id))) return
+    const m = metric.get(sid(id)) || {}
+    const kind = text(base.kind || extra.kind || m.kind || '')
+    const row = {
+      id, name: text(base.name || m.name || ''),
+      plantId: base.plantId ?? m.plantId ?? null,
+      lng: num(base.lng ?? m.lng), lat: num(base.lat ?? m.lat),
+      kind, level: m.level ?? num(base.level),
+      gap: m.gap ?? forebayGap(base),
+      running: m.running ?? num(pick(base, ['running', 'runCount', 'runningPumps', 'pumpsOn'])),
+      warn: m.warn ?? num(pick(base, ['warn', 'alarm', 'warnLevel'])),
+    }
+    if (row.lng == null || row.lat == null) return
+    pumpSeen.add(sid(id))
+    if (kind === 'storage') {
+      const st = overview.storages.find(s => sameId(s.id, id))
+      storages.push({ ...row, rate: st?.rate ?? storageRateOf(base), volume: st?.volume ?? null, capacity: st?.capacity ?? num(base.capacity) })
+    } else pumps.push({ ...row, color: gapColor(m.gap ?? forebayGap(base)) })
+  }
+  geoPumps.forEach(p => pushPump(p))
+  overview.storages.forEach(s => pushPump({ ...s, kind: 'storage' }))
+  topology.nodes.forEach(n => {
+    if (n.type === 'storage') pushPump({ id: n.rawId ?? n.id, name: n.name, plantId: n.plantId, lng: n.lng, lat: n.lat, kind: 'storage' })
+    else if (n.type === 'pump') pushPump({ id: n.rawId ?? n.id, name: n.name, plantId: n.plantId, lng: n.lng, lat: n.lat, kind: 'pump' })
+  })
+
+  const csoMetric = new Map(overview.csos.map(c => [sid(c.id), c]))
+  const csoSeen = new Set()
+  const csos = []
+  const pushCso = base => {
+    const id = base.id
+    if (id == null || csoSeen.has(sid(id))) return
+    const m = csoMetric.get(sid(id)) || {}
+    const lng = num(base.lng ?? m.lng), lat = num(base.lat ?? m.lat)
+    if (lng == null || lat == null) return
+    csoSeen.add(sid(id))
+    csos.push({
+      id, name: text(base.name || base.code || m.name || ''),
+      plantId: base.plantId ?? m.plantId ?? null, lng, lat,
+      overflowing: m.overflowing ?? flagOverflow(base),
+      river: text(base.river || m.river || ''),
+    })
+  }
+  geoOuts.filter(o => o.kind === 'cso').forEach(pushCso)
+  overview.csos.forEach(pushCso)
+  topology.nodes.filter(n => n.type === 'cso').forEach(n => pushCso({ id: n.rawId ?? n.id, name: n.name, plantId: n.plantId, lng: n.lng, lat: n.lat }))
+
+  const nodes = topology.nodes.map(n => {
+    if (n.lng != null && n.lat != null) return n
+    const pool = n.type === 'plant' ? plants : n.type === 'storage' ? storages : n.type === 'cso' || n.type === 'outfall' ? csos : n.type === 'zone' ? zones : pumps
+    const hit = pool.find(x => sameId(x.id, n.rawId) || sameId(x.id, n.id) || (n.type === 'plant' && sameId(x.id, n.plantId)))
+    return hit?.lng != null ? { ...n, lng: hit.lng, lat: hit.lat, name: n.name || hit.name || hit.short || '' } : n
+  })
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  const edges = topology.edges.map(e => {
+    const a = byId.get(e.from), b = byId.get(e.to)
+    const coords = a?.lng != null && b?.lng != null ? [[a.lng, a.lat], [b.lng, b.lat]] : null
+    return { ...e, coords }
+  })
+
+  return {
+    plants, zones, pumps, storages, csos, nodes, edges,
+    rainPoints: overview.rainPoints,
+    unlinked: topology.unlinked,
+  }
+}
+
+// 选中厂或泵站后，沿拓扑边走上下游。id 对不上时按类型别名再试一次。
+export function traceChain(nodes, edges, sel) {
+  const empty = { root: null, nodes: [], edges: [] }
+  if (!sel || !nodes?.length) return empty
+  const id = sid(sel.id)
+  const kind = sel.kind
+  const aliases = new Set([id, `${kind}:${id}`, `${kind}-${id}`, kind === 'plant' ? `p${id}` : '', kind === 'pump' ? `s${id}` : ''].filter(Boolean))
+  const root = nodes.find(n => aliases.has(n.id) || aliases.has(sid(n.rawId)))
+    || nodes.find(n => kind === 'plant' && n.type === 'plant' && (sameId(n.plantId, id) || sameId(n.id, id)))
+    || nodes.find(n => n.type === kind && sameId(n.rawId ?? n.id, id))
+  if (!root) return empty
+  const up = new Map(), down = new Map()
+  edges.forEach(e => {
+    if (!e.from || !e.to) return
+    if (!down.has(e.from)) down.set(e.from, [])
+    down.get(e.from).push(e)
+    if (!up.has(e.to)) up.set(e.to, [])
+    up.get(e.to).push(e)
+  })
+  const seen = new Set([root.id])
+  const kept = []
+  const walk = (nid, dir, depth) => {
+    if (depth > 24) return
+    ;(dir === 'up' ? up : down).get(nid)?.forEach(e => {
+      const nxt = dir === 'up' ? e.from : e.to
+      kept.push(e)
+      if (seen.has(nxt)) return
+      seen.add(nxt)
+      walk(nxt, dir, depth + 1)
+    })
+  }
+  walk(root.id, 'up', 0)
+  walk(root.id, 'down', 0)
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  return { root, nodes: [...seen].map(k => byId.get(k)).filter(Boolean), edges: kept }
+}
