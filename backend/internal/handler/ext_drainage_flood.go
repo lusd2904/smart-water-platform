@@ -591,6 +591,7 @@ type DrWaterlogSnap struct {
 	DepthCm         float64               `json:"depthCm"`
 	DurationMin     int                   `json:"durationMin"`
 	Max7dCm         float64               `json:"max7dCm"`
+	Source          string                `json:"source"` // iot=物联网实时读数 | seed=dr_waterlog_readings 种子
 	HistMaxCm       float64               `json:"histMaxCm"`
 	Level           string                `json:"level"`      // none|blue|yellow|red
 	LevelLabel      string                `json:"levelLabel"` // 无积水|蓝色轻度|黄色中度|红色重度
@@ -613,7 +614,8 @@ var drDepthLabels = map[string]string{
 }
 
 // drWaterlogSnapshot 内部共用查询：供 /drainage/flood/waterlog 与第 4 批水利联排(Y10)调用。
-// [IOT-HOOK: waterlog.depth] 优先读最新积水时序，后续第 0 批接入后由 iot-sim 写 DrWaterlogReading/MonitorReading 驱动。
+// [IOT-HOOK: waterlog.depth 已接入] 绑定物联网易涝点设备且 30 分钟内有读数的点位改读 monitor_readings（IOTW{id}d），
+// 其余点位回退 dr_waterlog_readings 种子；快照 source 字段标明 iot|seed。
 func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 	if len(ids) == 0 {
 		return []DrWaterlogSnap{}, time.Time{}
@@ -677,10 +679,24 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 			durMinMap[pid] = hrs * 60
 		}
 	}
+	srcMap := map[uint]string{}
+	for wid, iv := range h.drWaterlogIot(pids, time.Now()) {
+		latestMap[wid] = iv.Depth
+		max7dMap[wid] = iv.Max7d
+		durMinMap[wid] = iv.DurMin
+		srcMap[wid] = "iot"
+		if iv.At.After(asOf) {
+			asOf = iv.At
+		}
+	}
 	names := h.plantNames(ids)
 	out := make([]DrWaterlogSnap, 0, len(pts))
 	for _, p := range pts {
 		d := drRound2(latestMap[p.ID])
+		src := srcMap[p.ID]
+		if src == "" {
+			src = "seed"
+		}
 		lv := drDepthLevel(d)
 		e := extMap[p.ID]
 		mhSnap := DrWaterlogManholeSnap{
@@ -715,6 +731,7 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 			DepthCm:         d,
 			DurationMin:     durMinMap[p.ID],
 			Max7dCm:         drRound2(max7dMap[p.ID]),
+			Source:          src,
 			HistMaxCm:       p.HistMax,
 			Level:           lv,
 			LevelLabel:      drDepthLabels[lv],
