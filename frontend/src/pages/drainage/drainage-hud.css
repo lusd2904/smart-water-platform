@@ -56,6 +56,12 @@
 .drh-resico{width:20px;height:20px;display:flex;align-items:center;justify-content:center;color:#021028;background:#2ee6a6;border:1px solid #fff;border-radius:6px}
 .drh-resico.sm{display:inline-flex;width:14px;height:14px;border-radius:4px;vertical-align:middle}
 .drh-range{flex:1;min-width:160px;accent-color:#3ff2ff}
+/* 厂站网调度：图层条、泵运行数标签、接口口径说明 */
+.drh-topbar{position:absolute;left:424px;right:424px;top:0;z-index:6;pointer-events:none}
+.drh-topbar>*{pointer-events:auto}
+.drh-plabs{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.drh-plab{position:absolute;transform:translate(-50%,calc(-100% - 8px));font-size:11px;font-weight:700;line-height:16px;color:#021028;background:#e7f6ff;border:1px solid #fff;border-radius:8px;padding:0 5px}
+.drh-note{font-size:12px;line-height:1.55;color:var(--hud-t2);background:rgba(255,197,61,.08);border:1px solid rgba(255,197,61,.35);border-radius:8px;padding:6px 8px}
 /* 旧 toast / 资源图标去发光、统一圆角 */
 .dr-toast,.dr-toast.err{box-shadow:none;border-radius:12px}
 .dr-resico{box-shadow:none}
