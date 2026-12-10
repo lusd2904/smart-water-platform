@@ -20,7 +20,7 @@ type WwtpPermitLimit struct {
 	Factor       string    `gorm:"size:32;uniqueIndex:uk_wwtp_permit,priority:2" json:"factor"`
 	DailyLimit   float64   `json:"dailyLimit"`
 	InstantLimit float64   `json:"instantLimit"`
-	WinterLimit  float64   `json:"winterLimit"`  // 水温 ≤ WinterTempC 时的括号值；0 表示无冬季限值
+	WinterLimit  float64   `json:"winterLimit"` // 水温 ≤ WinterTempC 时的括号值；0 表示无冬季限值
 	WinterTempC  float64   `json:"winterTempC"`
 	Source       string    `gorm:"size:255" json:"source"`
 	ValidFrom    time.Time `json:"validFrom"`

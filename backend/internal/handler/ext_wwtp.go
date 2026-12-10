@@ -153,7 +153,10 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 	plants := map[uint]*plantRow{}
 	heat := map[uint]map[string]map[string]float64{} // plant → code → day → max ratio
 	hourDist := map[string][]int{}                   // code → 24 小时预警/超限次数
-	type dayAcc struct{ sum float64; n int }
+	type dayAcc struct {
+		sum float64
+		n   int
+	}
 	dayStat := map[uint]map[string]map[string]*dayAcc{} // plant → code → day → 日累计
 	var permits []WwtpPermitLimit
 	if len(ids) > 0 {
