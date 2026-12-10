@@ -213,6 +213,7 @@ func init() {
 
 func iotBoot(h *H) {
 	time.Sleep(iotBootDelay)
+	iotEnsureBizMenu(h)
 	if err := iotSeed(h); err != nil {
 		log.Printf("[iot] seed: %v", err)
 	}
@@ -248,6 +249,7 @@ func iotMigrate(h *H) error {
 			return fmt.Errorf("%s: %w", s.table, err)
 		}
 	}
+	iotEnsureBizMenu(h)
 	return nil
 }
 

@@ -6,6 +6,42 @@ import (
 	"time"
 )
 
+func TestIotAdapterHeartbeatParseAndTimeout(t *testing.T) {
+	name, ok := iotParseAdapterTopic("sw/v1/GROUP/adapter/P01-MQTT/heartbeat")
+	if !ok || name != "P01-MQTT" {
+		t.Fatalf("主题解析 %q %v", name, ok)
+	}
+	if _, ok := iotParseAdapterTopic("sw/v1/P01/adapter/P01-MQTT/heartbeat"); ok {
+		t.Fatal("厂段主题不应当成适配器心跳")
+	}
+	raw := []byte(`{"ts":"2026-12-10T08:00:00+08:00","adapter":"gw-opcua-wwtp","protocol":"opcua","plant_id":0,"point_count":3,"sample_sec":60,"status":"online"}`)
+	hb, err := iotParseAdapterHeartbeat(raw, "gw-opcua-wwtp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTS := time.Date(2026, 12, 10, 8, 0, 0, 0, time.FixedZone("CST", 8*3600)).UnixMilli()
+	if hb.TS != wantTS || hb.Adapter != "gw-opcua-wwtp" || hb.Protocol != "opcua" || hb.PlantID != 0 || hb.PointCount != 3 || hb.SampleSec != 60 || hb.Status != "online" {
+		t.Fatalf("心跳报文不对 %+v", hb)
+	}
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, bizLoc)
+	at := now.Add(-180 * time.Second)
+	adp := IotAdapter{SampleSec: 60, Status: "online", LastHeartbeatAt: &at}
+	if iotAdapterEffectiveStatus(adp, now) != "online" {
+		t.Fatal("刚好 3 个周期应在线")
+	}
+	at = now.Add(-181 * time.Second)
+	adp.LastHeartbeatAt = &at
+	if iotAdapterEffectiveStatus(adp, now) != "offline" {
+		t.Fatal("超过 3 个周期应离线")
+	}
+	fresh := now.Add(-10 * time.Second)
+	adp.LastHeartbeatAt = &fresh
+	adp.Status = "offline"
+	if iotAdapterEffectiveStatus(adp, now) != "offline" {
+		t.Fatal("心跳声明离线时应保持离线")
+	}
+}
+
 func TestIotParseTelemetry(t *testing.T) {
 	got, err := iotParseTelemetry([]byte(`{"ts":1765330800000,"seq":1024,"props":{"level":1.25,"flow":null},"flags":{"maint":true,"fault":false},"backfill":true}`))
 	if err != nil {
