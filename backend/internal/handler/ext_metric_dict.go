@@ -1,0 +1,204 @@
+// ext_metric_dict.go T25 第 0 批：指标字典补充与排污许可证限值（wwtp_permit_limits）。
+//
+// MetricDef 只有 code/name/unit/category/agg/synonyms/limit，没有单独的口径、限值来源列。
+// 不改表结构，口径说明与限值来源写在 synonyms（varchar 255）里。
+// 挂载：drMigrate 开头调用 mdMigrate，不改 handler.go / model / seed。
+package handler
+
+import (
+	"log"
+	"math"
+	"time"
+
+	"swplatform/internal/model"
+)
+
+// WwtpPermitLimit 污水厂排污许可证限值。日均、瞬时、冬季分列，不能再用一个限值同时判两种统计。
+type WwtpPermitLimit struct {
+	model.Base
+	PlantID      uint      `gorm:"uniqueIndex:uk_wwtp_permit,priority:1" json:"plantId"`
+	Factor       string    `gorm:"size:32;uniqueIndex:uk_wwtp_permit,priority:2" json:"factor"`
+	DailyLimit   float64   `json:"dailyLimit"`
+	InstantLimit float64   `json:"instantLimit"`
+	WinterLimit  float64   `json:"winterLimit"`  // 水温 ≤ WinterTempC 时的括号值；0 表示无冬季限值
+	WinterTempC  float64   `json:"winterTempC"`
+	Source       string    `gorm:"size:255" json:"source"`
+	ValidFrom    time.Time `json:"validFrom"`
+}
+
+func (WwtpPermitLimit) TableName() string { return "wwtp_permit_limits" }
+
+const (
+	// mdPermitPending 四项日均取指标表现值、瞬时取修改单一级 A，来源待许可证副本核对。
+	mdPermitPending = "待许可证核对"
+	// mdLoadBasis 设计规模是万 m³/d，和小时进水比较时先折成 m³/h。
+	mdLoadBasis = "负荷率 = 小时进水(m³/h) ÷ (设计规模万m³/d × 10⁴ / 24)"
+	// mdRateBasis 达标率按许可证日均值，不按小时值直接除以日均限值。
+	mdRateBasis = "达标率 = 未超标日 / 应测日，按许可证日均值判定；瞬时超标次数另计"
+	// mdBenchmarkCaliber 对标加权不能当考核结果。
+	mdBenchmarkCaliber = "演示口径"
+)
+
+var (
+	mdPermitFrom = time.Date(2026, 3, 1, 0, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	mdGradeAFrom = time.Date(2003, 7, 1, 0, 0, 0, 0, time.FixedZone("CST", 8*3600))
+)
+
+// mdMetricSeed 一条待补充的指标。已存在的 code 整行跳过。
+type mdMetricSeed struct {
+	code, name, unit, category, agg, synonyms string
+	limit                                     float64
+}
+
+// mdMetricSeeds 口径与限值来源放在 synonyms。pac、carbon 若种子已写入则跳过。
+var mdMetricSeeds = []mdMetricSeed{
+	{"bod_in", "进水BOD5", "mg/L", "进水水质", "avg", "口径：日化验或在线折算的进水BOD5日均值。限值来源：进水无排放限值；收集率评价参考日均100mg/L（建城〔2019〕52号）。", 0},
+	{"ss_out", "出水悬浮物", "mg/L", "出水水质", "avg", "口径：出水悬浮物日均值。限值来源：GB 18918-2002一级A日均10mg/L，更严时以许可证wwtp_permit_limits为准。", 10},
+	{"ph_out", "出水pH", "无量纲", "出水水质", "avg", "口径：出水pH日均值，合格区间6–9。限值来源：GB 18918-2002一级A；limit字段记上限9。", 9},
+	{"power_blower", "鼓风电量", "kWh", "能耗", "sum", "口径：曝气鼓风机分项电表电量，按小时累计。限值来源：无排放限值，用于分项电耗对标。", 0},
+	{"power_lift", "提升电量", "kWh", "能耗", "sum", "口径：进水提升泵分项电表电量，按小时累计。限值来源：无排放限值，用于分项电耗对标。", 0},
+	{"power_dewater", "脱水电量", "kWh", "能耗", "sum", "口径：污泥脱水机分项电表电量，按小时累计。限值来源：无排放限值，用于分项电耗对标。", 0},
+	{"power_dose", "加药电量", "kWh", "能耗", "sum", "口径：加药系统分项电表电量，按小时累计。限值来源：无排放限值，用于分项电耗对标。", 0},
+	{"pac", "除磷剂投加量", "kg", "药耗", "sum", "口径：PAC（除磷剂）投加量，按小时累计。限值来源：无排放限值，吨水单耗用于药耗对标。", 0},
+	{"carbon", "碳源投加量", "kg", "药耗", "sum", "口径：外加碳源投加量，按小时累计。限值来源：无排放限值，吨水单耗用于药耗对标。", 0},
+	{"pam", "PAM投加量", "kg", "药耗", "sum", "口径：PAM（聚丙烯酰胺）投加量，按小时累计。限值来源：无排放限值，吨水单耗用于药耗对标。", 0},
+	{"naclo", "次氯酸钠投加量", "kg", "药耗", "sum", "口径：次氯酸钠投加量，按小时累计。限值来源：无排放限值，消毒药剂吨水单耗用于对标。", 0},
+	{"collection_rate", "污水集中收集率", "%", "收集", "avg", "口径：年处理生活污水量/服务范围生活污水产生量。限值来源：政策目标2025年力争70%以上，非排放限值。", 0},
+	{"foreign_water_ratio", "外水比例", "%", "管网", "avg", "口径：分区雨天与旱天流量差估算的外水占比。限值来源：无国标限值，用于提质增效评估。", 0},
+	{"leak_rate_rwl", "综合漏损率", "%", "供水", "avg", "口径：CJJ 92综合漏损率RWL=(供水总量-注册用水量)/供水总量。限值来源：CJJ 92，本身不设单一限值。", 0},
+	{"leak_rate_rbl", "漏损率", "%", "供水", "avg", "口径：CJJ 92漏损率RBL=RWL-修正值（抄表到户、管长、压力、冻土）。限值来源：一级10%、二级12%，limit记二级。", 12},
+	{"fullness", "充满度", "无量纲", "管网", "avg", "口径：充满度=水深/管径，持续高于0.8视为高水位。限值来源：运行经验阈值0.8，非排放限值。", 0.8},
+	{"dry_wet_ratio", "晴雨比", "无量纲", "管网", "avg", "口径：晴雨比=雨天日流量/旱天日流量。限值来源：无国标限值，用于入流入渗判断。", 0},
+	{"overflow_count", "溢流次数", "次", "排水", "sum", "口径：合流制截流溢流事件次数。限值来源：无统一国标次数限值，按考核与许可证。", 0},
+	{"overflow_volume", "溢流量", "m³", "排水", "sum", "口径：溢流流量对时间积分得到的溢流量。限值来源：无统一国标体积限值，按考核与许可证。", 0},
+	{"online_rate", "在线率", "%", "物联网", "avg", "口径：在线监测点数/应在线监测点数。限值来源：运维考核，非排放限值。", 0},
+	{"arrival_rate", "到报率", "%", "物联网", "avg", "口径：统计周期实收报文数/应收报文数。限值来源：HJ 212传输统计，非排放限值。", 0},
+	{"valid_rate", "有效率", "%", "物联网", "avg", "口径：质量位q=0的有效数据条数/应测条数，缺测不补0。限值来源：HJ 356有效率。", 0},
+	{"benchmark_score", "对标综合得分", "分", "对标", "avg", "演示口径。综合得分=电耗30+药耗20+出水水质40+负荷率10，仅供演示，不能作为考核结果。", 0},
+}
+
+// mdPermitSpec 一条许可证因子。FromMetric 非空时日均优先取 metric_defs.limit。
+type mdPermitSpec struct {
+	factor, source, fromMetric string
+	daily, instant             float64
+	winter, winterTemp         float64
+	validFrom                  time.Time
+}
+
+// mdPermitSpecs 8 厂共用的因子表。COD/氨氮/TN/TP 日均默认值与指标语义层现值一致，入库时再读表覆盖。
+// 瞬时值：GB 18918 修改单表 4 一级 A（2026-03-01 起：COD 75、氨氮 10（15）、TN 20、2006 年后厂 TP 1）。
+// 氨氮 winter_limit=15、winter_temp_c=12 是修改单瞬时括号值。BOD5、SS、pH、粪大肠菌群只补一级 A 日均，修改单未列瞬时值。
+var mdPermitSpecs = []mdPermitSpec{
+	{"cod", mdPermitPending, "cod_out", 30, 75, 0, 0, mdPermitFrom},
+	{"nh3", mdPermitPending, "nh3_out", 1.5, 10, 15, 12, mdPermitFrom},
+	{"tn", mdPermitPending, "tn_out", 10, 20, 0, 0, mdPermitFrom},
+	{"tp", mdPermitPending, "tp_out", 0.3, 1, 0, 0, mdPermitFrom},
+	{"bod5", "GB 18918-2002 一级A日均", "", 10, 0, 0, 0, mdGradeAFrom},
+	{"ss", "GB 18918-2002 一级A日均", "", 10, 0, 0, 0, mdGradeAFrom},
+	{"ph", "GB 18918-2002 一级A日均；pH 6–9，daily_limit 为上限", "", 9, 0, 0, 0, mdGradeAFrom},
+	{"fecal", "GB 18918-2002 一级A日均 1000个/L", "", 1000, 0, 0, 0, mdGradeAFrom},
+}
+
+// 出水指标 code → 许可证因子。
+var mdOutFactor = map[string]string{
+	"cod_out": "cod", "nh3_out": "nh3", "tn_out": "tn", "tp_out": "tp",
+	"ss_out": "ss", "ph_out": "ph", "bod_out": "bod5", "fecal_out": "fecal",
+}
+
+func mdMigrate(h *H) {
+	if err := h.DB.AutoMigrate(&WwtpPermitLimit{}); err != nil {
+		log.Printf("[metric-dict] automigrate: %v", err)
+		return
+	}
+	if err := h.mdSeedMetrics(); err != nil {
+		log.Printf("[metric-dict] metrics: %v", err)
+	}
+	if err := h.mdSeedPermits(); err != nil {
+		log.Printf("[metric-dict] permits: %v", err)
+	}
+}
+
+// mdSeedMetrics 按 code 幂等写入。已有行不改同义词、单位和限值。
+func (h *H) mdSeedMetrics() error {
+	for _, m := range mdMetricSeeds {
+		def := model.MetricDef{Code: m.code, Name: m.name, Unit: m.unit, Category: m.category, Agg: m.agg, Synonyms: m.synonyms, Limit: m.limit}
+		if err := h.DB.Where("code = ?", m.code).Attrs(def).FirstOrCreate(&model.MetricDef{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mdSeedPermits 每座厂每个因子一行。已有 (plant_id, factor) 跳过，重复启动不覆盖。
+func (h *H) mdSeedPermits() error {
+	var plants []model.Plant
+	if err := h.DB.Order("id").Find(&plants).Error; err != nil {
+		return err
+	}
+	if len(plants) == 0 {
+		return nil
+	}
+	metricLimit := map[string]float64{}
+	var defs []model.MetricDef
+	h.DB.Where("code IN ?", []string{"cod_out", "nh3_out", "tn_out", "tp_out"}).Find(&defs)
+	for _, d := range defs {
+		metricLimit[d.Code] = d.Limit
+	}
+	for _, p := range plants {
+		for _, spec := range mdPermitSpecs {
+			var n int64
+			if err := h.DB.Model(&WwtpPermitLimit{}).Where("plant_id = ? AND factor = ?", p.ID, spec.factor).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				continue
+			}
+			daily := spec.daily
+			if spec.fromMetric != "" {
+				if v := metricLimit[spec.fromMetric]; v > 0 {
+					daily = v
+				}
+			}
+			row := WwtpPermitLimit{
+				PlantID: p.ID, Factor: spec.factor, DailyLimit: daily, InstantLimit: spec.instant,
+				WinterLimit: spec.winter, WinterTempC: spec.winterTemp, Source: spec.source, ValidFrom: spec.validFrom,
+			}
+			if err := h.DB.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func mdFactorOf(code string) string { return mdOutFactor[code] }
+
+// mdPermitDailyInstant 返回该厂该指标的日均、瞬时限值。没有许可证行时日均回退指标语义层，瞬时为 0。
+func mdPermitDailyInstant(byPlant map[uint]map[string]WwtpPermitLimit, plant uint, code string, fallback float64) (daily, instant float64) {
+	daily = fallback
+	row, ok := byPlant[plant][mdFactorOf(code)]
+	if !ok || row.DailyLimit <= 0 {
+		return daily, 0
+	}
+	return row.DailyLimit, row.InstantLimit
+}
+
+// mdHourlyCap 万 m³/d × 10⁴ / 24，得到小时设计处理能力 m³/h。
+func mdHourlyCap(capWan float64) float64 { return capWan * 10000 / 24 }
+
+// mdLoadPct 小时进水（m³/h）相对小时设计能力的负荷率（%）。
+func mdLoadPct(hourlyM3, capWan float64) float64 {
+	capH := mdHourlyCap(capWan)
+	if capH <= 0 {
+		return 0
+	}
+	return hourlyM3 / capH * 100
+}
+
+// mdDayRate 未超标日 / 应测日，百分数，保留两位。应测日为 0 时返回 0。
+func mdDayRate(passDays, measuredDays int) float64 {
+	if measuredDays <= 0 {
+		return 0
+	}
+	return math.Round(float64(passDays)/float64(measuredDays)*10000) / 100
+}
