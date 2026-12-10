@@ -6,6 +6,7 @@ import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink } from '../../components/hud'
 import PlantMap from './PlantMap'
 import { ck } from './api'
+import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { LIMITS_KEYS, byPlantMap } from './common'
 import { mdhm } from './widgets'
 import './cockpit.css'
@@ -24,6 +25,8 @@ export default function Overview() {
   const alarms = useApi(() => api.alarms({ status: 'open' }), [ver]).data
   const defs = useApi(() => api.metricDefs(), []).data
   const ext = useApi(() => ck.overviewExt(), [ver]).data
+  // 监测点在线率统一读 /iot/overview（全量）；无物联网设备时回退 /network/stats 原口径
+  const iotM = iotPick(useApi(() => fetchIotOnline(), [ver]).data)
   const [rankBy, setRankBy] = useState('kwh_t')
 
   const limits = useMemo(() => Object.fromEntries((defs || []).map(d => [d.code, d.limit])), [defs])
@@ -146,7 +149,7 @@ export default function Overview() {
         { k: '排口', v: sum(net.outfalls), unit: '个', n: 0 },
         { k: '排水户', v: sum(net.households), unit: '户', n: 0 },
         { k: '高风险管段', v: net.highRiskSegments, unit: '段', n: 0, color: 'var(--hud-warn)' },
-        { k: '监测点在线', v: `${fmt(net.monitorOnline, 0)} / ${fmt(net.monitorPoints, 0)}` },
+        { k: '监测点在线', v: iotM ? `${fmt(iotM.online, 0)} / ${fmt(iotM.devices, 0)} · ${fmt(iotM.rate, 1)}%` : `${fmt(net.monitorOnline, 0)} / ${fmt(net.monitorPoints, 0)}` },
         { k: '农污站点运行', v: `${fmt(net.rural?.find(r => r.k === 'running')?.n, 0)} / ${fmt(sum(net.rural), 0)}` },
       ]} />}
     </HudPanel>

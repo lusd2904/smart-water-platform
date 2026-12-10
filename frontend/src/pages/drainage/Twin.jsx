@@ -6,6 +6,7 @@ import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudBar, HudRankBar, HudAlertList, HudChart, HudTag, HudSeg, HudDeepLink, Icon } from '../../components/hud'
 import { useApi, http } from '../../api'
 import { dapi } from './api'
+import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, PERMIT_COLOR, RULE_LABEL, RULE_TAG_C, CaliberNote, permitTag, grad, tsLabel } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
@@ -22,6 +23,8 @@ export default function Twin() {
   const go = useNavigate()
   const ov = useApi(() => dapi.overview(), [])
   const sit = useApi(() => dapi.twinSituation(), [])
+  // 监测点在线率统一读 /iot/overview 的排水类设备；无数据时回退 twinSituation 原口径
+  const iotD = iotPick(useApi(() => fetchIotOnline(), []).data, 'drainage')
   const zones = useApi(() => dapi.zonesAgg(), [])
   const rain = useApi(() => dapi.rainSeries(72), [])
   const [hhTab, setHhTab] = useState('illegal') // permit | over | illegal
@@ -198,7 +201,7 @@ export default function Twin() {
   const hs = hhSit.data
   const sumN = a => (a || []).reduce((x, y) => x + y.n, 0)
   const segLen = (o?.segments || []).reduce((x, y) => x + y.v, 0)
-  const ptRate = sd?.onlineRate?.rate ?? null
+  const ptRate = iotD ? iotD.rate : sd?.onlineRate?.rate ?? null
   const pumpN = k => o?.pumpStatus?.find(x => x.k === k)?.n || 0
   const ruralN = k => o?.rural?.find(x => x.k === k)?.n || 0
 
@@ -247,13 +250,13 @@ export default function Twin() {
         { k: '农污达标率', v: o && o.ruralTotal ? o.ruralCompliant / o.ruralTotal * 100 : null, unit: '%', n: 1, color: 'var(--hud-ok)' },
       ]} />
     </HudPanel>
-    <HudPanel title="监测点在线率" icon="activity" ext={<span className="num">{fmt(sd?.onlineRate?.total, 0)} 点</span>} style={{ flex: 'none' }}>
+    <HudPanel title="监测点在线率" icon="activity" ext={<span className="num">{iotD ? `物联网 ${fmt(iotD.online, 0)}/${fmt(iotD.devices, 0)} · ${fmt(iotD.rate, 1)}%` : `${fmt(sd?.onlineRate?.total, 0)} 点`}</span>} style={{ flex: 'none' }}>
       {!sd?.onlineRate ? <div className="hud-skel" style={{ height: 95 }} /> : <>
         <div className="hud-bars">{(sd.onlineRate.byKind || []).map(p => {
           const r = p.n ? p.v / p.n * 100 : 0
           return <HudBar key={p.k} name={`${PT_KIND[p.k] || p.k} ${p.v}/${p.n}`} v={r} max={100} unit="%" c={r < 93 ? 'warn' : 'ok'} />
         })}</div>
-        <CaliberNote text={sd.onlineRate.note} style={{ marginTop: 6 }} />
+        <CaliberNote text={iotD ? "分项条仍按 monitor_points.online；总在线率读 /api/iot/overview 的排水类设备（超过 3 个采集周期无报文记离线）" : sd.onlineRate.note} style={{ marginTop: 6 }} />
       </>}
     </HudPanel>
     <HudPanel title="排水户态势（H01·H02·H03·X37）" icon="building"

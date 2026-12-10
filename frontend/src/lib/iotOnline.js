@@ -30,3 +30,13 @@ export function useIotOnline(params = {}) {
   }, [key])
   return st
 }
+
+// 按板块取在线率。cat 为空取全量；cat 指定但该板块没有设备时返回 null，由页面回退原口径。
+export function iotPick(d, cat) {
+  if (!d) return null
+  const g = cat ? (d.byCategory || []).find(x => x.k === cat && x.devices > 0) : null
+  if (cat && !g) return null
+  const devices = g ? g.devices : d.devices
+  if (!devices) return null
+  return { online: g ? g.online : d.online, devices, rate: g ? g.onlineRate : d.onlineRate, cat: g ? g.k : '' }
+}

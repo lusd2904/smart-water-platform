@@ -9,6 +9,7 @@ import {
 } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import EightMapsBar from './EightMapsBar'
 import {
   SupFloat, SupKpi, SupSeg, SupRole, usePerm, SupAlarms, SUP_C,
@@ -40,6 +41,8 @@ export default function Overview() {
   const net = useApi(() => supApi.network(), [])
   const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
+  // 监测在线率统一读 /iot/overview 的供水类设备（替换原 iotPlaceholder 占位值）
+  const iotS = iotPick(useApi(() => fetchIotOnline(), []).data, 'supply')
 
   const d = ov.data
   const k = d?.kpi || {}
@@ -220,14 +223,14 @@ export default function Overview() {
           : (hourlyO ? <Chart option={hourlyO} /> : loading)}
     </HudPanel>
 
-    <HudPanel title="供水设施与物联口径" icon="grid" ext={<HudTag c="cyan">ext种子·待接第0批</HudTag>} flex="none">
+    <HudPanel title="供水设施与物联口径" icon="grid" ext={<HudTag c="cyan">{iotS ? `在线率读物联网 ${iotS.online}/${iotS.devices}` : "ext种子"}</HudTag>} flex="none">
       <HudKv cols={3} items={[
         { k: '水厂 / 水源', v: `${k.plants ?? '--'} / ${k.sources ?? '--'}`, unit: '座/处' },
         { k: '二供泵房', v: `${k.phRunning ?? '--'}/${k.pumphouses ?? '--'}`, unit: '运行' },
         { k: 'DMA / 阀门', v: `${k.dmas ?? '--'} / ${net.data?.kpi?.valveCount ?? '--'}` },
         { k: '管网总长', v: net.data?.kpi?.pipeKm ?? k.pipeKm, unit: 'km', n: 1 },
         { k: '当前总流量', v: k.flowNow, unit: 'm³/h', n: 0, color: SUP_C.ok },
-        { k: '监测在线率(占位)', v: td?.iotPlaceholder?.onlineRate, unit: '%', n: 1 },
+        { k: '监测在线率', v: iotS?.rate, unit: '%', n: 1 },
       ]} />
     </HudPanel>
 

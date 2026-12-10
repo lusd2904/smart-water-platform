@@ -8,6 +8,7 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, addExtrusionLayer, addPolygonLayer, startFlow, bindInteraction, linesToFC, circlePolygon, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { ck } from './api'
+import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import './cockpit.css'
 
 // 城市数字孪生（A 范式：全屏 GIS + 两侧浮层）：厂-站-网-河一张图（详细设计 2.2）
@@ -82,6 +83,8 @@ export default function CityTwin() {
   const sumSt = useApi(() => ck.twinSummary(), [ver]), sum = sumSt.data
   const repSt = useApi(() => ck.twinReplay(72), [ver]), rep = repSt.data
   const evSt = useApi(() => ck.twinEvents(), [ver]), evts = evSt.data?.events
+  // 监测点在线率统一读 /iot/overview 的排水类设备；无数据时回退 twinSummary 原口径
+  const iotD = iotPick(useApi(() => fetchIotOnline(), [ver]).data, 'drainage')
   const [on, setOn] = useState(DEF_ON)
   const [view, setView] = useState(null) // { w,s,e,n,z }
   const [pts, setPts] = useState({}) // 点图层 -> list
@@ -308,6 +311,7 @@ export default function CityTwin() {
   const onTl = useCallback(p => { if (p?.dataIndex != null) { setPlaying(false); setFrame(p.dataIndex) } }, [])
 
   const s = sum?.counts || {}
+  const onl = iotD || (s.monitor ? { online: s.online, devices: s.monitor, rate: s.online / s.monitor * 100 } : null)
   const zones = sum?.zones || []
   const hi = zones.filter(z => z.grade === '高')
   const zoneById = useMemo(() => Object.fromEntries(zones.map(z => [z.id, z])), [sum])
@@ -334,7 +338,7 @@ export default function CityTwin() {
     </HudPanel>
   </>
 
-  const right = <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr}
+  const right = <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr} onl={onl}
     onEnter={p => { setOrgId(p.orgId); go('/wwtp/twin') }} onClear={() => { setSel(null); setPlantHL(null) }} />
 
   return <HudStage bg={<Map3D m={m} />}>
@@ -343,8 +347,8 @@ export default function CityTwin() {
         <HudKpi k='污水厂' icon='factory' v={s.plant} n={0} unit='座' sub='厂站图层' />
         <HudKpi kind='dual' k='排水管网' icon='pipe' sv={[{ k: '污水管', v: pipeKm('WS'), unit: 'km', n: 0 }, { k: '雨水管', v: pipeKm('YS'), unit: 'km', n: 0 }]} />
         <HudKpi kind='dual' k='泵站 / 调蓄池' icon='pump' sv={[{ k: '泵站', v: s.pump, unit: '座', n: 0 }, { k: '调蓄池', v: s.storage, unit: '座', n: 0 }]} />
-        <HudKpi kind='gauge' k='监测点在线' icon='activity' v={s.online} n={0} unit='个'
-          pct={s.monitor ? s.online / s.monitor * 100 : 0} sub={s.monitor ? `共 ${fmt(s.monitor, 0)} 个 · 在线率 ${fmt(s.online / s.monitor * 100, 1)}%` : ''} />
+        <HudKpi kind='gauge' k='监测点在线' icon='activity' v={onl?.online} n={0} unit='个'
+          pct={onl ? onl.rate : 0} sub={onl ? `共 ${fmt(onl.devices, 0)} 个 · 在线率 ${fmt(onl.rate, 1)}%${iotD ? ' · 物联网口径' : ''}` : ''} />
         <HudKpi k='高风险片区' icon='alert' v={sum ? hi.length : null} n={0} unit='个' glow={hi.length ? 'danger' : null}
           color={hi.length ? 'var(--hud-danger)' : undefined} sub={sum ? `共 ${zones.length} 个汇水片区` : ''} />
       </HudKpis>
@@ -389,13 +393,13 @@ function DP({ title, icon, sub, children, ai, onClose }) {
   return <HudPanel title={title} icon={icon} ai={ai} flex={1}
     ext={<>{sub && <span>{sub}</span>}{onClose && <span className='ck-x' onClick={onClose} title='关闭'><Icon n='x' s={14} /></span>}</>}>{children}</HudPanel>
 }
-function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
+function Detail({ sel, sum, hi, plantHL, fr, onl, onEnter, onClear }) {
 
   if (!sel) {
     if (!sum) return <DP onClose={sel ? onClear : null} title='城市排水态势' icon='map'><div className='hud-skel' style={{ height: 160 }} /></DP>
     const z = sum.zones, c = sum.counts
     const top = z.slice(0, 3)
-    const conf = c.monitor ? Math.min(0.92, 0.55 + 0.4 * c.online / c.monitor) : 0.5
+    const conf = onl ? Math.min(0.92, 0.55 + 0.4 * onl.rate / 100) : 0.5
     const over = fr?.over?.length
     return <DP onClose={sel ? onClear : null} title='城市排水态势' icon='map'>
       <HudKv cols={2} items={[
@@ -405,7 +409,7 @@ function Detail({ sel, sum, hi, plantHL, fr, onEnter, onClear }) {
       {z.length ? <HudAiCard title='内涝风险研判' conf={conf} style={{ marginTop: 12 }}
         conclusion={`${top.map(x => x.name).join('、')} 内涝风险相对最高，${hi.length} 个片区列为高风险，需在下次降雨前重点关注。`}
         basis={[sum.formula, `排名第一 ${top[0].name}：管段平均风险 ${fmt(top[0].avgRisk, 1)}，高风险管段 ${top[0].highRisk}/${top[0].segments} 段，近72h 液位峰值达限值 ${fmt(top[0].levelPeak * 100, 0)}%`,
-          `监测点在线率 ${fmt(c.online / c.monitor * 100, 1)}%，置信度据此折算`].filter(Boolean).join('；')}
+          onl && `监测点在线率 ${fmt(onl.rate, 1)}%，置信度据此折算`].filter(Boolean).join('；')}
         tips={['高风险片区雨前开展管道疏通与检查井清掏', '对应泵站预降液位、调蓄池腾空', '在一体化调度生成预案草稿，人工确认后下发']} />
         : <div className='hud-empty'>暂无片区数据</div>}
       <div className='ck-note' style={{ marginTop: 10 }}>点击地图上的厂站、设施、管段或片区查看详情；选中污水厂高亮其汇水片区与上游主干管。</div>
