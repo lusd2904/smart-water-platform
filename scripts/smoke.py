@@ -61,6 +61,18 @@ RESOLVE = [
     ('/api/biz/archive/households/', ['/api/biz/archive/households']),
     ('/api/biz/public/appeals/', ['/api/biz/public/appeals']),
     ('/api/biz/data/asset/', ['/api/biz/data/asset/list', '/api/biz/data/asset']),
+    # T25 驾驶舱补齐与物联网（`#iotCode` 取字符串编码）
+    ('/api/drainage/dispatch/orders/', ['/api/drainage/dispatch/orders']),
+    ('/api/drainage/flood/waterlog/', ['/api/drainage/flood/waterlog']),
+    ('/api/drainage/network/trace-ext/', ['/api/network/segments']),
+    ('/api/iot/devices/', ['/api/iot/devices#iotCode', '/api/iot/devices#code']),
+    # 无摄像头站点的 video 按设计返回 404（该站点暂未接入视频监控通道），`@hasCam` 只取有摄像头的站点
+    ('/api/rural/stations/:id/video', ['/api/rural/geo@hasCam']),
+    ('/api/rural/stations/', ['/api/rural/geo', '/api/rural/overview', '/api/drainage/rural']),
+    ('/api/supply/t25/plants/', ['/api/supply/t25/raw-water>plants', '/api/supply/source/overview>plants']),
+    ('/api/supply/t25/rural-supply/', ['/api/supply/t25/rural-supply>stations']),
+    ('/api/supply/t25/sources/', ['/api/supply/t25/raw-water>sources', '/api/supply/source/overview>sources']),
+    ('/api/wwtp/production/', ['/api/plants']),
 ]
 # 需要查询参数的接口；值为列表时逐组调用
 SZ_BBOX = {'w': '120.40', 's': '31.10', 'e': '120.90', 'n': '31.50'}
@@ -108,25 +120,26 @@ def call(base, path, token=None, method='GET', body=None, timeout=60):
     return status, j, None, dt
 
 
-def first_id(d, depth=0, key='id'):
+def first_id(d, depth=0, key='id', need=''):
     if depth > 4 or d is None:
         return None
     if isinstance(d, list):
         for x in d:
-            v = first_id(x, depth + 1, key)
+            v = first_id(x, depth + 1, key, need)
             if v is not None:
                 return v
     elif isinstance(d, dict):
-        if isinstance(d.get(key), int):
-            return d[key]
+        v = d.get(key)
+        if (isinstance(v, int) or (isinstance(v, str) and v)) and (not need or d.get(need)):  # T25：/iot/devices/:code 需字符串编码
+            return v
         for k in ('list', 'items', 'rows', 'data', 'records', 'points', 'sections', 'gas', 'sensors'):
             if k in d:
-                v = first_id(d[k], depth + 1, key)
+                v = first_id(d[k], depth + 1, key, need)
                 if v is not None:
                     return v
         for v in d.values():
             if isinstance(v, (list, dict)):
-                r = first_id(v, depth + 1, key)
+                r = first_id(v, depth + 1, key, need)
                 if r is not None:
                     return r
     return None
@@ -160,14 +173,15 @@ def main():
         cache, ok, bad, slow, skipped, denied = {}, 0, [], [], [], 0
 
         def rid_of(lp):
-            url, _, key = lp.partition('#')
+            url, _, need = lp.partition('@')  # `@字段`：只取该字段为真的记录
+            url, _, key = url.partition('#')
             url, _, fld = url.partition('>')
             if lp not in cache:
                 s3, j3, _, _ = call(a.base, url, tok)
                 d3 = j3.get('data') if ok_json(s3, j3) else None
                 if fld and isinstance(d3, dict):
                     d3 = d3.get(fld)
-                cache[lp] = first_id(d3, key=key or 'id')
+                cache[lp] = first_id(d3, key=key or 'id', need=need)
             return cache[lp]
 
         def sub(s):
@@ -187,7 +201,7 @@ def main():
                 if rid is None:
                     skipped.append(r)
                     continue
-                path = re.sub(r':[A-Za-z]+', str(rid), r)
+                path = re.sub(r':[A-Za-z]+', lambda _m: urllib.parse.quote(str(rid), safe=''), r)
             qs = QUERY.get(r)
             variants = qs if isinstance(qs, list) else [qs]
             for q in variants:
