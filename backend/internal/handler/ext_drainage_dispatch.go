@@ -34,9 +34,9 @@ package handler
 //               "capacity", "level": 前池液位 m（泵站/调蓄池）, "river": 受纳水体（排口）, "coordOk": bool }],
 //   "edges": [{ "from","to", "kind": "pipe|colocated|plant_outfall|ledger|catchment",
 //               "source": 依据说明, "verified": 是否由管线/同井位实际推出, "hops": 管段跳数（仅 pipe） }],
-//   "unlinked": [{ "id","type","name","plantId", "reason": "no_coord|no_manhole|manhole_not_in_network|no_downstream_target" }],
+//   "unlinked": [{ "id","type","name","plantId", "reason": "no_coord|no_manhole|manhole_not_in_network|no_downstream_target|no_upstream" }],
 //   "interplant": { "available": false, "note": "厂间互联台账未建（X25），不画边" },
-//   "stats": { "nodes","edges","verified","unlinked" }
+//   "stats": { "nodes","edges","verified","unlinked","rainOutfallNoEdge": 无真实上游而未入图的雨水排口数 }
 // }
 //
 // ===== 3. GET /drainage/dispatch/balance （D04 全链水量平衡 + D05 COD/氨氮通量剖面）=====
@@ -56,6 +56,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"sync"
 	"time"
 
 	mw "swplatform/internal/middleware"
@@ -399,5 +401,397 @@ func (h *H) drDispatchOverview(c *gin.Context) {
 			"未来 6h 降雨、泵站运行模式、溢流风险点的推断规则见各自 note/rule；河道水位约束第 4 批 Y10 补齐",
 		AsOf: now, Plants: plOut, LevelTop: levelRows, Storage: storage, Rain: rain, CSO: cso, Modes: modes,
 		RiverLevel: dispNA{Available: false, Note: "第 4 批 Y10 补齐"},
+	})
+}
+
+// ---------------- 2. topology：厂—泵站—调蓄—CSO—排口连通关系 ----------------
+
+const (
+	dispPipeNetTTL       = 10 * time.Minute
+	dispMaxHops          = 400 // 沿管线下游追溯的最大管段跳数
+	dispMaxHitsPerSource = 3   // 每个泵站/调蓄池最多保留的最近下游设施数
+)
+
+// dispPipeNet 单厂管网的井级邻接（上游井 → 下游井，不分管种，含压力管）。
+type dispPipeNet struct {
+	loadedAt time.Time
+	down     map[uint][]uint
+	inNet    map[uint]bool
+}
+
+var (
+	dispNetMu     sync.RWMutex
+	dispNetLoadMu sync.Mutex
+	dispNetCache  = map[uint]*dispPipeNet{}
+)
+
+type dispSegEnd struct {
+	UpID   uint
+	DownID uint
+}
+
+// dispPipeNetOf 按厂站懒加载并缓存井级邻接（带 TTL）。
+func (h *H) dispPipeNetOf(pid uint) *dispPipeNet {
+	fresh := func() *dispPipeNet {
+		dispNetMu.RLock()
+		defer dispNetMu.RUnlock()
+		if n := dispNetCache[pid]; n != nil && time.Since(n.loadedAt) < dispPipeNetTTL {
+			return n
+		}
+		return nil
+	}
+	if n := fresh(); n != nil {
+		return n
+	}
+	dispNetLoadMu.Lock()
+	defer dispNetLoadMu.Unlock()
+	if n := fresh(); n != nil {
+		return n
+	}
+	var segs []dispSegEnd
+	h.DB.Model(&model.PipeSegment{}).Select("up_id, down_id").
+		Where("plant_id = ? AND up_id <> 0 AND down_id <> 0 AND up_id <> down_id", pid).Order("id").Scan(&segs)
+	net := &dispPipeNet{loadedAt: time.Now(), down: map[uint][]uint{}, inNet: map[uint]bool{}}
+	for _, s := range segs {
+		net.down[s.UpID] = append(net.down[s.UpID], s.DownID)
+		net.inNet[s.UpID], net.inNet[s.DownID] = true, true
+	}
+	dispNetMu.Lock()
+	dispNetCache[pid] = net
+	dispNetMu.Unlock()
+	return net
+}
+
+type dispHit struct {
+	Manhole uint
+	Hops    int
+}
+
+// dispTrace 纯函数：从 start 井沿下游 BFS，遇到 hosts 中的井即命中，命中后不再穿过该井继续向下。
+// 最多返回 maxHits 个命中（按跳数从近到远），跳数不超过 maxHops。
+func dispTrace(down map[uint][]uint, hosts map[uint]bool, start uint, maxHops, maxHits int) []dispHit {
+	visited := map[uint]bool{start: true}
+	frontier := []uint{start}
+	var hits []dispHit
+	for hops := 1; hops <= maxHops && len(frontier) > 0; hops++ {
+		var next []uint
+		for _, m := range frontier {
+			for _, d := range down[m] {
+				if visited[d] {
+					continue
+				}
+				visited[d] = true
+				if hosts[d] {
+					hits = append(hits, dispHit{Manhole: d, Hops: hops})
+					if len(hits) >= maxHits {
+						return hits
+					}
+					continue
+				}
+				next = append(next, d)
+			}
+		}
+		frontier = next
+	}
+	return hits
+}
+
+type dispTopoNode struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Subtype  string   `json:"subtype,omitempty"`
+	Code     string   `json:"code,omitempty"`
+	Name     string   `json:"name"`
+	Lng      float64  `json:"lng"`
+	Lat      float64  `json:"lat"`
+	PlantID  uint     `json:"plantId"`
+	ZoneID   uint     `json:"zoneId,omitempty"`
+	Manhole  uint     `json:"manholeId,omitempty"`
+	Status   string   `json:"status,omitempty"`
+	Capacity float64  `json:"capacity,omitempty"`
+	Level    *float64 `json:"level,omitempty"`
+	River    string   `json:"river,omitempty"`
+	CoordOk  bool     `json:"coordOk"`
+}
+
+type dispTopoEdge struct {
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Kind     string `json:"kind"`
+	Source   string `json:"source"`
+	Verified bool   `json:"verified"`
+	Hops     int    `json:"hops,omitempty"`
+}
+
+type dispUnlinked struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	PlantID uint   `json:"plantId"`
+	Reason  string `json:"reason"`
+}
+
+type dispTopoStats struct {
+	Nodes             int `json:"nodes"`
+	Edges             int `json:"edges"`
+	Verified          int `json:"verified"`
+	Unlinked          int `json:"unlinked"`
+	RainOutfallNoEdge int `json:"rainOutfallNoEdge"`
+}
+
+type dispTopoResp struct {
+	Note       string         `json:"note"`
+	Nodes      []dispTopoNode `json:"nodes"`
+	Edges      []dispTopoEdge `json:"edges"`
+	Unlinked   []dispUnlinked `json:"unlinked"`
+	Interplant dispNA         `json:"interplant"`
+	Stats      dispTopoStats  `json:"stats"`
+}
+
+func dispNodeID(typ string, id uint) string { return fmt.Sprintf("%s-%d", typ, id) }
+
+func dispCoordOk(lng, lat float64) bool { return lng != 0 && lat != 0 }
+
+// dispFilterIDs 把 ids 限定到 pid（pid 不在权限内则返回空，不越权）。
+func dispFilterIDs(ids []uint, pid uint) []uint {
+	for _, id := range ids {
+		if id == pid {
+			return []uint{pid}
+		}
+	}
+	return []uint{}
+}
+
+type dispHost struct {
+	id      string
+	outfall bool
+}
+
+// drDispatchTopology GET /drainage/dispatch/topology[?plantId=]
+func (h *H) drDispatchTopology(c *gin.Context) {
+	ids := mw.Get(c).PlantIDs
+	if q := c.Query("plantId"); q != "" {
+		pid, err := strconv.ParseUint(q, 10, 64)
+		if err != nil {
+			resp.Fail(c, 400, "plantId 无效")
+			return
+		}
+		ids = dispFilterIDs(ids, uint(pid))
+	}
+
+	var plants []model.Plant
+	h.DB.Where("id IN ?", ids).Order("id").Find(&plants)
+	orgBy := map[uint]model.Org{}
+	if len(plants) > 0 {
+		orgIDs := make([]uint, 0, len(plants))
+		for _, p := range plants {
+			orgIDs = append(orgIDs, p.OrgID)
+		}
+		var orgs []model.Org
+		h.DB.Where("id IN ?", orgIDs).Find(&orgs)
+		for _, o := range orgs {
+			orgBy[o.ID] = o
+		}
+	}
+	var zones []model.DrainZone
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&zones)
+	zoneBy := map[uint]model.DrainZone{}
+	for _, z := range zones {
+		zoneBy[z.ID] = z
+	}
+	var stations []model.PumpStation
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&stations)
+	var outs []model.Outfall
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&outs)
+	lvPts := h.dispLevelPoints(ids)
+
+	nodes := []dispTopoNode{}
+	edges := []dispTopoEdge{}
+	unl := []dispUnlinked{}
+	edgeSeen, unlSeen := map[string]bool{}, map[string]bool{}
+	addEdge := func(from, to, kind, source string, verified bool, hops int) {
+		k := from + "|" + to + "|" + kind
+		if edgeSeen[k] {
+			return
+		}
+		edgeSeen[k] = true
+		edges = append(edges, dispTopoEdge{From: from, To: to, Kind: kind, Source: source, Verified: verified, Hops: hops})
+	}
+	addUnl := func(id, typ, name string, pid uint, reason string) {
+		if unlSeen[id] {
+			return
+		}
+		unlSeen[id] = true
+		unl = append(unl, dispUnlinked{ID: id, Type: typ, Name: name, PlantID: pid, Reason: reason})
+	}
+
+	// 厂节点（坐标取组织树 orgs 上的厂站坐标）
+	for _, p := range plants {
+		o := orgBy[p.OrgID]
+		nd := dispTopoNode{ID: dispNodeID("plant", p.ID), Type: "plant", Name: p.Name, Lng: o.Lng, Lat: o.Lat, PlantID: p.ID,
+			Status: p.Status, CoordOk: dispCoordOk(o.Lng, o.Lat)}
+		nodes = append(nodes, nd)
+		if !nd.CoordOk {
+			addUnl(nd.ID, "plant", p.Name, p.ID, "no_coord")
+		}
+	}
+
+	// 泵站/调蓄池/排口所在井 → 设施（用于同井位与管线下游追溯）
+	hosts := map[uint][]dispHost{}
+	hostSet := map[uint]bool{}
+	stType := func(s model.PumpStation) string {
+		if s.Kind == "storage" {
+			return "storage"
+		}
+		return "pump"
+	}
+	ofType := func(o model.Outfall) string {
+		if o.Kind == "cso" {
+			return "cso"
+		}
+		return "outfall"
+	}
+	for _, s := range stations {
+		if s.ManholeID != 0 {
+			hosts[s.ManholeID] = append(hosts[s.ManholeID], dispHost{id: dispNodeID(stType(s), s.ID)})
+			hostSet[s.ManholeID] = true
+		}
+	}
+	for _, o := range outs {
+		if o.ManholeID != 0 {
+			hosts[o.ManholeID] = append(hosts[o.ManholeID], dispHost{id: dispNodeID(ofType(o), o.ID), outfall: true})
+			hostSet[o.ManholeID] = true
+		}
+	}
+
+	nets := map[uint]*dispPipeNet{}
+	netOf := func(pid uint) *dispPipeNet {
+		if n, ok := nets[pid]; ok {
+			return n
+		}
+		n := h.dispPipeNetOf(pid)
+		nets[pid] = n
+		return n
+	}
+
+	zoneUsed := map[uint]bool{}
+	hasUp := map[string]bool{} // 排口是否有经管线/同井位推出的上游
+	zoneEdge := func(zid uint, to string) {
+		if z, ok := zoneBy[zid]; ok && zid != 0 {
+			zoneUsed[z.ID] = true
+			addEdge(dispNodeID("zone", z.ID), to, "catchment", "设施 zone_id 归属的汇水片区（库内归属字段，未经管线验证）", false, 0)
+		}
+	}
+
+	// 泵站 / 调蓄池
+	for _, s := range stations {
+		typ := stType(s)
+		id := dispNodeID(typ, s.ID)
+		lv, _, _, _, _ := dispStationLevel(s, lvPts)
+		lvv := dispR2(lv)
+		nd := dispTopoNode{ID: id, Type: typ, Subtype: s.Kind, Code: s.Code, Name: s.Name, Lng: s.Lng, Lat: s.Lat, PlantID: s.PlantID,
+			ZoneID: s.ZoneID, Manhole: s.ManholeID, Status: s.Status, Capacity: s.Capacity, Level: &lvv, CoordOk: dispCoordOk(s.Lng, s.Lat)}
+		nodes = append(nodes, nd)
+		zoneEdge(s.ZoneID, id)
+
+		linked := false
+		if s.ManholeID != 0 {
+			for _, t := range hosts[s.ManholeID] { // 同井位排口
+				if t.outfall {
+					addEdge(id, t.id, "colocated", "泵站与排口位于同一检查井（manhole_id 相同）", true, 0)
+					hasUp[t.id], linked = true, true
+				}
+			}
+		}
+		inNet := false
+		if s.ManholeID != 0 {
+			net := netOf(s.PlantID)
+			inNet = net.inNet[s.ManholeID]
+			if inNet {
+				for _, hit := range dispTrace(net.down, hostSet, s.ManholeID, dispMaxHops, dispMaxHitsPerSource) {
+					for _, t := range hosts[hit.Manhole] {
+						if t.id == id {
+							continue
+						}
+						addEdge(id, t.id, "pipe", fmt.Sprintf("管线下游追溯：自所在井沿 up_id→down_id 经 %d 段管段到达该设施所在井", hit.Hops), true, hit.Hops)
+						if t.outfall {
+							hasUp[t.id] = true
+						}
+						linked = true
+					}
+				}
+			}
+		}
+		switch {
+		case !nd.CoordOk:
+			addUnl(id, typ, s.Name, s.PlantID, "no_coord")
+		case s.ManholeID == 0:
+			addUnl(id, typ, s.Name, s.PlantID, "no_manhole")
+		case !inNet && !linked:
+			addUnl(id, typ, s.Name, s.PlantID, "manhole_not_in_network")
+		case !linked && s.Kind == "rain":
+			addUnl(id, typ, s.Name, s.PlantID, "no_downstream_target")
+		case !linked:
+			// 管线追溯到末端未遇到其他设施：按 plant_id 归属画服务厂（未验证）
+			addEdge(id, dispNodeID("plant", s.PlantID), "catchment", "管线追溯未遇到其他设施，按泵站 plant_id 归属服务厂（未经管线验证）", false, 0)
+		}
+	}
+
+	// 排口：CSO 全部入图；出厂排口挂在厂下；雨水排口只有真实上游才入图
+	rainNoEdge := 0
+	for _, o := range outs {
+		typ := ofType(o)
+		id := dispNodeID(typ, o.ID)
+		if o.Kind == "plant" {
+			addEdge(dispNodeID("plant", o.PlantID), id, "plant_outfall", "排口 kind=plant（出厂排口），按 plant_id 归属（库内归属字段）", false, 0)
+			hasUp[id] = true
+		}
+		if typ == "cso" {
+			zoneEdge(o.ZoneID, id)
+		}
+		if typ != "cso" && !hasUp[id] {
+			rainNoEdge++
+			continue
+		}
+		nd := dispTopoNode{ID: id, Type: typ, Subtype: o.Kind, Code: o.Code, Name: o.Code, Lng: o.Lng, Lat: o.Lat, PlantID: o.PlantID,
+			ZoneID: o.ZoneID, Manhole: o.ManholeID, Status: o.Status, River: o.River, CoordOk: dispCoordOk(o.Lng, o.Lat)}
+		nodes = append(nodes, nd)
+		switch {
+		case !nd.CoordOk:
+			addUnl(id, typ, nd.Name, o.PlantID, "no_coord")
+		case typ == "cso" && o.ManholeID == 0:
+			addUnl(id, typ, nd.Name, o.PlantID, "no_manhole")
+		case typ == "cso" && !hasUp[id]:
+			addUnl(id, typ, nd.Name, o.PlantID, "no_upstream")
+		}
+	}
+
+	// 被引用到的汇水片区节点
+	for _, z := range zones {
+		if !zoneUsed[z.ID] {
+			continue
+		}
+		nd := dispTopoNode{ID: dispNodeID("zone", z.ID), Type: "zone", Code: z.Code, Name: z.Name, Lng: z.Lng, Lat: z.Lat, PlantID: z.PlantID,
+			CoordOk: dispCoordOk(z.Lng, z.Lat)}
+		nodes = append(nodes, nd)
+		if !nd.CoordOk {
+			addUnl(nd.ID, "zone", z.Name, z.PlantID, "no_coord")
+		}
+	}
+
+	verified := 0
+	for _, e := range edges {
+		if e.Verified {
+			verified++
+		}
+	}
+	resp.OK(c, dispTopoResp{
+		Note: "连通关系口径：①管线边（pipe）：自泵站/调蓄池所在检查井沿管段 up_id→down_id 向下游广度优先追溯，遇到的首批泵站/调蓄池/排口所在井即为下游设施" +
+			"（最多 3 个、400 跳，命中后不再穿过）；②同井位边（colocated）：泵站与排口 manhole_id 相同；③catchment/plant_outfall 为库内归属字段（zone_id、plant_id），verified=false；" +
+			"④关联不到的进 unlinked，不造边；⑤雨水排口仅在有真实上游时入图，其余只计入 stats.rainOutfallNoEdge；厂间互联台账未建（X25），不画厂间边；" +
+			"前池液位优先取在线监测点最近值，否则取泵站档案液位；管线缓存 10 分钟（" + dispCaliber + "）",
+		Nodes: nodes, Edges: edges, Unlinked: unl,
+		Interplant: dispNA{Available: false, Note: "厂间互联台账未建（X25），不画边"},
+		Stats:      dispTopoStats{Nodes: len(nodes), Edges: len(edges), Verified: verified, Unlinked: len(unl), RainOutfallNoEdge: rainNoEdge},
 	})
 }
