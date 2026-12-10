@@ -1,15 +1,17 @@
-// 供水调度（T23 C4：C 范式）：5 KPI + 主画布（全域 24h 实际 + 未来 24h 需水预测 / 水厂负荷 / 单厂实际与预测）+ 右侧 AI 调度指挥卡
-// 「下发调度指令」集中在指挥卡内：采纳 AI 建议 → 二次确认 → 起草调度指令草稿（真实写库，按角色控制），状态反馈
-// T22-3：审核下发/驳回/执行/完成在业务系统「工单任务 › 调度指令台账」(/biz/order/dispatch)，此处指令列表只读 + 深链
-import React, { useMemo, useState } from 'react'
-import { Chart, Pager, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudBar, HudTag, HudAlertList } from '../../components/hud'
+// 供水调度（T25）：X49 原水四类调度(指挥/日常/模拟/紧急) + S09 历史需水预测误差与多方案对比 +
+// S10 应急与备用水源 Map3D 联动；全页仅做只读方案模拟与调度指令草稿生成（不写 PLC）
+import React, { useEffect, useMemo, useState } from 'react'
+import { Chart, DataTable, Pager, fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudKpi, HudBar, HudTag, HudAlertList, HudKv } from '../../components/hud'
+import { addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction, circlePolygon, setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import EightMapsBar from './EightMapsBar'
 import {
   SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supLoadColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supValAxis, supLine, supLimit, supTs,
 } from './common'
+import { SupPanelMap3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD_PANEL } from './stage3d'
 
 export const SUP_DISP_ST = { draft: ['gray', '草稿·待审核'], issued: ['blue', '已下发'], executing: ['orange', '执行中'], done: ['green', '已完成'], rejected: ['red', '已驳回'] }
 const DISP_LV = { draft: 3, issued: 2, executing: 2, rejected: 1 }
@@ -18,10 +20,15 @@ const PRESS_MIN = 0.28
 
 export default function Dispatch() {
   const [ver, setVer] = useState(0)
+  const [rawMode, setRawMode] = useState('command') // command | daily | simulate | emergency
   const ov = useApi(() => supApi.dispatch(), [])
+  const enh = useApi(() => supApi.dispatchEnhanced(), [])
+  const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
   const caps = perm.caps || {}
+
   const d = ov.data
+  const ed = enh.data
   const plants = d?.plants || []
   const sugs = d?.suggestions || []
   const [sel, setSel] = useState(null)
@@ -29,10 +36,25 @@ export default function Dispatch() {
   const [st, setSt] = useState('')
   const [page, setPage] = useState(1)
   const orders = useApi(() => supApi.dispOrders({ page, size: 6, status: st }), [page, st, ver])
+
+  // S09/X49 只读模拟参数
+  const [simCfg, setSimCfg] = useState({ pressDeltaMpa: 0.02, valleyCutPump: true, useBackupSource: false, backupRatioPct: 20 })
+  const [simRes, setSimRes] = useState(null)
+  const [simBusy, setSimBusy] = useState(false)
+
   const [busy, setBusy] = useState(false)
   const [ask, setAsk] = useState(null)
   const [drafted, setDrafted] = useState({})
   const [toast, say] = useSupToast()
+
+  const runSim = cfg => {
+    setSimBusy(true)
+    supApi.dispatchSimulate({ mode: rawMode, ...cfg }).then(setSimRes).catch(e => say('模拟失败：' + e.message, true)).finally(() => setSimBusy(false))
+  }
+  useEffect(() => {
+    if (rawMode === 'simulate' && !simRes) runSim(simCfg)
+    // eslint-disable-next-line
+  }, [rawMode])
 
   const total = d?.total || []
   const tsA = total.filter(x => x.actual != null).map(x => x.ts)
@@ -41,17 +63,60 @@ export default function Dispatch() {
   const capH = sum(plants, p => p.capH)
   const fPeak = Math.max(0, ...total.map(x => x.forecast || 0))
   const peakRate = capH ? fPeak / capH * 100 : null
-  const pumps = sum(plants, p => p.pumps), pumpsOn = sum(plants, p => p.pumpsOn)
   const minP = plants.reduce((a, p) => (!a || p.minPress < a.minPress ? p : a), null)
 
-  // 采纳 AI 建议 → 起草调度指令（二次确认后提交，写入后需集团审核下发）
-  const draft = (s, i) => {
-    if (busy) return
+  const draftTargets = (reason, targets, key) => {
+    if (busy || !targets?.length) return
     setBusy(true)
-    supApi.dispCreate({ reason: s.conclusion, fromAi: true, targets: s.targets.map(t => ({ type: t.type, id: t.id, command: t.command })) })
-      .then(r => { say(`已起草调度指令 ${(r || []).map(o => o.code).join('、')}，待集团审核下发`); setDrafted(x => ({ ...x, [i]: (r || []).map(o => o.code).join('、') || true })); setSt(''); setPage(1); setVer(v => v + 1) })
+    supApi.dispCreate({ reason, fromAi: true, targets })
+      .then(r => {
+        say(`已起草调度指令 ${(r || []).map(o => o.code).join('、')}，待集团审核下发`)
+        if (key != null) setDrafted(x => ({ ...x, [key]: (r || []).map(o => o.code).join('、') || true }))
+        setSt(''); setPage(1); setVer(v => v + 1)
+      })
       .catch(e => say('起草失败：' + e.message, true)).finally(() => { setBusy(false); setAsk(null) })
   }
+
+  // ===== 紧急调度(S10/X49) Map3D 备用水源一张图 =====
+  const emMap = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = emMap
+  useEffect(() => {
+    if (rawMode !== 'emergency' || !ready || !map || !ml) return
+    addLineLayer(map, 'em-pipe', { data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c' }, widthStops: [[800, 2.5], [1400, 4]], opacity: 0.9, flow: true })
+    addExtrusionLayer(map, 'em-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.88 })
+    addPointLayer(map, 'em-src', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
+    const sFlow = startFlow(map, 'em-pipe-flow')
+    const off = bindInteraction(map, ml, ['em-src', 'em-plant'], {
+      tip: f => `<b>${escapeHtml(f.properties?.name)}</b><br/>${escapeHtml(f.properties?.info || '')}`,
+    })
+    return () => { sFlow(); off() }
+  }, [rawMode, ready, map, ml])
+
+  useEffect(() => {
+    if (rawMode !== 'emergency' || !ready || !map) return
+    const em = ed?.emergency
+    const rPipes = raw.data?.rawPipes || []
+    setData(map, 'em-pipe', fc(rPipes.filter(p => p.path?.length > 1).map(p => ({
+      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
+      properties: { id: p.id, kind: p.status === 'backup' ? 'backup' : 'normal', d: p.diameter },
+    }))))
+    setData(map, 'em-plant', fc((em?.plants || []).filter(p => p.lng && p.lat).map(p => circlePolygon(p.lng, p.lat, 380, {
+      name: p.name, info: `供水规模 ${fmt(p.capacity, 0)} 万m³/d`, h: 360,
+    }))))
+    setData(map, 'em-src', fc([
+      ...(em?.sources || []).filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
+        name: s.name, info: `${s.kind} · ${s.switchStatus} · 余量 ${fmt(s.remainWanM3, 0)} 万m³`,
+        c: s.kind === '应急备用' ? SUP_C.orange : SUP_C.primary, r: s.kind === '应急备用' ? 9 : 7,
+      })),
+      ...(em?.plans || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, {
+        name: p.name, info: `应急可用 ${fmt(p.availWanM3, 0)} 万m³ (${fmt(p.supplyDays, 1)}天) · 切换 ${p.switchMin}min`,
+        c: SUP_C.danger, r: 6,
+      })),
+    ]))
+  }, [rawMode, ready, map, ed, raw.data])
+
+  const emFitPts = useMemo(() => (ed?.emergency?.sources || []).map(s => [s.lng, s.lat]), [ed])
+  useSupFit3D(emMap, emFitPts, rawMode === 'emergency' && ed ? 'ok' : '', { pad: SUP_FIT_PAD_PANEL })
 
   const totalO = useMemo(() => d && {
     grid: { left: 56, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
@@ -73,6 +138,21 @@ export default function Dispatch() {
     ],
   }, [cur?.id, d])
 
+  const simO = useMemo(() => {
+    const rows = simRes?.series
+    if (!rows?.length) return null
+    return {
+      grid: { left: 48, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+      xAxis: supTimeAxis('{dd}日{HH}时'),
+      yAxis: [supValAxis('MPa'), supValAxis('电耗 kWh', { position: 'right', splitLine: { show: false } })],
+      series: [
+        supLine('基准压力', rows.map(r => [r.ts, r.basePress]), SUP_C.muted, { lineStyle: { color: SUP_C.muted, type: 'dashed', width: 1.5 } }),
+        supLine('模拟压力', rows.map(r => [r.ts, r.simPress]), SUP_C.aqua, { markLine: supLimit(PRESS_MIN, '下限 0.28') }),
+        supLine('模拟电耗', rows.map(r => [r.ts, r.simKwh]), SUP_C.warn, { yAxisIndex: 1 }),
+      ],
+    }
+  }, [simRes])
+
   const loading = (q, t = '加载中…') => <div className={q.error ? 'hud-empty' : 'loading'}>{q.error || t}</div>
   const orderItems = orders.data && (orders.data.list || []).map(r => ({
     id: r.id, lv: DISP_LV[r.status] || 4, status: r.status,
@@ -81,40 +161,153 @@ export default function Dispatch() {
   }))
   const pc = peakRate != null ? supLoadColor(peakRate) : undefined
   const lowP = minP && minP.minPress < PRESS_MIN
+  const fcEval = ed?.forecastEval || {}
+  const em = ed?.emergency || {}
 
   const op = (s, i) => {
-    if (drafted[i]) return <><HudTag c="green">已起草 · 待审核</HudTag><span className="sup-mute sup-ell" style={{ maxWidth: 180 }} title={String(drafted[i])}>{drafted[i] === true ? '' : drafted[i]}</span></>
+    if (drafted[i]) return <><HudTag c="green">已起草 · 待审核</HudTag><span className="sup-mute sup-ell" style={{ maxWidth: 160 }}>{drafted[i]}</span></>
     if (!caps.dispCreate) return <span className="sup-hint">当前角色（{perm.levelName || '--'}）不可起草，需区域级及以上</span>
     if (ask === i) return <>
-      <button className="hud-btn ai sm" disabled={busy} onClick={() => draft(s, i)}>{busy ? '提交中…' : '确认生成调度指令草稿'}</button>
+      <button className="hud-btn ai sm" disabled={busy} onClick={() => draftTargets(s.conclusion, s.targets.map(t => ({ type: t.type, id: t.id, command: t.command })), i)}>{busy ? '提交中…' : '确认生成草稿'}</button>
       <button className="hud-btn ghost sm" disabled={busy} onClick={() => setAsk(null)}>取消</button>
     </>
-    return <button className="hud-btn ai sm" disabled={busy} onClick={() => setAsk(i)}>采纳 · 下发调度指令</button>
+    return <button className="hud-btn ai sm" disabled={busy} onClick={() => setAsk(i)}>采纳 · 生成草稿</button>
   }
+
+  const evalCols = [
+    { k: 'statDate', t: '日期' },
+    { k: 'forecastM3d', t: '预测 m³', r: r => <span className="num">{fmt(r.forecastM3d, 0)}</span> },
+    { k: 'actualM3d', t: '实际 m³', r: r => <span className="num">{fmt(r.actualM3d, 0)}</span> },
+    { k: 'mapePct', t: 'MAPE%', r: r => <span className="num" style={{ color: r.mapePct > 4 ? SUP_C.warn : SUP_C.ok }}>{fmt(r.mapePct, 2)}%</span> },
+    { k: 'maeM3h', t: 'MAE(m³/h)', r: r => <span className="num">{fmt(r.maeM3h, 1)}</span> },
+  ]
+
+  const emCols = [
+    { k: 'name', t: '应急预案(S10)', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}</span> },
+    { k: 'backupSourceName', t: '备用水源' },
+    { k: 'availWanM3', t: '可用万m³', r: r => <span className="num t-aqua">{fmt(r.availWanM3, 0)}</span> },
+    { k: 'supplyDays', t: '支撑天数', r: r => <span className="num">{fmt(r.supplyDays, 1)}天</span> },
+    { k: 'switchMin', t: '切换', r: r => <span className="num">{r.switchMin}min</span> },
+  ]
 
   return <div className="sup-ce">
     {toast}
+    <EightMapsBar active="dispatch" extra={<>
+      <span className="sup-mute" style={{ marginLeft: 8 }}>原水四类调度(X49)</span>
+      <SupSeg value={rawMode} onChange={setRawMode} options={[['command', '调度指挥'], ['daily', '日常调度'], ['simulate', '模拟调度'], ['emergency', '紧急调度']]} />
+    </>} />
+
     <HudKpis>
       <SupKpi k="总设计能力" icon="factory" v={d ? fmt(capH, 0) : null} unit="m³/h" sub={`${plants.length} 座水厂`} />
-      <SupKpi k="未来 24h 高峰" icon="trendUp" v={d ? fmt(fPeak, 0) : null} unit="m³/h" c={pc} sub="需水预测峰值" />
-      <HudKpi kind="gauge" k="高峰负荷率" icon="gauge" v={peakRate} unit="%" n={1} pct={peakRate} ringColor={pc} color={pc} sub="预测高峰 / 总设计能力"
-        glow={peakRate == null || peakRate <= 75 ? undefined : peakRate > 100 ? 'danger' : 'warn'} />
-      <SupKpi k="送水泵运行" icon="pump" v={d ? `${pumpsOn}/${pumps}` : null} unit="台" sub={pumps ? `运行率 ${fmt(pumpsOn / pumps * 100, 0)}%` : ''} />
-      <SupKpi k="最不利压力" icon="gauge" v={minP ? fmt(minP.minPress, 3) : null} unit="MPa" c={minP ? (lowP ? SUP_C.danger : SUP_C.ok) : undefined}
+      <HudKpi kind="gauge" k="高峰预测负荷率" icon="gauge" v={peakRate} unit="%" n={1} pct={peakRate} ringColor={pc} color={pc}
+        sub={`未来24h高峰 ${d ? fmt(fPeak, 0) : '--'} m³/h`} />
+      <SupKpi k="7日需水预测误差(S09)" icon="activity" v={fcEval.avgMapePct != null ? fmt(fcEval.avgMapePct, 2) : null} unit="%" c={SUP_C.aqua}
+        sub={`平均偏差 MAE ${fmt(fcEval.avgMaeM3h, 1)} m³/h`} />
+      <SupKpi k="最不利点预测压力" icon="gauge" v={minP ? fmt(minP.minPress, 3) : null} unit="MPa" c={minP ? (lowP ? SUP_C.danger : SUP_C.ok) : undefined}
         sub={minP ? `${minP.minPressDma || ''} ${minP.minPressAt || ''}` : ''} glow={lowP ? 'danger' : undefined} />
+      <SupKpi k="应急备用水源可用(S10)" icon="shield" v={em.totalAvailWanM3 != null ? fmt(em.totalAvailWanM3, 0) : null} unit="万m³" c={SUP_C.ok}
+        sub={`预案 ${em.planCount ?? '--'} 项 · 可联动应急加压`} />
     </HudKpis>
 
     <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) 460px', gridTemplateRows: 'minmax(0,1fr) minmax(0,1fr)' }}>
-      <HudPanel title="全域出水：近 24h 实际 + 未来 24h 需水预测" icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px' }}>
-        {totalO ? (total.length ? <Chart option={totalO} /> : <div className="hud-empty">暂无数据</div>) : loading(ov)}
-      </HudPanel>
+      {rawMode === 'emergency' ? <>
+        <HudPanel title="应急与备用水源一张图(S10 · X49 紧急调度)" icon="map" noPad style={{ gridColumn: 'span 2' }}>
+          <SupPanelMap3D m={emMap}>
+            <div className="sup-ovl bl"><div className="row">
+              <span className="sup-lg"><i style={{ background: SUP_C.primary }} />主水源</span>
+              <span className="sup-lg"><i style={{ background: SUP_C.orange }} />应急备用水源</span>
+              <span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />水厂</span>
+              <span className="sup-lg"><i style={{ background: SUP_C.danger }} />应急加压预案点</span>
+            </div></div>
+          </SupPanelMap3D>
+        </HudPanel>
+        <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}
+          ext={caps.dispCreate && plants[0] && em.plans?.[0] && <button className="hud-btn ai sm" disabled={busy}
+            onClick={() => draftTargets(`应急调度启动：启用 ${em.plans[0].backupSourceName}（可用 ${fmt(em.plans[0].availWanM3, 0)} 万m³）`,
+              [{ type: 'plant', id: plants[0].id, command: `紧急切换至 ${em.plans[0].backupSourceName} 并启动应急加压 ${em.plans[0].emergencyBoosters} 套` }], 'em_0')}>
+            {drafted.em_0 ? '已起草 ' + drafted.em_0 : '生成应急切换草稿'}
+          </button>}>
+          <div className="sup-tb"><DataTable columns={emCols} rows={em.plans} rowKey="id" /></div>
+        </HudPanel>
+      </> : rawMode === 'simulate' ? <>
+        <HudPanel title="只读调度沙盘模拟(S09 · X49 模拟调度 · 不写PLC)" icon="sliders" style={{ gridColumn: 'span 2' }}
+          ext={<button className="hud-btn ai sm" disabled={simBusy} onClick={() => runSim(simCfg)}>{simBusy ? '推演中…' : '重新推演'}</button>}>
+          <div className="sup-sim-form" style={{ marginBottom: 8 }}>
+            <label>出厂压力调节 ({simCfg.pressDeltaMpa >= 0 ? '+' : ''}{simCfg.pressDeltaMpa.toFixed(2)} MPa)
+              <input type="range" min="-0.04" max="0.06" step="0.01" value={simCfg.pressDeltaMpa}
+                onChange={e => { const c = { ...simCfg, pressDeltaMpa: Number(e.target.value) }; setSimCfg(c); runSim(c) }} />
+            </label>
+            <label>备用水源配比 ({simCfg.useBackupSource ? simCfg.backupRatioPct + '%' : '未启用'})
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <input type="checkbox" checked={simCfg.valleyCutPump} onChange={e => { const c = { ...simCfg, valleyCutPump: e.target.checked }; setSimCfg(c); runSim(c) }} /> 0–5时低谷减泵
+                <input type="checkbox" checked={simCfg.useBackupSource} onChange={e => { const c = { ...simCfg, useBackupSource: e.target.checked }; setSimCfg(c); runSim(c) }} /> 备用切换
+              </div>
+            </label>
+          </div>
+          {simRes && <HudKv cols={4} items={[
+            { k: '基准 / 模拟电耗', v: `${fmt(simRes.baseKwh, 0)} / ${fmt(simRes.simKwh, 0)}`, unit: 'kWh' },
+            { k: '预计节电率', v: simRes.savePct, unit: '%', n: 2, color: simRes.savePct >= 0 ? SUP_C.ok : SUP_C.warn },
+            { k: '模拟最不利压力', v: simRes.simMinPress, unit: 'MPa', n: 3, color: simRes.simMinPress >= PRESS_MIN ? SUP_C.ok : SUP_C.danger },
+            { k: '安全校核', v: simRes.safeCheck ? '通过' : '越限', color: simRes.safeCheck ? SUP_C.ok : SUP_C.danger },
+          ]} />}
+          <div style={{ flex: 1, minHeight: 0, marginTop: 6 }}>{simO ? <Chart option={simO} /> : <div className="hud-empty">点击重新推演生成模拟曲线</div>}</div>
+        </HudPanel>
+        <HudPanel title={cur ? `${cur.name} · 实际与预测` : '水厂实际与预测'} icon="chart" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px' }}>
+          {plantO ? <Chart option={plantO} /> : loading(ov)}
+        </HudPanel>
+      </> : <>
+        <HudPanel title={rawMode === 'daily' ? '需水预测误差评估(S09) · 全域 24h 负荷' : '全域出水：近 24h 实际 + 未来 24h 需水预测'}
+          icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px' }}>
+          {rawMode === 'daily'
+            ? <div className="sup-tb"><DataTable columns={evalCols} rows={(fcEval.records || []).slice(0, 12)} rowKey="id" /></div>
+            : (totalO ? <Chart option={totalO} /> : loading(ov))}
+        </HudPanel>
 
-      <div className="sup-col" style={{ gridRow: 'span 2' }}>
-        <HudPanel title="AI 调度指挥" ai flex={1.25} ext={<span className="sup-ext">{d ? `${sugs.length} 条 · 起草后需人工审核` : ''}</span>}>
+        <HudPanel title="多方案压力与电耗对比(S09)" icon="layers" ext={<SupRole perm={perm} />}>
+          <div className="sup-plan-grid">
+            {(ed?.plans || []).map((pl, idx) => <div key={pl.key} className={'sup-plan' + (idx === 1 ? ' hi' : '')}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <b>{pl.name}</b><HudTag c={idx === 2 ? 'green' : idx === 1 ? 'cyan' : 'gray'}>{pl.tag}</HudTag>
+              </div>
+              <div>高峰最不利压力：<b className="num" style={{ color: pl.peakMinPress < PRESS_MIN ? SUP_C.danger : SUP_C.ok }}>{fmt(pl.peakMinPress, 3)} MPa</b></div>
+              <div>24h 总电耗：<b className="num">{fmt(pl.totalKwh, 0)} kWh</b>（{fmt(pl.kwhPerM3, 3)}/m³）</div>
+              <div>较基准节电：<b className="num" style={{ color: pl.savePct > 0 ? SUP_C.ok : undefined }}>{pl.savePct > 0 ? '+' : ''}{fmt(pl.savePct, 1)}%</b></div>
+              <div className="sup-mute">{pl.summary}</div>
+              {pl.draftTarget?.id && caps.dispCreate && <button className="hud-btn ai sm" disabled={busy}
+                onClick={() => draftTargets(pl.name + '：' + pl.summary, [{ type: pl.draftTarget.type, id: pl.draftTarget.id, command: pl.draftTarget.command }], 'plan_' + pl.key)}>
+                {drafted['plan_' + pl.key] ? '已起草 ' + drafted['plan_' + pl.key] : '采纳方案生成草稿'}
+              </button>}
+            </div>)}
+          </div>
+          <div className="sup-cards" style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))', marginTop: 8 }}>
+            {plants.slice(0, 4).map(p => <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
+              <div className="t"><b title={p.name}>{p.name}</b></div>
+              <HudBar v={p.peakRate} max={100} unit="%" n={0} c={loadCls(p.peakRate)} />
+              <div className="d">泵 {p.pumpsOn}/{p.pumps} · 清水池 {fmt(p.tank, 0)}%</div>
+            </div>)}
+          </div>
+        </HudPanel>
+
+        <HudPanel title={cur ? `${cur.name} · 实际与预测` : '水厂实际与预测'} icon="chart" bodyStyle={{ padding: '6px 8px' }}
+          ext={cur && <span className="sup-ext">预测高峰 {cur.peakAt} · {fmt(cur.peak, 0)} m³/h</span>}>
+          {plantO ? <Chart option={plantO} /> : loading(ov)}
+        </HudPanel>
+      </>}
+
+      <div className="sup-col" style={{ gridRow: '1 / span 2', gridColumn: 3 }}>
+        <HudPanel title="AI 调度指挥(仅生成草稿)" ai flex={1.2} ext={<span className="sup-ext">{d ? `${sugs.length} 条 · 起草后人工审核` : ''}</span>}>
+          {simRes && rawMode === 'simulate' && <div className="sup-card on" style={{ marginBottom: 8 }}>
+            <div className="t"><b>当前模拟推演结果</b><HudTag c={simRes.safeCheck ? 'green' : 'red'}>{simRes.safeCheck ? '安全通过' : '压力越限'}</HudTag></div>
+            <div className="d">{simRes.suggestedCmd}</div>
+            <div className="d">节电 {fmt(simRes.savePct, 1)}% · {simRes.safeDetail}</div>
+            {caps.dispCreate && plants[0] && <button className="hud-btn ai sm" style={{ marginTop: 6 }} disabled={busy}
+              onClick={() => draftTargets('模拟调度推演采纳', [{ type: 'plant', id: plants[0].id, command: simRes.suggestedCmd }], 'sim')}>
+              {drafted.sim ? '已起草 ' + drafted.sim : '采纳模拟参数生成草稿'}
+            </button>}
+          </div>}
           {!d ? loading(ov, '研判中…') : !sugs.length ? <div className="hud-empty">供需平衡，暂无调度建议</div>
             : sugs.map((s, i) => <SupAi key={i} ai={s} style={{ marginBottom: 8 }}
-              extra={<>{op(s, i)}<span className="sup-mute sup-ell" style={{ maxWidth: 200 }} title={(s.targets || []).map(t => `${t.name}：${t.command}`).join('\n')}>
-                {(s.targets || []).map(t => t.name).join('、')}</span></>} />)}
+              extra={<>{op(s, i)}<span className="sup-mute sup-ell" style={{ maxWidth: 180 }}>{(s.targets || []).map(t => t.name).join('、')}</span></>} />)}
         </HudPanel>
         <HudPanel title="调度指令（只读）" icon="dispatch" flex={1}
           ext={<SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['', '全部'], ['draft', '待审核'], ['issued', '已下发'], ['executing', '执行中'], ['done', '已完成']]} />}>
@@ -125,22 +318,6 @@ export default function Dispatch() {
           </>}
         </HudPanel>
       </div>
-
-      <HudPanel title="水厂负荷与高峰预测" icon="factory" ext={<SupRole perm={perm} />}>
-        {!d ? loading(ov) : !plants.length ? <div className="hud-empty">暂无水厂</div>
-          : <div className="sup-cards" style={{ gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}>
-            {plants.map(p => <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
-              <div className="t"><b title={p.name}>{p.name}</b><span className="sup-mute">设计 {fmt(p.capH, 0)} m³/h</span></div>
-              <HudBar v={p.peakRate} max={100} unit="%" n={0} c={loadCls(p.peakRate)} />
-              <div className="d">高峰 <b className="num" style={{ color: supLoadColor(p.peakRate) }}>{fmt(p.peak, 0)}</b> @{p.peakAt} · 泵 {p.pumpsOn}/{p.pumps} · 清水池 {fmt(p.tank, 0)}%</div>
-              <div className="d">出厂 {fmt(p.press, 3)} MPa · 最不利 <span style={{ color: p.minPress < PRESS_MIN ? SUP_C.danger : undefined }}>{fmt(p.minPress, 3)}</span> {p.minPressDma} {p.minPressAt}</div>
-            </div>)}
-          </div>}
-      </HudPanel>
-      <HudPanel title={cur ? `${cur.name} · 实际与预测` : '水厂实际与预测'} icon="chart" bodyStyle={{ padding: '6px 8px' }}
-        ext={cur && <span className="sup-ext">预测高峰 {cur.peakAt} · {fmt(cur.peak, 0)} m³/h</span>}>
-        {plantO ? <Chart option={plantO} /> : d ? <div className="hud-empty">暂无水厂</div> : loading(ov)}
-      </HudPanel>
     </div>
   </div>
 }

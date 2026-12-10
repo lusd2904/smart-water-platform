@@ -90,3 +90,39 @@
 .sup-in:focus{border-color:var(--hud-border-hi)}
 /* 面板内嵌 Map3D（Quality / Flood）：maplibre 缩放控件不需要为右侧浮层预留 452px，贴右下并位于 2D/3D 切换按钮上方 */
 .sup-map .m3d-wrap .maplibregl-ctrl-bottom-right{right:42px;bottom:112px}
+
+/* ===== T25 供水扩展样式：八张图导览条 / 工艺剖面 / 五级分区树 / 爆管关阀 / 方案对比 ===== */
+.sup-8bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:10px;
+  background:var(--hud-glass);border:1px solid var(--hud-border);backdrop-filter:blur(14px);font-size:12px}
+.sup-8bar.stage{position:absolute;left:440px;right:440px;top:114px;z-index:22;pointer-events:auto;justify-content:center}
+.sup-8bar-lbl{color:var(--hud-t3);font-size:11px;margin-right:2px;white-space:nowrap}
+.sup-8pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;cursor:pointer;
+  color:var(--hud-t2);background:rgba(15,34,62,.52);border:1px solid rgba(148,195,240,.14);white-space:nowrap;text-decoration:none;transition:all .15s}
+.sup-8pill:hover{border-color:var(--hud-border-hi);color:#fff}
+.sup-8pill.on{background:rgba(56,189,248,.22);border-color:var(--hud-primary);color:#fff;font-weight:600}
+.sup-8note{margin-left:auto;font-size:11px;color:var(--hud-t3);white-space:nowrap}
+
+.sup-a-float.under8{top:162px}
+.sup-a-pop.under8{top:162px}
+
+.sup-proc{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.sup-proc-step{padding:8px 10px;border-radius:9px;background:rgba(13,31,58,.68);border:1px solid var(--hud-border);display:flex;flex-direction:column;gap:4px;min-width:0}
+.sup-proc-step.bad{border-color:rgba(248,113,113,.55);background:rgba(127,29,29,.22)}
+.sup-proc-step .hd{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px;color:#cbd5e1;font-weight:600}
+.sup-proc-step .val{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:18px;font-weight:700;color:#38bdf8}
+.sup-proc-step.bad .val{color:#f87171}
+.sup-proc-step .sub{font-size:11px;color:var(--hud-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.sup-tree{display:flex;flex-direction:column;gap:4px}
+.sup-tree-row{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:5px 8px;border-radius:6px;
+  background:rgba(15,34,62,.42);border:1px solid rgba(148,195,240,.08);font-size:12px}
+.sup-tree-row.lv1{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.26);font-weight:600}
+.sup-tree-row.over200{border-color:rgba(251,146,60,.55);background:rgba(154,52,18,.18)}
+
+.sup-burst{padding:10px 12px;border-radius:10px;background:rgba(127,29,29,.22);border:1px solid rgba(248,113,113,.45);display:flex;flex-direction:column;gap:8px}
+.sup-plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.sup-plan{padding:8px 10px;border-radius:9px;background:rgba(15,34,62,.58);border:1px solid var(--hud-border);display:flex;flex-direction:column;gap:5px;font-size:12px}
+.sup-plan.hi{border-color:var(--hud-border-hi);background:rgba(14,48,86,.62)}
+.sup-sim-form{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:8px 10px;border-radius:9px;background:rgba(15,34,62,.55);border:1px solid var(--hud-border);font-size:12px}
+.sup-sim-form label{display:flex;flex-direction:column;gap:4px;color:var(--hud-t2)}
+

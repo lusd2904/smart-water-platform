@@ -1,50 +1,76 @@
-// 管网漏损（T23 C4：A 范式·瘦身）：全屏 DMA 分区图（颜色=产销差、半径=昨日供水，点击看气泡）+ 顶部 5 KPI
-// 左栏：入口流量与压力 48h / 近 30 日产销差与 MNF / 漏损工单（只读）；右栏：DMA 产销差排行 / AI 夜间流量研判（采纳 → 发起听漏工单）
-// T22-3：工单确认/驳回/抢修/修复/核销在业务系统「工单任务 › 漏损工单」(/biz/order/leak)，此处只读 + 深链
-// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；DMA 接口只有分区中心点、无边界，故以中心点生成示意柱体（非分区边界），柱高 = 产销差率
+// 管网漏损与压力控制（T25）：
+// S04 CJJ 92(RWL/RBL/四项修正/一级10%二级12%) + S05 MNF扣除合法用水 + S11/X03 水平衡瀑布图 +
+// X45 五级分区(二级宜<200m³/h) + S06 压力分区与爆管关阀只读分析 + X48 大口径流量压力监测
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudRankBar, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
-import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { useLocation } from 'react-router-dom'
+import { Chart, DataTable, fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink } from '../../components/hud'
+import {
+  addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
+  circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
+} from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import EightMapsBar from './EightMapsBar'
 import {
-  SupFloat, SupPop, SUP_C,
-  SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
-  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs,
+  SupFloat, SupPop, SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
+  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs, SUP_C,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 
 export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue', '已确认'], repairing: ['orange', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
-const nrwCls = v => v > 18 ? 'danger' : v > 12 ? 'warn' : 'ok'
+const rblCls = v => v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
+const rblColor = v => v > 12 ? SUP_C.danger : v > 10 ? SUP_C.warn : SUP_C.ok
 const KIND_LV = { 爆管: 1, 明漏: 2 }
 const KIND_C = { 爆管: 'red', 明漏: 'orange' }
-// DMA 示意柱体：半径 = 昨日供水量，柱高 = 产销差率（%）× 系数
-const dmaRadius = supply => 450 + Math.min(1300, Math.sqrt(supply || 0) * 6)
-const DMA_H_PER_PCT = 90
+const dmaRadius = supply => 420 + Math.min(1100, Math.sqrt(supply || 0) * 5.2)
 
 export default function Leak() {
+  const { search } = useLocation()
+  const initView = new URLSearchParams(search).get('view') === 'network' ? 'network' : 'cjj92'
   const [ver, setVer] = useState(0)
+  const [view, setView] = useState(initView) // cjj92 | network
+  useEffect(() => {
+    const q = new URLSearchParams(search).get('view')
+    if (q === 'network' || q === 'cjj92') setView(q)
+  }, [search])
+
   const ov = useApi(() => supApi.leak(), [ver])
+  const cjj = useApi(() => supApi.leakCjj92(), [ver])
+  const net = useApi(() => supApi.network(), [ver])
   const perm = usePerm(supApi.perm)
   const caps = perm.caps || {}
+
   const d = ov.data
-  const k = d?.kpi || {}
-  const dmas = d?.dmas || []
+  const cd = cjj.data
+  const nd = net.data
+  const summary = cd?.summary || {}
+  const cjjDmas = cd?.dmas || []
+  const legDmas = d?.dmas || []
+
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
-  const cur = dmas.find(x => x.id === sel) || dmas[0]
-  const det = useApi(() => cur ? supApi.dma(cur.id) : Promise.resolve(null), [cur?.id, ver])
+  const [pipeSel, setPipeSel] = useState(null)
+  const [lchart, setLchart] = useState('waterfall') // waterfall | flow | day
+  const [rtab, setRtab] = useState('rank') // rank | tree
   const [st, setSt] = useState('open')
-  const orders = useApi(() => supApi.leakOrders({ page: 1, size: 8, status: st }), [st, ver])
+  const [showDma, setShowDma] = useState(true)
+  const [showPipe, setShowPipe] = useState(true)
+  const [showValve, setShowValve] = useState(true)
   const [busy, setBusy] = useState(false)
   const [toast, say] = useSupToast()
+
+  const cur = cjjDmas.find(x => x.id === sel) || cjjDmas[0] || legDmas[0]
+  const det = useApi(() => cur ? supApi.dma(cur.id) : Promise.resolve(null), [cur?.id, ver])
+  const orders = useApi(() => supApi.leakOrders({ page: 1, size: 6, status: st }), [st, ver])
+  const burst = useApi(() => supApi.burstAnalysis(pipeSel), [pipeSel])
+
   const dt = det.data
   const open = (d?.orderStatus || []).filter(x => ['pending', 'confirmed', 'repairing'].includes(x.k)).reduce((a, b) => a + b.n, 0)
   const pick = id => { setSel(id); setPop(true) }
   const pickRef = useRef(pick); pickRef.current = pick
+  const pickPipeRef = useRef(id => { setPipeSel(id); setView('network') }); pickPipeRef.current = id => { setPipeSel(id); setView('network') }
 
-  // 采纳 AI 建议：按夜间流量研判结果发起听漏工单（写入后需人工确认）
   const create = () => {
     const s = dt?.ai?.suggest
     if (!s || busy) return
@@ -54,51 +80,131 @@ export default function Leak() {
       .catch(e => say('发起失败：' + e.message, true)).finally(() => setBusy(false))
   }
 
-  // ===== 地图：DMA 示意柱（颜色=产销差，半径=昨日供水，柱高=产销差率），点击选中 =====
+  // ===== Map3D：DMA 柱 + 连贯供水管网 + 爆管影响高亮 + 阀门 + X48大口径 =====
   const m = useSupMap3D({ zoom: 11 })
   const { map, ml, ready } = m
 
-  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml
   useEffect(() => {
     if (!ready || !map || !ml) return
-    addExtrusionLayer(map, 'leak-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.6 })
-    // 选中高亮：圆点图层无选中态，另起一层只放选中分区的白色描边环（填充透明）
-    addPointLayer(map, 'leak-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
-    const off = bindInteraction(map, ml, ['leak-dma'], {
+    addExtrusionLayer(map, 'leak-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.45 })
+    addLineLayer(map, 'leak-pipe', {
+      data: EMPTY_FC,
+      colors: { 高压区: '#60a5fa', 中压区: '#2dd4bf', 低压区: '#fbbf24', burst: '#ef4444', affected: '#fb923c' },
+      widthStops: [[200, 1.5], [500, 2.8], [900, 4.2]], opacity: 0.88, flow: true,
+    })
+    addPointLayer(map, 'leak-sel', { data: EMPTY_FC, color: '#ffffff', radius: 16, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'leak-valve', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 0.96 })
+    addPointLayer(map, 'leak-meter', { data: EMPTY_FC, color: ['get', 'c'], radius: 5.5, strokeColor: '#fff', strokeWidth: 1.2, opacity: 0.96 })
+
+    const sFlow = startFlow(map, 'leak-pipe-flow')
+    const off = bindInteraction(map, ml, ['leak-meter', 'leak-valve', 'leak-pipe-base', 'leak-dma'], {
       tip: f => {
         const p = f.properties || {}
-        return `<b>${escapeHtml(p.name)}</b><br/>产销差 ${escapeHtml(fmt(+p.nrw, 1))}% · MNF ${escapeHtml(fmt(+p.mnf, 0))} m³/h<br/>昨日供水 ${escapeHtml(fmt(+p.supply, 0))} m³<br/><span style="opacity:.7">柱体位于分区中心，为示意，非分区边界</span>`
+        if (p.ftype === 'meter') return `<b>[大口径] ${escapeHtml(p.name)}</b><br/>DN${p.diameter} · 流量 ${fmt(+p.flowM3h, 0)} m³/h · 压力 ${fmt(+p.pressMPa, 3)} MPa`
+        if (p.ftype === 'valve') return `<b>[阀门] ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.kind)} DN${p.diameter} · 状态 ${escapeHtml(p.status)}<br/>影响约 ${fmt(+p.hh, 0)} 户`
+        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · ${fmt(+p.flowM3h, 1)} m³/h · ${fmt(+p.pressMPa, 3)} MPa<br/><span style="opacity:.75">点击执行只读爆管关阀分析</span>`
+        return `<b>${escapeHtml(p.name)}</b><br/>RBL ${fmt(+p.rbl, 1)}%（${escapeHtml(p.cjjGrade)}） · 产销差 ${fmt(+p.nrw, 1)}%<br/>MNF ${fmt(+p.mnf, 1)} / 合法夜间 ${fmt(+p.nightLegitM3h, 1)} m³/h`
       },
-      onClick: f => { const id = f.properties?.id; if (id != null) pickRef.current(typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id) },
+      onClick: f => {
+        const p = f.properties || {}
+        if (p.ftype === 'pipe' && p.id) { pickPipeRef.current(Number(p.id)); return }
+        if (p.ftype === 'dma' && p.id) { pickRef.current(Number(p.id)) }
+      },
     })
-    return () => off()
+    return () => { sFlow(); off() }
   }, [ready, map, ml])
 
   useEffect(() => {
     if (!ready || !map) return
-    const ok = dmas.filter(p => p.lat && p.lng)
-    setData(map, 'leak-dma', fc(ok.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply),
-      { id: p.id, name: p.name, nrw: p.nrw, mnf: p.mnf, supply: p.supply, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT }))))
-  }, [ready, map, d])
+    const ok = cjjDmas.filter(p => p.lat && p.lng)
+    setData(map, 'leak-dma', fc(ok.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply), {
+      ftype: 'dma', id: p.id, name: p.name, nrw: p.nrw, rbl: p.rbl, cjjGrade: p.cjjGrade,
+      mnf: p.mnf, nightLegitM3h: p.nightLegitM3h,
+      color: p.mnfOver ? SUP_C.danger : rblColor(p.rbl), h: (p.rbl || 0) * 95,
+    }))))
+    setVisible(map, 'leak-dma', showDma)
+
+    const bd = burst.data
+    const burstPipeId = bd?.pipe?.id
+    const affSet = new Set(bd?.affectedPipeIds || [])
+    const pipes = (nd?.pipes || []).filter(p => p.path?.length > 1)
+    setData(map, 'leak-pipe', fc(pipes.map(p => {
+      let kind = p.pressZone || '中压区'
+      if (view === 'network') {
+        if (p.id === burstPipeId) kind = 'burst'
+        else if (affSet.has(p.id)) kind = 'affected'
+      }
+      return {
+        type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
+        properties: { ftype: 'pipe', id: p.id, kind, d: p.id === burstPipeId ? 1000 : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa },
+      }
+    })))
+    setVisible(map, ['leak-pipe-base', 'leak-pipe-flow'], showPipe)
+
+    const priSet = new Set((bd?.primaryValves || []).map(v => v.id))
+    const secSet = new Set((bd?.secondaryValves || []).map(v => v.id))
+    setData(map, 'leak-valve', fc((nd?.valves || []).filter(v => v.lng && v.lat).map(v => pointFeature(v.lng, v.lat, {
+      ftype: 'valve', id: v.id, name: v.name, kind: v.kind, diameter: v.diameter, status: v.status, hh: v.impactHouseholds,
+      c: (view === 'network' && priSet.has(v.id)) ? '#ef4444' : (view === 'network' && secSet.has(v.id)) ? '#fb923c' : (v.status === 'fault' ? SUP_C.danger : '#a78bfa'),
+      r: (view === 'network' && (priSet.has(v.id) || secSet.has(v.id))) ? 7 : 3.8,
+    }))))
+    setVisible(map, 'leak-valve', showValve)
+
+    setData(map, 'leak-meter', fc((nd?.bigMeters || []).filter(b => b.lng && b.lat).map(b => pointFeature(b.lng, b.lat, {
+      ftype: 'meter', id: b.id, name: b.name, diameter: b.diameter, flowM3h: b.flowM3h, pressMPa: b.pressMPa,
+      c: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24',
+    }))))
+    setVisible(map, 'leak-meter', showValve)
+  }, [ready, map, cjjDmas, nd, burst.data, view, showDma, showPipe, showValve])
 
   useEffect(() => {
     if (!ready || !map) return
-    const c = cur && cur.lat && cur.lng ? cur : null
-    setData(map, 'leak-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: 16 })] : []))
-  }, [ready, map, d, cur?.id])
+    setData(map, 'leak-sel', fc(cur?.lat && cur?.lng ? [pointFeature(cur.lng, cur.lat, {})] : []))
+  }, [ready, map, cur?.id, cd])
 
-  useSupFit3D(m, dmas.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD })
+  useSupFit3D(m, cjjDmas.map(p => [p.lng, p.lat]), cd && 'ok', { pad: SUP_FIT_PAD })
+
+  // S11/X03 水平衡瀑布图
+  const waterfallO = useMemo(() => {
+    const wf = cd?.waterfall
+    if (!wf?.length) return null
+    return {
+      grid: { left: 48, right: 14, top: 26, bottom: 38 },
+      tooltip: {
+        trigger: 'axis', axisPointer: { type: 'shadow' },
+        formatter: ps => {
+          const item = ps.find(x => x.seriesName === '水量')
+          return item ? `${item.name}：${fmt(item.value, 0)} m³/d` : ''
+        },
+      },
+      xAxis: supCatAxis(wf.map(x => x.name), { rotate: 16, interval: 0 }),
+      yAxis: supValAxis('m³/d'),
+      series: [
+        { name: '基座', type: 'bar', stack: 'wf', itemStyle: { color: 'transparent', borderColor: 'transparent' }, emphasis: { itemStyle: { color: 'transparent' } }, data: wf.map(x => x.base) },
+        { name: '水量', type: 'bar', stack: 'wf', barMaxWidth: 22, label: { show: true, position: 'top', color: '#cbd5e1', fontSize: 10, formatter: p => fmt(p.value, 0) },
+          data: wf.map(x => ({
+            value: x.value,
+            itemStyle: {
+              borderRadius: [3, 3, 0, 0],
+              color: x.kind === 'total' ? SUP_C.primary : x.kind === 'remain' ? SUP_C.danger : (x.name.includes('表观') || x.name.includes('未计量')) ? SUP_C.warn : SUP_C.ok,
+            },
+          })) },
+      ],
+    }
+  }, [cd])
 
   const flowO = useMemo(() => dt && {
     grid: { left: 48, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
     xAxis: supTimeAxis('{dd}日{HH}时'),
     yAxis: [supValAxis('m³/h', { scale: false }), supValAxis('MPa', { position: 'right', splitLine: { show: false } })],
     series: [
-      supLine('入口流量', dt.flow.map(r => [r.ts, r.flow]), SUP_C.aqua, { areaStyle: { color: supGrad('45,212,191', 0.3) },
-        markLine: supLimit(dt.nightLegit, '合法夜间用水 ' + fmt(dt.nightLegit, 1), SUP_C.ok) }),
+      supLine('入口流量', dt.flow.map(r => [r.ts, r.flow]), SUP_C.aqua, {
+        areaStyle: { color: supGrad('45,212,191', 0.3) },
+        markLine: supLimit(cur?.nightLegitM3h ?? dt.nightLegit, '扣除合法夜间 ' + fmt(cur?.nightLegitM3h ?? dt.nightLegit, 1), SUP_C.ok),
+      }),
       supLine('平均压力', dt.flow.map(r => [r.ts, r.press]), SUP_C.ai, { yAxisIndex: 1, lineStyle: { color: SUP_C.ai, width: 1.5 } }),
     ],
-  }, [dt])
+  }, [dt, cur?.nightLegitM3h])
 
   const dayO = useMemo(() => dt && {
     grid: { left: 40, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
@@ -111,41 +217,101 @@ export default function Leak() {
   }, [dt])
 
   const loading = (q, t = '加载中…') => <div className={q.error ? 'hud-empty' : 'loading'}>{q.error || t}</div>
-  const rank = d && dmas.map(x => ({ id: x.id, name: x.name, v: x.nrw, c: nrwCls(x.nrw) }))
+  const rank = cjjDmas.map(x => ({ id: x.id, name: `${x.name}${x.mnfOver ? '(!)' : ''}`, v: x.rbl, c: rblCls(x.rbl) }))
   const orderItems = orders.data && (orders.data.list || []).map(r => ({
     id: r.id, lv: KIND_LV[r.kind] || 3, tag: <HudTag c={KIND_C[r.kind] || 'cyan'}>{r.kind}</HudTag>,
     title: `${r.dmaName} · ${fmt(r.loss, 1)} m³/h · ${r.code}`, time: supTs(r.createdAt), status: r.status,
   }))
 
+  const pzCols = [
+    { k: 'zone', t: '压力分区' },
+    { k: 'pipes', t: '管段', r: r => <span className="num">{r.pipes}</span> },
+    { k: 'valves', t: '阀门', r: r => <span className="num">{r.valves}</span> },
+    { k: 'avgPress', t: '均压', r: r => <span className="num">{fmt(r.avgPress, 3)}</span> },
+    { k: 'pressRate', t: '合格率', r: r => <span className="num" style={{ color: r.pressRate < 95 ? SUP_C.warn : SUP_C.ok }}>{fmt(r.pressRate, 1)}%</span> },
+  ]
+  const bmCols = [
+    { k: 'name', t: '大口径监测(X48)', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}</span> },
+    { k: 'diameter', t: '管径', r: r => <span className="num">DN{r.diameter}</span> },
+    { k: 'flowM3h', t: '流量', r: r => <span className="num">{fmt(r.flowM3h, 0)}</span> },
+    { k: 'pressMPa', t: '压力', r: r => <span className="num" style={{ color: r.pressMPa < r.pressMinMPa ? SUP_C.danger : SUP_C.ok }}>{fmt(r.pressMPa, 3)}</span> },
+  ]
+
   const kpis = <HudKpis>
-    <SupKpi k="综合产销差" icon="trendUp" v={k.nrw != null ? fmt(k.nrw, 2) : null} unit="%" c={k.nrw != null ? supNrwColor(k.nrw) : undefined}
-      sub="昨日 · ≤12% 达标" glow={k.nrw > 18 ? 'danger' : k.nrw > 12 ? 'warn' : undefined} />
-    <SupKpi k="DMA 分区" icon="grid" v={k.dmas} unit="个" sub={`高漏损(>15%) ${k.high ?? '--'} 个`} />
-    <SupKpi k="日漏失水量" icon="pipe" v={k.leakDay != null ? fmt(k.leakDay, 0) : null} unit="m³" c={SUP_C.orange} />
-    <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" />
-    <SupKpi k="在办漏损工单" icon="wrench" v={d ? open : null} unit="单" c={open ? SUP_C.warn : SUP_C.ok} sub="待确认 / 已确认 / 抢修中" glow={open ? 'warn' : undefined} />
+    <SupKpi k={`CJJ 92 修正漏损率(${cd?.statYear || ''})`} icon="trendUp" v={summary.rblPct != null ? fmt(summary.rblPct, 2) : null} unit="%"
+      c={summary.rblPct != null ? rblColor(summary.rblPct) : undefined}
+      sub={`RWL ${fmt(summary.rwlPct, 1)}% − 修正 ${fmt(summary.corrTotalPct, 1)}% · ${summary.grade || '--'}级`} />
+    <SupKpi k="综合产销差(口径对照)" icon="drop" v={summary.nrwPct != null ? fmt(summary.nrwPct, 2) : null} unit="%"
+      sub={`真实漏失 ${fmt(summary.realLossM3d, 0)} m³/d · 产销差≠漏损`} />
+    <SupKpi k="MNF 超阈分区(S05)" icon="activity" v={cd?.mnfSummary?.overCount} n={0} unit="个" c={cd?.mnfSummary?.overCount ? SUP_C.danger : SUP_C.ok}
+      sub={`噪声预警 ${cd?.mnfSummary?.noiseSuspects ?? 0} 处 · 扣合法夜间后`} glow={cd?.mnfSummary?.overCount ? 'danger' : undefined} />
+    <HudGaugeKpi k="服务压力合格率(S06)" v={nd?.kpi?.pressRate} />
+    <SupKpi k="在办漏损工单" icon="wrench" v={d ? open : null} unit="单" c={open ? SUP_C.warn : SUP_C.ok} sub="待确认 / 抢修中" glow={open ? 'warn' : undefined} />
   </HudKpis>
 
-  const left = <>
-    <HudPanel title={cur ? `${cur.name} · 入口流量与压力（48h）` : '入口流量与压力（48h）'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}>
-      {flowO ? <Chart option={flowO} /> : loading(det)}
+  const bd = burst.data
+  const left = view === 'cjj92' ? <>
+    <HudPanel title={lchart === 'waterfall' ? 'CJJ 92 水平衡瀑布图(S11/X03)' : lchart === 'flow' ? `${cur?.name || ''} · 48h流量与合法扣减` : '近 30 日产销差 / MNF'}
+      icon="chart" flex={1.15} bodyStyle={{ padding: '6px 8px' }}
+      ext={<SupSeg value={lchart} onChange={setLchart} options={[['waterfall', '水平衡瀑布'], ['flow', '48h/MNF'], ['day', '30日趋势']]} />}>
+      {lchart === 'waterfall' && <>
+        {cd?.correction && <div className="sup-mute" style={{ marginBottom: 4 }}>
+          修正分项：抄表到户 {cd.correction.meter}% + 管长 {cd.correction.len}% + 压力 {cd.correction.press}% + 冻土 {cd.correction.frost}% = <b className="t-cyan">{cd.correction.total}%</b>
+        </div>}
+        <div style={{ flex: 1, minHeight: 0 }}>{waterfallO ? <Chart option={waterfallO} /> : loading(cjj)}</div>
+      </>}
+      {lchart === 'flow' && (flowO ? <Chart option={flowO} /> : loading(det))}
+      {lchart === 'day' && (dayO ? <Chart option={dayO} /> : loading(det))}
     </HudPanel>
-    <HudPanel title="近 30 日产销差 / 夜间最小流量" icon="chart" flex={0.9} bodyStyle={{ padding: '6px 8px' }}>
-      {dayO ? <Chart option={dayO} /> : loading(det)}
-    </HudPanel>
-    <HudPanel title="漏损工单（只读）" icon="clipboard" flex={1.05}
+    <HudPanel title="漏损工单（只读）" icon="clipboard" flex={0.95}
       ext={<SupSeg value={st} onChange={setSt} options={[['open', '在办'], ['pending', '待确认'], ['repairing', '抢修中'], ['', '全部']]} />}>
       {orders.error ? <div className="hud-empty">{orders.error}</div>
         : <HudAlertList items={orderItems} empty="暂无工单" act={a => supStatusTag(SUP_LEAK_ST, a.status)}
           deep={{ to: '/biz/order/leak', params: { status: st }, text: '去业务系统办理漏损工单' }} />}
     </HudPanel>
+  </> : <>
+    <HudPanel title="压力分区合格率(S06)" icon="gauge" flex={0.85} ext={<span className="sup-ext">下限 0.28 MPa</span>}>
+      <div className="sup-tb"><DataTable columns={pzCols} rows={nd?.pressZones} rowKey="zone" /></div>
+      <div className="sup-tb" style={{ marginTop: 8 }}><DataTable columns={bmCols} rows={(nd?.bigMeters || []).slice(0, 6)} rowKey="id" /></div>
+    </HudPanel>
+    <HudPanel title="爆管关阀只读分析(S06)" icon="alert" flex={1.15}>
+      {!bd ? loading(burst) : <div className="sup-burst">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <b>{bd.pipe?.name || '请选择管段'} (DN{bd.pipe?.diameter})</b>
+          <HudTag c={bd.needExpand ? 'red' : 'orange'}>{bd.needExpand ? '需扩大关阀' : '一级关阀可控'}</HudTag>
+        </div>
+        <HudKv cols={3} items={[
+          { k: '影响户数', v: bd.impactHouseholds, unit: '户', n: 0, color: SUP_C.danger },
+          { k: '受影响管段', v: (bd.affectedPipeIds || []).length, unit: '段', n: 0 },
+          { k: '预计抢修', v: bd.estRepairHours, unit: 'h', n: 1 },
+        ]} />
+        <div className="sup-mute">必关一级阀：{(bd.primaryValves || []).map(v => `${v.code}(${v.status})`).join('、') || '--'}</div>
+        {bd.secondaryValves?.length > 0 && <div className="sup-mute">扩大关阀备选：{bd.secondaryValves.map(v => v.code).join('、')}</div>}
+        {bd.impactKeyUsers && <div className="sup-mute">重点单位：{bd.impactKeyUsers}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span className="sup-hint">{bd.note}</span>
+          <HudDeepLink to="/biz/order/leak" params={{ kind: '爆管', pipeId: bd.pipe?.id }} inline>去业务系统开票</HudDeepLink>
+        </div>
+      </div>}
+    </HudPanel>
   </>
 
   const right = <>
-    <HudPanel title="DMA 产销差排行" icon="list" ext={<SupRole perm={perm} />} flex={1}>
-      <HudRankBar items={rank} unit="%" n={1} avg limit={12} onItem={x => pick(x.id)} empty="暂无分区数据" />
+    <HudPanel title={rtab === 'rank' ? 'DMA CJJ 92 漏损排行(一级≤10% · 二级≤12%)' : '五级分区层级树(X45 · 二级宜<200m³/h)'} icon="list"
+      ext={<><SupSeg value={rtab} onChange={setRtab} options={[['rank', '漏损排行'], ['tree', '五级分区']]} /><SupRole perm={perm} /></>} flex={1.1}>
+      {rtab === 'rank'
+        ? <HudRankBar items={rank} unit="%" n={1} avg limit={10} onItem={x => pick(x.id)} empty="暂无分区数据" />
+        : <div className="sup-tree">
+          {(cd?.zoneTree || []).slice(0, 40).map(n => <div key={n.id} className={`sup-tree-row lv${n.level} ${n.over200Flag ? 'over200' : ''}`}
+            style={{ marginLeft: (n.level - 1) * 12 }}>
+            <span className="sup-ell" title={n.name}>{n.name}</span>
+            <span className="num" style={{ color: n.over200Flag ? SUP_C.orange : undefined }}>{fmt(n.avgFlowM3h, 0)} m³/h</span>
+            <span className="num">RBL {fmt(n.rblPct, 1)}%</span>
+            {n.over200Flag ? <HudTag c="orange">&gt;200</HudTag> : <HudTag c="cyan">L{n.level}</HudTag>}
+          </div>)}
+        </div>}
     </HudPanel>
-    <HudPanel title="夜间流量研判" ai flex="none" bodyStyle={{ padding: '10px 12px' }}>
+    <HudPanel title="夜间流量研判(S05 扣除合法用水)" ai flex="none" bodyStyle={{ padding: '10px 12px' }}>
       {!dt ? loading(det, '研判中…') : <SupAi ai={dt.ai} title="苏水智脑"
         extra={dt.ai?.suggest && <>
           {caps.leakCreate
@@ -157,22 +323,34 @@ export default function Leak() {
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     {toast}
-    <SupFloat pos="tl">
+    <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage
+      extra={<SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} />} />
+    <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">
-        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />产销差 ≤12%</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />12–18%</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;18%</span>
+        <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
+        <label><input type="checkbox" checked={showDma} onChange={e => setShowDma(e.target.checked)} />DMA分区柱</label>
+        <label><input type="checkbox" checked={showValve} onChange={e => setShowValve(e.target.checked)} />阀门/大口径</label>
       </div>
-      <div className="row sup-mute">DMA 柱体（分区中心示意）：半径 = 昨日供水 · 柱高 / 颜色 = 产销差 · 点击分区查看详情</div>
+      <div className="row">
+        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />RBL ≤10%(一级)</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />10–12%(二级)</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;12% / MNF超阈</span>
+        <span className="sup-mute">点击管段执行爆管关阀模拟</span>
+      </div>
     </SupFloat>
-    {pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.unit || cur.code || ''} · 产销差 ${fmt(cur.nrw, 1)}%`} color={supNrwColor(cur.nrw)}
+    {pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
       onClose={() => setPop(false)} rows={[
-        ['产销差率', fmt(cur.nrw, 2) + '%', supNrwColor(cur.nrw)],
-        ['夜间最小流量', fmt(cur.mnf, 1) + ' m³/h'],
-        ['MNF / 平均时流量', cur.mnfRatio != null ? fmt(cur.mnfRatio, 1) + '%' : '--'],
-        ['昨日供水 / 售水', `${fmt(cur.supply, 0)} / ${fmt(cur.sales, 0)} m³`],
-        ['用户 · 管长', `${fmt(cur.users, 0)} 户 · ${fmt(cur.pipeKm, 1)} km`],
+        ['CJJ 92 RWL / RBL', `${fmt(cur.rwl, 2)}% / ${fmt(cur.rbl, 2)}%`, rblColor(cur.rbl)],
+        ['产销差 NRW(对照)', `${fmt(cur.nrw, 2)}%`],
+        ['MNF / 合法夜间', `${fmt(cur.mnf, 1)} / ${fmt(cur.nightLegitM3h, 1)} m³/h`],
+        ['净漏失(扣合法后)', `${fmt(cur.netLeakM3h, 1)} m³/h`, cur.mnfOver ? SUP_C.danger : SUP_C.ok],
+        ['真实/表观漏失(日)', `${fmt(cur.realLossM3d, 0)} / ${fmt(cur.apparentLossM3d, 0)} m³`],
       ]}
       foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
   </SupStage3D>
+}
+
+function HudGaugeKpi({ k, v }) {
+  const c = v != null ? (v >= 99 ? SUP_C.ok : v >= 95 ? SUP_C.warn : SUP_C.danger) : undefined
+  return <HudKpi kind="gauge" k={k} v={v} unit="%" n={1} pct={v} ringColor={c} color={c} sub="≥99% 达标" />
 }

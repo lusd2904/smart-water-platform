@@ -1,70 +1,154 @@
-// 供水总览（T23 C4：A 范式）：全屏供水一张图（水源—水厂—二供—DMA）+ 顶部 5 张核心 KPI
-// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；水厂 / DMA 为三维柱，水源 / 二供为圆点
-// 左栏：30 日供售水与产销差趋势 / 设施矩阵 / 今日昨日逐时流量；右栏：下级单位产销差排行 / 运行告警流（深链业务系统）
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+// 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
+// 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
+import React, { useEffect, useMemo, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar } from '../../components/hud'
-import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar, HudTag } from '../../components/hud'
+import {
+  addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
+  circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
+} from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import EightMapsBar from './EightMapsBar'
 import {
-  SupFloat, SupKpi, SupRole, usePerm, SupAlarms, SUP_C,
+  SupFloat, SupKpi, SupSeg, SupRole, usePerm, SupAlarms, SUP_C,
   supNrwColor, supRateColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 
-const LAYERS = [['source', '水源地', SUP_C.primary], ['plant', '水厂', SUP_C.aqua], ['pumphouse', '二供泵房', SUP_C.ok], ['dma', 'DMA 分区', SUP_C.warn]]
-const nrwCls = v => v > 18 ? 'danger' : v > 12 ? 'warn' : 'ok'
+const LAYERS = [
+  ['rawPipe', '原水管线', '#38bdf8'],
+  ['supPipe', '供水管网', '#2dd4bf'],
+  ['source', '水源/原水泵站', SUP_C.primary],
+  ['plant', '水厂', SUP_C.aqua],
+  ['dma', 'DMA分区', SUP_C.warn],
+  ['pumphouse', '二供泵房', SUP_C.ok],
+  ['valve', '阀门/大口径', '#a78bfa'],
+  ['quality', '水质点', '#60a5fa'],
+]
+
+const nrwCls = v => v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
-// 二供泵房状态着色（图例：故障红 / 离线黄；运行绿；备用灰蓝）
 const PH_COLOR = { running: SUP_C.ok, standby: SUP_C.blue, fault: SUP_C.danger, offline: SUP_C.warn }
-// 水厂：接口 points 仅有 info 文本、无逐厂数值字段，故用固定柱高（不编造规模）
 const PLANT_R = 380, PLANT_H = 420
-// DMA：接口只有分区中心点、无边界；以中心点为圆心生成示意柱体——半径 = 昨日供水量，柱高 = 产销差率
 const dmaRadius = supply => 450 + Math.min(1300, Math.sqrt(supply || 0) * 6)
 const DMA_H_PER_PCT = 90
 
 export default function Overview() {
   const ov = useApi(() => supApi.overview(), [])
+  const t25 = useApi(() => supApi.t25Overview(), [])
+  const net = useApi(() => supApi.network(), [])
+  const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
+
   const d = ov.data
   const k = d?.kpi || {}
+  const td = t25.data
+  const cjj = td?.cjj92 || {}
+  const eng = td?.energy || {}
+
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
-  const [on, setOn] = useState({ source: true, plant: true, pumphouse: true, dma: true })
+  const [on, setOn] = useState({
+    rawPipe: true, supPipe: true, source: true, plant: true,
+    dma: true, pumphouse: true, valve: true, quality: false,
+  })
+  const [ltab, setLtab] = useState('trend') // trend | energy | hourly
+  const [rtab, setRtab] = useState('unit') // unit | energy
 
-  // 图层只建一次（数据为空），之后只 setData；hover 气泡 tip 的 HTML 先 escapeHtml
   useEffect(() => {
     if (!ready || !map || !ml) return
-    addExtrusionLayer(map, 'sup-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.55 })
+    addLineLayer(map, 'ov-rawpipe', {
+      data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c', warn: '#f87171' },
+      widthStops: [[600, 2.2], [1200, 3.6], [1800, 4.8]], opacity: 0.88, flow: true,
+    })
+    addLineLayer(map, 'ov-suppipe', {
+      data: EMPTY_FC, colors: { 高压区: '#f87171', 中压区: '#2dd4bf', 低压区: '#60a5fa' },
+      widthStops: [[200, 1.3], [500, 2.4], [900, 3.8]], opacity: 0.82, flow: true,
+    })
+    addExtrusionLayer(map, 'sup-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.5 })
     addExtrusionLayer(map, 'sup-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.9 })
-    addPointLayer(map, 'sup-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
-    const off = bindInteraction(map, ml, ['sup-dma', 'sup-plant', 'sup-pt'], {
+    addPointLayer(map, 'sup-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 1 })
+    addPointLayer(map, 'ov-dev', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1, opacity: 0.92 })
+
+    const s1 = startFlow(map, 'ov-rawpipe-flow')
+    const s2 = startFlow(map, 'ov-suppipe-flow')
+    const off = bindInteraction(map, ml, ['ov-dev', 'sup-pt', 'sup-plant', 'sup-dma', 'ov-suppipe-base', 'ov-rawpipe-base'], {
       tip: f => {
         const p = f.properties || {}
-        if (p.kind === 'dma') return `<b>${escapeHtml(p.name)}</b><br/>昨日供水 ${escapeHtml(fmt(+p.supply, 0))} m³ · 产销差 ${escapeHtml(fmt(+p.nrw, 1))}%<br/>用户 ${escapeHtml(fmt(+p.users, 0))} 户<br/><span style="opacity:.7">柱体位于分区中心，为示意，非分区边界</span>`
-        return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.info)}`
+        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · 流量 ${fmt(+p.flowM3h, 1)} m³/h · 压力 ${fmt(+p.pressMPa, 3)} MPa`
+        if (p.ftype === 'rawpipe') return `<b>${escapeHtml(p.name)}</b><br/>原水管 DN${p.diameter} · 流量 ${fmt(+p.flowM3h, 0)} m³/h`
+        if (p.kind === 'dma') return `<b>${escapeHtml(p.name)}</b><br/>昨日供水 ${escapeHtml(fmt(+p.supply, 0))} m³ · 产销差 ${escapeHtml(fmt(+p.nrw, 1))}%<br/>用户 ${escapeHtml(fmt(+p.users, 0))} 户`
+        return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.info || '')}`
       },
     })
-    return () => off()
+    return () => { s1(); s2(); off() }
   }, [ready, map, ml])
 
-  // 数据 / 图层开关变化 → 只 setData（关闭的类型不放入数据）
   useEffect(() => {
     if (!ready || !map) return
     const pts = (d?.points || []).filter(p => p.lng && p.lat && on[p.type])
+    const rawPumps = on.source ? (raw.data?.rawPumps || []).filter(p => p.lng && p.lat) : []
     const dmas = on.dma ? (d?.dmaPoints || []).filter(p => p.lng && p.lat) : []
+
     setData(map, 'sup-dma', fc(dmas.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply),
       { kind: 'dma', name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT }))))
     setData(map, 'sup-plant', fc(pts.filter(p => p.type === 'plant').map(p => circlePolygon(p.lng, p.lat, PLANT_R, { kind: 'plant', name: p.name, info: p.info, h: PLANT_H }))))
-    setData(map, 'sup-pt', fc(pts.filter(p => p.type !== 'plant').map(p => pointFeature(p.lng, p.lat, {
-      kind: p.type, name: p.name, info: p.info,
-      color: p.type === 'source' ? SUP_C.primary : (PH_COLOR[p.status || 'running'] || SUP_C.ok),
-      r: p.type === 'source' ? 8 : 6,
-    }))))
-  }, [ready, map, d, on])
+    setData(map, 'sup-pt', fc([
+      ...pts.filter(p => p.type !== 'plant').map(p => pointFeature(p.lng, p.lat, {
+        kind: p.type, name: p.name, info: p.info,
+        color: p.type === 'source' ? SUP_C.primary : (PH_COLOR[p.status || 'running'] || SUP_C.ok),
+        r: p.type === 'source' ? 8 : 5.5,
+      })),
+      ...rawPumps.map(p => pointFeature(p.lng, p.lat, {
+        kind: 'rawpump', name: p.name, info: `原水泵站 · ${p.pumpsOn}/${p.pumpsTotal}台 · ${fmt(p.flowM3h, 0)} m³/h`,
+        color: '#38bdf8', r: 5.5,
+      })),
+    ]))
 
-  // 首次数据到达按全部点位适配视野（左右浮层 / 顶部 KPI 留边）
+    const rawPipes = on.rawPipe ? (raw.data?.rawPipes || []).filter(p => p.path?.length > 1) : []
+    setData(map, 'ov-rawpipe', fc(rawPipes.map(p => ({
+      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
+      properties: { ftype: 'rawpipe', id: p.id, kind: p.status || 'normal', d: p.diameter || 1000, name: p.name, diameter: p.diameter, flowM3h: p.flowM3h },
+    }))))
+    setVisible(map, ['ov-rawpipe-base', 'ov-rawpipe-flow'], on.rawPipe)
+
+    const supPipes = on.supPipe ? (net.data?.pipes || []).filter(p => p.path?.length > 1) : []
+    setData(map, 'ov-suppipe', fc(supPipes.map(p => ({
+      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
+      properties: {
+        ftype: 'pipe', id: p.id, kind: p.pressZone || '中压区', d: p.diameter || 400, name: p.name,
+        diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa,
+      },
+    }))))
+    setVisible(map, ['ov-suppipe-base', 'ov-suppipe-flow'], on.supPipe)
+
+    const devs = []
+    if (on.valve) {
+      for (const v of (net.data?.valves || [])) {
+        if (v.lng && v.lat) devs.push(pointFeature(v.lng, v.lat, {
+          name: v.name, info: `${v.kind} DN${v.diameter} · ${v.pressZone}`,
+          color: v.status === 'fault' ? SUP_C.danger : '#a78bfa', r: 3.5,
+        }))
+      }
+      for (const b of (net.data?.bigMeters || [])) {
+        if (b.lng && b.lat) devs.push(pointFeature(b.lng, b.lat, {
+          name: b.name, info: `大口径点 DN${b.diameter} · ${fmt(b.flowM3h, 0)} m³/h · ${fmt(b.pressMPa, 3)} MPa`,
+          color: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24', r: 4.5,
+        }))
+      }
+    }
+    if (on.quality) {
+      for (const q of (net.data?.qualityPoints || [])) {
+        if (q.lng && q.lat) devs.push(pointFeature(q.lng, q.lat, {
+          name: q.name, info: `余氯 ${fmt(q.cl, 2)} · 浊度 ${fmt(q.turb, 2)} NTU`,
+          color: q.issues?.length ? SUP_C.danger : '#60a5fa', r: 4,
+        }))
+      }
+    }
+    setData(map, 'ov-dev', fc(devs))
+  }, [ready, map, d, net.data, raw.data, on])
+
   const fitPts = useMemo(() => d ? [...(d.points || []), ...(d.dmaPoints || [])].map(p => [p.lng, p.lat]) : [], [d])
   useSupFit3D(m, fitPts, d && 'ok', { pad: SUP_FIT_PAD })
 
@@ -79,6 +163,17 @@ export default function Overview() {
     ],
   }, [d])
 
+  const energyTrendO = useMemo(() => eng.trend?.length && {
+    grid: { left: 48, right: 16, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+    xAxis: supCatAxis(eng.trend.map(x => x.date)),
+    yAxis: supValAxis('kWh/m³'),
+    series: [
+      supBar('取水电耗', eng.trend.map(x => x.intakeUnit), SUP_C.primary, { stack: 'e', barMaxWidth: 8 }),
+      supBar('送水电耗', eng.trend.map(x => x.deliveryUnit), SUP_C.aqua, { stack: 'e', barMaxWidth: 8 }),
+      supBar('二供电耗', eng.trend.map(x => x.secUnit), SUP_C.ai, { stack: 'e', barMaxWidth: 8 }),
+    ],
+  }, [eng])
+
   const hourlyO = useMemo(() => d && {
     grid: { left: 52, right: 16, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => fmt(v, 0) + ' m³/h' },
     xAxis: supCatAxis(d.hourly.map(x => String(x.hour).padStart(2, '0') + ':00')),
@@ -89,6 +184,17 @@ export default function Overview() {
     ],
   }, [d])
 
+  const energyRankO = useMemo(() => eng.byPlant?.length && {
+    grid: { left: 82, right: 20, top: 28, bottom: 20 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    xAxis: supValAxis('kWh/m³', { scale: false }),
+    yAxis: { ...supCatAxis(eng.byPlant.map(x => x.name)), inverse: true },
+    series: [
+      supBar('取水', eng.byPlant.map(x => x.intakeUnit), SUP_C.primary, { stack: 'p', barMaxWidth: 11 }),
+      supBar('送水', eng.byPlant.map(x => x.deliveryUnit), SUP_C.aqua, { stack: 'p', barMaxWidth: 11 }),
+      supBar('二供', eng.byPlant.map(x => x.secUnit), SUP_C.ai, { stack: 'p', barMaxWidth: 11 }),
+    ],
+  }, [eng])
+
   const loading = <div className={ov.error ? 'hud-empty' : 'loading'}>{ov.error || '加载中…'}</div>
   const grp = d?.scope?.groupBy || '下级单位'
   const units = d && (d.byUnit || []).map(x => ({ name: x.name, v: x.nrw, c: nrwCls(x.nrw) }))
@@ -96,60 +202,63 @@ export default function Overview() {
   const kpis = <HudKpis>
     <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" c={SUP_C.aqua}
       sub={`售水 ${k.salesY != null ? fmt(k.salesY, 2) : '--'} 万m³ · 负荷率 ${k.loadRate != null ? fmt(k.loadRate, 1) : '--'}%`} />
-    <SupKpi k="综合产销差" icon="trendUp" v={k.nrw != null ? fmt(k.nrw, 1) : null} unit="%" c={k.nrw != null ? supNrwColor(k.nrw) : undefined}
-      sub="≤12% 达标" glow={k.nrw > 18 ? 'danger' : k.nrw > 12 ? 'warn' : undefined} />
+    <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjj.rblPct != null ? fmt(cjj.rblPct, 2) : fmt(k.nrw, 1)} unit="%"
+      c={cjj.rblPct != null ? (cjj.rblPct <= 10 ? SUP_C.ok : cjj.rblPct <= 12 ? SUP_C.warn : SUP_C.danger) : undefined}
+      sub={`RWL ${fmt(cjj.rwlPct, 1)}% · 产销差 ${fmt(k.nrw, 1)}% · ${cjj.grade || '--'}级`} />
     <HudGaugeKpi k="服务压力合格率" v={k.pressRate} />
     <HudGaugeKpi k="水质合格率" v={k.qualityRate} />
-    <SupKpi k="在办漏损工单" icon="wrench" v={k.leakOpen} unit="单" c={k.leakOpen ? SUP_C.warn : SUP_C.ok}
-      sub="待确认 / 已确认 / 抢修中" glow={k.leakOpen ? 'warn' : undefined} />
+    <SupKpi k="综合吨水电耗(S14/X02)" icon="zap" v={eng.totalUnit != null ? fmt(eng.totalUnit, 3) : null} unit="kWh/m³" c={SUP_C.primary}
+      sub={`取水 ${fmt(eng.intakeUnit, 2)} · 送水 ${fmt(eng.deliveryUnit, 2)} · 二供 ${fmt(eng.secUnit, 2)}`} />
   </HudKpis>
 
   const left = <>
-    <HudPanel title="近 30 日供水 / 售水 / 产销差" icon="chart" flex={1.15} bodyStyle={{ padding: '6px 8px' }}>
-      {trendO ? <Chart option={trendO} /> : loading}
+    <HudPanel title={ltab === 'trend' ? '近 30 日供售水与产销差' : ltab === 'energy' ? '分项吨水电耗趋势(S14)' : '今日 / 昨日逐时流量'}
+      icon="chart" flex={1.15} bodyStyle={{ padding: '6px 8px' }}
+      ext={<SupSeg value={ltab} onChange={setLtab} options={[['trend', '供售差'], ['energy', '吨水电耗'], ['hourly', '逐时']]} />}>
+      {ltab === 'trend' ? (trendO ? <Chart option={trendO} /> : loading)
+        : ltab === 'energy' ? (energyTrendO ? <Chart option={energyTrendO} /> : td ? <div className="hud-empty">暂无电耗数据</div> : loading)
+          : (hourlyO ? <Chart option={hourlyO} /> : loading)}
     </HudPanel>
-    <HudPanel title="供水设施" icon="grid" ext={<span className="sup-ext">{d?.scope?.org}</span>} flex="none">
+
+    <HudPanel title="供水设施与物联口径" icon="grid" ext={<HudTag c="cyan">ext种子·待接第0批</HudTag>} flex="none">
       <HudKv cols={3} items={[
-        { k: '水厂', v: k.plants, unit: '座', n: 0 }, { k: '水源地', v: k.sources, unit: '处', n: 0 },
-        { k: '二供泵房', v: k.pumphouses != null ? `${k.phRunning ?? '--'}/${k.pumphouses}` : null, unit: '运行/座' },
-        { k: 'DMA 分区', v: k.dmas, unit: '个', n: 0 }, { k: '管网长度', v: k.pipeKm, unit: 'km', n: 0 },
-        { k: '服务用户', v: k.users != null ? k.users / 1e4 : null, unit: '万户', n: 1 },
-        { k: '设计规模', v: k.capacity, unit: '万m³/d', n: 0 }, { k: '当前总流量', v: k.flowNow, unit: 'm³/h', n: 0, color: SUP_C.ok },
-        { k: '水厂负荷率', v: k.loadRate, unit: '%', n: 1 },
+        { k: '水厂 / 水源', v: `${k.plants ?? '--'} / ${k.sources ?? '--'}`, unit: '座/处' },
+        { k: '二供泵房', v: `${k.phRunning ?? '--'}/${k.pumphouses ?? '--'}`, unit: '运行' },
+        { k: 'DMA / 阀门', v: `${k.dmas ?? '--'} / ${net.data?.kpi?.valveCount ?? '--'}` },
+        { k: '管网总长', v: net.data?.kpi?.pipeKm ?? k.pipeKm, unit: 'km', n: 1 },
+        { k: '当前总流量', v: k.flowNow, unit: 'm³/h', n: 0, color: SUP_C.ok },
+        { k: '监测在线率(占位)', v: td?.iotPlaceholder?.onlineRate, unit: '%', n: 1 },
       ]} />
     </HudPanel>
-    <HudPanel title="今日 / 昨日逐时总流量" icon="wave" flex={1} bodyStyle={{ padding: '6px 8px' }}>
+
+    <HudPanel title="今日 / 昨日逐时总流量" icon="wave" flex={0.95} bodyStyle={{ padding: '6px 8px' }}>
       {hourlyO ? <Chart option={hourlyO} /> : loading}
     </HudPanel>
   </>
 
   const right = <>
-    <HudPanel title={`按${grp}昨日产销差`} icon="list" ext={<SupRole perm={perm} />} flex={1}>
-      <HudRankBar items={units} unit="%" n={1} avg limit={10} empty="暂无下级单位数据" />
+    <HudPanel title={rtab === 'unit' ? `按${grp}昨日产销差` : '水厂分项吨水电耗排行(X02)'} icon="list"
+      ext={<><SupSeg value={rtab} onChange={setRtab} options={[['unit', '产销差'], ['energy', '电耗分项']]} /><SupRole perm={perm} /></>} flex={1}>
+      {rtab === 'unit'
+        ? <HudRankBar items={units} unit="%" n={1} avg limit={10} empty="暂无下级单位数据" />
+        : (energyRankO ? <Chart option={energyRankO} /> : td ? <div className="hud-empty">暂无电耗数据</div> : loading)}
     </HudPanel>
-    <HudPanel title="运行告警" icon="bell" ext={<span className="sup-ext">{d ? `${(d.alarms || []).length} 条 · 按等级排序` : ''}</span>} flex={1.2}>
+    <HudPanel title="运行告警" icon="bell" ext={<span className="sup-ext">{d ? `${(d.alarms || []).length} 条 · 按等级排序` : ''}</span>} flex={1.15}>
       <SupAlarms list={d?.alarms} empty="运行平稳，暂无告警" deep={{ to: '/biz/work/alarms', text: '去业务系统处置预警' }} />
     </HudPanel>
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
-    <SupFloat pos="tl">
+    <EightMapsBar active="overview" stage />
+    <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>
         <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
-        <span className="sup-lg"><i className={key === 'plant' ? 'sq' : ''} style={{ background: c }} />{n}</span></label>)}</div>
-      <div className="row">
-        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />产销差 ≤12%</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />12–18%</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;18%</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />泵房故障</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />泵房离线</span>
-      </div>
-      <div className="row sup-mute">DMA 柱体（分区中心示意）：半径 = 昨日供水 · 柱高 / 颜色 = 产销差 · 水厂柱高为固定值</div>
+        <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: c }} />{n}</span></label>)}</div>
+      <div className="row sup-mute">连贯三维管网（原水管→水厂→压力分区供水干支管→DMA/泵房/阀门） · 产销差 ≠ CJJ 92 漏损率</div>
     </SupFloat>
   </SupStage3D>
 }
 
-// 合格率类 KPI：环形仪表（≥99% 达标）
 function HudGaugeKpi({ k, v }) {
   const c = v != null ? supRateColor(v) : undefined
   return <HudKpi kind="gauge" k={k} v={v} unit="%" n={1} pct={v} ringColor={c} color={c} sub="≥99% 达标" glow={rateGlow(v)} />
