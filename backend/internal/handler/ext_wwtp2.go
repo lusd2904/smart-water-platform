@@ -665,11 +665,14 @@ func (h *H) w2Suggest(c *gin.Context) {
 		}
 		loops = append(loops, item)
 	}
-	// 工况识别：负荷率 + 进水冲击
-	loadRate := 0.0
-	if pl.Capacity > 0 {
-		loadRate = q24 / (pl.Capacity * 10000) * 100
+	// 工况识别：负荷率 + 进水冲击。进水点是小时水量（m³/h），设计规模是万 m³/d，先折成小时能力再比。
+	nHours := float64(len(keys))
+	avgH := 0.0
+	if nHours > 0 {
+		avgH = q24 / nHours
 	}
+	loadRate := mdLoadPct(avgH, pl.Capacity)
+	hourlyCap := mdHourlyCap(pl.Capacity)
 	regime := "正常工况"
 	switch {
 	case vnow["nh3_in"] > 40:
@@ -680,6 +683,7 @@ func (h *H) w2Suggest(c *gin.Context) {
 		regime = "低负荷工况"
 	}
 	resp.OK(c, gin.H{"plant": pl, "loops": loops, "regime": regime, "loadRate": round(loadRate, 1), "inflow24h": round(q24, 0), "power24h": round(pow24, 0),
+		"hourlyCap": round(hourlyCap, 1), "loadBasis": mdLoadBasis,
 		"nh3In": round(vnow["nh3_in"], 2), "codIn": round(vnow["cod_in"], 1), "models": ms,
 		"note": "演示环境：采纳建议仅记录控制日志，不向 PLC 下发"})
 }
