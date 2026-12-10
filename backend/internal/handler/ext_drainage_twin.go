@@ -396,8 +396,8 @@ func (h *H) drTwinSituation(c *gin.Context) {
 		})
 	}
 
-	// 4) 监测点在线率（预留切换 /api/iot/overview）
-	// [IOT-HOOK: iot.overview] 第 0 批合入后从 /api/iot/overview 统一读取
+	// 4) 监测点在线率：优先读物联网排水类设备（与 /api/iot/overview 同口径），无设备时回退 monitor_points.online
+	// [IOT-HOOK: iot.overview 已接入] byKind 分项仍按 monitor_points
 	var ptAgg []drKV
 	h.DB.Model(&model.MonitorPoint{}).
 		Select("kind as k, count(*) as n, sum(case when online then 1 else 0 end) as v").
@@ -411,10 +411,16 @@ func (h *H) drTwinSituation(c *gin.Context) {
 	if ptTotal > 0 {
 		onRate = drRound2(float64(ptOn) / float64(ptTotal) * 100)
 	}
+	rateNote, rateSrc := "当前视角没有排水类物联网设备，回退 monitor_points.online", "monitor_points"
+	rateTotal, rateOn := ptTotal, ptOn
+	if g, ok := h.iotCatOnline(c, ids, "drainage"); ok {
+		rateTotal, rateOn, onRate = int64(g.Devices), int64(g.Online), g.OnlineRate
+		rateNote, rateSrc = "总在线率读 /api/iot/overview 的排水类设备（超过 3 个采集周期无报文记离线）；byKind 分项仍按 monitor_points.online", "iot_device"
+	}
 
 	resp.OK(c, gin.H{
-		"caliber":    "充满度=水深/管径（阈值0.8）；泵站三维柱高按前池液位/调蓄蓄水率映射；监测点在线率当前读 monitor_points.online，第 0 批合入后统一切至 /api/iot/overview",
-		"dataSource": "monitor_points + pump_stations + outfalls + dr_overflow_events",
+		"caliber":    "充满度=水深/管径（阈值0.8）；泵站三维柱高按前池液位/调蓄蓄水率映射；监测点在线率优先读 /api/iot/overview 排水类设备，无设备时回退 monitor_points.online",
+		"dataSource": "iot_device + monitor_points + pump_stations + outfalls + dr_overflow_events",
 		"asOf":       now,
 		"fullness": gin.H{
 			"avg":         avgFull,
@@ -429,9 +435,9 @@ func (h *H) drTwinSituation(c *gin.Context) {
 		},
 		"pumps3d": pumps3d,
 		"onlineRate": gin.H{
-			"note":   "当前读 monitor_points.online，第 0 批合入后统一切换至 /api/iot/overview",
-			"total":  ptTotal,
-			"online": ptOn,
+			"note": rateNote, "source": rateSrc,
+			"total":  rateTotal,
+			"online": rateOn,
 			"rate":   onRate,
 			"byKind": ptAgg,
 		},

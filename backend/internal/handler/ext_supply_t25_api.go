@@ -186,12 +186,7 @@ func (h *H) supT25Overview(c *gin.Context) {
 			"trend":        trend,
 			"byPlant":      plantRank,
 		},
-		"iotPlaceholder": gin.H{
-			"onlineRate":  98.6,
-			"arrivalRate": 99.1,
-			"validRate":   98.9,
-			"note":        "第0批 /api/iot/overview 合入后统一切换读真实三率（演示口径，非考核）",
-		},
+		"iotRates": h.supIotRates(c),
 		"caliber":  "CJJ 92-2016（漏损评定）；分项电耗=取水/送水/二供各自电量÷各自水量（kWh/m³）",
 		"dataMeta": supDataMeta("supply_energy", "取水/送水/二供分项电耗当前读 ext 种子，第0批合入后切分项电表"),
 	})
@@ -1237,4 +1232,26 @@ func (h *H) supT25RuralSupplySeries(c *gin.Context) {
 		rows = append(rows, gin.H{"ts": t.UnixMilli(), "pressMPa": pr, "flowM3h": fl, "cl": cl, "turb": tb})
 	}
 	resp.OK(c, gin.H{"station": st, "series": rows, "dataMeta": supDataMeta("supply_rural", "")})
+}
+
+// supIotRates 供水监测三率：读 /api/iot/overview 同口径的供水类物联网设备（自然日窗口），
+// 替换原 iotPlaceholder 演示占位值；当前视角没有供水类设备时三率返回 null，不再给演示数。
+func (h *H) supIotRates(c *gin.Context) gin.H {
+	g, ok := h.iotCatOnline(c, nil, "supply")
+	if !ok {
+		return gin.H{"source": "none", "devices": 0, "online": 0,
+			"onlineRate": nil, "arrivalRate": nil, "validRate": nil,
+			"note": "当前视角没有供水类物联网设备，三率不出数"}
+	}
+	var arr, val any
+	if g.Expected > 0 {
+		arr = g.ArrivalRate
+	}
+	if g.Received > 0 {
+		val = g.ValidRate
+	}
+	return gin.H{"source": "iot_device", "devices": g.Devices, "online": g.Online,
+		"onlineRate": g.OnlineRate, "arrivalRate": arr, "validRate": val,
+		"expected": g.Expected, "received": g.Received, "valid": g.Valid,
+		"note": "口径同 /api/iot/overview 供水类设备：在线率=在线设备/设备数；到达率=received/expected；有效率=valid/received（自然日）"}
 }

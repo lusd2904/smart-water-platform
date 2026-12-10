@@ -1499,3 +1499,31 @@ func (h *H) iotOpsAccess(sc *mw.Scope) (kpi gin.H, links []dataAgg, types, plant
 	}
 	return kpi, links, types, plants, status
 }
+
+// iotCatOnline 取某板块物联网设备的在线与三率（口径同 /api/iot/overview 的 byCategory，自然日窗口）。
+// ids 为调用方已按 PlantIDs（及 plantId 参数）收窄的厂站，传 nil 取当前视角全部厂站；
+// 收窄到部分厂站时不再计入集团级 plant_id=0 设备。该板块没有设备时 ok=false，由调用方回退原口径。
+func (h *H) iotCatOnline(c *gin.Context, ids []uint, cat string) (iotGroupRow, bool) {
+	v, ok := c.Get("sw.scope")
+	sc, _ := v.(*mw.Scope)
+	if !ok || sc == nil {
+		return iotGroupRow{}, false
+	}
+	cp := *sc
+	if ids != nil {
+		if len(ids) != len(sc.PlantIDs) {
+			cp.Org.Type = ""
+		}
+		cp.PlantIDs = ids
+	}
+	if len(cp.PlantIDs) == 0 {
+		return iotGroupRow{}, false
+	}
+	s := h.iotLoad(&cp, time.Now(), "day")
+	for _, g := range iotGroup(s.Devs, func(d iotDevCalc) (string, string) { return d.Category, iotCatName(d.Category) }) {
+		if g.K == cat && g.Devices > 0 {
+			return g, true
+		}
+	}
+	return iotGroupRow{}, false
+}

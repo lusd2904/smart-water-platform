@@ -41,7 +41,7 @@ export default function Overview() {
   const net = useApi(() => supApi.network(), [])
   const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
-  // 监测在线率统一读 /iot/overview 的供水类设备（替换原 iotPlaceholder 占位值）
+  // 监测在线率统一读 /iot/overview 的供水类设备（后端 iotRates 同口径，已替换原 iotPlaceholder 占位值）
   const iotS = iotPick(useApi(() => fetchIotOnline(), []).data, 'supply')
 
   const d = ov.data
