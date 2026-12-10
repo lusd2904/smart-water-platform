@@ -270,27 +270,15 @@ func (h *H) drPumpScada(c *gin.Context) {
 	}
 
 	// 2) 泵组设备与实时电流/频率
-	// [IOT-HOOK: pump_rtu.pump_current / pump_freq] 优先读 device_readings 最新行，否则按状态/功率估算
+	// [IOT-HOOK: pump_rtu.pump_current / pump_freq 已接入] 各泵按 (device_id, code) 取最新 device_readings；被物联网 pump_rtu
+	// 绑定的泵只认 30 分钟内的实时读数（过期则按状态/功率估算）。pumps[].source 标明 iot|seed|est
 	var devs []model.Device
 	h.DB.Where("plant_id = ? AND station_type = ? AND station_id = ? AND category = ?", ps.PlantID, "pump", ps.ID, "水泵").Order("id").Find(&devs)
 	devIDs := make([]uint, 0, len(devs))
 	for _, d := range devs {
 		devIDs = append(devIDs, d.ID)
 	}
-	latestDR := map[uint]map[string]float64{}
-	if len(devIDs) > 0 {
-		var rds []model.DeviceReading
-		h.DB.Where("device_id IN ? AND code IN ?", devIDs, []string{"current", "freq"}).
-			Order("ts desc").Limit(len(devIDs) * 4).Find(&rds)
-		for _, r := range rds {
-			if latestDR[r.DeviceID] == nil {
-				latestDR[r.DeviceID] = map[string]float64{}
-			}
-			if _, ok := latestDR[r.DeviceID][r.Code]; !ok {
-				latestDR[r.DeviceID][r.Code] = r.Value
-			}
-		}
-	}
+	latestDR, iotDR := h.drPumpRtuLatest(devIDs, time.Now())
 	pumpsOut := make([]gin.H, 0, len(devs))
 	runCount, pumpCount := 0, len(devs)
 	hsum, psumRun, psumAll := 0.0, 0.0, 0.0
@@ -316,6 +304,12 @@ func (h *H) drPumpScada(c *gin.Context) {
 				est = true
 			}
 		}
+		src := "seed"
+		if iotDR[d.ID] {
+			src = "iot"
+		} else if est {
+			src = "est"
+		}
 		pFlow := 0.0
 		if d.Status == "running" && ps.Capacity > 0 && pumpCount > 0 {
 			pFlow = drRound2((ps.Capacity / float64(pumpCount)) * (freq / 50.0))
@@ -333,6 +327,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 			"health":   d.Health,
 			"runHours": d.RunHours,
 			"est":      est,
+			"source":   src,
 		})
 	}
 	if pumpCount == 0 {

@@ -73,6 +73,8 @@ func TestDrIotOverlayLast(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	// 夹具按整点写了 24h 种子读数，整点后 2 分钟内运行时种子读数比下面的测试读数更新；先清掉该点读数，避免时间相关的偶发失败
+	h.DB.Where("point_id = ?", lv.ID).Delete(&model.MonitorReading{})
 	h.DB.Create(&model.MonitorReading{PointID: lv.ID, TS: now.Add(-2 * time.Minute), Value: 3.3})
 	h.DB.Create(&model.MonitorReading{PointID: stale.ID, TS: now.Add(-2 * time.Hour), Value: 9.9})
 	load := func() []model.MonitorPoint {
@@ -211,5 +213,61 @@ func TestDrHouseholdIot(t *testing.T) {
 	}
 	if ts[0].COD != 620 || ts[1].COD != 300 || ts[2].COD != 100 {
 		t.Fatalf("COD 应为 620/300/100，得到 %v/%v/%v", ts[0].COD, ts[1].COD, ts[2].COD)
+	}
+}
+
+// 泵站 RTU：按 (device_id, code) 取最新读数，不再被高频上报的泵挤掉；已绑定物联网的泵只认 30 分钟内读数。
+func TestDrPumpRtuLatest(t *testing.T) {
+	h, p1, _ := dr2bTestDB(t)
+	now := time.Now()
+	mkDev := func(code string) model.Device {
+		d := model.Device{PlantID: p1, StationType: "pump", Code: code, Name: code, Category: "水泵", PowerKW: 30, Status: "running"}
+		if err := h.DB.Create(&d).Error; err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	rd := func(id uint, code string, ago time.Duration, v float64) {
+		if err := h.DB.Create(&model.DeviceReading{DeviceID: id, Code: code, TS: now.Add(-ago), Value: v}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	dA, dB, dC := mkDev("RTU-A"), mkDev("RTU-B"), mkDev("RTU-C")
+	rd(dA.ID, "current", 3*time.Hour, 10)
+	rd(dA.ID, "current", time.Hour, 20)
+	for i := 1; i <= 20; i++ { // dB 高频上报，旧写法 limit 会把 dA 挤掉
+		rd(dB.ID, "current", time.Duration(i)*2*time.Minute+time.Minute, 50)
+		rd(dB.ID, "freq", time.Duration(i)*2*time.Minute+time.Minute, 45)
+	}
+	rd(dB.ID, "current", 2*time.Minute, 55.5)
+	rd(dB.ID, "freq", 2*time.Minute, 48)
+	rd(dC.ID, "current", 2*time.Hour, 40)
+	ids := []uint{dA.ID, dB.ID, dC.ID}
+
+	// 1) 没有 iot_bind 表：全部按最新读数，不标物联网
+	v, iot := h.drPumpRtuLatest(ids, now)
+	if len(iot) != 0 || v[dA.ID]["current"] != 20 || v[dB.ID]["current"] != 55.5 || v[dC.ID]["current"] != 40 {
+		t.Fatalf("无绑定时应取各泵最新读数，得到 v=%v iot=%v", v, iot)
+	}
+
+	// 2) dB current/freq 与 dC current 绑定物联网：dB 新鲜 → iot；dC 只有 2h 前读数 → 清空待估算
+	if err := h.DB.AutoMigrate(&IotBind{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []IotBind{devBind("current", dB.ID, "current"), devBind("freq", dB.ID, "freq"), devBind("current", dC.ID, "current")} {
+		b.IotCode = "T" + b.PropCode
+		if err := h.DB.Create(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, iot = h.drPumpRtuLatest(ids, now)
+	if !iot[dB.ID] || iot[dA.ID] || iot[dC.ID] {
+		t.Fatalf("应只有 dB 读物联网实时值，得到 %v", iot)
+	}
+	if v[dB.ID]["current"] != 55.5 || v[dB.ID]["freq"] != 48 || v[dA.ID]["current"] != 20 {
+		t.Fatalf("取值不对，得到 %v", v)
+	}
+	if _, ok := v[dC.ID]["current"]; ok {
+		t.Fatalf("已绑定但读数过期的泵不应沿用旧值，得到 %v", v[dC.ID])
 	}
 }

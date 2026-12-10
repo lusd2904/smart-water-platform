@@ -358,3 +358,100 @@ func (h *H) drHouseholdIot(tels []DrHouseholdTelemetry, now time.Time) map[uint]
 	}
 	return out
 }
+
+// drPumpRtuCodes 泵站 RTU 读取的 device_readings 编码（pump_rtu devBind：current→current、freq→freq）。
+var drPumpRtuCodes = []string{"current", "freq"}
+
+type drDevVal struct {
+	DeviceID uint
+	Code     string
+	Value    float64
+}
+
+type drDevKey struct {
+	ID   uint
+	Code string
+}
+
+// drDevLatest 按 (device_id, code) 取最新一条 device_readings。since 非零时只看其后的读数；
+// qFilter 且表上有 q 列时只取质量正常的读数。每批 900 个设备。
+func (h *H) drDevLatest(devIDs []uint, codes []string, since time.Time, qFilter bool) []drDevVal {
+	var out []drDevVal
+	qok := qFilter && h.DB.Migrator().HasColumn("device_readings", "q")
+	for i := 0; i < len(devIDs); i += 900 {
+		j := min(i+900, len(devIDs))
+		cond := "device_id IN ? AND code IN ?"
+		args := []any{devIDs[i:j], codes}
+		if !since.IsZero() {
+			cond += " AND ts >= ?"
+			args = append(args, since)
+		}
+		if qok {
+			cond += " AND q = ?"
+			args = append(args, iotQOK)
+		}
+		var rows []drDevVal
+		h.DB.Raw("SELECT r.device_id, r.code, r.value FROM device_readings r JOIN (SELECT device_id, code, MAX(ts) AS mt FROM device_readings WHERE "+
+			cond+" GROUP BY device_id, code) m ON m.device_id = r.device_id AND m.code = r.code AND m.mt = r.ts", args...).Scan(&rows)
+		out = append(out, rows...)
+	}
+	return out
+}
+
+// drPumpRtuLatest 泵组电流/频率：先按 (device_id, code) 取各泵最新 device_readings（替代原 ts desc + limit 写法，
+// 避免高频上报的泵挤掉其他泵的读数）；被物联网绑定（iot_bind target=device）的泵 + 编码只认 drWlIotFresh 内
+// 质量正常的读数，过期则清空交由调用方按状态/功率估算。返回值的第二项标记读到物联网实时值的泵。
+func (h *H) drPumpRtuLatest(devIDs []uint, now time.Time) (map[uint]map[string]float64, map[uint]bool) {
+	vals := map[uint]map[string]float64{}
+	iot := map[uint]bool{}
+	if len(devIDs) == 0 || !h.DB.Migrator().HasTable("device_readings") {
+		return vals, iot
+	}
+	put := func(id uint, code string, v float64) {
+		if vals[id] == nil {
+			vals[id] = map[string]float64{}
+		}
+		vals[id][code] = v
+	}
+	for _, r := range h.drDevLatest(devIDs, drPumpRtuCodes, time.Time{}, false) {
+		put(r.DeviceID, r.Code, r.Value)
+	}
+	if !h.DB.Migrator().HasTable("iot_bind") {
+		return vals, iot
+	}
+	bound := map[drDevKey]bool{}
+	var boundIDs []uint
+	for i := 0; i < len(devIDs); i += 900 {
+		j := min(i+900, len(devIDs))
+		var part []struct {
+			TargetID   uint
+			TargetCode string
+		}
+		h.DB.Raw("SELECT DISTINCT target_id, target_code FROM iot_bind WHERE target = 'device' AND target_id IN ? AND target_code IN ?",
+			devIDs[i:j], drPumpRtuCodes).Scan(&part)
+		for _, b := range part {
+			k := drDevKey{b.TargetID, b.TargetCode}
+			if bound[k] {
+				continue
+			}
+			bound[k] = true
+			if m := vals[k.ID]; m != nil {
+				delete(m, k.Code)
+			}
+			if len(boundIDs) == 0 || boundIDs[len(boundIDs)-1] != k.ID {
+				boundIDs = append(boundIDs, k.ID)
+			}
+		}
+	}
+	if len(boundIDs) == 0 {
+		return vals, iot
+	}
+	for _, r := range h.drDevLatest(boundIDs, drPumpRtuCodes, now.Add(-drWlIotFresh), true) {
+		if !bound[drDevKey{r.DeviceID, r.Code}] {
+			continue
+		}
+		put(r.DeviceID, r.Code, r.Value)
+		iot[r.DeviceID] = true
+	}
+	return vals, iot
+}
