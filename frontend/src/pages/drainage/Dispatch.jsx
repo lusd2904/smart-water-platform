@@ -1,7 +1,7 @@
-// 厂站网调度（T25 2a）：真实地理 Map3D。左栏约束、右栏草稿与指令、底栏平衡在后续块接入。
+// 厂站网调度（T25 2a）：真实地理 Map3D + 约束总览。右栏与底栏随后接入。
 import React, { useMemo, useState } from 'react'
 import { fmt } from '../../components/ui'
-import { HudStage, HudSeg } from '../../components/hud'
+import { HudStage, HudCols, HudSeg } from '../../components/hud'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { NET_COLOR } from './common'
@@ -9,6 +9,7 @@ import { useDispatchData } from './dispatch/useDispatchData'
 import { useDispatchMap } from './dispatch/useDispatchMap'
 import PumpLabels from './dispatch/PumpLabels'
 import { sid, traceChain } from './dispatch/normalize'
+import LeftColumn from './dispatch/LeftColumn'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -26,7 +27,11 @@ export default function Dispatch() {
   const [rainMode, setRainMode] = useState('f6')
   const [sel, setSel] = useState(null)
   const chain = useMemo(() => traceChain(view.nodes, view.edges, sel), [view.nodes, view.edges, sel])
-  const onSelect = next => setSel(cur => (cur && cur.kind === next.kind && sid(cur.id) === sid(next.id) ? null : next))
+  const onSelect = (next, fly) => {
+    const off = sel && sel.kind === next.kind && sid(sel.id) === sid(next.id)
+    setSel(off ? null : next)
+    if (!off && fly && next.lng != null && next.lat != null) m.flyTo([next.lng, next.lat], 13)
+  }
   useDispatchMap(m, { view, lines: net.geo?.lines, show, rainMode, sel, chain, onSelect })
 
   const info = net.info
@@ -34,6 +39,7 @@ export default function Dispatch() {
   return <HudStage bg={<Map3D m={m} right={468} bottom={210}>
     <PumpLabels map={m.map} ready={m.ready} pumps={view.pumps} visible={show.pump} />
   </Map3D>}>
+    <HudCols width={410} left={<LeftColumn ov={data.ov} plants={view.plants} pumps={view.pumps} sel={sel} onPick={onSelect} />} />
     <div className="drh-topbar">
       <div className="drh-float">
         <div className="row">
