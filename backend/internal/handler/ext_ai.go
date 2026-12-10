@@ -1302,13 +1302,21 @@ func (h *H) aiPredict(c *gin.Context) {
 	basis = append(basis, fmt.Sprintf("回测：近 72 小时 MAPE %.1f%%，准确率 %.1f%%", f.MAPE*100, f.Accuracy*100))
 	switch target {
 	case "inflow":
-		capM3 := p.Capacity * 10000
-		load := 0.0
-		if capM3 > 0 {
-			load = sum / capM3
+		capH := mdHourlyCap(p.Capacity)
+		n := float64(len(f.Points))
+		avgH := 0.0
+		if n > 0 {
+			avgH = sum / n
 		}
-		conclusion = fmt.Sprintf("预计未来24小时%s进水 %s m³，负荷率 %.0f%%；小时峰值 %s m³/h 出现在 %s，谷值 %s m³/h",
-			p.ShortName, ai.FmtNum(sum), load*100, ai.FmtNum(peak), peakT, ai.FmtNum(low))
+		load, peakLoad := 0.0, 0.0
+		if capH > 0 {
+			load = avgH / capH
+			peakLoad = peak / capH
+		}
+		conclusion = fmt.Sprintf("预计未来24小时%s进水 %s m³，负荷率 %.0f%%；小时峰值 %s m³/h 出现在 %s（峰值负荷 %.0f%%），谷值 %s m³/h",
+			p.ShortName, ai.FmtNum(sum), load*100, ai.FmtNum(peak), peakT, peakLoad*100, ai.FmtNum(low))
+		basis = append(basis, fmt.Sprintf("%s。设计规模 %.1f 万m³/d 折合 %.0f m³/h，24h 平均负荷 %.0f%%，小时峰值负荷 %.0f%%",
+			mdLoadBasis, p.Capacity, capH, load*100, peakLoad*100))
 		switch {
 		case load >= 0.95:
 			advice = append(advice, "预计接近满负荷：峰前 2 小时降低进水泵房前池液位，并通过一体化调度让上游中途泵站降频错峰", "调蓄池预留容积，准备削峰")
@@ -1361,14 +1369,31 @@ func (h *H) aiPredict(c *gin.Context) {
 	}
 	var m model.AIModel
 	h.DB.Where("name = ?", meta.Model).First(&m)
-	resp.OK(c, gin.H{
+	out := gin.H{
 		"plant":   gin.H{"id": p.ID, "name": p.ShortName, "capacity": p.Capacity},
 		"target":  gin.H{"code": target, "name": meta.Name, "metric": mi.Name, "unit": mi.Unit, "limit": limit},
 		"history": series, "forecast": fc, "backtest": bt, "mape": f.MAPE, "accuracy": f.Accuracy, "coef": f.Coef, "method": f.Method, "window": f.Window,
 		"model":      gin.H{"code": m.Code, "name": meta.Model, "status": m.Status},
 		"conclusion": conclusion, "basis": basis, "advice": advice, "confidence": f.Accuracy,
 		"sum": math.Round(sum*10) / 10, "peak": peak, "peakAt": peakT, "engine": h.AI.DisplayName(),
-	})
+	}
+	if target == "inflow" {
+		capH := mdHourlyCap(p.Capacity)
+		n := float64(len(f.Points))
+		avgH, load, peakLoad := 0.0, 0.0, 0.0
+		if n > 0 {
+			avgH = sum / n
+		}
+		if capH > 0 {
+			load = avgH / capH
+			peakLoad = peak / capH
+		}
+		out["hourlyCap"] = math.Round(capH*10) / 10
+		out["loadRate"] = math.Round(load*1000) / 10
+		out["peakLoadRate"] = math.Round(peakLoad*1000) / 10
+		out["loadBasis"] = mdLoadBasis
+	}
+	resp.OK(c, out)
 }
 
 // aiPredictAccuracy 当前视角各厂三类预测的回测准确率

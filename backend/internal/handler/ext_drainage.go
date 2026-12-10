@@ -460,6 +460,7 @@ func (DrDispatchOrder) TableName() string { return "dr_dispatch_orders" }
 
 // drMigrate 建表并在空表时生成演示数据（易涝点、积水时序、应急资源、少量历史调度指令）
 func drMigrate(h *H) {
+	mdMigrate(h)
 	if err := h.DB.AutoMigrate(&DrWaterlogPoint{}, &DrWaterlogReading{}, &DrFloodResource{}, &DrFloodLaunch{}, &DrDispatchOrder{},
 		&DrRiverSection{}, &DrRiverReading{}, &DrRuralSample{}, &DrRuralFault{}); err != nil {
 		log.Printf("[drainage] automigrate: %v", err)

@@ -665,11 +665,14 @@ func (h *H) w2Suggest(c *gin.Context) {
 		}
 		loops = append(loops, item)
 	}
-	// 工况识别：负荷率 + 进水冲击
-	loadRate := 0.0
-	if pl.Capacity > 0 {
-		loadRate = q24 / (pl.Capacity * 10000) * 100
+	// 工况识别：负荷率 + 进水冲击。进水点是小时水量（m³/h），设计规模是万 m³/d，先折成小时能力再比。
+	nHours := float64(len(keys))
+	avgH := 0.0
+	if nHours > 0 {
+		avgH = q24 / nHours
 	}
+	loadRate := mdLoadPct(avgH, pl.Capacity)
+	hourlyCap := mdHourlyCap(pl.Capacity)
 	regime := "正常工况"
 	switch {
 	case vnow["nh3_in"] > 40:
@@ -680,6 +683,7 @@ func (h *H) w2Suggest(c *gin.Context) {
 		regime = "低负荷工况"
 	}
 	resp.OK(c, gin.H{"plant": pl, "loops": loops, "regime": regime, "loadRate": round(loadRate, 1), "inflow24h": round(q24, 0), "power24h": round(pow24, 0),
+		"hourlyCap": round(hourlyCap, 1), "loadBasis": mdLoadBasis,
 		"nh3In": round(vnow["nh3_in"], 2), "codIn": round(vnow["cod_in"], 1), "models": ms,
 		"note": "演示环境：采纳建议仅记录控制日志，不向 PLC 下发"})
 }
@@ -744,12 +748,19 @@ func (h *H) w2ControlLogs(c *gin.Context) {
 
 // ---------------------------------------------------------------- 安全应急
 
-var w2GasLimit = map[string][3]any{ // 名称、预警、报警
+var w2GasLimit = map[string][3]any{ // 名称、预警、报警。数值是探测器常用值，不是职业接触限值。
 	"h2s": {"H₂S", 5.0, 10.0},
 	"ch4": {"CH₄", 10.0, 25.0},
 	"nh3": {"NH₃", 15.0, 25.0},
 }
 var w2GasUnit = map[string]string{"h2s": "ppm", "ch4": "%LEL", "nh3": "ppm"}
+
+// w2GasSource 单位与来源。职业接触限值（GBZ 2.1）单位是 mg/m³，不能把 ppm 报警值当成法定限值。
+var w2GasSource = map[string]string{
+	"h2s": "单位 ppm。探测器常用预警 5、报警 10。职业接触限值单位是 mg/m³（GBZ 2.1），正式阈值以有限空间作业规程和厂内定值为准。",
+	"ch4": "单位 %LEL。探测器常用预警 10、报警 25。正式阈值以有限空间作业规程和厂内定值为准。",
+	"nh3": "单位 ppm。探测器常用预警 15、报警 25。职业接触限值单位是 mg/m³，正式阈值以有限空间作业规程和厂内定值为准。",
+}
 
 func w2GasLevel(g string, v float64) string {
 	l := w2GasLimit[g]
@@ -825,7 +836,7 @@ func (h *H) w2Safety(c *gin.Context) {
 				worst = lv
 			}
 			l := w2GasLimit[g]
-			gs = append(gs, gin.H{"gas": g, "name": l[0], "unit": w2GasUnit[g], "value": r.Value, "max24h": mm[fmt.Sprintf("%d-%s", d.ID, g)], "warn": l[1], "alarm": l[2], "level": lv, "ts": r.TS})
+			gs = append(gs, gin.H{"gas": g, "name": l[0], "unit": w2GasUnit[g], "value": r.Value, "max24h": mm[fmt.Sprintf("%d-%s", d.ID, g)], "warn": l[1], "alarm": l[2], "level": lv, "ts": r.TS, "source": w2GasSource[g]})
 		}
 		if d.Status == "fault" || d.Status == "maintain" || len(gs) == 0 {
 			worst = "offline"
@@ -884,7 +895,7 @@ func (h *H) w2Safety(c *gin.Context) {
 		"stats": gin.H{"hazardTotal": len(hazards), "hazardOpen": hz["待整改"] + hz["整改中"], "hazardOverdue": overdue, "hazardRate": round(rate, 1), "hazardByStatus": hz,
 			"permitActive": pm["作业中"], "permitPending": pm["待审批"], "permit30d": pm["已关闭"] + pm["作业中"], "planCount": len(plans), "drillDone": drillDone, "drillPlan": drillPlan,
 			"safetyAlarmOpen": videoOpen, "safetyStaff": staffSafe},
-		"gasLimits": w2GasLimit, "gasUnits": w2GasUnit,
+		"gasLimits": w2GasLimit, "gasUnits": w2GasUnit, "gasSources": w2GasSource,
 	})
 }
 
@@ -905,7 +916,7 @@ func (h *H) w2GasSeries(c *gin.Context) {
 	for _, r := range rs {
 		out[r.Gas] = append(out[r.Gas], [2]any{r.TS.In(loc).Format("01-02 15:04"), r.Value})
 	}
-	resp.OK(c, gin.H{"device": d, "series": out, "limits": w2GasLimit, "units": w2GasUnit})
+	resp.OK(c, gin.H{"device": d, "series": out, "limits": w2GasLimit, "units": w2GasUnit, "sources": w2GasSource})
 }
 
 var w2HazardFlow = map[string][]string{"待整改": {"整改中"}, "整改中": {"已整改"}, "已整改": {"已验收", "整改中"}}

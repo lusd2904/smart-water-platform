@@ -75,8 +75,9 @@ func (h *H) wwtpUnitStats(c *gin.Context) {
 
 var complianceCodes = []string{"cod_out", "nh3_out", "tn_out", "tp_out"}
 
-// wwtpCompliance 出水四项合规分析：达标率、超限/预警时段、限值占比热力（厂×日）
-// 预警线 = 限值 × warn（默认 0.8）
+// wwtpCompliance 出水四项合规分析。
+// 达标率 = 未超标日 / 应测日：日均值对照该厂 wwtp_permit_limits.daily_limit（没有许可证行时回退指标语义层限值）。
+// 小时超限、预警时段仍按日均限值统计，瞬时超标次数另记 instantOver。预警线 = 日均限值 × warn（默认 0.8）。
 func (h *H) wwtpCompliance(c *gin.Context) {
 	sc := mw.Get(c)
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))
@@ -113,21 +114,29 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 	names := h.plantNames(ids)
 
 	type item struct {
-		Code  string  `json:"code"`
-		Name  string  `json:"name"`
-		Limit float64 `json:"limit"`
-		Total int     `json:"total"`
-		Over  int     `json:"over"`
-		Near  int     `json:"near"`
-		Max   float64 `json:"max"`
-		Avg   float64 `json:"avg"`
-		Rate  float64 `json:"rate"` // 达标率 %
+		Code         string  `json:"code"`
+		Name         string  `json:"name"`
+		Limit        float64 `json:"limit"`        // 日均限值，与 dailyLimit 相同，供原热力与表格继续使用
+		DailyLimit   float64 `json:"dailyLimit"`   // 许可证日均限值
+		InstantLimit float64 `json:"instantLimit"` // 许可证瞬时限值，0 表示未配置
+		Total        int     `json:"total"`
+		Over         int     `json:"over"`
+		Near         int     `json:"near"`
+		Max          float64 `json:"max"`
+		Avg          float64 `json:"avg"`
+		Rate         float64 `json:"rate"` // 达标率 %：未超标日 / 应测日
+		MeasuredDays int     `json:"measuredDays"`
+		PassDays     int     `json:"passDays"`
+		InstantOver  int     `json:"instantOver"` // 小时值超过瞬时限值的次数
 	}
 	type plantRow struct {
-		PlantID uint             `json:"plantId"`
-		Name    string           `json:"name"`
-		Items   map[string]*item `json:"items"`
-		Rate    float64          `json:"rate"` // 四项综合达标率
+		PlantID      uint             `json:"plantId"`
+		Name         string           `json:"name"`
+		Items        map[string]*item `json:"items"`
+		Rate         float64          `json:"rate"` // 四项综合：未超标日 / 应测日
+		MeasuredDays int              `json:"measuredDays"`
+		PassDays     int              `json:"passDays"`
+		InstantOver  int              `json:"instantOver"`
 	}
 	type period struct {
 		PlantID   uint    `json:"plantId"`
@@ -144,6 +153,19 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 	plants := map[uint]*plantRow{}
 	heat := map[uint]map[string]map[string]float64{} // plant → code → day → max ratio
 	hourDist := map[string][]int{}                   // code → 24 小时预警/超限次数
+	type dayAcc struct{ sum float64; n int }
+	dayStat := map[uint]map[string]map[string]*dayAcc{} // plant → code → day → 日累计
+	var permits []WwtpPermitLimit
+	if len(ids) > 0 {
+		h.DB.Where("plant_id IN ?", ids).Find(&permits)
+	}
+	permitBy := map[uint]map[string]WwtpPermitLimit{}
+	for _, row := range permits {
+		if permitBy[row.PlantID] == nil {
+			permitBy[row.PlantID] = map[string]WwtpPermitLimit{}
+		}
+		permitBy[row.PlantID][row.Factor] = row
+	}
 	for _, cd := range complianceCodes {
 		hourDist[cd] = make([]int, 24)
 	}
@@ -157,7 +179,8 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 	}
 	var lastTS time.Time
 	for _, p := range pts {
-		lim := limit[p.Code]
+		dailyLim, instantLim := mdPermitDailyInstant(permitBy, p.PlantID, p.Code, limit[p.Code])
+		lim := dailyLim
 		if lim <= 0 {
 			continue
 		}
@@ -166,12 +189,14 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 			pr = &plantRow{PlantID: p.PlantID, Name: names[p.PlantID], Items: map[string]*item{}}
 			plants[p.PlantID] = pr
 			heat[p.PlantID] = map[string]map[string]float64{}
+			dayStat[p.PlantID] = map[string]map[string]*dayAcc{}
 		}
 		it := pr.Items[p.Code]
 		if it == nil {
-			it = &item{Code: p.Code, Name: name[p.Code], Limit: lim}
+			it = &item{Code: p.Code, Name: name[p.Code], Limit: lim, DailyLimit: dailyLim, InstantLimit: instantLim}
 			pr.Items[p.Code] = it
 			heat[p.PlantID][p.Code] = map[string]float64{}
+			dayStat[p.PlantID][p.Code] = map[string]*dayAcc{}
 		}
 		it.Total++
 		it.Avg += p.Value
@@ -180,6 +205,16 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 		}
 		ratio := p.Value / lim
 		day := p.TS.Local().Format("01-02")
+		acc := dayStat[p.PlantID][p.Code][day]
+		if acc == nil {
+			acc = &dayAcc{}
+			dayStat[p.PlantID][p.Code][day] = acc
+		}
+		acc.sum += p.Value
+		acc.n++
+		if instantLim > 0 && p.Value > instantLim {
+			it.InstantOver++
+		}
 		if ratio > heat[p.PlantID][p.Code][day] {
 			heat[p.PlantID][p.Code][day] = math.Round(ratio*1000) / 1000
 		}
@@ -216,18 +251,35 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 
 	var rows []*plantRow
 	sum := map[string]*item{}
+	instantTotal := 0
 	for _, pr := range plants {
-		tot, ok := 0, 0
-		for _, it := range pr.Items {
+		plantDay := map[string]bool{} // 日 → 该日已测因子是否全部未超日均限值
+		for code, it := range pr.Items {
 			if it.Total > 0 {
 				it.Avg = math.Round(it.Avg/float64(it.Total)*1000) / 1000
-				it.Rate = math.Round(float64(it.Total-it.Over)/float64(it.Total)*10000) / 100
 			}
-			tot += it.Total
-			ok += it.Total - it.Over
+			measured, passN := 0, 0
+			for day, acc := range dayStat[pr.PlantID][code] {
+				if acc.n == 0 {
+					continue
+				}
+				measured++
+				okDay := acc.sum/float64(acc.n) <= it.DailyLimit
+				if okDay {
+					passN++
+				}
+				if prev, seen := plantDay[day]; seen {
+					plantDay[day] = prev && okDay
+				} else {
+					plantDay[day] = okDay
+				}
+			}
+			it.MeasuredDays, it.PassDays = measured, passN
+			it.Rate = mdDayRate(passN, measured)
+			pr.InstantOver += it.InstantOver
 			s := sum[it.Code]
 			if s == nil {
-				s = &item{Code: it.Code, Name: it.Name, Limit: it.Limit}
+				s = &item{Code: it.Code, Name: it.Name, Limit: it.Limit, DailyLimit: it.DailyLimit, InstantLimit: it.InstantLimit}
 				sum[it.Code] = s
 			}
 			s.Total += it.Total
@@ -235,10 +287,18 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 			s.Near += it.Near
 			s.Avg += it.Avg * float64(it.Total)
 			s.Max = math.Max(s.Max, it.Max)
+			s.MeasuredDays += measured
+			s.PassDays += passN
+			s.InstantOver += it.InstantOver
 		}
-		if tot > 0 {
-			pr.Rate = math.Round(float64(ok)/float64(tot)*10000) / 100
+		for _, okDay := range plantDay {
+			pr.MeasuredDays++
+			if okDay {
+				pr.PassDays++
+			}
 		}
+		pr.Rate = mdDayRate(pr.PassDays, pr.MeasuredDays)
+		instantTotal += pr.InstantOver
 		rows = append(rows, pr)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].PlantID < rows[j].PlantID })
@@ -247,8 +307,8 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 		if s := sum[cd]; s != nil {
 			if s.Total > 0 {
 				s.Avg = math.Round(s.Avg/float64(s.Total)*1000) / 1000
-				s.Rate = math.Round(float64(s.Total-s.Over)/float64(s.Total)*10000) / 100
 			}
+			s.Rate = mdDayRate(s.PassDays, s.MeasuredDays)
 			summary = append(summary, s)
 		}
 	}
@@ -261,7 +321,8 @@ func (h *H) wwtpCompliance(c *gin.Context) {
 	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
 		dayList = append(dayList, d.Local().Format("01-02"))
 	}
-	resp.OK(c, gin.H{"days": dayList, "warn": warn, "summary": summary, "plants": rows, "heat": heat, "periods": periods, "periodsTotal": periodsTotal, "hourDist": hourDist})
+	resp.OK(c, gin.H{"days": dayList, "warn": warn, "summary": summary, "plants": rows, "heat": heat, "periods": periods, "periodsTotal": periodsTotal, "hourDist": hourDist,
+		"rateBasis": mdRateBasis, "instantOver": instantTotal})
 }
 
 // wwtpAlarms 按分类过滤的预警列表（数据权限内）

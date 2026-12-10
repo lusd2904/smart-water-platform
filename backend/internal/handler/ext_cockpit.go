@@ -948,7 +948,13 @@ func (h *H) ckSafety(c *gin.Context) {
 	for i := range alarms {
 		alarms[i].PlantName = names[alarms[i].PlantID]
 	}
-	resp.OK(c, gin.H{"hazards": hz, "permits": pm, "chemicals": ch, "gas": gout, "alarms": alarms})
+	resp.OK(c, gin.H{"hazards": hz, "permits": pm, "chemicals": ch, "gas": gout, "alarms": alarms,
+		"gasNote": gin.H{
+			"h2s":    gin.H{"unit": "ppm", "warn": 5, "alarm": 10, "source": w2GasSource["h2s"]},
+			"ch4":    gin.H{"unit": "%LEL", "warn": 10, "alarm": 25, "source": w2GasSource["ch4"]},
+			"nh3":    gin.H{"unit": "ppm", "warn": 15, "alarm": 25, "source": w2GasSource["nh3"]},
+			"remark": "监测点 limit 沿用台账报警值。下表为探测器常用阈值，职业接触限值单位是 mg/m³，正式值以有限空间作业规程和厂内定值为准。",
+		}})
 }
 
 var hazardFlow = map[string]string{"待整改": "整改中", "整改中": "待验收", "待验收": "已闭环"}

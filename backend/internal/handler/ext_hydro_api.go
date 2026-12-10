@@ -132,14 +132,18 @@ func (h *H) hydRainOverview(c *gin.Context) {
 	var grp hydGroup
 	list := []gin.H{}
 	cls := map[string]int{}
+	cls12 := map[string]int{}
 	raining, sum24, sumF, max24, maxF := 0, 0.0, 0.0, 0.0, 0.0
 	maxName := ""
 	alarms := []gin.H{}
 	for _, s := range sts {
 		h1 := hydRainAt(s, now)
+		h12 := hydPast(s, now, 12)
 		h24, h72, f24 := hydPast(s, now, 24), hydPast(s, now, 72), hydFuture(s, now, 24)
-		cl := hydRainClass(h24)
+		cl := hydRainClass24(h24)
+		cl12 := hydRainClass12(h12)
 		cls[cl]++
+		cls12[cl12]++
 		if h1 > 0 {
 			raining++
 		}
@@ -154,7 +158,9 @@ func (h *H) hydRainOverview(c *gin.Context) {
 		grp.add(u, "h24", h24)
 		grp.add(u, "f24", f24)
 		list = append(list, gin.H{"id": s.ID, "code": s.Code, "name": s.Name, "kind": s.Kind, "unit": u, "lng": s.Lng, "lat": s.Lat,
-			"h1": h1, "h24": h24, "h72": h72, "f24": f24, "class": cl})
+			"h1": h1, "h12": h12, "h24": h24, "h72": h72, "f24": f24,
+			"class": cl, "class12": cl12, "class24": cl,
+			"color": hydRainColorOf(cl), "color12": hydRainColorOf(cl12), "color24": hydRainColorOf(cl)})
 		switch {
 		case h24 >= 50:
 			alarms = append(alarms, gin.H{"level": "red", "v": h24, "text": fmt.Sprintf("%s 24h 降雨 %.1f mm（%s）", s.Name, h24, cl)})
@@ -188,8 +194,10 @@ func (h *H) hydRainOverview(c *gin.Context) {
 		trend = append(trend, gin.H{"ts": t.UnixMilli(), "rain": supR(v, 2), "cum": supR(cum, 1), "fc": i > 0})
 	}
 	classes := []gin.H{}
+	classes12 := []gin.H{}
 	for _, k := range hydRainClasses {
-		classes = append(classes, gin.H{"k": k, "n": cls[k]})
+		classes = append(classes, gin.H{"k": k, "n": cls[k], "color": hydRainColorOf(k)})
+		classes12 = append(classes12, gin.H{"k": k, "n": cls12[k], "color": hydRainColorOf(k)})
 	}
 	avg24, avgF := 0.0, 0.0
 	if len(sts) > 0 {
@@ -198,7 +206,8 @@ func (h *H) hydRainOverview(c *gin.Context) {
 	resp.OK(c, gin.H{
 		"kpi": gin.H{"stations": len(sts), "raining": raining, "avg24": supR(avg24, 1), "max24": max24, "maxName": maxName,
 			"avgF24": supR(avgF, 1), "maxF24": supR(maxF, 1), "alarms": len(alarms)},
-		"stations": list, "classes": classes, "trend": trend, "alarms": alarms, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
+		"stations": list, "classes": classes, "classes12": classes12, "trend": trend, "alarms": alarms, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
+		"rainStandard": hydRainStandard, "rainColors": hydRainColor,
 	})
 }
 
@@ -617,10 +626,12 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 	// 雨情：实况 24h / 预报 24h
 	var sts []HydStation
 	h.DB.Scopes(in).Order("id").Find(&sts)
-	h24Max, f24Max, f24Sum := 0.0, 0.0, 0.0
+	h24Max, h12Max, f24Max, f24Sum := 0.0, 0.0, 0.0, 0.0
 	for _, s := range sts {
 		a, b := hydPast(s, now, 24), hydFuture(s, now, 24)
+		h12 := hydPast(s, now, 12)
 		h24Max = math.Max(h24Max, a)
+		h12Max = math.Max(h12Max, h12)
 		f24Max = math.Max(f24Max, b)
 		f24Sum += b
 		u := child(s.OrgPath)
@@ -684,10 +695,12 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 		pumpFlow += flow
 	}
 	sug := hydSuggest(f24Max, h24Max, overLimit, overWarn, overGuard)
+	cl12, cl24, clf := hydRainClass12(h12Max), hydRainClass24(h24Max), hydRainClass24(f24Max)
 	reasons := []string{
 		fmt.Sprintf("未来 24h 最大预报雨量 %.1f mm（%s），近 24h 最大实况 %.1f mm", f24Max, hydRainClass(f24Max), h24Max),
 		fmt.Sprintf("水库超汛限 %d 座，堤防超警戒 %d 段、超保证 %d 段", overLimit, overWarn, overGuard),
 		fmt.Sprintf("闸站泵站运行 %d/%d 座，抽排流量 %.1f m³/s", pumpOn, len(gs), pumpFlow),
+		fmt.Sprintf("近 12h 最大实况 %.1f mm（%s）。着色按 %s，12 h 与 24 h 两套等级", h12Max, cl12, hydRainStandard),
 	}
 	sugName := "不启动"
 	if sug > 0 {
@@ -785,8 +798,12 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 		f24Avg = f24Sum / float64(len(sts))
 	}
 	resp.OK(c, gin.H{
-		"kpi": gin.H{"curLv": curLv, "curName": curName, "lower": lower, "f24Max": supR(f24Max, 1), "f24Avg": supR(f24Avg, 1), "h24Max": supR(h24Max, 1),
+		"kpi": gin.H{"curLv": curLv, "curName": curName, "lower": lower, "f24Max": supR(f24Max, 1), "f24Avg": supR(f24Avg, 1), "h24Max": supR(h24Max, 1), "h12Max": supR(h12Max, 1),
 			"overLimit": overLimit, "overWarn": overWarn, "overGuard": overGuard, "pumpOn": pumpOn, "gates": len(gs), "pumpFlow": supR(pumpFlow, 1)},
+		"rainClass": gin.H{"standard": hydRainStandard,
+			"h12": gin.H{"mm": supR(h12Max, 1), "class": cl12, "color": hydRainColorOf(cl12)},
+			"h24": gin.H{"mm": supR(h24Max, 1), "class": cl24, "color": hydRainColorOf(cl24)},
+			"f24": gin.H{"mm": supR(f24Max, 1), "class": clf, "color": hydRainColorOf(clf)}},
 		"suggest":   gin.H{"level": sug, "name": sugName, "reasons": reasons, "action": hydLvAction[sug]},
 		"responses": list, "logs": logOut, "hot": hot, "resources": res, "sites": sites, "trend": trend,
 		"byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
