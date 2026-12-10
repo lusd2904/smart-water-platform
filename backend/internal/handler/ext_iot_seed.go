@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -280,8 +281,11 @@ func iotPickIndex(n, want int, exclude []bool) []int {
 
 func iotLegacyPoint(code string) bool { return !strings.HasPrefix(code, "IOT") }
 
+// iotSecret 为设备生成随机密钥，只返回 SHA-256；明文不落库、不打印，一机一密由运维经环境注入下发。
 func iotSecret(code string) string {
-	sum := sha256.Sum256([]byte("iot-demo-v1:" + code))
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	sum := sha256.Sum256(append(b[:], code...))
 	return hex.EncodeToString(sum[:])
 }
 

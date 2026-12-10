@@ -1,7 +1,7 @@
 package handler
 
 // 订阅 sw/v1/+/+/+/telemetry，QoS 1，断线自动重连。
-// 地址 SW_IOT_MQTT_URL，账号 SW_IOT_MQTT_USER / SW_IOT_MQTT_PASS。代码里不写默认口令，日志不打印地址里的账号。
+// 地址 SW_IOT_MQTT_URL，账号 SW_IOT_MQTT_USER / SW_IOT_MQTT_PASSWORD（与 docker-compose 一致）。代码里不写默认口令，日志不打印地址里的账号。
 //
 // 入库五步：校验设备（iot_code 存在，且厂站编码、产品与主题一致）→ 按 iot_bind 写读数 →
 // 按 ext_iot_quality.go 写 q → 更新 last_seen、online、影子 reported、小时统计 →
@@ -161,7 +161,10 @@ func iotRun(h *H) {
 		return
 	}
 	user := os.Getenv("SW_IOT_MQTT_USER")
-	pass := os.Getenv("SW_IOT_MQTT_PASS")
+	pass := os.Getenv("SW_IOT_MQTT_PASSWORD")
+	if pass == "" {
+		pass = os.Getenv("SW_IOT_MQTT_PASS") // 兼容早期变量名
+	}
 	g := newIotIngest(h.DB)
 	if err := g.reload(); err != nil {
 		log.Printf("[iot] 装载绑定失败: %v", err)
@@ -297,7 +300,7 @@ func (g *iotIngest) handle(msg iotMsg) {
 			val = *ptr
 		}
 		rule := list[0].Rule
-		q := iotJudgeQ(g.qst, iotQKey(code, prop), rule, present, val, msgFault, tel.Maint)
+		q := iotJudgeQ(g.qst, iotQKey(code, prop), rule, present, val, msgFault || tel.PtFault[prop], tel.Maint || tel.PtMaint[prop])
 		key := fmt.Sprintf("%s\x00%s\x00%d", code, prop, tel.TS)
 		if !present {
 			if g.dupMem(key, hour) {

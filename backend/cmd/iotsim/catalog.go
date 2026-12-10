@@ -396,11 +396,11 @@ func DefaultCatalog() []ProductSpec {
 			Key: "device_selfcheck", Name: "电池终端自检公共属性组", Protocol: "mqtt", Category: "common",
 			BatteryPowered: true, DefaultSampleSec: 300, DefaultDeviceCount: 8,
 			Properties: []PropertySpec{
-				p("device_selfcheck", "battery_v", "电池电压", "V", 2.5, 4.2, 300, "selfcheck"),
-				p("device_selfcheck", "tilt_deg", "安装倾角", "°", 0, 90, 300, "selfcheck"),
-				p("device_selfcheck", "water_ingress", "壳体进水告警", "0/1", 0, 1, 300, "selfcheck"),
-				p("device_selfcheck", "shell_temp", "壳内温度", "℃", -20, 70, 300, "selfcheck"),
-				p("device_selfcheck", "shell_humidity", "壳内湿度", "%RH", 0, 100, 300, "selfcheck"),
+				p("device_selfcheck", "batt_v", "电池电压", "V", 3, 4.3, 300, "selfcheck"),
+				p("device_selfcheck", "tilt", "安装倾角", "°", 0, 30, 300, "selfcheck"),
+				p("device_selfcheck", "water_in", "壳体进水告警", "0/1", 0, 1, 300, "selfcheck"),
+				p("device_selfcheck", "case_temp", "壳内温度", "℃", -20, 70, 300, "selfcheck"),
+				p("device_selfcheck", "case_hum", "壳内湿度", "%", 0, 95, 300, "selfcheck"),
 			},
 		},
 		{
@@ -543,7 +543,7 @@ func BuildFallbackSnapshot(plants []PlantInfo, scale float64, maxDevices int, rn
 					IOTCode:        fmt.Sprintf("%s-%s-%03d", prod.Key, pl.Code, idx+1),
 					ProductKey:     prod.Key,
 					PlantID:        pl.ID,
-					PlantCode:      pl.Code,
+					PlantCode:      fmt.Sprintf("P%02d", pl.ID), // 与后端 iotPlantCode 一致
 					PlantProcess:   pl.Process,
 					PlantCapacity:  pl.Capacity,
 					TargetType:     "plant",
@@ -576,7 +576,7 @@ func BuildFallbackSnapshot(plants []PlantInfo, scale float64, maxDevices int, rn
 				IOTCode:        fmt.Sprintf("%s-%04d", prod.Key, i+1),
 				ProductKey:     prod.Key,
 				PlantID:        pl.ID,
-				PlantCode:      pl.Code,
+				PlantCode:      fmt.Sprintf("P%02d", pl.ID), // 与后端 iotPlantCode 一致
 				PlantProcess:   pl.Process,
 				PlantCapacity:  pl.Capacity,
 				TargetType:     targetType,

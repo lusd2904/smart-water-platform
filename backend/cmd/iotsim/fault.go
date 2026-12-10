@@ -295,9 +295,9 @@ func injectFaultPoints(st *deviceFaultState, pts []TelemetryPoint, props map[str
 		for i := range pts {
 			pts[i].Flag = "F"
 			switch pts[i].Code {
-			case "battery_v":
+			case "batt_v":
 				pts[i].Value = 2.85
-			case "water_ingress":
+			case "water_in":
 				pts[i].Value = 1
 			}
 		}

@@ -110,7 +110,7 @@ func TestCatalogCoverage(t *testing.T) {
 		"hydro_gate":       {"gate_open", "discharge_flow"},
 		"hydro_levee":      {"water_level", "seepage_pressure", "displacement", "uplift_pressure"},
 		"video_status":     {"channel_online", "heartbeat"},
-		"device_selfcheck": {"battery_v", "tilt_deg", "water_ingress", "shell_temp", "shell_humidity"},
+		"device_selfcheck": {"batt_v", "tilt", "water_in", "case_temp", "case_hum"},
 		"wq_chem":          {"cod", "nh3", "tn", "tp", "drift_pct", "maint_flag"},
 		"wq_electrode":     {"ph", "do", "conductivity", "turbidity", "orp", "drift_pct", "maint_flag"},
 		"device_vib":       {"vib_drive_x", "vib_drive_y", "temp_bearing_de", "temp_winding", "current"},
@@ -136,7 +136,7 @@ func TestCatalogCoverage(t *testing.T) {
 		}
 		// 电池供电终端必须合入 device_selfcheck 公共属性组（X15）
 		if IsBatteryProduct(prodKey) && prodKey != "device_selfcheck" {
-			for _, scCode := range []string{"battery_v", "tilt_deg", "water_ingress", "shell_temp", "shell_humidity"} {
+			for _, scCode := range []string{"batt_v", "tilt", "water_in", "case_temp", "case_hum"} {
 				if _, exists := codeSet[scCode]; !exists {
 					t.Fatalf("battery product %s missing merged selfcheck property %s", prodKey, scCode)
 				}
@@ -258,8 +258,8 @@ func TestOfflineBackfillAndFaultInjection(t *testing.T) {
 	dev := SimDevice{IOTCode: "manhole_level-0001", ProductKey: "manhole_level", PlantCode: "P-PJ", BatteryPowered: true}
 	props := []PropertySpec{
 		{ProductKey: "manhole_level", Code: "level", RangeLo: 0, RangeHi: 5, SampleSec: 60, Kind: "level"},
-		{ProductKey: "manhole_level", Code: "battery_v", RangeLo: 2.5, RangeHi: 4.2, SampleSec: 300, Kind: "selfcheck"},
-		{ProductKey: "manhole_level", Code: "water_ingress", RangeLo: 0, RangeHi: 1, SampleSec: 300, Kind: "selfcheck"},
+		{ProductKey: "manhole_level", Code: "batt_v", RangeLo: 2.5, RangeHi: 4.2, SampleSec: 300, Kind: "selfcheck"},
+		{ProductKey: "manhole_level", Code: "water_in", RangeLo: 0, RangeHi: 1, SampleSec: 300, Kind: "selfcheck"},
 	}
 
 	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, cstZone)
@@ -320,8 +320,8 @@ func TestOfflineBackfillAndFaultInjection(t *testing.T) {
 	fm.ForceFault(dev.IOTCode, FaultDevice, 5*time.Minute, tRecover)
 	d1, _ := fm.Apply(dev, props, []TelemetryPoint{
 		{Code: "level", Value: 1.6},
-		{Code: "battery_v", Value: 3.7},
-		{Code: "water_ingress", Value: 0},
+		{Code: "batt_v", Value: 3.7},
+		{Code: "water_in", Value: 0},
 	}, tRecover.Add(5*time.Second), 8, 1.0)
 	if d1[0].Points[1].Flag != "F" || d1[0].Points[1].Value >= 3.0 || d1[0].Points[2].Value != 1 {
 		t.Fatalf("expected device fault selfcheck anomaly, got %+v", d1[0].Points)
@@ -360,7 +360,7 @@ func TestLoaderFromDBAndFallback(t *testing.T) {
 		`INSERT INTO plants VALUES (1, 1, '定制厂', 'MBR', 15);`,
 		`INSERT INTO outfalls VALUES (10, 'rain');`,
 		`INSERT INTO iot_product VALUES (1, 'custom_sensor', '扩展传感器', 'mqtt', 'drainage'), (2, 'manhole_level', '井液位', 'mqtt', 'drainage'), (3, 'outfall_monitor', '排口监测', 'mqtt', 'drainage'), (4, 'device_selfcheck', '终端自检', 'mqtt', 'common');`,
-		`INSERT INTO iot_property VALUES (1, 'custom_sensor', 'custom_val', '自定义测点', 'mg/L', 5, 25, 30, 'quality'), (2, 'manhole_level', 'level', '液位', 'm', 0, 5, 60, 'level'), (3, 'outfall_monitor', 'flow', '流量', 'm3/h', 0, 5000, 60, 'flow'), (4, 'device_selfcheck', 'battery_v', '电压', 'V', 2.5, 4.2, 300, 'selfcheck');`,
+		`INSERT INTO iot_property VALUES (1, 'custom_sensor', 'custom_val', '自定义测点', 'mg/L', 5, 25, 30, 'quality'), (2, 'manhole_level', 'level', '液位', 'm', 0, 5, 60, 'level'), (3, 'outfall_monitor', 'flow', '流量', 'm3/h', 0, 5000, 60, 'flow'), (4, 'device_selfcheck', 'batt_v', '电压', 'V', 2.5, 4.2, 300, 'selfcheck');`,
 		`INSERT INTO iot_device VALUES (1, 'CS-001', 'custom_sensor', 1, 'manhole', 1, 120.6, 31.3), (2, 'MH-001', 'manhole_level', 1, 'manhole', 2, 120.61, 31.31), (3, 'OF-RAIN-01', 'outfall_monitor', 1, 'outfall', 10, 120.62, 31.32);`,
 		`INSERT INTO iot_adapter VALUES (1, 'gw-db-mqtt', 'mqtt', 0, 3, 60, 'online');`,
 	}
@@ -377,14 +377,14 @@ func TestLoaderFromDBAndFallback(t *testing.T) {
 	if snapDB.Source != "db" || len(snapDB.Devices) != 3 {
 		t.Fatalf("expected db source with 3 devices, got source=%s devices=%d", snapDB.Source, len(snapDB.Devices))
 	}
-	if snapDB.Devices[0].PlantCode != "P-CUSTOM" {
-		t.Fatalf("expected plantCode=P-CUSTOM, got %s", snapDB.Devices[0].PlantCode)
+	if snapDB.Devices[0].PlantCode != "P01" {
+		t.Fatalf("expected plantCode=P01 (P%%02d of plant_id), got %s", snapDB.Devices[0].PlantCode)
 	}
 	if snapDB.Devices[2].Meta["outfall_kind"] != "rain" {
 		t.Fatalf("expected outfall_monitor target_id=10 resolved as rain outfall, got %+v", snapDB.Devices[2].Meta)
 	}
 	if len(snapDB.PropsByProduct["manhole_level"]) != 2 {
-		t.Fatalf("expected battery_v merged into manhole_level, got %+v", snapDB.PropsByProduct["manhole_level"])
+		t.Fatalf("expected batt_v merged into manhole_level, got %+v", snapDB.PropsByProduct["manhole_level"])
 	}
 	if len(snapDB.Adapters) != 1 || snapDB.Adapters[0].Name != "gw-db-mqtt" {
 		t.Fatalf("expected adapter from db, got %+v", snapDB.Adapters)

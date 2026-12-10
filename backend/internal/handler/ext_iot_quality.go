@@ -58,6 +58,8 @@ type iotTelemetry struct {
 	Maint    bool
 	Fault    bool
 	Backfill bool
+	PtMaint  map[string]bool // 单点维护标记 points[].flag="M"
+	PtFault  map[string]bool // 单点故障标记 points[].flag="F"
 }
 
 type iotTelFlags struct {
@@ -65,30 +67,87 @@ type iotTelFlags struct {
 	Fault bool `json:"fault"`
 }
 
-// iotParseTelemetry 解析遥测 JSON。props 为 null 或缺少 props 都当成没有属性；缺少 ts、ts<=0、非法 JSON 返回错误。
+type iotTelPoint struct {
+	Code  string   `json:"code"`
+	Value *float64 `json:"value"`
+	Flag  string   `json:"flag"`
+}
+
+// iotParseTelemetry 解析遥测 JSON。约定格式（调研 6.6，iot-sim 按此发布）：
+//
+//	{"ts":"2026-12-10T08:00:00+08:00","seq":1,"backfill":true,"points":[{"code":"level","value":2.31,"flag":"M"}]}
+//
+// flag 可选：M 维护、F 故障，只作用于该点。兼容旧格式 {"ts":毫秒,"props":{code:value},"flags":{"maint","fault"}}。
+// ts 可为 RFC3339 字符串或毫秒整数；缺少 ts、ts<=0、非法 JSON 返回错误；props/points 都缺时当成没有属性。
 func iotParseTelemetry(raw []byte) (iotTelemetry, error) {
 	var body struct {
-		TS       *int64              `json:"ts"`
+		TS       json.RawMessage     `json:"ts"`
 		Seq      int64               `json:"seq"`
 		Props    map[string]*float64 `json:"props"`
+		Points   []iotTelPoint       `json:"points"`
 		Flags    *iotTelFlags        `json:"flags"`
 		Backfill bool                `json:"backfill"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return iotTelemetry{}, err
 	}
-	if body.TS == nil || *body.TS <= 0 {
-		return iotTelemetry{}, fmt.Errorf("缺少 ts")
+	ts, err := iotParseTS(body.TS)
+	if err != nil {
+		return iotTelemetry{}, err
 	}
-	out := iotTelemetry{TS: *body.TS, Seq: body.Seq, Props: body.Props, Backfill: body.Backfill}
+	out := iotTelemetry{TS: ts, Seq: body.Seq, Props: body.Props, Backfill: body.Backfill}
 	if out.Props == nil {
 		out.Props = map[string]*float64{}
+	}
+	for _, p := range body.Points {
+		if p.Code == "" {
+			continue
+		}
+		out.Props[p.Code] = p.Value
+		switch strings.ToUpper(strings.TrimSpace(p.Flag)) {
+		case "M":
+			if out.PtMaint == nil {
+				out.PtMaint = map[string]bool{}
+			}
+			out.PtMaint[p.Code] = true
+		case "F":
+			if out.PtFault == nil {
+				out.PtFault = map[string]bool{}
+			}
+			out.PtFault[p.Code] = true
+		}
 	}
 	if body.Flags != nil {
 		out.Maint = body.Flags.Maint
 		out.Fault = body.Flags.Fault
 	}
 	return out, nil
+}
+
+// iotParseTS ts 接受 RFC3339 字符串或毫秒整数，返回毫秒。
+func iotParseTS(raw json.RawMessage) (int64, error) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0, fmt.Errorf("缺少 ts")
+	}
+	var ms int64
+	if s[0] == '"' {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return 0, err
+		}
+		t, err := time.Parse(time.RFC3339, str)
+		if err != nil {
+			return 0, fmt.Errorf("ts 不是 RFC3339: %w", err)
+		}
+		ms = t.UnixMilli()
+	} else if err := json.Unmarshal(raw, &ms); err != nil {
+		return 0, fmt.Errorf("ts 格式不对: %w", err)
+	}
+	if ms <= 0 {
+		return 0, fmt.Errorf("缺少 ts")
+	}
+	return ms, nil
 }
 
 // iotParseTopic 解析 sw/v1/{plantCode}/{productKey}/{deviceCode}/telemetry。

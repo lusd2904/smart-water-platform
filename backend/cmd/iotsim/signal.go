@@ -813,18 +813,18 @@ func (e *SignalEngine) GenerateValue(dev SimDevice, prop PropertySpec, t time.Ti
 	// 公共自检属性组（X15）：可能出现在 device_selfcheck 产品，也可能并入电池终端
 	if !handled {
 		switch prop.Code {
-		case "battery_v":
+		case "batt_v":
 			val = 3.68 - float64(h%5)*0.05 + noise(0.01)
 			handled = true
-		case "tilt_deg":
+		case "tilt":
 			val = 1.2 + float64(h%4)*0.3 + noise(0.1)
 			handled = true
-		case "water_ingress":
+		case "water_in":
 			return 0
-		case "shell_temp":
+		case "case_temp":
 			val = 21.0 + 5.0*math.Sin(float64(local.Hour()-9)/24.0*2*math.Pi) + noise(0.3)
 			handled = true
-		case "shell_humidity":
+		case "case_hum":
 			val = 45.0 + math.Min(20.0, rain*0.8) + noise(1.5)
 			handled = true
 		}

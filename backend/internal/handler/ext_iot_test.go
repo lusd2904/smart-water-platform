@@ -333,3 +333,28 @@ func uniqueInts(xs []int) bool {
 	}
 	return true
 }
+
+func TestIotParseTelemetryPoints(t *testing.T) {
+	got, err := iotParseTelemetry([]byte(`{"ts":"2026-12-10T08:00:00+08:00","seq":7,"backfill":true,"points":[{"code":"level","value":2.31},{"code":"cod","value":28.4,"flag":"M"},{"code":"batt_v","value":2.85,"flag":"F"},{"code":"flow","value":null}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC).UnixMilli(); got.TS != want || got.Seq != 7 || !got.Backfill {
+		t.Fatalf("报文头解析不对: %+v", got)
+	}
+	if p := got.Props["level"]; p == nil || *p != 2.31 {
+		t.Fatalf("level 应为 2.31，实际 %v", p)
+	}
+	if v, ok := got.Props["flow"]; !ok || v != nil {
+		t.Fatalf("flow:null 应保留键且值为空，ok=%v v=%v", ok, v)
+	}
+	if !got.PtMaint["cod"] || got.PtMaint["level"] || !got.PtFault["batt_v"] || got.Maint || got.Fault {
+		t.Fatalf("单点标记不对: maint=%v fault=%v", got.PtMaint, got.PtFault)
+	}
+	if _, err := iotParseTelemetry([]byte(`{"ts":"2026-12-10 08:00","points":[]}`)); err == nil {
+		t.Fatal("ts 非 RFC3339 应失败")
+	}
+	if _, err := iotParseTelemetry([]byte(`{"ts":"2026-12-10T08:00:00+08:00","points":[{"code":"a","value":"x"}]}`)); err == nil {
+		t.Fatal("测点值不是数字应失败")
+	}
+}

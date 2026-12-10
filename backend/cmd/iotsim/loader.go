@@ -284,14 +284,8 @@ func loadFromIOTTables(db *gorm.DB, cfg Config, plantByID map[uint]PlantInfo) (S
 			continue
 		}
 		pl := plantByID[dr.PlantID]
-		plantCode := pl.Code
-		if plantCode == "" {
-			if dr.PlantID == 0 {
-				plantCode = "GROUP"
-			} else {
-				plantCode = fmt.Sprintf("P-%d", dr.PlantID)
-			}
-		}
+		// 与后端 iotPlantCode 一致：厂段固定 P%02d（集团级设备 P00），订阅端按此校验
+		plantCode := fmt.Sprintf("P%02d", dr.PlantID)
 		battery := IsBatteryProduct(pk)
 		if spec, ok := products[pk]; ok && spec.BatteryPowered {
 			battery = true

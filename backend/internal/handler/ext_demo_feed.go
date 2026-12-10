@@ -45,6 +45,19 @@ func init() {
 		}
 		go func() {
 			time.Sleep(15 * time.Second) // 等其余 ext 模块建表、补数完成
+			if iotEnabled() {
+				// 物联网开启：等 iot_bind 种子就绪，已绑定的点位改由 MQTT 实时写入，续写跳过
+				select {
+				case <-iotReady:
+				case <-time.After(2 * time.Minute):
+					fmt.Println("demo feed: 等待物联网种子超时，按当前 iot_bind 过滤")
+				}
+				if mon, dev, met, err := IotDemoSkipCounts(h.DB); err == nil {
+					fmt.Printf("demo feed: 物联网已开启，跳过监测点 %d 个、设备读数 %d 项、厂级指标 %d 项\n", mon, dev, met)
+				} else {
+					fmt.Println("demo feed: 统计物联网绑定失败:", err)
+				}
+			}
 			h.demoFeed()
 			t := time.NewTicker(5 * time.Minute)
 			defer t.Stop()
@@ -101,6 +114,9 @@ func (h *H) demoFeedOne(t demoFeedTable, now time.Time) (int64, error) {
 	}
 	q := fmt.Sprintf("INSERT INTO %s (%s, ts, %s) SELECT %s, ts + INTERVAL 1 DAY, %s FROM %s WHERE ts > ? AND ts <= ?",
 		t.name, keys, strings.Join(t.nums, ", "), keys, strings.Join(vals, ", "), t.name)
+	if iotEnabled() {
+		q += demoFeedIotFilter[t.name]
+	}
 	var total int64
 	for round := 0; round < 60; round++ {
 		var lastS sql.NullString
@@ -131,4 +147,12 @@ func (h *H) demoFeedOne(t demoFeedTable, now time.Time) (int64, error) {
 		total += r.RowsAffected
 	}
 	return total, nil
+}
+
+// demoFeedIotFilter 物联网开启时追加到续写 SELECT 的条件：已绑定物联网的点位不再造数，
+// 河道、易涝、气体表暂未接物联网，不过滤。
+var demoFeedIotFilter = map[string]string{
+	"monitor_readings": " AND point_id NOT IN (SELECT target_id FROM iot_bind WHERE target = 'monitor' AND target_id > 0)",
+	"device_readings":  " AND (device_id, code) NOT IN (SELECT target_id, target_code FROM iot_bind WHERE target = 'device')",
+	"metric_points":    " AND (plant_id, code) NOT IN (SELECT target_id, target_code FROM iot_bind WHERE target = 'metric')",
 }
