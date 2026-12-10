@@ -16,4 +16,11 @@ export const ck = {
   // 安全监管
   safety: () => http.get('/cockpit/safety'),
   hazardUpdate: (id, body) => http.patch(`/cockpit/safety/hazards/${id}`, body),
+  // T25 第 1 批：集团态势扩展。PlantIDs 由后端按登录组织过滤。
+  overviewExt: () => http.get('/cockpit/overview/ext'),
+  region: regionId => http.get('/cockpit/region', { params: regionId ? { regionId } : {} }),
+  twinEvents: () => http.get('/cockpit/twin/events'),
+  benchmarkExt: params => http.get('/cockpit/benchmark/ext', { params }),
+  businessDetail: params => http.get('/cockpit/business/detail', { params }),
+  safetyMap: () => http.get('/cockpit/safety/map'),
 }

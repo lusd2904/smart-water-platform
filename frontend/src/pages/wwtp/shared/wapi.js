@@ -5,6 +5,13 @@ export const wapi = {
   unitStats: id => http.get(`/wwtp/plants/${id}/unit-stats`),
   compliance: params => http.get('/wwtp/compliance', { params }),
   alarms: params => http.get('/wwtp/alarms', { params }),
+  // T25 第 1 批：厂级态势。plantId 不在当前 PlantIDs 内时后端返回 403。
+  productionDetail: id => http.get(`/wwtp/production/${id}/detail`),
+  qualityDetail: params => http.get('/wwtp/quality/detail', { params }),
+  controlEval: id => http.get(`/wwtp/control/${id}/eval`),
+  alarmAnchors: id => http.get(`/wwtp/plants/${id}/alarm-anchors`),
+  predictExt: plantId => http.get('/wwtp/predict/ext', { params: { plantId } }),
+  askCatalog: () => http.get('/wwtp/ask/catalog'),
 }
 
 // 时间范围预设 → 指标 DSL 的 timeRange/粒度

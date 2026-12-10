@@ -14,7 +14,9 @@
 .tw-bg .t3-hover{left:420px;bottom:180px;border-radius:6px}
 /* T23：单元/设备面板顶边让出图例条（图例 top 188、高约 30），标题栏与关闭按钮不再被压住 */
 .tw-bg .t3-side{right:420px;top:228px;bottom:180px;border-radius:12px;overflow:hidden;z-index:6}
+.tw-bg .t3-alarms{left:420px;right:auto;width:300px}
 .tw-bg.full .t3-side{right:40px}
+.tw-bg.full .t3-alarms{left:40px;right:auto}
 .tw-bg.full .t3-hover{left:40px}
 .tw-bg.nolegend .t3-legend{display:none}
 /* T23-T 摄像头弹窗：避开顶部页签 / 厂站胶囊行（约 0-180px）、图例（188）与巡检条（230），面板展开时让出左栏 */

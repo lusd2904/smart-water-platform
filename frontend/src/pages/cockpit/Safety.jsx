@@ -7,6 +7,7 @@ import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudTag, HudA
 import { ck } from './api'
 import { Load, CtxBar, dstr, mdhm } from './widgets'
 import { HZ_LEVEL_C, HZ_STATUS_C, GAS_OK } from './common'
+import PlantMap from './PlantMap'
 import './cockpit.css'
 
 // 安全监管（E 范式，详细设计 2.6）：隐患排查闭环 + 有限空间/危险作业票 + 危化品台账 + 有毒气体监测 + 视频 AI 事件
@@ -23,6 +24,8 @@ export default function Safety() {
   const { ver } = useApp()
   const go = useNavigate(), { pathname } = useLocation()
   const st = useApi(() => ck.safety(), [ver]), d = st.data
+  const mapSt = useApi(() => ck.safetyMap(), [ver]), sm = mapSt.data
+  const [pane, setPane] = useState('ledger')
   const [hs, setHs] = useState('open')
   const [chartBy, setChartBy] = useState('cat')
   const [cur, setCur] = useState(null)
@@ -102,8 +105,20 @@ export default function Safety() {
   const chartBody = { ...colBody, padding: '6px 10px' }
   const cnt = x => ok ? x : null
 
+  const hzColor = s => s === '报警' ? '#ff4d4f' : s === '预警' ? '#ffb547' : '#3ff2ff'
+  const mapItems = (sm?.hazards || []).filter(h => h.lng && h.lat).map(h => ({
+    id: h.id, name: h.name, lat: h.lat, lng: h.lng,
+    size: h.status === '报警' ? 1 : h.status === '预警' ? 0.65 : 0.35,
+    color: hzColor(h.status),
+    label: `${h.plantName} · ${h.name}`,
+    popup: `<b>${h.name}</b><br/>${h.plantName} · ${h.kind} · ${h.level}<br/>${h.location || ''} · ${h.status}<br/><span>演示口径，非考核。整改在业务系统。</span>`,
+  }))
+  const kindN = { biogas: '沼气', chemical: '危化品', confined: '有限空间' }
+
   return <div className="ck-e">
-    <CtxBar icon={<Icon n="shield" s={15} />} title="安全监管" note="隐患近 60 天排查 · 气体为近 24h 峰值/限值 · 整改流转、作业票审批、危化品盘点在业务系统办理" />
+    <CtxBar icon={<Icon n="shield" s={15} />} title="安全监管" note="隐患近 60 天排查 · 气体为近 24h 峰值/限值 · 整改流转、作业票审批、危化品盘点在业务系统办理">
+      <HudSeg items={[{ k: 'ledger', t: '台账' }, { k: 'map', t: '重大危险源' }]} value={pane} onChange={setPane} />
+    </CtxBar>
     <HudKpis>
       <HudKpi k="未闭环隐患" icon="clipboard" v={cnt(k.open.length)} n={0} unit="项" glow={k.major.length ? 'warn' : null}
         sub={ok ? `共 ${hz.length} 项 · 其中重大 ${k.major.length} 项` : ''} />
@@ -119,7 +134,37 @@ export default function Safety() {
           { k: '视频AI事件', v: cnt(video.length), unit: '起', n: 0, color: 'var(--hud-ai)' }]} />
     </HudKpis>
 
-    <div className="ck-row" style={{ flex: 1.1, gridTemplateColumns: 'minmax(0,1fr) 400px 470px' }}>
+    {pane === 'map' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)' }}>
+      <HudPanel title="重大危险源一张图" icon="pin" bodyStyle={{ padding: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <div className="ck-note" style={{ flex: 'none', margin: '8px 12px 0' }}>演示口径，非考核。点位来自重大危险源台账，已按当前组织厂站过滤。气体峰值 = 近 24h 峰值 / 限值。本页只看态势。</div>
+        <div style={{ flex: 1, minHeight: 280 }}><PlantMap items={mapItems} /></div>
+      </HudPanel>
+      <HudPanel title="危险源与气体" icon="wind" bodyStyle={colBody}>
+        <HudKpis>
+          <HudKpi k="重大危险源" v={sm?.summary?.hazardTotal} n={0} unit="处" />
+          <HudKpi k="气体报警" v={sm?.summary?.gasAlarmCount} n={0} unit="点" glow={sm?.summary?.gasAlarmCount ? 'danger' : null} />
+          <HudKpi k="气体预警" v={sm?.summary?.gasWarnCount} n={0} unit="点" />
+          <HudKpi k="作业中票" v={sm?.summary?.activePermitCount} n={0} unit="张" />
+          <HudKpi k="逾期隐患" v={sm?.summary?.overdueHazardCount} n={0} unit="项" />
+        </HudKpis>
+        <div className="ck-note">{Object.entries(sm?.summary?.byKind || {}).map(([k, n]) => `${kindN[k] || k} ${n}`).join(' · ')}</div>
+        <div className="ck-scroll"><DataTable rows={sm?.hazards || []} rowKey="id" columns={[
+          { k: 'plantName', t: '厂站', w: 70 },
+          { k: 'name', t: '危险源' },
+          { k: 'kind', t: '类别', w: 64 },
+          { k: 'status', t: '状态', w: 56, r: h => <HudTag c={h.status === '报警' ? 'red' : h.status === '预警' ? 'orange' : 'green'}>{h.status}</HudTag> },
+          { k: 'substance', t: '物质' },
+        ]} /></div>
+        <div className="ck-sub">气体监测点</div>
+        <div className="ck-scroll"><DataTable rows={sm?.gasPoints || []} rowKey="id" columns={[
+          { k: 'plantName', t: '厂站', w: 70 },
+          { k: 'name', t: '点位' },
+          { k: 'peak24', t: '峰值/限值', w: 80, r: g => <span className="ck-num">{fmt(g.peak24, 2)}</span> },
+          { k: 'status', t: '状态', w: 56 },
+        ]} /></div>
+      </HudPanel>
+    </div>}
+    {pane === 'ledger' && <><div className="ck-row" style={{ flex: 1.1, gridTemplateColumns: 'minmax(0,1fr) 400px 470px' }}>
       <HudPanel title="隐患排查闭环" icon="clipboard" bodyStyle={colBody}
         ext={<><HudSeg items={[{ k: 'open', t: '未闭环' }, { k: 'overdue', t: '逾期' }, { k: 'closed', t: '已闭环' }, { k: 'all', t: '全部' }]} value={hs} onChange={setHs} />
           <HudDeepLink inline to="/biz/safety/hazards" params={{ src: 'group' }}>去业务系统办理</HudDeepLink></>}>
@@ -140,7 +185,6 @@ export default function Safety() {
         </Load>
       </HudPanel>
     </div>
-
     <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) 600px 400px' }}>
       <HudPanel title="有限空间 / 危险作业票" icon="file" bodyStyle={colBody}
         ext={<><span>作业中 {cnt(k.active.length) ?? '--'} · 近7天有限空间 {cnt(k.conf7.length) ?? '--'}</span>
@@ -161,7 +205,7 @@ export default function Safety() {
           </div></div>
         </Load>
       </HudPanel>
-    </div>
+    </div></>}
 
     {cur && <Drawer title={cur.title} onClose={() => setCur(null)} width={500}>
       <div className="ck-f"><span>隐患编号</span><b>{cur.code}</b></div>

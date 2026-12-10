@@ -20,6 +20,8 @@ const rateCls = r => r == null ? '' : r > 105 ? 'danger' : r > 100 ? 'warn' : 'o
 export default function Business() {
   const { ver } = useApp()
   const [preset, setPreset] = useState('this_month')
+  const [pane, setPane] = useState('cost')
+  const biz = useApi(() => ck.businessDetail({ preset }), [ver, preset]).data
   const totSt = useApi(() => api.metricQuery({ metrics: METRICS, timeRange: { preset } }), [ver, preset])
   const bpSt = useApi(() => api.metricQuery({ metrics: METRICS, groupBy: 'plant', timeRange: { preset } }), [ver, preset])
   const costSt = useApi(() => ck.cost(preset), [ver, preset])
@@ -114,6 +116,7 @@ export default function Business() {
   return <div className="ck-e">
     <CtxBar icon={<Icon n="money" s={15} />} title="经营管理" note={PRICE_TEXT}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
+      <HudSeg items={[{ k: 'cost', t: '成本' }, { k: 'settle', t: '结算与故障' }]} value={pane} onChange={setPane} />
     </CtxBar>
     <HudKpis>
       <HudKpi k="处理水量" icon="drop" v={g ? g.inflow / 1e4 : null} n={1} unit="万m³" sub={rn} />
@@ -125,7 +128,50 @@ export default function Business() {
         sv={[{ k: '收入 − 总成本', v: g ? w(g.profit) : null, unit: '万元', n: 1, color: g?.profit < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' },
           { k: '毛利率', v: g?.margin, unit: '%', n: 1, color: g?.margin < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' }]} />
     </HudKpis>
-    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) 640px' }}>
+    {pane === 'settle' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)' }}>
+      <HudPanel title="按效结算差额" icon="money" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+        <HudKv cols={2} items={[
+          { k: '基准水费', v: (biz?.settlement?.summary?.baseRevenue || 0) / 1e4, unit: '万元', n: 1 },
+          { k: '按效金额', v: (biz?.settlement?.summary?.effectRevenue || 0) / 1e4, unit: '万元', n: 1 },
+          { k: '差额', v: (biz?.settlement?.summary?.diff || 0) / 1e4, unit: '万元', n: 1 },
+          { k: '超标天数', v: biz?.settlement?.summary?.overDaysTotal, n: 0 },
+        ]} />
+        <div className="ck-note">{biz?.settlement?.summary?.formula}</div>
+        <div className="ck-scroll"><DataTable rows={biz?.settlement?.plants || []} rowKey="plantId" columns={[
+          { k: 'plantName', t: '厂站' },
+          { k: 'diff', t: '差额', r: r => <span className="ck-num">{fmt((r.diff || 0) / 1e4, 2)}</span> },
+          { k: 'grade', t: '考核' },
+        ]} /></div>
+      </HudPanel>
+      <HudPanel title="外委合同" icon="file" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+        <HudKv cols={2} items={[
+          { k: '在执行', v: biz?.contracts?.summary?.active, n: 0 },
+          { k: '即将到期', v: biz?.contracts?.summary?.expiring, n: 0 },
+          { k: '已到期', v: biz?.contracts?.summary?.expired, n: 0 },
+          { k: '合同额', v: (biz?.contracts?.summary?.amount || 0) / 1e4, unit: '万元', n: 1 },
+        ]} />
+        <div className="ck-scroll"><DataTable rows={biz?.contracts?.list || []} rowKey="id" columns={[
+          { k: 'name', t: '合同' },
+          { k: 'plantName', t: '厂站' },
+          { k: 'status', t: '状态' },
+        ]} /></div>
+      </HudPanel>
+      <HudPanel title="设备故障率" icon="cpu" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+        <HudKv cols={2} items={[
+          { k: '完好率', v: biz?.equipFault?.summary?.intactRate, unit: '%', n: 1 },
+          { k: '故障率', v: biz?.equipFault?.summary?.faultRate, unit: '%', n: 1 },
+          { k: '故障台数', v: biz?.equipFault?.summary?.fault, n: 0 },
+          { k: '单次维修费', v: biz?.equipFault?.summary?.costPerFault, unit: '元', n: 0 },
+        ]} />
+        <div className="ck-note">{biz?.equipFault?.caliber?.faultRateFormula}。{biz?.equipFault?.caliber?.intactRateFormula}</div>
+        <div className="ck-scroll"><DataTable rows={biz?.equipFault?.plants || []} rowKey="plantId" columns={[
+          { k: 'plantName', t: '厂站' },
+          { k: 'faultRate', t: '故障率%', r: r => <span className="ck-num">{fmt(r.faultRate, 1)}</span> },
+          { k: 'intactRate', t: '完好率%', r: r => <span className="ck-num">{fmt(r.intactRate, 1)}</span> },
+        ]} /></div>
+      </HudPanel>
+    </div>}
+    {pane === 'cost' && <><div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) 640px' }}>
       <HudPanel title="近30天直接成本与水费收入（日）" icon="chart" bodyStyle={chartBody}>
         <Load st={trendSt} data={trend && trendOpt}><HudChart option={trendOpt} /></Load>
       </HudPanel>
@@ -148,6 +194,6 @@ export default function Business() {
       <HudPanel title="各厂经营对比（按吨水全成本排序）" icon="list">
         {err ? errBox : <DataTable columns={cols} rows={rows} />}
       </HudPanel>
-    </div>
+    </div></>}
   </div>
 }

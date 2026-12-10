@@ -81,9 +81,9 @@ export const rgba = (n, a) => `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 2
 
 // 环境参数（与颜色一起调，集中在这里）
 export const LOOK = {
-  exposure: 0.92, envIntensity: 0.32,
-  hemi: 0.8, sun: 1.85, fill: 0.55,
-  fogNear: 1.5, fogFar: 5.2,           // 轻量线性雾：厂区半径 R 的倍数（world.fitShadow 里换算）
+  exposure: 1.05, envIntensity: 0.38,
+  hemi: 0.9, sun: 1.85, fill: 0.62,
+  fogNear: 2.1, fogFar: 6.4,           // 雾起步更远，默认画面更清楚；不提高像素比、阴影和 bloom
   lampEmissive: 0.9,                   // 状态灯 emissive 克制
   bloom: { strength: 0.32, radius: 0.35, threshold: 0.86 },
 }

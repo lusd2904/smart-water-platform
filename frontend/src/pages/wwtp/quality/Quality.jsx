@@ -6,6 +6,7 @@ import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAlertList, Icon
 import { LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
 import { HudRange, WwTop, WwCap, WwToast, Loading, Empty } from '../shared/hud'
+import T25Quality from './T25Block'
 import '../shared/wwtp.css'
 
 const ITEMS = [['cod_out', 'COD'], ['nh3_out', '氨氮'], ['tn_out', '总氮'], ['tp_out', '总磷']]
@@ -28,7 +29,8 @@ export default function Quality() {
   const [cp, setCp] = useState(null)
   const [byPlant, setByPlant] = useState(null)
   const [alarms, setAlarms] = useState(null)
-  const [ackA, setAckA] = useState(null)   // 预警确认气泡（白名单第 1 类）
+  const [ackA, setAckA] = useState(null)
+  const [qPid, setQPid] = useState(null)   // 预警确认气泡（白名单第 1 类）
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState(null)
   const r = RANGES.find(x => x.k === rk)
@@ -101,11 +103,15 @@ export default function Quality() {
   }))
   const rateKpi = (a, b) => [a, b].map(([k, n]) => { const s = sumOf(k); return { k: `${n}达标率`, v: s?.rate, n: 2, unit: '%', color: s && s.rate < 99.9 ? 'var(--hud-warn)' : undefined } })
 
-  return <div className="ww-e" style={{ position: 'relative', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto minmax(0,1fr) minmax(0,1fr)' }}>
+  const qPlant = qPid || cp?.plants?.[0]?.plantId
+  return <div className="ww-e" style={{ position: 'relative', overflow: 'auto', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto auto auto auto' }}>
     <div style={{ position: 'absolute', left: 0, right: 0, top: 48, height: 0, zIndex: 80 }}><WwToast t={toast} /></div>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
       <span className="t-muted" style={{ fontSize: 12 }}>按小时在线数据统计：超过限值计为超限，≥限值{(cp?.warn ?? .8) * 100}%计为预警</span>
+      {cp?.plants?.length > 1 && <select value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, background: 'transparent', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
+        {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
+      </select>}
     </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
@@ -172,5 +178,6 @@ export default function Quality() {
           <button className="hud-btn sm" disabled={busy} onClick={doAck}><Icon n="check" s={13} />{busy ? '提交中…' : '确认预警'}</button></div>
       </div>}
     </HudPanel>
+    {qPlant && <T25Quality pid={qPlant} />}
   </div>
 }

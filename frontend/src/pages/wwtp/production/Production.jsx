@@ -6,6 +6,7 @@ import { usePlants, NoPlant, toSeries, LEG } from '../shared/common'
 import { wapi, rangeOf, shortDim } from '../shared/wapi'
 import { w2api, tfmt, dfmt } from '../control/api'
 import { HudPlantPicker, HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
+import T25Block from './T25Block'
 import '../shared/wwtp.css'
 
 const line = (name, data, extra = {}) => ({ name, type: 'line', smooth: true, symbol: 'none', data, ...extra })
@@ -137,7 +138,7 @@ export default function Production() {
   const chart = (key, series) => fail ? <Empty text="数据加载失败" /> : !d ? <div className="hud-skel" style={{ flex: 1 }} />
     : !d[series]?.dims.length ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
-  return <div className="ww-e" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto minmax(0,1fr) minmax(0,1fr)' }}>
+  return <div className="ww-e" style={{ overflow: 'auto', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto auto auto auto' }}>
     <WwTop className="ww-span" style={{ gridColumn: '1/-1' }} left={<>
       <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
       {plant && <>
@@ -182,5 +183,6 @@ export default function Production() {
         { k: 'h', t: '健康度', w: 56, r: u => <span className="num" style={{ color: u.st.avgHealth >= 85 ? 'var(--hud-ok)' : u.st.avgHealth >= 78 ? 'var(--hud-warn)' : 'var(--hud-orange)' }}>{fmt(u.st.avgHealth, 1)}</span> },
       ]} /></div>}
     </HudPanel>
+    <T25Block pid={pid} />
   </div>
 }
