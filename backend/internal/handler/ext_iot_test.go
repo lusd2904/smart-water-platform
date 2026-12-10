@@ -394,3 +394,52 @@ func TestIotParseTelemetryPoints(t *testing.T) {
 		t.Fatal("测点值不是数字应失败")
 	}
 }
+
+// 分批上报：报文没带的已绑定属性不算缺测、不计 received；显式 null 才算缺测。
+func TestIotHandleSkipsAbsentProps(t *testing.T) {
+	g := newIotIngest(nil)
+	code := "P01-XX-1"
+	g.dev = map[string]*iotDevInfo{code: {Code: code, Product: "px", PlantID: 1}}
+	rule := iotPropRule{Kind: "analog", Lo: 0, Hi: 100}
+	g.binds = map[string][]iotBindInfo{code: {
+		{Prop: "a", Target: "metric", TargetCode: "ma", Agg: "avg", Rule: rule},
+		{Prop: "b", Target: "metric", TargetCode: "mb", Agg: "avg", Rule: rule},
+		{Prop: "c", Target: "metric", TargetCode: "mc", Agg: "avg", Rule: rule},
+	}}
+	topic := "sw/v1/P01/px/" + code + "/telemetry"
+	at := time.Now().Truncate(time.Second)
+	send := func(pts string) {
+		body := `{"ts":"` + at.Format(time.RFC3339) + `","seq":1,"points":[` + pts + `]}`
+		g.handle(iotMsg{topic: topic, body: []byte(body), recv: at})
+	}
+	sum := func() iotCounts {
+		var c iotCounts
+		for _, a := range g.stat {
+			c.Received += a.Received
+			c.Valid += a.Valid
+			c.Dup += a.Dup
+		}
+		return c
+	}
+
+	// 1) 只带 a（正常）和 b（显式 null）：c 未出现，不计
+	send(`{"code":"a","value":1.5},{"code":"b","value":null}`)
+	if c := sum(); c.Received != 2 || c.Valid != 1 || c.Dup != 0 {
+		t.Fatalf("应 received=2 valid=1，实际 %+v", c)
+	}
+	// 2) 下一批只带 c
+	send(`{"code":"c","value":2.5}`)
+	if c := sum(); c.Received != 3 || c.Valid != 2 || c.Dup != 0 {
+		t.Fatalf("应 received=3 valid=2，实际 %+v", c)
+	}
+	if g.badN != 0 || g.skipN != 0 {
+		t.Fatalf("不应有解析失败或设备不匹配，bad=%d skip=%d", g.badN, g.skipN)
+	}
+	mets := map[string]bool{}
+	for _, m := range g.met {
+		mets[m.Code] = true
+	}
+	if !mets["ma"] || mets["mb"] || !mets["mc"] {
+		t.Fatalf("只有 q=0 的点进入厂级指标汇总，实际 %v", mets)
+	}
+}

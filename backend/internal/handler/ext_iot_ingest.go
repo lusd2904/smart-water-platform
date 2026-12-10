@@ -312,7 +312,11 @@ func (g *iotIngest) handle(msg iotMsg) {
 	for _, prop := range order {
 		list := byProp[prop]
 		ptr, exists := tel.Props[prop]
-		present := exists && ptr != nil
+		if !exists {
+			// 分批上报：报文没带的已绑定属性（未到采样周期）不算缺测、不计 received；只有显式 value=null 才算缺测
+			continue
+		}
+		present := ptr != nil
 		var val float64
 		if present {
 			val = *ptr
