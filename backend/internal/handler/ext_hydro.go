@@ -515,8 +515,11 @@ func hydWet(st HydStation, t time.Time, n int, decay float64) float64 {
 	return s
 }
 
-// hydRainClass 24h 降雨等级
-func hydRainClass(v float64) string {
+// hydRainStandard 降雨等级来源。小于 0.1 mm 按本系统记为无雨。
+const hydRainStandard = "GB/T 28592-2012"
+
+// hydRainClass24 24 h 降水量等级（GB/T 28592-2012）。
+func hydRainClass24(v float64) string {
 	switch {
 	case v < 0.1:
 		return "无雨"
@@ -534,7 +537,47 @@ func hydRainClass(v float64) string {
 	return "特大暴雨"
 }
 
+// hydRainClass12 12 h 降水量等级（GB/T 28592-2012）。
+func hydRainClass12(v float64) string {
+	switch {
+	case v < 0.1:
+		return "无雨"
+	case v < 5:
+		return "小雨"
+	case v < 15:
+		return "中雨"
+	case v < 30:
+		return "大雨"
+	case v < 70:
+		return "暴雨"
+	case v < 140:
+		return "大暴雨"
+	}
+	return "特大暴雨"
+}
+
+// hydRainClass 保持原调用语义：按 24 h 等级划分。
+func hydRainClass(v float64) string { return hydRainClass24(v) }
+
 var hydRainClasses = []string{"无雨", "小雨", "中雨", "大雨", "暴雨", "大暴雨", "特大暴雨"}
+
+// hydRainColor 与前端 HYD_RAIN 一致，供接口直接返回着色。
+var hydRainColor = map[string]string{
+	"无雨":   "#5b7a99",
+	"小雨":   "#34d399",
+	"中雨":   "#38bdf8",
+	"大雨":   "#60a5fa",
+	"暴雨":   "#a78bfa",
+	"大暴雨":  "#f87171",
+	"特大暴雨": "#b91c1c",
+}
+
+func hydRainColorOf(class string) string {
+	if c, ok := hydRainColor[class]; ok {
+		return c
+	}
+	return hydRainColor["无雨"]
+}
 
 // hydResAt 水库：水位 m、入库/出库流量 m³/s、蓄水量 万m³。超汛限部分按 45% 泄洪削减。
 func hydResAt(r HydReservoir, st HydStation, t time.Time) (level, inflow, outflow, storage float64) {
