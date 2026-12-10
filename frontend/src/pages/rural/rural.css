@@ -1,0 +1,43 @@
+/* 农污板块 T25（前缀 rr-，不依赖 drainage-hud.css，视觉对齐 --hud-* 令牌） */
+.rr-mid{position:absolute;left:424px;right:424px;top:0;display:flex;flex-direction:column;gap:10px;pointer-events:none;z-index:21}
+.rr-mid>*{pointer-events:auto}
+.rr-mid>.rr-row{pointer-events:none}
+.rr-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.rr-row>*{pointer-events:auto}
+.rr-bl{position:absolute;left:424px;bottom:64px;pointer-events:auto;z-index:21}
+.rr-pop{right:424px;bottom:64px;max-height:calc(100% - 290px);overflow:auto;pointer-events:auto;display:flex;flex-direction:column;gap:10px;z-index:22}
+.rr-pop-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:600;color:var(--hud-t1)}
+.rr-x{cursor:pointer;color:var(--hud-t3);display:inline-flex}
+.rr-x:hover{color:var(--hud-t1)}
+
+.rr-float{background:var(--hud-glass);border:1px solid var(--hud-border);border-radius:12px;backdrop-filter:blur(16px);
+  padding:8px 12px;font-size:12px;color:var(--hud-t2);display:flex;flex-direction:column;gap:6px;min-width:0}
+.rr-float .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.rr-lg{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.rr-lg i.dot{display:inline-block;width:9px;height:9px;border-radius:50%}
+.rr-chk{display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;color:var(--hud-t2)}
+.rr-chk input{accent-color:var(--hud-primary)}
+
+.rr-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;margin-bottom:8px}
+.rr-sp{flex:1}
+.rr-hint{font-size:11.5px;color:var(--hud-t3);line-height:1.5}
+.rr-scroll{flex:1;min-height:0;overflow:auto}
+.rr-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:none;margin-top:6px;font-size:12px;color:var(--hud-t3)}
+.rr-std-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(15,34,62,.5);border:1px solid var(--hud-border);margin-bottom:6px;font-size:12px}
+
+/* 关键站只读视频弹窗（R04） */
+.rr-vpop{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:540px;z-index:2600;pointer-events:auto;
+  background:rgba(9,22,42,.95);border:1px solid var(--hud-border-hi);border-radius:14px;backdrop-filter:blur(20px);
+  box-shadow:0 24px 64px rgba(0,0,0,.65);overflow:hidden;display:flex;flex-direction:column}
+.rr-vpop-hd{height:40px;padding:0 14px;display:flex;align-items:center;gap:8px;border-bottom:1px solid rgba(148,195,240,.14);font-size:13px;color:var(--hud-t1)}
+.rr-vpop-hd b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.rr-vpop-view{position:relative;width:100%;aspect-ratio:16/9;background:#020b1a;overflow:hidden}
+.rr-vpop-view video,.rr-vpop-view canvas{width:100%;height:100%;display:block;object-fit:cover}
+.rr-vpop-osd{position:absolute;padding:2px 8px;border-radius:5px;background:rgba(2,11,26,.66);color:#e2e8f0;font-size:11px;display:flex;align-items:center;gap:6px;pointer-events:none}
+.rr-vpop-osd.tl{left:10px;top:10px}.rr-vpop-osd.tr{right:10px;top:10px}.rr-vpop-osd.bl{left:10px;bottom:10px;color:#94b2d0}
+.rr-vpop-osd .rec{width:7px;height:7px;border-radius:50%;background:#ef4444;display:inline-block}
+.rr-vpop-box{position:absolute;border:1.5px solid #fb923c;background:rgba(251,146,60,.12);pointer-events:none}
+.rr-vpop-box span{position:absolute;left:0;top:-18px;background:#fb923c;color:#020b1a;font-size:10px;font-weight:700;padding:0 4px;border-radius:3px;white-space:nowrap}
+.rr-vpop-off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--hud-t3);font-size:13px}
+.rr-vpop-ev{padding:10px 14px;max-height:170px;overflow:auto;border-top:1px solid rgba(148,195,240,.12);display:flex;flex-direction:column;gap:6px}
+.rr-vpop-ft{padding:8px 14px;border-top:1px solid rgba(148,195,240,.1);display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--hud-t3)}

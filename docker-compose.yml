@@ -23,11 +23,60 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
 
+  emqx:
+    image: emqx/emqx:5.8
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${EMQX_MQTT_PORT:-1883}:1883"
+      - "127.0.0.1:${EMQX_DASHBOARD_PORT:-18083}:18083"
+    environment:
+      TZ: Asia/Shanghai
+      EMQX_NODE__NAME: emqx@127.0.0.1
+      EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_DASHBOARD_USER:-}
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:-}
+      # EMQX 5 启用内置密码认证链后即自动拒绝匿名连接
+      EMQX_AUTHENTICATION__1__MECHANISM: password_based
+      EMQX_AUTHENTICATION__1__BACKEND: built_in_database
+      EMQX_AUTHENTICATION__1__ENABLE: "true"
+      EMQX_AUTHENTICATION__1__USER_ID_TYPE: username
+      EMQX_AUTHENTICATION__1__PASSWORD_HASH_ALGORITHM__NAME: sha256
+      EMQX_AUTHENTICATION__1__PASSWORD_HASH_ALGORITHM__SALT_POSITION: suffix
+      EMQX_AUTHENTICATION__1__BOOTSTRAP_FILE: /tmp/emqx-bootstrap.csv
+      EMQX_AUTHENTICATION__1__BOOTSTRAP_TYPE: plain
+      SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
+      SW_IOT_SIM_USER: ${SW_IOT_SIM_USER:-}
+      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        printf 'user_id,password,is_superuser\n' > /tmp/emqx-bootstrap.csv
+        if [ -n "$$SW_IOT_MQTT_USER" ] && [ -n "$$SW_IOT_MQTT_PASSWORD" ]; then
+          printf '%s,%s,true\n' "$$SW_IOT_MQTT_USER" "$$SW_IOT_MQTT_PASSWORD" >> /tmp/emqx-bootstrap.csv
+        fi
+        if [ -n "$$SW_IOT_SIM_USER" ] && [ -n "$$SW_IOT_SIM_PASSWORD" ] && [ "$$SW_IOT_SIM_USER" != "$$SW_IOT_MQTT_USER" ]; then
+          printf '%s,%s,false\n' "$$SW_IOT_SIM_USER" "$$SW_IOT_SIM_PASSWORD" >> /tmp/emqx-bootstrap.csv
+        fi
+        exec /usr/bin/docker-entrypoint.sh "$$@"
+    command: ["/opt/emqx/bin/emqx", "foreground"]
+    volumes:
+      - emqx-data:/opt/emqx/data
+      - emqx-log:/opt/emqx/log
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+
   backend:
     build: ./backend
     restart: unless-stopped
     depends_on:
       mysql: { condition: service_healthy }
+      emqx: { condition: service_healthy }
     environment:
       SW_ADDR: ":8080"
       SW_DB_DRIVER: mysql
@@ -44,7 +93,45 @@ services:
       TZ: Asia/Shanghai
       SW_TILE_CACHE: /app/tile_cache
       # SW_TILE_URL: 自定义底图瓦片模板（含 {s}{x}{y}{z}），默认高德
+      SW_IOT_ENABLE: ${SW_IOT_ENABLE:-true}
+      SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
+      SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
+      SW_IOT_MQTT_CLIENT_ID: ${SW_IOT_MQTT_CLIENT_ID:-sw-backend-sub}
     volumes: [tile-cache:/app/tile_cache]
+
+  iot-sim:
+    build:
+      context: ./backend
+      dockerfile: cmd/iotsim/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      emqx: { condition: service_healthy }
+    environment:
+      TZ: Asia/Shanghai
+      SW_DB_DRIVER: ${SW_DB_DRIVER:-mysql}
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
+      SW_IOT_SIM_USER: ${SW_IOT_SIM_USER:-}
+      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:-}
+      SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
+      SW_IOT_SIM_CLIENT_ID: ${SW_IOT_SIM_CLIENT_ID:-sw-iot-sim}
+      SW_IOT_SIM_QOS: ${SW_IOT_SIM_QOS:-1}
+      SW_IOT_SIM_TOPIC_PREFIX: ${SW_IOT_SIM_TOPIC_PREFIX:-sw/v1}
+      SW_IOT_SIM_TIME_SCALE: ${SW_IOT_SIM_TIME_SCALE:-1}
+      SW_IOT_SIM_MIN_INTERVAL_SEC: ${SW_IOT_SIM_MIN_INTERVAL_SEC:-5}
+      SW_IOT_SIM_DEVICE_SCALE: ${SW_IOT_SIM_DEVICE_SCALE:-1.0}
+      SW_IOT_SIM_MAX_DEVICES: ${SW_IOT_SIM_MAX_DEVICES:-0}
+      SW_IOT_SIM_RELOAD_SEC: ${SW_IOT_SIM_RELOAD_SEC:-60}
+      SW_IOT_SIM_OFFLINE_RATE: ${SW_IOT_SIM_OFFLINE_RATE:-0.02}
+      SW_IOT_SIM_FAULT_RATE: ${SW_IOT_SIM_FAULT_RATE:-0.01}
+      SW_IOT_SIM_RAIN_MODE: ${SW_IOT_SIM_RAIN_MODE:-auto}
+      SW_IOT_SIM_RAIN_OVERRIDE_MMH: ${SW_IOT_SIM_RAIN_OVERRIDE_MMH:--1}
+      SW_IOT_SIM_FALLBACK_CATALOG: ${SW_IOT_SIM_FALLBACK_CATALOG:-true}
+      SW_IOT_SIM_SEED: ${SW_IOT_SIM_SEED:-20261210}
+      SW_IOT_SIM_DRY_RUN: ${SW_IOT_SIM_DRY_RUN:-false}
 
   web:
     build: ./frontend
@@ -60,3 +147,7 @@ services:
 volumes:
   mysql-data:
   tile-cache:
+  emqx-data:
+    name: sw-platform_emqx-data
+  emqx-log:
+    name: sw-platform_emqx-log
