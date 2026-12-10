@@ -66,6 +66,10 @@
 .drh-draft .t{font-size:13px;line-height:1.5;color:var(--hud-t1)}
 .drh-cmp{display:grid;grid-template-columns:88px 1fr 1fr;gap:3px 8px;font-size:12px;color:var(--hud-t2)}
 .drh-cmp .h{color:var(--hud-t1);font-weight:600}
+/* 底栏让开全局 AI 提问条（bottom 18 + 高 44，页面底边再留 22） */
+.drh-bot{position:absolute;left:424px;right:424px;bottom:64px;height:228px;z-index:6;display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px;pointer-events:auto}
+.drh-bot .hud-panel{min-height:0}
+.drh-bot .drh-note{flex:none;max-height:34px;overflow:auto}
 /* 旧 toast / 资源图标去发光、统一圆角 */
 .dr-toast,.dr-toast.err{box-shadow:none;border-radius:12px}
 .dr-resico{box-shadow:none}

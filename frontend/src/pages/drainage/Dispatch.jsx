@@ -1,4 +1,4 @@
-// 厂站网调度（T25 2a）：真实地理 Map3D、约束总览、草稿与指令。底栏随后接入。
+// 厂站网调度（T25 2a）：真实地理 Map3D，左栏约束，右栏草稿与指令，底栏水量平衡。
 import React, { useMemo, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudSeg } from '../../components/hud'
@@ -11,6 +11,7 @@ import PumpLabels from './dispatch/PumpLabels'
 import { sid, traceChain } from './dispatch/normalize'
 import LeftColumn from './dispatch/LeftColumn'
 import RightColumn from './dispatch/RightColumn'
+import BottomBar from './dispatch/BottomBar'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -68,5 +69,6 @@ export default function Dispatch() {
         {!!view.unlinked?.length && <div className="t-muted">未关联 {view.unlinked.length}：{view.unlinked.slice(0, 8).map(u => u.name).join('、')}{view.unlinked.length > 8 ? '…' : ''}。没有台账的边不画。</div>}
       </div>
     </div>
+    <BottomBar bal={data.bal} inflowFallback={data.ov.data?.inflow72} />
   </HudStage>
 }
