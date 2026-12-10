@@ -161,6 +161,44 @@ func TestDrApplySeriesAndMissingLink(t *testing.T) {
 	}
 }
 
+func TestDrParsePlanAndDeviation(t *testing.T) {
+	cases := []struct {
+		cmd, metric string
+		value       float64
+	}{
+		{"前池液位降至 1.5m 运行", "level", 1.5},
+		{"雨前放空至 20% 库容", "fill", 20},
+		{"减泵 20%，前池液位上限放宽至 3.5m", "reduce", 20},
+		{"进水削减 15%（分流）", "reduce", 15},
+		{"调蓄纳蓄至 70% 库容", "fill", 70},
+		{"维持运行", "none", 0},
+	}
+	for _, c := range cases {
+		p := drParseDispatchPlan(c.cmd)
+		if p.Metric != c.metric || (c.metric != "none" && math.Abs(p.Value-c.value) > 1e-6) {
+			t.Fatalf("%s → %+v", c.cmd, p)
+		}
+	}
+	lv := func(v float64) *float64 { x := v; return &x }
+	pt := func(level, flow float64) drEffPoint {
+		return drEffPoint{Level: lv(level), Flow: lv(flow)}
+	}
+	before := []drEffPoint{pt(2, 100), pt(2, 100)}
+	after := []drEffPoint{pt(1.8, 80), pt(2.0, 80)}
+	d := drEffDeviation(drPlan{Metric: "level", Value: 1.5, Unit: "m", OK: true}, before, after, "done", "monitor_readings")
+	if d.Actual == nil || math.Abs(*d.Actual-1.9) > 1e-6 || d.Diff == nil || math.Abs(*d.Diff-0.4) > 1e-6 {
+		t.Fatalf("液位偏差 %+v", d)
+	}
+	d = drEffDeviation(drPlan{Metric: "reduce", Value: 20, Unit: "%", OK: true}, before, after, "executing", "estimated")
+	if d.Actual == nil || math.Abs(*d.Actual-20) > 1e-6 {
+		t.Fatalf("削减偏差 %+v", d)
+	}
+	d = drEffDeviation(drPlan{Metric: "level", Value: 1.5, Unit: "m", OK: true}, nil, nil, "draft", "none")
+	if d.Actual != nil || !strings.Contains(d.Note, "draft") {
+		t.Fatalf("无实测的草稿不应给出实际值：%+v", d)
+	}
+}
+
 func TestDrPlantLinkSeedFromCrossSegment(t *testing.T) {
 	db := drSimDB(t)
 	db.Create(&model.Plant{OrgID: 11, Name: "甲厂", ShortName: "甲", Capacity: 5})

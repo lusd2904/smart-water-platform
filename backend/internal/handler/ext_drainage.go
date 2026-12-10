@@ -59,6 +59,7 @@ func init() {
 		g.POST("/dispatch/orders", mw.RequirePerm(h.DB, "workorder.create"), h.drDispatchCreate)
 		g.PATCH("/dispatch/orders/:id", h.drDispatchUpdate)
 		g.POST("/dispatch/simulate", h.drDispatchSimulate)
+		g.GET("/dispatch/orders/:id/effect", h.drDispatchEffect)
 		// T24-E：检查井按视窗查询（只读，高缩放叠加用）
 		g.GET("/manholes/view", h.drManholesView)
 		drMigrate(h)

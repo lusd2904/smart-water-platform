@@ -81,6 +81,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -1256,7 +1257,327 @@ func (h *H) drDispatchSimulate(c *gin.Context) {
 	})
 }
 
-// ---------- 指令效果 -------
+// ---------- 指令效果 ----------
+
+var (
+	drPlanReduceRe = regexp.MustCompile(`(?:减泵|降频|削减)\s*([0-9]+(?:\.[0-9]+)?)%`)
+	drPlanFillRe   = regexp.MustCompile(`(?:放空至|纳蓄至)\s*([0-9]+(?:\.[0-9]+)?)%\s*库容`)
+	drPlanLevelRe  = regexp.MustCompile(`液位(?:降至|目标|上限(?:放宽至)?)\s*([0-9]+(?:\.[0-9]+)?)\s*m`)
+)
+
+type drPlan struct {
+	Metric string
+	Value  float64
+	Unit   string
+	OK     bool
+}
+
+// drParseDispatchPlan 从指令原文取一个计划值。同时写了减泵和液位时，以减泵/削减为准。
+func drParseDispatchPlan(cmd string) drPlan {
+	if m := drPlanReduceRe.FindStringSubmatch(cmd); m != nil {
+		return drPlan{Metric: "reduce", Value: drParseNum(m[1]), Unit: "%", OK: true}
+	}
+	if m := drPlanFillRe.FindStringSubmatch(cmd); m != nil {
+		return drPlan{Metric: "fill", Value: drParseNum(m[1]), Unit: "%", OK: true}
+	}
+	if m := drPlanLevelRe.FindStringSubmatch(cmd); m != nil {
+		return drPlan{Metric: "level", Value: drParseNum(m[1]), Unit: "m", OK: true}
+	}
+	return drPlan{Metric: "none"}
+}
+
+func drParseNum(s string) float64 {
+	var v float64
+	fmt.Sscanf(s, "%f", &v)
+	return v
+}
+
+type drEffOrder struct {
+	ID         uint      `json:"id"`
+	Code       string    `json:"code"`
+	PlantID    uint      `json:"plantId"`
+	PlantName  string    `json:"plantName,omitempty"`
+	TargetType string    `json:"targetType"`
+	TargetID   uint      `json:"targetId"`
+	TargetName string    `json:"targetName"`
+	Command    string    `json:"command"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason"`
+	Issuer     string    `json:"issuer"`
+	FromAI     bool      `json:"fromAi"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+type drEffPoint struct {
+	TS         time.Time `json:"ts"`
+	Level      *float64  `json:"level"`
+	Flow       *float64  `json:"flow"`
+	Overflow   *float64  `json:"overflow"`
+	FlowSource string    `json:"flowSource,omitempty"`
+}
+
+type drEffSummary struct {
+	AvgLevel       *float64 `json:"avgLevel"`
+	AvgFlow        *float64 `json:"avgFlow"`
+	OverflowVolume float64  `json:"overflowVolume"`
+	OverflowCount  int      `json:"overflowCount"`
+}
+
+type drEffWindow struct {
+	From    time.Time    `json:"from"`
+	To      time.Time    `json:"to"`
+	Series  []drEffPoint `json:"series"`
+	Summary drEffSummary `json:"summary"`
+}
+
+type drEffDev struct {
+	Note       string   `json:"note"`
+	Metric     string   `json:"metric"`
+	Plan       *float64 `json:"plan"`
+	PlanUnit   string   `json:"planUnit"`
+	Actual     *float64 `json:"actual"`
+	ActualUnit string   `json:"actualUnit"`
+	Diff       *float64 `json:"diff"`
+	DiffPct    *float64 `json:"diffPct"`
+	Source     string   `json:"source"`
+}
+
+type drEffResp struct {
+	Note      string      `json:"note"`
+	Caliber   string      `json:"caliber"`
+	Order     drEffOrder  `json:"order"`
+	Anchor    time.Time   `json:"anchor"`
+	Deviation drEffDev    `json:"deviation"`
+	Before    drEffWindow `json:"before"`
+	After     drEffWindow `json:"after"`
+}
+
+func drEffMean(series []drEffPoint, pick func(drEffPoint) *float64) *float64 {
+	sum, n := 0.0, 0.0
+	for _, p := range series {
+		v := pick(p)
+		if v == nil {
+			continue
+		}
+		sum += *v
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	r := drRound2(sum / n)
+	return &r
+}
+
+func drEffSummarize(series []drEffPoint) drEffSummary {
+	s := drEffSummary{AvgLevel: drEffMean(series, func(p drEffPoint) *float64 { return p.Level }), AvgFlow: drEffMean(series, func(p drEffPoint) *float64 { return p.Flow })}
+	for _, p := range series {
+		if p.Overflow == nil || *p.Overflow <= 0 {
+			continue
+		}
+		s.OverflowVolume += *p.Overflow
+		s.OverflowCount++
+	}
+	s.OverflowVolume = drRound2(s.OverflowVolume)
+	return s
+}
+
+// drEffDeviation D07：计划值对实际值。液位、库容看执行后窗口的均值；削减比例看前后流量均值之差。
+func drEffDeviation(plan drPlan, before, after []drEffPoint, status, source string) drEffDev {
+	d := drEffDev{Metric: plan.Metric, Source: source, PlanUnit: plan.Unit, ActualUnit: plan.Unit}
+	if plan.OK {
+		v := drRound2(plan.Value)
+		d.Plan = &v
+	} else {
+		d.Metric = "none"
+		d.Note = "指令原文没有可解析的计划值（液位、库容或削减比例）。"
+	}
+	switch {
+	case status == "draft" || status == "issued" || status == "rejected":
+		extra := "指令状态为 " + status + "，尚未执行完成；执行后窗口按创建时间推算，只作对照。"
+		if d.Note == "" {
+			d.Note = extra
+		} else {
+			d.Note += extra
+		}
+	default:
+		if d.Note == "" {
+			d.Note = "实际值取锚点之后 6 小时的均值。"
+		}
+	}
+	if !plan.OK {
+		return d
+	}
+	var actual *float64
+	switch plan.Metric {
+	case "level":
+		actual = drEffMean(after, func(p drEffPoint) *float64 { return p.Level })
+		d.ActualUnit = "m"
+	case "fill":
+		if lv := drEffMean(after, func(p drEffPoint) *float64 { return p.Level }); lv != nil {
+			r := drRound2(*lv / drSimMaxDepth * 100)
+			actual = &r
+		}
+		d.ActualUnit = "%"
+	case "reduce":
+		bf := drEffMean(before, func(p drEffPoint) *float64 { return p.Flow })
+		af := drEffMean(after, func(p drEffPoint) *float64 { return p.Flow })
+		if bf != nil && af != nil && *bf > 0 {
+			r := drRound2((*bf - *af) / *bf * 100)
+			actual = &r
+		}
+		d.ActualUnit = "%"
+	}
+	if actual == nil {
+		d.Note += "执行窗口没有对应实测，偏差为空。"
+		if source == "" {
+			d.Source = "none"
+		}
+		return d
+	}
+	d.Actual = actual
+	diff := drRound2(*actual - *d.Plan)
+	d.Diff = &diff
+	if *d.Plan != 0 {
+		pct := drRound2(diff / *d.Plan * 100)
+		d.DiffPct = &pct
+	}
+	return d
+}
+
+func (h *H) drEffectSeries(o DrDispatchOrder, cap float64, capH float64) (before, after []drEffPoint, source string) {
+	anchor := o.CreatedAt.Truncate(time.Hour)
+	hours := make([]time.Time, 0, 12)
+	for i := -drSimHours; i < drSimHours; i++ {
+		hours = append(hours, anchor.Add(time.Duration(i)*time.Hour))
+	}
+	levelAt := map[int64]float64{}
+	levelN := map[int64]float64{}
+	flowAt := map[int64]float64{}
+	flowN := map[int64]float64{}
+	flowMeasured := false
+	if o.TargetType == "plant" {
+		source = "metric_points"
+		var pts []model.MetricPoint
+		h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts < ?", o.PlantID, "inflow", hours[0], hours[len(hours)-1].Add(time.Hour)).
+			Order("ts").Find(&pts)
+		for _, p := range pts {
+			k := p.TS.Truncate(time.Hour).Unix()
+			flowAt[k] += p.Value
+			flowN[k]++
+		}
+		flowMeasured = len(pts) > 0
+	} else {
+		source = "monitor_readings"
+		var mps []model.MonitorPoint
+		h.DB.Where("plant_id = ? AND target = ? AND target_id = ? AND kind IN ?", o.PlantID, "pump", o.TargetID, []string{"level", "flow"}).Find(&mps)
+		ids := map[uint]string{}
+		var pids []uint
+		for _, p := range mps {
+			ids[p.ID] = p.Kind
+			pids = append(pids, p.ID)
+		}
+		var rs []model.MonitorReading
+		if len(pids) > 0 {
+			h.DB.Where("point_id IN ? AND ts >= ? AND ts < ?", pids, hours[0], hours[len(hours)-1].Add(time.Hour)).Find(&rs)
+		}
+		for _, r := range rs {
+			k := r.TS.Truncate(time.Hour).Unix()
+			switch ids[r.PointID] {
+			case "level":
+				levelAt[k] += r.Value
+				levelN[k]++
+			case "flow":
+				flowAt[k] += r.Value
+				flowN[k]++
+				flowMeasured = true
+			}
+		}
+		if !flowMeasured {
+			source = "estimated"
+		}
+	}
+	build := func(start time.Time) []drEffPoint {
+		out := make([]drEffPoint, 0, drSimHours)
+		for i := 0; i < drSimHours; i++ {
+			ts := start.Add(time.Duration(i) * time.Hour)
+			k := ts.Unix()
+			pt := drEffPoint{TS: ts}
+			if levelN[k] > 0 {
+				v := drRound2(levelAt[k] / levelN[k])
+				pt.Level = &v
+			}
+			if flowN[k] > 0 {
+				v := drRound2(flowAt[k] / flowN[k])
+				pt.Flow = &v
+				pt.FlowSource = "measured"
+			} else if pt.Level != nil && o.TargetType != "plant" && cap > 0 {
+				lf := 0.55 + math.Min(0.4, *pt.Level/10)
+				v := drRound2(cap * lf)
+				pt.Flow = &v
+				pt.FlowSource = "estimated"
+			}
+			ov := 0.0
+			switch {
+			case o.TargetType == "plant" && pt.Flow != nil && capH > 0 && *pt.Flow > capH:
+				ov = drRound2(*pt.Flow - capH)
+				pt.Overflow = &ov
+			case o.TargetType != "plant" && pt.Level != nil && *pt.Level > drSimLevelAlarm && pt.Flow != nil && cap > 0 && *pt.Flow > cap:
+				ov = drRound2(*pt.Flow - cap)
+				pt.Overflow = &ov
+			default:
+				z := 0.0
+				pt.Overflow = &z
+			}
+			out = append(out, pt)
+		}
+		return out
+	}
+	return build(anchor.Add(-drSimHours * time.Hour)), build(anchor), source
+}
+
+func (h *H) drDispatchEffect(c *gin.Context) {
+	ids := mw.Get(c).PlantIDs
+	var o DrDispatchOrder
+	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&o).Error != nil {
+		resp.Fail(c, 404, "指令不存在")
+		return
+	}
+	names := h.plantNames(ids)
+	cap, capH := 0.0, 0.0
+	if o.TargetType == "plant" {
+		var p model.Plant
+		if h.DB.Where("id = ? AND id IN ?", o.TargetID, ids).Limit(1).Find(&p); p.ID > 0 {
+			capH = p.Capacity * 10000 / 24
+		}
+	} else {
+		var s model.PumpStation
+		if h.DB.Where("id = ? AND plant_id IN ?", o.TargetID, ids).Limit(1).Find(&s); s.ID > 0 {
+			cap = s.Capacity
+		}
+	}
+	anchor := o.CreatedAt.Truncate(time.Hour)
+	before, after, source := h.drEffectSeries(o, cap, capH)
+	bw := drEffWindow{From: anchor.Add(-drSimHours * time.Hour), To: anchor, Series: before, Summary: drEffSummarize(before)}
+	aw := drEffWindow{From: anchor, To: anchor.Add(drSimHours * time.Hour), Series: after, Summary: drEffSummarize(after)}
+	plan := drParseDispatchPlan(o.Command)
+	note := "执行效果为" + drSimCaliber + "。D07 是计划值对实际值：计划值从指令原文解析，实际值是锚点后 6 小时的均值。" +
+		"D06 是锚点前后各 6 小时的液位、流量、溢流。锚点取指令创建时间所在整点（指令表没有单独的执行时刻字段）。" +
+		"泵站液位来自 monitor_readings；流量有测点用测点，没有则按前池液位估算 q = 能力×(0.55+min(0.4, 液位/10))。" +
+		"液位超过 4.2 m 且估算流量超过泵站能力时，超出部分记为溢流。厂对象的流量用 metric_points.inflow，超过小时处理能力的部分记为溢流。" +
+		"初雨污染不单独建模（X27）。" + h.drPlantLinkNote([]uint{o.PlantID})
+	resp.OK(c, drEffResp{
+		Note: note, Caliber: drSimCaliber,
+		Order: drEffOrder{
+			ID: o.ID, Code: o.Code, PlantID: o.PlantID, PlantName: names[o.PlantID],
+			TargetType: o.TargetType, TargetID: o.TargetID, TargetName: o.TargetName,
+			Command: o.Command, Status: o.Status, Reason: o.Reason, Issuer: o.Issuer,
+			FromAI: o.FromAI, CreatedAt: o.CreatedAt,
+		},
+		Anchor: anchor, Deviation: drEffDeviation(plan, before, after, o.Status, source),
+		Before: bw, After: aw,
+	})
+}
 
 // 中间提交引用尚未在本提交使用的常量，避免未使用声明。最终提交没有这段。
 var _ = []any{drSimRunoff, drSimDryFactor, drSimEta, drSimLevelAlarm, drSimHours, drSimHistDays, drSimHistPrefix}
