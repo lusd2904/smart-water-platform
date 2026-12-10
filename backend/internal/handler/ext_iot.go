@@ -148,14 +148,15 @@ func (IotShadow) TableName() string { return "iot_shadow" }
 // ProductKey 列存协议名，作为分组键（同一厂的 mqtt 设备共用一条）。
 type IotAdapter struct {
 	model.Base
-	Name       string     `gorm:"size:96" json:"name"`
-	Protocol   string     `gorm:"size:16" json:"protocol"`
-	PlantID    uint       `gorm:"index:idx_iot_adp,priority:1" json:"plantId"`
-	ProductKey string     `gorm:"size:32;index:idx_iot_adp,priority:2" json:"productKey"` // 此处存协议名
-	PointCount int        `json:"pointCount"`                                             // 已绑定的读数点数
-	SampleSec  int        `json:"sampleSec"`
-	LastMsgAt  *time.Time `json:"lastMsgAt"`
-	Status     string     `gorm:"size:16" json:"status"` // online|offline|idle
+	Name            string     `gorm:"size:96" json:"name"`
+	Protocol        string     `gorm:"size:16" json:"protocol"`
+	PlantID         uint       `gorm:"index:idx_iot_adp,priority:1" json:"plantId"`
+	ProductKey      string     `gorm:"size:32;index:idx_iot_adp,priority:2" json:"productKey"` // 此处存协议名
+	PointCount      int        `json:"pointCount"`                                             // 已绑定的读数点数
+	SampleSec       int        `json:"sampleSec"`
+	LastMsgAt       *time.Time `json:"lastMsgAt"`
+	LastHeartbeatAt *time.Time `json:"lastHeartbeatAt"`
+	Status          string     `gorm:"size:16" json:"status"` // online|offline|idle
 }
 
 func (IotAdapter) TableName() string { return "iot_adapter" }
@@ -223,8 +224,15 @@ func iotBoot(h *H) {
 	iotRun(h)
 }
 
-// iotMigrate 建 7 张 iot_* 表；给读数表加 q 列与「点 + ts」唯一键（先去重）
+// iotMigrate 建 7 张 iot_* 表；给老库 iot_adapter 补 last_heartbeat_at 列；给读数表加 q 列与「点 + ts」唯一键（先去重）
 func iotMigrate(h *H) error {
+	m := h.DB.Migrator()
+	if m.HasTable("iot_adapter") && !m.HasColumn("iot_adapter", "last_heartbeat_at") {
+		if err := h.DB.Exec("ALTER TABLE iot_adapter ADD COLUMN last_heartbeat_at DATETIME NULL").Error; err != nil {
+			return fmt.Errorf("iot_adapter 加 last_heartbeat_at 列: %w", err)
+		}
+		log.Printf("[iot] iot_adapter 已加列 last_heartbeat_at DATETIME NULL")
+	}
 	if err := h.DB.AutoMigrate(&IotProduct{}, &IotProperty{}, &IotDevice{}, &IotBind{}, &IotShadow{}, &IotAdapter{}, &IotStatsHour{}); err != nil {
 		return fmt.Errorf("automigrate: %w", err)
 	}

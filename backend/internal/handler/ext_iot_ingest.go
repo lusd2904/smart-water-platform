@@ -39,10 +39,11 @@ import (
 )
 
 const (
-	iotBatchMax    = 500
-	iotFlushEvery  = time.Second
-	iotReloadEvery = 5 * time.Minute
-	iotTopicFilter = "sw/v1/+/+/+/telemetry"
+	iotBatchMax           = 500
+	iotFlushEvery         = time.Second
+	iotReloadEvery        = 5 * time.Minute
+	iotTopicFilter        = "sw/v1/+/+/+/telemetry"
+	iotAdapterTopicFilter = "sw/v1/GROUP/adapter/+/heartbeat"
 )
 
 type iotMsg struct {
@@ -128,26 +129,34 @@ type iotLive struct {
 	Online bool
 }
 
+type iotAdapterHBRec struct {
+	topicName string
+	hb        iotAdapterHeartbeat
+	recv      time.Time
+}
+
 type iotIngest struct {
-	db        *gorm.DB
-	ch        chan iotMsg
-	dev       map[string]*iotDevInfo
-	binds     map[string][]iotBindInfo
-	qst       *iotQState
-	pending   []iotPend
-	stat      map[string]*iotStatAcc
-	met       map[string]*iotMetAcc
-	seen      map[string]int64
-	alarm     map[uint]*iotAlarmMem
-	alarmOpen map[string]bool
-	live      map[string]iotLive
-	shadow    map[string]string
-	adp       map[string]time.Time
-	expAt     time.Time
-	logAt     time.Time
-	dropN     int64
-	badN      int
-	skipN     int
+	db         *gorm.DB
+	ch         chan iotMsg
+	dev        map[string]*iotDevInfo
+	binds      map[string][]iotBindInfo
+	qst        *iotQState
+	pending    []iotPend
+	stat       map[string]*iotStatAcc
+	met        map[string]*iotMetAcc
+	seen       map[string]int64
+	alarm      map[uint]*iotAlarmMem
+	alarmOpen  map[string]bool
+	live       map[string]iotLive
+	shadow     map[string]string
+	adp        map[string]time.Time
+	adpHB      map[string]iotAdapterHBRec
+	adpCheckAt time.Time
+	expAt      time.Time
+	logAt      time.Time
+	dropN      int64
+	badN       int
+	skipN      int
 }
 
 func iotRun(h *H) {
@@ -183,15 +192,18 @@ func iotRun(h *H) {
 		opts.SetPassword(pass)
 	}
 	opts.SetOnConnectHandler(func(c mqtt.Client) {
-		tok := c.Subscribe(iotTopicFilter, 1, g.onMessage)
-		go func() {
-			tok.Wait()
-			if err := tok.Error(); err != nil {
-				log.Printf("[iot] 订阅失败: %v", err)
-				return
-			}
-			log.Printf("[iot] 已订阅 %s", iotTopicFilter)
-		}()
+		for _, filter := range []string{iotTopicFilter, iotAdapterTopicFilter} {
+			f := filter
+			tok := c.Subscribe(f, 1, g.onMessage)
+			go func() {
+				tok.Wait()
+				if err := tok.Error(); err != nil {
+					log.Printf("[iot] 订阅 %s 失败: %v", f, err)
+					return
+				}
+				log.Printf("[iot] 已订阅 %s", f)
+			}()
+		}
 	})
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		log.Printf("[iot] MQTT 断开: %v", err)
@@ -214,6 +226,7 @@ func newIotIngest(db *gorm.DB) *iotIngest {
 		stat: map[string]*iotStatAcc{}, met: map[string]*iotMetAcc{},
 		seen: map[string]int64{}, alarm: map[uint]*iotAlarmMem{}, alarmOpen: map[string]bool{},
 		live: map[string]iotLive{}, shadow: map[string]string{}, adp: map[string]time.Time{},
+		adpHB: map[string]iotAdapterHBRec{},
 	}
 }
 
@@ -251,6 +264,7 @@ func (g *iotIngest) loop() {
 			g.rollMetrics(now)
 			g.touchExpected(now)
 			g.flush()
+			g.checkAdapterOffline(now)
 			g.maybePrune(now)
 			g.maybeLog(now)
 		case <-reload.C:
@@ -262,6 +276,10 @@ func (g *iotIngest) loop() {
 }
 
 func (g *iotIngest) handle(msg iotMsg) {
+	if adpName, ok := iotParseAdapterTopic(msg.topic); ok {
+		g.handleAdapterHeartbeat(adpName, msg.body, msg.recv)
+		return
+	}
 	plant, product, code, ok := iotParseTopic(msg.topic)
 	if !ok {
 		g.badN++
@@ -401,6 +419,7 @@ func (g *iotIngest) flush() {
 	g.flushShadow()
 	g.flushDevices()
 	g.flushAdapters()
+	g.flushAdapterHeartbeats()
 }
 
 func (g *iotIngest) flushRows() {
@@ -658,6 +677,105 @@ func (g *iotIngest) flushAdapters() {
 			continue
 		}
 		delete(g.adp, key)
+	}
+}
+
+func (g *iotIngest) handleAdapterHeartbeat(topicName string, body []byte, recv time.Time) {
+	hb, err := iotParseAdapterHeartbeat(body, topicName)
+	if err != nil {
+		g.badN++
+		return
+	}
+	g.adpHB[hb.Adapter] = iotAdapterHBRec{topicName: topicName, hb: hb, recv: recv}
+}
+
+func (g *iotIngest) flushAdapterHeartbeats() {
+	if len(g.adpHB) == 0 {
+		return
+	}
+	for k, rec := range g.adpHB {
+		hb := rec.hb
+		var row IotAdapter
+		err := g.db.Where("name = ?", hb.Adapter).Limit(1).Find(&row).Error
+		if err != nil {
+			log.Printf("[iot] 查询适配器心跳目标: %v", err)
+			continue
+		}
+		if row.ID == 0 && rec.topicName != "" {
+			if err := g.db.Where("REPLACE(name, ' ', '-') = ?", rec.topicName).Limit(1).Find(&row).Error; err != nil {
+				log.Printf("[iot] 查询适配器心跳别名: %v", err)
+				continue
+			}
+		}
+		if row.ID > 0 {
+			recv := rec.recv
+			upd := map[string]any{
+				"last_heartbeat_at": recv,
+				"status":            hb.Status,
+			}
+			if row.SampleSec <= 0 && hb.SampleSec > 0 {
+				upd["sample_sec"] = hb.SampleSec
+			}
+			if row.PointCount == 0 && hb.PointCount > 0 {
+				upd["point_count"] = hb.PointCount
+			}
+			if err := g.db.Model(&IotAdapter{}).Where("id = ?", row.ID).Updates(upd).Error; err != nil {
+				log.Printf("[iot] 更新适配器心跳: %v", err)
+				continue
+			}
+			delete(g.adpHB, k)
+			continue
+		}
+		if hb.Protocol == "" {
+			delete(g.adpHB, k)
+			continue
+		}
+		sec := hb.SampleSec
+		if sec <= 0 {
+			sec = iotDefaultSampleSec
+		}
+		recv := rec.recv
+		newRow := IotAdapter{
+			Name:            hb.Adapter,
+			Protocol:        hb.Protocol,
+			PlantID:         hb.PlantID,
+			ProductKey:      hb.Protocol,
+			PointCount:      hb.PointCount,
+			SampleSec:       sec,
+			LastHeartbeatAt: &recv,
+			Status:          hb.Status,
+		}
+		if err := g.db.Create(&newRow).Error; err != nil {
+			log.Printf("[iot] 新增适配器心跳记录: %v", err)
+			continue
+		}
+		delete(g.adpHB, k)
+	}
+}
+
+func (g *iotIngest) checkAdapterOffline(now time.Time) {
+	if !g.adpCheckAt.IsZero() && now.Sub(g.adpCheckAt) < iotAdapterCheckEvery {
+		return
+	}
+	g.adpCheckAt = now
+	var rows []IotAdapter
+	if err := g.db.Select("id, sample_sec, last_heartbeat_at, last_msg_at, status").Find(&rows).Error; err != nil {
+		log.Printf("[iot] 检查适配器超时: %v", err)
+		return
+	}
+	for _, a := range rows {
+		if a.Status == "offline" {
+			continue
+		}
+		timeout := iotAdapterTimeout(a.SampleSec)
+		expired := (a.LastHeartbeatAt != nil && now.Sub(*a.LastHeartbeatAt) > timeout) ||
+			(a.LastHeartbeatAt == nil && a.LastMsgAt != nil && now.Sub(*a.LastMsgAt) > timeout)
+		if !expired {
+			continue
+		}
+		if err := g.db.Model(&IotAdapter{}).Where("id = ?", a.ID).Update("status", "offline").Error; err != nil {
+			log.Printf("[iot] 标记适配器离线: %v", err)
+		}
 	}
 }
 
