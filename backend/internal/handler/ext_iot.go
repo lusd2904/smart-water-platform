@@ -7,7 +7,7 @@ package handler
 // 主题：sw/v1/{plantCode}/{productKey}/{deviceCode}/telemetry
 //   plantCode  = "P%02d" 格式的厂站编码（plants.id，如 P01）
 //   productKey = iot_product.key（如 pump_rtu）
-//   deviceCode = iot_device.iot_code（全局唯一，如 P01-RT-0007）
+//   deviceCode = iot_device.iot_code（全局唯一，如 P01-PU-7，格式 P%02d-{种类}-id）
 //   订阅过滤器：sw/v1/+/+/+/telemetry，QoS 1
 //
 // 报文（UTF-8 JSON，一条报文 = 一台设备在同一采样时刻的一组属性）：
@@ -25,10 +25,17 @@ package handler
 //
 // ===================== 质量位 q（monitor_readings / device_readings） =====================
 //   0 正常  1 缺测  2 超量程  3 恒值  4 突变  5 维护  6 故障（含设备自检异常、设备时间与接收时间偏差 > 10 分钟）
+//   优先级：故障（flags.fault、自检异常、|设备时间-接收时间|>10 分钟）> 维护 > 缺测 > 超量程 > 恒值 > 突变 > 正常。
+//   恒值只判 analog，连续 6 个相等值；雨量、累计、状态不判恒值（晴天雨量为 0 不是恒值故障）。
+//   突变只判 analog，且量程上限大于下限，相邻变化超过量程跨度的 30%。hi<=lo 时不判超量程、不判突变。
+//   自检量程：batt_v 3.0–4.3 V，tilt 0–30°，water_in>=1 算故障，case_temp -20–70℃，case_hum 0–95%。
+//   报文里没有自检属性不算故障。迟到（接收晚于设备时间 60s 以上）只计 late，不单独改 q。
 //
 // ===================== 三个率口径（iot_stats_hour，按设备时间所在整点计） =====================
-//   expected = Σ(该设备已绑定属性) 每小时应有点数 3600/sample_sec，当前小时按已过去的比例折算
-//   received = 入库的不重复采样点数；dup = 补传重复被唯一键丢弃的点数；late = 接收时间晚于设备时间 60 s 以上（补传）
+//   expected = Σ(该设备已绑定属性) 每小时应有点数 3600/sample_sec，当前小时按已过去的比例折算。自检属性不计入。
+//   received = 不重复采样点数，含缺测。缺测不写入 value=0 的行（避免旧图把缺测画成 0），只计 received、不计 valid。
+//   dup      = 同一设备、属性、设备时间的重复（读数表唯一键丢弃，或缺测/仅指标的内存去重）
+//   late     = 接收时间晚于设备时间 60 s 以上；与 dup 分开计，迟到且重复则两者都加
 //   valid    = received 中 q=0 的点数
 //   到报率 = received/expected；有效率 = valid/received
 
@@ -109,7 +116,9 @@ func (IotDevice) TableName() string { return "iot_device" }
 //	target=device ：target_id=devices.id，target_code=device_readings.code
 //	target=metric ：target_id=plants.id，target_code=metric code，agg 决定整点聚合方式
 //
-// 同一属性可绑多个目标（如进水流量既写 inflow 指标又写别处）；同一目标只能被一条绑定占用。
+// 同一属性可绑多个目标（如进水流量既写 inflow 指标又写别处）。
+// 同一监测点、同一设备读数（target+target_id+target_code）只被一条绑定占用。
+// 厂级指标例外：多个分项可以绑到同一个 metric code，整点按 agg 汇总（sum 相加）。
 type IotBind struct {
 	model.Base
 	ProductKey string `gorm:"size:32" json:"productKey"`
@@ -135,14 +144,15 @@ type IotShadow struct {
 
 func (IotShadow) TableName() string { return "iot_shadow" }
 
-// IotAdapter 采集适配器：按（厂站，产品）一条，反映该组设备的最近报文时间与状态
+// IotAdapter 采集适配器：按（厂站，协议）一条，反映该组设备的最近报文时间与状态。
+// ProductKey 列存协议名，作为分组键（同一厂的 mqtt 设备共用一条）。
 type IotAdapter struct {
 	model.Base
 	Name       string     `gorm:"size:96" json:"name"`
 	Protocol   string     `gorm:"size:16" json:"protocol"`
 	PlantID    uint       `gorm:"index:idx_iot_adp,priority:1" json:"plantId"`
-	ProductKey string     `gorm:"size:32;index:idx_iot_adp,priority:2" json:"productKey"`
-	PointCount int        `json:"pointCount"` // 已绑定的读数点数
+	ProductKey string     `gorm:"size:32;index:idx_iot_adp,priority:2" json:"productKey"` // 此处存协议名
+	PointCount int        `json:"pointCount"`                                             // 已绑定的读数点数
 	SampleSec  int        `json:"sampleSec"`
 	LastMsgAt  *time.Time `json:"lastMsgAt"`
 	Status     string     `gorm:"size:16" json:"status"` // online|offline|idle
