@@ -489,9 +489,11 @@ func (h *H) drHouseholdSituation(c *gin.Context) {
 	}
 
 	// 2) H02 在线超排 + H03/X37 偷排三类规则热点
-	// [IOT-HOOK: household_outlet.cod / nh3 / conductivity / flow] 第 0 批合入后切实时监测表
+	// [IOT-HOOK: household_outlet.cod 已接入] 排口 COD 监测点已被物联网 cod 属性绑定（iot_bind target=monitor）且 30 分钟内有读数的，
+	// COD 改读 monitor_readings 最新值并据此判定超排；nh3 / conductivity / flow 物联网侧暂未绑定，沿用 dr_household_telemetry 种子
 	var tels []DrHouseholdTelemetry
 	h.DB.Where("plant_id IN ?", ids).Order("score desc").Find(&tels)
+	hhIot := h.drHouseholdIot(tels, now)
 	hhIDs := make([]uint, 0, len(tels))
 	for _, t := range tels {
 		hhIDs = append(hhIDs, t.HouseholdID)
@@ -536,7 +538,7 @@ func (h *H) drHouseholdSituation(c *gin.Context) {
 					"householdId": hh.ID, "code": hh.Code, "name": hh.Name, "industry": hh.Industry,
 					"cod": t.COD, "codLimit": t.CODLimit, "codOverHours": t.CODOverHours,
 					"nh3": t.NH3, "nh3Limit": t.NH3Limit, "nh3OverHours": t.NH3OverHours,
-					"flow": t.Flow, "overFactors": strings.Join(factors, "、"),
+					"flow": t.Flow, "overFactors": strings.Join(factors, "、"), "source": drSensorSrc(hhIot[t.HouseholdID]),
 					"lng": hh.Lng, "lat": hh.Lat,
 				})
 			}
@@ -563,14 +565,14 @@ func (h *H) drHouseholdSituation(c *gin.Context) {
 					"rules": rs, "ruleLabels": labels, "score": t.Score, "evidence": t.Evidence,
 					"cod": t.COD, "codNightRatio": t.CODNightRatio, "conductivity": t.Conductivity,
 					"condSpikePct": t.CondSpikePct, "flow": t.Flow, "nightFlowRatio": t.NightFlowRatio,
-					"flowAnomalyPct": t.FlowAnomalyPct,
+					"flowAnomalyPct": t.FlowAnomalyPct, "source": drSensorSrc(hhIot[t.HouseholdID]),
 				})
 			}
 		}
 	}
 
 	resp.OK(c, gin.H{
-		"dataSource": "households + dr_household_telemetry（第 0 批合入后切 household_outlet）",
+		"dataSource": "households + dr_household_telemetry + monitor_readings（排口 COD 已绑定物联网且 30 分钟内有读数的改读实时值，其余指标沿用种子）",
 		"permit": gin.H{
 			"total":      hhTotal,
 			"valid":      pMap["有效"],
@@ -581,7 +583,7 @@ func (h *H) drHouseholdSituation(c *gin.Context) {
 			"due30List":  dueList,
 		},
 		"overDischarge": gin.H{
-			"monitoredCount": len(tels),
+			"monitoredCount": len(tels), "iotCount": len(hhIot),
 			"overCount":      len(overItems),
 			"totalOverHours": totalOverHours,
 			"items":          overItems,

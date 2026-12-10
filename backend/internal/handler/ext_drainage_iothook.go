@@ -309,3 +309,52 @@ func drPipeSensorAlarm(kind string, v map[string]float64) string {
 	}
 	return strings.Join(hit, " / ")
 }
+
+// drHouseholdIot 重点排水户排口 COD：排水户的水质监测点（target=household, kind=quality）若被物联网
+// household_outlet 设备的 cod 属性绑定（iot_bind target=monitor prop_code=cod），且 drWlIotFresh 内有读数，
+// 用最新读数覆盖 tels[].COD，返回改读实时值的 household_id。其余指标物联网侧未绑定，不改。
+func (h *H) drHouseholdIot(tels []DrHouseholdTelemetry, now time.Time) map[uint]bool {
+	out := map[uint]bool{}
+	if len(tels) == 0 || !h.DB.Migrator().HasTable("iot_bind") || !h.DB.Migrator().HasTable("monitor_readings") {
+		return out
+	}
+	hids := make([]uint, 0, len(tels))
+	for _, t := range tels {
+		hids = append(hids, t.HouseholdID)
+	}
+	pt2hh := map[uint]uint{}
+	pids := []uint{}
+	for i := 0; i < len(hids); i += 900 {
+		j := min(i+900, len(hids))
+		var mps []model.MonitorPoint
+		h.DB.Select("id, target_id").Where("target = ? AND kind = ? AND target_id IN ?", "household", "quality", hids[i:j]).Order("id").Find(&mps)
+		for _, m := range mps {
+			pt2hh[m.ID] = m.TargetID
+			pids = append(pids, m.ID)
+		}
+	}
+	if len(pids) == 0 {
+		return out
+	}
+	var bound []uint
+	for i := 0; i < len(pids); i += 900 {
+		j := min(i+900, len(pids))
+		var part []uint
+		h.DB.Raw("SELECT DISTINCT target_id FROM iot_bind WHERE target = 'monitor' AND prop_code = 'cod' AND target_id IN ?", pids[i:j]).Scan(&part)
+		bound = append(bound, part...)
+	}
+	if len(bound) == 0 {
+		return out
+	}
+	cod := map[uint]float64{}
+	for pid, v := range h.drMonLatest(bound, now.Add(-drWlIotFresh)) {
+		cod[pt2hh[pid]] = v
+	}
+	for i := range tels {
+		if v, ok := cod[tels[i].HouseholdID]; ok {
+			tels[i].COD = drRound2(v)
+			out[tels[i].HouseholdID] = true
+		}
+	}
+	return out
+}

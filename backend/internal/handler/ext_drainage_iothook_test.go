@@ -163,3 +163,53 @@ func TestDrPipeSensorIot(t *testing.T) {
 		t.Fatalf("读数过期的水质节点应沿用种子，得到 %+v", q)
 	}
 }
+
+// 重点排水户排口：COD 监测点被物联网 cod 属性绑定且 30 分钟内有读数时改读实时值；未绑定或读数过期的沿用种子。
+func TestDrHouseholdIot(t *testing.T) {
+	h, p1, _ := dr2bTestDB(t)
+	now := time.Now()
+	mk := func(hh uint, code string, ago time.Duration, v float64) model.MonitorPoint {
+		mp := model.MonitorPoint{PlantID: p1, Code: code, Name: code + "出口COD", Kind: "quality", Target: "household", TargetID: hh, Unit: "mg/L", Limit: 500}
+		if err := h.DB.Create(&mp).Error; err != nil {
+			t.Fatal(err)
+		}
+		h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-ago), Value: v})
+		return mp
+	}
+	fresh := mk(701, "HHT1", 3*time.Minute, 620)
+	stale := mk(702, "HHT2", 2*time.Hour, 900)
+	mk(703, "HHT3", 3*time.Minute, 880)
+	tels := func() []DrHouseholdTelemetry {
+		return []DrHouseholdTelemetry{
+			{HouseholdID: 701, COD: 200, CODLimit: 500},
+			{HouseholdID: 702, COD: 300, CODLimit: 500},
+			{HouseholdID: 703, COD: 100, CODLimit: 500},
+		}
+	}
+
+	// 1) 没有 iot_bind 表：不改
+	ts := tels()
+	if hit := h.drHouseholdIot(ts, now); len(hit) != 0 || ts[0].COD != 200 {
+		t.Fatalf("无 iot_bind 表时不应改读，得到 hit=%v cod=%v", hit, ts[0].COD)
+	}
+
+	// 2) 绑定 701（新鲜）与 702（过期）；703 有新鲜读数但未绑定
+	if err := h.DB.AutoMigrate(&IotBind{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []model.MonitorPoint{fresh, stale} {
+		b := monBind("cod", p.ID, p.Code)
+		b.IotCode = "T" + p.Code
+		if err := h.DB.Create(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts = tels()
+	hit := h.drHouseholdIot(ts, now)
+	if !hit[701] || hit[702] || hit[703] {
+		t.Fatalf("应只有 701 改读物联网，得到 %v", hit)
+	}
+	if ts[0].COD != 620 || ts[1].COD != 300 || ts[2].COD != 100 {
+		t.Fatalf("COD 应为 620/300/100，得到 %v/%v/%v", ts[0].COD, ts[1].COD, ts[2].COD)
+	}
+}
