@@ -114,3 +114,60 @@ func (h *H) drWaterlogIot(wids []uint, now time.Time) map[uint]drWlIot {
 	}
 	return out
 }
+
+// drIotOverlayLast 已被物联网绑定（iot_bind target=monitor）的监测点，若 drWlIotFresh 内有读数，
+// 用最新读数覆盖 Last，返回覆盖的点数。物联网入库只写 monitor_readings，不回写 monitor_points.last；
+// demo feed 又会跳过已绑定点，所以已绑定点的 Last 会停在开启物联网前的值，需要在读侧覆盖。
+func (h *H) drIotOverlayLast(pts []model.MonitorPoint, now time.Time) int {
+	if len(pts) == 0 || !h.DB.Migrator().HasTable("iot_bind") || !h.DB.Migrator().HasTable("monitor_readings") {
+		return 0
+	}
+	ids := make([]uint, 0, len(pts))
+	for _, p := range pts {
+		ids = append(ids, p.ID)
+	}
+	var bound []uint
+	for i := 0; i < len(ids); i += 900 {
+		j := min(i+900, len(ids))
+		var part []uint
+		h.DB.Raw("SELECT DISTINCT target_id FROM iot_bind WHERE target = 'monitor' AND target_id IN ?", ids[i:j]).Scan(&part)
+		bound = append(bound, part...)
+	}
+	if len(bound) == 0 {
+		return 0
+	}
+	latest := h.drMonLatest(bound, now.Add(-drWlIotFresh))
+	n := 0
+	for i := range pts {
+		if v, ok := latest[pts[i].ID]; ok {
+			pts[i].Last = v
+			n++
+		}
+	}
+	return n
+}
+
+// drMonLatest 取各监测点 since 之后的最新一条读数（有 q 列时只取质量正常的读数）。
+func (h *H) drMonLatest(pids []uint, since time.Time) map[uint]float64 {
+	out := map[uint]float64{}
+	qok := h.DB.Migrator().HasColumn("monitor_readings", "q")
+	for i := 0; i < len(pids); i += 900 {
+		j := min(i+900, len(pids))
+		cond := "point_id IN ? AND ts >= ?"
+		args := []any{pids[i:j], since}
+		if qok {
+			cond += " AND q = ?"
+			args = append(args, iotQOK)
+		}
+		var rows []struct {
+			PointID uint
+			Value   float64
+		}
+		h.DB.Raw("SELECT r.point_id, r.value FROM monitor_readings r JOIN (SELECT point_id, MAX(ts) AS mt FROM monitor_readings WHERE "+
+			cond+" GROUP BY point_id) m ON m.point_id = r.point_id AND m.mt = r.ts", args...).Scan(&rows)
+		for _, r := range rows {
+			out[r.PointID] = r.Value
+		}
+	}
+	return out
+}

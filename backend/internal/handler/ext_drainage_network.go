@@ -734,9 +734,10 @@ func (h *H) drNetAnalysis(c *gin.Context) {
 	names := h.plantNames(ids)
 
 	// 1) N01 充满度：结合检查井液位点与对应片区平均管径估算充满度 = 水深 / 管径(m)
-	// [IOT-HOOK: manhole_level.level] 优先读 monitor_points(kind=level, target=manhole) 最新液位
+	// [IOT-HOOK: manhole_level.level 已接入] 已绑定物联网的液位点用 30 分钟内最新 monitor_readings 覆盖 Last，其余沿用 monitor_points.last
 	var lvPts []model.MonitorPoint
 	h.DB.Where("plant_id IN ? AND kind = ? AND target = ?", ids, "level", "manhole").Find(&lvPts)
+	h.drIotOverlayLast(lvPts, time.Now())
 	mhZone := map[uint]uint{}
 	var mhIDs []uint
 	for _, p := range lvPts {
@@ -807,9 +808,10 @@ func (h *H) drNetAnalysis(c *gin.Context) {
 	}
 
 	// 2) N02 晴雨比与入流入渗：读近 7 日降雨分晴/雨天，统计各厂/分区流量点或按片区面积+管长+风险折算（标演示口径）
-	// [IOT-HOOK: manhole_flow.flow] 优先读 monitor_points(kind=flow) 实测均值
+	// [IOT-HOOK: manhole_flow.flow 已接入] 已绑定物联网的流量点同样用 30 分钟内最新读数覆盖 Last
 	var flowPts []model.MonitorPoint
 	h.DB.Where("plant_id IN ? AND kind = ?", ids, "flow").Find(&flowPts)
+	h.drIotOverlayLast(flowPts, time.Now())
 	keys, rain, _ := h.drRainHourly(ids, 7*24)
 	var rainDays, dryDays float64
 	for _, k := range keys {

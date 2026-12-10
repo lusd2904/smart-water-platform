@@ -59,3 +59,55 @@ func TestDrWaterlogIotFirst(t *testing.T) {
 		t.Fatalf("积水等级应按物联网水深计算，得到 %s", s.Level)
 	}
 }
+
+// 窨井液位/流量：已绑定物联网且 30 分钟内有读数的监测点用最新读数覆盖 Last；没有绑定或读数过期的沿用原值。
+func TestDrIotOverlayLast(t *testing.T) {
+	h, p1, _ := dr2bTestDB(t)
+	var lv model.MonitorPoint
+	if err := h.DB.Where("code = ?", "JWY1").First(&lv).Error; err != nil {
+		t.Fatal(err)
+	}
+	stale := model.MonitorPoint{PlantID: p1, Code: "JWY9", Name: "过期液位", Kind: "level", Target: "manhole", TargetID: lv.TargetID, Unit: "m", Limit: 2.2, Online: true, Last: 1.1}
+	if err := h.DB.Create(&stale).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h.DB.Create(&model.MonitorReading{PointID: lv.ID, TS: now.Add(-2 * time.Minute), Value: 3.3})
+	h.DB.Create(&model.MonitorReading{PointID: stale.ID, TS: now.Add(-2 * time.Hour), Value: 9.9})
+	load := func() []model.MonitorPoint {
+		var pts []model.MonitorPoint
+		h.DB.Where("id IN ?", []uint{lv.ID, stale.ID}).Order("id").Find(&pts)
+		if len(pts) != 2 {
+			t.Fatalf("应取到 2 个监测点，得到 %d", len(pts))
+		}
+		return pts
+	}
+
+	// 1) 没有 iot_bind 表：不覆盖
+	pts := load()
+	if n := h.drIotOverlayLast(pts, now); n != 0 || pts[0].Last != lv.Last {
+		t.Fatalf("无 iot_bind 表时不应覆盖，得到 n=%d last=%v", n, pts[0].Last)
+	}
+
+	// 2) 有表但没有绑定：不覆盖
+	if err := h.DB.AutoMigrate(&IotBind{}); err != nil {
+		t.Fatal(err)
+	}
+	pts = load()
+	if n := h.drIotOverlayLast(pts, now); n != 0 || pts[0].Last != lv.Last {
+		t.Fatalf("未绑定时不应覆盖，得到 n=%d last=%v", n, pts[0].Last)
+	}
+
+	// 3) 两点都绑定：新鲜读数覆盖，过期读数不覆盖
+	for _, p := range []model.MonitorPoint{lv, stale} {
+		b := IotBind{IotCode: "T" + p.Code, PropCode: "level", Target: "monitor", TargetID: p.ID, TargetCode: p.Code, Agg: "last"}
+		if err := h.DB.Create(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	pts = load()
+	n := h.drIotOverlayLast(pts, now)
+	if n != 1 || pts[0].Last != 3.3 || pts[1].Last != 1.1 {
+		t.Fatalf("应只覆盖有新鲜读数的点，得到 n=%d last=%v/%v", n, pts[0].Last, pts[1].Last)
+	}
+}
