@@ -3,8 +3,9 @@
 
 仅访问本地 Docker 部署的平台（默认 http://localhost:8088），不在本机直接起服务。
 用法：
-  python3 scripts/demo_record.py --mode all [--base http://localhost:8088] \
+  SW_SMOKE_PASSWORD=... python3 scripts/demo_record.py --mode all [--base http://localhost:8088] \
       [--shot-dir /tmp/swd/shots] [--video-out ../../../01-规划/演示录屏_2026-12-08.mp4]
+登录口令只读环境变量 SW_SMOKE_PASSWORD，未设置时退出，不打开浏览器。
 """
 import argparse
 import glob
@@ -15,7 +16,15 @@ import subprocess
 import sys
 from playwright.sync_api import sync_playwright
 
-PASSWORD = os.environ.get('SW_SMOKE_PASSWORD') or ('Sw@' + '2026')
+def _require_password():
+    pw = os.environ.get('SW_SMOKE_PASSWORD')
+    if not pw:
+        print('请先设置环境变量 SW_SMOKE_PASSWORD')
+        sys.exit(1)
+    return pw
+
+
+PASSWORD = _require_password()
 CHROMIUM_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 NOISE = ('GPU stall', 'ReadPixels', 'Automatic fallback to software WebGL', 'WebGL: too many errors')
 VIEWPORT = {'width': 1920, 'height': 1080}
@@ -34,12 +43,12 @@ def attach_listeners(page, errs):
 
 def ui_login(page, base, username, slow_pause=400):
     page.goto(f'{base}/login', wait_until='domcontentloaded')
-    inputs = page.locator('input.ipt')
+    inputs = page.locator('.lg-ipt input')
     inputs.nth(0).wait_for(state='visible', timeout=15000)
     inputs.nth(0).fill(username)
     inputs.nth(1).fill(PASSWORD)
     page.wait_for_timeout(slow_pause)
-    page.locator('button.btn').click()
+    page.locator('button.lg-submit').click()
     page.wait_for_function("() => location.pathname === '/'", timeout=20000)
     page.wait_for_timeout(1200)
 

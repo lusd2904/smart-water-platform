@@ -2,7 +2,8 @@
 """接口冒烟：用多个账号调用后端全部 GET 接口，报告非 200 / 业务 code!=0 / 慢请求。
 
 用法：
-  python3 scripts/smoke.py --base http://localhost:8088 --routes routes.txt [--users jituan,quyu,jinhu,admin]
+  SW_SMOKE_PASSWORD=... python3 scripts/smoke.py --base http://localhost:8088 --routes routes.txt [--users jituan,quyu,jinhu,admin]
+登录口令只读环境变量 SW_SMOKE_PASSWORD，未设置时退出，不发请求。
 routes.txt 每行一个路径（如 /api/plants/:id/units）。release 模式不打印路由，可临时用 debug 模式起一个容器取：
   docker compose run -d --no-deps --name sw-routes -e GIN_MODE=debug backend
   docker logs sw-routes 2>&1 | grep 'GIN-debug] GET' | awk '{print $3}' > routes.txt; docker rm -f sw-routes
@@ -10,7 +11,15 @@ routes.txt 每行一个路径（如 /api/plants/:id/units）。release 模式不
 """
 import argparse, json, os, re, sys, time, urllib.request, urllib.error, urllib.parse
 
-PASSWORD = os.environ.get('SW_SMOKE_PASSWORD') or ('Sw@' + '2026')  # 演示账号统一密码（见交接文档）
+def _require_password():
+    pw = os.environ.get('SW_SMOKE_PASSWORD')
+    if not pw:
+        print('请先设置环境变量 SW_SMOKE_PASSWORD')
+        sys.exit(1)
+    return pw
+
+
+PASSWORD = _require_password()
 SKIP = ('/api/tiles/',  # 外网瓦片代理
         '/api/open/bookings/query', '/api/open/complaints/query')  # 需编号+手机后4位，由 open_check.py 覆盖
 
