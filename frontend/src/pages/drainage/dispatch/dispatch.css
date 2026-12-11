@@ -1,0 +1,28 @@
+/* 底栏标题固定不收缩，避免被右侧副标题挤成省略号。 */
+.drh-panel-fit .hud-panel-title {
+  flex: none;
+  min-width: max-content;
+}
+.drh-panel-fit .hud-panel-title > span {
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+.drh-panel-fit .hud-panel-ext { min-width: 0; }
+
+/* 约束总览口径默认一行；点「说明」才展开，不把下面两块挤扁。 */
+.drh-caliber { min-width: 0; }
+.drh-caliber-row { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.drh-caliber-sum {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; line-height: 20px; color: var(--hud-t2);
+}
+.drh-caliber-btn {
+  flex: none; height: 20px; margin-top: 0; padding: 0 6px; border-radius: 5px; cursor: pointer;
+  border: 1px solid rgba(148, 195, 240, .35); background: rgba(6, 16, 32, .55);
+  color: var(--hud-t1); font-size: 11px; line-height: 18px;
+}
+.drh-caliber-btn:hover { border-color: var(--hud-border-hi); }
+.drh-caliber-full {
+  flex: 1; min-width: 0; max-height: 120px; overflow: auto;
+  font-size: 12px; line-height: 1.5; color: var(--hud-t2);
+}

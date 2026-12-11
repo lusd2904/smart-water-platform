@@ -1,29 +1,138 @@
 // 底栏：水量平衡桑基、COD / 氨氮通量沿程、72 h 进厂水量。桑基在本页登记，不改公共 Chart 注册表文件。
-import React, { useMemo } from 'react'
-import * as echarts from 'echarts/core'
-import { SankeyChart } from 'echarts/charts'
+import React, { useMemo, useState } from 'react'
 import { fmt } from '../../../components/ui'
 import { HudPanel, HudChart, HudTag } from '../../../components/hud'
-import { isDemoNote } from './normalize'
+import { INFLOW_TOTAL, inflowLines, inflowPlantNames, isDemoNote } from './normalize'
 import { NoteLine } from './bits'
+import './dispatch.css'
 
-echarts.use([SankeyChart])
+const TIP = {
+  backgroundColor: 'rgba(10,24,46,.92)',
+  borderColor: 'rgba(56,189,248,.42)',
+  borderWidth: 1,
+  textStyle: { color: '#e2e8f0', fontSize: 12 },
+}
+
+function trimFixed(n, d) {
+  return Number(n).toFixed(d).replace(/\.?0+$/, '')
+}
+
+function wanTick(v) {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return ''
+  const sign = n < 0 ? '-' : ''
+  const a = Math.abs(n)
+  if (a >= 10000) {
+    const w = a / 10000
+    const d = w >= 100 ? 0 : w >= 10 ? 1 : 2
+    return `${sign}${trimFixed(w, d)}万`
+  }
+  if (a >= 100) return sign + String(Math.round(a))
+  return sign + trimFixed(Math.round(a * 10) / 10, 1)
+}
+
+// 轴名竖排在刻度外侧，containLabel 把刻度算进网格，避免大数被裁掉。
+function sideAxis(name, maxAbs, extra) {
+  const sample = maxAbs >= 10000 ? '88.8万' : String(Math.max(0, Math.round(maxAbs || 0)))
+  const labelW = Math.max(36, sample.length * 8 + 10)
+  return {
+    type: 'value',
+    name,
+    nameLocation: 'middle',
+    nameRotate: 90,
+    nameGap: labelW,
+    nameTextStyle: { fontSize: 10, color: '#7f9bb8' },
+    axisLabel: { color: '#88a9ca', fontSize: 10, margin: 4, formatter: wanTick },
+    ...extra,
+  }
+}
+
+function sankeyStage(n) {
+  if (n.stage) return n.stage
+  const name = n.name || ''
+  if (/片区/.test(name)) return 'zone'
+  if (/提升/.test(name)) return 'lift'
+  if (/进厂/.test(name)) return 'plant'
+  if (/调蓄/.test(name)) return 'storage'
+  if (/溢流/.test(name)) return 'cso'
+  if (/出厂/.test(name)) return 'out'
+  if (/排河/.test(name)) return 'river'
+  return ''
+}
+
+function sankeyShort(name, stage) {
+  if (stage === 'river') return name
+  const hash = (name.match(/#\d+$/) || [''])[0]
+  const core = name.replace(/#\d+$/, '')
+    .replace(/(片区|提升泵站|进厂|调蓄|溢流\(CSO\)|出厂)$/, '')
+    .replace(/厂$/, '')
+  if (stage === 'zone') return core + hash
+  if (stage === 'plant') return `${core}进${hash}`
+  if (stage === 'out') return `${core}出${hash}`
+  if (stage === 'lift') return `${core}提${hash}`
+  if (stage === 'storage') return `${core}蓄${hash}`
+  if (stage === 'cso') return `${core}溢${hash}`
+  return (core + hash) || name
+}
 
 function sankeyOption(sk) {
   const links = (sk?.links || []).filter(l => l.value > 0)
   if (!sk?.nodes?.length || !links.length) return null
-  // 节点名已在 normalize 里去重，link 也已换成名称
-  const nodes = sk.nodes.map(n => ({ name: n.name }))
+  const used = new Set()
+  links.forEach(l => { used.add(l.source); used.add(l.target) })
+  const raw = sk.nodes.filter(n => used.has(n.name)).map(n => ({ ...n, stage: sankeyStage(n) }))
+  if (!raw.length) return null
+  const crowded = raw.length > 14
+  const fontSize = raw.length > 28 ? 8 : crowded ? 9 : 10
+  const nodes = raw.map(n => {
+    const edge = n.stage === 'zone' || n.stage === 'river'
+    const position = n.stage === 'zone' ? 'left' : 'right'
+    return {
+      name: n.name,
+      stage: n.stage,
+      est: n.est,
+      bal: n.value,
+      label: {
+        show: !crowded || edge,
+        position,
+        distance: 2,
+        color: '#cfe8ff',
+        fontSize,
+        formatter: () => sankeyShort(n.name, n.stage),
+      },
+    }
+  })
   return {
-    tooltip: { trigger: 'item' },
+    tooltip: {
+      ...TIP,
+      trigger: 'item',
+      formatter(p) {
+        if (p.dataType === 'edge') {
+          const v = p.data?.value
+          return `${p.data?.source} → ${p.data?.target}<br/>${v == null ? '暂无' : `${fmt(v, 2)} 万m³`}`
+        }
+        const est = p.data?.est ? ' · 估算' : ''
+        const v = p.data?.bal
+        return `${p.name}${est}${v == null ? '' : `<br/>${fmt(v, 2)} 万m³`}`
+      },
+    },
     legend: { show: false },
     series: [{
-      type: 'sankey', data: nodes, links, nodeWidth: 10, nodeGap: 8,
-      left: 6, right: 6, top: 6, bottom: 6,
+      type: 'sankey',
+      data: nodes,
+      links,
+      nodeWidth: 8,
+      nodeGap: crowded ? 4 : 8,
+      left: 48,
+      right: 36,
+      top: 4,
+      bottom: 4,
+      nodeAlign: 'justify',
       lineStyle: { color: 'gradient', opacity: 0.4 },
       itemStyle: { borderWidth: 0 },
-      label: { color: '#cfe8ff', fontSize: 10 },
-      emphasis: { focus: 'adjacency' },
+      label: { color: '#cfe8ff', fontSize },
+      labelLayout: { hideOverlap: true },
+      emphasis: { focus: 'adjacency', label: { show: true, color: '#fff', fontSize } },
     }],
   }
 }
@@ -35,42 +144,100 @@ function profileOption(cod, nh3) {
   ;(nh3 || []).forEach(x => add(x.name))
   if (!names.length) return null
   const val = (arr, n) => arr.find(x => x.name === n)?.flux ?? null
+  const codData = names.map(n => val(cod || [], n))
+  const nh3Data = names.map(n => val(nh3 || [], n))
+  const maxOf = xs => xs.reduce((m, v) => (v == null ? m : Math.max(m, Math.abs(v))), 0)
   return {
-    grid: { left: 36, right: 36, top: 26, bottom: names.length > 5 ? 36 : 22 },
-    tooltip: { trigger: 'axis' },
-    legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6 },
-    xAxis: { type: 'category', data: names, axisLabel: { fontSize: 10, interval: 0, rotate: names.length > 5 ? 28 : 0 } },
+    grid: { left: 4, right: 4, top: 26, bottom: names.length > 5 ? 8 : 2, containLabel: true },
+    tooltip: { ...TIP, trigger: 'axis' },
+    legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
+    xAxis: { type: 'category', data: names, axisLabel: { fontSize: 10, color: '#88a9ca', interval: 0, rotate: names.length > 5 ? 28 : 0 } },
     yAxis: [
-      { type: 'value', name: 'COD', nameTextStyle: { fontSize: 10 } },
-      { type: 'value', name: '氨氮', splitLine: { show: false }, nameTextStyle: { fontSize: 10 } },
+      sideAxis('COD', maxOf(codData)),
+      sideAxis('氨氮', maxOf(nh3Data), { splitLine: { show: false } }),
     ],
     series: [
-      { name: 'COD', type: 'line', smooth: true, showSymbol: true, symbolSize: 5, data: names.map(n => val(cod || [], n)) },
-      { name: '氨氮', type: 'line', yAxisIndex: 1, smooth: true, showSymbol: true, symbolSize: 5, data: names.map(n => val(nh3 || [], n)) },
+      { name: 'COD', type: 'line', smooth: true, showSymbol: true, symbolSize: 5, data: codData },
+      { name: '氨氮', type: 'line', yAxisIndex: 1, smooth: true, showSymbol: true, symbolSize: 5, data: nh3Data },
     ],
   }
 }
 
-function inflowOption(rows) {
-  if (!rows?.length) return null
-  const plants = [...new Set(rows.map(r => r.plant).filter(Boolean))]
-  const groups = plants.length ? plants : ['']
-  const series = []
-  groups.forEach(p => {
-    const list = rows.filter(r => (r.plant || '') === p)
-    const name = p || '进厂'
-    const pred = list.filter(r => r.forecast != null).map(r => [r.ts, r.forecast])
-    const act = list.filter(r => r.actual != null).map(r => [r.ts, r.actual])
-    if (pred.length) series.push({ name: `${name} 预测`, type: 'line', showSymbol: false, smooth: true, data: pred })
-    if (act.length) series.push({ name: `${name} 实际`, type: 'line', showSymbol: false, smooth: true, data: act })
+function inflowTip(params) {
+  const list = Array.isArray(params) ? params : [params]
+  const rows = list.map(p => {
+    const data = p.data && typeof p.data === 'object' && !Array.isArray(p.data) ? p.data : null
+    const y = data ? data.value : p.value
+    const outside = data ? data.value == null && !data.miss : y == null
+    return { p, y, miss: data ? !!data.miss : y == null || y === '-', outside }
+  }).filter(x => !x.outside)
+  if (!rows.length) return ''
+  const head = rows[0].p.axisValueLabel || list[0].axisValueLabel || ''
+  const body = rows.map(({ p, y, miss }) => {
+    const demo = String(p.seriesName || '').startsWith('外推') ? '（演示口径，非考核）' : ''
+    const text = miss || y == null || y === '-' ? '缺测' : `${fmt(y, 1)} m³/h`
+    return `${p.marker || ''}${p.seriesName}${demo}：${text}`
   })
+  return [head, ...body].join('<br/>')
+}
+
+function hourLabel(t) {
+  const d = new Date(t)
+  const p = n => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:00`
+}
+
+function hourCats(actual, forecast) {
+  const ts = [...actual, ...forecast].map(([t]) => t)
+  if (!ts.length) return []
+  const min = Math.min(...ts)
+  const max = Math.max(...ts)
+  const cats = []
+  for (let t = min; t <= max; t += 60 * 60 * 1000) cats.push(t)
+  return cats
+}
+
+function packHours(series, cats) {
+  const m = new Map(series)
+  const ts = series.map(([t]) => t)
+  const min = ts.length ? Math.min(...ts) : null
+  const max = ts.length ? Math.max(...ts) : null
+  return cats.map(t => {
+    const inside = min != null && t >= min && t <= max
+    const v = m.has(t) ? m.get(t) : null
+    return { value: v, miss: inside && v == null }
+  })
+}
+
+function inflowOption(rows, plant) {
+  const { actual, forecast } = inflowLines(rows, plant)
+  const cats = hourCats(actual, forecast)
+  if (!cats.length) return null
+  const actualData = packHours(actual, cats)
+  const forecastData = packHours(forecast, cats)
+  const has = xs => xs.some(x => x.value != null)
+  const series = []
+  if (has(actualData)) {
+    series.push({
+      name: '实测', type: 'line', showSymbol: true, symbol: 'circle', symbolSize: 4,
+      connectNulls: false, smooth: false, data: actualData,
+      itemStyle: { color: '#3ff2ff' }, lineStyle: { width: 1.5, color: '#3ff2ff' },
+    })
+  }
+  if (has(forecastData)) {
+    series.push({
+      name: '外推', type: 'line', showSymbol: false, connectNulls: false, smooth: false, data: forecastData,
+      itemStyle: { color: '#ffb547' }, lineStyle: { type: 'dashed', width: 1.5, color: '#ffb547' },
+    })
+  }
   if (!series.length) return null
+  const peak = [...actualData, ...forecastData].reduce((m, x) => (x.value == null ? m : Math.max(m, Math.abs(x.value))), 0)
   return {
-    grid: { left: 40, right: 10, top: 26, bottom: 22 },
-    tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10 } },
-    xAxis: { type: 'time', axisLabel: { fontSize: 10, hideOverlap: true } },
-    yAxis: { type: 'value', name: 'm³/h', nameTextStyle: { fontSize: 10 } },
+    grid: { left: 4, right: 8, top: 22, bottom: 2, containLabel: true },
+    tooltip: { ...TIP, trigger: 'axis', confine: true, formatter: inflowTip },
+    legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
+    xAxis: { type: 'category', data: cats.map(hourLabel), axisLabel: { fontSize: 10, color: '#88a9ca', hideOverlap: true } },
+    yAxis: sideAxis('m³/h', peak),
     series,
   }
 }
@@ -82,23 +249,33 @@ export default function BottomBar({ bal, inflowFallback }) {
   const sankey = useMemo(() => sankeyOption(d?.sankey), [d])
   const profile = useMemo(() => profileOption(d?.cod, d?.nh3), [d])
   const rows = d?.inflow72?.length ? d.inflow72 : (inflowFallback || [])
-  const inflow = useMemo(() => inflowOption(rows), [rows])
+  const plants = useMemo(() => inflowPlantNames(rows), [rows])
+  const [plant, setPlant] = useState(INFLOW_TOTAL)
+  const current = plant === INFLOW_TOTAL || plants.includes(plant) ? plant : INFLOW_TOTAL
+  const inflow = useMemo(() => inflowOption(rows, current), [rows, current])
   const inflowNote = d?.inflowNote || ''
-  const inflowAsOf = inflowNote ? inflowNote.split('。')[0] : ''
   const closure = d?.closure
   const cobj = d?.closureObj
+  const closureTip = [cobj?.note, closure == null ? '' : `闭合差 ${fmt(closure, 2)} 万m³`, cobj?.diffRate != null ? `${fmt(cobj.diffRate, 1)}%` : ''].filter(Boolean).join('；')
+  const closureText = closure == null ? '闭合差 暂无' : `闭合差 ${fmt(closure, 2)}万${cobj?.diffRate != null ? ` ${fmt(cobj.diffRate, 1)}%` : ''}`
   return <div className="drh-bot">
-    <HudPanel title="水量平衡" icon="wave" ext={<span title={cobj?.note || ''}>闭合差 <b className="num">{closure == null ? '暂无' : `${fmt(closure, 2)} 万m³`}</b>{cobj?.diffRate != null && <>（{fmt(cobj.diffRate, 1)}%）</>}{demo && <> <HudTag c="yellow">演示口径，非考核</HudTag></>}</span>}>
+    <HudPanel className="drh-panel-fit" title="水量平衡" icon="wave" ext={<span title={closureTip}>{closureText}</span>}>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : bal.error ? <div className="hud-empty">{bal.error}</div>
           : sankey ? <HudChart option={sankey} /> : <div className="hud-empty">暂无水量平衡</div>}
       <NoteLine note={note} />
     </HudPanel>
-    <HudPanel title="COD / 氨氮通量" icon="flask" ext={demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : null}>
+    <HudPanel className="drh-panel-fit" title="COD / 氨氮通量" icon="flask" ext={demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : null}>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : profile ? <HudChart option={profile} /> : <div className="hud-empty">暂无沿程通量</div>}
     </HudPanel>
-    <HudPanel title="72 h 进厂水量" icon="trendUp" ext={<>{demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : null}{inflowAsOf ? <span>{inflowAsOf}</span> : <span>预测 / 实际</span>}</>}>
+    <HudPanel className="drh-panel-fit" title="72 h 进厂水量" icon="trendUp" ext={
+      <select className="drh-ipt" style={{ width: 112, height: 24, padding: '0 6px', colorScheme: 'dark' }}
+        value={current} onChange={e => setPlant(e.target.value)} aria-label="选择厂" title="选择厂，默认合计">
+        <option value={INFLOW_TOTAL}>{INFLOW_TOTAL}</option>
+        {plants.map(n => <option key={n} value={n}>{n}</option>)}
+      </select>
+    }>
       {bal.loading && !rows.length ? <div className="hud-skel" style={{ flex: 1 }} />
         : inflow ? <HudChart option={inflow} /> : <div className="hud-empty">暂无进厂水量</div>}
       <NoteLine note={inflowNote} />

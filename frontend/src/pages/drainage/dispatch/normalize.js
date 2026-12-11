@@ -385,10 +385,73 @@ export function normalizeInflow(raw) {
   if (typeof raw === 'object') {
     if (Array.isArray(raw.series) || Array.isArray(raw.points)) return normalizeInflow(raw.series || raw.points)
     if (Array.isArray(raw.plants)) {
-      return raw.plants.flatMap(p => normalizeInflow(p.series || p.points || p.data).map(x => ({ ...x, plant: x.plant || text(p.name || p.short || p.shortName || '') })))
+      return raw.plants.flatMap(p => normalizeInflow(p.series || p.points || p.data).map(x => ({ ...x, plant: x.plant || text(p.short || p.shortName || p.name || '') })))
     }
   }
   return []
+}
+
+export const INFLOW_TOTAL = '合计'
+const INFLOW_HOUR = 60 * 60 * 1000
+
+export function inflowPlantNames(rows) {
+  const names = []
+  arr(rows).forEach(r => {
+    const n = text(r && r.plant)
+    if (n && !names.includes(n)) names.push(n)
+  })
+  return names
+}
+
+function inflowHour(ts) {
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return null
+  d.setMinutes(0, 0, 0)
+  return d.getTime()
+}
+
+function round2(v) { return Math.round(v * 100) / 100 }
+
+// 实测 / 外推各自按整点铺开。中间缺的小时填 null，调用方不要把 null 连成线，也不要用邻近值填上。
+// 合计只在该小时每个厂都有数时相加；少了厂就当缺测，避免把残缺和画成全厂水量。
+export function inflowLines(rows, plant) {
+  const list = arr(rows)
+  const names = inflowPlantNames(list)
+  const total = !plant || plant === INFLOW_TOTAL
+  const want = total ? names : [plant]
+  const buckets = { actual: new Map(), forecast: new Map() }
+  list.forEach(r => {
+    const name = text(r && r.plant) || ''
+    if (want.length && !want.includes(name)) return
+    const h = inflowHour(r.ts)
+    if (h == null) return
+    ;['actual', 'forecast'].forEach(k => {
+      const v = num(r[k])
+      if (v == null) return
+      const m = buckets[k]
+      let cell = m.get(h)
+      if (!cell) {
+        cell = new Map()
+        m.set(h, cell)
+      }
+      if (!cell.has(name)) cell.set(name, v)
+    })
+  })
+  const need = total ? Math.max(names.length, 1) : 1
+  const dense = m => {
+    const hours = [...m.keys()].sort((a, b) => a - b)
+    if (!hours.length) return []
+    const out = []
+    for (let t = hours[0]; t <= hours[hours.length - 1]; t += INFLOW_HOUR) {
+      const cell = m.get(t)
+      const full = cell && cell.size >= need && need > 0
+      let sum = 0
+      if (full) cell.forEach(v => { sum += v })
+      out.push([t, full ? round2(sum) : null])
+    }
+    return out
+  }
+  return { actual: dense(buckets.actual), forecast: dense(buckets.forecast) }
 }
 
 function normalizeSankey(d) {
@@ -402,7 +465,8 @@ function normalizeSankey(d) {
     seen.set(base, c)
     const name = c > 1 ? `${base}#${c}` : base
     if (n && typeof n === 'object' && n.id != null) idName.set(sid(n.id), name)
-    return { name, est: !!(n && typeof n === 'object' && n.est === true) }
+    const obj = n && typeof n === 'object' ? n : null
+    return { name, est: !!(obj && obj.est === true), stage: text(obj && obj.stage), value: obj ? num(obj.value) : null }
   })
   const names = new Set(nodes.map(n => n.name))
   const nameOf = v => (typeof v === 'number' ? nodes[v]?.name : idName.get(sid(v)) ?? text(v))
