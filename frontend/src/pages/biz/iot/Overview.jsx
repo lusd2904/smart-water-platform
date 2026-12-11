@@ -90,7 +90,7 @@ export default function Overview() {
             { k: 'iotCode', t: '设备码' },
             { k: 'productName', t: '产品', r: r => r.productName || r.productKey },
             { k: 'plantName', t: '厂站', r: r => r.plantName || '--' },
-            { k: 'lastSeen', t: '最后上报', r: r => fmtT(r.lastSeen, true) },
+            { k: 'lastSeen', t: '最后上报', r: r => fmtT(r.lastSeen) },
             { k: 'offlineSec', t: '离线时长', r: r => offlineText(r.offlineSec) },
           ]} /> : <Empty text="当前无离线设备" />}
         </Card>

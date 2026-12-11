@@ -18,3 +18,7 @@
 .biz-table tr.f4-diff td { background: #fff4e5; }
 .f4-hit { color: #dc2626; font-weight: 600; }
 .f4-miss { color: #5b6b80; }
+
+/* 1440 宽下：保留文案按词换行，不在英文单词中间断开；离线 Top / 适配器表单元格不折行 */
+.biz-root .iot-fit .biz-desc dd { word-break: normal; overflow-wrap: break-word; }
+.biz-root .iot-fit .biz-table th, .biz-root .iot-fit .biz-table td { white-space: nowrap; padding-left: 10px; padding-right: 10px; }
