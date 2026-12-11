@@ -1,10 +1,15 @@
 // 底栏：水量平衡桑基、COD / 氨氮通量沿程、72 h 进厂水量。桑基在本页登记，不改公共 Chart 注册表文件。
 import React, { useMemo, useState } from 'react'
+import * as echarts from 'echarts/core'
+import { SankeyChart } from 'echarts/charts'
 import { fmt } from '../../../components/ui'
 import { HudPanel, HudChart, HudTag } from '../../../components/hud'
 import { INFLOW_TOTAL, inflowLines, inflowPlantNames, isDemoNote } from './normalize'
 import { NoteLine } from './bits'
 import './dispatch.css'
+
+// 公共 Chart 注册表未含桑基图，本页自行注册（不改 ui-chart.jsx）。
+echarts.use([SankeyChart])
 
 const TIP = {
   backgroundColor: 'rgba(10,24,46,.92)',
