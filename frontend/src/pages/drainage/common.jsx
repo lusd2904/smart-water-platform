@@ -1,10 +1,8 @@
-// 排水模块公共：地图底座、字典、图表 option 构造、时序曲线
-import React, { useEffect, useRef, useState } from 'react'
-import L from 'leaflet'
+// 排水模块公共：字典、图表 option 构造、时序曲线
+import React, { useEffect, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudTag as Tag, Icon } from '../../components/hud'
 import { api } from './api'
-import { TILE_URL } from '../../api'
 
 // ===== 字典 =====
 export const KIND_NET = { WS: '污水', YS: '雨水', HL: '合流' }
@@ -25,42 +23,6 @@ export const pumpTag = s => <Tag c={{ running: 'green', standby: 'gray', fault: 
 export const tsLabel = t => { const d = new Date(t); const p = n => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` }
 export const dateLabel = t => t ? new Date(t).toLocaleDateString('zh-CN') : '--'
 
-// ===== 地图底座 =====
-export const SUZHOU = [31.3, 120.66]
-
-// useMap：创建 Leaflet 地图（canvas 渲染 + 高德暗色底图），返回 [ref, map]
-export function useMap({ zoom = 11, center = SUZHOU, tiles = true } = {}) {
-  const ref = useRef()
-  const [map, setMap] = useState(null)
-  useEffect(() => {
-    const m = L.map(ref.current, { preferCanvas: true, zoomControl: false, attributionControl: false, center, zoom, minZoom: 9, maxZoom: 18, zoomSnap: 0.5 })
-    L.control.zoom({ position: 'bottomright' }).addTo(m)
-    if (tiles) L.tileLayer(TILE_URL(), { maxZoom: 18 }).addTo(m)
-    setMap(m)
-    // ScreenFit 缩放后容器尺寸以 CSS 像素计，变化时刷新
-    const ro = new ResizeObserver(() => m.invalidateSize()); ro.observe(ref.current)
-    return () => { ro.disconnect(); m.remove() }
-    // eslint-disable-next-line
-  }, [])
-  return [ref, map]
-}
-
-export function MapBox({ mref, children, className = '' }) {
-  return <div className={'dr-map ' + className}><div ref={mref} className="dr-map-in map-dark" />{children}</div>
-}
-
-// T23 A 范式：舞台底图（铺满 1920×1080，去掉旧 .dr-map 内发光；样式见 drainage-hud.css）
-export function StageMap({ mref, children }) {
-  return <MapBox mref={mref} className="drh-bg">{children}</MapBox>
-}
-
-// 舞台 fitBounds：只在中部可视区内取景（让开左右 410 浮层列、顶部 KPI 条和底部 AI 提问条）
-export function fitStage(map, pts, pad = 0.05) {
-  const ok = pts.filter(p => p && p[0] && p[1])
-  if (!map || !ok.length) return
-  map.fitBounds(L.latLngBounds(ok).pad(pad), { animate: false, paddingTopLeft: [470, 250], paddingBottomRight: [470, 110] })
-}
-
 // 分页（HUD 按钮 + 图标，替代旧 Pager）
 export function MiniPager({ page, size, total, onChange }) {
   const pages = Math.max(1, Math.ceil((total || 0) / size))
@@ -77,14 +39,6 @@ export const aiProps = ai => ai ? {
   title: ai.model ? `AI 研判 · ${ai.model}` : 'AI 研判', conclusion: ai.conclusion, basis: ai.evidence,
   conf: ai.confidence > 0 ? ai.confidence : undefined, tips: ai.action ? [ai.action] : undefined,
 } : {}
-
-export const divIcon = (cls, size = 16) => L.divIcon({ className: '', html: `<div class="dr-ico ${cls}"></div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] })
-
-export function fitTo(map, pts, pad = 0.05) {
-  const ok = pts.filter(p => p && p[0] && p[1])
-  if (!map || !ok.length) return
-  map.fitBounds(L.latLngBounds(ok).pad(pad), { animate: false })
-}
 
 // ===== 图表 =====
 export const pieOpt = (data, { radius = ['48%', '72%'], center = ['35%', '52%'], colors } = {}) => ({

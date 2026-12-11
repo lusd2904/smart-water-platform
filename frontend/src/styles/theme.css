@@ -107,10 +107,3 @@ input.ipt:focus,textarea.ipt:focus,select.ipt:focus{border-color:var(--line2)}
 /* 全局 AI 提问条只在全屏舞台页（A/B 范式，含 .hud-stage）出现；其余页由顶栏「AI 副驾驶」打开抽屉 */
 .hud-copilot-bar{display:none}
 .screen-fit:has(.hud-stage) .hud-copilot-bar{display:flex}
-
-/* Leaflet 暗色底图 */
-.leaflet-container{background:#040b16!important;font-family:inherit}
-.map-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(185deg) brightness(.8) saturate(.55) contrast(.95)}
-.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:rgba(10,24,46,.94);color:var(--text);border:1px solid rgba(56,189,248,.42);backdrop-filter:blur(18px)}
-.leaflet-popup-content-wrapper{border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.52)}
-.leaflet-control-zoom a{background:rgba(13,30,56,.85)!important;color:#d8e8f8!important;border-color:rgba(148,195,240,.18)!important}

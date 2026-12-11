@@ -106,14 +106,22 @@ function Copilot({ open, setOpen, nav1 }) {
   </>
 }
 
+// 顶栏时钟自己计时，避免每秒 setState 把整个 Layout 重渲染
+function HudClock() {
+  const [now, setNow] = useState(new Date())
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
+  const pad = v => String(v).padStart(2, '0')
+  const clock = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  const wk = '日一二三四五六'[now.getDay()]
+  return <span className="hud-clock">{clock} 周{wk}</span>
+}
+
 export default function Layout({ children }) {
   const { nav1 } = useParams()
   const { me, flat, org, setOrgId, nav, ver } = useApp()
   const go = useNavigate(), loc = useLocation()
-  const [now, setNow] = useState(new Date())
   const [todo, setTodo] = useState(0)
   const [ai, setAi] = useState(false)
-  useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => { api.alarms({ status: 'open' }).then(r => setTodo(r.total)).catch(() => {}) }, [ver])
   useEffect(() => { try { sessionStorage.setItem(LAST_COCKPIT_KEY, loc.pathname + loc.search) } catch { /* 隐私模式忽略 */ } }, [loc.pathname, loc.search])
   const first = nav.find(n => n.code === nav1)
@@ -126,9 +134,6 @@ export default function Layout({ children }) {
   const base = me ? me.rootOrg.path.split('/').length - 3 : 0
   const orgItems = flat.map(o => ({ k: o.id, t: o.name, indent: Math.max(0, o.path.split('/').length - 3 - base),
     r: o.type === 'plant' ? '厂站' : undefined }))
-  const pad = v => String(v).padStart(2, '0')
-  const clock = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
-  const wk = '日一二三四五六'[now.getDay()]
   return <>
     <div className="topbar">
       <TopArc />
@@ -142,7 +147,7 @@ export default function Layout({ children }) {
         <button className={'hud-pill ai-btn' + (ai ? ' active' : '')} onClick={() => setAi(!ai)} title="AI 副驾驶"><Icon n="spark" s={15} c="#c4b5fd" />AI 副驾驶</button>
       </div>
       <div className="right">
-        <span className="hud-clock">{clock} 周{wk}</span>
+        <HudClock />
         <HudDropdown value={org?.id || ''} items={orgItems} icon="building" align="right" menuWidth={260} title="切换组织（全站数据按该组织范围取数）"
           onChange={id => setOrgId(id)} />
         <BizEntry todo={todo} nav1={nav1} />

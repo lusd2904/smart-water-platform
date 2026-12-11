@@ -5,7 +5,6 @@
 .dr-map{position:relative;width:100%;height:100%;overflow:hidden;background:#021028}
 .dr-map-in{position:absolute;inset:0}
 .dr-map::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 60px rgba(0,60,160,.55);z-index:500}
-.dr-map .leaflet-control-zoom a{background:rgba(2,30,70,.9);color:#9cd6ff;border-color:rgba(0,170,255,.4)}
 .dr-ovl{position:absolute;z-index:600;background:rgba(2,22,56,.86);border:1px solid rgba(0,170,255,.4);padding:8px 10px;font-size:12px;
   box-shadow:0 0 16px rgba(0,100,255,.25);backdrop-filter:blur(3px)}
 .dr-ovl.tl{left:10px;top:10px}.dr-ovl.tr{right:10px;top:10px}.dr-ovl.bl{left:10px;bottom:10px}.dr-ovl.br{right:56px;bottom:10px}
@@ -54,9 +53,6 @@
 .dr-hl td{color:#ffb3b3}
 .dr-rate{display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0}
 .dr-rate .n{width:64px;color:#9cc9f0}.dr-rate .dr-bar{flex:1}.dr-rate .p{width:92px;text-align:right;font-family:var(--font-num);color:#e3f3ff}
-.leaflet-popup-content{margin:10px 12px;font-size:12px;line-height:1.6}
-.leaflet-tooltip.dr-tt{background:rgba(2,24,60,.95);color:#cfe8ff;border:1px solid #2fb4ff;box-shadow:none;font-size:12px}
-.leaflet-tooltip.dr-tt::before{display:none}
 .dr-flow{animation:drdash .9s linear infinite}
 @keyframes drdash{to{stroke-dashoffset:-18}}
 

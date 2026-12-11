@@ -16,7 +16,6 @@ export default defineConfig({
           if (!id.includes('node_modules')) return
           if (id.includes('echarts') || id.includes('zrender')) return 'echarts'
           if (id.includes('maplibre-gl')) return 'maplibre'
-          if (id.includes('leaflet')) return 'leaflet'
           if (id.includes('/three/')) return 'three'
           if (id.includes('react') || id.includes('scheduler')) return 'react'
           return 'vendor'

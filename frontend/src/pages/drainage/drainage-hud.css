@@ -5,8 +5,6 @@
 .drh-bg{position:absolute;inset:0}
 .drh-bg.dr-map{background:transparent}
 .drh-bg.dr-map::after{display:none} /* 去掉旧 .dr-map 的 inset 内发光 */
-/* 缩放控件让开右侧浮层列：.page 右边距 28 + 列宽 410 + 间距 14 */
-.drh-bg .leaflet-bottom.leaflet-right{right:452px;bottom:84px}
 
 /* 中部区域（左右 410 列之间，间距 14） */
 .drh-mid{position:absolute;left:424px;right:424px;top:0;display:flex;flex-direction:column;gap:12px;pointer-events:none}

@@ -29,7 +29,7 @@ export function isLowEndRenderer(gl) {
   } catch { return false }
 }
 
-// 暗色底图：用 raster 调色复现旧版 Leaflet 的 .map-dark 滤镜（invert + hue-rotate 185° + brightness .8 + saturate .55 + contrast .95），只作用于底图，不影响矢量图层
+// 暗色底图：raster 调色（invert + hue-rotate 185° + brightness .8 + saturate .55 + contrast .95），只作用于底图，不影响矢量图层
 export const DARK_RASTER = { 'raster-brightness-min': 0.8, 'raster-brightness-max': 0, 'raster-hue-rotate': 185, 'raster-saturation': -0.45, 'raster-contrast': -0.05 }
 
 export function rasterStyle({ dark = true } = {}) {

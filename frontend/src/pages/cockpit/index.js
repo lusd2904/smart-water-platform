@@ -1,11 +1,13 @@
 // cockpit 模块路由：{ '/cockpit/xxx': Component }
-import Overview from './Overview'
-import Region from './Region'
-import CityTwin from './CityTwin'
-import Benchmark from './Benchmark'
-import Business from './Business'
-import Project from './Project'
-import Safety from './Safety'
+import { lazy } from 'react'
+
+const Overview = lazy(() => import('./Overview'))
+const Region = lazy(() => import('./Region'))
+const CityTwin = lazy(() => import('./CityTwin'))
+const Benchmark = lazy(() => import('./Benchmark'))
+const Business = lazy(() => import('./Business'))
+const Project = lazy(() => import('./Project'))
+const Safety = lazy(() => import('./Safety'))
 
 export default {
   '/cockpit/overview': Overview,
