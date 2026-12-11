@@ -3,7 +3,7 @@ import React from 'react'
 import { fmt } from '../../../components/ui'
 import { HudPanel, HudKv, HudBar } from '../../../components/hud'
 import { sid } from './normalize'
-import { NoteLine } from './bits'
+import { CaliberLine } from './bits'
 
 const txt = (v, n, unit) => (v == null ? '暂无' : `${fmt(v, n)}${unit || ''}`)
 
@@ -34,7 +34,7 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   return <>
     <HudPanel title="约束总览" icon="gauge" style={{ flex: 'none' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <NoteLine note={d.note} error={ov.error} />
+        <CaliberLine note={d.note} error={ov.error} />
         <div className="drh-hint" style={rv.backed ? { color: 'var(--hud-danger)' } : null}>{riverText}{rv.caliber ? `（${rv.caliber}）` : ''}</div>
         <HudKv cols={2} items={[
           { k: '调蓄可用容积率', v: d.storageRate == null ? '暂无' : d.storageRate, n: 0, unit: d.storageRate == null ? '' : '%' },
