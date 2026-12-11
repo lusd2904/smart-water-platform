@@ -1,13 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-// echarts 按需引入：只注册平台实际用到的图表/组件（新增图表类型需在此登记），避免整包进入首屏
-import * as echarts from 'echarts/core'
-import { LineChart, BarChart, PieChart, HeatmapChart, GraphChart, RadarChart, CustomChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent, TitleComponent, MarkLineComponent, MarkPointComponent, DataZoomComponent, VisualMapComponent, RadarComponent } from 'echarts/components'
-import { LabelLayout } from 'echarts/features'
-import { CanvasRenderer } from 'echarts/renderers'
-echarts.use([LineChart, BarChart, PieChart, HeatmapChart, GraphChart, RadarChart, CustomChart,
-  GridComponent, TooltipComponent, LegendComponent, TitleComponent, MarkLineComponent, MarkPointComponent, DataZoomComponent, VisualMapComponent, RadarComponent,
-  LabelLayout, CanvasRenderer])
+import React, { Suspense, lazy, useLayoutEffect, useState } from 'react'
+// Chart 的 echarts 注册在 ui-chart.jsx，这里只留同名导出；用到图表时才加载，首屏不引入 echarts
+const ChartLazy = lazy(() => import('./ui-chart').then(m => ({ default: m.Chart })))
 
 // ScreenFit：1920×1080 设计稿等比缩放铺满窗口
 export function ScreenFit({ children }) {
@@ -39,7 +32,6 @@ export const fmt = (v, n = 1) => v == null || isNaN(v) ? '--' : Number(v).toLoca
 // 通用 ECharts 封装（深色主题默认值在 baseOption）
 // T23：HUD 配色（与 styles/hud-tokens.css 的 --hud-* 对齐），tooltip 玻璃底
 export const HUD_COLORS = ['#38bdf8', '#2dd4bf', '#34d399', '#fbbf24', '#fb923c', '#a78bfa', '#f87171', '#60a5fa']
-const axisCommon = { axisLine: { lineStyle: { color: 'rgba(148,195,240,.22)' } }, axisTick: { show: false }, axisLabel: { color: '#88a9ca' }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.08)', type: 'dashed' } }, nameTextStyle: { color: '#7f9bb8' } }
 export const baseOption = {
   backgroundColor: 'transparent', textStyle: { color: '#94b2d0', fontFamily: '"PingFang SC","Microsoft YaHei",sans-serif' },
   color: HUD_COLORS,
@@ -50,25 +42,9 @@ export const baseOption = {
   legend: { textStyle: { color: '#94b2d0' }, top: 0, right: 10, itemWidth: 12, itemHeight: 8, icon: 'roundRect' },
 }
 export function Chart({ option, style, onClick }) {
-  const ref = useRef(), inst = useRef()
-  useEffect(() => {
-    inst.current = echarts.init(ref.current)
-    const ro = new ResizeObserver(() => inst.current?.resize()); ro.observe(ref.current)
-    return () => { ro.disconnect(); inst.current.dispose() }
-  }, [])
-  useEffect(() => {
-    if (!option) return
-    const o = { ...baseOption, ...option }
-    ;['xAxis', 'yAxis'].forEach(a => {
-      if (o[a]) o[a] = (Array.isArray(o[a]) ? o[a] : [o[a]]).map(x => ({ ...axisCommon, ...x }))
-    })
-    inst.current.setOption(o, true)
-  }, [option])
-  useEffect(() => {
-    if (!onClick) return
-    inst.current.on('click', onClick); return () => inst.current.off('click', onClick)
-  }, [onClick])
-  return <div ref={ref} style={{ width: '100%', height: '100%', ...style }} />
+  return <Suspense fallback={<div style={{ width: '100%', height: '100%', ...style }} />}>
+    <ChartLazy option={option} style={style} onClick={onClick} />
+  </Suspense>
 }
 
 export function Tag({ c = 'blue', children }) { return <span className={'tag ' + c}>{children}</span> }
