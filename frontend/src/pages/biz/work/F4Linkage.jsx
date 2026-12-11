@@ -20,9 +20,8 @@ export default function F4Linkage({ id, canCreate, onCreate }) {
   const st = useLoad(() => f4Linkage(id), [id])
   const d = st.data
   return <>
-    <h4 className="bw-h4">联动</h4>
+    <h4 className="bw-h4">联动 <Tag c="gray" title={d?.caliber || '演示口径，非考核'}>演示</Tag></h4>
     {!d ? <Loading st={st} /> : <>
-      <p className="f4-note">{d.note}</p>
       {!d.matched ? <p className="f4-note">这条告警没有对上联动规则，下面只给通用处置草稿。</p> : <>
         <div className="biz-desc">
           <div><dt>规则</dt><dd>{d.rule?.name}（{d.rule?.code}）</dd></div>

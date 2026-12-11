@@ -435,8 +435,15 @@ func TestF4TSStatusMySQLLag(t *testing.T) {
 	if data["backend"] != "mysql" || data["fallback"] != false {
 		t.Fatalf("后端 %+v %+v", data["backend"], data["fallback"])
 	}
-	if !strings.Contains(fmt.Sprint(data["note"]), "演示口径，非考核") {
-		t.Fatal("缺少口径说明")
+	note := fmt.Sprint(data["note"])
+	if !strings.Contains(note, "MySQL") || !strings.Contains(note, "写入") {
+		t.Fatalf("时序说明应讲后端和写入: %s", note)
+	}
+	if strings.Contains(note, "影子") || strings.Contains(note, "告警联动") || strings.Contains(note, "演示口径") {
+		t.Fatalf("时序说明不应再讲影子、联动或演示口径: %s", note)
+	}
+	if data["caliber"] != iotF4Caliber {
+		t.Fatalf("口径字段 %v", data["caliber"])
 	}
 	if !strings.Contains(fmt.Sprint(data["writeLagCaliber"]), "monitor_readings") {
 		t.Fatalf("口径 %v", data["writeLagCaliber"])
@@ -448,6 +455,24 @@ func TestF4TSStatusMySQLLag(t *testing.T) {
 	ret, _ := data["retention"].([]any)
 	if len(ret) < 3 {
 		t.Fatalf("保留策略 %v", data["retention"])
+	}
+}
+
+func TestF4TsStatusNote(t *testing.T) {
+	mysql := f4TsStatusNote("mysql", "mysql", false, "")
+	if !strings.Contains(mysql, "MySQL") || !strings.Contains(mysql, "没有连接 TDengine") || !strings.Contains(mysql, "写入与查询") {
+		t.Fatalf("MySQL 说明 %s", mysql)
+	}
+	if strings.Contains(mysql, "影子") || strings.Contains(mysql, "演示口径") {
+		t.Fatalf("不应夹带影子或演示口径 %s", mysql)
+	}
+	fb := f4TsStatusNote("mysql", "tdengine", true, "TDengine 连不上，已回退 SQLStore")
+	if !strings.Contains(fb, "没有连通") || !strings.Contains(fb, "已回退到 MySQL") || !strings.Contains(fb, "TDengine 连不上") {
+		t.Fatalf("回退说明 %s", fb)
+	}
+	td := f4TsStatusNote("tdengine", "tdengine", false, "")
+	if !strings.Contains(td, "TDengine，已连通") || !strings.Contains(td, "REST 写入耗时") {
+		t.Fatalf("连通说明 %s", td)
 	}
 }
 

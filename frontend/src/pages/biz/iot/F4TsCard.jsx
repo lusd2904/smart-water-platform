@@ -8,14 +8,9 @@ const nameOf = b => (b === 'tdengine' ? 'TDengine' : 'MySQL')
 export default function F4TsCard() {
   const st = useLoad(() => f4TsStatus(), [])
   const d = st.data
-  return <Card title="时序库" sub="秒级点放哪、写得有多滞后">
+  return <Card title="时序库" sub="当前后端、连通、写入与保留" ext={<Tag c="gray" title={d?.caliber || '演示口径，非考核'}>演示</Tag>}>
     {!d ? <Loading st={st} /> : <>
       <p className="f4-note">{d.note}</p>
-      <p className="f4-note">
-        当前后端是 {nameOf(d.backend)}
-        {d.fallback ? `，已从 ${nameOf(d.requested)} 回退` : ''}。
-        默认仍走 MySQL，原有写入和小时回写不动；只有切到 TDengine 且没有回退时，入库后才会再写一份到时序库。
-      </p>
       <div className="biz-desc">
         <div><dt>后端</dt><dd>{nameOf(d.backend)}{d.fallback && <Tag c="orange">已回退</Tag>}</dd></div>
         <div><dt>最近写入</dt><dd>{d.lastWriteAt ? fmtT(d.lastWriteAt, true) : '无'}</dd></div>

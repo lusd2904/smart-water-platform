@@ -39,9 +39,9 @@ func (h *H) iotF4TSStatus(c *gin.Context) {
 	var last any
 	var lag any
 	var lagText string
-	caliber := "mysql 模式：当前视角内 monitor_readings 最新采样时间与现在的差。这是采样滞后，不是入库墙钟。演示口径，非考核。"
+	caliber := "mysql 模式：当前视角内 monitor_readings 最新采样时间与现在的差。这是采样滞后，不是入库墙钟。"
 	if active == "tdengine" {
-		caliber = "tdengine 模式：最近一次 REST 写入耗时。MySQL 原有写入和小时回写仍保留。尚未写入时没有延迟。演示口径，非考核。"
+		caliber = "tdengine 模式：最近一次 REST 写入耗时。MySQL 原有写入和小时回写仍保留。尚未写入时没有延迟。"
 		if !snap.LastWrite.IsZero() {
 			last = snap.LastWrite
 			sec := math.Round(snap.WriteCost.Seconds()*10) / 10
@@ -65,7 +65,7 @@ func (h *H) iotF4TSStatus(c *gin.Context) {
 		lagText = "当前视角没有监测读数"
 	}
 	resp.OK(c, gin.H{
-		"note": iotF4Note, "caliber": iotF4Caliber,
+		"note": f4TsStatusNote(active, requested, snap.Fallback, snap.Reason), "caliber": iotF4Caliber,
 		"backend": active, "requested": requested,
 		"fallback": snap.Fallback, "fallbackReason": snap.Reason,
 		"lastWriteAt": last, "writeLagSec": lag, "writeLagText": lagText,
@@ -73,6 +73,30 @@ func (h *H) iotF4TSStatus(c *gin.Context) {
 		"retention":       ts.Retentions(),
 		"retentionNote":   "库 sw 的 KEEP 等于厂级指标天数。监测秒级和设备读数的更短天数是策略常量：一个库只有一个 KEEP，不能按超级表拆开。秒级点只在 tdengine 模式额外写入，MySQL 原有写入和小时回写不动。",
 	})
+}
+
+// f4TsStatusNote 只根据时序后端快照写说明，不提影子和告警联动。
+func f4TsStatusNote(active, requested string, fallback bool, reason string) string {
+	act := "MySQL"
+	if active == "tdengine" {
+		act = "TDengine"
+	}
+	req := "MySQL"
+	if requested == "tdengine" {
+		req = "TDengine"
+	}
+	if active == "tdengine" && !fallback {
+		return "当前时序后端是 TDengine，已连通。写入：入库后额外写一份到时序库，MySQL 原有写入和小时回写仍保留。查询侧延迟取最近一次 REST 写入耗时；还没写过则没有延迟。保留天数见下方。"
+	}
+	if fallback {
+		msg := "请求时序后端是 " + req + "，当前没有连通，已回退到 " + act + "。"
+		if strings.TrimSpace(reason) != "" {
+			msg += "原因：" + strings.TrimSpace(reason) + "。"
+		}
+		msg += "写入与查询都走 MySQL，原有写入和小时回写不动。保留天数见下方。"
+		return msg
+	}
+	return "当前时序后端是 MySQL，没有连接 TDengine。写入与查询都在 MySQL（监测读数和小时回写）。保留天数见下方。"
 }
 
 func (h *H) f4LatestReading(ids []uint) (time.Time, bool) {

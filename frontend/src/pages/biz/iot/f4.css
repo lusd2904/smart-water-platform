@@ -1,8 +1,20 @@
 .f4-note { font-size: 12px; color: #5b6b80; line-height: 1.6; margin: 0 0 10px; }
-.f4-kpis { display: flex; gap: 12px; margin: 8px 0 12px; }
-.f4-kpis div { flex: 1; background: #f4f8fb; border-radius: 8px; padding: 8px 10px; }
-.f4-kpis b { display: block; font-size: 20px; line-height: 1.2; }
-.f4-kpis span { color: #5b6b80; font-size: 12px; }
+.f4-kpis { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px; }
+.f4-kpis div { flex: 1 1 7em; min-width: 0; background: #f4f8fb; border-radius: 8px; padding: 8px 10px; }
+.f4-kpis b { display: block; font-size: 18px; line-height: 1.2; white-space: nowrap; }
+.f4-kpis span { display: block; color: #5b6b80; font-size: 12px; line-height: 1.35; }
+.iot-ov-hd { display: flex; align-items: center; gap: 10px; min-width: 0; margin-bottom: 12px; }
+.iot-ov-hd .biz-page-t { flex: none; white-space: nowrap; }
+.iot-ov-hd .biz-btn { flex: none; }
+.iot-demo { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 180px; }
+.iot-demo-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5b6b80; font-size: 13px; }
+.iot-demo-btn { flex: none; height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid #d8e0ea; background: #fff; color: #1677ff; font-size: 12px; line-height: 22px; cursor: pointer; }
+.iot-demo-pop { display: none; position: absolute; z-index: 20; left: 0; top: calc(100% + 6px); width: min(560px, 100%); box-sizing: border-box; padding: 10px 12px; border-radius: 8px; background: #fff; border: 1px solid #e6ecf5; box-shadow: 0 8px 24px rgba(15, 23, 42, .12); color: #334155; font-size: 13px; line-height: 1.6; white-space: normal; }
+.iot-demo:hover .iot-demo-pop, .iot-demo:focus-within .iot-demo-pop { display: block; }
+.iot-fit { align-items: start; }
+.iot-fit > .biz-card { margin-bottom: 0; align-self: start; height: auto; }
+.iot-chart-empty { display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 24px; text-align: center; }
+.iot-chart-empty p { margin: 0; max-width: 28em; color: #5b6b80; font-size: 14px; line-height: 1.7; }
 .biz-table tr.f4-diff td { background: #fff4e5; }
 .f4-hit { color: #dc2626; font-weight: 600; }
 .f4-miss { color: #5b6b80; }
