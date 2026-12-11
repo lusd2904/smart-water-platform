@@ -411,7 +411,7 @@ func (h *H) drDispatchOverview(c *gin.Context) {
 		Note: "约束总览口径：负荷率=各厂 inflow 指标最近一个小时点 ÷ 设计小时水量（设计规模万m³/d×10000/24），剩余能力=设计规模−当前小时水量×24/10000；" +
 			"前池液位优先取在线监测点最近值，否则取泵站档案液位，警戒值取监测点 limit（缺省 4.2 m）；" +
 			"调蓄池可用容积率按前池液位/警戒液位线性估算（水位—库容曲线 X28 未建，演示口径，非考核）；" +
-			"未来 6h 降雨、泵站运行模式、溢流风险点的推断规则见各自 note/rule；河道水位约束第 4 批 Y10 补齐；调度建议 suggestions 为规则推断（负荷率≥85% 减泵/分流，前池液位≥3.2 m 预降/预放空，负荷率<60% 提示富余；演示口径，非考核）",
+			"未来 6h 降雨、泵站运行模式、溢流风险点的推断规则见各自 note/rule；河道水位约束见 riverLevel（外江水位按河道名关联堤防测站读时计算，取本厂排口与易涝点中余量最小的一条）；调度建议 suggestions 为规则推断（负荷率≥85% 减泵/分流，前池液位≥3.2 m 预降/预放空，负荷率<60% 提示富余；演示口径，非考核）",
 		AsOf: now, Plants: plOut, LevelTop: levelRows, Storage: storage, Rain: rain, CSO: cso, Modes: modes,
 		RiverLevel:  h.drJointRiverLevel(ids, now),
 		Suggestions: h.dispSuggestions(plOut, stations, lvPts, rain),
