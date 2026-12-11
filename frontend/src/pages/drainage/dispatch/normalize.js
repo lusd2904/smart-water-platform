@@ -425,6 +425,9 @@ export function normalizeBalance(raw) {
   } : null
   const codRaw = pick(d, ['cod', 'codProfile', 'codFlux'])
   const nh3Raw = pick(d, ['nh3', 'nh3n', 'ammonia', 'nh3Profile', 'anProfile', 'nh3Flux'])
+  const inflowRaw = pick(d, ['inflow72', 'inflow', 'plantInflow', 'forecast72', 'inflowForecast'])
+  // plants 结构摊成点列给曲线；note（含「数据截至」）单独留给底栏。
+  const inflowNote = inflowRaw && typeof inflowRaw === 'object' && !Array.isArray(inflowRaw) ? text(inflowRaw.note || '') : ''
   return {
     note: text(pick(d, ['note', 'notes']) || ''),
     sankey,
@@ -432,7 +435,8 @@ export function normalizeBalance(raw) {
     closureObj,
     cod: codRaw != null ? normalizeProfile(codRaw, ['flux', 'value', 'cod', 'v']) : profileFlux(d.profile, 'cod'),
     nh3: nh3Raw != null ? normalizeProfile(nh3Raw, ['flux', 'value', 'nh3', 'nh3n', 'v']) : profileFlux(d.profile, 'nh3'),
-    inflow72: normalizeInflow(pick(d, ['inflow72', 'inflow', 'plantInflow', 'forecast72', 'inflowForecast'])),
+    inflow72: normalizeInflow(inflowRaw),
+    inflowNote,
   }
 }
 

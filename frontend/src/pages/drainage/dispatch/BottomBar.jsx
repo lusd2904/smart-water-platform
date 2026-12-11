@@ -83,6 +83,8 @@ export default function BottomBar({ bal, inflowFallback }) {
   const profile = useMemo(() => profileOption(d?.cod, d?.nh3), [d])
   const rows = d?.inflow72?.length ? d.inflow72 : (inflowFallback || [])
   const inflow = useMemo(() => inflowOption(rows), [rows])
+  const inflowNote = d?.inflowNote || ''
+  const inflowAsOf = inflowNote ? inflowNote.split('。')[0] : ''
   const closure = d?.closure
   const cobj = d?.closureObj
   return <div className="drh-bot">
@@ -96,9 +98,10 @@ export default function BottomBar({ bal, inflowFallback }) {
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : profile ? <HudChart option={profile} /> : <div className="hud-empty">暂无沿程通量</div>}
     </HudPanel>
-    <HudPanel title="72 h 进厂水量" icon="trendUp" ext={demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : <span>预测 / 实际</span>}>
+    <HudPanel title="72 h 进厂水量" icon="trendUp" ext={<>{demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : null}{inflowAsOf ? <span>{inflowAsOf}</span> : <span>预测 / 实际</span>}</>}>
       {bal.loading && !rows.length ? <div className="hud-skel" style={{ flex: 1 }} />
         : inflow ? <HudChart option={inflow} /> : <div className="hud-empty">暂无进厂水量</div>}
+      <NoteLine note={inflowNote} />
     </HudPanel>
   </div>
 }

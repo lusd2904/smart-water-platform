@@ -53,7 +53,11 @@ package handler
 //   "closure": { "in","out","diff","diffRate", "caliber", "note" },
 //   "plants":  [{ "id","name","rain24h": mm, "zoneIn","lift","plantIn","cso","storage","out","closureDiff","closureRate", "profile": [...] }],
 //   "profile": [{ "stage": "zone|lift|plant_in|plant_out|river", "label", "volume": 万m³,
-//               "cod": { "conc": mg/L, "flux": kg, "est": bool }, "nh3": { 同 cod } }]
+//               "cod": { "conc": mg/L, "flux": kg, "est": bool }, "nh3": { 同 cod } }],
+//   "inflow72": { "plants": [{ "id","name","short",
+//               "series": [{ "ts", "actual": 前 48 h 实测 m³/h, "forecast": 后 24 h 预测 m³/h }] }],
+//               "anchor": 实测末小时（inflow 未覆盖当前小时时，改为最后有数据的小时）,
+//               "note": 算法说明，数据未覆盖当前时间时含「数据截至」, "caliber": "演示口径，非考核" }
 // }
 
 import (
@@ -1251,16 +1255,18 @@ func (h *H) drDispatchBalance(c *gin.Context) {
 	closure := dispClosure{In: dispR2(sumIn), Out: dispR2(sumOut), Diff: dispR2(diff), DiffRate: dispR2(rate), Caliber: dispCaliber,
 		Note: "入=估算片区入流；出=实测进厂+调蓄+溢流；进厂实测大于估算入流时闭合差为负，说明简化水量模型低估入流，不是漏水量"}
 
+	inflow72 := h.dispInflow72(ids, plants, now)
 	resp.OK(c, gin.H{
 		"note": fmt.Sprintf("水量平衡口径（近 %d h，万m³）：片区入流=旱天基流（窗口内小时进厂水量 P25×24 h）+降雨径流（雨量站近 %d h 累计 mm×片区面积×径流系数 %.2f）；", dispBalHours, dispBalHours, dispRunoffCoef) +
 			"进厂=inflow 指标实测累计；提升=min(运行中污水/一体化泵站能力×24 h, 进厂量)，其余为重力直入；进厂不足部分先进调蓄（按水位线性估算可用容积）再溢流；" +
 			"出厂=进厂×" + fmt.Sprintf("%.3f", dispPlantOutRatio) + "，排河=出厂+溢流；COD/氨氮通量=浓度×水量，溢流浓度按进厂浓度×" + fmt.Sprintf("%.1f", dispCSOConcRatio) +
 			"，浓度按进厂水量加权；标 est 的均为估算（" + dispCaliber + "）；管网沿程浓度衰减未建模，片区/提升段浓度取进厂值",
-		"asOf":    now,
-		"window":  gin.H{"hours": dispBalHours, "from": from, "to": now, "unit": "万m³"},
-		"sankey":  gin.H{"nodes": sNodes, "links": sLinks},
-		"closure": closure,
-		"plants":  out,
-		"profile": profile,
+		"asOf":     now,
+		"window":   gin.H{"hours": dispBalHours, "from": from, "to": now, "unit": "万m³"},
+		"sankey":   gin.H{"nodes": sNodes, "links": sLinks},
+		"closure":  closure,
+		"plants":   out,
+		"profile":  profile,
+		"inflow72": inflow72,
 	})
 }
