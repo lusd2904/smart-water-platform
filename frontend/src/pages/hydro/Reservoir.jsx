@@ -8,9 +8,11 @@ import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '..
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
+import { hydF1Api } from './api_f1'
+import { F1Storage, F1GatePanel } from './f1'
 import {
   SupFloat, SupPop, SupKpi, SupRole, usePerm, SUP_C, SUP_LEGEND, supGrad,
-  supTimeAxis, supValAxis, supLine, supPie,
+  supTimeAxis, supValAxis, supLine,
 } from '../supply/common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import { HYD_STATE_C, hydStateTag, hydStateCls, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
@@ -34,6 +36,14 @@ export default function Reservoir() {
   const [on, setOn] = useState({ res: true, gate: true })
   const cur = res.find(r => r.id === sel) || res[0]
   const ser = useApi(() => cur ? hydApi.resSeries(cur.id) : Promise.resolve(null), [cur?.id])
+  const ft = useApi(() => hydF1Api.features(), [])
+  const gf = useApi(() => hydF1Api.gates(), [])
+  const [gid, setGid] = useState(null)
+  const fmap = useMemo(() => Object.fromEntries((ft.data?.reservoirs || []).map(r => [r.id, r])), [ft.data])
+  const gmap = useMemo(() => Object.fromEntries((gf.data?.gates || []).map(g => [g.id, g])), [gf.data])
+  const curF = cur && fmap[cur.id]
+  const gateRows = d && gates.map(g => ({ ...g, f1: gmap[g.id] }))
+  const curG = gateRows && (gateRows.find(g => g.id === gid) || gateRows.find(g => g.kind === '节制闸') || gateRows[0])
   const pick = id => { setSel(id); setPop(true) }
   const resRef = useRef([]); resRef.current = res
   const pickRef = useRef(pick); pickRef.current = pick
@@ -50,8 +60,9 @@ export default function Reservoir() {
     const off = bindInteraction(map, ml, ['res-col', 'gate-pt'], {
       tip: f => {
         const p = f.properties || {}
-        if (p.kind === 'res') return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.scale)}）· ${escapeHtml(p.state)}<br/>水位 ${escapeHtml(fmt(+p.level, 2))} m · 汛限 ${escapeHtml(fmt(+p.floodLimit, 2))} m<br/>蓄水 ${escapeHtml(fmt(+p.storage, 0))} / ${escapeHtml(fmt(+p.capacity, 0))} 万m³<br/>入库 ${escapeHtml(fmt(+p.inflow, 1))} · 出库 ${escapeHtml(fmt(+p.outflow, 1))} m³/s`
-        return `<b>${escapeHtml(p.name)}</b> · ${escapeHtml(p.state)}<br/>${escapeHtml(p.river)} · 开${escapeHtml(p.unitWord)} ${escapeHtml(p.on)}/${escapeHtml(p.units)}<br/>内河 ${escapeHtml(fmt(+p.inner, 2))} m（控制 ${escapeHtml(fmt(+p.target, 2))}）· 外河 ${escapeHtml(fmt(+p.outer, 2))} m<br/>流量 ${escapeHtml(fmt(+p.flow, 1))} m³/s`
+        if (p.kind === 'res') return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.scale)}）· ${escapeHtml(p.state)}<br/>水位 ${escapeHtml(fmt(+p.level, 2))} m · 汛限 ${escapeHtml(fmt(+p.floodLimit, 2))} m<br/>蓄水 ${escapeHtml(fmt(+p.storage, 0))} / ${escapeHtml(fmt(+p.capacity, 0))} 万m³<br/>入库 ${escapeHtml(fmt(+p.inflow, 1))} · 出库 ${escapeHtml(fmt(+p.outflow, 1))} m³/s${p.rainCap == null || p.rainCap === '' ? '' : `<br/>可纳雨 ${escapeHtml(fmt(+p.rainCap, 1))} mm`}`
+        const gateExtra = p.actualPct == null || p.actualPct === '' ? '' : `<br/>开度 ${escapeHtml(fmt(+p.actualPct, 1))}% · 指令差 ${escapeHtml(fmt(+p.diffPct, 1))} · 曲线泄量 ${escapeHtml(fmt(+p.curveFlow, 1))} m³/s<br/>远控只读，不下发`
+        return `<b>${escapeHtml(p.name)}</b> · ${escapeHtml(p.state)}<br/>${escapeHtml(p.river)} · 开${escapeHtml(p.unitWord)} ${escapeHtml(p.on)}/${escapeHtml(p.units)}<br/>内河 ${escapeHtml(fmt(+p.inner, 2))} m（控制 ${escapeHtml(fmt(+p.target, 2))}）· 外河 ${escapeHtml(fmt(+p.outer, 2))} m<br/>流量 ${escapeHtml(fmt(+p.flow, 1))} m³/s${gateExtra}`
       },
       onClick: f => {
         const p = f.properties || {}
@@ -70,15 +81,16 @@ export default function Reservoir() {
     setData(map, 'res-col', fc(rs.map(r => circlePolygon(r.lng, r.lat, RES_R, {
       kind: 'res', id: r.id, name: r.name, scale: r.scale, state: r.state, level: r.level, floodLimit: r.floodLimit,
       storage: r.storage, capacity: r.capacity, inflow: r.inflow, outflow: r.outflow,
-      color: stColor(r.state), h: (r.rate || 0) * RES_H_PER_PCT,
+      color: stColor(r.state), h: (r.rate || 0) * RES_H_PER_PCT, rainCap: fmap[r.id]?.rainCapAvailMm,
     }))))
     const gs = on.gate ? gates.filter(x => x.lat && x.lng) : []
     setData(map, 'gate-pt', fc(gs.map(x => pointFeature(x.lng, x.lat, {
       kind: 'gate', name: x.name, state: x.state, river: x.river || '', unitWord: x.kind === '节制闸' ? '孔' : '机',
       on: x.on, units: x.units, inner: x.inner, target: x.target, outer: x.outer, flow: x.flow,
+      actualPct: gmap[x.id]?.actualPct, cmdPct: gmap[x.id]?.cmdPct, diffPct: gmap[x.id]?.diffPct, curveFlow: gmap[x.id]?.flow,
       color: stColor(x.state),
     }))))
-  }, [ready, map, d, on])
+  }, [ready, map, d, on, fmap, gmap])
 
   useEffect(() => {
     if (!ready || !map) return
@@ -92,21 +104,34 @@ export default function Reservoir() {
     const s = ser.data
     if (!s) return null
     const r = s.reservoir
+    const lv = curF?.levels || {}
+    const fl = lv.floodLimit ?? r.floodLimit
+    const ds = lv.design ?? r.design
     return {
       grid: { left: 48, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
       xAxis: supTimeAxis('{dd}日{HH}时'),
-      yAxis: [supValAxis('水位 m', { min: v => Math.floor(Math.min(v.min, r.floodLimit) - 0.3), max: v => Math.ceil(Math.max(v.max, r.design) + 0.2) }),
+      yAxis: [supValAxis('水位 m', {
+        min: v => Math.floor(Math.min(v.min, fl, lv.dead ?? v.min) - 0.4),
+        max: v => Math.ceil(Math.max(v.max, ds, lv.check ?? ds, lv.floodHigh ?? ds) + 0.3),
+      }),
         supValAxis('m³/s', { position: 'right', splitLine: { show: false }, scale: false })],
       series: [
         supLine('库水位', s.series.map(x => [x.ts, x.level]), SUP_C.aqua, {
           areaStyle: { color: supGrad('45,212,191', 0.2), origin: 'start' },
-          markLine: hydMarks([['yAxis', r.floodLimit, '汛限 ' + fmt(r.floodLimit, 2), SUP_C.warn], ['yAxis', r.design, '设计 ' + fmt(r.design, 2), SUP_C.danger], hydNowMark(hydNow(s.series))]),
+          markLine: hydMarks([
+            ['yAxis', fl, '汛限 ' + fmt(fl, 2), SUP_C.warn],
+            ['yAxis', lv.normal, '正常蓄 ' + fmt(lv.normal, 2), SUP_C.aqua],
+            ['yAxis', lv.floodHigh, '防洪高 ' + fmt(lv.floodHigh, 2), SUP_C.orange],
+            ['yAxis', ds, '设计 ' + fmt(ds, 2), SUP_C.danger],
+            ['yAxis', lv.check, '校核 ' + fmt(lv.check, 2), '#fca5a5'],
+            hydNowMark(hydNow(s.series)),
+          ]),
         }),
         supLine('入库流量', s.series.map(x => [x.ts, x.inflow]), SUP_C.ok, { yAxisIndex: 1, lineStyle: { color: SUP_C.ok, width: 1.5 } }),
         supLine('出库流量', s.series.map(x => [x.ts, x.outflow]), SUP_C.orange, { yAxisIndex: 1, lineStyle: { color: SUP_C.orange, width: 1.5, type: 'dashed' } }),
       ],
     }
-  }, [ser.data])
+  }, [ser.data, curF])
 
   const trend = d?.trend || []
   const trendO = useMemo(() => d && {
@@ -120,19 +145,14 @@ export default function Reservoir() {
     ],
   }, [d])
 
-  const scales = (d?.scales || []).filter(x => x.n)
-  const scaleO = useMemo(() => d && supPie(scales.map(x => ({ name: x.k, value: x.n })),
-    { center: ['30%', '52%'], radius: ['44%', '70%'], colors: [SUP_C.aqua, SUP_C.primary, SUP_C.blue] }), [d])
-
-  const resItems = d && res.map(r => ({
-    id: r.id, lv: lvOf(r.state), tag: hydStateTag(r.state),
-    title: `${r.name} · 水位 ${fmt(r.level, 2)} m · 距汛限 ${r.gap > 0 ? '+' : ''}${fmt(r.gap, 2)}`, time: `${r.scale || ''} · ${fmt(r.rate, 1)}%`,
-  }))
-  const gateItems = d && gates.map(x => ({
-    id: x.id, lv: lvOf(x.state), tag: hydStateTag(x.state), lat: x.lat, lng: x.lng,
-    title: `${x.name} · ${x.river || ''} · 开${x.kind === '节制闸' ? '孔' : '机'} ${x.on}/${x.units} · ${fmt(x.flow, 1)} m³/s`,
-    time: `内河 ${fmt(x.inner, 2)}/${fmt(x.target, 2)}`,
-  }))
+  const resItems = d && res.map(r => {
+    const f = fmap[r.id]
+    return {
+      id: r.id, lv: lvOf(r.state), tag: hydStateTag(r.state),
+      title: `${r.name} · 水位 ${fmt(r.level, 2)} m · 距汛限 ${r.gap > 0 ? '+' : ''}${fmt(r.gap, 2)}${f ? ` · 纳雨 ${fmt(f.rainCapAvailMm, 1)} mm` : ''}`,
+      time: `${r.scale || ''} · ${fmt(r.rate, 1)}%`,
+    }
+  })
   const rc = k.rate != null ? (k.rate > 100 ? SUP_C.orange : SUP_C.aqua) : undefined
 
   const kpis = <HudKpis>
@@ -153,15 +173,13 @@ export default function Reservoir() {
   </HudKpis>
 
   const left = <>
-    <HudPanel title="水库水位与汛限" icon="list" flex={1.15} ext={<SupRole perm={perm} />}>
+    <HudPanel title="水库水位与汛限" icon="list" flex={1} ext={<SupRole perm={perm} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div> : <HudAlertList items={resItems} empty="暂无水库" onItem={a => pick(a.id)} />}
     </HudPanel>
-    <HudPanel title="合计入 / 出库（48h + 推演 24h）" icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}>
+    <HudPanel title="合计入 / 出库（48h + 推演 24h）" icon="activity" flex={0.85} bodyStyle={{ padding: '6px 8px' }}>
       {trendO ? (trend.length ? <Chart option={trendO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
-    <HudPanel title="水库规模构成" icon="layers" flex={0.6} bodyStyle={{ padding: 4 }}>
-      {scaleO ? (scales.length ? <Chart option={scaleO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
-    </HudPanel>
+    <F1Storage feat={curF} loading={ft.loading} error={ft.error} rule={ft.data?.rule} />
   </>
 
   const right = <>
@@ -169,11 +187,8 @@ export default function Reservoir() {
       ext={ser.data && <span className="sup-ext">正常蓄水位 {fmt(ser.data.reservoir?.normal, 2)} m</span>}>
       {!cur ? (d ? <div className="hud-empty">暂无水库</div> : hydLoading(ov)) : serO ? <Chart option={serO} /> : hydLoading(ser)}
     </HudPanel>
-    <HudPanel title="闸站泵站运行" icon="pump" flex={1.15} ext={<span className="sup-ext">内河/控制水位 m</span>}>
-      {ov.error ? <div className="hud-empty">{ov.error}</div>
-        : <HudAlertList items={gateItems} empty="暂无闸站泵站" onItem={a => a.lat && a.lng && m.flyTo([a.lng, a.lat])}
-          deep={{ to: '/biz/equip/ledger', params: { kind: 'gate' }, text: '去业务系统查看闸站泵站台账' }} />}
-    </HudPanel>
+    <F1GatePanel rows={gateRows} cur={curG} error={gf.error || ov.error} rule={gf.data?.rule}
+      onPick={x => { setGid(x.id); if (x.lng && x.lat) m.flyTo([x.lng, x.lat]) }} />
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
@@ -191,6 +206,7 @@ export default function Reservoir() {
       <div className="row sup-mute">水库三维柱：柱高 = 蓄水率 · 颜色 = 状态 · 点击水库查看详情</div>
       <div className="row sup-mute">闸泵 <b className="num" style={{ color: SUP_C.aqua }}>{k.running ?? '--'}</b>/{k.gates ?? '--'} 运行 · 机组 {k.unitsOn ?? '--'}/{k.units ?? '--'} · 抽排 {fmt(k.pump, 1)} m³/s
         {k.fault ? <HudTag c="red">故障 {k.fault}</HudTag> : null}</div>
+      <div className="row sup-mute">闸门远控只读，不下发。纳雨能力按防洪高库容与库容曲线插值。</div>
     </SupFloat>
     {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.code || ''} · ${cur.scale || ''} · ${cur.unit || ''}`} color={HYD_STATE_C[cur.state] || SUP_C.primary}
       onClose={() => setPop(false)} rows={[
@@ -200,6 +216,11 @@ export default function Reservoir() {
         ['蓄水 / 库容', `${fmt(cur.storage, 0)} / ${fmt(cur.capacity, 0)} 万m³`],
         ['蓄水率', fmt(cur.rate, 1) + '%'],
         ['入库 / 出库', `${fmt(cur.inflow, 1)} / ${fmt(cur.outflow, 1)} m³/s`],
+        ...(curF ? [
+          ['防洪高水位', fmt(curF.levels?.floodHigh, 2) + ' m'],
+          ['曲线库容 / 至防洪高剩余', `${fmt(curF.storageWan, 1)} / ${fmt(curF.remainToHighWan, 1)} 万m³`],
+          ['可纳雨', fmt(curF.rainCapAvailMm, 1) + ' mm', curF.rainCapMm < 0 ? SUP_C.danger : SUP_C.aqua],
+        ] : []),
       ]}
       foot={<HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink>} />}
   </SupStage3D>

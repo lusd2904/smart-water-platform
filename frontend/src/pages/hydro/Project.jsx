@@ -8,9 +8,11 @@ import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '..
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
+import { hydF1Api } from './api_f1'
+import { F1SafetyChart, F1Exceed, F1DamPie, F1DamList } from './f1'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
-  supCatAxis, supValAxis, supLine, supBar, supPie,
+  supCatAxis, supValAxis, supLine, supBar,
 } from '../supply/common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import { HYD_SAFE, hydLoading } from './common'
@@ -20,13 +22,15 @@ const safeTag = s => <HudTag c={HYD_SAFE[s]?.[2] || 'gray'}>{HYD_SAFE[s]?.[0] ||
 const SAFE_LV = { 3: 1, 2: 2, 1: 4 }
 const rateC = v => v >= 90 ? SUP_C.ok : v >= 70 ? SUP_C.warn : SUP_C.danger
 const rateGlow = v => v == null || v >= 90 ? undefined : v >= 70 ? 'warn' : 'danger'
-const YEAR = new Date().getFullYear()
 // 圆点半径（对应 Leaflet 版 11 / 16 的图标直径）：普通 5.5，三类工程略大
 const safeR = c => c >= 3 ? 6.5 : 5.5
 
 export default function Project() {
   const ov = useApi(() => hydApi.project(), [])
+  const sf = useApi(() => hydF1Api.safety(), [])
   const perm = usePerm(hydApi.perm)
+  const [pid, setPid] = useState(null)
+  const [skind, setSkind] = useState('')
   const d = ov.data
   const k = d?.kpi || {}
   const [kind, setKind] = useState('')
@@ -37,6 +41,9 @@ export default function Project() {
   const dues = ps.filter(p => p.due)
   const capped = (d?.projects?.length || 0) < (k.projects || 0) // 后端风险列表只返回前 40 项
   const curIr = cur ? (cur.inspectPlan ? cur.inspectDone / cur.inspectPlan * 100 : 100) : 0
+  const spts = useMemo(() => (sf.data?.points || []).filter(p => !skind || p.kind === skind), [sf.data, skind])
+  const curP = spts.find(p => p.id === pid) || spts.find(p => p.exceeded) || spts[0]
+  const pser = useApi(() => curP ? hydF1Api.safetySeries(curP.id) : Promise.resolve(null), [curP?.id])
   const pick = id => { setSel(id); setPop(true) }
   const psRef = useRef([]); psRef.current = ps
   const pickRef = useRef(pick); pickRef.current = pick
@@ -99,27 +106,11 @@ export default function Project() {
       supLine('资金执行率', units.map(x => x.useRate || 0), SUP_C.warn, { yAxisIndex: 1, showSymbol: true, symbolSize: 5, lineStyle: { color: SUP_C.warn, width: 1.5, type: 'dashed' } }),
     ],
   }, [d])
-  const ages = d?.ages || []
-  const ageO = useMemo(() => d && {
-    grid: { left: 30, right: 8, top: 16, bottom: 24 }, tooltip: { trigger: 'axis' }, legend: { show: false },
-    xAxis: supCatAxis(ages.map(x => x.k), { interval: 0 }), yAxis: supValAxis('', { scale: false, minInterval: 1 }),
-    series: [supBar('工程数', ages.map(x => x.n), SUP_C.blue, { barMaxWidth: 18 })],
-  }, [d])
-  const safety = d?.safety || []
-  const safeO = useMemo(() => d && supPie(safety.map((x, i) => ({ name: x.k, value: x.n, itemStyle: { color: HYD_SAFE[i + 1]?.[1] } })),
-    { center: ['30%', '52%'], radius: ['42%', '68%'] }), [d])
-  const kinds = (d?.kinds || []).filter(x => x.n)
-  const kindO = useMemo(() => d && supPie(kinds.map(x => ({ name: x.k, value: x.n })),
-    { center: ['30%', '52%'], radius: ['42%', '68%'], colors: [SUP_C.aqua, SUP_C.primary, SUP_C.ai, SUP_C.warn] }), [d])
-
   const riskItems = d && ps.map(p => ({
     id: p.id, lv: SAFE_LV[p.safetyClass] || (p.due ? 3 : 4), tag: safeTag(p.safetyClass),
     title: `${p.name} · ${p.kind} · ${p.unit}${p.due ? ' · 鉴定到期' : ''}${p.defects ? ` · 缺陷 ${p.defects}` : ''}`, time: `风险 ${fmt(p.score, 1)}`,
   }))
-  const dueItems = d && dues.map(p => ({
-    id: p.id, lv: 3, tag: safeTag(p.safetyClass),
-    title: `${p.name} · ${p.kind} · 上次鉴定 ${p.appraisalYear} 年`, time: `${YEAR - p.appraisalYear} 年`,
-  }))
+  const appr = sf.data?.appraisal
   const ic = k.inspectRate != null ? rateC(k.inspectRate) : undefined
   const uc = k.useRate != null ? rateC(k.useRate) : undefined
 
@@ -129,7 +120,10 @@ export default function Project() {
       { k: '三类工程', v: k.class3, unit: '处', color: k.class3 ? SUP_C.danger : SUP_C.ok },
       { k: '二类工程', v: k.class2, unit: '处', color: k.class2 ? SUP_C.warn : undefined },
     ]} />
-    <SupKpi k="安全鉴定到期" icon="calendar" v={k.due} unit="处" c={k.due ? SUP_C.warn : SUP_C.ok} sub="水库/水闸 6 年 · 泵站/堤防 10 年" glow={k.due ? 'warn' : undefined} />
+    <SupKpi k="大坝鉴定超期" icon="calendar" v={appr ? appr.overdue : k.due} unit={appr ? '座' : '处'}
+      c={(appr ? appr.overdue : k.due) ? SUP_C.warn : SUP_C.ok}
+      sub={appr ? `《水库大坝安全鉴定办法》下限 ${appr.cycleYears} 年 · 期满 ${appr.due} 座` : '水库/水闸 6 年 · 泵站/堤防 10 年'}
+      glow={(appr ? appr.overdue : k.due) ? 'warn' : undefined} />
     <HudKpi kind="gauge" k="巡检完成率" icon="checkSq" v={k.inspectRate} unit="%" n={1} pct={k.inspectRate} ringColor={ic} color={ic}
       sub={`${k.inspectDone ?? '--'}/${k.inspectPlan ?? '--'} 次`} glow={rateGlow(k.inspectRate)} />
     <HudKpi kind="gauge" k="维养资金执行" icon="money" v={k.useRate} unit="%" n={1} pct={k.useRate} ringColor={uc} color={uc}
@@ -143,32 +137,22 @@ export default function Project() {
     <HudPanel title={`各${d?.groupBy || '单位'}巡检与资金执行`} icon="chart" flex={1} bodyStyle={{ padding: 4 }} ext={<SupRole perm={perm} />}>
       {unitO ? (units.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
-    <HudPanel title="工程建成年代" icon="clock" flex={0.7} bodyStyle={{ padding: 4 }}>
-      {ageO ? (ages.length ? <Chart option={ageO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
-    </HudPanel>
+    <F1SafetyChart point={curP} q={pser} kind={skind} onKind={v => { setSkind(v); setPid(null) }} />
   </>
 
   const right = <>
-    <div className="sup-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', flex: 0.75 }}>
-      <HudPanel title="安全类别构成" icon="shield" bodyStyle={{ padding: 4 }}>
-        {safeO ? (safety.length ? <Chart option={safeO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
-      </HudPanel>
-      <HudPanel title="工程类型构成" icon="layers" bodyStyle={{ padding: 4 }}>
-        {kindO ? (kinds.length ? <Chart option={kindO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
-      </HudPanel>
+    <div className="sup-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', flex: 0.8 }}>
+      <F1DamPie appraisal={appr} loading={sf.loading} error={sf.error} />
+      <F1Exceed items={sf.data ? (sf.data.exceeded || []) : null} onPick={id => { setPid(id); setSkind('') }} />
     </div>
-    <HudPanel title="安全鉴定到期" icon="calendar" flex={1.1} ext={<span className="sup-ext">{d ? `${dues.length} 处` : ''}</span>}>
-      {ov.error ? <div className="hud-empty">{ov.error}</div>
-        : <HudAlertList items={dueItems} empty="无到期工程" onItem={a => pick(a.id)}
-          deep={{ to: '/biz/equip/ledger', params: { kind: 'project' }, text: '去业务系统查看工程台账' }} />}
-    </HudPanel>
+    <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
       <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
       <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
-      <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 点击工程查看档案</div>
+      <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 大坝类别与超期年数按《水库大坝安全鉴定办法》</div>
     </SupFloat>
     {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
       onClose={() => setPop(false)} rows={[

@@ -8,6 +8,8 @@ import { HudPanel, HudKpis, HudKpi, HudRankBar } from '../../components/hud'
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
+import { hydF1Api } from './api_f1'
+import { F1Defense } from './f1'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supPie,
@@ -26,6 +28,7 @@ const metricColor = (metric, v) => hydRainColor(metric === 'h1' ? v * 8 : metric
 
 export default function Rain() {
   const ov = useApi(() => hydApi.rain(), [])
+  const defense = useApi(() => hydF1Api.defense(), [])
   const perm = usePerm(hydApi.perm)
   const d = ov.data
   const k = d?.kpi || {}
@@ -138,14 +141,15 @@ export default function Rain() {
   </HudKpis>
 
   const left = <>
-    <HudPanel title="面雨量 · 48h 实况与 24h 预报" icon="cloudRain" flex={1} bodyStyle={{ padding: '6px 8px' }} ext={<span className="sup-ext">蓝实况 · 紫预报</span>}>
+    <F1Defense q={defense} />
+    <HudPanel title="面雨量 · 48h 实况与 24h 预报" icon="cloudRain" flex={0.85} bodyStyle={{ padding: '6px 8px' }} ext={<span className="sup-ext">蓝实况 · 紫预报</span>}>
       {areaO ? (d.trend?.length ? <Chart option={areaO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
-    <HudPanel title={cur ? `${cur.name} · 逐时雨量` : '逐时雨量'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}
+    <HudPanel title={cur ? `${cur.name} · 逐时雨量` : '逐时雨量'} icon="activity" flex={0.85} bodyStyle={{ padding: '6px 8px' }}
       ext={cur && <span className="sup-ext">72h {fmt(cur.h72, 1)} mm</span>}>
       {!cur ? (d ? <div className="hud-empty">暂无测站</div> : hydLoading(ov)) : serO ? <Chart option={serO} /> : hydLoading(ser)}
     </HudPanel>
-    <HudPanel title="24h 降雨等级（站）" icon="layers" flex={0.8} bodyStyle={{ padding: 4 }}>
+    <HudPanel title="24h 降雨等级（站）" icon="layers" flex={0.65} bodyStyle={{ padding: 4 }}>
       {clsO ? (cls.length ? <Chart option={clsO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
   </>
