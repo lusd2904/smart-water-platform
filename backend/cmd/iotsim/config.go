@@ -55,7 +55,7 @@ func LoadConfig() Config {
 		timeScale = 1.0
 	}
 
-	minInterval := envInt("SW_IOT_SIM_MIN_INTERVAL_SEC", 5)
+	minInterval := envInt("SW_IOT_SIM_MIN_INTERVAL_SEC", 60)
 	if minInterval < 1 {
 		minInterval = 1
 	}
@@ -65,7 +65,7 @@ func LoadConfig() Config {
 		deviceScale = 1.0
 	}
 
-	maxDevices := envInt("SW_IOT_SIM_MAX_DEVICES", 0)
+	maxDevices := envInt("SW_IOT_SIM_MAX_DEVICES", 300)
 	if maxDevices < 0 {
 		maxDevices = 0
 	}

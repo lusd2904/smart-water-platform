@@ -14,6 +14,27 @@ import (
 	"time"
 )
 
+func TestLoadConfigDemoDefaults(t *testing.T) {
+	t.Setenv("SW_IOT_SIM_MIN_INTERVAL_SEC", "")
+	t.Setenv("SW_IOT_SIM_MAX_DEVICES", "")
+	cfg := LoadConfig()
+	if cfg.MinIntervalSec != 60 {
+		t.Fatalf("演示档最小间隔期望 60，实际 %d", cfg.MinIntervalSec)
+	}
+	if cfg.MaxDevices != 300 {
+		t.Fatalf("演示档设备上限期望 300，实际 %d", cfg.MaxDevices)
+	}
+
+	t.Setenv("SW_IOT_SIM_MAX_DEVICES", "0")
+	if got := LoadConfig().MaxDevices; got != 0 {
+		t.Fatalf("显式 0 仍表示不限制设备数，实际 %d", got)
+	}
+	t.Setenv("SW_IOT_SIM_MIN_INTERVAL_SEC", "5")
+	if got := LoadConfig().MinIntervalSec; got != 5 {
+		t.Fatalf("显式间隔应保留，实际 %d", got)
+	}
+}
+
 func TestBuildTopic(t *testing.T) {
 	if got := BuildTelemetryTopic("sw/v1", "P-JH", "pump_rtu", "pump_rtu-0001"); got != "sw/v1/P-JH/pump_rtu/pump_rtu-0001/telemetry" {
 		t.Fatalf("unexpected telemetry topic: %s", got)

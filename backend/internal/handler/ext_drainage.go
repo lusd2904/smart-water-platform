@@ -464,6 +464,7 @@ func (DrDispatchOrder) TableName() string { return "dr_dispatch_orders" }
 
 // drMigrate 建表并在空表时生成演示数据（易涝点、积水时序、应急资源、少量历史调度指令）
 func drMigrate(h *H) {
+	h.drMigrateManholeViewIndex()
 	mdMigrate(h)
 	if err := h.DB.AutoMigrate(&DrWaterlogPoint{}, &DrWaterlogReading{}, &DrFloodResource{}, &DrFloodLaunch{}, &DrDispatchOrder{},
 		&DrRiverSection{}, &DrRiverReading{}, &DrRuralSample{}, &DrRuralFault{}); err != nil {
@@ -2136,6 +2137,40 @@ func (h *H) drFloodLaunchUpdate(c *gin.Context) {
 
 // ---------------- T24-E 检查井按视窗查询（只读，高缩放叠加用） ----------------
 
+// 检查井视窗走 plant_id + 经纬度范围。组合索引不进 model，用 sw_migrations 做一次性迁移。
+const (
+	drManholeViewIdxKey = "t25_manhole_view_idx"
+	drManholeViewIdx    = "idx_manholes_plant_lng_lat"
+)
+
+// drMigrateManholeViewIndex 为 manholes(plant_id, lng, lat) 补组合索引。
+// 表不存在（例如尚未建表的 sqlite 测试）直接返回；索引已存在则只补迁移标记；DDL 放在事务外，避免 MySQL 隐式提交。
+func (h *H) drMigrateManholeViewIndex() {
+	if h == nil || h.DB == nil || !h.DB.Migrator().HasTable(&model.Manhole{}) {
+		return
+	}
+	if h.DB.Migrator().HasTable(&SwMigration{}) {
+		var cnt int64
+		if err := h.DB.Model(&SwMigration{}).Where("`key` = ?", drManholeViewIdxKey).Count(&cnt).Error; err == nil && cnt > 0 {
+			return
+		}
+	}
+	if !h.DB.Migrator().HasIndex(&model.Manhole{}, drManholeViewIdx) {
+		if err := h.DB.Exec("CREATE INDEX " + drManholeViewIdx + " ON manholes (plant_id, lng, lat)").Error; err != nil && !h.DB.Migrator().HasIndex(&model.Manhole{}, drManholeViewIdx) {
+			log.Printf("[drainage] 检查井视窗索引: %v", err)
+			return
+		}
+	}
+	// migrateOnce 的建表用 sync.Once，只对进程里的第一个库生效。这里先在当前连接上建表，sqlite 测试各自的库才能写上标记。
+	if err := h.DB.AutoMigrate(&SwMigration{}); err != nil {
+		log.Printf("[drainage] 检查井视窗索引标记: %v", err)
+		return
+	}
+	if _, err := h.migrateOnce(drManholeViewIdxKey, func(*gorm.DB) error { return nil }); err != nil {
+		log.Printf("[drainage] 检查井视窗索引标记: %v", err)
+	}
+}
+
 const (
 	drManholeDefaultLimit = 3000
 	drManholeMaxLimit     = 8000
@@ -2184,7 +2219,8 @@ func (h *H) drManholesView(c *gin.Context) {
 		q = q.Where("kind = ?", k)
 	}
 	var rows []model.Manhole
-	q.Order("CASE WHEN status = 'normal' THEN 1 ELSE 0 END, id").Limit(limit + 1).Find(&rows)
+	q.Select("id", "code", "kind", "lng", "lat", "status", "depth").
+		Order("CASE WHEN status = 'normal' THEN 1 ELSE 0 END, id").Limit(limit + 1).Find(&rows)
 	truncated := len(rows) > limit
 	if truncated {
 		rows = rows[:limit]

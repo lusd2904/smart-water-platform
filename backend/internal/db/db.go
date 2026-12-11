@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"time"
 
 	"swplatform/internal/config"
 	"swplatform/internal/model"
@@ -37,6 +38,16 @@ func Open(c config.Config) (*gorm.DB, error) {
 	g, err := gorm.Open(d, &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
 	if err != nil {
 		return nil, err
+	}
+	// 只限制 MySQL 连接池。sqlite 演示库保持驱动默认值，避免单连接写入被卡住。
+	if c.DBDriver == "mysql" {
+		sqlDB, err := g.DB()
+		if err != nil {
+			return nil, err
+		}
+		sqlDB.SetMaxOpenConns(20)
+		sqlDB.SetMaxIdleConns(10)
+		sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	}
 	return g, g.AutoMigrate(model.All()...)
 }
