@@ -2,6 +2,8 @@ import React from 'react'
 import { http } from '../../../api'
 import { useLoad, Card, Tag, Btn, Loading, Empty, Table, Stat, BizChart, fmtT } from '../kit'
 import { rateColor, pct, offlineText, LINK } from './format'
+import F4TsCard from './F4TsCard'
+import F4LinkStats from './F4LinkStats'
 
 const linkTag = s => {
   const [t, c] = LINK[s] || [s || '--', 'gray']
@@ -71,5 +73,9 @@ export default function Overview() {
         </Card>
       </div>
     </>}
+    <div className="biz-grid2" style={{ marginTop: 16 }}>
+      <F4TsCard />
+      <F4LinkStats />
+    </div>
   </>
 }

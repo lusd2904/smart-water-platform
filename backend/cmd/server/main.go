@@ -39,7 +39,7 @@ func main() {
 		log.Fatalf("可信代理配置错误: %v", err)
 	}
 	r.Use(gin.Recovery(), gin.Logger(), middleware.CORS())
-	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.SQLStore{DB: g}, AI: ai.New(cfg)}
+	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.Open(g), AI: ai.New(cfg)}
 	h.Register(r)
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {

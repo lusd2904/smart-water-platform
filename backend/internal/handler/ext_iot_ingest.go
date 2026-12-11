@@ -36,6 +36,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"swplatform/internal/model"
+	"swplatform/internal/ts"
 )
 
 const (
@@ -87,6 +88,7 @@ type iotPend struct {
 	q          int8
 	late       bool
 	alarms     []iotAlarmHit
+	plant      uint
 }
 
 type iotMetPut struct {
@@ -157,6 +159,8 @@ type iotIngest struct {
 	dropN      int64
 	badN       int
 	skipN      int
+	tsw        ts.Writer
+	tsBuf      []ts.Point
 }
 
 func iotRun(h *H) {
@@ -175,6 +179,9 @@ func iotRun(h *H) {
 		pass = os.Getenv("SW_IOT_MQTT_PASS") // 兼容早期变量名
 	}
 	g := newIotIngest(h.DB)
+	if w, ok := h.TS.(ts.Writer); ok {
+		g.tsw = w
+	}
 	if err := g.reload(); err != nil {
 		log.Printf("[iot] 装载绑定失败: %v", err)
 	}
@@ -333,7 +340,7 @@ func (g *iotIngest) handle(msg iotMsg) {
 			g.hitAlarms(dev, list, 0, q, devTS)
 			continue
 		}
-		p := iotPend{code: code, prop: prop, hour: hour, q: q, late: late}
+		p := iotPend{code: code, prop: prop, hour: hour, q: q, late: late, plant: dev.PlantID}
 		for _, b := range list {
 			switch b.Target {
 			case "monitor":
@@ -424,6 +431,7 @@ func (g *iotIngest) flush() {
 	g.flushDevices()
 	g.flushAdapters()
 	g.flushAdapterHeartbeats()
+	g.flushTS()
 }
 
 func (g *iotIngest) flushRows() {
@@ -441,6 +449,8 @@ func (g *iotIngest) flushRows() {
 				raw++
 				if dup {
 					dups++
+				} else {
+					g.noteTS(ts.Point{Kind: "monitor", PlantID: p.plant, PointID: p.monRow.PointID, Code: p.prop, TS: p.monRow.TS, Value: p.monRow.Value, Q: p.monRow.Q})
 				}
 			}
 		}
@@ -452,6 +462,8 @@ func (g *iotIngest) flushRows() {
 				raw++
 				if dup {
 					dups++
+				} else {
+					g.noteTS(ts.Point{Kind: "device", PlantID: p.plant, DeviceID: p.devRow.DeviceID, Code: p.devRow.Code, TS: p.devRow.TS, Value: p.devRow.Value, Q: p.devRow.Q})
 				}
 			}
 		}
@@ -587,11 +599,33 @@ func (g *iotIngest) writeMetric(acc *iotMetAcc) {
 	if id == 0 {
 		if err := g.db.Create(&model.MetricPoint{PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got}).Error; err != nil {
 			log.Printf("[iot] 指标写入: %v", err)
+		} else {
+			g.noteTS(ts.Point{Kind: "metric", PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got})
 		}
 		return
 	}
 	if err := g.db.Model(&model.MetricPoint{}).Where("plant_id = ? AND code = ? AND ts = ?", acc.PlantID, acc.Code, acc.Hour).Update("value", got).Error; err != nil {
 		log.Printf("[iot] 指标更新: %v", err)
+	} else {
+		g.noteTS(ts.Point{Kind: "metric", PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got})
+	}
+}
+
+func (g *iotIngest) noteTS(p ts.Point) {
+	if g == nil || g.tsw == nil {
+		return
+	}
+	g.tsBuf = append(g.tsBuf, p)
+}
+
+func (g *iotIngest) flushTS() {
+	if g == nil || g.tsw == nil || len(g.tsBuf) == 0 {
+		return
+	}
+	pts := g.tsBuf
+	g.tsBuf = nil
+	if err := g.tsw.WritePoints(pts); err != nil {
+		log.Printf("[iot] TDengine 写入: %v", err)
 	}
 }
 

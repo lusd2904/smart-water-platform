@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { http } from '../../../api'
-import { useLoad, useQS, Card, Tag, Btn, Loading, Empty, Table, Pager, Drawer, Select, Search, BizChart, fmtN, fmtT } from '../kit'
+import { useLoad, useQS, Card, Tag, Btn, Tabs, Loading, Empty, Table, Pager, Drawer, Select, Search, BizChart, fmtN, fmtT } from '../kit'
 import { rateColor, pct, offlineText } from './format'
+import F4Shadow from './F4Shadow'
 
 export default function Device() {
   const [qs, setQs] = useQS()
@@ -16,7 +17,6 @@ export default function Device() {
   const pick = p => { setPage(1); setQs(p) }
   const rows = list.data
   const d = detail.data
-  const hours = d?.hours || []
   return <>
     <Card flush title="设备" ext={<>
       <Select value={product} onChange={v => pick({ product: v })} all="全部产品" options={(prods.data?.list || []).map(p => ({ v: p.key, n: p.name || p.key }))} />
@@ -38,8 +38,16 @@ export default function Device() {
         <Pager page={page} size={20} total={rows.total} onChange={setPage} />
       </>}
     </Card>
-    {code && <Drawer title={d?.device?.name || code} sub={code} width={760} onClose={() => setQs({ code: '' })}>
-      {!d ? <Loading st={detail} /> : <>
+    {code && <DeviceDrawer key={code} code={code} d={d} detail={detail} onClose={() => setQs({ code: '' })} />}
+  </>
+}
+
+function DeviceDrawer({ code, d, detail, onClose }) {
+  const [tab, setTab] = useState('overview')
+  const hours = d?.hours || []
+  return <Drawer title={d?.device?.name || code} sub={code} width={860} onClose={onClose}>
+    <Tabs value={tab} onChange={setTab} items={[{ k: 'overview', n: '概况' }, { k: 'shadow', n: '影子' }]} />
+    {tab === 'shadow' ? <F4Shadow code={code} /> : !d ? <Loading st={detail} /> : <>
         <div className="biz-muted" style={{ marginBottom: 8 }}>
           {d.device.plantName || '未挂厂站'} · {d.device.productName || d.device.productKey} · {d.device.online ? '在线' : `离线 ${offlineText(d.device.offlineSec)}`} · 最后上报 {fmtT(d.device.lastSeen, true)}
         </div>
@@ -75,6 +83,5 @@ export default function Device() {
           ]} />
         </Card>
       </>}
-    </Drawer>}
-  </>
+  </Drawer>
 }

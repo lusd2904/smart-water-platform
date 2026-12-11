@@ -7,6 +7,7 @@ import { Chart } from '../../../components/ui'
 import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area,
   askText, fmtT, fmtN, prioName, woStatusColor, light, BizIcon } from '../kit'
 import AgentSign from './AgentSign'
+import F4Linkage, { f4WoDraft } from './F4Linkage'
 import './work.css'
 
 const SRC = { ai: ['AI', 'blue'], rule: ['规则', 'orange'], video: ['视频', 'green'] }
@@ -73,6 +74,7 @@ function AlarmDetail({ id, onChanged }) {
   const [run, busy] = useAct()
   const { can } = useBiz()
   const [toWo, setToWo] = useState(false)
+  const [seed, setSeed] = useState(null)
   const d = st.data
   if (!d) return <Card title="预警研判与处置"><Loading st={st} /></Card>
   const a = d.alarm, ev = d.evidence || [], acts = d.actions || [], w = d.workorder
@@ -85,7 +87,7 @@ function AlarmDetail({ id, onChanged }) {
   }
   return <Card title="预警研判与处置" ext={<>
     {has('ack') && <Btn sm kind="pri" disabled={busy} onClick={ack}>确认预警</Btn>}
-    {has('towo') && <Btn sm kind="pri" disabled={busy} onClick={() => setToWo(true)}>生成工单</Btn>}
+    {has('towo') && <Btn sm kind="pri" disabled={busy} onClick={() => { setSeed(null); setToWo(true) }}>生成工单</Btn>}
     {has('close') && <Btn sm disabled={busy} onClick={close}>关闭预警</Btn>}
   </>}>
     <div className="bw-det-h"><LvTag l={a.level} />{a.title}</div>
@@ -100,6 +102,8 @@ function AlarmDetail({ id, onChanged }) {
     {!d.derived && <div className="bw-chain">{ev.map((e, i) => <React.Fragment key={i}>{i > 0 && <span>→</span>}<b>{EV[e.type]?.[0] || e.type}</b></React.Fragment>)}<span>→</span><b>研判结论</b></div>}
     <div className="bw-ev">{ev.map((e, i) => <EvCard key={i} i={i + 1} e={e} />)}</div>
 
+    <F4Linkage id={a.id} canCreate={has('towo')} onCreate={draft => { setSeed(f4WoDraft(d.woDraft, draft)); setToWo(true) }} />
+
     <h4 className="bw-h4">关联工单</h4>
     {w ? <div className="biz-list-item" style={{ padding: '8px 0' }}>
       <div className="biz-li-main">
@@ -113,7 +117,7 @@ function AlarmDetail({ id, onChanged }) {
 
     {a.source === 'ai' && <AgentSign alarmId={a.id} woCode={w?.code || a.woCode || ''} canSign={can('work.alarm') && a.status !== 'closed'} onSigned={onChanged} />}
 
-    {toWo && <ToWoDlg a={a} draft={d.woDraft || {}} onClose={() => setToWo(false)} onDone={() => { setToWo(false); onChanged() }} />}
+    {toWo && <ToWoDlg key={seed ? 'link' : 'base'} a={a} draft={seed || d.woDraft || {}} onClose={() => { setToWo(false); setSeed(null) }} onDone={() => { setToWo(false); setSeed(null); onChanged() }} />}
   </Card>
 }
 

@@ -171,3 +171,21 @@ func TDengineSQL(q dsl.Query, code string, agg string) string {
 	}
 	return s
 }
+
+// Point 是一条待写入 TDengine 的时序点。Kind 取 metric、monitor、device。
+// SQLStore 不实现 Writer。默认 mysql 模式类型断言失败，不会多写任何表。
+type Point struct {
+	Kind     string
+	PlantID  uint
+	Code     string
+	TS       time.Time
+	Value    float64
+	Q        int8
+	PointID  uint
+	DeviceID uint
+}
+
+// Writer 可选写入。只有 TDengineStore 实现。
+type Writer interface {
+	WritePoints(points []Point) error
+}
