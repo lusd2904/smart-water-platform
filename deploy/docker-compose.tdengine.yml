@@ -1,0 +1,25 @@
+# TDengine（T25 I05）叠加文件。默认不使用；需要时：
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.tdengine.yml --profile tdengine up -d tdengine
+# 口令只从 .env 注入（TDENGINE_ROOT_PASSWORD、SW_TDENGINE_PASSWORD），本文件不写任何值。
+# 后端还要在 .env 设 SW_TS_BACKEND=tdengine；连不上时回退 SQLStore。
+services:
+  backend:
+    depends_on:
+      tdengine: { condition: service_started, required: false }
+
+  tdengine:
+    image: tdengine/tdengine:3.3.2.0
+    profiles: ["tdengine"]
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: "0.50"
+    environment:
+      TZ: Asia/Shanghai
+      TAOS_FQDN: tdengine
+      TDENGINE_ROOT_PASSWORD: ${TDENGINE_ROOT_PASSWORD:?请在 .env 设置 TDENGINE_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:${TDENGINE_PORT:-6041}:6041"
+    volumes: [td-data:/var/lib/taos]
+
+volumes:
+  td-data:

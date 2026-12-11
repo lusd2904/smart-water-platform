@@ -83,7 +83,6 @@ services:
     depends_on:
       mysql: { condition: service_healthy }
       emqx: { condition: service_healthy, required: false }
-      tdengine: { condition: service_started, required: false }
     environment:
       SW_ADDR: ":8080"
       SW_DB_DRIVER: mysql
@@ -105,7 +104,7 @@ services:
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
       SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
       SW_IOT_MQTT_CLIENT_ID: ${SW_IOT_MQTT_CLIENT_ID:-sw-backend-sub}
-      # 时序库默认 mysql。切到 tdengine 前要先让 profile tdengine 的服务起来，连不上时后端会回退 SQLStore。
+      # 时序库默认 mysql。切到 tdengine 要叠加 deploy/docker-compose.tdengine.yml 并起 profile tdengine，连不上时后端回退 SQLStore。
       SW_TS_BACKEND: ${SW_TS_BACKEND:-mysql}
       SW_TDENGINE_URL: ${SW_TDENGINE_URL:-http://tdengine:6041}
       SW_TDENGINE_USER: ${SW_TDENGINE_USER:-root}
@@ -152,26 +151,12 @@ services:
     depends_on: [backend]
     ports: ["${WEB_PORT:-8088}:80"]
 
-  # TDengine（T25 I05）。默认不启动：docker compose --profile tdengine up -d tdengine
-  # 本文件不拉取、不启动该镜像。口令只从 .env 注入。
-  tdengine:
-    image: tdengine/tdengine:3.3.2.0
-    profiles: ["tdengine"]
-    restart: unless-stopped
-    mem_limit: 512m
-    cpus: "0.50"
-    environment:
-      TZ: Asia/Shanghai
-      TAOS_FQDN: tdengine
-      TDENGINE_ROOT_PASSWORD: ${TDENGINE_ROOT_PASSWORD:?请在 .env 设置 TDENGINE_ROOT_PASSWORD}
-    ports:
-      - "127.0.0.1:${TDENGINE_PORT:-6041}:6041"
-    volumes: [td-data:/var/lib/taos]
+  # TDengine（T25 I05）在 deploy/docker-compose.tdengine.yml，默认不叠加，本文件不引用其口令变量：
+  #   docker compose -f docker-compose.yml -f deploy/docker-compose.tdengine.yml --profile tdengine up -d tdengine
 
 volumes:
   mysql-data:
   tile-cache:
-  td-data:
   emqx-data:
     name: sw-platform_emqx-data
   emqx-log:
