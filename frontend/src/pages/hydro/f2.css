@@ -1,0 +1,44 @@
+/* 水利 T25 F2：堤防警戒保证、四预、剖面、生态流量。只使用 f2- 前缀。 */
+
+.f2-tabs { display: flex; gap: 8px; align-items: center; flex: none; flex-wrap: wrap; }
+.f2-tabs button.on { color: #fff; border-color: var(--hud-primary, #38bdf8); background: rgba(56, 189, 248, .16); }
+
+.sup-ce > .f2-board { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.f2-board > .sup-grid { flex: 1; min-height: 0; height: auto; }
+
+.f2-note { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--hud-t3); line-height: 1.45; margin-bottom: 8px; }
+.f2-note span { min-width: 0; }
+.f2-rule, .f2-sum { margin: 0 0 8px; color: var(--hud-t2); font-size: 12px; line-height: 1.5; }
+
+.f2-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.f2-metrics div { background: rgba(6, 16, 32, .45); border: 1px solid var(--hud-border); border-radius: 8px; padding: 8px; min-width: 0; }
+.f2-metrics span { display: block; color: var(--hud-t3); font-size: 11px; }
+.f2-metrics b { font-size: 18px; color: #fff; font-variant-numeric: tabular-nums; }
+.f2-metrics small { margin-left: 4px; color: var(--hud-t3); font-size: 11px; }
+
+.f2-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.f2-table th { color: var(--hud-t3); font-weight: 500; }
+.f2-table td, .f2-table th { padding: 5px 6px; border-bottom: 1px dashed rgba(148, 195, 240, .16); text-align: left; vertical-align: top; }
+.f2-table td { color: var(--hud-t2); font-variant-numeric: tabular-nums; }
+.f2-table tr.on td { background: rgba(56, 189, 248, .1); }
+.f2-table tr.click { cursor: pointer; }
+.f2-table .wrap { white-space: normal; }
+
+.f2-tr { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 12px; color: var(--hud-t2); line-height: 1.4; }
+.f2-clause { padding: 6px 0; border-bottom: 1px dashed rgba(148, 195, 240, .14); }
+.f2-clause b { display: block; color: #e2e8f0; font-size: 12px; font-weight: 600; }
+.f2-clause p { margin: 2px 0 0; color: var(--hud-t2); font-size: 12px; line-height: 1.45; }
+
+.f2-draft { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--hud-t2); }
+.f2-draft ul { margin: 0; padding-left: 18px; }
+.f2-draft li { margin: 2px 0; }
+.f2-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.f2-k { color: var(--hud-t3); }
+
+.f2-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.f2-card { border: 1px solid var(--hud-border); border-radius: 8px; padding: 12px; background: rgba(16, 35, 64, .45); min-width: 0; }
+.f2-card b { display: block; color: #fff; margin: 6px 0; font-size: 14px; }
+.f2-card p { margin: 0 0 6px; color: var(--hud-t2); font-size: 12px; line-height: 1.5; }
+
+.f2-split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
+.f2-split h4 { margin: 0 0 6px; font-size: 12px; color: var(--hud-t3); font-weight: 500; }

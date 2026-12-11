@@ -9,6 +9,9 @@ import { HudPanel, HudKpis, HudAlertList, HudTag, HudDeepLink } from '../../comp
 import { addLineLayer, addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
+import { hydF2 } from './api_f2'
+import { F2DefenseLeft, F2DefenseRight, f2Dist } from './F2Levee'
+import './f2.css'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supTs,
@@ -25,6 +28,8 @@ const LINE_W = [[0, 4], [1, 6]]
 
 export default function Levee() {
   const ov = useApi(() => hydApi.levee(), [])
+  const [view, setView] = useState('live')
+  const defQ = useApi(() => hydF2.leveeDefense(), [])
   const perm = usePerm(hydApi.perm)
   const caps = perm.caps || {}
   const canBiz = caps.hazReport || caps.hazHandle || caps.hazClose
@@ -129,7 +134,7 @@ export default function Levee() {
     <SupKpi k="巡查超期" icon="clock" v={k.overdue} unit="段" c={k.overdue ? SUP_C.warn : SUP_C.ok} sub="超过 7 天未巡查" />
   </HudKpis>
 
-  const left = <>
+  const liveLeft = <>
     <HudPanel title="堤段水位（距警戒）" icon="list" flex={1.1} ext={<SupRole perm={perm} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div> : <HudAlertList items={leveeItems} empty="暂无堤段" onItem={a => pick(a.id)} />}
     </HudPanel>
@@ -139,7 +144,7 @@ export default function Levee() {
     </HudPanel>
   </>
 
-  const right = <>
+  const liveRight = <>
     <HudPanel title="险情台账（只读）" icon="clipboard" flex={1.3}
       ext={<SupSeg value={st} onChange={setSt} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />}>
       {hz.error ? <div className="hud-empty">{hz.error}</div>
@@ -151,8 +156,16 @@ export default function Levee() {
     </HudPanel>
   </>
 
+  const seg = (defQ.data?.segments || []).find(s => s.leveeId === cur?.id)
+  const left = view === 'defense' ? <F2DefenseLeft q={defQ} onPick={pick} /> : liveLeft
+  const right = view === 'defense' ? <F2DefenseRight q={defQ} /> : liveRight
+
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">
+      <div className="row">
+        <SupSeg value={view} onChange={setView} options={[['live', '态势'], ['defense', '警戒保证']]} />
+        {view === 'defense' && <HudTag c="yellow">演示口径，非考核</HudTag>}
+      </div>
       <div className="row">
         <span className="sup-lg"><i className="ln" style={{ background: SUP_C.ok }} />正常</span>
         <span className="sup-lg"><i className="ln" style={{ background: SUP_C.warn }} />接近警戒</span>
@@ -166,7 +179,13 @@ export default function Levee() {
       onClose={() => setPop(false)} rows={[
         ['状态', cur.state, HYD_STATE_C[cur.state]],
         ['水位 / 警戒 / 保证', `${fmt(cur.level, 2)} / ${fmt(cur.warn, 2)} / ${fmt(cur.guard, 2)} m`],
-        ['距警戒', `${cur.gap > 0 ? '+' : ''}${fmt(cur.gap, 2)} m`, cur.gap > 0 ? SUP_C.orange : undefined],
+        ...(seg ? [
+          ['距警戒', f2Dist(seg.marginWarn, '警戒'), seg.overWarn ? SUP_C.orange : SUP_C.ok],
+          ['距保证', f2Dist(seg.marginGuard, '保证'), seg.overGuard ? SUP_C.danger : SUP_C.ok],
+          ['堤顶高程', `${fmt(seg.crest, 2)} m`],
+        ] : [
+          ['距警戒', `${cur.gap > 0 ? '+' : ''}${fmt(cur.gap, 2)} m`, cur.gap > 0 ? SUP_C.orange : undefined],
+        ]),
         ['险工险段 · 未销号险情', `${cur.riskPoints ?? '--'} 处 · ${cur.open ?? 0} 起`, cur.open ? SUP_C.danger : undefined],
         ['最近巡查', `${cur.lastPatrol || '--'}（${cur.patrolDays ?? '--'} 天前）`, cur.patrolDays > 7 ? SUP_C.warn : undefined],
       ]}

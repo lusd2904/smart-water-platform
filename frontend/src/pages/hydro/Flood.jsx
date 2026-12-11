@@ -8,6 +8,8 @@ import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '..
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
+import F2FloodBoard from './F2Flood'
+import './f2.css'
 import {
   SupKpi, SupRole, usePerm, useSupToast, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supBar, supTs,
@@ -26,6 +28,7 @@ const high = (...lvs) => lvs.some(l => l <= 2)
 
 export default function Flood() {
   const [ver, setVer] = useState(0)
+  const [tab, setTab] = useState('dispatch')
   const ov = useApi(() => hydApi.flood(), [ver])
   const perm = usePerm(hydApi.perm)
   const d = ov.data
@@ -145,7 +148,11 @@ export default function Flood() {
       <SupKpi k="闸站泵站运行" icon="pump" v={k.pumpOn} unit={`/${k.gates ?? '--'} 座`} c={SUP_C.aqua} sub={`抽排 ${k.pumpFlow != null ? fmt(k.pumpFlow, 1) : '--'} m³/s`} />
     </HudKpis>
 
-    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 480px' }}>
+    <div className="f2-tabs" role="tablist">
+      {[['dispatch', '调度'], ['loop', '四预'], ['profile', '演进剖面'], ['eco', '生态流量'], ['model', '模型说明']].map(([k, name]) =>
+        <button key={k} type="button" role="tab" aria-selected={tab === k} className={'hud-btn sm' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{name}</button>)}
+    </div>
+    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 480px', display: tab === 'dispatch' ? undefined : 'none' }}>
       <HudPanel title="抢险队伍物资一张图" icon="map" noPad>
         <SupPanelMap3D m={m}>
           <div className="sup-ovl tl"><div className="row">
@@ -215,6 +222,7 @@ export default function Flood() {
         </HudPanel>
       </div>
     </div>
+    {tab !== 'dispatch' && <F2FloodBoard tab={tab} canLaunch={!!v.canLaunch} canHigh={!!v.canHigh} launchHint={launchHint} say={say} onLaunched={done} />}
 
     {op && <Drawer title={op.action === 'lift' ? '解除应急响应' : '调整应急响应级别'} width={440} onClose={() => !busy && setOp(null)}>
       <div className="hyd-form">
