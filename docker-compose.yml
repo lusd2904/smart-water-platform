@@ -8,19 +8,21 @@ services:
     image: mysql:8.0
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Sw@Root2026}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: sw_platform
       TZ: Asia/Shanghai
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--innodb-buffer-pool-size=1G", "--max-allowed-packet=64M", "--disable-log-bin", "--innodb-flush-log-at-trx-commit=2"]
     volumes: [mysql-data:/var/lib/mysql]
     ports: ["127.0.0.1:${MYSQL_PORT:-13306}:3306"]
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-Sw@Root2026}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}"]
       interval: 5s
       retries: 30
 
+  # 后端 Go 代码没有使用 Redis，默认不启动，避免演示环境多占一个容器。需要时：docker compose --profile redis up -d
   redis:
     image: redis:7-alpine
+    profiles: ["redis"]
     restart: unless-stopped
 
   # 演示系统默认不启动物联网链路（emqx / iot-sim 归 iot profile）。需要时在 .env 设 SW_IOT_ENABLE=true，再 docker compose --profile iot up -d
@@ -46,9 +48,9 @@ services:
       EMQX_AUTHENTICATION__1__BOOTSTRAP_FILE: /tmp/emqx-bootstrap.csv
       EMQX_AUTHENTICATION__1__BOOTSTRAP_TYPE: plain
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
-      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
       SW_IOT_SIM_USER: ${SW_IOT_SIM_USER:-}
-      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:-}
+      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:?请在 .env 设置 SW_IOT_SIM_PASSWORD}
     entrypoint:
       - /bin/sh
       - -ec
@@ -84,8 +86,8 @@ services:
     environment:
       SW_ADDR: ":8080"
       SW_DB_DRIVER: mysql
-      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-Sw@Root2026}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
-      SW_JWT_SECRET: ${SW_JWT_SECRET:-change-me-in-prod}
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:?请在 .env 设置 SW_DB_PASSWORD}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_JWT_SECRET: ${SW_JWT_SECRET:?请在 .env 设置 SW_JWT_SECRET}
       SW_SEED_DEMO: "true"
       # T23 演示数据续写：仅对本地 Docker MySQL 生效（DSN 不是本地库时后端自动跳过），云上部署可设 SW_DEMO_FEED=false
       SW_DEMO_FEED: ${SW_DEMO_FEED:-true}
@@ -100,7 +102,7 @@ services:
       SW_IOT_ENABLE: ${SW_IOT_ENABLE:-false}
       SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
-      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
       SW_IOT_MQTT_CLIENT_ID: ${SW_IOT_MQTT_CLIENT_ID:-sw-backend-sub}
     volumes: [tile-cache:/app/tile_cache]
 
@@ -116,19 +118,19 @@ services:
     environment:
       TZ: Asia/Shanghai
       SW_DB_DRIVER: ${SW_DB_DRIVER:-mysql}
-      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:?请在 .env 设置 SW_DB_PASSWORD}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
       SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
       SW_IOT_SIM_USER: ${SW_IOT_SIM_USER:-}
-      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:-}
+      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:?请在 .env 设置 SW_IOT_SIM_PASSWORD}
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
-      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
       SW_IOT_SIM_CLIENT_ID: ${SW_IOT_SIM_CLIENT_ID:-sw-iot-sim}
       SW_IOT_SIM_QOS: ${SW_IOT_SIM_QOS:-1}
       SW_IOT_SIM_TOPIC_PREFIX: ${SW_IOT_SIM_TOPIC_PREFIX:-sw/v1}
       SW_IOT_SIM_TIME_SCALE: ${SW_IOT_SIM_TIME_SCALE:-1}
-      SW_IOT_SIM_MIN_INTERVAL_SEC: ${SW_IOT_SIM_MIN_INTERVAL_SEC:-5}
+      SW_IOT_SIM_MIN_INTERVAL_SEC: ${SW_IOT_SIM_MIN_INTERVAL_SEC:-60}
       SW_IOT_SIM_DEVICE_SCALE: ${SW_IOT_SIM_DEVICE_SCALE:-1.0}
-      SW_IOT_SIM_MAX_DEVICES: ${SW_IOT_SIM_MAX_DEVICES:-0}
+      SW_IOT_SIM_MAX_DEVICES: ${SW_IOT_SIM_MAX_DEVICES:-300}
       SW_IOT_SIM_RELOAD_SEC: ${SW_IOT_SIM_RELOAD_SEC:-60}
       SW_IOT_SIM_OFFLINE_RATE: ${SW_IOT_SIM_OFFLINE_RATE:-0.02}
       SW_IOT_SIM_FAULT_RATE: ${SW_IOT_SIM_FAULT_RATE:-0.01}
