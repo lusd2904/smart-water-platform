@@ -188,7 +188,7 @@ export default function Flood() {
               <div className="lv" style={{ color: lvColor(k.curLv) }}><span>{k.curLv ? lvName(k.curLv) : '无'}</span></div>
               <div className="tx"><b>{k.curName}</b>
                 <span>{v.org} · 本级及上级生效响应取最高级 · 下级生效 {k.lower} 个</span>
-                <span>研判建议：<b style={{ display: 'inline', fontSize: 12, color: sg?.level ? lvColor(sg.level) : SUP_C.ok }}>{sg?.name}</b></span></div>
+                <span className="hyd-rel">研判建议{sg?.level ? lvName(sg.level) : '不启动'}（{k.curLv ? `当前响应${lvName(k.curLv)}` : '未启动响应'}）</span></div>
             </div>
             <div className="hyd-sug">{(sg?.reasons || []).map((x, i) => <div key={i} title={x}>{x}</div>)}
               {sg?.action && <div className="a" title={sg.action}>{sg.action}</div>}</div>
@@ -222,7 +222,7 @@ export default function Flood() {
         </HudPanel>
       </div>
     </div>
-    {tab !== 'dispatch' && <F2FloodBoard tab={tab} canLaunch={!!v.canLaunch} canHigh={!!v.canHigh} launchHint={launchHint} say={say} onLaunched={done} />}
+    {tab !== 'dispatch' && <F2FloodBoard tab={tab} curLv={k.curLv || 0} canLaunch={!!v.canLaunch} canHigh={!!v.canHigh} launchHint={launchHint} say={say} onLaunched={done} />}
 
     {op && <Drawer title={op.action === 'lift' ? '解除应急响应' : '调整应急响应级别'} width={440} onClose={() => !busy && setOp(null)}>
       <div className="hyd-form">

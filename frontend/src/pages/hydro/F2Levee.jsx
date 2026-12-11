@@ -61,7 +61,7 @@ export function F2DefenseRight({ q }) {
   const overWarn = d ? segItems(d.overWarn || []) : null
   const overGuard = d ? segItems(d.overGuard || []) : null
   return <>
-    <HudPanel title="险情类型" icon="chart" flex={1} ext={<span className="sup-ext">渗水、管涌、裂缝、跌窝、滑坡、漫溢</span>}>
+    <HudPanel title="险情类型" icon="chart" flex={1} ext={<span className="sup-ext">六类</span>}>
       {q?.error ? <div className="hud-empty">{q.error}</div> : opt ? <Chart option={opt} style={{ height: 168 }} /> : hydLoading(q)}
     </HudPanel>
     <HudPanel title="险情分布" icon="list" flex={0.85}>

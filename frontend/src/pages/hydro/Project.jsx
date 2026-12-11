@@ -14,7 +14,7 @@ import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supCatAxis, supValAxis, supLine, supBar,
 } from '../supply/common'
-import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
+import { SupStage3D, useSupMap3D, useSupFit3D } from '../supply/stage3d'
 import { HYD_SAFE, hydLoading } from './common'
 
 const KINDS = [['', '全部'], ['水库', '水库'], ['水闸', '水闸'], ['泵站', '泵站'], ['堤防', '堤防']]
@@ -92,7 +92,7 @@ export default function Project() {
   }, [ready, map, ps, cur?.id])
 
   // 首次数据到达及切换类型时按当前点位适配视野
-  useSupFit3D(m, ps.map(p => [p.lng, p.lat]), d && ps.length && 'ok' + kind, { pad: SUP_FIT_PAD })
+  useSupFit3D(m, ps.map(p => [p.lng, p.lat]), d && ps.length && 'ok' + kind, { pad: [260, 820, 90, 470] })
 
   const units = d?.byUnit || []
   const unitO = useMemo(() => d && {
@@ -140,13 +140,13 @@ export default function Project() {
     <F1SafetyChart point={curP} q={pser} kind={skind} onKind={v => { setSkind(v); setPid(null) }} />
   </>
 
-  const right = <>
-    <div className="sup-row" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', flex: 0.8 }}>
+  const right = <div className="hyd-prj-wide">
+    <div className="sup-row hyd-prj-split" style={{ gridTemplateColumns: 'minmax(0,0.92fr) minmax(0,1.2fr)', flex: 0.9 }}>
       <F1DamPie appraisal={appr} loading={sf.loading} error={sf.error} />
       <F1Exceed items={sf.data ? (sf.data.exceeded || []) : null} onPick={id => { setPid(id); setSkind('') }} />
     </div>
     <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
-  </>
+  </div>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
     <SupFloat pos="tl">

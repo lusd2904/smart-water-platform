@@ -20,27 +20,37 @@ function F1Report({ title, block, empty }) {
   const misses = (block?.misses || []).slice(0, 4)
   return <section className="hyd-f1-layer">
     <h4>{title} <b className="hyd-f1-k" style={{ color: rateC(block?.rate) }}>{block?.rate == null ? '--' : `${fmt(block.rate, 1)}%`}</b></h4>
-    <p>应到 {block?.total ?? 0} · 到报 {block?.arrived ?? 0} · 未到报 {block?.miss ?? 0} · 心跳 {block?.heartbeat || '--'} · 时限 {block?.limitHours ?? '--'} 小时</p>
-    {block?.total ? (misses.length ? misses.map(s => <div key={s.id} className="hyd-f1-miss">{s.name}{s.kind ? ` · ${s.kind}` : ''} · 最近 {f1Time(s.lastTs)} · 滞后 {s.lagMin} 分钟</div>)
-      : <div className="hyd-f1-miss">当前范围全部到报</div>) : <div className="hyd-f1-miss">{empty}</div>}
-    <div className="hyd-f1-cal">{block?.rule}</div>
+    <p>应到 {block?.total ?? 0} · 到报 {block?.arrived ?? 0} · 未到报 {block?.miss ?? 0}</p>
+    <div className="hyd-f1-layer-b">
+      <p>心跳 {block?.heartbeat || '--'} · 时限 {block?.limitHours ?? '--'} 小时</p>
+      {block?.total ? (misses.length ? misses.map(s => <div key={s.id} className="hyd-f1-miss">{s.name}{s.kind ? ` · ${s.kind}` : ''} · 最近 {f1Time(s.lastTs)} · 滞后 {s.lagMin} 分钟</div>)
+        : <div className="hyd-f1-miss">当前范围全部到报</div>) : <div className="hyd-f1-miss">{empty}</div>}
+      <div className="hyd-f1-cal">{block?.rule}</div>
+    </div>
   </section>
 }
 
 export function F1Defense({ q }) {
   const d = q?.data
   const fc = d?.meteo?.forecast || []
-  return <HudPanel title="雨水情三道防线" icon="layers" flex={1.15} bodyStyle={{ padding: '8px 10px' }} ext={<span className="sup-ext">气象 · 水文 · 工程</span>}>
-    {!d ? hydLoading(q) : <div className="hyd-f1-scroll">
-      <div className="hyd-f1-note">{d.note}</div>
-      <section className="hyd-f1-layer">
-        <h4>气象 · 雷达与预报</h4>
-        <p>{d.meteo?.radar}</p>
-        <div className="hyd-f1-forecast">{fc.map(x => <span key={x.hours}><b>{x.hours}h</b>{fmt(x.mm, 1)} mm</span>)}</div>
-        <div className="hyd-f1-cal">{d.meteo?.rule}</div>
-      </section>
-      <F1Report title="水文 · 雨量水位站到报率" block={d.hydro} empty="当前范围没有雨量站或水文站" />
-      <F1Report title="工程 · 安全监测到报率" block={d.eng} empty="当前范围没有工程安全监测点" />
+  return <HudPanel title="雨水情三道防线" icon="layers" flex={1.15} bodyStyle={{ padding: '8px 10px', overflow: 'hidden' }} ext={<span className="sup-ext">三道并排</span>}>
+    {!d ? hydLoading(q) : <div className="hyd-f1-def-wrap">
+      <details className="hyd-f1-fold">
+        <summary>口径说明</summary>
+        <div className="hyd-f1-note">{d.note}</div>
+      </details>
+      <div className="hyd-f1-def">
+        <section className="hyd-f1-layer">
+          <h4>气象 · 雷达与预报</h4>
+          <div className="hyd-f1-forecast">{fc.map(x => <span key={x.hours}><b>{x.hours}h</b>{fmt(x.mm, 1)} mm</span>)}</div>
+          <div className="hyd-f1-layer-b">
+            <p>{d.meteo?.radar}</p>
+            <div className="hyd-f1-cal">{d.meteo?.rule}</div>
+          </div>
+        </section>
+        <F1Report title="水文 · 雨量水位站到报率" block={d.hydro} empty="当前范围没有雨量站或水文站" />
+        <F1Report title="工程 · 安全监测到报率" block={d.eng} empty="当前范围没有工程安全监测点" />
+      </div>
     </div>}
   </HudPanel>
 }

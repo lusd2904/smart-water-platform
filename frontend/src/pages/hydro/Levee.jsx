@@ -95,10 +95,16 @@ export default function Levee() {
     if (!s) return null
     const l = s.levee
     return {
-      grid: { left: 48, right: 46, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+      grid: { left: 52, right: 18, top: 40, bottom: 28, containLabel: true }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
       xAxis: supTimeAxis('{dd}日{HH}时'),
       yAxis: [supValAxis('水位 m', { min: v => Math.floor((Math.min(v.min, l.baseLv) - 0.2) * 10) / 10, max: v => Math.ceil((Math.max(v.max, l.guard) + 0.15) * 10) / 10 }),
-        supValAxis('雨量 mm', { position: 'right', splitLine: { show: false }, scale: false, inverse: true, max: v => Math.max(10, Math.ceil(v.max * 2.5)) })],
+        supValAxis('雨量 mm', {
+          position: 'right', splitLine: { show: false }, scale: false, inverse: true,
+          nameLocation: 'start', nameGap: 22,
+          nameTextStyle: { color: '#7f9bb8', fontSize: 11 },
+          axisLabel: { color: '#7f9bb8', fontSize: 11, margin: 8 },
+          max: v => Math.max(10, Math.ceil((v.max || 0) * 2.5)),
+        })],
       series: [
         supLine('河湖水位', s.series.map(x => [x.ts, x.level]), SUP_C.aqua, {
           markLine: hydMarks([['yAxis', l.warn, '警戒 ' + fmt(l.warn, 2), SUP_C.warn], ['yAxis', l.guard, '保证 ' + fmt(l.guard, 2), SUP_C.danger], hydNowMark(hydNow(s.series))]),
@@ -145,8 +151,10 @@ export default function Levee() {
   </>
 
   const liveRight = <>
-    <HudPanel title="险情台账（只读）" icon="clipboard" flex={1.3}
-      ext={<SupSeg value={st} onChange={setSt} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />}>
+    <HudPanel className="hyd-hz-panel" title="险情台账（只读）" icon="clipboard" flex={1.3}>
+      <div className="hyd-hz-filter">
+        <SupSeg value={st} onChange={setSt} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />
+      </div>
       {hz.error ? <div className="hud-empty">{hz.error}</div>
         : <HudAlertList items={hzItems} empty="暂无险情" act={a => supStatusTag(HYD_HAZ_ST, a.status)} onItem={a => a.leveeId && pick(a.leveeId)}
           deep={{ to: '/biz/safety/levee', params: { status: st }, text: canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情' }} />}

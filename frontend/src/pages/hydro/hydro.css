@@ -8,6 +8,7 @@
 .hyd-cur .tx{min-width:0;flex:1}
 .hyd-cur .tx b{display:block;font-size:20px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hyd-cur .tx span{display:block;font-size:12px;color:var(--hud-t3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.hyd-cur .tx b.hyd-rel,.hyd-cur .tx span.hyd-rel{white-space:normal;overflow:visible;text-overflow:unset;line-height:1.4}
 .hyd-sug{display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(167,139,250,.30);background:rgba(167,139,250,.08);font-size:12px;color:var(--hud-t2)}
 .hyd-sug>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:10px;position:relative}
 .hyd-sug>div::before{content:'';position:absolute;left:0;top:50%;width:4px;height:4px;margin-top:-2px;border-radius:50%;background:var(--hud-ai)}
@@ -34,3 +35,15 @@ input.hyd-in{flex:1}
 .hyd-log div{min-width:0;color:var(--hud-t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hyd-log b{font-weight:500;margin-right:4px}
 .hyd-res-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+
+/* 工程安全监测：右侧默认 410px 里再劈两栏，饼图和超限列表会截断。加宽右列，折叠钮跟着移。 */
+.hud-stage-fg:has(.hyd-prj-wide) .hud-col.r { width: 760px !important; }
+.hud-stage-fg:has(.hyd-prj-wide) .hud-col-toggle.r { right: 760px !important; }
+.hyd-prj-wide { display: flex; flex-direction: column; gap: 14px; min-height: 0; flex: 1; height: 100%; }
+.hyd-prj-wide > .sup-row,
+.hyd-prj-wide > .hud-panel { min-height: 0; min-width: 0; }
+.hyd-prj-split { min-height: 168px; }
+.hyd-hz-filter { margin: 0 0 6px; overflow: auto; }
+.hyd-hz-panel .hud-panel-h { height: auto; min-height: 44px; }
+.hyd-hz-panel .hud-panel-title { white-space: normal; }
+.hyd-hz-panel .hud-panel-title span { overflow: visible !important; text-overflow: clip !important; white-space: normal !important; }

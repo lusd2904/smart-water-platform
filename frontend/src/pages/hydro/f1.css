@@ -2,13 +2,19 @@
 
 .hyd-f1-scroll { overflow: auto; min-height: 0; }
 .hyd-f1-note, .hyd-f1-cal { font-size: 11px; line-height: 1.45; color: var(--hud-t3); margin: 4px 0; }
-.hyd-f1-layer { border: 1px solid var(--hud-border); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; background: rgba(16, 35, 64, .35); }
-.hyd-f1-layer h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
-.hyd-f1-layer p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--hud-t2); }
+.hyd-f1-def-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.hyd-f1-def { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.hyd-f1-fold { flex: none; font-size: 11px; color: var(--hud-t3); }
+.hyd-f1-fold summary { cursor: pointer; color: var(--hud-t2); }
+.hyd-f1-layer { border: 1px solid var(--hud-border); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; background: rgba(16, 35, 64, .35); min-width: 0; }
+.hyd-f1-def .hyd-f1-layer { margin: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.hyd-f1-layer-b { flex: 1; min-height: 0; overflow: auto; }
+.hyd-f1-layer h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: #e2e8f0; white-space: normal; line-height: 1.35; }
+.hyd-f1-layer p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--hud-t2); white-space: normal; }
 .hyd-f1-k { font-variant-numeric: tabular-nums; }
 .hyd-f1-forecast { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--hud-t2); font-variant-numeric: tabular-nums; }
 .hyd-f1-forecast b { color: #e2e8f0; font-weight: 600; margin-right: 2px; }
-.hyd-f1-miss { font-size: 11px; color: var(--hud-t2); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hyd-f1-miss { font-size: 11px; color: var(--hud-t2); line-height: 1.45; white-space: normal; }
 .hyd-f1-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; }
 .hyd-f1-row span { color: var(--hud-t3); min-width: 0; }
 .hyd-f1-row b { color: #e2e8f0; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
