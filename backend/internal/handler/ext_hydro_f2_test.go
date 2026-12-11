@@ -616,3 +616,18 @@ func TestHydF2API(t *testing.T) {
 		t.Fatal("空范围不应返回方案")
 	}
 }
+
+func TestHydF2EcoRateDirection(t *testing.T) {
+	e := HydF2EcoLimit{Base: model.Base{ID: 7}, BaseQ: 1, Gain: 0, LimitQ: 100}
+	st := HydStation{Base: model.Base{ID: 3}, Factor: 1}
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.Local)
+	_, _, ir, dr, inst, avg := hydF2EcoSeries(e, st, now)
+	if ir != 0 || dr != 0 || inst >= e.LimitQ || avg >= e.LimitQ {
+		t.Fatalf("基流低于批准下限时达标率应为 0，instRate=%v dayRate=%v q=%v avg=%v", ir, dr, inst, avg)
+	}
+	e.LimitQ = 0.01
+	_, _, ir, dr, inst, avg = hydF2EcoSeries(e, st, now)
+	if ir != 100 || dr != 100 || inst < e.LimitQ || avg < e.LimitQ {
+		t.Fatalf("流量不低于批准下限时达标率应为 100，instRate=%v dayRate=%v q=%v avg=%v limit=%v", ir, dr, inst, avg, e.LimitQ)
+	}
+}

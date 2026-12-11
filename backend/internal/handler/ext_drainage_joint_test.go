@@ -484,3 +484,155 @@ func TestDrJointNoStopDoesNotInvent(t *testing.T) {
 		t.Fatalf("JSON 不应带编造的 value：%s", raw)
 	}
 }
+
+func TestDrJointRiverCandidates(t *testing.T) {
+	if drJointRiverKey("ＡＢ　河") != "AB河" {
+		t.Fatalf("全角折半角失败 %q", drJointRiverKey("ＡＢ　河"))
+	}
+	groups := map[string][]drJointLv{
+		"外城河": {{Levee: HydLevee{Name: "外城河堤防"}}},
+		"娄江":  {{Levee: HydLevee{Name: "娄江段"}}},
+	}
+	if g := drJointLeveeGroup(groups, "　外城河 "); len(g) != 1 || g[0].Levee.Name != "外城河堤防" {
+		t.Fatal("空白与全角空格应能对上外城河")
+	}
+	if g := drJointLeveeGroup(groups, "外城港"); len(g) != 1 {
+		t.Fatal("河、港后缀应互认")
+	}
+	if g := drJointLeveeGroup(groups, "外城"); len(g) != 1 {
+		t.Fatal("去掉河后缀应能对上")
+	}
+	if g := drJointLeveeGroup(groups, "外塘河"); len(g) != 0 {
+		t.Fatal("外塘河不应匹配外城河")
+	}
+	if g := drJointLeveeGroup(groups, "娄 江"); len(g) != 1 || g[0].Levee.Name != "娄江段" {
+		t.Fatal("河道名中间空格应去掉后再匹配")
+	}
+}
+
+func TestDrJointFillLeveeStations(t *testing.T) {
+	db := drJointDB(t)
+	mkOrg := func(code, name, path, typ string) model.Org {
+		o := model.Org{Code: code, Name: name, Type: typ, Path: path}
+		if err := db.Create(&o).Error; err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	r1 := mkOrg("F-R1", "甲区区域", "/1/2/", "region")
+	p1o := mkOrg("F-P1", "甲厂", "/1/2/5/", "plant")
+	r2 := mkOrg("F-R2", "乙区区域", "/1/3/", "region")
+	p2o := mkOrg("F-P2", "乙厂", "/1/3/8/", "plant")
+	_ = r1
+	_ = r2
+	p1 := model.Plant{OrgID: p1o.ID, Name: "甲厂", ShortName: "甲厂", Capacity: 5}
+	p2 := model.Plant{OrgID: p2o.ID, Name: "乙厂", ShortName: "乙厂", Capacity: 5}
+	if err := db.Create(&p1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&p2).Error; err != nil {
+		t.Fatal(err)
+	}
+	far := HydStation{SupOrgRef: SupOrgRef{PlantID: p1.ID, OrgPath: p1o.Path}, Code: "ST-FAR", Name: "远站", Kind: "水文站", Factor: 1, Lng: 120.10, Lat: 31.00}
+	near := HydStation{SupOrgRef: SupOrgRef{PlantID: p2.ID, OrgPath: p2o.Path}, Code: "ST-NEAR", Name: "近站", Kind: "水文站", Factor: 1, Lng: 120.81, Lat: 31.29}
+	if err := db.Create(&far).Error; err != nil || db.Create(&near).Error != nil {
+		t.Fatal("测站")
+	}
+	mkPt := func(plant uint, code string, lng, lat float64, river string) {
+		pt := DrWaterlogPoint{PlantID: plant, Code: code, Name: code, Lng: lng, Lat: lat}
+		if err := db.Create(&pt).Error; err != nil {
+			t.Fatal(err)
+		}
+		ext := DrWaterlogExt{PlantID: plant, PointID: pt.ID, River: river, StopDrainLevelM: 3.8}
+		if err := db.Create(&ext).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkPt(p1.ID, "WL-1", 120.80, 31.32, "外城河")
+	mkPt(p1.ID, "WL-2", 120.79, 31.32, " 外城河 ")
+	mkPt(p2.ID, "WL-3", 120.81, 31.32, "外城港")
+	if err := drJointFillLeveeStations(db); err != nil {
+		t.Fatal(err)
+	}
+	var lvs []HydLevee
+	if err := db.Where("code LIKE ?", "T25-DF-%").Order("code").Find(&lvs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(lvs) != len(drJointFillSpecs) {
+		t.Fatalf("应补 %d 段堤防，实际 %d", len(drJointFillSpecs), len(lvs))
+	}
+	var sts []HydStation
+	if err := db.Where("code LIKE ?", "T25-ST-%").Find(&sts).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(sts) != len(drJointFillSpecs) {
+		t.Fatalf("应补 %d 座测站，实际 %d", len(drJointFillSpecs), len(sts))
+	}
+	byRiver := map[string]HydLevee{}
+	for _, l := range lvs {
+		byRiver[l.River] = l
+		if l.PlantID == 0 || l.OrgPath == "" || l.StationID == 0 || l.Rise != 0 {
+			t.Fatalf("堤防权限字段不完整 %+v", l)
+		}
+		var st HydStation
+		if err := db.First(&st, l.StationID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if st.PlantID != l.PlantID || st.OrgPath != l.OrgPath {
+			t.Fatalf("测站与堤防不属于同一厂 %+v %+v", st, l)
+		}
+		var scoped int64
+		db.Model(&HydLevee{}).Where("id = ? AND plant_id IN ? AND org_path LIKE ?", l.ID, []uint{l.PlantID}, l.OrgPath+"%").Count(&scoped)
+		if scoped != 1 {
+			t.Fatalf("按 PlantIDs 过滤不到 %s", l.River)
+		}
+		var other int64
+		otherID := p1.ID
+		if l.PlantID == p1.ID {
+			otherID = p2.ID
+		}
+		db.Model(&HydLevee{}).Where("id = ? AND plant_id IN ?", l.ID, []uint{otherID}).Count(&other)
+		if other != 0 {
+			t.Fatalf("%s 不应出现在其他厂的 PlantIDs 里", l.River)
+		}
+	}
+	wch := byRiver["外城河"]
+	if wch.PlantID != p1.ID || wch.OrgPath != "/1/2/5/" || math.Abs(wch.BaseLv-3.20) > 1e-6 || math.Abs(wch.Warn-3.60) > 1e-6 || math.Abs(wch.Guard-4.10) > 1e-6 || math.Abs(wch.Crest-5.20) > 1e-6 {
+		t.Fatalf("外城河归属或水位常量不对 %+v", wch)
+	}
+	if wch.Lng < 120.79 || wch.Lng > 120.81 {
+		t.Fatalf("外城河坐标应落在易涝点附近，实际 %v", wch.Lng)
+	}
+	xth := byRiver["斜塘河"]
+	if xth.PlantID != p2.ID || xth.OrgPath != "/1/3/8/" || math.Abs(xth.Lng-120.81) > 1e-4 || math.Abs(xth.Lat-31.29) > 1e-4 {
+		t.Fatalf("斜塘河应挂到最近厂并使用备用坐标 %+v", xth)
+	}
+	if err := drJointFillLeveeStations(db); err != nil {
+		t.Fatal(err)
+	}
+	var again int64
+	db.Model(&HydLevee{}).Where("code LIKE ?", "T25-DF-%").Count(&again)
+	if again != int64(len(drJointFillSpecs)) {
+		t.Fatalf("重复执行不应再插入，实际 %d", again)
+	}
+	h := &H{DB: db}
+	groups := h.drJointLeveeGroups(time.Date(2026, 12, 11, 10, 0, 0, 0, time.Local))
+	if g := drJointLeveeGroup(groups, "外城港"); len(g) != 1 || g[0].Levee.River != "外城河" || g[0].Station.Name == "" {
+		t.Fatalf("补齐后外城港应关联外城河测站 %+v", g)
+	}
+	if err := db.AutoMigrate(&SwMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	ran, err := h.migrateOnce(drJointFillMigKey, drJointFillLeveeStations)
+	if err != nil || !ran {
+		t.Fatalf("首次迁移标记 ran=%v err=%v", ran, err)
+	}
+	ran, err = h.migrateOnce(drJointFillMigKey, drJointFillLeveeStations)
+	if err != nil || ran {
+		t.Fatalf("迁移键应只执行一次 ran=%v err=%v", ran, err)
+	}
+	db.Model(&HydLevee{}).Where("code LIKE ?", "T25-DF-%").Count(&again)
+	if again != int64(len(drJointFillSpecs)) {
+		t.Fatalf("打过迁移键后行数变化 %d", again)
+	}
+}

@@ -36,7 +36,7 @@ const (
 	drJointStartUnlinked = "unlinked"
 	drJointStartNoStop   = "no_stop"
 
-	drJointNote = "外江水位按易涝点与排口的河道名关联水利堤防测站，调用 hydLeveeAt 在当前整点及未来 6 小时读时计算，不落库、不写监测表。河道名对不上堤防的点标「未关联外江测站」，不编水位与余量。停排水位取易涝点扩展档案 stop_drain_level_m。顶托判定：外江水位≥停排水位。积水超阈：水深>15cm（黄色中度下限）。降雨超阈：本厂雨量站近 1h≥20mm（与防汛Ⅳ级预案雨强一致）或近 6h 累计≥15mm（借用 GB/T 28592-2012 的 12h 大雨下限，窗口改为 6h）。无雨量读数不算超阈、不编雨量。顶托余量=停排水位−外江水位，负值表示已经顶托、城市雨水排不出。预计开始顶托时刻取未来 6h 预报里首次达到停排水位的整点；当前已达则为当前整点。调度河道水位约束取本厂排口与易涝点中余量最小的一条（最不利）。联排建议只生成草稿，不写库。演示口径，非考核。数据范围按当前登录 PlantIDs 过滤易涝点、排口与雨量站；外江测站按河道名关联，不按测站所属厂截断。"
+	drJointNote = "外江水位按易涝点与排口的河道名关联水利堤防测站，调用 hydLeveeAt 在当前整点及未来 6 小时读时计算，不落库、不写监测表。河道名先去掉空白并把全角字母数字折成半角；精确名没有堤防时，再按去掉或互换「河」「港」后缀认一次。仍然对不上的点标「未关联外江测站」，不编水位与余量。停排水位取易涝点扩展档案 stop_drain_level_m。顶托判定：外江水位≥停排水位。积水超阈：水深>15cm（黄色中度下限）。降雨超阈：本厂雨量站近 1h≥20mm（与防汛Ⅳ级预案雨强一致）或近 6h 累计≥15mm（借用 GB/T 28592-2012 的 12h 大雨下限，窗口改为 6h）。无雨量读数不算超阈、不编雨量。顶托余量=停排水位−外江水位，负值表示已经顶托、城市雨水排不出。预计开始顶托时刻取未来 6h 预报里首次达到停排水位的整点；当前已达则为当前整点。调度河道水位约束取本厂排口与易涝点中余量最小的一条（最不利）。联排建议只生成草稿，不写库。演示口径，非考核。数据范围按当前登录 PlantIDs 过滤易涝点、排口与雨量站；外江测站按河道名关联，不按测站所属厂截断。"
 )
 
 func init() {
@@ -329,6 +329,80 @@ func drJointEmpty(now time.Time, note string) drJointResp {
 	}
 }
 
+// drJointRiverKey 去掉空白（含全角空格），并把全角 ASCII 折成半角。
+func drJointRiverKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(s) {
+		switch {
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\u3000':
+			continue
+		case r >= 0xFF01 && r <= 0xFF5E:
+			b.WriteRune(r - 0xFEE0)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// drJointRiverCandidates 精确名优先，对不上再试去掉或互换「河」「港」后缀。
+func drJointRiverCandidates(s string) []string {
+	k := drJointRiverKey(s)
+	if k == "" {
+		return nil
+	}
+	raw := []string{k}
+	stem, other := k, ""
+	switch {
+	case strings.HasSuffix(k, "河"):
+		stem = strings.TrimSuffix(k, "河")
+		other = "港"
+	case strings.HasSuffix(k, "港"):
+		stem = strings.TrimSuffix(k, "港")
+		other = "河"
+	default:
+		raw = append(raw, k+"河", k+"港")
+	}
+	if stem != "" && stem != k {
+		raw = append(raw, stem)
+		if other != "" {
+			raw = append(raw, stem+other)
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, x := range raw {
+		if x == "" || seen[x] {
+			continue
+		}
+		seen[x] = true
+		out = append(out, x)
+	}
+	return out
+}
+
+func drJointRiverMatch(a, b string) bool {
+	kb := drJointRiverKey(b)
+	if kb == "" {
+		return false
+	}
+	for _, k := range drJointRiverCandidates(a) {
+		if k == kb {
+			return true
+		}
+	}
+	return false
+}
+
+func drJointLeveeGroup(groups map[string][]drJointLv, river string) []drJointLv {
+	for _, k := range drJointRiverCandidates(river) {
+		if g := groups[k]; len(g) > 0 {
+			return g
+		}
+	}
+	return nil
+}
+
 func drJointSeries(l HydLevee, st HydStation, hour time.Time) (float64, []drJointForecastPt) {
 	fc := make([]drJointForecastPt, 0, 6)
 	for i := 1; i <= 6; i++ {
@@ -365,7 +439,7 @@ func (h *H) drJointLeveeGroups(hour time.Time) map[string][]drJointLv {
 		}
 	}
 	for _, l := range lvs {
-		river := strings.TrimSpace(l.River)
+		river := drJointRiverKey(l.River)
 		st, ok := stMap[l.StationID]
 		if river == "" || l.StationID == 0 || !ok {
 			continue
@@ -582,7 +656,7 @@ func (h *H) drJointAssemble(ids []uint, now time.Time) drJointResp {
 	rainBy := h.drJointRainByPlant(ids, now)
 	points := make([]drJointPoint, 0, len(snaps))
 	for _, s := range snaps {
-		points = append(points, drJointBuildPoint(s, groups[strings.TrimSpace(s.River)], rainBy[s.PlantID], hour))
+		points = append(points, drJointBuildPoint(s, drJointLeveeGroup(groups, s.River), rainBy[s.PlantID], hour))
 	}
 	drJointSort(points)
 	sim := make([]drJointPoint, 0)
@@ -632,7 +706,7 @@ func (h *H) drJointRiverLevel(ids []uint, now time.Time) dispRiverLevel {
 				stopOK[river] = true
 			}
 		}
-		lv, ok := drJointChoose(s.Lng, s.Lat, groups[river])
+		lv, ok := drJointChoose(s.Lng, s.Lat, drJointLeveeGroup(groups, river))
 		if !ok || s.StopDrainLevelM <= 0 {
 			if ok {
 				linked++
@@ -654,7 +728,7 @@ func (h *H) drJointRiverLevel(ids []uint, now time.Time) dispRiverLevel {
 		if river == "" {
 			continue
 		}
-		lv, ok := drJointChoose(o.Lng, o.Lat, groups[river])
+		lv, ok := drJointChoose(o.Lng, o.Lat, drJointLeveeGroup(groups, river))
 		if !ok {
 			continue
 		}
