@@ -1,0 +1,11 @@
+.drj { display: flex; flex-direction: column; gap: 6px; }
+.drj-sum { font-size: 12px; color: var(--hud-t1); }
+.drj-h { font-size: 12px; color: var(--hud-t2); }
+.drj-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.drj-table th, .drj-table td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--hud-border); white-space: nowrap; }
+.drj-table th { color: var(--hud-t3); font-weight: 500; }
+.drj-table tr.click { cursor: pointer; }
+.drj-table tr.click:hover, .drj-table tr.on { background: rgba(63, 242, 255, 0.08); }
+.drj-bad { color: var(--hud-danger); }
+.drj-draft { font-size: 12px; line-height: 1.45; color: var(--hud-t1); padding: 4px 0; border-bottom: 1px dashed var(--hud-border); }
+.drj-draft b { font-weight: 600; }

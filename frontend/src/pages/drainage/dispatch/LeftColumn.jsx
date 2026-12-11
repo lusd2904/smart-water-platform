@@ -21,14 +21,21 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   }).slice(0, 10)
   const modeMax = Math.max(1, ...d.modes.map(m => m.n || 0))
   const pumpAt = id => pumps.find(p => sid(p.id) === sid(id))
-  const riverNote = d.riverLevel?.note && d.riverLevel.note !== '第 4 批 Y10 补齐' ? `（${d.riverLevel.note}）` : ''
-  const riverVal = d.riverLevel?.available && d.riverLevel.value != null ? ` ${fmt(d.riverLevel.value, 2)} m` : ''
+  const rv = d.riverLevel || {}
+  const riverBits = []
+  if (rv.available && rv.value != null) {
+    riverBits.push(`${rv.river || '受纳河道'} ${fmt(rv.value, 2)} m`)
+    if (rv.limit != null) riverBits.push(`停排 ${fmt(rv.limit, 2)} m`)
+    if (rv.margin != null) riverBits.push(`余量 ${fmt(rv.margin, 2)} m`)
+    if (rv.backed) riverBits.push('已顶托')
+  }
+  const riverText = riverBits.length ? `河道水位：${riverBits.join(' · ')}` : `河道水位：${rv.note || '未关联外江测站'}`
 
   return <>
     <HudPanel title="约束总览" icon="gauge" style={{ flex: 'none' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <NoteLine note={d.note} error={ov.error} />
-        <div className="drh-hint">河道水位：第 4 批 Y10 补齐{riverNote}{riverVal}</div>
+        <div className="drh-hint" style={rv.backed ? { color: 'var(--hud-danger)' } : null}>{riverText}{rv.caliber ? `（${rv.caliber}）` : ''}</div>
         <HudKv cols={2} items={[
           { k: '调蓄可用容积率', v: d.storageRate == null ? '暂无' : d.storageRate, n: 0, unit: d.storageRate == null ? '' : '%' },
           { k: '未来 6 h 降雨', v: d.rain6h == null ? '暂无' : d.rain6h, n: 1, unit: d.rain6h == null ? '' : 'mm' },

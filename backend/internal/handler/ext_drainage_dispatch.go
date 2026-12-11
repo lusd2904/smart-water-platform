@@ -27,7 +27,10 @@ package handler
 //               "conclusion","evidence","action","caliber","triggers": [{ "name","value","limit","unit" }],
 //               "targets": [{ "type": "pump|storage","id","name","command" }]（可直接作 POST orders 的 targets）,
 //               "actions": [{ "targetType","targetId","action","params" }]（可直接作 POST simulate 的 actions） }],
-//   "riverLevel": { "available": false, "note": "第 4 批 Y10 补齐" }
+//   "riverLevel": { "available": bool, "note": "口径", "value": 最不利受纳河道外江水位 m,
+//               "limit": 对应停排水位 m, "margin": 余量 m（停排水位−外江水位，负值表示已顶托）,
+//               "river": 受纳河道, "caliber": "演示口径，非考核", "backed": 是否已顶托,
+//               "levee": 就近堤段, "station": 外江测站 }
 // }
 //
 // ===== 2. GET /drainage/dispatch/topology[?plantId=] （厂—泵站—调蓄—CSO—排口连通关系）=====
@@ -196,7 +199,7 @@ type dispOverviewResp struct {
 	Rain        dispRain         `json:"rain"`
 	CSO         dispCSO          `json:"cso"`
 	Modes       dispModes        `json:"modes"`
-	RiverLevel  dispNA           `json:"riverLevel"`
+	RiverLevel  dispRiverLevel   `json:"riverLevel"`
 	Suggestions []dispSuggestion `json:"suggestions"`
 }
 
@@ -410,7 +413,7 @@ func (h *H) drDispatchOverview(c *gin.Context) {
 			"调蓄池可用容积率按前池液位/警戒液位线性估算（水位—库容曲线 X28 未建，演示口径，非考核）；" +
 			"未来 6h 降雨、泵站运行模式、溢流风险点的推断规则见各自 note/rule；河道水位约束第 4 批 Y10 补齐；调度建议 suggestions 为规则推断（负荷率≥85% 减泵/分流，前池液位≥3.2 m 预降/预放空，负荷率<60% 提示富余；演示口径，非考核）",
 		AsOf: now, Plants: plOut, LevelTop: levelRows, Storage: storage, Rain: rain, CSO: cso, Modes: modes,
-		RiverLevel:  dispNA{Available: false, Note: "第 4 批 Y10 补齐"},
+		RiverLevel:  h.drJointRiverLevel(ids, now),
 		Suggestions: h.dispSuggestions(plOut, stations, lvPts, rain),
 	})
 }

@@ -63,4 +63,6 @@ export const dapi = {
   floodRadar: () => http.get('/drainage/flood/radar'),
   floodTyphoon: () => http.get('/drainage/flood/typhoon'),
   floodOps: () => http.get('/drainage/flood/ops'),
+  // T25 第 4 批 F3：外江顶托联排（Y10）
+  floodJoint: () => http.get('/drainage/flood/joint'),
 }

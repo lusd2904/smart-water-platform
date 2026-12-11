@@ -11,6 +11,7 @@ import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, addExtrusionLayer, addPolygonLayer, addHeatLayer, bindInteraction, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { addPlainLine, lineFeature } from './geo3d'
 import { WaterlogManholePanel, FloodDeployPanel, FloodEventsPanel } from './flood/FloodPanels'
+import { JointPanel } from './flood/JointPanel'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -36,6 +37,7 @@ export default function Flood() {
   const rad = useApi(() => dapi.floodRadar(), [])
   const typ = useApi(() => dapi.floodTyphoon(), [])
   const ops = useApi(() => dapi.floodOps(), [])
+  const joint = useApi(() => dapi.floodJoint(), [])
   const [lver, setLver] = useState(0)
   const launches = useApi(() => dapi.floodLaunches(), [lver])
 
@@ -283,7 +285,7 @@ export default function Flood() {
 
     <div className='drh-grid' style={{ gridTemplateColumns: '415px minmax(0,1fr) 435px' }}>
       <div className='drh-col'>
-        <HudPanel title='降雨过程（GB/T 28592 着色）' icon='cloudRain' ext={<span>{rg.data?.standard || 'GB/T 28592-2012'}</span>} flex={1}>
+        <HudPanel title='降雨过程（GB/T 28592 着色）' icon='cloudRain' ext={<span>{rg.data?.standard || 'GB/T 28592-2012'}</span>} flex={0.75}>
           {rainO ? <HudChart option={rainO} onClick={onChartClick} /> : <div className='hud-skel' style={{ flex: 1 }} />}
           <div className='drh-bar' style={{ marginTop: 4, marginBottom: 0 }}>
             {(rg.data?.palette || []).map(p => <span key={p.name} className='drh-lg' style={{ fontSize: 10 }}><i className='dot' style={{ background: p.color }} />{p.name}</span>)}
@@ -296,7 +298,14 @@ export default function Flood() {
           {typ.data && <div className='drh-hint' style={{ color: 'var(--hud-t1)' }}>台风叠加(X41)：{typ.data.impact}</div>}
           <CaliberNote text={rad.data?.note} style={{ marginTop: 4 }} />
         </HudPanel>
-        <HudPanel title='内涝网格推演（F03）' icon='layers' ext={<span>情景模拟</span>} flex={1.15}>
+        <HudPanel title='外江顶托联排（Y10）' icon='drop' ext={<span>{joint.data?.summary?.simultaneous ?? 0} 处同时超阈</span>} flex={1.25}>
+          <JointPanel data={joint.data} loading={joint.loading} error={joint.error} activeId={selPt?.id} onFocus={p => {
+            const hit = mergedPts.find(x => x.id === p.id)
+            if (hit) setSelPt(hit)
+            if (map && p.lng && p.lat) m.flyTo([p.lng, p.lat], 14)
+          }} />
+        </HudPanel>
+        <HudPanel title='内涝网格推演（F03）' icon='layers' ext={<span>情景模拟</span>} flex={0.7}>
           <div className='drh-bar'>
             <HudSeg items={SCEN.map(([a, b], i) => ({ k: i, t: `${a}mm/${b}h` }))} value={mode === 'predict' ? scen : -1} onChange={k => { setMode('predict'); setPlay(false); runPred(k) }} />
           </div>

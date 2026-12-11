@@ -293,6 +293,13 @@ export function normalizeOverview(raw) {
       available: riverObj.available === true,
       note: text(riverObj.note || ''),
       value: num(pick(riverObj, ['value', 'level'])),
+      limit: num(pick(riverObj, ['limit', 'stopDrainLevelM'])),
+      margin: num(pick(riverObj, ['margin', 'marginM'])),
+      river: text(pick(riverObj, ['river']) || ''),
+      caliber: text(riverObj.caliber || ''),
+      backed: riverObj.backed === true,
+      levee: text(pick(riverObj, ['levee', 'leveeName']) || ''),
+      station: text(riverObj.station || ''),
     },
     inflow72: normalizeInflow(pick(d, ['inflow72', 'inflowForecast', 'forecast72'])),
   }
