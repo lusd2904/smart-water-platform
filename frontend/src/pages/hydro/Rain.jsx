@@ -149,13 +149,13 @@ export default function Rain() {
       ext={cur && <span className="sup-ext">72h {fmt(cur.h72, 1)} mm</span>}>
       {!cur ? (d ? <div className="hud-empty">暂无测站</div> : hydLoading(ov)) : serO ? <Chart option={serO} /> : hydLoading(ser)}
     </HudPanel>
-    <HudPanel title="24h 降雨等级（站）" icon="layers" flex={0.65} bodyStyle={{ padding: 4 }}>
+    <HudPanel title="24h 降雨等级（站）" icon="layers" flex={0.58} bodyStyle={{ padding: 4 }}>
       {clsO ? (cls.length ? <Chart option={clsO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
   </>
 
   const right = <>
-    <HudPanel title="测站 24h 雨量排名" icon="list" flex={1.2} ext={<SupRole perm={perm} />}>
+    <HudPanel className="hyd-rain-rank" title="测站 24h 雨量排名" icon="list" flex={1.2} ext={<SupRole perm={perm} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div>
         : <HudRankBar items={rank} unit="mm" n={1} avg onItem={x => { pick(x.id); const s = sts.find(y => y.id === x.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat]) }} empty="暂无测站数据" />}
     </HudPanel>

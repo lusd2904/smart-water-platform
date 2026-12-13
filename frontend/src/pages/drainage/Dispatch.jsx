@@ -18,7 +18,7 @@ import './drainage-hud.css'
 const SHOW0 = { net: true, WS: true, YS: true, zone: true, plant: true, pump: true, storage: true, cso: true, link: true, arrow: true, rain: true }
 const TOGGLES = [
   ['net', '干管'], ['WS', '污水'], ['YS', '雨水'], ['zone', '片区'], ['plant', '厂负荷'],
-  ['pump', '泵站'], ['storage', '调蓄'], ['cso', '溢流口'], ['link', '厂间互联'], ['arrow', '调水'], ['rain', '雨量'],
+  ['pump', '泵站'], ['storage', '调蓄'], ['cso', '溢流口'], ['link', '拓扑连通'], ['arrow', '调水'], ['rain', '雨量'],
 ]
 
 export default function Dispatch() {
@@ -61,7 +61,7 @@ export default function Dispatch() {
           <span className="drh-lg"><i style={{ background: NET_COLOR.HL }} />合流</span>
           <span className="drh-lg"><i style={{ background: '#2ee6a6' }} />负荷余量足</span>
           <span className="drh-lg"><i style={{ background: '#ff4d4f' }} />余量不足 / 到警戒 / 溢流中</span>
-          <span className="drh-lg"><i style={{ background: '#ffd666' }} />厂间互联</span>
+          <span className="drh-lg"><i style={{ background: '#ffd666' }} />拓扑连通</span>
           <span className="drh-lg"><i style={{ background: '#3ff2ff' }} />调水</span>
           <span className="t-muted">柱高：厂=负荷率，调蓄=可用容积率 · 泵旁数字=运行泵数</span>
         </div>

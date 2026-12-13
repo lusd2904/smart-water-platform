@@ -33,7 +33,7 @@ function F1Report({ title, block, empty }) {
 export function F1Defense({ q }) {
   const d = q?.data
   const fc = d?.meteo?.forecast || []
-  return <HudPanel title="雨水情三道防线" icon="layers" flex={1.15} bodyStyle={{ padding: '8px 10px', overflow: 'hidden' }} ext={<span className="sup-ext">三道并排</span>}>
+  return <HudPanel title="雨水情三道防线" icon="layers" flex={1.25} bodyStyle={{ padding: '8px 10px', overflow: 'hidden' }} ext={<span className="sup-ext">三道并排</span>}>
     {!d ? hydLoading(q) : <div className="hyd-f1-def-wrap">
       <details className="hyd-f1-fold">
         <summary>口径说明</summary>
@@ -144,21 +144,27 @@ export function F1GatePanel({ rows, cur, onPick, error, rule }) {
 }
 
 function safetyOption(series, point, histMax, histMin) {
-  const pad = Math.max(0.05, Math.abs((histMax || 0) - (histMin || 0)) * 0.08)
+  const pad = Math.max(0.05, Math.abs((histMax || 0) - (histMin || 0)) * 0.12)
+  const marks = hydMarks([
+    ['yAxis', histMax, '历史极大 ' + fmt(histMax, 2), SUP_C.danger],
+    ['yAxis', histMin, '历史极小 ' + fmt(histMin, 2), SUP_C.primary],
+  ])
+  marks.data = marks.data.map(d => ({
+    ...d,
+    label: { ...d.label, position: 'insideStartTop', distance: 2 },
+  }))
   return {
-    grid: { left: 48, right: 12, top: 26, bottom: 22 },
+    grid: { left: 42, right: 12, top: 22, bottom: 20 },
     legend: SUP_LEGEND,
     tooltip: { trigger: 'axis' },
     xAxis: supTimeAxis('{dd}日{HH}时'),
     yAxis: supValAxis(point?.unit || '', {
+      splitNumber: 3,
       min: v => Math.min(v.min, histMin ?? v.min) - pad,
       max: v => Math.max(v.max, histMax ?? v.max) + pad,
     }),
     series: [supLine(point?.kind || '测值', series.map(x => [x.ts, x.value]), SUP_C.aqua, {
-      markLine: hydMarks([
-        ['yAxis', histMax, '历史极大 ' + fmt(histMax, 2), SUP_C.danger],
-        ['yAxis', histMin, '历史极小 ' + fmt(histMin, 2), SUP_C.primary],
-      ]),
+      markLine: marks,
     })],
   }
 }
@@ -175,8 +181,8 @@ export function F1SafetyChart({ point, q, kind, onKind }) {
     {!point && !meta ? (q?.error ? <div className="hud-empty">{q.error}</div> : <div className="hud-empty">暂无监测点</div>)
       : !series ? hydLoading(q) : <div className="hyd-f1-scroll">
         <div className="hyd-f1-levels">当前 {fmt(meta.value, 3)} {meta.unit} · 历史极大 {fmt(meta.histMax, 3)}（{meta.histYear || '--'} 年）· 历史极小 {fmt(meta.histMin, 3)}{over ? ` · 近 72h 峰值 ${fmt(meta.peak, 3)} 已超历史极大` : ' · 近 72h 未超历史极大'}</div>
-        {opt && <div style={{ flex: 1, minHeight: 120 }}><Chart option={opt} /></div>}
-        <div className="hyd-f1-cal">{q?.data?.rule}</div>
+        {opt && <div style={{ flex: 1, minHeight: 108 }}><Chart option={opt} /></div>}
+        <div className="hyd-f1-cal hyd-f1-cal-one" title={q?.data?.rule}>{q?.data?.rule}</div>
       </div>}
   </HudPanel>
 }

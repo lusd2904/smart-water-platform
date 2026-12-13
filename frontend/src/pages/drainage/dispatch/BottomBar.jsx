@@ -36,21 +36,7 @@ function wanTick(v) {
   return sign + trimFixed(Math.round(a * 10) / 10, 1)
 }
 
-// 轴名竖排在刻度外侧，containLabel 把刻度算进网格，避免大数被裁掉。
-function sideAxis(name, maxAbs, extra) {
-  const sample = maxAbs >= 10000 ? '88.8万' : String(Math.max(0, Math.round(maxAbs || 0)))
-  const labelW = Math.max(36, sample.length * 8 + 10)
-  return {
-    type: 'value',
-    name,
-    nameLocation: 'middle',
-    nameRotate: 90,
-    nameGap: labelW,
-    nameTextStyle: { fontSize: 10, color: '#7f9bb8' },
-    axisLabel: { color: '#88a9ca', fontSize: 10, margin: 4, formatter: wanTick },
-    ...extra,
-  }
-}
+const TICK_LABEL = { color: '#88a9ca', fontSize: 10, margin: 4, formatter: wanTick }
 
 function sankeyStage(n) {
   if (n.stage) return n.stage
@@ -151,15 +137,14 @@ function profileOption(cod, nh3) {
   const val = (arr, n) => arr.find(x => x.name === n)?.flux ?? null
   const codData = names.map(n => val(cod || [], n))
   const nh3Data = names.map(n => val(nh3 || [], n))
-  const maxOf = xs => xs.reduce((m, v) => (v == null ? m : Math.max(m, Math.abs(v))), 0)
   return {
     grid: { left: 4, right: 4, top: 26, bottom: names.length > 5 ? 8 : 2, containLabel: true },
     tooltip: { ...TIP, trigger: 'axis' },
     legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
     xAxis: { type: 'category', data: names, axisLabel: { fontSize: 10, color: '#88a9ca', interval: 0, rotate: names.length > 5 ? 28 : 0 } },
     yAxis: [
-      sideAxis('COD', maxOf(codData)),
-      sideAxis('氨氮', maxOf(nh3Data), { splitLine: { show: false } }),
+      { type: 'value', splitNumber: 4, axisLabel: TICK_LABEL },
+      { type: 'value', splitNumber: 4, splitLine: { show: false }, axisLabel: TICK_LABEL },
     ],
     series: [
       { name: 'COD', type: 'line', smooth: true, showSymbol: true, symbolSize: 5, data: codData },
@@ -236,13 +221,12 @@ function inflowOption(rows, plant) {
     })
   }
   if (!series.length) return null
-  const peak = [...actualData, ...forecastData].reduce((m, x) => (x.value == null ? m : Math.max(m, Math.abs(x.value))), 0)
   return {
-    grid: { left: 4, right: 8, top: 22, bottom: 2, containLabel: true },
+    grid: { left: 8, right: 10, top: 24, bottom: 2, containLabel: true },
     tooltip: { ...TIP, trigger: 'axis', confine: true, formatter: inflowTip },
     legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
-    xAxis: { type: 'category', data: cats.map(hourLabel), axisLabel: { fontSize: 10, color: '#88a9ca', hideOverlap: true } },
-    yAxis: sideAxis('m³/h', peak),
+    xAxis: { type: 'category', data: cats.map(hourLabel), axisLabel: { fontSize: 10, color: '#88a9ca', hideOverlap: true, alignMinLabel: 'left', alignMaxLabel: 'right' } },
+    yAxis: { type: 'value', name: 'm³/h', nameGap: 6, nameTextStyle: { fontSize: 10, color: '#7f9bb8', align: 'left' }, splitNumber: 4, axisLabel: TICK_LABEL },
     series,
   }
 }
@@ -268,7 +252,7 @@ export default function BottomBar({ bal, inflowFallback }) {
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : bal.error ? <div className="hud-empty">{bal.error}</div>
           : sankey ? <HudChart option={sankey} /> : <div className="hud-empty">暂无水量平衡</div>}
-      <NoteLine note={note} />
+      <NoteLine note={note} compact />
     </HudPanel>
     <HudPanel className="drh-panel-fit" title="COD / 氨氮通量" icon="flask" ext={demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : null}>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
@@ -283,7 +267,7 @@ export default function BottomBar({ bal, inflowFallback }) {
     }>
       {bal.loading && !rows.length ? <div className="hud-skel" style={{ flex: 1 }} />
         : inflow ? <HudChart option={inflow} /> : <div className="hud-empty">暂无进厂水量</div>}
-      <NoteLine note={inflowNote} />
+      <NoteLine note={inflowNote} compact />
     </HudPanel>
   </div>
 }

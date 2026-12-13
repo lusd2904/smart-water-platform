@@ -1,9 +1,12 @@
 .drj { display: flex; flex-direction: column; gap: 6px; }
+.drj > * { flex: none; }
 .drj-sum { font-size: 12px; color: var(--hud-t1); }
 .drj-h { font-size: 12px; color: var(--hud-t2); }
-.drj-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.drj-table th, .drj-table td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--hud-border); white-space: nowrap; }
+.drj-table-wrap { flex: none; width: 100%; overflow-x: auto; }
+.drj-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.drj-table th, .drj-table td { text-align: left; padding: 3px 2px; border-bottom: 1px solid var(--hud-border); white-space: nowrap; }
 .drj-table th { color: var(--hud-t3); font-weight: 500; }
+.drj-name { overflow: hidden; text-overflow: ellipsis; }
 .drj-table tr.click { cursor: pointer; }
 .drj-table tr.click:hover, .drj-table tr.on { background: rgba(63, 242, 255, 0.08); }
 .drj-bad { color: var(--hud-danger); }

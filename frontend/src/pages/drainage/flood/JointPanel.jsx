@@ -11,7 +11,12 @@ const startText = p => {
   if (p.startStatus === 'forecast' && p.startAt) return tsLabel(p.startAt)
   if (p.startStatus === 'unlinked') return '未关联'
   if (p.startStatus === 'no_stop') return '无停排'
-  return '6h内未达'
+  return '未达'
+}
+
+const startTitle = p => {
+  const txt = startText(p)
+  return txt === '未达' ? '6h内未达顶托' : txt
 }
 
 const rainText = p => {
@@ -23,14 +28,37 @@ const rainText = p => {
 
 function Row({ p, onFocus, active }) {
   const bad = p.backed || p.simultaneous
+  const name = p.name || p.code || p.id
+  const outerStop = p.linked ? `${fmt(p.outerLevelM, 2)}/${fmt(p.stopDrainLevelM, 2)}` : (p.linkNote || '未关联外江测站')
   return <tr className={'click' + (active ? ' on' : '')} title="定位到该易涝点" onClick={() => onFocus?.(p)}>
-    <td>{p.name || p.code || p.id}</td>
-    <td>{p.linked ? `${fmt(p.outerLevelM, 2)} / ${fmt(p.stopDrainLevelM, 2)}` : (p.linkNote || '未关联外江测站')}</td>
+    <td className="drj-name" title={name}>{name}</td>
+    <td title={outerStop}>{outerStop}</td>
     <td className={p.depthOver ? 'drj-bad' : ''}>{fmt(p.depthCm, 1)}</td>
     <td className={p.rainOver ? 'drj-bad' : ''}>{rainText(p)}</td>
     <td className={bad ? 'drj-bad' : ''}>{p.marginM == null ? '--' : fmt(p.marginM, 2)}</td>
-    <td>{startText(p)}</td>
+    <td title={startTitle(p)}>{startText(p)}</td>
   </tr>
+}
+
+const COL_WIDTHS = ['28%', '22%', '11%', '13%', '13%', '13%']
+
+function JointTable({ rows, onFocus, activeId }) {
+  return <div className="drj-table-wrap">
+    <table className="drj-table">
+      <colgroup>{COL_WIDTHS.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+      <thead>
+        <tr>
+          <th>点位</th>
+          <th title="外江水位 / 停排水位 (m)">外江/停排</th>
+          <th title="积水深度 (cm)">积水</th>
+          <th title="1h / 6h 降雨 (mm)">雨1/6h</th>
+          <th title="停排水位 − 外江水位 (m)">余量</th>
+          <th title="预计顶托时刻">顶托</th>
+        </tr>
+      </thead>
+      <tbody>{rows.map(p => <Row key={p.id} p={p} onFocus={onFocus} active={activeId === p.id} />)}</tbody>
+    </table>
+  </div>
 }
 
 export function JointPanel({ data, loading, error, onFocus, activeId }) {
@@ -41,24 +69,15 @@ export function JointPanel({ data, loading, error, onFocus, activeId }) {
   const margins = (data.points || []).filter(p => p.linked && p.marginM != null).slice(0, 8)
   const drafts = data.drafts || []
   const sum = data.summary || {}
-  const head = <tr>
-    <th>点位</th><th>外江/停排 m</th><th>积水 cm</th><th>雨 1h/6h</th><th>余量 m</th><th>预计顶托</th>
-  </tr>
   return <div className="drh-scroll drj">
     <div className="drj-sum">
       同时超阈 {sum.simultaneous ?? 0} 处 · 已顶托 {sum.backed ?? 0} · 未关联 {sum.unlinked ?? 0}
       {sum.unlinked ? '（未关联外江测站，不编水位）' : ''}
     </div>
     <div className="drj-h">同时超阈（外江顶托 + 积水 &gt; {fmt(data.thresholds?.depthCm, 0)}cm + 降雨超阈）</div>
-    {sim.length === 0 ? <div className="hud-empty">当前没有三条件同时超阈的点，城市侧尚未被外江顶死</div> : <table className="drj-table">
-      <thead>{head}</thead>
-      <tbody>{sim.map(p => <Row key={p.id} p={p} onFocus={onFocus} active={activeId === p.id} />)}</tbody>
-    </table>}
+    {sim.length === 0 ? <div className="hud-empty">当前没有三条件同时超阈的点，城市侧尚未被外江顶死</div> : <JointTable rows={sim} onFocus={onFocus} activeId={activeId} />}
     <div className="drj-h">顶托余量（停排水位 − 外江水位，负值表示已经排不出）</div>
-    {margins.length === 0 ? <div className="hud-empty">没有关联上外江测站的易涝点</div> : <table className="drj-table">
-      <thead>{head}</thead>
-      <tbody>{margins.map(p => <Row key={p.id} p={p} onFocus={onFocus} active={activeId === p.id} />)}</tbody>
-    </table>}
+    {margins.length === 0 ? <div className="hud-empty">没有关联上外江测站的易涝点</div> : <JointTable rows={margins} onFocus={onFocus} activeId={activeId} />}
     <div className="drj-h">联排建议草稿（只展示，不写库）</div>
     {drafts.length === 0 ? <div className="hud-empty">当前不用生成联排草稿</div> : drafts.map(d => <div key={d.id} className="drj-draft">
       <HudTag c={d.kind === 'joint' ? 'red' : d.kind === 'prelower' ? 'orange' : 'cyan'}>{d.title || '草稿'}</HudTag>

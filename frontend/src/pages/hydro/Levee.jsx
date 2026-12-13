@@ -94,16 +94,28 @@ export default function Levee() {
     const s = ser.data
     if (!s) return null
     const l = s.levee
+    const lvNums = (s.series || []).map(x => Number(x.level)).filter(Number.isFinite)
+    if (Number.isFinite(l?.baseLv)) lvNums.push(l.baseLv)
+    const hiNums = [...lvNums]
+    if (Number.isFinite(l?.guard)) hiNums.push(l.guard)
+    const lvLoRaw = (lvNums.length ? Math.min(...lvNums) : 2.5) - 0.2
+    const lvHiRaw = (hiNums.length ? Math.max(...hiNums) : 4.0) + 0.15
+    const lvStep = (lvHiRaw - lvLoRaw) > 1.6 ? 0.5 : 0.3
+    const lvMin = Number((Math.floor(lvLoRaw / lvStep) * lvStep).toFixed(2))
+    const lvMax = Number((Math.ceil(lvHiRaw / lvStep) * lvStep).toFixed(2))
+    const rainPeak = Math.max(0, ...(s.series || []).map(x => Number(x.rain) || 0))
+    const rainStep = rainPeak * 2.5 > 20 ? 10 : 5
+    const rainMax = Math.max(rainStep * 2, Math.ceil((rainPeak * 2.5) / rainStep) * rainStep)
     return {
       grid: { left: 52, right: 18, top: 40, bottom: 28, containLabel: true }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
       xAxis: supTimeAxis('{dd}日{HH}时'),
-      yAxis: [supValAxis('水位 m', { min: v => Math.floor((Math.min(v.min, l.baseLv) - 0.2) * 10) / 10, max: v => Math.ceil((Math.max(v.max, l.guard) + 0.15) * 10) / 10 }),
+      yAxis: [supValAxis('水位 m', { min: lvMin, max: lvMax, interval: lvStep }),
         supValAxis('雨量 mm', {
           position: 'right', splitLine: { show: false }, scale: false, inverse: true,
           nameLocation: 'start', nameGap: 22,
           nameTextStyle: { color: '#7f9bb8', fontSize: 11 },
           axisLabel: { color: '#7f9bb8', fontSize: 11, margin: 8 },
-          max: v => Math.max(10, Math.ceil((v.max || 0) * 2.5)),
+          min: 0, max: rainMax, interval: rainStep,
         })],
       series: [
         supLine('河湖水位', s.series.map(x => [x.ts, x.level]), SUP_C.aqua, {

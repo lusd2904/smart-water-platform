@@ -47,3 +47,4 @@ input.hyd-in{flex:1}
 .hyd-hz-panel .hud-panel-h { height: auto; min-height: 44px; }
 .hyd-hz-panel .hud-panel-title { white-space: normal; }
 .hyd-hz-panel .hud-panel-title span { overflow: visible !important; text-overflow: clip !important; white-space: normal !important; }
+.hyd-rain-rank .hud-bar-row .name { width: 146px; font-size: 12px; }

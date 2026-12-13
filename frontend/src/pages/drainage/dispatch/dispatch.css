@@ -26,3 +26,14 @@
   flex: 1; min-width: 0; max-height: 120px; overflow: auto;
   font-size: 12px; line-height: 1.5; color: var(--hud-t2);
 }
+
+/* 底栏说明条默认单行省略，避免第 2 行被 34px 限高从腰部截断；悬停可看全文。 */
+.drh-bot .drh-note.drh-note-compact {
+  display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+  max-height: none; overflow: hidden; line-height: 18px;
+}
+.drh-note-compact .hud-tag { flex: none; }
+.drh-note-tx {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11px; color: var(--hud-t2);
+}

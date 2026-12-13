@@ -4,12 +4,19 @@ import { isDemoNote } from './normalize'
 import './dispatch.css'
 
 // 接口 note 原样展示；口径里写了估算 / 演示 / 简化时，旁边标「演示口径，非考核」。
-export function NoteLine({ note, error, label }) {
+export function NoteLine({ note, error, label, compact }) {
   if (!error && !note) return null
   const demo = isDemoNote(note)
+  const text = `${label ? `${label}：` : ''}${error || note}`
+  if (compact) {
+    return <div className="drh-note drh-note-compact" title={text}>
+      {demo && <HudTag c="yellow">演示口径，非考核</HudTag>}
+      <span className="drh-note-tx">{text}</span>
+    </div>
+  }
   return <div className="drh-note">
     {demo && <HudTag c="yellow">演示口径，非考核</HudTag>}
-    {label ? `${label}：` : ''}{error || note}
+    {text}
   </div>
 }
 
