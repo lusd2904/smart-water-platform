@@ -8,10 +8,11 @@ import './net3d.css'
 const EMPTY_ROWS = Object.freeze([])
 const ENGINE_OPTIONS = Object.freeze({ fov: 42, near: .2, far: 600, background: 0x07111c, clipping: true })
 const CLIP_RANGE = Object.freeze({ min: -8, max: .5, step: .2 })
+const DEFAULT_CLIP_Y = 0.2
 
 export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_ROWS, sensors = EMPTY_ROWS, crossConnects = EMPTY_ROWS, trace, colorMode = 'kind', onPickPipe, onPickManhole, onBack }) {
   const [shellAlpha, setShellAlpha] = useState(0.15)
-  const [clipY, setClipY] = useState(0.2)
+  const [clipY, setClipY] = useState(DEFAULT_CLIP_Y)
   const [view, setView] = useState('all')
   const [views, setViews] = useState(() => createUndergroundNetViews())
   const [picked, setPicked] = useState(null)
