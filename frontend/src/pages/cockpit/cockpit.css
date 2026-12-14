@@ -54,7 +54,7 @@
   background:var(--hud-glass);border:1px solid var(--hud-border);backdrop-filter:blur(16px)}
 .ck-tw-status b{color:#fff;margin:0 2px;font-family:var(--font-num);font-variant-numeric:tabular-nums}
 .ck-tw-status .er{color:var(--hud-danger)}
-.ck-view-switch{position:absolute;z-index:18;top:154px;left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:4px;border:1px solid var(--hud-border);border-radius:12px;background:rgba(4,16,35,.88);backdrop-filter:blur(16px);box-shadow:0 8px 28px rgba(0,0,0,.28);white-space:nowrap}
+.ck-view-switch{position:absolute;z-index:36;top:154px;left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:4px;border:1px solid var(--hud-border);border-radius:12px;background:rgba(4,16,35,.88);backdrop-filter:blur(16px);box-shadow:0 8px 28px rgba(0,0,0,.28);white-space:nowrap;pointer-events:auto}
 .ck-view-switch button{border:0;border-radius:8px;padding:8px 16px;background:transparent;color:#9bb7d4;font-size:13px;cursor:pointer;transition:background .18s,color .18s}
 .ck-view-switch button:hover{background:rgba(56,189,248,.12);color:#e8f7ff}
 .ck-view-switch button.on{background:linear-gradient(135deg,rgba(34,211,238,.24),rgba(59,130,246,.22));color:#e8fbff;box-shadow:inset 0 0 0 1px rgba(56,189,248,.35)}

@@ -31,21 +31,20 @@ def ui_login(page, base, username, password):
 
 ROUTES = [
     ('/cockpit/overview', None), ('/cockpit/region', None),
-    ('/cockpit/city-twin', [r'3D', r'沙盘']), ('/cockpit/plant-map', [r'3D', r'沙盘']),
-    ('/supply/overview', None), ('/supply/source', [r'制水视图', r'三维水厂孪生', r'3D']),
-    ('/supply/leak', [r'DMA.*3D', r'3D.*DMA', r'DMA']),
-    ('/supply/secondary', [r'站点', r'泵房|3D']),
-    ('/supply/quality', [r'全流程水质.*3D', r'3D.*全流程水质', r'3D']),
-    ('/supply/dispatch', None), ('/supply/rural-supply', [r'3D', r'水站透视']),
-    ('/drainage/network', [r'3D', r'地下管网']), ('/drainage/twin', [r'3D', r'管网']),
-    ('/drainage/dispatch', [r'3D', r'沙盘']), ('/drainage/pump', [r'3D', r'泵站']),
-    ('/drainage/flood', [r'3D', r'立交', r'实景']),
-    ('/drainage/outfall', [r'3D', r'断面', r'排口']),
-    ('/hydro/reservoir', [r'3D', r'大坝']), ('/hydro/levee', [r'3D', r'堤防', r'渗压']),
-    ('/hydro/flood', [r'3D', r'水闸', r'过程演进|预报']),
-    ('/hydro/rain', [r'3D', r'等雨量', r'IDW']),
-    ('/hydro/project', [r'3D', r'安全', r'传感器']),
-    ('/drainage/rural', [r'3D', r'透视', r'站内']),
+    ('/cockpit/city-twin', ['城市水务 3D 沙盘']),
+    ('/supply/overview', None), ('/supply/source', ['制水生产', '三维水厂孪生']),
+    ('/supply/leak', ['DMA 水力 3D']), ('/supply/secondary', ['泵房室内 3D 孪生']),
+    ('/supply/quality', ['全流程水质 3D']),
+    ('/supply/dispatch', None), ('/supply/rural-supply', ['水站 3D 透视']),
+    ('/drainage/network', ['地下管网 3D 透视']), ('/drainage/twin', ['地下管网 3D 透视']),
+    ('/drainage/dispatch', ['厂站网河 3D 沙盘']), ('/drainage/pump', ['站内 3D 剖面孪生']),
+    ('/drainage/flood', ['下凹立交 3D 实景']),
+    ('/drainage/outfall', ['排口河道 3D 断面']),
+    ('/hydro/reservoir', ['水库大坝 3D 枢纽']), ('/hydro/levee', ['堤防渗压剖切 3D']),
+    ('/hydro/flood', ['水闸生态泄流 3D']),
+    ('/hydro/rain', ['IDW 三维等雨量场']),
+    ('/hydro/project', ['大坝安全 3D 监测']),
+    ('/drainage/rural', ['一体化农污站 3D 透视']),
 ]
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
@@ -134,20 +133,37 @@ METRICS_JS = """() => {
    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
  });
  const large = canvases.map(c => ({width:c.width,height:c.height})).filter(c=>c.width>100&&c.height>100);
+ const visible = e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e);
+  return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0'; };
+ const loading = [...document.querySelectorAll('.tw3-loading,.t3-loading,.m3d-loading'),
+  ...document.querySelectorAll('body *')].filter((e,i,a) => a.indexOf(e)===i && visible(e) &&
+   (e.matches('.tw3-loading,.t3-loading,.m3d-loading') ||
+    (e.textContent||'').includes('加载中')));
  return {scrollHeight:document.documentElement.scrollHeight,innerHeight:window.innerHeight,
   noPageScroll:document.documentElement.scrollHeight <= window.innerHeight + 4,
+  noLoadingStuck:loading.length===0,visibleLoadingCount:loading.length,
   canvasCount:canvases.length,largeCanvasCount:large.length,
   maxCanvas:large.reduce((a,c)=>c.width*c.height>a.width*a.height?c:a,{width:0,height:0})};
 }"""
 
+WAIT_FOR_3D_LOADING_TO_CLEAR_JS = """() => {
+ const visible = e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e);
+  return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0'; };
+ return ![...document.querySelectorAll('.tw3-loading,.t3-loading,.m3d-loading'),
+  ...document.querySelectorAll('body *')].some((e,i,a) => a.indexOf(e)===i && visible(e) &&
+   (e.matches('.tw3-loading,.t3-loading,.m3d-loading') ||
+    (e.textContent||'').includes('加载中')));
+}"""
 
-def click_matching_control(page, pattern, timeout):
-    regex = re.compile(pattern, re.I)
-    controls = page.locator('button,[role=button],a,label,[class*=tab],[class*=switch]')
+
+def click_matching_control(page, label, timeout):
+    regex = re.compile(re.escape(label), re.I)
+    controls = page.locator('button, [role=button], [role=tab], .sup-seg button, .sup-seg span, .hud-seg button, .hud-seg span')
     for index in range(min(controls.count(), 300)):
         control = controls.nth(index)
         try:
-            if control.is_visible() and regex.search((control.inner_text(timeout=300) or '').strip()):
+            if regex.search((control.inner_text(timeout=300) or '').strip()):
+                control.wait_for(state='visible', timeout=min(timeout, 3000))
                 control.click(timeout=min(timeout, 3000))
                 return True
         except Exception:
@@ -159,24 +175,22 @@ def micro_switch(page, route, patterns, timeout):
     if not patterns:
         return {'status': 'not_applicable'}
     clicked = []
-    if route == '/supply/secondary':
-        groups = [[r'站点'], [r'泵房|3D']]
-    elif route == '/hydro/flood':
-        groups = [[r'3D|水闸'], [r'过程演进|预报']]
-    else:
-        groups = [patterns]
-    for group in groups:
-        chosen = next((pattern for pattern in group if click_matching_control(page, pattern, timeout)), None)
-        if chosen is None:
+    for label in patterns:
+        if not click_matching_control(page, label, timeout):
             return {'status': 'no_matching_control', 'matched': clicked}
-        clicked.append(chosen)
+        clicked.append(label)
     try:
-        page.locator('canvas').first.wait_for(state='visible', timeout=min(timeout, 5000))
+        page.locator('canvas:visible').first.wait_for(state='visible', timeout=min(timeout, 5000))
     except PlaywrightTimeoutError:
-        pass
-    if clicked and page.locator('canvas').count() and page.locator('canvas').first.is_visible():
-        return {'status': 'clicked', 'matched': clicked}
-    return {'status': 'no_matching_control', 'matched': clicked}
+        return {'status': 'no_visible_canvas', 'matched': clicked, 'noLoadingStuck': False}
+    no_loading_stuck = True
+    try:
+        page.wait_for_function(WAIT_FOR_3D_LOADING_TO_CLEAR_JS, timeout=min(timeout, 12000))
+    except PlaywrightTimeoutError:
+        no_loading_stuck = False
+    if no_loading_stuck:
+        page.wait_for_timeout(1200)
+    return {'status': 'clicked', 'matched': clicked, 'noLoadingStuck': no_loading_stuck}
 
 
 def make_gallery(report, out_dir):
@@ -269,14 +283,15 @@ def main():
                             micro = {'status': 'not_requested'}
                             if state == 'micro':
                                 micro = micro_switch(page, route, patterns, args.timeout)
-                                if micro['status'] == 'no_matching_control':
-                                    raise RuntimeError('3D 切换控件未找到或 canvas 未出现')
+                                if micro['status'] in ('no_matching_control', 'no_visible_canvas'):
+                                    raise RuntimeError('3D 切换控件未找到或可见 canvas 未出现')
                             metrics = page.evaluate(METRICS_JS)
                             safe_route = route.strip('/').replace('/', '_')
                             shot_path = os.path.join(args.out, f'{user}_{viewport["width"]}x{viewport["height"]}_{safe_route}_{state}.png')
                             page.screenshot(path=shot_path, full_page=False, timeout=args.timeout)
                             png = png_content_stats(shot_path)
-                            shot_status = 'pass' if png.get('valid_png') and png.get('nonuniform') and png.get('nonblack') and metrics['noPageScroll'] else 'fail'
+                            no_loading_stuck = state != 'micro' or (micro.get('noLoadingStuck') and metrics['noLoadingStuck'])
+                            shot_status = 'pass' if png.get('valid_png') and png.get('nonuniform') and png.get('nonblack') and metrics['noPageScroll'] and no_loading_stuck else 'fail'
                             item['screenshots'].append({'state': state, 'path': shot_path, 'status': shot_status,
                                                         'metrics': metrics, 'png': png, 'micro': micro})
                             if shot_status == 'fail':

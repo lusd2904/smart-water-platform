@@ -357,14 +357,17 @@ export default function CityTwin() {
   const right = <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr} onl={onl}
     onEnter={p => { setOrgId(p.orgId); go('/wwtp/twin') }} onClear={() => { setSel(null); setPlantHL(null) }} />
 
-  return <HudStage bg={mapView === 'gis' ? <CityGisMap onMapReady={onMap} onViewport={setView} /> : <Suspense fallback={<div className='loading'>城市三维沙盘加载中…</div>}>
-    <CitySandtable3D plants={sum?.plants} zones={sum?.zones} events={evts} replay={rep} selectedPlantId={sel?.type === 'plant' ? sel.data?.id : null} onSelectPlant={pickPlant} onEnterPlant={p => { setOrgId(p.orgId); go('/wwtp/twin') }} />
-  </Suspense>}>
+  return <HudStage bg={mapView === 'gis' ? <CityGisMap onMapReady={onMap} onViewport={setView} /> : null}>
     <div className='ck-view-switch' role='tablist' aria-label='驾驶舱地图视图'>
       <button type='button' role='tab' aria-selected={mapView === 'gis'} className={mapView === 'gis' ? 'on' : ''} onClick={() => setMapView('gis')}>🗺️ GIS 三维地图</button>
       <button type='button' role='tab' aria-selected={mapView === 'sandtable'} className={mapView === 'sandtable' ? 'on' : ''} onClick={() => setMapView('sandtable')}>🌐 城市水务 3D 沙盘</button>
     </div>
-    <div className='ck-ov-kpis'>
+    {mapView === 'sandtable' && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
+      <Suspense fallback={<div className='loading'>城市三维沙盘加载中…</div>}>
+        <CitySandtable3D plants={sum?.plants} zones={sum?.zones} events={evts} replay={rep} selectedPlantId={sel?.type === 'plant' ? sel.data?.id : null} onSelectPlant={pickPlant} onEnterPlant={p => { setOrgId(p.orgId); go('/wwtp/twin') }} />
+      </Suspense>
+    </div>}
+    {mapView === 'gis' && <div className='ck-ov-kpis'>
       <HudKpis>
         <HudKpi k='污水厂' icon='factory' v={s.plant} n={0} unit='座' sub='厂站图层' />
         <HudKpi kind='dual' k='排水管网' icon='pipe' sv={[{ k: '污水管', v: pipeKm('WS'), unit: 'km', n: 0 }, { k: '雨水管', v: pipeKm('YS'), unit: 'km', n: 0 }]} />
@@ -374,7 +377,7 @@ export default function CityTwin() {
         <HudKpi k='高风险片区' icon='alert' v={sum ? hi.length : null} n={0} unit='个' glow={hi.length ? 'danger' : null}
           color={hi.length ? 'var(--hud-danger)' : undefined} sub={sum ? `共 ${zones.length} 个汇水片区` : ''} />
       </HudKpis>
-    </div>
+    </div>}
 
     <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />
 
@@ -392,7 +395,7 @@ export default function CityTwin() {
     </div>
 
     {/* 底部 72h 回放：位于两列之间、AI 提问条上方 */}
-    <div className='ck-float' style={{ left: COL_W + 32, right: COL_W + 32, bottom: TL_BOTTOM, height: 176 }}>
+    {mapView === 'gis' && <div className='ck-float' style={{ left: COL_W + 32, right: COL_W + 32, bottom: TL_BOTTOM, height: 176 }}>
       <HudPanel style={{ height: '100%' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden', padding: '10px 14px' }}>
         <div className='ck-tl-ctl'>
           <button className='hud-btn sm' onClick={() => setPlaying(p => !p)} disabled={!nF}><Icon n={playing ? 'pause' : 'play'} s={13} />{playing ? '暂停' : '播放'}</button>
@@ -404,7 +407,7 @@ export default function CityTwin() {
         {repSt.error ? errBox('回放数据加载失败：' + repSt.error) : !rep ? <div className='hud-skel' style={{ flex: 1 }} /> :
           !nF ? <div className='hud-empty'>近 72 小时无监测数据</div> : <HudChart option={tlOpt} onClick={onTl} />}
       </HudPanel>
-    </div>
+    </div>}
   </HudStage>
 }
 
