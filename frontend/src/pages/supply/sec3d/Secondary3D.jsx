@@ -1,0 +1,123 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { build as buildRoom } from './sec_room.js'
+import { build as buildSkid } from './sec_skid.js'
+import { build as buildTank } from './sec_tank.js'
+import './sec3d.css'
+
+const VIEWS = {
+  all: { pos: [12, 10, 15], target: [0, 1.9, 0], label: '泵房全景' },
+  skid: { pos: [7.4, 5.4, 8.5], target: [1, 1.4, -.65], label: '变频泵组' },
+  tank: { pos: [-7.4, 5.2, 8], target: [-3.7, 1.7, -1.9], label: '水箱透视' },
+  security: { pos: [9.5, 5.4, 11], target: [4.5, 1.8, 3.8], label: '门禁与安防' },
+}
+const num = v => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)
+const fmt = (v, d = 2) => num(v) == null ? '--' : num(v).toFixed(d)
+const isOverdue = tank => num(tank?.remainDays) < 0 || /逾期/.test(tank?.cleanState || '')
+const isQualityBad = pumphouse => (num(pumphouse?.cl) != null && num(pumphouse.cl) < .05) || (num(pumphouse?.turb) != null && num(pumphouse.turb) > 1)
+const signalOn = value => value === true || value === 1 || /^(1|true|open|opened|alarm|fault|active|开启|打开|报警|故障)$/i.test(String(value ?? '').trim())
+function securitySignal(security, names) {
+  if (!security) return false
+  const rows = Array.isArray(security) ? security : [...(security.points || security.list || security.items || [])]
+  const row = rows.find(item => names.some(name => new RegExp(name, 'i').test(String(item.name || item.type || item.category || item.code || ''))))
+  if (row) return signalOn(row.alarm ?? row.alarmState ?? row.status ?? row.value ?? row.state)
+  const direct = names.map(name => security[name]).find(value => value != null)
+  if (direct != null) return signalOn(direct)
+  return false
+}
+
+export default function Secondary3D({ pumphouse = {}, tank = {}, security = null, onClose }) {
+  const engineRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), stateRef = useRef(null), selectRef = useRef(null)
+  const [activeView, setActiveView] = useState('all'), [shellAlpha, setShellAlpha] = useState(.22), [clipValue, setClipValue] = useState(null)
+  const [selected, setSelected] = useState(null), [engineReady, setEngineReady] = useState(false), [roofCut, setRoofCut] = useState(true)
+  const [error, setError] = useState(null)
+  const state = useMemo(() => ({
+    tankPct: num(pumphouse.tank) ?? 0, pumpsRunning: num(tank.pumpsRunning) ?? 0, pumpsTotal: num(tank.pumpsTotal) ?? 4,
+    pumpsFault: num(tank.pumpsFault) ?? 0, outP: num(pumphouse.outP) ?? 0,
+    cleanOverdue: isOverdue(tank), qualityBad: isQualityBad(pumphouse),
+    doorOpen: securitySignal(security, ['doorOpen', 'door', '门禁']) || signalOn(pumphouse.door),
+    floodAlarm: securitySignal(security, ['floodAlarm', 'flood', 'water', '水浸']),
+    smokeAlarm: securitySignal(security, ['smokeAlarm', 'smoke', '烟感']),
+  }), [pumphouse, tank, security])
+  stateRef.current = state
+  selectRef.current = obj => {
+    if (!obj) { setSelected(null); return }
+    let hit = obj
+    while (hit && !hit.userData?.__equip && hit.parent) hit = hit.parent
+    const e = hit?.userData?.__equip
+    if (e) setSelected(e)
+    else if (/tank/i.test(obj.name || '')) setSelected({ category: '水箱', name: 'SUS304 生活水箱' })
+    else if (/pump/i.test(obj.name || '')) setSelected({ category: '水泵', name: obj.name })
+    else if (obj.name) setSelected({ category: '安防设备', name: obj.name })
+  }
+
+  const onEngineReady = useCallback(engine => {
+    if (!engine || engineRef.current === engine) return
+    engineRef.current = engine; setError(null)
+    try {
+      const room = buildRoom({ state: stateRef.current }), skid = buildSkid({ state: stateRef.current }), tankModel = buildTank({ state: stateRef.current })
+      room.position.set(0, 0, 0); skid.position.set(.7, 0, -.45); tankModel.position.set(-3.65, 0, -1.65)
+      const stage = new THREE.Group(); stage.name = 'secondary-pumphouse'; stage.add(room, skid, tankModel); engine.root.add(stage)
+      const allEquip = [room, skid, tankModel].flatMap(model => model.userData.equip || [])
+      allEquip.forEach(e => { if (e.object) e.object.userData.__equip = e })
+      modelsRef.current = { room, skid, tank: tankModel, stage }
+      engine.setViews(VIEWS); engine.goView('all', true); engine.setRoofCut?.(true); engine.setShellOpacity?.(shellAlpha)
+      engine.setTick((t, dt) => {
+        const live = stateRef.current
+        room.userData.updateState?.(live); skid.userData.updateState?.(live); tankModel.userData.updateState?.(live)
+        room.userData.animate?.(t, dt, live); skid.userData.animate?.(t, dt, live); tankModel.userData.animate?.(t, dt, live)
+        effectsRef.current.forEach(fx => fx.update?.(dt))
+      })
+      const flow = WaterEffects.createFlowPipe([[-2.6, 2.18, -.15], [-1.2, 2.18, -.15], [1.6, 2.18, -.15], [3.2, 2.18, -.15]], { radius: .19, color: 0x38bdf8, arrowColor: 0xe0f2fe, speed: .8 })
+      stage.add(flow.mesh); effectsRef.current.push(flow)
+      engine.setLabels?.([
+        { id: 'tank', html: '生活水箱', anchor: tankModel.position.clone().add(new THREE.Vector3(0, 3.6, 0)), priority: 4 },
+        { id: 'skid', html: '无负压变频泵组', anchor: new THREE.Vector3(.7, 3.1, -.45), priority: 3 },
+      ])
+      setEngineReady(true)
+    } catch (e) { setError(e?.message || '泵房场景初始化失败') }
+  }, [shellAlpha])
+
+  useEffect(() => {
+    const models = modelsRef.current
+    if (!models) return
+    models.room.userData.updateState?.(state); models.skid.userData.updateState?.(state); models.tank.userData.updateState?.(state)
+    engineRef.current?.markActive?.()
+  }, [state])
+  useEffect(() => { engineRef.current?.goView(activeView) }, [activeView])
+  useEffect(() => { engineRef.current?.setRoofCut?.(roofCut); engineRef.current?.markActive?.() }, [roofCut])
+  useEffect(() => { engineRef.current?.setShellOpacity?.(shellAlpha); engineRef.current?.markActive?.() }, [shellAlpha])
+  useEffect(() => { engineRef.current?.setClipX?.(clipValue); engineRef.current?.markActive?.() }, [clipValue])
+  useEffect(() => () => {
+    effectsRef.current.forEach(effect => effect.dispose?.()); effectsRef.current = []
+    modelsRef.current = null; engineRef.current = null
+  }, [])
+
+  const detail = selected || { category: '泵房', name: pumphouse.name || '二次供水泵房' }
+  const rows = detail.category === '水箱' ? [
+    ['液位', fmt(pumphouse.tank, 1) + '%'], ['水箱容积', tank.tankM3 == null ? '--' : fmt(tank.tankM3, 1) + ' m³'],
+    ['余氯', fmt(pumphouse.cl, 2) + ' mg/L'], ['浊度', fmt(pumphouse.turb, 2) + ' NTU'], ['清洗状态', tank.cleanState || '--'],
+    ['剩余清洗天数', tank.remainDays == null ? '--' : tank.remainDays + ' 天'], ['吨水电耗', tank.kwhPerM3 == null ? '--' : fmt(tank.kwhPerM3, 3) + ' kWh/m³'],
+  ] : detail.category === '水泵' ? [
+    ['运行 / 总台数', (tank.pumpsRunning ?? '--') + ' / ' + (tank.pumpsTotal ?? '--')], ['故障台数', tank.pumpsFault ?? '--'],
+    ['出口压力', fmt(pumphouse.outP, 3) + ' MPa'], ['压力设定', fmt(pumphouse.setP, 2) + ' MPa'], ['泵房模式', pumphouse.mode || '--'],
+  ] : [
+    ['门禁', state.doorOpen ? '已开启' : '关闭'], ['水浸', state.floodAlarm ? '报警' : '正常'], ['烟感', state.smokeAlarm ? '报警' : '正常'],
+    ['余氯 / 浊度', fmt(pumphouse.cl, 2) + ' mg/L · ' + fmt(pumphouse.turb, 2) + ' NTU'], ['状态', pumphouse.status || '--'],
+  ]
+  return <div className="sec3d" role="dialog" aria-label="二次供水泵房三维孪生">
+    <TwinCanvas className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
+      views={VIEWS} activeView={activeView} onView={setActiveView} roofCut={roofCut} onRoofCut={setRoofCut}
+      shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} clipValue={clipValue} onClipChange={setClipValue} clipLabel="内部剖切" clipAxis="x"
+      labelsOn hoverText loading={!engineReady} error={error} onEngineReady={onEngineReady}
+      extraTools={<button type="button" onClick={() => setClipValue(v => v == null ? 0 : null)}>{clipValue == null ? '开启剖切' : '关闭剖切'}</button>}
+      legend={<><span><i className="run" />运行</span><span><i className="idle" />待机</span><span><i className="fault" />故障</span></>}>
+      <div className="sec3d__header"><div><b>{pumphouse.name || '二次供水泵房'}</b><small>{pumphouse.code || pumphouse.id || '--'} · {pumphouse.unit || '室内精细孪生'}</small></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></div>
+      <nav className="sec3d__views" aria-label="泵房视角">{Object.entries(VIEWS).map(([key, view]) => <button type="button" key={key} className={activeView === key ? 'active' : ''} onClick={() => setActiveView(key)}>{view.label}</button>)}</nav>
+      <div className="sec3d__metrics"><span>出水 <b>{fmt(pumphouse.outP, 3)} MPa</b></span><span>水箱 <b>{fmt(pumphouse.tank, 1)}%</b></span><span>泵组 <b>{tank.pumpsRunning ?? '--'}/{tank.pumpsTotal ?? '--'}</b></span></div>
+      {selected && <aside className="sec3d__detail"><button type="button" aria-label="关闭设备详情" onClick={() => setSelected(null)}>×</button><small>{detail.category}</small><h3>{detail.name || detail.label || detail.key}</h3>{rows.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</aside>}
+      <footer className="sec3d__note">实时只读 · {pumphouse.households == null ? '--' : pumphouse.households + ' 户'} · 清洗周期 180 天</footer>
+    </TwinCanvas>
+  </div>
+}

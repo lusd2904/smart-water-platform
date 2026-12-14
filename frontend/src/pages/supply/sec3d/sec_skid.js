@@ -1,0 +1,106 @@
+import * as THREE from 'three'
+import { M, lampMat } from '../../wwtp/twin3d/core/materials.js'
+import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
+import { P } from '../../wwtp/twin3d/core/palette.js'
+
+export const meta = { type: 'sec_skid', name: '箱式无负压变频供水机组', refs: ['箱式管网叠压供水机组：稳流补偿罐、立式多级泵、气压罐、总管及分体变频控制柜'], size: { w: 6.5, d: 3.4, h: 2.8 } }
+const steel = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: .29, metalness: .82 })
+function pipe(a, b, radius, material) {
+  const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b), delta = end.clone().sub(start)
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 16), material)
+  mesh.position.copy(start.add(end).multiplyScalar(.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()); return mesh
+}
+function bladeGeo() {
+  const g = new THREE.BufferGeometry(), verts = []
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3, b = a + .42
+    verts.push(0, 0, 0, Math.cos(a) * .14, Math.sin(a) * .14, 0, Math.cos(b) * .26, Math.sin(b) * .26, .03)
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3)); g.computeVertexNormals(); return g
+}
+
+export function build(opts = {}) {
+  const root = new THREE.Group(); root.name = opts.id || meta.type
+  const pb = new PartBuilder(), equip = [], pumps = [], flowBands = [], pumpX = [-1.9, -.65, .6, 1.85]
+  // 公共不锈钢槽钢撬座
+  for (const z of [-1.15, 1.15]) pb.boxC(5.9, .14, .13, 0, .24, z, steel)
+  for (let x = -2.65; x <= 2.66; x += .55) pb.boxC(.1, .14, 2.3, x, .24, 0, steel)
+  pb.boxC(5.6, .035, 2.1, 0, .34, 0, M.grating)
+  // 稳流补偿罐、压力表与真空抑制器
+  const compensator = new THREE.Group(); compensator.name = '稳流补偿罐'
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.4, 1.12, 8, 28), steel); body.position.set(-2.65, 1.25, -.38); compensator.add(body)
+  const dial = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .045, 24), M.white); dial.rotation.x = Math.PI / 2; dial.position.set(-2.65, 1.64, .045); compensator.add(dial)
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(.012, .1, .014), M.red); needle.position.set(-2.65, 1.65, .076); needle.rotation.z = -.5; compensator.add(needle)
+  const vacuum = new THREE.Mesh(new THREE.CylinderGeometry(.12, .08, .22, 16), steel); vacuum.position.set(-2.65, 2.24, -.38); compensator.add(vacuum)
+  root.add(compensator); equip.push({ key: 'compensator', category: '稳流补偿罐', object: compensator, label: '稳流补偿罐 / 真空抑制器' })
+  for (let i = 0; i < 2; i++) {
+    const x = -.95 + i * 1.25, tank = new THREE.Group(); tank.name = 'pressure-tank-' + (i + 1)
+    const shell = new THREE.Mesh(new THREE.CapsuleGeometry(.26, .58, 8, 20), steel); shell.position.set(x, .91, -.91); tank.add(shell)
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(.24, .025, 8, 24), M.chrome); ring.rotation.x = Math.PI / 2; ring.position.set(x, .92, -.91); tank.add(ring)
+    root.add(tank); equip.push({ key: tank.name, category: '气压罐', object: tank, label: (i + 1) + '# 囊式缓冲罐' })
+  }
+  // 不锈钢进出水总管，朝前的狭长透明观察带显露管内流向箭头
+  const pipes = new THREE.Group(); pipes.name = '进出水总管'
+  for (const [y, z, radius] of [[.6, -.25, .13], [2.18, .3, .15]]) {
+    const manifold = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 4.9, 24, 1, true, 0, Math.PI * 1.65), steel)
+    manifold.rotation.z = Math.PI / 2; manifold.position.set(0, y, z); pipes.add(manifold)
+    const liner = new THREE.Mesh(new THREE.CylinderGeometry(radius * .95, radius * .95, 4.9, 20), new THREE.MeshBasicMaterial({ color: P.effluent, transparent: true, opacity: .22, depthWrite: false }))
+    liner.rotation.z = Math.PI / 2; liner.position.set(0, y, z); pipes.add(liner)
+    for (let k = 0; k < 7; k++) {
+      const band = new THREE.Mesh(new THREE.ConeGeometry(.07, .18, 3), new THREE.MeshBasicMaterial({ color: P.lineWaterArrow }))
+      band.rotation.z = -Math.PI / 2; band.position.set(-2.1 + k * .7, y, z + .06); pipes.add(band); flowBands.push({ band, k, y })
+    }
+  }
+  root.add(pipes); equip.push({ key: 'manifold', category: '总管', object: pipes, label: '不锈钢进出水总管' })
+  for (let i = 0; i < 4; i++) {
+    const x = pumpX[i], pump = new THREE.Group(), b = new PartBuilder(); pump.name = 'pump-' + (i + 1)
+    b.boxC(.7, .12, .78, x, .45, .77, M.darkGray)
+    b.cyl(.25, .27, x, .66, .77, steel, 24)
+    b.cyl(.18, .7, x, 1.12, .77, steel, 24)
+    for (let k = 0; k < 5; k++) b.cyl(.2, .045, x, .87 + k * .12, .77, M.chrome, 24)
+    for (const dx of [-.17, .17]) for (const dz of [-.17, .17]) b.cyl(.018, .76, x + dx, 1.12, .77 + dz, M.chrome, 8)
+    b.cyl(.23, .48, x, 1.8, .77, M.motorBlue, 24); b.cyl(.25, .1, x, 2.07, .77, M.chrome, 24)
+    for (let k = 0; k < 12; k++) {
+      const a = k * Math.PI / 6; b.boxC(.025, .42, .04, x + Math.cos(a) * .235, 1.8, .77 + Math.sin(a) * .235, M.blue)
+    }
+    // 出口蝶阀、止回阀、压力传感器
+    b.cyl(.13, .13, x, 2.18, .57, M.darkGray, 16, Math.PI / 2)
+    b.cyl(.1, .12, x, 2.18, .4, M.chrome, 16, Math.PI / 2)
+    b.boxC(.14, .12, .12, x, 2.37, .57, M.blue)
+    b.cyl(.025, .22, x + .2, 2.31, .35, M.steel, 10)
+    b.boxC(.12, .1, .1, x + .2, 2.48, .35, M.screen)
+    b.build(pump)
+    // 泵联轴器观察窗：可见转轴和六叶轮，只有运行泵旋转
+    const shaft = new THREE.Group(); shaft.position.set(x, 1.5, .77); shaft.name = 'shaft-' + (i + 1)
+    const wheel = new THREE.Mesh(bladeGeo(), new THREE.MeshStandardMaterial({ color: P.chrome, metalness: .8, roughness: .18, side: THREE.DoubleSide }))
+    wheel.rotation.x = -Math.PI / 2; shaft.add(wheel); pump.add(shaft)
+    const light = new THREE.Mesh(new THREE.SphereGeometry(.065, 12, 8), lampMat(P.run)); light.position.set(x + .27, 2.05, .83); pump.add(light)
+    pump.add(pipe([x, .6, -.25], [x, .6, .77], .065, steel), pipe([x, 2.18, .3], [x, 2.18, .77], .06, steel))
+    root.add(pump); pumps.push({ pump, shaft, light, index: i }); equip.push({ key: pump.name, category: '水泵', object: pump, label: (i + 1) + '# 立式多级泵', index: i })
+  }
+  const cabinet = new THREE.Group(); cabinet.name = '变频控制柜'
+  const cb = new PartBuilder()
+  cb.boxC(.85, 2.15, .5, 2.78, 1.42, -.72, M.white); cb.boxC(.68, .08, .04, 2.78, 2.25, -.45, M.blue)
+  cb.boxC(.52, .38, .035, 2.78, 1.88, -.45, M.screen)
+  for (let j = 0; j < 3; j++) cb.cyl(.04, .03, 2.58 + j * .2, 1.38, -.44, [M.green, M.yellow, M.red][j], 12, Math.PI / 2)
+  for (let j = 0; j < 5; j++) cb.boxC(.55, .035, .025, 2.78, .65 + j * .08, -.45, M.grating)
+  cb.build(cabinet); root.add(cabinet); equip.push({ key: 'vfd-cabinet', category: '配电柜', object: cabinet, label: '分体变频控制柜' })
+  equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })
+  pb.build(root); root.userData.size = meta.size; root.userData.equip = equip; root.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0)
+  let state = { pumpsRunning: 0, pumpsTotal: 4, pumpsFault: 0, ...opts.state }
+  root.userData.updateState = next => { state = { ...state, ...next } }
+  root.userData.animate = (t, dt = 1 / 60) => {
+    const total = THREE.MathUtils.clamp(Number(state.pumpsTotal) || 0, 0, 4), faults = THREE.MathUtils.clamp(Number(state.pumpsFault) || 0, 0, total)
+    const running = THREE.MathUtils.clamp(Number(state.pumpsRunning) || 0, 0, total - faults)
+    pumps.forEach(({ pump, shaft, light, index }) => {
+      pump.visible = index < total
+      const fault = index >= total - faults && index < total, active = index < running && !fault
+      pump.userData.status = fault ? 'fault' : active ? 'run' : 'idle'
+      if (active) shaft.rotation.y += dt * 18
+      light.material.color.setHex(fault ? (Math.sin(t * 7) > 0 ? P.fault : P.lampOff) : active ? P.run : P.idle); light.material.emissive.copy(light.material.color)
+    })
+    flowBands.forEach(({ band, k }) => { band.visible = running > 0; band.position.x = -2.2 + ((k * .7 + t * .9) % 4.4) })
+    needle.rotation.z = THREE.MathUtils.clamp(Number(state.outP) || 0, 0, 1) * -2.6 + 1.3
+  }
+  root.userData.animate(0, 0); return root
+}
