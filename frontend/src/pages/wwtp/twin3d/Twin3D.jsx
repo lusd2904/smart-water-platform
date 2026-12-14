@@ -10,6 +10,8 @@ import { Icon } from '../../../components/hud'
 import CameraPopup from './CameraPopup.jsx'
 import { createPortal } from 'react-dom'
 import { useTwinCameras } from './camApi.js'
+import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
+import { subscribeIntro } from '../../../components/twin3d/intro/introPause.js'
 import './twin3d.css'
 
 const healthColor = h => h >= 85 ? C.health : h >= 78 ? C.healthWarn : C.healthBad
@@ -24,7 +26,7 @@ const SERIES = [
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
 export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors }) {
-  const hostRef = useRef(null), worldRef = useRef(null)
+  const hostRef = useRef(null), worldRef = useRef(null), introActiveRef = useRef(false)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
   const [err, setErr] = useState(null)
@@ -45,6 +47,20 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [bld, setBld] = useState(null)            // 分层展开中的建筑
   const [showAlm, setShowAlm] = useState(false)
   const unitKey = (units || []).map(u => u.id + u.name).join(',')
+  useEffect(() => {
+    return subscribeIntro(active => {
+      introActiveRef.current = active
+      const world = worldRef.current
+      if (!world || world.disposed) return
+      if (active) {
+        world._introRunning = world.running; world.running = false
+        cancelAnimationFrame(world._raf); clearTimeout(world._timer)
+      } else if (world._introRunning) {
+        world._introRunning = false; world.running = true; world._paused = false; world._sleeping = true
+        world.clock?.getDelta(); world.markActive()
+      }
+    })
+  }, [])
 
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
   useEffect(() => {
@@ -68,6 +84,10 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       },
     })
     worldRef.current = w
+    if (introActiveRef.current) {
+      w._introRunning = w.running; w.running = false
+      cancelAnimationFrame(w._raf); clearTimeout(w._timer)
+    }
     w.build().catch(e => { console.error(e); setErr(e.message || String(e)) })
     return () => { w.dispose(); worldRef.current = null }
   }, [plant?.id, unitKey])
@@ -114,6 +134,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     {err && <div className="t3-loading err">三维场景初始化失败：{err}<br /><small>可切换“二维流程”查看</small></div>}
 
     <div className="t3-bar">
+      <SceneIntroButton scene="wwtp" />
       {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
       <i className="sep" />
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>

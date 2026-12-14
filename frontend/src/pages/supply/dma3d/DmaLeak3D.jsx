@@ -38,7 +38,7 @@ export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, onPi
     {onClose && <button type="button" className="dma3d-close" onClick={onClose}>返回 GIS 地图</button>}
   </div>
   return <div className="dma3d-shell">
-    <TwinCanvas className="dma3d-canvas" engineOpts={{ background: 0x071421, shadowRadius: 40 }} onEngineReady={onReady} extraTools={tools} error={error}>
+    <TwinCanvas introScene="dma" className="dma3d-canvas" engineOpts={{ background: 0x071421, shadowRadius: 40 }} onEngineReady={onReady} extraTools={tools} error={error}>
       <div className="dma3d-caption" data-blockers=""><b>{dma?.name || 'DMA 典型分区'}</b><span>干管 → 支管 → 入户监测管</span>
         <span>{info?.isDemo ? '内置示意拓扑' : '分区管网示意'}{info?.total > info?.rendered ? ' · 展示 ' + info.rendered + '/' + info.total + ' 段' : ''}</span>
         <span className="dma3d-readonly">本地只读水力推演，不控制现场阀门</span>

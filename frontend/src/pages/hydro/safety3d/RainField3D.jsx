@@ -484,7 +484,7 @@ export default function RainField3D({
   const extraTools = <div className="s3d-extra"><span className="s3d-rain-label">{stormActive ? '情景增强 ×' + scale.toFixed(1) : '实时插值'}</span></div>;
   return <div className="s3d-card rain-field-3d">
     <div className="s3d-stage">
-      <TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} onEngineReady={ready}
+      <TwinCanvas introScene="rain" className="s3d-shared-canvas" engineOpts={engineOpts} onEngineReady={ready}
         loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError}
         extraTools={extraTools} views={sceneViews} activeView={view} onView={setView}
         legend={<div className="s3d-shared-legend">地形 96 × 72 km · IDW {NX} × {NZ} · 最大 {max.toFixed(1)} mm · 悬停或选择查看测站</div>}>

@@ -76,7 +76,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险']]
     : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#a9b5be', '检查井']]
   return <section className="underground-net3d" aria-label="地下管网三维舞台">
-    <TwinCanvas
+    <TwinCanvas introScene="network"
       engineOpts={{ fov: 42, near: 0.2, far: 600, background: 0x07111c, clipping: true }}
       onEngineReady={onEngineReady}
       views={views}

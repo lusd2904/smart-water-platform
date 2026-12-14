@@ -496,7 +496,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   </div>
 
   return <div className="city3d-stage">
-    <TwinCanvas className="city3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={activeView} onView={setActiveView}
+    <TwinCanvas introScene="city" className="city3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={activeView} onView={setActiveView}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} onEngineReady={onEngineReady} extraTools={extraTools}
       legend={legend} hoverText={hoverText} error={sceneError || undefined} loadProgress={loadProgress}>
       <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="city" compact /></div>

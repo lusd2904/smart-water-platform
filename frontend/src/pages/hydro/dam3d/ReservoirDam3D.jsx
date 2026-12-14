@@ -97,7 +97,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   </div>
 
   return <section className="dam3-stage" aria-label={(reservoir.name || '水库') + '大坝三维孪生'}>
-    <TwinCanvas
+    <TwinCanvas introScene="reservoir"
       className="dam3-canvas"
       engineOpts={{ background: P.bg, clipping: true }}
       views={RESERVOIR_VIEWS}

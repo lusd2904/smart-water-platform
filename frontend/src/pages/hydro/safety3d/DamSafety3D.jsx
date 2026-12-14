@@ -442,7 +442,7 @@ export default function DamSafety3D({
     }), []);
   return <div className="s3d-card dam-safety-3d">
     <div className="s3d-stage">
-      <TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} views={sceneViews} activeView={view} onView={setView}
+      <TwinCanvas introScene="damSafety" className="s3d-shared-canvas" engineOpts={engineOpts} views={sceneViews} activeView={view} onView={setView}
         loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError}
         extraTools={<div className="s3d-extra"><label>外壳透视<input aria-label="外壳透明度" type="range" min=".05" max="1" step=".01" value={opacity} onChange={e => setOpacity(Number(e.target.value))} /></label><button type="button" aria-pressed={section} className={section ? 'active' : ''} onClick={() => setSection(v => !v)}>{section ? '关闭截面剖切' : '开启截面剖切'}</button></div>}
         clipRange={{ min: -7, max: 7, step: .1 }} clipValue={section ? clip : null}

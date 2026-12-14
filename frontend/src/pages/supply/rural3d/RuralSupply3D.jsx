@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { build } from './rural_station_model.js'
 import './rural3d.css'
@@ -100,7 +101,7 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
       </div>
     </TwinCanvas>
     <header className="rural3d-header"><div><small>农村供水一体化三维孪生</small><h2>{station.name || '水站设备舱'}</h2></div><button className="rural3d-close" type="button" onClick={onClose} aria-label="关闭">×</button></header>
-    <nav className="rural3d-toolbar" aria-label="场景视角">{Object.entries(VIEWS).map(([key, item]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}<label className="rural3d-toggle"><input type="checkbox" checked={hideRoof} onChange={e => setHideRoof(e.target.checked)} />去顶剥离</label><label className="rural3d-alpha">外壳透视 <input type="range" min="0.15" max="1" step="0.05" value={shellAlpha} onChange={e => setShellAlpha(Number(e.target.value))} /><b>{Math.round(shellAlpha * 100)}%</b></label></nav>
+    <nav className="rural3d-toolbar" aria-label="场景视角"><SceneIntroButton scene="ruralSupply" />{Object.entries(VIEWS).map(([key, item]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}<label className="rural3d-toggle"><input type="checkbox" checked={hideRoof} onChange={e => setHideRoof(e.target.checked)} />去顶剥离</label><label className="rural3d-alpha">外壳透视 <input type="range" min="0.15" max="1" step="0.05" value={shellAlpha} onChange={e => setShellAlpha(Number(e.target.value))} /><b>{Math.round(shellAlpha * 100)}%</b></label></nav>
     <section className="rural3d-data" aria-label="水站实时数据">{values.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}<small>{station.sourceType || '水源方式 --'} · {station.villages ?? '--'} 村 · {station.households ?? '--'} 户 · 设计 {station.designM3d ?? '--'} m³/d</small></section>
     <aside className="rural3d-device-card"><div className="rural3d-card-head"><div><small>设备参数</small><b>{selected[0]}</b></div><select aria-label="选择设备" value={picked} onChange={e => setPicked(e.target.value)}><option value="filter">净水罐</option><option value="uv">紫外消毒</option><option value="pump">加压泵组</option><option value="plc">PLC测控箱</option></select></div><p>{selected[1]}</p><dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{rows.length > 0 && <div className="rural3d-series"><span>监测序列</span><b>{rows.length} 个采样点</b></div>}</aside>
   </div>

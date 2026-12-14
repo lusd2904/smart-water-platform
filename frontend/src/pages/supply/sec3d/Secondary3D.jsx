@@ -118,7 +118,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     ['余氯 / 浊度', fmt(pumphouse.cl, 2) + ' mg/L · ' + fmt(pumphouse.turb, 2) + ' NTU'], ['状态', pumphouse.status || '--'],
   ]
   return <div className="sec3d" style={{ position: 'absolute', inset: 0, zIndex: 1 }} role="dialog" aria-label="二次供水泵房三维孪生">
-    <TwinCanvas className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
+    <TwinCanvas introScene="secondary" className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
       views={VIEWS} activeView={activeView} onView={setActiveView} roofCut={roofCut} onRoofCut={setRoofCut}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} clipValue={clipValue} onClipChange={setClipValue} clipLabel="内部剖切" clipAxis="x"
       labelsOn hoverText loading={!engineReady} error={error} onEngineReady={onEngineReady}

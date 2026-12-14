@@ -173,7 +173,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   }, [selected, sceneKey])
   const total = plants.length + pumps.length + storages.length + csos.length
   return <div className="drh3d-stage">
-    <TwinCanvas key={sceneKey} className="drh3d-canvas" engineOpts={{ background: P.bg, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
+    <TwinCanvas introScene="dispatch" key={sceneKey} className="drh3d-canvas" engineOpts={{ background: P.bg, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
       extraTools={<div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>}
       legend={<><div>地面厂负荷 → 地下提升湿井 / 调蓄舱 → CSO → 受纳河道</div><div>高程为相对地面剖面示意，厂属连线为关系示意；缺测显示暂无</div><div>柱高 / 色阶：实时厂负荷；蓝舱：占用水量；空舱：可用容积</div><div>工况水位、倒流及 CSO 光效为本地推演；标牌保留实时值</div>{!total && <div>暂无厂站池口数据</div>}</>} />
     <div className="drh3d-readonly">本地只读高程联调推演，不直接下发自控</div>

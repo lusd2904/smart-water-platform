@@ -213,7 +213,7 @@ export default function FloodRouting3D({ profileData, rehearsalData, hour, onHou
   </div>
   if (sections.length < 2) return <div className="flood3d-empty"><span className="flood3d-empty-icon">≈</span><b>当前河段暂无足够断面</b><small>至少需要两个有效断面才能构建洪水演进沙盘</small></div>
   return <section className="flood3d-shell" aria-label="三维洪水演进沙盘">
-    <TwinCanvas className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />当前水位</span><span><i className="warn" />超警水面</span>{compare && <><span><i className="keep" />维持现状洪峰</span><span><i className="scheme" />当前方案水面</span></>}</div>} onEngineReady={ready}>
+    <TwinCanvas introScene="floodRoute" className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />当前水位</span><span><i className="warn" />超警水面</span>{compare && <><span><i className="keep" />维持现状洪峰</span><span><i className="scheme" />当前方案水面</span></>}</div>} onEngineReady={ready}>
       <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="hydro" compact /></div>
       <div className="flood3d-heading"><span className="flood3d-live"><i /> 三维演进沙盘</span><b>{river || profileData?.river || '流域河道'}</b><small>{profileData?.at || ('相对现在 ' + (shownHour > 0 ? '+' : '') + shownHour + ' h')}</small><em>堤顶随断面 crest 建模 · 河道约 110 m · {schemes.find(s => s.code === activeScheme)?.name || '未选择方案'}</em></div>
     </TwinCanvas>

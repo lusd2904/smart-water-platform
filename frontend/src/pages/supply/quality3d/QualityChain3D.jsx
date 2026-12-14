@@ -204,7 +204,7 @@ export default function QualityChain3D({ points = [], limits = {}, selectedId, m
   useEffect(() => { if (!engine) return; return () => { engine.dispose(); engine.renderer.forceContextLoss() } }, [engine])
   const selected = data.find(point => String(point.id) === String(selectedId)), info = METRICS[activeMetric]
   const alerts = data.filter(point => alertOf(point, thresholds)).length
-  return <TwinCanvas className="quality-chain3d" engineOpts={{ background: P.bg, shadowRadius: 35, far: 300 }} views={VIEWS} activeView={view} onView={setView}
+  return <TwinCanvas introScene="quality" className="quality-chain3d" engineOpts={{ background: P.bg, shadowRadius: 35, far: 300 }} views={VIEWS} activeView={view} onView={setView}
     onEngineReady={setEngine} labelsOn={labelsOn} onLabelsOn={setLabelsOn} error={error}
     extraTools={onClose && <button type="button" className="tw3-btn" onClick={onClose}>返回 GIS</button>}
     legend={<div className="q3d-legend"><b>+X 供水五级全流程 · {info.name}</b><span>余氯 mg/L · 浊度 NTU · pH 三柱对比，当前指标高亮</span><span><i style={{ background: C.run }} />余氯均值沿程光带 <i style={{ background: C.fault }} />超限 <i style={{ background: C.orange }} />待核查</span><small>{data.length} 个实测点 · {alerts} 个告警 · 设施为工艺示意；缺测工段不生成读数</small></div>}>
