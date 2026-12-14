@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """T26 全板块宏观/微观 3D 多账号双分辨率截图验收。口令只读取 SW_SMOKE_PASSWORD。"""
 import argparse
+import asyncio
 import html
 import json
 import math
@@ -9,6 +10,7 @@ import re
 import struct
 import sys
 import time
+import unicodedata
 import zlib
 from pathlib import Path
 
@@ -17,19 +19,57 @@ NOISE = ('GPU stall', 'ReadPixels', 'Automatic fallback to software WebGL', 'Web
 ERROR_TEXT_PATTERN = re.compile(
     r'is not defined|is not a function|Cannot read prop|undefined is not|TypeError|ReferenceError|'
     r'渲染失败|加载失败|场景异常|WebGL.*(失败|不支持)', re.I)
+EVALUATE_TIMEOUT_MS = 2000
+CLOSE_TIMEOUT_SECONDS = 2
+RESPONSIVE_THRESHOLD_MS = 500
+RESPONSIVE_SAMPLE_SECONDS = 9
 
 
-def ui_login(page, base, username, password):
+class MainThreadUnresponsive(TimeoutError):
+    def __init__(self, timeout_ms, samples=None):
+        super().__init__(f'主线程无响应 >{timeout_ms / 1000:g}s')
+        self.samples = samples or []
+
+
+async def evaluate_with_timeout(page, expression, timeout=EVALUATE_TIMEOUT_MS, *args):
+    """Bound the entire driver round trip, including a renderer's queued execution."""
+    try:
+        return await asyncio.wait_for(page.evaluate(expression, *args), timeout=max(1, timeout) / 1000)
+    except asyncio.TimeoutError:
+        raise MainThreadUnresponsive(timeout) from None
+
+
+async def close_resource(resource, **kwargs):
+    """Disposal must also be bounded when a renderer or the driver is stuck."""
+    if resource is None:
+        return True
+    try:
+        await asyncio.wait_for(resource.close(**kwargs), timeout=CLOSE_TIMEOUT_SECONDS)
+        return True
+    except Exception:
+        return False
+
+
+async def screenshot_with_timeout(page, timeout, **kwargs):
+    try:
+        return await asyncio.wait_for(page.screenshot(timeout=timeout, **kwargs), timeout=timeout / 1000)
+    except Exception as error:
+        if isinstance(error, asyncio.TimeoutError) or type(error).__name__ == 'TimeoutError':
+            raise MainThreadUnresponsive(timeout) from None
+        raise
+
+
+async def ui_login(page, base, username, password):
     """Same UI login flow as demo_record, with the supplied environment secret."""
-    page.goto(f'{base}/login', wait_until='domcontentloaded')
+    await page.goto(f'{base}/login', wait_until='domcontentloaded')
     inputs = page.locator('.lg-ipt input')
-    inputs.nth(0).wait_for(state='visible', timeout=15000)
-    inputs.nth(0).fill(username)
-    inputs.nth(1).fill(password)
-    page.wait_for_timeout(100)
-    page.locator('button.lg-submit').click()
-    page.wait_for_function("() => location.pathname === '/'", timeout=20000)
-    page.wait_for_timeout(1200)
+    await inputs.nth(0).wait_for(state='visible', timeout=15000)
+    await inputs.nth(0).fill(username)
+    await inputs.nth(1).fill(password)
+    await asyncio.sleep(0.1)
+    await page.locator('button.lg-submit').click()
+    await asyncio.wait_for(page.wait_for_function("() => location.pathname === '/'", timeout=20000), timeout=21)
+    await asyncio.sleep(1.2)
 
 ROUTES = [
     ('/cockpit/overview', None), ('/cockpit/region', None),
@@ -208,6 +248,17 @@ CANVAS_COVERAGE_JS = """() => {
   rect:{x:cr.x,y:cr.y,width:cr.width,height:cr.height}};
 }"""
 
+READY_FOR_3D_JS = """() => {
+ const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+  return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0';};
+ const canvas=[...document.querySelectorAll('canvas')].some(e=>visible(e)&&e.width>100&&e.height>100);
+ const loading=[...document.querySelectorAll('.tw3-loading,.t3-loading,.m3d-loading')].some(visible);
+ let textLoading=false;
+ if(!loading){const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let node;
+  while((node=walker.nextNode()))if((node.nodeValue||'').includes('加载中')&&visible(node.parentElement)){textLoading=true;break;}}
+ return {canvas,loading:loading||textLoading};
+}"""
+
 ERROR_TEXT_JS = r"""patternSource => {
  const pattern=new RegExp(patternSource,'i');
  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
@@ -241,40 +292,55 @@ ERROR_TEXT_JS = r"""patternSource => {
  return matches;
 }"""
 
-WAIT_FOR_3D_LOADING_TO_CLEAR_JS = """() => {
- const visible = e => { const r=e.getBoundingClientRect(), s=getComputedStyle(e);
-  return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0'; };
- return ![...document.querySelectorAll('.tw3-loading,.t3-loading,.m3d-loading'),
-  ...document.querySelectorAll('body *')].some((e,i,a) => a.indexOf(e)===i && visible(e) &&
-   (e.matches('.tw3-loading,.t3-loading,.m3d-loading') ||
-    (e.textContent||'').includes('加载中')));
-}"""
+
+def normalized_control_text(value):
+    """Drop leading emoji, variation selectors, joiners, and whitespace from a control label."""
+    text = re.sub(r'[\s\u200d\ufe0e\ufe0f]+', '', value or '')
+    while text:
+        char = text[0]
+        if char.isalnum() or unicodedata.category(char).startswith('L'):
+            break
+        text = text[1:]
+    return text.casefold()
 
 
-def click_matching_control(page, label, timeout, password=''):
+async def click_matching_control(page, label, timeout, password=''):
+    try:
+        return await asyncio.wait_for(_click_matching_control(page, label, timeout, password), timeout / 1000)
+    except asyncio.TimeoutError:
+        # A missing control is different from a page whose renderer stopped responding.
+        await evaluate_with_timeout(page, '() => 1')
+        return None
+
+
+async def _click_matching_control(page, label, timeout, password):
     regex = re.compile(re.escape(label), re.I)
+    expected = normalized_control_text(label)
     controls = page.locator('button, [role=button], [role=tab], .sup-seg button, .sup-seg span, .hud-seg button, .hud-seg span')
     deadline = time.monotonic() + max(0, timeout) / 1000
     preferred = (page.get_by_role('button', name=label, exact=True),
-                 page.get_by_text(label, exact=True),
-                 page.get_by_role('button', name=regex))
+                 page.get_by_role('tab', name=regex),
+                 page.get_by_role('button', name=regex),
+                 controls)
 
     def budget(limit):
         return max(1, min(limit, int((deadline - time.monotonic()) * 1000)))
 
-    def click_candidate(control):
+    async def click_candidate(control):
         try:
-            if time.monotonic() >= deadline or not control.is_visible():
+            if time.monotonic() >= deadline or not await control.is_visible():
                 return None
-            text = (control.inner_text(timeout=budget(300)) or '').strip()
+            text = (await control.inner_text(timeout=budget(300)) or '').strip()
             if not text:
-                text = (control.get_attribute('aria-label', timeout=budget(300)) or '').strip()
+                text = (await control.get_attribute('aria-label', timeout=budget(300)) or '').strip()
+            if normalized_control_text(text) != expected:
+                return None
             if time.monotonic() >= deadline:
                 return None
-            control.scroll_into_view_if_needed(timeout=budget(1000))
+            await control.scroll_into_view_if_needed(timeout=budget(1000))
             if time.monotonic() >= deadline:
                 return None
-            control.click(timeout=budget(2000))
+            await control.click(timeout=budget(2000))
             return safe_text(text or label, password)
         except Exception:
             return None
@@ -282,58 +348,88 @@ def click_matching_control(page, label, timeout, password=''):
     while time.monotonic() < deadline:
         for locator in preferred:
             try:
-                for index in range(min(locator.count(), 50)):
+                for index in range(min(await locator.count(), 300)):
                     if time.monotonic() >= deadline:
                         return None
-                    actual = click_candidate(locator.nth(index))
+                    actual = await click_candidate(locator.nth(index))
                     if actual:
                         return actual
             except Exception:
                 pass
-        try:
-            for index in range(min(controls.count(), 300)):
-                if time.monotonic() >= deadline:
-                    return None
-                control = controls.nth(index)
-                try:
-                    if control.is_visible() and regex.search((control.inner_text(timeout=budget(300)) or '').strip()):
-                        actual = click_candidate(control)
-                        if actual:
-                            return actual
-                except Exception:
-                    continue
-        except Exception:
-            pass
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
-        page.wait_for_timeout(min(500, max(1, int(remaining * 1000))))
+        await asyncio.sleep(min(0.5, remaining))
     return None
 
 
-def micro_switch(page, route, patterns, timeout, password=''):
-    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+def scene_ready(metrics):
+    return metrics.get('canvasCount', 0) > 0 and metrics.get('noLoadingStuck', False)
 
+
+def reconcile_micro(micro, metrics):
+    if micro.get('status') in ('clicked', 'no_visible_canvas'):
+        micro['status'] = 'clicked' if metrics.get('canvasCount', 0) else 'no_visible_canvas'
+        micro['noLoadingStuck'] = metrics.get('noLoadingStuck', False)
+        micro['readyAtScreenshot'] = scene_ready(metrics)
+    return micro
+
+
+async def wait_for_3d_ready(page, timeout):
+    deadline = time.monotonic() + max(0, timeout) / 1000
+    metrics = {}
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.05:
+            break
+        try:
+            metrics = await asyncio.wait_for(
+                evaluate_with_timeout(page, READY_FOR_3D_JS, min(EVALUATE_TIMEOUT_MS, int(remaining * 1000))),
+                timeout=remaining)
+        except asyncio.TimeoutError as error:
+            if isinstance(error, MainThreadUnresponsive):
+                raise
+            break
+        if metrics.get('canvas') and not metrics.get('loading'):
+            return True
+        await asyncio.sleep(min(0.25, max(0, deadline - time.monotonic())))
+    return False
+
+
+async def micro_switch(page, route, patterns, timeout, password=''):
     if not patterns:
         return {'status': 'not_applicable'}
     clicked = []
     for label in patterns:
-        actual = click_matching_control(page, label, timeout, password)
+        actual = await click_matching_control(page, label, timeout, password)
         if not actual:
             return {'status': 'no_matching_control', 'matched': clicked}
         clicked.append(actual)
-    try:
-        page.locator('canvas:visible').first.wait_for(state='visible', timeout=min(timeout, 5000))
-    except PlaywrightTimeoutError:
-        return {'status': 'no_visible_canvas', 'matched': clicked, 'noLoadingStuck': False}
-    no_loading_stuck = True
-    try:
-        page.wait_for_function(WAIT_FOR_3D_LOADING_TO_CLEAR_JS, timeout=min(timeout, 12000))
-    except PlaywrightTimeoutError:
-        no_loading_stuck = False
-    if no_loading_stuck:
-        page.wait_for_timeout(1200)
-    return {'status': 'clicked', 'matched': clicked, 'noLoadingStuck': no_loading_stuck}
+    ready = await wait_for_3d_ready(page, timeout)
+    return {'status': 'clicked', 'matched': clicked, 'readyBeforeScreenshot': ready}
+
+
+def responsiveness_check(samples):
+    maximum = max(samples, default=0)
+    return bool(samples) and maximum <= RESPONSIVE_THRESHOLD_MS, (
+        f'主线程往返延迟最大 {maximum:.1f}ms，要求 ≤ {RESPONSIVE_THRESHOLD_MS}ms（{len(samples)} 次采样）')
+
+
+async def sample_main_thread(page):
+    samples = []
+    start = time.monotonic()
+    for tick in range(RESPONSIVE_SAMPLE_SECONDS + 1):
+        if samples and time.monotonic() > start + RESPONSIVE_SAMPLE_SECONDS:
+            break
+        await asyncio.sleep(max(0, start + tick - time.monotonic()))
+        before = time.monotonic()
+        try:
+            await evaluate_with_timeout(page, '() => 1')
+        except MainThreadUnresponsive as error:
+            error.samples = samples
+            raise
+        samples.append(round((time.monotonic() - before) * 1000, 3))
+    return samples
 
 
 def canvas_coverage_metrics(coverage):
@@ -369,11 +465,11 @@ def failed_check_reasons(checks):
     return [f'{name}: {check["reason"]}' for name, check in checks.items() if check['status'] == 'fail']
 
 
-def canvas_screenshot_clip(coverage, page):
+async def canvas_screenshot_clip(coverage, page):
     rect = coverage.get('rect')
     if not rect:
         return None
-    viewport = page.evaluate('() => ({width: innerWidth, height: innerHeight})')
+    viewport = await evaluate_with_timeout(page, '() => ({width: innerWidth, height: innerHeight})')
     x1, y1 = max(0, rect['x']), max(0, rect['y'])
     x2 = min(viewport['width'], rect['x'] + rect['width'])
     y2 = min(viewport['height'], rect['y'] + rect['height'])
@@ -382,9 +478,9 @@ def canvas_screenshot_clip(coverage, page):
     return {'x': x1, 'y': y1, 'width': x2 - x1, 'height': y2 - y1}
 
 
-def no_error_text_check(page, password):
+async def no_error_text_check(page, password):
     found = []
-    for text in page.evaluate(ERROR_TEXT_JS, ERROR_TEXT_PATTERN.pattern):
+    for text in await evaluate_with_timeout(page, ERROR_TEXT_JS, EVALUATE_TIMEOUT_MS, ERROR_TEXT_PATTERN.pattern):
         # Redact the whole message before taking a window, even when a secret crosses its edge.
         text = safe_text(text, password, limit=None)
         match = ERROR_TEXT_PATTERN.search(text)
@@ -408,7 +504,7 @@ def update_error_checks(shot, errors):
     shot['status'] = 'fail' if failed_check_reasons(checks) else 'pass'
 
 
-def screenshot_checks(page, state, micro, metrics, png, strict, password, timeout):
+async def screenshot_checks(page, state, micro, metrics, png, strict, password, timeout):
     checks = {}
     add_check(checks, 'validPng', png.get('valid_png'), 'PNG 解码成功' if png.get('valid_png') else 'PNG 无效或无法解码')
     add_check(checks, 'nonuniform', png.get('nonuniform'), '截图存在颜色变化' if png.get('nonuniform') else '整页截图颜色单一')
@@ -416,24 +512,32 @@ def screenshot_checks(page, state, micro, metrics, png, strict, password, timeou
     add_check(checks, 'noPageScroll', metrics['noPageScroll'],
               f"页面高度 {metrics['scrollHeight']} / 视口高度 {metrics['innerHeight']}，允许溢出 ≤ 4px")
     is_micro = state == 'micro'
+    if is_micro:
+        reconcile_micro(micro, metrics)
     switched = not is_micro or micro['status'] == 'clicked'
     add_check(checks, 'microSwitch', switched,
               ('宏观态，无需切换' if not is_micro else
                '已点击：' + ' → '.join(micro.get('matched', [])) if switched else
                '3D 切换失败：' + micro['status']))
-    no_loading_stuck = not is_micro or (micro.get('noLoadingStuck') and metrics['noLoadingStuck'])
+    add_check(checks, 'visibleCanvas', not is_micro or metrics.get('canvasCount', 0) > 0,
+              '宏观态，无需检查 3D canvas' if not is_micro else
+              '截图时存在可见 canvas' if metrics.get('canvasCount', 0) else '截图时未找到可见 canvas')
+    no_loading_stuck = not is_micro or metrics['noLoadingStuck']
     add_check(checks, 'noLoadingStuck', no_loading_stuck,
               '宏观态，无需检查 3D 加载' if not is_micro else
-              '3D 加载完成' if no_loading_stuck else '3D 加载未完成或可见 canvas 未出现')
+              '3D 加载完成' if no_loading_stuck else '截图时仍存在可见 3D 加载提示')
     if not strict:
         for name in ('noErrorText', 'canvasCoverage', 'stageCanvasDark'):
             add_check(checks, name, True, '--no-strict，未执行此检查')
         return checks
     try:
-        found = no_error_text_check(page, password)
+        found = await no_error_text_check(page, password)
         add_check(checks, 'noErrorText', not found,
                   '可见错误文字：' + '；'.join(found) if found else '未发现匹配的可见错误文字')
         checks['noErrorText']['matches'] = found
+    except MainThreadUnresponsive as error:
+        error.partial_checks = checks
+        raise
     except Exception as error:
         add_check(checks, 'noErrorText', False, safe_text(f'可见错误文字扫描失败：{error}', password))
     if not is_micro:
@@ -441,10 +545,13 @@ def screenshot_checks(page, state, micro, metrics, png, strict, password, timeou
             add_check(checks, name, True, '宏观态，无需检查 3D canvas')
         return checks
     try:
-        coverage = canvas_coverage_metrics(page.evaluate(CANVAS_COVERAGE_JS))
+        coverage = canvas_coverage_metrics(await evaluate_with_timeout(page, CANVAS_COVERAGE_JS))
         metrics['canvasCoverage'] = coverage
         add_check(checks, 'canvasCoverage', *canvas_coverage_check(coverage))
-        clip = canvas_screenshot_clip(coverage, page)
+        clip = await canvas_screenshot_clip(coverage, page)
+    except MainThreadUnresponsive as error:
+        error.partial_checks = checks
+        raise
     except Exception as error:
         reason = safe_text(f'canvas 几何信息获取失败：{error}', password)
         add_check(checks, 'canvasCoverage', False, reason)
@@ -455,26 +562,187 @@ def screenshot_checks(page, state, micro, metrics, png, strict, password, timeou
         return checks
     try:
         # Capture the composited pixels; WebGL readback can be empty without preserveDrawingBuffer.
-        stats = stage_canvas_dark_stats(page.screenshot(clip=clip, timeout=timeout))
+        raw = await screenshot_with_timeout(page, timeout, clip=clip)
+        stats = await asyncio.to_thread(stage_canvas_dark_stats, raw)
         metrics['stageCanvasDark'] = stats
         passed = stats['available'] and not stats['dark']
         reason = (f"canvas 近黑像素 {stats['black_ratio']:.1%}，近纯底色 {stats['flat_ratio']:.1%}，要求均 < 95%"
                   if stats['available'] else 'canvas 截图采样失败')
         add_check(checks, 'stageCanvasDark', passed, reason)
+    except MainThreadUnresponsive as error:
+        error.partial_checks = checks
+        raise
     except Exception as error:
         add_check(checks, 'stageCanvasDark', False, safe_text(f'canvas 截图采样失败：{error}', password))
     return checks
+
+
+def record_route_failure(item, error, password):
+    item['status'] = 'fail'
+    item['error'] = safe_text(f'{type(error).__name__}: {error}', password)
+    if isinstance(error, MainThreadUnresponsive):
+        if item['screenshots'] and getattr(error, 'partial_checks', None):
+            item['screenshots'][-1]['checks'].update(error.partial_checks)
+        prior = item['screenshots'][-1]['checks'].get('mainThreadResponsive', {}) if item['screenshots'] else {}
+        add_check(item['checks'], 'mainThreadResponsive', False, str(error))
+        item['checks']['mainThreadResponsive']['samplesMs'] = error.samples or prior.get('samplesMs', [])
+    add_check(item['checks'], 'routeCompleted', False, item['error'])
+
+
+async def verify_route(context, args, item, patterns, password):
+    """Every user/viewport/route gets its own page in the authenticated context."""
+    page, closed = None, True
+    try:
+        page = await context.new_page()
+        await page.set_viewport_size(item['viewport'])
+        attach_listeners(page, item['errors'], password)
+        await page.goto(args.base.rstrip('/') + item['route'], wait_until='domcontentloaded', timeout=args.timeout)
+        await asyncio.sleep(min(0.7, args.timeout / 1000))
+        if '/login' in page.url:
+            raise RuntimeError('route redirected to login')
+        states = ('macro',) if args.skip_micro or not patterns else ('macro', 'micro')
+        for state in states:
+            micro = {'status': 'not_requested'}
+            shot = {'state': state, 'metrics': {}, 'png': {}, 'micro': micro, 'checks': {}, 'status': 'fail'}
+            item['screenshots'].append(shot)
+            samples = []
+            if state == 'micro':
+                micro = await micro_switch(page, item['route'], patterns, args.timeout, password)
+                shot['micro'] = micro
+                if micro['status'] == 'clicked':
+                    samples = await sample_main_thread(page)
+            if state == 'micro' and samples:
+                add_check(shot['checks'], 'mainThreadResponsive', *responsiveness_check(samples))
+                shot['checks']['mainThreadResponsive']['samplesMs'] = samples
+            else:
+                add_check(shot['checks'], 'mainThreadResponsive', True,
+                          '宏观态，无需连续采样' if state == 'macro' else '未切入 3D，由 microSwitch 检查报告')
+            viewport = item['viewport']
+            safe_route = item['route'].strip('/').replace('/', '_')
+            shot_path = os.path.join(args.out, f'{item["user"]}_{viewport["width"]}x{viewport["height"]}_{safe_route}_{state}.png')
+            await screenshot_with_timeout(page, args.timeout, path=shot_path, full_page=False)
+            shot['path'] = shot_path
+            # Re-read after capture: an early readiness result must not override the captured state.
+            metrics = await evaluate_with_timeout(page, METRICS_JS)
+            png = await asyncio.to_thread(png_content_stats, shot_path)
+            shot.update(metrics=metrics, png=png)
+            shot['checks'].update(await screenshot_checks(page, state, micro, metrics, png, args.strict, password, args.timeout))
+            update_error_checks(shot, item['errors'])
+            if shot['status'] == 'fail':
+                item['status'] = 'fail'
+    except asyncio.CancelledError:
+        record_route_failure(item, TimeoutError('运行或路由总时长超过限制'), password)
+        if item['screenshots']:
+            item['screenshots'][-1]['checks'].update(item['checks'])
+        raise
+    except Exception as error:
+        record_route_failure(item, error, password)
+    finally:
+        closed = await close_resource(page, run_before_unload=False)
+        if not closed:
+            item['status'] = 'fail'
+            add_check(item['checks'], 'pageClosed', False, '页面关闭超时或失败，重建 context 并重新登录')
+        if item['screenshots']:
+            last_shot = item['screenshots'][-1]
+            last_shot['checks'].update(item['checks'])
+            update_error_checks(last_shot, item['errors'])
+        if item['errors']:
+            item['status'] = 'fail'
+    return closed
+
+
+async def authenticated_context(browser, args, user, password):
+    context, page = await browser.new_context(), None
+    context.set_default_timeout(args.timeout)
+    try:
+        page = await context.new_page()
+        await ui_login(page, args.base, user, password)
+        nav_routes = set(await evaluate_with_timeout(page,
+            "() => [...document.querySelectorAll('a[href]')].map(e => new URL(e.href, location.href).pathname)"))
+        if not await close_resource(page, run_before_unload=False):
+            raise RuntimeError('登录页面关闭失败')
+        return context, nav_routes
+    except BaseException:
+        await close_resource(context)
+        raise
+
+
+async def verify_user(browser, args, report, selected, password, user):
+    context = None
+    try:
+        for viewport in report['viewports']:
+            for route, patterns in selected:
+                item = {'user': user, 'route': route, 'viewport': viewport, 'status': 'pass',
+                        'screenshots': [], 'errors': [], 'checks': {}}
+                report['results'].append(item)
+                if context is None:
+                    try:
+                        context, nav_routes = await asyncio.wait_for(
+                            authenticated_context(browser, args, user, password), timeout=60)
+                    except asyncio.CancelledError:
+                        record_route_failure(item, TimeoutError('运行总时长超过限制，登录被取消'), password)
+                        raise
+                    except Exception as error:
+                        record_route_failure(item, error, password)
+                        continue
+                if user in ('jinhu', 'banzu') and route not in nav_routes:
+                    item.update(status='skipped_role', reason='导航未开放此路由')
+                    continue
+                route_seconds = (8 + len(patterns or [])) * args.timeout / 1000 + RESPONSIVE_SAMPLE_SECONDS + 10
+                try:
+                    closed = await asyncio.wait_for(
+                        verify_route(context, args, item, patterns, password), timeout=route_seconds)
+                except asyncio.TimeoutError:
+                    closed = False
+                    record_route_failure(item, TimeoutError(f'单路由总时长超过 {route_seconds:g}s'), password)
+                    if item['screenshots']:
+                        item['screenshots'][-1]['checks'].update(item['checks'])
+                if not closed:
+                    await close_resource(context)
+                    context = None
+    finally:
+        await close_resource(context)
+
+
+async def run_browser(args, report, selected, password):
+    from playwright.async_api import async_playwright
+
+    playwright, browser = None, None
+    try:
+        playwright = await async_playwright().start()
+        browser = await playwright.chromium.launch(args=CHROMIUM_ARGS)
+        for user in report['users']:
+            await verify_user(browser, args, report, selected, password, user)
+    finally:
+        await close_resource(browser)
+        if playwright is not None:
+            try:
+                await asyncio.wait_for(playwright.stop(), timeout=CLOSE_TIMEOUT_SECONDS)
+            except Exception:
+                pass
+
+
+async def run_with_deadline(args, report, selected, password):
+    try:
+        await asyncio.wait_for(run_browser(args, report, selected, password), timeout=args.total_timeout)
+    except Exception as error:
+        if isinstance(error, asyncio.TimeoutError):
+            error = TimeoutError(f'整次运行总时长超过 {args.total_timeout:g}s')
+        report['error'] = safe_text(f'{type(error).__name__}: {error}', password)
+        report['results'].append({'user': 'run', 'route': 'run', 'status': 'fail',
+                                  'error': report['error'], 'screenshots': [], 'checks': {}})
 
 
 def make_gallery(report, out_dir):
     cards = []
     for result in report['results']:
         for shot in result.get('screenshots', []):
-            rel = os.path.relpath(shot['path'], out_dir)
+            rel = os.path.relpath(shot['path'], out_dir) if shot.get('path') else None
+            image = f'<img src="{html.escape(rel)}">' if rel else ''
             reasons = ''.join(f'<li>{html.escape(reason)}</li>'
                               for reason in failed_check_reasons(shot.get('checks', {})))
             cards.append(
-                f'<article class="{html.escape(shot["status"])}"><img src="{html.escape(rel)}">'
+                f'<article class="{html.escape(shot["status"])}">{image}'
                 f'<h3>{html.escape(result["user"])} · {html.escape(result["route"])} · {html.escape(shot["state"])}</h3>'
                 f'<p>{html.escape(shot["status"])} · canvas {shot.get("metrics", {}).get("canvasCount", 0)} · '
                 f'PNG varied={shot.get("png", {}).get("nonuniform", False)}</p>'
@@ -503,11 +771,15 @@ def main():
     parser.add_argument('--routes', help='逗号分隔的路由子集')
     parser.add_argument('--skip-micro', action='store_true', help='只验收宏观页面')
     parser.add_argument('--timeout', type=int, default=15000, help='页面等待毫秒')
+    parser.add_argument('--total-timeout', type=int, default=3600, help='整次运行最长秒数（默认 3600）')
     strict = parser.add_mutually_exclusive_group()
     strict.add_argument('--strict', dest='strict', action='store_true', help='启用三项严格检查（默认）')
     strict.add_argument('--no-strict', dest='strict', action='store_false', help='只执行既有检查')
     parser.set_defaults(strict=True)
     args = parser.parse_args()
+    if args.timeout <= 0 or args.total_timeout <= 0:
+        print('--timeout 和 --total-timeout 必须大于 0')
+        return 2
     password = os.environ.get('SW_SMOKE_PASSWORD')
     if not password:
         print('请先设置环境变量 SW_SMOKE_PASSWORD')
@@ -527,79 +799,12 @@ def main():
     if args.routes and not selected:
         print('--routes 未匹配内置路由')
         return 2
-    from playwright.sync_api import sync_playwright
-
     os.makedirs(args.out, exist_ok=True)
     report = {'base': safe_text(args.base, password), 'users': [x.strip() for x in args.users.split(',') if x.strip()],
-              'viewports': viewports, 'routes_total': len(selected), 'strict': args.strict, 'results': []}
-    failures = 0
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(args=CHROMIUM_ARGS)
-        for user in report['users']:
-            context = browser.new_context()
-            page = context.new_page()
-            errors = []
-            attach_listeners(page, errors, password)
-            try:
-                ui_login(page, args.base, user, password)
-                nav_routes = set(page.locator('a[href]').evaluate_all(
-                    "els => els.map(e => new URL(e.href, location.href).pathname)"))
-            except Exception as error:
-                report['results'].append({'user': user, 'route': 'login', 'status': 'fail',
-                                          'error': safe_text(type(error).__name__, password), 'screenshots': []})
-                failures += 1
-                context.close()
-                continue
-            for viewport in viewports:
-                page.set_viewport_size(viewport)
-                for route, patterns in selected:
-                    item = {'user': user, 'route': route, 'viewport': viewport, 'status': 'pass', 'screenshots': [], 'errors': []}
-                    errors_before = len(errors)
-                    if user in ('jinhu', 'banzu') and route not in nav_routes:
-                        item['status'] = 'skipped_role'
-                        item['reason'] = '导航未开放此路由'
-                        report['results'].append(item)
-                        continue
-                    try:
-                        page.goto(args.base.rstrip('/') + route, wait_until='domcontentloaded', timeout=args.timeout)
-                        page.wait_for_timeout(min(700, args.timeout))
-                        if '/login' in page.url:
-                            raise RuntimeError('route redirected to login')
-                        states = ('macro',) if args.skip_micro or not patterns else ('macro', 'micro')
-                        for state in states:
-                            micro = {'status': 'not_requested'}
-                            if state == 'micro':
-                                micro = micro_switch(page, route, patterns, args.timeout, password)
-                            metrics = page.evaluate(METRICS_JS)
-                            safe_route = route.strip('/').replace('/', '_')
-                            shot_path = os.path.join(args.out, f'{user}_{viewport["width"]}x{viewport["height"]}_{safe_route}_{state}.png')
-                            page.screenshot(path=shot_path, full_page=False, timeout=args.timeout)
-                            png = png_content_stats(shot_path)
-                            checks = screenshot_checks(page, state, micro, metrics, png, args.strict, password, args.timeout)
-                            shot = {'state': state, 'path': shot_path, 'metrics': metrics, 'png': png,
-                                    'micro': micro, 'checks': checks}
-                            update_error_checks(shot, errors[errors_before:])
-                            item['screenshots'].append(shot)
-                            if shot['status'] == 'fail':
-                                item['status'] = 'fail'
-                        item['errors'] = errors[errors_before:]
-                        if item['errors']:
-                            item['status'] = 'fail'
-                    except Exception as error:
-                        item['status'] = 'fail'
-                        item['error'] = safe_text(type(error).__name__ + ': ' + str(error), password)
-                        item['errors'] = errors[errors_before:]
-                    if item['screenshots']:
-                        last_shot = item['screenshots'][-1]
-                        update_error_checks(last_shot, item['errors'])
-                        if item.get('error'):
-                            add_check(last_shot['checks'], 'routeCompleted', False, item['error'])
-                            last_shot['status'] = 'fail'
-                    if item['status'] == 'fail':
-                        failures += 1
-                    report['results'].append(item)
-            context.close()
-        browser.close()
+              'viewports': viewports, 'routes_total': len(selected), 'strict': args.strict,
+              'total_timeout_seconds': args.total_timeout, 'results': []}
+    asyncio.run(run_with_deadline(args, report, selected, password))
+    failures = sum(1 for item in report['results'] if item['status'] == 'fail')
     Path(args.out, 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     make_gallery(report, args.out)
     for item in report['results']:
@@ -617,7 +822,7 @@ def main():
     return 1 if failures else 0
 
 
-def self_test():
+async def self_test_cases():
     """Offline regression checks; never import Playwright or read service credentials."""
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
@@ -671,7 +876,7 @@ def self_test():
         def on(self, event, callback):
             self.events[event] = callback
 
-        def evaluate(self, script, *args):
+        async def evaluate(self, script, *args):
             self.calls.append(script)
             if script == ERROR_TEXT_JS:
                 return ['prefix ' * 100 + 'fake-secret engine is not defined ' + 'x' * 200]
@@ -679,12 +884,12 @@ def self_test():
                 return broken_stage
             return {'width': 1920, 'height': 1080}
 
-        def screenshot(self, **kwargs):
+        async def screenshot(self, **kwargs):
             self.calls.append(kwargs)
             return flat
 
     page = ProbePage()
-    found = no_error_text_check(page, 'fake-secret')
+    found = await no_error_text_check(page, 'fake-secret')
     assert len(found[0]) <= 120 and 'engine is not defined' in found[0] and 'fake-secret' not in found[0]
     errors = []
     attach_listeners(page, errors, 'fake-secret')
@@ -696,13 +901,14 @@ def self_test():
     assert len(runtime_page_errors(errors)) == 2
     assert 'fake-secret' not in ' '.join(errors) and 'dummy' not in ' '.join(errors)
 
-    metrics = {'noPageScroll': True, 'scrollHeight': 1080, 'innerHeight': 1080, 'noLoadingStuck': True}
+    metrics = {'noPageScroll': True, 'scrollHeight': 1080, 'innerHeight': 1080,
+               'noLoadingStuck': True, 'canvasCount': 1}
     png = {'valid_png': True, 'nonuniform': True, 'nonblack': True}
     micro = {'status': 'clicked', 'matched': ['🕳️ 地下管网 3D 透视'], 'noLoadingStuck': True}
-    checks = screenshot_checks(page, 'micro', micro, metrics, png, True, 'fake-secret', 15000)
+    checks = await screenshot_checks(page, 'micro', micro, metrics, png, True, 'fake-secret', 15000)
     assert all(checks[name]['status'] == 'fail' for name in ('noErrorText', 'canvasCoverage', 'stageCanvasDark'))
     calls = len(page.calls)
-    legacy = screenshot_checks(page, 'micro', micro, metrics, png, False, '', 15000)
+    legacy = await screenshot_checks(page, 'micro', micro, metrics, png, False, '', 15000)
     assert len(page.calls) == calls and not failed_check_reasons(legacy)
     shot = {'checks': legacy}
     update_error_checks(shot, errors)
@@ -712,16 +918,17 @@ def self_test():
         def __init__(self, page, enabled):
             self.page, self.enabled = page, enabled
 
-        def count(self):
+        async def count(self):
             return int(self.enabled and self.page.elapsed >= self.page.ready_at)
 
         def nth(self, index):
             return self.page
 
     class DelayedPage:
-        def __init__(self, legacy=False, ready_at=6):
+        def __init__(self, legacy=False, ready_at=6, text='🕳️ 地下管网 3D 透视'):
             self.elapsed, self.ready_at, self.legacy = 0, ready_at, legacy
             self.scrolled, self.clicked = False, False
+            self.text = text
 
         def locator(self, selector):
             return DelayedControls(self, True)
@@ -732,31 +939,233 @@ def self_test():
         def get_by_text(self, text, exact=False):
             return DelayedControls(self, False)
 
-        def wait_for_timeout(self, milliseconds):
-            self.elapsed += milliseconds / 1000
+        async def sleep(self, seconds):
+            self.elapsed += seconds
 
-        def is_visible(self):
+        async def is_visible(self):
             return True
 
-        def inner_text(self, timeout):
-            return '🕳️ 地下管网 3D 透视'
+        async def inner_text(self, timeout):
+            return self.text
 
-        def scroll_into_view_if_needed(self, timeout):
+        async def scroll_into_view_if_needed(self, timeout):
             self.scrolled = True
 
-        def click(self, timeout):
+        async def click(self, timeout):
             assert self.scrolled
             self.clicked = True
 
     for legacy_scan in (False, True):
         delayed = DelayedPage(legacy=legacy_scan)
-        with patch.object(time, 'monotonic', lambda: delayed.elapsed):
-            assert click_matching_control(delayed, '地下管网 3D 透视', 15000) == '🕳️ 地下管网 3D 透视'
+        with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: delayed.elapsed)),
+              patch.object(asyncio, 'sleep', delayed.sleep)):
+            assert await click_matching_control(delayed, '地下管网 3D 透视', 15000) == '🕳️ 地下管网 3D 透视'
         assert delayed.clicked and delayed.elapsed == 6
     delayed = DelayedPage(ready_at=20)
-    with patch.object(time, 'monotonic', lambda: delayed.elapsed):
-        assert click_matching_control(delayed, '地下管网 3D 透视', 1000) is None
+    with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: delayed.elapsed)),
+          patch.object(asyncio, 'sleep', delayed.sleep)):
+        assert await click_matching_control(delayed, '地下管网 3D 透视', 1000) is None
     assert delayed.elapsed == 1
+
+    for label, actual in (('泵房室内 3D 孪生', '  🏗️  泵房室内 3D 孪生  '),
+                          ('地下管网 3D 透视', '🕳️ 地下管网 3D 透视')):
+        assert normalized_control_text(actual) == normalized_control_text(label)
+        assert normalized_control_text(actual + '帮助') != normalized_control_text(label)
+        candidate = DelayedPage(ready_at=0, text=actual)
+        assert await click_matching_control(candidate, label, 1000) == actual.strip()
+        assert candidate.scrolled and candidate.clicked
+    candidate = DelayedPage(ready_at=0, text='打开地下管网 3D 透视帮助')
+    with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: candidate.elapsed)),
+          patch.object(asyncio, 'sleep', candidate.sleep)):
+        assert await click_matching_control(candidate, '地下管网 3D 透视', 1000) is None
+    assert not candidate.clicked
+
+    class Clock:
+        def __init__(self):
+            self.elapsed = 0
+
+        def monotonic(self):
+            return self.elapsed
+
+        async def sleep(self, seconds):
+            self.elapsed += max(0, seconds)
+
+    clock = Clock()
+
+    class DelayedScene:
+        async def evaluate(self, script):
+            assert script == READY_FOR_3D_JS
+            ready = clock.elapsed >= 6
+            return {'canvas': ready, 'loading': not ready}
+
+    with patch.dict(globals(), time=clock), patch.object(asyncio, 'sleep', clock.sleep):
+        assert await wait_for_3d_ready(DelayedScene(), 15000)
+        assert clock.elapsed == 6
+        clock.elapsed = 0
+        assert not await wait_for_3d_ready(DelayedScene(), 1000)
+        assert clock.elapsed == 1
+    late_micro = {'status': 'no_visible_canvas', 'matched': ['🕳️ 地下管网 3D 透视'], 'noLoadingStuck': False}
+    final_metrics = {**metrics, 'maxCanvas': {'width': 1886, 'height': 888}, 'visibleLoadingCount': 0}
+    reconciled = await screenshot_checks(page, 'micro', late_micro, final_metrics, png, False, '', 1000)
+    assert late_micro['status'] == 'clicked' and late_micro['noLoadingStuck']
+    assert all(reconciled[name]['status'] == 'pass' for name in ('microSwitch', 'visibleCanvas', 'noLoadingStuck'))
+    assert not scene_ready({**final_metrics, 'canvasCount': 0})
+    assert not scene_ready({**final_metrics, 'noLoadingStuck': False})
+
+    assert responsiveness_check([300, 500])[0]
+    assert not responsiveness_check([300, 500.01])[0]
+    assert not responsiveness_check([])[0]
+    clock.elapsed = 0
+
+    class LatencyPage:
+        def __init__(self, latency):
+            self.latency, self.calls = latency, 0
+
+        async def evaluate(self, script):
+            assert script == '() => 1'
+            clock.elapsed += self.latency
+            self.calls += 1
+            return 1
+
+    with patch.dict(globals(), time=clock), patch.object(asyncio, 'sleep', clock.sleep):
+        responsive = LatencyPage(0.01)
+        samples = await sample_main_thread(responsive)
+        assert len(samples) == 10 and responsiveness_check(samples)[0]
+        assert 9 <= clock.elapsed < 10
+        clock.elapsed = 0
+        slow = LatencyPage(0.6)
+        assert not responsiveness_check(await sample_main_thread(slow))[0]
+
+    class GrowingLatencyPage:
+        def __init__(self):
+            self.delays = iter((0.3, 1.2, 4.7))
+
+        async def evaluate(self, script):
+            delay = next(self.delays)
+            clock.elapsed += min(delay, EVALUATE_TIMEOUT_MS / 1000)
+            if delay * 1000 > EVALUATE_TIMEOUT_MS:
+                raise MainThreadUnresponsive(EVALUATE_TIMEOUT_MS)
+            return 1
+
+    clock.elapsed = 0
+    with patch.dict(globals(), time=clock), patch.object(asyncio, 'sleep', clock.sleep):
+        try:
+            await sample_main_thread(GrowingLatencyPage())
+            raise AssertionError('increasing main-thread latency must fail')
+        except MainThreadUnresponsive as error:
+            assert error.samples == [300, 1200] and not responsiveness_check(error.samples)[0]
+
+    class StuckPage:
+        def __init__(self):
+            self.cancelled = 0
+
+        async def hang(self):
+            try:
+                await asyncio.Future()
+            finally:
+                self.cancelled += 1
+
+        async def evaluate(self, script):
+            return await self.hang()
+
+        async def screenshot(self, **kwargs):
+            return await self.hang()
+
+        async def close(self, **kwargs):
+            return await self.hang()
+
+    stuck = StuckPage()
+    for operation in (evaluate_with_timeout(stuck, '() => 1', 5), screenshot_with_timeout(stuck, 5)):
+        try:
+            await operation
+            raise AssertionError('hung renderer did not time out')
+        except MainThreadUnresponsive as error:
+            assert str(error) == '主线程无响应 >0.005s'
+    with patch.dict(globals(), CLOSE_TIMEOUT_SECONDS=0.005):
+        assert not await close_resource(stuck)
+    assert stuck.cancelled == 3
+
+    with TemporaryDirectory(prefix='t26_isolation_') as directory:
+        class RoutePage(ProbePage):
+            url = 'http://fixture/route'
+
+            def __init__(self, hang=False, close_fail=False):
+                super().__init__()
+                self.hang, self.close_fail, self.closed = hang, close_fail, False
+
+            async def set_viewport_size(self, viewport):
+                self.viewport = viewport
+
+            async def goto(self, url, **kwargs):
+                self.url = url
+
+            async def evaluate(self, script, *args):
+                if self.hang:
+                    raise MainThreadUnresponsive(2000)
+                assert script == METRICS_JS
+                return metrics
+
+            async def screenshot(self, **kwargs):
+                Path(kwargs['path']).write_bytes(flat)
+                return flat
+
+            async def close(self, **kwargs):
+                if self.close_fail:
+                    raise RuntimeError('fixture close failed')
+                self.closed = True
+
+        class RouteContext:
+            def __init__(self, broken=False):
+                self.broken, self.pages, self.closed = broken, [], False
+
+            async def new_page(self):
+                page = RoutePage(hang=self.broken, close_fail=self.broken)
+                self.pages.append(page)
+                return page
+
+            async def close(self):
+                self.closed = True
+
+        contexts = []
+
+        async def fake_login(browser, args, user, password):
+            context = RouteContext(broken=not contexts)
+            contexts.append(context)
+            return context, set()
+
+        async def no_sleep(seconds):
+            pass
+
+        fixture_args = SimpleNamespace(base='http://fixture', out=directory, timeout=1000,
+                                       skip_micro=True, strict=False)
+        isolation = {'users': ['fixture'], 'viewports': [{'width': 1920, 'height': 1080}], 'results': []}
+        routes = [('/drainage/pump', None), ('/hydro/reservoir', None), ('/hydro/levee', None)]
+        with patch.dict(globals(), authenticated_context=fake_login), patch.object(asyncio, 'sleep', no_sleep):
+            await verify_user(None, fixture_args, isolation, routes, '', 'fixture')
+        assert len(contexts) == 2 and all(context.closed for context in contexts)
+        assert [len(context.pages) for context in contexts] == [1, 2]
+        assert all(page.closed for page in contexts[1].pages)
+        first, second, third = isolation['results']
+        assert first['checks']['mainThreadResponsive']['status'] == 'fail'
+        assert first['checks']['mainThreadResponsive']['reason'] == '主线程无响应 >2s'
+        assert second['status'] == third['status'] == 'pass'
+        assert first['screenshots'][0]['checks']['mainThreadResponsive']['status'] == 'fail'
+        make_gallery(isolation, directory)
+        assert '主线程无响应 &gt;2s' in Path(directory, 'gallery.html').read_text()
+
+    deadline_cancelled = []
+
+    async def stuck_run(*args):
+        try:
+            await asyncio.Future()
+        finally:
+            deadline_cancelled.append(True)
+
+    limited = {'results': []}
+    with patch.dict(globals(), run_browser=stuck_run):
+        await run_with_deadline(SimpleNamespace(total_timeout=0.005), limited, [], '')
+    assert deadline_cancelled and limited['results'][0]['status'] == 'fail'
+    assert '整次运行总时长超过 0.005s' in limited['error']
 
     with TemporaryDirectory(prefix='t26_self_test_') as directory:
         path = Path(directory, 'fixture.png')
@@ -768,8 +1177,30 @@ def self_test():
         gallery = Path(directory, 'gallery.html').read_text(encoding='utf-8')
         assert '<article class="fail">' in gallery and 'canvasCoverage' in gallery and 'engine is not defined' in gallery
         assert 'fake-secret' not in json.dumps(report)
-    print('self-test: 错误正则、脱敏、运行时错误、覆盖率边界、黑屏采样、异步重试及画廊检查通过')
+    print('self-test: 严格检查、脱敏、路由隔离与恢复、主线程采样与超时、总时长保护、延迟 canvas、emoji 控件及画廊检查通过')
     return 0
+
+
+def self_test():
+    from unittest.mock import patch
+    import builtins
+
+    original_import = builtins.__import__
+
+    def offline_import(name, *args, **kwargs):
+        if name == 'playwright' or name.startswith('playwright.'):
+            raise AssertionError('self-test must not import Playwright')
+        return original_import(name, *args, **kwargs)
+
+    def no_environment(environ, key, default=None):
+        if key == 'SW_SMOKE_PASSWORD':
+            raise AssertionError('self-test must not read credentials from the environment')
+        return default
+
+    with (patch.object(builtins, '__import__', offline_import),
+          patch.object(os, 'getenv', lambda key, default=None: no_environment(None, key, default)),
+          patch.object(os._Environ, 'get', no_environment)):
+        return asyncio.run(self_test_cases(), debug=False)
 
 
 if __name__ == '__main__':
