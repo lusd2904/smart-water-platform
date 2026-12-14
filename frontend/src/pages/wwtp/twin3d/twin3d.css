@@ -9,9 +9,10 @@
 @keyframes t3spin{to{transform:rotate(360deg)}}
 
 /* 工具条 */
-.t3-bar{position:absolute;left:12px;top:10px;z-index:5;display:flex;gap:4px;align-items:center;padding:5px 6px;background:rgba(3,22,52,.82);
+.t3-bar{position:absolute;left:12px;top:10px;z-index:5;display:flex;gap:4px;align-items:center;white-space:nowrap;padding:5px 6px;background:rgba(3,22,52,.82);
   border:1px solid rgba(56,189,248,.4);box-shadow:0 4px 18px rgba(0,0,0,.35);backdrop-filter:blur(4px)}
 .t3-bar .sep{width:1px;height:18px;background:rgba(56,189,248,.35);margin:0 4px}
+.t3-quality{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;flex-shrink:0}
 .t3-btn{border:1px solid transparent;background:transparent;color:#9cc9f0;padding:3px 10px;font-size:13px;cursor:pointer;border-radius:2px;white-space:nowrap}
 .t3-btn:hover:not(:disabled){color:#fff;border-color:rgba(125,211,252,.5)}
 .t3-btn.on{color:#fff;background:linear-gradient(180deg,rgba(56,189,248,.7),rgba(0,80,180,.55));border-color:#7dd3fc;box-shadow:0 0 8px rgba(0,200,255,.45)}

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { C } from './palette.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+const fallbackMat = new THREE.MeshStandardMaterial({ color: 0x8ea4ba, roughness: 0.7 });
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
 export class PartBuilder {
   constructor() { this.parts = new Map(); }
@@ -31,8 +32,9 @@ export class PartBuilder {
     for (const [mat, list] of this.parts) {
       const geo = mergeGeometries(list, false);
       list.forEach(g => g.dispose());
-      const mesh = new THREE.Mesh(geo, cloneMaterials ? mat.clone() : mat);
-      mesh.castShadow = shadow && !mat.transparent; mesh.receiveShadow = !mat.transparent;
+      const safeMat = mat || fallbackMat;
+      const mesh = new THREE.Mesh(geo, cloneMaterials ? safeMat.clone() : safeMat);
+      mesh.castShadow = shadow && !safeMat.transparent; mesh.receiveShadow = !safeMat.transparent;
       group.add(mesh); meshes.push(mesh);
     }
     this.parts.clear();

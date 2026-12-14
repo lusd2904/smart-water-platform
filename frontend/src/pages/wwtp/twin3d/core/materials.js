@@ -1,4 +1,4 @@
-// 共享材质库（冷灰蓝工业风）。颜色全部取自 palette.js；设备构建时会按设备克隆，便于单独高亮。
+// 共享材质库（冷灰蓝工业风）。基础色取自 palette.js；设备构建时会按设备克隆，便于单独高亮。
 import * as THREE from 'three';
 import { P, LOOK } from './palette.js';
 const std = (color, roughness = 0.55, metalness = 0.05, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
@@ -12,6 +12,8 @@ export const M = {
   black: std(P.black, 0.7, 0.1),
   metal: std(P.metal, 0.3, 0.85),
   steel: std(P.steel, 0.35, 0.8),
+  stainless: std(0xd4e2ec, 0.24, 0.85),
+  steelBlue: std(0x32658d, 0.38, 0.55),
   chrome: std(P.chrome, 0.15, 0.95),
   blue: std(P.blue, 0.4, 0.15),
   navy: std(P.navy, 0.45, 0.2),
@@ -42,6 +44,8 @@ export const M = {
   concrete: std(P.concrete, 0.92, 0.0),
   concreteDark: std(P.concreteDark, 0.95, 0.0),
   concreteLight: std(P.concreteLight, 0.9, 0.0),
+  concreteTop: std(0x9aa9b7, 0.88, 0.05),
+  epoxy: std(0x36556e, 0.45, 0.15),
   asphalt: std(P.asphalt, 0.95, 0.0),
   grass: std(P.grass, 0.95, 0.0),
   water: new THREE.MeshStandardMaterial({ color: P.clarified, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.82 }),
@@ -61,6 +65,7 @@ export const M = {
   motorGreen: std(P.green, 0.45, 0.35),
   brick: std(P.brick, 0.85, 0.0),
   roof: std(P.roof, 0.6, 0.3),
+  roofLight: std(0xc9d7e3, 0.5, 0.15),
   wallPanel: std(P.panel, 0.6, 0.1),
   uvGlow: std(P.uvHalo, 0.3, 0.1, { emissive: P.uvEmissive, emissiveIntensity: 1.0 }),
   membrane: std(P.white, 0.7, 0.0),
