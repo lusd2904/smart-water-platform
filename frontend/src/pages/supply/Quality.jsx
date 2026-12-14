@@ -6,6 +6,7 @@ import { HudPanel, HudKpis, HudKpi, HudTag, HudBar, HudDeepLink } from '../../co
 import { addLineLayer, addPointLayer, bindInteraction, setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
 import {
   SupKpi, SupSeg, SupRole, usePerm, supRateColor, SUP_C,
@@ -45,9 +46,13 @@ export default function Quality() {
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
   const allRef = useRef([]); allRef.current = all
+  const landmarkRef = useRef(null)
 
   useEffect(() => {
     if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-q-3d', { items: [], lowEnd: m.lowEnd })
+    landmarkRef.current = landmarks
     addLineLayer(map, 'q-pipe', {
       data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' },
       widthStops: [[200, 1.1], [500, 2.0], [900, 3.0]], opacity: 0.4, flow: true,
@@ -69,8 +74,8 @@ export default function Quality() {
         if (p) setSel(p.id)
       },
     })
-    return () => { sFlow(); off() }
-  }, [ready, map, ml])
+    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [ready, map, ml, m.lowEnd])
 
   useEffect(() => {
     if (!ready || !map) return
@@ -89,6 +94,15 @@ export default function Quality() {
       id: p.id, name: p.name, kindText: KIND[p.kind]?.[1] || p.kind, cl: p.cl, turb: p.turb, ph: p.ph,
       issues: (p.issues || []).join('、'), color: p.issues?.length ? SUP_C.danger : SUP_C.ok, r: KIND_R[p.kind] || 4.5,
     }))))
+    landmarkRef.current?.update([
+      ...ok.filter(p => p.kind === 'factory').map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.plantName || p.name, state: 'normal',
+        info: `出厂水 · 余氯 ${fmt(p.cl, 2)} · 浊度 ${fmt(p.turb, 2)} NTU`,
+      })),
+      ...ok.filter(p => p.issues?.length).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name, info: p.issues.join('、'),
+      })),
+    ])
   }, [ready, map, d, kind])
 
   useEffect(() => {

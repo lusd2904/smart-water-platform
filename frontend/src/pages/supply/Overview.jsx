@@ -1,7 +1,7 @@
 import P5BPanel from '../drainage/P5BPanel'
 // 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
 // 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar, HudTag } from '../../components/hud'
 import {
@@ -10,6 +10,7 @@ import {
 } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import EightMapsBar from './EightMapsBar'
 import {
@@ -32,7 +33,7 @@ const LAYERS = [
 const nrwCls = v => v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
 const PH_COLOR = { running: SUP_C.ok, standby: SUP_C.blue, fault: SUP_C.danger, offline: SUP_C.warn }
-const PLANT_R = 380, PLANT_H = 420
+const PLANT_R = 260, PLANT_H = 180
 const dmaRadius = supply => 450 + Math.min(1300, Math.sqrt(supply || 0) * 6)
 const DMA_H_PER_PCT = 90
 
@@ -53,6 +54,7 @@ export default function Overview() {
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+  const landmarkRef = useRef(null)
   const [on, setOn] = useState({
     rawPipe: true, supPipe: true, source: true, plant: true,
     dma: true, pumphouse: true, valve: true, quality: false,
@@ -62,6 +64,9 @@ export default function Overview() {
 
   useEffect(() => {
     if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-ov-3d', { items: [], lowEnd: m.lowEnd })
+    landmarkRef.current = landmarks
     addLineLayer(map, 'ov-rawpipe', {
       data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c', warn: '#f87171' },
       widthStops: [[600, 2.2], [1200, 3.6], [1800, 4.8]], opacity: 0.88, flow: true,
@@ -71,7 +76,7 @@ export default function Overview() {
       widthStops: [[200, 1.3], [500, 2.4], [900, 3.8]], opacity: 0.82, flow: true,
     })
     addExtrusionLayer(map, 'sup-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.5 })
-    addExtrusionLayer(map, 'sup-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.9 })
+    addExtrusionLayer(map, 'sup-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.24 })
     addPointLayer(map, 'sup-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 1 })
     addPointLayer(map, 'ov-dev', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1, opacity: 0.92 })
 
@@ -86,14 +91,24 @@ export default function Overview() {
         return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.info || '')}`
       },
     })
-    return () => { s1(); s2(); off() }
-  }, [ready, map, ml])
+    return () => { s1(); s2(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [ready, map, ml, m.lowEnd])
 
   useEffect(() => {
     if (!ready || !map) return
     const pts = (d?.points || []).filter(p => p.lng && p.lat && on[p.type])
     const rawPumps = on.source ? (raw.data?.rawPumps || []).filter(p => p.lng && p.lat) : []
     const dmas = on.dma ? (d?.dmaPoints || []).filter(p => p.lng && p.lat) : []
+    landmarkRef.current?.update([
+      ...pts.filter(p => p.type === 'plant' || p.type === 'source' || p.type === 'pumphouse').map(p => ({
+        lng: p.lng, lat: p.lat, kind: p.type === 'plant' ? 'waterplant' : 'pump',
+        name: p.name, state: p.status, info: p.info,
+      })),
+      ...rawPumps.map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'pump', name: p.name, state: p.status,
+        info: `原水泵站 · ${p.pumpsOn}/${p.pumpsTotal}台 · ${fmt(p.flowM3h, 0)} m³/h`,
+      })),
+    ])
 
     setData(map, 'sup-dma', fc(dmas.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply),
       { kind: 'dma', name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT }))))

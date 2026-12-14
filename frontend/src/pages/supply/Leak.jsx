@@ -12,6 +12,7 @@ import {
 } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
@@ -25,6 +26,23 @@ const rblColor = v => v > 12 ? SUP_C.danger : v > 10 ? SUP_C.warn : SUP_C.ok
 const KIND_LV = { 爆管: 1, 明漏: 2 }
 const KIND_C = { 爆管: 'red', 明漏: 'orange' }
 const dmaRadius = supply => 420 + Math.min(1100, Math.sqrt(supply || 0) * 5.2)
+const pathMidpoint = path => {
+  if (!Array.isArray(path) || path.length < 2) return null
+  const points = path.filter(p => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+  if (points.length < 2) return null
+  const lengths = points.slice(1).map((p, i) => Math.hypot(Number(p[0]) - Number(points[i][0]), Number(p[1]) - Number(points[i][1])))
+  const total = lengths.reduce((sum, length) => sum + length, 0)
+  if (!total) return [Number(points[0][0]), Number(points[0][1])]
+  let remaining = total / 2
+  for (let i = 0; i < lengths.length; i++) {
+    if (remaining <= lengths[i]) {
+      const ratio = remaining / lengths[i]
+      return [Number(points[i][0]) + (Number(points[i + 1][0]) - Number(points[i][0])) * ratio, Number(points[i][1]) + (Number(points[i + 1][1]) - Number(points[i][1])) * ratio]
+    }
+    remaining -= lengths[i]
+  }
+  return [Number(points[points.length - 1][0]), Number(points[points.length - 1][1])]
+}
 
 export default function Leak() {
   const { search } = useLocation()
@@ -84,9 +102,13 @@ export default function Leak() {
   // ===== Map3D：DMA 柱 + 连贯供水管网 + 爆管影响高亮 + 阀门 + X48大口径 =====
   const m = useSupMap3D({ zoom: 11 })
   const { map, ml, ready } = m
+  const landmarkRef = useRef(null)
 
   useEffect(() => {
     if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-leak-3d', { items: [], lowEnd: m.lowEnd })
+    landmarkRef.current = landmarks
     addExtrusionLayer(map, 'leak-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.45 })
     addLineLayer(map, 'leak-pipe', {
       data: EMPTY_FC,
@@ -112,8 +134,8 @@ export default function Leak() {
         if (p.ftype === 'dma' && p.id) { pickRef.current(Number(p.id)) }
       },
     })
-    return () => { sFlow(); off() }
-  }, [ready, map, ml])
+    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [ready, map, ml, m.lowEnd])
 
   useEffect(() => {
     if (!ready || !map) return
@@ -156,6 +178,24 @@ export default function Leak() {
       c: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24',
     }))))
     setVisible(map, 'leak-meter', showValve)
+
+    const landmarks = [
+      ...(showValve ? (nd?.valves || []).filter(v => v.lng && v.lat && (priSet.has(v.id) || secSet.has(v.id) || v.status === 'fault')).map(v => ({
+        lng: v.lng, lat: v.lat, kind: 'gate', name: v.name, state: priSet.has(v.id) || v.status === 'fault' ? 'alert' : 'normal',
+        info: `${v.kind} DN${v.diameter} · ${v.status}`,
+      })) : []),
+      ...(showDma ? cjjDmas.filter(p => p.lng && p.lat && (p.mnfOver || p.rbl > 10)).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'beacon', name: p.name, state: 'alert',
+        info: `高漏损 DMA · RBL ${fmt(p.rbl, 1)}% · MNF ${fmt(p.mnf, 1)} m³/h`,
+      })) : []),
+    ]
+    const burstPath = view === 'network' ? burst.data?.pipe?.path : null
+    const burstCenter = pathMidpoint(burstPath)
+    if (burstCenter) landmarks.push({
+      lng: burstCenter[0], lat: burstCenter[1], kind: 'beacon', state: 'alert',
+      name: `${burst.data.pipe.name || '爆管管段'} · 爆管位置`, info: '爆管管段中点',
+    })
+    landmarkRef.current?.update(landmarks)
   }, [ready, map, cjjDmas, nd, burst.data, view, showDma, showPipe, showValve])
 
   useEffect(() => {

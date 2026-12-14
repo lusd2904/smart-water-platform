@@ -1,12 +1,13 @@
 import P5BPanel from '../drainage/P5BPanel'
 // 供水调度（T25）：X49 原水四类调度(指挥/日常/模拟/紧急) + S09 历史需水预测误差与多方案对比 +
 // S10 应急与备用水源 Map3D 联动；全页仅做只读方案模拟与调度指令草稿生成（不写 PLC）
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, DataTable, Pager, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudBar, HudTag, HudAlertList, HudKv } from '../../components/hud'
 import { addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction, circlePolygon, setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
 import {
   SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supLoadColor, SUP_C,
@@ -81,8 +82,12 @@ export default function Dispatch() {
   // ===== 紧急调度(S10/X49) Map3D 备用水源一张图 =====
   const emMap = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = emMap
+  const landmarkRef = useRef(null)
   useEffect(() => {
     if (rawMode !== 'emergency' || !ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-disp-3d', { items: [], lowEnd: emMap.lowEnd })
+    landmarkRef.current = landmarks
     addLineLayer(map, 'em-pipe', { data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c' }, widthStops: [[800, 2.5], [1400, 4]], opacity: 0.9, flow: true })
     addExtrusionLayer(map, 'em-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.88 })
     addPointLayer(map, 'em-src', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
@@ -90,8 +95,8 @@ export default function Dispatch() {
     const off = bindInteraction(map, ml, ['em-src', 'em-plant'], {
       tip: f => `<b>${escapeHtml(f.properties?.name)}</b><br/>${escapeHtml(f.properties?.info || '')}`,
     })
-    return () => { sFlow(); off() }
-  }, [rawMode, ready, map, ml])
+    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [rawMode, ready, map, ml, emMap.lowEnd])
 
   useEffect(() => {
     if (rawMode !== 'emergency' || !ready || !map) return
@@ -114,6 +119,20 @@ export default function Dispatch() {
         c: SUP_C.danger, r: 6,
       })),
     ]))
+    landmarkRef.current?.update([
+      ...(em?.plants || []).filter(p => p.lng && p.lat).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.name, state: 'normal',
+        info: `供水规模 ${fmt(p.capacity, 0)} 万m³/d`,
+      })),
+      ...(em?.sources || []).filter(s => s.lng && s.lat).map(s => ({
+        lng: s.lng, lat: s.lat, kind: s.kind === '应急备用' ? 'waterplant' : 'pump', name: s.name,
+        state: s.switchStatus, info: `${s.kind} · ${s.switchStatus} · 余量 ${fmt(s.remainWanM3, 0)} 万m³`,
+      })),
+      ...(em?.plans || []).filter(p => p.lng && p.lat).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name,
+        info: `应急可用 ${fmt(p.availWanM3, 0)} 万m³ · 切换 ${p.switchMin}min`,
+      })),
+    ])
   }, [rawMode, ready, map, ed, raw.data])
 
   const emFitPts = useMemo(() => (ed?.emergency?.sources || []).map(s => [s.lng, s.lat]), [ed])
