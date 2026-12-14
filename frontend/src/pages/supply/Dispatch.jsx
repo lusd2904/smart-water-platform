@@ -192,11 +192,11 @@ export default function Dispatch() {
   ]
 
   return <div className="sup-ce">
-    <P5BPanel domain="supply" topic="dispatch" title="用水大户 · 经营效益 · 热线" />
     {toast}
     <EightMapsBar active="dispatch" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>原水四类调度(X49)</span>
       <SupSeg value={rawMode} onChange={setRawMode} options={[['command', '调度指挥'], ['daily', '日常调度'], ['simulate', '模拟调度'], ['emergency', '紧急调度']]} />
+      <P5BPanel domain="supply" topic="dispatch" title="用水大户 · 经营效益 · 热线" compact />
     </>} />
 
     <HudKpis>

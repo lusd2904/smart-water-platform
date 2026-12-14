@@ -46,7 +46,7 @@ export default function Reservoir() {
   const curF = cur && fmap[cur.id]
   const gateRows = d && gates.map(g => ({ ...g, f1: gmap[g.id] }))
   const curG = gateRows && (gateRows.find(g => g.id === gid) || gateRows.find(g => g.kind === '节制闸') || gateRows[0])
-  const pick = id => { setSel(id); setPop(false); setP5Archive(previous => ({ id, key: (previous?.key || 0) + 1 })) }
+  const pick = id => { setSel(id); setPop(true) }
   const resRef = useRef([]); resRef.current = res
   const pickRef = useRef(pick); pickRef.current = pick
 
@@ -225,6 +225,6 @@ export default function Reservoir() {
           ['可纳雨', fmt(curF.rainCapAvailMm, 1) + ' mm', curF.rainCapMm < 0 ? SUP_C.danger : SUP_C.aqua],
         ] : []),
       ]}
-      foot={<HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink>} />}
+      foot={<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink><button type="button" className="p5b-button" onClick={() => { setPop(false); setP5Archive(prev => ({ id: cur.id, key: (prev?.key || 0) + 1 })) }}>一库一档（巡查/四全四管）</button></div>} />}
   </SupStage3D>
 }

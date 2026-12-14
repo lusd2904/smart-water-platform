@@ -35,3 +35,4 @@
 @media (max-width: 1500px) { .p5b-backdrop { padding: 60px 24px 40px; } .p5b-dialog { height: min(720px,100%); } .p5b-kpi { padding: 7px; } .p5b-table th, .p5b-table td { padding: 8px 6px; } }
 
 .p5b-map-toggle { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px; margin-top: 4px; background: #102f44; color: #d3ecf7; border-radius: 5px; font-size: 12px; }
+.p5b-compact { padding: 3px 9px; font-size: 11px; margin-left: 6px; white-space: nowrap; flex: none; }

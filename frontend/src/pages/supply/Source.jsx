@@ -252,6 +252,7 @@ function PlantProcessView({ onSwitch }) {
       <span className="sup-mute" style={{ marginLeft: 8 }}>水厂</span>
       <HudDropdown value={cur?.id} icon="factory" menuWidth={260} onChange={setSel} label={plants.length ? undefined : '暂无水厂'}
         items={plants.map(p => ({ k: p.id, t: p.name, r: fmt(p.load, 0) + '%' }))} />
+      <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" compact />
     </>} />
 
     <HudKpis>

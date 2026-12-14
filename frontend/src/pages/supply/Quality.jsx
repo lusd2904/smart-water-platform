@@ -159,11 +159,11 @@ export default function Quality() {
   const rc = k.rate != null ? supRateColor(k.rate) : undefined
 
   return <div className="sup-ce">
-    <P5BPanel domain="supply" topic="quality" title="水质投诉热力 · 低余氯对照" />
     <EightMapsBar active="quality" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>点位</span>
       <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
       <SupSeg value={onlyBad ? 'bad' : 'all'} onChange={v => setOnlyBad(v === 'bad')} options={[['all', '全部'], ['bad', `超标 ${k.over || 0}`]]} />
+      <P5BPanel domain="supply" topic="quality" title="水质投诉热力 · 低余氯对照" compact />
     </>} />
 
     <HudKpis>
