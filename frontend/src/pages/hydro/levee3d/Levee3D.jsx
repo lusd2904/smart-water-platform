@@ -49,9 +49,9 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     if (!engine || engineRef.current === engine) return
     engineRef.current = engine
     const tasks = [
-      { name: '堤防断面与护岸主体', build: () => { const base = buildLevee({ id: levee.id, shellAlpha }); engine.root.add(base); return base } },
-      { name: '河面与天气效果', build: () => { const riverFx = WaterEffects.createWaterSurface({ width: 64, depth: 28, color: 0x2585a5, opacity: 0.72, segX: 56, segZ: 18, waveAmp: 0.1 }); riverFx.mesh.position.set(0, modeledLevel, -23); engine.root.add(riverFx.mesh); riverRef.current = riverFx; weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [100, 90], height: 36, count: engine.lowGpu ? 100 : 340 }); return null } },
-      { name: '险情标记与渗流流线', build: () => { const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM }); hazardLayerRef.current = layer; engine.root.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; engine.root.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); engine.root.add(beacon.group); beaconRef.current = beacon; return null },
+      { name: '堤防断面与护岸主体', build: () => buildLevee({ id: levee.id, shellAlpha }) },
+      { name: '河面与天气效果', build: () => { const stage = new THREE.Group(); const riverFx = WaterEffects.createWaterSurface({ width: 64, depth: 28, color: 0x2585a5, opacity: 0.72, segX: 56, segZ: 18, waveAmp: 0.1 }); riverFx.mesh.position.set(0, modeledLevel, -23); stage.add(riverFx.mesh); riverRef.current = riverFx; weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [100, 90], height: 36, count: engine.lowGpu ? 100 : 340 }); weatherRef.current?.group?.removeFromParent(); if (weatherRef.current?.group) stage.add(weatherRef.current.group); return stage } },
+      { name: '险情标记与渗流流线', build: () => { const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM }); hazardLayerRef.current = layer; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return stage } },
     ]
     loaderReadyRef.current = false
     loaderRef.current = engine.mountProgressive(tasks, { onePerFrame: true, onProgress: setLoadProgress, onDone: () => { loaderReadyRef.current = true; setLoadProgress(1); setSceneReady(true) } })
@@ -65,13 +65,13 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     if (!engine || engine.disposed) return
     if (!sceneReady || !loaderReadyRef.current) return
     const old = hazardLayerRef.current
-    if (old) { engine.root.remove(old); disposeLayer(old) }
+    if (old) { old.removeFromParent(); disposeLayer(old) }
     const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level })
     hazardLayerRef.current = layer; engine.root.add(layer)
     ribbonRef.current?.mesh.position.setY(0)
     layer.userData.setConditions?.({ rainIntensity, riverBackwaterM })
     layer.userData.updateLevel(THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax))
-    return () => { if (hazardLayerRef.current === layer) { engine.root.remove(layer); disposeLayer(layer) } }
+    return () => { if (hazardLayerRef.current === layer) { layer.removeFromParent(); disposeLayer(layer) } }
   }, [sceneReady, levee, visibleHazards, activeHazard, level])
   useEffect(() => { engineRef.current?.setShellOpacity(shellAlpha) }, [shellAlpha, sceneReady])
   useEffect(() => { engineRef.current?.setClipX(clip >= 28 ? null : clip) }, [clip, sceneReady])

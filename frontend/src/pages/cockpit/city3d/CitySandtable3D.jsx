@@ -356,7 +356,7 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       effect.mesh.visible = false; return effect.mesh
     } })),
     ...data.events.filter(validPoint).map((event, index) => ({ name: '关联事件 ' + (index + 1) + '/' + data.events.length, priority: 3, build: () => addEvent(world, event, project(event)) })),
-    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 34, count: engine.lowGpu ? 180 : 560 }) || null; return null } },
+    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 34, count: engine.lowGpu ? 180 : 560 }) || null; world.weather?.group?.removeFromParent(); return world.weather?.group || null } },
   ]
   // Replay particles are added after the initial basin frame.
   world.loader = engine.mountProgressive(tasks, { root: world.base, onePerFrame: true, onProgress: progress => {

@@ -38,11 +38,13 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
     const steps = model.userData.stages.map((stage, index) => ({ ...stage, name: stage.name || '站区设施 ' + (index + 1), build: () => { if (!active || engine.disposed) return null; const group = stage.build(); engine.markActive(); return group } }))
     steps.push({ name: '流光、降雨与预警雷达', build: () => {
       if (!active || engine.disposed) return null
-      rain = WaterEffects.createRainField({ count: engine.lowGpu ? 160 : 360, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; model.add(rain.points)
+      const stage = new THREE.Group()
+      rain = WaterEffects.createRainField({ count: engine.lowGpu ? 160 : 360, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; stage.add(rain.points)
       weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [36, 24], height: 22, count: engine.lowGpu ? 100 : 360 })
+      weather?.group?.removeFromParent(); if (weather?.group) stage.add(weather.group)
       flow = WaterEffects.createFlowPipe([[-7.8, 1.5, 0], [-7, 1.5, 0], [-5.5, 1.5, 0]], { radius: 0.08, speed: 0.7 })
-      radar = WaterEffects.createBeaconRing({ radius: 1, height: 5, color: 0xff9255 }); radar.group.position.set(6.7, 0.1, 3.5); radar.group.visible = false; model.add(flow.mesh, radar.group)
-      fxRef.current = [rain, flow, radar, weather].filter(Boolean); return null
+      radar = WaterEffects.createBeaconRing({ radius: 1, height: 5, color: 0xff9255 }); radar.group.position.set(6.7, 0.1, 3.5); radar.group.visible = false; stage.add(flow.mesh, radar.group)
+      fxRef.current = [rain, flow, radar, weather].filter(Boolean); return stage
     } })
     const loader = loaderRef.current = engine.mountProgressive(steps, { root: model, batchMs: 1, onePerFrame: true, onProgress: info => { if (active) setLoadProgress(typeof info === 'number' ? info : (info?.pct ?? 0)) }, onError: cause => { if (active) setError(cause.message || '站点装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
     engine.setViews(CAMERAS); engine.goView('all', true); model.userData.setShellOpacity(shellOpacity); model.userData.setRoofCut(cut)

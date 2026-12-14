@@ -51,7 +51,7 @@ function buildBankTasks(engine, fx, outfall) {
       fx.spray = WaterEffects.createSprayJet({ count: 120, origin: [-4, 2.6, -4.5], dir: [.72, -.18, 1], spread: .5, speed: 4.2, width: 3.6, color: P.effluentHi }); root.add(fx.spray.points)
       const boom = new PartBuilder(); for (let x = -2; x <= 13; x += 1.2) { boom.cyl(.09, .16, x, .9, -2.4, M.yellow, 12); boom.cyl(.08, .16, x, .9, -1.6, M.graphite, 12) } boom.build(root)
       fx.overflow = WaterEffects.createBeaconRing({ radius: 2.2, height: 13, color: P.fault }); fx.overflow.group.position.set(-4, .05, -4.5); root.add(fx.overflow.group); fx.overflow.group.visible = false
-      fx.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [110, 110], height: 38, count: engine.lowGpu ? 120 : 360 }); return null
+      fx.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [110, 110], height: 38, count: engine.lowGpu ? 120 : 360 }); fx.weather?.group?.removeFromParent(); if (fx.weather?.group) root.add(fx.weather.group); return fx.weather?.group || null
     } },
   ]
 }

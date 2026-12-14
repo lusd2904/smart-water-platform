@@ -50,12 +50,15 @@ export class TwinEngine {
       const item = typeof task === 'function' ? { build: task } : task
       return { ...item, build: async () => {
         if (cancelled || this.disposed) return null
-        const previous = new Set(root.children)
+        const previous = new Set()
+        root.traverse(child => previous.add(child))
         const object = await item.build()
         if (cancelled || this.disposed) return null
         if (object?.isObject3D && !object.parent && object !== root) root.add(object)
-        const additions = root.children.filter(child => !previous.has(child))
-        if (object?.isObject3D && object !== root && !previous.has(object) && !additions.includes(object)) additions.push(object)
+        const added = []
+        root.traverse(child => { if (!previous.has(child)) added.push(child) })
+        const addedSet = new Set(added)
+        const additions = added.filter(child => !addedSet.has(child.parent))
         additions.forEach(child => { this.setRoofCut(this.roofCut, child); this.setShellOpacity(this.shellAlpha, child); this._setClip('x', this._clipValues.x, child) })
         const visibility = additions.map(child => [child, child.visible])
         visibility.forEach(([child]) => { child.visible = false })

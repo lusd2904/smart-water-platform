@@ -144,7 +144,7 @@ export class ReservoirDamWorld {
     if (!this.detailsReady || this.weather || !WaterEffects.createWeatherAtmosphere) return
     try {
       this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 100 : 360 }) || null
-      if (this.weather?.group && !this.weather.group.parent) this.engine.scene.add(this.weather.group)
+      if (this.weather?.group && this.weather.group.parent !== this.root) this.root.add(this.weather.group)
     } catch { this.weather = null }
   }
 

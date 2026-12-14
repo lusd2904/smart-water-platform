@@ -56,7 +56,7 @@ function buildRoadTasks(engine, fx) {
     } },
     { name: '积水水面与气象效果', build: () => {
       fx.water = WaterEffects.createWaterSurface({ width: 38, depth: 15.5, color: P.clarified, opacity: .72, segX: 44, segZ: 24, waveAmp: .065 }); fx.water.mesh.position.set(0, .08, 0); root.add(fx.water.mesh)
-      fx.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [110, 110], height: 38, count: engine.lowGpu ? 120 : 360 })
+      fx.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [110, 110], height: 38, count: engine.lowGpu ? 120 : 360 }); fx.weather?.group?.removeFromParent(); if (fx.weather?.group) root.add(fx.weather.group)
       let lastMessage = 'normal'
       fx.setMessage = state => { if (state === lastMessage) return; lastMessage = state; const [text, color] = state === 'danger' ? ['封闭禁行', '#fb7185'] : state === 'close' || state === 'watch' ? ['注意积水', '#fbbf24'] : ['正常通行', '#34d399']; const t = makeTexture(text, color); fx.message.material.map.dispose(); fx.message.material.map = t; fx.message.material.needsUpdate = true }
       return null
