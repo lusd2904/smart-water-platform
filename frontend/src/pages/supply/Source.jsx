@@ -19,12 +19,14 @@ import {
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+import './source.css'
 
 const WaterPlant3D = React.lazy(() => import('./twin3d/WaterPlant3D'))
 
 const CLS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ']
 const loadCls = v => v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
+const PLANT_STAGE_STYLE = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
 
 export default function Source() {
   const { pathname, search } = useLocation()
@@ -219,6 +221,12 @@ function PlantProcessView({ onSwitch }) {
   const [rtab, setRtab] = useState('gb5749') // gb5749 | src
   const [plantView, setPlantView] = useState('3d')
   const [immersive, setImmersive] = useState(false)
+  useEffect(() => {
+    if (!immersive) return
+    const close = event => { if (event.key === 'Escape') setImmersive(false) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [immersive])
   const cur = plants.find(p => p.id === sel) || plants[0]
   const ser = useApi(() => cur ? supApi.plantSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const proc = useApi(() => cur ? supApi.plantProcess(cur.id) : Promise.resolve(null), [cur?.id])
@@ -264,7 +272,7 @@ function PlantProcessView({ onSwitch }) {
   const lc = k.load != null ? supLoadColor(k.load) : undefined
   const qc = k.qualityRate != null ? supRateColor(k.qualityRate) : undefined
 
-  return <div className="sup-ce">
+  return <div className="sup-ce sup-source-page">
     <EightMapsBar active="plant" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>切换视图</span>
       <SupSeg value="plant" onChange={onSwitch} options={[['raw', '原水一张图(X42)'], ['plant', '制水与GB 5749']]} />
@@ -287,17 +295,18 @@ function PlantProcessView({ onSwitch }) {
         sub={gb.fail ? `超标：${(gb.failedItems || []).join('、')}` : '全项达标 · 含微生物/毒理'} />
     </HudKpis>
 
-    <div className="sup-grid" style={{ gridTemplateColumns: '1.1fr 1.2fr', gridTemplateRows: 'minmax(0,1fr) minmax(0,1.1fr)' }}>
+    <div className="sup-grid sup-source-grid">
       <HudPanel title={cur ? cur.name + ' · 水厂 ' + (plantView === '3d' ? '三维孪生' : '6 阶段工艺过程实时剖面') + '(S02)' : '水厂工艺剖面'} icon="activity"
-        className={'sup-plant-panel' + (immersive ? ' sup-3d-full' : '')} style={{ gridColumn: 'span 2' }}
+        className={'sup-plant-panel' + (plantView === '3d' ? ' is-3d' : '') + (immersive ? ' sup-source-stage' : '')}
+        style={{ gridColumn: 'span 2', ...(immersive ? PLANT_STAGE_STYLE : {}) }}
         ext={<div className="sup-3d-switch" role="group" aria-label="水厂视图">
-          <button type="button" className={plantView === '3d' ? 'on' : ''} aria-pressed={plantView === '3d'} onClick={() => setPlantView('3d')}>🏗️ 三维水厂孪生</button>
+          <button type="button" className={plantView === '3d' ? 'on' : ''} aria-pressed={plantView === '3d'} onClick={() => { setPlantView('3d'); setImmersive(true) }}>🏗️ 三维水厂孪生</button>
           <button type="button" className={plantView === '2d' ? 'on' : ''} aria-pressed={plantView === '2d'} onClick={() => { setPlantView('2d'); setImmersive(false) }}>📊 工艺过程曲线</button>
-          {plantView === '3d' && <button type="button" className="sup-3d-full-toggle" aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '还原' : '全屏沉浸'}</button>}
+          {plantView === '3d' && <button type="button" className={'sup-3d-full-toggle' + (immersive ? ' sup-source-return' : '')} aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '← 返回制水生产' : '全屏沉浸'}</button>}
         </div>}>
         {plantView === '3d' ? <div className="sup-3d-wrap">
           <Suspense fallback={<div className="loading">自来水厂三维孪生加载中…</div>}>
-            <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} />
+            <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} immersive={immersive} />
           </Suspense>
         </div> : !pd ? loading : <>
           <div className="sup-proc">

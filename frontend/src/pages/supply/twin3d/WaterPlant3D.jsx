@@ -7,21 +7,25 @@ const fmt = (value, digits = 2) => value != null && value !== '' && Number.isFin
 const gbPass = item => item?.pass === true
 const ENGINE_OPTIONS = { fov: 40, near: .1, far: 900, background: 0x040b16, clipping: true, shadowRadius: 180 }
 
-export default function WaterPlant3D({ plant, processData, loading, onSelectStage }) {
+export default function WaterPlant3D({ plant, processData, loading, immersive, onSelectStage }) {
   const worldRef = useRef(null), latestRef = useRef(null)
+  const views = useMemo(() => ({ ...VIEWS }), [])
   const [engineReady, setEngineReady] = useState(false), [view, setView] = useState('all')
+  const [loadProgress, setLoadProgress] = useState(0)
   const [roofCut, setRoofCut] = useState(false), [shellAlpha, setShellAlpha] = useState(.84)
   const [clipValue, setClipValue] = useState(null), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
   const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null)
   const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => setHover(hit?.name || null) }), [])
-  latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn }
+  latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn, view }
 
   const handleEngineReady = useCallback(engine => {
     worldRef.current?.dispose()
     setEngineReady(false)
+    setLoadProgress(0)
     const latest = latestRef.current || {}
     worldRef.current = new WaterPlantWorld(engine, {
-      plant: latest.plant, processData: latest.processData,
+      plant: latest.plant, processData: latest.processData, views, activeView: latest.view,
+      onProgress: setLoadProgress,
       onSelect: item => {
         setSelected(item)
         const stage = item?.stageData || latestRef.current?.processData?.stages?.[item?.stage] || null
@@ -36,7 +40,7 @@ export default function WaterPlant3D({ plant, processData, loading, onSelectStag
         setEngineReady(true)
       },
     })
-  }, [])
+  }, [views])
 
   useEffect(() => { worldRef.current?.applyData(processData || {}) }, [processData])
   useEffect(() => { if (worldRef.current) { worldRef.current.plant = plant; worldRef.current.applyData(latestRef.current.processData || {}) } }, [plant])
@@ -48,6 +52,11 @@ export default function WaterPlant3D({ plant, processData, loading, onSelectStag
     else worldRef.current?.stopPatrol()
   }, [patrol, engineReady])
   useEffect(() => { setSelected(null); setPatrol(false); setBackwash(false) }, [plant?.id])
+  useEffect(() => {
+    setView('all'); setPatrol(false); setSelected(null)
+    worldRef.current?.stopPatrol()
+    worldRef.current?.goView('all', true)
+  }, [immersive, plant?.id])
   useEffect(() => () => { worldRef.current?.dispose(); worldRef.current = null }, [])
 
   const selectedStage = selected ? processData?.stages?.[selected.stage] || selected.stageData || null : null
@@ -72,13 +81,14 @@ export default function WaterPlant3D({ plant, processData, loading, onSelectStag
     ]
   }, [selected, selectedStage, statusItem, gb.allPass, processData, plant?.cl])
 
-  return <TwinCanvas key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={VIEWS} activeView={view} onView={key => { worldRef.current?.stopPatrol(); setPatrol(false); setView(key) }}
+  return <TwinCanvas key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={views} activeView={view} onView={key => { worldRef.current?.stopPatrol(); worldRef.current?.setActiveView(key); setPatrol(false); setView(key) }}
     roofCut={roofCut} onRoofCut={setRoofCut} shellAlpha={shellAlpha} onShellAlpha={setShellAlpha}
     clipRange={{ min: .5, max: 7.5, step: .2 }} clipValue={clipValue} onClipChange={v => setClipValue(v >= 7.5 ? null : v)} clipLabel="剖切高度"
     patrol={patrol} onPatrol={setPatrol}
     labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={extraTools} legend={legend} hoverText={hover ? hover + ' · 点击查看工艺实测与合规判定' : null}
-    loading={!engineReady ? '正在装配水厂三维场景…' : loading ? '正在同步工艺数据…' : null}
+    loadProgress={loadProgress} loading={!engineReady ? '正在装配水厂三维场景…' : null}
     onEngineReady={handleEngineReady}>
+    {engineReady && loading && <div className="wp3-data-status" role="status">正在同步工艺数据…</div>}
     {selected && <aside className="wp3-card" data-blockers="" aria-label="工艺段实时信息">
       <header className="wp3-card-head"><div><span className="wp3-eyebrow">WATER TREATMENT · LIVE</span><h3>{selected.name}</h3></div>
         <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => setSelected(null)}>×</button></header>

@@ -1,0 +1,14 @@
+.sup-source-page { overflow: hidden; gap: 10px; }
+/* Keep most of the remaining height for the twin; lists scroll inside their panels. */
+.sup-source-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 2.2fr) minmax(0, 1fr); }
+.sup-source-grid > .hud-panel:not(.sup-plant-panel) { grid-row: 2; }
+.sup-source-page .sup-plant-panel.is-3d > .hud-panel-b { padding: 0; overflow: hidden; }
+.sup-source-page .sup-3d-wrap { height: 100%; border: 0; border-radius: 0; }
+.sup-source-page .sup-3d-wrap > .wp3-canvas { position: absolute; inset: 0; }
+.sup-source-stage > .hud-panel-h { height: 48px; padding: 0 14px; }
+.sup-source-page .sup-source-return { border-color: #38bdf8; background: #123e59; color: #e0f7ff; font-weight: 600; }
+.sup-source-page .sup-3d-switch button:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+@media (max-width: 1440px) {
+  .sup-source-page > .sup-8bar { gap: 4px; padding: 4px 8px; }
+  .sup-source-page > .sup-8bar .sup-8note { display: none; }
+}

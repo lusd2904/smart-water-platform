@@ -21,6 +21,7 @@ const FACILITIES = [
   { type: 'clear_water_tank', name: '清水池', pos: [72, 0, 18], view: 'clear', stage: 3, metric: '清水池液位', unit: '%' },
   { type: 'delivery_pump', name: '送水泵房', pos: [108, 0, 18], view: 'pump', stage: 5, metric: '出厂浊度/pH', unit: 'NTU' },
 ]
+const OVERVIEW_LABELS = new Set(['intake_pump', 'v_filter', 'delivery_pump'])
 const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: opts.roughness ?? .8, metalness: opts.metalness ?? 0, transparent: !!opts.transparent, opacity: opts.opacity ?? 1, depthWrite: !opts.transparent })
 const num = v => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null
 const fmt = (v, d = 2) => num(v) == null ? '--' : num(v).toFixed(d)
@@ -111,27 +112,40 @@ function buildSite(root, plant) {
 function addPipe(root, points, color, radius = .25) { try { const fx = WaterEffects.createFlowPipe(points, { radius, color, arrowColor: P.lineWaterArrow, speed: .8 }); if (fx?.mesh) root.add(fx.mesh); return fx } catch (_) { return { update() {}, dispose() {} } } }
 
 export default class WaterPlantWorld {
-  constructor(host, { plant, processData, onSelect, onHover, onReady } = {}) {
+  constructor(host, { plant, processData, onSelect, onHover, onReady, onProgress, views, activeView = 'all' } = {}) {
     this.plant = plant; this.data = processData || {}; this.onSelect = onSelect; this.onHover = onHover; this.onReady = onReady; this.units = new Map(); this.effects = []; this.disposed = false
+    this.onProgress = onProgress; this.activeView = activeView
     this.ownsEngine = !host?.root
-    this.engine = host?.root ? host : new TwinEngine(host, { fov: 40, near: .1, far: 700, background: P.bg, clipping: true, shadowRadius: 4, onSelect: x => this.select(x), onHover, onReady })
+    this.engine = host?.root ? host : new TwinEngine(host, { fov: 40, near: .1, far: 900, background: P.bg, clipping: true, shadowRadius: 180, onSelect: x => this.select(x), onHover })
     this.root = this.engine.root; this.cleanSite = buildSite(this.root, plant)
-    this.views = VIEWS
+    this.views = views || { ...VIEWS }
     this.engine.setViews(this.views)
     this.engine.setLabelsVisible(true); this.build(); this.applyData(this.data)
+    this.resizeObserver = new ResizeObserver(() => {
+      if (this.disposed) return
+      this.engine.resize()
+      this.fitOverview()
+    })
+    this.resizeObserver.observe(this.engine.host)
   }
-  async build() {
+  build() {
     // The complete plant is visible immediately, while individual chunks load.
     for (const d of FACILITIES) this.mountUnit(d, buildFallback(d.type, d.name))
     this.applyData(this.data)
-    await Promise.all(FACILITIES.map(async d => {
+    this.fitOverview()
+    this.loader = this.engine.mountProgressive(FACILITIES.map(d => ({ name: d.name, build: async () => {
       const g = await loadModel(d.type, d.name)
       if (this.disposed) { release(g); return }
       const previous = this.units.get(d.type)?.group
       previous?.removeFromParent(); release(previous)
       this.mountUnit(d, g)
       this.applyData(this.data)
-    }))
+    } })), {
+      onProgress: progress => { if (!this.disposed) this.onProgress?.(progress.pct) },
+      onDone: () => this.finishBuild(),
+    })
+  }
+  finishBuild() {
     if (this.disposed) return
     this.effects.push(addPipe(this.root, [[-158, 1.2, -20], [-135, 1.2, -20], [-114, 1.2, -20]], P.lineWater, .46))
     for (let i = 0; i < FACILITIES.length - 1; i++) {
@@ -141,7 +155,39 @@ export default class WaterPlantWorld {
     }
     this.effects.push(addPipe(this.root, [[-72, 6, -28], [-72, 6, -39], [36, 6, -39], [36, 6, 9]], P.lineChem, .15))
     this.effects.push(addPipe(this.root, [[-8, 2, 18], [-12, 2, 18], [-12, 2, 34], [12, 2, 34], [12, 2, 18], [8, 2, 18]], P.lineAir, .17))
+    this.fitOverview()
     this.updateLabels(); this.applyData(this.data); this.engine.setRoofCut?.(this.engine.roofCut); this.engine.setShellOpacity?.(this.engine.shellAlpha); this.engine.refreshShadow?.(); this.engine.setTick?.((t, dt) => { this.effects.forEach(e => { try { e?.update?.(dt) } catch (_) {} }); this.units.forEach(u => { try { u.group.userData.animate?.(t, dt, u.state) } catch (_) {} }) }); this.onReady?.(this.engine)
+  }
+  fitOverview() {
+    const { camera, host } = this.engine
+    const width = host.clientWidth, height = host.clientHeight
+    if (!width || !height) return
+    const box = new THREE.Box3().setFromObject(this.root)
+    if (box.isEmpty()) return
+    const center = box.getCenter(new THREE.Vector3())
+    const direction = VIEWS.all.position.clone().sub(VIEWS.all.target).normalize()
+    const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize()
+    const up = new THREE.Vector3().crossVectors(direction, right).normalize()
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    // Reserve space for the toolbar, process direction and legend on both layouts.
+    const usableX = Math.max(.25, 1 - 40 / width)
+    const usableY = Math.max(.25, 1 - 160 / height)
+    const tanX = tanY * width / height
+    let distance = 1
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const corner = new THREE.Vector3(x, y, z).sub(center)
+      const depth = corner.dot(direction)
+      distance = Math.max(distance, depth + Math.abs(corner.dot(right)) / (tanX * usableX), depth + Math.abs(corner.dot(up)) / (tanY * usableY))
+    }
+    distance *= 1.06
+    camera.far = Math.max(900, distance + box.getSize(new THREE.Vector3()).length() * 2)
+    camera.updateProjectionMatrix()
+    const position = center.clone().addScaledVector(direction, distance)
+    this.views.all = { label: VIEW_LABELS.all, pos: position.toArray(), position, target: center }
+    if (this.activeView === 'all' && !this.patrolling) {
+      this.engine.animations.length = 0
+      this.engine.goView('all', true)
+    }
   }
   mountUnit(d, g) {
     g.position.set(...d.pos)
@@ -176,17 +222,29 @@ export default class WaterPlantWorld {
     }
     this.updateLabels(); this.engine.markActive?.()
   }
-  updateLabels() { this.engine.setLabels?.([...this.units.values()].map((u, i) => ({ id: u.type, html: u.label || '<b>' + String(i + 1).padStart(2, '0') + ' · ' + esc(u.name) + '</b><span>' + esc(u.metric) + ' -- ' + u.unit + '</span>', anchor: u.group.userData.labelAnchor?.clone?.().add(u.group.position) || new THREE.Vector3(u.pos[0], 8, u.pos[2]), priority: 12 - i, cls: u.state?.ok === false || u.state?.pumpOk === false ? 'wp3-alarm' : '', onClick: () => this.select(u.type) }))) }
-  goView(k) { this.engine.goView(k) }
+  updateLabels() {
+    const units = [...this.units.values()].filter(u => u.state?.ok === false || (this.activeView === 'all' ? OVERVIEW_LABELS.has(u.type) : u.view === this.activeView))
+    this.engine.setLabels?.(units.map(u => ({
+      id: u.type, html: u.label || '<b>' + String(MODEL_TYPES.indexOf(u.type) + 1).padStart(2, '0') + ' · ' + esc(u.name) + '</b><span>' + esc(u.metric) + ' -- ' + u.unit + '</span>',
+      anchor: u.group.userData.labelAnchor?.clone?.().multiply(u.group.scale).add(u.group.position) || new THREE.Vector3(u.pos[0], 8, u.pos[2]),
+      // Priorities below 10 let the shared label layer hide a label when no free slot exists.
+      priority: u.state?.ok === false ? 9 : 8,
+      cls: u.state?.ok === false || u.state?.pumpOk === false ? 'wp3-alarm' : '', onClick: () => this.select(u.type),
+    })))
+  }
+  setActiveView(k) { this.activeView = k; this.updateLabels() }
+  goView(k, instant = false) { this.setActiveView(k); if (k === 'all') this.fitOverview(); this.engine.goView(k, instant) }
   setRoofCut(v) { this.engine.setRoofCut(!!v) }
   setShellOpacity(v) { this.engine.setShellOpacity(v) }
   setClipY(v) { this.engine.setClipY(v) }
   setLabelsVisible(v) { this.engine.setLabelsVisible(!!v) }
-  startPatrol() { this.engine.startPatrol([{ key: 'pre', position: new THREE.Vector3(-135, 20, 28), target: new THREE.Vector3(-72, 2, -20), title: '原水取水', note: '取水泵房→絮凝沉淀' }, { key: 'filter', position: new THREE.Vector3(5, 16, 32), target: new THREE.Vector3(0, 2, -20), title: '絮凝滤池', note: 'V滤与深度处理' }, { key: 'clear', position: new THREE.Vector3(135, 15, 30), target: new THREE.Vector3(90, 2, -20), title: '清水送水', note: '清水池→送水泵房' }]) }
-  stopPatrol() { this.engine.stopPatrol() }
+  startPatrol() { this.patrolling = true; this.engine.startPatrol([{ key: 'pre', position: new THREE.Vector3(-135, 20, 28), target: new THREE.Vector3(-72, 2, -20), title: '原水取水', note: '取水泵房→絮凝沉淀' }, { key: 'filter', position: new THREE.Vector3(5, 16, 32), target: new THREE.Vector3(0, 2, -20), title: '絮凝滤池', note: 'V滤与深度处理' }, { key: 'clear', position: new THREE.Vector3(135, 15, 30), target: new THREE.Vector3(90, 2, -20), title: '清水送水', note: '清水池→送水泵房' }]) }
+  stopPatrol() { this.patrolling = false; this.engine.stopPatrol() }
   setBackwash(on) { this.backwash = !!on; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: !!on }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.engine.markActive() }
   dispose() {
     if (this.disposed) return; this.disposed = true
+    this.loader?.cancel()
+    this.resizeObserver?.disconnect()
     this.engine.setTick?.(null)
     for (const u of this.units.values()) { u.group?.removeFromParent(); release(u.group) }
     this.effects.forEach(e => e?.dispose?.())
