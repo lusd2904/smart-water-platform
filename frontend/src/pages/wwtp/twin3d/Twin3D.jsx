@@ -127,7 +127,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
     {bld && <div className="t3-patrol" style={{ pointerEvents: 'auto' }}><i className="pulse" />{bld.name} · 分层展开 <b>{bld.floors}</b> 层<button className="t3-btn" style={{ marginLeft: 10 }} onClick={() => W()?.setExplode(null)}>收起</button></div>}
 
-    {hover && !sel && (hover.unitId != null || hover.building) && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.building ? (hover.exploded ? '点击收起楼层' : '点击分层展开') : hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
+    {hover && !camHover && !sel && (hover.unitId != null || hover.building) && <div className="t3-hover">{hover.equip ? `${hover.equip.category} · ` : ''}{hover.name}<small>{hover.building ? (hover.exploded ? '点击收起楼层' : '点击分层展开') : hover.equip ? '点击查看设备详情' : '点击查看单元设备'}</small></div>}
 
     {camHover && opt.cams && <div className="t3-hover">{camHover.name}<small>{camHover.code} · {camHover.online ? (camHover.pending24h ? `待处理 ${camHover.pending24h} · ` : '') + '点击查看监控画面' : '设备离线'}</small></div>}
     {/* T23：监控弹窗挂到宿主层（驾驶舱 HUD 两侧面板之上），不被面板遮挡；无宿主时原地渲染 */}

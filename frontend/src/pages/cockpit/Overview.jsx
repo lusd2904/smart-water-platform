@@ -43,7 +43,8 @@ export default function Overview() {
     return n ? ok / n * 100 : null
   }, [dash, defs])
   const drug = (yd.pac || 0) + (yd.carbon || 0)
-  const loadPct = dash && dash.capacity ? yd.inflow / (dash.capacity * 1e4) * 100 : null
+  // 昨日水量为 m³，设计规模为万 m³/d；统一为日水量后计算负荷率。
+  const loadPct = dash?.capacity > 0 && yd.inflow != null ? yd.inflow / (dash.capacity * 1e4) * 100 : null
 
   // 30 天趋势（剔除当日不完整数据）
   const trendRows = useMemo(() => {
@@ -150,7 +151,9 @@ export default function Overview() {
         { k: '排口', v: sum(net.outfalls), unit: '个', n: 0 },
         { k: '排水户', v: sum(net.households), unit: '户', n: 0 },
         { k: '高风险管段', v: net.highRiskSegments, unit: '段', n: 0, color: 'var(--hud-warn)' },
-        { k: '监测点在线', v: iotM ? `${fmt(iotM.online, 0)} / ${fmt(iotM.devices, 0)} · ${fmt(iotM.rate, 1)}%` : `${fmt(net.monitorOnline, 0)} / ${fmt(net.monitorPoints, 0)}` },
+        { k: '监测点在线', v: iotM?.online === 0 && net.monitorOnline > 0
+          ? `${fmt(net.monitorOnline, 0)} / ${fmt(net.monitorPoints, 0)} · IoT 链路待机`
+          : iotM ? `${fmt(iotM.online, 0)} / ${fmt(iotM.devices, 0)} · ${fmt(iotM.rate, 1)}%` : `${fmt(net.monitorOnline, 0)} / ${fmt(net.monitorPoints, 0)}` },
         { k: '农污站点运行', v: `${fmt(net.rural?.find(r => r.k === 'running')?.n, 0)} / ${fmt(sum(net.rural), 0)}` },
       ]} />}
     </HudPanel>
@@ -189,7 +192,7 @@ export default function Overview() {
         <HudKpi kind="dual" k="接入厂站 / 总设计规模" icon="factory" title={org?.name}
           sv={[{ k: '接入厂站', v: dash?.plantCount, unit: '座', n: 0 }, { k: '设计规模', v: dash?.capacity, unit: '万m³/d', n: 1 }]} />
         <HudKpi kind="gauge" k="昨日处理水量" icon="drop" v={yd.inflow != null ? yd.inflow / 1e4 : null} n={2} unit="万m³"
-          pct={loadPct} sub={loadPct != null ? `负荷率 ${fmt(loadPct, 1)}%` : ''} />
+          pct={loadPct} sub={loadPct != null ? `昨日水量 / 设计规模 · ${fmt(loadPct, 1)}%` : '昨日水量 / 设计规模'} />
         <HudKpi k="吨水电耗" icon="zap" v={yd.kwh_t} n={3} unit="kWh/m³" sub={yd.power != null ? `用电 ${fmt(yd.power / 1e4, 2)} 万kWh` : ''} />
         <HudKpi k="出水达标率" icon="shield" v={comp} n={1} unit="%" glow={glowComp} sub="昨日四项均值，许可达标以提质增效条为准" />
         <HudKpi kind="dual" k="运行预警 / AI 研判" icon="alert" glow={dash?.openAlarms > 0 ? 'warn' : null} onClick={() => toAlarms()} title="去业务系统查看未关闭预警"

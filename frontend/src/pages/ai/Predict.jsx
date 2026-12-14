@@ -71,8 +71,9 @@ export default function Predict() {
           {err[target] ? <div className="hud-empty">{err[target]}</div> : !cur ? <div className="hud-empty">{plant ? '模型计算中…' : '加载中…'}</div> : !cur.forecast?.length ? <div className="hud-empty">暂无预测结果</div> : <ForecastChart r={cur} />}
         </div>
       </HudPanel>
-      <HudPanel ai title="AI 预测结论与优化建议" icon="bot" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'auto', minHeight: 0 }} ext={cur && <><span>{cur.model?.name}</span><button className="hud-btn ghost sm" onClick={()=>setShowCases(true)}>模型版本与案例</button></>}>
+      <HudPanel ai title="AI 预测结论与建议" icon="bot" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'auto', minHeight: 0 }} ext={cur && <button className="hud-btn ghost sm" onClick={()=>setShowCases(true)}>模型版本与案例</button>}>
         {!cur ? <div className="hud-empty">{err[target] || '计算中…'}</div> : <>
+          {cur.model?.name && <div className="ck-note" style={{ marginBottom: 8 }}>预测模型：{cur.model.name}</div>}
           <Verdict title={`AI 预测 · ${plant?.shortName || plant?.name || ''} ${nm}`} conclusion={cur.conclusion} basis={cur.basis}
             confidence={cur.accuracy} confLabel="回测准确率" advice={cur.advice}
             draftNote={cur.advice?.some(a => a.includes('下发') || a.includes('工单')) ? '控制下发与工单均需人工确认，AI 只给出建议' : null}
@@ -105,14 +106,14 @@ function ForecastChart({ r }) {
     const lo = [...pad(nH), ...r.forecast.map(p => p.lo)], band = [...pad(nH), ...r.forecast.map(p => +(p.hi - p.lo).toFixed(3))]
     const fc = [...pad(nH - 1), r.history[nH - 1]?.[1], ...r.forecast.map(p => p.yhat)]
     return {
-      grid: { left: 60, right: 30, top: 36, bottom: 26 }, legend: { ...LEG, top: 0, right: 10, data: ['实际', '预测', '80% 区间'] },
+      grid: { left: 60, right: 30, top: 44, bottom: 26 }, legend: { ...LEG, top: 0, right: 10, data: ['实际', '预测', '80% 区间'] },
       tooltip: { trigger: 'axis' },
       xAxis: { type: 'category', data: x, boundaryGap: false, axisLabel: { interval: 11, formatter: v => v.slice(6) } },
       yAxis: { type: 'value', scale: true, name: r.target.unit },
       series: [
         { name: '实际', type: 'line', showSymbol: false, smooth: true, data: [...r.history.map(p => p[1]), ...pad(fx.length)], lineStyle: { width: 2, color: C.primary },
           itemStyle: { color: C.primary }, areaStyle: { color: areaGrad('56,189,248', 0.25) },
-          markLine: { symbol: 'none', silent: true, data: [{ xAxis: hx[nH - 1], lineStyle: { color: C.aqua, type: 'solid', width: 1 }, label: { formatter: '数据截至', color: C.aqua } },
+          markLine: { symbol: 'none', silent: true, data: [{ xAxis: hx[nH - 1], lineStyle: { color: C.aqua, type: 'solid', width: 1 }, label: { formatter: '数据截至', color: C.aqua, position: 'insideStartBottom', distance: 6 } },
             ...(r.target.limit ? [{ yAxis: r.target.limit, lineStyle: { color: C.danger, type: 'dashed' }, label: { formatter: `限值 ${r.target.limit}`, color: '#fca5a5', position: 'insideEndTop' } },
               { yAxis: +(r.target.limit * 0.8).toFixed(3), lineStyle: { color: C.warn, type: 'dotted' }, label: { formatter: '预警 80%', color: C.warn, position: 'insideEndTop' } }] : [])] } },
         { name: '80% 区间', type: 'line', stack: 'band', data: lo, lineStyle: { opacity: 0 }, showSymbol: false, tooltip: { show: false } },

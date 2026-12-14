@@ -48,7 +48,8 @@ function CategoryChart({ rows }) {
   }} />
 }
 
-const linkTag = s => {
+const linkTag = (s, idle = false) => {
+  if (idle) return <Tag c="gray">待机</Tag>
   const [t, c] = LINK[s] || [s || '--', 'gray']
   return <Tag c={c}>{t}</Tag>
 }
@@ -56,6 +57,7 @@ const linkTag = s => {
 export default function Overview() {
   const ov = useLoad(() => http.get('/iot/overview', { params: { top: 24 } }), [])
   const d = ov.data
+  const iotIdle = d?.iotEnabled === false
   const offline = d?.offlineTop || []
   return <>
     <div className="iot-ov-hd">
@@ -64,10 +66,11 @@ export default function Overview() {
       <Btn sm icon="refresh" onClick={ov.reload}>刷新</Btn>
     </div>
     {!d ? <Loading st={ov} /> : <>
+      {iotIdle && <div className="iot-mode-note" style={{ margin: '0 0 12px', padding: '8px 12px', border: '1px solid rgba(56,189,248,.25)', borderRadius: 6, background: 'rgba(56,189,248,.07)', color: '#58718a', fontSize: 13 }}>{d.iotModeNote || '当前为轻量演示模式（未启用 iot 实时链路），在线率展示待机状态，非设备故障'}</div>}
       <div className="biz-stats">
-        <Stat k="在线率" v={pct(d.onlineRate)} unit="%" color={rateColor(d.onlineRate)} sub={`在线 ${d.online} / ${d.devices}`} icon="cpu" tone="green" />
-        <Stat k="到报率" v={pct(d.arrivalRate)} unit="%" color={rateColor(d.arrivalRate)} sub={`实收 ${d.received} / 应到 ${d.expected}`} icon="chart" tone="blue" />
-        <Stat k="有效率" v={pct(d.validRate)} unit="%" color={rateColor(d.validRate)} sub={`通过 ${d.valid} / 实收 ${d.received}`} icon="checkCircle" tone="aqua" />
+        <Stat k="在线率" v={iotIdle ? '待机' : pct(d.onlineRate)} unit={iotIdle ? '' : '%'} color={iotIdle ? '#64748b' : rateColor(d.onlineRate)} sub={iotIdle ? '实时链路未启用' : `在线 ${d.online} / ${d.devices}`} icon="cpu" tone="green" />
+        <Stat k="到报率" v={iotIdle ? '待机' : pct(d.arrivalRate)} unit={iotIdle ? '' : '%'} color={iotIdle ? '#64748b' : rateColor(d.arrivalRate)} sub={iotIdle ? '实时链路未启用' : `实收 ${d.received} / 应到 ${d.expected}`} icon="chart" tone="blue" />
+        <Stat k="有效率" v={iotIdle ? '待机' : pct(d.validRate)} unit={iotIdle ? '' : '%'} color={iotIdle ? '#64748b' : rateColor(d.validRate)} sub={iotIdle ? '实时链路未启用' : `通过 ${d.valid} / 实收 ${d.received}`} icon="checkCircle" tone="aqua" />
         <Stat k="适配器" v={d.adapters.length} unit="条" sub={`窗口 ${d.window === '24h' ? '24 小时' : '自然日'}`} icon="wave" tone="orange" />
       </div>
       <div className="biz-grid2 iot-fit" style={{ marginBottom: 16 }}>
@@ -76,9 +79,9 @@ export default function Overview() {
             { k: 'name', t: '产品' },
             { k: 'devices', t: '设备', num: true },
             { k: 'online', t: '在线', num: true },
-            { k: 'onlineRate', t: '在线率', num: true, r: r => <span style={{ color: rateColor(r.onlineRate) }}>{pct(r.onlineRate)}%</span> },
-            { k: 'arrivalRate', t: '到报率', num: true, r: r => `${pct(r.arrivalRate)}%` },
-            { k: 'validRate', t: '有效率', num: true, r: r => `${pct(r.validRate)}%` },
+            { k: 'onlineRate', t: '在线率', num: true, r: r => <span style={{ color: iotIdle ? '#64748b' : rateColor(r.onlineRate) }}>{iotIdle ? '待机' : `${pct(r.onlineRate)}%`}</span> },
+            { k: 'arrivalRate', t: '到报率', num: true, r: r => iotIdle ? '待机' : `${pct(r.arrivalRate)}%` },
+            { k: 'validRate', t: '有效率', num: true, r: r => iotIdle ? '待机' : `${pct(r.validRate)}%` },
           ]} />
         </Card>
         <Card title="按板块">
@@ -100,7 +103,7 @@ export default function Overview() {
             { k: 'name', t: '适配器' },
             { k: 'plantName', t: '厂站', r: r => r.plantName || '--' },
             { k: 'protocol', t: '协议' },
-            { k: 'linkStatus', t: '链路', r: r => linkTag(r.linkStatus) },
+            { k: 'linkStatus', t: '链路', r: r => linkTag(r.linkStatus, iotIdle) },
             { k: 'lastHeartbeatAt', t: '最后心跳', r: r => fmtT(r.lastHeartbeatAt, true) },
           ]} />
         </Card>

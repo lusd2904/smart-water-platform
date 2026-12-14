@@ -44,6 +44,7 @@ const JOB_KINDS = ['采集', '清洗', '计算', '同步', '上报', '备份']
 const AGG = { sum: '求和', avg: '平均', max: '最大', min: '最小' }
 
 const stTag = (dict, s) => { const [t, c] = dict[s] || [s || '--', 'gray']; return <Tag c={c}>{t}</Tag> }
+const sourceTag = (s, idle) => idle ? <Tag c="gray">待机 / 未启用</Tag> : stTag(ST.src, s)
 const opts = dict => Object.entries(dict).map(([v, [n]]) => ({ v, n }))
 const rateColor = r => r >= 98 ? GREEN : r >= 95 ? BLUE : r >= 90 ? ORANGE : RED
 const scoreColor = s => s >= 95 ? GREEN : s >= 90 ? BLUE : s >= 85 ? ORANGE : RED
@@ -76,11 +77,12 @@ function Bar({ rate, color }) {
     <i style={{ display: 'block', height: '100%', width: `${Math.max(0, Math.min(100, rate || 0))}%`, background: c }} /></div>
 }
 // 名称 + 进度条 + 百分比
-function RateRow({ name, rate, extra, color }) {
+function RateRow({ name, rate, extra, color, idle = false }) {
+  const rateTextColor = idle ? '#64748b' : (color || rateColor(rate))
   return <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, padding: '2px 0' }}>
     <span style={{ width: 120, flex: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>{name}</span>
-    <Bar rate={rate} color={color} />
-    <span style={{ width: 120, flex: 'none', textAlign: 'right', color: color || rateColor(rate) }}>{fmtN(rate, 2)}%{extra && <span className="biz-muted"> · {extra}</span>}</span>
+    <Bar rate={rate} color={idle ? '#94a3b8' : color} />
+    <span style={{ width: 120, flex: 'none', textAlign: 'right', color: rateTextColor }}>{idle ? '待机' : `${fmtN(rate, 2)}%`}{extra && <span className="biz-muted"> · {extra}</span>}</span>
   </div>
 }
 function Ch({ option, h = 280, onClick }) {
@@ -155,17 +157,19 @@ function Integration() {
   const pick = p => { setPage(1); setQs(p) }
   const toggle = (k, v) => pick({ [k]: qs(k) === v ? '' : v })
   const d = ov.data
+  const iotIdle = d?.iotEnabled === false
   const p5i = useLoad(() => p5('/integration'), [])
   const rate = r => r.expected ? r.received / r.expected * 100 : 0
 
   return <>
     {!d ? <Loading st={ov} /> : <>
+      {iotIdle && <div style={{ margin: '0 0 12px', padding: '8px 12px', border: '1px solid rgba(56,189,248,.25)', borderRadius: 6, background: 'rgba(56,189,248,.07)', color: '#58718a', fontSize: 13 }}>{d.iotModeNote || '当前为轻量演示模式（未启用 iot 实时链路），在线率展示待机状态，非设备故障'}</div>}
       <div className="biz-stats">
         <S k="接入源" v={fmtN(d.kpi.sources, 0)} unit="个" sub={`覆盖厂站 ${d.plants.length} 座`} />
-        <S k="在线" v={fmtN(d.kpi.online, 0)} unit="个" color={GREEN} sub={`延迟 ${d.kpi.delay} · 离线 ${d.kpi.offline}`} onClick={() => toggle('status', 'online')} />
+        <S k="在线" v={iotIdle ? '待机' : fmtN(d.kpi.online, 0)} unit={iotIdle ? '' : '个'} color={iotIdle ? '#64748b' : GREEN} sub={iotIdle ? '实时链路未启用' : `延迟 ${d.kpi.delay} · 离线 ${d.kpi.offline}`} onClick={iotIdle ? undefined : () => toggle('status', 'online')} />
         <S k="接入点位" v={big(d.kpi.points)} unit="个" />
         <S k="今日应到" v={big(d.kpi.expected)} unit="条" />
-        <S k="今日到报率" v={fmtN(d.kpi.rate, 2)} unit="%" color={rateColor(d.kpi.rate)} />
+        <S k="今日到报率" v={iotIdle ? '待机' : fmtN(d.kpi.rate, 2)} unit={iotIdle ? '' : '%'} color={iotIdle ? '#64748b' : rateColor(d.kpi.rate)} />
         <S k="平均时延" v={sec(d.kpi.avgDelay)} />
       </div>
       {d.caliber && <div className="biz-muted" style={{ margin: '-4px 0 12px', fontSize: 12 }}>{d.caliber}</div>}
@@ -198,9 +202,9 @@ function Integration() {
               { k: 'name', t: '接入源', r: r => <span title={`${r.plantName || ''} · ${r.name}`}>{r.name}</span> },
               { k: 'plantName', t: '厂站' }, { k: 'kind', t: '类型' }, { k: 'protocol', t: '协议' },
               { k: 'points', t: '点位', num: true, r: r => fmtN(r.points, 0) },
-              { k: 'rate', t: '到报率', num: true, r: r => <span style={{ color: rateColor(rate(r)) }}>{fmtN(rate(r), 2)}%</span> },
+              { k: 'rate', t: '到报率', num: true, r: r => <span style={{ color: iotIdle ? '#64748b' : rateColor(rate(r)) }}>{iotIdle ? '待机' : `${fmtN(rate(r), 2)}%`}</span> },
               { k: 'delay', t: '时延', num: true, r: r => sec(r.delay) },
-              { k: 'status', t: '状态', r: r => stTag(ST.src, r.status) },
+              { k: 'status', t: '状态', r: r => sourceTag(r.status, iotIdle) },
             ]} />
             <Pager page={page} size={10} total={list.data.total} onChange={setPage} />
           </>}
@@ -214,17 +218,17 @@ function Integration() {
           {d.abnormal.length ? <div style={scroll(360)}>{d.abnormal.map(s => <div key={s.id} className="biz-list-item">
             <div className="biz-li-main"><div className="biz-li-title" onClick={() => setSel(s)}>{s.name}</div>
               <div className="biz-li-sub">{s.kind} · {s.protocol} · 最后到报 {ts(s.lastAt)}</div></div>
-            <div className="biz-li-side">{stTag(ST.src, s.status)}<span>时延 {sec(s.delay)}</span></div>
+            <div className="biz-li-side">{sourceTag(s.status, iotIdle)}<span>{iotIdle ? '链路待机' : `时延 ${sec(s.delay)}`}</span></div>
           </div>)}</div> : <Empty text="全部接入源在线" />}
         </Card>
         <Card title="厂站到报率（低 → 高）">
-          {d.plants.length ? <div style={scroll(420)}>{d.plants.map(p => <RateRow key={p.k} name={p.k} rate={p.rate} extra={`${p.n}源`} />)}</div> : <Empty text="暂无厂站" />}
+          {d.plants.length ? <div style={scroll(420)}>{d.plants.map(p => <RateRow key={p.k} name={p.k} rate={p.rate} extra={`${p.n}源`} idle={iotIdle} />)}</div> : <Empty text="暂无厂站" />}
         </Card>
       </div>}
     </div>
     {sel && <Drawer title={`接入源 · ${sel.name}`} onClose={() => setSel(null)}>
       <Desc items={[['编码', sel.code], ['名称', sel.name], ['厂站', sel.plantName], ['类型', sel.kind], ['协议', sel.protocol], ['点位数', fmtN(sel.points, 0)],
-        ['采集频率', sel.freq], ['状态', stTag(ST.src, sel.status)], ['今日应到', fmtN(sel.expected, 0)], ['今日实到', fmtN(sel.received, 0)],
+        ['采集频率', sel.freq], ['状态', sourceTag(sel.status, iotIdle)], ['今日应到', fmtN(sel.expected, 0)], ['今日实到', fmtN(sel.received, 0)],
         ['到报率', `${fmtN(rate(sel), 2)}%`], ['时延', sec(sel.delay)], ['最后到报', fmtT(sel.lastAt, true), true]]} />
     </Drawer>}
   </>
@@ -640,25 +644,27 @@ function Ops() {
   const list = useLoad(() => get('/ops/jobs', { status, kind, page, size: 10 }), [status, kind, page])
   const pick = p => { setPage(1); setQs(p) }
   const d = ov.data
+  const iotIdle = d?.iotEnabled === false
   const p5o = useLoad(() => p5('/ops'), [])
 
   return <>
     {!d ? <Loading st={ov} /> : <>
+      {iotIdle && <div style={{ margin: '0 0 12px', padding: '8px 12px', border: '1px solid rgba(56,189,248,.25)', borderRadius: 6, background: 'rgba(56,189,248,.07)', color: '#58718a', fontSize: 13 }}>{d.iotModeNote || '当前为轻量演示模式（未启用 iot 实时链路），在线率展示待机状态，非设备故障'}</div>}
       {p5o.data && <Card title="多中心监管上报任务与回执" ext={<span className="biz-muted">成功 {p5o.data.stats.success} · 失败 {p5o.data.stats.failed} · 迟报 {p5o.data.stats.late} · {p5o.data.caliber}</span>}><Table rows={p5o.data.items || []} maxH={260} rowKey={r => r.plantId + '-' + r.center + '-' + r.name + '-' + r.at} empty="当前范围暂无演示上报任务" columns={[{ k: 'center', t: '监管中心' }, { k: 'name', t: '任务' }, { k: 'plantName', t: '厂站' }, { k: 'period', t: '周期' }, { k: 'at', t: '时间', r: r => ts(r.at) }, { k: 'status', t: '结果', r: r => r.status === 'success' ? '成功' : '失败' }, { k: 'delay', t: '迟报', r: r => r.delay ? '是' : '否' }]} /><div className="biz-muted">{p5o.data.note || '演示口径，非考核'} · 不会真实调用外部监管中心。</div></Card>}
       <div className="biz-stats">
-        <S k="物联网设备" v={fmtN(d.kpi.devices, 0)} unit="台" sub={`在线 ${d.kpi.online}`} />
-        <S k="物联网在线率" v={fmtN(d.kpi.onlineRate, 2)} unit="%" color={rateColor(d.kpi.onlineRate)} sub={`在线 ${d.kpi.online} / ${d.kpi.devices}`} />
+        <S k="物联网设备" v={fmtN(d.kpi.devices, 0)} unit="台" sub={iotIdle ? '链路待机' : `在线 ${d.kpi.online}`} />
+        <S k="物联网在线率" v={iotIdle ? '待机' : fmtN(d.kpi.onlineRate, 2)} unit={iotIdle ? '' : '%'} color={iotIdle ? '#64748b' : rateColor(d.kpi.onlineRate)} sub={iotIdle ? '实时链路未启用' : `在线 ${d.kpi.online} / ${d.kpi.devices}`} />
         <S k="今日有效率" v={fmtN(d.kpi.runRate, 2)} unit="%" sub={d.kpi.received != null ? `有效 ${fmtN(d.kpi.valid, 0)} / 实收 ${fmtN(d.kpi.received, 0)}` : `运行 ${d.kpi.running} · 故障 ${d.kpi.fault}`} />
         <S k="采集链路" v={d.kpi.links} unit="条" sub={`延迟 ${d.kpi.linkDelay} · 离线 ${d.kpi.linkOffline}`} />
-        <S k="链路在线率" v={fmtN(d.kpi.linkRate, 2)} unit="%" color={rateColor(d.kpi.linkRate)} />
+        <S k="链路在线率" v={iotIdle ? '待机' : fmtN(d.kpi.linkRate, 2)} unit={iotIdle ? '' : '%'} color={iotIdle ? '#64748b' : rateColor(d.kpi.linkRate)} />
         <S k="24h 任务" v={d.kpi.jobs} unit="次" color={d.kpi.jobFailed ? ORANGE : undefined} sub={`失败 ${d.kpi.jobFailed} · 运行中 ${d.kpi.jobRunning}`}
           onClick={() => pick({ status: status === 'failed' ? '' : 'failed' })} />
       </div>
       {d.caliber && <div className="biz-muted" style={{ margin: '-4px 0 12px', fontSize: 12 }}>{d.caliber}</div>}
       <Card title="物联网设备在线率（按板块）" style={{ marginBottom: 16 }}>
         {d.deviceTypes.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>{d.deviceTypes.map(x => <div key={x.k} style={{ border: '1px solid #e5eaf0', borderRadius: 6, padding: '10px 12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{x.k}</span><b style={{ color: rateColor(x.rate) }}>{fmtN(x.rate, 2)}%</b></div>
-          <Bar rate={x.rate} />
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{x.k}</span><b style={{ color: iotIdle ? '#64748b' : rateColor(x.rate) }}>{iotIdle ? '待机' : `${fmtN(x.rate, 2)}%`}</b></div>
+          <Bar rate={x.rate} color={iotIdle ? '#94a3b8' : undefined} />
           <div className="biz-muted" style={{ fontSize: 12 }}>设备 {x.n} · 在线 {x.online} · 运行 {x.running} · 故障 <span style={{ color: x.fault ? RED : undefined }}>{x.fault}</span></div>
         </div>)}</div> : <Empty text="暂无设备" />}
       </Card>
@@ -669,7 +675,7 @@ function Ops() {
               { name: '链路数', data: d.links.map(x => x.n), itemStyle: { color: BLUE } },
               { name: '在线', data: d.links.map(x => x.v), itemStyle: { color: '#52c41a' } },
             ])} />
-            {d.links.map(x => <RateRow key={x.k} name={x.k} rate={x.rate} extra={`${fmtN(x.v, 0)}/${x.n}`} />)}
+            {d.links.map(x => <RateRow key={x.k} name={x.k} rate={x.rate} extra={`${fmtN(x.v, 0)}/${x.n}`} idle={iotIdle} />)}
           </> : <Empty text="暂无采集链路" />}
         </Card>
         <Card title="物联网设备状态">{d.deviceStatus.length ? <Ch h={320} option={pie(d.deviceStatus.map(x => ({ name: DEV_STATUS[x.k] || x.k, value: x.n, itemStyle: { color: DEV_COLOR[x.k] } })), ' 台')} /> : <Empty text="暂无设备" />}</Card>
@@ -700,7 +706,7 @@ function Ops() {
       </div>
       {d && <div style={col}>
         <Card title="厂站物联网在线率（低 → 高）">
-          {d.devicePlants.length ? <div style={scroll(360)}>{d.devicePlants.map(p => <RateRow key={p.k} name={p.k} rate={p.rate} extra={`${p.n}台`} />)}</div> : <Empty text="暂无厂站" />}
+          {d.devicePlants.length ? <div style={scroll(360)}>{d.devicePlants.map(p => <RateRow key={p.k} name={p.k} rate={p.rate} extra={`${p.n}台`} idle={iotIdle} />)}</div> : <Empty text="暂无厂站" />}
         </Card>
         <Card flush title="数据备份" ext={d.kpi.backupVisible && <span className="biz-muted">近 30 次成功率 {fmtN(d.kpi.backupRate, 1)}% · {fmtN(d.kpi.backupGb, 1)} GB</span>}>
           {!d.kpi.backupVisible ? <Empty text="数据备份为平台级运维信息，仅集团视角可见" />

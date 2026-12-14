@@ -233,16 +233,24 @@ export default function Network() {
     const z = map.getZoom(), tol = 8 * 360 / (512 * Math.pow(2, z)), k = Math.cos(ll.lat * Math.PI / 180), box = tol * 1.5
     pickCtl.current?.abort(); const c = new AbortController(); pickCtl.current = c
     try {
-      const d = await dapi.geo({ w: ll.lng - box / k, s: ll.lat - box, e: ll.lng + box / k, n: ll.lat + box, minDiameter: minDiaOf(z) }, c.signal)
+      const kinds = ['HL', ...Object.keys(showRef.current).filter(kind => showRef.current[kind])]
+      const res = await dapi.pick({ lng: ll.lng, lat: ll.lat, tol: box, minDiameter: minDiaOf(z), kinds: kinds.join(',') }, c.signal)
       if (pickCtl.current !== c) return
-      let best = null, bd = box
-      for (const [id, kind, , , p] of d.lines || []) {
-        if (!(kind === 'HL' || showRef.current[kind]) || !p || p.length < 4) continue
-        const dd = distToSeg(ll.lng, ll.lat, p[0], p[1], p[2], p[3], k)
-        if (dd < bd) { bd = dd; best = id }
-      }
-      if (best != null) pick(best, [ll.lng, ll.lat])
-    } catch (e) { /* 忽略 */ }
+      if (res?.segment?.id) pick(res.segment.id, [ll.lng, ll.lat])
+    } catch (e) {
+      if (e?.name === 'AbortError' || e?.code === 'ERR_CANCELED' || c.signal.aborted || pickCtl.current !== c) return
+      try {
+        const d = await dapi.geo({ w: ll.lng - box / k, s: ll.lat - box, e: ll.lng + box / k, n: ll.lat + box, minDiameter: minDiaOf(z) }, c.signal)
+        if (pickCtl.current !== c) return
+        let best = null, bd = box
+        for (const [id, kind, , , p] of d.lines || []) {
+          if (!(kind === 'HL' || showRef.current[kind]) || !p || p.length < 4) continue
+          const dd = distToSeg(ll.lng, ll.lat, p[0], p[1], p[2], p[3], k)
+          if (dd < bd) { bd = dd; best = id }
+        }
+        if (best != null) pick(best, [ll.lng, ll.lat])
+      } catch (fallbackError) { /* 兼容路径失败时忽略 */ }
+    }
   }, [map, pick])
   act.current = { pickAt, pickZone }
 

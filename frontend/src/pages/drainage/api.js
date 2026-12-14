@@ -41,6 +41,7 @@ export const dapi = {
   ruralVendors: () => http.get('/drainage/rural/vendors'),
   floodLaunchUpdate: (batch, status) => http.patch(`/drainage/flood/launches/${batch}`, { status }),
   geo: (params, signal) => http.get('/network/geo', { params, signal }),
+  pick: (params, signal) => http.get('/netgeo/pick', { params, signal }),
   manholesView: (params, signal) => http.get('/drainage/manholes/view', { params, signal }),
   // T25 第 2b 批扩展接口
   twinSituation: () => http.get('/drainage/twin/situation'),

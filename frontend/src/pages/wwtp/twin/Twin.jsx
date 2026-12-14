@@ -243,8 +243,6 @@ export default function Twin() {
       { k: 'l-water', t: '水线', dot: '#38bdf8' }, { k: 'l-sludge', t: '污泥线', dot: '#f59e0b' }, { k: 'l-odor', t: '臭气线', dot: '#2dd4bf' },
       { k: 'tip', t: '点击单元查看设备' },
     ]),
-    { k: 'sep-panels', sep: true },
-    { k: 'panels', t: hide ? '展开面板' : '收起面板', icon: 'panelToggle', on: hide, onClick: () => setHide(v => !v) },
   ]
 
   const bg = <div className={'tw-bg' + (hide ? ' full' : '') + (legend ? '' : ' nolegend')}>

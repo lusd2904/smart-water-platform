@@ -79,9 +79,10 @@ export default function Business() {
 
   const pieOpt = useMemo(() => g && {
     tooltip: { trigger: 'item', formatter: '{b}: {c} 万元 ({d}%)' },
-    legend: { orient: 'vertical', right: 4, top: 'middle', textStyle: { color: '#9cc9f0', fontSize: 12 }, itemWidth: 10, itemHeight: 8, itemGap: 12,
+    legend: { orient: 'horizontal', left: 'center', bottom: 0, width: '100%', textStyle: { color: '#9cc9f0', fontSize: 11 }, itemWidth: 8, itemHeight: 8, itemGap: 8,
       formatter: n => { const it = COST_ITEMS.find(i => i.n === n); return `${n}  ${fmt(w(g[it.k]), 1)}万  ${fmt(g[it.k] / g.total * 100, 1)}%` } },
-    series: [{ type: 'pie', radius: ['48%', '72%'], center: ['28%', '50%'], label: { show: false },
+    // 圆环缩小并上移，为底部换行图例留出独立空间。
+    series: [{ type: 'pie', radius: ['21%', '30%'], center: ['50%', '30%'], label: { show: false },
       itemStyle: { borderColor: '#021028', borderWidth: 2 },
       data: COST_ITEMS.map(it => ({ name: it.n, value: +w(g[it.k]).toFixed(1), itemStyle: { color: it.c } })) }],
   }, [g])
@@ -182,7 +183,7 @@ export default function Business() {
         <Load st={costSt} data={mc && monthOpt}><HudChart option={monthOpt} /></Load>
       </HudPanel>
     </div>
-    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: '400px 500px minmax(0,1fr)' }}>
+    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(280px,.9fr) minmax(360px,1.1fr) minmax(0,1.8fr)' }}>
       <HudPanel title="成本构成" icon="chart" bodyStyle={chartBody}>{err ? errBox : pieOpt ? <HudChart option={pieOpt} /> : skel}</HudPanel>
       <HudPanel title="预算执行" icon="target" ext={<span>预算单价见 common.js</span>} bodyStyle={{ ...chartBody, gap: 8 }}>
         {err ? errBox : !budgetOpt ? skel : <>

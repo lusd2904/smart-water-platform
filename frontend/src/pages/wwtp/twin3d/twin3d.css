@@ -17,11 +17,14 @@
 .t3-btn.on{color:#fff;background:linear-gradient(180deg,rgba(56,189,248,.7),rgba(0,80,180,.55));border-color:#7dd3fc;box-shadow:0 0 8px rgba(0,200,255,.45)}
 .t3-btn:disabled{opacity:.45;cursor:default}
 
-.t3-patrol{position:absolute;left:50%;transform:translateX(-50%);top:56px;z-index:5;background:rgba(3,30,70,.9);border:1px solid #7dd3fc;color:#dff4ff;
-  padding:5px 14px;font-size:13px;white-space:nowrap;box-shadow:0 0 16px rgba(0,200,255,.35)}
-.t3-patrol .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7dd3fc;margin-right:8px;box-shadow:0 0 8px #7dd3fc;animation:t3blink 1s infinite}
-.t3-hover{position:absolute;left:12px;bottom:44px;z-index:5;background:rgba(3,22,52,.88);border:1px solid rgba(125,211,252,.55);padding:4px 10px;color:#fff;font-size:13px;pointer-events:none}
-.t3-hover small{color:#8fb3d9;margin-left:8px}
+.t3-patrol{position:absolute;left:50%;transform:translateX(-50%);top:56px;z-index:5;background:var(--hud-glass,rgba(3,30,70,.92));border:1px solid var(--hud-border-hi,rgba(56,189,248,.55));color:var(--hud-t1,#dff4ff);
+  padding:5px 14px;font-size:13px;white-space:nowrap;box-shadow:0 0 16px rgba(56,189,248,.22)}
+.t3-patrol .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--hud-primary,#7dd3fc);margin-right:8px;box-shadow:0 0 8px var(--hud-primary,#7dd3fc);animation:t3blink 1s infinite}
+.tw-bg .t3-stage .t3-patrol.p5a-patrol{max-width:calc(100% - 864px);box-sizing:border-box;white-space:normal}
+.tw-bg.full .t3-stage .t3-patrol.p5a-patrol{max-width:calc(100% - 24px)}
+.t3-hover,.tw-bg .t3-stage .t3-hover{position:absolute;left:50%;transform:translateX(-50%);bottom:56px;z-index:5;max-width:calc(100% - 864px);box-sizing:border-box;border-radius:6px;background:var(--hud-glass,rgba(3,22,52,.92));border:1px solid var(--hud-border-hi,rgba(56,189,248,.55));padding:4px 10px;color:var(--hud-t1,#fff);font-size:13px;pointer-events:none;text-align:center}
+.tw-bg.full .t3-stage .t3-hover{max-width:calc(100% - 24px)}
+.t3-hover small{color:var(--hud-t3,#8fb3d9);margin-left:8px}
 
 /* 图例（居中悬浮科技胶囊） */
 .t3-legend{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:10px;align-items:center;padding:5px 16px;font-size:12px;color:#cfe8ff;
