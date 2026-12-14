@@ -362,9 +362,8 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
     </HudPanel>
   </>
 
-  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
-    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} sensors={null} crossConnects={null} colorMode={netMode} viewport={viewport} /></Suspense>
-    <button type="button" className="hud-btn" style={{ position: 'fixed', top: 76, left: 24, zIndex: 40, pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('map') }}>🗺️ 返回地理管网</button>
+  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', minHeight: 0, minWidth: 0, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} colorMode={netMode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
   </div>
 
   return <HudStage bg={mapView}>

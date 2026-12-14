@@ -2,77 +2,112 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
-import { createUndergroundNetScene } from './UndergroundNetScene'
+import { createUndergroundNetScene, createUndergroundNetViews } from './UndergroundNetScene'
 import './net3d.css'
 
-const VIEWS = {
-  all: { label: '地下透视全景', position: [145, 115, 145], target: [0, -2, 0] },
-  top: { label: '正射俯瞰', position: [0, 225, 0], target: [0, -2, 0] },
-  section: { label: '低角度剖面', position: [165, 42, 18], target: [0, -3, 0] },
-}
+const EMPTY_ROWS = Object.freeze([])
 
-export default function UndergroundNet3D({ lines = [], manholes = [], sensors = [], crossConnects = [], trace, colorMode = 'kind', onPickPipe, onPickManhole }) {
+export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_ROWS, sensors = EMPTY_ROWS, crossConnects = EMPTY_ROWS, trace, colorMode = 'kind', onPickPipe, onPickManhole, onBack }) {
   const [shellAlpha, setShellAlpha] = useState(0.35)
   const [clipY, setClipY] = useState(-0.2)
   const [view, setView] = useState('all')
+  const [views, setViews] = useState(() => createUndergroundNetViews())
   const [picked, setPicked] = useState(null)
+  const [empty, setEmpty] = useState(false)
   const [loadProgress, setLoadProgress] = useState(0)
-  const engineRef = useRef(null), sceneRef = useRef(null), stormRef = useRef(null), settingsRef = useRef(null)
+  const [engine, setEngine] = useState(null)
+  const footerRef = useRef(null), engineRef = useRef(null), sceneRef = useRef(null), stormRef = useRef(null), settingsRef = useRef(null)
   const stormSim = useStormSim()
   stormRef.current = stormSim
   settingsRef.current = { shellAlpha, clipY, view }
-  const buildScene = useCallback(engine => {
-    sceneRef.current?.dispose?.()
-    sceneRef.current = createUndergroundNetScene(engine, {
-      lines, manholes, sensors, crossConnects, trace, colorMode, shellAlpha, stormRef, onLoadProgress: setLoadProgress,
+
+  const refit = useCallback(() => {
+    const current = engineRef.current
+    if (!current || current.disposed) return
+    current.resize()
+    const rect = current.host.getBoundingClientRect()
+    const toolbar = current.host.parentElement.querySelector('.tw3-bar')?.getBoundingClientRect()
+    const footer = footerRef.current?.getBoundingClientRect()
+    current.host.parentElement.style.setProperty('--net3d-footer-height', (footer?.height || 0) + 'px')
+    const nextViews = createUndergroundNetViews(current.camera, sceneRef.current?.bounds, {
+      top: Math.min(.3, Math.max(0, (toolbar?.bottom ?? rect.top) - rect.top + 12) / Math.max(1, rect.height)),
+      bottom: Math.min(.4, Math.max(0, rect.bottom - (footer?.top ?? rect.bottom) + 12) / Math.max(1, rect.height)),
+      left: .025, right: .025,
+    })
+    current.camera.far = Math.max(600, ...Object.values(nextViews).map(item => Math.hypot(...item.position.map((value, i) => value - item.target[i])) * 3))
+    current.camera.updateProjectionMatrix()
+    current.setViews(nextViews)
+    current.animations.length = 0
+    current.goView(settingsRef.current.view, true)
+    setViews(nextViews)
+  }, [])
+  const onEngineReady = useCallback(instance => { engineRef.current = instance; setEngine(instance) }, [])
+  useEffect(() => {
+    if (!engine) return
+    const scene = createUndergroundNetScene(engine, {
+      lines, manholes, sensors, crossConnects, trace, colorMode, shellAlpha: settingsRef.current.shellAlpha, stormRef, onLoadProgress: setLoadProgress,
       onPickPipe: pipe => { setPicked({ type: 'pipe', value: pipe }); onPickPipe?.(pipe) },
       onPickManhole: manhole => { setPicked({ type: 'manhole', value: manhole }); onPickManhole?.(manhole) },
     })
-    engine.setViews(VIEWS)
-    engine.goView(settingsRef.current.view, true)
-    engine.setClipY(settingsRef.current.clipY)
+    sceneRef.current = scene
+    setPicked(null)
+    setEmpty(!!scene.empty)
+    scene.updateClip?.(settingsRef.current.clipY)
+    scene.setShellAlpha?.(settingsRef.current.shellAlpha)
     engine.setShellOpacity(settingsRef.current.shellAlpha)
-  }, [lines, manholes, sensors, crossConnects, trace, colorMode, onPickPipe, onPickManhole])
-  const onEngineReady = useCallback(engine => { engineRef.current = engine; buildScene(engine) }, [buildScene])
-  useEffect(() => { if (engineRef.current) buildScene(engineRef.current) }, [buildScene])
-  useEffect(() => () => { sceneRef.current?.dispose?.(); sceneRef.current = null; engineRef.current = null }, [])
-  useEffect(() => { engineRef.current?.goView(view) }, [view])
-  useEffect(() => { sceneRef.current?.setShellAlpha?.(shellAlpha); engineRef.current?.setShellOpacity?.(shellAlpha) }, [shellAlpha])
-  useEffect(() => { engineRef.current?.setClipY?.(clipY) }, [clipY])
+    refit()
+    return () => { scene.dispose(); sceneRef.current = null }
+  }, [engine, lines, manholes, sensors, crossConnects, trace, colorMode, onPickPipe, onPickManhole, refit])
+  useEffect(() => {
+    if (!engine) return
+    const observer = new ResizeObserver(refit)
+    observer.observe(engine.host)
+    if (footerRef.current) observer.observe(footerRef.current)
+    const toolbar = engine.host.parentElement.querySelector('.tw3-bar')
+    if (toolbar) observer.observe(toolbar)
+    return () => observer.disconnect()
+  }, [engine, refit])
+  useEffect(() => () => { engineRef.current = null }, [])
+  useEffect(() => { sceneRef.current?.setShellAlpha?.(shellAlpha) }, [shellAlpha])
+  useEffect(() => { sceneRef.current?.updateClip?.(clipY) }, [clipY])
 
   const pickedData = picked?.value, pipe = picked?.type === 'pipe'
-  return <section className="underground-net3d">
+  const legend = colorMode === 'risk'
+    ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险']]
+    : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#a9b5be', '检查井']]
+  return <section className="underground-net3d" aria-label="地下管网三维舞台">
     <TwinCanvas
       engineOpts={{ fov: 42, near: 0.2, far: 600, background: 0x07111c, clipping: true }}
       onEngineReady={onEngineReady}
-      views={VIEWS}
+      views={views}
       activeView={view}
       onView={setView}
       shellAlpha={shellAlpha}
       onShellAlpha={setShellAlpha}
       clipRange={{ min: -8, max: 0.5, step: 0.2 }}
+      clipLabel="开挖深度"
       clipValue={clipY}
       onClipChange={setClipY}
-      onCanvasMiss={() => setPicked(null)}
+      extraTools={onBack && <button type="button" className="tw3-btn" onClick={onBack}>🗺️ 返回地理管网</button>}
       loadProgress={loadProgress / 100}
       className="underground-net3d__canvas"
     >
-      <nav className="underground-net3d__views" aria-label="三维视角">
-        {Object.entries(VIEWS).map(([key, item]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => { setView(key); engineRef.current?.goView(key) }}>{item.label}</button>)}
-      </nav>
-      <label className="underground-net3d__slider underground-net3d__shell">地表透明度 <input type="range" min="0" max="1" step="0.05" value={shellAlpha} onChange={e => setShellAlpha(Number(e.target.value))} /><span>{Math.round(shellAlpha * 100)}%</span></label>
-      <label className="underground-net3d__slider underground-net3d__clip">开挖深度 <input type="range" min="-8" max="0.5" step="0.2" value={clipY} onChange={e => setClipY(Number(e.target.value))} /><span>{clipY.toFixed(1)} m</span></label>
-      <div className="underground-net3d__storm"><StormSimBar scope="network" /></div>
-      {loadProgress < 100 && <div className="underground-net3d__progress" role="status">管网场景加载 {loadProgress}%<span><i style={{ width: loadProgress + '%' }} /></span></div>}
-      {pickedData && <aside className="underground-net3d__card">
+      <div ref={footerRef} className="underground-net3d__footer">
+        <div className="underground-net3d__status" data-blockers="">
+          <div className="underground-net3d__legend" aria-label="管网图例">{legend.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}</div>
+          {loadProgress < 100 && <div className="underground-net3d__progress" role="status">管网场景加载 {loadProgress}%<span><i style={{ width: loadProgress + '%' }} /></span></div>}
+          {lines?.length > 380 && <span className="underground-net3d__budget">已按管径与风险优先显示 380 段</span>}
+        </div>
+        <div className="underground-net3d__storm" data-blockers=""><StormSimBar scope="network" compact /></div>
+      </div>
+      {pickedData && <aside className="underground-net3d__card" data-blockers="">
         <button type="button" className="close" aria-label="关闭参数卡" onClick={() => setPicked(null)}>×</button>
         <strong>{pipe ? '管段参数' : '检查井参数'}</strong>
         <dl>
           {pipe ? <><dt>编号</dt><dd>{pickedData.id ?? '--'}</dd><dt>类型</dt><dd>{pickedData.kind ?? '--'}</dd><dt>管径</dt><dd>DN {pickedData.diameter ?? pickedData.d ?? '--'} mm</dd><dt>风险</dt><dd>{pickedData.risk ?? '--'}</dd><dt>埋深</dt><dd>{pickedData.depth ?? '--'} m</dd></> : <><dt>编号</dt><dd>{pickedData.code ?? pickedData.id ?? '--'}</dd><dt>类型</dt><dd>{pickedData.kind ?? '--'}</dd><dt>状态</dt><dd>{pickedData.status ?? '--'}</dd><dt>井深</dt><dd>{pickedData.depth ?? '--'} m</dd></>}
         </dl>
       </aside>}
-      {!lines.length && <div className="underground-net3d__empty">暂无管网数据，请调整视窗或筛选范围</div>}
-      {lines.length > 380 && <span className="underground-net3d__budget">已按管径与风险优先显示 380 段</span>}
+      {empty && <div className="underground-net3d__empty" role="status">暂无管网数据，请调整视窗或筛选范围</div>}
     </TwinCanvas>
   </section>
 }
