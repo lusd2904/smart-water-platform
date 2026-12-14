@@ -1,10 +1,11 @@
 // 厂站网调度（T25 2a）：真实地理 Map3D，左栏约束，右栏草稿与指令，底栏水量平衡。
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudSeg } from '../../components/hud'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { NET_COLOR } from './common'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { useDispatchData } from './dispatch/useDispatchData'
 import { useDispatchMap } from './dispatch/useDispatchMap'
 import PumpLabels from './dispatch/PumpLabels'
@@ -25,6 +26,7 @@ export default function Dispatch() {
   const data = useDispatchData()
   const { net, topo, view } = data
   const m = useMap3D({ zoom: 11, onViewport: net.load })
+  const landmarkRef = useRef(null)
   const [show, setShow] = useState(SHOW0)
   const [rainMode, setRainMode] = useState('f6')
   const [sel, setSel] = useState(null)
@@ -35,6 +37,18 @@ export default function Dispatch() {
     if (!off && fly && next.lng != null && next.lat != null) m.flyTo([next.lng, next.lat], 13)
   }
   useDispatchMap(m, { view, lines: net.geo?.lines, show, rainMode, sel, chain, onSelect })
+  useEffect(() => {
+    if (!m.ready || !m.map || !m.ml) return
+    applyCity3DStyle(m.map, { rivers: true, buildings: true, sky: true, light: true })
+    landmarkRef.current = addThreeLandmarkLayer(m.map, m.ml, 'drainage-dispatch-landmarks', { items: [], lowEnd: m.lowEnd })
+    return () => { landmarkRef.current?.remove(); landmarkRef.current = null }
+  }, [m.ready, m.map, m.ml])
+  useEffect(() => {
+    if (!landmarkRef.current) return
+    const plants = (view.plants || []).filter(p => p.lng != null && p.lat != null).map(p => ({ ...p, kind: 'wwtp', state: p.status || 'normal', name: p.short || p.name }))
+    const pumps = [...(view.pumps || []), ...(view.storages || [])].filter(p => p.lng != null && p.lat != null).map(p => ({ ...p, kind: 'pump', state: p.status || 'normal' }))
+    landmarkRef.current.update([...plants, ...pumps])
+  }, [view.plants, view.pumps, view.storages])
 
   const info = net.info
   const rainN = (view.rainPoints || []).filter(p => (rainMode === 'p1' ? p.w1 : p.w6) != null).length

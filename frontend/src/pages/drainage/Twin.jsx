@@ -1,7 +1,7 @@
 import P5BPanel from './P5BPanel'
 // 排水孪生总览（T23 A 范式 + T25 第 2b 批）：
 // 三维管网运行态势（充满度/流向/溢流点/三维泵站柱体）+ 排水户态势卡（H01 许可到期、H02 在线超排、H03+X37 三类并存偷排规则）
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudBar, HudRankBar, HudAlertList, HudChart, HudTag, HudSeg, HudDeepLink, Icon } from '../../components/hud'
@@ -11,6 +11,7 @@ import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, PERMIT_COLOR, RULE_LABEL, RULE_TAG_C, CaliberNote, permitTag, grad, tsLabel } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
 import './drainage.css'
 import './drainage-hud.css'
@@ -19,8 +20,24 @@ const OVER_SIZE = 6
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const fullColor = f => f >= 0.8 ? '#ff4d4f' : f >= 0.6 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
 const pump3dColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
+const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
+
+function TwinMapView({ onState, onViewport }) {
+  const m = useMap3D({ zoom: 10.2, onViewport })
+  useEffect(() => { onState(m) }, [m.map, m.ml, m.ready, m.lowEnd, m.mode, onState])
+  return <Map3D m={m} />
+}
 
 export default function Twin() {
+  const [stageMode, setStageMode] = useState('map')
+  const [mapState, setMapState] = useState(null)
+  const [viewport, setViewport] = useState(null)
+  const onState = useCallback(next => setMapState(next), [])
+  const m = stageMode === 'map' ? (mapState || { lowEnd: false, fitPoints() {}, flyTo() {} }) : { lowEnd: false, fitPoints() {}, flyTo() {} }
+  return <TwinContent stageMode={stageMode} setStageMode={setStageMode} clearMapState={() => setMapState(null)} m={m} viewport={viewport} mapView={stageMode === 'map' ? <TwinMapView onState={onState} onViewport={setViewport} /> : null} />
+}
+
+function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapView }) {
   const go = useNavigate()
   const ov = useApi(() => dapi.overview(), [])
   const sit = useApi(() => dapi.twinSituation(), [])
@@ -58,16 +75,19 @@ export default function Twin() {
   }, [])
   useEffect(() => () => { geoCtl.current?.abort(); hhCtl.current?.abort() }, [])
 
-  const m = useMap3D({ zoom: 10.2, onViewport: loadGeo })
   const { map, ml, ready } = m
+  useEffect(() => { if (viewport) loadGeo(viewport) }, [viewport, loadGeo])
   const zonesRef = useRef([]); zonesRef.current = zones.data || []
   const sitRef = useRef(null); sitRef.current = sit.data
   const hhSitRef = useRef(null); hhSitRef.current = hhSit.data
   const lowRef = useRef(false); lowRef.current = m.lowEnd
+  const landmarkRef = useRef(null)
 
   // Map3D 图层只建一次（空 GeoJSON），通过 setData 更新
   useEffect(() => {
     if (!ready || !map || !ml) return
+    applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'drainage-twin-landmarks', { items: [], lowEnd: m.lowEnd })
     const line = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true })
     addPointLayer(map, 'zones', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], opacity: 0.25, strokeColor: ['get', 'color'], strokeWidth: 1.5 })
     addExtrusionLayer(map, 'pumps-3d', { data: EMPTY_FC, heightProp: 'h', scale: 12, color: ['get', 'c'], opacity: 0.88 })
@@ -115,8 +135,15 @@ export default function Twin() {
         onClick: f => { setZone(null); setHhPop(f.properties) },
       }),
     ]
-    return () => { stopFlow(); offs.forEach(x => x()) }
+    return () => { stopFlow(); offs.forEach(x => x()); landmarkRef.current?.remove(); landmarkRef.current = null }
   }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !landmarkRef.current) return
+    const pumps = (sit.data?.pumps3d || []).filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pump3dColor(p) }))
+    const hotspots = (hhSit.data?.illegalHotspots?.items || []).filter(x => x.lng && x.lat).map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.name || '偷排热点' }))
+    landmarkRef.current.update([...pumps, ...hotspots])
+  }, [ready, map, sit.data, hhSit.data])
 
   // 管网底图更新
   useEffect(() => {
@@ -335,7 +362,8 @@ export default function Twin() {
     </HudPanel>
   </>
 
-  return <HudStage bg={<Map3D m={m} />}>
+  return <HudStage bg={stageMode === 'map' ? mapView : <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} sensors={null} crossConnects={null} colorMode={netMode} viewport={viewport} /></Suspense>}>
+    <button className="hud-btn" style={{ position: 'absolute', zIndex: 8, left: 430, top: 16 }} onClick={() => { clearMapState(); setStageMode(stageMode === 'map' ? '3d' : 'map') }}>{stageMode === 'map' ? '🕳️ 地下管网 3D 透视' : '🗺️ 地理管网'}</button>
     <P5BPanel domain="drainage" topic="household" title="排水户态势 · 清掏 / 核定 / 信用" />
     <HudCols left={left} right={right} />
     <div className="drh-mid">

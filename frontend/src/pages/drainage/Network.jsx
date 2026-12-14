@@ -1,6 +1,6 @@
 import P5BPanel from './P5BPanel'
 // 管网一张图（T23 A 范式 + T24 Map3D + T25 第 2b 批 N01-N08、X35、X38、X39）
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
@@ -8,6 +8,7 @@ import { api, dapi } from './api'
 import { MiniPager, aiProps, NET_COLOR, KIND_NET, PUMP_KIND, PUMP_STATUS, OUT_KIND, riskColor, riskTag, pieOpt, barOpt, dateLabel, useToast, GRADE_COLOR, CaliberNote } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useNetLines, useManholes, minDiaOf, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter } from './geo3d'
 import { NetTopDetail, NetBottomAnalysis, NetSensorPanel, QualityNodePopup } from './network/NetPanels'
@@ -19,6 +20,22 @@ const GRADE_LV = { A: 4, B: 4, C: 3, D: 1 }
 const GRADE_TAG = { A: 'green', B: 'blue', C: 'yellow', D: 'red' }
 const pumpColor = s => s === 'fault' ? '#ff4d4f' : s === 'standby' ? '#7a9ab8' : '#2ee6a6'
 const CC_COLOR = { 待整改: '#ff4d4f', 整改中: '#ff8a3d', 已销号: '#2ee6a6' }
+const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
+
+function NetworkMapView({ onState, onViewport }) {
+  const m = useMap3D({ zoom: 11, onViewport })
+  useEffect(() => { onState(m) }, [m.map, m.ml, m.ready, m.lowEnd, m.mode, onState])
+  return <Map3D m={m} />
+}
+
+export default function Network() {
+  const [stageMode, setStageMode] = useState('map')
+  const [mapState, setMapState] = useState(null)
+  const [viewport, setViewport] = useState(null)
+  const onState = useCallback(next => setMapState(next), [])
+  const m = stageMode === 'map' ? (mapState || { lowEnd: false, fitPoints() {}, flyTo() {} }) : { lowEnd: false, fitPoints() {}, flyTo() {} }
+  return <NetworkContent stageMode={stageMode} setStageMode={setStageMode} clearMapState={() => setMapState(null)} m={m} viewport={viewport} mapView={stageMode === 'map' ? <NetworkMapView onState={onState} onViewport={setViewport} /> : null} />
+}
 
 function distToSeg(px, py, x1, y1, x2, y2, k) {
   const ax = (x1 - px) * k, ay = y1 - py, bx = (x2 - px) * k, by = y2 - py
@@ -27,12 +44,11 @@ function distToSeg(px, py, x1, y1, x2, y2, k) {
   return Math.hypot(ax + t * dx, ay + t * dy)
 }
 
-export default function Network() {
+function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, mapView }) {
   const { geo, info, load: loadNet } = useNetLines()
   const { list: mhList, truncated: mhTrunc, load: loadMh } = useManholes()
-  const onView = useCallback(v => { loadNet(v); loadMh(v) }, [loadNet, loadMh])
-  const m = useMap3D({ zoom: 11, onViewport: onView })
-  const { map, ml, ready } = m
+  useEffect(() => { if (viewport) { loadNet(viewport); loadMh(viewport) } }, [viewport, loadNet, loadMh])
+  const { map, ml, ready } = m || {}
 
   const stats = useApi(() => api.netStats(), [])
   const health = useApi(() => dapi.netHealth(), [])
@@ -63,12 +79,14 @@ export default function Network() {
   const [toast, say] = useToast()
 
   const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show)
-  const pickCtl = useRef(null), popRef = useRef(null), fitted = useRef(false), sensorRef = useRef([])
+  const pickCtl = useRef(null), popRef = useRef(null), fitted = useRef(false), sensorRef = useRef([]), landmarkRef = useRef(null)
   lowRef.current = m.lowEnd; hdRef.current = health.data; showRef.current = show; sensorRef.current = sensors.data?.items || []
 
   // 初始化 Map3D 图层（只建一次）
   useEffect(() => {
     if (!ready || !map || !ml) return
+    applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'drainage-network-landmarks', { items: [], lowEnd: m.lowEnd })
     const line = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true })
     if (!map.getLayer('net-hit')) map.addLayer({ id: 'net-hit', type: 'line', source: 'net', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#000000', 'line-width': 12, 'line-opacity': 0.01 } })
     addPlainLine(map, 'diag-lines', { color: ['get', 'c'], width: 4.5, opacity: 0.9 })
@@ -114,8 +132,15 @@ export default function Network() {
       bindInteraction(map, ml, ['trace-hh'], { tip: f => `<b>上游排水户：${escapeHtml(f.properties.name)}</b><br/>${escapeHtml(f.properties.industry)} · 风险 ${escapeHtml(f.properties.risk)} · ${escapeHtml(f.properties.dailyFlow)} m³/d` }),
       bindInteraction(map, ml, ['trace-pts'], { tip: f => f.properties.tip || null }),
     ]
-    return () => { stopFlow(); offs.forEach(f => f()); popRef.current?.remove(); popRef.current = null; pickCtl.current?.abort() }
+    return () => { stopFlow(); offs.forEach(f => f()); popRef.current?.remove(); popRef.current = null; pickCtl.current?.abort(); landmarkRef.current?.remove(); landmarkRef.current = null }
   }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !landmarkRef.current) return
+    const pumps = (fac?.pumps || []).filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pumpColor(p.status) }))
+    const hotspots = (analysis.data?.crossConnect?.items || []).filter(x => x.lng && x.lat && x.status !== '已销号').map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.code || '混错接/偷排热点' }))
+    landmarkRef.current.update([...pumps, ...hotspots])
+  }, [ready, map, fac, analysis.data])
 
   // 管网 + 泵站排口
   useEffect(() => {
@@ -407,7 +432,8 @@ export default function Network() {
 
   return <>
     {toast}
-    <HudStage bg={<Map3D m={m} />}>
+    <HudStage bg={stageMode === 'map' ? mapView : <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} sensors={sensors.data?.items} crossConnects={analysis.data?.crossConnect?.items} trace={sel?.trace} colorMode={mode} viewport={viewport} /></Suspense>}>
+      <button className="hud-btn" style={{ position: 'absolute', zIndex: 8, left: 430, top: 16 }} onClick={() => { clearMapState(); setStageMode(stageMode === 'map' ? '3d' : 'map') }}>{stageMode === 'map' ? '🕳️ 地下管网 3D 透视' : '🗺️ 地理管网'}</button>
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>
