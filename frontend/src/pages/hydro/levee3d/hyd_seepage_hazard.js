@@ -1,0 +1,90 @@
+import * as THREE from 'three'
+import { WaterEffects } from '../../../components/twin3d'
+import { M } from '../../wwtp/twin3d/core/materials.js'
+
+const mat = (color, options = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, ...options })
+const line = (a, b, color, radius = 0.07) => {
+  const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b), delta = end.clone().sub(start)
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), mat(color, { emissive: color, emissiveIntensity: 0.22 }))
+  mesh.position.copy(start.add(end).multiplyScalar(0.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()); return mesh
+}
+function makeSeepageSurface() {
+  const nx = 52, nz = 36, geo = new THREE.BufferGeometry(), positions = [], colors = [], indices = []
+  for (let ix = 0; ix <= nx; ix++) {
+    const x = -32 + 64 * ix / nx
+    for (let iz = 0; iz <= nz; iz++) {
+      const t = iz / nz, z = -5.1 + t * 11.2
+      positions.push(x, 2.0, z); colors.push(1, 1, 1)
+      if (ix < nx && iz < nz) { const a = ix * (nz + 1) + iz, b = a + nz + 1; indices.push(a, b, a + 1, b, b + 1, a + 1) }
+    }
+  }
+  geo.setIndex(indices); geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); geo.computeVertexNormals()
+  const surface = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.82, roughness: 0.28, metalness: 0.08, depthWrite: false }))
+  surface.name = '三维渗压浸润面'; surface.userData.noPick = true; return surface
+}
+
+export function buildHazards(opts = {}) {
+  const { levee = {}, hazards = [], activeKind = hazards[0]?.kind, level = levee.level ?? 4 } = opts
+  const g = new THREE.Group(); g.name = 'seepage-hazard-layer'
+  const surface = makeSeepageSurface(); g.add(surface)
+  const riverFx = WaterEffects.createWaterSurface({ width: 64, depth: 28, color: 0x2585a5, opacity: 0.72, segX: 56, segZ: 18, waveAmp: 0.1 })
+  const river = riverFx.mesh; river.position.set(0, level, -23); river.name = '外江水面'; g.add(river)
+  const baseLv = Number(levee.baseLv ?? 0), crest = Number(levee.crest ?? 10)
+  const elevationY = value => (Number(value) - baseLv) / Math.max(1, crest - baseLv) * 10
+  const warn = elevationY(levee.warn ?? (baseLv + (crest - baseLv) * 0.75)), guard = elevationY(levee.guard ?? (baseLv + (crest - baseLv) * 0.9))
+  g.add(line([-32, warn, -8.35], [32, warn, -8.35], 0xffd44d, 0.055)); g.add(line([-32, guard, -8.35], [32, guard, -8.35], 0xff5353, 0.065))
+  // 三根玻璃测压管，柱内水头随外江水位变化。
+  const piezos = []
+  for (const [x, z, base, factor] of [[-18, 3.9, 2.2, 0.67], [0, 4.0, 2.0, 0.49], [18, 7.7, 1.0, 0.3]]) {
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 6.8, 16, 1, true), mat(0x86d8ef, { transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }))
+    glass.position.set(x, base + 3.4, z); g.add(glass)
+    const water = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 12), mat(0x38bdf8, { transparent: true, opacity: 0.82, emissive: 0x087cb1, emissiveIntensity: 0.3 }))
+    water.position.set(x, base + 0.5, z); g.add(water); piezos.push({ water, base, factor })
+    for (const y of [base, base + 6.8]) g.add(new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 8, 20), M.metal.clone()).translateX(x).translateY(y).translateZ(z))
+  }
+  // GNSS 墩与方向箭头。
+  const arrows = []
+  for (const x of [-22, 22]) {
+    const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 1.3, 8), M.concreteLight.clone()); pier.position.set(x, 10.2, 2.8); g.add(pier)
+    const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(x, 11.2, 2.8), 1.5, 0xff4545, 0.45, 0.28); arrow.visible = false; g.add(arrow); arrows.push(arrow)
+  }
+  const fx = new THREE.Group(); g.add(fx)
+  const kind = String(activeKind || '')
+  if (kind.includes('管涌')) {
+    const center = new THREE.Vector3(11, 0.2, 10.2), particles = []
+    const particleMat = new THREE.MeshStandardMaterial({ color: 0xb79564, emissive: 0x572b16, emissiveIntensity: 0.2 })
+    for (let i = 0; i < 38; i++) { const p = new THREE.Mesh(new THREE.SphereGeometry(0.09 + (i % 4) * 0.025, 7, 6), particleMat); p.position.copy(center); p.userData.phase = i * 2.399; fx.add(p); particles.push(p) }
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.11, 8, 48), mat(0xff3333, { emissive: 0xff2222, emissiveIntensity: 0.9, transparent: true, opacity: 0.85 })); ring.rotation.x = -Math.PI / 2; ring.position.set(center.x, 0.15, center.z); fx.add(ring)
+    fx.userData.animateFx = t => { ring.scale.setScalar(0.78 + 0.35 * (0.5 + 0.5 * Math.sin(t * 4))); for (const p of particles) { const q = (t * 0.75 + p.userData.phase) % 1; p.position.set(center.x + Math.sin(p.userData.phase + t * 3) * q * 0.8, center.y + q * 2.3, center.z + Math.cos(p.userData.phase + t * 3) * q * 0.8) } }
+  } else if (kind.includes('滑坡')) {
+    for (let i = 0; i < 4; i++) { const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-3 + i * 0.3, 5.6 - i * 0.2, 5.7), new THREE.Vector3(0.5, 5.1 - i * 0.2, 6.9), new THREE.Vector3(4.4, 4.5 - i * 0.2, 5.8)); const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.055, 6, false), mat(0xff3232, { emissive: 0xc40000, emissiveIntensity: 1.1 })); fx.add(mesh) }
+    const sign = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.0, 3), mat(0xff3131, { emissive: 0xc40000, emissiveIntensity: 0.7 })); sign.position.set(0, 7.5, 6.4); fx.add(sign)
+  } else if (kind.includes('漫溢')) {
+    const sheetMat = new THREE.MeshStandardMaterial({ color: 0x55c9ef, transparent: true, opacity: 0.76, side: THREE.DoubleSide, emissive: 0x08799d, emissiveIntensity: 0.35 })
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.8), sheetMat); sheet.position.set(0, 10.0, -4.1); sheet.rotation.x = -0.45; fx.add(sheet)
+    for (let i = 0; i < 9; i++) { const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.48, 4, 8), M.concrete.clone()); bag.rotation.z = Math.PI / 2; bag.position.set(-3.3 + i * 0.82, 10.0, 3.4); fx.add(bag) }
+    fx.userData.animateFx = t => { sheet.position.z = -4.1 + Math.sin(t * 2.2) * 0.17; sheet.material.opacity = 0.55 + (0.5 + 0.5 * Math.sin(t * 3)) * 0.25 }
+  }
+  g.userData.updateLevel = next => {
+    const normalized = THREE.MathUtils.clamp((Number(next) - baseLv) / Math.max(1, crest - baseLv), 0.12, 1.1)
+    riverFx.setLevel(normalized * 10)
+    piezos.forEach(({ water, base, factor }) => { const h = THREE.MathUtils.clamp(normalized * 8.3 * factor, 0.35, 6.3); water.scale.y = h; water.position.y = base + h / 2 })
+    const pos = surface.geometry.attributes.position, colors = surface.geometry.attributes.color
+    let i = 0
+    for (let ix = 0; ix <= 52; ix++) for (let iz = 0; iz <= 36; iz++) {
+      const t = iz / 36, z = -5.1 + t * 11.2, head = normalized * (8.4 - 7.2 * t) + 0.55 * Math.sin(t * Math.PI)
+      pos.setY(i, Math.max(0.15, head)); const hot = THREE.MathUtils.clamp(1 - t, 0, 1), c = new THREE.Color().setHSL(0.58 - hot * 0.54, 0.9, 0.5)
+      colors.setXYZ(i, c.r, c.g, c.b); i++
+    }
+    pos.needsUpdate = true; colors.needsUpdate = true; surface.geometry.computeVertexNormals()
+  }
+  g.userData.animate = (t = 0) => {
+    riverFx.update(t); g.userData.updateLevel(level); fx.userData.animateFx?.(t)
+    arrows.forEach((a, i) => {
+      a.visible = levee.state === '超警戒' || levee.state === '超保证' || hazards.some(h => h.grade === '重大' || h.grade === '较大')
+      if (a.visible) { const pulse = 0.84 + 0.2 * (0.5 + 0.5 * Math.sin(t * 5 + i)); a.setLength(1.5 * pulse, 0.45 * pulse, 0.28 * pulse) }
+    })
+  }
+  g.userData.updateLevel(level)
+  return g
+}
