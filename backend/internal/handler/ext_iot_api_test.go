@@ -372,3 +372,41 @@ func TestIotAdapterHeartbeatFlushAndOffline(t *testing.T) {
 		t.Fatalf("超过 3 个周期应离线，实际 %s", overRow.Status)
 	}
 }
+
+func TestIotModeFieldsAcrossOverviews(t *testing.T) {
+	for _, state := range []string{"false", "true"} {
+		t.Run(state, func(t *testing.T) {
+			t.Setenv("SW_IOT_ENABLE", state)
+			db := iotAPITestDB(t)
+			conn, err := db.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { conn.Close() })
+			iotSeedRates(t, db)
+			router := iotAPIRouter(db, "admin", "plant", []uint{1})
+			for _, path := range []string{"/api/iot/overview", "/api/data/integration/overview", "/api/data/ops/overview"} {
+				status, raw := iotDo(t, router, http.MethodGet, path, "")
+				if status != http.StatusOK {
+					t.Fatalf("%s 状态%d: %s", path, status, raw)
+				}
+				var body struct{ Data map[string]any }
+				if err := json.Unmarshal(raw, &body); err != nil {
+					t.Fatal(err)
+				}
+				enabled, ok := body.Data["iotEnabled"].(bool)
+				if !ok || enabled != (state == "true") {
+					t.Fatalf("%s 模式字段不对: %s", path, raw)
+				}
+				note, ok := body.Data["iotModeNote"].(string)
+				want := ""
+				if state != "true" {
+					want = "实时物联网模拟链路未开启（轻量演示模式），当前展示静态台账与历史快照；需实时上报请启用 iot profile"
+				}
+				if !ok || note != want {
+					t.Fatalf("%s 模式说明不对: %s", path, raw)
+				}
+			}
+		})
+	}
+}

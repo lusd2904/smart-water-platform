@@ -6,18 +6,8 @@ package handler
 // 入库五步：校验设备（iot_code 存在，且厂站编码、产品与主题一致）→ 按 iot_bind 写读数 →
 // 按 ext_iot_quality.go 写 q → 更新 last_seen、online、影子 reported、小时统计 →
 // 整点把厂级指标汇总进 metric_points（只用 q=0，没有合格点就不插 0）。
-// 读数在内存里攒满 500 条或每 1 秒写一批。每条 INSERT IGNORE 自己提交，重复行 RowsAffected=0 计 dup。
-//
-// Demo feed 互斥不在本文件改 ext_demo_feed.go（那份文件不在本批可改范围）。
-// 主线程登记后按下面两处改：
-//
-//  1. ext_demo_feed.go init 里那个 goroutine（现在是 time.Sleep(15*time.Second) 之后调 h.demoFeed）：
-//     SW_IOT_ENABLE=true 时改为先等 iotReady（select 加 2*time.Minute 超时），
-//     再 fmt.Printf IotDemoSkipCounts 的三个数；否则仍睡 15 秒。
-//  2. demoFeedOne 拼好 INSERT 之后，仅当 SW_IOT_ENABLE=true 时按表名追加条件，河道、易涝、气体表不动：
-//     monitor_readings：AND point_id NOT IN (SELECT target_id FROM iot_bind WHERE target='monitor' AND target_id>0)
-//     device_readings ：AND (device_id, code) NOT IN (SELECT target_id, target_code FROM iot_bind WHERE target='device')
-//     metric_points   ：AND (plant_id, code) NOT IN (SELECT target_id, target_code FROM iot_bind WHERE target='metric')
+// 读数按条数或时间窗口批量提交；同一设备及适配器的状态在内存合并。
+// Flush 可供外部同步刷盘，SetSynchronous 可用于需要即时持久化的调用方。
 
 import (
 	"encoding/json"
@@ -28,6 +18,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -138,29 +129,32 @@ type iotAdapterHBRec struct {
 }
 
 type iotIngest struct {
-	db         *gorm.DB
-	ch         chan iotMsg
-	dev        map[string]*iotDevInfo
-	binds      map[string][]iotBindInfo
-	qst        *iotQState
-	pending    []iotPend
-	stat       map[string]*iotStatAcc
-	met        map[string]*iotMetAcc
-	seen       map[string]int64
-	alarm      map[uint]*iotAlarmMem
-	alarmOpen  map[string]bool
-	live       map[string]iotLive
-	shadow     map[string]string
-	adp        map[string]time.Time
-	adpHB      map[string]iotAdapterHBRec
-	adpCheckAt time.Time
-	expAt      time.Time
-	logAt      time.Time
-	dropN      int64
-	badN       int
-	skipN      int
-	tsw        ts.Writer
-	tsBuf      []ts.Point
+	mu          sync.Mutex
+	synchronous bool
+	db          *gorm.DB
+	ch          chan iotMsg
+	dev         map[string]*iotDevInfo
+	binds       map[string][]iotBindInfo
+	qst         *iotQState
+	pending     []iotPend
+	stat        map[string]*iotStatAcc
+	met         map[string]*iotMetAcc
+	seen        map[string]int64
+	alarm       map[uint]*iotAlarmMem
+	alarmOpen   map[string]bool
+	live        map[string]iotLive
+	shadow      map[string]string
+	shadowAt    map[string]time.Time
+	adp         map[string]time.Time
+	adpHB       map[string]iotAdapterHBRec
+	adpCheckAt  time.Time
+	expAt       time.Time
+	logAt       time.Time
+	dropN       int64
+	badN        int
+	skipN       int
+	tsw         ts.Writer
+	tsBuf       []ts.Point
 }
 
 func iotRun(h *H) {
@@ -232,7 +226,7 @@ func newIotIngest(db *gorm.DB) *iotIngest {
 		db: db, ch: make(chan iotMsg, 2048), qst: newIotQState(),
 		stat: map[string]*iotStatAcc{}, met: map[string]*iotMetAcc{},
 		seen: map[string]int64{}, alarm: map[uint]*iotAlarmMem{}, alarmOpen: map[string]bool{},
-		live: map[string]iotLive{}, shadow: map[string]string{}, adp: map[string]time.Time{},
+		live: map[string]iotLive{}, shadow: map[string]string{}, shadowAt: map[string]time.Time{}, adp: map[string]time.Time{},
 		adpHB: map[string]iotAdapterHBRec{},
 	}
 }
@@ -264,16 +258,15 @@ func (g *iotIngest) loop() {
 		select {
 		case msg := <-g.ch:
 			g.handle(msg)
-			if len(g.pending) >= iotBatchMax {
-				g.flush()
-			}
 		case now := <-flush.C:
+			g.mu.Lock()
 			g.rollMetrics(now)
 			g.touchExpected(now)
-			g.flush()
+			g.flushLocked()
 			g.checkAdapterOffline(now)
 			g.maybePrune(now)
 			g.maybeLog(now)
+			g.mu.Unlock()
 		case <-reload.C:
 			if err := g.reload(); err != nil {
 				log.Printf("[iot] 刷新缓存: %v", err)
@@ -282,9 +275,19 @@ func (g *iotIngest) loop() {
 	}
 }
 
+// handle 与 Flush 共用互斥锁，允许多个调用方并发提交且保持质量判定顺序。
 func (g *iotIngest) handle(msg iotMsg) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.handleLocked(msg)
+	if g.db != nil && (g.synchronous || len(g.pending) >= iotBatchMax || len(g.live) >= iotBatchMax) {
+		g.flushLocked()
+	}
+}
+
+func (g *iotIngest) handleLocked(msg iotMsg) {
 	if adpName, ok := iotParseAdapterTopic(msg.topic); ok {
-		g.handleAdapterHeartbeat(adpName, msg.body, msg.recv)
+		g.handleAdapterHeartbeatLocked(adpName, msg.body, msg.recv)
 		return
 	}
 	plant, product, code, ok := iotParseTopic(msg.topic)
@@ -387,9 +390,18 @@ func (g *iotIngest) noteLive(dev *iotDevInfo, recv time.Time, tel iotTelemetry) 
 	if p := tel.Props["online"]; p != nil && *p < 1 {
 		online = false
 	}
+	if old, ok := g.live[dev.Code]; ok && recv.Before(old.At) {
+		return
+	}
+	if recv.Before(g.shadowAt[dev.Code]) {
+		return
+	}
 	g.live[dev.Code] = iotLive{At: recv, Online: online}
 	if dev.Protocol != "" && dev.PlantID > 0 {
-		g.adp[fmt.Sprintf("%d\x00%s", dev.PlantID, dev.Protocol)] = recv
+		key := fmt.Sprintf("%d\x00%s", dev.PlantID, dev.Protocol)
+		if recv.After(g.adp[key]) {
+			g.adp[key] = recv
+		}
 	}
 	body, err := json.Marshal(struct {
 		TS       int64               `json:"ts"`
@@ -401,6 +413,7 @@ func (g *iotIngest) noteLive(dev *iotDevInfo, recv time.Time, tel iotTelemetry) 
 	}{tel.TS, tel.Seq, tel.Props, tel.Maint, tel.Fault, tel.Backfill})
 	if err == nil {
 		g.shadow[dev.Code] = string(body)
+		g.shadowAt[dev.Code] = recv
 	}
 }
 
@@ -424,7 +437,35 @@ func (g *iotIngest) hitAlarms(dev *iotDevInfo, list []iotBindInfo, val float64, 
 	}
 }
 
-func (g *iotIngest) flush() {
+// SetSynchronous 开启后每次 handle 返回前刷盘，供同步调用及测试使用。
+func (g *iotIngest) SetSynchronous(enabled bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.synchronous = enabled
+	if enabled && g.db != nil {
+		g.flushLocked()
+	}
+}
+
+// Flush 同步排空调用时已入队的报文与缓冲；停机时先停止生产者，再调用本方法。
+func (g *iotIngest) Flush() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for n := len(g.ch); n > 0; n-- {
+		select {
+		case msg := <-g.ch:
+			g.handleLocked(msg)
+		default:
+		}
+	}
+	if g.db != nil {
+		g.flushLocked()
+	}
+}
+
+func (g *iotIngest) flush() { g.Flush() }
+
+func (g *iotIngest) flushLocked() {
 	g.flushRows()
 	g.flushStats()
 	g.flushShadow()
@@ -438,40 +479,58 @@ func (g *iotIngest) flushRows() {
 	if len(g.pending) == 0 {
 		return
 	}
-	for i := range g.pending {
-		p := &g.pending[i]
-		raw, dups := 0, 0
+	var mons []IotMonReading
+	var devs []IotDevReading
+	for _, p := range g.pending {
 		if p.mon {
-			dup, err := g.insertIgnore(&p.monRow, "PointID", "TS", "Value", "Q")
-			if err != nil {
-				log.Printf("[iot] 监测读数写入: %v", err)
-			} else {
-				raw++
-				if dup {
-					dups++
-				} else {
-					g.noteTS(ts.Point{Kind: "monitor", PlantID: p.plant, PointID: p.monRow.PointID, Code: p.prop, TS: p.monRow.TS, Value: p.monRow.Value, Q: p.monRow.Q})
-				}
-			}
+			mons = append(mons, p.monRow)
 		}
 		if p.devOK {
-			dup, err := g.insertIgnore(&p.devRow, "DeviceID", "Code", "TS", "Value", "Q")
-			if err != nil {
-				log.Printf("[iot] 设备读数写入: %v", err)
-			} else {
-				raw++
-				if dup {
-					dups++
-				} else {
-					g.noteTS(ts.Point{Kind: "device", PlantID: p.plant, DeviceID: p.devRow.DeviceID, Code: p.devRow.Code, TS: p.devRow.TS, Value: p.devRow.Value, Q: p.devRow.Q})
-				}
-			}
+			devs = append(devs, p.devRow)
 		}
-		if raw == 0 {
-			continue
+	}
+	var monDup, devDup []bool
+	err := g.db.Transaction(func(tx *gorm.DB) (err error) {
+		monDup, err = iotInsertReadings(tx, mons, []string{"point_id", "ts"},
+			func(r IotMonReading) string { return fmt.Sprintf("%d/%d", r.PointID, r.TS.UnixNano()) },
+			func(r IotMonReading) []any { return []any{r.PointID, r.TS} },
+			"PointID", "TS", "Value", "Q")
+		if err != nil {
+			return err
+		}
+		devDup, err = iotInsertReadings(tx, devs, []string{"device_id", "code", "ts"},
+			func(r IotDevReading) string { return fmt.Sprintf("%d/%s/%d", r.DeviceID, r.Code, r.TS.UnixNano()) },
+			func(r IotDevReading) []any { return []any{r.DeviceID, r.Code, r.TS} },
+			"DeviceID", "Code", "TS", "Value", "Q")
+		return err
+	})
+	if err != nil {
+		log.Printf("[iot] 读数批量写入，保留缓冲等待重试: %v", err)
+		return
+	}
+	mi, di := 0, 0
+	for _, p := range g.pending {
+		raw, dups := 0, 0
+		if p.mon {
+			raw++
+			if monDup[mi] {
+				dups++
+			} else {
+				g.noteTS(ts.Point{Kind: "monitor", PlantID: p.plant, PointID: p.monRow.PointID, Code: p.prop, TS: p.monRow.TS, Value: p.monRow.Value, Q: p.monRow.Q})
+			}
+			mi++
+		}
+		if p.devOK {
+			raw++
+			if devDup[di] {
+				dups++
+			} else {
+				g.noteTS(ts.Point{Kind: "device", PlantID: p.plant, DeviceID: p.devRow.DeviceID, Code: p.devRow.Code, TS: p.devRow.TS, Value: p.devRow.Value, Q: p.devRow.Q})
+			}
+			di++
 		}
 		g.addStat(p.code, p.hour, iotTally(raw, dups, p.q, p.late), 0)
-		if raw > 0 && dups >= raw {
+		if dups >= raw {
 			continue
 		}
 		if p.q == iotQOK {
@@ -486,12 +545,51 @@ func (g *iotIngest) flushRows() {
 	g.pending = g.pending[:0]
 }
 
-func (g *iotIngest) insertIgnore(row any, cols ...string) (bool, error) {
-	res := g.db.Clauses(clause.Insert{Modifier: "IGNORE"}).Select(cols).Create(row)
-	if res.Error != nil {
-		return false, res.Error
+// iotInsertReadings 用联合唯一索引批量判断重报，保留逐报文统计语义。
+// 查询和插入均每批不超过一百行；同批重复先在内存合并，避免依赖批量自增 ID 推算。
+func iotInsertReadings[T any](db *gorm.DB, rows []T, columns []string, key func(T) string, tuple func(T) []any, selected ...string) ([]bool, error) {
+	dups := make([]bool, len(rows))
+	known := map[string]bool{}
+	for start := 0; start < len(rows); start += 100 {
+		end := min(start+100, len(rows))
+		tuples := make([][]any, 0, end-start)
+		for _, r := range rows[start:end] {
+			tuples = append(tuples, tuple(r))
+		}
+		var existing []T
+		if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("("+strings.Join(columns, ",")+") IN ?", tuples).Find(&existing).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range existing {
+			known[key(r)] = true
+		}
 	}
-	return res.RowsAffected == 0, nil
+	fresh := make([]T, 0, len(rows))
+	for i, r := range rows {
+		k := key(r)
+		dups[i] = known[k]
+		if !known[k] {
+			fresh = append(fresh, r)
+			known[k] = true
+		}
+	}
+	if len(fresh) > 0 {
+		q := db
+		if db.Dialector.Name() == "mysql" {
+			q = q.Clauses(clause.Insert{Modifier: "IGNORE"})
+		} else {
+			q = q.Clauses(clause.OnConflict{DoNothing: true})
+		}
+		r := q.Select(selected).CreateInBatches(&fresh, 100)
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		// 其他写入者抢先插入时回滚本事务，下轮重新读取，避免错计 received/dup。
+		if r.RowsAffected != int64(len(fresh)) {
+			return nil, fmt.Errorf("批量读数存在并发重报，等待重试")
+		}
+	}
+	return dups, nil
 }
 
 func (g *iotIngest) addStat(code string, hour time.Time, c iotCounts, expected int) {
@@ -516,26 +614,38 @@ func (g *iotIngest) addStat(code string, hour time.Time, c iotCounts, expected i
 	a.Late += c.Late
 }
 
+// iotIncoming 统一批量冲突更新的方言差异，列名均来自代码常量。
+func iotIncoming(db *gorm.DB, column string) string {
+	if db.Dialector.Name() == "mysql" {
+		return "VALUES(" + column + ")"
+	}
+	return "excluded." + column
+}
+
 func (g *iotIngest) flushStats() {
 	if len(g.stat) == 0 {
 		return
 	}
-	const q = `INSERT INTO iot_stats_hour (iot_code, hour, expected, received, valid, dup, late)
-VALUES (?,?,?,?,?,?,?)
-ON DUPLICATE KEY UPDATE
-  expected = GREATEST(expected, VALUES(expected)),
-  received = received + VALUES(received),
-  valid = valid + VALUES(valid),
-  dup = dup + VALUES(dup),
-  late = late + VALUES(late)`
-	for k, a := range g.stat {
-		err := g.db.Exec(q, a.Code, a.Hour, a.Expected, a.Received, a.Valid, a.Dup, a.Late).Error
-		if err != nil {
-			log.Printf("[iot] 小时统计: %v", err)
-			continue
-		}
-		delete(g.stat, k)
+	rows := make([]IotStatsHour, 0, len(g.stat))
+	for _, a := range g.stat {
+		rows = append(rows, IotStatsHour{IotCode: a.Code, Hour: a.Hour, Expected: a.Expected,
+			Received: a.Received, Valid: a.Valid, Dup: a.Dup, Late: a.Late})
 	}
+	maxFn := "GREATEST"
+	if g.db.Dialector.Name() == "sqlite" {
+		maxFn = "MAX"
+	}
+	updates := map[string]any{"expected": gorm.Expr(maxFn + "(iot_stats_hour.expected, " + iotIncoming(g.db, "expected") + ")")}
+	for _, col := range []string{"received", "valid", "dup", "late"} {
+		updates[col] = gorm.Expr("iot_stats_hour." + col + " + " + iotIncoming(g.db, col))
+	}
+	r := g.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "iot_code"}, {Name: "hour"}},
+		DoUpdates: clause.Assignments(updates)}).CreateInBatches(&rows, 100)
+	if r.Error != nil {
+		log.Printf("[iot] 小时统计: %v", r.Error)
+		return
+	}
+	clear(g.stat)
 }
 
 func (g *iotIngest) addMetric(m iotMetPut) {
@@ -680,51 +790,114 @@ func (g *iotIngest) flushShadow() {
 	if len(g.shadow) == 0 {
 		return
 	}
-	const q = `INSERT INTO iot_shadow (iot_code, reported, desired, version, updated_at)
-VALUES (?, ?, '{}', 1, ?)
-ON DUPLICATE KEY UPDATE reported = VALUES(reported), version = version + 1, updated_at = VALUES(updated_at)`
-	now := time.Now()
+	rows := make([]IotShadow, 0, len(g.shadow))
 	for code, body := range g.shadow {
-		if err := g.db.Exec(q, code, body, now).Error; err != nil {
-			log.Printf("[iot] 影子写入: %v", err)
-			continue
-		}
-		delete(g.shadow, code)
+		rows = append(rows, IotShadow{IotCode: code, Reported: body, Desired: "{}", Version: 1, UpdatedAt: g.shadowAt[code]})
 	}
+	newer := "iot_shadow.updated_at IS NULL OR iot_shadow.updated_at <= " + iotIncoming(g.db, "updated_at")
+	r := g.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "iot_code"}}, DoUpdates: clause.Set{
+		{Column: clause.Column{Name: "reported"}, Value: gorm.Expr("CASE WHEN " + newer + " THEN " + iotIncoming(g.db, "reported") + " ELSE iot_shadow.reported END")},
+		{Column: clause.Column{Name: "version"}, Value: gorm.Expr("CASE WHEN " + newer + " THEN iot_shadow.version + 1 ELSE iot_shadow.version END")},
+		// MySQL 按赋值顺序求值，更新时间必须放在比较它的字段之后。
+		{Column: clause.Column{Name: "updated_at"}, Value: gorm.Expr("CASE WHEN " + newer + " THEN " + iotIncoming(g.db, "updated_at") + " ELSE iot_shadow.updated_at END")},
+	}}).CreateInBatches(&rows, 100)
+	if r.Error != nil {
+		log.Printf("[iot] 影子写入: %v", r.Error)
+		return
+	}
+	clear(g.shadow)
+	clear(g.shadowAt)
 }
 
+// flushDevices 每百台设备一条 UPDATE，不创建不存在的台账；旧报文不得回退持久状态。
 func (g *iotIngest) flushDevices() {
-	for code, lv := range g.live {
-		if err := g.db.Exec("UPDATE iot_device SET last_seen = ?, online = ? WHERE iot_code = ?", lv.At, lv.Online, code).Error; err != nil {
-			log.Printf("[iot] 更新在线状态: %v", err)
+	keys := make([]string, 0, len(g.live))
+	for k := range g.live {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for start := 0; start < len(keys); start += 100 {
+		batch := keys[start:min(start+100, len(keys))]
+		online, seen := "CASE", "CASE"
+		var onlineArgs, seenArgs []any
+		for _, code := range batch {
+			lv := g.live[code]
+			condition := " WHEN iot_code = ? AND (last_seen IS NULL OR last_seen <= ?) THEN ?"
+			online += condition
+			seen += condition
+			onlineArgs = append(onlineArgs, code, lv.At, lv.Online)
+			seenArgs = append(seenArgs, code, lv.At, lv.At)
+		}
+		// MySQL 从左向右赋值：先判定 online，再更新 last_seen。
+		q := "UPDATE iot_device SET online = " + online + " ELSE online END, last_seen = " + seen + " ELSE last_seen END WHERE iot_code IN ?"
+		args := append(onlineArgs, seenArgs...)
+		args = append(args, batch)
+		if err := g.db.Exec(q, args...).Error; err != nil {
+			log.Printf("[iot] 批量更新在线状态: %v", err)
 			continue
 		}
-		delete(g.live, code)
+		for _, code := range batch {
+			delete(g.live, code)
+		}
 	}
 }
 
+// flushAdapters 相同厂站及协议在内存取最大接收时间，批量更新已有适配器。
 func (g *iotIngest) flushAdapters() {
-	for key, at := range g.adp {
-		plant, proto, ok := strings.Cut(key, "\x00")
-		if !ok {
+	keys := make([]string, 0, len(g.adp))
+	for k := range g.adp {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for start := 0; start < len(keys); start += 100 {
+		batch := keys[start:min(start+100, len(keys))]
+		status, seen := "CASE", "CASE"
+		var statusArgs, seenArgs []any
+		var tuples [][]any
+		for _, key := range batch {
+			plant, proto, ok := strings.Cut(key, "\x00")
+			if !ok {
+				continue
+			}
+			at := g.adp[key]
+			condition := " WHEN plant_id = ? AND protocol = ? AND (last_msg_at IS NULL OR last_msg_at <= ?) THEN ?"
+			status += condition
+			seen += condition
+			statusArgs = append(statusArgs, plant, proto, at, "online")
+			seenArgs = append(seenArgs, plant, proto, at, at)
+			tuples = append(tuples, []any{plant, proto})
+		}
+		if len(tuples) == 0 {
+			continue
+		}
+		q := "UPDATE iot_adapter SET status = " + status + " ELSE status END, last_msg_at = " + seen + " ELSE last_msg_at END WHERE (plant_id, protocol) IN ?"
+		args := append(statusArgs, seenArgs...)
+		args = append(args, tuples)
+		if err := g.db.Exec(q, args...).Error; err != nil {
+			log.Printf("[iot] 批量更新适配器: %v", err)
+			continue
+		}
+		for _, key := range batch {
 			delete(g.adp, key)
-			continue
 		}
-		if err := g.db.Exec("UPDATE iot_adapter SET last_msg_at = ?, status = 'online' WHERE plant_id = ? AND protocol = ?", at, plant, proto).Error; err != nil {
-			log.Printf("[iot] 更新适配器: %v", err)
-			continue
-		}
-		delete(g.adp, key)
 	}
 }
 
 func (g *iotIngest) handleAdapterHeartbeat(topicName string, body []byte, recv time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.handleAdapterHeartbeatLocked(topicName, body, recv)
+}
+
+func (g *iotIngest) handleAdapterHeartbeatLocked(topicName string, body []byte, recv time.Time) {
 	hb, err := iotParseAdapterHeartbeat(body, topicName)
 	if err != nil {
 		g.badN++
 		return
 	}
-	g.adpHB[hb.Adapter] = iotAdapterHBRec{topicName: topicName, hb: hb, recv: recv}
+	if old, ok := g.adpHB[hb.Adapter]; !ok || !recv.Before(old.recv) {
+		g.adpHB[hb.Adapter] = iotAdapterHBRec{topicName: topicName, hb: hb, recv: recv}
+	}
 }
 
 func (g *iotIngest) flushAdapterHeartbeats() {
@@ -860,6 +1033,8 @@ func (g *iotIngest) maybeLog(now time.Time) {
 }
 
 func (g *iotIngest) reload() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	dev, binds, open, err := iotLoadCache(g.db)
 	if err != nil {
 		return err

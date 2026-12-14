@@ -965,12 +965,14 @@ func (h *H) dataOpsOverview(c *gin.Context) {
 	for k, v := range access {
 		kpi[k] = v
 	}
-	resp.OK(c, gin.H{
+	out := gin.H{
 		"kpi":   kpi,
 		"links": links, "deviceTypes": types, "devicePlants": plants, "deviceStatus": statusList,
 		"jobKinds": jobKind.list(false), "jobs": recent, "backups": backups,
 		"caliber": iotDataCaliber,
-	})
+	}
+	iotModeFields(out)
+	resp.OK(c, out)
 }
 
 func (h *H) dataJobs(c *gin.Context) {

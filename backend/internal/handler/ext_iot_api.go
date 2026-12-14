@@ -39,6 +39,16 @@ func init() {
 	})
 }
 
+// iotModeFields 在业务数据顶层透传运行模式，沿用现有响应信封与字段类型。
+func iotModeFields(out gin.H) {
+	enabled := iotEnabled()
+	out["iotEnabled"] = enabled
+	out["iotModeNote"] = ""
+	if !enabled {
+		out["iotModeNote"] = "实时物联网模拟链路未开启（轻量演示模式），当前展示静态台账与历史快照；需实时上报请启用 iot profile"
+	}
+}
+
 const iotBasisNote = "口径来源：调研 6.4 与计划 3.6 指标字典 online_rate / arrival_rate / valid_rate。演示环境报文来自模拟器，演示口径，非考核。"
 
 func iotBasis(window string) gin.H {
@@ -495,7 +505,9 @@ func (h *H) iotOverview(c *gin.Context) {
 	}
 	top, _ := strconv.Atoi(c.DefaultQuery("top", "10"))
 	s := h.iotLoad(sc, time.Now(), win)
-	resp.OK(c, s.overview(top))
+	out := s.overview(top)
+	iotModeFields(out)
+	resp.OK(c, out)
 }
 
 func (h *H) iotProducts(c *gin.Context) {
@@ -1319,13 +1331,15 @@ func (h *H) iotDataIntegration(c *gin.Context, sc *mw.Scope) {
 	if len(srcs) > 0 {
 		avgDelay = dataRound(delay/float64(len(srcs)), 1)
 	}
-	resp.OK(c, gin.H{
+	out := gin.H{
 		"kpi": gin.H{"sources": len(srcs), "online": st["online"], "delay": st["delay"], "offline": st["offline"],
 			"points": pts, "expected": s.Expected, "received": s.Received, "valid": s.Valid,
 			"rate": iotRate(int64(s.Received), int64(s.Expected), false), "avgDelay": avgDelay},
 		"byKind": byKind.list(false), "byProtocol": byProto.list(true), "plants": plants, "trend": trend, "abnormal": abnormal,
 		"caliber": iotDataCaliber,
-	})
+	}
+	iotModeFields(out)
+	resp.OK(c, out)
 }
 
 func (h *H) iotArrivalTrend(sc *mw.Scope, days int) []dataAgg {
