@@ -544,17 +544,65 @@ func (h *H) pubOpenScienceList(c *gin.Context) {
 	resp.OK(c, pubScienceBriefs(list))
 }
 
+var pubScienceViews = struct {
+	sync.Mutex
+	pending    map[*gorm.DB]map[uint]int
+	registered map[*gorm.DB]bool
+}{pending: map[*gorm.DB]map[uint]int{}, registered: map[*gorm.DB]bool{}}
+
+func pubDBKey(db *gorm.DB) *gorm.DB {
+	// GORM 数据库句柄是指针，可隔离各自独立的数据库缓存。
+	return db
+}
+
+func flushPubScienceViews(db *gorm.DB) {
+	pubScienceViews.Lock()
+	defer pubScienceViews.Unlock()
+	key := pubDBKey(db)
+	for id, delta := range pubScienceViews.pending[key] {
+		if delta == 0 {
+			continue
+		}
+		if err := db.Model(&PubScience{}).Where("id = ?", id).UpdateColumn("views", gorm.Expr("views + ?", delta)).Error; err == nil {
+			delete(pubScienceViews.pending[key], id)
+		}
+	}
+}
+
+func addPubScienceViewLocked(db *gorm.DB, id uint, base int) int {
+	key := pubDBKey(db)
+	if pubScienceViews.pending[key] == nil {
+		pubScienceViews.pending[key] = map[uint]int{}
+	}
+	pubScienceViews.pending[key][id]++
+	if !pubScienceViews.registered[key] {
+		pubScienceViews.registered[key] = true
+		RegisterShutdown(func() { flushPubScienceViews(db) })
+	}
+	delta := pubScienceViews.pending[key][id]
+	views := base + delta
+	if delta >= 20 {
+		if err := db.Model(&PubScience{}).Where("id = ?", id).UpdateColumn("views", gorm.Expr("views + ?", delta)).Error; err == nil {
+			delete(pubScienceViews.pending[key], id)
+		}
+	}
+	return views
+}
+
 func (h *H) pubOpenScienceDetail(c *gin.Context) {
 	id, ok := pubParamID(c)
 	if !ok {
 		return
 	}
+	pubScienceViews.Lock()
 	var s PubScience
 	if h.DB.Where("id = ? AND status = ?", id, "published").Limit(1).Find(&s); s.ID == 0 {
+		pubScienceViews.Unlock()
 		resp.Fail(c, http.StatusNotFound, "内容不存在")
 		return
 	}
-	h.DB.Model(&PubScience{}).Where("id = ?", s.ID).UpdateColumn("views", gorm.Expr("views + 1"))
+	views := addPubScienceViewLocked(h.DB, s.ID, s.Views)
+	pubScienceViews.Unlock()
 	resp.OK(c, gin.H{"id": s.ID, "title": s.Title, "category": s.Category, "summary": s.Summary, "content": s.Content,
-		"publishedAt": s.PublishedAt, "views": s.Views + 1})
+		"publishedAt": s.PublishedAt, "views": views})
 }

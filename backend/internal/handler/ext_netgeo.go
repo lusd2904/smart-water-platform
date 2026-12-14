@@ -36,6 +36,7 @@ const (
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		a.GET("/netgeo/lines", h.netgeoLines)
+		a.GET("/netgeo/pick", h.netgeoPick)
 	})
 }
 
@@ -51,14 +52,14 @@ type netSeg struct {
 
 // netChain 一条连续的链
 type netChain struct {
-	ID                     uint // 链内最小管段 ID，稳定
-	Kind                   string
-	MaxD                   int
-	MaxRisk                float64
-	Pts                    [][2]float64
-	MinLng, MinLat         float64
-	MaxLng, MaxLat         float64
-	SegCount               int
+	ID             uint // 链内最小管段 ID，稳定
+	Kind           string
+	MaxD           int
+	MaxRisk        float64
+	Pts            [][2]float64
+	MinLng, MinLat float64
+	MaxLng, MaxLat float64
+	SegCount       int
 }
 
 type netNodeKey struct {
@@ -296,4 +297,76 @@ func (h *H) netgeoLines(c *gin.Context) {
 	var outs []model.Outfall
 	h.DB.Where("plant_id IN ?", ids).Find(&outs)
 	resp.OK(c, gin.H{"lines": lines, "truncated": truncated, "vertices": verts, "pumps": pumps, "outfalls": outs})
+}
+
+// netgeoPick 返回请求点容差范围内最近的一条管段，距离单位为米。
+func (h *H) netgeoPick(c *gin.Context) {
+	parse := func(key string) (float64, bool) { v, err := strconv.ParseFloat(c.Query(key), 64); return v, err == nil }
+	lng, okLng := parse("lng")
+	lat, okLat := parse("lat")
+	if !okLng || !okLat || lng < -180 || lng > 180 || lat < -90 || lat > 90 {
+		resp.Fail(c, 400, "坐标参数错误")
+		return
+	}
+	tol, ok := parse("tol")
+	if !ok || tol < 0 {
+		tol = 30
+	}
+	minDiameter, _ := strconv.Atoi(c.DefaultQuery("minDiameter", "0"))
+	kinds := map[string]bool{}
+	for _, kind := range strings.Split(c.Query("kinds"), ",") {
+		if kind = strings.TrimSpace(kind); kind != "" {
+			kinds[kind] = true
+		}
+	}
+	latDelta := tol / 111320.0
+	cosLat := math.Cos(lat * math.Pi / 180)
+	if cosLat < 0.01 {
+		cosLat = 0.01
+	}
+	lngDelta := tol / (111320.0 * cosLat)
+	var candidates []model.PipeSegment
+	q := h.DB.Model(&model.PipeSegment{}).Select("id, code, kind, diameter, risk, plant_id, lng1, lat1, lng2, lat2").Where("plant_id IN ?", mw.Get(c).PlantIDs).
+		Where("diameter >= ?", minDiameter).
+		Where("(lng1 BETWEEN ? AND ? OR lng2 BETWEEN ? AND ? OR (CASE WHEN lng1 < lng2 THEN lng1 ELSE lng2 END <= ? AND CASE WHEN lng1 > lng2 THEN lng1 ELSE lng2 END >= ?))", lng-lngDelta, lng+lngDelta, lng-lngDelta, lng+lngDelta, lng+lngDelta, lng-lngDelta).
+		Where("(lat1 BETWEEN ? AND ? OR lat2 BETWEEN ? AND ? OR (CASE WHEN lat1 < lat2 THEN lat1 ELSE lat2 END <= ? AND CASE WHEN lat1 > lat2 THEN lat1 ELSE lat2 END >= ?))", lat-latDelta, lat+latDelta, lat-latDelta, lat+latDelta, lat+latDelta, lat-latDelta)
+	if len(kinds) > 0 {
+		values := make([]string, 0, len(kinds))
+		for kind := range kinds {
+			values = append(values, kind)
+		}
+		q = q.Where("kind IN ?", values)
+	}
+	if err := q.Find(&candidates).Error; err != nil {
+		resp.Fail(c, 500, "管段查询失败")
+		return
+	}
+	best := math.Inf(1)
+	var selected *model.PipeSegment
+	for i := range candidates {
+		s := &candidates[i]
+		x1, x2 := (s.Lng1-lng)*cosLat, (s.Lng2-lng)*cosLat
+		y1, y2 := s.Lat1-lat, s.Lat2-lat
+		dx, dy := x2-x1, y2-y1
+		t := 0.0
+		denom := dx*dx + dy*dy
+		if denom > 0 {
+			t = -(x1*dx + y1*dy) / denom
+		}
+		if t < 0 {
+			t = 0
+		}
+		if t > 1 {
+			t = 1
+		}
+		distance := math.Hypot(x1+t*dx, y1+t*dy) * 111320.0
+		if distance < best {
+			best, selected = distance, s
+		}
+	}
+	if selected == nil || best > tol {
+		resp.OK(c, gin.H{"segment": nil})
+		return
+	}
+	resp.OK(c, gin.H{"segment": gin.H{"id": selected.ID, "code": selected.Code, "kind": selected.Kind, "diameter": selected.Diameter, "risk": selected.Risk, "plantId": selected.PlantID, "lng1": selected.Lng1, "lat1": selected.Lat1, "lng2": selected.Lng2, "lat2": selected.Lat2}})
 }

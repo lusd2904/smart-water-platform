@@ -2,9 +2,14 @@
 package main
 
 import (
+	"context"
 	"log"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"swplatform/internal/ai"
 	"swplatform/internal/auth"
@@ -20,6 +25,9 @@ import (
 
 func main() {
 	cfg := config.Load()
+	if err := cfg.ValidateSecurity(); err != nil {
+		log.Fatalf("安全配置错误: %v", err)
+	}
 	g, err := db.Open(cfg)
 	if err != nil {
 		log.Fatalf("数据库连接失败: %v", err)
@@ -38,14 +46,47 @@ func main() {
 	if err := r.SetTrustedProxies(proxies); err != nil {
 		log.Fatalf("可信代理配置错误: %v", err)
 	}
-	r.Use(gin.Recovery(), gin.Logger(), middleware.CORS())
+	r.Use(gin.Recovery(), gin.Logger(), middleware.CORSWithOrigins(cfg.CORSOrigins))
 	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.Open(g), AI: ai.New(cfg)}
+	sqlDB, err := g.DB()
+	if err != nil {
+		log.Fatalf("数据库连接初始化失败: %v", err)
+	}
+	r.GET("/api/healthz", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if err := sqlDB.PingContext(ctx); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "data": gin.H{"status": "unavailable"}})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": "ok"}})
+	})
 	h.Register(r)
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {
 		r.Static("/assets", dir+"/assets")
 		r.NoRoute(func(c *gin.Context) { c.File(dir + "/index.html") })
 	}
-	log.Printf("sw-platform listening on %s (db=%s)", cfg.Addr, cfg.DBDriver)
-	log.Fatal(r.Run(cfg.Addr))
+	srv := &http.Server{Addr: cfg.Addr, Handler: r, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	go func() {
+		log.Printf("sw-platform listening on %s (db=%s)", cfg.Addr, cfg.DBDriver)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("HTTP server stopped: %v", err)
+			stop <- syscall.SIGTERM
+		}
+	}()
+	<-stop
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("HTTP shutdown error: %v", err)
+		_ = srv.Close()
+	}
+	handler.ShutdownAll()
+	if sqlDB != nil {
+		_ = sqlDB.Close()
+	}
 }
