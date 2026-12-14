@@ -1,0 +1,141 @@
+import * as THREE from 'three'
+import { WaterEffects } from '../../../components/twin3d'
+import { P, C } from '../../wwtp/twin3d/core/palette.js'
+
+const MODEL_LOADERS = import.meta.glob('./models/*.js')
+const MODEL_NAMES = ['ps_wetwell', 'ps_pumps_crane', 'ps_storage_tank', 'ps_prefab']
+const VIEWS = { all: '站区全景', wetwell: '前池湿井', pumps: '泵组机组', control: '电气控制' }
+const CAMERAS = { all: { position: [54, 49, 66], target: [0, 0, 0] }, wetwell: { position: [-1, 27, 40], target: [-17, 1, -2] }, pumps: { position: [28, 23, 37], target: [8, 2, -2] }, control: { position: [37, 19, 31], target: [19, 2, 5] } }
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) ? Number(v) : lo))
+const statusFault = s => /fault|alarm|故障|报警/i.test(String(s || ''))
+
+export function buildFallback(type, opts = {}) {
+  const g = new THREE.Group(); g.name = opts.name || type
+  const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...extra })
+  const concrete = mat(P.concrete), steel = mat(P.steel), blue = mat(P.blue), water = mat(P.influent, { transparent: true, opacity: 0.78, depthWrite: false }), glass = mat(P.glass, { transparent: true, opacity: 0.3, depthWrite: false })
+  const box = (w, h, d, x, y, z, m, name) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = true; o.receiveShadow = true; if (name) o.name = name; g.add(o); return o }
+  const cylinder = (r, h, x, y, z, m, name, radial = 20) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, radial), m); o.position.set(x, y + h / 2, z); o.castShadow = true; if (name) o.name = name; g.add(o); return o }
+  const pipe = (a, b, r, m) => { const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), d = vb.clone().sub(va); const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 12), m); o.position.copy(va.add(vb).multiplyScalar(0.5)); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); g.add(o); return o }
+  if (type === 'ps_wetwell') {
+    box(17, 0.45, 13, 0, -0.45, 0, concrete, 'wetwell-base')
+    for (const [x, z, w, d] of [[0, -6.2, 17, .45], [0, 6.2, 17, .45], [-8.2, 0, .45, 12], [8.2, 0, .45, 12]]) box(w, 4.8, d, x, 0, z, concrete).userData.shell = true
+    const surface = new THREE.Mesh(new THREE.PlaneGeometry(15.8, 11.2), water); surface.rotation.x = -Math.PI / 2; surface.position.y = 1.15; surface.name = 'wetwell-water'; surface.userData.waterSurface = true; g.add(surface)
+    for (let i = 0; i < 3; i++) { const z = -3.5 + i * 3.5; cylinder(.58, 1.3, 5.3, .25, z, blue, `pump-${i + 1}`); cylinder(.18, 2.7, 5.3, 1.5, z, steel); pipe([5.3, 3.9, z], [7.4, 3.9, z], .16, steel) }
+    box(1.2, .3, 10, -7.1, 4.45, 0, steel, 'screen-grating')
+  } else if (type === 'ps_pumps_crane') {
+    box(15, .45, 11, 0, 0, 0, concrete); box(14, 4.8, .25, 0, 0, -5.2, concrete); box(14, 4.8, .25, 0, 0, 5.2, concrete)
+    box(15, .22, 11, 0, 5, 0, concrete, 'roof').userData.roof = true
+    for (let i = 0; i < 3; i++) { const x = -4 + i * 4; cylinder(.78, 1.6, x, .45, 0, blue, `motor-${i + 1}`); cylinder(.28, 1.25, x, 2, 0, steel); box(1.2, .18, 8.5, x, 3.7, 0, steel) }
+    for (const x of [-6.8, 6.8]) { box(.24, 5.2, .24, x, 0, -4.3, steel); box(.24, 5.2, .24, x, 0, 4.3, steel) }
+    box(14, .24, .24, 0, 5.05, 0, P.yellow ? mat(P.yellow) : steel)
+  } else if (type === 'ps_storage_tank') {
+    box(25, .45, 19, 0, -.45, 0, concrete); box(24, 6.5, .45, 0, 0, -9.25, concrete); box(24, 6.5, .45, 0, 0, 9.25, concrete); box(.45, 6.5, 18, -11.8, 0, 0, concrete); box(.45, 6.5, 18, 11.8, 0, 0, concrete)
+    const surface = new THREE.Mesh(new THREE.PlaneGeometry(22.8, 17.5), water); surface.rotation.x = -Math.PI / 2; surface.position.y = 2.1; surface.name = 'storage-water'; surface.userData.waterSurface = true; g.add(surface)
+    for (const x of [-7.5, -2.5, 2.5, 7.5]) box(.35, 6.2, 17.5, x, 0, 0, concrete)
+    for (let i = 0; i < 2; i++) cylinder(.75, 1.45, -14 + i * 2.1, 0, 0, blue, `drain-pump-${i + 1}`)
+  } else {
+    cylinder(5.2, 8.5, 0, 0, 0, glass, 'prefab-vessel', 32); cylinder(4.8, .3, 0, 8.5, 0, steel, 'prefab-rim', 32); cylinder(.38, 1.5, 0, 0, 0, blue, 'prefab-pump')
+    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) { const x = Math.cos(a) * 7.2, z = Math.sin(a) * 7.2; box(.16, 1.2, .16, x, 0, z, steel) }
+    pipe([-5.2, 1.2, 0], [-8.3, 1.2, 0], .3, steel); box(4, 2.6, 3, 8, 0, 0, concrete, 'control-kiosk')
+  }
+  g.userData.modelType = type
+  return g
+}
+
+export class PumpStationWorld {
+  constructor(hostEl, { engine, station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onEvent = () => {} } = {}) {
+    this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent
+    this.kind = ['sewage', 'rain', 'storage', 'integrated'].includes(station.kind) ? station.kind : 'sewage'
+    this.items = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = 0; this.cut = false
+    this.init(); this.build()
+  }
+  init() {
+    this.engine = engine
+    this.root = this.engine.root; this.root.name = this.root.name || 'pump-station-root'
+    this.camera = this.engine.camera || this.engine.views?.camera
+    this.renderer = this.engine.renderer
+    this.canvas = this.host.querySelector('canvas') || this.renderer?.domElement
+    this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.onClick = e => this.pick(e); this.canvas?.addEventListener('click', this.onClick)
+    this.resize = () => this.engine.resize?.()
+    this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(this.resize) : null; this.resizeObserver?.observe(this.host)
+    this.engine.setTick?.((time, dt) => this.tick(time, dt))
+  }
+  build() {
+    const groundMat = new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; this.root.add(ground)
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); this.root.add(road)
+    const types = this.kind === 'storage' ? ['ps_wetwell', 'ps_storage_tank'] : this.kind === 'integrated' ? ['ps_prefab'] : ['ps_wetwell', 'ps_pumps_crane']
+    const positions = this.kind === 'storage' ? [[-17, 0, -2], [9, 0, -1]] : this.kind === 'integrated' ? [[-1, 0, -2]] : [[-17, 0, -2], [7, 0, -2]]
+    types.forEach((type, i) => { const o = buildFallback(type, { name: type }); o.position.set(...positions[i]); this.root.add(o); this.items.push({ type, obj: o, position: positions[i] }); this.loadModel(type, o, positions[i]) })
+    this.addInfrastructure()
+    this.addLabels()
+    this.bindDeviceState()
+    this.setViews(VIEWS)
+    this.updateLevel(this.station.level)
+    this.refreshShadow()
+  }
+  async loadModel(type, fallback, pos) {
+    const loader = MODEL_LOADERS[`./models/${type}.js`]; if (!loader) return
+    try { const mod = await loader(); if (this.disposed || typeof mod.build !== 'function') return; const obj = mod.build({ station: this.station, type }); if (!obj?.isObject3D) return; obj.position.set(...pos); this.root.remove(fallback); this.root.add(obj); const item = this.items.find(x => x.obj === fallback); if (item) item.obj = obj; this.bindDeviceState(); this.refreshShadow() } catch { /* 保留本地模型兜底 */ }
+  }
+  addInfrastructure() {
+    const pipeMat = new THREE.MeshStandardMaterial({ color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .5, metalness: .45, roughness: .32 })
+    const lines = this.kind === 'integrated' ? [[[-10, 1, 11], [16, 1, 11]]] : [[[-28, 1, -2], [-25, 1, -2], [-25, 2.5, -2], [-20, 2.5, -2]], [[12, 5.5, -6], [20, 5.5, -6], [20, 2, -6], [29, 2, -6]], [[-3, 4.5, -10], [13, 4.5, -10], [13, 4.5, 0]]]
+    for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) { const a = new THREE.Vector3(...pts[i]), b = new THREE.Vector3(...pts[i + 1]), d = b.clone().sub(a); const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, d.length(), 12), pipeMat); mesh.position.copy(a.add(b).multiplyScalar(.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); this.root.add(mesh) }
+    if (this.kind === 'integrated') for (let x = -25; x <= 25; x += 5) { const post = new THREE.Mesh(new THREE.BoxGeometry(.18, 1.5, .18), new THREE.MeshStandardMaterial({ color: P.steel })); post.position.set(x, .75, 14); this.root.add(post) }
+    this.flow = null
+    try { for (const points of lines) { const effect = WaterEffects?.createFlowPipe?.(points, { color: C.lineWater, arrowColor: C.lineWaterArrow, speed: 1.2 }); if (effect?.mesh) this.root.add(effect.mesh); if (effect) (this.flow ||= []).push(effect) } } catch { this.flow = null }
+  }
+  addLabels() {
+    const names = this.kind === 'storage' ? [['前池湿井', -17, 7, -2], ['地下调蓄池', 9, 7, -1], ['放空泵站', -17, 4, 7]] : this.kind === 'integrated' ? [['一体化预制泵站', -1, 10, -2], ['电气控制区', 8, 4, 1]] : [['进水格栅湿井', -17, 7, -2], ['提升泵机间', 7, 7, -2], ['电气控制区', 19, 4, 6]]
+    this.labels = names.map(([text, x, y, z], index) => ({ id: `pump-label-${index}`, html: `<b>${text}</b>`, anchor: () => new THREE.Vector3(x, y, z), priority: 5 }))
+    this.engine.setLabels?.(this.labels)
+  }
+  setViews(views = VIEWS) {
+    const center = new THREE.Vector3(0, 0, 0); this.views = views
+    const viewBoxes = { all: [center, 75], wetwell: [new THREE.Vector3(-17, 1, -2), 31], pumps: [new THREE.Vector3(8, 2, -2), 29], control: [new THREE.Vector3(19, 2, 5), 26] }
+    this.viewBoxes = viewBoxes; this.engine.setViews?.(CAMERAS); this.goView('all')
+  }
+  goView(key) { const [target, distance] = this.viewBoxes?.[key] || [new THREE.Vector3(0, 0, 0), 75]; const preset = CAMERAS[key]; if (this.camera && preset) { this.camera.position.fromArray(preset.position); this.camera.lookAt(...preset.target) } else if (this.camera) { this.camera.position.copy(target).add(new THREE.Vector3(.72, .66, 1).normalize().multiplyScalar(distance)); this.camera.lookAt(target) } this.engine.goView?.(key, true); this.activeView = key }
+  setRoofCut(on) { this.cut = !!on; this.engine.setRoofCut?.(this.cut); this.root.traverse(o => { if (o.userData.roof || /roof/i.test(o.name)) o.visible = !this.cut }) }
+  setShellOpacity(value) { this.shellAlpha = clamp(value, .12, 1); this.engine.setShellOpacity?.(this.shellAlpha); this.root.traverse(o => { if (o.isMesh && (o.userData.shell || /wetwell|prefab|shell|wall/i.test(o.name))) { o.material.transparent = this.shellAlpha < .98; o.material.opacity = this.shellAlpha; o.material.depthWrite = this.shellAlpha >= .98 } }) }
+  setClipY(value) { this.clip = clamp(value, -5, 8); this.engine.setClipY?.(this.clip); this.root.traverse(o => { if (o.isMesh && !o.userData.waterSurface) { o.material.clippingPlanes = this.clip > -5 ? [new THREE.Plane(new THREE.Vector3(0, -1, 0), this.clip)] : []; o.material.clipShadows = true } }); if (this.renderer) this.renderer.localClippingEnabled = true }
+  setLabels(value) { this.engine.setLabels?.(this.labels || []); this.setLabelsVisible(value) }
+  setLabelsVisible(value) { this.labelsOn = !!value; this.engine.setLabelsVisible?.(this.labelsOn) }
+  setTick(t) { this.time = t }
+  refreshShadow() { this.engine.refreshShadow?.(); if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true }
+  markActive(device, fault = false) { this.root.traverse(o => { if (o.userData.deviceId === device?.id) { o.userData.fault = fault; o.material?.emissive?.setHex(fault ? P.fault : P.run) } }) }
+  bindDeviceState() {
+    const all = [...this.devices, ...this.scada]
+    let index = 0
+    this.root.traverse(o => {
+      if (!/pump|motor/i.test(o.name) || o.userData.deviceId) return
+      const device = all[index++]
+      if (!device) return
+      const fault = statusFault(device.status || device.state || device.alarm)
+      o.userData.deviceId = device.id
+      o.userData.device = device
+      o.userData.status = device.status || device.state || (fault ? '故障' : '运行')
+      o.userData.current = device.current ?? device.currentA ?? device.telemetry?.current
+      o.userData.frequency = device.frequency ?? device.freq ?? device.telemetry?.frequency
+      o.userData.fault = fault
+      if (fault) this.engine.markActive?.(device, true)
+    })
+    const gas = this.gasPts.at(-1); const gasValue = Number(typeof gas === 'number' ? gas : gas?.value ?? gas?.val)
+    this.gasAlarm = Number.isFinite(gasValue) && gasValue > Number(gas?.alarmLevel ?? gas?.threshold ?? 10)
+    if (this.gasAlarm) this.root.traverse(o => { if (/pump|motor/i.test(o.name)) o.userData.fault = true })
+  }
+  setLevel(value) { this.levelOverride = clamp(value, 0, 100); this.updateLevel(this.levelOverride) }
+  updateLevel(value) {
+    const raw = Number(value); const stop = Number(this.station.stopLevel) || 5; const current = Number.isFinite(raw) ? raw : 0; this.levelRatio = clamp(current / stop, 0, 1.2)
+    const surfaces = []; this.root.traverse(o => { if (o.userData.waterSurface) surfaces.push(o) })
+    const flushWave = this.flushOn ? Math.abs(Math.sin(this.time * 2.8)) * .45 : 0
+    surfaces.forEach((o, i) => { o.position.y = .35 + this.levelRatio * (i ? 4.4 : 2.7) + flushWave })
+    if (this.lastEmittedLevel == null || Math.abs(current - this.lastEmittedLevel) >= .03) { this.lastEmittedLevel = current; this.emit('level', { level: current, ratio: this.levelRatio }) }
+  }
+  setSimulation({ rainOn = this.rainOn, flushOn = this.flushOn, level = this.levelOverride } = {}) { this.rainOn = rainOn; this.flushOn = flushOn; this.levelOverride = level; if (level != null) this.updateLevel(level) }
+  pick(event) { const rect = this.renderer.domElement.getBoundingClientRect(); this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1); this.raycaster.setFromCamera(this.pointer, this.camera); const hits = this.raycaster.intersectObjects(this.root.children, true); const hit = hits.find(x => x.object.userData.deviceId || x.object.userData.device || /pump|motor|control/i.test(x.object.name)); if (hit) { const o = hit.object; this.selected = o; this.emit('device', { id: o.userData.deviceId || o.userData.device?.id, name: o.name || o.userData.device?.name || '泵组设备', object: o }) } }
+  tick(time, dt = 0.016) { if (this.disposed) return; this.time = time; if (this.rainOn && this.levelOverride == null) { this.rainStartedAt ??= this.time; const base = Number(this.station.level) || 0; const rise = (this.time - this.rainStartedAt) * .16; this.updateLevel(Math.min(Number(this.station.stopLevel) || 5, base + rise)) } else this.rainStartedAt = null; if (this.flushOn && this.kind === 'storage') this.updateLevel(this.levelOverride ?? this.station.level); this.root.traverse(o => { if (/motor|pump/i.test(o.name)) o.rotation.y += .5 * dt; if (o.userData.fault) o.material?.emissive?.setHex(Math.sin(this.time * 6) > 0 ? P.fault : P.red) }); this.flow?.forEach?.(effect => effect.update?.(dt)); if (this.rainOn || this.flushOn || this.devices.some(d => statusFault(d.status))) this.engine.markActive?.() }
+  dispose() { this.disposed = true; this.engine.setTick?.(null); this.resizeObserver?.disconnect(); this.canvas?.removeEventListener('click', this.onClick); this.engine.setLabels?.([]); this.root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose()); else o.material?.dispose?.() }); this.flow?.forEach?.(effect => effect?.dispose?.()); this.flow?.dispose?.() }
+}
+
+export { VIEWS, MODEL_NAMES }
