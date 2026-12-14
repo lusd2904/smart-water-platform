@@ -3,7 +3,8 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { makePlan, arrange, connections, ZONES, TYPE_NAME } from './layout.js'
+import { makePlan, arrange, connections, ZONES, TYPE_NAME, DEFAULT_SIZE } from './layout.js'
+import { M } from './core/materials.js'
 import { buildSite, buildOffice, buildPowerRoom } from './site.js'
 import { buildPlaceholder } from './placeholder.js'
 import { FlowLines, routeOf } from './flow.js'
@@ -90,6 +91,10 @@ export class TwinWorld {
   // ---------- 场景装配 ----------
   async build() {
     const plan = makePlan(this.units, this.plant)
+    plan.push(
+      { key: 'site-office', type: 'office', name: TYPE_NAME.office, zone: 'front', col: 'front', unitId: null, idx: 0, count: 1 },
+      { key: 'site-power-room', type: 'power_room', name: TYPE_NAME.power_room, zone: 'front', col: 'front', unitId: null, idx: 0, count: 1 },
+    )
     const types = [...new Set(plan.map(it => it.type).filter(t => t !== 'office' && t !== 'power_room'))]
     let done = 0
     this.emit('progress', { done, total: types.length })
@@ -118,14 +123,22 @@ export class TwinWorld {
       obj.traverse(o => { if (o.isMesh && o.castShadow === false && !o.material?.transparent) o.castShadow = true })
       obj.updateMatrixWorld(true)
       // T23：屋顶构件（对象或材质带 roof 标记），选中单元 / 分层展开时隐藏
-      const roofs = []
-      obj.traverse(o => { if (o.userData.roof || (o.isMesh && !Array.isArray(o.material) && o.material?.userData?.roof)) roofs.push(o) })
+      const roofs = [], enclosures = []
+      const equipRoots = (Array.isArray(obj.userData.equip) ? obj.userData.equip : []).map(e => e?.object).filter(Boolean)
+      const isInEquip = o => { let p = o; while (p && p !== obj) { if (equipRoots.includes(p) || p.userData?.__equip) return true; p = p.parent } return false }
+      obj.traverse(o => {
+        const mat = !Array.isArray(o.material) ? o.material : null
+        if (o.userData.roof || (o.isMesh && mat?.userData?.roof)) roofs.push(o)
+        let p = o, marked = false
+        while (p && p !== obj) { if (p.userData?.enclosure === true || p.userData?.wall === true) { marked = true; break } p = p.parent }
+        if (!isInEquip(o) && (marked || (o.isMesh && (mat?.userData?.enclosure === true || mat === M.wallPanel)))) enclosures.push(o)
+      })
       const box = new THREE.Box3()
       obj.traverse(o => { if ((o.isMesh || o.isInstancedMesh) && !o.userData.noPick && o.geometry) { o.geometry.computeBoundingBox?.(); const b = o.geometry.boundingBox; if (b) box.union(b.clone().applyMatrix4(o.matrixWorld)) } })
       if (box.isEmpty()) box.setFromObject(obj)
       const sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3())
       it.obj = obj; it.fp = { w: Math.max(4, sz.x), d: Math.max(4, sz.z) }; it.off = c; it.h = box.max.y
-      it.status = 'run'; it.roofs = roofs
+      it.status = 'run'; it.roofs = roofs; it.enclosures = [...new Set(enclosures)]
       obj.userData.__item = it
     }
     const L = this.L = arrange(plan, it => it.fp)
@@ -475,8 +488,8 @@ export class TwinWorld {
     c.enableDamping = true; c.dampingFactor = 0.08; c.maxPolarAngle = 1.36; c.minDistance = 10; c.maxDistance = this.radius * 3.2; c.screenSpacePanning = false
     // T23 性能：阻尼惯性收尾时 three 每帧都会发 change（位移判定阈值极小），若一律视为交互会让渲染一直停不下来。
     // 只把「拖动中 + 松手后 1.2s」算作交互（满帧），之后剩下的亚像素惯性按空闲帧率收尾；标签照常按相机矩阵变化重排
-    c.addEventListener('start', () => { this._ctlOn = true; this.markActive() })
-    c.addEventListener('end', () => { this._ctlOn = false; this._ctlEnd = performance.now(); this.markActive() })
+    c.addEventListener('start', () => { this._ctlOn = true; this._qualityInteractive(true); this.markActive() })
+    c.addEventListener('end', () => { this._ctlOn = false; this._ctlEnd = performance.now(); this._qualityInteractive(false); this.markActive() })
     c.addEventListener('change', () => { if (this._ctlOn || performance.now() - (this._ctlEnd || 0) < 1200) this.markActive(); else { this._lbDirty = true; this._wake() } })
     c.zoomSpeed = 1.1; c.rotateSpeed = 0.6
     c.target.copy(this._target0 || this.center)
@@ -505,8 +518,9 @@ export class TwinWorld {
     const el = this.host; const w = el.clientWidth || 1, h = el.clientHeight || 1
     // T23 性能：舞台经 ScreenFit 缩放，像素比按「屏幕实际像素 / 舞台 CSS 像素」取并限制在 0.75~1.5，避免 Retina 上按 1920×1.5 超采样
     const sc = el.getBoundingClientRect().width / w || 1
-    const base = Math.min(1.5, Math.max(0.75, (window.devicePixelRatio || 1) * sc))
-    const pr = this.lowGpu ? 1 : Math.max(0.5, base * ((this.qTier || 0) >= 3 ? 0.75 : 1))   // T24：仅 3 档缩像素比
+    const base = Math.min(this.qMode === 'ultra' ? 2 : 1.75, Math.max(0.75, (window.devicePixelRatio || 1) * sc))
+    const cap = this.qMode === 'smooth' || this._qualityDragging ? 1 : base
+    const pr = this.lowGpu ? 1 : Math.min(cap, (this.qTier || 0) >= 3 ? 0.75 : cap)
     if (Math.abs(pr - this.renderer.getPixelRatio()) > 0.01) { this.renderer.setPixelRatio(pr); this.composer?.setPixelRatio(pr) }
     this.renderer.setSize(w, h, false); this.composer?.setSize(w, h); this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px'
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.size = { w, h }; this._lbDirty = true; this.markActive()
@@ -519,10 +533,11 @@ export class TwinWorld {
     for (const h of hits) {
       if (h.object.userData.noPick || !h.object.visible) continue
       let o = h.object, equip = null
-      while (o) { if (!equip && o.userData.__equip) equip = o.userData.__equip; if (o.userData.__item) break; o = o.parent }
+      let keepInCut = false
+      while (o) { if (!equip && o.userData.__equip) equip = o.userData.__equip; if (o.userData?.keepInCut === true) keepInCut = true; if (o.userData.__item) break; o = o.parent }
       if (!o) continue
       const item = o.userData.__item
-      if (item.cutOn && !equip && h.point.y > item._cutY + 0.02) continue   // T23 去顶：剖切面以上已不可见的部分不参与拾取
+      if (item.cutOn && !equip && !keepInCut && h.point.y > item._cutY + 0.02) continue   // T23 去顶：剖切面以上已不可见的部分不参与拾取
       if (item.unitId == null) return { item, unitId: null, equip: null, distance: h.distance }
       return { item, unitId: item.unitId, equip, distance: h.distance }
     }
@@ -606,13 +621,12 @@ export class TwinWorld {
   // 设备本体（equip）不剖切。选中单元时该单元自动去顶，工具栏「去顶」对全厂生效；分层展开中的建筑不剖切（楼层会上抬）
   cutInfo(it) {
     if (it._cutY !== undefined) return it._cutY
-    if (it.type === 'power_room' || !it.roofs || !it.roofs.length) return (it._cutY = null)
-    if (it.explodeK > 0) return null
+    if ((!it.roofs || !it.roofs.length) && (!it.enclosures || !it.enclosures.length)) return (it._cutY = null)
     it.obj.updateMatrixWorld(true)
     let y = -Infinity
-    for (const o of it.roofs) { const b = new THREE.Box3().setFromObject(o); if (!b.isEmpty()) y = Math.max(y, b.min.y) }
-    if (!isFinite(y)) return (it._cutY = null)
-    return (it._cutY = Math.max(y - 0.35, (it.box ? it.box.min.y : 0) + 2.2))
+    for (const o of it.roofs || []) { const b = new THREE.Box3().setFromObject(o); if (!b.isEmpty()) y = Math.max(y, b.min.y) }
+    if (!isFinite(y)) y = it.box?.max.y ?? 0
+    return (it._cutY = Math.min(y - 0.35, (it.box ? it.box.min.y : 0) + 1.35))
   }
   matOwners() {
     if (this._mo) return this._mo
@@ -627,14 +641,19 @@ export class TwinWorld {
     return mo
   }
   setCut(it, on, stale) {
-    on = !!on; if (!!it.cutOn === on) return false
+    on = !!on
+    const exploded = it === this.exploded || it.explodeK > 0
+    for (const o of [...(it.roofs || []), ...(it.enclosures || [])]) o.visible = exploded ? false : !(on || ((it.unitId != null && it.unitId === this.selected)))
+    if (exploded) on = false
+    if (!!it.cutOn === on) return false
     const y = this.cutInfo(it); if (y == null) return false
     it.cutOn = on; this.renderer.localClippingEnabled = true
     const planes = it._cutPlanes || (it._cutPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), y)])
     const ex = new Set(); for (const e of it.equip || []) e.object.traverse(o => ex.add(o))
+    it.obj.traverse(o => { if (o.userData?.keepInCut === true) o.traverse(c => ex.add(c)) })
     const mo = this.matOwners()
     it.obj.traverse(o => {
-      if (!o.isMesh || !o.material || ex.has(o)) return
+      if (!o.isMesh || !o.material || ex.has(o) || o.userData?.keepInCut === true) return
       // 只被本单元建筑使用的材质原地加裁剪面（模型动画仍改得到它）；与其他单元/设备/场景共用的材质先克隆一份再改
       if (!o.userData.__cutOwn) {
         const own = m => mo.get(m.uuid) === it.key + '#b' ? m : m.clone()
@@ -642,8 +661,6 @@ export class TwinWorld {
       }
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) { m.clippingPlanes = on ? planes : null; m.clipShadows = true; m.needsUpdate = true; if (stale) stale.add(m.uuid) }
     })
-    const keepOff = (it.unitId != null && it.unitId === this.selected) || this.exploded === it
-    for (const o of it.roofs || []) o.visible = on || keepOff ? false : true
     this.renderer.shadowMap.needsUpdate = true; this.markActive()
     return true
   }
@@ -651,7 +668,7 @@ export class TwinWorld {
     if (!this.items || !this.items.length || !this.renderer) return
     const hv = this.hovered; if (hv && hv.unitId != null) this.applyTint(hv, 0)
     const stale = new Set()
-    for (const it of this.items) this.setCut(it, (this.cutAll || (it.unitId != null && it.unitId === this.selected)) && this.exploded !== it && !(it.explodeK > 0), stale)
+    for (const it of this.items) this.setCut(it, this.cutAll || (it.unitId != null && it.unitId === this.selected), stale)
     if (stale.size) for (const [k, m] of this.tintCache) if (stale.has(k.slice(0, k.lastIndexOf(':')))) { m.dispose(); this.tintCache.delete(k) }
     if (hv && hv.unitId != null) this.applyTint(hv, 1)
   }
@@ -663,7 +680,7 @@ export class TwinWorld {
     if (prev) {
       prev.explodeTo = 0; this.floorTags(prev, false)
       // 单元建筑仍处于选中时保持去顶
-      if (prev.unitId == null || prev.unitId !== this.selected) for (const o of prev.roofs || []) o.visible = true
+      for (const o of [...(prev.roofs || []), ...(prev.enclosures || [])]) o.visible = prev.unitId != null && prev.unitId === this.selected ? false : true
     }
     this.exploded = null; this._hoverKey = null
     if (it) {
@@ -671,7 +688,8 @@ export class TwinWorld {
       if (it.unitId == null) { if (this.selected != null) this.selectUnit(null) }
       else if (this.selected !== it.unitId) this.selectUnit(it.unitId, { fly: false })
       this.exploded = it
-      it.explodeTo = 1; for (const o of it.roofs || []) o.visible = false; this.floorTags(it, true)
+      it.explodeTo = 1; for (const o of [...(it.roofs || []), ...(it.enclosures || [])]) o.visible = false; this.floorTags(it, true)
+      this.cutAll = true; this.emit('cut', true)
       const fl = it.obj.userData.floors, gap = it.obj.userData.floorGap || 3
       const b = it.box.clone(); b.max.y += fl.length * gap
       const { pos, target } = this.camFor(b, { k: 1.15, dir: [0.55, 0.5, 1], minDist: 46, inset: this.selected != null ? this.panelInset.unit : 0 })
@@ -797,6 +815,20 @@ export class TwinWorld {
       if (rt && rt.samples !== s) { rt.samples = s; rt.dispose() }
     }
   }
+  setQuality(mode) {
+    if (!['ultra', 'balanced', 'smooth'].includes(mode)) return
+    this.qMode = mode; this.qTier = 0
+    if (this.bloom) this.bloom.enabled = true
+    this.applyMsaa(0)
+    if (this.sun?.shadow?.mapSize.x !== 2048) { this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; this.renderer.shadowMap.needsUpdate = true }
+    this.resize(); this.markActive()
+  }
+  _qualityInteractive(on) {
+    if (this.qMode !== 'balanced' || this.lowGpu) return
+    clearTimeout(this._qualityTimer)
+    if (on) { this._qualityDragging = true; this.resize() }
+    else this._qualityTimer = setTimeout(() => { this._qualityDragging = false; this.resize() }, 180)
+  }
   setQualityTier(n) {
     n = Math.max(0, Math.min(3, n | 0)); if (n === (this.qTier || 0)) return
     this.qTier = n; this._fs = []; this._fsBad = 0; this._fsGood = 0
@@ -805,7 +837,6 @@ export class TwinWorld {
     const ms = n >= 2 ? 1024 : 2048, sh = this.sun && this.sun.shadow
     if (sh && sh.mapSize.x !== ms) { sh.mapSize.set(ms, ms); if (sh.map) { sh.map.dispose(); sh.map = null } this.renderer.shadowMap.needsUpdate = true }
     this.resize(); this.markActive()
-    console.info('[twin3d] 画质档位 ->', n)
   }
   // 场景是否有常驻动画（水流、故障闪烁、设备动画、选中呼吸、摄像头、监控画面）
   hasAnim() {
@@ -840,7 +871,7 @@ export class TwinWorld {
     const gap = this._lastFrame ? fn - this._lastFrame : 0, wasIdle = this.idle
     this._lastFrame = fn
     this.schedule()
-    if (!this.lowGpu && !wasIdle && gap > 0 && gap < 500) this.sampleFrame(gap)
+    if (!this.lowGpu && this.qMode === 'balanced' && !wasIdle && gap > 0 && gap < 500) this.sampleFrame(gap)
     const dt = Math.min(this.clock.getDelta(), 0.12); this.t += dt; const t = this.t
     if (this.tween && !this.patrol?.paused) {
       const tw = this.tween; tw.t += dt; const k = ease(Math.min(1, tw.t / tw.dur))

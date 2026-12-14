@@ -60,9 +60,13 @@ export function buildOffice(opts = {}) {
   const W = 34, D = 16, F = 4, FH = 3.8, BW = 22, BX = -6, T = 0.3, GAP = 2.6
   // 基座、东侧单层裙楼、入口雨棚（不参与分层）
   pb.box(W, 0.4, D, 0, 0, 0, MAT.bWall2)
-  pb.box(12, 6, D - 2, 11, 0.4, 0, MAT.bWall)
-  pb.boxC(11.4, 4.2, 0.08, 11, 3.4, (D - 2) / 2 + 0.02, MAT.bGlass)
-  pb.box(12.6, 0.4, D - 1.4, 11, 6.4, 0, MAT.bRoof)
+  const annex = new THREE.Group(); annex.name = 'annex-enclosure'; annex.userData.enclosure = true
+  const ap = new PartBuilder()
+  ap.box(12, 6, D - 2, 11, 0.4, 0, MAT.bWall)
+  ap.boxC(11.4, 4.2, 0.08, 11, 3.4, (D - 2) / 2 + 0.02, MAT.bGlass)
+  ap.build(annex); g.add(annex)
+  const annexRoof = new THREE.Group(); annexRoof.userData.roof = true
+  const arp = new PartBuilder(); arp.box(12.6, 0.4, D - 1.4, 11, 6.4, 0, MAT.bRoof); arp.build(annexRoof); g.add(annexRoof)
   pb.box(6, 0.3, 3, -6, 3.6, D / 2 + 1.5, MAT.bWall2)
   pb.box(0.4, 3.6, 0.4, -8.7, 0, D / 2 + 2.8, MAT.bFrame)
   pb.box(0.4, 3.6, 0.4, -3.3, 0, D / 2 + 2.8, MAT.bFrame)
@@ -72,14 +76,15 @@ export function buildOffice(opts = {}) {
   const x0 = BX - BW / 2, x1 = BX + BW / 2, zf = D / 2 - T / 2
   for (let f = 0; f < F; f++) {
     const fl = new THREE.Group(); fl.name = 'floor-' + (f + 1); fl.userData.floor = f + 1
-    const p = new PartBuilder(), y = 0.4 + f * FH
+    const p = new PartBuilder(), ep = new PartBuilder(), enclosure = new THREE.Group(), y = 0.4 + f * FH
+    enclosure.name = 'enclosure'; enclosure.userData.enclosure = true
     p.box(BW, 0.25, D, BX, y, 0, MAT.bWall2)                                          // 楼板
     for (const s of [-1, 1]) {
-      p.box(BW, 0.75, T, BX, y + 0.25, s * zf, MAT.bWall)                             // 窗台
-      p.box(BW, FH - 3.0, T, BX, y + 3.0, s * zf, MAT.bWall)                          // 窗上檐
-      p.boxC(BW - 2 * T, 2.0, 0.08, BX, y + 2.0, s * zf, MAT.bGlass)                  // 玻璃带
-      for (let k = 0; k <= 10; k++) p.boxC(0.14, 2.0, T + 0.1, x0 + 0.7 + k * 2.06, y + 2.0, s * zf, MAT.bFrame)
-      p.box(T, FH - 0.25, D - 2 * T, BX + s * (BW / 2 - T / 2), y + 0.25, 0, MAT.bWall) // 山墙
+      ep.box(BW, 0.75, T, BX, y + 0.25, s * zf, MAT.bWall)                             // 窗台
+      ep.box(BW, FH - 3.0, T, BX, y + 3.0, s * zf, MAT.bWall)                          // 窗上檐
+      ep.boxC(BW - 2 * T, 2.0, 0.08, BX, y + 2.0, s * zf, MAT.bGlass)                  // 玻璃带
+      for (let k = 0; k <= 10; k++) ep.boxC(0.14, 2.0, T + 0.1, x0 + 0.7 + k * 2.06, y + 2.0, s * zf, MAT.bFrame)
+      ep.box(T, FH - 0.25, D - 2 * T, BX + s * (BW / 2 - T / 2), y + 0.25, 0, MAT.bWall) // 山墙
     }
     p.boxC(BW + 0.2, 0.25, 0.4, BX, y + FH, D / 2 + 0.1, MAT.bWall2)                  // 层间线脚
     p.box(3.4, FH - 0.25, 3.4, x1 - T - 1.7, y + 0.25, -D / 2 + T + 1.7, MAT.bWall2)  // 楼梯 / 电梯核心筒
@@ -95,7 +100,7 @@ export function buildOffice(opts = {}) {
     } else {                // 化验室：实验台
       for (let j = 0; j < 3; j++) p.box(13, 0.9, 1.0, BX - 1.5, y + 0.25, -4 + j * 3.4, MAT.steel)
     }
-    p.build(fl)
+    p.build(fl); ep.build(enclosure); fl.add(enclosure)
     const tag = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 0.7), new THREE.MeshBasicMaterial({ map: textTexture(`${f + 1}F · ${ROOMS[f]}`, { w: 640, h: 102, color: C.labelGlow, font: 'bold 54px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif' }), transparent: true, depthWrite: false }))
     tag.position.set(x1 - 2.6, y + 3.4, D / 2 + 0.34); tag.visible = false; tag.userData.noPick = true
     fl.add(tag); fl.userData.tag = tag
@@ -122,14 +127,28 @@ export function buildOffice(opts = {}) {
 export function buildPowerRoom(opts = {}) {
   const g = new THREE.Group(); g.name = opts.id || 'power_room'
   const MAT = siteMaterials(), pb = new PartBuilder()
-  pb.box(16, 5.2, 9, 0, 0, 0, MAT.bWall); pb.box(16.6, 0.4, 9.6, 0, 5.2, 0, MAT.bRoof)
-  for (let k = 0; k < 5; k++) for (let j = 0; j < 5; j++) pb.boxC(1.6, 0.06, 0.06, -6 + k * 3, 1.8 + j * 0.3, 4.53, MAT.bFrame)
-  pb.boxC(2, 2.6, 0.06, 6.4, 1.3, 4.52, MAT.bFrame)
-  for (let k = 0; k < 2; k++) {
-    pb.box(2.2, 2.2, 1.6, -4 + k * 5, 0, -6.4, MAT.steel)
-    for (let f = 0; f < 6; f++) pb.boxC(0.06, 1.8, 1.7, -4.9 + k * 5 + f * 0.35, 1.1, -6.4, MAT.bFrame)
+  pb.box(16, 0.8, 9, 0, 0, 0, MAT.bWall2)
+  const enclosure = new THREE.Group(); enclosure.name = 'enclosure'; enclosure.userData.enclosure = true
+  const ep = new PartBuilder()
+  ep.box(16, 4.0, 0.25, 0, 2.4, -4.38, MAT.bWall)
+  ep.box(16, 4.0, 0.25, 0, 2.4, 4.38, MAT.bWall)
+  ep.box(0.25, 4.0, 8.5, -7.88, 2.4, 0, MAT.bWall)
+  ep.box(0.25, 4.0, 8.5, 7.88, 2.4, 0, MAT.bWall)
+  for (let k = 0; k < 5; k++) for (let j = 0; j < 5; j++) ep.boxC(1.6, 0.06, 0.06, -6 + k * 3, 1.8 + j * 0.3, 4.53, MAT.bFrame)
+  ep.boxC(2, 2.6, 0.06, 6.4, 1.3, 4.52, MAT.bFrame); ep.build(enclosure); g.add(enclosure)
+  const roof = new THREE.Group(); roof.userData.roof = true
+  const rp = new PartBuilder(); rp.box(16.6, 0.4, 9.6, 0, 5.2, 0, MAT.bRoof); rp.build(roof); g.add(roof)
+  // 高压开关柜排、干式变压器与顶部母线槽
+  for (let k = 0; k < 5; k++) {
+    const x = -6 + k * 2.8
+    pb.box(2.2, 3.4, 1.5, x, 0.8, -2.6, MAT.steel)
+    pb.boxC(1.7, 0.8, 0.05, x, 1.8, -1.82, MAT.screen)
+    for (let q = 0; q < 3; q++) pb.boxC(0.05, 0.45, 0.05, x - 0.55 + q * 0.55, 0.95, -1.8, MAT.bFrame)
   }
-  pb.box(12, 2.2, 0.1, 0, 0, -8.2, MAT.bFrame)
+  pb.box(3.4, 2.8, 2.4, 2.8, 1.0, 2.0, MAT.steel)
+  pb.box(0.3, 0.35, 11, -1, 4.2, 0, MAT.copper)
+  for (let k = 0; k < 6; k++) pb.box(0.08, 0.8, 0.08, -3.5 + k * 1.1, 3.7, 0, MAT.copper)
+  pb.box(0.2, 0.25, 8, 5.8, 4.2, 0, MAT.copper)
   pb.build(g)
   const sign = new THREE.Mesh(
     new THREE.PlaneGeometry(5, 0.9),

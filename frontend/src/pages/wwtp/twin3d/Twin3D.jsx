@@ -31,6 +31,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [view, setView] = useState('all')
   const [patrol, setPatrol] = useState(null)
   const [opt, setOpt] = useState({ labels: true, flow: true, cams: true, cut: false })
+  const [quality, setQuality] = useState('balanced')
   const [hover, setHover] = useState(null)
   const [sel, setSel] = useState(null)          // unitId
   const [devs, setDevs] = useState(null)
@@ -53,6 +54,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       plant, units,
       onEvent: (ev, a) => {
         if (ev === 'progress') setProg(a)
+        else if (ev === 'cut') setOpt(o => ({ ...o, cut: !!a }))
         else if (ev === 'ready') setReady(a)
         else if (ev === 'select') { setSel(a); setEquip(null); setDevQ('all') }
         else if (ev === 'equip') setEquip(a)
@@ -117,9 +119,11 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>
       <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
       <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
+      <span className="t3-quality" aria-label="画质"><button className={'t3-btn' + (quality === 'ultra' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('ultra'); W()?.setQuality('ultra') }}>高清</button><button className={'t3-btn' + (quality === 'balanced' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('balanced'); W()?.setQuality('balanced') }}>自适应</button><button className={'t3-btn' + (quality === 'smooth' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('smooth'); W()?.setQuality('smooth') }}>流畅</button></span>
       <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
       {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
       <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => !v)}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
+      {!ready && !err && prog.total > 0 && <span className="t3-load-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, opacity: 0.8 }}><i style={{ display: 'block', width: 56, height: 2, background: `linear-gradient(90deg, ${C.cyan} ${Math.min(100, Math.round(prog.done / prog.total * 100))}%, #20344b 0)` }} />{Math.round(prog.done / prog.total * 100)}%</span>}
     </div>
 
     {patrol && <PatrolBar world={W()} patrol={patrol} unit={units.find(u => u.id === patrol.unitId)}
