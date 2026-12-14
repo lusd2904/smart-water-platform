@@ -1,0 +1,143 @@
+import * as THREE from 'three'
+import { P } from '../../../wwtp/twin3d/core/palette.js'
+import { M } from '../../../wwtp/twin3d/core/materials.js'
+import { PartBuilder } from '../../../wwtp/twin3d/core/builder.js'
+
+export const meta = { type: 'hyd_gate_discharge', name: '弧形闸门与泄洪', size: { w: 20, d: 34, h: 22 }, refs: ['hyd_dam_spillway'] }
+const BAY_Z = [-8, 0, 8]
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+
+function curtainGeometry(z, width = 5.1) {
+  const verts = [], uv = [], indices = [], rows = 18, cols = 4
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows
+    for (let i = 0; i <= cols; i++) {
+      const u = i / cols
+      const x = -1.3 + t * 11.6
+      const y = 14.5 - t * 6.1 - 1.05 * Math.sin(t * Math.PI * 0.82) + Math.sin(t * 26 + u * 8) * 0.075
+      verts.push(x, y, z - width / 2 + width * u)
+      uv.push(u * 2, t * 4)
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const a = j * (cols + 1) + i, b = a + cols + 1
+    indices.push(a, b, a + 1, b, b + 1, a + 1)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  geo.setIndex(indices); geo.computeVertexNormals()
+  return geo
+}
+
+function makeFlowMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { time: { value: 0 }, intensity: { value: 0 }, tint: { value: new THREE.Color(P.effluentHi) } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: 'uniform float time; uniform float intensity; uniform vec3 tint; varying vec2 vUv; void main(){ float bands=0.45+0.35*sin(vUv.y*72.0-time*8.0+sin(vUv.x*24.0)); float streak=smoothstep(0.55,0.96,sin(vUv.x*18.0+vUv.y*41.0-time*5.0)); float a=(0.12+bands*0.28+streak*0.34)*intensity; gl_FragColor=vec4(mix(tint,vec3(1.0),streak*0.75),a); }',
+  })
+}
+
+export function build(opts = {}) {
+  const g = new THREE.Group()
+  g.name = opts.id || meta.type
+  g.userData.size = meta.size
+  g.userData.labelAnchor = new THREE.Vector3(0, 20.5, 0)
+  g.userData.equip = []
+  const pb = new PartBuilder()
+
+  // Four bridge piers set the three clear bays at the same Z stations as the dam spillway.
+  for (const z of [-12, -4, 4, 12]) {
+    pb.box(3.0, 16.2, 1.05, -2.5, 0, z, M.concrete)
+    pb.box(4.2, 0.55, 1.3, -2.5, 15.7, z, M.concreteLight)
+  }
+  pb.box(2.2, 0.75, 28, -2.5, 16.0, 0, M.concreteDark)
+  // Hoist gantry and motor house.
+  for (const z of [-12.5, 12.5]) pb.box(0.65, 3.4, 0.65, -2.5, 16.65, z, M.steel)
+  pb.boxC(0.55, 0.35, 26, -2.5, 20.05, 0, M.steel)
+  pb.box(5.8, 2.5, 8.5, -5.1, 17.0, 0, M.wallPanel)
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(6.05, 0.3, 8.75), M.roof.clone())
+  roof.position.set(-5.1, 19.65, 0); roof.name = '启闭机房屋顶'; roof.userData.roof = true; roof.castShadow = true; g.add(roof)
+  pb.boxC(5.82, 0.12, 8.52, -5.1, 17.1, 0, M.concreteDark)
+
+  const gates = [], drums = [], flowMeshes = [], flowMaterial = makeFlowMaterial()
+  const pivots = []
+  BAY_Z.forEach((z, i) => {
+    const pivot = new THREE.Group()
+    pivot.name = ['左孔', '中孔', '右孔'][i] + '工作闸门'
+    pivot.position.set(-1.45, 15.8, z)
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 3.3, 5.05), M.steel.clone())
+    leaf.position.set(0.15, -1.65, 0)
+    leaf.castShadow = true; leaf.name = pivot.name + '门叶'
+    pivot.add(leaf); g.add(pivot)
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 5.35, 16), M.chrome)
+    hinge.rotation.x = Math.PI / 2; hinge.position.set(-0.12, 0, 0); pivot.add(hinge)
+    const seals = []
+    for (const side of [-1, 1]) {
+      const seal = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.35, 0.16), M.rubber)
+      seal.position.set(0.24, -1.65, side * 2.52); pivot.add(seal); seals.push(seal)
+    }
+    gates.push({ pivot, leaf, seals }); pivots.push(pivot)
+    g.userData.equip.push({ key: 'gate-' + (i + 1), category: '工作闸门', object: leaf, label: ['左孔工作闸门', '中孔工作闸门', '右孔工作闸门'][i] })
+
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.65, 20), M.steel)
+    drum.rotation.x = Math.PI / 2; drum.position.set(-5.1, 19.0, z); drum.name = '卷扬鼓轮 ' + (i + 1); g.add(drum); drums.push(drum)
+    const ropeMat = M.chrome
+    for (const dz of [-1.6, 1.6]) {
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 5.5, 8), ropeMat)
+      rope.position.set(-2.8, 17.2, z + dz); rope.name = '钢丝绳'; g.add(rope)
+    }
+    const curtain = new THREE.Mesh(curtainGeometry(z), flowMaterial)
+    curtain.name = '泄洪水幕 ' + (i + 1); curtain.visible = false; curtain.userData.noPick = true; g.add(curtain); flowMeshes.push(curtain)
+  })
+
+  const particleCount = 144, particleGeo = new THREE.SphereGeometry(0.14, 7, 5)
+  const particleMat = new THREE.MeshBasicMaterial({ color: P.foam, transparent: true, opacity: 0.66, depthWrite: false })
+  const spray = new THREE.InstancedMesh(particleGeo, particleMat, particleCount)
+  spray.name = '消力池水雾粒子'; spray.userData.noPick = true; spray.frustumCulled = false; spray.visible = false; g.add(spray)
+  const seed = (i, salt) => ((i * 9301 + salt * 49297) % 233280) / 233280
+  const particleData = Array.from({ length: particleCount }, (_, i) => ({
+    x: 7.5 + seed(i, 2) * 12, z: (seed(i, 3) - 0.5) * 22,
+    phase: seed(i, 5) * Math.PI * 2, speed: 0.65 + seed(i, 7) * 1.5,
+    drift: (seed(i, 11) - 0.5) * 1.3,
+  }))
+  const matrix = new THREE.Matrix4(), pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scale = new THREE.Vector3()
+  let openings = [0, 0, 0]
+
+  function updateState(state = {}) {
+    const source = state.openings ?? state.openingPct
+    if (Array.isArray(source)) openings = BAY_Z.map((_, i) => clamp(Number(source[i] || 0) > 1 ? Number(source[i]) / 100 : Number(source[i] || 0), 0, 1))
+    else if (source !== undefined) openings = BAY_Z.map(() => clamp(Number(source) > 1 ? Number(source) / 100 : Number(source), 0, 1))
+    openings.forEach((v, i) => {
+      gates[i].pivot.rotation.z = -v * 0.64
+      gates[i].pivot.position.y = 15.8 + v * 0.35
+      drums[i].rotation.z = v * 5.5
+      flowMeshes[i].visible = v > 0.005
+    })
+    const total = openings.reduce((a, b) => a + b, 0)
+    const outflow = Math.max(0, Number(state.outflow ?? total * 420))
+    flowMaterial.uniforms.intensity.value = clamp(Math.max(total / 1.35, outflow / 1100), 0, 1)
+    spray.visible = total > 0.005 || outflow > 2
+    spray.userData.activeCount = Math.round(particleCount * clamp(Math.max(total / 2.4, outflow / 1800), 0, 1))
+    spray.userData.flowFactor = clamp(Math.max(total / 2.2, outflow / 1500), 0, 1)
+  }
+  function animate(t = 0, dt = 0) {
+    flowMaterial.uniforms.time.value = t
+    const active = spray.userData.activeCount || 0, force = spray.userData.flowFactor || 0
+    for (let i = 0; i < particleCount; i++) {
+      const p = particleData[i], enabled = i < active
+      const phase = (t * p.speed + p.phase) % (Math.PI * 2)
+      const rise = enabled ? Math.max(0, Math.sin(phase)) * (1.2 + force * 4.2) : 0
+      pos.set(p.x + Math.sin(t * 2 + p.phase) * p.drift, 0.18 + rise, p.z + Math.cos(t * 1.4 + p.phase) * 0.35)
+      const size = enabled ? 0.3 + force * 0.8 + Math.sin(phase) * 0.18 : 0
+      scale.setScalar(Math.max(0, size)); matrix.compose(pos, quat, scale); spray.setMatrixAt(i, matrix)
+    }
+    spray.instanceMatrix.needsUpdate = true
+  }
+  pb.build(g)
+  g.userData.updateState = updateState
+  g.userData.animate = animate
+  updateState(opts.state || {})
+  return g
+}
