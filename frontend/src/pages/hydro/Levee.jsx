@@ -3,9 +3,11 @@
 // T22-2：险情上报 → 处置 → 销号在业务系统 › 安全应急 › 堤防险情办理（/biz/safety/levee），此处只读 + 深链
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；堤段接口只有两端点坐标，故以两端点连线示意堤线（非真实堤线走向），
 //   颜色按 HYD_STATE_C 状态；选中堤段另起一个描边线图层；有未销号险情的堤段在连线中点画红点
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import Map3D from '../../components/map3d/Map3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -16,7 +18,8 @@ import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supTs,
 } from '../supply/common'
-import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
+import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
+import { SUP_KPI_H } from '../supply/common'
 import { HYD_STATE_C, hydStateTag, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
 
 export const HYD_HAZ_ST = { reported: ['yellow', '已上报'], handling: ['orange', '处置中'], closed: ['gray', '已销号'] }
@@ -25,6 +28,22 @@ const STATE_LV = { 超保证: 1, 超设计: 1, 超警戒: 2, 接近警戒: 3 }
 const SEVERE = ['管涌', '滑坡', '漫溢']
 // 线宽：addLineLayer 按属性 d 插值；d=0 普通 4px，d=1 选中 6px
 const LINE_W = [[0, 4], [1, 6]]
+const Levee3D = lazy(() => import('./levee3d/Levee3D'))
+
+function LeveeGisBg({ m, ls, hazards }) {
+  const { map, ml, ready } = m
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    const hazardItems = (hazards || []).filter(h => h.status !== 'closed').map(h => {
+      const l = ls.find(x => String(x.id) === String(h.leveeId))
+      return l && { lng: (+l.lng + +l.lng2) / 2, lat: (+l.lat + +l.lat2) / 2, kind: 'beacon', state: 'danger', name: h.kind || '堤防险情' }
+    }).filter(Boolean)
+    const layer = addThreeLandmarkLayer(map, ml, 'hyd-levee-3d', { items: hazardItems })
+    return () => { layer.remove(); city.remove() }
+  }, [ready, map, ml, ls, hazards])
+  return <Map3D m={m} />
+}
 
 export default function Levee() {
   const ov = useApi(() => hydApi.levee(), [])
@@ -38,6 +57,7 @@ export default function Levee() {
   const ls = d?.levees || []
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
+  const [stageMode, setStageMode] = useState('map')
   const cur = ls.find(x => x.id === sel) || ls[0]
   const ser = useApi(() => cur ? hydApi.leveeSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const [st, setSt] = useState('open')
@@ -180,9 +200,14 @@ export default function Levee() {
   const left = view === 'defense' ? <F2DefenseLeft q={defQ} onPick={pick} /> : liveLeft
   const right = view === 'defense' ? <F2DefenseRight q={defQ} /> : liveRight
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+  const stageBg = stageMode === 'map' ? <LeveeGisBg m={m} ls={ls} hazards={hz.data?.list} />
+    : <Suspense fallback={<div className="m3d-loading">堤防渗压模型加载中…</div>}><Levee3D levee={cur} hazards={hz.data?.list} defense={defQ.data} onClose={() => setStageMode('map')} /></Suspense>
+  return <HudStage bg={stageBg}>
+    <div className="sup-a-top">{kpis}</div>
+    <HudCols left={left} right={right} top={SUP_KPI_H} />
     <SupFloat pos="tl">
       <div className="row">
+        <button className="hyd-3d-pill" onClick={() => setStageMode(stageMode === '3d' ? 'map' : '3d')}>{stageMode === '3d' ? '🗺️ GIS 地图' : '🧱 堤防渗压剖切 3D'}</button>
         <SupSeg value={view} onChange={setView} options={[['live', '态势'], ['defense', '警戒保证']]} />
         {view === 'defense' && <HudTag c="yellow">演示口径，非考核</HudTag>}
       </div>
@@ -209,6 +234,6 @@ export default function Levee() {
         ['险工险段 · 未销号险情', `${cur.riskPoints ?? '--'} 处 · ${cur.open ?? 0} 起`, cur.open ? SUP_C.danger : undefined],
         ['最近巡查', `${cur.lastPatrol || '--'}（${cur.patrolDays ?? '--'} 天前）`, cur.patrolDays > 7 ? SUP_C.warn : undefined],
       ]}
-      foot={<HudDeepLink to="/biz/safety/levee" params={{ id: cur.id, leveeId: cur.id }}>{canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情'}</HudDeepLink>} />}
-  </SupStage3D>
+      foot={<div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🧱 堤防渗压剖切 3D</button><HudDeepLink to="/biz/safety/levee" params={{ id: cur.id, leveeId: cur.id }}>{canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情'}</HudDeepLink></div>} />}
+  </HudStage>
 }

@@ -3,11 +3,14 @@ import P5BPanel from '../drainage/P5BPanel'
 // 左栏：水库水位与汛限清单 / 合计入出库流量推演 / 水库规模构成；右栏：单库水位-流量过程 / 闸站泵站运行清单（只读）
 // 水库、闸站台账深链业务系统（/biz/equip/ledger）
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；水库为 extrusion 三维柱（柱高 = 蓄水率 rate，颜色按 HYD_STATE_C 状态），闸站泵站为圆点图层；选中水库另起描边环图层
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import Map3D from '../../components/map3d/Map3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
+import { SUP_KPI_H } from '../supply/common'
 import { hydApi } from './api'
 import { hydF1Api } from './api_f1'
 import { F1Storage, F1GatePanel } from './f1'
@@ -15,15 +18,29 @@ import {
   SupFloat, SupPop, SupKpi, SupRole, usePerm, SUP_C, SUP_LEGEND, supGrad,
   supTimeAxis, supValAxis, supLine,
 } from '../supply/common'
-import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
+import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import { HYD_STATE_C, hydStateTag, hydStateCls, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
 
 const CLS_LV = { bad: 1, fault: 1, warn: 2, offline: 3 }
 const lvOf = s => CLS_LV[hydStateCls(s)] || 4
-// 水库柱：半径固定 700 m，柱高 = 蓄水率(%) × 15 m（接口 rate 字段；缺失则为 0 高度，不编造）
-const RES_R = 700
-const RES_H_PER_PCT = 15
 const stColor = s => HYD_STATE_C[s] || SUP_C.primary
+const ReservoirDam3D = lazy(() => import('./dam3d/ReservoirDam3D'))
+
+function ReservoirGisBg({ m, res, gates, on }) {
+  const { map, ml, ready } = m
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    const items = [
+      ...(on.res ? res.filter(r => r.lat && r.lng).map(r => ({ lng: r.lng, lat: r.lat, kind: 'dam', name: r.name, state: r.state, id: r.id })) : []),
+      ...(on.gate ? gates.filter(g => g.lat && g.lng).map(g => ({ lng: g.lng, lat: g.lat, kind: 'gate', name: g.name, state: g.state, id: g.id })) : []),
+    ]
+    const layer = addThreeLandmarkLayer(map, ml, 'hyd-res-3d', { items })
+    return () => { layer.remove(); city.remove() }
+  }, [ready, map, ml, res, gates, on])
+  useSupFit3D(m, [...res, ...gates].map(p => [p.lng, p.lat]), res.length && 'ok', { pad: SUP_FIT_PAD })
+  return <Map3D m={m} />
+}
 
 export default function Reservoir() {
   const ov = useApi(() => hydApi.reservoir(), [])
@@ -35,6 +52,7 @@ export default function Reservoir() {
   const [sel, setSel] = useState(null)
   const [p5Archive, setP5Archive] = useState(null)
   const [pop, setPop] = useState(false)
+  const [stageMode, setStageMode] = useState('map')
   const [on, setOn] = useState({ res: true, gate: true })
   const cur = res.find(r => r.id === sel) || res[0]
   const ser = useApi(() => cur ? hydApi.resSeries(cur.id) : Promise.resolve(null), [cur?.id])
@@ -80,10 +98,10 @@ export default function Reservoir() {
   useEffect(() => {
     if (!ready || !map) return
     const rs = on.res ? res.filter(r => r.lat && r.lng) : []
-    setData(map, 'res-col', fc(rs.map(r => circlePolygon(r.lng, r.lat, RES_R, {
+    setData(map, 'res-col', fc(rs.map(r => circlePolygon(r.lng, r.lat, 110, {
       kind: 'res', id: r.id, name: r.name, scale: r.scale, state: r.state, level: r.level, floodLimit: r.floodLimit,
       storage: r.storage, capacity: r.capacity, inflow: r.inflow, outflow: r.outflow,
-      color: stColor(r.state), h: (r.rate || 0) * RES_H_PER_PCT, rainCap: fmap[r.id]?.rainCapAvailMm,
+      color: stColor(r.state), h: Math.max(8, Math.min(34, (r.rate || 0) * 0.28)), rainCap: fmap[r.id]?.rainCapAvailMm,
     }))))
     const gs = on.gate ? gates.filter(x => x.lat && x.lng) : []
     setData(map, 'gate-pt', fc(gs.map(x => pointFeature(x.lng, x.lat, {
@@ -193,9 +211,14 @@ export default function Reservoir() {
       onPick={x => { setGid(x.id); if (x.lng && x.lat) m.flyTo([x.lng, x.lat]) }} />
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+  const stageBg = stageMode === 'map' ? <ReservoirGisBg m={m} res={res} gates={gates} on={on} />
+    : <Suspense fallback={<div className="m3d-loading">大坝枢纽模型加载中…</div>}><ReservoirDam3D reservoir={cur} feature={curF} gate={curG} series={ser.data} onClose={() => setStageMode('map')} /></Suspense>
+  return <HudStage bg={stageBg}>
+    <div className="sup-a-top">{kpis}</div>
+    <HudCols left={left} right={right} top={SUP_KPI_H} />
     <P5BPanel domain="hydro" topic="reservoir" title="一库一档 · 巡查 · 四全四管" focusId={p5Archive?.id} focusKey={p5Archive?.key} />
     <SupFloat pos="tl">
+      <div className="hyd-3d-switch"><button className={stageMode === '3d' ? 'hyd-3d-pill active' : 'hyd-3d-pill'} onClick={() => setStageMode(stageMode === '3d' ? 'map' : '3d')}>{stageMode === '3d' ? '🗺️ GIS 地图' : '🏞️ 水库大坝 3D 枢纽'}</button></div>
       <div className="row">
         <label><input type="checkbox" checked={on.res} onChange={e => setOn(x => ({ ...x, res: e.target.checked }))} /><span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />水库</span></label>
         <label><input type="checkbox" checked={on.gate} onChange={e => setOn(x => ({ ...x, gate: e.target.checked }))} /><span className="sup-lg"><i style={{ background: SUP_C.primary }} />闸站泵站</span></label>
@@ -206,7 +229,7 @@ export default function Reservoir() {
         <span className="sup-lg"><i style={{ background: SUP_C.danger }} />超设计/故障</span>
         <span className="sup-lg"><i style={{ background: SUP_C.muted }} />备用</span>
       </div>
-      <div className="row sup-mute">水库三维柱：柱高 = 蓄水率 · 颜色 = 状态 · 点击水库查看详情</div>
+      <div className="row sup-mute">GIS 地图含水库大坝与闸站三维地标 · 点击水库查看详情</div>
       <div className="row sup-mute">闸泵 <b className="num" style={{ color: SUP_C.aqua }}>{k.running ?? '--'}</b>/{k.gates ?? '--'} 运行 · 机组 {k.unitsOn ?? '--'}/{k.units ?? '--'} · 抽排 {fmt(k.pump, 1)} m³/s
         {k.fault ? <HudTag c="red">故障 {k.fault}</HudTag> : null}</div>
       <div className="row sup-mute">闸门远控只读，不下发。纳雨能力按防洪高库容与库容曲线插值。</div>
@@ -225,6 +248,6 @@ export default function Reservoir() {
           ['可纳雨', fmt(curF.rainCapAvailMm, 1) + ' mm', curF.rainCapMm < 0 ? SUP_C.danger : SUP_C.aqua],
         ] : []),
       ]}
-      foot={<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink><button type="button" className="p5b-button" onClick={() => { setPop(false); setP5Archive(prev => ({ id: cur.id, key: (prev?.key || 0) + 1 })) }}>一库一档（巡查/四全四管）</button></div>} />}
-  </SupStage3D>
+      foot={<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🏞️ 水库大坝 3D 枢纽</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink><button type="button" className="p5b-button" onClick={() => { setPop(false); setP5Archive(prev => ({ id: cur.id, key: (prev?.key || 0) + 1 })) }}>一库一档（巡查/四全四管）</button></div>} />}
+  </HudStage>
 }

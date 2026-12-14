@@ -48,3 +48,9 @@ input.hyd-in{flex:1}
 .hyd-hz-panel .hud-panel-title { white-space: normal; }
 .hyd-hz-panel .hud-panel-title span { overflow: visible !important; text-overflow: clip !important; white-space: normal !important; }
 .hyd-rain-rank .hud-bar-row .name { width: 146px; font-size: 12px; }
+
+/* GIS / 专项三维视图切换 */
+.hyd-3d-switch { display: flex; align-items: center; padding-bottom: 2px; }
+.hyd-3d-pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 5px 12px; border: 1px solid rgba(56,189,248,.55); border-radius: 999px; color: #dff7ff; background: linear-gradient(135deg,rgba(8,47,73,.94),rgba(15,42,72,.94)); box-shadow: 0 0 18px rgba(14,165,233,.16); font: inherit; font-size: 12px; font-weight: 650; letter-spacing: .02em; cursor: pointer; transition: border-color .16s, background .16s, box-shadow .16s, transform .16s; }
+.hyd-3d-pill:hover,.hyd-3d-pill.active { border-color: #67e8f9; background: linear-gradient(135deg,rgba(8,80,111,.96),rgba(37,58,110,.96)); box-shadow: 0 0 22px rgba(34,211,238,.3); transform: translateY(-1px); }
+.hyd-3d-pill:focus-visible { outline: 2px solid #a5f3fc; outline-offset: 2px; }
