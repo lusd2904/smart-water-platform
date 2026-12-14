@@ -9,8 +9,8 @@ const line = (a, b, color, radius = 0.07) => {
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), mat(color, { emissive: color, emissiveIntensity: 0.22 }))
   mesh.position.copy(start.add(end).multiplyScalar(0.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()); return mesh
 }
-function makeSeepageSurface() {
-  const nx = 52, nz = 36, geo = new THREE.BufferGeometry(), positions = [], colors = [], indices = []
+function makeSeepageSurface(lowGpu = false) {
+  const nx = lowGpu ? 32 : 52, nz = lowGpu ? 22 : 36, geo = new THREE.BufferGeometry(), positions = [], colors = [], indices = []
   for (let ix = 0; ix <= nx; ix++) {
     const x = -32 + 64 * ix / nx
     for (let iz = 0; iz <= nz; iz++) {
@@ -20,16 +20,16 @@ function makeSeepageSurface() {
     }
   }
   geo.setIndex(indices); geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); geo.computeVertexNormals()
-  const surface = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.82, roughness: 0.28, metalness: 0.08, depthWrite: false }))
-  surface.name = '三维渗压浸润面'; surface.userData.noPick = true; return surface
+  const surface = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: lowGpu ? 0.68 : 0.82, roughness: 0.28, metalness: 0.08, depthWrite: false }))
+  surface.name = '三维渗压浸润面'; surface.userData.noPick = true; surface.userData.grid = { nx, nz }; return surface
 }
 
 export function buildHazards(opts = {}) {
-  const { levee = {}, hazards = [], activeKind = hazards[0]?.kind, level = levee.level ?? 4, rainIntensity = 0, riverBackwaterM = 0 } = opts
+  const { levee = {}, hazards = [], activeKind = hazards[0]?.kind, level = levee.level ?? 4, rainIntensity = 0, riverBackwaterM = 0, lowGpu = false } = opts
   let currentRain = Number(rainIntensity) || 0, currentBackwater = Number(riverBackwaterM) || 0
   const g = new THREE.Group(); g.name = 'seepage-hazard-layer'
-  const surface = makeSeepageSurface(); g.add(surface)
-  const riverFx = WaterEffects.createWaterSurface({ width: 64, depth: 28, color: 0x2585a5, opacity: 0.72, segX: 56, segZ: 18, waveAmp: 0.1 })
+  const surface = makeSeepageSurface(lowGpu); g.add(surface)
+  const riverFx = WaterEffects.createWaterSurface({ width: 64, depth: 28, color: 0x2585a5, opacity: lowGpu ? 0.62 : 0.72, segX: lowGpu ? 28 : 56, segZ: lowGpu ? 10 : 18, waveAmp: 0.1 })
   const river = riverFx.mesh; river.position.set(0, level, -23); river.name = '外江水面'; g.add(river)
   const baseLv = Number(levee.baseLv ?? 0), crest = Number(levee.crest ?? 10)
   let currentLevel = Number(level)
@@ -54,7 +54,7 @@ export function buildHazards(opts = {}) {
   const fx = new THREE.Group(); g.add(fx)
   const kind = String(activeKind || '')
   if (kind.includes('管涌')) {
-    const center = new THREE.Vector3(11, 0.2, 24.5), count = 96, coords = new Float32Array(count * 3), phases = Array.from({ length: count }, (_, i) => i * 2.399)
+    const center = new THREE.Vector3(11, 0.2, 24.5), count = lowGpu ? 32 : 96, coords = new Float32Array(count * 3), phases = Array.from({ length: count }, (_, i) => i * 2.399)
     const particleGeo = new THREE.BufferGeometry(); particleGeo.setAttribute('position', new THREE.BufferAttribute(coords, 3))
     const particleMat = new THREE.PointsMaterial({ color: 0xb79564, size: 0.2, transparent: true, opacity: 0.88, depthWrite: false })
     const particles = new THREE.Points(particleGeo, particleMat); fx.add(particles)
@@ -78,8 +78,9 @@ export function buildHazards(opts = {}) {
     piezos.forEach(({ water, base, factor }) => { const h = THREE.MathUtils.clamp(normalized * 8.3 * factor, 0.35, 6.3); water.scale.y = h; water.position.y = base + h / 2 })
     const pos = surface.geometry.attributes.position, colors = surface.geometry.attributes.color
     let i = 0
-    for (let ix = 0; ix <= 52; ix++) for (let iz = 0; iz <= 36; iz++) {
-      const t = iz / 36, z = -12.5 + t * 33, head = normalized * (8.4 - 7.2 * t) + 0.55 * Math.sin(t * Math.PI) + currentRain * (1 - t) * 1.8
+    const { nx, nz } = surface.userData.grid
+    for (let ix = 0; ix <= nx; ix++) for (let iz = 0; iz <= nz; iz++) {
+      const t = iz / nz, z = -12.5 + t * 33, head = normalized * (8.4 - 7.2 * t) + 0.55 * Math.sin(t * Math.PI) + currentRain * (1 - t) * 1.8
       pos.setY(i, Math.max(0.15, head)); const hot = THREE.MathUtils.clamp(1 - t, 0, 1), c = new THREE.Color().setHSL(0.58 - hot * 0.54, 0.9, 0.5)
       c.setHSL(THREE.MathUtils.clamp(0.58 - hot * 0.54 - currentRain * 0.18, 0, 0.58), 0.9, 0.5); colors.setXYZ(i, c.r, c.g, c.b); i++
     }

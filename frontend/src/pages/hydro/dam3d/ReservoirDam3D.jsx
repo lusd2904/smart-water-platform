@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
@@ -10,6 +10,21 @@ const fmt = (value, digits = 2) => Number.isFinite(+value) ? (+value).toFixed(di
 const num = (value, fallback = 0) => value != null && value !== '' && Number.isFinite(+value) ? +value : fallback
 const clamp = (value, min, max) => Math.min(max, Math.max(min, num(value, min)))
 const stateText = value => ({ 正常: '正常', 预警: '预警', 超汛限: '超汛限', 超设计: '超设计', 故障: '故障' }[value] || value || '状态未知')
+
+function applyLowGpuRenderBudget(engine, maxPixels = 1_000_000) {
+  if (!engine.lowGpu) return
+  const resize = engine.resize.bind(engine)
+  engine.resize = () => {
+    const width = Math.max(1, engine.host.clientWidth), height = Math.max(1, engine.host.clientHeight)
+    const ratio = Math.min(1, Math.sqrt(maxPixels / (width * height)))
+    if (Math.abs((engine.renderer.getPixelRatio?.() || 1) - ratio) > 0.001) engine.renderer.setPixelRatio(ratio)
+    resize()
+  }
+  const markActive = engine.markActive.bind(engine)
+  engine.markActive = (ms = 1000) => markActive(Math.min(100, Number.isFinite(Number(ms)) ? Math.max(0, Number(ms)) : 1000))
+  engine.activeUntil = Math.min(engine.activeUntil, performance.now() + 100)
+  engine.resize()
+}
 
 export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}, series, onClose }) {
   const [engine, setEngine] = useState(null)
@@ -26,6 +41,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [previewOpening, setPreviewOpening] = useState(null)
   const [loadProgress, setLoadProgress] = useState(0)
   const storm = useStormSim()
+  const onEngineReady = useCallback(value => { applyLowGpuRenderBudget(value); setEngine(value) }, [])
 
   const levels = feature?.levels || {}
   const dead = num(levels.dead, num(reservoir.level) - 5)
@@ -121,9 +137,9 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       loading={loading}
       loadProgress={loadProgress}
       error={error}
-      onEngineReady={setEngine}
+      onEngineReady={onEngineReady}
     >
-      <div className="dam3-right-rail">{extraTools}{floatText}</div>
+      <div className="dam3-right-rail" data-blockers="">{extraTools}{floatText}</div>
       <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="hydro" compact /></div>
       <div className="dam3-name-tag"><b>{reservoir.name || '水库'}</b><span>{stateText(reservoir.state)}</span></div>
       {previewLevel != null || previewOpening != null ? <div className="dam3-readonly-tag">本地只读预演 · 不下发控制</div> : null}

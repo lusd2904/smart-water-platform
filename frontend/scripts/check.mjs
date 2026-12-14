@@ -58,7 +58,7 @@ async function checkSource() {
       }
     }
   }
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13()
 }
 
 async function checkT26Fix9() {
@@ -98,6 +98,38 @@ async function checkT26Fix9() {
   }
   requireMatch(source, /const \[plantView, setPlantView\] = useState\('2d'\)/, '水源页默认不启动水厂三维场景')
   return 'T26-FIX-10：稳定环境变体、增量装配、调试计时与 FIX-9 公共约束检查通过'
+}
+
+async function checkT26Fix13() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [dispatch, levee, hazards, reservoir, world, damCss] = await Promise.all([
+    'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx',
+    'src/pages/hydro/levee3d/Levee3D.jsx',
+    'src/pages/hydro/levee3d/hyd_seepage_hazard.js',
+    'src/pages/hydro/dam3d/ReservoirDam3D.jsx',
+    'src/pages/hydro/dam3d/ReservoirDamWorld.js',
+    'src/pages/hydro/dam3d/dam3d.css',
+  ].map(read))
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13 不变量失败：' + label) }
+  requireMatch(dispatch, /function applyLowGpuRenderBudget\(engine, maxPixels = 900_000\)/, '调度软件渲染像素上限')
+  requireMatch(dispatch, /setTick\([\s\S]*?continuous: !engine\.lowGpu/, '调度低显卡按需渲染')
+  requireMatch(dispatch, /LOW_GPU_FRAME_MS = 1000 \/ 12/, '调度动画最高 12 帧每秒')
+  requireMatch(dispatch, /engine\.lowGpu \? 24 : 72/, '调度 CSO 粒子降量')
+  requireMatch(levee, /function applyLowGpuRenderBudget\(engine, maxPixels = 850_000\)/, '堤防软件渲染像素上限')
+  requireMatch(levee, /setTick\([\s\S]*?continuous: !engine\.lowGpu/, '堤防低显卡按需渲染')
+  requireMatch(levee, /count: engine\.lowGpu \? 36 : 340/, '堤防天气粒子降量')
+  if (/const riverFx = WaterEffects\.createWaterSurface/.test(levee)) throw new Error('T26-FIX-13 不变量失败：堤防不可重复创建河面')
+  requireMatch(hazards, /lowGpu \? 32 : 52[\s\S]*?lowGpu \? 22 : 36/, '堤防渗流表面网格降量')
+  requireMatch(hazards, /count = lowGpu \? 32 : 96/, '堤防渗流粒子降量')
+  requireMatch(reservoir, /maxPixels = 1_000_000/, '水库软件渲染像素上限')
+  requireMatch(reservoir, /dam3-right-rail" data-blockers=""/, '水库投影标牌避开右侧面板')
+  requireMatch(world, /count: this\.engine\.lowGpu \? 36 : 360/, '水库天气粒子降量')
+  requireMatch(world, /count: this\.engine\.lowGpu \? 48 : 130/, '水库泄洪粒子降量')
+  requireMatch(world, /setTick\([\s\S]*?continuous: !this\.engine\.lowGpu/, '水库低显卡按需渲染')
+  requireMatch(world, /LOW_GPU_FRAME_MS = 1000 \/ 12/, '水库动画最高 12 帧每秒')
+  requireMatch(world, /reservoir-placeholder-build/, '水库首开占位场景分段计时')
+  requireMatch(damCss, /\.dam3-canvas \.tw3-hover \{ right: 520px; \}/, '水库悬浮信息避开右侧栏')
+  return 'T26-FIX-13：软件渲染预算、低频动画、粒子减量与水库标牌避让检查通过'
 }
 
 async function checkDist() {

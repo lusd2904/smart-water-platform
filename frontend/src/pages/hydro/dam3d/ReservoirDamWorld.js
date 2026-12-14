@@ -13,6 +13,7 @@ const MODEL_IDS = ['hyd_terrain_lake', 'hyd_dam_spillway', 'hyd_gate_discharge']
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number.isFinite(+v) ? +v : min))
 const n = (v, fallback = 0) => v != null && v !== '' && Number.isFinite(+v) ? +v : fallback
 const esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+const LOW_GPU_FRAME_MS = 1000 / 12
 
 export const RESERVOIR_VIEWS = Object.freeze({
   all: { name: '枢纽全景', position: new THREE.Vector3(150, 105, 165), target: new THREE.Vector3(0, 5, 0) },
@@ -91,6 +92,9 @@ export class ReservoirDamWorld {
     this.loader = null
     this.weather = null
     this.lastFrame = engine.t || 0
+    this.lastFrameAt = performance.now()
+    this.weatherFadeUntil = 0
+    this.lowGpuFrame = null
     this.detailsReady = false
     this.labelsReady = false
   }
@@ -98,7 +102,9 @@ export class ReservoirDamWorld {
   async build() {
     const loaded = []
     // Minimal basin and dam provide an immediate frame while modules are fetched.
+    const placeholderStarted = performance.now()
     for (const id of MODEL_IDS.slice(0, 2)) { const model = buildFallback(id); this.modelGroups[id] = model; this.models.push(model); this.root.add(model) }
+    this.engine._recordTiming?.('reservoir-placeholder-build', { duration: Math.round(performance.now() - placeholderStarted), models: this.models.length })
     const tasks = MODEL_IDS.map(id => ({ name: id, priority: 2, build: async () => {
       const path = numberFor(modules, id)
       let instance = null
@@ -143,28 +149,40 @@ export class ReservoirDamWorld {
   installWeather() {
     if (!this.detailsReady || this.weather || !WaterEffects.createWeatherAtmosphere) return
     try {
-      this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 100 : 360 }) || null
+      this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 36 : 360 }) || null
       if (this.weather?.group && this.weather.group.parent !== this.root) this.root.add(this.weather.group)
     } catch { this.weather = null }
   }
 
   installTick() {
+    const scheduleLowGpuFrame = () => {
+      if (!this.engine.lowGpu || this.lowGpuFrame != null || this.disposed) return
+      this.lowGpuFrame = window.setTimeout(() => { this.lowGpuFrame = null; if (!this.disposed) this.engine.markActive?.(0) }, LOW_GPU_FRAME_MS)
+    }
     this.engine.setTick(t => {
-      const elapsed = t - this.lastFrame
+      const now = performance.now()
+      const elapsed = this.engine.lowGpu ? Math.max(0, (now - this.lastFrameAt) / 1000) : t - this.lastFrame
       const moving = this.engine._controlsMoving || this.engine.animations?.length
-      if (elapsed < (this.engine.lowGpu || moving ? 1 / 12 : 1 / 24)) return
+      const active = this.state?.rainIntensity > 0.002 || this.state?.dischargeIntensity > 0.002 || now < this.weatherFadeUntil
+      if (this.engine.lowGpu && elapsed < 1 / 12) { if (active) scheduleLowGpuFrame(); return false }
+      if (!this.engine.lowGpu && elapsed < (moving ? 1 / 12 : 1 / 24)) return
       this.lastFrame = t
-      this.clock = t
-      for (const model of this.models) model.userData?.animate?.(t, elapsed)
+      this.lastFrameAt = now
+      this.clock = this.engine.lowGpu ? now / 1000 : t
+      for (const model of this.models) model.userData?.animate?.(this.clock, elapsed)
       this.spray?.update(elapsed, this.state?.dischargeIntensity || 0)
-      this.weather?.update?.(t, elapsed, this.state?.rainIntensity || 0)
-    })
+      this.weather?.update?.(this.clock, elapsed, this.state?.rainIntensity || 0)
+      if (active) scheduleLowGpuFrame()
+      return false
+    }, { continuous: !this.engine.lowGpu })
   }
 
   setProps(props) {
+    const wasRaining = this.state?.rainIntensity > 0.002
     this.props = { ...this.props, ...props }
     this.syncState()
-    this.engine.markActive?.()
+    if (wasRaining && this.state?.rainIntensity <= 0.002) this.weatherFadeUntil = performance.now() + 900
+    this.engine.markActive?.(0)
   }
 
   syncState() {
@@ -195,7 +213,7 @@ export class ReservoirDamWorld {
     if (this.detailsReady && !this.spray && this.state.dischargeIntensity > 0 && WaterEffects?.createSprayJet) {
       try {
         this.spray = WaterEffects.createSprayJet({
-          count: 130, origin: [11, 2.4, 0], dir: [0.86, 0.27, 0], spread: 0.44, speed: 5 + this.state.dischargeIntensity * 5,
+          count: this.engine.lowGpu ? 48 : 130, origin: [11, 2.4, 0], dir: [0.86, 0.27, 0], spread: 0.44, speed: 5 + this.state.dischargeIntensity * 5,
           width: 7, color: P.effluentHi || P.bubble || 0xb3ecf5,
         })
         this.root.add(this.spray.points)
@@ -226,6 +244,7 @@ export class ReservoirDamWorld {
     if (this.disposed) return
     this.disposed = true
     cancelAnimationFrame(this.startFrame)
+    if (this.lowGpuFrame != null) window.clearTimeout(this.lowGpuFrame); this.lowGpuFrame = null
     this.loader?.cancel()
     this.engine.setTick(null)
     this.spray?.dispose()
