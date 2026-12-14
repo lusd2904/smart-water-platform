@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkPump3d } from '../src/pages/drainage/pump3d/pump3d.check.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const errors = []
@@ -57,7 +58,7 @@ async function checkSource() {
       }
     }
   }
-  return '已检查 ' + files.length + ' 个源文件'
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d()
 }
 
 async function checkDist() {

@@ -42,7 +42,7 @@ export class TwinEngine {
   setQuality(mode = 'balanced') { this.qualityMode = ['ultra', 'balanced', 'smooth'].includes(mode) ? mode : 'balanced'; this.renderer.shadowMap.enabled = !this.lowGpu && this.qualityMode !== 'smooth'; this.sun.castShadow = this.renderer.shadowMap.enabled; this._setRenderDpr(this.qualityMode === 'balanced' && this._controlsMoving ? Math.min(this._devicePixelRatio, 1.15) : this._qualityDpr()); this.refreshShadow(); return this.qualityMode }
   mountProgressive(tasks, opts = {}) { let loader; const onDone = opts.onDone; loader = createProgressiveLoader(this.root, tasks, { ...opts, onDone: () => { this._progressiveLoaders.delete(loader); onDone?.(); this.markActive() } }); this._progressiveLoaders.add(loader); loader.start(); return loader }
   resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h, false); this.labels.el.style.width = `${this.renderer.domElement.clientWidth}px`; this.labels.el.style.height = `${this.renderer.domElement.clientHeight}px` }
-  markActive(ms = 1000) { if (this.disposed) return; this.activeUntil = Math.max(this.activeUntil, performance.now() + ms); if (this._frame == null && !document.hidden) this._frame = requestAnimationFrame(this._animate) }
+  markActive(ms = 1000) { if (this.disposed) return; const duration = Number.isFinite(Number(ms)) ? Math.max(0, Number(ms)) : 1000; this.activeUntil = Math.max(this.activeUntil, performance.now() + duration); if (this._frame == null && !document.hidden) this._frame = requestAnimationFrame(this._animate) }
   _cancelFrame() { if (this._frame != null) cancelAnimationFrame(this._frame); this._frame = null }
   _animate = now => {
     this._frame = null; if (this.disposed || document.hidden) return
@@ -51,13 +51,16 @@ export class TwinEngine {
     this.animations = this.animations.filter(a => { const p = Math.min(1, (now - a.start) / a.duration), k = ease(p); this.camera.position.lerpVectors(a.fromPos, a.toPos, k); this.controls.target.lerpVectors(a.fromTarget, a.toTarget, k); if (p >= 1) return false; animating = true; return true })
     if (this._wasAnimating && !animating && !this._controlsMoving) this._scheduleQualityRestore()
     this._wasAnimating = animating
-    this.controls.update(); if (this.tick) this.tick(this.t, dt)
+    this.controls.update(); const tickActive = this.tick?.(this.t, dt)
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
     const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
     this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
     this.renderer.render(this.scene, this.camera)
-    if (this.tick || animating || now < this.activeUntil || this.controls.enabled && this.controls.enableDamping && this._controlsMoving) this._frame = requestAnimationFrame(this._animate)
-    else this.lastFrame = 0
+    // controls.update() and tick() may already have queued the next frame via markActive().
+    // Keep that handle: overwriting it here forks an uncancellable animation loop every frame.
+    if ((this.tick && (this.tickContinuous !== false || tickActive === true)) || animating || now < this.activeUntil || this.controls.enabled && this.controls.enableDamping && this._controlsMoving) {
+      if (this._frame == null && !this.disposed && !document.hidden) this._frame = requestAnimationFrame(this._animate)
+    } else this.lastFrame = 0
   }
   _findData(hit) { for (let o = hit?.object; o; o = o.parent) if (o.userData?.__equip || o.userData?.__unit || o.userData?.__pickMeta) return o.userData.__equip || o.userData.__unit || o.userData.__pickMeta; return null }
   _pointer(event, select) {
@@ -82,7 +85,8 @@ export class TwinEngine {
   stopPatrol() { if (this.patrolTimer) window.clearInterval(this.patrolTimer); this.patrolTimer = null }
   setLabels(items = []) { this.labels.clear(); for (const item of items) this.labels.add(item); this.markActive() }
   setLabelsVisible(vis) { this.labelsOn = !!vis; this.labels.visible = this.labelsOn; this.markActive() }
-  setTick(fn) { this.tick = typeof fn === 'function' ? fn : null; if (this.tick) this.markActive(1e9); else this.markActive(400) }
+  // Existing callers remain continuous. On-demand callbacks return true while animation is needed.
+  setTick(fn, { continuous = true } = {}) { this.tick = typeof fn === 'function' ? fn : null; this.tickContinuous = continuous; this.markActive(this.tick && continuous ? 1e9 : 400) }
   refreshShadow() { if (this.lowGpu) return; this.renderer.shadowMap.needsUpdate = true; this.markActive() }
   dispose() {
     if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)

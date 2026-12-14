@@ -42,8 +42,8 @@ export default function Pump() {
   const devs = useApi(() => sel ? api.devices({ station_type: 'pump', station_id: sel.id, size: 50 }) : Promise.resolve(null), [sel?.id])
   const pts = useApi(() => sel ? dapi.pointsByTarget('pump', sel.id) : Promise.resolve([]), [sel?.id])
   const scada = useApi(() => sel ? dapi.pumpScada(sel.id) : Promise.resolve(null), [sel?.id])
-  const levelPts = (pts.data || []).filter(p => p.kind === 'level')
-  const gasPts = (pts.data || []).filter(p => p.kind === 'gas')
+  const levelPts = useMemo(() => (pts.data || []).filter(p => p.kind === 'level'), [pts.data])
+  const gasPts = useMemo(() => (pts.data || []).filter(p => p.kind === 'gas'), [pts.data])
 
   const [leftTopTab, setLeftTopTab] = useState('kind') // kind | dev | storage | tariff
   const [leftBotTab, setLeftBotTab] = useState('list') // list | overflow | prelower

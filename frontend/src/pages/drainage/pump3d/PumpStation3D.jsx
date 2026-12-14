@@ -6,13 +6,15 @@ import { PumpStationWorld, VIEWS } from './PumpStationWorld.js'
 import './pump3d.css'
 
 const list = value => Array.isArray(value) ? value : []
+const EMPTY_LIST = Object.freeze([])
+const EMPTY_STATION = Object.freeze({})
 const latest = points => {
   const item = list(points).at(-1)
   return typeof item === 'number' ? item : Number(item?.value ?? item?.level ?? item?.val)
 }
 const fmt = (value, unit = '') => Number.isFinite(Number(value)) ? `${Number(value).toFixed(1)}${unit}` : '--'
 
-export default function PumpStation3D({ station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onClose }) {
+export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_LIST, devices = EMPTY_LIST, levelPts = EMPTY_LIST, gasPts = EMPTY_LIST, onClose }) {
   const worldRef = useRef(null)
   const [ready, setReady] = useState(false)
   const [loadProgress, setLoadProgress] = useState(0)
@@ -27,13 +29,15 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
   const [demoLevel, setDemoLevel] = useState(null)
   const [device, setDevice] = useState(null)
   const [levelNow, setLevelNow] = useState(Number(station.level) || 0)
-  const { state: stormState, hydraulics } = useStormSim()
+  const { hydraulics } = useStormSim()
   const isStorage = station.kind === 'storage'
   const measuredLevel = useMemo(() => latest(levelPts), [levelPts])
 
   const handleEngineReady = useCallback(engine => {
     const host = engine?.renderer?.domElement?.parentElement
-    if (!host || worldRef.current) return
+    if (!host || worldRef.current?.engine === engine) return
+    // StrictMode can replace the child engine before this parent's cleanup runs.
+    worldRef.current?.dispose()
     const world = new PumpStationWorld(host, { engine,
       station, scada: list(scada), devices: list(devices), levelPts: list(levelPts), gasPts: list(gasPts),
       onProgress: setLoadProgress,
@@ -56,12 +60,13 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
     world.devices = list(devices)
     world.levelPts = list(levelPts)
     world.gasPts = list(gasPts)
+    world.measuredLevel = Number.isFinite(measuredLevel) ? measuredLevel : station.level
     world.bindDeviceState()
-    world.updateLevel(demoLevel ?? (Number.isFinite(measuredLevel) ? measuredLevel : station.level))
-  }, [station, scada, devices, levelPts, gasPts, demoLevel, measuredLevel])
+    world.updateLevel(demoLevel ?? world.measuredLevel)
+  }, [station, scada, devices, levelPts, gasPts, demoLevel, measuredLevel, ready])
 
-  useEffect(() => { worldRef.current?.setSimulation({ rainOn, flushOn, level: demoLevel }) }, [rainOn, flushOn, demoLevel])
-  useEffect(() => { worldRef.current?.setHydraulics(hydraulics) }, [hydraulics, stormState])
+  useEffect(() => { worldRef.current?.setSimulation({ rainOn, flushOn, level: demoLevel }) }, [rainOn, flushOn, demoLevel, ready])
+  useEffect(() => { worldRef.current?.setHydraulics(hydraulics) }, [hydraulics, ready])
   useEffect(() => { worldRef.current?.setRoofCut(cut) }, [cut, ready])
   useEffect(() => { worldRef.current?.setShellOpacity(shellAlpha) }, [shellAlpha, ready])
   useEffect(() => { worldRef.current?.setClipY(clipY) }, [clipY, ready])

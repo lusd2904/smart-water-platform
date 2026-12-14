@@ -48,20 +48,19 @@ export class PumpStationWorld {
     this.engine = engine
     this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent; this.onError = onError
     this.kind = ['sewage', 'rain', 'storage', 'integrated'].includes(station.kind) ? station.kind : 'sewage'
-    this.items = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress=onProgress; this.hydraulics=null; this.weather=null; this.weatherIntensity=0
+    this.items = []; this.waterSurfaces = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress = onProgress; this.hydraulics = null; this.weather = null; this.weatherIntensity = 0; this.localRainRise = 0; this.lastLevelEmitAt = -Infinity; this.animationState = {}; this.runningCount = 0; this.faultCount = 0
+    this.measuredLevel = station.level
     this.init(); this.build()
   }
   init() {
-    this.originalBackground=this.engine.scene?.background?.clone?.()||this.engine.scene?.background
     this.root = this.engine.root; this.root.name = this.root.name || 'pump-station-root'
     this.engine.setClipY?.(null)
     this.camera = this.engine.camera || this.engine.views?.camera
     this.renderer = this.engine.renderer
     this.canvas = this.host.querySelector('canvas') || this.renderer?.domElement
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.onClick = e => this.pick(e); this.canvas?.addEventListener('click', this.onClick)
-    this.resize = () => this.engine.resize?.()
-    this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(this.resize) : null; this.resizeObserver?.observe(this.host)
-    this.engine.setTick?.((time, dt) => this.tick(time, dt))
+    // TwinEngine owns the host ResizeObserver and the only render loop.
+    this.engine.setTick?.((time, dt) => this.tick(time, dt), { continuous: false })
   }
   build() {
     const groundMat = new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; this.root.add(ground)
@@ -72,6 +71,7 @@ export class PumpStationWorld {
     this.addInfrastructure()
     this.addLabels()
     this.bindDeviceState()
+    this.cacheWaterSurfaces()
     this.setViews(VIEWS)
     this.updateLevel(this.station.level)
     this.refreshShadow()
@@ -86,8 +86,13 @@ export class PumpStationWorld {
         const obj = mod.build({ station: this.station, type: item.type })
         if (!obj?.isObject3D) throw new Error(`泵站模型无效：${item.type}`)
         obj.position.set(...item.position)
-        this.root.remove(item.obj)
+        const fallback = item.obj
+        this.root.remove(fallback)
+        this.disposeObject(fallback)
         item.obj = obj
+        this.root.add(obj)
+        this.cacheWaterSurfaces()
+        this.engine.markActive?.()
         return obj
       },
     }))
@@ -101,24 +106,35 @@ export class PumpStationWorld {
         this.setRoofCut(this.cut)
         this.setShellOpacity(this.shellAlpha)
         this.setClipY(this.clip)
+        this.tick(this.time, 0)
         this.refreshShadow()
         this.onProgress(1)
       },
     }).start()
   }
-  setHydraulics(hydraulics) { this.hydraulics=hydraulics||null; this.rainOn=Number(hydraulics?.rainIntensity)>0; this.flushOn=Number(hydraulics?.rainIntensity)>.55 }
-  setWeather(intensity) { const rain=THREE.MathUtils.clamp(Number(intensity)||0,0,1),scene=this.engine.scene;this.weatherIntensity=rain;if(rain>.02&&!this.weather&&WaterEffects.createWeatherAtmosphere){try{this.weather=WaterEffects.createWeatherAtmosphere(scene,{area:[90,90],height:34})}catch{this.weather=null}}if(rain<=.02&&this.weather){this.weather.dispose?.();this.weather=null}if(scene?.background?.isColor){if(rain>.02)scene.background.setHex(rain>.6?0x172538:0x24384b);else if(this.originalBackground?.isColor)scene.background.copy(this.originalBackground)} }
+  setHydraulics(hydraulics) { this.hydraulics = hydraulics || null; this.rainOn = Number(hydraulics?.rainIntensity) > 0; this.flushOn = Number(hydraulics?.rainIntensity) > .55; this.engine.markActive?.(400) }
+  setWeather(intensity) {
+    const rain = clamp(intensity, 0, 1)
+    if (rain === this.weatherIntensity) return
+    this.weatherIntensity = rain
+    if (rain > .02 && !this.weather && WaterEffects.createWeatherAtmosphere) {
+      try { this.weather = WaterEffects.createWeatherAtmosphere(this.engine.scene, { area: [90, 90], height: 34, count: 360 }) } catch { this.weather = null }
+    }
+    if (rain <= .02 && this.weather) { this.weather.dispose?.(); this.weather = null }
+  }
   addInfrastructure() {
     const pipeMat = new THREE.MeshStandardMaterial({ color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .5, metalness: .45, roughness: .32 })
     const lines = this.kind === 'integrated' ? [[[-10, 1, 11], [16, 1, 11]]] : [[[-28, 1, -2], [-25, 1, -2], [-25, 2.5, -2], [-20, 2.5, -2]], [[12, 5.5, -6], [20, 5.5, -6], [20, 2, -6], [29, 2, -6]], [[-3, 4.5, -10], [13, 4.5, -10], [13, 4.5, 0]]]
     for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) { const a = new THREE.Vector3(...pts[i]), b = new THREE.Vector3(...pts[i + 1]), d = b.clone().sub(a); const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, d.length(), 12), pipeMat); mesh.position.copy(a.add(b).multiplyScalar(.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); this.root.add(mesh) }
     if (this.kind === 'integrated') for (let x = -25; x <= 25; x += 5) { const post = new THREE.Mesh(new THREE.BoxGeometry(.18, 1.5, .18), new THREE.MeshStandardMaterial({ color: P.steel })); post.position.set(x, .75, 14); this.root.add(post) }
-    this.flow = null
-    try { for (const points of lines) { const effect = WaterEffects?.createFlowPipe?.(points, { color: C.lineWater, arrowColor: C.lineWaterArrow, speed: 1.2 }); if (effect?.mesh) this.root.add(effect.mesh); if (effect) (this.flow ||= []).push(effect) } } catch { this.flow = null }
+    this.flow = []
+    for (const points of lines) {
+      try { const effect = WaterEffects.createFlowPipe(points, { color: C.lineWater, arrowColor: C.lineWaterArrow, speed: 1.2 }); this.root.add(effect.mesh); this.flow.push(effect) } catch { /* Keep any effects already created so disposal can release them. */ }
+    }
   }
   addLabels() {
     const names = this.kind === 'storage' ? [['前池湿井', -17, 7, -2], ['地下调蓄池', 9, 7, -1], ['放空泵站', -17, 4, 7]] : this.kind === 'integrated' ? [['一体化预制泵站', -1, 10, -2], ['电气控制区', 8, 4, 1]] : [['进水格栅湿井', -17, 7, -2], ['提升泵机间', 7, 7, -2], ['电气控制区', 19, 4, 6]]
-    this.labels = names.map(([text, x, y, z], index) => ({ id: `pump-label-${index}`, html: `<b>${text}</b>`, anchor: () => new THREE.Vector3(x, y, z), priority: 5 }))
+    this.labels = names.map(([text, x, y, z], index) => ({ id: `pump-label-${index}`, html: `<b>${text}</b>`, anchor: new THREE.Vector3(x, y, z), priority: 5 }))
     this.engine.setLabels?.(this.labels)
   }
   setViews(views = VIEWS) {
@@ -134,13 +150,20 @@ export class PumpStationWorld {
   setLabelsVisible(value) { this.labelsOn = !!value; this.engine.setLabelsVisible?.(this.labelsOn) }
   setTick(t) { this.time = t }
   refreshShadow() { this.engine.refreshShadow?.(); if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true }
-  markActive(device, fault = false) { this.root.traverse(o => { if (o.userData.deviceId === device?.id) { o.userData.fault = fault; o.material?.emissive?.setHex(fault ? P.fault : P.run) } }) }
+  cacheWaterSurfaces() {
+    this.waterSurfaces = []
+    this.root.traverse(object => { if (object.userData.waterSurface) this.waterSurfaces.push(object) })
+  }
+  markActive(device, fault = false) { this.root.traverse(o => { if (o.userData.deviceId === device?.id) { o.userData.fault = fault; o.material?.emissive?.setHex(fault ? P.fault : P.run) } }); this.engine.markActive?.(400) }
   bindDeviceState() {
     const all = [...this.devices, ...this.scada]
+    this.faultCount = all.filter(device => statusFault(device.status || device.state || device.alarm)).length
+    this.reportedRunningCount = Number.isFinite(Number(this.station.pumpsOn)) ? Math.max(0, Number(this.station.pumpsOn)) : all.filter(device => /running|运行/i.test(String(device.status || device.state)) && !statusFault(device.status || device.state || device.alarm)).length
+    this.runningCount = this.reportedRunningCount
     let index = 0
     this.root.traverse(o => {
-      if (!/pump|motor/i.test(o.name) || o.userData.deviceId) return
-      const device = all[index++]
+      if (!/pump|motor/i.test(o.name) && !o.userData.deviceId) return
+      const device = o.userData.deviceId ? all.find(item => item.id === o.userData.deviceId) : all[index++]
       if (!device) return
       const fault = statusFault(device.status || device.state || device.alarm)
       o.userData.deviceId = device.id
@@ -149,24 +172,85 @@ export class PumpStationWorld {
       o.userData.current = device.current ?? device.currentA ?? device.telemetry?.current
       o.userData.frequency = device.frequency ?? device.freq ?? device.telemetry?.frequency
       o.userData.fault = fault
-      if (fault) this.engine.markActive?.(device, true)
+      if (fault) o.material?.emissive?.setHex(P.fault)
     })
     const gas = this.gasPts.at(-1); const gasValue = Number(typeof gas === 'number' ? gas : gas?.value ?? gas?.val)
     this.gasAlarm = Number.isFinite(gasValue) && gasValue > Number(gas?.alarmLevel ?? gas?.threshold ?? 10)
     if (this.gasAlarm) this.root.traverse(o => { if (/pump|motor/i.test(o.name)) o.userData.fault = true })
+    this.engine.markActive?.(400)
   }
-  setLevel(value) { this.levelOverride = clamp(value, 0, 100); this.updateLevel(this.levelOverride) }
+  setLevel(value) { this.levelOverride = clamp(value, 0, 100); this.updateLevel(this.levelOverride); this.engine.markActive?.(400) }
   updateLevel(value) {
     const raw = Number(value); const stop = Number(this.station.stopLevel) || 5; const current = Number.isFinite(raw) ? raw : 0; this.levelRatio = clamp(current / stop, 0, 1.2)
-    const surfaces = []; this.root.traverse(o => { if (o.userData.waterSurface) surfaces.push(o) })
     const flushWave = this.flushOn ? Math.abs(Math.sin(this.time * 2.8)) * .45 : 0
-    surfaces.forEach((o, i) => { o.position.y = .35 + this.levelRatio * (i ? 4.4 : 2.7) + flushWave })
-    if (this.lastEmittedLevel == null || Math.abs(current - this.lastEmittedLevel) >= .03) { this.lastEmittedLevel = current; this.emit('level', { level: current, ratio: this.levelRatio }) }
+    this.waterSurfaces.forEach((o, i) => {
+      const range = o.userData.levelRange || {}
+      const base = range.base ?? .35
+      const height = range.height ?? (i ? 4.4 : 2.7)
+      const level = clamp(this.levelRatio, 0, 1)
+      if (range.scaleDepth) {
+        const depth = Math.max(.2, level * height)
+        if (Math.abs(o.scale.y - depth) > .0001) o.scale.y = depth
+        const y = base + depth / 2 + flushWave
+        if (Math.abs(o.position.y - y) > .0001) o.position.y = y
+      } else {
+        const y = base + level * height + flushWave
+        if (Math.abs(o.position.y - y) > .0001) o.position.y = y
+      }
+    })
+    const now = performance.now()
+    if (this.lastEmittedLevel == null || (now - this.lastLevelEmitAt >= 200 && Math.abs(current - this.lastEmittedLevel) >= .03)) {
+      this.lastEmittedLevel = current; this.lastLevelEmitAt = now
+      this.emit('level', { level: current, ratio: this.levelRatio })
+    }
   }
-  setSimulation({ rainOn = this.rainOn, flushOn = this.flushOn, level = this.levelOverride } = {}) { this.rainOn = rainOn; this.flushOn = flushOn; this.levelOverride = level;if(!rainOn&&!this.hydraulics?.pump?.wetwellRiseM)this.localRainRise=0; if (level != null) this.updateLevel(level) }
+  setSimulation({ rainOn = this.rainOn, flushOn = this.flushOn, level = this.levelOverride } = {}) { this.rainOn = rainOn; this.flushOn = flushOn; this.levelOverride = level; if (!rainOn) this.localRainRise = 0; this.engine.markActive?.(400) }
   pick(event) { const rect = this.renderer.domElement.getBoundingClientRect(); this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1); this.raycaster.setFromCamera(this.pointer, this.camera); const hits = this.raycaster.intersectObjects(this.root.children, true); const hit = hits.find(x => x.object.userData.deviceId || x.object.userData.device || /pump|motor|control/i.test(x.object.name)); if (hit) { const o = hit.object; this.selected = o; this.emit('device', { id: o.userData.deviceId || o.userData.device?.id, name: o.name || o.userData.device?.name || '泵组设备', object: o }) } }
-  tick(time, dt = 0.016) { if (this.disposed) return; this.time = time;const h=this.hydraulics,pump=h?.pump||{},rain=Math.max(Number(h?.rainIntensity)||0,this.rainOn?1:0),hydraulicRise=Number(pump.wetwellRiseM);this.setWeather(rain);const measured=Number(this.levelOverride??this.station.level)||0;const rise=Number.isFinite(hydraulicRise)?hydraulicRise:(rain>0?rain*dt*.16:0);this.localRainRise=Number.isFinite(hydraulicRise)?0:(this.localRainRise||0)+rise;const stormLevel=measured+(Number.isFinite(hydraulicRise)?hydraulicRise:this.localRainRise||0);this.updateLevel(this.levelOverride==null?Math.min(Number(this.station.stopLevel)||5,stormLevel):this.levelOverride);const active=Number.isFinite(Number(pump.activePumpRatio))?Math.round(THREE.MathUtils.clamp(Number(pump.activePumpRatio),0,1)*4):undefined;const levelRatio=THREE.MathUtils.clamp(this.levelRatio,0,1);const storageFillPct=THREE.MathUtils.clamp(Number(pump.storageFillPct??levelRatio),0,1);this.items.forEach(({obj})=>obj.userData.animate?.(time,dt,{levelRatio,storageFillPct,runningCount:active,flowSpeedMult:Number(h?.pipe?.flowSpeedMult)||1,overflowRisk:!!pump.overflowRisk,flushing:this.flushOn||rain>.6}));this.flow?.forEach?.(effect=>effect.update?.(dt*(Number(h?.pipe?.flowSpeedMult)||1)));if(this.rainOn||this.flushOn||this.devices.some(d=>statusFault(d.status)))this.engine.markActive?.() }
-  dispose() { this.disposed = true;this.progressive?.cancel?.();this.weather?.dispose?.(); this.engine.setTick?.(null); this.resizeObserver?.disconnect(); this.canvas?.removeEventListener('click', this.onClick); this.engine.setLabels?.([]); this.root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose()); else o.material?.dispose?.() }); this.flow?.forEach?.(effect => effect?.dispose?.()); this.flow?.dispose?.() }
+  tick(time, dt = .016) {
+    if (this.disposed) return false
+    this.time = time
+    const h = this.hydraulics, pump = h?.pump || {}
+    const rain = Math.max(Number(h?.rainIntensity) || 0, this.rainOn ? 1 : 0)
+    const flushing = this.flushOn || rain > .6
+    this.setWeather(rain)
+    this.weather?.update?.(time, dt, rain)
+    const measured = Number(this.levelOverride ?? this.measuredLevel) || 0
+    const hydraulicRise = Number(h?.rainIntensity) > .02 ? Number(pump.wetwellRiseM) : NaN
+    const stop = Number(this.station.stopLevel) || 5
+    this.localRainRise = Number.isFinite(hydraulicRise) || !rain ? 0 : Math.min(Math.max(0, stop - measured), this.localRainRise + rain * dt * .16)
+    const stormLevel = measured + (Number.isFinite(hydraulicRise) ? hydraulicRise : this.localRainRise)
+    this.updateLevel(this.levelOverride == null ? Math.min(stop, stormLevel) : this.levelOverride)
+    const state = this.animationState
+    state.levelRatio = clamp(this.levelRatio, 0, 1)
+    state.storageFillPct = pump.storageFillPct == null ? state.levelRatio : clamp(Number(pump.storageFillPct) / 100, 0, 1)
+    state.runningCount = rain > .02 && Number.isFinite(Number(pump.activePumpRatio)) ? Math.round(clamp(pump.activePumpRatio, 0, 1) * 4) : this.reportedRunningCount
+    state.faultCount = this.faultCount
+    state.gasLevel = this.gasAlarm ? 100 : 0
+    state.flowSpeedMult = Number(h?.pipe?.flowSpeedMult) || 1
+    state.overflowRisk = !!pump.overflowRisk
+    state.flushing = flushing
+    const dynamic = rain > .02 || flushing || state.runningCount > 0 || this.faultCount > 0 || this.gasAlarm || state.overflowRisk
+    state.animating = !!dynamic
+    // Model closures cache their moving parts; none of these updates scans the scene.
+    for (const { obj } of this.items) obj.userData.animate?.(time, dt, state)
+    if (dynamic) for (const effect of this.flow) effect.update?.(dt * state.flowSpeedMult)
+    return !!dynamic
+  }
+  disposeObject(object) {
+    const geometries = new Set(), materials = new Set(), textures = new Set()
+    object.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const material of Array.isArray(o.material) ? o.material : [o.material]) if (material) materials.add(material) })
+    for (const material of materials) { for (const value of Object.values(material)) if (value?.isTexture) textures.add(value); material.dispose() }
+    for (const geometry of geometries) geometry.dispose()
+    for (const texture of textures) texture.dispose()
+  }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true; this.progressive?.cancel?.(); this.weather?.dispose?.()
+    if (!this.engine.disposed) { this.engine.setTick?.(null); this.engine.setLabels?.([]); this.disposeObject(this.root); this.root.clear() }
+    this.canvas?.removeEventListener('click', this.onClick)
+    for (const effect of this.flow) effect.dispose?.()
+    this.items = []; this.waterSurfaces = []; this.flow = []; this.emit = () => {}
+  }
 }
 
 export { VIEWS, MODEL_NAMES }

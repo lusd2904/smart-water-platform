@@ -39,7 +39,7 @@ export function build(opts = {}) {
   // 出渣溜槽与压榨机防护罩。
   const chute = new PartBuilder(); chute.box(.12,.1,1.4,-2.15,3.4,3.65,M.steel); chute.box(.12,.45,.12,-2.8,3.18,3.65,M.steel); chute.box(.12,.45,.12,-1.5,3.18,3.65,M.steel); chute.build(g)
   // 深集水前池及动态浊水面。
-  const water = new THREE.Mesh(new THREE.BoxGeometry(5.7, 1, 5.8), M.waterMixed.clone()); water.position.set(5.75, 1.45, 1.55); g.add(water); water.userData.baseY = 0.2
+  const water = new THREE.Mesh(new THREE.BoxGeometry(5.7, 1, 5.8), M.waterMixed.clone()); water.position.set(5.75, 1.45, 1.55); water.userData.waterSurface = true; water.userData.levelRange = { base: .2, height: 4.5, scaleDepth: true }; g.add(water); water.userData.baseY = 0.2
   box(g, 5.4, .08, .08, 5.7, .25, -1.4, M.green); box(g, 5.4, .08, .08, 5.7, 3.7, -1.4, M.yellow); box(g, 5.4, .08, .08, 5.7, 5.2, -1.4, M.red)
   for (const x of [3.2, 4.1, 5, 5.9, 6.8, 7.7]) box(g, .035, .18, .035, x, .25, -1.34, M.white)
   const radar = new THREE.Group(); radar.position.set(7.55,5.7,1.4); g.add(radar); cyl(radar,.16,.12,0,0,0,M.white); cyl(radar,.055,.35,0,-.23,0,M.chrome); equip.push({key:'level-radar',category:'非接触液位雷达',object:radar})
@@ -50,8 +50,8 @@ export function build(opts = {}) {
   const alarm = cyl(g, .12, .14, 7.9, 6.45, -4.9, lampMat(P.run)); alarm.userData.lampColor = P.run
   const lamps = signalTower(g, 8.2, 6.3, -4.9, .22)
   g.userData.labelAnchor = new THREE.Vector3(0, 8.3, 0); g.userData.equip = equip
-  let level = .35, gateTarget = 0, clock = 0
-  g.userData.animate = (t = 0, dt = .016, state = {}) => { clock = t; const target = Number.isFinite(state.levelRatio) ? THREE.MathUtils.clamp(state.levelRatio, .1, .95) : level; level = THREE.MathUtils.damp(level, target, 2.2, dt); water.scale.y = .35 + level * 1.25; water.position.y = .25 + water.scale.y / 2; gateTarget = THREE.MathUtils.clamp(state.gateOpen ?? gateTarget, 0, 1); gate.position.y = 2.8 + (1 - gateTarget) * 1.45; rakeGroups.forEach((r, i) => { r.userData.rake.position.y = Math.sin(t * 2.4 + i) * .65; r.children.filter(o=>o.userData.screenChain).forEach(o=>{o.rotation.z=Math.sin(t*2.4+i)*.08}) }); const overflow=state.overflowRisk ?? level>.82; const flash = overflow && Math.sin(t * 8) > 0; alarm.material.color.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); alarm.material.emissive.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); for (const m of Object.values(lamps)) { m.material.color.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); m.material.emissive?.setHex(flash ? P.fault : P.run) } }
+  let gateTarget = 0, clock = 0
+  g.userData.animate = (t = 0, dt = .016, state = {}) => { clock = t; gateTarget = THREE.MathUtils.clamp(state.gateOpen ?? gateTarget, 0, 1); gate.position.y = 2.8 + (1 - gateTarget) * 1.45; rakeGroups.forEach((r, i) => { const phase = state.animating ? Math.sin(t * 2.4 + i) : 0; r.userData.rake.position.y = phase * .65; r.children.filter(o=>o.userData.screenChain).forEach(o=>{o.rotation.z=phase*.08}) }); const level = THREE.MathUtils.clamp(state.levelRatio ?? .1, .1, .95); const overflow=state.overflowRisk ?? level>.82; const flash = overflow && state.animating && Math.sin(t * 8) > 0; alarm.material.color.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); alarm.material.emissive.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); for (const m of Object.values(lamps)) { m.material.color.setHex(flash ? P.fault : P.lampOff); m.material.emissive?.setHex(flash ? P.fault : P.run) } }
   g.userData.updateState = state => g.userData.animate(clock, .1, state || {})
   return g
 }
