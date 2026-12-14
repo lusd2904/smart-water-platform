@@ -6,9 +6,11 @@ import { createUndergroundNetScene, createUndergroundNetViews } from './Undergro
 import './net3d.css'
 
 const EMPTY_ROWS = Object.freeze([])
+const ENGINE_OPTIONS = Object.freeze({ fov: 42, near: .2, far: 600, background: 0x07111c, clipping: true })
+const CLIP_RANGE = Object.freeze({ min: -8, max: .5, step: .2 })
 
 export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_ROWS, sensors = EMPTY_ROWS, crossConnects = EMPTY_ROWS, trace, colorMode = 'kind', onPickPipe, onPickManhole, onBack }) {
-  const [shellAlpha, setShellAlpha] = useState(0.58)
+  const [shellAlpha, setShellAlpha] = useState(0.15)
   const [clipY, setClipY] = useState(0.2)
   const [view, setView] = useState('all')
   const [views, setViews] = useState(() => createUndergroundNetViews())
@@ -32,7 +34,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     const nextViews = createUndergroundNetViews(current.camera, sceneRef.current?.bounds, {
       top: Math.min(.3, Math.max(0, (toolbar?.bottom ?? rect.top) - rect.top + 12) / Math.max(1, rect.height)),
       bottom: Math.min(.4, Math.max(0, rect.bottom - (footer?.top ?? rect.bottom) + 12) / Math.max(1, rect.height)),
-      left: .025, right: .025,
+      left: .1, right: .1,
     })
     const viewDistances = Object.values(nextViews).map(item => Math.hypot(...item.position.map((value, i) => value - item.target[i])))
     const farthestView = Math.max(...viewDistances)
@@ -70,6 +72,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     return () => observer.disconnect()
   }, [engine, refit])
   useEffect(() => () => { engineRef.current = null }, [])
+  useEffect(() => { engine?.markActive?.() }, [engine, stormSim.state, stormSim.hydraulics])
   useEffect(() => { sceneRef.current?.setShellAlpha?.(shellAlpha) }, [shellAlpha])
   useEffect(() => { sceneRef.current?.updateClip?.(clipY) }, [clipY])
 
@@ -78,17 +81,17 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险'], ['#a9b5be', '检查井']]
     : colorMode === 'fullness'
       ? [['#49dcb1', '低充满度'], ['#ffa940', '较高充满度'], ['#ff4d4f', '高充满度'], ['#a9b5be', '检查井']]
-      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#ffa940', '告警管段'], ['#a9b5be', '检查井']]
+      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#ff4d4f', '告警管段'], ['#a9b5be', '检查井']]
   return <section className="underground-net3d" aria-label="地下管网三维舞台">
     <TwinCanvas introScene="network"
-      engineOpts={{ fov: 42, near: 0.2, far: 600, background: 0x07111c, clipping: true }}
+      engineOpts={ENGINE_OPTIONS}
       onEngineReady={onEngineReady}
       views={views}
       activeView={view}
       onView={setView}
       shellAlpha={shellAlpha}
       onShellAlpha={setShellAlpha}
-      clipRange={{ min: -8, max: 0.5, step: 0.2 }}
+      clipRange={CLIP_RANGE}
       clipLabel="开挖深度"
       clipValue={clipY}
       onClipChange={setClipY}
