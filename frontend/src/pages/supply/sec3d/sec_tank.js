@@ -70,6 +70,20 @@ export function build(opts = {}) {
   // 爬梯、顶人孔与防虫网罩
   for (const x of [1.55, 2.05]) pb.boxC(.045, 2.6, .045, x, bottom + 1.35, tankD / 2 + .22, M.chrome)
   for (let y = bottom + .2; y < top - .1; y += .23) pb.boxC(.53, .035, .04, 1.8, y, tankD / 2 + .22, M.steel)
+  // Interior maintenance ladder and the exterior magnetic level indicator.
+  for (const x of [-1.95, -1.48]) pb.boxC(.045, 2.35, .045, x, bottom + 1.2, -.55, M.chrome)
+  for (let y = bottom + .18; y < top - .12; y += .24) pb.boxC(.49, .035, .04, -1.72, y, -.55, M.steel)
+  pb.cyl(.055, 2.2, tankW / 2 + .22, bottom + 1.2, .92, M.chrome, 12)
+  pb.cyl(.13, 2.28, tankW / 2 + .22, bottom + 1.2, .92, M.glassTint, 16)
+  for (let i = 0; i <= 10; i++) pb.boxC(.16, .025, .035, tankW / 2 + .31, bottom + .12 + i * .216, .92, M.red)
+  // Top-mounted UV self-cleaning unit, guarded inspection hatch and locking latch.
+  pb.cyl(.28, .32, .35, top + .16, -.8, M.white, 24); pb.cyl(.08, .55, .35, top + .52, -.8, M.stainless, 16)
+  pb.cyl(.18, .12, .35, top + .82, -.8, M.blue, 20); pb.boxC(.12, .22, .08, -1.08, top + .15, -.85, M.yellow)
+  // Internal float valve and lever set against the inlet side.
+  pb.cyl(.18, .12, -1.68, top - .3, -.35, M.stainless, 20, Math.PI / 2)
+  pb.cyl(.08, .42, -1.68, top - .53, -.35, M.steel, 12)
+  pb.cyl(.2, .32, -1.68, top - .78, -.35, M.white, 20)
+  pb.boxC(.7, .035, .035, -1.33, top - .37, -.35, M.chrome)
   pb.cyl(.42, .1, -1.45, top + .06, -.85, M.chrome, 32)
   const hatch = new THREE.Mesh(new THREE.TorusGeometry(.35, .035, 8, 32), M.steel); hatch.position.set(-1.45, top + .13, -.85); g.add(hatch)
   pb.boxC(.72, .12, .72, -1.45, top + .18, -.85, M.grating)
@@ -82,6 +96,7 @@ export function build(opts = {}) {
   plate.position.set(-.85, 1.02, tankD / 2 + .072); g.add(plate)
   const tankEquip = new THREE.Group(); tankEquip.name = '生活水箱'; tankEquip.add(...sidePanels, water, surface, alarm, plate); g.add(tankEquip)
   equip.push({ key: 'tank', category: '水箱', name: 'SUS304 生活水箱', object: tankEquip, label: 'SUS304 生活水箱' })
+  equip.push({ key: 'tank-cleaner', category: '水箱自洁消毒器', name: '水箱自洁消毒器', object: tankEquip })
   pb.build(g)
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item })
   g.userData.size = meta.size; g.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0); g.userData.equip = equip; g.userData.shell = sidePanels

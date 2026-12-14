@@ -24,7 +24,7 @@ export function build(opts = {}) {
   walls.box(.04, 4.25, 10, 6.9, .15, 0, glass)
   // 前墙留智能门洞（x=4~5.4），玻璃分两块
   walls.box(10.9, 3.5, .045, -1.5, .15, 4.9, glass); walls.box(1.2, 3.5, .045, 6.25, .15, 4.9, glass)
-  walls.build(root).forEach(mesh => { mesh.userData.shell = true; mesh.material.userData.shell = true })
+  walls.build(root).forEach(mesh => { mesh.userData.shell = true; mesh.userData.enclosure = true; mesh.material.userData.shell = true })
   for (const x of [-6.8, 0, 6.8]) for (const z of [-4.8, 4.8]) pb.box(.1, 4.7, .1, x, 0, z, M.steel)
   for (const y of [.15, 3.7, 4.6]) {
     pb.boxC(13.7, .07, .09, 0, y, 4.82, M.steel); pb.boxC(.09, .07, 9.6, 6.82, y, 0, M.steel)
@@ -44,6 +44,12 @@ export function build(opts = {}) {
   const reader = new THREE.Group(); reader.name = '门禁读卡器'
   const rb = new PartBuilder(); rb.boxC(.17, .28, .1, 5.65, 1.45, 4.76, M.graphite); rb.boxC(.1, .065, .015, 5.65, 1.5, 4.7, M.screen); rb.build(reader)
   root.add(reader); equip.push({ key: 'reader', category: '门禁', name: '门禁读卡器', object: reader })
+  // Wall-mounted industrial dehumidifier with intake grille and condensate drain.
+  const dehumidifier = new THREE.Group(); dehumidifier.name = '工业除湿机'
+  const dh = new PartBuilder(); dh.boxC(1.05, 1.45, .42, -5.72, 1.15, -4.38, M.white); dh.boxC(.78, .62, .035, -5.72, .82, -4.15, M.graphite)
+  for (let i = 0; i < 7; i++) dh.boxC(.68, .035, .025, -5.72, .58 + i * .075, -4.12, M.chrome)
+  dh.boxC(.3, .18, .035, -5.72, 1.72, -4.15, M.screen); dh.cyl(.025, .8, -5.25, .35, -4.1, M.pipeBlue, 10)
+  dh.build(dehumidifier); root.add(dehumidifier); equip.push({ key: 'dehumidifier', category: '环境设备', name: '工业除湿机', object: dehumidifier })
   // 后墙变频配电柜矩阵
   const cabinets = new THREE.Group(), cb = new PartBuilder(); cabinets.name = '变频配电柜矩阵'
   for (let i = 0; i < 4; i++) {
@@ -73,6 +79,15 @@ export function build(opts = {}) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(.16, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2), M.glassTint); dome.rotation.x = Math.PI; dome.position.set(5.7, 3.61, -4.65); camera.add(dome)
   const lens = new THREE.Mesh(new THREE.SphereGeometry(.07, 16, 12), M.graphite); lens.position.set(5.7, 3.53, -4.57); camera.add(lens)
   root.add(camera); equip.push({ key: 'camera', category: '摄像机', name: '高清半球摄像机', object: camera })
+  // Removable anti-flood barrier at the entrance with yellow/black safety markings.
+  const barrier = new THREE.Group(); barrier.name = '防淹挡板'; barrier.position.set(4.68, .23, 4.76)
+  const bb = new PartBuilder(); bb.boxC(1.55, .42, .09, 0, .21, 0, M.yellow)
+  for (let i = 0; i < 6; i++) bb.boxC(.12, .43, .095, -.65 + i * .26, .21, .012, M.graphite, 0, 0, -.55)
+  bb.build(barrier); root.add(barrier); equip.push({ key: 'flood-barrier', category: '防淹设施', name: '入口防淹挡板', object: barrier })
+  // Environmental status stack on the room control pillar.
+  const envLight = new THREE.Group(); envLight.name = '环境状态指示灯'
+  const ep = new PartBuilder(); ep.boxC(.22, 1.1, .22, -6.35, 2.05, 3.95, M.graphite); ep.cyl(.07, .16, -6.35, 2.62, 3.95, M.green, 16); ep.cyl(.07, .16, -6.35, 2.42, 3.95, M.yellow, 16); ep.cyl(.07, .16, -6.35, 2.22, 3.95, M.red, 16); ep.build(envLight); root.add(envLight)
+  equip.push({ key: 'environment-status', category: '环境监测', name: '环境状态指示灯', object: envLight })
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, .46), new THREE.MeshBasicMaterial({ map: textTexture('二次供水泵房 · 非请勿入', { font: 'bold 34px sans-serif', bg: '#10253b', color: '#e0f2fe' }), side: THREE.DoubleSide }))
   sign.position.set(-.6, 3.65, -4.83); root.add(sign)
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })

@@ -1,42 +1,70 @@
 import * as THREE from 'three'
-import { M } from '../../../wwtp/twin3d/core/materials.js'
-import { PartBuilder, roundedBoxGeo, textTexture } from '../../../wwtp/twin3d/core/builder.js'
+import { M, lampMat } from '../../../wwtp/twin3d/core/materials.js'
+import { PartBuilder } from '../../../wwtp/twin3d/core/builder.js'
 import { signalTower, applyLamps } from '../../../wwtp/twin3d/core/common.js'
-import { P, C } from '../../../wwtp/twin3d/core/palette.js'
+import { P } from '../../../wwtp/twin3d/core/palette.js'
 
-export const meta = { type:'ozone_bac', name:'臭氧活性炭池', size:{w:26,d:14,h:6}, refs:['臭氧接触池采用微孔曝气；生物活性炭滤池采用上向流与不锈钢集水槽。','臭氧制备系统包括臭氧发生器、高压电源、气体总管与尾气破坏器。'] }
-const std=(color,roughness=.55,metalness=.2,extra={})=>new THREE.MeshStandardMaterial({color,roughness,metalness,...extra})
-function label(g,text,x,y,z){const map=textTexture(text,{w:512,h:96,bg:C.labelBg,color:C.labelText});const m=new THREE.Mesh(new THREE.PlaneGeometry(3,.56),new THREE.MeshBasicMaterial({map,transparent:true}));m.position.set(x,y,z);g.add(m)}
-export function build(opts={}){
- const g=new THREE.Group();g.name=opts.id||meta.type;const pb=new PartBuilder(),equip=[]
- const ss=std(P.stainless,.32,.55), ozone=std(P.lineWater,.4,.3,{emissive:P.lineWater,emissiveIntensity:.18}), carbon=std(P.black,.96,0), carbonGlint=std(P.mediaGlow,.9,0), cyanWater=M.waterClear
- // Concrete process basins with separated ozone contact and BAC stages.
- pb.box(25.6,.35,13.6,0,0,0,M.concreteDark)
- // Ozone preparation half section at -X.
- pb.box(7,.18,12.8,-9,.25,0,M.epoxy)
- for(const z of [-6.1,6.1])pb.box(7,4.3,.25,-9,.35,z,M.concrete)
- pb.box(.25,4.3,12.2,-12.35,.35,0,M.concrete);pb.box(.25,4.3,12.2,-5.65,.35,0,M.concrete)
- for(let i=0;i<2;i++){const z=-2.25+i*4.5;pb.add(new THREE.CylinderGeometry(.68,.68,4.25,24),ss,-9,2.05,z,Math.PI/2,0,0);pb.cyl(.72,.16,-11.15,2.05,z,ss,24,Math.PI/2);pb.cyl(.72,.16,-6.85,2.05,z,ss,24,Math.PI/2);pb.boxC(4.5,.12,1.55,-9,.95,z,M.steel);pb.cyl(.08,1.0,-9,3.0,z,ss,12);equip.push({key:`ozone-generator-${i+1}`,category:'臭氧发生器',object:new THREE.Object3D(),label:`${i+1}号臭氧发生器`})}
- // High voltage supply cabinets.
- for(let i=0;i<3;i++){let z=-4.5+i*2.3;pb.add(roundedBoxGeo(.8,2.2,1.55,.06),M.ivory,-11.55,1.4,z);pb.boxC(.04,1.7,1.2,-11.12,1.45,z,M.graphite);pb.boxC(.02,.26,.55,-11.08,1.9,z,M.screen);pb.cyl(.045,.04,-11.07,1.05,z,M.green,12)}
- // Ozone header and blue-white alternating gas branches; tail gas destruction vessel.
- pb.cyl(.14,6.2,-8,4.35,-.4,ozone,14,0,0,Math.PI/2);for(let z of [-2.25,2.25]){pb.cyl(.07,2.6,-8,3.8,z,ss,10,0,0,Math.PI/2);pb.cyl(.065,.48,-8,3.8,z,ozone,12,0,0,Math.PI/2)}
- pb.cyl(.45,1.7,-6.7,1.4,4.4,ss,20);pb.cyl(.5,.12,-6.7,2.28,4.4,M.steel,20);pb.boxC(1.1,.12,1.2,-6.7,.52,4.4,M.steel);equip.push({key:'off-gas-destroyer',category:'尾气破坏器',object:new THREE.Object3D()})
- // Enclosed ozone contact basin, pale cyan water and fine rising bubble fields.
- const ox=-.4, ow=9.6, oz=0, od=12.5
- for(const x of [ox-ow/2,ox+ow/2])pb.box(.3,3.5,od,x,.35,oz,M.concrete)
- for(const z of [-od/2,od/2])pb.box(ow,3.5,.3,ox,.35,z,M.concrete)
- for(const x of [-2.3,.9,3.6])pb.box(.22,3.0,11.8,x,.45,0,M.concreteLight)
- const surface=new THREE.Mesh(new THREE.PlaneGeometry(9.2,12.1),cyanWater.clone());surface.rotation.x=-Math.PI/2;surface.position.set(ox,3.0,0);g.add(surface)
- const n=380,pos=new Float32Array(n*3),seed=new Float32Array(n);for(let i=0;i<n;i++){pos[i*3]=(Math.random()-.5)*9;pos[i*3+1]=Math.random()*2.4;pos[i*3+2]=(Math.random()-.5)*12;seed[i]=Math.random()}const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(pos,3));const cloud=new THREE.Points(bg,new THREE.PointsMaterial({color:P.bubbleGlow,size:.055,transparent:true,opacity:.8,depthWrite:false}));cloud.position.set(ox,.5,0);g.add(cloud)
- for(let x=-4.2;x<=3.4;x+=1.25)pb.boxC(.1,.08,11.4,x,.62,0,ss)
- // Upflow BAC beds on +X side: granular carbon layers, support gravel and stainless troughs.
- for(let k=0;k<2;k++){const x=7.5;const z=-3.1+k*6.2;pb.box(7.6,.3,5.6,x,.35,z,M.concrete);for(const sx of [-1,1])pb.box(.24,3.5,5.6,x+sx*3.68,.5,z,M.concrete);for(const sz of [-1,1])pb.box(7.6,3.5,.24,x,.5,z+sz*2.68,M.concrete);pb.box(7.05,.55,5.0,x,.55,z,M.gravel);pb.box(7.05,1.5,5.0,x,1.1,z,carbon);pb.box(7.05,.18,5.0,x,2.65,z,carbonGlint);pb.boxC(7.2,.16,.32,x,3.1,z-2.45,ss);pb.boxC(7.2,.16,.32,x,3.1,z+2.45,ss);equip.push({key:`bac-cell-${k+1}`,category:'活性炭滤池',object:new THREE.Object3D(),label:`${k+1}号BAC滤池`})}
- // Roof canopy over the ozone room, tagged for roof visibility control.
- pb.build(g);const roof=new THREE.Mesh(new THREE.BoxGeometry(7.25,.22,12.9),M.roof.clone());roof.position.set(-9,4.78,0);roof.userData.roof=true;g.add(roof)
- const shell=new THREE.Mesh(new THREE.BoxGeometry(25.5,.12,13.5),new THREE.MeshStandardMaterial({color:P.concreteLight,transparent:true,opacity:.12,depthWrite:false,side:THREE.DoubleSide}));shell.position.y=4.05;shell.userData.shell=true;g.add(shell)
- const lamps=signalTower(g,-12.3,4.6,5.9,.25);applyLamps(lamps,opts.status||'run');label(g,'臭氧制备间',-9,5.3,-6.35);label(g,'臭氧接触池 / BAC',4.2,4.35,-6.7)
- g.userData.size=meta.size;g.userData.labelAnchor=new THREE.Vector3(0,5.7,0);g.userData.equip=equip
- let status=opts.status||'run';const updateState=s=>{if(s?.status){status=s.status;applyLamps(lamps,status)}};g.userData.updateState=updateState;g.userData.animate=(t,dt,s)=>{if(s)updateState(s);if(status==='run'){const a=bg.attributes.position;for(let i=0;i<n;i++){let y=a.getY(i)+dt*(.55+seed[i]*.5);if(y>2.8)y=0;a.setY(i,y)}a.needsUpdate=true;surface.material.opacity=.7+.05*Math.sin(t*1.4)}}
- return g
+export const meta = { type: 'ozone_bac', name: '臭氧活性炭池', size: { w: 26, d: 14, h: 6 }, refs: ['臭氧接触池微孔曝气与生物活性炭滤池。', '臭氧制备系统含液氧储罐、汽化器、发生器和尾气破坏器。'] }
+function pipe(pb, a, b, radius, mat) {
+  const p = new THREE.Vector3(...a), q = new THREE.Vector3(...b), d = q.clone().sub(p), mid = p.add(q).multiplyScalar(.5)
+  const geo = new THREE.CylinderGeometry(radius, radius, d.length(), 14); geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); pb.add(geo, mat, mid.x, mid.y, mid.z)
+}
+export function build(opts = {}) {
+  const root = new THREE.Group(); root.name = opts.id || meta.type
+  const pb = new PartBuilder(), equip = [], glowWindows = []
+  const carbon = new THREE.MeshStandardMaterial({ color: P.black, roughness: .95 }), media2 = new THREE.MeshStandardMaterial({ color: P.media, roughness: .9 })
+  const ozoneGlow = new THREE.MeshStandardMaterial({ color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .75, roughness: .25 })
+  pb.box(25.5, .32, 13.5, 0, 0, 0, M.concreteDark)
+  // Oxygen storage and vaporization package, placed at the plant service end.
+  pb.cyl(.9, 3.8, -10.6, 2.05, -3.7, M.stainless, 32)
+  pb.cyl(.91, .2, -10.6, .2, -3.7, M.chrome, 24); pb.cyl(.91, .2, -10.6, 3.9, -3.7, M.chrome, 24)
+  pb.cyl(.72, .16, -10.6, 4.0, -3.7, M.steel, 24)
+  for (const x of [-11.15, -10.05]) pb.boxC(.11, 2.6, 1.25, x, 1.2, -3.7, M.steel)
+  pb.box(1.1, 1.4, .65, -8.5, .3, -3.7, M.ivory); pb.cyl(.2, .5, -8.5, 2.0, -3.7, M.pipeBlue, 16)
+  pipe(pb, [-10.6, 4.0, -3.7], [-8.5, 2.0, -3.7], .065, M.pipeBlue)
+  equip.push({ key: 'liquid-oxygen-tank', category: '液氧储罐', name: '液氧立式储罐', object: root })
+  // Three high output ozone generators with blue inspection windows and manifolds.
+  for (let i = 0; i < 3; i++) {
+    const z = -4 + i * 3.1
+    pb.box(3.8, 2.4, 2.25, -5.4, .35, z, M.wallPanel)
+    pb.boxC(2.75, 1.48, .045, -5.4, 1.95, z + 1.16, M.graphite)
+    const window = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.15, .035), ozoneGlow); window.position.set(-5.4, 1.95, z + 1.2); root.add(window); glowWindows.push(window)
+    for (let f = 0; f < 8; f++) pb.boxC(.075, 1.25, .06, -6.55 + f * .33, 1.95, z + 1.24, M.chrome)
+    for (let y = .75; y <= 2.2; y += .45) pb.boxC(2.8, .035, .04, -5.4, y, z + 1.24, M.steel)
+    pb.boxC(.42, .32, .05, -4.05, 2.75, z + 1.22, M.screen)
+    equip.push({ key: `ozone-generator-${i + 1}`, category: '臭氧发生器', name: `${i + 1}号臭氧发生器`, object: window })
+  }
+  // Exhaust ozone catalytic destruction column and vent stack.
+  pb.cyl(.52, 2.75, -1.8, 1.55, -4.7, M.stainless, 28); pb.cyl(.58, .18, -1.8, .25, -4.7, M.chrome, 24)
+  pb.boxC(.55, .12, .55, -1.8, 3.0, -4.7, M.darkGray); pb.cyl(.16, 1.35, -1.8, 3.72, -4.7, M.steel, 16)
+  for (let y = .7; y < 2.8; y += .35) pb.boxC(.7, .04, .7, -1.8, y, -4.7, M.yellow)
+  pipe(pb, [-4.1, 2.6, -4.7], [-2.3, 2.6, -4.7], .09, M.pipeBlue)
+  equip.push({ key: 'tail-gas-destroyer', category: '尾气破坏器', name: '催化臭氧尾气破坏装置', object: root })
+  // Ozone contact basin and BAC filter cells share basin walls and media strata.
+  for (const z of [-6.35, 6.35]) pb.box(18.4, 3.85, .28, 5.15, .35, z, M.concrete)
+  for (const x of [-3.95, 14.25]) pb.box(.28, 3.85, 12.7, x, .35, 0, M.concrete)
+  pb.box(7.2, .55, 11.8, 1.0, .35, 0, M.water)
+  // Microporous diffuser discs in a repeatable matrix.
+  for (let x = -2.0; x <= 4.0; x += 1.5) for (let z = -4.6; z <= 4.6; z += 1.5) {
+    pb.cyl(.22, .08, x, .72, z, M.stainless, 16); pb.cyl(.09, .16, x, .84, z, ozoneGlow, 12)
+  }
+  pipe(pb, [-2.5, .6, -5.2], [-2.5, .6, 5.2], .13, M.pipeBlue); pipe(pb, [-2.5, .6, 0], [4.3, .6, 0], .13, M.pipeBlue)
+  // BAC bed, filter floor, troughs and exposed water surface.
+  pb.box(10.5, .16, 11.8, 9.0, .4, 0, M.grating)
+  pb.box(10.4, .58, 11.7, 9.0, .58, 0, M.midGray)
+  pb.box(10.4, 1.48, 11.7, 9.0, 1.58, 0, carbon)
+  for (let z = -5; z <= 5; z += 2.5) { pb.boxC(.14, .24, .14, 9, 3.15, z, M.stainless); pb.boxC(10.2, .12, .14, 9, 3.25, z, M.stainless) }
+  for (let x = 5; x <= 13; x += 2) pipe(pb, [x, 3.05, -5.3], [x, 3.05, 5.3], .055, M.chrome)
+  const surface = new THREE.Mesh(new THREE.PlaneGeometry(10.2, 11.4), M.waterClear.clone()); surface.rotation.x = -Math.PI / 2; surface.position.set(9, 3.55, 0); root.add(surface)
+  // Support frames and access grating.
+  pb.box(9, .12, 1.1, -5.4, 3.0, 5.3, M.grating); pb.box(8, .12, 1.0, 8.8, 3.75, -5.5, M.grating)
+  pb.build(root)
+  const lamps = signalTower(root, 12.5, 3.5, -5.8, .25); applyLamps(lamps, opts.status || 'run')
+  root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 6.7, 0); root.userData.equip = equip
+  let status = opts.status || 'run'
+  const updateState = state => { if (state?.status) { status = state.status; applyLamps(lamps, status) } }
+  root.userData.updateState = updateState
+  root.userData.animate = (t, dt = 1 / 60, state) => { if (state) updateState(state); const on = status === 'run'; glowWindows.forEach((w, i) => { w.material.emissiveIntensity = on ? .5 + .3 * Math.sin(t * 3 + i) : .08 }) }
+  equip.forEach(item => { if (item.object) item.object.userData.__equip = item })
+  return root
 }
