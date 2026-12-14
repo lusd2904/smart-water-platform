@@ -1,48 +1,89 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { TwinCanvas } from '../../../components/twin3d'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
+import { useStormSim } from '../../../components/twin3d/stormSim'
+import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { build } from './rural_wwtp_model.js'
 import './rural3d.css'
 
 const CAMERAS = {
-  all: { label: '站区全景', position: [19, 15, 22], target: [0, 1.5, 0] },
-  chambers: { label: '厢体五室透视', position: [5, 7, 15], target: [0, 1.6, 0] },
-  blower: { label: '风机与光伏控制', position: [10, 8, -11], target: [1.4, 1.3, -2.5] },
-  wetland: { label: '生态出水', position: [12, 6, 10], target: [4.8, 1.5, 0] },
+  all: { label: '站区全景', position: new THREE.Vector3(19, 15, 22), target: new THREE.Vector3(0, 1.5, 0) },
+  chambers: { label: '厢体五室透视', position: new THREE.Vector3(5, 7, 15), target: new THREE.Vector3(0, 1.6, 0) },
+  blower: { label: '风机与光伏控制', position: new THREE.Vector3(10, 8, -11), target: new THREE.Vector3(1.4, 1.3, -2.5) },
+  wetland: { label: '生态出水', position: new THREE.Vector3(12, 6, 10), target: new THREE.Vector3(4.8, 1.5, 0) },
 }
 const num = (v, digits = 1) => Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : '--'
 
 export default function RuralStation3D({ station = {}, detail, onClose }) {
-  const [view, setView] = useState('all')
-  const [shellOpacity, setShellOpacity] = useState(0.4)
-  const [cut, setCut] = useState(0)
-  const model = useMemo(() => build({ ...station, ...(detail?.station || {}) }), [station.id, station.code])
-  const current = { ...station, ...(detail?.station || {}) }
-  useEffect(() => { model.userData.updateState(current) }, [model, current.status, current.compliant, current.loadRate, current.dailyKwh, current.powerAnom, current.zeroDays, current.code])
-  useEffect(() => { model.userData.setShellOpacity?.(shellOpacity) }, [model, shellOpacity])
-  useEffect(() => { model.userData.setCutProgress?.(cut) }, [model, cut])
+  const engineRef = useRef(null), loaderRef = useRef(null), modelRef = useRef(null), fxRef = useRef([]), stormRef = useRef(null), currentRef = useRef(null)
+  const [engine, setEngine] = useState(null), [error, setError] = useState(null)
+  const [view, setView] = useState('all'), [shellOpacity, setShellOpacity] = useState(0.4), [cut, setCut] = useState(false), [loadProgress, setLoadProgress] = useState(0)
+  const storm = useStormSim({ scope: 'network' })
+  stormRef.current = storm
+  const current = useMemo(() => ({ ...station, ...(detail?.station || {}) }), [station, detail?.station])
+  currentRef.current = current
+  const engineOpts = useMemo(() => ({ background: 0x06111e, shadowRadius: 28 }), [])
+  const onEngineReady = useCallback(instance => setEngine(instance), [])
+  useEffect(() => {
+    if (!engine || engine.disposed) return undefined
+    let active = true
+    setError(null); setLoadProgress(0)
+    engineRef.current = engine
+    const model = modelRef.current = build({ ...currentRef.current, progressive: true })
+    engine.root.add(model)
+    let rain, weather, flow, radar
+    const baseline = { background: engine.scene.background?.clone(), lights: [] }
+    engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) })
+    const steps = model.userData.stages.map(stage => ({ ...stage, build: async () => { await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null; stage.build(); engine.markActive(); return null } }))
+    steps.push({ name: '流光、降雨与预警雷达', build: async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null
+      rain = WaterEffects.createRainField({ count: 500, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; model.add(rain.points)
+      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [36, 24], height: 22 })
+      flow = WaterEffects.createFlowPipe([[-7.8, 1.5, 0], [-7, 1.5, 0], [-5.5, 1.5, 0]], { radius: 0.08, speed: 0.7 })
+      radar = WaterEffects.createBeaconRing({ radius: 1, height: 5, color: 0xff9255 }); radar.group.position.set(6.7, 0.1, 3.5); radar.group.visible = false; model.add(flow.mesh, radar.group)
+      fxRef.current = [rain, flow, radar, weather].filter(Boolean); return null
+    } })
+    const loader = loaderRef.current = createProgressiveLoader(model, steps, { batchMs: 1, onProgress: progress => { if (active) setLoadProgress(progress?.pct ?? 0) }, onError: cause => { if (active) setError(cause.message || '站点装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
+    loader.start()
+    engine.setViews(CAMERAS); engine.goView('all', true); model.userData.setShellOpacity(shellOpacity); model.userData.setRoofCut(cut)
+    engine.setTick((t, dt) => {
+      const live = stormRef.current, rainMmH = Number(live?.state?.rainMmH) || 0, rainfall = rainMmH / 100
+      const hydraulics = live?.hydraulics, runoff = Math.max(0, Math.min(1, hydraulics?.pipe?.fillRatio ? (hydraulics.pipe.fillRatio - 0.32) / 0.73 : 0))
+      model.userData.updateState?.({ ...currentRef.current, stormRunoff: runoff })
+      model.userData.animate?.(t, dt)
+      rain?.update(dt, rainfall); if (rain) rain.points.visible = rainMmH > 0
+      weather?.update?.(t, dt, rainfall)
+      flow?.update(dt * (live?.hydraulics?.pipe?.flowSpeedMult || 1))
+      const warning = currentRef.current.powerAnom || currentRef.current.compliant === false || runoff > 0.6
+      if (radar) { radar.group.visible = !!warning; radar.update(t, warning) }
+      if (!weather) {
+        if (baseline.background) engine.scene.background.copy(baseline.background).multiplyScalar(1 - rainfall * 0.55)
+        baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity * (1 - rainfall * 0.55) })
+      }
+    })
+    return () => {
+      active = false; loader.cancel(); loader.dispose?.(); engine.setTick(null)
+      fxRef.current.forEach(effect => { (effect.mesh || effect.points || effect.group)?.removeFromParent(); effect.dispose?.() }); fxRef.current = []
+      model.userData.dispose(); if (modelRef.current === model) modelRef.current = null
+      baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity }); if (baseline.background) engine.scene.background = baseline.background
+    }
+  }, [engine, station.id, station.code])
+  useEffect(() => { if (modelRef.current) modelRef.current.userData.updateState?.(current) }, [current])
+  useEffect(() => { engineRef.current?.goView(view) }, [view])
+  useEffect(() => { engineRef.current?.setShellOpacity(shellOpacity); modelRef.current?.userData.setShellOpacity(shellOpacity) }, [shellOpacity])
+  useEffect(() => { engineRef.current?.setRoofCut(cut); modelRef.current?.userData.setRoofCut(cut) }, [cut])
   const statusName = current.status === 'running' ? '运行' : current.status === 'fault' ? '故障' : '离线'
-  const data = [
-    ['负荷率', num(current.loadRate) + '%'],
-    ['日耗电', num(current.dailyKwh) + ' kWh'],
-    ['出水', current.compliant === false ? '超标' : current.compliant === true ? '达标' : '--'],
-    ['连续零电量', num(current.zeroDays, 0) + ' 天'],
-  ]
+  const data = [['负荷率', num(current.loadRate) + '%'], ['日耗电', num(current.dailyKwh) + ' kWh'], ['出水', current.compliant === false ? '超标' : current.compliant === true ? '达标' : '--'], ['连续零电量', num(current.zeroDays, 0) + ' 天']]
   return <section className="r3d-wrap" aria-label="农村污水处理站三维孪生">
-    <TwinCanvas className="r3d-canvas" model={model} view={view} camera={CAMERAS[view]} onViewChange={setView} />
-    <header className="r3d-head">
-      <div className="r3d-title"><span className={'r3d-status ' + (current.status || 'offline')} />
-        <div><strong>{current.name || '农村污水一体化处理站'}</strong><small>{current.code || current.id || '--'} · {current.town || '--'} · {current.process || '五室生物处理'}</small></div>
+    <TwinCanvas className="r3d-canvas" engineOpts={engineOpts} views={CAMERAS} activeView={view} onView={setView} roofCut={cut}  shellAlpha={shellOpacity}  loadProgress={loadProgress} error={error} loading={loadProgress < 1} onEngineReady={onEngineReady}>
+      <div className="r3d-overlay">
+        <header className="r3d-head"><div className="r3d-title"><span className={'r3d-status ' + (current.status || 'offline')} /><div><strong>{current.name || '农村污水一体化处理站'}</strong><small>{current.code || current.id || '--'} · {current.town || '--'} · {current.process || '五室生物处理'}</small></div></div><div className="r3d-head-meta"><span>{current.capacity ?? '--'} m³/d</span><span className={'r3d-state ' + (current.status || 'offline')}>{statusName}</span>{onClose && <button type="button" className="r3d-close" onClick={onClose} aria-label="关闭三维孪生">×</button>}</div></header>
+        <nav className="r3d-views" aria-label="三维机位">{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}</nav>
+        <aside className="r3d-controls"><label><span>厢体透明度</span><input aria-label="厢体透明度" type="range" min="0.15" max="1" step="0.02" value={shellOpacity} onChange={e => setShellOpacity(Number(e.target.value))} /></label><label><span>去顶剥离</span><input aria-label="去顶剥离" type="checkbox" checked={cut} onChange={e => setCut(e.target.checked)} /></label></aside>
+        <aside className="r3d-data" aria-label="站点运行数据"><div className="r3d-data-title"><b>{current.code || '站点运行概览'}</b><span className={current.powerAnom ? 'warning' : ''}>{current.powerAnom ? '疑似停机 · ' + num(current.zeroDays, 0) + '日零电量' : '实时状态'}</span></div><div className="r3d-data-grid">{data.map(([label, value]) => <div key={label}><small>{label}</small><strong className={label === '出水' && current.compliant === false ? 'warning' : ''}>{value}</strong></div>)}</div><div className="r3d-storm-warning">管网来水 ×{(storm.hydraulics?.pipe?.flowSpeedMult || 1).toFixed(2)} · 调节池液位 {(54 + Math.min(1, Math.max(0, ((storm.hydraulics?.pipe?.fillRatio || 0.32) - 0.32) / 0.73)) * 32).toFixed(0)}%</div>{(storm.hydraulics?.pipe?.fillRatio || 0) > 0.76 && <div className="r3d-storm-warning">暴雨合流冲击 · 出水浑浊风险预警（推演）</div>}</aside>
+        <div className="r3d-storm-bar"><StormSimBar scope="network" compact /></div>
       </div>
-      <div className="r3d-head-meta"><span>{current.capacity ?? '--'} m³/d</span><span className={'r3d-state ' + (current.status || 'offline')}>{statusName}</span>{onClose && <button type="button" className="r3d-close" onClick={onClose} aria-label="关闭三维孪生">×</button>}</div>
-    </header>
-    <nav className="r3d-views" aria-label="三维机位">{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}</nav>
-    <aside className="r3d-controls">
-      <label><span>厢体透明度</span><input aria-label="厢体透明度" type="range" min="0.08" max="0.9" step="0.02" value={shellOpacity} onChange={e => setShellOpacity(Number(e.target.value))} /></label>
-      <label><span>剖切</span><input aria-label="剖切" type="range" min="0" max="1" step="0.01" value={cut} onChange={e => setCut(Number(e.target.value))} /></label>
-    </aside>
-    <aside className="r3d-data" aria-label="站点运行数据">
-      <div className="r3d-data-title"><b>{current.code || '站点运行概览'}</b><span className={current.powerAnom ? 'warning' : ''}>{current.powerAnom ? '疑似停机 · ' + num(current.zeroDays, 0) + '日零电量' : '实时状态'}</span></div>
-      <div className="r3d-data-grid">{data.map(([label, value]) => <div key={label}><small>{label}</small><strong className={label === '出水' && current.compliant === false ? 'warning' : ''}>{value}</strong></div>)}</div>
-    </aside>
+    </TwinCanvas>
   </section>
 }

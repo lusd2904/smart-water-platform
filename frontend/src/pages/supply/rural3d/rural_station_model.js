@@ -1,187 +1,119 @@
 import * as THREE from 'three'
-import { M, lampMat } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
-import { signalTower, applyLamps } from '../../wwtp/twin3d/core/common.js'
-import { P } from '../../wwtp/twin3d/core/palette.js'
 
 export const meta = {
-  type: 'rural_station',
-  name: '一体化农村供水水站',
-  refs: ['农村饮用水一体化净水设备常见工艺：混凝絮凝、过滤、超滤、紫外消毒及变频供水。'],
+  type: 'rural_station', name: '一体化农村供水水站',
+  refs: ['混凝缓冲、多介质过滤、超滤、紫外消毒及变频恒压供水。'],
   size: { w: 12, d: 8, h: 5.2 },
 }
-
-const std = (color, roughness = 0.5, metalness = 0.25, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra })
-const vec = (v) => new THREE.Vector3(...v)
-function pipeBetween(pb, a, b, radius, mat) {
-  const d = vec(b).sub(vec(a)), len = d.length()
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())
-  pb.add(new THREE.CylinderGeometry(radius, radius, len, 12), mat, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, ...new THREE.Euler().setFromQuaternion(q).toArray().slice(0, 3))
-}
-function makeScreen(state, station) {
-  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256
-  const c = canvas.getContext('2d')
-  c.fillStyle = '#07182a'; c.fillRect(0, 0, 512, 256)
-  c.strokeStyle = '#1b5274'; c.lineWidth = 5; c.strokeRect(8, 8, 496, 240)
-  c.fillStyle = '#68d7f4'; c.font = 'bold 28px sans-serif'; c.fillText('一体化供水 PLC', 26, 42)
-  c.font = '22px sans-serif'; c.fillStyle = '#e3f5ff'
-  c.fillText(`压力 ${Number(state.pressMPa || 0).toFixed(3)} MPa`, 28, 94)
-  c.fillText(`余氯 ${Number(state.cl || 0).toFixed(2)} mg/L`, 28, 142)
-  c.fillText(`浊度 ${Number(state.turb || 0).toFixed(2)} NTU`, 28, 190)
-  c.fillStyle = '#79e3bd'; c.fillText(`${station?.name || '农村水站'} · 在线监测`, 28, 226)
-  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace
-  return new THREE.MeshBasicMaterial({ map: texture })
+const material = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.43, metalness: 0.42, ...extra })
+const batch = (group, draw, flags = {}) => { const p = new PartBuilder(); draw(p); p.build(group, { cloneMaterials: false }); group.traverse(node => Object.assign(node.userData, flags)); return group }
+function instance(group, name, geometry, mat, positions) {
+  const mesh = new THREE.InstancedMesh(geometry, mat, positions.length), dummy = new THREE.Object3D()
+  positions.forEach(([x, y, z, height = 1], index) => { dummy.position.set(x, y, z); dummy.scale.set(1, height, 1); dummy.updateMatrix(); mesh.setMatrixAt(index, dummy.matrix) }); mesh.name = name; group.add(mesh); return mesh
 }
 
 export function build(opts = {}) {
-  const station = opts.station || opts
-  const initial = opts.state || station
-  const state = {
-    status: initial.status || 'running', pressMPa: Number(initial.pressMPa ?? 0.28),
-    cl: Number(initial.cl ?? 0.12), turb: Number(initial.turb ?? 0.45),
-    flowM3h: Number(initial.flowM3h ?? 8), isMulti: initial.isMulti ?? station.kind === '联村水站',
+  const station = opts.station || opts, initial = opts.state || station
+  const state = { status: initial.status || 'running', pressMPa: initial.pressMPa ?? 0.28, cl: initial.cl ?? 0.12, turb: initial.turb ?? 0.45, flowM3h: initial.flowM3h ?? 8, isMulti: initial.isMulti ?? station.kind === '联村水站' }
+  const multi = opts.kind === '联村水站' || state.isMulti, root = new THREE.Group(); root.name = opts.id || station.id || meta.type
+  root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 5.4, 0)
+  const mats = {
+    concrete: material(0x6e8594, { roughness: 0.95, metalness: 0 }), steel: material(0xadc5d0, { metalness: 0.82 }),
+    dark: material(0x243c4e), blue: material(0x267da3), membrane: material(0xd9e5db, { roughness: 0.68, metalness: 0.1 }),
+    gravel: material(0xa99a74, { roughness: 0.96, metalness: 0 }), carbon: material(0x405867, { roughness: 1, metalness: 0 }), sand: material(0xced2b7, { roughness: 1, metalness: 0 }),
+    ivory: material(0xc3d4db), pv: material(0x163d70, { emissive: 0x0b1f39, metalness: 0.6 }),
+    shell: material(0x73accc, { transparent: true, opacity: opts.shellAlpha ?? 0.45, side: THREE.DoubleSide, depthWrite: false }),
+    water: material(0x5fcbd6, { transparent: true, opacity: 0.28, depthWrite: false }),
+    outlet: material(0x48cddc, { emissive: 0x208fbc, emissiveIntensity: 0.35 }),
+    quartz: material(0xb1c7ff, { transparent: true, opacity: 0.19, side: THREE.DoubleSide, depthWrite: false, roughness: 0.08, metalness: 0 }),
+    uv: material(0x9977ff, { emissive: 0x593dff, emissiveIntensity: 1.5 }),
+    signal: material(0x42daab, { emissive: 0x42daab, emissiveIntensity: 0.7 }),
   }
-  const multi = opts.kind === '联村水站' || state.isMulti
-  const group = new THREE.Group(); group.name = opts.id || station.id || meta.type
-  const pb = new PartBuilder()
-  const shellMat = std(P.blue, 0.3, 0.55, { transparent: true, opacity: opts.shellAlpha ?? 0.45, depthWrite: false })
-  shellMat.userData.shell = true
-  const outMat = std(state.cl < 0.05 || state.turb > 1 ? P.idle : P.lineWater, 0.3, 0.4, { emissive: state.cl < 0.05 || state.turb > 1 ? P.idle : P.lineWater, emissiveIntensity: 0.35 })
-  outMat.userData.discharge = true
-  const flowMat = std(P.effluent, 0.18, 0.15, { emissive: P.lineWater, emissiveIntensity: 0.3 })
-  const tankCenters = multi ? [-1.85, 1.85] : [0]
-  const animatedWater = [], pumpRotors = [], uvMats = [], pumpMats = []
-  const tower = signalTower(group, 5.15, 1.1, -2.65, 0.36)
-
-  // Raised concrete skid and perimeter curb.
-  pb.box(10.8, 0.24, 6.8, 0, 0, 0, M.concrete)
-  pb.box(9.5, 0.12, 5.6, 0, 0.24, 0, M.concreteLight)
-  // Raw water buffer tank at the inlet end.
-  pb.boxC(1.5, 1.3, 1.7, -4.05, 1.0, 0, M.waterClear)
-  pb.boxC(1.58, 0.12, 1.78, -4.05, 1.72, 0, M.steel)
-  pb.boxC(1.62, 0.12, 1.82, -4.05, 0.32, 0, M.steel)
-  pb.boxC(1.68, 1.34, 0.08, -4.05, 1.02, 0.85, M.steel)
-  pb.boxC(1.68, 1.34, 0.08, -4.05, 1.02, -0.85, M.steel)
-  pb.boxC(0.08, 1.34, 1.62, -4.85, 1.02, 0, M.steel)
-  pb.boxC(0.08, 1.34, 1.62, -3.25, 1.02, 0, M.steel)
-  // Inlet pipe and water level.
-  pipeBetween(pb, [-5.65, 1.1, 0], [-4.9, 1.1, 0], 0.11, M.pipeBlue)
-  const rawLevel = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.035, 1.42), M.waterClear); rawLevel.position.set(-4.05, 1.22, 0); group.add(rawLevel); animatedWater.push(rawLevel)
-
-  // Twin or single integrated flocculation, filtration and ultrafiltration vessel(s).
-  for (const x of tankCenters) {
-    const shell = new THREE.Group(); shell.name = `净水罐外壳 ${x}`
-    const w = multi ? 2.5 : 3.5, d = 3.15, h = 3.25, y = 2.03
-    const panels = [
-      [w, h, 0.12, x, y, -d / 2], [w, h, 0.12, x, y, d / 2],
-      [0.12, h, d, x - w / 2, y, 0], [0.12, h, d, x + w / 2, y, 0],
-    ]
-    for (const [pw, ph, pd, px, py, pz] of panels) {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), shellMat.clone())
-      mesh.position.set(px, py, pz); mesh.userData.shell = true; shell.add(mesh)
-    }
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d), shellMat.clone()); lid.position.set(x, y + h / 2, 0); lid.userData.shell = true; shell.add(lid)
-    group.add(shell)
-    // Transparent inspection window leaves filter media and membrane racks readable.
-    pb.boxC(w - 0.35, 0.06, d - 0.35, x, 0.5, 0, M.darkGray)
-    for (let i = 0; i < 7; i++) {
-      const z = -1.15 + i * 0.38
-      pb.boxC(w - 0.38, 0.045, 0.055, x, 1.55 + (i % 2) * 0.12, z, M.lamella)
-    }
-    for (let i = 0; i < 9; i++) {
-      const z = -1.08 + i * 0.27
-      pb.cyl(0.018, 1.05, x + (multi ? -0.28 : 0.28), 2.0, z, M.membrane, 8)
-    }
-    const water = new THREE.Mesh(new THREE.BoxGeometry(w - 0.32, 0.08, d - 0.3), flowMat); water.position.set(x, 1.15, 0); group.add(water); animatedWater.push(water)
-    // Structural hoops and access hatch.
-    for (const yy of [0.48, 3.05, 3.64]) pb.boxC(w + 0.13, 0.055, d + 0.13, x, yy, 0, M.steel)
-    pb.cyl(0.27, 0.1, x, 3.82, 0.45, M.steel, 20)
-  }
-  // Process pipes connect buffer, vessel train, UV and booster skid.
-  pipeBetween(pb, [-3.25, 1.55, 0], [tankCenters[0] - (multi ? 1.2 : 1.75), 1.55, 0], 0.1, M.pipeBlue)
-  if (multi) pipeBetween(pb, [0, 1.55, 0], [1.85, 1.55, 0], 0.08, M.pipeBlue)
-
-  // UV stainless sleeve, glowing only while station is running.
-  const uv = new THREE.Group(); uv.name = '紫外线消毒器'; uv.userData.category = '紫外模块'
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.65, 24), M.chrome); sleeve.rotation.z = Math.PI / 2; sleeve.position.set(3.45, 1.2, 0); uv.add(sleeve)
-  const uvMat = new THREE.MeshStandardMaterial({ color: P.uvLamp, emissive: P.uvEmissive, emissiveIntensity: 1.15, transparent: true, opacity: 0.9 })
-  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.4, 16), uvMat); lamp.rotation.z = Math.PI / 2; lamp.position.copy(sleeve.position); uv.add(lamp); uvMats.push(uvMat)
-  group.add(uv)
-  pipeBetween(pb, [multi ? 3.1 : 2.5, 1.2, 0], [4.2, 1.2, 0], 0.13, M.pipeGray)
-
-  // Two variable frequency booster pumps, each with a rotating fan and isolation valves.
-  const pumps = new THREE.Group(); pumps.name = '双变频供水加压泵组'; pumps.userData.category = '水泵'
-  for (let i = 0; i < 2; i++) {
-    const z = i === 0 ? -0.78 : 0.78, x = 1.4
-    pb.boxC(0.9, 0.18, 0.72, x, 0.62, z, M.darkGray)
-    pb.cyl(0.3, 0.65, x, 1.05, z, M.motorBlue, 24, 0, 0, Math.PI / 2)
-    pb.cyl(0.21, 0.16, x + 0.42, 1.05, z, M.steel, 24, 0, 0, Math.PI / 2)
-    const rotor = new THREE.Group(); rotor.position.set(x + 0.54, 1.05, z); rotor.userData.category = '水泵叶轮'
-    const bladeMat = M.chrome.clone()
-    for (let b = 0; b < 5; b++) { const a = b * Math.PI * 2 / 5; const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.055), bladeMat); blade.rotation.x = a; rotor.add(blade) }
-    group.add(rotor); pumpRotors.push(rotor)
-    pb.cyl(0.36, 0.22, x - 0.42, 1.05, z, M.pipeBlue, 24, 0, 0, Math.PI / 2)
-    const statusMat = new THREE.MeshStandardMaterial({ color: P.run, emissive: P.run, emissiveIntensity: 0.6 }); pumpMats.push(statusMat)
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), statusMat); led.position.set(x, 1.5, z); pumps.add(led)
-  }
-  group.add(pumps)
-
-  // PLC cabinet and live CanvasTexture panel.
-  const cabinet = new THREE.Group(); cabinet.name = 'PLC 加药测控箱'; cabinet.userData.category = '仪表'
-  pb.boxC(1.0, 1.4, 0.72, -0.05, 1.06, 2.28, M.wallPanel)
-  pb.boxC(0.8, 0.62, 0.025, -0.05, 1.35, 1.9, M.graphite)
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.36), makeScreen(state, station)); screen.position.set(-0.05, 1.39, 1.88); cabinet.add(screen)
-  group.add(cabinet)
-
-  // Photovoltaic canopy with visible cells, fence, CCTV mast and process labels.
-  const roofMat = std(P.roof, 0.45, 0.3); roofMat.userData.roof = true
-  for (const x of [-3.1, -0.2, 2.7]) pb.boxC(0.09, 2.6, 0.09, x, 3.55, -2.45, M.steel)
-  pb.boxC(7.2, 0.1, 2.2, -0.2, 4.88, -2.45, roofMat)
-  for (let i = 0; i < 8; i++) pb.boxC(0.83, 0.025, 1.9, -3.35 + i * 0.9, 4.95, -2.45, M.navy)
-  for (const x of [-5, 5]) for (const z of [-3.15, 3.15]) pb.cyl(0.035, 1.4, x, 0.95, z, M.steel, 8)
-  for (const z of [-3.15, 3.15]) { pb.boxC(10, 0.035, 0.035, 0, 0.65, z, M.steel); pb.boxC(10, 0.035, 0.035, 0, 1.25, z, M.steel) }
-  for (const x of [-5, 5]) { pb.boxC(0.035, 0.035, 6.3, x, 0.65, 0, M.steel); pb.boxC(0.035, 0.035, 6.3, x, 1.25, 0, M.steel) }
-  pb.cyl(0.045, 3.1, 5.15, 2.05, -2.65, M.steel, 10)
-  pb.boxC(0.34, 0.22, 0.2, 5.15, 3.68, -2.65, M.darkGray)
-  // Colored utility headers and discharge line.
-  pipeBetween(pb, [3.95, 1.2, 0], [5.2, 1.2, 0], 0.09, outMat)
-  pipeBetween(pb, [5.2, 1.2, 0], [5.55, 0.45, 0], 0.09, outMat)
-  const meshes = pb.build(group)
-  const dischargeMesh = meshes.find(mesh => mesh.material.userData.discharge)
-  group.userData.size = { w: multi ? 13 : meta.size.w, d: meta.size.d, h: meta.size.h }
-  group.userData.labelAnchor = new THREE.Vector3(0, 5.35, 0)
-  group.userData.equip = [
-    { key: 'filter', category: '膜组器', object: group.children.find(c => c.name.startsWith('净水罐')) || group },
-    { key: 'uv', category: '紫外模块', object: uv },
-    { key: 'booster', category: '水泵', object: pumps },
-    { key: 'plc', category: '仪表', object: cabinet },
+  const resources = new Set(Object.values(mats)), equip = [], animatedWater = [], rotors = [], gauges = [], lamps = {}
+  let disposed = false, shellAlpha = opts.shellAlpha ?? 0.45, roofCut = false, screen
+  const stopped = () => !!state.powerAnom || ['fault', 'offline', 'stopped', '停机'].includes(state.status)
+  const stages = [
+    { name: '站台与原水混合缓冲罐', build: () => {
+      const group = new THREE.Group(); group.name = 'platform-and-raw-water-buffer'
+      batch(group, p => { p.boxC(11.3, 0.26, 7.1, 0, 0, 0, mats.concrete); p.boxC(10.8, 0.12, 6.6, 0, 0.2, 0, mats.concrete); p.cyl(0.11, 1.3, -5.15, 1.1, 0, mats.blue, 12, 0, 0, Math.PI / 2); p.cyl(0.86, 0.12, -4.05, 0.42, 0, mats.steel, 24); p.cyl(0.78, 0.08, -4.05, 2.65, 0, mats.steel, 24) })
+      const raw = new THREE.Group(); raw.name = 'raw-water-xray-enclosure'; group.add(raw)
+      batch(raw, p => { p.add(new THREE.CylinderGeometry(0.83, 0.83, 2.15, 24, 1, true), mats.shell, -4.05, 1.52, 0) }, { shell: true, enclosure: true, roof: true })
+      batch(group, p => { p.cyl(0.045, 1.45, -4.05, 1.6, 0, mats.steel, 10); p.boxC(0.38, 0.3, 0.38, -4.05, 2.8, 0, mats.blue); p.boxC(0.9, 0.04, 0.14, -4.05, 0.96, 0, mats.steel); p.boxC(0.14, 0.04, 0.9, -4.05, 0.96, 0, mats.steel) })
+      const rawWater = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.03, 24), mats.water); rawWater.position.set(-4.05, 1.8, 0); rawWater.userData.baseY = 1.8; group.add(rawWater); animatedWater.push(rawWater)
+      return group
+    } },
+    { name: '多介质与超滤一体化压力罐', build: () => {
+      const group = new THREE.Group(); group.name = 'multimedia-and-ultrafiltration-vessels'
+      const centers = multi ? [-1.75, 0.55] : [-1.4, 0.65], radius = multi ? 0.93 : 0.83, filters = []
+      for (const [i, x] of centers.entries()) {
+        const vessel = new THREE.Group(); vessel.name = i === 0 ? '多介质过滤压力罐' : '超滤膜丝压力罐'; group.add(vessel); filters.push(vessel)
+        const shell = new THREE.Group(); shell.name = 'filter-xray-shell'; vessel.add(shell)
+        batch(shell, p => { p.add(new THREE.CylinderGeometry(radius, radius, 2.8, 24, 1, true), mats.shell, x, 1.95, 0) }, { shell: true, enclosure: true, roof: true })
+        const caps = new THREE.Group(); caps.name = 'removable-filter-caps-and-hoops'; vessel.add(caps)
+        batch(caps, p => { for (const y of [0.56, 3.36]) p.cyl(radius, 0.12, x, y, 0, mats.steel, 24); for (const y of [0.82, 2.87]) p.add(new THREE.TorusGeometry(radius + 0.025, 0.035, 5, 24), mats.steel, x, y, 0, Math.PI / 2); p.cyl(0.19, 0.14, x, 3.5, 0, mats.steel, 12) }, { roof: true, enclosure: true })
+        batch(vessel, p => { for (const z of [-0.55, 0.55]) for (const offset of [-0.5, 0.5]) p.boxC(0.075, 0.42, 0.075, x + offset, 0.42, z, mats.steel); p.cyl(0.09, 1.25, x, 0.76, 0, mats.blue, 10, Math.PI / 2) })
+        if (i === 0) {
+          batch(vessel, p => { for (const [j, mat] of [mats.gravel, mats.sand, mats.carbon].entries()) p.cyl(radius - 0.11, 0.36, x, 1.08 + j * 0.43, 0, mat, 24) })
+          const pores = []; for (let k = 0; k < 44; k++) { const a = k * 2.4, r = Math.sqrt((k + 0.5) / 44) * (radius - 0.16); pores.push([x + Math.cos(a) * r, 2.18, Math.sin(a) * r]) }
+          instance(vessel, 'activated-carbon-granules', new THREE.IcosahedronGeometry(0.075, 0), mats.carbon, pores)
+        } else {
+          const fibers = []; for (let k = 0; k < 87; k++) { const a = k * 2.399, r = Math.sqrt((k + 0.5) / 87) * (radius - 0.17); fibers.push([x + Math.cos(a) * r, 1.96, Math.sin(a) * r]) }
+          instance(vessel, 'hollow-fiber-ultrafiltration-bundle', new THREE.CylinderGeometry(0.017, 0.017, 1.9, 5), mats.membrane, fibers)
+          batch(vessel, p => { for (const y of [0.97, 2.94]) p.cyl(radius - 0.12, 0.12, x, y, 0, mats.blue, 20); for (const z of [-0.6, 0.6]) p.boxC(1.3, 0.055, 0.07, x, 2.78, z, mats.steel) })
+        }
+        const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.08, radius - 0.08, 0.025, 24), mats.water); water.position.set(x, 2.42, 0); water.userData.baseY = 2.42; vessel.add(water); animatedWater.push(water)
+      }
+      batch(group, p => { p.cyl(0.09, 1.8, -2.7, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2.1, -0.35, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2, 1.1, 2, 0, mats.blue, 10) })
+      equip.push({ key: 'filter', category: '膜组器', object: filters[0] }); return group
+    } },
+    { name: '透明石英紫外消毒器与双变频恒压泵', build: () => {
+      const group = new THREE.Group(); group.name = 'uv-and-variable-frequency-pumps'
+      const uv = new THREE.Group(); uv.name = '紫外消毒器'; group.add(uv)
+      batch(uv, p => { p.add(new THREE.CylinderGeometry(0.19, 0.19, 1.75, 24, 1, true), mats.quartz, 2.25, 1.6, 0, 0, 0, Math.PI / 2); p.cyl(0.052, 1.6, 2.25, 1.6, 0, mats.uv, 14, 0, 0, Math.PI / 2); for (const x of [1.34, 3.16]) { p.cyl(0.23, 0.12, x, 1.6, 0, mats.steel, 20, 0, 0, Math.PI / 2); p.boxC(0.1, 0.52, 0.44, x, 1.23, 0, mats.steel) } })
+      equip.push({ key: 'uv', category: '紫外模块', object: uv })
+      const pumps = new THREE.Group(); pumps.name = '双变频恒压加压泵'; group.add(pumps)
+      batch(pumps, p => { for (const z of [-1.35, 1.35]) { p.boxC(1.85, 0.14, 0.72, 3.35, 0.45, z, mats.dark); p.cyl(0.27, 0.7, 3.2, 0.95, z, mats.blue, 16, 0, 0, Math.PI / 2); p.cyl(0.32, 0.25, 3.76, 0.95, z, mats.steel, 16, 0, 0, Math.PI / 2); p.cyl(0.1, 1.9, 3.5, 0.86, z, mats.blue, 12, 0, 0, Math.PI / 2); p.cyl(0.12, 2.7, 4.45, 0.86, 0, mats.outlet, 12, Math.PI / 2); p.cyl(0.08, 0.55, 3.85, 1.22, z, mats.steel, 8); p.cyl(0.16, 0.05, 3.85, 1.57, z, mats.ivory, 20, Math.PI / 2); p.cyl(0.2, 0.07, 4.08, 0.86, z, mats.steel, 16, 0, 0, Math.PI / 2); p.boxC(0.22, 0.25, 0.24, 4.08, 1.1, z, mats.blue); p.boxC(0.17, 0.05, 0.17, 4.08, 1.25, z, mats.signal) } p.cyl(0.12, 1.2, 5, 0.86, 0, mats.outlet, 12, 0, 0, Math.PI / 2) })
+      for (const z of [-1.35, 1.35]) {
+        const rotor = new THREE.Group(); rotor.position.set(2.8, 0.95, z); pumps.add(rotor)
+        batch(rotor, p => { for (let k = 0; k < 4; k++) p.boxC(0.04, 0.36, 0.07, 0, 0, 0, mats.steel, k * Math.PI / 4) }); rotors.push(rotor)
+        const needle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.016), mats.dark); const pivot = new THREE.Group(); pivot.position.set(3.85, 1.57, z + 0.034); needle.position.y = 0.035; pivot.add(needle); pumps.add(pivot); gauges.push(pivot)
+      }
+      equip.push({ key: 'booster', category: '水泵', object: pumps }); return group
+    } },
+    { name: '顶置光伏遮棚、围框与PLC测控', build: () => {
+      const group = new THREE.Group(); group.name = 'canopy-and-plc'
+      const canopy = new THREE.Group(); canopy.name = 'photovoltaic-canopy-enclosure'; group.add(canopy)
+      batch(canopy, p => { for (const x of [-4.8, 0, 4.8]) for (const z of [-2.65, 2.65]) p.boxC(0.085, 4.6, 0.085, x, 2.56, z, mats.steel); for (const z of [-2.65, 2.65]) p.boxC(9.8, 0.14, 0.12, 0, 4.88, z, mats.steel); for (let i = 0; i < 10; i++) p.boxC(0.9, 0.065, 5.5, -4.35 + i * 0.97, 5.01, 0, mats.pv, -0.04) }, { roof: true, enclosure: true })
+      const fence = new THREE.Group(); fence.name = 'perimeter-enclosure'; group.add(fence)
+      batch(fence, p => { for (const z of [-3.25, 3.25]) { p.boxC(10.9, 0.045, 0.045, 0, 1.1, z, mats.steel); for (let x = -5.4; x < 5.5; x += 0.9) p.boxC(0.035, 0.9, 0.035, x, 0.65, z, mats.steel) } }, { roof: true, enclosure: true })
+      const plc = new THREE.Group(); plc.name = 'PLC测控与光伏逆变器'; group.add(plc)
+      batch(plc, p => { p.boxC(1, 1.45, 0.5, -1.5, 1, 2.65, mats.ivory); p.boxC(0.78, 0.5, 0.04, -1.5, 1.32, 2.92, mats.dark); p.boxC(0.7, 0.9, 0.35, -3, 0.85, 2.65, mats.ivory); for (let i = 0; i < 6; i++) p.boxC(0.5, 0.035, 0.03, -3, 0.6 + i * 0.08, 2.84, mats.dark) })
+      const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256; const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace
+      const display = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.38), new THREE.MeshBasicMaterial({ map: texture })); display.position.set(-1.5, 1.32, 2.95); plc.add(display); screen = { canvas, ctx: canvas.getContext('2d'), texture }; equip.push({ key: 'plc', category: '仪表', object: plc })
+      for (const [i, key] of ['green', 'red'].entries()) { const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.13, 10), material(0x253949)); lamp.position.set(-1.5, 1.92 + i * 0.15, 2.65); lamp.userData.lampColor = key === 'red' ? 0xff4b55 : 0x42daab; lamps[key] = lamp; group.add(lamp) }
+      return group
+    } },
   ]
-  group.userData.state = state
-  group.userData.setShellAlpha = alpha => {
-    for (const child of group.children) child.traverse?.(obj => { if (obj.userData.shell && obj.material) { obj.material.transparent = alpha < 1; obj.material.opacity = alpha; obj.material.depthWrite = alpha >= 1 } })
+  root.userData.equip = equip; root.userData.state = state
+  root.userData.setShellAlpha = value => { shellAlpha = THREE.MathUtils.clamp(Number(value), 0.15, 1); mats.shell.opacity = shellAlpha; mats.shell.transparent = shellAlpha < 1; mats.shell.depthWrite = shellAlpha >= 1 }
+  root.userData.setShellOpacity = root.userData.setShellAlpha
+  root.userData.setRoofCut = value => { roofCut = !!value; root.traverse(node => { if (node.userData.roof || node.userData.enclosure) node.visible = !roofCut }) }
+  root.userData.setState = next => {
+    for (const [key, value] of Object.entries(next || {})) if (value != null) state[key] = value
+    const fault = stopped(), qualityAlert = Number(state.cl) < 0.05 || Number(state.turb) > 1
+    mats.uv.emissiveIntensity = fault ? 0 : 1.5; mats.uv.color.setHex(fault ? 0x39414e : 0x9977ff); mats.signal.color.setHex(fault ? 0xff4b55 : 0x42daab); mats.signal.emissive.setHex(fault ? 0xff4b55 : 0x42daab)
+    mats.outlet.color.setHex(qualityAlert ? 0xc89b53 : 0x48cddc); mats.outlet.emissive.setHex(qualityAlert ? 0x875b31 : 0x208fbc)
+    gauges.forEach(pivot => { pivot.rotation.z = Math.PI * 0.65 - THREE.MathUtils.clamp(Number(state.pressMPa) || 0, 0, 0.6) / 0.6 * Math.PI * 1.3 })
+    for (const [key, lamp] of Object.entries(lamps)) { const active = key === (fault ? 'red' : 'green'); lamp.material.color.setHex(active ? lamp.userData.lampColor : 0x253949); lamp.material.emissive.setHex(active ? lamp.userData.lampColor : 0); lamp.material.emissiveIntensity = active ? 1.5 : 0 }
+    const signature = [state.pressMPa, state.cl, state.turb, state.status].join('|')
+    if (screen && screen.signature !== signature) { const { ctx, canvas, texture } = screen; ctx.fillStyle = '#07182a'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#68d7f4'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('一体化供水 PLC', 22, 42); ctx.font = '22px sans-serif'; ctx.fillStyle = '#e3f5ff'; ctx.fillText('压力 ' + Number(state.pressMPa).toFixed(3) + ' MPa', 22, 96); ctx.fillText('余氯 ' + Number(state.cl).toFixed(2) + ' mg/L', 22, 145); ctx.fillText('浊度 ' + Number(state.turb).toFixed(2) + ' NTU', 22, 194); ctx.fillStyle = qualityAlert || fault ? '#ffc276' : '#79e3bd'; ctx.fillText(fault ? '设备停机' : qualityAlert ? '出水水质预警' : '恒压供水 · 在线', 22, 235); texture.needsUpdate = true; screen.signature = signature }
   }
-  group.userData.setState = next => {
-    Object.assign(state, next || {})
-    const fault = state.status === 'fault' || state.status === 'offline' || state.status === '停机'
-    const qualityAlert = Number(state.cl) < 0.05 || Number(state.turb) > 1
-    applyLamps(tower, fault ? 'fault' : 'run')
-    uvMat.emissiveIntensity = fault ? 0 : 1.15
-    uvMat.color.setHex(fault ? P.uvOff : P.uvLamp)
-    pumpMats.forEach(m => { m.color.setHex(fault ? P.fault : P.run); m.emissive.setHex(fault ? P.fault : P.run) })
-    if (dischargeMesh) { dischargeMesh.material.color.setHex(qualityAlert ? P.idle : P.lineWater); dischargeMesh.material.emissive.setHex(qualityAlert ? P.idle : P.lineWater) }
-    const c = screen.material.map.image.getContext('2d'); c.fillStyle = '#07182a'; c.fillRect(8, 8, 496, 240)
-    c.fillStyle = '#68d7f4'; c.font = 'bold 28px sans-serif'; c.fillText('一体化供水 PLC', 26, 42)
-    c.font = '22px sans-serif'; c.fillStyle = '#e3f5ff'; c.fillText(`压力 ${Number(state.pressMPa).toFixed(3)} MPa`, 28, 94); c.fillText(`余氯 ${Number(state.cl).toFixed(2)} mg/L`, 28, 142); c.fillText(`浊度 ${Number(state.turb).toFixed(2)} NTU`, 28, 190); c.fillText(`${station?.name || '农村水站'} · 在线监测`, 28, 226)
-    screen.material.map.needsUpdate = true
-  }
-  group.userData.animate = (t, dt = 0) => {
-    const fault = ['fault', 'offline', 'stopped', '停机'].includes(state.status)
-    const running = !fault
-    if (running) pumpRotors.forEach((r, i) => { r.rotation.x += dt * (i ? -9 : 9) })
-    pumpMats.forEach(m => { m.emissiveIntensity = fault ? (Math.sin(t * 8) > 0 ? 1.2 : 0.12) : 0.6 })
-    animatedWater.forEach((w, i) => { w.position.y = (i === 0 ? 1.22 : 1.15) + (running ? Math.sin(t * 2 + i) * 0.025 : 0) })
-  }
-  group.userData.setStatus = status => group.userData.setState({ status })
-  group.userData.meshes = meshes
-  return group
+  root.userData.animate = (t, dt = 0) => { const running = !stopped(); if (running) rotors.forEach((rotor, i) => { rotor.rotation.x += Math.min(dt, 0.05) * (i ? -8 : 8) }); animatedWater.forEach((water, i) => { water.position.y = water.userData.baseY + (running ? Math.sin(t * 2 + i) * 0.025 : 0) }); mats.signal.emissiveIntensity = running ? 0.7 : Math.floor(t * 4) % 2 ? 1.5 : 0.05; if (lamps.red && !running) lamps.red.material.emissiveIntensity = mats.signal.emissiveIntensity }
+  root.userData.setStatus = status => root.userData.setState({ status })
+  root.userData.stages = stages.map(stage => ({ ...stage, build: () => { if (disposed) return null; const group = stage.build(); root.add(group); root.userData.setState(state); root.userData.setShellAlpha(shellAlpha); root.userData.setRoofCut(roofCut); for (const entry of equip) entry.object.userData.__equip = entry; return group } }))
+  root.userData.dispose = () => { if (disposed) return; disposed = true; const geometries = new Set(), materials = new Set(resources), textures = new Set(); root.traverse(node => { if (node.geometry) geometries.add(node.geometry); if (node.material) materials.add(node.material) }); for (const mat of materials) { for (const value of Object.values(mat)) if (value?.isTexture) textures.add(value); mat.dispose() } geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose()); root.removeFromParent(); root.clear() }
+  if (!opts.progressive) root.userData.stages.forEach(stage => stage.build())
+  root.userData.setState(state)
+  return root
 }
