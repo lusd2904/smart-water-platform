@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
+import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { PumpStationWorld, VIEWS } from './PumpStationWorld.js'
@@ -90,7 +91,7 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
   return <section className="ps3d-stage">
     <TwinCanvas className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError} aria-label={`${station.name || '排水泵站'}三维孪生`} />
     <header className="ps3d-header"><div><b>{station.name || '排水泵站三维孪生'}</b><small>{station.code || station.id || ''} · {station.kind === 'storage' ? '调蓄池' : station.kind === 'integrated' ? '一体化泵站' : '提升泵站'}</small></div>{onClose && <button onClick={onClose}>关闭</button>}</header>
-    <nav className="ps3d-toolbar" aria-label="三维场景工具">{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
+    <nav className="ps3d-toolbar" aria-label="三维场景工具"><SceneIntroButton scene="pump" />{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
     <aside className="ps3d-tools">
       <label>湿井透视 <input type="range" min="12" max="100" value={Math.round(shellAlpha * 100)} onChange={event => setShellAlpha(Number(event.target.value) / 100)} /></label>
       <label>剖切高度 <input type="range" min="-5" max="8" step=".1" value={clipY} onChange={event => setClipY(Number(event.target.value))} /></label>

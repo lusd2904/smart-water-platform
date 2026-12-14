@@ -12,7 +12,6 @@ import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
-import SceneIntroButton from '../../components/twin3d/intro/SceneIntroButton.jsx'
 import ScadaDiagram from './pump/ScadaDiagram'
 import './drainage.css'
 import './drainage-hud.css'
@@ -304,7 +303,7 @@ export default function Pump() {
     <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
-        <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} />{stageMode === '3d' && sel && <SceneIntroButton scene="pump" />}</div></div>
+        <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} /></div></div>
         <HudKpis>
           <HudKpi k="泵站 / 调蓄(3D)" icon="pump" v={s ? total : null} n={0} unit="座" sub={`运行 ${n('running')} · 故障 ${n('fault')} · 无人 ${s?.unmanned ?? 0}`} glow={n('fault') ? 'danger' : undefined} />
           <HudKpi k="调蓄可用容积" icon="db" v={ed?.storages ? ed.storages.availVolM3 / 10000 : null} n={2} unit="万m³" color="var(--hud-primary)" sub={`可用率 ${fmt(ed?.storages?.availRatePct, 1)}%（${ed?.storages?.count ?? 0}座）`} />
