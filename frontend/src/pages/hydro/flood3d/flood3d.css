@@ -1,0 +1,158 @@
+.flood3d-shell {
+  --flood-bg: rgba(7, 18, 34, .92);
+  --flood-line: rgba(106, 151, 190, .2);
+  position: relative;
+  display: flex;
+  min-height: 520px;
+  height: min(66vh, 720px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--flood-line);
+  border-radius: 12px;
+  background: #071222;
+  color: #dcecff;
+  isolation: isolate;
+}
+
+.flood3d-canvas-host {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 52% 48%, #102a43 0%, #09192b 55%, #06111e 100%);
+}
+
+.flood3d-shell .flood3d-canvas-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+.flood3d-heading {
+  position: absolute;
+  z-index: 5;
+  top: 16px;
+  left: 18px;
+  display: grid;
+  gap: 5px;
+  min-width: 210px;
+  padding: 11px 14px;
+  border: 1px solid rgba(126, 184, 220, .2);
+  border-radius: 9px;
+  background: rgba(4, 13, 25, .78);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .2);
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+}
+
+.flood3d-heading b { color: #f0f7ff; font-size: 16px; letter-spacing: .03em; }
+.flood3d-heading small { color: #89a8c2; font-size: 11px; }
+.flood3d-heading em { margin-top: 4px; color: #93adbf; font-size: 10px; font-style: normal; }
+.flood3d-live { display: flex; align-items: center; gap: 7px; color: #7dd3fc; font-size: 10px; letter-spacing: .11em; text-transform: uppercase; }
+.flood3d-live i { width: 6px; height: 6px; border-radius: 50%; background: #34d399; box-shadow: 0 0 9px #34d399; }
+
+.flood3d-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.flood3d-views { display: flex; align-items: center; gap: 5px; }
+.flood3d-views button,
+.flood3d-tool {
+  border: 1px solid rgba(120, 160, 195, .22);
+  border-radius: 6px;
+  padding: 6px 9px;
+  color: #a9c0d4;
+  background: rgba(7, 20, 36, .84);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color .16s ease, border-color .16s ease, background .16s ease;
+}
+
+.flood3d-views button:hover,
+.flood3d-tool:hover { color: #e4f5ff; border-color: rgba(125, 211, 252, .52); }
+.flood3d-views button.on,
+.flood3d-tool.on { color: #c6edff; border-color: rgba(56, 189, 248, .55); background: rgba(19, 72, 105, .58); }
+.flood3d-tool { display: inline-flex; align-items: center; gap: 7px; }
+.f3d-compare { width: 8px; height: 8px; border: 1px solid #c084fc; border-radius: 2px; background: rgba(192, 132, 252, .55); transform: rotate(45deg); }
+
+.flood3d-legend {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex-wrap: wrap;
+  color: #b2c8dc;
+  font-size: 10px;
+}
+
+.flood3d-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.flood3d-legend i { display: inline-block; width: 10px; height: 7px; border-radius: 2px; }
+.flood3d-legend i.water { background: #3a8ea6; }
+.flood3d-legend i.warn { background: #f97316; }
+.flood3d-legend i.keep { background: rgba(220, 95, 95, .8); }
+.flood3d-legend i.scheme { background: rgba(133, 119, 214, .9); }
+
+.flood3d-controls {
+  z-index: 7;
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  gap: 15px;
+  padding: 8px 16px;
+  border-top: 1px solid rgba(105, 149, 184, .18);
+  background: linear-gradient(180deg, rgba(8, 22, 39, .96), rgba(5, 15, 27, .99));
+}
+
+.flood3d-play {
+  flex: 0 0 auto;
+  border: 1px solid rgba(56, 189, 248, .36);
+  border-radius: 7px;
+  padding: 8px 12px;
+  color: #aee6ff;
+  background: rgba(16, 63, 91, .52);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.flood3d-play.on { color: #fff; background: rgba(30, 103, 132, .72); }
+.flood3d-timeline { position: relative; display: flex; flex: 1; justify-content: space-between; align-items: center; min-width: 240px; }
+.flood3d-timeline::before { position: absolute; top: 25px; right: 4%; left: 4%; height: 1px; content: ''; background: rgba(104, 147, 180, .38); }
+.flood3d-timeline button { position: relative; z-index: 1; display: grid; justify-items: center; gap: 8px; min-width: 35px; border: 0; padding: 0; color: #809bb3; background: transparent; font: inherit; font-size: 10px; cursor: pointer; }
+.flood3d-timeline button i { width: 8px; height: 8px; border: 1px solid #66829a; border-radius: 50%; background: #0b1a2a; transition: all .15s ease; }
+.flood3d-timeline button.on { color: #c8efff; }
+.flood3d-timeline button.on i { width: 11px; height: 11px; border-color: #7dd3fc; background: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, .78); }
+.flood3d-river-name { flex: 0 0 auto; color: #718da5; font-size: 10px; }
+
+.flood3d-label-normal,
+.flood3d-label-alert {
+  border: 1px solid rgba(125, 211, 252, .3);
+  border-radius: 5px;
+  padding: 5px 8px;
+  color: #e2f4ff;
+  background: rgba(6, 21, 37, .9);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .28);
+  font: 10px/1.5 ui-sans-serif, system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.flood3d-label-alert { border-color: rgba(251, 146, 60, .72); color: #ffcc9c; background: rgba(59, 30, 20, .92); }
+.flood3d-empty { display: grid; min-height: 280px; align-content: center; justify-items: center; gap: 10px; border: 1px dashed rgba(115, 155, 188, .28); border-radius: 10px; color: #c6d9e8; background: rgba(5, 16, 29, .55); }
+.flood3d-empty b { font-size: 14px; }
+.flood3d-empty small { color: #829bb1; font-size: 11px; }
+.flood3d-empty-icon { color: #56b8d2; font-size: 35px; line-height: 1; }
+
+@media (max-width: 720px) {
+  .flood3d-shell { min-height: 460px; height: 64vh; }
+  .flood3d-heading { top: 10px; left: 10px; min-width: 170px; padding: 8px 10px; }
+  .flood3d-controls { min-height: 76px; gap: 8px; padding: 8px; }
+  .flood3d-river-name { display: none; }
+  .flood3d-play { padding: 7px 8px; font-size: 10px; }
+  .flood3d-timeline button { min-width: 27px; font-size: 9px; }
+  .flood3d-views button, .flood3d-tool { padding: 5px 7px; font-size: 10px; }
+}
