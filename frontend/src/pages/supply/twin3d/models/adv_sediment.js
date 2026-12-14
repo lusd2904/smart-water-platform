@@ -1,0 +1,131 @@
+// 米制模型：底面 y=0，配水与澄清水沿 +X，检修操作面 +Z。
+import * as THREE from 'three'
+import { P } from '../../../wwtp/twin3d/core/palette.js'
+import { M } from '../../../wwtp/twin3d/core/materials.js'
+import { PartBuilder } from '../../../wwtp/twin3d/core/builder.js'
+import { statusRing, setRingStatus } from '../../../wwtp/twin3d/core/common.js'
+
+export const meta = {
+  type: 'adv_sediment', name: '斜管沉淀池', size: { w: 36, d: 16, h: 6 },
+  refs: ['本地建模参考：wwtp/twin3d/models/aao_tank.js、high_eff_sed.js', '构造示意：穿孔配水墙、60°蜂窝斜管、行车刮吸泥机、不锈钢锯齿集水堰'],
+}
+function pipe(pb, a, b, radius, mat) {
+  const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), v = vb.clone().sub(va), length = v.length()
+  if (length < 0.001) return
+  const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize())), mid = va.add(vb).multiplyScalar(0.5)
+  pb.add(new THREE.CylinderGeometry(radius, radius, length, 10), mat, mid.x, mid.y, mid.z, e.x, e.y, e.z)
+}
+function trellisTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')
+  g.fillStyle = '#b8c9d6'; g.fillRect(0, 0, 256, 256); g.strokeStyle = '#637d91'; g.lineWidth = 2
+  const r = 13, dx = 22.5, dy = 19.5
+  for (let row = -1; row < 15; row++) for (let col = -1; col < 13; col++) {
+    const x = col * dx + (row % 2) * dx / 2, y = row * dy
+    g.beginPath(); for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; g[k ? 'lineTo' : 'moveTo'](x + r * Math.cos(a), y + r * Math.sin(a)) }; g.closePath(); g.stroke()
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 2); return t
+}
+function cutaway() {
+  const g = new THREE.Group(); g.name = '局部剖视外壳'
+  const p = new PartBuilder(), mat = M.glassTint.clone(); mat.opacity = 0.12
+  const steelBlue = M.steel.clone(); steelBlue.color.setHex(P.steelBlue)
+  p.box(8.8, 4.65, 0.08, -5.6, 2.65, -7.32, mat)
+  p.box(0.08, 4.65, 15.4, -10.02, 2.65, 0, mat)
+  for (const z of [-7.15, 7.15]) p.box(0.18, 4.75, 0.18, -1.2, 2.6, z, steelBlue)
+  const meshes = p.build(g); meshes.forEach(m => { m.userData.shell = true; m.material.side = THREE.DoubleSide })
+  return g
+}
+export function build(opts = {}) {
+  const group = new THREE.Group(); group.name = opts.id || meta.type
+  const pb = new PartBuilder(), mediaPB = new PartBuilder(), equip = [], media = new THREE.Group(); media.name = '60°蜂窝斜管填料组'
+  const steelBlue = M.steel.clone(); steelBlue.color.setHex(P.steelBlue)
+  const sludge = M.sludge.clone(); sludge.color.setHex(P.sludgeCake)
+  const floor = 0.35, WL = 4.75
+  pb.box(36, 0.38, 16, 0, 0, 0, M.concreteDark)
+  for (const z of [-7.7, 7.7]) { pb.box(35.5, 5.25, 0.5, 0, floor, z, M.concreteLight); pb.boxC(35.8, 0.14, 0.56, 0, 5.58, z, M.concreteLight) }
+  for (const x of [-17.7, 17.7]) pb.box(0.5, 5.25, 15, x, floor, 0, M.concrete)
+  // 穿孔花墙与入水槽，过孔在水面下分层均匀布置。
+  pb.box(0.62, 4.8, 14.7, -13.5, floor, 0, M.concrete)
+  for (let z = -6.9; z <= 6.9; z += 0.58) for (const y of [1.05, 1.8, 2.55, 3.3, 4.05]) {
+    pb.cyl(0.105, 0.05, -13.15, y, z, M.darkGray, 12, 0, 0, Math.PI / 2)
+    pb.cyl(0.16, 0.035, -13.15, y, z, M.chrome, 16, 0, 0, Math.PI / 2)
+  }
+  pb.box(3.2, 0.22, 14.5, -15.6, 5.12, 0, M.steel)
+  for (let z = -6.9; z < 7; z += 0.5) pb.box(0.055, 0.1, 0.035, -15.6, 5.3, z, M.chrome)
+  // 六列有支承框、交错60°斜板和蜂窝截面纹理的填料模块。
+  const mediaMat = M.steel.clone(); mediaMat.map = trellisTexture(); mediaMat.color.setHex(P.white); mediaMat.side = THREE.DoubleSide
+  const edgeMat = steelBlue
+  for (let bank = 0; bank < 6; bank++) {
+    const x = -9.9 + bank * 3.15
+    pb.boxC(2.95, 0.1, 13.8, x, 3.82, 0, M.steel)
+    for (let z = -6.65; z <= 6.65; z += 0.32) {
+      const a = new THREE.BoxGeometry(2.85, 0.04, 0.075); a.translate(0, 0, z); a.rotateY(Math.PI / 3)
+      mediaPB.add(a, mediaMat, x, 4.13, 0)
+      const b = new THREE.BoxGeometry(2.85, 0.04, 0.075); b.translate(0, 0, z); b.rotateY(-Math.PI / 3)
+      mediaPB.add(b, edgeMat, x, 4.13, 0)
+    }
+    for (const z of [-6.8, -3.4, 0, 3.4, 6.8]) pb.boxC(0.12, 0.55, 0.12, x, 4.18, z, M.steel)
+  }
+  // 池底泥斗、落泥孔和沿池长布置的吸泥总管。
+  for (let z = -5.7; z <= 5.71; z += 2.85) {
+    pb.add(new THREE.CylinderGeometry(0.22, 0.8, 0.95, 4, 1, true), M.concrete, -2.5, 0.78, z, Math.PI, 0, 0)
+    pb.cyl(0.09, 0.9, -2.5, 0.6, z, M.pipeBrown, 10)
+  }
+  pipe(pb, [-2.5, 0.65, -6], [13.9, 0.65, -6], 0.13, M.pipeBrown)
+  pipe(pb, [13.9, 0.65, -6], [13.9, 1.0, -6], 0.13, M.pipeBrown)
+  // +X 出水端集水槽，密排三角齿组成连续锯齿溢流堰。
+  const weir = M.chrome.clone(); weir.emissive.setHex(P.effluent); weir.emissiveIntensity = 0.08
+  const teeth = new PartBuilder()
+  for (let z = -6.5; z <= 6.5; z += 2.15) {
+    pb.boxC(5.3, 0.24, 0.48, 14.85, 5.02, z, M.chrome)
+    pb.boxC(5.3, 0.33, 0.07, 14.85, 5.3, z - 0.2, M.chrome)
+    for (let x = 12.3; x <= 17.4; x += 0.26) {
+      const shape = new THREE.Shape(); shape.moveTo(-0.12, 0.11); shape.lineTo(0.12, 0.11); shape.lineTo(0, -0.12); shape.closePath()
+      teeth.add(new THREE.ShapeGeometry(shape), weir, x, 5.51, z - 0.22, -Math.PI / 2, 0, 0)
+    }
+  }
+  // 导轨、端梁、箱形桁架、刮板、传动轮和吸泥虹吸管作为一组行车往复。
+  for (const z of [-7.15, 7.15]) { pb.boxC(34.6, 0.2, 0.27, 0, 5.82, z, steelBlue); pb.boxC(34.5, 0.08, 0.4, 0, 5.96, z, M.chrome) }
+  const bridge = new THREE.Group(); bridge.name = '桁车式刮吸泥机'
+  const bp = new PartBuilder()
+  bp.boxC(3.1, 0.22, 14.4, 0, 5.72, 0, steelBlue)
+  for (const z of [-6.9, 6.9]) {
+    bp.boxC(3.1, 0.28, 0.22, 0, 5.9, z, M.yellow)
+    bp.boxC(0.18, 0.45, 0.18, 0, 5.57, z, M.steel)
+    for (const x of [-1.35, 1.35]) bp.cyl(0.24, 0.16, x, 5.82, z, M.rubber, 16, Math.PI / 2)
+  }
+  for (const x of [-1.1, 1.1]) {
+    bp.boxC(0.16, 0.35, 13.5, x, 5.35, 0, M.steel)
+    bp.boxC(0.08, 0.15, 13.1, x, 2.9, 0, sludge)
+    for (let z = -6.4; z <= 6.4; z += 0.65) bp.boxC(0.055, 2.45, 0.055, x, 4.2, z, M.steel)
+  }
+  bp.cyl(0.34, 0.36, 0.3, 5.9, 0, M.motorBlue, 18)
+  bp.add(new THREE.TorusGeometry(0.48, 0.065, 8, 24, Math.PI), M.pipeBrown, 0.65, 4.15, 0, 0, 0, Math.PI / 2)
+  pipe(bp, [[0.65, 4.15, 0], [0.65, 3.5, 0], [0.65, 3.5, 6.4], [0.65, 1.05, 6.4]], 0.075, M.pipeBrown)
+  bp.build(bridge); bridge.position.x = -15.8; group.add(bridge)
+  equip.push({ key: 'travelling-scraper', category: '刮吸泥机', name: bridge.name, object: bridge })
+  equip.push({ key: 'lamella-media', category: '沉淀填料', name: '60°蜂窝斜管填料组', object: media })
+  // 水面依次呈进水浊黄绿、澄清青绿和清澈出水；各自使用Canvas纹理。
+  const tex = trellisTexture(), waterDefs = [[-15.55, 3.2, P.influent], [-3.1, 19.3, P.clarified], [14.95, 5.0, P.effluent]], waters = []
+  for (const [x, w, color] of waterDefs) {
+    const map = tex.clone(); map.repeat.set(Math.max(1, w / 4), 2)
+    const mat = new THREE.MeshStandardMaterial({ color, map, roughness: 0.12, metalness: 0.08, transparent: true, opacity: 0.78, emissive: color, emissiveIntensity: 0.035, depthWrite: false })
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(w, 14.6, 16, 8), mat); water.rotation.x = -Math.PI / 2; water.position.set(x, WL, 0); water.renderOrder = 1; group.add(water); waters.push(water)
+  }
+  mediaPB.build(media); group.add(media); pb.build(group); teeth.build(group); group.add(cutaway())
+  const ring = statusRing(35.5, 15.5); group.add(ring)
+  group.userData.size = meta.size
+  group.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1.0, 0)
+  group.userData.equip = equip
+  let current = 'run'
+  const updateState = state => { const s = typeof state === 'string' ? state : state?.status; if (s) current = s; setRingStatus(ring, current) }
+  group.userData.updateState = updateState
+  group.userData.animate = (t, dt, state) => {
+    updateState(state)
+    if (current !== 'fault') bridge.position.x = -15.8 + (0.5 + 0.5 * Math.sin(t * 0.17)) * 31.6
+    weir.emissiveIntensity = current === 'fault' ? 0.01 : 0.09 + 0.045 * (0.5 + 0.5 * Math.sin(t * 2.2))
+    waters.forEach((water, i) => { water.position.y = WL + Math.sin(t * 0.75 + i) * 0.012; if (current === 'run') water.material.map.offset.x = -(t * 0.012) % 1 })
+  }
+  updateState(opts)
+  return group
+}
