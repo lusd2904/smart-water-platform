@@ -2,14 +2,15 @@ import P5BPanel from '../drainage/P5BPanel'
 // 水源水厂（T25 双视图）：
 // 1. 原水一张图（?view=raw，X42+S01+X43）：A 范式全屏 Map3D「水源→连贯原水管→原水泵站→水厂」+ 取水许可余量与切换 + 水源在线四项
 // 2. 制水生产（?view=plant，S02+S03+X44）：6 阶段实时工艺剖面 + 过程曲线 + GB 5749-2022 出厂水 14 项全检合格灯
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Chart, DataTable, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudTag, HudBar, HudKv, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import {
-  addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
-  circlePolygon, setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
+  addLineLayer, addPointLayer, bindInteraction,
+  setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
 } from '../../components/map3d/layers'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { useApi } from '../../api'
 import { supApi } from './api'
 import EightMapsBar from './EightMapsBar'
@@ -18,6 +19,8 @@ import {
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+
+const WaterPlant3D = React.lazy(() => import('./twin3d/WaterPlant3D'))
 
 const CLS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ']
 const loadCls = v => v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
@@ -47,20 +50,22 @@ function RawWaterView({ onSwitch }) {
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+  const landmarkLayer = useRef(null)
   const pick = id => { setSelSrc(id); setPop(true) }
   const pickRef = useRef(pick); pickRef.current = pick
 
   useEffect(() => {
     if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map)
+    landmarkLayer.current = addThreeLandmarkLayer(map, ml, 'sup-raw-3d', { items: [], lowEnd: m.lowEnd })
     addLineLayer(map, 'raw-pipe', {
       data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c', warn: '#f87171' },
       widthStops: [[800, 2.6], [1200, 4], [1800, 5.2]], opacity: 0.9, flow: true,
     })
-    addExtrusionLayer(map, 'raw-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.9 })
     addPointLayer(map, 'raw-sel', { data: EMPTY_FC, color: '#ffffff', radius: 15, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
     addPointLayer(map, 'raw-pt', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
     const stopFlow = startFlow(map, 'raw-pipe-flow')
-    const off = bindInteraction(map, ml, ['raw-pt', 'raw-plant', 'raw-pipe-base'], {
+    const off = bindInteraction(map, ml, ['raw-pt', 'raw-pipe-base'], {
       tip: f => {
         const p = f.properties || {}
         if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>管径 DN${p.diameter} · ${fmt(+p.lengthKm, 2)} km · 流量 ${fmt(+p.flowM3h, 0)} m³/h`
@@ -73,17 +78,14 @@ function RawWaterView({ onSwitch }) {
         if (p.kind === 'source' && p.id) pickRef.current(Number(p.id))
       },
     })
-    return () => { stopFlow(); off() }
-  }, [ready, map, ml])
+    return () => { stopFlow(); off(); landmarkLayer.current?.remove?.(); landmarkLayer.current = null; cityStyle?.remove?.() }
+  }, [ready, map, ml, m.lowEnd])
 
   useEffect(() => {
     if (!ready || !map || !d) return
     setData(map, 'raw-pipe', fc((d.rawPipes || []).filter(p => p.path?.length > 1).map(p => ({
       type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
       properties: { ftype: 'pipe', id: p.id, kind: p.status || 'normal', d: p.diameter, name: p.name, diameter: p.diameter, lengthKm: p.lengthKm, flowM3h: p.flowM3h },
-    }))))
-    setData(map, 'raw-plant', fc((d.plants || []).filter(p => p.lng && p.lat).map(p => circlePolygon(p.lng, p.lat, 360, {
-      kind: 'plant', name: p.name, capacity: p.capacity, output: p.output, h: 360,
     }))))
     setData(map, 'raw-pt', fc([
       ...sources.filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
@@ -96,7 +98,22 @@ function RawWaterView({ onSwitch }) {
         kind: 'pump', name: p.name, pumpsOn: p.pumpsOn, pumpsTotal: p.pumpsTotal, headM: p.headM, flowM3h: p.flowM3h,
         c: p.status === 'running' ? SUP_C.ok : SUP_C.muted, r: 6,
       })),
+      ...(d.plants || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, {
+        kind: 'plant', name: p.name, capacity: p.capacity, output: p.output, c: SUP_C.aqua, r: 7,
+      })),
     ]))
+    landmarkLayer.current?.update?.([
+      ...sources.filter(s => s.lng && s.lat).map(s => ({
+        kind: 'source', id: s.id, name: s.name, lng: s.lng, lat: s.lat,
+        state: s.issues?.length ? 'alert' : s.switchStatus,
+      })),
+      ...(d.rawPumps || []).filter(p => p.lng && p.lat).map(p => ({
+        kind: 'pump', id: p.id, name: p.name, lng: p.lng, lat: p.lat, state: p.status,
+      })),
+      ...(d.plants || []).filter(p => p.lng && p.lat).map(p => ({
+        kind: 'waterplant', id: p.id, name: p.name, lng: p.lng, lat: p.lat, state: p.status,
+      })),
+    ])
   }, [ready, map, d])
 
   useEffect(() => {
@@ -200,6 +217,8 @@ function PlantProcessView({ onSwitch }) {
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('proc') // proc | output | quality
   const [rtab, setRtab] = useState('gb5749') // gb5749 | src
+  const [plantView, setPlantView] = useState('3d')
+  const [immersive, setImmersive] = useState(false)
   const cur = plants.find(p => p.id === sel) || plants[0]
   const ser = useApi(() => cur ? supApi.plantSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const proc = useApi(() => cur ? supApi.plantProcess(cur.id) : Promise.resolve(null), [cur?.id])
@@ -269,8 +288,18 @@ function PlantProcessView({ onSwitch }) {
     </HudKpis>
 
     <div className="sup-grid" style={{ gridTemplateColumns: '1.1fr 1.2fr', gridTemplateRows: 'minmax(0,1fr) minmax(0,1.1fr)' }}>
-      <HudPanel title={cur ? `${cur.name} · 水厂 6 阶段工艺过程实时剖面(S02)` : '水厂工艺剖面'} icon="activity" style={{ gridColumn: 'span 2' }}>
-        {!pd ? loading : <>
+      <HudPanel title={cur ? cur.name + ' · 水厂 ' + (plantView === '3d' ? '三维孪生' : '6 阶段工艺过程实时剖面') + '(S02)' : '水厂工艺剖面'} icon="activity"
+        className={'sup-plant-panel' + (immersive ? ' sup-3d-full' : '')} style={{ gridColumn: 'span 2' }}
+        ext={<div className="sup-3d-switch" role="group" aria-label="水厂视图">
+          <button type="button" className={plantView === '3d' ? 'on' : ''} aria-pressed={plantView === '3d'} onClick={() => setPlantView('3d')}>🏗️ 三维水厂孪生</button>
+          <button type="button" className={plantView === '2d' ? 'on' : ''} aria-pressed={plantView === '2d'} onClick={() => { setPlantView('2d'); setImmersive(false) }}>📊 工艺过程曲线</button>
+          {plantView === '3d' && <button type="button" className="sup-3d-full-toggle" aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '还原' : '全屏沉浸'}</button>}
+        </div>}>
+        {plantView === '3d' ? <div className="sup-3d-wrap">
+          <Suspense fallback={<div className="loading">自来水厂三维孪生加载中…</div>}>
+            <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} />
+          </Suspense>
+        </div> : !pd ? loading : <>
           <div className="sup-proc">
             {(pd.stages || []).map(st => <div key={st.step} className={'sup-proc-step' + (st.ok ? '' : ' bad')}>
               <div className="hd"><span>{st.step}.{st.name}</span><HudTag c={st.ok ? 'green' : 'red'}>{st.ok ? '正常' : '超限'}</HudTag></div>

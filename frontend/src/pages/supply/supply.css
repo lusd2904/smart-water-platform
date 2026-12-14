@@ -113,6 +113,26 @@
 .sup-proc-step.bad .val{color:#f87171}
 .sup-proc-step .sub{font-size:11px;color:var(--hud-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+/* 水厂三维孪生视图切换与沉浸容器 */
+.sup-3d-switch{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.sup-3d-switch button{height:28px;padding:0 9px;border:1px solid rgba(148,195,240,.18);border-radius:7px;background:rgba(10,27,50,.72);color:var(--hud-t2);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.sup-3d-switch button:hover{border-color:var(--hud-border-hi);color:#fff}
+.sup-3d-switch button.on{background:rgba(56,189,248,.2);border-color:var(--hud-primary);color:#e0f2fe;font-weight:600}
+.sup-3d-switch .sup-3d-full-toggle{border-color:rgba(45,212,191,.32);color:#99f6e4}
+.sup-3d-wrap{position:relative;display:flex;flex:1;min-height:0;min-width:0;overflow:hidden;border:1px solid rgba(56,189,248,.18);border-radius:9px;background:radial-gradient(ellipse at 50% 40%,rgba(15,53,86,.72),rgba(4,14,29,.94))}
+.sup-3d-wrap>*{flex:1;min-height:0;min-width:0}
+.sup-3d-wrap>.loading{margin:auto}
+.sup-plant-panel .hud-panel-b{min-height:0;overflow:hidden}
+.sup-3d-full{position:fixed!important;inset:16px!important;z-index:1200;width:auto!important;height:auto!important;max-width:none!important;background:rgba(4,14,29,.98)!important;border-color:var(--hud-border-hi)!important;box-shadow:0 20px 70px rgba(0,0,0,.72)!important}
+.sup-3d-full .hud-panel-h{height:52px;padding:0 18px}
+.sup-3d-full .hud-panel-b{padding:12px;overflow:hidden}
+
+@media(max-width:900px){
+  .sup-3d-switch{gap:3px}
+  .sup-3d-switch button{padding:0 6px;font-size:11px}
+  .sup-3d-full{inset:8px!important}
+}
+
 .sup-tree{display:flex;flex-direction:column;gap:4px}
 .sup-tree-row{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:5px 8px;border-radius:6px;
   background:rgba(15,34,62,.42);border:1px solid rgba(148,195,240,.08);font-size:12px}
