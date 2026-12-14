@@ -20,9 +20,9 @@ import (
 )
 
 // 不向时序表写测试点；只为 DSL 返回权限内的聚合结果。
-type p5TestStore struct{ ts.Store }
+type p5aTestStore struct{ ts.Store }
 
-func (p5TestStore) Execute(q dsl.Query, _ map[string]dsl.MetricInfo, _ map[uint]string) (*dsl.Result, error) {
+func (p5aTestStore) Execute(q dsl.Query, _ map[string]dsl.MetricInfo, _ map[uint]string) (*dsl.Result, error) {
 	r := &dsl.Result{Query: q}
 	for _, id := range q.PlantIDs {
 		r.Rows = append(r.Rows, map[string]any{"plantId": id, "inflow": 10000., "power": 3000., "sludge": 7., "pv_gen": float64(id) * 100, "pac": 210., "carbon": 130., "cod_in": 260., "cod_out": 20., "nh3_in": 21., "nh3_out": 1., "tn_out": 10., "tp_out": .1})
@@ -30,7 +30,7 @@ func (p5TestStore) Execute(q dsl.Query, _ map[string]dsl.MetricInfo, _ map[uint]
 	return r, nil
 }
 
-func p5TestDB(t *testing.T) *H {
+func p5aTestDB(t *testing.T) *H {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "test.db")), &gorm.Config{})
 	if err != nil {
@@ -68,15 +68,15 @@ func p5TestDB(t *testing.T) *H {
 			}
 		}
 	}
-	return &H{DB: db, TS: p5TestStore{}}
+	return &H{DB: db, TS: p5aTestStore{}}
 }
 
-func TestP5Scope(t *testing.T) {
-	h := p5TestDB(t)
+func TestP5AScope(t *testing.T) {
+	h := p5aTestDB(t)
 	r := gin.New()
 	var ids []uint
 	g := r.Group("/api", func(c *gin.Context) { c.Set("sw.scope", &mw.Scope{PlantIDs: ids}) })
-	p5Routes(h, g)
+	p5aRoutes(h, g)
 	for _, path := range []string{"cockpit/resources", "cockpit/settlement", "cockpit/projects", "wwtp/equipment", "wwtp/sludge", "wwtp/production", "wwtp/control", "wwtp/safety", "wwtp/shift"} {
 		t.Run(path, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -87,6 +87,7 @@ func TestP5Scope(t *testing.T) {
 			}{
 				{nil, "?plantId=1", 200, nil},
 				{[]uint{1, 3}, "", 200, []uint{1, 3}},
+				{[]uint{1, 3}, "?plantId=", 200, []uint{1, 3}},
 				{[]uint{1, 2, 3}, "", 200, []uint{1, 2, 3}},
 				{[]uint{1, 3}, "?plantId=3", 200, []uint{3}},
 				{[]uint{1, 3}, "?plantId=2", 403, nil},
@@ -117,7 +118,7 @@ func TestP5Scope(t *testing.T) {
 				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 					t.Fatal(err)
 				}
-				if got.Data.Caliber != p5Caliber || got.Data.Rows == nil || len(got.Data.Rows) != len(tc.want) {
+				if got.Data.Caliber != p5aCaliber || got.Data.Rows == nil || len(got.Data.Rows) != len(tc.want) {
 					t.Fatal(w.Body.String())
 				}
 				for i, row := range got.Data.Rows {
@@ -157,40 +158,40 @@ func TestP5Scope(t *testing.T) {
 	}
 }
 
-func TestP5Migration(t *testing.T) {
+func TestP5AMigration(t *testing.T) {
 	for _, pre := range []bool{false, true} {
-		h := p5TestDB(t)
+		h := p5aTestDB(t)
 		want := int64(6)
 		if pre {
-			if err := h.DB.AutoMigrate(&p5Inspection{}); err != nil {
+			if err := h.DB.AutoMigrate(&p5aInspection{}); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.DB.Create(&p5Inspection{PlantID: 1, Asset: "已有台账"}).Error; err != nil {
+			if err := h.DB.Create(&p5aInspection{PlantID: 1, Asset: "已有台账"}).Error; err != nil {
 				t.Fatal(err)
 			}
 			want = 1
 		}
 		for range 2 {
-			if err := h.p5Migrate(); err != nil {
+			if err := h.p5aMigrate(); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var n int64
-		if err := h.DB.Model(&p5Inspection{}).Count(&n).Error; err != nil || n != want {
+		if err := h.DB.Model(&p5aInspection{}).Count(&n).Error; err != nil || n != want {
 			t.Fatalf("台账 %d, %v", n, err)
 		}
-		if err := h.DB.Model(&SwMigration{}).Where("`key` = ?", p5MigKey).Count(&n).Error; err != nil || n != 1 {
+		if err := h.DB.Model(&SwMigration{}).Where("`key` = ?", p5aMigKey).Count(&n).Error; err != nil || n != 1 {
 			t.Fatal(n, err)
 		}
 	}
 }
 
-func TestP5BalancesAndDrafts(t *testing.T) {
+func TestP5ABalancesAndDrafts(t *testing.T) {
 	now := time.Date(2026, 12, 1, 8, 0, 0, 0, ckCST)
 	p := model.Plant{Base: model.Base{ID: 4}, SludgeRoute: "厌氧消化"}
 	m := map[string]any{"power": 3033.1, "pv_gen": 230., "inflow": 10000., "sludge": 6.7}
-	r := p5Resource(p, m, now)
-	if !reflect.DeepEqual(r, p5Resource(p, m, now)) {
+	r := p5aResource(p, m, now)
+	if !reflect.DeepEqual(r, p5aResource(p, m, now)) {
 		t.Fatal("读值漂移")
 	}
 	var energy, mass float64
@@ -205,39 +206,39 @@ func TestP5BalancesAndDrafts(t *testing.T) {
 	}
 	p.SludgeRoute = "板框压滤"
 	m["inflow"] = 0.
-	r = p5Resource(p, m, now)
+	r = p5aResource(p, m, now)
 	if r["gen"] != 0. || r["intensity"] != nil || r["yield"] != nil {
 		t.Fatal(r)
 	}
-	for _, l := range p5Control(p.ID, now) {
+	for _, l := range p5aControl(p.ID, now) {
 		s := l["suggest"].(float64)
 		if s < l["lower"].(float64) || s > l["upper"].(float64) || l["persisted"] != false {
 			t.Fatal(l)
 		}
 	}
-	milestone := p5Project(CockpitProject{Start: now.AddDate(0, 0, -100), PlanEnd: now, Progress: 70}, now)
+	milestone := p5aProject(CockpitProject{Start: now.AddDate(0, 0, -100), PlanEnd: now, Progress: 70}, now)
 	if milestone["rate"] != 60 || milestone["lag"] != 10 || len(milestone["files"].([]string)) != 4 {
 		t.Fatal(milestone)
 	}
 }
 
-func TestP5Submeters(t *testing.T) {
+func TestP5ASubmeters(t *testing.T) {
 	m := map[string]any{"inflow": 1000., "power": 250., "power_blower": 103., "power_lift": 54., "power_dewater": 33., "power_dose": 25., "pac": 22., "carbon": 16., "pam": 4., "naclo": 3.}
-	r := p5Resource(model.Plant{}, m, time.Now())
+	r := p5aResource(model.Plant{}, m, time.Now())
 	if !reflect.DeepEqual(r["electric"], []float64{103, 54, 33, 25, 35}) || !reflect.DeepEqual(r["drugs"], []float64{22, 16, 4, 3}) || r["exception"] != "吨水药耗偏高" {
 		t.Fatal(r)
 	}
 	m["power"] = 190.
-	if p5Resource(model.Plant{}, m, time.Now())["exception"] != "分表合计超总表" {
+	if p5aResource(model.Plant{}, m, time.Now())["exception"] != "分表合计超总表" {
 		t.Fatal("分表未核对")
 	}
 }
 
-func TestP5ShiftAndPermitWindow(t *testing.T) {
-	h := p5TestDB(t)
+func TestP5AShiftAndPermitWindow(t *testing.T) {
+	h := p5aTestDB(t)
 	start := time.Date(2026, 12, 14, 8, 0, 0, 0, ckCST)
 	now := start.Add(3 * time.Hour)
-	q := p5Query{ids: []uint{1}, plants: []model.Plant{{Base: model.Base{ID: 1}}}, now: now}
+	q := p5aQuery{ids: []uint{1}, plants: []model.Plant{{Base: model.Base{ID: 1}}}, now: now}
 	for _, id := range []uint{1, 2} {
 		for i, stamp := range []time.Time{start.Add(-time.Minute), start, now.Add(time.Minute)} {
 			base := model.Base{CreatedAt: stamp}
@@ -253,7 +254,7 @@ func TestP5ShiftAndPermitWindow(t *testing.T) {
 			}
 		}
 	}
-	shifts, err := h.p5Shift(q)
+	shifts, err := h.p5aShift(q)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,14 +263,14 @@ func TestP5ShiftAndPermitWindow(t *testing.T) {
 			t.Fatalf("%s 计数有误：%v", k, shifts)
 		}
 	}
-	safety, err := h.p5Safety(q)
+	safety, err := h.p5aSafety(q)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if safety[0]["expiring"] != int64(1) || len(safety[0]["points"].([]gin.H)) != 60 {
 		t.Fatal(safety)
 	}
-	production, err := h.p5Production(q)
+	production, err := h.p5aProduction(q)
 	if err != nil {
 		t.Fatal(err)
 	}

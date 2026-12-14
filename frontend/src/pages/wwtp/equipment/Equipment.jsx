@@ -36,9 +36,9 @@ const zoneOf = v => 'ABCD'[zones.filter(([edge]) => v >= edge).length]
 // 页签：设备台账/PHM | 备品备件 | 巡检管理
 const TABS = [{ k: 'ledger', t: '设备台账 · 预测性维护' }, { k: 'spares', t: '备品备件' }, { k: 'inspect', t: '巡检管理' }]
 const TIPS = {
-  ledger: '设备资产台账、健康度、振动趋势外推剩余寿命，预览维修草稿，办理跳转业务系统',
+  ledger: '设备资产台账、健康度、振动趋势外推剩余寿命，一键生成维修工单（需人工确认）',
   spares: '备件库存、安全库存预警、出入库流水；领用出库 / 采购入库到业务系统办理',
-  inspect: '巡检计划（路线 / 周期）、巡检执行记录，异常跳转业务系统办理',
+  inspect: '巡检计划（路线 / 周期）、巡检执行记录，异常一键转维修工单',
 }
 export default function Equipment() {
   const [tab, setTabState] = useState(() => TABS.some(t => t.k === localStorage.getItem('sw_eq_tab')) ? localStorage.getItem('sw_eq_tab') : 'ledger')
@@ -234,6 +234,8 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
   const [maint, setMaint] = useState(null)
   const [phm, setPhm] = useState(null)
   const [wo, setWo] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState(null)
   const [mtab, setMtab] = useState('maint')
   const [bom, setBom] = useState(null)
   const d = tele?.device || dev
@@ -309,7 +311,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
   const showProc = !!tele && !hasTele && pOpts.some(Boolean)
   const waitP = !tele || (!hasTele && !proc)
 
-  // 仅在本地预览，不发送建单请求。
+  // 白名单第 2 类：一键派单（生成维修工单草稿，需人工确认后派发）
   const openWo = () => {
     const pri = { danger: 1, warning: 2 }[phm?.level] || 3
     const lines = [`设备：${d.code} ${d.name}（${plantName || ''} · ${ST[d.stationType]} · ${d.category}）`,
@@ -319,11 +321,20 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
       if (phm.hasData) lines.push(`振动 ${phm.current} mm/s，趋势 ${phm.slopePerDay > 0 ? '+' : ''}${phm.slopePerDay} mm/s/天，R²=${phm.r2}；轴承温度 ${phm.tempNow}℃`)
       lines.push('处置建议：' + (phm.advice || []).map((a, i) => `${i + 1}.${a}`).join('；'))
     }
-    setWo({ plantId: d.plantId, type: '维修', priority: pri, title: `【预测性维护】${d.name}（${d.code}）`, content: lines.join('\n'), persisted: false, caliber: '演示口径，非考核', fromAi: true, status: 'draft' })
+    setWo({ plantId: d.plantId, type: '维修', priority: pri, title: `【预测性维护】${d.name}（${d.code}）`, content: lines.join('\n'), fromAi: true, status: 'draft' })
   }
+  const submitWo = () => {
+    setBusy(true)
+    api.workorderCreate(wo).then(w => { setWo(null); setToast({ ok: true, msg: `已生成维修工单 ${w.code}（草稿，待人工确认）` }) })
+      .catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
+      .finally(() => setBusy(false))
+  }
+  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t) } }, [toast])
   const lv = LV[phm?.level]
 
   return <Drawer title={<>设备详情 · <span className="num" style={{ color: 'var(--hud-aqua)' }}>{d.code}</span> {d.name}</>} onClose={onClose} width={1180}>
+    {toast && <div className="eq-toastwrap"><div className={'ww-hudtoast' + (toast.ok ? '' : ' err')}><Icon n={toast.ok ? 'check' : 'alert'} s={15} />{toast.msg}
+      {toast.ok && <HudDeepLink inline to="/biz/equip/ledger" params={{ id: d.id, plantId: d.plantId }}>去业务系统确认</HudDeepLink>}</div></div>}
     <div className="eq-d">
       <div className="col">
         <div className="sec"><h4><Icon n="info" s={14} />基本信息</h4>
@@ -348,7 +359,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
                 {phm.hasData ? (phm.daysToTrip === 0 ? '0' : phm.daysToTrip < 0 || phm.rulDays >= 365 ? '>365' : fmt(phm.rulDays, 0)) : '--'}<small>天</small></div>
               <div><div className="t-muted" style={{ fontSize: 12, marginBottom: 4 }}>剩余寿命（外推仅供参考）</div>
                 {lv && <HudTag c={lv[0]}>{lv[1]}</HudTag>}</div>
-              <button className="hud-btn ai sm" style={{ marginLeft: 'auto' }} disabled={!!wo} onClick={openWo}><Icon n="dispatch" s={13} />预览维修草稿</button>
+              <button className="hud-btn ai sm" style={{ marginLeft: 'auto' }} disabled={!!wo} onClick={openWo}><Icon n="dispatch" s={13} />一键生成维修工单</button>
             </div>
             <div className="concl">{phm.conclusion}</div>
             {phm.hasData && <div className="p5a-note"><HudTag c={phm.current >= 4.5 ? 'amber' : 'cyan'}>振动烈度 {zoneOf(phm.current)} 区</HudTag>　参照 GB/T 29531、GB/T 6075 分区思路，2.3 / 4.5 / 7.1 mm/s 为示例边界，须按机型与支承复核。演示口径，非考核。</div>}
@@ -403,16 +414,16 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
       </div>
     </div>
     {wo && <div className="eq-modal-mask"><div className="eq-modal">
-      <div className="hd"><Icon n="dispatch" s={16} />维修工单草稿 <HudTag c="ai">AI 生成</HudTag></div>
+      <div className="hd"><Icon n="dispatch" s={16} />生成维修工单 <HudTag c="ai">AI 生成</HudTag></div>
       <div className="bd">
-        <div className="warn"><Icon n="alert" s={14} />仅供复制参考，草稿不会保存或提交。请到业务系统核实后建单。</div>
+        <div className="warn"><Icon n="alert" s={14} />该工单由 AI 根据预测性维护结论自动生成，将以「草稿」状态提交，需在业务系统人工确认后才会派发执行。</div>
         <div className="row"><span>标题</span><input className="eq-ipt" value={wo.title} onChange={e => setWo({ ...wo, title: e.target.value })} /></div>
         <div className="row"><span>类型</span><HudDropdown value={wo.type} items={['维修', '保养', '巡检'].map(x => ({ k: x, t: x }))} onChange={k => setWo({ ...wo, type: k })} width={160} /></div>
         <div className="row"><span>优先级</span><HudDropdown value={wo.priority} items={[{ k: 1, t: '1 紧急' }, { k: 2, t: '2 重要' }, { k: 3, t: '3 一般' }]} onChange={k => setWo({ ...wo, priority: +k })} width={160} /></div>
         <div className="row"><span>内容</span><textarea className="eq-ipt" rows={8} value={wo.content} onChange={e => setWo({ ...wo, content: e.target.value })} /></div>
       </div>
-      <div className="ops"><button className="hud-btn ghost sm" onClick={() => setWo(null)}>取消</button>
-        <HudDeepLink inline to="/biz/order/workorders" params={{ plantId: d.plantId, deviceId: d.id }}>去业务系统建单</HudDeepLink></div>
+      <div className="ops"><button className="hud-btn ghost sm" disabled={busy} onClick={() => setWo(null)}>取消</button>
+        <button className="hud-btn ai sm" disabled={busy} onClick={submitWo}><Icon n="check" s={13} />{busy ? '提交中…' : '确认提交草稿'}</button></div>
     </div></div>}
   </Drawer>
 }

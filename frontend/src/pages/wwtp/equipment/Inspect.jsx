@@ -9,7 +9,7 @@ import { eqApi, tfmt } from './api'
 import { PlantSelect } from './Spares'
 
 // 巡检管理（E 范式，驾驶舱只读）：5 张 KPI + 2 行卡片（执行趋势 / 完成率 / 巡检计划 / 巡检记录）
-// 异常记录和计划启停均深链至业务系统办理。
+// 异常记录「转维修工单」为白名单第 2 类（一键派单），带确认气泡；计划启停深链业务系统（设备资产 / 巡检计划）办理
 const RS = { done: ['green', '已完成'], abnormal: ['red', '发现异常'], missed: ['gray', '漏检'], doing: ['blue', '进行中'] }
 const CY = { 每班: 'orange', 每日: 'blue', 每周: 'green', 每月: 'gray' }
 const rc = (v, hi, mid) => v >= hi ? '#34d399' : v >= mid ? '#fbbf24' : '#fb923c'
@@ -24,20 +24,23 @@ export default function Inspect() {
   const [rf, setRf] = useState('')
   const [page, setPage] = useState(1)
   const [recs, setRecs] = useState({ list: null, total: 0 })
+  const [tick, setTick] = useState(0)
+  const [msg, setMsg] = useState(null)
   const [cfm, setCfm] = useState(null)     // 转工单确认气泡
+  const [busy, setBusy] = useState(false)
   const size = 8
 
   useEffect(() => { api.plants().then(ps => setPlants(ps.sort((a, b) => a.id - b.id))).catch(() => setPlants([])) }, [ver])
   const pname = useMemo(() => Object.fromEntries((plants || []).map(p => [p.id, p.shortName])), [plants])
   const sp = pf ? { plantId: pf } : {}
-  useEffect(() => { setStats(null); eqApi.inspectStats({ ...sp, days: 14 }).then(setStats).catch(() => setStats({ byDay: [], byPlant: [] })) }, [pf, ver])
-  useEffect(() => { setPlans(null); eqApi.inspectPlans(sp).then(l => setPlans(l.map(p => ({ ...p, key: p.plan.id })))).catch(() => setPlans([])) }, [pf, ver])
+  useEffect(() => { setStats(null); eqApi.inspectStats({ ...sp, days: 14 }).then(setStats).catch(() => setStats({ byDay: [], byPlant: [] })) }, [pf, tick, ver])
+  useEffect(() => { setPlans(null); eqApi.inspectPlans(sp).then(l => setPlans(l.map(p => ({ ...p, key: p.plan.id })))).catch(() => setPlans([])) }, [pf, tick, ver])
   useEffect(() => {
     setRecs(r => ({ ...r, list: null }))
     const p = { ...sp, page, size }; if (rf) p.status = rf; if (planSel) p.planId = planSel.id
     eqApi.inspectRecords(p).then(setRecs).catch(() => setRecs({ list: [], total: 0 }))
-  }, [pf, rf, planSel, page, ver])
-
+  }, [pf, rf, planSel, page, tick, ver])
+  useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 6000); return () => clearTimeout(t) } }, [msg])
 
   const trendOpt = useMemo(() => stats?.byDay?.length ? {
     grid: { left: 36, right: 12, top: 34, bottom: 22 }, legend: { ...LEG, top: 0, left: 'center' },
@@ -61,9 +64,18 @@ export default function Inspect() {
   } : null, [stats])
   const rateOpt = single ? planOpt : plantOpt
 
+  const toWO = () => {
+    const r = cfm
+    setBusy(true)
+    eqApi.inspectToWO(r.id).then(w => { setCfm(null); setMsg({ ok: true, t: `已生成维修工单 ${w.code}（待派发）`, rec: r, wo: w }); setTick(x => x + 1) })
+      .catch(e => setMsg({ ok: false, t: '转工单失败：' + e.message }))
+      .finally(() => setBusy(false))
+  }
   const ok = stats && stats.total != null
 
   return <div className="ww-e eq-ins">
+    {msg && <div className="eq-toastwrap"><div className={'ww-hudtoast' + (msg.ok ? '' : ' err')}><Icon n={msg.ok ? 'check' : 'alert'} s={15} />{msg.t}
+      {msg.wo?.id && <HudDeepLink inline to="/biz/order/workorders" params={{ id: msg.wo.id, plantId: msg.wo.plantId || msg.rec?.plantId }}>去业务系统派发</HudDeepLink>}</div></div>}
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="巡检计划（启用 / 总数）" icon="clipboard" v={ok ? `${stats.enabled}/${stats.plans}` : null} unit="项" sub={ok ? `近 14 天巡检 ${fmt(stats.total, 0)} 次` : null} />
       <HudKpi k="完成率" icon="checkSq" kind="gauge" v={stats?.rate} pct={stats?.rate || 0} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"
@@ -73,7 +85,7 @@ export default function Inspect() {
         { k: '发现异常', v: stats?.abnormal, n: 0, unit: '次', color: 'var(--hud-orange)' },
       ]} />
       <HudKpi k="发现问题" icon="alert" v={stats?.issues} n={0} unit="项" color="var(--hud-warn)" sub="巡检记录登记的问题项" />
-      <HudKpi k="异常未转工单" icon="dispatch" v={stats?.unhandled} n={0} unit="条" color={stats?.unhandled ? 'var(--hud-danger)' : 'var(--hud-ok)'} sub="请在业务系统转维修工单" />
+      <HudKpi k="异常未转工单" icon="dispatch" v={stats?.unhandled} n={0} unit="条" color={stats?.unhandled ? 'var(--hud-danger)' : 'var(--hud-ok)'} sub="可在巡检记录中一键转维修工单" />
     </HudKpis>
 
     <HudPanel className="eq-l1" title="近 14 天巡检执行" icon="chart">
@@ -122,11 +134,11 @@ export default function Inspect() {
       </div>
       <Pager page={page} size={size} total={recs.total} onChange={setPage} />
       {cfm && <div className="ww-confirm" style={{ right: 12, bottom: 48 }}>
-        <div className="t">巡检异常 · 维修建议</div>
+        <div className="t">转维修工单 · 一键派单</div>
         <div className="m">{pname[cfm.plantId] ? `${pname[cfm.plantId]} · ` : ''}{cfm.planName}<br />
-          发现问题：{cfm.findings || '--'}<br />驾驶舱不建单，转单、派发与关闭请到业务系统办理。</div>
-        <div className="acts"><button className="hud-btn ghost sm" onClick={() => setCfm(null)}>取消</button>
-          <HudDeepLink inline to="/biz/equip/inspect" params={{ id: cfm.id, plantId: cfm.plantId }}>去业务系统办理</HudDeepLink></div>
+          发现问题：{cfm.findings || '--'}<br />确认后生成「待派发」维修工单，派发与关闭请到业务系统办理。</div>
+        <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={() => setCfm(null)}>取消</button>
+          <button className="hud-btn sm" disabled={busy} onClick={toWO}><Icon n="check" s={13} />{busy ? '提交中…' : '确认转工单'}</button></div>
       </div>}
     </HudPanel>
   </div>

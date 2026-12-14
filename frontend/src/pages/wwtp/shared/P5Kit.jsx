@@ -15,7 +15,7 @@ export function Detail({ label, title = label, children, disabled, width = 990 }
     return () => document.removeEventListener('keydown', close)
   }, [host])
   return <>
-    <button type="button" className="p5a-action" disabled={disabled} onClick={e => setHost(e.currentTarget.closest('.page'))}>
+    <button type="button" className="p5a-action" disabled={disabled} onClick={e => setHost(e.currentTarget.closest('.page') || document.body)}>
       <Icon n="chart" s={14} />{label}
     </button>
     {host && createPortal(<Drawer width={width} title={title} onClose={() => setHost(null)}>

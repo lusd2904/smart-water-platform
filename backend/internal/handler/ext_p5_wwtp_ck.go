@@ -13,25 +13,25 @@ import (
 	"gorm.io/gorm"
 )
 
-const p5Caliber = "演示口径，非考核"
-const p5MigKey = "t25_p5_wwtp_ck_seed"
+const p5aCaliber = "演示口径，非考核"
+const p5aMigKey = "t25_p5_wwtp_ck_seed"
 
-type p5Inspection struct {
+type p5aInspection struct {
 	ID      uint      `gorm:"primaryKey" json:"id"`
 	PlantID uint      `gorm:"index" json:"plantId"`
 	Asset   string    `gorm:"size:64" json:"asset"`
 	Due     time.Time `json:"due"`
 }
 
-func (p5Inspection) TableName() string { return "p5_ww_inspections" }
+func (p5aInspection) TableName() string { return "p5_ww_inspections" }
 
-func (h *H) p5Migrate() error {
-	if err := h.DB.AutoMigrate(&p5Inspection{}); err != nil {
+func (h *H) p5aMigrate() error {
+	if err := h.DB.AutoMigrate(&p5aInspection{}); err != nil {
 		return err
 	}
-	_, err := h.migrateOnce(p5MigKey, func(tx *gorm.DB) error {
+	_, err := h.migrateOnce(p5aMigKey, func(tx *gorm.DB) error {
 		var count int64
-		if err := tx.Model(&p5Inspection{}).Count(&count).Error; err != nil || count > 0 {
+		if err := tx.Model(&p5aInspection{}).Count(&count).Error; err != nil || count > 0 {
 			return err
 		}
 		var ids []uint
@@ -39,10 +39,10 @@ func (h *H) p5Migrate() error {
 			return err
 		}
 		now := time.Now().In(ckCST)
-		rows := make([]p5Inspection, 0, 2*len(ids))
+		rows := make([]p5aInspection, 0, 2*len(ids))
 		for _, id := range ids {
 			for i, name := range []string{"压力容器 · 空压储气罐", "起重机械 · 泵房桥吊"} {
-				rows = append(rows, p5Inspection{PlantID: id, Asset: name, Due: now.AddDate(0, 0, int(id%6)*7-9+i*80)})
+				rows = append(rows, p5aInspection{PlantID: id, Asset: name, Due: now.AddDate(0, 0, int(id%6)*7-9+i*80)})
 			}
 		}
 		if len(rows) == 0 {
@@ -53,13 +53,15 @@ func (h *H) p5Migrate() error {
 	return err
 }
 
-func p5Round(v float64) float64 { return math.Round(v*1000) / 1000 }
+func p5aRound(v float64) float64 { return math.Round(v*1000) / 1000 }
 
 // 固定分钟桶保证相同对象在相同采样窗口内跨页面、跨请求一致。
-func p5Wave(id uint, t time.Time) float64 { return math.Sin(float64(t.Unix()/60)/19 + float64(id)*1.7) }
+func p5aWave(id uint, t time.Time) float64 {
+	return math.Sin(float64(t.Unix()/60)/19 + float64(id)*1.7)
+}
 
 // 先用 W11 分项电表，分表不齐才按期末日期与厂站分摊。保留总表与分表的差异供核查。
-func p5Resource(p model.Plant, m map[string]any, end time.Time) gin.H {
+func p5aResource(p model.Plant, m map[string]any, end time.Time) gin.H {
 	get := func(k string) float64 { v, _ := m[k].(float64); return v }
 	flow, power, wet := get("inflow"), get("power"), get("sludge")
 	digestion := strings.Contains(p.SludgeRoute, "厌氧消化") || strings.Contains(p.SludgeRoute, "沼气发电")
@@ -68,33 +70,33 @@ func p5Resource(p model.Plant, m map[string]any, end time.Time) gin.H {
 		"inflow": m["inflow"], "power": m["power"], "sludge": m["sludge"],
 		"pac": m["pac"], "carbon": m["carbon"], "pv_gen": m["pv_gen"],
 	}
-	wave := p5Wave(p.ID, end.Truncate(24*time.Hour))
+	wave := p5aWave(p.ID, end.Truncate(24*time.Hour))
 	moisture := r1(77 + wave*2)
 	dry := wet * (1 - moisture/100)
 	gas, gen := 0., 0.
 	if digestion {
-		gas = p5Round(dry * 260)
-		gen = p5Round(gas * 1.8)
+		gas = p5aRound(dry * 260)
+		gen = p5aRound(gas * 1.8)
 	}
 	if m["sludge"] != nil {
-		row["moisture"], row["dry"] = moisture, p5Round(dry)
-		row["gas"], row["gen"], row["avoidedKg"] = gas, gen, p5Round(gen*.5703)
+		row["moisture"], row["dry"] = moisture, p5aRound(dry)
+		row["gas"], row["gen"], row["avoidedKg"] = gas, gen, p5aRound(gen*.5703)
 		if flow > 0 {
-			row["yield"] = p5Round(dry * 1000 / flow)
+			row["yield"] = p5aRound(dry * 1000 / flow)
 		}
 	}
 	if m["power"] != nil {
 		net := math.Max(0, power-get("pv_gen")-gen) * .5703
-		row["grossKg"], row["netKg"] = p5Round(power*.5703), p5Round(net)
+		row["grossKg"], row["netKg"] = p5aRound(power*.5703), p5aRound(net)
 		if flow > 0 {
-			row["intensity"] = p5Round(net / flow)
+			row["intensity"] = p5aRound(net / flow)
 		}
 		blow, lift, dewater, dose := get("power_blower"), get("power_lift"), get("power_dewater"), get("power_dose")
 		if m["power_blower"] == nil || m["power_lift"] == nil || m["power_dewater"] == nil || m["power_dose"] == nil {
 			row["estimatedPower"] = true
-			blow, lift, dewater, dose = p5Round(power*(.51+.03*wave)), p5Round(power*.21), p5Round(power*.12), p5Round(power*.08)
+			blow, lift, dewater, dose = p5aRound(power*(.51+.03*wave)), p5aRound(power*.21), p5aRound(power*.12), p5aRound(power*.08)
 		}
-		other := p5Round(power - blow - lift - dewater - dose)
+		other := p5aRound(power - blow - lift - dewater - dose)
 		row["electric"] = []float64{blow, lift, dewater, dose, math.Max(0, other)}
 		if other < -.001 {
 			row["exception"] = "分表合计超总表"
@@ -113,22 +115,22 @@ func p5Resource(p model.Plant, m map[string]any, end time.Time) gin.H {
 			naclo = 4 + .7*wave
 			row["estimatedDrugs"] = true
 		}
-		row["drugs"] = []float64{p5Round(pac), p5Round(carbon), p5Round(pam), p5Round(naclo)}
+		row["drugs"] = []float64{p5aRound(pac), p5aRound(carbon), p5aRound(pam), p5aRound(naclo)}
 		if row["exception"] == nil && pac+carbon+pam+naclo > 43 {
 			row["exception"] = "吨水药耗偏高"
 		}
 	}
 	if wet > 0 {
-		scada := p5Round(wet * (1 + .018*wave))
+		scada := p5aRound(wet * (1 + .018*wave))
 		row["scada"] = scada
-		row["delta"] = p5Round(wet - scada)
+		row["delta"] = p5aRound(wet - scada)
 		var trips []gin.H
 		closed := 0
 		remaining := wet
 		for i, dest := range []string{"园区热电厂 · 焚烧", "建材厂 · 协同处置", "园区热电厂 · 焚烧"} {
-			weight := p5Round(wet * []float64{.43, .35, 0}[i])
+			weight := p5aRound(wet * []float64{.43, .35, 0}[i])
 			if i == 2 {
-				weight = p5Round(remaining)
+				weight = p5aRound(remaining)
 			}
 			remaining -= weight
 			state := "出厂 → 到厂 → 已签收"
@@ -149,7 +151,7 @@ func p5Resource(p model.Plant, m map[string]any, end time.Time) gin.H {
 	return row
 }
 
-func p5Project(p CockpitProject, now time.Time) gin.H {
+func p5aProject(p CockpitProject, now time.Time) gin.H {
 	end := now
 	if p.ActEnd != nil {
 		end = *p.ActEnd
@@ -186,8 +188,8 @@ func p5Project(p CockpitProject, now time.Time) gin.H {
 	return gin.H{"plantId": p.PlantID, "id": p.ID, "name": p.Name, "rate": done * 20, "lag": lag, "milestones": milestones, "files": files}
 }
 
-func p5Control(id uint, now time.Time) []gin.H {
-	wave := p5Wave(id, now)
+func p5aControl(id uint, now time.Time) []gin.H {
+	wave := p5aWave(id, now)
 	var rows []gin.H
 	for _, loop := range []struct {
 		name, unit            string
@@ -200,7 +202,7 @@ func p5Control(id uint, now time.Time) []gin.H {
 	} {
 		rows = append(rows, gin.H{
 			"name": loop.name, "unit": loop.unit, "lower": loop.lower, "upper": loop.upper,
-			"suggest": r1(loop.suggest), "persisted": false, "caliber": p5Caliber,
+			"suggest": r1(loop.suggest), "persisted": false, "caliber": p5aCaliber,
 			"note": "控制日志草稿，仅供复核；不落库、不下发 PLC",
 		})
 	}
@@ -208,7 +210,7 @@ func p5Control(id uint, now time.Time) []gin.H {
 }
 
 // 沿用既有按效付费规则的示例系数。缺合同、水量或有效日时不以零元冒充结算。
-func p5Bill(p model.Plant, rule CkSettlementRule, grade string, m map[string]any, measured, over int) gin.H {
+func p5aBill(p model.Plant, rule CkSettlementRule, grade string, m map[string]any, measured, over int) gin.H {
 	factor := map[string]float64{"优秀": 1.02, "良好": 1, "合格": .96, "不合格": .90}[grade]
 	if factor == 0 {
 		factor = 1

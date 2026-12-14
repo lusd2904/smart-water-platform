@@ -15,31 +15,31 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func init() { AddRoutes(p5Routes) }
+func init() { AddRoutes(p5aRoutes) }
 
-func p5Routes(h *H, a *gin.RouterGroup) {
-	if err := h.p5Migrate(); err != nil {
+func p5aRoutes(h *H, a *gin.RouterGroup) {
+	if err := h.p5aMigrate(); err != nil {
 		log.Printf("P5A 检定台账初始化失败: %v", err)
 	}
 	g := a.Group("/p5")
-	g.GET("/cockpit/resources", h.p5Read(h.p5Resources))
-	g.GET("/cockpit/settlement", h.p5Read(h.p5Settlement))
-	g.GET("/cockpit/projects", h.p5Read(h.p5Projects))
-	g.GET("/wwtp/sludge", h.p5Read(h.p5Resources))
-	g.GET("/wwtp/equipment", h.p5Read(h.p5Equipment))
-	g.GET("/wwtp/safety", h.p5Read(h.p5Safety))
-	g.GET("/wwtp/production", h.p5Read(h.p5Production))
-	g.GET("/wwtp/shift", h.p5Read(h.p5Shift))
-	g.GET("/wwtp/control", h.p5Read(func(q p5Query) ([]gin.H, error) {
+	g.GET("/cockpit/resources", h.p5aRead(h.p5aResources))
+	g.GET("/cockpit/settlement", h.p5aRead(h.p5aSettlement))
+	g.GET("/cockpit/projects", h.p5aRead(h.p5aProjects))
+	g.GET("/wwtp/sludge", h.p5aRead(h.p5aResources))
+	g.GET("/wwtp/equipment", h.p5aRead(h.p5aEquipment))
+	g.GET("/wwtp/safety", h.p5aRead(h.p5aSafety))
+	g.GET("/wwtp/production", h.p5aRead(h.p5aProduction))
+	g.GET("/wwtp/shift", h.p5aRead(h.p5aShift))
+	g.GET("/wwtp/control", h.p5aRead(func(q p5aQuery) ([]gin.H, error) {
 		var rows []gin.H
 		for _, p := range q.plants {
-			rows = append(rows, gin.H{"plantId": p.ID, "name": p.ShortName, "loops": p5Control(p.ID, q.now), "persisted": false})
+			rows = append(rows, gin.H{"plantId": p.ID, "name": p.ShortName, "loops": p5aControl(p.ID, q.now), "persisted": false})
 		}
 		return rows, nil
 	}))
 }
 
-type p5Query struct {
+type p5aQuery struct {
 	ids    []uint
 	plants []model.Plant
 	now    time.Time
@@ -47,14 +47,14 @@ type p5Query struct {
 }
 
 // 全部读路由共用权限交集。空范围在执行 DSL 或 SQL 之前短路，不能回退到全集团。
-func (h *H) p5Read(read func(p5Query) ([]gin.H, error)) gin.HandlerFunc {
+func (h *H) p5aRead(read func(p5aQuery) ([]gin.H, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ids := mw.Get(c).PlantIDs
 		if len(ids) == 0 {
-			resp.OK(c, gin.H{"rows": []gin.H{}, "caliber": p5Caliber})
+			resp.OK(c, gin.H{"rows": []gin.H{}, "caliber": p5aCaliber})
 			return
 		}
-		if raw, ok := c.GetQuery("plantId"); ok {
+		if raw := c.Query("plantId"); raw != "" {
 			id, err := strconv.ParseUint(raw, 10, 32)
 			if err != nil || id == 0 {
 				resp.Fail(c, 400, "厂站参数无效")
@@ -72,7 +72,7 @@ func (h *H) p5Read(read func(p5Query) ([]gin.H, error)) gin.HandlerFunc {
 			resp.Fail(c, 400, "统计周期无效")
 			return
 		}
-		q := p5Query{ids: ids, now: now, period: dsl.TimeRange{Start: start, End: end}}
+		q := p5aQuery{ids: ids, now: now, period: dsl.TimeRange{Start: start, End: end}}
 		if err := h.DB.Where("id IN ?", ids).Order("id").Find(&q.plants).Error; err != nil {
 			resp.Fail(c, 500, "厂站读取失败")
 			return
@@ -85,12 +85,12 @@ func (h *H) p5Read(read func(p5Query) ([]gin.H, error)) gin.HandlerFunc {
 		if rows == nil {
 			rows = []gin.H{}
 		}
-		resp.OK(c, gin.H{"rows": rows, "caliber": p5Caliber, "asOf": now.Format("01-02 15:04")})
+		resp.OK(c, gin.H{"rows": rows, "caliber": p5aCaliber, "asOf": now.Format("01-02 15:04")})
 	}
 }
 
 // 语义层每次最多六项；同一时间窗分两次汇总，按厂站 ID 而不是返回顺序合并。
-func (h *H) p5Totals(ids []uint, period dsl.TimeRange, groups ...[]string) (map[uint]map[string]any, error) {
+func (h *H) p5aTotals(ids []uint, period dsl.TimeRange, groups ...[]string) (map[uint]map[string]any, error) {
 	byID := map[uint]map[string]any{}
 	for _, metrics := range groups {
 		result, err := h.run(dsl.Query{GroupBy: "plant", Metrics: metrics, TimeRange: period}, ids)
@@ -113,8 +113,8 @@ func (h *H) p5Totals(ids []uint, period dsl.TimeRange, groups ...[]string) (map[
 	return byID, nil
 }
 
-func (h *H) p5Resources(q p5Query) ([]gin.H, error) {
-	byID, err := h.p5Totals(q.ids, q.period,
+func (h *H) p5aResources(q p5aQuery) ([]gin.H, error) {
+	byID, err := h.p5aTotals(q.ids, q.period,
 		[]string{"inflow", "power", "sludge", "pac", "carbon", "pv_gen"},
 		[]string{"power_blower", "power_lift", "power_dewater", "power_dose", "pam", "naclo"},
 	)
@@ -123,25 +123,25 @@ func (h *H) p5Resources(q p5Query) ([]gin.H, error) {
 	}
 	var rows []gin.H
 	for _, p := range q.plants {
-		rows = append(rows, p5Resource(p, byID[p.ID], q.period.End))
+		rows = append(rows, p5aResource(p, byID[p.ID], q.period.End))
 	}
 	return rows, nil
 }
 
-func (h *H) p5Projects(q p5Query) ([]gin.H, error) {
+func (h *H) p5aProjects(q p5aQuery) ([]gin.H, error) {
 	var projects []CockpitProject
 	if err := h.DB.Where("plant_id IN ?", q.ids).Order("plan_end, id").Find(&projects).Error; err != nil {
 		return nil, err
 	}
 	var rows []gin.H
 	for _, p := range projects {
-		rows = append(rows, p5Project(p, q.now))
+		rows = append(rows, p5aProject(p, q.now))
 	}
 	return rows, nil
 }
 
-func (h *H) p5Equipment(q p5Query) ([]gin.H, error) {
-	var assets []p5Inspection
+func (h *H) p5aEquipment(q p5aQuery) ([]gin.H, error) {
+	var assets []p5aInspection
 	if err := h.DB.Where("plant_id IN ?", q.ids).Order("due").Find(&assets).Error; err != nil {
 		return nil, err
 	}
@@ -154,18 +154,18 @@ func (h *H) p5Equipment(q p5Query) ([]gin.H, error) {
 	}
 	var rows []gin.H
 	for _, p := range q.plants {
-		wave := p5Wave(p.ID, q.now)
+		wave := p5aWave(p.ID, q.now)
 		kw := p.Capacity * (103 + wave*6)
 		pf := .94 + .02*wave
 		hv, lv := 10.1+.1*wave, 388+6*wave
 		rows = append(rows, gin.H{"plantId": p.ID, "name": p.ShortName, "assets": grouped[p.ID],
-			"hv": p5Round(hv), "lv": r1(lv), "highA": r1(kw / math.Sqrt(3) / hv / pf),
-			"lowA": r1(kw * 1000 / math.Sqrt(3) / lv / pf), "kw": r1(kw), "pf": p5Round(pf)})
+			"hv": p5aRound(hv), "lv": r1(lv), "highA": r1(kw / math.Sqrt(3) / hv / pf),
+			"lowA": r1(kw * 1000 / math.Sqrt(3) / lv / pf), "kw": r1(kw), "pf": p5aRound(pf)})
 	}
 	return rows, nil
 }
 
-func (h *H) p5Safety(q p5Query) ([]gin.H, error) {
+func (h *H) p5aSafety(q p5aQuery) ([]gin.H, error) {
 	var permits []WwConfinedPermit
 	if err := h.DB.Where("plant_id IN ? AND status IN ?", q.ids, []string{"作业中", "待审批"}).Order("start_at desc").Find(&permits).Error; err != nil {
 		return nil, err
@@ -183,7 +183,7 @@ func (h *H) p5Safety(q p5Query) ([]gin.H, error) {
 	}
 	tickets := map[uint][]gin.H{}
 	for _, t := range permits {
-		wave := p5Wave(t.ID, q.now)
+		wave := p5aWave(t.ID, q.now)
 		zone := "入口等候区"
 		fence := "待入场"
 		if t.Status == "作业中" {
@@ -203,11 +203,11 @@ func (h *H) p5Safety(q p5Query) ([]gin.H, error) {
 		var points []gin.H
 		for i := 59; i >= 0; i-- {
 			t := q.now.Add(-time.Duration(i) * time.Minute)
-			w := p5Wave(p.ID, t)
-			points = append(points, gin.H{"time": t.Format("15:04"), "h2s": p5Round(.031 + .012*w), "nh3": p5Round(.65 + .17*p5Wave(p.ID+1, t))})
+			w := p5aWave(p.ID, t)
+			points = append(points, gin.H{"time": t.Format("15:04"), "h2s": p5aRound(.031 + .012*w), "nh3": p5aRound(.65 + .17*p5aWave(p.ID+1, t))})
 		}
 		fan := "1# 运行 · 2# 备用"
-		if p5Wave(p.ID, q.now) > .5 {
+		if p5aWave(p.ID, q.now) > .5 {
 			fan = "1#、2# 运行"
 		}
 		rows = append(rows, gin.H{"plantId": p.ID, "name": p.ShortName, "points": points, "fan": fan, "expiring": counts[p.ID], "tickets": tickets[p.ID]})
@@ -215,30 +215,30 @@ func (h *H) p5Safety(q p5Query) ([]gin.H, error) {
 	return rows, nil
 }
 
-func (h *H) p5Production(q p5Query) ([]gin.H, error) {
+func (h *H) p5aProduction(q p5aQuery) ([]gin.H, error) {
 	// 24h 回用与现有 W07 水量平衡采用相同系数。周报取滚动七天。
-	day, err := h.p5Totals(q.ids, dsl.TimeRange{Start: q.now.Add(-24 * time.Hour), End: q.now}, []string{"inflow"})
+	day, err := h.p5aTotals(q.ids, dsl.TimeRange{Start: q.now.Add(-24 * time.Hour), End: q.now}, []string{"inflow"})
 	if err != nil {
 		return nil, err
 	}
-	week, err := h.p5Totals(q.ids, dsl.TimeRange{Start: q.now.Add(-168 * time.Hour), End: q.now}, []string{"inflow", "pac", "carbon"})
+	week, err := h.p5aTotals(q.ids, dsl.TimeRange{Start: q.now.Add(-168 * time.Hour), End: q.now}, []string{"inflow", "pac", "carbon"})
 	if err != nil {
 		return nil, err
 	}
 	var rows []gin.H
 	for _, p := range q.plants {
-		wave := p5Wave(p.ID, q.now)
+		wave := p5aWave(p.ID, q.now)
 		in, _ := day[p.ID]["inflow"].(float64)
 		reuse := math.Round(in * .028)
 		a, b := math.Round(reuse*.52), math.Round(reuse*.31)
 		r := gin.H{"plantId": p.ID, "name": p.ShortName, "process": p.Process, "reuse": reuse,
-			"turbidity": r1(1.6 + .4*wave), "chlorine": p5Round(.42 + .08*wave),
+			"turbidity": r1(1.6 + .4*wave), "chlorine": p5aRound(.42 + .08*wave),
 			"industrial": a, "landscape": b, "street": reuse - a - b}
 		flow, _ := week[p.ID]["inflow"].(float64)
 		if flow > 0 {
 			pac, _ := week[p.ID]["pac"].(float64)
 			carbon, _ := week[p.ID]["carbon"].(float64)
-			powder := r1(5 + 1.5*p5Wave(p.ID, q.now.Truncate(24*time.Hour)))
+			powder := r1(5 + 1.5*p5aWave(p.ID, q.now.Truncate(24*time.Hour)))
 			r["powder"] = powder
 			r["powderKg"] = r1(powder * flow / 1000)
 			r["pac"] = r1(pac * 1000 / flow)
@@ -253,7 +253,7 @@ func (h *H) p5Production(q p5Query) ([]gin.H, error) {
 	return rows, nil
 }
 
-func (h *H) p5Shift(q p5Query) ([]gin.H, error) {
+func (h *H) p5aShift(q p5aQuery) ([]gin.H, error) {
 	start := time.Date(q.now.Year(), q.now.Month(), q.now.Day(), q.now.Hour()/8*8, 0, 0, 0, ckCST)
 	rows := make([]gin.H, len(q.plants))
 	for i, p := range q.plants {
@@ -289,8 +289,8 @@ func (h *H) p5Shift(q p5Query) ([]gin.H, error) {
 }
 
 // 结算仅取同一统计期的水量和污染物。按日校核出水四项，避免超出 DSL 单次六指标上限。
-func (h *H) p5Settlement(q p5Query) ([]gin.H, error) {
-	totals, err := h.p5Totals(q.ids, q.period, []string{"inflow", "cod_in", "cod_out", "nh3_in", "nh3_out"})
+func (h *H) p5aSettlement(q p5aQuery) ([]gin.H, error) {
+	totals, err := h.p5aTotals(q.ids, q.period, []string{"inflow", "cod_in", "cod_out", "nh3_in", "nh3_out"})
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +338,7 @@ func (h *H) p5Settlement(q p5Query) ([]gin.H, error) {
 				}
 			}
 		}
-		rows = append(rows, p5Bill(p, byID[p.ID], grades[p.ID], totals[p.ID], measured, over))
+		rows = append(rows, p5aBill(p, byID[p.ID], grades[p.ID], totals[p.ID], measured, over))
 	}
 	return rows, nil
 }
