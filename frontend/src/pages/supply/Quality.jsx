@@ -1,6 +1,6 @@
 import P5BPanel from '../drainage/P5BPanel'
 // 水质保障（T25）：Map3D 叠加连贯供水管网 + S08 末梢游离氯合格率与复测闭环台账 + S03/X44 出厂水 GB 5749 全项检核
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, DataTable, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudTag, HudBar, HudDeepLink } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -19,6 +19,46 @@ const KIND_R = { factory: 6.5, network: 5, tap: 4.2 }
 const CLOSURE_ST = { open: ['red', '待处理'], flushing: ['orange', '冲洗中'], retesting: ['yellow', '待复测'], closed: ['green', '已闭环'] }
 const rateCls = v => v >= 99 ? 'ok' : v >= 95 ? 'warn' : 'danger'
 const rateGlow = v => v == null || v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
+const QualityChain3D = lazy(() => import('./quality3d/QualityChain3D'))
+
+function QualityGisMap({ all, netData, kind, cur, setSel, d }) {
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+  const allRef = useRef(all); allRef.current = all
+  const landmarkRef = useRef(null)
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-q-3d', { items: [], lowEnd: m.lowEnd }); landmarkRef.current = landmarks
+    addLineLayer(map, 'q-pipe', { data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' }, widthStops: [[200, 1.1], [500, 2], [900, 3]], opacity: 0.4, flow: true })
+    addPointLayer(map, 'q-sel', { data: EMPTY_FC, color: '#fff', radius: ['get', 'r'], opacity: 0, strokeColor: '#fff', strokeWidth: 2.5 })
+    addPointLayer(map, 'q-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })
+    const stopFlow = startFlow(map, 'q-pipe-flow')
+    const off = bindInteraction(map, ml, ['q-pt'], {
+      tip: f => { const p = f.properties || {}, issues = p.issues ? String(p.issues) : ''; return '<b>' + escapeHtml(p.name) + '</b>（' + escapeHtml(p.kindText) + '）<br/>余氯 ' + escapeHtml(fmt(+p.cl, 2)) + ' · 浊度 ' + escapeHtml(fmt(+p.turb, 2)) + ' NTU · pH ' + escapeHtml(fmt(+p.ph, 2)) + (issues ? '<br/><span style="color:' + SUP_C.danger + '">' + escapeHtml(issues) + '</span>' : '') },
+      onClick: f => { const p = allRef.current.find(x => String(x.id) === String(f.properties?.id)); if (p) setSel(p.id) },
+    })
+    return () => { stopFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [ready, map, ml, m.lowEnd, setSel])
+  useEffect(() => {
+    if (!ready || !map) return
+    const pipes = (netData?.pipes || []).filter(p => p.path?.length > 1)
+    setData(map, 'q-pipe', fc(pipes.map(p => ({ type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path }, properties: { id: p.id, kind: p.isTrunk ? 'trunk' : 'branch', d: p.diameter } }))))
+  }, [ready, map, netData])
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = all.filter(p => p.lat && p.lng && (!kind || p.kind === kind)), rank = p => p.issues?.length ? 1 : 0
+    setData(map, 'q-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => pointFeature(p.lng, p.lat, { id: p.id, name: p.name, kindText: KIND[p.kind]?.[1] || p.kind, cl: p.cl, turb: p.turb, ph: p.ph, issues: (p.issues || []).join('、'), color: p.issues?.length ? SUP_C.danger : SUP_C.ok, r: KIND_R[p.kind] || 4.5 }))))
+    landmarkRef.current?.update([...ok.filter(p => p.kind === 'factory').map(p => ({ lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.plantName || p.name, state: 'normal', info: '出厂水 · 余氯 ' + fmt(p.cl, 2) + ' · 浊度 ' + fmt(p.turb, 2) + ' NTU' })), ...ok.filter(p => p.issues?.length).map(p => ({ lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name, info: p.issues.join('、') }))])
+  }, [ready, map, all, d, kind])
+  useEffect(() => {
+    if (!ready || !map) return
+    const p = cur && cur.lat && cur.lng && (!kind || cur.kind === kind) ? cur : null
+    setData(map, 'q-sel', fc(p ? [pointFeature(p.lng, p.lat, { r: (KIND_R[p.kind] || 4.5) + 4 })] : []))
+  }, [ready, map, cur?.id, kind])
+  useSupFit3D(m, all.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD_PANEL })
+  return <SupPanelMap3D m={m}><div className="sup-ovl bl"><div className="row"><span className="sup-lg"><i style={{ background: SUP_C.ok }} />合格</span><span className="sup-lg"><i style={{ background: SUP_C.danger }} />超标</span><span className="sup-lg"><i className="ln" style={{ background: '#2dd4bf' }} />供水管网</span></div></div></SupPanelMap3D>
+}
 
 export default function Quality() {
   const ov = useApi(() => supApi.quality(), [])
@@ -38,80 +78,13 @@ export default function Quality() {
   const [rtab, setRtab] = useState('points') // points | closure | gb5749
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('cl')
+  const [sceneMode, setSceneMode] = useState('gis')
+  const pickQualityPoint = useCallback(point => setSel(point.id), [])
 
   const list = useMemo(() => all.filter(p => (!kind || p.kind === kind) && (!onlyBad || p.issues?.length)), [all, kind, onlyBad])
   const cur = all.find(p => p.id === sel) || list[0] || all[0]
   const ser = useApi(() => cur ? supApi.qpSeries(cur.id) : Promise.resolve(null), [cur?.id])
 
-  const m = useSupMap3D({ zoom: 10 })
-  const { map, ml, ready } = m
-  const allRef = useRef([]); allRef.current = all
-  const landmarkRef = useRef(null)
-
-  useEffect(() => {
-    if (!ready || !map || !ml) return
-    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
-    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-q-3d', { items: [], lowEnd: m.lowEnd })
-    landmarkRef.current = landmarks
-    addLineLayer(map, 'q-pipe', {
-      data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' },
-      widthStops: [[200, 1.1], [500, 2.0], [900, 3.0]], opacity: 0.4, flow: true,
-    })
-    addPointLayer(map, 'q-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
-    addPointLayer(map, 'q-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })
-    const sFlow = startFlow(map, 'q-pipe-flow')
-    const off = bindInteraction(map, ml, ['q-pt'], {
-      tip: f => {
-        const p = f.properties || {}
-        const issues = p.issues ? String(p.issues) : ''
-        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.kindText)}）<br/>余氯 ${escapeHtml(fmt(+p.cl, 2))} · 浊度 ${escapeHtml(fmt(+p.turb, 2))} NTU · pH ${escapeHtml(fmt(+p.ph, 2))}`
-          + (issues ? `<br/><span style="color:${SUP_C.danger}">${escapeHtml(issues)}</span>` : '')
-      },
-      onClick: f => {
-        const id = f.properties?.id
-        if (id == null) return
-        const p = allRef.current.find(x => String(x.id) === String(id))
-        if (p) setSel(p.id)
-      },
-    })
-    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
-  }, [ready, map, ml, m.lowEnd])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const pipes = (net.data?.pipes || []).filter(p => p.path?.length > 1)
-    setData(map, 'q-pipe', fc(pipes.map(p => ({
-      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-      properties: { id: p.id, kind: p.isTrunk ? 'trunk' : 'branch', d: p.diameter },
-    }))))
-  }, [ready, map, net.data])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const ok = all.filter(p => p.lat && p.lng && (!kind || p.kind === kind))
-    const rank = p => p.issues?.length ? 1 : 0
-    setData(map, 'q-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => pointFeature(p.lng, p.lat, {
-      id: p.id, name: p.name, kindText: KIND[p.kind]?.[1] || p.kind, cl: p.cl, turb: p.turb, ph: p.ph,
-      issues: (p.issues || []).join('、'), color: p.issues?.length ? SUP_C.danger : SUP_C.ok, r: KIND_R[p.kind] || 4.5,
-    }))))
-    landmarkRef.current?.update([
-      ...ok.filter(p => p.kind === 'factory').map(p => ({
-        lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.plantName || p.name, state: 'normal',
-        info: `出厂水 · 余氯 ${fmt(p.cl, 2)} · 浊度 ${fmt(p.turb, 2)} NTU`,
-      })),
-      ...ok.filter(p => p.issues?.length).map(p => ({
-        lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name, info: p.issues.join('、'),
-      })),
-    ])
-  }, [ready, map, d, kind])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const c = cur && cur.lat && cur.lng && (!kind || cur.kind === kind) ? cur : null
-    setData(map, 'q-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: (KIND_R[c.kind] || 4.5) + 4 })] : []))
-  }, [ready, map, d, cur?.id, kind])
-
-  useSupFit3D(m, all.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD_PANEL })
 
   const passO = useMemo(() => d && {
     grid: { left: 40, right: 14, top: 22, bottom: 22 }, tooltip: { trigger: 'axis', valueFormatter: v => fmt(v, 1) + '%' }, legend: { show: false },
@@ -136,6 +109,9 @@ export default function Quality() {
     if (metric === 'ph') return { ...base,
       yAxis: supValAxis('pH', { min: 6, max: 9, scale: false }),
       series: [supLine('pH', x.map(r => [r.ts, r.ph]), SUP_C.ai, { markLine: { ...supLimit(6.5, '6.5'), data: [{ yAxis: 6.5 }, { yAxis: 8.5 }], label: { color: SUP_C.danger, fontSize: 11, position: 'insideEndTop' } } })] }
+    if (metric === 'turb') return { ...base,
+      yAxis: supValAxis('浊度 NTU'),
+      series: [supLine('浊度', x.map(r => [r.ts, r.turb]), SUP_C.warn, { markLine: supLimit(s.turbMax, '浊度上限 ' + s.turbMax, SUP_C.orange) })] }
     return { ...base,
       yAxis: [supValAxis('余氯 mg/L'), supValAxis('浊度 NTU', { position: 'right', splitLine: { show: false } })],
       series: [
@@ -197,14 +173,8 @@ export default function Quality() {
     </HudKpis>
 
     <div className="sup-grid" style={{ gridTemplateColumns: '1.2fr 1.1fr 0.95fr', gridTemplateRows: 'minmax(0,1fr) minmax(0,1fr)' }}>
-      <HudPanel title="水质监测点与供水管网分布" icon="map" ext={<span className="sup-ext">点击点位查看曲线</span>} noPad style={{ gridRow: 'span 2' }}>
-        <SupPanelMap3D m={m}>
-          <div className="sup-ovl bl"><div className="row">
-            <span className="sup-lg"><i style={{ background: SUP_C.ok }} />合格</span>
-            <span className="sup-lg"><i style={{ background: SUP_C.danger }} />超标</span>
-            <span className="sup-lg"><i className="ln" style={{ background: '#2dd4bf' }} />供水管网</span>
-          </div></div>
-        </SupPanelMap3D>
+      <HudPanel title={sceneMode === 'gis' ? '水质监测点与供水管网分布' : '供水五级全流程水质剖面'} icon="map" ext={<><SupSeg value={sceneMode} onChange={setSceneMode} options={[["gis", "GIS 管网图"], ["chain", "全流程水质 3D"]]} /><span className="sup-ext">点击点位查看曲线</span></>} noPad style={{ gridRow: 'span 2' }}>
+        {sceneMode === 'gis' ? <QualityGisMap all={all} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('gis')} /></Suspense>}
       </HudPanel>
 
       <HudPanel title={rtab === 'points' ? '监测点判定' : rtab === 'closure' ? '末梢不合格闭环台账(S08)' : '出厂水 GB 5749 全项(S03/X44)'} icon="list"
@@ -228,7 +198,7 @@ export default function Quality() {
       </HudPanel>
 
       <HudPanel title={cur ? `${cur.name} · 近 48h` : '监测曲线'} icon="activity" bodyStyle={{ padding: '6px 8px' }}
-        ext={<SupSeg value={metric} onChange={setMetric} options={[['cl', '余氯 / 浊度'], ['ph', 'pH']]} />}>
+        ext={<SupSeg value={metric} onChange={setMetric} options={[['cl', '余氯'], ['turb', '浊度'], ['ph', 'pH']]} />}>
         {!cur ? (d ? <div className="hud-empty">暂无监测点</div> : loading(ov)) : serO ? <Chart option={serO} /> : loading(ser)}
       </HudPanel>
       <HudPanel title={`按${grp}末梢平均余氯`} icon="drop" ext={<span className="sup-ext">≥0.05 mg/L</span>} bodyStyle={{ padding: '6px 8px' }}>
