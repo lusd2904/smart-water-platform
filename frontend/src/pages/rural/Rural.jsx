@@ -195,9 +195,11 @@ export default function Rural() {
     </HudPanel>
   </>
 
-  const stageBg = stageMode === 'map'
-    ? <RuralGisBg geoData={geo.data} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
-    : <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={sel || list.data?.list?.[0]} onClose={() => setStageMode('map')} /></Suspense>
+  // 3D owns a real foreground stage. GIS HUDs and their charts must leave the render tree.
+  if (stageMode === '3d') return <div className="rr-3d-stage" style={{ position: 'fixed', inset: '122px 16px 68px', zIndex: 32, overflow: 'hidden' }} role="region" aria-label="一体化农污站三维舞台">
+    <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={sel || list.data?.list?.[0]} onClose={() => setStageMode('map')} /></Suspense>
+  </div>
+  const stageBg = <RuralGisBg geoData={geo.data} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
 
   return <HudStage bg={stageBg}>
     <HudCols left={left} right={right} />

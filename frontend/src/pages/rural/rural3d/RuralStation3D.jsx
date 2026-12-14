@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { build } from './rural_wwtp_model.js'
@@ -36,17 +35,16 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
     let rain, weather, flow, radar
     const baseline = { background: engine.scene.background?.clone(), lights: [] }
     engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) })
-    const steps = model.userData.stages.map((stage, index) => ({ ...stage, name: stage.name || '站区设施 ' + (index + 1), build: async () => { await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null; stage.build(); engine.markActive(); return null } }))
-    steps.push({ name: '流光、降雨与预警雷达', build: async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null
-      rain = WaterEffects.createRainField({ count: 500, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; model.add(rain.points)
-      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [36, 24], height: 22 })
+    const steps = model.userData.stages.map((stage, index) => ({ ...stage, name: stage.name || '站区设施 ' + (index + 1), build: () => { if (!active || engine.disposed) return null; const group = stage.build(); engine.markActive(); return group } }))
+    steps.push({ name: '流光、降雨与预警雷达', build: () => {
+      if (!active || engine.disposed) return null
+      rain = WaterEffects.createRainField({ count: engine.lowGpu ? 160 : 360, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; model.add(rain.points)
+      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [36, 24], height: 22, count: engine.lowGpu ? 100 : 360 })
       flow = WaterEffects.createFlowPipe([[-7.8, 1.5, 0], [-7, 1.5, 0], [-5.5, 1.5, 0]], { radius: 0.08, speed: 0.7 })
       radar = WaterEffects.createBeaconRing({ radius: 1, height: 5, color: 0xff9255 }); radar.group.position.set(6.7, 0.1, 3.5); radar.group.visible = false; model.add(flow.mesh, radar.group)
       fxRef.current = [rain, flow, radar, weather].filter(Boolean); return null
     } })
-    const loader = loaderRef.current = createProgressiveLoader(model, steps, { batchMs: 1, onProgress: info => { if (active) setLoadProgress(typeof info === 'number' ? info : (info?.pct ?? 0)) }, onError: cause => { if (active) setError(cause.message || '站点装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
-    loader.start()
+    const loader = loaderRef.current = engine.mountProgressive(steps, { root: model, batchMs: 1, onePerFrame: true, onProgress: info => { if (active) setLoadProgress(typeof info === 'number' ? info : (info?.pct ?? 0)) }, onError: cause => { if (active) setError(cause.message || '站点装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
     engine.setViews(CAMERAS); engine.goView('all', true); model.userData.setShellOpacity(shellOpacity); model.userData.setRoofCut(cut)
     engine.setTick((t, dt) => {
       const live = stormRef.current, rainMmH = Number(live?.state?.rainMmH) || 0, rainfall = rainMmH / 100
@@ -77,7 +75,7 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
   const statusName = current.status === 'running' ? '运行' : current.status === 'fault' ? '故障' : '离线'
   const data = [['负荷率', num(current.loadRate) + '%'], ['日耗电', num(current.dailyKwh) + ' kWh'], ['出水', current.compliant === false ? '超标' : current.compliant === true ? '达标' : '--'], ['连续零电量', num(current.zeroDays, 0) + ' 天']]
   return <section className="r3d-wrap" aria-label="农村污水处理站三维孪生">
-    <TwinCanvas className="r3d-canvas" engineOpts={engineOpts} views={CAMERAS} activeView={view} onView={setView} roofCut={cut}  shellAlpha={shellOpacity}  loadProgress={loadProgress} error={error} loading={loadProgress < 1} onEngineReady={onEngineReady}>
+    <TwinCanvas className="r3d-canvas" engineOpts={engineOpts} views={CAMERAS} activeView={view} onView={setView} roofCut={cut}  shellAlpha={shellOpacity}  loadProgress={loadProgress} error={error} loading={loadProgress === 0} onEngineReady={onEngineReady}>
       <div className="r3d-overlay">
         <header className="r3d-head"><div className="r3d-title"><span className={'r3d-status ' + (current.status || 'offline')} /><div><strong>{current.name || '农村污水一体化处理站'}</strong><small>{current.code || current.id || '--'} · {current.town || '--'} · {current.process || '五室生物处理'}</small></div></div><div className="r3d-head-meta"><span>{current.capacity ?? '--'} m³/d</span><span className={'r3d-state ' + (current.status || 'offline')}>{statusName}</span>{onClose && <button type="button" className="r3d-close" onClick={onClose} aria-label="关闭三维孪生">×</button>}</div></header>
         <nav className="r3d-views" aria-label="三维机位"><SceneIntroButton scene="ruralStation" />{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}</nav>

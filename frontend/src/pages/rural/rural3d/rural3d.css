@@ -11,3 +11,5 @@
 @media(max-width:720px){.r3d-wrap{min-height:460px}.r3d-head{left:8px;right:8px;top:8px;padding:9px}.r3d-views{left:8px;top:72px;max-width:calc(100% - 16px);overflow:auto}.r3d-views button{padding:6px 8px;font-size:11px}.r3d-controls{right:8px;top:auto;bottom:145px;width:165px}.r3d-data{right:8px;bottom:8px;width:min(240px,calc(100% - 16px))}.r3d-head-meta>span:first-child{display:none}}
 
 @media(max-width:720px){.r3d-wrap{min-height:760px}.r3d-storm-bar{left:8px;right:8px;bottom:8px;width:auto;max-height:245px;overflow:auto}.r3d-data{top:200px;bottom:auto}.r3d-controls{top:130px;bottom:auto;left:8px;right:8px;width:auto;flex-direction:row;justify-content:space-between}.r3d-controls label{grid-template-columns:74px minmax(40px,80px)}}
+
+.rr-3d-stage{position:fixed;top:122px;left:16px;right:16px;bottom:68px;z-index:32;overflow:hidden;border:1px solid rgba(56,189,248,.32);border-radius:12px;background:#06111e;box-shadow:0 14px 42px #0008}.rr-3d-stage .r3d-wrap{position:absolute;inset:0;min-height:0}.rr-3d-stage .r3d-canvas{min-height:0}

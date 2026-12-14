@@ -62,10 +62,10 @@ function releaseTree(root) {
   for (const m of materials) { Object.values(m).forEach(v => { if (v?.isTexture) textures.add(v) }); m.dispose() }
   geometries.forEach(g => g.dispose()); textures.forEach(t => t.dispose()); root.clear()
 }
-function buildStations(root, locations) {
+function buildStations(root, locations, startIndex = 0) {
   const b = new OwnedBuilder(), y = -0.38
-  locations.forEach((p, i) => {
-    const { x, z } = p
+  locations.forEach((p, index) => {
+    const i = index + startIndex, { x, z } = p
     b.cyl(1.35, 0.22, x, -0.75, z, M.concreteDark, 24)
     // 四周井壁留出开口；地下阀体、法兰与仪表可见。
     for (const dz of [-0.9, 0.9]) b.box(2.3, 0.85, 0.16, x, -0.65, z + dz, M.concreteLight)
@@ -90,37 +90,53 @@ function buildStations(root, locations) {
   })
   b.build(root, { shadow: false })
 }
+const HGL_STOPS = [new THREE.Color(P.lineOdor), new THREE.Color(P.blueLight), new THREE.Color(P.orange), new THREE.Color(P.red)]
+const HGL_COLOR = new THREE.Color()
+function setHglColor(value) {
+  const t = clamp((value - 0.15) / 0.4, 0, 1), segment = Math.min(2, Math.floor(t * 3))
+  return HGL_COLOR.copy(HGL_STOPS[segment]).lerp(HGL_STOPS[segment + 1], t * 3 - segment)
+}
 function makeHgl(root, pipes) {
-  const geometry = new THREE.PlaneGeometry(43, 35, 28, 22); geometry.rotateX(-Math.PI / 2)
+  const segmentsX = 28, segmentsZ = 22
+  const geometry = new THREE.PlaneGeometry(43, 35, segmentsX, segmentsZ); geometry.rotateX(-Math.PI / 2)
   const positions = geometry.attributes.position, colors = new THREE.Float32BufferAttribute(new Float32Array(positions.count * 3), 3)
   geometry.setAttribute('color', colors)
   const samples = pipes.flatMap(pipe => pipe.points.map(point => ({ point, pipe })))
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true })
   const mesh = new THREE.Mesh(geometry, material); mesh.userData.noPick = true; mesh.name = 'HGL pressure head'; root.add(mesh)
-  return pressureOf => {
-    for (let i = 0; i < positions.count; i++) {
-      const x = positions.getX(i), z = positions.getZ(i)
-      let weights = 0, pressure = 0
-      for (const sample of samples) {
-        const w = 1 / (0.3 + (sample.point.x - x) ** 2 + (sample.point.z - z) ** 2)
-        pressure += pressureOf(sample.pipe) * w; weights += w
+  const initial = pipes.length ? pipes.reduce((sum, pipe) => sum + pipe.pressure, 0) / pipes.length : 0.3, initialColor = setHglColor(initial)
+  for (let i = 0; i < positions.count; i++) { positions.setY(i, 0.5 + initial * 1e6 / (1000 * 9.81) * 0.16); colors.setXYZ(i, initialColor.r, initialColor.g, initialColor.b) }
+  let frame = 0, generation = 0
+  const update = pressureOf => {
+    cancelAnimationFrame(frame); const run = ++generation; let row = 0
+    const updateRow = () => {
+      if (run !== generation) return
+      const stop = Math.min(segmentsZ + 1, row + 1)
+      for (; row < stop; row++) for (let column = 0; column <= segmentsX; column++) {
+        const i = row * (segmentsX + 1) + column, x = positions.getX(i), z = positions.getZ(i)
+        let weights = 0, pressure = 0
+        for (const sample of samples) { const w = 1 / (0.3 + (sample.point.x - x) ** 2 + (sample.point.z - z) ** 2); pressure += pressureOf(sample.pipe) * w; weights += w }
+        const value = clamp(pressure / weights), color = setHglColor(value)
+        // p/(rho*g) 转水头米，再按沙盘竖向比例 0.16 展示。
+        positions.setY(i, 0.5 + value * 1e6 / (1000 * 9.81) * 0.16); colors.setXYZ(i, color.r, color.g, color.b)
       }
-      const p = clamp(pressure / weights), c = pressureColor(p)
-      // p/(rho*g) 转水头米，再按沙盘竖向比例 0.16 展示。
-      positions.setY(i, 0.5 + p * 1e6 / (1000 * 9.81) * 0.16)
-      colors.setXYZ(i, c.r, c.g, c.b)
+      positions.needsUpdate = true; colors.needsUpdate = true
+      if (row <= segmentsZ) frame = requestAnimationFrame(updateRow)
+      else { geometry.computeBoundingSphere(); frame = 0 }
     }
-    positions.needsUpdate = true; colors.needsUpdate = true; geometry.computeBoundingSphere()
+    updateRow()
   }
+  update.cancel = () => { generation++; cancelAnimationFrame(frame); frame = 0 }
+  return update
 }
 
 export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'normal', inletPressure = 0.42, onPickPipe } = {}) {
   const world = new THREE.Group(); world.name = 'DMA Hydraulic World'; engine.root.add(world)
-  const effects = [], labels = [], flows = []
+  const effects = [], labels = [], flows = [], tasks = []; let loader, updateHgl, spray, beacon, alarmLabel
   let disposed = false, state = { burst, mode, inletPressure }, incident, affected = new Set()
   const dispose = () => {
     if (disposed) return
-    disposed = true; engine.setTick(null)
+    disposed = true; loader?.cancel(); updateHgl?.cancel?.(); engine.setTick(null)
     labels.forEach(label => engine.labels.remove(label))
     effects.forEach(fx => { (fx.mesh || fx.points || fx.group)?.removeFromParent(); fx.dispose() })
     releaseTree(world); world.removeFromParent()
@@ -143,29 +159,32 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
     trench.position.y = -0.5; trench.userData.noPick = true; world.add(trench)
     const grid = new THREE.GridHelper(48, 16, P.steelBlue, P.graphite); grid.position.y = -1.02; world.add(grid)
     const locations = [data[0].points[0], data[Math.min(1, data.length - 1)].points[0], data[data.length - 1].points.at(-1)]
-    buildStations(world, locations)
+    locations.forEach((point, index) => tasks.push({ name: ['减压阀井', '流量计井', '声学监测井'][index], build: () => { const stage = new THREE.Group(); buildStations(stage, [point], index); world.add(stage); return stage } }))
     locations.forEach((point, i) => labels.push(engine.labels.add({ id: 'dma-station-' + i, anchor: point.clone().setY(1), priority: 8,
       html: '<b>' + ['PRV 减压阀井', '电磁流量计井', '声学漏损监测'][i] + '</b>', cls: 'dma3d-station' })))
-    const updateHgl = makeHgl(world, data)
-    data.forEach(pipe => {
+    tasks.push({ name: '水力水头曲面', build: () => { updateHgl = makeHgl(world, data); return null } })
+    data.forEach(pipe => tasks.push({ name: '分区管道 ' + pipe.name, build: () => {
       const fx = WaterEffects.createFlowPipe(pipe.points.map(p => p.toArray()), { radius: pipe.tier === 1 ? 0.3 : pipe.tier === 2 ? 0.2 : 0.12, color: pressureColor(pipe.pressure), arrowColor: P.lineWaterArrow, speed: 1 })
       fx.mesh.userData.__pickMeta = pipe
       world.add(fx.mesh); effects.push(fx)
       const label = labels.length < 13 ? engine.labels.add({ id: 'dma-pipe-' + key(pipe.id), anchor: new THREE.LineCurve3(pipe.points[0], pipe.points.at(-1)).getPoint(0.5).setY(0.2), priority: 3,
         html: '<b>' + escape(pipe.name) + '</b>', cls: 'dma3d-pipe-label', onClick: () => { if (pipe.pickable) onPickPipe?.(pipe.id) } }) : null
       if (label) labels.push(label)
-      flows.push({ fx, pipe, label })
-    })
-    const spray = WaterEffects.createSprayJet({ count: engine.lowGpu ? 100 : 300, origin: [0, 0.25, 0], dir: [0.12, 1, 0.08], spread: 0.9, speed: 10, color: P.effluentHi })
-    const beacon = WaterEffects.createBeaconRing({ radius: 1.4, height: 14, color: P.fault })
+      flows.push({ fx, pipe, label }); return fx.mesh
+    } }))
+    tasks.push({ name: '爆管喷流与预警雷达', build: () => {
+    spray = WaterEffects.createSprayJet({ count: engine.lowGpu ? 100 : 300, origin: [0, 0.25, 0], dir: [0.12, 1, 0.08], spread: 0.9, speed: 10, color: P.effluentHi })
+    beacon = WaterEffects.createBeaconRing({ radius: 1.4, height: 14, color: P.fault })
     beacon.group.children.forEach(o => { if (o.material) o.material.forceSinglePass = true })
     world.add(spray.points, beacon.group); effects.push(spray, beacon)
-    const alarmLabel = engine.labels.add({ id: 'dma-incident', anchor: new THREE.Vector3(), priority: 12, html: '爆管推演', cls: 'dma3d-alarm-label' }); labels.push(alarmLabel)
+    alarmLabel = engine.labels.add({ id: 'dma-incident', anchor: new THREE.Vector3(), priority: 12, html: '爆管推演', cls: 'dma3d-alarm-label' }); labels.push(alarmLabel); return null
+    } })
     const pressureOf = pipe => {
       const loss = state.mode === 'burst' ? (affected.has(key(pipe.id)) ? 0.13 : 0.04) : state.mode === 'isolate' && affected.has(key(pipe.id)) ? 0.25 : 0
       return clamp(pipe.pressure + number(state.inletPressure, 0.42) - 0.42 - loss)
     }
     const applyScenario = () => {
+      if (!spray || !beacon || !alarmLabel || !updateHgl) return
       incident = data.find(p => key(p.id) === key(state.burst?.pipe?.id)) || data.find(p => p.tier === 2) || data[0]
       affected = new Set((state.burst?.affectedPipeIds || []).map(key))
       // 空数据演示隔离支管及下游入户；有分析数据则严格采用分析返回的影响集。
@@ -186,7 +205,7 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       })
       updateHgl(pressureOf); engine.markActive()
     }
-    applyScenario()
+    loader = engine.mountProgressive(tasks, { root: world, onePerFrame: true, onDone: applyScenario })
     engine.options.onSelect = meta => { if (meta?.pickable) onPickPipe?.(meta.id) }
     engine.flyTo(new THREE.Vector3(44, 35, 44), new THREE.Vector3(0, 1, 0), 0)
     engine.controls.maxDistance = 140; engine.controls.minDistance = 16
@@ -199,8 +218,8 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
         fx.mesh.material.emissiveIntensity = closed ? 0.25 + flash * 0.8 : 0.48
         if (closed) fx.mesh.material.color.setHex(P.red)
       })
-      if (spray.points.visible) spray.update(dt, clamp(state.inletPressure / 0.42, 0.4, 1.3))
-      if (beacon.group.visible) beacon.update(t, true)
+      if (spray?.points.visible) spray.update(dt, clamp(state.inletPressure / 0.42, 0.4, 1.3))
+      if (beacon?.group.visible) beacon.update(t, true)
     })
     return { total: topologyData.total, rendered: data.length, isDemo: topologyData.isDemo,
       setScenario(next) { if (!disposed) { state = { ...state, ...next }; applyScenario() } },

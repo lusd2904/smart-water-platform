@@ -58,7 +58,36 @@ async function checkSource() {
       }
     }
   }
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9()
+}
+
+async function checkT26Fix9() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [engine, loader, canvas, rural, safety, city, outfall, underpass, reservoir, levee, dma, quality] = await Promise.all([
+    'src/components/twin3d/TwinEngine.js', 'src/components/twin3d/asyncLoader.js', 'src/components/twin3d/TwinCanvas.jsx',
+    'src/pages/rural/Rural.jsx', 'src/pages/hydro/safety3d/DamSafety3D.jsx', 'src/pages/cockpit/city3d/CitySandtable3D.jsx',
+    'src/pages/drainage/flood3d/OutfallRiver3D.jsx', 'src/pages/drainage/flood3d/UnderpassFlood3D.jsx',
+    'src/pages/hydro/dam3d/ReservoirDamWorld.js', 'src/pages/hydro/levee3d/Levee3D.jsx',
+    'src/pages/supply/dma3d/DmaPipeWorld.js', 'src/pages/supply/quality3d/QualityChain3D.jsx',
+  ].map(read))
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-9 不变量失败：' + label) }
+  requireMatch(engine, /this\.sun\.shadow\.mapSize\.set\(1024, 1024\)/, '阴影尺寸上限')
+  requireMatch(engine, /renderer\.shadowMap\.autoUpdate = false/, '静态阴影按需更新')
+  requireMatch(engine, /Math\.min\(this\._devicePixelRatio, 1\.25\)/, '均衡像素比上限')
+  requireMatch(engine, /Math\.min\(this\._devicePixelRatio, 1\.75\)/, '高清像素比上限')
+  requireMatch(engine, /_pauseReasons = new Set\(\)/, '暂停原因集合')
+  requireMatch(engine, /_frame == null && !document\.hidden && !this\._paused/, '暂停时不重复排帧')
+  requireMatch(engine, /intersectionRect\.width > 0 && entry\.intersectionRect\.height > 0/, '视口交集面积检测')
+  requireMatch(engine, /compileAsync\(samples, this\.camera, this\.scene\)/, '渐进着色器预热')
+  requireMatch(loader, /deferFirst\) await frame\(\)/, '先提交首帧再装配')
+  requireMatch(loader, /Math\.min\(12, Math\.max\(1, options\.batchMs \?\? 10\)\)/, '装配时间片上限')
+  requireMatch(canvas, /pause\('intro'\).*resume\('intro'\)/, 'FEAT-1 独立暂停来源')
+  requireMatch(rural, /if \(stageMode === '3d'\) return <div className="rr-3d-stage"/, '农污站独立三维舞台')
+  requireMatch(safety, /const modelParts = damParts\(gate, pressureObjects\)/, '大坝构件延后到分段任务')
+  for (const [name, source] of [['城市沙盘', city], ['排口', outfall], ['立交', underpass], ['水库', reservoir], ['堤防', levee], ['DMA', dma], ['水质链', quality]]) {
+    requireMatch(source, /mountProgressive\(/, name + '渐进挂载')
+  }
+  return 'T26-FIX-9：公共资源、暂停来源、渐进挂载与农污舞台检查通过'
 }
 
 async function checkDist() {

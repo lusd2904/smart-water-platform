@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import { TwinEngine, WaterEffects } from '../../../components/twin3d'
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { P, C, rgba } from '../../wwtp/twin3d/core/palette.js'
 
 const modules = import.meta.glob('./models/*.js')
@@ -127,12 +126,10 @@ export class ReservoirDamWorld {
       return model
     } }))
     tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: () => { this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installWeather(); return null } })
-    this.loader = createProgressiveLoader(this.root, tasks, { batchMs: 1, onProgress: progress => {
+    this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => {
       if (this.disposed) return
       this.props.onLoadProgress?.(progress)
-      this.engine.setRoofCut(this.engine.roofCut); this.engine.setShellOpacity(this.engine.shellAlpha)
-      this.engine.setClipY(this.engine._clipValues?.y ?? null)
-      this.engine.markActive?.(); this.engine.refreshShadow?.()
+      this.engine.markActive?.()
     }, onError: error => this.props.onLoadError?.(error) })
     this.syncState()
     this.installTick()
@@ -140,14 +137,13 @@ export class ReservoirDamWorld {
     this.engine.goView('all', true)
     this.engine.refreshShadow?.()
     this.engine.markActive?.()
-    this.startFrame = requestAnimationFrame(() => this.loader.start())
     return { models: loaded }
   }
 
   installWeather() {
     if (!this.detailsReady || this.weather || !WaterEffects.createWeatherAtmosphere) return
     try {
-      this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 180 : 560 }) || null
+      this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 100 : 360 }) || null
       if (this.weather?.group && !this.weather.group.parent) this.engine.scene.add(this.weather.group)
     } catch { this.weather = null }
   }

@@ -23,7 +23,7 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
   useEffect(() => { engine?.setViews(views || {}) }, [engine, views])
   useEffect(() => {
     if (!engine) return undefined
-    return subscribeIntro(active => { if (active) engine.pause(); else engine.resume() })
+    return subscribeIntro(active => { if (active) engine.pause('intro'); else engine.resume('intro') })
   }, [engine])
   useEffect(() => { if (qualityProp) setQuality(qualityProp) }, [qualityProp])
   useEffect(() => { engine?.setQuality(quality) }, [engine, quality])

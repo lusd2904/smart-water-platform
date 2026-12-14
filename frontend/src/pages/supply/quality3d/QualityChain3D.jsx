@@ -69,7 +69,7 @@ class CorridorBuilder extends PartBuilder {
 }
 
 function buildCorridor(engine, points, metric, limits, pickPoint) {
-  const root = new THREE.Group(), effects = [], materials = new Set(), markers = [], labels = []
+  const root = new THREE.Group(), effects = [], materials = new Set(), markers = [], labels = [], tasks = []; let selectedValue = null
   const groups = STAGES.map(stage => points.filter(point => stageOf(point) === stage.key))
   const rows = Math.max(1, ...groups.map(group => Math.ceil(group.length / 6)))
   const depth = Math.max(13, 9 + rows * 1.3)
@@ -91,7 +91,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
     return average
   })
 
-  STAGES.forEach((stage, i) => {
+  STAGES.forEach((stage, i) => tasks.push({ name: '全流程工段 ' + stage.name, build: () => {
     const group = new THREE.Group(), builder = new CorridorBuilder()
     group.position.x = stage.x; root.add(group)
     const first = groups[i][0]
@@ -136,7 +136,9 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
     surface.mesh.userData.noPick = true
     const mean = means[i][metric], text = mean == null ? '暂无实测采样' : METRICS[metric].name + ' 均值 ' + display(mean) + ' ' + METRICS[metric].unit
     labels.push({ id: 'stage-' + stage.key, anchor: new THREE.Vector3(stage.x, 4.1, -1), priority: 5, cls: 'q3d-stage-label', html: '<b>' + stage.name + '</b><small>' + text + '</small><small>' + groups[i].length + ' 个实测点</small>', onClick: first ? () => pickPoint(first) : undefined })
-    groups[i].forEach((point, index) => {
+    showSelection(selectedValue); return group
+  } }))
+  STAGES.forEach((stage, i) => groups[i].forEach((point, index) => tasks.push({ name: '实测采样点 ' + (index + 1), build: () => {
       const x = stage.x - 3.1 + (index % 6) * 1.2, z = 4.3 + Math.floor(index / 6) * 1.3
       const sample = new THREE.Group(); sample.position.set(x, 0, z); sample.userData.__pickMeta = point; root.add(sample)
       for (const [j, key] of Object.keys(METRICS).entries()) {
@@ -151,32 +153,35 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
       const state = alertOf(point, limits)
       if (state) { const beacon = addEffect(WaterEffects.createBeaconRing({ radius: 0.48, height: 4, color: state === 'bad' ? P.fault : P.orange }), sample, 'beacon'); beacon.group.traverse(node => { node.userData.noPick = true }) }
       markers.push({ point, ring, anchor: new THREE.Vector3(x, 3.6, z) })
-    })
-  })
+
+    showSelection(selectedValue); return sample
+  } })))
   for (let i = 0; i < STAGES.length - 1; i++) {
     const start = STAGES[i].x, end = STAGES[i + 1].x, from = waterColor(means[i], metric, limits), to = waterColor(means[i + 1], metric, limits)
     for (let section = 0; section < 3; section++) {
       const left = start + (end - start) * section / 3, right = start + (end - start) * (section + 1) / 3
       const color = new THREE.Color(from).lerp(new THREE.Color(to), (section + 0.5) / 3).getHex()
-      addEffect(WaterEffects.createFlowPipe([[left, 0.85, 2.75], [right, 0.85, 2.75]], { radius: 0.16, color, speed: 0.7 }))
+      tasks.push({ name: '工段水流与余氯光带', build: () => { const effect = addEffect(WaterEffects.createFlowPipe([[left, 0.85, 2.75], [right, 0.85, 2.75]], { radius: 0.16, color, speed: 0.7 })); return effect.mesh } })
     }
   }
-  addEffect(WaterEffects.createFlowRibbon(STAGES.map(stage => [stage.x, 0.15, -3]), { width: 0.5, color: P.lineWater, arrowColor: P.effluentHi, speed: 0.55 }))
+  tasks.push({ name: '全流程导流带', build: () => { const effect = addEffect(WaterEffects.createFlowRibbon(STAGES.map(stage => [stage.x, 0.15, -3]), { width: 0.5, color: P.lineWater, arrowColor: P.effluentHi, speed: 0.55 })); return effect.mesh } })
   // 只连接存在实测余氯的工段均值；缺失工段不伪造水质或衰减读数。
   const chlorine = STAGES.map((stage, i) => means[i].cl == null ? null : [stage.x, 1.3 + THREE.MathUtils.clamp(means[i].cl * 5, 0, 6), -2.7]).filter(Boolean)
-  if (chlorine.length > 1) addEffect(WaterEffects.createFlowPipe(chlorine, { radius: 0.065, color: P.run, arrowColor: P.effluentHi, speed: 0.35 }))
+  if (chlorine.length > 1) tasks.push({ name: '实测余氯趋势', build: () => { const effect = addEffect(WaterEffects.createFlowPipe(chlorine, { radius: 0.065, color: P.run, arrowColor: P.effluentHi, speed: 0.35 })); return effect.mesh } })
   engine.root.add(root); engine.refreshShadow()
   engine.controls.minDistance = 7; engine.controls.maxDistance = 130
   engine.options.onSelect = point => { if (point) pickPoint(point) }
   engine.setTick((t, dt) => effects.forEach(({ effect, type }) => { if (type === 'beacon' || type === 'surface') effect.update(t); else effect.update(dt) }))
   const showSelection = selectedId => {
+    selectedValue = selectedId
     const selected = markers.find(item => String(item.point.id) === String(selectedId))
     for (const item of markers) item.ring.visible = item === selected
     const selectedLabel = selected ? [{ id: 'selected-point', anchor: selected.anchor, priority: 11, cls: 'q3d-point-label', html: '<b>' + escape(selected.point.name) + '</b><small>' + METRICS[metric].name + ' ' + display(selected.point[metric]) + ' ' + METRICS[metric].unit + '</small>' }] : []
     engine.setLabels([...labels, ...selectedLabel])
   }
+  const loader = engine.mountProgressive(tasks, { root, onePerFrame: true, onDone: () => { showSelection(selectedValue); engine.refreshShadow() } })
   return { showSelection, dispose() {
-    engine.setTick(null); engine.setLabels([]); engine.options.onSelect = null
+    loader.cancel(); engine.setTick(null); engine.setLabels([]); engine.options.onSelect = null
     for (const { effect } of effects) { (effect.mesh || effect.group).removeFromParent(); effect.dispose() }
     const geometries = new Set()
     root.traverse(object => { if (object.geometry) geometries.add(object.geometry) })

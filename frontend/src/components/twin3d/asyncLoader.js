@@ -21,6 +21,8 @@ export function createProgressiveLoader(rootGroup, tasks = [], options = {}) {
     if (running || cancelled || finished) return
     running = true
     if (!ordered.length) { finished = true; report(null); running = false; options.onDone?.(); return }
+    // Always leave the mounting commit before doing detail work.
+    if (options.deferFirst) await frame()
     let sliceStart = globalThis.performance?.now?.() ?? Date.now()
     while (!cancelled && completed < ordered.length) {
       const task = ordered[completed]
@@ -36,7 +38,7 @@ export function createProgressiveLoader(rootGroup, tasks = [], options = {}) {
       completed += 1
       report(completed < ordered.length ? ordered[completed].name : task.name)
       const now = globalThis.performance?.now?.() ?? Date.now()
-      if (now - sliceStart >= Math.max(1, options.batchMs ?? 10) && completed < ordered.length) {
+      if ((options.onePerFrame === true || now - sliceStart >= Math.min(12, Math.max(1, options.batchMs ?? 10))) && completed < ordered.length) {
         await frame()
         sliceStart = globalThis.performance?.now?.() ?? Date.now()
       }
