@@ -1,7 +1,7 @@
 import P5BPanel from './P5BPanel'
 // 排口溯源（T23 A 范式 + T24 Map3D + T25 第 2b 批 O01-O06、X39）：
 // 排查整治销号漏斗(O01) + 旱天排水(O02) + 排口视频与水量(O03) + GB3838含DO断面达标(O04) + 黑臭四指标(O05) + 断面逐级溯源(O06)
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
@@ -11,8 +11,11 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { addPlainLine, lineFeature, useNetLines } from './geo3d'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import './drainage.css'
 import './drainage-hud.css'
+
+const OutfallRiver3D = lazy(() => import('./flood3d/OutfallRiver3D'))
 
 const SIZE = 8
 const CLS_C = { 1: '#2ee6a6', 2: '#2ee6a6', 3: '#3ff2ff', 4: '#ffc53d', 5: '#ff8a3d', 6: '#ff4d4f' }
@@ -46,6 +49,8 @@ export default function Outfall() {
   const [secTr, setSecTr] = useState(null) // 断面逐级溯源 (O06)
   const [sus, setSus] = useState(null)
   const [videoModal, setVideoModal] = useState(null)
+  const [stageMode, setStageMode] = useState('map')
+  const landmarkRef = useRef(null)
 
   const allRef = useRef([]), riversRef = useRef([]), trRef = useRef(null), trIdRef = useRef(null), lowRef = useRef(false)
   allRef.current = all.data?.list || []
@@ -91,6 +96,20 @@ export default function Outfall() {
     ]
     return () => { stopFlow(); offs.forEach(o => o()) }
   }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'outfall-risk-landmarks', { items: [], lowEnd: m.lowEnd })
+    return () => { landmarkRef.current?.remove(); landmarkRef.current = null; city.remove() }
+  }, [ready, map, ml, m.lowEnd])
+
+  useEffect(() => {
+    const dry = (all.data?.list || []).filter(o => o.lng && o.lat && o.dryFlow)
+    const odor = (ext.data?.blackOdor?.items || []).filter(o => o.lng && o.lat && o.grade !== 'none')
+    landmarkRef.current?.update([...dry.map(o => ({ lng: o.lng, lat: o.lat, kind: 'beacon', state: 'alert', label: o.code })),
+      ...odor.map(o => ({ lng: o.lng, lat: o.lat, kind: 'beacon', state: 'alert', label: o.waterName }))])
+  }, [all.data, ext.data])
 
   useEffect(() => { if (ready && map && geo) setData(map, 'net', linesToFC(geo.lines)) }, [ready, map, geo])
 
@@ -345,10 +364,11 @@ export default function Outfall() {
 
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
-    <HudStage bg={<Map3D m={m} />}>
+    <HudStage bg={stageMode === 'map' ? <Map3D m={m} /> : <div style={{ position: 'absolute', inset: 0 }}><Suspense fallback={<div className="hud-empty">排口河道 3D 断面加载中…</div>}><OutfallRiver3D outfall={sel || all.data?.list?.[0]} section={sec || ext.data?.sections?.list?.[0]} blackOdor={ext.data?.blackOdor?.items?.[0]} detail={detail.data} onClose={() => setStageMode('map')} /></Suspense></div>}>
     <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
+        <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 排口溯源图' }, { k: '3d', t: '🌊 排口河道 3D 断面' }]} value={stageMode} onChange={setStageMode} /></div></div>
         <HudKpis>
           <HudKpi k="排口总数" icon="drop" v={s?.total} n={0} unit="个" sub={`雨水 ${k('rain')} · 溢流 ${k('cso')} · 厂区 ${k('plant')}`} />
           <HudKpi k="整治销号率(O01)" icon="checkSq" v={ed?.funnel?.closeRate} n={1} unit="%" color="var(--hud-ok)" sub={`已销号 ${ed?.funnel?.closed ?? '--'} / 已整治 ${ed?.funnel?.rectified ?? '--'}`} />

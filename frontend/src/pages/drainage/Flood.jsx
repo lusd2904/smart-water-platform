@@ -1,7 +1,7 @@
 import P5BPanel from './P5BPanel'
 // 防汛排涝（T23 C 范式 + T24 Map3D + T25 第 2b 批 F01-F07、X36、X41）：
 // 标准降雨等级(GB/T 28592) + 易涝点分级与视频 + 窨井液位关联 + 预计算内涝网格推演 + 雷达短临格点 + 雨前预排空 + 布防签到 + 积水事件闭环 + 台风路径
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
@@ -11,10 +11,13 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, addExtrusionLayer, addPolygonLayer, addHeatLayer, bindInteraction, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { addPlainLine, lineFeature } from './geo3d'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { WaterlogManholePanel, FloodDeployPanel, FloodEventsPanel } from './flood/FloodPanels'
 import { JointPanel } from './flood/JointPanel'
 import './drainage.css'
 import './drainage-hud.css'
+
+const UnderpassFlood3D = lazy(() => import('./flood3d/UnderpassFlood3D'))
 
 const RES_COLOR = '#7dd3fc'
 const SCEN = [[30, 2], [50, 2], [80, 3], [120, 3]]
@@ -58,11 +61,13 @@ export default function Flood() {
   const [rtBotTab, setRtBotTab] = useState('warn') // warn | events
   const [videoModal, setVideoModal] = useState(null)
   const [draftBusy, setDraftBusy] = useState(false)
+  const [stageMode, setStageMode] = useState('map')
   const [toast, say] = useToast()
 
   const m = useMap3D({ zoom: 10.5 })
   const { map, ml, ready } = m
   const ptsRef = useRef([]), depthRef = useRef({})
+  const landmarkRef = useRef(null)
 
   const o = ov.data, r = rp.data
   const wlPts = wl.data?.points || []
@@ -100,6 +105,19 @@ export default function Flood() {
     return dm
   }, [o, r, idx, mode, pred])
   depthRef.current = depthOf
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'flood-risk-landmarks', { items: [], lowEnd: m.lowEnd })
+    return () => { landmarkRef.current?.remove(); landmarkRef.current = null; city.remove() }
+  }, [ready, map, ml, m.lowEnd])
+
+  useEffect(() => {
+    landmarkRef.current?.update(mergedPts.filter(p => p.lng && p.lat && (depthOf[p.id] || 0) > 15).map(p => ({
+      lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', label: p.name,
+    })))
+  }, [mergedPts, depthOf])
 
   // Map3D 图层初始化（只建一次）
   useEffect(() => {
@@ -325,8 +343,11 @@ export default function Flood() {
 
       <HudPanel title='城市内涝积水与联排态势一张图' icon='map' noPad flex={1}
         ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{modeTxt} · 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%<P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" compact /></span>}>
-        <div className='drh-mapwrap'>
-          <Map3D m={m} right={12} bottom={-40}>
+        <div className='drh-mapwrap' style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className='drh-bar' style={{ flex: 'none', padding: '6px 10px' }}>
+            <HudSeg items={[{ k: 'map', t: '🗺️ 防汛态势图' }, { k: '3d', t: '🌊 下凹立交 3D 实景' }]} value={stageMode} onChange={setStageMode} />
+          </div>
+          {stageMode === 'map' ? <Map3D m={m} right={12} bottom={-40}>
             <div className='drh-ovl tl drh-float'>
               <div className='row'><span className='t-muted'>视图</span>
                 <HudSeg items={[{ k: 'now', t: '实时' }, { k: 'replay', t: '回放' }, { k: 'predict', t: '网格推演' }]} value={mode} onChange={v => { setMode(v); setPlay(false) }} /></div>
@@ -343,7 +364,12 @@ export default function Flood() {
               <span className='num t-cyan' style={{ minWidth: 86 }}>{curTs && tsLabel(curTs)}</span>
               <span className='t-muted' style={{ whiteSpace: 'nowrap' }}>雨强 <b className='num t-cyan'>{fmt(r.rain[idx], 1)}</b> mm/h</span>
             </div></div>}
-          </Map3D>
+          </Map3D> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+            <button className='hud-btn sm' style={{ position: 'absolute', zIndex: 2, right: 12, top: 12 }} onClick={() => setStageMode('map')}>返回防汛态势图</button>
+            <Suspense fallback={<div className='hud-empty'>下凹立交 3D 实景加载中…</div>}>
+              <UnderpassFlood3D point={selPt || mergedPts[0]} depthCm={depthOf[(selPt || mergedPts[0])?.id] || 0} rainMmH={r?.rain?.[idx] ?? 0} manhole={(selPt || mergedPts[0])?.manhole} onClose={() => setStageMode('map')} />
+            </Suspense>
+          </div>}
         </div>
       </HudPanel>
 

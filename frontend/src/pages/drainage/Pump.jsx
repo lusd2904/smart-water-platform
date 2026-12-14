@@ -1,7 +1,7 @@
 import P5BPanel from './P5BPanel'
 // 泵站调蓄（T23 A 范式 + T24 Map3D + T25 第 2b 批 B01-B06、X40）：
 // 单站组态 + 调蓄池库容曲线与冲洗放空 + 截流溢流记录 + 扬程单耗 + 雨前预降联动 + 峰谷启停建议 + 环境安防
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
@@ -11,9 +11,12 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useNetLines } from './geo3d'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import ScadaDiagram from './pump/ScadaDiagram'
 import './drainage.css'
 import './drainage-hud.css'
+
+const PumpStation3D = lazy(() => import('./pump3d/PumpStation3D'))
 
 const SIZE = 12
 const DEV_TAG = { running: ['green', '运行'], stopped: ['gray', '备用'], standby: ['gray', '待机'], fault: ['red', '故障'], maintain: ['yellow', '检修'], offline: ['gray', '离线'] }
@@ -27,6 +30,7 @@ export default function Pump() {
   const [toast, say] = useToast()
   const [videoModal, setVideoModal] = useState(null)
   const [draftBusy, setDraftBusy] = useState(false)
+  const [stageMode, setStageMode] = useState('map')
 
   const stats = useApi(() => dapi.pumpStats(), [])
   const ext = useApi(() => dapi.pumpOverviewExt(), [])
@@ -53,11 +57,12 @@ export default function Pump() {
   const { map, ml, ready } = m
   const allRef = useRef([]); allRef.current = all.data?.list || []
   const lowRef = useRef(false); lowRef.current = m.lowEnd
+  const landmarkRef = useRef(null)
 
   useEffect(() => {
     if (!ready || !map || !ml) return
     const line = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true, opacity: 0.45 })
-    addExtrusionLayer(map, 'pumps-3d', { data: EMPTY_FC, heightProp: 'h', scale: 12, color: ['get', 'c'], opacity: 0.85 })
+    addExtrusionLayer(map, 'pumps-3d', { data: EMPTY_FC, heightProp: 'h', scale: 12, color: ['get', 'c'], opacity: 0.4 })
     addPointLayer(map, 'pumps', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: ['get', 'sc'], strokeWidth: 1.2, opacity: 1 })
     addPointLayer(map, 'cso-wells', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#ffffff', strokeWidth: 1.2, opacity: 0.95 })
     addPointLayer(map, 'sel-ring', { data: EMPTY_FC, color: '#ffffff', radius: 16, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0 })
@@ -74,6 +79,19 @@ export default function Pump() {
     ]
     return () => { stopFlow(); offs.forEach(x => x()) }
   }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'pump-landmarks', { items: [], lowEnd: m.lowEnd })
+    return () => { landmarkRef.current?.remove(); landmarkRef.current = null; city.remove() }
+  }, [ready, map, ml, m.lowEnd])
+
+  useEffect(() => {
+    landmarkRef.current?.update((all.data?.list || []).filter(p => p.lng && p.lat).map(p => ({
+      lng: p.lng, lat: p.lat, kind: 'pump', state: p.status, label: p.name,
+    })))
+  }, [all.data])
 
   useEffect(() => {
     if (!ready || !map || !geo) return
@@ -242,7 +260,7 @@ export default function Pump() {
   </>
 
   const right = <>
-    <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <span className="num">{sel.code}</span>} style={{ flex: 'none' }}>
+    <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 6 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} style={{ flex: 'none' }}>
       <ScadaDiagram sel={sel} scada={sc} onOpenVideo={setVideoModal} draftBusy={draftBusy}
         onCreateDraft={(st, fb) => createDraft(st, st.kind === 'storage' ? '雨前放空预排至 0.9m（保留低位蓄容空间）' : `前池液位按 ${Math.max(1.2, (fb.alertM || 3.5) - 1.5).toFixed(1)}m 经济恒液位调度`)} />
       <HudDeepLink to="/biz/equip/ledger" params={{ id: sel?.id }}>设备台账与检修 · 去业务系统办理</HudDeepLink>
@@ -281,10 +299,11 @@ export default function Pump() {
   return <>
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
-    <HudStage bg={<Map3D m={m} />}>
+    <HudStage bg={stageMode === 'map' ? <Map3D m={m} /> : null}>
     <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
+        <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} /></div></div>
         <HudKpis>
           <HudKpi k="泵站 / 调蓄(3D)" icon="pump" v={s ? total : null} n={0} unit="座" sub={`运行 ${n('running')} · 故障 ${n('fault')} · 无人 ${s?.unmanned ?? 0}`} glow={n('fault') ? 'danger' : undefined} />
           <HudKpi k="调蓄可用容积" icon="db" v={ed?.storages ? ed.storages.availVolM3 / 10000 : null} n={2} unit="万m³" color="var(--hud-primary)" sub={`可用率 ${fmt(ed?.storages?.availRatePct, 1)}%（${ed?.storages?.count ?? 0}座）`} />
@@ -307,5 +326,11 @@ export default function Pump() {
         <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />故障/溢流中</span>
       </div></div>
     </HudStage>
+    {stageMode === '3d' && <div style={{ position: 'fixed', inset: 0, zIndex: 20, background: '#061326' }}>
+      <button className="hud-btn sm" style={{ position: 'absolute', zIndex: 2, right: 24, top: 24 }} onClick={() => setStageMode('map')}>返回泵站调蓄图</button>
+      <Suspense fallback={<div className="hud-empty">站内 3D 孪生加载中…</div>}>
+        <PumpStation3D station={sel} scada={sc} devices={devs.data?.list} levelPts={levelPts} gasPts={gasPts} onClose={() => setStageMode('map')} />
+      </Suspense>
+    </div>}
   </>
 }
