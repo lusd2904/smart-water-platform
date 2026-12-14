@@ -91,6 +91,9 @@ services:
       SW_SEED_DEMO: "true"
       # T23 演示数据续写：仅对本地 Docker MySQL 生效（DSN 不是本地库时后端自动跳过），云上部署可设 SW_DEMO_FEED=false
       SW_DEMO_FEED: ${SW_DEMO_FEED:-true}
+      SW_DEMO_FEED_KEEP_DAYS: ${SW_DEMO_FEED_KEEP_DAYS:-45}
+      SW_ENV: ${SW_ENV:-}
+      SW_CORS_ORIGINS: ${SW_CORS_ORIGINS:-*}
       SW_LLM_BASE_URL: ${SW_LLM_BASE_URL:-}
       SW_LLM_API_KEY: ${SW_LLM_API_KEY:-}
       SW_LLM_MODEL: ${SW_LLM_MODEL:-}

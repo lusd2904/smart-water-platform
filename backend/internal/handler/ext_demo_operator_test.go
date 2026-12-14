@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"gorm.io/driver/sqlite"
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"swplatform/internal/model"
 )

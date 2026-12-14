@@ -101,7 +101,7 @@ QUERY = {
     # T24：检查井视窗接口按设计必须带 bbox（前端总会带）；netgeo 缺省有默认 bbox，这里也显式带上
     '/api/drainage/manholes/view': dict(SZ_BBOX, limit='500'),
     '/api/netgeo/lines': dict(SZ_BBOX),
-    '/api/netgeo/pick': {'lng': '120.62', 'lat': '31.30', 'tol': '0.01'},
+    '/api/netgeo/pick': {'lng': '120.62', 'lat': '31.30', 'tol': '1000'},
 }
 # 按设计应被拦截（403）的接口：返回 403 计为通过，返回其他状态计为 BAD
 EXPECT_DENY = {

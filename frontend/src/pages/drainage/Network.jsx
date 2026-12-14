@@ -234,7 +234,7 @@ export default function Network() {
     pickCtl.current?.abort(); const c = new AbortController(); pickCtl.current = c
     try {
       const kinds = ['HL', ...Object.keys(showRef.current).filter(kind => showRef.current[kind])]
-      const res = await dapi.pick({ lng: ll.lng, lat: ll.lat, tol: box, minDiameter: minDiaOf(z), kinds: kinds.join(',') }, c.signal)
+      const res = await dapi.pick({ lng: ll.lng, lat: ll.lat, tol: Math.max(10, Math.round(box * 111320)), minDiameter: minDiaOf(z), kinds: kinds.join(',') }, c.signal)
       if (pickCtl.current !== c) return
       if (res?.segment?.id) pick(res.segment.id, [ll.lng, ll.lat])
     } catch (e) {

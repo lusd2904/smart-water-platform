@@ -47,6 +47,26 @@ func (h *H) pubRegisterOpen(p *gin.RouterGroup) {
 	p.GET("/complaints/query", query, h.pubOpenComplainQuery)
 	p.GET("/science", h.pubOpenScienceList)
 	p.GET("/science/:id", h.pubOpenScienceDetail)
+	if h != nil && h.DB != nil {
+		stop := make(chan struct{})
+		var stopOnce sync.Once
+		RegisterShutdown(func() {
+			stopOnce.Do(func() { close(stop) })
+			flushPubScienceViews(h.DB)
+		})
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-t.C:
+					flushPubScienceViews(h.DB)
+				case <-stop:
+					return
+				}
+			}
+		}()
+	}
 }
 
 // ---------- 限流 / 请求体 / 缓存 ----------

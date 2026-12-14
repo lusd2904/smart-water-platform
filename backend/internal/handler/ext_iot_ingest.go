@@ -218,6 +218,10 @@ func iotRun(h *H) {
 	} else {
 		log.Printf("[iot] MQTT 已连接 %s", iotBrokerLabel(rawURL))
 	}
+	RegisterShutdown(func() {
+		client.Disconnect(250)
+		g.Flush()
+	})
 	g.loop()
 }
 
