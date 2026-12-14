@@ -1,0 +1,51 @@
+.storm-sim-bar {
+  position: absolute; z-index: 12; left: 50%; bottom: 22px; width: min(1040px, calc(100% - 40px));
+  padding: 12px 16px 9px; transform: translateX(-50%); color: var(--hud-t1, #f8fafc);
+  border: 1px solid var(--hud-border, rgba(148, 195, 240, .16)); border-radius: 12px;
+  background: linear-gradient(120deg, rgba(7, 21, 40, .94), rgba(11, 31, 55, .9));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 14px 36px rgba(0, 0, 0, .4);
+  backdrop-filter: blur(18px); font: 12px/1.4 var(--font-sans, sans-serif);
+}
+.storm-sim-main, .storm-sim-controls, .storm-sim-presets { display: flex; align-items: center; }
+.storm-sim-main { gap: 12px; min-width: 0; }
+.storm-sim-title { display: inline-flex; align-items: center; gap: 8px; color: #dbeafe; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.storm-sim-live { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, .8); }
+.storm-sim-presets { gap: 5px; }
+.storm-sim-preset, .storm-sim-play { height: 30px; padding: 0 10px; border: 1px solid rgba(148, 195, 240, .17); border-radius: 7px; color: #a9c2db; background: rgba(15, 34, 62, .68); font: inherit; white-space: nowrap; cursor: pointer; transition: .16s ease; }
+.storm-sim-preset:hover, .storm-sim-preset.is-active { color: #f0f9ff; border-color: rgba(56, 189, 248, .52); background: rgba(14, 116, 144, .28); }
+.storm-sim-preset.is-active { box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .12); }
+.storm-sim-play { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; color: #dff7ff; border-color: rgba(45, 212, 191, .34); background: rgba(13, 74, 87, .48); }
+.storm-sim-play:hover, .storm-sim-play.is-playing { border-color: rgba(45, 212, 191, .7); background: rgba(13, 116, 113, .48); }
+.storm-sim-play span { color: #5eead4; font-size: 11px; }
+.storm-sim-controls { gap: 18px; margin-top: 9px; padding-top: 9px; border-top: 1px solid rgba(148, 195, 240, .1); }
+.storm-sim-rain { flex: 0 1 230px; min-width: 150px; }
+.storm-sim-control-label { display: block; color: #91abc6; font-size: 11px; white-space: nowrap; }
+.storm-sim-control-label strong { margin-left: 5px; color: #e0f2fe; font: 600 13px var(--font-num, monospace); }
+.storm-sim-control-label small, .storm-sim-duration small { color: #7894b1; font-size: 10px; }
+.storm-sim-rain input { display: block; width: 100%; height: 14px; margin: 4px 0 0; accent-color: #22d3ee; cursor: pointer; }
+.storm-sim-duration { display: flex; align-items: baseline; gap: 6px; color: #91abc6; white-space: nowrap; }
+.storm-sim-duration strong { color: #f8fafc; font: 600 20px var(--font-num, monospace); }
+.storm-sim-metrics { display: flex; gap: 18px; margin-left: auto; }
+.storm-sim-metric { display: flex; flex-direction: column; gap: 2px; min-width: 100px; }
+.storm-sim-metric span { color: #819bb7; font-size: 10px; white-space: nowrap; }
+.storm-sim-metric strong { color: #b9ecff; font: 600 14px var(--font-num, monospace); white-space: nowrap; }
+.storm-sim-footnote { margin-top: 7px; color: #6f8ba8; font-size: 9px; letter-spacing: .2px; text-align: right; }
+.storm-sim-bar button:focus-visible, .storm-sim-bar input:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+.storm-sim-bar.is-compact { width: min(850px, calc(100% - 24px)); bottom: 14px; padding: 9px 12px 7px; }
+.storm-sim-bar.is-compact .storm-sim-main { gap: 8px; }
+.storm-sim-bar.is-compact .storm-sim-preset { padding: 0 7px; font-size: 11px; }
+.storm-sim-bar.is-compact .storm-sim-controls { gap: 12px; margin-top: 6px; padding-top: 6px; }
+.storm-sim-bar.is-compact .storm-sim-metric { min-width: 82px; }
+@media (max-width: 760px) {
+  .storm-sim-bar { bottom: 10px; width: calc(100% - 20px); padding: 10px; }
+  .storm-sim-main { flex-wrap: wrap; gap: 7px; }
+  .storm-sim-title { width: 100%; }
+  .storm-sim-presets { flex: 1; flex-wrap: wrap; }
+  .storm-sim-preset { height: 27px; padding: 0 7px; font-size: 10px; }
+  .storm-sim-play { height: 27px; margin-left: 0; padding: 0 8px; font-size: 10px; }
+  .storm-sim-controls { flex-wrap: wrap; gap: 8px 14px; }
+  .storm-sim-rain { flex: 1 1 150px; }
+  .storm-sim-metrics { flex: 1 1 100%; justify-content: flex-end; gap: 14px; }
+  .storm-sim-metric { min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .storm-sim-preset, .storm-sim-play { transition: none; } }
