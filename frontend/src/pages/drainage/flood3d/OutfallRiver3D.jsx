@@ -1,24 +1,82 @@
-import React,{useEffect,useRef,useState}from'react'
-import * as THREE from'three'
-import{OrbitControls}from'three/examples/jsm/controls/OrbitControls.js'
-import{P}from'../../wwtp/twin3d/core/palette.js'
-import'./flood3d.css'
-const mat=(color,extra={})=>new THREE.MeshStandardMaterial({color,roughness:.78,...extra})
-const box=(s,w,h,d,x,y,z,m)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y+h/2,z);o.castShadow=true;o.receiveShadow=true;s.add(o);return o}
-const cyl=(s,r,h,x,y,z,m,rot=[0,0,0])=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,18),m);o.position.set(x,y+h/2,z);o.rotation.set(...rot);s.add(o);return o}
-const signMap=text=>{const c=document.createElement('canvas');c.width=512;c.height=180;const g=c.getContext('2d');g.fillStyle='#0d1f3a';g.fillRect(0,0,512,180);g.strokeStyle='#38bdf8';g.lineWidth=5;g.strokeRect(4,4,504,172);g.fillStyle='#e0f2fe';g.font='bold 52px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(text||'入河排口',256,90);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t}
-function build(s,f,props){const C=mat(P.concrete),D=mat(P.concreteDark),G=mat(P.grass),S=mat(P.steel);box(s,40,.5,26,0,-.3,0,mat(P.groundPlate));box(s,40,2.4,5,0,.5,-9,C);box(s,40,2.4,5,0,.5,9,C);box(s,40,.35,8,0,-.1,0,mat(P.sludgeBody));for(let x=-20;x<20;x+=2){box(s,2,.05,.12,x,1.05,-6.3,mat(P.concreteLight));box(s,2,.05,.12,x,1.05,6.3,mat(P.concreteLight))}
-// Sloped ecological revetment, planted shelves and riprap.
-for(const side of[-1,1]){const slope=new THREE.Mesh(new THREE.BoxGeometry(40,1.4,4.5),C);slope.position.set(0,1.45,side*7.5);slope.rotation.x=side*.28;s.add(slope);for(let x=-18;x<=18;x+=3){cyl(s,.55,.42,x,1.75,side*8.6,G);for(let q=0;q<3;q++)cyl(s,.045,.65,x+(Math.random()-.5)*.4,2.1,side*8.6+(Math.random()-.5)*.4,mat(P.green))}}
-// Incoming culvert, outfall headwall, flap gate and sediment bed.
-const pipe=new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.15,7,32),mat(P.graphite));pipe.rotation.x=Math.PI/2;pipe.position.set(-2,2.5,-7);s.add(pipe);box(s,4,3.7,.7,-2,.7,-5.1,C);box(s,2.8,2.8,.18,-2,1.25,-4.7,D);f.gate=new THREE.Mesh(new THREE.BoxGeometry(2.35,2.5,.15),mat(P.steel,{metalness:.7}));f.gate.position.set(-2,2.35,-4.48);s.add(f.gate);for(const x of[-3.5,-.5])cyl(s,.13,3.2,x,1.3,-4.55,S)
-// Water surface with animated ripples.
-f.water=new THREE.Mesh(new THREE.PlaneGeometry(34,12,60,24),mat(P.effluent,{transparent:true,opacity:.83,side:THREE.DoubleSide,roughness:.15}));f.water.rotation.x=-Math.PI/2;f.water.position.y=1.1;s.add(f.water);f.base=Float32Array.from(f.water.geometry.attributes.position.array)
-// Suspended discharge plume particles.
-const pg=new THREE.BufferGeometry(),pp=new Float32Array(720);for(let i=0;i<240;i++){pp[3*i]=-1+Math.random()*7;pp[3*i+1]=1.3+Math.random()*2;pp[3*i+2]=-3+Math.random()*5}pg.setAttribute('position',new THREE.BufferAttribute(pp,3));f.plume=new THREE.Points(pg,new THREE.PointsMaterial({color:0x9a7650,size:.16,transparent:true,opacity:.75}));s.add(f.plume);f.plume.visible=!!props.outfall?.dryFlow
-// Monitoring buoy, CCTV pole and marked outfall sign.
-box(s,1.1,.7,1.1,11,1,3,mat(P.yellow));cyl(s,.12,2,11,1.7,3,S);f.lamp=new THREE.Mesh(new THREE.SphereGeometry(.22,16,12),mat(P.run,{emissive:P.run,emissiveIntensity:1.8}));f.lamp.position.set(11,3.75,3);s.add(f.lamp);cyl(s,.09,5,15,1,4,S);const camera=new THREE.Mesh(new THREE.BoxGeometry(.55,.3,.35),mat(P.graphite));camera.position.set(15,5.85,4);s.add(camera);const cone=new THREE.Mesh(new THREE.ConeGeometry(2.6,5,24,1,true),new THREE.MeshBasicMaterial({color:0x38bdf8,transparent:true,opacity:.11,side:THREE.DoubleSide,depthWrite:false}));cone.position.set(13.2,4.1,4);cone.rotation.z=Math.PI/2.5;s.add(cone);box(s,.18,3,.18,-7,1,-4.5,S);const plate=new THREE.Mesh(new THREE.PlaneGeometry(3.6,1.25),new THREE.MeshBasicMaterial({map:signMap(props.outfall?.code),side:THREE.DoubleSide}));plate.position.set(-7,3.1,-4.4);s.add(plate);f.plate=plate
-}
-function useRiver(host,outfall,section,blackOdor,view){const ref=useRef(null);useEffect(()=>{const root=host.current;if(!root)return;const scene=new THREE.Scene();scene.background=new THREE.Color(P.bg);scene.fog=new THREE.Fog(P.bg,40,95);const camera=new THREE.PerspectiveCamera(42,1,.1,150);camera.position.set(28,20,29);const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.7));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.shadowMap.enabled=true;root.appendChild(renderer.domElement);const ctl=new OrbitControls(camera,renderer.domElement);ctl.enableDamping=true;ctl.target.set(0,2,0);scene.add(new THREE.HemisphereLight(0xa9d5f3,0x182332,1.5));const sun=new THREE.DirectionalLight(0xffedce,2.2);sun.position.set(-16,25,18);sun.castShadow=true;scene.add(sun);const fx={};build(scene,fx,{outfall});const resize=()=>{const w=root.clientWidth||1,h=root.clientHeight||1;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()};const ro=new ResizeObserver(resize);ro.observe(root);resize();let alive=true,t=0;const loop=()=>{if(!alive)return;t+=.016;ctl.update();const a=fx.water.geometry.attributes.position;for(let i=0;i<a.count;i++)a.array[3*i+1]=fx.base[3*i+1]+Math.sin(fx.base[3*i]*.42+t)*.045+Math.cos(fx.base[3*i+2]*.8-t*.8)*.035;a.needsUpdate=true;fx.water.geometry.computeVertexNormals();if(outfall?.dryFlow){fx.gate.rotation.x=Math.sin(t*1.2)*.16;const p=fx.plume.geometry.attributes.position;for(let i=0;i<p.count;i++){p.array[3*i]+=.009;if(p.array[3*i]>8)p.array[3*i]=-1;p.array[3*i+1]+=Math.sin(t+i)*.002}p.needsUpdate=true}else fx.gate.rotation.x=0;renderer.render(scene,camera);requestAnimationFrame(loop)};loop();ref.current={scene,camera,renderer,ctl,fx};return()=>{alive=false;ro.disconnect();ctl.dispose();scene.traverse(o=>{o.geometry?.dispose?.();o.material?.dispose?.()});renderer.dispose();renderer.domElement.remove();ref.current=null}},[outfall?.id,outfall?.code,outfall?.dryFlow]);useEffect(()=>{const c=ref.current;if(!c)return;const grade=blackOdor?.grade;let color=P.effluent,opacity=.84;if(grade==='severe'){color=0x242a2d;opacity=.96}else if(grade==='mild'){color=0x87764a;opacity=.92}else if(grade==='none'||section?.className){color=P.effluent;opacity=.78}c.fx.water.material.color.setHex(color);c.fx.water.material.opacity=opacity;const healthy=section?.reach==null||section.reach==='达标'||section.reach==='正常'||section.reach===true;c.fx.lamp.material.color.setHex(healthy?P.run:P.fault);c.fx.lamp.material.emissive.setHex(healthy?P.run:P.fault);c.fx.plate.material.map.dispose();c.fx.plate.material.map=signMap(outfall?.code);c.fx.plate.material.needsUpdate=true},[blackOdor?.grade,section?.className,section?.reach,outfall?.code]);useEffect(()=>{const c=ref.current;if(!c)return;const v={all:[[28,20,29],[0,2,0]],outfall:[[-12,8,15],[-2,2,-4]],river:[[22,12,4],[0,1,0]]}[view];c.camera.position.set(...v[0]);c.ctl.target.set(...v[1]);c.ctl.update()},[view])}
-export default function OutfallRiver3D({outfall,section,blackOdor,detail,onClose}){const host=useRef(null),[view,setView]=useState('all');useRiver(host,outfall,section,blackOdor,view);const grade=blackOdor?.grade||'none';const waterLabel=grade==='severe'?'重度黑臭':grade==='mild'?'轻度黑臭':'清亮河水';const healthy=section?.reach==null||section.reach==='达标'||section.reach==='正常'||section.reach===true;return <section className="f3d-shell outfall-f3d"><div className="f3d-world" ref={host}/><header className="f3d-head"><div><span className="f3d-kicker">RIVER OUTFALL · WATER QUALITY TWIN</span><h2>{outfall?.code||'入河排口'} · {outfall?.river||section?.name||'受纳河道'}</h2><p>{outfall?.kind==='cso'?'合流溢流口':outfall?.kind==='plant'?'污水厂排口':'雨水排口'} · {outfall?.diameter||'—'} mm · {outfall?.dryFlow?'晴天旱流':'拍门闭合'}</p></div><button className="f3d-close" onClick={onClose}>×</button></header><nav className="f3d-viewbar">{[['all','断面全景'],['outfall','排口拍门'],['river','受纳河道']].map(([k,n])=><button key={k} className={view===k?'active':''} onClick={()=>setView(k)}>{n}</button>)}</nav><aside className={'f3d-card f3d-river-card '+grade}><span>河道水质状态</span><strong>{waterLabel}</strong><b>{section?.className||'水质断面'} · {section?.reach||'在线监测'}</b><dl><div><dt>DO</dt><dd>{blackOdor?.do??section?.do??'—'} mg/L</dd></div><div><dt>COD</dt><dd>{section?.cod??'—'} mg/L</dd></div><div><dt>NH₃-N</dt><dd>{section?.nh3??'—'} mg/L</dd></div></dl><em>{outfall?.dryFlow?'旱流羽流扩散中':'拍门关闭'}</em></aside><div className="f3d-outfall-label">{outfall?.code||'排口'} <span>在线监测 {healthy?'正常':'异常'}</span></div><footer className="f3d-simbar f3d-quality"><div><span>透明度</span><b>{blackOdor?.transparencyCm??'—'} cm</b></div><div><span>ORP</span><b>{blackOdor?.orp??'—'} mV</b></div><div><span>目标断面</span><b>{section?.targetName||section?.name||'受纳河道'}</b></div></footer></section>}
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
+import { useStormSim } from '../../../components/twin3d/stormSim'
+import StormSimBar from '../../../components/twin3d/StormSimBar'
+import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
+import { M } from '../../wwtp/twin3d/core/materials.js'
+import { P } from '../../wwtp/twin3d/core/palette.js'
+import './flood3d.css'
 
+const panelTexture = (text, color = '#7dd3fc') => {
+  const c = document.createElement('canvas'); c.width = 768; c.height = 192; const g = c.getContext('2d')
+  g.fillStyle = '#10243c'; g.fillRect(0, 0, 768, 192); g.strokeStyle = color; g.lineWidth = 8; g.strokeRect(5, 5, 758, 182)
+  g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 82px sans-serif'; g.fillText(text, 384, 96)
+  const texture = new THREE.CanvasTexture(c); texture.colorSpace = THREE.SRGBColorSpace; return texture
+}
+const label = (root, text, position, size, color) => { const material = new THREE.MeshBasicMaterial({ map: panelTexture(text, color), side: THREE.DoubleSide }); const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...size), material); mesh.position.set(...position); root.add(mesh); return mesh }
+function buildBanks(engine, fx, outfall) {
+  const root = engine.root, pb = new PartBuilder()
+  pb.box(44, .65, 28, 0, -.6, 0, M.concreteDark).box(44, .3, 22, 0, -.05, 0, M.sludgeCake)
+  // Main channel and raised banks with stone facing.
+  pb.box(44, 1.9, 5.2, 0, .1, -10.7, M.concrete).box(44, 1.9, 5.2, 0, .1, 10.7, M.concrete)
+  for (const side of [-1, 1]) {
+    const bank = new THREE.Mesh(new THREE.BoxGeometry(44, 1.3, 4.8), M.concreteLight); bank.position.set(0, 1.6, side * 7.55); bank.rotation.x = side * .28; root.add(bank)
+    for (let x = -21; x <= 21; x += 1.5) { const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(.44, 0), M.concreteDark); stone.scale.set(1.4, .42, .7); stone.position.set(x, 1.62, side * 8.75); stone.rotation.y = (x % 4) * .1; root.add(stone) }
+    for (let x = -20; x <= 20; x += 2.5) { pb.cyl(.42, .42, x, 2.18, side * 9.6, M.grass, 8); pb.cyl(.035, .72, x, 2.7, side * 9.6, M.green, 7) }
+    pb.box(44, .16, .18, 0, 3.45, side * 10, M.steel); for (let x = -21; x <= 21; x += 2) pb.cyl(.045, 1.1, x, 2.9, side * 10, M.steel, 8)
+  }
+  // Retaining headwall and DN-sized culvert, with a hinged stainless flap.
+  pb.box(5.4, 4.1, .75, -4, .6, -5.2, M.concreteDark).box(4.4, 3.1, .2, -4, 1.2, -4.7, M.graphite)
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 8.2, 32), M.steel); pipe.rotation.x = Math.PI / 2; pipe.position.set(-4, 2.65, -8.4); root.add(pipe)
+  fx.gatePivot = new THREE.Group(); fx.gatePivot.position.set(-4, 2.65, -4.56); root.add(fx.gatePivot)
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.5, .12), M.chrome); gate.position.set(0, -1.22, 0); gate.castShadow = true; fx.gatePivot.add(gate); fx.gate = gate
+  for (const x of [-5.5, -2.5]) pb.cyl(.12, 3.3, x, 1.2, -4.58, M.steel, 16)
+  // Outfall marker and monitoring kiosk with solar panel, intake line and warning lamp.
+  pb.box(3.2, 2.7, 2.8, 11, 1.05, 9.4, M.wallPanel).box(3.4, .18, 3, 11, 3.82, 9.4, M.roof)
+  pb.box(1.05, 1.55, .12, 10.1, 1.65, 7.98, M.glassTint).box(1.05, 1.55, .12, 11.6, 1.65, 7.98, M.glassTint)
+  pb.box(2.2, .12, 1.35, 11, 4.2, 9.2, M.blue)
+  for (let x = 10.2; x <= 11.8; x += .4) pb.boxC(.035, .04, 1.25, x, 4.28, 9.2, M.steel)
+  pb.cyl(.11, 1.5, 12.6, 3.95, 9.6, M.steel, 12)
+  pb.build(root)
+  fx.alarm = new THREE.Mesh(new THREE.SphereGeometry(.24, 16, 12), new THREE.MeshStandardMaterial({ color: P.run, emissive: P.run, emissiveIntensity: 1.2 })); fx.alarm.position.set(12.6, 4.82, 9.6); root.add(fx.alarm)
+  const pipeFlow = WaterEffects.createFlowPipe([[-4, 2.65, -13], [-4, 2.65, -9], [-4, 2.65, -6]], { radius: .5, color: P.steelDark, arrowColor: P.cyan, speed: .5 }); root.add(pipeFlow.mesh); fx.pipeFlow = pipeFlow
+  const intake = WaterEffects.createFlowPipe([[11, 1.55, 9], [9, 1.35, 7], [8, 1.1, 2], [7, .95, 0]], { radius: .09, color: P.blue, arrowColor: P.cyan, speed: .35 }); root.add(intake.mesh); fx.intake = intake
+  const buoy = new PartBuilder(); buoy.cyl(.28, .38, 8, 1, 3, M.yellow, 18); buoy.cyl(.055, 1.6, 8, 1.35, 3, M.steel, 12); buoy.build(root)
+  fx.sign = label(root, outfall?.code || '入河排口', [-7.7, 3.3, -4.65], [3.8, .95], '#7dd3fc')
+  // Adjustable river surface, pollutant fan, floating boom and discharge spray.
+  fx.water = WaterEffects.createWaterSurface({ width: 38, depth: 14.2, color: P.effluent, opacity: .84, segX: 52, segZ: 30, waveAmp: .07 }); fx.water.mesh.position.set(0, .92, 0); root.add(fx.water.mesh)
+  fx.plume = WaterEffects.createFlowRibbon([[-3.8, 1.03, -4], [-1.2, .98, -2.6], [2.4, .94, -.3], [7.8, .91, 0]], { width: 2.8, color: P.influent, arrowColor: P.heatGlow, speed: .45, yOffset: .12 }); root.add(fx.plume.mesh)
+  fx.plumeFan = new THREE.Mesh(new THREE.CircleGeometry(1, 48, -Math.PI / 2, Math.PI), new THREE.MeshBasicMaterial({ color: P.influent, transparent: true, opacity: .24, side: THREE.DoubleSide, depthWrite: false })); fx.plumeFan.rotation.x = -Math.PI / 2; fx.plumeFan.rotation.z = -Math.PI / 2; fx.plumeFan.position.set(2, 1.03, 0); fx.plumeFan.scale.set(8, 3.5, 1); root.add(fx.plumeFan)
+  fx.spray = WaterEffects.createSprayJet({ count: 120, origin: [-4, 2.6, -4.5], dir: [0.72, -.18, 1], spread: .5, speed: 4.2, width: 3.6, color: P.effluentHi }); root.add(fx.spray.points)
+  fx.boom = new PartBuilder(); for (let x = -2; x <= 13; x += 1.2) { fx.boom.cyl(.09, .16, x, .9, -2.4, M.yellow, 12); fx.boom.cyl(.08, .16, x, .9, -1.6, M.graphite, 12) } fx.boom.build(root)
+  fx.overflow = WaterEffects.createBeaconRing({ radius: 2.2, height: 13, color: P.fault }); fx.overflow.group.position.set(-4, .05, -4.5); root.add(fx.overflow.group); fx.overflow.group.visible = false
+  fx.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [110, 110], height: 38 })
+}
+function progressive(loader, steps) {
+  if (typeof loader?.addBatch === 'function') loader.addBatch(steps)
+  else if (typeof loader?.enqueue === 'function') steps.forEach(([name, run]) => loader.enqueue(name, run))
+  else if (typeof loader?.add === 'function' && typeof loader?.start === 'function') { steps.forEach(([name, run]) => loader.add(name, run)); loader.start() }
+  else { let i = 0, timer; const next = () => { if (i >= steps.length) return; steps[i++][1](); timer = requestAnimationFrame(next) }; timer = requestAnimationFrame(next); loader.cancel = () => cancelAnimationFrame(timer) }
+}
+const views = { all: { label: '断面全景', position: new THREE.Vector3(28, 21, 30), target: new THREE.Vector3(0, 2, 0) }, outfall: { label: '排口拍门', position: new THREE.Vector3(-13, 9, 15), target: new THREE.Vector3(-4, 2.2, -4) }, river: { label: '受纳河道', position: new THREE.Vector3(23, 13, 4), target: new THREE.Vector3(0, 1, 0) } }
+
+export default function OutfallRiver3D({ outfall, section, blackOdor, detail, onClose }) {
+  const engineRef = useRef(null), fxRef = useRef(null), loaderRef = useRef(null), [view, setView] = useState('all')
+  const storm = useStormSim({ scope: 'flood' }), rain = Number(storm?.rainMmH ?? storm?.rain ?? 0) || 0
+  const backwater = Number(storm?.hydraulics?.flood?.riverBackwaterM ?? storm?.riverBackwaterM ?? 0) || 0
+  const cso = Number(storm?.csoPlumeIntensity ?? storm?.hydraulics?.flood?.csoPlumeIntensity ?? 0) || 0
+  const engineOpts = useMemo(() => ({ background: P.bg, shadowRadius: 42 }), [])
+  const onEngineReady = useCallback(engine => {
+    engineRef.current = engine; const loader = loaderRef.current = createProgressiveLoader(engine), fx = fxRef.current = {}
+    progressive(loader, [['河岸排口与监测设施', () => buildBanks(engine, fx, outfall)]])
+  }, [outfall?.code])
+  const grade = blackOdor?.grade || 'none', healthy = section?.reach == null || section.reach === '达标' || section.reach === '正常' || section.reach === true
+  useEffect(() => { const fx = fxRef.current, engine = engineRef.current; if (!fx?.water) return; const waterColor = grade === 'severe' ? 0x303438 : grade === 'mild' ? 0x88754d : P.effluent; fx.water.mesh.material.color.setHex(waterColor); fx.water.mesh.material.opacity = grade === 'severe' ? .96 : grade === 'mild' ? .9 : .79; fx.alarm.material.color.setHex(healthy ? P.run : P.fault); fx.alarm.material.emissive.setHex(healthy ? P.run : P.fault); const isCso = outfall?.kind === 'cso', intensity = Math.min(2.5, (isCso ? Math.max(.25, cso) : outfall?.dryFlow ? .6 : .12) + rain / 90); const back = Math.min(2.2, Math.max(0, backwater)); fx.water.mesh.position.y = .92 + back; fx.gatePivot.rotation.x = THREE.MathUtils.clamp(intensity * .24 - back * .32, -.15, .7); fx.plume.mesh.visible = intensity > .08; fx.plume.mesh.scale.setScalar(.75 + intensity * .5); fx.plumeFan.scale.set(3 + intensity * 3.4, 1.4 + intensity * 1.8, 1); fx.plumeFan.material.color.setHex(grade === 'severe' ? 0x34383b : grade === 'mild' ? 0x9b7d47 : P.influent); fx.spray.update(0, intensity); const alert = grade === 'severe' || !healthy || (isCso && intensity > 1); fx.overflow.group.visible = alert; fx.overflow.update(engine?.t || 0, alert); fx.weather?.update?.(rain / 100); engine?.setTick((t, dt) => { fx.water.update?.(dt); fx.pipeFlow.update(dt); fx.intake.update(dt); fx.plume.update(dt); fx.spray.update(dt, intensity); fx.overflow.update(t, alert); fx.weather?.update?.(dt, rain / 100) }) }, [grade, healthy, outfall?.kind, outfall?.dryFlow, rain, backwater, cso])
+  useEffect(() => { const fx = fxRef.current; if (!fx?.sign || !outfall?.code) return; fx.sign.material.map.dispose(); fx.sign.material.map = panelTexture(outfall.code); fx.sign.material.needsUpdate = true }, [outfall?.code])
+  useEffect(() => { const engine = engineRef.current; if (engine) engine.goView(view) }, [view])
+  useEffect(() => () => { loaderRef.current?.cancel?.(); fxRef.current?.weather?.dispose?.(); engineRef.current?.dispose?.(); loaderRef.current = null; fxRef.current = null; engineRef.current = null }, [])
+  const waterLabel = grade === 'severe' ? '重度黑臭' : grade === 'mild' ? '轻度黄褐' : '清亮蓝绿'
+  return <section className="f3d-shell outfall-f3d"><TwinCanvas className="f3d-twin-canvas" engineOpts={engineOpts} views={views} activeView={view} onView={setView} onEngineReady={onEngineReady}/><header className="f3d-head"><div><span className="f3d-kicker">RIVER OUTFALL · WATER QUALITY TWIN</span><h2>{outfall?.code || '入河排口'} · {outfall?.river || section?.name || '受纳河道'}</h2><p>{outfall?.kind === 'cso' ? '合流溢流口' : outfall?.kind === 'plant' ? '污水厂排口' : '雨水排口'} · DN{outfall?.diameter || '800–1500'} · {outfall?.dryFlow ? '旱流排放' : '拍门待命'}</p></div><button className="f3d-close" onClick={onClose}>×</button></header><nav className="f3d-viewbar">{Object.entries(views).map(([key, item]) => <button key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}</nav><aside className={'f3d-card f3d-river-card ' + grade}><span>河道水质状态</span><strong>{waterLabel}</strong><b>{section?.className || '水质断面'} · {section?.reach || '在线监测'}</b><dl><div><dt>DO</dt><dd>{blackOdor?.do ?? section?.do ?? '—'} mg/L</dd></div><div><dt>COD</dt><dd>{section?.cod ?? '—'} mg/L</dd></div><div><dt>NH₃-N</dt><dd>{section?.nh3 ?? '—'} mg/L</dd></div></dl><em>{outfall?.kind === 'cso' && cso > .2 ? `CSO 溢流羽流 · ${Math.round(cso * 100)}%` : outfall?.dryFlow ? '旱流羽流扩散中' : '拍门关闭'}</em></aside><div className="f3d-outfall-label">{outfall?.code || '排口'} <span>在线监测 {healthy ? '正常' : '异常'}</span>{detail?.name && <small> · {detail.name}</small>}</div><div className="f3d-storm-control"><StormSimBar scope="flood"/><small>本地暴雨与河道顶托推演</small></div><footer className="f3d-simbar f3d-quality"><div><span>河道回水</span><b>{backwater.toFixed(2)} m</b></div><div><span>CSO 羽流强度</span><b>{Math.round(cso * 100)}%</b></div><div><span>目标断面</span><b>{section?.targetName || section?.name || '受纳河道'}</b></div></footer></section>
+}
