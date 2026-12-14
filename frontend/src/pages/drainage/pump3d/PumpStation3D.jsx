@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
+import { useStormSim } from '../../../components/twin3d/stormSim'
+import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { PumpStationWorld, VIEWS } from './PumpStationWorld.js'
 import './pump3d.css'
 
@@ -13,6 +15,7 @@ const fmt = (value, unit = '') => Number.isFinite(Number(value)) ? `${Number(val
 export default function PumpStation3D({ station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onClose }) {
   const worldRef = useRef(null)
   const [ready, setReady] = useState(false)
+  const [loadProgress, setLoadProgress] = useState(0)
   const [view, setView] = useState('all')
   const [cut, setCut] = useState(false)
   const [labels, setLabels] = useState(true)
@@ -23,6 +26,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
   const [demoLevel, setDemoLevel] = useState(null)
   const [device, setDevice] = useState(null)
   const [levelNow, setLevelNow] = useState(Number(station.level) || 0)
+  const { state: stormState, hydraulics } = useStormSim()
   const isStorage = station.kind === 'storage'
   const measuredLevel = useMemo(() => latest(levelPts), [levelPts])
 
@@ -31,6 +35,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
     if (!host || worldRef.current) return
     const world = new PumpStationWorld(host, { engine,
       station, scada: list(scada), devices: list(devices), levelPts: list(levelPts), gasPts: list(gasPts),
+      onProgress: setLoadProgress,
       onEvent: (type, value) => {
         if (type === 'device') setDevice(value)
         if (type === 'level') setLevelNow(value.level)
@@ -54,6 +59,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
   }, [station, scada, devices, levelPts, gasPts, demoLevel, measuredLevel])
 
   useEffect(() => { worldRef.current?.setSimulation({ rainOn, flushOn, level: demoLevel }) }, [rainOn, flushOn, demoLevel])
+  useEffect(() => { worldRef.current?.setHydraulics(hydraulics) }, [hydraulics, stormState])
   useEffect(() => { worldRef.current?.setRoofCut(cut) }, [cut, ready])
   useEffect(() => { worldRef.current?.setShellOpacity(shellAlpha) }, [shellAlpha, ready])
   useEffect(() => { worldRef.current?.setClipY(clipY) }, [clipY, ready])
@@ -75,7 +81,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
   ) : null
 
   return <section className="ps3d-stage">
-    <TwinCanvas className="ps3d-canvas" onEngineReady={handleEngineReady} aria-label={`${station.name || '排水泵站'}三维孪生`} />
+    <TwinCanvas className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress} aria-label={`${station.name || '排水泵站'}三维孪生`} />
     <header className="ps3d-header"><div><b>{station.name || '排水泵站三维孪生'}</b><small>{station.code || station.id || ''} · {station.kind === 'storage' ? '调蓄池' : station.kind === 'integrated' ? '一体化泵站' : '提升泵站'}</small></div>{onClose && <button onClick={onClose}>关闭</button>}</header>
     <nav className="ps3d-toolbar" aria-label="三维场景工具">{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
     <aside className="ps3d-tools">
@@ -84,6 +90,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
       <div className="ps3d-sim"><b>本地演示</b><label><input type="checkbox" checked={rainOn} onChange={event => setRainOn(event.target.checked)} />模拟暴雨涨水</label><label>液位 {fmt(demoLevel ?? (Number.isFinite(measuredLevel) ? measuredLevel : levelNow), ' m')}<input type="range" min="0" max={levelMax} step=".05" value={demoLevel ?? Math.min(levelMax, Math.max(0, Number.isFinite(measuredLevel) ? measuredLevel : levelNow))} onChange={event => setDemoLevel(Number(event.target.value))} /></label>{isStorage && <label><input type="checkbox" checked={flushOn} onChange={event => setFlushOn(event.target.checked)} />自动冲洗演示</label>}<button onClick={() => { setRainOn(false); setDemoLevel(null); setFlushOn(false) }}>恢复实时值</button></div>
     </aside>
     <div className="ps3d-status"><span>前池液位 <b>{fmt(levelNow, ' m')}</b></span><span>运行泵组 <b>{station.pumpsOn ?? '--'} / {station.pumpsTotal ?? '--'}</b></span><span>流量 <b>{fmt(station.flowM3h, ' m³/h')}</b></span><span>功率 <b>{fmt(station.powerKw, ' kW')}</b></span>{gasAlarm && <strong className="ps3d-alarm">有毒气体超标 {fmt(gas, ' ppm')}</strong>}</div>
+    <div className="ps3d-storm-bar"><StormSimBar scope="pump" /></div>
     {card}
   </section>
 }

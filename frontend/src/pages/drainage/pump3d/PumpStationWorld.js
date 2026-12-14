@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { P, C } from '../../wwtp/twin3d/core/palette.js'
 
 const MODEL_LOADERS = import.meta.glob('./models/*.js')
@@ -43,14 +44,15 @@ export function buildFallback(type, opts = {}) {
 }
 
 export class PumpStationWorld {
-  constructor(hostEl, { engine, station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onEvent = () => {} } = {}) {
+  constructor(hostEl, { engine, station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onEvent = () => {}, onProgress = () => {} } = {}) {
     this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent
     this.kind = ['sewage', 'rain', 'storage', 'integrated'].includes(station.kind) ? station.kind : 'sewage'
-    this.items = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = 0; this.cut = false
+    this.items = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = 0; this.cut = false; this.onProgress=onProgress; this.hydraulics=null; this.weather=null; this.weatherIntensity=0
     this.init(); this.build()
   }
   init() {
     this.engine = engine
+    this.originalBackground=this.engine.scene?.background?.clone?.()||this.engine.scene?.background
     this.root = this.engine.root; this.root.name = this.root.name || 'pump-station-root'
     this.camera = this.engine.camera || this.engine.views?.camera
     this.renderer = this.engine.renderer
@@ -65,18 +67,18 @@ export class PumpStationWorld {
     const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); this.root.add(road)
     const types = this.kind === 'storage' ? ['ps_wetwell', 'ps_storage_tank'] : this.kind === 'integrated' ? ['ps_prefab'] : ['ps_wetwell', 'ps_pumps_crane']
     const positions = this.kind === 'storage' ? [[-17, 0, -2], [9, 0, -1]] : this.kind === 'integrated' ? [[-1, 0, -2]] : [[-17, 0, -2], [7, 0, -2]]
-    types.forEach((type, i) => { const o = buildFallback(type, { name: type }); o.position.set(...positions[i]); this.root.add(o); this.items.push({ type, obj: o, position: positions[i] }); this.loadModel(type, o, positions[i]) })
+    types.forEach((type, i) => { const o = buildFallback(type, { name: type }); o.position.set(...positions[i]); this.root.add(o); this.items.push({ type, obj: o, position: positions[i] }) })
     this.addInfrastructure()
     this.addLabels()
     this.bindDeviceState()
     this.setViews(VIEWS)
     this.updateLevel(this.station.level)
     this.refreshShadow()
+    const tasks=this.items.map(item=>async()=>{const loader=MODEL_LOADERS[`./models/${item.type}.js`];if(!loader)return;const mod=await loader();if(this.disposed||typeof mod.build!=='function')return;const obj=mod.build({station:this.station,type:item.type});if(!obj?.isObject3D)return;obj.position.set(...item.position);this.root.remove(item.obj);this.root.add(obj);item.obj=obj;this.bindDeviceState();this.refreshShadow()})
+    this.progressive=createProgressiveLoader(this.root,tasks,{batchMs:10,onProgress:pct=>{if(!this.disposed)this.onProgress(pct)},onDone:()=>{if(!this.disposed){this.onProgress(100);this.refreshShadow()}}})
   }
-  async loadModel(type, fallback, pos) {
-    const loader = MODEL_LOADERS[`./models/${type}.js`]; if (!loader) return
-    try { const mod = await loader(); if (this.disposed || typeof mod.build !== 'function') return; const obj = mod.build({ station: this.station, type }); if (!obj?.isObject3D) return; obj.position.set(...pos); this.root.remove(fallback); this.root.add(obj); const item = this.items.find(x => x.obj === fallback); if (item) item.obj = obj; this.bindDeviceState(); this.refreshShadow() } catch { /* 保留本地模型兜底 */ }
-  }
+  setHydraulics(hydraulics) { this.hydraulics=hydraulics||null; this.rainOn=Number(hydraulics?.rainIntensity)>0; this.flushOn=Number(hydraulics?.rainIntensity)>.55 }
+  setWeather(intensity) { const rain=THREE.MathUtils.clamp(Number(intensity)||0,0,1),scene=this.engine.scene;this.weatherIntensity=rain;if(rain>.02&&!this.weather&&WaterEffects.createWeatherAtmosphere){try{this.weather=WaterEffects.createWeatherAtmosphere(scene,{area:[90,90],height:34})}catch{this.weather=null}}if(rain<=.02&&this.weather){this.weather.dispose?.();this.weather=null}if(scene?.background?.isColor){if(rain>.02)scene.background.setHex(rain>.6?0x172538:0x24384b);else if(this.originalBackground?.isColor)scene.background.copy(this.originalBackground)} }
   addInfrastructure() {
     const pipeMat = new THREE.MeshStandardMaterial({ color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .5, metalness: .45, roughness: .32 })
     const lines = this.kind === 'integrated' ? [[[-10, 1, 11], [16, 1, 11]]] : [[[-28, 1, -2], [-25, 1, -2], [-25, 2.5, -2], [-20, 2.5, -2]], [[12, 5.5, -6], [20, 5.5, -6], [20, 2, -6], [29, 2, -6]], [[-3, 4.5, -10], [13, 4.5, -10], [13, 4.5, 0]]]
@@ -132,10 +134,10 @@ export class PumpStationWorld {
     surfaces.forEach((o, i) => { o.position.y = .35 + this.levelRatio * (i ? 4.4 : 2.7) + flushWave })
     if (this.lastEmittedLevel == null || Math.abs(current - this.lastEmittedLevel) >= .03) { this.lastEmittedLevel = current; this.emit('level', { level: current, ratio: this.levelRatio }) }
   }
-  setSimulation({ rainOn = this.rainOn, flushOn = this.flushOn, level = this.levelOverride } = {}) { this.rainOn = rainOn; this.flushOn = flushOn; this.levelOverride = level; if (level != null) this.updateLevel(level) }
+  setSimulation({ rainOn = this.rainOn, flushOn = this.flushOn, level = this.levelOverride } = {}) { this.rainOn = rainOn; this.flushOn = flushOn; this.levelOverride = level;if(!rainOn&&!this.hydraulics?.pump?.wetwellRiseM)this.localRainRise=0; if (level != null) this.updateLevel(level) }
   pick(event) { const rect = this.renderer.domElement.getBoundingClientRect(); this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1); this.raycaster.setFromCamera(this.pointer, this.camera); const hits = this.raycaster.intersectObjects(this.root.children, true); const hit = hits.find(x => x.object.userData.deviceId || x.object.userData.device || /pump|motor|control/i.test(x.object.name)); if (hit) { const o = hit.object; this.selected = o; this.emit('device', { id: o.userData.deviceId || o.userData.device?.id, name: o.name || o.userData.device?.name || '泵组设备', object: o }) } }
-  tick(time, dt = 0.016) { if (this.disposed) return; this.time = time; if (this.rainOn && this.levelOverride == null) { this.rainStartedAt ??= this.time; const base = Number(this.station.level) || 0; const rise = (this.time - this.rainStartedAt) * .16; this.updateLevel(Math.min(Number(this.station.stopLevel) || 5, base + rise)) } else this.rainStartedAt = null; if (this.flushOn && this.kind === 'storage') this.updateLevel(this.levelOverride ?? this.station.level); this.root.traverse(o => { if (/motor|pump/i.test(o.name)) o.rotation.y += .5 * dt; if (o.userData.fault) o.material?.emissive?.setHex(Math.sin(this.time * 6) > 0 ? P.fault : P.red) }); this.flow?.forEach?.(effect => effect.update?.(dt)); if (this.rainOn || this.flushOn || this.devices.some(d => statusFault(d.status))) this.engine.markActive?.() }
-  dispose() { this.disposed = true; this.engine.setTick?.(null); this.resizeObserver?.disconnect(); this.canvas?.removeEventListener('click', this.onClick); this.engine.setLabels?.([]); this.root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose()); else o.material?.dispose?.() }); this.flow?.forEach?.(effect => effect?.dispose?.()); this.flow?.dispose?.() }
+  tick(time, dt = 0.016) { if (this.disposed) return; this.time = time;const h=this.hydraulics,pump=h?.pump||{},rain=Math.max(Number(h?.rainIntensity)||0,this.rainOn?1:0),hydraulicRise=Number(pump.wetwellRiseM);this.setWeather(rain);const measured=Number(this.levelOverride??this.station.level)||0;const rise=Number.isFinite(hydraulicRise)?hydraulicRise:(rain>0?rain*dt*.16:0);this.localRainRise=Number.isFinite(hydraulicRise)?0:(this.localRainRise||0)+rise;const stormLevel=measured+(Number.isFinite(hydraulicRise)?hydraulicRise:this.localRainRise||0);this.updateLevel(this.levelOverride==null?Math.min(Number(this.station.stopLevel)||5,stormLevel):this.levelOverride);const active=Number.isFinite(Number(pump.activePumpRatio))?Math.round(THREE.MathUtils.clamp(Number(pump.activePumpRatio),0,1)*4):undefined;const levelRatio=THREE.MathUtils.clamp(this.levelRatio,0,1);const storageFillPct=THREE.MathUtils.clamp(Number(pump.storageFillPct??levelRatio),0,1);this.items.forEach(({obj})=>obj.userData.animate?.(time,dt,{levelRatio,storageFillPct,runningCount:active,flowSpeedMult:Number(h?.pipe?.flowSpeedMult)||1,overflowRisk:!!pump.overflowRisk,flushing:this.flushOn||rain>.6}));this.flow?.forEach?.(effect=>effect.update?.(dt*(Number(h?.pipe?.flowSpeedMult)||1)));if(this.rainOn||this.flushOn||this.devices.some(d=>statusFault(d.status)))this.engine.markActive?.() }
+  dispose() { this.disposed = true;this.progressive?.dispose?.();this.progressive?.cancel?.();this.weather?.dispose?.(); this.engine.setTick?.(null); this.resizeObserver?.disconnect(); this.canvas?.removeEventListener('click', this.onClick); this.engine.setLabels?.([]); this.root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose()); else o.material?.dispose?.() }); this.flow?.forEach?.(effect => effect?.dispose?.()); this.flow?.dispose?.() }
 }
 
 export { VIEWS, MODEL_NAMES }
