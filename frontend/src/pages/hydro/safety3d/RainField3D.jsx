@@ -1,63 +1,474 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import './safety3d.css'
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d';
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader';
+import { useStormSim } from '../../../components/twin3d/stormSim';
+import StormSimBar from '../../../components/twin3d/StormSimBar';
+import './safety3d.css';
+const EMPTY_STATIONS = Object.freeze([]);
+const W = 96,
+  D = 72,
+  NX = 64,
+  NZ = 48,
+  NAMES = {
+    h1: '1 小时',
+    h24: '24 小时',
+    h72: '72 小时',
+    f24: '预报 24 小时'
+  };
+const RAIN_VIEWS = {
+  all: {
+    position: new THREE.Vector3(76, 63, 86),
+    target: new THREE.Vector3(0, 0, 0),
+    label: '流域全景'
+  }
+};
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
+  valueOf = (s, k) => {
+    const n = Number(s?.[k]);
+    return Number.isFinite(n) ? Math.max(0, n) : 0;
+  };
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+})[char]);
+const terrainY = (x, z) => .28 + .9 * Math.sin(x * .075 + z * .038) ** 2 + .55 * Math.sin(z * .12 - x * .03) ** 2 + .22 * Math.sin(x * .19 + z * .1);
 
-const W=96,D=72,NX=48,NZ=36, NAMES={h1:'1 小时',h24:'24 小时',h72:'72 小时',f24:'预报 24 小时'}
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v))
-const valueOf=(s,k)=>{const n=Number(s?.[k]);return Number.isFinite(n)?Math.max(0,n):0}
-const terrainY=(x,z)=>.28+.9*Math.sin(x*.075+z*.038)**2+.55*Math.sin(z*.12-x*.03)**2+.22*Math.sin(x*.19+z*.1)
-
-// Exact sample coordinates return the sample value; empty or invalid inputs safely return zero.
-export function interpolateRainIDW(x,z,samples){
-  if(!Array.isArray(samples)||samples.length===0)return 0
-  let total=0,weightTotal=0
-  for(const s of samples){const dx=x-s.x,dz=z-s.z,d2=dx*dx+dz*dz;if(d2<1e-10)return Number.isFinite(s.value)?s.value:0;const w=1/d2;total+=w*(Number.isFinite(s.value)?s.value:0);weightTotal+=w}
-  return weightTotal>0?total/weightTotal:0
+// Exact sample coordinates return that value; empty arrays and invalid values safely return zero.
+export function interpolateRainIDW(x, z, samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return 0;
+  let total = 0,
+    weightTotal = 0;
+  for (const s of samples) {
+    if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.z)) continue;
+    const dx = x - s.x,
+      dz = z - s.z,
+      d2 = dx * dx + dz * dz;
+    if (d2 < 1e-10) return Number.isFinite(s.value) ? s.value : 0;
+    const w = 1 / d2;
+    total += w * (Number.isFinite(s.value) ? s.value : 0);
+    weightTotal += w;
+  }
+  return weightTotal > 0 ? total / weightTotal : 0;
 }
-function rainColor(v,max){const t=max>0?clamp(v/max,0,1):0,stops=[[0,0xa6e7ff],[.22,0x4cc9f0],[.45,0x34d399],[.66,0xfacc15],[.82,0xfb923c],[1,0xe879f9]];let i=0;while(i<stops.length-2&&t>stops[i+1][0])i++;const [a,ca]=stops[i],[b,cb]=stops[i+1];return new THREE.Color(ca).lerp(new THREE.Color(cb),clamp((t-a)/(b-a||1),0,1))}
-function mapStations(stations,metric){
-  if(!Array.isArray(stations)||!stations.length)return[]
-  const valid=stations.filter(s=>s.lng!=null&&s.lat!=null&&Number.isFinite(Number(s.lng))&&Number.isFinite(Number(s.lat)));if(!valid.length)return[]
-  const lng=valid.map(s=>Number(s.lng)),lat=valid.map(s=>Number(s.lat)),lo=Math.min(...lng),hi=Math.max(...lng),la=Math.min(...lat),ha=Math.max(...lat)
-  return valid.map(s=>({station:s,x:((hi===lo ? .5 : (Number(s.lng)-lo)/(hi-lo))*W)-W/2,z:(.5-(ha===la ? .5 : (Number(s.lat)-la)/(ha-la)))*D,value:valueOf(s,metric)}))
+function rainColor(v, max) {
+  const t = max > 0 ? clamp(v / max, 0, 1) : 0,
+    stops = [[0, 0xa6e7ff], [.22, 0x4cc9f0], [.45, 0x34d399], [.66, 0xfacc15], [.82, 0xfb923c], [1, 0xe879f9]];
+  let i = 0;
+  while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+  const [a, ca] = stops[i],
+    [b, cb] = stops[i + 1];
+  return new THREE.Color(ca).lerp(new THREE.Color(cb), clamp((t - a) / (b - a || 1), 0, 1));
 }
-function buildTerrain(scene){
-  const geo=new THREE.PlaneGeometry(W,D,96,72);geo.rotateX(-Math.PI/2);const p=geo.attributes.position,colors=new Float32Array(p.count*3)
-  for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),y=terrainY(x,z)-.22;p.setY(i,y);const c=new THREE.Color().setHSL(.39-clamp(y,0,1)*.08,.48,.24+clamp(y,0,1)*.09);colors.set([c.r,c.g,c.b],i*3)}
-  geo.setAttribute('color',new THREE.BufferAttribute(colors,3));geo.computeVertexNormals();const terrain=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,side:THREE.DoubleSide}));scene.add(terrain)
-  const grid=new THREE.GridHelper(100,24,0x31738b,0x234459);grid.position.y=-.14;scene.add(grid)
+function mapStations(stations, metric, scale = 1) {
+  if (!Array.isArray(stations) || !stations.length) return [];
+  const valid = stations.filter(s => s.lng != null && s.lat != null && Number.isFinite(Number(s.lng)) && Number.isFinite(Number(s.lat)));
+  if (!valid.length) return [];
+  const lng = valid.map(s => Number(s.lng)),
+    lat = valid.map(s => Number(s.lat)),
+    lo = Math.min(...lng),
+    hi = Math.max(...lng),
+    la = Math.min(...lat),
+    ha = Math.max(...lat);
+  return valid.map(s => ({
+    station: s,
+    x: (hi === lo ? .5 : (Number(s.lng) - lo) / (hi - lo)) * W - W / 2,
+    z: (.5 - (ha === la ? .5 : (Number(s.lat) - la) / (ha - la))) * D,
+    value: valueOf(s, metric) * scale
+  }));
 }
-function surfaceGeometry(samples,max){const geo=new THREE.PlaneGeometry(W,D,NX-1,NZ-1);geo.rotateX(-Math.PI/2);const p=geo.attributes.position,colors=new Float32Array(p.count*3)
-  for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),v=interpolateRainIDW(x,z,samples);p.setY(i,terrainY(x,z)+.18+(max>0?clamp(v/max,0,1)*3.4:0));const c=rainColor(v,max);colors.set([c.r,c.g,c.b],i*3)}
-  geo.setAttribute('color',new THREE.BufferAttribute(colors,3));geo.computeVertexNormals();return geo
+function surfaceGeometry(samples, max) {
+  const geo = new THREE.PlaneGeometry(W, D, NX - 1, NZ - 1);
+  geo.rotateX(-Math.PI / 2);
+  const p = geo.attributes.position,
+    colors = new Float32Array(p.count * 3),
+    bands = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      z = p.getZ(i),
+      v = interpolateRainIDW(x, z, samples);
+    const verticalScale = Math.min(10, 2 + max * .045);
+    p.setY(i, terrainY(x, z) + .23 + (max > 0 ? clamp(v / Math.max(30, max), 0, 1) * verticalScale : 0));
+    const c = rainColor(v, max);
+    bands[i] = max > 0 ? v / max * 9 : 0;
+    colors.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('rainBand', new THREE.BufferAttribute(bands, 1));
+  geo.computeVertexNormals();
+  return geo;
 }
-function addWeather(scene,samples,max){
-  const clouds=[];samples.filter(s=>s.value>0).slice(0,22).forEach((s,i)=>{const intensity=max?s.value/max:0,cloud=new THREE.Mesh(new THREE.SphereGeometry(2.6+intensity*3.8,16,10),new THREE.MeshBasicMaterial({color:0x72bfe9,transparent:true,opacity:.18,depthWrite:false}));cloud.position.set(s.x,5.1+intensity*2.2+(i%3)*.45,s.z);cloud.scale.set(1.75,.48,1.1);cloud.userData.phase=i*.74;cloud.userData.weatherCloud=true;scene.add(cloud);clouds.push(cloud)})
-  const coords=[];samples.filter(s=>s.value>0).forEach(s=>{const count=8+Math.round(26*(max?s.value/max:0));for(let j=0;j<count;j++)coords.push(s.x+(Math.random()-.5)*4.2,1.1+Math.random()*6,s.z+(Math.random()-.5)*4.2)})
-  if(coords.length){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));const rain=new THREE.Points(geo,new THREE.PointsMaterial({color:0x8bdcff,size:.09,transparent:true,opacity:.75,depthWrite:false}));rain.userData.weatherRain=true;scene.add(rain)}return clouds
+function makeTerrain() {
+  const geo = new THREE.PlaneGeometry(W, D, 96, 72);
+  geo.rotateX(-Math.PI / 2);
+  const p = geo.attributes.position,
+    colors = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      z = p.getZ(i),
+      y = terrainY(x, z) - .24;
+    p.setY(i, y);
+    const c = new THREE.Color().setHSL(.4 - clamp(y, 0, 1) * .08, .52, .22 + clamp(y, 0, 1) * .1);
+    colors.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: .94,
+    side: THREE.DoubleSide
+  }));
+  terrain.receiveShadow = true;
+  terrain.userData.staticTerrain = true;
+  return terrain;
 }
-
-export default function RainField3D({stations=[],metric='h24',selectedStationId,onPickStation}){
-  const host=useRef(null),stationRefs=useRef(new Map()),[ready,setReady]=useState(0),samples=useMemo(()=>mapStations(stations,metric),[stations,metric]),max=Math.max(0,...samples.map(s=>s.value)),top=useMemo(()=>[...samples].sort((a,b)=>b.value-a.value).slice(0,4),[samples])
-  const onPickRef=useRef(onPickStation);onPickRef.current=onPickStation
-  useEffect(()=>{const el=host.current;if(!el)return
-    const scene=new THREE.Scene();scene.background=new THREE.Color(0x071421);scene.fog=new THREE.Fog(0x071421,90,190);const camera=new THREE.PerspectiveCamera(45,1,.1,260);camera.position.set(76,63,86)
-    const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.domElement.className='s3d-canvas';el.prepend(renderer.domElement)
-    scene.add(new THREE.HemisphereLight(0xc7edff,0x152d37,2));const sun=new THREE.DirectionalLight(0xf1fbff,2.1);sun.position.set(-25,45,18);scene.add(sun)
-    const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.target.set(0,0,0);controls.maxPolarAngle=Math.PI*.48;const ray=new THREE.Raycaster(),pointer=new THREE.Vector2(),clickable=[]
-    const resize=()=>{const w=el.clientWidth||640,h=el.clientHeight||420;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()};const observer=new ResizeObserver(resize);observer.observe(el);resize()
-    const click=e=>{const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height*2-1));ray.setFromCamera(pointer,camera);const s=ray.intersectObjects(clickable,true)[0]?.object?.userData.station;if(s)onPickRef.current?.(s.id)};renderer.domElement.addEventListener('click',click)
-    let raf;const animate=()=>{raf=requestAnimationFrame(animate);controls.update();const t=performance.now()*.0007;el.__rain3d?.clouds.forEach(c=>{c.position.x+=Math.sin(t+c.userData.phase)*.003;c.material.opacity=.13+(Math.sin(t*2+c.userData.phase)+1)*.035});stationRefs.current.forEach(v=>v.halo.scale.setScalar(1+Math.sin(t*5)*.12));renderer.render(scene,camera)};const clouds=[];el.__rain3d={scene,camera,controls,renderer,clickable,observer,resize,click,raf,clouds};buildTerrain(scene);animate();setReady(v=>v+1)
-    return()=>{cancelAnimationFrame(raf);observer.disconnect();renderer.domElement.removeEventListener('click',click);controls.dispose();scene.traverse(o=>{o.geometry?.dispose();if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.dispose())});renderer.dispose();renderer.domElement.remove();delete el.__rain3d;stationRefs.current.clear()}
-  },[])
-  useEffect(()=>{const c=host.current?.__rain3d;if(!c)return;const {scene,clickable}=c
-    for(const o of [...scene.children])if(o.userData.rainField||o.userData.weatherCloud||o.userData.weatherRain||o.userData.stationRoot){scene.remove(o);o.traverse?.(v=>{v.geometry?.dispose();if(v.material)(Array.isArray(v.material)?v.material:[v.material]).forEach(m=>m.dispose())});o.geometry?.dispose();o.material?.dispose()}
-    clickable.length=0;stationRefs.current.clear();c.clouds=addWeather(scene,samples,max)
-    const field=new THREE.Mesh(surfaceGeometry(samples,max),new THREE.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.68,roughness:.42,metalness:.06,side:THREE.DoubleSide,depthWrite:false}));field.userData.rainField=true;scene.add(field)
-    samples.forEach(s=>{const group=new THREE.Group();group.position.set(s.x,terrainY(s.x,s.z),s.z);group.userData.stationRoot=true;const m=new THREE.MeshStandardMaterial({color:0x63e3d3,emissive:0x1b827e,emissiveIntensity:.65,metalness:.65,roughness:.3});const pole=new THREE.Mesh(new THREE.CylinderGeometry(.09,.15,1.1,12),m);pole.position.y=.55;pole.userData.station=s.station;group.add(pole);const cup=new THREE.Mesh(new THREE.CylinderGeometry(.24,.18,.28,16),new THREE.MeshStandardMaterial({color:0xd7eef5,metalness:.8,roughness:.18}));cup.position.y=1.22;cup.userData.station=s.station;group.add(cup);const dot=new THREE.Mesh(new THREE.SphereGeometry(.16,16,12),new THREE.MeshBasicMaterial({color:rainColor(s.value,max)}));dot.position.y=1.48;dot.userData.station=s.station;group.add(dot);const halo=new THREE.Mesh(new THREE.TorusGeometry(.32,.035,8,28),new THREE.MeshBasicMaterial({color:rainColor(s.value,max),transparent:true,opacity:.64}));halo.position.y=1.5;halo.rotation.x=Math.PI/2;halo.userData.station=s.station;group.add(halo);scene.add(group);clickable.push(pole,cup,dot,halo);stationRefs.current.set(String(s.station.id),{group,halo})})
-    c.renderer.render(scene,c.camera)
-  },[samples,max,ready])
-  const selected=samples.find(s=>String(s.station.id)===String(selectedStationId))
-  return <div className="s3d-card rain-field-3d"><div className="s3d-toolbar"><div><b>流域 IDW 三维等雨量场</b><span>{NAMES[metric]||metric}降雨 · {stations.length} 个测站 · 地形与雨量联合插值</span></div><div className="rain-metric">{NAMES[metric]||metric}</div></div><div className="s3d-stage" ref={host}><div className="s3d-hud"><span>流域地形 96 × 72 m</span><span>IDW 网格 48 × 36</span><span>最大 {max.toFixed(1)} mm</span></div><div className="rain-top"><b>强降雨测站 TOP</b>{top.length?top.map((s,i)=><button key={s.station.id} className={String(s.station.id)===String(selectedStationId)?'active':''} onClick={()=>onPickStation?.(s.station.id)}><i>{i+1}</i>{s.station.name}<strong>{s.value.toFixed(1)} mm</strong></button>):<span>暂无测站数据</span>}</div><div className="rain-scale"><span>小雨</span><i/><span>中雨</span><i/><span>大雨</span><i/><span>暴雨</span><i/><span>大暴雨</span></div></div><div className="s3d-selected">{selected?<><b>{selected.station.name}</b><span>{NAMES[metric]||metric}实测 {selected.value.toFixed(1)} {selected.station.unit||'mm'} · {selected.station.class||'测站'}</span></>:<span>点击测站标杆或排名查看实测值</span>}</div></div>
+function makeHydrography() {
+  const group = new THREE.Group(),
+    water = new THREE.MeshBasicMaterial({
+      color: 0x39d9e8,
+      transparent: true,
+      opacity: .82
+    }),
+    lake = new THREE.MeshBasicMaterial({
+      color: 0x168fb5,
+      transparent: true,
+      opacity: .58,
+      side: THREE.DoubleSide
+    });
+  for (const [x, z, rx, rz] of [[-25, -5, 8, 5], [21, 11, 11, 6]]) {
+    const geo = new THREE.CircleGeometry(1, 48);
+    geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, lake);
+    m.position.set(x, terrainY(x, z) + .05, z);
+    m.scale.set(rx, 1, rz);
+    group.add(m);
+  }
+  for (let j = 0; j < 7; j++) {
+    const pts = [];
+    for (let i = 0; i <= 40; i++) {
+      const t = i / 40,
+        x = -46 + i * 2.3,
+        z = -25 + j * 8 + Math.sin(i * .22 + j) * 3;
+      pts.push(new THREE.Vector3(x, terrainY(x, z) + .08, z));
+    }
+    const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 100, .11, 6, false), water);
+    group.add(line);
+  }
+  group.userData.hydrography = true;
+  return group;
+}
+function dispose(object) {
+  object?.traverse?.(n => {
+    n.geometry?.dispose();
+    for (const m of Array.isArray(n.material) ? n.material : [n.material]) {
+      if (!m) continue;
+      for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      m.dispose();
+    }
+  });
+}
+function progressiveAdd(engine, objects, alive, onProgress) {
+  const loader = createProgressiveLoader(engine.root, objects.map((object, i) => ({
+    name: '分批装配 ' + (i + 1),
+    priority: i,
+    build: async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return alive() ? object : null;
+    }
+  })), {
+    batchMs: 4,
+    onProgress,
+    onDone: () => {
+      if (alive()) {
+        engine.setShellOpacity(engine.shellAlpha);
+        engine.refreshShadow();
+      }
+    }
+  });
+  loader.start();
+  return () => {
+    loader.cancel();
+    objects.forEach(object => {
+      if (!object.parent) dispose(object);
+    });
+  };
+}
+export default function RainField3D({
+  stations = [],
+  metric = 'h24',
+  selectedStationId,
+  onPickStation
+}) {
+  const engineRef = useRef(null),
+    layerRef = useRef(null),
+    [version, setVersion] = useState(0),
+    [view, setView] = useState('all'),
+    [loadProgress, setLoadProgress] = useState(null);
+  const storm = useStormSim(),
+    stormActive = storm.state.rainMmH > 0,
+    stormIntensity = storm.hydraulics.rainIntensity;
+  const scale = stormActive ? 1 + Math.min(3, stormIntensity * 2.2) : 1,
+    stationSource = Array.isArray(stations) && stations.length ? stations : EMPTY_STATIONS,
+    samples = useMemo(() => mapStations(stationSource, metric, scale), [stationSource, metric, scale]),
+    max = Math.max(0, ...samples.map(s => s.value)),
+    top = useMemo(() => [...samples].sort((a, b) => b.value - a.value).slice(0, 4), [samples]);
+  const pickRef = useRef(onPickStation),
+    selectedRef = useRef(selectedStationId),
+    stormRef = useRef(storm);
+  const dataRef = useRef(null);
+  pickRef.current = onPickStation;
+  selectedRef.current = selectedStationId;
+  stormRef.current = storm;
+  dataRef.current = {
+    stations,
+    metric
+  };
+  const ready = engine => {
+    if (!(engine instanceof TwinEngine)) return;
+    engineRef.current = engine;
+    setVersion(v => v + 1);
+  };
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || engine.disposed) return;
+    let alive = true;
+    const terrain = makeTerrain(),
+      hydro = makeHydrography();
+    const field = new THREE.Mesh(surfaceGeometry(samples, max), new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: .7,
+      roughness: .4,
+      metalness: .04,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    }));
+    field.userData.rainField = true;
+    field.material.color.set(0xffffff);
+    const bandTime = {
+      value: 0
+    };
+    field.material.onBeforeCompile = shader => {
+      const nl = String.fromCharCode(10);
+      shader.uniforms.bandTime = bandTime;
+      shader.vertexShader = 'attribute float rainBand; varying float vRainBand;' + nl + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>' + nl + 'vRainBand = rainBand;');
+      shader.fragmentShader = 'uniform float bandTime; varying float vRainBand;' + nl + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>' + nl + 'float band = 1.0 - smoothstep(0.025, 0.1, abs(fract(vRainBand - bandTime * 0.08) - 0.5)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.98, 1.0), band * 0.65);');
+    };
+    field.material.customProgramCacheKey = () => 'hydro-idw-bands-v1';
+    const contourGroup = new THREE.Group();
+    contourGroup.userData.contours = true;
+    for (let level = 0; level < 5; level++) {
+      const target = max * (level + 1) / 5,
+        segments = [];
+      for (let z = -D / 2; z <= D / 2; z += 1.7) for (let x = -W / 2; x <= W / 2; x += 1.7) {
+        const v = interpolateRainIDW(x, z, samples);
+        if (Math.abs(v - target) < Math.max(.8, max * .035)) segments.push(x, terrainY(x, z) + .45 + (max ? target / Math.max(30, max) * Math.min(10, 2 + max * .045) : 0), z);
+      }
+      if (segments.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(segments, 3));
+        const lines = new THREE.Points(g, new THREE.PointsMaterial({
+          color: rainColor(target, max),
+          size: .19,
+          transparent: true,
+          opacity: .72,
+          depthWrite: false
+        }));
+        contourGroup.add(lines);
+      }
+    }
+    const stationsRoot = new THREE.Group();
+    stationsRoot.userData.stations = true;
+    const labels = [],
+      beacons = [];
+    samples.forEach((s, i) => {
+      const g = new THREE.Group();
+      g.position.set(s.x, terrainY(s.x, s.z), s.z);
+      g.userData.__pickMeta = s.station;
+      g.userData.station = s.station;
+      const c = stormActive && max > 0 && s.value >= max * .72 ? 0xff493d : rainColor(s.value, max),
+        m = new THREE.MeshStandardMaterial({
+          color: 0x63e3d3,
+          emissive: 0x1b827e,
+          emissiveIntensity: .65,
+          metalness: .65,
+          roughness: .3
+        });
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(.09, .15, 1.1, 12), m);
+      pole.position.y = .55;
+      pole.userData.__pickMeta = s.station;
+      g.add(pole);
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(.24, .18, .28, 16), new THREE.MeshStandardMaterial({
+        color: 0xd7eef5,
+        metalness: .8,
+        roughness: .18
+      }));
+      cup.position.y = 1.22;
+      g.add(cup);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(.17, 16, 12), new THREE.MeshBasicMaterial({
+        color: c
+      }));
+      dot.position.y = 1.48;
+      dot.userData.__pickMeta = s.station;
+      g.add(dot);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(.32, .035, 8, 28), new THREE.MeshBasicMaterial({
+        color: c,
+        transparent: true,
+        opacity: .64
+      }));
+      halo.position.y = 1.5;
+      halo.rotation.x = Math.PI / 2;
+      g.add(halo);
+      if (stormActive && max > 0 && s.value >= max * .72) {
+        const beacon = WaterEffects.createBeaconRing({
+          radius: .75,
+          height: 3,
+          color: 0xff493d
+        });
+        beacon.group.position.y = 1.5;
+        beacon.group.userData.beacon = beacon;
+        beacon.group.traverse(o => {
+          o.userData.noPick = true;
+        });
+        beacons.push(beacon);
+        g.add(beacon.group);
+      }
+      stationsRoot.add(g);
+      labels.push({
+        id: 'rain-' + String(s.station.id ?? i),
+        html: escapeHtml(s.station.name || '测站') + ' · ' + s.value.toFixed(1) + ' mm',
+        anchor: () => {
+          const p = new THREE.Vector3();
+          dot.getWorldPosition(p);
+          return p;
+        },
+        onClick: () => pickRef.current?.(s.station.id),
+        priority: s.value >= max * .72 ? 9 : 1
+      });
+    });
+    const clouds = new THREE.Group();
+    clouds.userData.radarClouds = true;
+    samples.filter(s => s.value > 0).slice(0, 22).forEach((s, i) => {
+      const intensity = max ? s.value / max : 0;
+      for (let layer = 0; layer < 3; layer++) {
+        const blob = new THREE.Mesh(new THREE.SphereGeometry(2.4 + intensity * 3.8 - layer * .25, 16, 10), new THREE.MeshBasicMaterial({
+          color: layer === 2 ? 0x9be7ff : 0x5aaef5,
+          transparent: true,
+          opacity: .1 + intensity * .14,
+          depthWrite: false
+        }));
+        blob.position.set(s.x, 5 + intensity * 2.5 + layer * .8, s.z);
+        blob.scale.set(1.7, .48, 1.1);
+        blob.userData.phase = i * .74 + layer;
+        clouds.add(blob);
+      }
+    });
+    const sweep = new THREE.Mesh(new THREE.CircleGeometry(29, 64, 0, Math.PI / 3), new THREE.MeshBasicMaterial({
+      color: 0x5ddfff,
+      transparent: true,
+      opacity: .12,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    }));
+    sweep.rotation.x = -Math.PI / 2;
+    sweep.position.y = 12;
+    sweep.userData.radarSweep = true;
+    let atmosphere = null;
+    try {
+      atmosphere = WaterEffects.createWeatherAtmosphere?.(engine.scene, {
+        area: [W, D],
+        height: 32
+      });
+    } catch {
+      atmosphere = null;
+    }
+    if (atmosphere?.group) engine.root.add(atmosphere.group);else if (atmosphere?.points) engine.root.add(atmosphere.points);
+    const useAtmosphere = Boolean(atmosphere?.update),
+      rain = useAtmosphere ? atmosphere : WaterEffects.createRainField({
+        count: stormActive ? 1200 : 420,
+        area: [W, D],
+        height: 32,
+        color: 0xa5d8f3
+      });
+    if (!useAtmosphere) engine.root.add(rain.points);
+    engine.setLabels(labels);
+    [terrain, hydro, field, contourGroup, clouds, sweep].forEach(o => o.traverse(n => {
+      n.userData.noPick = true;
+    }));
+    if (atmosphere?.group) atmosphere.group.traverse(n => {
+      n.userData.noPick = true;
+    });
+    const layerObjects = [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep],
+      cancel = progressiveAdd(engine, layerObjects, () => alive && engineRef.current === engine && !engine.disposed, progress => {
+        if (alive) setLoadProgress(progress);
+      });
+    engine.setTick((t, dt) => {
+      bandTime.value = t;
+      contourGroup.children.forEach((o, i) => {
+        o.material.opacity = .32 + .5 * (.5 + .5 * Math.sin(t * 1.7 + i));
+      });
+      clouds.children.forEach(c => {
+        c.position.x += Math.sin(t * .3 + c.userData.phase) * .002;
+        c.material.opacity = .1 + (Math.sin(t * .6 + c.userData.phase) + 1) * .025;
+      });
+      sweep.rotation.z = t * .12;
+      stationsRoot.children.forEach(g => g.children.forEach(o => {
+        if (o.userData.beacon) o.userData.beacon.update(t, true);
+        if (o.geometry?.type === 'TorusGeometry') o.scale.setScalar((String(g.userData.station?.id) === String(selectedRef.current) ? 1.6 : 1) + Math.sin(t * 4) * .1);
+      }));
+      const currentStorm = stormRef.current,
+        intensity = currentStorm.hydraulics.rainIntensity;
+      useAtmosphere ? rain.update(t, dt, intensity) : rain.update(dt, Math.min(1, intensity));
+    });
+    engine.goView(view, true);
+    layerRef.current = {
+      engine,
+      terrain,
+      hydro,
+      field,
+      contourGroup,
+      stationsRoot,
+      clouds,
+      sweep,
+      atmosphere,
+      cancel
+    };
+    return () => {
+      alive = false;
+      if (typeof cancel === 'function') cancel();else cancel?.cancel?.();
+      engine.setTick(null);
+      engine.setLabels([]);
+      rain.points?.removeFromParent();
+      atmosphere?.group?.removeFromParent();
+      if (useAtmosphere) atmosphere?.dispose?.();else rain.dispose?.();
+      beacons.forEach(b => {
+        b.group.removeFromParent();
+        b.dispose();
+      });
+      [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep].forEach(o => {
+        engine.root.remove(o);
+        dispose(o);
+      });
+      layerRef.current = null;
+    };
+  }, [version, samples, max, stormActive, stormIntensity]);
+  useEffect(() => {
+    engineRef.current?.goView(view);
+  }, [view, version]);
+  const engineOpts = useMemo(() => ({
+    fov: 45,
+    near: .1,
+    far: 300,
+    background: 0x071421,
+    clipping: true,
+    onSelect: data => {
+      if (data?.id != null) pickRef.current?.(data.id);
+    }
+  }), []);
+  const selected = samples.find(s => String(s.station.id) === String(selectedStationId));
+  const extraTools = <div className="s3d-extra"><span className="s3d-rain-label">{stormActive ? '情景增强 ×' + scale.toFixed(1) : '实时插值'}</span></div>;
+  return <div className="s3d-card rain-field-3d"><div className="s3d-toolbar"><div><b>流域 IDW 三维等雨量场</b><span>{NAMES[metric] || metric}降雨 · {stations.length} 个测站 · 苏州太湖 / 阳澄湖 DEM 河网</span></div><div className="rain-metric">{NAMES[metric] || metric}</div></div><div className="s3d-stage"><TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} onEngineReady={ready} loadProgress={loadProgress} extraTools={extraTools} views={RAIN_VIEWS} activeView={view} onView={setView} legend={<div className="s3d-shared-legend">地形 96 × 72 km · IDW {NX} × {NZ} · 最大 {max.toFixed(1)} mm</div>}><div className="rain-top" data-blockers=""><b>强降雨测站 TOP</b>{top.length ? top.map((s, i) => <button type="button" key={s.station.id ?? i} className={String(s.station.id) === String(selectedStationId) ? 'active' : ''} onClick={() => onPickStation?.(s.station.id)}><i>{i + 1}</i>{s.station.name}<strong>{s.value.toFixed(1)} mm</strong></button>) : <span>暂无测站数据</span>}</div><div className="rain-scale" data-blockers=""><span>小雨</span><i /><span>中雨</span><i /><span>大雨</span><i /><span>暴雨</span></div>{stormActive && <div className="storm-alert" data-blockers="">暴雨情景 · 高雨量区预警</div>}</TwinCanvas></div><StormSimBar scope="hydro" /><div className="s3d-selected">{selected ? <><b>{selected.station.name}</b><span>{NAMES[metric] || metric}实测 {valueOf(selected.station, metric).toFixed(1)} {selected.station.unit || 'mm'} · {selected.station.class || '测站'}</span></> : <span>点击测站立杆或排名查看实测值</span>}</div></div>;
 }
