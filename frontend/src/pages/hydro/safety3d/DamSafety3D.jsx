@@ -4,12 +4,11 @@ import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader';
 import { useStormSim } from '../../../components/twin3d/stormSim';
 import StormSimBar from '../../../components/twin3d/StormSimBar';
+import { createSceneLabels, watchModelFrame } from '../twin3d/sceneLayout.js';
 import './safety3d.css';
 const EMPTY_POINTS = Object.freeze([]);
 const VIEWS = {
   all: {
-    position: new THREE.Vector3(20, 14, 25),
-    target: new THREE.Vector3(0, 1, 0),
     label: '工程 X 光全景'
   },
   crest: {
@@ -175,7 +174,7 @@ function progressiveAdd(engine, objects, alive, onProgress, onError) {
     }
   })), {
     batchMs: 4,
-    onProgress,
+    onProgress: progress => onProgress(progress.pct),
     onError: cause => {
       if (alive()) onError?.(cause.message || '三维装配失败');
     },
@@ -184,6 +183,7 @@ function progressiveAdd(engine, objects, alive, onProgress, onError) {
         engine.setShellOpacity(engine.shellAlpha);
         engine.setClipX(engine._clipValues?.x ?? null);
         engine.refreshShadow();
+        onProgress(1);
       }
     }
   });
@@ -208,8 +208,11 @@ export default function DamSafety3D({
     [section, setSection] = useState(false),
     [clip, setClip] = useState(.25),
     [version, setVersion] = useState(0),
-    [loadProgress, setLoadProgress] = useState(null),
+    [loadProgress, setLoadProgress] = useState(0),
     [loadError, setLoadError] = useState('');
+  const sceneViews = useMemo(() => ({ ...VIEWS }), []);
+  const viewRef = useRef(view), hoveredRef = useRef(null);
+  viewRef.current = view;
   const storm = useStormSim(),
     stormActive = storm.state.rainMmH > 0;
   const gate = /闸/.test(project?.kind || ''),
@@ -232,6 +235,7 @@ export default function DamSafety3D({
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
     let alive = true;
+    setLoadProgress(0);
     const objects = damParts(gate),
       cancel = progressiveAdd(engine, objects, () => alive && engineRef.current === engine && !engine.disposed, progress => {
         if (alive) setLoadProgress(progress);
@@ -334,11 +338,12 @@ export default function DamSafety3D({
       }
       sensors.add(g);
     });
-    engine.setLabels(indexed.map(({
+    const labels = createSceneLabels(engine, indexed.map(({
       pt,
       i
     }) => ({
       id: 'dam-' + String(pt.id ?? i),
+      dataId: pt.id,
       html: escapeHtml(pt.name || pt.kind || '测点') + ' · ' + escapeHtml(pt.value ?? '--') + ' ' + escapeHtml(pt.unit || ''),
       anchor: () => {
         const p = new THREE.Vector3();
@@ -347,10 +352,16 @@ export default function DamSafety3D({
       },
       onClick: () => pickRef.current?.(pt.id),
       priority: pt.exceeded ? 9 : 1
-    })));
+    })), () => [selectedRef.current, hoveredRef.current]);
+    const stopFraming = watchModelFrame(engine, objects, {
+      views: sceneViews, direction: [1, .65, 1.2],
+      insets: { top: 118, bottom: 190, left: 24, right: 24 },
+      activeView: () => viewRef.current,
+    });
     let level = .95,
       shellAlpha = opacity;
     engine.setTick((t, dt) => {
+      labels.update();
       water.update(t);
       const intensity = stormRef.current.hydraulics.rainIntensity;
       const stress = (stormRef.current.hydraulics.hydro.reservoirInflowMult - 1) / 3.5;
@@ -380,7 +391,6 @@ export default function DamSafety3D({
     });
     engine.setShellOpacity(opacity);
     engine.setClipX(section ? .25 : null);
-    engine.goView(view, true);
     modelRef.current = {
       engine,
       objects,
@@ -393,7 +403,8 @@ export default function DamSafety3D({
       alive = false;
       if (typeof cancel === 'function') cancel();else cancel?.cancel?.();
       engine.setTick(null);
-      engine.setLabels([]);
+      labels.dispose();
+      stopFraming();
       engine.root.remove(sensors, water.mesh, rainObject);
       if (useAtmosphere) atmosphere?.dispose?.();else rain.dispose?.();
       water.dispose();
@@ -410,7 +421,7 @@ export default function DamSafety3D({
       });
       modelRef.current = null;
     };
-  }, [version, gate, points]);
+  }, [version, gate, points, sceneViews]);
   useEffect(() => {
     const e = engineRef.current;
     if (!e || e.disposed) return;
@@ -424,16 +435,24 @@ export default function DamSafety3D({
       far: 180,
       background: 0x06111f,
       clipping: true,
+      onHover: data => { hoveredRef.current = data?.id ?? null; },
       onSelect: data => {
         if (data?.id != null) pickRef.current?.(data.id);
       }
     }), []);
-  return <div className="s3d-card dam-safety-3d"><div className="s3d-toolbar"><div><b>{gate ? '大型水闸枢纽' : '大坝工程'} X 光监测场</b><span>{project?.name || '当前工程'} · {project?.safetyClass ? '安全类别 ' + project.safetyClass : '安全监测'}</span></div></div><div className="s3d-stage"><TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} views={VIEWS} activeView={view} onView={setView} loadProgress={loadProgress} error={loadError} extraTools={<div className="s3d-extra"><label>外壳透视<input aria-label="外壳透明度" type="range" min=".05" max="1" step=".01" value={opacity} onChange={e => setOpacity(Number(e.target.value))} /></label><button type="button" aria-pressed={section} className={section ? 'active' : ''} onClick={() => setSection(v => !v)}>{section ? '关闭截面剖切' : '开启截面剖切'}</button></div>} clipRange={{
-        min: -7,
-        max: 7,
-        step: .1
-      }} clipValue={section ? clip : null} onClipChange={value => {
-        setClip(value);
-        setSection(true);
-      }} clipAxis="x" onEngineReady={ready} legend={<div className="s3d-shared-legend">{points.length} 个测点 · {points.filter(p => p.exceeded).length} 个超限 · 变形箭头放大示意</div>}><div className="s3d-hud" data-blockers=""><span>{points.length} 个测点</span><span>{points.filter(p => p.exceeded).length} 个超限</span>{stormActive && <span className="storm-alert">暴雨联动 · 扬压力逐步上升</span>}</div></TwinCanvas></div><StormSimBar scope="hydro" /><div className="s3d-selected">{selected ? <><b>{selected.name}</b><span>{selected.kind} · {selected.value ?? '--'} {selected.unit || ''} / 限值 {selected.limit ?? '--'} {selected.unit || ''}</span></> : <span>选择三维测点查看实时监测值</span>}</div></div>;
+  return <div className="s3d-card dam-safety-3d">
+    <div className="s3d-stage">
+      <TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} views={sceneViews} activeView={view} onView={setView}
+        loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError}
+        extraTools={<div className="s3d-extra"><label>外壳透视<input aria-label="外壳透明度" type="range" min=".05" max="1" step=".01" value={opacity} onChange={e => setOpacity(Number(e.target.value))} /></label><button type="button" aria-pressed={section} className={section ? 'active' : ''} onClick={() => setSection(v => !v)}>{section ? '关闭截面剖切' : '开启截面剖切'}</button></div>}
+        clipRange={{ min: -7, max: 7, step: .1 }} clipValue={section ? clip : null}
+        onClipChange={value => { setClip(value); setSection(true); }} clipAxis="x" onEngineReady={ready}
+        legend={<div className="s3d-shared-legend">{points.length} 个测点 · {points.filter(p => p.exceeded).length} 个超限 · 关键标牌默认显示，悬停或选择查看其余</div>}>
+        <header className="s3d-toolbar" data-blockers=""><div><b>{gate ? '大型水闸枢纽' : '大坝工程'} X 光监测场</b><span>{project?.name || '当前工程'} · {project?.safetyClass ? '安全类别 ' + project.safetyClass : '安全监测'}</span></div></header>
+        <div className="s3d-hud" data-blockers=""><span>{points.length} 个测点</span><span>{points.filter(p => p.exceeded).length} 个超限</span>{stormActive && <span className="storm-alert">暴雨联动 · 扬压力逐步上升</span>}</div>
+        <div className="s3d-storm" data-blockers=""><StormSimBar scope="hydro" compact /></div>
+        <div className="s3d-selected" data-blockers="">{selected ? <><b>{selected.name}</b><span>{selected.kind} · {selected.value ?? '--'} {selected.unit || ''} / 限值 {selected.limit ?? '--'} {selected.unit || ''}</span></> : <span>选择三维测点查看实时监测值</span>}</div>
+      </TwinCanvas>
+    </div>
+  </div>;
 }

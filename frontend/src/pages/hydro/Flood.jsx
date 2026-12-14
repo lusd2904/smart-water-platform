@@ -160,7 +160,7 @@ export default function Flood() {
         <button key={k} type="button" role="tab" aria-selected={tab === k} className={'hud-btn sm' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{name}</button>)}
     </div>
     <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 480px', display: tab === 'dispatch' ? undefined : 'none' }}>
-      <HudPanel title="抢险队伍物资一张图" icon="map" noPad>
+      <HudPanel title="抢险队伍物资一张图" icon="map" noPad bodyStyle={{ overflow: 'hidden' }}>
         <div className="hyd-dispatch-stage-tabs" role="tablist" aria-label="防汛主画布视图">
           <button type="button" role="tab" aria-selected={dispatchStage === 'map'} className={dispatchStage === 'map' ? 'active' : ''} onClick={() => setDispatchStage('map')}>防汛态势地图</button>
           <button type="button" role="tab" aria-selected={dispatchStage === 'gate3d'} className={dispatchStage === 'gate3d' ? 'active' : ''} onClick={() => setDispatchStage('gate3d')}>水闸生态泄流 3D</button>

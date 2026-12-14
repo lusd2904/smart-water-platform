@@ -170,9 +170,9 @@ export default function Project() {
     <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
   </div>
 
-  if (view === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+  if (view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
     <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={curP?.id} onPickPoint={id => setPid(id)} /></Suspense>
-    <button type="button" className="hyd-3d-pill" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
+    <button type="button" className="hyd-3d-pill" data-blockers="" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
   </div>
   return <HudStage bg={<Map3D m={m} />}>
     <div className="sup-a-top">{kpis}</div>

@@ -4,6 +4,7 @@ import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader';
 import { useStormSim } from '../../../components/twin3d/stormSim';
 import StormSimBar from '../../../components/twin3d/StormSimBar';
+import { createSceneLabels, watchModelFrame } from '../twin3d/sceneLayout.js';
 import './safety3d.css';
 const EMPTY_STATIONS = Object.freeze([]);
 const W = 96,
@@ -18,8 +19,6 @@ const W = 96,
   };
 const RAIN_VIEWS = {
   all: {
-    position: new THREE.Vector3(76, 63, 86),
-    target: new THREE.Vector3(0, 0, 0),
     label: '流域全景'
   }
 };
@@ -65,7 +64,7 @@ function rainColor(v, max) {
 }
 function mapStations(stations, metric, scale = 1) {
   if (!Array.isArray(stations) || !stations.length) return [];
-  const valid = stations.filter(s => s.lng != null && s.lat != null && Number.isFinite(Number(s.lng)) && Number.isFinite(Number(s.lat)));
+  const valid = stations.filter(s => s?.lng != null && s?.lat != null && Number.isFinite(Number(s.lng)) && Number.isFinite(Number(s.lat)));
   if (!valid.length) return [];
   const lng = valid.map(s => Number(s.lng)),
     lat = valid.map(s => Number(s.lat)),
@@ -170,7 +169,7 @@ function dispose(object) {
     }
   });
 }
-function progressiveAdd(engine, objects, alive, onProgress) {
+function progressiveAdd(engine, objects, alive, onProgress, onError) {
   const loader = createProgressiveLoader(engine.root, objects.map((object, i) => ({
     name: '分批装配 ' + (i + 1),
     priority: i,
@@ -180,11 +179,13 @@ function progressiveAdd(engine, objects, alive, onProgress) {
     }
   })), {
     batchMs: 4,
-    onProgress,
+    onProgress: progress => onProgress(progress.pct),
+    onError: cause => { if (alive()) onError(cause?.message || '雨量场装配失败'); },
     onDone: () => {
       if (alive()) {
         engine.setShellOpacity(engine.shellAlpha);
         engine.refreshShadow();
+        onProgress(1);
       }
     }
   });
@@ -206,7 +207,11 @@ export default function RainField3D({
     layerRef = useRef(null),
     [version, setVersion] = useState(0),
     [view, setView] = useState('all'),
-    [loadProgress, setLoadProgress] = useState(null);
+    [loadProgress, setLoadProgress] = useState(0),
+    [loadError, setLoadError] = useState('');
+  const sceneViews = useMemo(() => ({ ...RAIN_VIEWS }), []);
+  const viewRef = useRef(view), hoveredRef = useRef(null);
+  viewRef.current = view;
   const storm = useStormSim(),
     stormActive = storm.state.rainMmH > 0,
     stormIntensity = storm.hydraulics.rainIntensity;
@@ -235,6 +240,8 @@ export default function RainField3D({
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
     let alive = true;
+    setLoadProgress(0);
+    setLoadError('');
     const terrain = makeTerrain(),
       hydro = makeHydrography();
     const field = new THREE.Mesh(surfaceGeometry(samples, max), new THREE.MeshStandardMaterial({
@@ -339,6 +346,7 @@ export default function RainField3D({
       stationsRoot.add(g);
       labels.push({
         id: 'rain-' + String(s.station.id ?? i),
+        dataId: s.station.id,
         html: escapeHtml(s.station.name || '测站') + ' · ' + s.value.toFixed(1) + ' mm',
         anchor: () => {
           const p = new THREE.Vector3();
@@ -346,7 +354,7 @@ export default function RainField3D({
           return p;
         },
         onClick: () => pickRef.current?.(s.station.id),
-        priority: s.value >= max * .72 ? 9 : 1
+        priority: max > 0 ? 1 + 7 * s.value / max : 1
       });
     });
     const clouds = new THREE.Group();
@@ -394,7 +402,12 @@ export default function RainField3D({
         color: 0xa5d8f3
       });
     if (!useAtmosphere) engine.root.add(rain.points);
-    engine.setLabels(labels);
+    const sceneLabels = createSceneLabels(engine, labels, () => [selectedRef.current, hoveredRef.current]);
+    const stopFraming = watchModelFrame(engine, [terrain, hydro, field], {
+      views: sceneViews, direction: [1, 1.1, 1.15],
+      insets: { top: 118, bottom: 190, left: 24, right: 24 },
+      activeView: () => viewRef.current,
+    });
     [terrain, hydro, field, contourGroup, clouds, sweep].forEach(o => o.traverse(n => {
       n.userData.noPick = true;
     }));
@@ -404,8 +417,9 @@ export default function RainField3D({
     const layerObjects = [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep],
       cancel = progressiveAdd(engine, layerObjects, () => alive && engineRef.current === engine && !engine.disposed, progress => {
         if (alive) setLoadProgress(progress);
-      });
+      }, setLoadError);
     engine.setTick((t, dt) => {
+      sceneLabels.update();
       bandTime.value = t;
       contourGroup.children.forEach((o, i) => {
         o.material.opacity = .32 + .5 * (.5 + .5 * Math.sin(t * 1.7 + i));
@@ -423,7 +437,6 @@ export default function RainField3D({
         intensity = currentStorm.hydraulics.rainIntensity;
       useAtmosphere ? rain.update(t, dt, intensity) : rain.update(dt, Math.min(1, intensity));
     });
-    engine.goView(view, true);
     layerRef.current = {
       engine,
       terrain,
@@ -440,7 +453,8 @@ export default function RainField3D({
       alive = false;
       if (typeof cancel === 'function') cancel();else cancel?.cancel?.();
       engine.setTick(null);
-      engine.setLabels([]);
+      sceneLabels.dispose();
+      stopFraming();
       rain.points?.removeFromParent();
       atmosphere?.group?.removeFromParent();
       if (useAtmosphere) atmosphere?.dispose?.();else rain.dispose?.();
@@ -454,21 +468,33 @@ export default function RainField3D({
       });
       layerRef.current = null;
     };
-  }, [version, samples, max, stormActive, stormIntensity]);
-  useEffect(() => {
-    engineRef.current?.goView(view);
-  }, [view, version]);
+  }, [version, samples, max, stormActive, stormIntensity, sceneViews]);
   const engineOpts = useMemo(() => ({
     fov: 45,
     near: .1,
     far: 300,
     background: 0x071421,
     clipping: true,
+    onHover: data => { hoveredRef.current = data?.id ?? null; },
     onSelect: data => {
       if (data?.id != null) pickRef.current?.(data.id);
     }
   }), []);
   const selected = samples.find(s => String(s.station.id) === String(selectedStationId));
   const extraTools = <div className="s3d-extra"><span className="s3d-rain-label">{stormActive ? '情景增强 ×' + scale.toFixed(1) : '实时插值'}</span></div>;
-  return <div className="s3d-card rain-field-3d"><div className="s3d-toolbar"><div><b>流域 IDW 三维等雨量场</b><span>{NAMES[metric] || metric}降雨 · {stations.length} 个测站 · 苏州太湖 / 阳澄湖 DEM 河网</span></div><div className="rain-metric">{NAMES[metric] || metric}</div></div><div className="s3d-stage"><TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} onEngineReady={ready} loadProgress={loadProgress} extraTools={extraTools} views={RAIN_VIEWS} activeView={view} onView={setView} legend={<div className="s3d-shared-legend">地形 96 × 72 km · IDW {NX} × {NZ} · 最大 {max.toFixed(1)} mm</div>}><div className="rain-top" data-blockers=""><b>强降雨测站 TOP</b>{top.length ? top.map((s, i) => <button type="button" key={s.station.id ?? i} className={String(s.station.id) === String(selectedStationId) ? 'active' : ''} onClick={() => onPickStation?.(s.station.id)}><i>{i + 1}</i>{s.station.name}<strong>{s.value.toFixed(1)} mm</strong></button>) : <span>暂无测站数据</span>}</div><div className="rain-scale" data-blockers=""><span>小雨</span><i /><span>中雨</span><i /><span>大雨</span><i /><span>暴雨</span></div>{stormActive && <div className="storm-alert" data-blockers="">暴雨情景 · 高雨量区预警</div>}</TwinCanvas></div><StormSimBar scope="hydro" /><div className="s3d-selected">{selected ? <><b>{selected.station.name}</b><span>{NAMES[metric] || metric}实测 {valueOf(selected.station, metric).toFixed(1)} {selected.station.unit || 'mm'} · {selected.station.class || '测站'}</span></> : <span>点击测站立杆或排名查看实测值</span>}</div></div>;
+  return <div className="s3d-card rain-field-3d">
+    <div className="s3d-stage">
+      <TwinCanvas className="s3d-shared-canvas" engineOpts={engineOpts} onEngineReady={ready}
+        loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError}
+        extraTools={extraTools} views={sceneViews} activeView={view} onView={setView}
+        legend={<div className="s3d-shared-legend">地形 96 × 72 km · IDW {NX} × {NZ} · 最大 {max.toFixed(1)} mm · 悬停或选择查看测站</div>}>
+        <header className="s3d-toolbar" data-blockers=""><div><b>流域 IDW 三维等雨量场</b><span>{NAMES[metric] || metric}降雨 · {stationSource.length} 个测站 · 苏州太湖 / 阳澄湖 DEM 河网</span></div><div className="rain-metric">{NAMES[metric] || metric}</div></header>
+        <div className="rain-top" data-blockers=""><b>强降雨测站 TOP</b>{top.length ? top.map((s, i) => <button type="button" key={s.station.id ?? i} className={String(s.station.id) === String(selectedStationId) ? 'active' : ''} onClick={() => onPickStation?.(s.station.id)}><i>{i + 1}</i><span>{s.station.name}</span><strong>{s.value.toFixed(1)} mm</strong></button>) : <span>暂无测站数据</span>}</div>
+        <div className="rain-scale" data-blockers=""><span>小雨</span><i /><span>中雨</span><i /><span>大雨</span><i /><span>暴雨</span></div>
+        {stormActive && <div className="storm-alert" data-blockers="">暴雨情景 · 高雨量区预警</div>}
+        <div className="s3d-storm" data-blockers=""><StormSimBar scope="hydro" compact /></div>
+        <div className="s3d-selected" data-blockers="">{selected ? <><b>{selected.station.name}</b><span>{NAMES[metric] || metric}实测 {valueOf(selected.station, metric).toFixed(1)} {selected.station.unit || 'mm'} · {selected.station.class || '测站'}</span></> : <span>点击测站立杆或排名查看实测值</span>}</div>
+      </TwinCanvas>
+    </div>
+  </div>;
 }
