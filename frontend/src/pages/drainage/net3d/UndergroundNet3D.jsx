@@ -8,8 +8,8 @@ import './net3d.css'
 const EMPTY_ROWS = Object.freeze([])
 
 export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_ROWS, sensors = EMPTY_ROWS, crossConnects = EMPTY_ROWS, trace, colorMode = 'kind', onPickPipe, onPickManhole, onBack }) {
-  const [shellAlpha, setShellAlpha] = useState(0.35)
-  const [clipY, setClipY] = useState(-0.2)
+  const [shellAlpha, setShellAlpha] = useState(0.58)
+  const [clipY, setClipY] = useState(0.2)
   const [view, setView] = useState('all')
   const [views, setViews] = useState(() => createUndergroundNetViews())
   const [picked, setPicked] = useState(null)
@@ -34,7 +34,9 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
       bottom: Math.min(.4, Math.max(0, rect.bottom - (footer?.top ?? rect.bottom) + 12) / Math.max(1, rect.height)),
       left: .025, right: .025,
     })
-    current.camera.far = Math.max(600, ...Object.values(nextViews).map(item => Math.hypot(...item.position.map((value, i) => value - item.target[i])) * 3))
+    const viewDistances = Object.values(nextViews).map(item => Math.hypot(...item.position.map((value, i) => value - item.target[i])))
+    const farthestView = Math.max(...viewDistances)
+    current.camera.far = Math.min(100000, Math.max(600, (sceneRef.current?.farthest ?? 0) + farthestView + 100, farthestView * 3))
     current.camera.updateProjectionMatrix()
     current.setViews(nextViews)
     current.animations.length = 0
@@ -73,8 +75,10 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
 
   const pickedData = picked?.value, pipe = picked?.type === 'pipe'
   const legend = colorMode === 'risk'
-    ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险']]
-    : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#a9b5be', '检查井']]
+    ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险'], ['#a9b5be', '检查井']]
+    : colorMode === 'fullness'
+      ? [['#49dcb1', '低充满度'], ['#ffa940', '较高充满度'], ['#ff4d4f', '高充满度'], ['#a9b5be', '检查井']]
+      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#ffa940', '告警管段'], ['#a9b5be', '检查井']]
   return <section className="underground-net3d" aria-label="地下管网三维舞台">
     <TwinCanvas introScene="network"
       engineOpts={{ fov: 42, near: 0.2, far: 600, background: 0x07111c, clipping: true }}

@@ -23,7 +23,7 @@
 .underground-net3d .tw3-bar button,
 .underground-net3d .tw3-control,
 .underground-net3d .tw3-control span { flex-shrink: 0; white-space: nowrap; }
-.underground-net3d .tw3-progress > small { top: 58px; }
+.underground-net3d .tw3-progress > small { display: none; }
 .underground-net3d__footer {
   position: absolute;
   z-index: 4;
