@@ -29,6 +29,7 @@ export const ST_COLOR = { run: P.run, idle: P.idle, maint: P.maint, fault: P.fau
 export const VIEW_NAMES = { all: '全景', ...ZONES }
 const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 const DEV_ST = { running: 'run', stopped: 'idle', maintain: 'maint', fault: 'fault' }
+const yieldFrame = () => new Promise(r => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(r) : setTimeout(r, 0)))
 
 export class TwinWorld {
   constructor(host, { plant, units, onEvent = () => {} }) {
@@ -97,9 +98,10 @@ export class TwinWorld {
     )
     const types = [...new Set(plan.map(it => it.type).filter(t => t !== 'office' && t !== 'power_room'))]
     let done = 0
-    this.emit('progress', { done, total: types.length })
+    const totalSteps = types.length + plan.length * 2
+    this.emit('progress', { done, total: totalSteps })
     const mods = {}
-    await Promise.all(types.map(t => loadModel(t).then(m => { mods[t] = m; this.emit('progress', { done: ++done, total: types.length }) })))
+    await Promise.all(types.map(t => loadModel(t).then(m => { mods[t] = m; this.emit('progress', { done: ++done, total: totalSteps }) })))
     if (this.disposed) return
     this.modelStat = { real: types.filter(t => mods[t]), placeholder: types.filter(t => !mods[t]) }
     // 辅助建筑归属：鼓风机房 → 生物池单元，加药间 → 高效沉淀/消毒单元（设备台账中鼓风机、加药装置挂在这些单元下）
@@ -110,8 +112,10 @@ export class TwinWorld {
       if (it.type === 'blower_house' && bio) { it.unitId = bio.unitId; it.unit = bio.unit; it.order = bio.order }
       if (it.type === 'dosing_house' && dos) { it.unitId = dos.unitId; it.unit = dos.unit; it.order = dos.order }
     }
-    // 构建模型（失败兜底占位）
+    // 分帧异步构建模型（失败兜底占位，单帧预算 12ms 避免阻塞首屏交互）
+    let tSlice = performance.now()
     for (const it of plan) {
+      if (this.disposed) return
       const opts = { id: it.key, name: it.name, status: 'run', code: it.unit?.code || it.type, variant: it.variant }
       let obj = null
       try {
@@ -140,19 +144,23 @@ export class TwinWorld {
       it.obj = obj; it.fp = { w: Math.max(4, sz.x), d: Math.max(4, sz.z) }; it.off = c; it.h = box.max.y
       it.status = 'run'; it.roofs = roofs; it.enclosures = [...new Set(enclosures)]
       obj.userData.__item = it
+      this.emit('progress', { done: ++done, total: totalSteps })
+      if (performance.now() - tSlice >= 12) {
+        await yieldFrame()
+        if (this.disposed) return
+        tSlice = performance.now()
+      }
     }
     const L = this.L = arrange(plan, it => it.fp)
     this.items = L.items
     for (const it of this.items) {
       it.obj.position.set(it.x - it.off.x, 0, it.z - it.off.z)
-      this.scene.add(it.obj); it.obj.updateMatrixWorld(true)
       it.box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(it.x, it.h / 2, it.z), new THREE.Vector3(it.w, it.h, it.d))
       if (it.unitId != null) { if (!this.byUnit.has(it.unitId)) this.byUnit.set(it.unitId, []); this.byUnit.get(it.unitId).push(it) }
       // 可点击设备
       const eq = Array.isArray(it.obj.userData.equip) ? it.obj.userData.equip : []
       it.equip = eq.filter(e => e && e.object && e.object.isObject3D).map((e, i) => ({ ...e, item: it, i }))
       it.equip.forEach(e => { e.object.userData.__equip = e })
-      this.addRing(it)
     }
     // 出水口位置（东侧，最后一个水线单元）
     const waterItems = this.items.filter(it => it.water)
@@ -168,12 +176,37 @@ export class TwinWorld {
     this.scene.add(this.flow.group)
     this.fitShadow()
     this.buildViews()
-    this.buildLabels()
     this.mount()
     this.setView('all', true)
+    // 首批核心构筑物立即可见并触发首帧渲染，其余单元按 12ms 帧预算渐进挂载
+    const mountItem = it => {
+      this.scene.add(it.obj)
+      it.obj.updateMatrixWorld(true)
+      this.addRing(it)
+      this.emit('progress', { done: ++done, total: totalSteps })
+    }
+    let mSlice = performance.now()
+    for (let idx = 0; idx < this.items.length; idx++) {
+      mountItem(this.items[idx])
+      if (idx === 3) {
+        this.markActive()
+        await yieldFrame()
+        if (this.disposed) return
+        mSlice = performance.now()
+      } else if (idx > 3 && performance.now() - mSlice >= 12) {
+        this.markActive()
+        await yieldFrame()
+        if (this.disposed) return
+        mSlice = performance.now()
+      }
+    }
+    this.buildLabels()
     if (this.cameraList) this.setCameras(this.cameraList)
+    this.syncCut()
     this.renderer.shadowMap.needsUpdate = true
+    this.markActive()
     if (typeof window !== 'undefined') window.__twin3d = this
+    this.emit('progress', { done: totalSteps, total: totalSteps })
     this.emit('ready', { models: this.modelStat, items: this.items.length })
   }
   addRing(it) {
