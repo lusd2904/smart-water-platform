@@ -71,7 +71,7 @@ export default function Predict() {
           {err[target] ? <div className="hud-empty">{err[target]}</div> : !cur ? <div className="hud-empty">{plant ? '模型计算中…' : '加载中…'}</div> : !cur.forecast?.length ? <div className="hud-empty">暂无预测结果</div> : <ForecastChart r={cur} />}
         </div>
       </HudPanel>
-      <HudPanel ai title="AI 预测结论与优化建议" icon="bot" ext={cur && <><span>{cur.model?.name}</span><button className="hud-btn ghost sm" onClick={()=>setShowCases(true)}>模型版本与案例</button></>}>
+      <HudPanel ai title="AI 预测结论与优化建议" icon="bot" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'auto', minHeight: 0 }} ext={cur && <><span>{cur.model?.name}</span><button className="hud-btn ghost sm" onClick={()=>setShowCases(true)}>模型版本与案例</button></>}>
         {!cur ? <div className="hud-empty">{err[target] || '计算中…'}</div> : <>
           <Verdict title={`AI 预测 · ${plant?.shortName || plant?.name || ''} ${nm}`} conclusion={cur.conclusion} basis={cur.basis}
             confidence={cur.accuracy} confLabel="回测准确率" advice={cur.advice}

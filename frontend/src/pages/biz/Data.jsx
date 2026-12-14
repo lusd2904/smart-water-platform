@@ -178,7 +178,13 @@ function Integration() {
       </div>
     </>}
     <Card title="外部系统与多源感知" style={{ marginBottom: 16 }} ext={<span className="biz-muted">{p5i.data?.caliber || '演示口径，非考核'}</span>}>
-      <div className="biz-grid3">{(p5i.data?.items||[]).map(x=><div className="biz-list-item" key={x.name}><b>{x.name}</b><span>{x.status} · 延迟 {x.delaySec}s</span></div>)}</div>
+      <Table rows={p5i.data?.items || []} maxH={240} rowKey={r => r.plantId + '-' + r.name} empty="当前范围暂无外部系统接入"
+        columns={[
+          { k: 'plantName', t: '厂站' },
+          { k: 'name', t: '外部源 / 感知类' },
+          { k: 'status', t: '状态', r: r => <Tag c={r.status === '在线' ? 'green' : r.status === '延迟' ? 'orange' : 'red'}>{r.status}</Tag> },
+          { k: 'delaySec', t: '延迟(s)', r: r => fmtN(r.delaySec, 0) },
+        ]} />
     </Card>
     <div className="biz-grid3">
       <div style={col}>
@@ -272,7 +278,7 @@ function Asset() {
         <S k="字段数" v={fmtN(d.kpi.fields, 0)} unit="个" />
         <S k="主题域" v={d.kpi.topics} unit="个" />
         <S k="覆盖厂站" v={d.kpi.plants} unit="座" />
-        <S k="管段连通率" v={p5a.data?.spatial?.connectedRate} unit="%" sub={p5a.data?.caliber} />
+        <S k="管段连通率" v={p5a.data?.spatial?.connectedRate != null ? fmtN(p5a.data.spatial.connectedRate, 1) : null} unit="%" sub={p5a.data?.caliber} />
       </div>
       <div className="biz-grid2" style={{ marginBottom: 16 }}>
         <Card title="数据分层" ext={<span className="biz-muted">点击柱子筛选分层</span>}>
@@ -303,7 +309,7 @@ function Asset() {
         </>}
       </Card>
       {d && <div style={col}>
-        <Card title="空间与拓扑健康"><div className="biz-list-item"><span>端点坐标匹配率（代理）</span><b>{p5a.data?.spatial?.coordinateRate ?? '--'}%</b></div><div className="biz-list-item"><span>孤立管段</span><b>{p5a.data?.spatial?.isolatedCount ?? '--'} 条</b></div><div className="biz-list-item"><span>血缘绑定</span><b>{p5a.data?.lineage?.length ?? 0} 条</b></div><small className="biz-muted">{p5a.data?.spatial?.coordinateBasis}</small></Card>
+        <Card title="空间与拓扑健康"><div className="biz-list-item"><span>端点坐标匹配率（代理）</span><b>{p5a.data?.spatial?.coordinateRate != null ? fmtN(p5a.data.spatial.coordinateRate, 1) + '%' : '--'}</b></div><div className="biz-list-item"><span>孤立管段</span><b>{p5a.data?.spatial?.isolatedCount ?? '--'} 条</b></div><div className="biz-list-item"><span>血缘绑定</span><b>{p5a.data?.lineage?.length ?? 0} 条</b></div><small className="biz-muted">{p5a.data?.spatial?.coordinateBasis}</small></Card>
         <Card title="设备读数与小时指标真实血缘"><div style={scroll(300)}>{(p5a.data?.lineage||[]).map((x,i)=><div className="biz-list-item" key={x.iotCode+'-'+x.property+'-'+i}><div className="biz-li-main"><b>{x.device} · {x.property}</b><div className="biz-li-sub">{x.origin} · 原始 {x.raw.map(r=>r.table+(r.hasData?' 有读数':' 无读数')).join(' / ')||'无原始绑定'} · 小时指标 {x.metrics.map(m=>m.code+(m.hasData?' 有数据':' 无数据')).join(' / ')||'无指标绑定'}</div></div></div>)}{!p5a.data?.lineage?.length&&<Empty text="当前权限范围没有匹配的已绑定读数链路"/>}</div></Card>
         <Card flush title="热点资产 TOP8（记录数）">
           {d.hot.length ? d.hot.map((a, i) => <div key={a.id} className="biz-list-item">
@@ -638,7 +644,7 @@ function Ops() {
 
   return <>
     {!d ? <Loading st={ov} /> : <>
-      {p5o.data && <Card title="多中心监管上报任务与回执" ext={<span className="biz-muted">成功 {p5o.data.stats.success} · 失败 {p5o.data.stats.failed} · 迟报 {p5o.data.stats.late} · {p5o.data.caliber}</span>}><Table rows={p5o.data.items||[]} rowKey={r=>r.plantId+'-'+r.center+'-'+r.name+'-'+r.at} empty="当前范围暂无演示上报任务" columns={[{k:'center',t:'监管中心'},{k:'name',t:'任务'},{k:'plantName',t:'厂站'},{k:'period',t:'周期'},{k:'at',t:'时间',r:r=>ts(r.at)},{k:'status',t:'结果',r:r=>r.status==='success'?'成功':'失败'},{k:'delay',t:'迟报',r:r=>r.delay?'是':'否'}]}/><div className="biz-muted">{p5o.data.note} · 不会真实调用外部监管中心。</div></Card>}
+      {p5o.data && <Card title="多中心监管上报任务与回执" ext={<span className="biz-muted">成功 {p5o.data.stats.success} · 失败 {p5o.data.stats.failed} · 迟报 {p5o.data.stats.late} · {p5o.data.caliber}</span>}><Table rows={p5o.data.items || []} maxH={260} rowKey={r => r.plantId + '-' + r.center + '-' + r.name + '-' + r.at} empty="当前范围暂无演示上报任务" columns={[{ k: 'center', t: '监管中心' }, { k: 'name', t: '任务' }, { k: 'plantName', t: '厂站' }, { k: 'period', t: '周期' }, { k: 'at', t: '时间', r: r => ts(r.at) }, { k: 'status', t: '结果', r: r => r.status === 'success' ? '成功' : '失败' }, { k: 'delay', t: '迟报', r: r => r.delay ? '是' : '否' }]} /><div className="biz-muted">{p5o.data.note || '演示口径，非考核'} · 不会真实调用外部监管中心。</div></Card>}
       <div className="biz-stats">
         <S k="物联网设备" v={fmtN(d.kpi.devices, 0)} unit="台" sub={`在线 ${d.kpi.online}`} />
         <S k="物联网在线率" v={fmtN(d.kpi.onlineRate, 2)} unit="%" color={rateColor(d.kpi.onlineRate)} sub={`在线 ${d.kpi.online} / ${d.kpi.devices}`} />

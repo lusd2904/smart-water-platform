@@ -89,7 +89,7 @@ export default function Ask() {
           <div className="ai-sugg">{SUGGEST.map(s => <div key={s.q} className="it" onClick={() => ask(s.q)}>
             <HudTag c="cyan">{s.tag}</HudTag><span className="t">{s.q}</span><Icon n="chevRight" s={14} /></div>)}</div>
         </HudPanel>
-        <HudPanel title="可问指标" icon="db" ext={<span>语义层 <b className="num">{defs.length}</b> 项</span>} flex={1}>
+        <HudPanel title="可问指标" icon="db" ext={<span>语义层 <b className="num">{catalog.length || defs.length}</b> 项</span>} flex={1}>
           {!(catalog.length||defs.length) ? <div className="hud-empty">暂无已登记指标</div> :
             <div className="hud-chips">{(catalog.length?catalog:defs).map(d => <span key={d.code} className="hud-chip" title={d.synonyms ? '也可说：' + d.synonyms : ''}
               onClick={() => setInput(v => v + d.name)}>{d.name}</span>)}</div>}

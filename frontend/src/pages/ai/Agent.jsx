@@ -55,11 +55,13 @@ export default function Agent() {
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   // 采纳 AI 建议：生成工单草稿（失败时抛出，HudAiCard 不置为已采纳）
   const create = async () => {
-    setMsg('工单草稿仅在当前页面建议，persisted: false；请前往业务系统二次确认。')
+    setBusy(true); setMsg('')
+    try { setWo(await api.workorderCreate({ ...form, priority: Number(form.priority), status: 'draft' })) } catch (e) { setMsg(e.message); throw e } finally { setBusy(false) }
   }
   // 一键派单：草稿 → 待处理
   const confirm = async () => {
-    setMsg('派单必须由有权限的人员在业务系统确认。')
+    setBusy(true)
+    try { setWo(await api.workorderUpdate(wo.id, { status: 'pending', assignee: form.assignee })) } catch (e) { setMsg(e.message) } finally { setBusy(false) }
   }
 
   const all = alarms || []

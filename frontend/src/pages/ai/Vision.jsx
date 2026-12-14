@@ -143,7 +143,12 @@ function EventDetail({ e, algos, onUpdated }) {
   })
   // 一键派单：生成工单草稿并关联事件
   const createWo = async () => {
-    setMsg({ ok: true, t: '工单建议为本地草稿，persisted: false；已提示业务系统人工二次确认。' })
+    setBusy(true); setMsg(null)
+    try {
+      const wo = await api.workorderCreate(draft)
+      onUpdated(await aiApi.visionEventUpdate(e.id, { status: 'workorder', woId: wo.id }))
+      setDraft(null); setMsg({ ok: true, t: `已生成工单草稿 ${wo.code}，请到业务系统工单管理确认派发` })
+    } catch (er) { setMsg({ ok: false, t: er.message }) } finally { setBusy(false) }
   }
   const done = e.status === 'confirmed' || e.status === 'workorder'
   const canReview = e.status !== 'false' && e.status !== 'workorder'
