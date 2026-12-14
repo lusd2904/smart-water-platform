@@ -1,7 +1,7 @@
 import P5BPanel from '../drainage/P5BPanel'
 // 二次供水（T25）：Map3D 叠加连贯供水支管网 + 二供泵房水箱水质（余氯/浊度/液位）+
 // 清洗到期天数台账(S07) + 泵运行故障数 + 二供吨水电耗排行(S14/X02) + 八张图导览条(X47)
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudAlertList, HudRankBar, HudTag, HudDeepLink } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -12,12 +12,72 @@ import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, supRateColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supPie,
 } from './common'
-import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+import { HudStage, HudCols } from '../../components/hud'
+import Map3D from '../../components/map3d/Map3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+
+const Secondary3D = lazy(() => import('./sec3d/Secondary3D'))
 
 export const SUP_PH_ST = { running: ['green', '运行'], standby: ['gray', '备用'], fault: ['red', '故障'], offline: ['yellow', '离线'] }
 const ST_COLOR = { running: SUP_C.ok, standby: SUP_C.muted, fault: SUP_C.danger, offline: SUP_C.warn }
 const FILTERS = [['all', '全部'], ['issue', '有异常'], ['fault', '故障'], ['offline', '离线']]
 const ST_LV = { fault: 1, offline: 2 }
+
+function SecondaryGisBg({ all, tankMap, netData, showPipe, cur, pickRef, mapRef }) {
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+  const landmarkRef = useRef(null)
+  useEffect(() => { mapRef.current = m; return () => { mapRef.current = null } }, [m, mapRef])
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    addLineLayer(map, 'sec-pipe', { data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' }, widthStops: [[200, 1.2], [500, 2.2], [900, 3.4]], opacity: 0.45, flow: true })
+    addPointLayer(map, 'sec-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'sec-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
+    const sFlow = startFlow(map, 'sec-pipe-flow')
+    const off = bindInteraction(map, ml, ['sec-pt'], {
+      tip: f => {
+        const p = f.properties || {}
+        const issues = p.issues ? String(p.issues) : ''
+        return '<b>' + escapeHtml(p.name) + '</b><br/>' + escapeHtml(p.stText) + ' · ' + escapeHtml(p.mode) + ' · ' + escapeHtml(fmt(+p.households, 0)) + ' 户<br/>'
+          + '水箱液位 ' + escapeHtml(fmt(+p.tank, 0)) + '% · 余氯 ' + escapeHtml(fmt(+p.cl, 2)) + ' mg/L · 浊度 ' + escapeHtml(fmt(+p.turb, 2)) + ' NTU<br/>'
+          + '清洗状态：' + escapeHtml(p.cleanState || '--') + '（剩余 ' + (p.remainDays ?? '--') + ' 天）'
+          + (issues ? '<br/><span style="color:' + SUP_C.warn + '">' + escapeHtml(issues) + '</span>' : '')
+      },
+      onClick: f => { const id = f.properties?.id; if (id != null) pickRef.current(Number(id)) },
+    })
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'sup-sec-3d', { items: [] })
+    return () => { city.remove(); landmarkRef.current?.remove(); landmarkRef.current = null; sFlow(); off() }
+  }, [ready, map, ml, pickRef])
+  useEffect(() => {
+    if (!ready || !map) return
+    const pipes = (netData?.pipes || []).filter(p => p.path?.length > 1)
+    setData(map, 'sec-pipe', fc(pipes.map(p => ({ type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path }, properties: { id: p.id, kind: p.isTrunk ? 'trunk' : 'branch', d: p.diameter } }))))
+    setVisible(map, ['sec-pipe-base', 'sec-pipe-flow'], showPipe)
+  }, [ready, map, netData, showPipe])
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = all.filter(p => p.lat && p.lng)
+    const rank = p => p.status === 'fault' ? 2 : p.issues?.length ? 1 : 0
+    setData(map, 'sec-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => {
+      const t = tankMap.get(p.id)
+      return pointFeature(p.lng, p.lat, { id: p.id, name: p.name, status: p.status, stText: SUP_PH_ST[p.status]?.[1] || p.status, mode: p.mode || '--', households: p.households, outP: p.outP, tank: p.tank, cl: p.cl, turb: p.turb, cleanState: t?.cleanState || '--', remainDays: t?.remainDays ?? '--', issues: (p.issues || []).join('、'), color: ST_COLOR[p.status] || SUP_C.primary, r: p.status === 'fault' ? 6.5 : 5 })
+    })))
+  }, [ready, map, all, tankMap])
+  useEffect(() => {
+    if (!ready || !map) return
+    const c = cur && cur.lat && cur.lng ? cur : null
+    setData(map, 'sec-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: 11 })] : []))
+  }, [ready, map, cur])
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const items = all.filter(p => p.lat && p.lng).map(p => ({ lng: p.lng, lat: p.lat, kind: 'pump', state: p.status === 'fault' ? 'fault' : p.status, name: p.name }))
+    landmarkRef.current?.update(items)
+  }, [ready, map, ml, all])
+  useSupFit3D(m, all.map(p => [p.lng, p.lat]), all.length ? 'ok' : '', { pad: SUP_FIT_PAD })
+  return <Map3D m={m} />
+}
 
 export default function Secondary() {
   const ov = useApi(() => supApi.secondary(), [])
@@ -39,6 +99,7 @@ export default function Secondary() {
   const [metric, setMetric] = useState('press')
   const [ltab, setLtab] = useState('clean') // clean | unit | mode | kwh
   const [showPipe, setShowPipe] = useState(true)
+  const [viewMode, setViewMode] = useState('map')
 
   const list = useMemo(() => all.filter(p => flt === 'all' ? true : flt === 'issue' ? p.issues?.length : p.status === flt), [all, flt])
   const cur = all.find(p => p.id === sel) || list[0] || all[0]
@@ -47,65 +108,7 @@ export default function Secondary() {
 
   const pick = id => { setSel(id); setPop(true) }
   const pickRef = useRef(pick); pickRef.current = pick
-  const m = useSupMap3D({ zoom: 10 })
-  const { map, ml, ready } = m
-
-  useEffect(() => {
-    if (!ready || !map || !ml) return
-    addLineLayer(map, 'sec-pipe', {
-      data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' },
-      widthStops: [[200, 1.2], [500, 2.2], [900, 3.4]], opacity: 0.45, flow: true,
-    })
-    addPointLayer(map, 'sec-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
-    addPointLayer(map, 'sec-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
-    const sFlow = startFlow(map, 'sec-pipe-flow')
-    const off = bindInteraction(map, ml, ['sec-pt'], {
-      tip: f => {
-        const p = f.properties || {}
-        const issues = p.issues ? String(p.issues) : ''
-        return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.stText)} · ${escapeHtml(p.mode)} · ${escapeHtml(fmt(+p.households, 0))} 户<br/>`
-          + `水箱液位 ${escapeHtml(fmt(+p.tank, 0))}% · 余氯 ${escapeHtml(fmt(+p.cl, 2))} mg/L · 浊度 ${escapeHtml(fmt(+p.turb, 2))} NTU<br/>`
-          + `清洗状态：${escapeHtml(p.cleanState || '--')}（剩余 ${p.remainDays ?? '--'} 天）`
-          + (issues ? `<br/><span style="color:${SUP_C.warn}">${escapeHtml(issues)}</span>` : '')
-      },
-      onClick: f => { const id = f.properties?.id; if (id != null) pickRef.current(Number(id)) },
-    })
-    return () => { sFlow(); off() }
-  }, [ready, map, ml])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const pipes = (net.data?.pipes || []).filter(p => p.path?.length > 1)
-    setData(map, 'sec-pipe', fc(pipes.map(p => ({
-      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-      properties: { id: p.id, kind: p.isTrunk ? 'trunk' : 'branch', d: p.diameter },
-    }))))
-    setVisible(map, ['sec-pipe-base', 'sec-pipe-flow'], showPipe)
-  }, [ready, map, net.data, showPipe])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const ok = all.filter(p => p.lat && p.lng)
-    const rank = p => p.status === 'fault' ? 2 : p.issues?.length ? 1 : 0
-    setData(map, 'sec-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => {
-      const t = tankMap.get(p.id)
-      return pointFeature(p.lng, p.lat, {
-        id: p.id, name: p.name, status: p.status, stText: SUP_PH_ST[p.status]?.[1] || p.status, mode: p.mode || '--',
-        households: p.households, outP: p.outP, tank: p.tank, cl: p.cl, turb: p.turb,
-        cleanState: t?.cleanState || '--', remainDays: t?.remainDays ?? '--',
-        issues: (p.issues || []).join('、'),
-        color: ST_COLOR[p.status] || SUP_C.primary, r: p.status === 'fault' ? 6.5 : 5,
-      })
-    })))
-  }, [ready, map, d, tankMap])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const c = cur && cur.lat && cur.lng ? cur : null
-    setData(map, 'sec-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: 11 })] : []))
-  }, [ready, map, d, cur?.id])
-
-  useSupFit3D(m, all.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD })
+  const mapRef = useRef(null)
 
   const modeO = useMemo(() => d && supPie(d.modes || [], { colors: [SUP_C.aqua, SUP_C.primary, SUP_C.ai], center: ['30%', '52%'], radius: ['46%', '70%'] }), [d])
   const unitO = useMemo(() => d && {
@@ -184,7 +187,7 @@ export default function Secondary() {
   const right = <>
     <HudPanel title="泵房运行与水箱清单" icon="list" flex={1.1} ext={<SupSeg value={flt} onChange={setFlt} options={FILTERS} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div>
-        : <HudAlertList items={items} empty={flt === 'issue' ? '泵房运行正常，暂无异常' : '暂无泵房'} onItem={a => { pick(a.id); const p = all.find(x => x.id === a.id); if (p?.lng && p?.lat) m.flyTo([p.lng, p.lat]) }}
+        : <HudAlertList items={items} empty={flt === 'issue' ? '泵房运行正常，暂无异常' : '暂无泵房'} onItem={a => { pick(a.id); const p = all.find(x => x.id === a.id); if (p?.lng && p?.lat) mapRef.current?.flyTo([p.lng, p.lat]) }}
           deep={{ to: '/biz/work/alarms', params: { kind: 'pumphouse' }, text: '去业务系统处置泵房预警' }} />}
     </HudPanel>
     <HudPanel title={cur ? `${cur.name} · 近 24h` : '泵房运行曲线'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}
@@ -193,9 +196,12 @@ export default function Secondary() {
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+  const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 泵房室内 3D 孪生' : '返回城市地图'}</button>
+  return <HudStage bg={viewMode === 'map' ? <SecondaryGisBg all={all} tankMap={tankMap} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : <Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} onClose={() => setViewMode('map')} /></Suspense>}>
+    {kpis && <div className="sup-a-top">{kpis}</div>}
+    <HudCols left={left} right={right} top={112} />
     <P5BPanel domain="supply" topic="secondary" title="二供安防 · 门禁 / 水浸 / 烟感" />
-    <EightMapsBar active="secondary" stage />
+    <EightMapsBar active="secondary" stage extra={switchBtn} />
     <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">
         <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
@@ -211,6 +217,6 @@ export default function Secondary() {
         ['水箱清洗到期(S07)', curTank ? `${cur.lastClean}（${curTank.cleanState} · 剩${curTank.remainDays}天）` : `${cur.lastClean}`],
         ['二供吨水电耗(S14)', curTank ? `${fmt(curTank.kwhPerM3, 3)} kWh/m³` : '--'],
       ]}
-      foot={<HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink>} />}
-  </SupStage3D>
+      foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 泵房室内 3D 孪生</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink></>} />}
+  </HudStage>
 }

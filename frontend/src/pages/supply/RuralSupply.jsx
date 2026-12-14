@@ -1,5 +1,5 @@
 // X46 农村供水视图（单村/联村水站）：A 范式全屏 Map3D + 供水主干叠加 + 单站水压/流量/余氯/浊度 24h 曲线
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudTag, HudAlertList, HudKv, HudDeepLink } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -7,10 +7,57 @@ import { useApi } from '../../api'
 import { supApi } from './api'
 import EightMapsBar from './EightMapsBar'
 import { SupFloat, SupPop, SupKpi, SupSeg, SUP_C, SUP_LEGEND, supTimeAxis, supValAxis, supLine, supLimit, supGrad } from './common'
-import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+import { HudStage, HudCols } from '../../components/hud'
+import Map3D from '../../components/map3d/Map3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+
+const RuralSupply3D = lazy(() => import('./rural3d/RuralSupply3D'))
 
 const ST_COLOR = { running: SUP_C.ok, warn: SUP_C.warn, offline: SUP_C.muted, fault: SUP_C.danger }
 const ST_TAG = { running: ['green', '正常'], warn: ['yellow', '预警'], offline: ['gray', '离线'], fault: ['red', '故障'] }
+
+function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef }) {
+  const m = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+  const landmarkRef = useRef(null)
+  useEffect(() => { mapRef.current = m; return () => { mapRef.current = null } }, [m, mapRef])
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    addLineLayer(map, 'rs-pipe', { data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' }, widthStops: [[200, 1.2], [500, 2.4], [900, 3.6]], opacity: 0.45, flow: true })
+    addPointLayer(map, 'rs-sel', { data: EMPTY_FC, color: '#ffffff', radius: 13, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'rs-pt', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 0.96 })
+    const stopFlow = startFlow(map, 'rs-pipe-flow')
+    const off = bindInteraction(map, ml, ['rs-pt'], {
+      tip: f => { const p = f.properties || {}; return '<b>' + escapeHtml(p.name) + '</b>（' + escapeHtml(p.kind) + '）<br/>' + escapeHtml(p.town) + ' · ' + escapeHtml(p.sourceType) + '<br/>压力 ' + fmt(+p.pressMPa, 3) + ' MPa · 余氯 ' + fmt(+p.cl, 2) + ' mg/L · 浊度 ' + fmt(+p.turb, 2) + ' NTU' },
+      onClick: f => { const id = f.properties?.id; if (id != null) pickRef.current(Number(id)) },
+    })
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'sup-rural-3d', { items: [] })
+    return () => { city.remove(); landmarkRef.current?.remove(); landmarkRef.current = null; stopFlow(); off() }
+  }, [ready, map, ml, pickRef])
+  useEffect(() => {
+    if (!ready || !map) return
+    const pipes = (netData?.pipes || []).filter(p => p.path?.length > 1)
+    setData(map, 'rs-pipe', fc(pipes.map(p => ({ type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path }, properties: { id: p.id, kind: p.isTrunk ? 'trunk' : 'branch', d: p.diameter } }))))
+    setVisible(map, ['rs-pipe-base', 'rs-pipe-flow'], showPipe)
+  }, [ready, map, netData, showPipe])
+  useEffect(() => {
+    if (!ready || !map) return
+    setData(map, 'rs-pt', fc(list.filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, { id: s.id, name: s.name, kind: s.kind, town: s.town, sourceType: s.sourceType, pressMPa: s.pressMPa, cl: s.cl, turb: s.turb, c: ST_COLOR[s.status] || SUP_C.primary, r: s.kind === '联村水站' ? 7 : 5 }))))
+  }, [ready, map, list])
+  useEffect(() => {
+    if (!ready || !map) return
+    setData(map, 'rs-sel', fc(cur?.lng && cur?.lat ? [pointFeature(cur.lng, cur.lat, {})] : []))
+  }, [ready, map, cur])
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const items = list.filter(s => s.lng && s.lat).map(s => ({ lng: s.lng, lat: s.lat, kind: s.kind === '联村水站' ? 'pump' : 'rural', state: s.status, name: s.name }))
+    landmarkRef.current?.update(items)
+  }, [ready, map, ml, list])
+  useSupFit3D(m, list.map(s => [s.lng, s.lat]), list.length ? 'ok' : '', { pad: SUP_FIT_PAD })
+  return <Map3D m={m} />
+}
 
 export default function RuralSupply() {
   const [kind, setKind] = useState('')
@@ -18,6 +65,7 @@ export default function RuralSupply() {
   const [showPipe, setShowPipe] = useState(true)
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
+  const [viewMode, setViewMode] = useState('map')
 
   const res = useApi(() => supApi.ruralSupply({ kind, town }), [kind, town])
   const net = useApi(() => supApi.network(), [])
@@ -27,58 +75,9 @@ export default function RuralSupply() {
   const cur = list.find(x => x.id === sel) || list[0]
   const ser = useApi(() => cur ? supApi.ruralSupplySeries(cur.id) : Promise.resolve(null), [cur?.id])
 
-  const m = useSupMap3D({ zoom: 10 })
-  const { map, ml, ready } = m
+  const mapRef = useRef(null)
   const pick = id => { setSel(id); setPop(true) }
   const pickRef = useRef(pick); pickRef.current = pick
-
-  useEffect(() => {
-    if (!ready || !map || !ml) return
-    addLineLayer(map, 'rs-pipe', {
-      data: EMPTY_FC, colors: { trunk: '#38bdf8', branch: '#2dd4bf' },
-      widthStops: [[200, 1.2], [500, 2.4], [900, 3.6]], opacity: 0.45, flow: true,
-    })
-    addPointLayer(map, 'rs-sel', { data: EMPTY_FC, color: '#ffffff', radius: 13, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
-    addPointLayer(map, 'rs-pt', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 0.96 })
-    const stopFlow = startFlow(map, 'rs-pipe-flow')
-    const off = bindInteraction(map, ml, ['rs-pt'], {
-      tip: f => {
-        const p = f.properties || {}
-        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.kind)}）<br/>${escapeHtml(p.town)} · ${escapeHtml(p.sourceType)}<br/>`
-          + `压力 ${fmt(+p.pressMPa, 3)} MPa · 余氯 ${fmt(+p.cl, 2)} mg/L · 浊度 ${fmt(+p.turb, 2)} NTU`
-      },
-      onClick: f => { const id = f.properties?.id; if (id != null) pickRef.current(Number(id)) },
-    })
-    return () => { stopFlow(); off() }
-  }, [ready, map, ml])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const pipes = (net.data?.pipes || []).filter(p => p.path?.length > 1)
-    setData(map, 'rs-pipe', fc(pipes.map(p => ({
-      type: 'Feature', id: p.id,
-      geometry: { type: 'LineString', coordinates: p.path },
-      properties: { id: p.id, kind: p.isTrunk ? 'trunk' : 'branch', d: p.diameter },
-    }))))
-    setVisible(map, ['rs-pipe-base', 'rs-pipe-flow'], showPipe)
-  }, [ready, map, net.data, showPipe])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    setData(map, 'rs-pt', fc(list.filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
-      id: s.id, name: s.name, kind: s.kind, town: s.town, sourceType: s.sourceType,
-      pressMPa: s.pressMPa, cl: s.cl, turb: s.turb,
-      c: ST_COLOR[s.status] || SUP_C.primary,
-      r: s.kind === '联村水站' ? 7 : 5,
-    }))))
-  }, [ready, map, list])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    setData(map, 'rs-sel', fc(cur?.lng && cur?.lat ? [pointFeature(cur.lng, cur.lat, {})] : []))
-  }, [ready, map, cur?.id, list])
-
-  useSupFit3D(m, list.map(s => [s.lng, s.lat]), list.length ? 'ok' : '', { pad: SUP_FIT_PAD })
 
   const serO = useMemo(() => {
     const rows = ser.data?.series
@@ -120,7 +119,7 @@ export default function RuralSupply() {
       </div>
     </HudPanel>
     <HudPanel title="农村水站清单" icon="list" flex={1} ext={<span className="sup-ext">{list.length} 座</span>}>
-      <HudAlertList items={items} onItem={a => { pick(a.id); const s = list.find(x => x.id === a.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat], 13) }} empty="暂无农村供水站" />
+      <HudAlertList items={items} onItem={a => { pick(a.id); const s = list.find(x => x.id === a.id); if (s?.lng && s?.lat) mapRef.current?.flyTo([s.lng, s.lat], 13) }} empty="暂无农村供水站" />
     </HudPanel>
   </>
 
@@ -139,8 +138,11 @@ export default function RuralSupply() {
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
-    <EightMapsBar stage />
+  const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 水站 3D 透视' : '返回城市地图'}</button>
+  return <HudStage bg={viewMode === 'map' ? <RuralSupplyGisBg list={list} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : <Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} onClose={() => setViewMode('map')} /></Suspense>}>
+    {kpis && <div className="sup-a-top">{kpis}</div>}
+    <HudCols left={left} right={right} top={112} />
+    <EightMapsBar stage extra={switchBtn} />
     <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">
         <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />叠加延伸管网</label>
@@ -156,6 +158,6 @@ export default function RuralSupply() {
         ['覆盖规模', `${cur.villages} 村 · ${cur.households} 户 · ${fmt(cur.designM3d, 0)} m³/d`],
         ['实时水压 / 流量', `${fmt(cur.pressMPa, 3)} MPa · ${fmt(cur.flowM3h, 1)} m³/h`],
         ['余氯 / 浊度', `${fmt(cur.cl, 2)} mg/L · ${fmt(cur.turb, 2)} NTU`],
-      ]} foot={<HudDeepLink to="/biz/work/alarms" params={{ kind: 'rural-supply', id: cur.id }}>去业务系统处置异常</HudDeepLink>} />}
-  </SupStage3D>
+      ]} foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 水站 3D 透视</button><HudDeepLink to="/biz/work/alarms" params={{ kind: 'rural-supply', id: cur.id }}>去业务系统处置异常</HudDeepLink></>} />}
+  </HudStage>
 }
