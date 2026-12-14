@@ -15,6 +15,120 @@ const VIEWS = {
 }
 const LOW_GPU_FRAME_MS = 1000 / 12
 
+const LOW_GPU_PROGRAM_BUDGET = 2
+const yieldLowGpuTask = engine => engine.lowGpu ? new Promise(resolve => window.setTimeout(resolve, 0)) : Promise.resolve()
+
+function lowGpuWhiteTexture(engine) {
+  if (engine.__leveeLowGpuWhiteTexture) return engine.__leveeLowGpuWhiteTexture
+  const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat)
+  texture.colorSpace = THREE.SRGBColorSpace; texture.needsUpdate = true; texture.userData.__lowGpuShared = true
+  engine.__leveeLowGpuWhiteTexture = texture
+  return texture
+}
+
+function lowGpuMaterial(source, engine, shell = false) {
+  const map = source?.map || source?.emissiveMap || lowGpuWhiteTexture(engine)
+  map.colorSpace = THREE.SRGBColorSpace
+  const material = new THREE.MeshLambertMaterial({
+    color: source?.color || 0xffffff, emissive: source?.emissive || 0x000000,
+    emissiveIntensity: source?.emissiveIntensity ?? 1, map, vertexColors: true,
+    transparent: true, opacity: shell ? 1 : source?.opacity ?? 1,
+    depthWrite: shell ? true : source?.depthWrite ?? true, side: THREE.DoubleSide,
+    alphaTest: 0, fog: false, toneMapped: true,
+  })
+  material.name = source?.name || 'low-gpu-shared-lambert'
+  material.userData = { ...source?.userData, __lowGpuNormalized: true }
+  return material
+}
+
+function lineGeometry(source, segments, isSegments, width = 0.025) {
+  const input = source.attributes.position, positions = new Float32Array(segments * 12), indices = []
+  for (let i = 0; i < segments; i++) indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2)
+  const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
+  output.setAttribute('position', attribute); output.setIndex(indices)
+  const sync = () => {
+    const segmentCount = source.userData.__lowGpuSegmentCount ?? segments
+    for (let i = 0; i < segmentCount; i++) {
+      const a = isSegments ? i * 2 : i, b = isSegments ? a + 1 : (a + 1) % input.count
+      const ax = input.getX(a), ay = input.getY(a), az = input.getZ(a), bx = input.getX(b), by = input.getY(b), bz = input.getZ(b)
+      const dx = bx - ax, dy = by - ay, dz = bz - az
+      let sx = -dz, sy = 0, sz = dx
+      if (sx * sx + sz * sz < 1e-8) { sx = dy; sy = -dx; sz = 0 }
+      const scale = width / Math.max(1e-6, Math.hypot(sx, sy, sz)) / 2; sx *= scale; sy *= scale; sz *= scale
+      const offset = i * 12
+      positions.set([ax + sx, ay + sy, az + sz, ax - sx, ay - sy, az - sz, bx + sx, by + sy, bz + sz, bx - sx, by - sy, bz - sz], offset)
+    }
+    attribute.needsUpdate = true
+    output.setDrawRange(0, segmentCount * 6)
+  }
+  sync(); output.computeVertexNormals()
+  return { geometry: output, sync }
+}
+
+function pointGeometry(source, size = 0.08) {
+  const input = source.attributes.position, positions = new Float32Array(input.count * 18), indices = []
+  const corners = [[0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, 1], [0, 0, -1]]
+  const faces = [0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5]
+  for (let i = 0; i < input.count; i++) for (const face of faces) indices.push(i * 6 + face)
+  const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
+  output.setAttribute('position', attribute); output.setIndex(indices)
+  const sync = () => {
+    for (let i = 0; i < input.count; i++) {
+      const x = input.getX(i), y = input.getY(i), z = input.getZ(i)
+      for (let j = 0; j < corners.length; j++) positions.set([x + corners[j][0] * size, y + corners[j][1] * size, z + corners[j][2] * size], (i * 6 + j) * 3)
+    }
+    attribute.needsUpdate = true
+    const range = source.drawRange.count === Infinity ? input.count : Math.min(input.count, source.drawRange.count)
+    output.setDrawRange(0, range * faces.length)
+  }
+  sync(); output.computeVertexNormals()
+  return { geometry: output, sync }
+}
+
+function normalizeLowGpuMaterials(root, engine) {
+  if (!engine.lowGpu || !root) return root
+  root.traverse(object => {
+    if (!object.isLine && !object.isPoints) return
+    const sourceGeometry = object.geometry, sourceMaterial = object.material
+    let converted
+    if (object.isPoints) converted = pointGeometry(sourceGeometry, Math.max(0.025, Number(sourceMaterial?.size || 0.13) * 0.5))
+    else {
+      const count = sourceGeometry.attributes.position.count
+      const segments = object.isLineSegments ? Math.floor(count / 2) : Math.max(0, count - 1 + (object.isLineLoop ? 1 : 0))
+      sourceGeometry.userData.__lowGpuSegmentCount = segments
+      converted = lineGeometry(sourceGeometry, segments, object.isLineSegments)
+    }
+    object.userData.__lowGpuSourceGeometry = sourceGeometry
+    object.geometry = converted.geometry; object.isLine = false; object.isPoints = false; object.isMesh = true; object.type = 'Mesh'
+    const prior = object.onBeforeRender
+    object.onBeforeRender = function (...args) { prior?.apply(this, args); converted.sync() }
+  })
+  root.traverse(object => {
+    if (!object.isMesh || !object.geometry?.attributes?.position) return
+    const geometry = object.geometry, position = geometry.attributes.position
+    if (!geometry.attributes.uv) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(position.count * 2), 2))
+    if (!geometry.attributes.color) geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(position.count * 3).fill(1), 3))
+    if (!geometry.attributes.normal) geometry.computeVertexNormals()
+    const shell = !!object.userData?.shell
+    const original = Array.isArray(object.material) ? object.material : [object.material]
+    if (original.every(material => material?.userData?.__lowGpuNormalized)) return
+    const rendered = original.map(material => lowGpuMaterial(material, engine, shell))
+    object.material = rendered.length === 1 ? rendered[0] : rendered
+    const beforeRender = object.onBeforeRender
+    object.onBeforeRender = function (...args) {
+      beforeRender?.apply(this, args)
+      rendered.forEach((material, index) => {
+        const source = original[index]
+        if (source?.color) material.color.copy(source.color)
+        if (source?.emissive) material.emissive.copy(source.emissive)
+        if (Number.isFinite(source?.emissiveIntensity)) material.emissiveIntensity = source.emissiveIntensity
+        if (!shell && Number.isFinite(source?.opacity)) material.opacity = source.opacity
+      })
+    }
+  })
+  return root
+}
+
 function applyLowGpuRenderBudget(engine, maxPixels = 850_000) {
   if (!engine.lowGpu) return
   const resize = engine.resize.bind(engine)
@@ -30,12 +144,23 @@ function applyLowGpuRenderBudget(engine, maxPixels = 850_000) {
   engine.resize()
 }
 
+function createLowGpuClipProbe(engine, plane) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1)
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(1), 3))
+  const material = lowGpuMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff }), engine)
+  material.clippingPlanes = [plane]; material.clipShadows = true
+  const probe = new THREE.Mesh(geometry, material)
+  probe.visible = false; probe.userData.noClip = true; probe.name = 'low-gpu-clipping-program-warmup'
+  return probe
+}
+
 function disposeLayer(layer) {
   layer.traverse(object => {
     object.geometry?.dispose()
+    object.userData.__lowGpuSourceGeometry?.dispose()
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       if (!material) continue
-      for (const value of Object.values(material)) if (value?.isTexture) value.dispose()
+      for (const value of Object.values(material)) if (value?.isTexture && !value.userData?.__lowGpuShared) value.dispose()
       material.dispose()
     }
   })
@@ -67,10 +192,11 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     engineRef.current = engine
     applyLowGpuRenderBudget(engine)
     const tasks = [
-      { name: '堤防断面与护岸主体', build: () => buildLevee({ id: levee.id, shellAlpha }) },
-      { name: '天气效果', build: () => { const stage = new THREE.Group(); weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [100, 90], height: 36, count: engine.lowGpu ? 36 : 340 }); weatherRef.current?.group?.removeFromParent(); if (weatherRef.current?.group) stage.add(weatherRef.current.group); weatherRef.current?.update?.(performance.now() / 1000, 0, rainRef.current); return stage } },
-      { name: '险情标记与渗流流线', build: () => { const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM, lowGpu: engine.lowGpu }); hazardLayerRef.current = layer; hazardBuildRef.current = { levee, visibleHazards, activeHazard }; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return stage } },
+      { name: '堤防断面与护岸主体', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; return normalizeLowGpuMaterials(buildLevee({ id: levee.id, shellAlpha }), engine) } },
+      { name: '天气效果', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [100, 90], height: 36, count: engine.lowGpu ? 36 : 340 }); weatherRef.current?.group?.removeFromParent(); if (weatherRef.current?.group) stage.add(weatherRef.current.group); weatherRef.current?.update?.(performance.now() / 1000, 0, rainRef.current); return normalizeLowGpuMaterials(stage, engine) } },
+      { name: '险情标记与渗流流线', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM, lowGpu: engine.lowGpu }); hazardLayerRef.current = layer; hazardBuildRef.current = { levee, visibleHazards, activeHazard }; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return normalizeLowGpuMaterials(stage, engine) } },
     ]
+    if (engine.lowGpu && engine.options.clipping) tasks.unshift({ name: '低显卡剖切程序预热', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; return createLowGpuClipProbe(engine, engine.clipPlaneX) } })
     loaderReadyRef.current = false
     loaderRef.current = engine.mountProgressive(tasks, { onePerFrame: true, onProgress: setLoadProgress, onDone: () => { loaderReadyRef.current = true; setLoadProgress(1); setSceneReady(true) } })
     const tickState = { lastAt: null }
@@ -102,8 +228,10 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     const built = hazardBuildRef.current
     if (!layer || built?.levee !== levee || built?.visibleHazards !== visibleHazards || built?.activeHazard !== activeHazard) {
       if (layer) { layer.removeFromParent(); disposeLayer(layer) }
-      layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level, lowGpu: engine.lowGpu })
-      hazardLayerRef.current = layer; hazardBuildRef.current = { levee, visibleHazards, activeHazard }; engine.root.add(layer)
+      layer = normalizeLowGpuMaterials(buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level, lowGpu: engine.lowGpu }), engine)
+      hazardLayerRef.current = layer; hazardBuildRef.current = { levee, visibleHazards, activeHazard }
+      loaderRef.current?.cancel()
+      loaderRef.current = engine.mountProgressive([{ name: '险情状态更新', build: () => layer }], { onePerFrame: true })
     }
     layer.userData.setConditions?.({ rainIntensity, riverBackwaterM })
     layer.userData.updateLevel(THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax))
@@ -126,6 +254,7 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
   }, [rainIntensity])
   useEffect(() => () => {
     loaderRef.current?.cancel(); loaderRef.current = null
+    weatherRef.current?.group?.traverse(object => object.userData.__lowGpuSourceGeometry?.dispose())
     weatherRef.current?.dispose?.(); weatherRef.current = null
     ribbonRef.current?.dispose?.(); ribbonRef.current = null
     beaconRef.current?.dispose?.(); beaconRef.current = null

@@ -30,7 +30,12 @@ function curtainGeometry(z, width = 5.1) {
   return geo
 }
 
-function makeFlowMaterial() {
+function makeFlowMaterial(lowGpu = false) {
+  if (lowGpu) {
+    const material = new THREE.MeshLambertMaterial({ color: P.effluentHi, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false, emissive: 0x08799d, emissiveIntensity: 0.3 })
+    material.uniforms = { time: { value: 0 }, intensity: { value: 0 } }
+    return material
+  }
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: { time: { value: 0 }, intensity: { value: 0 }, tint: { value: new THREE.Color(P.effluentHi) } },
@@ -40,6 +45,7 @@ function makeFlowMaterial() {
 }
 
 export function build(opts = {}) {
+  const lowGpu = !!opts.lowGpu
   const g = new THREE.Group()
   g.name = opts.id || meta.type
   g.userData.size = meta.size
@@ -61,7 +67,7 @@ export function build(opts = {}) {
   roof.position.set(-5.1, 19.65, 0); roof.name = '启闭机房屋顶'; roof.userData.roof = true; roof.castShadow = true; g.add(roof)
   pb.boxC(5.82, 0.12, 8.52, -5.1, 17.1, 0, M.concreteDark)
 
-  const gates = [], drums = [], flowMeshes = [], flowMaterial = makeFlowMaterial()
+  const gates = [], drums = [], flowMeshes = [], flowMaterial = makeFlowMaterial(lowGpu)
   const pivots = []
   BAY_Z.forEach((z, i) => {
     const pivot = new THREE.Group()
@@ -92,9 +98,13 @@ export function build(opts = {}) {
     curtain.name = '泄洪水幕 ' + (i + 1); curtain.visible = false; curtain.userData.noPick = true; g.add(curtain); flowMeshes.push(curtain)
   })
 
-  const particleCount = 144, particleGeo = new THREE.SphereGeometry(0.14, 7, 5)
-  const particleMat = new THREE.MeshBasicMaterial({ color: P.foam, transparent: true, opacity: 0.66, depthWrite: false })
-  const spray = new THREE.InstancedMesh(particleGeo, particleMat, particleCount)
+  const particleCount = lowGpu ? 48 : 144
+  const particleGeo = lowGpu ? new THREE.BufferGeometry() : new THREE.SphereGeometry(0.14, 7, 5)
+  if (lowGpu) particleGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(particleCount * 3), 3))
+  const particleMat = lowGpu
+    ? new THREE.PointsMaterial({ color: P.foam, size: 0.14, transparent: true, opacity: 0.72, depthWrite: false })
+    : new THREE.MeshBasicMaterial({ color: P.foam, transparent: true, opacity: 0.66, depthWrite: false })
+  const spray = lowGpu ? new THREE.Points(particleGeo, particleMat) : new THREE.InstancedMesh(particleGeo, particleMat, particleCount)
   spray.name = '消力池水雾粒子'; spray.userData.noPick = true; spray.frustumCulled = false; spray.visible = false; g.add(spray)
   const seed = (i, salt) => ((i * 9301 + salt * 49297) % 233280) / 233280
   const particleData = Array.from({ length: particleCount }, (_, i) => ({
@@ -117,7 +127,9 @@ export function build(opts = {}) {
     })
     const total = openings.reduce((a, b) => a + b, 0)
     const outflow = Math.max(0, Number(state.outflow ?? total * 420))
-    flowMaterial.uniforms.intensity.value = clamp(Math.max(total / 1.35, outflow / 1100), 0, 1)
+    const intensity = clamp(Math.max(total / 1.35, outflow / 1100), 0, 1)
+    flowMaterial.uniforms.intensity.value = intensity
+    if (lowGpu) flowMaterial.opacity = 0.16 + intensity * 0.58
     spray.visible = total > 0.005 || outflow > 2
     spray.userData.activeCount = Math.round(particleCount * clamp(Math.max(total / 2.4, outflow / 1800), 0, 1))
     spray.userData.flowFactor = clamp(Math.max(total / 2.2, outflow / 1500), 0, 1)
@@ -125,6 +137,17 @@ export function build(opts = {}) {
   function animate(t = 0, dt = 0) {
     flowMaterial.uniforms.time.value = t
     const active = spray.userData.activeCount || 0, force = spray.userData.flowFactor || 0
+    if (lowGpu) {
+      const positions = spray.geometry.attributes.position
+      for (let i = 0; i < particleCount; i++) {
+        const p = particleData[i], phase = (t * p.speed + p.phase) % (Math.PI * 2)
+        const rise = i < active ? Math.max(0, Math.sin(phase)) * (1.2 + force * 4.2) : 0
+        positions.setXYZ(i, p.x + Math.sin(t * 2 + p.phase) * p.drift, 0.18 + rise, p.z + Math.cos(t * 1.4 + p.phase) * 0.35)
+      }
+      positions.needsUpdate = true
+      spray.geometry.setDrawRange(0, active)
+      return
+    }
     for (let i = 0; i < particleCount; i++) {
       const p = particleData[i], enabled = i < active
       const phase = (t * p.speed + p.phase) % (Math.PI * 2)

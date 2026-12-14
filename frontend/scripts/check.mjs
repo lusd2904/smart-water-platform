@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b()
 }
 
 async function checkT26Fix9() {
@@ -131,6 +131,32 @@ async function checkT26Fix13() {
   requireMatch(world, /reservoir-placeholder-build/, '水库首开占位场景分段计时')
   requireMatch(damCss, /\.dam3-canvas \.tw3-hover \{ right: 520px; \}/, '水库悬浮信息避开右侧栏')
   return 'T26-FIX-13：软件渲染预算、低频动画、粒子减量与水库标牌避让检查通过'
+}
+
+async function checkT26Fix13b() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [dispatch, levee, world, gate, engine] = await Promise.all([
+    'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx',
+    'src/pages/hydro/levee3d/Levee3D.jsx',
+    'src/pages/hydro/dam3d/ReservoirDamWorld.js',
+    'src/pages/hydro/dam3d/models/hyd_gate_discharge.js',
+    'src/components/twin3d/TwinEngine.js',
+  ].map(read))
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13b 不变量失败：' + label) }
+  for (const [name, source, budget] of [['调度', dispatch, 1], ['堤防', levee, 2], ['水库', world, 2]]) {
+    requireMatch(source, new RegExp('LOW_GPU_PROGRAM_BUDGET = ' + budget), name + '软件渲染程序预算')
+    requireMatch(source, /function lowGpuMaterial\(source, engine[\s\S]*?new THREE\.MeshLambertMaterial\([\s\S]*?vertexColors: true[\s\S]*?transparent: true/, name + '软件渲染统一网格材质特征')
+    requireMatch(source, /if \(!engine\.lowGpu \|\| !root\) return root/, name + '只在低显卡路径规范化材质')
+    requireMatch(source, /window\.setTimeout\(resolve, 0\)/, name + '装配任务间宏任务让出')
+    requireMatch(source, /mountProgressive\([\s\S]*?onePerFrame: true/, name + '按帧渐进装配')
+  }
+  requireMatch(dispatch, /engine\.mountProgressive\(tasks, \{ onePerFrame: true/, '调度场景接入渐进装配')
+  requireMatch(dispatch, /useMemo\(\(\) => JSON\.stringify\(\[[\s\S]*?item\.load[\s\S]*?item\.overflowing/, '调度签名只序列化渲染字段')
+  requireMatch(levee, /createLowGpuClipProbe\(engine, engine\.clipPlaneX\)/, '堤防预热剖切程序')
+  requireMatch(world, /createLowGpuClipProbe\(this\.engine, this\.engine\.clipPlaneY\)/, '水库预热剖切程序')
+  requireMatch(gate, /const lowGpu = !!opts\.lowGpu[\s\S]*?lowGpu \? new THREE\.Points[\s\S]*?: new THREE\.InstancedMesh/, '水库低显卡粒子使用统一网格路径且硬件路径保留实例质量')
+  requireMatch(engine, /this\.lowGpu \? 2 : 16[\s\S]*?await new Promise\(resolve => requestAnimationFrame\(resolve\)\)/, '着色器批次之间让出动画帧')
+  return 'T26-FIX-13b：低显卡材质预算、剖切预热、宏任务让出与渐进装配检查通过'
 }
 
 async function checkDist() {

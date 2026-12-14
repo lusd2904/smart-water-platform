@@ -5,8 +5,12 @@ import { P, C, rgba } from '../../wwtp/twin3d/core/palette.js'
 const modules = import.meta.glob('./models/*.js')
 const releaseModel = group => {
   const geometries = new Set(), materials = new Set(), textures = new Set()
-  group?.traverse(object => { if (object.geometry) geometries.add(object.geometry); for (const material of [object.material].flat()) if (material) materials.add(material) })
-  for (const material of materials) { for (const value of Object.values(material)) if (value?.isTexture) textures.add(value); material.dispose() }
+  group?.traverse(object => {
+    if (object.geometry) geometries.add(object.geometry)
+    if (object.userData.__lowGpuSourceGeometry) geometries.add(object.userData.__lowGpuSourceGeometry)
+    for (const material of [object.material].flat()) if (material) materials.add(material)
+  })
+  for (const material of materials) { for (const value of Object.values(material)) if (value?.isTexture && !value.userData?.__lowGpuShared) textures.add(value); material.dispose() }
   geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose())
 }
 const MODEL_IDS = ['hyd_terrain_lake', 'hyd_dam_spillway', 'hyd_gate_discharge']
@@ -28,6 +32,130 @@ function numberFor(mapping, name) {
 }
 
 // 模型文件尚未生成或单个模型构建失败时，保留该工段的本地可视几何。
+const LOW_GPU_PROGRAM_BUDGET = 2
+const yieldLowGpuTask = engine => engine.lowGpu ? new Promise(resolve => window.setTimeout(resolve, 0)) : Promise.resolve()
+
+function lowGpuWhiteTexture(engine) {
+  if (engine.__reservoirLowGpuWhiteTexture) return engine.__reservoirLowGpuWhiteTexture
+  const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat)
+  texture.colorSpace = THREE.SRGBColorSpace; texture.needsUpdate = true; texture.userData.__lowGpuShared = true
+  engine.__reservoirLowGpuWhiteTexture = texture
+  return texture
+}
+
+function lowGpuMaterial(source, engine, shell = false) {
+  const map = source?.map || source?.emissiveMap || lowGpuWhiteTexture(engine)
+  map.colorSpace = THREE.SRGBColorSpace
+  const material = new THREE.MeshLambertMaterial({
+    color: source?.color || 0xffffff, emissive: source?.emissive || 0x000000,
+    emissiveIntensity: source?.emissiveIntensity ?? 1, map, vertexColors: true,
+    transparent: true, opacity: shell ? 1 : source?.opacity ?? 1,
+    depthWrite: shell ? true : source?.depthWrite ?? true, side: THREE.DoubleSide,
+    alphaTest: 0, fog: false, toneMapped: true,
+  })
+  material.name = source?.name || 'low-gpu-shared-lambert'
+  material.userData = { ...source?.userData, __lowGpuNormalized: true }
+  return material
+}
+
+function lineGeometry(source, segments, isSegments, width = 0.025) {
+  const input = source.attributes.position, positions = new Float32Array(segments * 12), indices = []
+  for (let i = 0; i < segments; i++) indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2)
+  const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
+  output.setAttribute('position', attribute); output.setIndex(indices)
+  const sync = () => {
+    const segmentCount = source.userData.__lowGpuSegmentCount ?? segments
+    for (let i = 0; i < segmentCount; i++) {
+      const a = isSegments ? i * 2 : i, b = isSegments ? a + 1 : (a + 1) % input.count
+      const ax = input.getX(a), ay = input.getY(a), az = input.getZ(a), bx = input.getX(b), by = input.getY(b), bz = input.getZ(b)
+      const dx = bx - ax, dy = by - ay, dz = bz - az
+      let sx = -dz, sy = 0, sz = dx
+      if (sx * sx + sz * sz < 1e-8) { sx = dy; sy = -dx; sz = 0 }
+      const scale = width / Math.max(1e-6, Math.hypot(sx, sy, sz)) / 2; sx *= scale; sy *= scale; sz *= scale
+      const offset = i * 12
+      positions.set([ax + sx, ay + sy, az + sz, ax - sx, ay - sy, az - sz, bx + sx, by + sy, bz + sz, bx - sx, by - sy, bz - sz], offset)
+    }
+    attribute.needsUpdate = true
+    output.setDrawRange(0, segmentCount * 6)
+  }
+  sync(); output.computeVertexNormals()
+  return { geometry: output, sync }
+}
+
+function pointGeometry(source, size = 0.08) {
+  const input = source.attributes.position, positions = new Float32Array(input.count * 18), indices = []
+  const corners = [[0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, 1], [0, 0, -1]]
+  const faces = [0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5]
+  for (let i = 0; i < input.count; i++) for (const face of faces) indices.push(i * 6 + face)
+  const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
+  output.setAttribute('position', attribute); output.setIndex(indices)
+  const sync = () => {
+    for (let i = 0; i < input.count; i++) {
+      const x = input.getX(i), y = input.getY(i), z = input.getZ(i)
+      for (let j = 0; j < corners.length; j++) positions.set([x + corners[j][0] * size, y + corners[j][1] * size, z + corners[j][2] * size], (i * 6 + j) * 3)
+    }
+    attribute.needsUpdate = true
+    const range = source.drawRange.count === Infinity ? input.count : Math.min(input.count, source.drawRange.count)
+    output.setDrawRange(0, range * faces.length)
+  }
+  sync(); output.computeVertexNormals()
+  return { geometry: output, sync }
+}
+
+function normalizeLowGpuMaterials(root, engine) {
+  if (!engine.lowGpu || !root) return root
+  root.traverse(object => {
+    if (!object.isLine && !object.isPoints) return
+    const sourceGeometry = object.geometry, sourceMaterial = object.material
+    let converted
+    if (object.isPoints) converted = pointGeometry(sourceGeometry, Math.max(0.025, Number(sourceMaterial?.size || 0.13) * 0.5))
+    else {
+      const count = sourceGeometry.attributes.position.count
+      const segments = object.isLineSegments ? Math.floor(count / 2) : Math.max(0, count - 1 + (object.isLineLoop ? 1 : 0))
+      sourceGeometry.userData.__lowGpuSegmentCount = segments
+      converted = lineGeometry(sourceGeometry, segments, object.isLineSegments)
+    }
+    object.userData.__lowGpuSourceGeometry = sourceGeometry
+    object.geometry = converted.geometry; object.isLine = false; object.isPoints = false; object.isMesh = true; object.type = 'Mesh'
+    const prior = object.onBeforeRender
+    object.onBeforeRender = function (...args) { prior?.apply(this, args); converted.sync() }
+  })
+  root.traverse(object => {
+    if (!object.isMesh || !object.geometry?.attributes?.position) return
+    const geometry = object.geometry, position = geometry.attributes.position
+    if (!geometry.attributes.uv) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(position.count * 2), 2))
+    if (!geometry.attributes.color) geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(position.count * 3).fill(1), 3))
+    if (!geometry.attributes.normal) geometry.computeVertexNormals()
+    const shell = !!object.userData?.shell
+    const original = Array.isArray(object.material) ? object.material : [object.material]
+    if (original.every(material => material?.userData?.__lowGpuNormalized)) return
+    const rendered = original.map(material => lowGpuMaterial(material, engine, shell))
+    object.material = rendered.length === 1 ? rendered[0] : rendered
+    const beforeRender = object.onBeforeRender
+    object.onBeforeRender = function (...args) {
+      beforeRender?.apply(this, args)
+      rendered.forEach((material, index) => {
+        const source = original[index]
+        if (source?.color) material.color.copy(source.color)
+        if (source?.emissive) material.emissive.copy(source.emissive)
+        if (Number.isFinite(source?.emissiveIntensity)) material.emissiveIntensity = source.emissiveIntensity
+        if (!shell && Number.isFinite(source?.opacity)) material.opacity = source.opacity
+      })
+    }
+  })
+  return root
+}
+
+function createLowGpuClipProbe(engine, plane) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1)
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(1), 3))
+  const material = lowGpuMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff }), engine)
+  material.clippingPlanes = [plane]; material.clipShadows = true
+  const probe = new THREE.Mesh(geometry, material)
+  probe.visible = false; probe.userData.noClip = true; probe.name = 'low-gpu-clipping-program-warmup'
+  return probe
+}
+
 export function buildFallback(type) {
   const group = new THREE.Group()
   const stone = new THREE.MeshStandardMaterial({ color: P.concrete || P.gray || 0xa9b3be, roughness: 0.86 })
@@ -101,27 +229,35 @@ export class ReservoirDamWorld {
 
   async build() {
     const loaded = []
-    // Minimal basin and dam provide an immediate frame while modules are fetched.
-    const placeholderStarted = performance.now()
-    for (const id of MODEL_IDS.slice(0, 2)) { const model = buildFallback(id); this.modelGroups[id] = model; this.models.push(model); this.root.add(model) }
-    this.engine._recordTiming?.('reservoir-placeholder-build', { duration: Math.round(performance.now() - placeholderStarted), models: this.models.length })
-    const tasks = MODEL_IDS.map(id => ({ name: id, priority: 2, build: async () => {
+    const tasks = [{ name: '水库地形占位', priority: 3, build: async () => {
+      await yieldLowGpuTask(this.engine)
+      if (this.disposed || this.engine.disposed) return null
+      const started = performance.now(), placeholder = new THREE.Group()
+      for (const id of MODEL_IDS.slice(0, 2)) {
+        const model = normalizeLowGpuMaterials(buildFallback(id), this.engine)
+        this.modelGroups[id] = model; this.models.push(model); placeholder.add(model)
+      }
+      this.engine._recordTiming?.('reservoir-placeholder-build', { duration: Math.round(performance.now() - started), models: this.models.length })
+      return placeholder
+    } }, ...MODEL_IDS.map(id => ({ name: id, priority: 2, build: async () => {
+      await yieldLowGpuTask(this.engine)
+      if (this.disposed || this.engine.disposed) return null
       const path = numberFor(modules, id)
       let instance = null
       if (path) {
         try {
           const mod = await modules[path]()
-          if (this.disposed) return null
+          if (this.disposed || this.engine.disposed) return null
           const api = mod.default || mod
-          if (typeof api.build === 'function') instance = api.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate })
-          else if (typeof mod.build === 'function') instance = mod.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate })
+          if (typeof api.build === 'function') instance = api.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu })
+          else if (typeof mod.build === 'function') instance = mod.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu })
           if (!instance?.isObject3D) instance = null
         } catch {
           instance = null
         }
       }
-      const model = instance || buildFallback(id)
-      if (this.disposed) { releaseModel(model); return null }
+      const model = normalizeLowGpuMaterials(instance || buildFallback(id), this.engine)
+      if (this.disposed || this.engine.disposed) { releaseModel(model); return null }
       model.name ||= id
       const previous = this.modelGroups[id]
       if (previous) { previous.removeFromParent(); this.models = this.models.filter(value => value !== previous); releaseModel(previous) }
@@ -130,8 +266,9 @@ export class ReservoirDamWorld {
       loaded.push({ id, fallback: !instance })
       model.userData?.updateState?.(this.state)
       return model
-    } }))
-    tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: () => { this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installWeather(); return null } })
+    } }))]
+    tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installWeather(); return null } })
+    if (this.engine.lowGpu && this.engine.options.clipping) tasks.unshift({ name: '低显卡剖切程序预热', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; return createLowGpuClipProbe(this.engine, this.engine.clipPlaneY) } })
     this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => {
       if (this.disposed) return
       this.props.onLoadProgress?.(progress)
@@ -150,7 +287,11 @@ export class ReservoirDamWorld {
     if (!this.detailsReady || this.weather || !WaterEffects.createWeatherAtmosphere) return
     try {
       this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 36 : 360 }) || null
-      if (this.weather?.group && this.weather.group.parent !== this.root) this.root.add(this.weather.group)
+      if (this.weather?.group) {
+        this.weather.group.removeFromParent()
+        normalizeLowGpuMaterials(this.weather.group, this.engine)
+        if (this.weather.group.parent !== this.root) this.root.add(this.weather.group)
+      }
     } catch { this.weather = null }
   }
 
@@ -216,6 +357,7 @@ export class ReservoirDamWorld {
           count: this.engine.lowGpu ? 48 : 130, origin: [11, 2.4, 0], dir: [0.86, 0.27, 0], spread: 0.44, speed: 5 + this.state.dischargeIntensity * 5,
           width: 7, color: P.effluentHi || P.bubble || 0xb3ecf5,
         })
+        normalizeLowGpuMaterials(this.spray.points, this.engine)
         this.root.add(this.spray.points)
       } catch {
         this.spray = null
@@ -248,6 +390,7 @@ export class ReservoirDamWorld {
     this.loader?.cancel()
     this.engine.setTick(null)
     this.spray?.dispose()
+    this.weather?.group?.traverse(object => object.userData.__lowGpuSourceGeometry?.dispose())
     this.weather?.dispose?.()
     this.spray?.points.removeFromParent()
     for (const model of this.models) releaseModel(model)
