@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApi, http } from '../../api'
 import { useApp } from '../../ctx'
@@ -7,6 +7,7 @@ import { Icon, HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, Hu
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, addExtrusionLayer, addPolygonLayer, startFlow, bindInteraction, linesToFC, circlePolygon, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import './cockpit.css'
@@ -22,6 +23,7 @@ const KPI_H = 96, GAP = 14, COL_W = 410, TL_BOTTOM = 58 // TL_BOTTOM：回放条
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const PLANT_H_SCALE = 100 // 柱高(m) = 设计规模(万m³/d) × 100
 const ZONE_H_SCALE = 30 // 柱高(m) = 内涝热力(0-100) × 30
+const CitySandtable3D = lazy(() => import('./city3d/CitySandtable3D'))
 
 const LAYERS = [
   { g: '厂站', k: 'plant', n: '污水厂', c: '#3ff2ff', cnt: s => s.plant },
@@ -96,14 +98,19 @@ export default function CityTwin() {
   const [plantHL, setPlantHL] = useState(null) // twinPlant 返回
   const [frame, setFrame] = useState(null)
   const [playing, setPlaying] = useState(false)
+  const [mapView, setMapView] = useState('gis')
+  const [mapM, setMapM] = useState(null)
 
-  const m = useMap3D({ center: [120.65, 31.33], zoom: 11, onViewport: setView })
+  const onMap = useCallback(next => setMapM(next), [])
+  const m = mapM || {}
   const { map, ml, ready } = m
   const lowRef = useRef(false); lowRef.current = m.lowEnd
   const sumRef = useRef(null); sumRef.current = sum
   const repRef = useRef(null); repRef.current = rep
   const geoCtl = useRef(null)
   const evRef = useRef(null); evRef.current = evts
+  const landmarkRef = useRef(null)
+  const cityStyleRef = useRef(null)
 
   const select = useCallback((type, data) => setSel({ type, data }), [])
 
@@ -117,11 +124,13 @@ export default function CityTwin() {
   // ---------- 图层只建一次（数据为空），之后只 setData；交互统一 bindInteraction ----------
   useEffect(() => {
     if (!ready || !map || !ml) return
+    cityStyleRef.current = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    landmarkRef.current = addThreeLandmarkLayer(map, ml, 'ck-city-3d', { items: [], lowEnd: m.lowEnd })
     addPolygonLayer(map, 'zhalo', { data: EMPTY_FC, fillColor: ['get', 'color'], fillOpacity: 0.12, lineColor: ['get', 'color'], lineWidth: 0.6 })
     addExtrusionLayer(map, 'zones', { data: EMPTY_FC, heightProp: 'h', scale: ZONE_H_SCALE, color: ['get', 'color'], opacity: 0.7 })
     const net = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true })
     POINT_LAYERS.forEach(k => addPointLayer(map, PT_PREFIX + k, { data: EMPTY_FC, color: ['get', '_fc'], radius: ['get', '_r'], strokeColor: ['get', '_sc'], strokeWidth: 1, opacity: 0.9 }))
-    addExtrusionLayer(map, 'plants-3d', { data: EMPTY_FC, heightProp: 'h', scale: PLANT_H_SCALE, color: '#3ff2ff', opacity: 0.8 })
+    addExtrusionLayer(map, 'plants-3d', { data: EMPTY_FC, heightProp: 'h', scale: PLANT_H_SCALE, color: '#3ff2ff', opacity: 0.18 })
     addPointLayer(map, 'plants', { data: EMPTY_FC, color: '#3ff2ff', radius: ['get', 'r'], opacity: 0.85, strokeColor: ['case', ['==', ['get', 'act'], 1], '#ffffff', '#3ff2ff'], strokeWidth: 2 })
     // 选厂高亮：汇水片区环 + 上游主干管
     addPolygonLayer(map, 'hlz', { data: EMPTY_FC, fillColor: '#3ff2ff', fillOpacity: 0.06, lineColor: '#3ff2ff', lineWidth: 2 })
@@ -156,14 +165,14 @@ export default function CityTwin() {
         else select(id.slice(PT_PREFIX.length), p)
       },
     })
-    return () => { stopFlow(); off() }
+    return () => { stopFlow(); off(); landmarkRef.current?.remove?.(); cityStyleRef.current?.remove?.(); landmarkRef.current = null; cityStyleRef.current = null }
   }, [ready, map, ml])
 
   // ---------- 组织切换 / 首次载入 → 视野适配到厂站与片区 ----------
   useEffect(() => {
     if (!ready || !map || !sum) return
     const all = [...(sum.plants || []).map(p => [p.lng, p.lat]), ...(sum.zones || []).map(z => [z.lng, z.lat])].filter(p => p[0] && p[1])
-    if (all.length) m.fitPoints(all, { maxZoom: 13 })
+    if (all.length) m.fitPoints?.(all, { maxZoom: 13 })
     setSel(null); setPlantHL(null)
     // eslint-disable-next-line
   }, [ready, map, sum])
@@ -177,6 +186,13 @@ export default function CityTwin() {
     setData(map, 'plants-3d', fc(plants.map(p => circlePolygon(p.lng, p.lat, 300, { id: p.id, h: p.capacity || 0 }))))
     setData(map, 'plants', fc(plants.map(p => pointFeature(p.lng, p.lat, { id: p.id, name: p.name, shortName: p.shortName, capacity: p.capacity, r: 7 + p.capacity / maxCap * 7, act: hid === p.id ? 1 : 0 }))))
   }, [ready, map, sum, plantHL])
+  useEffect(() => {
+    if (!ready || !map) return
+    const plants = on.plant ? (sum?.plants || []).filter(p => p.lng && p.lat).map(p => ({ id: p.id, lng: p.lng, lat: p.lat, kind: 'wwtp', scale: 0.9 + (p.capacity || 0) / Math.max(...(sum?.plants || []).map(x => x.capacity || 0), 1), color: '#3ff2ff', state: 'normal' })) : []
+    const facilities = ['pump', 'storage'].filter(k => on[k]).flatMap(k => (pts[k] || []).filter(p => p.lng && p.lat).map(p => ({ id: `${k}-${p.id}`, lng: p.lng, lat: p.lat, kind: 'pump', scale: k === 'storage' ? 0.85 : 0.7, color: pointStyle(k, p).fillColor, state: p.status === 'fault' || p.status === 'offline' ? 'alert' : 'normal' })))
+    const events = on.event ? (evts || []).filter(e => e.lng && e.lat).map(e => ({ id: `event-${e.id}`, lng: e.lng, lat: e.lat, kind: 'beacon', scale: 0.85, color: '#ff4d4f', state: 'alert' })) : []
+    landmarkRef.current?.update([...plants, ...facilities, ...events])
+  }, [ready, map, sum, pts, evts, on])
   useEffect(() => {
     if (!ready || !map) return
     const zs = (sum?.zones || []).filter(z => z.lat && z.lng)
@@ -316,7 +332,7 @@ export default function CityTwin() {
   const hi = zones.filter(z => z.grade === '高')
   const zoneById = useMemo(() => Object.fromEntries(zones.map(z => [z.id, z])), [sum])
   const pipeKm = k => sum?.counts?.pipes?.[k]?.km
-  const flyZone = z => { select('zone', z); m.flyTo([z.lng, z.lat], 13.5) }
+  const flyZone = z => { select('zone', z); m.flyTo?.([z.lng, z.lat], 13.5) }
   const errBox = t => <div className='hud-empty' style={{ color: 'var(--hud-danger)' }}>{t}</div>
   const total = POINT_LAYERS.reduce((a, k) => a + (pts[k]?.length || 0), 0) + (geo?.lines?.length || 0)
 
@@ -341,7 +357,13 @@ export default function CityTwin() {
   const right = <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr} onl={onl}
     onEnter={p => { setOrgId(p.orgId); go('/wwtp/twin') }} onClear={() => { setSel(null); setPlantHL(null) }} />
 
-  return <HudStage bg={<Map3D m={m} />}>
+  return <HudStage bg={mapView === 'gis' ? <CityGisMap onMapReady={onMap} onViewport={setView} /> : <Suspense fallback={<div className='loading'>城市三维沙盘加载中…</div>}>
+    <CitySandtable3D plants={sum?.plants} zones={sum?.zones} events={evts} replay={rep} selectedPlantId={sel?.type === 'plant' ? sel.data?.id : null} onSelectPlant={pickPlant} onEnterPlant={p => { setOrgId(p.orgId); go('/wwtp/twin') }} />
+  </Suspense>}>
+    <div className='ck-view-switch' role='tablist' aria-label='驾驶舱地图视图'>
+      <button type='button' role='tab' aria-selected={mapView === 'gis'} className={mapView === 'gis' ? 'on' : ''} onClick={() => setMapView('gis')}>🗺️ GIS 三维地图</button>
+      <button type='button' role='tab' aria-selected={mapView === 'sandtable'} className={mapView === 'sandtable' ? 'on' : ''} onClick={() => setMapView('sandtable')}>🌐 城市水务 3D 沙盘</button>
+    </div>
     <div className='ck-ov-kpis'>
       <HudKpis>
         <HudKpi k='污水厂' icon='factory' v={s.plant} n={0} unit='座' sub='厂站图层' />
@@ -384,6 +406,15 @@ export default function CityTwin() {
       </HudPanel>
     </div>
   </HudStage>
+}
+
+function CityGisMap({ onMapReady, onViewport }) {
+  const m = useMap3D({ center: [120.65, 31.33], zoom: 11, onViewport })
+  useEffect(() => {
+    if (m.map && m.ready) onMapReady(m)
+    return () => onMapReady(null)
+  }, [m.map, m.ready, onMapReady])
+  return <Map3D m={m} />
 }
 
 // ---------- 右侧详情（A 范式右栏） ----------
