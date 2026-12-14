@@ -14,7 +14,8 @@
 .underground-net3d__slider,
 .underground-net3d__card,
 .underground-net3d__budget,
-.underground-net3d__empty {
+.underground-net3d__empty,
+.underground-net3d__progress {
   position: absolute;
   z-index: 3;
   border: 1px solid rgba(96, 163, 204, .28);
@@ -36,6 +37,10 @@
 .underground-net3d__slider { left: 14px; display: flex; align-items: center; gap: 10px; min-width: 250px; padding: 9px 12px; border-radius: 6px; color: #b8c9d9; }
 .underground-net3d__shell { bottom: 56px; }
 .underground-net3d__clip { bottom: 14px; }
+.underground-net3d__storm { position: absolute; z-index: 4; top: 62px; left: 14px; max-width: min(480px, calc(100% - 28px)); }
+.underground-net3d__progress { right: 14px; bottom: 14px; min-width: 170px; padding: 8px 11px; border-radius: 6px; color: #b8d6e7; }
+.underground-net3d__progress span { display: block; height: 3px; margin-top: 6px; overflow: hidden; background: rgba(115, 177, 207, .2); }
+.underground-net3d__progress i { display: block; height: 100%; background: #54d9ef; transition: width .18s ease; }
 .underground-net3d__slider input { width: 120px; accent-color: #38bdf8; }
 .underground-net3d__slider span { min-width: 40px; color: #75d8ff; text-align: right; }
 .underground-net3d__card { top: 14px; right: 14px; width: 220px; padding: 14px; border-radius: 8px; }
@@ -51,6 +56,8 @@
   .underground-net3d__views { right: 10px; left: 10px; justify-content: center; }
   .underground-net3d__views button { padding: 7px 6px; font-size: 11px; }
   .underground-net3d__card { top: 62px; right: 10px; width: 180px; }
+  .underground-net3d__storm { top: 104px; left: 10px; }
+  .underground-net3d__progress { right: 10px; bottom: 10px; min-width: 130px; }
   .underground-net3d__slider { left: 10px; min-width: 210px; gap: 6px; padding: 7px; font-size: 11px; }
   .underground-net3d__slider input { width: 90px; }
 }
