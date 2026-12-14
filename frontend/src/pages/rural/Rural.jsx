@@ -2,7 +2,7 @@
 // 覆盖缺口：R01 正常运行率(天数比)与 DB32 地方标准达标率；R02 离线时长与连续零电量疑似停机；
 // R03 运维单位合同三率（正常运行率/出水达标率/巡检到位率）；R04 关键站视频叠加与弹窗；
 // R05 单站 72h 进出水过程曲线与限值；R06 故障响应与修复时效。
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { DataTable, fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudBar, HudAlertList, HudChart, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
@@ -11,7 +11,10 @@ import RuralVideoPopup from './RuralVideoPopup'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, bindInteraction, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import './rural.css'
+
+const RuralStation3D = React.lazy(() => import('./rural3d/RuralStation3D'))
 
 const SIZE = 8
 const STATUS_NAME = { running: '运行', offline: '离线', fault: '故障' }
@@ -51,8 +54,6 @@ function pointRadius(p, mode) {
 }
 
 export default function Rural() {
-  const m = useMap3D({ zoom: 10 })
-  const { map, ml, ready } = m
   const ov = useApi(() => ruralApi.overview(), [])
   const geo = useApi(() => ruralApi.geo(), [])
   const vendors = useApi(() => ruralApi.vendors(), [])
@@ -69,92 +70,12 @@ export default function Rural() {
   const [ltab1, setLtab1] = useState('status') // status | std | sla
   const [ltab2, setLtab2] = useState('offline') // offline | power
   const [rtab, setRtab] = useState('vendor') // vendor | town
+  const [stageMode, setStageMode] = useState('map') // map | 3d
 
   const list = useApi(() => ruralApi.stations({ town: f.town, status: f.status, page, size: SIZE }), [f.town, f.status, page])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
-  const fitted = useRef(false)
   const pick = r => { setSel(r); setPop(true) }
-  const pickRef = useRef(pick); pickRef.current = pick
-  const camRef = useRef(id => setVideoId(id)); camRef.current = id => setVideoId(id)
-
-  // Map3D 图层初始化
-  useEffect(() => {
-    if (!ready || !map || !ml) return
-    const pt = id => addPointLayer(map, id, {
-      data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'],
-      strokeColor: ['get', 'sc'], strokeWidth: ['get', 'sw'], opacity: id === 'rural-ok' ? 0.68 : 0.95,
-    })
-    pt('rural-ok'); pt('rural-bad')
-    addPointLayer(map, 'rural-cam', {
-      data: EMPTY_FC, color: ['get', 'c'], radius: 6, strokeColor: '#a78bfa', strokeWidth: 2, opacity: 0.92,
-    })
-    addPointLayer(map, 'sel-ring', {
-      data: EMPTY_FC, color: '#ffffff', radius: 14, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0,
-    })
-    const offPts = bindInteraction(map, ml, ['rural-bad', 'rural-ok'], {
-      tip: feat => {
-        const p = feat.properties
-        return `<b>${escapeHtml(p.name)}</b>${p.code ? ` · ${escapeHtml(p.code)}` : ''}<br/>`
-          + `${escapeHtml(STATUS_NAME[p.st] || p.st)} · 标准 ${escapeHtml(p.stdLevel || 'DB32')}<br/>`
-          + `离线 ${fmt(+p.offlineH, 1)}h · 日电 ${fmt(+p.dailyKwh, 1)} kWh`
-          + (p.powerAnom === true || p.powerAnom === 'true' ? `<br/><b style="color:#e879f9">连续${p.zeroDays}日零电量·疑似停机</b>` : '')
-          + (p.comp === true || p.comp === 'true' ? '' : '<br/><b style="color:#ff8a3d">出水超标</b>')
-      },
-      onClick: feat => {
-        ruralApi.detail(feat.properties.id).then(d => { if (d?.station) pickRef.current(d.station) }).catch(() => {})
-      },
-    })
-    const offCam = bindInteraction(map, ml, ['rural-cam'], {
-      tip: feat => {
-        const p = feat.properties
-        return `<b>[视频] ${escapeHtml(p.name)}</b><br/>通道：${p.camOn === true || p.camOn === 'true' ? '在线' : '离线'}${+p.camPend > 0 ? ` · <b style="color:#fb923c">待处理事件 ${p.camPend} 条</b>` : ''}<br/><span style="opacity:.7">点击打开只读实时视频</span>`
-      },
-      onClick: feat => { camRef.current(feat.properties.id) },
-    })
-    return () => { offPts(); offCam() }
-  }, [ready, map, ml])
-
-  // 刷新站点与视频点位数据
-  useEffect(() => {
-    if (!ready || !map || !geo.data) return
-    const rows = geo.data.filter(x => {
-      if (!x.lng || !x.lat) return false
-      if (only === 'powerAnom') return !!x.powerAnom
-      if (only === 'nonComp') return !x.comp
-      if (only) return x.st === only
-      return true
-    })
-    const toFeat = x => pointFeature(x.lng, x.lat, {
-      id: x.id, st: x.st, comp: !!x.comp, name: x.name || '', code: x.code || '',
-      stdLevel: x.stdLevel || '', offlineH: x.offlineH || 0, dailyKwh: x.dailyKwh || 0,
-      zeroDays: x.zeroDays || 0, powerAnom: !!x.powerAnom,
-      c: pointColor(x, mapMode),
-      r: pointRadius(x, mapMode),
-      sc: x.comp ? (x.powerAnom ? '#e879f9' : pointColor(x, mapMode)) : '#ff8a3d',
-      sw: x.comp ? (x.powerAnom ? 2 : 1) : 2,
-    })
-    const isHi = x => x.st !== 'running' || x.powerAnom || !x.comp || x.offlineH > 0
-    setData(map, 'rural-ok', fc(rows.filter(x => !isHi(x)).map(toFeat)))
-    setData(map, 'rural-bad', fc(rows.filter(x => isHi(x)).map(toFeat)))
-    setData(map, 'rural-cam', fc(geo.data.filter(x => x.hasCam && x.lng && x.lat).map(x => pointFeature(x.lng, x.lat, {
-      id: x.id, name: x.name, camOn: !!x.camOn, camPend: x.camPend || 0,
-      c: x.camPend > 0 ? '#fb923c' : (x.camOn ? '#38bdf8' : '#64748b'),
-    }))))
-    setVisible(map, 'rural-cam', showCam)
-    if (!fitted.current && geo.data.length) {
-      fitted.current = true
-      m.fitPoints(geo.data.filter(x => x.lng && x.lat).map(x => [x.lng, x.lat]), { pad: [220, 460, 80, 460] })
-    }
-    // eslint-disable-next-line
-  }, [ready, map, geo.data, mapMode, only, showCam])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    if (!sel || sel.lat == null || sel.lng == null) { setData(map, 'sel-ring', EMPTY_FC); return }
-    setData(map, 'sel-ring', fc([pointFeature(sel.lng, sel.lat, {})]))
-    m.flyTo([sel.lng, sel.lat], Math.max(map.getZoom(), 13))
-    // eslint-disable-next-line
-  }, [sel, ready, map])
+  const open3D = station => { if (station) setSel(station); setStageMode('3d') }
 
   const k = ov.data?.kpi || {}
   const stO = useMemo(() => ov.data && pieOpt([
@@ -270,11 +191,15 @@ export default function Rural() {
 
     <HudPanel title={sel ? sel.name : '站点详情与 72h 过程'} icon="leaf" flex={1.35}
       ext={sel && geo.data?.some(x => x.id === sel.id && x.hasCam) && <button className="hud-btn ghost sm" onClick={() => setVideoId(sel.id)} title="打开站点视频监控"><Icon n="video" s={13} />视频</button>}>
-      {sel ? <RuralDetail id={sel.id} onOpenVideo={setVideoId} /> : <div className="hud-empty">请在地图或列表中选择农污站点</div>}
+      {sel ? <RuralDetail id={sel.id} onOpenVideo={setVideoId} onOpen3D={open3D} /> : <div className="hud-empty">请在地图或列表中选择农污站点</div>}
     </HudPanel>
   </>
 
-  return <HudStage bg={<Map3D m={m} />}>
+  const stageBg = stageMode === 'map'
+    ? <RuralGisBg geoData={geo.data} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
+    : <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={sel || list.data?.list?.[0]} onClose={() => setStageMode('map')} /></Suspense>
+
+  return <HudStage bg={stageBg}>
     <HudCols left={left} right={right} />
     <div className="rr-mid">
       <HudKpis>
@@ -292,7 +217,9 @@ export default function Rural() {
       </HudKpis>
 
       <div className="rr-row">
-        <div className="rr-float"><div className="row">
+        <div className="rr-float rr-mode-bar"><div className="row">
+          <button className={stageMode === 'map' ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setStageMode('map')}>宏观 GIS</button>
+          <button className={stageMode === '3d' ? 'hud-btn ai sm rr-3d-btn' : 'hud-btn ghost sm rr-3d-btn'} onClick={() => open3D(sel || list.data?.list?.[0])}>🏠 一体化农污站 3D 透视</button>
           <span className="t-muted">着色</span>
           <HudSeg items={[{ k: 'status', t: '运行状态' }, { k: 'offline', t: '离线时长(R02)' }, { k: 'power', t: '电量异常(R02)' }]} value={mapMode} onChange={setMapMode} />
           <label className="rr-chk"><input type="checkbox" checked={showCam} onChange={e => setShowCam(e.target.checked)} />视频点({k.cameraTotal ?? 0})</label>
@@ -325,6 +252,7 @@ export default function Rural() {
       <div className="rr-bar" style={{ marginBottom: 0 }}>{rTag(sel.status)}
         {sel.compliant ? <HudTag c="green">出水达标</HudTag> : <HudTag c="orange">出水超标</HudTag>}
         <span className="t-muted">{sel.town} · {sel.process}</span></div>
+      <button className="hud-btn ai rr-3d-btn" onClick={() => open3D(sel)}>🏠 一体化农污站 3D 透视</button>
       <HudKv cols={3} items={[
         { k: '规模', v: sel.capacity, unit: 'm³/d', n: 0 },
         { k: '服务农户', v: sel.households, unit: '户', n: 0 },
@@ -336,7 +264,105 @@ export default function Rural() {
   </HudStage>
 }
 
-function RuralDetail({ id, onOpenVideo }) {
+function RuralGisBg({ geoData, selected, mapMode, only, showCam, onPick, onCamera }) {
+  const m = useMap3D({ zoom: 10 })
+  const { map, ml, ready } = m
+  const fitted = useRef(false)
+  const callbacks = useRef({ onPick, onCamera })
+  callbacks.current = { onPick, onCamera }
+  const landmarks = useRef(null)
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const city = applyCity3DStyle(map)
+    return () => city.remove()
+  }, [ready, map])
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const pt = id => addPointLayer(map, id, {
+      data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'],
+      strokeColor: ['get', 'sc'], strokeWidth: ['get', 'sw'], opacity: id === 'rural-ok' ? 0.68 : 0.95,
+    })
+    pt('rural-ok'); pt('rural-bad')
+    addPointLayer(map, 'rural-cam', { data: EMPTY_FC, color: ['get', 'c'], radius: 6, strokeColor: '#a78bfa', strokeWidth: 2, opacity: 0.92 })
+    addPointLayer(map, 'sel-ring', { data: EMPTY_FC, color: '#ffffff', radius: 14, strokeColor: '#ffffff', strokeWidth: 2, opacity: 0 })
+    const offPts = bindInteraction(map, ml, ['rural-bad', 'rural-ok'], {
+      tip: feat => {
+        const p = feat.properties
+        return '<b>' + escapeHtml(p.name) + '</b>' + (p.code ? ' · ' + escapeHtml(p.code) : '') + '<br/>'
+          + escapeHtml(STATUS_NAME[p.st] || p.st) + ' · 标准 ' + escapeHtml(p.stdLevel || 'DB32') + '<br/>'
+          + '离线 ' + fmt(+p.offlineH, 1) + 'h · 日电 ' + fmt(+p.dailyKwh, 1) + ' kWh'
+          + (p.powerAnom === true || p.powerAnom === 'true' ? '<br/><b style="color:#e879f9">连续' + p.zeroDays + '日零电量·疑似停机</b>' : '')
+          + (p.comp === true || p.comp === 'true' ? '' : '<br/><b style="color:#ff8a3d">出水超标</b>')
+      },
+      onClick: feat => { ruralApi.detail(feat.properties.id).then(d => { if (d?.station) callbacks.current.onPick(d.station) }).catch(() => {}) },
+    })
+    const offCam = bindInteraction(map, ml, ['rural-cam'], {
+      tip: feat => {
+        const p = feat.properties
+        return '<b>[视频] ' + escapeHtml(p.name) + '</b><br/>通道：' + (p.camOn === true || p.camOn === 'true' ? '在线' : '离线')
+          + (+p.camPend > 0 ? ' · <b style="color:#fb923c">待处理事件 ' + p.camPend + ' 条</b>' : '') + '<br/><span style="opacity:.7">点击打开只读实时视频</span>'
+      },
+      onClick: feat => callbacks.current.onCamera(feat.properties.id),
+    })
+    return () => { offPts(); offCam() }
+  }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !ml || !geoData) return
+    const ranked = geoData.filter(x => x.lng && x.lat && (x.hasCam || x.st === 'fault' || x.powerAnom || x.offlineH > 24))
+      .sort((a, b) => {
+        const rank = x => (x.st === 'fault' || x.powerAnom || x.offlineH > 24 ? 4 : 0) + (x.hasCam ? 2 : 0)
+        return rank(b) - rank(a)
+      })
+      .slice(0, 36)
+      .map(x => ({ id: x.id, name: x.name, lng: x.lng, lat: x.lat, kind: 'rural', state: x.st === 'fault' || x.powerAnom || x.offlineH > 24 ? 'alert' : 'normal' }))
+    if (!landmarks.current) landmarks.current = addThreeLandmarkLayer(map, ml, 'rural-lm-3d', { items: ranked })
+    else landmarks.current.update(ranked)
+    return () => { landmarks.current?.remove(); landmarks.current = null }
+  }, [ready, map, ml, geoData])
+
+  useEffect(() => {
+    if (!ready || !map || !geoData) return
+    const rows = geoData.filter(x => {
+      if (!x.lng || !x.lat) return false
+      if (only === 'powerAnom') return !!x.powerAnom
+      if (only === 'nonComp') return !x.comp
+      if (only) return x.st === only
+      return true
+    })
+    const toFeat = x => pointFeature(x.lng, x.lat, {
+      id: x.id, st: x.st, comp: !!x.comp, name: x.name || '', code: x.code || '', stdLevel: x.stdLevel || '',
+      offlineH: x.offlineH || 0, dailyKwh: x.dailyKwh || 0, zeroDays: x.zeroDays || 0, powerAnom: !!x.powerAnom,
+      c: pointColor(x, mapMode), r: pointRadius(x, mapMode),
+      sc: x.comp ? (x.powerAnom ? '#e879f9' : pointColor(x, mapMode)) : '#ff8a3d', sw: x.comp ? (x.powerAnom ? 2 : 1) : 2,
+    })
+    const isHi = x => x.st !== 'running' || x.powerAnom || !x.comp || x.offlineH > 0
+    setData(map, 'rural-ok', fc(rows.filter(x => !isHi(x)).map(toFeat)))
+    setData(map, 'rural-bad', fc(rows.filter(isHi).map(toFeat)))
+    setData(map, 'rural-cam', fc(geoData.filter(x => x.hasCam && x.lng && x.lat).map(x => pointFeature(x.lng, x.lat, {
+      id: x.id, name: x.name, camOn: !!x.camOn, camPend: x.camPend || 0,
+      c: x.camPend > 0 ? '#fb923c' : (x.camOn ? '#38bdf8' : '#64748b'),
+    }))))
+    setVisible(map, 'rural-cam', showCam)
+    if (!fitted.current && geoData.length) {
+      fitted.current = true
+      m.fitPoints(geoData.filter(x => x.lng && x.lat).map(x => [x.lng, x.lat]), { pad: [220, 460, 80, 460] })
+    }
+  }, [ready, map, geoData, mapMode, only, showCam, m.fitPoints])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    if (!selected || selected.lat == null || selected.lng == null) { setData(map, 'sel-ring', EMPTY_FC); return }
+    setData(map, 'sel-ring', fc([pointFeature(selected.lng, selected.lat, {})]))
+    m.flyTo([selected.lng, selected.lat], Math.max(map.getZoom(), 13))
+  }, [selected, ready, map, m.flyTo])
+
+  return <Map3D m={m} />
+}
+
+function RuralDetail({ id, onOpenVideo, onOpen3D }) {
   const d = useApi(() => ruralApi.detail(id), [id])
   const ser = useApi(() => ruralApi.series(id), [id])
   const [tab, setTab] = useState('series')
@@ -407,6 +433,7 @@ function RuralDetail({ id, onOpenVideo }) {
       {rs?.stdLevel && <HudTag c="cyan">{rs.stdLevel}</HudTag>}
       {rs?.powerAnomaly && <HudTag c="ai">连续{rs.zeroPowerDays}日0电量</HudTag>}
       <span className="rr-sp" />
+      <button className="hud-btn ai sm rr-3d-btn" onClick={() => onOpen3D(st)}>🏠 一体化农污站 3D 透视</button>
       {cam && <button className="hud-btn ai sm" onClick={() => onOpenVideo(st.id)}>
         <Icon n="video" s={12} />{cam.online ? '实时视频' : '视频离线'}{d.data.videoPending > 0 ? `(${d.data.videoPending})` : ''}
       </button>}

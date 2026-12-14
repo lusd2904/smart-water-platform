@@ -9,6 +9,10 @@
 .rr-pop-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:600;color:var(--hud-t1)}
 .rr-x{cursor:pointer;color:var(--hud-t3);display:inline-flex}
 .rr-x:hover{color:var(--hud-t1)}
+.rr-3d-btn{border-color:rgba(76,220,255,.7)!important;background:linear-gradient(135deg,rgba(20,119,176,.52),rgba(24,56,105,.78))!important;color:#d9f7ff!important;box-shadow:0 0 16px rgba(56,189,248,.22);font-weight:700;white-space:nowrap}
+.rr-3d-btn:hover{border-color:#8beaff!important;box-shadow:0 0 22px rgba(56,189,248,.42)}
+.rr-mode-bar{max-width:calc(100vw - 860px)}
+.rr-mode-bar .row{gap:8px}
 
 .rr-float{background:var(--hud-glass);border:1px solid var(--hud-border);border-radius:12px;backdrop-filter:blur(16px);
   padding:8px 12px;font-size:12px;color:var(--hud-t2);display:flex;flex-direction:column;gap:6px;min-width:0}
