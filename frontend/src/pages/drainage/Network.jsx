@@ -430,10 +430,14 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
     </HudPanel>
   </>
 
+  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} sensors={sensors.data?.items} crossConnects={analysis.data?.crossConnect?.items} trace={sel?.trace} colorMode={mode} viewport={viewport} /></Suspense>
+    <button type="button" className="hud-btn" style={{ position: 'fixed', top: 76, left: 24, zIndex: 40, pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('map') }}>🗺️ 返回地理管网</button>
+  </div>
+
   return <>
     {toast}
-    <HudStage bg={stageMode === 'map' ? mapView : <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} sensors={sensors.data?.items} crossConnects={analysis.data?.crossConnect?.items} trace={sel?.trace} colorMode={mode} viewport={viewport} /></Suspense>}>
-      <button className="hud-btn" style={{ position: 'absolute', zIndex: 8, left: 430, top: 16 }} onClick={() => { clearMapState(); setStageMode(stageMode === 'map' ? '3d' : 'map') }}>{stageMode === 'map' ? '🕳️ 地下管网 3D 透视' : '🗺️ 地理管网'}</button>
+    <HudStage bg={mapView}>
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>
@@ -445,6 +449,7 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
         </HudKpis>
         <div className="drh-row">
           <div className="drh-float">
+            <button type="button" className="hud-btn" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>
             <div className="row"><span className="t-muted">着色</span><HudSeg items={[{ k: 'kind', t: '类型' }, { k: 'risk', t: '风险' }, { k: 'fullness', t: '充满度' }, { k: 'silt', t: '淤积' }, { k: 'health', t: '片区健康' }]} value={mode} onChange={setMode} /></div>
             <div className="row">{[['WS', '污水'], ['YS', '雨水'], ['pump', '泵站'], ['out', '排口'], ['mh', '检查井'], ['cc', '混错接'], ['sensor', '井盖气体水质'], ['diag', '结构诊断']].map(([k, n]) =>
               <label key={k} className="drh-chk"><input type="checkbox" checked={show[k]} onChange={e => setShow(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}</div>

@@ -51,38 +51,12 @@ function addBox(parent, w, h, d, x, y, z, material) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); mesh.position.set(x, y, z); parent.add(mesh); return mesh
 }
 function choosePipes(rows) { return rows.map(lineRow).filter(p => p.coords.length > 1).sort((a, b) => (b.diameter + b.risk * 2) - (a.diameter + a.risk * 2)).slice(0, MAX_PIPES) }
-function schedulePriorities(loader, batches, onProgress) {
-  let done = 0, disposed = false, fallbackFrame = null
-  const total = batches.reduce((sum, batch) => sum + batch.length, 0)
-  const advance = () => { done++; onProgress?.(total ? Math.round(done / total * 100) : 100) }
-  const enqueue = (priority, run) => {
-    const task = () => { if (disposed) return; run(); advance() }
-    if (typeof loader?.add === 'function') loader.add(priority, task)
-    else if (typeof loader?.enqueue === 'function') loader.enqueue(task, priority)
-    else if (typeof loader?.schedule === 'function') loader.schedule(priority, task)
-    else fallback.push({ priority, task })
-  }
-  const fallback = []
-  onProgress?.(total ? 0 : 100)
-  batches[0]?.forEach(run => { if (!disposed) { run(); advance() } })
-  batches.slice(1).forEach((batch, i) => batch.forEach(run => enqueue(i + 2, run)))
-  if (fallback.length) {
-    fallback.sort((a, b) => a.priority - b.priority)
-    const step = () => { if (disposed) return; const task = fallback.shift(); task?.task(); if (fallback.length) fallbackFrame = requestAnimationFrame(step) }
-    fallbackFrame = requestAnimationFrame(step)
-  }
-  if (typeof loader?.start === 'function') loader.start()
-  else if (typeof loader?.load === 'function') loader.load()
-  return () => { disposed = true; if (fallbackFrame != null) cancelAnimationFrame(fallbackFrame); loader?.dispose?.(); loader?.cancel?.() }
-}
-
 export function createUndergroundNetScene(engine, { lines = [], manholes = [], sensors = [], crossConnects = [], trace = null, colorMode = 'kind', shellAlpha = 0.35, storm = {}, stormRef, onLoadProgress, onPickPipe, onPickManhole } = {}) {
   const scene = engine?.root || engine?.scene || engine?.world || engine
   if (!scene?.add) return { dispose() {} }
   const root = new THREE.Group(); root.name = 'underground-net-scene'; scene.add(root)
   const hitTargets = [], projection = projectedData(lines, manholes), effects = []
-  if (!projection || !lines.length) return { root, empty: true, dispose: () => { scene.remove(root); root.clear() } }
-  const loader = createProgressiveLoader({ onProgress: onLoadProgress })
+  if (!projection || !lines.length) { onLoadProgress?.(100); return { root, empty: true, dispose: () => { scene.remove(root); root.clear() } } }
   const pending = [[], [], []]
   const shell = new THREE.Group(); shell.name = 'surface-shell'; shell.userData.shell = true; shell.userData.baseOpacity = shellAlpha; root.add(shell)
   const underground = new THREE.Group(); underground.name = 'geology-and-network'; root.add(underground)
@@ -186,8 +160,18 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     materials.filter(Boolean).forEach(m => { m.transparent = true; m.opacity = alpha; m.depthWrite = alpha > .98 })
   })
   setShellAlpha(shellAlpha)
-  const stopLoading = schedulePriorities(loader, pending, onLoadProgress)
-  return { root, hitTargets, manholeHits, projection, setShellAlpha, updateClip: y => engine.setClipY?.(y), dispose: () => { stopLoading(); canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); spray.forEach(item => item.dispose?.()); surges.forEach(item => item.dispose?.()); effects.forEach(item => item.dispose?.()); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
+  const tasks = pending.flatMap((batch, priority) => batch.map((build, index) => ({
+    name: ['地表与管网', '检查井与告警', '追踪与水力效果'][priority] + ' ' + (index + 1),
+    priority: priority + 1,
+    build: () => { build(); return null },
+  })))
+  const loader = createProgressiveLoader(underground, tasks, {
+    batchMs: 10,
+    onProgress: info => onLoadProgress?.(Math.round((info?.pct ?? 0) * 100)),
+    onDone: () => onLoadProgress?.(100),
+  }).start()
+  onLoadProgress?.(0)
+  return { root, hitTargets, manholeHits, projection, setShellAlpha, updateClip: y => engine.setClipY?.(y), dispose: () => { loader.cancel(); canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); spray.forEach(item => item.dispose?.()); surges.forEach(item => item.dispose?.()); effects.forEach(item => item.dispose?.()); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
 }
 
 export default createUndergroundNetScene

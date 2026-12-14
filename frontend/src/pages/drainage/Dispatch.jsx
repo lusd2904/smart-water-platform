@@ -63,7 +63,12 @@ export default function Dispatch() {
 
   const info = net.info
   const rainN = (view.rainPoints || []).filter(p => (rainMode === 'p1' ? p.w1 : p.w6) != null).length
-  return <HudStage bg={stageMode === 'gis' ? <DispatchGISStage ref={gisRef} view={view} net={net} show={show} rainMode={rainMode} sel={sel} chain={chain} onSelect={onSelect} /> : <Suspense fallback={<div className="drh-3d-loading">厂站网河 3D 沙盘加载中…</div>}><DispatchSandtable3D plants={view.plants} pumps={view.pumps} storages={view.storages} csos={view.csos} selected={sel} onSelect={next => onSelect(next, false)} onClose={() => setStageMode('gis')} /></Suspense>}>
+  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <Suspense fallback={<div className="drh-3d-loading">厂站网河 3D 沙盘加载中…</div>}><DispatchSandtable3D plants={view.plants} pumps={view.pumps} storages={view.storages} csos={view.csos} selected={sel} onSelect={next => onSelect(next, false)} /></Suspense>
+    <button type="button" className="hud-btn" style={{ position: 'fixed', top: 76, left: 24, zIndex: 40, pointerEvents: 'auto' }} onClick={() => setStageMode('gis')}>🗺️ 返回 GIS 调度图</button>
+  </div>
+
+  return <HudStage bg={<DispatchGISStage ref={gisRef} view={view} net={net} show={show} rainMode={rainMode} sel={sel} chain={chain} onSelect={onSelect} />}>
     <HudCols width={410}
       left={<LeftColumn ov={data.ov} plants={view.plants} pumps={view.pumps} sel={sel} onPick={onSelect} />}
       right={<RightColumn ov={data.ov} chain={chain} sel={sel} onPick={onSelect} />} />
@@ -71,7 +76,7 @@ export default function Dispatch() {
       <div className="drh-float">
         <div className="row drh-stage-switch" role="group" aria-label="调度舞台">
           <button type="button" aria-pressed={stageMode === 'gis'} onClick={() => setStageMode('gis')}>GIS 调度图</button>
-          <button type="button" aria-pressed={stageMode === '3d'} onClick={() => setStageMode('3d')}>厂站网河 3D 沙盘</button>
+          <button type="button" onClick={() => setStageMode('3d')}>厂站网河 3D 沙盘</button>
         </div>
         <div className="row">
           {TOGGLES.map(([k, n]) => <label key={k} className="drh-chk"><input type="checkbox" checked={!!show[k]} onChange={e => setShow(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}

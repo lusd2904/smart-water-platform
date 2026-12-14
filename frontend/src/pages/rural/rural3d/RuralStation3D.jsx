@@ -35,7 +35,7 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
     let rain, weather, flow, radar
     const baseline = { background: engine.scene.background?.clone(), lights: [] }
     engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) })
-    const steps = model.userData.stages.map(stage => ({ ...stage, build: async () => { await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null; stage.build(); engine.markActive(); return null } }))
+    const steps = model.userData.stages.map((stage, index) => ({ ...stage, name: stage.name || '站区设施 ' + (index + 1), build: async () => { await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null; stage.build(); engine.markActive(); return null } }))
     steps.push({ name: '流光、降雨与预警雷达', build: async () => {
       await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null
       rain = WaterEffects.createRainField({ count: 500, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; model.add(rain.points)
@@ -44,7 +44,7 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
       radar = WaterEffects.createBeaconRing({ radius: 1, height: 5, color: 0xff9255 }); radar.group.position.set(6.7, 0.1, 3.5); radar.group.visible = false; model.add(flow.mesh, radar.group)
       fxRef.current = [rain, flow, radar, weather].filter(Boolean); return null
     } })
-    const loader = loaderRef.current = createProgressiveLoader(model, steps, { batchMs: 1, onProgress: progress => { if (active) setLoadProgress(progress?.pct ?? 0) }, onError: cause => { if (active) setError(cause.message || '站点装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
+    const loader = loaderRef.current = createProgressiveLoader(model, steps, { batchMs: 1, onProgress: info => { if (active) setLoadProgress(typeof info === 'number' ? info : (info?.pct ?? 0)) }, onError: cause => { if (active) setError(cause.message || '站点装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
     loader.start()
     engine.setViews(CAMERAS); engine.goView('all', true); model.userData.setShellOpacity(shellOpacity); model.userData.setRoofCut(cut)
     engine.setTick((t, dt) => {

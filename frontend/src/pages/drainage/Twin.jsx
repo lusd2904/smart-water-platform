@@ -362,8 +362,12 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
     </HudPanel>
   </>
 
-  return <HudStage bg={stageMode === 'map' ? mapView : <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} sensors={null} crossConnects={null} colorMode={netMode} viewport={viewport} /></Suspense>}>
-    <button className="hud-btn" style={{ position: 'absolute', zIndex: 8, left: 430, top: 16 }} onClick={() => { clearMapState(); setStageMode(stageMode === 'map' ? '3d' : 'map') }}>{stageMode === 'map' ? '🕳️ 地下管网 3D 透视' : '🗺️ 地理管网'}</button>
+  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} sensors={null} crossConnects={null} colorMode={netMode} viewport={viewport} /></Suspense>
+    <button type="button" className="hud-btn" style={{ position: 'fixed', top: 76, left: 24, zIndex: 40, pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('map') }}>🗺️ 返回地理管网</button>
+  </div>
+
+  return <HudStage bg={mapView}>
     <P5BPanel domain="drainage" topic="household" title="排水户态势 · 清掏 / 核定 / 信用" />
     <HudCols left={left} right={right} />
     <div className="drh-mid">
@@ -376,6 +380,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
       </HudKpis>
       <div className="drh-row">
         <div className="drh-float">
+          <button type="button" className="hud-btn" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>
           <div className="row"><span className="t-muted">管网着色</span><HudSeg items={[{ k: 'kind', t: '按类型' }, { k: 'fullness', t: '充满度/风险' }]} value={netMode} onChange={setNetMode} /></div>
           <div className="row">{[['net', '连贯管网'], ['pump3d', '泵站3D'], ['overflow', '溢流点'], ['hhPermit', '排水户(许可)'], ['hhHot', '偷排热点'], ['zones', '片区态势']].map(([k, n]) =>
             <label key={k} className="drh-chk"><input type="checkbox" checked={layers[k]} onChange={e => setLayers(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}</div>

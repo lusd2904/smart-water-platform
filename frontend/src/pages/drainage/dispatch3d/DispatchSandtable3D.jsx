@@ -73,7 +73,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   // 数据变化重建并释放上一场景；工况和选中状态仅更新现有场景。
   const sceneKey = JSON.stringify([plants, pumps, storages, csos])
   const onReady = useCallback(engine => {
-    const effects = [], pipes = [], nodes = [], labels = []
+    const effects = [], pipes = [], nodes = []
     const addEffect = (effect, parent = engine.root) => {
       const object = effect.mesh || effect.points || effect.group
       object.traverse(o => { o.userData.noPick = true })
@@ -99,7 +99,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const node = buildNode(item, kind, rowX(i, list.length), z)
       nodes.push(node); engine.root.add(node.group)
       const metric = kind === 'plant' ? '负荷 ' + value(item.load, '%') : kind === 'pump' ? '前池 ' + value(item.level, 'm') : kind === 'storage' ? '可用容积 ' + value(item.rate, '%') : item.overflowing == null ? '溢流状态暂无' : item.overflowing ? '实时溢流中' : '实时未溢流'
-      labels.push({ id: kind + ':' + keyOf(item), html: escape(item.short || item.name || kind) + '<br>' + escape(metric), anchor: node.group.position.clone().add(new THREE.Vector3(0, node.group.userData.labelY, 0)), priority: 2, onClick: () => live.current.onSelect?.({ ...item, kind }) })
+      node.label = { id: kind + ':' + keyOf(item), html: escape(item.short || item.name || kind) + '<br>' + escape(metric), anchor: node.group.position.clone().add(new THREE.Vector3(0, node.group.userData.labelY, 0)), priority: 2, onClick: () => live.current.onSelect?.({ ...item, kind }) }
       if (kind === 'pump') addPipe([[node.group.position.x, -3.5, 5], [node.group.position.x, -3.5, 4.2], [node.group.position.x, -0.35, 3.7]])
       if (kind === 'cso') {
         addPipe([[node.group.position.x, -2.5, -3.4], [node.group.position.x, -0.7, -5.2]], { color: P.orange })
@@ -122,11 +122,12 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const ribbon = addEffect(WaterEffects.createFlowRibbon([[a.x, 3.4, a.z], [(a.x + b.x) / 2, 5, -2.3], [b.x, 3.4, b.z]], { width: 0.28, speed: 1 }))
       transfers.push(ribbon)
     }
-    engine.setLabels(labels)
+    const defaultLabels = [nodes.find(node => node.kind === 'plant'), ...nodes.filter(node => node.kind !== 'plant').slice(0, 4)].filter(node => node?.label).map(node => node.label)
+    engine.setLabels(defaultLabels)
     engine.camera.position.set(20, 16, 24); engine.controls.target.set(0, -0.5, -0.5); engine.controls.update()
     engine.controls.minDistance = 8; engine.controls.maxDistance = 70
     engine.options.onSelect = data => { if (data) live.current.onSelect?.(data) }
-    runtime.current = { engine, nodes }
+    runtime.current = { engine, nodes, defaultLabels }
     engine.setTick((t, dt) => {
       const { mode, selected: picked } = live.current
       river.update(t); river.setLevel(THREE.MathUtils.damp(river.mesh.position.y, mode.river, 3, dt))
@@ -161,7 +162,11 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   }, [plants, pumps, storages, csos])
   useEffect(() => {
     const current = runtime.current
-    const node = current?.nodes.find(n => n.kind === selected?.kind && keyOf(n.item) === keyOf(selected))
+    if (!current) return
+    const node = current.nodes.find(n => n.kind === selected?.kind && keyOf(n.item) === keyOf(selected))
+    const labels = [...current.defaultLabels]
+    if (node?.label && !labels.some(label => label.id === node.label.id)) labels.push(node.label)
+    current.engine.setLabels(labels)
     if (!node) return
     const target = node.group.position.clone()
     current.engine.flyTo(target.clone().add(new THREE.Vector3(9, 8, 12)), target, 0.6)
