@@ -5,6 +5,7 @@ import { HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../
 import { aiApi } from './api'
 import { AutoChart, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
 import './ai.css'
+import './p5c.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 左（推荐问题 / 可问指标）+ 中（问数会话）+ 右（AI 结论卡 / 明细）
 // 写操作：原「保存为报表」改为深链到 业务系统 › 基础配置 › AI 智能报表 办理
@@ -33,6 +34,8 @@ export default function Ask() {
   const [sel, setSel] = useState(null)
   const [defs, setDefs] = useState([])
   const [plants, setPlants] = useState([])
+  const [catalog, setCatalog] = useState([])
+  const [spatial, setSpatial] = useState(null)
   const engine = useEngine().name
   const listRef = useRef()
   const limits = useMemo(() => limitMap(defs), [defs])
@@ -40,6 +43,7 @@ export default function Ask() {
   useEffect(() => {
     api.metricDefs().then(setDefs).catch(() => {})
     api.plants().then(setPlants).catch(() => {})
+    aiApi.askCatalog().then(r=>setCatalog(r.items||[])).catch(()=>{})
   }, [])
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }) }, [msgs, busy])
   useEffect(() => {
@@ -57,6 +61,7 @@ export default function Ask() {
     const t0 = Date.now()
     try {
       const r = await aiApi.query(q)
+      if (/地图|空间|附近|管段|排口|排水户|高风险/.test(q)) aiApi.p5Spatial(q).then(setSpatial).catch(()=>setSpatial({items:[],note:"空间检索暂不可用。",caliber:"演示口径，非考核"}))
       await new Promise(ok => setTimeout(ok, Math.max(0, 1300 - (Date.now() - t0))))
       const m = { id: ++seq, role: 'ai', q, answer: r.answer, dsl: r.dsl, result: r.result, ms: Date.now() - t0, denied: r.denied, confidence: r.confidence, followUps: r.followUps, advice: r.advice }
       setMsgs(x => [...x, m]); if (r.result) setSel(m)
@@ -70,7 +75,7 @@ export default function Ask() {
   const history = asked.slice(-6).reverse()
   return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
     <HudKpis>
-      <HudKpi k="语义层指标" icon="db" v={defs.length} unit="项" sub="已登记、可直接提问的指标" />
+      <HudKpi k="语义层指标" icon="db" v={catalog.length || defs.length} unit="项" sub="全板块扩展指标目录" />
       <HudKpi k="可问厂站" icon="factory" v={plants.length} unit="座" sub="按当前组织视角的数据权限" />
       <HudKpi k="本次会话提问" icon="search" v={asked.length} unit="次" sub={`取数成功 ${answered} 次`} />
       <HudKpi k="口径置信度" icon="spark" kind="gauge" v={sel?.confidence != null ? Math.round(sel.confidence * 100) : null} unit="%"
@@ -85,9 +90,10 @@ export default function Ask() {
             <HudTag c="cyan">{s.tag}</HudTag><span className="t">{s.q}</span><Icon n="chevRight" s={14} /></div>)}</div>
         </HudPanel>
         <HudPanel title="可问指标" icon="db" ext={<span>语义层 <b className="num">{defs.length}</b> 项</span>} flex={1}>
-          {!defs.length ? <div className="hud-empty">暂无已登记指标</div> :
-            <div className="hud-chips">{defs.map(d => <span key={d.code} className="hud-chip" title={d.synonyms ? '也可说：' + d.synonyms : ''}
+          {!(catalog.length||defs.length) ? <div className="hud-empty">暂无已登记指标</div> :
+            <div className="hud-chips">{(catalog.length?catalog:defs).map(d => <span key={d.code} className="hud-chip" title={d.synonyms ? '也可说：' + d.synonyms : ''}
               onClick={() => setInput(v => v + d.name)}>{d.name}</span>)}</div>}
+          {spatial && <div className="p5c-list"><b>空间 / 业务检索 · {spatial.total ?? spatial.items?.length ?? 0} 条</b>{spatial.note&&<small>{spatial.note}</small>}{spatial.items?.slice(0,12).map(x=><div key={x.type+"-"+x.id}><b>{x.type} · {x.name}</b><span>{x.location||"--"}</span></div>)}<small>{spatial.caliber}</small></div>}
           {history.length > 0 && <><div className="ai-sub">最近提问</div>
             {history.map(h => <div key={h.id} className="ai-hist" onClick={() => ask(h.text)}><Icon n="refresh" s={12} />{h.text}</div>)}</>}
         </HudPanel>

@@ -60,6 +60,7 @@ export default function Assistant() {
 
   const asked = msgs.filter(m => m.me).length
   const denied = msgs.filter(m => m.trace?.some(t => t.kind === 'guard')).length
+  const drafts = msgs.filter(m => !m.me).reduce((n,m)=>n+(m.cards||[]).filter(c=>c.type==='draft').length,0)
   return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="可调用能力" icon="cpu" v={TOOLS.length} n={0} unit="项" sub="查询类直接执行，写操作只出草稿" />
@@ -75,7 +76,7 @@ export default function Assistant() {
         <HudPanel title="当前上下文" icon="user" style={{ flex: 'none' }}>
           <div className="ai-ctx"><span>用户</span><b>{me?.user?.name || '--'}</b><span>组织视角</span><b>{org?.name || '--'}</b>
             <span>数据范围</span><b>{plants.length} 座厂{plants.length > 0 && plants.length <= 3 ? `（${plants.map(p => p.shortName).join('、')}）` : ''}</b>
-            <span>模型</span><b>{engine.name}</b></div>
+            <span>模型</span><b>{engine.name}</b><span>本会话草稿</span><b>{drafts} · persisted: false</b><span>写调用</span><b>0 次 · 业务办理需人工二次确认</b></div>
         </HudPanel>
         <HudPanel title="可调用能力" icon="layers" ext={<span><b className="num">{TOOLS.length}</b> 项</span>} flex={1}>
           <div className="ai-tools">{TOOLS.map(([ic, n, d, w]) => <div key={n} className={'ai-tool' + (w ? ' w' : '')}>
@@ -140,7 +141,7 @@ function Card({ c, limits, go }) {
     {c.list.map(w => <div key={w.id} className="ai-li"><span className="num">{w.code}</span><b title={w.title}>{w.plantName} · {w.title}</b>{statusTag(w.status)}</div>)}
     <div className="ai-cardf"><HudDeepLink inline to="/biz/order/workorders" params={c.list.length === 1 ? { id: c.list[0].id, plantId: c.list[0].plantId } : undefined}>工单管理 · 去业务系统办理</HudDeepLink></div></div>
   if (c.type === 'docs') return <div className="ai-card" onClick={stop}><div className="ct"><span>知识库</span><span>{c.list.length} 篇</span></div>
-    {c.list.map(k => <div key={k.code} className="ai-doc"><div className="h"><HudTag c="amber">{k.category}</HudTag><b>{k.title}</b></div><div className="c">{k.content}</div><div className="s">出处：{k.source} · {k.version}</div></div>)}</div>
+    {c.list.map(k => <div key={k.code} className="ai-doc"><div className="h"><HudTag c="amber">{k.category}</HudTag><b>{k.title}</b></div><details><summary>展开原文切片 · {k.source} · {k.version}</summary><div className="c">{k.content}</div></details><div className="s">出处：{k.source} · 版本：{k.version}</div></div>)}</div>
   if (c.type === 'nav') return <div className="ai-card" onClick={stop}><div className="ai-form-row"><b style={{ color: 'var(--hud-t1)' }}>{c.name}</b><span className="t-muted" style={{ flex: 1 }}>{c.desc}</span>
     <button className="hud-btn sm" onClick={() => go(c.path)}>打开页面<Icon n="chevRight" s={13} /></button></div></div>
   if (c.type === 'draft') return <DraftCard c={c} />
@@ -153,15 +154,7 @@ function DraftCard({ c }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (k, v) => setD(x => ({ ...x, [k]: v }))
-  const create = async () => {
-    if (!d.plantId) { setMsg('请先选择厂站'); return }
-    setBusy(true); setMsg('')
-    try { setWo(await api.workorderCreate({ ...d, plantId: Number(d.plantId), priority: Number(d.priority), status: 'draft' })) } catch (e) { setMsg(e.message) } finally { setBusy(false) }
-  }
-  const dispatch = async () => {
-    setBusy(true); setMsg('')
-    try { setWo(await api.workorderUpdate(wo.id, { status: 'pending', assignee: d.assignee })) } catch (e) { setMsg(e.message) } finally { setBusy(false) }
-  }
+  const create = () => { if (!d.plantId) { setMsg('请先选择厂站'); return }; setMsg('草稿仅保留在当前页面，persisted: false；请前往业务系统人工复核并提交。') }
   return <div className="ai-card ai-draftcard" onClick={e => e.stopPropagation()}>
     <div className="ct"><span>工单草稿 · 需人工确认</span><HudTag c="ai" icon="spark">AI 起草</HudTag></div>
     <div className="ai-form">
@@ -178,8 +171,8 @@ function DraftCard({ c }) {
       {wo && <span className="st"><Icon n={wo.status === 'draft' ? 'file' : 'check'} s={14} c={wo.status === 'draft' ? 'var(--hud-warn)' : 'var(--hud-ok)'} />
         {wo.status === 'draft' ? '已写入草稿' : '已确认派发'} <b className="num">{wo.code}</b> {statusTag(wo.status)}</span>}
       {wo && <HudDeepLink inline to="/biz/order/workorders" params={{ id: wo.id, plantId: wo.plantId }}>查看工单流转</HudDeepLink>}
-      {!wo && <button className="hud-btn sm" disabled={busy} onClick={create}><Icon n="clipboard" s={13} />确认生成草稿</button>}
-      {wo?.status === 'draft' && <button className="hud-btn ai sm" disabled={busy} onClick={dispatch}><Icon n="dispatch" s={13} />人工确认并派发</button>}
+      {!wo && <button className="hud-btn sm" disabled={busy} onClick={create}><Icon n="clipboard" s={13} />生成本地草稿 · 待确认</button>}
+      <HudDeepLink inline to="/biz/work/alarms" params={{ plantId: d.plantId }}>二次确认 · 去业务系统</HudDeepLink>
     </div>
     {msg && <div className="ai-err"><Icon n="alert" s={13} />{msg}</div>}
   </div>

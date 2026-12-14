@@ -3,6 +3,7 @@ import { api } from '../../api'
 import { fmt, statusTag } from '../../components/ui'
 import { HudChart, HudDeepLink, HudKpi, HudKpis, HudPanel, HudRankBar, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
+import { P5Agent, P5Overlay } from './P5Catalog'
 import { C, EngineBadge, PageAbility, Seg, Verdict, areaGrad, lvTag, tm } from './common'
 import './ai.css'
 
@@ -26,6 +27,7 @@ export default function Agent() {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [reports, setReports] = useState([])
+  const [showCatalog,setShowCatalog]=useState(false)
 
   const load = () => api.alarms({ source: 'ai' }).then(r => { setAlarms(r.list); return r.list })
   useEffect(() => {
@@ -53,13 +55,11 @@ export default function Agent() {
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   // 采纳 AI 建议：生成工单草稿（失败时抛出，HudAiCard 不置为已采纳）
   const create = async () => {
-    setBusy(true); setMsg('')
-    try { setWo(await api.workorderCreate({ ...form, priority: Number(form.priority), status: 'draft' })) } catch (e) { setMsg(e.message); throw e } finally { setBusy(false) }
+    setMsg('工单草稿仅在当前页面建议，persisted: false；请前往业务系统二次确认。')
   }
   // 一键派单：草稿 → 待处理
   const confirm = async () => {
-    setBusy(true)
-    try { setWo(await api.workorderUpdate(wo.id, { status: 'pending', assignee: form.assignee })) } catch (e) { setMsg(e.message) } finally { setBusy(false) }
+    setMsg('派单必须由有权限的人员在业务系统确认。')
   }
 
   const all = alarms || []
@@ -71,7 +71,7 @@ export default function Agent() {
   const plantId = ana?.alarm?.plantId ?? cur?.plantId
   const stepTools = i => (ana?.trace || []).filter((_, j) => Math.ceil((j + 1) * 4 / Math.max(1, nTrace)) === i + 1)
 
-  return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+  return <><div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="AI 预警" icon="alert" v={alarms ? all.length : null} n={0} unit="条" sub={`待处置 ${alarms ? nActive : '--'} 条`} />
       <HudKpi k="未处理" icon="bell" v={alarms ? nOpen : null} n={0} unit="条" glow={nOpen ? 'danger' : undefined} color={nOpen ? 'var(--hud-danger)' : undefined} sub="需尽快研判处置" />
@@ -96,7 +96,7 @@ export default function Agent() {
         </div>
         <div className="ai-foot">
           <HudDeepLink to="/biz/work/alarms" params={{ id: cur?.id, plantId: cur?.plantId }}>预警处置 · 去业务系统办理</HudDeepLink>
-          <HudDeepLink inline to="/biz/config/ai-models" params={{ plantId: cur?.plantId }}>管理 AI 模型与知识</HudDeepLink>
+          <button className="hud-btn ghost sm" onClick={()=>setShowCatalog(true)}>四级模型与案例</button><HudDeepLink inline to="/biz/config/ai-models" params={{ plantId: cur?.plantId }}>管理 AI 模型与知识</HudDeepLink>
         </div>
       </HudPanel>
 
@@ -172,7 +172,7 @@ export default function Agent() {
         </HudPanel>
       </div>
     </div>
-  </div>
+  </div>{showCatalog&&<P5Overlay onClose={()=>setShowCatalog(false)}><P5Agent /></P5Overlay>}</>
 }
 
 function StepBody({ k, ana }) {

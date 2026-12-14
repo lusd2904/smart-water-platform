@@ -3,6 +3,7 @@ import { api } from '../../api'
 import { Pager, fmt } from '../../components/ui'
 import { HudChart, HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudRankBar, HudSeg, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
+import { P5Overlay, P5Vision } from './P5Catalog'
 import { C, EngineBadge, LEG, PageAbility, Verdict, lvTag, tm } from './common'
 import './ai.css'
 
@@ -34,6 +35,7 @@ export default function Vision() {
   const [page, setPage] = useState(1)
   const [ev, setEv] = useState(null)
   const [cur, setCur] = useState(null)
+  const [showCatalog,setShowCatalog]=useState(false)
 
   const loadOv = () => aiApi.visionOverview().then(setOv).catch(e => setErr(e.message))
   useEffect(() => { loadOv() }, [])
@@ -56,7 +58,7 @@ export default function Vision() {
   const pickStatus = s => { setStatus(s); setPage(1) }
   const lv = ov?.levels || {}
 
-  return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+  return <><div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="接入摄像头" icon="camera" v={ov ? `${ov.cameras.online}/${ov.cameras.total}` : null}
         sub={ov ? `在线率 ${fmt(ov.cameras.online / Math.max(1, ov.cameras.total) * 100, 1)}%` : '加载中…'} />
@@ -88,7 +90,7 @@ export default function Vision() {
       <div className="ai-col">
         <HudPanel ai title={<>视觉算法仓<EngineBadge suffix="视觉 AI" /></>} style={{ flex: 'none', height: 214 }}
           ext={<>{algo ? <button className="hud-btn ghost sm" onClick={() => pickAlgo('')}><Icon n="x" s={12} />全部算法</button> : <PageAbility nav2="视觉算法" />}
-            <HudDeepLink inline to="/biz/config/ai-models">管理视觉算法</HudDeepLink></>}>
+            <button className="hud-btn ghost sm" onClick={()=>setShowCatalog(true)}>完整场景目录</button><HudDeepLink inline to="/biz/config/ai-models">管理视觉算法</HudDeepLink></>}>
           {err && !ov ? <div className="hud-empty">{err}</div> : !ov ? <div className="hud-empty">加载中…</div> : !algos.length ? <div className="hud-empty">暂无接入的视觉算法</div> :
             <div className="ai-algos" style={{ gridTemplateColumns: `repeat(${Math.max(algos.length, 1)},minmax(0,1fr))` }}>
               {algos.map(a => <AlgoCard key={a.code} a={a} on={algo === a.code} onClick={() => pickAlgo(algo === a.code ? '' : a.code)} />)}</div>}
@@ -105,7 +107,7 @@ export default function Vision() {
         </HudPanel>
       </div>
     </div>
-  </div>
+  </div>{showCatalog&&<P5Overlay onClose={()=>setShowCatalog(false)}><P5Vision /></P5Overlay>}</>
 }
 
 function AlgoCard({ a, on, onClick }) {
@@ -141,12 +143,7 @@ function EventDetail({ e, algos, onUpdated }) {
   })
   // 一键派单：生成工单草稿并关联事件
   const createWo = async () => {
-    setBusy(true); setMsg(null)
-    try {
-      const wo = await api.workorderCreate(draft)
-      onUpdated(await aiApi.visionEventUpdate(e.id, { status: 'workorder', woId: wo.id }))
-      setDraft(null); setMsg({ ok: true, t: `已生成工单草稿 ${wo.code}，请到业务系统工单管理确认派发` })
-    } catch (er) { setMsg({ ok: false, t: er.message }) } finally { setBusy(false) }
+    setMsg({ ok: true, t: '工单建议为本地草稿，persisted: false；已提示业务系统人工二次确认。' })
   }
   const done = e.status === 'confirmed' || e.status === 'workorder'
   const canReview = e.status !== 'false' && e.status !== 'workorder'

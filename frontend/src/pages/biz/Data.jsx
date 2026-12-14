@@ -19,6 +19,7 @@ export default function Data({ sub }) {
 
 // ---------------------------------------------------------------- 公共
 const get = (p, params) => biz.get('/data' + p, params)
+const p5 = (p, params) => http.get('/p5/data' + p, { params })
 const patch = (p, body) => http.patch('/biz/data' + p, body)
 
 const GREEN = '#16a34a', RED = '#dc2626', ORANGE = '#d97706', BLUE = '#1677ff'
@@ -154,6 +155,7 @@ function Integration() {
   const pick = p => { setPage(1); setQs(p) }
   const toggle = (k, v) => pick({ [k]: qs(k) === v ? '' : v })
   const d = ov.data
+  const p5i = useLoad(() => p5('/integration'), [])
   const rate = r => r.expected ? r.received / r.expected * 100 : 0
 
   return <>
@@ -175,6 +177,9 @@ function Integration() {
             onClick={p => p.name && toggle('kind', p.name)} /></Card>
       </div>
     </>}
+    <Card title="外部系统与多源感知" style={{ marginBottom: 16 }} ext={<span className="biz-muted">{p5i.data?.caliber || '演示口径，非考核'}</span>}>
+      <div className="biz-grid3">{(p5i.data?.items||[]).map(x=><div className="biz-list-item" key={x.name}><b>{x.name}</b><span>{x.status} · 延迟 {x.delaySec}s</span></div>)}</div>
+    </Card>
     <div className="biz-grid3">
       <div style={col}>
         <Card flush title="接入源清单" ext={<>
@@ -252,6 +257,7 @@ function Asset() {
   const pick = p => { setPage(1); setQs(p) }
   const toggle = (k, v) => pick({ [k]: qs(k) === v ? '' : v })
   const d = ov.data
+  const p5a = useLoad(() => p5('/asset'), [])
   const [id, row, open] = useDeep([...(list.data?.list || []), ...(d?.hot || [])])
   const lg = useLoad(() => id ? get(`/asset/${id}/lineage`) : Promise.resolve(null), [id])
   const lgOpt = useMemo(() => lg.data && lg.data.nodes?.length > 1 ? lineageOpt(lg.data) : null, [lg.data])
@@ -266,6 +272,7 @@ function Asset() {
         <S k="字段数" v={fmtN(d.kpi.fields, 0)} unit="个" />
         <S k="主题域" v={d.kpi.topics} unit="个" />
         <S k="覆盖厂站" v={d.kpi.plants} unit="座" />
+        <S k="管段连通率" v={p5a.data?.spatial?.connectedRate} unit="%" sub={p5a.data?.caliber} />
       </div>
       <div className="biz-grid2" style={{ marginBottom: 16 }}>
         <Card title="数据分层" ext={<span className="biz-muted">点击柱子筛选分层</span>}>
@@ -296,6 +303,8 @@ function Asset() {
         </>}
       </Card>
       {d && <div style={col}>
+        <Card title="空间与拓扑健康"><div className="biz-list-item"><span>端点坐标匹配率（代理）</span><b>{p5a.data?.spatial?.coordinateRate ?? '--'}%</b></div><div className="biz-list-item"><span>孤立管段</span><b>{p5a.data?.spatial?.isolatedCount ?? '--'} 条</b></div><div className="biz-list-item"><span>血缘绑定</span><b>{p5a.data?.lineage?.length ?? 0} 条</b></div><small className="biz-muted">{p5a.data?.spatial?.coordinateBasis}</small></Card>
+        <Card title="设备读数与小时指标真实血缘"><div style={scroll(300)}>{(p5a.data?.lineage||[]).map((x,i)=><div className="biz-list-item" key={x.iotCode+'-'+x.property+'-'+i}><div className="biz-li-main"><b>{x.device} · {x.property}</b><div className="biz-li-sub">{x.origin} · 原始 {x.raw.map(r=>r.table+(r.hasData?' 有读数':' 无读数')).join(' / ')||'无原始绑定'} · 小时指标 {x.metrics.map(m=>m.code+(m.hasData?' 有数据':' 无数据')).join(' / ')||'无指标绑定'}</div></div></div>)}{!p5a.data?.lineage?.length&&<Empty text="当前权限范围没有匹配的已绑定读数链路"/>}</div></Card>
         <Card flush title="热点资产 TOP8（记录数）">
           {d.hot.length ? d.hot.map((a, i) => <div key={a.id} className="biz-list-item">
             <b style={{ width: 20, color: i < 3 ? BLUE : '#94a3b8' }}>{i + 1}</b>
@@ -436,6 +445,7 @@ function Metric() {
   const [page, setPage] = useState(1)
   const ov = useLoad(() => get('/metric/overview'), [])
   const d = ov.data
+  const p5m = useLoad(() => p5('/metric'), [])
   const pick = p => { setPage(1); setQs(p) }
   const all = useMemo(() => {
     const k = kw.trim().toLowerCase()
@@ -471,15 +481,16 @@ function Metric() {
       <Card flush title="指标目录" ext={<>
         <Select value={category} onChange={v => pick({ category: v })} all="全部分类" options={(d?.byCategory || []).map(x => x.k)} />
         <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/同义词" />
-        <span className="biz-muted">来源 metric_defs · 点击行试算</span>
+        <span className="biz-muted">来源 metric_defs · 点击行试算 · 最近计算由调度表提供</span>
       </>}>
         {!d ? <Loading st={ov} /> : <>
           <Table rows={rows} onRow={open} selected={sel?.id} empty="暂无指标" columns={[
             { k: 'code', t: '指标编码', r: r => <code>{r.code}</code> }, { k: 'name', t: '指标名称' }, { k: 'category', t: '分类' },
             { k: 'unit', t: '单位', r: r => r.unit || '--' }, { k: 'agg', t: '聚合', r: r => AGG[r.agg] || r.agg || '--' },
-            { k: 'mode', t: '调度', r: r => r.job?.mode || '--' }, { k: 'version', t: '版本', r: r => r.job?.version || '--' },
+            { k: 'mode', t: '调度', r: r => (p5m.data?.items||[]).find(x=>x.code===r.code)?.schedule?.period || r.job?.mode || '--' }, { k: 'version', t: '版本', r: r => (p5m.data?.items||[]).find(x=>x.code===r.code)?.schedule?.version || r.job?.version || '--' },
             { k: 'pub', t: '发布', r: r => r.job?.published ? <Tag c="green">已发布</Tag> : <Tag c="gray">草稿</Tag> },
             { k: 'status', t: '计算', r: r => r.job ? stTag(ST.job, r.job.status) : <span className="biz-muted">未调度</span> },
+            { k: 'last', t: '最近计算', r: r => ts((p5m.data?.items||[]).find(x=>x.code===r.code)?.lastComputedAt) },
           ]} />
           <Pager page={page} size={10} total={all.length} onChange={setPage} />
         </>}
@@ -623,9 +634,11 @@ function Ops() {
   const list = useLoad(() => get('/ops/jobs', { status, kind, page, size: 10 }), [status, kind, page])
   const pick = p => { setPage(1); setQs(p) }
   const d = ov.data
+  const p5o = useLoad(() => p5('/ops'), [])
 
   return <>
     {!d ? <Loading st={ov} /> : <>
+      {p5o.data && <Card title="多中心监管上报任务与回执" ext={<span className="biz-muted">成功 {p5o.data.stats.success} · 失败 {p5o.data.stats.failed} · 迟报 {p5o.data.stats.late} · {p5o.data.caliber}</span>}><Table rows={p5o.data.items||[]} rowKey={r=>r.plantId+'-'+r.center+'-'+r.name+'-'+r.at} empty="当前范围暂无演示上报任务" columns={[{k:'center',t:'监管中心'},{k:'name',t:'任务'},{k:'plantName',t:'厂站'},{k:'period',t:'周期'},{k:'at',t:'时间',r:r=>ts(r.at)},{k:'status',t:'结果',r:r=>r.status==='success'?'成功':'失败'},{k:'delay',t:'迟报',r:r=>r.delay?'是':'否'}]}/><div className="biz-muted">{p5o.data.note} · 不会真实调用外部监管中心。</div></Card>}
       <div className="biz-stats">
         <S k="物联网设备" v={fmtN(d.kpi.devices, 0)} unit="台" sub={`在线 ${d.kpi.online}`} />
         <S k="物联网在线率" v={fmtN(d.kpi.onlineRate, 2)} unit="%" color={rateColor(d.kpi.onlineRate)} sub={`在线 ${d.kpi.online} / ${d.kpi.devices}`} />

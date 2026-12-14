@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudChart, HudDeepLink, HudKpi, HudKpis, HudPanel, HudTag } from '../../components/hud'
 import { aiApi } from './api'
+import { P5Agent, P5Overlay } from './P5Catalog'
 import { C, EngineBadge, LEG, PageAbility, PlantSeg, Seg, Verdict, areaGrad, usePlantPick } from './common'
 import './ai.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 中央预测曲线（实际 + 预测 + 80% 区间）+ 右栏 AI 预测结论 + 底部回测与各厂准确率
 // 本页只读：控制下发 / 工单均需人工到业务系统确认，AI 只给建议
-const TARGETS = [['inflow', '进水水量'], ['cod_out', '出水COD'], ['tn_out', '出水总氮'], ['nh3_out', '出水氨氮'], ['power', '电耗']]
+const TARGETS = [['inflow', '进水水量'], ['cod_out', '出水COD'], ['tn_out', '出水总氮'], ['nh3_out', '出水氨氮'], ['tp_out', '出水总磷'], ['power', '电耗']]
 const BT = [['inflow', '进水水量'], ['cod_out', '出水COD'], ['power', '电耗']]
 const accC = v => v >= 0.9 ? 'var(--hud-ok)' : v >= 0.85 ? 'var(--hud-primary)' : 'var(--hud-warn)'
 
@@ -17,10 +18,14 @@ export default function Predict() {
   const [res, setRes] = useState({})
   const [err, setErr] = useState({})
   const [acc, setAcc] = useState(null)
+  const [extended, setExtended] = useState(null)
+  const [maeMode, setMaeMode] = useState(false)
+  const [showCases, setShowCases] = useState(false)
 
   useEffect(() => { aiApi.predictAccuracy().then(setAcc).catch(() => setAcc([])) }, [])
   useEffect(() => {
     if (!pid) return
+    aiApi.predictExt(pid).then(setExtended).catch(() => setExtended(null))
     setRes({}); setErr({})
     const want = [...new Set([target, ...BT.map(b => b[0])])]
     want.forEach(t => aiApi.predict(pid, t).then(r => setRes(x => ({ ...x, [t]: r }))).catch(e => setErr(x => ({ ...x, [t]: e.message }))))
@@ -40,7 +45,7 @@ export default function Predict() {
   const accAvg = acc?.length ? acc.reduce((s, r) => s + (accKey ? r[accKey] : (r.inflow + r.cod_out + r.power) / 3), 0) / acc.length : null
   const nm = TARGETS.find(t => t[0] === target)?.[1]
 
-  return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr) 270px' }}>
+  return <><div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr) 270px' }}>
     <HudKpis>
       <HudKpi k="未来24h预测峰值" icon="trendUp" v={peak?.yhat} n={peak?.yhat > 100 ? 0 : 2} unit={cur?.target?.unit}
         sub={peak ? `${nm} · 峰值时刻 ${peak.t}` : (err[target] || '模型计算中…')} />
@@ -48,8 +53,8 @@ export default function Predict() {
         sub={!cur ? '--' : lim ? `限值 ${lim} ${cur.target.unit || ''} · 80% 为预警线` : '该指标无排放限值'}
         glow={limPct >= 100 ? 'danger' : limPct >= 80 ? 'warn' : undefined}
         color={limPct >= 100 ? 'var(--hud-danger)' : limPct >= 80 ? 'var(--hud-warn)' : undefined} />
-      <HudKpi k="回测准确率" icon="target" kind="gauge" v={cur ? cur.accuracy * 100 : null} n={1} unit="%"
-        pct={cur ? cur.accuracy * 100 : 0} ringColor="var(--hud-ai)" sub="近72小时预测 vs 实际" />
+      <HudKpi k={maeMode ? "回测 MAE" : "回测准确率"} icon="target" kind="gauge" v={cur ? (maeMode ? cur.mae : cur.accuracy * 100) : null} n={1} unit={maeMode ? (cur?.target?.unit || "") : "%"}
+        pct={cur ? cur.accuracy * 100 : 0} ringColor="var(--hud-ai)" sub={<button className="hud-btn ghost sm" onClick={()=>setMaeMode(v=>!v)}>{maeMode ? "切换回准确率" : "切换到 MAE"}</button>} />
       <HudKpi k="平均绝对百分比误差" icon="activity" v={cur ? cur.mape * 100 : null} n={1} unit="%" sub={cur?.model?.name || 'MAPE'} />
       <HudKpi k="各厂平均准确率" icon="factory" v={accAvg != null ? accAvg * 100 : null} n={1} unit="%"
         sub={acc ? `${acc.length} 座厂 · ${accKey ? nm : '三项指标综合'}` : '计算中…'} />
@@ -66,13 +71,14 @@ export default function Predict() {
           {err[target] ? <div className="hud-empty">{err[target]}</div> : !cur ? <div className="hud-empty">{plant ? '模型计算中…' : '加载中…'}</div> : !cur.forecast?.length ? <div className="hud-empty">暂无预测结果</div> : <ForecastChart r={cur} />}
         </div>
       </HudPanel>
-      <HudPanel ai title="AI 预测结论与优化建议" icon="bot" ext={cur && <span>{cur.model?.name}</span>}>
+      <HudPanel ai title="AI 预测结论与优化建议" icon="bot" ext={cur && <><span>{cur.model?.name}</span><button className="hud-btn ghost sm" onClick={()=>setShowCases(true)}>模型版本与案例</button></>}>
         {!cur ? <div className="hud-empty">{err[target] || '计算中…'}</div> : <>
           <Verdict title={`AI 预测 · ${plant?.shortName || plant?.name || ''} ${nm}`} conclusion={cur.conclusion} basis={cur.basis}
             confidence={cur.accuracy} confLabel="回测准确率" advice={cur.advice}
             draftNote={cur.advice?.some(a => a.includes('下发') || a.includes('工单')) ? '控制下发与工单均需人工确认，AI 只给出建议' : null}
             extra={<HudDeepLink inline to="/biz/order/workorders" params={{ plantId: pid }}>工艺调整 · 去业务系统办理</HudDeepLink>} />
         </>}
+        {extended && <div className="p5c-list"><b>出水提前量 / 溢流风险 / 设备寿命</b>{extended.effluent?.map(x=><div key={x.code}><span>{x.name} · 提前 {x.leadHours}h</span><span>MAE {x.mae ?? '--'} · 命中 {x.hitRate == null ? '--' : Math.round(x.hitRate*100)+'%'}</span></div>)}{extended.overflowRisks?.map(x=><div key={x.id}><span>风险点 {x.code} · {x.river}</span><span>{x.status} · {x.reason}</span></div>)}{extended.equipmentRul?.map(x=><div key={x.id}><span>{x.name} · 剩余寿命 {x.remainYears} 年</span><span>健康 {x.health}% · {x.status}</span></div>)}<small>{extended.caliberNote || '演示口径，非考核'}</small></div>}
       </HudPanel>
     </div>
 
@@ -88,7 +94,7 @@ export default function Predict() {
               {['inflow', 'cod_out', 'power'].map(k => <td key={k} className="num" style={{ color: accC(r[k]) }}>{fmt(r[k] * 100, 1)}%</td>)}</tr>)}</tbody></table>}
       </HudPanel>
     </div>
-  </div>
+  </div>{showCases&&<P5Overlay onClose={()=>setShowCases(false)}><P5Agent /></P5Overlay>}</>
 }
 
 function ForecastChart({ r }) {

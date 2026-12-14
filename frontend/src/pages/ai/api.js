@@ -30,4 +30,10 @@ export const aiApi = {
   predictAccuracy: () => http.get('/ai/predict/accuracy'),
   // AI 助手
   assistant: (message, page) => http.post('/ai/assistant/chat', { message, page }),
+  p5Models: () => http.get('/p5/ai/models'),
+  p5Cases: () => http.get('/p5/ai/cases'),
+  p5Vision: () => http.get('/p5/ai/vision'),
+  p5Spatial: q => http.get('/p5/ai/spatial-search', { params: { q } }),
+  predictExt: plantId => http.get('/wwtp/predict/ext', { params: { plantId } }),
+  askCatalog: () => http.get('/wwtp/ask/catalog'),
 }

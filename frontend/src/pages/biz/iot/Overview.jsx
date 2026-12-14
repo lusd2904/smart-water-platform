@@ -4,6 +4,7 @@ import { useLoad, Card, Tag, Btn, Loading, Empty, Table, Stat, BizChart, fmtT } 
 import { rateColor, pct, offlineText, LINK } from './format'
 import F4TsCard from './F4TsCard'
 import F4LinkStats from './F4LinkStats'
+import P5Video from './P5Video'
 import './f4.css'
 
 // 离线 Top、按产品、适配器同一行里用表内滚动对齐高度，避免被另一张卡撑出空白。
@@ -109,5 +110,6 @@ export default function Overview() {
       <F4TsCard />
       <F4LinkStats />
     </div>
+    <div style={{ marginTop: 16 }}><P5Video /></div>
   </>
 }
