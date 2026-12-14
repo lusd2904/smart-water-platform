@@ -1,0 +1,53 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { TwinCanvas } from '../../../components/twin3d/index.js'
+import { createDmaPipeWorld } from './DmaPipeWorld.js'
+import './dma3d.css'
+
+const EMPTY_PIPES = Object.freeze([])
+const MODES = [['normal', '正常工况'], ['burst', '爆管推演'], ['isolate', '关阀隔离']]
+
+export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, onPickPipe, onClose }) {
+  const engineRef = useRef(null), worldRef = useRef(null), latest = useRef(null)
+  const [engine, setEngine] = useState(null)
+  const [mode, setMode] = useState('normal')
+  const [inletPressure, setInletPressure] = useState(0.42)
+  const [error, setError] = useState(null)
+  const [info, setInfo] = useState(null)
+  latest.current = { mode, inletPressure, burst, onPickPipe }
+  const onReady = useCallback(instance => { engineRef.current = instance; setEngine(instance) }, [])
+  useEffect(() => {
+    if (!engine || engine.disposed) return
+    let world
+    try {
+      world = createDmaPipeWorld(engine, { pipes, ...latest.current, onPickPipe: id => latest.current.onPickPipe?.(id) })
+      worldRef.current = world; setInfo(world); setError(null)
+    } catch (cause) { setError(cause.message || 'DMA 场景加载失败') }
+    return () => { world?.dispose(); if (worldRef.current === world) worldRef.current = null }
+  }, [engine, pipes, dma?.id, burst?.pipe?.id])
+  useEffect(() => { worldRef.current?.setScenario({ mode, inletPressure, burst }) }, [mode, inletPressure, burst])
+  useEffect(() => () => {
+    worldRef.current?.dispose(); worldRef.current = null
+    // TwinCanvas 负责 engine.dispose；主动释放 GL 上下文，供 GIS 重新创建。
+    engineRef.current?.renderer.forceContextLoss()
+  }, [])
+  const tools = <div className="dma3d-tools">
+    <div className="dma3d-modes" role="group" aria-label="本地水力推演工况">
+      {MODES.map(([key, label]) => <button type="button" key={key} aria-pressed={mode === key} className={mode === key ? 'active' : ''} onClick={() => setMode(key)}>{label}</button>)}
+    </div>
+    <label className="dma3d-pressure">进口压力 <strong>{inletPressure.toFixed(2)} MPa</strong><input aria-label="进口压力微调" type="range" min="0.15" max="0.55" step="0.01" value={inletPressure} onChange={e => setInletPressure(Number(e.target.value))} /></label>
+    {onClose && <button type="button" className="dma3d-close" onClick={onClose}>返回 GIS 地图</button>}
+  </div>
+  return <div className="dma3d-shell">
+    <TwinCanvas className="dma3d-canvas" engineOpts={{ background: 0x071421, shadowRadius: 40 }} onEngineReady={onReady} extraTools={tools} error={error}>
+      <div className="dma3d-caption" data-blockers=""><b>{dma?.name || 'DMA 典型分区'}</b><span>干管 → 支管 → 入户监测管</span>
+        <span>{info?.isDemo ? '内置示意拓扑' : '分区管网示意'}{info?.total > info?.rendered ? ' · 展示 ' + info.rendered + '/' + info.total + ' 段' : ''}</span>
+        <span className="dma3d-readonly">本地只读水力推演，不控制现场阀门</span>
+      </div>
+      <div className="dma3d-status" data-blockers="" aria-live="polite"><b>{MODES.find(x => x[0] === mode)?.[1]}</b>
+        <span>{mode === 'normal' ? '按节点压力显示 HGL 水头曲面' : mode === 'burst' ? '喷水与压力下降为本地示意' : '红闪为推演影响片区 · 隔离段停止流动'}</span>
+        <span>HGL = p / ρg · 竖向示意缩放 ×0.16</span>
+      </div>
+      <div className="dma3d-legend" data-blockers=""><span><i className="cool" />0.15 MPa</span><span><i className="mid" />0.35 MPa</span><span><i className="hot" />0.55 MPa</span></div>
+    </TwinCanvas>
+  </div>
+}

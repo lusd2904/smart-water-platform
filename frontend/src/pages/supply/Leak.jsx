@@ -2,10 +2,10 @@ import P5BPanel from '../drainage/P5BPanel'
 // 管网漏损与压力控制（T25）：
 // S04 CJJ 92(RWL/RBL/四项修正/一级10%二级12%) + S05 MNF扣除合法用水 + S11/X03 水平衡瀑布图 +
 // X45 五级分区(二级宜<200m³/h) + S06 压力分区与爆管关阀只读分析 + X48 大口径流量压力监测
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Chart, DataTable, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink } from '../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink, HudStage, HudCols } from '../../components/hud'
 import {
   addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
   circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -16,9 +16,12 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import EightMapsBar from './EightMapsBar'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
-  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs, SUP_C,
+  supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs, SUP_C, SUP_KPI_H,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+
+const DmaLeak3D = lazy(() => import('./dma3d/DmaLeak3D'))
+const EMPTY_PIPE_LIST = Object.freeze([])
 
 export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue', '已确认'], repairing: ['orange', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
 const rblCls = v => v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
@@ -49,6 +52,7 @@ export default function Leak() {
   const initView = new URLSearchParams(search).get('view') === 'network' ? 'network' : 'cjj92'
   const [ver, setVer] = useState(0)
   const [view, setView] = useState(initView) // cjj92 | network
+  const [scene, setScene] = useState('gis') // gis | dma3d
   useEffect(() => {
     const q = new URLSearchParams(search).get('view')
     if (q === 'network' || q === 'cjj92') setView(q)
@@ -80,6 +84,11 @@ export default function Leak() {
   const [toast, say] = useSupToast()
 
   const cur = cjjDmas.find(x => x.id === sel) || cjjDmas[0] || legDmas[0]
+  const dmaPipes = useMemo(() => {
+    const pipes = nd?.pipes || EMPTY_PIPE_LIST
+    const local = pipes.filter(p => String(p.dmaId) === String(cur?.id))
+    return local.length ? local : pipes
+  }, [nd?.pipes, cur?.id])
   const det = useApi(() => cur ? supApi.dma(cur.id) : Promise.resolve(null), [cur?.id, ver])
   const orders = useApi(() => supApi.leakOrders({ page: 1, size: 6, status: st }), [st, ver])
   const burst = useApi(() => supApi.burstAnalysis(pipeSel), [pipeSel])
@@ -98,112 +107,6 @@ export default function Leak() {
       .then(o => { say(`已发起漏损工单 ${o.code}，待确认`); setSt('open'); setVer(v => v + 1) })
       .catch(e => say('发起失败：' + e.message, true)).finally(() => setBusy(false))
   }
-
-  // ===== Map3D：DMA 柱 + 连贯供水管网 + 爆管影响高亮 + 阀门 + X48大口径 =====
-  const m = useSupMap3D({ zoom: 11 })
-  const { map, ml, ready } = m
-  const landmarkRef = useRef(null)
-
-  useEffect(() => {
-    if (!ready || !map || !ml) return
-    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
-    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-leak-3d', { items: [], lowEnd: m.lowEnd })
-    landmarkRef.current = landmarks
-    addExtrusionLayer(map, 'leak-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.45 })
-    addLineLayer(map, 'leak-pipe', {
-      data: EMPTY_FC,
-      colors: { 高压区: '#60a5fa', 中压区: '#2dd4bf', 低压区: '#fbbf24', burst: '#ef4444', affected: '#fb923c' },
-      widthStops: [[200, 1.5], [500, 2.8], [900, 4.2]], opacity: 0.88, flow: true,
-    })
-    addPointLayer(map, 'leak-sel', { data: EMPTY_FC, color: '#ffffff', radius: 16, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
-    addPointLayer(map, 'leak-valve', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 0.96 })
-    addPointLayer(map, 'leak-meter', { data: EMPTY_FC, color: ['get', 'c'], radius: 5.5, strokeColor: '#fff', strokeWidth: 1.2, opacity: 0.96 })
-
-    const sFlow = startFlow(map, 'leak-pipe-flow')
-    const off = bindInteraction(map, ml, ['leak-meter', 'leak-valve', 'leak-pipe-base', 'leak-dma'], {
-      tip: f => {
-        const p = f.properties || {}
-        if (p.ftype === 'meter') return `<b>[大口径] ${escapeHtml(p.name)}</b><br/>DN${p.diameter} · 流量 ${fmt(+p.flowM3h, 0)} m³/h · 压力 ${fmt(+p.pressMPa, 3)} MPa`
-        if (p.ftype === 'valve') return `<b>[阀门] ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.kind)} DN${p.diameter} · 状态 ${escapeHtml(p.status)}<br/>影响约 ${fmt(+p.hh, 0)} 户`
-        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · ${fmt(+p.flowM3h, 1)} m³/h · ${fmt(+p.pressMPa, 3)} MPa<br/><span style="opacity:.75">点击执行只读爆管关阀分析</span>`
-        return `<b>${escapeHtml(p.name)}</b><br/>RBL ${fmt(+p.rbl, 1)}%（${escapeHtml(p.cjjGrade)}） · 产销差 ${fmt(+p.nrw, 1)}%<br/>MNF ${fmt(+p.mnf, 1)} / 合法夜间 ${fmt(+p.nightLegitM3h, 1)} m³/h`
-      },
-      onClick: f => {
-        const p = f.properties || {}
-        if (p.ftype === 'pipe' && p.id) { pickPipeRef.current(Number(p.id)); return }
-        if (p.ftype === 'dma' && p.id) { pickRef.current(Number(p.id)) }
-      },
-    })
-    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
-  }, [ready, map, ml, m.lowEnd])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    const ok = cjjDmas.filter(p => p.lat && p.lng)
-    setData(map, 'leak-dma', fc(ok.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply), {
-      ftype: 'dma', id: p.id, name: p.name, nrw: p.nrw, rbl: p.rbl, cjjGrade: p.cjjGrade,
-      mnf: p.mnf, nightLegitM3h: p.nightLegitM3h,
-      color: p.mnfOver ? SUP_C.danger : rblColor(p.rbl), h: (p.rbl || 0) * 95,
-    }))))
-    setVisible(map, 'leak-dma', showDma)
-
-    const bd = burst.data
-    const burstPipeId = bd?.pipe?.id
-    const affSet = new Set(bd?.affectedPipeIds || [])
-    const pipes = (nd?.pipes || []).filter(p => p.path?.length > 1)
-    setData(map, 'leak-pipe', fc(pipes.map(p => {
-      let kind = p.pressZone || '中压区'
-      if (view === 'network') {
-        if (p.id === burstPipeId) kind = 'burst'
-        else if (affSet.has(p.id)) kind = 'affected'
-      }
-      return {
-        type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-        properties: { ftype: 'pipe', id: p.id, kind, d: p.id === burstPipeId ? 1000 : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa },
-      }
-    })))
-    setVisible(map, ['leak-pipe-base', 'leak-pipe-flow'], showPipe)
-
-    const priSet = new Set((bd?.primaryValves || []).map(v => v.id))
-    const secSet = new Set((bd?.secondaryValves || []).map(v => v.id))
-    setData(map, 'leak-valve', fc((nd?.valves || []).filter(v => v.lng && v.lat).map(v => pointFeature(v.lng, v.lat, {
-      ftype: 'valve', id: v.id, name: v.name, kind: v.kind, diameter: v.diameter, status: v.status, hh: v.impactHouseholds,
-      c: (view === 'network' && priSet.has(v.id)) ? '#ef4444' : (view === 'network' && secSet.has(v.id)) ? '#fb923c' : (v.status === 'fault' ? SUP_C.danger : '#a78bfa'),
-      r: (view === 'network' && (priSet.has(v.id) || secSet.has(v.id))) ? 7 : 3.8,
-    }))))
-    setVisible(map, 'leak-valve', showValve)
-
-    setData(map, 'leak-meter', fc((nd?.bigMeters || []).filter(b => b.lng && b.lat).map(b => pointFeature(b.lng, b.lat, {
-      ftype: 'meter', id: b.id, name: b.name, diameter: b.diameter, flowM3h: b.flowM3h, pressMPa: b.pressMPa,
-      c: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24',
-    }))))
-    setVisible(map, 'leak-meter', showValve)
-
-    const landmarks = [
-      ...(showValve ? (nd?.valves || []).filter(v => v.lng && v.lat && (priSet.has(v.id) || secSet.has(v.id) || v.status === 'fault')).map(v => ({
-        lng: v.lng, lat: v.lat, kind: 'gate', name: v.name, state: priSet.has(v.id) || v.status === 'fault' ? 'alert' : 'normal',
-        info: `${v.kind} DN${v.diameter} · ${v.status}`,
-      })) : []),
-      ...(showDma ? cjjDmas.filter(p => p.lng && p.lat && (p.mnfOver || p.rbl > 10)).map(p => ({
-        lng: p.lng, lat: p.lat, kind: 'beacon', name: p.name, state: 'alert',
-        info: `高漏损 DMA · RBL ${fmt(p.rbl, 1)}% · MNF ${fmt(p.mnf, 1)} m³/h`,
-      })) : []),
-    ]
-    const burstPath = view === 'network' ? burst.data?.pipe?.path : null
-    const burstCenter = pathMidpoint(burstPath)
-    if (burstCenter) landmarks.push({
-      lng: burstCenter[0], lat: burstCenter[1], kind: 'beacon', state: 'alert',
-      name: `${burst.data.pipe.name || '爆管管段'} · 爆管位置`, info: '爆管管段中点',
-    })
-    landmarkRef.current?.update(landmarks)
-  }, [ready, map, cjjDmas, nd, burst.data, view, showDma, showPipe, showValve])
-
-  useEffect(() => {
-    if (!ready || !map) return
-    setData(map, 'leak-sel', fc(cur?.lat && cur?.lng ? [pointFeature(cur.lng, cur.lat, {})] : []))
-  }, [ready, map, cur?.id, cd])
-
-  useSupFit3D(m, cjjDmas.map(p => [p.lng, p.lat]), cd && 'ok', { pad: SUP_FIT_PAD })
 
   // S11/X03 水平衡瀑布图
   const waterfallO = useMemo(() => {
@@ -362,12 +265,12 @@ export default function Leak() {
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+  const stageChildren = <>
     <P5BPanel domain="supply" topic="leak" title="管龄材质 · 水泵健康" />
     {toast}
     <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage
-      extra={<SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} />} />
-    <SupFloat pos="tl" style={{ top: 162 }}>
+      extra={<><SupSeg value={scene} onChange={setScene} options={[['gis', 'GIS 地图'], ['dma3d', 'DMA 水力 3D']]} /><SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} /></>} />
+    {scene === 'gis' && <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">
         <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
         <label><input type="checkbox" checked={showDma} onChange={e => setShowDma(e.target.checked)} />DMA分区柱</label>
@@ -379,8 +282,8 @@ export default function Leak() {
         <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;12% / MNF超阈</span>
         <span className="sup-mute">点击管段执行爆管关阀模拟</span>
       </div>
-    </SupFloat>
-    {pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
+    </SupFloat>}
+    {scene === 'gis' && pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
       onClose={() => setPop(false)} rows={[
         ['CJJ 92 RWL / RBL', `${fmt(cur.rwl, 2)}% / ${fmt(cur.rbl, 2)}%`, rblColor(cur.rbl)],
         ['产销差 NRW(对照)', `${fmt(cur.nrw, 2)}%`],
@@ -389,7 +292,126 @@ export default function Leak() {
         ['真实/表观漏失(日)', `${fmt(cur.realLossM3d, 0)} / ${fmt(cur.apparentLossM3d, 0)} m³`],
       ]}
       foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
-  </SupStage3D>
+  </>
+  if (scene === 'dma3d') return <HudStage bg={<Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
+    <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null}
+      onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setView('network') } }} onClose={() => setScene('gis')} />
+  </Suspense>}>
+    {kpis && <div className="sup-a-top">{kpis}</div>}
+    <HudCols left={left} right={right} top={kpis ? SUP_KPI_H : 0} />
+    {stageChildren}
+  </HudStage>
+  return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={left} right={right}>{stageChildren}</LeakGisStage>
+}
+
+function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, showValve, pickRef, pickPipeRef, kpis, left, right, children }) {
+  // ===== Map3D：DMA 柱 + 连贯供水管网 + 爆管影响高亮 + 阀门 + X48大口径 =====
+  const m = useSupMap3D({ zoom: 11 })
+  const { map, ml, ready } = m
+  const landmarkRef = useRef(null)
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-leak-3d', { items: [], lowEnd: m.lowEnd })
+    landmarkRef.current = landmarks
+    addExtrusionLayer(map, 'leak-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.45 })
+    addLineLayer(map, 'leak-pipe', {
+      data: EMPTY_FC,
+      colors: { 高压区: '#60a5fa', 中压区: '#2dd4bf', 低压区: '#fbbf24', burst: '#ef4444', affected: '#fb923c' },
+      widthStops: [[200, 1.5], [500, 2.8], [900, 4.2]], opacity: 0.88, flow: true,
+    })
+    addPointLayer(map, 'leak-sel', { data: EMPTY_FC, color: '#ffffff', radius: 16, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
+    addPointLayer(map, 'leak-valve', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 0.96 })
+    addPointLayer(map, 'leak-meter', { data: EMPTY_FC, color: ['get', 'c'], radius: 5.5, strokeColor: '#fff', strokeWidth: 1.2, opacity: 0.96 })
+
+    const sFlow = startFlow(map, 'leak-pipe-flow')
+    const off = bindInteraction(map, ml, ['leak-meter', 'leak-valve', 'leak-pipe-base', 'leak-dma'], {
+      tip: f => {
+        const p = f.properties || {}
+        if (p.ftype === 'meter') return `<b>[大口径] ${escapeHtml(p.name)}</b><br/>DN${p.diameter} · 流量 ${fmt(+p.flowM3h, 0)} m³/h · 压力 ${fmt(+p.pressMPa, 3)} MPa`
+        if (p.ftype === 'valve') return `<b>[阀门] ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.kind)} DN${p.diameter} · 状态 ${escapeHtml(p.status)}<br/>影响约 ${fmt(+p.hh, 0)} 户`
+        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · ${fmt(+p.flowM3h, 1)} m³/h · ${fmt(+p.pressMPa, 3)} MPa<br/><span style="opacity:.75">点击执行只读爆管关阀分析</span>`
+        return `<b>${escapeHtml(p.name)}</b><br/>RBL ${fmt(+p.rbl, 1)}%（${escapeHtml(p.cjjGrade)}） · 产销差 ${fmt(+p.nrw, 1)}%<br/>MNF ${fmt(+p.mnf, 1)} / 合法夜间 ${fmt(+p.nightLegitM3h, 1)} m³/h`
+      },
+      onClick: f => {
+        const p = f.properties || {}
+        if (p.ftype === 'pipe' && p.id) { pickPipeRef.current(Number(p.id)); return }
+        if (p.ftype === 'dma' && p.id) { pickRef.current(Number(p.id)) }
+      },
+    })
+    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [ready, map, ml, m.lowEnd])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const ok = cjjDmas.filter(p => p.lat && p.lng)
+    setData(map, 'leak-dma', fc(ok.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply), {
+      ftype: 'dma', id: p.id, name: p.name, nrw: p.nrw, rbl: p.rbl, cjjGrade: p.cjjGrade,
+      mnf: p.mnf, nightLegitM3h: p.nightLegitM3h,
+      color: p.mnfOver ? SUP_C.danger : rblColor(p.rbl), h: (p.rbl || 0) * 95,
+    }))))
+    setVisible(map, 'leak-dma', showDma)
+
+    const bd = burst.data
+    const burstPipeId = bd?.pipe?.id
+    const affSet = new Set(bd?.affectedPipeIds || [])
+    const pipes = (nd?.pipes || []).filter(p => p.path?.length > 1)
+    setData(map, 'leak-pipe', fc(pipes.map(p => {
+      let kind = p.pressZone || '中压区'
+      if (view === 'network') {
+        if (p.id === burstPipeId) kind = 'burst'
+        else if (affSet.has(p.id)) kind = 'affected'
+      }
+      return {
+        type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
+        properties: { ftype: 'pipe', id: p.id, kind, d: p.id === burstPipeId ? 1000 : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa },
+      }
+    })))
+    setVisible(map, ['leak-pipe-base', 'leak-pipe-flow'], showPipe)
+
+    const priSet = new Set((bd?.primaryValves || []).map(v => v.id))
+    const secSet = new Set((bd?.secondaryValves || []).map(v => v.id))
+    setData(map, 'leak-valve', fc((nd?.valves || []).filter(v => v.lng && v.lat).map(v => pointFeature(v.lng, v.lat, {
+      ftype: 'valve', id: v.id, name: v.name, kind: v.kind, diameter: v.diameter, status: v.status, hh: v.impactHouseholds,
+      c: (view === 'network' && priSet.has(v.id)) ? '#ef4444' : (view === 'network' && secSet.has(v.id)) ? '#fb923c' : (v.status === 'fault' ? SUP_C.danger : '#a78bfa'),
+      r: (view === 'network' && (priSet.has(v.id) || secSet.has(v.id))) ? 7 : 3.8,
+    }))))
+    setVisible(map, 'leak-valve', showValve)
+
+    setData(map, 'leak-meter', fc((nd?.bigMeters || []).filter(b => b.lng && b.lat).map(b => pointFeature(b.lng, b.lat, {
+      ftype: 'meter', id: b.id, name: b.name, diameter: b.diameter, flowM3h: b.flowM3h, pressMPa: b.pressMPa,
+      c: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24',
+    }))))
+    setVisible(map, 'leak-meter', showValve)
+
+    const landmarks = [
+      ...(showValve ? (nd?.valves || []).filter(v => v.lng && v.lat && (priSet.has(v.id) || secSet.has(v.id) || v.status === 'fault')).map(v => ({
+        lng: v.lng, lat: v.lat, kind: 'gate', name: v.name, state: priSet.has(v.id) || v.status === 'fault' ? 'alert' : 'normal',
+        info: `${v.kind} DN${v.diameter} · ${v.status}`,
+      })) : []),
+      ...(showDma ? cjjDmas.filter(p => p.lng && p.lat && (p.mnfOver || p.rbl > 10)).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'beacon', name: p.name, state: 'alert',
+        info: `高漏损 DMA · RBL ${fmt(p.rbl, 1)}% · MNF ${fmt(p.mnf, 1)} m³/h`,
+      })) : []),
+    ]
+    const burstPath = view === 'network' ? burst.data?.pipe?.path : null
+    const burstCenter = pathMidpoint(burstPath)
+    if (burstCenter) landmarks.push({
+      lng: burstCenter[0], lat: burstCenter[1], kind: 'beacon', state: 'alert',
+      name: `${burst.data.pipe.name || '爆管管段'} · 爆管位置`, info: '爆管管段中点',
+    })
+    landmarkRef.current?.update(landmarks)
+  }, [ready, map, cjjDmas, nd, burst.data, view, showDma, showPipe, showValve])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    setData(map, 'leak-sel', fc(cur?.lat && cur?.lng ? [pointFeature(cur.lng, cur.lat, {})] : []))
+  }, [ready, map, cur?.id, cd])
+
+  useSupFit3D(m, cjjDmas.map(p => [p.lng, p.lat]), cd && 'ok', { pad: SUP_FIT_PAD })
+
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>{children}</SupStage3D>
 }
 
 function HudGaugeKpi({ k, v }) {
