@@ -44,6 +44,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     current.setViews(nextViews)
     current.animations.length = 0
     current.goView(settingsRef.current.view, true)
+    sceneRef.current?.updateLabels?.()
     setViews(nextViews)
   }, [])
   const onEngineReady = useCallback(instance => { engineRef.current = instance; setEngine(instance) }, [])
@@ -78,11 +79,15 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
   useEffect(() => { sceneRef.current?.updateClip?.(clipY) }, [clipY])
 
   const pickedData = picked?.value, pipe = picked?.type === 'pipe'
+  const hasOtherPipes = (Array.isArray(lines) ? lines : []).some(row => {
+    const kind = Array.isArray(row) ? row[1] : row?.kind
+    return !/^(WS|污水|sewage|wastewater|YS|雨水|storm)/i.test(String(kind || ''))
+  })
   const legend = colorMode === 'risk'
     ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险'], ['#a9b5be', '检查井']]
     : colorMode === 'fullness'
       ? [['#49dcb1', '低充满度'], ['#ffa940', '较高充满度'], ['#ff4d4f', '高充满度'], ['#a9b5be', '检查井']]
-      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#ff4d4f', '高风险标记'], ['#a9b5be', '检查井']]
+      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ...(hasOtherPipes ? [['#b37feb', '其他管线']] : []), ['#ff4d4f', '高风险标记'], ['#a9b5be', '检查井']]
   return <section className="underground-net3d" aria-label="地下管网三维舞台">
     <TwinCanvas introScene="network"
       engineOpts={ENGINE_OPTIONS}

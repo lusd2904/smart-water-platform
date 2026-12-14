@@ -5,12 +5,19 @@ import { P } from '../../wwtp/twin3d/core/palette.js'
 import { createUndergroundNetScene } from './UndergroundNetScene.js'
 
 const root = new THREE.Group()
-const canvas = { addEventListener() {}, removeEventListener() {} }
+const canvas = { clientWidth: 1280, clientHeight: 720, addEventListener() {}, removeEventListener() {} }
+const controlListeners = new Map()
 const engine = {
   root,
   scene: root,
   camera: new THREE.PerspectiveCamera(),
+  host: { clientWidth: 1280, clientHeight: 720 },
   renderer: { domElement: canvas },
+  controls: {
+    addEventListener(type, listener) { const listeners = controlListeners.get(type) || new Set(); listeners.add(listener); controlListeners.set(type, listeners) },
+    removeEventListener(type, listener) { controlListeners.get(type)?.delete(listener) },
+    dispatch(type) { for (const listener of controlListeners.get(type) || []) listener() },
+  },
   markActive() {},
   setShellOpacity() {},
   setClipY(value) {
@@ -24,7 +31,7 @@ const engine = {
     })
   },
   setTick(callback, options) { this.tick = callback; this.tickOptions = options },
-  setLabels() {},
+  setLabels(items) { this.labels = items },
   refreshShadow() {},
   mountProgressive(tasks, options) {
     const loader = { cancelled: false, cancel() { this.cancelled = true } }
@@ -38,6 +45,11 @@ const engine = {
     return loader
   },
 }
+engine.camera.position.set(0, 160, 260)
+engine.camera.lookAt(0, -2, 0)
+engine.camera.aspect = 1280 / 720
+engine.camera.updateProjectionMatrix()
+engine.camera.updateMatrixWorld(true)
 
 const lines = [
   ['sewer', 'WS', 450, 5.56, [[121.0000, 31.0000], [121.0010, 31.0000]]],
@@ -110,9 +122,17 @@ for (const name of ['network-manhole-shafts', 'network-manhole-covers']) {
   assert.equal(manholes.count, 1, name + ' has the selected manhole instance')
   assert.ok(manholes.instanceMatrix.version > 0 && manholes.boundingSphere, name + ' has active matrices and bounds')
   assert.equal(manholes.visible, true, name + ' remains visible')
-  assert.equal(manholes.material.color.getHex(), 0xd8e4ec, name + ' retains the bright legend gray')
+  assert.equal(manholes.material.color.getHex(), 0x98a5aa, name + ' uses the subdued manhole gray')
+  assert.equal(manholes.material.opacity, 0.32, name + ' stays translucent to reduce pipe occlusion')
   assert.equal(manholes.material.toneMapped, false, name + ' bypasses tone mapping')
 }
+const shaft = instances.find(object => object.name === 'network-manhole-shafts')
+const shaftMatrix = new THREE.Matrix4(), shaftScale = new THREE.Vector3()
+shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
+assert.ok(Math.abs(shaftScale.y - 2.15) < 1e-5, 'the manhole shaft reaches the nearest storm pipe burial depth')
+const arrowMesh = instances.find(object => object.name === 'static-flow-directions')
+assert.ok(arrowMesh?.count > 0 && arrowMesh.count <= 72, 'static flow arrows are generated within their instance budget')
+assert.equal(arrowMesh.material, pipes.material, 'flow arrows reuse the shared pipe material')
 for (const mesh of instances.filter(object => object.count > 0)) {
   assert.ok(mesh.visible && mesh.layers.mask === 1, mesh.name + ' remains visible on the default camera layer')
   assert.ok(mesh.instanceMatrix.version > 0 && mesh.boundingSphere, mesh.name + ' has uploaded matrices and a final bound')
@@ -148,6 +168,16 @@ assert.ok(debug.layers.some(layer => layer.name === 'geology-and-network' && lay
 assert.ok(debug.meshes.some(mesh => mesh.name === 'network-pipes' && mesh.count === 4 && mesh.sampleInstanceColors.length > 0), 'the diagnostic reports pipe instance colors and counts')
 assert.deepEqual(debug.pipeTypes, { sewer: 2, storm: 1, other: 1 }, 'the diagnostic reports selected pipe counts by type')
 assert.deepEqual(debug.colorHistogram, { '#f59e0b': 2, '#38bdf8': 1, '#b37feb': 1 }, 'the diagnostic reports the kind color histogram')
+assert.deepEqual(debug.pipeDiameterRangeMm, { min: 300, max: 600 }, 'the diagnostic reports the selected pipe diameter range')
+assert.ok(debug.pipeRadiusRange.min < debug.pipeRadiusRange.max, 'larger pipe diameters produce larger world radii')
+assert.equal(debug.pipeWidthPixels.min, 2.5, 'pipe width has a 2.5-pixel minimum diameter')
+assert.equal(debug.pipeWidthPixels.max, 10, 'pipe width has a 10-pixel maximum diameter')
+assert.equal(debug.labelLimit, 14, 'the label cap remains within the presentation limit')
+assert.ok(debug.labelVisibleCount <= 14 && engine.labels.length === debug.labelVisibleCount, 'screen-space selection and mounted labels stay within the cap')
+for (let i = 0; i < debug.labelPlacements.length; i++) for (let j = i + 1; j < debug.labelPlacements.length; j++) {
+  const a = debug.labelPlacements[i], b = debug.labelPlacements[j], gap = debug.labelCollisionGapPixels
+  assert.ok(a.x >= b.x + b.w + gap || b.x >= a.x + a.w + gap || a.y >= b.y + b.h + gap || b.y >= a.y + a.h + gap, 'visible manhole labels do not overlap in screen space')
+}
 assert.ok(debug.phaseTimings.some(item => item.name === 'choose-pipes'), 'debug timing includes pipe selection')
 assert.ok(debug.phaseTimings.some(item => item.name === 'set-labels'), 'debug timing includes DOM label creation')
 assert.ok(debug.phaseTimings.some(item => item.name === 'clip-loaded-batch'), 'debug timing includes clipping before shared material preparation')
@@ -170,6 +200,17 @@ assert.equal(coverageDebug.pipeTypes.sewer > 0 && coverageDebug.pipeTypes.storm 
 assert.ok(coverageDebug.pipeSpatialCells > 20, 'the row budget spreads selected pipes across the network area')
 assert.equal(coveragePipes[0].count, 1520, 'long polylines are simplified to at most four instances per selected pipe')
 assert.ok(coveragePipes[0].count <= coverageDebug.pipeInstanceLimit, 'pipe instances stay within the renderer budget')
+const coverageJoints = []
+coverageScene.root.traverse(object => { if (object.name === 'network-pipe-joints') coverageJoints.push(object) })
+assert.ok(coverageJoints[0]?.count > 0, 'bent pipe segments receive instanced elbow connectors')
+assert.equal(coverageJoints[0].material, coveragePipes[0].material, 'elbow connectors reuse the shared pipe material')
+assert.ok(coverageDebug.flowArrowCount > 0 && coverageDebug.flowArrowCount <= coverageDebug.flowArrowLimit, 'coverage network has bounded static flow arrows')
+assert.ok(coverageDebug.labelVisibleCount <= 14, 'camera-space label filtering stays within the presentation cap')
+for (let i = 0; i < coverageDebug.labelPlacements.length; i++) for (let j = i + 1; j < coverageDebug.labelPlacements.length; j++) {
+  const a = coverageDebug.labelPlacements[i], b = coverageDebug.labelPlacements[j], gap = coverageDebug.labelCollisionGapPixels
+  assert.ok(a.x >= b.x + b.w + gap || b.x >= a.x + a.w + gap || a.y >= b.y + b.h + gap || b.y >= a.y + a.h + gap, 'coverage labels remain screen-space separated')
+}
+assert.deepEqual(coverageDebug.materialTypes, ['LineBasicMaterial', 'MeshBasicMaterial'], 'the scene introduces no new material shader types')
 assert.ok(coverageDebug.colorHistogram['#ff4d4f'] > 0 && coverageDebug.colorHistogram['#49dcb1'] > 0, '0–100 risk scores map to the risk palette')
 assert.ok(coverageDebug.phaseTimings.every(item => item.durationMs >= 0), 'debug timing reports nonnegative phase durations')
 coverageScene.dispose()
@@ -187,9 +228,11 @@ fallbackScene.dispose()
 
 const networkSource = readFileSync(new URL('../Network.jsx', import.meta.url), 'utf8')
 const twinSource = readFileSync(new URL('../Twin.jsx', import.meta.url), 'utf8')
+const componentSource = readFileSync(new URL('./UndergroundNet3D.jsx', import.meta.url), 'utf8')
 assert.match(networkSource, /stageMode === '3d' && viewport[\s\S]{0,180}loadMh\(\{ ...viewport, z: Math.max\(viewport.z \|\| 0, MANHOLE_MIN_Z\) \}\)/, 'opening network 3D requests manholes at the required zoom')
 assert.match(twinSource, /stageMode === '3d' && viewport[\s\S]{0,180}loadMh\(\{ ...viewport, z: Math.max\(viewport.z \|\| 0, MANHOLE_MIN_Z\) \}\)/, 'opening Twin 3D requests manholes at the required zoom')
 assert.match(twinSource, /UndergroundNet3D lines=\{geo\?.lines\} manholes=\{mhList\}/, 'Twin passes loaded manholes into the 3D scene')
+assert.match(componentSource, /hasOtherPipes[\s\S]*\? \[\['#b37feb', '其他管线'\]\] : \[\]/, 'the kind legend omits the unused other-pipe category')
 if (previousWindow === undefined) delete globalThis.window
 else globalThis.window = previousWindow
 process.stdout.write('地下管网 3D 检查通过：管道条数覆盖、分类着色、风险分值解析、检查井加载与兜底、实例上限、长任务诊断、默认裁剪和按需渲染。\n')
