@@ -1,3 +1,4 @@
+import P5BPanel from './P5BPanel'
 // 防汛排涝（T23 C 范式 + T24 Map3D + T25 第 2b 批 F01-F07、X36、X41）：
 // 标准降雨等级(GB/T 28592) + 易涝点分级与视频 + 窨井液位关联 + 预计算内涝网格推演 + 雷达短临格点 + 雨前预排空 + 布防签到 + 积水事件闭环 + 台风路径
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -273,6 +274,7 @@ export default function Flood() {
   }) : null
 
   return <div className='drh-c'>
+    <P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" />
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudKpis>

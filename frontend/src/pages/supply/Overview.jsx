@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
 // 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
 import React, { useEffect, useMemo, useState } from 'react'
@@ -252,6 +253,7 @@ export default function Overview() {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" />
     <EightMapsBar active="overview" stage />
     <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>

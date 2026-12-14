@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 水库闸泵（T23 C4：A 范式）：全屏水库闸泵一张图（点击水库看气泡）+ 顶部 5 KPI
 // 左栏：水库水位与汛限清单 / 合计入出库流量推演 / 水库规模构成；右栏：单库水位-流量过程 / 闸站泵站运行清单（只读）
 // 水库、闸站台账深链业务系统（/biz/equip/ledger）
@@ -32,6 +33,7 @@ export default function Reservoir() {
   const res = d?.reservoirs || []
   const gates = d?.gates || []
   const [sel, setSel] = useState(null)
+  const [p5Archive, setP5Archive] = useState(null)
   const [pop, setPop] = useState(false)
   const [on, setOn] = useState({ res: true, gate: true })
   const cur = res.find(r => r.id === sel) || res[0]
@@ -44,7 +46,7 @@ export default function Reservoir() {
   const curF = cur && fmap[cur.id]
   const gateRows = d && gates.map(g => ({ ...g, f1: gmap[g.id] }))
   const curG = gateRows && (gateRows.find(g => g.id === gid) || gateRows.find(g => g.kind === '节制闸') || gateRows[0])
-  const pick = id => { setSel(id); setPop(true) }
+  const pick = id => { setSel(id); setPop(false); setP5Archive(previous => ({ id, key: (previous?.key || 0) + 1 })) }
   const resRef = useRef([]); resRef.current = res
   const pickRef = useRef(pick); pickRef.current = pick
 
@@ -192,6 +194,7 @@ export default function Reservoir() {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <P5BPanel domain="hydro" topic="reservoir" title="一库一档 · 巡查 · 四全四管" focusId={p5Archive?.id} focusKey={p5Archive?.key} />
     <SupFloat pos="tl">
       <div className="row">
         <label><input type="checkbox" checked={on.res} onChange={e => setOn(x => ({ ...x, res: e.target.checked }))} /><span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />水库</span></label>

@@ -1,3 +1,4 @@
+import P5BPanel from './P5BPanel'
 // 泵站调蓄（T23 A 范式 + T24 Map3D + T25 第 2b 批 B01-B06、X40）：
 // 单站组态 + 调蓄池库容曲线与冲洗放空 + 截流溢流记录 + 扬程单耗 + 雨前预降联动 + 峰谷启停建议 + 环境安防
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -281,6 +282,7 @@ export default function Pump() {
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={<Map3D m={m} />}>
+    <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>

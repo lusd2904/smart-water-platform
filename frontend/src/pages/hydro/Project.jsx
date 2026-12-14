@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 水利工程运行管理（T23 C4：A 范式）：全屏工程一张图（按安全类别着色，点击工程看档案气泡）+ 顶部 5 KPI
 // 左栏：工程风险排名（按类型筛选）/ 各单位巡检与资金执行 / 建成年代；右栏：安全类别与工程类型构成 / 安全鉴定到期
 // 工程台账、巡检记录深链业务系统（/biz/equip/ledger、/biz/equip/inspect），驾驶舱只读
@@ -149,6 +150,7 @@ export default function Project() {
   </div>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />
     <SupFloat pos="tl">
       <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
       <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>

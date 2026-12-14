@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 管网漏损与压力控制（T25）：
 // S04 CJJ 92(RWL/RBL/四项修正/一级10%二级12%) + S05 MNF扣除合法用水 + S11/X03 水平衡瀑布图 +
 // X45 五级分区(二级宜<200m³/h) + S06 压力分区与爆管关阀只读分析 + X48 大口径流量压力监测
@@ -322,6 +323,7 @@ export default function Leak() {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <P5BPanel domain="supply" topic="leak" title="管龄材质 · 水泵健康" />
     {toast}
     <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage
       extra={<SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} />} />

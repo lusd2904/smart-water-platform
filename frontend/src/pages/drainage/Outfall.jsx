@@ -1,3 +1,4 @@
+import P5BPanel from './P5BPanel'
 // 排口溯源（T23 A 范式 + T24 Map3D + T25 第 2b 批 O01-O06、X39）：
 // 排查整治销号漏斗(O01) + 旱天排水(O02) + 排口视频与水量(O03) + GB3838含DO断面达标(O04) + 黑臭四指标(O05) + 断面逐级溯源(O06)
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -345,6 +346,7 @@ export default function Outfall() {
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={<Map3D m={m} />}>
+    <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>

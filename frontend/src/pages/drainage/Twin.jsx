@@ -1,3 +1,4 @@
+import P5BPanel from './P5BPanel'
 // 排水孪生总览（T23 A 范式 + T25 第 2b 批）：
 // 三维管网运行态势（充满度/流向/溢流点/三维泵站柱体）+ 排水户态势卡（H01 许可到期、H02 在线超排、H03+X37 三类并存偷排规则）
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -335,6 +336,7 @@ export default function Twin() {
   </>
 
   return <HudStage bg={<Map3D m={m} />}>
+    <P5BPanel domain="drainage" topic="household" title="排水户态势 · 清掏 / 核定 / 信用" />
     <HudCols left={left} right={right} />
     <div className="drh-mid">
       <HudKpis>

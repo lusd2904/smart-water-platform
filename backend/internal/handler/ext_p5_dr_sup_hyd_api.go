@@ -1,0 +1,400 @@
+package handler
+
+import (
+	"fmt"
+	"github.com/gin-gonic/gin"
+	"math"
+	"sort"
+	"strconv"
+	mw "swplatform/internal/middleware"
+	"swplatform/pkg/resp"
+	"time"
+)
+
+func p5Round(v float64) float64 { return math.Round(v*100) / 100 }
+
+// Stable within an hour; same object + timestamp always produces the same result.
+func p5Wave(id uint, t time.Time) float64 {
+	return (1 + math.Sin(float64(t.Unix()/3600)/9+float64(id)*1.73)) / 2
+}
+func p5Metric(label string, value any, unit string) gin.H {
+	return gin.H{"label": label, "value": value, "unit": unit, "caliber": p5Caliber}
+}
+func p5Group(key, title string, cols [][2]string, rows []gin.H) gin.H {
+	return gin.H{"key": key, "title": title, "columns": cols, "items": rows, "caliber": p5Caliber}
+}
+func p5Base(r P5Catalog) gin.H {
+	return gin.H{"id": r.ID, "plantId": r.PlantID, "sourceId": r.SourceID, "name": r.Name, "code": r.Code, "lng": r.Lng, "lat": r.Lat, "caliber": p5Caliber}
+}
+func p5Sum(rows []gin.H, key string) float64 {
+	var n float64
+	for _, r := range rows {
+		switch v := r[key].(type) {
+		case float64:
+			n += v
+		case int:
+			n += float64(v)
+		}
+	}
+	return p5Round(n)
+}
+func p5Count(rows []gin.H, key string) int {
+	n := 0
+	for _, r := range rows {
+		if r[key] == true {
+			n++
+		}
+	}
+	return n
+}
+func p5Rate(n, d float64) float64 {
+	if d == 0 {
+		return 0
+	}
+	return p5Round(n / d * 100)
+}
+
+func (h *H) p5Read(c *gin.Context, domain, topic string) {
+	at := time.Now().UTC().Truncate(time.Hour)
+	if raw := c.Query("at"); raw != "" {
+		v, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			resp.Fail(c, 400, "at 必须为 RFC3339 时间")
+			return
+		}
+		at = v.UTC().Truncate(time.Hour)
+	}
+	period := 1
+	if raw := c.Query("period"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || (v != 1 && v != 3 && v != 5 && v != 10) {
+			resp.Fail(c, 400, "设计雨重现期仅支持 1/3/5/10 年")
+			return
+		}
+		period = v
+	}
+	var selected uint64
+	if raw := c.Query("objectId"); raw != "" {
+		v, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || v == 0 {
+			resp.Fail(c, 400, "objectId 无效")
+			return
+		}
+		selected = v
+	}
+	rows := []P5Catalog{}
+	ids := mw.Get(c).PlantIDs
+	kinds := []string{topic}
+	if domain == "hydro" && topic == "flood" {
+		kinds = []string{"allocation", "irrigation", "sediment"}
+	}
+	if len(ids) > 0 {
+		if err := h.DB.Table(p5Tables[domain]).Where("plant_id IN ? AND kind IN ?", ids, kinds).Order("id").Find(&rows).Error; err != nil {
+			resp.Fail(c, 500, "深度态势目录读取失败")
+			return
+		}
+	}
+	options := []gin.H{}
+	for _, r := range rows {
+		options = append(options, p5Base(r))
+	}
+	if selected == 0 && domain == "drainage" && topic == "flood" && len(rows) > 0 {
+		selected = uint64(rows[0].ID)
+	}
+	if selected > 0 && len(ids) > 0 {
+		found := []P5Catalog{}
+		for _, r := range rows {
+			id := r.ID
+			if topic == "reservoir" {
+				id = r.SourceID
+			}
+			if uint64(id) == selected {
+				found = append(found, r)
+			}
+		}
+		if len(found) == 0 {
+			resp.Fail(c, 404, "对象不存在或无权访问")
+			return
+		}
+		rows = found
+	}
+	groups := []gin.H{}
+	kpis := []gin.H{}
+	series := []gin.H{}
+	lines := []gin.H{}
+	items := []gin.H{}
+	note := "静态演示目录；所有过程值按对象 ID 与时间读时推算；只读，不生成业务工单、不下发设备指令。"
+	link := "/biz/equip/ledger"
+	for _, r := range rows {
+		x := p5Base(r)
+		w := p5Wave(r.ID, at)
+		i := int(r.ID % 7)
+		switch domain + "/" + topic {
+		case "drainage/network":
+			plan := float64(12 + i*3)
+			done := p5Round(plan * (0.55 + 0.4*w))
+			depth := p5Round(math.Max(0, float64(period)*0.065+float64(i)*0.024-0.09))
+			x["node"] = r.Code + "-J01"
+			x["rainMm"] = float64(32 + period*11)
+			x["depthM"] = depth
+			x["overflowM3"] = p5Round(depth * float64(380+i*35))
+			x["planKm"] = plan
+			x["doneKm"] = done
+			x["siltM3"] = p5Round(done * (8 + float64(i)))
+			x["completionPct"] = p5Rate(done, plan)
+		case "drainage/pump":
+			x["videoTotal"] = 4
+			x["videoOnline"] = 3 + int(w*1.9)
+			x["doorAlarm"] = w > .73
+			x["online"] = w > .12
+			x["fault"] = w > .82
+			x["cleanCycleDays"] = 14
+			x["daysSinceClean"] = int(at.Unix()/86400+int64(r.ID)) % 22
+			x["status"] = "运行"
+			if x["daysSinceClean"].(int) > 14 {
+				x["status"] = "待清渣"
+			}
+			if x["fault"] == true {
+				x["status"] = "故障待检"
+			}
+			if x["online"] == false {
+				x["status"] = "离线待核查"
+			}
+		case "drainage/household":
+			use := float64(180 + i*55)
+			coef := 0.8
+			measured := p5Round(use * coef * (.7 + w*.6))
+			deviation := p5Round((measured - use*coef) / (use * coef) * 100)
+			x["facility"] = []string{"隔油池", "化粪池"}[r.ID%2]
+			x["cleanCycleDays"] = 30
+			x["daysSinceClean"] = 20 + int(w*35)
+			x["overdue"] = 20+int(w*35) > 30
+			x["waterM3"] = use
+			x["coefficient"] = coef
+			x["assessedM3"] = p5Round(use * coef)
+			x["measuredM3"] = measured
+			x["deviationPct"] = deviation
+			x["credit"] = p5Round(100 - math.Abs(deviation)*.8 - float64(i))
+			x["creditRule"] = "100 − |核定偏差%|×0.8 − 演示巡查扣分；非正式信用评价"
+		case "drainage/outfall":
+			x["replenishM3"] = p5Round(800 + float64(i)*90 + w*240)
+			x["issues"] = 2 + i
+			x["overdue"] = i % 3
+			x["doBefore"] = p5Round(3 + w)
+			x["doAfter"] = p5Round(4.5 + w)
+			x["nhBefore"] = p5Round(.8 + w*.3)
+			x["nhAfter"] = p5Round(.35 + w*.2)
+		case "drainage/flood":
+			eventAt, _ := time.Parse("2006-01-02", r.ReferenceDate)
+			ew := p5Wave(r.ID, eventAt)
+			x["date"] = r.ReferenceDate
+			x["rainMm"] = p5Round(40 + ew*110)
+			x["maxDepthM"] = p5Round(.12 + ew*.7)
+			x["pumpHours"] = p5Round(3 + ew*11)
+			x["overflowM3"] = p5Round(180 + ew*1200)
+		case "supply/secondary":
+			x["doorOnline"] = w > .08
+			x["waterOnline"] = w > .12
+			x["smokeOnline"] = w > .18
+			x["alarm"] = []string{"无", "门禁异常", "水浸", "烟感"}[int(w*3.99)]
+			x["alarmPoint"] = r.Code + "-" + []string{"NORMAL", "DOOR", "WATER", "SMOKE"}[int(w*3.99)]
+		case "supply/quality":
+			hh := float64(1200 + i*260)
+			complaints := 1 + int(w*12)
+			cl := p5Round(.025 + w*.13)
+			x["households"] = hh
+			x["complaints"] = complaints
+			x["per10k"] = p5Round(float64(complaints) / hh * 10000)
+			x["chlorine"] = cl
+			x["lowChlorine"] = cl < .05
+		case "supply/overview":
+			x["hydrants"] = 18 + i
+			x["hydrantFaults"] = i % 3
+			x["zeroMeters"] = int(w * 15)
+			x["meterTotal"] = 300 + i*100
+			x["alarms"] = int(w * 8)
+			x["safety"] = []string{"正常", "入侵待核查", "设备离线待核查"}[int(w*2.99)]
+		case "supply/source":
+			x["doseMgL"] = p5Round(12 + w*6)
+			x["backwashMin"] = p5Round(8 + w*5)
+			x["sludgeM3"] = p5Round(24 + w*18)
+			x["flocScore"] = p5Round(76 + w*22)
+			x["floc"] = []string{"均匀密实", "偏细待复核", "絮团沉降良好"}[i%3]
+		case "supply/leak":
+			x["ageYears"] = 8 + i*4
+			x["material"] = []string{"球墨铸铁", "钢管", "PE"}[i%3]
+			x["pipeHealth"] = p5Round(98 - float64(i)*5 - w*8)
+			x["pumpHealth"] = p5Round(96 - w*21)
+			x["vibrationMmS"] = p5Round(1.2 + w*3)
+			x["maintenance"] = []string{"常规巡检", "复核振动", "计划检修"}[int(w*2.99)]
+		case "supply/dispatch":
+			x["waterM3"] = p5Round(1800 + w*2600)
+			x["revenueWan"] = p5Round((1800 + w*2600) * 3.2 / 10000)
+			x["costWan"] = p5Round((1800 + w*2600) * 2.1 / 10000)
+			x["benefitWan"] = p5Round((1800 + w*2600) * 1.1 / 10000)
+			x["hotline"] = int(w * 15)
+			x["sentiment"] = []string{"平稳", "水压咨询集中", "水质诉求待回访"}[int(w*2.99)]
+		case "hydro/project":
+			x["kind"] = []string{"四乱·乱占", "河长巡查问题", "视觉事件·漂浮物"}[r.ID%3]
+			x["status"] = []string{"发现", "派发", "处置", "复核", "销号", "归档"}[int(w*5.99)]
+			x["overdue"] = w > .7 && w < .84
+			x["owner"] = r.Category + "河长办"
+			x["document"] = fmt.Sprintf("会商纪要 P5-%06d", r.ID)
+			x["documentSummary"] = "核查现场 → 责任单位处置 → 河长复核 → 归档；只读演示文书"
+			x["closure"] = "发现 → 派发 → 处置 → 复核 → 销号 → 归档"
+		case "hydro/flood":
+			x["kind"] = r.Kind
+			if r.Kind == "allocation" {
+				stage := int(w * 2.99)
+				x["material"] = []string{"编织袋", "移动泵", "救生衣"}[i%3]
+				x["quantity"] = []int{500, 2, 80}[i%3]
+				x["status"] = []string{"申领", "在途", "到位"}[stage]
+				x["from"] = r.Category + "中心仓"
+				x["to"] = r.Category + "抢险点"
+				x["requestedAt"] = at.Add(-6 * time.Hour).Format(time.RFC3339)
+				x["departedAt"] = "待出库"
+				x["arrivedAt"] = "待签收"
+				if stage > 0 {
+					x["departedAt"] = at.Add(-3 * time.Hour).Format(time.RFC3339)
+				}
+				if stage > 1 {
+					x["arrivedAt"] = at.Add(-time.Hour).Format(time.RFC3339)
+				}
+			}
+			if r.Kind == "irrigation" {
+				incoming := p5Round(8 + w*6)
+				demand := p5Round(9 + w*3)
+				allocation := math.Min(incoming, demand)
+				x["incoming"] = incoming
+				x["demand"] = demand
+				x["allocated"] = allocation
+				x["gap"] = p5Round(demand - allocation)
+				x["channel"] = fmt.Sprintf("干渠%d→支渠%d→斗渠%d", i+1, i+2, i+3)
+				x["schedule"] = "上游来水约束下按需配水，轮灌只读预案"
+				x["moisturePct"] = p5Round(48 + w*30)
+				x["crop"] = "冬小麦"
+				x["ndvi"] = p5Round(.42 + w*.38)
+				x["feeWan"] = p5Round(allocation * 86400 * .08 / 10000)
+				x["aqueduct"] = []string{"正常", "伸缩缝待巡查", "渗漏待复核"}[i%3]
+			}
+			if r.Kind == "sediment" {
+				x["sedimentKgM3"] = p5Round(.4 + w*2)
+				x["flowM3s"] = p5Round(120 + w*85)
+				x["draftM"] = p5Round(2.1 + w*.8)
+				x["minDraftM"] = 2.5
+				x["navigation"] = w < .5
+				x["constraint"] = "演示控制：通航水深≥2.5m；排沙窗口避开通航高峰，生态下泄优先；不替代正式调度令"
+			}
+		case "hydro/reservoir":
+			x["archiveCode"] = r.Code
+			x["mapRef"] = fmt.Sprintf("档案定位 %.5f, %.5f", r.Lng, r.Lat)
+			x["inspection"] = []string{"今日已巡", "巡查待复核", "隐患跟踪中"}[i%3]
+			x["inspectionAt"] = at.Add(-time.Duration(i+1) * time.Hour).Format(time.RFC3339)
+			x["fourAll"] = "全覆盖：已建档；全要素：待复核；全过程：留痕；全周期：跟踪"
+			x["fourManage"] = "管工程：巡检；管运行：监视；管安全：复核；管责任：到岗"
+			x["sixInOne"] = "责任体系 / 工程档案 / 监测预警 / 巡查养护 / 应急预案 / 监督评价"
+			x["archiveNote"] = "四全四管、六位一体为演示总览壳，术语待主管部门口径映射"
+			x["fileLink"] = "/biz/equip/ledger?code=" + r.Code
+		}
+		items = append(items, x)
+	}
+	baseCols := [][2]string{{"name", "对象"}}
+	add := func(key, title string, cols [][2]string, data []gin.H) {
+		groups = append(groups, p5Group(key, title, append(append([][2]string{}, baseCols...), cols...), data))
+	}
+	switch domain + "/" + topic {
+	case "drainage/network":
+		add("model", "N09 · 设计雨水力情景", [][2]string{{"node", "溢流节点"}, {"rainMm", "设计雨 mm"}, {"depthM", "积水 m"}, {"overflowM3", "溢流 m³"}}, items)
+		add("maintenance", "N10 · 管网养护", [][2]string{{"planKm", "计划 km"}, {"doneKm", "完成 km"}, {"completionPct", "完成率 %"}, {"siltM3", "淤泥 m³"}}, items)
+		kpis = []gin.H{p5Metric("计划里程", p5Sum(items, "planKm"), "km"), p5Metric("完成里程", p5Sum(items, "doneKm"), "km"), p5Metric("养护完成率", p5Rate(p5Sum(items, "doneKm"), p5Sum(items, "planKm")), "%"), p5Metric("淤泥量", p5Sum(items, "siltM3"), "m³")}
+		note += " 设计雨为简化演示情景，非经校准水动力模型；溢流节点与深度仅用于对比。"
+	case "drainage/pump":
+		add("security", "B07 · 无人值守安防", [][2]string{{"videoOnline", "视频在线"}, {"videoTotal", "视频总数"}, {"doorAlarm", "门禁告警"}}, items)
+		add("prefab", "B08 · 一体化预制泵站", [][2]string{{"online", "在线"}, {"fault", "故障"}, {"cleanCycleDays", "清渣周期 天"}, {"daysSinceClean", "距清渣 天"}, {"status", "状态"}}, items)
+		kpis = []gin.H{p5Metric("视频在线率", p5Rate(p5Sum(items, "videoOnline"), p5Sum(items, "videoTotal")), "%"), p5Metric("门禁告警", p5Count(items, "doorAlarm"), "处"), p5Metric("预制泵站在线率", p5Rate(float64(p5Count(items, "online")), float64(len(items))), "%"), p5Metric("故障", p5Count(items, "fault"), "座")}
+	case "drainage/household":
+		add("clean", "H04 · 清掏超期", [][2]string{{"facility", "设施"}, {"cleanCycleDays", "周期 天"}, {"daysSinceClean", "距清掏 天"}, {"overdue", "超期"}}, items)
+		deviations := append([]gin.H{}, items...)
+		sort.Slice(deviations, func(i, j int) bool {
+			return math.Abs(deviations[i]["deviationPct"].(float64)) > math.Abs(deviations[j]["deviationPct"].(float64))
+		})
+		add("deviation", "H05 / X05 · 核定偏差榜", [][2]string{{"waterM3", "用水 m³/d"}, {"coefficient", "核定系数"}, {"assessedM3", "核定 m³/d"}, {"measuredM3", "实测演示 m³/d"}, {"deviationPct", "偏差 %"}}, deviations)
+		credits := append([]gin.H{}, items...)
+		sort.Slice(credits, func(i, j int) bool { return credits[i]["credit"].(float64) > credits[j]["credit"].(float64) })
+		add("credit", "H06 / X06 · 信用画像排行", [][2]string{{"credit", "画像分"}, {"creditRule", "计算说明"}}, credits)
+		kpis = []gin.H{p5Metric("清掏超期", p5Count(items, "overdue"), "户"), p5Metric("核定排水量", p5Sum(items, "assessedM3"), "m³/d"), p5Metric("实测演示量", p5Sum(items, "measuredM3"), "m³/d")}
+		link = "/biz/archive/household"
+		note += " 核定=用水×0.8；偏差=(实测演示−核定)/核定。信用分仅作画像演示。"
+	case "drainage/outfall":
+		add("ecology", "O07 · 生态补水效果", [][2]string{{"replenishM3", "再生水补水 m³/d"}, {"doBefore", "补前 DO mg/L"}, {"doAfter", "补后 DO mg/L"}, {"nhBefore", "补前氨氮 mg/L"}, {"nhAfter", "补后氨氮 mg/L"}}, items)
+		add("patrol", "O08 · 巡查问题热力", [][2]string{{"issues", "问题数"}, {"overdue", "逾期数"}}, items)
+		kpis = []gin.H{p5Metric("再生水补水", p5Sum(items, "replenishM3"), "m³/d"), p5Metric("巡查问题", p5Sum(items, "issues"), "件"), p5Metric("逾期", p5Sum(items, "overdue"), "件")}
+		link = "/biz/safety/hazards"
+		lines = []gin.H{{"key": "doBefore", "name": "补前 DO", "axis": 0}, {"key": "doAfter", "name": "补后 DO", "axis": 0}, {"key": "nhBefore", "name": "补前氨氮", "axis": 1}, {"key": "nhAfter", "name": "补后氨氮", "axis": 1}}
+		if len(rows) > 0 {
+			for h := 23; h >= 0; h-- {
+				t := at.Add(-time.Duration(h) * time.Hour)
+				w := p5Wave(rows[0].ID, t)
+				series = append(series, gin.H{"ts": t.Format(time.RFC3339), "doBefore": p5Round(3 + w), "doAfter": p5Round(4.5 + w), "nhBefore": p5Round(.8 + w*.3), "nhAfter": p5Round(.35 + w*.2)})
+			}
+		}
+		note += " 双轴曲线对应所选河段，补前/后为同时间窗对照演示，不推断因果。"
+	case "drainage/flood":
+		add("review", "F08 / X07 · 场次复盘", [][2]string{{"date", "场次日期"}, {"rainMm", "雨量 mm"}, {"maxDepthM", "最大积水 m"}, {"pumpHours", "开泵 h"}, {"overflowM3", "溢流 m³"}}, items)
+		maxDepth := 0.0
+		for _, x := range items {
+			maxDepth = math.Max(maxDepth, x["maxDepthM"].(float64))
+		}
+		kpis = []gin.H{p5Metric("场次雨量", p5Sum(items, "rainMm"), "mm"), p5Metric("最大积水", maxDepth, "m"), p5Metric("开泵时长", p5Sum(items, "pumpHours"), "h"), p5Metric("溢流汇总", p5Sum(items, "overflowM3"), "m³")}
+		link = "/biz/report/daily"
+		if len(rows) > 0 {
+			link += "?p5Event=" + rows[0].Code
+		}
+		note += " 历史场次按档案日期计算，不随当前时间漂移；报告在业务系统查看。"
+	case "supply/secondary":
+		add("security", "S12 · 二供无人值守安防", [][2]string{{"doorOnline", "门禁在线"}, {"waterOnline", "水浸在线"}, {"smokeOnline", "烟感在线"}, {"alarm", "告警"}, {"alarmPoint", "告警点"}}, items)
+		for _, a := range [][2]string{{"doorOnline", "门禁"}, {"waterOnline", "水浸"}, {"smokeOnline", "烟感"}} {
+			kpis = append(kpis, p5Metric(a[1]+"在线率", p5Rate(float64(p5Count(items, a[0])), float64(len(items))), "%"))
+		}
+	case "supply/quality":
+		add("complaints", "S13 · 水质投诉与低余氯对照", [][2]string{{"households", "户数"}, {"complaints", "投诉数"}, {"per10k", "投诉 / 万户"}, {"chlorine", "余氯 mg/L"}, {"lowChlorine", "低余氯"}}, items)
+		kpis = []gin.H{p5Metric("投诉数", p5Sum(items, "complaints"), "件"), p5Metric("投诉密度", p5Round(p5Sum(items, "complaints")/math.Max(1, p5Sum(items, "households"))*10000), "件/万户"), p5Metric("低余氯区", p5Count(items, "lowChlorine"), "处")}
+		note += " 低余氯演示阈值为 0.05 mg/L；空间对照不代表投诉原因。"
+	case "supply/overview":
+		add("safety", "X57 · 消火栓 / 表务 / 报警安全", [][2]string{{"hydrants", "消火栓"}, {"hydrantFaults", "故障栓"}, {"zeroMeters", "零度表"}, {"meterTotal", "表总数"}, {"alarms", "报警数"}, {"safety", "安全态势"}}, items)
+		kpis = []gin.H{p5Metric("消火栓", p5Sum(items, "hydrants"), "座"), p5Metric("零度表", p5Sum(items, "zeroMeters"), "只"), p5Metric("报警", p5Sum(items, "alarms"), "条")}
+	case "supply/source":
+		add("process", "X57 · 加药 / 反冲洗 / 排泥 / 矾花", [][2]string{{"doseMgL", "加药 mg/L"}, {"backwashMin", "反冲洗 min"}, {"sludgeM3", "排泥 m³/d"}, {"flocScore", "矾花评分"}, {"floc", "矾花摘要"}}, items)
+	case "supply/leak":
+		add("health", "X57 · 管龄材质与水泵健康", [][2]string{{"ageYears", "管龄 年"}, {"material", "材质"}, {"pipeHealth", "管道健康分"}, {"pumpHealth", "水泵健康分"}, {"vibrationMmS", "振动 mm/s"}, {"maintenance", "养护摘要"}}, items)
+	case "supply/dispatch":
+		add("business", "X57 · 用水大户与经营效益", [][2]string{{"waterM3", "用水 m³/d"}, {"revenueWan", "收入 万元/d"}, {"costWan", "成本 万元/d"}, {"benefitWan", "效益 万元/d"}}, items)
+		add("hotline", "X57 · 热线与舆情", [][2]string{{"hotline", "热线件数"}, {"sentiment", "舆情摘要"}}, items)
+		kpis = []gin.H{p5Metric("大户用水", p5Sum(items, "waterM3"), "m³/d"), p5Metric("经营效益", p5Sum(items, "benefitWan"), "万元/d"), p5Metric("热线", p5Sum(items, "hotline"), "件")}
+		note += " 演示收入按3.2元/m³、成本按2.1元/m³计算，无计费或财务效力。"
+	case "hydro/project":
+		add("closure", "Y11 / X55 · 四乱、河长与视觉闭环", [][2]string{{"kind", "问题类别"}, {"status", "闭环状态"}, {"overdue", "逾期"}, {"owner", "责任单位"}, {"closure", "流程"}}, items)
+		add("documents", "X55 · 会商文书只读清单", [][2]string{{"document", "文书编号"}, {"documentSummary", "文书摘要"}, {"status", "当前阶段"}}, items)
+		kpis = []gin.H{p5Metric("问题总量", len(items), "件"), p5Metric("逾期", p5Count(items, "overdue"), "件")}
+		link = "/biz/safety/hazards"
+	case "hydro/flood":
+		subsets := map[string][]gin.H{"allocation": {}, "irrigation": {}, "sediment": {}}
+		for _, x := range items {
+			key := x["kind"].(string)
+			subsets[key] = append(subsets[key], x)
+		}
+		add("allocation", "Y12 · 防汛物资调拨追踪", [][2]string{{"material", "物资"}, {"quantity", "数量"}, {"status", "状态"}, {"from", "调出"}, {"to", "到达"}, {"requestedAt", "申领"}, {"departedAt", "在途"}, {"arrivedAt", "到位"}}, subsets["allocation"])
+		add("irrigation", "X52 · 来水—需水—配水与渠系联调", [][2]string{{"incoming", "来水 m³/s"}, {"demand", "需水 m³/s"}, {"allocated", "配水 m³/s"}, {"gap", "缺口 m³/s"}, {"channel", "渠系"}, {"schedule", "联调方案"}}, subsets["irrigation"])
+		add("agriculture", "X52 · 墒情、遥感、资源费与渡槽", [][2]string{{"moisturePct", "相对墒情 %"}, {"crop", "作物"}, {"ndvi", "遥感 NDVI"}, {"feeWan", "资源费 万元/d"}, {"aqueduct", "渡槽"}}, subsets["irrigation"])
+		add("sediment", "X53 · 泥沙调度与航运约束", [][2]string{{"sedimentKgM3", "含沙 kg/m³"}, {"flowM3s", "流量 m³/s"}, {"draftM", "通航水深 m"}, {"minDraftM", "水深约束 m"}, {"navigation", "通航受限"}, {"constraint", "调度约束"}}, subsets["sediment"])
+		kpis = []gin.H{p5Metric("调拨记录", len(subsets["allocation"]), "单"), p5Metric("来水", p5Sum(subsets["irrigation"], "incoming"), "m³/s"), p5Metric("需水", p5Sum(subsets["irrigation"], "demand"), "m³/s"), p5Metric("配水", p5Sum(subsets["irrigation"], "allocated"), "m³/s")}
+		link = "/biz/material/stock"
+		note += " 配水=min(来水,需水)；资源费=配水×86400×0.08元/m³，仅演示。遥感、墒情与航运约束未接外部系统。"
+	case "hydro/reservoir":
+		add("archive", "X54 · 一库一档一图一码", [][2]string{{"archiveCode", "完整档案码"}, {"mapRef", "档案图定位"}, {"inspection", "巡查状态"}, {"inspectionAt", "最近巡查"}}, items)
+		add("management", "X54 · 四全四管 / 六位一体", [][2]string{{"fourAll", "四全"}, {"fourManage", "四管"}, {"sixInOne", "六位一体"}, {"archiveNote", "口径"}}, items)
+		kpis = []gin.H{p5Metric("已建档水库", len(items), "座"), p5Metric("档案码", len(items), "个")}
+		note += " 档案关联现有水库 ID；演示档案码不是主管部门正式编码。"
+	}
+	resp.OK(c, gin.H{"caliber": p5Caliber, "readOnly": true, "persisted": false, "at": at.Format(time.RFC3339), "period": period, "selectedObjectId": selected, "groups": groups, "kpis": kpis, "options": options, "series": series, "lines": lines, "note": note, "businessLink": link})
+}

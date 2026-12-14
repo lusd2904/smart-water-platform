@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 二次供水（T25）：Map3D 叠加连贯供水支管网 + 二供泵房水箱水质（余氯/浊度/液位）+
 // 清洗到期天数台账(S07) + 泵运行故障数 + 二供吨水电耗排行(S14/X02) + 八张图导览条(X47)
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -193,6 +194,7 @@ export default function Secondary() {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <P5BPanel domain="supply" topic="secondary" title="二供安防 · 门禁 / 水浸 / 烟感" />
     <EightMapsBar active="secondary" stage />
     <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">

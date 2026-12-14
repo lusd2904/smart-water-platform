@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 水源水厂（T25 双视图）：
 // 1. 原水一张图（?view=raw，X42+S01+X43）：A 范式全屏 Map3D「水源→连贯原水管→原水泵站→水厂」+ 取水许可余量与切换 + 水源在线四项
 // 2. 制水生产（?view=plant，S02+S03+X44）：6 阶段实时工艺剖面 + 过程曲线 + GB 5749-2022 出厂水 14 项全检合格灯
@@ -169,6 +170,7 @@ function RawWaterView({ onSwitch }) {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" />
     <EightMapsBar active="raw" stage extra={<SupSeg value="raw" onChange={onSwitch} options={[['raw', '原水一张图'], ['plant', '制水生产']]} />} />
     <SupFloat pos="tl" style={{ top: 162 }}>
       <div className="row">

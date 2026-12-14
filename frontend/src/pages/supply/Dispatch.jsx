@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 供水调度（T25）：X49 原水四类调度(指挥/日常/模拟/紧急) + S09 历史需水预测误差与多方案对比 +
 // S10 应急与备用水源 Map3D 联动；全页仅做只读方案模拟与调度指令草稿生成（不写 PLC）
 import React, { useEffect, useMemo, useState } from 'react'
@@ -191,6 +192,7 @@ export default function Dispatch() {
   ]
 
   return <div className="sup-ce">
+    <P5BPanel domain="supply" topic="dispatch" title="用水大户 · 经营效益 · 热线" />
     {toast}
     <EightMapsBar active="dispatch" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>原水四类调度(X49)</span>

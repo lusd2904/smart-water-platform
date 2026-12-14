@@ -1,3 +1,4 @@
+import P5BPanel from './P5BPanel'
 // 管网一张图（T23 A 范式 + T24 Map3D + T25 第 2b 批 N01-N08、X35、X38、X39）
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
@@ -399,6 +400,7 @@ export default function Network() {
   return <>
     {toast}
     <HudStage bg={<Map3D m={m} />}>
+    <P5BPanel domain="drainage" topic="network" title="水力情景 · 管网养护" />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>

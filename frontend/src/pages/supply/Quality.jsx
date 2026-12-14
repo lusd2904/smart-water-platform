@@ -1,3 +1,4 @@
+import P5BPanel from '../drainage/P5BPanel'
 // 水质保障（T25）：Map3D 叠加连贯供水管网 + S08 末梢游离氯合格率与复测闭环台账 + S03/X44 出厂水 GB 5749 全项检核
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, DataTable, fmt } from '../../components/ui'
@@ -158,6 +159,7 @@ export default function Quality() {
   const rc = k.rate != null ? supRateColor(k.rate) : undefined
 
   return <div className="sup-ce">
+    <P5BPanel domain="supply" topic="quality" title="水质投诉热力 · 低余氯对照" />
     <EightMapsBar active="quality" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>点位</span>
       <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
