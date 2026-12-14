@@ -1,0 +1,97 @@
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { dirname, extname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const errors = []
+const coreAllowed = new Set([
+  'src/components/ui-chart.jsx',
+  'src/pages/drainage/dispatch/BottomBar.jsx',
+  'src/pages/cockpit/Project.jsx',
+])
+
+function fail(file, message, text = '', offset = 0) {
+  const line = text ? ':' + ((text.slice(0, offset).match(/\n/g)?.length ?? 0) + 1) : ''
+  // 只报告位置与规则，不输出可能包含凭据的原始代码。
+  errors.push(relative(root, file) + line + '：' + message)
+}
+
+async function filesUnder(dir) {
+  const files = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) files.push(...await filesUnder(path))
+    else if (entry.isFile()) files.push(path)
+  }
+  return files.sort()
+}
+
+async function checkSource() {
+  const files = (await filesUnder(join(root, 'src'))).filter(file => ['.js', '.jsx', '.css'].includes(extname(file)))
+  if (!files.length) throw new Error('src/ 下没有可检查的源文件')
+  for (const file of files) {
+    const text = await readFile(file, 'utf8')
+    const rules = [
+      [/\bconsole\s*\.\s*log\s*\(/g, '禁止提交 console.log 调试输出'],
+      [/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/g, '发现私钥特征'],
+      // 检查非空字面量赋值；空表单值及运行时变量引用不属于硬编码凭据。
+      [/\b[\w$]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|token)\b["']?\s*[:=]\s*(["'\x60])([^"'\x60\r\n]+)\1/gi, '发现疑似硬编码口令或访问凭据'],
+      [/\b(?:mysql|postgres(?:ql)?|mongodb(?:\+srv)?):\/\/[^\s/:]+:[^\s/@]+@/gi, '发现包含凭据的连接地址'],
+      [/\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,})\b/g, '发现疑似访问密钥'],
+    ]
+    for (const [pattern, message] of rules) {
+      for (const match of text.matchAll(pattern)) {
+        // 模板插值来自运行时，不将其误报为固定口令。
+        if (match[2]?.includes('$' + '{')) continue
+        fail(file, message, text, match.index)
+      }
+    }
+    // 同时覆盖静态导入、再导出、动态导入与 require，防止绕过入口规则。
+    const imports = /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)(["'])((?:echarts)(?:\/[^"']*)?)\1/g
+    for (const match of text.matchAll(imports)) {
+      const name = match[2]
+      if (name === 'echarts' || name.startsWith('echarts/dist/') || name === 'echarts/index.js') {
+        fail(file, '禁止全量引入 echarts，请使用按需模块', text, match.index)
+      } else if (/^echarts\/core(?:\.js)?$/.test(name) && !coreAllowed.has(relative(root, file))) {
+        fail(file, 'echarts/core 只允许由指定的三个图表模块引入', text, match.index)
+      }
+    }
+  }
+  return '已检查 ' + files.length + ' 个源文件'
+}
+
+async function checkDist() {
+  const index = join(root, 'dist/index.html')
+  const html = await readFile(index, 'utf8')
+  if (/echarts/i.test(html)) fail(index, '首屏 HTML 不得引用 echarts')
+  const assets = await filesUnder(join(root, 'dist/assets'))
+  const entries = assets.filter(file => /^index-[^/]+\.js$/.test(relative(join(root, 'dist/assets'), file)))
+  if (!entries.length) fail(index, '缺少 dist/assets/index-*.js 主入口产物')
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*(["'])([^"']+)\1/gi)].map(match => match[2])
+  if (!entries.some(file => scripts.some(src => src.split(/[?#]/)[0].endsWith('/assets/' + relative(dirname(file), file))))) {
+    fail(index, 'HTML 未引用 index-*.js 主入口产物')
+  }
+  // 按未压缩字节数检查，避免依赖部署端的 gzip 配置；150 KB = 150000 字节。
+  for (const file of entries) {
+    const { size } = await stat(file)
+    if (size >= 150_000) fail(file, '入口体积 ' + size + ' 字节，必须小于 150000 字节')
+  }
+  return '已检查构建 HTML 与 ' + entries.length + ' 个入口 JS'
+}
+
+try {
+  const args = process.argv.slice(2)
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--dist')) {
+    throw new Error('用法：node scripts/check.mjs [--dist]')
+  }
+  const result = await (args[0] === '--dist' ? checkDist() : checkSource())
+  if (errors.length) {
+    process.stderr.write(errors.join('\n') + '\n')
+    process.exitCode = 1
+  } else {
+    process.stdout.write('质检通过：' + result + '\n')
+  }
+} catch (error) {
+  process.stderr.write('质检失败：' + error.message + '\n')
+  process.exitCode = 1
+}

@@ -2,7 +2,7 @@
 """接口冒烟：用多个账号调用后端全部 GET 接口，报告非 200 / 业务 code!=0 / 慢请求。
 
 用法：
-  SW_SMOKE_PASSWORD=... python3 scripts/smoke.py --base http://localhost:8088 --routes routes.txt [--users jituan,quyu,jinhu,admin]
+  SW_SMOKE_PASSWORD=... python3 scripts/smoke.py --base http://localhost:8088 --routes routes.txt [--users jituan,quyu,jinhu,banzu,admin]
 登录口令只读环境变量 SW_SMOKE_PASSWORD，未设置时退出，不发请求。
 routes.txt 每行一个路径（如 /api/plants/:id/units）。release 模式不打印路由，可临时用 debug 模式起一个容器取：
   docker compose run -d --no-deps --name sw-routes -e GIN_MODE=debug backend
@@ -53,6 +53,7 @@ RESOLVE = [
     ('/api/public/appeals/', ['/api/public/appeals']),
     ('/api/open/quality/', ['/api/open/quality']),
     ('/api/open/science/', ['/api/open/science']),
+    ('/api/hydro/project/safety/points/', ['/api/hydro/project/safety>points']),
     ('/api/hydro/rain/stations/', ['/api/hydro/rain/overview>stations']),
     ('/api/hydro/reservoir/reservoirs/', ['/api/hydro/reservoir/overview>reservoirs']),
     ('/api/hydro/levee/levees/', ['/api/hydro/levee/overview>levees']),
@@ -74,6 +75,7 @@ RESOLVE = [
     ('/api/drainage/dispatch/orders/', ['/api/drainage/dispatch/orders']),
     ('/api/drainage/flood/waterlog/', ['/api/drainage/flood/waterlog']),
     ('/api/drainage/network/trace-ext/', ['/api/network/segments']),
+    ('/api/iot/alarms/', ['/api/alarms', '/api/biz/work/alarms']),
     ('/api/iot/devices/', ['/api/iot/devices#iotCode', '/api/iot/devices#code']),
     # 无摄像头站点的 video 按设计返回 404（该站点暂未接入视频监控通道），`@hasCam` 只取有摄像头的站点
     ('/api/rural/stations/:id/video', ['/api/rural/geo@hasCam']),
@@ -99,9 +101,59 @@ QUERY = {
     # T24：检查井视窗接口按设计必须带 bbox（前端总会带）；netgeo 缺省有默认 bbox，这里也显式带上
     '/api/drainage/manholes/view': dict(SZ_BBOX, limit='500'),
     '/api/netgeo/lines': dict(SZ_BBOX),
+    '/api/netgeo/pick': {'lng': '120.62', 'lat': '31.30', 'tol': '0.01'},
 }
 # 按设计应被拦截（403）的接口：返回 403 计为通过，返回其他状态计为 BAD
 EXPECT_DENY = {
+    # operator 仅有 work/report/order/equip/safety/material 菜单；其余已注册 GET 由菜单守卫拒绝。
+    'banzu': (
+        '/api/biz/archive/households',
+        '/api/biz/archive/households/:id',
+        '/api/biz/archive/households/:id/ai',
+        '/api/biz/archive/households/expiring',
+        '/api/biz/archive/households/stats',
+        '/api/biz/assess/contracts',
+        '/api/biz/assess/indicators',
+        '/api/biz/assess/scores',
+        '/api/biz/assess/scores/:id',
+        '/api/biz/assess/scores/form',
+        '/api/biz/assess/scores/trend',
+        '/api/biz/assess/staff',
+        '/api/biz/assess/staff/certs',
+        '/api/biz/assess/staff/roster',
+        '/api/biz/assess/staff/stats',
+        '/api/biz/config/flows',
+        '/api/biz/config/forms',
+        '/api/biz/config/forms/:id',
+        '/api/biz/config/metrics',
+        '/api/biz/config/report-tpls',
+        '/api/biz/config/report-tpls/:id/preview',
+        '/api/biz/data/asset/:id/lineage',
+        '/api/biz/data/asset/list',
+        '/api/biz/data/asset/overview',
+        '/api/biz/data/integration/overview',
+        '/api/biz/data/integration/sources',
+        '/api/biz/data/metric/overview',
+        '/api/biz/data/ops/jobs',
+        '/api/biz/data/ops/overview',
+        '/api/biz/data/quality/issues',
+        '/api/biz/data/quality/overview',
+        '/api/biz/data/share/applies',
+        '/api/biz/data/share/overview',
+        '/api/biz/public/appeal/stats',
+        '/api/biz/public/appeals',
+        '/api/biz/public/appeals/:id',
+        '/api/biz/public/disclose/items',
+        '/api/biz/public/disclose/records',
+        '/api/biz/public/meta',
+        '/api/biz/public/openday/bookings',
+        '/api/biz/public/openday/science',
+        '/api/biz/public/openday/sessions',
+        '/api/biz/public/openday/stats',
+        '/api/biz/system/audit',
+        '/api/biz/system/roles',
+        '/api/biz/system/users',
+    ),
     'quyu': ('/api/biz/system/audit',),  # 安全审计仅集团级
     'jinhu': ('/api/biz/system/audit', '/api/biz/system/roles', '/api/biz/system/users'),  # 厂长无 system 菜单
 }
@@ -162,7 +214,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--base', default='http://localhost:8088')
     ap.add_argument('--routes', required=True)
-    ap.add_argument('--users', default='jituan,quyu,jinhu,admin')
+    ap.add_argument('--users', default='jituan,quyu,jinhu,banzu,admin')
     ap.add_argument('--slow', type=float, default=3.0)
     a = ap.parse_args()
     routes = sorted({l.strip() for l in open(a.routes, encoding='utf-8') if l.strip().startswith('/api/')})
@@ -200,7 +252,11 @@ def main():
             if any(r.startswith(s) for s in SKIP):
                 continue
             path = r
-            if ':' in r:
+            expect_deny = r in EXPECT_DENY.get(user, ())
+            if expect_deny:
+                # 这些路由在读取对象与查询参数前就被权限中间件拒绝；列表也不可读，直接验证守卫。
+                path = re.sub(r':[A-Za-z]+', '1', r)
+            elif ':' in r:
                 lists = next((ls for p, ls in RESOLVE if r.startswith(p)), None)
                 rid = None
                 for lp in lists or []:
@@ -211,12 +267,12 @@ def main():
                     skipped.append(r)
                     continue
                 path = re.sub(r':[A-Za-z]+', lambda _m: urllib.parse.quote(str(rid), safe=''), r)
-            qs = QUERY.get(r)
+            qs = None if expect_deny else QUERY.get(r)
             variants = qs if isinstance(qs, list) else [qs]
             for q in variants:
                 p = path + ('?' + urllib.parse.urlencode({k: sub(v) for k, v in q.items()}) if q else '')
                 st, j, err, dt = call(a.base, p, tok)
-                if r in EXPECT_DENY.get(user, ()):
+                if expect_deny:
                     if st == 403:
                         ok += 1
                         denied += 1
@@ -228,7 +284,8 @@ def main():
                     bad.append((p, st, err or (j or {}).get('msg')))
                 if dt > a.slow:
                     slow.append((p, round(dt, 2)))
-        total_bad += len(bad)
+        # 未覆盖的参数路由同样导致失败，防止冒烟在有跳过时误报通过。
+        total_bad += len(bad) + len(skipped)
         print(f'=== [{user}] plant={plant} ok={ok}（含按设计拦截 {denied}） bad={len(bad)} slow={len(slow)} 无法取id跳过={len(skipped)}')
         for p, s, m in bad:
             print(f'  BAD  {s} {p}  {m}')

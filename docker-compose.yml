@@ -110,6 +110,12 @@ services:
       SW_TDENGINE_USER: ${SW_TDENGINE_USER:-root}
       SW_TDENGINE_PASSWORD: ${SW_TDENGINE_PASSWORD:-}
     volumes: [tile-cache:/app/tile_cache]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
 
   iot-sim:
     build:
@@ -148,7 +154,14 @@ services:
   web:
     build: ./frontend
     restart: unless-stopped
-    depends_on: [backend]
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
     ports: ["${WEB_PORT:-8088}:80"]
 
   # TDengine（T25 I05）在 deploy/docker-compose.tdengine.yml，默认不叠加，本文件不引用其口令变量：
