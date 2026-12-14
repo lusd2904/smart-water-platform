@@ -21,14 +21,21 @@ ERROR_TEXT_PATTERN = re.compile(
     r'渲染失败|加载失败|场景异常|WebGL.*(失败|不支持)', re.I)
 EVALUATE_TIMEOUT_MS = 2000
 CLOSE_TIMEOUT_SECONDS = 2
-RESPONSIVE_THRESHOLD_MS = 500
-RESPONSIVE_SAMPLE_SECONDS = 9
+# SwiftShader thresholds: opening stalls warn above 500 ms and fail at 1000 ms;
+# steady state samples run every 1 s, with at least 8 samples and a 150 ms limit.
+OPEN_STALL_WARN_MS = 500
+OPEN_STALL_FAIL_MS = 1000
+STEADY_RESPONSIVE_THRESHOLD_MS = 150
+STEADY_SAMPLE_COUNT = 8
+STEADY_SAMPLE_INTERVAL_SECONDS = 1
+RESPONSIVE_SAMPLE_SECONDS = STEADY_SAMPLE_COUNT * STEADY_SAMPLE_INTERVAL_SECONDS
 
 
 class MainThreadUnresponsive(TimeoutError):
     def __init__(self, timeout_ms, samples=None):
         super().__init__(f'主线程无响应 >{timeout_ms / 1000:g}s')
         self.samples = samples or []
+        self.phase = None
 
 
 async def evaluate_with_timeout(page, expression, timeout=EVALUATE_TIMEOUT_MS, *args):
@@ -96,8 +103,8 @@ def safe_text(value, secret='', limit=400):
     if secret:
         text = text.replace(secret, '[redacted]')
     text = re.sub(r'(?i)bearer\s+[A-Za-z0-9._~+/=-]+', 'Bearer [redacted]', text)
-    text = re.sub(r'(?i)(password|token|authorization)(\s*[:=]\s*|\s+bearer\s+)[^\s,;]+', '[credential redacted]', text)
-    text = re.sub(r'(?i)password|token|authorization', '[credential]', text)
+    text = re.sub(r'(?i)(password|passwd|dsn|token|secret|authorization)(\s*[:=]\s*|\s+)[^\s,;]+', '[credential redacted]', text)
+    text = re.sub(r'(?i)password|passwd|dsn|token|secret|authorization', '[credential]', text)
     return text[:limit] if limit is not None else text
 
 
@@ -259,6 +266,23 @@ READY_FOR_3D_JS = """() => {
  return {canvas,loading:loading||textLoading};
 }"""
 
+CONTROL_DIAGNOSTICS_JS = r"""() => {
+ const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+  return r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight&&
+   s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0'&&
+   (!e.checkVisibility||e.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true}));};
+ const describe=e=>{if(!e)return null;const text=(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+  return {tag:e.tagName,className:String(e.className||''),text:text.slice(0,160),zIndex:getComputedStyle(e).zIndex};};
+ return [...document.querySelectorAll('button,[role=button],[role=tab],.sup-seg button,.sup-seg span,.hud-seg button,.hud-seg span')]
+  .map(e=>{const r=e.getBoundingClientRect(),top=
+   r.width>0&&r.height>0?document.elementFromPoint(Math.max(0,Math.min(innerWidth-1,r.left+r.width/2)),
+   Math.max(0,Math.min(innerHeight-1,r.top+r.height/2))):null;
+   return {tag:e.tagName,className:String(e.className||''),text:(e.innerText||e.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim().slice(0,160),
+    visible:visible(e),ariaPressed:e.getAttribute('aria-pressed'),ariaSelected:e.getAttribute('aria-selected'),
+    blockedBy:top&&top!==e&&!e.contains(top)?describe(top):null};})
+  .filter(x=>x.text).slice(0,300);
+}"""
+
 ERROR_TEXT_JS = r"""patternSource => {
  const pattern=new RegExp(patternSource,'i');
  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
@@ -294,73 +318,132 @@ ERROR_TEXT_JS = r"""patternSource => {
 
 
 def normalized_control_text(value):
-    """Drop leading emoji, variation selectors, joiners, and whitespace from a control label."""
+    """Drop leading emoji and numeric label prefixes without changing labels such as ``3D``."""
     text = re.sub(r'[\s\u200d\ufe0e\ufe0f]+', '', value or '')
     while text:
         char = text[0]
         if char.isalnum() or unicodedata.category(char).startswith('L'):
             break
         text = text[1:]
+    text = re.sub(r'^(?:[\(（]?\d{1,2}[\)）.、．]|[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚])', '', text)
     return text.casefold()
+
+
+def control_is_active(class_name='', aria_pressed=None, aria_selected=None):
+    classes = set(str(class_name or '').split())
+    return 'on' in classes or str(aria_pressed).lower() == 'true' or str(aria_selected).lower() == 'true'
+
+
+async def control_diagnostics(page, label, password=''):
+    try:
+        entries = await evaluate_with_timeout(page, CONTROL_DIAGNOSTICS_JS, EVALUATE_TIMEOUT_MS)
+    except Exception:
+        return []
+    if not isinstance(entries, list):
+        return []
+    expected = normalized_control_text(label)
+    candidates = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        text = safe_text(entry.get('text', ''), password)
+        if not text:
+            continue
+        blocker = entry.get('blockedBy')
+        blocked_by = ''
+        if isinstance(blocker, dict):
+            blocked_by = ' '.join(str(part) for part in (
+                blocker.get('tag'), blocker.get('className'), blocker.get('text'),
+                'z-index=' + str(blocker.get('zIndex'))) if part)
+        candidate = {
+            'text': text,
+            'normalized': normalized_control_text(text),
+            'visible': bool(entry.get('visible')),
+            'active': control_is_active(entry.get('className'), entry.get('ariaPressed'), entry.get('ariaSelected')),
+            'blockedBy': safe_text(blocked_by, password) if blocked_by else None,
+        }
+        candidates.append(candidate)
+    candidates.sort(key=lambda item: (item['normalized'] != expected, not item['visible'], item['text']))
+    return candidates[:10]
 
 
 async def click_matching_control(page, label, timeout, password=''):
     try:
-        return await asyncio.wait_for(_click_matching_control(page, label, timeout, password), timeout / 1000)
+        return await asyncio.wait_for(_click_matching_control(page, label, timeout, password),
+                                      (timeout + EVALUATE_TIMEOUT_MS) / 1000)
     except asyncio.TimeoutError:
         # A missing control is different from a page whose renderer stopped responding.
         await evaluate_with_timeout(page, '() => 1')
-        return None
+        return {'status': 'not_found', 'matched': None, 'diagnostics': []}
 
 
 async def _click_matching_control(page, label, timeout, password):
-    regex = re.compile(re.escape(label), re.I)
     expected = normalized_control_text(label)
     controls = page.locator('button, [role=button], [role=tab], .sup-seg button, .sup-seg span, .hud-seg button, .hud-seg span')
     deadline = time.monotonic() + max(0, timeout) / 1000
-    preferred = (page.get_by_role('button', name=label, exact=True),
-                 page.get_by_role('tab', name=regex),
-                 page.get_by_role('button', name=regex),
-                 controls)
+    matched_seen, click_error, click_elapsed, click_attempted = None, None, None, False
 
     def budget(limit):
         return max(1, min(limit, int((deadline - time.monotonic()) * 1000)))
 
     async def click_candidate(control):
+        nonlocal matched_seen, click_error, click_elapsed, click_attempted
+        click_started = None
         try:
-            if time.monotonic() >= deadline or not await control.is_visible():
+            if time.monotonic() >= deadline:
                 return None
             text = (await control.inner_text(timeout=budget(300)) or '').strip()
             if not text:
                 text = (await control.get_attribute('aria-label', timeout=budget(300)) or '').strip()
             if normalized_control_text(text) != expected:
                 return None
+            matched_seen = safe_text(text, password)
+            if not await control.is_visible():
+                return None
+            class_name = await control.get_attribute('class', timeout=budget(200)) or ''
+            aria_pressed = await control.get_attribute('aria-pressed', timeout=budget(200))
+            aria_selected = await control.get_attribute('aria-selected', timeout=budget(200))
+            if control_is_active(class_name, aria_pressed, aria_selected):
+                return {'status': 'already_active', 'matched': matched_seen}
             if time.monotonic() >= deadline:
                 return None
             await control.scroll_into_view_if_needed(timeout=budget(1000))
             if time.monotonic() >= deadline:
                 return None
+            click_started = time.monotonic()
+            click_attempted = True
             await control.click(timeout=budget(2000))
-            return safe_text(text or label, password)
-        except Exception:
+            return {'status': 'clicked', 'matched': matched_seen,
+                    'openSampleMs': round((time.monotonic() - click_started) * 1000, 3)}
+        except Exception as error:
+            if matched_seen:
+                click_error = safe_text(f'{type(error).__name__}: {error}', password)
+            click_elapsed = round((time.monotonic() - click_started) * 1000, 3) if click_started else None
             return None
 
     while time.monotonic() < deadline:
-        for locator in preferred:
-            try:
-                for index in range(min(await locator.count(), 300)):
-                    if time.monotonic() >= deadline:
-                        return None
-                    actual = await click_candidate(locator.nth(index))
-                    if actual:
-                        return actual
-            except Exception:
-                pass
+        try:
+            for index in range(min(await controls.count(), 300)):
+                if time.monotonic() >= deadline:
+                    break
+                result = await click_candidate(controls.nth(index))
+                if result:
+                    return result
+        except Exception:
+            pass
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return None
+            break
         await asyncio.sleep(min(0.5, remaining))
-    return None
+    diagnostics = await control_diagnostics(page, label, password)
+    exact = next((item for item in diagnostics if item['normalized'] == expected), None)
+    if exact:
+        matched_seen = matched_seen or exact['text']
+        if exact['active'] and exact['visible']:
+            return {'status': 'already_active', 'matched': matched_seen, 'diagnostics': diagnostics}
+    return {'status': 'click_failed' if click_attempted else 'not_found', 'matched': matched_seen,
+            'clickError': click_error, 'clickAttempted': click_attempted,
+            'openSampleMs': click_elapsed, 'diagnostics': diagnostics}
 
 
 def scene_ready(metrics):
@@ -368,14 +451,16 @@ def scene_ready(metrics):
 
 
 def reconcile_micro(micro, metrics):
-    if micro.get('status') in ('clicked', 'no_visible_canvas'):
-        micro['status'] = 'clicked' if metrics.get('canvasCount', 0) else 'no_visible_canvas'
+    if micro.get('status') in ('clicked', 'not_ready', 'no_visible_canvas'):
+        ready = scene_ready(metrics)
+        if micro['status'] == 'clicked' or ready:
+            micro['status'] = 'clicked' if metrics.get('canvasCount', 0) else 'no_visible_canvas'
         micro['noLoadingStuck'] = metrics.get('noLoadingStuck', False)
-        micro['readyAtScreenshot'] = scene_ready(metrics)
+        micro['readyAtScreenshot'] = ready
     return micro
 
 
-async def wait_for_3d_ready(page, timeout):
+async def wait_for_3d_ready(page, timeout, open_samples=None):
     deadline = time.monotonic() + max(0, timeout) / 1000
     metrics = {}
     while time.monotonic() < deadline:
@@ -383,13 +468,19 @@ async def wait_for_3d_ready(page, timeout):
         if remaining < 0.05:
             break
         try:
+            before = time.monotonic()
             metrics = await asyncio.wait_for(
                 evaluate_with_timeout(page, READY_FOR_3D_JS, min(EVALUATE_TIMEOUT_MS, int(remaining * 1000))),
                 timeout=remaining)
         except asyncio.TimeoutError as error:
             if isinstance(error, MainThreadUnresponsive):
+                error.samples = list(open_samples or [])
+                error.samples.append(round((time.monotonic() - before) * 1000, 3))
+                error.phase = 'openStall'
                 raise
             break
+        if open_samples is not None:
+            open_samples.append(round((time.monotonic() - before) * 1000, 3))
         if metrics.get('canvas') and not metrics.get('loading'):
             return True
         await asyncio.sleep(min(0.25, max(0, deadline - time.monotonic())))
@@ -398,35 +489,86 @@ async def wait_for_3d_ready(page, timeout):
 
 async def micro_switch(page, route, patterns, timeout, password=''):
     if not patterns:
-        return {'status': 'not_applicable'}
-    clicked = []
+        return {'status': 'not_applicable', 'openSamplesMs': []}
+    matched, already_active, click_recovered, open_samples = [], [], [], []
     for label in patterns:
-        actual = await click_matching_control(page, label, timeout, password)
-        if not actual:
-            return {'status': 'no_matching_control', 'matched': clicked}
-        clicked.append(actual)
-    ready = await wait_for_3d_ready(page, timeout)
-    return {'status': 'clicked', 'matched': clicked, 'readyBeforeScreenshot': ready}
+        try:
+            result = await click_matching_control(page, label, timeout, password)
+        except MainThreadUnresponsive as error:
+            error.samples = list(open_samples)
+            error.phase = 'openStall'
+            raise
+        if result.get('openSampleMs') is not None:
+            open_samples.append(result['openSampleMs'])
+        if result['status'] not in ('clicked', 'already_active'):
+            try:
+                metrics = await evaluate_with_timeout(page, METRICS_JS)
+            except Exception:
+                metrics = {}
+            ready = scene_ready(metrics)
+            diagnostics = result.get('diagnostics') or await control_diagnostics(page, label, password)
+            exact_still_present = any(x['normalized'] == normalized_control_text(label) for x in diagnostics)
+            if (result['status'] == 'click_failed' and result.get('clickAttempted')
+                    and ready and not exact_still_present):
+                # The exact control existed and its click changed the route's conditional UI to the ready 3D stage.
+                matched.append(result['matched'])
+                click_recovered.append({'control': result['matched'], 'clickError': result.get('clickError')})
+                continue
+            reason = ('控件未找到，但 3D 已显示' if ready else '未找到精确匹配的控件')
+            if result['status'] == 'click_failed':
+                obstruction = next((x.get('blockedBy') for x in diagnostics
+                                    if x['normalized'] == normalized_control_text(label) and x.get('blockedBy')), None)
+                reason = '匹配控件点击失败' + (f'，被「{obstruction}」遮挡' if obstruction else '')
+                if result.get('clickError'):
+                    reason += f'：{result["clickError"]}'
+            status = 'no_matching_control' if result['status'] == 'not_found' else result['status']
+            return {'status': status, 'reason': reason, 'matched': matched,
+                    'alreadyActive': already_active, 'clickRecovered': click_recovered,
+                    'sceneReadyOnFailure': ready,
+                    'candidates': diagnostics[:10], 'openSamplesMs': open_samples}
+        matched.append(result['matched'])
+        if result['status'] == 'already_active':
+            already_active.append(result['matched'])
+    ready = await wait_for_3d_ready(page, timeout, open_samples)
+    return {'status': 'clicked' if ready else 'not_ready',
+            'reason': '' if ready else '匹配控件后，3D 场景未在等待时限内就绪',
+            'matched': matched, 'alreadyActive': already_active, 'clickRecovered': click_recovered,
+            'readyBeforeScreenshot': ready, 'openSamplesMs': open_samples}
+
+
+def open_stall_check(samples):
+    maximum = max(samples, default=0)
+    if not samples:
+        return 'not_applicable', '未切入 3D，未测量首开卡顿'
+    if maximum >= OPEN_STALL_FAIL_MS:
+        status = 'fail'
+    elif maximum > OPEN_STALL_WARN_MS:
+        status = 'warn'
+    else:
+        status = 'pass'
+    return status, (f'3D 首开往返延迟最大 {maximum:.1f}ms；warn > {OPEN_STALL_WARN_MS}ms，'
+                    f'fail > {OPEN_STALL_FAIL_MS}ms（{len(samples)} 次采样）')
 
 
 def responsiveness_check(samples):
     maximum = max(samples, default=0)
-    return bool(samples) and maximum <= RESPONSIVE_THRESHOLD_MS, (
-        f'主线程往返延迟最大 {maximum:.1f}ms，要求 ≤ {RESPONSIVE_THRESHOLD_MS}ms（{len(samples)} 次采样）')
+    return len(samples) >= STEADY_SAMPLE_COUNT and maximum <= STEADY_RESPONSIVE_THRESHOLD_MS, (
+        f'主线程稳态往返延迟最大 {maximum:.1f}ms，要求 ≤ {STEADY_RESPONSIVE_THRESHOLD_MS}ms，'
+        f'至少 {STEADY_SAMPLE_COUNT} 次采样（当前 {len(samples)} 次）')
 
 
 async def sample_main_thread(page):
     samples = []
-    start = time.monotonic()
-    for tick in range(RESPONSIVE_SAMPLE_SECONDS + 1):
-        if samples and time.monotonic() > start + RESPONSIVE_SAMPLE_SECONDS:
-            break
-        await asyncio.sleep(max(0, start + tick - time.monotonic()))
+    for tick in range(STEADY_SAMPLE_COUNT):
+        if tick:
+            await asyncio.sleep(STEADY_SAMPLE_INTERVAL_SECONDS)
         before = time.monotonic()
         try:
             await evaluate_with_timeout(page, '() => 1')
         except MainThreadUnresponsive as error:
             error.samples = samples
+            error.samples.append(round((time.monotonic() - before) * 1000, 3))
+            error.phase = 'mainThreadResponsive'
             raise
         samples.append(round((time.monotonic() - before) * 1000, 3))
     return samples
@@ -461,8 +603,17 @@ def add_check(checks, name, passed, reason):
     checks[name] = {'status': 'pass' if passed else 'fail', 'reason': safe_text(reason)}
 
 
+def add_status_check(checks, name, status, reason):
+    checks[name] = {'status': status, 'reason': safe_text(reason)}
+
+
 def failed_check_reasons(checks):
     return [f'{name}: {check["reason"]}' for name, check in checks.items() if check['status'] == 'fail']
+
+
+def visible_check_reasons(checks):
+    return [f'{name}: {check["reason"]}' + (' [warn]' if check['status'] == 'warn' else '')
+            for name, check in checks.items() if check['status'] in ('fail', 'warn')]
 
 
 async def canvas_screenshot_clip(coverage, page):
@@ -501,7 +652,8 @@ def update_error_checks(shot, errors):
     add_check(checks, 'pageErrors', not errors,
               '；'.join(errors) if errors else '未发现非噪声 console.error / pageerror')
     checks['pageErrors']['runtimeErrors'] = [error[:120] for error in runtime_page_errors(errors)]
-    shot['status'] = 'fail' if failed_check_reasons(checks) else 'pass'
+    shot['status'] = ('fail' if failed_check_reasons(checks) else
+                      'warn' if any(check['status'] == 'warn' for check in checks.values()) else 'pass')
 
 
 async def screenshot_checks(page, state, micro, metrics, png, strict, password, timeout):
@@ -517,8 +669,8 @@ async def screenshot_checks(page, state, micro, metrics, png, strict, password, 
     switched = not is_micro or micro['status'] == 'clicked'
     add_check(checks, 'microSwitch', switched,
               ('宏观态，无需切换' if not is_micro else
-               '已点击：' + ' → '.join(micro.get('matched', [])) if switched else
-               '3D 切换失败：' + micro['status']))
+               '控件已就绪：' + ' → '.join(micro.get('matched', [])) if switched else
+               '3D 切换失败：' + (micro.get('reason') or micro['status'])))
     add_check(checks, 'visibleCanvas', not is_micro or metrics.get('canvasCount', 0) > 0,
               '宏观态，无需检查 3D canvas' if not is_micro else
               '截图时存在可见 canvas' if metrics.get('canvasCount', 0) else '截图时未找到可见 canvas')
@@ -583,9 +735,23 @@ def record_route_failure(item, error, password):
     if isinstance(error, MainThreadUnresponsive):
         if item['screenshots'] and getattr(error, 'partial_checks', None):
             item['screenshots'][-1]['checks'].update(error.partial_checks)
-        prior = item['screenshots'][-1]['checks'].get('mainThreadResponsive', {}) if item['screenshots'] else {}
-        add_check(item['checks'], 'mainThreadResponsive', False, str(error))
-        item['checks']['mainThreadResponsive']['samplesMs'] = error.samples or prior.get('samplesMs', [])
+        if error.phase == 'openStall':
+            status, reason = open_stall_check(error.samples)
+            add_status_check(item['checks'], 'openStall', 'fail', f'{reason}；{error}')
+            item['checks']['openStall']['openSamplesMs'] = error.samples
+            add_check(item['checks'], 'mainThreadResponsive', False, str(error))
+            if item['screenshots']:
+                add_status_check(item['screenshots'][-1]['checks'], 'openStall', 'fail', f'{reason}；{error}')
+                item['screenshots'][-1]['checks']['openStall']['openSamplesMs'] = error.samples
+                item['screenshots'][-1].get('micro', {})['openSamplesMs'] = error.samples
+                add_check(item['screenshots'][-1]['checks'], 'mainThreadResponsive', False, str(error))
+        else:
+            add_check(item['checks'], 'mainThreadResponsive', False, str(error))
+            item['checks']['mainThreadResponsive']['steadySamplesMs'] = error.samples
+            if item['screenshots']:
+                add_check(item['screenshots'][-1]['checks'], 'mainThreadResponsive', False, str(error))
+                item['screenshots'][-1]['checks']['mainThreadResponsive']['steadySamplesMs'] = error.samples
+                item['screenshots'][-1].get('micro', {})['steadySamplesMs'] = error.samples
     add_check(item['checks'], 'routeCompleted', False, item['error'])
 
 
@@ -608,15 +774,24 @@ async def verify_route(context, args, item, patterns, password):
             samples = []
             if state == 'micro':
                 micro = await micro_switch(page, item['route'], patterns, args.timeout, password)
+                micro.setdefault('steadySamplesMs', [])
                 shot['micro'] = micro
-                if micro['status'] == 'clicked':
+                open_status, open_reason = open_stall_check(micro.get('openSamplesMs', []))
+                add_status_check(shot['checks'], 'openStall', open_status, open_reason)
+                shot['checks']['openStall']['openSamplesMs'] = micro.get('openSamplesMs', [])
+                if micro['status'] == 'clicked' and micro.get('readyBeforeScreenshot'):
                     samples = await sample_main_thread(page)
+                    micro['steadySamplesMs'] = samples
             if state == 'micro' and samples:
                 add_check(shot['checks'], 'mainThreadResponsive', *responsiveness_check(samples))
-                shot['checks']['mainThreadResponsive']['samplesMs'] = samples
+                shot['checks']['mainThreadResponsive']['steadySamplesMs'] = samples
             else:
-                add_check(shot['checks'], 'mainThreadResponsive', True,
-                          '宏观态，无需连续采样' if state == 'macro' else '未切入 3D，由 microSwitch 检查报告')
+                add_status_check(shot['checks'], 'mainThreadResponsive', 'not_applicable',
+                                 '宏观态，无需稳态采样' if state == 'macro' else '未就绪的 3D 场景不执行稳态采样')
+            if max(micro.get('openSamplesMs', []), default=0) > EVALUATE_TIMEOUT_MS:
+                add_check(shot['checks'], 'mainThreadResponsive', False,
+                          f'主线程无响应 >{EVALUATE_TIMEOUT_MS / 1000:g}s，首开往返延迟超时')
+                shot['checks']['mainThreadResponsive']['steadySamplesMs'] = samples
             viewport = item['viewport']
             safe_route = item['route'].strip('/').replace('/', '_')
             shot_path = os.path.join(args.out, f'{item["user"]}_{viewport["width"]}x{viewport["height"]}_{safe_route}_{state}.png')
@@ -740,7 +915,7 @@ def make_gallery(report, out_dir):
             rel = os.path.relpath(shot['path'], out_dir) if shot.get('path') else None
             image = f'<img src="{html.escape(rel)}">' if rel else ''
             reasons = ''.join(f'<li>{html.escape(reason)}</li>'
-                              for reason in failed_check_reasons(shot.get('checks', {})))
+                              for reason in visible_check_reasons(shot.get('checks', {})))
             cards.append(
                 f'<article class="{html.escape(shot["status"])}">{image}'
                 f'<h3>{html.escape(result["user"])} · {html.escape(result["route"])} · {html.escape(shot["state"])}</h3>'
@@ -756,6 +931,7 @@ def make_gallery(report, out_dir):
            '<style>body{font:14px sans-serif;background:#10151e;color:#e5edf8;margin:24px}'
            'main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}'
            'article{background:#1b2431;padding:12px;border:2px solid #64748b}article.fail{border-color:#ef4444}'
+           'article.warn{border-color:#eab308}'
            '.reasons{color:#fca5a5;overflow-wrap:anywhere}ul.reasons{padding-left:20px}ul.reasons:empty{display:none}'
            'article.skipped_role{border-color:#eab308}img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000}'
            'h3{margin:8px 0}p{color:#b7c4d5}</style><h1>T26 全板块 3D 验收</h1><main>' + ''.join(cards) + '</main>')
@@ -808,16 +984,22 @@ def main():
     Path(args.out, 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     make_gallery(report, args.out)
     for item in report['results']:
-        if item['status'] != 'fail':
-            continue
-        failed_shots = [shot for shot in item['screenshots'] if shot['status'] == 'fail']
-        reason = '；'.join(f"{shot['state']}: " + '；'.join(failed_check_reasons(shot['checks']))
-                          for shot in failed_shots)
-        reason = reason or item.get('error') or '；'.join(item.get('errors', []))
         viewport = item.get('viewport', {})
         dimensions = f" {viewport['width']}x{viewport['height']}" if viewport else ''
-        line = safe_text(f"失败 {item['route']} [{item['user']}{dimensions}]: {reason}", password, limit=None)
-        print(' '.join(line.split()))
+        if item['status'] == 'fail':
+            failed_shots = [shot for shot in item['screenshots'] if shot['status'] == 'fail']
+            reason = '；'.join(f"{shot['state']}: " + '；'.join(failed_check_reasons(shot['checks']))
+                              for shot in failed_shots)
+            reason = reason or item.get('error') or '；'.join(item.get('errors', []))
+            line = safe_text(f"失败 {item['route']} [{item['user']}{dimensions}]: {reason}", password, limit=None)
+            print(' '.join(line.split()))
+        for shot in item.get('screenshots', []):
+            warnings = [reason for reason in visible_check_reasons(shot.get('checks', {}))
+                        if '[warn]' in reason]
+            if warnings:
+                line = safe_text(f"警告 {item['route']} {shot['state']} [{item['user']}{dimensions}]: " + '；'.join(warnings),
+                                 password, limit=None)
+                print(' '.join(line.split()))
     print(f"验收完成：{len(report['results'])} 项，失败 {failures}；报告 {os.path.join(args.out, 'report.json')}")
     return 1 if failures else 0
 
@@ -835,6 +1017,14 @@ async def self_test_cases():
     for text in ('场景加载完成', 'WebGL 初始化成功', 'canvas 已就绪'):
         assert not ERROR_TEXT_PATTERN.search(text), text
     assert 'fake-bearer' not in safe_text('Authorization: Bearer fake-bearer')
+    assert '[credential redacted]' in safe_text('password=hunter2 passwd=word dsn=db token=abc secret=xyz')
+    for prefix in ('3.', '3、', '3．', '(3)', '（3）', '①'):
+        assert normalized_control_text(prefix + ' 制水生产') == normalized_control_text('制水生产')
+    assert normalized_control_text('3D') == '3d'
+    assert normalized_control_text('3D 孪生') == '3d孪生'
+    assert control_is_active('sup-8pill on')
+    assert control_is_active('', 'true', None) and control_is_active('', None, 'true')
+    assert not control_is_active('sup-8pill', 'false', 'false')
 
     def coverage(width, height, fixed=True, container_width=1000, container_height=1000):
         return {'available': True, 'fixedAncestorExists': fixed, 'containerType': 'fixed' if fixed else 'panel',
@@ -925,28 +1115,39 @@ async def self_test_cases():
             return self.page
 
     class DelayedPage:
-        def __init__(self, legacy=False, ready_at=6, text='🕳️ 地下管网 3D 透视'):
+        def __init__(self, legacy=False, ready_at=6, text='🕳️ 地下管网 3D 透视', active=False):
             self.elapsed, self.ready_at, self.legacy = 0, ready_at, legacy
             self.scrolled, self.clicked = False, False
             self.text = text
+            self.active = active
 
         def locator(self, selector):
             return DelayedControls(self, True)
 
-        def get_by_role(self, role, name, exact=False):
-            return DelayedControls(self, not self.legacy and not exact)
-
-        def get_by_text(self, text, exact=False):
-            return DelayedControls(self, False)
-
         async def sleep(self, seconds):
             self.elapsed += seconds
+
+        async def evaluate(self, script, *args):
+            if script == READY_FOR_3D_JS:
+                return {'canvas': self.elapsed >= self.ready_at, 'loading': self.elapsed < self.ready_at}
+            if script == METRICS_JS:
+                return {'canvasCount': 1, 'noLoadingStuck': True}
+            if script == CONTROL_DIAGNOSTICS_JS:
+                return ([{'text': self.text, 'className': 'on' if self.active else '',
+                          'ariaPressed': 'true' if self.active else 'false', 'visible': True}]
+                        if self.elapsed >= self.ready_at else [])
+            raise AssertionError(script)
 
         async def is_visible(self):
             return True
 
         async def inner_text(self, timeout):
             return self.text
+
+        async def get_attribute(self, name, timeout):
+            return {'class': 'on' if self.active else '',
+                    'aria-pressed': 'true' if self.active else 'false',
+                    'aria-selected': 'false'}.get(name)
 
         async def scroll_into_view_if_needed(self, timeout):
             self.scrolled = True
@@ -959,12 +1160,13 @@ async def self_test_cases():
         delayed = DelayedPage(legacy=legacy_scan)
         with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: delayed.elapsed)),
               patch.object(asyncio, 'sleep', delayed.sleep)):
-            assert await click_matching_control(delayed, '地下管网 3D 透视', 15000) == '🕳️ 地下管网 3D 透视'
+            result = await click_matching_control(delayed, '地下管网 3D 透视', 15000)
+        assert result['status'] == 'clicked' and result['matched'] == '🕳️ 地下管网 3D 透视'
         assert delayed.clicked and delayed.elapsed == 6
     delayed = DelayedPage(ready_at=20)
     with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: delayed.elapsed)),
           patch.object(asyncio, 'sleep', delayed.sleep)):
-        assert await click_matching_control(delayed, '地下管网 3D 透视', 1000) is None
+        assert (await click_matching_control(delayed, '地下管网 3D 透视', 1000))['status'] == 'not_found'
     assert delayed.elapsed == 1
 
     for label, actual in (('泵房室内 3D 孪生', '  🏗️  泵房室内 3D 孪生  '),
@@ -972,13 +1174,55 @@ async def self_test_cases():
         assert normalized_control_text(actual) == normalized_control_text(label)
         assert normalized_control_text(actual + '帮助') != normalized_control_text(label)
         candidate = DelayedPage(ready_at=0, text=actual)
-        assert await click_matching_control(candidate, label, 1000) == actual.strip()
+        result = await click_matching_control(candidate, label, 1000)
+        assert result['status'] == 'clicked' and result['matched'] == actual.strip()
         assert candidate.scrolled and candidate.clicked
+    active = DelayedPage(ready_at=0, text='3.制水生产', active=True)
+    with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: active.elapsed)),
+          patch.object(asyncio, 'sleep', active.sleep)):
+        result = await click_matching_control(active, '制水生产', 1000)
+    assert result['status'] == 'already_active' and not active.clicked
+    with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: active.elapsed)),
+          patch.object(asyncio, 'sleep', active.sleep)):
+        already = await micro_switch(active, '/supply/source', ['制水生产'], 1000)
+    assert already['status'] == 'clicked' and already['alreadyActive'] == ['3.制水生产']
+    assert not active.clicked and already['readyBeforeScreenshot']
+
+    class TransitioningPage(DelayedPage):
+        async def click(self, timeout):
+            self.clicked = True
+            self.text = '返回城市地图'
+            raise TimeoutError('click wait expired after state transition')
+
+    transitioning = TransitioningPage(ready_at=0)
+    with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: transitioning.elapsed)),
+          patch.object(asyncio, 'sleep', transitioning.sleep)):
+        recovered = await micro_switch(transitioning, '/supply/secondary', ['地下管网 3D 透视'], 1000)
+    assert recovered['status'] == 'clicked' and recovered['matched']
+    assert recovered['readyBeforeScreenshot'] and transitioning.clicked
     candidate = DelayedPage(ready_at=0, text='打开地下管网 3D 透视帮助')
     with (patch.dict(globals(), time=SimpleNamespace(monotonic=lambda: candidate.elapsed)),
           patch.object(asyncio, 'sleep', candidate.sleep)):
-        assert await click_matching_control(candidate, '地下管网 3D 透视', 1000) is None
+        assert (await click_matching_control(candidate, '地下管网 3D 透视', 1000))['status'] == 'not_found'
     assert not candidate.clicked
+
+    class MissingReadyPage:
+        def locator(self, selector):
+            return DelayedControls(self, False)
+
+        async def evaluate(self, script, *args):
+            if script == METRICS_JS:
+                return {'canvasCount': 1, 'noLoadingStuck': True}
+            if script == CONTROL_DIAGNOSTICS_JS:
+                return [{'text': '返回城市地图', 'className': 'on', 'visible': True,
+                         'blockedBy': {'tag': 'DIV', 'text': '供水三维安全舞台'}}]
+            raise AssertionError(script)
+
+    missing = await micro_switch(MissingReadyPage(), '/supply/secondary', ['泵房室内 3D 孪生'], 1)
+    assert missing['status'] == 'no_matching_control'
+    assert missing['reason'] == '控件未找到，但 3D 已显示'
+    assert missing['candidates'][0]['normalized'] == normalized_control_text('返回城市地图')
+    assert '供水三维安全舞台' in missing['candidates'][0]['blockedBy']
 
     class Clock:
         def __init__(self):
@@ -1012,8 +1256,14 @@ async def self_test_cases():
     assert not scene_ready({**final_metrics, 'canvasCount': 0})
     assert not scene_ready({**final_metrics, 'noLoadingStuck': False})
 
-    assert responsiveness_check([300, 500])[0]
-    assert not responsiveness_check([300, 500.01])[0]
+    assert open_stall_check([500])[0] == 'pass'
+    assert open_stall_check([500.1])[0] == 'warn'
+    assert open_stall_check([1000])[0] == 'fail'
+    assert open_stall_check([1000.1])[0] == 'fail'
+    assert open_stall_check([])[0] == 'not_applicable'
+    assert responsiveness_check([100] * STEADY_SAMPLE_COUNT)[0]
+    assert not responsiveness_check([150.1] * STEADY_SAMPLE_COUNT)[0]
+    assert not responsiveness_check([100] * (STEADY_SAMPLE_COUNT - 1))[0]
     assert not responsiveness_check([])[0]
     clock.elapsed = 0
 
@@ -1030,8 +1280,8 @@ async def self_test_cases():
     with patch.dict(globals(), time=clock), patch.object(asyncio, 'sleep', clock.sleep):
         responsive = LatencyPage(0.01)
         samples = await sample_main_thread(responsive)
-        assert len(samples) == 10 and responsiveness_check(samples)[0]
-        assert 9 <= clock.elapsed < 10
+        assert len(samples) == STEADY_SAMPLE_COUNT and responsiveness_check(samples)[0]
+        assert 7 <= clock.elapsed < 8
         clock.elapsed = 0
         slow = LatencyPage(0.6)
         assert not responsiveness_check(await sample_main_thread(slow))[0]
@@ -1053,7 +1303,8 @@ async def self_test_cases():
             await sample_main_thread(GrowingLatencyPage())
             raise AssertionError('increasing main-thread latency must fail')
         except MainThreadUnresponsive as error:
-            assert error.samples == [300, 1200] and not responsiveness_check(error.samples)[0]
+            assert error.samples == [300, 1200, 2000]
+            assert error.phase == 'mainThreadResponsive' and not responsiveness_check(error.samples)[0]
 
     class StuckPage:
         def __init__(self):
@@ -1151,7 +1402,15 @@ async def self_test_cases():
         assert second['status'] == third['status'] == 'pass'
         assert first['screenshots'][0]['checks']['mainThreadResponsive']['status'] == 'fail'
         make_gallery(isolation, directory)
-        assert '主线程无响应 &gt;2s' in Path(directory, 'gallery.html').read_text()
+        gallery_html = Path(directory, 'gallery.html').read_text()
+        assert '主线程无响应 &gt;2s' in gallery_html
+        warn_report = {'results': [{'user': 'fixture', 'route': '/supply/leak', 'status': 'pass',
+                                   'screenshots': [{'state': 'micro', 'path': None, 'status': 'warn',
+                                                    'checks': {'openStall': {'status': 'warn',
+                                                        'reason': '首开 600ms [warn]'}}}]}]}
+        make_gallery(warn_report, directory)
+        warning_html = Path(directory, 'gallery.html').read_text()
+        assert '<article class="warn">' in warning_html and '首开 600ms [warn]' in warning_html
 
     deadline_cancelled = []
 
@@ -1177,7 +1436,7 @@ async def self_test_cases():
         gallery = Path(directory, 'gallery.html').read_text(encoding='utf-8')
         assert '<article class="fail">' in gallery and 'canvasCoverage' in gallery and 'engine is not defined' in gallery
         assert 'fake-secret' not in json.dumps(report)
-    print('self-test: 严格检查、脱敏、路由隔离与恢复、主线程采样与超时、总时长保护、延迟 canvas、emoji 控件及画廊检查通过')
+    print('self-test: 严格检查、脱敏、路由隔离与恢复、首开/稳态采样、序号与激活控件、诊断信息、总时长保护及画廊通过')
     return 0
 
 
