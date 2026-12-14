@@ -44,11 +44,13 @@ export function build(opts = {}) {
     shellParts.box(64, 0.08, 0.14, 0, y + 0.14, z + 0.3, M.concrete)
   }
   const filter = addShell(prism([[24.3, 0], [30, 0], [28.8, 1.15], [25.4, 1.15]], M.concreteDark.clone()), '块石反滤排水棱体')
-  // Merge repeatable individual rock units into one draw call.
-  for (let x = -31; x < 32; x += 1.8) for (let row = 0; row < 3; row++) {
-    const geo = new THREE.DodecahedronGeometry(0.44, 0)
-    parts.add(geo, rocks, x + (row % 2) * 0.45, 0.78 + (row % 2) * 0.12, 25.5 + row, 0.2, x * 0.2, row * 0.3, 1, 0.55, 0.8); geo.dispose()
+  // 六角块生态护坡合并为单次绘制。
+  for (let x = -31; x < 32; x += 1.25) for (let row = 0; row < 8; row++) {
+    const z = -20.3 + row * 2.35, y = 0.35 + (20.3 - Math.abs(z)) * 0.48
+    const geo = new THREE.CylinderGeometry(0.64, 0.64, 0.16, 6)
+    parts.add(geo, rocks, x + (row % 2) * 0.62, y, z, -Math.PI / 3, Math.PI / 6, 0); geo.dispose()
   }
+  parts.box(64, 0.34, 3.2, 0, 0.05, -22.1, M.concreteDark)
   parts.cyl(0.26, 64, 0, 0.28, 29.2, M.pipeGray, 12, 0, 0, Math.PI / 2)
   // Facing panel joints are visible as narrow dark grooves.
   for (let x = -32; x <= 32; x += 8) {
@@ -62,6 +64,25 @@ export function build(opts = {}) {
     const marker = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.34), new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }))
     marker.position.set(x, 10.86, 3.08); group.add(marker)
   }
+  const equipment = new PartBuilder()
+  for (let x = -28; x <= 28; x += 14) {
+    equipment.cyl(0.045, 4.2, x, 12.2, 1.85, M.metal, 8)
+    equipment.boxC(0.13, 0.09, 0.32, x, 14.23, 1.85, M.yellow)
+    equipment.boxC(0.16, 0.06, 0.4, x, 14.18, 1.85, M.white)
+  }
+  for (const x of [-24, -12, 0, 12, 24]) {
+    equipment.cyl(0.13, 0.45, x, 0.36, 13.8, M.concreteDark, 8)
+    equipment.cyl(0.045, 5.8, x, 3.48, 13.8, M.pipeGray, 10)
+    equipment.cyl(0.072, 0.16, x, 6.42, 13.8, M.yellow, 12)
+  }
+  const equipMeshes = equipment.build(group)
+  const gnss = new PartBuilder()
+  for (const x of [-29, 29]) {
+    gnss.cyl(0.15, 0.42, x, 10.26, 0.9, M.concreteLight, 8)
+    gnss.cyl(0.045, 2.5, x, 11.72, 0.9, M.metal, 10)
+    gnss.cyl(0.16, 0.1, x, 13.02, 0.9, M.yellow, 12)
+  }
+  gnss.build(group)
   parts.build(group); shellParts.build(group).forEach(mesh => { mesh.userData.shell = true; shells.push(mesh) })
   const setAlpha = alpha => shells.forEach(mesh => {
     mesh.material.opacity = THREE.MathUtils.clamp(alpha, 0.08, 1)
@@ -74,6 +95,7 @@ export function build(opts = {}) {
     { key: 'levee-body', category: '堤防', name: '复式梯形堤身', object: body },
     { key: 'levee-core', category: '防渗结构', name: '中央防渗心墙', object: core },
     { key: 'levee-filter', category: '反滤排水', name: '堤脚反滤棱体', object: filter },
+    { key: 'levee-piezometers', category: '安全监测', name: '阵列测压管', object: equipMeshes[0] },
   ]
   group.userData.shells = shells
   group.userData.updateState = state => { if (Number.isFinite(state?.shellAlpha)) setAlpha(state.shellAlpha) }
