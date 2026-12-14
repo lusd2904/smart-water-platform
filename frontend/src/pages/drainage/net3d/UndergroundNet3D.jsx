@@ -54,7 +54,7 @@ export default function UndergroundNet3D({ lines = [], manholes = [], sensors = 
       clipValue={clipY}
       onClipChange={setClipY}
       onCanvasMiss={() => setPicked(null)}
-      loadProgress={loadProgress}
+      loadProgress={loadProgress / 100}
       className="underground-net3d__canvas"
     >
       <nav className="underground-net3d__views" aria-label="三维视角">
