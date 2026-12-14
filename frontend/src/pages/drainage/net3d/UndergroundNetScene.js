@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { P } from '../../wwtp/twin3d/core/palette.js'
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
-import { WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
+import { WaterEffects } from '../../../components/twin3d/waterFx.js'
 
 const MAX_PIPES = 380
 const MAX_MANHOLES = 120
@@ -30,6 +30,10 @@ const pipeColor = (pipe, mode) => {
   return pipeKind(pipe.kind) === 'sewer' ? P.lineSludge : pipeKind(pipe.kind) === 'storm' ? P.lineWater : HL_COLOR
 }
 const pipeDepth = kind => pipeKind(kind) === 'sewer' ? 4.25 : pipeKind(kind) === 'storm' ? 2.15 : 3.3
+const nextFrame = () => new Promise(resolve => {
+  if (typeof globalThis.requestAnimationFrame === 'function') globalThis.requestAnimationFrame(resolve)
+  else setTimeout(resolve, 0)
+})
 
 function percentile(sorted, ratio) {
   const position = (sorted.length - 1) * ratio, lower = Math.floor(position), fraction = position - lower
@@ -146,7 +150,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const shell = new THREE.Group(); shell.name = 'surface-shell'; shell.userData.shell = true; shell.userData.baseOpacity = shellAlpha; root.add(shell)
   const underground = new THREE.Group(); underground.name = 'geology-and-network'; root.add(underground)
   // Flat, unlit strata avoid software-renderer PBR/texture compilation on first open.
-  const terrainMaterials = [0x303e4a, 0x8a765c, 0x777366, 0x6a6254].map(color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: shellAlpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }))
+  const terrainMaterials = [0x526f7d, 0x8a765c, 0x777366, 0x6a6254].map(color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: shellAlpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }))
   const strata = [0, -1.5, -4, -8]
   pending[0].push(() => {
     const road = new THREE.Mesh(new THREE.PlaneGeometry(groundWidth, groundDepth), terrainMaterials[0]); road.userData.shell = true; road.userData.noClip = true; road.renderOrder = 1; road.rotation.x = -Math.PI / 2; road.position.set(center.x, 0.025, center.z); shell.add(road)
@@ -155,78 +159,73 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       for (const wall of [addBox(shell, groundWidth, h, .6, center.x, (top + bottom) / 2, back, material), addBox(shell, .6, h, groundDepth, left, (top + bottom) / 2, center.z, material)]) { wall.userData.shell = true; wall.renderOrder = 1 }
     }
     const base = addBox(shell, groundWidth, .2, groundDepth, center.x, -8.1, center.z, terrainMaterials[3]); base.userData.shell = true; base.renderOrder = 1
-    const points = [], right = left + groundWidth, front = back + groundDepth
-    const edge = (a, b) => points.push(...a, ...b)
+    const framePoints = [], gridPoints = [], right = left + groundWidth, front = back + groundDepth
+    const edge = (a, b) => framePoints.push(...a, ...b)
     for (const y of strata) { edge([left, y, back], [right, y, back]); edge([left, y, back], [left, y, front]) }
     for (const [x, z] of [[left, back], [right, back], [left, front]]) edge([x, 0, z], [x, -8, z])
     for (let i = 0; i <= 6; i++) {
       const x = left + groundWidth * i / 6, z = back + groundDepth * i / 6
-      edge([x, .04, back], [x, .04, front]); edge([left, .04, z], [right, .04, z])
+      gridPoints.push(x, .04, back, x, .04, front, left, .04, z, right, .04, z)
     }
-    const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
-    const outline = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x486477, transparent: true, opacity: .2, depthWrite: false, toneMapped: false })); outline.renderOrder = 2; shell.add(outline)
+    const frameGeometry = new THREE.BufferGeometry(); frameGeometry.setAttribute('position', new THREE.Float32BufferAttribute(framePoints, 3))
+    const frame = new THREE.LineSegments(frameGeometry, new THREE.LineBasicMaterial({ color: 0x7292a3, transparent: true, opacity: .22, depthWrite: false, toneMapped: false })); frame.userData.netFrame = true; frame.renderOrder = 2; shell.add(frame)
+    const gridGeometry = new THREE.BufferGeometry(); gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridPoints, 3))
+    const grid = new THREE.LineSegments(gridGeometry, new THREE.LineBasicMaterial({ color: 0x486477, transparent: true, opacity: .08, depthWrite: false, toneMapped: false })); grid.userData.netGrid = true; grid.renderOrder = 2; shell.add(grid)
   })
-  const pipeGroups = new Map(); let segmentCount = 0
+  const pipeEntries = []; let segmentCount = 0
   for (const p of selectedPipes) {
     if (segmentCount >= MAX_PIPES) break
     const color = pipeColor(p, colorMode), depth = pipeDepth(p.kind); p.depth = depth
     const radius = radiusOf(p), pts = p.coords.map(c => { const v = projection.point(coord(c)); v.y = -depth; return v })
-    const key = color
-    if (!pipeGroups.has(key)) pipeGroups.set(key, { color, entries: [] })
-    const batch = pipeGroups.get(key); for (let i = 1; i < pts.length && segmentCount < MAX_PIPES; i++) if (pts[i - 1].distanceToSquared(pts[i]) >= .0001) { batch.entries.push({ a: pts[i - 1], b: pts[i], pipe: p, radius }); segmentCount++ }
+    for (let i = 1; i < pts.length && segmentCount < MAX_PIPES; i++) if (pts[i - 1].distanceToSquared(pts[i]) >= .0001) { pipeEntries.push({ a: pts[i - 1], b: pts[i], pipe: p, radius, color: new THREE.Color(color) }); segmentCount++ }
   }
   const pipeMeshes = [], pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false), pipeAxis = new THREE.Vector3(0, 1, 0)
-  const pipeShading = []
-  const normals = pipeGeometry.attributes.normal
-  for (let i = 0; i < normals.count; i++) {
-    const shade = .72 + .28 * Math.max(0, normals.getX(i) * .6 + normals.getZ(i) * .8)
-    pipeShading.push(shade, shade, shade)
+  const pipeMesh = pipeEntries.length ? new THREE.InstancedMesh(pipeGeometry, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 1 }), pipeEntries.length) : null
+  if (pipeMesh) {
+    pipeMesh.name = 'network-pipes'
+    pipeMesh.count = 0; pipeMesh.renderOrder = 4; pipeMesh.frustumCulled = false
+    pipeMesh.userData.pipeEntries = pipeEntries
+    pipeMeshes.push(pipeMesh)
   }
-  pipeGeometry.setAttribute('color', new THREE.Float32BufferAttribute(pipeShading, 3))
   const pipeDummy = new THREE.Object3D(), pipeDelta = new THREE.Vector3(), cameraPoint = new THREE.Vector3()
   const writePipe = (mesh, index, entry, radius) => {
     pipeDelta.subVectors(entry.b, entry.a)
+    const length = pipeDelta.length()
     pipeDummy.position.copy(entry.a).add(entry.b).multiplyScalar(.5)
-    pipeDummy.quaternion.setFromUnitVectors(pipeAxis, pipeDelta.clone().normalize())
-    pipeDummy.scale.set(radius, pipeDelta.length(), radius); pipeDummy.updateMatrix(); mesh.setMatrixAt(index, pipeDummy.matrix)
+    pipeDummy.quaternion.setFromUnitVectors(pipeAxis, pipeDelta.normalize())
+    pipeDummy.scale.set(radius, length, radius); pipeDummy.updateMatrix(); mesh.setMatrixAt(index, pipeDummy.matrix)
     entry.radius = radius
   }
-  const updatePipeInstances = (mesh, start, end) => {
-    for (let index = start; index < end; index++) {
-      const entry = mesh.userData.pipeEntries[index]
-      writePipe(mesh, index, entry, radiusOf(entry.pipe))
-      hitTargets.push({ mesh, index, pipe: entry.pipe })
-    }
-    mesh.count = end
-    mesh.instanceMatrix.needsUpdate = true
-    if (end === mesh.userData.pipeEntries.length) { mesh.frustumCulled = true; mesh.computeBoundingSphere() }
-  }
-  for (const batch of pipeGroups.values()) {
-    if (!batch.entries.length) continue
-    // Unlit colour preserves the legend hues through the shell without an environment shader.
-    const mesh = new THREE.InstancedMesh(pipeGeometry, new THREE.MeshBasicMaterial({ color: batch.color, vertexColors: true, toneMapped: false, transparent: true, opacity: 1 }), batch.entries.length)
-    mesh.count = 0; mesh.renderOrder = 4; mesh.frustumCulled = false
-    mesh.userData.pipeEntries = batch.entries
-    batch.mesh = mesh
-    pipeMeshes.push(mesh)
-  }
-  pending[0].push(() => pipeMeshes.forEach(mesh => underground.add(mesh)))
-  for (const batch of pipeGroups.values()) {
-    const mesh = batch.mesh
-    if (!mesh) continue
-    for (let start = 0; start < batch.entries.length; start += 40) {
-      const from = start, to = Math.min(start + 40, batch.entries.length)
-      pending[1].push(() => updatePipeInstances(mesh, from, to))
+  const updatePipeInstances = async mesh => {
+    let end = 0
+    while (end < pipeEntries.length) {
+      const sliceStart = globalThis.performance?.now?.() ?? Date.now()
+      do {
+        const entry = pipeEntries[end]
+        writePipe(mesh, end, entry, radiusOf(entry.pipe))
+        mesh.setColorAt(end, entry.color)
+        hitTargets.push({ mesh, index: end, pipe: entry.pipe })
+        end++
+      } while (end < pipeEntries.length && (globalThis.performance?.now?.() ?? Date.now()) - sliceStart < 35)
+      mesh.count = end
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      if (end === pipeEntries.length) { mesh.frustumCulled = true; mesh.computeBoundingSphere() }
+      engine.markActive?.(100)
+      if (end < pipeEntries.length) await nextFrame()
     }
   }
+  pending[0].push(() => { if (pipeMesh) underground.add(pipeMesh) })
+  if (pipeMesh) pending[1].push(() => updatePipeInstances(pipeMesh))
 
   const manholeHits = [], holeObjects = selectedHoles.map((manhole, index) => ({ manhole, index, position: projection.point(coord(manhole)), depth: clamp(num(manhole.depth, 4), 1.5, 8) }))
   const holeRadius = Math.max(.5, sceneSpan * .004), holeDummy = new THREE.Object3D()
   const holeGeometry = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true, Math.PI * .12, Math.PI * 1.58)
   const coverGeometry = new THREE.CylinderGeometry(1, 1, 1, 14)
-  const manholeMaterial = new THREE.MeshBasicMaterial({ color: 0xa9b5be, toneMapped: false, transparent: true, side: THREE.DoubleSide, forceSinglePass: true })
+  const manholeMaterial = new THREE.MeshBasicMaterial({ color: 0xd8e4ec, toneMapped: false, transparent: true, side: THREE.DoubleSide, forceSinglePass: true })
   const shaftMesh = new THREE.InstancedMesh(holeGeometry, manholeMaterial, holeObjects.length)
   const coverMesh = new THREE.InstancedMesh(coverGeometry, manholeMaterial, holeObjects.length)
+  shaftMesh.name = 'network-manhole-shafts'; coverMesh.name = 'network-manhole-covers'
   for (const mesh of [shaftMesh, coverMesh]) mesh.renderOrder = 5
   const waterMaterial = new THREE.MeshBasicMaterial({ color: 0x2ebfe0, transparent: true, opacity: .88, toneMapped: false, depthWrite: false })
   const waterMesh = new THREE.InstancedMesh(coverGeometry, waterMaterial, holeObjects.length); waterMesh.renderOrder = 6
@@ -253,7 +252,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const traceRows = Array.isArray(trace) ? trace : trace?.coordinates ? [trace] : trace?.lines || [], traceObjects = []
   const traceMat = new THREE.LineBasicMaterial({ color: 0xffe66d, transparent: true, opacity: .98, depthWrite: false })
   for (const row of traceRows) { const raw = lineRow(row), coords = raw.coords.map(c => { const p = projection.point(coord(c)); p.y = -pipeDepth(raw.kind || 'WS') - .03; return p }); if (coords.length > 1) { const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(coords), traceMat); line.renderOrder = 7; traceObjects.push(line) } }
-  const allEntries = pipeMeshes.flatMap(mesh => mesh.userData.pipeEntries)
+  const allEntries = pipeEntries
   const arrowStride = Math.max(1, Math.ceil(allEntries.length / 80))
   const arrowEntries = allEntries.filter((entry, index) => index % arrowStride === 0 && entry.a.distanceTo(entry.b) > entry.radius * 8)
   const arrows = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 3), new THREE.MeshBasicMaterial({ color: 0xe2fbff, transparent: true, depthWrite: false, toneMapped: false }), arrowEntries.length); arrows.renderOrder = 6
@@ -367,7 +366,10 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       if (material.transparent === solid) material.needsUpdate = true
       material.transparent = !solid; material.opacity = opacity; material.depthWrite = solid
     })
-    shell.traverse(obj => { if (obj.isLineSegments) obj.material.opacity = .1 + currentShellAlpha * .18 })
+    shell.traverse(obj => {
+      if (obj.userData.netFrame) obj.material.opacity = .06 + currentShellAlpha * .12
+      if (obj.userData.netGrid) obj.material.opacity = .025 + currentShellAlpha * .06
+    })
     engine.markActive?.(100)
   }
   setShellAlpha(shellAlpha)
