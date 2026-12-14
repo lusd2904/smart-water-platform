@@ -344,10 +344,10 @@ export default function Flood() {
       <HudPanel title='城市内涝积水与联排态势一张图' icon='map' noPad flex={1}
         ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{modeTxt} · 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%<P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" compact /></span>}>
         <div className='drh-mapwrap' style={{ display: 'flex', flexDirection: 'column' }}>
-          <div className='drh-bar' style={{ flex: 'none', padding: '6px 10px' }}>
+          <div className='drh-bar' style={{ position: 'relative', zIndex: 5, flex: 'none', padding: '6px 10px', background: 'rgba(6,19,38,0.85)', pointerEvents: 'auto' }}>
             <HudSeg items={[{ k: 'map', t: '🗺️ 防汛态势图' }, { k: '3d', t: '🌊 下凹立交 3D 实景' }]} value={stageMode} onChange={setStageMode} />
           </div>
-          {stageMode === 'map' ? <Map3D m={m} right={12} bottom={-40}>
+          {stageMode === 'map' ? <div style={{ flex: 1, minHeight: 0, position: 'relative' }}><Map3D m={m} right={12} bottom={-40}>
             <div className='drh-ovl tl drh-float'>
               <div className='row'><span className='t-muted'>视图</span>
                 <HudSeg items={[{ k: 'now', t: '实时' }, { k: 'replay', t: '回放' }, { k: 'predict', t: '网格推演' }]} value={mode} onChange={v => { setMode(v); setPlay(false) }} /></div>
@@ -364,7 +364,7 @@ export default function Flood() {
               <span className='num t-cyan' style={{ minWidth: 86 }}>{curTs && tsLabel(curTs)}</span>
               <span className='t-muted' style={{ whiteSpace: 'nowrap' }}>雨强 <b className='num t-cyan'>{fmt(r.rain[idx], 1)}</b> mm/h</span>
             </div></div>}
-          </Map3D> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          </Map3D></div> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
             <button className='hud-btn sm' style={{ position: 'absolute', zIndex: 2, right: 12, top: 12 }} onClick={() => setStageMode('map')}>返回防汛态势图</button>
             <Suspense fallback={<div className='hud-empty'>下凹立交 3D 实景加载中…</div>}>
               <UnderpassFlood3D point={selPt || mergedPts[0]} depthCm={depthOf[(selPt || mergedPts[0])?.id] || 0} rainMmH={r?.rain?.[idx] ?? 0} manhole={(selPt || mergedPts[0])?.manhole} onClose={() => setStageMode('map')} />

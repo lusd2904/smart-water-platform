@@ -362,9 +362,19 @@ export default function Outfall() {
     </HudPanel>
   </>
 
+  if (stageMode === '3d') return <>
+    <style>{'.outfall-river-safe-stage > .f3d-shell { height: 100%; min-height: 0; max-height: none; border: 0; border-radius: inherit; }'}</style>
+    <div className="outfall-river-safe-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+      <Suspense fallback={<div className="hud-empty">排口河道 3D 断面加载中…</div>}>
+        <OutfallRiver3D outfall={sel || all.data?.list?.[0]} section={sec || ext.data?.sections?.list?.[0]} blackOdor={ext.data?.blackOdor?.items?.[0]} detail={detail.data} onClose={() => setStageMode('map')} />
+      </Suspense>
+      <button className="hud-btn sm" style={{ position: 'absolute', right: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 40, padding: '12px 18px', fontSize: 14, boxShadow: '0 8px 24px rgba(0,0,0,.45)' }} onClick={() => setStageMode('map')}>返回排口溯源图</button>
+    </div>
+  </>
+
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
-    <HudStage bg={stageMode === 'map' ? <Map3D m={m} /> : <div style={{ position: 'absolute', inset: 0 }}><Suspense fallback={<div className="hud-empty">排口河道 3D 断面加载中…</div>}><OutfallRiver3D outfall={sel || all.data?.list?.[0]} section={sec || ext.data?.sections?.list?.[0]} blackOdor={ext.data?.blackOdor?.items?.[0]} detail={detail.data} onClose={() => setStageMode('map')} /></Suspense></div>}>
+    <HudStage bg={<Map3D m={m} />}>
     <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
