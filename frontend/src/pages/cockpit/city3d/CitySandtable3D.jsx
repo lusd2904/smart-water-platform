@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
+import { useStormSim } from '../../../components/twin3d/stormSim'
+import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
@@ -81,7 +84,11 @@ function addEffect(world, effect, kind, layer = world.base) {
 }
 
 function disposeWorld(world) {
-  world.effects.forEach(({ effect }) => effect.dispose())
+  world.disposed = true
+  cancelAnimationFrame(world.startFrame)
+  world.loader?.cancel()
+  world.weather?.dispose?.()
+  world.effects.forEach(({ effect }) => { (effect.mesh || effect.group || effect.points)?.removeFromParent(); effect.dispose() })
   const geometries = new Set(), materials = new Set(), textures = new Set()
   world.base.traverse(object => {
     if (object.geometry) geometries.add(object.geometry)
@@ -170,14 +177,14 @@ function insideWater(x, z, padding = 0) {
   return false
 }
 
-function addBuildings(world, plantPositions) {
-  const random = randomSource(260018)
+function addBuildings(world, plantPositions, limit = 65) {
+  const random = world.buildingRandom ||= randomSource(260018)
   const builder = new PartBuilder(), unit = new THREE.BoxGeometry(1, 1, 1)
   const material = new THREE.MeshStandardMaterial({ color: P.glass, emissive: P.bGlassGlow, emissiveIntensity: 0.18, metalness: 0.16, roughness: 0.55, transparent: true, opacity: 0.23, depthWrite: false })
-  const edges = [], occupied = []
+  const edges = [], occupied = world.buildingOccupied ||= []
   const cornerPairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]
   let count = 0
-  for (let attempt = 0; count < 260 && attempt < 12000; attempt++) {
+  for (let attempt = 0; count < limit && attempt < 3000; attempt++) {
     const x = -68 + random() * 136, z = -53 + random() * 106
     const width = 1.15 + random() * 2.3, depth = 1.25 + random() * 2.2
     const height = 1.8 + random() ** 2 * 9.5 + (Math.abs(x) < 30 && Math.abs(z) < 24 ? 2.4 : 0)
@@ -194,7 +201,7 @@ function addBuildings(world, plantPositions) {
   unit.dispose()
   builder.build(world.shells, { cloneMaterials: false, shadow: false }).forEach(mesh => { mesh.userData.shell = true })
   lineSegments(world.shells, edges, P.hoverTint, 0.25)
-  world.shells.userData.buildingCount = count
+  world.shells.userData.buildingCount = occupied.length
 }
 
 function addPlant(world, plant, point, choosePlant, eventCount) {
@@ -221,7 +228,13 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
   builder.box(3, 0.16, 1.8, 0.7, 1.45, 2, M.roofLight || M.roof)
   builder.box(0.04, 0.5, 2.6, 3.88, 1, -0.65, M.glassTint)
   builder.build(group, { shadow: false })
+  const measured = plant.loadPct ?? plant.loadRatePct ?? plant.loadRate ?? plant.load
+  const flow = plant.flow ?? plant.inflow
+  const loadBase = clamp(number(measured, flow != null && number(plant.capacity) > 0 ? number(flow) / number(plant.capacity) * 100 : 60), 0, 150)
+  const loadBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1, 0.65), new THREE.MeshStandardMaterial({ color: P.cyan, emissive: P.cyan, emissiveIntensity: 0.55 }))
+  loadBar.position.set(3.2, 2.35, 2.7); loadBar.scale.y = 0.01; group.add(loadBar)
   world.plants.add(group)
+  world.plantLoads.push({ plant, bar: loadBar, base: loadBase, measured: measured != null || plant.flow != null || plant.inflow != null })
   const color = eventCount ? P.heat : P.cyan
   // Ring colors encode only known linked-event presence, never fabricated running status.
   const ring = addEffect(world, WaterEffects.createBeaconRing({ radius: 5.2 * scale, height: 0.45, color }), 'plant-ring', world.plants)
@@ -266,14 +279,16 @@ function addZone(world, zone, point, target, targetPoint) {
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.45, transparent: true, opacity: 0.17, depthWrite: false, roughness: 0.8 }))
   mesh.position.set(point.x, 0.1, point.z)
   mesh.userData.__pickMeta = { kind: 'zone', id: zone.id, zone }
-  world.zones.add(mesh); addLoop(world.zones, points, color, 0.65)
+  world.zones.add(mesh)
+  const outline = addLoop(world.zones, points, color, 0.65)
+  world.zonesRisk.push({ mesh, outline, color, labelAnchor: point.clone().add(new THREE.Vector3(0, height + 1.1, 0)), baseHeight: height })
   if (target && targetPoint) {
     const from = point.clone(); from.y = height + 0.3
     const to = targetPoint.clone(); to.y = 1.3
     const middle = from.clone().lerp(to, 0.5); middle.y += clamp(from.distanceTo(to) * 0.2, 5, 17)
-    addEffect(world, WaterEffects.createFlowPipe([from, middle, to], { radius: 0.09, color, arrowColor: P.lineWaterArrow, speed: 0.8 }), 'flow', world.flows)
+    world.pendingFlows.push(() => addEffect(world, WaterEffects.createFlowPipe([from, middle, to].map(point => point.toArray()), { radius: 0.09, color, arrowColor: P.lineWaterArrow, speed: 0.8 }), 'flow', world.flows))
   }
-  world.labels.push({ id: 'zone-' + zone.id, html: escapeHtml(zone.name) + '<small>' + escapeHtml(zone.grade || '') + ' · ' + heat.toFixed(0) + '</small>', anchor: point.clone().add(new THREE.Vector3(0, height + 1.1, 0)), priority: 3, cls: 'city3d-zone-label' })
+  world.labels.push({ id: 'zone-' + zone.id, html: escapeHtml(zone.name) + '<small>' + escapeHtml(zone.grade || '') + ' · ' + heat.toFixed(0) + '</small>', anchor: world.zonesRisk.at(-1).labelAnchor, priority: 3, cls: 'city3d-zone-label' })
 }
 
 function addEvent(world, event, point) {
@@ -309,8 +324,8 @@ function replayMarkers(replay, frame) {
   return markers
 }
 
-function buildWorld(engine, data, choosePlant) {
-  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], plantRings: [], frame: null }
+function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError) {
+  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], plantRings: [], plantLoads: [], zonesRisk: [], pendingFlows: [], frame: null }
   world.base.name = 'city-water-sandtable'
   world.base.add(world.shells, world.plants, world.zones, world.flows, world.events, world.replay)
   engine.root.add(world.base)
@@ -318,16 +333,38 @@ function buildWorld(engine, data, choosePlant) {
   const project = createCityProjector([...plants, ...zones, ...data.events.filter(validPoint)])
   world.project = project
   const positions = plants.map(project)
-  addBoard(world); addWater(world); addBuildings(world, positions)
+  addBoard(world); addWater(world)
   plants.forEach((plant, index) => {
     const count = data.events.filter(event => event.plantName && (event.plantName === plant.name || event.plantName === plant.shortName)).length
     addPlant(world, plant, positions[index], choosePlant, count)
   })
-  zones.forEach(zone => { const target = nearestPlant(zone, plants); addZone(world, zone, project(zone), target, target ? project(target) : null) })
-  data.events.filter(validPoint).forEach(event => addEvent(world, event, project(event)))
+  const tasks = [
+    ...Array.from({ length: 4 }, (_, index) => ({ name: '城市建筑集群 ' + (index + 1) + '/4', priority: 2, build: () => { addBuildings(world, positions); return null } })),
+    ...zones.map(zone => ({ name: '内涝热力 ' + (zone.name || zone.id), priority: 2, build: () => { const target = nearestPlant(zone, plants); addZone(world, zone, project(zone), target, target ? project(target) : null); return null } })),
+    { name: '片区水网与厂间转输流光', priority: 3, build: () => {
+      world.pendingFlows.forEach(build => build()); world.pendingFlows.length = 0
+      for (let i = 0; i < positions.length - 1; i++) {
+        const from = positions[i].clone().setY(2.5), to = positions[i + 1].clone().setY(2.5), middle = from.clone().lerp(to, 0.5)
+        middle.y += clamp(from.distanceTo(to) * 0.22, 6, 20)
+        const effect = addEffect(world, WaterEffects.createFlowPipe([from, middle, to].map(point => point.toArray()), { radius: 0.13, color: P.cyan, arrowColor: P.white, speed: 1.1 }), 'transfer', world.flows)
+        effect.mesh.visible = false
+      }
+      return null
+    } },
+    { name: '事件标记与标签', priority: 3, build: () => { data.events.filter(validPoint).forEach(event => addEvent(world, event, project(event))); return null } },
+    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 34, count: engine.lowGpu ? 180 : 560 }) || null; return null } },
+  ]
   // Allocate once; replay changes update the field and marker pool without rebuilding the city.
   world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 140 : 420, area: [148, 118], height: 30, color: P.effluentHi }), 'rain', world.replay)
   world.rain.points.visible = false
+  world.loader = createProgressiveLoader(world.base, tasks, { batchMs: 1, onProgress: progress => {
+    if (world.disposed) return
+    const controls = controlsRef.current
+    engine.setShellOpacity(controls.shellAlpha)
+    engine.setLabels(world.labels.filter(label => controls.layers.zones || !label.cls.includes('zone')))
+    engine.refreshShadow(); engine.markActive()
+    onProgress(progress)
+  }, onError })
   return world
 }
 
@@ -339,13 +376,15 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   const [engine, setEngine] = useState(null)
   const [sceneError, setSceneError] = useState('')
   const [hoverText, setHoverText] = useState('')
+  const [loadProgress, setLoadProgress] = useState(0)
+  const storm = useStormSim()
   const worldRef = useRef(null), callbacks = useRef(null), controlsRef = useRef(null)
   callbacks.current = { onSelectPlant, onEnterPlant }
   const data = useMemo(() => ({ plants: Array.isArray(plants) ? plants : EMPTY, zones: Array.isArray(zones) ? zones : EMPTY, events: Array.isArray(events) ? events : EMPTY }), [plants, zones, events])
   const activeId = selectedPlantId === undefined ? localPlantId : selectedPlantId
   const selected = data.plants.find(plant => sameId(plant.id, activeId))
   const frame = currentReplay(replay)
-  controlsRef.current = { layers, shellAlpha, activeId, frame, replay }
+  controlsRef.current = { layers, shellAlpha, activeId, frame, replay, storm }
 
   const choosePlant = useCallback(plant => { setLocalPlantId(plant.id); callbacks.current?.onSelectPlant?.(plant) }, [])
   const engineOpts = useMemo(() => ({
@@ -364,7 +403,8 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
     if (!engine) return undefined
     let world
     try {
-      world = buildWorld(engine, data, choosePlant)
+      setLoadProgress(0)
+      world = buildWorld(engine, data, choosePlant, controlsRef, setLoadProgress, error => setSceneError(error?.message || '沙盘细节加载失败'))
       worldRef.current = world
       const options = controlsRef.current
       world.shells.visible = options.layers.shells; world.flows.visible = options.layers.flows; world.zones.visible = options.layers.zones
@@ -372,16 +412,32 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
       engine.setLabels(world.labels.filter(label => options.layers.zones || !label.cls.includes('zone')))
       engine.goView(activeView, true)
       engine.refreshShadow()
-      engine.setTick((t, dt) => {
+      let lastTick = engine.t || 0, lastWater = engine.t || 0
+      engine.setTick(t => {
+        const dt = t - lastTick, moving = engine._controlsMoving || engine.animations?.length
+        if (dt < (engine.lowGpu || moving ? 1 / 15 : 1 / 30)) return
+        lastTick = t
+        const sim = controlsRef.current.storm?.hydraulics || {}
+        const rain = Math.max(clamp(number(sim.rainIntensity), 0, 1), world.replayRain || 0)
+        const boost = Math.max(0, number(sim.dispatch?.plantLoadBoostPct))
+        const storming = rain >= 0.5
+        const waterDue = t - lastWater >= (engine.lowGpu || moving ? 1 / 8 : 1 / 15)
         for (const { effect, kind } of world.effects) {
-          if (kind === 'water') effect.update(t, dt)
-          else if (kind === 'flow') { if (controlsRef.current.layers.flows) effect.update(dt) }
+          if (kind === 'water') { if (waterDue) effect.update(t, dt) }
+          else if (kind === 'flow') { if (controlsRef.current.layers.flows) effect.update(dt * (1 + boost / 100 + rain)) }
+          else if (kind === 'transfer') { effect.mesh.visible = !!sim.dispatch?.transferActive; if (effect.mesh.visible && controlsRef.current.layers.flows) effect.update(dt * (1 + rain * 2 + boost / 40)) }
           else if (kind === 'rain') effect.update(dt, world.rainIntensity || 0)
           else effect.update(t, true)
         }
-        // Water and beacon shaders animate even when the orbit camera is stationary.
-        engine.markActive()
+        world.rainIntensity = rain
+        world.rain.points.visible = rain > 0
+        if (waterDue) lastWater = t
+        world.plantLoads.forEach(({ bar, base }) => { const load = clamp(base + boost, 0, 150), height = Math.max(0.02, load / 100 * 5); bar.scale.y = height; bar.position.y = 0.3 + height / 2; bar.material.color.set(load > 90 ? P.fault : P.cyan); bar.material.emissive.set(load > 90 ? P.fault : P.cyan); bar.material.emissiveIntensity = load > 90 ? 0.8 + 0.35 * Math.sin(t * 4) : 0.5 })
+        world.plantRings.forEach(({ plant, effect, color }) => { const load = world.plantLoads.find(item => sameId(item.plant.id, plant.id)); effect.setColor(load && load.base + boost > 90 ? P.fault : sameId(plant.id, controlsRef.current.activeId) ? P.sel : color) })
+        world.zonesRisk.forEach(({ mesh, outline, color, labelAnchor, baseHeight }) => { const rise = storming ? 0.9 + rain * 1.4 : 0; mesh.scale.y = 1 + rise / baseHeight; outline.position.y = rise; outline.material.color.set(storming ? P.fault : color); labelAnchor.y = baseHeight + 1.1 + rise; mesh.material.color.set(storming ? P.fault : color); mesh.material.emissive.set(storming ? P.fault : color); mesh.material.emissiveIntensity = storming ? 0.7 + 0.3 * Math.sin(t * 4) : 0.45 })
+        world.weather?.update?.(t, dt, rain)
       })
+      world.startFrame = requestAnimationFrame(() => world.loader.start())
       setSceneError('')
     } catch (error) {
       if (world) disposeWorld(world)
@@ -389,7 +445,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
       setSceneError(error?.message || '沙盘装配失败')
     }
     return () => {
-      engine.setTick(null); engine.setLabels([])
+      world?.loader?.cancel(); engine.setTick(null); engine.setLabels([])
       if (world && worldRef.current === world) { disposeWorld(world); worldRef.current = null }
     }
     // View changes are handled by TwinCanvas; data refresh preserves the current view.
@@ -415,8 +471,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
     const world = worldRef.current
     if (!world || !engine) return undefined
     const effects = []
-    world.rainIntensity = frame ? clamp(number(frame.rain) / 20, 0, 1) : 0
-    world.rain.points.visible = world.rainIntensity > 0
+    world.replayRain = frame ? clamp(number(frame.rain) / 20, 0, 1) : 0
     for (const { point, color } of replayMarkers(replay, frame)) {
       const effect = addEffect(world, WaterEffects.createBeaconRing({ radius: 1.15, height: 5.5, color }), 'replay', world.replay)
       effect.group.position.copy(world.project(point)); effect.group.position.y = 0.25
@@ -443,14 +498,16 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   return <div className="city3d-stage">
     <TwinCanvas className="city3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={activeView} onView={setActiveView}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} onEngineReady={onEngineReady} extraTools={extraTools}
-      legend={legend} hoverText={hoverText} error={sceneError || undefined}>
+      legend={legend} hoverText={hoverText} error={sceneError || undefined} loadProgress={loadProgress}>
+      <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="city" compact /></div>
       <div className="city3d-caption" data-city3d-blocker="true"><span>SUZHOU WATER DIGITAL TWIN</span><b>厂 · 站 · 网 · 河</b><small>城市级三维水务沙盘</small></div>
       <div className="city3d-compass" aria-label="北向"><span>N</span><i>▲</i></div>
-      <div className="city3d-note" data-city3d-blocker="true">水系与白模为示意景观 · 厂区按真实点位映射<br />收集飞线按就近厂站示意，非实测管网拓扑{missing > 0 && <span> · {missing} 座厂站待补充坐标</span>}</div>
+      <div className="city3d-note" data-city3d-blocker="true">水系与白模为示意景观 · 厂区按真实点位映射<br />收集与厂间飞线为调度示意，非实测管网拓扑 · 缺少负荷数据时按 60% 推演基准{missing > 0 && <span> · {missing} 座厂站待补充坐标</span>}</div>
       {!data.plants.length && <div className="city3d-empty" role="status">暂无厂站数据<span>水网景观已就绪，等待集团厂站信息</span></div>}
       {selected && <aside className="city3d-selection" data-city3d-blocker="true" aria-label="已选厂站详情">
         <span className="city3d-selection-tag">已选厂站</span><strong>{selected.name || selected.shortName}</strong>
         <div><small>设计规模</small><b>{selected.capacity == null ? '—' : number(selected.capacity).toLocaleString('zh-CN')}<em>万m³/d</em></b></div>
+        <div><small>暴雨负荷增幅</small><b>+{number(storm.hydraulics?.dispatch?.plantLoadBoostPct).toFixed(1)}<em>%</em></b></div>
         <button type="button" className="city3d-enter" disabled={!onEnterPlant} onClick={() => callbacks.current?.onEnterPlant?.(selected)}>进入厂级三维孪生 ›</button>
       </aside>}
       {frame && <div className="city3d-replay" role="status" data-city3d-blocker="true"><i />回放 {frame.t || ''}<span>降雨 {number(frame.rain).toFixed(1)} mm</span><span>超限 {Array.isArray(frame.over) ? frame.over.length : 0}</span></div>}

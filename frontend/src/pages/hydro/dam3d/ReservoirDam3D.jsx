@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
+import { useStormSim } from '../../../components/twin3d/stormSim'
+import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { ReservoirDamWorld, RESERVOIR_VIEWS } from './ReservoirDamWorld.js'
 import './dam3d.css'
@@ -22,26 +24,32 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [labelsOn, setLabelsOn] = useState(true)
   const [previewLevel, setPreviewLevel] = useState(null)
   const [previewOpening, setPreviewOpening] = useState(null)
+  const [loadProgress, setLoadProgress] = useState(0)
+  const storm = useStormSim()
 
   const levels = feature?.levels || {}
   const dead = num(levels.dead, num(reservoir.level) - 5)
   const previewMax = Math.max(dead + 0.1, num(levels.check, num(levels.design, num(levels.floodHigh, num(reservoir.design, dead + 10)))))
   const floodLimit = num(levels.floodLimit, num(reservoir.floodLimit, 0))
   const actualLevel = num(reservoir.level, dead)
-  const shownLevel = previewLevel == null ? actualLevel : previewLevel
+  const inflowMult = num(storm.hydraulics?.hydro?.reservoirInflowMult, 1)
+  const stormRise = Math.min(3, Math.max(0, inflowMult - 1) * 0.7)
+  const shownLevel = (previewLevel == null ? actualLevel : previewLevel) + stormRise
   const actualOpening = num(gate.actualPct, num(reservoir.outflow) / 12)
-  const shownOpening = previewOpening == null ? actualOpening : previewOpening
+  const suggestedOpening = num(storm.hydraulics?.rainIntensity) > 0 ? num(storm.hydraulics?.hydro?.gateOpenSuggest) * 100 : 0
+  const shownOpening = clamp(Math.max(previewOpening == null ? actualOpening : previewOpening, suggestedOpening), 0, 100)
   const currentCurveFlow = num(gate.flow, num(reservoir.outflow))
   const liveSeriesFlow = Array.isArray(series) ? num(series.at(-1)?.outflow, currentCurveFlow) : num(series?.series?.at?.(-1)?.outflow, currentCurveFlow)
-  const maxGateFlow = actualOpening > 0 ? currentCurveFlow * 100 / actualOpening : Math.max(currentCurveFlow, num(reservoir.outflow))
-  const shownOutflow = previewOpening == null ? currentCurveFlow : maxGateFlow * shownOpening / 100
+  const maxGateFlow = actualOpening > 0 ? currentCurveFlow * 100 / actualOpening : Math.max(currentCurveFlow, num(reservoir.outflow), 1200)
+  const shownOutflow = previewOpening == null && suggestedOpening <= actualOpening ? currentCurveFlow : maxGateFlow * shownOpening / 100
   const waterlineColor = shownLevel >= num(levels.floodHigh, previewMax) ? 'danger' : shownLevel > floodLimit ? 'warn' : 'ok'
 
   const worldProps = useMemo(() => ({
     reservoir: { ...reservoir, level: shownLevel, outflow: shownOutflow },
     feature,
     gate: { ...gate, actualPct: shownOpening, flow: shownOutflow },
-  }), [reservoir, feature, gate, shownLevel, shownOpening, shownOutflow])
+    storm, onLoadProgress: setLoadProgress, onLoadError: cause => setError(cause?.message || '场景细节加载失败'),
+  }), [reservoir, feature, gate, shownLevel, shownOpening, shownOutflow, storm])
 
   useEffect(() => {
     if (!engine) return undefined
@@ -49,6 +57,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     const world = new ReservoirDamWorld(engine, worldProps)
     worldRef.current = world
     setLoading(true)
+    setLoadProgress(0)
     setError('')
     world.build().then(() => { if (alive) setLoading(false) }).catch(err => {
       if (alive) { setLoading(false); setError(err?.message || '场景构建失败') }
@@ -69,9 +78,10 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const restorePreview = () => { setPreviewLevel(null); setPreviewOpening(null) }
   const extraTools = <div className="dam3-preview-tools">
     <div className="dam3-preview-title"><b>本地水位预演</b><span>本地只读预演 · 不下发控制</span></div>
-    <label className="dam3-range-row"><span>水位</span><input aria-label="本地预演水位" type="range" min={dead} max={previewMax} step="0.1" value={clamp(shownLevel, dead, previewMax)} onChange={event => setPreviewLevel(+event.target.value)} /><output>{fmt(shownLevel)} m</output></label>
+    <label className="dam3-range-row"><span>水位</span><input aria-label="本地预演水位" type="range" min={dead} max={previewMax} step="0.1" value={clamp(shownLevel - stormRise, dead, previewMax)} onChange={event => setPreviewLevel(+event.target.value)} /><output>{fmt(shownLevel)} m</output></label>
     <label className="dam3-range-row"><span>闸门开度</span><input aria-label="本地预演闸门开度" type="range" min="0" max="100" step="1" value={clamp(shownOpening, 0, 100)} onChange={event => setPreviewOpening(+event.target.value)} /><output>{fmt(shownOpening, 0)}%</output></label>
     <button type="button" className="dam3-restore" onClick={restorePreview}>恢复真实水位与开度</button>
+    {stormRise > 0 && <small>暴雨入库 ×{fmt(inflowMult, 1)} · 附加水位 +{fmt(stormRise)} m · 建议开度 {fmt(suggestedOpening, 0)}%</small>}
   </div>
 
   const floatText = <div className="dam3-float" aria-live="polite">
@@ -81,7 +91,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       <div><span>可纳雨</span><b>{fmt(feature.rainCapAvailMm, 1)} <small>mm</small></b></div>
       <div><span>闸门指令差</span><b>{fmt(gate.diffPct, 1)} <small>%</small></b></div>
       <div><span>闸门开度</span><b>{fmt(shownOpening, 1)} <small>%</small></b></div>
-      <div><span>{previewOpening == null ? '曲线泄量' : '预演泄量'}</span><b>{fmt(previewOpening == null ? liveSeriesFlow : shownOutflow, 1)} <small>m³/s</small></b></div>
+      <div><span>{previewOpening == null && !stormRise ? '曲线泄量' : '预演泄量'}</span><b>{fmt(previewOpening == null && !stormRise ? liveSeriesFlow : shownOutflow, 1)} <small>m³/s</small></b></div>
     </div>
     {previewLevel != null || previewOpening != null ? <div className="dam3-preview-flag">预演数值 · 后端真实水位 {fmt(actualLevel)} m</div> : null}
   </div>
@@ -110,10 +120,12 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       legend={<div className="dam3-legend"><span><i className="dam3-swatch water" />库区水面</span><span><i className="dam3-swatch gate" />泄洪闸门</span><span><i className="dam3-swatch level" />特征水位</span><span className="dam3-legend-note">拖动外壳透视查看坝内廊道与监测仪器</span></div>}
       hoverText={(reservoir.name || '水库') + ' · ' + stateText(reservoir.state) + ' · 水位 ' + fmt(shownLevel) + ' m / 汛限 ' + fmt(floodLimit) + ' m'}
       loading={loading}
+      loadProgress={loadProgress}
       error={error}
       onEngineReady={setEngine}
     >
       {floatText}
+      <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="hydro" compact /></div>
       <div className="dam3-name-tag"><b>{reservoir.name || '水库'}</b><span>{stateText(reservoir.state)}</span></div>
       {previewLevel != null || previewOpening != null ? <div className="dam3-readonly-tag">本地只读预演 · 不下发控制</div> : null}
     </TwinCanvas>

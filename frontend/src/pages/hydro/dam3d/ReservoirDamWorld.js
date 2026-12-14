@@ -1,8 +1,15 @@
 import * as THREE from 'three'
 import { TwinEngine, WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { P, C, rgba } from '../../wwtp/twin3d/core/palette.js'
 
 const modules = import.meta.glob('./models/*.js')
+const releaseModel = group => {
+  const geometries = new Set(), materials = new Set(), textures = new Set()
+  group?.traverse(object => { if (object.geometry) geometries.add(object.geometry); for (const material of [object.material].flat()) if (material) materials.add(material) })
+  for (const material of materials) { for (const value of Object.values(material)) if (value?.isTexture) textures.add(value); material.dispose() }
+  geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose())
+}
 const MODEL_IDS = ['hyd_terrain_lake', 'hyd_dam_spillway', 'hyd_gate_discharge']
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number.isFinite(+v) ? +v : min))
 const n = (v, fallback = 0) => v != null && v !== '' && Number.isFinite(+v) ? +v : fallback
@@ -82,16 +89,24 @@ export class ReservoirDamWorld {
     this.spray = null
     this.clock = 0
     this.disposed = false
+    this.loader = null
+    this.weather = null
+    this.lastFrame = engine.t || 0
+    this.detailsReady = false
+    this.labelsReady = false
   }
 
   async build() {
     const loaded = []
-    for (const id of MODEL_IDS) {
+    // Minimal basin and dam provide an immediate frame while modules are fetched.
+    for (const id of MODEL_IDS.slice(0, 2)) { const model = buildFallback(id); this.modelGroups[id] = model; this.models.push(model); this.root.add(model) }
+    const tasks = MODEL_IDS.map(id => ({ name: id, priority: 2, build: async () => {
       const path = numberFor(modules, id)
       let instance = null
       if (path) {
         try {
           const mod = await modules[path]()
+          if (this.disposed) return null
           const api = mod.default || mod
           if (typeof api.build === 'function') instance = api.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate })
           else if (typeof mod.build === 'function') instance = mod.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate })
@@ -101,26 +116,52 @@ export class ReservoirDamWorld {
         }
       }
       const model = instance || buildFallback(id)
+      if (this.disposed) { releaseModel(model); return null }
       model.name ||= id
-      this.root.add(model)
+      const previous = this.modelGroups[id]
+      if (previous) { previous.removeFromParent(); this.models = this.models.filter(value => value !== previous); releaseModel(previous) }
       this.modelGroups[id] = model
       this.models.push(model)
       loaded.push({ id, fallback: !instance })
-    }
+      model.userData?.updateState?.(this.state)
+      return model
+    } }))
+    tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: () => { this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installWeather(); return null } })
+    this.loader = createProgressiveLoader(this.root, tasks, { batchMs: 1, onProgress: progress => {
+      if (this.disposed) return
+      this.props.onLoadProgress?.(progress)
+      this.engine.setRoofCut(this.engine.roofCut); this.engine.setShellOpacity(this.engine.shellAlpha)
+      this.engine.setClipY(this.engine._clipValues?.y ?? null)
+      this.engine.markActive?.(); this.engine.refreshShadow?.()
+    }, onError: error => this.props.onLoadError?.(error) })
     this.syncState()
     this.installTick()
     this.engine.setViews(RESERVOIR_VIEWS)
     this.engine.goView('all', true)
     this.engine.refreshShadow?.()
     this.engine.markActive?.()
+    this.startFrame = requestAnimationFrame(() => this.loader.start())
     return { models: loaded }
   }
 
+  installWeather() {
+    if (!this.detailsReady || this.weather || !WaterEffects.createWeatherAtmosphere) return
+    try {
+      this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [130, 90], height: 38, count: this.engine.lowGpu ? 180 : 560 }) || null
+      if (this.weather?.group && !this.weather.group.parent) this.engine.scene.add(this.weather.group)
+    } catch { this.weather = null }
+  }
+
   installTick() {
-    this.engine.setTick((t, dt) => {
+    this.engine.setTick(t => {
+      const elapsed = t - this.lastFrame
+      const moving = this.engine._controlsMoving || this.engine.animations?.length
+      if (elapsed < (this.engine.lowGpu || moving ? 1 / 12 : 1 / 24)) return
+      this.lastFrame = t
       this.clock = t
-      for (const model of this.models) model.userData?.animate?.(t, dt, this.state)
-      this.spray?.update(dt, this.state?.dischargeIntensity || 0)
+      for (const model of this.models) model.userData?.animate?.(t, elapsed)
+      this.spray?.update(elapsed, this.state?.dischargeIntensity || 0)
+      this.weather?.update?.(t, elapsed, this.state?.rainIntensity || 0)
     })
   }
 
@@ -132,9 +173,12 @@ export class ReservoirDamWorld {
 
   syncState() {
     const { reservoir = {}, feature = {}, gate = {} } = this.props
+    if (this.disposed) return
     const hydro = levelState(reservoir, feature)
     const inferredOpening = reservoir.capacity > 0 ? n(reservoir.outflow) / Math.max(1, n(reservoir.outflow) + n(reservoir.inflow)) * 100 : n(reservoir.outflow) / 12
-    const openingPct = clamp(gate.actualPct == null ? inferredOpening : gate.actualPct, 0, 100)
+    const suggestRatio = n(this.props.storm?.hydraulics?.hydro?.gateOpenSuggest)
+    const suggested = n(this.props.storm?.hydraulics?.rainIntensity) > 0 ? (suggestRatio <= 1 ? suggestRatio * 100 : suggestRatio) : 0
+    const openingPct = clamp(Math.max(gate.actualPct == null ? inferredOpening : gate.actualPct, suggested), 0, 100)
     const outflow = n(gate.flow, n(reservoir.outflow))
     this.state = {
       ...hydro, state: reservoir.state, openingPct, actualPct: openingPct, cmdPct: gate.cmdPct,
@@ -142,15 +186,17 @@ export class ReservoirDamWorld {
       dischargeIntensity: clamp(Math.max(openingPct / 100, outflow / 1800), 0, 1.5),
       gate: { ...gate, openingPct, actualPct: openingPct, outflow },
       feature: { ...feature, remainToHighWan: feature.remainToHighWan, rainCapAvailMm: feature.rainCapAvailMm },
+      rainIntensity: clamp(n(this.props.storm?.hydraulics?.rainIntensity), 0, 1),
+      inflow: n(reservoir.inflow) * n(this.props.storm?.hydraulics?.hydro?.reservoirInflowMult, 1),
     }
     for (const model of this.models) model.userData?.updateState?.(this.state)
     const { name, state: status } = reservoir
-    this.engine.setLabels([
+    if (this.labelsReady) this.engine.setLabels([
       { id: 'dam-name', priority: 12, anchor: new THREE.Vector3(-1, 23, -31), html: '<b>' + esc(name || '水库') + '</b><br/><span>' + esc(status || '运行状态未知') + '</span>' },
       { id: 'dam-water-level', priority: 10, anchor: new THREE.Vector3(-19, hydro.levelNorm * 14 + 4, 0), html: '<b>当前水位 ' + hydro.level.toFixed(2) + ' m</b><br/><span>汛限 ' + n(hydro.levels.floodLimit).toFixed(2) + ' m</span>' },
       { id: 'dam-gate-flow', priority: 9, anchor: new THREE.Vector3(4, 19, 0), html: '<b>闸门开度 ' + openingPct.toFixed(1) + '%</b><br/><span>曲线泄量 ' + outflow.toFixed(1) + ' m³/s</span>' },
     ])
-    if (!this.spray && this.state.dischargeIntensity > 0 && WaterEffects?.createSprayJet) {
+    if (this.detailsReady && !this.spray && this.state.dischargeIntensity > 0 && WaterEffects?.createSprayJet) {
       try {
         this.spray = WaterEffects.createSprayJet({
           count: 130, origin: [11, 2.4, 0], dir: [0.86, 0.27, 0], spread: 0.44, speed: 5 + this.state.dischargeIntensity * 5,
@@ -162,6 +208,7 @@ export class ReservoirDamWorld {
       }
     }
     if (this.spray) this.spray.update(0, this.state.dischargeIntensity)
+    this.installWeather()
   }
 
   setRoofCut(value) { this.engine.setRoofCut(!!value) }
@@ -182,8 +229,13 @@ export class ReservoirDamWorld {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    cancelAnimationFrame(this.startFrame)
+    this.loader?.cancel()
     this.engine.setTick(null)
     this.spray?.dispose()
+    this.weather?.dispose?.()
+    this.spray?.points.removeFromParent()
+    for (const model of this.models) releaseModel(model)
     this.root.removeFromParent()
     this.models.length = 0
     this.engine.markActive?.()

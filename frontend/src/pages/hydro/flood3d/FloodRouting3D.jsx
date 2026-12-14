@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
+import { useStormSim } from '../../../components/twin3d/stormSim'
+import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import './flood3d.css'
 
 const HOURS = [-12, -6, 0, 6, 12, 24, 48, 72]
+const EMPTY = Object.freeze([])
 const VIEW_NAMES = { all: '全河段鸟瞰', upstream: '上游来水', reach: '重点超警河段' }
 const VIEWS = {
   all: { pos: [0, 65, 99], target: [0, 2, 0], label: VIEW_NAMES.all },
@@ -67,12 +71,13 @@ function addWaterSurface(group, xs, levels, base, scale, color, opacity, animate
   mesh.renderOrder = opacity < 0.55 ? 4 : 3; group.add(mesh)
   if (animated) {
     const attr = geometry.getAttribute('position'), baseHeights = Float32Array.from({ length: attr.count }, (_, i) => attr.getY(i))
-    return { mesh, rows, update: t => { for (let i = 0; i < attr.count; i += 1) { const x = attr.getX(i), z = attr.getZ(i); attr.setY(i, baseHeights[i] + Math.sin(x * 0.19 + z * 0.7 + t * 1.4) * 0.014) }; attr.needsUpdate = true; geometry.computeVertexNormals() } }
+    let lastNormals = 0
+    return { mesh, rows, update: (t, rise = 0) => { for (let i = 0; i < attr.count; i += 1) { const x = attr.getX(i), z = attr.getZ(i); attr.setY(i, baseHeights[i] + rise + Math.sin(x * 0.19 + z * 0.7 + t * 1.4) * 0.014) }; attr.needsUpdate = true; if (Math.abs(t - lastNormals) >= 0.3) { geometry.computeVertexNormals(); lastNormals = t } } }
   }
   return { mesh, rows, update: () => {} }
 }
 
-function makeScene(engine, sections, schemes, selectedScheme, compare, view) {
+function makeScene(engine, sections, schemes, selectedScheme, compare, view, stormRef, tasks) {
   const sorted = [...sections].sort((a, b) => num(a.chainage) - num(b.chainage)), count = sorted.length
   if (count < 2 || !engine?.root) return () => {}
   const group = new THREE.Group(); group.name = 'flood-routing-scene'; engine.root.add(group)
@@ -90,31 +95,44 @@ function makeScene(engine, sections, schemes, selectedScheme, compare, view) {
   addBank(group, xs, -1, crest, base, scale, width); addBank(group, xs, 1, crest, base, scale, width)
   const water = addWaterSurface(group, xs, current, base, scale, P.clarified, 0.88, true)
   const tint = water.mesh.geometry.getAttribute('color')
+  const normalTint = tint.array.slice(), forecasts = []
   for (let i = 0; i < tint.count; i += 1) { const section = clamp(Math.round(Math.floor(i / 21) / water.rows * (count - 1)), 0, count - 1); if (current[section] >= warn[section]) tint.setXYZ(i, 0.95, 0.32, 0.12) }
   tint.needsUpdate = true
 
   const keep = schemes.find(s => s.code === 'keep'), active = schemes.find(s => s.code === selectedScheme)
   const delta = keep && active && active.code !== 'keep' ? num(active.maxLevel) - num(keep.maxLevel) : 0
   if (compare) {
-    addWaterSurface(group, xs, forecast, base, scale, P.red, 0.23)
-    addWaterSurface(group, xs, forecast.map(v => v + delta), base, scale, P.violet, 0.36)
+    tasks.push({ name: '洪峰预演对比水面', priority: 2, build: () => { forecasts.push(addWaterSurface(group, xs, forecast, base, scale, P.red, 0.23).mesh, addWaterSurface(group, xs, forecast.map(v => v + delta), base, scale, P.violet, 0.36).mesh); return null } })
   }
   for (const [levels, color] of [[warn, P.yellow], [crest, P.red]]) for (const side of [-1, 1]) {
     addLine(group, xs.map((x, i) => new THREE.Vector3(x, heightAt(levels[i], base, scale), side * (width / 2 + 3.8) + center(x))), color, 0.88)
   }
   const labels = [], effects = []
-  sorted.forEach((section, i) => {
-    const x = xs[i], z = center(x), crestY = heightAt(crest[i], base, scale), levelY = heightAt(current[i], base, scale)
+  sorted.forEach((section, i) => tasks.push({ name: '断面标尺 ' + (section.name || i + 1), priority: 2, build: () => {
+    const x = xs[i], z = center(x), crestY = heightAt(crest[i], base, scale)
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, Math.max(1, crestY - 0.62), 10), material(P.steelLight, { metalness: 0.42 })); pole.position.set(x, 0.62 + Math.max(1, crestY - 0.62) / 2, z); pole.castShadow = true; group.add(pole)
     const ruler = new THREE.Mesh(new THREE.BoxGeometry(0.22, Math.max(1.1, crestY - 0.9), 0.18), material(P.white, { emissive: P.cyan, emissiveIntensity: 0.18 })); ruler.position.set(x, 0.68 + Math.max(1.1, crestY - 0.9) / 2, z + 0.24); group.add(ruler)
     const crestSign = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.4, 0.12), material(P.navy, { emissive: P.blue, emissiveIntensity: 0.22 })); crestSign.position.set(x, crestY + 0.52, z); group.add(crestSign)
+    return null
+  } }))
+  sorted.forEach((section, i) => tasks.push({ name: '断面预警光环与标签 ' + (section.name || i + 1), priority: 3, build: () => {
+    const x = xs[i], z = center(x), crestY = heightAt(crest[i], base, scale), levelY = heightAt(current[i], base, scale)
     const beacon = WaterEffects.createBeaconRing({ radius: 0.72, height: 0.12, color: current[i] >= crest[i] ? P.red : P.orange })
-    beacon.group.position.set(x, levelY + 0.12, z); group.add(beacon.group); effects.push({ beacon, active: current[i] >= warn[i] })
-    labels.push({ id: 'flood-section-' + section.id, html: '<b>' + safe(section.name || ('断面 ' + (i + 1))) + '</b><br><span>水位 ' + current[i].toFixed(2) + ' m · 警戒 ' + warn[i].toFixed(2) + ' m</span>', anchor: new THREE.Vector3(x, crestY + 1, z), priority: 2, cls: current[i] >= warn[i] ? 'flood3d-label-alert' : 'flood3d-label-normal' })
-  })
+    beacon.group.position.set(x, levelY + 0.12, z); group.add(beacon.group); effects.push({ beacon, section: i, baseY: levelY + 0.12 })
+    const level = current[i] + num(stormRef.current?.hydraulics?.rainIntensity) * 1.4
+    labels.push({ id: 'flood-section-' + section.id, html: '<b>' + safe(section.name || ('断面 ' + (i + 1))) + '</b><br><span>水位 ' + level.toFixed(2) + ' m · 警戒 ' + warn[i].toFixed(2) + ' m</span>', anchor: new THREE.Vector3(x, crestY + 1, z), priority: 2, cls: level >= warn[i] ? 'flood3d-label-alert' : 'flood3d-label-normal' })
+    engine.setLabels?.(labels)
+    return null
+  } }))
   // Flow ribbon supplies moving directional marks over the channel.
-  const flow = WaterEffects.createFlowRibbon(xs.map(x => new THREE.Vector3(x, 0.92, center(x))), { width: 0.34, color: P.effluent, arrowColor: P.white, speed: 0.45, yOffset: 0 })
-  group.add(flow.mesh); effects.push({ flow })
+  let weather = null, rain = null
+  tasks.push({ name: '河道流光与河谷暴雨', priority: 3, build: () => {
+    const flow = WaterEffects.createFlowRibbon(xs.map(x => [x, 0.92, center(x)]), { width: 0.34, color: P.effluent, arrowColor: P.white, speed: 0.45, yOffset: 0 })
+    group.add(flow.mesh); effects.push({ flow })
+    weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [130, 64], height: 34, count: engine.lowGpu ? 160 : 480 }) || null
+    if (!weather) { rain = WaterEffects.createRainField({ count: engine.lowGpu ? 120 : 360, area: [130, 64], height: 34, color: P.effluentHi }); rain.points.position.y = 2; group.add(rain.points) }
+    return null
+  } })
   const viewMap = {
     all: VIEWS.all,
     upstream: { ...VIEWS.upstream, target: [xs[0], 2, center(xs[0])] },
@@ -122,23 +140,52 @@ function makeScene(engine, sections, schemes, selectedScheme, compare, view) {
   }
   engine.setViews?.(viewMap)
   engine.setLabels?.(labels)
-  engine.setLabelsVisible?.(true)
   engine.goView?.(view, true)
-  engine.setTick?.((t, dt) => { water.update(t); effects.forEach(item => item.beacon?.update(t, item.active)); effects.forEach(item => item.flow?.update(dt)) })
+  let lastTick = engine.t || 0, lastRain = -1
+  engine.setTick?.(t => {
+    const elapsed = t - lastTick
+    if (elapsed < (engine.lowGpu || engine._controlsMoving || engine.animations?.length ? 1 / 12 : 1 / 24)) return
+    lastTick = t
+    const intensity = clamp(num(stormRef.current?.hydraulics?.rainIntensity), 0, 1), rainLevel = intensity * 1.4
+    water.update(t * (1 + intensity * 1.8), rainLevel * scale)
+    forecasts.forEach(mesh => { mesh.position.y = rainLevel * scale })
+    if (lastRain !== intensity) {
+      lastRain = intensity
+      for (let i = 0; i < tint.count; i++) { const at = clamp(Math.round(Math.floor(i / 21) / water.rows * (count - 1)), 0, count - 1); if (current[at] + rainLevel >= warn[at]) tint.setXYZ(i, 0.95, 0.32, 0.12); else tint.setXYZ(i, normalTint[i * 3], normalTint[i * 3 + 1], normalTint[i * 3 + 2]) }
+      tint.needsUpdate = true
+      labels.forEach((label, i) => { const level = current[i] + rainLevel; label.html = '<b>' + safe(sorted[i].name || ('断面 ' + (i + 1))) + '</b><br><span>水位 ' + level.toFixed(2) + ' m · 警戒 ' + warn[i].toFixed(2) + ' m</span>'; label.cls = level >= warn[i] ? 'flood3d-label-alert' : 'flood3d-label-normal' })
+      engine.setLabels?.(labels)
+    }
+    water.mesh.material.emissive.set(current.some((value, i) => value + rainLevel >= warn[i]) ? P.red : P.clarified)
+    if (rain) { rain.points.visible = intensity > 0; rain.update(elapsed, intensity) }
+    weather?.update?.(t, elapsed, intensity)
+    effects.forEach(item => {
+      if (item.beacon) { const i = item.section, level = current[i] + rainLevel; item.beacon.setColor(level >= warn[i] ? P.red : P.orange); item.beacon.group.position.y = item.baseY + rainLevel * scale; item.beacon.update(t, level >= warn[i]) }
+      item.flow?.update(elapsed * (1 + intensity * 1.8))
+    })
+  })
   return () => {
-    engine.setTick?.(() => {})
+    engine.setTick?.(null)
     engine.setLabels?.([])
     group.removeFromParent()
+    effects.forEach(item => { item.beacon?.group.removeFromParent(); item.flow?.mesh.removeFromParent() })
+    rain?.points.removeFromParent()
     group.traverse(obj => { obj.geometry?.dispose?.(); if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose()); else obj.material?.dispose?.() })
     effects.forEach(item => { item.beacon?.dispose?.(); item.flow?.dispose?.() })
+    rain?.dispose(); weather?.dispose?.()
   }
 }
 
 export default function FloodRouting3D({ profileData, rehearsalData, hour, onHourChange, river, scheme }) {
   const timerRef = useRef(null)
-  const [engine, setEngine] = useState(null), [localHour, setLocalHour] = useState(hour ?? 0), [view, setView] = useState('all'), [compare, setCompare] = useState(true), [playing, setPlaying] = useState(false), [labelsOn, setLabelsOn] = useState(true)
+  const [engine, setEngine] = useState(null), [localHour, setLocalHour] = useState(hour ?? 0), [view, setView] = useState('all'), [compare, setCompare] = useState(true), [playing, setPlaying] = useState(false), [labelsOn, setLabelsOn] = useState(true), [loadProgress, setLoadProgress] = useState(0)
+  const storm = useStormSim()
+  const stormRef = useRef(storm)
+  stormRef.current = storm
+  const viewRef = useRef(view)
+  viewRef.current = view
   const sections = useMemo(() => (Array.isArray(profileData?.sections) ? profileData.sections : []).filter(s => s && Number.isFinite(Number(s.chainage))), [profileData])
-  const schemes = Array.isArray(rehearsalData?.schemes) ? rehearsalData.schemes : []
+  const schemes = Array.isArray(rehearsalData?.schemes) ? rehearsalData.schemes : EMPTY
   const activeScheme = scheme || schemes.find(s => s.code !== 'keep')?.code || schemes[0]?.code || 'keep'
   const shownHour = hour == null ? localHour : num(hour)
   const changeHour = useCallback(next => { setLocalHour(next); onHourChange?.(next) }, [onHourChange])
@@ -152,8 +199,13 @@ export default function FloodRouting3D({ profileData, rehearsalData, hour, onHou
   }, [playing, shownHour, changeHour])
   useEffect(() => {
     if (!engine || sections.length < 2) return undefined
-    return makeScene(engine, sections, schemes, activeScheme, compare, view)
-  }, [engine, sections, schemes, activeScheme, compare, view])
+    setLoadProgress(0)
+    const tasks = [{ name: '河道底板与核心水网', priority: 1, build: () => null }]
+    const dispose = makeScene(engine, sections, schemes, activeScheme, compare, viewRef.current, stormRef, tasks)
+    const loader = createProgressiveLoader(engine.root, tasks, { batchMs: 1, onProgress: progress => { setLoadProgress(progress); engine.markActive?.(); engine.refreshShadow?.() } })
+    const frame = requestAnimationFrame(() => loader.start())
+    return () => { cancelAnimationFrame(frame); loader.cancel(); dispose() }
+  }, [engine, sections, schemes, activeScheme, compare])
   useEffect(() => { engine?.setLabelsVisible?.(labelsOn) }, [engine, labelsOn])
   const toolbar = <div className="flood3d-toolbar">
     <button type="button" className={'flood3d-tool ' + (compare ? 'on' : '')} aria-pressed={compare} onClick={() => setCompare(v => !v)}><i className="f3d-compare-mark" />{compare ? '隐藏预演对比' : '叠显预演对比'}</button>
@@ -161,7 +213,8 @@ export default function FloodRouting3D({ profileData, rehearsalData, hour, onHou
   </div>
   if (sections.length < 2) return <div className="flood3d-empty"><span className="flood3d-empty-icon">≈</span><b>当前河段暂无足够断面</b><small>至少需要两个有效断面才能构建洪水演进沙盘</small></div>
   return <section className="flood3d-shell" aria-label="三维洪水演进沙盘">
-    <TwinCanvas className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} legend={<div className="flood3d-legend"><span><i className="water" />当前水位</span><span><i className="warn" />超警水面</span>{compare && <><span><i className="keep" />维持现状洪峰</span><span><i className="scheme" />当前方案水面</span></>}</div>} onEngineReady={ready}>
+    <TwinCanvas className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />当前水位</span><span><i className="warn" />超警水面</span>{compare && <><span><i className="keep" />维持现状洪峰</span><span><i className="scheme" />当前方案水面</span></>}</div>} onEngineReady={ready}>
+      <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="hydro" compact /></div>
       <div className="flood3d-heading"><span className="flood3d-live"><i /> 三维演进沙盘</span><b>{river || profileData?.river || '流域河道'}</b><small>{profileData?.at || ('相对现在 ' + (shownHour > 0 ? '+' : '') + shownHour + ' h')}</small><em>堤顶随断面 crest 建模 · 河道约 110 m · {schemes.find(s => s.code === activeScheme)?.name || '未选择方案'}</em></div>
     </TwinCanvas>
     <div className="flood3d-controls"><button type="button" className={'flood3d-play ' + (playing ? 'on' : '')} onClick={() => setPlaying(v => !v)}>{playing ? 'Ⅱ 暂停' : '▶ 推演播放'}</button><div className="flood3d-timeline">{HOURS.map(value => <button type="button" key={value} className={shownHour === value ? 'on' : ''} onClick={() => { changeHour(value); setPlaying(false) }}><span>{value === 0 ? '现在' : (value > 0 ? '+' : '−') + Math.abs(value) + 'h'}</span><i /></button>)}</div><span className="flood3d-river-name">{river || profileData?.river || '流域河道'}</span></div>
