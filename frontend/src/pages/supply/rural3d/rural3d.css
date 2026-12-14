@@ -1,0 +1,56 @@
+.rural3d-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 560px;
+  overflow: hidden;
+  color: #dceeff;
+  background: radial-gradient(ellipse at 50% 45%, #10314c 0%, #071827 56%, #030b15 100%);
+  font: 13px/1.45 "Microsoft YaHei", sans-serif;
+}
+.rural3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rural3d-header, .rural3d-toolbar, .rural3d-data, .rural3d-device-card, .rural3d-float-label {
+  position: absolute;
+  border: 1px solid rgba(91, 174, 218, .24);
+  background: rgba(4, 18, 32, .83);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .24), inset 0 1px rgba(163, 222, 255, .04);
+  backdrop-filter: blur(10px);
+}
+.rural3d-header { top: 20px; left: 22px; display: flex; align-items: center; gap: 20px; min-width: 240px; padding: 12px 14px 11px 18px; border-left: 3px solid #43c4eb; }
+.rural3d-header small, .rural3d-card-head small { display: block; color: #6da9c8; font-size: 10px; letter-spacing: .12em; }
+.rural3d-header h2 { margin: 3px 0 0; color: #eefaff; font-size: 18px; font-weight: 600; }
+.rural3d-close { width: 29px; height: 29px; margin-left: auto; border: 1px solid #31516a; border-radius: 50%; color: #b7d8eb; background: #0b263a; font-size: 21px; cursor: pointer; }
+.rural3d-toolbar { top: 22px; right: 22px; display: flex; align-items: center; gap: 6px; padding: 7px; }
+.rural3d-toolbar button { padding: 8px 11px; border: 1px solid transparent; border-radius: 3px; color: #9bb9ca; background: transparent; cursor: pointer; white-space: nowrap; }
+.rural3d-toolbar button:hover, .rural3d-toolbar button.active { border-color: rgba(59, 191, 229, .38); color: #b7f0ff; background: rgba(23, 111, 147, .24); }
+.rural3d-toggle, .rural3d-alpha { display: flex; align-items: center; gap: 7px; padding: 0 8px; color: #90afc1; white-space: nowrap; }
+.rural3d-toggle input { accent-color: #40bfdf; }
+.rural3d-alpha input { width: 90px; accent-color: #43c4eb; }
+.rural3d-alpha b { min-width: 34px; color: #c7ecf7; font-variant-numeric: tabular-nums; }
+.rural3d-data { top: 98px; left: 22px; display: grid; grid-template-columns: repeat(2, minmax(110px, 1fr)); gap: 12px 22px; width: 290px; padding: 16px; }
+.rural3d-data div span { display: block; color: #739bb2; font-size: 11px; }
+.rural3d-data div b { display: block; margin-top: 3px; color: #bdefff; font-size: 18px; font-variant-numeric: tabular-nums; }
+.rural3d-data > small { grid-column: 1 / -1; padding-top: 9px; border-top: 1px solid rgba(111, 166, 192, .18); color: #7695a8; font-size: 10px; }
+.rural3d-device-card { right: 22px; bottom: 26px; width: 310px; padding: 16px; }
+.rural3d-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rural3d-card-head b { display: block; margin-top: 4px; color: #d6f4ff; font-size: 15px; }
+.rural3d-card-head select { max-width: 115px; padding: 6px; border: 1px solid #294c64; color: #aad2e4; background: #0a2032; }
+.rural3d-device-card p { margin: 11px 0; color: #7da6bb; font-size: 11px; }
+.rural3d-device-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid rgba(111, 166, 192, .18); }
+.rural3d-device-card dl div { display: flex; justify-content: space-between; gap: 8px; }
+.rural3d-device-card dt { color: #7798ab; }
+.rural3d-device-card dd { margin: 0; color: #c2e9f7; font-variant-numeric: tabular-nums; }
+.rural3d-series { display: flex; justify-content: space-between; margin-top: 12px; padding-top: 9px; border-top: 1px solid rgba(111, 166, 192, .18); color: #73a0b7; font-size: 11px; }
+.rural3d-series b { color: #a9dfed; }
+.rural3d-float-label { display: flex; flex-direction: column; gap: 3px; width: max-content; max-width: 240px; padding: 8px 12px; pointer-events: none; }
+.rural3d-label-main { top: 35%; left: 47%; }
+.rural3d-label-quality { top: 57%; left: 59%; }
+.rural3d-float-label b { color: #d7f6ff; font-size: 12px; }
+.rural3d-float-label span { color: #7ca7bd; font-size: 10px; }
+.rural3d-float-label .warning { color: #ffc466; }
+@media (max-width: 980px) {
+  .rural3d-toolbar { top: auto; right: 12px; bottom: 12px; left: 12px; flex-wrap: wrap; justify-content: center; }
+  .rural3d-header { top: 12px; left: 12px; }
+  .rural3d-data { top: 90px; left: 12px; width: 240px; }
+  .rural3d-device-card { right: 12px; bottom: 78px; width: min(290px, calc(100% - 24px)); }
+}
