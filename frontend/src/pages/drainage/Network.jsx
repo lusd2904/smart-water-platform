@@ -400,7 +400,6 @@ export default function Network() {
   return <>
     {toast}
     <HudStage bg={<Map3D m={m} />}>
-    <P5BPanel domain="drainage" topic="network" title="水力情景 · 管网养护" />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <HudKpis>
@@ -419,6 +418,7 @@ export default function Network() {
           <div className="drh-float">
             <div className="row"><Icon n="layers" s={13} c="var(--hud-primary)" /><span>z<span className="num">{fmt(info.z, 1)}</span> · ≥DN<span className="num">{info.minD}</span> · 已渲染 <b className="num t-cyan">{fmt(info.n, 0)}</b> 段</span></div>
             {info.z >= MANHOLE_MIN_Z && <div className="row"><span>检查井 <b className="num t-cyan">{fmt(mhList.length, 0)}</b> 座{mhTrunc && '(截断)'}</span></div>}
+            <div className="row" style={{ marginTop: 4, justifyContent: 'flex-end' }}><P5BPanel domain="drainage" topic="network" title="水力情景 · 管网养护" compact /></div>
           </div>
         </div>
       </div>

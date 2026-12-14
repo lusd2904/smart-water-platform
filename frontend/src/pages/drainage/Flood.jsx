@@ -274,7 +274,6 @@ export default function Flood() {
   }) : null
 
   return <div className='drh-c'>
-    <P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" />
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudKpis>
@@ -325,7 +324,7 @@ export default function Flood() {
       </div>
 
       <HudPanel title='城市内涝积水与联排态势一张图' icon='map' noPad flex={1}
-        ext={<span>{modeTxt} · 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%</span>}>
+        ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{modeTxt} · 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%<P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" compact /></span>}>
         <div className='drh-mapwrap'>
           <Map3D m={m} right={12} bottom={-40}>
             <div className='drh-ovl tl drh-float'>

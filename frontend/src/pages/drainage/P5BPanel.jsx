@@ -6,7 +6,20 @@ import { addPointLayer, setData, fc, pointFeature, EMPTY_FC } from '../../compon
 import './p5b.css'
 
 const CALIBER = '演示口径，非考核'
-const text = value => value == null ? '—' : typeof value === 'boolean' ? (value ? '是' : '否') : String(value)
+const ISO_Z = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/
+const fmtIso = s => {
+  const d = new Date(s)
+  if (Number.isNaN(d.getTime())) return s
+  const p = n => String(n).padStart(2, '0')
+  const c = new Date(d.getTime() + 8 * 3600 * 1000)
+  return `${p(c.getUTCMonth() + 1)}-${p(c.getUTCDate())} ${p(c.getUTCHours())}:${p(c.getUTCMinutes())}`
+}
+const text = value => {
+  if (value == null) return '—'
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  const s = String(value)
+  return ISO_Z.test(s) ? fmtIso(s) : s
+}
 
 // Clear the previous scope/result before a new request; stale responses never replace current data.
 function useP5Data(domain, topic, period, objectId) {

@@ -36,3 +36,4 @@
 
 .p5b-map-toggle { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px; margin-top: 4px; background: #102f44; color: #d3ecf7; border-radius: 5px; font-size: 12px; }
 .p5b-compact { padding: 3px 9px; font-size: 11px; margin-left: 6px; white-space: nowrap; flex: none; }
+.drh-float .p5b-compact { margin-left: 0; }
