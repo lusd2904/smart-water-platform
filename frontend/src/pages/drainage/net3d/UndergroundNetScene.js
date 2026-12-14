@@ -9,7 +9,10 @@ const MAX_PIPE_SEGMENTS = 4
 const MAX_PIPE_INSTANCES = MAX_PIPES * MAX_PIPE_SEGMENTS
 const MAX_MANHOLE_LABELS = 14
 const MAX_FLOW_ARROWS = 72
-const MAX_PROGRAM_VARIANTS = 8
+const MAX_PROGRAM_VARIANTS = 32
+const TARGET_PIPE_SCREEN_WIDTH_RATIO = 0.78
+const MANHOLE_NEAR_DISTANCE_RATIO = 0.9
+const MIN_PROGRAM_AUDIT_SAMPLES = 10
 const PIPE_WIDTHS_PIXELS = Object.freeze([3, 5, 7, 9])
 const PIPE_RADIUS_PIXELS = Object.freeze(PIPE_WIDTHS_PIXELS.map(width => width / 2))
 const LABEL_COLLISION_GAP_PIXELS = 14
@@ -19,6 +22,8 @@ const PIPE_BUILD_SLICE_MS = 6
 const DEFAULT_CLIP_Y = 0.2
 const PREWARM_PAUSE_REASON = 'underground-net3d-prewarm'
 const HL_COLOR = 0xb37feb
+const programObjectIds = new WeakMap()
+let nextProgramObjectId = 1
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const num = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback
 const coord = p => {
@@ -85,8 +90,11 @@ function projectedData(lines, manholes) {
   return { lng0, lat0, scale, fitBounds, farthest, point }
 }
 
-function addBox(parent, w, h, d, x, y, z, material) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); mesh.position.set(x, y, z); parent.add(mesh); return mesh
+function enableInstanceColors(mesh) {
+  if (!mesh?.instanceMatrix?.count || mesh.instanceColor) return mesh
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 3).fill(1), 3)
+  mesh.instanceColor.needsUpdate = true
+  return mesh
 }
 function simplifyPolyline(coords, maxSegments = MAX_PIPE_SEGMENTS) {
   if (coords.length <= maxSegments + 1) return coords
@@ -208,7 +216,7 @@ export function createUndergroundNetViews(camera, bounds, insets = {}) {
   const tanX = tanY * Math.max(0.01, camera?.aspect || 1)
   const screenLeft = -1 + 2 * Math.max(.1, insets.left || 0), screenRight = 1 - 2 * Math.max(.1, insets.right || 0)
   const screenTop = 1 - 2 * (insets.top || 0), screenBottom = -1 + 2 * (insets.bottom || 0)
-  const offsetX = (screenLeft + screenRight) / 2, offsetY = (screenTop + screenBottom) / 2
+  const offsetX = 0, offsetY = 0
   const corners = []
   for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z).sub(center))
   const fit = (label, direction) => {
@@ -217,15 +225,36 @@ export function createUndergroundNetViews(camera, bounds, insets = {}) {
     const up = new THREE.Vector3().crossVectors(forward, right).normalize()
     // Fit the network bounds inside the unobstructed canvas area.
     const fittedDistance = corners.reduce((max, corner) => {
-      const point = corner.clone().multiplyScalar(1.04), x = point.dot(right) / tanX, y = point.dot(up) / tanY, z = point.dot(forward)
+      const x = corner.dot(right) / tanX, y = corner.dot(up) / tanY, z = corner.dot(forward)
       return Math.max(max, (x + screenRight * z) / Math.max(.01, screenRight - offsetX), (-x - screenLeft * z) / Math.max(.01, offsetX - screenLeft), (y + screenTop * z) / Math.max(.01, screenTop - offsetY), (-y - screenBottom * z) / Math.max(.01, offsetY - screenBottom), z + (camera?.near || .2) * 2)
     }, 4)
-    const minimumDistance = label === '地下透视全景' ? Math.max(size.x, size.z, 12) * 1.25 : 0
-    const distance = Math.max(fittedDistance, minimumDistance)
+    const distance = fittedDistance
     const target = center.clone().addScaledVector(right, -offsetX * distance * tanX).addScaledVector(up, -offsetY * distance * tanY)
     return { label, position: target.clone().addScaledVector(forward, distance).toArray(), target: target.toArray() }
   }
-  return { all: fit('地下透视全景', longX ? [0, .2, 1] : [1, .2, 0]), top: fit('正射俯瞰', longX ? [0, 1, .001] : [.001, 1, 0]), section: fit('低角度剖面', longX ? [.12, .24, 1] : [1, .24, .12]) }
+  const viewCoverage = (direction, view) => {
+    const forward = new THREE.Vector3(...direction).normalize()
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forward).normalize()
+    const up = new THREE.Vector3().crossVectors(forward, right).normalize()
+    const distance = new THREE.Vector3(...view.position).distanceTo(new THREE.Vector3(...view.target))
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const corner of corners) {
+      const depth = Math.max(camera?.near || .2, distance - corner.dot(forward))
+      const x = corner.dot(right) / (depth * tanX), y = corner.dot(up) / (depth * tanY)
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+    }
+    const widthRatio = (maxX - minX) / 2, heightRatio = (maxY - minY) / 2
+    const blankPenalty = Math.max(0, (1 - maxY) / 2 - (insets.top || 0)) * .25 + Math.max(0, (1 + minY) / 2 - (insets.bottom || 0)) * .08
+    return { score: Math.min(widthRatio / TARGET_PIPE_SCREEN_WIDTH_RATIO, heightRatio / Math.max(.2, screenTop - screenBottom)) - blankPenalty, widthRatio, heightRatio }
+  }
+  let all = null, bestScore = -Infinity
+  for (let pitchDegrees = 0; pitchDegrees <= 50; pitchDegrees += 2) for (let yawDegrees = -40; yawDegrees <= 40; yawDegrees += 2) {
+    const pitch = THREE.MathUtils.degToRad(pitchDegrees), yaw = THREE.MathUtils.degToRad(yawDegrees), cosPitch = Math.cos(pitch)
+    const direction = longX ? [Math.sin(yaw) * cosPitch, Math.sin(pitch), Math.cos(yaw) * cosPitch] : [Math.cos(yaw) * cosPitch, Math.sin(pitch), Math.sin(yaw) * cosPitch]
+    const view = fit('地下透视全景', direction), coverage = viewCoverage(direction, view)
+    if (coverage.score > bestScore) { bestScore = coverage.score; all = view }
+  }
+  return { all, top: fit('正射俯瞰', longX ? [0, 1, .001] : [.001, 1, 0]), section: fit('低角度剖面', longX ? [.12, .24, 1] : [1, .24, .12]) }
 }
 
 function assignDiameterTiers(pipes) {
@@ -263,10 +292,52 @@ function programVariantKey(object, material, scene, renderer) {
     material.customProgramCacheKey?.() || '', material.fog && scene.fog?.isFogExp2 ? 'fogExp2' : material.fog && scene.fog ? 'fog' : 'noFog', renderer.shadowMap?.enabled, scene.environment?.uuid || '',
   ].join(':')
 }
+function rendererProgramEntries(renderer) {
+  return (renderer?.info?.programs || []).map((program, index) => {
+    const cacheKey = program?.cacheKey ?? program?.program?.cacheKey ?? null
+    const name = program?.name ?? program?.program?.name ?? null
+    if (program && typeof program === 'object' && !programObjectIds.has(program)) programObjectIds.set(program, nextProgramObjectId++)
+    const id = cacheKey != null ? 'cache:' + cacheKey : program && typeof program === 'object' ? 'object:' + programObjectIds.get(program) : 'program:' + index
+    return { id, cacheKey, name, program }
+  })
+}
+function rendererProgramList(renderer) { return rendererProgramEntries(renderer).map(({ id, cacheKey, name }) => ({ id, cacheKey, name })) }
+function programSetDifference(before, after) {
+  const known = new Set(before.map(program => program.id))
+  return after.filter(program => !known.has(program.id))
+}
+function forceProgramLink(programEntry) {
+  const candidates = [programEntry?.program?.program, programEntry?.program, programEntry]
+  for (const candidate of candidates) {
+    if (typeof candidate?.getUniforms === 'function') { candidate.getUniforms(); return 'uniforms' }
+    if (typeof candidate?.getAttributes === 'function') { candidate.getAttributes(); return 'attributes' }
+  }
+  throw new Error('compiled program does not expose a synchronous link check')
+}
+function framePipeEnvelope(camera, entries, renderer, host) {
+  if (!camera || !entries.length) return { pipeScreenWidthRatio: 0, topBlankRatio: 0, bottomBlankRatio: 0 }
+  camera.updateMatrixWorld(true)
+  const width = Math.max(1, renderer?.domElement?.clientWidth || host?.clientWidth || 1)
+  const height = Math.max(1, renderer?.domElement?.clientHeight || host?.clientHeight || 1)
+  const projected = []
+  const point = new THREE.Vector3()
+  for (const entry of entries) for (const endpoint of [entry.a, entry.b]) {
+    point.copy(endpoint).project(camera)
+    if (point.z >= -1 && point.z <= 1) projected.push({ x: (point.x + 1) * .5 * width, y: (1 - point.y) * .5 * height })
+  }
+  if (!projected.length) return { pipeScreenWidthRatio: 0, topBlankRatio: 0, bottomBlankRatio: 0 }
+  const radiusPixels = entries.reduce((max, entry) => {
+    const depth = Math.max(camera.position.distanceTo(entry.a), camera.near)
+    return Math.max(max, entry.radius * height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth))
+  }, 0)
+  const minX = Math.min(...projected.map(point => point.x)) - radiusPixels, maxX = Math.max(...projected.map(point => point.x)) + radiusPixels
+  const minY = Math.min(...projected.map(point => point.y)) - radiusPixels, maxY = Math.max(...projected.map(point => point.y)) + radiusPixels
+  return { pipeScreenWidthRatio: clamp((maxX - minX) / width, 0, 1), topBlankRatio: clamp(minY / height, 0, 1), bottomBlankRatio: clamp((height - maxY) / height, 0, 1) }
+}
 export function createUndergroundNetScene(engine, { lines = [], manholes = [], sensors = [], crossConnects = [], trace = null, colorMode = 'kind', shellAlpha = 0.15, storm = {}, stormRef, onLoadProgress, onPickPipe, onPickManhole } = {}) {
   const setupStartedAt = nowMs()
   const debugEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location?.search || '').get('debug3d') === '1'
-  const diagnostics = { synchronousSetupMs: 0, pipeBuildSlices: 0, maxPipeBuildSliceMs: 0, totalPipeBuildMs: 0, progressiveTasks: [], phaseTimings: [], longTasks: [], programVariants: [], programWarmupCount: 0, programWarmupMs: 0, programWarmupPerProgramMs: [], programWarmupForcedLink: false, programWarmupErrors: [], postRevealPrograms: { baseline: null, maxDelta: null, observedMs: 0, samples: [] } }
+  const diagnostics = { synchronousSetupMs: 0, pipeBuildSlices: 0, maxPipeBuildSliceMs: 0, totalPipeBuildMs: 0, progressiveTasks: [], phaseTimings: [], longTasks: [], programVariants: [], programWarmupCount: 0, programWarmupMs: 0, programWarmupNewProgramCount: 0, programWarmupCacheHitCount: 0, programWarmupPerProgramMs: [], programWarmupForcedLink: false, programWarmupErrors: [], postRevealPrograms: { baseline: null, maxDelta: null, newPrograms: [], observedMs: 0, samples: [] } }
   const perfId = 'underground-net3d-' + Math.round(setupStartedAt * 1000)
   const measurePhase = (name, callback) => {
     const startedAt = nowMs(), startMark = perfId + ':' + name + ':start', endMark = perfId + ':' + name + ':end', measureName = perfId + ':' + name
@@ -314,30 +385,47 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const fallbackManholeCount = selectedHoles.filter(hole => hole.synthetic).length
   const hitTargets = [], projection = measurePhase('project-network', () => projectedData(selectedPipes, selectedHoles))
   if (!projection) { root.visible = true; engine.resume?.(PREWARM_PAUSE_REASON); onLoadProgress?.(100); return { root, empty: true, dispose: () => { scene.remove(root); root.clear() } } }
-  // Only the robust district extent drives framing; every selected outlier still gets a mesh.
-  const extent = projection.fitBounds
-  const bounds = new THREE.Box3().setFromPoints([projection.point([extent.minLng, extent.minLat]), projection.point([extent.maxLng, extent.maxLat])])
-  bounds.min.y = -4.8; bounds.max.y = .3
+  const pipeWorldBounds = new THREE.Box3()
+  for (const pipe of selectedPipes) for (const coordinate of pipe.coords) pipeWorldBounds.expandByPoint(projection.point(coordinate).setY(-pipeDepth(pipe.kind)))
+  if (pipeWorldBounds.isEmpty()) {
+    const extent = projection.fitBounds
+    pipeWorldBounds.setFromPoints([projection.point([extent.minLng, extent.minLat]), projection.point([extent.maxLng, extent.maxLat])])
+    pipeWorldBounds.min.y = -4.8; pipeWorldBounds.max.y = .3
+  } else {
+    pipeWorldBounds.min.y -= .3; pipeWorldBounds.max.y += .3
+  }
+  const pipeFootprint = pipeWorldBounds.getSize(new THREE.Vector3())
+  const framePaddingX = Math.max(pipeFootprint.x * .01, .08), framePaddingZ = Math.max(pipeFootprint.z * .01, .08)
+  const bounds = pipeWorldBounds.clone().expandByVector(new THREE.Vector3(framePaddingX, 0, framePaddingZ))
   const center = bounds.getCenter(new THREE.Vector3()), size = bounds.getSize(new THREE.Vector3())
   const sceneSpan = Math.max(size.x, size.z, 12)
   const diameterOf = pipe => clamp(num(pipe.diameter, 300), 80, 1600)
   const diameterTiers = assignDiameterTiers(selectedPipes), tierOf = pipe => diameterTiers.tierByPipe.get(pipe) ?? 0
   const radiusOf = pipe => sceneSpan * PIPE_RADIUS_PIXELS[tierOf(pipe)] * .00135
-  const groundWidth = Math.max(1, size.x * 1.04), groundDepth = Math.max(1, size.z * 1.04)
+  const groundWidth = Math.max(.1, pipeFootprint.x * 1.08), groundDepth = Math.max(.1, pipeFootprint.z * 1.08)
   const left = center.x - groundWidth / 2, back = center.z - groundDepth / 2
   const pending = [[], [], []]
   const shell = new THREE.Group(); shell.name = 'surface-shell'; shell.userData.shell = true; shell.userData.baseOpacity = shellAlpha; root.add(shell)
   const underground = new THREE.Group(); underground.name = 'geology-and-network'; root.add(underground)
   // Flat, unlit strata avoid software-renderer PBR/texture compilation on first open.
-  const terrainMaterials = [0x526f7d, 0x8a765c, 0x777366, 0x6a6254].map(color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: shellAlpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }))
+  const terrainColors = [0x526f7d, 0x8a765c, 0x777366, 0x6a6254]
+  const terrainMaterials = [
+    new THREE.MeshBasicMaterial({ color: terrainColors[0], transparent: true, opacity: shellAlpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: shellAlpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
+  ]
   const strata = [0, -1.5, -4, -8]
   pending[0].push(() => {
     const road = new THREE.Mesh(new THREE.PlaneGeometry(groundWidth, groundDepth), terrainMaterials[0]); road.name = 'surface-road'; road.userData.shell = true; road.userData.noClip = true; road.renderOrder = 1; road.rotation.x = -Math.PI / 2; road.position.set(center.x, 0.025, center.z); shell.add(road)
-    for (let i = 0; i < strata.length - 1; i++) { const top = strata[i], bottom = strata[i + 1], h = top - bottom, material = terrainMaterials[i + 1]
+    const soilBoxes = []
+    for (let i = 0; i < strata.length - 1; i++) { const top = strata[i], bottom = strata[i + 1], h = top - bottom, color = terrainColors[i + 1]
       // Leave the near sides open so the soil section cannot hide the pipes.
-      for (const wall of [addBox(shell, groundWidth, h, .6, center.x, (top + bottom) / 2, back, material), addBox(shell, .6, h, groundDepth, left, (top + bottom) / 2, center.z, material)]) { wall.userData.shell = true; wall.renderOrder = 1 }
+      soilBoxes.push({ w: groundWidth, h, d: .6, x: center.x, y: (top + bottom) / 2, z: back, color }, { w: .6, h, d: groundDepth, x: left, y: (top + bottom) / 2, z: center.z, color })
     }
-    const base = addBox(shell, groundWidth, .2, groundDepth, center.x, -8.1, center.z, terrainMaterials[3]); base.userData.shell = true; base.renderOrder = 1
+    soilBoxes.push({ w: groundWidth, h: .2, d: groundDepth, x: center.x, y: -8.1, z: center.z, color: terrainColors[3] })
+    const soil = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), terrainMaterials[1], soilBoxes.length), soilDummy = new THREE.Object3D()
+    soil.name = 'surface-soil-shell'; soil.userData.shell = true; soil.renderOrder = 1
+    soilBoxes.forEach((box, index) => { soilDummy.position.set(box.x, box.y, box.z); soilDummy.scale.set(box.w, box.h, box.d); soilDummy.updateMatrix(); soil.setMatrixAt(index, soilDummy.matrix); soil.setColorAt(index, new THREE.Color(box.color)) })
+    soil.instanceMatrix.needsUpdate = true; soil.computeBoundingSphere(); shell.add(soil)
     const framePoints = [], gridPoints = [], right = left + groundWidth, front = back + groundDepth
     const edge = (a, b) => framePoints.push(...a, ...b)
     for (const y of strata) { edge([left, y, back], [right, y, back]); edge([left, y, back], [left, y, front]) }
@@ -456,7 +544,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const updateManholeEmphasis = () => {
     if (!engine.camera) return
     const target = engine.controls?.target || center
-    const near = engine.camera.position.distanceTo(target) < sceneSpan * 1.25
+    const near = engine.camera.position.distanceTo(target) < sceneSpan * MANHOLE_NEAR_DISTANCE_RATIO
     const opacity = near ? .45 : .2
     if (near !== nearManholes || Math.abs(manholeMaterial.opacity - opacity) > .01) {
       nearManholes = near; refreshShaftVisibility(nearManholes, highlightedManholeIndex)
@@ -466,10 +554,13 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const shaftMesh = new THREE.InstancedMesh(holeGeometry, manholeMaterial, holeObjects.length)
   const coverMesh = new THREE.InstancedMesh(coverGeometry, manholeMaterial, holeObjects.length)
   shaftMesh.name = 'network-manhole-shafts'; coverMesh.name = 'network-manhole-covers'
+  enableInstanceColors(shaftMesh); enableInstanceColors(coverMesh)
   for (const mesh of [shaftMesh, coverMesh]) mesh.renderOrder = 5
   const waterMaterial = new THREE.MeshBasicMaterial({ color: 0x2ebfe0, transparent: true, opacity: .88, toneMapped: false, depthWrite: false })
   const waterMesh = new THREE.InstancedMesh(coverGeometry, waterMaterial, holeObjects.length); waterMesh.renderOrder = 6
   const barMesh = new THREE.InstancedMesh(coverGeometry, waterMaterial, holeObjects.length); barMesh.renderOrder = 6
+  waterMesh.name = 'network-manhole-water'; barMesh.name = 'network-manhole-levels'
+  enableInstanceColors(waterMesh); enableInstanceColors(barMesh)
   const setCylinder = (mesh, index, position, y, radius, height) => {
     holeDummy.position.set(position.x, y, position.z); holeDummy.quaternion.identity()
     holeDummy.scale.set(radius, height, radius); holeDummy.updateMatrix(); mesh.setMatrixAt(index, holeDummy.matrix)
@@ -480,10 +571,11 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     if (signature === shaftVisibilitySignature) return
     shaftVisibilitySignature = signature
     holeObjects.forEach((hole, index) => {
-      const visible = near || index === selectedIndex
+      const visible = near
       setCylinder(shaftMesh, index, hole.position, visible ? -hole.depth / 2 : 0, holeRadius * .72, visible ? hole.depth : .001)
     })
-    shaftMesh.visible = near || selectedIndex >= 0
+    shaftMesh.visible = near; coverMesh.visible = true
+    waterMesh.visible = near; barMesh.visible = near; junctions.visible = near
     shaftMesh.instanceMatrix.needsUpdate = true; shaftMesh.computeBoundingSphere()
   }
   const highlightManhole = index => {
@@ -507,14 +599,15 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     setCylinder(barMesh, index, hole.position, -.3, holeRadius * .24, .6)
     manholeHits.push({ index, manhole: hole.manhole, position: hole.position })
   })
-  refreshShaftVisibility(false, -1)
   for (const mesh of [shaftMesh, coverMesh, waterMesh, barMesh]) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere() }
   const junctionGeometry = new THREE.TorusGeometry(holeRadius * .76, holeRadius * .14, 7, 12, Math.PI)
   const junctions = new THREE.InstancedMesh(junctionGeometry, manholeMaterial, holeObjects.length); junctions.renderOrder = 5
+  junctions.name = 'network-manhole-junctions'; enableInstanceColors(junctions); junctions.visible = false
   holeObjects.forEach((hole, index) => {
     holeDummy.position.set(hole.position.x, -pipeDepth(hole.manhole.kind || 'WS'), hole.position.z); holeDummy.rotation.set(Math.PI / 2, 0, 0); holeDummy.scale.setScalar(1); holeDummy.updateMatrix(); junctions.setMatrixAt(index, holeDummy.matrix)
   })
   junctions.instanceMatrix.needsUpdate = true; junctions.computeBoundingSphere()
+  refreshShaftVisibility(false, -1)
   pending[1].push(() => { underground.add(shaftMesh, coverMesh, waterMesh, barMesh, junctions); return shaftMesh })
   const traceRows = Array.isArray(trace) ? trace : trace?.coordinates ? [trace] : trace?.lines || [], traceObjects = []
   const traceMat = new THREE.LineBasicMaterial({ color: 0xffe66d, transparent: true, opacity: .98, depthWrite: false })
@@ -558,6 +651,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const alertMaterial = new THREE.MeshBasicMaterial({ color: 0xff7a45, transparent: true, opacity: .95, depthWrite: false })
   const alertMesh = new THREE.InstancedMesh(alertGeometry, alertMaterial, alertPoints.length); alertMesh.renderOrder = 7
   alertMesh.name = 'network-alert-markers'
+  enableInstanceColors(alertMesh)
   alertPoints.forEach((position, index) => { const dummy = new THREE.Object3D(); dummy.position.copy(position); dummy.updateMatrix(); alertMesh.setMatrixAt(index, dummy.matrix) })
   alertMesh.instanceMatrix.needsUpdate = true; alertMesh.computeBoundingSphere()
   pending[1].push(() => { underground.add(alertMesh); return alertMesh })
@@ -567,18 +661,20 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   }) : []
   const riskMaterial = alertMaterial.clone(); riskMaterial.color.setHex(0xff4d4f)
   const riskMarkers = new THREE.InstancedMesh(alertGeometry, riskMaterial, riskPoints.length); riskMarkers.name = 'network-risk-markers'; riskMarkers.renderOrder = 7
+  enableInstanceColors(riskMarkers)
   riskPoints.forEach((position, index) => { const dummy = new THREE.Object3D(); dummy.position.copy(position); dummy.scale.setScalar(.72); dummy.updateMatrix(); riskMarkers.setMatrixAt(index, dummy.matrix) })
   riskMarkers.instanceMatrix.needsUpdate = true; riskMarkers.computeBoundingSphere()
   const surgeEntries = holeObjects.filter((_, index) => index % 8 === 0).slice(0, 8)
   const surgeMesh = new THREE.InstancedMesh(alertGeometry, alertMaterial, surgeEntries.length)
   surgeMesh.name = 'network-surge-markers'; surgeMesh.renderOrder = 7; surgeMesh.visible = false
+  enableInstanceColors(surgeMesh)
   surgeEntries.forEach((hole, index) => { const dummy = new THREE.Object3D(); dummy.position.set(hole.position.x, .15, hole.position.z); dummy.scale.setScalar(.01); dummy.updateMatrix(); surgeMesh.setMatrixAt(index, dummy.matrix) })
   surgeMesh.instanceMatrix.needsUpdate = true; surgeMesh.computeBoundingSphere()
   pending[1].push(() => { underground.add(alertMesh, riskMarkers, surgeMesh); return alertMesh })
   pending[2].push(...traceObjects.map(item => () => underground.add(item)), () => underground.add(arrows))
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
   const labelCandidates = spatialOrder(holeObjects, item => coord(item.manhole), () => 0, 10)
-  let labelsReady = false, labelUpdateTimer = null, lastLabelUpdateAt = 0, lastLabelSignature = null, labelVisibleCount = 0, labelVisiblePlacements = []
+  let labelsReady = false, labelUpdateTimer = null, lastLabelUpdateAt = 0, lastLabelSignature = null, labelVisibleCount = 0, labelVisiblePlacements = [], labelShortfallReason = null
   const updateLabels = () => {
     if (!labelsReady || !engine.camera) return labelVisibleCount
     engine.camera.updateMatrixWorld(true)
@@ -589,17 +685,31 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       if (labels.length >= MAX_MANHOLE_LABELS) break
       const code = String(item.manhole.code || item.manhole.id || '检查井')
       const projected = item.position.clone().setY(.55).project(engine.camera)
-      if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) continue
+      if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1.05 || Math.abs(projected.y) > 1.05) continue
       const x = (projected.x + 1) * .5 * width, y = (1 - projected.y) * .5 * height
       const textWidth = Array.from(code).reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 12 : 7), 0)
-      const rect = { x: x - Math.max(62, textWidth + 18) / 2, y: y - 36, w: Math.max(62, textWidth + 18), h: 24 }
-      if (rect.x < 4 || rect.x + rect.w > width - 4 || rect.y < 4 || rect.y + rect.h > height - 4) continue
-      if (placed.some(other => rect.x < other.x + other.w + LABEL_COLLISION_GAP_PIXELS && rect.x + rect.w + LABEL_COLLISION_GAP_PIXELS > other.x && rect.y < other.y + other.h + LABEL_COLLISION_GAP_PIXELS && rect.y + rect.h + LABEL_COLLISION_GAP_PIXELS > other.y)) continue
-      placed.push(rect)
+      const rectWidth = Math.max(62, textWidth + 18), rectHeight = 24, maxDx = Math.max(0, rectWidth / 2 - 10), out = x < width / 2 ? -1 : 1
+      const dxs = [0, out * .5 * maxDx, -out * .5 * maxDx, out * maxDx, -out * maxDx]
+      let bestRect = null
+      for (let level = 0; level < 4 && !bestRect; level++) {
+        const stem = 10 + level * (rectHeight + 4), top = y - stem - rectHeight
+        if (top < 2) break
+        for (const dx of dxs) {
+          const rect = { x: x - rectWidth / 2 + dx, y: top, w: rectWidth, h: rectHeight }
+          if (rect.x < 2 || rect.x + rect.w > width - 2) continue
+          if (placed.some(other => rect.x < other.x + other.w + LABEL_COLLISION_GAP_PIXELS && rect.x + rect.w + LABEL_COLLISION_GAP_PIXELS > other.x && rect.y < other.y + other.h + LABEL_COLLISION_GAP_PIXELS && rect.y + rect.h + LABEL_COLLISION_GAP_PIXELS > other.y)) continue
+          bestRect = rect; break
+        }
+      }
+      if (!bestRect) continue
+      placed.push(bestRect)
       labels.push({ id: 'net-manhole-' + item.index, html: '<b>' + escapeHtml(code) + '</b>', anchor: item.position.clone().setY(.55), priority: 2 })
     }
     labelVisibleCount = labels.length
     labelVisiblePlacements = placed.map(rect => ({ ...rect }))
+    labelShortfallReason = labelVisibleCount >= MAX_MANHOLE_LABELS ? null : holeObjects.length < MAX_MANHOLE_LABELS
+      ? `only ${holeObjects.length} manholes are available inside the selected pipe footprint`
+      : `${labelVisibleCount} of ${holeObjects.length} labels fit the current viewport without overlap`
     const signature = labels.map(label => label.id).join('|')
     if (signature !== lastLabelSignature) {
       lastLabelSignature = signature
@@ -780,14 +890,17 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       longTaskObserver.observe({ entryTypes: ['longtask'] })
     } catch { longTaskObserver = null }
   }
-  let programAuditTimer = null
+  let programAuditFrame = null
+  let cancelProgramAuditFrame = null
   const loadOptions = {
     batchMs: 10,
     onProgress: info => { onLoadProgress?.(Math.min(99, Math.round((info?.pct ?? 0) * 100))); engine?.markActive?.(100) },
     onDone: async () => {
       const startedAt = nowMs(), renderer = engine.renderer, renderScene = engine.scene || scene, samples = new Map()
+      const warmupBaselinePrograms = rendererProgramList(renderer)
       const collectVariants = () => root.traverse(object => {
         if (!object.geometry || !object.material) return
+        if (object.isInstancedMesh && object.count === 0) return
         const materials = Array.isArray(object.material) ? object.material : [object.material]
         for (const material of materials) {
           if (!material) continue
@@ -808,73 +921,78 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
         diagnostics.phaseTimings.push({ name: 'prewarm-programs', startTime: startedAt, durationMs: diagnostics.programWarmupMs })
         return
       }
-      let warmed = 0, warmupTarget = null
-      const warmupCamera = new THREE.PerspectiveCamera(50, 1, .1, 100)
-      warmupCamera.position.set(0, 0, 10); warmupCamera.lookAt(0, 0, 0); warmupCamera.updateProjectionMatrix(); warmupCamera.updateMatrixWorld(true)
-      const previousTarget = renderer?.getRenderTarget?.() ?? null
-      const previousViewport = renderer?.getViewport?.(new THREE.Vector4())
-      const previousScissor = renderer?.getScissor?.(new THREE.Vector4())
-      const previousScissorTest = renderer?.getScissorTest?.()
-      const previousAutoClear = renderer?.autoClear
-      if (renderer?.setRenderTarget && typeof renderer.render === 'function') warmupTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, stencilBuffer: false })
-      try {
-        let index = 0
-        for (const [key, sample] of samples) {
-          if (sceneDisposed) break
-          const programStartedAt = nowMs(), warmupScene = new THREE.Scene()
-          warmupScene.environment = renderScene.environment
-          warmupScene.fog = renderScene.fog
-          warmupScene.add(sample)
-          try {
-            if (typeof renderer.render !== 'function') throw new Error('renderer.render is required to force program linking')
-            renderer.compile(warmupScene, warmupCamera, renderScene)
-            if (warmupTarget) {
-              renderer.setRenderTarget(warmupTarget)
-              renderer.setViewport(0, 0, 1, 1)
-              renderer.setScissorTest(false)
-            }
-            renderer.autoClear = true
-            renderer.render(warmupScene, warmupCamera)
-            diagnostics.programWarmupForcedLink = true
-            warmed++
+      let warmed = 0
+      let index = 0
+      for (const [key, sample] of samples) {
+        if (sceneDisposed) break
+        const compileStartedAt = nowMs(), programBaseline = rendererProgramList(renderer), warmupScene = new THREE.Scene()
+        warmupScene.environment = renderScene.environment
+        warmupScene.fog = renderScene.fog
+        warmupScene.add(sample)
+        let compileDurationMs = 0
+        try {
+          if (!engine.camera) throw new Error('engine.camera is required to prepare the visible scene program')
+          renderer.compile(warmupScene, engine.camera, renderScene)
+          compileDurationMs = nowMs() - compileStartedAt
+          const addedPrograms = programSetDifference(programBaseline, rendererProgramEntries(renderer))
+          const linkedPrograms = []
+          for (const entry of addedPrograms) {
+            const linkStartedAt = nowMs()
+            const linkCheck = forceProgramLink(entry)
+            linkedPrograms.push({ cacheKey: entry.cacheKey, name: entry.name, linkCheck, linkDurationMs: nowMs() - linkStartedAt })
           }
-          catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
-          finally {
-            warmupScene.remove(sample)
-            if (warmupTarget) {
-              renderer.setRenderTarget(previousTarget)
-              if (previousViewport) renderer.setViewport(previousViewport)
-              if (previousScissor) renderer.setScissor(previousScissor)
-              if (previousScissorTest != null) renderer.setScissorTest(previousScissorTest)
-            }
-            if (previousAutoClear != null) renderer.autoClear = previousAutoClear
-            diagnostics.programWarmupPerProgramMs.push({ variant: key, durationMs: nowMs() - programStartedAt, programCount: renderer?.info?.programs?.length ?? null })
-            warmupScene.clear()
-          }
-          index++
-          if (index < samples.size) await new Promise(resolve => setTimeout(resolve, 0))
+          diagnostics.programWarmupPerProgramMs.push({ variant: key, durationMs: nowMs() - compileStartedAt, compileDurationMs, newProgramCount: linkedPrograms.length, cacheHit: linkedPrograms.length === 0, programs: linkedPrograms })
+          diagnostics.programWarmupForcedLink = true
+          warmed++
         }
-      } finally { warmupTarget?.dispose() }
+        catch (error) {
+          const message = String(error?.message || error)
+          diagnostics.programWarmupErrors.push(message)
+          diagnostics.programWarmupPerProgramMs.push({ variant: key, durationMs: nowMs() - compileStartedAt, compileDurationMs, newProgramCount: 0, cacheHit: false, programs: [], error: message })
+        }
+        finally { warmupScene.remove(sample); warmupScene.clear() }
+        index++
+        if (index < samples.size) await new Promise(resolve => setTimeout(resolve, 0))
+      }
       diagnostics.programWarmupCount = warmed
+      diagnostics.programWarmupNewProgramCount = programSetDifference(warmupBaselinePrograms, rendererProgramList(renderer)).length
+      diagnostics.programWarmupCacheHitCount = diagnostics.programWarmupPerProgramMs.filter(item => item.cacheHit).length
       diagnostics.programWarmupMs = nowMs() - startedAt
       diagnostics.phaseTimings.push({ name: 'prewarm-programs', startTime: startedAt, durationMs: diagnostics.programWarmupMs })
       if (sceneDisposed || warmed !== samples.size || diagnostics.programWarmupErrors.length) return
+      const programsBeforeReveal = rendererProgramList(renderer)
       const baseline = renderer?.info?.programs?.length ?? null
-      diagnostics.postRevealPrograms = { baseline, maxDelta: baseline == null ? null : 0, observedMs: 0, samples: [] }
+      const baselineIds = new Set(programsBeforeReveal.map(program => program.id)), revealedPrograms = new Map()
+      diagnostics.postRevealPrograms = { baseline, maxDelta: baseline == null ? null : 0, newPrograms: [], observedMs: 0, samples: [] }
       root.visible = true
       engine.resume?.(PREWARM_PAUSE_REASON)
       engine.markActive?.(100)
       onLoadProgress?.(100)
       if (baseline != null) {
-        const revealAt = nowMs(), samplePrograms = () => {
+        const revealAt = nowMs()
+        const requestFrame = globalThis.requestAnimationFrame?.bind(globalThis) || (callback => setTimeout(() => callback(nowMs()), 16))
+        cancelProgramAuditFrame = globalThis.cancelAnimationFrame?.bind(globalThis) || clearTimeout
+        const samplePrograms = () => {
+          programAuditFrame = null
           if (sceneDisposed) return
-          const count = renderer.info.programs.length, delta = count - baseline
-          diagnostics.postRevealPrograms.samples.push({ timeMs: nowMs() - revealAt, count, delta })
+          const programs = rendererProgramList(renderer), count = renderer?.info?.programs?.length ?? programs.length, elapsedMs = nowMs() - revealAt, delta = count - baseline
+          for (const program of programs) if (!baselineIds.has(program.id)) revealedPrograms.set(program.id, program)
+          diagnostics.postRevealPrograms.newPrograms = [...revealedPrograms.values()].map(program => ({ ...program }))
+          diagnostics.postRevealPrograms.samples.push({ timeMs: elapsedMs, count, delta })
           diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, delta)
-          diagnostics.postRevealPrograms.observedMs = nowMs() - revealAt
-          if (diagnostics.postRevealPrograms.observedMs < 3000) programAuditTimer = setTimeout(samplePrograms, 100)
+          diagnostics.postRevealPrograms.observedMs = elapsedMs
+          if (elapsedMs >= 3000 && diagnostics.postRevealPrograms.samples.length >= MIN_PROGRAM_AUDIT_SAMPLES) {
+            const finalPrograms = rendererProgramList(renderer), finalCount = renderer?.info?.programs?.length ?? finalPrograms.length, finalTimeMs = nowMs() - revealAt, finalDelta = finalCount - baseline
+            for (const program of finalPrograms) if (!baselineIds.has(program.id)) revealedPrograms.set(program.id, program)
+            diagnostics.postRevealPrograms.newPrograms = [...revealedPrograms.values()].map(program => ({ ...program }))
+            diagnostics.postRevealPrograms.samples.push({ timeMs: finalTimeMs, count: finalCount, delta: finalDelta, terminal: true })
+            diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, finalDelta)
+            diagnostics.postRevealPrograms.observedMs = finalTimeMs
+            return
+          }
+          programAuditFrame = requestFrame(samplePrograms)
         }
-        programAuditTimer = setTimeout(samplePrograms, 0)
+        programAuditFrame = requestFrame(samplePrograms)
       }
     },
   }
@@ -929,12 +1047,14 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
           const first = pipe.coords[0], last = pipe.coords[pipe.coords.length - 1]
           return [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2]
         }), colorHistogram,
-        manholes: { sourceCount: sourceManholeCount, selectedCount: holeObjects.length, fallbackCount: fallbackManholeCount, limit: MAX_MANHOLES, labelCount: labelVisibleCount, labelLimit: MAX_MANHOLE_LABELS },
+        manholes: { sourceCount: sourceManholeCount, selectedCount: holeObjects.length, fallbackCount: fallbackManholeCount, limit: MAX_MANHOLES, labelCount: labelVisibleCount, labelLimit: MAX_MANHOLE_LABELS, labelShortfallReason },
         labelVisibleCount, labelLimit: MAX_MANHOLE_LABELS, labelCollisionGapPixels: LABEL_COLLISION_GAP_PIXELS, labelPlacements: labelVisiblePlacements.map(rect => ({ ...rect })),
         flowArrowCount: arrows.count, flowArrowLimit: MAX_FLOW_ARROWS, materialTypes: [...materialTypes].sort(),
         programVariantLimit: MAX_PROGRAM_VARIANTS,
-        programWarmup: { count: diagnostics.programWarmupCount, durationMs: diagnostics.programWarmupMs, perProgramMs: diagnostics.programWarmupPerProgramMs.map(item => ({ ...item })), forcedLink: diagnostics.programWarmupForcedLink, variants: [...diagnostics.programVariants], errors: [...diagnostics.programWarmupErrors], visibleAfterWarmup: root.visible },
-        postRevealPrograms: { ...diagnostics.postRevealPrograms, samples: diagnostics.postRevealPrograms.samples.map(item => ({ ...item })) },
+        programWarmup: { count: diagnostics.programWarmupCount, newProgramCount: diagnostics.programWarmupNewProgramCount, cacheHitCount: diagnostics.programWarmupCacheHitCount, durationMs: diagnostics.programWarmupMs, perProgramMs: diagnostics.programWarmupPerProgramMs.map(item => ({ ...item })), forcedLink: diagnostics.programWarmupForcedLink, variants: [...diagnostics.programVariants], errors: [...diagnostics.programWarmupErrors], visibleAfterWarmup: root.visible },
+        postRevealPrograms: { ...diagnostics.postRevealPrograms, newPrograms: diagnostics.postRevealPrograms.newPrograms.map(item => ({ ...item })), samples: diagnostics.postRevealPrograms.samples.map(item => ({ ...item })) },
+        framing: framePipeEnvelope(engine.camera, pipeEntries, engine.renderer, engine.host),
+        groundMargin: { x: pipeFootprint.x ? (groundWidth / pipeFootprint.x - 1) / 2 : 0, z: pipeFootprint.z ? (groundDepth / pipeFootprint.z - 1) / 2 : 0 },
         cameraWidthUpdate: { intervalMs: CAMERA_WIDTH_UPDATE_INTERVAL_MS, ready: widthUpdateReady, running: widthUpdateRunning },
         performanceId: perfId, phaseTimings: diagnostics.phaseTimings.map(item => ({ ...item })),
         longTaskSummary: { count: diagnostics.longTasks.length, maxDurationMs: longTaskMaxMs, over800ms: diagnostics.longTasks.filter(task => task.durationMs > 800).length, over1000ms: diagnostics.longTasks.filter(task => task.durationMs > 1000).length },
@@ -944,7 +1064,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     }
     window.__net3dDebug = debugHook
   }
-  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, updateLabels, dispose: () => { sceneDisposed = true; engine.resume?.(PREWARM_PAUSE_REASON); loader.cancel(); clearTimeout(labelUpdateTimer); clearTimeout(widthUpdateTimer); clearTimeout(programAuditTimer); engine.controls?.removeEventListener?.('change', onCameraChange); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); engine?.resume?.(PREWARM_PAUSE_REASON); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
+  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, updateLabels, dispose: () => { sceneDisposed = true; engine.resume?.(PREWARM_PAUSE_REASON); loader.cancel(); clearTimeout(labelUpdateTimer); clearTimeout(widthUpdateTimer); if (programAuditFrame != null) cancelProgramAuditFrame?.(programAuditFrame); engine.controls?.removeEventListener?.('change', onCameraChange); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); engine?.resume?.(PREWARM_PAUSE_REASON); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
 }
 
 export default createUndergroundNetScene

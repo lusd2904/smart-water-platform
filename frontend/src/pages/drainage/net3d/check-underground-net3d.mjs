@@ -8,7 +8,7 @@ const root = new THREE.Group()
 const canvas = { clientWidth: 1280, clientHeight: 720, addEventListener() {}, removeEventListener() {} }
 const controlListeners = new Map()
 const compileRecords = []
-const forcedRenderRecords = []
+const linkRecords = []
 let compilingSceneRoot = null
 const mockPrograms = new Map()
 const engine = {
@@ -23,9 +23,15 @@ const engine = {
       const sample = batch.children[0]
       compileRecords.push({ visible: compilingSceneRoot?.visible, targetScene, material: sample?.material, instanced: !!sample?.isInstancedMesh, instanceColor: !!sample?.instanceColor })
       const key = [sample?.material?.type, sample?.isInstancedMesh, !!sample?.instanceColor, sample?.material?.clippingPlanes?.length || 0].join(':')
-      if (!mockPrograms.has(key)) { const program = {}; mockPrograms.set(key, program); this.info.programs.push(program) }
+      if (!mockPrograms.has(key)) {
+        const program = {
+          cacheKey: key,
+          name: sample?.material?.name || sample?.material?.type || 'unknown',
+          program: { getUniforms() { linkRecords.push({ visible: compilingSceneRoot?.visible, cacheKey: key }) } },
+        }
+        mockPrograms.set(key, program); this.info.programs.push(program)
+      }
     },
-    render(warmupScene, camera) { forcedRenderRecords.push({ visible: compilingSceneRoot?.visible, scene: warmupScene, camera }) },
   },
   controls: {
     target: new THREE.Vector3(),
@@ -88,7 +94,8 @@ await engine.loading
 assert.equal(scene.root.visible, true, 'the network becomes visible after shader variants are warmed')
 assert.equal(engine.pausedFor, null, 'the engine resumes after first-frame preparation')
 assert.ok(compileRecords.length > 0 && compileRecords.every(record => record.visible === false), 'all initial shader variants compile while the scene is hidden')
-assert.ok(forcedRenderRecords.length > 0 && forcedRenderRecords.every(record => record.visible === false), 'each shader program is rendered to force link completion while hidden')
+assert.ok(linkRecords.length > 0 && linkRecords.every(record => record.visible === false), 'new programs synchronously check link status while the scene is hidden')
+assert.equal(engine.renderer.render, undefined, 'warmup does not render a separate scene')
 
 const instances = []
 scene.root.traverse(object => { if (object.isInstancedMesh) instances.push(object) })
@@ -147,25 +154,29 @@ const shaft = instances.find(object => object.name === 'network-manhole-shafts')
 const shaftMatrix = new THREE.Matrix4(), shaftScale = new THREE.Vector3()
 shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
 assert.ok(Math.abs(shaftScale.y - .001) < 1e-5, 'distant manhole shafts collapse to small hidden instances')
+for (const name of ['network-manhole-water', 'network-manhole-levels', 'network-manhole-junctions']) assert.equal(instances.find(object => object.name === name)?.visible, false, name + ' stays hidden in the distant view')
+assert.equal(instances.find(object => object.name === 'network-manhole-covers')?.visible, true, 'only manhole covers remain visible in the distant manhole detail mode')
 const defaultView = createUndergroundNetViews(engine.camera, scene.bounds).all
 const defaultDistance = Math.hypot(...defaultView.position.map((value, index) => value - defaultView.target[index]))
 const sceneSize = scene.bounds.getSize(new THREE.Vector3()), sceneSpan = Math.max(sceneSize.x, sceneSize.z, 12)
-assert.ok(defaultDistance >= sceneSpan * 1.25, 'the default all view meets the far-view manhole threshold')
+assert.ok(defaultDistance >= sceneSpan * .9, 'the default all view remains beyond the near manhole threshold without a 1.25 distance floor')
 engine.camera.position.fromArray(defaultView.position); engine.controls.target.fromArray(defaultView.target); engine.controls.dispatch('change')
 assert.equal(shaft.visible, false, 'the default all view keeps manhole shafts hidden')
 engine.camera.position.copy(scene.bounds.getCenter(new THREE.Vector3()))
 engine.controls.target.copy(scene.bounds.getCenter(new THREE.Vector3()))
 engine.controls.dispatch('change')
 assert.equal(shaft.visible, true, 'near camera views reveal the full manhole shafts')
+for (const name of ['network-manhole-water', 'network-manhole-levels', 'network-manhole-junctions']) assert.equal(instances.find(object => object.name === name)?.visible, true, name + ' appears in a near camera view')
 shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
 assert.ok(Math.abs(shaftScale.y - 2.15) < 1e-5, 'the near shaft reaches the nearest storm pipe burial depth')
 engine.camera.position.set(0, 160, 260); engine.controls.dispatch('change')
 assert.equal(shaft.visible, false, 'returning to the distant view hides the shafts again')
+for (const name of ['network-manhole-water', 'network-manhole-levels', 'network-manhole-junctions']) assert.equal(instances.find(object => object.name === name)?.visible, false, name + ' hides again in the distant view')
 const arrowMesh = instances.find(object => object.name === 'static-flow-directions')
 assert.ok(arrowMesh?.count > 0 && arrowMesh.count <= 72, 'static flow arrows are generated within their instance budget')
 assert.equal(arrowMesh.material, pipes.material, 'flow arrows reuse the shared pipe material')
 for (const mesh of instances.filter(object => object.count > 0)) {
-  assert.ok((mesh.visible || ['network-manhole-shafts', 'network-surge-markers'].includes(mesh.name)) && mesh.layers.mask === 1, mesh.name + ' follows its scene visibility and remains on the default camera layer')
+  assert.ok((mesh.visible || ['network-manhole-shafts', 'network-manhole-water', 'network-manhole-levels', 'network-manhole-junctions', 'network-surge-markers'].includes(mesh.name)) && mesh.layers.mask === 1, mesh.name + ' follows its scene visibility and remains on the default camera layer')
   assert.ok(mesh.instanceMatrix.version > 0 && mesh.boundingSphere, mesh.name + ' has uploaded matrices and a final bound')
   mesh.geometry.computeBoundingSphere()
   if (['network-pipes', 'network-pipe-joints', 'static-flow-directions'].includes(mesh.name)) continue
@@ -207,11 +218,17 @@ assert.deepEqual(debug.pipeWidthPixels, { min: 3, max: 9 }, 'pipe width spans th
 assert.equal(debug.pipeDiameterTiers.length, 4, 'diameters use four quantile tiers')
 assert.ok(debug.pipeDiameterTiers.every(tier => tier.count === 1 && tier.widthPixels >= 3 && tier.widthPixels <= 9), 'each populated pipe diameter tier reports its count and width')
 assert.ok(debug.programWarmup.count > 0 && debug.programWarmup.visibleAfterWarmup, 'all scene programs are warmed before the network becomes visible')
-assert.ok(debug.programVariantLimit <= 8 && debug.programWarmup.variants.length <= debug.programVariantLimit, 'shader variants remain within the eight-program budget')
-assert.equal(debug.programWarmup.forcedLink, true, 'warmup performs a real render to complete program linking')
+assert.ok(debug.programVariantLimit <= 32 && debug.programWarmup.variants.length <= debug.programVariantLimit, 'shader preparation includes every scene program variant within its safety cap')
+assert.equal(debug.programWarmup.forcedLink, true, 'warmup synchronously checks program links after compilation')
 assert.equal(debug.programWarmup.perProgramMs.length, debug.programWarmup.count, 'warmup reports duration for each forced program link')
+assert.equal(debug.programWarmup.perProgramMs.reduce((count, item) => count + item.newProgramCount, 0), debug.programWarmup.newProgramCount, 'warmup diagnostics account for every newly linked program')
+assert.ok(debug.programWarmup.perProgramMs.every(item => item.cacheHit || item.programs.every(program => program.cacheKey && Number.isFinite(program.linkDurationMs))), 'each newly linked program reports its cache key and link duration')
+assert.ok(Number.isInteger(debug.programWarmup.newProgramCount) && debug.programWarmup.newProgramCount >= 0, 'warmup reports how many programs it added')
+assert.ok(Number.isInteger(debug.programWarmup.cacheHitCount) && debug.programWarmup.cacheHitCount >= 0, 'warmup reports program cache hits')
 assert.equal(debug.postRevealPrograms.maxDelta, 0, 'the renderer adds no programs after the scene is revealed')
-assert.ok(debug.postRevealPrograms.observedMs >= 3000 && debug.postRevealPrograms.samples.length > 0, 'program-count changes are observed for three seconds after reveal')
+assert.ok(debug.postRevealPrograms.observedMs >= 3000 && debug.postRevealPrograms.samples.length >= 10, 'requestAnimationFrame samples program counts for at least three seconds after reveal')
+assert.ok(debug.postRevealPrograms.samples.at(-1).terminal && debug.postRevealPrograms.samples.every(sample => Number.isFinite(sample.count) && Number.isFinite(sample.delta)), 'the program audit ends with a terminal count and per-sample deltas')
+assert.deepEqual(debug.postRevealPrograms.newPrograms, [], 'the post-reveal cache-key/name diff is empty when no new program is created')
 assert.deepEqual(debug.programWarmup.errors, [], 'program warmup completes without compile errors')
 assert.ok(debug.programWarmup.variants.some(variant => variant.includes('instanceColor')), 'program preparation includes instanced pipe colors')
 assert.ok(debug.meshes.some(mesh => mesh.materials.some(material => material.transparent)), 'transparent materials remain in the prepared scene')
@@ -219,6 +236,9 @@ assert.ok(debug.programWarmup.variants.some(variant => variant.includes(':1:')),
 assert.equal(debug.cameraWidthUpdate.intervalMs, 120, 'camera width recalculation is throttled')
 assert.equal(debug.labelLimit, 14, 'the label cap remains within the presentation limit')
 assert.ok(debug.labelVisibleCount <= 14 && engine.labels.length === debug.labelVisibleCount, 'screen-space selection and mounted labels stay within the cap')
+assert.match(debug.manholes.labelShortfallReason || '', /only 1 manholes are available/, 'the label diagnostic explains why this one-manhole fixture cannot reach fourteen labels')
+assert.ok(Number.isFinite(debug.framing.pipeScreenWidthRatio) && Number.isFinite(debug.framing.topBlankRatio) && Number.isFinite(debug.framing.bottomBlankRatio), 'camera projection reports the pipe framing ratios')
+assert.ok(debug.groundMargin.x <= .080001 && debug.groundMargin.z <= .080001, 'the ground stays within an eight percent margin around the pipe footprint')
 for (let i = 0; i < debug.labelPlacements.length; i++) for (let j = i + 1; j < debug.labelPlacements.length; j++) {
   const a = debug.labelPlacements[i], b = debug.labelPlacements[j], gap = debug.labelCollisionGapPixels
   assert.ok(a.x >= b.x + b.w + gap || b.x >= a.x + a.w + gap || a.y >= b.y + b.h + gap || b.y >= a.y + a.h + gap, 'visible manhole labels do not overlap in screen space')
@@ -305,9 +325,16 @@ const tickSource = sceneSource.slice(sceneSource.indexOf('engine?.setTick?.('), 
 assert.doesNotMatch(tickSource, /new THREE\.[A-Za-z]+Material|\.clone\(\)/, 'the runtime tick creates no materials after the first frame')
 assert.doesNotMatch(sceneSource, /WaterEffects\.createSprayJet|WaterEffects\.createBeaconRing/, 'surge effects reuse the prepared mesh material')
 const variantLimit = Number(sceneSource.match(/MAX_PROGRAM_VARIANTS = (\d+)/)?.[1])
-assert.ok(Number.isInteger(variantLimit) && variantLimit <= 8, 'the source caps shader variants at eight')
-assert.match(sceneSource, /root\.visible = false[\s\S]*renderer\.render\(warmupScene, warmupCamera\)[\s\S]*setTimeout\(resolve, 0\)[\s\S]*root\.visible = true/, 'programs force-link one per yielding slice before the scene is revealed')
-assert.match(sceneSource, /shaftMesh\.visible = near \|\| selectedIndex >= 0/, 'manhole shafts are hidden at distance unless selected')
+assert.ok(Number.isInteger(variantLimit) && variantLimit <= 32, 'the source keeps shader variant preparation bounded')
+assert.match(sceneSource, /renderer\.compile\(warmupScene, engine\.camera, renderScene\)[\s\S]*forceProgramLink\(entry\)[\s\S]*setTimeout\(resolve, 0\)/, 'programs compile and synchronously check links one per yielding slice before reveal')
+assert.doesNotMatch(sceneSource, /WebGLRenderTarget|renderer\.render\(/, 'shader preparation uses the default render target without rendering')
+assert.match(sceneSource, /requestFrame = globalThis\.requestAnimationFrame[\s\S]*MIN_PROGRAM_AUDIT_SAMPLES[\s\S]*terminal: true/, 'the three-second program audit uses animation frames and takes a terminal sample')
+assert.match(sceneSource, /samples\.push\(\{ timeMs: elapsedMs, count, delta \}\)/, 'each program audit sample records the count and delta')
+assert.match(sceneSource, /newPrograms: \[\][\s\S]*baselineIds[\s\S]*diagnostics\.postRevealPrograms\.newPrograms/, 'the reveal audit records the cache-key/name difference')
+assert.doesNotMatch(sceneSource, /minimumDistance/, 'the default camera has no 1.25 minimum-distance floor')
+assert.match(sceneSource, /waterMesh\.visible = near; barMesh\.visible = near; junctions\.visible = near/, 'far manhole details hide water columns and rings together with shafts')
+assert.match(sceneSource, /pipeScreenWidthRatio:[\s\S]*topBlankRatio:[\s\S]*bottomBlankRatio:/, 'framing diagnostics report the camera-projected pipe envelope')
+assert.match(sceneSource, /shaftMesh\.visible = near; coverMesh\.visible = true/, 'only manhole covers stay visible in distant mode')
 assert.match(sceneSource, /const incident = new Map\(\)[\s\S]*expandNetworks\(familySeeds\)/, 'pipe rows are selected through endpoint-connected breadth-first expansion')
 if (previousWindow === undefined) delete globalThis.window
 else globalThis.window = previousWindow
