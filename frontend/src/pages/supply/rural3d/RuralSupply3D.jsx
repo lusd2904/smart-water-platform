@@ -25,36 +25,64 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
   const [view, setView] = useState('all'), [shellAlpha, setShellAlpha] = useState(0.45), [hideRoof, setHideRoof] = useState(false), [picked, setPicked] = useState('filter'), [loadProgress, setLoadProgress] = useState(0)
   const state = useMemo(() => ({ powerAnom: station.powerAnom, status: station.status || 'running', pressMPa: station.pressMPa, cl: station.cl, turb: station.turb, flowM3h: station.flowM3h, isMulti: station.kind === '联村水站' }), [station])
   stateRef.current = state
+  useEffect(() => {
+    if (loadProgress >= 1) return undefined
+    const timer = setTimeout(() => {
+      setError(current => current || '场景加载超时，请返回后重试')
+      setLoadProgress(1)
+    }, 15000)
+    return () => clearTimeout(timer)
+  }, [loadProgress])
   const engineOpts = useMemo(() => ({ background: 0x071827, shadowRadius: 25 }), [])
   const onEngineReady = useCallback(instance => setEngine(instance), [])
   useEffect(() => {
     if (!engine || engine.disposed) return undefined
     let active = true
+    let model = null, flow, bubbles, radar, loader = null
     setError(null); setLoadProgress(0)
     engineRef.current = engine
-    const model = modelRef.current = build({ id: station.id, station, state: stateRef.current, progressive: true })
-    engine.root.add(model)
-    let flow, bubbles, radar
-    const tasks = model.userData.stages.map(stage => ({ ...stage, build: async () => { await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null; stage.build(); engine.markActive(); return null } }))
-    tasks.push({ name: '工艺流光、气泡与预警雷达', build: async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve)); if (!active || engine.disposed) return null
-      flow = WaterEffects.createFlowPipe([[-5.6, 1.1, 0], [-4.9, 1.1, 0], [-3.2, 2.9, 0], [-1.8, 2.9, 0], [1.4, 1.6, 0], [3.1, 1.6, 0]], { radius: 0.065, color: 0x1585ba, arrowColor: 0x92e6ff, speed: 0.75 })
-      bubbles = WaterEffects.createBubbleField({ count: 42, area: [-4.5, -3.6, -0.6, 0.6], yMin: 0.6, yMax: 1.85, color: 0xb9f5ff, size: 0.09 })
-      radar = WaterEffects.createBeaconRing({ radius: 0.85, height: 5.6, color: 0xff9255 }); radar.group.position.set(5.15, 0.04, -2.65); radar.group.visible = false
-      fxRef.current = [flow, bubbles, radar]; model.add(flow.mesh, bubbles.points, radar.group); return null
-    } })
-    const loader = loaderRef.current = createProgressiveLoader(model, tasks, { batchMs: 1, onProgress: progress => { if (active) setLoadProgress(progress?.pct ?? 0) }, onError: cause => { if (active) setError(cause.message || '水站装配失败') }, onDone: () => { if (active) { setLoadProgress(1); engine.refreshShadow() } } })
-    loader.start()
-    engine.setViews(VIEWS); engine.goView('all', true); model.userData.setShellAlpha(shellAlpha); model.userData.setRoofCut(hideRoof)
-    engine.setTick((t, dt) => {
-      const live = stateRef.current, fault = !!live.powerAnom || ['fault', 'offline', 'stopped', '停机'].includes(live.status)
-      model.userData.setState?.(live); model.userData.animate?.(t, dt)
-      if (!fault) flow?.update(dt); bubbles?.update(dt, !fault); if (bubbles) bubbles.points.visible = !fault; radar?.update(t, fault); if (radar) radar.group.visible = fault
-    })
+    const finishLoading = () => { if (active) setLoadProgress(1) }
+    try {
+      model = modelRef.current = build({ id: station.id, station, state: stateRef.current, progressive: true })
+      if (!model?.isObject3D || !Array.isArray(model.userData?.stages)) throw new Error('水站模型结构无效')
+      engine.root.add(model)
+      const tasks = model.userData.stages.filter(stage => typeof stage?.build === 'function').map(stage => ({ name: stage.name, build: async () => {
+        await new Promise(resolve => (globalThis.requestAnimationFrame || (callback => setTimeout(callback, 0)))(resolve))
+        if (!active || engine.disposed) return null
+        await stage.build(); engine.markActive(); return null
+      } }))
+      tasks.push({ name: '工艺流光、气泡与预警雷达', build: async () => {
+        await new Promise(resolve => (globalThis.requestAnimationFrame || (callback => setTimeout(callback, 0)))(resolve)); if (!active || engine.disposed) return null
+        fxRef.current = []
+        flow = WaterEffects.createFlowPipe([[-5.6, 1.1, 0], [-4.9, 1.1, 0], [-3.2, 2.9, 0], [-1.8, 2.9, 0], [1.4, 1.6, 0], [3.1, 1.6, 0]], { radius: 0.065, color: 0x1585ba, arrowColor: 0x92e6ff, speed: 0.75 }); fxRef.current.push(flow)
+        bubbles = WaterEffects.createBubbleField({ count: 42, area: [-4.5, -3.6, -0.6, 0.6], yMin: 0.6, yMax: 1.85, color: 0xb9f5ff, size: 0.09 }); fxRef.current.push(bubbles)
+        radar = WaterEffects.createBeaconRing({ radius: 0.85, height: 5.6, color: 0xff9255 }); fxRef.current.push(radar); radar.group.position.set(5.15, 0.04, -2.65); radar.group.visible = false
+        model.add(flow.mesh, bubbles.points, radar.group); return null
+      } })
+      loader = loaderRef.current = createProgressiveLoader(model, tasks, { batchMs: 1, onProgress: info => {
+        if (!active) return
+        const value = typeof info === 'number' ? info : (info?.pct ?? 0)
+        const progress = Number.isFinite(Number(value)) ? Number(value) : 0
+        setLoadProgress(current => Math.max(current, Math.max(0, Math.min(1, progress > 1 ? progress / 100 : progress))))
+      }, onError: cause => { if (active) { setError(cause?.message || '水站装配失败'); finishLoading() } }, onDone: () => { if (active) { finishLoading(); try { engine.refreshShadow() } catch (_) {} } } })
+      engine.setViews(VIEWS); engine.goView('all', true); model.userData.setShellAlpha(shellAlpha); model.userData.setRoofCut(hideRoof)
+      engine.setTick((t, dt) => {
+        const live = stateRef.current, fault = !!live.powerAnom || ['fault', 'offline', 'stopped', '停机'].includes(live.status)
+        model.userData.setState?.(live); model.userData.animate?.(t, dt)
+        if (!fault) flow?.update(dt); bubbles?.update(dt, !fault); if (bubbles) bubbles.points.visible = !fault; radar?.update(t, fault); if (radar) radar.group.visible = fault
+      })
+      loader.start()
+    } catch (cause) {
+      setError(cause?.message || '水站场景初始化失败'); finishLoading()
+      loader?.cancel?.()
+      fxRef.current.forEach(effect => { try { effect?.dispose?.() } catch (_) {} }); fxRef.current = []
+      try { model?.userData?.dispose?.() } catch (_) {}
+      if (modelRef.current === model) modelRef.current = null
+    }
     return () => {
-      active = false; loader.cancel(); loader.dispose?.(); engine.setTick(null)
+      active = false; loader?.cancel?.(); loader?.dispose?.(); engine.setTick(null)
       fxRef.current.forEach(effect => { (effect.mesh || effect.points || effect.group)?.removeFromParent(); effect.dispose?.() }); fxRef.current = []
-      model.userData.dispose(); if (modelRef.current === model) modelRef.current = null
+      model?.userData?.dispose?.(); if (modelRef.current === model) modelRef.current = null
     }
   }, [engine, station.id, station.kind])
   useEffect(() => { modelRef.current?.userData.setState?.(state) }, [state])
@@ -65,7 +93,7 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
   const rows = Array.isArray(series) ? series : series?.rows || [], selected = DETAILS[picked] || DETAILS.filter
   const qualityAlert = Number(station.cl) < 0.05 || Number(station.turb) > 1
   return <div className="rural3d-shell">
-    <TwinCanvas className="rural3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={view} onView={setView} shellAlpha={shellAlpha}  roofCut={hideRoof}  loadProgress={loadProgress} error={error} loading={loadProgress < 1} onEngineReady={onEngineReady}>
+    <TwinCanvas className="rural3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={view} onView={setView} shellAlpha={shellAlpha}  roofCut={hideRoof}  loadProgress={loadProgress} error={error} loading={!error && loadProgress < 1} onEngineReady={onEngineReady}>
       <div className="rural3d-overlay">
         <div className="rural3d-float-label rural3d-label-main"><b>{station.name || '农村供水水站'}</b><span>{station.kind || '单村水站'} · {station.town || '--'}</span></div>
         <div className="rural3d-float-label rural3d-label-quality"><span>出水水质</span><b className={qualityAlert ? 'warning' : ''}>Cl {nfmt(station.cl)} · NTU {nfmt(station.turb)}</b></div>

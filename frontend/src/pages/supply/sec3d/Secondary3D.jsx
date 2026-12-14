@@ -56,27 +56,38 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     if (!engine || engineRef.current === engine) return
     engineRef.current = engine; setError(null)
     try {
-      const room = buildRoom({ state: stateRef.current }), skid = buildSkid({ state: stateRef.current }), tankModel = buildTank({ state: stateRef.current })
-      room.position.set(0, 0, 0); skid.position.set(.7, 0, -.45); tankModel.position.set(-3.65, 0, -1.65)
+      const buildSafely = (build, name) => {
+        try {
+          const model = build({ state: stateRef.current })
+          if (model?.isObject3D) return model
+          setError(`${name}模型未能构建，已使用空场景占位`)
+        } catch (_) { setError(`${name}模型暂不可用，其余设备仍可查看`) }
+        const fallback = new THREE.Group(); fallback.name = `${name}-fallback`; return fallback
+      }
+      const room = buildSafely(buildRoom, '泵房'), skid = buildSafely(buildSkid, '泵组'), tankModel = buildSafely(buildTank, '水箱')
+      room.position?.set?.(0, 0, 0); skid.position?.set?.(.7, 0, -.45); tankModel.position?.set?.(-3.65, 0, -1.65)
       const stage = new THREE.Group(); stage.name = 'secondary-pumphouse'; stage.add(room, skid, tankModel); engine.root.add(stage)
-      const allEquip = [room, skid, tankModel].flatMap(model => model.userData.equip || [])
-      allEquip.forEach(e => { if (e.object) e.object.userData.__equip = e })
+      const allEquip = [room, skid, tankModel].flatMap(model => Array.isArray(model.userData?.equip) ? model.userData.equip : [])
+      allEquip.forEach(e => { if (e?.object?.userData) e.object.userData.__equip = e })
       modelsRef.current = { room, skid, tank: tankModel, stage }
       engine.setViews(VIEWS); engine.goView('all', true); engine.setRoofCut?.(true); engine.setShellOpacity?.(shellAlpha)
       engine.setTick((t, dt) => {
         const live = stateRef.current
-        room.userData.updateState?.(live); skid.userData.updateState?.(live); tankModel.userData.updateState?.(live)
-        room.userData.animate?.(t, dt, live); skid.userData.animate?.(t, dt, live); tankModel.userData.animate?.(t, dt, live)
-        effectsRef.current.forEach(fx => fx.update?.(dt))
+        room.userData?.updateState?.(live); skid.userData?.updateState?.(live); tankModel.userData?.updateState?.(live)
+        room.userData?.animate?.(t, dt, live); skid.userData?.animate?.(t, dt, live); tankModel.userData?.animate?.(t, dt, live)
+        effectsRef.current.forEach(fx => { try { fx?.update?.(dt) } catch (_) {} })
       })
-      const flow = WaterEffects.createFlowPipe([[-2.6, 2.18, -.15], [-1.2, 2.18, -.15], [1.6, 2.18, -.15], [3.2, 2.18, -.15]], { radius: .19, color: 0x38bdf8, arrowColor: 0xe0f2fe, speed: .8 })
-      stage.add(flow.mesh); effectsRef.current.push(flow)
+      try {
+        const flow = WaterEffects?.createFlowPipe?.([[-2.6, 2.18, -.15], [-1.2, 2.18, -.15], [1.6, 2.18, -.15], [3.2, 2.18, -.15]], { radius: .19, color: 0x38bdf8, arrowColor: 0xe0f2fe, speed: .8 })
+        if (flow?.mesh?.isObject3D) { stage.add(flow.mesh); effectsRef.current.push(flow) }
+        else setError('水流特效暂不可用，泵房模型仍可查看')
+      } catch (_) { setError('水流特效暂不可用，泵房模型仍可查看') }
+      const tankAnchor = tankModel.position?.clone?.()?.add?.(new THREE.Vector3(0, 3.6, 0)) || new THREE.Vector3(-3.65, 3.6, -1.65)
       engine.setLabels?.([
-        { id: 'tank', html: '生活水箱', anchor: tankModel.position.clone().add(new THREE.Vector3(0, 3.6, 0)), priority: 4 },
+        { id: 'tank', html: '生活水箱', anchor: tankAnchor, priority: 4 },
         { id: 'skid', html: '无负压变频泵组', anchor: new THREE.Vector3(.7, 3.1, -.45), priority: 3 },
       ])
-      setEngineReady(true)
-    } catch (e) { setError(e?.message || '泵房场景初始化失败') }
+    } catch (e) { setError(e?.message || '泵房场景初始化失败') } finally { setEngineReady(true) }
   }, [shellAlpha])
 
   useEffect(() => {
@@ -106,7 +117,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     ['门禁', state.doorOpen ? '已开启' : '关闭'], ['水浸', state.floodAlarm ? '报警' : '正常'], ['烟感', state.smokeAlarm ? '报警' : '正常'],
     ['余氯 / 浊度', fmt(pumphouse.cl, 2) + ' mg/L · ' + fmt(pumphouse.turb, 2) + ' NTU'], ['状态', pumphouse.status || '--'],
   ]
-  return <div className="sec3d" role="dialog" aria-label="二次供水泵房三维孪生">
+  return <div className="sec3d" style={{ position: 'absolute', inset: 0, zIndex: 1 }} role="dialog" aria-label="二次供水泵房三维孪生">
     <TwinCanvas className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
       views={VIEWS} activeView={activeView} onView={setActiveView} roofCut={roofCut} onRoofCut={setRoofCut}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} clipValue={clipValue} onClipChange={setClipValue} clipLabel="内部剖切" clipAxis="x"

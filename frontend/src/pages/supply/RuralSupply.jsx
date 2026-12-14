@@ -139,7 +139,9 @@ export default function RuralSupply() {
   </>
 
   const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 水站 3D 透视' : '返回城市地图'}</button>
-  return <HudStage bg={viewMode === 'map' ? <RuralSupplyGisBg list={list} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : <Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} onClose={() => setViewMode('map')} /></Suspense>}>
+  const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
+  return <><HudStage bg={viewMode === 'map' ? <RuralSupplyGisBg list={list} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : null}>
+    {viewMode === 'map' && <>
     {kpis && <div className="sup-a-top">{kpis}</div>}
     <HudCols left={left} right={right} top={112} />
     <EightMapsBar stage extra={switchBtn} />
@@ -159,5 +161,8 @@ export default function RuralSupply() {
         ['实时水压 / 流量', `${fmt(cur.pressMPa, 3)} MPa · ${fmt(cur.flowM3h, 1)} m³/h`],
         ['余氯 / 浊度', `${fmt(cur.cl, 2)} mg/L · ${fmt(cur.turb, 2)} NTU`],
       ]} foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 水站 3D 透视</button><HudDeepLink to="/biz/work/alarms" params={{ kind: 'rural-supply', id: cur.id }}>去业务系统处置异常</HudDeepLink></>} />}
+    </>}
   </HudStage>
+    {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} onClose={() => setViewMode('map')} /></Suspense></div>}
+  </>
 }

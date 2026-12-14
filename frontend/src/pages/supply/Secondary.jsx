@@ -197,7 +197,9 @@ export default function Secondary() {
   </>
 
   const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 泵房室内 3D 孪生' : '返回城市地图'}</button>
-  return <HudStage bg={viewMode === 'map' ? <SecondaryGisBg all={all} tankMap={tankMap} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : <Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} onClose={() => setViewMode('map')} /></Suspense>}>
+  const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
+  return <><HudStage bg={viewMode === 'map' ? <SecondaryGisBg all={all} tankMap={tankMap} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : null}>
+    {viewMode === 'map' && <>
     {kpis && <div className="sup-a-top">{kpis}</div>}
     <HudCols left={left} right={right} top={112} />
     <P5BPanel domain="supply" topic="secondary" title="二供安防 · 门禁 / 水浸 / 烟感" />
@@ -218,5 +220,8 @@ export default function Secondary() {
         ['二供吨水电耗(S14)', curTank ? `${fmt(curTank.kwhPerM3, 3)} kWh/m³` : '--'],
       ]}
       foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 泵房室内 3D 孪生</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink></>} />}
+    </>}
   </HudStage>
+    {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} onClose={() => setViewMode('map')} /></Suspense></div>}
+  </>
 }

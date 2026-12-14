@@ -6,7 +6,7 @@ const modelModules = import.meta.glob('./models/*.js')
 export const MODEL_TYPES = ['intake_pump', 'coag_floc', 'adv_sediment', 'v_filter', 'ozone_bac', 'clear_water_tank', 'delivery_pump']
 const VIEW_LABELS = { all: '全厂全景', pre: '取水絮凝沉淀', filter: 'V滤与深度处理', clear: '清水池与加药', pump: '送水泵房' }
 export const VIEWS = {
-  all: { label: VIEW_LABELS.all, pos: [210, 155, 250], position: new THREE.Vector3(210, 155, 250), target: new THREE.Vector3(0, 1, -4) },
+  all: { label: VIEW_LABELS.all, pos: [132, 92, 160], position: new THREE.Vector3(132, 92, 160), target: new THREE.Vector3(0, 2, -2) },
   pre: { label: VIEW_LABELS.pre, pos: [-77, 75, 72], position: new THREE.Vector3(-77, 75, 72), target: new THREE.Vector3(-72, 2, -20) },
   filter: { label: VIEW_LABELS.filter, pos: [49, 72, 78], position: new THREE.Vector3(49, 72, 78), target: new THREE.Vector3(18, 2, 18) },
   clear: { label: VIEW_LABELS.clear, pos: [97, 65, 72], position: new THREE.Vector3(97, 65, 72), target: new THREE.Vector3(74, 2, 18) },

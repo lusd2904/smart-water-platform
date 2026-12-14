@@ -5,7 +5,7 @@ import P5BPanel from '../drainage/P5BPanel'
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Chart, DataTable, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink, HudStage, HudCols } from '../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink, HudStage } from '../../components/hud'
 import {
   addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
   circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -293,14 +293,13 @@ export default function Leak() {
       ]}
       foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
   </>
-  if (scene === 'dma3d') return <HudStage bg={<Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
-    <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null}
-      onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setView('network') } }} onClose={() => setScene('gis')} />
-  </Suspense>}>
-    {kpis && <div className="sup-a-top">{kpis}</div>}
-    <HudCols left={left} right={right} top={kpis ? SUP_KPI_H : 0} />
-    {stageChildren}
-  </HudStage>
+  if (scene === 'dma3d') {
+    const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
+    return <><HudStage /><div role="dialog" aria-label="DMA 三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
+      <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null}
+        onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setView('network') } }} onClose={() => setScene('gis')} />
+    </Suspense></div></>
+  }
   return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={left} right={right}>{stageChildren}</LeakGisStage>
 }
 
