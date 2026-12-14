@@ -58,6 +58,7 @@ async function checkSource() {
       }
     }
   }
+  await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
   return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13()
 }
 

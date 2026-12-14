@@ -7,18 +7,28 @@ import { createUndergroundNetScene } from './UndergroundNetScene.js'
 const root = new THREE.Group()
 const canvas = { clientWidth: 1280, clientHeight: 720, addEventListener() {}, removeEventListener() {} }
 const controlListeners = new Map()
+const compileRecords = []
+let compilingSceneRoot = null
 const engine = {
   root,
   scene: root,
   camera: new THREE.PerspectiveCamera(),
   host: { clientWidth: 1280, clientHeight: 720 },
-  renderer: { domElement: canvas },
+  renderer: {
+    domElement: canvas,
+    compile(batch, camera, targetScene) {
+      const sample = batch.children[0]
+      compileRecords.push({ visible: compilingSceneRoot?.visible, targetScene, material: sample?.material, instanced: !!sample?.isInstancedMesh, instanceColor: !!sample?.instanceColor })
+    },
+  },
   controls: {
     addEventListener(type, listener) { const listeners = controlListeners.get(type) || new Set(); listeners.add(listener); controlListeners.set(type, listeners) },
     removeEventListener(type, listener) { controlListeners.get(type)?.delete(listener) },
     dispatch(type) { for (const listener of controlListeners.get(type) || []) listener() },
   },
   markActive() {},
+  pause(reason) { this.pausedFor = reason },
+  resume(reason) { if (this.pausedFor === reason) this.pausedFor = null },
   setShellOpacity() {},
   setClipY(value) {
     this.clipY = value
@@ -40,7 +50,7 @@ const engine = {
         if (loader.cancelled) return
         await task.build()
       }
-      if (!loader.cancelled) options.onDone?.()
+      if (!loader.cancelled) await options.onDone?.()
     })()
     return loader
   },
@@ -66,7 +76,11 @@ const scene = createUndergroundNetScene(engine, {
   shellAlpha: 0.15,
   colorMode: 'kind',
 })
+compilingSceneRoot = scene.root
 await engine.loading
+assert.equal(scene.root.visible, true, 'the network becomes visible after shader variants are warmed')
+assert.equal(engine.pausedFor, null, 'the engine resumes after first-frame preparation')
+assert.ok(compileRecords.length > 0 && compileRecords.every(record => record.visible === false), 'all initial shader variants compile while the scene is hidden')
 
 const instances = []
 scene.root.traverse(object => { if (object.isInstancedMesh) instances.push(object) })
@@ -83,7 +97,8 @@ assert.equal(pipes.renderOrder, 4, 'pipes retain a render order after the surfac
 assert.ok(pipes.instanceColor && pipes.instanceColor.version > 0, 'pipe instance colors were uploaded')
 assert.equal(pipes.instanceColor.count, pipes.count, 'every active pipe has a color attribute slot')
 assert.ok(pipes.instanceMatrix.version > 0, 'pipe instance matrices were uploaded')
-assert.ok(pipes.frustumCulled && pipes.boundingSphere, 'completed pipe bounds are ready for culling')
+assert.equal(pipes.frustumCulled, false, 'dynamic pipe widths bypass repeated bounding-sphere culling')
+assert.ok(pipes.boundingSphere, 'pipe geometry retains its initial conservative bound')
 
 const expectedColors = { WS: P.lineSludge, YS: P.lineWater, HL: 0xb37feb }
 const visibleColorCounts = new Map()
@@ -97,12 +112,6 @@ for (let index = 0; index < pipes.count; index++) {
   assert.notEqual(actual, 0xff4d4f, 'kind mode never paints a whole pipe red from its risk score')
   assert.ok(actualColor.r > 0.02 || actualColor.g > 0.02 || actualColor.b > 0.02, entry.pipe.kind + ' instance color is not black')
   visibleColorCounts.set(expected, (visibleColorCounts.get(expected) || 0) + 1)
-  const matrix = new THREE.Matrix4(), scale = new THREE.Vector3(), center = pipes.geometry.boundingSphere.center.clone()
-  pipes.getMatrixAt(index, matrix)
-  center.applyMatrix4(matrix)
-  scale.setFromMatrixScale(matrix)
-  const instanceRadius = pipes.geometry.boundingSphere.radius * Math.max(scale.x, scale.y, scale.z)
-  assert.ok(center.distanceTo(pipes.boundingSphere.center) + instanceRadius <= pipes.boundingSphere.radius + 1e-4, entry.pipe.kind + ' instance geometry is enclosed by the final bounding sphere')
 }
 for (const color of [P.lineSludge, P.lineWater, 0xb37feb]) assert.ok(visibleColorCounts.get(color) > 0, 'each pipe kind color has an active instance')
 
@@ -121,22 +130,30 @@ for (const name of ['network-manhole-shafts', 'network-manhole-covers']) {
   assert.ok(manholes, name + ' are attached')
   assert.equal(manholes.count, 1, name + ' has the selected manhole instance')
   assert.ok(manholes.instanceMatrix.version > 0 && manholes.boundingSphere, name + ' has active matrices and bounds')
-  assert.equal(manholes.visible, true, name + ' remains visible')
+  assert.equal(manholes.visible, name === 'network-manhole-covers', name + ' follows the distant shaft visibility rule')
   assert.equal(manholes.material.color.getHex(), 0x98a5aa, name + ' uses the subdued manhole gray')
-  assert.equal(manholes.material.opacity, 0.32, name + ' stays translucent to reduce pipe occlusion')
+  assert.equal(manholes.material.opacity, 0.2, name + ' stays subdued at the distant opening view')
   assert.equal(manholes.material.toneMapped, false, name + ' bypasses tone mapping')
 }
 const shaft = instances.find(object => object.name === 'network-manhole-shafts')
 const shaftMatrix = new THREE.Matrix4(), shaftScale = new THREE.Vector3()
 shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
-assert.ok(Math.abs(shaftScale.y - 2.15) < 1e-5, 'the manhole shaft reaches the nearest storm pipe burial depth')
+assert.ok(Math.abs(shaftScale.y - .001) < 1e-5, 'distant manhole shafts collapse to small hidden instances')
+engine.camera.position.copy(scene.bounds.getCenter(new THREE.Vector3()))
+engine.controls.dispatch('change')
+assert.equal(shaft.visible, true, 'near camera views reveal the full manhole shafts')
+shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
+assert.ok(Math.abs(shaftScale.y - 2.15) < 1e-5, 'the near shaft reaches the nearest storm pipe burial depth')
+engine.camera.position.set(0, 160, 260); engine.controls.dispatch('change')
+assert.equal(shaft.visible, false, 'returning to the distant view hides the shafts again')
 const arrowMesh = instances.find(object => object.name === 'static-flow-directions')
 assert.ok(arrowMesh?.count > 0 && arrowMesh.count <= 72, 'static flow arrows are generated within their instance budget')
 assert.equal(arrowMesh.material, pipes.material, 'flow arrows reuse the shared pipe material')
 for (const mesh of instances.filter(object => object.count > 0)) {
-  assert.ok(mesh.visible && mesh.layers.mask === 1, mesh.name + ' remains visible on the default camera layer')
+  assert.ok((mesh.visible || ['network-manhole-shafts', 'network-surge-markers'].includes(mesh.name)) && mesh.layers.mask === 1, mesh.name + ' follows its scene visibility and remains on the default camera layer')
   assert.ok(mesh.instanceMatrix.version > 0 && mesh.boundingSphere, mesh.name + ' has uploaded matrices and a final bound')
   mesh.geometry.computeBoundingSphere()
+  if (['network-pipes', 'network-pipe-joints', 'static-flow-directions'].includes(mesh.name)) continue
   for (let index = 0; index < mesh.count; index++) {
     const matrix = new THREE.Matrix4(), scale = new THREE.Vector3(), center = mesh.geometry.boundingSphere.center.clone()
     mesh.getMatrixAt(index, matrix); center.applyMatrix4(matrix); scale.setFromMatrixScale(matrix)
@@ -170,8 +187,15 @@ assert.deepEqual(debug.pipeTypes, { sewer: 2, storm: 1, other: 1 }, 'the diagnos
 assert.deepEqual(debug.colorHistogram, { '#f59e0b': 2, '#38bdf8': 1, '#b37feb': 1 }, 'the diagnostic reports the kind color histogram')
 assert.deepEqual(debug.pipeDiameterRangeMm, { min: 300, max: 600 }, 'the diagnostic reports the selected pipe diameter range')
 assert.ok(debug.pipeRadiusRange.min < debug.pipeRadiusRange.max, 'larger pipe diameters produce larger world radii')
-assert.equal(debug.pipeWidthPixels.min, 2.5, 'pipe width has a 2.5-pixel minimum diameter')
-assert.equal(debug.pipeWidthPixels.max, 10, 'pipe width has a 10-pixel maximum diameter')
+assert.deepEqual(debug.pipeWidthPixels, { min: 3, max: 9 }, 'pipe width spans the 3 to 9 pixel tier range')
+assert.equal(debug.pipeDiameterTiers.length, 4, 'diameters use four quantile tiers')
+assert.ok(debug.pipeDiameterTiers.every(tier => tier.count === 1 && tier.widthPixels >= 3 && tier.widthPixels <= 9), 'each populated pipe diameter tier reports its count and width')
+assert.ok(debug.programWarmup.count > 0 && debug.programWarmup.visibleAfterWarmup, 'all scene programs are warmed before the network becomes visible')
+assert.deepEqual(debug.programWarmup.errors, [], 'program warmup completes without compile errors')
+assert.ok(debug.programWarmup.variants.some(variant => variant.includes('instanceColor')), 'program preparation includes instanced pipe colors')
+assert.ok(debug.programWarmup.variants.some(variant => variant.includes('transparent')), 'program preparation includes transparent materials')
+assert.ok(debug.programWarmup.variants.some(variant => variant.includes(':1:')), 'program preparation includes the clipping variant')
+assert.equal(debug.cameraWidthUpdate.intervalMs, 120, 'camera width recalculation is throttled')
 assert.equal(debug.labelLimit, 14, 'the label cap remains within the presentation limit')
 assert.ok(debug.labelVisibleCount <= 14 && engine.labels.length === debug.labelVisibleCount, 'screen-space selection and mounted labels stay within the cap')
 for (let i = 0; i < debug.labelPlacements.length; i++) for (let j = i + 1; j < debug.labelPlacements.length; j++) {
@@ -181,7 +205,7 @@ for (let i = 0; i < debug.labelPlacements.length; i++) for (let j = i + 1; j < d
 assert.ok(debug.phaseTimings.some(item => item.name === 'choose-pipes'), 'debug timing includes pipe selection')
 assert.ok(debug.phaseTimings.some(item => item.name === 'set-labels'), 'debug timing includes DOM label creation')
 assert.ok(debug.phaseTimings.some(item => item.name === 'clip-loaded-batch'), 'debug timing includes clipping before shared material preparation')
-assert.ok(debug.phaseTimings.some(item => item.name === 'on-done-progress'), 'debug timing includes progressive completion work')
+assert.ok(debug.phaseTimings.some(item => item.name === 'prewarm-programs'), 'debug timing includes batched shader preparation')
 scene.dispose()
 
 const manyLines = Array.from({ length: 420 }, (_, index) => {
@@ -200,6 +224,7 @@ assert.equal(coverageDebug.pipeTypes.sewer > 0 && coverageDebug.pipeTypes.storm 
 assert.ok(coverageDebug.pipeSpatialCells > 20, 'the row budget spreads selected pipes across the network area')
 assert.equal(coveragePipes[0].count, 1520, 'long polylines are simplified to at most four instances per selected pipe')
 assert.ok(coveragePipes[0].count <= coverageDebug.pipeInstanceLimit, 'pipe instances stay within the renderer budget')
+assert.ok(coverageDebug.pipeDiameterTiers.every(tier => tier.count > 0), 'the real pipe distribution fills each quantile tier')
 const coverageJoints = []
 coverageScene.root.traverse(object => { if (object.name === 'network-pipe-joints') coverageJoints.push(object) })
 assert.ok(coverageJoints[0]?.count > 0, 'bent pipe segments receive instanced elbow connectors')
@@ -221,7 +246,7 @@ const fallbackDebug = globalThis.window.__net3dDebug?.()
 const fallbackMeshes = []
 fallbackScene.root.traverse(object => { if (object.isInstancedMesh) fallbackMeshes.push(object) })
 assert.ok(fallbackDebug.manholes.fallbackCount > 0, 'pipe endpoints synthesize fallback manholes when no manhole data arrives')
-assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-shafts')?.count > 0, 'fallback manhole shafts are instanced and visible')
+assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-shafts')?.count > 0 && !fallbackMeshes.find(object => object.name === 'network-manhole-shafts')?.visible, 'fallback manhole shafts are instanced and hidden in the distant view')
 assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-covers')?.count > 0, 'fallback manhole covers are instanced and visible')
 assert.ok(fallbackDebug.manholes.selectedCount <= 120, 'manhole selection obeys MAX_MANHOLES')
 fallbackScene.dispose()
@@ -229,10 +254,21 @@ fallbackScene.dispose()
 const networkSource = readFileSync(new URL('../Network.jsx', import.meta.url), 'utf8')
 const twinSource = readFileSync(new URL('../Twin.jsx', import.meta.url), 'utf8')
 const componentSource = readFileSync(new URL('./UndergroundNet3D.jsx', import.meta.url), 'utf8')
+const sceneSource = readFileSync(new URL('./UndergroundNetScene.js', import.meta.url), 'utf8')
 assert.match(networkSource, /stageMode === '3d' && viewport[\s\S]{0,180}loadMh\(\{ ...viewport, z: Math.max\(viewport.z \|\| 0, MANHOLE_MIN_Z\) \}\)/, 'opening network 3D requests manholes at the required zoom')
 assert.match(twinSource, /stageMode === '3d' && viewport[\s\S]{0,180}loadMh\(\{ ...viewport, z: Math.max\(viewport.z \|\| 0, MANHOLE_MIN_Z\) \}\)/, 'opening Twin 3D requests manholes at the required zoom')
 assert.match(twinSource, /UndergroundNet3D lines=\{geo\?.lines\} manholes=\{mhList\}/, 'Twin passes loaded manholes into the 3D scene')
 assert.match(componentSource, /hasOtherPipes[\s\S]*\? \[\['#b37feb', '其他管线'\]\] : \[\]/, 'the kind legend omits the unused other-pipe category')
+assert.match(sceneSource, /PIPE_WIDTHS_PIXELS = Object\.freeze\(\[3, 5, 7, 9\]\)/, 'relative pipe diameter tiers have distinct screen widths')
+assert.match(sceneSource, /CAMERA_WIDTH_UPDATE_INTERVAL_MS = 120/, 'camera width updates use a fixed throttle interval')
+assert.match(sceneSource, /const onCameraChange = \(\) => \{ updateManholeEmphasis\(\); scheduleScreenWidthUpdate\(\); scheduleLabelUpdate\(\) \}/, 'camera changes schedule throttled width and label work')
+const widthUpdateSource = sceneSource.slice(sceneSource.indexOf('const updateScreenWidths ='), sceneSource.indexOf('const scheduleScreenWidthUpdate ='))
+assert.match(widthUpdateSource, /PIPE_BUILD_SLICE_MS/, 'camera width work yields between bounded slices')
+assert.doesNotMatch(widthUpdateSource, /computeBoundingSphere/, 'camera callbacks do not recalculate instance bounds')
+const tickSource = sceneSource.slice(sceneSource.indexOf('engine?.setTick?.('), sceneSource.indexOf('const raycaster'))
+assert.doesNotMatch(tickSource, /new THREE\.[A-Za-z]+Material|\.clone\(\)/, 'the runtime tick creates no materials after the first frame')
+assert.doesNotMatch(sceneSource, /WaterEffects\.createSprayJet|WaterEffects\.createBeaconRing/, 'surge effects reuse the prepared mesh material')
+assert.match(sceneSource, /root\.visible = false[\s\S]*renderer\.compile\(batch, engine\.camera, renderScene\)[\s\S]*root\.visible = true/, 'program variants compile before the scene is revealed')
 if (previousWindow === undefined) delete globalThis.window
 else globalThis.window = previousWindow
 process.stdout.write('地下管网 3D 检查通过：管道条数覆盖、分类着色、风险分值解析、检查井加载与兜底、实例上限、长任务诊断、默认裁剪和按需渲染。\n')
