@@ -24,8 +24,12 @@ export class TwinEngine {
     this.scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi))
     this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); this.sun.position.set(this.options.shadowRadius * 0.8, this.options.shadowRadius * 1.3, this.options.shadowRadius * 0.9); this.sun.castShadow = !this.lowGpu; this.sun.shadow.mapSize.set(1024, 1024); this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -this.options.shadowRadius; this.sun.shadow.camera.right = this.sun.shadow.camera.top = this.options.shadowRadius; this.sun.shadow.camera.updateProjectionMatrix(); this.scene.add(this.sun, this.sun.target)
     const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-80, 90, -65); this.scene.add(fill)
-    // Bake the same room lighting after the first visible frame, at a bounded resolution.
-    this._environmentPending = true; this._pendingCompiles = new Set(); this._warmMaterials = new Set()
+    // Software renderers spend most of their frame budget on PMREM. Keep their
+    // environment variant stable at null; the existing lights provide fill.
+    // Hardware renderers bake before page code can add or warm scene materials.
+    this._pendingCompiles = new Set(); this._warmMaterials = new Set()
+    this._initDebugTimings()
+    if (!this.lowGpu) this._createEnvironment()
     this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake); this.controls.addEventListener('start', this._qualityBusy); this.controls.addEventListener('end', this._qualityIdle)
     this.labels = new LabelLayer(); this.labels.el.classList.add('tw3-label-layer'); this.host.append(renderer.domElement, this.labels.el)
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this._onMove = e => this._pointer(e, false); this._onClick = e => this._pointer(e, true)
@@ -43,6 +47,16 @@ export class TwinEngine {
   _qualityDpr() { if (this.qualityMode === 'smooth') return 1; if (this.qualityMode === 'ultra') return Math.min(this._devicePixelRatio, 1.75); return Math.min(this._devicePixelRatio, 1.25) }
   _scheduleQualityRestore() { clearTimeout(this._qualityTimer); if (this.qualityMode !== 'balanced' || this.lowGpu) return; this._qualityTimer = setTimeout(() => { this._qualityTimer = null; if (!this.disposed && !this._controlsMoving && !this.animations.length) { this._setRenderDpr(this._qualityDpr()); this.markActive(50) } }, 180) }
   setQuality(mode = 'balanced') { this.qualityMode = ['ultra', 'balanced', 'smooth'].includes(mode) ? mode : 'balanced'; this.renderer.shadowMap.enabled = !this.lowGpu && this.qualityMode !== 'smooth'; this.sun.castShadow = this.renderer.shadowMap.enabled; this._setRenderDpr(this.qualityMode === 'balanced' && this._controlsMoving ? Math.min(this._devicePixelRatio, 1.15) : this._qualityDpr()); this.refreshShadow(); return this.qualityMode }
+  _initDebugTimings() {
+    if (new URLSearchParams(window.location.search).get('debug3d') !== '1') return
+    window.__tw3dTimings ||= { engines: [] }
+    this._debugTimings = { startedAt: performance.now(), lowGpu: this.lowGpu, events: [] }
+    window.__tw3dTimings.engines.push(this._debugTimings)
+  }
+  _recordTiming(type, details = {}) {
+    if (!this._debugTimings) return
+    this._debugTimings.events.push({ type, at: Math.round(performance.now() - this._debugTimings.startedAt), ...details })
+  }
   mountProgressive(tasks, opts = {}) {
     const root = opts.root || this.root, onDone = opts.onDone
     let cancelled = false, loader
@@ -50,34 +64,69 @@ export class TwinEngine {
       const item = typeof task === 'function' ? { build: task } : task
       return { ...item, build: async () => {
         if (cancelled || this.disposed) return null
-        const previous = new Set()
-        root.traverse(child => previous.add(child))
+        const previous = new Set(root.children)
+        const buildStarted = performance.now()
         const object = await item.build()
+        this._recordTiming('task-build', { task: item.name || 'unnamed', duration: Math.round(performance.now() - buildStarted) })
         if (cancelled || this.disposed) return null
         if (object?.isObject3D && !object.parent && object !== root) root.add(object)
-        const added = []
-        root.traverse(child => { if (!previous.has(child)) added.push(child) })
-        const addedSet = new Set(added)
-        const additions = added.filter(child => !addedSet.has(child.parent))
-        additions.forEach(child => { this.setRoofCut(this.roofCut, child); this.setShellOpacity(this.shellAlpha, child); this._setClip('x', this._clipValues.x, child) })
+        const additions = root.children.filter(child => !previous.has(child))
+        if (object?.isObject3D && object !== root && !additions.some(child => child === object || child.getObjectById(object.id))) additions.push(object)
+        this._applyMountedState(additions)
         const visibility = additions.map(child => [child, child.visible])
         visibility.forEach(([child]) => { child.visible = false })
-        try { for (const child of additions) { if (cancelled || this.disposed) break; await this.prepareMaterials(child) } }
+        try { for (const child of additions) { if (cancelled || this.disposed) break; await this.prepareMaterials(child, item.name) } }
         finally { if (!cancelled && !this.disposed) visibility.forEach(([child, visible]) => { child.visible = visible }) }
         if (cancelled || this.disposed) return null
         this.markActive(500)
         return object
       } }
     })
-    loader = createProgressiveLoader(root, staged, { ...opts, deferFirst: true, onePerFrame: true, onDone: () => { this._progressiveLoaders.delete(loader); if (this.renderer.shadowMap.enabled) this.refreshShadow(); onDone?.(); this.markActive(); this._queueEnvironment() } })
+    loader = createProgressiveLoader(root, staged, { ...opts, deferFirst: true, onePerFrame: true, onDone: () => {
+      this._progressiveLoaders.delete(loader)
+      requestAnimationFrame(() => {
+        if (cancelled || this.disposed) return
+        onDone?.(); this.markActive()
+        if (this.renderer.shadowMap.enabled) requestAnimationFrame(() => { if (!this.disposed) this.refreshShadow() })
+      })
+    } })
     const cancel = loader.cancel
     loader.cancel = () => { cancelled = true; cancel(); this._progressiveLoaders.delete(loader) }
     this._progressiveLoaders.add(loader); loader.start(); return loader
   }
-  async prepareMaterials(root = this.root) {
+  _applyMountedState(roots) {
+    const activePlanes = []
+    if (this._clipValues.x != null) activePlanes.push(this.clipPlaneX)
+    if (this._clipValues.y != null) activePlanes.push(this.clipPlaneY)
+    const seen = new Set()
+    for (const root of roots) root.traverse(object => {
+      if (seen.has(object)) return
+      seen.add(object)
+      const materials = Array.isArray(object.material) ? object.material : [object.material]
+      if (object.userData?.roof || object.userData?.enclosure || materials.some(material => material?.userData?.roof || material?.userData?.enclosure)) object.visible = !this.roofCut
+      if (isMesh(object) && object.userData?.shell) for (const material of materials) {
+        if (!material) continue
+        material.userData._tw3ShellOriginal ||= { opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite }
+        const original = material.userData._tw3ShellOriginal
+        const wasTransparent = material.transparent, wasDepthWrite = material.depthWrite
+        if (this.shellAlpha < 0.99) { material.transparent = true; material.depthWrite = false; material.opacity = this.shellAlpha }
+        else { material.opacity = original.opacity; material.transparent = original.transparent; material.depthWrite = original.depthWrite }
+        if (wasTransparent !== material.transparent || wasDepthWrite !== material.depthWrite) material.needsUpdate = true
+      }
+      if (!isMesh(object) || object.userData?.noClip) return
+      for (const material of materials) {
+        if (!material) continue
+        const changed = (material.clippingPlanes?.length || 0) !== activePlanes.length
+        material.clippingPlanes = activePlanes.length ? activePlanes.slice() : null
+        material.clipShadows = activePlanes.length > 0
+        if (changed) material.needsUpdate = true
+      }
+    })
+  }
+  async prepareMaterials(root = this.root, taskName = 'manual') {
     if (this.disposed || !this.renderer.compileAsync) return
     this._preparedMaterials ||= new WeakMap()
-    const samples = new THREE.Group(), copies = []
+    const samples = []
     root.traverse(object => {
       if (!object.material || !object.geometry) return
       const variant = [!!object.isInstancedMesh, !!object.instanceColor, !!object.isSkinnedMesh, !!object.geometry.attributes.color, !!this.scene.fog, this.renderer.shadowMap.enabled, this.scene.environment?.uuid].join(':')
@@ -92,31 +141,36 @@ export class TwinEngine {
         const sample = object.isPoints ? new THREE.Points(object.geometry, copy) : object.isLine ? new THREE.Line(object.geometry, copy) : new THREE.Mesh(object.geometry, copy)
         if (object.isInstancedMesh) { sample.isInstancedMesh = true; sample.instanceColor = object.instanceColor }
         if (object.isSkinnedMesh) { sample.isSkinnedMesh = true; sample.skeleton = object.skeleton }
-        samples.add(sample); copies.push(copy)
+        samples.push({ sample, copy })
       }
     })
-    if (!copies.length) return
-    // Independent materials keep an unmounted model from invalidating compileAsync's poll.
-    const compilation = Promise.resolve().then(() => this.renderer.compileAsync(samples, this.camera, this.scene))
-    this._pendingCompiles.add(compilation)
-    try { await compilation }
-    finally { this._pendingCompiles.delete(compilation); copies.forEach(material => this._warmMaterials.add(material)) }
+    if (!samples.length) return
+    const started = performance.now(), perFrame = this.lowGpu ? 2 : 16
+    try {
+      for (let offset = 0; offset < samples.length; offset += perFrame) {
+        if (this.disposed) return
+        const batch = new THREE.Group()
+        const slice = samples.slice(offset, offset + perFrame)
+        for (const { sample } of slice) batch.add(sample)
+        const compilation = Promise.resolve().then(() => this.renderer.compileAsync(batch, this.camera, this.scene))
+        this._pendingCompiles.add(compilation)
+        try { await compilation }
+        finally { this._pendingCompiles.delete(compilation); slice.forEach(({ copy }) => this._warmMaterials.add(copy)) }
+        if (offset + perFrame < samples.length) await new Promise(resolve => requestAnimationFrame(resolve))
+      }
+    } finally { this._recordTiming('task-prepare', { task: taskName, materials: samples.length, duration: Math.round(performance.now() - started) }) }
   }
-  _queueEnvironment() {
-    if (!this._environmentPending || this._environmentFrame != null) return
-    this._environmentFrame = requestAnimationFrame(() => {
-      this._environmentFrame = null
-      if (this.disposed || this._paused || document.hidden) return
-      this._environmentPending = false
-      const room = new RoomEnvironment(), cube = new THREE.WebGLCubeRenderTarget(this.lowGpu ? 32 : 128, { type: THREE.HalfFloatType })
-      this.pmrem = new THREE.PMREMGenerator(this.renderer)
-      try {
-        new THREE.CubeCamera(0.1, 100, cube).update(this.renderer, room)
-        this.environmentTarget = this.pmrem.fromCubemap(cube.texture)
-        this.environment = this.environmentTarget.texture; this.scene.environment = this.environment; this.scene.environmentIntensity = LOOK.envIntensity
-      } finally { room.dispose(); cube.dispose() }
-      this.markActive()
-    })
+  _createEnvironment() {
+    if (this.disposed || this.lowGpu || this.scene.environment) return
+    const started = performance.now()
+    const room = new RoomEnvironment(), cube = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType })
+    this.pmrem = new THREE.PMREMGenerator(this.renderer)
+    try {
+      new THREE.CubeCamera(0.1, 100, cube).update(this.renderer, room)
+      this.environmentTarget = this.pmrem.fromCubemap(cube.texture)
+      this.environment = this.environmentTarget.texture; this.scene.environment = this.environment; this.scene.environmentIntensity = LOOK.envIntensity
+    } finally { room.dispose(); cube.dispose() }
+    this._recordTiming('environment-bake', { duration: Math.round(performance.now() - started), programs: this.renderer.info?.programs?.length ?? 0 })
   }
   resize() { if (this.host.clientWidth && this.host.clientHeight) this.resume('zero-size'); else this.pause('zero-size'); const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h, false); this.labels.el.style.width = `${this.renderer.domElement.clientWidth}px`; this.labels.el.style.height = `${this.renderer.domElement.clientHeight}px` }
   pause(reason = 'manual') { if (this.disposed) return; if (!this._pauseReasons.size) this._pausedAt = performance.now(); this._pauseReasons.add(reason); this._paused = true; this._cancelFrame() }
@@ -136,9 +190,12 @@ export class TwinEngine {
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
     const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
     this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
+    const programsBefore = this.renderer.info?.programs?.length ?? 0, renderStarted = performance.now()
     this.renderer.render(this.scene, this.camera)
+    const renderDuration = performance.now() - renderStarted, programsAfter = this.renderer.info?.programs?.length ?? 0
+    if (!this._firstFrameRecorded || renderDuration > 50) this._recordTiming(this._firstFrameRecorded ? 'slow-frame' : 'first-frame', { duration: Math.round(renderDuration), programsBefore, programsAfter, programDelta: programsAfter - programsBefore })
+    this._firstFrameRecorded = true
     this._warmMaterials?.forEach(material => material.dispose()); this._warmMaterials?.clear()
-    if (!this._progressiveLoaders?.size) this._queueEnvironment()
     // controls.update() and tick() may already have queued the next frame via markActive().
     // Keep that handle: overwriting it here forks an uncancellable animation loop every frame.
     if ((this.tick && (this.tickContinuous !== false || tickActive === true)) || animating || now < this.activeUntil || this.controls.enabled && this.controls.enableDamping && this._controlsMoving) {
@@ -172,7 +229,7 @@ export class TwinEngine {
   setTick(fn, { continuous = true } = {}) { this.tick = typeof fn === 'function' ? fn : null; this.tickContinuous = continuous; this.markActive(this.tick && continuous ? 1e9 : 400) }
   refreshShadow() { if (this.lowGpu) return; this.renderer.shadowMap.needsUpdate = true; this.markActive() }
   dispose() {
-    if (this.disposed) return; this.disposed = true; cancelAnimationFrame(this._environmentFrame); this._environmentFrame = null; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); this.intersectionObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
+    if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); this.intersectionObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
     this.controls.removeEventListener('change', this._wake); this.controls.removeEventListener('start', this._qualityBusy); this.controls.removeEventListener('end', this._qualityIdle); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('click', this._onClick); this.labels.clear(); this.labels.el.remove()
     const release = () => {
     const geometries = new Set(), materials = new Set(), textures = new Set()

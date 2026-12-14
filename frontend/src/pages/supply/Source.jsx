@@ -219,7 +219,7 @@ function PlantProcessView({ onSwitch }) {
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('proc') // proc | output | quality
   const [rtab, setRtab] = useState('gb5749') // gb5749 | src
-  const [plantView, setPlantView] = useState('3d')
+  const [plantView, setPlantView] = useState('2d')
   const [immersive, setImmersive] = useState(false)
   useEffect(() => {
     if (!immersive) return

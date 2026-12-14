@@ -63,12 +63,12 @@ async function checkSource() {
 
 async function checkT26Fix9() {
   const read = path => readFile(join(root, path), 'utf8')
-  const [engine, loader, canvas, rural, safety, city, outfall, underpass, reservoir, levee, dma, quality] = await Promise.all([
+  const [engine, loader, canvas, rural, safety, city, outfall, underpass, reservoir, levee, dma, quality, source] = await Promise.all([
     'src/components/twin3d/TwinEngine.js', 'src/components/twin3d/asyncLoader.js', 'src/components/twin3d/TwinCanvas.jsx',
     'src/pages/rural/Rural.jsx', 'src/pages/hydro/safety3d/DamSafety3D.jsx', 'src/pages/cockpit/city3d/CitySandtable3D.jsx',
     'src/pages/drainage/flood3d/OutfallRiver3D.jsx', 'src/pages/drainage/flood3d/UnderpassFlood3D.jsx',
     'src/pages/hydro/dam3d/ReservoirDamWorld.js', 'src/pages/hydro/levee3d/Levee3D.jsx',
-    'src/pages/supply/dma3d/DmaPipeWorld.js', 'src/pages/supply/quality3d/QualityChain3D.jsx',
+    'src/pages/supply/dma3d/DmaPipeWorld.js', 'src/pages/supply/quality3d/QualityChain3D.jsx', 'src/pages/supply/Source.jsx',
   ].map(read))
   const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-9 不变量失败：' + label) }
   requireMatch(engine, /this\.sun\.shadow\.mapSize\.set\(1024, 1024\)/, '阴影尺寸上限')
@@ -78,7 +78,16 @@ async function checkT26Fix9() {
   requireMatch(engine, /_pauseReasons = new Set\(\)/, '暂停原因集合')
   requireMatch(engine, /_frame == null && !document\.hidden && !this\._paused/, '暂停时不重复排帧')
   requireMatch(engine, /intersectionRect\.width > 0 && entry\.intersectionRect\.height > 0/, '视口交集面积检测')
-  requireMatch(engine, /compileAsync\(samples, this\.camera, this\.scene\)/, '渐进着色器预热')
+  requireMatch(engine, /compileAsync\(batch, this\.camera, this\.scene\)/, '渐进着色器预热')
+  requireMatch(engine, /const previous = new Set\(root\.children\)[\s\S]*const additions = root\.children\.filter/, '按新增顶层对象识别渐进挂载')
+  requireMatch(engine, /_applyMountedState\(additions\)[\s\S]*prepareMaterials\(child, item\.name\)/, '保留新增对象子树状态与材质预热')
+  requireMatch(engine, /if \(!this\.lowGpu\) this\._createEnvironment\(\)/, '装配前确定硬件环境贴图')
+  requireMatch(engine, /if \(this\.disposed \|\| this\.lowGpu \|\| this\.scene\.environment\) return/, '软件渲染稳定使用无环境贴图变体')
+  requireMatch(engine, /const room = new RoomEnvironment\(\), cube = new THREE\.WebGLCubeRenderTarget\(128/, '硬件环境贴图保持现有分辨率')
+  requireMatch(engine, /this\.lowGpu \? 2 : 16/, '材质预热分帧')
+  requireMatch(engine, /requestAnimationFrame\(\(\) => \{[\s\S]*onDone\?\.\(\); this\.markActive\(\)/, '装配完成回调拆帧')
+  requireMatch(engine, /get\('debug3d'\) !== '1'[\s\S]*window\.__tw3dTimings/, '按 URL 参数开启三维计时')
+  requireMatch(engine, /renderDuration > 50[\s\S]*programDelta/, '慢帧与程序数量变化计时')
   requireMatch(loader, /deferFirst\) await frame\(\)/, '先提交首帧再装配')
   requireMatch(loader, /Math\.min\(12, Math\.max\(1, options\.batchMs \?\? 10\)\)/, '装配时间片上限')
   requireMatch(canvas, /pause\('intro'\).*resume\('intro'\)/, 'FEAT-1 独立暂停来源')
@@ -87,7 +96,8 @@ async function checkT26Fix9() {
   for (const [name, source] of [['城市沙盘', city], ['排口', outfall], ['立交', underpass], ['水库', reservoir], ['堤防', levee], ['DMA', dma], ['水质链', quality]]) {
     requireMatch(source, /mountProgressive\(/, name + '渐进挂载')
   }
-  return 'T26-FIX-9：公共资源、暂停来源、渐进挂载与农污舞台检查通过'
+  requireMatch(source, /const \[plantView, setPlantView\] = useState\('2d'\)/, '水源页默认不启动水厂三维场景')
+  return 'T26-FIX-10：稳定环境变体、增量装配、调试计时与 FIX-9 公共约束检查通过'
 }
 
 async function checkDist() {
