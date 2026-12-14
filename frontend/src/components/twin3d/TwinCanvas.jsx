@@ -1,0 +1,50 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { TwinEngine } from './TwinEngine.js'
+import './twin3d.css'
+
+const EMPTY_OPTIONS = Object.freeze({})
+
+export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, legend, hoverText, loading, error, onEngineReady, children }) {
+  const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null)
+  const [engine, setEngine] = useState(null), [initError, setInitError] = useState(null)
+  latest.current = { engineOpts, onEngineReady }
+  useEffect(() => {
+    let instance
+    try {
+      instance = new TwinEngine(hostRef.current, latest.current.engineOpts)
+      engineRef.current = instance; setEngine(instance); setInitError(null)
+      latest.current.onEngineReady?.(instance)
+    } catch (cause) { instance?.dispose(); setInitError(cause.message || '三维场景初始化失败') }
+    return () => { instance?.dispose(); engineRef.current = null }
+  }, [])
+  useEffect(() => { engine?.setViews(views || {}) }, [engine, views])
+  useEffect(() => { if (activeView != null) engine?.goView(activeView) }, [engine, activeView, views])
+  useEffect(() => { if (roofCut != null) engine?.setRoofCut(roofCut) }, [engine, roofCut])
+  useEffect(() => { if (shellAlpha != null) engine?.setShellOpacity(shellAlpha) }, [engine, shellAlpha])
+  useEffect(() => { if (!engine) return; engine.setClipX(null); engine.setClipY(null); if (clipRange && clipValue != null) clipAxis === 'x' ? engine.setClipX(clipValue) : engine.setClipY(clipValue) }, [engine, clipRange, clipValue, clipAxis])
+  useEffect(() => { if (labelsOn != null) engine?.setLabelsVisible(labelsOn) }, [engine, labelsOn])
+  useEffect(() => { if (!engine) return; if (patrol) engine.startPatrol(Object.keys(views || {})); else engine.stopPatrol(); return () => engine.stopPatrol() }, [engine, patrol, views])
+  const min = Array.isArray(clipRange) ? clipRange[0] : clipRange?.min
+  const max = Array.isArray(clipRange) ? clipRange[1] : clipRange?.max
+  const step = (Array.isArray(clipRange) ? clipRange[2] : clipRange?.step) || 0.1
+  const problem = error || initError
+  return <div className={'tw3-root ' + className} style={style}>
+    <div ref={hostRef} className="tw3-host" />
+    <div className="tw3-bar" data-blockers="" role="toolbar" aria-label="三维场景工具">
+      {Object.keys(views || {}).length > 0 && <div className="tw3-view-group">{Object.entries(views).map(([key, view]) => <button type="button" key={key} aria-pressed={activeView === key} className={'tw3-btn' + (activeView === key ? ' tw3-active' : '')} onClick={() => { engineRef.current?.goView(key); onView?.(key) }}>{view?.label || view?.name || key}</button>)}</div>}
+      {onRoofCut && <button type="button" aria-pressed={!!roofCut} className={'tw3-btn' + (roofCut ? ' tw3-active' : '')} onClick={() => { engine?.setRoofCut(!roofCut); onRoofCut(!roofCut) }}>去顶</button>}
+      {onShellAlpha && <label className="tw3-control"><span>外壳</span><input aria-label="外壳透视" type="range" min="0" max="1" step="0.01" value={shellAlpha ?? 1} onChange={e => { const value = Number(e.target.value); engine?.setShellOpacity(value); onShellAlpha(value) }} /></label>}
+      {clipRange && <label className="tw3-control"><span>{clipLabel}</span><input aria-label={clipLabel} type="range" min={min} max={max} step={step} value={clipValue ?? max} onChange={e => { const value = Number(e.target.value); clipAxis === 'x' ? engine?.setClipX(value) : engine?.setClipY(value); onClipChange?.(value) }} /></label>}
+      {onPatrol && <button type="button" aria-pressed={!!patrol} className={'tw3-btn' + (patrol ? ' tw3-active' : '')} onClick={() => onPatrol(!patrol)}>{patrol ? '停止巡检' : '自动巡检'}</button>}
+      {onLabelsOn && <button type="button" aria-pressed={labelsOn !== false} className={'tw3-btn' + (labelsOn !== false ? ' tw3-active' : '')} onClick={() => onLabelsOn(labelsOn === false)}>{labelsOn !== false ? '隐藏标牌' : '显示标牌'}</button>}
+      {extraTools && <div className="tw3-extra">{extraTools}</div>}
+    </div>
+    {legend && <div className="tw3-legend" data-blockers="">{legend}</div>}
+    {hoverText && <div className="tw3-hover" data-blockers="">{hoverText}</div>}
+    {loading && <div className="tw3-loading" data-blockers="" role="status"><span className="tw3-spinner" />{typeof loading === 'string' ? loading : '场景加载中'}</div>}
+    {problem && <div className="tw3-error" data-blockers="" role="alert">{typeof problem === 'string' ? problem : problem.message || '三维场景加载失败'}</div>}
+    {children && <div className="tw3-overlay">{children}</div>}
+  </div>
+}
+
+export default TwinCanvas

@@ -1,0 +1,85 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { P, LOOK } from '../../pages/wwtp/twin3d/core/palette.js'
+import { LabelLayer } from '../../pages/wwtp/twin3d/labelLayer.js'
+
+const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+const isMesh = o => o?.isMesh || o?.isInstancedMesh
+
+export class TwinEngine {
+  constructor(hostEl, options = {}) {
+    if (!hostEl) throw new Error('TwinEngine requires a host element')
+    this.host = hostEl; this.options = { fov: 40, near: 0.5, far: 4000, background: null, clipping: true, shadowRadius: 120, ...options }
+    this.disposed = false; this.t = 0; this.tick = null; this.activeUntil = 0; this.animations = []; this.views = {}; this.roofCut = false; this.shellAlpha = 1; this.labelsOn = true; this._clipValues = { x: null, y: null }
+    const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: !this.options.background, powerPreference: 'high-performance' })
+    try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; this.lowGpu = /swiftshader|llvmpipe|software/i.test(name) } catch { this.lowGpu = false }
+    renderer.setPixelRatio(this.lowGpu ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = LOOK.exposure
+    renderer.shadowMap.enabled = !this.lowGpu; renderer.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.localClippingEnabled = !!this.options.clipping
+    if (this.options.background != null) renderer.setClearColor(this.options.background, 1)
+    renderer.domElement.className = 'tw3-canvas'; this.scene = new THREE.Scene(); this.scene.background = this.options.background == null ? null : new THREE.Color(this.options.background)
+    this.camera = new THREE.PerspectiveCamera(this.options.fov, 1, this.options.near, this.options.far); this.root = new THREE.Group(); this.root.name = 'TwinEngineRoot'; this.scene.add(this.root)
+    this.clipPlaneY = new THREE.Plane(new THREE.Vector3(0, -1, 0), 9999); this.clipPlaneX = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 9999)
+    this.scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi))
+    this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); this.sun.position.set(this.options.shadowRadius * 0.8, this.options.shadowRadius * 1.3, this.options.shadowRadius * 0.9); this.sun.castShadow = !this.lowGpu; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -this.options.shadowRadius; this.sun.shadow.camera.right = this.sun.shadow.camera.top = this.options.shadowRadius; this.sun.shadow.camera.updateProjectionMatrix(); this.scene.add(this.sun, this.sun.target)
+    const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-80, 90, -65); this.scene.add(fill)
+    this.pmrem = new THREE.PMREMGenerator(renderer); this.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environment = this.environment; this.scene.environmentIntensity = LOOK.envIntensity
+    this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake)
+    this.labels = new LabelLayer(); this.labels.el.classList.add('tw3-label-layer'); this.host.append(renderer.domElement, this.labels.el)
+    this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this._onMove = e => this._pointer(e, false); this._onClick = e => this._pointer(e, true)
+    renderer.domElement.addEventListener('pointermove', this._onMove); renderer.domElement.addEventListener('click', this._onClick)
+    this._visibility = () => { if (document.hidden) this._cancelFrame(); else this.markActive() }; document.addEventListener('visibilitychange', this._visibility)
+    this.resizeObserver = new ResizeObserver(() => { this.resize(); this.markActive() }); this.resizeObserver.observe(hostEl); this.resize()
+    this._frame = null; this.markActive(1200); this.options.onReady?.(this)
+  }
+  _wake = () => this.markActive(1200)
+  resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h, false); this.labels.el.style.width = `${this.renderer.domElement.clientWidth}px`; this.labels.el.style.height = `${this.renderer.domElement.clientHeight}px` }
+  markActive(ms = 1000) { if (this.disposed) return; this.activeUntil = Math.max(this.activeUntil, performance.now() + ms); if (this._frame == null && !document.hidden) this._frame = requestAnimationFrame(this._animate) }
+  _cancelFrame() { if (this._frame != null) cancelAnimationFrame(this._frame); this._frame = null }
+  _animate = now => {
+    this._frame = null; if (this.disposed || document.hidden) return
+    const dt = Math.min(0.05, Math.max(0, (now - (this.lastFrame || now)) / 1000)); this.lastFrame = now; this.t += dt
+    let animating = false
+    this.animations = this.animations.filter(a => { const p = Math.min(1, (now - a.start) / a.duration), k = ease(p); this.camera.position.lerpVectors(a.fromPos, a.toPos, k); this.controls.target.lerpVectors(a.fromTarget, a.toTarget, k); if (p >= 1) return false; animating = true; return true })
+    this.controls.update(); if (this.tick) this.tick(this.t, dt)
+    const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
+    const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
+    this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
+    this.renderer.render(this.scene, this.camera)
+    if (this.tick || animating || now < this.activeUntil || this.controls.enabled && this.controls.enableDamping && this._controlsMoving) this._frame = requestAnimationFrame(this._animate)
+    else this.lastFrame = 0
+  }
+  _findData(hit) { for (let o = hit?.object; o; o = o.parent) if (o.userData?.__equip || o.userData?.__unit || o.userData?.__pickMeta) return o.userData.__equip || o.userData.__unit || o.userData.__pickMeta; return null }
+  _pointer(event, select) {
+    const target = event.target; if (target?.closest?.('[data-blockers]')) return
+    const rect = this.renderer.domElement.getBoundingClientRect(); if (!rect.width || !rect.height) return
+    this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1); this.raycaster.setFromCamera(this.pointer, this.camera)
+    const hit = this.raycaster.intersectObjects(this.root.children, true).find(h => !h.object.userData?.noPick), data = this._findData(hit)
+    if (select) this.options.onSelect?.(data, hit?.object || null, event); else this.options.onHover?.(data, hit?.object || null, event)
+    this.markActive()
+  }
+  setViews(viewsMap = {}) { this.views = viewsMap || {}; this.markActive() }
+  goView(key, instant = false) { const view = this.views?.[key]; if (!view) return; if (view.position && view.target) this.flyTo(view.position, view.target, instant ? 0 : 0.8); else if (view.box?.isBox3) { const box = view.box; this.fitObject({ ...view, isObject3D: false, box }, view.padFactor || 1.28) } else if (view.position) this.flyTo(view.position, view.lookAt || view.target || new THREE.Vector3(), instant ? 0 : 0.8) }
+  flyTo(posVec, targetVec, dur = 0.7) { const pos = new THREE.Vector3().copy(posVec), target = new THREE.Vector3().copy(targetVec); if (dur <= 0) { this.camera.position.copy(pos); this.controls.target.copy(target); this.controls.update() } else this.animations.push({ fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target, start: performance.now(), duration: dur * 1000 }); this.markActive(Math.max(1000, dur * 1000 + 100)) }
+  fitObject(obj, padFactor = 1.28) { const box = obj?.isObject3D ? new THREE.Box3().setFromObject(obj) : obj?.box?.isBox3 ? obj.box : null; if (!box || box.isEmpty()) return; const sphere = box.getBoundingSphere(new THREE.Sphere()), dir = this.camera.position.clone().sub(this.controls.target); if (dir.lengthSq() < 1e-5) dir.set(1, 0.7, 1); dir.normalize(); const dist = Math.max(sphere.radius * padFactor / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)), 1); this.flyTo(sphere.center.clone().addScaledVector(dir, dist), sphere.center, 0.75) }
+  setRoofCut(cut) { this.roofCut = !!cut; this.root.traverse(o => { const mats = Array.isArray(o.material) ? o.material : [o.material]; if (o.userData?.roof || mats.some(m => m?.userData?.roof)) o.visible = !this.roofCut }); this.markActive() }
+  setShellOpacity(alpha) { this.shellAlpha = THREE.MathUtils.clamp(alpha, 0, 1); this.root.traverse(o => { if (!isMesh(o) || !o.userData?.shell) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; m.userData._tw3ShellOriginal ||= { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite }; const original = m.userData._tw3ShellOriginal; if (this.shellAlpha < 0.99) { m.transparent = true; m.depthWrite = false; m.opacity = this.shellAlpha } else { m.opacity = original.opacity; m.transparent = original.transparent; m.depthWrite = original.depthWrite } m.needsUpdate = true } }); this.markActive() }
+  _setClip(axis, value) { this._clipValues[axis] = value; const plane = axis === 'y' ? this.clipPlaneY : this.clipPlaneX; plane.constant = value == null ? 9999 : value; const active = []; if (this._clipValues.x != null) active.push(this.clipPlaneX); if (this._clipValues.y != null) active.push(this.clipPlaneY); this.root.traverse(o => { if (!isMesh(o) || o.userData?.noClip) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; m.clippingPlanes = active.length ? active.slice() : null; m.clipShadows = active.length > 0; m.needsUpdate = true } }); this.markActive() }
+  setClipY(y) { this._setClip('y', y) }
+  setClipX(x) { this._setClip('x', x) }
+  startPatrol(waypoints, intervalMs = 4200) { this.stopPatrol(); if (!Array.isArray(waypoints) || !waypoints.length) return; let i = 0; this.patrolTimer = window.setInterval(() => { const p = waypoints[i++ % waypoints.length]; if (p?.position && p?.target) this.flyTo(p.position, p.target, Math.min(1.4, intervalMs / 1000 * 0.65)); else if (p?.key) this.goView(p.key) }, intervalMs); this.markActive(intervalMs + 1000) }
+  stopPatrol() { if (this.patrolTimer) window.clearInterval(this.patrolTimer); this.patrolTimer = null }
+  setLabels(items = []) { this.labels.clear(); for (const item of items) this.labels.add(item); this.markActive() }
+  setLabelsVisible(vis) { this.labelsOn = !!vis; this.labels.visible = this.labelsOn; this.markActive() }
+  setTick(fn) { this.tick = typeof fn === 'function' ? fn : null; if (this.tick) this.markActive(1e9); else this.markActive(400) }
+  refreshShadow() { if (this.lowGpu) return; this.renderer.shadowMap.needsUpdate = true; this.markActive() }
+  dispose() {
+    if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); this.resizeObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
+    this.controls.removeEventListener('change', this._wake); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('click', this._onClick); this.labels.clear(); this.labels.el.remove()
+    const geometries = new Set(), materials = new Set(), textures = new Set()
+    this.scene.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) materials.add(m) })
+    for (const m of materials) { for (const value of Object.values(m)) if (value?.isTexture) textures.add(value); m.dispose() }
+    geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose())
+    this.scene.environment = null; this.environment?.dispose(); this.pmrem?.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); this.scene.clear()
+  }
+}
