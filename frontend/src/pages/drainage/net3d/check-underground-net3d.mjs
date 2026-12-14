@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { createUndergroundNetScene } from './UndergroundNetScene.js'
@@ -39,10 +40,10 @@ const engine = {
 }
 
 const lines = [
-  ['sewer', 'WS', 450, 0.1, [[121.0000, 31.0000], [121.0010, 31.0000]]],
-  ['storm', 'YS', 600, 0.1, [[121.0000, 31.0005], [121.0010, 31.0005]]],
-  ['other', 'HL', 300, 0.1, [[121.0000, 31.0010], [121.0010, 31.0010]]],
-  ['alert', 'WS', 500, 0.9, [[121.0000, 31.0015], [121.0010, 31.0015]]],
+  ['sewer', 'WS', 450, 5.56, [[121.0000, 31.0000], [121.0010, 31.0000]]],
+  ['storm', 'YS', 600, 40, [[121.0000, 31.0005], [121.0010, 31.0005]]],
+  ['other', 'HL', 300, 78, [[121.0000, 31.0010], [121.0010, 31.0010]]],
+  ['alert', 'WS', 500, 95, [[121.0000, 31.0015], [121.0010, 31.0015]]],
 ]
 const previousWindow = globalThis.window
 globalThis.window = { location: { search: '?scene=network&debug3d=1' } }
@@ -79,8 +80,9 @@ for (let index = 0; index < pipes.count; index++) {
   const actualColor = new THREE.Color()
   pipes.getColorAt(index, actualColor)
   const actual = actualColor.getHex()
-  const expected = entry.pipe.risk >= 0.6 ? 0xff4d4f : expectedColors[entry.pipe.kind]
-  assert.equal(actual, expected, entry.pipe.kind + ' segment keeps its legend or alert color')
+  const expected = expectedColors[entry.pipe.kind]
+  assert.equal(actual, expected, entry.pipe.kind + ' segment keeps its legend color regardless of risk score')
+  assert.notEqual(actual, 0xff4d4f, 'kind mode never paints a whole pipe red from its risk score')
   assert.ok(actualColor.r > 0.02 || actualColor.g > 0.02 || actualColor.b > 0.02, entry.pipe.kind + ' instance color is not black')
   visibleColorCounts.set(expected, (visibleColorCounts.get(expected) || 0) + 1)
   const matrix = new THREE.Matrix4(), scale = new THREE.Vector3(), center = pipes.geometry.boundingSphere.center.clone()
@@ -90,7 +92,7 @@ for (let index = 0; index < pipes.count; index++) {
   const instanceRadius = pipes.geometry.boundingSphere.radius * Math.max(scale.x, scale.y, scale.z)
   assert.ok(center.distanceTo(pipes.boundingSphere.center) + instanceRadius <= pipes.boundingSphere.radius + 1e-4, entry.pipe.kind + ' instance geometry is enclosed by the final bounding sphere')
 }
-for (const color of [P.lineSludge, P.lineWater, 0xb37feb, 0xff4d4f]) assert.ok(visibleColorCounts.get(color) > 0, 'each pipe legend color has an active instance')
+for (const color of [P.lineSludge, P.lineWater, 0xb37feb]) assert.ok(visibleColorCounts.get(color) > 0, 'each pipe kind color has an active instance')
 
 const road = []
 scene.root.traverse(object => { if (object.name === 'surface-road') road.push(object) })
@@ -133,6 +135,9 @@ const alertMesh = instances.find(object => object.name === 'network-alert-marker
 assert.ok(alertMesh?.count > 0, 'alert cones use a distinct instanced mesh path')
 assert.equal(alertMesh.material.transparent, true, 'alert cones retain their independent translucent material')
 assert.ok(alertMesh.material.clippingPlanes?.length, 'completed alert markers receive the same clip plane traversal')
+const riskMarkers = instances.find(object => object.name === 'network-risk-markers')
+assert.equal(riskMarkers?.count, 1, 'high risk pipes in kind mode get a sparse red alert marker')
+assert.equal(riskMarkers.material.color.getHex(), 0xff4d4f, 'risk is expressed by a marker while kind pipe color stays categorical')
 assert.equal(engine.tickOptions?.continuous, false, 'static network rendering remains on demand')
 assert.equal(scene.empty, false, 'the synthetic network is not treated as empty')
 const debug = globalThis.window.__net3dDebug?.()
@@ -141,7 +146,50 @@ assert.equal(debug.clipY, 0.2, 'the diagnostic snapshot reports the default clip
 assert.ok(debug.synchronousSetupMs >= 0 && debug.maxPipeBuildSliceMs <= 20, 'the diagnostic reports setup and bounded pipe slices')
 assert.ok(debug.layers.some(layer => layer.name === 'geology-and-network' && layer.visible), 'the diagnostic reports network layers')
 assert.ok(debug.meshes.some(mesh => mesh.name === 'network-pipes' && mesh.count === 4 && mesh.sampleInstanceColors.length > 0), 'the diagnostic reports pipe instance colors and counts')
+assert.deepEqual(debug.pipeTypes, { sewer: 2, storm: 1, other: 1 }, 'the diagnostic reports selected pipe counts by type')
+assert.deepEqual(debug.colorHistogram, { '#f59e0b': 2, '#38bdf8': 1, '#b37feb': 1 }, 'the diagnostic reports the kind color histogram')
+assert.ok(debug.phaseTimings.some(item => item.name === 'choose-pipes'), 'debug timing includes pipe selection')
+assert.ok(debug.phaseTimings.some(item => item.name === 'set-labels'), 'debug timing includes DOM label creation')
+assert.ok(debug.phaseTimings.some(item => item.name === 'clip-loaded-batch'), 'debug timing includes clipping before shared material preparation')
+assert.ok(debug.phaseTimings.some(item => item.name === 'on-done-progress'), 'debug timing includes progressive completion work')
 scene.dispose()
+
+const manyLines = Array.from({ length: 420 }, (_, index) => {
+  const kinds = ['WS', 'YS', 'HL'], kind = kinds[index % kinds.length]
+  const x = 121 + index % 21 * 0.0001, y = 31 + Math.floor(index / 21) * 0.0001
+  const coords = Array.from({ length: 10 }, (_, point) => [x + point * 0.00001, y + Math.sin(point * 0.8) * 0.000008])
+  return ['pipe-' + index, kind, 300 + index % 4 * 100, index % 4 ? 95 : 5.56, coords]
+})
+const coverageScene = createUndergroundNetScene(engine, { lines: manyLines, colorMode: 'risk' })
+await engine.loading
+const coverageDebug = globalThis.window.__net3dDebug?.()
+const coveragePipes = []
+coverageScene.root.traverse(object => { if (object.name === 'network-pipes') coveragePipes.push(object) })
+assert.equal(coverageDebug.selectedPipeCount, 380, 'pipeline selection caps pipe rows rather than input vertices')
+assert.equal(coverageDebug.pipeTypes.sewer > 0 && coverageDebug.pipeTypes.storm > 0 && coverageDebug.pipeTypes.other > 0, true, 'the row budget includes each available pipe kind')
+assert.ok(coverageDebug.pipeSpatialCells > 20, 'the row budget spreads selected pipes across the network area')
+assert.equal(coveragePipes[0].count, 1520, 'long polylines are simplified to at most four instances per selected pipe')
+assert.ok(coveragePipes[0].count <= coverageDebug.pipeInstanceLimit, 'pipe instances stay within the renderer budget')
+assert.ok(coverageDebug.colorHistogram['#ff4d4f'] > 0 && coverageDebug.colorHistogram['#49dcb1'] > 0, '0–100 risk scores map to the risk palette')
+assert.ok(coverageDebug.phaseTimings.every(item => item.durationMs >= 0), 'debug timing reports nonnegative phase durations')
+coverageScene.dispose()
+
+const fallbackScene = createUndergroundNetScene(engine, { lines, colorMode: 'kind' })
+await engine.loading
+const fallbackDebug = globalThis.window.__net3dDebug?.()
+const fallbackMeshes = []
+fallbackScene.root.traverse(object => { if (object.isInstancedMesh) fallbackMeshes.push(object) })
+assert.ok(fallbackDebug.manholes.fallbackCount > 0, 'pipe endpoints synthesize fallback manholes when no manhole data arrives')
+assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-shafts')?.count > 0, 'fallback manhole shafts are instanced and visible')
+assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-covers')?.count > 0, 'fallback manhole covers are instanced and visible')
+assert.ok(fallbackDebug.manholes.selectedCount <= 120, 'manhole selection obeys MAX_MANHOLES')
+fallbackScene.dispose()
+
+const networkSource = readFileSync(new URL('../Network.jsx', import.meta.url), 'utf8')
+const twinSource = readFileSync(new URL('../Twin.jsx', import.meta.url), 'utf8')
+assert.match(networkSource, /stageMode === '3d' && viewport[\s\S]{0,180}loadMh\(\{ ...viewport, z: Math.max\(viewport.z \|\| 0, MANHOLE_MIN_Z\) \}\)/, 'opening network 3D requests manholes at the required zoom')
+assert.match(twinSource, /stageMode === '3d' && viewport[\s\S]{0,180}loadMh\(\{ ...viewport, z: Math.max\(viewport.z \|\| 0, MANHOLE_MIN_Z\) \}\)/, 'opening Twin 3D requests manholes at the required zoom')
+assert.match(twinSource, /UndergroundNet3D lines=\{geo\?.lines\} manholes=\{mhList\}/, 'Twin passes loaded manholes into the 3D scene')
 if (previousWindow === undefined) delete globalThis.window
 else globalThis.window = previousWindow
-process.stdout.write('地下管网 3D 检查通过：四类管线颜色、实例矩阵与包围球、默认裁剪、地面深度、检查井、诊断钩子和按需渲染。\n')
+process.stdout.write('地下管网 3D 检查通过：管道条数覆盖、分类着色、风险分值解析、检查井加载与兜底、实例上限、长任务诊断、默认裁剪和按需渲染。\n')

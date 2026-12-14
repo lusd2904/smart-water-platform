@@ -48,6 +48,7 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   const { geo, info, load: loadNet } = useNetLines()
   const { list: mhList, truncated: mhTrunc, load: loadMh } = useManholes()
   useEffect(() => { if (viewport) { loadNet(viewport); loadMh(viewport) } }, [viewport, loadNet, loadMh])
+  useEffect(() => { if (stageMode === '3d' && viewport) loadMh({ ...viewport, z: Math.max(viewport.z || 0, MANHOLE_MIN_Z) }) }, [stageMode, viewport, loadMh])
   const { map, ml, ready } = m || {}
 
   const stats = useApi(() => api.netStats(), [])

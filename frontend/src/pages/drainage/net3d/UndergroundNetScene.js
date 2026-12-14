@@ -5,6 +5,9 @@ import { WaterEffects } from '../../../components/twin3d/waterFx.js'
 
 const MAX_PIPES = 380
 const MAX_MANHOLES = 120
+const MAX_PIPE_SEGMENTS = 4
+const MAX_PIPE_INSTANCES = MAX_PIPES * MAX_PIPE_SEGMENTS
+const MAX_MANHOLE_LABELS = 24
 const PIPE_BUILD_SLICE_MS = 6
 const DEFAULT_CLIP_Y = 0.2
 const HL_COLOR = 0xb37feb
@@ -22,13 +25,13 @@ const lineRow = row => {
 const manholeRow = row => Array.isArray(row) ? ({ id: row[0], code: row[1], kind: row[2], lng: row[3], lat: row[4], status: row[5], depth: num(row[6], 4) }) : row
 const pipeKind = kind => /^(WS|污水|sewage|wastewater)/i.test(String(kind || '')) ? 'sewer' : /^(YS|雨水|storm)/i.test(String(kind || '')) ? 'storm' : 'other'
 const ratio = value => { const parsed = Number(value); return Number.isFinite(parsed) ? clamp(parsed > 1 ? parsed / 100 : parsed, 0, 1) : 0 }
-const pipeRisk = pipe => ratio(pipe.risk)
+// /netgeo/lines returns the persisted PipeSegment.risk score on a 0–100 scale.
+const pipeRisk = pipe => clamp(num(pipe.risk) / 100, 0, 1)
 const pipeFullness = pipe => ratio(pipe.fullness ?? pipe.fillRatio ?? pipe.fill_ratio ?? pipe.fullnessRatio ?? pipe.saturation)
 const pipeColor = (pipe, mode) => {
   const risk = pipeRisk(pipe), fullness = pipeFullness(pipe)
-  if (risk >= 0.6 || fullness >= 0.78) return 0xff4d4f
-  if (mode === 'fullness') return fullness >= 0.68 ? 0xffa940 : 0x49dcb1
-  if (mode === 'risk') return risk >= 0.4 ? 0xffd666 : 0x49dcb1
+  if (mode === 'fullness') return fullness >= 0.8 ? 0xff4d4f : fullness >= 0.6 ? 0xffa940 : 0x49dcb1
+  if (mode === 'risk') return risk >= 0.85 ? 0xff4d4f : risk >= 0.7 ? 0xffa940 : risk >= 0.4 ? 0xffd666 : 0x49dcb1
   return pipeKind(pipe.kind) === 'sewer' ? P.lineSludge : pipeKind(pipe.kind) === 'storm' ? P.lineWater : HL_COLOR
 }
 const pipeDepth = kind => pipeKind(kind) === 'sewer' ? 4.25 : pipeKind(kind) === 'storm' ? 2.15 : 3.3
@@ -82,23 +85,96 @@ function projectedData(lines, manholes) {
 function addBox(parent, w, h, d, x, y, z, material) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); mesh.position.set(x, y, z); parent.add(mesh); return mesh
 }
+function simplifyPolyline(coords, maxSegments = MAX_PIPE_SEGMENTS) {
+  if (coords.length <= maxSegments + 1) return coords
+  const keep = [0, coords.length - 1]
+  while (keep.length < maxSegments + 1) {
+    let bestIndex = -1, bestDistance = -1
+    for (let span = 1; span < keep.length; span++) {
+      const start = coords[keep[span - 1]], end = coords[keep[span]]
+      const dx = end[0] - start[0], dy = end[1] - start[1], lengthSq = dx * dx + dy * dy
+      for (let index = keep[span - 1] + 1; index < keep[span]; index++) {
+        const point = coords[index]
+        const t = lengthSq ? clamp(((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSq, 0, 1) : 0
+        const ox = point[0] - (start[0] + dx * t), oy = point[1] - (start[1] + dy * t)
+        const distance = ox * ox + oy * oy
+        if (distance > bestDistance) { bestDistance = distance; bestIndex = index }
+      }
+    }
+    if (bestIndex < 0 || bestDistance <= 1e-14) break
+    keep.push(bestIndex); keep.sort((a, b) => a - b)
+  }
+  return keep.map(index => coords[index])
+}
+
+function spatialOrder(items, coordinateOf, priorityOf = () => 0, gridSize = 8) {
+  if (items.length < 2) return items
+  const coordinates = items.map(coordinateOf).filter(Boolean)
+  if (!coordinates.length) return [...items].sort((a, b) => priorityOf(b) - priorityOf(a))
+  const minLng = Math.min(...coordinates.map(point => point[0])), maxLng = Math.max(...coordinates.map(point => point[0]))
+  const minLat = Math.min(...coordinates.map(point => point[1])), maxLat = Math.max(...coordinates.map(point => point[1]))
+  const buckets = Array.from({ length: gridSize * gridSize }, () => [])
+  for (const item of items) {
+    const point = coordinateOf(item)
+    const x = clamp(Math.floor((point[0] - minLng) / Math.max(1e-12, maxLng - minLng) * gridSize), 0, gridSize - 1)
+    const y = clamp(Math.floor((point[1] - minLat) / Math.max(1e-12, maxLat - minLat) * gridSize), 0, gridSize - 1)
+    buckets[y * gridSize + x].push(item)
+  }
+  const populated = buckets.filter(bucket => bucket.length)
+  populated.forEach(bucket => bucket.sort((a, b) => priorityOf(b) - priorityOf(a)))
+  const ordered = []
+  for (let depth = 0; ; depth++) {
+    let added = false
+    for (const bucket of populated) if (bucket[depth]) { ordered.push(bucket[depth]); added = true }
+    if (!added) break
+  }
+  return ordered
+}
+
 function choosePipes(rows) {
-  const prioritized = rows.map((row, index) => {
-    const source = Array.isArray(row) ? { diameter: row[2], risk: row[3] } : row || {}
-    return { row, index, priority: num(source.diameter, 300) + num(source.risk) * 2 }
-  }).sort((a, b) => b.priority - a.priority || a.index - b.index)
-  let remaining = MAX_PIPES
+  const prepared = rows.map(row => {
+    const pipe = lineRow(row)
+    pipe.coords = pipe.coords.filter((point, pointIndex, coords) => !pointIndex || point[0] !== coords[pointIndex - 1][0] || point[1] !== coords[pointIndex - 1][1])
+    if (pipe.coords.length < 2) return null
+    const first = pipe.coords[0], last = pipe.coords[pipe.coords.length - 1]
+    return { pipe, priority: pipe.diameter + pipe.risk * 2, anchor: [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2] }
+  }).filter(Boolean)
+  const kinds = ['sewer', 'storm', 'other']
+  const queues = kinds.map(kind => spatialOrder(prepared.filter(item => pipeKind(item.pipe.kind) === kind), item => item.anchor, item => item.priority))
   const selected = []
-  for (const candidate of prioritized) {
-    if (!remaining) break
-    const pipe = lineRow(candidate.row)
-    pipe.coords = pipe.coords.filter((point, index, coords) => !index || point[0] !== coords[index - 1][0] || point[1] !== coords[index - 1][1])
-    if (pipe.coords.length < 2) continue
-    pipe.coords = pipe.coords.slice(0, remaining + 1)
-    remaining -= pipe.coords.length - 1
-    selected.push(pipe)
+  for (let depth = 0; selected.length < MAX_PIPES; depth++) {
+    let added = false
+    for (const queue of queues) {
+      const candidate = queue[depth]
+      if (!candidate) continue
+      candidate.pipe.coords = simplifyPolyline(candidate.pipe.coords)
+      selected.push(candidate.pipe); added = true
+      if (selected.length === MAX_PIPES) break
+    }
+    if (!added) break
   }
   return selected
+}
+
+function spatiallySelect(items, coordinateOf, limit) {
+  const ordered = spatialOrder(items, coordinateOf, () => 0)
+  if (ordered.length <= limit) return ordered
+  return Array.from({ length: limit }, (_, index) => ordered[Math.floor(index * ordered.length / limit)])
+}
+
+function spatialCellCount(items, coordinateOf, gridSize = 8) {
+  const points = items.map(coordinateOf).filter(Boolean)
+  if (!points.length) return 0
+  const minLng = points.reduce((value, point) => Math.min(value, point[0]), Infinity)
+  const maxLng = points.reduce((value, point) => Math.max(value, point[0]), -Infinity)
+  const minLat = points.reduce((value, point) => Math.min(value, point[1]), Infinity)
+  const maxLat = points.reduce((value, point) => Math.max(value, point[1]), -Infinity)
+  const cells = new Set(points.map(point => {
+    const x = clamp(Math.floor((point[0] - minLng) / Math.max(1e-12, maxLng - minLng) * gridSize), 0, gridSize - 1)
+    const y = clamp(Math.floor((point[1] - minLat) / Math.max(1e-12, maxLat - minLat) * gridSize), 0, gridSize - 1)
+    return y * gridSize + x
+  }))
+  return cells.size
 }
 
 export function createUndergroundNetViews(camera, bounds, insets = {}) {
@@ -128,17 +204,52 @@ export function createUndergroundNetViews(camera, bounds, insets = {}) {
 }
 export function createUndergroundNetScene(engine, { lines = [], manholes = [], sensors = [], crossConnects = [], trace = null, colorMode = 'kind', shellAlpha = 0.15, storm = {}, stormRef, onLoadProgress, onPickPipe, onPickManhole } = {}) {
   const setupStartedAt = nowMs()
+  const debugEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location?.search || '').get('debug3d') === '1'
+  const diagnostics = { synchronousSetupMs: 0, pipeBuildSlices: 0, maxPipeBuildSliceMs: 0, totalPipeBuildMs: 0, progressiveTasks: [], phaseTimings: [], longTasks: [] }
+  const perfId = 'underground-net3d-' + Math.round(setupStartedAt * 1000)
+  const measurePhase = (name, callback) => {
+    const startedAt = nowMs(), startMark = perfId + ':' + name + ':start', endMark = perfId + ':' + name + ':end', measureName = perfId + ':' + name
+    if (debugEnabled) globalThis.performance?.mark?.(startMark)
+    try { return callback() } finally {
+      const durationMs = nowMs() - startedAt
+      diagnostics.phaseTimings.push({ name, startTime: startedAt, durationMs })
+      if (debugEnabled && globalThis.performance?.mark && globalThis.performance?.measure) {
+        globalThis.performance.mark(endMark)
+        globalThis.performance.measure(measureName, startMark, endMark)
+        globalThis.performance.clearMarks?.(startMark); globalThis.performance.clearMarks?.(endMark)
+      }
+    }
+  }
   const scene = engine?.root || engine?.scene || engine?.world || engine
   if (!scene?.add) return { dispose() {} }
   const root = new THREE.Group(); root.name = 'underground-net-scene'; scene.add(root)
-  const selectedPipes = choosePipes(Array.isArray(lines) ? lines : [])
-  const selectedHoles = []
-  for (const row of Array.isArray(manholes) ? manholes : []) {
-    const hole = manholeRow(row)
-    if (coord(hole)) selectedHoles.push(hole)
-    if (selectedHoles.length === MAX_MANHOLES) break
-  }
-  const hitTargets = [], projection = projectedData(selectedPipes, selectedHoles)
+  const selectedPipes = measurePhase('choose-pipes', () => choosePipes(Array.isArray(lines) ? lines : []))
+  const pipeCoordinates = selectedPipes.flatMap(pipe => pipe.coords)
+  const pipeBounds = pipeCoordinates.reduce((range, point) => ({
+    minLng: Math.min(range.minLng, point[0]), maxLng: Math.max(range.maxLng, point[0]),
+    minLat: Math.min(range.minLat, point[1]), maxLat: Math.max(range.maxLat, point[1]),
+  }), { minLng: Infinity, maxLng: -Infinity, minLat: Infinity, maxLat: -Infinity })
+  const hasPipeBounds = Number.isFinite(pipeBounds.minLng)
+  const sourceManholeCount = Array.isArray(manholes) ? manholes.length : 0
+  let selectedHoles = measurePhase('select-manholes', () => {
+    const candidates = (Array.isArray(manholes) ? manholes : []).map(manholeRow).filter(hole => {
+      const point = coord(hole)
+      if (!point) return false
+      if (!hasPipeBounds) return true
+      const lngPad = Math.max((pipeBounds.maxLng - pipeBounds.minLng) * .04, .0001)
+      const latPad = Math.max((pipeBounds.maxLat - pipeBounds.minLat) * .04, .0001)
+      return point[0] >= pipeBounds.minLng - lngPad && point[0] <= pipeBounds.maxLng + lngPad && point[1] >= pipeBounds.minLat - latPad && point[1] <= pipeBounds.maxLat + latPad
+    })
+    if (candidates.length) return spatiallySelect(candidates, coord, MAX_MANHOLES)
+    const endpoints = new Map()
+    for (const pipe of selectedPipes) for (const point of [pipe.coords[0], pipe.coords[pipe.coords.length - 1]]) {
+      const key = point[0].toFixed(6) + ',' + point[1].toFixed(6)
+      if (!endpoints.has(key)) endpoints.set(key, { id: 'junction-' + key, code: '端点检查井', kind: pipe.kind, lng: point[0], lat: point[1], depth: pipeDepth(pipe.kind), synthetic: true })
+    }
+    return spatiallySelect([...endpoints.values()], coord, MAX_MANHOLES)
+  })
+  const fallbackManholeCount = selectedHoles.filter(hole => hole.synthetic).length
+  const hitTargets = [], projection = measurePhase('project-network', () => projectedData(selectedPipes, selectedHoles))
   if (!projection) { onLoadProgress?.(100); return { root, empty: true, dispose: () => { scene.remove(root); root.clear() } } }
   // Only the robust district extent drives framing; every selected outlier still gets a mesh.
   const extent = projection.fitBounds
@@ -178,10 +289,9 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   })
   const pipeEntries = []; let segmentCount = 0
   for (const p of selectedPipes) {
-    if (segmentCount >= MAX_PIPES) break
     const color = pipeColor(p, colorMode), depth = pipeDepth(p.kind); p.depth = depth
     const radius = radiusOf(p), pts = p.coords.map(c => { const v = projection.point(coord(c)); v.y = -depth; return v })
-    for (let i = 1; i < pts.length && segmentCount < MAX_PIPES; i++) if (pts[i - 1].distanceToSquared(pts[i]) >= .0001) { pipeEntries.push({ a: pts[i - 1], b: pts[i], pipe: p, radius, color: new THREE.Color(color) }); segmentCount++ }
+    for (let i = 1; i < pts.length && segmentCount < MAX_PIPE_INSTANCES; i++) if (pts[i - 1].distanceToSquared(pts[i]) >= .0001) { pipeEntries.push({ a: pts[i - 1], b: pts[i], pipe: p, radius, color: new THREE.Color(color) }); segmentCount++ }
   }
   const pipeMeshes = [], pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false), pipeAxis = new THREE.Vector3(0, 1, 0)
   const pipeMesh = pipeEntries.length ? new THREE.InstancedMesh(pipeGeometry, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: false, opacity: 1, depthTest: true, depthWrite: true }), pipeEntries.length) : null
@@ -202,7 +312,6 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     pipeDummy.scale.set(radius, length, radius); pipeDummy.updateMatrix(); mesh.setMatrixAt(index, pipeDummy.matrix)
     entry.radius = radius
   }
-  const diagnostics = { synchronousSetupMs: 0, pipeBuildSlices: 0, maxPipeBuildSliceMs: 0, totalPipeBuildMs: 0, progressiveTasks: [] }
   const updatePipeInstances = async mesh => {
     let end = 0
     const totalStartedAt = nowMs()
@@ -285,33 +394,48 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     const coordinate = coord([item.lng ?? item.longitude, item.lat ?? item.latitude])
     return coordinate ? projection.point(coordinate).setY(-pipeDepth(item.kind || 'WS') + .7) : null
   }).filter(Boolean)
-  const alertMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(.5, 1.1, 7), new THREE.MeshBasicMaterial({ color: 0xff7a45, transparent: true, opacity: .95, depthWrite: false }), alertPoints.length); alertMesh.renderOrder = 7
+  const alertGeometry = new THREE.ConeGeometry(.5, 1.1, 7)
+  const alertMaterial = new THREE.MeshBasicMaterial({ color: 0xff7a45, transparent: true, opacity: .95, depthWrite: false })
+  const alertMesh = new THREE.InstancedMesh(alertGeometry, alertMaterial, alertPoints.length); alertMesh.renderOrder = 7
   alertMesh.name = 'network-alert-markers'
   alertPoints.forEach((position, index) => { const dummy = new THREE.Object3D(); dummy.position.copy(position); dummy.updateMatrix(); alertMesh.setMatrixAt(index, dummy.matrix) })
   alertMesh.instanceMatrix.needsUpdate = true; alertMesh.computeBoundingSphere()
   pending[1].push(() => { underground.add(alertMesh); return alertMesh })
+  const riskPoints = colorMode === 'kind' ? selectedPipes.filter(pipe => pipeRisk(pipe) >= .85 || pipeFullness(pipe) >= .8).slice(0, 80).map(pipe => {
+    const point = pipe.coords[Math.floor((pipe.coords.length - 1) / 2)]
+    return projection.point(point).setY(-pipeDepth(pipe.kind) + .7)
+  }) : []
+  const riskMaterial = alertMaterial.clone(); riskMaterial.color.setHex(0xff4d4f)
+  const riskMarkers = new THREE.InstancedMesh(alertGeometry, riskMaterial, riskPoints.length); riskMarkers.name = 'network-risk-markers'; riskMarkers.renderOrder = 7
+  riskPoints.forEach((position, index) => { const dummy = new THREE.Object3D(); dummy.position.copy(position); dummy.scale.setScalar(.72); dummy.updateMatrix(); riskMarkers.setMatrixAt(index, dummy.matrix) })
+  riskMarkers.instanceMatrix.needsUpdate = true; riskMarkers.computeBoundingSphere()
+  pending[1].push(() => { underground.add(riskMarkers); return riskMarkers })
   pending[2].push(...traceObjects.map(item => () => underground.add(item)), () => underground.add(arrows))
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
-  pending[2].push(() => engine.setLabels?.(holeObjects.slice(0, 60).map((item, i) => ({ id: 'net-manhole-' + i, html: '<b>' + escapeHtml(item.manhole.code || item.manhole.id || '检查井') + '</b>', anchor: item.position.clone().setY(.55), priority: 2 }))))
+  pending[2].push(() => measurePhase('set-labels', () => engine.setLabels?.(holeObjects.slice(0, MAX_MANHOLE_LABELS).map((item, i) => ({ id: 'net-manhole-' + i, html: '<b>' + escapeHtml(item.manhole.code || item.manhole.id || '检查井') + '</b>', anchor: item.position.clone().setY(.55), priority: 2 })))))
   const readStorm = () => stormRef?.current || storm
   let weather = null, surgeEffectsReady = false
   const ensureWeather = () => {
     if (weather) return weather
-    weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [groundWidth, groundDepth], count: 320 }) || null
-    if (weather?.group) { weather.group.position.set(center.x, 0, center.z); root.add(weather.group) }
-    if (weather?.mesh) root.add(weather.mesh)
-    return weather
+    return measurePhase('weather-create', () => {
+      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [groundWidth, groundDepth], count: 320 }) || null
+      if (weather?.group) { weather.group.position.set(center.x, 0, center.z); root.add(weather.group) }
+      if (weather?.mesh) root.add(weather.mesh)
+      return weather
+    })
   }
   const puddle = new THREE.Mesh(new THREE.PlaneGeometry(groundWidth, groundDepth), new THREE.MeshBasicMaterial({ color: 0x7bb8cf, transparent: true, opacity: 0, depthWrite: false })); puddle.rotation.x = -Math.PI / 2; puddle.position.set(center.x, .045, center.z); puddle.userData.noClip = true; puddle.renderOrder = 2; shell.add(puddle)
   const surges = [], spray = []
   const ensureSurgeEffects = () => {
     if (surgeEffectsReady) return
     surgeEffectsReady = true
-    holeObjects.filter((_, index) => index % 8 === 0).slice(0, 8).forEach(hole => {
-      const jet = WaterEffects.createSprayJet?.({ origin: [hole.position.x, .15, hole.position.z], dir: [0, 1, 0], count: 24, speed: 3, width: 1.1 })
-      const beacon = WaterEffects.createBeaconRing?.({ radius: holeRadius, height: 8, color: 0xff4d4f })
-      if (jet?.points) { root.add(jet.points); spray.push(jet) }
-      if (beacon?.group) { beacon.group.position.set(hole.position.x, 0, hole.position.z); root.add(beacon.group); surges.push(beacon) }
+    measurePhase('surge-effects-create', () => {
+      holeObjects.filter((_, index) => index % 8 === 0).slice(0, 8).forEach(hole => {
+        const jet = WaterEffects.createSprayJet?.({ origin: [hole.position.x, .15, hole.position.z], dir: [0, 1, 0], count: 24, speed: 3, width: 1.1 })
+        const beacon = WaterEffects.createBeaconRing?.({ radius: holeRadius, height: 8, color: 0xff4d4f })
+        if (jet?.points) { root.add(jet.points); spray.push(jet) }
+        if (beacon?.group) { beacon.group.position.set(hole.position.x, 0, hole.position.z); root.add(beacon.group); surges.push(beacon) }
+      })
     })
   }
   const updateScreenWidths = () => {
@@ -369,10 +493,10 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   }
   const canvas = engine.renderer?.domElement; canvas?.addEventListener('click', onClick)
   let currentClipY = DEFAULT_CLIP_Y
-  const updateClip = y => { currentClipY = y; engine.setClipY?.(y) }
+  const updateClip = y => measurePhase('update-clip', () => { currentClipY = y; engine.setClipY?.(y) })
   updateClip(currentClipY)
   let currentShellAlpha = shellAlpha
-  const setShellAlpha = alpha => {
+  const setShellAlpha = alpha => measurePhase('set-shell-alpha', () => {
     currentShellAlpha = clamp(num(alpha, shellAlpha), 0, 1)
     const opacity = currentShellAlpha, solid = currentShellAlpha >= .99
     terrainMaterials.forEach(material => {
@@ -384,7 +508,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       if (obj.userData.netGrid) obj.material.opacity = .025 + currentShellAlpha * .06
     })
     engine.markActive?.(100)
-  }
+  })
   setShellAlpha(shellAlpha)
   const tasks = pending.flatMap((batch, priority) => batch.map((build, index) => ({
     name: ['地表与管网', '管段与检查井', '追踪与水力效果'][priority] + ' ' + (index + 1),
@@ -394,21 +518,37 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       const pendingResult = build()
       const syncMs = nowMs() - taskStartedAt
       const result = await pendingResult
+      measurePhase('clip-loaded-batch', () => engine.setClipY?.(currentClipY))
       setShellAlpha(currentShellAlpha); engine.markActive?.(100)
       diagnostics.progressiveTasks.push({ name: ['地表与管网', '管段与检查井', '追踪与水力效果'][priority] + ' ' + (index + 1), syncMs, elapsedMs: nowMs() - taskStartedAt })
       return result ?? null
     },
   })))
   diagnostics.synchronousSetupMs = nowMs() - setupStartedAt
+  let longTaskObserver = null
+  if (debugEnabled && globalThis.PerformanceObserver && globalThis.PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+    try {
+      longTaskObserver = new globalThis.PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          diagnostics.longTasks.push({
+            startTime: entry.startTime, durationMs: entry.duration, name: entry.name,
+            attribution: Array.from(entry.attribution || []).map(item => ({ containerType: item.containerType, containerName: item.containerName, containerId: item.containerId, name: item.name })),
+          })
+          if (diagnostics.longTasks.length > 40) diagnostics.longTasks.shift()
+        }
+      })
+      longTaskObserver.observe({ entryTypes: ['longtask'] })
+    } catch { longTaskObserver = null }
+  }
   const loadOptions = {
     batchMs: 10,
     onProgress: info => { onLoadProgress?.(Math.round((info?.pct ?? 0) * 100)); engine?.markActive?.(100) },
-    onDone: () => { setShellAlpha(currentShellAlpha); updateClip(currentClipY); onLoadProgress?.(100); engine.refreshShadow?.() },
+    onDone: () => measurePhase('on-done-progress', () => onLoadProgress?.(100)),
   }
   const loader = engine.mountProgressive ? engine.mountProgressive(tasks, loadOptions) : createProgressiveLoader(underground, tasks, loadOptions).start()
   onLoadProgress?.(0)
   let debugHook = null, previousDebugHook
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search || '').get('debug3d') === '1') {
+  if (debugEnabled) {
     previousDebugHook = window.__net3dDebug
     debugHook = () => {
       const layers = [], meshes = []
@@ -434,11 +574,30 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
           renderOrder: object.renderOrder, boundingSphereRadius: sphere?.radius ?? null, materials, sampleInstanceColors,
         })
       })
-      return { clipY: currentClipY, shellAlpha: currentShellAlpha, synchronousSetupMs: diagnostics.synchronousSetupMs, pipeBuildSlices: diagnostics.pipeBuildSlices, maxPipeBuildSliceMs: diagnostics.maxPipeBuildSliceMs, totalPipeBuildMs: diagnostics.totalPipeBuildMs, progressiveTasks: diagnostics.progressiveTasks.map(task => ({ ...task })), layers, meshes }
+      const pipeTypes = { sewer: 0, storm: 0, other: 0 }, pipeInstancesByType = { sewer: 0, storm: 0, other: 0 }, colorHistogram = {}
+      for (const pipe of selectedPipes) pipeTypes[pipeKind(pipe.kind)]++
+      for (const entry of pipeEntries) {
+        const kind = pipeKind(entry.pipe.kind), hex = '#' + entry.color.getHexString()
+        pipeInstancesByType[kind]++; colorHistogram[hex] = (colorHistogram[hex] || 0) + 1
+      }
+      const longTaskMaxMs = diagnostics.longTasks.reduce((max, task) => Math.max(max, task.durationMs), 0)
+      return {
+        clipY: currentClipY, shellAlpha: currentShellAlpha, synchronousSetupMs: diagnostics.synchronousSetupMs,
+        pipeBuildSlices: diagnostics.pipeBuildSlices, maxPipeBuildSliceMs: diagnostics.maxPipeBuildSliceMs, totalPipeBuildMs: diagnostics.totalPipeBuildMs,
+        pipeLimit: MAX_PIPES, pipeInstanceLimit: MAX_PIPE_INSTANCES, selectedPipeCount: selectedPipes.length, pipeTypes, pipeInstancesByType, pipeSpatialCells: spatialCellCount(selectedPipes, pipe => {
+          const first = pipe.coords[0], last = pipe.coords[pipe.coords.length - 1]
+          return [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2]
+        }), colorHistogram,
+        manholes: { sourceCount: sourceManholeCount, selectedCount: holeObjects.length, fallbackCount: fallbackManholeCount, limit: MAX_MANHOLES, labelCount: Math.min(holeObjects.length, MAX_MANHOLE_LABELS) },
+        performanceId: perfId, phaseTimings: diagnostics.phaseTimings.map(item => ({ ...item })),
+        longTaskSummary: { count: diagnostics.longTasks.length, maxDurationMs: longTaskMaxMs, over800ms: diagnostics.longTasks.filter(task => task.durationMs > 800).length, over1000ms: diagnostics.longTasks.filter(task => task.durationMs > 1000).length },
+        longTasks: diagnostics.longTasks.map(item => ({ ...item })),
+        progressiveTasks: diagnostics.progressiveTasks.map(task => ({ ...task })), layers, meshes,
+      }
     }
     window.__net3dDebug = debugHook
   }
-  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, dispose: () => { loader.cancel(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); spray.forEach(item => item.dispose?.()); surges.forEach(item => item.dispose?.()); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
+  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, dispose: () => { loader.cancel(); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); spray.forEach(item => item.dispose?.()); surges.forEach(item => item.dispose?.()); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
 }
 
 export default createUndergroundNetScene

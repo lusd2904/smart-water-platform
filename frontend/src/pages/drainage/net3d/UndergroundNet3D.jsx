@@ -82,7 +82,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     ? [['#49dcb1', '低风险'], ['#ffd666', '中风险'], ['#ffa940', '较高风险'], ['#ff4d4f', '高风险'], ['#a9b5be', '检查井']]
     : colorMode === 'fullness'
       ? [['#49dcb1', '低充满度'], ['#ffa940', '较高充满度'], ['#ff4d4f', '高充满度'], ['#a9b5be', '检查井']]
-      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#ff4d4f', '告警管段'], ['#a9b5be', '检查井']]
+      : [['#f59e0b', '污水管'], ['#38bdf8', '雨水管'], ['#b37feb', '其他管线'], ['#ff4d4f', '高风险标记'], ['#a9b5be', '检查井']]
   return <section className="underground-net3d" aria-label="地下管网三维舞台">
     <TwinCanvas introScene="network"
       engineOpts={ENGINE_OPTIONS}
@@ -104,7 +104,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
         <div className="underground-net3d__status" data-blockers="">
           <div className="underground-net3d__legend" aria-label="管网图例">{legend.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}</div>
           {loadProgress < 100 && <div className="underground-net3d__progress" role="status">管网场景加载 {loadProgress}%<span><i style={{ width: loadProgress + '%' }} /></span></div>}
-          {lines?.length > 380 && <span className="underground-net3d__budget">已按管径与风险优先显示 380 段</span>}
+          {lines?.length > 380 && <span className="underground-net3d__budget">已按类型与空间分布显示最多 380 条管线</span>}
         </div>
         <div className="underground-net3d__storm" data-blockers=""><StormSimBar scope="network" compact /></div>
       </div>

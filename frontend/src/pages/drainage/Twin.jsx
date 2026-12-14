@@ -7,6 +7,7 @@ import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudBar, HudRankBar, HudAlertList, HudChart, HudTag, HudSeg, HudDeepLink, Icon } from '../../components/hud'
 import { useApi, http } from '../../api'
 import { dapi } from './api'
+import { useManholes, MANHOLE_MIN_Z } from './geo3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, PERMIT_COLOR, RULE_LABEL, RULE_TAG_C, CaliberNote, permitTag, grad, tsLabel } from './common'
 import Map3D from '../../components/map3d/Map3D'
@@ -52,6 +53,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   const over = useApi(() => dapi.pointsOver({ page: op, size: OVER_SIZE }), [op])
 
   const [geo, setGeo] = useState(null)
+  const { list: mhList, load: loadMh } = useManholes()
   const [hhGeo, setHhGeo] = useState(null)
   const [netMode, setNetMode] = useState('kind') // kind | fullness
   const [rankTab, setRankTab] = useState('full') // full | risk
@@ -77,6 +79,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
 
   const { map, ml, ready } = m
   useEffect(() => { if (viewport) loadGeo(viewport) }, [viewport, loadGeo])
+  useEffect(() => { if (stageMode === '3d' && viewport) loadMh({ ...viewport, z: Math.max(viewport.z || 0, MANHOLE_MIN_Z) }) }, [stageMode, viewport, loadMh])
   const zonesRef = useRef([]); zonesRef.current = zones.data || []
   const sitRef = useRef(null); sitRef.current = sit.data
   const hhSitRef = useRef(null); hhSitRef.current = hhSit.data
@@ -363,7 +366,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   </>
 
   if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', minHeight: 0, minWidth: 0, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
-    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} colorMode={netMode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
+    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} colorMode={netMode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
   </div>
 
   return <HudStage bg={mapView}>
