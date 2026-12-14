@@ -106,7 +106,7 @@ function ForecastChart({ r }) {
     const lo = [...pad(nH), ...r.forecast.map(p => p.lo)], band = [...pad(nH), ...r.forecast.map(p => +(p.hi - p.lo).toFixed(3))]
     const fc = [...pad(nH - 1), r.history[nH - 1]?.[1], ...r.forecast.map(p => p.yhat)]
     return {
-      grid: { left: 60, right: 30, top: 44, bottom: 26 }, legend: { ...LEG, top: 0, right: 10, data: ['实际', '预测', '80% 区间'] },
+      grid: { left: 60, right: 44, top: 44, bottom: 26 }, legend: { ...LEG, top: 0, right: 10, data: ['实际', '预测', '80% 区间'] },
       tooltip: { trigger: 'axis' },
       xAxis: { type: 'category', data: x, boundaryGap: false, axisLabel: { interval: 11, formatter: v => v.slice(6) } },
       yAxis: { type: 'value', scale: true, name: r.target.unit },

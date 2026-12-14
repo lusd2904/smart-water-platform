@@ -79,10 +79,10 @@ export default function Business() {
 
   const pieOpt = useMemo(() => g && {
     tooltip: { trigger: 'item', formatter: '{b}: {c} 万元 ({d}%)' },
-    legend: { orient: 'horizontal', left: 'center', bottom: 0, width: '100%', textStyle: { color: '#9cc9f0', fontSize: 11 }, itemWidth: 8, itemHeight: 8, itemGap: 8,
+    legend: { orient: 'horizontal', left: 'center', bottom: 4, width: '100%', textStyle: { color: '#9cc9f0', fontSize: 11 }, itemWidth: 8, itemHeight: 8, itemGap: 8,
       formatter: n => { const it = COST_ITEMS.find(i => i.n === n); return `${n}  ${fmt(w(g[it.k]), 1)}万  ${fmt(g[it.k] / g.total * 100, 1)}%` } },
-    // 圆环缩小并上移，为底部换行图例留出独立空间。
-    series: [{ type: 'pie', radius: ['21%', '30%'], center: ['50%', '30%'], label: { show: false },
+    // 圆环大小协调并上移，为底部换行图例留出独立空间。
+    series: [{ type: 'pie', radius: ['36%', '56%'], center: ['50%', '35%'], label: { show: false },
       itemStyle: { borderColor: '#021028', borderWidth: 2 },
       data: COST_ITEMS.map(it => ({ name: it.n, value: +w(g[it.k]).toFixed(1), itemStyle: { color: it.c } })) }],
   }, [g])
