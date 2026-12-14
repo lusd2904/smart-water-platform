@@ -19,7 +19,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [view, setView] = useState('all')
   const [roofCut, setRoofCut] = useState(false)
   const [shellAlpha, setShellAlpha] = useState(1)
-  const [clipValue, setClipValue] = useState(18)
+  const [clipValue, setClipValue] = useState(null)
   const [patrol, setPatrol] = useState(false)
   const [labelsOn, setLabelsOn] = useState(true)
   const [previewLevel, setPreviewLevel] = useState(null)

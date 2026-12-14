@@ -183,7 +183,11 @@ export default function Rain() {
     </HudPanel>
   </>
 
-  return <HudStage bg={view === 'map' ? <Map3D m={m} /> : <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={cur?.id} onPickStation={pick} /></Suspense>}>
+  if (view === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={cur?.id} onPickStation={pick} /></Suspense>
+    <button type="button" className="hyd-3d-pill" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
+  </div>
+  return <HudStage bg={<Map3D m={m} />}>
     <div className="sup-a-top">{kpis}</div>
     <HudCols left={left} right={right} top={112} />
     <SupFloat pos="tl">

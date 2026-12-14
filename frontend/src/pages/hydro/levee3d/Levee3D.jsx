@@ -9,8 +9,8 @@ import { buildHazards } from './hyd_seepage_hazard.js'
 import './levee3d.css'
 
 const VIEWS = {
-  all: { position: new THREE.Vector3(47, 30, 48), target: new THREE.Vector3(0, 3, 1), label: '堤防全景' },
-  section: { position: new THREE.Vector3(42, 19, 31), target: new THREE.Vector3(0, 4, 1), label: '断面透视' },
+  all: { position: new THREE.Vector3(62, 34, 66), target: new THREE.Vector3(0, 3, 0), label: '堤防全景' },
+  section: { position: new THREE.Vector3(58, 27, 42), target: new THREE.Vector3(0, 5, 1), label: '断面透视' },
   front: { position: new THREE.Vector3(0, 15, -48), target: new THREE.Vector3(0, 5, -4), label: '迎水防浪墙' },
   back: { position: new THREE.Vector3(0, 15, 45), target: new THREE.Vector3(0, 4, 8), label: '背水渗流与险情' },
 }
@@ -60,7 +60,7 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
       () => { const ribbon = WaterEffects.createFlowRibbon([[-32, waterLevel, -9], [32, waterLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; engine.root.add(ribbon.mesh) },
     ]
     loaderReadyRef.current = false
-    loaderRef.current = createProgressiveLoader(engine.root, tasks, { batchMs: 10, onProgress: setLoadProgress, onDone: () => { loaderReadyRef.current = true; setLoadProgress(100) } })
+    loaderRef.current = createProgressiveLoader(engine.root, tasks, { batchMs: 10, onProgress: setLoadProgress, onDone: () => { loaderReadyRef.current = true; setLoadProgress(100) } }).start()
     const clock = new THREE.Clock()
     engine.setTick((t, dt) => { riverFx.update(t); weatherRef.current?.update?.(dt, rainRef.current); beacon.update(t, rainRef.current >= 0.6); hazardLayerRef.current?.userData.animate?.(clock.getElapsedTime(), dt); ribbonRef.current?.update(dt) })
     engine.setShellOpacity(shellAlpha); engine.setClipX(clip >= 28 ? null : clip); engine.goView(view, true)
