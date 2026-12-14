@@ -8,7 +8,9 @@ export const STORM_PRESETS = [
 ]
 
 const STORAGE_KEY = 'sw-platform:storm-sim:v1'
+const LEGACY_KEY = 'sw_storm_sim'
 const EVENT_NAME = 'sw-platform:storm-sim-change'
+const LEGACY_EVENT = 'sw:storm-change'
 const MAX_DURATION_H = 6
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const finite = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback
@@ -27,7 +29,7 @@ function normalizeState(value = {}) {
 function readStoredState() {
   try {
     if (typeof sessionStorage === 'undefined') return null
-    const stored = sessionStorage.getItem(STORAGE_KEY)
+    const stored = sessionStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(LEGACY_KEY)
     return stored ? normalizeState(JSON.parse(stored)) : null
   } catch { return null }
 }
@@ -52,10 +54,20 @@ function syncPlayTimer() {
 
 function publishState(nextState) {
   stormState = normalizeState(nextState)
-  try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stormState)) } catch { /* storage can be disabled */ }
+  const label = STORM_PRESETS.find(item => item.key === stormState.preset)?.label || (stormState.rainMmH >= 70 ? '特大暴雨' : stormState.rainMmH >= 35 ? '大暴雨' : stormState.rainMmH >= 8 ? '中雨' : '晴天基准')
+  const payload = { ...stormState, label }
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const json = JSON.stringify(payload)
+      sessionStorage.setItem(STORAGE_KEY, json)
+      sessionStorage.setItem(LEGACY_KEY, json)
+    }
+  } catch { /* storage can be disabled */ }
   syncPlayTimer()
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: stormState }))
-  else listeners.forEach(listener => listener(stormState))
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: stormState }))
+    window.dispatchEvent(new CustomEvent(LEGACY_EVENT, { detail: payload }))
+  } else listeners.forEach(listener => listener(stormState))
   return stormState
 }
 

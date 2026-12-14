@@ -2,7 +2,7 @@ import { buildLandmarkMesh, updateLandmarkMesh } from './landmarks.js'
 
 const registry = new WeakMap()
 const noop = { update() {}, setVisible() {}, remove() {} }
-function stormLevel(){try{const raw=globalThis.sessionStorage?.getItem('sw_storm_sim');if(!raw)return 0;const value=JSON.stringify(JSON.parse(raw));return /特大暴雨/.test(value)?3:/大暴雨/.test(value)?2:/中雨|暴雨/.test(value)?1:0}catch{return 0}}
+function stormLevel(){try{const raw=globalThis.sessionStorage?.getItem('sw-platform:storm-sim:v1')||globalThis.sessionStorage?.getItem('sw_storm_sim');if(!raw)return 0;const data=JSON.parse(raw);const mm=Number(data?.rainMmH);if(Number.isFinite(mm))return mm>=70?3:mm>=35?2:mm>=8?1:0;const p=String(data?.preset||'');if(p==='extreme')return 3;if(p==='heavy')return 2;if(p==='moderate')return 1;const value=JSON.stringify(data);return /特大暴雨/.test(value)?3:/大暴雨/.test(value)?2:/中雨|暴雨/.test(value)?1:0}catch{return 0}}
 
 export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
   const { items = [], lowEnd = false } = opts
@@ -80,15 +80,16 @@ export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
     remove() {
       if (!active) return
       active = false
-      if(typeof window!=='undefined'){window.removeEventListener('sw:storm-change',handleStorm);window.removeEventListener('storage',handleStorm)}
-      map.off?.('remove',handle.remove)
+      if(typeof window!=='undefined'){window.removeEventListener('sw:storm-change',handleStorm);window.removeEventListener('sw-platform:storm-sim-change',handleStorm);window.removeEventListener('storage',handleStorm)}
+      map.off?.('remove',onMapRemove)
       try { if (map.getLayer?.(id)) map.removeLayer(id); else disposeMeshes() } catch { disposeMeshes() }
       byId.delete(id)
     },
   }
+  const onMapRemove = () => handle.remove()
   byId.set(id, handle)
-  if(typeof window!=='undefined'){window.addEventListener('sw:storm-change',handleStorm);window.addEventListener('storage',handleStorm)}
-  map.on?.('remove',handle.remove)
+  if(typeof window!=='undefined'){window.addEventListener('sw:storm-change',handleStorm);window.addEventListener('sw-platform:storm-sim-change',handleStorm);window.addEventListener('storage',handleStorm)}
+  map.on?.('remove',onMapRemove)
   map.addLayer(layer)
   return handle
 }
