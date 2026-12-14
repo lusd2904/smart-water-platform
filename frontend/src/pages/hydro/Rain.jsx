@@ -199,5 +199,5 @@ export default function Rain() {
         ['72h 雨量', fmt(cur.h72, 1) + ' mm'],
         ['预报 24h', fmt(cur.f24, 1) + ' mm', cur.f24 >= 25 ? SUP_C.warn : undefined],
       ]} />}
-  </SupStage3D>
+  </HudStage>
 }

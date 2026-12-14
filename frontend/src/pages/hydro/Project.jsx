@@ -190,5 +190,5 @@ export default function Project() {
         ['维养经费执行', `${fmt(cur.used, 1)} / ${fmt(cur.budget, 1)} 万元 · ${fmt(cur.useRate, 1)}%`, rateC(cur.useRate)],
       ]}
       foot={<HudDeepLink to="/biz/equip/inspect" params={{ id: cur.id }}>去业务系统查看巡检与缺陷</HudDeepLink>} />}
-  </SupStage3D>
+  </HudStage>
 }
