@@ -1,0 +1,93 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { TwinCanvas } from '../../../components/twin3d'
+import WaterPlantWorld, { VIEWS } from './WaterPlantWorld.js'
+import './waterplant.css'
+
+const fmt = (value, digits = 2) => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : '--'
+const gbPass = item => item?.pass === true
+const ENGINE_OPTIONS = { fov: 40, near: .1, far: 900, background: 0x040b16, clipping: true, shadowRadius: 180 }
+
+export default function WaterPlant3D({ plant, processData, loading, onSelectStage }) {
+  const worldRef = useRef(null), latestRef = useRef(null)
+  const [engineReady, setEngineReady] = useState(false), [view, setView] = useState('all')
+  const [roofCut, setRoofCut] = useState(false), [shellAlpha, setShellAlpha] = useState(.84)
+  const [clipValue, setClipValue] = useState(3.5), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
+  const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null)
+  const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => setHover(hit?.name || null) }), [])
+  latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn }
+
+  const handleEngineReady = useCallback(engine => {
+    worldRef.current?.dispose()
+    setEngineReady(false)
+    const latest = latestRef.current || {}
+    worldRef.current = new WaterPlantWorld(engine, {
+      plant: latest.plant, processData: latest.processData,
+      onSelect: item => {
+        setSelected(item)
+        const stage = item?.stageData || latestRef.current?.processData?.stages?.[item?.stage] || null
+        latestRef.current?.onSelectStage?.(stage || item)
+      },
+      onReady: readyEngine => {
+        const current = latestRef.current
+        readyEngine.setClipY(current?.clipValue ?? null)
+        readyEngine.setRoofCut(!!current?.roofCut)
+        readyEngine.setShellOpacity(current?.shellAlpha ?? 1)
+        readyEngine.setLabelsVisible(current?.labelsOn !== false)
+        setEngineReady(true)
+      },
+    })
+  }, [])
+
+  useEffect(() => { worldRef.current?.applyData(processData || {}) }, [processData])
+  useEffect(() => { if (worldRef.current) { worldRef.current.plant = plant; worldRef.current.applyData(latestRef.current.processData || {}) } }, [plant])
+  // TwinCanvas owns the patrol control; replace its generic route with the
+  // three process inspection stations after its engine effect has run.
+  useEffect(() => {
+    if (!engineReady) return
+    if (patrol) worldRef.current?.startPatrol()
+    else worldRef.current?.stopPatrol()
+  }, [patrol, engineReady])
+  useEffect(() => { setSelected(null); setPatrol(false); setBackwash(false) }, [plant?.id])
+  useEffect(() => () => { worldRef.current?.dispose(); worldRef.current = null }, [])
+
+  const selectedStage = selected ? processData?.stages?.[selected.stage] || selected.stageData || null : null
+  const gb = processData?.gb5749 || {}
+  const gbItems = gb.items || []
+  const statusItem = gbItems.find(item => item.pass === false) || gbItems.find(item => /余氯|浊度|pH/.test(item.itemName || ''))
+  const extraTools = <>
+    <button type="button" disabled={!engineReady} className={'wp3-tool' + (backwash ? ' is-on' : '')} aria-pressed={backwash}
+      onClick={() => { const next = !backwash; worldRef.current?.setBackwash(next); setBackwash(next) }}><span className="wp3-tool-dot" />{backwash ? '停止反冲洗演示' : 'V型滤池反冲洗演示'}</button>
+  </>
+  const legend = <div className="wp3-legend"><span><i className="wp3-dot flow" />工艺水流</span><span><i className="wp3-dot chem" />加药管</span><span><i className="wp3-dot normal" />运行正常</span><span><i className="wp3-dot alarm" />指标超限</span></div>
+  const infoRows = useMemo(() => {
+    if (!selected) return []
+    const stage = selectedStage
+    return [
+      ['工艺实测', stage ? fmt(stage.value) + ' ' + (stage.unit || '') : '--'],
+      ['监测指标', stage?.metric || selected.metric || '--'],
+      ['限值要求', stage?.limit || '--'],
+      ['现场说明', stage?.detail || '--'],
+      ...(selected.type === 'delivery_pump' ? [['送水机组频率', fmt(processData?.stages?.[4]?.value) + ' Hz'], ['出厂余氯', fmt(plant?.cl) + ' mg/L']] : []),
+      ['GB 5749-2022', statusItem ? (gbPass(statusItem) ? '合格' : '超限') + ' · ' + statusItem.itemName + ' ' + fmt(statusItem.value) + ' ' + (statusItem.unit || '') : (gb.allPass ? '全项合格' : '判定数据暂缺')],
+    ]
+  }, [selected, selectedStage, statusItem, gb.allPass, processData, plant?.cl])
+
+  return <TwinCanvas key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={VIEWS} activeView={view} onView={key => { worldRef.current?.stopPatrol(); setPatrol(false); setView(key) }}
+    roofCut={roofCut} onRoofCut={setRoofCut} shellAlpha={shellAlpha} onShellAlpha={setShellAlpha}
+    clipRange={{ min: .5, max: 7.5, step: .2 }} clipValue={clipValue} onClipChange={setClipValue} clipLabel="剖切高度"
+    patrol={patrol} onPatrol={setPatrol}
+    labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={extraTools} legend={legend} hoverText={hover ? hover + ' · 点击查看工艺实测与合规判定' : null}
+    loading={!engineReady ? '正在装配水厂三维场景…' : loading ? '正在同步工艺数据…' : null}
+    onEngineReady={handleEngineReady}>
+    {selected && <aside className="wp3-card" data-blockers="" aria-label="工艺段实时信息">
+      <header className="wp3-card-head"><div><span className="wp3-eyebrow">WATER TREATMENT · LIVE</span><h3>{selected.name}</h3></div>
+        <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => setSelected(null)}>×</button></header>
+      <div className="wp3-stage-line"><span className={'wp3-state' + (selectedStage?.ok === false ? ' bad' : '')}><i />{selectedStage?.ok === false ? '指标超限' : selectedStage ? '运行正常' : '实时监测'}</span>
+        <span>{selectedStage?.step ? '阶段 ' + selectedStage.step : selected.metric || '工艺单元'}</span></div>
+      <div className="wp3-reading"><b>{selectedStage ? fmt(selectedStage.value) : '--'}</b><span>{selectedStage?.unit || selected.unit || ''}</span><small>{selectedStage?.metric || selected.metric || '当前实测值'}</small></div>
+      <dl className="wp3-info">{infoRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className={label === 'GB 5749-2022' && statusItem?.pass === false ? 'bad' : ''}>{value}</dd></div>)}</dl>
+      <footer className="wp3-card-foot"><span>GB 5749 全项</span><b className={gb.fail ? 'bad' : 'good'}>{gb.pass ?? '--'} / {gb.total ?? '--'} 合格</b></footer>
+    </aside>}
+    <div className="wp3-footnote" data-blockers="">工艺方向　原水 → 絮凝沉淀 → V滤 → 臭氧活性炭 → 清水 → 送水</div>
+  </TwinCanvas>
+}
