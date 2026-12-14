@@ -1,3 +1,4 @@
+import { ProjectDelivery } from './P5Insights'
 import React, { useCallback, useMemo, useState } from 'react'
 import * as echarts from 'echarts/core' // 仅用 graphic 工具；图表注册见 components/ui.jsx
 import { useApi } from '../../api'
@@ -90,6 +91,7 @@ export default function Project() {
     <CtxBar icon={<Icon n="building" s={15} />} title="项目建设" note="点击甘特条或风险项目查看详情">
       <HudDropdown value={tp} onChange={setTp} icon="grid" width={150} items={[{ k: '', t: '全部类型' }, ...PROJ_TYPES.map(t => ({ k: t, t }))]} />
       <HudDropdown value={ps} onChange={setPs} icon="flag" width={150} items={[{ k: '', t: '全部状态' }, ...PROJ_STATUS.map(t => ({ k: t, t }))]} />
+      <ProjectDelivery list={list} />
     </CtxBar>
     <HudKpis>
       <HudKpi k="项目总数" icon="folder" v={d ? s.count : null} n={0} unit="个" sub={d ? `在建 ${s.byStatus?.['在建'] || 0} · 规划/招标 ${(s.byStatus?.['规划'] || 0) + (s.byStatus?.['招标'] || 0)}` : ''} />

@@ -1,7 +1,8 @@
+import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudDeepLink } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudDeepLink } from '../../../components/hud'
 import { usePlants, NoPlant, toSeries, LEG } from '../shared/common'
 import { wapi, rangeOf, shortDim } from '../shared/wapi'
 import { w2api, tfmt, dfmt } from '../control/api'
@@ -34,6 +35,7 @@ function unitParam(u, L, sum, gas) {
 // 生产运行 /wwtp/production（E 范式）：顶部厂站 / 周期条 + 5 张 KPI + 2 行 × 3 列卡片（5 图 + 1 表）
 export default function Production() {
   const { plants, pid, plant, setPid } = usePlants()
+  const [view, setView] = useState('run')
   const [rk, setRk] = useState('24h')
   const [d, setD] = useState(null)
   const [fail, setFail] = useState(false)
@@ -138,19 +140,23 @@ export default function Production() {
   const chart = (key, series) => fail ? <Empty text="数据加载失败" /> : !d ? <div className="hud-skel" style={{ flex: 1 }} />
     : !d[series]?.dims.length ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
-  return <div className="ww-e" style={{ overflow: 'auto', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto auto auto auto' }}>
+  return <div className="ww-e" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+    gridTemplateRows: view === 'run' ? '40px auto repeat(2,minmax(0,1fr))' : '40px auto auto minmax(0,1fr) minmax(0,1fr)' }}>
     <WwTop className="ww-span" style={{ gridColumn: '1/-1' }} left={<>
       <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
+      <HudSeg value={view} onChange={setView} items={[{ k: 'run', t: '生产运行' }, { k: 'matrix', t: '测点矩阵与能耗' }, { k: 'predict', t: '预测与问数' }]} />
+      <PlantDetail kind="production" pid={pid} />
       {plant && <>
         <WwCap k="工艺" v={plant.process} />
         <WwCap k="设计规模" v={plant.capacity} unit="万m³/d" />
         <WwCap k="排放标准" v={plant.standard} />
       </>}
-    </>} right={<>
+    </>} right={view !== 'run' ? <WwCap k="工艺态势" v="近 24 小时" /> : <>
       <span className="t-muted" style={{ fontSize: 12 }}>{r.gran === 'hour' ? '小时粒度' : '日粒度'}</span>
       <HudRange value={rk} onChange={setRk} />
     </>} />
 
+    {view !== 'run' ? <T25Block key={pid} pid={pid} predict={view === 'predict'} /> : <>
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="期间处理水量" icon="drop" v={s.inflow != null ? s.inflow / 10000 : null} n={2} unit="万m³" color="var(--hud-primary)"
         sub={<>日均 <b className="num">{s.inflow != null ? fmt(s.inflow / 10000 / days, 2) : '--'}</b> 万m³/d</>} />
@@ -183,6 +189,6 @@ export default function Production() {
         { k: 'h', t: '健康度', w: 56, r: u => <span className="num" style={{ color: u.st.avgHealth >= 85 ? 'var(--hud-ok)' : u.st.avgHealth >= 78 ? 'var(--hud-warn)' : 'var(--hud-orange)' }}>{fmt(u.st.avgHealth, 1)}</span> },
       ]} /></div>}
     </HudPanel>
-    <T25Block pid={pid} />
+    </>}
   </div>
 }

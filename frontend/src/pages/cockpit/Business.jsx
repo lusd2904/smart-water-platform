@@ -1,3 +1,4 @@
+import { Insights, useSettlement } from './P5Insights'
 import React, { useMemo, useState } from 'react'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
@@ -21,6 +22,7 @@ export default function Business() {
   const { ver } = useApp()
   const [preset, setPreset] = useState('this_month')
   const [pane, setPane] = useState('cost')
+  const settlement = useSettlement(preset, pane === 'settle')
   const biz = useApi(() => ck.businessDetail({ preset }), [ver, preset]).data
   const totSt = useApi(() => api.metricQuery({ metrics: METRICS, timeRange: { preset } }), [ver, preset])
   const bpSt = useApi(() => api.metricQuery({ metrics: METRICS, groupBy: 'plant', timeRange: { preset } }), [ver, preset])
@@ -117,6 +119,7 @@ export default function Business() {
     <CtxBar icon={<Icon n="money" s={15} />} title="经营管理" note={PRICE_TEXT}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
       <HudSeg items={[{ k: 'cost', t: '成本' }, { k: 'settle', t: '结算与故障' }]} value={pane} onChange={setPane} />
+      <Insights preset={preset} /><Insights preset={preset} carbon />
     </CtxBar>
     <HudKpis>
       <HudKpi k="处理水量" icon="drop" v={g ? g.inflow / 1e4 : null} n={1} unit="万m³" sub={rn} />
@@ -131,16 +134,16 @@ export default function Business() {
     {pane === 'settle' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)' }}>
       <HudPanel title="按效结算差额" icon="money" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         <HudKv cols={2} items={[
-          { k: '基准水费', v: (biz?.settlement?.summary?.baseRevenue || 0) / 1e4, unit: '万元', n: 1 },
-          { k: '按效金额', v: (biz?.settlement?.summary?.effectRevenue || 0) / 1e4, unit: '万元', n: 1 },
-          { k: '差额', v: (biz?.settlement?.summary?.diff || 0) / 1e4, unit: '万元', n: 1 },
-          { k: '超标天数', v: biz?.settlement?.summary?.overDaysTotal, n: 0 },
+          { k: '基准水费', v: settlement.base, unit: '万元', n: 1 },
+          { k: '按效金额', v: settlement.effect, unit: '万元', n: 1 },
+          { k: '差额', v: settlement.diff, unit: '万元', n: 1 },
+          { k: '超标天数', v: settlement.over, n: 0 },
         ]} />
-        <div className="ck-note">{biz?.settlement?.summary?.formula}</div>
-        <div className="ck-scroll"><DataTable rows={biz?.settlement?.plants || []} rowKey="plantId" columns={[
+        <div className="ck-note">{settlement.error || (settlement.ready ? settlement.formula : '正在核算…')}</div>
+        <div className="ck-scroll"><DataTable rows={settlement.plants} rowKey="plantId" columns={[
           { k: 'plantName', t: '厂站' },
-          { k: 'diff', t: '差额', r: r => <span className="ck-num">{fmt((r.diff || 0) / 1e4, 2)}</span> },
-          { k: 'grade', t: '考核' },
+          { k: 'diff', t: '差额（万元）', r: r => <span className="ck-num">{r.diff == null ? '—' : fmt(r.diff / 1e4, 2)}</span> },
+          { k: 'assessGrade', t: '考核' },
         ]} /></div>
       </HudPanel>
       <HudPanel title="外委合同" icon="file" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>

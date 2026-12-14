@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
 import { Chart, Tag, statusTag, fmt } from '../../../components/ui'
 import { eqApi } from '../equipment/api'
-import { procCodes, procSeries } from '../equipment/procSeries.js'
+import { PROC_M, procCodes, procSeries } from '../equipment/procSeries.js'
 import { TwinWorld, VIEW_NAMES } from './world.js'
 import { LINE_STYLE } from './flow.js'
 import { C } from './core/palette.js'
-import { Icon } from '../../../components/hud'
+import { HudDeepLink, Icon } from '../../../components/hud'
 import CameraPopup from './CameraPopup.jsx'
 import { createPortal } from 'react-dom'
 import { useTwinCameras } from './camApi.js'
@@ -114,7 +114,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     <div className="t3-bar">
       {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
       <i className="sep" />
-      <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 自动巡检'}</button>
+      <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>
       <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
       <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
       <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
@@ -122,9 +122,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => !v)}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
     </div>
 
-    {patrol && <div className="t3-patrol"><i className="pulse" />自动巡检 <b>{patrol.i + 1}/{patrol.n}</b> · {patrol.name}
-      {(() => { const s = stats?.find(x => x.unitId === patrol.unitId); return s ? <span> · 设备 {s.total} 台 · 故障 <b style={{ color: s.status.fault ? C.fault : C.run }}>{s.status.fault || 0}</b> · 健康 {fmt(s.avgHealth, 1)}</span> : null })()}
-    </div>}
+    {patrol && <PatrolBar world={W()} patrol={patrol} unit={units.find(u => u.id === patrol.unitId)}
+      stat={stats?.find(s => s.unitId === patrol.unitId)} latest={latest} cams={cams} />}
 
     {bld && <div className="t3-patrol" style={{ pointerEvents: 'auto' }}><i className="pulse" />{bld.name} · 分层展开 <b>{bld.floors}</b> 层<button className="t3-btn" style={{ marginLeft: 10 }} onClick={() => W()?.setExplode(null)}>收起</button></div>}
 
@@ -185,7 +184,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 // 设备详情：基本信息 + 苏水智脑 PHM 结论卡 + 遥测曲线
 function DevicePanel({ equip, plant, stage, onBack, onClose }) {
   const d0 = equip.device
-  const [tele, setTele] = useState(null), [phm, setPhm] = useState(null), [tab, setTab] = useState('vibration'), [toast, setToast] = useState(null)
+  const [tele, setTele] = useState(null), [phm, setPhm] = useState(null), [tab, setTab] = useState('vibration')
   useEffect(() => {
     if (!d0) return
     let alive = true; setTele(null); setPhm(null)
@@ -193,7 +192,7 @@ function DevicePanel({ equip, plant, stage, onBack, onClose }) {
     eqApi.phm(d0.id).then(r => alive && setPhm(r)).catch(e => alive && setPhm({ error: e.message }))
     return () => { alive = false }
   }, [d0?.id])
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
+
   const d = tele?.device || d0
   const series = tele?.series || {}
   const avail = SERIES.filter(s => series[s.code]?.length)
@@ -253,16 +252,8 @@ function DevicePanel({ equip, plant, stage, onBack, onClose }) {
     action: (phm.advice || []).join('；'),
     level: phm.level,
   } : null
-  const draftWo = () => {
-    const pri = { danger: 1, warning: 2 }[phm?.level] || 3
-    const content = [`设备：${d.code} ${d.name}（${plant?.name || ''} · ${d.category}）`, `健康度：${fmt(d.health, 1)}；状态：${ST_N[d.status] || d.status}`,
-      ai ? `苏水智脑结论：${ai.conclusion}` : '', ai ? `依据：${ai.evidence}` : '', ai ? `建议：${ai.action}` : ''].filter(Boolean).join('\n')
-    api.workorderCreate({ plantId: d.plantId, type: '维修', priority: pri, title: `【预测性维护】${d.name}（${d.code}）`, content, fromAi: true, status: 'draft' })
-      .then(w => setToast({ ok: true, msg: `已生成工单草稿 ${w.code || ''}，需人工确认后派发` })).catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
-  }
   return <div className="t3-dev">
     <div className="hd"><button className="back" onClick={onBack}><Icon n="chevLeft" s={13} />设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b>{onClose && <button className="x" title="关闭" onClick={onClose}><Icon n="x" s={14} /></button>}</div>
-    {toast && <div className={'t3-toast' + (toast.ok ? '' : ' err')}>{toast.msg}</div>}
     {!d ? <div className="empty">该部件在设备台账中暂无对应记录</div> : <div className="bd">
       <div className="kv">
         <div><span>编号</span><b className="num">{d.code}</b></div>
@@ -281,11 +272,29 @@ function DevicePanel({ equip, plant, stage, onBack, onClose }) {
           <div className="c"><span>结论</span>{ai.conclusion}</div>
           <div className="e"><span>依据</span>{ai.evidence}</div>
           <div className="a"><span>建议</span>{ai.action}</div>
-          <div className="ops"><button className="btn" onClick={draftWo}>生成维修工单草稿</button><span className="hint">需人工确认后派发</span></div>
+          <div className="ops"><HudDeepLink inline to="/biz/order/workorders" params={{ plantId: d.plantId, deviceId: d.id }}>去业务系统建维修工单</HudDeepLink></div>
         </div>}
       <div className="sec-t">{showProc ? '所属单元工艺曲线' : '运行曲线'} · 近7天 {(showProc ? pser : avail).length > 0 && <span className="tabs">{(showProc ? pser : avail).map(s => <button key={s.code} className={(showProc ? pcur : cur)?.code === s.code ? 'on' : ''} onClick={() => setTab(s.code)}>{s.name}</button>)}</span>}</div>
       <div className="chart">{!tele || (noTele && !proc) ? <div className="loading">加载中…</div> : chartOpt ? <Chart option={chartOpt} /> : procOpt ? <Chart option={procOpt} /> : <div className="empty">该设备未接入在线监测，所属单元近 7 天亦无工艺数据</div>}</div>
       {showProc && <div className="src">设备未接入在线遥测，以上为{stage ? `「${stage}」` : '所属厂站'}工艺监测小时值（厂站级），仅供参考</div>}
     </div>}
+  </div>
+}
+
+function PatrolBar({ world, patrol, unit, stat, latest, cams }) {
+  const point = procCodes(unit?.stage, unit?.name).find(code => latest?.[code] != null)
+  const video = (cams || []).filter(c => c.unitId === patrol.unitId)
+  const online = video.filter(c => c.online).length
+  return <div className="t3-patrol p5a-patrol">
+    <select aria-label="巡检预设路线" value={patrol.route} onChange={e => world.startPatrol(e.target.value)}>
+      <option value="all">全厂工艺线</option><option value="water">水处理主线</option><option value="reverse">全厂逆向复核</option>
+    </select>
+    <button className="p5a-action" onClick={() => world.nextPatrol(-1)}>上一站</button>
+    <button className="p5a-action" onClick={() => world.pausePatrol()}>{patrol.paused ? '播放' : '暂停'}</button>
+    <button className="p5a-action" onClick={() => world.nextPatrol()}>下一站</button>
+    <b>{patrol.i + 1}/{patrol.n} · {patrol.name}</b>
+    <span>{point ? `${PROC_M[point].name} ${fmt(latest[point], 2)} ${PROC_M[point].unit}` : '暂无关联测点'}</span>
+    <span>模拟视频 {video.length ? `${online}/${video.length} 在线` : '未绑定'}</span>
+    <small>设备 {stat?.total ?? '—'} 台 · 故障 {stat?.status?.fault ?? 0} · 健康 {fmt(stat?.avgHealth)} · 演示口径，非考核</small>
   </div>
 }

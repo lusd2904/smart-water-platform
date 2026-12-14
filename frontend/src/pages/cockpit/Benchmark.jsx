@@ -1,3 +1,4 @@
+import { Insights } from './P5Insights'
 import React, { useEffect, useMemo, useState } from 'react'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
@@ -139,6 +140,7 @@ export default function Benchmark() {
     <CtxBar icon={<Icon n="target" s={15} />} title="厂站对标考核" note={bx?.caliber?.demoScoreNote || '综合得分是演示口径，非考核'}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
       <HudSeg items={[{ k: 'run', t: '运行对标' }, { k: 'group', t: '规模工艺' }, { k: 'yoy', t: '同环比' }, { k: 'assess', t: '正式考核' }]} value={pane} onChange={setPane} />
+      <Insights preset={preset} />
     </CtxBar>
     <HudKpis>
       <HudKpi k="参评厂站" icon="factory" v={rows ? rows.length : null} n={0} unit="座" sub="统计期内有处理水量" />

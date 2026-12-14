@@ -1,13 +1,13 @@
+import { ShiftBrief } from '../shared/P5Plant'
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../../../api'
-import { useApp } from '../../../ctx'
 import { DataTable, Drawer, fmt } from '../../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKv, HudChart, HudBar, HudSeg, HudTag, HudAiCard, HudAlertList, HudDeepLink, Icon, deepLink } from '../../../components/hud'
 import { usePlants, NoPlant, LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
-import { w2api, hasPerm } from '../control/api'
-import { HudPlantPicker, WwTop, WwCap, WwToast } from '../shared/hud'
+import { w2api } from '../control/api'
+import { HudPlantPicker, WwTop, WwCap } from '../shared/hud'
 import TwinStage from './TwinStage'
 import '../shared/wwtp.css'
 import './twin.css'
@@ -29,7 +29,6 @@ const line = (name, data, color, extra = {}) => ({ name, type: 'line', smooth: t
 // 孪生总览 /wwtp/twin（B 范式）：全屏三维 / 二维舞台 + 顶部厂站与工艺胶囊 + 左右可折叠浮层 + 底部控制条
 export default function Twin() {
   const go = useNavigate(), { pathname } = useLocation()
-  const { me } = useApp()
   const { plants, pid, plant, setPid } = usePlants()
   const [ov, setOv] = useState(null)
   const [units, setUnits] = useState([])
@@ -44,11 +43,8 @@ export default function Twin() {
   const [inTab, setInTab] = useState('flow')
   const [outTab, setOutTab] = useState('now')
   const [sg, setSg] = useState(null)       // AI 控制建议（只读，复用智能管控接口）
-  const [cfm, setCfm] = useState(null)     // 一键采纳确认气泡 {res, rej}
-  const [busy, setBusy] = useState(false)
-  const [toast, setToast] = useState(null)
   const [anchors, setAnchors] = useState([])
-  const canIssue = hasPerm(me, 'control.issue')
+
 
   useEffect(() => {
     if (!pid) return
@@ -64,8 +60,10 @@ export default function Twin() {
 
   useEffect(() => {
     if (!pid) return
-    setSg(null); setCfm(null)
-    w2api.suggest(pid).then(setSg).catch(() => setSg({ loops: [] }))
+    let active = true
+    setSg(null)
+    w2api.suggest(pid).then(d => active && setSg(d)).catch(() => active && setSg({ loops: [] }))
+    return () => { active = false }
   }, [pid])
 
   useEffect(() => {
@@ -80,8 +78,6 @@ export default function Twin() {
     setDevs(null)
     api.plantDevices(pid, unit.id).then(setDevs).catch(() => setDevs([]))
   }, [unit])
-
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
 
   const L = ov?.latest || {}
   const limits = useMemo(() => Object.fromEntries((ov?.metricDefs || []).map(d => [d.code, d.limit])), [ov])
@@ -136,19 +132,8 @@ export default function Twin() {
 
   if (plants && !plants.length) return <NoPlant />
 
-  // ---------- AI 工艺优化建议（白名单第 4 类：采纳 AI 建议，带确认气泡） ----------
+  // ---------- AI 工艺优化建议（仅查看） ----------
   const loop = sg?.loops?.find(l => l.loop === 'aeration') || sg?.loops?.[0]
-  const askAdopt = () => new Promise((res, rej) => setCfm({ res, rej }))
-  const cancelAdopt = () => { cfm?.rej(new Error('cancel')); setCfm(null) }
-  const doAdopt = () => {
-    const c = cfm, l = loop
-    setBusy(true)
-    w2api.adopt(pid, { loop: l.loop, before: l.current, after: l.suggest, suggest: l.suggest, savingPct: l.savingPct, confidence: l.confidence, reason: '驾驶舱孪生总览一键采纳' })
-      .then(r => { c.res(); setToast({ ok: true, msg: `${r.loopName}：${r.param} 由 ${r.before} 调整为 ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` }) })
-      .catch(e => { c.rej(e); setToast({ ok: false, msg: '提交失败：' + e.message }) })
-      .finally(() => { setBusy(false); setCfm(null) })
-  }
-
   // ---------- 出水达标 ----------
   const outRows = OUT.map(([c, n, dg]) => { const v = L[c], lim = limits[c]; return { c, n, dg, v, lim, r: v != null && lim ? v / lim * 100 : null } })
   const overN = outRows.filter(x => x.r > 100).length, nearN = outRows.filter(x => x.r >= 80 && x.r <= 100).length
@@ -209,21 +194,13 @@ export default function Twin() {
           conclusion={`${loop.action}，${loop.savingText}`}
           basis={`${loop.model || '控制模型'} · 近 24h 在线数据 · 模型准确率 ${fmt(loop.accuracy * 100, 0)}%`}
           tips={(loop.reasons || []).slice(0, 2)}
-          onAdopt={canIssue ? askAdopt : undefined} adoptText="一键采纳工艺调控指令"
-          extra={canIssue ? null : <><span className="t-muted" style={{ fontSize: 12 }}>需「控制下发」权限</span><HudDeepLink inline to="/wwtp/control">去智能管控</HudDeepLink></>}>
+          extra={<HudDeepLink inline to="/wwtp/control">去智能管控预览建议</HudDeepLink>}>
           <HudKv cols={3} items={[
             { k: '当前设定', v: loop.current, unit: loop.unit, n: 2 },
             { k: 'AI 建议', v: loop.suggest, unit: loop.unit, n: 2, color: 'var(--hud-ai)' },
             { k: '预计节省', v: loop.savingPct, unit: '%', n: 1, color: loop.savingPct >= 0 ? 'var(--hud-ok)' : 'var(--hud-orange)' },
           ]} />
         </HudAiCard>}
-      {cfm && loop && <div className="ww-confirm" style={{ inset: 8, width: 'auto' }}>
-        <div className="t">确认采纳 · {loop.name}</div>
-        <div className="m">{loop.param}：<b className="num">{loop.current}</b> <Icon n="arrowRight" s={12} /> <b className="num t-ai">{loop.suggest}</b> {loop.unit}<br />
-          控制指令须人工确认；演示环境仅写入控制日志，不向 PLC/DCS 下发。需修改设定值请到「智能管控」。</div>
-        <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={cancelAdopt}>取消</button>
-          <button className="hud-btn ai sm" disabled={busy} onClick={doAdopt}><Icon n="check" s={13} />{busy ? '提交中…' : '确认采纳'}</button></div>
-      </div>}
     </HudPanel>
     <HudPanel title="当前厂内预警" icon="alert" flex={1} ext={<span>未关闭 <b className="num" style={{ color: 'var(--hud-warn)' }}>{ov?.alarms?.length ?? '--'}</b> 条</span>}>
       <HudAlertList items={alarms} onItem={a => go(deepLink('/biz/work/alarms', { id: a.id, plantId: pid }, pathname))}
@@ -262,14 +239,13 @@ export default function Twin() {
             <WwCap k="设计规模" v={plant.capacity} unit="万m³/d" />
             <WwCap k="排放标准" v={plant.standard} />
             <WwCap k="污泥路线" v={plant.sludgeRoute} />
-            <WwCap k="投运" v={plant.builtYear} />
+            <ShiftBrief pid={pid} />
           </>}
         </>} right={<>
           <HudSeg items={[{ k: '3d', t: '三维孪生' }, { k: '2d', t: '二维流程' }]} value={mode} onChange={m => { setMode(m); setUnit(null) }} />
           <button className={'hud-pill' + (hide ? ' active' : '')} onClick={() => setHide(v => !v)}><Icon n="panelToggle" s={15} />{hide ? '展开面板' : '收起面板'}</button>
         </>} />
       </div>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 52 }}><WwToast t={toast} /></div>
       {!hide && <HudCols top={54} width={360} left={leftCol} right={rightCol} />}
       <div ref={setPopHost} className={'tw-pop' + (hide ? ' full' : '')} data-min-top="54" />
       <div className="tw-ctl">{ctlBtns.map(b => b.sep ? <i key={b.k} className="sep" />

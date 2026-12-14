@@ -1,3 +1,4 @@
+import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
 import { DataTable, Drawer, fmt } from '../../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDeepLink, Icon } from '../../../components/hud'
@@ -83,6 +84,7 @@ export default function Safety() {
   return <div className="ww-e sf">
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
+      <PlantDetail kind="safety" pid={pid} />
       {d && <>{['alarm', 'warn', 'normal', 'offline'].map(k => <WwCap key={k} k={<><i className="sf-dot" style={{ background: LV[k][0] }} />{LV[k][1]}</>} v={gst[k] || 0} unit="台" color={k === 'alarm' && gst[k] ? LV.alarm[0] : undefined} />)}
         <WwCap k="安全管理人员" v={st.safetyStaff ?? '--'} unit="人" />
         <WwCap k="安全类预警（未关闭）" v={st.safetyAlarmOpen ?? '--'} unit="条" color={st.safetyAlarmOpen ? 'var(--hud-warn)' : undefined} /></>}

@@ -1,3 +1,4 @@
+import { CarbonBrief } from './P5Insights'
 import React, { useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api, useApi } from '../../api'
@@ -209,6 +210,7 @@ export default function Overview() {
             { k: '昨日污泥', v: yd.sludge, unit: 't', n: 0 },
             { k: '昨日碳源', v: yd.carbon != null ? yd.carbon / 1e3 : null, unit: 't', n: 1 },
           ]} />
+          <CarbonBrief />
           <div className="ck-acts" style={{ justifyContent: 'space-between' }}>
             <span className="ck-note">待办工单 <b className="ck-num" style={{ color: '#e2e8f0' }}>{fmt(dash.pendingWorkOrders, 0)}</b> 件</span>
             <HudDeepLink inline to="/biz/work/board">去办理</HudDeepLink>

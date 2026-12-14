@@ -583,6 +583,7 @@ export class TwinWorld {
     })
   }
   selectUnit(unitId, { fly = true, silent = false } = {}) {
+    if (this.patrol && unitId != null) { this.stopPatrol(); this.emit('patrol', null) }
     if (this.selEquip) this.selectEquip(null)
     const prev = this.selected; this.selected = unitId
     if (prev !== unitId) { if (prev != null) this.setRoof(prev, true); if (unitId != null) this.setRoof(unitId, false) }
@@ -739,24 +740,37 @@ export class TwinWorld {
   }
 
   // ---------- 自动巡检 ----------
-  startPatrol() {
+  startPatrol(route = 'all') {
+    this.stopPatrol()
     const ids = [...this.byUnit.keys()].filter(id => this.byUnit.get(id).some(it => !it.aux))
     ids.sort((a, b) => this.byUnit.get(a)[0].order - this.byUnit.get(b)[0].order)
     if (!ids.length) return
     if (this.selected != null) this.selectUnit(null)
-    this.patrol = { ids, i: -1, phase: 'dwell', left: 0 }
+    const water = ids.filter(id => !/污泥|除臭|脱水/.test(this.byUnit.get(id)[0].unit?.name))
+    const path = route === 'water' && water.length ? water : route === 'reverse' ? ids.reverse() : ids
+    this.patrol = { ids: path, route, i: -1, paused: false, left: 0 }
     this.nextPatrol()
   }
-  nextPatrol() {
+  patrolStatus() {
+    const p = this.patrol, id = this.patrolUnit
+    this.emit('patrol', { unitId: id, i: p.i, n: p.ids.length, route: p.route, paused: p.paused, name: this.byUnit.get(id)[0].unit?.name })
+  }
+  pausePatrol() {
+    if (!this.patrol) return
+    this.patrol.paused = !this.patrol.paused
+    this.patrolStatus()
+  }
+  nextPatrol(step = 1) {
     const p = this.patrol; if (!p) return
-    p.i = (p.i + 1) % p.ids.length
+    p.i = (p.i + step + p.ids.length) % p.ids.length
     const id = p.ids[p.i], prev = this.patrolUnit; this.patrolUnit = id
     if (prev != null) this.refreshLabel(prev)
     this.refreshLabel(id)
-    this.flyToUnit(id, 2.4); p.phase = 'fly'; p.left = 2.4 + 5.5
-    this.emit('patrol', { unitId: id, i: p.i, n: p.ids.length, name: this.byUnit.get(id)[0].unit?.name })
+    this.flyToUnit(id, p.paused ? 0 : 2.4)
+    p.left = p.paused ? 5.5 : 7.9
+    this.patrolStatus()
   }
-  stopPatrol() { if (!this.patrol) return; this.patrol = null; const u = this.patrolUnit; this.patrolUnit = null; if (u != null) this.refreshLabel(u) }
+  stopPatrol() { if (!this.patrol) return; this.tween = null; this.patrol = null; const u = this.patrolUnit; this.patrolUnit = null; if (u != null) this.refreshLabel(u) }
 
   // ---------- 主循环 ----------
   // 帧调度：标签页隐藏时停帧（visibilitychange 恢复）；镜头静止 1.5s 后：有常驻动画降到约 10fps，无常驻动画则完全停绘（markActive 唤醒），
@@ -828,12 +842,12 @@ export class TwinWorld {
     this.schedule()
     if (!this.lowGpu && !wasIdle && gap > 0 && gap < 500) this.sampleFrame(gap)
     const dt = Math.min(this.clock.getDelta(), 0.12); this.t += dt; const t = this.t
-    if (this.tween) {
+    if (this.tween && !this.patrol?.paused) {
       const tw = this.tween; tw.t += dt; const k = ease(Math.min(1, tw.t / tw.dur))
       this.camera.position.lerpVectors(tw.p0, tw.p1, k); this.controls.target.lerpVectors(tw.t0, tw.t1, k)
       if (k >= 1) this.tween = null
     }
-    if (this.patrol) {
+    if (this.patrol && !this.patrol.paused) {
       const p = this.patrol; p.left -= dt
       if (!this.tween) { const c = this.controls; const off = this.camera.position.clone().sub(c.target); off.applyAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.07); this.camera.position.copy(c.target).add(off) }
       if (p.left <= 0) this.nextPatrol()

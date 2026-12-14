@@ -1,3 +1,4 @@
+import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
@@ -85,7 +86,7 @@ export default function Sludge() {
       <WwCap k="统计范围" v={rows.length || '--'} unit="座污水厂" />
       <WwCap k="处理水量" v={s.inflow != null ? fmt(s.inflow / 1e4, 1) : null} unit="万m³" />
       <span className="t-muted" style={{ fontSize: 12 }}>吨水指标 = 期间累计量 / 期间处理水量 · 碳排因子 {EF} tCO₂/MWh</span>
-    </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
+    </>} right={<><PlantDetail kind="sludge" preset={r.preset} /><HudRange value={rk} onChange={setRk} ranges={RANGES} /></>} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="污泥产量" icon="box" v={nz(s.sludge)} n={1} unit="t" color="var(--hud-orange)"

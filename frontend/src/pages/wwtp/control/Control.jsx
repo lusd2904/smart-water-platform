@@ -1,7 +1,8 @@
+import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../../../ctx'
 import { DataTable, Pager, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAiCard, Icon } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAiCard, HudDeepLink, Icon } from '../../../components/hud'
 import { usePlants, NoPlant, LEG } from '../shared/common'
 import { HudPlantPicker, WwTop, WwCap, WwToast, Loading, Empty } from '../shared/hud'
 import { w2api, hasPerm, tfmt } from './api'
@@ -10,7 +11,7 @@ import '../shared/wwtp.css'
 import './control.css'
 
 // 智能控制 /wwtp/control（C 范式）：回路态势主画布 + 底部控制日志时间轴 + 右侧 AI 指挥卡
-// 精确曝气 / 精确加药 / 碳源投加 三个回路「建议—确认—记录」闭环（白名单第 4 类：采纳 AI 建议；演示不下发 PLC）
+// 精确曝气 / 精确加药 / 碳源投加 三个回路仅在当前会话预览建议，历史日志只读。
 const LOOP_UI = {
   aeration: { meas: '好氧段 DO 实测', measUnit: 'mg/L', color: '#38bdf8' },
   pac: { meas: '出水总磷 TP', measUnit: 'mg/L', color: '#2dd4bf' },
@@ -30,8 +31,7 @@ export default function Control() {
   const [tick, setTick] = useState(0)
   const [lk, setLk] = useState(null)        // 当前查看的回路
   const [cfm, setCfm] = useState(null)      // 采纳确认气泡 {after, reason}
-  const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState({})      // 本次会话已采纳回路 {loop: {after, unit, mode}}
+  const [done, setDone] = useState({})      // 本次会话的本地草稿 {loop: {after, unit, mode}}
   const [toast, setToast] = useState(null)
   const canIssue = hasPerm(me, 'control.issue')
 
@@ -57,21 +57,16 @@ export default function Control() {
   const pick = k => { setLk(k); setCfm(null) }
 
   const submit = () => {
-    const l = loop, c = cfm
-    setBusy(true)
-    w2api.adopt(pid, { loop: l.loop, before: l.current, after: +c.after, suggest: l.suggest, savingPct: l.savingPct, confidence: l.confidence, reason: c.reason })
-      .then(r => {
-        setCfm(null)
-        setDone(m => ({ ...m, [l.loop]: { after: r.after, unit: r.unit, mode: r.mode } }))
-        setToast({ ok: true, msg: `${r.loopName}：${r.param} 由 ${r.before} 调整为 ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` })
-        setPage(1); setTick(x => x + 1)
-      })
-      .catch(e => setToast({ ok: false, msg: '提交失败：' + e.message }))
-      .finally(() => setBusy(false))
+    const mode = Math.abs(+cfm.after - loop.suggest) > 0.005 ? '人工修改' : '模拟采纳'
+    const draft = { ...cfm, after: +cfm.after, unit: loop.unit, mode, persisted: false, caliber: '演示口径，非考核' }
+    setDone(m => ({ ...m, [loop.loop]: draft }))
+    setCfm(null)
+    setToast({ ok: true, msg: `${loop.name}：${draft.after} ${draft.unit} · 仅本地草稿，未写入控制日志或 PLC` })
   }
 
   const top = <WwTop left={<>
     <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
+    <PlantDetail kind="control" pid={pid} />
     {d && !d.error && <>
       <WwCap k="工况识别" v={d.regime} color={d.regime === '正常工况' ? 'var(--hud-ok)' : 'var(--hud-warn)'} />
       <WwCap k="24h 处理水量" v={d.inflow24h != null ? fmt(d.inflow24h / 10000, 2) : null} unit="万m³" />
@@ -80,7 +75,7 @@ export default function Control() {
       <WwCap k="24h 用电" v={d.power24h != null ? fmt(d.power24h, 0) : null} unit="kWh" />
     </>}
   </>} right={<>
-    <HudTag c="amber" icon="lock">建议需人工确认 · 演示不下发</HudTag>
+    <HudTag c="amber" icon="lock">演示口径，非考核 · 不下发</HudTag>
     <button className="hud-pill" onClick={() => setTick(x => x + 1)} title="重新计算控制建议"><Icon n="refresh" s={15} />刷新</button>
   </>} />
 
@@ -121,7 +116,7 @@ export default function Control() {
       </>}
     </HudPanel>
 
-    {/* 右侧指挥卡：集中承载白名单动作（采纳 AI 建议），带确认气泡与状态反馈 */}
+    {/* 右侧指挥卡：只在当前会话生成模拟采纳草稿 */}
     <div className="ctl-side">
       <HudPanel className="ctl-cmd" title="AI 控制指挥卡" ai flex={1} ext={loop && <HudTag c="ai">置信度 {fmt(loop.confidence * 100, 0)}%</HudTag>}
         bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -137,7 +132,8 @@ export default function Control() {
               basis={`近 24h 在线数据 · 模型准确率 ${fmt(loop.accuracy * 100, 0)}%`}
               tips={loop.reasons || []}
               extra={<>
-                {done[loop.loop] && <span className="ctl-done"><Icon n="check" s={13} />已记录 {done[loop.loop].after} {done[loop.loop].unit} · {done[loop.loop].mode}</span>}
+                {done[loop.loop] && <span className="ctl-done"><Icon n="check" s={13} />本地草稿 {done[loop.loop].after} {done[loop.loop].unit} · {done[loop.loop].mode}</span>}
+                {done[loop.loop] && <HudDeepLink inline to="/biz/work/home" params={{ plantId: pid }}>去业务系统复核</HudDeepLink>}
                 {canIssue
                   ? <button className="hud-btn ai sm" disabled={!!cfm} onClick={() => setCfm({ after: loop.suggest, reason: '' })}><Icon n="check" s={13} />{cfm ? '待确认…' : '采纳建议'}</button>
                   : <span className="t-muted" style={{ fontSize: 12 }}>只读：采纳需「控制下发」权限（厂长）</span>}
@@ -147,14 +143,14 @@ export default function Control() {
         {cfm && loop && <div className="ww-confirm ctl-confirm">
           <div className="t">确认采纳 · {loop.name} <HudTag c="ai">AI 建议</HudTag></div>
           <div className="m">{loop.param}：<b className="num">{loop.current}</b> <Icon n="arrowRight" s={12} /> <b className="num t-ai">{loop.suggest}</b> {loop.unit} · {loop.savingText}<br />
-            控制指令须人工确认。演示环境仅写入控制日志，不向 PLC/DCS 下发；正式上线后经厂长权限审批下发。</div>
-          <label className="ctl-f"><span>下发设定值</span>
+            演示口径，非考核。仅生成本地草稿，不写控制日志，不下发 PLC/DCS。</div>
+          <label className="ctl-f"><span>草稿设定值</span>
             <input className="ctl-ipt num" type="number" step="0.01" value={cfm.after} onChange={e => setCfm({ ...cfm, after: e.target.value })} />
             <small>{Math.abs(+cfm.after - loop.suggest) > 0.005 ? '已人工修改，将记录为「人工修改」' : '与 AI 建议一致'}</small></label>
           <label className="ctl-f"><span>确认说明</span>
             <textarea className="ctl-ipt" rows={2} placeholder="如：值班长现场确认，进水平稳" value={cfm.reason} onChange={e => setCfm({ ...cfm, reason: e.target.value })} /></label>
-          <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={() => setCfm(null)}>取消</button>
-            <button className="hud-btn ai sm" disabled={busy || !(+cfm.after > 0)} onClick={submit}><Icon n="check" s={13} />{busy ? '提交中…' : '确认采纳'}</button></div>
+          <div className="acts"><button className="hud-btn ghost sm" onClick={() => setCfm(null)}>取消</button>
+            <button className="hud-btn ai sm" disabled={!(+cfm.after > 0)} onClick={submit}><Icon n="check" s={13} />生成草稿</button></div>
         </div>}
       </HudPanel>
 

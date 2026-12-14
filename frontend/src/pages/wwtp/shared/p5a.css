@@ -1,0 +1,23 @@
+.p5a-action {display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;white-space:nowrap;min-height:30px;padding:4px 11px;color:#a8e6ff;background:rgba(19,71,112,.45);border:1px solid rgba(81,194,247,.38);border-radius:7px;font-size:13px;cursor:pointer}
+.p5a-action:hover,.p5a-action:focus-visible {color:#fff;border-color:#38bdf8;background:rgba(23,116,168,.5)}
+.p5a-action:disabled {opacity:.45;cursor:default}
+.p5a-stack {display:flex;flex-direction:column;gap:14px;min-width:0;color:#d8ecff;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
+.p5a-stack>* {min-width:0;flex:none}
+.p5a-grid {min-width:0;flex:none;overflow:auto}
+.p5a-grid table {width:100%;table-layout:fixed;border-collapse:collapse;text-align:right;font-size:13px}
+.p5a-grid td,.p5a-grid th {padding:10px 5px;border-bottom:1px solid rgba(138,191,230,.13);overflow-wrap:anywhere;white-space:normal}
+.p5a-grid td:first-child,.p5a-grid th:first-child {text-align:left;color:#c5eaff}
+.p5a-grid th {font-size:12px;font-weight:500;color:#9ec1df;background:rgba(44,108,156,.15)}
+.p5a-grid tr:hover td {background:rgba(52,146,214,.09)}
+.p5a-note {color:#a0bedc;font-size:13px;line-height:1.75;white-space:normal}
+.p5a-alert {color:#fbbf24}
+.p5a-line {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.p5a-brief {font-size:12px;line-height:1.7;color:#a2d7f5;margin-top:6px}
+.p5a-brief b,.p5a-line b {color:#55e6c3;font-variant-numeric:tabular-nums}
+.p5a-flow {width:100%;height:auto;display:block;flex:none}
+.p5a-shift {display:inline-flex;align-items:center;gap:10px;border-left:2px solid #4ddfc0;padding:2px 10px;color:#b6d3ea;font-size:13px;white-space:nowrap}
+.p5a-shift b {color:#fff}
+.p5a-patrol {display:flex;align-items:center;gap:8px;max-width:1000px;flex-wrap:wrap;justify-content:center;pointer-events:auto}
+.p5a-patrol select {color:#cff4ff;border:1px solid #36729e;background:#0b2946;border-radius:5px;padding:4px}
+.p5a-patrol small {color:#adcce5}
+.p5a-predict {grid-column:1/-1;grid-row:4/6;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:14px}
