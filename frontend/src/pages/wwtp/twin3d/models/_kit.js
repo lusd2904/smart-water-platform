@@ -2,7 +2,7 @@
 // 文件名以 _ 开头，不是工艺类型，world.js 只按工艺类型找模型文件，不会把它当成模型加载；core/ 保持不动。
 import * as THREE from 'three'
 import { M } from '../core/materials.js'
-import { textTexture } from '../core/builder.js'
+import { PartBuilder, textTexture } from '../core/builder.js'
 import { applyLamps } from '../core/common.js'
 import { C, P } from '../core/palette.js'
 
@@ -215,28 +215,47 @@ export function screwGeo(len, r, pitch, tube = 0.022) {
 // ───────── 剖开厂房 ─────────
 // 原点为厂房底面中心；后墙(-Z)、左墙(-X) 全高，前墙(+Z)、右墙(+X) 剖到 cut 高度，屋面只盖后部 roofFrac，前部露出屋面梁。
 // 返回室内地坪标高。
-export function shed(pb, w, d, h, { y0 = 0, wall = M.wallPanel, col = M.steel, roof = M.roof, cut = 1.2, roofFrac = 0.4, bay = 6, base = M.concreteLight, win = true } = {}) {
+export function shed(pb, w, d, h, { y0 = 0, wall = M.wallPanel, col = M.steel, roof = M.roof, cut = 1.2, roofFrac = 0.4, bay = 6, base = M.concreteLight, win = true, parent = null } = {}) {
   const X = w / 2, Z = d / 2, t = 0.2
+  const enclosurePb = new PartBuilder(), roofPb = new PartBuilder()
   pb.box(w + 0.4, 0.3, d + 0.4, 0, y0, 0, base)
   const yf = y0 + 0.3
-  pb.box(w, h, t, 0, yf, -Z + t / 2, wall)
-  pb.box(t, h, d - 2 * t, -X + t / 2, yf, 0, wall)
-  pb.box(w, cut, t, 0, yf, Z - t / 2, wall)
-  pb.box(t, cut, d - 2 * t, X - t / 2, yf, 0, wall)
-  pb.box(w, 0.04, t + 0.03, 0, yf + cut, Z - t / 2, M.darkGray)
-  pb.box(t + 0.03, 0.04, d - 2 * t, X - t / 2, yf + cut, 0, M.darkGray)
+  pb.box(w, Math.min(h, 0.9), t, 0, yf, -Z + t / 2, wall)
+  pb.box(t, Math.min(h, 0.9), d - 2 * t, -X + t / 2, yf, 0, wall)
+  if (h > 0.9) {
+    enclosurePb.box(w, h - 0.9, t, 0, yf + 0.9, -Z + t / 2, wall)
+    enclosurePb.box(t, h - 0.9, d - 2 * t, -X + t / 2, yf + 0.9, 0, wall)
+  }
+  pb.box(w, Math.min(cut, 0.9), t, 0, yf, Z - t / 2, wall)
+  pb.box(t, Math.min(cut, 0.9), d - 2 * t, X - t / 2, yf, 0, wall)
+  if (cut > 0.9) {
+    enclosurePb.box(w, cut - 0.9, t, 0, yf + 0.9, Z - t / 2, wall)
+    enclosurePb.box(t, cut - 0.9, d - 2 * t, X - t / 2, yf + 0.9, 0, wall)
+    enclosurePb.box(w + 0.04, 0.04, t + 0.03, 0, yf + cut, Z - t / 2, M.darkGray)
+    enclosurePb.box(t + 0.03, 0.04, d - 2 * t, X - t / 2, yf + cut, 0, M.darkGray)
+  }
   // 钢柱 + 圈梁 + 屋面梁
   const nb = Math.max(1, Math.round(w / bay)), xs = []
   for (let i = 0; i <= nb; i++) xs.push(-X + 0.15 + (w - 0.3) * i / nb)
-  for (const x of xs) for (const s of [-1, 1]) pb.box(0.3, h, 0.3, x, yf, s * (Z - 0.15), col)
-  for (const s of [-1, 1]) pb.boxC(w, 0.36, 0.3, 0, yf + h - 0.18, s * (Z - 0.15), col)
-  for (const x of xs) pb.boxC(0.2, 0.32, d, x, yf + h - 0.16, 0, col)
+  for (const x of xs) for (const s of [-1, 1]) enclosurePb.box(0.3, h, 0.3, x, yf, s * (Z - 0.15), col)
+  for (const s of [-1, 1]) enclosurePb.boxC(w, 0.36, 0.3, 0, yf + h - 0.18, s * (Z - 0.15), col)
+  for (const x of xs) enclosurePb.boxC(0.2, 0.32, d, x, yf + h - 0.16, 0, col)
   const rd = d * roofFrac
-  pb.box(w + 0.3, 0.16, rd, 0, yf + h, -Z + rd / 2, roof)
-  pb.box(w + 0.3, 0.08, 0.12, 0, yf + h + 0.16, -Z + rd, M.darkGray)
+  roofPb.box(w + 0.3, 0.16, rd, 0, yf + h, -Z + rd / 2, roof)
+  roofPb.box(w + 0.3, 0.08, 0.12, 0, yf + h + 0.16, -Z + rd, M.darkGray)
   if (win) {
-    for (let x = -X + 1.6; x < X - 1.8; x += 3) { pb.boxC(2.0, 1.1, 0.03, x + 0.9, yf + h * 0.66, -Z + t + 0.02, M.glassTint); pb.boxC(2.1, 0.06, 0.05, x + 0.9, yf + h * 0.66 - 0.58, -Z + t + 0.03, M.midGray) }
-    for (let z = -Z + 1.8; z < Z - 1.8; z += 3) pb.boxC(0.03, 1.1, 2.0, -X + t + 0.02, yf + h * 0.66, z + 0.9, M.glassTint)
+    for (let x = -X + 1.6; x < X - 1.8; x += 3) { enclosurePb.boxC(2.0, 1.1, 0.03, x + 0.9, yf + h * 0.66, -Z + t + 0.02, M.glassTint); enclosurePb.boxC(2.1, 0.06, 0.05, x + 0.9, yf + h * 0.66 - 0.58, -Z + t + 0.03, M.midGray) }
+    for (let z = -Z + 1.8; z < Z - 1.8; z += 3) enclosurePb.boxC(0.03, 1.1, 2.0, -X + t + 0.02, yf + h * 0.66, z + 0.9, M.glassTint)
+  }
+  const enclosure = new THREE.Group(); enclosure.name = 'enclosure'; enclosure.userData.enclosure = true
+  const roofGroup = new THREE.Group(); roofGroup.name = 'roof'; roofGroup.userData.roof = true
+  const buildShell = (target, options) => {
+    enclosurePb.build(enclosure, options); roofPb.build(roofGroup, options)
+    target.add(enclosure, roofGroup)
+  }
+  if (parent) buildShell(parent)
+  else for (const parts of [enclosurePb.parts, roofPb.parts]) {
+    for (const [mat, geometries] of parts) for (const geometry of geometries) pb.add(geometry, mat)
   }
   return yf
 }

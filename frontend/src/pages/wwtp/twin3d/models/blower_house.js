@@ -25,6 +25,9 @@ export function build(opts = {}) {
   const mats = bioMats()
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
+  const ep = new PartBuilder(), rp = new PartBuilder()
+  const enclosure = new THREE.Group(); enclosure.name = 'enclosure'; enclosure.userData.enclosure = true; group.add(enclosure)
+  const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true; group.add(roof)
   const equip = []
   const W = 24, D = 12, EH = 7.0, RH = 8.0       // 檐口高 / 屋脊高
   const x0 = -W / 2, x1 = W / 2, z0 = -D / 2, z1 = D / 2
@@ -33,7 +36,7 @@ export function build(opts = {}) {
     floor: new THREE.MeshStandardMaterial({ color: P.epoxy, roughness: 0.55, metalness: 0.05 }),
     panel: new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.6, metalness: 0.1, map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = C.panel; g.fillRect(0, 0, w, h); g.fillStyle = C.panelLine; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 2, h) }) }),
     frame: new THREE.MeshStandardMaterial({ color: P.frame, roughness: 0.45, metalness: 0.4 }),
-    roof: new THREE.MeshStandardMaterial({ color: P.roof, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide, userData: { roof: true } }),
+    roof: new THREE.MeshStandardMaterial({ color: P.roof, roughness: 0.55, metalness: 0.3, side: THREE.DoubleSide }),
     glass: M.glassTint,
     body: new THREE.MeshStandardMaterial({ color: P.white, roughness: 0.38, metalness: 0.12 }),
     accent: new THREE.MeshStandardMaterial({ color: P.blue, roughness: 0.4, metalness: 0.2 }),
@@ -50,54 +53,57 @@ export function build(opts = {}) {
   // 钢柱（门式刚架），柱距 6m
   const colX = [-12, -6, 0, 6, 12].map(x => Math.max(x0 + 0.2, Math.min(x1 - 0.2, x)))
   for (const x of colX) for (const z of [z0 + 0.2, z1 - 0.2]) {
-    pb.box(0.35, EH - FY, 0.3, x, FY, z, L.frame)
+    ep.box(0.35, EH - FY, 0.3, x, FY, z, L.frame)
     pb.box(0.6, 0.25, 0.6, x, FY, z, mats.conc)
   }
   // 屋面刚架梁（双坡）
   for (const x of colX) for (const s of [-1, 1]) {
     const len = Math.hypot(D / 2, RH - EH), a = Math.atan2(RH - EH, D / 2)
-    pb.add(new THREE.BoxGeometry(0.3, 0.45, len), L.frame, x, (EH + RH) / 2, s * D / 4, s * a, 0, 0)
+    ep.add(new THREE.BoxGeometry(0.3, 0.45, len), L.frame, x, (EH + RH) / 2, s * D / 4, s * a, 0, 0)
   }
   // 檩条 + 屋脊
   for (let k = 0; k <= 6; k++) for (const s of [-1, 1]) {
     const f = k / 6, z = s * (D / 2) * (1 - f), y = EH + (RH - EH) * f + 0.28
-    pb.boxC(W, 0.14, 0.1, 0, y, z, L.frame)
+    rp.boxC(W, 0.14, 0.1, 0, y, z, L.frame)
   }
   // 屋面板：仅后坡后半段（剖开展示内部）
   {
     const len = Math.hypot(D / 2, RH - EH) * 0.55, a = Math.atan2(RH - EH, D / 2)
     const zc = -D / 2 + (D / 2) * 0.275, yc = EH + (RH - EH) * 0.275 + 0.38
-    pb.add(new THREE.BoxGeometry(W + 0.6, 0.08, len), L.roof, 0, yc, zc, -a, 0, 0)
+    rp.add(new THREE.BoxGeometry(W + 0.6, 0.08, len), L.roof, 0, yc, zc, -a, 0, 0)
   }
   // 后墙（-Z）：1.2m 砌体裙墙 + 压型板 + 高窗带
-  pb.add(uvBox(W, 1.2, 0.25, 2), mats.conc, 0, FY + 0.6, z0 + 0.1)
-  pb.add(uvBox(W, 3.0, 0.12, 2), L.panel, 0, FY + 1.2 + 1.5, z0 + 0.1)
-  pb.add(new THREE.BoxGeometry(W, 1.3, 0.06), L.glass, 0, FY + 4.2 + 0.65, z0 + 0.1)
-  pb.add(uvBox(W, EH - FY - 5.5, 0.12, 2), L.panel, 0, FY + 5.5 + (EH - FY - 5.5) / 2, z0 + 0.1)
-  for (let x = x0 + 2; x < x1; x += 2) pb.boxC(0.08, 1.3, 0.12, x, FY + 4.85, z0 + 0.1, L.frame)
+  pb.add(uvBox(W, 0.9, 0.25, 2), mats.conc, 0, FY + 0.45, z0 + 0.1)
+  ep.add(uvBox(W, 0.3, 0.25, 2), mats.conc, 0, FY + 1.05, z0 + 0.1)
+  ep.add(uvBox(W, 3.0, 0.12, 2), L.panel, 0, FY + 1.2 + 1.5, z0 + 0.1)
+  ep.add(new THREE.BoxGeometry(W, 1.3, 0.06), L.glass, 0, FY + 4.2 + 0.65, z0 + 0.1)
+  ep.add(uvBox(W, EH - FY - 5.5, 0.12, 2), L.panel, 0, FY + 5.5 + (EH - FY - 5.5) / 2, z0 + 0.1)
+  for (let x = x0 + 2; x < x1; x += 2) ep.boxC(0.08, 1.3, 0.12, x, FY + 4.85, z0 + 0.1, L.frame)
   // 侧墙（±X）：-X 侧实墙，+X 侧开卷帘门 + 百叶
   for (const s of [-1, 1]) {
-    pb.add(uvBox(0.25, 1.2, D, 2), mats.conc, s * (x1 - 0.1), FY + 0.6, 0)
-    if (s < 0) pb.add(uvBox(0.12, EH - FY - 1.2, D, 2), L.panel, x0 + 0.1, FY + 1.2 + (EH - FY - 1.2) / 2, 0)
+    pb.add(uvBox(0.25, 0.9, D, 2), mats.conc, s * (x1 - 0.1), FY + 0.45, 0)
+    ep.add(uvBox(0.25, 0.3, D, 2), mats.conc, s * (x1 - 0.1), FY + 1.05, 0)
+    if (s < 0) ep.add(uvBox(0.12, EH - FY - 1.2, D, 2), L.panel, x0 + 0.1, FY + 1.2 + (EH - FY - 1.2) / 2, 0)
     else {
-      pb.add(uvBox(0.12, EH - FY - 1.2, D * 0.35, 2), L.panel, x1 - 0.1, FY + 1.2 + (EH - FY - 1.2) / 2, -D / 2 + D * 0.175)
-      pb.add(uvBox(0.12, EH - FY - 4.6, D * 0.65, 2), L.panel, x1 - 0.1, FY + 4.6 + (EH - FY - 4.6) / 2, D / 2 - D * 0.325)
-      pb.add(uvBox(0.14, 0.25, D * 0.65 - 3.6, 1), L.panel, x1 - 0.1, FY + 4.6, D / 2 - D * 0.325)
+      ep.add(uvBox(0.12, EH - FY - 1.2, D * 0.35, 2), L.panel, x1 - 0.1, FY + 1.2 + (EH - FY - 1.2) / 2, -D / 2 + D * 0.175)
+      ep.add(uvBox(0.12, EH - FY - 4.6, D * 0.65, 2), L.panel, x1 - 0.1, FY + 4.6 + (EH - FY - 4.6) / 2, D / 2 - D * 0.325)
+      ep.add(uvBox(0.14, 0.25, D * 0.65 - 3.6, 1), L.panel, x1 - 0.1, FY + 4.6, D / 2 - D * 0.325)
     }
     // 山墙三角
     const sh = new THREE.Shape(); sh.moveTo(-D / 2, 0); sh.lineTo(D / 2, 0); sh.lineTo(0, RH - EH); sh.closePath()
     const tg = new THREE.ShapeGeometry(sh); tg.rotateY(Math.PI / 2)
-    pb.add(tg, L.panel, s * (x1 - 0.1), EH, 0); pb.add(tg.clone().rotateY(Math.PI), L.panel, s * (x1 - 0.1), EH, 0)
+    ep.add(tg, L.panel, s * (x1 - 0.1), EH, 0); ep.add(tg.clone().rotateY(Math.PI), L.panel, s * (x1 - 0.1), EH, 0)
   }
   // +X 卷帘门（半开）
-  pb.add(uvBox(0.1, 1.6, 3.4, 0.5), L.insul, x1 - 0.05, FY + 3.4 - 0.8 + 0.4, 2.1)
-  pb.boxC(0.4, 0.5, 3.8, x1 - 0.1, FY + 4.35, 2.1, L.frame)
+  ep.add(uvBox(0.1, 1.6, 3.4, 0.5), L.insul, x1 - 0.05, FY + 3.4 - 0.8 + 0.4, 2.1)
+  ep.boxC(0.4, 0.5, 3.8, x1 - 0.1, FY + 4.35, 2.1, L.frame)
   // 前墙（+Z）剖开：仅裙墙 + 柱间压顶
-  pb.add(uvBox(W, 1.0, 0.25, 2), mats.conc, 0, FY + 0.5, z1 - 0.1)
-  pb.boxC(W, 0.35, 0.3, 0, EH - 0.2, z1 - 0.2, L.frame)
-  pb.boxC(W, 0.35, 0.3, 0, EH - 0.2, z0 + 0.2, L.frame)
+  pb.add(uvBox(W, 0.9, 0.25, 2), mats.conc, 0, FY + 0.45, z1 - 0.1)
+  ep.add(uvBox(W, 0.1, 0.25, 2), mats.conc, 0, FY + 0.95, z1 - 0.1)
+  ep.boxC(W, 0.35, 0.3, 0, EH - 0.2, z1 - 0.2, L.frame)
+  ep.boxC(W, 0.35, 0.3, 0, EH - 0.2, z0 + 0.2, L.frame)
   // 剖切面（前墙被切的板边示意）
-  for (const x of colX) pb.boxC(0.4, 0.06, 0.36, x, FY + 1.03, z1 - 0.1, mats.dark)
+  for (const x of colX) ep.boxC(0.4, 0.06, 0.36, x, FY + 1.03, z1 - 0.1, mats.dark)
   // 室外踏步 + 散水
   pb.add(uvBox(3.8, 0.15, 1.4, 1), mats.concTop, x1 + 0.7, 0.075, 2.1)
 
@@ -220,8 +226,8 @@ export function build(opts = {}) {
     equip.push({ key: fg.name, category: '风机', object: fg, label: '轴流排风机' })
   }
   for (let x = x0 + 3; x < x1 - 2; x += 6) {
-    pb.boxC(1.6, 0.9, 0.05, x, FY + 1.7, z0 + 0.04, L.grille)
-    for (let k = 0; k < 6; k++) pb.boxC(1.56, 0.04, 0.08, x, FY + 1.33 + k * 0.15, z0 + 0.0, L.panel)
+    ep.boxC(1.6, 0.9, 0.05, x, FY + 1.7, z0 + 0.04, L.grille)
+    for (let k = 0; k < 6; k++) ep.boxC(1.56, 0.04, 0.08, x, FY + 1.33 + k * 0.15, z0 + 0.0, L.panel)
   }
 
   // ---------- 检修单梁起重机（沿 X 行走） ----------
@@ -244,7 +250,7 @@ export function build(opts = {}) {
 
   group.add(signBoards([{ text: '鼓风机房', x: 0, y: EH + 0.35, z: z1 - 0.02, w: 5, h: 0.9, bg: C.labelBg }]))
 
-  pb.build(group)
+  ep.build(enclosure); rp.build(roof); pb.build(group)
   if (opts.scale) group.scale.setScalar(opts.scale)
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, RH + 1.2, 0)

@@ -398,27 +398,32 @@ export function build(opts = {}) {
     lampPb.add(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 10), LAMP_PLACE, x - 0.2, DECK + 1.75, -PZ + 1.17, Math.PI / 2, 0, 0)
   }
   // ── 上部厂房钢结构（前侧与屋面半剖）──
+  const ep = new PartBuilder(), rp = new PartBuilder()
+  const enclosure = new THREE.Group(); enclosure.name = 'enclosure'; enclosure.userData.enclosure = true; group.add(enclosure)
+  const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true; group.add(roof)
   const cols = [-2.2, 3.2, 8.6, 13.8], EY = 8.0, RY = 9.0
   for (const x of cols) {
-    for (const z of [-6.8, 6.8]) { pb.box(0.32, EY - DECK, 0.32, x, DECK, z, steelBlue); pb.boxC(0.12, EY - DECK, 0.34, x, (EY + DECK) / 2, z, steelBlue) }
-    for (const s of [-1, 1]) pb.boxC(0.2, 0.38, Math.hypot(6.8, RY - EY), x, (EY + RY) / 2, s * 3.4, steelBlue, Math.atan2(RY - EY, 6.8) * s, 0, 0)
+    for (const z of [-6.8, 6.8]) { ep.box(0.32, EY - DECK, 0.32, x, DECK, z, steelBlue); ep.boxC(0.12, EY - DECK, 0.34, x, (EY + DECK) / 2, z, steelBlue) }
+    for (const s of [-1, 1]) ep.boxC(0.2, 0.38, Math.hypot(6.8, RY - EY), x, (EY + RY) / 2, s * 3.4, steelBlue, Math.atan2(RY - EY, 6.8) * s, 0, 0)
       }
-  for (const z of [-6.8, 6.8]) pb.boxC(16.3, 0.36, 0.2, 5.8, EY, z, steelBlue)
-  for (let k = 0; k <= 5; k++) for (const s of [-1, 1]) { const z = s * 6.8 * (1 - k / 5), y = EY + (RY - EY) * k / 5; pb.boxC(16.2, 0.12, 0.1, 5.8, y + 0.25, z, steelBlue) }
+  for (const z of [-6.8, 6.8]) ep.boxC(16.3, 0.36, 0.2, 5.8, EY, z, steelBlue)
+  for (let k = 0; k <= 5; k++) for (const s of [-1, 1]) { const z = s * 6.8 * (1 - k / 5), y = EY + (RY - EY) * k / 5; rp.boxC(16.2, 0.12, 0.1, 5.8, y + 0.25, z, steelBlue) }
   // 屋面板：后坡 + 前坡仅保留 1/3（剖切）
   const slope = Math.atan2(RY - EY, 6.8)
-  pb.add(boxUV(16.5, 0.08, Math.hypot(6.8, RY - EY) + 0.3, 2), M.roof, 5.8, (EY + RY) / 2 + 0.36, -3.4, -slope, 0, 0)
-  pb.add(boxUV(16.5, 0.08, 2.4, 2), M.roof, 5.8, RY - 0.18 + 0.36, 1.15, slope, 0, 0)
+  rp.add(boxUV(16.5, 0.08, Math.hypot(6.8, RY - EY) + 0.3, 2), M.roof, 5.8, (EY + RY) / 2 + 0.36, -3.4, -slope, 0, 0)
+  rp.add(boxUV(16.5, 0.08, 2.4, 2), M.roof, 5.8, RY - 0.18 + 0.36, 1.15, slope, 0, 0)
   // 墙板：后墙（带窗带）+ 两端山墙后半
-  tbox(pb, 16.3, 2.5, 0.1, 5.8, DECK, -6.95, panel, 1)
-  pb.box(16.3, 1.2, 0.08, 5.8, DECK + 2.5, -6.95, M.glassTint)
-  for (let x = -1.8; x < 13.9; x += 1.6) pb.box(0.06, 1.2, 0.12, x, DECK + 2.5, -6.95, steelBlue)
-  tbox(pb, 16.3, EY - DECK - 3.7, 0.1, 5.8, DECK + 3.7, -6.95, panel, 1)
+  tbox(pb, 16.3, 0.9, 0.1, 5.8, DECK, -6.95, panel, 1)
+  tbox(ep, 16.3, 1.6, 0.1, 5.8, DECK + 0.9, -6.95, panel, 1)
+  ep.box(16.3, 1.2, 0.08, 5.8, DECK + 2.5, -6.95, M.glassTint)
+  for (let x = -1.8; x < 13.9; x += 1.6) ep.box(0.06, 1.2, 0.12, x, DECK + 2.5, -6.95, steelBlue)
+  tbox(ep, 16.3, EY - DECK - 3.7, 0.1, 5.8, DECK + 3.7, -6.95, panel, 1)
   for (const x of [-2.35, 13.95]) {
-    tbox(pb, 0.1, EY - DECK, 6.8, x, DECK, -3.4, panel, 1)
+    tbox(pb, 0.1, 0.9, 6.8, x, DECK, -3.4, panel, 1)
+    tbox(ep, 0.1, EY - DECK - 0.9, 6.8, x, DECK + 0.9, -3.4, panel, 1)
     pb.add(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 20), M.darkGray, x, 6.6, -4.5, 0, 0, Math.PI / 2)
     pb.add(new THREE.CylinderGeometry(0.3, 0.3, 0.16, 6), stl, x, 6.6, -4.5, 0, 0, Math.PI / 2)
-    pb.boxC(0.1, EY - DECK, 0.06, x, (EY + DECK) / 2, -0.02, concCut)
+    ep.boxC(0.1, EY - DECK, 0.06, x, (EY + DECK) / 2, -0.02, concCut)
   }
   const sign = new THREE.MeshBasicMaterial({ map: textTexture('进水泵房', { w: 512, h: 128, color: C.labelText, bg: C.labelBg }) })
   pb.add(new THREE.PlaneGeometry(3.6, 0.9), sign, 5.8, 7.2, -6.88)
@@ -432,7 +437,7 @@ export function build(opts = {}) {
   hp.cyl(0.012, 1.2, 0, -1.55, 0, M.darkGray, 4); hp.add(new THREE.TorusGeometry(0.08, 0.025, 6, 12, Math.PI * 1.4), M.darkGray, 0, -2.2, 0)
   hp.build(hoist); hoist.position.set(6, MY, MZ); group.add(hoist)
 
-  pb.build(group); const [waterMesh] = wpb.build(group, { shadow: false })
+  ep.build(enclosure); rp.build(roof); pb.build(group); const [waterMesh] = wpb.build(group, { shadow: false })
   const lamps = makeLamps(group, lampPb, status)
 
   group.userData.size = meta.size

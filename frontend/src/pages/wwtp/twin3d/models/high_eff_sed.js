@@ -284,11 +284,14 @@ export function build(opts = {}) {
   }
 
   // ── 设备区（加药 + 污泥泵），轻钢雨棚 ──
+  const ep = new PartBuilder()
+  const enclosure = new THREE.Group(); enclosure.name = 'enclosure'; enclosure.userData.enclosure = true; group.add(enclosure)
   const EX0 = XE + 1.2, EX1 = 15.2
   pb.box(EX1 - EX0, 0.2, 2 * ZW, (EX0 + EX1) / 2, 0, 0, M.concreteLight)
-  for (const x of [EX0 + 0.2, (EX0 + EX1) / 2, EX1 - 0.2]) for (const z of [-ZW + 0.3, 0, ZW - 0.3]) pb.box(0.25, 5.4, 0.25, x, 0.2, z, M.steel)
-  for (const z of [-ZW + 0.3, 0, ZW - 0.3]) pb.boxC(EX1 - EX0, 0.3, 0.2, (EX0 + EX1) / 2, 5.75, z, M.steel)
-  for (const x of [EX0 + 0.2, (EX0 + EX1) / 2, EX1 - 0.2]) pb.boxC(0.2, 0.3, 2 * ZW - 0.4, x, 5.75, 0, M.steel)
+  for (const x of [EX0 + 0.2, (EX0 + EX1) / 2, EX1 - 0.2]) for (const z of [-ZW + 0.3, 0, ZW - 0.3]) ep.box(0.25, 5.4, 0.25, x, 0.2, z, M.steel)
+  for (const z of [-ZW + 0.3, 0, ZW - 0.3]) ep.boxC(EX1 - EX0, 0.3, 0.2, (EX0 + EX1) / 2, 5.75, z, M.steel)
+  for (const x of [EX0 + 0.2, (EX0 + EX1) / 2, EX1 - 0.2]) ep.boxC(0.2, 0.3, 2 * ZW - 0.4, x, 5.75, 0, M.steel)
+  ep.build(enclosure)
   // 污泥循环泵 / 剩余污泥泵（转子泵 × 4）
   const pumps = []
   const PX = EX0 + 1.6
@@ -346,7 +349,8 @@ export function build(opts = {}) {
   // 控制柜
   const lamps = controlBox(pb, group, EX0 + 0.8, 0.2, ZW - 0.9, Math.PI / 2, { w: 1.6, h: 2.0, d: 0.5, legs: false })
   // 半透明屋面板
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(EX1 - EX0 + 0.6, 0.06, 2 * ZW + 0.6), roofMat); roof.position.set((EX0 + EX1) / 2, 5.95, 0); roof.renderOrder = 3; roof.userData.roof = true; group.add(roof)
+  const roofGroup = new THREE.Group(); roofGroup.name = 'roof'; roofGroup.userData.roof = true
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(EX1 - EX0 + 0.6, 0.06, 2 * ZW + 0.6), roofMat); roof.position.set((EX0 + EX1) / 2, 5.95, 0); roof.renderOrder = 3; roofGroup.add(roof); group.add(roofGroup)
 
   // 泵轴 / 计量泵泵头（InstancedMesh，单 draw call）
   const _o = new THREE.Object3D()

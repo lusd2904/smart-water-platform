@@ -30,7 +30,7 @@ export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = []
   const W = 16, D = 10, HH = 6, X = W / 2, Z = D / 2
-  const yf = shed(pb, W, D, HH, { cut: 1.2, roofFrac: 0.4, col: M.midGray })
+  const yf = shed(pb, W, D, HH, { cut: 1.2, roofFrac: 0.4, col: M.midGray, parent: group })
   const BEAM = yf + HH - 0.32
 
   // ── 围堰（环氧地坪 + 挡墙） ──

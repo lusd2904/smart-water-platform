@@ -30,10 +30,13 @@ export function build(opts = {}) {
   const group = new THREE.Group()
   group.name = opts.id || meta.type
   const pb = new PartBuilder()
+  const ep = new PartBuilder(), rp = new PartBuilder()
+  const enclosure = new THREE.Group(); enclosure.name = 'enclosure'; enclosure.userData.enclosure = true; group.add(enclosure)
+  const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true; group.add(roof)
   const equip = []
   // T23：二层脱水机平台单独成组（分层展开时整体上抬）；检修起重机单独成组并标记为屋顶（去顶时一并隐藏）
   const fp = new PartBuilder(), cp = new PartBuilder()
-  const fl2 = new THREE.Group(); fl2.name = 'floor-2'; group.add(fl2)
+  const fl2 = new THREE.Group(); fl2.name = 'floor-2'; fl2.userData.keepInCut = true; group.add(fl2)
 
   const W = 28.0, D = 16.0, X = W / 2, Z = D / 2
   const yf = 0.3, EH = 8.6, RH = 9.5, cut = 1.2
@@ -42,47 +45,52 @@ export function build(opts = {}) {
   // ── 1. 门式刚架厂房（后墙/左墙全高带高窗，前墙剖到 1.2m，+X 开 6.4m 宽运泥车卷帘门） ──
   pb.box(W + 0.6, yf, D + 0.6, 0, 0, 0, M.concreteLight)
   // 后墙(-Z) & 左墙(-X)
-  pb.box(W, wallH, 0.22, 0, yf, -Z + 0.11, M.wallPanel)
-  pb.box(0.22, wallH, D - 0.22, -X + 0.11, yf, 0.11, M.wallPanel)
+  pb.box(W, 0.9, 0.22, 0, yf, -Z + 0.11, M.wallPanel)
+  ep.box(W, wallH - 0.9, 0.22, 0, yf + 0.9, -Z + 0.11, M.wallPanel)
+  pb.box(0.22, 0.9, D - 0.22, -X + 0.11, yf, 0.11, M.wallPanel)
+  ep.box(0.22, wallH - 0.9, D - 0.22, -X + 0.11, yf + 0.9, 0.11, M.wallPanel)
   // 高窗带
   for (let x = -X + 2.2; x < X - 2.0; x += 4.2) {
-    pb.boxC(2.8, 1.2, 0.04, x, yf + wallH * 0.72, -Z + 0.24, M.glassTint)
-    pb.boxC(2.9, 0.06, 0.06, x, yf + wallH * 0.72 - 0.63, -Z + 0.24, M.midGray)
+    ep.boxC(2.8, 1.2, 0.04, x, yf + wallH * 0.72, -Z + 0.24, M.glassTint)
+    ep.boxC(2.9, 0.06, 0.06, x, yf + wallH * 0.72 - 0.63, -Z + 0.24, M.midGray)
   }
   for (let z = -Z + 2.2; z < Z - 2.0; z += 4.0) {
-    pb.boxC(0.04, 1.2, 2.6, -X + 0.24, yf + wallH * 0.72, z, M.glassTint)
+    ep.boxC(0.04, 1.2, 2.6, -X + 0.24, yf + wallH * 0.72, z, M.glassTint)
   }
   // 前墙(+Z) 剖切矮墙 + 压顶
-  pb.box(W, cut, 0.22, 0, yf, Z - 0.11, M.wallPanel)
-  pb.box(W + 0.04, 0.05, 0.26, 0, yf + cut, Z - 0.11, M.darkGray)
+  pb.box(W, 0.9, 0.22, 0, yf, Z - 0.11, M.wallPanel)
+  ep.box(W, cut - 0.9, 0.22, 0, yf + 0.9, Z - 0.11, M.wallPanel)
+  ep.box(W + 0.04, 0.05, 0.26, 0, yf + cut, Z - 0.11, M.darkGray)
   // 右墙(+X)：运泥车大门洞 Z ∈ [-3.2, +3.2]，两侧矮墙，门洞上方门楣+半开卷帘门（保持剖切通透）
   const GX = X - 0.11, GW = 6.4, GH = 4.6
   for (const s of [-1, 1]) {
     const segLen = Z - GW / 2 - 0.22
-    pb.box(0.22, cut, segLen, GX, yf, s * (GW / 2 + segLen / 2), M.wallPanel)
-    pb.box(0.26, 0.05, segLen, GX, yf + cut, s * (GW / 2 + segLen / 2), M.darkGray)
-    pb.box(0.32, GH + 0.9, 0.32, GX, yf, s * (GW / 2 + 0.16), M.midGray) // 大门立柱
+    pb.box(0.22, 0.9, segLen, GX, yf, s * (GW / 2 + segLen / 2), M.wallPanel)
+    ep.box(0.22, cut - 0.9, segLen, GX, yf + 0.9, s * (GW / 2 + segLen / 2), M.wallPanel)
+    ep.box(0.26, 0.05, segLen, GX, yf + cut, s * (GW / 2 + segLen / 2), M.darkGray)
+    ep.box(0.32, GH + 0.9, 0.32, GX, yf, s * (GW / 2 + 0.16), M.midGray) // 大门立柱
   }
-  pb.box(0.22, 0.95, GW + 0.64, GX, yf + GH, 0, M.wallPanel)           // 门洞上方门楣彩钢板
-  pb.box(0.26, 0.05, GW + 0.68, GX, yf + GH + 0.95, 0, M.darkGray)     // 门楣剖切压顶
-  pb.box(0.45, 0.5, GW + 0.4, GX, yf + GH - 0.1, 0, M.darkGray)        // 卷帘门盒
-  pb.box(0.08, 1.0, GW - 0.2, GX + 0.04, yf + GH - 1.1, 0, M.midGray)  // 半收起卷帘门帘
+  ep.box(0.22, 0.95, GW + 0.64, GX, yf + GH, 0, M.wallPanel)           // 门洞上方门楣彩钢板
+  ep.box(0.26, 0.05, GW + 0.68, GX, yf + GH + 0.95, 0, M.darkGray)     // 门楣剖切压顶
+  ep.box(0.45, 0.5, GW + 0.4, GX, yf + GH - 0.1, 0, M.darkGray)        // 卷帘门盒
+  ep.box(0.08, 1.0, GW - 0.2, GX + 0.04, yf + GH - 1.1, 0, M.midGray)  // 半收起卷帘门帘
   pb.box(2.2, 0.12, GW + 0.6, X + 1.1, 0, 0, M.concreteLight)          // 门外运泥车坡道
 
   // 刚架柱、屋面梁与后沿屋面（只遮后 24%，露出全部 3 台脱水机与泵区）
   const colX = [-13.8, -8.2, -2.6, 2.6, 8.2, 13.8]
   for (const x of colX) {
-    for (const s of [-1, 1]) pb.box(0.32, wallH, 0.32, x, yf, s * (Z - 0.16), M.midGray)
+    for (const s of [-1, 1]) ep.box(0.32, wallH, 0.32, x, yf, s * (Z - 0.16), M.midGray)
     for (const s of [-1, 1]) {
       const len = Math.hypot(Z, RH - EH), a = Math.atan2(RH - EH, Z)
-      pb.boxC(0.26, 0.38, len, x, (EH + RH) / 2, s * Z / 2, M.midGray, s * a, 0, 0)
+      ep.boxC(0.26, 0.38, len, x, (EH + RH) / 2, s * Z / 2, M.midGray, s * a, 0, 0)
     }
   }
-  for (const s of [-1, 1]) pb.boxC(W, 0.34, 0.28, 0, EH - 0.17, s * (Z - 0.16), M.midGray)
+  for (const s of [-1, 1]) ep.boxC(W, 0.34, 0.28, 0, EH - 0.17, s * (Z - 0.16), M.midGray)
   {
     const frac = 0.46, len = Math.hypot(Z, RH - EH) * frac, a = Math.atan2(RH - EH, Z)
-    pb.boxC(W + 0.4, 0.1, len, 0, EH + (RH - EH) * (frac / 2) + 0.22, -Z + Z * (frac / 2), M.roof, -a, 0, 0)
+    rp.boxC(W + 0.4, 0.1, len, 0, EH + (RH - EH) * (frac / 2) + 0.22, -Z + Z * (frac / 2), M.roof, -a, 0, 0)
   }
+  ep.build(enclosure); rp.build(roof)
 
   // ── 2. 单梁检修起重机（停在二层离心机上方 X = -1.2） ──
   const CY = 7.45

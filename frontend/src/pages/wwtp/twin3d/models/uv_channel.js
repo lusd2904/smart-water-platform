@@ -172,6 +172,8 @@ const BANKS = [-4.6, -1.6], NMOD = 6, NLAMP = 8, LAMP_L = 1.55
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
+  const rp = new PartBuilder()
+  const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true; group.add(roof)
   const C = M.concrete, CD = M.concreteDark
   const ss = std(P.stainless, 0.28, 0.75)
   const frpBox = std(P.midGray, 0.5, 0.15)
@@ -203,8 +205,8 @@ export function build(opts = {}) {
     for (const dx of [-LAMP_L / 2 - 0.15, LAMP_L / 2 + 0.15]) pb.boxC(0.1, 0.1, Z1 - Z0 + 0.6, bx + dx, TOP + 0.05, ZC, ss)
   }
   // 遮光盖板：第 2 组盖上（一块掀开），渠道其余部分铝盖板
-  pb.boxC(LAMP_L + 0.4, 0.04, Z1 - Z0 + 0.4, BANKS[1] + 0.0, TOP + 0.75, ZC, std(P.metal, 0.35, 0.6))
-  pb.add(new THREE.BoxGeometry(0.7, 0.04, Z1 - Z0 + 0.4), std(P.metal, 0.35, 0.6), BANKS[0] - LAMP_L / 2 - 0.15 - 0.33, TOP + 0.6, ZC, 0, 0, 1.1)
+  rp.boxC(LAMP_L + 0.4, 0.04, Z1 - Z0 + 0.4, BANKS[1] + 0.0, TOP + 0.75, ZC, std(P.metal, 0.35, 0.6))
+  rp.add(new THREE.BoxGeometry(0.7, 0.04, Z1 - Z0 + 0.4), std(P.metal, 0.35, 0.6), BANKS[0] - LAMP_L / 2 - 0.15 - 0.33, TOP + 0.6, ZC, 0, 0, 1.1)
   // PDC 配电中心（玻璃钢箱，横跨渠道，位于两组之间）
   const px = (BANKS[0] + BANKS[1]) / 2
   pb.add(roundedBoxGeo(0.8, 0.9, Z1 - Z0 + 1.2, 0.05), frpBox, px, TOP + 0.55, ZC)
@@ -314,6 +316,7 @@ export function build(opts = {}) {
   halo.position.set((BANKS[0] + BANKS[1]) / 2, (WL + FL) / 2, ZC); halo.renderOrder = 1; group.add(halo)
   const uvLight = new THREE.PointLight(P.uvLight, 6, 6, 1.5); uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight)
 
+  rp.build(roof)
   const equip = banks.map((b, i) => ({ key: `uv-bank-${i + 1}`, category: '紫外模块', object: b }))
   const pxy = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.9, 1.4), new THREE.MeshBasicMaterial({ visible: false })); pxy.position.set(lgx, TOP + 0.5, ZC + 0.6); pxy.name = '巴氏槽超声波流量计'; group.add(pxy)
   equip.push({ key: 'flowmeter', category: '仪表', object: pxy })
