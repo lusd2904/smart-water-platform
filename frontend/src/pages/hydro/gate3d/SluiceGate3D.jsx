@@ -1,0 +1,47 @@
+import React, { useCallback, useMemo, useRef, useState } from 'react'
+import { TwinCanvas } from '../../../components/twin3d/TwinCanvas.jsx'
+import { createFlowRibbon, createSprayJet, createWaterSurface } from '../../../components/twin3d/waterFx.js'
+import { build } from './hyd_sluice_gate.js'
+import './gate3d.css'
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+const finite = (v, fallback) => Number.isFinite(Number(v)) ? Number(v) : fallback
+const readOpen = gate => { const v = finite(gate?.openingPct ?? gate?.opening ?? gate?.openRate, 0); return clamp(v > 1 ? v / 100 : v, 0, 1) }
+
+export default function SluiceGate3D({ gate, gates = [], onSelectGate, onClose }) {
+  const [preview, setPreview] = useState(null), [roofCut, setRoofCut] = useState(false), [snapshot, setSnapshot] = useState({ openings: [0, 0, 0, 0, 0] })
+  const engineRef = useRef(null), refs = useRef(null)
+  const sourceGates = useMemo(() => (Array.isArray(gates) && gates.length ? gates : [gate, gate, gate, gate, gate]).slice(0, 5), [gates, gate])
+  const initial = useMemo(() => sourceGates.map(readOpen), [sourceGates])
+  const openings = preview == null ? initial : initial.map(() => preview)
+  const upstream = finite(gate?.upstreamLevel ?? gate?.upstreamWaterLevel, 12.4), downstream = finite(gate?.downstreamLevel ?? gate?.downstreamWaterLevel, 6.8)
+  const head = Math.max(0, upstream - downstream), totalFlow = openings.reduce((sum, value) => sum + value * 42 * Math.sqrt(Math.max(head, 0)), 0)
+  const ecoFlow = finite(gate?.ecoFlow ?? gate?.ecologicalFlow, 0.8), ecoTarget = finite(gate?.ecoTarget ?? gate?.ecologicalTarget, 0.6), ecoOk = ecoFlow >= ecoTarget
+  const live = useRef(null)
+  live.current = { openings, totalFlow, head, upstream, downstream, ecoFlow, ecoOk }
+  const setup = useCallback(engine => {
+    engineRef.current = engine
+    const model = build({ state: { openings, outflow: totalFlow } }); engine.root.add(model); engine.fitObject(model, 1.55)
+    const up = createWaterSurface({ width: 22, depth: 44, color: 0x287b9c, opacity: 0.55, segX: 32, segZ: 48 }); up.mesh.position.set(-18, 4.3, 0); engine.root.add(up.mesh)
+    const down = createWaterSurface({ width: 19, depth: 28, color: 0x36a8b8, opacity: 0.58, segX: 28, segZ: 32 }); down.mesh.position.set(17, 1.8, 0); engine.root.add(down.mesh)
+    const spray = createSprayJet({ count: 240, origin: [1, 6, 0], dir: [1, -0.38, 0], spread: 2.2, speed: 8, width: 20, color: 0xb3ecf5 }); engine.root.add(spray.points)
+    const fish = createFlowRibbon([[13, 1.1, -14], [15, 1.2, -8], [17, 1.3, -2], [15, 1.4, 5], [17, 1.7, 12]], { width: 1.25, color: 0x32c78e, arrowColor: 0x9bffcf, speed: 1.1 }); engine.root.add(fish.mesh)
+    refs.current = { model, up, down, spray, fish }
+    engine.setTick((t, dt) => {
+      const current = refs.current; if (!current) return
+      const value = live.current
+      current.model.userData.updateState({ openings: value.openings, outflow: value.totalFlow, status: value.totalFlow > 0.1 ? '泄流' : '待机' })
+      current.model.userData.animate(t, dt); current.up.update(t); current.down.update(t); current.fish.update(dt)
+      current.up.setLevel(4.3 + value.upstream - 12.4); current.down.setLevel(1.8 + value.downstream - 6.8)
+      current.spray.update(dt, clamp(value.totalFlow / 240, 0, 1) * clamp(value.head / 5, 0.25, 1))
+      if (Math.floor(t * 4) !== Math.floor((t - dt) * 4)) setSnapshot(value)
+    })
+  }, [])
+  const extraTools = <><button type="button" className="tw3-btn" aria-pressed={roofCut} onClick={() => { engineRef.current?.setRoofCut(!roofCut); setRoofCut(v => !v) }}>{roofCut ? '恢复机房屋顶' : '打开机房屋顶'}</button><button type="button" className="tw3-btn gate3d-close" onClick={onClose}>返回防汛态势地图</button></>
+  return <section className="gate3d-panel" aria-label="水闸生态泄流三维场景">
+    <header className="gate3d-header"><div><b>水闸调度与生态流量泄放</b><span>{gate?.name || '五孔水闸枢纽'} · 五孔独立启闭 · 上下游水位动态</span></div><button type="button" onClick={onClose}>关闭三维场景</button></header>
+    <TwinCanvas className="gate3d-canvas" engineOpts={{ background: 0x061321, clipping: false, shadowRadius: 42, onSelect: data => { if (data?.key) onSelectGate?.(sourceGates[Number(data.key.split('-')[1]) - 1] || gate) } }} onEngineReady={setup} extraTools={extraTools} legend={<div className="gate3d-legend"><span>上游水面</span><span>下游水跃与喷雾</span><span>生态鱼道常流</span></div>} />
+    <div className="gate3d-readouts" aria-live="polite"><div><small>闸门开度</small><b>{Math.round((snapshot.openings || openings).reduce((s, v) => s + v, 0) / 5 * 100)}%</b></div><div><small>上下游水位差</small><b>{(snapshot.head ?? head).toFixed(2)} m</b></div><div><small>总过闸流量</small><b>{(snapshot.totalFlow ?? totalFlow).toFixed(1)} m³/s</b></div><div className={ecoOk ? 'ok' : 'warn'}><small>生态基流</small><b>{ecoOk ? '达标' : '未达标'} · {ecoFlow.toFixed(2)} m³/s</b></div></div>
+    <div className="gate3d-sim"><label htmlFor="gate-open-preview"><b>本地只读闸门开度推演，不下发远控</b><span>{Math.round((preview ?? initial.reduce((s, v) => s + v, 0) / Math.max(1, initial.length)) * 100)}%</span></label><input id="gate-open-preview" type="range" min="0" max="1" step="0.01" value={preview ?? initial.reduce((s, v) => s + v, 0) / Math.max(1, initial.length)} onChange={e => setPreview(Number(e.target.value))} /><button type="button" onClick={() => setPreview(null)}>恢复实时开度</button></div>
+  </section>
+}
