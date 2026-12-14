@@ -1,5 +1,5 @@
 // Y05 四预、Y06 演进剖面、Y09 生态流量、X51 模型说明。确认启动仍走已有应急响应接口。
-import { useMemo, useState } from 'react'
+import React, { lazy, Suspense, useMemo, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudTag } from '../../components/hud'
 import { useApi } from '../../api'
@@ -12,6 +12,7 @@ import { HYD_LV, hydLoading } from './common'
 import { F2Note } from './F2Levee'
 
 const HOURS = [[-12, '−12 h'], [-6, '−6 h'], [0, '现在'], [6, '+6 h'], [12, '+12 h'], [24, '+24 h'], [48, '+48 h'], [72, '+72 h']]
+const FloodRouting3D = lazy(() => import('./flood3d/FloodRouting3D'))
 const lvName = l => (l ? HYD_LV[l]?.[0] : '不启动') || '不启动'
 const lvColor = l => HYD_LV[l]?.[1] || SUP_C.ok
 const AX = '#7f9bb8'
@@ -180,7 +181,9 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
 function F2Profile() {
   const [hour, setHour] = useState(0)
   const [river, setRiver] = useState('')
+  const [view3d, setView3d] = useState(true)
   const q = useApi(() => hydF2.profile(hour, river), [hour, river])
+  const rh = useApi(() => hydF2.rehearsal(), [])
   const d = q.data
   const secs = d?.sections || []
   const opt = useMemo(() => d && secs.length ? {
@@ -200,12 +203,15 @@ function F2Profile() {
     <F2Note note={d?.note} />
     <HudPanel title="洪水演进 · 沿程水位剖面" icon="activity" flex={1}
       ext={<span className="f2-row">
+        <button type="button" className="hud-btn sm" onClick={() => setView3d(v => !v)}>{view3d ? '🌊 三维洪水演进' : '📈 二维沿程曲线'}</button>
         <select className="hyd-in" value={hour} onChange={e => setHour(Number(e.target.value))}>{HOURS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
         <select className="hyd-in" value={river || d?.river || ''} onChange={e => setRiver(e.target.value)}>{(d?.rivers || []).map(n => <option key={n} value={n}>{n}</option>)}</select>
       </span>}>
       {q.error ? <div className="hud-empty">{q.error}</div> : d ? <>
         <p className="f2-sum">{d.rule} 当前查看 {d.river || '—'}，时刻 {d.at || '—'}（相对现在 {d.hour > 0 ? '+' : ''}{d.hour} h）。</p>
-        {opt ? <Chart option={opt} style={{ height: 260 }} /> : <div className="hud-empty">这条河在当前范围没有断面</div>}
+        {view3d
+          ? <div style={{ height: 300, minHeight: 240, position: 'relative' }}><Suspense fallback={<div className="loading">河道洪水演进沙盘加载中…</div>}><FloodRouting3D profileData={d} rehearsalData={rh.data} hour={hour} onHourChange={setHour} river={river || d?.river} /></Suspense></div>
+          : opt ? <Chart option={opt} style={{ height: 260 }} /> : <div className="hud-empty">这条河在当前范围没有断面</div>}
         {!!secs.length && <table className="f2-table">
           <thead><tr><th>断面</th><th>里程 km</th><th>当前水位</th><th>预报最高</th><th>警戒</th><th>堤顶</th></tr></thead>
           <tbody>{secs.map(s => <tr key={s.id}>

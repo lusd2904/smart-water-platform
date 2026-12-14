@@ -17,6 +17,7 @@ import {
 } from '../supply/common'
 import { SupPanelMap3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD_PANEL } from '../supply/stage3d'
 import { HYD_LV, hydRainColor, hydMarks, hydNowMark, hydNow, hydLoading } from './common'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 
 const ACT = { launch: ['启动', SUP_C.orange], upgrade: ['升级', SUP_C.danger], downgrade: ['降级', SUP_C.ok], lift: ['解除', SUP_C.muted] }
 const SITE = { 抢险队伍: ['hyd-team', SUP_C.primary], 物资仓库: ['hyd-store', SUP_C.warn], 移动泵车: ['hyd-pump', SUP_C.ai] }
@@ -51,6 +52,23 @@ export default function Flood() {
   const { map, ml, ready } = m
 
   // 图层只建一次(数据为空),之后只 setData;tip 的 HTML 先 escapeHtml;站点原版无点击,仅保留 hover 提示
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    return () => city.remove()
+  }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const items = sites.filter(s => s.lat && s.lng).map(s => ({
+      id: s.id || s.name, name: s.name, lng: s.lng, lat: s.lat,
+      kind: s.kind === '移动泵车' ? 'pump' : s.kind === '抢险队伍' ? 'beacon' : 'pump',
+      state: s.state || '',
+    }))
+    const layer = addThreeLandmarkLayer(map, ml, 'hyd-fl-3d', { items })
+    return () => layer.remove()
+  }, [ready, map, ml, sites])
+
   useEffect(() => {
     if (!ready || !map || !ml) return
     addPointLayer(map, 'fl-site', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })

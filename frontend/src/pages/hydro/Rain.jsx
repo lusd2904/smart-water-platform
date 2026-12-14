@@ -2,9 +2,9 @@
 // 左栏：面雨量实况+预报 / 单站逐时过程 / 24h 降雨等级；右栏：测站 24h 雨量排名 / 下级单位面雨量对比 / 暴雨预警（只读 + 深链）
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；测站为 extrusion 三维柱（柱高 = 所选时段雨量，颜色按 24h 等级折算口径 hydRainColor）
 //   雨量选 extrusion 而非 heat 热力图：热力图无命中图层，无法按测站 hover / 点击，且无法保持 hydRainColor 的等级配色口径；选中测站另起描边环图层
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudRankBar } from '../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudRankBar, HudStage, HudCols } from '../../components/hud'
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -14,7 +14,9 @@ import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supPie,
 } from '../supply/common'
-import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
+import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
+import Map3D from '../../components/map3d/Map3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { HYD_RAIN, HYD_RAIN_C, hydRainColor, hydMarks, hydNowMark, hydNow, HydAlarms, hydLoading } from './common'
 
 const METRICS = [['h1', '1h'], ['h24', '24h'], ['h72', '72h'], ['f24', '预报24h']]
@@ -25,6 +27,7 @@ const RAIN_H = { h1: 700, h24: 90, h72: 35, f24: 90 }
 const RAIN_R = 500
 // 颜色口径同原页面：1h ×8、72h ÷2、其余原值
 const metricColor = (metric, v) => hydRainColor(metric === 'h1' ? v * 8 : metric === 'h72' ? v / 2 : v)
+const RainField3D = lazy(() => import('./safety3d/RainField3D'))
 
 export default function Rain() {
   const ov = useApi(() => hydApi.rain(), [])
@@ -36,6 +39,7 @@ export default function Rain() {
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
   const [metric, setMetric] = useState('h24')
+  const [view, setView] = useState('map')
   const cur = sts.find(s => s.id === sel) || sts[0]
   const ser = useApi(() => cur ? hydApi.stationSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const pick = id => { setSel(id); setPop(true) }
@@ -44,6 +48,18 @@ export default function Rain() {
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    return () => city.remove()
+  }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const layer = addThreeLandmarkLayer(map, ml, 'hyd-rain-stations-3d', { items: sts.filter(s => s.lat && s.lng).map(s => ({ id: s.id, name: s.name, lng: s.lng, lat: s.lat, kind: 'beacon', state: s.class || '' })) })
+    return () => layer.remove()
+  }, [ready, map, ml, sts])
 
   // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
   useEffect(() => {
@@ -167,8 +183,11 @@ export default function Rain() {
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+  return <HudStage bg={view === 'map' ? <Map3D m={m} /> : <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={cur?.id} onPickStation={pick} /></Suspense>}>
+    <div className="sup-a-top">{kpis}</div>
+    <HudCols left={left} right={right} top={112} />
     <SupFloat pos="tl">
+      <div className="row"><button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🌧️ IDW 三维等雨量场' : '🗺️ 雨情地图'}</button></div>
       <div className="row"><span className="sup-mute">时段</span><SupSeg value={metric} onChange={setMetric} options={METRICS} /></div>
       <div className="row">{HYD_RAIN.map(([n, c]) => <span key={n} className="sup-lg"><i style={{ background: c }} />{n}</span>)}</div>
       <div className="row sup-mute">三维柱高 = 所选时段雨量 · 颜色按 24h 等级折算 · 点击测站查看详情</div>

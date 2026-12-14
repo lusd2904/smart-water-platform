@@ -3,9 +3,9 @@ import P5BPanel from '../drainage/P5BPanel'
 // 左栏：工程风险排名（按类型筛选）/ 各单位巡检与资金执行 / 建成年代；右栏：安全类别与工程类型构成 / 安全鉴定到期
 // 工程台账、巡检记录深链业务系统（/biz/equip/ledger、/biz/equip/inspect），驾驶舱只读
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；工程为圆点图层（按安全类别 HYD_SAFE 着色，类别越高越靠上），选中另起描边环图层
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, HudStage, HudCols } from '../../components/hud'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -15,7 +15,9 @@ import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supCatAxis, supValAxis, supLine, supBar,
 } from '../supply/common'
-import { SupStage3D, useSupMap3D, useSupFit3D } from '../supply/stage3d'
+import { useSupMap3D, useSupFit3D } from '../supply/stage3d'
+import Map3D from '../../components/map3d/Map3D'
+import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { HYD_SAFE, hydLoading } from './common'
 
 const KINDS = [['', '全部'], ['水库', '水库'], ['水闸', '水闸'], ['泵站', '泵站'], ['堤防', '堤防']]
@@ -25,6 +27,7 @@ const rateC = v => v >= 90 ? SUP_C.ok : v >= 70 ? SUP_C.warn : SUP_C.danger
 const rateGlow = v => v == null || v >= 90 ? undefined : v >= 70 ? 'warn' : 'danger'
 // 圆点半径（对应 Leaflet 版 11 / 16 的图标直径）：普通 5.5，三类工程略大
 const safeR = c => c >= 3 ? 6.5 : 5.5
+const DamSafety3D = lazy(() => import('./safety3d/DamSafety3D'))
 
 export default function Project() {
   const ov = useApi(() => hydApi.project(), [])
@@ -32,6 +35,7 @@ export default function Project() {
   const perm = usePerm(hydApi.perm)
   const [pid, setPid] = useState(null)
   const [skind, setSkind] = useState('')
+  const [view, setView] = useState('map')
   const d = ov.data
   const k = d?.kpi || {}
   const [kind, setKind] = useState('')
@@ -51,6 +55,23 @@ export default function Project() {
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const city = applyCity3DStyle(map)
+    return () => city.remove()
+  }, [ready, map, ml])
+
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const items = ps.filter(p => p.lat && p.lng).map(p => ({
+      id: p.id, name: p.name, lng: p.lng, lat: p.lat,
+      kind: p.kind === '水库' ? 'dam' : p.kind === '水闸' ? 'gate' : p.kind === '泵站' ? 'pump' : 'gate',
+      state: p.due || p.safetyClass === 3 ? 'danger' : '',
+    }))
+    const layer = addThreeLandmarkLayer(map, ml, 'hyd-project-landmarks-3d', { items })
+    return () => layer.remove()
+  }, [ready, map, ml, ps])
 
   // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 档案气泡）
   useEffect(() => {
@@ -149,9 +170,12 @@ export default function Project() {
     <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
   </div>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+  return <HudStage bg={view === 'map' ? <Map3D m={m} /> : <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={curP?.id} onPickPoint={id => setPid(id)} /></Suspense>}>
+    <div className="sup-a-top">{kpis}</div>
+    <HudCols left={left} right={right} top={112} />
     <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />
     <SupFloat pos="tl">
+      <div className="row"><button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🔬 大坝安全 3D 监测' : '🗺️ 工程分布'}</button></div>
       <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
       <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
       <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 大坝类别与超期年数按《水库大坝安全鉴定办法》</div>
