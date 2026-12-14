@@ -1,0 +1,56 @@
+.underground-net3d {
+  position: relative;
+  min-height: 520px;
+  width: 100%;
+  overflow: hidden;
+  color: #dceafa;
+  background: #07111e;
+  border: 1px solid rgba(85, 143, 183, .26);
+  border-radius: 10px;
+  font: 12px/1.45 "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+.underground-net3d__canvas { position: absolute; inset: 0; min-height: 520px; }
+.underground-net3d__views,
+.underground-net3d__slider,
+.underground-net3d__card,
+.underground-net3d__budget,
+.underground-net3d__empty {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid rgba(96, 163, 204, .28);
+  background: rgba(5, 17, 31, .88);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(8px);
+}
+.underground-net3d__views { top: 14px; left: 14px; display: flex; gap: 3px; padding: 4px; border-radius: 7px; }
+.underground-net3d__views button,
+.underground-net3d__card .close {
+  color: #9db5ca;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.underground-net3d__views button { padding: 7px 10px; border-radius: 5px; white-space: nowrap; }
+.underground-net3d__views button:hover,
+.underground-net3d__views button.active { color: #e7f7ff; background: rgba(56, 189, 248, .2); }
+.underground-net3d__slider { left: 14px; display: flex; align-items: center; gap: 10px; min-width: 250px; padding: 9px 12px; border-radius: 6px; color: #b8c9d9; }
+.underground-net3d__shell { bottom: 56px; }
+.underground-net3d__clip { bottom: 14px; }
+.underground-net3d__slider input { width: 120px; accent-color: #38bdf8; }
+.underground-net3d__slider span { min-width: 40px; color: #75d8ff; text-align: right; }
+.underground-net3d__card { top: 14px; right: 14px; width: 220px; padding: 14px; border-radius: 8px; }
+.underground-net3d__card strong { color: #83ddff; font-size: 13px; }
+.underground-net3d__card dl { display: grid; grid-template-columns: 58px 1fr; gap: 7px 10px; margin: 13px 0 0; }
+.underground-net3d__card dt { color: #7890a8; }
+.underground-net3d__card dd { overflow: hidden; margin: 0; color: #d7e7f6; text-overflow: ellipsis; white-space: nowrap; }
+.underground-net3d__card .close { position: absolute; top: 6px; right: 8px; font-size: 20px; }
+.underground-net3d__budget { right: 14px; bottom: 14px; padding: 7px 10px; border-radius: 5px; color: #91aec5; }
+.underground-net3d__empty { top: 50%; left: 50%; width: max-content; max-width: calc(100% - 32px); padding: 13px 18px; transform: translate(-50%, -50%); border-radius: 7px; color: #a8c0d3; text-align: center; }
+@media (max-width: 640px) {
+  .underground-net3d, .underground-net3d__canvas { min-height: 420px; }
+  .underground-net3d__views { right: 10px; left: 10px; justify-content: center; }
+  .underground-net3d__views button { padding: 7px 6px; font-size: 11px; }
+  .underground-net3d__card { top: 62px; right: 10px; width: 180px; }
+  .underground-net3d__slider { left: 10px; min-width: 210px; gap: 6px; padding: 7px; font-size: 11px; }
+  .underground-net3d__slider input { width: 90px; }
+}
