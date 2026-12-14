@@ -326,9 +326,9 @@ export default function Pump() {
         <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />故障/溢流中</span>
       </div></div>
     </HudStage>
-    {stageMode === '3d' && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    {stageMode === '3d' && sel && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
       <Suspense fallback={<div className="hud-empty">站内 3D 孪生加载中…</div>}>
-        <PumpStation3D station={sel} scada={sc} devices={devs.data?.list} levelPts={levelPts} gasPts={gasPts} onClose={() => setStageMode('map')} />
+        <PumpStation3D key={`${sel.id}:${sel.kind}`} station={sel} scada={sc} devices={devs.data?.list} levelPts={levelPts} gasPts={gasPts} onClose={() => setStageMode('map')} />
       </Suspense>
     </div>}
   </>

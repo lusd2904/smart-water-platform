@@ -44,14 +44,14 @@ export function buildFallback(type, opts = {}) {
 }
 
 export class PumpStationWorld {
-  constructor(hostEl, { engine, station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onEvent = () => {}, onProgress = () => {} } = {}) {
-    this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent
+  constructor(hostEl, { engine, station = {}, scada = [], devices = [], levelPts = [], gasPts = [], onEvent = () => {}, onProgress = () => {}, onError } = {}) {
+    this.engine = engine
+    this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent; this.onError = onError
     this.kind = ['sewage', 'rain', 'storage', 'integrated'].includes(station.kind) ? station.kind : 'sewage'
-    this.items = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = -5; this.cut = false; this.onProgress=onProgress; this.hydraulics=null; this.weather=null; this.weatherIntensity=0
+    this.items = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress=onProgress; this.hydraulics=null; this.weather=null; this.weatherIntensity=0
     this.init(); this.build()
   }
   init() {
-    this.engine = engine
     this.originalBackground=this.engine.scene?.background?.clone?.()||this.engine.scene?.background
     this.root = this.engine.root; this.root.name = this.root.name || 'pump-station-root'
     this.engine.setClipY?.(null)
@@ -75,8 +75,36 @@ export class PumpStationWorld {
     this.setViews(VIEWS)
     this.updateLevel(this.station.level)
     this.refreshShadow()
-    const tasks=this.items.map(item=>({name:item.type,build:async()=>{const loader=MODEL_LOADERS[`./models/${item.type}.js`];if(!loader)return null;const mod=await loader();if(this.disposed||typeof mod.build!=='function')return null;const obj=mod.build({station:this.station,type:item.type});if(!obj?.isObject3D)return null;obj.position.set(...item.position);this.root.remove(item.obj);item.obj=obj;return obj}}))
-    this.progressive=createProgressiveLoader(this.root,tasks,{batchMs:10,onProgress:info=>{if(!this.disposed)this.onProgress(Math.round((info?.pct??0)*100))},onDone:()=>{if(!this.disposed){this.onProgress(100);this.bindDeviceState();this.refreshShadow()}}}).start()
+    const tasks = this.items.map(item => ({
+      name: item.type,
+      build: async () => {
+        const loader = MODEL_LOADERS[`./models/${item.type}.js`]
+        if (!loader) throw new Error(`缺少泵站模型：${item.type}`)
+        const mod = await loader()
+        if (this.disposed) return null
+        if (typeof mod.build !== 'function') throw new Error(`泵站模型缺少 build：${item.type}`)
+        const obj = mod.build({ station: this.station, type: item.type })
+        if (!obj?.isObject3D) throw new Error(`泵站模型无效：${item.type}`)
+        obj.position.set(...item.position)
+        this.root.remove(item.obj)
+        item.obj = obj
+        return obj
+      },
+    }))
+    this.progressive = createProgressiveLoader(this.root, tasks, {
+      batchMs: 10,
+      onProgress: info => { if (!this.disposed) this.onProgress(info.pct) },
+      onError: error => { if (!this.disposed) this.onError?.(error) },
+      onDone: () => {
+        if (this.disposed) return
+        this.bindDeviceState()
+        this.setRoofCut(this.cut)
+        this.setShellOpacity(this.shellAlpha)
+        this.setClipY(this.clip)
+        this.refreshShadow()
+        this.onProgress(1)
+      },
+    }).start()
   }
   setHydraulics(hydraulics) { this.hydraulics=hydraulics||null; this.rainOn=Number(hydraulics?.rainIntensity)>0; this.flushOn=Number(hydraulics?.rainIntensity)>.55 }
   setWeather(intensity) { const rain=THREE.MathUtils.clamp(Number(intensity)||0,0,1),scene=this.engine.scene;this.weatherIntensity=rain;if(rain>.02&&!this.weather&&WaterEffects.createWeatherAtmosphere){try{this.weather=WaterEffects.createWeatherAtmosphere(scene,{area:[90,90],height:34})}catch{this.weather=null}}if(rain<=.02&&this.weather){this.weather.dispose?.();this.weather=null}if(scene?.background?.isColor){if(rain>.02)scene.background.setHex(rain>.6?0x172538:0x24384b);else if(this.originalBackground?.isColor)scene.background.copy(this.originalBackground)} }
@@ -101,7 +129,7 @@ export class PumpStationWorld {
   goView(key) { const [target, distance] = this.viewBoxes?.[key] || [new THREE.Vector3(0, 0, 0), 75]; const preset = CAMERAS[key]; if (this.camera && preset) { this.camera.position.fromArray(preset.position); this.camera.lookAt(...preset.target) } else if (this.camera) { this.camera.position.copy(target).add(new THREE.Vector3(.72, .66, 1).normalize().multiplyScalar(distance)); this.camera.lookAt(target) } this.engine.goView?.(key, true); this.activeView = key }
   setRoofCut(on) { this.cut = !!on; this.engine.setRoofCut?.(this.cut); this.root.traverse(o => { if (o.userData.roof || /roof/i.test(o.name)) o.visible = !this.cut }) }
   setShellOpacity(value) { this.shellAlpha = clamp(value, .12, 1); this.engine.setShellOpacity?.(this.shellAlpha); this.root.traverse(o => { if (o.isMesh && (o.userData.shell || /wetwell|prefab|shell|wall/i.test(o.name))) { o.material.transparent = this.shellAlpha < .98; o.material.opacity = this.shellAlpha; o.material.depthWrite = this.shellAlpha >= .98 } }) }
-  setClipY(value) { this.clip = clamp(value, -5, 8); this.engine.setClipY?.(this.clip <= -5 ? null : this.clip); this.root.traverse(o => { if (o.isMesh && !o.userData.waterSurface) { o.material.clippingPlanes = this.clip > -5 ? [new THREE.Plane(new THREE.Vector3(0, -1, 0), this.clip)] : []; o.material.clipShadows = true } }); if (this.renderer) this.renderer.localClippingEnabled = true }
+  setClipY(value) { this.clip = value == null || Number(value) <= -5 ? null : clamp(value, -5, 8); this.engine.setClipY?.(this.clip) }
   setLabels(value) { this.engine.setLabels?.(this.labels || []); this.setLabelsVisible(value) }
   setLabelsVisible(value) { this.labelsOn = !!value; this.engine.setLabelsVisible?.(this.labelsOn) }
   setTick(t) { this.time = t }

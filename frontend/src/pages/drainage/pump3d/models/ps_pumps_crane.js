@@ -11,7 +11,10 @@ export function build(opts = {}) {
   const g = new THREE.Group(), pb = new PartBuilder(), equip = [], pumps = []
   g.name = meta.type; g.userData.size = { ...meta.size }
   pb.box(21, .35, 13, 0, 0, 0, M.concreteDark); pb.boxC(21, .18, 13, 0, 8.15, 0, M.roof)
-  for (const x of [-10, -5, 0, 5, 10]) { const a=pb.box(.25, 8, .25, x, .35, -6.2, M.steel),b=pb.box(.25, 8, .25, x, .35, 6.2, M.steel); a.userData.enclosure=b.userData.enclosure=true; pb.box(.22, .22, 12.5, x, 7.7, 0, M.steel) }
+  const columns = new THREE.Group(), columnBuilder = new PartBuilder()
+  columns.userData.enclosure = true; g.add(columns)
+  for (const x of [-10, -5, 0, 5, 10]) { columnBuilder.box(.25, 8, .25, x, .35, -6.2, M.steel); columnBuilder.box(.25, 8, .25, x, .35, 6.2, M.steel); pb.box(.22, .22, 12.5, x, 7.7, 0, M.steel) }
+  columnBuilder.build(columns)
   pb.box(20.5, .2, .2, 0, 7.95, -6.2, M.steel); pb.box(20.5, .2, .2, 0, 7.95, 6.2, M.steel)
   for (const x of [-7.5, -2.5, 2.5, 7.5]) { const w = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6.7, .08), M.glass.clone()); w.position.set(x, 4.05, -6.18); w.userData.shell = true; g.add(w) }
   for (let i = 0; i < 4; i++) { const x = -7.4 + i * 4.9, p = new THREE.Group(); p.position.set(x, 0, -1.1); g.add(p); const pp = new PartBuilder(); pp.cyl(.72, 1.05, 0, 1.25, 0, M.motorBlue, 24); pp.cyl(.52, .65, 0, .55, 0, M.steel, 24); pp.cyl(.84, .16, 0, .2, 0, M.steel); pp.cyl(.2, 1.4, 0, 2.3, 0, M.steel); pp.cyl(.28, .24, 0, 2.98, 0, M.steel); pp.box(.28, .3, .28, 0, 3.25, 0, M.steel); for(let fin=0;fin<8;fin++) pp.box(.055,.65,.08,-.48+fin*.14,1.25,0,M.chrome); pp.build(p); const d = new THREE.Group(); d.position.set(0, 2.9, 0); p.add(d); const dp = new PartBuilder(); for (const [r,h,y,z] of [[.18,1.8,.8,0],[.2,.4,.8,.75],[.28,.32,.8,1.3],[.1,.45,.8,1.65]]) dp.cyl(r,h,0,y,z,M.pipeBlue,16,0,0,Math.PI/2); dp.cyl(.3,.18,0,.8,1.92,M.steel,20,Math.PI/2); dp.cyl(.25,.18,0,1.4,1.65,M.orange,20,Math.PI/2); dp.cyl(.12,.36,0,1.4,2.05,M.chrome,16,0,0,Math.PI/2); dp.build(d); for (const dz of [-.38,.38]) pb.cyl(.035,4.1,x+.6,2.15,dz-1.1,M.chrome,8); const lamp=cyl(p,.1,.13,.58,3.55,.42,lampMat(P.run)); pumps.push({ rotor:p.children[0], lamp }); equip.push({ key:`lift-pump-${i+1}`,category:'立式混流排涝泵',object:p }) }

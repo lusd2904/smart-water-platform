@@ -16,6 +16,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
   const worldRef = useRef(null)
   const [ready, setReady] = useState(false)
   const [loadProgress, setLoadProgress] = useState(0)
+  const [loadError, setLoadError] = useState(null)
   const [view, setView] = useState('all')
   const [cut, setCut] = useState(false)
   const [labels, setLabels] = useState(true)
@@ -36,6 +37,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
     const world = new PumpStationWorld(host, { engine,
       station, scada: list(scada), devices: list(devices), levelPts: list(levelPts), gasPts: list(gasPts),
       onProgress: setLoadProgress,
+      onError: setLoadError,
       onEvent: (type, value) => {
         if (type === 'device') setDevice(value)
         if (type === 'level') setLevelNow(value.level)
@@ -81,7 +83,7 @@ export default function PumpStation3D({ station = {}, scada = [], devices = [], 
   ) : null
 
   return <section className="ps3d-stage">
-    <TwinCanvas className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress / 100} aria-label={`${station.name || '排水泵站'}三维孪生`} />
+    <TwinCanvas className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError} aria-label={`${station.name || '排水泵站'}三维孪生`} />
     <header className="ps3d-header"><div><b>{station.name || '排水泵站三维孪生'}</b><small>{station.code || station.id || ''} · {station.kind === 'storage' ? '调蓄池' : station.kind === 'integrated' ? '一体化泵站' : '提升泵站'}</small></div>{onClose && <button onClick={onClose}>关闭</button>}</header>
     <nav className="ps3d-toolbar" aria-label="三维场景工具">{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
     <aside className="ps3d-tools">
