@@ -2,6 +2,7 @@ import { buildLandmarkMesh, updateLandmarkMesh } from './landmarks.js'
 
 const registry = new WeakMap()
 const noop = { update() {}, setVisible() {}, remove() {} }
+function stormLevel(){try{const raw=globalThis.sessionStorage?.getItem('sw_storm_sim');if(!raw)return 0;const value=JSON.stringify(JSON.parse(raw));return /特大暴雨/.test(value)?3:/大暴雨/.test(value)?2:/中雨|暴雨/.test(value)?1:0}catch{return 0}}
 
 export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
   const { items = [], lowEnd = false } = opts
@@ -14,7 +15,8 @@ export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
   if (map.getLayer?.(id)) return noop
 
   let data = items, THREE, scene, camera, renderer, active = true, visible = true, groupEntries = []
-  let lastPulseFrame = 0, needsPulse = false
+  let lastPulseFrame = 0, needsPulse = false, rainLevel = stormLevel()
+  const handleStorm=()=>{rainLevel=stormLevel();map.triggerRepaint?.()}
   const layer = {
     id, type: 'custom', renderingMode: '3d',
     onAdd(mapInstance, gl) {
@@ -38,9 +40,9 @@ export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
       if (!matrix) return
       camera.projectionMatrix.fromArray(matrix)
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
-      if (needsPulse && now - lastPulseFrame >= 1000 / 15) {
+      if ((needsPulse || rainLevel) && now - lastPulseFrame >= 1000 / (15 + rainLevel * 12)) {
         lastPulseFrame = now
-        for (const entry of groupEntries) if (entry.item && /fault|danger|over|alert|故障|超限|告警/i.test(String(entry.item.state || ''))) updateLandmarkMesh(THREE, entry.group, entry.item, now)
+        for (const entry of groupEntries) if (entry.item) { updateLandmarkMesh(THREE, entry.group, entry.item, now * (1 + rainLevel * .65)); if(rainLevel){entry.group.traverse(object=>{if(object.name==='clarifier-water'||object.name==='gate-water-glow'||object.name==='waterplant-beacon'){object.material.emissiveIntensity=.7+rainLevel*.35+Math.sin(now*.004*(1+rainLevel))*.25}})} }
         map.triggerRepaint?.()
       }
       renderer.resetState()
@@ -51,7 +53,7 @@ export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
   function disposeMeshes() {
     if (!scene || !THREE) return
     for (const { group } of groupEntries) {
-      group.traverse(object => { object.geometry?.dispose?.(); if (Array.isArray(object.material)) object.material.forEach(m => m.dispose?.()); else object.material?.dispose?.() })
+      group.traverse(object => { if (Array.isArray(object.material)) object.material.forEach(m => m.dispose?.()); else object.material?.dispose?.() })
       scene.remove(group)
     }
     groupEntries = []; needsPulse = false
@@ -78,11 +80,15 @@ export function addThreeLandmarkLayer(map, ml, id, opts = {}) {
     remove() {
       if (!active) return
       active = false
+      if(typeof window!=='undefined'){window.removeEventListener('sw:storm-change',handleStorm);window.removeEventListener('storage',handleStorm)}
+      map.off?.('remove',handle.remove)
       try { if (map.getLayer?.(id)) map.removeLayer(id); else disposeMeshes() } catch { disposeMeshes() }
       byId.delete(id)
     },
   }
   byId.set(id, handle)
+  if(typeof window!=='undefined'){window.addEventListener('sw:storm-change',handleStorm);window.addEventListener('storage',handleStorm)}
+  map.on?.('remove',handle.remove)
   map.addLayer(layer)
   return handle
 }
