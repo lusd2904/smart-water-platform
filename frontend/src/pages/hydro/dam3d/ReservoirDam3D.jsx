@@ -116,7 +116,6 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       onPatrol={active => { setPatrol(active); if (active) worldRef.current?.startPatrol(setPatrol); else worldRef.current?.stopPatrol(setPatrol) }}
       labelsOn={labelsOn}
       onLabelsOn={value => { setLabelsOn(value); worldRef.current?.setLabelsVisible(value) }}
-      extraTools={extraTools}
       legend={<div className="dam3-legend"><span><i className="dam3-swatch water" />库区水面</span><span><i className="dam3-swatch gate" />泄洪闸门</span><span><i className="dam3-swatch level" />特征水位</span><span className="dam3-legend-note">拖动外壳透视查看坝内廊道与监测仪器</span></div>}
       hoverText={(reservoir.name || '水库') + ' · ' + stateText(reservoir.state) + ' · 水位 ' + fmt(shownLevel) + ' m / 汛限 ' + fmt(floodLimit) + ' m'}
       loading={loading}
@@ -124,7 +123,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       error={error}
       onEngineReady={setEngine}
     >
-      {floatText}
+      <div className="dam3-right-rail">{extraTools}{floatText}</div>
       <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="hydro" compact /></div>
       <div className="dam3-name-tag"><b>{reservoir.name || '水库'}</b><span>{stateText(reservoir.state)}</span></div>
       {previewLevel != null || previewOpening != null ? <div className="dam3-readonly-tag">本地只读预演 · 不下发控制</div> : null}
