@@ -9,6 +9,7 @@ const MAX_PIPE_SEGMENTS = 4
 const MAX_PIPE_INSTANCES = MAX_PIPES * MAX_PIPE_SEGMENTS
 const MAX_MANHOLE_LABELS = 14
 const MAX_FLOW_ARROWS = 72
+const MAX_PROGRAM_VARIANTS = 8
 const PIPE_WIDTHS_PIXELS = Object.freeze([3, 5, 7, 9])
 const PIPE_RADIUS_PIXELS = Object.freeze(PIPE_WIDTHS_PIXELS.map(width => width / 2))
 const LABEL_COLLISION_GAP_PIXELS = 14
@@ -67,16 +68,11 @@ export function robustBounds(points, trimRatio = 0.05) {
   return { minLng, maxLng, minLat, maxLat }
 }
 
-function insideBounds(point, bounds) { return point[0] >= bounds.minLng && point[0] <= bounds.maxLng && point[1] >= bounds.minLat && point[1] <= bounds.maxLat }
-
 function projectedData(lines, manholes) {
   const pipes = lines.filter(pipe => pipe.coords.length > 1)
-  const anchorOf = pipe => { const points = pipe.coords.map(coord).filter(Boolean); return [points.reduce((sum, point) => sum + point[0], 0) / points.length, points.reduce((sum, point) => sum + point[1], 0) / points.length] }
-  const anchors = pipes.map(anchorOf)
-  const anchorBounds = robustBounds(anchors, 0.05)
-  const corePipes = anchorBounds ? pipes.filter(pipe => insideBounds(anchorOf(pipe), anchorBounds)) : []
+  const corePipes = pipes
   const holePoints = manholes.map(raw => { const h = manholeRow(raw); return [num(h.lng), num(h.lat)] })
-  const fitBounds = robustBounds([...corePipes.flatMap(pipe => pipe.coords.map(coord).filter(Boolean)), ...(corePipes.length ? [] : holePoints)], 0.05)
+  const fitBounds = robustBounds([...corePipes.flatMap(pipe => pipe.coords.map(coord).filter(Boolean)), ...(corePipes.length ? [] : holePoints)], 0.01)
   if (!fitBounds) return null
   const lng0 = (fitBounds.minLng + fitBounds.maxLng) / 2
   const lat0 = (fitBounds.minLat + fitBounds.maxLat) / 2
@@ -144,22 +140,42 @@ function choosePipes(rows) {
     pipe.coords = pipe.coords.filter((point, pointIndex, coords) => !pointIndex || point[0] !== coords[pointIndex - 1][0] || point[1] !== coords[pointIndex - 1][1])
     if (pipe.coords.length < 2) return null
     const first = pipe.coords[0], last = pipe.coords[pipe.coords.length - 1]
-    return { pipe, priority: pipe.diameter + pipe.risk * 2, anchor: [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2] }
+    return { pipe, priority: pipe.diameter + pipe.risk * 2, endpoints: [first, last] }
   }).filter(Boolean)
-  const kinds = ['sewer', 'storm', 'other']
-  const queues = kinds.map(kind => spatialOrder(prepared.filter(item => pipeKind(item.pipe.kind) === kind), item => item.anchor, item => item.priority))
-  const selected = []
-  for (let depth = 0; selected.length < MAX_PIPES; depth++) {
-    let added = false
-    for (const queue of queues) {
-      const candidate = queue[depth]
-      if (!candidate) continue
-      candidate.pipe.coords = simplifyPolyline(candidate.pipe.coords)
-      selected.push(candidate.pipe); added = true
-      if (selected.length === MAX_PIPES) break
-    }
-    if (!added) break
+  const nodeKey = point => point.map(value => Number(value).toFixed(6)).join(',')
+  const incident = new Map()
+  for (const item of prepared) for (const point of item.endpoints) {
+    const key = nodeKey(point), edges = incident.get(key) || []
+    edges.push(item); incident.set(key, edges)
   }
+  const byPriority = (a, b) => b.priority - a.priority
+  for (const edges of incident.values()) edges.sort(byPriority)
+  const selectedItems = [], selectedSet = new Set()
+  const expandNetworks = seeds => {
+    const queuedNodes = new Set(), cursorQueue = []
+    const addPipe = item => {
+      if (selectedSet.has(item) || selectedItems.length >= MAX_PIPES) return
+      selectedSet.add(item); selectedItems.push(item)
+      for (const point of item.endpoints) { const key = nodeKey(point); if (!queuedNodes.has(key)) { queuedNodes.add(key); cursorQueue.push(key) } }
+    }
+    for (const seed of seeds) addPipe(seed)
+    while (cursorQueue.length && selectedItems.length < MAX_PIPES) {
+      const edges = incident.get(cursorQueue.shift()) || []
+      for (const edge of edges) {
+        if (selectedSet.has(edge)) continue
+        addPipe(edge)
+        if (selectedItems.length >= MAX_PIPES) break
+      }
+    }
+  }
+  // Seed each pipe family from its largest main, then follow shared endpoints through branches.
+  const familySeeds = ['sewer', 'storm', 'other'].map(kind => prepared.filter(item => pipeKind(item.pipe.kind) === kind).sort(byPriority)[0]).filter(Boolean)
+  expandNetworks(familySeeds)
+  for (const seed of [...prepared].sort(byPriority)) {
+    if (selectedItems.length >= MAX_PIPES) break
+    if (!selectedSet.has(seed)) expandNetworks([seed])
+  }
+  const selected = selectedItems.map(item => { item.pipe.coords = simplifyPolyline(item.pipe.coords); return item.pipe })
   return selected
 }
 
@@ -200,14 +216,16 @@ export function createUndergroundNetViews(camera, bounds, insets = {}) {
     const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forward).normalize()
     const up = new THREE.Vector3().crossVectors(forward, right).normalize()
     // Fit the network bounds inside the unobstructed canvas area.
-    const distance = corners.reduce((max, corner) => {
-      const point = corner.clone().multiplyScalar(1.015), x = point.dot(right) / tanX, y = point.dot(up) / tanY, z = point.dot(forward)
+    const fittedDistance = corners.reduce((max, corner) => {
+      const point = corner.clone().multiplyScalar(1.04), x = point.dot(right) / tanX, y = point.dot(up) / tanY, z = point.dot(forward)
       return Math.max(max, (x + screenRight * z) / Math.max(.01, screenRight - offsetX), (-x - screenLeft * z) / Math.max(.01, offsetX - screenLeft), (y + screenTop * z) / Math.max(.01, screenTop - offsetY), (-y - screenBottom * z) / Math.max(.01, offsetY - screenBottom), z + (camera?.near || .2) * 2)
     }, 4)
+    const minimumDistance = label === '地下透视全景' ? Math.max(size.x, size.z, 12) * 1.25 : 0
+    const distance = Math.max(fittedDistance, minimumDistance)
     const target = center.clone().addScaledVector(right, -offsetX * distance * tanX).addScaledVector(up, -offsetY * distance * tanY)
     return { label, position: target.clone().addScaledVector(forward, distance).toArray(), target: target.toArray() }
   }
-  return { all: fit('地下透视全景', longX ? [0, .34, 1] : [1, .34, 0]), top: fit('正射俯瞰', longX ? [0, 1, .001] : [.001, 1, 0]), section: fit('低角度剖面', longX ? [.12, .24, 1] : [1, .24, .12]) }
+  return { all: fit('地下透视全景', longX ? [0, .2, 1] : [1, .2, 0]), top: fit('正射俯瞰', longX ? [0, 1, .001] : [.001, 1, 0]), section: fit('低角度剖面', longX ? [.12, .24, 1] : [1, .24, .12]) }
 }
 
 function assignDiameterTiers(pipes) {
@@ -237,18 +255,18 @@ function createProgramSample(object, material) {
 function programVariantKey(object, material, scene, renderer) {
   return [
     material.type, object.isInstancedMesh ? 'instanced' : 'single', object.instanceColor ? 'instanceColor' : 'noInstanceColor',
-    object.isPoints ? 'points' : object.isLineSegments ? 'lineSegments' : object.isLine ? 'line' : 'mesh',
-    object.geometry?.attributes?.color ? 'vertexColor' : 'noVertexColor', material.transparent ? 'transparent' : 'opaque',
-    material.clippingPlanes?.length || 0, material.side, material.vertexColors, material.flatShading, material.toneMapped, material.alphaTest,
+    object.isPoints ? 'points' : object.isLine ? 'line' : 'mesh',
+    object.geometry?.attributes?.color ? 'vertexColor' : 'noVertexColor', material.vertexColors,
+    material.clippingPlanes?.length || 0, material.side, material.flatShading, material.toneMapped, material.alphaTest,
     material.map ? 'map' : 'noMap', material.alphaMap ? 'alphaMap' : 'noAlphaMap', material.normalMap ? 'normalMap' : 'noNormalMap',
     material.defines ? JSON.stringify(material.defines) : '',
-    material.customProgramCacheKey?.() || '', scene.fog?.isFogExp2 ? 'fogExp2' : scene.fog ? 'fog' : 'noFog', renderer.shadowMap?.enabled, scene.environment?.uuid || '',
+    material.customProgramCacheKey?.() || '', material.fog && scene.fog?.isFogExp2 ? 'fogExp2' : material.fog && scene.fog ? 'fog' : 'noFog', renderer.shadowMap?.enabled, scene.environment?.uuid || '',
   ].join(':')
 }
 export function createUndergroundNetScene(engine, { lines = [], manholes = [], sensors = [], crossConnects = [], trace = null, colorMode = 'kind', shellAlpha = 0.15, storm = {}, stormRef, onLoadProgress, onPickPipe, onPickManhole } = {}) {
   const setupStartedAt = nowMs()
   const debugEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location?.search || '').get('debug3d') === '1'
-  const diagnostics = { synchronousSetupMs: 0, pipeBuildSlices: 0, maxPipeBuildSliceMs: 0, totalPipeBuildMs: 0, progressiveTasks: [], phaseTimings: [], longTasks: [], programVariants: [], programWarmupCount: 0, programWarmupMs: 0, programWarmupErrors: [] }
+  const diagnostics = { synchronousSetupMs: 0, pipeBuildSlices: 0, maxPipeBuildSliceMs: 0, totalPipeBuildMs: 0, progressiveTasks: [], phaseTimings: [], longTasks: [], programVariants: [], programWarmupCount: 0, programWarmupMs: 0, programWarmupPerProgramMs: [], programWarmupForcedLink: false, programWarmupErrors: [], postRevealPrograms: { baseline: null, maxDelta: null, observedMs: 0, samples: [] } }
   const perfId = 'underground-net3d-' + Math.round(setupStartedAt * 1000)
   const measurePhase = (name, callback) => {
     const startedAt = nowMs(), startMark = perfId + ':' + name + ':start', endMark = perfId + ':' + name + ':end', measureName = perfId + ':' + name
@@ -305,7 +323,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const diameterOf = pipe => clamp(num(pipe.diameter, 300), 80, 1600)
   const diameterTiers = assignDiameterTiers(selectedPipes), tierOf = pipe => diameterTiers.tierByPipe.get(pipe) ?? 0
   const radiusOf = pipe => sceneSpan * PIPE_RADIUS_PIXELS[tierOf(pipe)] * .00135
-  const groundWidth = Math.max(8, size.x * 1.04), groundDepth = Math.max(8, size.z * 1.04)
+  const groundWidth = Math.max(1, size.x * 1.04), groundDepth = Math.max(1, size.z * 1.04)
   const left = center.x - groundWidth / 2, back = center.z - groundDepth / 2
   const pending = [[], [], []]
   const shell = new THREE.Group(); shell.name = 'surface-shell'; shell.userData.shell = true; shell.userData.baseOpacity = shellAlpha; root.add(shell)
@@ -762,44 +780,102 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       longTaskObserver.observe({ entryTypes: ['longtask'] })
     } catch { longTaskObserver = null }
   }
+  let programAuditTimer = null
   const loadOptions = {
     batchMs: 10,
-    onProgress: info => { onLoadProgress?.(Math.round((info?.pct ?? 0) * 100)); engine?.markActive?.(100) },
+    onProgress: info => { onLoadProgress?.(Math.min(99, Math.round((info?.pct ?? 0) * 100))); engine?.markActive?.(100) },
     onDone: async () => {
-      const startedAt = nowMs(), renderer = engine.renderer, renderScene = engine.scene || scene, samples = new Map(), originalFog = renderScene.fog
+      const startedAt = nowMs(), renderer = engine.renderer, renderScene = engine.scene || scene, samples = new Map()
       const collectVariants = () => root.traverse(object => {
         if (!object.geometry || !object.material) return
         const materials = Array.isArray(object.material) ? object.material : [object.material]
         for (const material of materials) {
           if (!material) continue
+          let changed = false
+          if (material.fog) { material.fog = false; changed = true }
+          if (material.side !== THREE.DoubleSide) { material.side = THREE.DoubleSide; changed = true }
+          if (material.toneMapped) { material.toneMapped = false; changed = true }
+          if (changed) material.needsUpdate = true
           const key = programVariantKey(object, material, renderScene, renderer)
           if (!samples.has(key)) samples.set(key, createProgramSample(object, material))
         }
       })
-      if (renderer?.compile) {
-        collectVariants()
-        if (!originalFog?.isFogExp2) { renderScene.fog = new THREE.FogExp2(0x26384c, .0003); collectVariants() }
-      }
+      if (renderer?.compile) collectVariants()
       diagnostics.programVariants = [...samples.keys()]
-      let warmed = 0
+      if (samples.size > MAX_PROGRAM_VARIANTS) {
+        diagnostics.programWarmupErrors.push('program variant budget exceeded: ' + samples.size + ' > ' + MAX_PROGRAM_VARIANTS)
+        diagnostics.programWarmupMs = nowMs() - startedAt
+        diagnostics.phaseTimings.push({ name: 'prewarm-programs', startTime: startedAt, durationMs: diagnostics.programWarmupMs })
+        return
+      }
+      let warmed = 0, warmupTarget = null
+      const warmupCamera = new THREE.PerspectiveCamera(50, 1, .1, 100)
+      warmupCamera.position.set(0, 0, 10); warmupCamera.lookAt(0, 0, 0); warmupCamera.updateProjectionMatrix(); warmupCamera.updateMatrixWorld(true)
+      const previousTarget = renderer?.getRenderTarget?.() ?? null
+      const previousViewport = renderer?.getViewport?.(new THREE.Vector4())
+      const previousScissor = renderer?.getScissor?.(new THREE.Vector4())
+      const previousScissorTest = renderer?.getScissorTest?.()
+      const previousAutoClear = renderer?.autoClear
+      if (renderer?.setRenderTarget && typeof renderer.render === 'function') warmupTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, stencilBuffer: false })
       try {
-        for (const sample of samples.values()) {
+        let index = 0
+        for (const [key, sample] of samples) {
           if (sceneDisposed) break
-          const batch = new THREE.Group(); batch.add(sample)
-          try { renderer.compile(batch, engine.camera, renderScene); warmed++ }
+          const programStartedAt = nowMs(), warmupScene = new THREE.Scene()
+          warmupScene.environment = renderScene.environment
+          warmupScene.fog = renderScene.fog
+          warmupScene.add(sample)
+          try {
+            if (typeof renderer.render !== 'function') throw new Error('renderer.render is required to force program linking')
+            renderer.compile(warmupScene, warmupCamera, renderScene)
+            if (warmupTarget) {
+              renderer.setRenderTarget(warmupTarget)
+              renderer.setViewport(0, 0, 1, 1)
+              renderer.setScissorTest(false)
+            }
+            renderer.autoClear = true
+            renderer.render(warmupScene, warmupCamera)
+            diagnostics.programWarmupForcedLink = true
+            warmed++
+          }
           catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
-          batch.remove(sample)
-          if (warmed < samples.size) await new Promise(resolve => setTimeout(resolve, 0))
+          finally {
+            warmupScene.remove(sample)
+            if (warmupTarget) {
+              renderer.setRenderTarget(previousTarget)
+              if (previousViewport) renderer.setViewport(previousViewport)
+              if (previousScissor) renderer.setScissor(previousScissor)
+              if (previousScissorTest != null) renderer.setScissorTest(previousScissorTest)
+            }
+            if (previousAutoClear != null) renderer.autoClear = previousAutoClear
+            diagnostics.programWarmupPerProgramMs.push({ variant: key, durationMs: nowMs() - programStartedAt, programCount: renderer?.info?.programs?.length ?? null })
+            warmupScene.clear()
+          }
+          index++
+          if (index < samples.size) await new Promise(resolve => setTimeout(resolve, 0))
         }
-      } finally { renderScene.fog = originalFog }
+      } finally { warmupTarget?.dispose() }
       diagnostics.programWarmupCount = warmed
       diagnostics.programWarmupMs = nowMs() - startedAt
       diagnostics.phaseTimings.push({ name: 'prewarm-programs', startTime: startedAt, durationMs: diagnostics.programWarmupMs })
-      if (sceneDisposed) return
+      if (sceneDisposed || warmed !== samples.size || diagnostics.programWarmupErrors.length) return
+      const baseline = renderer?.info?.programs?.length ?? null
+      diagnostics.postRevealPrograms = { baseline, maxDelta: baseline == null ? null : 0, observedMs: 0, samples: [] }
       root.visible = true
       engine.resume?.(PREWARM_PAUSE_REASON)
       engine.markActive?.(100)
       onLoadProgress?.(100)
+      if (baseline != null) {
+        const revealAt = nowMs(), samplePrograms = () => {
+          if (sceneDisposed) return
+          const count = renderer.info.programs.length, delta = count - baseline
+          diagnostics.postRevealPrograms.samples.push({ timeMs: nowMs() - revealAt, count, delta })
+          diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, delta)
+          diagnostics.postRevealPrograms.observedMs = nowMs() - revealAt
+          if (diagnostics.postRevealPrograms.observedMs < 3000) programAuditTimer = setTimeout(samplePrograms, 100)
+        }
+        programAuditTimer = setTimeout(samplePrograms, 0)
+      }
     },
   }
   const loader = engine.mountProgressive ? engine.mountProgressive(tasks, loadOptions) : createProgressiveLoader(underground, tasks, loadOptions).start()
@@ -856,7 +932,9 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
         manholes: { sourceCount: sourceManholeCount, selectedCount: holeObjects.length, fallbackCount: fallbackManholeCount, limit: MAX_MANHOLES, labelCount: labelVisibleCount, labelLimit: MAX_MANHOLE_LABELS },
         labelVisibleCount, labelLimit: MAX_MANHOLE_LABELS, labelCollisionGapPixels: LABEL_COLLISION_GAP_PIXELS, labelPlacements: labelVisiblePlacements.map(rect => ({ ...rect })),
         flowArrowCount: arrows.count, flowArrowLimit: MAX_FLOW_ARROWS, materialTypes: [...materialTypes].sort(),
-        programWarmup: { count: diagnostics.programWarmupCount, durationMs: diagnostics.programWarmupMs, variants: [...diagnostics.programVariants], errors: [...diagnostics.programWarmupErrors], visibleAfterWarmup: root.visible },
+        programVariantLimit: MAX_PROGRAM_VARIANTS,
+        programWarmup: { count: diagnostics.programWarmupCount, durationMs: diagnostics.programWarmupMs, perProgramMs: diagnostics.programWarmupPerProgramMs.map(item => ({ ...item })), forcedLink: diagnostics.programWarmupForcedLink, variants: [...diagnostics.programVariants], errors: [...diagnostics.programWarmupErrors], visibleAfterWarmup: root.visible },
+        postRevealPrograms: { ...diagnostics.postRevealPrograms, samples: diagnostics.postRevealPrograms.samples.map(item => ({ ...item })) },
         cameraWidthUpdate: { intervalMs: CAMERA_WIDTH_UPDATE_INTERVAL_MS, ready: widthUpdateReady, running: widthUpdateRunning },
         performanceId: perfId, phaseTimings: diagnostics.phaseTimings.map(item => ({ ...item })),
         longTaskSummary: { count: diagnostics.longTasks.length, maxDurationMs: longTaskMaxMs, over800ms: diagnostics.longTasks.filter(task => task.durationMs > 800).length, over1000ms: diagnostics.longTasks.filter(task => task.durationMs > 1000).length },
@@ -866,7 +944,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     }
     window.__net3dDebug = debugHook
   }
-  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, updateLabels, dispose: () => { sceneDisposed = true; engine.resume?.(PREWARM_PAUSE_REASON); loader.cancel(); clearTimeout(labelUpdateTimer); clearTimeout(widthUpdateTimer); engine.controls?.removeEventListener?.('change', onCameraChange); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); engine?.resume?.(PREWARM_PAUSE_REASON); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
+  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, updateLabels, dispose: () => { sceneDisposed = true; engine.resume?.(PREWARM_PAUSE_REASON); loader.cancel(); clearTimeout(labelUpdateTimer); clearTimeout(widthUpdateTimer); clearTimeout(programAuditTimer); engine.controls?.removeEventListener?.('change', onCameraChange); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); engine?.resume?.(PREWARM_PAUSE_REASON); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
 }
 
 export default createUndergroundNetScene

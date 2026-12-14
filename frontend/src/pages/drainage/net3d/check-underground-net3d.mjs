@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { P } from '../../wwtp/twin3d/core/palette.js'
-import { createUndergroundNetScene } from './UndergroundNetScene.js'
+import { createUndergroundNetScene, createUndergroundNetViews } from './UndergroundNetScene.js'
 
 const root = new THREE.Group()
 const canvas = { clientWidth: 1280, clientHeight: 720, addEventListener() {}, removeEventListener() {} }
 const controlListeners = new Map()
 const compileRecords = []
+const forcedRenderRecords = []
 let compilingSceneRoot = null
+const mockPrograms = new Map()
 const engine = {
   root,
   scene: root,
@@ -16,12 +18,17 @@ const engine = {
   host: { clientWidth: 1280, clientHeight: 720 },
   renderer: {
     domElement: canvas,
+    info: { programs: [] },
     compile(batch, camera, targetScene) {
       const sample = batch.children[0]
       compileRecords.push({ visible: compilingSceneRoot?.visible, targetScene, material: sample?.material, instanced: !!sample?.isInstancedMesh, instanceColor: !!sample?.instanceColor })
+      const key = [sample?.material?.type, sample?.isInstancedMesh, !!sample?.instanceColor, sample?.material?.clippingPlanes?.length || 0].join(':')
+      if (!mockPrograms.has(key)) { const program = {}; mockPrograms.set(key, program); this.info.programs.push(program) }
     },
+    render(warmupScene, camera) { forcedRenderRecords.push({ visible: compilingSceneRoot?.visible, scene: warmupScene, camera }) },
   },
   controls: {
+    target: new THREE.Vector3(),
     addEventListener(type, listener) { const listeners = controlListeners.get(type) || new Set(); listeners.add(listener); controlListeners.set(type, listeners) },
     removeEventListener(type, listener) { controlListeners.get(type)?.delete(listener) },
     dispatch(type) { for (const listener of controlListeners.get(type) || []) listener() },
@@ -81,6 +88,7 @@ await engine.loading
 assert.equal(scene.root.visible, true, 'the network becomes visible after shader variants are warmed')
 assert.equal(engine.pausedFor, null, 'the engine resumes after first-frame preparation')
 assert.ok(compileRecords.length > 0 && compileRecords.every(record => record.visible === false), 'all initial shader variants compile while the scene is hidden')
+assert.ok(forcedRenderRecords.length > 0 && forcedRenderRecords.every(record => record.visible === false), 'each shader program is rendered to force link completion while hidden')
 
 const instances = []
 scene.root.traverse(object => { if (object.isInstancedMesh) instances.push(object) })
@@ -139,7 +147,14 @@ const shaft = instances.find(object => object.name === 'network-manhole-shafts')
 const shaftMatrix = new THREE.Matrix4(), shaftScale = new THREE.Vector3()
 shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
 assert.ok(Math.abs(shaftScale.y - .001) < 1e-5, 'distant manhole shafts collapse to small hidden instances')
+const defaultView = createUndergroundNetViews(engine.camera, scene.bounds).all
+const defaultDistance = Math.hypot(...defaultView.position.map((value, index) => value - defaultView.target[index]))
+const sceneSize = scene.bounds.getSize(new THREE.Vector3()), sceneSpan = Math.max(sceneSize.x, sceneSize.z, 12)
+assert.ok(defaultDistance >= sceneSpan * 1.25, 'the default all view meets the far-view manhole threshold')
+engine.camera.position.fromArray(defaultView.position); engine.controls.target.fromArray(defaultView.target); engine.controls.dispatch('change')
+assert.equal(shaft.visible, false, 'the default all view keeps manhole shafts hidden')
 engine.camera.position.copy(scene.bounds.getCenter(new THREE.Vector3()))
+engine.controls.target.copy(scene.bounds.getCenter(new THREE.Vector3()))
 engine.controls.dispatch('change')
 assert.equal(shaft.visible, true, 'near camera views reveal the full manhole shafts')
 shaft.getMatrixAt(0, shaftMatrix); shaftScale.setFromMatrixScale(shaftMatrix)
@@ -177,6 +192,7 @@ assert.equal(riskMarkers?.count, 1, 'high risk pipes in kind mode get a sparse r
 assert.equal(riskMarkers.material.color.getHex(), 0xff4d4f, 'risk is expressed by a marker while kind pipe color stays categorical')
 assert.equal(engine.tickOptions?.continuous, false, 'static network rendering remains on demand')
 assert.equal(scene.empty, false, 'the synthetic network is not treated as empty')
+await new Promise(resolve => setTimeout(resolve, 3100))
 const debug = globalThis.window.__net3dDebug?.()
 assert.ok(debug, 'the read-only diagnostic hook is enabled by debug3d=1')
 assert.equal(debug.clipY, 0.2, 'the diagnostic snapshot reports the default clip value')
@@ -191,9 +207,14 @@ assert.deepEqual(debug.pipeWidthPixels, { min: 3, max: 9 }, 'pipe width spans th
 assert.equal(debug.pipeDiameterTiers.length, 4, 'diameters use four quantile tiers')
 assert.ok(debug.pipeDiameterTiers.every(tier => tier.count === 1 && tier.widthPixels >= 3 && tier.widthPixels <= 9), 'each populated pipe diameter tier reports its count and width')
 assert.ok(debug.programWarmup.count > 0 && debug.programWarmup.visibleAfterWarmup, 'all scene programs are warmed before the network becomes visible')
+assert.ok(debug.programVariantLimit <= 8 && debug.programWarmup.variants.length <= debug.programVariantLimit, 'shader variants remain within the eight-program budget')
+assert.equal(debug.programWarmup.forcedLink, true, 'warmup performs a real render to complete program linking')
+assert.equal(debug.programWarmup.perProgramMs.length, debug.programWarmup.count, 'warmup reports duration for each forced program link')
+assert.equal(debug.postRevealPrograms.maxDelta, 0, 'the renderer adds no programs after the scene is revealed')
+assert.ok(debug.postRevealPrograms.observedMs >= 3000 && debug.postRevealPrograms.samples.length > 0, 'program-count changes are observed for three seconds after reveal')
 assert.deepEqual(debug.programWarmup.errors, [], 'program warmup completes without compile errors')
 assert.ok(debug.programWarmup.variants.some(variant => variant.includes('instanceColor')), 'program preparation includes instanced pipe colors')
-assert.ok(debug.programWarmup.variants.some(variant => variant.includes('transparent')), 'program preparation includes transparent materials')
+assert.ok(debug.meshes.some(mesh => mesh.materials.some(material => material.transparent)), 'transparent materials remain in the prepared scene')
 assert.ok(debug.programWarmup.variants.some(variant => variant.includes(':1:')), 'program preparation includes the clipping variant')
 assert.equal(debug.cameraWidthUpdate.intervalMs, 120, 'camera width recalculation is throttled')
 assert.equal(debug.labelLimit, 14, 'the label cap remains within the presentation limit')
@@ -239,6 +260,21 @@ assert.deepEqual(coverageDebug.materialTypes, ['LineBasicMaterial', 'MeshBasicMa
 assert.ok(coverageDebug.colorHistogram['#ff4d4f'] > 0 && coverageDebug.colorHistogram['#49dcb1'] > 0, '0–100 risk scores map to the risk palette')
 assert.ok(coverageDebug.phaseTimings.every(item => item.durationMs >= 0), 'debug timing reports nonnegative phase durations')
 coverageScene.dispose()
+const connectedLines = Array.from({ length: 450 }, (_, index) => {
+  const x = 121 + index * 0.0001
+  return ['connected-' + index, 'WS', 900, 0, [[x, 31], [x + 0.0001, 31]]]
+}).concat(Array.from({ length: 80 }, (_, index) => {
+  const x = 123 + index * 0.0002, y = 32 + index * 0.0002
+  return ['isolated-' + index, 'WS', 250, 0, [[x, y], [x + 0.00008, y]]]
+}))
+const connectedScene = createUndergroundNetScene(engine, { lines: connectedLines, colorMode: 'kind' })
+await engine.loading
+const connectedPipeMeshes = []
+connectedScene.root.traverse(object => { if (object.name === 'network-pipes') connectedPipeMeshes.push(object) })
+const connectedIds = [...new Set(connectedPipeMeshes[0].userData.pipeEntries.map(entry => entry.pipe.id))]
+assert.equal(connectedIds.length, 380, 'the connected network still respects the pipe row budget')
+assert.ok(connectedIds.every(id => String(id).startsWith('connected-')), 'selection follows the large connected main before isolated spatial noise')
+connectedScene.dispose()
 
 const fallbackScene = createUndergroundNetScene(engine, { lines, colorMode: 'kind' })
 await engine.loading
@@ -268,7 +304,11 @@ assert.doesNotMatch(widthUpdateSource, /computeBoundingSphere/, 'camera callback
 const tickSource = sceneSource.slice(sceneSource.indexOf('engine?.setTick?.('), sceneSource.indexOf('const raycaster'))
 assert.doesNotMatch(tickSource, /new THREE\.[A-Za-z]+Material|\.clone\(\)/, 'the runtime tick creates no materials after the first frame')
 assert.doesNotMatch(sceneSource, /WaterEffects\.createSprayJet|WaterEffects\.createBeaconRing/, 'surge effects reuse the prepared mesh material')
-assert.match(sceneSource, /root\.visible = false[\s\S]*renderer\.compile\(batch, engine\.camera, renderScene\)[\s\S]*root\.visible = true/, 'program variants compile before the scene is revealed')
+const variantLimit = Number(sceneSource.match(/MAX_PROGRAM_VARIANTS = (\d+)/)?.[1])
+assert.ok(Number.isInteger(variantLimit) && variantLimit <= 8, 'the source caps shader variants at eight')
+assert.match(sceneSource, /root\.visible = false[\s\S]*renderer\.render\(warmupScene, warmupCamera\)[\s\S]*setTimeout\(resolve, 0\)[\s\S]*root\.visible = true/, 'programs force-link one per yielding slice before the scene is revealed')
+assert.match(sceneSource, /shaftMesh\.visible = near \|\| selectedIndex >= 0/, 'manhole shafts are hidden at distance unless selected')
+assert.match(sceneSource, /const incident = new Map\(\)[\s\S]*expandNetworks\(familySeeds\)/, 'pipe rows are selected through endpoint-connected breadth-first expansion')
 if (previousWindow === undefined) delete globalThis.window
 else globalThis.window = previousWindow
 process.stdout.write('地下管网 3D 检查通过：管道条数覆盖、分类着色、风险分值解析、检查井加载与兜底、实例上限、长任务诊断、默认裁剪和按需渲染。\n')

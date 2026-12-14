@@ -6,7 +6,7 @@ import { createUndergroundNetScene, createUndergroundNetViews } from './Undergro
 import './net3d.css'
 
 const EMPTY_ROWS = Object.freeze([])
-const ENGINE_OPTIONS = Object.freeze({ fov: 42, near: .2, far: 600, background: 0x07111c, clipping: true })
+const ENGINE_OPTIONS = Object.freeze({ fov: 32, near: .2, far: 600, background: 0x07111c, clipping: true })
 const CLIP_RANGE = Object.freeze({ min: -8, max: .5, step: .2 })
 const DEFAULT_CLIP_Y = 0.2
 
@@ -33,7 +33,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     const footer = footerRef.current?.getBoundingClientRect()
     current.host.parentElement.style.setProperty('--net3d-footer-height', (footer?.height || 0) + 'px')
     const nextViews = createUndergroundNetViews(current.camera, sceneRef.current?.bounds, {
-      top: Math.min(.3, Math.max(0, (toolbar?.bottom ?? rect.top) - rect.top + 12) / Math.max(1, rect.height)),
+      top: Math.min(.12, Math.max(0, (toolbar?.bottom ?? rect.top) - rect.top + 12) / Math.max(1, rect.height)),
       bottom: Math.min(.4, Math.max(0, rect.bottom - (footer?.top ?? rect.bottom) + 12) / Math.max(1, rect.height)),
       left: .1, right: .1,
     })

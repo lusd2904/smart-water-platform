@@ -266,6 +266,24 @@ READY_FOR_3D_JS = """() => {
  return {canvas,loading:loading||textLoading};
 }"""
 
+ARM_LONG_TASK_OBSERVER_JS = """() => {
+ const tasks=[]; let observer=null, clickAt=null;
+ const append=entries=>{for(const entry of entries)tasks.push({startTime:entry.startTime,durationMs:entry.duration,name:entry.name});};
+ window.__t26LongTaskAfterOpen={tasks,supported:false,clickAt:null};
+ document.addEventListener('click',()=>{clickAt=performance.now();window.__t26LongTaskAfterOpen.clickAt=clickAt;},{capture:true,once:true});
+ try{observer=new PerformanceObserver(list=>append(list.getEntries()));observer.observe({type:'longtask',buffered:true});window.__t26LongTaskAfterOpen.supported=true;window.__t26LongTaskAfterOpen.observer=observer;}catch(error){window.__t26LongTaskAfterOpen.error=String(error);}
+ return {supported:window.__t26LongTaskAfterOpen.supported};
+}"""
+
+FINISH_LONG_TASK_OBSERVATION_JS = """() => new Promise(resolve => {
+ const state=window.__t26LongTaskAfterOpen;
+ if(!state)return resolve({supported:false,tasks:[],observationMs:0});
+ const startedAt=performance.now(), finish=()=>{const observer=state.observer;if(observer){append(observer.takeRecords());observer.disconnect();}resolve({supported:state.supported,tasks:state.tasks||[],observationMs:state.clickAt==null?performance.now()-startedAt:performance.now()-state.clickAt,error:state.error||null});};
+ const append=entries=>{for(const entry of entries)state.tasks.push({startTime:entry.startTime,durationMs:entry.duration,name:entry.name});};
+ if(state.clickAt==null)return finish();
+ const wait=()=>{const remaining=state.clickAt+10000-performance.now();if(remaining<=0)finish();else setTimeout(wait,Math.min(250,remaining));};wait();
+})"""
+
 CONTROL_DIAGNOSTICS_JS = r"""() => {
  const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
   return r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight&&
@@ -536,6 +554,34 @@ async def micro_switch(page, route, patterns, timeout, password=''):
             'readyBeforeScreenshot': ready, 'openSamplesMs': open_samples}
 
 
+def long_task_after_open_check(observation):
+    if not observation.get('supported'):
+        return {'status': 'not_applicable', 'reason': '浏览器不支持 longtask PerformanceObserver',
+                'longTasks': observation.get('tasks', []), 'observationMs': observation.get('observationMs', 0)}
+    tasks = observation.get('tasks', [])
+    maximum = max((float(task.get('durationMs', 0)) for task in tasks), default=0)
+    if maximum > 1000:
+        status = 'fail'
+    elif maximum > 600:
+        status = 'warn'
+    else:
+        status = 'pass'
+    reason = (f"3D 按钮点击后观察 {observation.get('observationMs', 0):.0f}ms，"
+              f'longtask 最大 {maximum:.1f}ms；warn > 600ms，fail > 1000ms（{len(tasks)} 项）')
+    return {'status': status, 'reason': safe_text(reason), 'maxDurationMs': maximum,
+            'longTasks': tasks, 'observationMs': observation.get('observationMs', 0)}
+
+
+async def observe_long_tasks_after_open(page, timeout, password=''):
+    try:
+        observation = await asyncio.wait_for(page.evaluate(FINISH_LONG_TASK_OBSERVATION_JS),
+                                             timeout=max(20, timeout / 1000 + 15))
+        return long_task_after_open_check(observation or {})
+    except Exception as error:
+        return {'status': 'not_applicable', 'reason': safe_text(f'longtask 观察失败：{error}', password),
+                'longTasks': [], 'observationMs': 0}
+
+
 def open_stall_check(samples):
     maximum = max(samples, default=0)
     if not samples:
@@ -773,8 +819,16 @@ async def verify_route(context, args, item, patterns, password):
             item['screenshots'].append(shot)
             samples = []
             if state == 'micro':
+                try:
+                    await evaluate_with_timeout(page, ARM_LONG_TASK_OBSERVER_JS)
+                except Exception:
+                    pass
                 micro = await micro_switch(page, item['route'], patterns, args.timeout, password)
                 micro.setdefault('steadySamplesMs', [])
+                long_task_check = await observe_long_tasks_after_open(page, args.timeout, password)
+                micro['longTaskAfterOpen'] = long_task_check
+                shot['checks']['longTaskAfterOpen'] = {**long_task_check}
+                item['checks']['longTaskAfterOpen'] = {**long_task_check}
                 shot['micro'] = micro
                 open_status, open_reason = open_stall_check(micro.get('openSamplesMs', []))
                 add_status_check(shot['checks'], 'openStall', open_status, open_reason)
