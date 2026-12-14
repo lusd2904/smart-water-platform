@@ -26,7 +26,7 @@ export function build(opts = {}) {
     bio: material(0x62847a, { transparent: true, opacity: 0.28, depthWrite: false }),
     clear: material(0x55c4d3, { transparent: true, opacity: 0.38, depthWrite: false }),
   }
-  const chambers = [], rotors = [], lamps = {}, groups = {}, resources = new Set(Object.values(mats))
+  const chambers = [], rotors = [], equip = [], lamps = {}, groups = {}, resources = new Set(Object.values(mats))
   const state = { ...opts }; let disposed = false, alpha = opts.shellAlpha ?? 0.4, roofCut = false, display, bubbles
   const makeGroup = name => { const group = new THREE.Group(); group.name = name; groups[name] = group; return group }
   const stages = [
@@ -72,6 +72,7 @@ export function build(opts = {}) {
         const rotor = new THREE.Group(); rotor.position.y = -0.6; mixer.add(rotor)
         batch(rotor, p => { for (let i = 0; i < 3; i++) p.boxC(0.7, 0.055, 0.13, Math.cos(i * Math.PI * 2 / 3) * 0.22, 0, Math.sin(i * Math.PI * 2 / 3) * 0.22, mats.steel, 0, -i * Math.PI * 2 / 3) })
         rotors.push(rotor)
+        equip.push({ key: mixer.name, category: '搅拌', object: mixer })
       }
       return group
     } },
@@ -107,7 +108,7 @@ export function build(opts = {}) {
     } },
     { name: '隔音罗茨风机房、光伏与视频球机', build: () => {
       const group = makeGroup('blower-pv-and-telemetry')
-      const blower = new THREE.Group(); blower.name = 'roots-blower'; blower.position.set(-1.1, 0.2, -3.7); group.add(blower)
+      const blower = new THREE.Group(); blower.name = 'roots-blower'; blower.position.set(-1.1, 0.2, -3.7); group.add(blower); equip.push({ key: 'roots-blower', category: '风机', object: blower })
       batch(blower, p => { p.boxC(2.4, 0.14, 1.4, 0, 0.07, 0, mats.dark); p.cyl(0.31, 0.9, -0.5, 0.52, 0, mats.blue, 16, 0, 0, Math.PI / 2); p.cyl(0.35, 0.7, 0.5, 0.5, 0, mats.steel, 16, 0, 0, Math.PI / 2); p.cyl(0.1, 1.5, 0.6, 0.6, 0.6, mats.blue, 10, Math.PI / 2) })
       const hood = new THREE.Group(); hood.name = 'acoustic-removable-blower-hood'; blower.add(hood)
       batch(hood, p => { for (const z of [-0.74, 0.74]) p.boxC(2.5, 1.4, 0.055, 0, 0.85, z, mats.ivory); for (const x of [-1.25, 1.25]) p.boxC(0.055, 1.4, 1.5, x, 0.85, 0, mats.ivory); p.boxC(2.55, 0.06, 1.55, 0, 1.58, 0, mats.ivory); for (let i = 0; i < 9; i++) p.boxC(0.15, 0.65, 0.06, -0.85 + i * 0.21, 0.85, 0.78, mats.dark) }, { enclosure: true, roof: true })
@@ -124,7 +125,7 @@ export function build(opts = {}) {
       const camera = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mats.dark); camera.rotation.x = Math.PI; camera.position.set(-6.6, 4.08, 3.8); group.add(camera)
       const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256
       const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace
-      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.51, 0.3), new THREE.MeshBasicMaterial({ map: texture })); screen.position.set(6.7, 1.18, -3.44); group.add(screen); display = { canvas, ctx: canvas.getContext('2d'), texture }
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.51, 0.3), new THREE.MeshBasicMaterial({ map: texture })); screen.position.set(6.7, 1.18, -3.44); group.add(screen); display = { canvas, ctx: canvas.getContext('2d'), texture }; equip.push({ key: 'plc-screen', category: '仪表', object: screen })
       for (const [i, key] of ['green', 'yellow', 'red'].entries()) { const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.12, 10), material(0x253949)); mesh.position.set(7.2, 2 + i * 0.14, 3.8); mesh.userData.lampColor = [0x39d998, 0xffbe5e, 0xff4b55][i]; lamps[key] = mesh; group.add(mesh) }
       return group
     } },
@@ -137,7 +138,7 @@ export function build(opts = {}) {
       return group
     } },
   ]
-  root.userData.chambers = chambers; root.userData.lamps = lamps
+  root.userData.chambers = chambers; root.userData.equip = equip; root.userData.lamps = lamps
   root.userData.setShellOpacity = value => { alpha = THREE.MathUtils.clamp(Number(value), 0.15, 1); mats.shell.opacity = alpha; mats.shell.transparent = alpha < 1; mats.shell.depthWrite = alpha >= 1 }
   root.userData.setRoofCut = value => { roofCut = !!value; root.traverse(node => { if (node.userData.roof || node.userData.enclosure) node.visible = !roofCut }) }
   root.userData.setCutProgress = value => root.userData.setRoofCut(Number(value) > 0.5)
@@ -159,7 +160,7 @@ export function build(opts = {}) {
     if (bubbles && root.userData.running) { const pos = bubbles.geometry.attributes.position; for (let i = 0; i < pos.count; i++) pos.setXYZ(i, -0.95 + (i % 6) * 0.38 + Math.sin(t + i) * 0.04, 0.55 + (t * (0.35 + i % 5 * 0.08) + i * 0.27) % 1.85, -1.8 + (i % 7) * 0.6); pos.needsUpdate = true }
     if (lamps.red) lamps.red.material.emissiveIntensity = root.userData.warning ? (Math.floor(t * 4) % 2 ? 2.2 : 0.08) : 0
   }
-  root.userData.stages = stages.map(stage => ({ ...stage, build: () => { if (disposed) return null; const group = stage.build(); root.add(group); root.userData.updateState(state); root.userData.setShellOpacity(alpha); root.userData.setRoofCut(roofCut); return group } }))
+  root.userData.stages = stages.map(stage => ({ ...stage, build: () => { if (disposed) return null; const group = stage.build(); root.add(group); root.userData.updateState(state); root.userData.setShellOpacity(alpha); root.userData.setRoofCut(roofCut); for (const entry of equip) entry.object.userData.__equip = entry; return group } }))
   root.userData.dispose = () => { if (disposed) return; disposed = true; const geometries = new Set(), materials = new Set(resources), textures = new Set(); root.traverse(node => { if (node.geometry) geometries.add(node.geometry); if (node.material) materials.add(node.material) }); for (const mat of materials) { for (const value of Object.values(mat)) if (value?.isTexture) textures.add(value); mat.dispose() } geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose()); root.removeFromParent(); root.clear() }
   if (!opts.progressive) root.userData.stages.forEach(stage => stage.build())
   root.userData.updateState(state)

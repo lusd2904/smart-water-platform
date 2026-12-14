@@ -1,7 +1,7 @@
 import * as THREE from 'three'
-import { P } from '../../../wwtp/twin3d/core/palette.js'
-import { M } from '../../../wwtp/twin3d/core/materials.js'
-import { PartBuilder } from '../../../wwtp/twin3d/core/builder.js'
+import { P } from '../../wwtp/twin3d/core/palette.js'
+import { M } from '../../wwtp/twin3d/core/materials.js'
+import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 
 export const meta = { type: 'hyd_sluice_gate', name: '水闸枢纽与生态鱼道', size: { w: 34, d: 42, h: 18 }, refs: [] }
 const ZS = [-10, -5, 0, 5, 10]

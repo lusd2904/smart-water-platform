@@ -113,6 +113,7 @@ function addPipe(root, points, color, radius = .25) { try { const fx = WaterEffe
 export default class WaterPlantWorld {
   constructor(host, { plant, processData, onSelect, onHover, onReady } = {}) {
     this.plant = plant; this.data = processData || {}; this.onSelect = onSelect; this.onHover = onHover; this.onReady = onReady; this.units = new Map(); this.effects = []; this.disposed = false
+    this.ownsEngine = !host?.root
     this.engine = host?.root ? host : new TwinEngine(host, { fov: 40, near: .1, far: 700, background: P.bg, clipping: true, shadowRadius: 4, onSelect: x => this.select(x), onHover, onReady })
     this.root = this.engine.root; this.cleanSite = buildSite(this.root, plant)
     this.views = VIEWS
@@ -184,5 +185,13 @@ export default class WaterPlantWorld {
   startPatrol() { this.engine.startPatrol([{ key: 'pre', position: new THREE.Vector3(-135, 20, 28), target: new THREE.Vector3(-72, 2, -20), title: '原水取水', note: '取水泵房→絮凝沉淀' }, { key: 'filter', position: new THREE.Vector3(5, 16, 32), target: new THREE.Vector3(0, 2, -20), title: '絮凝滤池', note: 'V滤与深度处理' }, { key: 'clear', position: new THREE.Vector3(135, 15, 30), target: new THREE.Vector3(90, 2, -20), title: '清水送水', note: '清水池→送水泵房' }]) }
   stopPatrol() { this.engine.stopPatrol() }
   setBackwash(on) { this.backwash = !!on; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: !!on }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.engine.markActive() }
-  dispose() { if (this.disposed) return; this.disposed = true; this.effects.forEach(e => e?.dispose?.()); this.cleanSite?.(); this.engine.dispose(); this.units.clear() }
+  dispose() {
+    if (this.disposed) return; this.disposed = true
+    this.engine.setTick?.(null)
+    for (const u of this.units.values()) { u.group?.removeFromParent(); release(u.group) }
+    this.effects.forEach(e => e?.dispose?.())
+    this.cleanSite?.()
+    this.units.clear()
+    if (this.ownsEngine) this.engine.dispose()
+  }
 }

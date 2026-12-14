@@ -11,7 +11,7 @@ export default function WaterPlant3D({ plant, processData, loading, onSelectStag
   const worldRef = useRef(null), latestRef = useRef(null)
   const [engineReady, setEngineReady] = useState(false), [view, setView] = useState('all')
   const [roofCut, setRoofCut] = useState(false), [shellAlpha, setShellAlpha] = useState(.84)
-  const [clipValue, setClipValue] = useState(3.5), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
+  const [clipValue, setClipValue] = useState(null), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
   const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null)
   const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => setHover(hit?.name || null) }), [])
   latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn }
@@ -74,7 +74,7 @@ export default function WaterPlant3D({ plant, processData, loading, onSelectStag
 
   return <TwinCanvas key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={VIEWS} activeView={view} onView={key => { worldRef.current?.stopPatrol(); setPatrol(false); setView(key) }}
     roofCut={roofCut} onRoofCut={setRoofCut} shellAlpha={shellAlpha} onShellAlpha={setShellAlpha}
-    clipRange={{ min: .5, max: 7.5, step: .2 }} clipValue={clipValue} onClipChange={setClipValue} clipLabel="剖切高度"
+    clipRange={{ min: .5, max: 7.5, step: .2 }} clipValue={clipValue} onClipChange={v => setClipValue(v >= 7.5 ? null : v)} clipLabel="剖切高度"
     patrol={patrol} onPatrol={setPatrol}
     labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={extraTools} legend={legend} hoverText={hover ? hover + ' · 点击查看工艺实测与合规判定' : null}
     loading={!engineReady ? '正在装配水厂三维场景…' : loading ? '正在同步工艺数据…' : null}
