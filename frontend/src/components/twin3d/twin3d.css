@@ -7,6 +7,14 @@
 .tw3-label-layer .t3-label-stem { position: absolute; top: 100%; width: 1px; background: rgba(125,211,252,.65); }
 .tw3-bar { position: absolute; z-index: 5; top: 12px; left: 12px; right: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 36px; padding: 6px; border: 1px solid rgba(91,148,192,.32); border-radius: 8px; background: rgba(5,17,31,.84); box-shadow: 0 8px 24px rgba(0,0,0,.25); backdrop-filter: blur(10px); }
 .tw3-view-group, .tw3-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tw3-quality { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid rgba(93,153,198,.28); border-radius: 999px; background: rgba(9,27,44,.78); }
+.tw3-quality-btn { min-height: 23px; padding: 2px 8px; border: 0; border-radius: 999px; color: #9bb9d0; background: transparent; font: inherit; cursor: pointer; }
+.tw3-quality-btn:hover, .tw3-quality-btn.tw3-active { color: #e0f7ff; background: rgba(20,91,128,.72); }
+.tw3-overlay-bar { display: flex; align-items: center; margin-left: auto; }
+.tw3-progress { position: absolute; z-index: 7; top: 0; left: 0; right: 0; height: 2px; overflow: visible; opacity: 0; transition: opacity .55s ease; pointer-events: none; background: rgba(85,159,202,.16); }
+.tw3-progress-visible { opacity: 1; }
+.tw3-progress > span { display: block; height: 100%; background: linear-gradient(90deg,#38bdf8,#a5f3fc); box-shadow: 0 0 9px rgba(56,189,248,.75); transition: width .24s ease; }
+.tw3-progress > small { position: absolute; top: 7px; left: 12px; padding: 3px 7px; border-radius: 4px; color: #b9d4e7; background: rgba(5,17,31,.72); font-size: 10px; opacity: .88; }
 .tw3-extra { margin-left: auto; }
 .tw3-btn { min-height: 27px; padding: 4px 9px; border: 1px solid rgba(93,153,198,.28); border-radius: 5px; color: #b8d7ed; background: rgba(17,42,66,.76); font: inherit; cursor: pointer; transition: background .16s, border-color .16s, color .16s; }
 .tw3-btn:hover, .tw3-btn.tw3-active { border-color: rgba(56,189,248,.72); color: #e0f7ff; background: rgba(20,91,128,.55); }

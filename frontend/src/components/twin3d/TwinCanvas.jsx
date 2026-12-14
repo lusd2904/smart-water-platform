@@ -4,9 +4,10 @@ import './twin3d.css'
 
 const EMPTY_OPTIONS = Object.freeze({})
 
-export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, legend, hoverText, loading, error, onEngineReady, children }) {
+export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, legend, hoverText, loading, error, onEngineReady, quality: qualityProp, onQualityChange, loadProgress, overlayBar, children }) {
   const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null)
   const [engine, setEngine] = useState(null), [initError, setInitError] = useState(null)
+  const [quality, setQuality] = useState(qualityProp || engineOpts.quality || 'balanced'), [progressVisible, setProgressVisible] = useState(false)
   latest.current = { engineOpts, onEngineReady }
   useEffect(() => {
     let instance
@@ -18,6 +19,12 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
     return () => { instance?.dispose(); engineRef.current = null }
   }, [])
   useEffect(() => { engine?.setViews(views || {}) }, [engine, views])
+  useEffect(() => { if (qualityProp) setQuality(qualityProp) }, [qualityProp])
+  useEffect(() => { engine?.setQuality(quality) }, [engine, quality])
+  const progress = typeof loadProgress === 'number' ? { pct: loadProgress } : loadProgress
+  const progressPct = progress == null ? 1 : Math.max(0, Math.min(1, (progress.pct ?? (progress.total ? progress.loaded / progress.total : 0)) > 1 ? (progress.pct ?? 0) / 100 : (progress.pct ?? (progress.total ? progress.loaded / progress.total : 0))))
+  useEffect(() => { if (loadProgress == null) { setProgressVisible(false); return } if (progressPct < 1) { setProgressVisible(true); return } const timer = setTimeout(() => setProgressVisible(false), 700); return () => clearTimeout(timer) }, [loadProgress, progressPct])
+  const changeQuality = mode => { setQuality(mode); engineRef.current?.setQuality(mode); onQualityChange?.(mode) }
   useEffect(() => { if (activeView != null) engine?.goView(activeView) }, [engine, activeView, views])
   useEffect(() => { if (roofCut != null) engine?.setRoofCut(roofCut) }, [engine, roofCut])
   useEffect(() => { if (shellAlpha != null) engine?.setShellOpacity(shellAlpha) }, [engine, shellAlpha])
@@ -37,8 +44,11 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
       {clipRange && <label className="tw3-control"><span>{clipLabel}</span><input aria-label={clipLabel} type="range" min={min} max={max} step={step} value={clipValue ?? max} onChange={e => { const value = Number(e.target.value); clipAxis === 'x' ? engine?.setClipX(value) : engine?.setClipY(value); onClipChange?.(value) }} /></label>}
       {onPatrol && <button type="button" aria-pressed={!!patrol} className={'tw3-btn' + (patrol ? ' tw3-active' : '')} onClick={() => onPatrol(!patrol)}>{patrol ? '停止巡检' : '自动巡检'}</button>}
       {onLabelsOn && <button type="button" aria-pressed={labelsOn !== false} className={'tw3-btn' + (labelsOn !== false ? ' tw3-active' : '')} onClick={() => onLabelsOn(labelsOn === false)}>{labelsOn !== false ? '隐藏标牌' : '显示标牌'}</button>}
+      <div className="tw3-quality" role="group" aria-label="清晰度">{[['ultra', '高清'], ['balanced', '均衡'], ['smooth', '流畅']].map(([mode, label]) => <button type="button" key={mode} aria-pressed={quality === mode} className={'tw3-quality-btn' + (quality === mode ? ' tw3-active' : '')} onClick={() => changeQuality(mode)}>{label}</button>)}</div>
       {extraTools && <div className="tw3-extra">{extraTools}</div>}
+      {overlayBar && <div className="tw3-overlay-bar">{overlayBar}</div>}
     </div>
+    {loadProgress != null && <div className={'tw3-progress' + (progressVisible ? ' tw3-progress-visible' : '')} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressPct * 100)} aria-label={progress?.currentName || '场景装配进度'}><span style={{ width: `${progressPct * 100}%` }} /><small>{progressPct < 1 ? (progress?.currentName || '场景装配中') : '场景就绪'}</small></div>}
     {legend && <div className="tw3-legend" data-blockers="">{legend}</div>}
     {hoverText && <div className="tw3-hover" data-blockers="">{hoverText}</div>}
     {loading && <div className="tw3-loading" data-blockers="" role="status"><span className="tw3-spinner" />{typeof loading === 'string' ? loading : '场景加载中'}</div>}

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { P, LOOK } from '../../pages/wwtp/twin3d/core/palette.js'
 import { LabelLayer } from '../../pages/wwtp/twin3d/labelLayer.js'
+import { createProgressiveLoader } from './asyncLoader.js'
 
 const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 const isMesh = o => o?.isMesh || o?.isInstancedMesh
@@ -11,10 +12,10 @@ export class TwinEngine {
   constructor(hostEl, options = {}) {
     if (!hostEl) throw new Error('TwinEngine requires a host element')
     this.host = hostEl; this.options = { fov: 40, near: 0.5, far: 4000, background: null, clipping: true, shadowRadius: 120, ...options }
-    this.disposed = false; this.t = 0; this.tick = null; this.activeUntil = 0; this.animations = []; this.views = {}; this.roofCut = false; this.shellAlpha = 1; this.labelsOn = true; this._clipValues = { x: null, y: null }
+    this.disposed = false; this.t = 0; this.tick = null; this.activeUntil = 0; this.animations = []; this.views = {}; this.roofCut = false; this.shellAlpha = 1; this.labelsOn = true; this._clipValues = { x: null, y: null }; this.qualityMode = 'balanced'; this._progressiveLoaders = new Set()
     const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: !this.options.background, powerPreference: 'high-performance' })
     try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; this.lowGpu = /swiftshader|llvmpipe|software/i.test(name) } catch { this.lowGpu = false }
-    renderer.setPixelRatio(this.lowGpu ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = LOOK.exposure
+    this._devicePixelRatio = window.devicePixelRatio || 1; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = LOOK.exposure
     renderer.shadowMap.enabled = !this.lowGpu; renderer.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.localClippingEnabled = !!this.options.clipping
     if (this.options.background != null) renderer.setClearColor(this.options.background, 1)
     renderer.domElement.className = 'tw3-canvas'; this.scene = new THREE.Scene(); this.scene.background = this.options.background == null ? null : new THREE.Color(this.options.background)
@@ -24,15 +25,22 @@ export class TwinEngine {
     this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); this.sun.position.set(this.options.shadowRadius * 0.8, this.options.shadowRadius * 1.3, this.options.shadowRadius * 0.9); this.sun.castShadow = !this.lowGpu; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -this.options.shadowRadius; this.sun.shadow.camera.right = this.sun.shadow.camera.top = this.options.shadowRadius; this.sun.shadow.camera.updateProjectionMatrix(); this.scene.add(this.sun, this.sun.target)
     const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-80, 90, -65); this.scene.add(fill)
     this.pmrem = new THREE.PMREMGenerator(renderer); this.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environment = this.environment; this.scene.environmentIntensity = LOOK.envIntensity
-    this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake)
+    this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake); this.controls.addEventListener('start', this._qualityBusy); this.controls.addEventListener('end', this._qualityIdle)
     this.labels = new LabelLayer(); this.labels.el.classList.add('tw3-label-layer'); this.host.append(renderer.domElement, this.labels.el)
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this._onMove = e => this._pointer(e, false); this._onClick = e => this._pointer(e, true)
     renderer.domElement.addEventListener('pointermove', this._onMove); renderer.domElement.addEventListener('click', this._onClick)
     this._visibility = () => { if (document.hidden) this._cancelFrame(); else this.markActive() }; document.addEventListener('visibilitychange', this._visibility)
     this.resizeObserver = new ResizeObserver(() => { this.resize(); this.markActive() }); this.resizeObserver.observe(hostEl); this.resize()
-    this._frame = null; this.markActive(1200); this.options.onReady?.(this)
+    this._frame = null; this.setQuality(this.options.quality || 'balanced'); this.markActive(1200); this.options.onReady?.(this)
   }
   _wake = () => this.markActive(1200)
+  _qualityBusy = () => { this._controlsMoving = true; if (this.qualityMode === 'balanced') this._setRenderDpr(Math.min(this._devicePixelRatio, 1.15)); this.markActive(1200) }
+  _qualityIdle = () => { this._controlsMoving = false; this._scheduleQualityRestore() }
+  _setRenderDpr(value) { const ratio = this.lowGpu ? 1 : value ?? this._qualityDpr(); if (Math.abs((this.renderer.getPixelRatio?.() || 1) - ratio) < 0.001) return; this.renderer.setPixelRatio(ratio); this.resize(); this.markActive(100) }
+  _qualityDpr() { if (this.lowGpu || this.qualityMode === 'smooth') return 1; if (this.qualityMode === 'ultra') return Math.min(this._devicePixelRatio, 2); return Math.min(this._devicePixelRatio, 1.75) }
+  _scheduleQualityRestore() { clearTimeout(this._qualityTimer); if (this.qualityMode !== 'balanced' || this.lowGpu) return; this._qualityTimer = setTimeout(() => { this._qualityTimer = null; if (!this.disposed && !this._controlsMoving && !this.animations.length) { this._setRenderDpr(this._qualityDpr()); this.markActive(50) } }, 180) }
+  setQuality(mode = 'balanced') { this.qualityMode = ['ultra', 'balanced', 'smooth'].includes(mode) ? mode : 'balanced'; this.renderer.shadowMap.enabled = !this.lowGpu && this.qualityMode !== 'smooth'; this.sun.castShadow = this.renderer.shadowMap.enabled; this._setRenderDpr(this.qualityMode === 'balanced' && this._controlsMoving ? Math.min(this._devicePixelRatio, 1.15) : this._qualityDpr()); this.refreshShadow(); return this.qualityMode }
+  mountProgressive(tasks, opts = {}) { let loader; const onDone = opts.onDone; loader = createProgressiveLoader(this.root, tasks, { ...opts, onDone: () => { this._progressiveLoaders.delete(loader); onDone?.(); this.markActive() } }); this._progressiveLoaders.add(loader); loader.start(); return loader }
   resize() { const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h, false); this.labels.el.style.width = `${this.renderer.domElement.clientWidth}px`; this.labels.el.style.height = `${this.renderer.domElement.clientHeight}px` }
   markActive(ms = 1000) { if (this.disposed) return; this.activeUntil = Math.max(this.activeUntil, performance.now() + ms); if (this._frame == null && !document.hidden) this._frame = requestAnimationFrame(this._animate) }
   _cancelFrame() { if (this._frame != null) cancelAnimationFrame(this._frame); this._frame = null }
@@ -41,6 +49,8 @@ export class TwinEngine {
     const dt = Math.min(0.05, Math.max(0, (now - (this.lastFrame || now)) / 1000)); this.lastFrame = now; this.t += dt
     let animating = false
     this.animations = this.animations.filter(a => { const p = Math.min(1, (now - a.start) / a.duration), k = ease(p); this.camera.position.lerpVectors(a.fromPos, a.toPos, k); this.controls.target.lerpVectors(a.fromTarget, a.toTarget, k); if (p >= 1) return false; animating = true; return true })
+    if (this._wasAnimating && !animating && !this._controlsMoving) this._scheduleQualityRestore()
+    this._wasAnimating = animating
     this.controls.update(); if (this.tick) this.tick(this.t, dt)
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
     const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
@@ -59,10 +69,11 @@ export class TwinEngine {
     this.markActive()
   }
   setViews(viewsMap = {}) { this.views = viewsMap || {}; this.markActive() }
-  goView(key, instant = false) { const view = this.views?.[key]; if (!view) return; if (view.position && view.target) this.flyTo(view.position, view.target, instant ? 0 : 0.8); else if (view.box?.isBox3) { const box = view.box; this.fitObject({ ...view, isObject3D: false, box }, view.padFactor || 1.28) } else if (view.position) this.flyTo(view.position, view.lookAt || view.target || new THREE.Vector3(), instant ? 0 : 0.8) }
-  flyTo(posVec, targetVec, dur = 0.7) { const pos = new THREE.Vector3().copy(posVec), target = new THREE.Vector3().copy(targetVec); if (dur <= 0) { this.camera.position.copy(pos); this.controls.target.copy(target); this.controls.update() } else this.animations.push({ fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target, start: performance.now(), duration: dur * 1000 }); this.markActive(Math.max(1000, dur * 1000 + 100)) }
+  goView(key, instant = false) { const view = this.views?.[key]; if (!view) return; const position = view.pos || view.position; if (position && view.target) this.flyTo(position, view.target, instant ? 0 : 0.8); else if (view.box?.isBox3) { const box = view.box; this.fitObject({ ...view, isObject3D: false, box }, view.padFactor || 1.28) } else if (position) this.flyTo(position, view.lookAt || view.target || new THREE.Vector3(), instant ? 0 : 0.8) }
+  _toVector3(value) { if (value?.isVector3) return value.clone(); if (Array.isArray(value)) return new THREE.Vector3(value[0] || 0, value[1] || 0, value[2] || 0); return new THREE.Vector3(value?.x || 0, value?.y || 0, value?.z || 0) }
+  flyTo(posVec, targetVec, dur = 0.7) { const pos = this._toVector3(posVec), target = this._toVector3(targetVec); if (dur <= 0) { this.camera.position.copy(pos); this.controls.target.copy(target); this.controls.update() } else { this.animations.push({ fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target, start: performance.now(), duration: dur * 1000 }); if (this.qualityMode === 'balanced') this._setRenderDpr(Math.min(this._devicePixelRatio, 1.15)) }; this.markActive(Math.max(1000, dur * 1000 + 100)) }
   fitObject(obj, padFactor = 1.28) { const box = obj?.isObject3D ? new THREE.Box3().setFromObject(obj) : obj?.box?.isBox3 ? obj.box : null; if (!box || box.isEmpty()) return; const sphere = box.getBoundingSphere(new THREE.Sphere()), dir = this.camera.position.clone().sub(this.controls.target); if (dir.lengthSq() < 1e-5) dir.set(1, 0.7, 1); dir.normalize(); const dist = Math.max(sphere.radius * padFactor / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)), 1); this.flyTo(sphere.center.clone().addScaledVector(dir, dist), sphere.center, 0.75) }
-  setRoofCut(cut) { this.roofCut = !!cut; this.root.traverse(o => { const mats = Array.isArray(o.material) ? o.material : [o.material]; if (o.userData?.roof || mats.some(m => m?.userData?.roof)) o.visible = !this.roofCut }); this.markActive() }
+  setRoofCut(cut) { this.roofCut = !!cut; let changed = false; this.root.traverse(o => { const mats = Array.isArray(o.material) ? o.material : [o.material]; if (o.userData?.roof || o.userData?.enclosure || mats.some(m => m?.userData?.roof || m?.userData?.enclosure)) { const visible = !this.roofCut; if (o.visible !== visible) changed = true; o.visible = visible } }); if (changed) this.refreshShadow(); this.markActive() }
   setShellOpacity(alpha) { this.shellAlpha = THREE.MathUtils.clamp(alpha, 0, 1); this.root.traverse(o => { if (!isMesh(o) || !o.userData?.shell) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; m.userData._tw3ShellOriginal ||= { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite }; const original = m.userData._tw3ShellOriginal; if (this.shellAlpha < 0.99) { m.transparent = true; m.depthWrite = false; m.opacity = this.shellAlpha } else { m.opacity = original.opacity; m.transparent = original.transparent; m.depthWrite = original.depthWrite } m.needsUpdate = true } }); this.markActive() }
   _setClip(axis, value) { this._clipValues[axis] = value; const plane = axis === 'y' ? this.clipPlaneY : this.clipPlaneX; plane.constant = value == null ? 9999 : value; const active = []; if (this._clipValues.x != null) active.push(this.clipPlaneX); if (this._clipValues.y != null) active.push(this.clipPlaneY); this.root.traverse(o => { if (!isMesh(o) || o.userData?.noClip) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; m.clippingPlanes = active.length ? active.slice() : null; m.clipShadows = active.length > 0; m.needsUpdate = true } }); this.markActive() }
   setClipY(y) { this._setClip('y', y) }
@@ -74,8 +85,8 @@ export class TwinEngine {
   setTick(fn) { this.tick = typeof fn === 'function' ? fn : null; if (this.tick) this.markActive(1e9); else this.markActive(400) }
   refreshShadow() { if (this.lowGpu) return; this.renderer.shadowMap.needsUpdate = true; this.markActive() }
   dispose() {
-    if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); this.resizeObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
-    this.controls.removeEventListener('change', this._wake); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('click', this._onClick); this.labels.clear(); this.labels.el.remove()
+    if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
+    this.controls.removeEventListener('change', this._wake); this.controls.removeEventListener('start', this._qualityBusy); this.controls.removeEventListener('end', this._qualityIdle); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('click', this._onClick); this.labels.clear(); this.labels.el.remove()
     const geometries = new Set(), materials = new Set(), textures = new Set()
     this.scene.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) materials.add(m) })
     for (const m of materials) { for (const value of Object.values(m)) if (value?.isTexture) textures.add(value); m.dispose() }

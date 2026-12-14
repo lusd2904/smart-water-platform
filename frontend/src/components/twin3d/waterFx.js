@@ -46,10 +46,62 @@ export function createWaterSurface({ width = 20, depth = 12, color = P.clarified
   const positions = geometry.attributes.position, base = Float32Array.from(positions.array)
   const material = new THREE.MeshStandardMaterial({ color, transparent: opacity < 1, opacity, roughness: 0.22, metalness: 0.06, side: THREE.DoubleSide })
   const mesh = new THREE.Mesh(geometry, material); mesh.receiveShadow = true
-  return { mesh, update(t = 0) {
+  let lastUpdate = -Infinity, lastPhase = null
+  return { mesh, update(t = 0, force = false) {
+    const phase = Math.floor(t * 30)
+    if (!force && (phase === lastPhase || (t - lastUpdate < 1 / 30))) return
+    lastPhase = phase; lastUpdate = t
     for (let i = 0; i < positions.count; i++) { const x = base[i * 3], z = base[i * 3 + 2]; positions.setY(i, base[i * 3 + 1] + waveAmp * (Math.sin(x * 0.72 + t * 1.7) * 0.58 + Math.sin(z * 0.93 - t * 1.25) * 0.42 + Math.sin((x + z) * 0.42 + t * 0.8) * 0.25)) }
     positions.needsUpdate = true; geometry.computeVertexNormals()
   }, setLevel(y) { mesh.position.y = y }, setColor(hex) { material.color.set(hex) }, dispose() { geometry.dispose(); material.dispose() } }
+}
+
+export function createWeatherAtmosphere(scene, { area = [120, 120], height = 42, count = 700 } = {}) {
+  const group = new THREE.Group(); group.name = 'TwinWeatherAtmosphere'; scene.add(group)
+  const previous = { fog: scene.fog, background: scene.background, environmentIntensity: scene.environmentIntensity }
+  const fogColor = new THREE.Color(0x26384c), fog = new THREE.FogExp2(fogColor, 0.00001)
+  const lights = []
+  scene.traverse(object => { if ((object.isLight) && object !== undefined) lights.push({ object, intensity: object.intensity }) })
+  const coords = new Float32Array(count * 6), rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(coords, 3))
+  const rainMat = new THREE.LineBasicMaterial({ color: 0xa8c9df, transparent: true, opacity: 0.62, depthWrite: false })
+  const rain = new THREE.LineSegments(rainGeo, rainMat); group.add(rain)
+  const drops = Array.from({ length: count }, () => ({ x: (Math.random() - 0.5) * area[0], y: Math.random() * height, z: (Math.random() - 0.5) * area[1], speed: 18 + Math.random() * 17, sway: Math.random() * 0.8 }))
+  const rippleCount = Math.max(12, Math.min(36, Math.round(count / 24))), ripples = []
+  for (let i = 0; i < rippleCount; i++) {
+    const rings = []
+    for (let layer = 0; layer < 3; layer++) {
+      const material = new THREE.MeshBasicMaterial({ color: 0x9bbbd0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.19, 20), material); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.035 + layer * 0.004; group.add(ring); rings.push(ring)
+    }
+    ripples.push({ rings, x: (Math.random() - 0.5) * area[0] * 0.82, z: (Math.random() - 0.5) * area[1] * 0.82, phase: Math.random(), speed: 0.32 + Math.random() * 0.38 })
+  }
+  let intensity = 0, elapsed = 0, lightningAt = 4 + Math.random() * 9, lightning = 0, disposed = false
+  function update(t, dt, stormIntensity = 0) {
+    if (disposed) return
+    const target = THREE.MathUtils.clamp(stormIntensity, 0, 1), delta = Math.max(0, Math.min(dt || 0, 0.1))
+    intensity += (target - intensity) * Math.min(1, delta * 2.4)
+    if (intensity < 0.002) intensity = 0
+    elapsed += delta
+    group.visible = intensity > 0
+    const darkness = intensity * 0.3
+    scene.fog = intensity ? fog : previous.fog
+    if (intensity) { fog.color.copy(fogColor); fog.density = 0.0003 + intensity * 0.0018; if (previous.background?.isColor) scene.background = previous.background.clone().lerp(fogColor, intensity * 0.32); scene.environmentIntensity = (previous.environmentIntensity ?? 1) * (1 - darkness) }
+    else { scene.background = previous.background; scene.environmentIntensity = previous.environmentIntensity }
+    for (const entry of lights) entry.object.intensity = entry.intensity * (1 - darkness) + (lightning > 0 ? entry.intensity * lightning * 0.12 : 0)
+    lightning = Math.max(0, lightning - delta * 2.3)
+    if (intensity >= 0.75 && elapsed >= lightningAt) { lightning = 0.25 + Math.random() * 0.22; lightningAt = elapsed + 7 + Math.random() * 15 }
+    if (!intensity) { rain.visible = false; return }
+    const rainPositions = rainGeo.attributes.position.array, slant = intensity * 0.24
+    drops.forEach((drop, i) => {
+      drop.y -= drop.speed * delta * (0.35 + intensity * 0.9); drop.x += delta * (drop.sway + intensity * 4)
+      if (drop.y < 0) { drop.y = height * (0.55 + Math.random() * 0.45); drop.x = (Math.random() - 0.5) * area[0]; drop.z = (Math.random() - 0.5) * area[1] }
+      const j = i * 6; rainPositions[j] = drop.x - slant; rainPositions[j + 1] = Math.min(height, drop.y + 0.9 + intensity * 1.8); rainPositions[j + 2] = drop.z; rainPositions[j + 3] = drop.x; rainPositions[j + 4] = drop.y; rainPositions[j + 5] = drop.z
+    })
+    rainGeo.attributes.position.needsUpdate = true; rain.visible = true; rainMat.opacity = 0.18 + intensity * 0.5
+    ripples.forEach(ripple => { ripple.phase = (ripple.phase + delta * ripple.speed * (0.4 + intensity)) % 1; ripple.rings.forEach((ring, layer) => { ring.position.x = ripple.x; ring.position.z = ripple.z; const p = (ripple.phase + layer / 3) % 1; ring.scale.setScalar(0.45 + p * 2.5); ring.material.opacity = intensity * (1 - p) * 0.34 }) })
+  }
+  function dispose() { if (disposed) return; disposed = true; scene.remove(group); release(group); scene.fog = previous.fog; scene.background = previous.background; scene.environmentIntensity = previous.environmentIntensity; for (const entry of lights) entry.object.intensity = entry.intensity }
+  return { group, update, dispose }
 }
 
 export function createFlowRibbon(points, { width = 0.8, color = C.lineWater, arrowColor = C.lineWaterArrow, speed = 0.8, yOffset = 0.05 } = {}) {
@@ -104,4 +156,4 @@ export function createBeaconRing({ radius = 2, height = 18, color = P.fault } = 
   return { group, update(t = 0, active = true) { const pulse = active ? 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(t * 3.2)) : 0.12; ringMat.opacity = pulse; ring.scale.setScalar(0.92 + (active ? 0.12 * Math.sin(t * 2.2) : 0)); beamMat.opacity = pulse * 0.58 }, setColor(hex) { ringMat.color.set(hex); beamMat.color.set(hex) }, dispose() { release(group); texture.dispose() } }
 }
 
-export const WaterEffects = Object.freeze({ createWaterSurface, createFlowRibbon, createFlowPipe, createBubbleField, createSprayJet, createRainField, createBeaconRing })
+export const WaterEffects = Object.freeze({ createWaterSurface, createFlowRibbon, createFlowPipe, createBubbleField, createSprayJet, createRainField, createBeaconRing, createWeatherAtmosphere })
