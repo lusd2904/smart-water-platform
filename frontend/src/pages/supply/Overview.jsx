@@ -14,11 +14,30 @@ import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import EightMapsBar from './EightMapsBar'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupFloat, SupKpi, SupSeg, SupRole, usePerm, SupAlarms, SUP_C,
   supNrwColor, supRateColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+
+const STORM_TIERS = [
+  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
+  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
+  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
+  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
+  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
+  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
+]
+const resolveStormTier = (rainMmH = 0) => {
+  const r = Number(rainMmH) || 0
+  if (r <= 0) return STORM_TIERS[0]
+  if (r < 15) return STORM_TIERS[1]
+  if (r < 30) return STORM_TIERS[2]
+  if (r < 45) return STORM_TIERS[3]
+  if (r < 70) return STORM_TIERS[4]
+  return STORM_TIERS[5]
+}
 
 const LAYERS = [
   ['rawPipe', '原水管线', '#38bdf8'],
@@ -68,6 +87,13 @@ export default function Overview() {
   const [ltab, setLtab] = useState('trend') // trend | energy | hourly
   const [rtab, setRtab] = useState('unit') // unit | energy
   const [deepLink, setDeepLink] = useState(null)
+  const [panelsOpen, setPanelsOpen] = useState(true)
+  const [stormOpen, setStormOpen] = useState(false)
+  const storm = useStormSim()
+  const stormRain = Number(storm.state?.rainMmH) || 0
+  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
+  const stormTier = resolveStormTier(stormRain)
+  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const entry = ['dmaId', 'pipeId', 'stationId', 'plantId'].map(key => [key, params.get(key)]).find(([, value]) => value)
@@ -297,17 +323,42 @@ export default function Overview() {
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
-    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag></div>
-    {deepLink && <SupFloat pos="tl" style={{ top: 118 }}><HudTag c="cyan">定位：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除定位"> ×</button></HudTag></SupFloat>}
+  return <SupStage3D m={m} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null}>
     <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" />
     <EightMapsBar active="overview" stage />
-    <SupFloat pos="tl" style={{ top: 162 }}>
-      <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>
-        <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
-        <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: c }} />{n}</span></label>)}</div>
-      <div className="row sup-mute">连贯三维管网（原水管→水厂→压力分区供水干支管→DMA/泵房/阀门） · 产销差 ≠ CJJ 92 漏损率</div>
-    </SupFloat>
+    <div style={{ position: 'absolute', top: 176, left: panelsOpen ? 440 : 20, right: panelsOpen ? 440 : 20, zIndex: 21, pointerEvents: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
+            <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
+            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}（不覆盖 NRW/RBL 实测）</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
+            {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
+          </div>
+        </div>
+      </div>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+        <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: panelsOpen ? 920 : '100%' }}>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag>
+              {deepLink && <HudTag c="cyan">定位：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除定位" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
+              <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
+            </div>
+          </div>
+          <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>
+            <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
+            <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: c }} />{n}</span></label>)}</div>
+          <div className="row sup-mute">连贯三维管网（原水管→水厂→压力分区供水干支管→DMA/泵房/阀门） · 产销差 ≠ CJJ 92 漏损率</div>
+        </SupFloat>
+      </div>
+    </div>
     {profileTarget && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={net.data} onClose={() => setProfileTarget(null)} /></Suspense>}
   </SupStage3D>
 }

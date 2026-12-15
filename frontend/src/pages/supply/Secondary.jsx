@@ -8,6 +8,7 @@ import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, star
 import { useApi } from '../../api'
 import { supApi } from './api'
 import EightMapsBar from './EightMapsBar'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, supRateColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supPie,
@@ -20,12 +21,30 @@ import PumpDiagnostics, { CleaningCountdown } from './pro/PumpDiagnostics'
 
 const Secondary3D = lazy(() => import('./sec3d/Secondary3D'))
 
+const STORM_TIERS = [
+  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
+  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
+  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
+  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
+  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
+  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
+]
+const resolveStormTier = (rainMmH = 0) => {
+  const r = Number(rainMmH) || 0
+  if (r <= 0) return STORM_TIERS[0]
+  if (r < 15) return STORM_TIERS[1]
+  if (r < 30) return STORM_TIERS[2]
+  if (r < 45) return STORM_TIERS[3]
+  if (r < 70) return STORM_TIERS[4]
+  return STORM_TIERS[5]
+}
+
 export const SUP_PH_ST = { running: ['green', '运行'], standby: ['gray', '备用'], fault: ['red', '故障'], offline: ['yellow', '离线'] }
 const ST_COLOR = { running: SUP_C.ok, standby: SUP_C.muted, fault: SUP_C.danger, offline: SUP_C.warn }
 const FILTERS = [['all', '全部'], ['issue', '有异常'], ['fault', '故障'], ['offline', '离线']]
 const ST_LV = { fault: 1, offline: 2 }
 
-function SecondaryGisBg({ all, tankMap, netData, showPipe, cur, pickRef, mapRef }) {
+function SecondaryGisBg({ all, tankMap, netData, showPipe, cur, pickRef, mapRef, panelsOpen }) {
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
   const landmarkRef = useRef(null)
@@ -77,7 +96,7 @@ function SecondaryGisBg({ all, tankMap, netData, showPipe, cur, pickRef, mapRef 
     landmarkRef.current?.update(items)
   }, [ready, map, ml, all])
   useSupFit3D(m, all.map(p => [p.lng, p.lat]), all.length ? 'ok' : '', { pad: SUP_FIT_PAD })
-  return <Map3D m={m} />
+  return <Map3D m={m} right={panelsOpen ? 452 : 24} />
 }
 
 export default function Secondary() {
@@ -101,6 +120,13 @@ export default function Secondary() {
   const [ltab, setLtab] = useState('clean') // clean | unit | mode | kwh
   const [showPipe, setShowPipe] = useState(true)
   const [viewMode, setViewMode] = useState('map')
+  const [panelsOpen, setPanelsOpen] = useState(true)
+  const [stormOpen, setStormOpen] = useState(false)
+  const storm = useStormSim()
+  const stormRain = Number(storm.state?.rainMmH) || 0
+  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
+  const stormTier = resolveStormTier(stormRain)
+  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
 
   const list = useMemo(() => all.filter(p => flt === 'all' ? true : flt === 'issue' ? p.issues?.length : p.status === flt), [all, flt])
   const cur = all.find(p => p.id === sel) || list[0] || all[0]
@@ -200,30 +226,57 @@ export default function Secondary() {
 
   const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 泵房室内 3D 孪生' : '返回城市地图'}</button>
   const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
-  return <><HudStage bg={viewMode === 'map' ? <SecondaryGisBg all={all} tankMap={tankMap} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : null}>
+  return <><HudStage bg={viewMode === 'map' ? <SecondaryGisBg all={all} tankMap={tankMap} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} panelsOpen={panelsOpen} /> : null}>
     {viewMode === 'map' && <>
     {kpis && <div className="sup-a-top">{kpis}</div>}
-    <HudCols left={left} right={right} top={112} />
+    <HudCols left={panelsOpen ? left : null} right={panelsOpen ? right : null} top={112} />
     <P5BPanel domain="supply" topic="secondary" title="二供安防 · 门禁 / 水浸 / 烟感" />
-    <EightMapsBar active="secondary" stage extra={switchBtn} />
-    <SupFloat pos="tl" style={{ top: 162 }}>
-      <div className="row">
-        <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
-        {Object.keys(SUP_PH_ST).map(s => <span key={s} className="sup-lg"><i style={{ background: ST_COLOR[s] }} />{SUP_PH_ST[s][1]} {k[s] ?? ''}</span>)}
+    <EightMapsBar active="secondary" stage />
+    <div style={{ position: 'absolute', top: 176, left: panelsOpen ? 440 : 20, right: panelsOpen ? 440 : 20, zIndex: 21, pointerEvents: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
+            <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
+            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}（不覆盖实时压力/水箱余氯/安防实测）</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
+            {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
+          </div>
+        </div>
+      </div>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+        <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', flex: '1 1 380px', maxWidth: panelsOpen ? (pop && cur ? 650 : 940) : 1120 }}>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {switchBtn}
+              <HudTag c="yellow">ext_seed 演示口径 · 非考核 · 安防未接入项显示未知</HudTag>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
+              <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
+            </div>
+          </div>
+          <div className="row">
+            <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
+            {Object.keys(SUP_PH_ST).map(s => <span key={s} className="sup-lg"><i style={{ background: ST_COLOR[s] }} />{SUP_PH_ST[s][1]} {k[s] ?? ''}</span>)}
+          </div>
+        </SupFloat>
+        {pop && cur && <SupPop icon="pump" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''}`} color={ST_COLOR[cur.status] || SUP_C.primary}
+          style={{ position: 'relative', right: 'auto', top: 'auto', flex: 'none' }}
+          onClose={() => setPop(false)} rows={[
+            ['状态 / 泵组运行', `${SUP_PH_ST[cur.status]?.[1] || cur.status} · ${curTank ? `${curTank.pumpsRunning}/${curTank.pumpsTotal}台 (故障${curTank.pumpsFault})` : '--'}`, ST_COLOR[cur.status]],
+            ['出水 / 设定压力', off ? '--' : `${fmt(cur.outP, 3)} / ${fmt(cur.setP, 2)} MPa`],
+            ['水箱液位 / 容积', off ? '--' : `${fmt(cur.tank, 0)}% / ${curTank ? fmt(curTank.tankM3, 0) + ' m³' : '--'}`],
+            ['水箱余氯 / 浊度', off ? '--' : `${fmt(cur.cl, 2)} mg/L · ${fmt(cur.turb, 2)} NTU`, !off && cur.cl < 0.05 ? SUP_C.danger : undefined],
+            ['水箱清洗到期(S07)', curTank ? `${cur.lastClean}（${curTank.cleanState} · 剩${curTank.remainDays}天）` : `${cur.lastClean}`],
+            ['二供吨水电耗(S14)', curTank ? `${fmt(curTank.kwhPerM3, 3)} kWh/m³` : '--'],
+          ]}
+          foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 泵房室内 3D 孪生</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink></>} />}
       </div>
-    </SupFloat>
-    {pop && cur && <SupPop icon="pump" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''}`} color={ST_COLOR[cur.status] || SUP_C.primary}
-      onClose={() => setPop(false)} rows={[
-        ['状态 / 泵组运行', `${SUP_PH_ST[cur.status]?.[1] || cur.status} · ${curTank ? `${curTank.pumpsRunning}/${curTank.pumpsTotal}台 (故障${curTank.pumpsFault})` : '--'}`, ST_COLOR[cur.status]],
-        ['出水 / 设定压力', off ? '--' : `${fmt(cur.outP, 3)} / ${fmt(cur.setP, 2)} MPa`],
-        ['水箱液位 / 容积', off ? '--' : `${fmt(cur.tank, 0)}% / ${curTank ? fmt(curTank.tankM3, 0) + ' m³' : '--'}`],
-        ['水箱余氯 / 浊度', off ? '--' : `${fmt(cur.cl, 2)} mg/L · ${fmt(cur.turb, 2)} NTU`, !off && cur.cl < 0.05 ? SUP_C.danger : undefined],
-        ['水箱清洗到期(S07)', curTank ? `${cur.lastClean}（${curTank.cleanState} · 剩${curTank.remainDays}天）` : `${cur.lastClean}`],
-        ['二供吨水电耗(S14)', curTank ? `${fmt(curTank.kwhPerM3, 3)} kWh/m³` : '--'],
-      ]}
-      foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 泵房室内 3D 孪生</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink></>} />}
+    </div>
     </>}
-    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 演示口径 · 非考核 · 安防未接入项显示未知</HudTag></div>
   </HudStage>
     {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} security={{ points: [
       { type: 'door', name: '门禁', status: cur?.door ?? null, online: cur?.door != null },

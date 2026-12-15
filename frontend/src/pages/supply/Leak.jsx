@@ -14,11 +14,30 @@ import { useApi } from '../../api'
 import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supNrwColor, SUP_LEGEND, supGrad,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs, SUP_C, SUP_KPI_H,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
+
+const STORM_TIERS = [
+  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
+  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
+  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
+  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
+  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
+  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
+]
+const resolveStormTier = (rainMmH = 0) => {
+  const r = Number(rainMmH) || 0
+  if (r <= 0) return STORM_TIERS[0]
+  if (r < 15) return STORM_TIERS[1]
+  if (r < 30) return STORM_TIERS[2]
+  if (r < 45) return STORM_TIERS[3]
+  if (r < 70) return STORM_TIERS[4]
+  return STORM_TIERS[5]
+}
 
 const DmaLeak3D = lazy(() => import('./dma3d/DmaLeak3D'))
 const HglProfileCard = lazy(() => import('./HglProfileCard'))
@@ -85,6 +104,13 @@ export default function Leak() {
   const [showPipe, setShowPipe] = useState(true)
   const [showValve, setShowValve] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [panelsOpen, setPanelsOpen] = useState(true)
+  const [stormOpen, setStormOpen] = useState(false)
+  const storm = useStormSim()
+  const stormRain = Number(storm.state?.rainMmH) || 0
+  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
+  const stormTier = resolveStormTier(stormRain)
+  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
   const [toast, say] = useSupToast()
 
   const cur = cjjDmas.find(x => x.id === sel) || cjjDmas[0] || legDmas[0]
@@ -293,35 +319,60 @@ export default function Leak() {
   </>
 
   const stageChildren = <>
-    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed / 模型估算 · 演示口径 · 非考核</HudTag></div>
     <P5BPanel domain="supply" topic="leak" title="管龄材质 · 水泵健康" />
-    {deepLink && <SupFloat pos="tl" style={{ top: 118 }}><HudTag c="cyan">筛选：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除筛选"> ×</button></HudTag></SupFloat>}
     {toast}
-    <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage
-      extra={<><SupSeg value={scene} onChange={setScene} options={[['gis', 'GIS 地图'], ['dma3d', 'DMA 水力 3D']]} /><SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} /></>} />
-    {scene === 'gis' && <SupFloat pos="tl" style={{ top: 162 }}>
-      <div className="row">
-        <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
-        <label><input type="checkbox" checked={showDma} onChange={e => setShowDma(e.target.checked)} />DMA分区柱</label>
-        <label><input type="checkbox" checked={showValve} onChange={e => setShowValve(e.target.checked)} />阀门/大口径</label>
+    <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage />
+    <div style={{ position: 'absolute', top: 176, left: panelsOpen ? 440 : 20, right: panelsOpen ? 440 : 20, zIndex: 21, pointerEvents: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
+            <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
+            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}（不覆盖 CJJ 92 RBL/MNF/NRW 审计口径）</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
+            {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
+          </div>
+        </div>
+      </div>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+        {scene === 'gis' && <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', flex: '1 1 380px', maxWidth: panelsOpen ? (pop && cur ? 650 : 940) : 1120 }}>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <SupSeg value={scene} onChange={setScene} options={[['gis', 'GIS 地图'], ['dma3d', 'DMA 水力 3D']]} />
+              <SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} />
+              <HudTag c="yellow">ext_seed / 模型估算 · 演示口径 · 非考核</HudTag>
+              {deepLink && <HudTag c="cyan">筛选：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除筛选" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
+              <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
+            </div>
+          </div>
+          <div className="row">
+            <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />供水管网</label>
+            <label><input type="checkbox" checked={showDma} onChange={e => setShowDma(e.target.checked)} />DMA分区柱</label>
+            <label><input type="checkbox" checked={showValve} onChange={e => setShowValve(e.target.checked)} />阀门/大口径</label>
+            <span className="sup-lg"><i style={{ background: SUP_C.ok }} />RBL ≤10%(一级)</span>
+            <span className="sup-lg"><i style={{ background: SUP_C.warn }} />10–12%(二级)</span>
+            <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;12% / MNF超阈</span>
+            <span className="sup-mute">点击管段执行爆管关阀模拟</span>
+          </div>
+          {view === 'network' && bd && <div className="row sup-burst-legend"><span>爆管 <b>{bd.pipe?.name || '--'}</b></span><span>受影响管段 {bd.affectedPipeIds?.length || 0} 段</span><span>必关阀 {(bd.primaryValves || []).length} 座</span><span>波及 DMA {burstDmaIds.size} 个 / {fmt(bd.impactHouseholds, 0)} 户</span></div>}
+        </SupFloat>}
+        {scene === 'gis' && pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
+          style={{ position: 'relative', right: 'auto', top: 'auto', flex: 'none' }}
+          onClose={() => setPop(false)} rows={[
+            ['CJJ 92 RWL / RBL', `${fmt(cur.rwl, 2)}% / ${fmt(cur.rbl, 2)}%`, rblColor(cur.rbl)],
+            ['产销差 NRW(对照)', `${fmt(cur.nrw, 2)}%`],
+            ['MNF / 合法夜间', `${fmt(cur.mnf, 1)} / ${fmt(cur.nightLegitM3h, 1)} m³/h`],
+            ['净漏失(扣合法后)', `${fmt(cur.netLeakM3h, 1)} m³/h`, cur.mnfOver ? SUP_C.danger : SUP_C.ok],
+            ['真实/表观漏失(日)', `${fmt(cur.realLossM3d, 0)} / ${fmt(cur.apparentLossM3d, 0)} m³`],
+          ]}
+          foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
       </div>
-      <div className="row">
-        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />RBL ≤10%(一级)</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />10–12%(二级)</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;12% / MNF超阈</span>
-        <span className="sup-mute">点击管段执行爆管关阀模拟</span>
-      </div>
-      {view === 'network' && bd && <div className="row sup-burst-legend"><span>爆管 <b>{bd.pipe?.name || '--'}</b></span><span>受影响管段 {bd.affectedPipeIds?.length || 0} 段</span><span>必关阀 {(bd.primaryValves || []).length} 座</span><span>波及 DMA {burstDmaIds.size} 个 / {fmt(bd.impactHouseholds, 0)} 户</span></div>}
-    </SupFloat>}
-    {scene === 'gis' && pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
-      onClose={() => setPop(false)} rows={[
-        ['CJJ 92 RWL / RBL', `${fmt(cur.rwl, 2)}% / ${fmt(cur.rbl, 2)}%`, rblColor(cur.rbl)],
-        ['产销差 NRW(对照)', `${fmt(cur.nrw, 2)}%`],
-        ['MNF / 合法夜间', `${fmt(cur.mnf, 1)} / ${fmt(cur.nightLegitM3h, 1)} m³/h`],
-        ['净漏失(扣合法后)', `${fmt(cur.netLeakM3h, 1)} m³/h`, cur.mnfOver ? SUP_C.danger : SUP_C.ok],
-        ['真实/表观漏失(日)', `${fmt(cur.realLossM3d, 0)} / ${fmt(cur.apparentLossM3d, 0)} m³`],
-      ]}
-      foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
+    </div>
     {profileTarget && scene === 'gis' && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={nd} onClose={() => setProfileTarget(null)} /></Suspense>}
   </>
   if (scene === 'dma3d') {
@@ -331,7 +382,7 @@ export default function Leak() {
         onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setProfileTarget({ pipeId: Number(id) || id }); setView('network') } }} onClose={() => setScene('gis')} />
     </Suspense></div></>
   }
-  return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={left} right={right}>{stageChildren}</LeakGisStage>
+  return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null}>{stageChildren}</LeakGisStage>
 }
 
 function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, showValve, pickRef, pickPipeRef, kpis, left, right, children }) {

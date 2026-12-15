@@ -6,6 +6,7 @@ import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, star
 import { useApi } from '../../api'
 import { supApi } from './api'
 import EightMapsBar from './EightMapsBar'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import { SupFloat, SupPop, SupKpi, SupSeg, SUP_C, SUP_LEGEND, supTimeAxis, supValAxis, supLine, supLimit, supGrad } from './common'
 import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 import { HudStage, HudCols } from '../../components/hud'
@@ -13,6 +14,24 @@ import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 
 const RuralSupply3D = lazy(() => import('./rural3d/RuralSupply3D'))
+
+const STORM_TIERS = [
+  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
+  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
+  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
+  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
+  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
+  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
+]
+const resolveStormTier = (rainMmH = 0) => {
+  const r = Number(rainMmH) || 0
+  if (r <= 0) return STORM_TIERS[0]
+  if (r < 15) return STORM_TIERS[1]
+  if (r < 30) return STORM_TIERS[2]
+  if (r < 45) return STORM_TIERS[3]
+  if (r < 70) return STORM_TIERS[4]
+  return STORM_TIERS[5]
+}
 
 const ST_COLOR = { running: SUP_C.ok, warn: SUP_C.warn, offline: SUP_C.muted, fault: SUP_C.danger }
 const ST_TAG = { running: ['green', '正常'], warn: ['yellow', '预警'], offline: ['gray', '离线'], fault: ['red', '故障'] }
@@ -35,7 +54,7 @@ function ReadingCell({ reading, digits = 2, unit = '' }) {
   </span>
 }
 
-function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef }) {
+function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panelsOpen }) {
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
   const landmarkRef = useRef(null)
@@ -78,7 +97,7 @@ function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef }) {
     landmarkRef.current?.update(items)
   }, [ready, map, ml, list])
   useSupFit3D(m, list.map(s => [s.lng, s.lat]), list.length ? 'ok' : '', { pad: SUP_FIT_PAD })
-  return <Map3D m={m} />
+  return <Map3D m={m} right={panelsOpen ? 452 : 24} />
 }
 
 export default function RuralSupply() {
@@ -89,6 +108,13 @@ export default function RuralSupply() {
   const [pop, setPop] = useState(false)
   const [viewMode, setViewMode] = useState('map')
   const [adviceKind, setAdviceKind] = useState('')
+  const [panelsOpen, setPanelsOpen] = useState(true)
+  const [stormOpen, setStormOpen] = useState(false)
+  const storm = useStormSim()
+  const stormRain = Number(storm.state?.rainMmH) || 0
+  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
+  const stormTier = resolveStormTier(stormRain)
+  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
 
   const res = useApi(() => supApi.ruralSupply({ kind, town }), [kind, town])
   const net = useApi(() => supApi.network(), [])
@@ -202,27 +228,55 @@ export default function RuralSupply() {
 
   const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 水站 3D 透视' : '返回城市地图'}</button>
   const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
-  return <><HudStage bg={viewMode === 'map' ? <RuralSupplyGisBg list={list} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} /> : null}>
+  return <><HudStage bg={viewMode === 'map' ? <RuralSupplyGisBg list={list} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} panelsOpen={panelsOpen} /> : null}>
     {viewMode === 'map' && <>
     {kpis && <div className="sup-a-top">{kpis}</div>}
-    <HudCols left={left} right={right} top={112} />
-    <EightMapsBar stage extra={<><HudTag c="yellow">演示数据 · ext_seed / 推算</HudTag>{switchBtn}</>} />
-    <SupFloat pos="tl" style={{ top: 162 }}>
-      <div className="row">
-        <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />叠加延伸管网</label>
-        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />正常</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.warn }} />预警</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />故障</span>
-        <span className="sup-mute">大点=联村水站 · 小点=单村水站</span>
+    <HudCols left={panelsOpen ? left : null} right={panelsOpen ? right : null} top={112} />
+    <EightMapsBar stage />
+    <div style={{ position: 'absolute', top: 176, left: panelsOpen ? 440 : 20, right: panelsOpen ? 440 : 20, zIndex: 21, pointerEvents: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
+            <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
+            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 村镇{stormTier.rural} · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak}（绝不覆盖缺测/过期读数与演示分区口径）</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
+            {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
+          </div>
+        </div>
+      </div>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
+        <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', flex: '1 1 380px', maxWidth: panelsOpen ? (pop && cur ? 650 : 940) : 1120 }}>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {switchBtn}
+              <HudTag c="yellow">演示数据 · ext_seed / 推算</HudTag>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
+              <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
+            </div>
+          </div>
+          <div className="row">
+            <label><input type="checkbox" checked={showPipe} onChange={e => setShowPipe(e.target.checked)} />叠加延伸管网</label>
+            <span className="sup-lg"><i style={{ background: SUP_C.ok }} />正常</span>
+            <span className="sup-lg"><i style={{ background: SUP_C.warn }} />预警</span>
+            <span className="sup-lg"><i style={{ background: SUP_C.danger }} />故障</span>
+            <span className="sup-mute">大点=联村水站 · 小点=单村水站</span>
+          </div>
+        </SupFloat>
+        {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[cur.status] || SUP_C.primary}
+          style={{ position: 'relative', right: 'auto', top: 'auto', flex: 'none' }}
+          onClose={() => setPop(false)} rows={[
+            ['供水方式', cur.sourceType],
+            ['覆盖规模', `${cur.villages} 村 · ${cur.households} 户 · ${fmt(cur.designM3d, 0)} m³/d`],
+            ['实时水压 / 流量', displayReading(cur.readings?.pressMPa, 3, 'MPa') + ' · ' + displayReading(cur.readings?.flowM3h, 1, 'm³/h')],
+            ['余氯 / 浊度', displayReading(cur.readings?.cl, 2, 'mg/L') + ' · ' + displayReading(cur.readings?.turb, 2, 'NTU')],
+          ]} foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 水站 3D 透视</button><HudDeepLink to="/biz/work/alarms" params={{ plantId: cur.plantId, kw: cur.name, status: 'all' }}>去业务系统处置异常</HudDeepLink></>} />}
       </div>
-    </SupFloat>
-    {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[cur.status] || SUP_C.primary}
-      onClose={() => setPop(false)} rows={[
-        ['供水方式', cur.sourceType],
-        ['覆盖规模', `${cur.villages} 村 · ${cur.households} 户 · ${fmt(cur.designM3d, 0)} m³/d`],
-        ['实时水压 / 流量', displayReading(cur.readings?.pressMPa, 3, 'MPa') + ' · ' + displayReading(cur.readings?.flowM3h, 1, 'm³/h')],
-        ['余氯 / 浊度', displayReading(cur.readings?.cl, 2, 'mg/L') + ' · ' + displayReading(cur.readings?.turb, 2, 'NTU')],
-      ]} foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 水站 3D 透视</button><HudDeepLink to="/biz/work/alarms" params={{ plantId: cur.plantId, kw: cur.name, status: 'all' }}>去业务系统处置异常</HudDeepLink></>} />}
+    </div>
     </>}
   </HudStage>
     {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} onClose={() => setViewMode('map')} /></Suspense></div>}

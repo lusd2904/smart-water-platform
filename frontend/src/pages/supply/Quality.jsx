@@ -9,11 +9,30 @@ import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
 import QualityJourney from './pro/QualityJourney'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupKpi, SupSeg, SupRole, usePerm, supRateColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs,
 } from './common'
 import { SupPanelMap3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD_PANEL } from './stage3d'
+
+const STORM_TIERS = [
+  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
+  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
+  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
+  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
+  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
+  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
+]
+const resolveStormTier = (rainMmH = 0) => {
+  const r = Number(rainMmH) || 0
+  if (r <= 0) return STORM_TIERS[0]
+  if (r < 15) return STORM_TIERS[1]
+  if (r < 30) return STORM_TIERS[2]
+  if (r < 45) return STORM_TIERS[3]
+  if (r < 70) return STORM_TIERS[4]
+  return STORM_TIERS[5]
+}
 
 const KIND = { factory: ['blue', '出厂水'], network: ['green', '管网水'], tap: ['gray', '末梢水'] }
 const KIND_R = { factory: 6.5, network: 5, tap: 4.2 }
@@ -81,6 +100,13 @@ export default function Quality() {
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('cl')
   const [sceneMode, setSceneMode] = useState('pro')
+  const [hideSide, setHideSide] = useState(false)
+  const [stormOpen, setStormOpen] = useState(false)
+  const storm = useStormSim()
+  const stormRain = Number(storm.state?.rainMmH) || 0
+  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
+  const stormTier = resolveStormTier(stormRain)
+  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
   const pickQualityPoint = useCallback(point => setSel(point.id), [])
 
   const list = useMemo(() => all.filter(p => (!kind || p.kind === kind) && (!onlyBad || p.issues?.length)), [all, kind, onlyBad])
@@ -151,12 +177,13 @@ export default function Quality() {
   const rc = k.rate != null ? supRateColor(k.rate) : undefined
 
   return <div className="sup-ce">
-    <div style={{ position: 'absolute', top: 74, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag></div>
     <EightMapsBar active="quality" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>点位</span>
       <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
       <SupSeg value={onlyBad ? 'bad' : 'all'} onChange={v => setOnlyBad(v === 'bad')} options={[['all', '全部'], ['bad', `超标 ${k.over || 0}`]]} />
       <P5BPanel domain="supply" topic="quality" title="水质投诉热力 · 低余氯对照" compact />
+      <HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag>
+      <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
     </>} />
 
     <HudKpis>
@@ -175,11 +202,24 @@ export default function Quality() {
         c={ck.labFailCount ? SUP_C.warn : SUP_C.ok} sub={`GB 5749 全项 · 超标 ${ck.labFailCount ?? 0} 项`} />
     </HudKpis>
 
-    <div className="sup-grid" style={{ gridTemplateColumns: '1.2fr 1.1fr 0.95fr', gridTemplateRows: 'minmax(0,1fr) minmax(0,1fr)' }}>
-      <HudPanel title={sceneMode === 'gis' ? '水质点位与管网' : sceneMode === 'pro' ? '四级水质保障链' : '全流程水质剖面'} icon="map" ext={<SupSeg value={sceneMode} onChange={setSceneMode} options={[["pro", "达标漏斗"], ["gis", "GIS"], ["chain", "水质链 3D"]]} />} noPad style={{ gridRow: 'span 2' }}>
+    {(stormActive || stormOpen) && <div className="sup-8bar" style={{ flex: 'none', justifyContent: 'space-between', borderColor: 'rgba(56,189,248,.45)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
+        <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
+        <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}（不覆盖在线实测与 GB 5749 化验缺测态）</span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+        {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
+        {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
+      </div>
+    </div>}
+
+    <div className="sup-grid" style={{ gridTemplateColumns: hideSide ? '1fr' : '1.2fr 1.1fr 0.95fr', gridTemplateRows: hideSide ? 'minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr)' }}>
+      <HudPanel title={sceneMode === 'gis' ? '水质点位与管网' : sceneMode === 'pro' ? '四级水质保障链' : '全流程水质剖面'} icon="map" ext={<><SupSeg value={sceneMode} onChange={setSceneMode} options={[["pro", "达标漏斗"], ["gis", "GIS"], ["chain", "水质链 3D"]]} /><button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button></>} noPad style={{ gridRow: hideSide ? 'span 1' : 'span 2' }}>
         {sceneMode === 'pro' ? <QualityJourney points={all} rawData={raw.data} rawError={raw.error} onStage={kind => { setKind(kind); setOnlyBad(false); setSel(null); setRtab('points') }} /> : sceneMode === 'gis' ? <QualityGisMap all={all} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('pro')} /></Suspense>}
       </HudPanel>
 
+      {!hideSide && <>
       <HudPanel title={rtab === 'points' ? '监测点判定' : rtab === 'closure' ? '末梢不合格闭环台账(S08)' : '出厂水 GB 5749 全项(S03/X44)'} icon="list"
         ext={<SupSeg value={rtab} onChange={setRtab} options={[['points', '点位判定'], ['closure', `闭环(${ck.openClosures ?? 0})`], ['gb5749', 'GB 5749']]} />}>
         {rtab === 'points' && <>
@@ -207,6 +247,7 @@ export default function Quality() {
       <HudPanel title={`按${grp}末梢平均余氯`} icon="drop" ext={<span className="sup-ext">≥0.05 mg/L</span>} bodyStyle={{ padding: '6px 8px' }}>
         {unitO ? (d.byUnit?.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : loading(ov)}
       </HudPanel>
+      </>}
     </div>
   </div>
 }
