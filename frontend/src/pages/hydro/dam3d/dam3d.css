@@ -5,7 +5,7 @@
   min-height: 460px;
   overflow: hidden;
   color: #dceaf7;
-  background: #040b16;
+  background: #9bcbed;
   border: 1px solid rgba(91, 145, 190, .32);
   border-radius: 12px;
   box-shadow: 0 18px 54px rgba(0, 0, 0, .38), inset 0 0 44px rgba(30, 93, 142, .08);
@@ -15,6 +15,13 @@
 .dam3-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .dam3-canvas .tw3-host { border-radius: inherit; }
 .dam3-canvas .tw3-hover { right: 520px; }
+.dam3-theme-toggle { position: absolute; z-index: 6; top: 14px; left: 16px; padding: 7px 12px; border: 1px solid rgba(36, 107, 149, .44); border-radius: 7px; color: #173d56; background: rgba(235, 248, 255, .86); box-shadow: 0 4px 14px rgba(16, 53, 76, .16); font: 600 12px/1.2 Inter, "PingFang SC", sans-serif; cursor: pointer; pointer-events: auto; }
+.dam3-storm-controls { position: absolute; z-index: 5; left: 16px; bottom: 10px; width: min(900px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 5px; pointer-events: auto; }
+.dam3-storm-controls .storm-sim-bar { position: relative; left: auto; bottom: auto; width: 100%; max-width: none; margin: 0; transform: none; box-sizing: border-box; }
+.dam3-storm-levels { display: flex; align-items: center; gap: 5px; overflow-x: auto; padding: 3px 5px; border: 1px solid rgba(65, 126, 162, .3); border-radius: 7px; background: rgba(226, 243, 253, .86); }
+.dam3-storm-levels button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid rgba(65, 126, 162, .28); border-radius: 5px; color: #31556b; background: rgba(255, 255, 255, .62); font: 11px/1.2 Inter, "PingFang SC", sans-serif; cursor: pointer; }
+.dam3-storm-levels button small { color: #628096; font-size: 9px; }
+.dam3-storm-levels button.is-active { border-color: #1388b7; color: #075979; background: #d2f0fc; box-shadow: inset 0 0 0 1px rgba(19, 136, 183, .12); }
 
 .dam3-right-rail {
   position: absolute;
@@ -101,6 +108,8 @@
   .dam3-stage { height: 72vh; min-height: 520px; }
   .dam3-right-rail { top: 58px; right: 8px; width: calc(100% - 16px); max-height: calc(100% - 140px); }
   .dam3-canvas .tw3-hover { display: none; }
+  .dam3-theme-toggle { top: 8px; left: 8px; }
+  .dam3-storm-controls { left: 8px; bottom: 8px; width: calc(100% - 16px); }
   .dam3-float { padding: 9px; }
   .dam3-name-tag { left: 8px; bottom: 139px; }
   .dam3-readonly-tag { left: 8px; bottom: 180px; }

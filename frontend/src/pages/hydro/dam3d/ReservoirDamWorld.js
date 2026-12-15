@@ -32,6 +32,7 @@ export const RESERVOIR_VIEWS = Object.freeze({
   all: { name: '枢纽全景', position: new THREE.Vector3(150, 105, 165), target: new THREE.Vector3(0, 5, 0) },
   reset: { name: '复位视角', position: new THREE.Vector3(150, 105, 165), target: new THREE.Vector3(0, 5, 0) },
   spillway: { name: '溢洪道闸门', position: new THREE.Vector3(54, 38, 42), target: new THREE.Vector3(0, 9, 0) },
+  sensors: { name: '大坝测点', position: new THREE.Vector3(27, 21, 31), target: new THREE.Vector3(-2, 10, 0) },
   stilling: { name: '消力池泄洪', position: new THREE.Vector3(88, 28, 34), target: new THREE.Vector3(21, 3, 0) },
   corridor: { name: '大坝X光廊道', position: new THREE.Vector3(48, 19, 52), target: new THREE.Vector3(0, 8, 0) },
   basin: { name: '库区鸟瞰', position: new THREE.Vector3(-88, 96, 42), target: new THREE.Vector3(-27, 8, 0) },
@@ -418,6 +419,8 @@ export class ReservoirDamWorld {
     this.lastFrame = engine.t || 0
     this.lastFrameAt = performance.now()
     this.weatherFadeUntil = 0
+    this.theme = 'day'
+    this.themeMaterials = new WeakMap()
     this.lowGpuFrame = null
     this.detailsReady = false
     this.labelsReady = false
@@ -442,6 +445,7 @@ export class ReservoirDamWorld {
       this.engine._recordTiming?.('fix13h-reservoir-placeholder-build-start', { modelCount: MODEL_IDS.slice(0, 2).length })
       for (const id of MODEL_IDS.slice(0, 2)) {
         const model = normalizeLowGpuMaterials(buildFallback(id), this.engine)
+        this.applyTheme(this.theme, model)
         this.modelGroups[id] = model; this.models.push(model); placeholder.add(model)
       }
       if (this.engine.lowGpu) this.placeholderMaterials = simplifyLowGpuPlaceholder(placeholder)
@@ -482,6 +486,7 @@ export class ReservoirDamWorld {
       this.engine._recordTiming?.('fix13g-reservoir-model-stage', { model: id, importMs: Math.round(importMs), modelBuildMs: Math.round(modelBuildMs), sliceCount: slices.count, maxSliceMs: Math.round(slices.maxMs) })
       const normalizeStarted = performance.now()
       const model = normalizeLowGpuMaterials(instance || buildFallback(id), this.engine)
+      this.applyTheme(this.theme, model)
       this.engine._recordTiming?.('fix13g-reservoir-normalize-stage', { model: id, duration: Math.round(performance.now() - normalizeStarted) })
       if (this.disposed || this.engine.disposed) { releaseModel(model); return null }
       model.name ||= id
@@ -580,6 +585,37 @@ export class ReservoirDamWorld {
         if (this.weather.group.parent !== this.root) this.root.add(this.weather.group)
       }
     } catch { this.weather = null }
+  }
+
+  applyTheme(theme = 'day', root = this.engine.scene) {
+    if (this.disposed) return
+    this.theme = theme === 'night' ? 'night' : 'day'
+    const night = this.theme === 'night'
+    const scene = this.engine.scene
+    if (root === scene) {
+      scene.background?.setHex(night ? 0x07111f : 0x9bcbed)
+      this.engine.renderer.setClearColor(night ? 0x07111f : 0x9bcbed, 1)
+    }
+    root.traverse(object => {
+      if (object.isHemisphereLight) {
+        object.color.setHex(night ? 0x7895c5 : 0xdaf2ff)
+        object.groundColor.setHex(night ? 0x18243c : 0x64745f)
+        object.intensity = night ? 0.48 : 1.45
+      } else if (object.isDirectionalLight) {
+        if (object === this.engine.sun) { object.color.setHex(night ? 0x7f9bc9 : 0xfff0cc); object.intensity = night ? 0.28 : 1.7 }
+        else { object.color.setHex(night ? 0x536eaa : 0xd9efff); object.intensity = night ? 0.2 : 0.72 }
+      }
+      const materials = object.material ? (Array.isArray(object.material) ? object.material : [object.material]) : []
+      for (const material of materials) {
+        if (!material?.color?.isColor) continue
+        let base = this.themeMaterials.get(material)
+        if (!base) { base = { color: material.color.clone(), emissiveIntensity: material.emissiveIntensity }; this.themeMaterials.set(material, base) }
+        material.color.copy(base.color).multiplyScalar(night ? 0.66 : 1.08)
+        if (material.emissive?.isColor) material.emissiveIntensity = night ? Math.max(base.emissiveIntensity || 0, 0.42) : base.emissiveIntensity
+      }
+    })
+    if (root === scene) this.engine.refreshShadow?.()
+    this.engine.markActive?.(0)
   }
 
   installDischargeSpray() {
@@ -695,7 +731,7 @@ export class ReservoirDamWorld {
     if (shouldFit && baseline && camera.position.distanceToSquared(baseline.position) < 1e-6 && this.engine.controls.target.distanceToSquared(baseline.target) < 1e-6) this.engine.goView('reset', true)
   }
   startPatrol(onChange) {
-    const keys = ['basin', 'spillway', 'stilling']
+    const keys = ['basin', 'sensors', 'spillway', 'stilling']
     const points = keys.map(key => {
       const view = RESERVOIR_VIEWS[key]
       return { position: view.position.clone(), target: view.target.clone(), key }

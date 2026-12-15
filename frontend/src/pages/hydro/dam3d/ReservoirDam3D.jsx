@@ -2,7 +2,6 @@ import React, { Profiler, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { TwinCanvas } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
-import { P } from '../../wwtp/twin3d/core/palette.js'
 import { ReservoirDamWorld, RESERVOIR_VIEWS } from './ReservoirDamWorld.js'
 import './dam3d.css'
 
@@ -10,6 +9,12 @@ const fmt = (value, digits = 2) => Number.isFinite(+value) ? (+value).toFixed(di
 const num = (value, fallback = 0) => value != null && value !== '' && Number.isFinite(+value) ? +value : fallback
 const clamp = (value, min, max) => Math.min(max, Math.max(min, num(value, min)))
 const stateText = value => ({ 正常: '正常', 预警: '预警', 超汛限: '超汛限', 超设计: '超设计', 故障: '故障' }[value] || value || '状态未知')
+const THEME_KEY = 'sw-platform:twin3d-theme:v1'
+const STORM_LEVELS = [
+  { label: '晴', rainMmH: 0, durationH: 0 }, { label: '小雨', rainMmH: 10, durationH: 1 },
+  { label: '中雨', rainMmH: 25, durationH: 2 }, { label: '大雨', rainMmH: 45, durationH: 3 },
+  { label: '暴雨', rainMmH: 70, durationH: 4 }, { label: '特大暴雨', rainMmH: 95, durationH: 5.5 },
+]
 
 function recordReservoirStartup(type, time = performance.now(), details = {}, instance = null) {
   if (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('debug3d') !== '1') return
@@ -74,6 +79,7 @@ function applyLowGpuRenderBudget(engine, maxPixels = 1_000_000) {
 export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}, series, onClose }) {
   const componentRenderStarted = performance.now()
   const engineRef = useRef(null)
+  const themeRef = useRef('day')
   recordReservoirStartup('fix13i-reservoir-component-render-start', componentRenderStarted, {}, engineRef.current)
   const worldRef = useRef(null)
   const cameraSnapshotRef = useRef(null)
@@ -93,6 +99,8 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [previewLevel, setPreviewLevel] = useState(null)
   const [previewOpening, setPreviewOpening] = useState(null)
   const [loadProgress, setLoadProgress] = useState(0)
+  const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem(THEME_KEY) || 'day' } catch { return 'day' } })
+  themeRef.current = theme
   const stormStarted = performance.now()
   const storm = useStormSim()
   recordReservoirStartup('fix13i-reservoir-storm-hook', performance.now(), { durationMs: Math.round(performance.now() - stormStarted) }, engineRef.current)
@@ -123,7 +131,50 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   worldPropsRef.current = worldProps
   reservoirIdRef.current = reservoir.id
 
+  useEffect(() => {
+    const apply = value => {
+      const next = value === 'night' ? 'night' : 'day'
+      setTheme(next)
+      try { sessionStorage.setItem(THEME_KEY, next) } catch {}
+    }
+    const onTheme = event => apply(event.detail?.theme || event.detail)
+    window.addEventListener('sw:twin3d-theme', onTheme)
+    return () => window.removeEventListener('sw:twin3d-theme', onTheme)
+  }, [])
+
+  useEffect(() => {
+    try { sessionStorage.setItem(THEME_KEY, theme) } catch {}
+    worldRef.current?.applyTheme(theme)
+  }, [theme])
+
+  useEffect(() => {
+    const previous = window.__tw3dActiveTourHost
+    const keys = ['basin', 'sensors', 'spillway', 'stilling']
+    const host = {
+      scene: 'reservoir', views: RESERVOIR_VIEWS, tour: keys,
+      goTo: key => { if (RESERVOIR_VIEWS[key]) { worldRef.current?.goView(key); return true } return false },
+      goView: key => { if (RESERVOIR_VIEWS[key]) { worldRef.current?.goView(key); return true } return false },
+      start: () => worldRef.current?.startPatrol(setPatrol), stop: () => worldRef.current?.stopPatrol(setPatrol),
+    }
+    const onTour = event => {
+      const detail = event.detail || {}
+      if (detail.scene && !['reservoir', 'dam', 'hydro'].includes(detail.scene)) return
+      const action = typeof detail === 'string' ? detail : detail.action
+      const key = typeof detail === 'string' ? detail : detail.view || detail.key || detail.target
+      if (action === 'start' || action === 'play') host.start()
+      else if (action === 'stop' || action === 'pause') host.stop()
+      else if (key) host.goTo(key)
+    }
+    window.__tw3dActiveTourHost = host
+    window.addEventListener('sw:twin3d-tour', onTour)
+    return () => {
+      window.removeEventListener('sw:twin3d-tour', onTour)
+      if (window.__tw3dActiveTourHost === host) window.__tw3dActiveTourHost = previous
+    }
+  }, [])
+
   const mountWorld = useCallback((value, props, reservoirId) => {
+    // ReservoirDamWorld owns the one-time mountProgressive(...) scene assembly.
     const normalizedId = reservoirId ?? null
     const changedReservoir = worldReservoirIdRef.current !== null && worldReservoirIdRef.current !== normalizedId
     const generation = ++worldGenerationRef.current
@@ -139,6 +190,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     const initStarted = performance.now()
     const world = new ReservoirDamWorld(value, { ...props, initialView: savedView, onViewSnapshot: snapshot => { cameraSnapshotRef.current = snapshot } })
     worldRef.current = world
+    world.applyTheme(themeRef.current)
     worldReservoirIdRef.current = reservoirId
     value._recordTiming?.('fix13i-reservoir-world-init-end', { duration: Math.round(performance.now() - initStarted) })
     setLoading(true)
@@ -235,7 +287,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     <Profiler id="reservoir-dam-ui" onRender={recordUiRender}>
     <TwinCanvas introScene="reservoir"
       className="dam3-canvas"
-      engineOpts={{ background: P.bg, clipping: true }}
+      engineOpts={{ background: 0x9bcbed, clipping: true }}
       views={RESERVOIR_VIEWS}
       activeView={view}
       onView={key => { setView(key); worldRef.current?.onViewSelected(key) }}
@@ -260,7 +312,14 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       onEngineReady={onEngineReady}
     >
       <div className="dam3-right-rail" data-blockers="">{extraTools}{floatText}</div>
-      <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="hydro" compact /></div>
+      <button type="button" className="dam3-theme-toggle" data-blockers="" aria-pressed={theme === 'night'} onClick={() => window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: theme === 'day' ? 'night' : 'day' }))}>{theme === 'day' ? '☀ 日景' : '🌙 夜景'}</button>
+      <div className="dam3-storm-controls" data-blockers="">
+        <div className="dam3-storm-levels" role="group" aria-label="六档暴雨入库推演">{STORM_LEVELS.map(level => {
+          const active = Math.abs(storm.state.rainMmH - level.rainMmH) < 0.5 && Math.abs(storm.state.durationH - level.durationH) < 0.06
+          return <button type="button" key={level.label} className={active ? 'is-active' : ''} aria-pressed={active} onClick={() => storm.setParams(level)}>{level.label}<small>{level.rainMmH} mm/h</small></button>
+        })}</div>
+        <StormSimBar scope="hydro" compact />
+      </div>
       <div className="dam3-name-tag"><b>{reservoir.name || '水库'}</b><span>{stateText(reservoir.state)}</span></div>
       {previewLevel != null || previewOpening != null ? <div className="dam3-readonly-tag">本地只读预演 · 不下发控制</div> : null}
     </TwinCanvas>
