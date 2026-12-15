@@ -59,7 +59,7 @@ func TestT27MigrationIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &H{DB: db}
-	h.t27Migrate()
+	t27Migrate(h)
 	var first int64
 	if err := db.Model(&model.PipeSegment{}).Count(&first).Error; err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestT27MigrationIsIdempotent(t *testing.T) {
 	if first == 0 {
 		t.Fatal("迁移未生成排水管段")
 	}
-	h.t27Migrate()
+	t27Migrate(h)
 	var second, marks int64
 	db.Model(&model.PipeSegment{}).Count(&second)
 	db.Model(&SwMigration{}).Where("key = ?", t27MigrationKey).Count(&marks)
