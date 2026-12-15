@@ -41,7 +41,7 @@ func t27TestHandler(t *testing.T) (*H, *mw.Scope) {
 	return &H{DB: db}, &mw.Scope{PlantIDs: []uint{1}, RootPath: path, Org: model.Org{Path: path}}
 }
 
-func t27Request(h *H, sc *mw.Scope, handler gin.HandlerFunc, query string) *httptest.ResponseRecorder {
+func t27ChainRequest(h *H, sc *mw.Scope, handler gin.HandlerFunc, query string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	r := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(r)
@@ -53,18 +53,21 @@ func t27Request(h *H, sc *mw.Scope, handler gin.HandlerFunc, query string) *http
 
 func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 	h, sc := t27TestHandler(t)
-	r := t27Request(h, sc, h.t27ChainTopology, "/topology")
+	r := t27ChainRequest(h, sc, h.t27ChainTopology, "/topology")
 	if r.Code != 200 {
 		t.Fatalf("topology status %d: %s", r.Code, r.Body.String())
 	}
-	var top struct {
-		Physical  []map[string]any `json:"physicalStages"`
-		Ops       []any            `json:"opsLoop"`
-		Scenarios []any            `json:"scenarios"`
+	var topWrap struct {
+		Data struct {
+			Physical  []map[string]any `json:"physicalStages"`
+			Ops       []any            `json:"opsLoop"`
+			Scenarios []any            `json:"scenarios"`
+		} `json:"data"`
 	}
-	if err := json.Unmarshal(r.Body.Bytes(), &top); err != nil {
+	if err := json.Unmarshal(r.Body.Bytes(), &topWrap); err != nil {
 		t.Fatal(err)
 	}
+	top := topWrap.Data
 	if len(top.Physical) != 6 || len(top.Ops) != 6 || len(top.Scenarios) != 3 {
 		t.Fatalf("graph sizes physical=%d ops=%d scenarios=%d", len(top.Physical), len(top.Ops), len(top.Scenarios))
 	}
@@ -76,25 +79,28 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 			t.Fatalf("stage missing sample entity: %#v", s)
 		}
 	}
-	r = t27Request(h, sc, h.t27ChainTrace, "/trace?entityType=sup_plant&entityId=3")
-	var trace struct {
-		Entity map[string]any   `json:"entity"`
-		Up     []map[string]any `json:"upstream"`
-		Down   []map[string]any `json:"downstream"`
+	r = t27ChainRequest(h, sc, h.t27ChainTrace, "/trace?entityType=sup_plant&entityId=3")
+	var traceWrap struct {
+		Data struct {
+			Entity map[string]any   `json:"entity"`
+			Up     []map[string]any `json:"upstream"`
+			Down   []map[string]any `json:"downstream"`
+		} `json:"data"`
 	}
-	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &trace) != nil {
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &traceWrap) != nil {
 		t.Fatalf("trace status %d: %s", r.Code, r.Body.String())
 	}
+	trace := traceWrap.Data
 	if len(trace.Up) != 1 || trace.Up[0]["entityType"] != "source" || len(trace.Down) != 1 || trace.Down[0]["entityType"] != "dma" {
 		t.Fatalf("unexpected trace %#v", trace)
 	}
-	r = t27Request(h, sc, h.t27ChainTrace, "/trace?entityType=levee&entityId=6")
+	r = t27ChainRequest(h, sc, h.t27ChainTrace, "/trace?entityType=levee&entityId=6")
 	if r.Code != 404 {
 		t.Fatalf("out-of-scope trace status %d: %s", r.Code, r.Body.String())
 	}
 	orgLimited := *sc
 	orgLimited.PlantIDs = []uint{1, 2}
-	r = t27Request(h, &orgLimited, h.t27ChainTrace, "/trace?entityType=levee&entityId=6")
+	r = t27ChainRequest(h, &orgLimited, h.t27ChainTrace, "/trace?entityType=levee&entityId=6")
 	if r.Code != 404 {
 		t.Fatalf("outside organization trace status %d: %s", r.Code, r.Body.String())
 	}

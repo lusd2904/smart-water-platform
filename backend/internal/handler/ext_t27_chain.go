@@ -284,7 +284,7 @@ func (h *H) t27ChainTrace(c *gin.Context) {
 				addNode(&ups, "source", source.Name, "/supply/source", source.ID)
 			}
 			var ds []SupDma
-			t27PathScope(h.DB.Model(&SupDma{}), sc).Where("sup_plant_id = ?", id).Find(&ds)
+			t27PathScope(h.DB.Model(&SupDma{}), sc).Where("sup_plant = ?", id).Find(&ds)
 			for _, v := range ds {
 				addNode(&downs, "dma", v.Name, "/supply/leak", v.ID)
 			}
