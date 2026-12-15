@@ -121,7 +121,25 @@ export function build(opts = {}) {
         batch(shell, p => { p.add(new THREE.CylinderGeometry(radius, radius, 2.8, 24, 1, true), mats.shell, x, 1.95, 0) }, { shell: true, enclosure: true, roof: true })
         const caps = new THREE.Group(); caps.name = 'removable-filter-caps-and-hoops'; vessel.add(caps)
         batch(caps, p => { for (const y of [0.56, 3.36]) p.cyl(radius, 0.12, x, y, 0, mats.steel, 24); for (const y of [0.82, 2.87]) p.add(new THREE.TorusGeometry(radius + 0.025, 0.035, 5, 24), mats.steel, x, y, 0, Math.PI / 2); p.cyl(0.19, 0.14, x, 3.5, 0, mats.steel, 12) }, { roof: true, enclosure: true })
-        batch(vessel, p => { for (const z of [-0.55, 0.55]) for (const offset of [-0.5, 0.5]) p.boxC(0.075, 0.42, 0.075, x + offset, 0.42, z, mats.steel); p.cyl(0.09, 1.25, x, 0.76, 0, mats.blue, 10, Math.PI / 2) })
+        batch(vessel, p => {
+          for (const z of [-0.55, 0.55]) for (const offset of [-0.5, 0.5]) p.boxC(0.075, 0.42, 0.075, x + offset, 0.42, z, mats.steel)
+          // Blue sanitary foot and neck bands, bolted manway, and access gallery.
+          for (const y of [0.72, 3.05]) { p.cyl(radius + 0.025, 0.13, x, y, 0, mats.blue, 24); p.add(new THREE.TorusGeometry(radius + 0.04, 0.022, 5, 24), mats.chrome || mats.steel, x, y + 0.09, 0, Math.PI / 2) }
+          p.cyl(0.09, 1.25, x, 0.76, 0, mats.blue, 10, Math.PI / 2)
+          p.boxC(2.35, 0.09, 1.45, x, 3.58, 0, mats.dark)
+          for (const side of [-1, 1]) {
+            p.boxC(0.08, 0.48, 0.08, x + side * 1.05, 3.82, -0.66, mats.steel)
+            p.boxC(0.08, 0.48, 0.08, x + side * 1.05, 3.82, 0.66, mats.steel)
+            p.boxC(1.08, 0.035, 0.035, x + side * 1.05, 4.05, 0, mats.steel)
+          }
+          for (let step = 0; step < 12; step++) p.boxC(0.045, 0.045, 0.48, x + 0.98, 0.3 + step * 0.27, 0, mats.chrome || mats.steel)
+          p.boxC(0.045, 3.2, 0.045, x + 0.78, 1.7, 0, mats.steel); p.boxC(0.045, 3.2, 0.045, x + 1.18, 1.7, 0, mats.steel)
+          // External siphon/backwash riser with a high vent and return drop.
+          p.cyl(0.055, 2.55, x + radius + 0.23, 2, 0, mats.blue, 12)
+          p.cyl(0.055, 0.78, x + radius + 0.59, 3.25, 0, mats.blue, 12, 0, 0, Math.PI / 2)
+          p.cyl(0.055, 1.8, x + radius + 0.95, 2.32, 0, mats.blue, 12)
+          p.cyl(0.12, 0.09, x, 3.65, 0, mats.chrome || mats.steel, 12)
+        })
         if (i === 0) {
           batch(vessel, p => { for (const [j, mat] of [mats.gravel, mats.sand, mats.carbon].entries()) p.cyl(radius - 0.11, 0.36, x, 1.08 + j * 0.43, 0, mat, 24) })
           const pores = []; for (let k = 0; k < 44; k++) { const a = k * 2.4, r = Math.sqrt((k + 0.5) / 44) * (radius - 0.16); pores.push([x + Math.cos(a) * r, 2.18, Math.sin(a) * r]) }
@@ -133,7 +151,7 @@ export function build(opts = {}) {
         }
         const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.08, radius - 0.08, 0.025, 24), mats.water); water.position.set(x, 2.42, 0); water.userData.baseY = 2.42; vessel.add(water); animatedWater.push(water)
       }
-      batch(group, p => { p.cyl(0.09, 1.8, -2.7, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2.1, -0.35, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2, 1.1, 2, 0, mats.blue, 10) })
+      batch(group, p => { p.cyl(0.09, 1.8, -2.7, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2.1, -0.35, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2, 1.1, 2, 0, mats.blue, 10); p.cyl(0.11, 2.5, -2.6, 2.94, 0, mats.steel, 10, 0, 0, Math.PI / 2); for (const x of [-2.6, -1.5, -0.4, 0.7, 1.8]) p.cyl(0.035, 0.28, x, 2.95, 0, mats.steel, 8); for (const x of [-4.5, -3.8, 3.7, 4.4]) { p.cyl(0.38, 0.1, x, 0.12, 0, mats.concrete, 12); p.cyl(0.08, 1.05, x, 0.66, 0, mats.steel, 8) }; p.cyl(0.1, 0.72, 4.5, 0.62, 2.4, mats.blue, 8, 0, 0, Math.PI / 2); p.cyl(0.14, 0.08, 4.5, 1.02, 2.4, mats.steel, 10, 0, 0, Math.PI / 2) })
       equip.push({ key: 'filter', category: '膜组器', object: filters[0] }); return group
     } },
     { name: '透明石英紫外消毒器与双变频恒压泵', build: () => {
@@ -153,9 +171,25 @@ export function build(opts = {}) {
     { name: '顶置光伏遮棚、围框与PLC测控', build: () => {
       const group = new THREE.Group(); group.name = 'canopy-and-plc'
       const canopy = new THREE.Group(); canopy.name = 'photovoltaic-canopy-enclosure'; group.add(canopy)
-      batch(canopy, p => { for (const x of [-4.8, 0, 4.8]) for (const z of [-2.65, 2.65]) p.boxC(0.085, 4.6, 0.085, x, 2.56, z, mats.steel); for (const z of [-2.65, 2.65]) p.boxC(9.8, 0.14, 0.12, 0, 4.88, z, mats.steel); for (let i = 0; i < 10; i++) p.boxC(0.9, 0.065, 5.5, -4.35 + i * 0.97, 5.01, 0, mats.pv, -0.04) }, { roof: true, enclosure: true })
+      batch(canopy, p => { for (const x of [-4.8, 0, 4.8]) for (const z of [-2.65, 2.65]) p.boxC(0.085, 4.6, 0.085, x, 2.56, z, mats.steel); for (const z of [-2.65, 2.65]) p.boxC(9.8, 0.14, 0.12, 0, 4.88, z, mats.steel); for (let i = 0; i < 10; i++) p.boxC(0.9, 0.065, 5.5, -4.35 + i * 0.97, 5.01, 0, mats.pv, -0.04); for (const x of [-2.8, 2.8]) { p.cyl(0.5, 0.16, x, 5.11, -1.4, mats.dark, 16); p.cyl(0.32, 0.12, x, 5.22, -1.4, mats.steel, 12); p.boxC(0.06, 0.6, 0.1, x, 5.47, -1.4, mats.steel) } for (let x = -4.3; x <= 4.3; x += 0.42) p.boxC(0.025, 0.055, 5.35, x, 4.94, 0, mats.steel) }, { roof: true, enclosure: true })
       const fence = new THREE.Group(); fence.name = 'perimeter-enclosure'; group.add(fence)
       batch(fence, p => { for (const z of [-3.25, 3.25]) { p.boxC(10.9, 0.045, 0.045, 0, 1.1, z, mats.steel); p.boxC(10.9, 0.42, 0.16, 0, 0.23, z, mats.concrete); for (let x = -5.4; x < 5.5; x += 0.9) p.boxC(0.035, 0.9, 0.035, x, 0.65, z, mats.steel) } p.boxC(0.045, 1.15, 0.045, -5.45, 0.65, 0, mats.steel); p.boxC(0.045, 1.15, 0.045, 5.45, 0.65, 0, mats.steel); for (let x = -5; x <= 5; x += 0.32) p.boxC(0.035, 1.05, 0.035, x, 0.65, 3.25, mats.steel); p.boxC(10.9, 0.12, 0.2, 0, 1.2, 3.25, mats.steel) }, { roof: true, enclosure: true })
+      const entrance = new THREE.Group(); entrance.name = 'stone-entry-gate-and-station-sign'; group.add(entrance)
+      batch(entrance, p => { p.boxC(1.35, 1.75, 0.25, -5.05, 0.95, 3.25, mats.concrete); p.boxC(0.24, 2.25, 0.32, -5.65, 1.12, 3.25, mats.steel); p.boxC(0.24, 2.25, 0.32, -4.45, 1.12, 3.25, mats.steel); p.boxC(1.4, 0.1, 0.38, -5.05, 2.3, 3.25, mats.roof); p.boxC(0.96, 0.12, 0.035, -5.05, 1.48, 3.39, mats.blue); p.boxC(0.58, 0.66, 0.055, -5.05, 0.76, 3.42, mats.ivory); p.boxC(0.09, 1.5, 0.035, -3.82, 0.83, 3.28, mats.blue); p.boxC(0.09, 1.5, 0.035, -3.48, 0.83, 3.28, mats.blue); for (let i = 0; i < 8; i++) p.boxC(0.09, 1.5, 0.035, -3.78 + i * 0.29, 0.83, 3.28, mats.blue) })
+      const signCanvas = document.createElement('canvas'); signCanvas.width = 512; signCanvas.height = 128
+      const signContext = signCanvas.getContext('2d'); signContext.fillStyle = '#133d57'; signContext.fillRect(0, 0, 512, 128)
+      signContext.strokeStyle = '#a6c6cc'; signContext.lineWidth = 5; signContext.strokeRect(6, 6, 500, 116)
+      signContext.fillStyle = '#e7f1e8'; signContext.font = 'bold 42px sans-serif'; signContext.textAlign = 'center'; signContext.textBaseline = 'middle'; signContext.fillText('江南村镇集中供水站', 256, 64)
+      const signTexture = new THREE.CanvasTexture(signCanvas); signTexture.colorSpace = THREE.SRGBColorSpace
+      const signPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.87, 0.22), new THREE.MeshBasicMaterial({ map: signTexture }))
+      signPlate.position.set(-5.05, 1.48, 3.42); entrance.add(signPlate)
+      const shed = new THREE.Group(); shed.name = 'press-brake-roof-booster-pumphouse'; group.add(shed)
+      batch(shed, p => { p.boxC(2.55, 0.18, 2.1, 2.25, 0.09, -2.05, mats.concrete); p.boxC(2.28, 1.9, 0.13, 2.25, 1.03, -3.02, mats.ivory); p.boxC(0.13, 1.9, 1.92, 1.18, 1.03, -2.05, mats.ivory); p.boxC(0.13, 1.9, 1.92, 3.32, 1.03, -2.05, mats.ivory); p.boxC(2.55, 0.12, 2.12, 2.25, 2.02, -2.05, mats.steel); p.boxC(2.72, 0.11, 2.25, 2.25, 2.13, -2.05, mats.roof); p.boxC(2.35, 0.09, 0.13, 2.25, 1.78, -3.09, mats.blue); for (const x of [1.65, 2.85]) { p.cyl(0.28, 0.58, x, 0.55, -2.45, mats.blue, 16); p.cyl(0.34, 0.12, x, 0.9, -2.45, mats.steel, 16); p.cyl(0.08, 0.52, x, 1.14, -2.45, mats.pipe, 8); p.cyl(0.1, 0.62, x, 0.55, -2.45, mats.outlet, 8, Math.PI / 2) } p.cyl(0.21, 0.16, 2.25, 2.25, -2.05, mats.dark, 12); p.cyl(0.13, 0.1, 2.25, 2.37, -2.05, mats.steel, 10) }, { roof: true, enclosure: true })
+      const dosing = new THREE.Group(); dosing.name = 'sodium-hypochlorite-dosing-skid'; group.add(dosing)
+      batch(dosing, p => { p.boxC(1.55, 0.12, 0.78, -3.3, 0.08, -2.05, mats.dark); p.cyl(0.34, 0.78, -3.65, 0.56, -2.05, mats.blue, 18); p.cyl(0.37, 0.09, -3.65, 0.98, -2.05, mats.steel, 18); p.boxC(0.34, 0.48, 0.3, -2.9, 0.39, -2.05, mats.ivory); p.cyl(0.12, 0.32, -2.9, 0.8, -2.05, mats.pipe, 10); p.cyl(0.06, 0.65, -3.2, 0.92, -2.05, mats.pipe, 8, 0, 0, Math.PI / 2); p.boxC(0.2, 0.08, 0.78, -3.3, 0.2, -2.05, mats.steel); for (const x of [-3.9, -2.7]) p.boxC(0.075, 0.62, 0.075, x, 0.42, -2.05, mats.steel) })
+      const clearTank = new THREE.Group(); clearTank.name = 'SUS304-modular-panel-clear-water-tank'; group.add(clearTank)
+      // Place the bolted clean-water tank on the clear east pad beside the booster set.
+      batch(clearTank, p => { p.boxC(1.72, 1.16, 1.52, 4.55, 0.66, -0.3, mats.steel); p.boxC(1.56, 0.86, 1.36, 4.55, 0.68, -0.3, mats.water); for (const y of [0.2, 0.56, 0.92, 1.25]) for (const x of [3.67, 4.53, 5.39]) p.boxC(0.055, 0.055, 1.56, x, y, -0.3, mats.dark); for (const z of [-1.03, -0.3, 0.43]) for (const x of [3.67, 5.39]) p.boxC(0.055, 1.18, 0.055, x, 0.66, z, mats.dark); p.boxC(0.22, 0.08, 0.22, 4.55, 1.31, -0.3, mats.steel); p.cyl(0.035, 0.92, 5.52, 0.52, -0.23, mats.ivory, 8); p.cyl(0.075, 0.1, 5.52, 0.99, -0.23, mats.blue, 10); p.boxC(0.19, 0.07, 0.19, 5.52, 0.97, -0.23, mats.steel) })
       const plc = new THREE.Group(); plc.name = 'PLC测控与光伏逆变器'; group.add(plc)
       batch(plc, p => { p.boxC(1, 1.45, 0.5, -1.5, 1, 2.65, mats.ivory); p.boxC(0.78, 0.5, 0.04, -1.5, 1.32, 2.92, mats.dark); p.boxC(0.7, 0.9, 0.35, -3, 0.85, 2.65, mats.ivory); for (let i = 0; i < 6; i++) p.boxC(0.5, 0.035, 0.03, -3, 0.6 + i * 0.08, 2.84, mats.dark); for (const [x, color] of [[-4.25, mats.blue], [-5.05, mats.ivory]]) { p.cyl(0.32, 0.95, x, 0.62, 1.9, color, 18); p.cyl(0.34, 0.08, x, 1.12, 1.9, mats.steel, 18); p.cyl(0.055, 0.7, x + 0.35, 1.38, 1.9, mats.pipe, 8) }; for (const x of [-2.25, -1.85, -1.45]) { p.cyl(0.055, 0.55, x, 2.3, 2.38, mats.steel, 10); p.cyl(0.08, 0.06, x, 2.59, 2.38, mats.signal, 12) } })
       const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256; const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace

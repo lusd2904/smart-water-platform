@@ -14,16 +14,16 @@ export function chlorineColor(value, minimum = null, maximum = null) {
 const noPick = group => group.traverse(node => { node.userData.noPick = true })
 
 // 两个普通顶点色网格承载一段流线，不使用贴图、粒子、灯光或自定义 shader。
-export function createChlorineFlow(from, to, { fromValue, toValue, fromMin, toMin, fromMax, toMax, lowGpu = false } = {}) {
+export function createChlorineFlow(from, to, { fromValue, toValue, fromMin, toMin, fromMax, toMax, lowGpu = false, lift = 0.35, radius = 0.12, fittings = false, stormLoad = 0 } = {}) {
   const group = new THREE.Group(), hasReadings = valueOf(fromValue) != null && valueOf(toValue) != null
   group.name = 'QualityChlorineFlow'; group.userData.materialMutable = true
   const start = new THREE.Vector3(...from), end = new THREE.Vector3(...to)
-  const bend = start.clone().lerp(end, 0.5); bend.y += 0.35
+  const bend = start.clone().lerp(end, 0.5); bend.y += lift
   const curve = new THREE.CatmullRomCurve3([start, bend, end])
   const fromColor = chlorineColor(fromValue, fromMin, fromMax), toColor = chlorineColor(toValue, toMin, toMax)
   const colorAt = (t, target) => hasReadings ? target.copy(fromColor).lerp(toColor, t) : target.set(T.missing)
   const material = new THREE.MeshBasicMaterial({ vertexColors: true })
-  const tube = new THREE.TubeGeometry(curve, lowGpu ? 16 : 32, 0.12, lowGpu ? 5 : 8, false)
+  const tube = new THREE.TubeGeometry(curve, lowGpu ? 16 : 32, radius, lowGpu ? 5 : 8, false)
   const colors = new Float32Array(tube.attributes.position.count * 3), color = new THREE.Color()
   for (let i = 0; i < tube.attributes.position.count; i++) colorAt(tube.attributes.uv.getX(i), color).multiplyScalar(0.52).toArray(colors, i * 3)
   tube.setAttribute('color', new THREE.BufferAttribute(colors, 3))
@@ -43,6 +43,21 @@ export function createChlorineFlow(from, to, { fromValue, toValue, fromMin, toMi
     pulseGeometry.attributes.position.setUsage(THREE.DynamicDrawUsage); pulseGeometry.attributes.color.setUsage(THREE.DynamicDrawUsage)
     pulses = new THREE.Mesh(pulseGeometry, material); pulses.frustumCulled = false; group.add(pulses)
   }
+  // Small restrained collars make the transfer line read as a fabricated pipe.
+  if (fittings && hasReadings) for (const phase of [0.04, 0.96]) {
+    const point = curve.getPointAt(phase), tangent = curve.getTangentAt(phase)
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.34, radius * 0.18, lowGpu ? 4 : 6, lowGpu ? 10 : 16), new THREE.MeshBasicMaterial({ color: 0x99c6d6 }))
+    collar.position.copy(point); collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent); group.add(collar)
+  }
+  // Rainfall scenario only shifts the treatment-stream color; it never fabricates readings.
+  if (stormLoad > 0) {
+    const rainTone = new THREE.Color(0x98774b), values = tube.attributes.color
+    for (let i = 0; i < values.count; i++) {
+      const color = new THREE.Color().fromBufferAttribute(values, i).lerp(rainTone, THREE.MathUtils.clamp(stormLoad * 0.18, 0, 0.18))
+      values.setXYZ(i, color.r, color.g, color.b)
+    }
+    values.needsUpdate = true
+  }
   function update(t = 0) {
     if (!pulses) return
     const positions = pulseGeometry.attributes.position, pulseColors = pulseGeometry.attributes.color
@@ -58,7 +73,12 @@ export function createChlorineFlow(from, to, { fromValue, toValue, fromMin, toMi
     positions.needsUpdate = true; pulseColors.needsUpdate = true
   }
   update(); noPick(group)
-  return { group, hasReadings, pulseCount: count, update, dispose() { tube.dispose(); pulseGeometry?.dispose(); shape?.dispose(); const materials = new Set([material]); group.traverse(node => { if (node.material) materials.add(node.material) }); materials.forEach(item => item.dispose()) } }
+  return { group, hasReadings, pulseCount: count, update, dispose() {
+    tube.dispose(); pulseGeometry?.dispose(); shape?.dispose()
+    const materials = new Set([material]), geometries = new Set()
+    group.traverse(node => { if (node.material) materials.add(node.material); if (node.geometry) geometries.add(node.geometry) })
+    geometries.forEach(geometry => geometry.dispose()); materials.forEach(item => item.dispose()); group.clear()
+  } }
 }
 
 // 浊度用三角浮标，余氯用菱形浮标；双超限同时显示，避免均值掩盖单点异常。

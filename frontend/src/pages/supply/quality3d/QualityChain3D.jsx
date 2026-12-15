@@ -4,7 +4,7 @@ import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
-import { STAGES, QUALITY_TONES, valueOf, stageOf, thresholds, outOfRange, alertOf, stageMean } from './qualityModel.js'
+import { STAGES, QUALITY_TONES, valueOf, stageOf, thresholds, outOfRange, alertOf, stageMean, buildQualityStage } from './qualityModel.js'
 import { createChlorineFlow, createQualityBuoy } from './qualityFx.js'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
@@ -54,6 +54,17 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
   const steel = material(M.steel), concrete = material(M.concreteDark), chrome = material(M.chrome)
   const floor = material(M.grass), landscape = material(M.grass), road = material(M.graphite)
   const waterMaterials = STAGES.map(stage => material(M.waterClear, { color: new THREE.Color(stage.color), opacity: 0.58 }))
+  const palette = { concrete, steel, chrome,
+    blue: material(M.blue, { color: new THREE.Color(0x4f91ba), roughness: 0.35 }),
+    dark: material(M.graphite, { color: new THREE.Color(0x243746), metalness: 0.58 }),
+    grass: material(M.grass, { color: new THREE.Color(0x446b59), roughness: 0.95 }),
+    gravel: material(M.concreteDark, { color: new THREE.Color(0x82908c), roughness: 1 }),
+    soil: material(M.concreteDark, { color: new THREE.Color(0x6c5948), roughness: 1 }),
+    white: material(M.concreteDark, { color: new THREE.Color(0xc5d3d9), roughness: 0.76 }),
+    glass: material(M.glass, { color: new THREE.Color(0x6fbbd4), transparent: true, opacity: 0.2, depthWrite: false, forceSinglePass: true }),
+    amber: material(M.blue, { color: new THREE.Color(0xc5a160) }),
+    red: material(M.blue, { color: new THREE.Color(0xb2534a) }),
+  }
   const builders = new CorridorBuilder()
   // Deep stone plinth with a fine luminous perimeter line separates the chain from the cockpit canvas.
   builders.box(43, 1.15, depth + 2, 0, -1.05, (depth - 12) / 2, concrete)
@@ -72,65 +83,24 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
     group.position.set(stage.x, stage.y, stage.z); root.add(group)
     const first = groups[i][0]
     if (first) group.userData.__pickMeta = first
-    const accent = material(M.blue, { color: new THREE.Color(stage.color) })
-    // 五段采用不同地形和设施轮廓；地表连续，地下管线沿剖切道路通过。
-    builder.box(7.8, 0.18, 5.3, 0, -0.12, -1.2, landscape)
-    const segments = lowGpu ? 10 : 20
-    if (i === 0) {
-      // 湖盆与岸线、山体、混凝土取水塔及格栅取水口。
-      builder.add(new THREE.CylinderGeometry(3.5, 3.8, 0.12, lowGpu ? 20 : 32), waterMaterials[i], -0.5, 0.04, -1.3)
-      builder.box(0.18, 0.8, 2.2, -4, 0.2, -1.3, concrete); builder.box(0.18, 0.8, 2.2, 3, 0.2, -1.3, concrete)
-      builder.cyl(0.72, 3.2, -2.1, 1.45, -1.4, concrete, segments)
-      builder.cyl(0.86, 0.2, -2.1, 3.08, -1.4, chrome, segments)
-      builder.cyl(0.94, 0.12, -2.1, 3.22, -1.4, accent, segments)
-      builder.box(1.2, 0.12, 2.2, -2.1, 1.9, -1.4, concrete)
-      builder.box(1.4, 0.08, 1.3, -2.1, 0.5, -0.15, steel)
-      for (let z = -0.7; z < 0.55; z += 0.2) builder.box(1.2, 0.65, 0.045, -2.1, 0.48, z, chrome)
-      for (const [x, h, z] of [[-3.2, 2.8, -4], [0.7, 2.3, -4.2], [3.1, 3.1, -4]]) { builder.add(new THREE.ConeGeometry(2.1, h, 7), landscape, x, h / 2, z); builder.box(0.18, 1.6, 0.18, x, 0.8, z, concrete) }
-    } else if (i === 1) {
-      // 絮凝沉淀池、V 型滤格和带加药罐的净水厂房。
-      for (const x of [-2.5, 0, 2.5]) {
-        builder.box(2.1, 0.18, 2.5, x, 0.16, -1.7, concrete)
-        builder.box(0.12, 1.05, 2.5, x - 1, 0.65, -1.7, concrete); builder.box(0.12, 1.05, 2.5, x + 1, 0.65, -1.7, concrete)
-        builder.box(1.8, 0.6, 2.15, x, 0.57, -1.7, waterMaterials[i])
-      }
-      for (const x of [-2.8, -1.4, 0, 1.4, 2.8]) builder.box(0.42, 0.12, 1.25, x, 0.72, 1.05, steel)
-      builder.box(3.5, 2.3, 2.4, 1.8, 1.05, -3.2, concrete); builder.box(3.7, 0.18, 2.55, 1.8, 2.3, -3.2, accent)
-      for (const x of [0.8, 1.8, 2.8]) { builder.cyl(0.42, 1.35, x, 0.95, -3.2, M.blue, segments); builder.cyl(0.48, 0.12, x, 1.7, -3.2, accent, segments); builder.cyl(0.11, 0.34, x, 1.88, -3.2, chrome, 12) }
-    } else if (i === 2) {
-      // 覆土池体，中央剖开呈现清水和分格隔墙。
-      builder.box(6.6, 0.35, 4.5, 0, 0.15, -1.2, concrete)
-      builder.box(6.85, 0.14, 4.72, 0, 0.4, -1.2, steel)
-      builder.box(6.2, 1.2, 0.18, 0, 0.75, -3.3, concrete); builder.box(6.2, 1.2, 0.18, 0, 0.75, 0.9, concrete)
-      builder.box(0.18, 1.2, 4.2, -3, 0.75, -1.2, concrete); builder.box(0.18, 1.2, 4.2, 3, 0.75, -1.2, concrete)
-      builder.box(5.8, 0.12, 3.9, 0, 1.15, -1.2, waterMaterials[i])
-      for (const x of [-1.8, 0, 1.8]) builder.box(0.11, 0.3, 3.6, x, 1.27, -1.2, chrome)
-      for (const x of [-2.7, -1.6, -0.5, 0.6, 1.7, 2.8]) builder.add(new THREE.ConeGeometry(0.75, 0.45, 5), landscape, x, 1.48, -3.8)
-    } else if (i === 3) {
-      // 切面道路下的环状主干管与小区地下不锈钢水箱、泵组。
-      builder.box(7.8, 0.12, 2.6, 0, 0.15, -1.2, road); builder.box(7.8, 0.06, 0.08, 0, 0.24, -2.3, chrome)
-      builder.add(new THREE.TorusGeometry(0.54, 0.18, lowGpu ? 6 : 10, lowGpu ? 20 : 32), material(M.blue, { color: 0x168dff }), -0.6, -0.55, -1.2)
-      builder.add(new THREE.TorusGeometry(0.54, 0.18, lowGpu ? 6 : 10, lowGpu ? 20 : 32), material(M.blue, { color: 0x168dff }), 0.8, -0.55, -1.2)
-      builder.box(3.4, 1.25, 2.5, 2.1, 0.45, -3.3, chrome); builder.box(3.05, 0.92, 2.15, 2.1, 0.5, -3.3, waterMaterials[i])
-      for (const x of [1.3, 2.1, 2.9]) { builder.cyl(0.24, 0.58, x, 1.45, -3.3, chrome, segments); builder.cyl(0.3, 0.12, x, 1.8, -3.3, accent, segments) }
-      builder.box(3.8, 0.08, 0.5, 2.1, 1.2, -1.3, landscape)
-    } else {
-      // 居民楼群、社区直饮水亭和在线水质电子屏。
-      for (const [x, height] of [[-2.7, 3.5], [-0.6, 2.7], [1.5, 4.1]]) {
-        builder.box(1.65, height, 1.55, x, height / 2, -2.7, concrete)
-        for (let y = 0.55; y < height; y += 0.58) for (const side of [-0.42, 0.42]) { builder.box(0.24, 0.22, 0.035, x + side, y, -1.9, accent); builder.box(0.28, 0.035, 0.04, x + side, y - 0.13, -1.89, chrome); builder.box(0.025, 0.22, 0.04, x + side, y, -1.89, chrome) }
-        builder.box(1.72, 0.1, 1.65, x, height, -2.7, chrome)
-      }
-      builder.box(2.3, 1.7, 1.45, 2.7, 0.85, -2.4, chrome); builder.box(2.12, 1.5, 1.25, 2.7, 0.86, -2.4, M.blue)
-      builder.box(1.5, 0.64, 0.08, 2.7, 1.8, -1.65, accent); builder.box(0.55, 0.08, 0.08, 2.7, 1.1, -1.72, chrome)
-      builder.cyl(0.055, 0.72, 2.7, 1.2, -1.8, waterMaterials[i], 8)
-    }
+    // 湖盆与岸线、山体、混凝土取水塔及格栅取水口。
+    // 絮凝沉淀池、V 型滤格和带加药罐的净水厂房。
+    // 覆土池体，中央剖开呈现清水和分格隔墙。
+    // 切面道路下的环状主干管与小区地下不锈钢水箱、泵组。
+    // 居民楼群、社区直饮水亭和在线水质电子屏。
+    buildQualityStage(builder, i, { lowGpu, palette: { ...palette, water: waterMaterials[i] } })
     builder.build(group, { cloneMaterials: false })
     if (i === 0) {
       const reading = means[i].turb, rainColor = new THREE.Color(0x39b9b0).lerp(new THREE.Color(0x9a7134), stormLoad)
       const measuredColor = reading == null ? rainColor : new THREE.Color(waterColor(means[i], 'turb', limits)).lerp(rainColor, stormLoad)
-      const surface = addEffect(WaterEffects.createWaterSurface({ width: 6.8, depth: 5.8, color: measuredColor.getHex(), opacity: 0.76, segX: lowGpu ? 4 : 8, segZ: lowGpu ? 4 : 8, waveAmp: 0.035 }), group, 'surface')
-      surface.mesh.position.set(-0.5, 0.17, -1.3); surface.mesh.userData.noPick = true
+      const surface = addEffect(WaterEffects.createWaterSurface({ width: 5.25, depth: 3.8, color: measuredColor.getHex(), opacity: 0.76, segX: lowGpu ? 4 : 8, segZ: lowGpu ? 4 : 8, waveAmp: 0.035 }), group, 'surface')
+      surface.mesh.position.set(-0.85, 0.16, -1.65); surface.mesh.userData.noPick = true
+    }
+    if (i === 3) {
+      addEffect(createChlorineFlow([-3.45, 0.9, 0.05], [3.45, 0.9, 0.05], {
+        fromValue: means[i].cl, toValue: means[i].cl, fromMin: thresholds(means[i], limits).clMin, toMin: thresholds(means[i], limits).clMin,
+        fromMax: thresholds(means[i], limits).clMax, toMax: thresholds(means[i], limits).clMax, lowGpu, lift: 0, radius: 0.15, stormLoad,
+      }), group, 'chlorine')
     }
     const mean = means[i][metric], text = mean == null ? '暂无实测采样' : METRICS[metric].name + ' 均值 ' + display(mean) + ' ' + METRICS[metric].unit
     const stormNote = i === 0 && rain >= 50 ? '<small class="q3d-dose-warning">暴雨原水浑浊加剧 · 加药量关注</small>' : i === 0 && rain >= 25 ? '<small class="q3d-dose-warning">雨水入湖 · 关注混凝加药</small>' : ''
@@ -184,7 +154,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
   for (let i = 0; i < STAGES.length - 1; i++) {
     const from = STAGES[i], to = STAGES[i + 1], fromRange = thresholds(means[i], limits), toRange = thresholds(means[i + 1], limits)
     tasks.push({ name: '实测余氯色温流线 ' + from.name + ' → ' + to.name, build: () => {
-      const effect = addEffect(createChlorineFlow([from.x + 4.1, 0.46, -0.55], [to.x - 4.1, 0.46, -0.55], { fromValue: means[i].cl, toValue: means[i + 1].cl, fromMin: fromRange.clMin, toMin: toRange.clMin, fromMax: fromRange.clMax, toMax: toRange.clMax, lowGpu }), root, 'chlorine')
+      const effect = addEffect(createChlorineFlow([from.x + 3.9, 0.64, 2.9], [to.x - 3.9, 0.64, 2.9], { fromValue: means[i].cl, toValue: means[i + 1].cl, fromMin: fromRange.clMin, toMin: toRange.clMin, fromMax: fromRange.clMax, toMax: toRange.clMax, lowGpu, lift: 0, radius: 0.11, fittings: true }), root, 'chlorine')
       return effect.group
     } })
   }
