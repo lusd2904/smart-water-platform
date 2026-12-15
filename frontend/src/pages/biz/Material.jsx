@@ -1,8 +1,9 @@
 // 物资采购：库存台账（低于安全库存预警）、出入库流水、采购申请（区域 → ≥阈值集团两级审批 → 到货入库）、供应商档案
 import React, { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, askText, fmtN, fmtT, BizIcon, Stars } from './kit'
+  Input, Area, Select, PlantSelect, Search, Check, Steps, askText, fmtN, fmtT, BizIcon, Stars } from './kit'
 
 export default function Material({ sub }) {
   if (sub === 'txns') return <Txns />
@@ -55,60 +56,83 @@ function WaterLinks({ m }) {
   return <span style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap' }}><a href={'/hydro/flood' + query}>防汛调度</a><a href={'/drainage/flood' + query}>排涝抢险</a><a href={'/wwtp/production' + query}>生产对账</a></span>
 }
 
-// ---------------------------------------------------------------- 库存台账
+const trColor = { pending_out: 'orange', in_transit: 'blue', received: 'green', cancelled: 'gray' }
+
+// ---------------------------------------------------------------- 库存台账与跨厂站调拨
 function Stock() {
   const { can } = useBiz()
   const [qs, setQs] = useQS()
+  const tab = qs('tab') === 'transfers' ? 'transfers' : 'stock'
   const plantId = qs('plantId'), category = qs('category'), kw = qs('kw'), warn = qs('warn') === '1', scene = qs('scene')
   const [page, setPage] = useState(1)
   const [edit, setEdit] = useState(null)
   const [txn, setTxn] = useState(null)
   const [buy, setBuy] = useState(null)
+  const [transferInit, setTransferInit] = useState(null)
   const st = useLoad(() => loadMaterialRows('/material/items', { plantId, category, kw }), [plantId, category, kw])
   const d = st.data
   const moves = useLoad(() => loadMaterialRows('/material/txns', { plantId }), [plantId])
+  const trSt = useLoad(() => biz.get('/material/transfers', { plantId }), [plantId])
+  const trList = trSt.data?.list || []
+  const trStats = trSt.data?.stats || {}
   const rows = (d?.list || []).filter(m => matchesScene(m, scene) && (!warn || atRisk(m)))
   const redlines = rows.filter(lowStock).length
   const nearExpiry = rows.filter(m => expiryDays(m) <= 30).length
   const pick = p => { setPage(1); setQs(p) }
+  const canTransfer = can('material.transfer.edit')
+  const reloadAll = () => { st.reload(); moves.reload(); trSt.reload() }
+
   return <>
-    {d && <div className="biz-stats">
-      <Stat k="物资品类" v={rows.length} />
-      <Stat k="低于安全库存" v={redlines} color={redlines ? '#dc2626' : '#16a34a'} onClick={() => pick({ warn: warn ? '' : '1' })} />
-      <Stat k="临期30天 / 已过期" v={nearExpiry} color={nearExpiry ? '#d97706' : '#16a34a'} /><Stat k="库存金额" v={fmtN(rows.reduce((sum, m) => sum + m.stock * m.price, 0), 0)} unit="元" />
-    </div>}
-    <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
-    <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于安全库存，或有效期在30天内；未登记有效期的物资请补录。<WaterLinks /></div>
-    <Card flush title="库存台账" ext={<>
-      <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
-      <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={d?.categories || defaultCats} />
-      <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/规格" />
-      <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看预警</Btn>
-      {can('material.item.edit') && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增物资</Btn>}
-    </>}>
-      {!d || st.loading || st.error ? <Loading st={{ ...st, data: null }} /> : <>
-        <Table rows={rows.slice((page - 1) * 20, page * 20)} rowClass={m => atRisk(m) && 'biz-row-over'} columns={[
-          { k: 'code', t: '编码' }, { k: 'name', t: '名称', r: m => <><RiskTags m={m} /> {m.name}</> }, { k: 'spec', t: '规格' },
-          { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' },
-          { k: 'expiry', t: '有效期', r: m => expiryOf(m) ? String(expiryOf(m)).slice(0, 10) : '未登记' },
-          { k: 'stock', t: '库存', num: true, r: m => <span className={lowStock(m) ? 'biz-over' : ''}>{fmtN(m.stock)} {m.unit}</span> },
-          { k: 'safeStock', t: '安全库存', num: true, r: m => `${fmtN(m.safeStock)} ${m.unit}` },
-          { k: 'price', t: '参考单价', num: true, r: m => yuan(m.price) }, { k: 'location', t: '库位' },
-          { k: 'dispatch', t: '最近应急调拨去向', r: m => {
-            const tx = moves.data?.list.find(x => x.materialId === m.id && x.kind === 'out' && dispatchTo(x))
-            return <div>{moves.loading ? '加载中…' : moves.error ? '调拨记录加载失败' : tx ? m.plantName + ' → ' + dispatchTo(tx) : '暂无调拨记录'}<div><WaterLinks m={m} /></div></div>
-          } },
-          { k: 'op', t: '操作', r: m => <span style={{ display: 'flex', gap: 4 }}>
-            {can('material.txn') && <><Btn sm kind="link" onClick={() => setTxn({ m, kind: 'in' })}>入库</Btn><Btn sm kind="link" onClick={() => setTxn({ m, kind: 'out' })}>出库</Btn></>}
-            {can('material.purchase.apply') && lowStock(m) && <Btn sm kind="link" onClick={() => setBuy(m)}>补货申请</Btn>}
-            {can('material.item.edit') && <Btn sm kind="link" onClick={() => setEdit(m)}>编辑</Btn>}</span> },
-        ]} />
-        <Pager page={page} size={20} total={rows.length} onChange={setPage} />
-      </>}
-    </Card>
-    {edit && <MatEdit m={edit} cats={d?.categories || defaultCats} onClose={() => setEdit(null)} onDone={() => { setEdit(null); st.reload() }} />}
-    {txn && <TxnDlg {...txn} onClose={() => setTxn(null)} onDone={() => { setTxn(null); st.reload(); moves.reload() }} />}
-    {buy && <PurchaseCreate init={buy} onClose={() => setBuy(null)} onDone={() => setBuy(null)} />}
+    <Tabs value={tab} onChange={k => setQs({ tab: k === 'stock' ? '' : k, trId: '' })} items={[
+      { k: 'stock', n: '库存台账' },
+      { k: 'transfers', n: '跨厂站调拨单', c: trStats.todoReceive || trStats.in_transit || 0 },
+    ]} />
+    {tab === 'transfers' ? <TransfersPanel trSt={trSt} plantId={plantId} setQs={setQs} qs={qs} onChanged={reloadAll} /> : <>
+      {d && <div className="biz-stats">
+        <Stat k="物资品类" v={rows.length} />
+        <Stat k="低于安全库存" v={redlines} color={redlines ? '#dc2626' : '#16a34a'} onClick={() => pick({ warn: warn ? '' : '1' })} />
+        <Stat k="临期30天 / 已过期" v={nearExpiry} color={nearExpiry ? '#d97706' : '#16a34a'} />
+        <Stat k="在途调拨单" v={trStats.in_transit || 0} color={trStats.todoReceive ? '#2563eb' : undefined} onClick={() => setQs({ tab: 'transfers', trStatus: 'in_transit' })} />
+        <Stat k="库存金额" v={fmtN(rows.reduce((sum, m) => sum + m.stock * m.price, 0), 0)} unit="元" />
+      </div>}
+      <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
+      <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于安全库存，或有效期在30天内；跨厂站应急调拨请通过「跨站调拨」生成标准调拨单（调出出库 → 在途 → 调入确认入库）。<WaterLinks /></div>
+      <Card flush title="库存台账" ext={<>
+        <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
+        <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={d?.categories || defaultCats} />
+        <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/规格" />
+        <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看预警</Btn>
+        {canTransfer && <Btn onClick={() => setTransferInit({})}>+ 跨站调拨</Btn>}
+        {can('material.item.edit') && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增物资</Btn>}
+      </>}>
+        {!d || st.loading || st.error ? <Loading st={{ ...st, data: null }} /> : <>
+          <Table rows={rows.slice((page - 1) * 20, page * 20)} rowClass={m => atRisk(m) && 'biz-row-over'} columns={[
+            { k: 'code', t: '编码' }, { k: 'name', t: '名称', r: m => <><RiskTags m={m} /> {m.name}</> }, { k: 'spec', t: '规格' },
+            { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' },
+            { k: 'expiry', t: '有效期', r: m => expiryOf(m) ? String(expiryOf(m)).slice(0, 10) : '未登记' },
+            { k: 'stock', t: '库存', num: true, r: m => <span className={lowStock(m) ? 'biz-over' : ''}>{fmtN(m.stock)} {m.unit}</span> },
+            { k: 'safeStock', t: '安全库存', num: true, r: m => `${fmtN(m.safeStock)} ${m.unit}` },
+            { k: 'price', t: '参考单价', num: true, r: m => yuan(m.price) }, { k: 'location', t: '库位' },
+            { k: 'dispatch', t: '最近应急调拨', r: m => {
+              const tr = trList.find(x => x.fromMaterialId === m.id || x.toMaterialId === m.id)
+              if (tr) return <div><a onClick={() => setQs({ tab: 'transfers', trId: tr.id })}>{tr.fromPlantName} → {tr.toPlantName}</a> <Tag c={trColor[tr.status] || 'gray'}>{tr.statusName}</Tag><div><WaterLinks m={m} /></div></div>
+              const tx = moves.data?.list.find(x => x.materialId === m.id && x.kind === 'out' && dispatchTo(x))
+              return <div>{moves.loading ? '加载中…' : moves.error ? '调拨记录加载失败' : tx ? m.plantName + ' → ' + dispatchTo(tx) : '暂无调拨记录'}<div><WaterLinks m={m} /></div></div>
+            } },
+            { k: 'op', t: '操作', r: m => <span style={{ display: 'flex', gap: 4 }}>
+              {can('material.txn') && <><Btn sm kind="link" onClick={() => setTxn({ m, kind: 'in' })}>入库</Btn><Btn sm kind="link" onClick={() => setTxn({ m, kind: 'out' })}>出库</Btn></>}
+              {canTransfer && m.stock > 0 && <Btn sm kind="link" onClick={() => setTransferInit(m)}>调拨</Btn>}
+              {can('material.purchase.apply') && lowStock(m) && <Btn sm kind="link" onClick={() => setBuy(m)}>补货申请</Btn>}
+              {can('material.item.edit') && <Btn sm kind="link" onClick={() => setEdit(m)}>编辑</Btn>}</span> },
+          ]} />
+          <Pager page={page} size={20} total={rows.length} onChange={setPage} />
+        </>}
+      </Card>
+      {edit && <MatEdit m={edit} cats={d?.categories || defaultCats} onClose={() => setEdit(null)} onDone={() => { setEdit(null); st.reload() }} />}
+      {txn && <TxnDlg {...txn} onClose={() => setTxn(null)} onDone={() => { setTxn(null); reloadAll() }} />}
+      {buy && <PurchaseCreate init={buy} onClose={() => setBuy(null)} onDone={() => setBuy(null)} />}
+      {transferInit && <TransferCreateModal init={transferInit} targetPlants={trSt.data?.targetPlants || []} onClose={() => setTransferInit(null)} onDone={() => { setTransferInit(null); reloadAll() }} />}
+    </>}
   </>
 }
 
@@ -147,15 +171,14 @@ function MatEdit({ m, cats, onClose, onDone }) {
 }
 
 function TxnDlg({ m, kind, onClose, onDone }) {
-  const plants = usePlants()
-  const [f, setF] = useState({ qty: '', price: String(m.price || ''), purpose: '', destination: '' })
+  const [f, setF] = useState({ qty: '', price: String(m.price || ''), purpose: '' })
   const [run, busy] = useAct()
   const qty = Number(f.qty)
   const submit = () => {
     if (!(qty > 0)) return window.alert('数量须大于 0')
     if (kind === 'out' && qty > m.stock) return window.alert(`出库数量不能超过当前库存 ${m.stock} ${m.unit}`)
-    if (kind === 'out' && !f.purpose.trim() && !f.destination) return window.alert('请填写领用用途或选择调拨去向')
-    run(() => biz.post('/material/txns', { materialId: m.id, kind, qty, price: Number(f.price || 0), purpose: [f.destination && '应急调拨至：' + f.destination, f.purpose.trim()].filter(Boolean).join('；') }), kind === 'in' ? '入库成功' : '出库成功').then(r => r && onDone())
+    if (kind === 'out' && !f.purpose.trim()) return window.alert('请填写领用用途')
+    run(() => biz.post('/material/txns', { materialId: m.id, kind, qty, price: Number(f.price || 0), purpose: f.purpose.trim() }), kind === 'in' ? '入库成功' : '出库成功').then(r => r && onDone())
   }
   return <Modal title={`${kind === 'in' ? '入库' : '出库'}：${m.name}`} width={460} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>确定</Btn></>}>
     <div className="biz-alert">当前库存 {fmtN(m.stock)} {m.unit}，安全库存 {fmtN(m.safeStock)} {m.unit}</div>
@@ -163,28 +186,183 @@ function TxnDlg({ m, kind, onClose, onDone }) {
       <Field label={`数量（${m.unit}）`} req><Input type="number" min="0" value={f.qty} onChange={v => setF(x => ({ ...x, qty: v }))} /></Field>
       {kind === 'in' && <Field label="单价（元）"><Input type="number" min="0" value={f.price} onChange={v => setF(x => ({ ...x, price: v }))} /></Field>}
       <Field label={kind === 'in' ? '来源说明' : '领用用途'} req={kind === 'out'}><Input value={f.purpose} onChange={v => setF(x => ({ ...x, purpose: v }))} /></Field>
-      {kind === 'out' && <Field label="跨厂站应急调拨去向" hint="记录出库去向；接收厂站需另行登记入库"><Select value={f.destination} onChange={v => setF(x => ({ ...x, destination: v }))} all="非跨站调拨" options={plants.filter(p => String(p.id) !== String(m.plantId)).map(p => ({ v: p.name, n: p.name }))} /></Field>}
       {qty > 0 && <div className="biz-muted">变动后库存：{fmtN(kind === 'in' ? m.stock + qty : m.stock - qty)} {m.unit}</div>}
     </div>
   </Modal>
 }
 
+function TransfersPanel({ trSt, plantId, setQs, qs, onChanged }) {
+  const { can } = useBiz()
+  const [creating, setCreating] = useState(false)
+  const [run, busy] = useAct()
+  const trStatus = qs('trStatus'), trKw = qs('trKw'), trId = qs('trId')
+  const d = trSt.data
+  const stats = d?.stats || {}
+  const rows = (d?.list || []).filter(x => {
+    if (trStatus && x.status !== trStatus) return false
+    if (trKw) {
+      const k = trKw.toLowerCase()
+      return [x.code, x.materialName, x.reason, x.fromPlantName, x.toPlantName].some(v => String(v || '').toLowerCase().includes(k))
+    }
+    return true
+  })
+  const sel = (d?.list || []).find(x => String(x.id) === trId)
+  const canTransfer = can('material.transfer.edit')
+
+  const doDispatch = async (tr) => {
+    const remark = await askText(`确认调出：${tr.code}（${tr.materialName} ${tr.qty}${tr.unit} → ${tr.toPlantName}）`, { placeholder: '发运车次/物流备注（选填）', okText: '确认调出并扣减库存' })
+    if (remark == null) return
+    run(() => biz.post(`/material/transfers/${tr.id}/dispatch`, { remark }), '已确认调出，调拨单进入在途').then(r => r && onChanged())
+  }
+  const doReceive = async (tr) => {
+    const remark = await askText(`确认收货入库：${tr.code}（${tr.fromPlantName} → ${tr.toPlantName}，${tr.materialName} ${tr.qty}${tr.unit}）`, { placeholder: '清点验收入库备注（选填）', okText: '确认收货并入库' })
+    if (remark == null) return
+    run(() => biz.post(`/material/transfers/${tr.id}/receive`, { remark }), '已确认收货，目标厂站库存已增加').then(r => r && onChanged())
+  }
+  const doCancel = async (tr) => {
+    const reason = await askText(`取消调拨单：${tr.code}`, { required: true, placeholder: tr.status === 'in_transit' ? '取消原因（取消后将自动退回原厂站库存）' : '请填写取消原因', danger: true, okText: '确认取消' })
+    if (reason == null) return
+    run(() => biz.post(`/material/transfers/${tr.id}/cancel`, { reason }), '调拨单已取消').then(r => r && onChanged())
+  }
+
+  return <>
+    {d && <div className="biz-stats">
+      <Stat k="调拨单总数" v={stats.total || 0} onClick={() => setQs({ trStatus: '' })} />
+      <Stat k="待调出" v={stats.pending_out || 0} color={stats.pending_out ? '#d97706' : undefined} onClick={() => setQs({ trStatus: trStatus === 'pending_out' ? '' : 'pending_out' })} />
+      <Stat k="在途待收货" v={stats.in_transit || 0} color={stats.in_transit ? '#2563eb' : undefined} onClick={() => setQs({ trStatus: trStatus === 'in_transit' ? '' : 'in_transit' })} />
+      <Stat k="待我方收货" v={stats.todoReceive || 0} color={stats.todoReceive ? '#dc2626' : '#16a34a'} onClick={() => setQs({ trStatus: 'in_transit' })} />
+      <Stat k="已收货入库" v={stats.received || 0} color="#16a34a" onClick={() => setQs({ trStatus: trStatus === 'received' ? '' : 'received' })} />
+    </div>}
+    <div className="biz-alert">标准跨厂站调拨闭环：发起调拨单 → 调出厂站确认出库（扣减调出库存、写入出库流水）→ 在途 → 调入厂站确认收货入库（增加调入库存、写入入库流水）。</div>
+    <Card flush title="跨厂站应急物资调拨单" ext={<>
+      <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
+      <Select value={trStatus} onChange={v => setQs({ trStatus: v })} all="全部状态" options={[{ v: 'pending_out', n: '待调出' }, { v: 'in_transit', n: '在途' }, { v: 'received', n: '已收货入库' }, { v: 'cancelled', n: '已取消' }]} />
+      <Search value={trKw} onChange={v => setQs({ trKw: v })} placeholder="单号/物资/事由" />
+      {canTransfer && <Btn kind="pri" onClick={() => setCreating(true)}>+ 发起调拨单</Btn>}
+    </>}>
+      {!d ? <Loading st={trSt} /> : <Table rows={rows} selected={Number(trId)} onRow={x => setQs({ trId: x.id })} empty="暂无跨厂站调拨单" columns={[
+        { k: 'code', t: '调拨单号' },
+        { k: 'materialName', t: '物资', r: x => <>{x.materialName} <span className="biz-muted">{x.spec}</span></> },
+        { k: 'qty', t: '调拨数量', num: true, r: x => `${fmtN(x.qty)} ${x.unit}` },
+        { k: 'route', t: '调拨路线', r: x => <b>{x.fromPlantName} → {x.toPlantName}</b> },
+        { k: 'reason', t: '应急事由' },
+        { k: 'dispatchAt', t: '调出人 / 时间', r: x => x.dispatchAt ? `${x.dispatchBy} · ${fmtT(x.dispatchAt)}` : <span className="biz-muted">待调出</span> },
+        { k: 'receiveAt', t: '收货人 / 时间', r: x => x.receiveAt ? `${x.receiveBy} · ${fmtT(x.receiveAt)}` : <span className="biz-muted">--</span> },
+        { k: 'status', t: '状态', r: x => <Tag c={trColor[x.status] || 'gray'}>{x.statusName}</Tag> },
+        { k: 'op', t: '操作', r: x => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+          <Btn sm kind="link" onClick={() => setQs({ trId: x.id })}>详情</Btn>
+          {x.canDispatch && <Btn sm kind="link" disabled={busy} onClick={() => doDispatch(x)}>确认调出</Btn>}
+          {x.canReceive && <Btn sm kind="link" disabled={busy} onClick={() => doReceive(x)}>确认收货</Btn>}
+          {x.canCancel && <Btn sm kind="link" disabled={busy} onClick={() => doCancel(x)}>取消</Btn>}
+        </span> },
+      ]} />}
+    </Card>
+    {sel && <TransferDetailDrawer tr={sel} busy={busy} onClose={() => setQs({ trId: '' })} onDispatch={() => doDispatch(sel)} onReceive={() => doReceive(sel)} onCancel={() => doCancel(sel)} />}
+    {creating && <TransferCreateModal init={{}} targetPlants={d?.targetPlants || []} onClose={() => setCreating(false)} onDone={() => { setCreating(false); onChanged() }} />}
+  </>
+}
+
+function TransferDetailDrawer({ tr, busy, onClose, onDispatch, onReceive, onCancel }) {
+  const cur = tr.status === 'pending_out' ? 1 : tr.status === 'in_transit' ? 2 : 3
+  return <Drawer title={`调拨单 ${tr.code}`} width={680} onClose={onClose} footer={<>
+    {tr.canCancel && <Btn kind="danger" disabled={busy} onClick={onCancel}>取消调拨</Btn>}
+    {tr.canDispatch && <Btn kind="pri" disabled={busy} onClick={onDispatch}>确认调出出库</Btn>}
+    {tr.canReceive && <Btn kind="ok" disabled={busy} onClick={onReceive}>确认收货入库</Btn>}
+  </>}>
+    {tr.status === 'cancelled'
+      ? <div className="biz-alert biz-err">该调拨单已取消：{tr.cancelReason || '无取消原因'}</div>
+      : <Steps items={['发起调拨单', '调出厂站出库', '在途运输', '调入厂站收货入库']} cur={cur} finished={tr.status === 'received'} />}
+    <dl className="biz-desc" style={{ marginTop: 14 }}>
+      <div><dt>调拨单号</dt><dd><b>{tr.code}</b></dd></div>
+      <div><dt>状态</dt><dd><Tag c={trColor[tr.status] || 'gray'}>{tr.statusName}</Tag></dd></div>
+      <div><dt>调出厂站</dt><dd>{tr.fromPlantName}</dd></div>
+      <div><dt>调入厂站</dt><dd>{tr.toPlantName}</dd></div>
+      <div><dt>物资名称</dt><dd>{tr.materialName}（{tr.materialCode}）</dd></div>
+      <div><dt>规格 / 类别</dt><dd>{tr.spec || '--'} · {tr.category}</dd></div>
+      <div><dt>调拨数量</dt><dd><b>{fmtN(tr.qty)} {tr.unit}</b></dd></div>
+      <div><dt>发起人 / 时间</dt><dd>{tr.creator} · {fmtT(tr.createdAt)}</dd></div>
+      <div className="biz-full"><dt>应急调拨事由</dt><dd>{tr.reason || '--'}</dd></div>
+      <div><dt>调出确认</dt><dd>{tr.dispatchAt ? `${tr.dispatchBy} · ${fmtT(tr.dispatchAt)}` : '待确认'}</dd></div>
+      <div><dt>调出备注</dt><dd>{tr.dispatchRemark || '--'}</dd></div>
+      <div><dt>收货确认</dt><dd>{tr.receiveAt ? `${tr.receiveBy} · ${fmtT(tr.receiveAt)}` : '待收货'}</dd></div>
+      <div><dt>收货备注</dt><dd>{tr.receiveRemark || '--'}</dd></div>
+    </dl>
+  </Drawer>
+}
+
+function TransferCreateModal({ init, targetPlants, onClose, onDone }) {
+  const plants = usePlants()
+  const [f, setF] = useState({
+    fromPlantId: init?.plantId ? String(init.plantId) : '',
+    fromMaterialId: init?.id ? String(init.id) : '',
+    toPlantId: '',
+    qty: '',
+    reason: '',
+    autoDispatch: true,
+  })
+  const [run, busy] = useAct()
+  useEffect(() => { if (!f.fromPlantId && plants[0]) setF(x => ({ ...x, fromPlantId: String(plants[0].id) })) }, [plants])
+  const matsSt = useLoad(() => f.fromPlantId ? biz.get('/material/items', { plantId: f.fromPlantId, size: 200 }) : Promise.resolve(null), [f.fromPlantId])
+  const matList = matsSt.data?.list || []
+  const selectedMat = matList.find(x => String(x.id) === f.fromMaterialId) || (init?.id ? init : null)
+  const dstOptions = (targetPlants.length ? targetPlants : plants).filter(p => String(p.id) !== String(f.fromPlantId)).map(p => ({ v: String(p.id), n: p.shortName || p.name }))
+  const qty = Number(f.qty)
+  const submit = () => {
+    if (!f.fromMaterialId) return window.alert('请选择调出物资')
+    if (!f.toPlantId) return window.alert('请选择调入厂站')
+    if (!(qty > 0)) return window.alert('调拨数量须大于 0')
+    if (selectedMat && qty > selectedMat.stock) return window.alert(`调拨数量不能超过当前库存 ${selectedMat.stock} ${selectedMat.unit}`)
+    if (!f.reason.trim()) return window.alert('请填写应急调拨事由')
+    run(() => biz.post('/material/transfers', {
+      fromMaterialId: Number(f.fromMaterialId),
+      toPlantId: Number(f.toPlantId),
+      qty,
+      reason: f.reason.trim(),
+      autoDispatch: f.autoDispatch,
+    }), f.autoDispatch ? '调拨单已创建并调出出库（在途）' : '调拨单已创建（待调出）').then(r => r && onDone())
+  }
+  return <Modal title="发起跨厂站应急物资调拨单" width={600} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>提交调拨单</Btn></>}>
+    <div className="biz-form">
+      <Field label="调出厂站" req><PlantSelect plants={plants} all={false} value={f.fromPlantId} disabled={!!init?.id} onChange={v => setF(x => ({ ...x, fromPlantId: v, fromMaterialId: '' }))} /></Field>
+      <Field label="调入厂站" req><Select value={f.toPlantId} onChange={v => setF(x => ({ ...x, toPlantId: v }))} all="请选择接收厂站" options={dstOptions} /></Field>
+      <Field label="调出物资" req full><Select value={f.fromMaterialId} disabled={!!init?.id} onChange={v => setF(x => ({ ...x, fromMaterialId: v }))} all="请选择调出物资"
+        options={matList.map(m => ({ v: String(m.id), n: `${m.name}（${m.spec || m.code} · 库存 ${fmtN(m.stock)} ${m.unit}）` }))} /></Field>
+      <Field label={selectedMat ? `调拨数量（${selectedMat.unit}）` : '调拨数量'} req><Input type="number" min="0" value={f.qty} onChange={v => setF(x => ({ ...x, qty: v }))} /></Field>
+      <Field label="调出方式"><Check checked={f.autoDispatch} onChange={v => setF(x => ({ ...x, autoDispatch: v }))}>建单后立即确认调出（扣减调出库存并进入在途）</Check></Field>
+      <Field label="应急调拨事由" req full><Area rows={2} value={f.reason} onChange={v => setF(x => ({ ...x, reason: v }))} placeholder="如：汛期排涝应急抢险支援、加药系统应急保供" /></Field>
+    </div>
+    {selectedMat && <div className="biz-muted" style={{ marginTop: 6 }}>当前可用库存：{fmtN(selectedMat.stock)} {selectedMat.unit}</div>}
+  </Modal>
+}
+
 // ---------------------------------------------------------------- 出入库流水
 function Txns() {
+  const go = useNavigate()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId'), kind = qs('kind'), materialId = qs('materialId'), scene = qs('scene'), warn = qs('warn') === '1'
   const [page, setPage] = useState(1)
   const st = useLoad(() => loadMaterialRows('/material/txns', { plantId, kind, materialId }), [plantId, kind, materialId])
   const mats = useLoad(() => loadMaterialRows('/material/items', { plantId }), [plantId])
+  const trSt = useLoad(() => biz.get('/material/transfers', { plantId }), [plantId])
   const items = new Map((mats.data?.list || []).map(m => [m.id, m]))
+  const trByTxn = new Map()
+  ;(trSt.data?.list || []).forEach(tr => {
+    if (tr.dispatchTxnId) trByTxn.set(tr.dispatchTxnId, tr)
+    if (tr.receiveTxnId) trByTxn.set(tr.receiveTxnId, tr)
+  })
+  const trTodo = trSt.data?.stats?.todoReceive || 0
   const d = st.data
   const rows = (d?.list || []).map(x => {
     const m = items.get(x.materialId)
-    return { ...x, material: m ? { ...m, stock: x.after, warn: false } : x }
+    return { ...x, material: m ? { ...m, stock: x.after, warn: false } : x, transfer: trByTxn.get(x.id) }
   }).filter(x => matchesScene(x, scene) && (!warn || atRisk(x.material)))
   const pick = p => { setPage(1); setQs(p) }
   return <>
     <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
+    {trTodo > 0 && <div className="biz-alert biz-warn" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <span>当前有 <b>{trTodo}</b> 笔跨厂站应急调拨物资正在途中待确认收货入库。</span>
+      <Btn sm kind="pri" onClick={() => go('/biz/material/stock?tab=transfers')}>前往确认收货 ›</Btn>
+    </div>}
     <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>流水红线按变动后库存对比当前安全库存；有效期取当前物资档案。<WaterLinks /></div>
     <Card flush title="出入库流水" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
@@ -201,8 +379,8 @@ function Txns() {
           { k: 'amount', t: '金额', num: true, r: x => yuan(x.amount) },
           { k: 'after', t: '变动后库存 / 安全线', num: true, r: x => <span className={lowStock(x.material) ? 'biz-over' : ''}>{fmtN(x.after)} / {x.material.safeStock == null ? '未登记' : fmtN(x.material.safeStock)} {x.unit}</span> },
           { k: 'expiry', t: '有效期', r: x => expiryOf(x.material) ? String(expiryOf(x.material)).slice(0, 10) : '未登记' },
-          { k: 'purpose', t: '用途/来源', r: x => <>{x.purchaseId > 0 && <Tag c="blue">采购到货</Tag>} {x.purpose}</> },
-          { k: 'dispatch', t: '跨厂站应急调拨去向', r: x => <div>{dispatchTo(x) ? x.plantName + ' → ' + dispatchTo(x) : '--'}<div><WaterLinks m={x} /></div></div> },
+          { k: 'purpose', t: '用途/来源', r: x => <>{x.purchaseId > 0 && <Tag c="blue">采购到货</Tag>} {x.transfer && <Tag c="purple">调拨单 {x.transfer.code}</Tag>} {x.purpose}</> },
+          { k: 'dispatch', t: '跨厂站应急调拨', r: x => <div>{x.transfer ? <><a onClick={() => go(`/biz/material/stock?tab=transfers&trId=${x.transfer.id}`)}>{x.transfer.fromPlantName} → {x.transfer.toPlantName}</a> <Tag c={trColor[x.transfer.status] || 'gray'}>{x.transfer.statusName}</Tag></> : dispatchTo(x) ? x.plantName + ' → ' + dispatchTo(x) : '--'}<div><WaterLinks m={x} /></div></div> },
           { k: 'operator', t: '经办人' },
         ]} />
         <Pager page={page} size={20} total={rows.length} onChange={setPage} />

@@ -1,9 +1,10 @@
 // T22-2 安全应急：隐患排查治理（厂站隐患 / 集团督办两条闭环）、有限空间/危险作业票、危化品台账（盘点）、应急预案库（含演练）、堤防险情（上报 / 处置 / 销号）
 // 来源：驾驶舱 污水厂 › 安全应急、集团 › 安全监管、水利 › 堤防河湖 的台账与办理部分；驾驶舱侧保留态势、气体监测与指挥类操作
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { http } from '../../api'
 import {
-  biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, askText, fmtN, fmtT, BizIcon } from './kit'
+  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
+  Input, Area, Select, PlantSelect, Search, Check, askText, fmtN, fmtT, today, BizIcon } from './kit'
 
 export default function Safety({ sub }) {
   if (sub === 'permits') return <Permits />
@@ -246,14 +247,50 @@ function ChemCheck({ c, onClose, onDone }) {
   </Modal>
 }
 
-// ---------------------------------------------------------------- 应急预案库
+// ---------------------------------------------------------------- 应急预案库与演练闭环
 const planKinds = ['综合预案', '专项预案', '现场处置方案']
+const planLevels = ['Ⅰ级', 'Ⅱ级', 'Ⅲ级', 'Ⅳ级']
+const drillKinds = ['桌面推演', '实战演练']
+const planStatusTag = (meta) => {
+  if (!meta) return <Tag c="green">已生效下发</Tag>
+  if (meta.status === 'draft') return <Tag c="orange">草稿</Tag>
+  if (meta.status === 'archived') return <Tag c="gray">已归档</Tag>
+  return <Tag c="green">已生效下发</Tag>
+}
+
 function Plans() {
+  const { can } = useBiz()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId'), kind = qs('kind'), id = qs('id')
   const st = useLoad(() => biz.get('/safety/plans', { plantId, kind }), [plantId, kind])
+  const extSt = useLoad(() => biz.get('/safety/plans-ext', { plantId }), [plantId])
+  const [run, busy] = useAct()
+  const [planDlg, setPlanDlg] = useState(null) // { mode: 'create'|'edit'|'revise', plan?, meta? }
+  const [drillDlg, setDrillDlg] = useState(null) // { mode: 'create'|'edit', drill?, record?, planId? }
+  const [checkinDrill, setCheckinDrill] = useState(null)
+  const [evalDrill, setEvalDrill] = useState(null)
+  const [drillDetailId, setDrillDetailId] = useState(null)
+
+  const canPlan = can('safety.plan.edit')
+  const canDrill = can('safety.drill.edit')
   const d = st.data
+  const ext = extSt.data || { planMeta: {}, drillMeta: {} }
+  const reload = () => { st.reload(); extSt.reload() }
   const sel = d?.plans?.find(x => String(x.plan.id) === id)
+
+  const publishPlan = (p) => {
+    if (!window.confirm(`确认将应急预案「${p.name}」正式生效并下发至厂站执行？`)) return
+    run(() => biz.post(`/safety/plans/${p.id}/publish`, {}), '预案已生效下发').then(r => r && reload())
+  }
+  const deletePlan = (p) => {
+    if (!window.confirm(`确认删除应急预案「${p.name}（${p.code}）」？`)) return
+    run(() => http.delete(`/biz/safety/plans/${p.id}`), '预案已删除').then(r => { if (r) { setQs({ id: '' }); reload() } })
+  }
+  const deleteDrill = (dr) => {
+    if (!window.confirm(`确认删除演练记录「${dr.name}」？`)) return
+    run(() => http.delete(`/biz/safety/drills/${dr.id}`), '演练记录已删除').then(r => { if (r) { setDrillDetailId(null); reload() } })
+  }
+
   return <>
     {d && <div className="biz-stats">
       <Stat k="预案数" v={d.stats?.plans} />
@@ -265,37 +302,303 @@ function Plans() {
     <Card flush title="应急预案库" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v, id: '' })} />
       <Select value={kind} onChange={v => setQs({ kind: v, id: '' })} all="全部类型" options={planKinds} />
+      {canPlan && <Btn kind="pri" onClick={() => setPlanDlg({ mode: 'create', plantId })}>+ 新增预案</Btn>}
     </>}>
-      {!d ? <Loading st={st} /> : <Table rows={d.plans.map(x => ({ ...x.plan, plantName: x.plantName, nDrills: x.drills, lastDrill: x.lastDrill, reviseDue: x.reviseDue }))}
+      {!d ? <Loading st={st} /> : <Table rows={d.plans.map(x => ({ ...x.plan, plantName: x.plantName, nDrills: x.drills, lastDrill: x.lastDrill, reviseDue: x.reviseDue, meta: ext.planMeta?.[x.plan.id] }))}
         selected={Number(id)} onRow={p => setQs({ id: p.id })} columns={[
           { k: 'code', t: '编号' }, { k: 'name', t: '预案名称' }, { k: 'kind', t: '类型' }, { k: 'level', t: '响应级别' },
           { k: 'plantName', t: '厂站' }, { k: 'owner', t: '责任人' },
+          { k: 'version', t: '版本 / 状态', r: p => <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><Tag c="blue">{p.meta?.version || 'V1.0'}</Tag>{planStatusTag(p.meta)}</span> },
           { k: 'revisedAt', t: '修订日期', r: p => <>{p.reviseDue && <Tag c="orange">待修订</Tag>} {fmtD(p.revisedAt)}</> },
           { k: 'nDrills', t: '演练次数', num: true }, { k: 'lastDrill', t: '最近演练', r: p => p.lastDrill ? fmtD(p.lastDrill) : <span className="biz-muted">未演练</span> },
+          { k: 'op', t: '操作', r: p => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+            <Btn sm kind="link" onClick={() => setQs({ id: p.id })}>详情</Btn>
+            {canPlan && <>
+              <Btn sm kind="link" onClick={() => setPlanDlg({ mode: 'edit', plan: p, meta: p.meta })}>编辑</Btn>
+              <Btn sm kind="link" onClick={() => setPlanDlg({ mode: 'revise', plan: p, meta: p.meta })}>修订</Btn>
+              {p.meta?.status === 'draft' && <Btn sm kind="link" disabled={busy} onClick={() => publishPlan(p)}>下发</Btn>}
+            </>}
+          </span> },
         ]} />}
     </Card>
-    {d && <Card flush title="演练记录">
-      <Table rowKey="k" rows={d.drills.map((x, i) => ({ ...x.drill, k: x.drill?.id ?? i, plantName: x.plantName, planName: x.planName }))} empty="暂无演练记录" columns={[
+    {d && <Card flush title="演练计划与记录" ext={<>
+      {canDrill && <Btn kind="pri" onClick={() => setDrillDlg({ mode: 'create', plantId })}>+ 制定演练计划</Btn>}
+    </>}>
+      <Table rowKey="k" rows={d.drills.map((x, i) => {
+        const dr = x.drill || {}
+        const dm = ext.drillMeta?.[dr.id]
+        return { ...dr, k: dr.id ?? i, plantName: x.plantName, planName: x.planName, signInCnt: dm?.signIns?.length || 0, dm }
+      })} empty="暂无演练记录" onRow={dr => dr.id && setDrillDetailId(dr.id)} columns={[
         { k: 'date', t: '日期', r: x => fmtD(x.date) }, { k: 'name', t: '演练名称' }, { k: 'kind', t: '形式' },
-        { k: 'planName', t: '对应预案' }, { k: 'plantName', t: '厂站' }, { k: 'participants', t: '参演人数', num: true },
-        { k: 'score', t: '评分', num: true, r: x => x.status === '已完成' ? fmtN(x.score, 1) : '--' },
+        { k: 'planName', t: '对应预案', r: x => x.planName || <span className="biz-muted">通用演练</span> }, { k: 'plantName', t: '厂站' },
+        { k: 'participants', t: '参演 / 签到', num: true, r: x => <>{x.participants || 0} 人{x.signInCnt > 0 && <Tag c="blue" style={{ marginLeft: 4 }}>已签 {x.signInCnt}</Tag>}</> },
+        { k: 'score', t: '评分', num: true, r: x => x.status === '已完成' ? <b>{fmtN(x.score, 1)}</b> : '--' },
         { k: 'issues', t: '发现问题', r: x => x.issues || '--' },
         { k: 'status', t: '状态', r: x => <Tag c={x.status === '已完成' ? 'green' : 'blue'}>{x.status}</Tag> },
+        { k: 'op', t: '操作', r: x => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+          <Btn sm kind="link" onClick={() => setDrillDetailId(x.id)}>详情</Btn>
+          {canDrill && <>
+            <Btn sm kind="link" onClick={() => setCheckinDrill({ drill: x, record: x.dm })}>签到/记录</Btn>
+            <Btn sm kind="link" onClick={() => setEvalDrill({ drill: x, record: x.dm })}>{x.status === '已完成' ? '重评' : '评估评分'}</Btn>
+          </>}
+        </span> },
       ]} />
     </Card>}
-    {sel && <Drawer title={`${sel.plan.name}（${sel.plan.code}）`} width={680} onClose={() => setQs({ id: '' })}>
-      <dl className="biz-desc">
-        <div><dt>类型</dt><dd>{sel.plan.kind}</dd></div><div><dt>响应级别</dt><dd>{sel.plan.level || '--'}</dd></div>
-        <div><dt>厂站</dt><dd>{sel.plantName}</dd></div><div><dt>责任人</dt><dd>{sel.plan.owner || '--'}</dd></div>
-        <div><dt>修订日期</dt><dd>{fmtD(sel.plan.revisedAt)} {sel.reviseDue && <Tag c="orange">待修订</Tag>}</dd></div>
-        <div><dt>演练</dt><dd>{sel.drills} 次，最近 {sel.lastDrill ? fmtD(sel.lastDrill) : '未演练'}</dd></div>
-        <div className="biz-full"><dt>概述</dt><dd>{sel.plan.summary || '--'}</dd></div>
-        <div className="biz-full"><dt>应急资源</dt><dd>{sel.plan.resources || '--'}</dd></div>
-      </dl>
-      <h4 style={{ margin: '16px 0 8px' }}>处置步骤</h4>
-      {sel.steps?.length ? <ol style={{ paddingLeft: 20, lineHeight: 1.9 }}>{sel.steps.map((x, i) => <li key={i}>{x}</li>)}</ol> : <div className="biz-muted">未登记处置步骤</div>}
-    </Drawer>}
+    {sel && <PlanDrawer sel={sel} meta={ext.planMeta?.[sel.plan.id]} canPlan={canPlan} canDrill={canDrill} busy={busy}
+      onClose={() => setQs({ id: '' })}
+      onEdit={() => setPlanDlg({ mode: 'edit', plan: sel.plan, meta: ext.planMeta?.[sel.plan.id] })}
+      onRevise={() => setPlanDlg({ mode: 'revise', plan: sel.plan, meta: ext.planMeta?.[sel.plan.id] })}
+      onPublish={() => publishPlan(sel.plan)}
+      onDelete={() => deletePlan(sel.plan)}
+      onPlanDrill={() => setDrillDlg({ mode: 'create', plantId: String(sel.plan.plantId), planId: String(sel.plan.id) })} />}
+    {planDlg && <PlanEditModal {...planDlg} onClose={() => setPlanDlg(null)} onDone={() => { setPlanDlg(null); reload() }} />}
+    {drillDlg && <DrillEditModal {...drillDlg} plans={d?.plans || []} onClose={() => setDrillDlg(null)} onDone={() => { setDrillDlg(null); reload() }} />}
+    {drillDetailId && <DrillDrawer id={drillDetailId} canDrill={canDrill} busy={busy}
+      onClose={() => setDrillDetailId(null)}
+      onEdit={(dr, rec) => { setDrillDetailId(null); setDrillDlg({ mode: 'edit', drill: dr, record: rec }) }}
+      onCheckin={(dr, rec) => { setDrillDetailId(null); setCheckinDrill({ drill: dr, record: rec }) }}
+      onEvaluate={(dr, rec) => { setDrillDetailId(null); setEvalDrill({ drill: dr, record: rec }) }}
+      onDelete={deleteDrill} />}
+    {checkinDrill && <DrillCheckinModal {...checkinDrill} onClose={() => setCheckinDrill(null)} onDone={() => { setCheckinDrill(null); reload() }} />}
+    {evalDrill && <DrillEvaluateModal {...evalDrill} onClose={() => setEvalDrill(null)} onDone={() => { setEvalDrill(null); reload() }} />}
   </>
+}
+
+function PlanDrawer({ sel, meta, canPlan, canDrill, busy, onClose, onEdit, onRevise, onPublish, onDelete, onPlanDrill }) {
+  const revSt = useLoad(() => biz.get(`/safety/plans/${sel.plan.id}/revisions`), [sel.plan.id])
+  const revs = revSt.data?.revisions || []
+  return <Drawer title={`${sel.plan.name}（${sel.plan.code}）`} width={720} onClose={onClose} footer={<>
+    {canPlan && <>
+      <Btn kind="danger" disabled={busy} onClick={onDelete}>删除</Btn>
+      <Btn onClick={onEdit}>编辑</Btn>
+      <Btn kind="pri" onClick={onRevise}>修订版本</Btn>
+      {meta?.status === 'draft' && <Btn kind="ok" disabled={busy} onClick={onPublish}>生效下发</Btn>}
+    </>}
+    {canDrill && <Btn onClick={onPlanDrill}>制定演练计划</Btn>}
+  </>}>
+    <dl className="biz-desc">
+      <div><dt>当前版本</dt><dd><Tag c="blue">{meta?.version || 'V1.0'}</Tag> {planStatusTag(meta)}</dd></div>
+      <div><dt>类型 / 级别</dt><dd>{sel.plan.kind} · {sel.plan.level || '--'}</dd></div>
+      <div><dt>厂站</dt><dd>{sel.plantName}</dd></div><div><dt>责任人</dt><dd>{sel.plan.owner || '--'}</dd></div>
+      <div><dt>修订日期</dt><dd>{fmtD(sel.plan.revisedAt)} {sel.reviseDue && <Tag c="orange">待修订</Tag>}</dd></div>
+      <div><dt>演练情况</dt><dd>{sel.drills} 次，最近 {sel.lastDrill ? fmtD(sel.lastDrill) : '未演练'}</dd></div>
+      {meta?.publishedBy && <div className="biz-full"><dt>下发记录</dt><dd>{meta.publishedBy} 于 {fmtT(meta.publishedAt)} 生效下发</dd></div>}
+      <div className="biz-full"><dt>概述</dt><dd>{sel.plan.summary || '--'}</dd></div>
+      <div className="biz-full"><dt>应急资源</dt><dd>{sel.plan.resources || '--'}</dd></div>
+    </dl>
+    <h4 style={{ margin: '16px 0 8px' }}>处置步骤</h4>
+    {sel.steps?.length ? <ol style={{ paddingLeft: 20, lineHeight: 1.9 }}>{sel.steps.map((x, i) => <li key={i}>{x}</li>)}</ol> : <div className="biz-muted">未登记处置步骤</div>}
+    <h4 style={{ margin: '18px 0 10px' }}>版本修订历史</h4>
+    {revSt.loading ? <Loading st={revSt} /> : !revs.length ? <div className="biz-muted">暂无修订记录</div> :
+      <div className="biz-timeline">{revs.map((r, i) => <div className="biz-tl-item" key={r.id || i}>
+        <div className="biz-tl-hd">
+          <Tag c="blue">{r.version}</Tag> {planStatusTag(r)} · {r.operator || '--'}
+          <span>{fmtT(r.createdAt || r.publishedAt)}</span>
+        </div>
+        <div className="biz-tl-bd">{r.changeLog || '无变更说明'}{r.publishedBy ? `（由 ${r.publishedBy} 下发）` : ''}</div>
+      </div>)}</div>}
+  </Drawer>
+}
+
+function nextVer(cur = 'V1.0') {
+  const m = /^v?(\d+)\.(\d+)$/i.exec(String(cur).trim())
+  return m ? `V${m[1]}.${Number(m[2]) + 1}` : 'V1.1'
+}
+
+function PlanEditModal({ mode, plan, meta, plantId, onClose, onDone }) {
+  const plants = usePlants()
+  const isCreate = mode === 'create'
+  const isRevise = mode === 'revise'
+  const [f, setF] = useState({
+    plantId: plan?.plantId ? String(plan.plantId) : (plantId || ''),
+    code: plan?.code || '',
+    name: plan?.name || '',
+    kind: plan?.kind || planKinds[1],
+    level: plan?.level || 'Ⅲ级',
+    owner: plan?.owner || '',
+    summary: plan?.summary || '',
+    resources: plan?.resources || '',
+    steps: (plan?.steps || '').split('；').filter(Boolean).join('\n'),
+    version: isRevise ? nextVer(meta?.version || 'V1.0') : (meta?.version || 'V1.0'),
+    changeLog: '',
+    publish: isCreate ? true : isRevise,
+  })
+  const [run, busy] = useAct()
+  useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
+  const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
+  const submit = () => {
+    if (!f.plantId) return window.alert('请选择厂站')
+    if (!f.name.trim()) return window.alert('请填写预案名称')
+    if (isRevise && !f.changeLog.trim()) return window.alert('请填写本次修订说明')
+    const stepList = f.steps.split(/\n|；|;/).map(s => s.trim()).filter(Boolean)
+    const body = { ...f, plantId: Number(f.plantId), stepList }
+    if (isCreate) {
+      run(() => biz.post('/safety/plans', body), f.publish ? '预案已新建并生效下发' : '预案草稿已保存').then(r => r && onDone())
+    } else if (isRevise) {
+      run(() => biz.post(`/safety/plans/${plan.id}/revise`, body), f.publish ? '预案已修订并生效下发' : '修订草稿已保存').then(r => r && onDone())
+    } else {
+      run(() => biz.put(`/safety/plans/${plan.id}`, body), '预案已保存').then(r => r && onDone())
+    }
+  }
+  const title = isCreate ? '新增应急预案' : isRevise ? `修订应急预案：${plan.name}` : `编辑应急预案：${plan.name}`
+  return <Modal title={title} width={680} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>{isRevise ? '提交修订' : '保存'}</Btn></>}>
+    <div className="biz-form">
+      <Field label="厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} disabled={!isCreate} onChange={v => setF(x => ({ ...x, plantId: v }))} /></Field>
+      <Field label="预案编号" hint="留空自动生成"><Input {...b('code')} disabled={isRevise} /></Field>
+      <Field label="预案名称" req full><Input {...b('name')} /></Field>
+      <Field label="预案类型"><Select {...b('kind')} options={planKinds} /></Field>
+      <Field label="响应级别"><Select {...b('level')} options={planLevels} /></Field>
+      <Field label="责任人"><Input {...b('owner')} placeholder="不填默认为当前操作人" /></Field>
+      {(isCreate || isRevise) && <Field label="版本号"><Input {...b('version')} placeholder="V1.0" /></Field>}
+      <Field label="预案概述" full><Input {...b('summary')} /></Field>
+      <Field label="应急资源" full><Input {...b('resources')} placeholder="如：龙吸水泵车、沙袋 200 袋、应急发电车" /></Field>
+      <Field label="处置步骤" full hint="每行一步（或用 ； 分隔）"><Area rows={4} {...b('steps')} placeholder="第一步：立即切断危险源&#10;第二步：组织人员疏散与警戒&#10;第三步：启动应急抢险处置" /></Field>
+      {isRevise && <Field label="修订说明" req full><Area rows={2} {...b('changeLog')} placeholder="说明本次修订原因与主要变更内容" /></Field>}
+      {(isCreate || isRevise) && <Field full><Check checked={f.publish} onChange={v => setF(x => ({ ...x, publish: v }))}>保存后立即生效并下发至厂站</Check></Field>}
+    </div>
+  </Modal>
+}
+
+function DrillEditModal({ mode, drill, record, plantId, planId, plans, onClose, onDone }) {
+  const plants = usePlants()
+  const isCreate = mode === 'create'
+  const [f, setF] = useState({
+    plantId: drill?.plantId ? String(drill.plantId) : (plantId || ''),
+    planId: drill?.planId ? String(drill.planId) : (planId || ''),
+    name: drill?.name || '',
+    kind: drill?.kind || drillKinds[1],
+    date: drill?.date ? fmtD(drill.date) : today(),
+    participants: String(drill?.participants ?? 10),
+    leader: record?.leader || '',
+    location: record?.location || '',
+    processLog: record?.processLog || '',
+  })
+  const [run, busy] = useAct()
+  useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
+  const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
+  const plantPlans = (plans || []).map(x => x.plan).filter(p => !f.plantId || String(p.plantId) === f.plantId)
+  const submit = () => {
+    if (!f.plantId) return window.alert('请选择厂站')
+    if (!f.name.trim()) return window.alert('请填写演练名称')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return window.alert('请选择演练日期')
+    const participants = Number(f.participants || 0)
+    if (isNaN(participants) || participants < 0) return window.alert('参演人数须为非负整数')
+    const body = { ...f, plantId: Number(f.plantId), planId: Number(f.planId || 0), participants }
+    run(() => isCreate ? biz.post('/safety/drills', body) : biz.put(`/safety/drills/${drill.id}`, body), isCreate ? '演练计划已制定' : '演练信息已更新').then(r => r && onDone())
+  }
+  return <Modal title={isCreate ? '制定应急演练计划' : `编辑演练：${drill.name}`} width={640} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>保存</Btn></>}>
+    <div className="biz-form">
+      <Field label="厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} disabled={!isCreate} onChange={v => setF(x => ({ ...x, plantId: v, planId: '' }))} /></Field>
+      <Field label="关联预案"><Select value={f.planId} onChange={v => setF(x => ({ ...x, planId: v }))} all="通用演练（不绑定）" options={plantPlans.map(p => ({ v: String(p.id), n: `${p.code} · ${p.name}` }))} /></Field>
+      <Field label="演练名称" req full><Input {...b('name')} placeholder="如：有限空间中毒窒息实战演练" /></Field>
+      <Field label="演练形式"><Select {...b('kind')} options={drillKinds} /></Field>
+      <Field label="演练日期" req><Input type="date" {...b('date')} /></Field>
+      <Field label="计划参演人数"><Input type="number" min="0" {...b('participants')} /></Field>
+      <Field label="演练总指挥"><Input {...b('leader')} /></Field>
+      <Field label="演练地点" full><Input {...b('location')} placeholder="如：进水泵房 / 污泥脱水车间" /></Field>
+      <Field label="演练方案 / 过程备注" full><Area rows={3} {...b('processLog')} /></Field>
+    </div>
+  </Modal>
+}
+
+function DrillDrawer({ id, canDrill, busy, onClose, onEdit, onCheckin, onEvaluate, onDelete }) {
+  const st = useLoad(() => biz.get(`/safety/drills/${id}`), [id])
+  const d = st.data, dr = d?.drill, rec = d?.record
+  const sd = rec?.scoreDetail
+  return <Drawer title={dr ? `演练详情：${dr.name}` : '演练详情'} width={720} onClose={onClose} footer={dr && canDrill && <>
+    <Btn kind="danger" disabled={busy} onClick={() => onDelete(dr)}>删除</Btn>
+    <Btn onClick={() => onEdit(dr, rec)}>编辑计划</Btn>
+    <Btn onClick={() => onCheckin(dr, rec)}>参演签到与过程记录</Btn>
+    <Btn kind="pri" onClick={() => onEvaluate(dr, rec)}>{dr.status === '已完成' ? '重新评估评分' : '演练评估与评分'}</Btn>
+  </>}>
+    {!d ? <Loading st={st} /> : <>
+      <dl className="biz-desc">
+        <div><dt>状态</dt><dd><Tag c={dr.status === '已完成' ? 'green' : 'blue'}>{dr.status}</Tag></dd></div>
+        <div><dt>总评分</dt><dd>{dr.status === '已完成' ? <b>{fmtN(dr.score, 1)} 分</b> : '--'}</dd></div>
+        <div><dt>厂站</dt><dd>{d.plantName}</dd></div><div><dt>关联预案</dt><dd>{d.planName || '通用演练'}</dd></div>
+        <div><dt>形式</dt><dd>{dr.kind}</dd></div><div><dt>演练日期</dt><dd>{fmtD(dr.date)}</dd></div>
+        <div><dt>总指挥</dt><dd>{rec?.leader || '--'}</dd></div><div><dt>演练地点</dt><dd>{rec?.location || '--'}</dd></div>
+        <div><dt>参演人数</dt><dd>{dr.participants} 人（已签到 {rec?.signIns?.length || 0} 人）</dd></div>
+        <div><dt>评估人</dt><dd>{rec?.evaluator ? `${rec.evaluator}（${fmtT(rec.evaluatedAt)}）` : '--'}</dd></div>
+        <div className="biz-full"><dt>过程记录</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{rec?.processLog || '--'}</dd></div>
+        <div className="biz-full"><dt>发现问题</dt><dd>{dr.issues || '--'}</dd></div>
+        <div className="biz-full"><dt>评估总结</dt><dd>{rec?.evalSummary || '--'}</dd></div>
+      </dl>
+      {sd && <>
+        <h4 style={{ margin: '16px 0 8px' }}>分项评分（每项满分 25 分）</h4>
+        <div className="biz-stats">
+          <Stat k="响应速度" v={sd.responseTime} unit="分" />
+          <Stat k="协同联动" v={sd.coordination} unit="分" />
+          <Stat k="装备到位" v={sd.equipment} unit="分" />
+          <Stat k="现场处置" v={sd.disposal} unit="分" />
+        </div>
+      </>}
+      <h4 style={{ margin: '16px 0 8px' }}>参演人员签到表</h4>
+      {!rec?.signIns?.length ? <div className="biz-muted">尚未登记签到人员</div> :
+        <Table rowKey="name" rows={rec.signIns} columns={[
+          { k: 'name', t: '姓名' }, { k: 'role', t: '演练职责' }, { k: 'team', t: '所属班组/部门' }, { k: 'signedAt', t: '签到时间' },
+        ]} />}
+    </>}
+  </Drawer>
+}
+
+function DrillCheckinModal({ drill, record, onClose, onDone }) {
+  const [signIns, setSignIns] = useState(() => record?.signIns?.length ? record.signIns : [{ name: '', role: '现场指挥', team: '', signedAt: '' }])
+  const [processLog, setProcessLog] = useState(record?.processLog || '')
+  const [leader, setLeader] = useState(record?.leader || '')
+  const [location, setLocation] = useState(record?.location || '')
+  const [run, busy] = useAct()
+  const setRow = (i, patch) => setSignIns(l => l.map((x, j) => j === i ? { ...x, ...patch } : x))
+  const submit = () => {
+    const clean = signIns.filter(s => s.name.trim())
+    run(() => biz.post(`/safety/drills/${drill.id}/checkin`, { signIns: clean, processLog, leader, location }), '签到与过程记录已保存').then(r => r && onDone())
+  }
+  return <Modal title={`签到与过程记录：${drill.name}`} width={760} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>保存签到与记录</Btn></>}>
+    <div className="biz-form" style={{ marginBottom: 12 }}>
+      <Field label="演练总指挥"><Input value={leader} onChange={setLeader} /></Field>
+      <Field label="演练地点"><Input value={location} onChange={setLocation} /></Field>
+      <Field label="演练过程记录" full><Area rows={3} value={processLog} onChange={setProcessLog} placeholder="记录演练启动时间、响应节点、处置过程与结束时间" /></Field>
+    </div>
+    <h4 style={{ margin: '8px 0' }}>参演人员签到名单</h4>
+    <Table rowKey="i" rows={signIns.map((x, i) => ({ ...x, i }))} columns={[
+      { k: 'name', t: '姓名', r: x => <Input value={x.name} onChange={v => setRow(x.i, { name: v })} placeholder="姓名" /> },
+      { k: 'role', t: '演练职责', r: x => <Input value={x.role} onChange={v => setRow(x.i, { role: v })} placeholder="如：抢修员/安全员" /> },
+      { k: 'team', t: '班组/部门', r: x => <Input value={x.team} onChange={v => setRow(x.i, { team: v })} placeholder="如：甲班" /> },
+      { k: 'op', t: '', r: x => <Btn sm kind="link" onClick={() => setSignIns(l => l.filter((_, j) => j !== x.i))}>移除</Btn> },
+    ]} />
+    <div style={{ marginTop: 8 }}><Btn sm onClick={() => setSignIns(l => [...l, { name: '', role: '队员', team: '', signedAt: '' }])}>+ 添加签到人员</Btn></div>
+  </Modal>
+}
+
+function DrillEvaluateModal({ drill, record, onClose, onDone }) {
+  const initSd = record?.scoreDetail || { responseTime: 22, coordination: 22, equipment: 22, disposal: 22 }
+  const [sd, setSd] = useState(initSd)
+  const [issues, setIssues] = useState(drill.issues || '')
+  const [evalSummary, setEvalSummary] = useState(record?.evalSummary || '')
+  const [processLog, setProcessLog] = useState(record?.processLog || '')
+  const [run, busy] = useAct()
+  const total = ['responseTime', 'coordination', 'equipment', 'disposal'].reduce((s, k) => s + (Number(sd[k]) || 0), 0)
+  const setK = (k, v) => setSd(x => ({ ...x, [k]: Number(v) }))
+  const submit = () => {
+    for (const k of ['responseTime', 'coordination', 'equipment', 'disposal']) {
+      if (isNaN(sd[k]) || sd[k] < 0 || sd[k] > 25) return window.alert('每项分项评分须在 0~25 分之间')
+    }
+    run(() => biz.post(`/safety/drills/${drill.id}/evaluate`, { score: total, scoreDetail: sd, issues, evalSummary, processLog }), `演练评估完成，总分 ${total} 分`).then(r => r && onDone())
+  }
+  return <Modal title={`演练评估与评分：${drill.name}`} width={640} onClose={onClose} footer={<>
+    <span className="biz-muted" style={{ marginRight: 'auto' }}>综合得分：<b>{fmtN(total, 1)}</b> / 100 分（提交后状态置为已完成）</span>
+    <Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>完成评估</Btn>
+  </>}>
+    <div className="biz-form">
+      <Field label="响应速度（0-25分）"><Input type="number" min="0" max="25" value={sd.responseTime} onChange={v => setK('responseTime', v)} /></Field>
+      <Field label="协同联动（0-25分）"><Input type="number" min="0" max="25" value={sd.coordination} onChange={v => setK('coordination', v)} /></Field>
+      <Field label="装备到位（0-25分）"><Input type="number" min="0" max="25" value={sd.equipment} onChange={v => setK('equipment', v)} /></Field>
+      <Field label="现场处置（0-25分）"><Input type="number" min="0" max="25" value={sd.disposal} onChange={v => setK('disposal', v)} /></Field>
+      <Field label="过程记录补充" full><Area rows={2} value={processLog} onChange={setProcessLog} /></Field>
+      <Field label="发现问题与薄弱环节" full><Input value={issues} onChange={setIssues} placeholder="如无问题可填“无”" /></Field>
+      <Field label="评估结论与改进建议" full><Area rows={3} value={evalSummary} onChange={setEvalSummary} placeholder="总结本次演练成效及后续整改计划" /></Field>
+    </div>
+  </Modal>
 }
 
 // ---------------------------------------------------------------- 堤防险情

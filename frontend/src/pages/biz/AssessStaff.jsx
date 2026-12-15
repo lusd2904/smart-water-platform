@@ -2,10 +2,11 @@
 // 来源：驾驶舱 污水厂 › 人员档案；接口 /biz/assess/staff*（数据按可见厂站过滤）
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { http } from '../../api'
 import { Chart } from '../../components/ui'
 import {
-  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Select, PlantSelect, Search, fmtN, fmtT, today, light,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
+  Input, Area, Select, PlantSelect, Search, fmtN, fmtT, today, light,
 } from './kit'
 
 const fmtD = t => (t ? fmtT(t).slice(0, 10) : '--')
@@ -50,6 +51,7 @@ export function Staff() {
       <Stat k="证书临期（60 天内）" v={s.certExpiring} color={s.certExpiring ? '#d97706' : '#16a34a'} onClick={() => pick({ cert: cert === 'expiring' ? '' : 'expiring' })} />
       <Stat k="证书已过期" v={s.certExpired} color={s.certExpired ? '#dc2626' : '#16a34a'} onClick={() => go(certsTo({ state: 'expired', plantId }))} />
       <Stat k="班组" v={teams.length} unit="个" onClick={() => go(`/biz/assess/shifts${plantId ? `?plantId=${plantId}` : ''}`)} />
+      <Stat k="应急救援队伍" v="值守力量" onClick={() => go(`/biz/assess/shifts?tab=teams${plantId ? `&plantId=${plantId}` : ''}`)} />
     </div>}
     {s && <div className="biz-grid3">
       <Card title="岗位分布">{posts.length ? <div className="biz-chart" style={{ height: 220 }}><Chart option={barOpt(posts, '人数')} /></div> : <div className="biz-empty">暂无数据</div>}</Card>
@@ -93,50 +95,273 @@ export function Staff() {
   </>
 }
 
-// ---------------------------------------------------------------- 班组排班
+// ---------------------------------------------------------------- 班组排班与应急救援队伍
 const shiftColor = v => !v ? 'gray' : /休/.test(v) ? 'gray' : /夜/.test(v) ? 'purple' : /中/.test(v) ? 'orange' : 'blue'
 const addDays = (d, n) => { const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n); const p = x => String(x).padStart(2, '0'); return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}` }
+const dutyColor = { 待命: 'green', 值守中: 'blue', 出动中: 'red', 休整: 'gray' }
+const teamSpecialties = ['综合抢险', '防汛排涝', '管网抢修', '水质应急', '危化处置', '供电保障']
+const teamStatuses = ['待命', '值守中', '出动中', '休整']
+const equipStatuses = ['完好', '备勤', '检修', '已出动']
 
 export function Shifts() {
   const ps = usePlants()
   const [qs, setQs] = useQS()
+  const tab = qs('tab') === 'teams' ? 'teams' : 'roster'
   const plantId = qs('plantId'), start = qs('start')
-  useEffect(() => { if (!plantId && ps.length) setQs({ plantId: String(ps[0].id) }) }, [plantId, ps])
-  const st = useLoad(() => plantId ? biz.get('/assess/staff/roster', { plantId, start }) : Promise.resolve(null), [plantId, start])
+  useEffect(() => { if (tab === 'roster' && !plantId && ps.length) setQs({ plantId: String(ps[0].id) }) }, [tab, plantId, ps])
+  const st = useLoad(() => tab === 'roster' && plantId ? biz.get('/assess/staff/roster', { plantId, start }) : Promise.resolve(null), [tab, plantId, start])
   const d = st.data
   const cur = d?.start || start || today()
   const shiftTime = d?.shiftTime && typeof d.shiftTime === 'object' ? Object.entries(d.shiftTime) : []
   return <>
-    {d?.rule && <div className="biz-alert">{d.rule}</div>}
-    <Card flush title="班组排班（周视图）" ext={<>
-      <PlantSelect value={plantId} all={false} onChange={v => setQs({ plantId: v })} />
-      <Btn sm onClick={() => setQs({ start: addDays(cur, -7) })}>‹ 上一周</Btn>
-      <Btn sm onClick={() => setQs({ start: '' })}>本周</Btn>
-      <Btn sm onClick={() => setQs({ start: addDays(cur, 7) })}>下一周 ›</Btn>
-    </>}>
-      {!plantId ? <div className="biz-empty">请选择厂站</div> : !d ? <Loading st={st} /> : !d.teams?.length ? <div className="biz-empty">该厂站暂无班组人员</div> :
-        <div className="biz-table-wrap"><table className="biz-table">
-          <thead><tr><th>班组</th><th>班长</th><th>人数</th>
-            {d.days.map(x => <th key={x.date} style={x.today ? { color: '#1677ff' } : undefined}>{x.label || x.date.slice(5)}<div className="biz-muted">{x.week}{x.today ? ' · 今天' : ''}</div></th>)}</tr></thead>
-          <tbody>{d.teams.map(t => <tr key={t.team}>
-            <td><b>{t.team}</b></td><td>{t.leader || '--'}</td>
-            <td title={(t.members || []).map(m => `${m.name}（${m.post || m.title || ''}）`).join('、')}>{(t.members || []).length}</td>
-            {(t.shifts || []).map((v, i) => <td key={i} style={d.days[i]?.today ? { background: '#f0f7ff' } : undefined}><Tag c={shiftColor(v)}>{v || '--'}</Tag></td>)}
-          </tr>)}</tbody>
-        </table></div>}
-    </Card>
-    {d && <div className="biz-grid2">
-      <Card title="班次时间">
-        {shiftTime.length ? <dl className="biz-desc">{shiftTime.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>
-          : <div className="biz-muted">{typeof d.shiftTime === 'string' ? d.shiftTime : '--'}</div>}
-        {d.dayShift && <div className="biz-muted" style={{ marginTop: 8 }}>今日当班：{typeof d.dayShift === 'object' ? Object.entries(d.dayShift).map(([k, v]) => `${k} ${v}`).join('，') : String(d.dayShift)}</div>}
+    <Tabs value={tab} onChange={k => setQs({ tab: k === 'roster' ? '' : k, teamId: '' })} items={[
+      { k: 'roster', n: '日常倒班表' },
+      { k: 'teams', n: '应急救援队伍与值守力量' },
+    ]} />
+    {tab === 'teams' ? <EmergencyTeams /> : <>
+      {d?.rule && <div className="biz-alert">{d.rule}</div>}
+      <Card flush title="班组排班（周视图）" ext={<>
+        <PlantSelect value={plantId} all={false} onChange={v => setQs({ plantId: v })} />
+        <Btn sm onClick={() => setQs({ start: addDays(cur, -7) })}>‹ 上一周</Btn>
+        <Btn sm onClick={() => setQs({ start: '' })}>本周</Btn>
+        <Btn sm onClick={() => setQs({ start: addDays(cur, 7) })}>下一周 ›</Btn>
+      </>}>
+        {!plantId ? <div className="biz-empty">请选择厂站</div> : !d ? <Loading st={st} /> : !d.teams?.length ? <div className="biz-empty">该厂站暂无班组人员</div> :
+          <div className="biz-table-wrap"><table className="biz-table">
+            <thead><tr><th>班组</th><th>班长</th><th>人数</th>
+              {d.days.map(x => <th key={x.date} style={x.today ? { color: '#1677ff' } : undefined}>{x.label || x.date.slice(5)}<div className="biz-muted">{x.week}{x.today ? ' · 今天' : ''}</div></th>)}</tr></thead>
+            <tbody>{d.teams.map(t => <tr key={t.team}>
+              <td><b>{t.team}</b></td><td>{t.leader || '--'}</td>
+              <td title={(t.members || []).map(m => `${m.name}（${m.post || m.title || ''}）`).join('、')}>{(t.members || []).length}</td>
+              {(t.shifts || []).map((v, i) => <td key={i} style={d.days[i]?.today ? { background: '#f0f7ff' } : undefined}><Tag c={shiftColor(v)}>{v || '--'}</Tag></td>)}
+            </tr>)}</tbody>
+          </table></div>}
       </Card>
-      <Card title="班组成员">
-        {(d.teams || []).map(t => <div key={t.team} style={{ marginBottom: 8 }}><b>{t.team}</b>{t.leader ? `（班长 ${t.leader}）` : ''}：
-          <span className="biz-muted">{(t.members || []).map(m => `${m.name}${m.status && m.status !== '在岗' ? `[${m.status}]` : ''}`).join('、') || '--'}</span></div>)}
-      </Card>
-    </div>}
+      {d && <div className="biz-grid2">
+        <Card title="班次时间">
+          {shiftTime.length ? <dl className="biz-desc">{shiftTime.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>
+            : <div className="biz-muted">{typeof d.shiftTime === 'string' ? d.shiftTime : '--'}</div>}
+          {d.dayShift && <div className="biz-muted" style={{ marginTop: 8 }}>今日当班：{typeof d.dayShift === 'object' ? Object.entries(d.dayShift).map(([k, v]) => `${k} ${v}`).join('，') : String(d.dayShift)}</div>}
+        </Card>
+        <Card title="班组成员">
+          {(d.teams || []).map(t => <div key={t.team} style={{ marginBottom: 8 }}><b>{t.team}</b>{t.leader ? `（班长 ${t.leader}）` : ''}：
+            <span className="biz-muted">{(t.members || []).map(m => `${m.name}${m.status && m.status !== '在岗' ? `[${m.status}]` : ''}`).join('、') || '--'}</span></div>)}
+        </Card>
+      </div>}
+    </>}
   </>
+}
+
+function EmergencyTeams() {
+  const { can } = useBiz()
+  const [qs, setQs] = useQS()
+  const plantId = qs('plantId'), specialty = qs('specialty'), dutyStatus = qs('dutyStatus'), kw = qs('kw'), teamId = qs('teamId')
+  const st = useLoad(() => biz.get('/assess/emergency-teams', { plantId, specialty, dutyStatus, kw }), [plantId, specialty, dutyStatus, kw])
+  const [edit, setEdit] = useState(null)
+  const [dutyDlg, setDutyDlg] = useState(null)
+  const [run, busy] = useAct()
+  const canEdit = can('assess.team.edit')
+  const d = st.data, stats = d?.stats || {}
+  const sel = (d?.list || []).find(x => String(x.id) === teamId)
+
+  const deleteTeam = (team) => {
+    if (!window.confirm(`确认删除应急队伍「${team.name}（${team.code}）」？`)) return
+    run(() => http.delete(`/biz/assess/emergency-teams/${team.id}`), '应急队伍已删除').then(r => { if (r) { setQs({ teamId: '' }); st.reload() } })
+  }
+
+  return <>
+    {d && <div className="biz-stats">
+      <Stat k="应急队伍" v={stats.total || 0} unit="支" onClick={() => setQs({ dutyStatus: '' })} />
+      <Stat k="值守中" v={stats.onDuty || 0} unit="支" color="#1677ff" onClick={() => setQs({ dutyStatus: dutyStatus === '值守中' ? '' : '值守中' })} />
+      <Stat k="待命备勤" v={stats.standby || 0} unit="支" color="#16a34a" onClick={() => setQs({ dutyStatus: dutyStatus === '待命' ? '' : '待命' })} />
+      <Stat k="出动中" v={stats.dispatched || 0} unit="支" color={stats.dispatched ? '#dc2626' : undefined} onClick={() => setQs({ dutyStatus: dutyStatus === '出动中' ? '' : '出动中' })} />
+      <Stat k="编组队员" v={stats.members || 0} unit="人" />
+      <Stat k="装备清单" v={stats.equips || 0} unit="项" />
+    </div>}
+    <Card flush title="应急抢险分队与值守力量" ext={<>
+      <PlantSelect value={plantId} onChange={v => setQs({ plantId: v, teamId: '' })} />
+      <Select value={specialty} onChange={v => setQs({ specialty: v })} all="全部专业方向" options={d?.specialties || teamSpecialties} />
+      <Select value={dutyStatus} onChange={v => setQs({ dutyStatus: v })} all="全部值守状态" options={d?.statuses || teamStatuses} />
+      <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="队伍/队长/电话/驻地" />
+      {canEdit && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增应急队伍</Btn>}
+    </>}>
+      {!d ? <Loading st={st} /> : <Table rows={d.list} selected={Number(teamId)} onRow={t => setQs({ teamId: t.id })} empty="暂无应急救援队伍" columns={[
+        { k: 'code', t: '编号' },
+        { k: 'name', t: '队伍名称' },
+        { k: 'specialty', t: '专业方向', r: t => <Tag c="blue">{t.specialty}</Tag> },
+        { k: 'plantName', t: '所属厂站' },
+        { k: 'leader', t: '队长 / 电话', r: t => <>{t.leader} <span className="biz-muted">{t.leaderPhone || ''}</span></> },
+        { k: 'dutyPhone', t: '24h 值守电话', r: t => t.dutyPhone || '--' },
+        { k: 'shiftWindow', t: '值守时段', r: t => t.shiftWindow || '--' },
+        { k: 'assemblyMinutes', t: '集结响应', num: true, r: t => `${t.assemblyMinutes || 20} 分钟` },
+        { k: 'cnt', t: '队员 / 装备', r: t => `${t.memberCount || 0} 人 / ${t.equipCount || 0} 项` },
+        { k: 'dutyStatus', t: '值守状态', r: t => <Tag c={dutyColor[t.dutyStatus] || 'gray'}>{t.dutyStatus}</Tag> },
+        { k: 'op', t: '操作', r: t => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+          <Btn sm kind="link" onClick={() => setQs({ teamId: t.id })}>详情</Btn>
+          {canEdit && <>
+            <Btn sm kind="link" onClick={() => setDutyDlg(t)}>值守调度</Btn>
+            <Btn sm kind="link" onClick={() => setEdit(t)}>编辑</Btn>
+          </>}
+        </span> },
+      ]} />}
+    </Card>
+    {d && <Card flush title="应急通讯录速查">
+      <Table rows={d.list} empty="暂无通讯录" columns={[
+        { k: 'name', t: '救援分队' }, { k: 'plantName', t: '厂站' }, { k: 'specialty', t: '专业方向' },
+        { k: 'leader', t: '队长' }, { k: 'leaderPhone', t: '队长手机', r: t => t.leaderPhone || '--' },
+        { k: 'dutyPhone', t: '值班室 24h 电话', r: t => t.dutyPhone || '--' },
+        { k: 'baseLocation', t: '集结驻地', r: t => t.baseLocation || '--' },
+        { k: 'dutyStatus', t: '当前状态', r: t => <Tag c={dutyColor[t.dutyStatus] || 'gray'}>{t.dutyStatus}</Tag> },
+      ]} />
+    </Card>}
+    {sel && <TeamDrawer team={sel} canEdit={canEdit} busy={busy} onClose={() => setQs({ teamId: '' })}
+      onEdit={() => setEdit(sel)} onDuty={() => setDutyDlg(sel)} onDelete={() => deleteTeam(sel)} />}
+    {edit && <TeamEditModal team={edit} plantId={plantId} onClose={() => setEdit(null)} onDone={() => { setEdit(null); st.reload() }} />}
+    {dutyDlg && <TeamDutyModal team={dutyDlg} onClose={() => setDutyDlg(null)} onDone={() => { setDutyDlg(null); st.reload() }} />}
+  </>
+}
+
+function TeamDrawer({ team, canEdit, busy, onClose, onEdit, onDuty, onDelete }) {
+  return <Drawer title={`${team.name}（${team.code}）`} width={740} onClose={onClose} footer={canEdit && <>
+    <Btn kind="danger" disabled={busy} onClick={onDelete}>删除</Btn>
+    <Btn onClick={onDuty}>切换值守状态</Btn>
+    <Btn kind="pri" onClick={onEdit}>编辑编组与装备</Btn>
+  </>}>
+    <dl className="biz-desc">
+      <div><dt>值守状态</dt><dd><Tag c={dutyColor[team.dutyStatus] || 'gray'}>{team.dutyStatus}</Tag></dd></div>
+      <div><dt>专业方向</dt><dd>{team.specialty}</dd></div>
+      <div><dt>所属厂站</dt><dd>{team.plantName}</dd></div>
+      <div><dt>集结响应</dt><dd>{team.assemblyMinutes} 分钟内到位</dd></div>
+      <div><dt>队长</dt><dd>{team.leader}（{team.leaderPhone || '--'}）</dd></div>
+      <div><dt>24h 值守电话</dt><dd>{team.dutyPhone || '--'}</dd></div>
+      <div><dt>值守时段</dt><dd>{team.shiftWindow || '--'}</dd></div>
+      <div><dt>集结驻地</dt><dd>{team.baseLocation || '--'}</dd></div>
+      <div className="biz-full"><dt>备注说明</dt><dd>{team.remark || '--'}</dd></div>
+    </dl>
+    <h4 style={{ margin: '16px 0 8px' }}>抢险队员编组（{team.members?.length || 0} 人）</h4>
+    {!team.members?.length ? <div className="biz-muted">尚未编组队员</div> :
+      <Table rowKey="name" rows={team.members} columns={[
+        { k: 'name', t: '姓名' }, { k: 'role', t: '队内分工' }, { k: 'post', t: '岗位' },
+        { k: 'cert', t: '资质证书', r: m => m.cert || '--' }, { k: 'phone', t: '联系电话', r: m => m.phone || '--' },
+      ]} />}
+    <h4 style={{ margin: '16px 0 8px' }}>应急装备编组（{team.equipment?.length || 0} 项）</h4>
+    {!team.equipment?.length ? <div className="biz-muted">尚未配置应急装备</div> :
+      <Table rowKey="name" rows={team.equipment} columns={[
+        { k: 'name', t: '装备名称' }, { k: 'spec', t: '规格型号' },
+        { k: 'qty', t: '数量', num: true, r: e => `${fmtN(e.qty, 0)} ${e.unit}` },
+        { k: 'status', t: '状态', r: e => <Tag c={e.status === '完好' || e.status === '备勤' ? 'green' : e.status === '已出动' ? 'red' : 'orange'}>{e.status}</Tag> },
+      ]} />}
+  </Drawer>
+}
+
+function TeamDutyModal({ team, onClose, onDone }) {
+  const [f, setF] = useState({ dutyStatus: team.dutyStatus || '待命', shiftWindow: team.shiftWindow || '', remark: team.remark || '' })
+  const [run, busy] = useAct()
+  const submit = () => run(() => biz.post(`/assess/emergency-teams/${team.id}/duty`, f), `已切换为「${f.dutyStatus}」`).then(r => r && onDone())
+  return <Modal title={`值守调度：${team.name}`} width={480} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>确认更新</Btn></>}>
+    <div className="biz-form biz-one">
+      <Field label="当前值守状态" req><Select value={f.dutyStatus} onChange={v => setF(x => ({ ...x, dutyStatus: v }))} options={teamStatuses} /></Field>
+      <Field label="值守时段"><Input value={f.shiftWindow} onChange={v => setF(x => ({ ...x, shiftWindow: v }))} placeholder="如：24小时应急值守" /></Field>
+      <Field label="调度备注"><Area rows={2} value={f.remark} onChange={v => setF(x => ({ ...x, remark: v }))} /></Field>
+    </div>
+  </Modal>
+}
+
+function TeamEditModal({ team, plantId, onClose, onDone }) {
+  const plants = usePlants()
+  const isCreate = !team.id
+  const [f, setF] = useState({
+    plantId: team.plantId ? String(team.plantId) : (plantId || ''),
+    code: team.code || '',
+    name: team.name || '',
+    specialty: team.specialty || teamSpecialties[0],
+    leader: team.leader || '',
+    leaderPhone: team.leaderPhone || '',
+    dutyPhone: team.dutyPhone || '',
+    dutyStatus: team.dutyStatus || '待命',
+    shiftWindow: team.shiftWindow || '24小时应急值守',
+    baseLocation: team.baseLocation || '',
+    assemblyMinutes: String(team.assemblyMinutes ?? 20),
+    remark: team.remark || '',
+  })
+  const [members, setMembers] = useState(() => team.members?.length ? team.members : [])
+  const [equipment, setEquipment] = useState(() => team.equipment?.length ? team.equipment : [])
+  const [pickStaffId, setPickStaffId] = useState('')
+  const staffSt = useLoad(() => f.plantId ? biz.get('/assess/emergency-team-staff', { plantId: f.plantId }) : Promise.resolve([]), [f.plantId])
+  const staffList = staffSt.data || []
+  const [run, busy] = useAct()
+  useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
+  const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
+
+  const addStaffMember = (sid) => {
+    setPickStaffId('')
+    const s = staffList.find(x => String(x.id) === sid)
+    if (!s || members.some(m => m.name === s.name)) return
+    setMembers(l => [...l, { staffId: s.id, name: s.name, role: members.length === 0 ? '队长' : '队员', post: s.post || '', phone: s.phone || '', cert: s.cert || '' }])
+    if (!f.leader) setF(x => ({ ...x, leader: s.name, leaderPhone: x.leaderPhone || s.phone || '' }))
+  }
+  const setM = (i, patch) => setMembers(l => l.map((x, j) => j === i ? { ...x, ...patch } : x))
+  const setE = (i, patch) => setEquipment(l => l.map((x, j) => j === i ? { ...x, ...patch } : x))
+
+  const submit = () => {
+    if (!f.plantId) return window.alert('请选择厂站')
+    if (!f.name.trim() || !f.leader.trim()) return window.alert('队伍名称与队长必填')
+    const mins = Number(f.assemblyMinutes || 20)
+    if (isNaN(mins) || mins < 1 || mins > 240) return window.alert('集结响应时间须在 1~240 分钟之间')
+    const body = {
+      ...f,
+      plantId: Number(f.plantId),
+      assemblyMinutes: mins,
+      members: members.filter(m => m.name.trim()),
+      equipment: equipment.filter(e => e.name.trim()).map(e => ({ ...e, qty: Number(e.qty || 1) })),
+    }
+    run(() => isCreate ? biz.post('/assess/emergency-teams', body) : biz.put(`/assess/emergency-teams/${team.id}`, body), '应急队伍已保存').then(r => r && onDone())
+  }
+
+  return <Modal title={isCreate ? '新增应急救援队伍' : `编辑应急队伍：${team.name}`} width={860} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>保存队伍</Btn></>}>
+    <div className="biz-form">
+      <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} disabled={!isCreate} onChange={v => setF(x => ({ ...x, plantId: v }))} /></Field>
+      <Field label="队伍编号" hint="留空自动生成"><Input {...b('code')} disabled={!isCreate} /></Field>
+      <Field label="队伍名称" req><Input {...b('name')} placeholder="如：供水应急抢修突击队" /></Field>
+      <Field label="专业方向"><Select {...b('specialty')} options={teamSpecialties} /></Field>
+      <Field label="队长" req><Input {...b('leader')} /></Field>
+      <Field label="队长电话"><Input {...b('leaderPhone')} /></Field>
+      <Field label="24h 值守电话"><Input {...b('dutyPhone')} /></Field>
+      <Field label="值守状态"><Select {...b('dutyStatus')} options={teamStatuses} /></Field>
+      <Field label="值守时段"><Input {...b('shiftWindow')} /></Field>
+      <Field label="集结响应（分钟）"><Input type="number" min="1" max="240" {...b('assemblyMinutes')} /></Field>
+      <Field label="集结驻地" full><Input {...b('baseLocation')} /></Field>
+      <Field label="备注" full><Input {...b('remark')} /></Field>
+    </div>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '14px 0 8px' }}>
+      <h4 style={{ margin: 0 }}>队员编组（{members.length} 人）</h4>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Select value={pickStaffId} onChange={addStaffMember} all="从人员名册快选添加…" style={{ width: 220 }}
+          options={staffList.map(s => ({ v: String(s.id), n: `${s.name}（${s.post}${s.cert ? ' · ' + s.cert : ''}）` }))} />
+        <Btn sm onClick={() => setMembers(l => [...l, { staffId: 0, name: '', role: '队员', post: '', phone: '', cert: '' }])}>+ 手动添加</Btn>
+      </div>
+    </div>
+    <Table rowKey="i" rows={members.map((x, i) => ({ ...x, i }))} empty="暂未添加队员" columns={[
+      { k: 'name', t: '姓名', r: x => <Input value={x.name} onChange={v => setM(x.i, { name: v })} /> },
+      { k: 'role', t: '队内分工', r: x => <Input value={x.role} onChange={v => setM(x.i, { role: v })} placeholder="队长/安全员/队员" /> },
+      { k: 'post', t: '岗位', r: x => <Input value={x.post} onChange={v => setM(x.i, { post: v })} /> },
+      { k: 'phone', t: '电话', r: x => <Input value={x.phone} onChange={v => setM(x.i, { phone: v })} /> },
+      { k: 'cert', t: '资质', r: x => <Input value={x.cert} onChange={v => setM(x.i, { cert: v })} /> },
+      { k: 'op', t: '', r: x => <Btn sm kind="link" onClick={() => setMembers(l => l.filter((_, j) => j !== x.i))}>移除</Btn> },
+    ]} />
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '14px 0 8px' }}>
+      <h4 style={{ margin: 0 }}>装备编组（{equipment.length} 项）</h4>
+      <Btn sm onClick={() => setEquipment(l => [...l, { name: '', spec: '', qty: 1, unit: '台', status: '完好' }])}>+ 添加装备</Btn>
+    </div>
+    <Table rowKey="i" rows={equipment.map((x, i) => ({ ...x, i }))} empty="暂未配置装备" columns={[
+      { k: 'name', t: '装备名称', r: x => <Input value={x.name} onChange={v => setE(x.i, { name: v })} /> },
+      { k: 'spec', t: '规格型号', r: x => <Input value={x.spec} onChange={v => setE(x.i, { spec: v })} /> },
+      { k: 'qty', t: '数量', w: 90, r: x => <Input type="number" min="1" value={x.qty} onChange={v => setE(x.i, { qty: v })} /> },
+      { k: 'unit', t: '单位', w: 80, r: x => <Input value={x.unit} onChange={v => setE(x.i, { unit: v })} /> },
+      { k: 'status', t: '状态', w: 110, r: x => <Select value={x.status} onChange={v => setE(x.i, { status: v })} options={equipStatuses} /> },
+      { k: 'op', t: '', r: x => <Btn sm kind="link" onClick={() => setEquipment(l => l.filter((_, j) => j !== x.i))}>移除</Btn> },
+    ]} />
+  </Modal>
 }
 
 // ---------------------------------------------------------------- 证书管理
