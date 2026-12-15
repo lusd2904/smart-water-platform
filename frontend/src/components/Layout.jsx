@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../ctx'
 import { api } from '../api'
 import { Icon, HudDropdown, deepLink } from './hud'
+import { GlobalChainBreadcrumb } from './hud/ChainBreadcrumb'
 import { STORM_PRESETS, useStormSim, setStormParams, setStormPreset } from './twin3d/stormSim'
 
 // 驾驶舱统一框架：顶栏（标题/板块切换/组织切换/AI 副驾驶/业务系统入口/用户）+ 二级导航 + 全局 AI 提问条与抽屉
@@ -331,6 +332,10 @@ export default function Layout({ children }) {
     </div>
     {first && <div className="subnav">{first.children?.map(c =>
       <NavLink key={c.code} to={c.path}>{c.name}{c.aiModels > 0 && <span className="n">AI·{c.aiModels}</span>}</NavLink>)}</div>}
+    {/* 全局业务主线位置：放在副导航行左侧、绝对定位，不占 .page 高度，避免挤压大屏网格 */}
+    <div className="layout-chain" style={{ position: 'absolute', left: 28, top: 81, zIndex: 26, maxWidth: 'min(300px, 20vw)' }}>
+      <GlobalChainBreadcrumb compact />
+    </div>
     <div className="page" key={ver}>{children}</div>
     <Copilot open={ai} setOpen={setAi} nav1={nav1} />
   </>

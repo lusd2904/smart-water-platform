@@ -38,9 +38,11 @@ const wip = (code, name, from) => ({ code, name, wip: true, from })
 export const BIZ_MENUS = [
   // ---------------- 日常办理
   { code: 'work', name: '我的工作', icon: 'checkSq', pic: 'layout', section: 'daily', desc: '工作台、待办、预警处置、消息中心',
-    subs: [s('home', '工作台'), s('alarms', '预警处置'), s('board', '工单看板'), s('messages', '消息中心')] },
+    subs: [s('home', '工作台'), s('alarms', '预警处置'),
+      s('cockpit-cmds', '驾驶舱指挥台账', { page: lazy(() => import('./work/CockpitCmds')), from: '驾驶舱智能控制 / 防汛响应 / AI 视觉处置' }),
+      s('board', '工单看板'), s('messages', '消息中心')] },
   { code: 'report', name: '运行填报', icon: 'clipboard', pic: 'flask', section: 'daily', desc: '化验录入、运行日报、巡检、农污抽检与故障登记',
-    subs: [s('lab', '化验录入'), s('daily', '运行日报'), s('inspect', '巡检记录'),
+    subs: [s('lab', '化验录入'), s('daily', '运行日报'), s('monthly', '运行月报'), s('inspect', '巡检记录'),
       s('rural', '农污抽检', { from: '排水 › 农污（抽检登记）' }), s('fault', '故障登记', { from: '排水 › 农污（故障登记）' })] },
   { code: 'order', name: '工单任务', icon: 'wrench', pic: 'tool', section: 'daily', desc: '工单流转、任务中心、超时督办、漏损工单、调度指令',
     subs: [s('workorders', '工单中心'), s('tasks', '任务中心'), s('overdue', '超时督办'), s('templates', '周期任务模板'),
@@ -48,7 +50,7 @@ export const BIZ_MENUS = [
   // ---------------- 资产与安全
   { code: 'equip', name: '设备资产', icon: 'cpu', pic: 'pump', section: 'asset', desc: '设备台账、备品备件、巡检计划、设备 BOM',
     subs: [s('ledger', '设备台账'), s('spares', '备品备件'),
-      s('inspect', '巡检计划'), s('bom', '设备 BOM')] },
+      s('inspect', '巡检计划'), s('maint', '维保计划与报修', { page: lazy(() => import('./MaintPlanPanel')) }), s('bom', '设备 BOM')] },
   { code: 'safety', name: '安全应急', icon: 'shield', pic: 'shield', section: 'asset', desc: '隐患排查治理、作业票、危化品、应急预案、堤防险情',
     subs: [s('hazards', '隐患排查治理'),
       s('permits', '有限空间/危险作业票'),
@@ -76,6 +78,7 @@ export const BIZ_MENUS = [
     subs: [s('overview', '接入总览'), s('product', '产品物模型'), s('device', '设备'), s('bind', '点位映射')] },
   { code: 'config', name: '基础配置', icon: 'sliders', pic: 'ai', section: 'platform', desc: '表单、流程、报表模板、AI 模型知识与智能生成',
     subs: [s('forms', '表单设计'), s('flows', '流程配置'), s('reports', '报表模板'),
+      s('dispatch-rules', '调度规则维护', { page: lazy(() => import('./DispatchRules')) }),
       s('ai-models', 'AI 模型与知识'), s('ai-report', 'AI 智能报表'),
       s('ai-page', 'AI 页面生成')] },
   { code: 'system', name: '系统管理', icon: 'settings', pic: 'gear', section: 'platform', desc: '用户、角色权限、安全审计',
