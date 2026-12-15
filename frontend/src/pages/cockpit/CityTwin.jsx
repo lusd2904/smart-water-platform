@@ -10,6 +10,8 @@ import { addLineLayer, addPointLayer, addExtrusionLayer, addPolygonLayer, startF
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
+import CityChain from './pro/CityChain'
+import useChainLayers from './pro/useChainLayers'
 import './cockpit.css'
 
 // 城市数字孪生（A 范式：全屏 GIS + 两侧浮层）：厂-站-网-河一张图（详细设计 2.2）
@@ -83,6 +85,10 @@ export default function CityTwin() {
   const { ver, setOrgId } = useApp()
   const go = useNavigate()
   const sumSt = useApi(() => ck.twinSummary(), [ver]), sum = sumSt.data
+  const supplySt = useApi(() => http.get('/supply/overview'), [ver])
+  const rawSt = useApi(() => http.get('/supply/t25/raw-water'), [ver])
+  const networkSt = useApi(() => http.get('/supply/t25/network'), [ver])
+  const regionSt = useApi(() => ck.region(), [ver])
   const repSt = useApi(() => ck.twinReplay(72), [ver]), rep = repSt.data
   const evSt = useApi(() => ck.twinEvents(), [ver]), evts = evSt.data?.events
   // 监测点在线率统一读 /iot/overview 的排水类设备；无数据时回退 twinSummary 原口径
@@ -100,10 +106,12 @@ export default function CityTwin() {
   const [playing, setPlaying] = useState(false)
   const [mapView, setMapView] = useState('gis')
   const [mapM, setMapM] = useState(null)
+  const [chainLayer, setChainLayer] = useState('drain')
 
   const onMap = useCallback(next => setMapM(next), [])
   const m = mapM || {}
   const { map, ml, ready } = m
+  useChainLayers({ map, ml, ready, active: chainLayer, raw: rawSt.loading ? null : rawSt.data, supply: supplySt.loading ? null : supplySt.data, network: networkSt.loading ? null : networkSt.data })
   const lowRef = useRef(false); lowRef.current = m.lowEnd
   const sumRef = useRef(null); sumRef.current = sum
   const repRef = useRef(null); repRef.current = rep
@@ -335,8 +343,20 @@ export default function CityTwin() {
   const flyZone = z => { select('zone', z); m.flyTo?.([z.lng, z.lat], 13.5) }
   const errBox = t => <div className='hud-empty' style={{ color: 'var(--hud-danger)' }}>{t}</div>
   const total = POINT_LAYERS.reduce((a, k) => a + (pts[k]?.length || 0), 0) + (geo?.lines?.length || 0)
+  const chooseChainLayer = key => {
+    setChainLayer(key)
+    const focus = key === 'source' ? rawSt.data?.sources : key === 'plant' ? rawSt.data?.plants : key === 'ring' ? supplySt.data?.dmaPoints : key === 'wwtp' ? sum?.plants : key === 'water' ? pts.river : sum?.zones
+    const coords = (focus || []).filter(p => p.lng != null && p.lat != null && Number.isFinite(+p.lng) && Number.isFinite(+p.lat)).map(p => [+p.lng, +p.lat])
+    if (coords.length) m.fitPoints?.(coords, { maxZoom: 13 })
+    const enabled = key === 'drain'
+    setOn(o => ({ ...o, plant: key === 'wwtp' ? 1 : 0, WS: enabled ? 1 : 0, YS: enabled ? 1 : 0,
+      pump: enabled ? 1 : 0, storage: enabled ? 1 : 0, river: key === 'water' || enabled ? 1 : 0,
+      zone: key === 'drain' ? 1 : 0, outfall: key === 'water' || enabled ? 1 : 0 }))
+  }
 
+  const chain = <CityChain counts={sum ? s : null} supply={supplySt.loading ? null : supplySt.data} raw={rawSt.loading ? null : rawSt.data} network={networkSt.loading ? null : networkSt.data} regions={regionSt.loading ? [] : regionSt.data?.regions} summary={sum} rivers={pts.river} active={chainLayer} onSelect={chooseChainLayer} sandtable={mapView === 'sandtable'} error={supplySt.error || rawSt.error || networkSt.error} />
   const left = <>
+    {chain}
     <HudPanel title='图层' icon='layers' flex={1.5} ext={<span>点位按视窗加载 ≤ {BUDGET}</span>}>
       {sumSt.error ? errBox('加载失败：' + sumSt.error) : !sum ? <div className='hud-skel' style={{ height: 200 }} /> :
         <div className='ck-tree'>
@@ -362,7 +382,8 @@ export default function CityTwin() {
       <button type='button' role='tab' aria-selected={mapView === 'gis'} className={mapView === 'gis' ? 'on' : ''} onClick={() => setMapView('gis')}>🗺️ GIS 三维地图</button>
       <button type='button' role='tab' aria-selected={mapView === 'sandtable'} className={mapView === 'sandtable' ? 'on' : ''} onClick={() => setMapView('sandtable')}>🌐 城市水务 3D 沙盘</button>
     </div>
-    {mapView === 'sandtable' && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
+    {mapView === 'sandtable' && <div className='pro-city-dock'>{chain}</div>}
+    {mapView === 'sandtable' && <div style={{ position: 'fixed', top: 122, left: 370, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
       <Suspense fallback={<div className='loading'>城市三维沙盘加载中…</div>}>
         <CitySandtable3D plants={sum?.plants} zones={sum?.zones} events={evts} replay={rep} selectedPlantId={sel?.type === 'plant' ? sel.data?.id : null} onSelectPlant={pickPlant} onEnterPlant={p => { setOrgId(p.orgId); go('/wwtp/twin') }} />
       </Suspense>
@@ -379,10 +400,10 @@ export default function CityTwin() {
       </HudKpis>
     </div>}
 
-    <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />
+    {mapView === 'gis' && <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />}
 
     {/* 顶部渲染状态（两列之间居中） */}
-    <div className='ck-float' style={{ top: KPI_H + GAP, left: '50%', transform: 'translateX(-50%)' }}>
+    {mapView === 'gis' && <div className='ck-float' style={{ top: KPI_H + GAP, left: '50%', transform: 'translateX(-50%)' }}>
       <div className='ck-tw-status'>
         <span>缩放 <b>{view ? view.z.toFixed(1) : '--'}</b></span>
         <span>管径 ≥ <b>{view ? minDiaOf(view.z) : '--'}</b> mm</span>
@@ -392,7 +413,7 @@ export default function CityTwin() {
         {geo?.truncated && <span>管网已按管径截取，放大查看更多</span>}
         <span>柱高：厂=设计规模 · 片区=内涝热力</span>
       </div>
-    </div>
+    </div>}
 
     {/* 底部 72h 回放：位于两列之间、AI 提问条上方 */}
     {mapView === 'gis' && <div className='ck-float' style={{ left: COL_W + 32, right: COL_W + 32, bottom: TL_BOTTOM, height: 176 }}>

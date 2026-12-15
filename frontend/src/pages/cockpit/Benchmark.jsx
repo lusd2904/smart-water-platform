@@ -1,12 +1,13 @@
 import { Insights } from './P5Insights'
 import React, { useEffect, useMemo, useState } from 'react'
-import { api, useApi } from '../../api'
+import { api, http, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable } from '../../components/ui'
-import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv } from '../../components/hud'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv, HudDeepLink } from '../../components/hud'
 import { ck } from './api'
 import { RANGES, rangeDays, LIMITS_KEYS, byPlantMap, todayStr } from './common'
 import { CtxBar } from './widgets'
+import BenchmarkRadar from './pro/BenchmarkRadar'
 import './cockpit.css'
 
 // 对标考核（E 范式：上下文条 + KPI + 2 行面板）：各厂吨水电耗、吨水药耗、出水四项均值/限值占比、负荷率（/metrics/query groupBy=plant）
@@ -25,13 +26,17 @@ const ratioCls = r => r == null ? '' : r >= 1 ? 'danger' : r >= .8 ? 'warn' : 'o
 const Pct = ({ v, c }) => <div style={{ minWidth: 120 }}><HudBar v={v == null ? null : v * 100} max={100} unit="%" n={1} c={c} /></div>
 
 export default function Benchmark() {
-  const { ver } = useApp()
+  const { ver, flat } = useApp()
   const [preset, setPreset] = useState('last_30d')
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('kwh_t')
   const [pane, setPane] = useState('run')
   const [groupBy, setGroupBy] = useState('process')
   const extSt = useApi(() => ck.benchmarkExt({ preset, groupBy, metric: 'inflow' }), [ver, preset, groupBy])
+  const costSt = useApi(() => ck.cost(preset), [ver, preset])
+  const supplySt = useApi(() => http.get('/supply/overview'), [ver])
+  const resourcesSt = useApi(() => http.get('/p5/cockpit/resources', { params: { preset } }), [ver, preset])
+  const regionsSt = useApi(() => ck.region(), [ver])
   const bx = extSt.data
   const plants = useApi(() => api.plants(), [ver]).data
   const defs = useApi(() => api.metricDefs(), []).data
@@ -70,28 +75,6 @@ export default function Benchmark() {
     keys.forEach(k => { const xs = rows.map(r => r[k]).filter(x => x != null); o[k] = xs.reduce((s, x) => s + x, 0) / xs.length })
     return o
   }, [rows])
-
-  // 雷达：各维度归一为 0-100 的"表现分"，越外越好
-  const radarOpt = useMemo(() => {
-    if (!cur || !avg || !rows) return null
-    // 越低越好的指标：在各厂区间内线性映射到 40~100
-    const inv = (v, k) => { const xs = rows.map(r => r[k] || 0), mx = Math.max(...xs), mn = Math.min(...xs); return mx > mn ? 40 + 60 * (mx - v) / (mx - mn) : 80 }
-    const dims = [
-      ['电耗', r => inv(r.kwh_t, 'kwh_t')], ['药耗', r => inv(r.drug_t, 'drug_t')],
-      ...LIMITS_KEYS.map(({ k, n }) => [n + '余量', r => 100 * (1 - Math.min(r['r_' + k] ?? 1, 1))]),
-      ['负荷率', r => Math.min(r.load || 0, 100)],
-    ]
-    return {
-      tooltip: { trigger: 'item' }, legend: { bottom: 0, top: 'auto', right: 'center', textStyle: { color: '#9cc9f0' } },
-      radar: { center: ['50%', '50%'], radius: '66%', indicator: dims.map(d => ({ name: d[0], max: 100 })), splitNumber: 4,
-        axisName: { color: '#9cc9f0' }, splitLine: { lineStyle: { color: 'rgba(0,170,255,.25)' } },
-        splitArea: { areaStyle: { color: ['rgba(0,90,200,.05)', 'rgba(0,90,200,.12)'] } }, axisLine: { lineStyle: { color: 'rgba(0,170,255,.3)' } } },
-      series: [{ type: 'radar', data: [
-        { name: cur.name, value: dims.map(d => +d[1](cur).toFixed(1)), lineStyle: { color: '#3ff2ff' }, itemStyle: { color: '#3ff2ff' }, areaStyle: { color: 'rgba(63,242,255,.25)' } },
-        { name: '对标均值', value: dims.map(d => +d[1](avg).toFixed(1)), lineStyle: { color: '#ffc53d', type: 'dashed' }, itemStyle: { color: '#ffc53d' }, areaStyle: { color: 'rgba(255,197,61,.08)' } },
-      ] }],
-    }
-  }, [cur, avg, rows])
 
   const tr = useApi(() => sel ? api.metricQuery({ metrics: ['inflow', 'power', 'pac', 'carbon'], plantIds: [sel], groupBy: 'time', granularity: 'day', timeRange: { preset: 'last_30d' } }) : Promise.resolve(null), [ver, sel]).data
   const trendOpt = useMemo(() => {
@@ -197,17 +180,17 @@ export default function Benchmark() {
         ]} /></div>
       </HudPanel>}
     </div>}
-    {pane === 'run' && <><div className="ck-row" style={{ flex: 1.25, gridTemplateColumns: 'minmax(0,1fr)' }}>
+    {pane === 'run' && <><div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr)' }}>
       <HudPanel title="厂站对标考核表" icon="list" ext={<span>演示口径，非考核：综合得分 = 电耗30 + 药耗20 + 出水水质40 + 负荷率10</span>}
         bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="ck-scroll"><DataTable columns={cols} rows={rows} onRow={r => setSel(r.id)} selected={sel} /></div>
         <div className="ck-note" style={{ flex: 'none' }}>口径：吨水电耗=用电量/处理水量；吨水药耗=(除磷剂+碳源)/处理水量；负荷率=日均处理水量/设计规模；出水指标为统计期均值与排放限值之比（&lt;80% 绿，80–100% 黄，≥100% 红）。</div>
       </HudPanel>
     </div>
-    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: '520px minmax(0,1fr) minmax(0,1fr)' }}>
-      <HudPanel title={`雷达对标 · ${cur?.full || ''}`} icon="target" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
-        ext={cur && <span>综合得分 <b className="ck-num" style={{ color: 'var(--hud-primary)' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span>}>
-        {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : radarOpt ? <HudChart option={radarOpt} /> : <div className="hud-skel" style={{ flex: 1 }} />}
+    <div className="ck-row" style={{ flex: 1.25, gridTemplateColumns: '520px minmax(0,1fr) minmax(0,1fr)' }}>
+      <HudPanel title="四维水务经营对标雷达" icon="target" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        ext={cur && <><span>综合得分 <b className="ck-num" style={{ color: 'var(--hud-primary)' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span><HudDeepLink inline to="/biz/assess/score" params={{ plantId: cur.id }}>考核明细</HudDeepLink></>}>
+        {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : rows ? <BenchmarkRadar rows={rows} currentId={sel} onSelect={setSel} costData={costSt.loading ? null : costSt.data} resources={resourcesSt.loading ? null : resourcesSt.data} regionData={regionsSt.loading ? null : regionsSt.data} supply={supplySt.loading ? null : supplySt.data} plants={plants} flat={flat} ext={extSt.loading ? null : bx} /> : <div className="hud-skel" style={{ flex: 1 }} />}
       </HudPanel>
       <HudPanel title="单项指标对比" icon="chart" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
         ext={<HudSeg items={Object.entries(M).map(([k, m]) => ({ k, t: m[0] }))} value={metric} onChange={setMetric} />}>

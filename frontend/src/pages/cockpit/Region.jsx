@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable } from '../../components/ui'
-import { Icon, HudKpis, HudKpi, HudPanel, HudSeg, HudKv, HudTag } from '../../components/hud'
+import { Icon, HudKpis, HudKpi, HudPanel, HudSeg, HudKv, HudTag, HudDeepLink } from '../../components/hud'
 import { ck } from './api'
 import { CtxBar, Load } from './widgets'
+import WaterBalance from './pro/WaterBalance'
+import PlantDrill from './pro/PlantDrill'
 import PlantMap from './PlantMap'
 import './cockpit.css'
 
@@ -13,9 +16,13 @@ const DEV_C = { 滞后预警: 'red', 轻度滞后: 'orange', 超额完成: 'gree
 
 export default function Region() {
   const { ver } = useApp()
-  const [rid, setRid] = useState(null)
+  const { search } = useLocation()
+  const queryRegion = Number(new URLSearchParams(search).get('regionId')) || null
+  const [selection, setSelection] = useState({ ver, id: queryRegion })
+  const rid = selection.ver === ver ? selection.id : null
+  const setRid = id => setSelection({ ver, id })
   const st = useApi(() => ck.region(rid), [ver, rid])
-  const d = st.data
+  const d = st.loading ? null : st.data
   const regions = d?.regions || []
   const sum = d?.selectedSummary || {}
   const plants = d?.plants || []
@@ -41,6 +48,7 @@ export default function Region() {
         sv={[{ k: 'BOD<100', v: sum.onePlantCount, unit: '座', n: 0, color: sum.onePlantCount ? 'var(--hud-warn)' : undefined },
           { k: '超期工单', v: sum.overdueWorkOrders, unit: '件', n: 0 }]} />
     </HudKpis>
+    <WaterBalance regionId={sum.regionId} summary={sum} plants={plants} />
     <div className="ck-row" style={{ flex: 1.1, gridTemplateColumns: 'minmax(0,1.1fr) minmax(0,1fr)' }}>
       <HudPanel title="区域厂站分布" icon="pin" bodyStyle={{ padding: 0, position: 'relative' }}>
         <PlantMap items={mapItems} />
@@ -61,7 +69,7 @@ export default function Region() {
     <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.3fr) minmax(0,1fr)' }}>
       <HudPanel title="厂站明细" icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         <div className="ck-scroll"><DataTable rows={plants} rowKey="plantId" columns={[
-          { k: 'shortName', t: '厂站' },
+          { k: 'shortName', t: '厂站', r: p => <PlantDrill plantId={p.plantId}>{p.shortName}</PlantDrill> },
           { k: 'processName', t: '工艺' },
           { k: 'capacity', t: '规模', r: p => <span className="ck-num">{p.capacity}</span> },
           { k: 'loadRate', t: '负荷%', r: p => <span className="ck-num">{fmt(p.loadRate, 1)}</span> },
@@ -69,6 +77,7 @@ export default function Region() {
           { k: 'collectionRate', t: '收集率', r: p => <span className="ck-num">{fmt(p.collectionRate, 1)}</span> },
           { k: 'onePlantPolicy', t: '一厂一策', r: p => p.onePlantPolicy ? <HudTag c="yellow">是</HudTag> : '否' },
           { k: 'overdueWorkOrders', t: '超期工单', r: p => <span className="ck-num">{p.overdueWorkOrders}</span> },
+          { k: 'action', t: '经营钻取', r: p => <HudDeepLink inline to="/biz/assess/score" params={{ plantId: p.plantId, regionId: sum.regionId }}>绩效考核</HudDeepLink> },
         ]} /></div>
       </HudPanel>
       <HudPanel title="共性问题" icon="alert" bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

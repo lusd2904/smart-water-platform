@@ -7,10 +7,11 @@ import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv } from
 import { PRICE_TEXT, RANGES, TARIFF, COST_ITEMS, fullCost, budgetOf, byPlantMap, todayStr } from './common'
 import { ck } from './api'
 import { Load, CtxBar } from './widgets'
+import BusinessAnalysis from './pro/BusinessAnalysis'
 import './cockpit.css'
 
 // 经营管理（E 范式；详细设计 2.4）
-// 吨水全成本 = (电费 + 药剂 + 污泥处置 + 人工 + 维修) / 处理水量
+// 运营成本（不含折旧）= (电费 + 药剂 + 污泥处置 + 人工 + 维修) / 处理水量
 //   电/药/泥：/metrics/query 运行量 × common.js 单价；人工、维修：/cockpit/cost 汇总 maint_records.cost（按厂、按月）
 // 水费收入 = 处理量 × TARIFF（common.js）；预算执行率 = 实际 / 预算（BUDGET 单价 × 设计规模 × 区间天数）
 const METRICS = ['inflow', 'power', 'pac', 'carbon', 'sludge']
@@ -21,7 +22,7 @@ const rateCls = r => r == null ? '' : r > 105 ? 'danger' : r > 100 ? 'warn' : 'o
 export default function Business() {
   const { ver } = useApp()
   const [preset, setPreset] = useState('this_month')
-  const [pane, setPane] = useState('cost')
+  const [pane, setPane] = useState('decision')
   const settlement = useSettlement(preset, pane === 'settle')
   const biz = useApi(() => ck.businessDetail({ preset }), [ver, preset]).data
   const totSt = useApi(() => api.metricQuery({ metrics: METRICS, timeRange: { preset } }), [ver, preset])
@@ -119,19 +120,22 @@ export default function Business() {
   return <div className="ck-e">
     <CtxBar icon={<Icon n="money" s={15} />} title="经营管理" note={PRICE_TEXT}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
-      <HudSeg items={[{ k: 'cost', t: '成本' }, { k: 'settle', t: '结算与故障' }]} value={pane} onChange={setPane} />
+      <HudSeg items={[{ k: 'decision', t: '全成本决策' }, { k: 'cost', t: '费用分析' }, { k: 'settle', t: '结算与故障' }]} value={pane} onChange={setPane} />
       <Insights preset={preset} /><Insights preset={preset} carbon />
     </CtxBar>
     <HudKpis>
       <HudKpi k="处理水量" icon="drop" v={g ? g.inflow / 1e4 : null} n={1} unit="万m³" sub={rn} />
       <HudKpi k="水费收入（估算）" icon="money" v={g ? w(g.revenue) : null} n={1} unit="万元" sub={`结算单价 ${TARIFF} 元/m³`} />
-      <HudKpi k="总成本" icon="file" v={g ? w(g.total) : null} n={1} unit="万元" color="var(--hud-warn)" sub={g ? `人工维修 ${fmt(w(g.labor + g.repair), 1)} 万元` : ''} />
-      <HudKpi k="吨水全成本" icon="gauge" v={g?.ton} n={3} unit="元/m³" color="var(--hud-primary)"
+      <HudKpi k="运营成本（不含折旧）" icon="file" v={g ? w(g.total) : null} n={1} unit="万元" color="var(--hud-warn)" sub={g ? `人工维修 ${fmt(w(g.labor + g.repair), 1)} 万元` : ''} />
+      <HudKpi k="吨水运营成本" icon="gauge" v={g?.ton} n={3} unit="元/m³" color="var(--hud-primary)"
         sub={g ? `直接 ${fmt((g.power + g.drug + g.sludge) / g.inflow, 3)} · 人工维修 ${fmt((g.labor + g.repair) / g.inflow, 3)}` : ''} />
       <HudKpi kind="dual" k="毛利 / 毛利率" icon="trendUp" glow={g ? (g.profit < 0 ? 'danger' : 'ok') : null}
         sv={[{ k: '收入 − 总成本', v: g ? w(g.profit) : null, unit: '万元', n: 1, color: g?.profit < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' },
           { k: '毛利率', v: g?.margin, unit: '%', n: 1, color: g?.margin < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' }]} />
     </HudKpis>
+    {pane === 'decision' && <HudPanel title="吨水全成本 / 漏失损益 / 绿色创收" icon="chart" flex={1} bodyStyle={{ display: 'flex', overflow: 'auto' }}>
+      <BusinessAnalysis total={g} preset={preset} loading={totSt.loading || costSt.loading} error={err} />
+    </HudPanel>}
     {pane === 'settle' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)' }}>
       <HudPanel title="按效结算差额" icon="money" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         <HudKv cols={2} items={[
@@ -195,7 +199,7 @@ export default function Business() {
           <HudChart option={budgetOpt} />
         </>}
       </HudPanel>
-      <HudPanel title="各厂经营对比（按吨水全成本排序）" icon="list">
+      <HudPanel title="各厂运营成本对比（不含折旧）" icon="list">
         {err ? errBox : <DataTable columns={cols} rows={rows} />}
       </HudPanel>
     </div></>}
