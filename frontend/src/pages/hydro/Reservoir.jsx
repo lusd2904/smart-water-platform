@@ -50,7 +50,6 @@ export default function Reservoir() {
   const res = d?.reservoirs || []
   const gates = d?.gates || []
   const [sel, setSel] = useState(null)
-  const [p5Archive, setP5Archive] = useState(null)
   const [pop, setPop] = useState(false)
   const [stageMode, setStageMode] = useState('map')
   const [on, setOn] = useState({ res: true, gate: true })
@@ -64,6 +63,7 @@ export default function Reservoir() {
   const curF = cur && fmap[cur.id]
   const gateRows = d && gates.map(g => ({ ...g, f1: gmap[g.id] }))
   const curG = gateRows && (gateRows.find(g => g.id === gid) || gateRows.find(g => g.kind === '节制闸') || gateRows[0])
+  const demoData = [d, ser.data, ft.data, gf.data].some(payload => !payload || payload.source !== '实测')
   const pick = id => { setSel(id); setPop(true) }
   const resRef = useRef([]); resRef.current = res
   const pickRef = useRef(pick); pickRef.current = pick
@@ -200,6 +200,7 @@ export default function Reservoir() {
       {trendO ? (trend.length ? <Chart option={trendO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
     <F1Storage feat={curF} loading={ft.loading} error={ft.error} rule={ft.data?.rule} />
+    <P5BPanel domain="hydro" topic="reservoir" title="一库一档态势 · 巡查与隐患" inline />
   </>
 
   const right = <>
@@ -219,9 +220,9 @@ export default function Reservoir() {
   return <HudStage bg={stageBg}>
     <div className="sup-a-top">{kpis}</div>
     <HudCols left={left} right={right} top={SUP_KPI_H} />
-    <P5BPanel domain="hydro" topic="reservoir" title="一库一档 · 巡查 · 四全四管" focusId={p5Archive?.id} focusKey={p5Archive?.key} />
     <SupFloat pos="tl">
       <div className="hyd-3d-switch"><button className={stageMode === '3d' ? 'hyd-3d-pill active' : 'hyd-3d-pill'} onClick={() => setStageMode(stageMode === '3d' ? 'map' : '3d')}>{stageMode === '3d' ? '🗺️ GIS 地图' : '🏞️ 水库大坝 3D 枢纽'}</button></div>
+      <div className="row"><HudTag c={demoData ? 'yellow' : 'green'}>{demoData ? '演示数据' : '实测数据'}</HudTag></div>
       <div className="row">
         <label><input type="checkbox" checked={on.res} onChange={e => setOn(x => ({ ...x, res: e.target.checked }))} /><span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />水库</span></label>
         <label><input type="checkbox" checked={on.gate} onChange={e => setOn(x => ({ ...x, gate: e.target.checked }))} /><span className="sup-lg"><i style={{ background: SUP_C.primary }} />闸站泵站</span></label>
@@ -251,6 +252,6 @@ export default function Reservoir() {
           ['可纳雨', fmt(curF.rainCapAvailMm, 1) + ' mm', curF.rainCapMm < 0 ? SUP_C.danger : SUP_C.aqua],
         ] : []),
       ]}
-      foot={<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🏞️ 水库大坝 3D 枢纽</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink><button type="button" className="p5b-button" onClick={() => { setPop(false); setP5Archive(prev => ({ id: cur.id, key: (prev?.key || 0) + 1 })) }}>一库一档（巡查/四全四管）</button></div>} />}
+      foot={<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🏞️ 水库大坝 3D 枢纽</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink><HudDeepLink to="/biz/equip/inspect" params={{ tab: 'records' }}>去业务系统办理巡查</HudDeepLink></div>} />}
   </HudStage>
 }

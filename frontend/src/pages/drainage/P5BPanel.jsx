@@ -21,6 +21,25 @@ const text = value => {
   return ISO_Z.test(s) ? fmtIso(s) : s
 }
 
+function reservoirMetrics(data) {
+  const rows = data?.groups?.find(group => group.key === 'archive')?.items || []
+  const valueFor = (pattern, fallback) => {
+    const item = (data?.kpis || []).find(k => pattern.test(String(k.label || k.name || '')))
+    return item?.value ?? item?.count ?? fallback
+  }
+  const countField = fields => {
+    const field = fields.find(key => rows.some(row => row[key] != null))
+    return field ? rows.reduce((sum, row) => sum + (Number(row[field]) || 0), 0) : null
+  }
+  const options = data?.options || []
+  return [
+    { label: '建档数', value: valueFor(/建档|档案总|水库总数/, options.length), unit: '座', to: '/biz/equip/ledger' },
+    { label: '待巡查数', value: valueFor(/待巡查|待巡检|巡查待复核/, rows.filter(row => row.inspection === '巡查待复核' || row.inspection === '待巡查').length), unit: '座', to: '/biz/equip/inspect?tab=records' },
+    { label: '逾期巡查数', value: valueFor(/逾期.*巡查|逾期.*巡检|巡查.*逾期|巡检.*逾期/, countField(['overduePatrols', 'overdueCount', 'overdue'])), unit: '座', to: '/biz/equip/inspect?tab=records&status=missed' },
+    { label: '隐患数', value: valueFor(/隐患|险情/, countField(['hazards', 'hazardCount', 'issues', 'riskCount']) ?? rows.filter(row => row.inspection === '隐患跟踪中').length), unit: '项', to: '/biz/safety/hazards?src=plant' },
+  ]
+}
+
 // Clear the previous scope/result before a new request; stale responses never replace current data.
 function useP5Data(domain, topic, period, objectId) {
   const [version, setVersion] = useState(0)
@@ -37,14 +56,14 @@ function useP5Data(domain, topic, period, objectId) {
 }
 
 // Geographic heat bubbles use real longitude/latitude from the scoped demo catalog.
-function P5Heat({ rows, quality, lowOn, reservoir }) {
+function P5Heat({ rows, quality, lowOn }) {
   if (!rows.length) return null
   const lngs = rows.map(r => r.lng), lats = rows.map(r => r.lat)
   const west = Math.min(...lngs) - .015, east = Math.max(...lngs) + .015
   const south = Math.min(...lats) - .015, north = Math.max(...lats) + .015
   const max = Math.max(1, ...rows.map(r => quality ? r.per10k : r.issues))
   return <div className="p5b-heat">
-    <svg viewBox="0 0 760 220" role="img" aria-label={reservoir ? '水库档案定位图' : quality ? '投诉热力与低余氯区地理对照' : '河道巡查问题地理热力'}>
+    <svg viewBox="0 0 760 220" role="img" aria-label={quality ? '投诉热力与低余氯区地理对照' : '河道巡查问题地理热力'}>
       <rect x="1" y="1" width="758" height="218" fill="#092338" stroke="#34546c" />
       {[1, 2, 3, 4].map(n => <path key={n} d={'M' + (n * 152) + ' 0V220 M0 ' + (n * 44) + 'H760'} stroke="#214459" strokeDasharray="4 5" />)}
       {rows.map(r => {
@@ -56,7 +75,7 @@ function P5Heat({ rows, quality, lowOn, reservoir }) {
           <text x={x} y={y + 4} textAnchor="middle" fill="#fff" fontSize="12">{value}</text>
         </g>
       })}
-      <text x="12" y="18" fill="#b9d6e8" fontSize="11">{reservoir ? '北 ↑ · 水库档案经纬度定位（示意）' : '北 ↑ · 经/纬度定位示意 · 橙色半径=问题密度'}{quality && lowOn ? ' · 紫环=低余氯区' : ''}</text>
+      <text x="12" y="18" fill="#b9d6e8" fontSize="11">北 ↑ · 经/纬度定位示意 · 橙色半径=问题密度{quality && lowOn ? ' · 紫环=低余氯区' : ''}</text>
       <text x="12" y="210" fill="#b9d6e8" fontSize="10">{west.toFixed(3)}°E / {south.toFixed(3)}°N — {east.toFixed(3)}°E / {north.toFixed(3)}°N</text>
     </svg>
   </div>
@@ -71,6 +90,16 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
   useEffect(() => { setObjectId(focusId || '') }, [focusId])
   useEffect(() => { if (q.data) onData?.(q.data) }, [q.data, onData])
   const data = q.data
+  if (topic === 'reservoir') {
+    const metrics = reservoirMetrics(data)
+    return <div className="p5b-content">
+      <div className="p5b-toolbar"><strong className="p5b-caliber">{data?.source === '实测' ? '实测数据' : '演示数据'}</strong><span>态势汇总</span><button type="button" className="p5b-button" onClick={q.retry}>刷新</button></div>
+      {q.loading ? <div className="p5b-state" role="status">正在读取当前权限范围…</div> : q.error ? <div className="p5b-state" role="alert">{q.error}<button className="p5b-button" onClick={q.retry}>重试</button></div> : <>
+        <div className="p5b-kpis">{metrics.map(metric => <div key={metric.label} className="p5b-kpi"><span>{metric.label}</span><b>{text(metric.value)} <small>{metric.unit}</small></b><HudDeepLink to={metric.to}>去业务系统办理</HudDeepLink></div>)}</div>
+        <p className="p5b-note">详细水库档案与巡查记录请在业务系统办理。待巡查包含待复核；隐患按跟踪状态汇总。{metrics[2].value == null && '接口未提供逾期巡查数，暂以“—”显示。'}{data?.note}</p>
+      </>}
+    </div>
+  }
   const group = data?.groups?.find(g => g.key === tab) || data?.groups?.[0]
   const rows = group?.items || []
   const chart = data?.series?.length ? {
@@ -84,7 +113,7 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
     <div className="p5b-toolbar">
       <strong className="p5b-caliber">{CALIBER}</strong><span>只读</span>
       {topic === 'network' && <label>设计雨重现期 <select aria-label="设计雨重现期" value={period} onChange={e => setPeriod(Number(e.target.value))}>{[1, 3, 5, 10].map(n => <option key={n} value={n}>{n} 年一遇</option>)}</select></label>}
-      {['outfall', 'flood', 'reservoir'].includes(topic) && domain !== 'supply' && !(domain === 'hydro' && topic === 'flood') && <label>{topic === 'flood' ? '历史场次' : topic === 'reservoir' ? '水库档案' : '生态河段'} <select aria-label="态势对象" value={objectId || (domain === 'drainage' && topic === 'flood' ? (data?.selectedObjectId || '') : '')} onChange={e => setObjectId(e.target.value)}>{topic !== 'flood' && <option value="">全部{topic === 'outfall' ? '（曲线为首个河段）' : ''}</option>}{data?.options?.map(r => <option key={r.id} value={topic === 'reservoir' ? r.sourceId : r.id}>{r.name}</option>)}</select></label>}
+      {['outfall', 'flood'].includes(topic) && domain !== 'supply' && !(domain === 'hydro' && topic === 'flood') && <label>{topic === 'flood' ? '历史场次' : '生态河段'} <select aria-label="态势对象" value={objectId || (domain === 'drainage' && topic === 'flood' ? (data?.selectedObjectId || '') : '')} onChange={e => setObjectId(e.target.value)}>{topic !== 'flood' && <option value="">全部{topic === 'outfall' ? '（曲线为首个河段）' : ''}</option>}{data?.options?.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
       {topic === 'pump' && <label><input type="checkbox" checked={overlay} onChange={e => onOverlay?.(e.target.checked)} />预制泵站地图叠加（绿在线 / 红故障）</label>}
       {topic === 'quality' && <label><input type="checkbox" checked={lowOn} onChange={e => setLowOn(e.target.checked)} />叠加低余氯区</label>}
       <button type="button" className="p5b-button" onClick={q.retry}>刷新</button>
@@ -97,7 +126,6 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
           {topic === 'quality' && <P5Heat rows={rows} quality lowOn={lowOn} />}
           {topic === 'outfall' && group?.key === 'patrol' && <P5Heat rows={rows} />}
           {topic === 'outfall' && group?.key === 'ecology' && chart && <div className="p5b-chart"><HudChart option={chart} /></div>}
-          {topic === 'reservoir' && <P5Heat rows={rows.map(r => ({ ...r, issues: 1, overdue: 0 }))} reservoir />}
           <div className="p5b-table-wrap"><table className="p5b-table"><thead><tr>{group?.columns?.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}>{group.columns.map(([key]) => <td key={key}>{text(row[key])}</td>)}</tr>)}</tbody></table></div>
         </>}
       </div>
@@ -114,7 +142,7 @@ export default function P5BPanel({ domain, topic, title, mapState, focusId, focu
   const dialog = useRef(null), trigger = useRef(null)
   useEffect(() => { if (focusId) setOpen(true) }, [focusId, focusKey])
   useEffect(() => {
-    if (topic !== 'reservoir' && topic !== 'pump') return
+    if (topic !== 'pump') return
     const controller = new AbortController()
     http.get('/p5/' + domain + '/' + topic, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setCatalog(data) }).catch(() => {})
@@ -148,7 +176,7 @@ export default function P5BPanel({ domain, topic, title, mapState, focusId, focu
   return <>
     {compact
       ? <button ref={trigger} type="button" className="p5b-button p5b-compact" onClick={() => setOpen(true)} title={CALIBER}>{title}</button>
-      : <div className="p5b-launch"><button ref={trigger} type="button" className="p5b-button" onClick={() => setOpen(true)}>{title}{topic === 'reservoir' && catalog ? ' · 档案 ' + catalog.options.length + ' / 巡查待复核 ' + (catalog.groups[0]?.items.filter(r => r.inspection === '巡查待复核').length || 0) : ''}<span className="p5b-launch-note">{CALIBER}</span></button>{topic === 'pump' && <label className="p5b-map-toggle"><input type="checkbox" checked={overlay} onChange={e => setOverlay(e.target.checked)} />叠加预制泵站</label>}</div>}
+      : <div className="p5b-launch"><button ref={trigger} type="button" className="p5b-button" onClick={() => setOpen(true)}>{title}<span className="p5b-launch-note">{CALIBER}</span></button>{topic === 'pump' && <label className="p5b-map-toggle"><input type="checkbox" checked={overlay} onChange={e => setOverlay(e.target.checked)} />叠加预制泵站</label>}</div>}
     {open && createPortal(<div className="p5b-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setOpen(false) }}>
       <div className="p5b-dialog" ref={dialog} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <HudPanel title={title} icon="layers" flex={1} ext={<button type="button" className="p5b-button" onClick={() => setOpen(false)}>关闭 ×</button>}>

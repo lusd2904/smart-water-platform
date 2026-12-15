@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a()
 }
 
 async function checkT26Fix9() {
@@ -879,4 +879,38 @@ async function checkT26Fix16e() {
   requireMatch(scene, /const widthUpdateDummy = new THREE\.Object3D\(\), widthCameraView = new THREE\.Matrix4\(\)/, '管径更新复用 Object3D 与 Matrix4')
   requireMatch(scene, /view: widthCameraView\.copy\(engine\.camera\.matrixWorldInverse\)/, '相机宽度更新复用 Matrix4 快照')
   return 'T26-FIX-16e：逐帧与相机更新路径复用 Three.js 临时对象检查通过'
+}
+
+async function checkT26Fix17a() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [reservoir, panel] = await Promise.all([
+    read('src/pages/hydro/Reservoir.jsx'),
+    read('src/pages/drainage/P5BPanel.jsx'),
+  ])
+  const requireText = (text, snippet, label) => {
+    if (!text.includes(snippet)) throw new Error('T26-FIX-17a 不变量失败：' + label)
+  }
+  requireText(reservoir, 'payload.source !== \'实测\'', '缺失或非实测来源显示演示数据')
+  requireText(reservoir, "<HudTag c={demoData ? 'yellow' : 'green'}>{demoData ? '演示数据' : '实测数据'}</HudTag>", '水库态势来源角标')
+  requireText(reservoir, '<P5BPanel domain="hydro" topic="reservoir" title="一库一档态势 · 巡查与隐患" inline />', '水库页直接展示一库一档态势')
+  if (/p5Archive|一库一档（巡查\/四全四管）/.test(reservoir)) throw new Error('T26-FIX-17a 不变量失败：移除旧档案/巡查详情入口')
+  const metricsStart = panel.indexOf('function reservoirMetrics(data)')
+  const summaryStart = panel.indexOf("if (topic === 'reservoir')")
+  const tableStart = panel.indexOf('const group = data?.groups', summaryStart)
+  if (metricsStart < 0 || summaryStart < 0 || tableStart < 0) throw new Error('T26-FIX-17a 不变量失败：缺少水库态势实现')
+  const metrics = panel.slice(metricsStart, summaryStart)
+  const summary = panel.slice(summaryStart, tableStart)
+  for (const [snippet, label] of [
+    ["label: '建档数'", '建档数态势'],
+    ["label: '待巡查数'", '待巡查数态势'],
+    ["label: '逾期巡查数'", '逾期巡查数态势'],
+    ["label: '隐患数'", '隐患数态势'],
+    ["to: '/biz/equip/ledger'", '档案深链'],
+    ["to: '/biz/equip/inspect?tab=records'", '巡查深链'],
+    ["to: '/biz/equip/inspect?tab=records&status=missed'", '逾期巡查深链'],
+    ["to: '/biz/safety/hazards?src=plant'", '隐患深链'],
+  ]) requireText(metrics, snippet, label)
+  requireText(summary, "data?.source === '实测' ? '实测数据' : '演示数据'", '水库 P5 来源角标')
+  if (summary.includes('p5b-table')) throw new Error('T26-FIX-17a 不变量失败：水库面板只保留态势与深链')
+  return 'T26-FIX-17a：水库态势、业务深链与演示数据标记静态检查通过'
 }
