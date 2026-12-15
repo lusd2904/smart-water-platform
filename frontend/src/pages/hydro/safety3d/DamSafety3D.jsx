@@ -72,8 +72,11 @@ function damParts(gate, pressureObjects) {
     return group
   }
   const tasks = [{ name: '坝体主体首帧', build: boxes((box, group) => {
-    box(31, 1.2, 20, 0, -2.5, 0, stone); box(9, 2.4, 22, -11, -1.8, 0, stone); box(9, 2.4, 22, 11, -1.8, 0, stone)
-    for (const sign of [-1, 1]) for (let step = 0; step < 3; step++) box(3.1, .55, 13 - step * 2, sign * (9 + step * 1.5), -.25 + step * .45, 0, stone)
+    box(32, 1.2, 22, 0, -2.6, 0, stone); box(10, 2.4, 24, -11, -1.8, 0, stone); box(10, 2.4, 24, 11, -1.8, 0, stone)
+    for (const sign of [-1, 1]) {
+      box(8, 1.1, 25, sign * 14, -2.2, 0, stone)
+      for (let step = 0; step < 4; step++) box(3.2, .58, 15 - step * 2.2, sign * (8.5 + step * 1.45), -.35 + step * .38, 0, stone)
+    }
     if (gate) { for (let i = -2; i <= 2; i++) box(1.9, 6, 9, i * 2.3, 1.2, 0, shell); box(12, .48, 9.4, 0, 4.25, 0, shell) }
     else {
       const shape = new THREE.Shape(); shape.moveTo(-7.7, -1.4); shape.lineTo(7.7, -1.4); shape.lineTo(4.35, 5.2); shape.lineTo(-4.35, 5.2); shape.closePath()
@@ -82,6 +85,7 @@ function damParts(gate, pressureObjects) {
       box(16, .48, .85, 0, 3.85, -4.5, concrete); box(16, .48, .85, 0, 3.85, 4.5, concrete)
       box(7.5, 2.4, .42, 0, 1.2, -4.25, mat(0x178ab0, .7)); box(6.3, .35, 8.4, 0, 4.25, 0, concrete)
       for (const x of [-3.1, 3.1]) box(.42, 2.8, 8.2, x, 2.9, 0, mat(0x91a9b7, .75))
+      for (const x of [-5.2, 5.2]) { box(.48, 1.5, 5.1, x, 4.65, 0, concrete); box(.52, 1.7, .18, x, 4.55, -2.58, mat(0xd4e0e3, .76)); box(.52, 1.7, .18, x, 4.55, 2.58, mat(0xd4e0e3, .76)) }
       box(7.4, .28, 4.3, 0, -.8, -6.4, mat(0x178ab0, .75))
       for (let i = -2; i <= 2; i++) box(.14, 2.2, .35, i * 2.8, 1.1, 4.24, cyan)
     }
@@ -93,6 +97,19 @@ function damParts(gate, pressureObjects) {
       for (let x = -width / 2 + .3; x < width / 2; x += 1.15) box(.075, .75, .075, x, y + .05, .35, cyan)
     }
   }) }]
+  tasks.push({ name: '防渗帷幕与双层排水巡检廊道', build: boxes((box, group) => {
+    const curtain = mat(0x3aa6bd, .32, { emissive: 0x14566a, emissiveIntensity: .25, depthWrite: false });
+    box(.34, 4.4, .34, 0, -1.3, -1.35, curtain);
+    const galleryWall = mat(0x526f7c, .88), floor = mat(0x1b3440), lamp = mat(0xf6d990, .9, { emissive: 0x9b7339, emissiveIntensity: .55 });
+    for (const y of [1.25, -.45]) {
+      box(10.8, .18, 1.45, 0, y - .42, 0, floor);
+      for (const x of [-5.2, 5.2]) box(.18, .95, 1.45, x, y, 0, galleryWall);
+      box(10.8, .13, .12, 0, y + .16, -.62, cyan);
+      for (let x = -4.5; x <= 4.6; x += 2.25) { box(.18, .12, .18, x, y + .12, 0, lamp); box(.12, .34, .12, x, y - .07, .48, concrete) }
+    }
+    for (let x = -4.2; x <= 4.3; x += 1.4) box(.075, 1.45, .075, x, .37, 0, concrete);
+    return group
+  }) });
   const pipeGeo = new THREE.CylinderGeometry(.055, .07, 2.25, 10), casingGeo = new THREE.CylinderGeometry(.11, .11, 2.4, 12, 1, true), gaugeGeo = new THREE.TorusGeometry(.13, .025, 8, 16)
   const pipeMats = [mat(0x36d5c7), mat(0xf0bd61)], casingMat = mat(0x9ce4ef, .22), gaugeMat = mat(0xf0bd61)
   for (let start = -5; start <= 5; start += 3) tasks.push({ name: '坝基渗压仪器', build: () => {
@@ -106,11 +123,11 @@ function damParts(gate, pressureObjects) {
     return group
   } })
   tasks.push({ name: '渗流场与测压流线', build: () => {
-    const group = new THREE.Group(), geometry = new THREE.PlaneGeometry(13, 5.3, 48, 20); geometry.rotateX(-Math.PI / 2)
+    const group = new THREE.Group(), geometry = new THREE.PlaneGeometry(19, 7.2, 28, 12); geometry.rotateX(-Math.PI / 2)
     const positions = geometry.attributes.position
     for (let i = 0; i < positions.count; i++) positions.setY(i, -.72 + .33 * Math.sin(positions.getX(i) * .33) + .22 * Math.cos(positions.getZ(i) * .7))
     geometry.computeVertexNormals()
-    const seep = new THREE.Mesh(geometry, mat(0x3d83e8, .3, { emissive: 0x143d9d, depthWrite: false })); seep.position.z = .35; seep.userData.pressure = true; seep.userData.noPick = true; pressureObjects.push(seep); group.add(seep)
+    const seep = new THREE.Mesh(geometry, mat(0x3d83e8, .34, { emissive: 0x143d9d, depthWrite: false })); seep.position.set(0, -.7, .35); seep.userData.pressureSurface = true; seep.userData.pressure = true; seep.userData.noPick = true; pressureObjects.push(seep); group.add(seep)
     const curve = new THREE.CatmullRomCurve3([[-6, -.35, -2], [-3, -.55, -.7], [0, -.7, .2], [3, -.94, 1.1], [6, -1.12, 2.1]].map(value => new THREE.Vector3(...value)))
     const flow = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, .045, 8, false), mat(0x60b6ff, 1, { emissive: 0x1577ff, emissiveIntensity: 1.3 })); flow.userData.noPick = true; group.add(flow)
     return group
@@ -178,7 +195,15 @@ export default function DamSafety3D({
     const objects = [], pressureObjects = [], stage = new THREE.Group(), sensors = new THREE.Group(); stage.name = 'dam-safety-stage'; stage.visible = false; sensors.visible = false; engine.root.add(stage); stage.add(sensors)
     const indexed = points.map((pt, i) => ({ pt, i }));
     const baseline = { background: engine.scene.background?.clone(), lights: [] };
+    const applyTwinTheme = event => {
+      const night = /night|dark/i.test(String(event?.detail?.theme || event?.detail || ''));
+      engine.scene.background = new THREE.Color(night ? 0x101c2a : 0xc6d9e4);
+      baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity * (night ? .68 : 1.2) });
+      engine.markActive(500);
+    };
     engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) });
+    window.addEventListener('sw:twin3d-theme', applyTwinTheme);
+    applyTwinTheme();
     sensors.name = 'dam-sensors';
     setLoadProgress(0); setLoadError(''); setBodyReady(false);
     const modelParts = damParts(gate, pressureObjects);
@@ -244,13 +269,18 @@ export default function DamSafety3D({
       let level = .95, shellAlpha = opacity; const faultTint = new THREE.Color(0xff493d), sensorTint = new THREE.Color();
       engine.setTick((t, dt) => {
         labels?.update(); water?.update(t);
-        const intensity = stormRef.current.hydraulics.rainIntensity, stress = (stormRef.current.hydraulics.hydro.reservoirInflowMult - 1) / 3.5;
-        level += (.95 + stress * 1.7 - level) * Math.min(1, dt * 3); water?.setLevel(level); water?.setColor(stress > .1 ? 0x259bc4 : 0x148eb5);
+        const intensity = stormRef.current.hydraulics.rainIntensity, inflow = stormRef.current.hydraulics.hydro.reservoirInflowMult;
+        const stormStep = stormRef.current.state.rainMmH > 0 ? THREE.MathUtils.clamp(Math.round(intensity * 5), 1, 5) : 0, stress = Math.max(stormStep / 5, THREE.MathUtils.clamp((inflow - 1) / 3.5, 0, 1));
+        level += (.95 + stormStep * .29 - level) * Math.min(1, dt * 3); water?.setLevel(level); water?.setColor(stress > .1 ? 0x259bc4 : 0x148eb5);
         shellAlpha += (opacityRef.current - shellAlpha) * Math.min(1, dt * 8); if (Math.abs(shellAlpha - opacityRef.current) > .001) engine.setShellOpacity(shellAlpha);
         useAtmosphere ? rain?.update(t, dt, intensity) : rain?.update(dt, intensity);
-        pressureObjects.forEach(object => object.material.color.set(0x3d83e8).lerp(faultTint, stress));
+        pressureObjects.forEach(object => {
+          object.material.color.set(0x3d83e8).lerp(faultTint, stress);
+          if (object.userData.pressureSurface) object.position.y = -.7 + stress * 1.15;
+        });
         sensors.children.forEach((group, i) => {
-          const stress = (stormRef.current.hydraulics.hydro.reservoirInflowMult - 1) / 3.5, point = points[i], pressure = /渗压|扬压力/.test(String(point.kind || '')), warning = !!point.exceeded || pressure && stress > .35;
+          const stormState = stormRef.current, rainLevel = stormState.state.rainMmH > 0 ? THREE.MathUtils.clamp(Math.round(stormState.hydraulics.rainIntensity * 5), 1, 5) / 5 : 0;
+          const stress = Math.max(rainLevel, THREE.MathUtils.clamp((stormState.hydraulics.hydro.reservoirInflowMult - 1) / 3.5, 0, 1)), point = points[i], pressure = /渗压|扬压力/.test(String(point.kind || '')), warning = !!point.exceeded || pressure && stress > .35;
           const color = sensorTint.set(colorFor(point)).lerp(faultTint, pressure ? stress : 0);
           group.children[0].material.color.copy(color); group.children[0].material.emissive.copy(color); group.children[1].material.color.copy(color);
           const beacon = group.children.find(object => object.userData.sensorBeacon); if (beacon) beacon.visible = warning;
@@ -268,6 +298,7 @@ export default function DamSafety3D({
       if (atmosphere?.dispose) atmosphere.dispose(); else rain?.dispose?.();
       water?.dispose?.();
       objects.forEach(object => stage.remove(object)); dispose([...modelParts, ...objects, sensors]); poleGeo.dispose(); headGeo.dispose(); arrowRodGeo.dispose(); arrowHeadGeo.dispose(); arrowMats.forEach(material => material.dispose()); beaconGeo.dispose(); beaconMat.dispose();
+      window.removeEventListener('sw:twin3d-theme', applyTwinTheme);
       baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity }); if (baseline.background) engine.scene.background = baseline.background;
       modelRef.current = null;
     };
