@@ -1,15 +1,17 @@
 package handler
 
 import (
+	"database/sql/driver"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
-	"time"
 )
 
 func p5bRound(v float64) float64 { return math.Round(v*100) / 100 }
@@ -437,29 +439,18 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 		case "hydro/flood":
 			x["kind"] = r.Kind
 			if r.Kind == "irrigation" {
-				incoming := p5bRound(8 + w*6)
-				demand := p5bRound(9 + w*3)
-				allocation := math.Min(incoming, demand)
-				x["incoming"] = incoming
-				x["demand"] = demand
-				x["allocated"] = allocation
-				x["gap"] = p5bRound(demand - allocation)
-				x["channel"] = fmt.Sprintf("干渠%d→支渠%d→斗渠%d", i+1, i+2, i+3)
-				x["schedule"] = "上游来水约束下按需配水，轮灌只读预案"
-				x["moisturePct"] = p5bRound(48 + w*30)
-				x["crop"] = "冬小麦"
-				x["ndvi"] = p5bRound(.42 + w*.38)
-				x["feeWan"] = p5bRound(allocation * 86400 * .08 / 10000)
+				// 数字由 t29p5hCanalMetrics 按渠系计量重写；这里不写公式值。
+				x["channel"] = "未接入渠系计量"
+				x["schedule"] = "无渠系计量，不生成配水方案"
+				x["crop"] = "未接入农业业务"
 				x["aqueduct"] = "未接入渡槽巡查台账"
-				x["provenance"] = gin.H{
-					"incoming":    p5bProvenance("simulated", "演示值，未接入灌区计量", at, r.Code),
-					"demand":      p5bProvenance("simulated", "演示值，未接入农业需水业务", at, r.Code),
-					"allocated":   p5bProvenance("estimated", "按演示来水与需水取较小值", at, r.Code),
-					"gap":         p5bProvenance("estimated", "按演示需水减配水计算", at, r.Code),
-					"moisturePct": p5bProvenance("simulated", "演示值，未接入墒情传感器", at, r.Code),
-					"ndvi":        p5bProvenance("simulated", "演示值，未接入遥感产品", at, r.Code),
-					"feeWan":      p5bProvenance("estimated", "按演示配水量乘固定示例费率", at, r.Code),
-				}
+				x["incoming"] = nil
+				x["demand"] = nil
+				x["allocated"] = nil
+				x["gap"] = nil
+				x["moisturePct"] = nil
+				x["ndvi"] = nil
+				x["feeWan"] = nil
 			}
 			if r.Kind == "sediment" {
 				x["sedimentKgM3"] = p5bRound(.4 + w*2)
@@ -574,42 +565,16 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 		}
 		subsets["allocation"] = materialRows
 		add("allocation", "Y12 · 防汛物资业务态势", [][2]string{{"requestCount", "业务申请"}, {"awaitingInbound", "已批准待入库"}, {"arrived", "已到位入库"}, {"outbound", "出库领用"}, {"latestEventAt", "最近业务记录"}}, subsets["allocation"])
+		var irrMetrics t29p5hCanal
+		hasIrr := false
 		if demoRows := subsets["irrigation"]; len(demoRows) > 0 {
-			incoming, demand := p5bSum(demoRows, "incoming"), p5bSum(demoRows, "demand")
-			allocated, gap := p5bSum(demoRows, "allocated"), p5bSum(demoRows, "gap")
-			var moisture, ndvi float64
-			var irrPlantIDs []uint
-			seenIrr := map[uint]bool{}
-			for _, row := range demoRows {
-				if pid, ok := row["plantId"].(uint); ok && pid > 0 && !seenIrr[pid] {
-					seenIrr[pid] = true
-					irrPlantIDs = append(irrPlantIDs, pid)
-				}
-				moisture += row["moisturePct"].(float64)
-				ndvi += row["ndvi"].(float64)
+			hasIrr = true
+			irrMetrics = h.t29p5hCanalMetrics(ids, demoRows, time.Now().UTC())
+			if row := t29p5hIrrigationRow(demoRows, irrMetrics); row != nil {
+				subsets["irrigation"] = []gin.H{row}
+			} else {
+				subsets["irrigation"] = []gin.H{}
 			}
-			moisture = p5bRound(moisture / float64(len(demoRows)))
-			ndvi = p5bRound(ndvi / float64(len(demoRows)))
-			fee := p5bSum(demoRows, "feeWan")
-			reference := "确定性演示目录汇总；未接入灌区计量或农业业务"
-			provenance := gin.H{
-				"incoming":    p5bProvenance("simulated", "演示值，未校准", at, reference),
-				"demand":      p5bProvenance("simulated", "演示值，未校准", at, reference),
-				"allocated":   p5bProvenance("estimated", "由演示来水与需水计算", at, reference),
-				"gap":         p5bProvenance("estimated", "由演示需水减配水计算", at, reference),
-				"moisturePct": p5bProvenance("simulated", "演示值，未接入墒情传感器", at, reference),
-				"ndvi":        p5bProvenance("simulated", "演示值，未接入遥感产品", at, reference),
-				"feeWan":      p5bProvenance("estimated", "按示例费率计算，非正式计费", at, reference),
-			}
-			irrSummary := gin.H{"id": "irrigation-summary", "name": "灌区综合态势", "incoming": incoming, "demand": demand,
-				"allocated": allocated, "gap": gap, "channel": "演示目录汇总", "schedule": "未接入配水计划业务",
-				"moisturePct": moisture, "crop": "未接入农业业务", "ndvi": ndvi, "feeWan": fee,
-				"aqueduct": "未接入渡槽巡查台账", "provenance": provenance}
-			if len(irrPlantIDs) > 0 {
-				irrSummary["plantId"] = irrPlantIDs[0]
-				irrSummary["plantIds"] = irrPlantIDs
-			}
-			subsets["irrigation"] = []gin.H{irrSummary}
 		}
 		add("irrigation", "X52 · 来水—需水—配水与渠系联调", [][2]string{{"incoming", "来水 m³/s"}, {"demand", "需水 m³/s"}, {"allocated", "配水 m³/s"}, {"gap", "缺口 m³/s"}, {"channel", "渠系"}, {"schedule", "联调方案"}}, subsets["irrigation"])
 		add("agriculture", "X52 · 墒情、遥感、资源费与渡槽", [][2]string{{"moisturePct", "相对墒情 %"}, {"crop", "作物"}, {"ndvi", "遥感 NDVI"}, {"feeWan", "资源费 万元/d"}, {"aqueduct", "渡槽"}}, subsets["irrigation"])
@@ -617,21 +582,20 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 		if len(subsets["allocation"]) > 0 {
 			kpis = append(kpis, p5bMetric("防汛物资业务记录", materialStats["recordCount"], "条", materialStats["provenance"].(gin.H)))
 		}
-		if len(subsets["irrigation"]) > 0 {
-			summary := subsets["irrigation"][0]
-			meta := summary["provenance"].(gin.H)
+		if hasIrr {
 			kpis = append(kpis,
-				p5bMetric("来水", summary["incoming"], "m³/s", meta["incoming"].(gin.H)),
-				p5bMetric("需水", summary["demand"], "m³/s", meta["demand"].(gin.H)),
-				p5bMetric("配水", summary["allocated"], "m³/s", meta["allocated"].(gin.H)),
-				p5bMetric("墒情", summary["moisturePct"], "%", meta["moisturePct"].(gin.H)),
-				p5bMetric("NDVI", summary["ndvi"], "", meta["ndvi"].(gin.H)),
-				p5bMetric("水资源费", summary["feeWan"], "万元/d", meta["feeWan"].(gin.H)),
+				t29p5hKPI("来水", irrMetrics.Incoming, "m³/s"),
+				t29p5hKPI("需水", irrMetrics.Demand, "m³/s"),
+				t29p5hKPI("配水", irrMetrics.Allocated, "m³/s"),
+				t29p5hKPI("墒情", irrMetrics.Moisture, "%"),
+				t29p5hKPI("NDVI", irrMetrics.NDVI, ""),
+				t29p5hKPI("水资源费", irrMetrics.Fee, "万元/d"),
 			)
 		}
+
 		businessLinks = map[string]string{"allocation": "/biz/material/stock", "irrigation": "/biz", "agriculture": "/biz", "sediment": "/biz"}
 		link = "/biz/material/stock"
-		note += " 灌区无已发现的配水、计量、墒情、遥感或水资源费业务表，来水/需水/墒情/NDVI 为确定性演示值，配水/缺口/资源费为估算；各项附来源、质量与数据时间。物资态势只统计 PlantIDs 范围内明确关联防汛/抢险的非初始化业务记录；现有物资表没有单独运输节点，已批准待入库不代表已发运，详细台账留在 /biz。"
+		note += " 灌区来水、需水、墒情只认渠系计量（iot_point_latest 中 source=mqtt、q=0、recv_ts 未超过 15 分钟）；没有计量则这些 KPI 为空并标缺测，不用公式、比例或常量回填。配水与缺口仅当来水、需水都是实测时才计算，否则缺测。NDVI 与水资源费没有计量或业务来源时缺测。物资态势只统计 PlantIDs 范围内明确关联防汛/抢险的非初始化业务记录；现有物资表没有单独运输节点，已批准待入库不代表已发运，详细台账留在 /biz。"
 	case "hydro/reservoir":
 		add("archive", "X54 · 一库一档一图一码", [][2]string{{"archiveCode", "完整档案码"}, {"mapRef", "档案图定位"}, {"inspection", "巡查状态"}, {"inspectionAt", "最近巡查"}}, items)
 		add("management", "X54 · 四全四管 / 六位一体", [][2]string{{"fourAll", "四全"}, {"fourManage", "四管"}, {"sixInOne", "六位一体"}, {"archiveNote", "口径"}}, items)
@@ -639,4 +603,444 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 		note += " 档案关联现有水库 ID；演示档案码不是主管部门正式编码。"
 	}
 	resp.OK(c, gin.H{"caliber": p5bCaliber, "readOnly": true, "persisted": false, "at": at.Format(time.RFC3339), "period": period, "selectedObjectId": selected, "groups": groups, "kpis": kpis, "options": options, "series": series, "lines": lines, "note": note, "businessLink": link, "businessLinks": businessLinks})
+}
+
+// 渠系计量只读 iot_point_latest。点编码：
+// canal.incoming / canal.demand / canal.moisture 为厂站合计；
+// canal.incoming.<档案编码或目录ID> 等同名后缀为单条渠系。
+// 同一指标同时有合计和分渠时只加总（墒情取平均）分渠，避免重复计入。
+const t29p5hLatestTable = "iot_point_latest"
+const t29p5hStaleAfter = 15 * time.Minute
+
+const (
+	t29p5hCodeIncoming = "canal.incoming"
+	t29p5hCodeDemand   = "canal.demand"
+	t29p5hCodeMoisture = "canal.moisture"
+)
+
+type t29p5hMetric struct {
+	Value     *float64
+	AsOf      *time.Time
+	Source    string
+	IsDemo    bool
+	Quality   string
+	Reference string
+}
+
+type t29p5hCanal struct {
+	Incoming  t29p5hMetric
+	Demand    t29p5hMetric
+	Moisture  t29p5hMetric
+	Allocated t29p5hMetric
+	Gap       t29p5hMetric
+	NDVI      t29p5hMetric
+	Fee       t29p5hMetric
+}
+
+type t29p5hClock struct {
+	Time  time.Time
+	Valid bool
+}
+
+func (c *t29p5hClock) Value() (driver.Value, error) {
+	if c == nil || !c.Valid {
+		return nil, nil
+	}
+	return c.Time, nil
+}
+
+func (c *t29p5hClock) Scan(src any) error {
+	c.Time = time.Time{}
+	c.Valid = false
+	switch v := src.(type) {
+	case nil:
+	case time.Time:
+		if !v.IsZero() {
+			c.Time = v.UTC()
+			c.Valid = true
+		}
+	case string:
+		c.parse(v)
+	case []byte:
+		c.parse(string(v))
+	}
+	return nil
+}
+
+func (c *t29p5hClock) parse(raw string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05Z07:00",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			c.Time = parsed.UTC()
+			c.Valid = true
+			return
+		}
+	}
+}
+
+type t29p5hValue struct {
+	V     float64
+	Valid bool
+}
+
+func (v *t29p5hValue) Value() (driver.Value, error) {
+	if v == nil || !v.Valid {
+		return nil, nil
+	}
+	return v.V, nil
+}
+
+func (v *t29p5hValue) Scan(src any) error {
+	v.V = 0
+	v.Valid = false
+	switch n := src.(type) {
+	case nil:
+	case float64:
+		v.V, v.Valid = n, true
+	case float32:
+		v.V, v.Valid = float64(n), true
+	case int64:
+		v.V, v.Valid = float64(n), true
+	case int:
+		v.V, v.Valid = float64(n), true
+	case []byte:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(string(n)), 64)
+		if err == nil {
+			v.V, v.Valid = parsed, true
+		}
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		if err == nil {
+			v.V, v.Valid = parsed, true
+		}
+	}
+	return nil
+}
+
+type t29p5hLatestRow struct {
+	PointCode string      `gorm:"column:point_code"`
+	Value     t29p5hValue `gorm:"column:value"`
+	Q         int64       `gorm:"column:q"`
+	RecvTS    t29p5hClock `gorm:"column:recv_ts"`
+	DevTS     t29p5hClock `gorm:"column:dev_ts"`
+	Source    string      `gorm:"column:source"`
+	PlantID   int64       `gorm:"column:plant_id"`
+}
+
+type t29p5hHit struct {
+	Value     float64
+	AsOf      time.Time
+	Component bool
+}
+
+func t29p5hMissing(reference string) t29p5hMetric {
+	return t29p5hMetric{Source: "missing", IsDemo: false, Quality: "缺测", Reference: reference}
+}
+
+func t29p5hMeasured(value float64, asOf time.Time, quality, reference string) t29p5hMetric {
+	v := p5bRound(value)
+	stamp := asOf.UTC()
+	return t29p5hMetric{Value: &v, AsOf: &stamp, Source: "measured", IsDemo: false, Quality: quality, Reference: reference}
+}
+
+func t29p5hProvenance(m t29p5hMetric) gin.H {
+	out := gin.H{
+		"source": m.Source, "quality": m.Quality, "reference": m.Reference,
+		"isDemo": m.IsDemo, "asOf": nil, "observedAt": nil,
+	}
+	if m.AsOf != nil {
+		text := m.AsOf.UTC().Format(time.RFC3339)
+		out["asOf"] = text
+		out["observedAt"] = text
+	}
+	return out
+}
+
+func t29p5hKPI(label string, m t29p5hMetric, unit string) gin.H {
+	var value any
+	if m.Value != nil {
+		value = *m.Value
+	}
+	metric := p5bMetric(label, value, unit, t29p5hProvenance(m))
+	metric["source"] = m.Source
+	metric["isDemo"] = m.IsDemo
+	if m.AsOf != nil {
+		metric["asOf"] = m.AsOf.UTC().Format(time.RFC3339)
+	} else {
+		metric["asOf"] = nil
+	}
+	return metric
+}
+
+func t29p5hAllowedSuffixes(rows []gin.H) map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, row := range rows {
+		if code, ok := row["code"].(string); ok && code != "" {
+			out[code] = struct{}{}
+		}
+		switch id := row["id"].(type) {
+		case uint:
+			if id > 0 {
+				out[strconv.FormatUint(uint64(id), 10)] = struct{}{}
+			}
+		case int:
+			if id > 0 {
+				out[strconv.Itoa(id)] = struct{}{}
+			}
+		case int64:
+			if id > 0 {
+				out[strconv.FormatInt(id, 10)] = struct{}{}
+			}
+		case float64:
+			if id > 0 {
+				out[strconv.FormatInt(int64(id), 10)] = struct{}{}
+			}
+		}
+	}
+	return out
+}
+
+func t29p5hSplitCode(code, root string, allowed map[string]struct{}) (ok, component bool) {
+	if code == root {
+		return true, false
+	}
+	prefix := root + "."
+	if !strings.HasPrefix(code, prefix) {
+		return false, false
+	}
+	suffix := code[len(prefix):]
+	if suffix == "" || strings.Contains(suffix, ".") {
+		return false, false
+	}
+	if _, hit := allowed[suffix]; !hit {
+		return false, false
+	}
+	return true, true
+}
+
+func t29p5hReduce(hits []t29p5hHit, average bool, quality, reference string) t29p5hMetric {
+	hasComponent := false
+	for _, hit := range hits {
+		if hit.Component {
+			hasComponent = true
+			break
+		}
+	}
+	chosen := make([]t29p5hHit, 0, len(hits))
+	for _, hit := range hits {
+		if hit.Component == hasComponent {
+			chosen = append(chosen, hit)
+		}
+	}
+	if len(chosen) == 0 {
+		return t29p5hMissing(reference)
+	}
+	sum := 0.0
+	asOf := chosen[0].AsOf
+	for _, hit := range chosen {
+		sum += hit.Value
+		if hit.AsOf.Before(asOf) {
+			asOf = hit.AsOf
+		}
+	}
+	if average {
+		sum /= float64(len(chosen))
+	}
+	return t29p5hMeasured(sum, asOf, quality, reference)
+}
+
+func t29p5hDeriveBalance(in, dem t29p5hMetric) (t29p5hMetric, t29p5hMetric) {
+	ref := "无渠系来水或需水计量，不估算配水"
+	if in.Value == nil || dem.Value == nil || in.Source != "measured" || dem.Source != "measured" {
+		return t29p5hMissing(ref), t29p5hMissing(ref)
+	}
+	alloc := *in.Value
+	if *dem.Value < alloc {
+		alloc = *dem.Value
+	}
+	gap := p5bRound(*dem.Value - alloc)
+	asOf := in.AsOf
+	if dem.AsOf != nil && (asOf == nil || dem.AsOf.Before(*asOf)) {
+		asOf = dem.AsOf
+	}
+	stamp := time.Time{}
+	if asOf != nil {
+		stamp = *asOf
+	}
+	allocMetric := t29p5hMetric{
+		Value: &alloc, AsOf: nil, Source: "estimated", IsDemo: false,
+		Quality: "实测来水与需水的较小值，不是独立计量点", Reference: "iot_point_latest",
+	}
+	gapMetric := t29p5hMetric{
+		Value: &gap, AsOf: nil, Source: "estimated", IsDemo: false,
+		Quality: "实测需水减配水，不是独立计量点", Reference: "iot_point_latest",
+	}
+	if asOf != nil {
+		allocMetric.AsOf = &stamp
+		gapStamp := stamp
+		gapMetric.AsOf = &gapStamp
+	}
+	return allocMetric, gapMetric
+}
+
+// t29p5hCanalMetrics 只读渠系最新值。表不存在或查询失败时按缺测返回，不把错误抛成 500。
+func (h *H) t29p5hCanalMetrics(plantIDs []uint, catalogs []gin.H, now time.Time) t29p5hCanal {
+	ref := "无渠系计量"
+	out := t29p5hCanal{
+		Incoming: t29p5hMissing(ref), Demand: t29p5hMissing(ref), Moisture: t29p5hMissing(ref),
+		NDVI: t29p5hMissing("无遥感计量"), Fee: t29p5hMissing("无水资源费计量或业务来源"),
+	}
+	out.Allocated, out.Gap = t29p5hDeriveBalance(out.Incoming, out.Demand)
+	if h == nil || h.DB == nil || len(plantIDs) == 0 || len(catalogs) == 0 {
+		return out
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if !h.DB.Migrator().HasTable(t29p5hLatestTable) {
+		return out
+	}
+	var rows []t29p5hLatestRow
+	err := h.DB.Raw(`
+		SELECT point_code, value, q, recv_ts, dev_ts, source, plant_id
+		FROM iot_point_latest
+		WHERE plant_id IN ?
+		  AND (
+		    point_code IN (?, ?, ?)
+		    OR point_code LIKE ?
+		    OR point_code LIKE ?
+		    OR point_code LIKE ?
+		  )`,
+		plantIDs,
+		t29p5hCodeIncoming, t29p5hCodeDemand, t29p5hCodeMoisture,
+		t29p5hCodeIncoming+".%", t29p5hCodeDemand+".%", t29p5hCodeMoisture+".%",
+	).Scan(&rows).Error
+	if err != nil {
+		return out
+	}
+	allowed := t29p5hAllowedSuffixes(catalogs)
+	plants := map[int64]struct{}{}
+	for _, id := range plantIDs {
+		plants[int64(id)] = struct{}{}
+	}
+	incoming, demand, moisture := []t29p5hHit{}, []t29p5hHit{}, []t29p5hHit{}
+	for _, row := range rows {
+		if _, ok := plants[row.PlantID]; !ok {
+			continue
+		}
+		if !row.Value.Valid || row.Q != 0 || strings.TrimSpace(row.Source) != "mqtt" || !row.RecvTS.Valid {
+			continue
+		}
+		if now.Sub(row.RecvTS.Time) > t29p5hStaleAfter {
+			continue
+		}
+		asOf := row.RecvTS.Time
+		if row.DevTS.Valid {
+			asOf = row.DevTS.Time
+		}
+		code := strings.TrimSpace(row.PointCode)
+		hit := func(component bool) t29p5hHit {
+			return t29p5hHit{Value: row.Value.V, AsOf: asOf, Component: component}
+		}
+		if ok, component := t29p5hSplitCode(code, t29p5hCodeIncoming, allowed); ok {
+			incoming = append(incoming, hit(component))
+			continue
+		}
+		if ok, component := t29p5hSplitCode(code, t29p5hCodeDemand, allowed); ok {
+			demand = append(demand, hit(component))
+			continue
+		}
+		if ok, component := t29p5hSplitCode(code, t29p5hCodeMoisture, allowed); ok {
+			moisture = append(moisture, hit(component))
+		}
+	}
+	meterRef := "iot_point_latest"
+	out.Incoming = t29p5hReduce(incoming, false, "渠系来水计量", meterRef)
+	out.Demand = t29p5hReduce(demand, false, "渠系需水计量", meterRef)
+	out.Moisture = t29p5hReduce(moisture, true, "渠系墒情计量", meterRef)
+	out.Allocated, out.Gap = t29p5hDeriveBalance(out.Incoming, out.Demand)
+	return out
+}
+
+func t29p5hPlantIDs(rows []gin.H) []uint {
+	seen := map[uint]bool{}
+	out := []uint{}
+	for _, row := range rows {
+		var pid uint
+		switch v := row["plantId"].(type) {
+		case uint:
+			pid = v
+		case int:
+			if v > 0 {
+				pid = uint(v)
+			}
+		case int64:
+			if v > 0 {
+				pid = uint(v)
+			}
+		case float64:
+			if v > 0 {
+				pid = uint(v)
+			}
+		}
+		if pid == 0 || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		out = append(out, pid)
+	}
+	return out
+}
+
+func t29p5hPut(row gin.H, key string, m t29p5hMetric) {
+	if m.Value == nil {
+		row[key] = nil
+		return
+	}
+	row[key] = *m.Value
+}
+
+// t29p5hIrrigationRow 仅在来水和需水都是实测时返回明细，配水等于二者较小值。
+// 只有墒情、或完全缺测时不放明细行，避免空配水被当成 0。
+func t29p5hIrrigationRow(catalogs []gin.H, metrics t29p5hCanal) gin.H {
+	if metrics.Incoming.Value == nil || metrics.Demand.Value == nil {
+		return nil
+	}
+	row := gin.H{
+		"id": "irrigation-summary", "name": "灌区综合态势",
+		"channel": "渠系计量", "schedule": "按实测来水与需水取较小值",
+		"crop": "未接入农业业务", "aqueduct": "未接入渡槽巡查台账",
+		"ndvi": nil, "feeWan": nil, "isDemo": false,
+	}
+	t29p5hPut(row, "incoming", metrics.Incoming)
+	t29p5hPut(row, "demand", metrics.Demand)
+	t29p5hPut(row, "allocated", metrics.Allocated)
+	t29p5hPut(row, "gap", metrics.Gap)
+	t29p5hPut(row, "moisturePct", metrics.Moisture)
+	row["provenance"] = gin.H{
+		"incoming":    t29p5hProvenance(metrics.Incoming),
+		"demand":      t29p5hProvenance(metrics.Demand),
+		"allocated":   t29p5hProvenance(metrics.Allocated),
+		"gap":         t29p5hProvenance(metrics.Gap),
+		"moisturePct": t29p5hProvenance(metrics.Moisture),
+		"ndvi":        t29p5hProvenance(metrics.NDVI),
+		"feeWan":      t29p5hProvenance(metrics.Fee),
+	}
+	if ids := t29p5hPlantIDs(catalogs); len(ids) > 0 {
+		row["plantId"] = ids[0]
+		row["plantIds"] = ids
+	}
+	return row
 }
