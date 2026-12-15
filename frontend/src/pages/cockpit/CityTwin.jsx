@@ -23,7 +23,8 @@ import './cockpit.css'
 // 管网：改用 GET /api/netgeo/lines（按拓扑串链，干管连贯），视窗外扩 10%，AbortController 取消过期请求
 // 三维：污水厂 = 柱高按设计规模；片区 = 柱高按内涝热力；其余设备为 circle 点图层；片区名/厂名无字体 glyphs，改为 hover 提示
 const BUDGET = 8000
-const KPI_H = 96, GAP = 12, COL_W = 320, TL_BOTTOM = 58, TL_H = 150 // TL_BOTTOM：回放条底边让出全局 AI 提问条（bottom 18 + 高 44）
+const KPI_H = 96, GAP = 12, COL_W = 320, TL_H = 150
+const TL_BOTTOM = 'calc(var(--hud-copilot-safe-h, 60px) + 22px)'
 const MAP_PAD = [268, 372, 372, 372]
 const CITY_GIS_STYLE = `
 .ck-gis-tune .hud-panel {
@@ -418,6 +419,7 @@ export default function CityTwin() {
   return <HudStage bg={mapView === 'gis' ? <CityGisMap onMapReady={onMap} onViewport={setView} controlRight={COL_W + 40} controlBottom={250} /> : null}>
     <div className="ck-gis-tune" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
     <style>{CITY_GIS_STYLE}</style>
+    <div className="ck-city-copilot-safe" aria-hidden="true" />
     <div className='ck-view-switch' role='tablist' aria-label='驾驶舱地图视图' style={{ top: KPI_H + 6 }}>
       <button type='button' role='tab' aria-selected={mapView === 'gis'} className={mapView === 'gis' ? 'on' : ''} onClick={() => setMapView('gis')}>🗺️ GIS 三维地图</button>
       <button type='button' role='tab' aria-selected={mapView === 'sandtable'} className={mapView === 'sandtable' ? 'on' : ''} onClick={() => setMapView('sandtable')}>🌐 城市水务 3D 沙盘</button>
@@ -460,13 +462,13 @@ export default function CityTwin() {
       </div>
     </div>}
 
-    {mapView === 'gis' && <div className="ck-float ck-storm-dock" style={{ left: COL_W + 24, right: COL_W + 64, bottom: TL_BOTTOM + TL_H + 8 }}>
+    {mapView === 'gis' && <div className="ck-float ck-storm-dock ck-city-bottom-control" style={{ left: COL_W + 24, right: COL_W + 64, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 180px)' }}>
       <StormCallout />
       <StormSimBar scope="city" compact />
     </div>}
 
     {/* 底部 72h 回放：位于两列之间、暴雨推演条下方、AI 提问条上方 */}
-    {mapView === 'gis' && <div className='ck-float' style={{ left: COL_W + 24, right: COL_W + 64, bottom: TL_BOTTOM, height: TL_H }}>
+    {mapView === 'gis' && <div className='ck-float ck-city-timeline ck-city-bottom-control' style={{ left: COL_W + 24, right: COL_W + 64, bottom: TL_BOTTOM, height: TL_H }}>
       <HudPanel style={{ height: '100%' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden', padding: '10px 14px' }}>
         <div className='ck-tl-ctl'>
           <button className='hud-btn sm' onClick={() => setPlaying(p => !p)} disabled={!nF}><Icon n={playing ? 'pause' : 'play'} s={13} />{playing ? '暂停' : '播放'}</button>

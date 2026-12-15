@@ -139,7 +139,7 @@ export default function Overview() {
   const glowComp = comp == null ? null : comp >= 99 ? 'ok' : comp >= 95 ? 'warn' : 'danger'
   const toAlarms = extra => go(deepLink('/biz/work/alarms', { status: 'active', ...extra }, pathname))
 
-  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex="none" bodyStyle={{ overflow: 'hidden' }}>
+  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex={1} bodyStyle={{ overflow: 'auto' }}>
         {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
           <HudKv cols={2} items={[
             { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
@@ -191,7 +191,7 @@ export default function Overview() {
       ]} />}
     </HudPanel>
     <HudPanel title="设备运行完好率" icon="cpu" flex={1} ext={devTotal ? <span className="ck-num">完好率 {fmt((devTotal - devFault) / devTotal * 100, 1)}%</span> : null}
-      bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+      bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'auto' }}>
       {!dev ? <div className="hud-skel" style={{ flex: 1 }} /> : !devTotal ? <div className="hud-empty">暂无设备数据</div> : <>
         <HudKv cols={4} items={[
           { k: '设备总数', v: devTotal, unit: '台', n: 0 },
@@ -235,8 +235,7 @@ export default function Overview() {
       </HudKpis>
     </div>
 
-    <style>{'.ck-overview-columns .hud-col{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}.ck-overview-columns .hud-col>.hud-panel{flex-shrink:0;min-height:180px}'}</style>
-    <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom={56} width={COL_W} left={left} right={right} /></div>
+    <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom="calc(var(--hud-copilot-safe-h, 60px) + 22px)" width={COL_W} left={left} right={right} /></div>
 
     <WaterChainBar variant="cockpit" />
   </HudStage>

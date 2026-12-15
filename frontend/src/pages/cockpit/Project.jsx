@@ -89,7 +89,7 @@ export default function Project() {
   const chartBody = { display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '6px 10px' }
   const ST_TAG = { 完工: 'green', 验收: 'yellow', 在建: 'blue', 招标: 'gray', 规划: 'gray' }
 
-  return <div className="ck-e">
+  return <div className="ck-e ck-project">
     <CtxBar icon={<Icon n="building" s={15} />} title="项目建设" note="重点基建里程碑与移交推演 · 台账可查看项目详情">
       <HudSeg value={view} onChange={setView} items={[{ k: 'priority', t: '水务重点基建' }, { k: 'ledger', t: '项目台账' }]} />
       <HudDropdown value={tp} onChange={setTp} icon="grid" width={150} items={[{ k: '', t: '全部类型' }, ...PROJ_TYPES.map(t => ({ k: t, t }))]} />

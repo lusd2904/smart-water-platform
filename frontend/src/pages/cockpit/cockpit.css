@@ -1,13 +1,14 @@
 /* 驾驶舱总览模块私有样式（T23-C1）：只保留页面布局与地图专属元素；KPI / 分段 / AI 卡 / 面板统一用 components/hud */
 
 /* ---------- E 范式：顶部上下文条 + KPI + ≤2 行面板栅格 ---------- */
-.ck-e{display:flex;flex-direction:column;gap:14px;height:100%;min-height:0}
+.ck-e{display:flex;flex-direction:column;gap:14px;height:100%;min-height:0;overflow:hidden}
 .ck-e>*{min-height:0}
-.ck-ctx{flex:none;height:34px;display:flex;align-items:center;gap:12px;font-size:12px;color:var(--hud-t3);white-space:nowrap}
+.ck-ctx{flex:none;height:34px;max-width:100%;display:flex;align-items:center;gap:12px;font-size:12px;color:var(--hud-t3);white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
 .ck-ctx .lb{display:inline-flex;align-items:center;gap:6px;color:#94b2d0;font-size:13px}
 .ck-ctx .sp{flex:1}
 .ck-row{display:grid;gap:14px;min-height:0}
 .ck-row>*{min-height:0}
+.ck-region .ck-row{min-height:0}
 .ck-col{display:flex;flex-direction:column;gap:14px;min-height:0}
 .ck-col>*{min-height:0}
 .ck-note{font-size:12px;color:var(--hud-t3);line-height:1.6}
@@ -15,6 +16,15 @@
 .ck-rank{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:15px;font-weight:700;color:#94b2d0}
 .ck-rank.top{color:var(--hud-warn)}
 .ck-scroll{flex:1;min-height:0;overflow:auto}
+@media(max-height:960px){
+  .ck-region{gap:10px}
+  .ck-region .pro-water-balance{padding:8px 10px}
+  .ck-region .pro-balance-flow{gap:6px;margin-top:5px}
+  .ck-region .pro-balance-node{padding:5px 7px}
+  .ck-region .pro-balance-reading{line-height:18px}
+  .ck-region .pro-balance-return{margin:5px 0 2px}
+  .ck-region .pro-note{line-height:1.35}
+}
 
 /* 详情字段行（抽屉 / 浮层详情） */
 .ck-f{display:flex;justify-content:space-between;gap:10px;font-size:13px;line-height:28px;border-bottom:1px solid rgba(148,195,240,.08)}
@@ -28,6 +38,9 @@
 /* ---------- A 范式：全屏地图舞台上的浮层 ---------- */
 .ck-float{position:absolute;pointer-events:auto;z-index:15}
 .ck-ov-kpis{position:absolute;left:0;right:0;top:0;pointer-events:auto;z-index:15}
+.ck-overview-columns .hud-col{overflow-x:hidden;scrollbar-width:thin}
+.ck-overview-columns .hud-col.l>.hud-panel{min-height:0;max-height:calc((100vh - 280px)/4)}
+.ck-overview-columns .hud-col>.hud-panel>.hud-panel-b{min-height:0;overflow-y:auto}
 .ck-legend{display:flex;flex-direction:column;gap:4px;padding:10px 14px;border-radius:12px;font-size:12px;color:#94b2d0;line-height:18px;
   background:var(--hud-glass);border:1px solid var(--hud-border);backdrop-filter:blur(16px)}
 .ck-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:0}
@@ -58,6 +71,8 @@
 .ck-view-switch button{border:0;border-radius:8px;padding:8px 16px;background:transparent;color:#9bb7d4;font-size:13px;cursor:pointer;transition:background .18s,color .18s}
 .ck-view-switch button:hover{background:rgba(56,189,248,.12);color:#e8f7ff}
 .ck-view-switch button.on{background:linear-gradient(135deg,rgba(34,211,238,.24),rgba(59,130,246,.22));color:#e8fbff;box-shadow:inset 0 0 0 1px rgba(56,189,248,.35)}
+.ck-city-copilot-safe{position:absolute;z-index:14;left:50%;bottom:0;transform:translateX(-50%);width:var(--hud-copilot-safe-w, 200px);height:var(--hud-copilot-safe-h, 60px);pointer-events:none}
+.ck-city-bottom-control{z-index:16}
 .ck-tree-g .gt{font-size:12px;color:var(--hud-t3);margin:6px 0 2px}
 .ck-tree-g:first-child .gt{margin-top:0}
 .ck-tree-i{display:flex;align-items:center;gap:8px;font-size:13px;line-height:26px;cursor:pointer;color:#7f9bb8;padding:0 6px;border-radius:6px}
@@ -91,6 +106,16 @@
 .ck-risk .r3{display:flex;align-items:center;gap:8px;margin-left:26px;font-size:11px;color:#94b2d0;font-variant-numeric:tabular-nums}
 .ck-pbar{flex:1;height:8px;border-radius:99px;background:rgba(148,195,240,.12);position:relative;overflow:hidden}
 .ck-pbar i{position:absolute;left:0;top:0;bottom:0;border-radius:99px}
+@media(max-height:960px){
+  .ck-project .t2713-project{overflow:hidden}
+  .ck-project .t2713-project>*{flex-shrink:1;min-height:0}
+  .ck-project .t2713-project>.t2713-note,.ck-project .t2713-project>.t2713-categories{flex:none}
+  .ck-project .t2713-categories{gap:8px}
+  .ck-project .t2713-category{padding:8px 10px;gap:3px}
+  .ck-project .t2713-category>b{font-size:20px}
+  .ck-project .t2713-project>.hud-panel{flex:1 1 0!important}
+  .ck-project .t2713-project-bottom{flex:1 1 0;min-height:0;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:10px}
+}
 
 /* ---------- 安全监管 ---------- */
 .ck-vgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
