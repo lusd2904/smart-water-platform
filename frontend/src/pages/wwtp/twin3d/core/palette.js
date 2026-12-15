@@ -30,17 +30,17 @@ export const WATER = {
 }
 // 构筑物与材料：混凝土 / 钢材冷灰蓝、低饱和
 export const STRUCT = {
-  white: 0xe9eff5, ivory: 0xd8e0e8, panel: 0xdce4ed, panelLine: 0xb6c2cf,
-  gray: 0xbcc7d3, midGray: 0x7e8a99, darkGray: 0x435064, graphite: 0x273141, black: 0x19202c,
+  white: 0xf4f5f2, ivory: 0xe7e8e3, panel: 0xe5e7e3, panelLine: 0xb7bcb9,
+  gray: 0xbfc4c1, midGray: 0x777f7b, darkGray: 0x424947, graphite: 0x292f2d, black: 0x191d1c,
   metal: 0xadb8c5, steelLight: 0x98a4b3, steel: 0x8693a3, steelDark: 0x5a6677, stainless: 0xc4cdd7, chrome: 0xd8e0e8,
   grating: 0x5e6a7a,
-  concrete: 0xa9b3be, concreteDark: 0x7d8895, concreteLight: 0xc3ccd6, concreteTop: 0xd0d8e0, concreteTint: 0xdbe2ea,
-  asphalt: 0x2c3544, grass: 0x4d735a, epoxy: 0x7b978f, brick: 0xb3aba1,
+  concrete: 0xc8cbc6, concreteDark: 0x929892, concreteLight: 0xe0e1dc, concreteTop: 0xd9dad5, concreteTint: 0xe8e9e4,
+  asphalt: 0x343a39, grass: 0x397b3f, epoxy: 0x7b978f, brick: 0xb3aba1,
   roof: 0x4b6383, roofLight: 0x91a4b9, frame: 0x4d6889, steelBlue: 0x46607e, frpLight: 0x8396ab,
   pe: 0xd7dbd5, peWarm: 0xd4d0b6, frpPale: 0xc8cfcc, pvc: 0xccd4dd, media: 0xddd6b8, mediaGlow: 0x2b281c,
   lamella: 0xcddae5, lamellaLine: 0x7e96ac, sand: 0xa69172,
   rubber: 0x1f2531, belt: 0x2f3643, copper: 0xb4875e, carton: 0xc8ab82, cartonDark: 0xb5976d, pallet: 0x8d765a,
-  glass: 0xa5d8f3, glassTint: 0x4b6886,
+  glass: 0xb9dce4, glassTint: 0x64838b,
 }
 // 涂装强调色：收敛到 HUD 色系（降一档明度 / 饱和度，避免与状态色、管线色抢眼）
 export const ACCENT = {
@@ -56,13 +56,19 @@ export const LABEL = {
   labelInk: 0x1e3a5f, ink: 0x1e293b,
 }
 // 环境：背景衔接 HUD #040b16，冷调灯光
-export const ENV = {
-  bg: 0x040b16, fog: 0x040b16,
-  hemiSky: 0x9cc3e6, hemiGround: 0x0a1a30, sun: 0xdde9f6, fill: 0x4f9fe0,
+export const DAY_ENV = {
+  bg: 0xc8d7d5, fog: 0xc8d7d5,
+  hemiSky: 0xd9efff, hemiGround: 0x75816b, sun: 0xfff1d6, fill: 0xd3e4ee,
   hoverEquip: 0x38bdf8, hoverUnit: 0x2563eb, hoverTint: 0x7dd3fc,
-  shadow: 0x01060f, ground: 0x5c6673, groundPlate: 0x0c1a2c,
-  bWall: 0x15253b, bWall2: 0x0f1c2f, bGlass: 0x2a7fb8, bGlassGlow: 0x165a8c, bFrame: 0x2e4868, bRoof: 0x182a42, bSteel: 0x48617e,
+  shadow: 0x343c3a, ground: 0x9ca49a, groundPlate: 0x929c91,
+  bWall: 0xe4e6e1, bWall2: 0xc8ccc7, bGlass: 0x98c6d0, bGlassGlow: 0x4b8794, bFrame: 0x738986, bRoof: 0x384d59, bSteel: 0x687c7c,
   screen: 0x0d1f3a, screenGlow: 0x2b7fc9,
+}
+export const ENV = DAY_ENV
+export const NIGHT_ENV = {
+  bg: 0x040b16, fog: 0x040b16, hemiSky: 0x9cc3e6, hemiGround: 0x0a1a30, sun: 0xdde9f6, fill: 0x4f9fe0,
+  hoverEquip: 0x38bdf8, hoverUnit: 0x2563eb, hoverTint: 0x7dd3fc, shadow: 0x01060f, ground: 0x5c6673, groundPlate: 0x0c1a2c,
+  bWall: 0x15253b, bWall2: 0x0f1c2f, bGlass: 0x2a7fb8, bGlassGlow: 0x165a8c, bFrame: 0x2e4868, bRoof: 0x182a42, bSteel: 0x48617e, screen: 0x0d1f3a, screenGlow: 0x2b7fc9,
 }
 // 特效：紫外灯
 export const FX = {
@@ -80,10 +86,12 @@ export const C = Object.freeze(Object.fromEntries(Object.entries(P).map(([k, v])
 export const rgba = (n, a) => `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
 
 // 环境参数（与颜色一起调，集中在这里）
-export const LOOK = {
-  exposure: 1.05, envIntensity: 0.38,
-  hemi: 0.9, sun: 1.85, fill: 0.62,
-  fogNear: 2.1, fogFar: 6.4,           // 雾起步更远，默认画面更清楚；不提高像素比、阴影和 bloom
+export const LOOK_DAY = {
+  exposure: 1.12, envIntensity: 0.45,
+  hemi: 1.0, sun: 2.0, fill: 0.55,
+  fogNear: 2.1, fogFar: 6.4,
   lampEmissive: 0.9,                   // 状态灯 emissive 克制
   bloom: { strength: 0.32, radius: 0.35, threshold: 0.86 },
 }
+export const LOOK_NIGHT = { exposure: 1.05, envIntensity: 0.38, hemi: 0.9, sun: 1.85, fill: 0.62, fogNear: 2.1, fogFar: 6.4, lampEmissive: 0.9, bloom: { strength: 0.32, radius: 0.35, threshold: 0.86 } }
+export const LOOK = LOOK_DAY

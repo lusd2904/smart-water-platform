@@ -18,27 +18,67 @@ export function siteMaterials() {
   }
 }
 
-export function buildSite(L) {
-  const g = new THREE.Group(); g.name = 'site'
-  // 深色地台：圆角矩形径向渐隐，边缘透出驾驶舱 HUD 底色（#040b16），让厂区"落"在地面上又不出现硬边
-  const B = L?.bounds
-  if (B) {
-    const w = B.x1 - B.x0 + 120, d = B.z1 - B.z0 + 120
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color: P.groundPlate, map: fadeTexture(w / d), transparent: true, depthWrite: false, opacity: 0.9 }))
-    plate.rotation.x = -Math.PI / 2; plate.position.set((B.x0 + B.x1) / 2, -0.06, (B.z0 + B.z1) / 2)
-    plate.renderOrder = -2; plate.userData.noPick = true; g.add(plate)
+export function buildSite(L, plantName = '污水处理厂', opts = {}) {
+  const g = new THREE.Group(); g.name = 'site'; const B = L?.bounds
+  if (!B) return g
+  const cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, x0 = B.x0 - 34, x1 = B.x1 + 34, z0 = B.z0 - 34, z1 = B.z1 + 34
+  const w = x1 - x0, d = z1 - z0, items = L.items || []
+  const grassMat = texturedMat(0x4a8544, 'grass'), roadMat = texturedMat(0x343a39, 'asphalt'), concreteMat = texturedMat(0xc7cbc5, 'concrete')
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(w + 24, d + 24), grassMat); ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.14, cz); ground.receiveShadow = true; ground.userData.noPick = true; g.add(ground)
+  // 环厂路、内部支路与标线
+  addRoad(g, x0, cz, w, 8, roadMat); addRoad(g, x0, z0, 8, d, roadMat); addRoad(g, x0, z1, 8, d, roadMat); addRoad(g, x1, cz, w, 8, roadMat)
+  const ordered = [...items].sort((a, b) => a.x - b.x)
+  for (let i = 1; i < ordered.length; i++) {
+    const a = ordered[i - 1], b = ordered[i], gap = b.x - b.w / 2 - (a.x + a.w / 2)
+    if (gap > 6 && Math.abs(a.z - b.z) < Math.max(a.d, b.d) * 0.35) addRoad(g, (a.x + a.w / 2 + b.x - b.w / 2) / 2, (a.z + b.z) / 2, gap, 4.5, roadMat)
   }
-  // 透明阴影接收面：仅承接构筑物与管架的柔和接触阴影，画布底色完全透出驾驶舱背景
-  const shadowMat = new THREE.ShadowMaterial({ color: P.shadow, opacity: 0.42, depthWrite: false })
-  const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), shadowMat)
-  shadowPlane.rotation.x = -Math.PI / 2
-  shadowPlane.position.y = -0.02
-  shadowPlane.receiveShadow = true
-  shadowPlane.renderOrder = -1
-  shadowPlane.userData.noPick = true
-  g.add(shadowPlane)
+  const line = new THREE.MeshBasicMaterial({ color: 0xf3f1e7 })
+  for (const x of [x0 + 4, x1 - 4]) addRoad(g, x, cz, 0.18, d - 18, line, 0.018)
+  for (const z of [z0 + 4, z1 - 4]) addRoad(g, cx, z, w - 18, 0.18, line, 0.018)
+  const gateX = THREE.MathUtils.clamp(L.gate?.x ?? cx, x0 + 18, x1 - 18)
+  for (let i = -4; i <= 4; i++) addRoad(g, gateX + i * 1.25, z1 - 12, 0.12, 10, line, 0.025)
+  for (let i = 0; i < 8; i++) addRoad(g, x0 + 12 + i * 2.7, z0 + 13, 0.12, 5.2, line, 0.03)
+  for (let i = 0; i < 10; i++) addRoad(g, x1 - 12, z0 + 5 + i * 2.3, 4.6, 0.12, line, 0.03)
+  // 浅灰栏杆围墙，南侧入口设伸缩门、门卫亭和厂名牌
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xdfe2dd, roughness: 0.72 }), postGeo = new THREE.BoxGeometry(0.32, 1.5, 0.32), postsAt = []
+  for (let x = x0; x <= x1; x += 6) { postsAt.push([x, z0]); if (Math.abs(x - gateX) > 11) postsAt.push([x, z1]) }
+  for (let z = z0 + 6; z < z1; z += 6) postsAt.push([x0, z], [x1, z])
+  const posts = new THREE.InstancedMesh(postGeo, wallMat, postsAt.length), dummy = new THREE.Object3D()
+  postsAt.forEach(([x, z], i) => { dummy.position.set(x, 0.62, z); dummy.updateMatrix(); posts.setMatrixAt(i, dummy.matrix) }); posts.userData.noPick = true; g.add(posts)
+  for (const [z, spans] of [[z0, [[x0, x1]]], [z1, [[x0, gateX - 10], [gateX + 10, x1]]]]) spans.forEach(([a, b]) => { if (b <= a) return; const rail = new THREE.Mesh(new THREE.BoxGeometry(b - a, 0.11, 0.12), wallMat); rail.position.set((a + b) / 2, 0.25, z); rail.userData.noPick = true; g.add(rail); const upper = rail.clone(); upper.position.y = 1; g.add(upper) })
+  for (const x of [x0, x1]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.11, d), wallMat); rail.position.set(x, 0.25, cz); g.add(rail); const upper = rail.clone(); upper.position.y = 1; g.add(upper) }
+  const gate = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1.15, 0.08), new THREE.MeshStandardMaterial({ color: 0x9da9a6, metalness: 0.58, roughness: 0.38 }), 28)
+  for (let i = 0; i < 28; i++) { dummy.position.set(gateX - 9 + i * 0.66, 0.58, z1); dummy.rotation.y = i % 2 ? 0.16 : -0.16; dummy.updateMatrix(); gate.setMatrixAt(i, dummy.matrix) } gate.userData.noPick = true; g.add(gate)
+  const booth = new THREE.Mesh(new THREE.BoxGeometry(5, 3.2, 4), concreteMat); booth.position.set(gateX - 15, 1.46, z1 - 5); booth.userData.noPick = true; g.add(booth)
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(5.05, 1.1, 0.08), new THREE.MeshPhysicalMaterial({ color: 0x9fc8d0, roughness: 0.15, transparent: true, opacity: 0.75 })); glass.position.set(gateX - 15, 2, z1 - 2.94); g.add(glass)
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(15, 2.2, 1), new THREE.MeshStandardMaterial({ color: 0xd4d6d0, roughness: 0.75 })); sign.position.set(gateX + 12, 1.1, z1 + 0.4); g.add(sign)
+  const text = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.2), new THREE.MeshBasicMaterial({ map: textTexture(plantName || '污水处理厂', { w: 1024, h: 160, color: '#284a47', font: 'bold 88px sans-serif' }), transparent: true })); text.position.set(gateX + 12, 1.18, z1 + 0.92); g.add(text)
+  // 树木、球灌木和路灯使用实例网格
+  const treeAt = [], shrubAt = [], lampAt = []
+  for (let x = x0 + 8; x < x1; x += 22) { treeAt.push([x, z0 + 8]); if (Math.abs(x - gateX) > 20) treeAt.push([x, z1 - 8]) }
+  for (let z = z0 + 15; z < z1 - 10; z += 24) { treeAt.push([x0 + 8, z], [x1 - 8, z]); lampAt.push([x0 + 15, z], [x1 - 15, z]) }
+  for (let x = x0 + 12; x < x1; x += 18) shrubAt.push([x, z0 + 3], [x, z1 - 3])
+  addInstances(g, new THREE.CylinderGeometry(0.32, 0.48, 3.6, 7), new THREE.MeshStandardMaterial({ color: 0x75624a, roughness: 0.98 }), treeAt, (p, q) => p.set(q[0], 1.65, q[1]))
+  addInstances(g, new THREE.SphereGeometry(2.4, 10, 7), new THREE.MeshStandardMaterial({ color: 0x397242, roughness: 0.9 }), treeAt, (p, q) => p.set(q[0], 4, q[1]), [1, 1.45, 1])
+  addInstances(g, new THREE.SphereGeometry(0.8, 8, 6), new THREE.MeshStandardMaterial({ color: 0x6d9a4b, roughness: 0.95 }), shrubAt, (p, q) => p.set(q[0], 0.65, q[1]), [1.25, 0.82, 1.25])
+  addInstances(g, new THREE.CylinderGeometry(0.09, 0.14, 7, 7), new THREE.MeshStandardMaterial({ color: 0x59625f, metalness: 0.6, roughness: 0.45 }), lampAt, (p, q) => p.set(q[0], 3.5, q[1]))
+  addInstances(g, new THREE.BoxGeometry(1.5, 0.14, 0.32), new THREE.MeshStandardMaterial({ color: 0xf0e8cf, emissive: 0x5a523d, emissiveIntensity: 0.12, roughness: 0.4 }), lampAt, (p, q) => p.set(q[0] + 0.62, 6.95, q[1]))
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(w + 180, d + 180), new THREE.ShadowMaterial({ color: P.shadow, opacity: 0.16, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.set(cx, -0.1, cz); shadow.receiveShadow = true; shadow.userData.noPick = true; g.add(shadow)
   return g
 }
+
+function addRoad(group, x, z, w, d, material, y = -0.115) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), material); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.receiveShadow = true; m.userData.noPick = true; group.add(m) }
+function addInstances(group, geometry, material, points, place, scale = [1, 1, 1]) { if (!points.length) return; const mesh = new THREE.InstancedMesh(geometry, material, points.length), o = new THREE.Object3D(); points.forEach((p, i) => { place(o.position, p); o.scale.set(...scale); o.updateMatrix(); mesh.setMatrixAt(i, o.matrix) }); mesh.userData.noPick = true; mesh.castShadow = true; group.add(mesh) }
+const textureCache = new Map()
+function texturedMat(color, kind) { return new THREE.MeshStandardMaterial({ color, map: proceduralTexture(kind), roughness: kind === 'asphalt' ? 0.95 : 0.9 }) }
+function addSolarArray(parent, width, depth, y, cols, rows, centerX = 0) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: proceduralTexture('solar'), roughness: 0.3, metalness: 0.55 })
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(3.5, 0.1, 2.35), mat, cols * rows), o = new THREE.Object3D()
+  let i = 0
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { o.position.set(centerX - width / 2 + (c + 0.5) * width / cols, y, -depth / 2 + (r + 0.5) * depth / rows); o.updateMatrix(); mesh.setMatrixAt(i++, o.matrix) }
+  mesh.userData.noPick = true; parent.add(mesh)
+}
+function proceduralTexture(kind) { if (textureCache.has(kind)) return textureCache.get(kind); const c = document.createElement('canvas'); c.width = c.height = 256; const ctx = c.getContext('2d'); const base = kind === 'grass' ? '#69935a' : kind === 'concrete' ? '#c6c9c3' : kind === 'solar' ? '#143b56' : '#363b3a'; ctx.fillStyle = base; ctx.fillRect(0, 0, 256, 256); for (let i = 0; i < (kind === 'solar' ? 0 : 1800); i++) { const v = Math.random(), a = kind === 'grass' ? 0.08 + v * 0.16 : 0.04 + v * 0.12; ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,' + a + ')' : 'rgba(15,20,18,' + a + ')'; const s = kind === 'asphalt' ? 1 + Math.random() * 2 : 2 + Math.random() * 8; ctx.fillRect(Math.random() * 256, Math.random() * 256, s, s) } if (kind === 'solar') { ctx.strokeStyle = 'rgba(112,190,220,.6)'; ctx.lineWidth = 2; for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(i * 32, 0); ctx.lineTo(i * 32, 256); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i * 32); ctx.lineTo(256, i * 32); ctx.stroke() } } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); textureCache.set(kind, t); return t }
 
 // 地台透明度贴图：中心不透明，向四周平滑过渡到透明（宽高比 k 保证边距均匀）
 function fadeTexture(k) {
@@ -66,7 +106,7 @@ export function buildOffice(opts = {}) {
   ap.boxC(11.4, 4.2, 0.08, 11, 3.4, (D - 2) / 2 + 0.02, MAT.bGlass)
   ap.build(annex); g.add(annex)
   const annexRoof = new THREE.Group(); annexRoof.userData.roof = true
-  const arp = new PartBuilder(); arp.box(12.6, 0.4, D - 1.4, 11, 6.4, 0, MAT.bRoof); arp.build(annexRoof); g.add(annexRoof)
+  const arp = new PartBuilder(); arp.box(12.6, 0.4, D - 1.4, 11, 6.4, 0, MAT.bRoof); arp.build(annexRoof); addSolarArray(annexRoof, 11, D - 3, 6.63, 3, 3, 11); g.add(annexRoof)
   pb.box(6, 0.3, 3, -6, 3.6, D / 2 + 1.5, MAT.bWall2)
   pb.box(0.4, 3.6, 0.4, -8.7, 0, D / 2 + 2.8, MAT.bFrame)
   pb.box(0.4, 3.6, 0.4, -3.3, 0, D / 2 + 2.8, MAT.bFrame)
@@ -109,6 +149,7 @@ export function buildOffice(opts = {}) {
   const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true
   const rp = new PartBuilder()
   rp.box(BW + 0.6, 0.5, D + 0.6, BX, 0.4 + F * FH, 0, MAT.bRoof)
+  addSolarArray(roof, BW - 4, D - 4, 0.4 + F * FH + 0.3, 5, 3, BX)
   for (let k = 0; k < 3; k++) rp.box(2.4, 1.4, 1.8, -13 + k * 4, 0.9 + F * FH, -3, MAT.steel)
   rp.cyl(0.08, 4, -1, 0.9 + F * FH + 2, 3, MAT.steel, 8)
   rp.build(roof); g.add(roof)
@@ -137,7 +178,7 @@ export function buildPowerRoom(opts = {}) {
   for (let k = 0; k < 5; k++) for (let j = 0; j < 5; j++) ep.boxC(1.6, 0.06, 0.06, -6 + k * 3, 1.8 + j * 0.3, 4.53, MAT.bFrame)
   ep.boxC(2, 2.6, 0.06, 6.4, 1.3, 4.52, MAT.bFrame); ep.build(enclosure); g.add(enclosure)
   const roof = new THREE.Group(); roof.userData.roof = true
-  const rp = new PartBuilder(); rp.box(16.6, 0.4, 9.6, 0, 5.2, 0, MAT.bRoof); rp.build(roof); g.add(roof)
+  const rp = new PartBuilder(); rp.box(16.6, 0.4, 9.6, 0, 5.2, 0, MAT.bRoof); rp.build(roof); addSolarArray(roof, 13, 7, 5.43, 4, 2); g.add(roof)
   // 高压开关柜排、干式变压器与顶部母线槽
   for (let k = 0; k < 5; k++) {
     const x = -6 + k * 2.8

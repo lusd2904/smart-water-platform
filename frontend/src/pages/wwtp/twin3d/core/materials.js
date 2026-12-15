@@ -1,6 +1,6 @@
 // 共享材质库（冷灰蓝工业风）。基础色取自 palette.js；设备构建时会按设备克隆，便于单独高亮。
 import * as THREE from 'three';
-import { P, LOOK } from './palette.js';
+import { P, LOOK, LOOK_DAY, LOOK_NIGHT, DAY_ENV, NIGHT_ENV } from './palette.js';
 const std = (color, roughness = 0.55, metalness = 0.05, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 export const M = {
   white: std(P.white, 0.42, 0.05),
@@ -75,6 +75,18 @@ export const M = {
 M.roof.userData.roof = true
 // 唯一一套设备状态色（world.ST_COLOR、信号灯塔、状态光环、各模型状态灯都引用这里）
 export const statusColor = { run: P.run, idle: P.idle, fault: P.fault, maint: P.maint };
+const NIGHT_MATERIAL_COLORS = {
+  white: 0xe9eff5, ivory: 0xd8e0e8, gray: 0xbcc7d3, midGray: 0x7e8a99, darkGray: 0x435064, graphite: 0x273141, black: 0x19202c,
+  concrete: 0xa9b3be, concreteDark: 0x7d8895, concreteLight: 0xc3ccd6, concreteTop: 0x9aa9b7, asphalt: 0x2c3544, grass: 0x4d735a,
+  glass: 0xa5d8f3, glassTint: 0x4b6886, roof: 0x4b6383, wallPanel: 0xdce4ed,
+};
+const DAY_MATERIAL_COLORS = { white: 0xf4f5f2, ivory: 0xe7e8e3, gray: 0xbfc4c1, midGray: 0x777f7b, darkGray: 0x424947, graphite: 0x292f2d, black: 0x191d1c, concrete: 0xc8cbc6, concreteDark: 0x929892, concreteLight: 0xe0e1dc, concreteTop: 0xd9dad5, asphalt: 0x343a39, grass: 0x397b3f, glass: 0xb9dce4, glassTint: 0x64838b, roof: 0x4b6383, wallPanel: 0xe5e7e3 };
+export function applyWwtpTheme(mode = 'day') {
+  const night = mode === 'night';
+  const colors = night ? NIGHT_MATERIAL_COLORS : DAY_MATERIAL_COLORS;
+  for (const [name, color] of Object.entries(colors)) M[name]?.color.setHex(color);
+  return { mode: night ? 'night' : 'day', env: night ? NIGHT_ENV : DAY_ENV, look: night ? LOOK_NIGHT : LOOK_DAY };
+}
 export function lampMat(color) {
   return new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: LOOK.lampEmissive, roughness: 0.3, transparent: true, opacity: 0.95 });
 }
