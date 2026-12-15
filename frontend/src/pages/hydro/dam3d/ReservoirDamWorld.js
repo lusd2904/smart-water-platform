@@ -593,8 +593,8 @@ export class ReservoirDamWorld {
     const night = this.theme === 'night'
     const scene = this.engine.scene
     if (root === scene) {
-      scene.background?.setHex(night ? 0x07111f : 0x9bcbed)
-      this.engine.renderer.setClearColor(night ? 0x07111f : 0x9bcbed, 1)
+      scene.background?.setHex(night ? 0x040b16 : 0x0b1f38)
+      this.engine.renderer.setClearColor(night ? 0x040b16 : 0x0b1f38, 1)
     }
     root.traverse(object => {
       if (object.isHemisphereLight) {
@@ -719,7 +719,7 @@ export class ReservoirDamWorld {
     const verticalFov = THREE.MathUtils.degToRad(camera.fov || 45)
     const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * Math.max(0.01, camera.aspect || 1))
     const halfFov = Math.max(0.01, Math.min(verticalFov, horizontalFov) / 2)
-    const distance = Math.max(1, sphere.radius * 1.2 / Math.sin(halfFov))
+    const distance = Math.max(1, sphere.radius * 1.2 * 0.62 / Math.sin(halfFov))
     const direction = new THREE.Vector3(150, 100, 165).normalize()
     const position = sphere.center.clone().addScaledVector(direction, distance)
     const target = sphere.center.clone()

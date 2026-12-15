@@ -10,11 +10,6 @@ const num = (value, fallback = 0) => value != null && value !== '' && Number.isF
 const clamp = (value, min, max) => Math.min(max, Math.max(min, num(value, min)))
 const stateText = value => ({ 正常: '正常', 预警: '预警', 超汛限: '超汛限', 超设计: '超设计', 故障: '故障' }[value] || value || '状态未知')
 const THEME_KEY = 'sw-platform:twin3d-theme:v1'
-const STORM_LEVELS = [
-  { label: '晴', rainMmH: 0, durationH: 0 }, { label: '小雨', rainMmH: 10, durationH: 1 },
-  { label: '中雨', rainMmH: 25, durationH: 2 }, { label: '大雨', rainMmH: 45, durationH: 3 },
-  { label: '暴雨', rainMmH: 70, durationH: 4 }, { label: '特大暴雨', rainMmH: 95, durationH: 5.5 },
-]
 
 function recordReservoirStartup(type, time = performance.now(), details = {}, instance = null) {
   if (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('debug3d') !== '1') return
@@ -83,6 +78,8 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   recordReservoirStartup('fix13i-reservoir-component-render-start', componentRenderStarted, {}, engineRef.current)
   const worldRef = useRef(null)
   const cameraSnapshotRef = useRef(null)
+  const tourHostRef = useRef(null)
+  const tourStateRef = useRef(null)
   const worldReservoirIdRef = useRef(null)
   const worldGenerationRef = useRef(0)
   const worldPropsRef = useRef(null)
@@ -101,6 +98,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [loadProgress, setLoadProgress] = useState(0)
   const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem(THEME_KEY) || 'day' } catch { return 'day' } })
   themeRef.current = theme
+  tourStateRef.current = { view, roofCut, shellAlpha, clipValue, patrol, labelsOn, previewLevel, previewOpening }
   const stormStarted = performance.now()
   const storm = useStormSim()
   recordReservoirStartup('fix13i-reservoir-storm-hook', performance.now(), { durationMs: Math.round(performance.now() - stormStarted) }, engineRef.current)
@@ -137,7 +135,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       setTheme(next)
       try { sessionStorage.setItem(THEME_KEY, next) } catch {}
     }
-    const onTheme = event => apply(event.detail?.theme || event.detail)
+    const onTheme = event => apply(event.detail?.theme || event.detail?.mode || event.detail)
     window.addEventListener('sw:twin3d-theme', onTheme)
     return () => window.removeEventListener('sw:twin3d-theme', onTheme)
   }, [])
@@ -150,11 +148,47 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   useEffect(() => {
     const previous = window.__tw3dActiveTourHost
     const keys = ['basin', 'sensors', 'spillway', 'stilling']
+    let snapshot = null
+    const capture = () => {
+      const engine = engineRef.current
+      if (snapshot || !engine || engine.disposed) return
+      snapshot = { engine, reservoirId: reservoirIdRef.current, position: engine.camera.position.clone(), target: engine.controls.target.clone(), ...tourStateRef.current }
+      engine.animations.length = 0; engine.stopPatrol(); setPatrol(false)
+    }
     const host = {
-      scene: 'reservoir', views: RESERVOIR_VIEWS, tour: keys,
+      scene: 'reservoir', sceneId: 'reservoir', views: RESERVOIR_VIEWS, tour: keys,
+      get engine() { return engineRef.current },
+      get disposed() { return !engineRef.current || engineRef.current.disposed },
+      clearTourHighlight: () => { engineRef.current?.clearTourHighlight(); engineRef.current?.markActive(0) },
+      goTourStep: step => {
+        capture()
+        const engine = engineRef.current
+        if (!engine || engine.disposed || !step) return false
+        const highlights = [step.highlight].flat().filter(Boolean).join(' ')
+        const key = RESERVOIR_VIEWS[step.camera?.anchorKey] ? step.camera.anchorKey
+          : /downstream|spillway/.test(highlights) ? 'stilling' : /gate/.test(highlights) ? 'spillway' : /dam|sensor/.test(highlights) ? 'sensors' : 'basin'
+        const selected = RESERVOIR_VIEWS[key]
+        engine.animations.length = 0
+        engine.runTourStep({ ...step, camera: { ...step.camera, pos: selected.position, target: selected.target } })
+        if (step.instant || step.reducedMotion) { engine.animations.length = 0; engine.flyTo(selected.position, selected.target, 0) }
+        return true
+      },
+      restore: () => {
+        const saved = snapshot; snapshot = null
+        const engine = engineRef.current
+        host.clearTourHighlight()
+        if (!saved || !engine || engine.disposed || saved.engine !== engine || saved.reservoirId !== reservoirIdRef.current) return
+        engine.animations.length = 0; engine.stopPatrol()
+        engine.setRoofCut(saved.roofCut); engine.setShellOpacity(saved.shellAlpha); engine.setClipY(saved.clipValue); engine.setLabelsVisible(saved.labelsOn)
+        engine.flyTo(saved.position, saved.target, 0)
+        setView(saved.view); setRoofCut(saved.roofCut); setShellAlpha(saved.shellAlpha); setClipValue(saved.clipValue); setLabelsOn(saved.labelsOn)
+        setPreviewLevel(saved.previewLevel); setPreviewOpening(saved.previewOpening); setPatrol(saved.patrol)
+        if (saved.patrol) worldRef.current?.startPatrol(setPatrol)
+        engine.markActive(100)
+      },
       goTo: key => { if (RESERVOIR_VIEWS[key]) { worldRef.current?.goView(key); return true } return false },
       goView: key => { if (RESERVOIR_VIEWS[key]) { worldRef.current?.goView(key); return true } return false },
-      start: () => worldRef.current?.startPatrol(setPatrol), stop: () => worldRef.current?.stopPatrol(setPatrol),
+      start: capture, stop: () => host.restore(),
     }
     const onTour = event => {
       const detail = event.detail || {}
@@ -162,14 +196,18 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       const action = typeof detail === 'string' ? detail : detail.action
       const key = typeof detail === 'string' ? detail : detail.view || detail.key || detail.target
       if (action === 'start' || action === 'play') host.start()
-      else if (action === 'stop' || action === 'pause') host.stop()
+      else if (action === 'stop') host.restore()
+      else if (action === 'pause') worldRef.current?.stopPatrol(setPatrol)
       else if (key) host.goTo(key)
     }
+    tourHostRef.current = host
     window.__tw3dActiveTourHost = host
     window.addEventListener('sw:twin3d-tour', onTour)
     return () => {
+      host.restore()
       window.removeEventListener('sw:twin3d-tour', onTour)
       if (window.__tw3dActiveTourHost === host) window.__tw3dActiveTourHost = previous
+      tourHostRef.current = null
     }
   }, [])
 
@@ -212,6 +250,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     if (value.lowGpu) value.pause('reservoir-scene-assembly')
     if (value.disposed) return
     engineRef.current = value
+    if (tourHostRef.current) window.__tw3dActiveTourHost = tourHostRef.current
     cancelBudgetRef.current?.()
     const budgetStarted = performance.now()
     cancelBudgetRef.current = applyLowGpuRenderBudget(value)
@@ -287,7 +326,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     <Profiler id="reservoir-dam-ui" onRender={recordUiRender}>
     <TwinCanvas introScene="reservoir"
       className="dam3-canvas"
-      engineOpts={{ background: 0x9bcbed, clipping: true }}
+      engineOpts={{ background: 0x0b1f38, clipping: true }}
       views={RESERVOIR_VIEWS}
       activeView={view}
       onView={key => { setView(key); worldRef.current?.onViewSelected(key) }}
@@ -312,12 +351,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       onEngineReady={onEngineReady}
     >
       <div className="dam3-right-rail" data-blockers="">{extraTools}{floatText}</div>
-      <button type="button" className="dam3-theme-toggle" data-blockers="" aria-pressed={theme === 'night'} onClick={() => window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: theme === 'day' ? 'night' : 'day' }))}>{theme === 'day' ? '☀ 日景' : '🌙 夜景'}</button>
       <div className="dam3-storm-controls" data-blockers="">
-        <div className="dam3-storm-levels" role="group" aria-label="六档暴雨入库推演">{STORM_LEVELS.map(level => {
-          const active = Math.abs(storm.state.rainMmH - level.rainMmH) < 0.5 && Math.abs(storm.state.durationH - level.durationH) < 0.06
-          return <button type="button" key={level.label} className={active ? 'is-active' : ''} aria-pressed={active} onClick={() => storm.setParams(level)}>{level.label}<small>{level.rainMmH} mm/h</small></button>
-        })}</div>
         <StormSimBar scope="hydro" compact />
       </div>
       <div className="dam3-name-tag"><b>{reservoir.name || '水库'}</b><span>{stateText(reservoir.state)}</span></div>

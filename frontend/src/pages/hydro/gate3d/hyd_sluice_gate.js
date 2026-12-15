@@ -24,10 +24,19 @@ export function build(opts = {}) {
     mesh.name = name; mesh.position.copy(start).add(end).multiplyScalar(0.5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()); mesh.castShadow = true; parent.add(mesh); return mesh
   }
   const addTree = (x, z, scale = 1) => {
-    const tree = new THREE.Group(); tree.position.set(x, 0.5, z); tree.scale.setScalar(scale); tree.name = '岸顶绿化树木'
+    const tree = new THREE.Group(); tree.position.set(x, 3.14, z); tree.scale.setScalar(scale); tree.name = '岸顶绿化树木'
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 2.1, 8), material(M.brick, '树干')); trunk.position.y = 1.05; trunk.castShadow = true; tree.add(trunk)
-    for (let i = 0; i < 3; i++) { const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05 - i * 0.13, 1), material(M.grass, '树冠')); crown.position.set((i % 2 ? 0.23 : -0.18), 2.25 + i * 0.53, 0); crown.scale.set(1, 0.85, 0.92); crown.castShadow = true; tree.add(crown) }
+    for (let i = 0; i < 5; i++) { const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(i === 0 ? 1.2 : 0.9, 1), material(M.grass, '树冠')); crown.position.set(Math.cos(i * 2.4) * (i ? 0.65 : 0), 2.3 + (i % 3) * 0.42, Math.sin(i * 2.4) * 0.6); crown.scale.set(1, 0.85, 0.92); crown.castShadow = true; tree.add(crown) }
     group.add(tree)
+  }
+
+  const bedrock = new THREE.MeshStandardMaterial({ color: 0x36454f, roughness: 0.98 })
+  const weathered = new THREE.MeshStandardMaterial({ color: 0x637065, roughness: 1 })
+  addBox('闸基三米深岩质地质底座', [68, 3, 54], [0, -2.55, 0], bedrock)
+  addBox('闸基上部风化岩层', [68, 0.4, 54], [0, -0.85, 0], weathered)
+  for (const sign of [-1, 1]) {
+    addBox('两岸护坡实体岩基', [13, 1.6, 38], [sign * 22.4, 0.13, 0], weathered)
+    addBox('岸顶绿化实体土层', [12, 1.7, 37], [sign * 22.5, 1.92, 0], M.grass)
   }
 
   // 河床铺盖、消力池和海漫防冲槽。
@@ -73,7 +82,12 @@ export function build(opts = {}) {
   const house = new THREE.Group(); house.name = '钢结构卷扬启闭机房'; house.position.set(0, 13.1, 0); group.add(house)
   addBox('机房后墙', [30, 4.7, 0.28], [0, 2.3, 1.45], M.wallPanel, house)
   for (const x of [-14.8, 14.8]) addBox('机房端墙', [0.28, 4.7, 3.2], [x, 2.3, 0], M.wallPanel, house)
-  for (let x = -12.5; x <= 12.5; x += 1.25) addBox('机房百叶窗', [0.82, 0.11, 0.08], [x, 2.2, -1.62], M.steelBlue, house)
+  for (let x = -12.5; x <= 12.5; x += 2.5) {
+    addBox('机房窗格深色玻璃', [1.95, 2.15, 0.1], [x, 2.55, -1.52], M.steelBlue, house)
+    for (const dx of [-1.02, 0, 1.02]) addBox('机房竖向铝窗框', [0.07, 2.3, 0.14], [x + dx, 2.55, -1.63], M.concreteLight, house)
+    for (const y of [1.4, 2.55, 3.7]) addBox('机房横向铝窗框', [2.1, 0.07, 0.14], [x, y, -1.63], M.concreteLight, house)
+    for (let y = 0.65; y < 1.2; y += 0.16) addBox('机房通风百叶片', [1.9, 0.06, 0.24], [x, y, -1.6], M.chrome, house)
+  }
   const roof = addBox('启闭机房屋顶', [31.5, 0.56, 4.5], [0, 4.8, 0], material(M.roof, '可剖切机房屋顶'), house); roof.userData.roof = true
   for (let x = -13; x <= 13; x += 2.6) addBox('机房檐口雨棚', [2.4, 0.16, 1.35], [x, 4.08, -2.45], M.roofLight, house)
   const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.62, 16), material(M.steel, '屋顶排风机')); fan.position.set(12, 5.35, 0.2); house.add(fan)

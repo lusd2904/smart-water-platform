@@ -246,6 +246,20 @@ export default function RainField3D({
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
+    const applyTheme = event => {
+      const theme = event?.detail?.mode ?? event?.detail?.theme ?? event?.detail ?? engine.getThemeMode?.();
+      const night = /night|dark/i.test(String(theme));
+      engine.scene.background = new THREE.Color(night ? 0x040b16 : 0x0b1f38);
+      engine.sun.color.setHex(night ? 0x8da9d5 : 0xfff0d6); engine.sun.intensity = night ? .5 : 2.1;
+      engine.hemi.color.setHex(night ? 0x809cc8 : 0xdaf2ff); engine.hemi.groundColor.setHex(night ? 0x172c42 : 0x728367); engine.hemi.intensity = night ? .6 : 1.35;
+      engine.markActive(100);
+    };
+    applyTheme(); window.addEventListener('sw:twin3d-theme', applyTheme);
+    return () => window.removeEventListener('sw:twin3d-theme', applyTheme);
+  }, [version]);
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || engine.disposed) return;
     let alive = true;
     setLoadProgress(0);
     setLoadError('');
@@ -480,7 +494,7 @@ export default function RainField3D({
     fov: 45,
     near: .1,
     far: 300,
-    background: 0x071421,
+    background: 0x0b1f38,
     clipping: true,
     onHover: data => { hoveredRef.current = data?.id ?? null; },
     onSelect: data => pickRef.current?.(data?.id ?? null)

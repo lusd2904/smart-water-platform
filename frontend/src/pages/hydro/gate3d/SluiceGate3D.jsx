@@ -42,7 +42,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
     engineRef.current = engine
     const initial = live.current
     const stage = new THREE.Group(); stage.name = 'sluice-gate-stage'; stage.visible = false; engine.root.add(stage)
-    const dayBackground = 0x9bc6dc, nightBackground = 0x061321
+    const dayBackground = 0x0b1f38, nightBackground = 0x040b16
     const sun = new THREE.DirectionalLight(0xfff0ca, 2.2); sun.position.set(-20, 32, -14); sun.castShadow = true; engine.scene.add(sun)
     const daylight = new THREE.HemisphereLight(0xe6f5ff, 0x758259, 1.25); daylight.position.set(0, 28, 0); engine.scene.add(daylight)
     const current = { stage, model: null, up: null, down: null, spray: null, weather: null, flows: [], fish: null, bubbles: null, stopFraming: null, loader: null, sun, daylight }
@@ -72,7 +72,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
     ]
     current.loader = engine.mountProgressive(tasks, { root: stage, onePerFrame: true, onProgress: progress => setLoadProgress(progress.pct), onDone: () => {
       stage.visible = true
-      current.stopFraming = watchModelFrame(engine, [current.model], { views, direction: [1.1, 0.8, 1.3], insets: { top: 266, bottom: 150, left: 14, right: 14 } })
+      current.stopFraming = watchModelFrame(engine, [current.model], { views, direction: [1.1, 0.8, 1.3], insets: { top: 108, bottom: 112, left: 16, right: 16 } })
       setLoadProgress(1)
       engine.setTick((t, dt) => {
         const scene = refs.current; if (!scene?.model || !scene.up || !scene.down || !scene.spray || !scene.fish) return
@@ -95,7 +95,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
       })
       engine.refreshShadow()
     } })
-    applyTheme(window.__SW_TWIN3D_THEME__ || 'day')
+    applyTheme(engine.getThemeMode?.() || window.__SW_TWIN3D_THEME__ || 'day')
   }, [views])
 
   useEffect(() => () => {
@@ -111,7 +111,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
     refs.current = null
   }, [])
 
-  const engineOpts = useMemo(() => ({ background: 0x9bc6dc, clipping: false, shadowRadius: 48, onSelect: data => selectRef.current?.(data) }), [])
+  const engineOpts = useMemo(() => ({ background: 0x0b1f38, clipping: false, shadowRadius: 48, onSelect: data => selectRef.current?.(data) }), [])
   const extraTools = <button type="button" className="tw3-btn" aria-pressed={roofCut} onClick={() => { engineRef.current?.setRoofCut(!roofCut); setRoofCut(v => !v) }}>{roofCut ? '恢复机房屋顶' : '打开机房屋顶'}</button>
   const shownOpenings = snapshot.openings || simulatedOpenings
   const levelGrade = ['晴天', '微雨', '小到中雨', '大雨', '暴雨', '特大暴雨'][snapshot.stormGrade ?? stormGrade(stormIntensity)]

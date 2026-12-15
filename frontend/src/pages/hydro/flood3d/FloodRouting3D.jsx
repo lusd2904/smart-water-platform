@@ -197,8 +197,7 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
       item.weather?.update?.(t, elapsed, clamp(rain / 100, 0, 1))
       item.flow?.update(elapsed)
     }
-    if (stormRefs?.theme?.current === 'night') { engine.scene.background = new THREE.Color(0x071321); engine.scene.fog = new THREE.Fog(0x071321, 80, 175) }
-    else { engine.scene.background = new THREE.Color(0xb8d1d1); engine.scene.fog = new THREE.Fog(0xb8d1d1, 100, 205) }
+
   })
   return () => {
     engine.setTick?.(null)
@@ -216,7 +215,7 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
   const stormRain = Number(storm?.state?.rainMmH ?? 0)
   const stormRef = useRef(stormRain); stormRef.current = stormRain
   const themeRef = useRef('day')
-  const [theme, setTheme] = useState(() => { try { return localStorage.getItem('sw:twin3d-theme') === 'night' ? 'night' : 'day' } catch { return 'day' } })
+  const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') === 'night' ? 'night' : 'day' } catch { return 'day' } })
   themeRef.current = theme
   const [engine, setEngine] = useState(null), [localHour, setLocalHour] = useState(hour ?? 0), [view, setView] = useState('all'), [playing, setPlaying] = useState(false), [labelsOn, setLabelsOn] = useState(true), [loadProgress, setLoadProgress] = useState(0)
   const viewRef = useRef(view)
@@ -226,7 +225,20 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
   const changeHour = useCallback(next => { setLocalHour(next); onHourChange?.(next) }, [onHourChange])
   const ready = useCallback(value => setEngine(value), [])
   useEffect(() => { if (hour != null) setLocalHour(num(hour)) }, [hour])
-  useEffect(() => { try { localStorage.setItem('sw:twin3d-theme', theme) } catch {} }, [theme])
+  useEffect(() => {
+    const onTheme = event => { const value = event.detail?.mode ?? event.detail?.theme ?? event.detail; setTheme(/night|dark/i.test(String(value)) ? 'night' : 'day') }
+    window.addEventListener('sw:twin3d-theme', onTheme)
+    return () => window.removeEventListener('sw:twin3d-theme', onTheme)
+  }, [])
+  useEffect(() => {
+    if (!engine || engine.disposed) return
+    const night = theme === 'night', background = night ? 0x040b16 : 0x0b1f38
+    engine.scene.background = new THREE.Color(background)
+    engine.scene.fog = new THREE.Fog(background, night ? 80 : 100, night ? 175 : 205)
+    engine.sun.color.setHex(night ? 0x8da9d5 : 0xfff0d6); engine.sun.intensity = night ? 0.5 : 2.1
+    engine.hemi.color.setHex(night ? 0x809cc8 : 0xdaf2ff); engine.hemi.groundColor.setHex(night ? 0x172c42 : 0x728367); engine.hemi.intensity = night ? 0.6 : 1.35
+    engine.refreshShadow?.(); engine.markActive(100)
+  }, [engine, theme])
   useEffect(() => {
     if (!playing) return undefined
     const index = HOURS.indexOf(shownHour)
@@ -244,11 +256,11 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
   useEffect(() => { engine?.setLabelsVisible?.(labelsOn) }, [engine, labelsOn])
   const toolbar = <div className="flood3d-toolbar">
     <button type="button" className={'flood3d-tool ' + (labelsOn ? 'on' : '')} onClick={() => { setLabelsOn(v => !v); engine?.setLabelsVisible?.(!labelsOn) }}>断面标牌</button>
-    <button type="button" className="flood3d-tool" onClick={() => setTheme(v => v === 'day' ? 'night' : 'day')}>{theme === 'day' ? '☾ 夜景' : '☀ 白昼'}</button>
+    <button type="button" className="flood3d-tool" onClick={() => engine?.setThemeMode?.(theme === 'day' ? 'night' : 'day')}>{theme === 'day' ? '☾ 夜景' : '☀ 白昼'}</button>
   </div>
   if (profileData?.reason || sections.length < 2) return <div className="flood3d-empty"><span className="flood3d-empty-icon">≈</span><b>当前没有可用的模型断面结果</b><small>{profileData?.reason || '至少需要两个有效的预计算模型断面才能构建洪水演进沙盘。'}</small></div>
   return <section className={'flood3d-shell ' + theme} aria-label="三维洪水演进沙盘">
-    <TwinCanvas introScene="floodRoute" className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />模型断面水位</span><span><i className="warn" />警戒水位</span><span><i className="keep" />保证水位</span></div>} onEngineReady={ready}>
+    <TwinCanvas engineOpts={{ background: 0x0b1f38 }} introScene="floodRoute" className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />模型断面水位</span><span><i className="warn" />警戒水位</span><span><i className="keep" />保证水位</span></div>} onEngineReady={ready}>
       <div className="flood3d-heading"><span className="flood3d-live"><i /> 三维演进沙盘</span><b>{river || profileData?.river || '流域河道'}</b><small>{profileData?.at || ('模型时刻 +' + shownHour + ' h')} · 暴雨 {stormRain} mm/h</small><em>{profileData?.modelName || '模型结果'} · {profileData?.version || '—'} · 计算于 {profileData?.calculatedAt || '—'} · {profileData?.source || '—'} · {profileData?.assessment ? '考核口径' : '非考核'}</em></div>
       <div className="flood3d-storm" data-blockers=""><StormSimBar scope="hydro" compact /></div>
     </TwinCanvas>

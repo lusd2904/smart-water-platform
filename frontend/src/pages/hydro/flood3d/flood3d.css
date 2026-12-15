@@ -9,7 +9,7 @@
   overflow: hidden;
   border: 1px solid var(--flood-line);
   border-radius: 12px;
-  background: #071222;
+  background: #0b1f38;
   color: #dcecff;
   isolation: isolate;
 }
@@ -20,7 +20,7 @@
   flex: 1;
   width: 100%;
   overflow: hidden;
-  background: radial-gradient(ellipse at 52% 48%, #102a43 0%, #09192b 55%, #06111e 100%);
+  background: #0b1f38;
 }
 
 .flood3d-shell .flood3d-canvas-host canvas {
@@ -30,8 +30,8 @@
   outline: none;
 }
 
-.flood3d-shell.day .flood3d-canvas-host { background: linear-gradient(180deg, #a8c5c5 0%, #d2d0ad 55%, #566f4d 100%); }
-.flood3d-shell.night .flood3d-canvas-host { background: radial-gradient(ellipse at 50% 38%, #17334a 0%, #081725 65%, #050b12 100%); }
+.flood3d-shell.day .flood3d-canvas-host { background: #0b1f38; }
+.flood3d-shell.night .flood3d-canvas-host { background: #040b16; }
 .flood3d-storm { position: absolute; z-index: 6; right: 14px; bottom: 10px; max-width: min(510px, 58%); padding: 7px 10px; border: 1px solid rgba(126, 184, 220, .24); border-radius: 8px; background: rgba(4, 13, 25, .72); backdrop-filter: blur(9px); }
 .flood3d-shell.day .flood3d-heading { background: rgba(17, 39, 45, .78); }
 

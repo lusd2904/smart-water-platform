@@ -131,23 +131,63 @@ export async function build(opts = {}) {
   const scenery = new THREE.Group(); scenery.name = '堤防周边农田与村庄'
   const fieldMat = new THREE.MeshStandardMaterial({ color: 0x78994d, roughness: 1 })
   const field = new THREE.Mesh(new THREE.PlaneGeometry(120, 44), fieldMat); field.rotation.x = -Math.PI / 2; field.position.set(0, -0.16, 39); field.receiveShadow = true; scenery.add(field)
-  const villageMat = new THREE.MeshStandardMaterial({ color: 0xd5c3a2, roughness: 0.9 })
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8f4935, roughness: 0.86 })
-  const treeMat = new THREE.MeshStandardMaterial({ color: 0x477344, roughness: 1 })
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x72533b, roughness: 1 })
+  const village = new PartBuilder()
+  const wallMat = earthMaterial(0xe8e6dc), roofMat = earthMaterial(0x384b57), ridgeMat = earthMaterial(0x68797c)
+  const windowMat = earthMaterial(0x284352), timberMat = earthMaterial(0x645345), stoneMat = earthMaterial(0x929a8c)
+  const treeMats = [0x3d6c48, 0x507e4a, 0x679152].map(earthMaterial), trunkMat = earthMaterial(0x72533b)
+  const fieldMats = [0x8eaa59, 0x6b8d43].map(earthMaterial), ditchMat = earthMaterial(0x426b70)
+  const rockBase = earthMaterial(0x36434a), weatheredRock = earthMaterial(0x667064)
+  // A continuous cutaway foundation supports both the levee and floodplain.
+  parts.boxC(64, 1.2, 76, 0, -4.6, 0, rockBase)
+  village.boxC(120, 0.8, 44, 0, -0.56, 39, weatheredRock)
+  village.boxC(120, 1.6, 44, 0, -1.76, 39, gravel)
+  village.boxC(120, 2.64, 44, 0, -3.88, 39, rockBase)
   for (let i = 0; i < 6; i++) {
     const x = -43 + i * 17, z = 48 + (i % 2) * 4
-    const house = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.2, 4.2), villageMat); house.position.set(x, 1.45, z); house.castShadow = true; scenery.add(house)
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.9, 2.15, 4), roofMat); roof.rotation.y = Math.PI / 4; roof.position.set(x, 4.12, z); roof.castShadow = true; scenery.add(roof)
-    for (const tx of [x - 5.2, x + 5.2]) {
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.1, 6), trunkMat); trunk.position.set(tx, 0.9, z + 2.6); scenery.add(trunk)
-      const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.25, 1), treeMat); crown.position.set(tx, 2.5, z + 2.6); scenery.add(crown)
+    village.boxC(8, 0.2, 7.5, x, -0.03, z - 0.9, stoneMat)
+    village.box(5.2, 3, 4.2, x, 0.08, z, wallMat)
+    const gable = new THREE.Shape([new THREE.Vector2(-2.1, 0), new THREE.Vector2(2.1, 0), new THREE.Vector2(0, 1.2)])
+    const gableGeo = new THREE.ExtrudeGeometry(gable, { depth: 5.2, bevelEnabled: false })
+    village.add(gableGeo, wallMat, x - 2.6, 3.08, z, 0, Math.PI / 2, 0); gableGeo.dispose()
+    // Paired pitched eaves, ridge caps and individual blue-grey tile seams.
+    for (const side of [-1, 1]) {
+      village.boxC(6.25, 0.16, 3.03, x, 3.64, z + side * 1.34, roofMat, side * 0.405)
+      village.boxC(6.35, 0.15, 0.16, x, 3.04, z + side * 2.77, ridgeMat)
+      for (let tx = -2.9; tx <= 2.9; tx += 0.48) village.boxC(0.045, 0.055, 3.03, x + tx, 3.75, z + side * 1.34, ridgeMat, side * 0.405)
     }
+    village.boxC(6.4, 0.18, 0.22, x, 4.29, z, ridgeMat)
+    village.boxC(1.02, 2.02, 0.1, x, 1.09, z - 2.16, timberMat)
+    village.boxC(1.3, 0.16, 0.65, x, 0.1, z - 2.43, stoneMat)
+    village.boxC(1.65, 0.12, 0.8, x, -0.01, z - 2.85, stoneMat)
+    for (const side of [-1, 1]) {
+      const wx = x + side * 1.75
+      village.boxC(1.08, 1.22, 0.11, wx, 1.82, z - 2.16, windowMat)
+      for (const dx of [-0.56, 0, 0.56]) village.boxC(0.07, 1.32, 0.14, wx + dx, 1.82, z - 2.2, timberMat)
+      for (const dy of [-0.65, 0, 0.65]) village.boxC(1.18, 0.065, 0.14, wx, 1.82 + dy, z - 2.2, timberMat)
+      village.boxC(0.14, 0.35, 6.4, x + side * 3.75, 0.14, z - 0.5, stoneMat)
+    }
+    for (const tx of [x - 5.2, x + 5.2]) {
+      village.cyl(0.17, 2.2, tx, 0.95, z + 2.6, trunkMat, 7)
+      for (let crown = 0; crown < 5; crown++) {
+        const angle = crown * 2.4 + i, radius = crown ? 0.72 : 0
+        const geo = new THREE.IcosahedronGeometry(crown ? 0.95 : 1.15, 1)
+        village.add(geo, treeMats[(i + crown) % 3], tx + Math.cos(angle) * radius, 2.65 + (crown % 3) * 0.4, z + 2.6 + Math.sin(angle) * radius, 0, angle, 0, 1, 0.9, 1); geo.dispose()
+      }
+    }
+    sliceStarted = await yieldBuildSlice(opts, sliceStarted)
   }
-  for (let i = 0; i < 16; i++) {
-    const row = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 30), new THREE.MeshStandardMaterial({ color: i % 2 ? 0x9ab56a : 0x6f8d48, roughness: 1 }))
-    row.position.set(-46 + i * 6, -0.125, 25); scenery.add(row)
+  // Alternating planted beds, raised ridges and connected irrigation channels.
+  for (let parcel = 0; parcel < 10; parcel++) {
+    const x = -54 + parcel * 12
+    village.boxC(10.8, 0.12, 19, x, -0.06, 28, fieldMats[parcel % 2])
+    village.boxC(0.6, 0.06, 25, x + 5.6, -0.1, 29, ditchMat)
+    for (let row = 0; row < 8; row++) village.boxC(9.9, 0.1, 0.18, x, 0.05, 20 + row * 2.3, fieldMats[(parcel + 1) % 2])
+    sliceStarted = await yieldBuildSlice(opts, sliceStarted)
   }
+  village.boxC(120, 0.07, 0.65, 0, -0.08, 39.8, ditchMat)
+  village.boxC(120, 0.12, 2, 0, -0.06, 43, stoneMat)
+  if (opts.lowGpu) sliceStarted = await buildPartsSliced(village, scenery, opts, sliceStarted, 32)
+  else village.build(scenery)
   // Daylight starts bright; the theme event updates these existing light objects.
   const daylight = new THREE.Group(); daylight.name = '堤防日照灯光';
   const sun = new THREE.DirectionalLight(0xffedc2, 2.1); sun.position.set(-32, 52, -24); sun.castShadow = true; daylight.add(sun)
@@ -177,6 +217,7 @@ export async function build(opts = {}) {
   group.userData.daylight = daylight
   group.userData.updateState = state => { if (Number.isFinite(state?.shellAlpha)) setAlpha(state.shellAlpha) }
   group.userData.animate = () => {}
+  ;[wallMat, roofMat, ridgeMat, windowMat, timberMat, stoneMat, trunkMat, ditchMat, rockBase, weatheredRock, ...treeMats, ...fieldMats].forEach(mat => mat.dispose())
   soil.dispose(); silt.dispose(); gravel.dispose(); clay.dispose(); rocks.dispose()
   return group
 }

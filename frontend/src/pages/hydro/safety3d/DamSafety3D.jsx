@@ -196,11 +196,12 @@ export default function DamSafety3D({
     const indexed = points.map((pt, i) => ({ pt, i }));
     const baseline = { background: engine.scene.background?.clone(), lights: [] };
     const applyTwinTheme = event => {
-      const night = /night|dark/i.test(String(event?.detail?.theme || event?.detail || ''));
-      engine.scene.background = new THREE.Color(night ? 0x101c2a : 0xc6d9e4);
+      const night = /night|dark/i.test(String(event?.detail?.theme || event?.detail?.mode || event?.detail || engine.getThemeMode?.() || 'day'));
+      engine.scene.background = new THREE.Color(night ? 0x040b16 : 0x0b1f38);
       baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity * (night ? .68 : 1.2) });
       engine.markActive(500);
     };
+    engine.sun.color.setHex(0xfff0d6); engine.hemi.color.setHex(0xdaf2ff); engine.hemi.groundColor.setHex(0x728367);
     engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) });
     window.addEventListener('sw:twin3d-theme', applyTwinTheme);
     applyTwinTheme();
@@ -314,7 +315,7 @@ export default function DamSafety3D({
       fov: 42,
       near: .15,
       far: 180,
-      background: 0x06111f,
+      background: 0x0b1f38,
       clipping: true,
       onHover: data => { hoveredRef.current = data?.id ?? null; },
       onSelect: data => pickRef.current?.(data?.id ?? null)

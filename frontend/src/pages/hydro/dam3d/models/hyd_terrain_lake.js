@@ -86,7 +86,12 @@ function waterSurface(x0, x1, level, color, segments = 96) {
   const geo = new THREE.PlaneGeometry(x1 - x0, 90, segments, segments)
   geo.rotateX(-Math.PI / 2); geo.translate((x0 + x1) / 2, 0, 0)
   const pos = geo.attributes.position, beds = new Float32Array(pos.count)
-  for (let i = 0; i < pos.count; i++) beds[i] = demHeight(pos.getX(i), pos.getZ(i))
+  for (let i = 0; i < pos.count; i++) {
+    const bed = demHeight(pos.getX(i), pos.getZ(i)); beds[i] = bed
+    // Geometry clipping also survives the low-GPU Lambert material conversion.
+    if (bed > level - 0.12) pos.setY(i, Math.max(-4.3 - level, -Math.max(0.5, bed - level + 1.5)))
+  }
+  geo.computeVertexNormals()
   geo.setAttribute('bedHeight', new THREE.BufferAttribute(beds, 1))
   const uniforms = { waterTime: { value: 0 }, waterLevel: { value: level } }
   const mat = new THREE.MeshStandardMaterial({
@@ -115,10 +120,14 @@ async function waterSurfaceSliced(x0, x1, level, color, onBuildSlice, segments =
   const pos = geo.attributes.position, beds = new Float32Array(pos.count), columns = segments + 1
   let sliceStarted = performance.now()
   for (let row = 0; row <= segments; row++) {
-    for (let i = row * columns; i < (row + 1) * columns; i++) beds[i] = demHeight(pos.getX(i), pos.getZ(i))
+    for (let i = row * columns; i < (row + 1) * columns; i++) {
+      const bed = demHeight(pos.getX(i), pos.getZ(i)); beds[i] = bed
+      if (bed > level - 0.12) pos.setY(i, Math.max(-4.3 - level, -Math.max(0.5, bed - level + 1.5)))
+    }
     if (row % 6 === 5) await yieldLowGpuSlice()
     if (row % 6 === 5) { onBuildSlice?.(performance.now() - sliceStarted); sliceStarted = performance.now() }
   }
+  geo.computeVertexNormals()
   geo.setAttribute('bedHeight', new THREE.BufferAttribute(beds, 1))
   const uniforms = { waterTime: { value: 0 }, waterLevel: { value: level } }
   const mat = new THREE.MeshStandardMaterial({
@@ -175,11 +184,57 @@ function featureLabelAtlas() {
   return texture
 }
 
+function geologyBase(terrainGeo) {
+  const group = new THREE.Group(); group.name = '封闭岩质地质切面底座'
+  const position = terrainGeo.attributes.position, perimeter = []
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i)
+    if (Math.abs(x) > 64.99 || Math.abs(z) > 44.99) perimeter.push([x, position.getY(i), z])
+  }
+  perimeter.sort((a, b) => Math.atan2(a[2], a[0]) - Math.atan2(b[2], b[0]))
+  const vertices = [], colors = [], indices = [], strata = [0x59615b, 0x454c50, 0x303b46, 0x252f3a]
+  perimeter.forEach(([x, y, z], i) => {
+    for (let layer = 0; layer < 4; layer++) {
+      vertices.push(x, layer === 0 ? y : [-0.4, -2.3, -4.5][layer - 1], z)
+      const color = new THREE.Color(strata[layer]); color.toArray(colors, colors.length)
+    }
+    const next = (i + 1) % perimeter.length
+    for (let layer = 0; layer < 3; layer++) {
+      const a = i * 4 + layer, b = next * 4 + layer
+      indices.push(a, b, a + 1, b, b + 1, a + 1)
+    }
+  })
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  geometry.setIndex(indices); geometry.computeVertexNormals()
+  const sides = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, side: THREE.DoubleSide }))
+  sides.name = '四边 DEM 贴合地质裙边'; sides.receiveShadow = true
+  const bottom = new THREE.Mesh(new THREE.BoxGeometry(130, 0.12, 90), new THREE.MeshStandardMaterial({ color: 0x252f3a, roughness: 1 }))
+  bottom.position.y = -4.44; bottom.name = '岩质底板 -4.5m'
+  group.add(sides, bottom); return group
+}
+
+function setWaterLevel(surface, level) {
+  if (surface.mesh.position.y === level) return
+  const geometry = surface.mesh.geometry, position = geometry.attributes.position, beds = geometry.attributes.bedHeight
+  for (let i = 0; i < position.count; i++) {
+    const bed = beds.getX(i)
+    position.setY(i, bed > level - 0.12 ? Math.max(-4.3 - level, -Math.max(0.5, bed - level + 1.5)) : 0)
+  }
+  position.needsUpdate = true; geometry.computeVertexNormals()
+  geometry.computeBoundingBox(); geometry.boundingBox.expandByScalar(0.15)
+  geometry.computeBoundingSphere(); geometry.boundingSphere.radius += 0.15
+  surface.mesh.position.y = surface.uniforms.waterLevel.value = level
+}
+
 function assembleModel(opts, terrainGeo, lake, river) {
   const g = new THREE.Group()
   g.name = opts.id || meta.type
+  g.userData.introId = 'reservoir'
   const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }))
   terrain.name = '程序化 DEM 峡谷'; terrain.receiveShadow = true; g.add(terrain)
+  g.add(geologyBase(terrainGeo))
   const treeParts = [
     new THREE.CylinderGeometry(0.11, 0.17, 1.35, 5).translate(0, 0.675, 0),
     new THREE.ConeGeometry(0.67, 1.7, 6).translate(0, 1.6, 0),
@@ -253,8 +308,8 @@ function assembleModel(opts, terrainGeo, lake, river) {
     if (patch.showLevels !== undefined) state.showLevels = patch.showLevels
     const opening = Array.isArray(patch.openings) ? patch.openings.reduce((sum, v) => sum + (finite(v) ? clamp(Number(v), 0, 1) : 0), 0) / 3 : null
     if (opening !== null && patch.outflow === undefined) state.outflow = opening * 1800
-    lake.mesh.position.y = lake.uniforms.waterLevel.value = state.level
-    river.mesh.position.y = river.uniforms.waterLevel.value = 0.9 + clamp(state.outflow / 1800, 0, 1) * 2.1
+    setWaterLevel(lake, state.level)
+    setWaterLevel(river, 0.9 + clamp(state.outflow / 1800, 0, 1) * 2.1)
     const limit = markers.find(m => m.key === 'floodLimit').y, high = markers.find(m => m.key === 'floodHigh').y
     markers.forEach(marker => {
       const visible = Array.isArray(state.showLevels) ? state.showLevels.includes(marker.key) : typeof state.showLevels === 'object' && state.showLevels !== null ? state.showLevels[marker.key] !== false : !!state.showLevels
