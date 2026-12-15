@@ -4,7 +4,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../../components/ui'
-import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area,
+import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area, Steps,
   askText, fmtT, fmtN, prioName, woStatusColor, light, BizIcon } from '../kit'
 import AgentSign from './AgentSign'
 import F4Linkage, { f4WoDraft } from './F4Linkage'
@@ -26,7 +26,7 @@ export default function Alarms() {
   const [qs, setQs] = useQS()
   const status = qs('status') || 'open', source = qs('source'), level = qs('level'), plantId = qs('plantId'), kw = qs('kw'), id = qs('id')
   const page = +qs('page') || 1, size = 15
-  const st = useLoad(() => biz.get('/work/alarms', { status: status === 'all' ? '' : status, source, level, plantId, kw, page, size }),
+  const st = useLoad(() => biz.get('/work/alarms-enriched', { status: status === 'all' ? '' : status, source, level, plantId, kw, page, size }),
     [status, source, level, plantId, kw, page])
   const [ver, setVer] = useState(0)
   const d = st.data, list = d?.list || []
@@ -55,7 +55,12 @@ export default function Alarms() {
             <span className={'bw-lv bw-lv' + a.level} />
             <div className="biz-li-main">
               <div className="biz-li-title">{a.title}</div>
-              <div className="biz-li-sub"><LvTag l={a.level} /> <SrcTag s={a.source} /> {a.category} · {a.plantName}{a.woCode && <> · 已建单 {a.woCode}</>}</div>
+              <div className="biz-li-sub">
+                <LvTag l={a.level} /> <SrcTag s={a.source} /> {a.category} · {a.plantName}
+                {a.woCode && <> · 已建单 {a.woCode}{a.woStatus === 'done' ? '（已结案）' : ''}</>}
+                {a.ackBy && a.status === 'ack' && <> · 确认人 {a.ackBy}</>}
+                {a.status === 'closed' && a.closer && <> · 关闭人 {a.closer}{a.autoClosed ? '（自动消警）' : ''}</>}
+              </div>
             </div>
             <div className="biz-li-side"><AlarmSt s={a.status} /><span>{fmtT(a.createdAt)}</span></div>
           </div>)}
@@ -70,31 +75,50 @@ export default function Alarms() {
 
 function AlarmDetail({ id, onChanged }) {
   const go = useNavigate()
-  const st = useLoad(() => biz.get(`/work/alarms/${id}`), [id])
+  const st = useLoad(() => biz.get(`/work/alarm-traces/${id}`), [id])
   const [run, busy] = useAct()
   const { can } = useBiz()
   const [toWo, setToWo] = useState(false)
   const [seed, setSeed] = useState(null)
   const d = st.data
   if (!d) return <Card title="预警研判与处置"><Loading st={st} /></Card>
-  const a = d.alarm, ev = d.evidence || [], acts = d.actions || [], w = d.workorder
+  const a = d.alarm, tr = d.trace || {}, ev = d.evidence || [], acts = d.actions || [], w = d.workorder
+  const ackBy = a.ackBy || tr.ackBy || '', ackAt = a.ackAt || tr.ackAt
+  const closer = a.closer || tr.closer || '', closeReason = a.closeReason || tr.closeReason || '', autoClosed = !!(a.autoClosed || tr.autoClosed)
+  const closedAt = a.closedAt || tr.closedAt
   const has = x => acts.includes(x)
-  const ack = () => run(() => biz.post(`/work/alarms/${a.id}/ack`), '预警已确认').then(r => r && onChanged())
+  const syncDone = () => run(() => biz.post('/work/workorders/' + w.id + '/sync-alarm'), '已同步工单消警').then(r => r && onChanged())
+  const ack = () => run(() => biz.post(`/work/alarm-traces/${a.id}/ack`), '预警已确认').then(r => r && onChanged())
   const close = async () => {
     const r = await askText(`关闭预警：${a.title}`, { placeholder: '关闭原因（选填）', okText: '关闭预警', danger: true })
     if (r === null) return
-    run(() => biz.post(`/work/alarms/${a.id}/close`, { reason: r }), '预警已关闭').then(x => x && onChanged())
+    run(() => biz.post(`/work/alarm-traces/${a.id}/close`, { reason: r }), '预警已关闭').then(x => x && onChanged())
   }
+  const stepCur = a.status === 'closed' ? 3 : w ? 2 : a.status === 'ack' ? 1 : 0
   return <Card title="预警研判与处置" ext={<>
+    {w?.status === 'done' && a.status !== 'closed' && can('work.alarm') && <Btn sm disabled={busy} onClick={syncDone}>同步工单消警</Btn>}
     {has('ack') && <Btn sm kind="pri" disabled={busy} onClick={ack}>确认预警</Btn>}
     {has('towo') && <Btn sm kind="pri" disabled={busy} onClick={() => { setSeed(null); setToWo(true) }}>生成工单</Btn>}
     {has('close') && <Btn sm disabled={busy} onClick={close}>关闭预警</Btn>}
   </>}>
-    <div className="bw-det-h"><LvTag l={a.level} />{a.title}</div>
+    <div className="bw-det-h"><LvTag l={a.level} />{a.title}{autoClosed && <Tag c="green">工单结案自动消警</Tag>}</div>
+    <Steps
+      cur={stepCur}
+      finished={a.status === 'closed'}
+      items={[
+        { n: '预警触发', sub: fmtT(a.createdAt) },
+        { n: '人工确认', sub: ackAt ? `${ackBy || '--'} · ${fmtT(ackAt)}` : '待确认' },
+        { n: '工单处置', sub: w ? `${w.code}（${w.statusName || w.status}）` : d.hasWorkorder ? '已建单' : '未建单' },
+        { n: '消警闭环', sub: closedAt ? `${closer || '--'} · ${fmtT(closedAt)}` : '处置中' },
+      ]}
+    />
+    {autoClosed && <div className="biz-alert" style={{ margin: '10px 0' }}>关联工单 {w?.code || tr.woCode || ''} 已审核结案，系统已同步自动消警并保留关闭留痕。</div>}
     <div className="biz-desc">
       <div><dt>厂站</dt><dd>{a.plantName}</dd></div><div><dt>类别</dt><dd>{a.category}</dd></div>
       <div><dt>来源</dt><dd><SrcTag s={a.source} /></dd></div><div><dt>状态</dt><dd><AlarmSt s={a.status} /></dd></div>
-      <div><dt>发生时间</dt><dd>{fmtT(a.createdAt)}</dd></div><div><dt>关闭时间</dt><dd>{a.closedAt ? fmtT(a.closedAt) : '--'}</dd></div>
+      <div><dt>发生时间</dt><dd>{fmtT(a.createdAt)}</dd></div><div><dt>确认人 / 时间</dt><dd>{ackAt ? `${ackBy || '--'} · ${fmtT(ackAt)}` : '--'}</dd></div>
+      <div><dt>关闭人</dt><dd>{closer ? `${closer}${autoClosed ? '（自动消警）' : ''}` : '--'}</dd></div><div><dt>关闭时间</dt><dd>{closedAt ? fmtT(closedAt) : '--'}</dd></div>
+      {(closeReason || a.status === 'closed') && <div className="biz-full"><dt>关闭原因</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{closeReason || '--'}</dd></div>}
       <div className="biz-full"><dt>预警内容</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{a.content}</dd></div>
     </div>
 
@@ -154,7 +178,7 @@ function ToWoDlg({ a, draft, onClose, onDone }) {
   const [run, busy] = useAct()
   const names = (ns.data || []).map(x => typeof x === 'string' ? x : x.name)
   const types = WO_TYPES.includes(f.type) ? WO_TYPES : [f.type, ...WO_TYPES]
-  const submit = () => run(() => biz.post(`/work/alarms/${a.id}/towo`, { ...f, priority: +f.priority, dueHours: +f.dueHours || 0 }),
+  const submit = () => run(() => biz.post(`/work/alarm-traces/${a.id}/towo`, { ...f, priority: +f.priority, dueHours: +f.dueHours || 0 }),
     f.assignee ? `已生成工单并派发给 ${f.assignee}` : '已生成工单').then(r => r && onDone(r))
   return <Modal title="由预警生成工单" width={620} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn>
     <Btn kind="pri" disabled={busy || !f.title.trim()} onClick={submit}>{f.assignee ? '生成并派发' : '生成工单'}</Btn></>}>
