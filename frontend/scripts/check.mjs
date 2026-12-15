@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f()
 }
 
 async function checkT26Fix9() {
@@ -643,6 +643,25 @@ async function checkT26Fix12e() {
   stage.visible = true // Progressive loading completes and exposes the stage.
   if (!stage.visible || warmErrors.length !== 1) throw new Error('T26-FIX-12e 不变量失败：预热失败后显形或错误记录缺失')
   return 'T26-FIX-12e：three 0.160 mock 验证逐变体预热、裁剪 cacheKey、零首帧增量与失败降级通过'
+}
+
+async function checkT26Fix12f() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [engine, network] = await Promise.all([
+    read('src/components/twin3d/TwinEngine.js'),
+    read('src/pages/drainage/net3d/UndergroundNetScene.js'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-12f 不变量失败：' + label) }
+  requireMatch(engine, /renderer\.debug\s*\.\s*checkShaderErrors\s*=\s*false/, 'lowGpu 跳过 Three 的 shader debug 查询')
+  requireMatch(engine, /renderer\.extensions\?\.get\?\.\('KHR_parallel_shader_compile'\)/, '场景创建前查询编译扩展')
+  if (engine.indexOf("extensions?.get?.('KHR_parallel_shader_compile')") > engine.indexOf('this.scene = new THREE.Scene()')) throw new Error('T26-FIX-12f 不变量失败：编译扩展查询晚于场景创建')
+  requireMatch(engine, /material\.customProgramCacheKey === THREE\.Material\.prototype\.customProgramCacheKey/, '用原型身份判断自定义 shader cache key')
+  requireMatch(engine, /const mustRemovePbr = source\.isMeshStandardMaterial \|\| source\.isMeshPhysicalMaterial[\s\S]*if \(!canSimplify && !mustRemovePbr\) return source/, '自定义 shader 豁免不阻止 Standard/Physical 降级')
+  requireMatch(engine, /_simplifyLowGpuMaterials\(this\.scene, 'pre-render-fallback', true\)[\s\S]*prepareMaterials\(this\.scene, 'late-low-gpu-materials', \{ skipMaterialSimplify: true \}\)/, '绘制前扫描整张场景并预热后显形')
+  requireMatch(engine, /low-gpu-material-downgrade[\s\S]*objectPath: this\._objectPath\(object\)[\s\S]*materialType: source\.type/, '材质诊断记录对象层级与原类型')
+  requireMatch(engine, /const pauseReason = 'low-gpu-program-prepare'[\s\S]*this\.pause\(pauseReason\)[\s\S]*this\.resume\(pauseReason\)/, '逐 program 预热期间暂停普通场景绘制')
+  requireMatch(network, /typeof globalThis\.requestAnimationFrame === 'function'[\s\S]*globalThis\.requestAnimationFrame\(resolve\)[\s\S]*setTimeout\(resolve, 0\)/, '网络场景逐 program 预热间隔一个渲染帧')
+  return 'T26-FIX-12f：lowGpu shader 查询、场景材质兜底与网络预热分帧检查通过'
 }
 
 async function checkDist() {

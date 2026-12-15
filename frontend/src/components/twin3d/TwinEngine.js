@@ -16,6 +16,13 @@ export class TwinEngine {
     this.disposed = false; this.t = 0; this.tick = null; this.activeUntil = 0; this.animations = []; this.views = {}; this.roofCut = false; this.shellAlpha = 1; this.labelsOn = true; this._clipValues = { x: null, y: null }; this.qualityMode = 'balanced'; this._progressiveLoaders = new Set(); this._pauseReasons = new Set(); this._paused = false; this._frame = null
     const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: !this.options.background, powerPreference: 'high-performance' })
     try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; this.lowGpu = /swiftshader|llvmpipe|software/i.test(name) } catch { this.lowGpu = false }
+    if (this.lowGpu) {
+      // SwiftShader stalls on synchronous shader diagnostics after a busy frame.
+      // Keep program setup enabled while skipping Three's debug-only status/log queries.
+      if (renderer.debug) renderer.debug.checkShaderErrors = false
+      // Query the optional compile extension before page code builds a scene.
+      try { renderer.extensions?.get?.('KHR_parallel_shader_compile') } catch {}
+    }
     this._devicePixelRatio = window.devicePixelRatio || 1; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = LOOK.exposure
     renderer.shadowMap.enabled = !this.lowGpu; renderer.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.localClippingEnabled = !!this.options.clipping
     if (this.options.background != null) renderer.setClearColor(this.options.background, 1)
@@ -59,11 +66,17 @@ export class TwinEngine {
     this._debugTimings.events.push({ type, at: Math.round(performance.now() - this._debugTimings.startedAt), ...details })
   }
   _programInfo(program) { return { cacheKey: String(program?.cacheKey || '').slice(0, 120), name: String(program?.name || '') } }
+  _objectPath(object) {
+    const path = []
+    for (let node = object; node; node = node.parent) path.push((node.name || node.type || 'Object3D') + '#' + String(node.id ?? ''))
+    return path.reverse().join('/').slice(0, 320)
+  }
   _visibleProgramCandidates() {
     const candidates = []
-    this.root.traverse(object => {
-      if (!object.visible || !object.geometry || !object.material) return
-      for (const material of Array.isArray(object.material) ? object.material : [object.material]) if (material) candidates.push({ object: object.name || object.type, material: material.name || material.type, programKey: this._programVariantKey(object, material).slice(0, 120) })
+    this.scene.traverse(object => {
+      if (!object.geometry || !object.material) return
+      for (let node = object; node; node = node.parent) if (!node.visible) return
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) if (material) candidates.push({ object: object.name || object.type, objectPath: this._objectPath(object), material: material.name || material.type, materialType: material.type, programKey: this._programVariantKey(object, material).slice(0, 120) })
     })
     return candidates.slice(0, 512)
   }
@@ -133,16 +146,22 @@ export class TwinEngine {
       }
     })
   }
-  _simplifyLowGpuMaterials(root) {
-    if (!this.lowGpu) return
+  _simplifyLowGpuMaterials(root, reason = 'prepare', pbrOnly = false) {
+    if (!this.lowGpu) return 0
+    let downgraded = 0
     root.traverse(object => {
       if (!isMesh(object)) return
       const wasArray = Array.isArray(object.material), materials = wasArray ? object.material : [object.material]
       let changed = false
       const simplified = materials.map(source => {
-        if (!this._canSimplifyLowGpuMaterial(object, source)) return source
+        if (!source) return source
+        const mustRemovePbr = source.isMeshStandardMaterial || source.isMeshPhysicalMaterial
+        if (pbrOnly && !mustRemovePbr) return source
         const supported = source.isMeshLambertMaterial || source.isMeshBasicMaterial || source.isMeshStandardMaterial || source.isMeshPhysicalMaterial || source.isMeshPhongMaterial
         if (!supported) return source
+        const canSimplify = this._canSimplifyLowGpuMaterial(object, source)
+        if (!canSimplify && !mustRemovePbr) return source
+        const dropCustomShader = !canSimplify && mustRemovePbr
         if (source.isMeshBasicMaterial) {
           const material = source.clone()
           material.userData = { ...(source.userData || {}) }
@@ -169,22 +188,27 @@ export class TwinEngine {
           polygonOffset: source.polygonOffset, polygonOffsetFactor: source.polygonOffsetFactor, polygonOffsetUnits: source.polygonOffsetUnits,
         })
         material.userData = { ...(source.userData || {}) }
-        material.onBeforeCompile = source.onBeforeCompile
-        if (source.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) material.customProgramCacheKey = source.customProgramCacheKey.bind(source)
+        if (!dropCustomShader && source.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) material.onBeforeCompile = source.onBeforeCompile
+        if (!dropCustomShader && source.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) material.customProgramCacheKey = source.customProgramCacheKey.bind(source)
         material.forceSinglePass = !!(material.transparent && material.side === THREE.DoubleSide)
         material.needsUpdate = true
         const shared = this._shareLowGpuMaterial(object, material)
         if (shared !== material) material.dispose()
+        if (mustRemovePbr) {
+          downgraded += 1
+          this._recordTiming('low-gpu-material-downgrade', { objectPath: this._objectPath(object), materialType: source.type, reason, droppedCustomShader: dropCustomShader })
+        }
         return shared
       })
       changed = simplified.some((material, index) => material !== materials[index])
       if (changed) object.material = wasArray ? simplified : simplified[0]
     })
+    return downgraded
   }
   _canSimplifyLowGpuMaterial(object, material) {
     if (!material) return false
     if (!(material.isMeshLambertMaterial || material.isMeshBasicMaterial || material.isMeshStandardMaterial || material.isMeshPhysicalMaterial || material.isMeshPhongMaterial)) return false
-    if (material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && typeof material.customProgramCacheKey !== 'function') return false
+    if (material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && material.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey) return false
     return true
   }
   _isMutableLowGpuMaterial(object, material) {
@@ -308,11 +332,13 @@ export class TwinEngine {
     }
     return { programs, linkMs: Math.round(performance.now() - started), cacheKeys }
   }
-  async prepareMaterials(root = this.root, taskName = 'manual') {
+  async prepareMaterials(root = this.root, taskName = 'manual', { skipMaterialSimplify = false } = {}) {
     if (this.disposed || (!this.renderer.compileAsync && !this.renderer.compile)) return
     const started = performance.now(), programsBefore = this.renderer.info?.programs?.length ?? 0
+    const pauseReason = 'low-gpu-program-prepare'
+    if (this.lowGpu) this.pause(pauseReason)
     try {
-    this._simplifyLowGpuMaterials(root)
+    if (!skipMaterialSimplify) this._simplifyLowGpuMaterials(root)
     this._preparedMaterials ||= new WeakMap()
     const lightCounts = new Map(), shadowTypes = []
     this.scene.traverse(object => { if (object.isLight) { lightCounts.set(object.type, (lightCounts.get(object.type) || 0) + 1); if (object.castShadow && this.renderer.shadowMap.enabled) shadowTypes.push(object.type) } })
@@ -386,6 +412,7 @@ export class TwinEngine {
     } finally {
       this._lowGpuCompileBusy = false
       this._recordTiming('task-prepare', { task: taskName, programs: this.renderer.info?.programs?.length - programsBefore || 0, duration: Math.round(performance.now() - started), programsBefore, programsAfter: this.renderer.info?.programs?.length ?? programsBefore, programDelta: (this.renderer.info?.programs?.length ?? programsBefore) - programsBefore })
+      if (this.lowGpu) this.resume(pauseReason)
       if (!this.disposed) this.markActive(500)
     }
   }
@@ -419,6 +446,15 @@ export class TwinEngine {
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
     const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
     this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
+    if (this.lowGpu && this._simplifyLowGpuMaterials(this.scene, 'pre-render-fallback', true)) {
+      const pauseReason = 'low-gpu-late-material-prepare'
+      this.pause(pauseReason)
+      requestAnimationFrame(() => {
+        if (this.disposed) return
+        void this.prepareMaterials(this.scene, 'late-low-gpu-materials', { skipMaterialSimplify: true }).finally(() => this.resume(pauseReason))
+      })
+      return
+    }
     const programsBefore = this.renderer.info?.programs?.length ?? 0, renderStarted = performance.now()
     this.renderer.render(this.scene, this.camera)
     const renderDuration = performance.now() - renderStarted, programsAfter = this.renderer.info?.programs?.length ?? 0

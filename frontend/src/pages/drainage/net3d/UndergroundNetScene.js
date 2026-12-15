@@ -1023,7 +1023,10 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
               } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
             }
           }
-          if (index + 1 < Math.min(batches.length, MAX_PROGRAM_VARIANTS)) await new Promise(resolve => setTimeout(resolve, 0))
+          if (index + 1 < Math.min(batches.length, MAX_PROGRAM_VARIANTS)) await new Promise(resolve => {
+            if (typeof globalThis.requestAnimationFrame === 'function') globalThis.requestAnimationFrame(resolve)
+            else setTimeout(resolve, 0)
+          })
         }
       } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
       finally {
