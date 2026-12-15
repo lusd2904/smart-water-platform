@@ -13,25 +13,72 @@ export default function Material({ sub }) {
 
 const defaultCats = ['药剂', '化验试剂', '备品备件', '劳保', '其他']
 const yuan = v => '¥ ' + fmtN(v, 2)
+const scenes = [
+  { k: '', n: '全部' },
+  { k: 'chemical', n: '水处理药剂', terms: ['PAC', 'PAM', '乙酸钠', '次氯酸钠', '聚合氯化铝', '聚丙烯酰胺'] },
+  { k: 'flood', n: '防汛抢险物资', terms: ['龙吸水', '沙袋', '应急发电车', '救生衣'] },
+]
+const sceneOf = m => scenes.slice(1).find(s => s.terms.some(term => (m.name || '').toLowerCase().includes(term.toLowerCase())))?.k || ''
+const matchesScene = (m, scene) => !scene || sceneOf(m) === scene
+const expiryPattern = /有效期[：:]\s*(\d{4}-\d{2}-\d{2})/
+const expiryOf = m => m.expiryDate || m.expiresAt || m.expiry || m.expireAt || expiryPattern.exec(m.remark || '')?.[1] || ''
+const expiryDays = m => {
+  const value = expiryOf(m)
+  return value ? Math.round((new Date(value).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000) : Infinity
+}
+const lowStock = m => m.warn || (m.safeStock != null && Number(m.stock) < Number(m.safeStock))
+const atRisk = m => lowStock(m) || expiryDays(m) <= 30
+const dispatchTo = x => x.toPlantName || x.transferTo || x.destination || /(?:调往|调拨至|送往|支援)[：:]?\s*([^，,；;]+)/.exec(x.purpose || '')?.[1] || ''
+// 现有接口不支持场景筛选，按接口上限完整取数后筛选和分页。
+async function loadMaterialRows(path, params = {}) {
+  const first = await biz.get(path, { ...params, page: 1, size: 200 })
+  const list = [...(first.list || [])]
+  for (let page = 2; list.length < first.total; page++) {
+    const next = await biz.get(path, { ...params, page, size: 200 })
+    if (!next.list?.length) break
+    list.push(...next.list)
+  }
+  return { ...first, list }
+}
+function RiskTags({ m }) {
+  const days = expiryDays(m)
+  return <>{lowStock(m) && <Tag c="red">低于安全库存</Tag>}{days < 0 ? <Tag c="red">已过期</Tag> : days <= 30 ? <Tag c="orange">临期 {days} 天</Tag> : null}</>
+}
+function SceneSwitch({ value, onChange }) {
+  return <div role="group" aria-label="物资场景" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+    {scenes.map(s => <Btn key={s.k || 'all'} aria-pressed={value === s.k} kind={value === s.k ? 'pri' : undefined} style={{ borderRadius: 22 }} onClick={() => onChange(s.k)}>{s.n}</Btn>)}
+    <span className="biz-muted" style={{ alignSelf: 'center' }}>{value === 'chemical' ? 'PAC / PAM / 乙酸钠 / 次氯酸钠 · 生产药剂保供' : value === 'flood' ? '龙吸水泵车 / 沙袋 / 应急发电车 / 救生衣 · 跨厂站应急调拨' : '生产药剂保供 + 防汛应急物资调拨'}</span>
+  </div>
+}
+function WaterLinks({ m }) {
+  const query = m ? '?' + new URLSearchParams({ plantId: m.plantId || '', materialId: m.materialId || m.id || '', src: 'material' }) : ''
+  return <span style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap' }}><a href={'/hydro/flood' + query}>防汛调度</a><a href={'/drainage/flood' + query}>排涝抢险</a><a href={'/wwtp/production' + query}>生产对账</a></span>
+}
 
 // ---------------------------------------------------------------- 库存台账
 function Stock() {
   const { can } = useBiz()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), category = qs('category'), kw = qs('kw'), warn = qs('warn') === '1'
+  const plantId = qs('plantId'), category = qs('category'), kw = qs('kw'), warn = qs('warn') === '1', scene = qs('scene')
   const [page, setPage] = useState(1)
   const [edit, setEdit] = useState(null)
   const [txn, setTxn] = useState(null)
   const [buy, setBuy] = useState(null)
-  const st = useLoad(() => biz.get('/material/items', { plantId, category, kw, warn, page, size: 20 }), [plantId, category, kw, warn, page])
+  const st = useLoad(() => loadMaterialRows('/material/items', { plantId, category, kw }), [plantId, category, kw])
   const d = st.data
+  const moves = useLoad(() => loadMaterialRows('/material/txns', { plantId }), [plantId])
+  const rows = (d?.list || []).filter(m => matchesScene(m, scene) && (!warn || atRisk(m)))
+  const redlines = rows.filter(lowStock).length
+  const nearExpiry = rows.filter(m => expiryDays(m) <= 30).length
   const pick = p => { setPage(1); setQs(p) }
   return <>
     {d && <div className="biz-stats">
-      <Stat k="物资品类" v={d.total} />
-      <Stat k="低于安全库存" v={d.stats?.warn} color={d.stats?.warn ? '#dc2626' : '#16a34a'} onClick={() => pick({ warn: warn ? '' : '1' })} />
-      <Stat k="库存金额" v={fmtN(d.stats?.value, 0)} unit="元" />
+      <Stat k="物资品类" v={rows.length} />
+      <Stat k="低于安全库存" v={redlines} color={redlines ? '#dc2626' : '#16a34a'} onClick={() => pick({ warn: warn ? '' : '1' })} />
+      <Stat k="临期30天 / 已过期" v={nearExpiry} color={nearExpiry ? '#d97706' : '#16a34a'} /><Stat k="库存金额" v={fmtN(rows.reduce((sum, m) => sum + m.stock * m.price, 0), 0)} unit="元" />
     </div>}
+    <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
+    <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于安全库存，或有效期在30天内；未登记有效期的物资请补录。<WaterLinks /></div>
     <Card flush title="库存台账" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={d?.categories || defaultCats} />
@@ -39,23 +86,28 @@ function Stock() {
       <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看预警</Btn>
       {can('material.item.edit') && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增物资</Btn>}
     </>}>
-      {!d ? <Loading st={st} /> : <>
-        <Table rows={d.list} rowClass={m => m.warn && 'biz-row-over'} columns={[
-          { k: 'code', t: '编码' }, { k: 'name', t: '名称', r: m => <>{m.warn && <Tag c="red">预警</Tag>} {m.name}</> }, { k: 'spec', t: '规格' },
+      {!d || st.loading || st.error ? <Loading st={{ ...st, data: null }} /> : <>
+        <Table rows={rows.slice((page - 1) * 20, page * 20)} rowClass={m => atRisk(m) && 'biz-row-over'} columns={[
+          { k: 'code', t: '编码' }, { k: 'name', t: '名称', r: m => <><RiskTags m={m} /> {m.name}</> }, { k: 'spec', t: '规格' },
           { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' },
-          { k: 'stock', t: '库存', num: true, r: m => <span className={m.warn ? 'biz-over' : ''}>{fmtN(m.stock)} {m.unit}</span> },
+          { k: 'expiry', t: '有效期', r: m => expiryOf(m) ? String(expiryOf(m)).slice(0, 10) : '未登记' },
+          { k: 'stock', t: '库存', num: true, r: m => <span className={lowStock(m) ? 'biz-over' : ''}>{fmtN(m.stock)} {m.unit}</span> },
           { k: 'safeStock', t: '安全库存', num: true, r: m => `${fmtN(m.safeStock)} ${m.unit}` },
           { k: 'price', t: '参考单价', num: true, r: m => yuan(m.price) }, { k: 'location', t: '库位' },
+          { k: 'dispatch', t: '最近应急调拨去向', r: m => {
+            const tx = moves.data?.list.find(x => x.materialId === m.id && x.kind === 'out' && dispatchTo(x))
+            return <div>{moves.loading ? '加载中…' : moves.error ? '调拨记录加载失败' : tx ? m.plantName + ' → ' + dispatchTo(tx) : '暂无调拨记录'}<div><WaterLinks m={m} /></div></div>
+          } },
           { k: 'op', t: '操作', r: m => <span style={{ display: 'flex', gap: 4 }}>
             {can('material.txn') && <><Btn sm kind="link" onClick={() => setTxn({ m, kind: 'in' })}>入库</Btn><Btn sm kind="link" onClick={() => setTxn({ m, kind: 'out' })}>出库</Btn></>}
-            {can('material.purchase.apply') && m.warn && <Btn sm kind="link" onClick={() => setBuy(m)}>补货申请</Btn>}
+            {can('material.purchase.apply') && lowStock(m) && <Btn sm kind="link" onClick={() => setBuy(m)}>补货申请</Btn>}
             {can('material.item.edit') && <Btn sm kind="link" onClick={() => setEdit(m)}>编辑</Btn>}</span> },
         ]} />
-        <Pager page={page} size={20} total={d.total} onChange={setPage} />
+        <Pager page={page} size={20} total={rows.length} onChange={setPage} />
       </>}
     </Card>
     {edit && <MatEdit m={edit} cats={d?.categories || defaultCats} onClose={() => setEdit(null)} onDone={() => { setEdit(null); st.reload() }} />}
-    {txn && <TxnDlg {...txn} onClose={() => setTxn(null)} onDone={() => { setTxn(null); st.reload() }} />}
+    {txn && <TxnDlg {...txn} onClose={() => setTxn(null)} onDone={() => { setTxn(null); st.reload(); moves.reload() }} />}
     {buy && <PurchaseCreate init={buy} onClose={() => setBuy(null)} onDone={() => setBuy(null)} />}
   </>
 }
@@ -63,7 +115,7 @@ function Stock() {
 function MatEdit({ m, cats, onClose, onDone }) {
   const plants = usePlants()
   const [f, setF] = useState({ plantId: m.plantId ? String(m.plantId) : '', code: m.code || '', name: m.name || '', spec: m.spec || '', unit: m.unit || '',
-    category: m.category || cats[0], safeStock: String(m.safeStock ?? ''), price: String(m.price ?? ''), location: m.location || '', remark: m.remark || '', stock: '' })
+    category: m.category || cats[0], safeStock: String(m.safeStock ?? ''), price: String(m.price ?? ''), location: m.location || '', remark: (m.remark || '').replace(expiryPattern, '').replace(/^；+|；+$/g, '').trim(), expiryDate: String(expiryOf(m)).slice(0, 10), stock: '' })
   const [run, busy] = useAct()
   useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
   const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
@@ -71,7 +123,8 @@ function MatEdit({ m, cats, onClose, onDone }) {
     if (!f.name.trim() || !f.unit.trim()) return window.alert('名称和单位必填')
     const nums = { safeStock: Number(f.safeStock || 0), price: Number(f.price || 0), stock: Number(f.stock || 0) }
     if (Object.values(nums).some(v => isNaN(v) || v < 0)) return window.alert('数量和单价须为不小于 0 的数字')
-    const body = { ...f, ...nums, plantId: Number(f.plantId) }
+    const { expiryDate, ...fields } = f
+    const body = { ...fields, ...nums, remark: [fields.remark.trim(), expiryDate && '有效期：' + expiryDate].filter(Boolean).join('；'), plantId: Number(f.plantId) }
     run(() => m.id ? biz.put(`/material/items/${m.id}`, body) : biz.post('/material/items', body), '物资档案已保存').then(r => r && onDone())
   }
   return <Modal title={m.id ? '编辑物资' : '新增物资'} width={640} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>保存</Btn></>}>
@@ -86,6 +139,7 @@ function MatEdit({ m, cats, onClose, onDone }) {
       <Field label="参考单价（元）"><Input type="number" min="0" {...b('price')} /></Field>
       {!m.id && <Field label="期初库存"><Input type="number" min="0" {...b('stock')} /></Field>}
       <Field label="库位"><Input {...b('location')} /></Field>
+      <Field label="有效期" hint="可选；用于30天临期预警"><Input type="date" {...b('expiryDate')} /></Field>
       <Field label="备注" full><Input {...b('remark')} /></Field>
     </div>
     {m.id && <div className="biz-muted" style={{ marginTop: 8 }}>库存数量只能通过出入库登记变更。</div>}
@@ -93,14 +147,15 @@ function MatEdit({ m, cats, onClose, onDone }) {
 }
 
 function TxnDlg({ m, kind, onClose, onDone }) {
-  const [f, setF] = useState({ qty: '', price: String(m.price || ''), purpose: '' })
+  const plants = usePlants()
+  const [f, setF] = useState({ qty: '', price: String(m.price || ''), purpose: '', destination: '' })
   const [run, busy] = useAct()
   const qty = Number(f.qty)
   const submit = () => {
     if (!(qty > 0)) return window.alert('数量须大于 0')
     if (kind === 'out' && qty > m.stock) return window.alert(`出库数量不能超过当前库存 ${m.stock} ${m.unit}`)
-    if (kind === 'out' && !f.purpose.trim()) return window.alert('请填写领用用途')
-    run(() => biz.post('/material/txns', { materialId: m.id, kind, qty, price: Number(f.price || 0), purpose: f.purpose }), kind === 'in' ? '入库成功' : '出库成功').then(r => r && onDone())
+    if (kind === 'out' && !f.purpose.trim() && !f.destination) return window.alert('请填写领用用途或选择调拨去向')
+    run(() => biz.post('/material/txns', { materialId: m.id, kind, qty, price: Number(f.price || 0), purpose: [f.destination && '应急调拨至：' + f.destination, f.purpose.trim()].filter(Boolean).join('；') }), kind === 'in' ? '入库成功' : '出库成功').then(r => r && onDone())
   }
   return <Modal title={`${kind === 'in' ? '入库' : '出库'}：${m.name}`} width={460} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>确定</Btn></>}>
     <div className="biz-alert">当前库存 {fmtN(m.stock)} {m.unit}，安全库存 {fmtN(m.safeStock)} {m.unit}</div>
@@ -108,6 +163,7 @@ function TxnDlg({ m, kind, onClose, onDone }) {
       <Field label={`数量（${m.unit}）`} req><Input type="number" min="0" value={f.qty} onChange={v => setF(x => ({ ...x, qty: v }))} /></Field>
       {kind === 'in' && <Field label="单价（元）"><Input type="number" min="0" value={f.price} onChange={v => setF(x => ({ ...x, price: v }))} /></Field>}
       <Field label={kind === 'in' ? '来源说明' : '领用用途'} req={kind === 'out'}><Input value={f.purpose} onChange={v => setF(x => ({ ...x, purpose: v }))} /></Field>
+      {kind === 'out' && <Field label="跨厂站应急调拨去向" hint="记录出库去向；接收厂站需另行登记入库"><Select value={f.destination} onChange={v => setF(x => ({ ...x, destination: v }))} all="非跨站调拨" options={plants.filter(p => String(p.id) !== String(m.plantId)).map(p => ({ v: p.name, n: p.name }))} /></Field>}
       {qty > 0 && <div className="biz-muted">变动后库存：{fmtN(kind === 'in' ? m.stock + qty : m.stock - qty)} {m.unit}</div>}
     </div>
   </Modal>
@@ -116,28 +172,43 @@ function TxnDlg({ m, kind, onClose, onDone }) {
 // ---------------------------------------------------------------- 出入库流水
 function Txns() {
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), kind = qs('kind'), materialId = qs('materialId')
+  const plantId = qs('plantId'), kind = qs('kind'), materialId = qs('materialId'), scene = qs('scene'), warn = qs('warn') === '1'
   const [page, setPage] = useState(1)
-  const st = useLoad(() => biz.get('/material/txns', { plantId, kind, materialId, page, size: 20 }), [plantId, kind, materialId, page])
+  const st = useLoad(() => loadMaterialRows('/material/txns', { plantId, kind, materialId }), [plantId, kind, materialId])
+  const mats = useLoad(() => loadMaterialRows('/material/items', { plantId }), [plantId])
+  const items = new Map((mats.data?.list || []).map(m => [m.id, m]))
   const d = st.data
+  const rows = (d?.list || []).map(x => {
+    const m = items.get(x.materialId)
+    return { ...x, material: m ? { ...m, stock: x.after, warn: false } : x }
+  }).filter(x => matchesScene(x, scene) && (!warn || atRisk(x.material)))
   const pick = p => { setPage(1); setQs(p) }
-  return <Card flush title="出入库流水" ext={<>
-    <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
-    <Select value={kind} onChange={v => pick({ kind: v })} all="出库/入库" options={[{ v: 'in', n: '入库' }, { v: 'out', n: '出库' }]} />
-    {materialId && <Btn sm onClick={() => pick({ materialId: '' })}>清除物资筛选 ×</Btn>}
-  </>}>
-    {!d ? <Loading st={st} /> : <>
-      <Table rows={d.list} columns={[
-        { k: 'createdAt', t: '时间', r: x => fmtT(x.createdAt) }, { k: 'plantName', t: '厂站' },
-        { k: 'name', t: '物资', r: x => <a onClick={() => pick({ materialId: x.materialId })}>{x.name}</a> },
-        { k: 'kind', t: '类型', r: x => x.kind === 'in' ? <Tag c="green">入库</Tag> : <Tag c="orange">出库</Tag> },
-        { k: 'qty', t: '数量', num: true, r: x => `${fmtN(x.qty)} ${x.unit}` }, { k: 'price', t: '单价', num: true, r: x => yuan(x.price) },
-        { k: 'amount', t: '金额', num: true, r: x => yuan(x.amount) }, { k: 'after', t: '变动后库存', num: true, r: x => fmtN(x.after) },
-        { k: 'purpose', t: '用途/来源', r: x => <>{x.purchaseId > 0 && <Tag c="blue">采购到货</Tag>} {x.purpose}</> }, { k: 'operator', t: '经办人' },
-      ]} />
-      <Pager page={page} size={20} total={d.total} onChange={setPage} />
-    </>}
-  </Card>
+  return <>
+    <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
+    <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>流水红线按变动后库存对比当前安全库存；有效期取当前物资档案。<WaterLinks /></div>
+    <Card flush title="出入库流水" ext={<>
+      <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
+      <Select value={kind} onChange={v => pick({ kind: v })} all="出库/入库" options={[{ v: 'in', n: '入库' }, { v: 'out', n: '出库' }]} />
+      <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看红线 / 临期</Btn>
+      {materialId && <Btn sm onClick={() => pick({ materialId: '' })}>清除物资筛选 ×</Btn>}
+    </>}>
+      {!d || st.loading || st.error || mats.loading || mats.error ? <Loading st={{ ...((mats.error || mats.loading) ? mats : st), data: null }} /> : <>
+        <Table rows={rows.slice((page - 1) * 20, page * 20)} rowClass={x => atRisk(x.material) && 'biz-row-over'} columns={[
+          { k: 'createdAt', t: '时间', r: x => fmtT(x.createdAt) }, { k: 'plantName', t: '厂站' },
+          { k: 'name', t: '物资', r: x => <><RiskTags m={x.material} /><a onClick={() => pick({ materialId: x.materialId })}>{x.name}</a></> },
+          { k: 'kind', t: '类型', r: x => x.kind === 'in' ? <Tag c="green">入库</Tag> : <Tag c="orange">出库</Tag> },
+          { k: 'qty', t: '数量', num: true, r: x => fmtN(x.qty) + ' ' + x.unit }, { k: 'price', t: '单价', num: true, r: x => yuan(x.price) },
+          { k: 'amount', t: '金额', num: true, r: x => yuan(x.amount) },
+          { k: 'after', t: '变动后库存 / 安全线', num: true, r: x => <span className={lowStock(x.material) ? 'biz-over' : ''}>{fmtN(x.after)} / {x.material.safeStock == null ? '未登记' : fmtN(x.material.safeStock)} {x.unit}</span> },
+          { k: 'expiry', t: '有效期', r: x => expiryOf(x.material) ? String(expiryOf(x.material)).slice(0, 10) : '未登记' },
+          { k: 'purpose', t: '用途/来源', r: x => <>{x.purchaseId > 0 && <Tag c="blue">采购到货</Tag>} {x.purpose}</> },
+          { k: 'dispatch', t: '跨厂站应急调拨去向', r: x => <div>{dispatchTo(x) ? x.plantName + ' → ' + dispatchTo(x) : '--'}<div><WaterLinks m={x} /></div></div> },
+          { k: 'operator', t: '经办人' },
+        ]} />
+        <Pager page={page} size={20} total={rows.length} onChange={setPage} />
+      </>}
+    </Card>
+  </>
 }
 
 // ---------------------------------------------------------------- 采购申请
