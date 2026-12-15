@@ -1,7 +1,7 @@
 package handler
 
 // ext_supply.go 供水板块（T20）：模型、路由注册、建表与幂等造数、角色能力。
-// 接口实现见 ext_supply_api.go。所有业务对象带 org_path，按当前视角前缀过滤（见 ext_supply_common.go）。
+// 接口实现见 ext_supply_api.go。所有业务对象带 org_path，按授权 PlantIDs 过滤（见 ext_supply_common.go）。
 //
 // 角色能力（后端校验，前端按 /supply/perm 控制按钮）：
 //   漏损工单  pending →(确认/驳回：厂站级及以上) confirmed →(开始抢修：厂站级) repairing →(修复完成：厂站级) done →(核销：区域级及以上，同步扣减 DMA 漏失流量) closed
@@ -423,7 +423,7 @@ func supDayFactor(id uint, day int64) float64 {
 	return 1 + 0.05*math.Sin(2*math.Pi*float64(day%7)/7) + 0.03*supNoise(uint64(id), uint64(day))
 }
 
-// supDmaDay 某日供水量/售水量 m³
+// supDmaDay 仅供一次性演示种子使用的合成日水量，实时与考核接口禁止调用。
 func supDmaDay(d SupDma, day time.Time) (supply, sales float64) {
 	legit := d.Legit * supDayFactor(d.ID, supDayIdx(day))
 	return legit + d.Leak*24, legit * (1 - d.Apparent)
@@ -440,7 +440,7 @@ func supDmaPress(d SupDma, t time.Time) float64 {
 	return d.Press - 0.05*(supCurve[t.Hour()]-1) + 0.004*supNoise(uint64(d.ID)+11, uint64(supHourIdx(t)))
 }
 
-// supDmaMnf 某日夜间最小流量（2–4 时最小值）m³/h
+// supDmaMnf 演示模型的夜间最小流量；保留现有签名，实时接口不使用该模型值。
 func supDmaMnf(d SupDma, day time.Time) float64 {
 	m := math.MaxFloat64
 	for hr := 2; hr <= 4; hr++ {

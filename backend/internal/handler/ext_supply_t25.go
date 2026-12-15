@@ -3,8 +3,7 @@ package handler
 // ext_supply_t25.go 供水板块 T25 第 3 批扩展：模型、幂等建表、ext 种子与数据读取适配层。
 // 覆盖缺口：S01–S11、S14(X02)、X03、X42–X49。
 // 权限约束：全部业务对象携带 PlantID / OrgPath，T25 查询统一按 mw.Get(c).PlantIDs 过滤。
-// 第 0 批衔接：supT25*Live 系列读取函数集中封装数据源，当前读本模块 ext 种子 + 确定性曲线；
-// 第 0 批合入后可切换读取 monitor_readings / iot_stats_hour，不改接口返回结构。
+// 实时接口使用 t29sup* 绑定读取器；旧纯函数仅保留供一次性演示模型兼容使用。
 
 import (
 	"encoding/json"
@@ -64,9 +63,11 @@ func supPlantIDSet(c *gin.Context) map[uint]bool {
 // supDataMeta 标注指标数据来源与第 0 批切换点
 func supDataMeta(iotProduct, note string) gin.H {
 	return gin.H{
-		"source":     "ext_seed",
+		"source":     "seed",
+		"isDemo":     true,
+		"asOf":       nil,
 		"iotProduct": iotProduct,
-		"switchHint": "第0批物联网接入合入后切换读取 monitor_readings / iot_stats_hour",
+		"switchHint": "实时指标只读 iot_point_latest，有效 MQTT 以外均缺测",
 		"note":       note,
 	}
 }
@@ -1116,32 +1117,7 @@ func supT25Seed(db *gorm.DB) error {
 			}
 		}
 
-		// 10. S09 历史需水预测误差
-		if supT25Empty(tx, &SupForecastEval{}) {
-			var evals []SupForecastEval
-			for _, p := range plants {
-				for k := 7; k >= 1; k-- {
-					day := today.AddDate(0, 0, -k)
-					act := p.Capacity * 1e4 * (0.76 + r.Float64()*0.12)
-					errPct := (r.Float64()*2 - 1) * 0.042
-					fc := act * (1 + errPct)
-					mape := math.Abs(errPct) * 100
-					evals = append(evals, SupForecastEval{
-						SupOrgRef:    p.SupOrgRef,
-						SupPlantID:   p.ID,
-						StatDate:     day.Format("2006-01-02"),
-						ForecastM3d:  supR(fc, 0),
-						ActualM3d:    supR(act, 0),
-						MapePct:      supR(mape, 2),
-						MaeM3h:       supR(math.Abs(fc-act)/24, 1),
-						PeakShiftMin: (r.Intn(3) - 1) * 15,
-					})
-				}
-			}
-			if err := tx.CreateInBatches(&evals, 150).Error; err != nil {
-				return err
-			}
-		}
+		// 不再创建伪造的历史预测误差；既有演示行不进入评估。
 
 		// 11. S10 应急与备用水源预案
 		if supT25Empty(tx, &SupEmergencyPlan{}) && len(sources) > 0 {
@@ -1321,113 +1297,39 @@ type supRuralReading struct {
 	Source      string     `json:"source"`
 	Quality     string     `json:"quality"`
 	CollectedAt *time.Time `json:"collectedAt"`
+	IsDemo      bool       `json:"isDemo"`
+	AsOf        *time.Time `json:"asOf"`
+	Q           *int       `json:"q"`
 }
 
-func supT25RuralSampleState(st SupRuralStation, t time.Time, index uint64) (quality string, sampledAt time.Time) {
-	if !st.Online || st.Status == "offline" {
-		return "missing", time.Time{}
-	}
-	// Stable station/metric buckets keep example freshness states reproducible.
-	switch (uint64(st.ID)*37 + index*17) % 29 {
-	case 0:
-		return "missing", time.Time{}
-	case 1, 2:
-		return "stale", t.Add(-2 * time.Hour).Truncate(time.Minute)
-	default:
-		return "good", t.Truncate(time.Minute)
-	}
+func supT25RuralSampleState(st SupRuralStation, t time.Time, index uint64) (string, time.Time) {
+	return "missing", time.Time{}
 }
-
 func supT25RuralReading(value any, source, quality string, sampledAt time.Time) supRuralReading {
-	reading := supRuralReading{Value: value, Source: source, Quality: quality}
-	if quality != "missing" {
-		t := sampledAt
-		reading.CollectedAt = &t
+	r := supRuralReading{Value: value, Source: source, Quality: quality, IsDemo: source == "seed" || source == "estimated"}
+	if !sampledAt.IsZero() {
+		r.CollectedAt = &sampledAt
+		r.AsOf = &sampledAt
 	}
-	return reading
+	return r
 }
 
+// Legacy helper has no database; callers use t29supRuralReadings for MQTT data.
 func supT25RuralReadings(st SupRuralStation, t time.Time) map[string]supRuralReading {
-	readings := make(map[string]supRuralReading, 4)
-	for index, name := range []string{"pressMPa", "flowM3h", "cl", "turb"} {
-		quality, sampledAt := supT25RuralSampleState(st, t, uint64(index))
-		if quality == "missing" {
-			readings[name] = supT25RuralReading(nil, "ext_seed", quality, time.Time{})
-			continue
-		}
-		press, flow, cl, turb := supT25RuralSupplyLive(st, sampledAt)
-		values := map[string]float64{"pressMPa": press, "flowM3h": flow, "cl": cl, "turb": turb}
-		value := values[name]
-		readings[name] = supT25RuralReading(value, "ext_seed", quality, sampledAt)
+	r := map[string]supRuralReading{}
+	for _, k := range []string{"pressMPa", "flowM3h", "cl", "turb", "equipmentStatus", "doseMgL", "inputM3d", "outputM3d", "nightMinFlowM3h"} {
+		r[k] = supT25RuralReading(nil, "missing", "missing", time.Time{})
 	}
-	return readings
+	return r
 }
-
-func supT25RuralDisinfection(st SupRuralStation, readings map[string]supRuralReading, t time.Time) gin.H {
-	status := "运行"
-	if st.Status == "offline" || !st.Online {
-		status = "离线"
-	} else if st.Status == "fault" {
-		status = "故障"
-	}
-	statusReading := supT25RuralReading(status, "ext_seed", "good", t.Truncate(time.Minute))
-	quality, sampledAt := supT25RuralSampleState(st, t, 4)
-	var dose any
-	if quality != "missing" {
-		dose = supR(0.55+float64(st.ID%9)*0.06, 2)
-	}
-	doseReading := supT25RuralReading(dose, "推算", quality, sampledAt)
-	return gin.H{
-		"equipmentStatus": statusReading,
-		"doseMgL":         doseReading,
-		"residualMgL":     readings["cl"],
-		"note":            "投加量为演示推算，现场设备状态与投加反馈待物联网点位接入",
-	}
+func supT25RuralDisinfection(st SupRuralStation, r map[string]supRuralReading, t time.Time) gin.H {
+	return gin.H{"equipmentStatus": r["equipmentStatus"], "doseMgL": r["doseMgL"], "residualMgL": r["cl"], "source": r["equipmentStatus"].Source, "isDemo": false, "asOf": r["equipmentStatus"].AsOf, "note": "设备运行反馈与投加反馈分别读取绑定点；无反馈为未接入"}
 }
-
 func supT25RuralOffline(st SupRuralStation, t time.Time) gin.H {
-	if st.Online && st.Status != "offline" {
-		return gin.H{
-			"duration":   supT25RuralReading("在线", "推算", "good", t.Truncate(time.Minute)),
-			"alertLevel": "none",
-		}
-	}
-	hours := 1 + int(st.ID%17)
-	level := "关注"
-	if hours >= 8 {
-		level = "紧急"
-	} else if hours >= 2 {
-		level = "预警"
-	}
-	return gin.H{
-		"duration":   supT25RuralReading(hours, "推算", "good", t.Truncate(time.Minute)),
-		"alertLevel": level,
-	}
+	return gin.H{"duration": supT25RuralReading(nil, "missing", "missing", time.Time{}), "alertLevel": nil, "source": "missing", "isDemo": false, "asOf": nil}
 }
-
 func supT25RuralLeakZone(st SupRuralStation, t time.Time) gin.H {
-	// Rural-only deterministic example zone; it never reads or reuses city DMA rows.
-	input := supR(st.DesignM3d*(0.82+float64(st.ID%13)*0.01), 1)
-	output := supR(input*(0.89+float64((st.ID*7)%8)*0.01), 1)
-	lossRate := 0.0
-	if input > 0 {
-		lossRate = supR((input-output)/input*100, 1)
-	}
-	nightFlow := supR(input/24*(0.08+float64((st.ID*11)%10)*0.01), 2)
-	stamp := t.Truncate(time.Hour)
-	reading := func(value float64) supRuralReading {
-		return supT25RuralReading(value, "推算", "good", stamp)
-	}
-	return gin.H{
-		"code":            fmt.Sprintf("RZ-%03d", st.ID),
-		"name":            st.Name + "供水分区",
-		"inputM3d":        reading(input),
-		"outputM3d":       reading(output),
-		"lossRatePct":     reading(lossRate),
-		"nightMinFlowM3h": reading(nightFlow),
-		"abnormal":        lossRate >= 10,
-		"caliber":         "分区演示固定量；夜间最小流量按 00:00–04:00 低流量系数推算",
-	}
+	return t29supRuralLeakZone(st, supT25RuralReadings(st, t))
 }
 
 // ---------------- 核心计算口径纯函数（单测直接验证） ----------------
