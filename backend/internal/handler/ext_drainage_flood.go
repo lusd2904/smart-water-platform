@@ -7,6 +7,8 @@ package handler
 // 同时提供供第 4 批水利联排(Y10)直接消费的 GET /drainage/flood/waterlog 与 h.drWaterlogSnapshot。
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -20,11 +22,422 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+type t29dr3GridResult struct {
+	Source             string     `json:"source"`
+	IsDemo             bool       `json:"isDemo"`
+	AsOf               *time.Time `json:"asOf"`
+	ResolutionM        *float64   `json:"resolutionM"`
+	Degraded           bool       `json:"degraded"`
+	DegradationReason  string     `json:"degradationReason"`
+	Zones              []gin.H    `json:"zones"`
+	Cells              []gin.H    `json:"cells"`
+	RunID              string     `json:"runId"`
+	Calibrated         bool       `json:"calibrated"`
+	CanTriggerRealPlan bool       `json:"canTriggerRealPlan"`
+}
+
+// 离线模型适配器的结果契约；启动仅建空表，不生成结果，不读取预报表或规则表。
+type t29dr3GridRecord struct {
+	ID          uint   `gorm:"primaryKey"`
+	PlantID     uint   `gorm:"uniqueIndex:t29dr3_grid_run"`
+	RunID       string `gorm:"size:64;uniqueIndex:t29dr3_grid_run"`
+	RainMm      float64
+	Hours       float64
+	Source      string `gorm:"size:16"`
+	IsDemo      bool
+	AsOf        time.Time
+	ResolutionM float64
+	Degraded    bool
+	Calibrated  bool
+	CellsJSON   string `gorm:"type:text"`
+}
+
+func (h *H) t29dr3ReadGrid(ids []uint, rain, hours float64, runID string) t29dr3GridResult {
+	missing := t29dr3MissingGridResult()
+	if len(ids) == 0 || !t29dr3Finite(rain) || !t29dr3Finite(hours) || rain <= 0 || hours <= 0 {
+		return missing
+	}
+	if runID == "" {
+		var newest t29dr3GridRecord
+		if h.DB.Table("dr_flood_grid_results_t29dr3").Where("plant_id IN ? AND rain_mm = ? AND hours = ?", ids, rain, hours).
+			Order("as_of desc, id desc").First(&newest).Error != nil {
+			return missing
+		}
+		runID = newest.RunID
+	}
+	if runID == "" {
+		return missing
+	}
+	var rows []t29dr3GridRecord
+	if h.DB.Table("dr_flood_grid_results_t29dr3").Where("plant_id IN ? AND run_id = ?", ids, runID).Order("plant_id").Find(&rows).Error != nil {
+		return missing
+	}
+	result := t29dr3GridResult{RunID: runID, Source: "measured", Calibrated: true, Cells: []gin.H{}, Zones: []gin.H{}}
+	covered := map[uint]bool{}
+	zoneDepths := map[uint]float64{}
+	var zones []model.DrainZone
+	if h.DB.Where("plant_id IN ?", ids).Find(&zones).Error != nil {
+		return missing
+	}
+	zonePlants := map[uint]uint{}
+	for _, z := range zones {
+		zonePlants[z.ID] = z.PlantID
+	}
+	now := time.Now()
+	for _, row := range rows {
+		if row.Source != "measured" && row.Source != "estimated" && row.Source != "seed" {
+			return missing
+		}
+		if row.AsOf.IsZero() || row.ResolutionM <= 0 || !t29dr3Finite(row.ResolutionM*row.ResolutionM) {
+			return missing
+		}
+		if row.RainMm != rain || row.Hours != hours {
+			return missing
+		}
+		var cells []gin.H
+		if json.Unmarshal([]byte(row.CellsJSON), &cells) != nil || len(cells) == 0 {
+			return missing
+		}
+		for cellIndex, cell := range cells {
+			lng, lngOK := cell["lng"].(float64)
+			lat, latOK := cell["lat"].(float64)
+			depth, depthOK := cell["depthCm"].(float64)
+			zone, zoneOK := cell["zoneId"].(float64)
+			if !lngOK || !latOK || !depthOK || !zoneOK || zone != math.Trunc(zone) ||
+				zone < 1 || zone > 9007199254740991 || zonePlants[uint(zone)] != row.PlantID ||
+				!t29dr3Finite(lng) || !t29dr3Finite(lat) || !t29dr3Finite(depth*100) ||
+				lng < -180 || lng > 180 || lat < -90 || lat > 90 || depth < 0 {
+				return missing
+			}
+			// 只输出契约字段，适配器的额外厂站标签不得穿透响应。
+			cell = gin.H{"id": fmt.Sprintf("%s-%d-%d", runID, row.PlantID, cellIndex), "zoneId": zone, "lng": lng, "lat": lat, "depthCm": depth}
+			cell["plantId"], cell["source"], cell["isDemo"], cell["asOf"] = row.PlantID, row.Source, row.IsDemo || row.Source == "seed", row.AsOf
+			cell["level"] = drDepthLevel(depth)
+			cell["resolutionM"] = row.ResolutionM
+			cell["dLng"] = row.ResolutionM / (2 * 111320 * math.Max(0.01, math.Cos(lat*math.Pi/180)))
+			cell["dLat"] = row.ResolutionM / (2 * 111320)
+			result.Cells = append(result.Cells, cell)
+			zoneDepths[uint(zone)] = math.Max(zoneDepths[uint(zone)], depth)
+		}
+		covered[row.PlantID] = true
+		if result.AsOf == nil || row.AsOf.Before(*result.AsOf) {
+			asOf := row.AsOf
+			result.AsOf = &asOf
+		}
+		if result.ResolutionM == nil || row.ResolutionM > *result.ResolutionM {
+			resolution := row.ResolutionM
+			result.ResolutionM = &resolution
+		}
+		if row.Source == "seed" || result.Source == "seed" {
+			result.Source = "seed"
+		} else if row.Source == "estimated" {
+			result.Source = "estimated"
+		}
+		result.IsDemo = result.IsDemo || row.IsDemo || row.Source == "seed"
+		result.Degraded = result.Degraded || row.Degraded || row.AsOf.After(now) || now.Sub(row.AsOf) > 15*time.Minute
+		result.Calibrated = result.Calibrated && row.Calibrated
+	}
+	for _, id := range ids {
+		if !covered[id] {
+			return missing
+		}
+	}
+	result.CanTriggerRealPlan = result.Source == "measured" && !result.IsDemo && !result.Degraded && result.Calibrated
+	if !result.CanTriggerRealPlan {
+		result.Degraded = true
+		result.DegradationReason = "网格含演示、估算、过期、未校准或降级结果，仅供研判建议"
+	}
+	for _, z := range zones {
+		if depth, ok := zoneDepths[z.ID]; ok {
+			level := "低"
+			if depth > 27 {
+				level = "高"
+			} else if depth > 15 {
+				level = "中"
+			}
+			result.Zones = append(result.Zones, gin.H{"zoneId": z.ID, "zoneName": z.Name, "plantId": z.PlantID,
+				"lng": z.Lng, "lat": z.Lat, "maxDepth": depth, "level": level, "source": result.Source, "isDemo": result.IsDemo, "asOf": result.AsOf})
+		}
+	}
+	return result
+}
+
+func t29dr3Finite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+func t29dr3EstimatedDemoGridResult(asOf time.Time, zones, cells []gin.H) t29dr3GridResult {
+	resolutionM := 120.0
+	for _, items := range [][]gin.H{zones, cells} {
+		for _, item := range items {
+			item["source"], item["isDemo"], item["asOf"] = "estimated", true, asOf
+			item["resolutionM"], item["degraded"] = resolutionM, true
+		}
+	}
+	return t29dr3GridResult{
+		Source:            "estimated",
+		IsDemo:            true,
+		AsOf:              &asOf,
+		ResolutionM:       &resolutionM,
+		Degraded:          true,
+		DegradationReason: "当前仅有规则代理演示输出，缺少经校准的水动力网格结果",
+		Zones:             zones,
+		Cells:             cells,
+	}
+}
+
+func t29dr3MissingGridResult() t29dr3GridResult {
+	return t29dr3GridResult{
+		Source:            "missing",
+		Degraded:          true,
+		DegradationReason: "当前范围没有可用的网格结果",
+		Zones:             []gin.H{},
+		Cells:             []gin.H{},
+	}
+}
+
+type t29dr3LaunchEvidence struct {
+	ID      uint   `gorm:"primaryKey"`
+	Batch   string `gorm:"size:64;uniqueIndex:t29dr3_launch_scope"`
+	PlantID uint   `gorm:"uniqueIndex:t29dr3_launch_scope"`
+	RunID   string `gorm:"size:64"`
+	IsDemo  bool
+	RainMm  float64
+	Hours   float64
+	AsOf    time.Time
+}
+
+// 坐标只属于一次人工签到事件，不代表连续定位；演示布防的签到始终保留 isDemo。
+type t29dr3CheckIn struct {
+	ID       uint      `gorm:"primaryKey" json:"id"`
+	PlantID  uint      `gorm:"index" json:"plantId"`
+	DeployID uint      `gorm:"index" json:"deployId"`
+	EventID  uint      `json:"eventId"`
+	Qty      float64   `json:"qty"`
+	Lng      *float64  `json:"lng"`
+	Lat      *float64  `json:"lat"`
+	Source   string    `gorm:"size:16" json:"source"`
+	IsDemo   bool      `json:"isDemo"`
+	AsOf     time.Time `json:"asOf"`
+	UserID   uint      `json:"userId"`
+}
+
+func t29dr3LegacyLaunchNotice(c *gin.Context) {
+	resp.Fail(c, 410, "防汛预案写操作已迁移，请使用 /api/biz/drainage/flood/launches；驾驶舱仅提供研判建议")
+}
+
+func (h *H) t29dr3RegisterBizFlood(a *gin.RouterGroup) {
+	g := a.Group("/biz/drainage/flood", h.bizAudit(), h.bizLoad(), bizMenuGuard("safety"))
+	bizR(g, "GET", "/launches", "防汛启动单列表", h.t29dr3BizFloodLaunches)
+	bizR(g, "POST", "/launches", "防汛启动草稿", bizNeed("safety.hazard.handle"), h.t29dr3BizFloodLaunch)
+	bizR(g, "PATCH", "/launches/:batch", "防汛确认撤销解除", h.t29dr3BizFloodLaunchUpdate)
+	bizR(g, "POST", "/deploys/:id/check-in", "防汛队伍事件签到", bizNeed("safety.hazard.handle"), h.t29dr3FloodCheckIn)
+}
+
+func (h *H) t29dr3BizFloodLaunch(c *gin.Context) {
+	var in struct {
+		Level     int     `json:"level"`
+		Reason    string  `json:"reason"`
+		GridRunID string  `json:"gridRunId"`
+		RainMm    float64 `json:"rainMm"`
+		Hours     float64 `json:"hours"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.Level < 1 || in.Level > 4 || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 255 || len(in.GridRunID) > 64 ||
+		in.RainMm <= 0 || in.RainMm > 300 || in.Hours <= 0 || in.Hours > 24 {
+		resp.Fail(c, 400, "预案等级或原因非法")
+		return
+	}
+	ids := drScopePlantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "当前范围没有可办理的厂站")
+		return
+	}
+	grid := h.t29dr3ReadGrid(ids, in.RainMm, in.Hours, in.GridRunID)
+	if !grid.CanTriggerRealPlan {
+		resp.Fail(c, 409, "网格缺失或降级，不能创建真实预案启动单")
+		return
+	}
+	batch := "YA" + time.Now().Format("060102150405.000000000")
+	issuer := drUserName(h, c)
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		for _, id := range ids {
+			row := DrFloodLaunch{Batch: batch, PlantID: id, Level: in.Level, Reason: in.Reason, Issuer: issuer, Status: "draft"}
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+			if err := tx.Table("dr_flood_launch_evidence_t29dr3").Create(&t29dr3LaunchEvidence{Batch: batch, PlantID: id, RunID: grid.RunID, RainMm: in.RainMm, Hours: in.Hours, AsOf: *grid.AsOf}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, 500, "启动草稿保存失败")
+		return
+	}
+	resp.OK(c, gin.H{"batch": batch, "plants": len(ids), "status": "draft", "source": grid.Source,
+		"isDemo": false, "asOf": grid.AsOf, "canConfirm": true, "gridRunId": grid.RunID})
+}
+
+func (h *H) t29dr3BizFloodLaunches(c *gin.Context) {
+	ids := drScopePlantIDs(c)
+	var rows []DrFloodLaunch
+	if h.DB.Where("plant_id IN ?", ids).Order("id desc").Limit(200).Find(&rows).Error != nil {
+		resp.Fail(c, 500, "启动单读取失败")
+		return
+	}
+	var evidence []t29dr3LaunchEvidence
+	h.DB.Table("dr_flood_launch_evidence_t29dr3").Where("plant_id IN ?", ids).Find(&evidence)
+	byBatch := map[string]map[uint]t29dr3LaunchEvidence{}
+	for _, e := range evidence {
+		if byBatch[e.Batch] == nil {
+			byBatch[e.Batch] = map[uint]t29dr3LaunchEvidence{}
+		}
+		byBatch[e.Batch][e.PlantID] = e
+	}
+	out := []gin.H{}
+	grouped := map[string]gin.H{}
+	for _, row := range rows {
+		item := grouped[row.Batch]
+		e, hasEvidence := byBatch[row.Batch][row.PlantID]
+		isDemo := !hasEvidence || e.IsDemo
+		if item == nil {
+			item = gin.H{"batch": row.Batch, "level": row.Level, "reason": row.Reason, "issuer": row.Issuer,
+				"status": row.Status, "createdAt": row.CreatedAt, "plants": 0,
+				"source": "measured", "isDemo": false, "asOf": e.AsOf, "gridRunId": e.RunID}
+			grouped[row.Batch] = item
+			out = append(out, item)
+		}
+		item["plants"] = item["plants"].(int) + 1
+		if isDemo {
+			item["source"], item["isDemo"], item["asOf"] = "seed", true, row.CreatedAt
+		}
+	}
+	resp.OK(c, out)
+}
+
+func (h *H) t29dr3BizFloodLaunchUpdate(c *gin.Context) {
+	var in struct {
+		Status string `json:"status"`
+	}
+	if c.ShouldBindJSON(&in) != nil || (in.Status != "confirmed" && in.Status != "cancelled" && in.Status != "closed") {
+		resp.Fail(c, 400, "状态非法")
+		return
+	}
+	permission := "safety.hazard.handle"
+	if in.Status == "confirmed" || in.Status == "closed" {
+		permission = "safety.hazard.accept"
+	}
+	if !bizCheckBtn(c, permission) {
+		return
+	}
+	ids := drScopePlantIDs(c)
+	var rows []DrFloodLaunch
+	if h.DB.Where("batch = ? AND plant_id IN ?", c.Param("batch"), ids).Find(&rows).Error != nil {
+		resp.Fail(c, 500, "启动单读取失败")
+		return
+	}
+	if len(rows) == 0 {
+		resp.Fail(c, 404, "启动单不存在或无权访问")
+		return
+	}
+	pids := []uint{}
+	cur := rows[0].Status
+	for _, row := range rows {
+		if row.Status != cur {
+			resp.Fail(c, 409, "各厂站状态不一致，请按厂站办理")
+			return
+		}
+		pids = append(pids, row.PlantID)
+	}
+	if !((cur == "draft" && (in.Status == "confirmed" || in.Status == "cancelled")) || (cur == "confirmed" && in.Status == "closed")) {
+		resp.Fail(c, 409, "当前状态不能执行该操作")
+		return
+	}
+	if in.Status == "confirmed" {
+		var evidence []t29dr3LaunchEvidence
+		if h.DB.Table("dr_flood_launch_evidence_t29dr3").Where("batch = ? AND plant_id IN ?", c.Param("batch"), pids).Find(&evidence).Error != nil || len(evidence) != len(rows) {
+			resp.Fail(c, 409, "演示启动单无真实网格依据，不能确认")
+			return
+		}
+		runID := evidence[0].RunID
+		for _, e := range evidence {
+			if e.IsDemo || e.RunID == "" || e.RunID != runID || e.RainMm <= 0 || e.Hours <= 0 || e.RainMm != evidence[0].RainMm || e.Hours != evidence[0].Hours {
+				resp.Fail(c, 409, "演示启动单不能确认真实预案")
+				return
+			}
+		}
+		if !h.t29dr3ReadGrid(pids, evidence[0].RainMm, evidence[0].Hours, runID).CanTriggerRealPlan {
+			resp.Fail(c, 409, "网格结果已缺失、过期或降级，不能确认真实预案")
+			return
+		}
+	}
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		r := tx.Model(&DrFloodLaunch{}).Where("batch = ? AND plant_id IN ? AND status = ?", c.Param("batch"), pids, cur).
+			Updates(map[string]any{"status": in.Status, "updated_at": time.Now()})
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected != int64(len(rows)) {
+			return errors.New("启动单状态已变化")
+		}
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, 409, "启动单流转失败，请刷新后重试")
+		return
+	}
+	resp.OK(c, gin.H{"batch": c.Param("batch"), "status": in.Status})
+}
+
+func (h *H) t29dr3FloodCheckIn(c *gin.Context) {
+	var in struct {
+		EventID uint     `json:"eventId"`
+		Qty     float64  `json:"qty"`
+		Lng     *float64 `json:"lng"`
+		Lat     *float64 `json:"lat"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.EventID == 0 || in.Qty <= 0 || !t29dr3Finite(in.Qty) ||
+		(in.Lng == nil) != (in.Lat == nil) || (in.Lng != nil && (!t29dr3Finite(*in.Lng) || !t29dr3Finite(*in.Lat) || *in.Lng < -180 || *in.Lng > 180 || *in.Lat < -90 || *in.Lat > 90)) {
+		resp.Fail(c, 400, "必须指定事件、有效数量及完整签到坐标（可不填坐标）")
+		return
+	}
+	var deploy DrFloodDeploy
+	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), drScopePlantIDs(c)).First(&deploy).Error != nil {
+		resp.Fail(c, 404, "布防记录不存在或无权访问")
+		return
+	}
+	var event DrFloodEvent
+	if h.DB.Where("id = ? AND plant_id = ?", in.EventID, deploy.PlantID).First(&event).Error != nil ||
+		(deploy.WaterlogPointID != 0 && event.WaterlogPointID != deploy.WaterlogPointID) {
+		resp.Fail(c, 404, "事件与布防厂站或易涝点不匹配")
+		return
+	}
+	if event.Status == "drained" || in.Qty > deploy.AssignedQty {
+		resp.Fail(c, 409, "事件已结束或签到数量超过布防数量")
+		return
+	}
+	// 现有布防和积水事件均为种子，人工签到不能把演示任务提升为考核事实。
+	source, isDemo := "missing", true
+	if in.Lng != nil {
+		source = "measured"
+	}
+	checkIn := t29dr3CheckIn{PlantID: deploy.PlantID, DeployID: deploy.ID, EventID: event.ID, Qty: in.Qty,
+		Lng: in.Lng, Lat: in.Lat, Source: source, IsDemo: isDemo, AsOf: time.Now(), UserID: mw.Get(c).UserID}
+	if h.DB.Table("dr_flood_checkins_t29dr3").Create(&checkIn).Error != nil {
+		resp.Fail(c, 500, "签到事件保存失败")
+		return
+	}
+	resp.OK(c, checkIn)
+}
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		drFloodExtMigrate(h)
+		h.t29dr3RegisterBizFlood(a)
 		g := a.Group("/drainage/flood")
 		g.GET("/waterlog", h.drFloodWaterlog)
 		g.GET("/waterlog/:id/manhole-series", h.drFloodManholeSeries)
@@ -121,6 +534,7 @@ type DrFloodDeploy struct {
 	PlantID         uint       `gorm:"index" json:"plantId"`
 	ResourceID      uint       `gorm:"index" json:"resourceId"`
 	WaterlogPointID uint       `gorm:"index" json:"waterlogPointId"`
+	EventID         uint       `gorm:"-" json:"eventId"`
 	ResourceName    string     `gorm:"size:64" json:"resourceName"`
 	Kind            string     `gorm:"size:16" json:"kind"`
 	TargetPointName string     `gorm:"size:64" json:"targetPointName"`
@@ -131,6 +545,10 @@ type DrFloodDeploy struct {
 	Lng             float64    `json:"lng"`
 	Lat             float64    `json:"lat"`
 	Source          string     `gorm:"-" json:"source"` // 当前仅有种子布防记录。
+	LocationSource  string     `gorm:"-" json:"locationSource"`
+	Location        gin.H      `gorm:"-" json:"location"`
+	IsDemo          bool       `gorm:"-" json:"isDemo"`
+	AsOf            *time.Time `gorm:"-" json:"asOf"`
 }
 
 func (DrFloodDeploy) TableName() string { return "dr_flood_deploy" }
@@ -183,6 +601,15 @@ func drFloodExtMigrate(h *H) {
 	if err := h.DB.AutoMigrate(&DrWaterlogExt{}, &DrFloodDeploy{}, &DrFloodEvent{}, &DrTyphoonTrack{}); err != nil {
 		log.Printf("[drainage-flood] automigrate: %v", err)
 		return
+	}
+	for _, tableModel := range []struct {
+		table string
+		model any
+	}{{"dr_flood_grid_results_t29dr3", &t29dr3GridRecord{}}, {"dr_flood_launch_evidence_t29dr3", &t29dr3LaunchEvidence{}}, {"dr_flood_checkins_t29dr3", &t29dr3CheckIn{}}} {
+		if err := h.DB.Table(tableModel.table).AutoMigrate(tableModel.model); err != nil {
+			log.Printf("[drainage-flood] %s automigrate: %v", tableModel.table, err)
+			return
+		}
 	}
 	drSeedFloodLaunchesIfEmpty(h)
 	drSeedWaterlogExtIfEmpty(h)
@@ -382,15 +809,10 @@ func drSeedFloodDeployIfEmpty(h *H) {
 		}
 		targetName := r.Name + "片区值守点"
 		var wpID uint
-		lng, lat := r.Lng, r.Lat
 		if ps := ptByPlant[r.PlantID]; len(ps) > 0 {
 			wp := ps[i%len(ps)]
 			wpID = wp.ID
 			targetName = wp.Name
-			if drHash01(uint64(r.ID)*7) > 0.25 {
-				lng = wp.Lng + (drHash01(uint64(r.ID)*13)-0.5)*0.002
-				lat = wp.Lat + (drHash01(uint64(r.ID)*17)-0.5)*0.002
-			}
 		}
 		roll := drHash01(uint64(r.ID) * 31)
 		st := "已到岗"
@@ -419,8 +841,8 @@ func drSeedFloodDeployIfEmpty(h *H) {
 			CheckedInQty:    checkedQty,
 			Status:          st,
 			CheckedInAt:     checkedAt,
-			Lng:             lng,
-			Lat:             lat,
+			Lng:             0,
+			Lat:             0,
 		})
 	}
 	if len(rows) > 0 {
@@ -559,17 +981,21 @@ func drSeedTyphoonIfEmpty(h *H) {
 
 // DrWaterlogManholeSnap 易涝点关联周边窨井（X36）
 type DrWaterlogManholeSnap struct {
-	ManholeID   uint    `json:"manholeId"`
-	PointID     uint    `json:"pointId"`
-	Code        string  `json:"code"`
-	Name        string  `json:"name"`
-	DistM       float64 `json:"distM"`
-	LevelM      float64 `json:"levelM"`
-	LimitM      float64 `json:"limitM"`
-	Online      bool    `json:"online"`
-	Over        bool    `json:"over"`
-	LeadMinutes int     `json:"leadMinutes"`
-	WarnAhead   bool    `json:"warnAhead"` // 窨井已超限且地面尚未严重积水(<=15cm)
+	ManholeID   uint       `json:"manholeId"`
+	PointID     uint       `json:"pointId"`
+	Code        string     `json:"code"`
+	Name        string     `json:"name"`
+	DistM       float64    `json:"distM"`
+	LevelM      float64    `json:"levelM"`
+	LimitM      float64    `json:"limitM"`
+	Online      bool       `json:"online"`
+	Over        bool       `json:"over"`
+	LeadMinutes int        `json:"leadMinutes"`
+	WarnAhead   bool       `json:"warnAhead"` // 窨井已超限且地面尚未严重积水(<=15cm)
+	Source      string     `json:"source"`
+	IsDemo      bool       `json:"isDemo"`
+	AsOf        *time.Time `json:"asOf"`
+	Observation gin.H      `json:"observation"`
 }
 
 // DrWaterlogCamSnap 易涝点关联视频通道（F02）
@@ -581,34 +1007,39 @@ type DrWaterlogCamSnap struct {
 
 // DrWaterlogSnap 易涝点完整结构化快照（F02/X36 + 供第 4 批水利联排 Y10 消费）
 type DrWaterlogSnap struct {
-	ID               uint                  `json:"id"`
-	Code             string                `json:"code"`
-	Name             string                `json:"name"`
-	Road             string                `json:"road"`
-	PlantID          uint                  `json:"plantId"`
-	Plant            string                `json:"plant"`
-	ZoneID           uint                  `json:"zoneId"`
-	Lng              float64               `json:"lng"`
-	Lat              float64               `json:"lat"`
-	DepthCm          float64               `json:"depthCm"`
-	DurationMin      int                   `json:"durationMin"`
-	Max7dCm          float64               `json:"max7dCm"`
-	Source           string                `json:"source"` // iot=新鲜物联网读数 | stale=过期物联网读数 | seed=演示种子读数
-	ObservedAt       *time.Time            `json:"observedAt"`
-	Freshness        string                `json:"freshness"` // fresh|stale|demo，与 source 共同说明可用性
-	FreshnessMinutes *int                  `json:"freshnessMinutes"`
-	HistMaxCm        float64               `json:"histMaxCm"`
-	Level            string                `json:"level"`      // none|blue|yellow|red
-	LevelLabel       string                `json:"levelLabel"` // 无积水|蓝色轻度|黄色中度|红色重度
-	PumpID           uint                  `json:"pumpId"`
-	PumpName         string                `json:"pumpName"`
-	Imperv           float64               `json:"imperv"`
-	River            string                `json:"river"`
-	StopDrainLevelM  float64               `json:"stopDrainLevelM"` // 外江顶托停排水位 m（Y10 联排使用）
-	OnePointPolicy   string                `json:"onePointPolicy"`
-	PolicyStatus     string                `json:"policyStatus"`
-	Camera           DrWaterlogCamSnap     `json:"camera"`
-	Manhole          DrWaterlogManholeSnap `json:"manhole"`
+	ID                uint                  `json:"id"`
+	Code              string                `json:"code"`
+	Name              string                `json:"name"`
+	Road              string                `json:"road"`
+	PlantID           uint                  `json:"plantId"`
+	Plant             string                `json:"plant"`
+	ZoneID            uint                  `json:"zoneId"`
+	Lng               float64               `json:"lng"`
+	Lat               float64               `json:"lat"`
+	DepthCm           float64               `json:"depthCm"`
+	DurationMin       int                   `json:"durationMin"`
+	Max7dCm           float64               `json:"max7dCm"`
+	Source            string                `json:"source"` // iot=新鲜物联网读数 | stale=过期物联网读数 | seed=演示种子读数
+	MeasurementSource string                `json:"measurementSource"`
+	IsDemo            bool                  `json:"isDemo"`
+	ObservedAt        *time.Time            `json:"observedAt"`
+	AsOf              *time.Time            `json:"asOf"`
+	History           gin.H                 `json:"history"`
+	Observation       gin.H                 `json:"observation"`
+	Freshness         string                `json:"freshness"` // fresh|stale|demo，与 source 共同说明可用性
+	FreshnessMinutes  *int                  `json:"freshnessMinutes"`
+	HistMaxCm         float64               `json:"histMaxCm"`
+	Level             string                `json:"level"`      // none|blue|yellow|red
+	LevelLabel        string                `json:"levelLabel"` // 无积水|蓝色轻度|黄色中度|红色重度
+	PumpID            uint                  `json:"pumpId"`
+	PumpName          string                `json:"pumpName"`
+	Imperv            float64               `json:"imperv"`
+	River             string                `json:"river"`
+	StopDrainLevelM   float64               `json:"stopDrainLevelM"` // 外江顶托停排水位 m（Y10 联排使用）
+	OnePointPolicy    string                `json:"onePointPolicy"`
+	PolicyStatus      string                `json:"policyStatus"`
+	Camera            DrWaterlogCamSnap     `json:"camera"`
+	Manhole           DrWaterlogManholeSnap `json:"manhole"`
 }
 
 const (
@@ -620,7 +1051,7 @@ const (
 	drFloodWetDepthCm    = 0.5
 	drFloodYellowDepthCm = 15.0
 	drFloodRedDepthCm    = 27.0
-	drFloodIoTFreshAfter = drWlIotFresh // 超过 30 分钟没有有效报文即视为陈旧。
+	drFloodIoTFreshAfter = 15 * time.Minute // 最小新鲜度窗口；有采集周期时取其 3 倍与该窗口的大者。
 )
 
 func drFloodObservationSource(hasIoT bool, observedAt, now time.Time) string {
@@ -646,6 +1077,8 @@ func drFloodFreshnessLabel(source string) string {
 		return "fresh"
 	case drFloodSourceStale:
 		return "stale"
+	case "missing":
+		return "missing"
 	default:
 		return "demo"
 	}
@@ -666,72 +1099,104 @@ func drFloodDepthLevel(depthCm float64) string {
 }
 
 var drDepthLabels = map[string]string{
-	"none":   "无积水",
-	"blue":   "蓝色轻度(0.5–15cm)",
-	"yellow": "黄色中度(15–27cm)",
-	"red":    "红色重度(>27cm)",
+	"missing": "缺测",
+	"none":    "无积水",
+	"blue":    "蓝色轻度(0.5–15cm)",
+	"yellow":  "黄色中度(15–27cm)",
+	"red":     "红色重度(>27cm)",
 }
 
-// drWaterlogIotLatest 读取易涝点绑定测点最近一条质量正常的读数，用于区分过期 IoT 值与演示种子。
-func (h *H) drWaterlogIotLatest(wids []uint) map[uint]drWlIot {
+// t29dr3MeasuredLatest 仅接受同厂、同点编码、质量正常且未过期的 MQTT 最新值。
+// 绑定的采集周期可放宽窗口至 3 个周期；所有依赖表均只读，缺表或读失败不报 500。
+func (h *H) t29dr3MeasuredLatest(points []model.MonitorPoint) map[uint]drWlIot {
 	out := map[uint]drWlIot{}
-	if len(wids) == 0 || !h.DB.Migrator().HasTable("monitor_readings") {
+	if len(points) == 0 || !h.DB.Migrator().HasTable("iot_point_latest") {
 		return out
 	}
-	code2w := make(map[string]uint, len(wids))
-	codes := make([]string, 0, len(wids))
-	for _, id := range wids {
-		code := iotPtCode("W", id, "d")
-		code2w[code] = id
-		codes = append(codes, code)
+	ids := make([]uint, 0, len(points))
+	byID := map[uint]model.MonitorPoint{}
+	for _, point := range points {
+		ids = append(ids, point.ID)
+		byID[point.ID] = point
 	}
-	var mps []model.MonitorPoint
-	h.DB.Select("id, code").Where("code IN ?", codes).Find(&mps)
-	mp2w := make(map[uint]uint, len(mps))
-	mpIDs := make([]uint, 0, len(mps))
-	for _, mp := range mps {
-		if wid, ok := code2w[mp.Code]; ok {
-			mp2w[mp.ID] = wid
-			mpIDs = append(mpIDs, mp.ID)
+	sampleSecs := map[uint]int64{}
+	if h.DB.Migrator().HasTable("iot_bind") && h.DB.Migrator().HasTable("iot_device") && h.DB.Migrator().HasTable("iot_property") {
+		var cycles []struct {
+			PointID   uint
+			SampleSec int64
+		}
+		if h.DB.Raw("SELECT b.target_id AS point_id, MAX(p.sample_sec) AS sample_sec FROM iot_bind b JOIN monitor_points m ON m.id = b.target_id AND m.code = b.target_code JOIN iot_device d ON d.iot_code = b.iot_code AND d.plant_id = m.plant_id AND d.product_key = b.product_key JOIN iot_property p ON p.product_key = b.product_key AND p.code = b.prop_code WHERE b.target = 'monitor' AND b.target_id IN ? GROUP BY b.target_id", ids).Scan(&cycles).Error == nil {
+			for _, cycle := range cycles {
+				sampleSecs[cycle.PointID] = cycle.SampleSec
+			}
 		}
 	}
-	if len(mpIDs) == 0 {
+	var rows []struct {
+		PointID   uint
+		PlantID   uint
+		PointCode string
+		Value     *float64
+		RecvTS    time.Time
+	}
+	if h.DB.Raw("SELECT point_id, plant_id, point_code, value, recv_ts FROM iot_point_latest WHERE point_id IN ? AND source = 'mqtt' AND q = 0 AND value IS NOT NULL", ids).Scan(&rows).Error != nil {
 		return out
 	}
-	cond := "point_id IN ?"
-	args := []any{mpIDs}
-	hasQuality := h.DB.Migrator().HasColumn("monitor_readings", "q")
-	if hasQuality {
-		cond += " AND q = ?"
-		args = append(args, iotQOK)
-	}
-	type readingRow struct {
-		PointID uint
-		Value   float64
-		TS      time.Time
-	}
-	var rows []readingRow
-	query := "SELECT r.point_id, r.value, r.ts FROM monitor_readings r JOIN (SELECT point_id, MAX(ts) AS mt FROM monitor_readings WHERE " + cond + " GROUP BY point_id) m ON m.point_id = r.point_id AND m.mt = r.ts"
-	if hasQuality {
-		query += " WHERE r.q = ?"
-		args = append(args, iotQOK)
-	}
-	h.DB.Raw(query, args...).Scan(&rows)
+	now := time.Now()
 	for _, row := range rows {
-		wid, ok := mp2w[row.PointID]
-		if !ok {
+		point, ok := byID[row.PointID]
+		maxAgeSeconds := math.Max(15*60, 3*float64(sampleSecs[row.PointID]))
+		if !ok || row.PlantID != point.PlantID || row.PointCode != point.Code || row.Value == nil ||
+			!t29dr3Finite(*row.Value*100) || row.RecvTS.IsZero() || row.RecvTS.After(now) || now.Sub(row.RecvTS).Seconds() > maxAgeSeconds {
 			continue
 		}
-		prev := out[wid]
-		if prev.At.IsZero() || row.TS.After(prev.At) || (row.TS.Equal(prev.At) && row.Value > prev.Depth) {
-			out[wid] = drWlIot{Depth: row.Value, At: row.TS}
+		out[row.PointID] = drWlIot{Depth: *row.Value, At: row.RecvTS}
+	}
+	return out
+}
+
+// drWaterlogIotLatest 保留原签名，仅从最新值表取水深；历史续写不再代表实时读数。
+func (h *H) drWaterlogIotLatest(wids []uint) map[uint]drWlIot {
+	out := map[uint]drWlIot{}
+	if len(wids) == 0 {
+		return out
+	}
+	var waterlogs []DrWaterlogPoint
+	if h.DB.Select("id, plant_id").Where("id IN ?", wids).Find(&waterlogs).Error != nil {
+		return out
+	}
+	byCode := map[string]DrWaterlogPoint{}
+	codes := make([]string, 0, len(waterlogs))
+	for _, waterlog := range waterlogs {
+		code := iotPtCode("W", waterlog.ID, "d")
+		byCode[code] = waterlog
+		codes = append(codes, code)
+	}
+	if len(codes) == 0 {
+		return out
+	}
+	var points []model.MonitorPoint
+	if h.DB.Where("code IN ?", codes).Find(&points).Error != nil {
+		return out
+	}
+	valid := make([]model.MonitorPoint, 0, len(points))
+	waterlogByMonitor := map[uint]uint{}
+	for _, point := range points {
+		waterlog := byCode[point.Code]
+		if point.PlantID == waterlog.PlantID && point.Kind == "iot" && point.Target == "waterlog" && point.TargetID == waterlog.ID && point.Unit == "cm" {
+			valid = append(valid, point)
+			waterlogByMonitor[point.ID] = waterlog.ID
+		}
+	}
+	for pointID, reading := range h.t29dr3MeasuredLatest(valid) {
+		if reading.Depth >= 0 {
+			out[waterlogByMonitor[pointID]] = reading
 		}
 	}
 	return out
 }
 
 // drWaterlogSnapshot 内部共用查询：供 /drainage/flood/waterlog 与第 4 批水利联排(Y10)调用。
-// 新鲜 IoT 优先；没有新鲜 IoT 时先使用演示种子（source=seed）；无种子可用时才展示过期 IoT（source=stale）。
+// 有效 MQTT 最新值优先；不可用时仅展示明确标注的种子，连种子也没有则缺测。
 func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 	if len(ids) == 0 {
 		return []DrWaterlogSnap{}, time.Time{}
@@ -756,13 +1221,14 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 		}
 	}
 	mpMap := map[uint]model.MonitorPoint{}
+	var manholePoints []model.MonitorPoint
 	if len(mpIDs) > 0 {
-		var mps []model.MonitorPoint
-		h.DB.Where("id IN ?", mpIDs).Find(&mps)
-		for _, mp := range mps {
+		h.DB.Where("id IN ? AND plant_id IN ?", mpIDs, ids).Find(&manholePoints)
+		for _, mp := range manholePoints {
 			mpMap[mp.ID] = mp
 		}
 	}
+	manholeLatest := h.t29dr3MeasuredLatest(manholePoints)
 	// 取最近 72h 读数算当前积水深度、持续分钟与 7 日峰值
 	var rds []DrWaterlogReading
 	h.DB.Where("point_id IN ?", pids).Order("point_id, ts desc").Find(&rds)
@@ -799,20 +1265,10 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 	}
 	now := time.Now()
 	srcMap := map[uint]string{}
-	iotStats := h.drWaterlogIot(pids, now)
 	for wid, iv := range h.drWaterlogIotLatest(pids) {
-		src := drFloodObservationSource(true, iv.At, now)
-		// 保留既有种子回退约定；只有无种子时才用陈旧 IoT 值作参考。
-		if iv.At.IsZero() || (src != drFloodSourceIoT && !observedAtMap[wid].IsZero()) {
-			continue
-		}
-		// 当前值使用内外层均过滤质量码的查询，避免同时间戳的坏质量记录混入。
+		src := drFloodSourceIoT // 最新值查询已按 max(15分钟, 3倍采集周期) 校验。
 		latestMap[wid] = iv.Depth
-		max7dMap[wid], durMinMap[wid] = 0, 0 // 陈旧值不拼接种子峰值和持续时长。
-		if src == drFloodSourceIoT {
-			max7dMap[wid] = iotStats[wid].Max7d
-			durMinMap[wid] = iotStats[wid].DurMin
-		}
+		max7dMap[wid], durMinMap[wid] = 0, 0 // 实测最新值不拼接种子峰值和持续时长。
 		srcMap[wid] = src
 		observedAtMap[wid] = iv.At
 		if iv.At.After(asOf) {
@@ -826,6 +1282,18 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 		src := srcMap[p.ID]
 		if src == "" {
 			src = drFloodSourceSeed
+			if observedAtMap[p.ID].IsZero() {
+				src = "missing"
+			}
+		}
+		measurementSource := src
+		if src == drFloodSourceIoT {
+			measurementSource = "measured"
+		}
+		history := gin.H{"max7dCm": drRound2(max7dMap[p.ID]), "durationMin": durMinMap[p.ID],
+			"source": "seed", "isDemo": true, "asOf": observedAtMap[p.ID]}
+		if measurementSource == "measured" || measurementSource == "missing" {
+			history = gin.H{"max7dCm": nil, "durationMin": nil, "source": "missing", "isDemo": false, "asOf": nil}
 		}
 		observedAt := observedAtMap[p.ID]
 		var observedAtPtr *time.Time
@@ -836,53 +1304,67 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 			freshnessMinutes = &minutes
 		}
 		lv := drFloodDepthLevel(d)
+		observation := gin.H{"depthCm": d, "source": measurementSource, "isDemo": src == drFloodSourceSeed, "asOf": observedAtPtr}
+		if measurementSource == "missing" {
+			observation["depthCm"] = nil
+			lv = "missing"
+		}
 		e := extMap[p.ID]
 		mhSnap := DrWaterlogManholeSnap{
 			ManholeID:   e.ManholeID,
 			PointID:     e.ManholePointID,
 			DistM:       e.ManholeDistM,
 			LeadMinutes: e.LeadMinutes,
+			Source:      "missing",
+			Observation: gin.H{"levelM": nil, "source": "missing", "isDemo": false, "asOf": nil},
 		}
-		if mp, ok := mpMap[e.ManholePointID]; ok {
+		if mp, ok := mpMap[e.ManholePointID]; ok && mp.PlantID == p.PlantID && mp.Target == "manhole" && mp.TargetID == e.ManholeID && mp.Unit == "m" {
 			mhSnap.Code = mp.Code
 			mhSnap.Name = mp.Name
 			mhSnap.LevelM = drRound2(mp.Last)
 			mhSnap.LimitM = drRound2(mp.Limit)
-			mhSnap.Online = mp.Online
-			if mp.Limit > 0 && mp.Last > mp.Limit {
-				mhSnap.Over = true
-				if src == drFloodSourceIoT && d <= drFloodYellowDepthCm {
-					mhSnap.WarnAhead = true
-				}
+			mhSnap.Source, mhSnap.IsDemo = "seed", true
+			mhSnap.Observation = gin.H{"levelM": mhSnap.LevelM, "source": "seed", "isDemo": true, "asOf": nil}
+			if reading, ok := manholeLatest[mp.ID]; ok {
+				mhSnap.LevelM, mhSnap.Online = drRound2(reading.Depth), true
+				mhSnap.Source, mhSnap.IsDemo, mhSnap.AsOf = "measured", false, &reading.At
+				mhSnap.Observation = gin.H{"levelM": mhSnap.LevelM, "source": "measured", "isDemo": false, "asOf": reading.At}
+				mhSnap.Over = mp.Limit > 0 && reading.Depth > mp.Limit
+				mhSnap.WarnAhead = mhSnap.Over && src == drFloodSourceIoT && d <= drFloodYellowDepthCm
 			}
 		}
 		out = append(out, DrWaterlogSnap{
-			ID:               p.ID,
-			Code:             p.Code,
-			Name:             p.Name,
-			Road:             p.Road,
-			PlantID:          p.PlantID,
-			Plant:            names[p.PlantID],
-			ZoneID:           p.ZoneID,
-			Lng:              p.Lng,
-			Lat:              p.Lat,
-			DepthCm:          d,
-			DurationMin:      durMinMap[p.ID],
-			Max7dCm:          drRound2(max7dMap[p.ID]),
-			Source:           src,
-			ObservedAt:       observedAtPtr,
-			Freshness:        drFloodFreshnessLabel(src),
-			FreshnessMinutes: freshnessMinutes,
-			HistMaxCm:        p.HistMax,
-			Level:            lv,
-			LevelLabel:       drDepthLabels[lv],
-			PumpID:           p.PumpID,
-			PumpName:         p.PumpName,
-			Imperv:           p.Imperv,
-			River:            e.River,
-			StopDrainLevelM:  e.StopDrainLevelM,
-			OnePointPolicy:   e.OnePointPolicy,
-			PolicyStatus:     e.PolicyStatus,
+			ID:                p.ID,
+			Code:              p.Code,
+			Name:              p.Name,
+			Road:              p.Road,
+			PlantID:           p.PlantID,
+			Plant:             names[p.PlantID],
+			ZoneID:            p.ZoneID,
+			Lng:               p.Lng,
+			Lat:               p.Lat,
+			DepthCm:           d,
+			DurationMin:       durMinMap[p.ID],
+			Max7dCm:           drRound2(max7dMap[p.ID]),
+			Source:            src,
+			MeasurementSource: measurementSource,
+			IsDemo:            src == drFloodSourceSeed || src == drFloodSourceStale,
+			ObservedAt:        observedAtPtr,
+			AsOf:              observedAtPtr,
+			History:           history,
+			Observation:       observation,
+			Freshness:         drFloodFreshnessLabel(src),
+			FreshnessMinutes:  freshnessMinutes,
+			HistMaxCm:         p.HistMax,
+			Level:             lv,
+			LevelLabel:        drDepthLabels[lv],
+			PumpID:            p.PumpID,
+			PumpName:          p.PumpName,
+			Imperv:            p.Imperv,
+			River:             e.River,
+			StopDrainLevelM:   e.StopDrainLevelM,
+			OnePointPolicy:    e.OnePointPolicy,
+			PolicyStatus:      e.PolicyStatus,
 			Camera: DrWaterlogCamSnap{
 				Code:   e.CameraCode,
 				Name:   e.CameraName,
@@ -899,7 +1381,7 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 func (h *H) drFloodWaterlog(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"points": []DrWaterlogSnap{}, "summary": gin.H{"total": 0}})
+		resp.OK(c, gin.H{"points": []DrWaterlogSnap{}, "source": "missing", "isDemo": false, "asOf": nil, "summary": gin.H{"total": 0, "source": "missing", "isDemo": false, "asOf": nil}})
 		return
 	}
 	snaps, asOf := h.drWaterlogSnapshot(ids)
@@ -907,7 +1389,9 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 	rvFilt := strings.TrimSpace(c.Query("river"))
 	minDepth, _ := strconv.ParseFloat(c.DefaultQuery("minDepth", "-1"), 64)
 
-	var filtered []DrWaterlogSnap
+	filtered := []DrWaterlogSnap{}
+	var measuredAt *time.Time
+	source, isDemo := "missing", false
 	cntLv := map[string]int{"none": 0, "blue": 0, "yellow": 0, "red": 0}
 	displayCntLv := map[string]int{"none": 0, "blue": 0, "yellow": 0, "red": 0}
 	sourceCounts := map[string]int{drFloodSourceIoT: 0, drFloodSourceSeed: 0, drFloodSourceStale: 0}
@@ -915,7 +1399,16 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 	for _, s := range snaps {
 		displayCntLv[s.Level]++
 		sourceCounts[s.Source]++
+		if s.IsDemo {
+			source, isDemo = "seed", true
+		}
 		if s.Source == drFloodSourceIoT {
+			if !isDemo {
+				source = "measured"
+			}
+			if measuredAt == nil || (s.AsOf != nil && s.AsOf.After(*measuredAt)) {
+				measuredAt = s.AsOf
+			}
 			cntLv[s.Level]++
 		}
 		if s.Manhole.WarnAhead {
@@ -944,10 +1437,20 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 		}
 		return filtered[i].ID < filtered[j].ID
 	})
+	assessment := gin.H{"source": "missing", "isDemo": false, "asOf": nil, "red": nil, "yellow": nil, "blue": nil, "none": nil, "eligiblePoints": 0}
+	if measuredAt != nil {
+		assessment = gin.H{"source": "measured", "isDemo": false, "asOf": measuredAt, "red": cntLv["red"], "yellow": cntLv["yellow"], "blue": cntLv["blue"], "none": cntLv["none"], "eligiblePoints": sourceCounts[drFloodSourceIoT]}
+	}
+	var displayAt *time.Time
+	if !asOf.IsZero() {
+		displayAt = &asOf
+	}
 	resp.OK(c, gin.H{
 		"note":       "易涝点分级标准：无积水≤0.5cm、蓝色(轻度)0.5–15cm、黄色(中度)15–27cm、红色(重度)>27cm；实时预警只统计 freshness=fresh 的 iot 读数，seed 为演示、stale 为陈旧；窨井液位先于地面积水上涨（X36）",
-		"dataSource": "monitor_readings（水深 IoT）+ dr_waterlog_readings（演示回退）+ monitor_points（关联窨井）+ dr_waterlog_ext",
-		"asOf":       asOf,
+		"dataSource": "iot_point_latest（MQTT/q=0/同厂同点/新鲜）+ dr_waterlog_readings（seed 演示）+ dr_waterlog_ext",
+		"asOf":       displayAt,
+		"source":     source,
+		"isDemo":     isDemo,
 		"thresholds": gin.H{"blueCm": drFloodWetDepthCm, "yellowCm": drFloodYellowDepthCm, "redCm": drFloodRedDepthCm, "iotFreshMinutes": int(drFloodIoTFreshAfter / time.Minute)},
 		"summary": gin.H{
 			"total":          len(snaps),
@@ -959,7 +1462,10 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 			"sourceCounts":   sourceCounts,
 			"manholeAhead":   aheadCount,
 			"cameraOnline":   camOn,
-			"policyDoneRate": drRound2(float64(policyDone) / math.Max(1, float64(len(snaps))) * 100),
+			"policyDoneRate": nil,
+			"assessment":     assessment,
+			"source":         "seed", "isDemo": true, "asOf": nil,
+			"demoSummary": gin.H{"policyDoneRate": drRound2(float64(policyDone) / math.Max(1, float64(len(snaps))) * 100), "source": "seed", "isDemo": true, "asOf": nil},
 		},
 		"points": filtered,
 	})
@@ -968,83 +1474,73 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 // ---------- 接口 2：GET /drainage/flood/waterlog/:id/manhole-series（X36 关联曲线）----------
 
 func (h *H) drFloodManholeSeries(c *gin.Context) {
-	ids := mw.Get(c).PlantIDs
-	if len(ids) == 0 {
-		resp.Fail(c, 404, "易涝点不存在")
-		return
-	}
-	var p DrWaterlogPoint
-	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&p).Error != nil {
+	ids := drScopePlantIDs(c)
+	var point DrWaterlogPoint
+	if len(ids) == 0 || h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&point).Error != nil {
 		resp.Fail(c, 404, "易涝点不存在")
 		return
 	}
 	var ext DrWaterlogExt
-	h.DB.Where("point_id = ?", p.ID).First(&ext)
-	var mp model.MonitorPoint
+	h.DB.Where("point_id = ?", point.ID).First(&ext)
+	var monitor model.MonitorPoint
 	if ext.ManholePointID > 0 {
-		h.DB.Where("id = ?", ext.ManholePointID).First(&mp)
+		h.DB.Where("id = ? AND plant_id = ? AND target = ? AND target_id = ? AND unit = ?", ext.ManholePointID, point.PlantID, "manhole", ext.ManholeID, "m").First(&monitor)
 	}
 	since := time.Now().Add(-72 * time.Hour)
-	var wrs []DrWaterlogReading
-	h.DB.Where("point_id = ? AND ts >= ?", p.ID, since).Order("ts").Find(&wrs)
-	var mrs []model.MonitorReading
-	if mp.ID > 0 {
-		h.DB.Where("point_id = ? AND ts >= ?", mp.ID, since).Order("ts").Find(&mrs)
+	var waterlogs []DrWaterlogReading
+	h.DB.Where("point_id = ? AND ts >= ?", point.ID, since).Order("ts").Find(&waterlogs)
+	var manholes []model.MonitorReading
+	if monitor.ID > 0 {
+		h.DB.Where("point_id = ? AND ts >= ?", monitor.ID, since).Order("ts").Find(&manholes)
 	}
-	tset := map[int64]bool{}
-	wMap := map[int64]float64{}
-	mMap := map[int64]float64{}
-	for _, x := range wrs {
-		k := x.TS.Truncate(time.Hour).Unix()
-		tset[k] = true
-		wMap[k] = x.Depth
-	}
-	for _, x := range mrs {
-		k := x.TS.Truncate(time.Hour).Unix()
-		tset[k] = true
-		mMap[k] = x.Value
-	}
-	keys := make([]int64, 0, len(tset))
-	for k := range tset {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	series := make([]gin.H, 0, len(keys))
-	for i, k := range keys {
-		mv, ok := mMap[k]
-		if !ok {
-			// 若某小时窨井缺少读数但积水有趋势，按近邻平滑仅作对齐显示并标 est
-			mv = mp.Last
-			if mv == 0 {
-				mv = 1.2 + math.Min(2.8, wMap[k]/12)
-			}
-			if i+1 < len(keys) && wMap[keys[i+1]] > wMap[k] {
-				mv += 0.35
-			}
+	// 旧历史表没有 MQTT 来源凭据，只能展示为演示；缺小时不插值、不用 last 回填。
+	keys := map[int64]bool{}
+	waterlogByHour, manholeByHour := map[int64]drWlIot{}, map[int64]drWlIot{}
+	for _, reading := range waterlogs {
+		if !t29dr3Finite(reading.Depth*100) || reading.Depth < 0 {
+			continue
 		}
-		series = append(series, gin.H{
-			"ts":           time.Unix(k, 0),
-			"depthCm":      drRound2(wMap[k]),
-			"manholeLevel": drRound2(mv),
-			"manholeLimit": mp.Limit,
-		})
+		key := reading.TS.Truncate(time.Hour).Unix()
+		keys[key] = true
+		waterlogByHour[key] = drWlIot{Depth: reading.Depth, At: reading.TS}
 	}
-	resp.OK(c, gin.H{
-		"point": p,
-		"manhole": gin.H{
-			"manholeId":   ext.ManholeID,
-			"pointId":     mp.ID,
-			"code":        mp.Code,
-			"name":        mp.Name,
-			"distM":       ext.ManholeDistM,
-			"leadMinutes": ext.LeadMinutes,
-			"limitM":      mp.Limit,
-			"lastM":       mp.Last,
-			"online":      mp.Online,
-		},
-		"note":   fmt.Sprintf("周边窨井 %s（距易涝点 %.0f m）液位响应通常超前地面积水约 %d 分钟（X36）", mp.Code, ext.ManholeDistM, ext.LeadMinutes),
-		"series": series,
-	})
+	for _, reading := range manholes {
+		if !t29dr3Finite(reading.Value * 100) {
+			continue
+		}
+		key := reading.TS.Truncate(time.Hour).Unix()
+		keys[key] = true
+		manholeByHour[key] = drWlIot{Depth: reading.Value, At: reading.TS}
+	}
+	ordered := make([]int64, 0, len(keys))
+	for key := range keys {
+		ordered = append(ordered, key)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
+	series := make([]gin.H, 0, len(ordered))
+	for _, key := range ordered {
+		depth := gin.H{"depthCm": nil, "source": "missing", "isDemo": false, "asOf": nil}
+		level := gin.H{"levelM": nil, "source": "missing", "isDemo": false, "asOf": nil}
+		if reading, ok := waterlogByHour[key]; ok {
+			depth = gin.H{"depthCm": drRound2(reading.Depth), "source": "seed", "isDemo": true, "asOf": reading.At}
+		}
+		if reading, ok := manholeByHour[key]; ok {
+			level = gin.H{"levelM": drRound2(reading.Depth), "source": "seed", "isDemo": true, "asOf": reading.At}
+		}
+		series = append(series, gin.H{"ts": time.Unix(key, 0), "depthCm": depth["depthCm"], "manholeLevel": level["levelM"],
+			"manholeLimit": monitor.Limit, "source": "seed", "isDemo": true, "asOf": time.Unix(key, 0), "depthObservation": depth, "manholeObservation": level})
+	}
+	manhole := gin.H{"manholeId": ext.ManholeID, "pointId": monitor.ID, "code": monitor.Code, "name": monitor.Name,
+		"distM": ext.ManholeDistM, "leadMinutes": ext.LeadMinutes, "limitM": monitor.Limit, "lastM": nil, "online": false,
+		"source": "missing", "isDemo": false, "asOf": nil,
+		"leadTime": gin.H{"minutes": ext.LeadMinutes, "source": "seed", "isDemo": true, "asOf": nil}}
+	if monitor.ID > 0 {
+		if reading, ok := h.t29dr3MeasuredLatest([]model.MonitorPoint{monitor})[monitor.ID]; ok {
+			manhole["lastM"], manhole["online"], manhole["source"], manhole["asOf"] = drRound2(reading.Depth), true, "measured", reading.At
+		}
+	}
+	resp.OK(c, gin.H{"point": point, "manhole": manhole, "series": series, "source": "seed", "isDemo": true, "asOf": nil,
+		"note": "历史曲线仅作演示，缺测小时返回 null；实时窨井液位只认有效 MQTT 最新值，演示超前时间不作为告警事实"})
 }
 
 // ---------- 接口 3：GET /drainage/flood/rain-grade（F01 GB/T 28592-2012）----------
@@ -1139,18 +1635,51 @@ func (h *H) drFloodRainGrade(c *gin.Context) {
 func (h *H) drFloodInundation(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"cells": []gin.H{}, "zones": []gin.H{}})
+		resp.OK(c, gin.H{"cells": []gin.H{}, "zones": []gin.H{}, "gridResult": t29dr3MissingGridResult()})
 		return
 	}
 	rain, _ := strconv.ParseFloat(c.DefaultQuery("rain", "50"), 64)
 	dur, _ := strconv.ParseFloat(c.DefaultQuery("hours", "2"), 64)
-	if rain <= 0 || rain > 300 {
+	if !t29dr3Finite(rain) || rain <= 0 || rain > 300 {
 		rain = 50
 	}
-	if dur <= 0 || dur > 24 {
+	if !t29dr3Finite(dur) || dur <= 0 || dur > 24 {
 		dur = 2
 	}
 	intensity := rain / dur
+	grid := h.t29dr3ReadGrid(ids, rain, dur, "")
+	if grid.Source != "missing" {
+		maxDepth, areaKm2 := 0.0, 0.0
+		zoneCount := map[uint]int{}
+		zoneArea := map[uint]float64{}
+		zoneDepth := map[uint]float64{}
+		for _, cell := range grid.Cells {
+			zoneID := uint(cell["zoneId"].(float64))
+			depth := cell["depthCm"].(float64)
+			if depth > maxDepth {
+				maxDepth = depth
+			}
+			zoneCount[zoneID]++
+			resolution := cell["resolutionM"].(float64)
+			area := resolution * resolution / 1_000_000
+			zoneArea[zoneID] += area
+			areaKm2 += area
+			zoneDepth[zoneID] = math.Max(zoneDepth[zoneID], depth)
+		}
+		for _, zone := range grid.Zones {
+			id := zone["zoneId"].(uint)
+			zone["cells"], zone["areaKm2"], zone["maxDepth"] = zoneCount[id], drRound2(zoneArea[id]), drRound2(zoneDepth[id])
+		}
+		resp.OK(c, gin.H{
+			"caliber":    "导入网格结果（适用性见来源、校准与降级标识）",
+			"gridResult": grid,
+			"note":       "外部网格结果，按来源、分辨率、时间和降级状态展示。",
+			"scenario":   gin.H{"rainMm": rain, "hours": dur, "intensity": drRound2(intensity)},
+			"summary":    gin.H{"gridCells": len(grid.Cells), "areaKm2": drRound2(areaKm2), "maxDepthCm": drRound2(maxDepth), "peakMin": nil, "source": grid.Source, "isDemo": grid.IsDemo, "asOf": grid.AsOf},
+			"zones":      grid.Zones, "cells": grid.Cells,
+		})
+		return
+	}
 
 	var pts []DrWaterlogPoint
 	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&pts)
@@ -1254,8 +1783,9 @@ func (h *H) drFloodInundation(c *gin.Context) {
 	}
 	sort.Slice(zOut, func(i, j int) bool { return zOut[i]["maxDepth"].(float64) > zOut[j]["maxDepth"].(float64) })
 	resp.OK(c, gin.H{
-		"caliber": "预计算网格代理模型（演示口径，非水动力实测）",
-		"note":    fmt.Sprintf("%.0fmm/%.0fh（平均雨强 %.1f mm/h）情景预计算淹没网格：累计淹没网格面积 %.2f km²，最大水深 %.1f cm，最早峰现 %d min", rain, dur, intensity, totalAreaKm2, maxDepthAll, peakMinBest),
+		"caliber":    "预计算网格代理模型（演示口径，非水动力实测）",
+		"gridResult": t29dr3EstimatedDemoGridResult(time.Now(), zOut, cells),
+		"note":       fmt.Sprintf("%.0fmm/%.0fh（平均雨强 %.1f mm/h）情景预计算淹没网格：累计淹没网格面积 %.2f km²，最大水深 %.1f cm，最早峰现 %d min", rain, dur, intensity, totalAreaKm2, maxDepthAll, peakMinBest),
 		"scenario": gin.H{
 			"rainMm":    rain,
 			"hours":     dur,
@@ -1263,6 +1793,8 @@ func (h *H) drFloodInundation(c *gin.Context) {
 		},
 		"summary": gin.H{
 			"gridCells":  len(cells),
+			"source":     "estimated",
+			"isDemo":     true,
 			"areaKm2":    drRound2(totalAreaKm2),
 			"maxDepthCm": drRound2(maxDepthAll),
 			"peakMin":    peakMinBest,
@@ -1471,8 +2003,42 @@ func (h *H) drFloodOps(c *gin.Context) {
 	// 2) F06 布防签到
 	var deploys []DrFloodDeploy
 	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&deploys)
+	deployIDs := make([]uint, 0, len(deploys))
+	for _, deploy := range deploys {
+		deployIDs = append(deployIDs, deploy.ID)
+	}
+	var checkIns []t29dr3CheckIn
+	if len(deployIDs) > 0 {
+		h.DB.Table("dr_flood_checkins_t29dr3").Where("deploy_id IN ? AND plant_id IN ?", deployIDs, ids).Order("as_of desc, id desc").Find(&checkIns)
+	}
+	latestCheckIn := map[uint]t29dr3CheckIn{}
+	for _, checkIn := range checkIns {
+		if _, ok := latestCheckIn[checkIn.DeployID]; !ok {
+			latestCheckIn[checkIn.DeployID] = checkIn
+		}
+	}
 	for i := range deploys {
 		deploys[i].Source = "demo"
+		deploys[i].Lng, deploys[i].Lat = 0, 0
+		deploys[i].CheckedInAt = nil
+		deploys[i].CheckedInQty, deploys[i].EventID = 0, 0
+		deploys[i].Status = "待命"
+		deploys[i].LocationSource = "missing"
+		deploys[i].IsDemo = true
+		deploys[i].Location = gin.H{"lng": nil, "lat": nil, "source": "missing", "isDemo": false, "asOf": nil}
+		if checkIn, ok := latestCheckIn[deploys[i].ID]; ok {
+			deploys[i].EventID = checkIn.EventID
+			deploys[i].CheckedInAt = &checkIn.AsOf
+			deploys[i].CheckedInQty = checkIn.Qty
+			deploys[i].LocationSource = checkIn.Source
+			deploys[i].IsDemo = checkIn.IsDemo
+			deploys[i].AsOf = &checkIn.AsOf
+			deploys[i].Status = "已到岗"
+			if checkIn.Lng != nil && checkIn.Lat != nil {
+				deploys[i].Lng, deploys[i].Lat = *checkIn.Lng, *checkIn.Lat
+				deploys[i].Location = gin.H{"lng": checkIn.Lng, "lat": checkIn.Lat, "source": checkIn.Source, "isDemo": checkIn.IsDemo, "asOf": checkIn.AsOf}
+			}
+		}
 	}
 	checkedIn, pumping, totalAssigned, totalChecked := 0, 0, 0.0, 0.0
 	for _, d := range deploys {
@@ -1519,22 +2085,31 @@ func (h *H) drFloodOps(c *gin.Context) {
 			"items":          preItems,
 		},
 		"deploy": gin.H{
-			"source":       "demo",
-			"total":        len(deploys),
-			"checkedIn":    checkedIn,
-			"pumping":      pumping,
-			"checkRatePct": checkRate,
-			"assignedQty":  totalAssigned,
-			"checkedInQty": totalChecked,
-			"items":        deploys,
+			"source":            "demo",
+			"measurementSource": "seed",
+			"isDemo":            true,
+			"asOf":              nil,
+			"total":             len(deploys),
+			"checkedIn":         checkedIn,
+			"pumping":           pumping,
+			"checkRatePct":      nil,
+			"demoSummary":       gin.H{"checkRatePct": checkRate, "source": "seed", "isDemo": true, "asOf": nil},
+			"assessment":        gin.H{"checkRatePct": nil, "eligibleDeploys": 0, "source": "missing", "isDemo": false, "asOf": nil},
+			"assignedQty":       totalAssigned,
+			"checkedInQty":      totalChecked,
+			"items":             deploys,
 		},
 		"events": gin.H{
-			"source":         "demo",
-			"total":          len(events),
-			"openCount":      openCnt,
-			"closedCount":    closedCnt,
-			"avgDurationMin": avgDur,
-			"items":          events,
+			"source":            "demo",
+			"measurementSource": "seed",
+			"isDemo":            true,
+			"asOf":              nil,
+			"total":             len(events),
+			"openCount":         openCnt,
+			"closedCount":       closedCnt,
+			"avgDurationMin":    nil,
+			"demoSummary":       gin.H{"avgDurationMin": avgDur, "source": "seed", "isDemo": true, "asOf": nil},
+			"items":             events,
 		},
 	})
 }
