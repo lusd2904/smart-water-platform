@@ -20,6 +20,7 @@ import {
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 import './source.css'
+import PlantScada from './pro/PlantScada'
 
 const WaterPlant3D = React.lazy(() => import('./twin3d/WaterPlant3D'))
 
@@ -212,6 +213,7 @@ function RawWaterView({ onSwitch }) {
 // ---------------- 视图二：制水生产与出厂全项（S02 + S03 + X44） ----------------
 function PlantProcessView({ onSwitch }) {
   const sv = useApi(() => supApi.source(), [])
+  const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
   const d = sv.data
   const k = d?.kpi || {}
@@ -220,6 +222,7 @@ function PlantProcessView({ onSwitch }) {
   const [metric, setMetric] = useState('proc') // proc | output | quality
   const [rtab, setRtab] = useState('gb5749') // gb5749 | src
   const [plantView, setPlantView] = useState('2d')
+  const [processTab, setProcessTab] = useState('scada')
   const [immersive, setImmersive] = useState(false)
   useEffect(() => {
     if (!immersive) return
@@ -232,7 +235,7 @@ function PlantProcessView({ onSwitch }) {
   const proc = useApi(() => cur ? supApi.plantProcess(cur.id) : Promise.resolve(null), [cur?.id])
   const loading = <div className={sv.error ? 'hud-empty' : 'loading'}>{sv.error || '加载中…'}</div>
 
-  const pd = proc.data
+  const pd = proc.data && Number(proc.data.plant?.id) === Number(cur?.id) ? proc.data : null
   const gb = pd?.gb5749 || {}
 
   const serO = useMemo(() => {
@@ -296,19 +299,20 @@ function PlantProcessView({ onSwitch }) {
     </HudKpis>
 
     <div className="sup-grid sup-source-grid">
-      <HudPanel title={cur ? cur.name + ' · 水厂 ' + (plantView === '3d' ? '三维孪生' : '6 阶段工艺过程实时剖面') + '(S02)' : '水厂工艺剖面'} icon="activity"
+      <HudPanel title={cur ? cur.name + ' · ' + (plantView === '3d' ? '水厂三维孪生' : processTab === 'scada' ? '高程工艺 SCADA' : '工艺过程趋势') + '(S02)' : '水厂工艺剖面'} icon="activity"
         className={'sup-plant-panel' + (plantView === '3d' ? ' is-3d' : '') + (immersive ? ' sup-source-stage' : '')}
         style={{ gridColumn: 'span 2', ...(immersive ? PLANT_STAGE_STYLE : {}) }}
         ext={<div className="sup-3d-switch" role="group" aria-label="水厂视图">
           <button type="button" className={plantView === '3d' ? 'on' : ''} aria-pressed={plantView === '3d'} onClick={() => { setPlantView('3d'); setImmersive(true) }}>🏗️ 三维水厂孪生</button>
-          <button type="button" className={plantView === '2d' ? 'on' : ''} aria-pressed={plantView === '2d'} onClick={() => { setPlantView('2d'); setImmersive(false) }}>📊 工艺过程曲线</button>
-          {plantView === '3d' && <button type="button" className={'sup-3d-full-toggle' + (immersive ? ' sup-source-return' : '')} aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '← 返回制水生产' : '全屏沉浸'}</button>}
+          <button type="button" className={plantView === '2d' && processTab === 'scada' ? 'on' : ''} aria-pressed={plantView === '2d' && processTab === 'scada'} onClick={() => { setPlantView('2d'); setProcessTab('scada'); setImmersive(false) }}>2D SCADA</button>
+          <button type="button" className={plantView === '2d' && processTab === 'trend' ? 'on' : ''} aria-pressed={plantView === '2d' && processTab === 'trend'} onClick={() => { setPlantView('2d'); setProcessTab('trend'); setImmersive(false) }}>过程趋势</button>
+          <button type="button" className={'sup-3d-full-toggle' + (immersive ? ' sup-source-return' : '')} aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '← 返回制水生产' : plantView === '3d' ? '全屏沉浸' : '展开工艺'}</button>
         </div>}>
         {plantView === '3d' ? <div className="sup-3d-wrap">
           <Suspense fallback={<div className="loading">自来水厂三维孪生加载中…</div>}>
             <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} immersive={immersive} />
           </Suspense>
-        </div> : !pd ? loading : <>
+        </div> : !pd ? loading : processTab === 'scada' ? <PlantScada key={cur?.id} plant={cur} process={pd} rawData={raw.data} /> : <>
           <div className="sup-proc">
             {(pd.stages || []).map(st => <div key={st.step} className={'sup-proc-step' + (st.ok ? '' : ' bad')}>
               <div className="hd"><span>{st.step}.{st.name}</span><HudTag c={st.ok ? 'green' : 'red'}>{st.ok ? '正常' : '超限'}</HudTag></div>

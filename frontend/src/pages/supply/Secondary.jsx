@@ -16,6 +16,7 @@ import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 import { HudStage, HudCols } from '../../components/hud'
 import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+import PumpDiagnostics, { CleaningCountdown } from './pro/PumpDiagnostics'
 
 const Secondary3D = lazy(() => import('./sec3d/Secondary3D'))
 
@@ -96,7 +97,7 @@ export default function Secondary() {
   const [flt, setFlt] = useState('issue')
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
-  const [metric, setMetric] = useState('press')
+  const [metric, setMetric] = useState('qh')
   const [ltab, setLtab] = useState('clean') // clean | unit | mode | kwh
   const [showPipe, setShowPipe] = useState(true)
   const [viewMode, setViewMode] = useState('map')
@@ -173,6 +174,7 @@ export default function Secondary() {
   </HudKpis>
 
   const left = <>
+    <CleaningCountdown station={cur} tank={curTank} />
     <HudPanel title={ltab === 'clean' ? '水箱清洗到期与水质(S07)' : ltab === 'unit' ? `按${grp}运行状态` : '加压模式构成'} icon="drop"
       ext={<><SupSeg value={ltab} onChange={setLtab} options={[['clean', '水箱清洗'], ['unit', '运行分布'], ['mode', '模式']]} /><SupRole perm={perm} /></>} flex={1.25}>
       {ltab === 'clean' && <HudAlertList items={cleanItems} empty="暂无水箱台账" onItem={a => pick(a.id)} />}
@@ -190,9 +192,9 @@ export default function Secondary() {
         : <HudAlertList items={items} empty={flt === 'issue' ? '泵房运行正常，暂无异常' : '暂无泵房'} onItem={a => { pick(a.id); const p = all.find(x => x.id === a.id); if (p?.lng && p?.lat) mapRef.current?.flyTo([p.lng, p.lat]) }}
           deep={{ to: '/biz/work/alarms', params: { kind: 'pumphouse' }, text: '去业务系统处置泵房预警' }} />}
     </HudPanel>
-    <HudPanel title={cur ? `${cur.name} · 近 24h` : '泵房运行曲线'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}
-      ext={<SupSeg value={metric} onChange={setMetric} options={[['press', '进出水压力'], ['tank', '水箱液位/余氯']]} />}>
-      {!cur ? (d ? <div className="hud-empty">暂无泵房</div> : loading(ov)) : serO ? <Chart option={serO} /> : loading(ser)}
+    <HudPanel title={cur ? cur.name + ' · 工程诊断' : '泵房工程诊断'} icon="activity" flex={1.4} bodyStyle={{ padding: '6px 8px' }}
+      ext={<SupSeg value={metric} onChange={setMetric} options={[['qh', 'Q-H诊断'], ['press', '压力'], ['tank', '液位/余氯']]} />}>
+      {metric === 'qh' ? <PumpDiagnostics station={cur} tank={curTank} /> : !cur ? (d ? <div className="hud-empty">暂无泵房</div> : loading(ov)) : serO ? <Chart option={serO} /> : loading(ser)}
     </HudPanel>
   </>
 

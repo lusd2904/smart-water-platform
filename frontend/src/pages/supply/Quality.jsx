@@ -8,6 +8,7 @@ import { useApi } from '../../api'
 import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
+import QualityJourney from './pro/QualityJourney'
 import {
   SupKpi, SupSeg, SupRole, usePerm, supRateColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit, supTs,
@@ -62,6 +63,7 @@ function QualityGisMap({ all, netData, kind, cur, setSel, d }) {
 
 export default function Quality() {
   const ov = useApi(() => supApi.quality(), [])
+  const raw = useApi(() => supApi.rawWater(), [])
   const clRes = useApi(() => supApi.qualityClosure(), [])
   const net = useApi(() => supApi.network(), [])
   const perm = usePerm(supApi.perm)
@@ -78,7 +80,7 @@ export default function Quality() {
   const [rtab, setRtab] = useState('points') // points | closure | gb5749
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('cl')
-  const [sceneMode, setSceneMode] = useState('gis')
+  const [sceneMode, setSceneMode] = useState('pro')
   const pickQualityPoint = useCallback(point => setSel(point.id), [])
 
   const list = useMemo(() => all.filter(p => (!kind || p.kind === kind) && (!onlyBad || p.issues?.length)), [all, kind, onlyBad])
@@ -173,8 +175,8 @@ export default function Quality() {
     </HudKpis>
 
     <div className="sup-grid" style={{ gridTemplateColumns: '1.2fr 1.1fr 0.95fr', gridTemplateRows: 'minmax(0,1fr) minmax(0,1fr)' }}>
-      <HudPanel title={sceneMode === 'gis' ? '水质监测点与供水管网分布' : '供水五级全流程水质剖面'} icon="map" ext={<><SupSeg value={sceneMode} onChange={setSceneMode} options={[["gis", "GIS 管网图"], ["chain", "全流程水质 3D"]]} /><span className="sup-ext">点击点位查看曲线</span></>} noPad style={{ gridRow: 'span 2' }}>
-        {sceneMode === 'gis' ? <QualityGisMap all={all} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('gis')} /></Suspense>}
+      <HudPanel title={sceneMode === 'gis' ? '水质点位与管网' : sceneMode === 'pro' ? '四级水质保障链' : '全流程水质剖面'} icon="map" ext={<SupSeg value={sceneMode} onChange={setSceneMode} options={[["pro", "达标漏斗"], ["gis", "GIS"], ["chain", "水质链 3D"]]} />} noPad style={{ gridRow: 'span 2' }}>
+        {sceneMode === 'pro' ? <QualityJourney points={all} rawData={raw.data} rawError={raw.error} onStage={kind => { setKind(kind); setOnlyBad(false); setSel(null); setRtab('points') }} /> : sceneMode === 'gis' ? <QualityGisMap all={all} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('pro')} /></Suspense>}
       </HudPanel>
 
       <HudPanel title={rtab === 'points' ? '监测点判定' : rtab === 'closure' ? '末梢不合格闭环台账(S08)' : '出厂水 GB 5749 全项(S03/X44)'} icon="list"

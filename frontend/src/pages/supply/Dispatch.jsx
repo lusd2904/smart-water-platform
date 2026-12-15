@@ -9,6 +9,7 @@ import { useApi } from '../../api'
 import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
+import DemandDispatch, { DispatchNavigator } from './pro/DemandDispatch'
 import {
   SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supLoadColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supValAxis, supLine, supLimit, supTs,
@@ -138,16 +139,6 @@ export default function Dispatch() {
   const emFitPts = useMemo(() => (ed?.emergency?.sources || []).map(s => [s.lng, s.lat]), [ed])
   useSupFit3D(emMap, emFitPts, rawMode === 'emergency' && ed ? 'ok' : '', { pad: SUP_FIT_PAD_PANEL })
 
-  const totalO = useMemo(() => d && {
-    grid: { left: 56, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
-    xAxis: supTimeAxis('{dd}日{HH}时'), yAxis: supValAxis('m³/h'),
-    series: [
-      supLine('实际出水', total.filter(x => x.actual != null).map(x => [x.ts, x.actual]), SUP_C.aqua, { areaStyle: { color: supGrad('45,212,191', 0.28) } }),
-      supLine('需水预测', total.filter(x => x.forecast != null).map(x => [x.ts, x.forecast]), SUP_C.warn, { lineStyle: { color: SUP_C.warn, type: 'dashed', width: 2 },
-        markLine: { ...supLimit(capH, '总设计能力 ' + fmt(capH, 0), SUP_C.orange), data: [{ yAxis: capH }] } }),
-    ],
-  }, [d])
-
   const plantO = useMemo(() => cur && {
     grid: { left: 52, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
     xAxis: supTimeAxis('{dd}日{HH}时'), yAxis: supValAxis('m³/h'),
@@ -230,7 +221,8 @@ export default function Dispatch() {
         sub={`预案 ${em.planCount ?? '--'} 项 · 可联动应急加压`} />
     </HudKpis>
 
-    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) 460px', gridTemplateRows: 'minmax(0,1fr) minmax(0,1fr)' }}>
+    <DispatchNavigator />
+    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) 460px', gridTemplateRows: 'minmax(0,1.25fr) minmax(0,1fr)' }}>
       {rawMode === 'emergency' ? <>
         <HudPanel title="应急与备用水源一张图(S10 · X49 紧急调度)" icon="map" noPad style={{ gridColumn: 'span 2' }}>
           <SupPanelMap3D m={emMap}>
@@ -277,11 +269,11 @@ export default function Dispatch() {
           {plantO ? <Chart option={plantO} /> : loading(ov)}
         </HudPanel>
       </> : <>
-        <HudPanel title={rawMode === 'daily' ? '需水预测误差评估(S09) · 全域 24h 负荷' : '全域出水：近 24h 实际 + 未来 24h 需水预测'}
+        <HudPanel title={rawMode === 'daily' ? '需水预测误差评估(S09) · 全域 24h 负荷' : '需水预测削峰填谷 · 清水池安全蓄水窗'}
           icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px' }}>
           {rawMode === 'daily'
             ? <div className="sup-tb"><DataTable columns={evalCols} rows={(fcEval.records || []).slice(0, 12)} rowKey="id" /></div>
-            : (totalO ? <Chart option={totalO} /> : loading(ov))}
+            : (d ? <DemandDispatch plant={cur} timestamps={tsF} /> : loading(ov))}
         </HudPanel>
 
         <HudPanel title="多方案压力与电耗对比(S09)" icon="layers" ext={<SupRole perm={perm} />}>
