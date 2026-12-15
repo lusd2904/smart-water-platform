@@ -22,6 +22,7 @@ export const meta = {
 }
 
 export function build(opts = {}) {
+  const detail = !opts.lowGpu
   const mats = bioMats()
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
@@ -74,6 +75,13 @@ export function build(opts = {}) {
   }
   // 防雨檐口、屋顶通风汇管与压型板外墙立缝
   rp.boxC(W + 0.9, 0.14, 0.42, 0, EH - 0.08, -D / 2 - 0.05, L.roof)
+  // 深蓝光伏组件排布在完整后坡屋面上，铝合金压边与电池片分格并入 roof 批次。
+  if (detail) for (let row = 0; row < 2; row++) for (let col = 0; col < 8; col++) {
+    const px = -9.1 + col * 2.6, pz = -5.15 + row * 1.05
+    const py = EH + (RH - EH) * (1 + pz / (D / 2)) + 0.48
+    rp.boxC(2.38, 0.055, 0.86, px, py, pz, M.navy, -0.12)
+    rp.boxC(0.018, 0.058, 0.86, px, py + 0.03, pz, M.steel, -0.12)
+  }
   rp.boxC(14.0, 0.28, 0.34, 0, EH + 0.72, -4.3, L.insul)
   rp.boxC(0.28, 0.7, 0.34, -6.8, EH + 0.35, -4.3, L.insul)
   rp.boxC(0.28, 0.7, 0.34, 0, EH + 0.35, -4.3, L.insul)
@@ -83,6 +91,11 @@ export function build(opts = {}) {
   ep.add(uvBox(W, 0.3, 0.25, 2), mats.conc, 0, FY + 1.05, z0 + 0.1)
   ep.add(uvBox(W, 3.0, 0.12, 2), L.panel, 0, FY + 1.2 + 1.5, z0 + 0.1)
   ep.add(new THREE.BoxGeometry(W, 1.3, 0.06), L.glass, 0, FY + 4.2 + 0.65, z0 + 0.1)
+  // 双层隔音观察窗：第二道玻璃及分格压条形成可辨认的中空层。
+  if (detail) {
+    ep.add(new THREE.BoxGeometry(W - 0.12, 1.16, 0.035), L.glass, 0, FY + 4.85, z0 + 0.19)
+    for (let x = x0 + 2; x < x1; x += 4) ep.boxC(0.035, 1.18, 0.045, x, FY + 4.85, z0 + 0.21, M.steel)
+  }
   ep.add(uvBox(W, EH - FY - 5.5, 0.12, 2), L.panel, 0, FY + 5.5 + (EH - FY - 5.5) / 2, z0 + 0.1)
   for (let x = x0 + 2; x < x1; x += 2) ep.boxC(0.08, 1.3, 0.12, x, FY + 4.85, z0 + 0.1, L.frame)
   // 侧墙（±X）：-X 侧实墙，+X 侧开卷帘门 + 百叶
@@ -115,6 +128,18 @@ export function build(opts = {}) {
 
   // ---------- 空气总管（后墙侧，包岩棉外护）+ 出机房 ----------
   const HY = 3.6, HZ = z0 + 1.2, HR = 0.38
+  // 入口空气过滤筒与圆筒消音段，接入每台机组吸气侧。
+  for (const bx of [-8.4, -4.6, -0.8, 3.0, 6.8]) {
+    pb.add(new THREE.CylinderGeometry(0.34, 0.34, 0.72, 20, 1, true), L.insul, bx, 1.12, -1.95, Math.PI / 2)
+    pb.add(new THREE.TorusGeometry(0.34, 0.035, 4, 16), M.steel, bx, 1.12, -2.31)
+    pb.add(new THREE.CylinderGeometry(0.26, 0.32, 0.62, 16), M.white, bx, 1.12, -2.62, Math.PI / 2)
+    pb.add(new THREE.CylinderGeometry(0.235, 0.235, 0.04, 16), M.graphite, bx, 1.12, -2.95, Math.PI / 2)
+    pb.box(0.12, 0.5, 0.12, bx, FY, -2.3, M.steel)
+    if (detail) {
+      for (let k = -2; k <= 2; k++) pb.boxC(0.4, 0.022, 0.018, bx, 1.12 + k * 0.07, -2.98, M.steel)
+      for (const dx of [-0.24, 0.24]) for (const dy of [-0.24, 0.24]) pb.boxC(0.045, 0.045, 0.04, bx + dx, 1.12 + dy, -2.33, M.steel)
+    }
+  }
   pipeRun(pb, [[x0 + 2.0, HY, HZ], [x1 - 1.2, HY, HZ], [x1 + 1.5, HY, HZ], [x1 + 1.5, 0.9, HZ], [x1 + 5, 0.9, HZ]], HR, L.insul, { flangeEvery: 4 })
   flange(pb, new THREE.Vector3(x0 + 2.0, HY, HZ), new THREE.Vector3(1, 0, 0), HR, L.insul)
   pb.add(new THREE.SphereGeometry(HR * 1.02, 16, 10, 0, Math.PI), L.insul, x0 + 2.0, HY, HZ, 0, -Math.PI / 2, 0)
@@ -172,7 +197,16 @@ export function build(opts = {}) {
     b.add(new THREE.CylinderGeometry(0.2, 0.28, 0.35, 20), L.grille, bx, FY + BH + 0.17, zb - 0.7)
     // 铭牌
     b.add(new THREE.BoxGeometry(0.3, 0.12, 0.01), L.accent, bx + 0.35, FY + 1.65, zb + BD / 2 + 0.01)
-    b.build(g)
+    // 隔音罩门板压筋、分区散热百叶与空气过滤器端部。
+    if (detail) {
+      for (let k = 0; k < 6; k++) b.boxC(BW * 0.72, 0.025, 0.018, bx, FY + 0.78 + k * 0.105, zb + BD / 2 + 0.022, M.steel)
+      for (const dx of [-0.52, 0.52]) {
+        b.boxC(0.05, 0.22, 0.045, bx + dx, FY + 1.08, zb + BD / 2 + 0.05, M.steel)
+        for (const dy of [0.55, 1.65]) b.boxC(0.07, 0.11, 0.035, bx + dx, FY + dy, zb + BD / 2 + 0.025, M.midGray)
+      }
+      for (const dx of [-0.55, 0.55]) for (const dz of [-0.9, 0.9]) b.boxC(0.18, 0.08, 0.18, bx + dx, FY + 0.04, zb + dz, M.rubber)
+    }
+    compactStaticMeshes(b.build(g), g)
     // 冷却风扇叶
     const fan = new THREE.Mesh(fanGeo(0.3, 5), new THREE.MeshStandardMaterial({ color: P.graphite, roughness: 0.5, metalness: 0.4 }))
     fan.position.set(bx, FY + BH + 0.06, zb + 0.55); fan.userData.noPick = true; g.add(fan)
@@ -185,12 +219,17 @@ export function build(opts = {}) {
     const px = bx, pz = zb - 0.7, py0 = FY + BH + 0.35
     pipeRun(pb, [[px, py0, pz], [px, HY + 1.0, pz], [px, HY + 1.0, HZ], [px, HY + HR * 0.6, HZ]], 0.2, L.insul, { flanges: false })
     pb.add(new THREE.CylinderGeometry(0.24, 0.24, 0.22, 20), mats.black, px, py0 + 0.25, pz)                       // 软接头
+    if (detail) for (let q = 0; q < 4; q++) pb.add(new THREE.TorusGeometry(0.245, 0.018, 4, 12), M.steel, px, py0 + 0.17 + q * 0.055, pz, Math.PI / 2)
     pb.add(new THREE.CylinderGeometry(0.27, 0.27, 0.12, 20), mats.dark, px, py0 + 0.75, pz)                        // 止回阀
     pb.add(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 20), mats.dark, px, py0 + 1.25, pz)                        // 蝶阀
     pb.add(new THREE.BoxGeometry(0.3, 0.26, 0.24), mats.actuator, px + 0.38, py0 + 1.25, pz)
     pb.add(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 8), mats.steel, px + 0.2, py0 + 1.25, pz, 0, 0, Math.PI / 2)
     pb.add(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 10), mats.dark, px - 0.24, py0 + 0.95, pz, 0, 0, Math.PI / 2)  // 压力表接口
     pb.add(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 16), mats.cabinet, px - 0.31, py0 + 0.95, pz, 0, 0, Math.PI / 2)
+    if (detail) {
+      pb.boxC(0.018, 0.085, 0.014, px - 0.338, py0 + 0.96, pz, M.red, 0.4)
+      for (const dx of [-0.12, 0.12]) pb.boxC(0.035, 0.035, 0.035, px + 0.38 + dx, py0 + 1.4, pz, M.steel)
+    }
     // 电缆桥架落线
     pb.boxC(0.3, 0.08, BD * 0.6, bx - 0.5, 5.6, zb - 0.2, L.frame)
     pb.boxC(0.12, 5.6 - FY - BH, 0.08, bx - 0.5, (5.6 + FY + BH) / 2, zb - 0.9, L.frame)
@@ -247,9 +286,15 @@ export function build(opts = {}) {
     c.add(new THREE.CylinderGeometry(0.15, 0.15, 0.6, 14), mats.dark, 0, cy - 0.5, -0.2, Math.PI / 2, 0, 0)
     c.add(new THREE.CylinderGeometry(0.012, 0.012, 2.2, 6), mats.dark, 0, cy - 1.85, -0.2)
     c.add(new THREE.TorusGeometry(0.1, 0.03, 6, 12, Math.PI * 1.5), mats.yellow, 0, cy - 3.0, -0.2)
-    c.build(crane); group.add(crane)
+    // 工字梁上下翼缘、端梁行走轮及轨道止挡；随行车整体运动。
+    if (detail) {
+      for (const y of [cy - 0.25, cy + 0.25]) c.boxC(0.65, 0.07, D - 0.8, 0, y, 0, M.yellow)
+      for (const s of [-1, 1]) for (const x of [-0.5, 0.5]) c.add(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 12), M.steel, x, cy - 0.18, s * (D / 2 - 0.6), Math.PI / 2)
+    }
+    compactStaticMeshes(c.build(crane), crane); group.add(crane)
     for (const s of [-1, 1]) {
       pb.boxC(W - 0.6, 0.3, 0.3, 0, cy - 0.35, s * (D / 2 - 0.6), L.frame)
+      if (detail) for (const x of [-11, 11]) pb.boxC(0.16, 0.3, 0.38, x, cy - 0.08, s * (D / 2 - 0.6), M.rubber)
       for (const x of colX) pb.boxC(0.4, 0.15, 0.4, x, cy - 0.57, s * (D / 2 - 0.45), L.frame)
     }
   }
@@ -323,26 +368,37 @@ function fanGeo(r, n) {
   return mergeGeometries(list)
 }
 
+// 仅在同一静态层内合批；保留材质参数并把各构件原色写入线性顶点色。
+// 动画件、状态灯、透明件和实例网格由调用方保留，避免合批冻结设备状态。
 function compactStaticMeshes(meshes, parent) {
   const batches = new Map()
   for (const mesh of meshes) {
-    const hex = mesh.material.color.getHexString()
-    const key = ['c3ccd6', 'dce4ed', 'a9b3be', 'c4cdd7', '8693a3', 'd8e0e8', '7e8a99', 'd0d8e0', '7b978f', 'ffffff'].includes(hex) ? 'neutral'
-      : hex === 'e3b341' ? 'yellow'
-        : ['4b6383', '2f6fae', '4d6889'].includes(hex) ? 'blue'
-          : ['435064', '0d1f3a', '19202c', '273141'].includes(hex) ? 'dark'
-            : hex === 'adb8c5' ? 'steel' : hex
-    const state = `${mesh.material.transparent}:${mesh.material.opacity}:${mesh.material.depthWrite}:${mesh.material.side}:${mesh.material.map?.uuid || ''}:${mesh.material.emissive?.getHexString?.() || ''}:${mesh.material.emissiveIntensity || 0}`
-    const batchKey = `${key}:${state}`
-    if (!batches.has(batchKey)) batches.set(batchKey, [])
-    batches.get(batchKey).push(mesh)
+    const m = mesh.material
+    if (!mesh.isMesh || mesh.isInstancedMesh || Array.isArray(m) || m.transparent || m.map || m.vertexColors || Object.keys(mesh.userData).length) continue
+    const key = [m.type, m.roughness, m.metalness, m.side, m.shadowSide, m.opacity, m.alphaTest, m.depthWrite, m.depthTest, m.blending, m.toneMapped, m.flatShading, m.wireframe, m.emissive?.getHex(), m.emissiveIntensity, mesh.castShadow, mesh.receiveShadow, mesh.renderOrder, mesh.visible, JSON.stringify(m.userData)].join(':')
+    if (!batches.has(key)) batches.set(key, [])
+    batches.get(key).push(mesh)
   }
   for (const batch of batches.values()) {
     if (batch.length < 2) continue
-    const geometry = mergeGeometries(batch.map(mesh => mesh.geometry), false)
-    const merged = new THREE.Mesh(geometry, batch[0].material)
-    merged.castShadow = true; merged.receiveShadow = true
-    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose() }
+    const geometries = batch.map(mesh => {
+      mesh.updateMatrix()
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+      g.applyMatrix4(mesh.matrix)
+      const colors = new Float32Array(g.attributes.position.count * 3), c = mesh.material.color
+      for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      return g
+    })
+    const geometry = mergeGeometries(geometries, false)
+    geometries.forEach(g => g.dispose())
+    if (!geometry) continue
+    const source = batch[0], material = source.material.clone()
+    material.color.setHex(0xffffff); material.vertexColors = true
+    const merged = new THREE.Mesh(geometry, material)
+    merged.castShadow = source.castShadow; merged.receiveShadow = source.receiveShadow
+    merged.renderOrder = source.renderOrder; merged.visible = source.visible
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
     parent.add(merged)
   }
 }

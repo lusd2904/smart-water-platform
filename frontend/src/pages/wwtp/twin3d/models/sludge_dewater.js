@@ -28,6 +28,7 @@ export const meta = {
 }
 
 export function build(opts = {}) {
+  const detail = !opts.lowGpu
   const group = new THREE.Group()
   group.name = opts.id || meta.type
   const pb = new PartBuilder()
@@ -216,7 +217,7 @@ export function build(opts = {}) {
   })
 
   // 8.1 3 台卧螺离心脱水机 (category: '离心机')
-  const rotDrums = []
+  const rotDrums = [], animatedMeshes = new Set()
   const roofRotors = [], roofFanBases = new PartBuilder()
   const roofGroup = group.getObjectByName('roof')
   for (const x of [-5.8, 5.8]) {
@@ -239,8 +240,40 @@ export function build(opts = {}) {
     p.cyl(0.46, 1.65, -0.32, 0.88, 0, SS, 20, 0, 0, Math.PI / 2)        // 大圆柱转鼓罩
     p.cyl(0.28, 0.9, 0.95, 0.88, 0, SS, 20, 0, 0, Math.PI / 2, 0.46)    // 圆锥段转鼓罩
     p.boxC(0.56, 1.9, 0.46, 1.25, -0.1, 0, SS)                          // 泥饼落料溜槽穿平台向下
+    // 卧螺机检修盖板与螺栓圈，避免误用带式压滤机的叠板结构。
+    if (detail) {
+      p.add(new THREE.TorusGeometry(0.34, 0.026, 5, 24), M.steel, -0.32, 0.88, 0.48, 0, Math.PI / 2)
+      p.cyl(0.12, 0.035, -0.32, 0.88, 0.51, M.darkGray, 12, 0, 0, Math.PI / 2)
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4
+        p.boxC(0.045, 0.045, 0.045, -0.32, 0.88 + Math.sin(a) * 0.29, Math.cos(a) * 0.29, M.steel, a)
+      }
+      // 检修盖把手、设备铭牌和罩壳分缝加强筋。
+      p.boxC(0.24, 0.035, 0.045, -0.32, 1.22, 0.25, M.steel)
+      p.boxC(0.28, 0.16, 0.025, 0.76, 1.15, 0.31, M.navy)
+      for (const x of [-0.9, -0.3, 0.3]) p.boxC(0.025, 0.035, 0.72, x, 0.9, 0.43, M.steel)
+    }
     p.cyl(0.24, 0.68, -1.1, 0.58, -0.58, SS, 14, 0, 0, Math.PI / 2) // 主电机
     p.cyl(0.16, 0.46, 1.15, 0.55, 0.56, SS, 12, 0, 0, Math.PI / 2)  // 副电机
+    // 分体轴承座、驱动护罩与机壳冲洗管；细小管夹和喷嘴仅在高细节模式显示。
+    p.boxC(0.42, 0.62, 0.56, -1.42, 0.48, -0.52, M.midGray)
+    p.boxC(0.42, 0.62, 0.56, 1.42, 0.48, 0.52, M.midGray)
+    p.boxC(0.62, 0.42, 0.58, -1.1, 0.88, -0.58, M.darkGray)
+    p.cyl(0.075, 0.42, 0.35, 0.52, 0.78, M.pipeBlue, 10, Math.PI / 2)
+    p.boxC(0.14, 0.12, 0.14, 0.35, 0.76, 0.78, M.pipeBlue)
+    if (detail) {
+      p.cyl(0.035, 1.8, -0.55, 1.52, 0.68, M.pipeBlue, 8, 0, 0, Math.PI / 2)
+      for (const x of [-1.2, -0.2, 0.8]) {
+        p.cyl(0.026, 0.34, x, 1.5, 0.68, M.steel, 6)
+        p.cyl(0.045, 0.045, x, 1.32, 0.68, M.pipeBlue, 8)
+      }
+      p.cyl(0.06, 0.18, -1.3, 1.5, 0.68, SS, 10, 0, 0, Math.PI / 2)
+      // 四角减振垫及地脚压板。
+      for (const x of [-1.42, 1.42]) for (const z of [-0.48, 0.48]) {
+        p.boxC(0.32, 0.08, 0.28, x, -0.18, z, M.rubber)
+        p.boxC(0.34, 0.035, 0.3, x, -0.12, z, M.steel)
+      }
+    }
     p.build(g)
 
     // 显眼的端盖旋转轮毂（主/副驱动轴端），运行时绕 X 轴旋转
@@ -249,6 +282,7 @@ export function build(opts = {}) {
     pulley.position.set(-1.62, 0.88, 0)
     g.add(pulley)
     rotDrums.push(pulley)
+    animatedMeshes.add(pulley)
 
     g.position.set(-0.5, yd, z)
     fl2.add(g)
@@ -317,6 +351,7 @@ export function build(opts = {}) {
     p.build(g)
     hScrew = new THREE.Mesh(screwGeo(L - 0.2, 0.16, 0.36, 0.024), SS.clone())
     g.add(hScrew)
+    animatedMeshes.add(hScrew)
     g.position.set(0.75, 1.25, 0.1)
     group.add(g)
     equip.push({ key: 'conveyor-1', category: '螺旋输送机', object: g, label: '水平污泥螺旋输送机' })
@@ -387,6 +422,13 @@ export function build(opts = {}) {
   mkTag(fl1, '1F · 进泥 / 加药 / 输送', -9.6, 3.0, Z + 0.4)
   mkTag(fl2, '2F · 离心脱水平台', -0.8, PY + 2.3, PZ1 + 0.7)
   group.userData.floors = [fl1, fl2]; group.userData.floorGap = 3
+  for (const mesh of rotDrums) {
+    const parent = mesh.parent
+    compactStaticMeshes(parent.children.filter(child => child.isMesh && !animatedMeshes.has(child)), parent)
+  }
+  for (const parent of group.children.filter(x => /进泥螺杆泵|PAM 制备|污泥螺旋|高架污泥料仓/.test(x.name))) {
+    compactStaticMeshes(parent.children.filter(child => child.isMesh && !animatedMeshes.has(child)), parent)
+  }
 
   const drv = statusDriver(group, lamps, opts.status || 'run')
   group.userData.animate = (t, dt, status) => {
@@ -409,27 +451,37 @@ export function build(opts = {}) {
   return group
 }
 
+// 仅在同一静态层内合批；保留材质参数并把各构件原色写入线性顶点色。
+// 动画件、状态灯、透明件和实例网格由调用方保留，避免合批冻结设备状态。
 function compactStaticMeshes(meshes, parent) {
   const batches = new Map()
   for (const mesh of meshes) {
-    const hex = mesh.material.color.getHexString()
-    const key = ['c3ccd6', 'dce4ed', 'a9b3be', 'c4cdd7', '8693a3', 'd8e0e8', '7e8a99'].includes(hex) ? 'neutral'
-      : hex === 'e3b341' ? 'yellow'
-        : ['4b6383', '2f6fae', '4b6886'].includes(hex) ? 'blue'
-          : ['435064', '0d1f3a', '5e6a7a', '46382a'].includes(hex) ? 'dark'
-            : ['adb8c5', '98a4b3'].includes(hex) ? 'steel'
-              : hex === 'a8692e' ? 'brown' : hex
-    const state = `${mesh.material.transparent}:${mesh.material.opacity}:${mesh.material.depthWrite}:${mesh.material.side}:${mesh.material.map?.uuid || ''}:${mesh.material.emissive?.getHexString?.() || ''}:${mesh.material.emissiveIntensity || 0}`
-    const batchKey = `${key}:${state}`
-    if (!batches.has(batchKey)) batches.set(batchKey, [])
-    batches.get(batchKey).push(mesh)
+    const m = mesh.material
+    if (!mesh.isMesh || mesh.isInstancedMesh || Array.isArray(m) || m.transparent || m.map || m.vertexColors || Object.keys(mesh.userData).length) continue
+    const key = [m.type, m.roughness, m.metalness, m.side, m.shadowSide, m.opacity, m.alphaTest, m.depthWrite, m.depthTest, m.blending, m.toneMapped, m.flatShading, m.wireframe, m.emissive?.getHex(), m.emissiveIntensity, mesh.castShadow, mesh.receiveShadow, mesh.renderOrder, mesh.visible, JSON.stringify(m.userData)].join(':')
+    if (!batches.has(key)) batches.set(key, [])
+    batches.get(key).push(mesh)
   }
   for (const batch of batches.values()) {
     if (batch.length < 2) continue
-    const geometry = mergeGeometries(batch.map(mesh => mesh.geometry), false)
-    const merged = new THREE.Mesh(geometry, batch[0].material)
-    merged.castShadow = true; merged.receiveShadow = true
-    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose() }
+    const geometries = batch.map(mesh => {
+      mesh.updateMatrix()
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+      g.applyMatrix4(mesh.matrix)
+      const colors = new Float32Array(g.attributes.position.count * 3), c = mesh.material.color
+      for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      return g
+    })
+    const geometry = mergeGeometries(geometries, false)
+    geometries.forEach(g => g.dispose())
+    if (!geometry) continue
+    const source = batch[0], material = source.material.clone()
+    material.color.setHex(0xffffff); material.vertexColors = true
+    const merged = new THREE.Mesh(geometry, material)
+    merged.castShadow = source.castShadow; merged.receiveShadow = source.receiveShadow
+    merged.renderOrder = source.renderOrder; merged.visible = source.visible
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
     parent.add(merged)
   }
 }

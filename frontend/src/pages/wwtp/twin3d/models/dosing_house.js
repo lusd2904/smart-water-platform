@@ -28,6 +28,7 @@ export const meta = {
 }
 
 export function build(opts = {}) {
+  const detail = !opts.lowGpu
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = []
   const W = 16, D = 10, HH = 6, X = W / 2, Z = D / 2
@@ -97,8 +98,16 @@ export function build(opts = {}) {
   { const ex = 6.6, ez = 1.0
     pb.cyl(0.05, 1.0, ex, yf + 0.5, ez, M.pipeGreen, 10)
     pb.cyl(0.24, 0.1, ex, yf + 1.05, ez, M.pipeGreen, 16, 0, 0, 0, 0.12)
-    pipeRun(pb, [[ex, yf + 1.0, ez], [ex, yf + 2.3, ez], [ex, yf + 2.3, ez + 0.4]], 0.03, M.pipeGreen, 8)
-    pb.cyl(0.16, 0.06, ex, yf + 2.24, ez + 0.4, M.pipeGreen, 16, 0, 0, 0, 0.05) }
+    if (detail) {
+      // 双喷头、集水盆和脚踏阀，让洗眼器从远景也能辨认。
+      pb.add(new THREE.TorusGeometry(0.22, 0.035, 6, 20), M.pipeGreen, ex, yf + 1.12, ez, Math.PI / 2)
+      for (const s of [-1, 1]) {
+        pb.cyl(0.025, 0.22, ex + s * 0.12, yf + 1.1, ez, M.pipeGreen, 8, 0, 0, Math.PI / 2)
+        pb.cyl(0.055, 0.035, ex + s * 0.22, yf + 1.1, ez, M.steel, 12, 0, 0, Math.PI / 2)
+      }
+      pb.cyl(0.018, 0.28, ex + 0.2, yf + 0.8, ez, M.yellow, 6, 0, 0, Math.PI / 2)
+    }
+    pipeRun(pb, [[ex, yf + 0.15, ez], [ex, yf + 0.45, ez]], 0.03, M.pipeGreen, 8) }
 
   // 外立面压型板、进风百叶与钢门雨棚
   for (const x of [-6, -3, 0, 3, 6]) pb.boxC(0.045, 4.4, 0.06, x, yf + 3.0, -Z + 0.12, M.midGray)
@@ -215,6 +224,27 @@ export function build(opts = {}) {
   pipeRun(pb, [[-5.8, tankY + 0.1, -3.8], [-5.8, 1.0, -0.75], [-5.4, 1.0, -0.75]], 0.04, M.pipeYellow, 8)
   pipeRun(pb, [[-3.5, tankY + 0.1, -1.65], [-3.5, 1.0, -0.75], [-0.9, 1.0, -0.75]], 0.04, M.pipeGreen, 8)
   pipeRun(pb, [[-1.2, tankY + 0.1, -3.8], [-1.2, 1.0, -0.75], [0.6, 1.0, -0.75]], 0.04, M.pipeBlue, 8)
+
+  // 室内 PAM 日用配制罐：圆筒罐体、锥底、顶装搅拌驱动、液位视管和独立加药支管。
+  { const px = 2.65, pz = -0.65, py = yf + 0.25, pr = 0.52, ph = 1.55
+    const seg = detail ? 20 : 12
+    pb.boxC(1.35, 0.12, 1.25, px, yf + 0.06, pz, M.concrete)
+    pb.add(new THREE.CylinderGeometry(pr, 0.16, 0.36, seg), PE, px, py + 0.18, pz)
+    pb.cyl(pr, ph, px, py + 0.36 + ph / 2, pz, PE, seg)
+    pb.add(new THREE.CylinderGeometry(pr, pr * 0.82, 0.18, seg), PE, px, py + 0.36 + ph + 0.09, pz)
+    pb.boxC(0.64, 0.12, 0.22, px, py + ph + 0.58, pz, SS)
+    pb.box(0.28, 0.24, 0.28, px, py + ph + 0.6, pz, M.orange)
+    pb.cyl(0.105, 0.34, px, py + ph + 0.88, pz, M.motorBlue, 12)
+    if (detail) {
+      for (const y of [py + 0.62, py + 1.28, py + 1.9]) pb.add(new THREE.TorusGeometry(pr + 0.02, 0.025, 5, seg), SS, px, y, pz, Math.PI / 2)
+      pb.cyl(0.025, ph + 0.82, px, py + (ph + 0.82) / 2, pz, SS, 8)
+      pb.boxC(0.22, 0.035, 0.08, px, py + 0.88, pz, SS)
+      pb.cyl(0.035, 0.9, px + pr + 0.08, py + 0.92, pz, M.glassTint, 8)
+      pipeRun(pb, [[px + pr, 0.82, pz], [px + pr + 0.28, 0.82, pz], [px + pr + 0.28, 1.0, 1.2], [-0.76, 1.0, 1.2]], 0.035, M.pipeGreen, 8)
+      valve(pb, [px + pr + 0.28, 0.82, pz], 'x', 0.035, SS, M.red, { act: 'wheel' })
+      plate(group, 'PAM 配制', px, py + 1.1, pz + pr + 0.03, 0.8, 0.3, 0, { bg: C.labelBg })
+    }
+  }
   compactStaticMeshes(pb.build(group), group)
 
   // ── 计量泵 ──
@@ -227,10 +257,20 @@ export function build(opts = {}) {
     b.cyl(0.11, 0.03, -0.08, 0.67, 0, M.motorBlue, 14)
     b.cyl(0.11, 0.1, 0.14, 0.21, 0, M.motorBlue, 16, 0, 0, Math.PI / 2)
     b.cyl(0.025, 0.3, 0.22, 0.36, 0, M.motorBlue, 8)
-    b.build(g)
+    // 隔膜泵头阀组、脉冲阻尼器、压力表和 Y 型吸入滤器。
+    if (detail) {
+      b.cyl(0.075, 0.15, 0.27, 0.28, 0, M.steel, 12, Math.PI / 2)
+      b.cyl(0.105, 0.26, 0.1, 0.78, 0, M.steel, 14)
+      b.cyl(0.035, 0.22, -0.22, 0.34, 0, M.steel, 8, 0, 0, Math.PI / 2)
+      b.cyl(0.13, 0.12, -0.26, 0.2, 0, M.steel, 12, 0, 0, Math.PI / 2)
+      b.cyl(0.07, 0.22, 0.27, 0.58, 0, M.steel, 10, 0, 0, Math.PI / 2)
+      b.cyl(0.018, 0.12, 0.27, 0.67, 0, M.red, 6)
+    }
+    compactStaticMeshes(b.build(g), g)
     g.position.set(p.x, PY, PZ); group.add(g)
     equip.push({ key: p.key, category: '加药泵', object: g, label: p.label })
   }
+  for (const o of group.children.filter(x => x.name.includes('储罐'))) compactStaticMeshes(o.children.filter(x => x.isMesh), o)
 
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, 7.4, 0)
@@ -250,27 +290,37 @@ export function build(opts = {}) {
   return group
 }
 
+// 仅在同一静态层内合批；保留材质参数并把各构件原色写入线性顶点色。
+// 动画件、状态灯、透明件和实例网格由调用方保留，避免合批冻结设备状态。
 function compactStaticMeshes(meshes, parent) {
   const batches = new Map()
   for (const mesh of meshes) {
-    const hex = mesh.material.color.getHexString()
-    const key = ['c3ccd6', 'dce4ed', 'a9b3be', 'c4cdd7', '8693a3', 'd8e0e8', '435064', '7e8a99'].includes(hex) ? 'neutral'
-      : hex === 'e3b341' ? 'yellow'
-        : hex === '3a7d66' ? 'green'
-          : ['4b6383', '2f6fae'].includes(hex) ? 'blue'
-            : hex === '0d1f3a' ? 'navy'
-              : hex === 'adb8c5' ? 'steel' : hex
-    const state = `${mesh.material.transparent}:${mesh.material.opacity}:${mesh.material.depthWrite}:${mesh.material.side}:${mesh.material.map?.uuid || ''}:${mesh.material.emissive?.getHexString?.() || ''}:${mesh.material.emissiveIntensity || 0}`
-    const batchKey = `${key}:${state}`
-    if (!batches.has(batchKey)) batches.set(batchKey, [])
-    batches.get(batchKey).push(mesh)
+    const m = mesh.material
+    if (!mesh.isMesh || mesh.isInstancedMesh || Array.isArray(m) || m.transparent || m.map || m.vertexColors || Object.keys(mesh.userData).length) continue
+    const key = [m.type, m.roughness, m.metalness, m.side, m.shadowSide, m.opacity, m.alphaTest, m.depthWrite, m.depthTest, m.blending, m.toneMapped, m.flatShading, m.wireframe, m.emissive?.getHex(), m.emissiveIntensity, mesh.castShadow, mesh.receiveShadow, mesh.renderOrder, mesh.visible, JSON.stringify(m.userData)].join(':')
+    if (!batches.has(key)) batches.set(key, [])
+    batches.get(key).push(mesh)
   }
   for (const batch of batches.values()) {
     if (batch.length < 2) continue
-    const geometry = mergeGeometries(batch.map(mesh => mesh.geometry), false)
-    const merged = new THREE.Mesh(geometry, batch[0].material)
-    merged.castShadow = true; merged.receiveShadow = true
-    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose() }
+    const geometries = batch.map(mesh => {
+      mesh.updateMatrix()
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+      g.applyMatrix4(mesh.matrix)
+      const colors = new Float32Array(g.attributes.position.count * 3), c = mesh.material.color
+      for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      return g
+    })
+    const geometry = mergeGeometries(geometries, false)
+    geometries.forEach(g => g.dispose())
+    if (!geometry) continue
+    const source = batch[0], material = source.material.clone()
+    material.color.setHex(0xffffff); material.vertexColors = true
+    const merged = new THREE.Mesh(geometry, material)
+    merged.castShadow = source.castShadow; merged.receiveShadow = source.receiveShadow
+    merged.renderOrder = source.renderOrder; merged.visible = source.visible
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
     parent.add(merged)
   }
 }

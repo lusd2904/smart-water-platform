@@ -7,7 +7,8 @@
 import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
-import { std, rng, pipe, pipeRun, valve, railLine, railArc, stairs, cabinet, statusDriver, blinkRed, plate, centrifugalPump, stripeTex } from './_kit.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { std, rng, pipe, pipeRun, flange, valve, railLine, railArc, stairs, cabinet, statusDriver, blinkRed, plate, centrifugalPump, stripeTex } from './_kit.js'
 import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，使用低金属度亮银灰）
@@ -51,6 +52,7 @@ export const meta = {
 }
 
 export function build(opts = {}) {
+  const detail = !opts.lowGpu
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = []
   const G = 0.2
@@ -120,7 +122,7 @@ export function build(opts = {}) {
     ap.cyl(0.55, 1.55, -9.5, G + 0.24 + 0.775, -4.1, PE, 22)
     ap.add(new THREE.SphereGeometry(0.55, 22, 8, 0, Math.PI * 2, 0, Math.PI / 2), PE, -9.5, G + 0.24 + 1.55, -4.1, 0, 0, 0, 1, 0.22, 1)
     for (let i = 1; i <= 2; i++) ap.add(new THREE.TorusGeometry(0.56, 0.022, 6, 22), SS, -9.5, G + 0.24 + 1.55 * i / 3, -4.1, Math.PI / 2)
-    ap.build(alkali)
+    compactStaticMeshes(ap.build(alkali), alkali)
   }
   group.add(alkali)
   equip.push({ key: 'alkali-tank', category: '加药装置', object: alkali, label: '洗涤碱液罐' })
@@ -143,7 +145,22 @@ export function build(opts = {}) {
     for (const y of [1.4, 3.6, 5.6]) p.cyl(0.2, 0.08, CX + CR * 0.72, y, CZ + CR * 0.72, SS, 12, Math.PI / 2, 0, 0)
     const ga = Math.PI * 0.35
     p.cyl(0.03, TH * 0.78, CX + Math.cos(ga) * (CR + 0.08), G + 0.2 + TH * 0.5, CZ + Math.sin(ga) * (CR + 0.08), SS, 8)
-    p.build(tower)
+    // 塔外透明液位视管及两级喷淋环管，检修时可直接辨认循环液高度与喷淋层。
+    if (detail) {
+      p.cyl(0.055, TH * 0.72, CX + CR + 0.12, G + 0.2 + TH * 0.5, CZ, M.glassTint, 10)
+      for (const f of [0.36, 0.68]) {
+        const sy = G + 0.2 + TH * f
+        p.add(new THREE.TorusGeometry(CR + 0.08, 0.035, 4, 24), M.pipeGray, CX, sy, CZ, Math.PI / 2)
+        pipe(p, [CX + CR + 0.08, sy, CZ], [CX + CR + 0.34, sy, CZ], 0.035, M.pipeGray, 8)
+        flange(p, [CX + CR + 0.23, sy, CZ], 'x', 0.065, M.steel)
+      }
+      pipe(p, [CX + CR + 0.34, 0.9, CZ], [CX + CR + 0.34, 5.3, CZ], 0.045, M.pipeGray, 8)
+      for (const y of [1.4, 3.6, 5.6]) {
+        p.boxC(0.34, 0.035, 0.035, CX + CR * 0.72, y + 0.12, CZ + CR * 0.72 + 0.05, M.steel)
+        for (const dx of [-0.12, 0.12]) p.boxC(0.035, 0.035, 0.035, CX + CR * 0.72 + dx, y - 0.08, CZ + CR * 0.72 + 0.06, M.steel)
+      }
+    }
+    compactStaticMeshes(p.build(tower), tower)
   }
   group.add(tower)
   equip.push({ key: 'scrubber-tower', category: '加药装置', object: tower, label: '逆流化学洗涤塔' })
@@ -170,6 +187,13 @@ export function build(opts = {}) {
   const DR = 0.42
   // 进气收集总管（-X 厂区引入 → 门型管廊架 → 洗涤塔底部进风）
   pipeRun(pb, [[-10.6, 4.5, CZ], [-9.4, 4.5, CZ], [-9.4, 1.6, CZ], [CX - CR + 0.05, 1.6, CZ]], DR, FRPG, 18)
+  // 来自格栅/污泥区的独立支管，带调节阀与可拆卸法兰。
+  for (const z of [-4.1, 1.6]) {
+    pipe(pb, [-10.0, 4.5, z], [-10.0, 4.5, CZ], 0.22, FRPG, 12)
+    flange(pb, [-10.0, 4.5, z], 'z', 0.29, M.steel, 0.065)
+    valve(pb, [-10.0, 4.5, (z + CZ) / 2], 'z', 0.18, FRPG, M.motorBlue, { act: 'box' })
+    if (detail) for (const dx of [-0.2, 0.2]) for (const dy of [-0.2, 0.2]) pb.boxC(0.04, 0.04, 0.05, -10.0 + dx, 4.5 + dy, z + 0.045, M.steel)
+  }
   // 洗涤塔顶锥口 → 架空过渡管廊 → 生物滤池底部布气室
   pipeRun(pb, [[CX, YT + 0.35, CZ], [CX, 7.85, CZ], [-5.3, 7.85, CZ], [-5.3, 1.1, CZ], [BX0 + 0.05, 1.1, CZ]], DR, FRPG, 18)
   // 生物滤池顶部集气总管 → 隔声风机箱入口
@@ -204,13 +228,13 @@ export function build(opts = {}) {
   ep.box(FW, 0.45, 0.1, FCX, FY0 + FH - 0.45, FZ1 - 0.05, ACOUSTIC)
   ep.boxC(FW - 0.45, FH - 1.1, 0.03, FCX, FY0 + 0.65 + (FH - 1.1) / 2, FZ1 - 0.05, M.glass)
   ep.boxC(FW - 0.4, 0.06, 0.12, FCX, FY0 + 0.67, FZ1 - 0.05, SS)
-  ep.build(enclosure)
+  compactStaticMeshes(ep.build(enclosure), enclosure)
 
   // 隔声箱屋顶（roof 标记：选中单元或去顶自动隐藏）
   const roofGroup = new THREE.Group(); roofGroup.name = 'roof'; roofGroup.userData.roof = true
   const rp = new PartBuilder()
   rp.box(FW + 0.28, 0.12, FD + 0.28, FCX, FY0 + FH, FCZ, ROOF_MAT)
-  rp.build(roofGroup); group.add(roofGroup)
+  compactStaticMeshes(rp.build(roofGroup), roofGroup); group.add(roofGroup)
 
   // 箱体内部离心风机本体 + 旋转联轴器
   const fan = new THREE.Group(); fan.name = '除臭离心风机'
@@ -226,7 +250,17 @@ export function build(opts = {}) {
     p.cyl(0.36, 0.95, 7.95, FY, FZ, M.motorBlue, 18, 0, 0, Math.PI / 2)      // 电机
     p.cyl(0.37, 0.06, 8.45, FY, FZ, M.darkGray, 18, 0, 0, Math.PI / 2)
     p.box(0.88, FY - 0.36 - FY0, 0.58, 7.95, FY0, FZ, M.midGray)
-    p.build(fan)
+    // 可拆分蜗壳接缝、吸入口压圈、减振支座与电机散热筋。
+    if (detail) {
+      p.add(new THREE.TorusGeometry(0.92, 0.035, 4, 24), M.steel, FX - 0.4, FY, FZ, 0, Math.PI / 2)
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4
+        p.boxC(0.06, 0.055, 0.055, FX - 0.44, FY + Math.cos(a) * 0.8, FZ + Math.sin(a) * 0.8, M.steel)
+        p.boxC(0.68, 0.025, 0.045, 7.95, FY + Math.cos(a) * 0.37, FZ + Math.sin(a) * 0.37, M.motorBlue, a)
+      }
+      for (const x of [FX, 7.95]) for (const z of [FZ - 0.22, FZ + 0.22]) p.boxC(0.28, 0.08, 0.18, x, FY0 + 0.04, z, M.rubber)
+    }
+    compactStaticMeshes(p.build(fan), fan)
   }
   const cplMat = new THREE.MeshStandardMaterial({ map: stripeTex(C.yellow, C.graphite, 6, true), roughness: 0.5, metalness: 0.1 })
   const coupling = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.24, 18), cplMat)
@@ -243,6 +277,13 @@ export function build(opts = {}) {
   // 底座加劲肋板
   for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; pb.boxC(0.32, 0.55, 0.06, KX + Math.cos(a) * (KR + 0.14), KY0 + 0.25, KZ + Math.sin(a) * (KR + 0.14), SS, 0, -a, 0) }
   pb.cyl(KR, KH, KX, KY0 + KH / 2, KZ, FRPG, 24)
+  // 三向拉索锚固烟囱中段，钢索在模型外包络内落地并由底板锚耳固定。
+  if (detail) for (let i = 0; i < 3; i++) {
+    const a = Math.PI / 6 + i * Math.PI * 2 / 3
+    const ax = KX + Math.cos(a) * 1.28, az = KZ + Math.sin(a) * 1.28
+    pipe(pb, [KX + Math.cos(a) * (KR + 0.02), 7.2, KZ + Math.sin(a) * (KR + 0.02)], [ax, G + 0.08, az], 0.018, SS, 6)
+    pb.boxC(0.18, 0.12, 0.18, ax, G + 0.06, az, M.darkGray)
+  }
   // 分段加强法兰环（每 3 m 一道）
   for (const fy of [3.5, 6.5, 9.5, 12.5]) pb.add(new THREE.TorusGeometry(KR + 0.03, 0.035, 6, 24), SS, KX, fy, KZ, Math.PI / 2)
   // 顶部红白航空警示段（13.7 ~ 15.0 m）+ 防雨伞帽 + 避雷针
@@ -284,10 +325,15 @@ export function build(opts = {}) {
   const lamps = cabinet(pb, group, -1.0, G, 4.2, { face: '+z', w: 1.0, h: 1.9, d: 0.45 })
   plate(group, '除臭系统', 0.2, TOPY - 0.42, BZ1 + 1.05 + 0.02, 2.4, 0.56, 0)
   plate(group, '隔声离心风机箱', FCX, FY0 + FH - 0.22, FZ1 + 0.02, 2.4, 0.38, 0)
-  pb.build(group)
+  // 生物滤池检修盖锁扣与走道防滑条均在原外包络以内。
+  if (detail) {
+    for (const x of [-2, 2]) for (const dx of [-0.3, 0.3]) pb.boxC(0.08, 0.08, 0.12, x + dx, TOPY + 0.31, BCZ, M.steel)
+    for (let x = BX0 + 0.2; x < BX1; x += 0.4) pb.boxC(0.035, 0.025, 0.84, x, WY + 0.07, (WZ0 + WZ1) / 2, M.steel)
+  }
+  compactStaticMeshes(pb.build(group), group)
 
   // ── 7. 生物滤池内部喷淋水雾滴落粒子（透过火山岩滤料视窗可见） ──
-  const N = 140
+  const N = opts.lowGpu ? 0 : 140
   const drops = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.032, 5, 4),
     new THREE.MeshStandardMaterial({ color: P.bubble, roughness: 0.2, transparent: true, opacity: 0.85, depthWrite: false }),
@@ -321,4 +367,39 @@ export function build(opts = {}) {
     if (st === 'fault') blinkRed(lamps, t)
   }
   return group
+}
+
+// 仅在同一静态层内合批；保留材质参数并把各构件原色写入线性顶点色。
+// 动画件、状态灯、透明件和实例网格由调用方保留，避免合批冻结设备状态。
+function compactStaticMeshes(meshes, parent) {
+  const batches = new Map()
+  for (const mesh of meshes) {
+    const m = mesh.material
+    if (!mesh.isMesh || mesh.isInstancedMesh || Array.isArray(m) || m.transparent || m.map || m.vertexColors || Object.keys(mesh.userData).length) continue
+    const key = [m.type, m.roughness, m.metalness, m.side, m.shadowSide, m.opacity, m.alphaTest, m.depthWrite, m.depthTest, m.blending, m.toneMapped, m.flatShading, m.wireframe, m.emissive?.getHex(), m.emissiveIntensity, mesh.castShadow, mesh.receiveShadow, mesh.renderOrder, mesh.visible, JSON.stringify(m.userData)].join(':')
+    if (!batches.has(key)) batches.set(key, [])
+    batches.get(key).push(mesh)
+  }
+  for (const batch of batches.values()) {
+    if (batch.length < 2) continue
+    const geometries = batch.map(mesh => {
+      mesh.updateMatrix()
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+      g.applyMatrix4(mesh.matrix)
+      const colors = new Float32Array(g.attributes.position.count * 3), c = mesh.material.color
+      for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      return g
+    })
+    const geometry = mergeGeometries(geometries, false)
+    geometries.forEach(g => g.dispose())
+    if (!geometry) continue
+    const source = batch[0], material = source.material.clone()
+    material.color.setHex(0xffffff); material.vertexColors = true
+    const merged = new THREE.Mesh(geometry, material)
+    merged.castShadow = source.castShadow; merged.receiveShadow = source.receiveShadow
+    merged.renderOrder = source.renderOrder; merged.visible = source.visible
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
+    parent.add(merged)
+  }
 }
