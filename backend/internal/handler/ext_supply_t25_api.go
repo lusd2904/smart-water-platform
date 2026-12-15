@@ -1147,11 +1147,12 @@ func (h *H) supT25RuralSupply(c *gin.Context) {
 	townFilter := c.Query("town")
 
 	now := time.Now()
-	var singleN, multiN, onlineN, warnN, faultN, okN int
+	var singleN, multiN, onlineN, qualityKnownN, qualityOKN int
 	var hhTot int
 	var capTot float64
 	townMap := map[string]int{}
 	out := []gin.H{}
+	issueStations := map[uint]bool{}
 	for _, st := range stations {
 		if st.Kind == "单村水站" {
 			singleN++
@@ -1161,30 +1162,38 @@ func (h *H) supT25RuralSupply(c *gin.Context) {
 		if st.Online {
 			onlineN++
 		}
-		switch st.Status {
-		case "warn":
-			warnN++
-		case "fault":
-			faultN++
-		}
 		hhTot += st.Households
 		capTot += st.DesignM3d
 		townMap[st.Town]++
 
-		pr, fl, cl, tb := supT25RuralSupplyLive(st, now)
-		qOk := st.Status != "offline" && cl >= supClTapMin && tb <= supTurbMax && pr >= 0.18
-		if qOk {
-			okN++
+		readings := supT25RuralReadings(st, now)
+		pr, fl, cl, tb := readings["pressMPa"], readings["flowM3h"], readings["cl"], readings["turb"]
+		qualityEvaluable := pr.Quality == "good" && cl.Quality == "good" && tb.Quality == "good"
+		if qualityEvaluable {
+			qualityKnownN++
+			press, _ := pr.Value.(float64)
+			chlorine, _ := cl.Value.(float64)
+			turbidity, _ := tb.Value.(float64)
+			if chlorine >= supClTapMin && turbidity <= supTurbMax && press >= 0.18 {
+				qualityOKN++
+			}
+		}
+		if st.Status == "warn" || st.Status == "fault" || st.Status == "offline" || pr.Quality != "good" || fl.Quality != "good" || cl.Quality != "good" || tb.Quality != "good" {
+			issueStations[st.ID] = true
 		}
 		if (kindFilter != "" && st.Kind != kindFilter) || (townFilter != "" && st.Town != townFilter) {
 			continue
 		}
+		disinfection := supT25RuralDisinfection(st, readings, now)
+		leakZone := supT25RuralLeakZone(st, now)
+		offline := supT25RuralOffline(st, now)
 		out = append(out, gin.H{
 			"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "kind": st.Kind,
 			"sourceType": st.SourceType, "designM3d": st.DesignM3d, "villages": st.Villages,
-			"households": st.Households, "status": st.Status, "online": st.Online,
-			"pressMPa": pr, "flowM3h": fl, "cl": cl, "turb": tb, "qualityOk": qOk,
-			"lng": st.Lng, "lat": st.Lat,
+			"plantId": st.PlantID, "households": st.Households, "status": st.Status, "online": st.Online,
+			"readings": readings, "disinfection": disinfection, "offline": offline, "leakZone": leakZone,
+			"qualityEvaluable": qualityEvaluable,
+			"lng":              st.Lng, "lat": st.Lat,
 		})
 	}
 	towns := []string{}
@@ -1194,26 +1203,31 @@ func (h *H) supT25RuralSupply(c *gin.Context) {
 	sort.Strings(towns)
 	qRate := 100.0
 	onRate := 100.0
+	var qRateValue any = nil
 	if len(stations) > 0 {
-		qRate = float64(okN) / float64(len(stations)) * 100
 		onRate = float64(onlineN) / float64(len(stations)) * 100
+	}
+	if qualityKnownN > 0 {
+		qRate = float64(qualityOKN) / float64(qualityKnownN) * 100
+		qRateValue = supR(qRate, 1)
 	}
 
 	resp.OK(c, gin.H{
 		"kpi": gin.H{
-			"total":       len(stations),
-			"singleCount": singleN,
-			"multiCount":  multiN,
-			"onlineRate":  supR(onRate, 1),
-			"qualityRate": supR(qRate, 1),
-			"issueCount":  warnN + faultN,
-			"households":  hhTot,
-			"capacityM3d": supR(capTot, 0),
+			"total":        len(stations),
+			"singleCount":  singleN,
+			"multiCount":   multiN,
+			"onlineRate":   supR(onRate, 1),
+			"qualityRate":  qRateValue,
+			"qualityKnown": qualityKnownN,
+			"issueCount":   len(issueStations),
+			"households":   hhTot,
+			"capacityM3d":  supR(capTot, 0),
 		},
 		"towns":    towns,
 		"stations": out,
-		"caliber":  "X46 农村供水按单村水站/联村水站分类监测，农饮末梢余氯 ≥0.05 mg/L、浊度 ≤1.0 NTU、水压 ≥0.18 MPa",
-		"dataMeta": supDataMeta("supply_rural", "农村供水站水压/流量/水质当前读 ext 种子，第0批接入后切物联网点"),
+		"caliber":  "X46 农村供水按单村水站/联村水站分类监测；达标率仅按压力、余氯、浊度均为 good 的站点计算",
+		"dataMeta": gin.H{"source": "ext_seed", "demo": true, "note": "演示数据；采集时间、质量状态逐读数返回，真实农村物联网点位待接入"},
 	})
 }
 
@@ -1228,10 +1242,16 @@ func (h *H) supT25RuralSupplySeries(c *gin.Context) {
 	rows := make([]gin.H, 0, 24)
 	for i := 23; i >= 0; i-- {
 		t := end.Add(-time.Duration(i) * time.Hour)
-		pr, fl, cl, tb := supT25RuralSupplyLive(st, t)
-		rows = append(rows, gin.H{"ts": t.UnixMilli(), "pressMPa": pr, "flowM3h": fl, "cl": cl, "turb": tb})
+		readings := supT25RuralReadings(st, t)
+		rows = append(rows, gin.H{
+			"ts": t.UnixMilli(), "readings": readings,
+		})
 	}
-	resp.OK(c, gin.H{"station": st, "series": rows, "dataMeta": supDataMeta("supply_rural", "")})
+	resp.OK(c, gin.H{
+		"station":  gin.H{"id": st.ID, "code": st.Code, "name": st.Name, "plantId": st.PlantID, "town": st.Town, "kind": st.Kind},
+		"series":   rows,
+		"dataMeta": gin.H{"source": "ext_seed", "demo": true, "note": "演示序列；每个指标点包含来源、质量与采集时间，缺测点为空值"},
+	})
 }
 
 // supIotRates 供水监测三率：读 /api/iot/overview 同口径的供水类物联网设备（自然日窗口），

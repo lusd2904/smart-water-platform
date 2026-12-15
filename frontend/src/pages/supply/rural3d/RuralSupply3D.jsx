@@ -18,12 +18,29 @@ const DETAILS = {
   plc: ['PLC 加药测控箱', '压力 / 余氯 / 浊度实时监测'],
 }
 const nfmt = (value, digits = 2) => Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : '--'
+const numericReading = reading => reading && ['good', 'stale'].includes(reading.quality) && typeof reading.value === 'number' ? reading.value : null
+const readingText = (reading, digits, unit) => {
+  if (!reading || reading.quality === 'missing' || reading.value == null) return '缺测'
+  const value = typeof reading.value === 'number' ? nfmt(reading.value, digits) + unit : String(reading.value)
+  return value + (reading.quality === 'stale' ? '（过期）' : '')
+}
+const readingQuality = reading => reading?.quality || (reading?.value == null ? 'missing' : 'good')
 
 export default function RuralSupply3D({ station = {}, series = [], onClose }) {
   const engineRef = useRef(null), loaderRef = useRef(null), modelRef = useRef(null), fxRef = useRef([]), stateRef = useRef(null)
   const [engine, setEngine] = useState(null), [error, setError] = useState(null)
   const [view, setView] = useState('all'), [shellAlpha, setShellAlpha] = useState(0.45), [hideRoof, setHideRoof] = useState(false), [picked, setPicked] = useState('filter'), [loadProgress, setLoadProgress] = useState(0)
-  const state = useMemo(() => ({ powerAnom: station.powerAnom, status: station.status || 'running', pressMPa: station.pressMPa, cl: station.cl, turb: station.turb, flowM3h: station.flowM3h, isMulti: station.kind === '联村水站' }), [station])
+  const state = useMemo(() => {
+    const readings = station.readings || {}
+    const chlorine = station.disinfection?.residualMgL || readings.cl
+    return {
+      powerAnom: station.powerAnom, status: station.status || 'running',
+      pressMPa: numericReading(readings.pressMPa), pressQuality: readingQuality(readings.pressMPa),
+      cl: numericReading(chlorine), clQuality: readingQuality(chlorine),
+      turb: numericReading(readings.turb), turbQuality: readingQuality(readings.turb),
+      flowM3h: numericReading(readings.flowM3h), isMulti: station.kind === '联村水站',
+    }
+  }, [station])
   stateRef.current = state
   useEffect(() => {
     if (loadProgress >= 1) return undefined
@@ -88,17 +105,27 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
   useEffect(() => { engineRef.current?.goView(view) }, [view])
   useEffect(() => { engineRef.current?.setShellOpacity(shellAlpha); modelRef.current?.userData.setShellAlpha(shellAlpha) }, [shellAlpha])
   useEffect(() => { engineRef.current?.setRoofCut(hideRoof); modelRef.current?.userData.setRoofCut(hideRoof) }, [hideRoof])
-  const values = [['当前水压', nfmt(station.pressMPa, 3) + ' MPa'], ['供水流量', nfmt(station.flowM3h, 1) + ' m³/h'], ['余氯', nfmt(station.cl, 2) + ' mg/L'], ['浊度', nfmt(station.turb, 2) + ' NTU']]
+  const readings = station.readings || {}
+  const chlorine = station.disinfection?.residualMgL || readings.cl
+  const turbidity = readings.turb
+  const values = [
+    ['当前水压', readingText(readings.pressMPa, 3, ' MPa')],
+    ['供水流量', readingText(readings.flowM3h, 1, ' m³/h')],
+    ['余氯反馈', readingText(chlorine, 2, ' mg/L')],
+    ['浊度', readingText(turbidity, 2, ' NTU')],
+    ['消毒设备', readingText(station.disinfection?.equipmentStatus, 0, '')],
+    ['投加量', readingText(station.disinfection?.doseMgL, 2, ' mg/L')],
+  ]
   const rows = Array.isArray(series) ? series : series?.rows || [], selected = DETAILS[picked] || DETAILS.filter
-  const qualityAlert = Number(station.cl) < 0.05 || Number(station.turb) > 1
+  const qualityAlert = readingQuality(chlorine) !== 'good' || readingQuality(turbidity) !== 'good' || Number(chlorine?.value) < 0.05 || Number(turbidity?.value) > 1
   return <div className="rural3d-shell">
     <TwinCanvas className="rural3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={view} onView={setView} shellAlpha={shellAlpha}  roofCut={hideRoof}  loadProgress={loadProgress} error={error} loading={!error && loadProgress < 1} onEngineReady={onEngineReady}>
       <div className="rural3d-overlay">
         <div className="rural3d-float-label rural3d-label-main"><b>{station.name || '农村供水水站'}</b><span>{station.kind || '单村水站'} · {station.town || '--'}</span></div>
-        <div className="rural3d-float-label rural3d-label-quality"><span>出水水质</span><b className={qualityAlert ? 'warning' : ''}>Cl {nfmt(station.cl)} · NTU {nfmt(station.turb)}</b></div>
+        <div className="rural3d-float-label rural3d-label-quality"><span>出水水质 · 演示数据</span><b className={qualityAlert ? 'warning' : ''}>Cl {readingText(chlorine, 2, '')} · NTU {readingText(turbidity, 2, '')}</b></div>
       </div>
     </TwinCanvas>
-    <header className="rural3d-header"><div><small>农村供水一体化三维孪生</small><h2>{station.name || '水站设备舱'}</h2></div><button className="rural3d-close" type="button" onClick={onClose} aria-label="关闭">×</button></header>
+    <header className="rural3d-header"><div><small>农村供水一体化三维孪生 · 演示数据</small><h2>{station.name || '水站设备舱'}</h2></div><button className="rural3d-close" type="button" onClick={onClose} aria-label="关闭">×</button></header>
     <nav className="rural3d-toolbar" aria-label="场景视角"><SceneIntroButton scene="ruralSupply" />{Object.entries(VIEWS).map(([key, item]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}<label className="rural3d-toggle"><input type="checkbox" checked={hideRoof} onChange={e => setHideRoof(e.target.checked)} />去顶剥离</label><label className="rural3d-alpha">外壳透视 <input type="range" min="0.15" max="1" step="0.05" value={shellAlpha} onChange={e => setShellAlpha(Number(e.target.value))} /><b>{Math.round(shellAlpha * 100)}%</b></label></nav>
     <section className="rural3d-data" aria-label="水站实时数据">{values.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}<small>{station.sourceType || '水源方式 --'} · {station.villages ?? '--'} 村 · {station.households ?? '--'} 户 · 设计 {station.designM3d ?? '--'} m³/d</small></section>
     <aside className="rural3d-device-card"><div className="rural3d-card-head"><div><small>设备参数</small><b>{selected[0]}</b></div><select aria-label="选择设备" value={picked} onChange={e => setPicked(e.target.value)}><option value="filter">净水罐</option><option value="uv">紫外消毒</option><option value="pump">加压泵组</option><option value="plc">PLC测控箱</option></select></div><p>{selected[1]}</p><dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{rows.length > 0 && <div className="rural3d-series"><span>监测序列</span><b>{rows.length} 个采样点</b></div>}</aside>

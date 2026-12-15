@@ -15,7 +15,11 @@ function instance(group, name, geometry, mat, positions) {
 
 export function build(opts = {}) {
   const station = opts.station || opts, initial = opts.state || station
-  const state = { status: initial.status || 'running', pressMPa: initial.pressMPa ?? 0.28, cl: initial.cl ?? 0.12, turb: initial.turb ?? 0.45, flowM3h: initial.flowM3h ?? 8, isMulti: initial.isMulti ?? station.kind === '联村水站' }
+  const state = {
+    status: initial.status || 'running', pressMPa: initial.pressMPa, pressQuality: initial.pressQuality || 'missing',
+    cl: initial.cl, clQuality: initial.clQuality || 'missing', turb: initial.turb, turbQuality: initial.turbQuality || 'missing',
+    flowM3h: initial.flowM3h, isMulti: initial.isMulti ?? station.kind === '联村水站',
+  }
   const multi = opts.kind === '联村水站' || state.isMulti, root = new THREE.Group(); root.name = opts.id || station.id || meta.type
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 5.4, 0)
   const mats = {
@@ -100,14 +104,27 @@ export function build(opts = {}) {
   root.userData.setShellOpacity = root.userData.setShellAlpha
   root.userData.setRoofCut = value => { roofCut = !!value; root.traverse(node => { if (node.userData.roof || node.userData.enclosure) node.visible = !roofCut }) }
   root.userData.setState = next => {
-    for (const [key, value] of Object.entries(next || {})) if (value != null) state[key] = value
-    const fault = stopped(), qualityAlert = Number(state.cl) < 0.05 || Number(state.turb) > 1
+    for (const [key, value] of Object.entries(next || {})) if (value !== undefined) state[key] = value
+    const fault = stopped()
+    const qualityUnavailable = state.clQuality !== 'good' || state.turbQuality !== 'good'
+    const qualityAlert = qualityUnavailable || Number(state.cl) < 0.05 || Number(state.turb) > 1
     mats.uv.emissiveIntensity = fault ? 0 : 1.5; mats.uv.color.setHex(fault ? 0x39414e : 0x9977ff); mats.signal.color.setHex(fault ? 0xff4b55 : 0x42daab); mats.signal.emissive.setHex(fault ? 0xff4b55 : 0x42daab)
     mats.outlet.color.setHex(qualityAlert ? 0xc89b53 : 0x48cddc); mats.outlet.emissive.setHex(qualityAlert ? 0x875b31 : 0x208fbc)
-    gauges.forEach(pivot => { pivot.rotation.z = Math.PI * 0.65 - THREE.MathUtils.clamp(Number(state.pressMPa) || 0, 0, 0.6) / 0.6 * Math.PI * 1.3 })
+    const pressureFresh = state.pressQuality === 'good' && Number.isFinite(state.pressMPa)
+    gauges.forEach(pivot => {
+      pivot.visible = pressureFresh
+      if (pressureFresh) pivot.rotation.z = Math.PI * 0.65 - THREE.MathUtils.clamp(state.pressMPa, 0, 0.6) / 0.6 * Math.PI * 1.3
+    })
     for (const [key, lamp] of Object.entries(lamps)) { const active = key === (fault ? 'red' : 'green'); lamp.material.color.setHex(active ? lamp.userData.lampColor : 0x253949); lamp.material.emissive.setHex(active ? lamp.userData.lampColor : 0); lamp.material.emissiveIntensity = active ? 1.5 : 0 }
-    const signature = [state.pressMPa, state.cl, state.turb, state.status].join('|')
-    if (screen && screen.signature !== signature) { const { ctx, canvas, texture } = screen; ctx.fillStyle = '#07182a'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#68d7f4'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('一体化供水 PLC', 22, 42); ctx.font = '22px sans-serif'; ctx.fillStyle = '#e3f5ff'; ctx.fillText('压力 ' + Number(state.pressMPa).toFixed(3) + ' MPa', 22, 96); ctx.fillText('余氯 ' + Number(state.cl).toFixed(2) + ' mg/L', 22, 145); ctx.fillText('浊度 ' + Number(state.turb).toFixed(2) + ' NTU', 22, 194); ctx.fillStyle = qualityAlert || fault ? '#ffc276' : '#79e3bd'; ctx.fillText(fault ? '设备停机' : qualityAlert ? '出水水质预警' : '恒压供水 · 在线', 22, 235); texture.needsUpdate = true; screen.signature = signature }
+    const signature = [state.pressMPa, state.pressQuality, state.cl, state.clQuality, state.turb, state.turbQuality, state.status].join('|')
+    if (screen && screen.signature !== signature) {
+      const { ctx, canvas, texture } = screen
+      const reading = (value, quality, digits, unit) => {
+        if (quality === 'missing' || value == null || !Number.isFinite(value)) return '缺测'
+        return value.toFixed(digits) + unit + (quality === 'stale' ? '（过期）' : '')
+      }
+      ctx.fillStyle = '#07182a'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#68d7f4'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('一体化供水 PLC', 22, 42); ctx.font = '22px sans-serif'; ctx.fillStyle = '#e3f5ff'; ctx.fillText('压力 ' + reading(state.pressMPa, state.pressQuality, 3, ' MPa'), 22, 96); ctx.fillText('余氯 ' + reading(state.cl, state.clQuality, 2, ' mg/L'), 22, 145); ctx.fillText('浊度 ' + reading(state.turb, state.turbQuality, 2, ' NTU'), 22, 194); ctx.fillStyle = fault || qualityAlert ? '#ffc276' : '#79e3bd'; ctx.fillText(fault ? '设备停机' : qualityUnavailable ? '数据缺测 / 过期' : qualityAlert ? '出水水质预警' : '恒压供水 · 在线', 22, 235); texture.needsUpdate = true; screen.signature = signature
+    }
   }
   root.userData.updateState = root.userData.setState
   root.userData.animate = (t, dt = 0) => { const running = !stopped(); if (running) rotors.forEach((rotor, i) => { rotor.rotation.x += Math.min(dt, 0.05) * (i ? -8 : 8) }); animatedWater.forEach((water, i) => { water.position.y = water.userData.baseY + (running ? Math.sin(t * 2 + i) * 0.025 : 0) }); mats.signal.emissiveIntensity = running ? 0.7 : Math.floor(t * 4) % 2 ? 1.5 : 0.05; if (lamps.red && !running) lamps.red.material.emissiveIntensity = mats.signal.emissiveIntensity }

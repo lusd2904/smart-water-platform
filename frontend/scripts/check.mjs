@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c()
 }
 
 async function checkT26Fix9() {
@@ -1038,4 +1038,51 @@ async function checkT26Fix18b() {
   assert(new Set(Object.values(SOURCE_META).map(x => x.color)).size === 3, '三种来源颜色不同')
   for (const [depth, level] of [[0.5, 'none'], [0.51, 'blue'], [15, 'blue'], [15.01, 'yellow'], [27, 'yellow'], [27.01, 'red']]) assert(waterlogLevel(depth) === level, '水深边界 ' + depth)
   return 'T26-FIX-18b：防汛来源、新鲜度、演示隔离与业务启动单边界检查通过'
+}
+
+async function checkT26Fix16c() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const readOptional = async path => {
+    try { return await read(path) } catch (error) {
+      if (error.code === 'ENOENT') return null
+      throw error
+    }
+  }
+  const [handler, api, page, scene, model, css] = await Promise.all([
+    readOptional('../backend/internal/handler/ext_supply_t25.go'),
+    readOptional('../backend/internal/handler/ext_supply_t25_api.go'),
+    read('src/pages/supply/RuralSupply.jsx'),
+    read('src/pages/supply/rural3d/RuralSupply3D.jsx'),
+    read('src/pages/supply/rural3d/rural_station_model.js'),
+    read('src/pages/supply/rural3d/rural3d.css'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-16c 不变量失败：' + label) }
+  if (handler && api) {
+    requireMatch(handler, /type supRuralReading struct[\s\S]*?Source\s+string[\s\S]*?Quality\s+string[\s\S]*?CollectedAt \*time\.Time/, '农村读数携带来源、质量与采集时间')
+    requireMatch(handler, /func supT25RuralSampleState[\s\S]*?return "missing"[\s\S]*?return "stale"[\s\S]*?return "good"/, '农村读数明确区分缺测、过期与正常')
+    requireMatch(handler, /func supT25RuralReadings[\s\S]*?supT25RuralReading\(nil, "ext_seed", quality[\s\S]*?supT25RuralSupplyLive/, '缺测读数返回空值并对其余来源打标')
+    requireMatch(handler, /func supT25RuralLeakZone[\s\S]*?RZ-%03d[\s\S]*?inputM3d[\s\S]*?outputM3d[\s\S]*?lossRatePct[\s\S]*?nightMinFlowM3h/, '农村独立演示分区进出水、漏损和夜间流量')
+    requireMatch(handler, /func supT25RuralDisinfection[\s\S]*?equipmentStatus[\s\S]*?doseMgL[\s\S]*?residualMgL/, '消毒设备、投加量与余氯反馈指标')
+    requireMatch(handler, /func supT25RuralOffline[\s\S]*?hours >= 8[\s\S]*?hours >= 2[\s\S]*?alertLevel/, '连续离线按时长分级')
+    requireMatch(api, /h\.DB\.Scopes\(supPlantScope\(c\)\)[\s\S]*?"readings": readings[\s\S]*?"disinfection": disinfection[\s\S]*?"leakZone": leakZone/, '接口按 PlantIDs 过滤并返回逐项质量数据')
+    requireMatch(api, /"dataMeta": gin\.H\{"source": "ext_seed", "demo": true/, '接口显式标记演示数据')
+    requireMatch(api, /"ts": t\.UnixMilli\(\), "readings": readings/, '24 小时曲线逐项返回带质量的读数')
+    if (/"(?:pressMPa|flowM3h|cl|turb)": (?:pr|fl|cl|tb)\.Value/.test(api)) throw new Error('T26-FIX-16c 不变量失败：接口不输出缺少质量元数据的重复读数')
+  } else if (handler || api) {
+    throw new Error('T26-FIX-16c 不变量失败：农村供水后端静态检查源文件未完整挂载')
+  }
+  requireMatch(page, /reading\.quality === 'missing' \|\| reading\.value == null[\s\S]*?过期/, '页面缺测/过期读数不显示成零')
+  requireMatch(page, /ReadingCell[\s\S]*?reading\?\.collectedAt[\s\S]*?reading\?\.source/, '页面显示读数来源、质量和采集时间')
+  if ((page.match(/connectNulls: false/g) || []).length < 2) throw new Error('T26-FIX-16c 不变量失败：缺测曲线不连接插值')
+  requireMatch(page, /演示数据 · ext_seed \/ 推算/, '驾驶舱醒目标注演示数据')
+  requireMatch(page, /一键巡检建议[\s\S]*?一键维修建议[\s\S]*?HudDeepLink to="\/biz\/order\/workorders" params=\{workParams\}/, '指挥动作只生成建议并跳转已筛选工单页')
+  requireMatch(page, /固定演示分区，非城市 DMA/, '农村漏损与城市 DMA 分开标注')
+  requireMatch(scene, /reading\.quality === 'missing'[\s\S]*?过期[\s\S]*?演示数据/, '3D 指标显示缺测/过期和演示标记')
+  requireMatch(scene, /numericReading\(readings\.pressMPa\)[\s\S]*?pressQuality: readingQuality/, '3D 模型只读取带质量状态的农村供水点')
+  requireMatch(model, /pressMPa: initial\.pressMPa, pressQuality: initial\.pressQuality \|\| 'missing'[\s\S]*?pivot\.visible = pressureFresh[\s\S]*?reading\(state\.pressMPa, state\.pressQuality/, '3D 仪表缺测时不回填默认数值')
+  requireMatch(css, /@media \(max-width: 1440px\), \(max-height: 900px\)[\s\S]*?@media \(max-width: 980px\)[\s\S]*?@media \(max-width: 600px\)/, '窄屏工具栏与设备卡分区排布')
+  requireMatch(css, /\.rural3d-toolbar button \{[^}]*?min-height: 40px/, '工具栏按钮保持最小点击高度')
+  requireMatch(css, /\.rural3d-header, \.rural3d-toolbar, \.rural3d-data, \.rural3d-device-card \{[^}]*?pointer-events: auto/, 'HUD 操作区域恢复指针事件')
+  requireMatch(css, /@media \(max-width: 1440px\), \(max-height: 900px\)[\s\S]*?\.rural3d-toolbar \{[^}]*?overflow-x: auto/, '窄屏工具栏使用横向滚动')
+  return 'T26-FIX-16c：农村供水前端数据质量、消毒离线建议、漏损演示与 3D 窄屏检查通过' + (handler && api ? '（含后端源静态断言）' : '（后端源未挂载，已跳过后端源静态断言）')
 }
