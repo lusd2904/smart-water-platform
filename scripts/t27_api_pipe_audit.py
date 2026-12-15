@@ -18,10 +18,10 @@ GeoJSON 使用 WGS84 [lng,lat] Polygon/MultiPolygon，支持孔洞。覆盖范�
 跨河/建筑接入等例外需另行复核。只检查返回视窗；truncated 响应不能通过验收。
 
 --routes-json 可随最终接口契约配置参数和字段类型（不改变 13 条固定路由覆盖）：
-  {"/api/t27/chain/trace": {"query": {"segmentId": "$segmentId"},
+  {"/api/t27/chain/trace": {"query": {"entityType": "dma", "entityId": "$dmaId"},
     "required": {"segments": "list", "summary": "object"}}}
 required 的键支持点路径，类型：list/object/string/number/boolean。账号可用 queries
-按路由覆写参数；支持 $plantId/$regionId/$segmentId/$pipeId/$pumpId/$outfallId。
+按路由覆写参数；支持 $plantId/$regionId/$segmentId/$pipeId/$pumpId/$outfallId/$dmaId/$manholeId。
 自动选取的资产 ID 来自当前账号可见列表，绝不编造越权目标。
 
 仅登录使用 POST，其余请求全部 GET。JSON 报告不记录账号名、口令、token、响应原文。
@@ -61,12 +61,14 @@ ROUTES = {
     '/api/t27/events/feed': ('events|items|list',),
 }
 ID_PARAMS = {
-    '/api/t27/chain/trace': ('segmentId', 'segmentId'),
-    '/api/t27/profile/drainage': ('segmentId', 'segmentId'),
-    '/api/t27/profile/supply': ('pipeId', 'pipeId'),
-    '/api/t27/domain/outfall-trace': ('outfallId', 'outfallId'),
-    '/api/t27/domain/pump-qh': ('pumpId', 'pumpId'),
-    '/api/t27/supply/valve-isolation': ('pipeId', 'pipeId'),
+    # These names match the active Go handlers. Drainage uses segId and pump-qh
+    # uses id plus stationType; chain trace takes a typed entityId.
+    '/api/t27/chain/trace': (('entityType', 'entityId'), ('dma', 'dmaId')),
+    '/api/t27/profile/drainage': (('segId',), ('segmentId',)),
+    '/api/t27/profile/supply': (('pipeId',), ('pipeId',)),
+    '/api/t27/domain/outfall-trace': (('outfallId',), ('outfallId',)),
+    '/api/t27/domain/pump-qh': (('id', 'stationType'), ('pumpId', 'pumpType')),
+    '/api/t27/supply/valve-isolation': (('pipeId',), ('pipeId',)),
 }
 TYPES = {'list': list, 'object': dict, 'string': str,
          'number': (int, float), 'boolean': bool}
@@ -113,6 +115,46 @@ def rows(value):
             if isinstance(value.get(key), list):
                 return value[key]
     return []
+
+
+def first_id(value, keys=('id', 'segmentId', 'pipeId', 'manholeId', 'pumpId',
+                          'outfallId', 'dmaId', 'entityId')):
+    """Find a real asset ID in common API envelopes and GeoJSON properties."""
+    if isinstance(value, dict):
+        for key in keys:
+            found = identifier(value.get(key))
+            if found:
+                return found
+        properties = value.get('properties')
+        if isinstance(properties, dict):
+            found = first_id(properties, keys)
+            if found:
+                return found
+        for key in ('features', 'lines', 'pipes', 'segments', 'manholes', 'nodes',
+                    'edges', 'entities', 'pumps', 'outfalls', 'dmas', 'items',
+                    'list', 'rows', 'records', 'data'):
+            child = value.get(key)
+            found = first_id(child, keys)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                found = first_id(item, keys)
+                if found:
+                    return found
+            elif isinstance(item, (list, tuple)) and item:
+                # netgeo /lines is [chainID, kind, diameter, risk, coordinates].
+                found = identifier(item[0])
+                if found:
+                    return found
+    return None
+
+
+def entity_id(topology, entity_type):
+    entities = topology.get('entities') if isinstance(topology, dict) else None
+    items = entities.get(entity_type) if isinstance(entities, dict) else None
+    return first_id(items)
 
 
 def identifier(value):
@@ -276,7 +318,8 @@ def validate_queries(queries):
             if isinstance(value, float) and not math.isfinite(value):
                 raise ValueError('query numbers must be finite')
             if isinstance(value, str) and value.startswith('$') and value[1:] not in (
-                    'plantId', 'regionId', 'segmentId', 'pipeId', 'pumpId', 'outfallId'):
+                    'plantId', 'regionId', 'segmentId', 'pipeId', 'pumpId', 'outfallId',
+                    'manholeId', 'dmaId', 'pumpType'):
                 raise ValueError('unknown query placeholder')
 
 
@@ -333,15 +376,35 @@ def discover(client, audit, account, bbox):
         if refs['plantId']:
             query['plantId'] = refs['plantId']
         data = audit.request(client, account, path, query)
-        refs[ref] = next((identifier(row.get('id')) for row in rows(data)
-                         if isinstance(row, dict) and identifier(row.get('id'))), None)
+        refs[ref] = first_id(data)
     geo = audit.request(client, account, '/api/netgeo/lines',
                         dict(zip(('w', 's', 'e', 'n'), bbox), maxVertices=200000))
-    supply = audit.request(client, account, '/api/supply/network')
-    pipes = supply.get('pipes') if isinstance(supply, dict) else None
-    refs['pipeId'] = next((identifier(row.get('id')) for row in (pipes if isinstance(pipes, list) else [])
-        if isinstance(row, dict) and identifier(row.get('id'))), None)
-    account.update(refs=refs, geometry={'/api/netgeo/lines': geo, '/api/supply/network': supply})
+    supply = audit.request(client, account, '/api/supply/t25/network')
+    # Older deployments may expose only the former route; use it only as a
+    # fallback when the canonical T25 route did not return an API envelope.
+    supply_route = '/api/supply/t25/network'
+    if supply is None:
+        fallback = audit.request(client, account, '/api/supply/network')
+        if fallback is not None:
+            supply, supply_route = fallback, '/api/supply/network'
+    supply_pipes = supply.get('pipes') if isinstance(supply, dict) else supply
+    refs['pipeId'] = first_id(supply_pipes)
+    refs['dmaId'] = first_id(supply.get('dmas') if isinstance(supply, dict) else None)
+    refs['dmaId'] = refs['dmaId'] or first_id(supply_pipes, ('dmaId', 'dma_id'))
+    refs['manholeId'] = first_id(audit.request(client, account, '/api/network/manholes',
+                                                {'page': 1, 'size': 500, **({'plantId': refs['plantId']} if refs['plantId'] else {})}))
+    outfall_overview = audit.request(client, account, '/api/drainage/outfalls/overview-ext')
+    if not refs['outfallId']:
+        refs['outfallId'] = first_id(outfall_overview)
+    if not refs['pumpId']:
+        refs['pumpId'] = first_id(geo.get('pumps') if isinstance(geo, dict) else None)
+    topology = audit.request(client, account, '/api/t27/chain/topology')
+    refs['dmaId'] = refs['dmaId'] or entity_id(topology, 'dma')
+    refs['pumpId'] = refs['pumpId'] or entity_id(topology, 'pump')
+    refs['outfallId'] = refs['outfallId'] or entity_id(topology, 'outfall')
+    refs['pumpType'] = 'drainage'
+    account.update(refs=refs, geometry={'/api/netgeo/lines': geo,
+                                        supply_route: supply})
     audit.record('visible_plants', 'pass' if account['plants'] else 'incomplete',
                  account=account['label'], count=len(account['plants']))
     audit.accounts.append({'account': account['label'], 'level': account['level'],
@@ -355,9 +418,16 @@ def query_for(account, route, config):
     if account['refs'].get('plantId'):
         query['plantId'] = account['refs']['plantId']
     if route in ID_PARAMS:
-        param, ref = ID_PARAMS[route]
-        if account['refs'].get(ref):
-            query[param] = account['refs'][ref]
+        params, refs = ID_PARAMS[route]
+        if route == '/api/t27/chain/trace':
+            if account['refs'].get(refs[1]):
+                query.update(entityType='dma', entityId=account['refs'][refs[1]])
+        elif route == '/api/t27/domain/pump-qh':
+            if account['refs'].get(refs[0]):
+                query.update(id=account['refs'][refs[0]],
+                             stationType=account['refs'].get(refs[1], 'drainage'))
+        elif account['refs'].get(refs[0]):
+            query[params[0]] = account['refs'][refs[0]]
     query.update(config.get('query', {}))
     query.update(account.get('queries', {}).get(route, {}))
     missing = []
@@ -405,16 +475,27 @@ def foreign_context(client, audit, owner, kind, target):
         if kind == 'plantId' and identifier(plant.get('id')) == target:
             region_id = next((r for r in ancestors if r in owner['regions']), None)
     refs = {'plantId': plant_id, 'regionId': region_id}
+    # Resolve a region target to one real descendant plant so each discovery
+    # endpoint returns assets owned by that region, even when it ignores regionId.
     filters = {'plantId': plant_id} if plant_id else {'regionId': region_id}
     for ref, path in (('segmentId', '/api/network/segments'),
                       ('pumpId', '/api/pumpstations'), ('outfallId', '/api/outfalls'),
-                      ('pipeId', '/api/supply/network')):
+                      ('pipeId', '/api/supply/t25/network'),
+                      ('manholeId', '/api/network/manholes')):
         data = audit.request(client, owner, path, filters)
-        candidates = data.get('pipes', []) if ref == 'pipeId' and isinstance(data, dict) else rows(data)
-        if not isinstance(candidates, list):
-            candidates = []
-        refs[ref] = next((identifier(row.get('id')) for row in candidates
-                          if isinstance(row, dict) and identifier(row.get('id'))), None)
+        if ref == 'pipeId' and isinstance(data, dict):
+            data = data.get('pipes')
+        refs[ref] = first_id(data)
+    outfalls = audit.request(client, owner, '/api/drainage/outfalls/overview-ext')
+    refs['outfallId'] = refs['outfallId'] or first_id(outfalls)
+    if not refs['pumpId']:
+        geo = audit.request(client, owner, '/api/netgeo/lines')
+        refs['pumpId'] = first_id(geo.get('pumps') if isinstance(geo, dict) else None)
+    topology = audit.request(client, owner, '/api/t27/chain/topology')
+    refs['dmaId'] = entity_id(topology, 'dma')
+    refs['pumpId'] = refs['pumpId'] or entity_id(topology, 'pump')
+    refs['outfallId'] = refs['outfallId'] or entity_id(topology, 'outfall')
+    refs['pumpType'] = 'drainage'
     context = dict(owner, refs=refs)
     cache[kind, target] = context
     return context
@@ -797,19 +878,19 @@ def parse_bbox(raw):
 
 def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--base-url', default='http://localhost:8088', help='后端地址')
-    ap.add_argument('--users-json', help='账号 JSON 文本/文件/@文件；默认 SW_AUDIT_CREDS')
+    ap.add_argument('--base-url', '--base', dest='base_url', default='http://localhost:8088', help='后端地址')
+    ap.add_argument('--users-json', '--creds', dest='users_json', help='账号 JSON 文本/文件/@文件；默认 SW_AUDIT_CREDS')
     ap.add_argument('--routes-json', help='最终路由 query/required 契约 JSON 文本/文件')
     ap.add_argument('--bbox', type=parse_bbox, default=parse_bbox('120.3,30.9,121.1,31.6'))
-    ap.add_argument('--water-geojson', help='湖泊/水体 Polygon/MultiPolygon 底图文件')
-    ap.add_argument('--buildings-geojson', help='建筑 Polygon/MultiPolygon 底图文件')
+    ap.add_argument('--water-geojson', '--water', dest='water_geojson', help='湖泊/水体 Polygon/MultiPolygon 底图文件')
+    ap.add_argument('--buildings-geojson', '--buildings', dest='buildings_geojson', help='建筑 Polygon/MultiPolygon 底图文件')
     ap.add_argument('--obstacle-coverage', type=parse_bbox, help='声明两份底图完整覆盖的 W,S,E,N')
     ap.add_argument('--timeout', type=float, default=30.0, help='每个请求超时秒数，默认 30')
     ap.add_argument('--max-hop-m', type=float, default=1000.0, help='相邻顶点最大间距米，默认 1000')
     ap.add_argument('--join-tolerance-m', type=float, default=2.0, help='共享拓扑节点端点容差米，默认 2')
     ap.add_argument('--min-multi-vertex-ratio', type=float, default=1.0, help='至少 3 顶点的管线最低比率，默认 1')
     ap.add_argument('--max-foreign-targets', type=int, default=0, help='每账号每类越权目标数；0=全部，默认 0')
-    ap.add_argument('--output', default='-', help='JSON 报告文件；默认 - 输出到 stdout')
+    ap.add_argument('--output', '--out', dest='output', default='-', help='JSON 报告文件；默认 - 输出到 stdout')
     return ap
 
 
