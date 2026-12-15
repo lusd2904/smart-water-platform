@@ -60,6 +60,112 @@ function FloodMapStage({ sites, d, on, setOn }) {
   </SupPanelMap3D>
 }
 
+function y10Time(value) {
+  if (!value) return '--'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-CN', { hour12: false })
+}
+
+function Y10Provenance({ meta, asOf }) {
+  const source = meta?.source || 'none'
+  const label = source === 'iot' ? '物联实测' : source === 'mixed' ? '含演示数据' : source === 'demo' ? '演示数据' : '暂无来源'
+  const time = meta?.collectedAt ? '采集 ' + y10Time(meta.collectedAt) : source === 'demo' || source === 'mixed' ? '演算 ' + y10Time(asOf) : '暂无采集时间'
+  return <span className={'y10-source ' + (source === 'iot' ? 'real' : source === 'none' ? 'missing' : 'demo')} title={time}>{label} · {time}</span>
+}
+
+const Y10_RISK = {
+  backed: ['已顶托', 'danger'], near: ['临近顶托', 'warn'], river_warning: ['河道超警戒', 'warn'],
+  normal: ['余量充足', 'ok'], unknown: ['未关联/无阈值', 'muted'],
+}
+
+function HydroJointBoard() {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [previewError, setPreviewError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    hydApi.jointFlood().then(value => { if (active) setData(value) })
+      .catch(e => { if (active) setError(e.message || '联排态势加载失败') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  const runPreview = () => {
+    setBusy(true)
+    setPreviewError('')
+    hydApi.jointFloodRehearsal().then(setPreview)
+      .catch(e => setPreviewError(e.message || '联合预演失败'))
+      .finally(() => setBusy(false))
+  }
+  const summary = data?.summary || {}
+  const number = value => value == null ? '--' : Number(value).toFixed(2)
+
+  return <div className="f2-board y10-board">
+    <HudPanel title="外江、排涝泵站与易涝点" icon="alert" flex={1} bodyStyle={{ overflow: 'auto', padding: '8px 10px' }}
+      ext={<span className="sup-ext">已顶托或余量≤{number(data?.nearMarginM)}m 高亮</span>}>
+      {loading ? <div className="hud-empty">联排态势加载中…</div> : error ? <div className="hud-empty">{error}</div> : !data?.points?.length ? <div className="hud-empty">当前权限范围内暂无易涝点联排数据</div> : <>
+        <div className="y10-meta-line">
+          <span>计算时刻 {y10Time(data.asOf)}</span>
+          <span>已关联 {summary.linked || 0} · 未关联 {summary.unlinked || 0}</span>
+          <span>已顶托 {summary.backed || 0} · 临近 {summary.near || 0} · 中/重度积水 {summary.flooded || 0}</span>
+        </div>
+        <div className="y10-list">
+          {data.points.map(point => {
+            const risk = Y10_RISK[point.backpressure] || Y10_RISK.unknown
+            const warning = point.warningLevelM == null ? '--' : number(point.warningLevelM) + ' m'
+            const stop = point.stopDrainLevelM == null ? '--' : number(point.stopDrainLevelM) + ' m'
+            const depth = point.depthCm == null ? '--' : number(point.depthCm) + ' cm'
+            return <article key={point.id} className={'y10-point ' + (point.backpressure === 'backed' ? 'backed' : point.backpressure === 'near' ? 'near' : '')}>
+              <div className="y10-point-head">
+                <div><b>{point.name}</b><span>{point.plant || '厂站未登记'} · {point.river || '未关联外江'}</span></div>
+                <span className={'y10-risk ' + risk[1]}>{risk[0]}</span>
+                <Y10Provenance meta={point.sources?.backpressure} asOf={data.asOf} />
+              </div>
+              <div className="y10-values">
+                <div><span>外江水位 / 警戒</span><b>{number(point.outerLevelM)} / {warning}</b><Y10Provenance meta={point.sources?.outerLevelM} asOf={data.asOf} />{point.warningLevelM != null && <Y10Provenance meta={point.sources?.warningLevelM} asOf={data.asOf} />}</div>
+                <div><span>易涝积水 · {point.depthRiskLabel || '未分级'}</span><b>{depth}</b><Y10Provenance meta={point.sources?.depthCm} asOf={data.asOf} /></div>
+                <div><span>泵站停排水位 / 余量</span><b>{stop} / {point.marginM == null ? '--' : number(point.marginM) + ' m'}</b><Y10Provenance meta={point.sources?.stopDrainLevelM} asOf={data.asOf} /></div>
+              </div>
+              <div className="y10-pump-line">
+                <span>关联泵站：{point.pump?.name || point.stationName || '未关联'}</span>
+                <b>{point.pump?.state || '状态未登记'}</b>
+                <Y10Provenance meta={point.sources?.pumpStatus} asOf={data.asOf} />
+              </div>
+            </article>
+          })}
+        </div>
+      </>}
+    </HudPanel>
+
+    <HudPanel title="水利—城市联排预演" ai icon="chart" flex={1} bodyStyle={{ overflow: 'auto', padding: '10px' }}>
+      <div className="y10-preview-intro">按未来 6 小时外江水位、警戒与停排阈值，结合当前积水分级和泵站状态生成只读预演结果。</div>
+      <button type="button" className="hud-btn danger sm" disabled={busy || loading || !!error} onClick={runPreview}>{busy ? '预演计算中…' : '一键发起联合预演'}</button>
+      {previewError && <div className="y10-error">{previewError}</div>}
+      {preview && <div className="y10-preview">
+        <div className="y10-preview-head"><b>预演结果</b><Y10Provenance meta={{ source: preview.source, quality: preview.quality }} asOf={preview.asOf} /></div>
+        <div className="y10-summary">
+          <span>预演点位 <b>{preview.summary?.points || 0}</b></span>
+          <span>预计顶托 <b className="danger-text">{preview.summary?.backed || 0}</b></span>
+          <span>临近/超警戒 <b className="warn-text">{(preview.summary?.near || 0) + (preview.summary?.riverWarning || 0)}</b></span>
+        </div>
+        {!preview.points?.length ? <div className="hud-empty">暂无具备外江预报与停排阈值的点位</div> : preview.points.map(row => {
+          const risk = Y10_RISK[row.risk] || Y10_RISK.unknown
+          return <div className="y10-preview-row" key={row.id}>
+            <div><b>{row.name}</b><span>{row.river || '未关联外江'} · {risk[0]}</span></div>
+            <span>最高 {number(row.maxForecastLevelM)} m · 余量 {row.marginM == null ? '--' : number(row.marginM) + ' m'}</span>
+            <small>{row.firstRiskAt ? '首次风险 ' + y10Time(row.firstRiskAt) : '未来 6 小时未触发顶托/警戒阈值'}</small>
+          </div>
+        })}
+        <div className="y10-preview-note">{preview.note}</div>
+      </div>}
+    </HudPanel>
+  </div>
+}
+
 export default function Flood() {
   const [ver, setVer] = useState(0)
   const [tab, setTab] = useState('dispatch')
@@ -156,7 +262,7 @@ export default function Flood() {
     </HudKpis>
 
     <div className="f2-tabs" role="tablist">
-      {[['dispatch', '调度'], ['loop', '四预'], ['profile', '演进剖面'], ['eco', '生态流量'], ['model', '模型说明'], ['p5b', '灌区与调拨']].map(([k, name]) =>
+      {[['dispatch', '调度'], ['loop', '四预'], ['profile', '演进剖面'], ['eco', '生态流量'], ['model', '模型说明'], ['joint', '外江顶托与城市联排'], ['p5b', '灌区与调拨']].map(([k, name]) =>
         <button key={k} type="button" role="tab" aria-selected={tab === k} className={'hud-btn sm' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{name}</button>)}
     </div>
     <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 480px', display: tab === 'dispatch' ? undefined : 'none' }}>
@@ -225,7 +331,8 @@ export default function Flood() {
       </div>
     </div>
     {tab === 'p5b' && <P5BPanel domain="hydro" topic="flood" title="灌区与调拨 · 泥沙与航运" inline />}
-    {tab !== 'dispatch' && tab !== 'p5b' && <F2FloodBoard tab={tab} curLv={k.curLv || 0} canLaunch={!!v.canLaunch} canHigh={!!v.canHigh} launchHint={launchHint} say={say} onLaunched={done} />}
+    {tab === 'joint' && <HydroJointBoard />}
+    {tab !== 'dispatch' && tab !== 'p5b' && tab !== 'joint' && <F2FloodBoard tab={tab} curLv={k.curLv || 0} canLaunch={!!v.canLaunch} canHigh={!!v.canHigh} launchHint={launchHint} say={say} onLaunched={done} />}
 
     {op && <Drawer title={op.action === 'lift' ? '解除应急响应' : '调整应急响应级别'} width={440} onClose={() => !busy && setOp(null)}>
       <div className="hyd-form">

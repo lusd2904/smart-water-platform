@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b()
 }
 
 async function checkT26Fix9() {
@@ -913,4 +913,19 @@ async function checkT26Fix17a() {
   requireText(summary, "data?.source === '实测' ? '实测数据' : '演示数据'", '水库 P5 来源角标')
   if (summary.includes('p5b-table')) throw new Error('T26-FIX-17a 不变量失败：水库面板只保留态势与深链')
   return 'T26-FIX-17a：水库态势、业务深链与演示数据标记静态检查通过'
+}
+
+async function checkT26Fix15b() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [flood, api, style] = await Promise.all([
+    read('src/pages/hydro/Flood.jsx'),
+    read('src/pages/hydro/api.js'),
+    read('src/pages/hydro/f2.css'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-15b 不变量失败：' + label) }
+  requireMatch(flood, /jointFlood\(\)[\s\S]*一键发起联合预演/, '页面显示联排与预演入口')
+  requireMatch(flood, /source === 'demo' \? '演示数据'[\s\S]*meta\?\.collectedAt/, '演示字段显示来源角标与采集时间')
+  requireMatch(api, /jointFlood:.*\/hydro\/flood\/joint[\s\S]*jointFloodRehearsal:.*\/hydro\/flood\/joint\/rehearsal/, '前端 API 对应新路由')
+  requireMatch(style, /\.y10-point\.backed[\s\S]*\.y10-point\.near[\s\S]*@media \(max-width: 1100px\)/, '顶托高亮及窄屏布局')
+  return 'T26-FIX-15b：联排接口、来源标记、预演入口与布局静态检查通过'
 }
