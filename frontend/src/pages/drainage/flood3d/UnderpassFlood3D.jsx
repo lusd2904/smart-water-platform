@@ -42,6 +42,8 @@ function buildRoadTasks(engine, fx) {
       for (let z = -6.8; z <= 6.81; z += 4.5) for (let x = -20; x <= 20; x += 4.2) box(pb, 2.1, .035, .12, x, .12, z, M.white)
       for (const z of [-8.95, 8.95]) { box(pb, 44, .24, .22, 0, .1, z, M.yellow); for (let x = -21; x <= 21; x += 2) pb.cyl(.055, .82, x, .52, z, M.steel, 12) }
       for (const x of [-19, -10, 0, 10, 19]) { box(pb, 2.3, .1, .8, x, .14, -8.1, M.graphite); box(pb, 2.1, .07, .62, x, .24, -8.1, M.grating); for (let i = -5; i <= 5; i++) box(pb, .035, .03, .6, x + i * .17, .3, -8.1, M.steel) }
+      for (const side of [-1, 1]) { pb.boxC(54, 3.6, 10, 0, .85, side * 15.6, M.sludgeCake); pb.boxC(54, .28, 10.1, 0, 2.72, side * 15.6, M.grass); pb.boxC(50, .22, 3.4, 0, 2.65, side * 10.9, M.grass, side * -.19); pb.boxC(46, .7, .45, 0, .62, side * 8.7, M.concreteLight); pb.boxC(46, .12, .62, 0, 1.03, side * 8.7, M.white) }
+      for (const x of [-4.8, 4.8]) pb.boxC(2.8, 1.3, 42, x, 7.65, 0, M.concrete)
       // The flyover crosses the depressed roadway at a right angle along the Z axis.
       box(pb, 15, .65, 42, 0, 8.15, 0, M.concreteLight); box(pb, 10.8, .18, 42, 0, 8.58, 0, M.asphalt)
       for (const x of [-7.5, 7.5]) { box(pb, .28, .72, 42, x, 8.78, 0, M.white); box(pb, .2, .18, 42, x, 9.22, 0, M.steel) }
@@ -54,7 +56,7 @@ function buildRoadTasks(engine, fx) {
       for (const z of [-18, -9, 0, 9, 18]) { pb.cyl(.09, 3.4, -6.3, 10.35, z, M.steel, 12); box(pb, .12, .12, .8, -6.3, 12.1, z, M.steel); const lamp = new THREE.Mesh(new THREE.SphereGeometry(.16, 12, 8), new THREE.MeshStandardMaterial({ color: 0xffdf9a, emissive: 0xffbb55, emissiveIntensity: .55 })); lamp.position.set(-6.3, 12, z + .3); root.add(lamp); fx.lamps.push(lamp) }
       for (const x of [-13, 13]) { box(pb, .36, 5.1, .36, x, .55, -11.8, M.steel); box(pb, .65, .18, .65, x, .55, -11.8, M.graphite) }
       box(pb, 26.4, .42, .42, 0, 5.35, -11.8, M.steel)
-      for (let x = -12.4; x <= 12.4; x += 1.15) { const hazard = box(pb, .32, .52, .5, x, 5.35, -11.8, Math.round((x + 13) / 1.15) % 2 ? M.graphite : M.yellow); hazard.rotation.z = .38 }
+      for (let x = -12.4; x <= 12.4; x += 1.15) { pb.boxC(.32, .52, .5, x, 5.35, -11.8, Math.round((x + 13) / 1.15) % 2 ? M.graphite : M.yellow, 0, 0, .38) }
       const stage = new THREE.Group(); pb.build(stage); root.add(stage); return stage
     } },
     { name: '水尺、排水管与检查井', build: () => {
@@ -80,12 +82,17 @@ function buildRoadTasks(engine, fx) {
     { name: '应急泵车与抽排软管', build: () => {
       const truck = new PartBuilder(); truck.box(6.2, 1.15, 2.5, 13, .4, 5, M.orange); truck.box(2.15, 1.8, 2.4, 14.6, 1.55, 5, M.yellow); truck.box(1.7, .95, 2.3, 11.15, 1.35, 5, M.yellow); truck.box(.12, .75, 2.05, 13.1, .65, 5, M.graphite)
       for (const x of [11, 15]) for (const z of [3.55, 6.45]) { truck.cyl(.55, .28, x, .48, z, M.rubber, 24, Math.PI / 2); truck.cyl(.25, .3, x, .48, z, M.steel, 20, Math.PI / 2) }
-      truck.build(root); fx.beaconLamp = new THREE.Mesh(new THREE.SphereGeometry(.25, 16, 12), new THREE.MeshStandardMaterial({ color: P.heat, emissive: P.heat, emissiveIntensity: 1.6 })); fx.beaconLamp.position.set(14.6, 3.55, 5); root.add(fx.beaconLamp)
+      fx.beaconLamp = new THREE.Mesh(new THREE.SphereGeometry(.25, 16, 12), new THREE.MeshStandardMaterial({ color: P.heat, emissive: P.heat, emissiveIntensity: 1.6 })); fx.beaconLamp.position.set(14.6, 3.55, 5); root.add(fx.beaconLamp)
       fx.beaconLamp.userData.materialMutable = true
       fx.beacons = [fx.beaconLamp]
       truck.box(.12, .9, 2.05, 13.1, 1.45, 5, M.glassTint); truck.box(2.7, .12, 2.3, 11.1, 2.05, 5, M.graphite)
       for (let i = 0; i < 5; i++) truck.box(.07, .75, 2.15, 12.2 + i * .38, 1.65, 5, M.steel)
       for (const x of [12.2, 14.4]) truck.cyl(.34, .16, x, 2.15, 5, M.orange, 16)
+      truck.boxC(2.8, 1.45, 2.3, 11.1, 1.65, 5, M.orange)
+      truck.boxC(2.95, .12, 2.5, 11.1, 2.43, 5, M.white)
+      for (const z of [3.78, 6.22]) { truck.boxC(1.3, .62, .06, 14.65, 2.65, z, M.glassTint); truck.boxC(.38, .2, .08, 15.5, 1.08, z, M.white); truck.boxC(.32, .18, .08, 10, 1.1, z, M.red); truck.boxC(.8, .08, .08, 14.35, 1.8, z, M.steel) }
+      truck.boxC(.16, .35, 2.4, 15.75, .8, 5, M.steel); truck.boxC(.65, .14, 1.5, 14.6, 3.43, 5, M.blue)
+      truck.build(root)
       fx.hose = WaterEffects.createFlowPipe([[3, .42, -4], [5, .45, 2], [8, .9, 5], [11, 1.3, 5.9]], { radius: .16, color: P.orange, arrowColor: P.yellow, speed: .55 }); root.add(fx.hose.mesh)
       fx.discharge = WaterEffects.createFlowPipe([[11.5, 1.3, 4], [17, 1.8, 2], [20, 2.6, -3], [22, 3.2, -8]], { radius: .14, color: P.blue, arrowColor: P.cyan, speed: .65 }); root.add(fx.discharge.mesh)
       const ends = new PartBuilder(); ends.cyl(.38, .25, 3, .4, -4, M.grating, 16); ends.box(1.4, .15, 1.8, 20, .25, -9.2, M.grating); ends.build(root)
@@ -111,7 +118,7 @@ export default function UnderpassFlood3D({ point, depthCm = 0, rainMmH = 0, manh
   const simulatedDepth = Math.min(100, Math.max(depth, Number(storm?.hydraulics?.flood?.underpassDepthCm) || 0)), state = floodLevel(simulatedDepth)
   const pumpPower = simulatedDepth > 8 ? Math.min(1, .45 + simulatedDepth / 160 + stormRain / 180) : 0
   const rainBand = underpassRainBand(stormRain)
-  const engineOpts = useMemo(() => ({ background: 0xa9d3e7, shadowRadius: 52 }), [])
+  const engineOpts = useMemo(() => ({ background: 0x0b1f38, shadowRadius: 52 }), [])
   const onEngineReady = useCallback(engine => {
     engineRef.current = engine; setSceneReady(false); const fx = fxRef.current = { lamps: [] }
     loaderRef.current = engine.mountProgressive(buildRoadTasks(engine, fx), { onePerFrame: true, onDone: () => setSceneReady(true) })
@@ -123,7 +130,7 @@ export default function UnderpassFlood3D({ point, depthCm = 0, rainMmH = 0, manh
   }, [])
   useEffect(() => {
     const engine = engineRef.current; if (!engine) return
-    const background = night ? 0x08111f : 0xa9d3e7
+    const background = night ? 0x040b16 : 0x0b1f38
     engine.scene.background?.set(background); engine.renderer.setClearColor(background, 1)
     if (engine.sun) engine.sun.intensity = night ? .28 : 1.65
     engine.scene.traverse(object => { if (object.isHemisphereLight) object.intensity = night ? .35 : 1.2 })
@@ -155,12 +162,12 @@ export default function UnderpassFlood3D({ point, depthCm = 0, rainMmH = 0, manh
       for (const { cm, marker } of fx.thresholdMarkers) marker.material.emissiveIntensity = simulatedDepth >= cm ? 1.1 + .45 * Math.sin(t * 5) : .08
       fx.beaconLamp.material.emissiveIntensity = pumpPower ? 1.1 + Math.sin(t * 7) * .7 : .08
       fx.weather?.update?.(t, dt, underpassRainIntensity(stormRain))
-      const sky = night ? 0x08111f : 0xa9d3e7
+      const sky = night ? 0x040b16 : 0x0b1f38
       engine.scene.background?.set(sky); engine.renderer.setClearColor(sky, 1)
     }
     update(engine.t, 0); engine.setTick(update)
-  }, [sceneReady, simulatedDepth, state, pumpPower, stormRain, rainBand, manhole?.warnAhead])
+  }, [sceneReady, simulatedDepth, state, pumpPower, stormRain, rainBand, manhole?.warnAhead, night])
   useEffect(() => { const engine = engineRef.current; if (engine) engine.goView(view); else if (view !== 'all') setView('all') }, [view])
   useEffect(() => () => { loaderRef.current?.cancel?.(); fxRef.current?.weather?.dispose?.(); engineRef.current?.dispose?.(); loaderRef.current = null; fxRef.current = null; engineRef.current = null }, [])
-  return <section className="f3d-shell underpass-f3d"><TwinCanvas className="f3d-twin-canvas" engineOpts={engineOpts} views={views} activeView={view} onView={setView} introScene="underpass" onEngineReady={onEngineReady}/><header className="f3d-head"><div><span className="f3d-kicker">URBAN FLOOD RESPONSE · 3D SCENE</span><h2>{point?.name || '下凹式立交内涝实景'}</h2><p>{point?.plant || '城市排水防汛'} · {point?.pumpName || '应急移动排涝泵车'} · {stormRain} mm/h</p></div><button className="f3d-close" onClick={onClose}>×</button></header><nav className="f3d-viewbar"><SceneIntroButton scene="underpass" />{Object.entries(views).map(([key, item]) => <button key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}</nav><button type="button" className="underpass-theme-toggle" onClick={() => setNight(value => !value)}>{night ? '切换白昼' : '切换夜景'}</button><aside className={'f3d-card f3d-flood-card ' + state}><span>实时积水深度</span><strong>{Math.round(simulatedDepth)}<small> cm</small></strong><b>{state === 'danger' ? '禁止通行 · 红色警戒' : state === 'watch' ? '关注水位' : '正常通行'}</b><div className="f3d-gauges"><i style={{ height: 4, marginLeft: simulatedDepth + '%' }}/></div>{(manhole?.warnAhead || simulatedDepth >= 27) && <em>窨井预警 · 井口涌水</em>}<em>{pumpPower > 0 ? '泵车抽排 · ' + Math.round(pumpPower * 100) + '% 功率（推演）' : '泵车待命 · 无积水'}</em></aside><footer className="f3d-simbar"><label htmlFor="flood-depth">本地积水演进推演 <b>{depth} cm</b></label><input id="flood-depth" type="range" min="0" max="100" value={depth} onChange={e => setDepth(+e.target.value)}/><div><span>0 cm</span><span>15 警示</span><span>27 封道</span><span>50 高危</span><span>100 cm</span></div></footer><div className="f3d-storm-control"><StormSimBar scope="flood"/><small>晴天 / 小雨 / 中雨 / 大雨 / 暴雨 / 特大暴雨 · 本地抽排推演</small></div><div className="f3d-legend"><i className="watch"/>15 cm 警示线 <i className="close"/>27 cm 封道线 <i className="danger"/>88 cm 极危线</div></section>
+  return <section className="f3d-shell underpass-f3d"><TwinCanvas className="f3d-twin-canvas" engineOpts={engineOpts} views={views} activeView={view} onView={setView} introScene="underpass" onEngineReady={onEngineReady}/><header className="f3d-head"><div><span className="f3d-kicker">URBAN FLOOD RESPONSE · 3D SCENE</span><h2>{point?.name || '下凹式立交内涝实景'}</h2><p>{point?.plant || '城市排水防汛'} · {point?.pumpName || '应急移动排涝泵车'} · {stormRain} mm/h</p></div><button className="f3d-close" onClick={onClose}>×</button></header><nav className="f3d-viewbar"><SceneIntroButton scene="underpass" />{Object.entries(views).map(([key, item]) => <button key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}</nav><aside className={'f3d-card f3d-flood-card ' + state}><span>实时积水深度</span><strong>{Math.round(simulatedDepth)}<small> cm</small></strong><b>{state === 'danger' ? '禁止通行 · 红色警戒' : state === 'watch' ? '关注水位' : '正常通行'}</b><div className="f3d-gauges"><i style={{ height: 4, marginLeft: simulatedDepth + '%' }}/></div>{(manhole?.warnAhead || simulatedDepth >= 27) && <em>窨井预警 · 井口涌水</em>}<em>{pumpPower > 0 ? '泵车抽排 · ' + Math.round(pumpPower * 100) + '% 功率（推演）' : '泵车待命 · 无积水'}</em></aside><div className="f3d-dock"><footer className="f3d-simbar"><label htmlFor="flood-depth">本地积水演进推演 <b>{depth} cm</b></label><input id="flood-depth" type="range" min="0" max="100" value={depth} onChange={e => setDepth(+e.target.value)}/><div><span>0 cm</span><span>15 警示</span><span>27 封道</span><span>50 高危</span><span>100 cm</span></div></footer><div className="f3d-storm-control"><StormSimBar scope="flood"/><small>晴天 / 小雨 / 中雨 / 大雨 / 暴雨 / 特大暴雨 · 本地抽排推演</small></div></div><div className="f3d-legend"><i className="watch"/>15 cm 警示线 <i className="close"/>27 cm 封道线 <i className="danger"/>88 cm 极危线</div></section>
 }

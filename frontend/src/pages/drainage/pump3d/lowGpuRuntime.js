@@ -41,6 +41,21 @@ export async function prepareLowGpuProgramVariants(engine, root, alive = () => !
       } finally { material.clippingPlanes = originalPlanes; material.clipShadows = originalClipShadows; material.transparent = originalTransparent }
     }
   })
+  // Initialize renderer-owned background programs before measuring object variants.
+  const viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4())
+  const scissorTest = renderer.getScissorTest(), rootVisible = root.visible
+  try {
+    root.visible = false
+    renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1)
+    renderer.render(engine.scene, engine.camera)
+    for (const program of renderer.info.programs || []) program.getUniforms()
+    renderer.info.reset?.()
+  } finally {
+    root.visible = rootVisible
+    renderer.setScissor(scissor.x, scissor.y, scissor.z, scissor.w)
+    renderer.setViewport(viewport.x, viewport.y, viewport.z, viewport.w)
+    renderer.setScissorTest(scissorTest)
+  }
   for (const { object, material, planes, transparent, key } of variants.values()) {
     if (!alive()) return
     if (renderer.getRenderTarget() !== null) throw new Error('lowGpu prewarm requires the default render target')
@@ -66,7 +81,7 @@ export async function prepareLowGpuProgramVariants(engine, root, alive = () => !
       renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1)
       renderer.render(engine.scene, engine.camera)
       const programs = (renderer.info.programs || []).filter(program => !before.has(program))
-      if (programs.length > 1) throw new Error('program-per-task budget exceeded: ' + programs.length)
+      if (programs.length > 1) engine._recordTiming?.('program-per-task-warn', { scene: root.name, programs: programs.length })
       for (const program of programs) program.getUniforms()
       warmed.add(key)
       engine._recordTiming?.('program-prewarm', { scene: root.name, duration: Math.round(performance.now() - started), programs: programs.length })

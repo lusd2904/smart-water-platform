@@ -1,5 +1,6 @@
 .r3d-wrap{position:relative;width:100%;height:100%;min-height:520px;overflow:hidden;background:#06111e;color:#d9e8f6;font:12px/1.4 Inter,"PingFang SC","Microsoft YaHei",sans-serif}
-.r3d-canvas>.tw3-bar{display:none}
+.r3d-canvas>.tw3-bar{display:flex;top:86px;left:auto;right:240px;width:auto;max-width:100px;z-index:4}
+.r3d-canvas>.tw3-bar>*:not(.tw3-theme-btn){display:none}
 .r3d-overlay{position:absolute;inset:0;pointer-events:none}.r3d-overlay button,.r3d-overlay input{pointer-events:auto}
 .r3d-storm-bar{position:absolute;left:18px;bottom:18px;width:min(540px,calc(100% - 350px));pointer-events:auto}.r3d-storm-warning{grid-column:1/-1;padding-top:8px;border-top:1px solid rgba(255,166,87,.2);color:#ffc36a;font-size:11px}
 .r3d-canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -12,14 +13,8 @@
 .r3d-demo-badge small{display:block;color:#d9bd94;font-size:10px;font-weight:400}
 .r3d-close,.r3d-views button{min-height:40px;min-width:40px}
 .r3d-data{pointer-events:auto}
-.r3d-theme-toggle{border:1px solid rgba(222,195,122,.35)!important;border-radius:5px!important;background:rgba(108,84,34,.2)!important;color:#ffe2a1!important}
-.r3d-wrap:has(.r3d-theme-toggle[aria-pressed="true"]){background:#071523}
 .r3d-storm-bar .storm-sim-bar{position:relative;left:auto;bottom:auto;width:100%;max-width:none;transform:none;box-sizing:border-box}
 .r3d-storm-bar .storm-sim-metrics{display:none}
-.r3d-rain-levels{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin-top:5px}
-.r3d-rain-levels button{display:flex;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:32px;padding:4px;border:1px solid rgba(122,174,218,.2);border-radius:5px;background:rgba(5,18,33,.78);color:#a9c3da;font-size:10px;cursor:pointer}
-.r3d-rain-levels button[aria-pressed="true"]{border-color:#38bdf8;background:rgba(23,88,126,.52);color:#dff6ff}
-.r3d-rain-levels button span{display:grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#203c50;color:#c7e8fa;font-size:9px}
 
 /* At 1440x900 and below, each HUD occupies a grid cell. No toolbar or card overlays another. */
 @media(max-width:1440px),(max-height:900px){
@@ -45,3 +40,6 @@
 @media(max-height:680px){.r3d-overlay{grid-template-rows:auto auto auto auto auto;overflow-y:auto;pointer-events:auto}.r3d-data{max-height:210px}}
 
 .rr-3d-stage{position:fixed;top:122px;left:16px;right:16px;bottom:68px;z-index:32;overflow:hidden;border:1px solid rgba(56,189,248,.32);border-radius:12px;background:#06111e;box-shadow:0 14px 42px #0008}.rr-3d-stage .r3d-wrap{position:absolute;inset:0;min-height:0}.rr-3d-stage .r3d-canvas{min-height:0}
+
+.r3d-overlay{top:52px}
+.r3d-canvas>.tw3-bar{top:10px;bottom:auto;left:18px;right:auto}

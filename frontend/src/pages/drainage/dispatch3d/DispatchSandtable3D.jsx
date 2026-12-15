@@ -17,7 +17,6 @@ const MODES = [
   { id: 'transfer', name: '厂间转输', flow: 1, fill: 0.12, river: -1.8 },
   { id: 'backwater', name: '河道顶托', flow: -0.35, fill: 0.24, river: -0.25 },
 ]
-const RAIN_LEVELS = [{ value: 0, label: '晴' }, { value: 8, label: '小雨' }, { value: 18, label: '中雨' }, { value: 35, label: '大雨' }, { value: 65, label: '暴雨' }, { value: 100, label: '极端' }]
 const keyOf = p => String(p?.id ?? '')
 const value = (v, unit = '') => v == null ? '暂无' : Number(v).toFixed(1) + unit
 const escape = text => String(text ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
@@ -26,6 +25,17 @@ const clamp = THREE.MathUtils.clamp
 const rowX = (i, n) => n > 1 ? -8 + 16 * i / (n - 1) : 0
 const LOW_GPU_FRAME_MS = 1000 / 12
 const LOW_GPU_PROGRAM_BUDGET = 1
+const NODE_LIMITS = { plant: 8, pump: 10, storage: 8, cso: 8 }
+const pickSceneRecords = (records, selected) => records.flatMap(([kind, items, z]) => {
+  const limit = NODE_LIMITS[kind] || items.length
+  const chosen = items.slice(0, limit)
+  if (selected?.kind === kind && !chosen.some(item => keyOf(item) === keyOf(selected))) {
+    const picked = items.find(item => keyOf(item) === keyOf(selected)) || selected
+    if (chosen.length === limit) chosen.pop()
+    chosen.push(picked)
+  }
+  return chosen.map((item, index) => ({ kind, item, x: rowX(index, chosen.length) * 1.8, z }))
+})
 const yieldLowGpuTask = engine => engine.lowGpu ? new Promise(resolve => window.setTimeout(resolve, 0)) : Promise.resolve()
 
 function lowGpuWhiteTexture(engine) {
@@ -386,7 +396,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   const rainMmH = Number(storm?.state?.rainMmH ?? 0)
   const [daylight, setDaylight] = useState(true)
   const live = useRef(null), runtime = useRef(null)
-  live.current = { selected, onSelect, mode: MODES.find(m => m.id === modeId) || MODES[0], records: [['plant', plants, -1.6], ['pump', pumps, 4.2], ['storage', storages, 1.15], ['cso', csos, -5.2]], rainMmH, hydraulics: storm.hydraulics, daylight }
+  live.current = { selected, onSelect, mode: MODES.find(m => m.id === modeId) || MODES[0], records: [['plant', plants, 10.2], ['pump', pumps, 7.2], ['storage', storages, 4.9], ['cso', csos, -25.7]], rainMmH, hydraulics: storm.hydraulics, daylight }
   useEffect(() => {
     const syncTheme = event => {
       const theme = String(event?.detail?.theme ?? event?.detail?.mode ?? event?.detail ?? '').toLowerCase()
@@ -407,6 +417,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const originalPrepareMaterials = engine.prepareMaterials.bind(engine)
       engine.prepareMaterials = (...args) => { diagnostics.prepareCalls++; return originalPrepareMaterials(...args) }
     }
+    const assemblyStarted = performance.now()
     const effects = [], pipes = [], nodes = [], transfers = [], processFlows = []
     let river = null, loader = null, weather = null, outfallSpray = null
     const addEffect = (effect, parent = sceneRoot) => {
@@ -420,7 +431,6 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       pipes.push(pipe); return pipe
     }
     const records = live.current.records
-    const recordItems = records.flatMap(([kind, list, z]) => list.map((item, i) => ({ kind, item, x: rowX(i, list.length), z })))
     const nodeById = new Map()
     const metricText = node => node.kind === 'plant' ? '负荷 ' + value(node.item.load, '%') : node.kind === 'pump' ? '前池 ' + value(node.item.level, 'm') : node.kind === 'storage' ? '可用容积 ' + value(node.item.rate, '%') : node.item.overflowing == null ? '溢流状态暂无' : node.item.overflowing ? '实时溢流中' : '实时未溢流'
     const updateNode = (node, item) => {
@@ -446,30 +456,46 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       }
       const labelHtml = escape(item.short || item.name || node.kind) + '<br>' + escape(metricText(node))
       if (node.label.html !== labelHtml) node.label.html = labelHtml
-      if (node.label.anchor.y !== node.group.userData.labelY) node.label.anchor.y = node.group.userData.labelY
+      if (node.label.anchor.y !== node.group.userData.labelY * 0.48) node.label.anchor.y = node.group.userData.labelY * 0.48
     }
-    const nodeTasks = records.flatMap(([kind, list, z]) => list.map((item, i) => ({ name: kind + '节点', build: async () => {
+    const nodeTasks = [{ name: '代表厂站与排口节点', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
-      const node = buildNode(item, kind, rowX(i, list.length), z)
-      node.label = { id: kind + ':' + keyOf(item), html: escape(item.short || item.name || kind) + '<br>' + escape(metricText(node)), anchor: node.group.position.clone().add(new THREE.Vector3(0, node.group.userData.labelY, 0)), priority: 2, onClick: () => live.current.onSelect?.({ ...node.item, kind }) }
-      if (kind === 'cso') {
-        const spray = addEffect(WaterEffects.createSprayJet({ count: engine.lowGpu ? 24 : 72, origin: [0, -0.7, -0.5], dir: [0, 0.12, -1], speed: 2.1, spread: 0.25, width: 0.8 }), node.group)
-        const beacon = addEffect(WaterEffects.createBeaconRing({ radius: 0.8, height: 2.6, color: P.fault }), node.group)
-        beacon.group.position.y = -0.5
-        node.overflow = { spray, beacon }
+      const batch = new THREE.Group(); batch.name = 'representative-network-nodes'
+      // Allocate every slot once: empty initial responses can fill later without rebuilding.
+      for (const [kind, , z] of records) for (let index = 0; index < NODE_LIMITS[kind]; index++) {
+        const item = { id: 'slot-' + kind + '-' + index }, x = rowX(index, NODE_LIMITS[kind]) * 1.8
+        const node = buildNode(item, kind, x, z)
+        node.group.scale.setScalar(0.48)
+        node.label = { id: kind + ':' + keyOf(item), html: escape(item.short || item.name || kind) + '<br>' + escape(metricText(node)), anchor: node.group.position.clone().add(new THREE.Vector3(0, node.group.userData.labelY * 0.48, 0)), priority: 2, onClick: () => live.current.onSelect?.({ ...node.item, kind }) }
+        if (kind === 'cso') {
+          const spray = addEffect(WaterEffects.createSprayJet({ count: engine.lowGpu ? 24 : 72, origin: [0, -0.7, -0.5], dir: [0, 0.12, -1], speed: 2.1, spread: 0.25, width: 0.8 }), node.group)
+          const beacon = addEffect(WaterEffects.createBeaconRing({ radius: 0.8, height: 2.6, color: P.fault }), node.group)
+          beacon.group.position.y = -0.5; node.overflow = { spray, beacon }
+        }
+        normalizeLowGpuMaterials(node.group, engine)
+        nodes.push(node); nodeById.set(kind + ':' + keyOf(item), node); batch.add(node.group)
       }
-      normalizeLowGpuMaterials(node.group, engine)
-      nodes.push(node); nodeById.set(kind + ':' + keyOf(item), node)
-      return node.group
-    } })))
+      return batch
+    } }]
     const tasks = [{ name: '场景底座', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
       const base = new THREE.Group(), pb = new PartBuilder()
-      pb.box(34, 0.35, 24, 0, -0.35, 0, M.grass)
+      // Open front trench exposes the engineering section instead of burying the pipes.
+      pb.box(36, 0.7, 42, 0, -4.5, -7, M.concreteDark)
+      pb.box(36, 3.6, 3, 0, -1.8, -26.5, M.sludgeCake)
+      for (const x of [-17, 17]) pb.box(2, 3.6, 39, x, -1.8, -6.5, M.sludgeCake)
+      pb.box(16, 0.28, 10, -8, -0.35, -1, M.grass)
+      pb.box(32, 0.28, 2, 0, -0.35, -5, M.grass)
+      for (const y of [-3.4, -2.65, -1.9]) {
+        pb.box(36, 0.1, 0.06, 0, y, -24.96, M.concreteDark)
+        for (const x of [-15.96, 15.96]) pb.box(0.06, 0.1, 39, x, y, -6.5, M.concreteDark)
+      }
       pb.box(33, 0.12, 7.2, 0, -0.25, 4.8, M.asphalt)
       for (let x = -15; x <= 15; x += 3) pb.box(1.2, 0.018, 0.08, x, -0.12, 4.8, M.floorLine)
+      pb.box(32, 0.3, 2.5, 0, -0.15, 10.2, M.concreteLight)
+      for (let x = -14; x <= 14; x += 4) pb.box(0.34, 3.85, 0.34, x, -4.15, 10.2, M.concreteDark)
       pb.box(11, 0.18, 0.25, -8, -0.12, -2.8, M.concreteLight)
       pb.box(10, 0.18, 0.25, 5, -0.12, -2.8, M.concreteLight)
       pb.box(11, 0.18, 0.25, -8, -0.12, 1.5, M.concreteLight)
@@ -501,9 +527,9 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       // 优先装配集成实景工程模块，按厂站网河高程与紧凑比例防重叠排布
       const modelModules = []
       const specs = [
-        ['./models/disp_wwtp_campus.js', 'buildWwtpCampus', [-7.8, 0.05, -0.6], 0.46, 'wwtp'],
-        ['./models/disp_pump_storage.js', 'buildPumpStorage', [6.2, -0.1, 2.3], 0.46, 'pump'],
-        ['./models/disp_pipe_river.js', 'buildPipeRiver', [0.2, -1.6, -7.8], 0.56, 'river'],
+        ['./models/disp_wwtp_campus.js', 'buildWwtpCampus', [-8, 0.05, -1], 0.54, 'wwtp'],
+        ['./models/disp_pump_storage.js', 'buildPumpStorage', [8, -0.1, 0], 0.54, 'pump'],
+        ['./models/disp_pipe_river.js', 'buildPipeRiver', [0, -0.6, -15.8], 0.64, 'river'],
       ]
       for (const [file, buildName, position, scale, kind] of specs) {
         const mod = MODEL_MODS[file], build = mod?.[buildName]
@@ -539,35 +565,34 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const flow = addEffect(WaterEffects.createFlowRibbon([[-2.2, 0.2, -0.45], [-1.15, 0.2, -0.45], [0.05, 0.2, -0.45], [1.15, 0.2, -0.45]], { width: 0.16, speed: 0.7, color: P.clarified, arrowColor: P.effluentHi }))
       processFlows.push(flow); return flow.mesh
     } })
-    const networkNodes = recordItems.filter(({ kind }) => kind === 'pump' || kind === 'storage')
     tasks.push({ name: '截流干管', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const pipe = addPipe([[-9, -3.6, 4.9], [-3, -3.45, 4.9], [3, -3.3, 4.9], [9, -3.15, 4.9]], { radius: 0.2 }); const group = pipe.mesh; group.removeFromParent(); normalizeLowGpuMaterials(group, engine); return group } })
     tasks.push({ name: '雨水主干管与排口', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const pipe = addPipe([[-14, -3.7, 4.8], [-8, -3.65, 4.8], [-2, -3.5, 4.8], [2, -3.4, 1.2], [2, -2.7, -8.4]], { radius: 0.15, color: 0x39a9d6, arrowColor: 0xd9f5ff }); const group = pipe.mesh; group.removeFromParent(); return group } })
     tasks.push({ name: '暴雨超越排口羽流', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; outfallSpray = addEffect(WaterEffects.createSprayJet({ count: engine.lowGpu ? 24 : 72, origin: [2, -2.45, -7.65], dir: [0, -0.05, -1], speed: 1.5, spread: 0.28, width: 0.72 })); outfallSpray.points.visible = false; return outfallSpray.points } })
     tasks.push({ name: '城市降雨氛围', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [34, 26], height: 20, count: engine.lowGpu ? 36 : 240 }) || null; weather?.group?.removeFromParent(); if (weather?.group) { sceneRoot.add(weather.group); weather.update?.(0, 0, live.current.rainMmH / 100) } return weather?.group || null } })
-    for (const item of networkNodes) tasks.push({ name: '厂站连接支管', build: async () => {
+    tasks.push({ name: '厂站连接与转输流线', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
-      const node = nodeById.get(item.kind + ':' + keyOf(item.item))
-      const plant = node && nodeById.get('plant:' + String(node.item.plantId ?? ''))
-      if (!node || !plant) return null
-      const pipe = addPipe([[node.group.position.x, -2.5, node.group.position.z], [node.group.position.x, -1.2, 0], [plant.group.position.x, 0.2, -1.6]])
-      node.linkPipe = pipe
-      return pipe.mesh
+      for (const node of nodes) if (node.kind === 'pump' || node.kind === 'storage') {
+        node.linkPipe = addPipe([[0, 0, 0], [0, 0, 1]], { radius: 0.06 })
+        node.linkPipe.mesh.visible = false
+      }
+      for (let index = 1; index < NODE_LIMITS.plant; index++) {
+        const ribbon = addEffect(WaterEffects.createFlowRibbon([[0, 0, 0], [0, 0, 1]], { width: 0.12, speed: 1 }))
+        ribbon.active = false; ribbon.mesh.visible = false; transfers.push(ribbon)
+      }
+      return null
     } })
-    const initialPlants = records.find(([kind]) => kind === 'plant')?.[1] || EMPTY
-    for (let index = 1; index < initialPlants.length; index++) tasks.push({ name: '厂间转输流线', build: async () => {
-      await yieldLowGpuTask(engine)
-      if (engine.disposed) return null
-      const plantNodes = nodes.filter(node => node.kind === 'plant'), a = plantNodes[index - 1]?.group.position, b = plantNodes[index]?.group.position
-      if (!a || !b) return null
-      const ribbon = addEffect(WaterEffects.createFlowRibbon([[a.x, 3.4, a.z], [(a.x + b.x) / 2, 5, -2.3], [b.x, 3.4, b.z]], { width: 0.28, speed: 1 }))
-      transfers.push(ribbon)
-      return ribbon.mesh
-    } })
+    const linkDirection = new THREE.Vector3(), linkAxis = new THREE.Vector3(0, 0, 1)
+    const placeLink = (mesh, from, to, height) => {
+      mesh.position.set(from.x, height, from.z)
+      linkDirection.set(to.x - from.x, 0, to.z - from.z)
+      mesh.scale.set(1, 1, Math.max(0.01, linkDirection.length()))
+      mesh.quaternion.setFromUnitVectors(linkAxis, linkDirection.normalize())
+    }
     tasks.push({ name: '标签与相机', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
-      engine.camera.position.set(20, 16, 24); engine.controls.target.set(0, -0.5, -0.5); engine.controls.update()
+      engine.camera.position.set(20, 16, 24); engine.camera.position.multiplyScalar(1.5); engine.controls.target.set(0, -0.5, -7); engine.controls.update()
       engine.controls.minDistance = 8; engine.controls.maxDistance = 70
       return null
     } })
@@ -583,17 +608,28 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
     }
     const syncData = currentRecords => {
       diagnostics.inPlaceUpdates++
+      const representatives = pickSceneRecords(currentRecords, live.current.selected)
       const present = new Set()
-      for (const [kind, list] of currentRecords) for (const item of list) {
-        const id = kind + ':' + keyOf(item), node = nodeById.get(id)
+      nodeById.clear()
+      for (const { kind, item, x, z } of representatives) {
+        const node = nodes.find(candidate => candidate.kind === kind && !present.has(candidate))
         if (!node) continue
-        present.add(id); updateNode(node, item)
+        node.group.position.set(x, 0, z); updateNode(node, item)
+        const id = kind + ':' + keyOf(item); node.label.id = id; node.label.anchor.x = x; node.label.anchor.z = z; nodeById.set(id, node); present.add(node)
       }
-      for (const node of nodes) node.group.visible = present.has(node.kind + ':' + keyOf(node.item))
+      for (const node of nodes) node.group.visible = present.has(node)
       for (const node of nodes) if (node.linkPipe) {
         const plant = nodeById.get('plant:' + String(node.item.plantId ?? ''))
         node.linkPipe.mesh.visible = node.group.visible && !!plant?.group.visible
+        if (node.linkPipe.mesh.visible) placeLink(node.linkPipe.mesh, node.group.position, plant.group.position, -0.05)
       }
+      const plantNodes = nodes.filter(node => node.kind === 'plant' && node.group.visible)
+      transfers.forEach((ribbon, index) => {
+        const a = plantNodes[index], b = plantNodes[index + 1]
+        ribbon.active = !!a && !!b
+        if (ribbon.active) placeLink(ribbon.mesh, a.group.position, b.group.position, 1.8)
+        else ribbon.mesh.visible = false
+      })
       const modules = sceneRoot.userData.dispatchModelModules || []
       const plantItem = currentRecords.find(([kind]) => kind === 'plant')?.[1]?.[0]
       const pumpItem = currentRecords.find(([kind]) => kind === 'pump')?.[1]?.[0]
@@ -612,8 +648,8 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       refreshLabels(false)
       engine._recordTiming?.('fix13d-diagnostic', { scene: 'dispatch', prepareCalls: diagnostics.prepareCalls, inPlaceUpdates: diagnostics.inPlaceUpdates, nodeCount: nodes.length })
     }
-    engine.scene.background = new THREE.Color(live.current.daylight ? 0xc6e5f4 : 0x071525)
-    engine.camera.position.set(20, 16, 24); engine.controls.target.set(0, -1.3, -1.6); engine.controls.update()
+    engine.scene.background = new THREE.Color(live.current.daylight ? 0x0b1f38 : 0x040b16)
+    engine.camera.position.set(20, 16, 24); engine.camera.position.multiplyScalar(1.5); engine.controls.target.set(0, -1.3, -7); engine.controls.update()
     engine.controls.minDistance = 8; engine.controls.maxDistance = 70
     engine.options.onSelect = data => { if (data) live.current.onSelect?.(data) }
     runtime.current = { engine, nodes, nodeById, defaultLabels: [], lowGpuFrame: null, lastTickAt: null, syncData, diagnostics }
@@ -622,17 +658,17 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const now = performance.now(), time = engine.lowGpu ? now / 1000 : t
       const frameDt = engine.lowGpu ? Math.min(0.15, runtime.current.lastTickAt == null ? dt : Math.max(0, (now - runtime.current.lastTickAt) / 1000)) : dt
       runtime.current.lastTickAt = now
-      const background = live.current.daylight ? 0xc6e5f4 : 0x071525
-      if (engine.scene.background?.getHex?.() !== background) engine.scene.background = new THREE.Color(background)
+      const background = live.current.daylight ? 0x0b1f38 : 0x040b16
       const rain = live.current.rainMmH / 100, hydraulics = live.current.hydraulics
       sceneRoot.traverse(object => { const model = object.userData?.dispatchModel; model?.userData?.animate?.(time, frameDt, Math.max(rain, mode.id === 'storm' ? 0.65 : mode.id === 'backwater' ? 0.45 : 0)) })
       river?.update(time)
       pipes.forEach((pipe, index) => pipe.update(frameDt * (index === 0 ? mode.flow : 0.65 + rain * 1.8)))
       processFlows.forEach(flow => flow.update(frameDt * (0.45 + rain * 1.35)))
       weather?.update?.(time, frameDt, rain)
+      if (engine.scene.background?.getHex?.() !== background) engine.scene.background = new THREE.Color(background)
       if (outfallSpray) { const plume = mode.id === 'storm' ? 1 : mode.id === 'backwater' ? 0.55 : rain; outfallSpray.points.visible = plume > 0.16; outfallSpray.update(frameDt, plume) }
       river?.setLevel(THREE.MathUtils.damp(river.mesh.position.y, mode.river + (hydraulics?.flood?.riverBackwaterM || 0) * 0.22, 3, frameDt))
-      transfers.forEach(ribbon => { ribbon.mesh.visible = mode.id === 'transfer'; if (ribbon.mesh.visible) ribbon.update(frameDt) })
+      transfers.forEach(ribbon => { ribbon.mesh.visible = ribbon.active && mode.id === 'transfer'; if (ribbon.mesh.visible) ribbon.update(frameDt) })
       nodes.forEach(node => {
         node.halo.visible = picked?.kind === node.kind && keyOf(picked) === keyOf(node.item)
         if (node.liquid) {
@@ -664,7 +700,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
         try {
           await prepareLowGpuProgramVariants(engine, sceneRoot, diagnostics, 'dispatch')
         } catch (error) { engine._recordTiming?.('program-prewarm-error', { scene: 'dispatch', message: String(error?.message || error) }) }
-        finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('dispatch-scene-assembly'); engine.markActive(100); engine._recordTiming?.('fix13g-dispatch-before-first-frame', { nodeCount: nodes.length, programCount: engine.renderer.info?.programs?.length || 0 }) } }
+        finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('dispatch-scene-assembly'); engine.markActive(100); engine._recordTiming?.('fix13g-dispatch-before-first-frame', { nodeCount: nodes.length, taskCount: tasks.length, readyMs: Math.round(performance.now() - assemblyStarted), programCount: engine.renderer.info?.programs?.length || 0 }) } }
       } }).start()
     } else {
       loader = engine.mountProgressive(tasks, { onePerFrame: true, root: sceneRoot, onDone: () => syncData(live.current.records) })
@@ -722,11 +758,11 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   }, [selected])
   const total = plants.length + pumps.length + storages.length + csos.length
   return <div className="drh3d-stage">
-    <TwinCanvas introScene="dispatch" className="drh3d-canvas" engineOpts={{ background: 0xc6e5f4, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
-      extraTools={<div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}<button type="button" onClick={() => setDaylight(value => !value)}>{daylight ? '切换夜景' : '切换日景'}</button>{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>}
+    <TwinCanvas introScene="dispatch" className="drh3d-canvas" engineOpts={{ background: 0x0b1f38, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
       legend={<><div>街道雨污管网 → 提升泵站与调蓄池 → 污水厂处理 → 排口拍门入河</div><div>蓝色流带：雨水主干管 · 青色流带：厂间转输 · 入河羽流：暴雨超越</div><div>厂负荷、湿井液位、池容和排口状态绑定实时数据；缺测如实显示暂无</div><div>本地降雨与水力过程为联调推演，标牌显示实时值</div>{!total && <div>暂无厂站池口数据</div>}</>} />
+    <div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>
     <div className="drh3d-readonly">本地只读高程联调推演，不直接下发自控</div>
-    <div className="drh3d-storm" data-blockers=""><StormSimBar scope="network" compact /><div className="drh3d-rain-levels" aria-label="六档降雨情景">{RAIN_LEVELS.map(level => <button key={level.value} type="button" aria-pressed={rainMmH === level.value} className={rainMmH === level.value ? 'is-active' : ''} onClick={() => storm.setParams({ rainMmH: level.value })}>{level.label}</button>)}</div></div>
+    <div className="drh3d-storm" data-blockers=""><StormSimBar scope="network" compact /></div>
     <div className="drh3d-selected">当前选中：{selected?.name || '无'} · {plants.length} 厂 / {pumps.length} 站 / {storages.length} 池 / {csos.length} 排口</div>
   </div>
 }

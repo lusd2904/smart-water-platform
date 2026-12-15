@@ -6,7 +6,7 @@ import { createUndergroundNetScene, createUndergroundNetViews } from './Undergro
 import './net3d.css'
 
 const EMPTY_ROWS = Object.freeze([])
-const ENGINE_OPTIONS = Object.freeze({ fov: 32, near: .2, far: 600, background: 0xc5dce7, clipping: true })
+const ENGINE_OPTIONS = Object.freeze({ fov: 32, near: .2, far: 600, background: 0x0b1f38, clipping: true })
 const CLIP_RANGE = Object.freeze({ min: -8, max: .5, step: .2 })
 const DEFAULT_CLIP_Y = 0.2
 
@@ -76,6 +76,20 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     if (toolbar) observer.observe(toolbar)
     return () => observer.disconnect()
   }, [engine, refit])
+  useEffect(() => {
+    if (!engine) return
+    const syncTheme = event => {
+      const value = event?.detail?.theme ?? event?.detail?.mode ?? event?.detail ?? 'day'
+      const night = /night|dark|夜/i.test(String(value)) || value === true
+      const background = night ? 0x040b16 : 0x0b1f38
+      engine.scene.background?.set(background); engine.renderer.setClearColor(background, 1)
+      if (engine.sun) engine.sun.intensity = night ? .4 : 1.65
+      engine.markActive?.()
+    }
+    syncTheme()
+    window.addEventListener('sw:twin3d-theme', syncTheme)
+    return () => window.removeEventListener('sw:twin3d-theme', syncTheme)
+  }, [engine])
   useEffect(() => () => { engineRef.current = null }, [])
   useEffect(() => { engine?.markActive?.() }, [engine, stormSim.state, stormSim.hydraulics])
   useEffect(() => { sceneRef.current?.setShellAlpha?.(shellAlpha) }, [shellAlpha])

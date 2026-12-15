@@ -22,9 +22,8 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
   const [loadError, setLoadError] = useState(null)
   const [view, setView] = useState('all')
   const [cut, setCut] = useState(false)
-  const [night, setNight] = useState(false)
   const [labels, setLabels] = useState(true)
-  const [shellAlpha, setShellAlpha] = useState(0.58)
+  const [shellAlpha, setShellAlpha] = useState(1.0)
   const [clipY, setClipY] = useState(-5)
   const [rainOn, setRainOn] = useState(false)
   const [flushOn, setFlushOn] = useState(false)
@@ -73,11 +72,7 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
   useEffect(() => { worldRef.current?.setShellOpacity(shellAlpha) }, [shellAlpha, ready])
   useEffect(() => { worldRef.current?.setClipY(clipY) }, [clipY, ready])
   useEffect(() => { worldRef.current?.setLabelsVisible(labels) }, [labels, ready])
-  useEffect(() => {
-    const syncTheme = event => { const value = event?.detail?.theme ?? event?.detail?.mode ?? event?.detail; if (value === 'night' || value === 'dark' || value === true) setNight(true); else if (value === 'day' || value === 'light' || value === false) setNight(false) }
-    window.addEventListener('sw:twin3d-theme', syncTheme)
-    return () => window.removeEventListener('sw:twin3d-theme', syncTheme)
-  }, [])
+
 
   const levelMax = Math.max(1, Number(station.stopLevel) || 6)
   const gas = latest(gasPts)
@@ -96,16 +91,16 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
   ) : null
 
   return <section className="ps3d-stage">
-    <TwinCanvas className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError} aria-label={`${station.name || '排水泵站'}三维孪生`} />
+    <TwinCanvas engineOpts={{ background: 0x0b1f38 }} className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError} aria-label={`${station.name || '排水泵站'}三维孪生`} />
     <header className="ps3d-header"><div><b>{station.name || '排水泵站三维孪生'}</b><small>{station.code || station.id || ''} · {station.kind === 'storage' ? '调蓄池' : station.kind === 'integrated' ? '一体化泵站' : '提升泵站'}</small></div>{onClose && <button onClick={onClose}>关闭</button>}</header>
-    <nav className="ps3d-toolbar" aria-label="三维场景工具"><SceneIntroButton scene="pump" />{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={night ? 'active' : ''} aria-pressed={night} onClick={() => { const next = !night; setNight(next); worldRef.current?.setTheme(next ? 'night' : 'day'); window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: next ? 'night' : 'day' } })) }}>{night ? '🌙 夜景' : '☀ 日景'}</button><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
+    <nav className="ps3d-toolbar" aria-label="三维场景工具"><SceneIntroButton scene="pump" />{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
     <aside className="ps3d-tools">
       <label>湿井透视 <input type="range" min="12" max="100" value={Math.round(shellAlpha * 100)} onChange={event => setShellAlpha(Number(event.target.value) / 100)} /></label>
       <label>剖切高度 <input type="range" min="-5" max="8" step=".1" value={clipY} onChange={event => setClipY(Number(event.target.value))} /></label>
       <div className="ps3d-sim"><b>本地演示</b><label><input type="checkbox" checked={rainOn} onChange={event => setRainOn(event.target.checked)} />模拟暴雨涨水</label><label>液位 {fmt(demoLevel ?? (Number.isFinite(measuredLevel) ? measuredLevel : levelNow), ' m')}<input type="range" min="0" max={levelMax} step=".05" value={demoLevel ?? Math.min(levelMax, Math.max(0, Number.isFinite(measuredLevel) ? measuredLevel : levelNow))} onChange={event => setDemoLevel(Number(event.target.value))} /></label>{isStorage && <label><input type="checkbox" checked={flushOn} onChange={event => setFlushOn(event.target.checked)} />自动冲洗演示</label>}<button onClick={() => { setRainOn(false); setDemoLevel(null); setFlushOn(false) }}>恢复实时值</button></div>
     </aside>
     <div className="ps3d-status"><span>前池液位 <b>{fmt(levelNow, ' m')}</b></span><span>运行泵组 <b>{displayedPumps ?? '--'} / {station.pumpsTotal ?? '--'}</b></span><span>流量 <b>{fmt(station.flowM3h, ' m³/h')}</b></span><span>功率 <b>{fmt(station.powerKw, ' kW')}</b></span>{gasAlarm && <strong className="ps3d-alarm">有毒气体超标 {fmt(gas, ' ppm')}</strong>}</div>
-    <div className="ps3d-storm-bar"><div className="ps3d-rain-steps" role="group" aria-label="六档降雨情景">{[['晴天',0],['小雨',8],['中雨',18],['大雨',35],['暴雨',60],['特大暴雨',100]].map(([label, rainMmH]) => <button key={label} type="button" className={Math.abs(stormState.rainMmH-rainMmH)<1 ? 'active' : ''} aria-pressed={Math.abs(stormState.rainMmH-rainMmH)<1} onClick={() => setParams({ rainMmH, durationH: rainMmH ? Math.max(.5, stormState.durationH) : 0 })}>{label}</button>)}</div><StormSimBar scope="pump" /></div>
+    <div className="ps3d-storm-bar"><StormSimBar scope="pump" /></div>
     {card}
   </section>
 }

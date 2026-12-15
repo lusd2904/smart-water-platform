@@ -22,7 +22,7 @@ export function build(opts = {}) {
     concrete: material(0x667b89, { roughness: 0.95, metalness: 0 }), steel: material(0xa3bac8, { metalness: 0.8 }),
     dark: material(0x253b4b), blue: material(0x246d99), teal: material(0x6ba9a3), green: material(0x56844c),
     gravel: material(0x9a9277, { roughness: 1, metalness: 0 }), ivory: material(0xc4d4d5), pv: material(0x173e6b, { emissive: 0x07192e, metalness: 0.6 }),
-    soil: material(0x758653, { roughness: 1, metalness: 0 }), stone: material(0xb5b09e, { roughness: 0.95, metalness: 0 }),
+    earth: material(0x4b352c, { roughness: 1, metalness: 0 }), soil: material(0x758653, { roughness: 1, metalness: 0 }), stone: material(0xb5b09e, { roughness: 0.95, metalness: 0 }),
     plaster: material(0xe5dfcf, { roughness: 0.92, metalness: 0 }), tile: material(0x353e43, { roughness: 0.82, metalness: 0 }),
     wood: material(0x76583c, { roughness: 0.95, metalness: 0 }), foliage: material(0x477b48, { roughness: 0.96, metalness: 0 }),
     shell: material(0x99b5c9, { transparent: true, opacity: opts.shellAlpha ?? 0.4, side: THREE.DoubleSide, depthWrite: false }),
@@ -147,20 +147,33 @@ export function build(opts = {}) {
     { name: '苏南水乡村落、石板路与受纳河道', build: () => {
       const group = makeGroup('jiangnan-waterside-village')
       batch(group, p => {
-        p.boxC(82, 0.18, 62, 0, -0.22, 0, mats.soil)
+        p.boxC(82, 2.4, 62, 0, -1.35, 0, mats.earth)
+        for (const y of [-.65, -1.5, -2.2]) p.boxC(82, .09, .04, 0, y, 31.02, mats.wood)
+        p.boxC(78, 0.16, 58, 0, -0.12, 0, mats.stone)
         p.boxC(57, 0.1, 3.2, -2, -0.08, 12.2, mats.stone)
         p.boxC(54, 0.06, 2.1, -1, -0.01, 12.2, mats.concrete)
         for (let i = 0; i < 18; i++) p.boxC(0.035, 0.035, 1.75, -27 + i * 3.05, 0.04, 12.2, mats.dark)
-        p.boxC(0.12, 0.56, 45, -17, 0.23, -1, mats.wood); p.boxC(0.12, 0.56, 45, 17, 0.23, -1, mats.wood)
-        for (let z = -22; z < 21; z += 2.2) for (const x of [-17, 17]) p.boxC(0.12, 0.58, 0.12, x, 0.25, z, mats.wood)
         for (let i = 0; i < 4; i++) {
           const x = -26 + i * 15, z = -20 - (i % 2) * 3
           p.boxC(8.2, 3.1, 6.3, x, 1.45, z, mats.plaster)
-          p.boxC(9.1, 0.48, 7.1, x, 3.25, z, mats.tile, 0, 0, 0.03)
-          p.boxC(9.7, 0.23, 3.4, x, 3.43, z, mats.tile, 0.08)
+          p.boxC(8.9, 0.18, 7.5, x, 2.96, z, mats.wood)
+          p.boxC(4.9, 0.2, 7.5, x - 2.15, 3.95, z, mats.tile, 0, 0, 0.48)
+          p.boxC(4.9, 0.2, 7.5, x + 2.15, 3.95, z, mats.tile, 0, 0, -0.48)
+          p.boxC(0.28, 0.3, 7.7, x, 5.1, z, mats.dark)
           for (const dx of [-2.7, 2.7]) for (const dz of [-3.18, 3.18]) p.boxC(0.34, 3.2, 0.34, x + dx, 1.48, z + dz, mats.plaster)
-          for (const wx of [-2.35, 2.35]) { p.boxC(0.92, 1.2, 0.08, x + wx, 1.92, z - 3.21, mats.dark); p.boxC(0.92, 0.08, 0.13, x + wx, 2.54, z - 3.24, mats.wood) }
-          p.boxC(1.1, 2.2, 0.13, x, 1.12, z - 3.26, mats.wood)
+          for (const wx of [-2.35, 2.35]) { p.boxC(0.92, 1.2, 0.08, x + wx, 1.92, z + 3.21, mats.dark); p.boxC(0.92, 0.08, 0.13, x + wx, 2.54, z + 3.24, mats.wood) }
+          p.boxC(1.1, 2.2, 0.13, x, 1.12, z + 3.26, mats.wood)
+          p.boxC(1.45, 0.16, 0.14, x, 2.3, z + 3.34, mats.wood)
+          for (const wx of [-2.35, 2.35]) {
+            for (const mullion of [-.35, 0, .35]) p.boxC(.045, 1.2, .1, x + wx + mullion, 1.92, z + 3.29, mats.wood)
+            p.boxC(.92, .05, .1, x + wx, 1.92, z + 3.29, mats.wood)
+          }
+          // Stepped gable infill follows the two roof pitches, facing the village path.
+          for (let g = -4; g <= 4; g++) {
+            const height = 2.05 - Math.abs(g) * .48
+            for (const side of [-1, 1]) p.boxC(.96, height, .12, x + g * .92, 3 + height / 2, z + side * 3.12, mats.plaster)
+          }
+          for (const dx of [-4.25, 4.25]) p.boxC(.12, .18, 7.7, x + dx, 2.95, z, mats.dark)
         }
         p.boxC(74, 0.26, 3.4, 0, -0.02, 25, mats.blue)
         p.boxC(74, 0.38, 1.2, 0, 0.08, 23, mats.stone); p.boxC(74, 0.38, 1.2, 0, 0.08, 27, mats.stone)
@@ -170,12 +183,25 @@ export function build(opts = {}) {
       const treeCount = simple ? 16 : 34
       for (let i = 0; i < treeCount; i++) {
         const side = i % 2 ? -1 : 1, x = side * (19 + (i % 4) * 3.2), z = -21 + Math.floor(i / 2) * 2.6
-        treeData.push([x, 2.2, z, 1, 1.8 + (i % 4) * 0.16, 1])
+        treeData.push([x, 2.65, z, 1.25, 1.1 + (i % 4) * 0.1, 1.2])
         shrubData.push([x + side * 1.4, 0.7, z + 1.1, 1.3, 1, 1.1])
       }
-      instances(group, 'waterside-tree-canopies', new THREE.SphereGeometry(1, 8, 6), mats.foliage, treeData)
+      const canopyClusters = treeData.flatMap(([x,y,z,sx,sy,sz]) => [[x-.6,y,z,sx*.85,sy*.8,sz*.85],[x+.65,y+.35,z+.18,sx*.72,sy*.7,sz*.74],[x,y+.8,z-.12,sx*.65,sy*.65,sz*.68]])
+      instances(group, 'waterside-tree-canopies', new THREE.SphereGeometry(1, 8, 6), mats.foliage, canopyClusters)
       instances(group, 'waterside-tree-trunks', new THREE.CylinderGeometry(0.13, 0.2, 2.3, 6), mats.wood, treeData.map(([x, y, z]) => [x, 0.9, z, 1, 1, 1]))
       instances(group, 'field-edge-shrubs', new THREE.SphereGeometry(0.7, 7, 5), mats.green, shrubData)
+      const willows = [-27, -12, 12, 28]
+      batch(group, p => {
+        for (const x of willows) {
+          p.cyl(.17, 3.3, x, 1.5, 21.5, mats.wood, 7, 0, 0, -.12)
+          for (let twig = 0; twig < 9; twig++) {
+            const angle = twig * Math.PI * 2 / 9
+            p.cyl(.035, 1.75, x + Math.cos(angle) * 1.45, 2.05, 21.5 + Math.sin(angle) * 1.2, mats.foliage, 5)
+          }
+        }
+        for (let step = 0; step < 5; step++) p.boxC(4.4, .18, .48, 0, .34 - step * .12, 22.3 + step * .43, mats.stone)
+      })
+      instances(group, 'riverside-weeping-willow-crowns', new THREE.SphereGeometry(1, 8, 6), mats.foliage, willows.flatMap(x => [[x,3.1,21.5,1.8,.75,1.6],[x-1.2,2.1,21.5,.6,1.3,.65],[x+1.2,2.1,21.5,.6,1.3,.65]]))
       return group
     } },
     { name: '人工格栅井、进水跌水与巴氏槽监测', build: () => {

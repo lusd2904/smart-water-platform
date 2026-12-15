@@ -23,23 +23,25 @@ const label = (root, text, position, size, color) => {
 }
 const addTreeLine = (root, side, lowGpu) => {
   const count = lowGpu ? 7 : 11, trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12, .19, 2.5, 7), M.brick, count)
-  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), M.grass, count * 2), dummy = new THREE.Object3D()
+  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), M.grass, count * 3), dummy = new THREE.Object3D()
   for (let i = 0; i < count; i++) {
     const x = -20 + i * (40 / (count - 1)), z = side * 15.2
-    dummy.position.set(x, 4.15, z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); trunk.setMatrixAt(i, dummy.matrix)
-    for (let crownIndex = 0; crownIndex < 2; crownIndex++) {
-      dummy.position.set(x + (crownIndex ? .55 : -.5), 5.65 + (crownIndex ? .2 : 0), z + (crownIndex ? .28 : -.25))
-      dummy.scale.set(1.45, 1.1, 1.25); dummy.updateMatrix(); crown.setMatrixAt(i * 2 + crownIndex, dummy.matrix)
+    dummy.position.set(x, 4.6, z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); trunk.setMatrixAt(i, dummy.matrix)
+    for (let crownIndex = 0; crownIndex < 3; crownIndex++) {
+      const offsets = [[-.72, 5.85, -.25], [.68, 6.05, .22], [0, 6.65, -.02]][crownIndex]
+      dummy.position.set(x + offsets[0], offsets[1], z + offsets[2]); dummy.scale.set(crownIndex === 2 ? 1.22 : 1.08, crownIndex === 2 ? 1.15 : 1.03, crownIndex === 2 ? 1.1 : 1.06); dummy.updateMatrix(); crown.setMatrixAt(i * 3 + crownIndex, dummy.matrix)
     }
   }
-  trunk.castShadow = crown.castShadow = true; root.add(trunk, crown)
+  const reeds = new THREE.InstancedMesh(new THREE.CylinderGeometry(.035, .06, 1.25, 5), M.grass, lowGpu ? 32 : 56)
+  for (let i = 0; i < reeds.count; i++) { const x = -22 + (i % 14) * 3.4, z = side * (7.9 + (i % 3) * .3); dummy.position.set(x, .65 + (i % 4) * .12, z); dummy.rotation.z = (i % 2 ? -.12 : .12); dummy.scale.set(1, .7 + (i % 5) * .13, 1); dummy.updateMatrix(); reeds.setMatrixAt(i, dummy.matrix) }
+  trunk.castShadow = crown.castShadow = reeds.castShadow = true; root.add(trunk, crown, reeds)
 }
 function buildBankTasks(engine, fx, outfall) {
   const root = engine.root, lowGpu = engine.lowGpu
   return [
     { name: '河床与生态护岸断面', build: () => {
       const scene = new PartBuilder()
-      scene.box(48, .9, 34, 0, -1.25, 0, M.concreteDark).box(48, .35, 15, 0, -.38, 0, M.sludgeCake)
+      scene.box(48, 3.2, 34, 0, -3.6, 0, M.sludgeCake).box(48, .4, 34, 0, -.4, 0, M.concreteDark).box(48, .35, 15, 0, -.08, 0, M.sludgeCake)
       for (const side of [-1, 1]) {
         scene.box(48, .48, 1.2, 0, -.25, side * 7.9, M.concreteDark)
         for (let level = 0; level < 5; level++) {
@@ -47,6 +49,8 @@ function buildBankTasks(engine, fx, outfall) {
           scene.box(48, .62, .9, 0, y, z, level < 3 ? M.concreteLight : M.grass)
           if (level < 3) for (let x = -22; x < 23; x += 2.2) scene.boxC(1.96, .055, .035, x, y + .57, z, M.concreteDark)
         }
+        scene.box(48, 3.5, 4.8, 0, -.4, side * 14, M.sludgeCake)
+        scene.box(48, .2, 4.8, 0, 3.12, side * 14, M.grass)
         scene.box(48, .2, 3.2, 0, 3.12, side * 13.15, M.roofLight)
         scene.box(48, .08, 1.65, 0, 3.29, side * 13.15, M.brick)
         scene.box(48, .09, .16, 0, 4.25, side * 11.25, M.yellow)
@@ -61,7 +65,15 @@ function buildBankTasks(engine, fx, outfall) {
         lamps.cyl(.065, 3.8, x, 5.1, side * 10.7, M.graphite, 10)
         lamps.boxC(.72, .16, .24, x, 7.02, side * 10.7, M.yellow)
       }
-      lamps.build(root); return null
+      lamps.build(root)
+      const bridge = new PartBuilder(), segments = 20, span = 25
+      for (let i = 0; i < segments; i++) {
+        const z = -span / 2 + (i + .5) * span / segments, height = 3.45 + 1.65 * (1 - (z / (span / 2)) ** 2), angle = Math.atan(-3.3 * z / ((span / 2) ** 2))
+        bridge.boxC(2.3, .22, span / segments + .08, 11, height, z, M.roofLight, -angle)
+        for (const x of [9.85, 12.15]) { bridge.boxC(.07, 1.05, .07, x, height + .58, z, M.steel); bridge.boxC(.09, .09, span / segments + .1, x, height + 1.12, z, M.railing, -angle); bridge.boxC(.14, .35, span / segments + .1, x, height - .28, z, M.steel, -angle) }
+      }
+      for (const z of [-12.5, 12.5]) bridge.boxC(3.2, .65, 1.6, 11, 3.12, z, M.concrete)
+      bridge.build(root); return null
     } },
     { name: '箱涵、翼墙与铰接拍门', build: () => {
       const masonry = new PartBuilder()
@@ -72,6 +84,9 @@ function buildBankTasks(engine, fx, outfall) {
       masonry.boxC(1.9, 2.9, .48, -7.15, 1.45, -5.55, M.concrete, 0, -.18, -.1)
       masonry.boxC(1.9, 2.9, .48, -.85, 1.45, -5.55, M.concrete, 0, .18, .1)
       for (const x of [-6.35, -1.65]) masonry.boxC(.08, 2.8, .12, x, .9, -5.18, M.steel)
+      for (const x of [-6, -2]) { masonry.boxC(.22, 2.4, .24, x, 3.7, -5.8, M.steel); masonry.boxC(.85, .15, .9, x, 2.65, -5.8, M.concreteTop) }
+      masonry.boxC(4.5, .3, .55, -4, 4.95, -5.8, M.steel); masonry.cyl(.12, 2.5, -4, 3.65, -5.6, M.chrome, 12); masonry.boxC(.72, .45, .58, -4, 5.25, -5.8, M.blue)
+      for (const z of [-6.2, -5.4]) masonry.boxC(5.1, .08, .08, -4, 3.3, z, M.railing)
       masonry.build(root)
       const conduit = new THREE.Mesh(new THREE.CylinderGeometry(1.23, 1.23, 13, 32, 1, true), M.concreteDark)
       conduit.rotation.x = Math.PI / 2; conduit.position.set(-4, 1.05, -12.1); conduit.castShadow = true; root.add(conduit)
@@ -156,7 +171,7 @@ export default function OutfallRiver3D({ outfall, section, blackOdor, detail, on
   const cso = Number(storm?.csoPlumeIntensity ?? storm?.hydraulics?.flood?.csoPlumeIntensity ?? 0) || 0
   const backwater = Math.max(reportedBackwater, rain >= 20 ? Math.min(1.55, (rain - 10) / 58) : 0)
   const flow = useMemo(() => riverFlowState({ backwater, rain, cso, kind: outfall?.kind, dryFlow: outfall?.dryFlow }), [backwater, rain, cso, outfall?.kind, outfall?.dryFlow])
-  const engineOpts = useMemo(() => ({ background: 0xb9d9ea, shadowRadius: 48 }), [])
+  const engineOpts = useMemo(() => ({ background: 0x0b1f38, shadowRadius: 48 }), [])
   const onEngineReady = useCallback(engine => {
     engineRef.current = engine; setSceneReady(false); const fx = fxRef.current = {}
     loaderRef.current = engine.mountProgressive(buildBankTasks(engine, fx, outfall), { onePerFrame: true, onDone: () => setSceneReady(true) })
@@ -173,9 +188,9 @@ export default function OutfallRiver3D({ outfall, section, blackOdor, detail, on
     const engine = engineRef.current
     if (!engine) return
     const night = theme === 'night'
-    const background = night ? 0x101b2b : 0xb9d9ea
+    const background = night ? 0x040b16 : 0x0b1f38
     engine.scene.background = new THREE.Color(background); engine.renderer.setClearColor(background, 1)
-    engine.sun.intensity = night ? .48 : 1.35
+    engine.sun.intensity = night ? .48 : 1.65
     engine.markActive?.(250)
   }, [theme, sceneReady])
   useEffect(() => {
@@ -215,9 +230,10 @@ export default function OutfallRiver3D({ outfall, section, blackOdor, detail, on
       fx.overflow.update(t, alert)
       fx.alarm.material.emissiveIntensity = alert ? 1.15 + .55 * Math.sin(t * 6) : 1.05
       fx.weather?.update?.(t, dt, rain / 100)
+      engine.scene.background?.setHex(theme === 'night' ? 0x040b16 : 0x0b1f38)
     }
     update(engine.t, 0); engine.setTick(update)
-  }, [sceneReady, grade, healthy, outfall?.kind, rain, flow])
+  }, [sceneReady, grade, healthy, outfall?.kind, rain, flow, theme])
   useEffect(() => {
     const fx = fxRef.current
     if (!fx?.sign) return
@@ -234,5 +250,5 @@ export default function OutfallRiver3D({ outfall, section, blackOdor, detail, on
 
   const waterLabel = grade === 'severe' ? '重度黑臭' : grade === 'mild' ? '轻度黄褐' : '清亮蓝绿'
   const modeLabel = flow.backflow ? '外江顶托 · 拍门受压 / 倒灌风险（推演）' : outfall?.kind === 'cso' && flow.plumeIntensity > .2 ? `CSO 溢流羽流 · ${Math.round(cso * 100)}%` : flow.dryPollution ? '晴天混接污染 · 扩散渐消（推演）' : outfall?.kind === 'plant' ? '处理尾水排放' : flow.outflowIntensity ? '雨水排放' : '拍门关闭'
-  return <section className="f3d-shell outfall-f3d"><TwinCanvas className="f3d-twin-canvas" engineOpts={engineOpts} views={views} activeView={view} onView={setView} onEngineReady={onEngineReady}/><header className="f3d-head"><div><span className="f3d-kicker">RIVER OUTFALL · WATER QUALITY TWIN</span><h2>{outfall?.code || '入河排口'} · {outfall?.river || section?.name || '受纳河道'}</h2><p>{outfall?.kind === 'cso' ? '合流溢流口' : outfall?.kind === 'plant' ? '污水厂排口' : '雨水排口'} · DN{outfall?.diameter || '800–1500'} · {outfall?.dryFlow ? '旱流排放' : '拍门待命'}</p></div><button className="f3d-close" onClick={onClose}>×</button></header><nav className="f3d-viewbar"><SceneIntroButton scene="outfall"/>{Object.entries(views).map(([key, item]) => <button key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}</nav><aside className={'f3d-card f3d-river-card ' + grade}><span>河道水质状态</span><strong>{waterLabel}</strong><b>{section?.className || '水质断面'} · {section?.reach || '在线监测'}</b><dl><div><dt>DO</dt><dd>{blackOdor?.do ?? section?.do ?? '—'} mg/L</dd></div><div><dt>COD</dt><dd>{blackOdor?.cod ?? section?.cod ?? '—'} mg/L</dd></div><div><dt>NH₃-N</dt><dd>{blackOdor?.nh3 ?? section?.nh3 ?? '—'} mg/L</dd></div></dl><em>{modeLabel}</em></aside><div className="f3d-outfall-label">{outfall?.code || '排口'} <span>在线监测 {healthy ? '正常' : '异常'}</span>{detail?.name && <small> · {detail.name}</small>}</div><div className="f3d-storm-control"><StormSimBar scope="flood"/><small>本地暴雨与河道顶托推演 · {Math.round(rain)} mm/h</small></div><footer className="f3d-simbar f3d-quality"><div><span>河道回水</span><b>{flow.back.toFixed(2)} m</b></div><div><span>CSO 羽流强度</span><b>{Math.round(cso * 100)}%</b></div><div><span>目标断面</span><b>{section?.targetName || section?.name || '受纳河道'}</b></div></footer></section>
+  return <section className="f3d-shell outfall-f3d"><TwinCanvas className="f3d-twin-canvas" engineOpts={engineOpts} views={views} activeView={view} onView={setView} onEngineReady={onEngineReady}/><header className="f3d-head"><div><span className="f3d-kicker">RIVER OUTFALL · WATER QUALITY TWIN</span><h2>{outfall?.code || '入河排口'} · {outfall?.river || section?.name || '受纳河道'}</h2><p>{outfall?.kind === 'cso' ? '合流溢流口' : outfall?.kind === 'plant' ? '污水厂排口' : '雨水排口'} · DN{outfall?.diameter || '800–1500'} · {outfall?.dryFlow ? '旱流排放' : '拍门待命'}</p></div><button className="f3d-close" onClick={onClose}>×</button></header><nav className="f3d-viewbar"><SceneIntroButton scene="outfall"/>{Object.entries(views).map(([key, item]) => <button key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}</nav><aside className={'f3d-card f3d-river-card ' + grade}><span>河道水质状态</span><strong>{waterLabel}</strong><b>{section?.className || '水质断面'} · {section?.reach || '在线监测'}</b><dl><div><dt>DO</dt><dd>{blackOdor?.do ?? section?.do ?? '—'} mg/L</dd></div><div><dt>COD</dt><dd>{blackOdor?.cod ?? section?.cod ?? '—'} mg/L</dd></div><div><dt>NH₃-N</dt><dd>{blackOdor?.nh3 ?? section?.nh3 ?? '—'} mg/L</dd></div></dl><em>{modeLabel}</em></aside><div className="f3d-outfall-label">{outfall?.code || '排口'} <span>在线监测 {healthy ? '正常' : '异常'}</span>{detail?.name && <small> · {detail.name}</small>}</div><div className="f3d-dock"><div className="f3d-storm-control"><StormSimBar scope="flood"/><small>本地暴雨与河道顶托推演 · {Math.round(rain)} mm/h</small></div><footer className="f3d-simbar f3d-quality"><div><span>河道回水</span><b>{flow.back.toFixed(2)} m</b></div><div><span>CSO 羽流强度</span><b>{Math.round(cso * 100)}%</b></div><div><span>目标断面</span><b>{section?.targetName || section?.name || '受纳河道'}</b></div></footer></div></section>
 }

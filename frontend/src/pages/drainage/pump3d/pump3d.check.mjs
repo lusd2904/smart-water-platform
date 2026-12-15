@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import * as THREE from 'three'
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
+import { prepareLowGpuProgramVariants } from './lowGpuRuntime.js'
 
 const worldPath = new URL('./PumpStationWorld.js', import.meta.url)
 const enginePath = new URL('../../../components/twin3d/TwinEngine.js', import.meta.url)
@@ -25,7 +26,8 @@ export async function checkPump3d() {
   assert.match(world, /addEventListener\('sw:twin3d-tour'/, '导览事件监听')
   assert.match(world, /storageWaterSurface[\s\S]*storageFillRatio[\s\S]*flowSpeedMult/, '暴雨同步抬升湿井、调蓄池并加速水流')
   const page = await readFile(new URL('./PumpStation3D.jsx', import.meta.url), 'utf8')
-  assert.match(page, /六档降雨情景[\s\S]*特大暴雨[\s\S]*StormSimBar scope="pump"/, '泵站暴雨条提供六档降雨联动')
+  assert.match(page, /StormSimBar scope="pump"/, '泵站使用唯一联动暴雨条')
+  assert.doesNotMatch(page, /ps3d-rain-steps/, '泵站不重复渲染降雨档位')
   assert.match(engine, /if \(this\._frame == null && !this\.disposed && !document\.hidden\) this\._frame = requestAnimationFrame\(this\._animate\)/)
   assert.match(engine, /Number\.isFinite\(Number\(ms\)\)/)
   assert.match(engine, /setTick\(fn, \{ continuous = true \} = \{\}\)/)
@@ -126,7 +128,38 @@ export async function checkPump3d() {
   await new Promise(resolve => setImmediate(resolve))
   loader.start()
   assert.equal(completed, 1, 'progressive loader completes once')
-  return '泵站3D：180秒模拟帧单队列、tick零遍历、水位节流、监听清理及按需停帧通过'
+  // A renderer may link a background and an object program in one draw.
+  // This must warn, release uniforms, and restore every render state rather than abort assembly.
+  const warmScene = new THREE.Scene(), warmRoot = new THREE.Group()
+  warmScene.add(warmRoot); warmRoot.visible = false
+  const warmObject = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(), 3)
+  warmRoot.add(warmObject)
+  const events = [], uniforms = [], viewport = new THREE.Vector4(7, 9, 640, 480), scissor = new THREE.Vector4(2, 3, 600, 450)
+  let scissorTest = false, backgroundReady = false, resetCount = 0
+  const warmRenderer = {
+    info: { programs: [], reset() { resetCount++ } },
+    getRenderTarget: () => null,
+    getViewport: target => target.copy(viewport), getScissor: target => target.copy(scissor), getScissorTest: () => scissorTest,
+    setViewport: (...args) => viewport.set(...args), setScissor: (...args) => scissor.set(...args), setScissorTest: value => { scissorTest = value },
+    render() {
+      const add = key => this.info.programs.push({ getUniforms: () => uniforms.push(key) })
+      if (!backgroundReady) { backgroundReady = true; assert.equal(warmRoot.visible, false); add('background') }
+      else { assert.equal(warmObject.count, 1); assert.equal(warmObject.geometry.drawRange.count, 3); add('object'); add('renderer-extra') }
+    },
+  }
+  await prepareLowGpuProgramVariants({ lowGpu: true, renderer: warmRenderer, scene: warmScene, camera: new THREE.PerspectiveCamera(), options: { clipping: false }, _programVariantKey: () => 'instanced', _recordTiming: (kind, data) => events.push({ kind, data }) }, warmRoot)
+  assert.equal(resetCount, 1)
+  assert.ok(events.some(event => event.kind === 'program-per-task-warn' && event.data.programs === 2))
+  assert.equal(events.some(event => event.kind === 'program-prewarm-error'), false)
+  assert.deepEqual(uniforms, ['background', 'object', 'renderer-extra'])
+  assert.equal(warmRoot.visible, false)
+  assert.equal(warmObject.count, 3)
+  assert.equal(warmObject.geometry.drawRange.count, Infinity)
+  assert.deepEqual(viewport.toArray(), [7, 9, 640, 480])
+  assert.deepEqual(scissor.toArray(), [2, 3, 600, 450])
+  assert.equal(scissorTest, false)
+  warmObject.geometry.dispose(); warmObject.material.dispose()
+  return '泵站3D：180秒模拟帧单队列、tick零遍历、水位节流、监听清理、按需停帧及双程序预热恢复通过'
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) process.stdout.write(await checkPump3d() + '\n')

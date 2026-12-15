@@ -81,9 +81,10 @@ export class PumpStationWorld {
   build() {
     const base = new THREE.Group(); base.name = 'pump-station-base'
     const lowGpu = !!this.engine.lowGpu
-    const groundMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.groundPlate }) : new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
+    const groundMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.groundPlate }) : new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(84, 68), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
     const roadMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.asphalt }) : new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), roadMat); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); base.add(road)
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(84, 2.6, 68), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x3d4851 }) : new THREE.MeshStandardMaterial({ color: 0x3d4851, roughness: .98 })); skirt.position.set(0, -1.42, 0); skirt.receiveShadow = true; base.add(skirt)
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 24), roadMat); road.rotation.x = -Math.PI / 2; road.position.set(0, -.035, 18); base.add(road)
     const types = this.kind === 'storage' ? ['ps_wetwell', 'ps_storage_tank'] : this.kind === 'integrated' ? ['ps_prefab'] : ['ps_wetwell', 'ps_pumps_crane']
     const positions = this.kind === 'storage' ? [[-17, 0, -2], [9, 0, -1]] : this.kind === 'integrated' ? [[-1, 0, -2]] : [[-17, 0, -2], [7, 0, -2]]
     types.forEach((type, i) => this.items.push({ type, obj: null, position: positions[i] }))
@@ -157,7 +158,7 @@ export class PumpStationWorld {
   }
   setTheme(theme) {
     this.night = theme === 'night'
-    if (this.engine.scene?.background?.isColor) this.engine.scene.background.set(this.night ? 0x09172a : 0xb9d8ef)
+    this.engine.scene.background = new THREE.Color(this.night ? 0x040b16 : 0x0b1f38)
     if (!this.ambientLight) {
       this.ambientLight = new THREE.HemisphereLight(0xd8edff, 0x627154, 1.25); this.ambientLight.name = 'pump-daylight'; this.root.add(this.ambientLight)
       this.sunLight = new THREE.DirectionalLight(0xfff2d5, 2.2); this.sunLight.position.set(-28, 46, 24); this.sunLight.name = 'pump-sunlight'; this.sunLight.castShadow = !this.engine.lowGpu; this.root.add(this.sunLight)
@@ -199,9 +200,16 @@ export class PumpStationWorld {
     const asphalt = material(0x343d45), stripe = material(0xf3e8bd), fence = material(0x62727b), turf = material(0x73a66b), trunk = material(0x72523b), leaf = material(0x4f8754), wall = material(0xd9d5c8), roof = material(0x677987), sign = material(0x173e55)
     const block = (w, h, d, x, y, z, mat, name) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); mesh.position.set(x, y + h / 2, z); mesh.castShadow = !low; mesh.receiveShadow = true; if (name) mesh.name = name; this.root.add(mesh); return mesh }
     // Asphalt approach, painted parking bays, and the gated station entrance.
-    const approach = new THREE.Mesh(new THREE.PlaneGeometry(7, 24), asphalt); approach.rotation.x = -Math.PI / 2; approach.position.set(0, -.015, 22); approach.receiveShadow = true; this.root.add(approach)
+    const approach = new THREE.Mesh(new THREE.PlaneGeometry(7, 24), asphalt); approach.rotation.x = -Math.PI / 2; approach.position.set(0, -.015, 18); approach.receiveShadow = true; this.root.add(approach)
     for (let i = -2; i <= 2; i++) block(.1, .025, 5.4, i * 1.35, .01, 19.3, stripe, 'parking-line')
     block(6.8, .12, .16, 0, .05, 25.2, fence, 'gate-beam')
+    block(.12, 1.5, .12, -3.2, 0, 25.2, sign, 'gate-post-left'); block(.12, 1.5, .12, 3.2, 0, 25.2, sign, 'gate-post-right')
+    block(3.1, .09, .09, 0, .55, 25.2, stripe, 'telescopic-gate-rail'); block(3.1, .09, .09, 0, .88, 25.2, stripe, 'telescopic-gate-rail')
+    const cabin = new THREE.Group(); cabin.name = 'security-gatehouse'; this.root.add(cabin)
+    const cabinMat = material(0xd7e0df), cabinGlass = material(0x85c6dc), cabinRoof = material(0x294860)
+    for (const [w,h,d,x,y,z,mat] of [[3.4,2.25,2.8,-7,0,22,cabinMat],[3.65,.2,3.05,-7,2.25,22,cabinRoof],[1.05,1.25,.06,-7,.75,23.43,cabinGlass],[.08,1.35,.08,-8.6,.7,22,cabinRoof],[.08,1.35,.08,-5.4,.7,22,cabinRoof]]) block(w,h,d,x,y,z,mat)
+    const roofFan = new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,.16,16), fence); roofFan.position.set(-7,2.55,22); roofFan.name='gatehouse-roof-extractor'; cabin.add(roofFan)
+    for (let blade=0;blade<4;blade++){const fin=block(.62,.045,.09,-7,2.65,22,trunk,'extractor-blade');fin.rotation.y=blade*Math.PI/4}
     // Perimeter railing shares one geometry and material to keep the scene inexpensive.
     const postGeometry = new THREE.BoxGeometry(.16, 1.25, .16), posts = new THREE.InstancedMesh(postGeometry, fence, 80), transform = new THREE.Object3D(); let index = 0
     for (let x = -34; x <= 34; x += 3.1) for (const z of [-27, 27]) { if (z === 27 && Math.abs(x) < 5) continue; transform.position.set(x, .625, z); transform.updateMatrix(); posts.setMatrixAt(index++, transform.matrix) }
@@ -209,12 +217,12 @@ export class PumpStationWorld {
     posts.count = index; posts.instanceMatrix.needsUpdate = true; this.root.add(posts)
     // Lawn islands and instance based trees.
     for (const [x, z, w, d] of [[-27, -17, 10, 11], [28, -16, 10, 12], [-26, 9, 11, 8], [27, 9, 10, 8]]) { const lawn = new THREE.Mesh(new THREE.PlaneGeometry(w, d), turf); lawn.rotation.x = -Math.PI / 2; lawn.position.set(x, .002, z); lawn.receiveShadow = true; this.root.add(lawn) }
-    const trunkGeo = new THREE.CylinderGeometry(.22, .32, 2.2, low ? 5 : 8), crownGeo = new THREE.IcosahedronGeometry(1.25, low ? 0 : 1), trunks = new THREE.InstancedMesh(trunkGeo, trunk, 12), crowns = new THREE.InstancedMesh(crownGeo, leaf, 12), treeLocations = [[-30,-19],[-24,-19],[25,-20],[31,-16],[-30,8],[-24,11],[24,8],[30,11],[-29,19],[29,19],[-19,18],[19,18]]
-    treeLocations.forEach(([x,z], i) => { transform.position.set(x, 1.1, z); transform.updateMatrix(); trunks.setMatrixAt(i, transform.matrix); transform.position.set(x, 3.1, z); transform.scale.setScalar(.82 + (i % 3) * .1); transform.updateMatrix(); crowns.setMatrixAt(i, transform.matrix) }); trunks.instanceMatrix.needsUpdate = true; crowns.instanceMatrix.needsUpdate = true; this.root.add(trunks, crowns)
+    const trunkGeo = new THREE.CylinderGeometry(.22, .32, 2.2, low ? 5 : 8), crownGeo = new THREE.IcosahedronGeometry(1.25, low ? 0 : 1), trunks = new THREE.InstancedMesh(trunkGeo, trunk, 12), crowns = new THREE.InstancedMesh(crownGeo, leaf, 36), treeLocations = [[-30,-19],[-24,-19],[25,-20],[31,-16],[-30,8],[-24,11],[24,8],[30,11],[-29,19],[29,19],[-19,18],[19,18]]
+    treeLocations.forEach(([x,z], i) => { transform.position.set(x, 1.1, z); transform.scale.set(1, 1, 1); transform.updateMatrix(); trunks.setMatrixAt(i, transform.matrix); transform.position.set(x, 3.1, z); transform.scale.setScalar(.82 + (i % 3) * .1); transform.updateMatrix(); crowns.setMatrixAt(i * 3, transform.matrix); transform.position.set(x - .72, 2.85, z + .18); transform.scale.set(.62, .72, .68); transform.updateMatrix(); crowns.setMatrixAt(i * 3 + 1, transform.matrix); transform.position.set(x + .68, 2.92, z - .16); transform.scale.set(.67, .76, .64); transform.updateMatrix(); crowns.setMatrixAt(i * 3 + 2, transform.matrix) }); trunks.instanceMatrix.needsUpdate = true; crowns.instanceMatrix.needsUpdate = true; this.root.add(trunks, crowns)
     // Outdoor electrical room and a legible entrance monument.
     block(8, 3.8, 6, 25, 0, -2, wall, 'outdoor-electrical-room'); block(8.2, .25, 6.2, 25, 3.8, -2, roof, 'electrical-room-roof'); block(.12, 1.9, 1.15, 25, .15, .9, sign, 'electrical-room-door')
     block(3.4, 2.3, .45, -8.3, 0, 24.4, sign, 'station-name-monument'); block(3.15, 1.7, .08, -8.3, .3, 24.63, stripe, 'station-name-plaque')
-    this.root.userData.infrastructureMaterials = [asphalt, stripe, fence, turf, trunk, leaf, wall, roof, sign]
+    this.root.userData.infrastructureMaterials = [asphalt, stripe, fence, turf, trunk, leaf, wall, roof, sign, cabinMat, cabinGlass, cabinRoof]
   }
   addLabels() {
     const names = this.kind === 'storage' ? [['前池湿井', -17, 7, -2], ['地下调蓄池', 9, 7, -1], ['放空泵站', -17, 4, 7]] : this.kind === 'integrated' ? [['一体化预制泵站', -1, 10, -2], ['电气控制区', 8, 4, 1]] : [['进水格栅湿井', -17, 7, -2], ['提升泵机间', 7, 7, -2], ['电气控制区', 19, 4, 6]]
@@ -310,6 +318,7 @@ export class PumpStationWorld {
     const flushing = this.flushOn || rain > .6
     this.setWeather(rain)
     this.weather?.update?.(time, dt, rain)
+    this.engine.scene.background?.setHex?.(this.night ? 0x040b16 : 0x0b1f38)
     const measured = Number(this.levelOverride ?? this.measuredLevel) || 0
     const hydraulicRise = Number(h?.rainIntensity) > .02 ? Number(pump.wetwellRiseM) : NaN
     this.storageFillRatio = Number.isFinite(Number(pump.storageFillPct)) && rain > .02 ? clamp(Number(pump.storageFillPct) / 100, 0, 1) : this.levelRatio

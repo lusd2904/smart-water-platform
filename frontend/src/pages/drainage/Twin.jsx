@@ -27,6 +27,7 @@ const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const fullColor = f => f >= 0.8 ? '#ff4d4f' : f >= 0.6 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
 const pump3dColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
+const DEFAULT_NET_VP = { w: 120.52, s: 31.23, e: 120.76, n: 31.38, z: 13 }
 
 const STORM_TIERS = [
   { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
@@ -181,8 +182,17 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   useEffect(() => () => { geoCtl.current?.abort(); hhCtl.current?.abort() }, [])
 
   const { map, ml, ready } = m
-  useEffect(() => { if (viewport) loadGeo(viewport) }, [viewport, loadGeo])
-  useEffect(() => { if (stageMode === '3d' && viewport) loadMh({ ...viewport, z: Math.max(viewport.z || 0, MANHOLE_MIN_Z) }) }, [stageMode, viewport, loadMh])
+  useEffect(() => {
+    if (stageMode === '3d' && viewport) {
+      loadGeo(viewport)
+      loadMh({ ...viewport, z: Math.max(viewport.z || 0, MANHOLE_MIN_Z) })
+      return
+    }
+    const vp = stageMode === '3d' ? DEFAULT_NET_VP : viewport
+    if (!vp) return
+    loadGeo(vp)
+    if (stageMode === '3d') loadMh({ ...vp, z: Math.max(vp.z || 0, MANHOLE_MIN_Z) })
+  }, [stageMode, viewport, loadGeo, loadMh])
   const zonesRef = useRef([]); zonesRef.current = zones.data || []
   const sitRef = useRef(null); sitRef.current = sit.data
   const hhSitRef = useRef(null); hhSitRef.current = hhSit.data

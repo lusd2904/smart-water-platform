@@ -25,6 +25,7 @@ const GRADE_TAG = { A: 'green', B: 'blue', C: 'yellow', D: 'red' }
 const pumpColor = s => s === 'fault' ? '#ff4d4f' : s === 'standby' ? '#7a9ab8' : '#2ee6a6'
 const CC_COLOR = { 待整改: '#ff4d4f', 整改中: '#ff8a3d', 已销号: '#2ee6a6' }
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
+const DEFAULT_NET_VP = { w: 120.52, s: 31.23, e: 120.76, n: 31.38, z: 13 }
 const PipeProfileDrawer = lazy(() => import('./network/PipeProfileDrawer'))
 
 const STORM_TIERS = [
@@ -146,8 +147,18 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const storm = useStormSim()
   const { geo, info, load: loadNet } = useNetLines()
   const { list: mhList, truncated: mhTrunc, load: loadMh } = useManholes()
-  useEffect(() => { if (viewport) { loadNet(viewport); loadMh(viewport) } }, [viewport, loadNet, loadMh])
-  useEffect(() => { if (stageMode === '3d' && viewport) loadMh({ ...viewport, z: Math.max(viewport.z || 0, MANHOLE_MIN_Z) }) }, [stageMode, viewport, loadMh])
+  useEffect(() => {
+    if (stageMode === '3d' && viewport) {
+      loadNet(viewport)
+      loadMh({ ...viewport, z: Math.max(viewport.z || 0, MANHOLE_MIN_Z) })
+      return
+    }
+    const vp = stageMode === '3d' ? DEFAULT_NET_VP : viewport
+    if (!vp) return
+    loadNet(vp)
+    if (stageMode === '3d') loadMh({ ...vp, z: Math.max(vp.z || 0, MANHOLE_MIN_Z) })
+    else loadMh(vp)
+  }, [stageMode, viewport, loadNet, loadMh])
   const { map, ml, ready } = m || {}
 
   const stats = useApi(() => api.netStats(), [])
