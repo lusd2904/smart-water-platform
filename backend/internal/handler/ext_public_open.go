@@ -47,25 +47,10 @@ func (h *H) pubRegisterOpen(p *gin.RouterGroup) {
 	p.GET("/complaints/query", query, h.pubOpenComplainQuery)
 	p.GET("/science", h.pubOpenScienceList)
 	p.GET("/science/:id", h.pubOpenScienceDetail)
+	// A01 I09：浏览次数只在内存累加。优雅退出时落库；未退出则攒到阈值再批量写。不按固定间隔刷库。
 	if h != nil && h.DB != nil {
-		stop := make(chan struct{})
-		var stopOnce sync.Once
-		RegisterShutdown(func() {
-			stopOnce.Do(func() { close(stop) })
-			flushPubScienceViews(h.DB)
-		})
-		go func() {
-			t := time.NewTicker(10 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-t.C:
-					flushPubScienceViews(h.DB)
-				case <-stop:
-					return
-				}
-			}
-		}()
+		db := h.DB
+		RegisterShutdown(func() { flushPubScienceViews(db) })
 	}
 }
 
@@ -561,8 +546,13 @@ func (h *H) pubOpenScienceList(c *gin.Context) {
 	}
 	var list []PubScience
 	q.Order("published_at desc").Limit(50).Find(&list)
+	t29i14ApplyPendingScienceViews(h.DB, list)
 	resp.OK(c, pubScienceBriefs(list))
 }
+
+// t29i14ScienceViewFlushBatch 未退出进程时，内存中的浏览增量达到该次数才批量落库。
+// 低于该值只在优雅关闭时写入，避免每次浏览或定时刷库（A01 I09）。
+const t29i14ScienceViewFlushBatch = 100
 
 var pubScienceViews = struct {
 	sync.Mutex
@@ -578,14 +568,50 @@ func pubDBKey(db *gorm.DB) *gorm.DB {
 func flushPubScienceViews(db *gorm.DB) {
 	pubScienceViews.Lock()
 	defer pubScienceViews.Unlock()
+	t29i14FlushPubScienceViewsLocked(db)
+}
+
+// t29i14FlushPubScienceViewsLocked 把当前库上全部未落库增量一次写完。调用方须已持有 pubScienceViews 锁。
+func t29i14FlushPubScienceViewsLocked(db *gorm.DB) {
+	if db == nil {
+		return
+	}
 	key := pubDBKey(db)
 	for id, delta := range pubScienceViews.pending[key] {
-		if delta == 0 {
+		if delta <= 0 {
+			delete(pubScienceViews.pending[key], id)
 			continue
 		}
-		if err := db.Model(&PubScience{}).Where("id = ?", id).UpdateColumn("views", gorm.Expr("views + ?", delta)).Error; err == nil {
-			delete(pubScienceViews.pending[key], id)
+		if err := db.Model(&PubScience{}).Where("id = ?", id).UpdateColumn("views", gorm.Expr("views + ?", delta)).Error; err != nil {
+			continue
 		}
+		delete(pubScienceViews.pending[key], id)
+	}
+}
+
+func t29i14PendingScienceViewsLocked(db *gorm.DB) int {
+	n := 0
+	for _, delta := range pubScienceViews.pending[pubDBKey(db)] {
+		if delta > 0 {
+			n += delta
+		}
+	}
+	return n
+}
+
+// t29i14ApplyPendingScienceViews 列表展示叠上尚未落库的次数，不因此写库。
+func t29i14ApplyPendingScienceViews(db *gorm.DB, list []PubScience) {
+	if db == nil || len(list) == 0 {
+		return
+	}
+	pubScienceViews.Lock()
+	defer pubScienceViews.Unlock()
+	pending := pubScienceViews.pending[pubDBKey(db)]
+	if len(pending) == 0 {
+		return
+	}
+	for i := range list {
+		list[i].Views += pending[list[i].ID]
 	}
 }
 
@@ -601,10 +627,8 @@ func addPubScienceViewLocked(db *gorm.DB, id uint, base int) int {
 	}
 	delta := pubScienceViews.pending[key][id]
 	views := base + delta
-	if delta >= 20 {
-		if err := db.Model(&PubScience{}).Where("id = ?", id).UpdateColumn("views", gorm.Expr("views + ?", delta)).Error; err == nil {
-			delete(pubScienceViews.pending[key], id)
-		}
+	if t29i14PendingScienceViewsLocked(db) >= t29i14ScienceViewFlushBatch {
+		t29i14FlushPubScienceViewsLocked(db)
 	}
 	return views
 }
