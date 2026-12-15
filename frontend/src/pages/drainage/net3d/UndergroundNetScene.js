@@ -30,10 +30,30 @@ const coord = p => {
   const lng = Array.isArray(p) ? p[0] : p?.lng, lat = Array.isArray(p) ? p[1] : p?.lat
   return lng != null && lat != null && lng !== '' && lat !== '' && Number.isFinite(Number(lng)) && Number.isFinite(Number(lat)) ? [Number(lng), Number(lat)] : null
 }
+const t293d05FirstNumber = (...values) => {
+  for (const value of values) if (value != null && value !== '' && Number.isFinite(Number(value))) return Number(value)
+  return null
+}
+const t293d05PointElevation = point => Array.isArray(point)
+  ? t293d05FirstNumber(point[2], point[3])
+  : t293d05FirstNumber(point?.invertElevation, point?.invert_elevation, point?.elevation, point?.elev, point?.altitude, point?.z, point?.level)
 const lineRow = row => {
   const pipe = Array.isArray(row) ? { id: row[0], kind: row[1], diameter: row[2], risk: row[3], coords: row[4] } : row || {}
-  const coords = pipe.coords || pipe.coordinates
-  return { ...pipe, diameter: num(pipe.diameter, 300), risk: num(pipe.risk), coords: Array.isArray(coords) ? coords.map(coord).filter(Boolean) : [] }
+  const t293d05RawCoords = pipe.coords || pipe.coordinates
+  const t293d05Coords = [], t293d05Elevations = []
+  for (const t293d05RawPoint of Array.isArray(t293d05RawCoords) ? t293d05RawCoords : []) {
+    const t293d05Point = coord(t293d05RawPoint)
+    if (!t293d05Point) continue
+    t293d05Coords.push(t293d05Point); t293d05Elevations.push(t293d05PointElevation(t293d05RawPoint))
+  }
+  return {
+    ...pipe, diameter: num(pipe.diameter, 300), risk: num(pipe.risk), coords: t293d05Coords, elevations: t293d05Elevations,
+    startDepth: t293d05FirstNumber(pipe.startDepth, pipe.start_depth, pipe.depthStart, pipe.depth_start, pipe.upstreamDepth),
+    endDepth: t293d05FirstNumber(pipe.endDepth, pipe.end_depth, pipe.depthEnd, pipe.depth_end, pipe.downstreamDepth),
+    startElevation: t293d05FirstNumber(pipe.startInvertElevation, pipe.start_invert_elevation, pipe.fromInvertElevation, pipe.from_invert_elevation, pipe.startElevation, pipe.start_elevation, pipe.fromElevation, pipe.from_elevation, pipe.upstreamInvert),
+    endElevation: t293d05FirstNumber(pipe.endInvertElevation, pipe.end_invert_elevation, pipe.toInvertElevation, pipe.to_invert_elevation, pipe.endElevation, pipe.end_elevation, pipe.toElevation, pipe.to_elevation, pipe.downstreamInvert),
+    surfaceElevation: t293d05FirstNumber(pipe.surfaceElevation, pipe.surface_elevation, pipe.groundElevation, pipe.ground_elevation),
+  }
 }
 const manholeRow = row => Array.isArray(row) ? ({ id: row[0], code: row[1], kind: row[2], lng: row[3], lat: row[4], status: row[5], depth: num(row[6], 4) }) : row
 const pipeKind = kind => /^(WS|污水|sewage|wastewater)/i.test(String(kind || '')) ? 'sewer' : /^(YS|雨水|storm)/i.test(String(kind || '')) ? 'storm' : 'other'
@@ -96,8 +116,8 @@ function enableInstanceColors(mesh) {
   mesh.instanceColor.needsUpdate = true
   return mesh
 }
-function simplifyPolyline(coords, maxSegments = MAX_PIPE_SEGMENTS) {
-  if (coords.length <= maxSegments + 1) return coords
+function t293d05SimplifyPolylineIndices(coords, maxSegments = MAX_PIPE_SEGMENTS) {
+  if (coords.length <= maxSegments + 1) return coords.map((_, index) => index)
   const keep = [0, coords.length - 1]
   while (keep.length < maxSegments + 1) {
     let bestIndex = -1, bestDistance = -1
@@ -115,7 +135,7 @@ function simplifyPolyline(coords, maxSegments = MAX_PIPE_SEGMENTS) {
     if (bestIndex < 0 || bestDistance <= 1e-14) break
     keep.push(bestIndex); keep.sort((a, b) => a - b)
   }
-  return keep.map(index => coords[index])
+  return keep
 }
 
 function spatialOrder(items, coordinateOf, priorityOf = () => 0, gridSize = 8) {
@@ -142,10 +162,16 @@ function spatialOrder(items, coordinateOf, priorityOf = () => 0, gridSize = 8) {
   return ordered
 }
 
-function choosePipes(rows) {
+function choosePipes(rows, t293d05PipeLimit = MAX_PIPES, t293d05SegmentLimit = MAX_PIPE_SEGMENTS) {
   const prepared = rows.map(row => {
     const pipe = lineRow(row)
-    pipe.coords = pipe.coords.filter((point, pointIndex, coords) => !pointIndex || point[0] !== coords[pointIndex - 1][0] || point[1] !== coords[pointIndex - 1][1])
+    const t293d05UniqueCoords = [], t293d05UniqueElevations = []
+    pipe.coords.forEach((point, t293d05Index) => {
+      if (!t293d05Index || point[0] !== pipe.coords[t293d05Index - 1][0] || point[1] !== pipe.coords[t293d05Index - 1][1]) {
+        t293d05UniqueCoords.push(point); t293d05UniqueElevations.push(pipe.elevations[t293d05Index])
+      }
+    })
+    pipe.coords = t293d05UniqueCoords; pipe.elevations = t293d05UniqueElevations
     if (pipe.coords.length < 2) return null
     const first = pipe.coords[0], last = pipe.coords[pipe.coords.length - 1]
     return { pipe, priority: pipe.diameter + pipe.risk * 2, endpoints: [first, last] }
@@ -162,17 +188,17 @@ function choosePipes(rows) {
   const expandNetworks = seeds => {
     const queuedNodes = new Set(), cursorQueue = []
     const addPipe = item => {
-      if (selectedSet.has(item) || selectedItems.length >= MAX_PIPES) return
+      if (selectedSet.has(item) || selectedItems.length >= t293d05PipeLimit) return
       selectedSet.add(item); selectedItems.push(item)
       for (const point of item.endpoints) { const key = nodeKey(point); if (!queuedNodes.has(key)) { queuedNodes.add(key); cursorQueue.push(key) } }
     }
     for (const seed of seeds) addPipe(seed)
-    while (cursorQueue.length && selectedItems.length < MAX_PIPES) {
+    while (cursorQueue.length && selectedItems.length < t293d05PipeLimit) {
       const edges = incident.get(cursorQueue.shift()) || []
       for (const edge of edges) {
         if (selectedSet.has(edge)) continue
         addPipe(edge)
-        if (selectedItems.length >= MAX_PIPES) break
+        if (selectedItems.length >= t293d05PipeLimit) break
       }
     }
   }
@@ -180,10 +206,15 @@ function choosePipes(rows) {
   const familySeeds = ['sewer', 'storm', 'other'].map(kind => prepared.filter(item => pipeKind(item.pipe.kind) === kind).sort(byPriority)[0]).filter(Boolean)
   expandNetworks(familySeeds)
   for (const seed of [...prepared].sort(byPriority)) {
-    if (selectedItems.length >= MAX_PIPES) break
+    if (selectedItems.length >= t293d05PipeLimit) break
     if (!selectedSet.has(seed)) expandNetworks([seed])
   }
-  const selected = selectedItems.map(item => { item.pipe.coords = simplifyPolyline(item.pipe.coords); return item.pipe })
+  const selected = selectedItems.map(item => {
+    const t293d05Indices = t293d05SimplifyPolylineIndices(item.pipe.coords, t293d05SegmentLimit)
+    item.pipe.coords = t293d05Indices.map(index => item.pipe.coords[index])
+    item.pipe.elevations = t293d05Indices.map(index => item.pipe.elevations[index])
+    return item.pipe
+  })
   return selected
 }
 
@@ -296,14 +327,52 @@ export function createUndergroundNetViews(camera, bounds, insets = {}, framingPo
 }
 
 function assignDiameterTiers(pipes) {
-  const ordered = [...pipes].sort((a, b) => num(a.diameter, 300) - num(b.diameter, 300))
+  const t293d05Ordered = [...pipes].sort((a, b) => num(a.diameter, 300) - num(b.diameter, 300))
   const tierByPipe = new Map(), tiers = PIPE_WIDTHS_PIXELS.map(widthPixels => ({ widthPixels, count: 0, minMm: Infinity, maxMm: -Infinity }))
-  ordered.forEach((pipe, index) => {
-    const tierIndex = Math.min(tiers.length - 1, Math.floor(index * tiers.length / Math.max(1, ordered.length)))
-    const diameter = clamp(num(pipe.diameter, 300), 80, 1600), tier = tiers[tierIndex]
+  t293d05Ordered.forEach((pipe, index) => {
+    const tierIndex = Math.min(tiers.length - 1, Math.floor(index * tiers.length / Math.max(1, t293d05Ordered.length)))
+    const diameter = clamp(num(pipe.diameter, 300), 80, 2400), tier = tiers[tierIndex]
     tierByPipe.set(pipe, tierIndex); tier.count++; tier.minMm = Math.min(tier.minMm, diameter); tier.maxMm = Math.max(tier.maxMm, diameter)
   })
   return { tierByPipe, tiers: tiers.map(tier => ({ ...tier, minMm: tier.count ? tier.minMm : null, maxMm: tier.count ? tier.maxMm : null })) }
+}
+function t293d05PipeProfile(pipe, points, projection) {
+  const t293d05Lengths = [0]
+  for (let t293d05Index = 1; t293d05Index < points.length; t293d05Index++) t293d05Lengths.push(t293d05Lengths[t293d05Index - 1] + points[t293d05Index - 1].distanceTo(points[t293d05Index]))
+  const t293d05Run = t293d05Lengths.at(-1) || 0
+  const t293d05CoordinateElevations = Array.isArray(pipe.elevations) ? pipe.elevations : []
+  const t293d05StartElevation = pipe.startElevation ?? t293d05CoordinateElevations.find(value => value != null) ?? null
+  const t293d05EndElevation = pipe.endElevation ?? [...t293d05CoordinateElevations].reverse().find(value => value != null) ?? null
+  const t293d05HasElevationPair = Number.isFinite(t293d05StartElevation) && Number.isFinite(t293d05EndElevation)
+  const t293d05BaseDepth = clamp(pipeDepth(pipe.kind), .6, 8)
+  let t293d05StartDepth = pipe.startDepth, t293d05EndDepth = pipe.endDepth
+  const t293d05Estimated = t293d05StartDepth == null && t293d05EndDepth == null && !t293d05HasElevationPair
+  const t293d05VerticalScale = clamp(projection.scale, .04, 1.5)
+  if (t293d05StartDepth == null && pipe.surfaceElevation != null && t293d05StartElevation != null) t293d05StartDepth = (pipe.surfaceElevation - t293d05StartElevation) * t293d05VerticalScale
+  if (t293d05EndDepth == null && pipe.surfaceElevation != null && t293d05EndElevation != null) t293d05EndDepth = (pipe.surfaceElevation - t293d05EndElevation) * t293d05VerticalScale
+  if (t293d05StartDepth == null) t293d05StartDepth = t293d05BaseDepth
+  if (t293d05EndDepth == null) {
+    if (t293d05HasElevationPair) {
+      t293d05EndDepth = t293d05StartDepth - (t293d05EndElevation - t293d05StartElevation) * t293d05VerticalScale
+    } else {
+      const t293d05Slope = clamp(.0035 * Math.sqrt(300 / clamp(num(pipe.diameter, 300), 80, 1600)), .001, .009)
+      const t293d05Drop = Math.max(.04, t293d05Run * t293d05Slope)
+      if (t293d05Estimated) t293d05StartDepth -= t293d05Drop / 2
+      t293d05EndDepth = t293d05StartDepth + t293d05Drop
+    }
+  }
+  t293d05StartDepth = clamp(t293d05StartDepth, .6, 8); t293d05EndDepth = clamp(t293d05EndDepth, .6, 8)
+  const t293d05Y = t293d05Lengths.map((distance, index) => {
+    const t293d05Elevation = t293d05CoordinateElevations[index]
+    if (Number.isFinite(t293d05Elevation) && Number.isFinite(t293d05StartElevation)) {
+      const t293d05Depth = pipe.surfaceElevation != null
+        ? (pipe.surfaceElevation - t293d05Elevation) * t293d05VerticalScale
+        : t293d05StartDepth - (t293d05Elevation - t293d05StartElevation) * t293d05VerticalScale
+      return -clamp(t293d05Depth, .6, 8)
+    }
+    return -t293d05StartDepth + (t293d05StartDepth - t293d05EndDepth) * (t293d05Run ? distance / t293d05Run : 0)
+  })
+  return { y: t293d05Y, depth: (t293d05StartDepth + t293d05EndDepth) / 2, source: t293d05Estimated ? 'estimated' : 'design' }
 }
 
 function programVariantKey(object, material, scene, renderer) {
@@ -385,10 +454,11 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   }
   const scene = engine?.root || engine?.scene || engine?.world || engine
   if (!scene?.add) return { dispose() {} }
+  const t293d05LowGpu = !!engine.lowGpu
   engine.pause?.(PREWARM_PAUSE_REASON)
   let sceneDisposed = false
   const root = new THREE.Group(); root.name = 'underground-net-scene'; root.visible = false; scene.add(root)
-  const selectedPipes = measurePhase('choose-pipes', () => choosePipes(Array.isArray(lines) ? lines : []))
+  const selectedPipes = measurePhase('choose-pipes', () => choosePipes(Array.isArray(lines) ? lines : [], t293d05LowGpu ? MAX_PIPES / 2 : MAX_PIPES, t293d05LowGpu ? 2 : MAX_PIPE_SEGMENTS))
   const pipeCoordinates = selectedPipes.flatMap(pipe => pipe.coords)
   const pipeBounds = pipeCoordinates.reduce((range, point) => ({
     minLng: Math.min(range.minLng, point[0]), maxLng: Math.max(range.maxLng, point[0]),
@@ -405,19 +475,27 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       const latPad = Math.max((pipeBounds.maxLat - pipeBounds.minLat) * .04, .0001)
       return point[0] >= pipeBounds.minLng - lngPad && point[0] <= pipeBounds.maxLng + lngPad && point[1] >= pipeBounds.minLat - latPad && point[1] <= pipeBounds.maxLat + latPad
     })
-    if (candidates.length) return spatiallySelect(candidates, coord, MAX_MANHOLES)
+    if (candidates.length) return spatiallySelect(candidates, coord, t293d05LowGpu ? Math.floor(MAX_MANHOLES / 2) : MAX_MANHOLES)
     const endpoints = new Map()
     for (const pipe of selectedPipes) for (const point of [pipe.coords[0], pipe.coords[pipe.coords.length - 1]]) {
       const key = point[0].toFixed(6) + ',' + point[1].toFixed(6)
       if (!endpoints.has(key)) endpoints.set(key, { id: 'junction-' + key, code: '端点检查井', kind: pipe.kind, lng: point[0], lat: point[1], depth: pipeDepth(pipe.kind), synthetic: true })
     }
-    return spatiallySelect([...endpoints.values()], coord, MAX_MANHOLES)
+    return spatiallySelect([...endpoints.values()], coord, t293d05LowGpu ? Math.floor(MAX_MANHOLES / 2) : MAX_MANHOLES)
   })
   const fallbackManholeCount = selectedHoles.filter(hole => hole.synthetic).length
   const hitTargets = [], projection = measurePhase('project-network', () => projectedData(selectedPipes, selectedHoles))
   if (!projection) { root.visible = true; engine.resume?.(PREWARM_PAUSE_REASON); onLoadProgress?.(100); return { root, empty: true, dispose: () => { scene.remove(root); root.clear() } } }
+  const t293d05PipePoints = new Map()
+  for (const t293d05Pipe of selectedPipes) {
+    const t293d05Points = t293d05Pipe.coords.map(coordinate => projection.point(coordinate))
+    const t293d05Profile = t293d05PipeProfile(t293d05Pipe, t293d05Points, projection)
+    t293d05Pipe.depth = t293d05Profile.depth
+    t293d05Pipe.t293d05ProfileSource = t293d05Profile.source
+    t293d05PipePoints.set(t293d05Pipe, t293d05Points.map((point, index) => point.setY(t293d05Profile.y[index])))
+  }
   const pipeWorldBounds = new THREE.Box3()
-  for (const pipe of selectedPipes) for (const coordinate of pipe.coords) pipeWorldBounds.expandByPoint(projection.point(coordinate).setY(-pipeDepth(pipe.kind)))
+  for (const t293d05Points of t293d05PipePoints.values()) for (const t293d05Point of t293d05Points) pipeWorldBounds.expandByPoint(t293d05Point)
   if (pipeWorldBounds.isEmpty()) {
     const extent = projection.fitBounds
     pipeWorldBounds.setFromPoints([projection.point([extent.minLng, extent.minLat]), projection.point([extent.maxLng, extent.maxLat])])
@@ -430,9 +508,11 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const bounds = pipeWorldBounds.clone().expandByVector(new THREE.Vector3(framePaddingX, 0, framePaddingZ))
   const center = bounds.getCenter(new THREE.Vector3()), size = bounds.getSize(new THREE.Vector3())
   const sceneSpan = Math.max(size.x, size.z, 12)
-  const diameterOf = pipe => clamp(num(pipe.diameter, 300), 80, 1600)
+  const diameterOf = pipe => clamp(num(pipe.diameter, 300), 80, 2400)
   const diameterTiers = assignDiameterTiers(selectedPipes), tierOf = pipe => diameterTiers.tierByPipe.get(pipe) ?? 0
-  const radiusOf = pipe => sceneSpan * PIPE_RADIUS_PIXELS[tierOf(pipe)] * .00135
+  // Convert DN millimetres to a physical metre radius before applying a bounded display scale.
+  const t293d05PhysicalScale = clamp(projection.scale, .04, 1.5)
+  const radiusOf = pipe => diameterOf(pipe) / 2000 * t293d05PhysicalScale * (diameterOf(pipe) >= 1000 ? 1.12 : diameterOf(pipe) >= 600 ? 1.08 : 1)
   const groundWidth = Math.max(.1, pipeFootprint.x * 1.08), groundDepth = Math.max(.1, pipeFootprint.z * 1.08)
   const left = center.x - groundWidth / 2, back = center.z - groundDepth / 2
   const pending = [[], [], []]
@@ -486,15 +566,27 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       addBlock(center.x + (longX ? along : 0), .06, center.z + (longX ? 0 : along), longX ? .08 : roadWidth * .72, .012, longX ? roadWidth * .72 : .08, 0xe5e5df)
     }
     // Drain grates sit in the curb line above each connected storm main.
-    const stormPipes = selectedPipes.filter(pipe => pipeKind(pipe.kind) === 'storm').slice(0, 32)
-    const gratePositions = stormPipes.map(pipe => projection.point(pipe.coords[Math.floor((pipe.coords.length - 1) / 2)]))
-    gratePositions.forEach(point => addBlock(point.x, .14, point.z, .34, .025, .2, 0x20282c))
-    const surfaceMaterials = new Map(), surfaceObjects = []
-    const surfaceMaterial = color => {
-      const key = color.toString(16)
-      if (!surfaceMaterials.has(key)) { const material = terrainMaterials[0].clone(); material.color.setHex(color); material.opacity = .76; material.depthWrite = false; surfaceMaterials.set(key, material) }
-      return surfaceMaterials.get(key)
-    }
+    const stormPipes = selectedPipes.filter(pipe => pipeKind(pipe.kind) === 'storm').slice(0, t293d05LowGpu ? 12 : 32)
+    const gratePositions = stormPipes.map(pipe => {
+      const t293d05Point = projection.point(pipe.coords[Math.floor((pipe.coords.length - 1) / 2)])
+      if (longX) t293d05Point.z = center.z + (t293d05Point.z < center.z ? -1 : 1) * roadWidth / 2
+      else t293d05Point.x = center.x + (t293d05Point.x < center.x ? -1 : 1) * roadWidth / 2
+      return t293d05Point
+    })
+    gratePositions.forEach(point => {
+      for (const side of [-1, 1]) {
+        const x = point.x + (longX ? 0 : side * .105), z = point.z + (longX ? side * .105 : 0)
+        addBlock(x, .14, z, longX ? .31 : .085, .028, longX ? .085 : .31, 0x20282c)
+        for (let bar = 0; bar < 4; bar++) {
+          const along = (bar - 1.5) * .065
+          addBlock(x + (longX ? along : 0), .158, z + (longX ? 0 : along), longX ? .012 : .064, .009, longX ? .064 : .012, 0x68767a)
+        }
+      }
+    })
+    const surfaceObjects = [], t293d05TreeCanopies = [], t293d05SurfaceMaterial = terrainMaterials[0].clone()
+    t293d05SurfaceMaterial.color.setHex(0xffffff); t293d05SurfaceMaterial.opacity = .76; t293d05SurfaceMaterial.depthWrite = false
+    // Keep the street reference intact while sharing the prepared one-plane instanced program.
+    t293d05SurfaceMaterial.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), 10000)]
     const placeBlock = (position, scale, color) => blocks.push({ x: position.x, y: position.y, z: position.z, sx: scale.x, sy: scale.y, sz: scale.z, color })
     for (let i = 0; i < 4; i++) {
       const fraction = (i + 1) / 5, along = -roadLength / 2 + roadLength * fraction
@@ -504,41 +596,71 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
         placeBlock(new THREE.Vector3(edgeX, .72, edgeZ), new THREE.Vector3(.05, 1.35, .05), 0x4a5356)
         placeBlock(new THREE.Vector3(edgeX + (longX ? .17 : 0), 1.36, edgeZ + (longX ? 0 : .17)), new THREE.Vector3(.38, .045, .045), 0x4a5356)
         placeBlock(new THREE.Vector3(edgeX - (longX ? .17 : 0), 1.36, edgeZ - (longX ? 0 : .17)), new THREE.Vector3(.38, .045, .045), 0x4a5356)
-        const buildingX = edgeX + (longX ? 0 : side * .42), buildingZ = edgeZ + (longX ? side * .42 : 0)
-        placeBlock(new THREE.Vector3(buildingX, .62, buildingZ), new THREE.Vector3(.75, 1.2 + (i % 2) * .4, .8), i % 2 ? 0x87949a : 0x9b8f7c)
-        for (let floor = 0; floor < 2; floor++) placeBlock(new THREE.Vector3(buildingX, .42 + floor * .38, buildingZ + (longX ? side * .405 : 0)), new THREE.Vector3(.19, .12, .012), 0xb8d8de)
-        if (i % 2 === 0) {
+        const buildingX = edgeX + (longX ? 0 : side * .42), buildingZ = edgeZ + (longX ? side * .42 : 0), buildingHeight = 1.2 + (i % 2) * .4
+        const buildingColor = i % 2 ? 0x87949a : 0x9b8f7c
+        placeBlock(new THREE.Vector3(buildingX, .62, buildingZ), new THREE.Vector3(.75, buildingHeight, .8), buildingColor)
+        placeBlock(new THREE.Vector3(buildingX, .62 + buildingHeight / 2, buildingZ), new THREE.Vector3(.8, .055, .85), 0x737d80)
+        const facadeZ = buildingZ + (longX ? side * .405 : 0)
+        for (let floor = 0; floor < 2; floor++) for (let window = 0; window < 2; window++) {
+          const windowX = buildingX + (window ? .19 : -.19)
+          placeBlock(new THREE.Vector3(windowX, .42 + floor * .38, facadeZ), new THREE.Vector3(.17, .12, .018), 0xb8d8de)
+          placeBlock(new THREE.Vector3(windowX, .42 + floor * .38, facadeZ + (longX ? side * .012 : 0)), new THREE.Vector3(.19, .018, .022), 0x606c70)
+        }
+        placeBlock(new THREE.Vector3(buildingX + .27, .22, facadeZ), new THREE.Vector3(.13, .3, .025), 0x493f35)
+        placeBlock(new THREE.Vector3(buildingX, .62 + buildingHeight / 2, buildingZ + (longX ? 0 : side * .42)), new THREE.Vector3(.8, .055, .04), 0x737d80)
+        if (i % (t293d05LowGpu ? 4 : 2) === 0) {
           const treeX = edgeX + (longX ? 0 : side * .2), treeZ = edgeZ + (longX ? side * .2 : 0)
           placeBlock(new THREE.Vector3(treeX, .35, treeZ), new THREE.Vector3(.07, .62, .07), 0x725b3b)
-          placeBlock(new THREE.Vector3(treeX, .82, treeZ), new THREE.Vector3(.48, .55, .48), 0x4c8051)
+          for (let tier = 0; tier < 3; tier++) t293d05TreeCanopies.push({ x: treeX, y: .58 + tier * .2, z: treeZ, radius: .34 - tier * .075, height: .58 - tier * .06, color: tier ? 0x4a7b4c : 0x548b52 })
         }
       }
     }
-    for (const block of blocks) {
-      const surface = new THREE.Mesh(new THREE.BoxGeometry(block.sx, block.sy, block.sz), surfaceMaterial(block.color))
-      surface.position.set(block.x, block.y, block.z); surface.userData.surface = true; surface.userData.noClip = true
-      surface.name = 'city-surface-detail'; surface.renderOrder = 2; surfaceObjects.push(surface)
+    if (blocks.length) {
+      const t293d05SurfaceMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), t293d05SurfaceMaterial, blocks.length), t293d05SurfaceDummy = new THREE.Object3D()
+      t293d05SurfaceMesh.name = 'city-surface-details'; t293d05SurfaceMesh.renderOrder = 2; t293d05SurfaceMesh.userData.surface = true; t293d05SurfaceMesh.userData.noClip = true; enableInstanceColors(t293d05SurfaceMesh)
+      blocks.forEach((block, index) => {
+        t293d05SurfaceDummy.position.set(block.x, block.y, block.z); t293d05SurfaceDummy.scale.set(block.sx, block.sy, block.sz); t293d05SurfaceDummy.updateMatrix()
+        t293d05SurfaceMesh.setMatrixAt(index, t293d05SurfaceDummy.matrix); t293d05SurfaceMesh.setColorAt(index, new THREE.Color(block.color))
+      })
+      t293d05SurfaceMesh.instanceMatrix.needsUpdate = true; t293d05SurfaceMesh.instanceColor.needsUpdate = true; t293d05SurfaceMesh.computeBoundingSphere(); surfaceObjects.push(t293d05SurfaceMesh)
+    }
+    if (t293d05TreeCanopies.length) {
+      const t293d05TreeGeometry = new THREE.ConeGeometry(1, 1, t293d05LowGpu ? 5 : 8), t293d05TreeMesh = new THREE.InstancedMesh(t293d05TreeGeometry, t293d05SurfaceMaterial, t293d05TreeCanopies.length), t293d05TreeDummy = new THREE.Object3D()
+      t293d05TreeMesh.name = 'city-street-tree-canopies'; t293d05TreeMesh.renderOrder = 2; t293d05TreeMesh.userData.surface = true; t293d05TreeMesh.userData.noClip = true; enableInstanceColors(t293d05TreeMesh)
+      t293d05TreeCanopies.forEach((tree, index) => {
+        t293d05TreeDummy.position.set(tree.x, tree.y, tree.z); t293d05TreeDummy.scale.set(tree.radius, tree.height, tree.radius); t293d05TreeDummy.updateMatrix()
+        t293d05TreeMesh.setMatrixAt(index, t293d05TreeDummy.matrix); t293d05TreeMesh.setColorAt(index, new THREE.Color(tree.color))
+      })
+      t293d05TreeMesh.instanceMatrix.needsUpdate = true; t293d05TreeMesh.instanceColor.needsUpdate = true; t293d05TreeMesh.computeBoundingSphere(); surfaceObjects.push(t293d05TreeMesh)
     }
     citySurface.add(...surfaceObjects)
     if (gratePositions.length) {
-      const inletBranches = new THREE.InstancedMesh(pipeGeometry, pipeMaterial, gratePositions.length), branchDummy = new THREE.Object3D()
+      const inletBranches = new THREE.InstancedMesh(pipeGeometry, pipeMaterial, gratePositions.length * 2), branchDummy = new THREE.Object3D(), t293d05BranchDelta = new THREE.Vector3()
       inletBranches.name = 'network-rain-inlet-branches'; inletBranches.renderOrder = 4; enableInstanceColors(inletBranches)
       gratePositions.forEach((point, index) => {
-        const branchDepth = stormPipes[index].depth || pipeDepth('YS')
-        branchDummy.position.set(point.x, -branchDepth / 2, point.z); branchDummy.scale.set(.055, branchDepth, .055); branchDummy.updateMatrix()
-        inletBranches.setMatrixAt(index, branchDummy.matrix); inletBranches.setColorAt(index, new THREE.Color(0x38bdf8))
+        const t293d05Pipe = stormPipes[index], t293d05BranchPoints = t293d05PipePoints.get(t293d05Pipe) || []
+        const t293d05PipePoint = t293d05BranchPoints[Math.floor((t293d05BranchPoints.length - 1) / 2)]
+        const t293d05BottomY = t293d05PipePoint?.y ?? -(t293d05Pipe.depth || pipeDepth('YS'))
+        const t293d05BranchBend = new THREE.Vector3(point.x, t293d05BottomY + .12, point.z)
+        const t293d05BranchTop = new THREE.Vector3(point.x, .12, point.z)
+        const t293d05Target = t293d05PipePoint || new THREE.Vector3(point.x, t293d05BottomY, point.z)
+        for (const [t293d05Part, t293d05A, t293d05B] of [[0, t293d05BranchTop, t293d05BranchBend], [1, t293d05BranchBend, t293d05Target]]) {
+          t293d05BranchDelta.subVectors(t293d05B, t293d05A); const t293d05Length = t293d05BranchDelta.length()
+          branchDummy.position.copy(t293d05A).lerp(t293d05B, .5); branchDummy.quaternion.setFromUnitVectors(pipeAxis, t293d05BranchDelta.normalize()); branchDummy.scale.set(.055, Math.max(.001, t293d05Length), .055); branchDummy.updateMatrix()
+          inletBranches.setMatrixAt(index * 2 + t293d05Part, branchDummy.matrix); inletBranches.setColorAt(index * 2 + t293d05Part, new THREE.Color(0x38bdf8))
+        }
       })
       inletBranches.instanceMatrix.needsUpdate = true; inletBranches.instanceColor.needsUpdate = true; inletBranches.computeBoundingSphere(); underground.add(inletBranches)
     }
   })
   const pipeEntries = [], pipeJointEntries = []; let segmentCount = 0
   for (const p of selectedPipes) {
-    const color = pipeColor(p, colorMode), depth = pipeDepth(p.kind); p.depth = depth
-    const radius = radiusOf(p), pts = p.coords.map(c => { const v = projection.point(coord(c)); v.y = -depth; return v })
+    const color = pipeColor(p, colorMode), pts = t293d05PipePoints.get(p) || []
+    const radius = radiusOf(p)
     for (let i = 1; i < pts.length && segmentCount < MAX_PIPE_INSTANCES; i++) if (pts[i - 1].distanceToSquared(pts[i]) >= .0001) { pipeEntries.push({ a: pts[i - 1], b: pts[i], pipe: p, radius, color: new THREE.Color(color) }); segmentCount++ }
     for (let i = 1; i < pts.length - 1; i++) pipeJointEntries.push({ position: pts[i], pipe: p, radius, color: new THREE.Color(color) })
   }
-  const pipeMeshes = [], pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false), pipeAxis = new THREE.Vector3(0, 1, 0)
+  const pipeMeshes = [], pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, t293d05LowGpu ? 6 : 10, 1, false), pipeAxis = new THREE.Vector3(0, 1, 0)
   const pipeMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: false, opacity: 1, depthTest: true, depthWrite: true })
   const pipeWaterMaterial = pipeMaterial.clone(); pipeWaterMaterial.color.setHex(0x38bdf8); pipeWaterMaterial.depthTest = false; pipeWaterMaterial.depthWrite = false
   const pipeWaterMesh = pipeEntries.length ? new THREE.InstancedMesh(pipeGeometry, pipeWaterMaterial, pipeEntries.length) : null
@@ -562,7 +684,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     pipeDummy.scale.set(radius, length + radius * 1.2, radius); pipeDummy.updateMatrix(); mesh.setMatrixAt(index, pipeDummy.matrix)
     entry.radius = radius
   }
-  const jointGeometry = new THREE.SphereGeometry(1, 8, 6)
+  const jointGeometry = new THREE.SphereGeometry(1, t293d05LowGpu ? 5 : 8, t293d05LowGpu ? 4 : 6)
   const pipeJointMesh = pipeJointEntries.length ? new THREE.InstancedMesh(jointGeometry, pipeMaterial, pipeJointEntries.length) : null
   let pipeJointsReady = false, widthUpdateReady = false, widthUpdateRunning = false, widthUpdateRequested = false
   let widthUpdateTimer = null, lastWidthUpdateAt = -Infinity
@@ -570,6 +692,34 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     pipeJointMesh.name = 'network-pipe-joints'; pipeJointMesh.renderOrder = 4; pipeJointMesh.frustumCulled = false
     pipeJointMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pipeJointEntries.length * 3).fill(1), 3)
     pipeJointMesh.count = 0
+  }
+  const t293d05FirstPipeEntries = new Map()
+  for (const t293d05Entry of pipeEntries) if (!t293d05FirstPipeEntries.has(t293d05Entry.pipe)) t293d05FirstPipeEntries.set(t293d05Entry.pipe, t293d05Entry)
+  const t293d05SocketEntries = [...t293d05FirstPipeEntries.values()].slice(0, t293d05LowGpu ? 80 : 180)
+  const t293d05PipeSocketMesh = t293d05SocketEntries.length ? new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, t293d05LowGpu ? 4 : 6, 1, true), pipeMaterial, t293d05SocketEntries.length) : null
+  if (t293d05PipeSocketMesh) {
+    t293d05PipeSocketMesh.name = 'network-pipe-socket-bands'; t293d05PipeSocketMesh.renderOrder = 4; enableInstanceColors(t293d05PipeSocketMesh)
+    t293d05SocketEntries.forEach((t293d05Entry, t293d05Index) => {
+      pipeDelta.subVectors(t293d05Entry.b, t293d05Entry.a)
+      const t293d05Length = pipeDelta.length(), t293d05Axis = pipeDelta.normalize()
+      pipeDummy.position.copy(t293d05Entry.a).addScaledVector(t293d05Axis, Math.min(t293d05Length * .16, t293d05Entry.radius * 2))
+      pipeDummy.quaternion.setFromUnitVectors(pipeAxis, t293d05Axis); pipeDummy.scale.set(t293d05Entry.radius * 1.28, Math.max(.025, t293d05Entry.radius * .28), t293d05Entry.radius * 1.28); pipeDummy.updateMatrix()
+      t293d05PipeSocketMesh.setMatrixAt(t293d05Index, pipeDummy.matrix); t293d05PipeSocketMesh.setColorAt(t293d05Index, t293d05Entry.color)
+    })
+    t293d05PipeSocketMesh.instanceMatrix.needsUpdate = true; t293d05PipeSocketMesh.instanceColor.needsUpdate = true; t293d05PipeSocketMesh.computeBoundingSphere()
+  }
+  const t293d05SeatEntries = pipeEntries.filter(t293d05Entry => diameterOf(t293d05Entry.pipe) >= 600).slice(0, t293d05LowGpu ? 16 : 40)
+  const t293d05PipeSeatMesh = t293d05SeatEntries.length ? new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, t293d05LowGpu ? 4 : 6, 1, true, 0, Math.PI), pipeMaterial, t293d05SeatEntries.length) : null
+  if (t293d05PipeSeatMesh) {
+    t293d05PipeSeatMesh.name = 'network-large-pipe-saddles'; t293d05PipeSeatMesh.renderOrder = 3; enableInstanceColors(t293d05PipeSeatMesh)
+    t293d05SeatEntries.forEach((t293d05Entry, t293d05Index) => {
+      pipeDelta.subVectors(t293d05Entry.b, t293d05Entry.a)
+      const t293d05Axis = pipeDelta.normalize()
+      pipeDummy.position.copy(t293d05Entry.a).add(t293d05Entry.b).multiplyScalar(.5); pipeDummy.position.y -= t293d05Entry.radius * 1.22
+      pipeDummy.quaternion.setFromUnitVectors(pipeAxis, t293d05Axis); pipeDummy.scale.set(t293d05Entry.radius * 1.55, Math.min(.45, t293d05Entry.radius * 2.2), t293d05Entry.radius * 1.55); pipeDummy.updateMatrix()
+      t293d05PipeSeatMesh.setMatrixAt(t293d05Index, pipeDummy.matrix); t293d05PipeSeatMesh.setColorAt(t293d05Index, new THREE.Color(0x8b908d))
+    })
+    t293d05PipeSeatMesh.instanceMatrix.needsUpdate = true; t293d05PipeSeatMesh.instanceColor.needsUpdate = true; t293d05PipeSeatMesh.computeBoundingSphere()
   }
   const updatePipeInstances = async mesh => {
     let end = 0
@@ -614,7 +764,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     mesh.frustumCulled = false; mesh.computeBoundingSphere(); pipeJointsReady = true; widthUpdateReady = true
     if (widthUpdateRequested) scheduleScreenWidthUpdate()
   }
-  pending[0].push(() => { if (pipeMesh) underground.add(pipeMesh); if (pipeJointMesh) underground.add(pipeJointMesh); return pipeMesh })
+  pending[0].push(() => { if (pipeMesh) underground.add(pipeMesh); if (pipeJointMesh) underground.add(pipeJointMesh); if (t293d05PipeSocketMesh) underground.add(t293d05PipeSocketMesh); if (t293d05PipeSeatMesh) underground.add(t293d05PipeSeatMesh); return pipeMesh })
   if (pipeMesh) pending[1].push(() => updatePipeInstances(pipeMesh))
   if (pipeWaterMesh) pending[1].push(() => {
     const dummy = new THREE.Object3D(), delta = new THREE.Vector3()
@@ -636,7 +786,10 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       const t = lengthSq ? clamp(((position.x - entry.a.x) * dx + (position.z - entry.a.z) * dz) / lengthSq, 0, 1) : 0
       const x = entry.a.x + dx * t, z = entry.a.z + dz * t
       const distance = (position.x - x) ** 2 + (position.z - z) ** 2
-      if (distance < nearestDistance) { nearestDistance = distance; depth = entry.pipe.depth }
+      if (distance < nearestDistance) {
+        nearestDistance = distance
+        depth = clamp(-THREE.MathUtils.lerp(entry.a.y, entry.b.y, t), .6, 8)
+      }
     }
     return depth
   }
@@ -645,8 +798,9 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     return { manhole, index, position, depth: depthAt(position) }
   })
   const holeRadius = clamp(sceneSpan * .0022, .16, .32), holeDummy = new THREE.Object3D()
-  const holeGeometry = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true, Math.PI * .12, Math.PI * 1.58)
-  const coverGeometry = new THREE.CylinderGeometry(1, 1, 1, 14)
+  const t293d05ManholeSegments = t293d05LowGpu ? 8 : 14
+  const holeGeometry = new THREE.CylinderGeometry(1, 1, 1, t293d05ManholeSegments, 1, true)
+  const coverGeometry = new THREE.CylinderGeometry(1, 1, 1, t293d05ManholeSegments)
   const manholeMaterial = new THREE.MeshBasicMaterial({ color: 0x98a5aa, toneMapped: false, transparent: true, opacity: .32, side: THREE.DoubleSide, forceSinglePass: true })
   const updateManholeEmphasis = () => {
     if (!engine.camera) return
@@ -668,19 +822,45 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const barMesh = new THREE.InstancedMesh(coverGeometry, waterMaterial, holeObjects.length); barMesh.renderOrder = 6
   waterMesh.name = 'network-manhole-water'; barMesh.name = 'network-manhole-levels'
   enableInstanceColors(waterMesh); enableInstanceColors(barMesh)
+  const t293d05NearDetails = new THREE.Group(); t293d05NearDetails.name = 'network-manhole-near-details'; t293d05NearDetails.visible = false
+  const t293d05RimGeometry = new THREE.TorusGeometry(1, .09, 3, t293d05LowGpu ? 4 : 6)
+  const t293d05RimMesh = new THREE.InstancedMesh(t293d05RimGeometry, manholeMaterial, holeObjects.length)
+  t293d05RimMesh.name = 'network-manhole-rims'; t293d05RimMesh.renderOrder = 5; enableInstanceColors(t293d05RimMesh)
+  const t293d05NeckGeometry = new THREE.CylinderGeometry(.72, 1, 1, t293d05LowGpu ? 6 : 8, 1, true)
+  const t293d05NeckMesh = new THREE.InstancedMesh(t293d05NeckGeometry, manholeMaterial, holeObjects.length)
+  t293d05NeckMesh.name = 'network-manhole-necks'; t293d05NeckMesh.renderOrder = 5; enableInstanceColors(t293d05NeckMesh)
+  const t293d05SafetyRingMesh = new THREE.InstancedMesh(t293d05RimGeometry, manholeMaterial, holeObjects.length)
+  t293d05SafetyRingMesh.name = 'network-manhole-safety-rings'; t293d05SafetyRingMesh.renderOrder = 6; enableInstanceColors(t293d05SafetyRingMesh)
+  const t293d05NetCount = t293d05LowGpu ? 2 : 4
+  const t293d05NetMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), manholeMaterial, holeObjects.length * t293d05NetCount)
+  t293d05NetMesh.name = 'network-manhole-safety-net'; t293d05NetMesh.renderOrder = 6; enableInstanceColors(t293d05NetMesh)
+  const t293d05ChannelGeometry = new THREE.CylinderGeometry(1, 1, 1, t293d05LowGpu ? 5 : 7, 1, true, 0, Math.PI)
+  const t293d05ChannelMesh = new THREE.InstancedMesh(t293d05ChannelGeometry, manholeMaterial, holeObjects.length)
+  t293d05ChannelMesh.name = 'network-manhole-invert-channels'; t293d05ChannelMesh.renderOrder = 6; enableInstanceColors(t293d05ChannelMesh)
   const setCylinder = (mesh, index, position, y, radius, height) => {
     holeDummy.position.set(position.x, y, position.z); holeDummy.quaternion.identity()
     holeDummy.scale.set(radius, height, radius); holeDummy.updateMatrix(); mesh.setMatrixAt(index, holeDummy.matrix)
   }
-  const ladderRungCount = 6, ladderGeometry = new THREE.BoxGeometry(holeRadius * .72, .035, .035)
+  const ladderRungCount = t293d05LowGpu ? 4 : 6, ladderGeometry = new THREE.BoxGeometry(holeRadius * .72, .035, .035)
   const ladderMesh = new THREE.InstancedMesh(ladderGeometry, manholeMaterial, holeObjects.length * ladderRungCount)
   ladderMesh.name = 'network-manhole-ladder-rungs'; ladderMesh.renderOrder = 6; ladderMesh.visible = false
   enableInstanceColors(ladderMesh)
   holeObjects.forEach((hole, holeIndex) => { for (let rung = 0; rung < ladderRungCount; rung++) {
-    holeDummy.position.set(hole.position.x, -.35 - rung * Math.min(.48, hole.depth / 8), hole.position.z + holeRadius * .7)
+    holeDummy.position.set(hole.position.x, -.3 - rung * Math.max(.02, hole.depth - .65) / Math.max(1, ladderRungCount - 1), hole.position.z + holeRadius * .7)
     holeDummy.scale.set(1, 1, 1); holeDummy.updateMatrix(); ladderMesh.setMatrixAt(holeIndex * ladderRungCount + rung, holeDummy.matrix)
   } })
   ladderMesh.instanceMatrix.needsUpdate = true; ladderMesh.computeBoundingSphere()
+  const t293d05LadderRailGeometry = new THREE.BoxGeometry(.035, 1, .035)
+  const t293d05LadderRailMesh = new THREE.InstancedMesh(t293d05LadderRailGeometry, manholeMaterial, holeObjects.length * 2)
+  t293d05LadderRailMesh.name = 'network-manhole-ladder-rails'; t293d05LadderRailMesh.renderOrder = 6; enableInstanceColors(t293d05LadderRailMesh)
+  holeObjects.forEach((hole, holeIndex) => {
+    for (let rail = 0; rail < 2; rail++) {
+      holeDummy.position.set(hole.position.x + (rail ? 1 : -1) * holeRadius * .28, -hole.depth / 2, hole.position.z + holeRadius * .7)
+      holeDummy.scale.set(1, hole.depth, 1); holeDummy.updateMatrix()
+      t293d05LadderRailMesh.setMatrixAt(holeIndex * 2 + rail, holeDummy.matrix)
+    }
+  })
+  t293d05LadderRailMesh.instanceMatrix.needsUpdate = true; t293d05LadderRailMesh.computeBoundingSphere()
   let highlightedManholeIndex = -1, nearManholes = false, shaftVisibilitySignature = ''
   const refreshShaftVisibility = (near, selectedIndex) => {
     const signature = (near ? 'near' : 'far') + ':' + selectedIndex
@@ -691,7 +871,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       setCylinder(shaftMesh, index, hole.position, visible ? -hole.depth / 2 : 0, holeRadius * .72, visible ? hole.depth : .001)
     })
     shaftMesh.visible = near; coverMesh.visible = true
-    waterMesh.visible = near; barMesh.visible = near; junctions.visible = near; ladderMesh.visible = near
+    waterMesh.visible = near; barMesh.visible = near; junctions.visible = near; ladderMesh.visible = near; t293d05NearDetails.visible = near
     shaftMesh.instanceMatrix.needsUpdate = true; shaftMesh.computeBoundingSphere()
   }
   const highlightManhole = index => {
@@ -713,18 +893,65 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     setCylinder(coverMesh, index, hole.position, .12, holeRadius * 1.12, .13)
     setCylinder(waterMesh, index, hole.position, -hole.depth * .78, holeRadius * .6, .12)
     setCylinder(barMesh, index, hole.position, -.3, holeRadius * .24, .6)
+    holeDummy.position.set(hole.position.x, .19, hole.position.z); holeDummy.rotation.set(Math.PI / 2, 0, 0); holeDummy.scale.set(holeRadius * 1.12, holeRadius * 1.12, holeRadius * 1.12); holeDummy.updateMatrix(); t293d05RimMesh.setMatrixAt(index, holeDummy.matrix)
+    setCylinder(t293d05NeckMesh, index, hole.position, -.08, holeRadius * .78, .34)
+    holeDummy.position.set(hole.position.x, -.62, hole.position.z); holeDummy.rotation.set(Math.PI / 2, 0, 0); holeDummy.scale.set(holeRadius * .55, holeRadius * .55, holeRadius * .55); holeDummy.updateMatrix(); t293d05SafetyRingMesh.setMatrixAt(index, holeDummy.matrix)
+    for (let t293d05Strand = 0; t293d05Strand < t293d05NetCount; t293d05Strand++) {
+      const t293d05AcrossX = t293d05Strand % 2 === 0, t293d05Offset = t293d05NetCount === 2 ? 0 : (t293d05Strand < 2 ? -.17 : .17) * holeRadius
+      holeDummy.position.set(hole.position.x + (t293d05AcrossX ? 0 : t293d05Offset), -.62, hole.position.z + (t293d05AcrossX ? t293d05Offset : 0))
+      holeDummy.rotation.set(0, 0, 0); holeDummy.scale.set(t293d05AcrossX ? holeRadius : .012, .012, t293d05AcrossX ? .012 : holeRadius); holeDummy.updateMatrix(); t293d05NetMesh.setMatrixAt(index * t293d05NetCount + t293d05Strand, holeDummy.matrix)
+    }
+    const t293d05StormChannel = pipeKind(hole.manhole.kind) === 'storm'
+    holeDummy.position.set(hole.position.x, -hole.depth + holeRadius * .35, hole.position.z); holeDummy.rotation.set(Math.PI / 2, 0, 0); holeDummy.scale.set(holeRadius * (t293d05StormChannel ? .58 : .38), holeRadius * 1.65, holeRadius * .42); holeDummy.updateMatrix(); t293d05ChannelMesh.setMatrixAt(index, holeDummy.matrix); holeDummy.rotation.set(0, 0, 0)
     manholeHits.push({ index, manhole: hole.manhole, position: hole.position })
   })
-  for (const mesh of [shaftMesh, coverMesh, waterMesh, barMesh]) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere() }
-  const junctionGeometry = new THREE.TorusGeometry(holeRadius * .76, holeRadius * .14, 7, 12, Math.PI)
+  for (const mesh of [shaftMesh, coverMesh, waterMesh, barMesh, t293d05RimMesh, t293d05NeckMesh, t293d05SafetyRingMesh, t293d05ChannelMesh, t293d05NetMesh]) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere() }
+  const junctionGeometry = new THREE.TorusGeometry(1, .12, t293d05LowGpu ? 3 : 4, t293d05LowGpu ? 6 : 8)
   const junctions = new THREE.InstancedMesh(junctionGeometry, manholeMaterial, holeObjects.length); junctions.renderOrder = 5
   junctions.name = 'network-manhole-junctions'; enableInstanceColors(junctions); junctions.visible = false
+  const t293d05SleeveAxis = new THREE.Vector3(0, 0, 1), t293d05SleeveDelta = new THREE.Vector3(), t293d05SleevePoint = new THREE.Vector3(), t293d05SleeveEntries = []
   holeObjects.forEach((hole, index) => {
-    holeDummy.position.set(hole.position.x, -pipeDepth(hole.manhole.kind || 'WS'), hole.position.z); holeDummy.rotation.set(Math.PI / 2, 0, 0); holeDummy.scale.setScalar(1); holeDummy.updateMatrix(); junctions.setMatrixAt(index, holeDummy.matrix)
+    let t293d05Nearest = null, t293d05NearestDistance = Infinity
+    for (const t293d05Entry of pipeEntries) {
+      const t293d05Dx = t293d05Entry.b.x - t293d05Entry.a.x, t293d05Dz = t293d05Entry.b.z - t293d05Entry.a.z
+      const t293d05LengthSq = t293d05Dx * t293d05Dx + t293d05Dz * t293d05Dz
+      const t293d05T = t293d05LengthSq ? clamp(((hole.position.x - t293d05Entry.a.x) * t293d05Dx + (hole.position.z - t293d05Entry.a.z) * t293d05Dz) / t293d05LengthSq, 0, 1) : 0
+      t293d05SleevePoint.copy(t293d05Entry.a).lerp(t293d05Entry.b, t293d05T)
+      const t293d05Distance = (t293d05SleevePoint.x - hole.position.x) ** 2 + (t293d05SleevePoint.z - hole.position.z) ** 2
+      if (t293d05Distance < t293d05NearestDistance) { t293d05NearestDistance = t293d05Distance; t293d05Nearest = { entry: t293d05Entry, point: t293d05SleevePoint.clone() } }
+    }
+    const t293d05Entry = t293d05Nearest?.entry
+    const t293d05Direction = t293d05Entry ? t293d05SleeveDelta.subVectors(t293d05Entry.b, t293d05Entry.a).normalize() : t293d05SleeveAxis
+    const t293d05SleevePosition = new THREE.Vector3(hole.position.x + t293d05Direction.x * holeRadius * .72, t293d05Nearest?.point.y ?? -hole.depth, hole.position.z + t293d05Direction.z * holeRadius * .72)
+    t293d05SleeveEntries.push({ entry: t293d05Entry, position: t293d05SleevePosition, direction: t293d05Direction.clone() })
+    holeDummy.position.copy(t293d05SleevePosition); holeDummy.quaternion.setFromUnitVectors(t293d05SleeveAxis, t293d05Direction); holeDummy.scale.set(t293d05Entry?.radius || holeRadius * .34, t293d05Entry?.radius || holeRadius * .34, t293d05Entry?.radius || holeRadius * .34); holeDummy.updateMatrix(); junctions.setMatrixAt(index, holeDummy.matrix)
   })
   junctions.instanceMatrix.needsUpdate = true; junctions.computeBoundingSphere()
+  const t293d05RefreshFittings = () => {
+    if (t293d05PipeSocketMesh) {
+      t293d05SocketEntries.forEach((entry, index) => {
+        pipeDelta.subVectors(entry.b, entry.a); const t293d05Length = pipeDelta.length(); pipeDelta.normalize()
+        pipeDummy.position.copy(entry.a).addScaledVector(pipeDelta, Math.min(t293d05Length * .16, entry.radius * 2)); pipeDummy.quaternion.setFromUnitVectors(pipeAxis, pipeDelta)
+        pipeDummy.scale.set(entry.radius * 1.28, Math.max(.025, entry.radius * .28), entry.radius * 1.28); pipeDummy.updateMatrix(); t293d05PipeSocketMesh.setMatrixAt(index, pipeDummy.matrix)
+      })
+      t293d05PipeSocketMesh.instanceMatrix.needsUpdate = true; t293d05PipeSocketMesh.frustumCulled = false
+    }
+    if (t293d05PipeSeatMesh) {
+      t293d05SeatEntries.forEach((entry, index) => {
+        pipeDelta.subVectors(entry.b, entry.a).normalize(); pipeDummy.position.copy(entry.a).lerp(entry.b, .5); pipeDummy.position.y -= entry.radius * 1.22
+        pipeDummy.quaternion.setFromUnitVectors(pipeAxis, pipeDelta); pipeDummy.scale.set(entry.radius * 1.55, Math.min(.45, entry.radius * 2.2), entry.radius * 1.55); pipeDummy.updateMatrix(); t293d05PipeSeatMesh.setMatrixAt(index, pipeDummy.matrix)
+      })
+      t293d05PipeSeatMesh.instanceMatrix.needsUpdate = true; t293d05PipeSeatMesh.frustumCulled = false
+    }
+    t293d05SleeveEntries.forEach((item, index) => {
+      const t293d05Radius = item.entry?.radius || holeRadius * .34
+      holeDummy.position.copy(item.position); holeDummy.quaternion.setFromUnitVectors(t293d05SleeveAxis, item.direction); holeDummy.scale.setScalar(t293d05Radius); holeDummy.updateMatrix(); junctions.setMatrixAt(index, holeDummy.matrix)
+    })
+    junctions.instanceMatrix.needsUpdate = true; junctions.frustumCulled = false
+  }
+  t293d05NearDetails.add(t293d05NeckMesh, t293d05SafetyRingMesh, t293d05ChannelMesh, t293d05LadderRailMesh, t293d05NetMesh)
   refreshShaftVisibility(false, -1)
-  pending[1].push(() => { underground.add(shaftMesh, coverMesh, waterMesh, barMesh, junctions, ladderMesh); return shaftMesh })
+  pending[1].push(() => { underground.add(shaftMesh, coverMesh, waterMesh, barMesh, junctions, ladderMesh, t293d05RimMesh, t293d05NearDetails); return shaftMesh })
   const traceRows = Array.isArray(trace) ? trace : trace?.coordinates ? [trace] : trace?.lines || [], traceObjects = []
   const traceMat = new THREE.LineBasicMaterial({ color: 0xffe66d, transparent: true, opacity: .98, depthWrite: false })
   for (const row of traceRows) { const raw = lineRow(row), coords = raw.coords.map(c => { const p = projection.point(coord(c)); p.y = -pipeDepth(raw.kind || 'WS') - .03; return p }); if (coords.length > 1) { const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(coords), traceMat); line.renderOrder = 7; traceObjects.push(line) } }
@@ -846,7 +1073,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const mountLabels = () => { labelsReady = true; updateManholeEmphasis(); return refreshLabels() }
   pending[2].push(() => mountLabels())
   const readStorm = () => stormRef?.current || storm
-  const weather = measurePhase('weather-create', () => WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [groundWidth, groundDepth], count: 320 }) || null)
+  const weather = measurePhase('weather-create', () => WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [groundWidth, groundDepth], count: t293d05LowGpu ? 96 : 320 }) || null)
   if (weather?.group) {
     weather.group.position.set(center.x, 0, center.z)
     weather.group.traverse(object => { object.userData.noClip = true })
@@ -869,7 +1096,8 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     const worldPerPixel = 2 * Math.tan(THREE.MathUtils.degToRad(cameraFrame.fov / 2)) / cameraFrame.height
     const depthA = -cameraPoint.copy(a).applyMatrix4(cameraFrame.view).z
     const depthB = -cameraPoint.copy(b).applyMatrix4(cameraFrame.view).z
-    return Math.max(engine.camera.near, depthA, depthB) * worldPerPixel * PIPE_RADIUS_PIXELS[tierOf(pipe)]
+    const t293d05ScreenRadius = Math.max(engine.camera.near, depthA, depthB) * worldPerPixel * PIPE_RADIUS_PIXELS[tierOf(pipe)]
+    return Math.max(t293d05ScreenRadius, radiusOf(pipe))
   }
   const yieldWidthSlice = () => new Promise(resolve => setTimeout(resolve, 0))
   const widthUpdateDummy = new THREE.Object3D(), widthCameraView = new THREE.Matrix4()
@@ -915,7 +1143,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
         }
       }
       if (await updatePipeJoints(cameraState)) changed = true
-      if (changed) { updateArrows(); engine.markActive?.(100) }
+      if (changed) { t293d05RefreshFittings(); updateArrows(); engine.markActive?.(100) }
     } finally {
       widthUpdateRunning = false
       if (widthUpdateRequested) scheduleScreenWidthUpdate()

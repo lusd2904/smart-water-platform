@@ -124,13 +124,13 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     >
       <div ref={footerRef} className="underground-net3d__footer">
         <div className="underground-net3d__status" data-blockers="">
-          <div className="underground-net3d__legend" aria-label="管网图例">{legend.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}</div>
+          <div className="underground-net3d__legend" aria-label="管网图例">{legend.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}<span title="按 DN 80–2400 映射实体管径；缺高程时坡度与埋深为示意，低性能模式减少实例">按 DN 分级 · 近景展开井室、流槽与防坠圈</span></div>
           {loadProgress < 100 && <div className="underground-net3d__progress" role="status">管网场景加载 {loadProgress}%<span><i style={{ width: loadProgress + '%' }} /></span></div>}
-          {lines?.length > 380 && <span className="underground-net3d__budget">已按类型与空间分布显示最多 380 条管线</span>}
+          {lines?.length > (engine?.lowGpu ? 190 : 380) && <span className="underground-net3d__budget">已按类型与空间分布显示最多 {engine?.lowGpu ? 190 : 380} 条管线</span>}
         </div>
         <div className="underground-net3d__storm" data-blockers=""><StormSimBar scope="network" compact /></div>
       </div>
-      <button type="button" className="underground-net3d__surface-toggle" aria-pressed={surfaceVisible} onClick={() => { const next = !surfaceVisible; setSurfaceVisible(next); sceneRef.current?.setSurfaceVisible?.(next) }}>{surfaceVisible ? '隐藏地表' : '显示地表'}</button>
+      <button type="button" className="underground-net3d__surface-toggle" aria-label="切换道路、街区与行道树地表参考" aria-pressed={surfaceVisible} onClick={() => { const next = !surfaceVisible; setSurfaceVisible(next); sceneRef.current?.setSurfaceVisible?.(next) }}>{surfaceVisible ? '隐藏地表' : '显示地表'}</button>
       {pickedData && <aside className="underground-net3d__card" data-blockers="">
         <button type="button" className="close" aria-label="关闭参数卡" onClick={() => setPicked(null)}>×</button>
         <strong>{pipe ? '管段参数' : '检查井参数'}</strong>
