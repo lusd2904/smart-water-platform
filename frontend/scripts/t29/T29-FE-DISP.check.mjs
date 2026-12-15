@@ -11,7 +11,10 @@ export default async function ({ root, readFile, join }) {
     if (!pattern.test(text)) throw new Error('FE-DISP 契约缺失：' + label)
   }
   requireText(page, /DispatchMetaPanel/, '调度页接入规则与指标面板')
+  requireText(panel, /\/drainage\/dispatch\/meta/, '驾驶舱元数据接口')
   requireText(panel, /\/biz\/config\/dispatch-rules/, '规则维护入口')
+  requireText(panel, /ruleState\.data\?\.rule/, '读取 D1 规则摘要')
+  requireText(panel, /ruleState\.data\?\.metrics/, '读取 D4 指标聚合')
   requireText(panel, /effectiveFrom[\s\S]*updater/, '当前规则生效时间和维护人')
   requireText(page, /constraintCheck/, '调度页传入当前工况约束')
   requireText(panel, /当前工况命中/, '当前工况命中项')
@@ -19,7 +22,6 @@ export default async function ({ root, readFile, join }) {
   requireText(panel, /source：[\s\S]*isDemo：[\s\S]*asOf：/, '指标来源、演示标记和时点')
   requireText(panel, /'缺测'/, '缺测文案')
   requireText(panel, /item\.value == null \|\| item\.source === 'missing'/, '缺测值不作 0 显示')
-  requireText(panel, /D4 当前没有读取接口/, '未接入指标如实说明')
   if (/\|\|\s*0|Number\([^)]*\)\s*\|\|\s*0|\?\?\s*0/.test(panel)) throw new Error('FE-DISP 契约失败：发现空值回填 0')
   requireText(css, /\.drh-meta-[\w-]+/, '样式限定在本页前缀')
   requireText(css, /max-width:\s*1500px/, '窄屏面板布局规则')

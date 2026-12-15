@@ -32,23 +32,14 @@ function metricValue(value, source, isDemo, asOf, origin = null) {
   return { value, source, isDemo, asOf, origin }
 }
 
-function overviewMetrics(plant) {
-  const rows = Object.fromEntries(METRIC_DEFS.map(([key]) => [key, metricValue(null, 'missing', null, null)]))
-  if (!plant) return rows
-
-  const asOf = plant.dataTs || null
-  rows.inlet_hourly = metricValue(null, 'missing', null, asOf)
-  rows.load_rate = metricValue(null, 'missing', null, asOf)
-  const hasMeasuredInflow = validNumber(plant.inflow) && plant.quality === 'measured' && Boolean(plant.source)
-  if (hasMeasuredInflow) {
-    rows.inlet_hourly = metricValue(plant.inflow, 'measured', null, asOf, plant.source)
-  }
-
-  // 当前总览负荷率用实测进水量除以设计能力；接口没有逐项 isDemo，故按估算展示且不作考核。
-  if (validNumber(plant.load) && plant.quality !== 'missing' && plant.quality !== 'stale') {
-    rows.load_rate = metricValue(plant.load, 'estimated', null, asOf, '进厂实测量 / 设计能力')
-  }
-  return rows
+function dispatchMetrics(rows) {
+  const byCode = Object.fromEntries((Array.isArray(rows) ? rows : []).map(item => [item.code, item]))
+  return Object.fromEntries(METRIC_DEFS.map(([code]) => {
+    const item = byCode[code]
+    return [code, item
+      ? metricValue(item.value, item.source, item.isDemo, item.asOf, item.origin)
+      : metricValue(null, 'missing', false, null)]
+  }))
 }
 
 function sourceForCondition(item) {
@@ -81,32 +72,28 @@ function conditionRule(item) {
 export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
   const [selectedPlantId, setSelectedPlantId] = useState('')
   const [ruleState, setRuleState] = useState({ data: null, loading: false })
-  const availablePlants = plants.filter(item => item?.id != null)
+  const availablePlants = Array.isArray(ruleState.data?.plants) ? ruleState.data.plants : plants.filter(item => item?.id != null)
+  const responsePlantId = ruleState.data?.plantId == null ? '' : String(ruleState.data.plantId)
   const plantId = availablePlants.some(item => String(item.id) === selectedPlantId)
     ? selectedPlantId
-    : String(availablePlants[0]?.id ?? '')
-  const plant = availablePlants.find(item => String(item.id) === plantId)
+    : responsePlantId || String(availablePlants[0]?.id ?? '')
   const check = constraints.find(item => String(item.plantId) === plantId)
-  const metrics = overviewMetrics(plant)
+  const metrics = dispatchMetrics(ruleState.data?.metrics)
   const items = Array.isArray(check?.items) ? check.items : []
   const allMeasured = items.length > 0 && items.every(item => sourceForCondition(item) === 'measured' && item.quality !== 'stale')
   const conjunctionHit = check?.qualified === true && check?.estimated !== true && allMeasured && items.every(item => item.exceeded === true)
 
   useEffect(() => {
-    if (!plantId) {
-      setRuleState({ data: null, loading: false })
-      return undefined
-    }
     let alive = true
     setRuleState({ data: null, loading: true })
-    http.get('/biz/config/dispatch-rules/active', { params: { plantId } })
+    http.get('/drainage/dispatch/meta', { params: selectedPlantId ? { plantId: selectedPlantId } : {} })
       .then(data => { if (alive) setRuleState({ data, loading: false }) })
       .catch(() => { if (alive) setRuleState({ data: null, loading: false, error: true }) })
     return () => { alive = false }
-  }, [plantId])
+  }, [selectedPlantId])
 
-  const active = ruleState.data?.active
-  const calcUnwired = ruleState.data?.appliedToCalc === false
+  const active = ruleState.data?.rule
+  const calcUnwired = active?.appliedToCalc === false
 
   return <HudPanel
     title="规则版本与调度指标"
@@ -150,7 +137,7 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
 
       <div className="drh-meta-metrics">
         <div className="drh-meta-heading"><b>D4 调度指标</b><HudTag c="yellow">不作考核结论</HudTag></div>
-        <div className="drh-meta-note">D4 当前没有读取接口；进厂量与负荷率取自现有总览，其余缺测。</div>
+        <div className="drh-meta-note">D4 聚合值按来源展示；缺测项保持空值。</div>
         <div className="drh-meta-list">
           {METRIC_DEFS.map(([key, label, unit]) => {
             const item = metrics[key]
