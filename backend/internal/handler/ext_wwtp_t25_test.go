@@ -166,7 +166,7 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 		t.Fatalf("峰谷电价应标演示口径: %v", energy["tou"])
 	}
 
-	// W03：4 条中 1 条 q=5，有效率 75%。
+	// W03：days=1 应测 24 条，实收 4 条（其中 1 条 q=5 维护）、缺测 20 条，有效率 3/24=12.5%。
 	now := time.Now().Truncate(time.Hour)
 	h.DB.Where("plant_id = ? AND code = ?", p1.ID, "cod_out").Delete(&model.MetricPoint{})
 	for i, q := range []int{0, 0, 0, 5} {
@@ -181,8 +181,8 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 		t.Fatalf("水质详情失败: %d %v", code, body)
 	}
 	qSum := body["data"].(map[string]any)["qSummary"].(map[string]any)
-	if qSum["totalPoints"].(float64) != 4 || qSum["validPoints"].(float64) != 3 || qSum["validRate"].(float64) != 75 {
-		t.Fatalf("HJ356 有效率应为 3/4=75，实际 %v", qSum)
+	if qSum["totalPoints"].(float64) != 24 || qSum["receivedPoints"].(float64) != 4 || qSum["missingPoints"].(float64) != 20 || qSum["validPoints"].(float64) != 3 || qSum["validRate"].(float64) != 12.5 {
+		t.Fatalf("HJ356 有效率应为 3/24=12.5（实收4/缺测20），实际 %v", qSum)
 	}
 	permit := body["data"].(map[string]any)["permitExec"].(map[string]any)
 	rows, _ := permit["list"].([]any)
