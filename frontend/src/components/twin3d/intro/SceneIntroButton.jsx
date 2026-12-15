@@ -1,38 +1,35 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { findTourViewport } from './liveTour.js'
 import './intro.css'
-import { setIntroActive } from './introPause.js'
 
 const SceneIntroModal = lazy(() => import('./SceneIntroModal.jsx'))
 
-export default function SceneIntroButton({ scene }) {
+export default function SceneIntroButton({ scene, engine }) {
   const [open, setOpen] = useState(false)
-  const openRef = useRef(false)
+  const trigger = useRef(null), viewport = useRef(null), openRef = useRef(false)
   const close = useCallback(() => {
-    if (!openRef.current) return
     openRef.current = false
-    setIntroActive(false)
     setOpen(false)
+    if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
   }, [])
   const show = () => {
     if (openRef.current) return
+    viewport.current = findTourViewport(trigger.current)
     openRef.current = true
-    setIntroActive(true)
     setOpen(true)
   }
-  useEffect(() => () => {
-    if (openRef.current) setIntroActive(false)
-  }, [])
+  useEffect(() => { if (openRef.current) close() }, [scene, close])
   useEffect(() => {
     if (!open) return undefined
-    const onKeyDown = event => { if (event.key === 'Escape') close() }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    const key = event => { if (event.key === 'Escape') close() }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
   }, [open, close])
 
-  return <><button type="button" className="scene-intro-button" onClick={show}>🎬 场景介绍</button>{open && createPortal(
-    <Suspense fallback={<div className="scene-intro-loading" role="status" onMouseDown={event => { if (event.target === event.currentTarget) close() }}><span>场景讲解准备中…</span><button type="button" aria-label="关闭场景介绍" onClick={close}>×</button></div>}>
-      <SceneIntroModal scene={scene} onClose={close} />
+  return <><button ref={trigger} type="button" className="scene-intro-button" data-blockers="" aria-expanded={open} onClick={show}>🎬 场景介绍</button>{open && createPortal(
+    <Suspense fallback={<div className="scene-intro-loading" data-blockers="" role="status"><span>工程导览准备中…</span><button type="button" aria-label="关闭场景介绍" onClick={close}>退出导览</button></div>}>
+      <SceneIntroModal scene={scene} engine={engine} viewport={viewport.current} onClose={close} />
     </Suspense>, document.body)}
   </>
 }
