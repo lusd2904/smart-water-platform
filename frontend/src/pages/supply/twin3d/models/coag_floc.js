@@ -40,6 +40,7 @@ export function build(opts = {}) {
   const H = 4.65, WL = 4.08, bounds = [-13.15, -7.4, -0.8, 5.8, 13.15]
   const plate = M.steel.clone(); plate.color.setHex(P.steelBlue)
   const chem = M.pipeGray.clone(); chem.color.setHex(P.lineChem)
+  const pamChem = M.pipeBlue.clone(); pamChem.color.setHex(P.blue)
   pb.box(28, 0.35, 14, 0, 0, 0, M.concreteDark)
   pb.box(27.1, 0.2, 12.8, 0, 0.35, 0, M.concrete)
   for (const z of [-6.3, 6.3]) { pb.box(27.1, 4.1, 0.36, 0, 0.55, z, M.concrete); pb.box(27.3, 0.12, 0.5, 0, H, z, M.concreteLight) }
@@ -111,6 +112,13 @@ export function build(opts = {}) {
   pipe(dp, [-12.1, 5.7, 5.3], [-9.0, 5.7, 5.3], 0.035, chem)
   pipe(dp, [-9, 5.7, 5.3], [-9, 5.7, 2], 0.035, chem)
   pipe(dp, [-9, 5.7, 2], [-9, 3.5, 2], 0.035, chem)
+  // Separate blue PAM header and injection riser feed the final flocculation cells.
+  pipe(dp, [-6.8, 5.72, 5.5], [10.8, 5.72, 5.5], 0.055, pamChem)
+  for (const x of [-3.4, 3.1, 9.6]) {
+    pb.cyl(0.13, 0.18, x, 5.78, 5.5, M.motorBlue, 16)
+    pipe(dp, [x, 5.72, 5.5], [x, 4.25, 5.5], 0.032, pamChem)
+    pipe(dp, [x, 4.25, 5.5], [x, 4.25, 2.2], 0.032, pamChem)
+  }
   dp.cyl(0.075, 0.11, -9, 4.95, 2, M.chrome, 14)
   dp.build(dose); group.add(dose); equip.push({ key: 'pac-dosing', category: '加药装置', name: dose.name, object: dose })
   // 出水端在线浊度柜含显示器、取样探头和抽样管。
@@ -127,13 +135,22 @@ export function build(opts = {}) {
   const lamps = signalTower(group, 11.7, 5.6, 5.05, 0.12)
   equip.push({ key: 'turbidity-monitor', category: '在线仪表', name: analyzer.name, object: analyzer })
   // 连续色阶由微浊黄绿过渡至青绿；纹理独立滚动且不逐帧生成贴图。
-  const baseColors = [P.influent, P.influentTint, P.teal, P.clarified], tex = waterTexture()
+  const baseColors = [P.influent, P.influentTint, P.teal, P.clarified], tex = waterTexture(), flocs = new THREE.Group()
   for (let i = 0; i < 4; i++) {
     const map = tex.clone(); map.repeat.set(1.5, 2.5)
     const mat = new THREE.MeshStandardMaterial({ map, color: baseColors[i], roughness: 0.18, metalness: 0.05, transparent: true, opacity: i ? 0.72 : 0.85, depthWrite: false })
     const w = bounds[i + 1] - bounds[i] - 0.32
     const water = new THREE.Mesh(new THREE.PlaneGeometry(w, 11.9), mat); water.rotation.x = -Math.PI / 2; water.position.set(centers[i], WL, 0); water.renderOrder = 1; group.add(water); waters.push(water)
+    // Suspended alum floc is dense at the inlet and progressively settles downstream.
+    const count = 34 - i * 5
+    for (let j = 0; j < count; j++) {
+      const size = 0.045 + (j % 4) * 0.018
+      const dot = new THREE.Mesh(new THREE.IcosahedronGeometry(size, 1), new THREE.MeshStandardMaterial({ color: i < 2 ? '#d6c8a4' : '#b9c7b7', roughness: 0.9, transparent: true, opacity: 0.8 }))
+      dot.userData.floc = { cell: i, phase: (j * 0.61803398875) % 1, z: -5.5 + (j * 1.73) % 11, drift: 0.35 + (j % 5) * 0.1 }
+      dot.position.set(centers[i] - w * 0.42 + dot.userData.floc.phase * w * 0.84, 1.15 + (j * 0.37) % 2.8, dot.userData.floc.z); flocs.add(dot)
+    }
   }
+  group.add(flocs)
   pb.build(group)
   const ring = statusRing(27.3, 13.3); group.add(ring)
   group.userData.size = meta.size
@@ -149,6 +166,12 @@ export function build(opts = {}) {
       turbidity = value; warning = value > 15
       const amount = THREE.MathUtils.clamp((value - 2) / 60, 0, 0.65), dirty = new THREE.Color(P.influent)
       waters.forEach((w, i) => w.material.color.setHex(baseColors[i]).lerp(dirty, amount))
+      flocs.children.forEach(dot => {
+        const stage = dot.userData.floc.cell, settle = THREE.MathUtils.clamp(stage * 0.2 + value / 240, 0, 0.82)
+        dot.material.color.set(stage < 2 ? '#d6c8a4' : '#b9c7b7')
+        dot.material.opacity = 0.78 - stage * 0.12
+        dot.userData.settle = settle
+      })
       const color = warning ? statusColor.idle : statusColor.run; indicator.material.color.setHex(color); indicator.material.emissive.setHex(color)
       const g = displayTex.image.getContext('2d'); g.fillStyle = C.labelBg; g.fillRect(0, 0, 512, 192); g.fillStyle = warning ? C.idle : C.labelText; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 44px sans-serif'; g.fillText('浊度 ' + value.toFixed(1) + ' NTU', 256, 96); displayTex.needsUpdate = true
     }
@@ -163,6 +186,12 @@ export function build(opts = {}) {
     updateState(state)
     if (current === 'run') mixers.forEach(m => { if (m.status === 'run') m.rotor.rotation.y += Math.max(0, dt || 0) * m.speed })
     waters.forEach((w, i) => { w.position.y = WL + Math.sin(t * (2 - i * 0.35)) * (0.018 - i * 0.003); if (current === 'run') w.material.map.offset.x = -(t * (0.03 - i * 0.007)) % 1 })
+    flocs.children.forEach((dot, i) => {
+      const f = dot.userData.floc, spread = 0.7 + f.cell * 0.18
+      dot.position.y = 1.0 + ((2.9 - (dot.userData.settle || 0) * 1.45 + Math.sin(t * f.drift + i) * 0.18 + ((t * f.drift * 0.12 + f.phase) % 1) * 0.65) % 3.25)
+      dot.position.z = f.z + Math.sin(t * 0.3 + i) * spread
+      dot.visible = current !== 'fault'
+    })
   }
   updateState(opts)
   return group

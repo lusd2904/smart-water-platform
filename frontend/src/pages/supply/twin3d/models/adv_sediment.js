@@ -73,6 +73,12 @@ export function build(opts = {}) {
   }
   pipe(pb, [-2.5, 0.65, -6], [13.9, 0.65, -6], 0.13, M.pipeBrown)
   pipe(pb, [13.9, 0.65, -6], [13.9, 1.0, -6], 0.13, M.pipeBrown)
+  // Settled blanket is deepest at the inlet and thins toward clarified water.
+  for (const [x, w, depth] of [[-14.8, 4.6, 0.48], [-7.0, 9.2, 0.35], [3.5, 11.2, 0.22]]) {
+    const blanket = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 13.5), sludge.clone())
+    blanket.material.transparent = true; blanket.material.opacity = 0.88
+    blanket.position.set(x, floor + depth * 0.5, 0); group.add(blanket)
+  }
   // +X 出水端集水槽，密排三角齿组成连续锯齿溢流堰。
   const weir = M.chrome.clone(); weir.emissive.setHex(P.effluent); weir.emissiveIntensity = 0.08
   const teeth = new PartBuilder()
@@ -88,6 +94,7 @@ export function build(opts = {}) {
   for (const z of [-7.15, 7.15]) { pb.boxC(34.6, 0.2, 0.27, 0, 5.82, z, steelBlue); pb.boxC(34.5, 0.08, 0.4, 0, 5.96, z, M.chrome) }
   const bridge = new THREE.Group(); bridge.name = '桁车式刮吸泥机'
   const bp = new PartBuilder()
+  const workLamps = []
   bp.boxC(3.1, 0.22, 14.4, 0, 5.72, 0, steelBlue)
   for (const z of [-6.9, 6.9]) {
     bp.boxC(3.1, 0.28, 0.22, 0, 5.9, z, M.yellow)
@@ -101,6 +108,17 @@ export function build(opts = {}) {
   }
   bp.cyl(0.34, 0.36, 0.3, 5.9, 0, M.motorBlue, 18)
   bp.add(new THREE.TorusGeometry(0.48, 0.065, 8, 24, Math.PI), M.pipeBrown, 0.65, 4.15, 0, 0, 0, Math.PI / 2)
+  // Power cable drum, flanged sides and a visible lead to the traveling bridge.
+  bp.cyl(0.3, 0.52, -0.72, 5.4, 6.25, M.darkGray, 18, Math.PI / 2)
+  for (const x of [-1.02, -0.42]) bp.cyl(0.43, 0.08, x, 5.4, 6.25, M.chrome, 18, Math.PI / 2)
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; bp.boxC(0.045, 0.7, 0.045, -0.72, 5.4 + Math.sin(a) * 0.33, 6.25, M.steel, 0, 0, a) }
+  pipe(bp, [[-0.72, 5.4, 6.25], [-0.1, 5.4, 6.25], [0.8, 5.4, 7.0]], 0.035, M.pipeBrown)
+  // Paired work lights face the scraper blades and remain visible in the cutaway.
+  for (const z of [-5.8, 5.8]) {
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), new THREE.MeshStandardMaterial({ color: '#fff1b4', emissive: '#ffd45a', emissiveIntensity: 1.3 }))
+    lamp.position.set(0.92, 5.35, z); bridge.add(lamp); workLamps.push(lamp)
+    bp.boxC(0.5, 0.13, 0.32, 0.92, 5.35, z, M.darkGray)
+  }
   pipe(bp, [[0.65, 4.15, 0], [0.65, 3.5, 0], [0.65, 3.5, 6.4], [0.65, 1.05, 6.4]], 0.075, M.pipeBrown)
   bp.build(bridge); bridge.position.x = -15.8; group.add(bridge)
   equip.push({ key: 'travelling-scraper', category: '刮吸泥机', name: bridge.name, object: bridge })
@@ -123,6 +141,7 @@ export function build(opts = {}) {
   group.userData.animate = (t, dt, state) => {
     updateState(state)
     if (current !== 'fault') bridge.position.x = -15.8 + (0.5 + 0.5 * Math.sin(t * 0.17)) * 31.6
+    workLamps.forEach((lamp, i) => { lamp.material.emissiveIntensity = current === 'run' ? 1.15 + 0.2 * Math.sin(t * 3 + i) : 0.18 })
     weir.emissiveIntensity = current === 'fault' ? 0.01 : 0.09 + 0.045 * (0.5 + 0.5 * Math.sin(t * 2.2))
     waters.forEach((water, i) => { water.position.y = WL + Math.sin(t * 0.75 + i) * 0.012; if (current === 'run') water.material.map.offset.x = -(t * 0.012) % 1 })
   }

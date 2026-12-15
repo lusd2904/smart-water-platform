@@ -75,7 +75,19 @@ export function build(opts = {}) {
     pb.box(14, 0.9, 0.22, 3.6, deck + 0.22, z, M.wallPanel)
     for (const x of [-3.3, 0.1, 3.5, 6.9, 10.3]) pb.box(0.22, 4.4, 0.24, x, deck + 0.22, z, steelBlue)
     for (const y of [4.2, 5.8, 7.1]) pb.boxC(13.8, 0.07, 0.11, 3.5, y, z, steelBlue)
+    // Tight standing seams make the insulated metal cladding read at facility scale.
+    for (let x = -3.15; x <= 10.2; x += 0.42) pb.boxC(0.035, 2.55, 0.045, x, 4.05, z + Math.sign(z) * 0.035, steelBlue)
+    // Protected high-level louver banks for the pump hall.
+    for (let x = -2.8; x <= 9.6; x += 0.78) {
+      pb.boxC(0.52, 0.7, 0.08, x, 6.45, z + Math.sign(z) * 0.08, M.darkGray)
+      for (let j = 0; j < 5; j++) pb.boxC(0.46, 0.035, 0.1, x, 6.2 + j * 0.12, z + Math.sign(z) * 0.13, M.chrome)
+    }
   }
+  // Weather canopy and a clearly marked personnel door on the operating side.
+  pb.boxC(2.7, 0.16, 1.2, 8.7, 4.0, 6.85, steelBlue, -0.08)
+  pb.boxC(1.15, 2.25, 0.12, 8.7, 3.45, 6.08, M.darkGray)
+  pb.boxC(1.02, 2.12, 0.04, 8.7, 3.45, 6.16, M.wallPanel)
+  handle(pb, 9.08, 3.4, 6.2, 0.18)
   const shellPB = new PartBuilder(), glass = M.glass.clone(); glass.opacity = 0.2
   for (const z of [-5.99, 5.99]) shellPB.box(13.5, 2.65, 0.025, 3.5, 4.1, z, glass)
   for (const m of shellPB.build(group)) { m.name = '半透明工业窗墙'; m.userData.shell = true }
@@ -88,6 +100,14 @@ export function build(opts = {}) {
   }
   for (const z of [-6, -3, 0, 3, 6]) roofPB.boxC(14.1, 0.09, 0.09, 3.45, 7.83 - Math.abs(z) * 0.11, z, steelBlue)
   for (const s of [-1, 1]) roofPB.boxC(14.2, 0.04, 6.28, 3.5, 7.51, s * 3.1, M.roof, -s * 0.11)
+  // Roof exhaust fans and raised curbs are part of the removable roof assembly.
+  for (const x of [-1.7, 4.8, 9.0]) {
+    roofPB.boxC(1.45, 0.18, 1.25, x, 7.47, 0, steelBlue)
+    roofPB.cyl(0.42, 0.38, x, 7.78, 0, M.darkGray, 20)
+    roofPB.cyl(0.34, 0.08, x, 7.99, 0, M.chrome, 20)
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; roofPB.boxC(0.07, 0.035, 0.58, x + Math.cos(a) * 0.13, 8.04, Math.sin(a) * 0.13, M.steel, 0, -a) }
+    roofPB.boxC(1.65, 0.08, 1.45, x, 8.1, 0, M.roof)
+  }
   for (const m of roofPB.build(group)) m.userData.roof = true
   // 高架双轨、横跨泵列的黄色桥梁、吊车和真实开放吊钩。
   for (const z of [-5.45, 5.45]) { pb.boxC(13.4, 0.26, 0.22, 3.5, 6.45, z, steelBlue); pb.boxC(13.4, 0.07, 0.1, 3.5, 6.62, z, M.chrome) }
@@ -142,14 +162,44 @@ export function build(opts = {}) {
   pb.build(group)
   const waterMat = M.waterMixed.clone(); waterMat.color.setHex(P.white); waterMat.map = waterTexture(); waterMat.depthWrite = false
   const water = new THREE.Mesh(new THREE.PlaneGeometry(9.9, 11.2), waterMat); water.rotation.x = -Math.PI / 2; water.position.set(-5.3, waterY, 0); water.renderOrder = 1; group.add(water)
+  // Exposed river forebay, sloped riprap bank and three screened intake mouths.
+  pb.box(6.8, 0.18, 12.4, -14.0, 1.58, 0, M.concreteDark)
+  for (let i = 0; i < 13; i++) {
+    const x = -18.3 + i * 0.34
+    pb.boxC(0.5, 0.16, 12.0, x, 0.62 + (x + 18.3) * 0.22, 0, i % 2 ? M.concrete : M.concreteLight, 0, 0, -0.22)
+  }
+  for (const z of [-3.9, 0, 3.9]) {
+    pb.box(0.32, 1.55, 2.6, -17.0, 2.18, z, M.darkGray)
+    for (let k = 0; k < 17; k++) pb.boxC(0.055, 1.38, 0.045, -16.78, 2.18, z - 1.17 + k * 0.146, M.chrome)
+    for (const zz of [-1.25, 1.25]) pb.box(0.12, 1.75, 0.12, -16.75, 2.15, z + zz, M.steel)
+  }
+  const riverMat = M.waterMixed.clone(); riverMat.color.setHex(P.white); riverMat.map = waterTexture(); riverMat.depthWrite = false
+  const river = new THREE.Mesh(new THREE.PlaneGeometry(7.1, 12.2), riverMat); river.rotation.x = -Math.PI / 2; river.position.set(-14.15, 1.82, 0); river.renderOrder = 1; group.add(river)
+  const suctionArrows = new THREE.Group(); suctionArrows.name = '取水口吸入流线'
+  for (const z of [-3.9, 0, 3.9]) for (let j = 0; j < 3; j++) {
+    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), new THREE.MeshBasicMaterial({ color: P.bubbleGlow, transparent: true, opacity: 0.82 }))
+    bead.userData.flow = { z, phase: j / 3 }; suctionArrows.add(bead)
+  }
+  group.add(suctionArrows)
+  // Vacuum priming vessels are visible beside the discharge manifold.
+  for (const z of [-2.1, 2.1]) {
+    pb.cyl(0.28, 1.35, 5.9, 5.25, z, M.chrome, 18)
+    pb.cyl(0.31, 0.12, 5.9, 4.58, z, M.darkGray, 18); pb.cyl(0.31, 0.12, 5.9, 5.92, z, M.darkGray, 18)
+    pipe(pb, [[5.9, 4.6, z], [6.5, 4.0, z], [6.5, 4.0, 4.1]], 0.065, M.pipeBlue)
+  }
+  pb.build(group)
   const ring = statusRing(21.3, 13.3); group.add(ring)
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1.0, 0)
   group.userData.equip = equip
-  let current = 'run', towerStatus = '', pumpStates = ['run', 'run', 'run']
+  let current = 'run', towerStatus = '', pumpStates = ['run', 'run', 'run'], turbidity = Math.max(0, Number(opts.turbidity) || 2), stormIntensity = 0
+  const setTurbidity = ntu => { if (Number.isFinite(Number(ntu))) turbidity = THREE.MathUtils.clamp(Number(ntu), 0, 3000) }
+  group.userData.setTurbidity = setTurbidity
   const updateState = (state = {}) => {
     const s = typeof state === 'string' ? { status: state } : state || {}
     if (s.status) current = s.status
+    if (s.turbidity != null) setTurbidity(s.turbidity)
+    if (s.stormIntensity != null) stormIntensity = THREE.MathUtils.clamp(Number(s.stormIntensity) || 0, 0, 1)
     if (s.pumps) pumpStates = pumps.map((_, i) => { const value = s.pumps['intake-pump-' + (i + 1)] ?? s.pumps[i]; return value === false ? 'idle' : typeof value === 'string' ? value : value?.status || 'run' })
     if (towerStatus !== current) { applyLamps(lamps, current); setRingStatus(ring, current); towerStatus = current }
     pumps.forEach((p, i) => {
@@ -166,6 +216,16 @@ export function build(opts = {}) {
     for (const p of pumps) if (p.status === 'run') p.rotor.rotation.y += Math.max(0, dt || 0) * 12
     if (current === 'run') waterMat.map.offset.x = -(t * 0.025) % 1
     water.position.y = waterY + Math.sin(t * 1.3) * 0.015
+    const dirty = THREE.MathUtils.clamp((turbidity - 5) / 180 + stormIntensity * 0.72, 0, 1)
+    const raw = new THREE.Color(P.influent).lerp(new THREE.Color('#a87832'), dirty)
+    waterMat.color.copy(raw); riverMat.color.copy(raw)
+    waterMat.opacity = 0.78 + dirty * 0.14; riverMat.opacity = 0.73 + dirty * 0.2
+    if (current === 'run') riverMat.map.offset.x = -(t * (0.04 + stormIntensity * 0.11)) % 1
+    suctionArrows.children.forEach((bead, i) => {
+      const phase = (t * (0.22 + stormIntensity * 0.3) + bead.userData.flow.phase) % 1
+      bead.position.set(-17.4 + phase * 4.5, 1.95 + Math.sin(t * 3 + i) * 0.07, bead.userData.flow.z)
+      bead.visible = current === 'run'
+    })
   }
   updateState(opts)
   return group
