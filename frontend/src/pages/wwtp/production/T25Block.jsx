@@ -50,14 +50,18 @@ export default function T25Block({ pid, predict }) {
     }
   }, [svi])
   const enOpt = useMemo(() => {
-    if (!en?.items) return null
-    const parts = [...en.items.map(x => [x.name, x.kwh, null]), ['峰段', null, en.tou?.peakKwh], ['平段', null, en.tou?.flatKwh], ['谷段', null, en.tou?.valleyKwh]]
+    if (!en?.measured) return null
+    const parts = [
+      ...(en.measured.items || []).map(x => [x.name + ' · 实测', x.kwh, null, 'measured']),
+      ...(en.estimated.items || []).map(x => [x.name + ' · 估算', x.kwh, null, 'estimated']),
+      ['峰段 · 实测', null, en.measured.tou?.peakKwh, 'measured'], ['平段 · 实测', null, en.measured.tou?.flatKwh, 'measured'], ['谷段 · 实测', null, en.measured.tou?.valleyKwh, 'measured'],
+    ]
     return {
       grid: { ...grid, top: 54 }, tooltip: { trigger: 'axis', confine: true },
       legend: { top: 0, itemWidth: 10, itemHeight: 7, textStyle: { fontSize: 11, color: '#a5cbe8' } },
       xAxis: { type: 'category', data: ['分单元 kWh', '分时段 kWh'], axisLabel },
       yAxis: { type: 'value', splitNumber: 3, axisLabel },
-      series: parts.map(([name, unit, tou]) => ({ name, type: 'bar', stack: 'power', barMaxWidth: 70, data: [unit, tou] })),
+      series: parts.map(([name, unit, tou, quality]) => ({ name, type: 'bar', stack: quality, barMaxWidth: 70, data: [unit, tou] })),
     }
   }, [en])
 
@@ -108,7 +112,8 @@ export default function T25Block({ pid, predict }) {
     </HudPanel>
     <HudPanel title="分单元与峰谷电量" icon="zap">
       {enOpt && <HudChart option={enOpt} />}
-      <div className="ck-note">峰 / 平 / 谷电量 {fmt(en?.tou?.peakKwh, 0)} / {fmt(en?.tou?.flatKwh, 0)} / {fmt(en?.tou?.valleyKwh, 0)} kWh · 谷段占比 {fmt(en?.tou?.valleyPct, 1)}% · 估算电费 {fmt(en?.tou?.estCost, 0)} 元。演示口径，非考核。</div>
+      <div className="ck-note">峰 / 平 / 谷电量（实测总表）{fmt(en?.measured?.tou?.peakKwh, 0)} / {fmt(en?.measured?.tou?.flatKwh, 0)} / {fmt(en?.measured?.tou?.valleyKwh, 0)} kWh · 谷段占比 {fmt(en?.tou?.valleyPct, 1)}% · 覆盖率 {fmt(en?.quality?.measuredCoveragePct, 0)}%。</div>
+      <div className="ck-note">时段口径：{en?.tou?.note} 电费按实测总表读数计算，费率为演示值。分项实测 {en?.measured?.items?.length || 0} 项；缺表/残差估算 {en?.estimated?.items?.map(x => `${x.name} ${fmt(x.kwh, 1)} kWh（估算）`).join('；') || '无'}。分时总表缺测时不补造峰平谷值。</div>
     </HudPanel>
     <HudPanel title="SV30 / SVI 与排泥回路" icon="activity">
       {sviOpt ? <HudChart option={sviOpt} /> : <div className="hud-empty">暂无 MLSS 序列</div>}

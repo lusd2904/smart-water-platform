@@ -743,6 +743,7 @@ func (h *H) wwProductionDetail(c *gin.Context) {
 	h.DB.Where("plant_id = ? AND code IN ? AND ts >= ? AND ts <= ?", id, eCodes, start, now).Order("ts").Find(&ePts)
 	bucketMap := map[string]map[string]float64{}
 	eTotals := map[string]float64{}
+	eSamples := map[string]int{}
 	var peakKwh, flatKwh, valleyKwh float64
 	for _, pt := range ePts {
 		lt := pt.TS.In(wwLoc())
@@ -755,6 +756,7 @@ func (h *H) wwProductionDetail(c *gin.Context) {
 		}
 		bucketMap[dim][pt.Code] += pt.Value
 		eTotals[pt.Code] += pt.Value
+		eSamples[pt.Code]++
 		if pt.Code == "power" {
 			hr := lt.Hour()
 			switch {
@@ -787,12 +789,40 @@ func (h *H) wwProductionDetail(c *gin.Context) {
 	totPow := eTotals["power"]
 	subSum := eTotals["power_blower"] + eTotals["power_lift"] + eTotals["power_dewater"] + eTotals["power_dose"]
 	otherPow := math.Max(0, totPow-subSum)
+	measuredItems := []gin.H{}
+	estimatedItems := []gin.H{}
+	energyNames := map[string]string{"power_blower": "鼓风曝气", "power_lift": "进水提升", "power_dewater": "污泥脱水", "power_dose": "加药系统"}
+	for _, code := range []string{"power_blower", "power_lift", "power_dewater", "power_dose"} {
+		item := gin.H{"code": code, "name": energyNames[code], "kwh": r1(eTotals[code]), "status": "missing", "quality": "no_meter", "source": "missing"}
+		if eSamples[code] > 0 {
+			item["status"], item["quality"], item["source"] = "measured", "valid", "metric_points"
+			measuredItems = append(measuredItems, item)
+		} else {
+			estimatedItems = append(estimatedItems, item)
+		}
+	}
+	estimatedItems = append(estimatedItems, gin.H{"code": "power_other", "name": "辅助照明及其他", "kwh": r1(otherPow), "status": "estimated", "quality": "residual_estimate", "source": "total_minus_submeters"})
+	measuredTou := gin.H{"peakKwh": r1(peakKwh), "flatKwh": r1(flatKwh), "valleyKwh": r1(valleyKwh), "quality": "missing", "source": "missing"}
+	if eSamples["power"] > 0 {
+		measuredTou["quality"], measuredTou["source"] = "valid", "metric_points"
+	}
+	measuredCoverage := 0.0
+	coveredMeters := 0
+	for _, code := range eCodes {
+		if eSamples[code] > 0 {
+			coveredMeters++
+		}
+	}
+	measuredCoverage = r1(float64(coveredMeters) / float64(len(eCodes)) * 100)
 	blowerRatio, blowerSrc := h.wwMeasuredBlowerRatio(id)
 	touSum := peakKwh + flatKwh + valleyKwh
 	// 演示峰谷电价：峰 0.98 元/kWh，平 0.65，谷 0.34
 	touCost := peakKwh*0.98 + flatKwh*0.65 + valleyKwh*0.34
 	energySplit := gin.H{
 		"totalPower": r1(totPow), "blowerRatio": r1(blowerRatio * 100), "blowerSource": blowerSrc,
+		"quality":   gin.H{"status": "partial", "measuredCoveragePct": measuredCoverage, "meterCount": len(eCodes), "coveredMeterCount": coveredMeters},
+		"measured":  gin.H{"items": measuredItems, "tou": measuredTou, "totalKwh": r1(totPow)},
+		"estimated": gin.H{"items": estimatedItems, "tou": gin.H{"status": "unavailable", "reason": "缺少分时总电表读数，无法可靠推算峰平谷分布"}},
 		"items": []gin.H{
 			{"code": "power_blower", "name": "鼓风曝气", "kwh": r1(eTotals["power_blower"]), "pct": r1(eTotals["power_blower"] / math.Max(1, totPow) * 100)},
 			{"code": "power_lift", "name": "进水提升", "kwh": r1(eTotals["power_lift"]), "pct": r1(eTotals["power_lift"] / math.Max(1, totPow) * 100)},
@@ -805,7 +835,8 @@ func (h *H) wwProductionDetail(c *gin.Context) {
 			"peakKwh": r1(peakKwh), "flatKwh": r1(flatKwh), "valleyKwh": r1(valleyKwh),
 			"valleyPct": r1(valleyKwh / math.Max(1, touSum) * 100),
 			"estCost":   r1(touCost),
-			"note":      "峰段08-11/17-22(0.98元)、平段(0.65元)、谷段23-07(0.34元)演示口径",
+			"quality":   measuredTou["quality"], "status": "measured", "source": measuredTou["source"],
+			"note": "按厂站当地时区逐条读取 power 总表数据并按峰08-11/17-22、谷23-07、其余平归类；电价 0.98/0.65/0.34 元为演示费率（演示口径，非考核）。无总表读数时不估算峰平谷。",
 		},
 	}
 

@@ -28,12 +28,98 @@ const (
 	vibTrip  = 7.1
 )
 
+type vibrationProfile struct {
+	standardCode, machineGroup string
+	zoneThresholds             gin.H
+	tripThreshold              float64
+}
+
+// Profiles use velocity RMS boundaries for their stated machine group. Unknown
+// equipment receives an explicitly broad fallback and is not ranked together
+// with profiled machines as if the boundaries were interchangeable.
+func deviceVibrationProfile(d *model.Device) vibrationProfile {
+	category := strings.ToLower(d.Category + " " + d.Name)
+	p := vibrationProfile{standardCode: "ISO 10816-3", machineGroup: "unclassified / foundation unknown", tripThreshold: vibTrip, zoneThresholds: gin.H{"aMax": 2.3, "bMax": 4.5, "cMax": 7.1}}
+	switch {
+	case strings.Contains(category, "blower") || strings.Contains(category, "鼓风") || strings.Contains(category, "centrifuge") || strings.Contains(category, "离心"):
+		if d.PowerKW >= 300 {
+			p.machineGroup = "Group 1 / rigid foundation (power-based profile)"
+			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 2.3, "bMax": 4.5, "cMax": 7.1}, 7.1
+		} else {
+			p.machineGroup = "Group 2 / rigid foundation (power-based profile)"
+			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 1.4, "bMax": 2.8, "cMax": 4.5}, 4.5
+		}
+	case strings.Contains(category, "pump") || strings.Contains(category, "泵"):
+		if d.PowerKW >= 300 {
+			p.machineGroup = "Group 1 / rigid foundation (power-based profile)"
+			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 2.3, "bMax": 4.5, "cMax": 7.1}, 7.1
+		} else {
+			p.machineGroup = "Group 2 / rigid foundation (power-based profile)"
+			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 1.4, "bMax": 2.8, "cMax": 4.5}, 4.5
+		}
+	case strings.Contains(category, "mixer") || strings.Contains(category, "搅拌"):
+		p.machineGroup = "Group 2 / rigid foundation (power-based profile)"
+		p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 1.4, "bMax": 2.8, "cMax": 4.5}, 4.5
+	}
+	return p
+}
+
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		a.GET("/devices/:id/phm", h.devicePHM)
 		a.GET("/devices/phm/rank", h.devicePHMRank)
+		a.GET("/devices/vibration-profiles", h.deviceVibrationProfiles)
 		h.eqRegister(a) // 备品备件 / 巡检计划与记录 / 设备 BOM（本文件下半部分）
 	})
+}
+
+func vibrationProfileView(d model.Device) gin.H {
+	p := deviceVibrationProfile(&d)
+	return gin.H{"deviceId": d.ID, "standardCode": p.standardCode, "machineGroup": p.machineGroup, "zoneThresholds": p.zoneThresholds, "thresholdSource": "standard_profile", "isDemo": false}
+}
+
+func vibrationZoneFor(value float64, profile vibrationProfile) string {
+	a, _ := profile.zoneThresholds["aMax"].(float64)
+	b, _ := profile.zoneThresholds["bMax"].(float64)
+	c, _ := profile.zoneThresholds["cMax"].(float64)
+	switch {
+	case value <= a:
+		return "A"
+	case value <= b:
+		return "B"
+	case value <= c:
+		return "C"
+	default:
+		return "D"
+	}
+}
+
+// deviceVibrationProfiles returns profiles only for devices in the caller's plant scope.
+func (h *H) deviceVibrationProfiles(c *gin.Context) {
+	ids := mw.Get(c).PlantIDs
+	var devices []model.Device
+	q := h.DB.Where("plant_id IN ?", ids)
+	if raw := c.Query("ids"); raw != "" {
+		var deviceIDs []uint
+		for _, part := range strings.Split(raw, ",") {
+			id, err := strconv.ParseUint(strings.TrimSpace(part), 10, 64)
+			if err != nil || id == 0 {
+				continue
+			}
+			deviceIDs = append(deviceIDs, uint(id))
+		}
+		if len(deviceIDs) == 0 {
+			resp.OK(c, gin.H{"list": []gin.H{}})
+			return
+		}
+		q = q.Where("id IN ?", deviceIDs)
+	}
+	q.Order("id").Limit(500).Find(&devices)
+	out := make([]gin.H, 0, len(devices))
+	for _, d := range devices {
+		out = append(out, vibrationProfileView(d))
+	}
+	resp.OK(c, gin.H{"list": out})
 }
 
 // linFit 最小二乘：x 为小时偏移，返回斜率、截距、R²
@@ -80,6 +166,11 @@ func (h *H) devicePHM(c *gin.Context) {
 
 // phmCalc 单台设备预测性维护结论
 func (h *H) phmCalc(d *model.Device) gin.H {
+	profile := deviceVibrationProfile(d)
+	alarmThreshold, tripThreshold := 4.5, profile.tripThreshold
+	if profile.machineGroup == "Group 2 / rigid foundation (power-based profile)" {
+		alarmThreshold = 2.8
+	}
 	var rs []model.DeviceReading
 	h.DB.Where("device_id = ? AND code IN ?", d.ID, []string{"vibration", "bearing_temp"}).Order("ts").Find(&rs)
 	var vib, tmp []model.DeviceReading
@@ -91,7 +182,7 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 		}
 	}
 	out := gin.H{"deviceId": d.ID, "code": d.Code, "name": d.Name, "health": d.Health,
-		"alarmThreshold": vibAlarm, "tripThreshold": vibTrip, "method": "振动速度有效值 7 天最小二乘线性回归外推（ISO 10816 阈值）"}
+		"alarmThreshold": alarmThreshold, "tripThreshold": tripThreshold, "standardCode": profile.standardCode, "machineGroup": profile.machineGroup, "zoneThresholds": profile.zoneThresholds, "thresholdSource": "standard_profile", "isDemo": false, "method": "振动速度有效值 7 天最小二乘线性回归外推（按机组分组的 ISO 10816-3 配置档）"}
 	if len(vib) < 24 {
 		// 无在线振动监测：按健康度给出定性结论
 		lvl, adv := "normal", []string{"该设备未接入振动在线监测，按健康度与维保周期管理", "建议纳入月度点检，补测振动/温度"}
@@ -136,7 +227,7 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 		}
 		return (th - level) / slopeDay
 	}
-	dAlarm, dTrip := daysTo(vibAlarm), daysTo(vibTrip)
+	dAlarm, dTrip := daysTo(alarmThreshold), daysTo(tripThreshold)
 
 	// 温升趋势作为辅助证据
 	var tSlope, tLast float64
@@ -153,11 +244,11 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 	lv, concl := "normal", ""
 	var adv []string
 	switch {
-	case level >= vibTrip:
-		lv, concl = "danger", fmt.Sprintf("振动 %.2f mm/s 已超停机阈值 %.1f，存在突发损坏风险", level, vibTrip)
+	case level >= tripThreshold:
+		lv, concl = "danger", fmt.Sprintf("振动 %.2f mm/s 已超停机阈值 %.1f，存在突发损坏风险", level, tripThreshold)
 		adv = []string{"立即切换备用设备并停机检查", "重点检查轴承、联轴器对中、叶轮动平衡", "生成紧急维修工单，24 小时内完成"}
-	case level >= vibAlarm:
-		lv, concl = "warning", fmt.Sprintf("振动 %.2f mm/s 已超报警阈值 %.1f", level, vibAlarm)
+	case level >= alarmThreshold:
+		lv, concl = "warning", fmt.Sprintf("振动 %.2f mm/s 已超报警阈值 %.1f", level, alarmThreshold)
 		if dTrip > 0 {
 			concl += fmt.Sprintf("，按当前趋势约 %.0f 天达到停机阈值", dTrip)
 		}
@@ -203,6 +294,7 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 		rul = 365
 	}
 	out["hasData"] = true
+	out["zone"] = vibrationZoneFor(level, profile)
 	out["level"] = lv
 	out["conclusion"] = concl
 	out["advice"] = adv
@@ -248,6 +340,11 @@ func (h *H) devicePHMRank(c *gin.Context) {
 	}
 	var cs []cand
 	for _, r := range rows {
+		var d model.Device
+		if h.DB.Where("id = ? AND plant_id IN ?", r.DeviceID, ids).First(&d).Error != nil {
+			continue
+		}
+		trip := deviceVibrationProfile(&d).tripThreshold
 		den := r.N*r.Sxx - r.Sx*r.Sx
 		if r.N < 24 || den == 0 {
 			continue
@@ -256,10 +353,10 @@ func (h *H) devicePHMRank(c *gin.Context) {
 		b := (r.Sy - k*r.Sx) / r.N
 		cur, sd := k*r.Mx+b, k*24
 		days := 9999.0
-		if cur >= vibTrip {
+		if cur >= trip {
 			days = 0
 		} else if sd > 0.001 {
-			days = (vibTrip - cur) / sd
+			days = (trip - cur) / sd
 		}
 		cs = append(cs, cand{r.DeviceID, days})
 	}

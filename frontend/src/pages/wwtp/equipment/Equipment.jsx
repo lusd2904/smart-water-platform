@@ -1,6 +1,6 @@
 import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
-import { api } from '../../../api'
+import { api, http } from '../../../api'
 import { useApp } from '../../../ctx'
 import { DataTable, Pager, Drawer, fmt } from '../../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDropdown, HudDeepLink, Icon } from '../../../components/hud'
@@ -13,7 +13,6 @@ import Inspect from './Inspect'
 import '../shared/wwtp.css'
 import './equipment.css'
 import PhmAnalysis, { IsoZoneLegend } from '../pro/PhmAnalysis'
-import { vibrationZone } from '../pro/processModel'
 
 // 设备运维 /wwtp/equipment（E 范式）：顶部页签条 + 各页签「5 张 KPI + 2 行卡片」；台账与办理一律深链业务系统
 export const ST = { plant: '厂内', pump: '泵站', rural: '农污' }
@@ -30,8 +29,6 @@ function HBar({ v }) {
   return <span className="eq-hbar"><i><b style={{ width: `${Math.max(0, Math.min(100, v || 0))}%`, background: hColor(v) }} /></i>
     <span className="num" style={{ color: hColor(v) }}>{fmt(v, 1)}</span></span>
 }
-
-const zoneOf = v => vibrationZone(v)?.code || '—'
 
 // 页签：设备台账/PHM | 备品备件 | 巡检管理
 const TABS = [{ k: 'ledger', t: '设备台账 · 预测性维护' }, { k: 'spares', t: '备品备件' }, { k: 'inspect', t: '巡检管理' }]
@@ -61,6 +58,7 @@ function Ledger() {
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [list, setList] = useState({ list: null, total: 0 })
+  const [vibrationProfiles, setVibrationProfiles] = useState({})
   const [sel, setSel] = useState(null)
   const [tab, setTab] = useState('health')
   const [rank, setRank] = useState(null)
@@ -77,7 +75,15 @@ function Ledger() {
     setList(l => ({ ...l, list: null }))
     const p = { page, size }
     Object.entries(f).forEach(([k, v]) => { if (v) p[k] = k === 'critical' ? 1 : v })
-    api.devices(p).then(setList).catch(() => setList({ list: [], total: 0 }))
+    api.devices(p).then(async pageData => {
+      setList(pageData)
+      const ids = (pageData.list || []).map(d => d.id)
+      if (!ids.length) { setVibrationProfiles({}); return }
+      try {
+        const result = await http.get('/devices/vibration-profiles', { params: { ids: ids.join(',') } })
+        setVibrationProfiles(Object.fromEntries((result.list || []).map(profile => [profile.deviceId, profile])))
+      } catch { setVibrationProfiles({}) }
+    }).catch(() => setList({ list: [], total: 0 }))
   }, [f, page, ver])
 
   const setFilter = (k, v) => { setPage(1); setF(o => ({ ...o, [k]: v })) }
@@ -136,6 +142,12 @@ function Ledger() {
     { k: 'plantId', t: '所属厂站', r: r => plants[r.plantId] || r.plantId },
     { k: 'category', t: '类别' },
     { k: 'powerKw', t: '功率kW', r: r => <span className="num">{fmt(r.powerKw, 1)}</span> },
+    { k: 'vibrationProfile', t: '振动标准 / 分区', w: 250, r: r => {
+      const p = vibrationProfiles[r.id]
+      return p ? <span title={`${p.standardCode} · ${p.machineGroup} · A≤${p.zoneThresholds.aMax} / B≤${p.zoneThresholds.bMax} / C≤${p.zoneThresholds.cMax} mm/s`}>
+        <HudTag c="blue">{p.standardCode}</HudTag> <span>{p.machineGroup}</span><br/><small className="t-muted">A/B/C/D 边界 · {p.thresholdSource}{p.isDemo ? ' · 演示数据' : ''}</small>
+      </span> : <span className="t-muted">标准档加载中 / 未分类</span>
+    } },
     { k: 'installYear', t: '投运', r: r => <span className="num">{r.installYear}</span> },
     { k: 'critical', t: '关键', r: r => r.critical ? <HudTag c="red">关键</HudTag> : <span className="t-muted">--</span> },
     { k: 'status', t: '状态', r: r => stTag(r.status) },
@@ -212,7 +224,7 @@ function Ledger() {
           <span className={'rk' + (i < 3 ? ' top' : '')}>{i + 1}</span>
           <div style={{ minWidth: 0 }}>
             <div className="nm" title={r.name}>{r.name}</div>
-            <div className="sub"><span className="num">{r.code}</span> · {plants[r.device.plantId] || ''} · 振动 <span className="num">{r.current}</span> mm/s · 斜率 <span className="num">{r.slopePerDay > 0 ? '+' : ''}{fmt(r.slopePerDay, 2)}</span>/天</div>
+            <div className="sub"><span className="num">{r.code}</span> · {plants[r.device.plantId] || ''} · {r.machineGroup} · {r.standardCode} · 振动 <span className="num">{r.current}</span> mm/s · {r.zone}区</div>
           </div>
           <div className="hv num" style={{ color: r.daysToTrip >= 0 && r.daysToTrip < 7 ? 'var(--hud-danger)' : r.daysToTrip >= 0 && r.daysToTrip < 30 ? 'var(--hud-orange)' : 'var(--hud-warn)' }}>
             {r.daysToTrip < 0 || r.rulDays >= 365 ? '>365' : fmt(r.rulDays, 1)}<small>天</small></div>
@@ -339,7 +351,7 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
               <button className="hud-btn ai sm" style={{ marginLeft: 'auto' }} disabled={!!wo} onClick={openWo}><Icon n="dispatch" s={13} />一键生成维修工单</button>
             </div>
             <div className="concl">{phm.conclusion}</div>
-            {phm.hasData && <div className="p5a-note"><HudTag c={phm.current >= 4.5 ? 'amber' : 'cyan'}>振动烈度 {zoneOf(phm.current)} 区</HudTag>　参照 GB/T 29531、GB/T 6075 分区思路，2.3 / 4.5 / 7.1 mm/s 为示例边界，须按机型与支承复核。演示口径，非考核。</div>}
+            {phm.hasData && <div className="p5a-note"><HudTag c={phm.zone === 'D' ? 'red' : phm.zone === 'C' ? 'amber' : 'cyan'}>振动烈度 {phm.zone} 区</HudTag>　{phm.standardCode} · {phm.machineGroup} · A≤{phm.zoneThresholds?.aMax} / B≤{phm.zoneThresholds?.bMax} / C≤{phm.zoneThresholds?.cMax} mm/s；来源 {phm.thresholdSource}{phm.isDemo ? ' · 演示数据' : ''}。按设备功率映射的标准配置档，基础条件暂按刚性支承。</div>}
             {phm.hasData && <div className="mt">
               <div><span>当前振动 mm/s</span><b style={{ color: phm.current >= 4.5 ? 'var(--hud-orange)' : 'var(--hud-ok)' }}>{phm.current}</b></div>
               <div><span>趋势 mm/s/天</span><b style={{ color: phm.slopePerDay > 0.05 ? 'var(--hud-warn)' : undefined }}>{phm.slopePerDay > 0 ? '+' : ''}{phm.slopePerDay}</b></div>
