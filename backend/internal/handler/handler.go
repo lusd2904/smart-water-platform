@@ -207,15 +207,127 @@ func (h *H) groupDashboard(c *gin.Context) {
 		cap += p.Capacity
 	}
 	yd, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power", "pac", "carbon", "sludge"}, TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
+	if yd != nil {
+		yd.Columns = append(yd.Columns, dsl.Column{Key: "kwhPerKt", Name: "吨水电耗（千吨口径）", Unit: "kWh/千吨"})
+		for _, row := range yd.Rows {
+			row["kwhPerKt"] = nil
+			p, pOK := row["power"].(float64)
+			q, qOK := row["inflow"].(float64)
+			if pOK && qOK && q > 0 {
+				row["kwhPerKt"] = math.Round(p/q*1_000_000) / 1000
+			}
+		}
+	}
 	byPlant, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power", "cod_out", "nh3_out", "tn_out", "tp_out"}, GroupBy: "plant", TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
 	trend, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power"}, GroupBy: "time", Granularity: "day", TimeRange: dsl.TimeRange{Preset: "last_30d"}}, ids)
+	type t29i13LivePoint struct {
+		PointID   uint      `json:"pointId"`
+		PlantID   uint      `json:"plantId"`
+		PointCode string    `json:"pointCode"`
+		Value     float64   `json:"value"`
+		RecvTS    time.Time `json:"recvTs"`
+		SampleSec int       `json:"-"`
+	}
+	type t29i13LiveMetric struct {
+		Key     string
+		Code    string
+		Aliases []string
+		Unit    string
+	}
+	t29i13Metrics := []t29i13LiveMetric{
+		{Key: "inflow", Code: "inflow", Aliases: []string{"flow_in"}, Unit: "m³/h"},
+		{Key: "power", Code: "power", Unit: "kWh"},
+		{Key: "cod", Code: "cod_out", Unit: "mg/L"},
+		{Key: "nh3", Code: "nh3_out", Unit: "mg/L"},
+		{Key: "tn", Code: "tn_out", Unit: "mg/L"},
+		{Key: "tp", Code: "tp_out", Unit: "mg/L"},
+	}
+	t29i13Live := gin.H{"source": "missing", "isDemo": false, "asOf": nil, "points": []gin.H{}}
+	t29i13Latest := make([]t29i13LivePoint, 0)
+	if len(ids) > 0 {
+		if err := h.DB.Raw(`SELECT point_id, plant_id, point_code, value, recv_ts FROM iot_point_latest
+			WHERE plant_id IN ? AND source = 'mqtt' AND q = 0
+			AND value IS NOT NULL
+			ORDER BY recv_ts DESC, point_id DESC`, ids).Scan(&t29i13Latest).Error; err != nil {
+			t29i13Latest = nil
+		} else if len(t29i13Latest) > 0 {
+			t29i13PointIDs := make([]uint, 0, len(t29i13Latest))
+			for _, point := range t29i13Latest {
+				t29i13PointIDs = append(t29i13PointIDs, point.PointID)
+			}
+			type t29i13SamplePeriod struct {
+				PointID   uint
+				SampleSec int
+			}
+			t29i13Periods := make([]t29i13SamplePeriod, 0)
+			if err := h.DB.Raw(`SELECT b.target_id AS point_id, MAX(p.sample_sec) AS sample_sec
+				FROM iot_bind AS b JOIN iot_property AS p ON p.product_key = b.product_key AND p.code = b.prop_code
+				WHERE b.target = 'monitor' AND b.target_id IN ? GROUP BY b.target_id`, t29i13PointIDs).Scan(&t29i13Periods).Error; err == nil {
+				t29i13PeriodByID := make(map[uint]int, len(t29i13Periods))
+				for _, period := range t29i13Periods {
+					t29i13PeriodByID[period.PointID] = period.SampleSec
+				}
+				for i := range t29i13Latest {
+					t29i13Latest[i].SampleSec = t29i13PeriodByID[t29i13Latest[i].PointID]
+				}
+			}
+		}
+	}
+	t29i13Fresh := make([]t29i13LivePoint, 0, len(t29i13Latest))
+	t29i13Now := time.Now()
+	for _, point := range t29i13Latest {
+		t29i13FreshFor := 15 * time.Minute
+		if t29i13Period := time.Duration(point.SampleSec*3) * time.Second; t29i13Period > t29i13FreshFor {
+			t29i13FreshFor = t29i13Period
+		}
+		if point.RecvTS.IsZero() || t29i13Now.Sub(point.RecvTS) > t29i13FreshFor {
+			continue
+		}
+		t29i13Fresh = append(t29i13Fresh, point)
+	}
+	var t29i13AsOf *time.Time
+	t29i13LivePoints := make([]gin.H, 0, len(t29i13Fresh))
+	for _, point := range t29i13Fresh {
+		t29i13PointTime := point.RecvTS
+		t29i13LivePoints = append(t29i13LivePoints, gin.H{
+			"pointId": point.PointID, "plantId": point.PlantID, "pointCode": point.PointCode,
+			"value": point.Value, "source": "measured", "isDemo": false, "asOf": t29i13PointTime,
+		})
+		if t29i13AsOf == nil {
+			t29i13AsOf = &t29i13PointTime
+		}
+	}
+	t29i13Live["points"] = t29i13LivePoints
+	for _, metric := range t29i13Metrics {
+		value := gin.H{"value": nil, "unit": metric.Unit, "source": "missing", "isDemo": false, "asOf": nil}
+		for _, point := range t29i13Fresh {
+			matches := point.PointCode == metric.Code
+			for _, alias := range metric.Aliases {
+				matches = matches || point.PointCode == alias
+			}
+			if !matches {
+				continue
+			}
+			t29i13PointTime := point.RecvTS
+			value["value"] = point.Value
+			value["plantId"] = point.PlantID
+			value["source"] = "measured"
+			value["asOf"] = t29i13PointTime
+			break
+		}
+		t29i13Live[metric.Key] = value
+	}
+	if len(t29i13Fresh) > 0 {
+		t29i13Live["source"] = "measured"
+		t29i13Live["asOf"] = t29i13AsOf
+	}
 	var openAlarms, aiAlarms, woPending int64
 	h.DB.Model(&model.Alarm{}).Where("plant_id IN ? AND status <> 'closed'", ids).Count(&openAlarms)
 	h.DB.Model(&model.Alarm{}).Where("plant_id IN ? AND status <> 'closed' AND source = 'ai'", ids).Count(&aiAlarms)
 	h.DB.Model(&model.WorkOrder{}).Where("plant_id IN ? AND status <> 'done'", ids).Count(&woPending)
 	var orgs []model.Org
 	h.DB.Where("path LIKE ? AND type = 'plant'", sc.Org.Path+"%").Find(&orgs)
-	resp.OK(c, gin.H{"org": sc.Org, "plantCount": len(plants), "capacity": cap, "yesterday": yd, "byPlant": byPlant, "trend": trend,
+	resp.OK(c, gin.H{"org": sc.Org, "plantCount": len(plants), "capacity": cap, "yesterday": yd, "byPlant": byPlant, "trend": trend, "live": t29i13Live,
 		"openAlarms": openAlarms, "aiAlarms": aiAlarms, "pendingWorkOrders": woPending, "plants": plants, "plantOrgs": orgs})
 }
 
