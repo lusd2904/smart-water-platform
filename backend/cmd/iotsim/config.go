@@ -32,6 +32,7 @@ type Config struct {
 	FallbackCatalog bool
 	Seed            int64
 	DryRun          bool
+	t29i2OneShot    bool
 }
 
 // LoadConfig 从环境变量加载模拟器配置，缺省值可直接用于本地演示
@@ -106,16 +107,17 @@ func LoadConfig() Config {
 		FallbackCatalog: envBool("SW_IOT_SIM_FALLBACK_CATALOG", true),
 		Seed:            envInt64("SW_IOT_SIM_SEED", 20261210),
 		DryRun:          envBool("SW_IOT_SIM_DRY_RUN", false),
+		t29i2OneShot:    envBool("IOTSIM_ONESHOT", true),
 	}
 }
 
 // Summary 返回脱敏后的配置摘要，用于启动日志（不包含密码与 DSN）
 func (c Config) Summary() string {
 	return fmt.Sprintf(
-		"dbDriver=%s mqtt=%s clientId=%s qos=%d prefix=%s timeScale=%.2f minInterval=%ds deviceScale=%.2f maxDevices=%d offlineRate=%.3f faultRate=%.3f rainMode=%s dryRun=%v",
+		"dbDriver=%s mqtt=%s clientId=%s qos=%d prefix=%s timeScale=%.2f minInterval=%ds deviceScale=%.2f maxDevices=%d offlineRate=%.3f faultRate=%.3f rainMode=%s dryRun=%v oneShot=%v",
 		c.DBDriver, c.MQTTURL, c.ClientID, c.QoS, c.TopicPrefix,
 		c.TimeScale, c.MinIntervalSec, c.DeviceScale, c.MaxDevices,
-		c.OfflineRate, c.FaultRate, c.RainMode, c.DryRun,
+		c.OfflineRate, c.FaultRate, c.RainMode, c.DryRun, c.t29i2OneShot,
 	)
 }
 

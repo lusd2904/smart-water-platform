@@ -1,4 +1,4 @@
-// 智慧水务物联网设备模拟器入口：连接只读数据库与 EMQX，按物模型周期发布全板块遥测报文
+// 智慧水务物联网设备模拟器入口：连接只读数据库与 EMQX，默认发布一轮全板块遥测报文
 package main
 
 import (
@@ -50,6 +50,11 @@ func main() {
 		snap.Source, len(snap.Products), len(snap.Devices), len(snap.Adapters))
 
 	runner.Run(ctx)
+	if cfg.t29i2OneShot && ctx.Err() == nil {
+		runner.MaybeLogStats(time.Now().In(cstZone))
+		log.Println("iot-sim 单轮发布完成，等待停止信号；设置 IOTSIM_ONESHOT=false 可启用周期发布")
+		<-ctx.Done()
+	}
 	log.Println("iot-sim stopped")
 }
 

@@ -171,8 +171,13 @@ func effectiveSampleSec(sampleSec int, cfg Config) int {
 	return scaled
 }
 
-// Run 启动周期调度主循环，直到 ctx 取消
+// Run 默认发布一轮后返回；关闭单轮模式时持续调度，直到 ctx 取消
 func (r *Runner) Run(ctx context.Context) {
+	if r.cfg.t29i2OneShot {
+		r.t29i2RunOnce(ctx, time.Now().In(cstZone))
+		return
+	}
+
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
@@ -189,6 +194,26 @@ func (r *Runner) Run(ctx context.Context) {
 			r.Step(now)
 			r.MaybeLogStats(now)
 		}
+	}
+}
+
+// t29i2RunOnce 合并同设备的不同采样周期，只发布一包完整测点和一轮适配器心跳。
+func (r *Runner) t29i2RunOnce(ctx context.Context, now time.Time) {
+	r.mu.Lock()
+	snap := r.snap
+	r.mu.Unlock()
+
+	for _, dev := range snap.Devices {
+		if ctx.Err() != nil {
+			return
+		}
+		props := FilterPropertiesForDevice(snap.PropsByProduct[dev.ProductKey], dev.PlantProcess)
+		if len(props) > 0 {
+			r.t29i2Publish(dev, props, now)
+		}
+	}
+	if ctx.Err() == nil {
+		r.emitAdapterHeartbeats(now, snap.Adapters, snap.Devices, snap.PropsByProduct)
 	}
 }
 
@@ -212,41 +237,45 @@ func (r *Runner) Step(now time.Time) {
 	r.mu.Unlock()
 
 	for _, b := range due {
-		r.mu.Lock()
-		r.seqByDevice[b.dev.IOTCode]++
-		seq := r.seqByDevice[b.dev.IOTCode]
-		pts := r.signal.GeneratePoints(b.dev, b.props, now, r.rng)
-		r.mu.Unlock()
-
-		payloads, buffered := r.faults.Apply(b.dev, b.props, pts, now, seq, r.cfg.TimeScale)
-		if buffered {
-			r.mu.Lock()
-			r.stats.BufferedCount++
-			r.mu.Unlock()
-			continue
-		}
-
-		topic := BuildTelemetryTopic(r.cfg.TopicPrefix, b.dev.PlantCode, b.dev.ProductKey, b.dev.IOTCode)
-		for _, pl := range payloads {
-			raw, err := json.Marshal(pl)
-			if err != nil {
-				r.incError()
-				continue
-			}
-			if err := r.pub.Publish(topic, r.cfg.QoS, raw); err != nil {
-				r.incError()
-				continue
-			}
-			r.mu.Lock()
-			r.stats.PublishedCount++
-			if pl.Backfill {
-				r.stats.BackfillCount++
-			}
-			r.mu.Unlock()
-		}
+		r.t29i2Publish(b.dev, b.props, now)
 	}
 
 	r.emitAdapterHeartbeats(now, adapters, devices, propsByProd)
+}
+
+func (r *Runner) t29i2Publish(dev SimDevice, props []PropertySpec, now time.Time) {
+	r.mu.Lock()
+	r.seqByDevice[dev.IOTCode]++
+	seq := r.seqByDevice[dev.IOTCode]
+	pts := r.signal.GeneratePoints(dev, props, now, r.rng)
+	r.mu.Unlock()
+
+	payloads, buffered := r.faults.Apply(dev, props, pts, now, seq, r.cfg.TimeScale)
+	if buffered {
+		r.mu.Lock()
+		r.stats.BufferedCount++
+		r.mu.Unlock()
+		return
+	}
+
+	topic := BuildTelemetryTopic(r.cfg.TopicPrefix, dev.PlantCode, dev.ProductKey, dev.IOTCode)
+	for _, pl := range payloads {
+		raw, err := json.Marshal(pl)
+		if err != nil {
+			r.incError()
+			continue
+		}
+		if err := r.pub.Publish(topic, r.cfg.QoS, raw); err != nil {
+			r.incError()
+			continue
+		}
+		r.mu.Lock()
+		r.stats.PublishedCount++
+		if pl.Backfill {
+			r.stats.BackfillCount++
+		}
+		r.mu.Unlock()
+	}
 }
 
 func (r *Runner) emitAdapterHeartbeats(now time.Time, adapters []AdapterSpec, devices []SimDevice, propsByProd map[string][]PropertySpec) {
