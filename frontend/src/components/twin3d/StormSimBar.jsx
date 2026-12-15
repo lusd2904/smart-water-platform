@@ -27,6 +27,34 @@ const scopeMetrics = {
     { label: '立交积水', value: h => Math.round(h.flood.underpassDepthCm) + ' cm' },
     { label: '入库洪峰', value: h => h.hydro.reservoirInflowMult.toFixed(2) + '×' },
   ],
+  wwtp: [
+    { label: '进水增幅', value: h => '+' + Math.round(h.wwtp.inflowBoostPct) + '%' },
+    { label: '超越风险', value: h => Math.round(h.wwtp.bypassRisk * 100) + '%' },
+  ],
+  supply: [
+    { label: '原水浊度', value: h => Math.round(h.supply.rawTurbidityNtu) + ' NTU' },
+    { label: '混凝倍数', value: h => h.supply.coagulantFactor.toFixed(1) + '×' },
+  ],
+  rural: [
+    { label: '径流倍数', value: h => h.rural.runoffMult.toFixed(1) + '×' },
+    { label: '湿地抬升', value: h => h.rural.wetlandRiseM.toFixed(2) + ' m' },
+  ],
+  gate: [
+    { label: '建议闸门', value: h => Math.round(h.hydro.gateOpenSuggest * 100) + '%' },
+    { label: '入库洪峰', value: h => h.hydro.reservoirInflowMult.toFixed(2) + '×' },
+  ],
+  levee: [
+    { label: '河位抬升', value: h => h.levee.riverRiseM.toFixed(2) + ' m' },
+    { label: '管涌风险', value: h => Math.round(h.levee.pipingRisk * 100) + '%' },
+  ],
+  quality: [
+    { label: '原水浊度', value: h => Math.round(h.supply.rawTurbidityNtu) + ' NTU' },
+    { label: '反冲加速', value: h => h.supply.backwashFreqMult.toFixed(1) + '×' },
+  ],
+  dma: [
+    { label: '管网压力', value: h => Math.round(h.pipe.pressureKpa) + ' kPa' },
+    { label: '管网充盈度', value: h => Math.round(h.pipe.fillRatio * 100) + '%' },
+  ],
 }
 
 export function StormSimBar({ scope = 'flood', compact = false, className = '' }) {
@@ -34,12 +62,12 @@ export function StormSimBar({ scope = 'flood', compact = false, className = '' }
   const metrics = scopeMetrics[scope] || scopeMetrics.flood
   const barClass = 'storm-sim-bar' + (compact ? ' is-compact' : '') + (className ? ' ' + className : '')
   return (
-    <section className={barClass} aria-label="本地暴雨一体化推演控制">
+    <section className={barClass} aria-label="本地暴雨一体化推演控制" data-weather-tier={hydraulics.weatherTier}>
       <div className="storm-sim-main">
         <div className="storm-sim-title"><span className="storm-sim-live" aria-hidden="true" /><span>暴雨情景</span></div>
         <div className="storm-sim-presets" role="group" aria-label="暴雨情景预设">
           {STORM_PRESETS.map(preset => (
-            <button className={'storm-sim-preset' + (state.preset === preset.key ? ' is-active' : '')} type="button" key={preset.key} aria-pressed={state.preset === preset.key} onClick={() => setPreset(preset.key)}>{preset.label}</button>
+            <button className={'storm-sim-preset storm-sim-tier-' + preset.key + (state.preset === preset.key ? ' is-active' : '')} type="button" key={preset.key} aria-pressed={state.preset === preset.key} onClick={() => setPreset(preset.key)} title={preset.rainMmH + ' mm/h · ' + preset.durationH.toFixed(1) + ' h'}>{preset.label}</button>
           ))}
         </div>
         <button className={'storm-sim-play' + (state.playing ? ' is-playing' : '')} type="button" onClick={togglePlay} aria-pressed={state.playing}>
