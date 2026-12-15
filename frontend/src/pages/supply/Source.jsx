@@ -14,6 +14,7 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import { useApi } from '../../api'
 import { supApi } from './api'
 import EightMapsBar from './EightMapsBar'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupField, SupRole, usePerm, supLoadColor, supRateColor, SUP_LEGEND, supGrad, SUP_C,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supLimit,
@@ -28,6 +29,41 @@ const CLS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ']
 const loadCls = v => v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
 const PLANT_STAGE_STYLE = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 0, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
+const HUD_GLASS = { background: 'rgba(11,26,49,.56)' }
+const STORM_BANDS = [[8, '小雨'], [18, '中雨'], [35, '大雨'], [50, '暴雨'], [70, '大暴雨'], [Infinity, '特大暴雨']]
+function stormGrade(rainMmH) {
+  const rain = Number(rainMmH) || 0
+  if (rain <= 0) return { level: 0, name: '晴天基准' }
+  const index = STORM_BANDS.findIndex(([max]) => rain < max)
+  const i = index < 0 ? STORM_BANDS.length - 1 : index
+  return { level: i + 1, name: STORM_BANDS[i][1] }
+}
+function supplyStormAdvice(rainMmH, durationH, measuredTurb) {
+  const rain = Math.max(0, Number(rainMmH) || 0)
+  const hours = Math.max(0, Number(durationH) || 0)
+  const intensity = Math.min(1, rain / 100)
+  const lag = 1 - Math.exp(-(hours || 0.2) / 1.35)
+  const turbUp = rain <= 0 ? 0 : Math.round((8 + 92 * Math.pow(intensity, 1.05)) * (0.35 + 0.65 * Math.max(lag, 0.12)))
+  const measured = Number(measuredTurb)
+  const expect = Number.isFinite(measured) ? Math.round((measured + turbUp) * 10) / 10 : null
+  const dose = rain <= 0 ? 0 : Math.round((0.3 + turbUp / 16) * 10) / 10
+  const backwash = turbUp >= 48 || rain >= 50 ? '立即准备反冲洗，缩短滤程' : turbUp >= 16 || rain >= 18 ? '水损上升时启动反冲洗' : '维持常规反冲洗周期'
+  return { turbUp, expect, dose, backwash }
+}
+function RawStormStrip({ storm, measuredTurb }) {
+  const rain = Number(storm.state?.rainMmH) || 0
+  if (rain <= 0) return null
+  const grade = stormGrade(rain)
+  const advice = supplyStormAdvice(rain, storm.state?.durationH, measuredTurb)
+  return <div role="status" aria-label="本地暴雨原水推演（非实测）" style={{ flex: 'none', display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'center', marginTop: 8, padding: '6px 10px', borderRadius: 8, border: '1px solid rgba(251,191,36,.45)', background: 'rgba(69,36,8,.42)', color: '#fde68a', fontSize: 12, lineHeight: 1.45 }}>
+    <b style={{ color: '#fbbf24' }}>本地暴雨原水推演（非实测）</b>
+    <span>{grade.level}/6 档 · {grade.name} · {Math.round(rain)} mm/h · 历时 {(Number(storm.state?.durationH) || 0).toFixed(1)}/6.0 h</span>
+    <span>原水浊度预计 +{advice.turbUp} NTU{advice.expect != null ? `（约 ${fmt(advice.expect, 1)} NTU）` : ''}</span>
+    <span>混凝剂投加增量 +{fmt(advice.dose, 1)} mg/L</span>
+    <span>反冲洗：{advice.backwash}</span>
+    <span>与水厂三维读取同一本地暴雨状态，不替代在线四项实测</span>
+  </div>
+}
 
 export default function Source() {
   const { pathname, search } = useLocation()
@@ -42,6 +78,7 @@ export default function Source() {
 // ---------------- 视图一：原水一张图（X42 + S01 + X43） ----------------
 function RawWaterView({ onSwitch }) {
   const raw = useApi(() => supApi.rawWater(), [])
+  const storm = useStormSim()
   const perm = usePerm(supApi.perm)
   const d = raw.data
   const k = d?.kpi || {}
@@ -159,11 +196,11 @@ function RawWaterView({ onSwitch }) {
   </HudKpis>
 
   const left = <>
-    <HudPanel title="取水许可台账与切换状态(S01)" icon="clipboard" flex={1.1} ext={<SupRole perm={perm} />}>
+    <HudPanel title="取水许可台账与切换状态(S01)" icon="clipboard" flex={1.1} ext={<SupRole perm={perm} />} style={HUD_GLASS}>
       <div className="sup-tb"><DataTable columns={srcCols} rows={sources} selected={curSrc?.id} onRow={r => pick(r.id)} /></div>
       <div className="sup-mute" style={{ marginTop: 6 }}>{d?.caliber}</div>
     </HudPanel>
-    <HudPanel title="原水泵站运行(X42)" icon="pump" flex={0.9}>
+    <HudPanel title="原水泵站运行(X42)" icon="pump" flex={0.9} style={HUD_GLASS}>
       <div className="sup-cards" style={{ gridTemplateColumns: '1fr' }}>
         {(d?.rawPumps || []).map(p => <div key={p.id} className="sup-card">
           <div className="t"><b>{p.name}</b><HudTag c={p.status === 'running' ? 'green' : 'gray'}>{p.status === 'running' ? '运行' : '待命'}</HudTag></div>
@@ -174,7 +211,8 @@ function RawWaterView({ onSwitch }) {
   </>
 
   const right = <>
-    <HudPanel title={curSrc ? `${curSrc.name} · 在线四项(X43)` : '水源监测'} icon="flask" flex="none">
+    <HudPanel title={curSrc ? `${curSrc.name} · 在线四项(X43)` : '水源监测'} icon="flask" flex="none" style={HUD_GLASS}>
+      <div style={{ marginBottom: 6 }}><HudTag c="yellow">ext_seed 在线四项演示口径 · 非考核</HudTag></div>
       {curSrc ? <HudKv cols={3} items={[
         { k: '原水浊度', v: curSrc.turb, unit: 'NTU', n: 2 },
         { k: '前加氯/余氯', v: curSrc.cl, unit: 'mg/L', n: 2 },
@@ -183,17 +221,17 @@ function RawWaterView({ onSwitch }) {
         { k: '藻密度 / 嗅味', v: `${fmt(curSrc.algae, 0)} / ${curSrc.odorLevel}级` },
         { k: '许可余量', v: curSrc.remainWanM3, unit: '万m³', n: 0, color: SUP_C.aqua },
       ]} /> : <div className="hud-empty">暂无水源</div>}
+      <RawStormStrip storm={storm} measuredTurb={curSrc?.turb} />
     </HudPanel>
-    <HudPanel title={curSrc ? `${curSrc.name} · 近 24h 水质趋势` : '24h 趋势'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}>
+    <HudPanel title={curSrc ? `${curSrc.name} · 近 24h 水质趋势` : '24h 趋势'} icon="activity" flex={1} style={HUD_GLASS} bodyStyle={{ padding: '6px 8px' }}>
       {serO ? <Chart option={serO} /> : <div className="hud-empty">{ser.error || '加载中…'}</div>}
     </HudPanel>
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
-    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 在线四项演示口径 · 非考核</HudTag></div>
     <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" />
     <EightMapsBar active="raw" stage extra={<SupSeg value="raw" onChange={onSwitch} options={[['raw', '原水一张图'], ['plant', '制水生产']]} />} />
-    <SupFloat pos="tl" style={{ top: 162 }}>
+    <SupFloat pos="tl" style={{ top: 168, left: 424, maxWidth: 320, background: 'rgba(11,26,49,.5)' }}>
       <div className="row">
         <span className="sup-lg"><i className="ln" style={{ background: '#38bdf8' }} />主供原水管</span>
         <span className="sup-lg"><i className="ln" style={{ background: '#fb923c' }} />备用水源连线</span>
@@ -215,6 +253,7 @@ function RawWaterView({ onSwitch }) {
 function PlantProcessView({ onSwitch }) {
   const sv = useApi(() => supApi.source(), [])
   const raw = useApi(() => supApi.rawWater(), [])
+  const storm = useStormSim()
   const perm = usePerm(supApi.perm)
   const d = sv.data
   const k = d?.kpi || {}
@@ -276,8 +315,9 @@ function PlantProcessView({ onSwitch }) {
   const lc = k.load != null ? supLoadColor(k.load) : undefined
   const qc = k.qualityRate != null ? supRateColor(k.qualityRate) : undefined
 
+  const measuredRawTurb = raw.data?.sources?.[0]?.turb
   return <div className="sup-ce sup-source-page">
-    <div style={{ position: 'absolute', top: 74, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed / 估算过程值 · 演示口径 · 非考核</HudTag></div>
+    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><HudTag c="yellow">ext_seed / 估算过程值 · 演示口径 · 非考核</HudTag></div>
     <EightMapsBar active="plant" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>切换视图</span>
       <SupSeg value="plant" onChange={onSwitch} options={[['raw', '原水一张图(X42)'], ['plant', '制水与GB 5749']]} />
@@ -310,6 +350,7 @@ function PlantProcessView({ onSwitch }) {
           <button type="button" className={plantView === '2d' && processTab === 'trend' ? 'on' : ''} aria-pressed={plantView === '2d' && processTab === 'trend'} onClick={() => { setPlantView('2d'); setProcessTab('trend'); setImmersive(false) }}>过程趋势</button>
           <button type="button" className={'sup-3d-full-toggle' + (immersive ? ' sup-source-return' : '')} aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '← 返回制水生产' : plantView === '3d' ? '全屏沉浸' : '展开工艺'}</button>
         </div>}>
+        <RawStormStrip storm={storm} measuredTurb={measuredRawTurb ?? cur?.turb} />
         {plantView === '3d' ? <div className="sup-3d-wrap">
           <Suspense fallback={<div className="loading">自来水厂三维孪生加载中…</div>}>
             <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} immersive={immersive} />
@@ -331,7 +372,7 @@ function PlantProcessView({ onSwitch }) {
         </>}
       </HudPanel>
 
-      <HudPanel title="水厂运行列表（点击切换）" icon="factory" ext={<SupRole perm={perm} />}>
+      <HudPanel title="水厂运行列表（点击切换）" icon="factory" ext={<SupRole perm={perm} />} style={HUD_GLASS}>
         {!d ? loading : <div className="sup-cards" style={{ gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}>
           {plants.map(p => <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
             <div className="t"><b title={p.name}>{p.name}</b>{p.ok ? <HudTag c="green">达标</HudTag> : <HudTag c="red">超标</HudTag>}</div>
@@ -341,7 +382,7 @@ function PlantProcessView({ onSwitch }) {
         </div>}
       </HudPanel>
 
-      <HudPanel title={cur ? `${cur.name} · 出厂水 GB 5749-2022 全项(S03/X44)` : 'GB 5749 全项'} icon="flask"
+      <HudPanel title={cur ? `${cur.name} · 出厂水 GB 5749-2022 全项(S03/X44)` : 'GB 5749 全项'} icon="flask" style={HUD_GLASS}
         ext={<HudTag c={gb.allPass ? 'green' : !gb.hasLabData && !gb.testedCount ? 'yellow' : 'red'}>{gb.allPass ? '全部合格' : !gb.hasLabData && !gb.testedCount ? '待化验 · 无检测数据' : `超标 ${gb.fail || 0} 项`}</HudTag>}>
         <div className="sup-tb"><DataTable columns={gbCols} rows={gb.items} rowKey="id" /></div>
         <div className="sup-mute" style={{ marginTop: 4 }}>{gb.standard}</div>

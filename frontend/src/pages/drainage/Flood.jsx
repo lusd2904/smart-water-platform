@@ -15,8 +15,18 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import { WaterlogManholePanel, FloodDeployPanel, FloodEventsPanel } from './flood/FloodPanels'
 import { FLOOD_DEPTH_CM, SOURCE_META, isFreshIot, pointSourceMeta, currentWaterlog, waterlogLevel as depthLevel } from './flood/waterlog'
 import { JointPanel } from './flood/JointPanel'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import './drainage.css'
 import './drainage-hud.css'
+
+const STORM_BANDS = [[8, '小雨'], [18, '中雨'], [35, '大雨'], [50, '暴雨'], [70, '大暴雨'], [Infinity, '特大暴雨']]
+function stormGrade(rainMmH) {
+  const rain = Number(rainMmH) || 0
+  if (rain <= 0) return { level: 0, name: '晴天基准' }
+  const index = STORM_BANDS.findIndex(([max]) => rain < max)
+  const i = index < 0 ? STORM_BANDS.length - 1 : index
+  return { level: i + 1, name: STORM_BANDS[i][1] }
+}
 
 const UnderpassFlood3D = lazy(() => import('./flood3d/UnderpassFlood3D'))
 
@@ -65,6 +75,7 @@ export default function Flood() {
   const [draftBusy, setDraftBusy] = useState(false)
   const [stageMode, setStageMode] = useState('map')
   const [toast, say] = useToast()
+  const storm = useStormSim()
 
   const m = useMap3D({ zoom: 10.5 })
   const { map, ml, ready } = m
@@ -309,6 +320,11 @@ export default function Flood() {
   const radFrame = rad.data?.frames?.[radIdx]
   const res = o?.resSum || {}
   const sourceCounts = displayPts.reduce((counts, p) => { counts[p.source] = (counts[p.source] || 0) + 1; return counts }, {})
+  const stormRain = Number(storm.state?.rainMmH) || 0
+  const stormGradeNow = stormGrade(stormRain)
+  const simUnderpassCm = Math.round(Number(storm.hydraulics?.flood?.underpassDepthCm) || 0)
+  const simBackwaterM = Number(storm.hydraulics?.flood?.riverBackwaterM) || 0
+  const simPlume = Number(storm.hydraulics?.flood?.csoPlumeIntensity) || 0
   const planItems = o ? [...o.plans].reverse().map(p => ({
     id: p.level, p, lv: p.level, tag: <HudTag c={LV_TAG[p.level]}>{LEVEL_NAME[p.level]}</HudTag>,
     title: `${p.name} · 雨强≥${p.rain}mm/h 或 ≥${p.points}处>${p.depth}cm`, time: sugLevel === p.level ? '建议' : '',
@@ -329,7 +345,7 @@ export default function Flood() {
       <HudKpi k='建议响应预案' icon='shield' v={o ? (sugLevel ? LEVEL_NAME[sugLevel] : '未达条件') : null} color={sugLevel ? LEVEL_COLOR[sugLevel] : 'var(--hud-ok)'} glow={sugLevel && sugLevel <= 2 ? 'danger' : undefined} sub={typ.data ? `${typ.data.stormName?.slice(0, 9)} 距${fmt(typ.data.distKm, 0)}km` : modeTxt} />
     </HudKpis>
 
-    <div className='drh-grid' style={{ gridTemplateColumns: '415px minmax(0,1fr) 435px' }}>
+    <div className='drh-grid' style={{ gridTemplateColumns: 'minmax(300px, 380px) minmax(420px, 1fr) minmax(320px, 400px)' }}>
       <div className='drh-col'>
         <HudPanel title='降雨过程（GB/T 28592 着色）' icon='cloudRain' ext={<span>{rg.data?.standard || 'GB/T 28592-2012'}</span>} flex={0.75}>
           {rainO ? <HudChart option={rainO} onClick={onChartClick} /> : <div className='hud-skel' style={{ flex: 1 }} />}
@@ -375,36 +391,43 @@ export default function Flood() {
       <HudPanel title='城市内涝积水与联排态势一张图' icon='map' noPad flex={1}
         ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{modeTxt} · 实时预警 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%<P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" compact /></span>}>
         <div className='drh-mapwrap' style={{ display: 'flex', flexDirection: 'column' }}>
-          <div className='drh-bar' style={{ position: 'relative', zIndex: 5, flex: 'none', padding: '6px 10px', background: 'rgba(6,19,38,0.85)', pointerEvents: 'auto' }}>
+          <div className='drh-bar' style={{ position: 'relative', zIndex: 5, flex: 'none', padding: '6px 10px', background: 'rgba(6,19,38,0.72)', pointerEvents: 'auto' }}>
             <HudSeg items={[{ k: 'map', t: '🗺️ 防汛态势图' }, { k: '3d', t: '🌊 下凹立交 3D 实景' }]} value={stageMode} onChange={setStageMode} />
+            {stageMode === '3d' && <button type='button' className='hud-btn sm' onClick={() => setStageMode('map')}>返回防汛态势图</button>}
+          </div>
+          <div role='status' aria-label='本地暴雨推演（非实测）' style={{ flex: 'none', display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'center', margin: '0 8px 6px', padding: '6px 10px', borderRadius: 8, border: '1px solid rgba(251,191,36,.45)', background: 'rgba(69,36,8,.55)', color: '#fde68a', fontSize: 12, lineHeight: 1.45 }}>
+            <b style={{ color: '#fbbf24' }}>本地暴雨推演（非实测）</b>
+            <span>{stormRain > 0 ? `${stormGradeNow.level}/6 档 · ${stormGradeNow.name}` : '晴天基准 · 推演待命'} · {Math.round(stormRain)} mm/h · 历时 {(Number(storm.state?.durationH) || 0).toFixed(1)}/6.0 h</span>
+            <span>立交积水参考 {simUnderpassCm} cm</span>
+            <span>排口顶托 {simBackwaterM.toFixed(2)} m · 溢流强度 {Math.round(simPlume * 100)}%</span>
+            <span>与立交 3D、排口顶托读取同一本地状态；不计入实时 iot / fresh 红黄预警</span>
           </div>
           {stageMode === 'map' ? <div style={{ flex: 1, minHeight: 0, position: 'relative' }}><Map3D m={m} right={12} bottom={-40}>
-            <div className='drh-ovl tl drh-float'>
+            <div className='drh-ovl tl drh-float' style={{ maxWidth: '38%', background: 'rgba(11,26,49,.5)', boxSizing: 'border-box' }}>
               <div className='row'><span className='t-muted'>视图</span>
                 <HudSeg items={[{ k: 'now', t: '实时' }, { k: 'replay', t: '回放' }, { k: 'predict', t: '网格推演' }]} value={mode} onChange={v => { setMode(v); setPlay(false) }} /></div>
               <div className='row'>{[['flood', '易涝3D柱'], ['grid', '淹没网格'], ['radar', '雷达回波'], ['typhoon', '台风路径'], ['deploy', '布防'], ['mh', '超限窨井']].map(([k, lbl]) =>
                 <label key={k} className='drh-chk'><input type='checkbox' checked={showL[k]} onChange={e => setShowL(x => ({ ...x, [k]: e.target.checked }))} />{lbl}</label>)}</div>
               <div className='row'>{Object.entries(SOURCE_META).map(([source, meta]) => <HudTag key={source} c={meta.hud}>{meta.label} {sourceCounts[source] || 0}点</HudTag>)}</div>
             </div>
-            <div className='drh-ovl tr drh-float'><div className='row'>
+            <div className='drh-ovl tr drh-float' style={{ maxWidth: '38%', background: 'rgba(11,26,49,.5)', boxSizing: 'border-box' }}><div className='row'>
               {['red', 'yellow', 'blue', 'none'].map(k => <span key={k} className='drh-lg'><i className='dot' style={{ background: DEPTH_COLOR[k] }} />{{ red: '实时 IoT >27cm', yellow: '实时 IoT 15–27', blue: '实时 IoT 0.5–15', none: '实时 IoT 正常' }[k]}</span>)}
               <span className='drh-lg'><i className='dot' style={{ background: SOURCE_META.seed.color }} />演示 seed</span>
               <span className='drh-lg'><i className='dot' style={{ background: SOURCE_META.stale.color }} />陈旧 stale</span>
               <span className='drh-lg'><i className='dot' style={{ background: '#ffc53d', border: '1.5px solid #ff4d4f' }} />超限窨井</span>
               <span className='drh-lg'><i className='dot' style={{ background: RES_COLOR }} />演示布防</span>
             </div><div className='drh-hint'>实时 IoT：有效观测≤30分钟；演示/陈旧数据不计实时预警。</div></div>
-            {mode === 'replay' && r && <div className='drh-ovl bc drh-float'><div className='row' style={{ flexWrap: 'nowrap' }}>
+            {mode === 'replay' && r && <div className='drh-ovl bc drh-float' style={{ background: 'rgba(11,26,49,.55)' }}><div className='row' style={{ flexWrap: 'nowrap' }}>
               <button className='hud-btn sm' onClick={() => setPlay(p => !p)}><Icon n={play ? 'pause' : 'play'} s={13} />{play ? '暂停' : '播放'}</button>
               <input className='drh-range' type='range' min={0} max={r.ts.length - 1} value={idx ?? 0} onChange={e => { setPlay(false); setIdx(+e.target.value) }} />
               <span className='num t-cyan' style={{ minWidth: 86 }}>{curTs && tsLabel(curTs)}</span>
               <span className='t-muted' style={{ whiteSpace: 'nowrap' }}>雨强 <b className='num t-cyan'>{fmt(r.rain[idx], 1)}</b> mm/h</span>
             </div></div>}
           </Map3D></div> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-            <button className='hud-btn sm' style={{ position: 'absolute', zIndex: 2, right: 12, top: 12 }} onClick={() => setStageMode('map')}>返回防汛态势图</button>
             <Suspense fallback={<div className='hud-empty'>下凹立交 3D 实景加载中…</div>}>
-              <UnderpassFlood3D point={stagePoint} depthCm={isFreshIot(stagePoint) ? depthOf[stagePoint.id] || 0 : 0} rainMmH={r?.rain?.[idx] ?? 0} manhole={isFreshIot(stagePoint) ? stagePoint?.manhole : null} onClose={() => setStageMode('map')} />
+              <UnderpassFlood3D point={stagePoint} depthCm={isFreshIot(stagePoint) ? depthOf[stagePoint.id] || 0 : 0} rainMmH={stormRain} manhole={isFreshIot(stagePoint) ? stagePoint?.manhole : null} onClose={() => setStageMode('map')} />
             </Suspense>
-            {stagePoint && !isFreshIot(stagePoint) && <div className='drh-ovl tl'><HudTag c={pointSourceMeta(stagePoint).hud}>{pointSourceMeta(stagePoint).label}；此视图不按实时预警显示水深</HudTag></div>}
+            {stagePoint && !isFreshIot(stagePoint) && <div className='drh-ovl tl' style={{ top: 'auto', bottom: 16, left: 12, maxWidth: '46%' }}><HudTag c={pointSourceMeta(stagePoint).hud}>{pointSourceMeta(stagePoint).label}；此视图不按实时预警显示水深</HudTag></div>}
           </div>}
         </div>
       </HudPanel>
