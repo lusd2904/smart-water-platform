@@ -33,14 +33,14 @@ export default async function ({ root, readFile, join }) {
   ], '深床滤池')
   require(uv, [
     'const BANKS = [-4.6, -1.6], NMOD = 6, NLAMP = 8', 'const weirX = XU1 + 0.25', 'const uviProbe = new THREE.Group()',
-    'const uviX = XU1 - 0.35', 'const uviProbeZ = Z1 - 0.22', 'uviHit.position.set(0, TOP + 0.16, (uviZ + uviProbeZ) / 2)',
+    'const uviX = XU1 - 0.35', 'uviProbeZ = Z1 - 0.22', 'uviHit.position.set(0, TOP + 0.16, (uviZ + uviProbeZ) / 2)',
     'const hose = new THREE.CatmullRomCurve3(hosePoints)', 'wp.boxC(0.075, 0.075, Z1 - Z0',
     'uvLight = lowGpu ? null : new THREE.PointLight', 'blending: lowGpu ? THREE.NormalBlending : THREE.AdditiveBlending',
     'w.position.x = (s - 0.5) * (LAMP_L - 0.12)', 'roof.userData.roof = true',
   ], 'UV 渠')
   require(hypo, [
     'function t293d01PerforatedWallGeometry(lowGpu)', 'shape.holes.push(hole)', 'const t293d01Generation = new THREE.Group()',
-    '现场电解次氯酸钠制备撬', 'const t293d01SkidZ = 4.25', '双罐软水器', 'const t293d01Glass =',
+    '现场电解次氯酸钠制备撬', 't293d01SkidZ = 4.25', '双罐软水器', 'const t293d01Glass =',
     'plateIndex < (lowGpu ? 5 : 9)', '排氢风机/立管', 'const enclosure = new THREE.Group()',
     'const roofGroup = new THREE.Group()', "equip.push({ key: 'hypo-generation-skid'",
     'pb.cyl(0.11, 0.62, px + 0.48', 'for (let mark = 0; mark < (lowGpu ? 3 : 6); mark++)',
