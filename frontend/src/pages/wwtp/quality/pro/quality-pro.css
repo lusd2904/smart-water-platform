@@ -1,0 +1,27 @@
+.quality-pro{grid-column:1/-1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.quality-pro-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--hud-border-hi);border-radius:10px;background:var(--hud-glass)}
+.quality-pro-bar>div:first-child{display:flex;flex-direction:column;gap:5px}
+.quality-pro-bar strong{color:var(--hud-t1);font-size:15px}
+.quality-pro-bar span{font-size:11px;color:var(--hud-t3)}
+.quality-pro-links{display:flex;align-items:center;flex-wrap:wrap;gap:16px}
+.quality-pro-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:12px;min-width:0}
+.quality-pro-grid>.hud-panel{min-width:0;min-height:0}
+.quality-pro-wide{grid-column:1/-1}
+.quality-pro-note{font-size:11px;line-height:1.65;color:var(--hud-t3);padding:4px 8px}
+.quality-pro-basis{padding:9px 14px;border-left:2px solid var(--hud-border-hi);background:rgba(13,30,56,.48)}
+.quality-pro-table{overflow:auto;padding:4px 8px}
+.quality-pro-table table{width:100%;border-collapse:collapse;font-size:11px;color:var(--hud-t2);font-variant-numeric:tabular-nums}
+.quality-pro-table th,.quality-pro-table td{padding:5px 7px;border-bottom:1px solid var(--hud-border);text-align:right;white-space:nowrap}
+.quality-pro-table th:first-child{text-align:left}
+.quality-pro-table thead{color:var(--hud-t3)}
+.quality-pro-table tbody th{font-weight:400}
+.quality-pro-selectors{display:flex;flex-wrap:wrap;gap:9px;padding:5px 8px;font-size:11px;color:var(--hud-t3)}
+.quality-pro-selectors select{max-width:140px;padding:4px 6px;background:#0d1e38;color:var(--hud-t2);border:1px solid var(--hud-border);border-radius:5px;font:inherit}
+.quality-pro-detail{display:flex;flex-direction:column;gap:7px;margin:7px 8px;padding:10px 12px;border:1px solid var(--hud-border);border-radius:8px;background:rgba(13,30,56,.6);font-size:11px;color:var(--hud-t2)}
+.quality-pro-detail>div{display:flex;gap:10px;align-items:center}
+.quality-pro-detail strong{font-size:12px;color:var(--hud-t1)}
+.quality-pro-notice{font-size:12px;color:var(--hud-warn);padding:8px 12px;border:1px solid rgba(251,191,36,.3);border-radius:8px}
+.quality-pro-radar{height:420px;flex:none}
+.quality-pro-heat{height:540px;flex:none}
+.quality-pro-trend{height:230px;flex:none}
+@media(max-width:1100px){.quality-pro-grid{grid-template-columns:minmax(0,1fr)}.quality-pro-selectors{gap:8px}.quality-pro-bar{align-items:flex-start}}

@@ -7,6 +7,7 @@ import { LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
 import { HudRange, WwTop, WwCap, WwToast, Loading, Empty } from '../shared/hud'
 import T25Quality from './T25Block'
+import QualityPro from './pro/QualityPro'
 import '../shared/wwtp.css'
 
 const ITEMS = [['cod_out', 'COD'], ['nh3_out', '氨氮'], ['tn_out', '总氮'], ['tp_out', '总磷']]
@@ -36,10 +37,12 @@ export default function Quality() {
   const r = RANGES.find(x => x.k === rk)
 
   useEffect(() => {
+    let active = true
     setCp(null); setByPlant(null)
-    wapi.compliance({ days: r.days }).then(setCp).catch(() => setCp({ plants: [], summary: [], periods: [], days: [], heat: {}, hourDist: {} }))
+    wapi.compliance({ days: r.days }).then(d => active && setCp(d)).catch(() => active && setCp({ plants: [], summary: [], periods: [], days: [], heat: {}, hourDist: {} }))
     // 限值占比（厂×指标）走指标语义层 DSL：各厂出水四项期间均值
-    api.metricQuery({ metrics: ITEMS.map(i => i[0]), groupBy: 'plant', timeRange: { preset: r.preset } }).then(setByPlant).catch(() => setByPlant({ rows: [] }))
+    api.metricQuery({ metrics: ITEMS.map(i => i[0]), groupBy: 'plant', timeRange: { preset: r.preset } }).then(d => active && setByPlant(d)).catch(() => active && setByPlant({ rows: [] }))
+    return () => { active = false }
   }, [rk])
   const loadAlarms = () => wapi.alarms({ category: '水质', status: 'active' }).then(d => setAlarms(d.list)).catch(() => setAlarms([]))
   useEffect(() => { loadAlarms() }, [])
@@ -86,7 +89,8 @@ export default function Quality() {
   const sumOf = k => cp?.summary?.find(s => s.code === k)
   const totalOver = (cp?.summary || []).reduce((a, s) => a + s.over, 0)
   const totalNear = (cp?.summary || []).reduce((a, s) => a + s.near, 0)
-  const tot = (cp?.summary || []).reduce((a, s) => a + s.total, 0)
+  const measuredDays = (cp?.summary || []).reduce((a, s) => a + (s.measuredDays || 0), 0)
+  const passDays = (cp?.summary || []).reduce((a, s) => a + (s.passDays || 0), 0)
   const hourEmpty = cp && !ITEMS.some(([k]) => (cp.hourDist[k] || []).some(v => v > 0))
 
   const doAck = () => {
@@ -103,20 +107,20 @@ export default function Quality() {
   }))
   const rateKpi = (a, b) => [a, b].map(([k, n]) => { const s = sumOf(k); return { k: `${n}达标率`, v: s?.rate, n: 2, unit: '%', color: s && s.rate < 99.9 ? 'var(--hud-warn)' : undefined } })
 
-  const qPlant = qPid || cp?.plants?.[0]?.plantId
+  const qPlant = cp?.plants?.some(p => p.plantId === qPid) ? qPid : cp?.plants?.[0]?.plantId
   return <div className="ww-e" style={{ position: 'relative', overflow: 'auto', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto auto auto auto' }}>
     <div style={{ position: 'absolute', left: 0, right: 0, top: 48, height: 0, zIndex: 80 }}><WwToast t={toast} /></div>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
-      <span className="t-muted" style={{ fontSize: 12 }}>按小时在线数据统计：超过限值计为超限，≥限值{(cp?.warn ?? .8) * 100}%计为预警</span>
+      <span className="t-muted" style={{ fontSize: 12 }}>达标率按日均判定；小时预警线为日均限值{(cp?.warn ?? .8) * 100}%，瞬时限值另行判定</span>
       {cp?.plants?.length > 1 && <select value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, background: 'transparent', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
         {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
       </select>}
     </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
-      <HudKpi k="出水综合达标率（四项）" icon="checkSq" v={tot ? (tot - totalOver) / tot * 100 : null} n={2} unit="%" color="var(--hud-ok)"
-        sub={`监测 ${fmt(tot, 0)} 个小时值`} />
+      <HudKpi k="出水综合达标率（四项日均）" icon="checkSq" v={measuredDays ? passDays / measuredDays * 100 : null} n={2} unit="%" color="var(--hud-ok)"
+        sub={cp?.rateBasis || ('达标 ' + passDays + ' / 实测 ' + measuredDays + ' 项日')} />
       <HudKpi k="COD / 氨氮" icon="drop" kind="dual" sv={rateKpi(ITEMS[0], ITEMS[1])} />
       <HudKpi k="总氮 / 总磷" icon="flask" kind="dual" sv={rateKpi(ITEMS[2], ITEMS[3])} />
       <HudKpi k="超限 / 预警小时" icon="alert" kind="dual" sv={[
@@ -125,6 +129,8 @@ export default function Quality() {
       ]} />
       <HudKpi k="预警时段" icon="clock" v={cp?.periodsTotal} n={0} unit="段" sub={`未关闭水质预警 ${alarms?.length ?? '--'} 条`} />
     </HudKpis>
+
+    {qPlant && <QualityPro key={qPlant + '/' + rk} pid={qPlant} days={r.days} plantName={cp?.plants?.find(p => p.plantId === qPlant)?.name} />}
 
     <HudPanel title="限值占比热力图" icon="grid" style={{ gridColumn: '1/3' }}
       ext={<HudSeg items={[{ k: 'all', t: single ? '四项×日' : '厂×四项' }, ...ITEMS.map(([k, n]) => ({ k, t: n + (single ? '×日' : ' 厂×日') }))]} value={hk} onChange={setHk} />}>
