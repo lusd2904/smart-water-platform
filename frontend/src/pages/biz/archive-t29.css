@@ -1,0 +1,170 @@
+.biz-root:has(.t29-archive-shell) {
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.biz-root:has(.t29-archive-shell) > .biz-top { flex: none; }
+.biz-root:has(.t29-archive-shell) > .biz-body { flex: 1; min-height: 0; overflow: hidden; }
+.biz-root:has(.t29-archive-shell) > .biz-body > .biz-side { position: relative; top: auto; align-self: stretch; height: 100%; }
+.biz-root:has(.t29-archive-shell) .biz-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 20px;
+}
+.biz-root:has(.t29-archive-shell) .biz-from { flex: none; }
+
+.t29-archive-shell {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 14px calc(var(--hud-copilot-safe-h, 60px) + 8px);
+}
+
+.t29-archive-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.t29-archive-view .biz-card { margin-bottom: 0; }
+
+.t29-archive-primary {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.t29-archive-shell .t29-archive-stats {
+  flex: none;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.t29-archive-stats .biz-stat { padding: 10px 12px; }
+.t29-archive-stats .biz-stat-v { font-size: 22px; }
+.t29-archive-primary > .biz-tabs { flex: none; margin: 0; }
+
+.t29-archive-table-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.t29-archive-table-card > .biz-card-hd { flex: none; }
+.t29-archive-table-card > .biz-card-bd {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.t29-archive-table-area {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.t29-archive-table-area > .biz-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.t29-archive-table-area > .biz-pager,
+.t29-archive-total-missing,
+.t29-archive-note { flex: none; }
+
+.t29-archive-total-missing { padding: 10px 16px 0; }
+.t29-archive-note { padding: 4px 16px 10px; }
+
+.t29-archive-secondary {
+  flex: none;
+  width: 100%;
+  z-index: 20;
+}
+
+.t29-archive-secondary > summary {
+  display: flex;
+  min-height: 40px;
+  width: max-content;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  margin-left: auto;
+  border: 1px solid #cbd7e5;
+  border-radius: 10px;
+  background: #fff;
+  color: #334155;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .12);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.t29-archive-secondary > summary::-webkit-details-marker { display: none; }
+.t29-archive-secondary > summary::before { content: '＋'; margin-right: 7px; color: #1677ff; }
+.t29-archive-secondary[open] > summary::before { content: '−'; }
+
+.t29-archive-secondary-panel {
+  position: absolute;
+  right: 0;
+  bottom: 48px;
+  display: flex;
+  width: 100%;
+  max-height: calc(100% - 48px);
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid #d8e1ec;
+  border-radius: 14px;
+  background: #f4f7fb;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, .20);
+}
+
+.t29-archive-profile { gap: 12px !important; }
+.t29-archive-grid { display: grid; gap: 12px; min-width: 0; align-items: start; }
+.t29-archive-grid-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.t29-archive-grid-three { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); }
+
+@media (max-width: 1200px) {
+  .t29-archive-shell { padding-right: 10px; padding-left: 10px; }
+  .t29-archive-shell .t29-archive-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .t29-archive-grid-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .t29-archive-shell .t29-archive-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .t29-archive-grid-two,
+  .t29-archive-grid-three { grid-template-columns: minmax(0, 1fr); }
+  .t29-archive-secondary-panel { padding: 10px; }
+}
