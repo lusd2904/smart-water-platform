@@ -260,7 +260,7 @@ func t27BuildDrainage(tx *gorm.DB) error {
 			for ti, t := range targets {
 				start := t27NearestRoad(t.point)
 				route := t27RoadRoute(start, rootPt)
-				if len(route) < 3 || !t27RouteOnLand(route) {
+				if len(route) < 2 || t27RoadDistance(route[0], route[len(route)-1]) < 100 || !t27RouteOnLand(route) {
 					continue
 				}
 				points := t27DensifyRoute(route, 180)
@@ -482,16 +482,12 @@ func t27RoadName(p t27RoadPoint) string {
 func t27NearestRoad(p t27RoadPoint) t27RoadPoint {
 	best := math.Inf(1)
 	out := t27RoadPoint{120.62, 31.30}
-	for _, r := range t27Roads {
-		for _, q := range r.Points {
-			if t27LakeContains(q.Lng, q.Lat) {
-				continue
-			}
-			d := t27RoadDistance(p, q)
-			if d < best {
-				best = d
-				out = q
-			}
+	nodes, _, _ := t27RoadGraph()
+	for _, q := range nodes {
+		d := t27RoadDistance(p, q)
+		if d < best {
+			best = d
+			out = q
 		}
 	}
 	return out

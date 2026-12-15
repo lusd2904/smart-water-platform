@@ -3,6 +3,7 @@ package handler
 import (
 	"container/heap"
 	"math"
+	"sort"
 )
 
 // t27 roads are centerline corridors in WGS84. Shared intersections form a
@@ -66,10 +67,44 @@ func (p t27Priority) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
 func (p *t27Priority) Push(x any)        { *p = append(*p, x.(t27QueueItem)) }
 func (p *t27Priority) Pop() any          { o := *p; n := len(o); x := o[n-1]; *p = o[:n-1]; return x }
 
-// t27RoadRoute snaps both endpoints to the named road graph and computes its
-// shortest walk. Edges touching mapped water are omitted; declared road
-// centerlines form the permitted bridge/river crossing corridors.
-func t27RoadRoute(from, to t27RoadPoint) []t27RoadPoint {
+// t27RoadGraph builds a single routable municipal road graph by splitting roads
+// at orthogonal intersections and keeping only land/bridge-compliant edges.
+func t27RoadGraph() ([]t27RoadPoint, map[t27RoadPoint]int, [][][2]float64) {
+	var segs [][2]t27RoadPoint
+	for _, r := range t27Roads {
+		for i := 0; i+1 < len(r.Points); i++ {
+			segs = append(segs, [2]t27RoadPoint{r.Points[i], r.Points[i+1]})
+		}
+	}
+	splits := make([][]t27RoadPoint, len(segs))
+	for i, s := range segs {
+		splits[i] = []t27RoadPoint{s[0], s[1]}
+	}
+	for i := 0; i < len(segs); i++ {
+		a1, b1 := segs[i][0], segs[i][1]
+		for j := i + 1; j < len(segs); j++ {
+			a2, b2 := segs[j][0], segs[j][1]
+			var p t27RoadPoint
+			var hit bool
+			if math.Abs(a1.Lat-b1.Lat) < 1e-9 && math.Abs(a2.Lng-b2.Lng) < 1e-9 {
+				minX, maxX := math.Min(a1.Lng, b1.Lng), math.Max(a1.Lng, b1.Lng)
+				minY, maxY := math.Min(a2.Lat, b2.Lat), math.Max(a2.Lat, b2.Lat)
+				if a2.Lng >= minX-1e-9 && a2.Lng <= maxX+1e-9 && a1.Lat >= minY-1e-9 && a1.Lat <= maxY+1e-9 {
+					p, hit = t27RoadPoint{Lng: a2.Lng, Lat: a1.Lat}, true
+				}
+			} else if math.Abs(a2.Lat-b2.Lat) < 1e-9 && math.Abs(a1.Lng-b1.Lng) < 1e-9 {
+				minX, maxX := math.Min(a2.Lng, b2.Lng), math.Max(a2.Lng, b2.Lng)
+				minY, maxY := math.Min(a1.Lat, b1.Lat), math.Max(a1.Lat, b1.Lat)
+				if a1.Lng >= minX-1e-9 && a1.Lng <= maxX+1e-9 && a2.Lat >= minY-1e-9 && a2.Lat <= maxY+1e-9 {
+					p, hit = t27RoadPoint{Lng: a1.Lng, Lat: a2.Lat}, true
+				}
+			}
+			if hit && !t27LakeContains(p.Lng, p.Lat) {
+				splits[i] = append(splits[i], p)
+				splits[j] = append(splits[j], p)
+			}
+		}
+	}
 	nodes := []t27RoadPoint{}
 	index := map[t27RoadPoint]int{}
 	edges := [][][2]float64{}
@@ -83,10 +118,24 @@ func t27RoadRoute(from, to t27RoadPoint) []t27RoadPoint {
 		edges = append(edges, nil)
 		return i
 	}
-	for _, r := range t27Roads {
-		for i := 0; i+1 < len(r.Points); i++ {
-			a, b := r.Points[i], r.Points[i+1]
-			if t27LakeContains(a.Lng, a.Lat) || t27LakeContains(b.Lng, b.Lat) {
+	for i, s := range segs {
+		pts := splits[i]
+		horiz := math.Abs(s[0].Lat-s[1].Lat) < 1e-9
+		sort.Slice(pts, func(a, b int) bool {
+			if horiz {
+				return pts[a].Lng < pts[b].Lng
+			}
+			return pts[a].Lat < pts[b].Lat
+		})
+		uniq := make([]t27RoadPoint, 0, len(pts))
+		for _, p := range pts {
+			if len(uniq) == 0 || uniq[len(uniq)-1] != p {
+				uniq = append(uniq, p)
+			}
+		}
+		for k := 0; k+1 < len(uniq); k++ {
+			a, b := uniq[k], uniq[k+1]
+			if !t27RouteOnLand([]t27RoadPoint{a, b}) {
 				continue
 			}
 			u, v := node(a), node(b)
@@ -95,22 +144,14 @@ func t27RoadRoute(from, to t27RoadPoint) []t27RoadPoint {
 			edges[v] = append(edges[v], [2]float64{float64(u), w})
 		}
 	}
-	// Surveyed centerlines often cross between stored vertices. Join close
-	// intersections while refusing links whose midpoint falls in mapped water.
-	for i := 0; i < len(nodes); i++ {
-		for j := i + 1; j < len(nodes); j++ {
-			d := t27RoadDistance(nodes[i], nodes[j])
-			if d > 900 {
-				continue
-			}
-			m := t27RoadPoint{(nodes[i].Lng + nodes[j].Lng) / 2, (nodes[i].Lat + nodes[j].Lat) / 2}
-			if t27LakeContains(m.Lng, m.Lat) {
-				continue
-			}
-			edges[i] = append(edges[i], [2]float64{float64(j), d})
-			edges[j] = append(edges[j], [2]float64{float64(i), d})
-		}
-	}
+	return nodes, index, edges
+}
+
+// t27RoadRoute snaps both endpoints to the named road graph and computes its
+// shortest walk. Edges touching mapped water are omitted; declared road
+// centerlines form the permitted bridge/river crossing corridors.
+func t27RoadRoute(from, to t27RoadPoint) []t27RoadPoint {
+	nodes, index, edges := t27RoadGraph()
 	s, e := t27NearestRoad(from), t27NearestRoad(to)
 	si, sok := index[s]
 	ei, eok := index[e]
