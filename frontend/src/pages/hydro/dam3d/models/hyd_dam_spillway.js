@@ -76,13 +76,31 @@ export async function build(opts = {}) {
     g.add(shell); shellMeshes.push(shell)
     if (opts.lowGpu) await yieldBuildSlice()
   }
+  // Construction joints and tie holes make the downstream concrete read as cast dam blocks.
+  for (const z of [-20, -12, -4, 4, 12, 20]) {
+    pb.box(0.045, 7.2, 0.055, 8.9, 4.2, z, M.concreteDark)
+    for (let y = 1.5; y <= 13.5; y += 2.4) {
+      const hole = new THREE.Mesh(new THREE.CircleGeometry(0.075, 8), M.concreteDark)
+      hole.position.set(8.88 - y * 0.19, y, z + 0.04); hole.rotation.y = Math.PI / 2
+      hole.name = '坝体模板对拉孔'; hole.userData.noPick = true; g.add(hole)
+    }
+  }
+  for (const x of [-8.8, -4, 0.8, 5.6, 10.4]) {
+    pb.box(0.06, 0.42, 55.5, x, 15.6, 0, M.concreteDark)
+    for (let z = -25; z <= 25; z += 5) pb.box(0.12, 0.12, 0.12, x, 15.8, z, M.concreteLight)
+  }
 
-  // Three independently legible WES overflow surfaces and flip buckets.
+  // Three independently legible WES overflow surfaces, rounded training walls and flip buckets.
   for (const [i, z] of centers.entries()) {
     const chute = new THREE.Mesh(chuteGeometry(z), M.concreteLight.clone())
     chute.name = 'WES 溢流面 ' + (i + 1); chute.receiveShadow = true; chute.renderOrder = 1; g.add(chute)
     pb.boxC(0.3, 0.45, 5.5, 9.45, 8.25, z, M.concreteTop, 0, 0, -0.26)
     pb.boxC(0.55, 0.5, 5.55, 10.2, 7.92, z, M.concreteDark, 0, 0, 0.22)
+    for (const side of [-1, 1]) {
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.86, 9.2, 12, 1), M.concreteLight)
+      pier.position.set(-1.8, 11.2, z + side * 2.8); pier.scale.set(1.15, 1, 0.72); pier.name = '溢流中墩圆弧牛腿墩头'; g.add(pier)
+      pb.box(0.34, 3.8, 0.48, -0.9, 13.1, z + side * 2.75, M.concreteTop)
+    }
     if (opts.lowGpu) await yieldBuildSlice()
   }
   // Upstream heel and downstream stepped stilling basin with training walls.
@@ -93,15 +111,26 @@ export async function build(opts = {}) {
     for (let i = 0; i < 5; i++) pb.box(1.15, 0.28, 25, 5 + i * 1.8, i % 2 ? 0.25 : 0.48, 0, M.concreteLight)
     if (opts.lowGpu) await yieldBuildSlice()
   }
-  // Two way crest road with a broken center line, edge lines and raised parapets.
+  // Crest road with double yellow center line, inspection walkways and raised parapets.
   pb.box(1.45, 0.38, 56, -4.8, 15.86, 0, M.asphalt)
-  for (const x of [-5.35, -4.25]) pb.box(0.035, 0.025, 55, x, 16.065, 0, M.white)
-  for (let z = -26; z < 27; z += 3.5) pb.box(0.045, 0.025, 1.8, -4.8, 16.068, z, M.white)
+  for (const x of [-4.88, -4.68]) pb.box(0.045, 0.03, 55, x, 16.065, 0, M.yellow)
+  for (let z = -26; z < 27; z += 3.5) pb.box(0.04, 0.025, 1.8, -5.55, 16.068, z, M.white)
   pb.box(0.24, 0.72, 56, -5.72, 16.14, 0, M.concreteLight)
   pb.box(0.24, 0.72, 56, -3.88, 16.14, 0, M.concreteLight)
   for (const x of [-5.57, -4.03]) {
     for (let z = -27; z <= 27; z += 2.25) pb.box(0.1, 0.88, 0.1, x, 16.34, z, M.yellow)
     pb.box(0.1, 0.1, 56, x, 16.78, 0, M.yellow)
+  }
+  // Long crest hoist house with high ribbon windows, service doors and a projecting eave.
+  pb.box(3.7, 2.15, 45, -8.25, 17.35, 0, M.wallPanel)
+  pb.box(4.1, 0.18, 46, -8.25, 18.53, 0, M.roof)
+  for (let z = -21; z <= 21; z += 3) {
+    pb.box(0.035, 0.52, 1.45, -6.36, 17.9, z, M.steelBlue)
+    pb.box(0.07, 0.62, 0.08, -6.31, 17.9, z - 0.76, M.concreteLight)
+  }
+  for (const z of [-20, -10, 0, 10, 20]) {
+    pb.box(1.1, 0.16, 1.25, -3.35, 16.28, z, M.concreteDark)
+    pb.box(0.3, 0.95, 0.35, -3.35, 16.8, z, M.steel)
   }
   // Portal bridge beams and cross bracing frame the gate hoists on every spillway bay.
   for (const z of [-12, -4, 4, 12]) {

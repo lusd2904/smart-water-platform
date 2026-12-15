@@ -45,9 +45,10 @@ export function build(opts = {}) {
   addBox('下游消力池底板', [27, 0.65, 15], [13, -0.28, 0], M.concrete)
   addBox('海漫抛石防冲槽', [25, 0.5, 10], [25, -0.36, 0], M.grass)
   for (let i = 0; i < 56; i++) {
-    const x = 16 + Math.random() * 18, z = -12 + Math.random() * 24, s = 0.24 + Math.random() * 0.62
+    const seed = (i * 9301 + 49297) % 233280, seed2 = (i * 17389 + 87131) % 233280, seed3 = (i * 2311 + 117) % 233280
+    const x = 16 + seed / 233280 * 18, z = -12 + seed2 / 233280 * 24, s = 0.24 + seed3 / 233280 * 0.62
     const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), material(i % 3 ? M.concreteDark : M.concreteLight, '海漫块石'))
-    stone.position.set(x, -0.06 + Math.random() * 0.17, z); stone.rotation.set(Math.random(), Math.random() * 3, Math.random()); stone.castShadow = true; group.add(stone)
+    stone.position.set(x, -0.06 + ((seed + seed3) % 233280) / 233280 * 0.17, z); stone.rotation.set(seed / 20000, seed2 / 78000, seed3 / 20000); stone.castShadow = true; group.add(stone)
   }
 
   // 两岸翼墙及斜坡草地护岸。
@@ -69,6 +70,10 @@ export function build(opts = {}) {
     addBox(`闸墩${i + 1}墩身`, [29, 12.2, 1.55], [0, 5.7, 0], M.concreteLight, pier)
     const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 29, 20, 1, false, 0, Math.PI), material(M.concrete, '圆弧导水鼻'))
     nose.rotation.z = Math.PI / 2; nose.position.set(0, 5.7, 0); nose.castShadow = true; pier.add(nose)
+    for (const y of [1.2, 4.2, 7.2, 10.2]) {
+      const joint = addBox(`闸墩${i + 1}分层施工缝`, [28.7, 0.045, 0.018], [0, y, -0.79], M.concreteDark, pier)
+      joint.userData.noPick = true
+    }
     for (const slotZ of [-0.48, 0.48]) addBox(`闸墩${i + 1}检修门槽`, [0.22, 6.3, 0.2], [0, 7.1, slotZ], M.steelBlue, pier)
     group.add(pier)
   }
@@ -89,6 +94,8 @@ export function build(opts = {}) {
     for (let y = 0.65; y < 1.2; y += 0.16) addBox('机房通风百叶片', [1.9, 0.06, 0.24], [x, y, -1.6], M.chrome, house)
   }
   const roof = addBox('启闭机房屋顶', [31.5, 0.56, 4.5], [0, 4.8, 0], material(M.roof, '可剖切机房屋顶'), house); roof.userData.roof = true
+  addBox('机房内卷扬设备检修平台', [29.2, 0.16, 3.15], [0, 0.28, 0], M.concreteDark, house)
+  for (const x of [-14.2, 14.2]) addBox('屋架端部钢柱', [0.22, 4.2, 0.22], [x, 2.2, 0.95], M.steel, house)
   for (let x = -13; x <= 13; x += 2.6) addBox('机房檐口雨棚', [2.4, 0.16, 1.35], [x, 4.08, -2.45], M.roofLight, house)
   const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.62, 16), material(M.steel, '屋顶排风机')); fan.position.set(12, 5.35, 0.2); house.add(fan)
   const gates = [], drums = [], ropes = []
@@ -101,7 +108,23 @@ export function build(opts = {}) {
     for (const dz of [-2.8, 0, 2.8]) addBox('闸门竖向工字钢加强肋', [0.16, 4.28, 0.2], [0, 2.17, dz], M.steelBlue, pivot)
     addBox('闸门底缘止水橡皮', [0.15, 0.28, 8.95], [0.26, 0.08, 0], M.rubber, pivot)
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 8.8, 20), material(M.chrome, `第${i + 1}孔卷扬滚筒`)); drum.rotation.x = Math.PI / 2; drum.position.set(0, 17.5, z); drum.castShadow = true; group.add(drum); drums.push(drum)
+    // Visible machine train: twin bearing pedestals, gearbox, motor and local control cabinet.
+    for (const dz of [-3.55, 3.55]) {
+      addBox(`${i + 1}号卷扬机轴承座`, [1.05, 0.72, 0.62], [0, 4.15, z + dz], M.steelBlue, house)
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.2, 16), material(M.chrome, '滚筒端法兰'))
+      flange.rotation.x = Math.PI / 2; flange.position.set(0, 4.4, z + dz); house.add(flange)
+    }
+    addBox(`${i + 1}号启闭机减速箱`, [1.55, 1.05, 1.5], [-1.45, 4.05, z], M.steel, house)
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 1.45, 16), material(M.steelBlue, '卷扬驱动电机')); motor.rotation.z = Math.PI / 2; motor.position.set(-2.65, 4.28, z); house.add(motor)
+    for (let fin = 0; fin < 5; fin++) addBox('电机散热筋', [0.07, 0.72, 1.05], [-3.25 + fin * 0.24, 4.28, z], M.chrome, house)
+    addBox(`${i + 1}号闸门配电控制柜`, [0.9, 1.65, 1.1], [2.8, 4.05, z], M.wallPanel, house)
+    addBox('启闭控制柜状态屏', [0.05, 0.34, 0.43], [3.28, 4.38, z], M.cyan, house)
+    for (let bolt = -1; bolt <= 1; bolt++) {
+      const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 8), material(M.copper, '启闭滚筒固定螺栓'))
+      anchor.rotation.x = Math.PI / 2; anchor.position.set(0, 4.4, z + bolt * 3.4); house.add(anchor)
+    }
     const rope = addRail('闸门启闭钢丝绳', [0, 17.1, z - 2.8], [0, 9.8, z - 2.8], 0.045, M.chrome); ropes.push(rope)
+    addRail('钢丝绳穿板导向套', [0, 15.35, z - 2.8], [0, 15.65, z - 2.8], 0.13, M.steelBlue, house)
     addRail('闸门启闭吊杆', [0.2, 9.5, z + 2.8], [0.2, 7.7, z + 2.8], 0.09, M.steelBlue)
     gates.push({ pivot, leaf, rope, target: 0 })
     group.userData.equip.push({ key: `hoist-${i + 1}`, category: '卷扬启闭机', label: `${i + 1}号卷扬机`, object: drum })

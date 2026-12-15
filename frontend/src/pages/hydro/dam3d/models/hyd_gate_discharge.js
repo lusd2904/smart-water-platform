@@ -117,7 +117,7 @@ export async function build(opts = {}) {
   pb.boxC(5.82, 0.12, 8.52, -5.1, 17.1, 0, M.concreteDark)
   if (lowGpu) await yieldBuildSlice()
 
-  const gates = [], drums = [], flowMeshes = [], flowMaterial = makeFlowMaterial(lowGpu)
+  const gates = [], drums = [], hoistRopes = [], flowMeshes = [], flowMaterial = makeFlowMaterial(lowGpu)
   const pivots = []
   for (const [i, z] of BAY_Z.entries()) {
     const pivot = new THREE.Group()
@@ -134,7 +134,16 @@ export async function build(opts = {}) {
       const seal = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.35, 0.16), M.rubber)
       seal.position.set(0.25, -1.5, side * 2.52); seal.rotation.z = -0.36; pivot.add(seal); seals.push(seal)
     }
-    for (const y of [-0.55, -1.55, -2.5]) pivot.add(betweenCylinder([0.15, y + 0.45, -2.48], [0.15, y + 0.45, 2.48], 0.075, M.chrome, 8))
+    // Deep welded box girders and transverse stiffeners on the dry side of the curved skin.
+    for (const y of [-0.5, -1.45, -2.35]) {
+      pivot.add(betweenCylinder([0.16, y, -2.52], [0.16, y, 2.52], 0.16, M.steel, 10))
+      pivot.add(betweenCylinder([0.27, y + 0.19, -2.52], [0.27, y + 0.19, 2.52], 0.045, M.chrome, 8))
+    }
+    for (const z of [-1.68, 0, 1.68]) {
+      pivot.add(betweenCylinder([0.13, -0.2, z], [0.13, -2.85, z], 0.12, M.steel, 8))
+      pivot.add(betweenCylinder([0.14, -0.55, z - 0.5], [0.14, -1.55, z + 0.5], 0.07, M.chrome, 8))
+      pivot.add(betweenCylinder([0.14, -1.55, z - 0.5], [0.14, -0.55, z + 0.5], 0.07, M.chrome, 8))
+    }
     for (const side of [-1, 1]) {
       const zSide = side * 2.2
       pivot.add(betweenCylinder([-0.08, -0.1, zSide], [1.15, -2.35, zSide], 0.12, M.steel, 10))
@@ -142,6 +151,10 @@ export async function build(opts = {}) {
       pivot.add(betweenCylinder([0.18, -0.6, side * 2.75], [0.34, -1.7, side * 2.75], 0.085, M.chrome, 10))
       const trunnion = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.45, 16), M.chrome)
       trunnion.rotation.x = Math.PI / 2; trunnion.position.set(-0.12, 0, side * 2.7); pivot.add(trunnion)
+      const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.52, 16), M.steel)
+      bearing.rotation.x = Math.PI / 2; bearing.position.set(-0.12, 0, side * 3.0); pivot.add(bearing)
+      const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.62), M.concreteTop)
+      anchor.position.set(-1.55, 0.08, side * 3.05); g.add(anchor)
     }
     gates.push({ pivot, leaf, seals }); pivots.push(pivot)
     g.userData.equip.push({ key: 'gate-' + (i + 1), category: '工作闸门', object: leaf, label: ['左孔工作闸门', '中孔工作闸门', '右孔工作闸门'][i] })
@@ -149,9 +162,16 @@ export async function build(opts = {}) {
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.65, 20), M.steel)
     drum.rotation.x = Math.PI / 2; drum.position.set(-5.1, 19.0, z); drum.name = '卷扬鼓轮 ' + (i + 1); g.add(drum); drums.push(drum)
     const ropeMat = M.chrome
+    const bayRopes = []
     for (const dz of [-1.6, 1.6]) {
       const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 5.5, 8), ropeMat)
       rope.position.set(-2.8, 17.2, z + dz); rope.name = '钢丝绳'; g.add(rope)
+      bayRopes.push(rope)
+    }
+    hoistRopes.push(bayRopes)
+    for (const dz of [-1.6, 1.6]) {
+      const sheave = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.18, 14), M.steel)
+      sheave.rotation.x = Math.PI / 2; sheave.position.set(-2.8, 19.05, z + dz); sheave.name = '启闭滑轮'; g.add(sheave)
     }
     const curtain = new THREE.Mesh(curtainGeometry(z), flowMaterial)
     curtain.name = '泄洪水幕 ' + (i + 1); curtain.visible = false; curtain.userData.noPick = true; g.add(curtain); flowMeshes.push(curtain)
@@ -183,6 +203,12 @@ export async function build(opts = {}) {
       gates[i].pivot.rotation.z = -v * 0.64
       gates[i].pivot.position.y = 15.8 + v * 0.35
       drums[i].rotation.z = v * 5.5
+      hoistRopes[i].forEach((rope, side) => {
+        const length = 4.2 + v * 1.5
+        rope.scale.y = length / 5.5
+        rope.position.y = 18.6 - length / 2 + v * 0.6
+        rope.position.z = BAY_Z[i] + (side ? 1.6 : -1.6)
+      })
       flowMeshes[i].visible = v > 0.005
       flowMeshes[i].scale.y = 0.28 + v * 0.72
       flowMeshes[i].position.y = -4.8 * (1 - v)
