@@ -38,10 +38,17 @@ const (
 
 var supLevelName = map[int]string{supLvOp: "运行班组（只读）", supLvPlant: "厂站级", supLvRegion: "区域级", supLvGroup: "集团级", supLvAdmin: "系统管理员"}
 
-// supIn 数据范围：org_path LIKE 当前视角路径%
+// supIn 数据范围同时受组织路径与授权厂站限制。空 PlantIDs 必须返回空集。
 func supIn(c *gin.Context) func(*gorm.DB) *gorm.DB {
-	p := mw.Get(c).Org.Path
-	return func(db *gorm.DB) *gorm.DB { return db.Where("org_path LIKE ?", p+"%") }
+	sc := mw.Get(c)
+	path := sc.Org.Path
+	ids := append([]uint(nil), sc.PlantIDs...)
+	return func(db *gorm.DB) *gorm.DB {
+		if path == "" || len(ids) == 0 {
+			return db.Where("1 = 0")
+		}
+		return db.Where("org_path LIKE ?", path+"%").Where("plant_id IN ?", ids)
+	}
 }
 
 // supLevel 角色级别：admin 最高；其余按权限根深度（/1/ 集团、/1/3/ 区域、/1/3/12/ 厂站）

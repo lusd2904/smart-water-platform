@@ -49,7 +49,8 @@ func iotModeFields(out gin.H) {
 	}
 }
 
-const iotBasisNote = "口径来源：调研 6.4 与计划 3.6 指标字典 online_rate / arrival_rate / valid_rate。演示环境报文来自模拟器，演示口径，非考核。"
+const iotRateCaliber = "online_rate=在线监测点数/应在线监测点数×100%；arrival_rate=实收属性点数(received)/应收属性点数(expected)×100%；valid_rate=有效属性点数(valid)/实收属性点数(received)×100%。分母为0时比率为空或按既有接口定义返回0。"
+const iotBasisNote = "统一口径来源：调研 6.4 与计划 3.6 指标字典 online_rate / arrival_rate / valid_rate。演示环境数据来自模拟器，演示口径，非考核。"
 
 func iotBasis(window string) gin.H {
 	w := "统计窗口为自然日（Asia/Shanghai 0 点至次日 0 点）。"
@@ -58,9 +59,10 @@ func iotBasis(window string) gin.H {
 	}
 	return gin.H{
 		"window":      w + "驾驶舱可传 window=24h。",
-		"onlineRate":  "在线监测点数/应在线监测点数。在线 = 设备标记 online 且距 last_seen 不超过 3 个采集周期（周期取该产品属性最小 sample_sec，缺省 60 秒）。计划 3.6 online_rate；超过 3 个周期无报文记离线见调研 6.4。",
-		"arrivalRate": "实收报文数/应到报文数（iot_stats_hour.received/expected）。补传计入实收，重复报文不重复计。调研 6.4 与计划 3.6 arrival_rate。",
-		"validRate":   "质量通过数/实收数（iot_stats_hour.valid/received，valid 为 q=0）。超量程、恒值、突变、缺测、维护、故障不计通过，缺测不补 0。与 HJ 356 传输有效率并列，不混成一个数。调研 6.4。",
+		"rateCaliber": iotRateCaliber,
+		"onlineRate":  "在线监测点数/应在线监测点数×100%。在线 = 设备标记 online 且距 last_seen 不超过 3 个采集周期（周期取该产品属性最小 sample_sec，缺省 60 秒）。计划 3.6 online_rate；超过 3 个周期无报文记离线见调研 6.4。",
+		"arrivalRate": "实收属性点数(received)/应收属性点数(expected)×100%（iot_stats_hour.received/expected）。补传计入实收，重复报文不重复计。调研 6.4 与计划 3.6 arrival_rate。",
+		"validRate":   "有效属性点数(valid)/实收属性点数(received)×100%（iot_stats_hour.valid/received，valid 为 q=0）。超量程、恒值、突变、缺测、维护、故障不计通过，缺测不补 0。调研 6.4 与计划 3.6 valid_rate。",
 		"hourly":      "单设备 24 小时曲线：到报率、有效率按该小时统计。该小时在线率在 received>0 时记 100，否则记 0；当前小时若 last_seen 仍在 3 个周期内记 100。没有逐秒在线时长。",
 		"note":        iotBasisNote,
 	}

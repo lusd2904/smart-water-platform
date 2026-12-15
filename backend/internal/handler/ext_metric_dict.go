@@ -71,9 +71,9 @@ var mdMetricSeeds = []mdMetricSeed{
 	{"dry_wet_ratio", "晴雨比", "无量纲", "管网", "avg", "口径：晴雨比=雨天日流量/旱天日流量。限值来源：无国标限值，用于入流入渗判断。", 0},
 	{"overflow_count", "溢流次数", "次", "排水", "sum", "口径：合流制截流溢流事件次数。限值来源：无统一国标次数限值，按考核与许可证。", 0},
 	{"overflow_volume", "溢流量", "m³", "排水", "sum", "口径：溢流流量对时间积分得到的溢流量。限值来源：无统一国标体积限值，按考核与许可证。", 0},
-	{"online_rate", "在线率", "%", "物联网", "avg", "口径：在线监测点数/应在线监测点数。限值来源：运维考核，非排放限值。", 0},
-	{"arrival_rate", "到报率", "%", "物联网", "avg", "口径：统计周期实收报文数/应收报文数。限值来源：HJ 212传输统计，非排放限值。", 0},
-	{"valid_rate", "有效率", "%", "物联网", "avg", "口径：质量位q=0的有效数据条数/应测条数，缺测不补0。限值来源：HJ 356有效率。", 0},
+	{"online_rate", "在线率", "%", "物联网", "avg", "口径：在线监测点数/应在线监测点数×100%；设备在线须标记 online 且最近报文不超过 3 个采集周期。限值来源：运维考核，非排放限值。", 0},
+	{"arrival_rate", "到报率", "%", "物联网", "avg", "口径：统计周期实收属性点数(received)/应收属性点数(expected)×100%；补传计入实收，重复报文不重复计。限值来源：HJ 212传输统计，非排放限值。", 0},
+	{"valid_rate", "有效率", "%", "物联网", "avg", "口径：有效属性点数(valid，质量位q=0)/实收属性点数(received)×100%；缺测不补0。限值来源：HJ 356有效率。", 0},
 	{"benchmark_score", "对标综合得分", "分", "对标", "avg", "演示口径。综合得分=电耗30+药耗20+出水水质40+负荷率10，仅供演示，不能作为考核结果。", 0},
 }
 
@@ -118,12 +118,17 @@ func mdMigrate(h *H) {
 	}
 }
 
-// mdSeedMetrics 按 code 幂等写入。已有行不改同义词、单位和限值。
+// mdSeedMetrics 按 code 幂等写入；三率说明须刷新以保持字典口径一致。
 func (h *H) mdSeedMetrics() error {
 	for _, m := range mdMetricSeeds {
 		def := model.MetricDef{Code: m.code, Name: m.name, Unit: m.unit, Category: m.category, Agg: m.agg, Synonyms: m.synonyms, Limit: m.limit}
 		if err := h.DB.Where("code = ?", m.code).Attrs(def).FirstOrCreate(&model.MetricDef{}).Error; err != nil {
 			return err
+		}
+		if m.code == "online_rate" || m.code == "arrival_rate" || m.code == "valid_rate" {
+			if err := h.DB.Model(&model.MetricDef{}).Where("code = ?", m.code).Update("synonyms", m.synonyms).Error; err != nil {
+				return err
+			}
 		}
 	}
 	return nil

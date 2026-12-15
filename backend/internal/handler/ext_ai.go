@@ -26,7 +26,7 @@ import (
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		h.aiLoadLimits()
-		h.DB.AutoMigrate(&AIGenPage{}, &AIKnowledge{}, &AIVisionAlgo{}, &AICamera{}, &AIVisionEvent{}, &AIAgentReport{})
+		h.DB.AutoMigrate(&AIGenPage{}, &aiReportTemplate{}, &AIKnowledge{}, &AIVisionAlgo{}, &AICamera{}, &AIVisionEvent{}, &AIAgentReport{})
 		h.aiSeedStatic()
 		a.GET("/ai/engine", h.aiEngine)
 		a.POST("/ai/query", h.aiQuery)
@@ -93,14 +93,49 @@ func (h *H) aiReportInit(c *gin.Context) {
 	resp.OK(c, gin.H{"created": created})
 }
 
+// aiReportTemplate extends the shared report template table with stable ownership.
+// Keeping this local avoids changing the shared model API while AutoMigrate adds
+// nullable-in-practice zero-value columns for existing records.
+type aiReportTemplate struct {
+	model.ReportTemplate
+	CreatorID uint `json:"creatorId"`
+	OrgID     uint `json:"orgId"`
+}
+
+func (aiReportTemplate) TableName() string { return "report_templates" }
+
+func aiGroupAdmin(sc *mw.Scope) bool {
+	return sc != nil && sc.Role == "admin"
+}
+
+func aiCanDeleteOwned(creatorID, orgID uint, sc *mw.Scope) bool {
+	if sc == nil {
+		return false
+	}
+	if creatorID == 0 {
+		return aiGroupAdmin(sc) && orgID != 0 && orgID == sc.Org.ID
+	}
+	if aiGroupAdmin(sc) {
+		return true
+	}
+	if orgID == 0 || orgID != sc.Org.ID {
+		return false
+	}
+	return creatorID == sc.UserID
+}
+
 func (h *H) aiReportDelete(c *gin.Context) {
-	var t model.ReportTemplate
+	var t aiReportTemplate
 	if h.DB.First(&t, c.Param("id")).Error != nil {
 		resp.Fail(c, 404, "模板不存在")
 		return
 	}
 	if t.Creator == "系统预置" {
 		resp.Fail(c, 400, "系统预置模板不可删除")
+		return
+	}
+	if !aiCanDeleteOwned(t.CreatorID, t.OrgID, mw.Get(c)) {
+		resp.Fail(c, 403, "无权删除其他组织或其他用户的报表模板")
 		return
 	}
 	h.DB.Delete(&t)
@@ -599,12 +634,14 @@ func (h *H) aiQuery(c *gin.Context) {
 // AIGenPage 生成的页面配置（保存的是页面 JSON + 组件 DSL，不含 SQL）
 type AIGenPage struct {
 	model.Base
-	Name    string `gorm:"size:128" json:"name"`
-	Prompt  string `gorm:"type:text" json:"prompt"`
-	Spec    string `gorm:"type:text" json:"spec"`
-	Creator string `gorm:"size:64" json:"creator"`
-	OrgID   uint   `json:"orgId"`
-	Comps   int    `json:"comps"`
+	Name      string `gorm:"size:128" json:"name"`
+	Prompt    string `gorm:"type:text" json:"prompt"`
+	Spec      string `gorm:"type:text" json:"spec"`
+	Creator   string `gorm:"size:64" json:"creator"`
+	CreatorID uint   `json:"creatorId"`
+	OrgID     uint   `json:"orgId"`
+	IsPublic  bool   `json:"isPublic"`
+	Comps     int    `json:"comps"`
 }
 
 func (AIGenPage) TableName() string { return "gen_pages" }
@@ -667,22 +704,48 @@ func aiSpecPlants(spec string) []uint {
 	return ids
 }
 
-// aiPageList 只返回组件厂站都在当前权限内的页面（未指定厂站的页面按当前视角取数）
+func aiPageVisible(p AIGenPage, orgPath string, sc *mw.Scope) bool {
+	if sc == nil || len(sc.PlantIDs) == 0 {
+		return false
+	}
+	if !p.IsPublic && (p.OrgID == 0 || orgPath == "" || !strings.HasPrefix(orgPath, sc.Org.Path)) {
+		return false
+	}
+	allowed := make(map[uint]bool, len(sc.PlantIDs))
+	for _, id := range sc.PlantIDs {
+		allowed[id] = true
+	}
+	for _, id := range aiSpecPlants(p.Spec) {
+		if !allowed[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// aiPageList requires an owning org or an explicit public marker; plant bindings
+// are independently checked against the current user's PlantIDs.
 func (h *H) aiPageList(c *gin.Context) {
 	sc := mw.Get(c)
-	in := map[uint]bool{}
-	for _, id := range sc.PlantIDs {
-		in[id] = true
-	}
 	var list []AIGenPage
 	h.DB.Order("id desc").Limit(100).Find(&list)
+	orgIDs := make([]uint, 0, len(list))
+	for _, p := range list {
+		if p.OrgID != 0 {
+			orgIDs = append(orgIDs, p.OrgID)
+		}
+	}
+	paths := map[uint]string{}
+	if len(orgIDs) > 0 {
+		var orgs []model.Org
+		h.DB.Select("id, path").Where("id IN ?", orgIDs).Find(&orgs)
+		for _, org := range orgs {
+			paths[org.ID] = org.Path
+		}
+	}
 	out := []AIGenPage{}
 	for _, p := range list {
-		ok := true
-		for _, id := range aiSpecPlants(p.Spec) {
-			ok = ok && in[id]
-		}
-		if ok {
+		if aiPageVisible(p, paths[p.OrgID], sc) {
 			out = append(out, p)
 		}
 	}
@@ -716,7 +779,7 @@ func (h *H) aiPageSave(c *gin.Context) {
 	b, _ := json.Marshal(sp)
 	var u model.User
 	h.DB.First(&u, sc.UserID)
-	p := AIGenPage{Name: in.Name, Prompt: in.Prompt, Spec: string(b), Creator: u.Name, OrgID: sc.Org.ID, Comps: len(sp.Components)}
+	p := AIGenPage{Name: in.Name, Prompt: in.Prompt, Spec: string(b), Creator: u.Name, CreatorID: sc.UserID, OrgID: sc.Org.ID, Comps: len(sp.Components)}
 	h.DB.Create(&p)
 	resp.OK(c, p)
 }
@@ -728,10 +791,8 @@ func (h *H) aiPageDelete(c *gin.Context) {
 		return
 	}
 	sc := mw.Get(c)
-	var u model.User
-	h.DB.First(&u, sc.UserID)
-	if p.Creator != u.Name && sc.Role != "admin" {
-		resp.Fail(c, 403, "只能删除自己创建的页面")
+	if !aiCanDeleteOwned(p.CreatorID, p.OrgID, sc) {
+		resp.Fail(c, 403, "无权删除其他组织或其他用户的页面")
 		return
 	}
 	h.DB.Delete(&p)
