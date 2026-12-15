@@ -83,6 +83,11 @@ export function build(opts = {}) {
     b.boxC(.14, .12, .12, x, 2.37, .57, M.motorBlue)
     b.cyl(.025, .22, x + .2, 2.31, .35, M.steel, 10)
     b.boxC(.12, .1, .1, x + .2, 2.48, .35, M.motorBlue)
+    // Grooved check valve body, electric butterfly actuator and flow direction marker.
+    b.cyl(.19, .12, x, 2.18, .22, steel, 20, Math.PI / 2)
+    b.cyl(.065, .24, x, 2.18, .08, M.chrome, 16, Math.PI / 2)
+    b.boxC(.22, .19, .18, x, 2.34, .08, M.motorBlue)
+    const direction = new THREE.Mesh(new THREE.ConeGeometry(.075, .22, 12), M.cyan); direction.rotation.z = -Math.PI / 2; direction.position.set(x, 2.18, -.08); pump.add(direction)
     b.build(pump)
     // 泵联轴器观察窗：可见转轴和六叶轮，只有运行泵旋转
     const shaft = new THREE.Group(); shaft.position.set(x, 1.5, .77); shaft.name = 'shaft-' + (i + 1)
@@ -97,7 +102,7 @@ export function build(opts = {}) {
   cb.boxC(.85, 2.15, .5, 2.78, 1.42, -.72, M.white); cb.boxC(.68, .08, .04, 2.78, 2.25, -.45, M.blue)
   cb.boxC(.62, .46, .045, 2.78, 1.88, -.44, M.graphite); cb.boxC(.55, .37, .025, 2.78, 1.9, -.405, M.screen)
   for (let k = 0; k < 3; k++) cb.boxC(.32, .025, .008, 2.78, 1.98 - k * .09, -.388, M.cyan)
-  for (let j = 0; j < 3; j++) cb.cyl(.04, .03, 2.58 + j * .2, 1.38, -.44, [M.green, M.yellow, M.red][j], 12, Math.PI / 2)
+  for (let j = 0; j < 3; j++) { cb.cyl(.04, .03, 2.58 + j * .2, 1.38, -.44, [M.green, M.yellow, M.red][j], 12, Math.PI / 2); cb.cyl(.055, .025, 2.58 + j * .2, 1.38, -.405, M.chrome, 16, Math.PI / 2) }
   for (let j = 0; j < 5; j++) cb.boxC(.55, .035, .025, 2.78, .65 + j * .08, -.45, M.grating)
   cb.build(cabinet); root.add(cabinet); equip.push({ key: 'vfd-cabinet', category: '配电柜', object: cabinet, label: '分体变频控制柜' })
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })

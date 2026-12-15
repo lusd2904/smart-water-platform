@@ -70,7 +70,9 @@ export function build(opts = {}) {
   const waterMaterial = opts.lowGpu ? new THREE.MeshLambertMaterial(waterOptions) : new THREE.MeshPhysicalMaterial(waterOptions)
   const water = new THREE.Mesh(new THREE.BoxGeometry(tankW - .2, 1, tankD - .2), waterMaterial)
   water.position.set(0, bottom + .08, 0); water.userData.noPick = true; g.add(water)
-  const surface = new THREE.Mesh(new THREE.PlaneGeometry(tankW - .2, tankD - .2), new THREE.MeshBasicMaterial({ color: 0x9af5ff, transparent: true, opacity: .4, side: THREE.DoubleSide, depthWrite: false }))
+  const surfaceGeometry = new THREE.PlaneGeometry(tankW - .2, tankD - .2, 24, 18)
+  const surfaceBase = Float32Array.from(surfaceGeometry.attributes.position.array)
+  const surface = new THREE.Mesh(surfaceGeometry, new THREE.MeshBasicMaterial({ color: 0x9af5ff, transparent: true, opacity: .48, side: THREE.DoubleSide, depthWrite: false }))
   surface.rotation.x = -Math.PI / 2; surface.position.y = bottom + .08; surface.userData.noPick = true; g.add(surface)
   // 爬梯、顶人孔与防虫网罩
   for (const x of [1.55, 2.05]) pb.boxC(.045, 2.6, .045, x, bottom + 1.35, tankD / 2 + .22, M.chrome)
@@ -99,6 +101,8 @@ export function build(opts = {}) {
   const alarm = new THREE.Mesh(new THREE.SphereGeometry(.09, 16, 12), lamp(P.run, opts.lowGpu)); alarm.userData.materialMutable = true; alarm.position.set(2.15, top + .1, tankD / 2 + .2); g.add(alarm)
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .42), sceneMaterial({ map: signTexture(), metalness: .18, roughness: .5, side: THREE.DoubleSide }, opts.lowGpu))
   plate.position.set(-.85, 1.02, tankD / 2 + .072); g.add(plate)
+  const warning = new THREE.Mesh(new THREE.PlaneGeometry(.82, .38), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture((() => { const c = document.createElement('canvas'); c.width = 384; c.height = 128; const ctx = c.getContext('2d'); ctx.fillStyle = '#fff1cf'; ctx.fillRect(0, 0, 384, 128); ctx.fillStyle = '#9a351e'; ctx.font = 'bold 30px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('定期清洗消毒', 192, 52); ctx.font = '24px sans-serif'; ctx.fillText('严禁非授权开启', 192, 94); return c })()), side: THREE.DoubleSide }))
+  warning.position.set(1.45, 1.12, tankD / 2 + .08); g.add(warning)
   const tankEquip = new THREE.Group(); tankEquip.name = '生活水箱'; tankEquip.add(...sidePanels, water, surface, alarm, plate); g.add(tankEquip)
   equip.push({ key: 'tank', category: '水箱', name: 'SUS304 生活水箱', object: tankEquip, label: 'SUS304 生活水箱' })
   equip.push({ key: 'tank-cleaner', category: '水箱自洁消毒器', name: '水箱自洁消毒器', object: tankEquip })
@@ -112,6 +116,9 @@ export function build(opts = {}) {
     const target = THREE.MathUtils.clamp(Number(current.tankPct) || 0, 0, 100) / 100 * (wallH - .24)
     const h = THREE.MathUtils.damp(water.scale.y, Math.max(.02, target), 3.2, dt)
     water.scale.y = h; water.position.y = bottom + .06 + h / 2; surface.position.y = bottom + .06 + h
+    const positions = surface.geometry.attributes.position
+    for (let i = 0; i < positions.count; i++) { const x = surfaceBase[i * 3], y = surfaceBase[i * 3 + 1]; positions.setZ(i, .018 * Math.sin(x * 2.2 + t * 1.7) * Math.cos(y * 2.1 - t * 1.25)) }
+    positions.needsUpdate = true; surface.geometry.computeVertexNormals()
     const alarmOn = current.cleanOverdue || current.qualityBad
     alarm.material.color.setHex(alarmOn && Math.sin(t * 6) > 0 ? P.fault : P.run); alarm.material.emissive.copy(alarm.material.color)
   }

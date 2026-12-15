@@ -3,7 +3,7 @@
   z-index: 1200;
   inset: 0;
   color: #e5f2ff;
-  background: rgba(3, 10, 22, .94);
+  background: transparent;
   font: 13px/1.45 Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .sec3d__canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -25,6 +25,16 @@
 .sec3d__views button.active { border-color: #36b8df; color: #dffaff; background: rgba(19, 100, 132, .56); }
 .sec3d__metrics { top: 22px; right: 24px; display: flex; gap: 17px; padding: 11px 14px; border-radius: 9px; color: #9ab0c5; }
 .sec3d__metrics b { margin-left: 4px; color: #d8f7ff; font-variant-numeric: tabular-nums; }
+.sec3d__metrics[aria-label="P5 安防状态"] { top: 76px; }
+.sec3d__storm { position: absolute; z-index: 6; right: 24px; bottom: 68px; width: min(430px, calc(100vw - 48px)); padding: 9px 11px; border: 1px solid rgba(95,175,220,.34); border-radius: 10px; color: #b8cad7; background: rgba(6,22,40,.9); box-shadow: 0 10px 36px rgba(0,0,0,.25); backdrop-filter: blur(10px); }
+.sec3d__storm .storm-sim-bar { position: relative; bottom: auto; left: auto; width: 100%; box-sizing: border-box; transform: none; }
+.sec3d__storm > small { display: block; margin-top: 5px; color: #f0c980; font-size: 10px; }
+.sec3d__rain-steps { display: flex; gap: 4px; margin-top: 6px; }
+.sec3d__rain-steps button, .sec3d__lighting { border: 1px solid rgba(82,150,190,.3); border-radius: 5px; padding: 4px 7px; color: #b5d1df; background: rgba(13,37,59,.82); cursor: pointer; }
+.sec3d__rain-steps button[aria-pressed="true"] { color: #fff; border-color: #4ec9df; background: rgba(19,100,132,.7); }
+.sec3d__lighting { position: absolute; z-index: 6; top: 75px; left: 24px; }
+.sec3d__sim-readout { position: absolute; z-index: 5; left: 24px; bottom: 64px; display: flex; gap: 14px; padding: 9px 12px; border: 1px solid rgba(95,175,220,.28); border-radius: 8px; color: #b8cad7; background: rgba(6,22,40,.86); }
+.sec3d__sim-readout b { margin-left: 4px; color: #a7f3d0; }
 .sec3d__detail { top: 86px; right: 24px; width: 272px; padding: 14px; border-radius: 10px; }
 .sec3d__detail > button { position: absolute; top: 8px; right: 10px; }
 .sec3d__detail small { color: #57c9eb; }
@@ -42,6 +52,10 @@
   .sec3d__views { top: 78px; left: 10px; right: 10px; justify-content: center; transform: none; }
   .sec3d__views button { padding: 6px 8px; }
   .sec3d__metrics { top: auto; right: 10px; bottom: 54px; left: 10px; justify-content: space-around; padding: 8px; }
+  .sec3d__metrics[aria-label="P5 安防状态"] { bottom: 96px; top: auto; }
+  .sec3d__storm { right: 10px; bottom: 148px; left: 10px; width: auto; }
+  .sec3d__lighting { top: 116px; left: 10px; }
+  .sec3d__sim-readout { right: 10px; bottom: 202px; left: 10px; flex-wrap: wrap; gap: 5px 12px; padding: 6px 8px; }
   .sec3d__detail { top: auto; right: 10px; bottom: 98px; width: min(272px, calc(100vw - 20px)); }
   .sec3d__note { bottom: 10px; white-space: nowrap; }
 }
