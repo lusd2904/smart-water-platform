@@ -16,9 +16,12 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -41,7 +44,7 @@ type MQTTClient struct {
 	clientID     string
 	username     string
 	password     string
-	deviceHashes map[string]string
+	deviceKeyDir string
 	keepAliveSec uint16
 	dialTimeout  time.Duration
 	ackTimeout   time.Duration
@@ -76,32 +79,12 @@ func NewMQTTClient(brokerURL, clientID, username, password string) (*MQTTClient,
 		ackTimeout:   5 * time.Second,
 		pending:      make(map[uint16]chan struct{}),
 	}
-	if dsn := strings.TrimSpace(envStr("SW_DSN", "")); dsn != "" {
-		db, dbErr := OpenReadOnlyDB(envStr("SW_DB_DRIVER", "mysql"), dsn)
-		if dbErr != nil {
-			return nil, errors.New("无法读取设备认证摘要")
+	if keyDir := strings.TrimSpace(os.Getenv("SW_IOT_DEVICE_KEY_DIR")); keyDir != "" {
+		resolved, err := t29i3KeyDirectory(keyDir)
+		if err != nil {
+			return nil, err
 		}
-		if db != nil {
-			var rows []struct {
-				Code string `gorm:"column:iot_code"`
-				Hash string `gorm:"column:secret_hash"`
-			}
-			if err := db.Table("iot_device").Select("iot_code, secret_hash").Find(&rows).Error; err != nil {
-				if sqlDB, e := db.DB(); e == nil {
-					_ = sqlDB.Close()
-				}
-				return nil, errors.New("无法读取设备认证摘要")
-			}
-			c.deviceHashes = make(map[string]string, len(rows))
-			for _, row := range rows {
-				if _, err := hex.DecodeString(row.Hash); err == nil && len(row.Hash) == sha256.Size*2 {
-					c.deviceHashes[row.Code] = row.Hash
-				}
-			}
-			if sqlDB, e := db.DB(); e == nil {
-				_ = sqlDB.Close()
-			}
-		}
+		c.deviceKeyDir = resolved
 	}
 	return c, nil
 }
@@ -240,15 +223,15 @@ func (c *MQTTClient) signTelemetry(topic string, payload []byte) ([]byte, error)
 	if len(parts) != 6 || parts[0] != "sw" || parts[1] != "v1" || parts[5] != "telemetry" {
 		return payload, nil
 	}
-	secret := c.deviceHashes[parts[4]]
-	if secret == "" {
-		if c.deviceHashes == nil {
-			return payload, nil // catalog-only mode has no device credential to sign with
-		}
-		return nil, errors.New("设备认证摘要缺失")
+	if c.deviceKeyDir == "" {
+		return nil, errors.New("device key directory is not configured")
+	}
+	secret, err := t29i3ReadDeviceKey(c.deviceKeyDir, parts[4])
+	if err != nil {
+		return nil, err
 	}
 	var body map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &body); err != nil {
+	if err := json.Unmarshal(payload, &body); err != nil || body == nil {
 		return nil, errors.New("遥测 JSON 无效")
 	}
 	delete(body, "auth")
@@ -277,6 +260,48 @@ func (c *MQTTClient) signTelemetry(topic string, payload []byte) ([]byte, error)
 		return nil, errors.New("遥测 JSON 无效")
 	}
 	return out, nil
+}
+
+func t29i3KeyDirectory(raw string) (string, error) {
+	if !filepath.IsAbs(raw) {
+		return "", errors.New("device key directory must be an absolute path")
+	}
+	dir, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		return "", errors.New("device key directory unavailable")
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return "", errors.New("device key directory must have mode 0700")
+	}
+	return dir, nil
+}
+
+func t29i3ReadDeviceKey(dir, code string) (string, error) {
+	if code == "" || len(code) > 128 {
+		return "", errors.New("invalid device identity")
+	}
+	name := sha256.Sum256([]byte("sw/iot/device-key/v1\x00" + code))
+	path := filepath.Join(dir, hex.EncodeToString(name[:])+".key")
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errors.New("device key unavailable")
+	}
+	f := os.NewFile(uintptr(fd), "device-key")
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != sha256.Size*2 {
+		return "", errors.New("device key must be a 0600 regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, sha256.Size*2+1))
+	if err != nil || len(data) != sha256.Size*2 {
+		return "", errors.New("device key invalid")
+	}
+	key, err := hex.DecodeString(string(data))
+	if err != nil || len(key) != sha256.Size {
+		return "", errors.New("device key invalid")
+	}
+	return string(data), nil
 }
 
 func (c *MQTTClient) publishOnce(topic string, qos byte, payload []byte) error {

@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"swplatform/internal/model"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func (s *iotSeeder) loadBase() error {
@@ -509,7 +512,6 @@ func (s *iotSeeder) add(code, name, product string, plant uint, typ string, id u
 	d := IotDevice{
 		IotCode: code, Name: iotClip(name, 90), ProductKey: product, PlantID: plant,
 		TargetType: iotClip(typ, 16), TargetID: id, Lng: lng, Lat: lat, Battery: bat,
-		SecretHash: iotSecret(code),
 	}
 	if !s.haveDev[code] {
 		s.insertDev = append(s.insertDev, d)
@@ -1067,17 +1069,50 @@ func iotWQProps(name string) (string, []string) {
 }
 
 func (s *iotSeeder) flushDevices() error {
-	if len(s.insertDev) > 0 {
-		if err := s.db.CreateInBatches(&s.insertDev, 300).Error; err != nil {
-			return fmt.Errorf("写物联网设备: %w", err)
-		}
+	// Prepare every credential before changing any database verifier. Existing
+	// legacy rows are migrated at startup, while existing key files are reused.
+	codes := make(map[string]bool, len(s.haveDev)+len(s.insertDev))
+	for code := range s.haveDev {
+		codes[code] = true
 	}
-	if len(s.insertBind) > 0 {
-		if err := s.db.CreateInBatches(&s.insertBind, 300).Error; err != nil {
-			return fmt.Errorf("写绑定: %w", err)
-		}
+	for _, d := range s.insertDev {
+		codes[d.IotCode] = true
 	}
-	return nil
+	verifiers := make(map[string]string, len(codes))
+	for code := range codes {
+		credential, err := t29i3DeviceKey(code, true)
+		if err != nil {
+			return err
+		}
+		verifier, err := t29i3KeyVerifier(code, credential)
+		if err != nil {
+			return err
+		}
+		verifiers[code] = verifier
+	}
+	for i := range s.insertDev {
+		s.insertDev[i].SecretHash = verifiers[s.insertDev[i].IotCode]
+	}
+	// Credential SQL is kept out of logger output, including on failures.
+	return s.db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
+		for code := range s.haveDev {
+			if err := tx.Model(&IotDevice{}).Where("iot_code = ? AND (secret_hash IS NULL OR secret_hash <> ?)", code, verifiers[code]).
+				Update("secret_hash", verifiers[code]).Error; err != nil {
+				return fmt.Errorf("cannot migrate device verifier")
+			}
+		}
+		if len(s.insertDev) > 0 {
+			if err := tx.CreateInBatches(&s.insertDev, 300).Error; err != nil {
+				return fmt.Errorf("cannot write device verifiers")
+			}
+		}
+		if len(s.insertBind) > 0 {
+			if err := tx.CreateInBatches(&s.insertBind, 300).Error; err != nil {
+				return fmt.Errorf("写绑定失败")
+			}
+		}
+		return nil
+	})
 }
 
 func (s *iotSeeder) flushAdapters() error {

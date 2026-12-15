@@ -1,9 +1,6 @@
 package handler
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -281,12 +278,14 @@ func iotPickIndex(n, want int, exclude []bool) []int {
 
 func iotLegacyPoint(code string) bool { return !strings.HasPrefix(code, "IOT") }
 
-// iotSecret 为设备生成随机密钥，只返回 SHA-256；明文不落库、不打印，一机一密由运维经环境注入下发。
+// iotSecret returns only the verifier; startup propagates provisioning failures.
 func iotSecret(code string) string {
-	var b [32]byte
-	_, _ = rand.Read(b[:])
-	sum := sha256.Sum256(append(b[:], code...))
-	return hex.EncodeToString(sum[:])
+	credential, err := t29i3DeviceKey(code, true)
+	if err != nil {
+		return ""
+	}
+	verifier, _ := t29i3KeyVerifier(code, credential)
+	return verifier
 }
 
 func iotClip(s string, n int) string {
@@ -431,6 +430,9 @@ func newIotSeeder(h *H) *iotSeeder {
 func iotSeed(h *H) error {
 	if h == nil || h.DB == nil {
 		return fmt.Errorf("iot seed: 无数据库")
+	}
+	if _, err := t29i3KeyDir(true); err != nil {
+		return err
 	}
 	s := newIotSeeder(h)
 	if err := s.loadBase(); err != nil {

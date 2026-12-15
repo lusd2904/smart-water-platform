@@ -2,16 +2,20 @@ package handler
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"gorm.io/gorm"
@@ -50,8 +54,8 @@ func iotAuthBrokerConfigured() bool {
 
 // iotAuthSign signs the topic and canonical JSON payload (with auth removed).
 // Both the simulator and the ingest path use this function's wire format.
-func iotAuthSign(secretHash, topic string, payload []byte, ts int64, nonce string) (string, error) {
-	key, err := hex.DecodeString(secretHash)
+func iotAuthSign(credential, topic string, payload []byte, ts int64, nonce string) (string, error) {
+	key, err := hex.DecodeString(credential)
 	if err != nil || len(key) != sha256.Size {
 		return "", errors.New("invalid device credential")
 	}
@@ -125,7 +129,15 @@ func iotAuthenticate(db *gorm.DB, topic string, payload []byte, now time.Time) e
 	if delta := now.Sub(ts); delta > iotAuthWindow || delta < -iotAuthWindow {
 		return iotAuthReject("auth_expired")
 	}
-	want, err := iotAuthSign(dev.SecretHash, topic, payload, auth.TS, auth.Nonce)
+	credential, err := t29i3DeviceKey(code, false)
+	if err != nil {
+		return iotAuthReject("credential_unavailable")
+	}
+	verifier, err := t29i3KeyVerifier(code, credential)
+	if err != nil || !hmac.Equal([]byte(dev.SecretHash), []byte(verifier)) {
+		return iotAuthReject("credential_invalid")
+	}
+	want, err := iotAuthSign(credential, topic, payload, auth.TS, auth.Nonce)
 	if err != nil {
 		return iotAuthReject("credential_invalid")
 	}
@@ -165,4 +177,126 @@ func iotAuthClaimNonce(device, nonce string, now, expires time.Time) error {
 	}
 	iotAuthReplay.seen[key] = expires
 	return nil
+}
+
+// SW_IOT_DEVICE_KEY_DIR must name a private directory outside source control.
+// Backend startup creates independent 256-bit device keys there; the simulator
+// mounts the same directory read-only. Keys never come from database columns.
+func t29i3KeyDir(create bool) (string, error) {
+	dir := strings.TrimSpace(os.Getenv("SW_IOT_DEVICE_KEY_DIR"))
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("device key directory must be configured with an absolute path")
+	}
+	if create {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", errors.New("cannot create device key directory")
+		}
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", errors.New("device key directory unavailable")
+	}
+	info, err := os.Stat(realDir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return "", errors.New("device key directory must have mode 0700")
+	}
+	for parent := realDir; ; parent = filepath.Dir(parent) {
+		for _, marker := range []string{".git", "go.mod"} {
+			if _, err := os.Lstat(filepath.Join(parent, marker)); err == nil || !os.IsNotExist(err) {
+				return "", errors.New("device key directory must be outside source control")
+			}
+		}
+		if parent == filepath.Dir(parent) {
+			break
+		}
+	}
+	return realDir, nil
+}
+
+func t29i3KeyPath(dir, code string) (string, error) {
+	if code == "" || len(code) > 128 {
+		return "", errors.New("invalid device identity")
+	}
+	name := sha256.Sum256([]byte("sw/iot/device-key/v1\x00" + code))
+	return filepath.Join(dir, hex.EncodeToString(name[:])+".key"), nil
+}
+
+func t29i3ReadKey(path string) (string, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ENOENT) {
+			return "", os.ErrNotExist
+		}
+		return "", errors.New("device key unavailable")
+	}
+	f := os.NewFile(uintptr(fd), "device-key")
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != sha256.Size*2 {
+		return "", errors.New("device key must be a 0600 regular file with 256-bit hex data")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, sha256.Size*2+1))
+	if err != nil || len(data) != sha256.Size*2 {
+		return "", errors.New("device key invalid")
+	}
+	key, err := hex.DecodeString(string(data))
+	if err != nil || len(key) != sha256.Size {
+		return "", errors.New("device key invalid")
+	}
+	return string(data), nil
+}
+
+func t29i3DeviceKey(code string, create bool) (string, error) {
+	dir, err := t29i3KeyDir(create)
+	if err != nil {
+		return "", err
+	}
+	path, err := t29i3KeyPath(dir, code)
+	if err != nil {
+		return "", err
+	}
+	credential, err := t29i3ReadKey(path)
+	if err == nil || !create || !errors.Is(err, os.ErrNotExist) {
+		return credential, err
+	}
+	var entropy [sha256.Size]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", errors.New("cannot generate device key")
+	}
+	f, err := os.CreateTemp(dir, ".device-key-*")
+	if err != nil {
+		return "", errors.New("cannot create device key")
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	// Publish only a complete, synced file. Link never replaces an existing key,
+	// so overlapping startup attempts all reuse the winner instead of rotating it.
+	if err := f.Chmod(0600); err != nil {
+		return "", errors.New("cannot secure device key")
+	}
+	if _, err := f.WriteString(hex.EncodeToString(entropy[:])); err != nil {
+		return "", errors.New("cannot write device key")
+	}
+	if err := f.Sync(); err != nil {
+		return "", errors.New("cannot persist device key")
+	}
+	if err := f.Close(); err != nil {
+		return "", errors.New("cannot close device key")
+	}
+	if err := os.Link(f.Name(), path); err != nil && !os.IsExist(err) {
+		return "", errors.New("cannot publish device key")
+	}
+	return t29i3ReadKey(path)
+}
+
+// A domain-separated HMAC verifier fits the existing 64-character column, but
+// cannot be used as the telemetry signing key, even by a database reader.
+func t29i3KeyVerifier(code, credential string) (string, error) {
+	key, err := hex.DecodeString(credential)
+	if code == "" || err != nil || len(key) != sha256.Size {
+		return "", errors.New("invalid device credential")
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("sw/iot/device-verifier/v1\x00" + code))
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
