@@ -1,14 +1,19 @@
 import * as THREE from 'three'
 
 export const FLOOD_LEVELS = [
-  { cm: 15, label: '警示', color: '#fbbf24' },
-  { cm: 30, label: '封闭', color: '#fb923c' },
-  { cm: 50, label: '危险', color: '#ef4444' },
+  { cm: 15, label: '关注', color: '#fbbf24' },
+  { cm: 27, label: '封道', color: '#ef4444' },
+  { cm: 50, label: '高危', color: '#ef4444' },
+  { cm: 88, label: '极危', color: '#b91c1c' },
 ]
 
 // 水尺和积水面使用相同的纵向展示比例，警戒线与淹没高度始终对齐。
-export const floodWaterY = cm => .26 + THREE.MathUtils.clamp(cm, 0, 100) * .04
-export const floodLevel = cm => cm >= 50 ? 'danger' : cm >= 30 ? 'close' : cm >= 15 ? 'watch' : 'normal'
+export const floodWaterY = cm => .1 + THREE.MathUtils.clamp(cm, 0, 100) * .01
+export const floodLevel = cm => cm >= 27 ? 'danger' : cm >= 15 ? 'watch' : 'normal'
+
+// Six rainfall bands drive the local underpass surface, runoff, and rain curtain.
+export const underpassRainBand = rain => rain <= 0 ? 0 : rain < 5 ? 1 : rain < 15 ? 2 : rain < 30 ? 3 : rain < 60 ? 4 : 5
+export const underpassRainIntensity = rain => [0, 0.04, 0.12, 0.3, 0.64, 1][underpassRainBand(rain)]
 
 export function riverFlowState({ backwater = 0, rain = 0, cso = 0, kind, dryFlow = false }) {
   const back = THREE.MathUtils.clamp(backwater, 0, 2.2)
