@@ -72,6 +72,12 @@ export function build(opts = {}) {
     const zc = -D / 2 + (D / 2) * 0.275, yc = EH + (RH - EH) * 0.275 + 0.38
     rp.add(new THREE.BoxGeometry(W + 0.6, 0.08, len), L.roof, 0, yc, zc, -a, 0, 0)
   }
+  // 防雨檐口、屋顶通风汇管与压型板外墙立缝
+  rp.boxC(W + 0.9, 0.14, 0.42, 0, EH - 0.08, -D / 2 - 0.05, L.roof)
+  rp.boxC(14.0, 0.28, 0.34, 0, EH + 0.72, -4.3, L.insul)
+  rp.boxC(0.28, 0.7, 0.34, -6.8, EH + 0.35, -4.3, L.insul)
+  rp.boxC(0.28, 0.7, 0.34, 0, EH + 0.35, -4.3, L.insul)
+  rp.boxC(0.28, 0.7, 0.34, 6.8, EH + 0.35, -4.3, L.insul)
   // 后墙（-Z）：1.2m 砌体裙墙 + 压型板 + 高窗带
   pb.add(uvBox(W, 0.9, 0.25, 2), mats.conc, 0, FY + 0.45, z0 + 0.1)
   ep.add(uvBox(W, 0.3, 0.25, 2), mats.conc, 0, FY + 1.05, z0 + 0.1)
@@ -229,6 +235,7 @@ export function build(opts = {}) {
     ep.boxC(1.6, 0.9, 0.05, x, FY + 1.7, z0 + 0.04, L.grille)
     for (let k = 0; k < 6; k++) ep.boxC(1.56, 0.04, 0.08, x, FY + 1.33 + k * 0.15, z0 + 0.0, L.panel)
   }
+  for (let x = x0 + 1.5; x <= x1 - 1.5; x += 1.5) ep.boxC(0.04, EH - FY - 1.5, 0.035, x, FY + (EH - FY) / 2 + 0.25, z0 + 0.14, L.frame)
 
   // ---------- 检修单梁起重机（沿 X 行走） ----------
   const crane = new THREE.Group(); crane.name = 'crane'
@@ -250,15 +257,28 @@ export function build(opts = {}) {
 
   group.add(signBoards([{ text: '鼓风机房', x: 0, y: EH + 0.35, z: z1 - 0.02, w: 5, h: 0.9, bg: C.labelBg }]))
 
-  ep.build(enclosure); rp.build(roof); pb.build(group)
+  compactStaticMeshes(ep.build(enclosure), enclosure); compactStaticMeshes(rp.build(roof), roof); compactStaticMeshes(pb.build(group), group)
+  const roofGroup = group.getObjectByName('roof'), roofFans = []
+  const roofFanBases = new PartBuilder()
+  for (const x of [-7.5, -2.5, 2.5, 7.5]) {
+    const fan = new THREE.Group(); fan.name = `roof-cooling-fan-${x}`; fan.userData.roof = true
+    roofFanBases.add(new THREE.CylinderGeometry(0.58, 0.72, 0.5, 24, 1, true), L.grille, x, EH + 0.25, -4.3)
+    roofFanBases.add(new THREE.TorusGeometry(0.58, 0.035, 6, 24), L.body, x, EH + 0.5, -4.3, Math.PI / 2)
+    const rotor = new THREE.Group(); rotor.position.y = 0.5
+    const vanes = new PartBuilder()
+    for (let i = 0; i < 6; i++) vanes.boxC(0.76, 0.04, 0.13, 0.28, 0, 0, L.insul, 0, i * Math.PI / 3, 0)
+    vanes.build(rotor)
+    fan.add(rotor); fan.position.set(x, EH + 0.4, -4.3); fan.userData.noPick = true; roofGroup.add(fan); roofFans.push(rotor)
+  }
+  compactStaticMeshes(roofFanBases.build(roofGroup), roofGroup)
   if (opts.scale) group.scale.setScalar(opts.scale)
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, RH + 1.2, 0)
   group.userData.equip = equip
-  let status = opts.status || 'run'
+  let status = opts.status || 'run', stormBoost = false
   const unitState = i => {
     const b = blowers[i]
-    if (status === 'run') return b.standby ? 'idle' : 'run'
+    if (status === 'run') return b.standby ? (stormBoost ? 'run' : 'idle') : 'run'
     if (status === 'fault') return i === 1 ? 'fault' : (b.standby ? 'run' : 'run')   // 2# 故障，备用机自动投入
     return status
   }
@@ -268,8 +288,10 @@ export function build(opts = {}) {
     setLamp(mainLamp, s)
   }
   group.userData.setStatus(status)
-  group.userData.animate = (t, dt, st) => {
+  group.userData.animate = (t, dt, st, stormIntensity = 0) => {
     if (st && st !== status) group.userData.setStatus(st)
+    const boost = status === 'run' && stormIntensity > 0.65
+    if (boost !== stormBoost) { stormBoost = boost; group.userData.setStatus(status) }
     const k = runK(status)
     blowers.forEach((b, i) => {
       const us = unitState(i), kk = runK(us) >= 1 ? 1 : 0
@@ -278,8 +300,9 @@ export function build(opts = {}) {
       b.lamp.visible = us === 'fault' ? Math.floor(t * 3) % 2 === 0 : true
     })
     for (const f of wallFans) f.rotation.x += dt * 10 * (k > 0 || status === 'fault' ? 1 : 0)
+    for (const fan of roofFans) fan.rotation.y += dt * (status === 'maint' ? 0 : (stormBoost ? 18 : 11))
     const kf = status === 'maint' ? 0 : status === 'idle' ? 0.4 : 1
-    arrowTex.offset.x = -t * 0.6 * kf
+    arrowTex.offset.x = -t * (stormBoost ? 1.1 : 0.6) * kf
     flow.visible = kf > 0
     flow.material.opacity = 0.35 + 0.5 * kf
     mainLamp.visible = status === 'fault' ? Math.floor(t * 2.5) % 2 === 0 : true
@@ -298,4 +321,28 @@ function fanGeo(r, n) {
   const h = new THREE.CylinderGeometry(r * 0.18, r * 0.18, 0.06, 14); list.push(h.toNonIndexed())
   for (const g of list) for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k)
   return mergeGeometries(list)
+}
+
+function compactStaticMeshes(meshes, parent) {
+  const batches = new Map()
+  for (const mesh of meshes) {
+    const hex = mesh.material.color.getHexString()
+    const key = ['c3ccd6', 'dce4ed', 'a9b3be', 'c4cdd7', '8693a3', 'd8e0e8', '7e8a99', 'd0d8e0', '7b978f', 'ffffff'].includes(hex) ? 'neutral'
+      : hex === 'e3b341' ? 'yellow'
+        : ['4b6383', '2f6fae', '4d6889'].includes(hex) ? 'blue'
+          : ['435064', '0d1f3a', '19202c', '273141'].includes(hex) ? 'dark'
+            : hex === 'adb8c5' ? 'steel' : hex
+    const state = `${mesh.material.transparent}:${mesh.material.opacity}:${mesh.material.depthWrite}:${mesh.material.side}:${mesh.material.map?.uuid || ''}:${mesh.material.emissive?.getHexString?.() || ''}:${mesh.material.emissiveIntensity || 0}`
+    const batchKey = `${key}:${state}`
+    if (!batches.has(batchKey)) batches.set(batchKey, [])
+    batches.get(batchKey).push(mesh)
+  }
+  for (const batch of batches.values()) {
+    if (batch.length < 2) continue
+    const geometry = mergeGeometries(batch.map(mesh => mesh.geometry), false)
+    const merged = new THREE.Mesh(geometry, batch[0].material)
+    merged.castShadow = true; merged.receiveShadow = true
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose() }
+    parent.add(merged)
+  }
 }

@@ -5,7 +5,8 @@
 import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
-import { std, pipe, pipeRun, flange, valve, cabinet, statusDriver, blinkRed, waterMat, plate, vTank, meteringPump, shed } from './_kit.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { std, pipe, pipeRun, flange, valve, cabinet, statusDriver, blinkRed, waterMat, plate, shed } from './_kit.js'
 import { C, P } from '../core/palette.js'
 
 // 不锈钢（场景无环境贴图，高金属度会发黑，这里用低金属度浅灰）
@@ -34,13 +35,13 @@ export function build(opts = {}) {
   const BEAM = yf + HH - 0.32
 
   // ── 围堰（环氧地坪 + 挡墙） ──
-  const TZ = -2.8, BZ0 = -Z + 0.2, BZ1 = -0.9, BX0 = -X + 0.2, BX1 = 3.9
+  const TZ = -2.8, BZ0 = -Z + 0.2, BZ1 = -0.9, BX0 = -X + 0.2, BX1 = 7.4
   pb.box(BX1 - BX0, 0.02, BZ1 - BZ0, (BX0 + BX1) / 2, yf, (BZ0 + BZ1) / 2, EPOXY)
   pb.box(BX1 - BX0, 0.35, 0.15, (BX0 + BX1) / 2, yf, BZ1 - 0.075, M.concrete)
   pb.box(0.15, 0.35, BZ1 - BZ0, BX1 - 0.075, yf, (BZ0 + BZ1) / 2, M.concrete)
 
   // ── 储罐位置 ──
-  const XM = -6.2, XP = -3.5, XC1 = -0.6, XC2 = 2.3, TR = 1.1, MR = 1.0, MH = 2.6, MY0 = yf + 0.2
+  const XM = 4.4, XP = -3.5, XC1 = -0.6, XC2 = 2.3, TR = 1.1, MR = 1.0, MH = 2.6, MY0 = yf + 0.2
   pb.cyl(MR + 0.12, 0.2, XM, yf + 0.1, TZ, M.concreteLight, 28)
 
   // ── 计量泵撬 ──
@@ -99,11 +100,36 @@ export function build(opts = {}) {
     pipeRun(pb, [[ex, yf + 1.0, ez], [ex, yf + 2.3, ez], [ex, yf + 2.3, ez + 0.4]], 0.03, M.pipeGreen, 8)
     pb.cyl(0.16, 0.06, ex, yf + 2.24, ez + 0.4, M.pipeGreen, 16, 0, 0, 0, 0.05) }
 
+  // 外立面压型板、进风百叶与钢门雨棚
+  for (const x of [-6, -3, 0, 3, 6]) pb.boxC(0.045, 4.4, 0.06, x, yf + 3.0, -Z + 0.12, M.midGray)
+  for (const x of [-5.4, -3.6, -1.8, 0, 1.8, 3.6, 5.4]) {
+    pb.boxC(1.25, 0.7, 0.06, x, yf + 1.65, -Z + 0.08, M.darkGray)
+    for (let k = 0; k < 5; k++) pb.boxC(1.2, 0.035, 0.09, x, yf + 1.4 + k * 0.12, -Z + 0.1, M.steel)
+  }
+  pb.boxC(2.2, 0.12, 1.0, 5.1, yf + 2.5, Z + 0.35, M.roof)
+  for (const x of [4.35, 5.85]) pb.boxC(0.08, 0.65, 0.08, x, yf + 2.15, Z + 0.62, M.steel)
+
   plate(group, '加药间', 4.2, 0.9, Z + 0.012, 2.4, 0.6, 0)
   { const a = 0.42, R = TR + 0.02   // 贴罐壁切向放置，避开前方 PAC 出药立管
     plate(group, 'PAC', XP + Math.sin(a) * R, 2.6, TZ + Math.cos(a) * R, 0.7, 0.36, a, { bg: C.labelBg }) }
   plate(group, '碳源', XC1, 2.6, TZ + TR + 0.02, 0.8, 0.4, 0, { bg: C.labelBg })
-  pb.build(group)
+
+  // 屋顶轴流风机与低矮通风帽，归入去顶标记组。
+  const roofGroup = group.getObjectByName('roof'), roofFans = []
+  for (const x of [-5.0, 0.0, 5.0]) {
+    const fanGroup = new THREE.Group(); fanGroup.name = `roof-exhaust-${x}`
+    const b = new PartBuilder()
+    b.cyl(0.42, 0.28, 0, 0, 0, M.midGray, 20)
+    b.cyl(0.32, 0.08, 0, 0.18, 0, M.midGray, 20)
+    b.build(fanGroup)
+    const blades = new THREE.Group(); blades.position.y = 0.24
+    const rotor = new PartBuilder()
+    rotor.add(new THREE.TorusGeometry(0.29, 0.035, 6, 20), M.yellow, 0, 0, 0, Math.PI / 2)
+    for (let i = 0; i < 4; i++) rotor.boxC(0.42, 0.035, 0.09, 0.15, 0, 0, M.yellow, 0, i * Math.PI / 2, 0)
+    rotor.build(blades)
+    fanGroup.add(blades); fanGroup.position.set(x, yf + HH + 0.12, -2.1); fanGroup.userData.noPick = true
+    roofGroup.add(fanGroup); roofFans.push(blades)
+  }
 
   // ── PAC 溶药罐（敞口 + 顶装搅拌机，液面半透明可见桨叶） ──
   const mix = new THREE.Group(); mix.name = 'PAC 溶药罐'
@@ -114,7 +140,7 @@ export function build(opts = {}) {
     p.boxC(2 * MR + 0.3, 0.14, 0.24, XM, MY0 + MH + 0.07, TZ, SS)                     // 搅拌桥架
     p.box(0.36, 0.26, 0.36, XM, MY0 + MH + 0.14, TZ, M.orange)                        // 减速机
     p.cyl(0.15, 0.5, XM, MY0 + MH + 0.65, TZ, M.motorBlue, 16)                        // 立式电机
-    p.cyl(0.16, 0.04, XM, MY0 + MH + 0.92, TZ, M.darkGray, 16)
+    p.cyl(0.16, 0.04, XM, MY0 + MH + 0.92, TZ, SS, 16)
     const sl = MH - 0.26; p.cyl(0.035, sl, XM, MY0 + 0.4 + sl / 2, TZ, SS, 8)        // 搅拌轴
     p.build(mix) }
   const liq = waterMat(C.chemLiquid, 0.72, 'rgba(255,240,200,0.25)')
@@ -125,22 +151,83 @@ export function build(opts = {}) {
   group.add(mix)
   equip.push({ key: 'mixer-1', category: '搅拌器', object: mix, label: 'PAC 溶药搅拌器' })
 
-  // ── 储罐 ──
-  for (const t of [
-    { x: XP, mat: PE, key: 'tank-pac', label: 'PAC 储罐' },
-    { x: XC1, mat: FRP, key: 'tank-c-1', label: '碳源储罐 1#' },
-    { x: XC2, mat: FRP, key: 'tank-c-2', label: '碳源储罐 2#' },
-  ]) {
+  // ── 室外防渗围堰内 2×3 锥底加药储罐阵列 ──
+  const tankRows = [
+    [
+      { x: -5.8, z: -3.8, key: 'tank-pac', label: 'PAC 储罐 1#', color: P.blue },
+      { x: -3.5, z: -3.8, key: 'tank-c-1', label: '碳源储罐 1#', color: P.blueLight },
+      { x: -1.2, z: -3.8, key: 'tank-hypo-1', label: '次钠储罐 1#', color: P.blue },
+    ],
+    [
+      { x: -5.8, z: -1.65, key: 'tank-pac-2', label: 'PAC 储罐 2#', color: P.blue },
+      { x: -3.5, z: -1.65, key: 'tank-c-2', label: '碳源储罐 2#', color: P.blueLight },
+      { x: -1.2, z: -1.65, key: 'tank-hypo-2', label: '次钠储罐 2#', color: P.blue },
+    ],
+  ]
+  const tankR = 0.68, tankH = 2.25, tankY = yf + 0.82
+  const liquidFlow = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.025, 0.025, tankH * 0.72, 8), new THREE.MeshStandardMaterial({ color: 0x56d7ff, emissive: 0x087eaa, emissiveIntensity: 0.5, transparent: true, opacity: 0.65, roughness: 0.25 }), 6)
+  liquidFlow.userData.noPick = true
+  const liquidDummy = new THREE.Object3D(); let liquidIndex = 0
+  for (const row of tankRows) for (const t of row) {
+    const body = std(t.color, 0.34, 0.22)
     const g = new THREE.Group(); g.name = t.label
-    const p = new PartBuilder(); vTank(p, t.x, TZ, TR, 3.0, t.mat, { y0: yf, top: 'dome', rings: 2, trim: SS }); p.build(g)
+    const p = new PartBuilder()
+    // 锥斗、罐筒与顶盖
+    p.add(new THREE.CylinderGeometry(tankR, 0.16, 0.68, 24), body, t.x, tankY + 0.34, t.z)
+    p.cyl(tankR, tankH, t.x, tankY + 0.68 + tankH / 2, t.z, body, 24)
+    p.add(new THREE.CylinderGeometry(tankR, tankR * 0.82, 0.28, 24), body, t.x, tankY + 0.68 + tankH + 0.14, t.z)
+    // 四腿支架、罐体加强圈、检修梯和顶部安全栏杆
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + i * Math.PI / 2, lx = t.x + Math.cos(a) * 0.52, lz = t.z + Math.sin(a) * 0.52
+      p.box(0.08, 0.78, 0.08, lx, yf, lz, SS)
+    }
+    for (const y of [tankY + 1.05, tankY + 2.05, tankY + 2.95]) p.add(new THREE.TorusGeometry(tankR + 0.035, 0.035, 6, 24), body, t.x, y, t.z, Math.PI / 2)
+    const walkY = tankY + 0.68 + tankH + 0.18
+    p.boxC(1.65, 0.09, 0.56, t.x, walkY, t.z, M.yellow)
+    for (const s of [-1, 1]) {
+      p.boxC(1.65, 0.05, 0.05, t.x, walkY + 0.31, t.z + s * 0.25, M.yellow)
+      p.boxC(0.05, 0.34, 0.05, t.x, walkY + 0.16, t.z + s * 0.25, M.yellow)
+    }
+    const lx = t.x + tankR + 0.12, lz = t.z + 0.08
+    p.boxC(0.05, tankH + 1.2, 0.05, lx - 0.15, tankY + tankH / 2 + 0.3, lz, M.yellow)
+    p.boxC(0.05, tankH + 1.2, 0.05, lx + 0.15, tankY + tankH / 2 + 0.3, lz, M.yellow)
+    for (let y = yf + 0.35; y < tankY + tankH + 0.8; y += 0.28) p.boxC(0.36, 0.035, 0.04, lx, y, lz, M.yellow)
+    // 液位视管、底阀和出药短节
+    p.cyl(0.035, tankH * 0.78, t.x + tankR + 0.06, tankY + 0.68 + tankH * 0.48, t.z, body, 10)
+    p.cyl(0.08, 0.18, t.x, tankY - 0.1, t.z, SS, 12)
+    p.cyl(0.1, 0.12, t.x, tankY + 0.02, t.z, SS, 10, 0, 0, Math.PI / 2)
+    p.build(g)
+    liquidDummy.position.set(t.x + tankR + 0.07, tankY + 0.68 + tankH * 0.48, t.z); liquidDummy.updateMatrix()
+    liquidFlow.setMatrixAt(liquidIndex++, liquidDummy.matrix)
     group.add(g)
     equip.push({ key: t.key, category: '加药装置', object: g, label: t.label })
   }
+  liquidFlow.instanceMatrix.needsUpdate = true; group.add(liquidFlow)
+  // 两排黄色检修走道相连，管线从罐底汇入计量泵撬
+  for (const z of [-3.8, -1.65]) {
+    const walkY = tankY + 0.68 + tankH + 0.18
+    pb.boxC(6.9, 0.08, 0.48, -3.5, walkY, z, M.yellow)
+    for (const s of [-1, 1]) {
+      pb.boxC(6.9, 0.05, 0.05, -3.5, walkY + 0.31, z + s * 0.22, M.yellow)
+      for (let x = -6.8; x <= -0.2; x += 1.15) pb.boxC(0.05, 0.32, 0.05, x, walkY + 0.16, z + s * 0.22, M.yellow)
+    }
+  }
+  pipeRun(pb, [[-5.8, tankY + 0.1, -3.8], [-5.8, 1.0, -0.75], [-5.4, 1.0, -0.75]], 0.04, M.pipeYellow, 8)
+  pipeRun(pb, [[-3.5, tankY + 0.1, -1.65], [-3.5, 1.0, -0.75], [-0.9, 1.0, -0.75]], 0.04, M.pipeGreen, 8)
+  pipeRun(pb, [[-1.2, tankY + 0.1, -3.8], [-1.2, 1.0, -0.75], [0.6, 1.0, -0.75]], 0.04, M.pipeBlue, 8)
+  compactStaticMeshes(pb.build(group), group)
 
   // ── 计量泵 ──
   for (const p of PUMPS) {
     const g = new THREE.Group(); g.name = p.label
-    const b = new PartBuilder(); meteringPump(b, 0, 0, 0, { s: 1 }); b.build(g)
+    const b = new PartBuilder()
+    b.box(0.6, 0.08, 0.4, 0, 0, 0, M.motorBlue)
+    b.box(0.3, 0.26, 0.26, -0.08, 0.08, 0, M.motorBlue)
+    b.cyl(0.1, 0.32, -0.08, 0.5, 0, M.motorBlue, 14)
+    b.cyl(0.11, 0.03, -0.08, 0.67, 0, M.motorBlue, 14)
+    b.cyl(0.11, 0.1, 0.14, 0.21, 0, M.motorBlue, 16, 0, 0, Math.PI / 2)
+    b.cyl(0.025, 0.3, 0.22, 0.36, 0, M.motorBlue, 8)
+    b.build(g)
     g.position.set(p.x, PY, PZ); group.add(g)
     equip.push({ key: p.key, category: '加药泵', object: g, label: p.label })
   }
@@ -149,10 +236,41 @@ export function build(opts = {}) {
   group.userData.labelAnchor = new THREE.Vector3(0, 7.4, 0)
   group.userData.equip = equip
   const drv = statusDriver(group, lamps, opts.status || 'run')
-  group.userData.animate = (t, dt, status) => {
+  group.userData.animate = (t, dt, status, stormIntensity = 0) => {
     drv.set(status); const st = drv.get()
     if (st === 'run') { blade.rotation.y += dt * 3.0; lm.rotation.z += dt * 0.4 }
+    const highLoad = st === 'run' && stormIntensity > 0.35
+    const pulse = highLoad ? 1.2 + Math.abs(Math.sin(t * 8)) * 0.9 : 0.45
+    liquidFlow.scale.y = pulse; liquidFlow.material.opacity = highLoad ? 0.85 : 0.52
+    for (const fan of roofFans) fan.rotation.y += dt * (highLoad ? 16 : 8) * (st === 'run' ? 1 : 0)
+    if (highLoad && lamps.green) lamps.green.material.emissiveIntensity = 0.7 + Math.abs(Math.sin(t * 8)) * 1.4
+    else if (lamps.green) lamps.green.material.emissiveIntensity = 0.7
     if (st === 'fault') blinkRed(lamps, t)
   }
   return group
+}
+
+function compactStaticMeshes(meshes, parent) {
+  const batches = new Map()
+  for (const mesh of meshes) {
+    const hex = mesh.material.color.getHexString()
+    const key = ['c3ccd6', 'dce4ed', 'a9b3be', 'c4cdd7', '8693a3', 'd8e0e8', '435064', '7e8a99'].includes(hex) ? 'neutral'
+      : hex === 'e3b341' ? 'yellow'
+        : hex === '3a7d66' ? 'green'
+          : ['4b6383', '2f6fae'].includes(hex) ? 'blue'
+            : hex === '0d1f3a' ? 'navy'
+              : hex === 'adb8c5' ? 'steel' : hex
+    const state = `${mesh.material.transparent}:${mesh.material.opacity}:${mesh.material.depthWrite}:${mesh.material.side}:${mesh.material.map?.uuid || ''}:${mesh.material.emissive?.getHexString?.() || ''}:${mesh.material.emissiveIntensity || 0}`
+    const batchKey = `${key}:${state}`
+    if (!batches.has(batchKey)) batches.set(batchKey, [])
+    batches.get(batchKey).push(mesh)
+  }
+  for (const batch of batches.values()) {
+    if (batch.length < 2) continue
+    const geometry = mergeGeometries(batch.map(mesh => mesh.geometry), false)
+    const merged = new THREE.Mesh(geometry, batch[0].material)
+    merged.castShadow = true; merged.receiveShadow = true
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose() }
+    parent.add(merged)
+  }
 }

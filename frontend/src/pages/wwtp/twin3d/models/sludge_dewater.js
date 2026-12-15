@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import { M } from '../core/materials.js'
 import { PartBuilder, textTexture } from '../core/builder.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {
   std, pipe, pipeRun, flange, valve, railLine, stairs, cabinet,
   statusDriver, blinkRed, waterMat, plate, screwGeo, stripeTex,
@@ -57,6 +58,10 @@ export function build(opts = {}) {
   for (let z = -Z + 2.2; z < Z - 2.0; z += 4.0) {
     ep.boxC(0.04, 1.2, 2.6, -X + 0.24, yf + wallH * 0.72, z, M.glassTint)
   }
+  // 压型钢板立缝、檐口收边与高窗横框
+  for (let x = -X + 1.1; x < X; x += 1.2) ep.boxC(0.035, wallH - 1.0, 0.035, x, yf + wallH / 2 + 0.45, -Z + 0.12, M.midGray)
+  for (let z = -Z + 1.0; z < Z; z += 1.2) ep.boxC(0.035, wallH - 1.0, 0.035, -X + 0.12, yf + wallH / 2 + 0.45, z, M.midGray)
+  ep.boxC(W + 0.8, 0.16, 0.55, 0, EH - 0.05, -Z + 0.05, M.darkGray)
   // 前墙(+Z) 剖切矮墙 + 压顶
   pb.box(W, 0.9, 0.22, 0, yf, Z - 0.11, M.wallPanel)
   ep.box(W, cut - 0.9, 0.22, 0, yf + 0.9, Z - 0.11, M.wallPanel)
@@ -75,6 +80,9 @@ export function build(opts = {}) {
   ep.box(0.45, 0.5, GW + 0.4, GX, yf + GH - 0.1, 0, M.darkGray)        // 卷帘门盒
   ep.box(0.08, 1.0, GW - 0.2, GX + 0.04, yf + GH - 1.1, 0, M.midGray)  // 半收起卷帘门帘
   pb.box(2.2, 0.12, GW + 0.6, X + 1.1, 0, 0, M.concreteLight)          // 门外运泥车坡道
+  // 装车门外挑雨棚与钢支撑
+  ep.boxC(1.65, 0.14, GW + 1.1, X + 0.72, yf + GH + 0.58, 0, M.roof)
+  for (const z of [-3.15, 3.15]) ep.boxC(0.12, 1.25, 0.12, X + 1.35, yf + GH, z, M.midGray)
 
   // 刚架柱、屋面梁与后沿屋面（只遮后 24%，露出全部 3 台脱水机与泵区）
   const colX = [-13.8, -8.2, -2.6, 2.6, 8.2, 13.8]
@@ -90,14 +98,19 @@ export function build(opts = {}) {
     const frac = 0.46, len = Math.hypot(Z, RH - EH) * frac, a = Math.atan2(RH - EH, Z)
     rp.boxC(W + 0.4, 0.1, len, 0, EH + (RH - EH) * (frac / 2) + 0.22, -Z + Z * (frac / 2), M.roof, -a, 0, 0)
   }
-  ep.build(enclosure); rp.build(roof)
+  // 屋顶除臭集气总管与三台轴流排风机基座
+  rp.boxC(12.0, 0.3, 0.32, 0, EH + 0.72, -4.8, M.midGray)
+  rp.boxC(0.3, 0.75, 0.32, -5.8, EH + 0.34, -4.8, M.midGray)
+  rp.boxC(0.3, 0.75, 0.32, 0, EH + 0.34, -4.8, M.midGray)
+  rp.boxC(0.3, 0.75, 0.32, 5.8, EH + 0.34, -4.8, M.midGray)
+  compactStaticMeshes(ep.build(enclosure), enclosure); compactStaticMeshes(rp.build(roof), roof)
 
   // ── 2. 单梁检修起重机（停在二层离心机上方 X = -1.2） ──
   const CY = 7.45
   for (const s of [-1, 1]) cp.boxC(W - 0.6, 0.28, 0.22, 0, CY, s * (Z - 0.55), M.railing)
   cp.boxC(0.45, 0.48, D - 1.1, -1.2, CY + 0.35, 0, M.railing) // 桥架主梁
   for (const sx of [-1, 1]) cp.boxC(0.9, 0.32, 0.28, -1.2 + sx * 0.3, CY + 0.26, Z - 0.65, M.railing)
-  cp.boxC(0.65, 0.45, 0.65, -1.2, CY - 0.1, -1.8, M.motorBlue) // 电动葫芦小车
+  cp.boxC(0.65, 0.45, 0.65, -1.2, CY - 0.1, -1.8, M.railing) // 电动葫芦小车
   cp.cyl(0.03, 1.3, -1.2, CY - 0.95, -1.8, M.darkGray, 8)      // 钢丝绳
   cp.boxC(0.18, 0.2, 0.18, -1.2, CY - 1.65, -1.8, M.railing)   // 吊钩滑轮组
 
@@ -115,7 +128,7 @@ export function build(opts = {}) {
     pb.box(1.55, 1.85, 2.1, tx + 1.95, ty + 0.32, tz, M.motorBlue)                  // 驾驶室
     pb.box(0.06, 0.72, 1.78, tx + 2.74, ty + 1.32, tz, M.glassTint)                 // 前挡风玻璃
     pb.box(3.8, 1.25, 2.2, tx - 0.85, ty + 0.34, tz, M.orange)                      // 自卸货箱
-    pb.box(3.55, 0.24, 1.95, tx - 0.85, ty + 1.48, tz, M.sludgeCake)                // 车厢内泥饼
+    pb.box(3.55, 0.24, 1.95, tx - 0.85, ty + 1.48, tz, M.orange)                    // 车厢内泥饼
   }
 
   // ── 4. 二层脱水机钢结构平台（YP = 3.2m）+ 钢梯 + 栏杆 ──
@@ -191,7 +204,7 @@ export function build(opts = {}) {
   pb.boxC(0.012, 1.8, 0.012, -4.3, yf + 1.0, 6.46, M.darkGray)
   plate(group, '污泥脱水机房', 0, yf + 0.62, Z + 0.02, 3.8, 0.78, 0)
 
-  pb.build(group)
+  compactStaticMeshes(pb.build(group), group)
   fp.build(fl2)
   const crane = new THREE.Group(); crane.name = 'crane'; crane.userData.roof = true; cp.build(crane); group.add(crane)
 
@@ -204,6 +217,18 @@ export function build(opts = {}) {
 
   // 8.1 3 台卧螺离心脱水机 (category: '离心机')
   const rotDrums = []
+  const roofRotors = [], roofFanBases = new PartBuilder()
+  const roofGroup = group.getObjectByName('roof')
+  for (const x of [-5.8, 5.8]) {
+    const fan = new THREE.Group(); fan.name = `deodor-roof-fan-${x}`; fan.userData.roof = true
+    roofFanBases.add(new THREE.CylinderGeometry(0.55, 0.68, 0.58, 20, 1, true), M.midGray, x, EH + 0.29, -4.8)
+    const rotor = new THREE.Group(); rotor.position.y = 0.58
+    const vanes = new PartBuilder()
+    for (let i = 0; i < 5; i++) vanes.boxC(0.72, 0.045, 0.12, 0.26, 0, 0, M.steel, 0, i * Math.PI * 2 / 5, 0)
+    vanes.build(rotor)
+    fan.add(rotor); fan.position.set(x, EH, -4.8); fan.userData.noPick = true; roofGroup.add(fan); roofRotors.push(rotor)
+  }
+  compactStaticMeshes(roofFanBases.build(roofGroup), roofGroup)
   CZ.forEach((z, idx) => {
     const g = new THREE.Group()
     g.name = `${idx + 1}#卧螺离心脱水机`
@@ -214,8 +239,8 @@ export function build(opts = {}) {
     p.cyl(0.46, 1.65, -0.32, 0.88, 0, SS, 20, 0, 0, Math.PI / 2)        // 大圆柱转鼓罩
     p.cyl(0.28, 0.9, 0.95, 0.88, 0, SS, 20, 0, 0, Math.PI / 2, 0.46)    // 圆锥段转鼓罩
     p.boxC(0.56, 1.9, 0.46, 1.25, -0.1, 0, SS)                          // 泥饼落料溜槽穿平台向下
-    p.cyl(0.24, 0.68, -1.1, 0.58, -0.58, M.motorBlue, 14, 0, 0, Math.PI / 2) // 主电机
-    p.cyl(0.16, 0.46, 1.15, 0.55, 0.56, M.motorBlue, 12, 0, 0, Math.PI / 2)  // 副电机
+    p.cyl(0.24, 0.68, -1.1, 0.58, -0.58, SS, 14, 0, 0, Math.PI / 2) // 主电机
+    p.cyl(0.16, 0.46, 1.15, 0.55, 0.56, SS, 12, 0, 0, Math.PI / 2)  // 副电机
     p.build(g)
 
     // 显眼的端盖旋转轮毂（主/副驱动轴端），运行时绕 X 轴旋转
@@ -268,12 +293,11 @@ export function build(opts = {}) {
     liq.userData.noPick = true
     g.add(liq)
 
-    for (const dx of [-0.75, 0.15, 1.05]) {
-      const r = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.12), rotDiscMat)
-      r.position.set(dx, 1.56, 0)
-      g.add(r)
-      pamRotors.push(r)
-    }
+    const rotorMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.04, 0.12), rotDiscMat, 3)
+    const rotorLocations = [-0.75, 0.15, 1.05].map((x, i) => ({ x, angle: i * Math.PI / 3 }))
+    const rotorDummy = new THREE.Object3D()
+    rotorLocations.forEach((r, i) => { rotorDummy.position.set(r.x, 1.56, 0); rotorDummy.rotation.y = r.angle; rotorDummy.updateMatrix(); rotorMesh.setMatrixAt(i, rotorDummy.matrix) })
+    rotorMesh.instanceMatrix.needsUpdate = true; g.add(rotorMesh); pamRotors.push({ mesh: rotorMesh, locations: rotorLocations })
 
     g.position.set(-9.8, yf, 3.0)
     group.add(g)
@@ -327,13 +351,22 @@ export function build(opts = {}) {
     g.name = `${idx + 1}#高架污泥料仓`
     const p = new PartBuilder(), R = 1.28, YH = 3.7, CH = 1.35, BH = 2.0
     for (const lx of [-1.2, 1.2]) for (const lz of [-1.95, 1.95]) {
-      p.box(0.24, YH - yf, 0.24, lx, yf, lz, M.midGray) // 跨车道门架立柱
+      p.box(0.24, YH - yf, 0.24, lx, yf, lz, SS) // 跨车道门架立柱
     }
-    for (const lx of [-1.2, 1.2]) p.boxC(0.24, 0.24, 4.1, lx, YH, 0, M.midGray)
-    for (const lz of [-1.95, 1.95]) p.boxC(2.6, 0.24, 0.24, 0, YH, lz, M.midGray)
+    for (const lx of [-1.2, 1.2]) p.boxC(0.24, 0.24, 4.1, lx, YH, 0, SS)
+    for (const lz of [-1.95, 1.95]) p.boxC(2.6, 0.24, 0.24, 0, YH, lz, SS)
     p.cyl(R, CH, 0, YH + CH / 2, 0, SS, 20, 0, 0, 0, 0.32)           // 卸料锥斗（上大下小）
     p.cyl(R, BH, 0, YH + CH + BH / 2, 0, SS, 24)                      // 圆柱料仓主体
-    p.cyl(R + 0.05, 0.08, 0, YH + CH + BH + 0.04, 0, M.midGray, 24)   // 仓顶盖板
+    p.cyl(R + 0.05, 0.08, 0, YH + CH + BH + 0.04, 0, SS, 24)   // 仓顶盖板
+    for (const y of [YH + CH + 0.45, YH + CH + 1.3, YH + CH + 1.85]) p.add(new THREE.TorusGeometry(R + 0.035, 0.035, 6, 24), SS, 0, y, 0, Math.PI / 2)
+    // 仓体爬梯、液位视管、除臭支管和锥底卸料阀组
+    p.boxC(0.06, BH + CH + 0.8, 0.06, R + 0.14, YH + (BH + CH) / 2, 0, M.midGray)
+    p.boxC(0.06, BH + CH + 0.8, 0.06, R + 0.42, YH + (BH + CH) / 2, 0, M.midGray)
+    for (let y = YH + 0.2; y < YH + CH + BH + 0.3; y += 0.28) p.boxC(0.34, 0.035, 0.045, R + 0.28, y, 0, M.midGray)
+    p.cyl(0.035, BH * 0.72, R + 0.06, YH + CH + BH * 0.5, 0.45, SS, 8)
+    p.cyl(0.08, 0.48, 0, YH - 0.22, 0, SS, 12)
+    p.boxC(0.12, 0.12, 0.12, 0, YH - 0.48, 0, SS)
+    p.cyl(0.09, 0.4, 0, YH + CH + BH + 0.26, 0, SS, 12)
     p.boxC(0.75, 0.18, 0.75, 0, YH - 0.12, 0, M.motorBlue)            // 气动/液压卸料闸门
     p.build(g)
     g.position.set(sx, 0, 0)
@@ -361,12 +394,42 @@ export function build(opts = {}) {
     const st = drv.get()
     if (st === 'run') {
       for (const p of rotDrums) p.rotation.x += dt * 8.0
-      for (const r of pamRotors) r.rotation.y += dt * 2.2
+      for (const set of pamRotors) {
+        const rotorDummy = new THREE.Object3D()
+        set.locations.forEach((r, i) => { r.angle += dt * 2.2; rotorDummy.position.set(r.x, 1.56, 0); rotorDummy.rotation.y = r.angle; rotorDummy.updateMatrix(); set.mesh.setMatrixAt(i, rotorDummy.matrix) })
+        set.mesh.instanceMatrix.needsUpdate = true
+      }
       hScrew.rotation.z += dt * 2.8
       incScrew.rotation.z += dt * 2.6
+      for (const rotor of roofRotors) rotor.rotation.y += dt * 9
     }
     if (st === 'fault') blinkRed(lamps, t)
   }
 
   return group
+}
+
+function compactStaticMeshes(meshes, parent) {
+  const batches = new Map()
+  for (const mesh of meshes) {
+    const hex = mesh.material.color.getHexString()
+    const key = ['c3ccd6', 'dce4ed', 'a9b3be', 'c4cdd7', '8693a3', 'd8e0e8', '7e8a99'].includes(hex) ? 'neutral'
+      : hex === 'e3b341' ? 'yellow'
+        : ['4b6383', '2f6fae', '4b6886'].includes(hex) ? 'blue'
+          : ['435064', '0d1f3a', '5e6a7a', '46382a'].includes(hex) ? 'dark'
+            : ['adb8c5', '98a4b3'].includes(hex) ? 'steel'
+              : hex === 'a8692e' ? 'brown' : hex
+    const state = `${mesh.material.transparent}:${mesh.material.opacity}:${mesh.material.depthWrite}:${mesh.material.side}:${mesh.material.map?.uuid || ''}:${mesh.material.emissive?.getHexString?.() || ''}:${mesh.material.emissiveIntensity || 0}`
+    const batchKey = `${key}:${state}`
+    if (!batches.has(batchKey)) batches.set(batchKey, [])
+    batches.get(batchKey).push(mesh)
+  }
+  for (const batch of batches.values()) {
+    if (batch.length < 2) continue
+    const geometry = mergeGeometries(batch.map(mesh => mesh.geometry), false)
+    const merged = new THREE.Mesh(geometry, batch[0].material)
+    merged.castShadow = true; merged.receiveShadow = true
+    for (const mesh of batch) { parent.remove(mesh); mesh.geometry.dispose() }
+    parent.add(merged)
+  }
 }
