@@ -7,7 +7,8 @@ package handler
 //   POST /wwtp/control/:id/adopt        采纳建议（需 control.issue 权限）{loop, after, reason} → 写 ww_control_logs
 //   GET  /wwtp/control/logs             控制日志（?plantId&page&size）
 // 安全应急
-//   GET  /wwtp/safety?plantId=          单厂：有毒气体监测、有限空间作业票、隐患、应急预案、演练记录、统计
+//   GET  /wwtp/safety?plantId=          单厂：有毒气体监测、有限空间作业票、隐患、应急预案、演练记录、统计、人员定位
+//   GET  /wwtp/safety/locations?plantId= 人员定位与电子围栏（无定位为失联，越界只认实测围栏点）
 //   GET  /wwtp/safety/gas/:id/series    气体检测仪近 N 小时曲线（?hours=24）
 //   PATCH /wwtp/safety/hazards/:id      隐患状态流转 {status: 整改中|已整改|已验收}
 // 人员档案
@@ -19,6 +20,7 @@ package handler
 // 注册时 AutoMigrate，表为空时生成演示数据（固定随机种子）。所有查询按 mw.Get(c).PlantIDs 过滤。
 
 import (
+	"database/sql"
 	"fmt"
 	"math"
 	"math/rand"
@@ -33,6 +35,7 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // ---------------------------------------------------------------- 模型
@@ -167,6 +170,7 @@ func init() {
 		a.POST("/wwtp/control/:id/adopt", mw.RequirePerm(h.DB, "control.issue"), h.w2Adopt)
 		a.GET("/wwtp/control/logs", h.w2ControlLogs)
 		a.GET("/wwtp/safety", h.w2Safety)
+		a.GET("/wwtp/safety/locations", h.t29w2SafetyLocations)
 		a.GET("/wwtp/safety/gas/:id/series", h.w2GasSeries)
 		a.PATCH("/wwtp/safety/hazards/:id", h.w2HazardUpdate)
 		a.GET("/wwtp/staff", h.w2Staff)
@@ -940,12 +944,14 @@ func (h *H) w2Safety(c *gin.Context) {
 	h.DB.Model(&model.Alarm{}).Where("plant_id = ? AND category = ? AND status <> ?", pid, "安全", "closed").Count(&videoOpen)
 	var staffSafe int64
 	h.DB.Model(&WwStaff{}).Where("plant_id = ? AND post = ?", pid, "安全").Count(&staffSafe)
+	loc := t29w2BuildLocations(h.DB, pid, now)
 	resp.OK(c, gin.H{
 		"gas": gasList, "gasStat": gasStat, "permits": permits, "hazards": hazards, "plans": plans, "drills": drills,
 		"stats": gin.H{"hazardTotal": len(hazards), "hazardOpen": hz["待整改"] + hz["整改中"], "hazardOverdue": overdue, "hazardRate": round(rate, 1), "hazardByStatus": hz,
 			"permitActive": pm["作业中"], "permitPending": pm["待审批"], "permit30d": pm["已关闭"] + pm["作业中"], "planCount": len(plans), "drillDone": drillDone, "drillPlan": drillPlan,
 			"safetyAlarmOpen": videoOpen, "safetyStaff": staffSafe},
 		"gasLimits": w2GasLimit, "gasUnits": w2GasUnit, "gasSources": w2GasSource,
+		"locations": loc.Locations, "locateStat": loc.LocateStat,
 	})
 }
 
@@ -1164,4 +1170,504 @@ func (h *H) w2Roster(c *gin.Context) {
 	}
 	resp.OK(c, gin.H{"start": start.Format("2006-01-02"), "days": days, "teams": teams, "dayShift": dayCnt,
 		"shiftTime": gin.H{"早": "08:00–16:00", "中": "16:00–24:00", "夜": "00:00–08:00", "休": "轮休"}, "rule": "四班三运转：早早中中夜夜休休，8 天一循环，四个班组依次错开 2 天"})
+}
+
+// ---------------------------------------------------------------- 人员定位（T29-W2）
+//
+// 点位约定（T29-I7 写入 iot_point_latest，本任务只读）：
+//
+//	ww.staff.{人员编号}.lat    纬度
+//	ww.staff.{人员编号}.lng    经度
+//	ww.staff.{人员编号}.acc    定位误差，米
+//	ww.staff.{人员编号}.fence  0=围栏内，1=越界；其它数值不算越界
+//
+// 只有 source=mqtt、q=0、recv_ts 未超过 max(15 分钟, 3×采集周期) 的点算实测。
+// 表上没有采集周期，按 15 分钟。缺表、查询失败、过期、非 mqtt、质量位异常或没有经纬度，都是失联，坐标为 null。
+
+const (
+	t29w2LocatePrefix     = "ww.staff."
+	t29w2LocateStaleFloor = 15 * time.Minute
+)
+
+func t29w2LocateFreshFor(period time.Duration) time.Duration {
+	window := t29w2LocateStaleFloor
+	if period > 0 {
+		if triple := 3 * period; triple > window {
+			window = triple
+		}
+	}
+	return window
+}
+
+type t29w2LocateReading struct {
+	Value  *float64
+	Q      int
+	HasQ   bool
+	DevTS  *time.Time
+	RecvTS time.Time
+	Source string
+}
+
+type t29w2Person struct {
+	StaffID      uint
+	Code         string
+	Name         string
+	Post         string
+	StaffStatus  string
+	PermitCode   string
+	PermitStatus string
+	Place        string
+}
+
+type t29w2PermitLink struct {
+	Code   string
+	Status string
+	Place  string
+	Start  time.Time
+}
+
+type t29w2Location struct {
+	StaffID      uint     `json:"staffId"`
+	Code         string   `json:"code"`
+	Name         string   `json:"name"`
+	Post         string   `json:"post"`
+	StaffStatus  string   `json:"staffStatus"`
+	PermitCode   string   `json:"permitCode,omitempty"`
+	PermitStatus string   `json:"permitStatus,omitempty"`
+	Place        string   `json:"place,omitempty"`
+	Locate       string   `json:"locate"`
+	Fence        string   `json:"fence"`
+	Zone         *string  `json:"zone"`
+	Lat          *float64 `json:"lat"`
+	Lng          *float64 `json:"lng"`
+	AccuracyM    *float64 `json:"accuracyM"`
+	AsOf         *string  `json:"asOf"`
+	Source       string   `json:"source"`
+	IsDemo       bool     `json:"isDemo"`
+	AlarmFact    bool     `json:"alarmFact"`
+	Reason       string   `json:"reason"`
+}
+
+type t29w2LocateStat struct {
+	Total     int `json:"total"`
+	Lost      int `json:"lost"`
+	Inside    int `json:"inside"`
+	Breach    int `json:"breach"`
+	Unbound   int `json:"unbound"`
+	AlarmFact int `json:"alarmFact"`
+}
+
+type t29w2LocationPayload struct {
+	Locations  []t29w2Location `json:"locations"`
+	LocateStat t29w2LocateStat `json:"locateStat"`
+	Note       string          `json:"note"`
+}
+
+func (h *H) t29w2SafetyLocations(c *gin.Context) {
+	pid, ok := h.w2OnePlant(c)
+	if !ok {
+		return
+	}
+	resp.OK(c, t29w2BuildLocations(h.DB, pid, time.Now()))
+}
+
+func t29w2BuildLocations(db *gorm.DB, plantID uint, now time.Time) t29w2LocationPayload {
+	people := t29w2People(db, plantID)
+	points, queryOK := t29w2LoadLocate(db, plantID)
+	fresh := t29w2LocateFreshFor(0)
+	rows := make([]t29w2Location, 0, len(people))
+	for _, person := range people {
+		var row t29w2Location
+		if !queryOK {
+			row = t29w2Lost(person, "unread")
+		} else {
+			var pts map[string]t29w2LocateReading
+			if person.Code != "" {
+				pts = points[person.Code]
+			}
+			row = t29w2ClassifyLocate(person, pts, now, fresh)
+		}
+		rows = append(rows, row)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		ri, rj := t29w2FenceRank(rows[i].Fence), t29w2FenceRank(rows[j].Fence)
+		if ri != rj {
+			return ri < rj
+		}
+		if rows[i].Code != rows[j].Code {
+			return rows[i].Code < rows[j].Code
+		}
+		return rows[i].Name < rows[j].Name
+	})
+	stat := t29w2LocateStat{Total: len(rows)}
+	for _, row := range rows {
+		switch row.Fence {
+		case "失联":
+			stat.Lost++
+		case "围栏内":
+			stat.Inside++
+		case "越界":
+			stat.Breach++
+		case "未接入围栏":
+			stat.Unbound++
+		}
+		if row.AlarmFact {
+			stat.AlarmFact++
+		}
+	}
+	note := "定位只认 iot_point_latest 中 source=mqtt、q=0、接收未超过 15 分钟的 ww.staff.{人员编号}.lat/lng/acc/fence。无定位为失联。围栏点 0 为围栏内、1 为越界，其它数值不产生越界。"
+	if !queryOK {
+		note = "定位表不可读，人员按失联处理，不产生越界。"
+	}
+	return t29w2LocationPayload{Locations: rows, LocateStat: stat, Note: note}
+}
+
+func t29w2People(db *gorm.DB, plantID uint) []t29w2Person {
+	var staff []WwStaff
+	if err := db.Where("plant_id = ?", plantID).Order("code").Find(&staff).Error; err != nil {
+		return nil
+	}
+	var permits []WwConfinedPermit
+	_ = db.Where("plant_id = ? AND status IN ?", plantID, []string{"作业中", "待审批"}).Find(&permits).Error
+	link := map[string]t29w2PermitLink{}
+	for _, p := range permits {
+		item := t29w2PermitLink{Code: p.Code, Status: p.Status, Place: p.Place, Start: p.StartAt}
+		for _, name := range []string{p.Applicant, p.Guardian} {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			if old, ok := link[name]; ok {
+				link[name] = t29w2PreferPermit(old, item)
+			} else {
+				link[name] = item
+			}
+		}
+	}
+	seen := map[string]bool{}
+	people := make([]t29w2Person, 0, len(staff))
+	for _, s := range staff {
+		lk, onPermit := link[s.Name]
+		if s.Status != "在岗" && !onPermit {
+			continue
+		}
+		person := t29w2Person{StaffID: s.ID, Code: s.Code, Name: s.Name, Post: s.Post, StaffStatus: s.Status}
+		if onPermit {
+			person.PermitCode = lk.Code
+			person.PermitStatus = lk.Status
+			person.Place = lk.Place
+		}
+		people = append(people, person)
+		seen[s.Name] = true
+	}
+	names := make([]string, 0, len(link))
+	for name := range link {
+		if !seen[name] {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		lk := link[name]
+		people = append(people, t29w2Person{Name: name, PermitCode: lk.Code, PermitStatus: lk.Status, Place: lk.Place})
+	}
+	return people
+}
+
+func t29w2PreferPermit(a, b t29w2PermitLink) t29w2PermitLink {
+	rank := func(status string) int {
+		switch status {
+		case "作业中":
+			return 0
+		case "待审批":
+			return 1
+		default:
+			return 2
+		}
+	}
+	if rank(b.Status) < rank(a.Status) {
+		return b
+	}
+	if rank(b.Status) == rank(a.Status) && b.Start.After(a.Start) {
+		return b
+	}
+	return a
+}
+
+func t29w2Lost(person t29w2Person, reason string) t29w2Location {
+	return t29w2Location{
+		StaffID: person.StaffID, Code: person.Code, Name: person.Name, Post: person.Post,
+		StaffStatus: person.StaffStatus, PermitCode: person.PermitCode, PermitStatus: person.PermitStatus,
+		Place: person.Place, Locate: "失联", Fence: "失联", Source: "missing", Reason: reason,
+	}
+}
+
+func t29w2ClassifyLocate(person t29w2Person, pts map[string]t29w2LocateReading, now time.Time, fresh time.Duration) t29w2Location {
+	if fresh <= 0 {
+		fresh = t29w2LocateFreshFor(0)
+	}
+	out := t29w2Lost(person, "no_point")
+	lat, lng, asOf, acc, ok, reason := t29w2Position(pts, now, fresh)
+	if !ok {
+		out.Reason = reason
+		return out
+	}
+	out.Locate = "已定位"
+	out.Source = "measured"
+	out.Lat = t29w2Float(lat)
+	out.Lng = t29w2Float(lng)
+	out.AccuracyM = acc
+	asOfText := asOf.In(eqLoc()).Format(time.RFC3339)
+	out.AsOf = &asOfText
+	out.Reason = "ok"
+	fence, fenceReason, alarm, usePlace := t29w2FenceState(pts, now, fresh)
+	out.Fence = fence
+	out.AlarmFact = alarm
+	if fenceReason != "ok" {
+		out.Reason = fenceReason
+	}
+	if usePlace && person.Place != "" {
+		zone := person.Place
+		out.Zone = &zone
+	}
+	return out
+}
+
+func t29w2Float(v float64) *float64 { return &v }
+
+func t29w2Position(pts map[string]t29w2LocateReading, now time.Time, fresh time.Duration) (lat, lng float64, asOf time.Time, acc *float64, ok bool, reason string) {
+	latP, hasLat := pts["lat"]
+	lngP, hasLng := pts["lng"]
+	if !hasLat && !hasLng {
+		return 0, 0, time.Time{}, nil, false, "no_point"
+	}
+	latOK, latReason := false, "no_point"
+	lngOK, lngReason := false, "no_point"
+	if hasLat {
+		latOK, latReason = t29w2ReadingMeasured(latP, now, fresh)
+	}
+	if hasLng {
+		lngOK, lngReason = t29w2ReadingMeasured(lngP, now, fresh)
+	}
+	if latOK && lngOK {
+		if *latP.Value < -90 || *latP.Value > 90 || *lngP.Value < -180 || *lngP.Value > 180 {
+			return 0, 0, time.Time{}, nil, false, "invalid_coord"
+		}
+		asOf = t29w2Earlier(latP.DevTS, lngP.DevTS, t29w2EarlierRecv(latP.RecvTS, lngP.RecvTS))
+		if accP, has := pts["acc"]; has {
+			if okAcc, _ := t29w2ReadingMeasured(accP, now, fresh); okAcc && *accP.Value >= 0 {
+				acc = t29w2Float(*accP.Value)
+			}
+		}
+		return *latP.Value, *lngP.Value, asOf, acc, true, "ok"
+	}
+	if hasLat != hasLng {
+		presentOK := (hasLat && latOK) || (hasLng && lngOK)
+		presentReason := latReason
+		if hasLng && !hasLat {
+			presentReason = lngReason
+		}
+		if presentOK {
+			return 0, 0, time.Time{}, nil, false, "partial_coord"
+		}
+		if presentReason != "no_point" {
+			return 0, 0, time.Time{}, nil, false, presentReason
+		}
+		return 0, 0, time.Time{}, nil, false, "partial_coord"
+	}
+	return 0, 0, time.Time{}, nil, false, t29w2PreferReason(latReason, lngReason)
+}
+
+func t29w2PreferReason(reasons ...string) string {
+	order := []string{"not_mqtt", "quality", "stale", "no_value", "invalid_coord", "partial_coord", "no_point"}
+	for _, want := range order {
+		for _, reason := range reasons {
+			if reason == want {
+				return want
+			}
+		}
+	}
+	for _, reason := range reasons {
+		if reason != "" {
+			return reason
+		}
+	}
+	return "no_point"
+}
+
+func t29w2ReadingMeasured(p t29w2LocateReading, now time.Time, fresh time.Duration) (bool, string) {
+	if p.Source != "mqtt" {
+		return false, "not_mqtt"
+	}
+	if !p.HasQ || p.Q != 0 {
+		return false, "quality"
+	}
+	if p.Value == nil || math.IsNaN(*p.Value) || math.IsInf(*p.Value, 0) {
+		return false, "no_value"
+	}
+	if p.RecvTS.IsZero() || now.Sub(p.RecvTS) > fresh {
+		return false, "stale"
+	}
+	return true, "ok"
+}
+
+func t29w2FenceState(pts map[string]t29w2LocateReading, now time.Time, fresh time.Duration) (fence, reason string, alarm, usePlace bool) {
+	p, ok := pts["fence"]
+	if !ok {
+		return "未接入围栏", "fence_unbound", false, false
+	}
+	measured, _ := t29w2ReadingMeasured(p, now, fresh)
+	if !measured {
+		return "未接入围栏", "fence_unbound", false, false
+	}
+	bit, okBit := t29w2FenceBit(*p.Value)
+	if !okBit {
+		return "未接入围栏", "fence_unbound", false, false
+	}
+	if bit == 1 {
+		return "越界", "ok", true, false
+	}
+	return "围栏内", "ok", false, true
+}
+
+func t29w2FenceBit(v float64) (int, bool) {
+	switch {
+	case math.Abs(v) <= 1e-6:
+		return 0, true
+	case math.Abs(v-1) <= 1e-6:
+		return 1, true
+	default:
+		return 0, false
+	}
+}
+
+func t29w2Earlier(a, b *time.Time, fallback time.Time) time.Time {
+	var best time.Time
+	set := false
+	for _, p := range []*time.Time{a, b} {
+		if p == nil || p.IsZero() {
+			continue
+		}
+		if !set || p.Before(best) {
+			best = *p
+			set = true
+		}
+	}
+	if !set {
+		return fallback
+	}
+	return best
+}
+
+func t29w2EarlierRecv(a, b time.Time) time.Time {
+	switch {
+	case a.IsZero():
+		return b
+	case b.IsZero() || a.Before(b):
+		return a
+	default:
+		return b
+	}
+}
+
+func t29w2FenceRank(fence string) int {
+	switch fence {
+	case "越界":
+		return 0
+	case "失联":
+		return 1
+	case "未接入围栏":
+		return 2
+	case "围栏内":
+		return 3
+	default:
+		return 4
+	}
+}
+
+func t29w2ParseLocateCode(code string) (staff, kind string, ok bool) {
+	if !strings.HasPrefix(code, t29w2LocatePrefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(code, t29w2LocatePrefix)
+	i := strings.LastIndex(rest, ".")
+	if i <= 0 || i >= len(rest)-1 {
+		return "", "", false
+	}
+	staff, kind = rest[:i], rest[i+1:]
+	switch kind {
+	case "lat", "lng", "acc", "fence":
+		return staff, kind, true
+	default:
+		return "", "", false
+	}
+}
+
+func t29w2ParseTS(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.EqualFold(s, "null") {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05Z07:00", "2006-01-02T15:04:05Z07:00"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	loc := eqLoc()
+	for _, layout := range []string{"2006-01-02 15:04:05.999999", "2006-01-02 15:04:05.000", "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func t29w2LoadLocate(db *gorm.DB, plantID uint) (map[string]map[string]t29w2LocateReading, bool) {
+	rows, err := db.Raw(`SELECT point_code, CAST(value AS CHAR), q, CAST(dev_ts AS CHAR), CAST(recv_ts AS CHAR), source
+		FROM iot_point_latest WHERE plant_id = ? AND point_code LIKE ?`, plantID, t29w2LocatePrefix+"%").Rows()
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	out := map[string]map[string]t29w2LocateReading{}
+	for rows.Next() {
+		var code string
+		var value, devTS, recvTS, source sql.NullString
+		var q sql.NullInt64
+		if err := rows.Scan(&code, &value, &q, &devTS, &recvTS, &source); err != nil {
+			return nil, false
+		}
+		staff, kind, ok := t29w2ParseLocateCode(code)
+		if !ok {
+			continue
+		}
+		reading := t29w2LocateReading{Source: strings.TrimSpace(source.String), HasQ: q.Valid}
+		if q.Valid {
+			reading.Q = int(q.Int64)
+		}
+		if value.Valid {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(value.String), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				reading.Value = t29w2Float(f)
+			}
+		}
+		if devTS.Valid {
+			if parsed, ok := t29w2ParseTS(devTS.String); ok {
+				parsedCopy := parsed
+				reading.DevTS = &parsedCopy
+			}
+		}
+		if recvTS.Valid {
+			if t, ok := t29w2ParseTS(recvTS.String); ok {
+				reading.RecvTS = t
+			}
+		}
+		if out[staff] == nil {
+			out[staff] = map[string]t29w2LocateReading{}
+		}
+		out[staff][kind] = reading
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false
+	}
+	return out, true
 }
