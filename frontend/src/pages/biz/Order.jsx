@@ -1,12 +1,67 @@
-// 工单任务：工单中心（复用 woFlow 流转 + biz_wo_logs 留痕）、任务中心、超时督办、周期任务模板
+// 工单任务：工单中心（配置化审批流 + 动态扩展表单 + biz_wo_logs 留痕）、任务中心、超时督办、周期任务模板
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, askText, fmtT, prioTag, woStatusColor, BizIcon } from './kit'
+  Input, Area, Select, PlantSelect, Search, askText, fmtT, prioTag, woStatusColor, BizIcon } from './kit'
 import { Leak, Dispatch } from './OrderOps' // T22-3
 import { orderRule, orderSla, slaMatches, SlaBadges, EntityBadges as EntityLinks } from './OrderProHelper'
+
+// ---------------------------------------------------------------- 动态表单渲染与校验工具
+function DynamicFormFields({ fields, values, onChange }) {
+  if (!fields?.length) return null
+  const set = (k, v) => onChange({ ...values, [k]: v })
+  return <>
+    {fields.map(f => {
+      const val = values[f.key] ?? ''
+      const n = Number(val)
+      const out = f.type === 'number' && val !== '' && ((f.min != null && n < f.min) || (f.max != null && n > f.max))
+      const label = f.label + (f.type === 'number' && f.unit ? `（${f.unit}）` : '')
+      const hint = f.type === 'number' && (f.min != null || f.max != null) ? `范围 ${f.min ?? '-∞'} ~ ${f.max ?? '+∞'}` : undefined
+      return <Field key={f.key} label={label} req={f.required} full={f.type === 'textarea'} hint={out ? '超出允许范围' : hint}>
+        {f.type === 'select' ? <Select value={val} onChange={v => set(f.key, v)} all="请选择" options={f.options || []} />
+          : f.type === 'textarea' ? <Area value={val} onChange={v => set(f.key, v)} placeholder={f.placeholder} />
+            : <Input type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} bad={out} value={val} onChange={v => set(f.key, v)} placeholder={f.placeholder} />}
+      </Field>
+    })}
+  </>
+}
+
+function validateDynamicForm(fields, values) {
+  for (const f of fields || []) {
+    const raw = values?.[f.key]
+    const s = raw == null ? '' : String(raw).trim()
+    if (f.required && !s) return `扩展字段「${f.label}」为必填项`
+    if (!s) continue
+    if (f.type === 'number') {
+      const n = Number(s)
+      if (isNaN(n)) return `扩展字段「${f.label}」须填写数字`
+      if (f.min != null && n < f.min) return `扩展字段「${f.label}」不能小于 ${f.min}`
+      if (f.max != null && n > f.max) return `扩展字段「${f.label}」不能大于 ${f.max}`
+    }
+    if (f.type === 'select' && (f.options || []).length && !f.options.includes(s)) {
+      return `扩展字段「${f.label}」选项无效`
+    }
+  }
+  return null
+}
+
+function DynamicFormView({ sub }) {
+  if (!sub?.fields?.length) return null
+  return <Card title={`扩展表单 · ${sub.formName || sub.formCode}（v${sub.formVersion || 1}）`}
+    ext={<span className="biz-muted">{sub.submitter || '--'} {fmtT(sub.updatedAt || sub.createdAt)}</span>}>
+    <dl className="biz-desc">
+      {sub.fields.map(f => {
+        const val = sub.values?.[f.key]
+        const disp = val == null || val === '' ? '--' : `${val}${f.unit ? ' ' + f.unit : ''}`
+        return <div key={f.key} className={f.type === 'textarea' ? 'biz-full' : undefined}>
+          <dt>{f.label}</dt><dd>{disp}</dd>
+        </div>
+      })}
+    </dl>
+  </Card>
+}
 
 export default function Order({ sub }) {
   if (sub === 'leak') return <Leak /> // T22-3
@@ -98,10 +153,19 @@ function WorkOrders() {
 export function WoDetail({ id, onClose, onChanged }) {
   const now = useOrderClock()
   const st = useLoad(() => biz.get(`/order/workorders/${id}`), [id])
+  const instSt = useLoad(() => biz.get('/wf/instances', { bizType: 'workorder', bizId: id }), [id])
+  const subSt = useLoad(() => biz.get('/wf/submissions', { bizType: 'workorder', bizId: id }), [id])
+  const schemaSt = useLoad(() => biz.get('/wf/schema', { bizType: 'workorder' }), [id])
   const [run, busy] = useAct()
   const [assign, setAssign] = useState(false)
+  const [fillExt, setFillExt] = useState(false)
+  const [extVals, setExtVals] = useState({})
   const d = st.data, w = d?.workorder
-  const done = () => { st.reload(); onChanged?.() }
+  const inst = instSt.data?.instance, canActNode = instSt.data?.canAct
+  const wfLogs = instSt.data?.logs || []
+  const sub = subSt.data
+  const boundForm = schemaSt.data?.form
+  const done = () => { st.reload(); instSt.reload(); subSt.reload(); onChanged?.() }
   const act = async a => {
     if (a === 'assign') return setAssign(true)
     const need = a === 'reject' || a === 'supervise' || a === 'comment' || a === 'submit'
@@ -109,15 +173,47 @@ export function WoDetail({ id, onClose, onChanged }) {
     if (op == null) return
     run(() => biz.post(`/order/workorders/${id}/action`, { action: a, opinion: op }), actName[a] + '成功').then(r => r && done())
   }
-  const flowIdx = w ? ['pending', 'processing', 'review', 'done'].indexOf(w.status === 'draft' ? 'pending' : w.status) : -1
-  return <Drawer title={w ? `工单 ${w.code}` : '工单详情'} onClose={onClose} width={760}
-    footer={d && d.actions?.length ? d.actions.map(a => <Btn key={a} kind={actKind[a]} disabled={busy} onClick={() => act(a)}>{actName[a] || a}</Btn>) : null}>
+  const advanceNode = async action => {
+    const title = action === 'reject' ? `退回当前节点：${inst?.currentName || ''}` : `推进节点：${inst?.currentName || ''}`
+    const op = await askText(title, {
+      required: action === 'reject',
+      placeholder: action === 'reject' ? '退回原因（必填）' : '办理/审批意见（选填）',
+      danger: action === 'reject',
+    })
+    if (op == null) return
+    run(() => biz.post('/wf/instances/advance', { bizType: 'workorder', bizId: Number(id), action, opinion: op }),
+      action === 'reject' ? '已退回' : '节点已通过').then(r => r && done())
+  }
+  const saveExt = () => {
+    const err = validateDynamicForm(boundForm?.fields, extVals)
+    if (err) return window.alert(err)
+    run(() => biz.post('/wf/submissions', { bizType: 'workorder', bizId: Number(id), subType: w?.type || '', values: extVals }), '扩展表单已保存')
+      .then(r => { if (r) { setFillExt(false); done() } })
+  }
+  const nodes = inst?.nodes?.length ? inst.nodes : (d?.flow || [])
+  const flowIdx = inst ? inst.currentStep : (w ? ['pending', 'processing', 'review', 'done'].indexOf(w.status === 'draft' ? 'pending' : w.status) : -1)
+  const auxActions = (d?.actions || []).filter(a => ['assign', 'supervise', 'comment'].includes(a))
+  const legacyActions = inst?.status === 'active' ? [] : (d?.actions || []).filter(a => !['assign', 'supervise', 'comment'].includes(a))
+  return <Drawer title={w ? `工单 ${w.code}` : '工单详情'} onClose={onClose} width={780}
+    footer={<>
+      {inst?.status === 'active' && canActNode && <>
+        <Btn kind="pri" disabled={busy} onClick={() => advanceNode('pass')}>通过：{inst.currentName}</Btn>
+        {inst.currentStep > 0 && <Btn kind="danger" disabled={busy} onClick={() => advanceNode('reject')}>退回上一步</Btn>}
+      </>}
+      {legacyActions.map(a => <Btn key={a} kind={actKind[a]} disabled={busy} onClick={() => act(a)}>{actName[a] || a}</Btn>)}
+      {auxActions.map(a => <Btn key={a} kind={actKind[a]} disabled={busy} onClick={() => act(a)}>{actName[a] || a}</Btn>)}
+    </>}>
     {!d ? <Loading st={st} /> : <>
       <div className="biz-steps">
-        {(d.flow || []).map((n, i) => <div key={n.key} className={'biz-step' + (i < flowIdx ? ' biz-done' : i === flowIdx ? ' biz-cur' : '')}>
+        {nodes.map((n, i) => <div key={n.key} className={'biz-step' + (i < flowIdx ? ' biz-done' : i === flowIdx ? ' biz-cur' : '')}>
           <div className="biz-step-dot">{i < flowIdx ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n.name}<div className="biz-muted" style={{ fontSize: 12 }}>{n.role} · {n.hours}h</div></div>)}
-        <div className={'biz-step' + (w.status === 'done' ? ' biz-done' : '')}><div className="biz-step-dot">{<BizIcon n="check" s={14} w={2.4} />}</div>结案</div>
+        <div className={'biz-step' + (w.status === 'done' || inst?.status === 'approved' ? ' biz-done' : '')}><div className="biz-step-dot">{<BizIcon n="check" s={14} w={2.4} />}</div>结案</div>
       </div>
+      {inst && <div className="biz-alert" style={{ marginBottom: 10 }}>
+        当前流转节点：<b>{inst.currentName}</b>（v{inst.flowVersion || 1}）
+        {inst.dueAt && <> · 节点时限：<span className={inst.overdue ? 'biz-over' : ''}>{fmtT(inst.dueAt)}{inst.overdue ? '（已超时）' : ''}</span></>}
+        {inst.status === 'active' && !canActNode && instSt.data?.actReason && <span className="biz-muted"> · {instSt.data.actReason}</span>}
+      </div>}
       <dl className="biz-desc">
         <div className="biz-full"><dt>标题</dt><dd><b>{w.title}</b></dd></div>
         <div><dt>状态</dt><dd><WoTag w={w} /> {w.supervise > 0 && <Tag c="red">督办 {w.supervise} 次</Tag>}</dd></div><div><dt>优先级</dt><dd>{prioTag(w.priority)}</dd></div>
@@ -128,14 +224,25 @@ export function WoDetail({ id, onClose, onChanged }) {
         <div className="biz-full"><dt>现场态势</dt><dd><EntityBadges w={w} /><span className="biz-muted">打开对应驾驶舱后，请按实体编号核对现场。</span></dd></div>
         <div className="biz-full"><dt>内容</dt><dd>{w.content || '--'}</dd></div>
       </dl>
+      {sub && <DynamicFormView sub={sub} />}
+      {!sub && boundForm && <Card title={`扩展表单 · ${boundForm.name}`} ext={<Btn sm kind="pri" onClick={() => setFillExt(v => !v)}>{fillExt ? '收起' : '补充填写'}</Btn>}>
+        {fillExt ? <div className="biz-form">
+          <DynamicFormFields fields={boundForm.fields} values={extVals} onChange={setExtVals} />
+          <div className="biz-full"><Btn kind="pri" disabled={busy} onClick={saveExt}>提交扩展表单</Btn></div>
+        </div> : <span className="biz-muted">已绑定动态表单「{boundForm.name}」，可点击右上角补充填写。</span>}
+      </Card>}
       {orderRule(w) && <SlaGuide>{slaLate(w, now) && <span className="biz-over">请核实现场回执；有督办权限时可通过底部“督办”记录要求。</span>}</SlaGuide>}
       {d.alarm?.id > 0 && <div className="biz-alert biz-warn">关联预警：{d.alarm.title}（{d.alarm.category}，{fmtT(d.alarm.createdAt)}）</div>}
-      {!d.actions?.length && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
+      {!d.actions?.length && !(inst?.status === 'active' && canActNode) && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
       <h4 style={{ margin: '8px 0 12px' }}>流转记录</h4>
-      {!d.logs?.length ? <div className="biz-muted">暂无流转记录</div> : <div className="biz-timeline">
-        {d.logs.map(l => <div className="biz-tl-item" key={l.id}>
+      {!d.logs?.length && !wfLogs.length ? <div className="biz-muted">暂无流转记录</div> : <div className="biz-timeline">
+        {d.logs.map(l => <div className="biz-tl-item" key={'wo-' + l.id}>
           <div className="biz-tl-hd">{l.actor} · {actName[l.action] || l.action}
             {l.fromStatus && l.toStatus && l.fromStatus !== l.toStatus && <span>{statusN(l.fromStatus)} → {statusN(l.toStatus)}</span>}<span>{fmtT(l.createdAt)}</span></div>
+          {l.opinion && <div className="biz-tl-bd">{l.opinion}</div>}
+        </div>)}
+        {wfLogs.map(l => <div className="biz-tl-item" key={'wf-' + l.id}>
+          <div className="biz-tl-hd">{l.actor} · 节点「{l.nodeName}」（{l.action}）<span>{fmtT(l.createdAt)}</span></div>
           {l.opinion && <div className="biz-tl-bd">{l.opinion}</div>}
         </div>)}
       </div>}
@@ -163,17 +270,31 @@ function AssignDlg({ w, onClose, onDone }) {
 function WoCreate({ onClose, onDone, init }) {
   const plants = usePlants()
   const [f, setF] = useState({ plantId: '', type: '维修', title: '', content: '', priority: '2', assignee: '', dueHours: '', ...init })
+  const [formValues, setFormValues] = useState({})
   const ns = useLoad(() => f.plantId ? biz.get('/order/assignees', { plantId: f.plantId }) : Promise.resolve([]), [f.plantId])
+  const schemaSt = useLoad(() => biz.get('/wf/schema', { bizType: 'workorder', subType: f.type }), [f.type])
   const [run, busy] = useAct()
   useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
   const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
   const names = (ns.data || []).map(x => typeof x === 'string' ? x : x.name)
+  const boundForm = schemaSt.data?.form
+  const flowNodes = schemaSt.data?.flow?.nodes || []
   const submit = () => {
     if (!f.title.trim()) return window.alert('工单标题必填')
-    run(() => biz.post('/order/workorders', { ...f, plantId: Number(f.plantId), priority: Number(f.priority), dueHours: f.dueHours === '' ? 0 : Number(f.dueHours) }), '工单已创建')
-      .then(w => w && onDone(w))
+    const err = validateDynamicForm(boundForm?.fields, formValues)
+    if (err) return window.alert(err)
+    run(() => biz.post('/wf/workorders', {
+      ...f,
+      plantId: Number(f.plantId),
+      priority: Number(f.priority),
+      dueHours: f.dueHours === '' ? 0 : Number(f.dueHours),
+      formValues,
+    }), '工单已创建').then(r => r && onDone(r.workorder || r))
   }
-  return <Modal title="新建工单" width={640} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>创建</Btn></>}>
+  return <Modal title="新建工单" width={680} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>创建</Btn></>}>
+    {flowNodes.length > 0 && <div className="biz-alert" style={{ marginBottom: 12 }}>
+      当前审批流：<b>{flowNodes.map(n => `${n.name}(${n.hours}h)`).join(' → ')}</b>
+    </div>}
     <div className="biz-form">
       <Field label="厂站" req><PlantSelect plants={plants} all={false} {...b('plantId')} /></Field>
       <Field label="类型" req><Select {...b('type')} options={woTypes} /></Field>
@@ -183,6 +304,12 @@ function WoCreate({ onClose, onDone, init }) {
       <Field label="处理人" hint="不指派则进入待接单池"><Select {...b('assignee')} all="暂不指派" options={names} /></Field>
       <Field label="处理时限（小时）" hint="留空按流程配置节点时限 × 优先级系数"><Input type="number" min="0" {...b('dueHours')} /></Field>
       <Field label="详细内容" full><Area {...b('content')} /></Field>
+      {boundForm && <>
+        <div className="biz-full" style={{ borderTop: '1px solid #eef2f6', paddingTop: 10, marginTop: 4 }}>
+          <b>扩展表单 · {boundForm.name}</b> <span className="biz-muted">（来自基础配置-表单绑定 v{boundForm.version}）</span>
+        </div>
+        <DynamicFormFields fields={boundForm.fields} values={formValues} onChange={setFormValues} />
+      </>}
     </div>
   </Modal>
 }
@@ -194,21 +321,25 @@ function Tasks() {
   const [qs, setQs] = useQS()
   const status = qs('status') || 'todo', plantId = qs('plantId'), kind = qs('kind')
   const [page, setPage] = useState(1)
+  const [doneTarget, setDoneTarget] = useState(null)
+  const [flowTarget, setFlowTarget] = useState(null)
   const st = useLoad(() => biz.get('/order/tasks', { status, plantId, kind, page, size: 20 }), [status, plantId, kind, page])
+  const schemaSt = useLoad(() => biz.get('/wf/schema', { bizType: 'task' }), [])
   const [run, busy] = useAct()
   const d = st.data
-  const finish = async t => {
-    const r = await askText(`完成任务：${t.title}`, { placeholder: '执行结果（选填）', okText: '确认完成' })
-    if (r == null) return
-    run(() => biz.post(`/order/tasks/${t.id}/done`, { result: r }), '任务已完成').then(x => x && st.reload())
-  }
+  const taskFlow = schemaSt.data?.flow
+  const boundForm = schemaSt.data?.form
   const sup = async t => {
     const r = await askText(`督办：${t.title}`, { required: true, placeholder: '督办要求', okText: '发送督办', danger: true })
     if (r == null) return
-    run(() => biz.post(`/order/tasks/${t.id}/supervise`, { opinion: r }), '已督办').then(x => x && st.reload())
+    run(() => biz.post('/wf/instances/advance', { bizType: 'task', bizId: t.id, action: 'supervise', opinion: r }), '已督办').then(x => x && st.reload())
   }
   const pick = p => { setPage(1); setQs(p) }
   return <>
+    {taskFlow?.nodes?.length > 0 && <div className="biz-alert" style={{ marginBottom: 12 }}>
+      周期任务流程：<b>{taskFlow.nodes.map(n => `${n.name}(${n.hours}h)`).join(' → ')}</b>
+      {boundForm && <> · 已挂载动态回执表单：<Tag c="blue">{boundForm.name}</Tag></>}
+    </div>}
     {d && <div className="biz-stats">
       <Stat k="待完成" v={d.stats?.todo} color="#1677ff" onClick={() => pick({ status: 'todo' })} />
       <Stat k="已超时" v={d.stats?.overdue} color={d.stats?.overdue ? '#dc2626' : undefined} onClick={() => pick({ status: 'overdue' })} />
@@ -227,14 +358,85 @@ function Tasks() {
           { k: 'supervise', t: '督办', r: t => t.supervise ? <Tag c="red">{t.supervise} 次</Tag> : '' },
           { k: 'doneBy', t: '完成人', r: t => t.doneBy ? `${t.doneBy} ${fmtT(t.doneAt)}` : '' },
           { k: 'result', t: '结果' },
-          { k: 'op', t: '操作', r: t => t.status === 'done' ? '' : <span style={{ display: 'flex', gap: 6 }}>
-            {can('task.done') && <Btn sm kind="pri" disabled={busy} onClick={() => finish(t)}>完成</Btn>}
-            {can('task.supervise') && t.overdue && <Btn sm kind="danger" disabled={busy} onClick={() => sup(t)}>督办</Btn>}</span> },
+          { k: 'op', t: '操作', r: t => <span style={{ display: 'flex', gap: 6 }}>
+            <Btn sm onClick={() => setFlowTarget(t)}>流程/回执</Btn>
+            {t.status !== 'done' && can('task.done') && <Btn sm kind="pri" disabled={busy} onClick={() => setDoneTarget(t)}>完成</Btn>}
+            {t.status !== 'done' && can('task.supervise') && t.overdue && <Btn sm kind="danger" disabled={busy} onClick={() => sup(t)}>督办</Btn>}
+          </span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
     </Card>
+    {doneTarget && <TaskDoneModal task={doneTarget} form={boundForm} onClose={() => setDoneTarget(null)} onDone={() => { setDoneTarget(null); st.reload() }} />}
+    {flowTarget && <TaskFlowDrawer task={flowTarget} onClose={() => setFlowTarget(null)} onChanged={st.reload} />}
   </>
+}
+
+function TaskDoneModal({ task, form, onClose, onDone }) {
+  const [result, setResult] = useState('')
+  const [formValues, setFormValues] = useState({})
+  const [run, busy] = useAct()
+  const submit = () => {
+    const err = validateDynamicForm(form?.fields, formValues)
+    if (err) return window.alert(err)
+    run(() => biz.post(`/wf/tasks/${task.id}/done`, { result, formValues }), '任务已提交流转').then(r => r && onDone())
+  }
+  return <Modal title={`完成任务 · ${task.title}`} width={580} onClose={onClose} footer={<>
+    <Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>确认提交</Btn>
+  </>}>
+    <div className="biz-form biz-one">
+      <Field label="执行结果"><Area value={result} onChange={setResult} placeholder="执行情况与说明（选填，留空默认已按要求完成）" /></Field>
+      {form && <>
+        <div style={{ borderTop: '1px solid #eef2f6', paddingTop: 8 }}>
+          <b>扩展回执表单 · {form.name}</b> <span className="biz-muted">（v{form.version}）</span>
+        </div>
+        <DynamicFormFields fields={form.fields} values={formValues} onChange={setFormValues} />
+      </>}
+    </div>
+  </Modal>
+}
+
+function TaskFlowDrawer({ task, onClose, onChanged }) {
+  const instSt = useLoad(() => biz.get('/wf/instances', { bizType: 'task', bizId: task.id }), [task.id])
+  const subSt = useLoad(() => biz.get('/wf/submissions', { bizType: 'task', bizId: task.id }), [task.id])
+  const [run, busy] = useAct()
+  const inst = instSt.data?.instance, canAct = instSt.data?.canAct, logs = instSt.data?.logs || []
+  const advance = async action => {
+    const op = await askText(action === 'reject' ? '退回任务' : `推进节点：${inst?.currentName || ''}`, {
+      required: action === 'reject',
+      placeholder: action === 'reject' ? '退回原因（必填）' : '审核意见（选填）',
+      danger: action === 'reject',
+    })
+    if (op == null) return
+    run(() => biz.post('/wf/instances/advance', { bizType: 'task', bizId: task.id, action, opinion: op }), '已处理')
+      .then(r => { if (r) { instSt.reload(); onChanged?.() } })
+  }
+  return <Drawer title={`任务流程与回执 · ${task.title}`} width={660} onClose={onClose}
+    footer={inst?.status === 'active' && canAct ? <>
+      <Btn kind="pri" disabled={busy} onClick={() => advance('pass')}>通过：{inst.currentName}</Btn>
+      {inst.currentStep > 0 && <Btn kind="danger" disabled={busy} onClick={() => advance('reject')}>退回重做</Btn>}
+    </> : null}>
+    {!inst ? <Loading st={instSt} /> : <>
+      <div className="biz-steps">
+        {(inst.nodes || []).map((n, i) => <div key={n.key} className={'biz-step' + (i < inst.currentStep ? ' biz-done' : i === inst.currentStep ? ' biz-cur' : '')}>
+          <div className="biz-step-dot">{i < inst.currentStep ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n.name}<div className="biz-muted" style={{ fontSize: 12 }}>{n.role} · {n.hours}h</div></div>)}
+        <div className={'biz-step' + (inst.status === 'approved' ? ' biz-done' : '')}><div className="biz-step-dot"><BizIcon n="check" s={14} w={2.4} /></div>办结</div>
+      </div>
+      <dl className="biz-desc">
+        <div><dt>厂站</dt><dd>{task.plantName}</dd></div><div><dt>周期</dt><dd>{task.period}</dd></div>
+        <div><dt>当前节点</dt><dd>{inst.currentName}</dd></div><div><dt>截止时间</dt><dd>{fmtT(task.dueAt)}</dd></div>
+        <div className="biz-full"><dt>执行结果</dt><dd>{task.result || '--'}</dd></div>
+      </dl>
+      {subSt.data && <DynamicFormView sub={subSt.data} />}
+      <h4 style={{ margin: '12px 0' }}>节点留痕</h4>
+      {!logs.length ? <div className="biz-muted">暂无留痕</div> : <div className="biz-timeline">
+        {logs.map(l => <div className="biz-tl-item" key={l.id}>
+          <div className="biz-tl-hd">{l.actor} · {l.nodeName}（{l.action}）<span>{fmtT(l.createdAt)}</span></div>
+          {l.opinion && <div className="biz-tl-bd">{l.opinion}</div>}
+        </div>)}
+      </div>}
+    </>}
+  </Drawer>
 }
 
 // ---------------------------------------------------------------- 超时督办
