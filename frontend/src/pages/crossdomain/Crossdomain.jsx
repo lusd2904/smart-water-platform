@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import Map3D from '../../components/map3d/Map3D'
 import { addLineLayer, addPointLayer, bindInteraction, EMPTY_FC, escapeHtml, fc, pointFeature, setData, setVisible } from '../../components/map3d/layers'
@@ -8,6 +8,7 @@ import { useMap3D } from '../../components/map3d/useMap3D'
 import StormSimBar from '../../components/twin3d/StormSimBar'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
 import { crossdomainApi } from './api'
+import BusinessLinePanel from './BusinessLinePanel'
 import './crossdomain.css'
 
 function stormReadout(state) {
@@ -95,6 +96,7 @@ function StatusTag({ value }) {
 
 export default function Crossdomain() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { ver } = useApp()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -103,6 +105,15 @@ export default function Crossdomain() {
   const [visible, setVisible] = useState({ supply: true, drainage: true })
   const [selected, setSelected] = useState(null)
   const [legendOpen, setLegendOpen] = useState(false)
+  const [businessLineOpen, setBusinessLineOpen] = useState(() => new URLSearchParams(location.search).get('bizline') === '1')
+  const [businessScenario, setBusinessScenario] = useState(() => new URLSearchParams(location.search).get('scenario') || 'storm')
+  const [businessStep, setBusinessStep] = useState(() => Math.max(0, Number(new URLSearchParams(location.search).get('step') || 1) - 1))
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (params.get('bizline') === '1') setBusinessLineOpen(true)
+    if (params.get('scenario')) setBusinessScenario(params.get('scenario'))
+    if (params.get('step')) setBusinessStep(Math.max(0, Number(params.get('step')) - 1))
+  }, [location.search])
   useEffect(() => {
     const controller = new AbortController()
     let active = true, pending = false
@@ -136,6 +147,7 @@ export default function Crossdomain() {
       <div className="cd-meta"><span className="cd-live"><i />跨域只读态势</span><span className="cd-demo">供水演示</span><span className="cd-mixed">排水测点 / 估算混合</span><span className="cd-time">更新于 {data?.asOf ? new Date(data.asOf).toLocaleTimeString('zh-CN') : '—'}</span></div>
       <nav className="cd-actions" aria-label="驾驶舱快捷入口">
         <div className="cd-layers">{[['supply', '供水'], ['drainage', '排水']].map(([key, label]) => <button type="button" key={key} className={visible[key] ? 'active' : ''} aria-pressed={visible[key]} onClick={() => setVisible(v => ({ ...v, [key]: !v[key] }))}><i className={key} />{label}</button>)}</div>
+        <button type="button" className="cd-link-btn" onClick={() => setBusinessLineOpen(true)}>全平台业务线</button>
         <button className="cd-link-btn" onClick={() => navigate('/supply/dispatch')}>供水调度 ↗</button>
         <button className="cd-link-btn" onClick={() => navigate('/drainage/dispatch')}>排水调度 ↗</button>
       </nav>
@@ -165,6 +177,7 @@ export default function Crossdomain() {
 
     {data && nodes.length === 0 && <div className="cd-empty-map"><b>当前组织范围暂无厂站或管网数据</b><span>切换组织范围，或稍后刷新态势数据。</span></div>}
     {selectedNode && <div className="cd-node-card"><button aria-label="关闭节点信息" onClick={() => setSelected(null)}>×</button><small>{NODE_NAMES[selectedNode.type] || '厂站节点'}</small><b>{selectedNode.name}</b><StatusTag value={selectedNode.status} />{selectedMetrics.map(([key, value]) => <span key={key}>{METRICS[key][0]} {fmt(value, 1)} {METRICS[key][1]}</span>)}<span>{selectedNode.dataSource === 'demo' ? '演示数据' : selectedNode.dataSource === 'real' ? '数据库测点' : '数据源未标注'}</span><button onClick={() => navigate(selectedNode.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch')}>查看驾驶舱 ↗</button></div>}
+    <BusinessLinePanel open={businessLineOpen} onClose={() => setBusinessLineOpen(false)} ver={ver} initialScenario={businessScenario} initialStep={businessStep} />
     <div className="cd-center-dock">
       <div className="cd-compare" aria-label="供排水实况对比">
         <span>供水<strong>{fmt(balance.supplyM3h)}</strong><small>m³/h</small></span>

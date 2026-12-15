@@ -1,6 +1,7 @@
 import React from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import './hud-pro.css'
+export { default as GlobalChainBreadcrumb } from '../waterchain/GlobalChainBreadcrumb'
 
 const safeInternalPath = value => {
   if (!value || typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return ''
