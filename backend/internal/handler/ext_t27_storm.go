@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -61,9 +62,19 @@ type t27StormPlantReserve struct {
 	Source         string  `json:"source"`
 }
 
+type t27StormSummary struct {
+	Rainfall      float64 `json:"rainMmH"`
+	Duration      float64 `json:"durationH"`
+	Tier          string  `json:"tier"`
+	PipeCount     int     `json:"pipeCount"`
+	FullPipeCount int     `json:"fullPipeRiskCount"`
+}
+
 type t27StormImpact struct {
 	Rainfall      float64                `json:"rainMmH"`
 	Duration      float64                `json:"durationH"`
+	ReturnPeriod  float64                `json:"returnPeriod"`
+	Impact        t27StormSummary        `json:"impact"`
 	Tier          string                 `json:"tier"`
 	PipeCount     int                    `json:"pipeCount"`
 	FullPipeCount int                    `json:"fullPipeRiskCount"`
@@ -176,35 +187,118 @@ func t27StormImpactFor(pipes []model.PipeSegment, manholes []model.Manhole, pump
 		need := math.Max(0, runoff-capacityM3H*duration)
 		out.Plants = append(out.Plants, t27StormPlantReserve{PlantID: plant.ID, PlantName: plant.Name, DesignCapacity: plant.Capacity, ReserveM3: math.Round(reserve*100) / 100, PeakShavingM3: math.Round(need*100) / 100, Source: t27StormSource})
 	}
+	out.Impact = t27StormSummary{Rainfall: out.Rainfall, Duration: out.Duration, Tier: out.Tier, PipeCount: out.PipeCount, FullPipeCount: out.FullPipeCount}
 	return out
 }
 
 func (h *H) t27StormImpact(c *gin.Context) {
-	rainRaw, durationRaw := c.Query("rainMmH"), c.Query("durationH")
-	rain, rainErr := strconv.ParseFloat(rainRaw, 64)
-	duration, durationErr := strconv.ParseFloat(durationRaw, 64)
-	if rainErr != nil || durationErr != nil || math.IsNaN(rain) || math.IsInf(rain, 0) || math.IsNaN(duration) || math.IsInf(duration, 0) || rain < 0 || rain > 1000 || duration <= 0 || duration > 72 {
-		resp.Fail(c, http.StatusBadRequest, "rainMmH 应为 0-1000 的有限数值，durationH 应大于 0 且不超过 72")
-		return
+	returnPeriod, rain, duration := 5.0, 55.0, 3.0
+	if raw := c.Query("returnPeriod"); raw != "" {
+		period, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(period) || math.IsInf(period, 0) || period < 1 || period > 100 {
+			resp.Fail(c, http.StatusBadRequest, "returnPeriod 应为 1-100 的有限数值")
+			return
+		}
+		returnPeriod = period
+		rain = 55 * math.Pow(returnPeriod/5, 0.25)
 	}
-	ids := mw.Get(c).PlantIDs
+	if raw := c.Query("rainMmH"); raw != "" {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1000 {
+			resp.Fail(c, http.StatusBadRequest, "rainMmH 应为 0-1000 的有限数值")
+			return
+		}
+		rain = value
+	}
+	if raw := c.Query("durationH"); raw != "" {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > 72 {
+			resp.Fail(c, http.StatusBadRequest, "durationH 应大于 0 且不超过 72")
+			return
+		}
+		duration = value
+	}
+	scope := mw.Get(c)
+	if raw := c.GetHeader("X-Org-Id"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || id == 0 || uint(id) != scope.Org.ID {
+			resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+			return
+		}
+	}
+	ids := append([]uint(nil), scope.PlantIDs...)
+	if raw := c.Query("plantId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || id == 0 || !t27StormHasPlant(ids, uint(id)) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该污水厂")
+			return
+		}
+		ids = []uint{uint(id)}
+	}
+	if raw := c.Query("orgId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		var org model.Org
+		if err != nil || id == 0 || h.DB.First(&org, uint(id)).Error != nil || scope.Org.ID == 0 || !strings.HasPrefix(org.Path, scope.Org.Path) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+			return
+		}
+		var orgs []model.Org
+		if err := h.DB.Where("path LIKE ?", org.Path+"%").Find(&orgs).Error; err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "组织数据读取失败")
+			return
+		}
+		orgIDs := make([]uint, 0, len(orgs))
+		for _, item := range orgs {
+			orgIDs = append(orgIDs, item.ID)
+		}
+		var orgPlants []uint
+		if err := h.DB.Model(&model.Plant{}).Where("org_id IN ?", orgIDs).Pluck("id", &orgPlants).Error; err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "污水厂数据读取失败")
+			return
+		}
+		ids = t27StormIntersectPlants(ids, orgPlants)
+	}
+	var zoneID uint
+	if raw := c.Query("zoneId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		var zone model.DrainZone
+		if err != nil || id == 0 || h.DB.First(&zone, uint(id)).Error != nil || !t27StormHasPlant(ids, zone.PlantID) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该排水分区")
+			return
+		}
+		zoneID = zone.ID
+	}
 	if len(ids) == 0 {
-		resp.OK(c, t27StormImpactFor(nil, nil, nil, nil, rain, duration))
+		impact := t27StormImpactFor(nil, nil, nil, nil, rain, duration)
+		impact.ReturnPeriod = returnPeriod
+		resp.OK(c, impact)
 		return
 	}
 	var pipes []model.PipeSegment
 	var manholes []model.Manhole
 	var pumps []model.PumpStation
 	var plants []model.Plant
-	if err := h.DB.Where("plant_id IN ?", ids).Find(&pipes).Error; err != nil {
+	pipeQuery := h.DB.Where("plant_id IN ?", ids)
+	if zoneID != 0 {
+		pipeQuery = pipeQuery.Where("zone_id = ?", zoneID)
+	}
+	if err := pipeQuery.Find(&pipes).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "管段数据读取失败")
 		return
 	}
-	if err := h.DB.Where("plant_id IN ?", ids).Find(&manholes).Error; err != nil {
+	manholeQuery := h.DB.Where("plant_id IN ?", ids)
+	if zoneID != 0 {
+		manholeQuery = manholeQuery.Where("zone_id = ?", zoneID)
+	}
+	if err := manholeQuery.Find(&manholes).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "检查井数据读取失败")
 		return
 	}
-	if err := h.DB.Where("plant_id IN ?", ids).Find(&pumps).Error; err != nil {
+	pumpQuery := h.DB.Where("plant_id IN ?", ids)
+	if zoneID != 0 {
+		pumpQuery = pumpQuery.Where("zone_id = ?", zoneID)
+	}
+	if err := pumpQuery.Find(&pumps).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "泵站数据读取失败")
 		return
 	}
@@ -212,5 +306,30 @@ func (h *H) t27StormImpact(c *gin.Context) {
 		resp.Fail(c, http.StatusInternalServerError, "污水厂数据读取失败")
 		return
 	}
-	resp.OK(c, t27StormImpactFor(pipes, manholes, pumps, plants, rain, duration))
+	impact := t27StormImpactFor(pipes, manholes, pumps, plants, rain, duration)
+	impact.ReturnPeriod = returnPeriod
+	resp.OK(c, impact)
+}
+
+func t27StormHasPlant(ids []uint, id uint) bool {
+	for _, allowed := range ids {
+		if allowed == id {
+			return true
+		}
+	}
+	return false
+}
+
+func t27StormIntersectPlants(left, right []uint) []uint {
+	allowed := make(map[uint]bool, len(right))
+	for _, id := range right {
+		allowed[id] = true
+	}
+	out := make([]uint, 0, len(left))
+	for _, id := range left {
+		if allowed[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
