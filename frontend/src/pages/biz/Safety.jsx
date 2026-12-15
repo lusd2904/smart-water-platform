@@ -17,6 +17,13 @@ const srcTabs = [{ k: 'plant', n: '厂站隐患' }, { k: 'group', n: '集团督�
 const levelColor = { 重大: 'red', 较大: 'orange', 一般: 'blue' }
 const hzColor = { 待整改: 'red', 整改中: 'orange', 已整改: 'purple', 待验收: 'purple', 已验收: 'green', 已闭环: 'green' }
 const fmtD = t => (t ? fmtT(t).slice(0, 10) : '--')
+const deadlineLeft = t => {
+  const left = t ? new Date(t).getTime() - Date.now() : NaN
+  if (!Number.isFinite(left)) return '期限待确认'
+  const hours = Math.ceil(Math.abs(left) / 3600000)
+  const duration = hours >= 24 ? `${Math.floor(hours / 24)} 天 ${hours % 24} 小时` : `${hours} 小时`
+  return left < 0 ? `已超期 ${duration}` : `剩余 ${duration}`
+}
 
 // ---------------------------------------------------------------- 隐患排查治理
 function Hazards() {
@@ -57,7 +64,7 @@ function Hazards() {
           { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' }, { k: 'location', t: '位置' },
           { k: 'owner', t: '整改责任人' },
           { k: 'foundAt', t: '发现', r: x => fmtD(x.foundAt) },
-          { k: 'deadline', t: '整改期限', r: x => <span className={x.overdue ? 'biz-over' : ''}>{fmtD(x.deadline)}</span> },
+          { k: 'deadline', t: '整改期限 / 销号倒计时', r: x => <span className={x.overdue ? 'biz-over' : ''}>{fmtD(x.deadline)} · {x.closed ? '已销号' : deadlineLeft(x.deadline)}</span> },
           { k: 'status', t: '状态', r: x => <Tag c={hzColor[x.status] || 'gray'}>{x.status}</Tag> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
@@ -101,7 +108,7 @@ function HazardDrawer({ id, src, onClose, onChanged }) {
     {!x ? <Loading st={st} /> : <>
       <div className="biz-steps">{x.steps.map((n, i) => <div key={n} className={'biz-step' + (i < cur || x.closed ? ' biz-done' : i === cur ? ' biz-cur' : '')}>
         <div className="biz-step-dot">{i < cur || x.closed ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n}</div>)}</div>
-      {x.overdue && <div className="biz-alert biz-err">已超过整改期限 {fmtD(x.deadline)}，请尽快整改并提交验收。</div>}
+      {!x.closed && <div className={`biz-alert ${x.overdue ? 'biz-err' : ''}`}>闭环销号倒计时：{deadlineLeft(x.deadline)}；整改期限 {fmtD(x.deadline)}，请落实整改并提交验收。</div>}
       <dl className="biz-desc">
         <div className="biz-full"><dt>隐患</dt><dd><b>{x.title}</b></dd></div>
         <div><dt>来源</dt><dd>{x.src === 'group' ? '集团督办' : '厂站排查'}</dd></div>
@@ -124,7 +131,13 @@ function HazardDrawer({ id, src, onClose, onChanged }) {
 // ---------------------------------------------------------------- 作业票
 const pmColor = { 待审批: 'orange', 作业中: 'blue', 已关闭: 'gray', 已完成: 'green', 已作废: 'gray' }
 const pmStatus = { plant: ['待审批', '作业中', '已关闭'], group: ['待审批', '作业中', '已完成', '已作废'] }
-const gasCell = (v, bad, unit) => <span className={bad ? 'biz-over' : ''}>{fmtN(v, 1)}{unit}</span>
+const gasValid = v => typeof v === 'number' && Number.isFinite(v)
+const permitGasOK = p => p.gasOk && (!p.confined || (
+  [p.o2, p.ch4, p.h2s, p.co].every(gasValid) &&
+  p.o2 >= 19.5 && p.o2 <= 23.5 && p.ch4 >= 0 && p.ch4 < 10 &&
+  p.h2s >= 0 && p.h2s < 10 && p.co >= 0 && p.co < 24
+))
+const gasCell = (v, bad, unit) => <span className={!gasValid(v) || bad ? 'biz-over' : ''}>{gasValid(v) ? `${fmtN(v, 1)}${unit}` : '待检测'}</span>
 
 function Permits() {
   const { can } = useBiz()
@@ -136,7 +149,7 @@ function Permits() {
   const [run, busy] = useAct()
   const d = st.data
   const pick = p => { setPage(1); setQs(p) }
-  const approve = p => window.confirm(`审批作业票 ${p.code}（${p.location}）？审批后即可进入作业。`) &&
+  const approve = p => permitGasOK(p) && window.confirm(`审批作业票 ${p.code}（${p.location}）？确认已落实先通风、再检测、后作业及现场监护。`) &&
     run(() => biz.post(`/safety/permits/${p.id}/approve`, { src: p.src }), '已审批，作业中').then(r => r && st.reload())
   const close = (p, a) => {
     const n = a === 'void' ? '作废' : p.src === 'group' ? '确认作业完成' : '关闭作业票'
@@ -151,6 +164,7 @@ function Permits() {
         onClick={() => pick({ status: status === n ? '' : n })} />)}
     </div>}
     {d?.rule && <div className="biz-alert">{d.rule}</div>}
+    <div className="biz-alert"><b>有限空间准入核验：</b>先通风、再检测、后作业；O₂ 19.5–23.5%、LEL &lt; 10%、H₂S &lt; 10 ppm、CO &lt; 24 ppm。四项均合格后方可审批，任一不合格须通风并复测。</div>
     <Card flush title="作业票" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={pmStatus[src]} />
@@ -158,19 +172,19 @@ function Permits() {
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编号/位置/负责人" />
     </>}>
       {!d ? <Loading st={st} /> : <>
-        <Table rows={d.list} rowClass={p => p.status === '待审批' && p.confined && !p.gasOk && 'biz-row-over'} columns={[
+        <Table rows={d.list} rowClass={p => p.status === '待审批' && p.confined && !permitGasOK(p) && 'biz-row-over'} columns={[
           { k: 'code', t: '编号' }, { k: 'plantName', t: '厂站' },
           { k: 'kind', t: '作业类型', r: p => <>{p.kind || '有限空间'}{p.workType ? ` · ${p.workType}` : ''}</> },
           { k: 'location', t: '作业地点' }, { k: 'leader', t: '负责人' }, { k: 'guardian', t: '监护人' },
           { k: 'workers', t: '人数', num: true },
-          { k: 'gas', t: '气体检测（O₂/H₂S/CH₄）', r: p => !p.confined ? '--' : <span>
-            {gasCell(p.o2, p.o2 < 19.5 || p.o2 > 23.5, '%')} / {gasCell(p.h2s, p.h2s >= 10, 'ppm')} / {gasCell(p.ch4, p.ch4 >= 10, '%LEL')}
-            {' '}{p.gasOk ? <Tag c="green">合格</Tag> : <Tag c="red">不合格</Tag>}</span> },
+          { k: 'gas', t: '气体检测（O₂/LEL/H₂S/CO）', r: p => !p.confined ? '--' : <span>
+            {gasCell(p.o2, p.o2 < 19.5 || p.o2 > 23.5, '%')} / {gasCell(p.ch4, p.ch4 < 0 || p.ch4 >= 10, '%LEL')} / {gasCell(p.h2s, p.h2s < 0 || p.h2s >= 10, 'ppm')} / {gasCell(p.co, p.co < 0 || p.co >= 24, 'ppm')}
+            {' '}{permitGasOK(p) ? <Tag c="green">合格</Tag> : <Tag c="red">不合格 / 待核验</Tag>}</span> },
           { k: 'startAt', t: '开始', r: p => fmtT(p.startAt) }, { k: 'endAt', t: '结束', r: p => fmtT(p.endAt) },
           { k: 'approver', t: '审批人', r: p => p.approver || '--' },
           { k: 'status', t: '状态', r: p => <Tag c={pmColor[p.status] || 'gray'}>{p.status}</Tag> },
           { k: 'op', t: '操作', r: p => can('safety.permit.approve') && <span style={{ display: 'flex', gap: 4 }}>{(p.actions || []).map(a =>
-            <Btn key={a} sm kind="link" disabled={busy || (a === 'approve' && !p.gasOk)} title={a === 'approve' && !p.gasOk ? '气体检测不合格，须通风复测' : undefined}
+            <Btn key={a} sm kind="link" disabled={busy || (a === 'approve' && !permitGasOK(p))} title={a === 'approve' && !permitGasOK(p) ? '四气体检测缺失或不合格，须通风复测' : undefined}
               onClick={() => a === 'approve' ? approve(p) : close(p, a)}>{actName(p, a)}</Btn>)}</span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
@@ -190,20 +204,21 @@ function Chemicals() {
   return <>
     {d && <div className="biz-stats">
       <Stat k="危化品品种" v={d.stats?.kinds} onClick={() => setQs({ flag: '' })} />
-      <Stat k="库存超 80% 上限" v={d.stats?.high} color={d.stats?.high ? '#dc2626' : '#16a34a'} onClick={() => setQs({ flag: flag === 'high' ? '' : 'high' })} />
+      <Stat k="库存超 90% 预警线" v={d.stats?.high} color={d.stats?.high ? '#dc2626' : '#16a34a'} onClick={() => setQs({ flag: flag === 'high' ? '' : 'high' })} />
       <Stat k="超 30 天未盘点" v={d.stats?.stale} color={d.stats?.stale ? '#d97706' : '#16a34a'} onClick={() => setQs({ flag: flag === 'stale' ? '' : 'stale' })} />
     </div>}
-    {d?.rule && <div className="biz-alert">{d.rule}</div>}
+    <div className="biz-alert"><b>安全储量红线对比：</b>逐项核对实存量与储存上限；超过 90% 预警，达到 100% 红线请立即核查并落实处置。{d?.rule}</div>
     <Card flush title="危化品台账" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
+      <a className="biz-btn biz-soft" href={plantId ? `/wwtp/safety?plantId=${encodeURIComponent(plantId)}` : '/wwtp/safety'}>查看污水厂安全实时态势</a>
       <Select value={flag} onChange={v => setQs({ flag: v })} all="全部" options={[{ v: 'high', n: '库存偏高' }, { v: 'stale', n: '盘点超期' }]} />
       <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="名称/危险类别/库位" />
     </>}>
-      {!d ? <Loading st={st} /> : <Table rows={d.list} rowClass={c => (c.ratio >= 80 || c.stale) && 'biz-row-over'} columns={[
+      {!d ? <Loading st={st} /> : <Table rows={d.list} rowClass={c => (c.ratio > 90 || c.stale) && 'biz-row-over'} columns={[
         { k: 'name', t: '名称' }, { k: 'hazard', t: '危险类别', r: c => <Tag c="orange">{c.hazard}</Tag> }, { k: 'plantName', t: '厂站' },
         { k: 'stock', t: '库存', num: true, r: c => `${fmtN(c.stock)} ${c.unit}` },
         { k: 'maxStock', t: '储存上限', num: true, r: c => `${fmtN(c.maxStock)} ${c.unit}` },
-        { k: 'ratio', t: '占比', num: true, r: c => <span className={c.ratio >= 80 ? 'biz-over' : ''}>{fmtN(c.ratio, 1)}%</span> },
+        { k: 'ratio', t: '储量 / 安全红线', num: true, r: c => c.maxStock > 0 ? <><Tag c={c.ratio >= 100 ? 'red' : c.ratio > 90 ? 'orange' : 'green'}>{fmtN(c.ratio, 1)}% / 100%</Tag>{c.ratio >= 100 ? '达到红线' : c.ratio > 90 ? '接近红线' : '储量正常'}</> : <Tag c="orange">上限待确认</Tag> },
         { k: 'location', t: '库位' }, { k: 'keeper', t: '保管人' },
         { k: 'checkedAt', t: '最近盘点', r: c => <>{c.stale && <Tag c="orange">超期</Tag>} {fmtD(c.checkedAt)}</> },
         { k: 'op', t: '操作', r: c => can('safety.chemical.edit') && <Btn sm kind="link" onClick={() => setChk(c)}>盘点</Btn> },
@@ -318,6 +333,7 @@ function Levee() {
       <Card flush title="险情台账" ext={<>
         <Select value={status} onChange={v => pick({ status: v })} options={[{ v: 'open', n: '未销号' }, { v: 'reported', n: sn.reported }, { v: 'handling', n: sn.handling }, { v: 'closed', n: sn.closed }, { v: 'all', n: '全部' }]} />
         <Select value={leveeId} onChange={v => pick({ leveeId: v })} all="全部堤段" options={(m?.levees || []).map(l => ({ v: String(l.id), n: l.name }))} />
+        <a className="biz-btn biz-soft" href="/hydro/levee">查看水利堤防实时态势</a>
         {canReport && <Btn kind="pri" onClick={() => setAdding(true)}>+ 上报险情</Btn>}
       </>}>
         {!d ? <Loading st={st} /> : <>
