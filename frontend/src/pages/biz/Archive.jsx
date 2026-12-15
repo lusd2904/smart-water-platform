@@ -2,6 +2,7 @@
 // 接口走 /api/biz/archive/*（统计与 AI 研判复用驾驶舱 drHouseholdStats / drHouseholdAI，数据按 PlantIDs 过滤）；
 // 许可维护按钮码 archive.household.edit。驾驶舱旧地址 /drainage/household 经 LEGACY 重定向到本页。
 import React, { useMemo, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
@@ -24,10 +25,124 @@ const day = t => t ? String(t).slice(0, 10) : '--'
 const cnt = (arr, k) => arr?.find(x => x.k === k)?.n || 0
 const grid2 = { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 16, alignItems: 'start' }
 const grid3 = { display: 'grid', gridTemplateColumns: 'minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr)', gap: 16, alignItems: 'start' }
+const profileGrid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,340px),1fr))', gap: 16, alignItems: 'start' }
+const INDUSTRIES = ['餐饮', '工业化工', '医疗', '建筑工地', '其他']
+const CREDIT_C = { A: 'green', B: 'blue', C: 'orange', D: 'red' }
+const CREDIT_HEX = { A: '#16a34a', B: '#1677ff', C: '#d97706', D: '#dc2626' }
+const FACILITIES = { 餐饮: '隔油池', 工业化工: '中和池 / 事故池', 医疗: '消毒池', 建筑工地: '沉淀池', 其他: '预处理设施' }
+const DEMO_CYCLES = { 餐饮: 7, 工业化工: 30, 医疗: 30, 建筑工地: 15, 其他: 30 }
+const numberOrNull = v => !['number', 'string'].includes(typeof v) || String(v).trim() === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v)
+const dateValue = value => {
+  const date = String(value || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const time = Date.parse(date + 'T00:00:00Z')
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? time : null
+}
+const industryOf = h => /餐饮|餐厅|饭店/.test(h.industry || '') ? '餐饮'
+  : /工业|化工/.test(h.industry || '') ? '工业化工' : /医疗|医院/.test(h.industry || '') ? '医疗'
+    : /建筑|工地|施工/.test(h.industry || '') ? '建筑工地' : '其他'
+
+// T27-29：缺少扩展数据时明确待补证；仅在用户开启演示后使用样例，绝不将档案日排量冒充许可核定量。
+function householdProfile(h, demo = false, asOf = today()) {
+  const industry = industryOf(h), facility = h.pretreatment || {}
+  const seed = [...String(h.code || h.id || '')].reduce((sum, c) => sum + c.charCodeAt(0), 0)
+  const baseline = numberOrNull(h.dailyFlow)
+  const approved = numberOrNull(h.approvedDailyFlow) ?? (demo ? baseline : null)
+  const measured = numberOrNull(h.measuredDailyFlow) ?? (demo && baseline != null ? Math.round(baseline * (.7 + seed % 70 / 100) * 10) / 10 : null)
+  const cycle = numberOrNull(facility.cleanCycleDays) ?? (demo ? DEMO_CYCLES[industry] : null)
+  const now = dateValue(asOf)
+  const demoClean = now == null ? '' : new Date(now - (seed % 45) * 86400000).toISOString().slice(0, 10)
+  const lastClean = facility.lastClean || (demo ? demoClean : '')
+  const cleanedAt = dateValue(lastClean)
+  const age = cleanedAt != null && now != null ? Math.floor((now - cleanedAt) / 86400000) : null
+  const dueAt = cleanedAt != null && cycle > 0 ? new Date(cleanedAt + cycle * 86400000) : null
+  const cleanKnown = Number.isInteger(cycle) && cycle > 0 && age != null && age >= 0 && Number.isFinite(dueAt?.getTime())
+  const overdue = cleanKnown ? Math.max(0, age - cycle) : null
+  const clean = !cleanKnown ? 'unknown' : overdue > 7 ? 'red' : overdue > 0 ? 'yellow' : 'normal'
+  const nextClean = cleanKnown ? dueAt.toISOString().slice(0, 10) : ''
+  const deviation = approved > 0 && measured != null ? (measured - approved) / approved * 100 : null
+  const excess = approved != null && measured != null ? Math.max(0, measured - approved) : null
+  const daysLeft = h.permit === '未办' ? null : dateValue(h.permitTo) != null && now != null
+    ? Math.floor((dateValue(h.permitTo) - now) / 86400000) : null
+  const deductions = []
+  if (h.permit === '未办') deductions.push(['未办排水许可', 30])
+  else if ((daysLeft != null && daysLeft < 0) || h.permit === '过期') deductions.push(['许可已过期', 25])
+  else if ((daysLeft != null && daysLeft <= 30) || h.permit === '临期') deductions.push(['许可临期', 10])
+  if (h.risk === '高') deductions.push(['高风险档案', 25])
+  else if (h.risk === '中') deductions.push(['中风险档案', 10])
+  if (clean === 'red') deductions.push(['清掏红色超期', 20])
+  else if (clean === 'yellow') deductions.push(['清掏黄色超期', 10])
+  if (excess > 0) deductions.push(['接入负荷超出核定量', deviation == null ? 20 : Math.min(20, Math.ceil(deviation / 5) * 5)])
+  const score = PERMITS.includes(h.permit) && (h.permit === '未办' || daysLeft != null) && RISKS.includes(h.risk) && cleanKnown && approved != null && measured != null
+    ? Math.max(0, 100 - deductions.reduce((sum, [, n]) => sum + n, 0)) : null
+  const grade = score == null ? '' : score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : 'D'
+  return { industry, approved, measured, deviation, excess, daysLeft, score, grade, deductions, clean, overdue, cycle, age, lastClean, nextClean, facility: facility.name || (demo ? FACILITIES[industry] : '') }
+}
+
+function CreditTag({ profile: p }) {
+  return p.grade ? <Tag c={CREDIT_C[p.grade]} title="规则画像，非正式信用评级">{p.grade} 级 · {p.score} 分</Tag> : <Tag c="gray">待评估</Tag>
+}
+function CleanTag({ profile: p }) {
+  const remaining = p.cycle - p.age
+  return <Tag c={p.clean === 'red' ? 'red' : p.clean === 'yellow' ? 'orange' : p.clean === 'normal' ? 'green' : 'gray'}>
+    {p.clean === 'unknown' ? '清掏待补证' : p.clean === 'normal' ? remaining === 0 ? '今日到期' : '周期内 · ' + remaining + ' 天后到期' : (p.clean === 'red' ? '红色' : '黄色') + '预警 · 超期 ' + p.overdue + ' 天'}
+  </Tag>
+}
+function NetworkLink({ h, compact = false }) {
+  const location = useLocation()
+  const params = new URLSearchParams({ householdId: String(h.id), from: location.pathname + location.search })
+  for (const key of ['plantId', 'zoneId', 'manholeId', 'lng', 'lat']) {
+    if (h[key] != null && h[key] !== '') params.set(key, String(h[key]))
+  }
+  return <Link className="biz-btn biz-soft biz-sm" to={'/drainage/network?' + params.toString()} onClick={event => event.stopPropagation()}
+    title="携带排水户、厂站、片区、接入井与坐标直达管网，核查下游管段及排口风险；地图可手动选择接入分支">
+    {compact ? '查看纳污管网' : '在排水管网定位纳污分支'}
+  </Link>
+}
+function LoadComparison({ profile: p }) {
+  return <div style={{ minWidth: 170 }}>
+    <div>核定 <b>{fmtN(p.approved, 1)}</b> / 接入 <b>{fmtN(p.measured, 1)}</b></div>
+    <span className={p.excess > 0 ? 'biz-over' : 'biz-muted'} style={{ fontSize: 12 }}>
+      {p.excess == null ? '核定量或实测日累计未接入' : p.excess > 0 ? '超核定 ' + fmtN(p.excess, 1) + ' m³/d' + (p.deviation == null ? '' : '（+' + fmtN(p.deviation, 1) + '%）') : '未超核定' + (p.deviation == null ? '' : '（' + fmtN(p.deviation, 1) + '%）')}
+    </span>
+  </div>
+}
+function ProfileSummary({ rows, demo }) {
+  const groups = useMemo(() => INDUSTRIES.map(industry => {
+    const profiles = rows.filter(h => h.profile.industry === industry).map(h => h.profile)
+    return { id: industry, industry, total: profiles.length,
+      grades: Object.fromEntries(Object.keys(CREDIT_C).map(grade => [grade, profiles.filter(p => p.grade === grade).length])),
+      red: profiles.filter(p => p.clean === 'red').length, yellow: profiles.filter(p => p.clean === 'yellow').length,
+      unknown: profiles.filter(p => p.clean === 'unknown').length, ungraded: profiles.filter(p => !p.grade).length }
+  }), [rows])
+  const creditChart = useMemo(() => light({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } }, legend: { top: 0 },
+    grid: { left: 80, right: 20, top: 35, bottom: 24 },
+    xAxis: { type: 'value', minInterval: 1 }, yAxis: { type: 'category', inverse: true, data: INDUSTRIES },
+    series: [...Object.keys(CREDIT_C).map(grade => ({ name: grade + '级', type: 'bar', stack: 'credit', barMaxWidth: 20, itemStyle: { color: CREDIT_HEX[grade] }, data: groups.map(g => g.grades[grade]) })),
+      { name: '待评估', type: 'bar', stack: 'credit', itemStyle: { color: '#94a3b8' }, data: groups.map(g => g.ungraded) }],
+  }), [groups])
+  return <div style={profileGrid}>
+    <Card title="分行业信用画像" ext={<Tag c={demo ? 'orange' : 'blue'}>{demo ? '演示画像' : '规则画像'} · 本页 {rows.length} 户</Tag>}>
+      <div style={{ height: 260 }}><Chart option={creditChart} /></div>
+      <div className="biz-muted">A ≥90，B 75–89，C 60–74，D &lt;60；满 100 分按许可、风险、清掏超期与超核定规则扣减。任一关键项缺失则待评估，非正式信用评级。</div>
+    </Card>
+    <Card flush title="预处理设施清掏周期预警" ext={<span className="biz-muted">本页行业统计 · 单位：户</span>}>
+      <Table rows={groups} columns={[
+        { k: 'industry', t: '行业 / 核查设施', r: g => <><b>{g.industry}</b><div className="biz-muted" style={{ fontSize: 12 }}>{FACILITIES[g.industry]}</div></> },
+        { k: 'total', t: '户数', num: true },
+        { k: 'red', t: '红色', num: true, r: g => <Tag c={g.red ? 'red' : 'gray'}>{g.red}</Tag> },
+        { k: 'yellow', t: '黄色', num: true, r: g => <Tag c={g.yellow ? 'orange' : 'gray'}>{g.yellow}</Tag> },
+        { k: 'unknown', t: '待补证', num: true },
+      ]} />
+      <div className="biz-muted" style={{ padding: '10px 16px' }}>超期 1–7 天为黄色，超过 7 天为红色；到期当天仍在周期内。清掏日期缺失、晚于今天或周期无效时待补证。</div>
+    </Card>
+  </div>
+}
 
 const PermitTag = ({ p }) => <Tag c={PERMIT_C[p] || 'gray'}>{p || '--'}</Tag>
 const RiskTag = ({ r }) => <Tag c={RISK_C[r] || 'gray'}>{r ? r + '风险' : '--'}</Tag>
-const DaysLeft = ({ d }) => d == null ? null
+const DaysLeft = ({ d }) => d == null ? <span className="biz-muted">到期日待补证</span>
   : <span className={d < 0 ? 'biz-over' : 'biz-muted'} style={{ fontSize: 12, color: d >= 0 && d <= 30 ? '#d97706' : undefined }}>{d < 0 ? `已过期 ${-d} 天` : `剩余 ${d} 天`}</span>
 
 function Household() {
@@ -37,13 +152,17 @@ function Household() {
   const f = { plantId: qs('plantId'), industry: qs('industry'), level: qs('level'), permit: qs('permit'), risk: qs('risk'), kw: qs('kw'), expire: qs('expire') }
   const id = qs('id')
   const [page, setPage] = useState(1)
+  const [demo, setDemo] = useState(false)
   const stats = useLoad(() => biz.get(A + '/stats'), [])
   const exp = useLoad(() => biz.get(A + '/expiring'), [])
   const list = useLoad(() => biz.get(A, { ...f, sort: f.expire ? 'permitTo' : '', page, size: SIZE }),
     [f.plantId, f.industry, f.level, f.permit, f.risk, f.kw, f.expire, page])
   const pick = p => { setPage(1); setQs(p) }
   const reload = () => { list.reload(); stats.reload(); exp.reload() }
-  const s = stats.data, e = exp.data, d = list.data
+  const s = stats.loading || stats.error ? null : stats.data, e = exp.loading || exp.error ? null : exp.data
+  const d = list.loading || list.error ? null : list.data
+  const asOf = today()
+  const rows = useMemo(() => (d?.list || []).map(h => ({ ...h, profile: householdProfile(h, demo, asOf) })), [d, demo, asOf])
   const total = (s?.industry || []).reduce((a, b) => a + b.n, 0)
 
   const indO = useMemo(() => s?.industry && light({
@@ -73,6 +192,16 @@ function Household() {
       <Stat k="90 天内到期" v={e?.in90} unit="户" onClick={() => pick({ expire: '90', permit: '' })} />
       <Stat k="未办许可" v={e?.none} unit="户" color={e?.none ? '#7c3aed' : undefined} onClick={() => pick({ permit: '未办', expire: '' })} />
     </div>
+    <Card title="排水户信用画像与纳管核查" ext={<label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      <input type="checkbox" checked={demo} onChange={event => setDemo(event.target.checked)} />开启演示数据
+    </label>}>
+      <div className={'biz-alert' + (demo ? ' biz-warn' : '')} role="status" style={{ margin: 0 }}>
+        {demo ? '演示模式：缺失的核定量以档案日排水量作样例基线，接入负荷、设施周期及清掏日期为固定规则生成的演示值，仅供预览，非实际许可或监测记录。'
+        : '档案模式：许可与风险来自台账；现有接口未提供许可核定日排水量、实测日累计及清掏凭证时显示待补证，关键项不齐不评级。规则画像仅供核查参考。'}
+      </div>
+      <div className="biz-muted" style={{ marginTop: 8 }}>信用与清掏统计覆盖当前筛选的本页样本，翻页后同步变化；全量许可统计见上方。核查日期：{asOf}。</div>
+    </Card>
+    {d && <ProfileSummary rows={rows} demo={demo} />}
     <Tabs value={f.expire} onChange={v => pick({ expire: v })} items={EXPIRE} />
     <Card flush title="排水户档案" ext={<>
       <PlantSelect plants={plants} value={f.plantId} onChange={v => pick({ plantId: v })} />
@@ -83,56 +212,69 @@ function Household() {
       <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="编号/名称" />
       <Btn sm onClick={reload}>刷新</Btn>
     </>}>
-      {!d ? <Loading st={list} /> : <>
-        <Table rows={d.list} selected={Number(id)} onRow={h => setQs({ id: h.id })} rowClass={h => h.daysLeft != null && h.daysLeft < 0 && 'biz-row-over'} columns={[
+      {!d ? <Loading st={{ ...list, data: null }} /> : <>
+        <Table rows={rows} selected={Number(id)} onRow={h => setQs({ id: h.id })} rowClass={h => (h.profile.clean === 'red' || h.profile.daysLeft < 0) && 'biz-row-over'} columns={[
           { k: 'code', t: '编号', w: 110 },
           { k: 'name', t: '排水户名称', r: h => <span title={h.name}>{h.name}</span> },
           { k: 'plantName', t: '所属厂站', w: 140 },
-          { k: 'industry', t: '行业', w: 70 },
+          { k: 'industry', t: '行业', w: 90 },
+          { k: 'credit', t: '信用画像', w: 120, r: h => <CreditTag profile={h.profile} /> },
+          { k: 'clean', t: '预处理设施 / 清掏', w: 210, r: h => <><div>{h.profile.facility || '设施待核查'}{demo && <Tag c="orange">演示</Tag>}</div><CleanTag profile={h.profile} /></> },
           { k: 'level', t: '类别', w: 70, r: h => h.level === '重点' ? <Tag c="orange">重点</Tag> : <Tag c="gray">一般</Tag> },
-          { k: 'dailyFlow', t: '日排水量 m³/d', w: 110, num: true, r: h => fmtN(h.dailyFlow, 1) },
+          { k: 'dailyFlow', t: '档案日排量 m³/d', w: 110, num: true, r: h => fmtN(h.dailyFlow, 1) },
+          { k: 'load', t: '许可核定 / 实测接入 m³/d' + (demo ? '（演示）' : ''), w: 220, r: h => <LoadComparison profile={h.profile} /> },
           { k: 'permit', t: '排水许可', w: 80, r: h => <PermitTag p={h.permit} /> },
-          { k: 'permitTo', t: '许可到期', w: 150, r: h => <>{day(h.permitTo)} <DaysLeft d={h.daysLeft} /></> },
+          { k: 'permitTo', t: '许可到期倒计时', w: 160, r: h => h.permit === '未办' ? <span className="biz-muted">未办证 · 请先办理</span> : <>{day(h.permitTo)} <DaysLeft d={h.profile.daysLeft} /></> },
           { k: 'risk', t: '风险', w: 80, r: h => <RiskTag r={h.risk} /> },
+          { k: 'op', t: '纳污管网溯源', w: 150, r: h => <NetworkLink h={h} compact /> },
         ]} />
         <Pager page={page} size={SIZE} total={d.total} onChange={setPage} />
+        <div className="biz-muted" style={{ padding: '0 16px 12px' }}>深链携带户 ID、厂站、片区、接入检查井与坐标直达管网，供核查下游管段及排口风险；到达管网后可据接入井 / 坐标手动选择分支。</div>
       </>}
     </Card>
     <div style={grid2}>
       <Card flush title="许可到期提醒" ext={<span className="biz-muted">已过期与 90 天内到期，重点户优先，最多 50 条</span>}>
-        {!e ? <Loading st={exp} /> : <Table rows={e.list} onRow={h => setQs({ id: h.id })} empty="90 天内无到期许可" columns={[
+        {!e ? <Loading st={{ ...exp, data: null }} /> : <Table rows={e.list} onRow={h => setQs({ id: h.id })} empty="90 天内无到期许可" columns={[
           { k: 'name', t: '排水户', r: h => <>{h.level === '重点' && <Tag c="orange">重点</Tag>} {h.name}</> },
           { k: 'plantName', t: '厂站', w: 130 },
           { k: 'permitTo', t: '到期日', w: 100, r: h => day(h.permitTo) },
-          { k: 'daysLeft', t: '状态', w: 110, r: h => <DaysLeft d={h.daysLeft} /> },
+          { k: 'daysLeft', t: '状态', w: 110, r: h => <DaysLeft d={householdProfile(h, false, asOf).daysLeft} /> },
         ]} />}
       </Card>
       <Card title="许可证到期分布" ext={<span className="biz-muted"><i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#dc2626', verticalAlign: '-1px' }} /> 已过期月份 <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#d97706', verticalAlign: '-1px', marginLeft: 8 }} /> 集中到期</span>}>
-        {expO ? <div style={{ height: 280 }}><Chart option={expO} /></div> : <Loading st={stats} />}
+        {expO ? <div style={{ height: 280 }}><Chart option={expO} /></div> : <Loading st={{ ...stats, data: null }} />}
       </Card>
     </div>
     <div style={grid3}>
-      <Card title="行业分布">{indO ? <div style={{ height: 260 }}><Chart option={indO} /></div> : <Loading st={stats} />}</Card>
-      <Card title="排水许可状态">{permitO ? <div style={{ height: 260 }}><Chart option={permitO} /></div> : <Loading st={stats} />}</Card>
+      <Card title="行业分布">{indO ? <div style={{ height: 260 }}><Chart option={indO} /></div> : <Loading st={{ ...stats, data: null }} />}</Card>
+      <Card title="排水许可状态">{permitO ? <div style={{ height: 260 }}><Chart option={permitO} /></div> : <Loading st={{ ...stats, data: null }} />}</Card>
       <Card flush title="风险等级">
-        {!s ? <Loading st={stats} /> : <Table rowKey="k" rows={RISKS.map(k => ({ k, n: cnt(s.risk, k) }))} onRow={x => pick({ risk: x.k })} columns={[
+        {!s ? <Loading st={{ ...stats, data: null }} /> : <Table rowKey="k" rows={RISKS.map(k => ({ k, n: cnt(s.risk, k) }))} onRow={x => pick({ risk: x.k })} columns={[
           { k: 'k', t: '等级', r: x => <RiskTag r={x.k} /> }, { k: 'n', t: '户数', num: true, r: x => fmtN(x.n, 0) },
           { k: 'p', t: '占比', num: true, r: x => total ? (x.n * 100 / total).toFixed(1) + '%' : '--' },
         ]} />}
       </Card>
     </div>
-    {id && <HouseholdDetail id={id} editable={can('archive.household.edit')} onClose={() => setQs({ id: '' })} onChanged={reload} />}
+    {id && <HouseholdDetail key={id} id={id} demo={demo} editable={can('archive.household.edit')} onClose={() => setQs({ id: '' })} onChanged={reload} />}
   </>
 }
 
-function HouseholdDetail({ id, editable, onClose, onChanged }) {
+function HouseholdDetail({ id, demo, editable, onClose, onChanged }) {
   const st = useLoad(() => biz.get(`${A}/${id}`), [id])
   const ai = useLoad(() => biz.get(`${A}/${id}/ai`), [id])
   const [edit, setEdit] = useState(false)
-  const h = st.data?.household, pts = st.data?.points || []
+  const h = st.loading || st.error ? null : st.data?.household, pts = st.data?.points || []
+  const p = h && householdProfile(h, demo)
+  const loadChart = useMemo(() => p && p.approved != null && p.measured != null ? light({
+    tooltip: { trigger: 'axis' }, grid: { left: 60, right: 20, top: 30, bottom: 30 },
+    xAxis: { type: 'category', data: ['许可证核定', '实测接入负荷'] }, yAxis: { type: 'value', name: 'm³/d' },
+    series: [{ name: demo ? '演示日排水量' : '日排水量', type: 'bar', barMaxWidth: 60,
+      data: [{ value: p.approved, itemStyle: { color: '#1677ff' } }, { value: p.measured, itemStyle: { color: p.excess > 0 ? '#dc2626' : '#16a34a' } }] }],
+  }) : null, [p?.approved, p?.measured, p?.excess, demo])
   return <Drawer title={h ? h.name : '排水户详情'} onClose={onClose} width={680}
-    footer={h && editable && <Btn kind="pri" onClick={() => setEdit(true)}>维护排水许可</Btn>}>
-    {!h ? <Loading st={st} /> : <>
+    footer={h && <><NetworkLink h={h} />{editable && <Btn kind="pri" onClick={() => setEdit(true)}>维护排水许可</Btn>}</>}>
+    {!h ? <Loading st={{ ...st, data: null }} /> : <>
+      {demo && <div className="biz-alert biz-warn">演示模式 · 信用画像中的清掏与负荷数据含样例，不作为执法或信用考核依据。</div>}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
         <Tag c="blue">{h.industry}</Tag>{h.level === '重点' && <Tag c="orange">重点排水户</Tag>}<PermitTag p={h.permit} /><RiskTag r={h.risk} />
         <span className="biz-muted">{h.code}</span>
@@ -140,10 +282,25 @@ function HouseholdDetail({ id, editable, onClose, onChanged }) {
       <dl className="biz-desc">
         <div><dt>所属厂站</dt><dd>{h.plantName || '--'}</dd></div><div><dt>行业</dt><dd>{h.industry}</dd></div>
         <div><dt>类别</dt><dd>{h.level}</dd></div><div><dt>日排水量</dt><dd>{fmtN(h.dailyFlow, 1)} m³/d</dd></div>
-        <div><dt>排水许可</dt><dd><PermitTag p={h.permit} /></dd></div><div><dt>许可到期</dt><dd>{day(h.permitTo)} <DaysLeft d={h.daysLeft} /></dd></div>
+        <div><dt>排水许可</dt><dd><PermitTag p={h.permit} /></dd></div><div><dt>许可到期</dt><dd>{h.permit === '未办' ? '未办证 · 请先办理' : <>{day(h.permitTo)} <DaysLeft d={p.daysLeft} /></>}</dd></div>
         <div><dt>风险等级</dt><dd>{h.risk}</dd></div><div><dt>接入检查井</dt><dd>#{h.manholeId}</dd></div>
         <div><dt>所属片区</dt><dd>#{h.zoneId}</dd></div><div><dt>坐标</dt><dd>{h.lng?.toFixed(5)}, {h.lat?.toFixed(5)}</dd></div>
       </dl>
+      <h4 style={{ margin: '16px 0 8px' }}>信用画像与预处理设施{demo ? '（演示）' : ''}</h4>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}><CreditTag profile={p} /><CleanTag profile={p} /></div>
+      <div className="biz-muted" style={{ margin: '8px 0' }}>
+        规则画像从 100 分起：未办许可 −30，已过期 −25，临期 −10；高风险 −25，中风险 −10；清掏黄色 −10、红色 −20；超核定每 5% 扣 5 分，最多 20 分。许可、风险、清掏凭证及日负荷任一缺失时待评估；A ≥90 / B ≥75 / C ≥60 / D &lt;60，非正式信用评级。
+      </div>
+      <div>{p.score == null ? '许可、风险、清掏凭证或日负荷资料不完整，暂不评分。' : p.deductions.length ? p.deductions.map(([reason, value]) => reason + ' −' + value).join('；') : '已核查项无扣分。'}{p.clean === 'unknown' || p.excess == null ? ' 清掏 / 负荷凭证未齐，需补证复核。' : ''}</div>
+      <dl className="biz-desc" style={{ marginTop: 10 }}>
+        <div><dt>预处理设施</dt><dd>{p.facility || '待核查（建议核查' + FACILITIES[p.industry] + '）'}</dd></div>
+        <div><dt>清掏周期</dt><dd>{p.cycle > 0 ? p.cycle + ' 天' : '待补证'}</dd></div>
+        <div><dt>上次清掏</dt><dd>{day(p.lastClean)}</dd></div><div><dt>下次应清掏</dt><dd>{p.nextClean || '待补证'}</dd></div>
+      </dl>
+      <h4 style={{ margin: '16px 0 8px' }}>许可证核定日排水量 vs 实测接入负荷{demo ? '（演示）' : ''}</h4>
+      <LoadComparison profile={p} />
+      {loadChart ? <div style={{ height: 220 }}><Chart option={loadChart} /></div> : <div className="biz-muted" style={{ marginTop: 8 }}>待接入许可核定量及同口径实测日累计（m³/d）。档案日排量和瞬时流量不替代实测日累计。</div>}
+      <div className="biz-alert" style={{ marginTop: 12 }}>纳污核查链路：{h.name} → 接入检查井 {h.manholeId ? '#' + h.manholeId : '待补证'} → 下游管段 → 排口风险。深链已携带档案定位信息，当前管网页需手动选择接入分支。</div>
       <h4 style={{ margin: '16px 0 8px' }}>偷排漏排 AI 研判</h4>
       {ai.loading ? <div className="biz-muted">研判中…</div> : ai.error ? <div className="biz-alert biz-err">{String(ai.error?.message || ai.error)}</div>
         : ai.data && <div className={'biz-alert' + (ai.data.level === '高' ? ' biz-err' : ai.data.level === '中' ? ' biz-warn' : '')}>
