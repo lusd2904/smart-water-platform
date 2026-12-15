@@ -1,6 +1,6 @@
 // T22-3 工单任务组新增两页（业务系统浅色版），由 Order.jsx 按 sub 分发：
 //   leak     漏损工单：驾驶舱「供水 › 管网漏损」AI 研判发起，业务端确认/驳回/抢修/修复（order.leak.handle）与核销（order.leak.verify，核销扣减分区漏失）
-//   dispatch 调度指令台账：合并供水调度与排水一体化调度指令，业务端下达/驳回（order.dispatch.edit）与执行/完成（order.dispatch.exec）
+//   dispatch 调度指令台账：合并供水调度与排水一体化调度指令，业务端驳回（order.dispatch.edit）与下达/执行/完成（order.dispatch.exec）
 // 指令起草、漏损研判仍在驾驶舱；接口走 /api/biz/order/*，数据按 PlantIDs 过滤。
 import React, { useState } from 'react'
 import {
@@ -115,9 +115,15 @@ const DISP_TABS = [['', '全部'], ['draft', '待下达'], ['issued', '已下达
 export function Dispatch() {
   const { can } = useBiz()
   const plants = usePlants()
+  const commandChannel = useLoad(() => biz.get('/order/dispatch/command-channel'), [])
   const [qs, setQs] = useQS()
   const status = qs('status'), source = qs('source'), kw = qs('kw'), plantId = qs('plantId'), key = qs('id')
   const [page, setPage] = useState(1)
+  const [showReviews, setShowReviews] = useState(false)
+  const [reviewPage, setReviewPage] = useState(1)
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const reviews = useLoad(() => biz.get('/order/dispatch/reviews', { source, plantId, from, to, page: reviewPage, size: SIZE }), [source, plantId, from, to, reviewPage])
   const list = useLoad(() => biz.get('/order/dispatch', { status, source, kw, plantId, page, size: SIZE }), [status, source, kw, plantId, page])
   const [run, busy] = useAct()
   const d = list.data, cnt = d?.status || {}
@@ -126,14 +132,17 @@ export function Dispatch() {
   const rk = o => `${o.source}-${o.id}`
   // 供水与排水两表 id 可能重复，行主键用 source-id
   const rows = (d?.list || []).map(o => ({ ...o, _k: rk(o) }))
-  const sel = rows.find(o => o._k === key)
+  const reviewRows = (reviews.data?.list || []).map(o => ({ ...o, _k: rk(o) }))
+  const sel = rows.find(o => o._k === key) || reviewRows.find(o => o._k === key)
+  const review = useLoad(() => sel ? biz.get('/order/dispatch/' + sel.source + '/' + sel.id + '/review') : Promise.resolve(null), [sel?._k])
   const commandLog = useLoad(() => sel ? biz.get(`/order/dispatch/${sel.source}/${sel.id}/commands`) : Promise.resolve({ events: [] }), [sel?._k])
   const ops = o => (DISP_NEXT[o.status] || []).filter(x => can(x[2]))
   const move = async (o, to, name) => {
     if (to === 'issued') {
       let mode
-      try { mode = await biz.get(`/order/dispatch/${o.source}/${o.id}/commands`) }
+      try { mode = await biz.get('/order/dispatch/command-channel') }
       catch (e) { toast.err(e.message || '无法读取命令通道状态'); return }
+      if (mode?.available !== true) return toast.err('命令通道未启用或尚未连接，当前不能下发')
       const simulated = mode?.simulated === true
       let pointCode = 'dispatch'
       if (!simulated) {
@@ -142,20 +151,57 @@ export function Dispatch() {
         pointCode = pointCode.trim()
         if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(pointCode)) return toast.err('控制点代码格式无效')
       }
+      const remark = await askText('下达备注 · ' + o.code, { required: false, okText: '继续确认', placeholder: '选填，≤500 字；将与命令一起保存' })
+      if (remark == null) return
+      if ([...remark].length > 500) return toast.err('下达备注不超过 500 字')
       const modeText = simulated ? '当前为演示模式，将生成模拟回执，不会连接真实设备。' : '命令将经 MQTT 发布到目标设备，并等待设备回执。'
       if (!window.confirm(`确认下发调度指令？\n${o.code} · ${o.targetName}\n${o.command}\n控制点：${pointCode}\n${modeText}`)) return
-      run(() => biz.post(`/order/dispatch/${o.source}/${o.id}/command`, { pointCode, action: 'dispatch', parameters: { commandText: o.command } }), `${o.code} → ${simulated ? '模拟命令' : '设备命令'}已提交`)
-        .then(x => { list.reload(); commandLog.reload(); if (x && simulated) window.setTimeout(commandLog.reload, 1500) })
+      run(() => biz.post(`/order/dispatch/${o.source}/${o.id}/command`, { pointCode, action: 'dispatch', parameters: { commandText: o.command }, remark: remark.trim() }), `${o.code} → ${simulated ? '模拟命令' : '设备命令'}已提交`)
+        .then(x => { list.reload(); commandLog.reload(); review.reload(); reviews.reload(); if (x && simulated) window.setTimeout(commandLog.reload, 1500) })
       return
     }
-    if (to === 'rejected' || to === 'issued') {
-      const v = await askText(`${name} · ${o.code}：${o.targetName} — ${o.command}`, { okText: name, danger: to === 'rejected', placeholder: '备注（选填，不落库）' })
+    const feedback = {}
+    if (to === 'rejected' || to === 'executing' || to === 'done') {
+      const rejected = to === 'rejected'
+      const v = await askText(`${name} · ${o.code}：${o.targetName} — ${o.command}`, {
+        required: rejected, okText: name, danger: rejected,
+        placeholder: rejected ? '驳回原因（必填，≤200 字）' : '执行反馈或备注（选填，≤500 字）',
+      })
       if (v == null) return
+      if ([...v].length > (rejected ? 200 : 500)) return toast.err(rejected ? '驳回原因不超过 200 字' : '反馈不超过 500 字')
+      if (rejected) { feedback.reason = v.trim(); feedback.remark = v.trim() }
+      else feedback.note = v.trim()
     }
-    run(() => biz.post(`/order/dispatch/${o.source}/${o.id}/status`, { status: to }), `${o.code} → ${DISP_ST[to][1]}`).then(x => x && list.reload())
+    run(() => biz.post(`/order/dispatch/${o.source}/${o.id}/status`, { status: to, ...feedback }), `${o.code} → ${DISP_ST[to][1]}`).then(x => { if (x) { list.reload(); commandLog.reload(); review.reload(); reviews.reload() } })
   }
 
+  const refresh = () => { list.reload(); commandChannel.reload(); commandLog.reload(); review.reload(); reviews.reload() }
+  const archive = () => run(() => biz.post('/order/dispatch/' + sel.source + '/' + sel.id + '/archive', {}), '复盘已归档').then(x => { if (x) { review.reload(); reviews.reload() } })
   return <>
+    <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+      <Btn kind={showReviews ? '' : 'pri'} onClick={() => setShowReviews(false)}>指令台账</Btn>
+      <Btn kind={showReviews ? 'pri' : ''} onClick={() => { setShowReviews(true); reviews.reload() }}>场次复盘</Btn>
+      <Btn onClick={refresh}>刷新通道与记录</Btn>
+    </div>
+    {showReviews && <Card flush title="场次复盘 · 已保存的调度事件" ext={<>
+      <Select value={source} onChange={v => { setReviewPage(1); pick({ source: v }) }} all="供水 + 排水" options={[{ v: 'supply', n: '供水调度' }, { v: 'drainage', n: '排水调度' }]} />
+      <PlantSelect plants={plants} value={plantId} onChange={v => { setReviewPage(1); pick({ plantId: v }) }} />
+      <label>起始 <input aria-label="复盘起始日期" type="date" value={from} onChange={e => { setFrom(e.target.value); setReviewPage(1) }} /></label>
+      <label>截至 <input aria-label="复盘截至日期" type="date" value={to} onChange={e => { setTo(e.target.value); setReviewPage(1) }} /></label>
+    </>}>
+      {!reviews.data ? <Loading st={reviews} /> : <>
+        <Table rows={reviewRows} rowKey="_k" onRow={o => setQs({ id: o._k })} columns={[
+          { k: 'code', t: '指令号' }, { k: 'plantName', t: '厂站' }, { k: 'targetName', t: '对象' },
+          { k: 'status', t: '状态', r: o => <STag map={DISP_ST} s={o.status} /> },
+          { k: 'commandStatus', t: '命令状态', r: o => o.commandStatus || '--' },
+          { k: 'executionAt', t: '开始执行', r: o => ts(o.executionAt) },
+          { k: 'archivedAt', t: '归档时间', r: o => o.archivedAt ? ts(o.archivedAt) : '待归档' },
+        ]} />
+        <Pager page={reviewPage} size={SIZE} total={reviews.data.total} onChange={setReviewPage} />
+      </>}
+      {reviews.error && <div className="biz-alert">复盘读取失败：{reviews.error}</div>}
+    </Card>}
+    {!showReviews && <>
     <div className="biz-stats">
       <Stat k="指令总数" v={d ? all : null} unit="条" onClick={() => pick({ status: '' })} />
       <Stat k="待下达" v={d ? cnt.draft || 0 : null} unit="条" color={cnt.draft ? '#d97706' : undefined} onClick={() => pick({ status: 'draft' })} />
@@ -168,7 +214,7 @@ export function Dispatch() {
       <Select value={source} onChange={v => pick({ source: v })} all="供水 + 排水" options={[{ v: 'supply', n: '供水调度' }, { v: 'drainage', n: '排水调度' }]} />
       <PlantSelect plants={plants} value={plantId} onChange={v => pick({ plantId: v })} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="指令号/对象/指令内容" />
-      <Btn sm onClick={list.reload}>刷新</Btn>
+      <Btn sm onClick={refresh}>刷新</Btn>
     </>}>
       {!d ? <Loading st={list} /> : <>
         <Table rows={rows} rowKey="_k" selected={key} onRow={o => setQs({ id: o._k })} columns={[
@@ -179,14 +225,15 @@ export function Dispatch() {
           { k: 'status', t: '状态', w: 110, r: o => <STag map={DISP_ST} s={o.status} /> },
           { k: 'createdAt', t: '起草时间', w: 150, r: o => ts(o.createdAt) },
           { k: 'op', t: '操作', w: 150, r: o => <span style={{ display: 'flex', gap: 6 }} onClick={e => e.stopPropagation()}>
-            {ops(o).map(([to, n, , kd]) => <Btn key={to} sm kind={kd} disabled={busy} onClick={() => move(o, to, n)}>{n}</Btn>)}</span> },
+            {ops(o).map(([to, n, , kd]) => <Btn key={to} sm kind={kd} disabled={busy || (to === 'issued' && commandChannel.data?.available !== true)} title={to === 'issued' && commandChannel.data?.available !== true ? '命令通道未启用或尚未连接' : undefined} onClick={() => move(o, to, n)}>{n}</Btn>)}</span> },
         ]} />
         <Pager page={page} size={SIZE} total={Math.min(d.total, 2000)} onChange={setPage} />
       </>}
     </Card>
-    <div className="biz-muted">指令由驾驶舱 AI 调度建议生成草稿：<a href="/supply/dispatch">供水调度<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a> <a href="/drainage/dispatch">排水一体化调度<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>；台账最多翻到第 2000 条，更早的请按条件筛选。</div>
+    <div className="biz-muted">命令通道：{commandChannel.loading ? '读取中' : commandChannel.data?.simulated ? '显式模拟模式' : commandChannel.data?.available ? '设备通道已连接' : '未启用或未连接'}；未启用时无法下发。指令由驾驶舱 AI 调度建议生成草稿：<a href="/supply/dispatch">供水调度<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a> <a href="/drainage/dispatch">排水一体化调度<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>；台账最多翻到第 2000 条，更早的请按条件筛选。</div>
+    </>}
     {sel && <Drawer title={`调度指令 ${sel.code}`} onClose={() => setQs({ id: '' })} width={600}
-      footer={ops(sel).length ? ops(sel).map(([to, n, , kd]) => <Btn key={to} kind={kd} disabled={busy} onClick={() => move(sel, to, n)}>{n}</Btn>) : null}>
+      footer={ops(sel).length ? ops(sel).map(([to, n, , kd]) => <Btn key={to} kind={kd} disabled={busy || (to === 'issued' && commandChannel.data?.available !== true)} title={to === 'issued' && commandChannel.data?.available !== true ? '命令通道未启用或尚未连接' : undefined} onClick={() => move(sel, to, n)}>{n}</Btn>) : null}>
       <dl className="biz-desc">
         <div><dt>状态</dt><dd><STag map={DISP_ST} s={sel.status} /></dd></div><div><dt>来源</dt><dd><STag map={SRC} s={sel.source} /> {sel.fromAi && <Tag c="purple">AI 建议</Tag>}</dd></div>
         <div><dt>厂站</dt><dd>{sel.plantName || '--'}</dd></div><div><dt>调度对象</dt><dd>{sel.targetName}（{sel.targetType || '--'}）</dd></div>
@@ -212,7 +259,45 @@ export function Dispatch() {
           {commandLog.error && <div className="biz-alert">命令时间线读取失败：{commandLog.error}</div>}
         </dd></div>
       </div>
+      <Card title="场次反馈与效果复盘" ext={<Btn sm onClick={review.reload}>刷新复盘</Btn>}>
+        {!review.data ? <Loading st={review} /> : <>
+          <div className="biz-muted">锚点：{ts(review.data.effects?.anchor)} · {({ executionAt: '开始执行', completedAt: '完成回执代替开始时刻', createdAt: '无执行记录，使用创建时刻对照' })[review.data.effects?.anchorSource]} · 前后各 6 小时</div>
+          <div style={{ display: 'grid', gap: 8, margin: '12px 0' }}>
+            {(review.data.events || []).map(event => <div key={event.id} style={{ borderLeft: '2px solid #bfdbfe', paddingLeft: 10 }}>
+              <strong>{CMD_SOURCE[event.eventSource] || event.eventSource} · {DISP_ST[event.status]?.[1] || event.status}</strong> · {event.actorName || '--'} · {ts(event.occurredAt)}
+              {event.remark && <div>备注：{event.remark}</div>}
+              {event.reason && <div>驳回原因：{event.reason}</div>}
+              {event.note && event.note !== event.remark && <div>反馈：{event.note}</div>}
+            </div>)}
+          </div>
+          <div><strong>COD 负荷（kg/h）</strong></div>
+          <div className="biz-muted">{review.data.effects?.codLoad?.note}</div>
+          <Table rows={['before', 'after'].map(phase => ({ phase, ...(review.data.effects?.codLoad?.[phase] || {}) }))} rowKey="phase" columns={[
+            { k: 'phase', t: '窗口', r: o => o.phase === 'before' ? '执行前 6h' : '执行后 6h' },
+            { k: 'inKgH', t: '进水负荷', r: o => <T29cmdNumber value={o.inKgH} /> },
+            { k: 'outKgH', t: '出水负荷估算', r: o => <T29cmdNumber value={o.outKgH} /> },
+            { k: 'removedKgH', t: '削减负荷估算', r: o => <T29cmdNumber value={o.removedKgH} /> },
+            { k: 'coverageHours', t: '覆盖小时' },
+          ]} />
+          <div style={{ marginTop: 12 }}><strong>易涝点平均水深（cm）</strong></div>
+          <div className="biz-muted">{review.data.effects?.waterDepth?.note}</div>
+          <Table rows={review.data.effects?.waterDepth?.points || []} rowKey="pointId" columns={[
+            { k: 'name', t: '点位' }, { k: 'before', t: '前 6h', r: o => <T29cmdNumber value={o.before} /> },
+            { k: 'after', t: '后 6h', r: o => <T29cmdNumber value={o.after} /> },
+            { k: 'changeCm', t: '后减前', r: o => <T29cmdNumber value={o.changeCm} /> },
+            { k: 'current', t: '当前观测', r: o => <T29cmdNumber value={o.current} /> },
+          ]} />
+          <div className="biz-muted">估算、演示种子和缺测不作为实测告警或考核；归档会固定当前效果快照，完成场次须等待后 6 小时窗口结束。</div>
+          {review.data.archivedAt ? <div>已归档：{ts(review.data.archivedAt)}</div> : can('order.dispatch.exec') && ['done', 'rejected'].includes(sel.status) && <Btn disabled={busy} onClick={archive}>归档复盘</Btn>}
+        </>}
+        {review.error && <div className="biz-alert">复盘读取失败：{review.error}</div>}
+      </Card>
       {!ops(sel).length && !['done', 'rejected'].includes(sel.status) && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
     </Drawer>}
   </>
+}
+
+function T29cmdNumber({ value }) {
+  const source = ({ measured: '实测', estimated: '估算', seed: '演示种子', missing: '缺测' })[value?.source] || '缺测'
+  return <span title={value?.asOf ? ts(value.asOf) : undefined}>{value?.value == null ? '--' : fmtN(value.value, 2)} <small className="biz-muted">{source}{value?.isDemo ? ' · 示意' : ''}</small></span>
 }

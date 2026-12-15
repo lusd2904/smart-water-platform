@@ -21,6 +21,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const dispatchCmdAuditAction = "调度命令事件"
@@ -29,6 +30,7 @@ const dispatchCmdAckTopicFilter = "sw/v1/+/+/+/command/ack"
 var dispatchCmdToken = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
 
 type dispatchCommand struct {
+	Remark         string         `json:"remark,omitempty"`
 	CommandID      string         `json:"commandId"`
 	OrderID        string         `json:"orderId"`
 	Source         string         `json:"source"`
@@ -90,6 +92,7 @@ type dispatchCmdOrder struct {
 }
 
 type dispatchCmdRequest struct {
+	Remark         string         `json:"remark"`
 	PointCode      string         `json:"pointCode"`
 	Action         string         `json:"action"`
 	Parameters     map[string]any `json:"parameters"`
@@ -98,21 +101,22 @@ type dispatchCmdRequest struct {
 
 var dispatchCmdState = struct {
 	sync.Mutex
-	commands map[string]dispatchCommand
-	byOrder  map[string]string
-	client   mqtt.Client
+	commands    map[string]dispatchCommand
+	byOrder     map[string]string
+	client      mqtt.Client
+	t29cmdReady bool
 }{commands: map[string]dispatchCommand{}, byOrder: map[string]string{}}
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		h.dispatchCmdRegister(a)
-		dispatchCmdStart(h)
 	})
 }
 
 func (h *H) dispatchCmdRegister(a *gin.RouterGroup) {
-	b := a.Group("/biz", h.bizLoad())
+	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
 	g := b.Group("/order", bizMenuGuard("order"))
+	bizR(g, http.MethodGet, "/dispatch/command-channel", "调度命令通道状态", h.t29cmdChannel)
 	bizR(g, http.MethodGet, "/dispatch/:source/:id/commands", "调度命令时间线", h.dispatchCmdTimeline)
 	bizR(g, http.MethodPost, "/dispatch/:source/:id/command", "调度命令下发", h.dispatchCmdIssue)
 }
@@ -145,6 +149,9 @@ func dispatchCmdStart(h *H) {
 		opts.SetPassword(pass)
 	}
 	opts.SetOnConnectHandler(func(client mqtt.Client) {
+		dispatchCmdState.Lock()
+		dispatchCmdState.t29cmdReady = false
+		dispatchCmdState.Unlock()
 		tok := client.Subscribe(dispatchCmdAckTopicFilter, 1, func(_ mqtt.Client, msg mqtt.Message) {
 			dispatchCmdHandleAck(h, msg.Topic(), msg.Payload())
 		})
@@ -152,10 +159,21 @@ func dispatchCmdStart(h *H) {
 			tok.Wait()
 			if err := tok.Error(); err != nil {
 				log.Printf("[dispatch] ACK 订阅失败: %v", err)
+			} else {
+				dispatchCmdState.Lock()
+				if dispatchCmdState.client == client {
+					dispatchCmdState.t29cmdReady = true
+				}
+				dispatchCmdState.Unlock()
 			}
 		}()
 	})
-	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) { log.Printf("[dispatch] MQTT 断开: %v", err) })
+	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+		dispatchCmdState.Lock()
+		dispatchCmdState.t29cmdReady = false
+		dispatchCmdState.Unlock()
+		log.Printf("[dispatch] MQTT 断开: %v", err)
+	})
 	client := mqtt.NewClient(opts)
 	dispatchCmdState.Lock()
 	dispatchCmdState.client = client
@@ -174,6 +192,25 @@ func dispatchCmdSimulated() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("SW_DISPATCH_CMD_SIMULATE")), "true")
 }
 
+func t29cmdChannelStatus() (bool, bool) {
+	if dispatchCmdSimulated() {
+		return true, true
+	}
+	if strings.TrimSpace(os.Getenv("SW_DISPATCH_CMD_ENABLE")) != "true" {
+		return false, false
+	}
+	dispatchCmdState.Lock()
+	client := dispatchCmdState.client
+	ready := dispatchCmdState.t29cmdReady
+	dispatchCmdState.Unlock()
+	return client != nil && client.IsConnected() && ready, false
+}
+
+func (h *H) t29cmdChannel(c *gin.Context) {
+	available, simulated := t29cmdChannelStatus()
+	resp.OK(c, gin.H{"available": available, "simulated": simulated})
+}
+
 func (h *H) dispatchCmdIssue(c *gin.Context) {
 	if !bizCheckBtn(c, "order.dispatch.exec") {
 		return
@@ -181,6 +218,11 @@ func (h *H) dispatchCmdIssue(c *gin.Context) {
 	var in dispatchCmdRequest
 	if c.ShouldBindJSON(&in) != nil || !dispatchCmdToken.MatchString(strings.TrimSpace(in.PointCode)) {
 		resp.Fail(c, http.StatusBadRequest, "需提供有效的设备控制点代码")
+		return
+	}
+	in.Remark = strings.TrimSpace(in.Remark)
+	if len([]rune(in.Remark)) > 500 {
+		resp.Fail(c, 400, "下达备注最多 500 字")
 		return
 	}
 	in.PointCode = strings.TrimSpace(in.PointCode)
@@ -200,7 +242,7 @@ func (h *H) dispatchCmdIssue(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "命令参数无效或超过 4 KB")
 		return
 	}
-	if !dispatchCmdSimulated() && os.Getenv("SW_DISPATCH_CMD_ENABLE") != "true" {
+	if available, _ := t29cmdChannelStatus(); !available {
 		resp.Fail(c, http.StatusServiceUnavailable, "调度命令通道未启用")
 		return
 	}
@@ -225,15 +267,6 @@ func (h *H) dispatchCmdIssue(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "超时时长须为 1–3600 秒")
 		return
 	}
-	if !dispatchCmdSimulated() {
-		dispatchCmdState.Lock()
-		client := dispatchCmdState.client
-		dispatchCmdState.Unlock()
-		if client == nil || !client.IsConnected() {
-			resp.Fail(c, http.StatusServiceUnavailable, "MQTT 命令通道尚未连接")
-			return
-		}
-	}
 	if !h.DB.Migrator().HasTable(&BizAuditLog{}) {
 		resp.Fail(c, http.StatusServiceUnavailable, "审计事件表不可用，未下发命令")
 		return
@@ -251,23 +284,18 @@ func (h *H) dispatchCmdIssue(c *gin.Context) {
 		PlantID: order.PlantID, TargetType: order.TargetType, TargetID: order.TargetID, TargetName: order.TargetName,
 		DeviceCode: device.IotCode, DeviceName: device.Name, ProductKey: device.ProductKey, PointCode: in.PointCode,
 		Action: in.Action, Parameters: in.Parameters, IssuedBy: bctx.User.Name, IssuedAt: &now, UpdatedAt: now,
-		TimeoutSeconds: in.TimeoutSeconds, DeadlineAt: &deadline, Status: "drafted",
+		Remark: in.Remark, TimeoutSeconds: in.TimeoutSeconds, DeadlineAt: &deadline, Status: "drafted",
 		actor: dispatchCmdActor{UserID: bctx.sc.UserID, Username: bctx.User.Username, Name: bctx.User.Name, Role: bctx.sc.Role, OrgPath: bctx.sc.Org.Path, OrgName: bctx.sc.Org.Name, IP: c.ClientIP()},
 	}
 	if !dispatchCmdTransition(&cmd, "issued", "manual", now, "用户确认下发") {
 		resp.Fail(c, http.StatusConflict, "命令状态不可下发")
 		return
 	}
-	dispatchCmdPut(cmd)
 	if err := dispatchCmdSave(h, cmd, "issued", "manual", "用户确认下发", now); err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "下发审计记录失败，未发布设备命令")
 		return
 	}
-	if err := dispatchCmdMarkOrderIssued(h, order, bctx.User.Name); err != nil {
-		dispatchCmdApply(h, cmdID, "rejected", "system", err.Error(), time.Now())
-		resp.Fail(c, http.StatusConflict, err.Error())
-		return
-	}
+	dispatchCmdPut(cmd)
 	if dispatchCmdSimulated() {
 		dispatchCmdSimulate(h, cmdID)
 	} else if err := dispatchCmdPublish(cmd); err != nil {
@@ -450,8 +478,42 @@ func dispatchCmdSave(h *H, cmd dispatchCommand, event, source, note string, at t
 	if event != "issued" {
 		path = "/internal/dispatch-command/ack"
 	}
-	return h.DB.Create(&BizAuditLog{TS: at, UserID: cmd.actor.UserID, Username: cmd.actor.Username, Name: cmd.actor.Name, Role: cmd.actor.Role,
-		OrgPath: cmd.actor.OrgPath, OrgName: cmd.actor.OrgName, Method: "EVENT", Path: path, Action: dispatchCmdAuditAction, Status: http.StatusOK, IP: cmd.actor.IP, Body: string(body)}).Error
+	return h.DB.Transaction(func(tx *gorm.DB) error {
+		scoped := *h
+		scoped.DB = tx
+		audit := BizAuditLog{TS: at, UserID: cmd.actor.UserID, Username: cmd.actor.Username, Name: cmd.actor.Name, Role: cmd.actor.Role,
+			OrgPath: cmd.actor.OrgPath, OrgName: cmd.actor.OrgName, Method: "EVENT", Path: path, Action: dispatchCmdAuditAction, Status: http.StatusOK, IP: cmd.actor.IP, Body: string(body)}
+		if err := tx.Create(&audit).Error; err != nil {
+			return err
+		}
+		if len(parts) != 2 {
+			return errors.New("invalid command order")
+		}
+		orderID, err := strconv.ParseUint(parts[1], 10, 32)
+		if err != nil || orderID == 0 {
+			return errors.New("invalid command order")
+		}
+		if event == "issued" {
+			order, err := dispatchCmdLoadOrder(&scoped, cmd.Source, parts[1], []uint{cmd.PlantID})
+			if err != nil {
+				return err
+			}
+			if err := dispatchCmdMarkOrderIssued(&scoped, order, cmd.IssuedBy); err != nil {
+				return err
+			}
+		} else if event == "executing" || event == "done" || event == "rejected" {
+			if err := dispatchCmdWritebackOrder(&scoped, cmd, event, source, at); err != nil {
+				return err
+			}
+		}
+		key := cmd.CommandID + ":" + event
+		reason := ""
+		if event == "rejected" {
+			reason = note
+		}
+		return t29cmdAppendDispatchReviewEvent(tx, t29cmdDispatchReviewEvent{PlantID: cmd.PlantID, Source: cmd.Source, OrderID: uint(orderID), CommandID: cmd.CommandID, EventKey: &key,
+			Event: event, Status: cmd.Status, EventSource: source, ActorID: cmd.actor.UserID, ActorName: cmd.IssuedBy, Note: note, Remark: cmd.Remark, Reason: reason, OccurredAt: at})
+	})
 }
 
 func dispatchCmdEventsForOrder(h *H, orderID string) ([]dispatchCmdTimelineEvent, dispatchCommand, bool) {
@@ -497,41 +559,33 @@ func dispatchCmdEventLabel(event, source string) string {
 }
 
 func dispatchCmdApply(h *H, id, status, source, note string, at time.Time) {
+	t29cmdTransitionMu.Lock()
+	defer t29cmdTransitionMu.Unlock()
 	cmd := dispatchCmdGet(id)
-	if cmd.CommandID == "" {
-		var rows []BizAuditLog
-		h.DB.Where("action = ? AND body LIKE ?", dispatchCmdAuditAction, "%\"commandId\":\""+id+"\"%").Order("ts desc, id desc").Limit(20).Find(&rows)
-		for _, row := range rows {
-			var envelope dispatchCmdAuditEnvelope
-			if json.Unmarshal([]byte(row.Body), &envelope) == nil && envelope.Command.CommandID == id {
-				cmd = envelope.Command
-				cmd.actor = envelope.Actor
-				break
-			}
+	var rows []BizAuditLog
+	h.DB.Where("action = ? AND body LIKE ?", dispatchCmdAuditAction, "%\"commandId\":\""+id+"\"%").Order("id desc").Limit(20).Find(&rows)
+	for _, row := range rows {
+		var envelope dispatchCmdAuditEnvelope
+		if json.Unmarshal([]byte(row.Body), &envelope) == nil && envelope.Command.CommandID == id {
+			cmd = envelope.Command
+			cmd.actor = envelope.Actor
+			break
 		}
 	}
-	if cmd.CommandID == "" {
+	if cmd.CommandID == "" || at.Before(cmd.UpdatedAt) {
 		return
 	}
 	if cmd.DeadlineAt != nil && at.After(*cmd.DeadlineAt) && (cmd.Status == "issued" || cmd.Status == "acked" || cmd.Status == "executing") {
-		if dispatchCmdTransition(&cmd, "timeout", "system", *cmd.DeadlineAt, "超过命令超时时长，未在期限内完成") {
-			dispatchCmdPut(cmd)
-		}
-		return
+		status, source, note, at = "timeout", "system", "超过命令超时时长，未在期限内完成", *cmd.DeadlineAt
 	}
 	if !dispatchCmdTransition(&cmd, status, source, at, note) {
 		return
 	}
-	dispatchCmdPut(cmd)
 	if err := dispatchCmdSave(h, cmd, status, source, note, at); err != nil {
-		log.Printf("[dispatch] 命令回执审计写入失败 command_id=%s: %v", id, err)
+		log.Printf("[dispatch] 命令事件保存失败 command_id=%s: %v", id, err)
 		return
 	}
-	if status == "executing" || status == "done" || status == "rejected" {
-		if err := dispatchCmdWritebackOrder(h, cmd, status, source, at); err != nil {
-			log.Printf("[dispatch] 命令状态回写失败 command_id=%s: %v", id, err)
-		}
-	}
+	dispatchCmdPut(cmd)
 }
 
 func dispatchCmdWritebackOrder(h *H, cmd dispatchCommand, status, source string, at time.Time) error {
@@ -554,6 +608,9 @@ func dispatchCmdWritebackOrder(h *H, cmd dispatchCommand, status, source string,
 		}
 		if row.Status == to {
 			return nil
+		}
+		if status == "done" && row.Status == "issued" {
+			return h.DB.Model(&row).Where("status = ?", "issued").Updates(map[string]any{"status": "done", "executor": dispatchCmdEventLabel("done", source), "updated_at": at}).Error
 		}
 		cap, ok := supDispFlow[row.Status][to]
 		if !ok {
@@ -580,7 +637,7 @@ func dispatchCmdWritebackOrder(h *H, cmd dispatchCommand, status, source string,
 			r := h.DB.Model(&DrDispatchOrder{}).Where("id = ? AND plant_id = ? AND status IN ?", row.ID, cmd.PlantID, []string{"issued", "executing"}).Updates(map[string]any{"status": to, "updated_at": at})
 			return r.Error
 		}
-		valid := false
+		valid := status == "done" && row.Status == "issued"
 		for _, next := range drDispFlow[row.Status] {
 			valid = valid || next == to
 		}
@@ -626,28 +683,57 @@ func (h *H) dispatchCmdTimeline(c *gin.Context) {
 	if len(events) == 0 || events[0].Event != "drafted" {
 		events = append([]dispatchCmdTimelineEvent{{Event: "drafted", Status: "drafted", Source: "manual", Label: "人工起草", At: order.CreatedAt, CommandID: latest.CommandID}}, events...)
 	}
-	if latest.Status == "timeout" && !dispatchCmdHasEvent(events, latest.CommandID, "timeout") && latest.DeadlineAt != nil {
-		events = append(events, dispatchCmdTimelineEvent{Event: "timeout", Status: "timeout", Source: "system", Label: dispatchCmdEventLabel("timeout", "system"), At: *latest.DeadlineAt, Note: latest.Result, CommandID: latest.CommandID})
-	} else if latest.DeadlineAt != nil && time.Now().After(*latest.DeadlineAt) && (latest.Status == "issued" || latest.Status == "acked" || latest.Status == "executing") {
-		if dispatchCmdTransition(&latest, "timeout", "system", *latest.DeadlineAt, "超过命令超时时长，未在期限内完成") {
-			dispatchCmdPut(latest)
-			events = append(events, dispatchCmdTimelineEvent{Event: "timeout", Status: "timeout", Source: "system", Label: dispatchCmdEventLabel("timeout", "system"), At: *latest.DeadlineAt, Note: latest.Result, CommandID: latest.CommandID})
+	if latest.DeadlineAt != nil && time.Now().After(*latest.DeadlineAt) && (latest.Status == "issued" || latest.Status == "acked" || latest.Status == "executing") {
+		dispatchCmdApply(h, latest.CommandID, "timeout", "system", "超过命令超时时长，未在期限内完成", time.Now())
+		events, latest, found = dispatchCmdEventsForOrder(h, orderID)
+		if !found {
+			resp.Fail(c, 500, "命令记录读取失败")
+			return
 		}
+		events = append([]dispatchCmdTimelineEvent{{Event: "drafted", Status: "drafted", Source: "manual", Label: "人工起草", At: order.CreatedAt, CommandID: latest.CommandID}}, events...)
 	}
-	manualPath := fmt.Sprintf("/api/biz/order/dispatch/%s/%d/status", order.Source, order.ID)
-	var manual []BizAuditLog
-	h.DB.Where("method = ? AND path = ?", http.MethodPost, manualPath).Order("ts asc, id asc").Limit(200).Find(&manual)
-	for _, row := range manual {
-		var body struct {
-			Status string `json:"status"`
-		}
-		if json.Unmarshal([]byte(row.Body), &body) != nil || body.Status == "" {
+	manualCount := 0
+	for _, event := range t29cmdReviewEvents(h.DB, order.Source, order.ID, order.PlantID) {
+		if event.Event != "manual_status" {
 			continue
 		}
-		events = append(events, dispatchCmdTimelineEvent{Event: "manual_status", Status: body.Status, Source: "manual", Label: "人工确认 · " + dispatchCmdStatusName(body.Status), At: row.TS, Note: row.Action})
+		manualCount++
+		note := event.Reason
+		if note == "" {
+			note = event.Remark
+		}
+		if note == "" {
+			note = event.Note
+		}
+		events = append(events, dispatchCmdTimelineEvent{Event: event.Event, Status: event.Status, Source: "manual", Label: "人工确认 · " + dispatchCmdStatusName(event.Status), At: event.OccurredAt, Note: note})
+	}
+	if manualCount == 0 {
+		manualPath := fmt.Sprintf("/api/biz/order/dispatch/%s/%d/status", order.Source, order.ID)
+		var manual []BizAuditLog
+		h.DB.Where("method = ? AND path = ? AND status = ?", http.MethodPost, manualPath, http.StatusOK).Order("ts asc,id asc").Limit(200).Find(&manual)
+		for _, row := range manual {
+			var body struct {
+				Status string
+				Note   string
+				Remark string
+				Reason string
+			}
+			if json.Unmarshal([]byte(row.Body), &body) != nil || body.Status == "" {
+				continue
+			}
+			note := body.Reason
+			if note == "" {
+				note = body.Remark
+			}
+			if note == "" {
+				note = body.Note
+			}
+			events = append(events, dispatchCmdTimelineEvent{Event: "manual_status", Status: body.Status, Source: "manual", Label: "人工确认 · " + dispatchCmdStatusName(body.Status), At: row.TS, Note: note})
+		}
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].At.Before(events[j].At) })
-	resp.OK(c, gin.H{"command": latest, "events": events, "simulated": dispatchCmdSimulated(), "orderStatus": order.Status})
+	available, simulated := t29cmdChannelStatus()
+	resp.OK(c, gin.H{"command": latest, "events": events, "simulated": simulated, "available": available, "orderStatus": order.Status})
 }
 
 func dispatchCmdHasEvent(events []dispatchCmdTimelineEvent, commandID, eventName string) bool {
@@ -680,7 +766,7 @@ func dispatchCmdHandleAck(h *H, topic string, payload []byte) {
 		Result    string `json:"result"`
 		At        string `json:"at"`
 	}
-	if json.Unmarshal(payload, &in) != nil || in.CommandID == "" {
+	if len(payload) > 8192 || json.Unmarshal(payload, &in) != nil || in.CommandID == "" || len(in.CommandID) > 64 || len([]rune(in.Result)) > 500 {
 		return
 	}
 	cmd := dispatchCmdGet(in.CommandID)
@@ -705,6 +791,9 @@ func dispatchCmdHandleAck(h *H, topic string, payload []byte) {
 	at := time.Now()
 	if parsed, err := time.Parse(time.RFC3339Nano, in.At); err == nil {
 		at = parsed
+	}
+	if at.After(time.Now().Add(time.Minute)) || (cmd.IssuedAt != nil && at.Before(*cmd.IssuedAt)) {
+		return
 	}
 	dispatchCmdApply(h, in.CommandID, in.Status, "device", in.Result, at)
 }

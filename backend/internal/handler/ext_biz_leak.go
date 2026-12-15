@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +22,7 @@ import (
 //   流转合法性仍按 supLeakFlow，落库复用 supLeakApply（乐观并发、核销扣减 DMA 漏失）；
 //   权限改用按钮码：确认/驳回/维修/完成 = order.leak.handle，核销 = order.leak.verify。
 // 调度指令台账：合并 sup_dispatch_orders（供水）与 dr_dispatch_orders（排水），带 source 字段区分。
-//   指令起草仍在驾驶舱（AI 建议 → 草稿）；业务端负责下达/驳回（order.dispatch.edit）与执行/完成（order.dispatch.exec）。
+//   指令起草仍在驾驶舱（AI 建议 → 草稿）；业务端负责驳回（order.dispatch.edit）与下达/执行/完成（order.dispatch.exec）。
 //   供水落库复用 supDispApply；排水按 drDispFlow 校验后乐观更新。
 // 数据一律按 mw.Get(c).PlantIDs 过滤；原 /api/supply/*、/api/drainage/* 保留不动。
 // ============================================================================
@@ -59,37 +61,23 @@ func bizCheckBtn(c *gin.Context, code string) bool {
 
 // bizDrDispatchApplyStatus applies the shared drainage dispatch state flow and button permission.
 func (h *H) bizDrDispatchApplyStatus(c *gin.Context, o *DrDispatchOrder, target string) bool {
-	allowed := false
-	for _, status := range drDispFlow[o.Status] {
-		allowed = allowed || status == target
-	}
-	if !allowed {
-		resp.Fail(c, http.StatusBadRequest, "当前状态不能执行该操作")
-		return false
-	}
-
-	permission := "order.dispatch.exec"
 	if target == "issued" || target == "rejected" {
-		permission = "order.dispatch.edit"
-	}
-	if !bizCheckBtn(c, permission) {
+		resp.Fail(c, 400, "请在业务调度台账通过命令通道下达，或填写驳回原因")
 		return false
 	}
-
-	ids := mw.Get(c).PlantIDs
-	result := h.DB.Model(&DrDispatchOrder{}).
-		Where("id = ? AND plant_id IN ? AND status = ?", o.ID, ids, o.Status).
-		Updates(map[string]any{"status": target, "updated_at": time.Now()})
-	if result.Error != nil {
-		resp.Fail(c, http.StatusInternalServerError, result.Error.Error())
+	if !bizCheckBtn(c, "order.dispatch.exec") {
 		return false
 	}
-	if result.RowsAffected == 0 {
-		resp.Fail(c, http.StatusConflict, "指令状态已变化，请刷新")
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		_, err := h.t29cmdApplyManualDispatchStatus(tx, c, "drainage", o.ID, target, "", "", "", time.Now())
+		return err
+	})
+	if err != nil {
+		resp.Fail(c, 409, err.Error())
 		return false
 	}
-	if err := h.DB.Where("id = ? AND plant_id IN ?", o.ID, ids).Limit(1).First(o).Error; err != nil {
-		resp.Fail(c, http.StatusNotFound, "指令不存在或无权访问")
+	if err := h.DB.Where("id = ? AND plant_id IN ?", o.ID, mw.Get(c).PlantIDs).First(o).Error; err != nil {
+		resp.Fail(c, 404, "指令不存在或无权访问")
 		return false
 	}
 	return true
@@ -304,57 +292,75 @@ func (h *H) bizDispList(c *gin.Context) {
 	resp.OK(c, gin.H{"list": page, "total": total, "status": st})
 }
 
-// bizDispStatus 流转 {status}：draft→issued/rejected（order.dispatch.edit）；issued→executing、executing→done（order.dispatch.exec）
+// bizDispStatus 流转 {status,note,remark,reason}；设备下达只允许走命令通道接口。
 func (h *H) bizDispStatus(c *gin.Context) {
 	var in struct {
 		Status string `json:"status"`
+		Note   string `json:"note"`
+		Remark string `json:"remark"`
+		Reason string `json:"reason"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		resp.Fail(c, http.StatusBadRequest, "参数错误")
 		return
 	}
-	ids := mw.Get(c).PlantIDs
-	btnOf := func(target string) string {
-		if target == "issued" || target == "rejected" {
-			return "order.dispatch.edit"
-		}
-		return "order.dispatch.exec"
+	in.Note, in.Remark, in.Reason = strings.TrimSpace(in.Note), strings.TrimSpace(in.Remark), strings.TrimSpace(in.Reason)
+	if in.Remark == "" {
+		in.Remark = in.Note
 	}
-	var row bizDispRow
-	switch c.Param("source") {
-	case "supply":
-		var o SupDispatchOrder
-		if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).Limit(1).Find(&o); o.ID == 0 {
-			resp.Fail(c, http.StatusNotFound, "指令不存在或无权访问")
+	if in.Status == "rejected" && in.Reason == "" {
+		in.Reason = in.Remark
+	}
+	if len([]rune(in.Note)) > 500 || len([]rune(in.Remark)) > 500 || len([]rune(in.Reason)) > 200 {
+		resp.Fail(c, http.StatusBadRequest, "备注最多 500 字，驳回原因最多 200 字")
+		return
+	}
+	if in.Status == "issued" {
+		resp.Fail(c, http.StatusBadRequest, "下达必须通过设备命令通道")
+		return
+	}
+	if in.Status == "rejected" {
+		if in.Reason == "" {
+			in.Reason = in.Remark
+		}
+		if in.Reason == "" {
+			resp.Fail(c, http.StatusBadRequest, "驳回需填写原因")
 			return
 		}
-		cp, ok := supDispFlow[o.Status][in.Status]
-		if !ok {
-			resp.Fail(c, http.StatusBadRequest, "当前状态不能执行该操作")
-			return
-		}
-		if !bizCheckBtn(c, btnOf(in.Status)) {
-			return
-		}
-		if err := h.supDispApply(&o, in.Status, cp, supUserName(h, c)); err != nil {
-			resp.Fail(c, http.StatusConflict, err.Error())
-			return
-		}
-		row = bizSupDispRow(o)
-	case "drainage":
-		var o DrDispatchOrder
-		if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).Limit(1).Find(&o); o.ID == 0 {
-			resp.Fail(c, http.StatusNotFound, "指令不存在或无权访问")
-			return
-		}
-		if !h.bizDrDispatchApplyStatus(c, &o, in.Status) {
-			return
-		}
-		row = bizDrDispRow(o)
-	default:
+	}
+	source := c.Param("source")
+	if source != "supply" && source != "drainage" {
 		resp.Fail(c, http.StatusBadRequest, "参数错误")
 		return
 	}
-	row.PlantName = h.plantNames(ids)[row.PlantID]
+	permission := "order.dispatch.exec"
+	if in.Status == "rejected" {
+		permission = "order.dispatch.edit"
+	}
+	if !bizCheckBtn(c, permission) {
+		return
+	}
+	orderID, parseErr := strconv.ParseUint(c.Param("id"), 10, 32)
+	if parseErr != nil || orderID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "参数错误")
+		return
+	}
+	var row bizDispRow
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var applyErr error
+		row, applyErr = h.t29cmdApplyManualDispatchStatus(tx, c, source, uint(orderID), in.Status, in.Note, in.Remark, in.Reason, time.Now())
+		return applyErr
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			resp.Fail(c, http.StatusNotFound, "指令不存在或无权访问")
+		} else if err.Error() == "当前状态不能执行该操作" {
+			resp.Fail(c, http.StatusBadRequest, err.Error())
+		} else {
+			resp.Fail(c, http.StatusConflict, err.Error())
+		}
+		return
+	}
+	row.PlantName = h.plantNames(mw.Get(c).PlantIDs)[row.PlantID]
 	resp.OK(c, row)
 }

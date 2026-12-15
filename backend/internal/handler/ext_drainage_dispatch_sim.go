@@ -1643,18 +1643,29 @@ type drEffOrder struct {
 }
 
 type drEffPoint struct {
-	TS         time.Time `json:"ts"`
-	Level      *float64  `json:"level"`
-	Flow       *float64  `json:"flow"`
-	Overflow   *float64  `json:"overflow"`
-	FlowSource string    `json:"flowSource,omitempty"`
+	Source       string             `json:"source"`
+	IsDemo       bool               `json:"isDemo"`
+	AsOf         *time.Time         `json:"asOf"`
+	LevelMeta    t29cmdReviewNumber `json:"levelMeta"`
+	FlowMeta     t29cmdReviewNumber `json:"flowMeta"`
+	OverflowMeta t29cmdReviewNumber `json:"overflowMeta"`
+	TS           time.Time          `json:"ts"`
+	Level        *float64           `json:"level"`
+	Flow         *float64           `json:"flow"`
+	Overflow     *float64           `json:"overflow"`
+	FlowSource   string             `json:"flowSource,omitempty"`
 }
 
 type drEffSummary struct {
-	AvgLevel       *float64 `json:"avgLevel"`
-	AvgFlow        *float64 `json:"avgFlow"`
-	OverflowVolume float64  `json:"overflowVolume"`
-	OverflowCount  int      `json:"overflowCount"`
+	AvgLevel       *float64           `json:"avgLevel"`
+	AvgFlow        *float64           `json:"avgFlow"`
+	OverflowVolume *float64           `json:"overflowVolume"`
+	OverflowCount  *int               `json:"overflowCount"`
+	OverflowMeta   t29cmdReviewNumber `json:"overflowMeta"`
+	CountMeta      t29cmdReviewNumber `json:"overflowCountMeta"`
+	Source         string             `json:"source"`
+	IsDemo         bool               `json:"isDemo"`
+	AsOf           *time.Time         `json:"asOf"`
 }
 
 type drEffWindow struct {
@@ -1665,25 +1676,29 @@ type drEffWindow struct {
 }
 
 type drEffDev struct {
-	Note       string   `json:"note"`
-	Metric     string   `json:"metric"`
-	Plan       *float64 `json:"plan"`
-	PlanUnit   string   `json:"planUnit"`
-	Actual     *float64 `json:"actual"`
-	ActualUnit string   `json:"actualUnit"`
-	Diff       *float64 `json:"diff"`
-	DiffPct    *float64 `json:"diffPct"`
-	Source     string   `json:"source"`
+	IsDemo     bool       `json:"isDemo"`
+	AsOf       *time.Time `json:"asOf"`
+	Note       string     `json:"note"`
+	Metric     string     `json:"metric"`
+	Plan       *float64   `json:"plan"`
+	PlanUnit   string     `json:"planUnit"`
+	Actual     *float64   `json:"actual"`
+	ActualUnit string     `json:"actualUnit"`
+	Diff       *float64   `json:"diff"`
+	DiffPct    *float64   `json:"diffPct"`
+	Source     string     `json:"source"`
 }
 
 type drEffResp struct {
-	Note      string      `json:"note"`
-	Caliber   string      `json:"caliber"`
-	Order     drEffOrder  `json:"order"`
-	Anchor    time.Time   `json:"anchor"`
-	Deviation drEffDev    `json:"deviation"`
-	Before    drEffWindow `json:"before"`
-	After     drEffWindow `json:"after"`
+	Effects      t29cmdDispatchEffects `json:"effects"`
+	AnchorSource string                `json:"anchorSource"`
+	Note         string                `json:"note"`
+	Caliber      string                `json:"caliber"`
+	Order        drEffOrder            `json:"order"`
+	Anchor       time.Time             `json:"anchor"`
+	Deviation    drEffDev              `json:"deviation"`
+	Before       drEffWindow           `json:"before"`
+	After        drEffWindow           `json:"after"`
 }
 
 func drEffMean(series []drEffPoint, pick func(drEffPoint) *float64) *float64 {
@@ -1704,21 +1719,54 @@ func drEffMean(series []drEffPoint, pick func(drEffPoint) *float64) *float64 {
 }
 
 func drEffSummarize(series []drEffPoint) drEffSummary {
-	s := drEffSummary{AvgLevel: drEffMean(series, func(p drEffPoint) *float64 { return p.Level }), AvgFlow: drEffMean(series, func(p drEffPoint) *float64 { return p.Flow })}
+	s := drEffSummary{AvgLevel: drEffMean(series, func(p drEffPoint) *float64 { return p.Level }), AvgFlow: drEffMean(series, func(p drEffPoint) *float64 { return p.Flow }), Source: "missing", OverflowMeta: t29cmdMissingNumber("m³"), CountMeta: t29cmdMissingNumber("event")}
+	volume, count, coverage := 0.0, 0, 0
+	ongoing := false
 	for _, p := range series {
-		if p.Overflow == nil || *p.Overflow <= 0 {
+		if p.AsOf != nil && (s.AsOf == nil || p.AsOf.After(*s.AsOf)) {
+			s.AsOf = p.AsOf
+		}
+		if p.Level != nil || p.Flow != nil {
+			s.Source = "estimated"
+			s.IsDemo = true
+		}
+		if p.Overflow == nil {
+			ongoing = false
 			continue
 		}
-		s.OverflowVolume += *p.Overflow
-		s.OverflowCount++
+		coverage++
+		volume += *p.Overflow
+		positive := *p.Overflow > 0
+		if positive && !ongoing {
+			count++
+		}
+		ongoing = positive
 	}
-	s.OverflowVolume = drRound2(s.OverflowVolume)
+	if coverage > 0 {
+		volume = drRound2(volume)
+		s.OverflowVolume = &volume
+		s.OverflowCount = &count
+		var asOf *time.Time
+		for _, p := range series {
+			if p.AsOf != nil && (asOf == nil || p.AsOf.After(*asOf)) {
+				asOf = p.AsOf
+			}
+		}
+		s.OverflowMeta = t29cmdReviewNumber{Value: &volume, Unit: "m³", Source: "estimated", IsDemo: true, AsOf: asOf}
+		countValue := float64(count)
+		s.CountMeta = t29cmdReviewNumber{Value: &countValue, Unit: "event", Source: "estimated", IsDemo: true, AsOf: asOf}
+	}
 	return s
 }
 
 // drEffDeviation D07：计划值对实际值。液位、库容看执行后窗口的均值；削减比例看前后流量均值之差。
 func drEffDeviation(plan drPlan, before, after []drEffPoint, status, source string) drEffDev {
-	d := drEffDev{Metric: plan.Metric, Source: source, PlanUnit: plan.Unit, ActualUnit: plan.Unit}
+	d := drEffDev{Metric: plan.Metric, Source: source, IsDemo: source == "estimated" || source == "seed", PlanUnit: plan.Unit, ActualUnit: plan.Unit}
+	for _, point := range after {
+		if point.AsOf != nil && (d.AsOf == nil || point.AsOf.After(*d.AsOf)) {
+			d.AsOf = point.AsOf
+		}
+	}
 	if plan.OK {
 		v := drRound2(plan.Value)
 		d.Plan = &v
@@ -1728,7 +1776,7 @@ func drEffDeviation(plan drPlan, before, after []drEffPoint, status, source stri
 	}
 	switch {
 	case status == "draft" || status == "issued" || status == "rejected":
-		extra := "指令状态为 " + status + "，尚未执行完成；执行后窗口按创建时间推算，只作对照。"
+		extra := "指令状态为 " + status + "，尚无已完成的执行；窗口数据仅作对照。"
 		if d.Note == "" {
 			d.Note = extra
 		} else {
@@ -1763,9 +1811,9 @@ func drEffDeviation(plan drPlan, before, after []drEffPoint, status, source stri
 		d.ActualUnit = "%"
 	}
 	if actual == nil {
-		d.Note += "执行窗口没有对应实测，偏差为空。"
+		d.Note += "执行窗口缺少可比较的数据，偏差为空。"
 		if source == "" {
-			d.Source = "none"
+			d.Source = "missing"
 		}
 		return d
 	}
@@ -1780,94 +1828,104 @@ func drEffDeviation(plan drPlan, before, after []drEffPoint, status, source stri
 }
 
 func (h *H) drEffectSeries(o DrDispatchOrder, cap float64, capH float64) (before, after []drEffPoint, source string) {
-	anchor := o.CreatedAt.Truncate(time.Hour)
-	hours := make([]time.Time, 0, 12)
-	for i := -drSimHours; i < drSimHours; i++ {
-		hours = append(hours, anchor.Add(time.Duration(i)*time.Hour))
+	anchor, _ := h.t29cmdExecutionAnchor("drainage", o.ID, o.CreatedAt)
+	from, to := anchor.Add(-6*time.Hour), anchor.Add(6*time.Hour)
+	levels, flows := map[int][]t29cmdReviewNumber{}, map[int][]t29cmdReviewNumber{}
+	add := func(values map[int][]t29cmdReviewNumber, at time.Time, value float64, unit string) {
+		if at.Before(from) || !at.Before(to) {
+			return
+		}
+		k := int(math.Floor(at.Sub(anchor).Hours()))
+		number := t29cmdNumber(value, unit, "estimated", at)
+		if number.Value != nil {
+			values[k] = append(values[k], number)
+		}
 	}
-	levelAt := map[int64]float64{}
-	levelN := map[int64]float64{}
-	flowAt := map[int64]float64{}
-	flowN := map[int64]float64{}
-	flowMeasured := false
 	if o.TargetType == "plant" {
-		source = "metric_points"
-		var pts []model.MetricPoint
-		h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts < ?", o.PlantID, "inflow", hours[0], hours[len(hours)-1].Add(time.Hour)).
-			Order("ts").Find(&pts)
-		for _, p := range pts {
-			k := p.TS.Truncate(time.Hour).Unix()
-			flowAt[k] += p.Value
-			flowN[k]++
-		}
-		flowMeasured = len(pts) > 0
-	} else {
-		source = "monitor_readings"
-		var mps []model.MonitorPoint
-		h.DB.Where("plant_id = ? AND target = ? AND target_id = ? AND kind IN ?", o.PlantID, "pump", o.TargetID, []string{"level", "flow"}).Find(&mps)
-		ids := map[uint]string{}
-		var pids []uint
-		for _, p := range mps {
-			ids[p.ID] = p.Kind
-			pids = append(pids, p.ID)
-		}
-		var rs []model.MonitorReading
-		if len(pids) > 0 {
-			h.DB.Where("point_id IN ? AND ts >= ? AND ts < ?", pids, hours[0], hours[len(hours)-1].Add(time.Hour)).Find(&rs)
-		}
-		for _, r := range rs {
-			k := r.TS.Truncate(time.Hour).Unix()
-			switch ids[r.PointID] {
-			case "level":
-				levelAt[k] += r.Value
-				levelN[k]++
-			case "flow":
-				flowAt[k] += r.Value
-				flowN[k]++
-				flowMeasured = true
+		if h.DB.Migrator().HasTable(&model.MetricPoint{}) {
+			var rows []model.MetricPoint
+			h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts < ?", o.PlantID, "inflow", from, to).Order("ts,id").Find(&rows)
+			for _, row := range rows {
+				if row.Value >= 0 {
+					add(flows, row.TS, row.Value, "m³/h")
+				}
 			}
 		}
-		if !flowMeasured {
-			source = "estimated"
+	} else if h.DB.Migrator().HasTable(&model.MonitorPoint{}) && h.DB.Migrator().HasTable(&model.MonitorReading{}) {
+		var points []model.MonitorPoint
+		h.DB.Where("plant_id = ? AND target = ? AND target_id = ? AND kind IN ?", o.PlantID, "pump", o.TargetID, []string{"level", "flow"}).Find(&points)
+		ids := []uint{}
+		kind := map[uint]string{}
+		for _, point := range points {
+			ids = append(ids, point.ID)
+			kind[point.ID] = point.Kind
+		}
+		var rows []model.MonitorReading
+		if len(ids) > 0 {
+			h.DB.Where("point_id IN ? AND ts >= ? AND ts < ?", ids, from, to).Order("ts,id").Find(&rows)
+		}
+		for _, row := range rows {
+			switch kind[row.PointID] {
+			case "level":
+				add(levels, row.TS, row.Value, "m")
+			case "flow":
+				if row.Value >= 0 {
+					add(flows, row.TS, row.Value, "m³/h")
+				}
+			}
 		}
 	}
-	build := func(start time.Time) []drEffPoint {
-		out := make([]drEffPoint, 0, drSimHours)
-		for i := 0; i < drSimHours; i++ {
-			ts := start.Add(time.Duration(i) * time.Hour)
-			k := ts.Unix()
-			pt := drEffPoint{TS: ts}
-			if levelN[k] > 0 {
-				v := drRound2(levelAt[k] / levelN[k])
-				pt.Level = &v
+	mean := func(rows []t29cmdReviewNumber, unit string) t29cmdReviewNumber {
+		if len(rows) == 0 {
+			return t29cmdMissingNumber(unit)
+		}
+		sum := 0.0
+		at := *rows[0].AsOf
+		for _, row := range rows {
+			sum += *row.Value
+			if row.AsOf.After(at) {
+				at = *row.AsOf
 			}
-			if flowN[k] > 0 {
-				v := drRound2(flowAt[k] / flowN[k])
-				pt.Flow = &v
-				pt.FlowSource = "measured"
-			} else if pt.Level != nil && o.TargetType != "plant" && cap > 0 {
-				lf := 0.55 + math.Min(0.4, *pt.Level/10)
-				v := drRound2(cap * lf)
-				pt.Flow = &v
-				pt.FlowSource = "estimated"
+		}
+		return t29cmdNumber(drRound2(sum/float64(len(rows))), unit, "estimated", at)
+	}
+	source = "missing"
+	build := func(start int) []drEffPoint {
+		out := make([]drEffPoint, 0, 6)
+		for i := start; i < start+6; i++ {
+			l, f := mean(levels[i], "m"), mean(flows[i], "m³/h")
+			p := drEffPoint{TS: anchor.Add(time.Duration(i) * time.Hour), Level: l.Value, Flow: f.Value, LevelMeta: l, FlowMeta: f, OverflowMeta: t29cmdMissingNumber("m³"), Source: "missing", FlowSource: f.Source}
+			for _, v := range []t29cmdReviewNumber{l, f} {
+				if v.Value != nil {
+					p.Source = "estimated"
+					p.IsDemo = true
+					if p.AsOf == nil || v.AsOf.After(*p.AsOf) {
+						p.AsOf = v.AsOf
+					}
+				}
 			}
-			ov := 0.0
-			switch {
-			case o.TargetType == "plant" && pt.Flow != nil && capH > 0 && *pt.Flow > capH:
-				ov = drRound2(*pt.Flow - capH)
-				pt.Overflow = &ov
-			case o.TargetType != "plant" && pt.Level != nil && *pt.Level > drSimLevelAlarm && pt.Flow != nil && cap > 0 && *pt.Flow > cap:
-				ov = drRound2(*pt.Flow - cap)
-				pt.Overflow = &ov
-			default:
-				z := 0.0
-				pt.Overflow = &z
+			capacity := cap
+			if o.TargetType == "plant" {
+				capacity = capH
 			}
-			out = append(out, pt)
+			if f.Value != nil && capacity > 0 && (o.TargetType == "plant" || l.Value != nil) {
+				volume := 0.0
+				if *f.Value > capacity && (o.TargetType == "plant" || *l.Value > drSimLevelAlarm) {
+					volume = drRound2(*f.Value - capacity)
+				}
+				p.OverflowMeta = t29cmdNumber(volume, "m³", "estimated", *f.AsOf)
+				p.Overflow = p.OverflowMeta.Value
+			}
+			out = append(out, p)
+			if p.Source != "missing" {
+				source = "estimated"
+			}
 		}
 		return out
 	}
-	return build(anchor.Add(-drSimHours * time.Hour)), build(anchor), source
+	before = build(-6)
+	after = build(0)
+	return
 }
 
 func (h *H) drDispatchEffect(c *gin.Context) {
@@ -1890,25 +1948,28 @@ func (h *H) drDispatchEffect(c *gin.Context) {
 			cap = s.Capacity
 		}
 	}
-	anchor := o.CreatedAt.Truncate(time.Hour)
+	anchor, anchorSource := h.t29cmdExecutionAnchor("drainage", o.ID, o.CreatedAt)
 	before, after, source := h.drEffectSeries(o, cap, capH)
 	bw := drEffWindow{From: anchor.Add(-drSimHours * time.Hour), To: anchor, Series: before, Summary: drEffSummarize(before)}
 	aw := drEffWindow{From: anchor, To: anchor.Add(drSimHours * time.Hour), Series: after, Summary: drEffSummarize(after)}
 	plan := drParseDispatchPlan(o.Command)
-	note := "执行效果为" + drSimCaliber + "。D07 是计划值对实际值：计划值从指令原文解析，实际值是锚点后 6 小时的均值。" +
-		"D06 是锚点前后各 6 小时的液位、流量、溢流。锚点取指令创建时间所在整点（指令表没有单独的执行时刻字段）。" +
-		"泵站液位来自 monitor_readings；流量有测点用测点，没有则按前池液位估算 q = 能力×(0.55+min(0.4, 液位/10))。" +
-		"液位超过 4.2 m 且估算流量超过泵站能力时，超出部分记为溢流。厂对象的流量用 metric_points.inflow，超过小时处理能力的部分记为溢流。" +
-		"初雨污染不单独建模（X27）。" + h.drPlantLinkNote([]uint{o.PlantID})
+	note := "效果窗口为执行时刻前后各 6 小时；无执行记录时显式使用创建时刻作对照，完成回执缺少开始回执时标为 completedAt。历史液位、流量缺少来源证明，均标为 estimated；缺测不补流量。溢流仅为有读数时的能力差估算，连续正值段计一次，不作为实测告警或考核。COD 负荷与易涝点水深见 effects，均附来源。"
+	deviation := drEffDeviation(plan, before, after, o.Status, source)
+	if anchorSource == "createdAt" {
+		deviation.Actual = nil
+		deviation.Diff = nil
+		deviation.DiffPct = nil
+		deviation.Note = "尚无执行时刻，暂不计算执行偏差。"
+	}
 	resp.OK(c, drEffResp{
-		Note: note, Caliber: drSimCaliber,
+		Note: note, Caliber: "执行前后 6h 来源分层对照", AnchorSource: anchorSource, Effects: t29cmdDispatchEffectsFor(h.DB, o.PlantID, o.TargetType, o.TargetID, anchor, anchorSource),
 		Order: drEffOrder{
 			ID: o.ID, Code: o.Code, PlantID: o.PlantID, PlantName: names[o.PlantID],
 			TargetType: o.TargetType, TargetID: o.TargetID, TargetName: o.TargetName,
 			Command: o.Command, Status: o.Status, Reason: o.Reason, Issuer: o.Issuer,
 			FromAI: o.FromAI, CreatedAt: o.CreatedAt,
 		},
-		Anchor: anchor, Deviation: drEffDeviation(plan, before, after, o.Status, source),
+		Anchor: anchor, Deviation: deviation,
 		Before: bw, After: aw,
 	})
 }
