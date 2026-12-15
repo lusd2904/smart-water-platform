@@ -10,6 +10,8 @@ import (
 	"log"
 	"math"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	mw "swplatform/internal/middleware"
@@ -17,6 +19,9 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 func init() {
@@ -73,6 +78,15 @@ type DrOverflowEvent struct {
 	RainMm      float64    `json:"rainMm"`
 	Reason      string     `gorm:"size:128" json:"reason"`
 	Active      bool       `json:"active"`
+	Source      string     `gorm:"size:16;index" json:"source"`
+	IsDemo      bool       `json:"isDemo"`
+	Valid       bool       `json:"valid"`
+	VolumeKnown bool       `json:"volumeKnown"`
+	AsOf        *time.Time `json:"asOf"`
+	FlowPointID uint       `json:"-"`
+	LastFlow    *float64   `json:"-"`
+	LastFlowAt  *time.Time `json:"-"`
+	HasGap      bool       `json:"-"`
 }
 
 func (DrOverflowEvent) TableName() string { return "dr_overflow_events" }
@@ -80,13 +94,27 @@ func (DrOverflowEvent) TableName() string { return "dr_overflow_events" }
 func drPumpOverflowDemoItems(events []DrOverflowEvent) []gin.H {
 	items := make([]gin.H, 0, len(events))
 	for _, event := range events {
+		source := event.Source
+		if source == "" {
+			source = "seed" // 旧版历史种子没有来源字段，绝不升级为实测。
+		}
+		valid := event.Valid && source == "measured" && !event.IsDemo
+		var volume any
+		if valid && event.VolumeKnown {
+			volume = drRound2(event.VolumeM3)
+		}
+		grade := ""
+		if valid && event.Active {
+			grade = "overflow"
+		}
 		items = append(items, gin.H{
 			"id": event.ID, "plantId": event.PlantID, "zoneId": event.ZoneID, "outfallId": event.OutfallID,
 			"code": event.Code, "wellName": event.WellName, "river": event.River, "gateOpenPct": event.GateOpenPct,
 			"peakLevel": event.PeakLevel, "startAt": event.StartAt, "endAt": event.EndAt, "durationMin": event.DurationMin,
-			"volumeM3": event.VolumeM3, "rainMm": event.RainMm, "reason": event.Reason, "active": event.Active,
-			"source": "seed", "isDemo": true, "asOf": event.StartAt, "valid": false,
-			"quality": gin.H{"status": "demo_sample", "note": "演示事件，不代表现场实测告警"},
+			"volumeM3": volume, "rainMm": nil, "reason": event.Reason, "active": event.Active,
+			"source": source, "isDemo": event.IsDemo || source == "seed", "asOf": event.AsOf, "valid": valid,
+			"alarmGrade": grade, "volumeKnown": valid && event.VolumeKnown,
+			"quality": gin.H{"status": source, "note": "按连续实测过程计次；流量缺测或观测断档时体积为空"},
 		})
 	}
 	return items
@@ -95,12 +123,495 @@ func drPumpOverflowDemoItems(events []DrOverflowEvent) []gin.H {
 // ---------- 迁移与幂等种子 ----------
 
 func drPumpExtMigrate(h *H) {
-	if err := h.DB.AutoMigrate(&DrPumpEnv{}, &DrOverflowEvent{}); err != nil {
+	if err := h.DB.AutoMigrate(&DrPumpEnv{}, &DrOverflowEvent{}, &t29dr4PumpMeter{}); err != nil {
 		log.Printf("[drainage-pump] automigrate: %v", err)
 		return
 	}
 	drSeedPumpEnvIfEmpty(h)
-	drSeedOverflowEventsIfEmpty(h)
+}
+
+// 仅在接口读取时消费新的实测快照；不启动轮询器，不修改物联网最新值表。
+var t29dr4ObservationMu sync.Mutex
+
+type t29dr4Latest struct {
+	PointID   uint
+	PlantID   uint
+	PointCode string
+	Value     *float64
+	Q         int
+	DevTS     *time.Time
+	RecvTS    time.Time
+	Source    string
+}
+
+type t29dr4Point struct {
+	Point  model.MonitorPoint
+	At     time.Time
+	Value  float64
+	MaxGap time.Duration
+}
+
+type t29dr4Target struct {
+	PlantID uint
+	Kind    string
+	ID      uint
+}
+
+type t29dr4Points map[t29dr4Target]map[string]t29dr4Point
+
+func t29dr4Role(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "overflow_flow":
+		return "overflow_flow"
+	case "intercept_flow", "interception_flow":
+		return "intercept_flow"
+	case "level", "forebay_level":
+		return "level"
+	case "gate_open":
+		return "gate_open"
+	case "energy_total", "total_kwh", "kwh_total":
+		return "energy_total"
+	case "volume_total", "total_volume", "flow_total":
+		return "volume_total"
+	case "out_flow", "flow":
+		return "flow"
+	case "head", "head_m", "water_diff":
+		return "head"
+	}
+	return ""
+}
+
+func t29dr4Unit(role, unit string) (float64, bool) {
+	unit = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(unit)), "³", "3")
+	switch role {
+	case "overflow_flow", "intercept_flow", "flow":
+		switch unit {
+		case "m3/h":
+			return 1, true
+		case "m3/s":
+			return 3600, true
+		case "l/s":
+			return 3.6, true
+		}
+	case "level", "head":
+		return 1, unit == "m"
+	case "energy_total":
+		return 1, unit == "kwh"
+	case "volume_total":
+		return 1, unit == "m3"
+	case "gate_open":
+		return 1, unit == "%"
+	}
+	return 0, false
+}
+
+func (h *H) t29dr4ReadPoints(ids []uint, now time.Time) t29dr4Points {
+	out := t29dr4Points{}
+	if len(ids) == 0 {
+		return out
+	}
+	// 缺表和查询失败均降为缺测；只读原生 SQL，禁止回退演示 monitor_readings。
+	db := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	var rows []t29dr4Latest
+	if db.Raw(`SELECT point_id, plant_id, point_code, value, q, dev_ts, recv_ts, source FROM iot_point_latest WHERE plant_id IN ? AND source = 'mqtt' AND q = 0`, ids).Scan(&rows).Error != nil {
+		return out
+	}
+	var points []model.MonitorPoint
+	if db.Where("plant_id IN ? AND target IN ?", ids, []string{"outfall", "cso", "pump"}).Find(&points).Error != nil {
+		return out
+	}
+	type t29dr4Binding struct {
+		PointID   uint
+		PropCode  string
+		SampleSec int
+	}
+	var binds []t29dr4Binding
+	// 点位、绑定和设备均须属于同一厂、同一对象，避免借绑定串厂。
+	db.Raw(`SELECT b.target_id AS point_id, b.prop_code, p.sample_sec
+		FROM iot_bind b JOIN monitor_points m ON m.id=b.target_id
+		JOIN iot_device d ON d.iot_code=b.iot_code AND d.product_key=b.product_key AND d.plant_id=m.plant_id AND d.target_id=m.target_id
+		LEFT JOIN iot_property p ON p.product_key=d.product_key AND p.code=b.prop_code
+		WHERE b.target='monitor' AND b.target_code=m.code AND m.plant_id IN ?
+		AND (d.target_type=m.target OR (d.target_type='cso' AND m.target='outfall'))`, ids).Scan(&binds)
+	meta := map[uint]t29dr4Binding{}
+	for _, b := range binds {
+		if old, ok := meta[b.PointID]; ok && (old.PropCode != b.PropCode || old.SampleSec != b.SampleSec) {
+			b.PropCode = "ambiguous"
+		}
+		meta[b.PointID] = b
+	}
+	latest := map[uint]t29dr4Latest{}
+	for _, row := range rows {
+		latest[row.PointID] = row
+	}
+	ambiguous := map[t29dr4Target]map[string]bool{}
+	for _, p := range points {
+		r, ok := latest[p.ID]
+		if !ok || r.PlantID != p.PlantID || r.PointCode != p.Code || r.Source != "mqtt" || r.Q != 0 || r.Value == nil {
+			continue
+		}
+		role := t29dr4Role(p.Kind)
+		if b, ok := meta[p.ID]; ok {
+			role = t29dr4Role(b.PropCode)
+		}
+		if role == "" {
+			continue
+		}
+		// 普通排口流量不是溢流，必须显式绑定 overflow_flow。
+		factor, ok := t29dr4Unit(role, p.Unit)
+		if !ok || math.IsNaN(*r.Value) || math.IsInf(*r.Value, 0) || *r.Value < 0 {
+			continue
+		}
+		maxGap := 15 * time.Minute
+		if sec := meta[p.ID].SampleSec; sec > 0 && time.Duration(sec)*3*time.Second > maxGap {
+			maxGap = time.Duration(sec) * 3 * time.Second
+		}
+		at := r.RecvTS
+		if r.DevTS != nil {
+			at = *r.DevTS
+		}
+		if r.RecvTS.IsZero() || at.IsZero() || r.RecvTS.After(now) || at.After(now) || now.Sub(r.RecvTS) > maxGap || now.Sub(at) > maxGap {
+			continue
+		}
+		kind := p.Target
+		if kind == "cso" {
+			kind = "outfall"
+		}
+		key := t29dr4Target{p.PlantID, kind, p.TargetID}
+		if out[key] == nil {
+			out[key] = map[string]t29dr4Point{}
+			ambiguous[key] = map[string]bool{}
+		}
+		if _, exists := out[key][role]; exists || ambiguous[key][role] {
+			delete(out[key], role)
+			ambiguous[key][role] = true
+			continue
+		}
+		value := *r.Value * factor
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			continue
+		}
+		out[key][role] = t29dr4Point{Point: p, At: at, Value: value, MaxGap: maxGap}
+	}
+	return out
+}
+
+func t29dr4SameTime(a, b time.Time) bool { return a.Equal(b) }
+
+func t29dr4AdvanceEvent(event *DrOverflowEvent, outfall model.Outfall, points map[string]t29dr4Point) bool {
+	flow, hasFlow := points["overflow_flow"]
+	level, hasLevel := points["level"]
+	hasLevel = hasLevel && level.Point.Limit > 0
+	if !hasFlow && !hasLevel {
+		if event.ID > 0 && event.Active && !event.HasGap {
+			event.HasGap = true
+			event.Valid = false
+			event.VolumeKnown = false
+			return true
+		}
+		return false
+	}
+	at := flow.At
+	if !hasFlow || (hasLevel && level.At.After(at)) {
+		at = level.At
+	}
+	if hasFlow && !t29dr4SameTime(flow.At, at) {
+		hasFlow = false
+	}
+	if hasLevel && !t29dr4SameTime(level.At, at) {
+		hasLevel = false
+	}
+	active := (hasFlow && flow.Value > 0) || (hasLevel && level.Value > level.Point.Limit)
+	if event.AsOf != nil && !at.After(*event.AsOf) {
+		return false
+	}
+	if event.ID == 0 || !event.Active {
+		if !active {
+			return false
+		}
+		*event = DrOverflowEvent{PlantID: outfall.PlantID, ZoneID: outfall.ZoneID, OutfallID: outfall.ID,
+			Code: fmt.Sprintf("DR4-%x-%x", outfall.ID, at.UnixMilli()), WellName: outfall.Code + " 截流井", River: outfall.River,
+			StartAt: at, Active: true, Source: "measured", Reason: "实测溢流流量为正或液位超过配置堰顶"}
+	} else if hasFlow && event.LastFlow != nil && event.LastFlowAt != nil && event.FlowPointID == flow.Point.ID && at.Sub(*event.LastFlowAt) <= flow.MaxGap {
+		event.VolumeM3 += (*event.LastFlow + flow.Value) / 2 * at.Sub(*event.LastFlowAt).Hours()
+		event.VolumeKnown = !event.HasGap
+	} else {
+		event.HasGap = true
+		event.VolumeKnown = false
+	}
+	if !hasFlow || (active && flow.Value == 0) {
+		event.HasGap = true
+		event.VolumeKnown = false
+	}
+	if hasFlow {
+		event.LastFlow = &flow.Value
+		event.LastFlowAt = &at
+		event.FlowPointID = flow.Point.ID
+	} else {
+		event.LastFlow = nil
+		event.LastFlowAt = nil
+	}
+	if hasLevel {
+		event.PeakLevel = math.Max(event.PeakLevel, level.Value)
+	}
+	if gate, ok := points["gate_open"]; ok && t29dr4SameTime(gate.At, at) {
+		event.GateOpenPct = gate.Value
+	}
+	event.AsOf = &at
+	event.DurationMin = int(at.Sub(event.StartAt).Minutes())
+	event.Active = active
+	if !active {
+		event.EndAt = &at
+	}
+	event.Valid = event.VolumeKnown && !event.HasGap
+	return true
+}
+
+func (h *H) t29dr4SyncOverflows(ids []uint, points t29dr4Points) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	t29dr4ObservationMu.Lock()
+	defer t29dr4ObservationMu.Unlock()
+	var outfalls []model.Outfall
+	if err := h.DB.Where("plant_id IN ? AND kind = ?", ids, "cso").Find(&outfalls).Error; err != nil {
+		return err
+	}
+	return h.DB.Transaction(func(tx *gorm.DB) error {
+		for _, outfall := range outfalls {
+			var event DrOverflowEvent
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("plant_id = ? AND outfall_id = ? AND source = ? AND is_demo = ?", outfall.PlantID, outfall.ID, "measured", false).Order("start_at desc").Limit(1).Find(&event).Error; err != nil {
+				return err
+			}
+			oldID, oldAt := event.ID, event.AsOf
+			if !t29dr4AdvanceEvent(&event, outfall, points[t29dr4Target{outfall.PlantID, "outfall", outfall.ID}]) {
+				continue
+			}
+			if event.ID == 0 {
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&event).Error; err != nil {
+					return err
+				}
+			} else {
+				q := tx.Model(&DrOverflowEvent{}).Where("id = ? AND plant_id = ?", oldID, outfall.PlantID)
+				if oldAt != nil {
+					q = q.Where("as_of = ?", *oldAt)
+				} else {
+					q = q.Where("as_of IS NULL")
+				}
+				if err := q.Select("*").Updates(&event).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// 累计电表/水表的上次快照及最后一个完整区间；重启后仍能去重。
+type t29dr4PumpMeter struct {
+	StationID     uint `gorm:"primaryKey;autoIncrement:false"`
+	PlantID       uint `gorm:"index"`
+	At            time.Time
+	EnergyPointID uint
+	VolumePointID uint
+	HeadPointID   uint
+	EnergyTotal   float64
+	VolumeTotal   float64
+	Head          float64
+	FromAt        *time.Time
+	IntervalKwh   *float64
+	IntervalM3    *float64
+	MeanHead      *float64
+	BaselineValid bool
+}
+
+func (t29dr4PumpMeter) TableName() string { return "dr_pump_meter_windows" }
+
+func t29dr4MissingEnergy() gin.H {
+	out := gin.H{}
+	for _, key := range []string{"headM", "waterDiffM", "etaPct", "unitKwhPerKm3", "headUnitKwh", "benchHeadUnit", "totalKwh", "totalVolM3", "totalCostYuan", "peakKwh", "flatKwh", "valleyKwh", "peakSharePct", "flatSharePct", "valleySharePct", "estSaveYuan"} {
+		out[key] = nil
+	}
+	out["shiftWindow"], out["advice"], out["series"] = "", "电表、水量累计表及扬程须同期有效；无完整计量区间不参与排行", []gin.H{}
+	out["source"], out["isDemo"], out["asOf"], out["valid"] = "missing", false, nil, false
+	out["tariffSource"] = "missing"
+	return out
+}
+
+func (h *H) t29dr4PumpEnergy(station model.PumpStation, points map[string]t29dr4Point) gin.H {
+	out := t29dr4MissingEnergy()
+	energy, hasEnergy := points["energy_total"]
+	volume, hasVolume := points["volume_total"]
+	head, hasHead := points["head"]
+	t29dr4ObservationMu.Lock()
+	defer t29dr4ObservationMu.Unlock()
+	db := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	if !hasEnergy || !hasVolume || !hasHead || head.Value <= 0 || !t29dr4SameTime(energy.At, volume.At) || !t29dr4SameTime(energy.At, head.At) {
+		// 读到质量问题后不能再跨过该快照累积电量或水量。
+		db.Model(&t29dr4PumpMeter{}).Where("station_id = ? AND plant_id = ? AND baseline_valid = ?", station.ID, station.PlantID, true).Update("baseline_valid", false)
+		return out
+	}
+	var meter t29dr4PumpMeter
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("station_id = ? AND plant_id = ?", station.ID, station.PlantID).Limit(1).Find(&meter).Error; err != nil {
+			return err
+		}
+		if meter.StationID > 0 && !energy.At.After(meter.At) {
+			if !energy.At.Equal(meter.At) || energy.Point.ID != meter.EnergyPointID || volume.Point.ID != meter.VolumePointID || head.Point.ID != meter.HeadPointID || energy.Value != meter.EnergyTotal || volume.Value != meter.VolumeTotal || head.Value != meter.Head || !meter.BaselineValid {
+				meter.IntervalKwh = nil
+			}
+			return nil
+		}
+		previous := meter
+		meter = t29dr4PumpMeter{StationID: station.ID, PlantID: station.PlantID, At: energy.At,
+			EnergyPointID: energy.Point.ID, VolumePointID: volume.Point.ID, HeadPointID: head.Point.ID,
+			EnergyTotal: energy.Value, VolumeTotal: volume.Value, Head: head.Value, BaselineValid: true}
+		maxGap := min(energy.MaxGap, volume.MaxGap, head.MaxGap)
+		if previous.StationID > 0 && previous.BaselineValid && previous.EnergyPointID == energy.Point.ID && previous.VolumePointID == volume.Point.ID && previous.HeadPointID == head.Point.ID && energy.At.Sub(previous.At) <= maxGap {
+			kwh, m3 := energy.Value-previous.EnergyTotal, volume.Value-previous.VolumeTotal
+			meanHead := (previous.Head + head.Value) / 2
+			if kwh >= 0 && m3 > 0 && meanHead > 0 {
+				meter.FromAt = &previous.At
+				meter.IntervalKwh = &kwh
+				meter.IntervalM3 = &m3
+				meter.MeanHead = &meanHead
+			}
+		}
+		// 回零、换表、断档只更新基线，不生成负电耗或虚构补量。
+		if previous.StationID == 0 {
+			return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&meter).Error
+		}
+		return tx.Model(&t29dr4PumpMeter{}).Where("station_id = ? AND plant_id = ? AND at = ?", station.ID, station.PlantID, previous.At).Select("*").Updates(&meter).Error
+	})
+	if err != nil || meter.IntervalKwh == nil || meter.IntervalM3 == nil || meter.MeanHead == nil {
+		return out
+	}
+	out["headM"], out["waterDiffM"] = *meter.MeanHead, *meter.MeanHead
+	out["totalKwh"], out["totalVolM3"] = drRound2(*meter.IntervalKwh), drRound2(*meter.IntervalM3)
+	out["unitKwhPerKm3"] = drRound2(*meter.IntervalKwh / *meter.IntervalM3 * 1000)
+	out["headUnitKwh"] = *meter.IntervalKwh / (*meter.IntervalM3 * *meter.MeanHead)
+	out["source"], out["asOf"], out["valid"] = "measured", meter.At, true
+	out["fromAt"] = meter.FromAt
+	out["advice"] = "按相邻同期累计表差值计算；扬程取该区间两端实测均值；分时电量及电价未接入"
+	out["series"] = []gin.H{{"ts": meter.At, "fromAt": meter.FromAt, "kwh": out["totalKwh"], "volumeM3": out["totalVolM3"], "flow": *meter.IntervalM3 / meter.At.Sub(*meter.FromAt).Hours(), "level": nil, "tariff": "", "source": "measured", "isDemo": false, "asOf": meter.At}}
+	return out
+}
+
+func t29dr4Interception(outfalls []model.Outfall, points t29dr4Points) gin.H {
+	items := []gin.H{}
+	sumIntercept, sumOverflow := 0.0, 0.0
+	var at *time.Time
+	complete := len(outfalls) > 0
+	for _, o := range outfalls {
+		p := points[t29dr4Target{o.PlantID, "outfall", o.ID}]
+		intercept, hasIntercept := p["intercept_flow"]
+		overflow, hasOverflow := p["overflow_flow"]
+		item := gin.H{"outfallId": o.ID, "plantId": o.PlantID, "interceptFlowM3h": nil, "overflowFlowM3h": nil, "ratePct": nil, "source": "missing", "isDemo": false, "asOf": nil, "valid": false}
+		if hasIntercept && hasOverflow && t29dr4SameTime(intercept.At, overflow.At) {
+			item["interceptFlowM3h"], item["overflowFlowM3h"] = intercept.Value, overflow.Value
+			item["asOf"], item["source"] = intercept.At, "measured"
+			if intercept.Value+overflow.Value > 0 {
+				item["ratePct"] = drRound2(intercept.Value / (intercept.Value + overflow.Value) * 100)
+				item["valid"] = true
+			}
+			if at == nil {
+				t := intercept.At
+				at = &t
+			} else if !t29dr4SameTime(*at, intercept.At) {
+				complete = false
+			}
+			sumIntercept += intercept.Value
+			sumOverflow += overflow.Value
+		} else {
+			complete = false
+		}
+		items = append(items, item)
+	}
+	out := gin.H{"ratePct": nil, "interceptFlowM3h": nil, "overflowFlowM3h": nil, "source": "missing", "isDemo": false, "asOf": nil, "valid": false, "items": items, "caliber": "同期瞬时截流量/(截流量+溢流量)×100%；单位m³/h，不能当作全日累计截流率"}
+	if complete {
+		out["interceptFlowM3h"], out["overflowFlowM3h"], out["asOf"], out["source"] = sumIntercept, sumOverflow, at, "measured"
+		if sumIntercept+sumOverflow > 0 {
+			out["ratePct"] = drRound2(sumIntercept / (sumIntercept + sumOverflow) * 100)
+			out["valid"] = true
+		}
+	}
+	return out
+}
+
+func (h *H) t29dr4OverflowSummary(ids []uint, points t29dr4Points, available bool) gin.H {
+	out := gin.H{"totalCount": nil, "activeCount": nil, "totalDurMin": nil, "totalVolM3": nil, "items": []gin.H{}, "source": "missing", "isDemo": false, "asOf": nil, "valid": false, "alarmGrade": "", "alarmCount": 0, "interceptionRatePct": nil, "caliber": "仅累计本接口已观测的连续实测溢流过程；历史种子不计入；断档不推算体积"}
+	var outfalls []model.Outfall
+	if len(ids) == 0 {
+		return out
+	}
+	if h.DB.Where("plant_id IN ? AND kind = ?", ids, "cso").Find(&outfalls).Error != nil {
+		return out
+	}
+	interception := t29dr4Interception(outfalls, points)
+	out["interception"], out["interceptionRatePct"] = interception, interception["ratePct"]
+	var events []DrOverflowEvent
+	if h.DB.Where("plant_id IN ? AND source = ? AND is_demo = ?", ids, "measured", false).Order("active desc, start_at desc").Find(&events).Error != nil {
+		return out
+	}
+	live := len(outfalls) > 0
+	var latest *time.Time
+	for _, o := range outfalls {
+		p := points[t29dr4Target{o.PlantID, "outfall", o.ID}]
+		f, flow := p["overflow_flow"]
+		l, level := p["level"]
+		if !flow && !(level && l.Point.Limit > 0) {
+			live = false
+		}
+		if flow && (latest == nil || f.At.After(*latest)) {
+			t := f.At
+			latest = &t
+		}
+		if level && l.Point.Limit > 0 && (latest == nil || l.At.After(*latest)) {
+			t := l.At
+			latest = &t
+		}
+	}
+	if len(events) == 0 && (!available || !live) {
+		return out
+	}
+	active, duration, alarms := 0, 0, 0
+	volume := 0.0
+	valid := available && live
+	for i := range events {
+		e := &events[i]
+		p := points[t29dr4Target{e.PlantID, "outfall", e.OutfallID}]
+		_, hasFlow := p["overflow_flow"]
+		level, hasLevel := p["level"]
+		hasLevel = hasLevel && level.Point.Limit > 0
+		if e.Active && (!available || (!hasFlow && !hasLevel)) {
+			e.Valid = false
+			e.VolumeKnown = false
+		}
+		duration += e.DurationMin
+		if e.Active {
+			active++
+			if e.Valid {
+				alarms++
+			}
+		}
+		if !e.Valid || !e.VolumeKnown {
+			valid = false
+		} else {
+			volume += e.VolumeM3
+		}
+		if e.AsOf != nil && (latest == nil || e.AsOf.After(*latest)) {
+			latest = e.AsOf
+		}
+	}
+	out["totalCount"], out["activeCount"], out["totalDurMin"] = len(events), active, duration
+	out["source"], out["asOf"], out["valid"], out["items"] = "measured", latest, valid, drPumpOverflowDemoItems(events)
+	if valid {
+		out["totalVolM3"], out["alarmCount"] = drRound2(volume), alarms
+		if alarms > 0 {
+			out["alarmGrade"] = "overflow"
+		}
+	}
+	return out
 }
 
 func drSeedPumpEnvIfEmpty(h *H) {
@@ -195,70 +706,6 @@ func drSeedPumpEnvIfEmpty(h *H) {
 	h.DB.CreateInBatches(&rows, 200)
 }
 
-func drSeedOverflowEventsIfEmpty(h *H) {
-	var cnt int64
-	h.DB.Model(&DrOverflowEvent{}).Count(&cnt)
-	if cnt > 0 {
-		return
-	}
-	var csos []model.Outfall
-	h.DB.Where("kind = ?", "cso").Order("id").Find(&csos)
-	if len(csos) == 0 {
-		h.DB.Order("id").Limit(12).Find(&csos)
-	}
-	if len(csos) == 0 {
-		return
-	}
-	now := time.Now().Truncate(time.Minute)
-	reasons := []string{
-		"短时强降雨超截流倍数，截流井液位超限溢流",
-		"下游主干管高水位顶托，截流闸部分关小溢流",
-		"合流片区雨水汇入激增，调蓄池满容后溢流",
-	}
-	var rows []DrOverflowEvent
-	limit := 36
-	if len(csos)*2 < limit {
-		limit = len(csos) * 2
-	}
-	for i := 0; i < limit; i++ {
-		o := csos[i%len(csos)]
-		active := i < 3 && (o.DryFlow || o.Status != "normal" || i == 0)
-		dur := 25 + int(drHash01(uint64(o.ID)*17+uint64(i))*115)
-		start := now.Add(-time.Duration(2+i*18) * time.Hour)
-		var endPtr *time.Time
-		if active {
-			start = now.Add(-time.Duration(18+i*14) * time.Minute)
-			dur = int(now.Sub(start).Minutes())
-		} else {
-			e := start.Add(time.Duration(dur) * time.Minute)
-			endPtr = &e
-		}
-		rainMm := drRound2(12 + drHash01(uint64(o.ID)*23+uint64(i))*46)
-		if o.DryFlow && i%3 == 0 {
-			rainMm = 0
-		}
-		vol := drRound2(float64(dur) * (14 + drHash01(uint64(o.ID)*29+uint64(i))*38))
-		rows = append(rows, DrOverflowEvent{
-			PlantID:     o.PlantID,
-			ZoneID:      o.ZoneID,
-			OutfallID:   o.ID,
-			Code:        fmt.Sprintf("CSO-%s-%02d", o.Code, i+1),
-			WellName:    o.Code + " 截流井",
-			River:       o.River,
-			GateOpenPct: drRound2(20 + drHash01(uint64(o.ID)*31+uint64(i))*65),
-			PeakLevel:   drRound2(2.85 + drHash01(uint64(o.ID)*37+uint64(i))*1.25),
-			StartAt:     start,
-			EndAt:       endPtr,
-			DurationMin: dur,
-			VolumeM3:    vol,
-			RainMm:      rainMm,
-			Reason:      reasons[i%len(reasons)],
-			Active:      active,
-		})
-	}
-	h.DB.CreateInBatches(&rows, 100)
-}
-
 // ---------- 接口 1：GET /drainage/pumps/:id/scada（B01 单站组态 + B02 调蓄 + B04 扬程单耗 + B06 峰谷 + X40 环境安防）----------
 
 func (h *H) drPumpScada(c *gin.Context) {
@@ -297,10 +744,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 	latestDR, iotDR := h.drPumpRtuLatest(devIDs, time.Now())
 	pumpsOut := make([]gin.H, 0, len(devs))
 	runCount, pumpCount := 0, len(devs)
-	hsum, psumRun, psumAll := 0.0, 0.0, 0.0
 	for i, d := range devs {
-		hsum += d.Health
-		psumAll += d.PowerKW
 		cur := 0.0
 		freq := 0.0
 		est := false
@@ -310,7 +754,6 @@ func (h *H) drPumpScada(c *gin.Context) {
 		}
 		if d.Status == "running" {
 			runCount++
-			psumRun += d.PowerKW
 			if cur == 0 {
 				cur = drRound2(d.PowerKW * 1.85)
 				est = true
@@ -356,96 +799,11 @@ func (h *H) drPumpScada(c *gin.Context) {
 		pumpCount = ps.PumpCount
 	}
 
-	// 3) B04 扬程单耗 + B06 72h 峰谷电量分析
-	head := drPumpHead(ps.ID, ps.Kind)
-	waterDiff := drRound2(math.Max(2.5, head-lv*0.35))
-	eta := drPumpEta(hsum / math.Max(1, float64(len(devs))))
-	unitE := 2.725 * head / eta               // kWh/千m³
-	headUnitKwh := unitE / 1000.0 / waterDiff // kWh/(m³·m)
-	benchHeadUnit := 0.0042
-
-	var lp model.MonitorPoint
-	h.DB.Where("plant_id = ? AND target = ? AND target_id = ? AND kind = ?", ps.PlantID, "pump", ps.ID, "level").Limit(1).Find(&lp)
-	var lrs []model.MonitorReading
-	if lp.ID > 0 {
-		h.DB.Where("point_id = ? AND ts >= ?", lp.ID, time.Now().Add(-72*time.Hour)).Order("ts").Find(&lrs)
-	}
-	loc, _ := time.LoadLocation("Asia/Shanghai")
-	if loc == nil {
-		loc = time.FixedZone("CST", 8*3600)
-	}
+	// 3) B04 同期累计电表、水表差值；没有表计或完整窗口时保持缺测。
+	now := time.Now()
+	measuredPoints := h.t29dr4ReadPoints([]uint{ps.PlantID}, now)
+	energy := h.t29dr4PumpEnergy(ps, measuredPoints[t29dr4Target{ps.PlantID, "pump", ps.ID}])
 	runRatio := float64(runCount) / math.Max(1, float64(pumpCount))
-	if runRatio == 0 && ps.Kind != "storage" {
-		runRatio = 0.35
-	}
-	var peakKwh, flatKwh, valleyKwh, totalKwh, totalVol, totalCost float64
-	tariffSeries := []gin.H{}
-	for _, x := range lrs {
-		lf := 0.55 + math.Min(0.4, x.Value/10)
-		q := ps.Capacity * runRatio * lf
-		e := q * unitE / 1000 * (1 + 0.15*(1-lf))
-		if ps.Kind == "storage" {
-			q = 0
-			e = math.Max(8, psumAll*0.25)
-		}
-		tag, price := drTariff(x.TS.In(loc).Hour())
-		switch tag {
-		case "峰":
-			peakKwh += e
-		case "谷":
-			valleyKwh += e
-		default:
-			flatKwh += e
-		}
-		totalKwh += e
-		totalVol += q
-		totalCost += e * price
-		tariffSeries = append(tariffSeries, gin.H{
-			"ts": x.TS, "level": drRound2(x.Value), "flow": drRound2(q), "kwh": drRound2(e), "tariff": tag,
-		})
-	}
-	if len(lrs) == 0 {
-		// 测试库或无读数站点给出 24h 确定性基线，标 est
-		baseH := math.Max(18, psumRun)
-		if baseH == 0 {
-			baseH = 22
-		}
-		nowH := time.Now().Truncate(time.Hour)
-		for i := 23; i >= 0; i-- {
-			t := nowH.Add(-time.Duration(i) * time.Hour)
-			tag, price := drTariff(t.In(loc).Hour())
-			e := baseH * (0.75 + 0.35*drHash01(uint64(ps.ID)*5+uint64(i)))
-			q := e / (unitE / 1000)
-			if ps.Kind == "storage" {
-				q = 0
-			}
-			switch tag {
-			case "峰":
-				peakKwh += e
-			case "谷":
-				valleyKwh += e
-			default:
-				flatKwh += e
-			}
-			totalKwh += e
-			totalVol += q
-			totalCost += e * price
-			tariffSeries = append(tariffSeries, gin.H{
-				"ts": t, "level": drRound2(lv), "flow": drRound2(q), "kwh": drRound2(e), "tariff": tag,
-			})
-		}
-	}
-	peakShare := 0.0
-	flatShare := 0.0
-	valleyShare := 0.0
-	if totalKwh > 0 {
-		peakShare = drRound2(peakKwh / totalKwh * 100)
-		flatShare = drRound2(flatKwh / totalKwh * 100)
-		valleyShare = drRound2(valleyKwh / totalKwh * 100)
-	}
-	shiftWindow := "00:00–08:00 谷时段预抽降，11:00–17:00 平段蓄容"
-	estSaveYuan := drRound2(peakKwh * 0.28 * (1.08 - 0.32))
-	tariffAdvice := fmt.Sprintf("峰时段电量占 %.1f%%，建议在 00:00–08:00 谷段执行低液位预抽（预计 72h 可节电费约 %.0f 元；仅作调度建议，不直接启泵）", peakShare, estSaveYuan)
 
 	// 4) B02 调蓄池库容曲线与当前蓄量
 	var storageInfo any
@@ -495,7 +853,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 
 	resp.OK(c, gin.H{
 		"rain_quality": rainQuality,
-		"caliber":      "扬程单耗 = 2.725×H/(η×1000×ΔH) [kWh/(m³·m)]；峰谷电价：峰(8–11/17–22) 1.08、平 0.65、谷(0–8) 0.32 元/kWh；部分泵组电流/频率无实测时按功率估算(est=true)",
+		"caliber":      "扬程单耗 = 同期累计电表差值/(累计水表差值×区间实测平均扬程) [kWh/(m³·m)]；缺表或缺测不排行；分时计量缺失时峰平谷为空",
 		"station":      ps,
 		"forebay": gin.H{
 			"levelM":      drRound2(lv),
@@ -513,28 +871,8 @@ func (h *H) drPumpScada(c *gin.Context) {
 			"valid":       lvSrc == "iot",
 			"quality":     gin.H{"status": lvSrc, "note": "液位来源以 source 为准；推算值不代表现场 SCADA 实测"},
 		},
-		"pumps": pumpsOut,
-		"energy": gin.H{
-			"headM":          drRound2(head),
-			"waterDiffM":     waterDiff,
-			"etaPct":         drRound2(eta * 100),
-			"unitKwhPerKm3":  drRound2(unitE),
-			"headUnitKwh":    math.Round(headUnitKwh*100000) / 100000,
-			"benchHeadUnit":  benchHeadUnit,
-			"totalKwh":       drRound2(totalKwh),
-			"totalVolM3":     drRound2(totalVol),
-			"totalCostYuan":  drRound2(totalCost),
-			"peakKwh":        drRound2(peakKwh),
-			"flatKwh":        drRound2(flatKwh),
-			"valleyKwh":      drRound2(valleyKwh),
-			"peakSharePct":   peakShare,
-			"flatSharePct":   flatShare,
-			"valleySharePct": valleyShare,
-			"shiftWindow":    shiftWindow,
-			"estSaveYuan":    estSaveYuan,
-			"advice":         tariffAdvice,
-			"series":         tariffSeries,
-		},
+		"pumps":  pumpsOut,
+		"energy": energy,
 		"env": gin.H{
 			"tempC":        env.TempC,
 			"humidityPct":  env.Humidity,
@@ -556,7 +894,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 func (h *H) drPumpOverviewExt(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"storages": gin.H{}, "overflows": gin.H{}, "energyRank": []gin.H{}, "prelower": gin.H{}, "tariffSummary": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
+		resp.OK(c, gin.H{"storages": gin.H{}, "overflows": h.t29dr4OverflowSummary(nil, nil, false), "interceptionRatePct": nil, "energyRank": []gin.H{}, "prelower": gin.H{}, "tariffSummary": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
 		return
 	}
 	var stations []model.PumpStation
@@ -643,61 +981,25 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 		storAvailRate = drRound2(storAvail / storCap * 100)
 	}
 
-	// 2) B03 截流与溢流记录
-	var ovs []DrOverflowEvent
-	h.DB.Where("plant_id IN ?", ids).Order("active desc, start_at desc").Find(&ovs)
-	var ovTotalVol float64
-	ovTotalDur, ovActive := 0, 0
-	for _, o := range ovs {
-		ovTotalVol += o.VolumeM3
-		ovTotalDur += o.DurationMin
-		if o.Active {
-			ovActive++
+	// 2) 读取限定厂范围的最新值，幂等落地连续实测事件。
+	measuredPoints := h.t29dr4ReadPoints(ids, time.Now())
+	overflowErr := h.t29dr4SyncOverflows(ids, measuredPoints)
+	overflows := h.t29dr4OverflowSummary(ids, measuredPoints, overflowErr == nil)
+
+	// 3) 只有电表、水表、扬程同一采样时刻且有完整区间才入榜。
+	energyRank := []gin.H{}
+	for _, station := range stations {
+		if station.Kind != "sewage" && station.Kind != "integrated" && station.Kind != "rain" {
+			continue
 		}
-	}
-
-	// 3) B04 扬程单耗排行（kWh/(m³·m)）
-	type devAgg struct {
-		ID         uint
-		Name, Kind string
-		PlantID    uint
-		Hl         float64
-		NRun, N    int64
-	}
-	var rankRows []devAgg
-	h.DB.Raw(`SELECT s.id, s.name, s.kind, s.plant_id, AVG(d.health) AS hl,
-		SUM(CASE WHEN d.status='running' THEN 1 ELSE 0 END) AS n_run, COUNT(d.id) AS n
-		FROM pump_stations s LEFT JOIN devices d ON d.station_type='pump' AND d.station_id=s.id AND d.category='水泵'
-		WHERE s.plant_id IN ? AND s.kind IN ? GROUP BY s.id, s.name, s.kind, s.plant_id`, ids, []string{"sewage", "integrated", "rain"}).Scan(&rankRows)
-
-	energyRank := make([]gin.H, 0, len(rankRows))
-	tariffTop := make([]gin.H, 0, len(rankRows))
-	var sumPeakPct, sumFlatPct, sumValleyPct float64
-	for _, x := range rankRows {
-		head := drPumpHead(x.ID, x.Kind)
-		eta := drPumpEta(x.Hl)
-		ie := 2.725 * head / eta
-		waterDiff := math.Max(2.5, head-0.8)
-		headUnit := ie / 1000.0 / waterDiff
-		benchHeadUnit := 0.0042
-		over := (headUnit/benchHeadUnit - 1) * 100
-		energyRank = append(energyRank, gin.H{
-			"id": x.ID, "name": x.Name, "kind": x.Kind, "plant": names[x.PlantID],
-			"headM": drRound2(head), "waterDiffM": drRound2(waterDiff), "etaPct": drRound2(eta * 100),
-			"intensity": drRound2(ie), "headUnitKwh": math.Round(headUnit*100000) / 100000,
-			"benchHeadUnit": benchHeadUnit, "overPct": drRound2(over), "running": x.NRun, "pumps": x.N,
-		})
-		// B06 分时占比（按站运行状态与负荷估算，与单站同口径）
-		pk := drRound2(26 + drHash01(uint64(x.ID)*43)*28)
-		fl := drRound2(32 + drHash01(uint64(x.ID)*47)*14)
-		vl := drRound2(math.Max(10, 100-pk-fl))
-		sumPeakPct += pk
-		sumFlatPct += fl
-		sumValleyPct += vl
-		tariffTop = append(tariffTop, gin.H{
-			"id": x.ID, "name": x.Name, "kind": x.Kind, "peakSharePct": pk, "flatSharePct": fl, "valleySharePct": vl,
-			"suggest": fmt.Sprintf("建议在 00:00–08:00 谷段预排，预计降低峰电比例 %.0f 个百分点", math.Max(4, pk-30)),
-		})
+		energy := h.t29dr4PumpEnergy(station, measuredPoints[t29dr4Target{station.PlantID, "pump", station.ID}])
+		if energy["valid"] != true {
+			continue
+		}
+		energy["id"], energy["name"], energy["kind"], energy["plantId"], energy["plant"] = station.ID, station.Name, station.Kind, station.PlantID, names[station.PlantID]
+		energy["intensity"] = energy["unitKwhPerKm3"]
+		energy["overPct"], energy["running"], energy["pumps"] = nil, nil, station.PumpCount
+		energyRank = append(energyRank, energy)
 	}
 	sort.Slice(energyRank, func(i, j int) bool {
 		return energyRank[i]["headUnitKwh"].(float64) > energyRank[j]["headUnitKwh"].(float64)
@@ -705,13 +1007,6 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 	if len(energyRank) > 12 {
 		energyRank = energyRank[:12]
 	}
-	sort.Slice(tariffTop, func(i, j int) bool {
-		return tariffTop[i]["peakSharePct"].(float64) > tariffTop[j]["peakSharePct"].(float64)
-	})
-	if len(tariffTop) > 10 {
-		tariffTop = tariffTop[:10]
-	}
-	nStations := math.Max(1, float64(len(rankRows)))
 
 	resp.OK(c, gin.H{
 		"rain_quality": rainQuality,
@@ -724,29 +1019,18 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 			"availRatePct": storAvailRate,
 			"items":        storageItems,
 		},
-		"overflows": gin.H{
-			"totalCount":  len(ovs),
-			"activeCount": ovActive,
-			"totalDurMin": ovTotalDur,
-			"totalVolM3":  drRound2(ovTotalVol),
-			"items":       drPumpOverflowDemoItems(ovs),
-			"source":      "seed",
-			"isDemo":      true,
-			"asOf":        time.Now(),
-			"valid":       false,
-		},
-		"energyRank": energyRank,
+		"overflows":           overflows,
+		"interceptionRatePct": overflows["interceptionRatePct"],
+		"energyRank":          energyRank,
 		"prelower": gin.H{
 			"forecast6hMm": rain.Forecast6h,
 			"note":         "联动未来 6h 降雨预报与调蓄库容曲线，一键生成调度草稿（POST /drainage/dispatch/orders）",
 			"items":        preItems,
 		},
 		"tariffSummary": gin.H{
-			"note":           "谷段 00:00–08:00 (0.32元) / 平段 (0.65元) / 峰段 08:00–11:00,17:00–22:00 (1.08元)；错峰仅出建议不直接启泵",
-			"peakSharePct":   drRound2(sumPeakPct / nStations),
-			"flatSharePct":   drRound2(sumFlatPct / nStations),
-			"valleySharePct": drRound2(sumValleyPct / nStations),
-			"highPeakList":   tariffTop,
+			"note":         "未接入同期分时电表，不估算峰平谷占比或节费建议",
+			"peakSharePct": nil, "flatSharePct": nil, "valleySharePct": nil,
+			"highPeakList": []gin.H{}, "source": "missing", "isDemo": false, "asOf": nil, "valid": false,
 		},
 	})
 }
