@@ -1,7 +1,6 @@
 // T22-4 基础配置 › AI 三页（浅色业务端）：AI 模型与知识 / AI 智能报表 / AI 页面生成
 // 来源：原驾驶舱 AI 中枢 pages/ai 下 Models.jsx、Report.jsx、PageGen.jsx，按业务端列表 + 详情抽屉重组，功能不减
-// 接口直接复用 /api/ai/*（ext_ai.go / handler.go）：数据按当前组织视角与 PlantIDs 过滤；写操作沿用后端系统权限
-//   报表模板删除、保存页面 → report.save；删除页面 → 仅创建人或 admin（前端同样按 /api/biz/me 判断显示）
+// 报表与页面读写接口统一走 /api/biz/config/ai/* 代理（ext_biz_audit_fix.go）：按 PlantIDs 与组织归属隔离，写操作校验 config.edit 并记录 biz_audit_logs
 // 纯函数（口径描述、时间范围、限值映射、CSV 导出、引擎名称）复用 pages/ai/common；图表、表格、组件全部改浅色
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
@@ -9,14 +8,15 @@ import { Chart } from '../../components/ui'
 import { aiApi } from '../ai/api'
 import { CHART_LABEL, dslRows, exportCSV, focusKey, limitMap, rangeText, tm, useEngine, valueCols } from '../ai/common'
 import {
-  useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Empty, Table, Drawer, Input, toast, fmtN, light, BizIcon } from './kit'
+  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Empty, Table, Drawer, Input, toast, fmtN, light, BizIcon } from './kit'
 
 const GREEN = '#16a34a', RED = '#dc2626', ORANGE = '#d97706', BLUE = '#1677ff'
 const ellip = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
 const AL = { color: '#5b6b80', fontSize: 11 }
 
 function GovernanceNotice() {
-  return <div className="biz-alert biz-warn">驾驶舱指标与页面默认只读；AI 页面操作按对应权限白名单开放，由服务端复核并记录安全审计。</div>
+  const { can } = useBiz()
+  return <div className="biz-alert biz-warn">驾驶舱指标与页面默认只读；AI 报表与页面写操作仅向白名单权限（config.edit）开放（{can('config.edit') ? '当前账号可维护 AI 配置' : '当前账号只读'}），由服务端校验 PlantIDs 与归属并记录安全审计。</div>
 }
 
 // ---------------------------------------------------------------- 公共小组件
@@ -285,21 +285,26 @@ const kindOf = n => (n.match(/【(.+?)】/) || [])[1]
 const PRESET = '系统预置'
 
 export function AIReport() {
+  const { me, can } = useBiz()
+  const canEdit = can('config.edit')
   const [qs, setQs] = useQS()
   const plants = usePlants()
   const defsSt = useLoad(() => api.metricDefs(), [])
   const defs = defsSt.data || []
   const limits = useMemo(() => limitMap(defs), [defs])
-  // 首次进入先初始化示例模板（已存在则跳过），之后只取列表
+  // 首次进入且有维护权限时先初始化示例模板（已存在则跳过），之后只取按 PlantIDs 隔离的列表
   const inited = useRef(false)
   const listSt = useLoad(async () => {
-    if (!inited.current) { inited.current = true; await aiApi.reportInit().catch(() => {}) }
-    return api.reports()
-  }, [])
+    if (!inited.current) {
+      inited.current = true
+      if (canEdit) await biz.post('/config/ai/reports/init').catch(() => {})
+    }
+    return biz.get('/config/ai/reports')
+  }, [canEdit])
   const list = listSt.data
   const id = qs('id')
   const cur = list ? (id && list.find(t => String(t.id) === id)) || list.find(t => t.creator === PRESET) || list[0] : null
-  const runSt = useLoad(() => cur ? aiApi.reportExec(cur.id) : Promise.resolve(null), [cur?.id])
+  const runSt = useLoad(() => cur ? biz.post(`/config/ai/reports/${cur.id}/exec`) : Promise.resolve(null), [cur?.id])
   const [act, busy] = useAct()
   const run = runSt.data
   const result = run?.result
@@ -308,22 +313,23 @@ export function AIReport() {
   // 达标判断（有限值的指标）
   const limitCols = (result?.columns || []).filter(c => limits[c.key])
   const compliance = limitCols.length && result ? result.rows.map(r => ({ dim: r.dim, over: limitCols.filter(c => r[c.key] > limits[c.key]).map(c => c.name) })) : null
+  const canDel = t => t.creator !== PRESET && canEdit && (me?.role === 'admin' || (t.creatorId ? t.creatorId === me?.user?.id : t.creator === me?.user?.name))
 
   const del = async (t, e) => {
     e.stopPropagation()
     if (!window.confirm(`删除报表模板「${t.name}」？`)) return
-    const ok = await act(() => aiApi.reportDelete(t.id), '报表模板已删除')
+    const ok = await act(() => biz.post(`/config/ai/reports/${t.id}/delete`), '报表模板已删除')
     if (ok) { if (cur?.id === t.id) setQs({ id: '' }); listSt.reload() }
   }
   const init = async () => {
-    const r = await act(() => aiApi.reportInit())
+    const r = await act(() => biz.post('/config/ai/reports/init'))
     if (!r) return
     listSt.reload()
     toast.ok(r.created ? '已初始化示例模板' : '示例模板已存在')
   }
 
   return <><GovernanceNotice /><div style={{ display: 'grid', gridTemplateColumns: '360px minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
-    <Card flush title="报表模板" ext={<><span className="biz-muted">{list?.length ?? 0} 个</span><Btn sm disabled={busy} onClick={init}>初始化示例模板</Btn></>}>
+    <Card flush title="报表模板" ext={<><span className="biz-muted">{list?.length ?? 0} 个</span>{canEdit && <Btn sm disabled={busy} onClick={init}>初始化示例模板</Btn>}</>}>
       {!list ? <Loading st={listSt} /> : !list.length ? <Empty text="暂无报表模板" /> : list.map(t => {
         const k = kindOf(t.name)
         let tq = {}; try { tq = JSON.parse(t.dsl) } catch { /* noop */ }
@@ -335,7 +341,7 @@ export function AIReport() {
             <div className="biz-li-sub" style={{ whiteSpace: 'normal' }}>{t.prompt}</div>
             <div className="biz-muted" style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap' }}><span>{rangeText(tq.timeRange)}</span><span>{CHART_LABEL[tq.chart] || ''}</span><span>{t.creator}</span></div>
           </div>
-          {t.creator !== PRESET && <div className="biz-li-side"><Btn sm kind="link" disabled={busy} onClick={e => del(t, e)}>删除</Btn></div>}
+          {canDel(t) && <div className="biz-li-side"><Btn sm kind="link" disabled={busy} onClick={e => del(t, e)}>删除</Btn></div>}
         </div>
       })}
       <div className="biz-muted" style={{ fontSize: 12, padding: '10px 16px', lineHeight: 1.7, borderTop: '1px solid #eef2f6' }}>在“智能问数”中对任一回答点击“保存为报表”，即可沉淀为模板。模板保存的是查询口径而非 SQL，运行时按当前组织视角与数据权限重新取数，相对时间自动滚动。</div>
@@ -383,7 +389,8 @@ const EXAMPLES = ['做一个金湖厂出水水质监控页', '各厂能耗对比
 const TYPE = { kpi: '指标卡', line: '趋势图', bar: '柱状图', rank: '排名图', table: '数据表' }
 
 export function AIPage() {
-  const { me } = useBiz()
+  const { me, can } = useBiz()
+  const canEdit = can('config.edit')
   const [prompt, setPrompt] = useState(EXAMPLES[0])
   const [gen, setGen] = useState(null) // {spec, checks, mode, confidence, ms, prompt, saved}
   const [busy, setBusy] = useState(false)
@@ -395,26 +402,33 @@ export function AIPage() {
   const [act, acting] = useAct()
   const defsSt = useLoad(() => api.metricDefs(), [])
   const limits = useMemo(() => limitMap(defsSt.data), [defsSt.data])
-  const pagesSt = useLoad(() => aiApi.pages().catch(() => []), [])
+  const pagesSt = useLoad(() => biz.get('/config/ai/pages').catch(() => []), [])
   const pages = pagesSt.data
-  // 删除：仅创建人或 admin（后端 aiPageDelete 同样校验）
-  const canDel = pg => pg.creator === me?.user?.name || me?.role === 'admin'
+  // 删除/修改：需 config.edit 且仅创建人或 admin（后端 aiPageDelete / t29b1PageUpdate 同样校验）
+  const canDel = pg => canEdit && (me?.role === 'admin' || (pg.creatorId ? pg.creatorId === me?.user?.id : pg.creator === me?.user?.name))
 
   const generate = async p => {
     const q = (p ?? prompt).trim()
     if (!q || busy) return
     setPrompt(q); setBusy(true); setErr(''); setMsg(''); setCurId(null)
     try {
-      const r = await aiApi.pageGen(q)
+      const r = await biz.post('/config/ai/page/gen', { prompt: q })
       await new Promise(ok => setTimeout(ok, 600))
       setGen({ ...r, prompt: q }); setName(r.spec.title)
     } catch (e) { setGen(null); setErr(e.message) } finally { setBusy(false) }
   }
   const save = async () => {
     try {
-      const pg = await aiApi.pageSave({ name: name.trim(), prompt: gen.prompt, spec: JSON.stringify(gen.spec) })
+      const pg = await biz.post('/config/ai/pages', { name: name.trim(), prompt: gen.prompt, spec: JSON.stringify(gen.spec) })
       setMsg(`✓ 已保存「${pg.name}」`); setCurId(pg.id); pagesSt.reload()
     } catch (e) { setMsg('保存失败：' + e.message) }
+  }
+  const update = async () => {
+    if (!curId || !name.trim()) return
+    try {
+      const pg = await biz.put(`/config/ai/pages/${curId}`, { name: name.trim(), prompt: gen.prompt, spec: JSON.stringify(gen.spec) })
+      setMsg(`✓ 已更新「${pg.name}」`); setGen(g => g ? { ...g, saved: pg, spec: JSON.parse(pg.spec) } : g); pagesSt.reload()
+    } catch (e) { setMsg('更新失败：' + e.message) }
   }
   const open = pg => {
     try { const sp = JSON.parse(pg.spec); setGen({ spec: sp, prompt: pg.prompt, saved: pg }); setCurId(pg.id); setName(pg.name); setMsg(''); setErr('') } catch { setErr('页面配置损坏') }
@@ -422,7 +436,7 @@ export function AIPage() {
   const del = async (pg, e) => {
     e.stopPropagation()
     if (!window.confirm(`删除页面「${pg.name}」？`)) return
-    const ok = await act(() => aiApi.pageDelete(pg.id), '页面已删除')
+    const ok = await act(() => biz.post(`/config/ai/pages/${pg.id}/delete`), '页面已删除')
     if (ok) { pagesSt.reload(); if (curId === pg.id) { setGen(null); setCurId(null) } }
   }
 
@@ -464,7 +478,8 @@ export function AIPage() {
     <Card title="页面预览" ext={sp ? <>
       <Input value={name} onChange={setName} style={{ width: 240 }} placeholder="页面名称" />
       <Btn sm onClick={() => setShowJson(!showJson)}>{showJson ? '隐藏' : '查看'}页面 JSON</Btn>
-      {gen.checks && <Btn sm kind="pri" disabled={!okAll || !name.trim()} onClick={save}>保存页面</Btn>}
+      {gen.checks && canEdit && <Btn sm kind="pri" disabled={!okAll || !name.trim()} onClick={save}>保存页面</Btn>}
+      {!gen.checks && gen.saved && canDel(gen.saved) && <Btn sm kind="pri" disabled={!name.trim() || acting} onClick={update}>更新页面</Btn>}
       {msg && <span style={{ color: msg.startsWith('✓') ? GREEN : RED, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 4 }}>{msg.startsWith('✓') && <BizIcon n="checkCircle" s={14} />}{msg.replace(/^✓ ?/, '')}</span>}
     </> : <PageAbility nav2="页面生成" />}>
       {busy ? <div className="biz-loading" style={{ padding: '80px 0' }}><div style={{ fontSize: 16, color: '#102a4c', marginBottom: 8 }}>正在理解需求并编排组件…</div>

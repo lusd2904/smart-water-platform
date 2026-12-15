@@ -1,12 +1,11 @@
-// T24-B 预警处置 › 研判报告复核签发（从驾驶舱 ai/Agent.jsx 迁入：签发属写操作，统一在业务系统办理）
-// 仅 AI 来源预警展示。接口复用 AI 中枢 /api/ai/agent/*（只读复用 pages/ai/api.js，不新增封装）：
-//   研判结果  GET  /api/ai/agent/alarms/:id        → agent / conclusion / confidence
-//   签发      POST /api/ai/agent/alarms/:id/sign   → { agent, conclusion, confidence, opinion, verdict, woCode }
-//   历史记录  GET  /api/ai/agent/reports?alarmId=  → 该预警的历史签发（后端按 id 倒序，最多 50 条）
-// 权限：后端 sign 接口仅校验厂站数据范围，无按钮权限码；前端按钮显隐由调用方沿用预警页现有判断（work.alarm 且预警未关闭）。
+// T24-B 预警处置 › 研判报告复核签发（统一走 /api/biz/work/agent/* 代理，受 work.alarm 权限与 bizAudit 审计约束）
+// 仅 AI 来源预警展示。接口：
+//   研判结果  GET  /api/biz/work/agent/alarms/:id        → agent / conclusion / confidence
+//   签发      POST /api/biz/work/agent/alarms/:id/sign   → { agent, conclusion, confidence, opinion, verdict, woCode }
+//   历史记录  GET  /api/biz/work/agent/reports?alarmId=  → 该预警的历史签发（后端按 id 倒序，最多 50 条）
+// 权限：后端 sign 接口校验 PlantIDs 与 work.alarm 按钮权限；前端按钮显隐由调用方沿用预警页现有判断（work.alarm 且预警未关闭）。
 import React, { useState } from 'react'
-import { aiApi } from '../../ai/api'
-import { useLoad, useAct, Btn, Tag, Area, Tabs, Loading, Empty, fmtT } from '../kit'
+import { biz, useLoad, useAct, Btn, Tag, Area, Tabs, Loading, Empty, fmtT } from '../kit'
 import './agentSign.css'
 
 const VERDICT = [['agree', '同意签发', 'green'], ['revise', '修改后签发', 'orange'], ['reject', '驳回', 'red']]
@@ -14,8 +13,8 @@ const vInfo = v => VERDICT.find(x => x[0] === v)
 
 export default function AgentSign({ alarmId, woCode, canSign, onSigned }) {
   // 无签发权限时不触发研判，只读取历史记录
-  const ana = useLoad(() => (canSign ? aiApi.agentAnalyze(alarmId) : Promise.resolve(null)), [alarmId, canSign])
-  const rep = useLoad(() => aiApi.agentReports({ alarmId }), [alarmId])
+  const ana = useLoad(() => (canSign ? biz.get(`/work/agent/alarms/${alarmId}`) : Promise.resolve(null)), [alarmId, canSign])
+  const rep = useLoad(() => biz.get('/work/agent/reports', { alarmId }), [alarmId])
   const [verdict, setVerdict] = useState('agree')
   const [opinion, setOpinion] = useState('')
   const [run, busy] = useAct()
@@ -24,7 +23,7 @@ export default function AgentSign({ alarmId, woCode, canSign, onSigned }) {
 
   const submit = async () => {
     if (!a) return
-    const r = await run(() => aiApi.agentSign(alarmId, {
+    const r = await run(() => biz.post(`/work/agent/alarms/${alarmId}/sign`, {
       agent: a.agent, conclusion: a.conclusion, confidence: a.confidence,
       opinion, verdict, woCode: woCode || '',
     }), '研判报告已签发')

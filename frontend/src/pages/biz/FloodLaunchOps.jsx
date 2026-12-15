@@ -1,7 +1,6 @@
-// 防汛启动单确认、撤销与解除统一在业务系统办理。
+// 防汛启动单确认、撤销与解除统一在业务系统办理（走 /api/biz/safety/flood/* 代理并记录审计）。
 import React from 'react'
-import { dapi } from '../drainage/api'
-import { useLoad, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Table, fmtT } from './kit'
+import { biz, useLoad, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Table, fmtT } from './kit'
 
 const STATUS = {
   draft: ['orange', '待确认'],
@@ -17,15 +16,15 @@ const ts = value => value ? fmtT(value) : '--'
 const LEVEL = { 1: 'Ⅰ级', 2: 'Ⅱ级', 3: 'Ⅲ级', 4: 'Ⅳ级' }
 
 export default function FloodLaunchOps() {
-  const list = useLoad(() => dapi.floodLaunches(), [])
+  const list = useLoad(() => biz.get('/safety/flood/launches'), [])
   const [run, busy] = useAct()
   const { can } = useBiz()
   const rows = list.data || []
   const counts = rows.reduce((out, item) => { out[item.status] = (out[item.status] || 0) + 1; return out }, {})
-  const allowed = can('workorder.create')
+  const allowed = can('safety.flood.edit')
   const move = (item, status, label) => {
     if (!allowed || busy || list.loading || list.error || !NEXT[item.status]?.some(([next]) => next === status)) return
-    run(() => dapi.floodLaunchUpdate(item.batch, status), item.batch + ' · ' + label + '完成')
+    run(() => biz.post(`/safety/flood/launches/${encodeURIComponent(item.batch)}/status`, { status }), item.batch + ' · ' + label + '完成')
       .then(ok => ok && list.reload())
   }
   const actions = item => (NEXT[item.status] || []).filter(() => allowed)
@@ -51,7 +50,7 @@ export default function FloodLaunchOps() {
         </span> },
       ]} empty="暂无防汛启动单" />}
     </Card>
-    {!allowed && <div className="biz-alert biz-warn" style={{ marginTop: 12 }}>办理需要 workorder.create 权限。</div>}
+    {!allowed && <div className="biz-alert biz-warn" style={{ marginTop: 12 }}>办理需要 safety.flood.edit 权限。</div>}
     <div className="biz-muted" style={{ marginTop: 8 }}>驾驶舱生成待办；所有启动状态变更在此办理。</div>
   </>
 }
