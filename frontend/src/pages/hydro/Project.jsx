@@ -1,9 +1,9 @@
-import P5BPanel from '../drainage/P5BPanel'
 // 水利工程运行管理（T23 C4：A 范式）：全屏工程一张图（按安全类别着色，点击工程看档案气泡）+ 顶部 5 KPI
 // 左栏：工程风险排名（按类型筛选）/ 各单位巡检与资金执行 / 建成年代；右栏：安全类别与工程类型构成 / 安全鉴定到期
 // 工程台账、巡检记录深链业务系统（/biz/equip/ledger、/biz/equip/inspect），驾驶舱只读
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；工程为圆点图层（按安全类别 HYD_SAFE 着色，类别越高越靠上），选中另起描边环图层
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import P5BPanel from '../drainage/P5BPanel'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, HudStage, HudCols } from '../../components/hud'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -19,6 +19,7 @@ import { useSupMap3D, useSupFit3D } from '../supply/stage3d'
 import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { HYD_SAFE, hydLoading } from './common'
+import { Y11Kpis, Y11Left, Y11Right } from './Y11Dashboard'
 
 const KINDS = [['', '全部'], ['水库', '水库'], ['水闸', '水闸'], ['泵站', '泵站'], ['堤防', '堤防']]
 const safeTag = s => <HudTag c={HYD_SAFE[s]?.[2] || 'gray'}>{HYD_SAFE[s]?.[0] || '--'}</HudTag>
@@ -31,12 +32,14 @@ const DamSafety3D = lazy(() => import('./safety3d/DamSafety3D'))
 
 export default function Project() {
   const ov = useApi(() => hydApi.project(), [])
+  const y11 = useApi(() => hydApi.y11(), [])
   const sf = useApi(() => hydF1Api.safety(), [])
   const perm = usePerm(hydApi.perm)
   const [pid, setPid] = useState(null)
   const [scenePointId, setScenePointId] = useState(undefined)
   const [skind, setSkind] = useState('')
   const [view, setView] = useState('map')
+  const [mode, setMode] = useState('project')
   const d = ov.data
   const k = d?.kpi || {}
   const [kind, setKind] = useState('')
@@ -172,20 +175,24 @@ export default function Project() {
     <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
   </div>
 
-  if (view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+  if (mode === 'project' && view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
     <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={scenePointId === undefined ? curP?.id : scenePointId} onPickPoint={pickPoint} /></Suspense>
     <button type="button" className="hyd-3d-pill" data-blockers="" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
   </div>
   return <HudStage bg={<Map3D m={m} />}>
-    <div className="sup-a-top">{kpis}</div>
-    <HudCols left={left} right={right} top={112} />
-    <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />
-    <SupFloat pos="tl">
+    <div className="sup-a-top">{mode === 'project' ? kpis : <Y11Kpis state={y11} />}</div>
+    <div className="hyd-y11-toolbar" role="group" aria-label="工程与河湖态势切换">
+      {[[ 'project', '工程运行' ], [ 'y11', '河湖四乱与河长问题' ]].map(([value, title]) => <button type="button" key={value} className={'hud-btn sm' + (mode === value ? ' primary' : '')} aria-pressed={mode === value} onClick={() => { setMode(value); setView('map'); setPop(false) }}>{title}</button>)}
+      {mode === 'y11' && <span className="sup-mute">只读态势 · 派单、整改与销号在业务系统办理</span>}
+    </div>
+    <HudCols key={mode} left={mode === 'project' ? left : <Y11Left state={y11} />} right={mode === 'project' ? right : <Y11Right state={y11} />} top={156} />
+    {mode === 'project' && <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />}
+    {mode === 'project' && <SupFloat pos="tl" style={{ top: 168 }}>
       <div className="row"><button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🔬 大坝安全 3D 监测' : '🗺️ 工程分布'}</button></div>
       <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
       <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
       <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 大坝类别与超期年数按《水库大坝安全鉴定办法》</div>
-    </SupFloat>
+    </SupFloat>}
     {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
       onClose={() => setPop(false)} rows={[
         ['安全类别 · 风险分', `${HYD_SAFE[cur.safetyClass]?.[0] || '--'} · ${fmt(cur.score, 1)}`, HYD_SAFE[cur.safetyClass]?.[1]],

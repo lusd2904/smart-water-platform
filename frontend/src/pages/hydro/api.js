@@ -18,4 +18,5 @@ export const hydApi = {
   floodLaunch: body => http.post('/hydro/flood/responses', body),
   floodUpdate: (id, body) => http.patch(`/hydro/flood/responses/${id}`, body),
   project: () => http.get('/hydro/project/overview'),
+  y11: () => http.get('/hydro/project/y11'),
 }

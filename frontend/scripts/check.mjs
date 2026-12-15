@@ -1103,3 +1103,28 @@ async function checkT26Fix17d() {
   requireMatch(panel, /灌区台账待接入/, '灌区演示态势不伪装成正式业务台账')
   return 'T26-FIX-17d：灌区指标可追溯、物资业务态势与空态深链检查通过'
 }
+
+async function checkT26Fix15c() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [project, api, dashboard] = await Promise.all([
+    read('src/pages/hydro/Project.jsx'),
+    read('src/pages/hydro/api.js'),
+    read('src/pages/hydro/Y11Dashboard.jsx'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-15c 不变量失败：' + label) }
+  requireMatch(project, /hydApi\.y11\(\)[\s\S]*mode === 'project' \? left : <Y11Left state=\{y11\} \/>/, '工程页接入独立河湖态势视图')
+  requireMatch(api, /http\.get\('\/hydro\/project\/y11'\)/, '前端 Y11 请求路径')
+  requireMatch(dashboard, /data\?\.typeDistribution[\s\S]*data\?\.overdueList[\s\S]*data\?\.riskBySection[\s\S]*data\?\.riskByOwner[\s\S]*data\?\.trend/, '视图读取类型、逾期、河段、河长和趋势聚合')
+  requireMatch(dashboard, /data\?\.source === 'demo'[\s\S]*data\?\.quality === 'demo'[\s\S]*演示数据/, '演示数据来源与质量标识可见')
+  for (const label of ['四乱存量', '河长巡查问题', '逾期未销号', '河段风险', '责任河长', '演示数据', '/biz/safety/hazards']) {
+    if (!dashboard.includes(label)) throw new Error('T26-FIX-15c 不变量失败：缺少前端态势或业务深链：' + label)
+  }
+  return 'T26-FIX-15c：Y11 视图、聚合字段、演示标识与业务深链检查通过'
+}
+
+try {
+  process.stdout.write('质检通过：' + await checkT26Fix15c() + '\n')
+} catch (error) {
+  process.stderr.write('质检失败：' + error.message + '\n')
+  process.exitCode = 1
+}
