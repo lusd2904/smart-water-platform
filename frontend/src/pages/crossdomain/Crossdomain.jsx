@@ -5,8 +5,22 @@ import Map3D from '../../components/map3d/Map3D'
 import { addLineLayer, addPointLayer, bindInteraction, EMPTY_FC, escapeHtml, fc, pointFeature, setData, setVisible } from '../../components/map3d/layers'
 import { applyCity3DStyle } from '../../components/map3d/scene3d'
 import { useMap3D } from '../../components/map3d/useMap3D'
+import StormSimBar from '../../components/twin3d/StormSimBar'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
 import { crossdomainApi } from './api'
 import './crossdomain.css'
+
+function stormReadout(state) {
+  const preset = STORM_PRESETS.find(item => item.key === state.preset)
+  const label = preset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '大暴雨' : state.rainMmH >= 8 ? '中雨' : '晴天基准')
+  const tip = state.rainMmH >= 70 ? '全城联排情景，地图已切暴雨光照' : state.rainMmH >= 35 ? '暴雨光照与径流为本地情景' : state.rainMmH >= 8 ? '地图转阴，径流提示为本地情景' : '地图保持晴空，实况指标仍来自接口'
+  return label + ' · ' + Math.round(state.rainMmH) + ' mm/h · ' + tip
+}
+
+function StormCallout() {
+  const { state } = useStormSim()
+  return <div className="cd-storm-callout" role="status">本地暴雨推演 · {stormReadout(state)} · 不改写接口口径</div>
+}
 
 const NODE_COLORS = ['match', ['get', 'type'], 'source', '#58a6ff', 'raw_pump', '#38bdf8', 'water_plant', '#2dd4bf', 'user_zone', '#a78bfa', 'pumphouse', '#fbbf24', 'plant', '#22d3a6', 'pump', '#fb923c', 'storage', '#c084fc', 'cso', '#fb7185', 'outfall', '#f472b6', '#94a3b8']
 const NODE_NAMES = { source: '水源', raw_pump: '原水泵站', water_plant: '水厂', user_zone: '供水分区', pumphouse: '二供泵房', plant: '污水厂', pump: '排水泵站', storage: '调蓄池', cso: '溢流口', outfall: '排口' }
@@ -61,12 +75,12 @@ function NetworkMap({ data, visible, onPick, fitKey }) {
     if (!m.ready || !data?.nodes?.length || fittedRef.current === fitKey) return
     const coords = data.nodes.filter(hasCoord).map(node => [Number(node.lng), Number(node.lat)])
     if (coords.length) {
-      m.fitPoints(coords, { pad: [180, 390, 90, 345], maxZoom: 11.5 })
+      m.fitPoints(coords, { pad: [96, 310, 188, 310], maxZoom: 11.5 })
       fittedRef.current = fitKey
     }
   }, [m.ready, data, fitKey])
 
-  return <Map3D m={m} right={380} bottom={62} />
+  return <Map3D m={m} right={304} bottom={28} />
 }
 
 function Metric({ label, value, unit, tone, note }) {
@@ -88,6 +102,7 @@ export default function Crossdomain() {
   const [refresh, setRefresh] = useState(0)
   const [visible, setVisible] = useState({ supply: true, drainage: true })
   const [selected, setSelected] = useState(null)
+  const [legendOpen, setLegendOpen] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     let active = true, pending = false
@@ -136,7 +151,7 @@ export default function Crossdomain() {
       </div>
       <p className="cd-footnote">{balance.note || '供水与污水统计范围和时间覆盖不同，比例仅作态势参考。'}</p>
       <div className="cd-chain">{[['01', '水源与取水', 'source'], ['02', '制水与出厂', 'water_plant'], ['03', '管网与用户', 'user_zone'], ['04', '污水厂与排口', 'plant']].map(([step, label, type]) => <div className="cd-chain-row" key={step}><b>{step}</b><span>{label}</span><strong>{nodes.filter(n => n.type === type || (type === 'plant' && n.domain === 'drainage')).length}</strong><i /></div>)}</div>
-      <div className="cd-panel-foot"><span className="cd-demo">供水数据：演示</span><span>比例非闭合水量平衡</span></div>
+      <div className="cd-panel-foot"><span className="cd-demo">供水数据：演示</span><span>比例非闭合水量平衡</span><span className="cd-source-note">供水为 ext_seed 演示数据；排水复用监测库、拓扑与既有估算，现场采集链路未核验。未关联的跨域关系不补画。</span></div>
     </aside>
 
     <aside className="cd-right cd-panel">
@@ -150,7 +165,19 @@ export default function Crossdomain() {
 
     {data && nodes.length === 0 && <div className="cd-empty-map"><b>当前组织范围暂无厂站或管网数据</b><span>切换组织范围，或稍后刷新态势数据。</span></div>}
     {selectedNode && <div className="cd-node-card"><button aria-label="关闭节点信息" onClick={() => setSelected(null)}>×</button><small>{NODE_NAMES[selectedNode.type] || '厂站节点'}</small><b>{selectedNode.name}</b><StatusTag value={selectedNode.status} />{selectedMetrics.map(([key, value]) => <span key={key}>{METRICS[key][0]} {fmt(value, 1)} {METRICS[key][1]}</span>)}<span>{selectedNode.dataSource === 'demo' ? '演示数据' : selectedNode.dataSource === 'real' ? '数据库测点' : '数据源未标注'}</span><button onClick={() => navigate(selectedNode.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch')}>查看驾驶舱 ↗</button></div>}
-    <div className="cd-map-legend"><span><i className="supply" />供水与用户</span><span><i className="drainage" />排水与厂站</span><span>点色区分设施类型</span></div>
-    <div className="cd-source-note">供水为 ext_seed 演示数据；排水复用监测库、拓扑与既有估算，现场采集链路未核验。未关联的跨域关系不补画。</div>
+    <div className="cd-center-dock">
+      <div className="cd-compare" aria-label="供排水实况对比">
+        <span>供水<strong>{fmt(balance.supplyM3h)}</strong><small>m³/h</small></span>
+        <span>污水<strong>{fmt(balance.wastewaterM3h)}</strong><small>m³/h</small></span>
+        <span>污水/供水<strong>{fmt(balance.wastewaterSupplyRatioPct, 1)}</strong><small>%</small></span>
+        <em>接口实况</em>
+        <button type="button" className={'cd-legend-btn' + (legendOpen ? ' on' : '')} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
+        {legendOpen && <div className="cd-legend-pop" role="list"><span><i className="supply" />供水与用户</span><span><i className="drainage" />排水与厂站</span><span>点色区分设施类型</span></div>}
+      </div>
+      <div className="cd-storm">
+        <StormCallout />
+        <StormSimBar scope="city" compact />
+      </div>
+    </div>
   </div>
 }

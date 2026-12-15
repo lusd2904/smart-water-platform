@@ -1,14 +1,54 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+import StormSimBar from '../../components/twin3d/StormSimBar'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
 
 // 厂站分布地图：MapLibre 三维底座（Map3D）+ circle 点图层（T24-D 由 Leaflet 迁移）
 // items: [{ id, name, lat, lng, size(0-1), color, label, popup(html), onEnter }]
 // fitPad：沿用 Leaflet 语义 { paddingTopLeft:[左,上], paddingBottomRight:[右,下] }，转换为 m.fitPoints 的 pad [上,右,下,左]
 // 厂名标签：底座没有字体 glyphs，不建 DOM marker，改为 hover 提示；点击弹出详情（沿用 items[].popup 与 onEnter）
 const padOf = p => p ? [p.paddingTopLeft?.[1] ?? 250, p.paddingBottomRight?.[0] ?? 470, p.paddingBottomRight?.[1] ?? 110, p.paddingTopLeft?.[0] ?? 470] : undefined
+const PLANT_LEGEND = [['#3ff2ff', '常态'], ['#ffc53d', '关注'], ['#ff4d4f', '告警']]
+const PM_STYLE = `
+.pm-gis { container-type: size; }
+.pm-dock { position: absolute; z-index: 8; left: 50%; top: 54%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 36px)); max-height: calc(100% - 20px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.pm-dock > * { pointer-events: auto; }
+.pm-callout { overflow: hidden; padding: 5px 10px; border-radius: 10px; color: #e7fbff; background: rgba(6, 22, 40, .72); border: 1px solid rgba(125, 211, 252, .4); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; backdrop-filter: blur(14px); }
+.pm-legend { position: relative; align-self: flex-start; }
+.pm-legend > button { border: 1px solid rgba(166, 222, 255, .4); border-radius: 9px; padding: 4px 10px; background: rgba(6, 22, 40, .72); color: #e7f7ff; font: inherit; font-size: 12px; cursor: pointer; backdrop-filter: blur(12px); }
+.pm-legend > button.on { border-color: rgba(103, 232, 249, .72); }
+.pm-legend-pop { position: absolute; left: 0; top: calc(100% + 6px); display: flex; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(166, 222, 255, .38); background: rgba(6, 20, 38, .84); color: #e7f3fb; font-size: 12px; white-space: nowrap; backdrop-filter: blur(14px); }
+.pm-legend-pop span { display: inline-flex; align-items: center; gap: 5px; }
+.pm-legend-pop i { width: 8px; height: 8px; border-radius: 50%; }
+.pm-dock .storm-sim-bar, .pm-dock .storm-sim-bar.is-compact { position: relative; left: auto; right: auto; bottom: auto; width: 100%; max-width: 100%; transform: none; }
+@container (max-height: 460px) {
+  .pm-dock { top: 8px; transform: translateX(-50%); width: min(720px, calc(100% - 16px)); }
+  .pm-dock .storm-sim-footnote { display: none; }
+}
+`
+
+function stormReadout(state) {
+  const preset = STORM_PRESETS.find(item => item.key === state.preset)
+  const label = preset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '大暴雨' : state.rainMmH >= 8 ? '中雨' : '晴天基准')
+  const tip = state.rainMmH >= 70 ? '厂站联排情景，地图已切暴雨光照' : state.rainMmH >= 35 ? '暴雨光照为本地情景' : state.rainMmH >= 8 ? '地图转阴，负荷提示为本地情景' : '地图保持晴空，厂站指标仍来自接口'
+  return label + ' · ' + Math.round(state.rainMmH) + ' mm/h · ' + tip
+}
+
+function PlantStormDock() {
+  const { state } = useStormSim()
+  const [legendOpen, setLegendOpen] = useState(false)
+  return <div className="pm-dock">
+    <div className="pm-callout" role="status">本地暴雨推演 · {stormReadout(state)} · 不改写接口口径</div>
+    <div className="pm-legend">
+      <button type="button" className={legendOpen ? 'on' : ''} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
+      {legendOpen && <div className="pm-legend-pop" role="list">{PLANT_LEGEND.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}<span>圆点大小约等于规模</span></div>}
+    </div>
+    <StormSimBar scope="dispatch" compact />
+  </div>
+}
 
 export default function PlantMap({ items, height = '100%', fitPad }) {
   const m = useMap3D({ center: [120.65, 31.32], zoom: 10.5 })
@@ -56,5 +96,5 @@ export default function PlantMap({ items, height = '100%', fitPad }) {
     // eslint-disable-next-line
   }, [ready, map, items])
 
-  return <div className='ck-map-wrap' style={{ height }}><Map3D m={m} /></div>
+  return <div className='ck-map-wrap pm-gis' style={{ height }}><style>{PM_STYLE}</style><Map3D m={m} /><PlantStormDock /></div>
 }

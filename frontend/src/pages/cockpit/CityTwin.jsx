@@ -8,6 +8,8 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, addExtrusionLayer, addPolygonLayer, startFlow, bindInteraction, linesToFC, circlePolygon, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+import StormSimBar from '../../components/twin3d/StormSimBar'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
 import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import CityChain from './pro/CityChain'
@@ -21,7 +23,42 @@ import './cockpit.css'
 // 管网：改用 GET /api/netgeo/lines（按拓扑串链，干管连贯），视窗外扩 10%，AbortController 取消过期请求
 // 三维：污水厂 = 柱高按设计规模；片区 = 柱高按内涝热力；其余设备为 circle 点图层；片区名/厂名无字体 glyphs，改为 hover 提示
 const BUDGET = 8000
-const KPI_H = 96, GAP = 14, COL_W = 410, TL_BOTTOM = 58 // TL_BOTTOM：回放条底边让出全局 AI 提问条（bottom 18 + 高 44）
+const KPI_H = 96, GAP = 12, COL_W = 320, TL_BOTTOM = 58, TL_H = 150 // TL_BOTTOM：回放条底边让出全局 AI 提问条（bottom 18 + 高 44）
+const MAP_PAD = [268, 372, 372, 372]
+const CITY_GIS_STYLE = `
+.ck-gis-tune .hud-panel {
+  background: linear-gradient(180deg, rgba(255,255,255,.07), transparent 22%), linear-gradient(165deg, rgba(8, 24, 44, .62), rgba(4, 14, 28, .46));
+  border-color: rgba(166, 222, 255, .34);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 16px 36px rgba(0,0,0,.32);
+}
+.ck-gis-tune .hud-kpi {
+  background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 40%), linear-gradient(160deg, rgba(8, 26, 48, .7), rgba(5, 16, 32, .48));
+  border-color: rgba(166, 222, 255, .34);
+}
+.ck-gis-tune .hud-kpi-val, .ck-gis-tune .hud-kv-item .v, .ck-gis-tune .ck-tl-t b { text-shadow: 0 0 14px rgba(103, 232, 249, .28); }
+.ck-gis-tune .hud-panel-h { height: 40px; padding: 0 12px; }
+.ck-gis-tune .hud-panel-b { padding: 8px 12px; }
+.ck-gis-tune .ck-tree-i { line-height: 24px; font-size: 12px; }
+.ck-gis-tune .ck-tw-status { flex-wrap: wrap; white-space: normal; max-width: 440px; justify-content: flex-end; row-gap: 4px; }
+.ck-gis-legend { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.ck-gis-legend > button { border: 1px solid rgba(166, 222, 255, .4); border-radius: 9px; padding: 5px 10px; background: rgba(6, 22, 40, .72); color: #e7f7ff; font: inherit; font-size: 12px; cursor: pointer; backdrop-filter: blur(14px); }
+.ck-gis-legend > button.on { border-color: rgba(103, 232, 249, .72); }
+.ck-gis-legend-pop { display: grid; gap: 4px; max-width: 168px; padding: 8px 10px; border-radius: 12px; border: 1px solid rgba(166, 222, 255, .36); background: rgba(6, 20, 38, .78); color: #e7f3fb; font-size: 12px; backdrop-filter: blur(16px); }
+.ck-gis-legend-pop span { display: flex; align-items: center; gap: 6px; }
+.ck-gis-legend-pop i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ck-storm-callout { overflow: hidden; padding: 5px 10px; border-radius: 10px; color: #e7fbff; background: rgba(8, 40, 64, .72); border: 1px solid rgba(103, 232, 249, .35); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.ck-storm-dock .storm-sim-bar, .ck-storm-dock .storm-sim-bar.is-compact { position: relative; left: auto; right: auto; bottom: auto; width: 100%; max-width: 100%; transform: none; }
+`
+function stormReadout(state) {
+  const preset = STORM_PRESETS.find(item => item.key === state.preset)
+  const label = preset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '大暴雨' : state.rainMmH >= 8 ? '中雨' : '晴天基准')
+  const tip = state.rainMmH >= 70 ? '全城联排情景，地图已切暴雨光照' : state.rainMmH >= 35 ? '暴雨光照与积水提示为本地情景' : state.rainMmH >= 8 ? '地图转阴，径流提示为本地情景' : '地图保持晴空，回放与图层仍来自接口'
+  return label + ' · ' + Math.round(state.rainMmH) + ' mm/h · ' + tip
+}
+function StormCallout() {
+  const { state } = useStormSim()
+  return <div className="ck-storm-callout" role="status">本地暴雨推演 · {stormReadout(state)} · 不改写接口口径</div>
+}
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const PLANT_H_SCALE = 100 // 柱高(m) = 设计规模(万m³/d) × 100
 const ZONE_H_SCALE = 30 // 柱高(m) = 内涝热力(0-100) × 30
@@ -107,6 +144,7 @@ export default function CityTwin() {
   const [mapView, setMapView] = useState('gis')
   const [mapM, setMapM] = useState(null)
   const [chainLayer, setChainLayer] = useState('drain')
+  const [legendOpen, setLegendOpen] = useState(false)
 
   const onMap = useCallback(next => setMapM(next), [])
   const m = mapM || {}
@@ -180,7 +218,7 @@ export default function CityTwin() {
   useEffect(() => {
     if (!ready || !map || !sum) return
     const all = [...(sum.plants || []).map(p => [p.lng, p.lat]), ...(sum.zones || []).map(z => [z.lng, z.lat])].filter(p => p[0] && p[1])
-    if (all.length) m.fitPoints?.(all, { maxZoom: 13 })
+    if (all.length) m.fitPoints?.(all, { pad: MAP_PAD, maxZoom: 13 })
     setSel(null); setPlantHL(null)
     // eslint-disable-next-line
   }, [ready, map, sum])
@@ -283,7 +321,7 @@ export default function CityTwin() {
     setData(map, 'hl', linesToFC(plantHL.lines.map(([id, d, c], i) => [id ?? i, 'WS', d, 0, [[c[0], c[1]], [c[2], c[3]]]])))
     let w = 180, s = 90, e = -180, n = -90
     bounds.forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y) })
-    map.fitBounds([[w, s], [e, n]], { padding: { top: 250, right: 470, bottom: 250, left: 470 }, maxZoom: 14, duration: lowRef.current ? 0 : 600 })
+    map.fitBounds([[w, s], [e, n]], { padding: { top: MAP_PAD[0], right: MAP_PAD[1], bottom: MAP_PAD[2], left: MAP_PAD[3] }, maxZoom: 14, duration: lowRef.current ? 0 : 600 })
   }, [ready, map, plantHL])
 
   // ---------- 72h 回放 ----------
@@ -347,7 +385,7 @@ export default function CityTwin() {
     setChainLayer(key)
     const focus = key === 'source' ? rawSt.data?.sources : key === 'plant' ? rawSt.data?.plants : key === 'ring' ? supplySt.data?.dmaPoints : key === 'wwtp' ? sum?.plants : key === 'water' ? pts.river : sum?.zones
     const coords = (focus || []).filter(p => p.lng != null && p.lat != null && Number.isFinite(+p.lng) && Number.isFinite(+p.lat)).map(p => [+p.lng, +p.lat])
-    if (coords.length) m.fitPoints?.(coords, { maxZoom: 13 })
+    if (coords.length) m.fitPoints?.(coords, { pad: MAP_PAD, maxZoom: 13 })
     const enabled = key === 'drain'
     setOn(o => ({ ...o, plant: key === 'wwtp' ? 1 : 0, WS: enabled ? 1 : 0, YS: enabled ? 1 : 0,
       pump: enabled ? 1 : 0, storage: enabled ? 1 : 0, river: key === 'water' || enabled ? 1 : 0,
@@ -377,8 +415,10 @@ export default function CityTwin() {
   const right = <Detail sel={sel} sum={sum} hi={hi} plantHL={plantHL} fr={fr} onl={onl}
     onEnter={p => { setOrgId(p.orgId); go('/wwtp/twin') }} onClear={() => { setSel(null); setPlantHL(null) }} />
 
-  return <HudStage bg={mapView === 'gis' ? <CityGisMap onMapReady={onMap} onViewport={setView} /> : null}>
-    <div className='ck-view-switch' role='tablist' aria-label='驾驶舱地图视图'>
+  return <HudStage bg={mapView === 'gis' ? <CityGisMap onMapReady={onMap} onViewport={setView} controlRight={COL_W + 40} controlBottom={250} /> : null}>
+    <div className="ck-gis-tune" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+    <style>{CITY_GIS_STYLE}</style>
+    <div className='ck-view-switch' role='tablist' aria-label='驾驶舱地图视图' style={{ top: KPI_H + 6 }}>
       <button type='button' role='tab' aria-selected={mapView === 'gis'} className={mapView === 'gis' ? 'on' : ''} onClick={() => setMapView('gis')}>🗺️ GIS 三维地图</button>
       <button type='button' role='tab' aria-selected={mapView === 'sandtable'} className={mapView === 'sandtable' ? 'on' : ''} onClick={() => setMapView('sandtable')}>🌐 城市水务 3D 沙盘</button>
     </div>
@@ -402,8 +442,13 @@ export default function CityTwin() {
 
     {mapView === 'gis' && <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />}
 
-    {/* 顶部渲染状态（两列之间居中） */}
-    {mapView === 'gis' && <div className='ck-float' style={{ top: KPI_H + GAP, left: '50%', transform: 'translateX(-50%)' }}>
+    {mapView === 'gis' && <div className="ck-float ck-gis-legend" style={{ top: KPI_H + GAP + 46, left: COL_W + 16 }}>
+      <button type="button" className={legendOpen ? 'on' : ''} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
+      {legendOpen && <div className="ck-gis-legend-pop" role="list">{LAYERS.map(layer => <span key={layer.k}><i style={{ background: layer.c }} />{layer.n}</span>)}</div>}
+    </div>}
+
+    {/* 顶部渲染状态（右上，避开图例与两侧栏） */}
+    {mapView === 'gis' && <div className='ck-float' style={{ top: KPI_H + GAP + 46, right: COL_W + 20 }}>
       <div className='ck-tw-status'>
         <span>缩放 <b>{view ? view.z.toFixed(1) : '--'}</b></span>
         <span>管径 ≥ <b>{view ? minDiaOf(view.z) : '--'}</b> mm</span>
@@ -415,8 +460,13 @@ export default function CityTwin() {
       </div>
     </div>}
 
-    {/* 底部 72h 回放：位于两列之间、AI 提问条上方 */}
-    {mapView === 'gis' && <div className='ck-float' style={{ left: COL_W + 32, right: COL_W + 32, bottom: TL_BOTTOM, height: 176 }}>
+    {mapView === 'gis' && <div className="ck-float ck-storm-dock" style={{ left: COL_W + 24, right: COL_W + 64, bottom: TL_BOTTOM + TL_H + 8 }}>
+      <StormCallout />
+      <StormSimBar scope="city" compact />
+    </div>}
+
+    {/* 底部 72h 回放：位于两列之间、暴雨推演条下方、AI 提问条上方 */}
+    {mapView === 'gis' && <div className='ck-float' style={{ left: COL_W + 24, right: COL_W + 64, bottom: TL_BOTTOM, height: TL_H }}>
       <HudPanel style={{ height: '100%' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden', padding: '10px 14px' }}>
         <div className='ck-tl-ctl'>
           <button className='hud-btn sm' onClick={() => setPlaying(p => !p)} disabled={!nF}><Icon n={playing ? 'pause' : 'play'} s={13} />{playing ? '暂停' : '播放'}</button>
@@ -429,16 +479,17 @@ export default function CityTwin() {
           !nF ? <div className='hud-empty'>近 72 小时无监测数据</div> : <HudChart option={tlOpt} onClick={onTl} />}
       </HudPanel>
     </div>}
+    </div>
   </HudStage>
 }
 
-function CityGisMap({ onMapReady, onViewport }) {
+function CityGisMap({ onMapReady, onViewport, controlRight, controlBottom }) {
   const m = useMap3D({ center: [120.65, 31.33], zoom: 11, onViewport })
   useEffect(() => {
     if (m.map && m.ready) onMapReady(m)
     return () => onMapReady(null)
   }, [m.map, m.ready, onMapReady])
-  return <Map3D m={m} />
+  return <Map3D m={m} right={controlRight} bottom={controlBottom} />
 }
 
 // ---------- 右侧详情（A 范式右栏） ----------
