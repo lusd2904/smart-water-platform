@@ -220,6 +220,12 @@ func TestIotOverviewRatesScopeAndSecret(t *testing.T) {
 func TestIotBindWriteAuditsPermission(t *testing.T) {
 	db := iotAPITestDB(t)
 	iotSeedRates(t, db)
+	if err := db.AutoMigrate(&model.MonitorPoint{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.MonitorPoint{Base: model.Base{ID: 9}, PlantID: 1, Code: "MP-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	body := `{"iotCode":"DEV-A","propCode":"flow","target":"monitor","targetId":9,"targetCode":"MP-1","agg":"last"}`
 	op := iotAPIRouter(db, "operator", "plant", []uint{1})
 	st, raw := iotDo(t, op, http.MethodPost, "/api/iot/binds", body)
