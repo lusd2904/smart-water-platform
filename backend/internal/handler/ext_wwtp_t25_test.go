@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,9 +19,9 @@ func TestWwSVIAndBalance(t *testing.T) {
 	if svi != want || svi <= 150 {
 		t.Fatalf("SVI=%v want %v and >150", svi, want)
 	}
-	// MLSS 过低时按 800 计，避免除零。
-	if wwSVI(40, 0) != r1(40*10000/800) {
-		t.Fatalf("低 MLSS 应回退到 800")
+	// 缺少有效 MLSS 时不再用演示常数补算 SVI。
+	if wwSVI(40, 0) != 0 {
+		t.Fatalf("缺少 MLSS 时应保持缺测，得到 %v", wwSVI(40, 0))
 	}
 	// W07：闭合差 = 进水 − 出水 − 回用 − 自用 − 污泥带走。
 	m3, pct := wwBalanceResidual(10000, 9430, 280, 150, 60)
@@ -118,7 +117,7 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 	if err := h.DB.Where("short_name = ?", "金湖厂").First(&p3).Error; err != nil {
 		t.Fatal(err)
 	}
-	// 先占住质控标记表，避免生产/水质接口补 30 天种子，后续才能锁定 4 条样本。
+	// 保留一条旧式质控标记，确认没有 I7 来源的记录不会冒充实测。
 	holdAt := time.Now().Truncate(time.Hour)
 	if err := h.DB.Create(&WwQualityFlag{PlantID: p1.ID, Code: "_hold", TS: holdAt, Q: 0, FlagCode: "N", Note: "占位，阻止全量种子"}).Error; err != nil {
 		t.Fatal(err)
@@ -152,21 +151,20 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 		t.Fatalf("工艺模板应为 6 套，实际 %d", len(tmpls))
 	}
 	svi := data["svi"].(map[string]any)
-	if !strings.Contains(svi["caliberNote"].(string), "演示口径") || svi["threshold"].(float64) != 150 {
-		t.Fatalf("SVI 口径不符合: %v", svi)
+	if svi["source"] != "missing" || svi["sv30"] != nil || svi["mlss"] != nil || svi["svi"] != nil || svi["threshold"].(float64) != 150 || !strings.Contains(svi["caliberNote"].(string), "要求同单元同期绑定读数") {
+		t.Fatalf("缺少可信同期读数时 SVI 应缺测: %v", svi)
 	}
 	wb := data["waterBalance"].(map[string]any)
-	inflow := wb["inflow"].(float64)
-	got := inflow - wb["effluent"].(float64) - wb["reuse"].(float64) - wb["selfUse"].(float64) - wb["sludgeLoss"].(float64)
-	if math.Abs(got-wb["residualM3"].(float64)) > 1.01 {
-		t.Fatalf("水量闭合差不平衡: inflow 分项差 %.3f residual %v", got, wb["residualM3"])
+	if wb["source"] != "missing" || wb["inflow"] != nil || wb["effluent"] != nil || wb["reuse"] != nil || wb["selfUse"] != nil || wb["sludgeLoss"] != nil || wb["residualM3"] != nil || wb["residualPct"] != nil {
+		t.Fatalf("缺少可信计量分项时水量平衡应缺测: %v", wb)
 	}
 	energy := data["energySplit"].(map[string]any)
-	if !strings.Contains(energy["tou"].(map[string]any)["note"].(string), "演示口径") {
-		t.Fatalf("峰谷电价应标演示口径: %v", energy["tou"])
+	tou := energy["tou"].(map[string]any)
+	if energy["source"] != "missing" || tou["source"] != "missing" || tou["peakKwh"] != nil || tou["flatKwh"] != nil || tou["valleyKwh"] != nil || tou["estCost"] != nil {
+		t.Fatalf("无可信电表历史时峰谷电量与费用应缺测: %v", energy)
 	}
 
-	// W03：days=1 应测 24 条，实收 4 条（其中 1 条 q=5 维护）、缺测 20 条，有效率 3/24=12.5%。
+	// 旧 metric_points 和 WwQualityFlag 记录缺少 I7 绑定来源，不能计入 W03 实测。
 	now := time.Now().Truncate(time.Hour)
 	h.DB.Where("plant_id = ? AND code = ?", p1.ID, "cod_out").Delete(&model.MetricPoint{})
 	for i, q := range []int{0, 0, 0, 5} {
@@ -181,8 +179,8 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 		t.Fatalf("水质详情失败: %d %v", code, body)
 	}
 	qSum := body["data"].(map[string]any)["qSummary"].(map[string]any)
-	if qSum["totalPoints"].(float64) != 24 || qSum["receivedPoints"].(float64) != 4 || qSum["missingPoints"].(float64) != 20 || qSum["validPoints"].(float64) != 3 || qSum["validRate"].(float64) != 12.5 {
-		t.Fatalf("HJ356 有效率应为 3/24=12.5（实收4/缺测20），实际 %v", qSum)
+	if qSum["totalPoints"] != nil || qSum["receivedPoints"].(float64) != 0 || qSum["missingPoints"] != nil || qSum["validPoints"].(float64) != 0 || qSum["validRate"] != nil || qSum["source"] != "missing" {
+		t.Fatalf("无可信绑定 MQTT 历史时 HJ356 应报告缺测: %v", qSum)
 	}
 	permit := body["data"].(map[string]any)["permitExec"].(map[string]any)
 	rows, _ := permit["list"].([]any)
@@ -226,8 +224,8 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 		t.Fatalf("控制评估失败: %d %v", code, body)
 	}
 	sum := body["data"].(map[string]any)["summary"].(map[string]any)
-	if !strings.Contains(sum["caliberNote"].(string), "演示口径，非考核") {
-		t.Fatalf("X29 应标演示口径: %v", sum)
+	if sum["source"] != "missing" || sum["savedPowerKwh"] != nil || sum["savedMoneyWan"] != nil || sum["savedPacKg"] != nil || sum["avgFollowRate"] != nil || !strings.Contains(sum["caliberNote"].(string), "不作为实测反馈或节省事实") {
+		t.Fatalf("设定日志不能代替实测控制效果: %v", sum)
 	}
 	loops := body["data"].(map[string]any)["byLoop"].([]any)
 	var sawSludge bool
