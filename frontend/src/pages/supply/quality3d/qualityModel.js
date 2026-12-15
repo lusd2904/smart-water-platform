@@ -1,10 +1,10 @@
 // 坐标与标高只表达工艺层次；颜色和告警只来自实测采样。
 export const STAGES = [
-  { key: 'source', name: '水源地', x: -22, y: 0.15, z: -1.8, color: 0x5bafbb },
-  { key: 'factory', name: '净水厂', x: -11, y: 0.55, z: 0.7, color: 0x64cbdc },
-  { key: 'network', name: '主干管网', x: 0, y: 0.05, z: -0.8, color: 0x65aaf0 },
-  { key: 'tank', name: '二供水箱', x: 11, y: 1.1, z: 0.8, color: 0x79dfca },
-  { key: 'tap', name: '末梢用户', x: 22, y: 0.35, z: -0.4, color: 0x9bcdf0 },
+  { key: 'source', name: '水源原水', x: -17, y: 0, z: 0, color: 0x5bafbb },
+  { key: 'factory', name: '净水厂制水', x: -8.5, y: 0, z: 0, color: 0x64cbdc },
+  { key: 'network', name: '清水池调蓄', x: 0, y: 0, z: 0, color: 0x65aaf0 },
+  { key: 'tank', name: '市政环网与二供', x: 8.5, y: 0, z: 0, color: 0x79dfca },
+  { key: 'tap', name: '居民末梢', x: 17, y: 0, z: 0, color: 0x9bcdf0 },
 ]
 export const QUALITY_TONES = Object.freeze({ rich: 0x69cfff, safe: 0x57ddc0, near: 0xffcd78, low: 0xff647c, missing: 0x667a90, turb: 0xffb65c })
 export const valueOf = value => value == null || String(value).trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value)

@@ -6,14 +6,16 @@ import { M } from '../../wwtp/twin3d/core/materials.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { STAGES, QUALITY_TONES, valueOf, stageOf, thresholds, outOfRange, alertOf, stageMean } from './qualityModel.js'
 import { createChlorineFlow, createQualityBuoy } from './qualityFx.js'
+import { useStormSim } from '../../../components/twin3d/stormSim.js'
+import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import './quality3d.css'
 
 const METRICS = { cl: { name: '余氯', unit: 'mg/L', color: P.run }, turb: { name: '浊度', unit: 'NTU', color: P.orange }, ph: { name: 'pH', unit: '', color: P.lineChem } }
 const VIEWS = {
-  all: { label: '全流程走廊', position: new THREE.Vector3(15, 35, 59), target: new THREE.Vector3(0, 1.2, 1) },
-  factory: { label: '水厂至管网', position: new THREE.Vector3(1, 17, 27), target: new THREE.Vector3(-5.5, 1, 0) },
-  tank: { label: '二供至末梢', position: new THREE.Vector3(29, 17, 28), target: new THREE.Vector3(16.5, 1.5, 1) },
-  tap: { label: '末梢用户', position: new THREE.Vector3(30, 12, 19), target: new THREE.Vector3(22, 1, 1) },
+  all: { label: '全链沙盘', position: new THREE.Vector3(13, 22, 39), target: new THREE.Vector3(0, 1, 0) },
+  factory: { label: '水源与净水厂', position: new THREE.Vector3(-13, 15, 22), target: new THREE.Vector3(-13, 1, 0) },
+  tank: { label: '清水池与二供', position: new THREE.Vector3(5, 13, 20), target: new THREE.Vector3(4, 1, 0) },
+  tap: { label: '居民末梢', position: new THREE.Vector3(20, 13, 20), target: new THREE.Vector3(17, 1, 0) },
 }
 const EMPTY_POINTS = Object.freeze([]), EMPTY_LIMITS = Object.freeze({})
 const LOW_GPU_FRAME_MS = 1000 / 12
@@ -38,23 +40,23 @@ class CorridorBuilder extends PartBuilder {
   add(geometry, ...args) { try { return super.add(geometry, ...args) } finally { geometry.dispose() } }
 }
 
-function buildCorridor(engine, points, metric, limits, pickPoint) {
+function buildCorridor(engine, points, metric, limits, pickPoint, weather = { rainMmH: 0, durationH: 0 }) {
   const root = new THREE.Group(), effects = [], materials = new Set(), markers = [], labels = [], tasks = []; let selectedValue = null
   const lowGpu = !!engine.lowGpu, reducedMotion = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   let frameTimer = null, lastFrameAt = -Infinity, ready = false, disposed = false
   const groups = STAGES.map(stage => points.filter(point => stageOf(point) === stage.key))
   const rows = Math.max(1, ...groups.map(group => Math.ceil(group.length / 6)))
-  const depth = Math.max(15, 12 + rows * 1.3)
+  const depth = Math.max(18, 13 + rows * 1.2)
+  const rain = THREE.MathUtils.clamp(Number(weather.rainMmH) || 0, 0, 100)
+  const rainLevel = rain >= 75 ? 5 : rain >= 50 ? 4 : rain >= 25 ? 3 : rain >= 8 ? 2 : rain > 0 ? 1 : 0
+  const stormLoad = THREE.MathUtils.clamp((rain / 100) * (0.55 + Math.min(6, Number(weather.durationH) || 0) / 12), 0, 1)
   const material = (base, props = {}) => { const result = base.clone(); Object.assign(result, props); materials.add(result); return result }
   const steel = material(M.steel), concrete = material(M.concreteDark), chrome = material(M.chrome)
-  const floor = material(M.graphite), landscape = material(M.grass)
+  const floor = material(M.grass), landscape = material(M.grass), road = material(M.graphite)
   const waterMaterials = STAGES.map(stage => material(M.waterClear, { color: new THREE.Color(stage.color), opacity: 0.58 }))
   const builders = new CorridorBuilder()
-  builders.box(56, 0.35, depth, 0, -0.4, (depth - 12) / 2, floor)
-  for (const z of [-5.2, depth - 6.4]) {
-    builders.box(54, 0.1, 0.1, 0, 0.05, z, steel)
-    for (let x = -26; x <= 26; x += 4) builders.box(0.08, 0.35, 0.08, x, 0.05, z, steel)
-  }
+  builders.box(41, 0.28, depth, 0, -0.35, (depth - 12) / 2, floor)
+  builders.box(41, 0.12, 3.2, 0, -0.14, 0, road)
   builders.build(root, { cloneMaterials: false })
   const addEffect = (effect, group = root, type = 'flow') => { group.add(effect.mesh || effect.group); effects.push({ effect, type }); return effect }
   const means = groups.map((group, i) => stageMean(group, STAGES[i]))
@@ -66,52 +68,66 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
     const first = groups[i][0]
     if (first) group.userData.__pickMeta = first
     const accent = material(M.blue, { color: new THREE.Color(stage.color) })
-    // 错层基座、后景工艺框架、前景采样区；开敞立面保留设备视线。
-    builder.box(8.2, stage.y + 0.22, 5.6, 0, -stage.y, 0, concrete)
-    builder.box(8.2, 0.07, 0.13, 0, 0.23, 2.76, accent)
-    for (const x of [-3.9, 3.9]) builder.box(0.08, 3.7, 0.08, x, 0.22, -2.65, steel)
-    builder.box(7.8, 0.1, 0.1, 0, 3.9, -2.65, accent)
-    builder.box(7.6, 0.1, 2, 0, -stage.y, 4.65, concrete)
+    // 五段采用不同地形和设施轮廓；地表连续，地下管线沿剖切道路通过。
+    builder.box(7.8, 0.18, 5.3, 0, -0.12, -1.2, landscape)
     const segments = lowGpu ? 10 : 20
     if (i === 0) {
-      builder.box(5.4, 0.25, 3.7, 0, 0.3, 0, concrete)
-      for (const x of [-2.6, 2.6]) builder.box(0.16, 1.1, 3.7, x, 0.4, 0, concrete)
-      builder.box(5.4, 1.1, 0.16, 0, 0.4, -1.8, concrete)
-      for (let x = -1.8; x <= 1.8; x += 0.45) builder.box(0.08, 1.05, 1.5, x, 0.5, 0, steel)
-      for (const x of [-2.1, 0.2, 2.1]) builder.add(new THREE.ConeGeometry(1.5, 1.7, 5), landscape, x, 0.75, -2)
+      // 湖盆与岸线、山体、混凝土取水塔及格栅取水口。
+      builder.add(new THREE.CylinderGeometry(3.5, 3.8, 0.12, lowGpu ? 20 : 32), waterMaterials[i], -0.5, 0.04, -1.3)
+      builder.box(0.18, 0.8, 2.2, -4, 0.2, -1.3, concrete); builder.box(0.18, 0.8, 2.2, 3, 0.2, -1.3, concrete)
+      builder.cyl(0.72, 3.2, -2.1, 1.45, -1.4, concrete, segments)
+      builder.cyl(0.86, 0.2, -2.1, 3.08, -1.4, chrome, segments)
+      builder.box(1.2, 0.12, 2.2, -2.1, 1.9, -1.4, concrete)
+      builder.box(1.4, 0.08, 1.3, -2.1, 0.5, -0.15, steel)
+      for (let z = -0.7; z < 0.55; z += 0.2) builder.box(1.2, 0.65, 0.045, -2.1, 0.48, z, chrome)
+      for (const x of [-3.2, 0.7, 3.1]) builder.add(new THREE.ConeGeometry(2.1, 2.8, 6), landscape, x, 1.1, -4)
     } else if (i === 1) {
-      for (const x of [-2, 0, 2]) { builder.cyl(0.63, 1.7, x, 1.2, -0.65, steel, segments); builder.cyl(0.67, 0.12, x, 2.08, -0.65, accent, segments); builder.cyl(0.21, 0.65, x, 2.42, -0.65, chrome, 10) }
-      builder.box(5.8, 0.15, 1.2, 0, 0.25, 1.3, steel)
-    } else if (i === 2) {
-      builder.box(6.6, 0.2, 4.5, 0, 0.3, 0, concrete)
-      for (const z of [-1.3, 1.3]) builder.cyl(0.28, 6.3, 0, 0.95, z, accent, segments, 0, 0, Math.PI / 2)
-      for (const x of [-2, 0, 2]) { builder.cyl(0.2, 3.4, x, 0.95, 0, chrome, segments, Math.PI / 2); builder.cyl(0.12, 0.75, x, 1.4, 0, steel, 10); builder.cyl(0.3, 0.08, x, 1.8, 0, accent, segments) }
-    } else if (i === 3) {
-      builder.box(4.5, 0.2, 3.4, 0, 0.35, 0, steel)
-      builder.box(4.5, 2.35, 0.1, 0, 0.55, -1.65, steel)
-      for (const x of [-2.2, 2.2]) builder.box(0.1, 2.35, 3.4, x, 0.55, 0, steel)
-      builder.box(4.4, 1.5, 3.2, 0, 0.55, 0, waterMaterials[i])
-      for (const y of [1.1, 1.7, 2.3, 2.9]) builder.box(4.6, 0.04, 0.1, 0, y, -1.74, chrome)
-    } else {
-      for (const x of [-2.8, 2.8]) {
-        const height = x < 0 ? 2.5 : 3.3
-        builder.box(1.3, height, 1.7, x, 0.25, -1.2, concrete)
-        for (let y = 0.8; y < height; y += 0.6) builder.box(1.1, 0.16, 0.06, x, y, -0.32, accent)
+      // 絮凝沉淀池、V 型滤格和带加药罐的净水厂房。
+      for (const x of [-2.5, 0, 2.5]) {
+        builder.box(2.1, 0.18, 2.5, x, 0.16, -1.7, concrete)
+        builder.box(0.12, 1.05, 2.5, x - 1, 0.65, -1.7, concrete); builder.box(0.12, 1.05, 2.5, x + 1, 0.65, -1.7, concrete)
+        builder.box(1.8, 0.6, 2.15, x, 0.57, -1.7, waterMaterials[i])
       }
-      builder.box(3.6, 1.2, 2.4, 0, 0.25, 0, steel)
-      builder.box(3.8, 0.16, 2.7, 0, 1.45, 0, chrome)
-      builder.cyl(0.15, 1.05, 0, 2.05, -0.6, chrome, segments)
-      builder.cyl(0.15, 1.05, 0, 2.55, -0.12, chrome, segments, Math.PI / 2)
-      builder.cyl(0.15, 0.3, 0, 2.42, 0.4, chrome, segments)
-      builder.box(0.55, 0.1, 0.13, 0, 2.65, -0.6, accent)
-      builder.cyl(0.055, 0.6, 0, 2, 0.4, waterMaterials[i], 8)
+      for (const x of [-2.8, -1.4, 0, 1.4, 2.8]) builder.box(0.42, 0.12, 1.25, x, 0.72, 1.05, steel)
+      builder.box(3.5, 2.3, 2.4, 1.8, 1.05, -3.2, concrete); builder.box(3.7, 0.18, 2.55, 1.8, 2.3, -3.2, accent)
+      for (const x of [0.8, 1.8, 2.8]) { builder.cyl(0.42, 1.35, x, 0.95, -3.2, M.blue, segments); builder.cyl(0.48, 0.12, x, 1.7, -3.2, accent, segments) }
+    } else if (i === 2) {
+      // 覆土池体，中央剖开呈现清水和分格隔墙。
+      builder.box(6.6, 0.35, 4.5, 0, 0.15, -1.2, concrete)
+      builder.box(6.2, 1.2, 0.18, 0, 0.75, -3.3, concrete); builder.box(6.2, 1.2, 0.18, 0, 0.75, 0.9, concrete)
+      builder.box(0.18, 1.2, 4.2, -3, 0.75, -1.2, concrete); builder.box(0.18, 1.2, 4.2, 3, 0.75, -1.2, concrete)
+      builder.box(5.8, 0.12, 3.9, 0, 1.15, -1.2, waterMaterials[i])
+      for (const x of [-1.8, 0, 1.8]) builder.box(0.11, 0.3, 3.6, x, 1.27, -1.2, chrome)
+      for (const x of [-2.7, -1.6, -0.5, 0.6, 1.7, 2.8]) builder.add(new THREE.ConeGeometry(0.75, 0.45, 5), landscape, x, 1.48, -3.8)
+    } else if (i === 3) {
+      // 切面道路下的环状主干管与小区地下不锈钢水箱、泵组。
+      builder.box(7.8, 0.12, 2.6, 0, 0.15, -1.2, road); builder.box(7.8, 0.06, 0.08, 0, 0.24, -2.3, chrome)
+      builder.add(new THREE.TorusGeometry(0.54, 0.18, lowGpu ? 6 : 10, lowGpu ? 20 : 32), material(M.blue, { color: 0x168dff }), -0.6, -0.55, -1.2)
+      builder.add(new THREE.TorusGeometry(0.54, 0.18, lowGpu ? 6 : 10, lowGpu ? 20 : 32), material(M.blue, { color: 0x168dff }), 0.8, -0.55, -1.2)
+      builder.box(3.4, 1.25, 2.5, 2.1, 0.45, -3.3, chrome); builder.box(3.05, 0.92, 2.15, 2.1, 0.5, -3.3, waterMaterials[i])
+      for (const x of [1.3, 2.1, 2.9]) { builder.cyl(0.24, 0.58, x, 1.45, -3.3, chrome, segments); builder.cyl(0.3, 0.12, x, 1.8, -3.3, accent, segments) }
+      builder.box(3.8, 0.08, 0.5, 2.1, 1.2, -1.3, landscape)
+    } else {
+      // 居民楼群、社区直饮水亭和在线水质电子屏。
+      for (const [x, height] of [[-2.7, 3.5], [-0.6, 2.7], [1.5, 4.1]]) {
+        builder.box(1.65, height, 1.55, x, height / 2, -2.7, concrete)
+        for (let y = 0.55; y < height; y += 0.58) for (const side of [-0.42, 0.42]) builder.box(0.24, 0.22, 0.035, x + side, y, -1.9, accent)
+        builder.box(1.72, 0.1, 1.65, x, height, -2.7, chrome)
+      }
+      builder.box(2.3, 1.7, 1.45, 2.7, 0.85, -2.4, chrome); builder.box(2.12, 1.5, 1.25, 2.7, 0.86, -2.4, M.blue)
+      builder.box(1.5, 0.64, 0.08, 2.7, 1.8, -1.65, accent); builder.box(0.55, 0.08, 0.08, 2.7, 1.1, -1.72, chrome)
+      builder.cyl(0.055, 0.72, 2.7, 1.2, -1.8, waterMaterials[i], 8)
     }
     builder.build(group, { cloneMaterials: false })
-    const surface = addEffect(WaterEffects.createWaterSurface({ width: i === 0 ? 5 : i === 3 ? 4.2 : 3.2, depth: i === 3 ? 3 : 1.7, color: groups[i].length ? waterColor(means[i], metric, limits) : stage.color, opacity: 0.62, segX: lowGpu ? 4 : 8, segZ: lowGpu ? 3 : 6, waveAmp: 0.025 }), group, 'surface')
-    surface.mesh.position.set(0, i === 3 ? 2.05 : i === 0 ? 1.05 : 0.65, i === 1 ? 1.25 : 0)
-    surface.mesh.userData.noPick = true
+    if (i === 0) {
+      const reading = means[i].turb, rainColor = new THREE.Color(0x39b9b0).lerp(new THREE.Color(0x9a7134), stormLoad)
+      const measuredColor = reading == null ? rainColor : new THREE.Color(waterColor(means[i], 'turb', limits)).lerp(rainColor, stormLoad)
+      const surface = addEffect(WaterEffects.createWaterSurface({ width: 6.8, depth: 5.8, color: measuredColor.getHex(), opacity: 0.76, segX: lowGpu ? 4 : 8, segZ: lowGpu ? 4 : 8, waveAmp: 0.035 }), group, 'surface')
+      surface.mesh.position.set(-0.5, 0.17, -1.3); surface.mesh.userData.noPick = true
+    }
     const mean = means[i][metric], text = mean == null ? '暂无实测采样' : METRICS[metric].name + ' 均值 ' + display(mean) + ' ' + METRICS[metric].unit
-    labels.push({ id: 'stage-' + stage.key, anchor: new THREE.Vector3(stage.x, stage.y + 4.5, stage.z - 1.3), priority: 5, cls: 'q3d-stage-label', html: '<em>0' + (i + 1) + '</em><b>' + stage.name + '</b><small>' + text + '</small><small>' + groups[i].length + ' 个实测点' + (metric !== 'cl' ? ' · 余氯 ' + display(means[i].cl) + ' mg/L' : '') + '</small>', onClick: first ? () => pickPoint(first) : undefined })
+    const stormNote = i === 0 && rain >= 50 ? '<small class="q3d-dose-warning">暴雨原水浑浊加剧 · 加药量关注</small>' : i === 0 && rain >= 25 ? '<small class="q3d-dose-warning">雨水入湖 · 关注混凝加药</small>' : ''
+    labels.push({ id: 'stage-' + stage.key, anchor: new THREE.Vector3(stage.x, stage.y + 5.1, stage.z - 1.3), priority: 5, cls: 'q3d-stage-label', html: '<em>0' + (i + 1) + '</em><b>' + stage.name + '</b><small>' + text + '</small><small>' + groups[i].length + ' 个实测点' + (metric !== 'cl' ? ' · 余氯 ' + display(means[i].cl) + ' mg/L' : '') + '</small>' + stormNote, onClick: first ? () => pickPoint(first) : undefined })
     showSelection(selectedValue); return group
   } }))
   STAGES.forEach((stage, i) => groups[i].forEach((point, index) => tasks.push({ name: '实测采样点 ' + (index + 1), build: () => {
@@ -137,10 +153,22 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
 
     showSelection(selectedValue); return sample
   } })))
+  if (rainLevel > 0) tasks.push({ name: '六档立体降雨幕', build: () => {
+    const count = lowGpu ? rainLevel * 14 : rainLevel * 30, positions = new Float32Array(count * 6)
+    for (let i = 0; i < count; i++) {
+      const x = -20 + (i * 37 % 400) / 10, z = -5 + (i * 19 % 100) / 10, y = 2 + (i * 29 % 180) / 20
+      positions.set([x, y, z, x - 0.12, y - 0.7, z], i * 6)
+    }
+    const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const rainMaterial = material(M.glass, { color: 0x8bdcff, transparent: true, opacity: 0.22 + rainLevel * 0.035, depthWrite: false })
+    const rainMesh = new THREE.LineSegments(geometry, rainMaterial); rainMesh.name = 'QualityRainCurtain'; rainMesh.userData.noPick = true
+    addEffect({ mesh: rainMesh, update: t => { rainMesh.position.y = -((t * 3.2) % 8) }, dispose() {} }, root, 'rain')
+    return rainMesh
+  } })
   for (let i = 0; i < STAGES.length - 1; i++) {
     const from = STAGES[i], to = STAGES[i + 1], fromRange = thresholds(means[i], limits), toRange = thresholds(means[i + 1], limits)
     tasks.push({ name: '实测余氯色温流线 ' + from.name + ' → ' + to.name, build: () => {
-      const effect = addEffect(createChlorineFlow([from.x, from.y + 0.85, from.z + 3.05], [to.x, to.y + 0.85, to.z + 3.05], { fromValue: means[i].cl, toValue: means[i + 1].cl, fromMin: fromRange.clMin, toMin: toRange.clMin, fromMax: fromRange.clMax, toMax: toRange.clMax, lowGpu }), root, 'chlorine')
+      const effect = addEffect(createChlorineFlow([from.x + 4.1, 0.46, -0.55], [to.x - 4.1, 0.46, -0.55], { fromValue: means[i].cl, toValue: means[i + 1].cl, fromMin: fromRange.clMin, toMin: toRange.clMin, fromMax: fromRange.clMax, toMax: toRange.clMax, lowGpu }), root, 'chlorine')
       return effect.group
     } })
   }
@@ -153,7 +181,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
       lastFrameAt = now
       for (const { effect, type } of effects) if (type !== 'surface' || !lowGpu) effect.update(lowGpu ? now / 1000 : t)
     }
-    if (lowGpu && ready && !reducedMotion && frameTimer == null && effects.some(({ type, effect }) => type === 'buoy' || (type === 'chlorine' && effect.hasReadings))) {
+    if (lowGpu && ready && !reducedMotion && frameTimer == null && effects.some(({ type, effect }) => type === 'rain' || type === 'buoy' || (type === 'chlorine' && effect.hasReadings))) {
       frameTimer = window.setTimeout(() => { frameTimer = null; if (!disposed && !engine.disposed) engine.markActive(0) }, LOW_GPU_FRAME_MS)
     }
     return false
@@ -180,33 +208,56 @@ function buildCorridor(engine, points, metric, limits, pickPoint) {
 export default function QualityChain3D({ points = [], limits = {}, selectedId, metric = 'cl', onPickPoint, onClose }) {
   const data = points.length ? points : EMPTY_POINTS, thresholds = Object.keys(limits).length ? limits : EMPTY_LIMITS
   const activeMetric = METRICS[metric] ? metric : 'cl'
+  const storm = useStormSim(), rainMmH = Number(storm.state.rainMmH) || 0, durationH = Number(storm.state.durationH) || 0
+  const rainBand = rainMmH >= 75 ? 90 : rainMmH >= 50 ? 60 : rainMmH >= 25 ? 35 : rainMmH >= 8 ? 18 : rainMmH > 0 ? 5 : 0
+  const durationBand = Math.min(6, Math.floor(durationH))
   const [engine, setEngine] = useState(null), [view, setView] = useState('all'), [labelsOn, setLabelsOn] = useState(true), [error, setError] = useState(null)
+  const [theme, setTheme] = useState('day')
   const sceneRef = useRef(null), latest = useRef(null)
   latest.current = { onPickPoint, selectedId }
   const pickPoint = useCallback(point => latest.current.onPickPoint?.(point), [])
   useEffect(() => {
     if (!engine || engine.disposed) return
     try {
-      const scene = buildCorridor(engine, data, activeMetric, thresholds, pickPoint)
+      const scene = buildCorridor(engine, data, activeMetric, thresholds, pickPoint, { rainMmH: rainBand, durationH: durationBand })
       sceneRef.current = scene; scene.showSelection(latest.current.selectedId); setError(null)
       return () => { scene.dispose(); sceneRef.current = null }
     } catch (cause) { setError(cause.message || '水质剖面构建失败') }
-  }, [engine, data, activeMetric, thresholds, pickPoint])
+  }, [engine, data, activeMetric, thresholds, pickPoint, rainBand, durationBand])
+  const applyTheme = useCallback((nextTheme, target = engine) => {
+    const night = nextTheme === 'night'
+    setTheme(night ? 'night' : 'day')
+    if (!target || target.disposed) return
+    const background = night ? 0x071323 : 0xc7e3f2
+    target.scene.background = new THREE.Color(background); target.renderer.setClearColor(background, 1)
+    target.scene.traverse(object => {
+      if (object.isHemisphereLight) object.intensity = night ? 0.48 : 1.0
+      if (object.isDirectionalLight) object.intensity = night ? 0.62 : 1.0
+    })
+    target.markActive(120)
+  }, [engine])
+  useEffect(() => {
+    applyTheme(theme)
+    const onTheme = event => { const value = event.detail?.theme ?? event.detail?.mode ?? event.detail; if (value === 'night' || value === 'day') applyTheme(value) }
+    window.addEventListener('sw:twin3d-theme', onTheme)
+    return () => window.removeEventListener('sw:twin3d-theme', onTheme)
+  }, [engine, theme, applyTheme])
   useEffect(() => { sceneRef.current?.showSelection(selectedId) }, [selectedId])
   useEffect(() => { if (!engine) return; return () => { engine.dispose(); engine.renderer.forceContextLoss() } }, [engine])
   const selected = data.find(point => String(point.id) === String(selectedId)), info = METRICS[activeMetric]
   const alerts = data.filter(point => alertOf(point, thresholds)).length
   return <TwinCanvas introScene="quality" className="quality-chain3d" engineOpts={{ background: P.bg, shadowRadius: 35, far: 300 }} views={VIEWS} activeView={view} onView={setView}
     onEngineReady={setEngine} labelsOn={labelsOn} onLabelsOn={setLabelsOn} error={error}
-    extraTools={onClose && <button type="button" className="tw3-btn" onClick={onClose}>返回 GIS</button>}
+    extraTools={<><button type="button" aria-pressed={theme === 'day'} className="tw3-btn" onClick={() => window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: 'day' } }))}>白昼</button><button type="button" aria-pressed={theme === 'night'} className="tw3-btn" onClick={() => window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: 'night' } }))}>夜景</button>{onClose && <button type="button" className="tw3-btn" onClick={onClose}>返回 GIS</button>}</>}
     legend={<div className="q3d-legend"><b>供水五级全流程 · {info.name}</b>
       <div className="q3d-chain" aria-label="供水水质监测链条">{STAGES.map((stage, i) => <span key={stage.key}><em>0{i + 1}</em>{stage.name}{i < STAGES.length - 1 && <i aria-hidden="true">→</i>}</span>)}</div>
       <span>三柱：余氯 mg/L · 浊度 NTU · pH，当前指标高亮</span>
       <span><i className="q3d-temperature" />余氯色温：高 → 低（0.60 → 0.05 mg/L）</span>
       <span><i className="q3d-diamond" style={{ background: toneCss(QUALITY_TONES.low) }} />余氯超限 <i className="q3d-triangle" style={{ background: toneCss(QUALITY_TONES.turb) }} />浊度超限 <i style={{ background: toneCss(QUALITY_TONES.near) }} />pH / 待核查 <i style={{ background: toneCss(QUALITY_TONES.missing) }} />缺测段</span>
-      <small>{data.length} 个实测点 · {alerts} 个告警 · 色温为实测均值示意，浮标按单点限值判定；缺测段不生成脉冲</small></div>}>
+      <small>{data.length} 个实测点 · {alerts} 个告警 · 当前{rainMmH ? rainMmH + ' mm/h 降雨' : '晴天'} · 色温为实测均值示意</small></div>}>
     {selected && <div className="q3d-selected" data-blockers=""><b>{selected.name}</b><span>余氯 {display(selected.cl)} mg/L · 浊度 {display(selected.turb)} NTU · pH {display(selected.ph)}</span>{alertText(selected, thresholds) && <small className="q3d-alert-text">{alertText(selected, thresholds)}</small>}{selected.issues?.length > 0 && <small>{Array.isArray(selected.issues) ? selected.issues.join('、') : selected.issues}</small>}</div>}
     {!data.length && <div className="q3d-empty" role="status">暂无实测采样点 · 五级设施示意</div>}
     <label className="q3d-point-picker" data-blockers="">采样点<select aria-label="选择三维水质采样点" value={selected?.id ?? ''} onChange={event => { const point = data.find(item => String(item.id) === event.target.value); if (point) pickPoint(point) }}><option value="" disabled>选择实测点</option>{data.map(point => <option key={point.id} value={point.id}>{point.name}</option>)}</select></label>
+    <div className="q3d-weather" data-blockers=""><StormSimBar scope="supply" compact /><div className="q3d-rain-levels" aria-label="六档降雨模拟">{[[0,'晴'],[5,'微雨'],[18,'小雨'],[35,'中雨'],[60,'大雨'],[90,'暴雨']].map(([value,label], index) => <button type="button" key={value} aria-pressed={Math.abs(rainMmH - value) < 1} onClick={() => storm.setParams({ rainMmH: value, durationH: index ? Math.max(durationH, 1) : 0 })}>{label}</button>)}</div></div>
   </TwinCanvas>
 }

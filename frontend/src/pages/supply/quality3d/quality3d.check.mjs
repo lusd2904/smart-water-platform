@@ -24,6 +24,7 @@ assert.equal(model.alertOf({ cl: null, turb: '', ph: undefined }, limits), null)
 assert.equal(model.alertOf({ issues: ['复核'] }, limits), 'issue')
 const factoryMean = model.stageMean([{ cl: '0.4', turb: 0 }, { cl: 0.1 }, { cl: '' }], model.STAGES[1])
 assert.equal(factoryMean.cl, 0.25); assert.equal(factoryMean.turb, 0); assert.equal(factoryMean.ph, null)
+assert.deepEqual(model.STAGES.map(stage => stage.name), ['水源原水', '净水厂制水', '清水池调蓄', '市政环网与二供', '居民末梢'])
 assert.equal(model.outOfRange(factoryMean, 'cl', limits), true, '出厂均值保留工段限值')
 assert.equal(chlorineColor(null).getHex(), model.QUALITY_TONES.missing)
 assert.equal(chlorineColor(0.02, 0.05).getHex(), model.QUALITY_TONES.low)
@@ -61,6 +62,12 @@ for (const lowGpu of [false, true]) {
 
 // 无 WebGL 的实际场景构建测试：复用组件的非 JSX 构建部分及真实 Three 几何。
 const component = await readFile(new URL('./QualityChain3D.jsx', import.meta.url), 'utf8')
+for (const [label, pattern] of [
+  ['取水塔与生态湖', /取水塔及格栅取水口/], ['净水厂沉淀与加药', /絮凝沉淀池、V 型滤格和带加药罐/],
+  ['覆土清水池', /覆土池体，中央剖开呈现清水/], ['地下主干管与二供泵组', /切面道路下的环状主干管与小区地下不锈钢水箱/],
+  ['居民楼和末梢监测亭', /居民楼群、社区直饮水亭和在线水质电子屏/], ['六档雨幕', /QualityRainCurtain/],
+  ['日夜主题事件', /sw:twin3d-theme/], ['供水暴雨控制', /StormSimBar scope="supply" compact/],
+]) assert.match(component, pattern, label + '场景要素缺失')
 const sceneSource = component.slice(0, component.indexOf('export default function')).replace(/^import .*$/gm, '')
 const fixtures = [
   { id: 'raw', kind: 'raw', name: '水源', cl: 0, turb: 0.2, ph: 7 },
@@ -100,4 +107,4 @@ for (const lowGpu of [false, true]) for (const reducedMotion of [false, true]) {
   assert.equal(engine.root.children.length, 0); assert.equal(cancelled, true); assert.equal(tick, null); assert.equal(labels.length, 0); assert.equal(timers.size, 0)
   assert.equal(released.size, geometries.size, '重建/卸载回收所有可见几何')
 }
-process.stdout.write('T27-19：全链色温、缺测断段、双指标浮标、选点、12fps/减少动态与卸载回收检查通过\n')
+process.stdout.write('T28-18：供水五段沙盘、雨情分级、全链色温、告警浮标、12fps/减少动态与卸载回收检查通过\n')
