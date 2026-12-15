@@ -12,6 +12,7 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+	"strings"
 	"time"
 
 	mw "swplatform/internal/middleware"
@@ -377,7 +378,7 @@ func ruralSynthPoint(st model.RuralStation, codL, nh3L, tpL float64, t time.Time
 	return
 }
 
-// ruralReadSeries R05 只读固定量的表内种子；缺行、Q 异常和过期数据都不合成、不插值。
+// ruralReadSeries R05 优先叠加 rural_station 绑定的物联网最新实测，其余时段只读固定量表内种子；缺行、Q 异常和过期数据都不合成、不插值。
 func (h *H) ruralReadSeries(st model.RuralStation) ([]gin.H, string) {
 	var rows []RuralTelemetry
 	h.DB.Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Order("ts desc").Limit(72).Find(&rows)
@@ -385,29 +386,597 @@ func (h *H) ruralReadSeries(st model.RuralStation) ([]gin.H, string) {
 	for _, row := range rows {
 		byHour[row.TS.Truncate(time.Hour).UnixMilli()] = row
 	}
-	end := time.Now().UTC().Truncate(time.Hour)
+	now := time.Now()
+	iotMap := t29rurLoadIotLatest(h.DB, []model.RuralStation{st}, now)
+	stIot := iotMap[st.ID]
+	var iotAsOf time.Time
+	hasIotMeasured := false
+	if stIot != nil {
+		for _, prop := range []string{"cod", "nh3", "tp", "energy", "flow"} {
+			if pv, ok := stIot.Points[prop]; ok && pv.Measured && pv.Value != nil {
+				hasIotMeasured = true
+				if pv.AsOf != nil && pv.AsOf.After(iotAsOf) {
+					iotAsOf = *pv.AsOf
+				}
+			}
+		}
+	}
+
+	end := now.UTC().Truncate(time.Hour)
 	if len(rows) > 0 {
 		end = rows[0].TS.Truncate(time.Hour)
 	}
+	if hasIotMeasured && !iotAsOf.IsZero() && iotAsOf.Truncate(time.Hour).After(end) {
+		end = iotAsOf.Truncate(time.Hour)
+	}
+	iotHourMs := int64(-1)
+	if hasIotMeasured && !iotAsOf.IsZero() {
+		iotHourMs = iotAsOf.Truncate(time.Hour).UnixMilli()
+	}
+
 	out := make([]gin.H, 0, 72)
 	for i := 71; i >= 0; i-- {
 		t := end.Add(-time.Duration(i) * time.Hour)
 		r, exists := byHour[t.UnixMilli()]
 		point := gin.H{"ts": t.UnixMilli(), "flow": nil, "cod": nil, "nh3": nil, "tp": nil, "kwh": nil, "q": 1}
-		meta := ruralDataMeta("ext_seed", time.Time{}, 0)
+		meta := t29rurMeta("missing", time.Time{}, 0)
 		if exists {
-			meta = ruralDataMeta("ext_seed", r.TS, 72*time.Hour)
+			meta = t29rurMeta("seed", r.TS, 72*time.Hour)
 			point["q"] = r.Q
 			if r.Q != 0 {
-				meta["quality"] = "missing"
+				meta = t29rurMeta("missing", r.TS, 0)
 			}
 			if meta["quality"] == "good" {
 				point["flow"], point["cod"], point["nh3"], point["tp"], point["kwh"] = r.FlowM3h, r.CodOut, r.Nh3Out, r.TpOut, r.KwhHour
 			}
 		}
+		if hasIotMeasured && t.UnixMilli() == iotHourMs {
+			point["q"] = 0
+			meta = t29rurMeta("measured", iotAsOf, 2*time.Hour)
+			if pv, ok := stIot.Points["flow"]; ok && pv.Measured && pv.Value != nil {
+				point["flow"] = *pv.Value
+			}
+			if pv, ok := stIot.Points["cod"]; ok && pv.Measured && pv.Value != nil {
+				point["cod"] = *pv.Value
+			}
+			if pv, ok := stIot.Points["nh3"]; ok && pv.Measured && pv.Value != nil {
+				point["nh3"] = *pv.Value
+			}
+			if pv, ok := stIot.Points["tp"]; ok && pv.Measured && pv.Value != nil {
+				point["tp"] = *pv.Value
+			}
+			if pv, ok := stIot.Points["energy"]; ok && pv.Measured && pv.Value != nil {
+				point["kwh"] = *pv.Value
+			}
+		}
 		out = append(out, ruralAttachMeta(point, meta))
 	}
-	return out, "ext_seed"
+	srcMode := "missing"
+	if hasIotMeasured {
+		srcMode = "measured"
+	} else if len(rows) > 0 {
+		srcMode = "seed"
+	}
+	return out, srcMode
+}
+
+// ---------------- T29-RUR 物联网最新值读取与达标口径辅助 ----------------
+
+const t29rurDefaultFresh = 15 * time.Minute
+
+type t29rurPointVal struct {
+	PropCode  string     `json:"propCode"`
+	PointID   int64      `json:"pointId,omitempty"`
+	PointCode string     `json:"pointCode,omitempty"`
+	Value     *float64   `json:"value"`
+	Q         int        `json:"q"`
+	Source    string     `json:"source"`
+	IsDemo    bool       `json:"isDemo"`
+	AsOf      *time.Time `json:"asOf"`
+	Timestamp *time.Time `json:"timestamp"`
+	Quality   string     `json:"quality"`
+	Measured  bool       `json:"measured"`
+	Expired   bool       `json:"expired"`
+	RawSource string     `json:"rawSource,omitempty"`
+}
+
+type t29rurStationIot struct {
+	BoundWQ map[string]bool
+	Points  map[string]t29rurPointVal
+}
+
+type t29rurStationComp struct {
+	Tested   bool
+	Pass     bool
+	Source   string // measured | missing
+	IsDemo   bool
+	AsOf     time.Time
+	FromIoT  bool
+	Cod      *float64
+	Nh3      *float64
+	Tp       *float64
+	StdLevel string
+	CodLimit float64
+	Nh3Limit float64
+	TpLimit  float64
+}
+
+func t29rurNormalizeSource(src string) string {
+	switch strings.ToLower(strings.TrimSpace(src)) {
+	case "measured", "mqtt":
+		return "measured"
+	case "estimated", "simulated", "推算":
+		return "estimated"
+	case "seed", "ext_seed", "demo_feed":
+		return "seed"
+	case "missing", "":
+		return "missing"
+	default:
+		return src
+	}
+}
+
+func t29rurMeta(source string, at time.Time, staleAfter time.Duration) gin.H {
+	norm := t29rurNormalizeSource(source)
+	if norm == "missing" || at.IsZero() {
+		return gin.H{
+			"source":    "missing",
+			"isDemo":    false,
+			"asOf":      nil,
+			"quality":   "missing",
+			"timestamp": nil,
+		}
+	}
+	isDemo := norm == "seed" || norm == "estimated"
+	quality := "good"
+	if staleAfter > 0 && time.Since(at) > staleAfter {
+		quality = "stale"
+	}
+	return gin.H{
+		"source":    norm,
+		"isDemo":    isDemo,
+		"asOf":      at,
+		"quality":   quality,
+		"timestamp": at,
+	}
+}
+
+func t29rurStatisticMeta(values gin.H, source string, at time.Time, available bool, staleAfter time.Duration) (gin.H, gin.H) {
+	if !available {
+		at = time.Time{}
+		source = "missing"
+	}
+	meta := t29rurMeta(source, at, staleAfter)
+	metrics := gin.H{}
+	for key, value := range values {
+		fieldMeta := meta
+		if !available || value == nil {
+			fieldMeta = t29rurMeta("missing", time.Time{}, 0)
+		}
+		metrics[key] = fieldMeta
+	}
+	return values, metrics
+}
+
+func t29rurCanonProp(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "heartbeat", "hb":
+		return "heartbeat"
+	case "energy", "kwh":
+		return "energy"
+	case "cod":
+		return "cod"
+	case "nh3", "nh3_n":
+		return "nh3"
+	case "tp":
+		return "tp"
+	case "flow":
+		return "flow"
+	default:
+		return strings.ToLower(strings.TrimSpace(code))
+	}
+}
+
+func t29rurIsWQProp(canon string) bool {
+	return canon == "cod" || canon == "nh3" || canon == "tp"
+}
+
+// t29rurLoadIotLatest 原生 SQL 读取 iot_point_latest 中 rural_station 绑定的最新值；
+// 表不存在、查询报错或非 mqtt/q!=0/过期时一律按缺测处理，不返回 500。
+func t29rurLoadIotLatest(db *gorm.DB, stations []model.RuralStation, now time.Time) map[uint]*t29rurStationIot {
+	out := make(map[uint]*t29rurStationIot, len(stations))
+	if db == nil || len(stations) == 0 {
+		return out
+	}
+	mig := db.Migrator()
+	if !mig.HasTable("iot_point_latest") || !mig.HasTable("iot_device") || !mig.HasTable("iot_bind") {
+		return out
+	}
+
+	plantSeen := map[uint]bool{}
+	plantIDs := make([]uint, 0, len(stations))
+	stationIDs := make([]uint, 0, len(stations))
+	stationByID := make(map[uint]model.RuralStation, len(stations))
+	for _, st := range stations {
+		stationIDs = append(stationIDs, st.ID)
+		stationByID[st.ID] = st
+		if st.PlantID > 0 && !plantSeen[st.PlantID] {
+			plantSeen[st.PlantID] = true
+			plantIDs = append(plantIDs, st.PlantID)
+		}
+	}
+	if len(plantIDs) == 0 {
+		return out
+	}
+
+	type bindRow struct {
+		BindID     uint   `gorm:"column:bind_id"`
+		StationID  uint   `gorm:"column:station_id"`
+		PlantID    uint   `gorm:"column:plant_id"`
+		IotCode    string `gorm:"column:iot_code"`
+		ProductKey string `gorm:"column:product_key"`
+		PropCode   string `gorm:"column:prop_code"`
+		Target     string `gorm:"column:target"`
+		TargetID   uint   `gorm:"column:target_id"`
+		TargetCode string `gorm:"column:target_code"`
+	}
+	var binds []bindRow
+	bindSQL := `SELECT b.id AS bind_id, d.target_id AS station_id, d.plant_id, d.iot_code, d.product_key,
+		b.prop_code, b.target, b.target_id, b.target_code
+		FROM iot_device d
+		JOIN iot_bind b ON b.iot_code = d.iot_code
+		WHERE d.plant_id IN ? AND (d.target_type = 'rural' OR d.product_key = 'rural_station')
+		  AND d.target_id IN ?`
+	if err := db.Raw(bindSQL, plantIDs, stationIDs).Scan(&binds).Error; err != nil || len(binds) == 0 {
+		return out
+	}
+
+	sampleSecMap := map[string]int{}
+	if mig.HasTable("iot_property") {
+		prodSeen := map[string]bool{}
+		var prods []string
+		for _, b := range binds {
+			if b.ProductKey != "" && !prodSeen[b.ProductKey] {
+				prodSeen[b.ProductKey] = true
+				prods = append(prods, b.ProductKey)
+			}
+		}
+		if len(prods) > 0 {
+			type propRow struct {
+				ProductKey string `gorm:"column:product_key"`
+				Code       string `gorm:"column:code"`
+				SampleSec  int    `gorm:"column:sample_sec"`
+			}
+			var props []propRow
+			if err := db.Raw("SELECT product_key, code, sample_sec FROM iot_property WHERE product_key IN ?", prods).Scan(&props).Error; err == nil {
+				for _, p := range props {
+					sampleSecMap[p.ProductKey+"\x00"+strings.ToLower(strings.TrimSpace(p.Code))] = p.SampleSec
+				}
+			}
+		}
+	}
+
+	type latestRow struct {
+		PointID   int64      `gorm:"column:point_id"`
+		PlantID   uint       `gorm:"column:plant_id"`
+		PointCode string     `gorm:"column:point_code"`
+		Value     *float64   `gorm:"column:value"`
+		Q         int        `gorm:"column:q"`
+		DevTS     *time.Time `gorm:"column:dev_ts"`
+		RecvTS    time.Time  `gorm:"column:recv_ts"`
+		Source    string     `gorm:"column:source"`
+	}
+	var latestRows []latestRow
+	latestSQL := `SELECT point_id, plant_id, point_code, value, q, dev_ts, recv_ts, source
+		FROM iot_point_latest
+		WHERE plant_id IN ?`
+	if err := db.Raw(latestSQL, plantIDs).Scan(&latestRows).Error; err != nil {
+		return out
+	}
+
+	type plantCodeKey struct {
+		PlantID   uint
+		PointCode string
+	}
+	type plantIDKey struct {
+		PlantID uint
+		PointID int64
+	}
+	byCode := make(map[plantCodeKey]latestRow, len(latestRows))
+	byID := make(map[plantIDKey]latestRow, len(latestRows))
+	for _, r := range latestRows {
+		if r.PointCode != "" {
+			byCode[plantCodeKey{PlantID: r.PlantID, PointCode: r.PointCode}] = r
+		}
+		if r.PointID > 0 {
+			byID[plantIDKey{PlantID: r.PlantID, PointID: r.PointID}] = r
+		}
+	}
+
+	for _, b := range binds {
+		stIot := out[b.StationID]
+		if stIot == nil {
+			stIot = &t29rurStationIot{
+				BoundWQ: map[string]bool{},
+				Points:  map[string]t29rurPointVal{},
+			}
+			out[b.StationID] = stIot
+		}
+		canon := t29rurCanonProp(b.PropCode)
+		if t29rurIsWQProp(canon) {
+			stIot.BoundWQ[canon] = true
+		}
+
+		var candidates []string
+		for _, sep := range []string{":", ".", "/", "#", "_"} {
+			candidates = append(candidates, b.IotCode+sep+b.PropCode)
+			if b.TargetCode != "" && b.TargetCode != b.PropCode {
+				candidates = append(candidates, b.IotCode+sep+b.TargetCode)
+			}
+		}
+		if b.Target != "" && b.TargetID > 0 && b.TargetCode != "" {
+			candidates = append(candidates,
+				fmt.Sprintf("%s:%d:%s", b.Target, b.TargetID, b.TargetCode),
+				fmt.Sprintf("dev:%d:%s", b.TargetID, b.TargetCode),
+				fmt.Sprintf("device:%d:%s", b.TargetID, b.TargetCode),
+			)
+		}
+		if st, ok := stationByID[b.StationID]; ok && st.Code != "" {
+			for _, sep := range []string{":", ".", "/"} {
+				candidates = append(candidates, st.Code+sep+b.PropCode)
+				if b.TargetCode != "" && b.TargetCode != b.PropCode {
+					candidates = append(candidates, st.Code+sep+b.TargetCode)
+				}
+			}
+		}
+		if b.Target == "monitor" && b.TargetCode != "" {
+			candidates = append(candidates, b.TargetCode)
+		}
+
+		var matched latestRow
+		found := false
+		for _, cand := range candidates {
+			if row, ok := byCode[plantCodeKey{PlantID: b.PlantID, PointCode: cand}]; ok {
+				matched = row
+				found = true
+				break
+			}
+		}
+		if !found && b.Target == "monitor" && b.TargetID > 0 {
+			if row, ok := byID[plantIDKey{PlantID: b.PlantID, PointID: int64(b.TargetID)}]; ok {
+				if row.PointCode == "" || row.PointCode == b.TargetCode || strings.Contains(row.PointCode, b.IotCode) {
+					matched = row
+					found = true
+				}
+			}
+		}
+		if !found && b.BindID > 0 {
+			if row, ok := byID[plantIDKey{PlantID: b.PlantID, PointID: int64(b.BindID)}]; ok {
+				if row.PointCode == "" || strings.Contains(row.PointCode, b.IotCode) || strings.HasSuffix(row.PointCode, b.PropCode) || (b.TargetCode != "" && strings.HasSuffix(row.PointCode, b.TargetCode)) {
+					matched = row
+					found = true
+				}
+			}
+		}
+		if !found {
+			if _, exists := stIot.Points[canon]; !exists {
+				stIot.Points[canon] = t29rurPointVal{
+					PropCode: canon,
+					Source:   "missing",
+					IsDemo:   false,
+					Quality:  "missing",
+				}
+			}
+			continue
+		}
+
+		freshWindow := t29rurDefaultFresh
+		if sec := sampleSecMap[b.ProductKey+"\x00"+strings.ToLower(strings.TrimSpace(b.PropCode))]; sec > 0 {
+			if d := time.Duration(sec) * 3 * time.Second; d > freshWindow {
+				freshWindow = d
+			}
+		}
+		asOf := matched.RecvTS
+		if matched.DevTS != nil && !matched.DevTS.IsZero() {
+			asOf = *matched.DevTS
+		}
+		expired := matched.RecvTS.IsZero() || now.Sub(matched.RecvTS) > freshWindow
+		isMqtt := strings.EqualFold(strings.TrimSpace(matched.Source), "mqtt")
+		measured := isMqtt && matched.Q == 0 && !expired && matched.Value != nil
+
+		var pv t29rurPointVal
+		if measured {
+			val := *matched.Value
+			asOfCopy := asOf
+			pv = t29rurPointVal{
+				PropCode:  canon,
+				PointID:   matched.PointID,
+				PointCode: matched.PointCode,
+				Value:     &val,
+				Q:         0,
+				Source:    "measured",
+				IsDemo:    false,
+				AsOf:      &asOfCopy,
+				Timestamp: &asOfCopy,
+				Quality:   "good",
+				Measured:  true,
+				RawSource: matched.Source,
+			}
+		} else if !isMqtt {
+			normSrc := t29rurNormalizeSource(matched.Source)
+			if normSrc == "measured" {
+				normSrc = "missing"
+			}
+			var asOfPtr *time.Time
+			if !asOf.IsZero() {
+				asOfCopy := asOf
+				asOfPtr = &asOfCopy
+			}
+			pv = t29rurPointVal{
+				PropCode:  canon,
+				PointID:   matched.PointID,
+				PointCode: matched.PointCode,
+				Value:     nil,
+				Q:         matched.Q,
+				Source:    normSrc,
+				IsDemo:    normSrc == "seed" || normSrc == "estimated",
+				AsOf:      asOfPtr,
+				Timestamp: asOfPtr,
+				Quality:   "missing",
+				Measured:  false,
+				Expired:   expired,
+				RawSource: matched.Source,
+			}
+		} else {
+			qLabel := "missing"
+			if expired && matched.Q == 0 {
+				qLabel = "stale"
+			}
+			var asOfPtr *time.Time
+			if !asOf.IsZero() {
+				asOfCopy := asOf
+				asOfPtr = &asOfCopy
+			}
+			pv = t29rurPointVal{
+				PropCode:  canon,
+				PointID:   matched.PointID,
+				PointCode: matched.PointCode,
+				Value:     nil,
+				Q:         matched.Q,
+				Source:    "missing",
+				IsDemo:    false,
+				AsOf:      asOfPtr,
+				Timestamp: asOfPtr,
+				Quality:   qLabel,
+				Measured:  false,
+				Expired:   expired,
+				RawSource: matched.Source,
+			}
+		}
+
+		prev, exists := stIot.Points[canon]
+		if !exists || (!prev.Measured && pv.Measured) || (prev.Measured == pv.Measured && pv.AsOf != nil && (prev.AsOf == nil || pv.AsOf.After(*prev.AsOf))) {
+			stIot.Points[canon] = pv
+		}
+	}
+
+	return out
+}
+
+func t29rurLatestSamplesMap(db *gorm.DB, plantIDs []uint) (map[uint]DrRuralSample, map[uint]int) {
+	latest := map[uint]DrRuralSample{}
+	counts := map[uint]int{}
+	if db == nil || len(plantIDs) == 0 || !db.Migrator().HasTable(&DrRuralSample{}) {
+		return latest, counts
+	}
+	var samples []DrRuralSample
+	db.Where("plant_id IN ?", plantIDs).Order("sampled_at desc, id desc").Find(&samples)
+	for _, s := range samples {
+		counts[s.StationID]++
+		if _, exists := latest[s.StationID]; !exists {
+			latest[s.StationID] = s
+		}
+	}
+	return latest, counts
+}
+
+func t29rurResolveCompliance(st model.RuralStation, rs *RuralRunStat, iot *t29rurStationIot, sample *DrRuralSample) t29rurStationComp {
+	lvl, codLim, nh3Lim, tpLim := ruralStdByCapacity(st.Capacity)
+	if rs != nil && rs.ID > 0 && rs.CodLimit > 0 && rs.Nh3Limit > 0 && rs.TpLimit > 0 {
+		lvl, codLim, nh3Lim, tpLim = rs.StdLevel, rs.CodLimit, rs.Nh3Limit, rs.TpLimit
+	}
+	res := t29rurStationComp{
+		Source:   "missing",
+		StdLevel: lvl,
+		CodLimit: codLim,
+		Nh3Limit: nh3Lim,
+		TpLimit:  tpLim,
+	}
+
+	if iot != nil {
+		var codVal, nh3Val, tpVal *float64
+		var latestTS time.Time
+		anyExceed := false
+		measuredCount := 0
+
+		check := func(prop string, limit float64, dst **float64) {
+			if pv, ok := iot.Points[prop]; ok && pv.Measured && pv.Value != nil {
+				v := *pv.Value
+				*dst = &v
+				measuredCount++
+				if v > limit {
+					anyExceed = true
+				}
+				if pv.AsOf != nil && pv.AsOf.After(latestTS) {
+					latestTS = *pv.AsOf
+				}
+			}
+		}
+		check("cod", codLim, &codVal)
+		check("nh3", nh3Lim, &nh3Val)
+		check("tp", tpLim, &tpVal)
+
+		allBoundMeasured := len(iot.BoundWQ) > 0
+		for prop := range iot.BoundWQ {
+			if pv, ok := iot.Points[prop]; !ok || !pv.Measured {
+				allBoundMeasured = false
+				break
+			}
+		}
+		allThreeMeasured := codVal != nil && nh3Val != nil && tpVal != nil
+
+		if anyExceed || (measuredCount > 0 && (allBoundMeasured || allThreeMeasured)) {
+			res.Tested = true
+			res.Pass = !anyExceed
+			res.Source = "measured"
+			res.IsDemo = false
+			res.AsOf = latestTS
+			res.FromIoT = true
+			res.Cod = codVal
+			res.Nh3 = nh3Val
+			res.Tp = tpVal
+			return res
+		}
+	}
+
+	if sample != nil && sample.ID > 0 {
+		cod, nh3, tp := sample.COD, sample.NH3, sample.TP
+		res.Tested = true
+		res.Pass = sample.Pass
+		res.Source = "measured"
+		res.IsDemo = false
+		res.AsOf = sample.SampledAt
+		res.Cod = &cod
+		res.Nh3 = &nh3
+		res.Tp = &tp
+		return res
+	}
+
+	return res
+}
+
+func t29rurIotPayload(iot *t29rurStationIot) gin.H {
+	out := gin.H{}
+	if iot == nil {
+		return out
+	}
+	for k, pv := range iot.Points {
+		out[k] = gin.H{
+			"propCode":  pv.PropCode,
+			"pointId":   pv.PointID,
+			"pointCode": pv.PointCode,
+			"value":     pv.Value,
+			"q":         pv.Q,
+			"source":    pv.Source,
+			"isDemo":    pv.IsDemo,
+			"asOf":      pv.AsOf,
+			"timestamp": pv.Timestamp,
+			"quality":   pv.Quality,
+			"measured":  pv.Measured,
+			"expired":   pv.Expired,
+		}
+	}
+	return out
 }
 
 // ---------------- 接口实现 ----------------
@@ -415,6 +984,8 @@ func (h *H) ruralReadSeries(st model.RuralStation) ([]gin.H, string) {
 // 1. GET /rural/overview：R01 正常运行率与地方标准达标率 + R02 离线/电量 + R04 视频 + R06 修复时效
 func (h *H) ruralT25Overview(c *gin.Context) {
 	sc := ruralPlantScope(c)
+	plantIDs := mw.Get(c).PlantIDs
+	now := time.Now()
 	var stations []model.RuralStation
 	h.DB.Scopes(sc).Order("id").Find(&stations)
 	var stats []RuralRunStat
@@ -434,6 +1005,9 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 	}
 	runComplete := len(stations) > 0 && statCount == len(stations)
+
+	iotMap := t29rurLoadIotLatest(h.DB, stations, now)
+	latestSamples, _ := t29rurLatestSamplesMap(h.DB, plantIDs)
 
 	var faults []DrRuralFault
 	if h.DB.Migrator().HasTable(&DrRuralFault{}) {
@@ -455,19 +1029,28 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 	}
 	overviewAt := statAt
-	statSource := "ext_seed"
+	statSource := "seed"
 	for _, station := range stations {
 		if _, ok := statByID[station.ID]; !ok {
-			statSource = "推算"
+			statSource = "missing"
 			overviewAt = ruralOldestTime(overviewAt, station.UpdatedAt)
 		}
 	}
-	statMeta := ruralDataMeta(statSource, overviewAt, 15*time.Minute)
-	if !runComplete {
-		statMeta["quality"] = "missing"
+	if len(stations) == 0 {
+		statSource = "missing"
 	}
-	faultMeta := ruralDataMeta("推算", faultAt, 90*24*time.Hour)
-	cameraMeta := ruralDataMeta("ext_seed", cameraAt, 15*time.Minute)
+	statMeta := t29rurMeta(statSource, overviewAt, 15*time.Minute)
+	if !runComplete {
+		statMeta = t29rurMeta("missing", time.Time{}, 0)
+	}
+	faultMeta := t29rurMeta("estimated", faultAt, 90*24*time.Hour)
+	if len(faults) == 0 {
+		faultMeta = t29rurMeta("missing", time.Time{}, 0)
+	}
+	cameraMeta := t29rurMeta("seed", cameraAt, 15*time.Minute)
+	if len(cams) == 0 {
+		cameraMeta = t29rurMeta("missing", time.Time{}, 0)
+	}
 	var evs []RuralVideoEvent
 	if h.DB.Migrator().HasTable(&RuralVideoEvent{}) {
 		h.DB.Scopes(sc).Find(&evs)
@@ -483,32 +1066,41 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	}
 
 	type townAgg struct {
-		Town         string  `json:"town"`
-		Total        int     `json:"total"`
-		Running      int     `json:"running"`
-		Offline      int     `json:"offline"`
-		Fault        int     `json:"fault"`
-		Compliant    int     `json:"compliant"`
-		PowerAnom    int     `json:"powerAnomaly"`
-		ExpDays      int     `json:"-"`
-		NormDays     int     `json:"-"`
-		FixSumH      float64 `json:"-"`
-		FixCount     int     `json:"-"`
-		MissingStats int     `json:"-"`
-		RunRate      any     `json:"runRate"`
-		PassRate     float64 `json:"passRate"`
-		AvgFixH      any     `json:"avgFixH"`
+		Town         string    `json:"town"`
+		Total        int       `json:"total"`
+		Running      int       `json:"running"`
+		Offline      int       `json:"offline"`
+		Fault        int       `json:"fault"`
+		Compliant    int       `json:"compliant"`
+		Tested       int       `json:"testedCount"`
+		Untested     int       `json:"untestedCount"`
+		PowerAnom    int       `json:"powerAnomaly"`
+		ExpDays      int       `json:"-"`
+		NormDays     int       `json:"-"`
+		FixSumH      float64   `json:"-"`
+		FixCount     int       `json:"-"`
+		MissingStats int       `json:"-"`
+		RunAt        time.Time `json:"-"`
+		CompAt       time.Time `json:"-"`
+		CompAllIoT   bool      `json:"-"`
+		RunRate      any       `json:"runRate"`
+		PassRate     any       `json:"passRate"`
+		AvgFixH      any       `json:"avgFixH"`
 	}
 	townMap := map[string]*townAgg{}
 	var townOrder []string
 	stTown := map[uint]string{}
 
 	type stdAgg struct {
-		Level     string `json:"level"`
-		Rule      string `json:"rule"`
-		Total     int    `json:"total"`
-		Compliant int    `json:"compliant"`
-		PassRate  any    `json:"passRate"`
+		Level      string    `json:"level"`
+		Rule       string    `json:"rule"`
+		Total      int       `json:"total"`
+		Compliant  int       `json:"compliant"`
+		Tested     int       `json:"testedCount"`
+		Untested   int       `json:"untestedCount"`
+		CompAt     time.Time `json:"-"`
+		CompAllIoT bool      `json:"-"`
+		PassRate   any       `json:"passRate"`
 	}
 	stdRule := map[string]string{
 		"DB32-1A": "COD≤50 · NH₃-N≤5 · TP≤0.5",
@@ -517,11 +1109,14 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	}
 	stdMap := map[string]*stdAgg{}
 	for _, lv := range []string{"DB32-1A", "DB32-1B", "DB32-2"} {
-		stdMap[lv] = &stdAgg{Level: lv, Rule: stdRule[lv]}
+		stdMap[lv] = &stdAgg{Level: lv, Rule: stdRule[lv], CompAllIoT: true}
 	}
 
-	var totExp, totNorm, onlineN, runN, offN, off24N, faultN, compN, pwrAnomN, hhSum int
+	var totExp, totNorm, onlineN, runN, offN, off24N, faultN, compN, testedN, untestedN, pwrAnomN, hhSum int
 	var capSum, loadSum float64
+	var compAt, hbIotAt time.Time
+	compAllIoT := true
+	hbMeasuredCount := 0
 	offlineList := []gin.H{}
 	powerList := []gin.H{}
 
@@ -529,7 +1124,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		stTown[st.ID] = st.Town
 		ta := townMap[st.Town]
 		if ta == nil {
-			ta = &townAgg{Town: st.Town}
+			ta = &townAgg{Town: st.Town, CompAllIoT: true}
 			townMap[st.Town] = ta
 			townOrder = append(townOrder, st.Town)
 		}
@@ -537,7 +1132,32 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		hhSum += st.Households
 		capSum += st.Capacity
 		loadSum += st.LoadRate
-		switch st.Status {
+
+		stIot := iotMap[st.ID]
+		hbMeasured := false
+		hbOnline := false
+		var hbAsOf time.Time
+		if stIot != nil {
+			if pv, ok := stIot.Points["heartbeat"]; ok && pv.Measured && pv.Value != nil {
+				hbMeasured = true
+				hbMeasuredCount++
+				hbOnline = *pv.Value >= 1
+				if pv.AsOf != nil {
+					hbAsOf = *pv.AsOf
+					hbIotAt = ruralOldestTime(hbIotAt, hbAsOf)
+				}
+			}
+		}
+
+		effStatus := st.Status
+		if hbMeasured {
+			if hbOnline && st.Status != "fault" {
+				effStatus = "running"
+			} else if !hbOnline {
+				effStatus = "offline"
+			}
+		}
+		switch effStatus {
 		case "running":
 			runN++
 			onlineN++
@@ -550,10 +1170,6 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 			onlineN++
 			ta.Fault++
 		}
-		if st.Compliant {
-			compN++
-			ta.Compliant++
-		}
 
 		rs, ok := statByID[st.ID]
 		stdLevel := rs.StdLevel
@@ -565,31 +1181,94 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 			totNorm += rs.NormalDays
 			ta.ExpDays += rs.ExpectedDays
 			ta.NormDays += rs.NormalDays
+			ta.RunAt = ruralOldestTime(ta.RunAt, rs.LastHeartbeat)
+		}
+
+		var rsPtr *RuralRunStat
+		if ok {
+			rsPtr = &rs
+		}
+		var smpPtr *DrRuralSample
+		if smp, hasSmp := latestSamples[st.ID]; hasSmp {
+			smpPtr = &smp
+		}
+		compRes := t29rurResolveCompliance(st, rsPtr, stIot, smpPtr)
+		if compRes.Tested {
+			testedN++
+			ta.Tested++
+			compAt = ruralOldestTime(compAt, compRes.AsOf)
+			ta.CompAt = ruralOldestTime(ta.CompAt, compRes.AsOf)
+			if !compRes.FromIoT {
+				compAllIoT = false
+				ta.CompAllIoT = false
+			}
+			if compRes.Pass {
+				compN++
+				ta.Compliant++
+			}
+		} else {
+			untestedN++
+			ta.Untested++
 		}
 
 		if sa := stdMap[stdLevel]; sa != nil {
 			sa.Total++
-			if st.Compliant {
-				sa.Compliant++
+			if compRes.Tested {
+				sa.Tested++
+				sa.CompAt = ruralOldestTime(sa.CompAt, compRes.AsOf)
+				if !compRes.FromIoT {
+					sa.CompAllIoT = false
+				}
+				if compRes.Pass {
+					sa.Compliant++
+				}
+			} else {
+				sa.Untested++
 			}
 		}
-		if ok && !rs.LastHeartbeat.IsZero() && rs.OfflineHours > 24 {
-			off24N++
+
+		if hbMeasured {
+			if !hbOnline {
+				offH := 0.0
+				if !hbAsOf.IsZero() {
+					offH = ruralRound(math.Max(0, now.Sub(hbAsOf).Hours()), 1)
+				}
+				if offH > 24 {
+					off24N++
+				}
+				if offH > 0 {
+					offlineList = append(offlineList, ruralAttachMeta(gin.H{
+						"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": effStatus,
+						"offlineHours": offH, "zeroPowerDays": rs.ZeroPowerDays, "lng": st.Lng, "lat": st.Lat,
+					}, t29rurMeta("measured", hbAsOf, 15*time.Minute)))
+				}
+			}
+		} else if ok && !rs.LastHeartbeat.IsZero() {
+			if rs.OfflineHours > 24 {
+				off24N++
+			}
+			if rs.OfflineHours > 0 {
+				offlineList = append(offlineList, ruralAttachMeta(gin.H{
+					"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": effStatus,
+					"offlineHours": rs.OfflineHours, "zeroPowerDays": rs.ZeroPowerDays, "lng": st.Lng, "lat": st.Lat,
+				}, t29rurMeta("seed", rs.LastHeartbeat, 15*time.Minute)))
+			}
 		}
-		if ok && !rs.LastHeartbeat.IsZero() && rs.OfflineHours > 0 {
-			offlineList = append(offlineList, ruralAttachMeta(gin.H{
-				"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": st.Status,
-				"offlineHours": rs.OfflineHours, "zeroPowerDays": rs.ZeroPowerDays, "lng": st.Lng, "lat": st.Lat,
-			}, ruralDataMeta("ext_seed", rs.LastHeartbeat, 15*time.Minute)))
+
+		energyPositive := false
+		if stIot != nil {
+			if ep, hasEp := stIot.Points["energy"]; hasEp && ep.Measured && ep.Value != nil && *ep.Value > 0 {
+				energyPositive = true
+			}
 		}
-		if ok && !rs.LastHeartbeat.IsZero() && rs.PowerAnomaly {
+		if !energyPositive && ok && !rs.LastHeartbeat.IsZero() && rs.PowerAnomaly {
 			pwrAnomN++
 			ta.PowerAnom++
 			powerList = append(powerList, ruralAttachMeta(gin.H{
-				"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": st.Status,
+				"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": effStatus,
 				"dailyKwh": rs.DailyKwh, "zeroPowerDays": rs.ZeroPowerDays, "offlineHours": rs.OfflineHours,
 				"lng": st.Lng, "lat": st.Lat,
-			}, ruralDataMeta("ext_seed", rs.LastHeartbeat, 15*time.Minute)))
+			}, t29rurMeta("seed", rs.LastHeartbeat, 15*time.Minute)))
 		}
 	}
 
@@ -638,37 +1317,47 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	towns := make([]gin.H, 0, len(townOrder))
 	for _, t := range townOrder {
 		ta := townMap[t]
-		if ta.ExpDays > 0 {
+		if ta.ExpDays > 0 && ta.MissingStats == 0 {
 			ta.RunRate = ruralRound(float64(ta.NormDays)/float64(ta.ExpDays)*100, 1)
+		} else {
+			ta.RunRate = nil
 		}
-		if ta.Total > 0 {
-			ta.PassRate = ruralRound(float64(ta.Compliant)/float64(ta.Total)*100, 1)
+		var passMeta gin.H
+		if ta.Tested > 0 {
+			ta.PassRate = ruralRound(float64(ta.Compliant)/float64(ta.Tested)*100, 1)
+			staleWin := 180 * 24 * time.Hour
+			if ta.CompAllIoT {
+				staleWin = 15 * time.Minute
+			}
+			passMeta = t29rurMeta("measured", ta.CompAt, staleWin)
+		} else {
+			ta.PassRate = nil
+			passMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
 		if ta.FixCount > 0 {
 			ta.AvgFixH = ruralRound(ta.FixSumH/float64(ta.FixCount), 1)
 		} else {
 			ta.AvgFixH = nil
 		}
-		townMeta := ruralDataMeta("推算", overviewAt, 15*time.Minute)
+		townMeta := t29rurMeta("seed", overviewAt, 15*time.Minute)
 		if ta.MissingStats > 0 {
-			townMeta["quality"] = "missing"
+			townMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
-		runMeta := townMeta
-		if ta.MissingStats > 0 {
-			runMeta = ruralDataMeta("ext_seed", time.Time{}, 0)
-		}
+		runMeta := t29rurMeta("seed", ta.RunAt, 15*time.Minute)
 		if ta.MissingStats > 0 || ta.ExpDays == 0 {
 			ta.RunRate = nil
-			runMeta = ruralDataMeta("推算", time.Time{}, 0)
+			runMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
-		fixMeta := ruralDataMeta("推算", faultAt, 90*24*time.Hour)
+		fixMeta := t29rurMeta("estimated", faultAt, 90*24*time.Hour)
 		if ta.FixCount == 0 {
-			fixMeta = ruralDataMeta("推算", time.Time{}, 0)
+			fixMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
 		towns = append(towns, ruralAttachMeta(gin.H{
 			"town": ta.Town, "total": ta.Total, "running": ta.Running, "offline": ta.Offline, "fault": ta.Fault,
-			"compliant": ta.Compliant, "powerAnomaly": ta.PowerAnom, "runRate": ta.RunRate, "passRate": ta.PassRate, "avgFixH": ta.AvgFixH,
-			"runMeta": runMeta, "fixMeta": fixMeta,
+			"compliant": ta.Compliant, "testedCount": ta.Tested, "untestedCount": ta.Untested,
+			"powerAnomaly": ta.PowerAnom, "runRate": ta.RunRate, "passRate": ta.PassRate, "avgFixH": ta.AvgFixH,
+			"runMeta": runMeta, "passMeta": passMeta, "fixMeta": fixMeta,
+			"metricMeta": gin.H{"runRate": runMeta, "passRate": passMeta, "avgFixH": fixMeta},
 		}, townMeta))
 	}
 	sort.Slice(towns, func(i, j int) bool { return towns[i]["total"].(int) > towns[j]["total"].(int) })
@@ -676,19 +1365,27 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	byStd := []gin.H{}
 	for _, lv := range []string{"DB32-1A", "DB32-1B", "DB32-2"} {
 		sa := stdMap[lv]
-		if sa.Total > 0 {
-			sa.PassRate = ruralRound(float64(sa.Compliant)/float64(sa.Total)*100, 1)
+		var passMeta gin.H
+		if sa.Tested > 0 {
+			sa.PassRate = ruralRound(float64(sa.Compliant)/float64(sa.Tested)*100, 1)
+			staleWin := 180 * 24 * time.Hour
+			if sa.CompAllIoT {
+				staleWin = 15 * time.Minute
+			}
+			passMeta = t29rurMeta("measured", sa.CompAt, staleWin)
 		} else {
 			sa.PassRate = nil
+			passMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
-		passMeta := ruralDataMeta("推算", overviewAt, 15*time.Minute)
+		rowMeta := passMeta
 		if sa.Total == 0 {
-			passMeta = ruralDataMeta("推算", time.Time{}, 0)
+			rowMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
 		byStd = append(byStd, ruralAttachMeta(gin.H{
-			"level": sa.Level, "rule": sa.Rule, "total": sa.Total, "compliant": sa.Compliant, "passRate": sa.PassRate,
+			"level": sa.Level, "rule": sa.Rule, "total": sa.Total, "compliant": sa.Compliant,
+			"testedCount": sa.Tested, "untestedCount": sa.Untested, "passRate": sa.PassRate,
 			"passMeta": passMeta,
-		}, ruralDataMeta("推算", overviewAt, 15*time.Minute)))
+		}, rowMeta))
 	}
 
 	camOnline := 0
@@ -700,7 +1397,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 
 	nTot := float64(len(stations))
 	var normalRunRate any
-	if totExp > 0 {
+	if runComplete && totExp > 0 {
 		normalRunRate = ruralRound(float64(totNorm)/float64(totExp)*100, 1)
 	}
 	var avgRespH, avgFixH, fix24Rate any
@@ -724,36 +1421,85 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	overallOnlineRate := any(nil)
 	if nTot > 0 {
 		instantRunRate = ruralRound(float64(runN)/nTot*100, 1)
-		compliantRate = ruralRound(float64(compN)/nTot*100, 1)
 		overallOnlineRate = ruralRound(float64(onlineN)/nTot*100, 1)
 	}
+	if testedN > 0 {
+		compliantRate = ruralRound(float64(compN)/float64(testedN)*100, 1)
+	}
+
+	compStaleWin := 180 * 24 * time.Hour
+	if compAllIoT {
+		compStaleWin = 15 * time.Minute
+	}
+	complianceMeta := t29rurMeta("missing", time.Time{}, 0)
+	if testedN > 0 {
+		complianceMeta = t29rurMeta("measured", compAt, compStaleWin)
+	}
+
 	kpi := gin.H{
 		"total": len(stations), "capacity": ruralRound(capSum, 0), "households": hhSum, "avgLoad": avgLoad,
 		"runningCount": runN, "instantRunRate": instantRunRate, "normalRunRate": normalRunRate,
-		"normalDays": totNorm, "expectedDays": totExp, "compliantCount": compN, "compliantRate": compliantRate,
+		"normalDays": totNorm, "expectedDays": totExp,
+		"compliantCount": compN, "compliantRate": compliantRate,
+		"testedCount": testedN, "untestedCount": untestedN, "complianceDenominator": testedN,
 		"onlineCount": onlineN, "onlineRate": overallOnlineRate, "offlineCount": offN, "offlineOver24h": off24N,
 		"faultCount": faultN, "powerAnomalyCount": pwrAnomN, "cameraTotal": len(cams), "cameraOnline": camOnline,
 		"cameraOnlineRate": camRate, "videoPendingEvents": len(evs), "faultTotal": len(faults),
 		"faultOpen": fOpen, "avgRespH": avgRespH, "avgFixH": avgFixH,
 		"fix24hRate": fix24Rate, "overdue48hCount": fOver48N,
 	}
+
 	statFields := gin.H{}
-	for _, key := range []string{"total", "capacity", "households", "avgLoad", "runningCount", "instantRunRate", "normalRunRate", "normalDays", "expectedDays", "compliantCount", "compliantRate", "onlineCount", "onlineRate", "offlineCount", "offlineOver24h", "faultCount", "powerAnomalyCount"} {
+	for _, key := range []string{"total", "capacity", "households", "avgLoad", "runningCount", "instantRunRate", "normalRunRate", "normalDays", "expectedDays", "onlineCount", "onlineRate", "offlineCount", "offlineOver24h", "faultCount", "powerAnomalyCount"} {
 		statFields[key] = kpi[key]
 	}
-	_, statKpiMeta := ruralStatisticMeta(statFields, "推算", overviewAt, len(stations) > 0)
+	_, statKpiMeta := t29rurStatisticMeta(statFields, "seed", overviewAt, len(stations) > 0, 15*time.Minute)
 	if !runComplete {
 		for _, key := range []string{"normalRunRate", "normalDays", "expectedDays", "offlineCount", "offlineOver24h", "powerAnomalyCount"} {
-			statKpiMeta[key] = ruralDataMeta("ext_seed", time.Time{}, 0)
+			statKpiMeta[key] = t29rurMeta("missing", time.Time{}, 0)
 			kpi[key] = nil
 		}
 	}
+	if len(stations) > 0 && hbMeasuredCount == len(stations) {
+		hbMeta := t29rurMeta("measured", hbIotAt, 15*time.Minute)
+		for _, key := range []string{"runningCount", "instantRunRate", "onlineCount", "onlineRate", "offlineCount", "offlineOver24h"} {
+			statKpiMeta[key] = hbMeta
+		}
+		kpi["offlineCount"] = offN
+		kpi["offlineOver24h"] = off24N
+	}
+
+	statKpiMeta["compliantRate"] = complianceMeta
+	statKpiMeta["compliantCount"] = complianceMeta
+	if testedN == 0 {
+		kpi["compliantCount"] = nil
+		kpi["compliantRate"] = nil
+	}
+	if len(stations) > 0 {
+		countMetaAt := compAt
+		if countMetaAt.IsZero() {
+			countMetaAt = overviewAt
+			if countMetaAt.IsZero() {
+				countMetaAt = now
+			}
+		}
+		countMeta := t29rurMeta("measured", countMetaAt, compStaleWin)
+		statKpiMeta["testedCount"] = countMeta
+		statKpiMeta["untestedCount"] = countMeta
+		statKpiMeta["complianceDenominator"] = countMeta
+	} else {
+		missMeta := t29rurMeta("missing", time.Time{}, 0)
+		statKpiMeta["testedCount"] = missMeta
+		statKpiMeta["untestedCount"] = missMeta
+		statKpiMeta["complianceDenominator"] = missMeta
+	}
+
 	faultFields := gin.H{"faultTotal": kpi["faultTotal"], "faultOpen": kpi["faultOpen"], "avgRespH": avgRespH, "avgFixH": avgFixH, "fix24hRate": fix24Rate, "overdue48hCount": kpi["overdue48hCount"]}
-	_, faultKpiMeta := ruralStatisticMeta(faultFields, "推算", faultAt, len(faults) > 0)
+	_, faultKpiMeta := t29rurStatisticMeta(faultFields, "estimated", faultAt, len(faults) > 0, 90*24*time.Hour)
 	videoFields := gin.H{"cameraTotal": kpi["cameraTotal"], "cameraOnline": kpi["cameraOnline"], "cameraOnlineRate": camRate}
-	_, videoKpiMeta := ruralStatisticMeta(videoFields, "ext_seed", cameraAt, len(cams) > 0)
+	_, videoKpiMeta := t29rurStatisticMeta(videoFields, "seed", cameraAt, len(cams) > 0, 15*time.Minute)
 	eventFields := gin.H{"videoPendingEvents": pendingEventN}
-	_, eventKpiMeta := ruralStatisticMeta(eventFields, "ext_seed", eventAt, len(evs) > 0)
+	_, eventKpiMeta := t29rurStatisticMeta(eventFields, "seed", eventAt, len(evs) > 0, 7*24*time.Hour)
 	kpiMeta := gin.H{}
 	for key, meta := range statKpiMeta {
 		kpiMeta[key] = meta
@@ -774,29 +1520,45 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 	}
 
+	runRateSource := "missing"
+	if runComplete && totExp > 0 {
+		runRateSource = "seed"
+	}
+
 	resp.OK(c, gin.H{
 		"kpi": kpi, "kpiMeta": kpiMeta,
-		"byStd":      byStd,
-		"towns":      towns,
-		"offlineTop": offlineList,
-		"powerTop":   powerList,
-		"caliber":    "正常运行率=近30日正常运行天数÷应运行天数；达标率按 DB32/3462-2020 分档判定；连续≥2日0电量视为疑似停机",
-		"dataMeta":   statMeta, "faultMeta": faultMeta, "videoMeta": cameraMeta,
-		"eventMeta": ruralDataMeta("ext_seed", eventAt, 7*24*time.Hour),
+		"byStd":                 byStd,
+		"towns":                 towns,
+		"offlineTop":            offlineList,
+		"powerTop":              powerList,
+		"testedCount":           testedN,
+		"untestedCount":         untestedN,
+		"complianceDenominator": testedN,
+		"complianceMeta":        complianceMeta,
+		"runRateSource":         runRateSource,
+		"runRateMeta":           kpiMeta["normalRunRate"],
+		"caliber":               "正常运行率来源于 rural_run_stats 近30日运行天数台账（seed 演示口径，非实时物联网累计）；出水达标率优先取 rural_station 绑定物联网最新实测（iot_point_latest，source=mqtt、q=0、未过期）其次取最新化验抽检（dr_rural_samples），无化验且无有效实测的未测站不进入分母并单列 untestedCount；连续≥2日0电量视为疑似停机",
+		"dataMeta":              statMeta, "faultMeta": faultMeta, "videoMeta": cameraMeta,
+		"eventMeta": t29rurMeta("seed", eventAt, 7*24*time.Hour),
 	})
 }
 
 // 2. GET /rural/geo：全量农污站点与离线/电量/视频属性（供 Map3D 三态着色）
 func (h *H) ruralT25Geo(c *gin.Context) {
 	sc := ruralPlantScope(c)
+	plantIDs := mw.Get(c).PlantIDs
+	now := time.Now()
 	var stations []model.RuralStation
-	h.DB.Scopes(sc).Select("id, lng, lat, status, compliant, name, code, town, capacity, updated_at").Find(&stations)
+	h.DB.Scopes(sc).Select("id, plant_id, lng, lat, status, compliant, name, code, town, capacity, updated_at").Find(&stations)
 	var stats []RuralRunStat
 	h.DB.Scopes(sc).Select("station_id, offline_hours, daily_kwh, zero_power_days, power_anomaly, std_level, last_heartbeat").Find(&stats)
 	statMap := map[uint]RuralRunStat{}
 	for _, s := range stats {
 		statMap[s.StationID] = s
 	}
+	iotMap := t29rurLoadIotLatest(h.DB, stations, now)
+	latestSamples, _ := t29rurLatestSamplesMap(h.DB, plantIDs)
+
 	var cams []RuralCamera
 	h.DB.Scopes(sc).Select("station_id, online").Find(&cams)
 	camMap := map[uint]bool{}
@@ -814,22 +1576,92 @@ func (h *H) ruralT25Geo(c *gin.Context) {
 	for _, st := range stations {
 		rs, hasStat := statMap[st.ID]
 		camOn, hasCam := camMap[st.ID]
+		stIot := iotMap[st.ID]
+
 		metaAt := rs.LastHeartbeat
+		metaSrc := "seed"
 		if metaAt.IsZero() && !hasStat {
-			metaAt = st.UpdatedAt
+			metaSrc = "missing"
 		}
-		meta := ruralDataMeta("ext_seed", metaAt, 15*time.Minute)
+		meta := t29rurMeta(metaSrc, metaAt, 15*time.Minute)
+
 		offlineHours, dailyKwh, zeroDays, powerAnom, stdLevel := any(rs.OfflineHours), any(rs.DailyKwh), any(rs.ZeroPowerDays), any(rs.PowerAnomaly), any(rs.StdLevel)
 		if !hasStat || rs.LastHeartbeat.IsZero() {
 			offlineHours, dailyKwh, zeroDays, powerAnom, stdLevel = nil, nil, nil, nil, nil
-			meta = ruralDataMeta("ext_seed", time.Time{}, 0)
+			meta = t29rurMeta("missing", time.Time{}, 0)
 		}
+
+		effStatus := st.Status
+		iotLatestAt := time.Time{}
+		hasIotLive := false
+		if stIot != nil {
+			if hb, ok := stIot.Points["heartbeat"]; ok && hb.Measured && hb.Value != nil {
+				hasIotLive = true
+				if hb.AsOf != nil && hb.AsOf.After(iotLatestAt) {
+					iotLatestAt = *hb.AsOf
+				}
+				if *hb.Value >= 1 {
+					if effStatus != "fault" {
+						effStatus = "running"
+					}
+					offlineHours = 0.0
+				} else {
+					effStatus = "offline"
+					if hb.AsOf != nil {
+						offlineHours = ruralRound(math.Max(0, now.Sub(*hb.AsOf).Hours()), 1)
+					}
+				}
+			}
+			if ep, ok := stIot.Points["energy"]; ok && ep.Measured && ep.Value != nil {
+				hasIotLive = true
+				if ep.AsOf != nil && ep.AsOf.After(iotLatestAt) {
+					iotLatestAt = *ep.AsOf
+				}
+				dailyKwh = *ep.Value
+				if *ep.Value > 0 {
+					zeroDays = 0
+					powerAnom = false
+				}
+			}
+			for _, p := range []string{"cod", "nh3", "tp"} {
+				if pv, ok := stIot.Points[p]; ok && pv.Measured && pv.AsOf != nil && pv.AsOf.After(iotLatestAt) {
+					hasIotLive = true
+					iotLatestAt = *pv.AsOf
+				}
+			}
+		}
+		if hasIotLive {
+			meta = t29rurMeta("measured", iotLatestAt, 15*time.Minute)
+		}
+
+		var rsPtr *RuralRunStat
+		if hasStat {
+			rsPtr = &rs
+		}
+		var smpPtr *DrRuralSample
+		if smp, hasSmp := latestSamples[st.ID]; hasSmp {
+			smpPtr = &smp
+		}
+		compRes := t29rurResolveCompliance(st, rsPtr, stIot, smpPtr)
+		compFlag := true
+		compStatus := "untested"
+		if compRes.Tested {
+			compFlag = compRes.Pass
+			if compRes.Pass {
+				compStatus = "pass"
+			} else {
+				compStatus = "fail"
+			}
+		}
+
 		out = append(out, ruralAttachMeta(gin.H{
-			"id": st.ID, "lng": st.Lng, "lat": st.Lat, "st": st.Status, "comp": st.Compliant,
+			"id": st.ID, "lng": st.Lng, "lat": st.Lat, "st": effStatus, "comp": compFlag,
+			"tested": compRes.Tested, "compStatus": compStatus, "compSource": compRes.Source,
 			"name": st.Name, "code": st.Code, "town": st.Town, "cap": st.Capacity,
 			"offlineH": offlineHours, "dailyKwh": dailyKwh, "zeroDays": zeroDays,
 			"powerAnom": powerAnom, "stdLevel": stdLevel,
 			"hasCam": hasCam, "camOn": camOn, "camPend": evCnt[st.ID],
+			"iotLatest": t29rurIotPayload(stIot),
 		}, meta))
 	}
 	resp.OK(c, out)
@@ -838,23 +1670,24 @@ func (h *H) ruralT25Geo(c *gin.Context) {
 // 3. GET /rural/vendors：R03 运维单位合同三率（正常运行率 / 出水达标率 / 巡检到位率）
 func (h *H) ruralT25Vendors(c *gin.Context) {
 	sc := ruralPlantScope(c)
+	plantIDs := mw.Get(c).PlantIDs
+	now := time.Now()
 	var stations []model.RuralStation
-	h.DB.Scopes(sc).Select("id, town, status, compliant, updated_at").Find(&stations)
+	h.DB.Scopes(sc).Select("id, plant_id, code, town, capacity, status, compliant, updated_at").Find(&stations)
 	var stats []RuralRunStat
-	h.DB.Scopes(sc).Select("station_id, expected_days, normal_days, power_anomaly, last_heartbeat").Find(&stats)
+	h.DB.Scopes(sc).Select("station_id, expected_days, normal_days, power_anomaly, std_level, cod_limit, nh3_limit, tp_limit, last_heartbeat").Find(&stats)
 	statMap := map[uint]RuralRunStat{}
 	for _, s := range stats {
 		statMap[s.StationID] = s
 	}
+	iotMap := t29rurLoadIotLatest(h.DB, stations, now)
+	latestSamples, sampleCounts := t29rurLatestSamplesMap(h.DB, plantIDs)
+
 	var cons []RuralVendorContract
 	h.DB.Scopes(sc).Find(&cons)
 	var faults []DrRuralFault
 	if h.DB.Migrator().HasTable(&DrRuralFault{}) {
 		h.DB.Scopes(sc).Find(&faults)
-	}
-	var samples []DrRuralSample
-	if h.DB.Migrator().HasTable(&DrRuralSample{}) {
-		h.DB.Scopes(sc).Select("station_id, pass, sampled_at").Find(&samples)
 	}
 
 	type agg struct {
@@ -863,9 +1696,11 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		Stations                              int
 		ExpDays                               int
 		NormDays                              int
-		CompStations                          int
+		TestedStations                        int
+		UntestedStations                      int
+		TestedPass                            int
+		CompAllIoT                            bool
 		Samples                               int
-		SamplePass                            int
 		Online                                int
 		PowerAnom                             int
 		InspectPlan                           int
@@ -882,26 +1717,34 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		RunAt, StationAt, InspectAt, SampleAt time.Time
 	}
 	m := map[string]*agg{}
-	vOf := map[uint]string{}
 	ensure := func(v string) *agg {
 		if m[v] == nil {
-			m[v] = &agg{Vendor: v, Towns: map[string]bool{}, TargetRun: 95, TargetPass: 92, TargetInspect: 95}
+			m[v] = &agg{Vendor: v, Towns: map[string]bool{}, TargetRun: 95, TargetPass: 92, TargetInspect: 95, CompAllIoT: true}
 		}
 		return m[v]
 	}
 
 	for _, st := range stations {
 		v := drVendorOf(st.Town)
-		vOf[st.ID] = v
 		a := ensure(v)
 		a.Stations++
 		a.StationAt = ruralOldestTime(a.StationAt, st.UpdatedAt)
 		a.Towns[st.Town] = true
-		if st.Status != "offline" {
-			a.Online++
+		stIot := iotMap[st.ID]
+		effStatus := st.Status
+		if stIot != nil {
+			if hb, ok := stIot.Points["heartbeat"]; ok && hb.Measured && hb.Value != nil {
+				if *hb.Value >= 1 {
+					if effStatus != "fault" {
+						effStatus = "running"
+					}
+				} else {
+					effStatus = "offline"
+				}
+			}
 		}
-		if st.Compliant {
-			a.CompStations++
+		if effStatus != "offline" {
+			a.Online++
 		}
 		rs, ok := statMap[st.ID]
 		if ok && !rs.LastHeartbeat.IsZero() {
@@ -914,6 +1757,29 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		} else {
 			a.MissingStats++
 		}
+
+		a.Samples += sampleCounts[st.ID]
+		var rsPtr *RuralRunStat
+		if ok {
+			rsPtr = &rs
+		}
+		var smpPtr *DrRuralSample
+		if smp, hasSmp := latestSamples[st.ID]; hasSmp {
+			smpPtr = &smp
+		}
+		compRes := t29rurResolveCompliance(st, rsPtr, stIot, smpPtr)
+		if compRes.Tested {
+			a.TestedStations++
+			a.SampleAt = ruralOldestTime(a.SampleAt, compRes.AsOf)
+			if !compRes.FromIoT {
+				a.CompAllIoT = false
+			}
+			if compRes.Pass {
+				a.TestedPass++
+			}
+		} else {
+			a.UntestedStations++
+		}
 	}
 	for _, ct := range cons {
 		a := ensure(ct.Vendor)
@@ -924,16 +1790,6 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		a.TargetPass = ct.TargetPassRate
 		a.TargetInspect = ct.TargetInspectRate
 		a.Contracts++
-	}
-	for _, s := range samples {
-		if v := vOf[s.StationID]; v != "" {
-			a := ensure(v)
-			a.SampleAt = ruralOldestTime(a.SampleAt, s.SampledAt)
-			a.Samples++
-			if s.Pass {
-				a.SamplePass++
-			}
-		}
 	}
 	faultAtByVendor := map[string]time.Time{}
 	for _, f := range faults {
@@ -969,17 +1825,18 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		if a.ExpDays > 0 {
 			runRate = float64(a.NormDays) / float64(a.ExpDays) * 100
 		}
-		// 出水达标率优先结合抽检通过率与站点地方标准达标状态
-		passRate := float64(a.CompStations) / math.Max(1, float64(a.Stations)) * 100
-		if a.Samples > 0 {
-			passRate = float64(a.SamplePass) / float64(a.Samples) * 100
+		var passValue any
+		passRate := 0.0
+		if a.TestedStations > 0 {
+			passRate = float64(a.TestedPass) / float64(a.TestedStations) * 100
+			passValue = ruralRound(passRate, 1)
 		}
 		var inspectRate any
 		if a.InspectPlan > 0 {
 			inspectRate = ruralRound(float64(a.InspectDone)/float64(a.InspectPlan)*100, 1)
 		}
 		var allMet any
-		if inspectRate != nil && a.Contracts > 0 && a.Stations > 0 {
+		if inspectRate != nil && passValue != nil && a.Contracts > 0 && a.Stations > 0 && a.ExpDays > 0 && a.MissingStats == 0 {
 			allMet = runRate >= a.TargetRun && passRate >= a.TargetPass && inspectRate.(float64) >= a.TargetInspect
 		}
 		var respH, fixH any
@@ -989,12 +1846,8 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		if a.NFix > 0 {
 			fixH = ruralRound(a.FixH/float64(a.NFix), 1)
 		}
-		var passValue any
-		if a.Stations > 0 {
-			passValue = ruralRound(passRate, 1)
-		}
 		var runValue any
-		if a.ExpDays > 0 {
+		if a.ExpDays > 0 && a.MissingStats == 0 {
 			runValue = ruralRound(runRate, 1)
 		}
 		var onlineRate any
@@ -1005,6 +1858,9 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 			"vendor":            a.Vendor,
 			"towns":             len(a.Towns),
 			"stations":          a.Stations,
+			"testedStations":    a.TestedStations,
+			"untestedStations":  a.UntestedStations,
+			"untestedCount":     a.UntestedStations,
 			"runRate":           runValue,
 			"passRate":          passValue,
 			"inspectRate":       inspectRate,
@@ -1022,34 +1878,36 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 			"avgFixH":           fixH,
 			"samples":           a.Samples,
 		}
-		meta := ruralDataMeta("推算", a.RunAt, 15*time.Minute)
+		meta := t29rurMeta("seed", a.RunAt, 15*time.Minute)
 		if a.Stations == 0 || a.MissingStats > 0 {
-			meta = ruralDataMeta("ext_seed", time.Time{}, 0)
+			meta = t29rurMeta("missing", time.Time{}, 0)
+		}
+		passMeta := t29rurMeta("missing", time.Time{}, 0)
+		if a.TestedStations > 0 {
+			staleWin := 180 * 24 * time.Hour
+			if a.CompAllIoT {
+				staleWin = 15 * time.Minute
+			}
+			passMeta = t29rurMeta("measured", a.SampleAt, staleWin)
 		}
 		metricMeta := gin.H{
-			"runRate":     ruralDataMeta("推算", a.RunAt, 15*time.Minute),
-			"passRate":    ruralDataMeta("推算", a.StationAt, 15*time.Minute),
-			"inspectRate": ruralDataMeta("推算", a.InspectAt, 90*24*time.Hour),
-			"avgRespH":    ruralDataMeta("推算", time.Time{}, 0),
-			"avgFixH":     ruralDataMeta("推算", time.Time{}, 0),
-		}
-		if a.Samples > 0 {
-			metricMeta["passRate"] = ruralDataMeta("推算", a.SampleAt, 180*24*time.Hour)
+			"runRate":     t29rurMeta("seed", a.RunAt, 15*time.Minute),
+			"passRate":    passMeta,
+			"inspectRate": t29rurMeta("seed", a.InspectAt, 90*24*time.Hour),
+			"avgRespH":    t29rurMeta("missing", time.Time{}, 0),
+			"avgFixH":     t29rurMeta("missing", time.Time{}, 0),
 		}
 		if a.ExpDays == 0 || a.MissingStats > 0 {
-			metricMeta["runRate"] = ruralDataMeta("推算", time.Time{}, 0)
-		}
-		if a.Stations == 0 {
-			metricMeta["passRate"] = ruralDataMeta("ext_seed", time.Time{}, 0)
+			metricMeta["runRate"] = t29rurMeta("missing", time.Time{}, 0)
 		}
 		if a.InspectPlan == 0 {
-			metricMeta["inspectRate"] = ruralDataMeta("ext_seed", time.Time{}, 0)
+			metricMeta["inspectRate"] = t29rurMeta("missing", time.Time{}, 0)
 		}
 		if a.NResp > 0 {
-			metricMeta["avgRespH"] = ruralDataMeta("推算", faultAtByVendor[a.Vendor], 90*24*time.Hour)
+			metricMeta["avgRespH"] = t29rurMeta("estimated", faultAtByVendor[a.Vendor], 90*24*time.Hour)
 		}
 		if a.NFix > 0 {
-			metricMeta["avgFixH"] = ruralDataMeta("推算", faultAtByVendor[a.Vendor], 90*24*time.Hour)
+			metricMeta["avgFixH"] = t29rurMeta("estimated", faultAtByVendor[a.Vendor], 90*24*time.Hour)
 		}
 		row["metricMeta"] = metricMeta
 		for key, value := range metricMeta {
@@ -1082,13 +1940,14 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 	})
 	resp.OK(c, gin.H{
 		"list":    out,
-		"caliber": "R03 运维合同三率：正常运行率（天数比） / 出水达标率（地方标准） / 巡检到位率（打卡比）；正式考核打分见 /biz/assess",
+		"caliber": "R03 运维合同三率：正常运行率来源于 rural_run_stats 台账（seed 演示口径） / 出水达标率仅统计有实测或化验站点的达标占比（未测站不进分母并单列 untestedCount） / 巡检到位率来源于合同台账（seed）；正式考核打分见 /biz/assess",
 	})
 }
 
 // 4. GET /rural/stations/:id/detail：单站完整详情（运行率、电量、设备、抽检、故障、视频摘要）
 func (h *H) ruralT25StationDetail(c *gin.Context) {
 	sc := ruralPlantScope(c)
+	now := time.Now()
 	var st model.RuralStation
 	if h.DB.Scopes(sc).Where("id = ?", c.Param("id")).Limit(1).Find(&st); st.ID == 0 {
 		resp.Fail(c, 404, "农污站点不存在或无权访问")
@@ -1101,26 +1960,103 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 		rs.StdLevel, rs.CodLimit, rs.Nh3Limit, rs.TpLimit = ruralStdByCapacity(st.Capacity)
 	}
 	var runPct any
+	runRateMeta := t29rurMeta("missing", time.Time{}, 0)
 	if hasRunStat && rs.ExpectedDays > 0 {
 		runPct = ruralRound(float64(rs.NormalDays)/float64(rs.ExpectedDays)*100, 1)
+		runRateMeta = t29rurMeta("seed", rs.LastHeartbeat, 15*time.Minute)
 	}
+
+	iotMap := t29rurLoadIotLatest(h.DB, []model.RuralStation{st}, now)
+	stIot := iotMap[st.ID]
+
 	runStat := gin.H{"stationId": st.ID, "plantId": st.PlantID, "expectedDays": nil, "normalDays": nil, "stdLevel": rs.StdLevel, "codLimit": rs.CodLimit, "nh3Limit": rs.Nh3Limit, "tpLimit": rs.TpLimit, "lastHeartbeat": nil, "offlineHours": nil, "dailyKwh": nil, "zeroPowerDays": nil, "powerAnomaly": nil}
 	if hasRunStat {
 		runStat["expectedDays"], runStat["normalDays"] = rs.ExpectedDays, rs.NormalDays
 		runStat["lastHeartbeat"], runStat["offlineHours"] = rs.LastHeartbeat, rs.OfflineHours
 		runStat["dailyKwh"], runStat["zeroPowerDays"], runStat["powerAnomaly"] = rs.DailyKwh, rs.ZeroPowerDays, rs.PowerAnomaly
 	}
-	statMeta := ruralDataMeta("ext_seed", rs.LastHeartbeat, 15*time.Minute)
+	statMeta := t29rurMeta("seed", rs.LastHeartbeat, 15*time.Minute)
 	if !hasRunStat {
-		statMeta = ruralDataMeta("ext_seed", time.Time{}, 0)
+		statMeta = t29rurMeta("missing", time.Time{}, 0)
+	}
+
+	iotLiveAt := time.Time{}
+	hasLiveRunStat := false
+	if stIot != nil {
+		if hb, ok := stIot.Points["heartbeat"]; ok && hb.Measured && hb.Value != nil {
+			hasLiveRunStat = true
+			if hb.AsOf != nil {
+				iotLiveAt = *hb.AsOf
+				runStat["lastHeartbeat"] = *hb.AsOf
+			}
+			if *hb.Value >= 1 {
+				runStat["offlineHours"] = 0.0
+				if st.Status != "fault" {
+					st.Status = "running"
+				}
+			} else {
+				st.Status = "offline"
+				if hb.AsOf != nil {
+					runStat["offlineHours"] = ruralRound(math.Max(0, now.Sub(*hb.AsOf).Hours()), 1)
+				}
+			}
+		}
+		if ep, ok := stIot.Points["energy"]; ok && ep.Measured && ep.Value != nil {
+			hasLiveRunStat = true
+			if ep.AsOf != nil && ep.AsOf.After(iotLiveAt) {
+				iotLiveAt = *ep.AsOf
+			}
+			runStat["dailyKwh"] = *ep.Value
+			if *ep.Value > 0 {
+				runStat["zeroPowerDays"] = 0
+				runStat["powerAnomaly"] = false
+			}
+		}
+	}
+	if hasLiveRunStat {
+		statMeta = t29rurMeta("measured", iotLiveAt, 15*time.Minute)
 	}
 
 	var devs []model.Device
 	h.DB.Scopes(sc).Where("station_type = ? AND station_id = ?", "rural", st.ID).Order("id").Find(&devs)
 	var samples []DrRuralSample
 	if h.DB.Migrator().HasTable(&DrRuralSample{}) {
-		h.DB.Scopes(sc).Where("station_id = ?", st.ID).Order("sampled_at desc").Limit(12).Find(&samples)
+		h.DB.Scopes(sc).Where("station_id = ?", st.ID).Order("sampled_at desc, id desc").Limit(12).Find(&samples)
 	}
+	var smpPtr *DrRuralSample
+	if len(samples) > 0 {
+		smpPtr = &samples[0]
+	}
+	var rsPtr *RuralRunStat
+	if hasRunStat {
+		rsPtr = &rs
+	}
+	compRes := t29rurResolveCompliance(st, rsPtr, stIot, smpPtr)
+	compStale := 180 * 24 * time.Hour
+	if compRes.FromIoT {
+		compStale = 15 * time.Minute
+	}
+	compMeta := t29rurMeta("missing", time.Time{}, 0)
+	if compRes.Tested {
+		compMeta = t29rurMeta(compRes.Source, compRes.AsOf, compStale)
+	}
+	var compliantVal any
+	if compRes.Tested {
+		compliantVal = compRes.Pass
+		st.Compliant = compRes.Pass
+	}
+	complianceObj := ruralAttachMeta(gin.H{
+		"tested":    compRes.Tested,
+		"compliant": compliantVal,
+		"stdLevel":  compRes.StdLevel,
+		"cod":       compRes.Cod,
+		"nh3":       compRes.Nh3,
+		"tp":        compRes.Tp,
+		"codLimit":  compRes.CodLimit,
+		"nh3Limit":  compRes.Nh3Limit,
+		"tpLimit":   compRes.TpLimit,
+	}, compMeta)
+
 	var faults []DrRuralFault
 	if h.DB.Migrator().HasTable(&DrRuralFault{}) {
 		h.DB.Scopes(sc).Where("station_id = ?", st.ID).Order("reported_at desc").Limit(12).Find(&faults)
@@ -1137,6 +2073,9 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 	resp.OK(c, gin.H{
 		"station": st, "vendor": drVendorOf(st.Town),
 		"runStat": ruralAttachMeta(runStat, statMeta), "normalRunPct": runPct,
+		"runRateMeta":  runRateMeta,
+		"compliance":   complianceObj,
+		"iotLatest":    t29rurIotPayload(stIot),
 		"devices":      devs,
 		"samples":      samples,
 		"faults":       faults,
@@ -1159,6 +2098,8 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 		rs.StdLevel, rs.CodLimit, rs.Nh3Limit, rs.TpLimit = ruralStdByCapacity(st.Capacity)
 	}
 	series, srcMode := h.ruralReadSeries(st)
+	iotMap := t29rurLoadIotLatest(h.DB, []model.RuralStation{st}, time.Now())
+	stIot := iotMap[st.ID]
 	seriesAt := time.Time{}
 	for _, point := range series {
 		if point["quality"] == "missing" {
@@ -1168,7 +2109,7 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 			seriesAt = at
 		}
 	}
-	seriesMeta := ruralDataMeta(srcMode, seriesAt, 2*time.Hour)
+	seriesMeta := t29rurMeta(srcMode, seriesAt, 2*time.Hour)
 	if seriesMeta["quality"] == "stale" {
 		for _, point := range series {
 			if point["quality"] != "missing" {
@@ -1187,7 +2128,7 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 	for _, s := range samples {
 		samplePts = append(samplePts, ruralAttachMeta(gin.H{
 			"ts": s.SampledAt.UnixMilli(), "cod": s.COD, "nh3": s.NH3, "tp": s.TP, "pass": s.Pass, "agency": s.Agency,
-		}, ruralDataMeta("ext_seed", s.SampledAt, 180*24*time.Hour)))
+		}, t29rurMeta("measured", s.SampledAt, 180*24*time.Hour)))
 	}
 	resp.OK(c, gin.H{
 		"station": st,
@@ -1195,10 +2136,11 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 			"stdLevel": rs.StdLevel, "cod": rs.CodLimit, "nh3": rs.Nh3Limit, "tp": rs.TpLimit,
 			"standard": "DB32/3462-2020 江苏省农村生活污水处理设施水污染物排放标准",
 		},
-		"series":   series,
-		"samples":  samplePts,
-		"dataMeta": seriesMeta,
-		"caliber":  "固定演示样本只读展示；Q 异常或缺失小时留空，不补点、不插值。",
+		"series":    series,
+		"samples":   samplePts,
+		"iotLatest": t29rurIotPayload(stIot),
+		"dataMeta":  seriesMeta,
+		"caliber":   "优先读取 rural_station 绑定 iot_point_latest 实测值（source=mqtt、q=0、未过期），其余时段为固定演示样本；Q 异常、过期或缺失小时留空，不补点、不插值。",
 	})
 }
 
@@ -1213,8 +2155,8 @@ func (h *H) ruralT25StationVideo(c *gin.Context) {
 	if h.DB.Scopes(ruralPlantScope(c)).Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Limit(1).Find(&cam); cam.ID == 0 {
 		resp.OK(c, gin.H{
 			"station": st, "camera": nil, "pending": nil, "events": []gin.H{},
-			"dataMeta":  ruralDataMeta("ext_seed", time.Time{}, 0),
-			"eventMeta": ruralDataMeta("ext_seed", time.Time{}, 0), "readOnly": true,
+			"dataMeta":  t29rurMeta("missing", time.Time{}, 0),
+			"eventMeta": t29rurMeta("missing", time.Time{}, 0), "readOnly": true,
 		})
 		return
 	}
@@ -1234,12 +2176,12 @@ func (h *H) ruralT25StationVideo(c *gin.Context) {
 			"id": e.ID, "cameraId": e.CameraID, "stationId": e.StationID, "plantId": e.PlantID,
 			"kind": e.Kind, "level": e.Level, "confidence": e.Confidence, "bbox": e.BBox,
 			"status": e.Status, "occurredAt": e.OccurredAt,
-		}, ruralDataMeta("ext_seed", e.OccurredAt, 7*24*time.Hour)))
+		}, t29rurMeta("seed", e.OccurredAt, 7*24*time.Hour)))
 	}
 	resp.OK(c, gin.H{
 		"station": st, "camera": cam, "pending": pendN, "events": eventRows,
-		"dataMeta":  ruralDataMeta("ext_seed", cam.UpdatedAt, 15*time.Minute),
-		"eventMeta": ruralDataMeta("ext_seed", eventAt, 7*24*time.Hour), "readOnly": true,
+		"dataMeta":  t29rurMeta("seed", cam.UpdatedAt, 15*time.Minute),
+		"eventMeta": t29rurMeta("seed", eventAt, 7*24*time.Hour), "readOnly": true,
 	})
 }
 
