@@ -1,0 +1,65 @@
+{
+  "modelName": "示范河道预计算演进结果",
+  "version": "fixture-1.0",
+  "modelFamilyDescription": "预计算水动力演进结果样例；外部求解器和模型族实现未随样例交付。",
+  "source": "precomputed",
+  "assessment": false,
+  "calculatedAt": "2026-12-12T08:00:00+08:00",
+  "uncertaintyDescription": "断面结果附有固定演示不确定度范围；未经实测校准，不作考核。",
+  "boundaryConditions": [
+    { "name": "降雨", "source": "固定预计算演示输入", "description": "24 小时面雨量边界条件" },
+    { "name": "来水", "source": "固定预计算演示输入", "description": "上游流量边界条件" },
+    { "name": "初始水位", "source": "固定预计算演示输入", "description": "计算起始断面水位" }
+  ],
+  "inputs": [
+    { "plantId": 1, "code": "rainfall", "name": "降雨", "value": 36.4, "unit": "mm/24h", "source": "预计算演示边界", "quality": "demo", "at": "2026-12-12T08:00:00+08:00" },
+    { "plantId": 1, "code": "inflow", "name": "来水", "value": 82.6, "unit": "m³/s", "source": "预计算演示边界", "quality": "demo", "at": "2026-12-12T08:00:00+08:00" },
+    { "plantId": 1, "code": "initialWaterLevel", "name": "初始水位", "value": 2.18, "unit": "m", "source": "预计算演示边界", "quality": "demo", "at": "2026-12-12T08:00:00+08:00" },
+    { "plantId": 2, "code": "rainfall", "name": "降雨", "value": 36.4, "unit": "mm/24h", "source": "预计算演示边界", "quality": "demo", "at": "2026-12-12T08:00:00+08:00" },
+    { "plantId": 2, "code": "inflow", "name": "来水", "value": 82.6, "unit": "m³/s", "source": "预计算演示边界", "quality": "demo", "at": "2026-12-12T08:00:00+08:00" },
+    { "plantId": 2, "code": "initialWaterLevel", "name": "初始水位", "value": 2.41, "unit": "m", "source": "预计算演示边界", "quality": "demo", "at": "2026-12-12T08:00:00+08:00" }
+  ],
+  "sections": [
+    { "plantId": 1, "id": "demo-river-1-upstream", "name": "示范河上游断面", "river": "示范河", "chainage": 0, "warn": 3.2, "crest": 4.3, "results": [
+      { "hour": -12, "at": "2026-12-11T20:00:00+08:00", "waterLevel": 2.06, "flow": 52.0, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": -6, "at": "2026-12-12T02:00:00+08:00", "waterLevel": 2.11, "flow": 61.5, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": 0, "at": "2026-12-12T08:00:00+08:00", "waterLevel": 2.18, "flow": 82.6, "uncertainty": { "waterLevelM": 0.09, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 6, "at": "2026-12-12T14:00:00+08:00", "waterLevel": 2.31, "flow": 103.2, "uncertainty": { "waterLevelM": 0.10, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 12, "at": "2026-12-12T20:00:00+08:00", "waterLevel": 2.48, "flow": 126.4, "uncertainty": { "waterLevelM": 0.11, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 24, "at": "2026-12-13T08:00:00+08:00", "waterLevel": 2.67, "flow": 144.1, "uncertainty": { "waterLevelM": 0.12, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 48, "at": "2026-12-14T08:00:00+08:00", "waterLevel": 2.54, "flow": 115.8, "uncertainty": { "waterLevelM": 0.13, "flowPercent": 13, "method": "固定样例区间" } },
+      { "hour": 72, "at": "2026-12-15T08:00:00+08:00", "waterLevel": 2.29, "flow": 79.3, "uncertainty": { "waterLevelM": 0.14, "flowPercent": 14, "method": "固定样例区间" } }
+    ] },
+    { "plantId": 1, "id": "demo-river-1-downstream", "name": "示范河下游断面", "river": "示范河", "chainage": 2, "warn": 3.5, "crest": 4.6, "results": [
+      { "hour": -12, "at": "2026-12-11T20:00:00+08:00", "waterLevel": 2.24, "flow": 54.8, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": -6, "at": "2026-12-12T02:00:00+08:00", "waterLevel": 2.29, "flow": 64.2, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": 0, "at": "2026-12-12T08:00:00+08:00", "waterLevel": 2.36, "flow": 85.1, "uncertainty": { "waterLevelM": 0.09, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 6, "at": "2026-12-12T14:00:00+08:00", "waterLevel": 2.49, "flow": 106.0, "uncertainty": { "waterLevelM": 0.10, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 12, "at": "2026-12-12T20:00:00+08:00", "waterLevel": 2.66, "flow": 129.8, "uncertainty": { "waterLevelM": 0.11, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 24, "at": "2026-12-13T08:00:00+08:00", "waterLevel": 2.83, "flow": 147.6, "uncertainty": { "waterLevelM": 0.12, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 48, "at": "2026-12-14T08:00:00+08:00", "waterLevel": 2.70, "flow": 118.2, "uncertainty": { "waterLevelM": 0.13, "flowPercent": 13, "method": "固定样例区间" } },
+      { "hour": 72, "at": "2026-12-15T08:00:00+08:00", "waterLevel": 2.45, "flow": 81.7, "uncertainty": { "waterLevelM": 0.14, "flowPercent": 14, "method": "固定样例区间" } }
+    ] },
+    { "plantId": 2, "id": "demo-river-2-upstream", "name": "示范河中游断面", "river": "示范河", "chainage": 4, "warn": 3.7, "crest": 4.8, "results": [
+      { "hour": -12, "at": "2026-12-11T20:00:00+08:00", "waterLevel": 2.42, "flow": 57.3, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": -6, "at": "2026-12-12T02:00:00+08:00", "waterLevel": 2.47, "flow": 67.0, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": 0, "at": "2026-12-12T08:00:00+08:00", "waterLevel": 2.54, "flow": 88.2, "uncertainty": { "waterLevelM": 0.09, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 6, "at": "2026-12-12T14:00:00+08:00", "waterLevel": 2.67, "flow": 109.3, "uncertainty": { "waterLevelM": 0.10, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 12, "at": "2026-12-12T20:00:00+08:00", "waterLevel": 2.84, "flow": 133.0, "uncertainty": { "waterLevelM": 0.11, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 24, "at": "2026-12-13T08:00:00+08:00", "waterLevel": 3.02, "flow": 151.4, "uncertainty": { "waterLevelM": 0.12, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 48, "at": "2026-12-14T08:00:00+08:00", "waterLevel": 2.88, "flow": 121.6, "uncertainty": { "waterLevelM": 0.13, "flowPercent": 13, "method": "固定样例区间" } },
+      { "hour": 72, "at": "2026-12-15T08:00:00+08:00", "waterLevel": 2.61, "flow": 84.4, "uncertainty": { "waterLevelM": 0.14, "flowPercent": 14, "method": "固定样例区间" } }
+    ] },
+    { "plantId": 2, "id": "demo-river-2-downstream", "name": "示范河下游控制断面", "river": "示范河", "chainage": 6, "warn": 3.9, "crest": 5.0, "results": [
+      { "hour": -12, "at": "2026-12-11T20:00:00+08:00", "waterLevel": 2.59, "flow": 59.1, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": -6, "at": "2026-12-12T02:00:00+08:00", "waterLevel": 2.64, "flow": 69.2, "uncertainty": { "waterLevelM": 0.08, "flowPercent": 10, "method": "固定样例区间" } },
+      { "hour": 0, "at": "2026-12-12T08:00:00+08:00", "waterLevel": 2.71, "flow": 90.7, "uncertainty": { "waterLevelM": 0.09, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 6, "at": "2026-12-12T14:00:00+08:00", "waterLevel": 2.84, "flow": 112.1, "uncertainty": { "waterLevelM": 0.10, "flowPercent": 11, "method": "固定样例区间" } },
+      { "hour": 12, "at": "2026-12-12T20:00:00+08:00", "waterLevel": 3.01, "flow": 136.5, "uncertainty": { "waterLevelM": 0.11, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 24, "at": "2026-12-13T08:00:00+08:00", "waterLevel": 3.19, "flow": 155.0, "uncertainty": { "waterLevelM": 0.12, "flowPercent": 12, "method": "固定样例区间" } },
+      { "hour": 48, "at": "2026-12-14T08:00:00+08:00", "waterLevel": 3.05, "flow": 124.8, "uncertainty": { "waterLevelM": 0.13, "flowPercent": 13, "method": "固定样例区间" } },
+      { "hour": 72, "at": "2026-12-15T08:00:00+08:00", "waterLevel": 2.78, "flow": 87.2, "uncertainty": { "waterLevelM": 0.14, "flowPercent": 14, "method": "固定样例区间" } }
+    ] }
+  ],
+  "gridResults": []
+}

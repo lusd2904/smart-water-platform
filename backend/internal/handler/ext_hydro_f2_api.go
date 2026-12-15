@@ -327,6 +327,13 @@ func (h *H) hydF2LeveeDefense(c *gin.Context) {
 func (h *H) hydF2Forecast(c *gin.Context) {
 	x := h.hydF2Load(c)
 	a := hydF2DoAssess(x)
+	modelResult, modelErr := hydF2ScopedModelResult(c)
+	modelMetadata := gin.H{"source": "unavailable", "assessment": false, "reason": "模型结果输入暂不可用。"}
+	modelInputs := []hydF2ModelInput{}
+	if modelErr == nil {
+		modelMetadata = hydF2ModelMetadata(modelResult)
+		modelInputs = modelResult.Inputs
+	}
 	block := func(hours int, vol, q, z float64, name string) gin.H {
 		return gin.H{"hours": hours, "volume": vol, "peakFlow": q, "peakLevel": z, "peakAt": name, "caliber": hydF2Caliber}
 	}
@@ -341,7 +348,8 @@ func (h *H) hydF2Forecast(c *gin.Context) {
 			"overLimit": a.OverLimit, "overWarn": a.OverWarn, "overGuard": a.OverGuard,
 			"triggers": a.Triggers, "rule": hydF2WarnRule, "caliber": hydF2Caliber,
 		},
-		"models": hydF2Models(),
+		"models":      hydF2Models(),
+		"modelResult": modelMetadata, "modelInputs": modelInputs,
 	})
 }
 

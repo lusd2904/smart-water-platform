@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e()
 }
 
 async function checkT26Fix9() {
@@ -1127,4 +1127,33 @@ try {
 } catch (error) {
   process.stderr.write('质检失败：' + error.message + '\n')
   process.exitCode = 1
+}
+
+async function checkT26Fix17e() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [page, scene] = await Promise.all([
+    read('src/pages/hydro/F2Flood.jsx'),
+    read('src/pages/hydro/flood3d/FloodRouting3D.jsx'),
+  ])
+  const requireText = (text, snippet, label) => {
+    if (!text.includes(snippet)) throw new Error('T26-FIX-17e 不变量失败：' + label)
+  }
+  const requireMatch = (text, pattern, label) => {
+    if (!pattern.test(text)) throw new Error('T26-FIX-17e 不变量失败：' + label)
+  }
+  requireText(page, "/hydro/flood/model-result", '洪水演进页面读取模型结果接口')
+  for (const field of ['d.modelName', 'd.version', 'd.calculatedAt', 'd.assessment']) {
+    requireText(page, field, '洪水演进页模型契约字段 ' + field)
+  }
+  requireMatch(page, /input\.source[\s\S]*input\.quality[\s\S]*input\.at/, '模型输入显示来源、质量和时间')
+  requireMatch(page, /input\.quality !== 'observed'[\s\S]*演示数据/, '非实测输入显示演示数据角标')
+  requireText(page, '公式演示口径', '公式预警和方案与模型结果分开展示')
+  requireMatch(scene, /profileData\?\.modelName[\s\S]*profileData\?\.calculatedAt[\s\S]*profileData\?\.assessment/, '三维标题显示模型、版本、计算时刻和考核口径')
+  for (const field of ['profileData?.sections', 's.level', 's.flow', 'section.uncertainty']) {
+    requireText(scene, field, '三维演进模型断面字段 ' + field)
+  }
+  requireMatch(scene, /sections\.length < 2[\s\S]*profileData\?\.reason/, '缺少模型断面时展示原因')
+  if (/StormSimBar|useStormSim|forecast\.map/.test(scene)) throw new Error('T26-FIX-17e 不变量失败：三维水位不得受演示暴雨或公式外推驱动')
+  requireMatch(scene, /mountProgressive\(tasks[\s\S]*onePerFrame: true/, '三维场景继续逐帧渐进装配')
+  return 'T26-FIX-17e：F2 模型结果展示、演示输入标记与三维数据源检查通过'
 }

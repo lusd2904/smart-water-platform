@@ -2,7 +2,7 @@
 import React, { lazy, Suspense, useMemo, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudTag } from '../../components/hud'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { hydApi } from './api'
 import { hydF2 } from './api_f2'
 import {
@@ -30,7 +30,7 @@ const compactTick = v => {
   return Number.isInteger(r) ? String(r) : r.toFixed(1)
 }
 const axisLabel = { color: AX, fontSize: 11, hideOverlap: true, formatter: compactTick }
-const suggestLine = (level, curLv) => `研判建议${lvName(level)}（${curLv > 0 ? `当前响应${lvName(curLv)}` : '未启动响应'}）`
+const suggestLine = (level, curLv) => `演示口径研判建议${lvName(level)}（${curLv > 0 ? `当前响应${lvName(curLv)}` : '未启动响应'}）`
 
 const CHAIN = [
   ['降雨预报', '把数值预报落到流域上，形成面雨量。', '数值降雨预报', '未来雨量过程'],
@@ -68,6 +68,8 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
   const h24 = f?.h24 || {}
   const h72 = f?.h72 || {}
   const w = f?.warning || {}
+  const modelResult = f?.modelResult || {}
+  const modelInputs = f?.modelInputs || []
   const schemes = r?.schemes || []
   const cur = schemes.find(s => s.code === scheme) || schemes[0]
   const opt = useMemo(() => schemes.length ? {
@@ -107,7 +109,7 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
     <F2Note note={f?.note || r?.note} />
     <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 400px' }}>
       <div className="sup-col">
-        <HudPanel title="预报 · 未来洪量与峰值" icon="cloudRain" flex={0.9}>
+        <HudPanel title="预报 · 未来洪量与峰值" icon="cloudRain" flex={0.9} ext={<HudTag c="yellow">公式演示口径</HudTag>}>
           {fc.error ? <div className="hud-empty">{fc.error}</div> : f ? <>
             <div className="f2-metrics">
               <div><span>24 h 洪量</span><b>{fmt(h24.volume, 1)}</b><small>万m³</small></div>
@@ -120,13 +122,16 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
               <div><span>未来 / 近 24 h 最大雨量</span><b>{fmt(w.f24, 1)} / {fmt(w.h24, 1)} mm</b></div>
               <div><span>峰值水位 24 h / 72 h</span><b>{fmt(h24.peakLevel, 2)} m（{h24.peakAt || '—'}） / {fmt(h72.peakLevel, 2)} m（{h72.peakAt || '—'}）</b></div>
               <div><span>超汛限 / 超警戒 / 超保证</span><b>{w.overLimit ?? 0} / {w.overWarn ?? 0} / {w.overGuard ?? 0}</b></div>
-              <div className="span2"><span>模型</span><b>{(f.models || []).map(m => m.name).join('、') || '—'}</b></div>
+              <div className="span2"><span>模型结果</span><b>{modelResult.modelName || '—'} {modelResult.version ? `v${modelResult.version}` : ''} · 计算于 {modelResult.calculatedAt || '—'}</b><HudTag c="yellow">{modelResult.assessment ? '考核口径' : '非考核'}</HudTag></div>
+              <div className="span2"><span>模型族说明</span><b>{modelResult.modelFamilyDescription || modelResult.reason || '—'}</b></div>
+              <div className="span2"><span>边界条件来源</span><b>{(modelResult.boundaryConditions || []).map(item => item.name + '：' + item.source).join('；') || '—'}</b></div>
+              {modelInputs.map(input => <div className="span2" key={input.code + input.plantId}><span>{input.name}</span><b>{fmt(input.value, 2)} {input.unit} · {input.source} · {input.quality} · {input.at}</b>{input.quality !== 'observed' && <HudTag c="yellow">演示数据</HudTag>}</div>)}
             </div>
             <p className="f2-sum">{f.summary}</p>
             <div className="f2-rule">{f.caliber}。接口没有单独的更新时间，水位与洪量按对象和时间读时推算。</div>
           </> : hydLoading(fc)}
         </HudPanel>
-        <HudPanel title="预演 · 三方案对比" icon="chart" flex={1.2} ext={r?.keySection?.name && <span className="sup-ext">{r.keySection.name}</span>}>
+        <HudPanel title="预演 · 三方案对比" icon="chart" flex={1.2} ext={<span className="f2-row"><HudTag c="yellow">公式演示口径</HudTag>{r?.keySection?.name && <span className="sup-ext">{r.keySection.name}</span>}</span>}>
           {rh.error ? <div className="hud-empty">{rh.error}</div> : r ? <>
             <p className="f2-sum">{r.summary}</p>
             {opt && <Chart option={opt} style={{ height: 180 }} />}
@@ -135,11 +140,11 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
         </HudPanel>
       </div>
       <div className="sup-col">
-        <HudPanel title="预警 · 等级与触发条件" icon="alert" flex={1.05}>
+        <HudPanel title="预警 · 等级与触发条件" icon="alert" flex={1.05} ext={<HudTag c="yellow">公式演示口径</HudTag>}>
           {fc.error ? <div className="hud-empty">{fc.error}</div> : f ? <>
             <div className="hyd-cur">
               <div className="lv" style={{ color: lvColor(w.level) }}><span>{lvName(w.level)}</span></div>
-              <div className="tx"><b className="hyd-rel">{suggestLine(w.level, curLv)}</b><span className="hyd-rel">{curLv > 0 ? '这是模型研判建议，与已经启动的应急响应不是同一件事。' : '这是模型研判建议，当前尚未启动应急响应。'}</span><span className="hyd-rel">{w.rule}</span></div>
+              <div className="tx"><b className="hyd-rel">{suggestLine(w.level, curLv)}</b><span className="hyd-rel">{curLv > 0 ? '这是演示公式口径研判，与已经启动的应急响应不是同一件事。' : '这是演示公式口径研判，当前尚未启动应急响应。'}</span><span className="hyd-rel">{w.rule}</span></div>
             </div>
             {(w.triggers || []).map(t => <div key={t.code} className="f2-tr">
               <HudTag c={t.hit ? 'red' : 'gray'}>{t.hit ? '命中' : '未命中'}</HudTag><span>{t.text}</span>
@@ -151,7 +156,7 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
             : cur.clauses.map(c => <div key={c.no} className="f2-clause"><b>{c.no} {c.title}</b><p>{c.body}</p></div>)}
         </HudPanel>
       </div>
-      <HudPanel title="响应草稿" ai flex={1} ext={<HudTag c="yellow">不写库</HudTag>}>
+      <HudPanel title="响应草稿" ai flex={1} ext={<span className="f2-row"><HudTag c="yellow">公式演示口径</HudTag><HudTag c="yellow">不写库</HudTag></span>}>
         <div className="f2-draft">
           <div className="f2-row">
             <span>选定方案</span>
@@ -182,10 +187,25 @@ function F2Profile() {
   const [hour, setHour] = useState(0)
   const [river, setRiver] = useState('')
   const [view3d, setView3d] = useState(true)
-  const q = useApi(() => hydF2.profile(hour, river), [hour, river])
-  const rh = useApi(() => hydF2.rehearsal(), [])
+  const q = useApi(() => http.get('/hydro/flood/model-result'), [])
   const d = q.data
-  const secs = d?.sections || []
+  const allSections = d?.sections || []
+  const activeRiver = river || d?.rivers?.[0] || ''
+  const profile = useMemo(() => {
+    let missing = 0
+    const sections = allSections.filter(section => !activeRiver || section.river === activeRiver).map(section => {
+      const result = (section.results || []).find(item => Number(item.hour) === Number(hour))
+      if (!result) { missing += 1; return null }
+      const future = (section.results || []).filter(item => Number(item.hour) >= Number(hour))
+      const peak = future.reduce((max, item) => Math.max(max, Number(item.waterLevel) || 0), Number(result.waterLevel) || 0)
+      return { ...section, level: result.waterLevel, flow: result.flow, uncertainty: result.uncertainty, at: result.at, fcPeak: peak }
+    }).filter(Boolean)
+    return { sections, missing }
+  }, [allSections, activeRiver, hour])
+  const secs = profile.sections
+  const profileReason = d?.reason || (d && !secs.length
+    ? (allSections.length ? '所选时刻或河段没有对应的预计算断面结果。' : '当前 PlantIDs 范围没有可用的预计算模型断面。')
+    : profile.missing ? '部分断面缺少所选时刻的预计算结果，已略过这些断面。' : '')
   const opt = useMemo(() => d && secs.length ? {
     grid: { left: 46, right: 12, top: 28, bottom: secs.length > 6 ? 48 : 28 },
     legend: SUP_LEGEND,
@@ -198,20 +218,29 @@ function F2Profile() {
       supLine('警戒水位', secs.map(s => s.warn), SUP_C.warn, { lineStyle: { color: SUP_C.warn, width: 1.5, type: 'dashed' } }),
       supLine('堤顶高程', secs.map(s => s.crest), SUP_C.danger, { lineStyle: { color: SUP_C.danger, width: 1.5, type: 'dashed' } }),
     ],
-  } : null, [d])
+  } : null, [secs])
   return <div className="f2-board">
     <F2Note note={d?.note} />
     <HudPanel title="洪水演进 · 沿程水位剖面" icon="activity" flex={1}
       ext={<span className="f2-row">
         <button type="button" className="hud-btn sm" onClick={() => setView3d(v => !v)}>{view3d ? '🌊 三维洪水演进' : '📈 二维沿程曲线'}</button>
         <select className="hyd-in" value={hour} onChange={e => setHour(Number(e.target.value))}>{HOURS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
-        <select className="hyd-in" value={river || d?.river || ''} onChange={e => setRiver(e.target.value)}>{(d?.rivers || []).map(n => <option key={n} value={n}>{n}</option>)}</select>
+        <select className="hyd-in" value={activeRiver} onChange={e => setRiver(e.target.value)}>{(d?.rivers || []).map(n => <option key={n} value={n}>{n}</option>)}</select>
       </span>}>
       {q.error ? <div className="hud-empty">{q.error}</div> : d ? <>
-        <p className="f2-sum">{d.rule} 当前查看 {d.river || '—'}，时刻 {d.at || '—'}（相对现在 {d.hour > 0 ? '+' : ''}{d.hour} h）。</p>
-        {view3d
-          ? <div style={{ height: 300, minHeight: 240, position: 'relative' }}><Suspense fallback={<div className="loading">河道洪水演进沙盘加载中…</div>}><FloodRouting3D profileData={d} rehearsalData={rh.data} hour={hour} onHourChange={setHour} river={river || d?.river} /></Suspense></div>
-          : opt ? <Chart option={opt} style={{ height: 260 }} /> : <div className="hud-empty">这条河在当前范围没有断面</div>}
+        <div className="f2-meta">
+          <div><span>模型</span><b>{d.modelName} · {d.version}</b><HudTag c="yellow">{d.assessment ? '考核口径' : '非考核'}</HudTag></div>
+          <div><span>模型族</span><b>{d.modelFamilyDescription}</b></div>
+          <div><span>计算时刻</span><b>{d.calculatedAt || '—'}</b></div>
+          <div><span>结果来源</span><b>{d.source || '—'}</b></div>
+          <div className="span2"><span>边界条件来源</span><b>{(d.boundaryConditions || []).map(item => item.name + '：' + item.source).join('；') || '—'}</b></div>
+          <div className="span2"><span>不确定度</span><b>{d.uncertaintyDescription || '—'}</b></div>
+          {(d.inputs || []).map(input => <div className="span2" key={input.code + input.plantId}><span>{input.name}</span><b>{fmt(input.value, 2)} {input.unit} · {input.source} · {input.quality} · {input.at}</b>{input.quality !== 'observed' && <HudTag c="yellow">演示数据</HudTag>}</div>)}
+        </div>
+        <p className="f2-sum">模型结果：{activeRiver || '—'}，请求时刻 {hour > 0 ? '+' : ''}{hour} h；断面时刻 {secs[0]?.at || d.calculatedAt || '—'}。预报最高水位只取文件中后续时刻结果。</p>
+        {profileReason ? <div className="hud-empty">{profileReason}</div> : view3d
+          ? <div style={{ height: 300, minHeight: 240, position: 'relative' }}><Suspense fallback={<div className="loading">河道洪水演进沙盘加载中…</div>}><FloodRouting3D profileData={{ ...d, sections: secs, at: secs[0]?.at }} hour={hour} onHourChange={setHour} river={activeRiver} /></Suspense></div>
+          : opt ? <Chart option={opt} style={{ height: 260 }} /> : <div className="hud-empty">{profileReason || '这条河没有对应的模型结果'}</div>}
         {!!secs.length && <table className="f2-table">
           <thead><tr><th>断面</th><th>里程 km</th><th>当前水位</th><th>预报最高</th><th>警戒</th><th>堤顶</th></tr></thead>
           <tbody>{secs.map(s => <tr key={s.id}>
