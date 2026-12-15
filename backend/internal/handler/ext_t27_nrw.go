@@ -23,7 +23,7 @@ func init() {
 	})
 }
 
-func t27Scope(c *gin.Context) func(*gorm.DB) *gorm.DB {
+func t27NrwScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 	sc := mw.Get(c)
 	ids := append([]uint(nil), sc.PlantIDs...)
 	path := sc.Org.Path
@@ -46,7 +46,7 @@ func (h *H) t27NrwAudit(c *gin.Context) {
 		day = parsed
 	}
 
-	scope := t27Scope(c)
+	scope := t27NrwScope(c)
 	var dmas []SupDma
 	if err := h.DB.Scopes(scope).Order("id").Find(&dmas).Error; err != nil {
 		resp.Fail(c, 500, "读取 DMA 失败")

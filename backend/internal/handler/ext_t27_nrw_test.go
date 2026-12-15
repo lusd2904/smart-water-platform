@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func t27TestDB(t *testing.T) *gorm.DB {
+func t27NrwTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := "file:" + filepath.Join(t.TempDir(), "t27.db") + "?mode=memory&cache=shared"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
@@ -63,7 +63,7 @@ func t27Response(t *testing.T, r *gin.Engine) (int, map[string]any) {
 }
 
 func TestT27NrwBalanceAndOrgScope(t *testing.T) {
-	db := t27TestDB(t)
+	db := t27NrwTestDB(t)
 	visible := SupDma{
 		SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/10/"}, Code: "DMA-V", Name: "可见 DMA",
 		Legit: 18000, Leak: 85, Apparent: 0.02,
@@ -112,14 +112,14 @@ func TestT27NrwBalanceAndOrgScope(t *testing.T) {
 
 func TestT27NrwEmptyDBAndDeniedScope(t *testing.T) {
 	t.Run("empty database", func(t *testing.T) {
-		code, body := t27Response(t, t27TestRouter(t27TestDB(t), []uint{1}, "/1/"))
+		code, body := t27Response(t, t27TestRouter(t27NrwTestDB(t), []uint{1}, "/1/"))
 		data := body["data"].(map[string]any)
 		if code != 200 || body["code"].(float64) != 0 || len(data["dmas"].([]any)) != 0 {
 			t.Fatalf("empty database should return an empty audit: status=%d body=%v", code, body)
 		}
 	})
 	t.Run("missing scope", func(t *testing.T) {
-		db := t27TestDB(t)
+		db := t27NrwTestDB(t)
 		dma := SupDma{SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/10/"}, Code: "DMA-1", Name: "DMA", Legit: 1000, Leak: 2}
 		if err := db.Create(&dma).Error; err != nil {
 			t.Fatal(err)
@@ -133,7 +133,7 @@ func TestT27NrwEmptyDBAndDeniedScope(t *testing.T) {
 }
 
 func TestT27NrwEconomicPriorityAndReadOnly(t *testing.T) {
-	db := t27TestDB(t)
+	db := t27NrwTestDB(t)
 	for _, d := range []SupDma{
 		{SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/10/"}, Code: "LOW", Legit: 10000, Leak: 4, Apparent: .02},
 		{SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/10/"}, Code: "HIGH", Legit: 10000, Leak: 80, Apparent: .02},
@@ -167,7 +167,7 @@ func TestT27NrwEconomicPriorityAndReadOnly(t *testing.T) {
 }
 
 func TestT27NrwMetricAndOrderIsolation(t *testing.T) {
-	db := t27TestDB(t)
+	db := t27NrwTestDB(t)
 	ref := SupOrgRef{PlantID: 1, OrgPath: "/1/2/10/"}
 	dma := SupDma{SupOrgRef: ref, Code: "VISIBLE", Legit: 1000, Leak: 10, Apparent: .02}
 	if err := db.Create(&dma).Error; err != nil {
