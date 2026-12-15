@@ -42,7 +42,7 @@ export function buildFallback(type, name) {
   const g = new THREE.Group(); g.name = type; g.userData.fallback = true
   g.userData.size = { w: 18, d: 12, h: 5 }
   const basin = new THREE.Mesh(new THREE.BoxGeometry(15, .55, 9), mat(P.concrete)); basin.position.y = .28; g.add(basin)
-  const water = new THREE.Mesh(new THREE.BoxGeometry(14, .16, 8), mat(P.clarified, { transparent: true, opacity: .72, roughness: .16 })); water.position.y = 2.45; g.add(water)
+  const water = new THREE.Mesh(new THREE.BoxGeometry(14, .16, 8), mat(P.clarified, { transparent: true, opacity: .72, roughness: .16 })); water.name = type === 'intake_pump' ? 'raw-water-surface' : 'process-water-surface'; water.position.y = 2.45; g.add(water)
   for (const z of [-4.45, 4.45]) { const w = new THREE.Mesh(new THREE.BoxGeometry(15, 3.2, .4), mat(P.concreteLight)); w.position.set(0, 1.9, z); g.add(w) }
   for (const x of [-7.3, 7.3]) { const w = new THREE.Mesh(new THREE.BoxGeometry(.4, 3.2, 9), mat(P.concreteLight)); w.position.set(x, 1.9, 0); g.add(w) }
   if (type.includes('pump')) for (const x of [-3.5, 0, 3.5]) {
@@ -98,12 +98,43 @@ function textTexture(text) {
 }
 function createSiteGround() {
   const group = new THREE.Group(); group.name = 'water-plant-site-ground'
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(P.grass)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; group.add(ground)
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(0x78a66a)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; group.add(ground)
+  // Low, varied lawn panels give the plant a finished campus edge.
+  for (let i = 0; i < 16; i++) {
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(15, 8), mat(i % 2 ? 0x84b574 : 0x719b62)); patch.rotation.x = -Math.PI / 2; patch.position.set(-135 + (i % 8) * 38, -.27, i < 8 ? -45 : 47); patch.receiveShadow = true; group.add(patch)
+  }
+  // Instanced shade trees along the perimeter and the visitor parking bay.
+  const trunkGeo = new THREE.CylinderGeometry(.22, .34, 3.2, 7), crownGeo = new THREE.IcosahedronGeometry(1.75, 1)
+  const trunkMat = mat(0x75533b), crownMat = mat(0x397a45), trees = new THREE.Group(); trees.name = 'instanced-campus-trees'
+  const positions = []
+  for (let x = -136; x <= 136; x += 17) { positions.push([x, -53], [x, 50]) }
+  for (let z = -42; z <= 38; z += 16) { positions.push([-143, z], [143, z]) }
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length), crowns = new THREE.InstancedMesh(crownGeo, crownMat, positions.length), dummy = new THREE.Object3D()
+  positions.forEach(([x, z], i) => { dummy.position.set(x, 1.3, z); dummy.updateMatrix(); trunks.setMatrixAt(i, dummy.matrix); dummy.position.y = 4.3; dummy.scale.set(1, .82 + (i % 4) * .08, 1); dummy.updateMatrix(); crowns.setMatrixAt(i, dummy.matrix) })
+  trunks.castShadow = crowns.castShadow = true; trunks.instanceMatrix.needsUpdate = crowns.instanceMatrix.needsUpdate = true; trees.add(trunks, crowns); group.add(trees)
+  // Central laboratory and administration building with a visible rooftop PV array.
+  const lab = new THREE.Group(); lab.name = '中心化验综合楼'; lab.position.set(24, 0, -41); group.add(lab)
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(31, 8, 13), mat(0xe1e6e2, { roughness: .72 })); walls.position.y = 4; walls.castShadow = true; walls.receiveShadow = true; lab.add(walls)
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(32, .55, 14), mat(0x657681)); roof.position.y = 8.25; roof.castShadow = true; lab.add(roof)
+  const glass = new THREE.MeshStandardMaterial({ color: 0x8dc8da, metalness: .25, roughness: .24 })
+  for (let x = -12; x <= 12; x += 6) { const window = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.1, .12), glass); window.position.set(x, 4.9, 6.58); lab.add(window) }
+  const pvMat = new THREE.MeshStandardMaterial({ color: 0x174a70, metalness: .55, roughness: .24, emissive: 0x071a2a })
+  for (let x = -13; x <= 11; x += 4) for (let z = -4.5; z <= 3.5; z += 4) { const panel = new THREE.Mesh(new THREE.BoxGeometry(3.5, .12, 3.1), pvMat); panel.position.set(x, 8.62, z); panel.rotation.x = -.08; lab.add(panel) }
+  // Guard kiosk and marked parking bays beside the entrance road.
+  const kiosk = new THREE.Group(); kiosk.name = '门卫岗亭'; kiosk.position.set(-18, 0, -44); group.add(kiosk)
+  const booth = new THREE.Mesh(new THREE.BoxGeometry(6, 3.2, 5), mat(0xe7e5dc)); booth.position.y = 1.6; booth.castShadow = true; kiosk.add(booth)
+  const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(6.5, .35, 5.5), mat(0x31556a)); boothRoof.position.y = 3.35; kiosk.add(boothRoof)
+  const parking = new THREE.Group(); parking.name = '访客停车区'; parking.position.set(-78, -.12, -42); group.add(parking)
+  const parkingPad = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), mat(0x434c50)); parkingPad.rotation.x = -Math.PI / 2; parking.add(parkingPad)
+  for (let x = -16; x <= 16; x += 8) { const line = new THREE.Mesh(new THREE.PlaneGeometry(.18, 7), new THREE.MeshBasicMaterial({ color: 0xe6e7d9 })); line.rotation.x = -Math.PI / 2; line.position.set(x, .015, 0); parking.add(line) }
   return group
 }
 function createSiteRoads() {
   const group = new THREE.Group(); group.name = 'water-plant-site-roads'
-  for (const [w, d, x, z] of [[292, 7, 0, -50], [292, 7, 0, 42], [7, 98, -149, -4], [7, 98, 149, -4]]) { const road = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(P.asphalt)); road.rotation.x = -Math.PI / 2; road.position.set(x, -.15, z); group.add(road) }
+  // A continuous asphalt perimeter loop plus cross aisles between process units.
+  for (const [w, d, x, z] of [[292, 8, 0, -50], [292, 8, 0, 46], [8, 104, -146, -2], [8, 104, 146, -2], [250, 5, 0, 0], [6, 46, -118, -25], [6, 46, 118, 20]]) { const road = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(0x41494d, { roughness: .95 })); road.rotation.x = -Math.PI / 2; road.position.set(x, -.18, z); road.receiveShadow = true; group.add(road) }
+  const marking = new THREE.MeshBasicMaterial({ color: 0xe4dfc8 })
+  for (const z of [-45.8, 41.8]) { const stripe = new THREE.Mesh(new THREE.PlaneGeometry(284, .18), marking); stripe.rotation.x = -Math.PI / 2; stripe.position.set(0, -.145, z); group.add(stripe) }
   return group
 }
 function createSiteFence() {
@@ -133,14 +164,19 @@ function addPipe(root, points, color, radius = .25) { try { const fx = WaterEffe
 function addRibbon(root, points, color = P.lineWater, speed = .9) { try { const fx = WaterEffects.createFlowRibbon(points, { width: .9, color, arrowColor: P.lineWaterArrow, speed }); if (fx?.mesh) root.add(fx.mesh); return fx } catch (_) { return { mesh: null, update() {}, dispose() {} } } }
 
 export default class WaterPlantWorld {
-  constructor(host, { plant, processData, onSelect, onHover, onReady, onProgress, views, activeView = 'all' } = {}) {
+  constructor(host, { plant, processData, onSelect, onHover, onReady, onProgress, views, activeView = 'all', storm = null } = {}) {
     this.plant = plant; this.data = processData || {}; this.onSelect = onSelect; this.onHover = onHover; this.onReady = onReady; this.units = new Map(); this.effects = []; this.disposed = false
-    this.onProgress = onProgress; this.activeView = activeView
+    this.onProgress = onProgress; this.activeView = activeView; this.storm = storm; this.weather = null; this.turbidity = 0; this.theme = 'day'; this._tourListener = event => this.handleTour(event.detail)
     this.ownsEngine = !host?.root
     this.engine = host?.root ? host : new TwinEngine(host, { fov: 40, near: .1, far: 900, background: P.bg, clipping: true, shadowRadius: 180, onSelect: x => this.select(x), onHover })
     this.root = new THREE.Group(); this.root.name = 'water-plant-world'; this.root.visible = false; this.engine.root.add(this.root); this.cleanSite = null
     this.views = views || { ...VIEWS }
     this.engine.setViews(this.views)
+    let storedTheme = 'day'; try { storedTheme = sessionStorage.getItem('sw-platform:twin3d-theme:v1') || 'day' } catch {}
+    this.setTheme(storedTheme, false)
+    window.addEventListener('sw:twin3d-tour', this._tourListener)
+    const tourHost = { goView: key => this.goView(key), startPatrol: () => this.startPatrol(), stopPatrol: () => this.stopPatrol(), dispose: () => this.dispose() }
+    window.__tw3dActiveTourHost = tourHost; this.tourHost = tourHost
     this.engine.setLabelsVisible(true); this.build(); this.applyData(this.data)
     this.resizeObserver = new ResizeObserver(() => {
       if (this.disposed) return
@@ -166,7 +202,8 @@ export default class WaterPlantWorld {
       this.mountUnit(d, g)
       this.applyData(this.data)
       return g
-      } })), { name: '工艺流线', build: () => this.buildProcessPipes() }]
+      } })), { name: '工艺流线', build: () => this.buildProcessPipes() },
+      { name: '天气与日照', build: () => { this.weather = WaterEffects.createWeatherAtmosphere?.(this.engine.scene, { area: [310, 118], height: 52, count: this.engine.lowGpu ? 72 : 420 }) || null; return this.weather?.group || null } }]
     this.loader = this.engine.mountProgressive(tasks, { root: this.root, onePerFrame: true,
       onProgress: progress => {
         if (this.disposed) return
@@ -178,7 +215,45 @@ export default class WaterPlantWorld {
   finishBuild() {
     if (this.disposed) return
     this.fitOverview()
-    this.updateLabels(); this.applyData(this.data); this.engine.setRoofCut?.(this.engine.roofCut); this.engine.setShellOpacity?.(this.engine.shellAlpha); this.engine.refreshShadow?.(); this.engine.setTick?.((t, dt) => { this.effects.forEach(e => { try { e?.update?.(dt) } catch (_) {} }); this.units.forEach(u => { try { u.group.userData.animate?.(t, dt, u.state) } catch (_) {} }) }); this.onReady?.(this.engine)
+    this.updateLabels(); this.applyData(this.data); this.engine.setRoofCut?.(this.engine.roofCut); this.engine.setShellOpacity?.(this.engine.shellAlpha); this.engine.refreshShadow?.(); this.engine.setTick?.((t, dt) => {
+      const storm = this.storm?.current || this.storm || {}, rain = Math.max(0, Math.min(1, (Number(storm.state?.rainMmH) || 0) / 100)), level = rain < .08 ? 0 : rain < .2 ? 1 : rain < .38 ? 2 : rain < .58 ? 3 : rain < .78 ? 4 : 5
+      this.weather?.update?.(t, dt, rain); this.applyThemeLighting()
+      if (this.theme === 'night') { this.engine.scene.background?.setHex(0x071321); this.engine.renderer?.setClearColor?.(0x071321, 1) }
+      this.setStormState(level)
+      if (!this.manualBackwash) { const onTime = [0, 0, 0, 7, 5, 3][level], period = [1, 1, 1, 12, 8, 5][level], automaticWash = level >= 2 && (t % period) < onTime; if (automaticWash !== this.backwash) this.setBackwash(automaticWash) }
+      this.effects.forEach((effect, index) => { try { effect?.update?.(dt * (index === this.chemicalEffectIndex ? 1 + level * .2 : 1)) } catch (_) {} })
+      this.units.forEach(u => { try { u.group.userData.animate?.(t, dt * (u.type === 'v_filter' ? 1 + level * .42 : 1), u.state) } catch (_) {} })
+    }); this.onReady?.(this.engine)
+  }
+  setTheme(theme, broadcast = true) {
+    this.theme = theme === 'night' ? 'night' : 'day'; const night = this.theme === 'night', scene = this.engine.scene
+    scene.background?.setHex(night ? 0x071321 : 0x9cc9e8); this.engine.renderer?.setClearColor?.(night ? 0x071321 : 0x9cc9e8, 1)
+    this.applyThemeLighting()
+    this.engine.markActive?.(); this.engine.refreshShadow?.()
+    if (broadcast) { try { sessionStorage.setItem('sw-platform:twin3d-theme:v1', this.theme) } catch {} window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: this.theme } })) }
+  }
+  applyThemeLighting() {
+    const night = this.theme === 'night', scene = this.engine.scene
+    scene.traverse(light => { if (light.isHemisphereLight) light.intensity = night ? .42 : 1.05; else if (light.isDirectionalLight) light.intensity = light === this.engine.sun ? (night ? .36 : 2.35) : (night ? .22 : 1.05) })
+    this.engine.sun?.color.setHex(night ? 0x9bbce8 : 0xfff0cf)
+  }
+  setStormState(level) {
+    if (level === this.stormLevel) return; this.stormLevel = level; const ntu = [2, 18, 36, 58, 82, 110][level]
+    this.units.forEach(unit => {
+      if (unit.type !== 'intake_pump' && unit.type !== 'coag_floc') return
+      try { unit.group.userData.setTurbidity?.(ntu); unit.group.setTurbidity?.(ntu); unit.group.userData.updateState?.({ ...unit.state, turbidity: ntu }) } catch {}
+      const muddy = new THREE.Color(0x6e8592).lerp(new THREE.Color(0xb18a35), level / 5)
+      unit.group.traverse(node => { if (!node.isMesh || !node.material) return; const label = (node.name + ' ' + node.parent?.name).toLowerCase(); const surface = node.geometry?.type === 'PlaneGeometry' && node.material.transparent; if (/water|intake|raw|原水|进水/.test(label) || (surface && (unit.type === 'intake_pump' || unit.type === 'coag_floc'))) { const mats = Array.isArray(node.material) ? node.material : [node.material]; node.userData.turbidityOriginal ||= mats.map(m => m.color?.clone()); mats.forEach((m, index) => m.color?.copy(node.userData.turbidityOriginal[index]?.clone().lerp(muddy, level / 5) || muddy)) } })
+    })
+    this.applyData(this.data)
+  }
+  handleTour(detail = {}) {
+    if (!detail) return
+    if (typeof detail === 'string') return this.goView(detail)
+    const key = detail.view || detail.stage || detail.key || detail.preset || detail.scene
+    if (key && (this.views[key] || VIEWS[key])) this.goView(key)
+    else if (detail.action === 'start' || detail.action === 'play') this.startPatrol()
+    else if (detail.action === 'stop' || detail.action === 'close') this.stopPatrol()
   }
   buildProcessPipes() {
     const root = new THREE.Group(); root.name = 'water-plant-process-lines'
@@ -190,10 +265,12 @@ export default class WaterPlantWorld {
       [[80, 2.4, 18], [100, 2.4, 18]],
     ]
     processRoutes.forEach(points => this.effects.push(addRibbon(root, points)))
+    this.effects.push(addPipe(root, [[-64, 5.8, -20], [-52, 5.8, -20], [-44, 5.8, -20], [-28, 5.8, -20], [-18, 5.8, -20], [-18, 5.8, 18], [-8, 5.8, 18], [8, 5.8, 18], [36, 5.8, 18], [64, 5.8, 18], [80, 5.8, 18], [100, 5.8, 18]], P.lineWater, .32))
+    this.effects.push(addPipe(root, [[-114, .72, -20], [-100, .72, -20], [-72, .72, -20], [-36, .72, -20], [-18, .72, -20], [-18, .72, 18], [18, .72, 18], [54, .72, 18], [90, .72, 18], [108, .72, 18]], P.lineWater, .2))
     this.backwashRibbon = addRibbon(root, [[5, 2.7, 18], [0, 2.7, 18], [-5, 2.7, 18]], P.airPipe, -1.25)
     if (this.backwashRibbon.mesh) this.backwashRibbon.mesh.visible = !!this.backwash
     this.effects.push(this.backwashRibbon)
-    this.effects.push(addPipe(root, [[-72, 6, -28], [-72, 6, -39], [36, 6, -39], [36, 6, 9]], P.lineChem, .15))
+    const chemical = addPipe(root, [[-72, 6, -28], [-72, 6, -39], [36, 6, -39], [36, 6, 9]], P.lineChem, .15); this.chemicalEffectIndex = this.effects.length; this.effects.push(chemical)
     return root
   }
   fitOverview() {
@@ -202,6 +279,7 @@ export default class WaterPlantWorld {
     if (!width || !height) return
     const box = new THREE.Box3()
     for (const unit of this.units.values()) box.expandByObject(unit.group)
+    for (const site of this.root.children) if (/water-plant-site-(ground|roads|fence|entrance)/.test(site.name)) box.expandByObject(site)
     if (box.isEmpty()) return
     const center = box.getCenter(new THREE.Vector3())
     const direction = VIEWS.all.position.clone().sub(VIEWS.all.target).normalize()
@@ -298,15 +376,19 @@ export default class WaterPlantWorld {
   setLabelsVisible(v) { this.engine.setLabelsVisible(!!v) }
   startPatrol() { this.patrolling = true; this.engine.startPatrol([{ key: 'pre', position: new THREE.Vector3(-135, 20, 28), target: new THREE.Vector3(-72, 2, -20), title: '原水取水', note: '取水泵房→絮凝沉淀' }, { key: 'filter', position: new THREE.Vector3(5, 16, 32), target: new THREE.Vector3(0, 2, -20), title: '絮凝滤池', note: 'V滤与深度处理' }, { key: 'clear', position: new THREE.Vector3(135, 15, 30), target: new THREE.Vector3(90, 2, -20), title: '清水送水', note: '清水池→送水泵房' }]) }
   stopPatrol() { this.patrolling = false; this.engine.stopPatrol() }
-  setBackwash(on) { this.backwash = !!on; if (this.backwashRibbon?.mesh) this.backwashRibbon.mesh.visible = this.backwash; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: this.backwash }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.applyData(this.data); this.engine.markActive() }
+  setBackwash(on, manual = false) { if (manual) this.manualBackwash = !!on; this.backwash = !!on; if (this.backwashRibbon?.mesh) this.backwashRibbon.mesh.visible = this.backwash; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: this.backwash }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.applyData(this.data); this.engine.markActive() }
   dispose() {
     if (this.disposed) return; this.disposed = true
     this.loader?.cancel()
     this.resizeObserver?.disconnect()
+    window.removeEventListener('sw:twin3d-tour', this._tourListener)
+    if (window.__tw3dActiveTourHost === this.tourHost) delete window.__tw3dActiveTourHost
     this.engine.setTick?.(null)
     for (const u of this.units.values()) { u.group?.removeFromParent(); release(u.group) }
     this.effects.forEach(e => e?.dispose?.())
+    this.weather?.dispose?.(); this.weather = null
     this.cleanSite?.()
+    release(this.root)
     this.root?.removeFromParent()
     this.units.clear()
     if (this.ownsEngine) this.engine.dispose()

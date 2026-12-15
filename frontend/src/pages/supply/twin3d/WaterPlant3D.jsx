@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
+import { useStormSim } from '../../../components/twin3d/stormSim.js'
+import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import WaterPlantWorld, { VIEWS } from './WaterPlantWorld.js'
 import './waterplant.css'
 
@@ -9,14 +11,19 @@ const ENGINE_OPTIONS = { fov: 40, near: .1, far: 900, background: 0x040b16, clip
 
 export default function WaterPlant3D({ plant, processData, loading, immersive, onSelectStage }) {
   const worldRef = useRef(null), latestRef = useRef(null)
+  const storm = useStormSim(), stormRef = useRef(storm); stormRef.current = storm
+  const stormRain = Number(storm.state.rainMmH) || 0
+  const stormLevel = stormRain < 8 ? 0 : stormRain < 20 ? 1 : stormRain < 38 ? 2 : stormRain < 58 ? 3 : stormRain < 78 ? 4 : 5
+  const stormNtu = [2, 18, 36, 58, 82, 110][stormLevel]
   const views = useMemo(() => ({ ...VIEWS }), [])
   const [engineReady, setEngineReady] = useState(false), [view, setView] = useState('all')
   const [loadProgress, setLoadProgress] = useState(0)
+  const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') || 'day' } catch { return 'day' } })
   const [roofCut, setRoofCut] = useState(false), [shellAlpha, setShellAlpha] = useState(.84)
   const [clipValue, setClipValue] = useState(null), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
   const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null)
   const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => { worldRef.current?.setHover(hit); setHover(hit?.name || null) } }), [])
-  latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn, view }
+  latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn, view, stormRef }
 
   const handleEngineReady = useCallback(engine => {
     worldRef.current?.dispose()
@@ -25,6 +32,7 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
     const latest = latestRef.current || {}
     worldRef.current = new WaterPlantWorld(engine, {
       plant: latest.plant, processData: latest.processData, views, activeView: latest.view,
+      storm: latest.stormRef,
       onProgress: setLoadProgress,
       onSelect: item => {
         setSelected(item)
@@ -43,6 +51,8 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
   }, [views])
 
   useEffect(() => { worldRef.current?.applyData(processData || {}) }, [processData])
+  useEffect(() => { const rain = Number(storm.state.rainMmH) || 0; if (!worldRef.current?.manualBackwash) setBackwash(rain >= 20) }, [storm.state.rainMmH])
+  useEffect(() => { const onTheme = event => { const next = event.detail?.theme || event.detail; if (next === 'day' || next === 'night') { setTheme(next); worldRef.current?.setTheme(next, false) } }; window.addEventListener('sw:twin3d-theme', onTheme); return () => window.removeEventListener('sw:twin3d-theme', onTheme) }, [])
   useEffect(() => { if (worldRef.current) { worldRef.current.plant = plant; worldRef.current.applyData(latestRef.current.processData || {}) } }, [plant])
   // TwinCanvas owns the patrol control; replace its generic route with the
   // three process inspection stations after its engine effect has run.
@@ -64,8 +74,10 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
   const gbItems = gb.items || []
   const statusItem = gbItems.find(item => item.pass === false) || gbItems.find(item => /余氯|浊度|pH/.test(item.itemName || ''))
   const extraTools = <>
+    <button type="button" disabled={!engineReady} className="wp3-tool" aria-pressed={theme === 'night'}
+      onClick={() => { const next = theme === 'day' ? 'night' : 'day'; setTheme(next); worldRef.current?.setTheme(next) }}>{theme === 'day' ? '切换夜景' : '切换日景'}</button>
     <button type="button" disabled={!engineReady} className={'wp3-tool' + (backwash ? ' is-on' : '')} aria-pressed={backwash}
-      onClick={() => { const next = !backwash; worldRef.current?.setBackwash(next); setBackwash(next) }}><span className="wp3-tool-dot" />{backwash ? '停止反冲洗演示' : 'V型滤池反冲洗演示'}</button>
+      onClick={() => { const next = !backwash; worldRef.current?.setBackwash(next, true); setBackwash(next) }}><span className="wp3-tool-dot" />{backwash ? '停止反冲洗演示' : 'V型滤池反冲洗演示'}</button>
   </>
   const legend = <div className="wp3-legend"><span><i className="wp3-dot flow" />工艺水流</span><span><i className="wp3-dot chem" />加药管</span><span><i className="wp3-dot normal" />运行正常</span><span><i className="wp3-dot alarm" />指标超限</span></div>
   const infoRows = useMemo(() => {
@@ -89,6 +101,7 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
     loadProgress={loadProgress} loading={!engineReady ? '正在装配水厂三维场景…' : null}
     onEngineReady={handleEngineReady}>
     {engineReady && loading && <div className="wp3-data-status" role="status">正在同步工艺数据…</div>}
+    <div className="wp3-storm" data-blockers=""><div className="wp3-rain-grades" role="group" aria-label="六档暴雨与原水浊度联动">{[['晴', 0], ['小雨', 12], ['中雨', 28], ['大雨', 48], ['暴雨', 68], ['特大', 90]].map(([label, rain]) => <button type="button" key={label} aria-pressed={Math.round(storm.state.rainMmH) === rain} onClick={() => storm.setParams({ rainMmH: rain, durationH: rain ? 1.5 : 0 })}>{label}</button>)}</div><StormSimBar scope="supply" compact /><div className="wp3-storm-status">原水 {stormNtu} NTU　·　混凝加药 ×{(1 + stormLevel * .2).toFixed(1)}　·　{stormLevel >= 2 ? 'V滤池频繁自动反冲洗' : 'V滤池常规过滤'}</div></div>
     {selected && <aside className="wp3-card" data-blockers="" aria-label="工艺段实时信息">
       <header className="wp3-card-head"><div><span className="wp3-eyebrow">WATER TREATMENT · LIVE</span><h3>{selected.name}</h3></div>
         <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => setSelected(null)}>×</button></header>

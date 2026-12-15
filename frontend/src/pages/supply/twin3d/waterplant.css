@@ -11,6 +11,17 @@
   --wp3-aqua: #67e8f9;
 }
 .wp3-canvas .tw3-bar { flex-wrap: nowrap; max-width: calc(100% - 24px); }
+.wp3-storm { position: absolute; z-index: 12; left: 12px; bottom: 56px; width: min(690px, calc(100% - 24px)); pointer-events: none; }
+.wp3-rain-grades { position: absolute; right: 4px; top: -32px; display: flex; gap: 4px; pointer-events: auto; }
+.wp3-rain-grades button { min-height: 25px; padding: 3px 8px; border: 1px solid rgba(125,211,252,.35); border-radius: 6px; background: rgba(5,17,31,.86); color: #c5e3f4; font: inherit; font-size: 10px; cursor: pointer; }
+.wp3-rain-grades button[aria-pressed="true"] { color: #fff; border-color: #38bdf8; background: rgba(14,116,144,.58); }
+.wp3-storm .storm-sim-bar { position: relative; left: auto; bottom: auto; width: 100%; transform: none; padding: 8px 10px 6px; pointer-events: auto; }
+.wp3-storm .storm-sim-controls { gap: 10px; }
+.wp3-storm .storm-sim-rain { flex-basis: 160px; min-width: 120px; }
+.wp3-storm .storm-sim-metrics { gap: 10px; }
+.wp3-storm .storm-sim-metrics { display: none; }
+.wp3-storm .storm-sim-footnote { display: none; }
+.wp3-storm-status { margin-top: 4px; padding: 4px 8px; width: fit-content; border: 1px solid rgba(125,211,252,.25); border-radius: 6px; background: rgba(5,17,31,.82); color: #b7d7e9; font-size: 10px; pointer-events: none; }
 .wp3-data-status { position: absolute; top: 58px; left: 14px; padding: 4px 8px; border-radius: 5px; background: rgba(5,17,31,.84); color: #9bb9d0; font-size: 11px; pointer-events: none; }
 .wp3-tool {
   display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 5px 11px;
@@ -67,11 +78,20 @@
 @keyframes wp3-pulse { 50% { opacity: .45; } }
 @keyframes wp3-card-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 900px) {
+  .wp3-storm { left: 8px; bottom: 48px; width: min(610px, calc(100% - 16px)); }
+  .wp3-storm .storm-sim-bar { padding: 7px 8px 5px; }
   .wp3-card { top: 98px; right: 10px; width: min(315px, calc(100% - 20px)); padding: 13px; }
   .wp3-footnote { bottom: 40px; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
   .wp3-legend { gap: 8px; padding: 6px 9px; }
 }
 @media (max-width: 560px) {
+  .wp3-storm { bottom: 40px; width: calc(100% - 16px); }
+  .wp3-storm .storm-sim-controls { display: flex; }
+  .wp3-storm .storm-sim-duration, .wp3-storm .storm-sim-metrics { display: none; }
+  .wp3-storm .storm-sim-rain { min-width: 0; }
+  .wp3-storm .storm-sim-main { flex-wrap: nowrap; overflow-x: auto; }
+  .wp3-rain-grades { left: 0; right: auto; max-width: 100%; overflow-x: auto; }
+  .wp3-rain-grades button { flex: 0 0 auto; padding: 3px 6px; }
   .wp3-card { top: auto; right: 8px; bottom: 52px; width: calc(100% - 16px); max-height: 55%; overflow-y: auto; }
   .wp3-canvas .tw3-bar { overflow-x: auto; }
   .wp3-footnote { display: none; }
