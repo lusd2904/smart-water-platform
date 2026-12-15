@@ -14,6 +14,7 @@ import { useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import ScadaDiagram from './pump/ScadaDiagram'
 import PumpQHPanel from './pro/PumpQHPanel'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -32,6 +33,8 @@ export default function Pump() {
   const [videoModal, setVideoModal] = useState(null)
   const [draftBusy, setDraftBusy] = useState(false)
   const [stageMode, setStageMode] = useState('map')
+  const [panelsFolded, setPanelsFolded] = useState(false)
+  const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
 
   const stats = useApi(() => dapi.pumpStats(), [])
   const ext = useApi(() => dapi.pumpOverviewExt(), [])
@@ -227,7 +230,7 @@ export default function Pump() {
         <div className="drh-bar">
           <HudDropdown value={f.kind} onChange={v => set('kind', v)} items={[{ k: '', t: '全部类型' }, ...Object.entries(PUMP_KIND).map(([k, t]) => ({ k, t }))]} />
           <HudDropdown value={f.status} onChange={v => set('status', v)} items={[{ k: '', t: '全部状态' }, ...['running', 'standby', 'fault'].map(k => ({ k, t: PUMP_STATUS[k] }))]} />
-          <input className="drh-ipt" style={{ width: 110 }} placeholder="编号筛选" onKeyDown={e => e.key === 'Enter' && set('keyword', e.target.value.trim())} />
+          <input className="drh-ipt" style={{ width: 92, minWidth: 72, flex: '1 1 80px' }} placeholder="编号筛选" onKeyDown={e => e.key === 'Enter' && set('keyword', e.target.value.trim())} />
         </div>
         <div className="drh-scroll"><HudAlertList items={listItems} onItem={a => setSel(a.r)} empty="无符合条件的泵站" /></div>
         {list.data && <MiniPager page={page} size={SIZE} total={list.data.total} onChange={setPage} />}
@@ -300,15 +303,30 @@ export default function Pump() {
     </HudPanel>
   </>
 
+  const stageStation = sel || list.data?.list?.[0] || all.data?.list?.[0]
+  const pumpSuggestPct = Math.round((stormHydraulics?.pump?.activePumpRatio ?? 0.25) * 100)
+  const wetwellRiseM = stormHydraulics?.pump?.wetwellRiseM ?? 0
+  const storageFillPct = Math.round(stormHydraulics?.pump?.storageFillPct ?? 10)
+  const storageOverflowRisk = !!stormHydraulics?.pump?.overflowRisk
+  const midStyle = panelsFolded ? { left: 20, right: 20, maxWidth: 1180, margin: '0 auto' } : { left: 428, right: 428 }
+  const blStyle = panelsFolded ? { left: 20, maxWidth: 'calc(100% - 40px)' } : { left: 428, maxWidth: 'calc(100% - 856px)' }
+
   return <>
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={stageMode === 'map' ? <Map3D m={m} /> : null}>
-    <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} />
-      <div className="drh-hint" style={{ color: 'var(--hud-warn)', padding: '3px 10px' }}>演示/估算口径，非现场 SCADA 实测 · 单站数据来源见各项 source 标记</div>
-      <HudCols left={left} right={right} />
-      <div className="drh-mid">
-        <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} /></div></div>
+      <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
+      <div className="drh-mid" style={midStyle}>
+        <div className="drh-float" style={{ padding: '6px 10px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} />
+          <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>演示/估算口径，非现场 SCADA 实测 · 单站数据来源见各项 source 标记</span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
+            <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} compact />
+            <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
+              <Icon n="panelToggle" s={13} />{panelsFolded ? '展开侧栏' : '收起侧栏'}
+            </button>
+          </div>
+        </div></div>
         <HudKpis>
           <HudKpi k="泵站 / 调蓄(3D)" icon="pump" v={s ? total : null} n={0} unit="座" sub={`运行 ${n('running')} · 故障 ${n('fault')} · 无人 ${s?.unmanned ?? 0}`} glow={n('fault') ? 'danger' : undefined} />
           <HudKpi k="调蓄可用容积" icon="db" v={ed?.storages ? ed.storages.availVolM3 / 10000 : null} n={2} unit="万m³" color="var(--hud-primary)" sub={`可用率 ${fmt(ed?.storages?.availRatePct, 1)}%（${ed?.storages?.count ?? 0}座）`} />
@@ -316,24 +334,43 @@ export default function Pump() {
           <HudKpi k="雨前预降建议" icon="cloudRain" v={ed?.prelower?.items?.length} n={0} unit="站" color="var(--hud-warn)" sub={`未来6h降雨 ${fmt(ed?.prelower?.forecast6hMm, 1)}mm`} />
           <HudKpi k="环境安防告警" icon="shield" v={ed?.envAlarms} n={0} unit="站" color={ed?.envAlarms ? 'var(--hud-danger)' : 'var(--hud-ok)'} sub="水淹 / 烟感 / 门禁异常" />
         </HudKpis>
-        <div className="drh-row">
+        <div className="drh-row" style={{ flexWrap: 'wrap' }}>
           <div className="drh-float"><div className="row">
             {[['net', '连贯管网'], ['pump3d', '泵站/调蓄3D柱'], ['cso', '截流溢流点']].map(([k, lbl]) =>
               <label key={k} className="drh-chk"><input type="checkbox" checked={showLayers[k]} onChange={e => setShowLayers(x => ({ ...x, [k]: e.target.checked }))} />{lbl}</label>)}
           </div></div>
-          <span />
+          <div className="drh-float" role="region" aria-label="本地暴雨工况推演同步卡" style={{ flex: '1 1 460px', maxWidth: 660, padding: '6px 10px', gap: 5 }}>
+            <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, color: 'var(--hud-t1)', fontSize: 11.5 }}>
+                <Icon n="cloudRain" s={13} c="var(--hud-primary)" />
+                本地暴雨工况推演（不修改实测报警口径）
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <HudSeg items={STORM_PRESETS.map(p => ({ k: p.key, t: p.label }))} value={stormState.preset} onChange={setStormPreset} />
+                <button type="button" className={stormState.playing ? 'hud-btn ai sm' : 'hud-btn ghost sm'} style={{ height: 24, padding: '0 8px', fontSize: 11 }} onClick={toggleStormPlay}>
+                  {stormState.playing ? '暂停' : '演进'}
+                </button>
+              </div>
+            </div>
+            <div className="row" style={{ justifyContent: 'space-between', fontSize: 11.5, color: 'var(--hud-t2)' }}>
+              <span>降雨 <b className="num t-cyan">{Math.round(stormState.rainMmH)}</b> mm/h · 历时 <b className="num">{stormState.durationH.toFixed(1)}</b>h</span>
+              <span>建议启泵比例 <b className="num t-ok">{pumpSuggestPct}%</b></span>
+              <span>前池抬升 <b className="num" style={{ color: wetwellRiseM >= 2 ? 'var(--hud-orange)' : 'var(--hud-primary)' }}>+{wetwellRiseM.toFixed(2)} m</b></span>
+              <span>调蓄预估填充 <b className="num" style={{ color: storageOverflowRisk ? 'var(--hud-danger)' : 'var(--hud-aqua)' }}>{storageFillPct}%</b></span>
+            </div>
+          </div>
         </div>
       </div>
-      <div className="drh-bl drh-float"><div className="row">
+      <div className="drh-bl drh-float" style={blStyle} aria-label="地图图例"><div className="row">
         <span className="drh-lg"><i className="dot" style={{ background: '#2ee6a6' }} />运行泵站</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#b37feb' }} />调蓄池3D</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#7a9ab8' }} />待机</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />故障/溢流中</span>
       </div></div>
     </HudStage>
-    {stageMode === '3d' && sel && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    {stageMode === '3d' && stageStation && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
       <Suspense fallback={<div className="hud-empty">站内 3D 孪生加载中…</div>}>
-        <PumpStation3D key={`${sel.id}:${sel.kind}`} station={sel} scada={sc} devices={devs.data?.list} levelPts={levelPts} gasPts={gasPts} onClose={() => setStageMode('map')} />
+        <PumpStation3D key={`${stageStation.id}:${stageStation.kind}`} station={stageStation} scada={sc} devices={devs.data?.list} levelPts={levelPts} gasPts={gasPts} onClose={() => setStageMode('map')} />
       </Suspense>
     </div>}
   </>

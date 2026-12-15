@@ -12,6 +12,7 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, bindInteraction, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
 import './rural.css'
 
 const RuralStation3D = React.lazy(() => import('./rural3d/RuralStation3D'))
@@ -95,6 +96,8 @@ export default function Rural() {
   const [ltab2, setLtab2] = useState('offline') // offline | power
   const [rtab, setRtab] = useState('vendor') // vendor | town
   const [stageMode, setStageMode] = useState('map') // map | 3d
+  const [panelsFolded, setPanelsFolded] = useState(false)
+  const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
 
   const list = useApi(() => ruralApi.stations({ town: f.town, status: f.status, page, size: SIZE }), [f.town, f.status, page])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
@@ -268,9 +271,21 @@ export default function Rural() {
   </div>
   const stageBg = <RuralGisBg geoData={geo.data} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
 
+  const fillRatio = stormHydraulics?.pipe?.fillRatio ?? 0.32
+  const stormRunoff = Math.max(0, Math.min(1, (fillRatio - 0.32) / 0.73))
+  const eqTankLevelPct = Math.round(54 + stormRunoff * 32)
+  const inflowMult = stormHydraulics?.pipe?.flowSpeedMult ?? 1
+  const wetlandLoadMult = 1 + stormRunoff * 1.45
+  const wetlandResponse = fillRatio > 0.76 ? '合流冲击·湿地滞留缓冲' : stormRunoff > 0.15 ? '降雨汇流·湿地负荷提升' : '晴天稳态生态净化'
+  const midStyle = panelsFolded ? { left: 20, right: 20, maxWidth: 1180, margin: '0 auto' } : { left: 428, right: 428 }
+  const blStyle = panelsFolded
+    ? { left: 20, maxWidth: sel && pop ? 'calc(100% - 356px)' : 'calc(100% - 40px)' }
+    : { left: 428, maxWidth: sel && pop ? 'calc(100% - 1168px)' : 'calc(100% - 856px)' }
+  const popStyle = { right: panelsFolded ? 20 : 428, maxHeight: 'calc(100% - 370px)' }
+
   return <HudStage bg={stageBg}>
-    <HudCols left={left} right={right} />
-    <div className="rr-mid">
+    <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
+    <div className="rr-mid" style={midStyle}>
       <div className="rr-demo-banner" role="status" aria-label="演示数据状态">
         <HudTag c="orange">演示数据</HudTag>
         <span>统计 <RuralMeta meta={overviewMeta} /></span>
@@ -298,20 +313,44 @@ export default function Rural() {
       </div>
 
       <div className="rr-row">
-        <div className="rr-float rr-mode-bar"><div className="row">
+        <div className="rr-float rr-mode-bar" style={{ maxWidth: '100%', flex: '1 1 auto' }}><div className="row">
           <button className={stageMode === 'map' ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setStageMode('map')}>宏观 GIS</button>
           <button className={stageMode === '3d' ? 'hud-btn ai sm rr-3d-btn' : 'hud-btn ghost sm rr-3d-btn'} onClick={() => open3D(sel || list.data?.list?.[0])}>🏠 一体化农污站 3D 透视</button>
           <span className="t-muted">着色</span>
           <HudSeg items={[{ k: 'status', t: '运行状态' }, { k: 'offline', t: '离线时长(R02)' }, { k: 'power', t: '电量异常(R02)' }]} value={mapMode} onChange={setMapMode} />
           <label className="rr-chk"><input type="checkbox" checked={showCam} onChange={e => setShowCam(e.target.checked)} />视频点({k.cameraTotal ?? 0})</label>
+          <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
+            <Icon n="panelToggle" s={13} />{panelsFolded ? '展开侧栏' : '收起侧栏'}
+          </button>
         </div></div>
         <div className="rr-float"><div className="row">
           <HudSeg items={[{ k: '', t: '全部' }, { k: 'fault', t: '仅故障' }, { k: 'offline', t: '仅离线' }, { k: 'powerAnom', t: '零电量' }, { k: 'nonComp', t: '超标' }]} value={only} onChange={setOnly} />
         </div></div>
       </div>
+
+      <div className="rr-float" role="region" aria-label="本地暴雨工况推演同步卡" style={{ padding: '6px 10px', gap: 5 }}>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, color: 'var(--hud-t1)', fontSize: 11.5 }}>
+            <Icon n="cloudRain" s={13} c="var(--hud-primary)" />
+            本地暴雨工况推演（不修改实测报警口径）
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <HudSeg items={STORM_PRESETS.map(p => ({ k: p.key, t: p.label }))} value={stormState.preset} onChange={setStormPreset} />
+            <button type="button" className={stormState.playing ? 'hud-btn ai sm' : 'hud-btn ghost sm'} style={{ height: 24, padding: '0 8px', fontSize: 11 }} onClick={toggleStormPlay}>
+              {stormState.playing ? '暂停' : '演进'}
+            </button>
+          </div>
+        </div>
+        <div className="row" style={{ justifyContent: 'space-between', fontSize: 11.5, color: 'var(--hud-t2)' }}>
+          <span>降雨 <b className="num t-cyan">{Math.round(stormState.rainMmH)}</b> mm/h · 历时 <b className="num">{stormState.durationH.toFixed(1)}</b>h</span>
+          <span>来水汇流 <b className="num">×{inflowMult.toFixed(2)}</b></span>
+          <span>调节池汇流液位 <b className="num" style={{ color: eqTankLevelPct >= 78 ? 'var(--hud-orange)' : 'var(--hud-primary)' }}>{eqTankLevelPct}%</b></span>
+          <span>湿地响应 <b style={{ color: fillRatio > 0.76 ? 'var(--hud-warn)' : 'var(--hud-ok)' }}>{wetlandResponse}</b>（负荷 <b className="num">×{wetlandLoadMult.toFixed(2)}</b>）</span>
+        </div>
+      </div>
     </div>
 
-    <div className="rr-bl rr-float"><div className="row">
+    <div className="rr-bl rr-float" style={blStyle} aria-label="地图图例"><div className="row">
       {mapMode === 'status' && Object.entries(STATUS_NAME).map(([key, v]) => <span key={key} className="rr-lg"><i className="dot" style={{ background: STATUS_COLOR[key] }} />{v}</span>)}
       {mapMode === 'offline' && <>
         <span className="rr-lg"><i className="dot" style={{ background: '#2ee6a6' }} />在线</span>
@@ -328,7 +367,7 @@ export default function Rural() {
       {showCam && <span className="rr-lg"><i className="dot" style={{ background: '#38bdf8', border: '2px solid #a78bfa' }} />视频通道</span>}
     </div></div>
 
-    {sel && pop && <div className="hud-map-popup rr-pop">
+    {sel && pop && <div className="hud-map-popup rr-pop" style={popStyle}>
       <div className="rr-pop-h"><span>{sel.name}</span>
         <span className="rr-x" onClick={() => setPop(false)} title="关闭"><Icon n="x" s={14} /></span></div>
       <div className="rr-bar" style={{ marginBottom: 0 }}>{rTag(sel.status)}

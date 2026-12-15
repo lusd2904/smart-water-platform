@@ -13,6 +13,7 @@ import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, set
 import { addPlainLine, lineFeature, useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import OutfallTraceCard from './pro/OutfallTraceCard'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -53,6 +54,8 @@ export default function Outfall() {
   const [sus, setSus] = useState(null)
   const [videoModal, setVideoModal] = useState(null)
   const [stageMode, setStageMode] = useState('map')
+  const [panelsFolded, setPanelsFolded] = useState(false)
+  const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
   const landmarkRef = useRef(null)
 
   const allRef = useRef([]), riversRef = useRef([]), trRef = useRef(null), trIdRef = useRef(null), lowRef = useRef(false)
@@ -375,18 +378,35 @@ export default function Outfall() {
       <Suspense fallback={<div className="hud-empty">排口河道 3D 断面加载中…</div>}>
         <OutfallRiver3D outfall={sel || all.data?.list?.[0]} section={sec || ext.data?.sections?.list?.[0]} blackOdor={ext.data?.blackOdor?.items?.[0]} detail={detail.data} onClose={() => setStageMode('map')} />
       </Suspense>
-      <button className="hud-btn sm" style={{ position: 'absolute', right: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 40, padding: '12px 18px', fontSize: 14, boxShadow: '0 8px 24px rgba(0,0,0,.45)' }} onClick={() => setStageMode('map')}>返回排口溯源图</button>
+      <button className="hud-btn sm" style={{ position: 'absolute', right: 74, top: 22, zIndex: 40, boxShadow: '0 8px 24px rgba(0,0,0,.45)' }} onClick={() => setStageMode('map')}>返回排口溯源图</button>
     </div>
   </>
+
+  const riverBackwaterM = stormHydraulics?.flood?.riverBackwaterM ?? 0
+  const csoPlumePct = Math.round((stormHydraulics?.flood?.csoPlumeIntensity ?? 0.1) * 100)
+  const pipeFillPct = Math.round((stormHydraulics?.pipe?.fillRatio ?? 0.32) * 100)
+  const backwaterStatus = riverBackwaterM >= 1.1 ? '拍门受压/顶托风险' : riverBackwaterM >= 0.35 ? '外江水位抬升' : '自由出流'
+  const midStyle = panelsFolded ? { left: 20, right: 20, maxWidth: 1180, margin: '0 auto' } : { left: 428, right: 428 }
+  const blStyle = panelsFolded
+    ? { left: 20, maxWidth: sus ? 'calc(100% - 356px)' : 'calc(100% - 40px)' }
+    : { left: 428, maxWidth: sus ? 'calc(100% - 1168px)' : 'calc(100% - 856px)' }
+  const popStyle = { right: panelsFolded ? 20 : 428, maxHeight: 'calc(100% - 370px)' }
 
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={<Map3D m={m} />}>
-      <div className="drh-hint" style={{ color: 'var(--hud-warn)', padding: '3px 10px' }}>排口演示样本与 IoT 实测告警分开统计；种子/估算数据不计入实测超标告警</div>
-    <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" />
-      <HudCols left={left} right={right} />
-      <div className="drh-mid">
-        <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 排口溯源图' }, { k: '3d', t: '🌊 排口河道 3D 断面' }]} value={stageMode} onChange={setStageMode} /></div></div>
+      <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
+      <div className="drh-mid" style={midStyle}>
+        <div className="drh-float" style={{ padding: '6px 10px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+          <HudSeg items={[{ k: 'map', t: '🗺️ 排口溯源图' }, { k: '3d', t: '🌊 排口河道 3D 断面' }]} value={stageMode} onChange={setStageMode} />
+          <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>排口演示样本与 IoT 实测告警分开统计；种子/估算数据不计入实测超标告警</span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
+            <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" compact />
+            <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
+              <Icon n="panelToggle" s={13} />{panelsFolded ? '展开侧栏' : '收起侧栏'}
+            </button>
+          </div>
+        </div></div>
         <HudKpis>
           <HudKpi k="排口总数" icon="drop" v={s?.total} n={0} unit="个" sub={`雨水 ${k('rain')} · 溢流 ${k('cso')} · 厂区 ${k('plant')}`} />
           <HudKpi k="整治销号率(O01)" icon="checkSq" v={ed?.funnel?.closeRate} n={1} unit="%" color="var(--hud-ok)" sub={`已销号 ${ed?.funnel?.closed ?? '--'} / 已整治 ${ed?.funnel?.rectified ?? '--'}`} />
@@ -394,22 +414,41 @@ export default function Outfall() {
           <HudKpi k="排口视频在线(O03)" icon="video" v={ed?.video?.onlineRate} n={1} unit="%" color="var(--hud-primary)" sub={`在线 ${ed?.video?.onlineCount ?? '--'}/${ed?.video?.boundCount ?? '--'} 路`} />
           <HudKpi k="断面达标率(O04)" kind="gauge" v={ed?.sections?.reachRate} pct={ed?.sections?.reachRate} unit="%" ringColor="var(--hud-ok)" sub={`黑臭轻/重 ${(ed?.blackOdor?.counts?.mild || 0) + (ed?.blackOdor?.counts?.severe || 0)} 条`} />
         </HudKpis>
-        <div className="drh-row">
+        <div className="drh-row" style={{ flexWrap: 'wrap' }}>
           <div className="drh-float"><div className="row">
             {[['net', '连贯管网'], ['outs', '排口'], ['secs', '考核断面'], ['bo', '黑臭四指标']].map(([key, lbl]) =>
               <label key={key} className="drh-chk"><input type="checkbox" checked={showLayers[key]} onChange={e => setShowLayers(x => ({ ...x, [key]: e.target.checked }))} />{lbl}</label>)}
           </div></div>
-          <span />
+          <div className="drh-float" role="region" aria-label="本地暴雨工况推演同步卡" style={{ flex: '1 1 460px', maxWidth: 660, padding: '6px 10px', gap: 5 }}>
+            <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, color: 'var(--hud-t1)', fontSize: 11.5 }}>
+                <Icon n="cloudRain" s={13} c="var(--hud-primary)" />
+                本地暴雨工况推演（不修改实测报警口径）
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <HudSeg items={STORM_PRESETS.map(p => ({ k: p.key, t: p.label }))} value={stormState.preset} onChange={setStormPreset} />
+                <button type="button" className={stormState.playing ? 'hud-btn ai sm' : 'hud-btn ghost sm'} style={{ height: 24, padding: '0 8px', fontSize: 11 }} onClick={toggleStormPlay}>
+                  {stormState.playing ? '暂停' : '演进'}
+                </button>
+              </div>
+            </div>
+            <div className="row" style={{ justifyContent: 'space-between', fontSize: 11.5, color: 'var(--hud-t2)' }}>
+              <span>降雨 <b className="num t-cyan">{Math.round(stormState.rainMmH)}</b> mm/h · 历时 <b className="num">{stormState.durationH.toFixed(1)}</b>h</span>
+              <span>外江顶托 <b className="num" style={{ color: riverBackwaterM >= 1.1 ? 'var(--hud-danger)' : 'var(--hud-primary)' }}>+{riverBackwaterM.toFixed(2)} m</b>（{backwaterStatus}）</span>
+              <span>CSO 溢流推演 <b className="num" style={{ color: csoPlumePct >= 65 ? 'var(--hud-orange)' : 'var(--hud-aqua)' }}>{csoPlumePct}%</b></span>
+              <span>管网充盈 <b className="num">{pipeFillPct}%</b></span>
+            </div>
+          </div>
         </div>
       </div>
-      <div className="drh-bl drh-float"><div className="row">
+      <div className="drh-bl drh-float" style={blStyle} aria-label="地图图例"><div className="row">
         <span className="drh-lg"><i className="dot" style={{ background: '#3ff2ff', borderRadius: 1 }} />雨水/溢流口</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f', borderRadius: 1 }} />旱天出流</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#2ee6a6' }} />断面达标</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#ff8a3d' }} />黑臭风险水体</span>
         {(tr?.data || secTr?.data) && <span className="drh-lg"><i style={{ background: 'linear-gradient(90deg,#3ff2ff,#ff7a37)' }} />溯源链</span>}
       </div></div>
-      {sus && <div className="hud-map-popup drh-pop">
+      {sus && <div className="hud-map-popup drh-pop" style={popStyle}>
         <div className="drh-pop-h"><span>{sus.h.name}</span>
           <span className="drh-x" onClick={() => setSus(null)} title="关闭"><Icon n="x" s={14} /></span></div>
         <div className="drh-bar" style={{ marginBottom: 0 }}><span className="t-muted">{sus.h.industry} · {sus.h.level}</span>{hhRiskTag(sus.h.risk)}{permitTag(sus.h.permit)}
