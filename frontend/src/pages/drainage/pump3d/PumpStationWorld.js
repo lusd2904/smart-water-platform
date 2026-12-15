@@ -56,7 +56,7 @@ export class PumpStationWorld {
     this.engine = engine
     this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent; this.onError = onError
     this.kind = ['sewage', 'rain', 'storage', 'integrated'].includes(station.kind) ? station.kind : 'sewage'
-    this.items = []; this.waterSurfaces = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress = onProgress; this.hydraulics = null; this.weather = null; this.weatherIntensity = 0; this.localRainRise = 0; this.lastLevelEmitAt = -Infinity; this.animationState = {}; this.runningCount = 0; this.faultCount = 0; this.fallbackModels = []
+    this.items = []; this.waterSurfaces = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress = onProgress; this.hydraulics = null; this.weather = null; this.weatherIntensity = 0; this.localRainRise = 0; this.lastLevelEmitAt = -Infinity; this.animationState = {}; this.runningCount = 0; this.faultCount = 0; this.fallbackModels = []; this.night = false
     this.measuredLevel = station.level
     this.init(); this.build()
   }
@@ -66,8 +66,14 @@ export class PumpStationWorld {
     this.engine.setClipY?.(null)
     this.camera = this.engine.camera || this.engine.views?.camera
     this.renderer = this.engine.renderer
+    this.originalBackground = this.engine.scene.background?.clone?.() || this.engine.scene.background
+    this.originalFog = this.engine.scene.fog
     this.canvas = this.host.querySelector('canvas') || this.renderer?.domElement
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.onClick = e => this.pick(e); this.canvas?.addEventListener('click', this.onClick)
+    this.setTheme('day')
+    this.onThemeEvent = event => { const value = event?.detail?.theme ?? event?.detail?.mode ?? event?.detail; if (value === 'night' || value === 'dark' || value === true) this.setTheme('night'); else if (value === 'day' || value === 'light' || value === false) this.setTheme('day') }
+    if (typeof window !== 'undefined') window.addEventListener('sw:twin3d-theme', this.onThemeEvent)
+    this.registerTourHost()
     // TwinEngine owns the host ResizeObserver and the only render loop.
     this.engine.setTick?.((time, dt) => this.tick(time, dt), { continuous: false })
     this.stopLowGpuAnimation = typeof startLowGpuAnimation === 'function' ? startLowGpuAnimation(this.engine, () => !this.disposed && this.root?.visible) : null
@@ -96,6 +102,7 @@ export class PumpStationWorld {
         } catch (cause) { this._recordFallbackModel(item.type, cause); obj = buildFallback(item.type, { name: item.type, lowGpu: this.engine.lowGpu }) }
         if (this.disposed) return null
         if (!obj?.isObject3D) { this._recordFallbackModel(item.type, new Error('model build returned no Object3D')); obj = buildFallback(item.type, { name: item.type, lowGpu: this.engine.lowGpu }) }
+        if (item.type === 'ps_storage_tank') obj.traverse(object => { if (object.userData.waterSurface) object.userData.storageWaterSurface = true })
         obj.position.set(...item.position); item.obj = obj
         this.engine.markActive?.(); return obj
       },
@@ -138,9 +145,36 @@ export class PumpStationWorld {
     if (rain === this.weatherIntensity) return
     this.weatherIntensity = rain
     if (rain > .02 && !this.weather && WaterEffects.createWeatherAtmosphere) {
-      try { this.weather = WaterEffects.createWeatherAtmosphere(this.engine.scene, { area: [90, 90], height: 34, count: 360 }) } catch { this.weather = null }
+      try {
+        const layers = this.engine.lowGpu ? [WaterEffects.createWeatherAtmosphere(this.engine.scene, { area: [74, 62], height: 30, count: 96 })] : [
+          WaterEffects.createWeatherAtmosphere(this.engine.scene, { area: [78, 66], height: 34, count: 180 }),
+          WaterEffects.createWeatherAtmosphere(this.engine.scene, { area: [58, 48], height: 25, count: 120 }),
+        ].filter(Boolean)
+        this.weather = { update: (time, dt, amount) => layers.forEach(layer => layer?.update?.(time, dt, amount)), dispose: () => layers.forEach(layer => layer?.dispose?.()) }
+      } catch { this.weather = null }
     }
     if (rain <= .02 && this.weather) { this.weather.dispose?.(); this.weather = null }
+  }
+  setTheme(theme) {
+    this.night = theme === 'night'
+    if (this.engine.scene?.background?.isColor) this.engine.scene.background.set(this.night ? 0x09172a : 0xb9d8ef)
+    if (!this.ambientLight) {
+      this.ambientLight = new THREE.HemisphereLight(0xd8edff, 0x627154, 1.25); this.ambientLight.name = 'pump-daylight'; this.root.add(this.ambientLight)
+      this.sunLight = new THREE.DirectionalLight(0xfff2d5, 2.2); this.sunLight.position.set(-28, 46, 24); this.sunLight.name = 'pump-sunlight'; this.sunLight.castShadow = !this.engine.lowGpu; this.root.add(this.sunLight)
+    }
+    this.ambientLight.intensity = this.night ? .36 : 1.25; this.sunLight.intensity = this.night ? .18 : 2.2; this.sunLight.color.setHex(this.night ? 0x7296c7 : 0xfff2d5)
+    this.engine.markActive?.(400)
+  }
+  registerTourHost() {
+    if (typeof window === 'undefined') return
+    this.previousTourHost = window.__tw3dActiveTourHost
+    const steps = Object.entries(VIEWS).map(([key, title]) => ({ key, title }))
+    this.tourIndex = 0
+    const moveTour = offset => { this.tourIndex = clamp(this.tourIndex + offset, 0, steps.length - 1); this.goView(steps[this.tourIndex].key); return steps[this.tourIndex] }
+    this.tourHost = { scene: 'pump', views: VIEWS, steps, goToView: key => this.goView(key), goToStep: key => { const index = steps.findIndex(step => step.key === key); if (index < 0) return null; this.tourIndex = index; this.goView(key); return steps[index] }, getSteps: () => steps, start: () => { this.tourIndex = 0; return moveTour(0) }, stop: () => {}, next: () => moveTour(1), previous: () => moveTour(-1) }
+    window.__tw3dActiveTourHost = this.tourHost
+    this.onTourEvent = event => { const detail = event?.detail || {}; const key = detail.view || detail.key || detail.step; if (this.views[key]) this.goView(key) }
+    window.addEventListener('sw:twin3d-tour', this.onTourEvent)
   }
   addInfrastructure() {
     const pipeOptions = { color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .5 }
@@ -160,6 +194,27 @@ export class PumpStationWorld {
     for (const points of lines) {
       try { const effect = this.engine.lowGpu ? createLowGpuFlowPipe(points) : WaterEffects.createFlowPipe(points, { color: C.lineWater, arrowColor: C.lineWaterArrow, speed: 1.2 }); this.root.add(effect.mesh); this.flow.push(effect) } catch { /* Keep any effects already created so disposal can release them. */ }
     }
+    const low = !!this.engine.lowGpu
+    const material = (color, roughness = .9) => low ? new THREE.MeshLambertMaterial({ color }) : new THREE.MeshStandardMaterial({ color, roughness })
+    const asphalt = material(0x343d45), stripe = material(0xf3e8bd), fence = material(0x62727b), turf = material(0x73a66b), trunk = material(0x72523b), leaf = material(0x4f8754), wall = material(0xd9d5c8), roof = material(0x677987), sign = material(0x173e55)
+    const block = (w, h, d, x, y, z, mat, name) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); mesh.position.set(x, y + h / 2, z); mesh.castShadow = !low; mesh.receiveShadow = true; if (name) mesh.name = name; this.root.add(mesh); return mesh }
+    // Asphalt approach, painted parking bays, and the gated station entrance.
+    const approach = new THREE.Mesh(new THREE.PlaneGeometry(7, 24), asphalt); approach.rotation.x = -Math.PI / 2; approach.position.set(0, -.015, 22); approach.receiveShadow = true; this.root.add(approach)
+    for (let i = -2; i <= 2; i++) block(.1, .025, 5.4, i * 1.35, .01, 19.3, stripe, 'parking-line')
+    block(6.8, .12, .16, 0, .05, 25.2, fence, 'gate-beam')
+    // Perimeter railing shares one geometry and material to keep the scene inexpensive.
+    const postGeometry = new THREE.BoxGeometry(.16, 1.25, .16), posts = new THREE.InstancedMesh(postGeometry, fence, 80), transform = new THREE.Object3D(); let index = 0
+    for (let x = -34; x <= 34; x += 3.1) for (const z of [-27, 27]) { if (z === 27 && Math.abs(x) < 5) continue; transform.position.set(x, .625, z); transform.updateMatrix(); posts.setMatrixAt(index++, transform.matrix) }
+    for (let z = -24; z <= 24; z += 3.1) for (const x of [-34, 34]) { transform.position.set(x, .625, z); transform.updateMatrix(); posts.setMatrixAt(index++, transform.matrix) }
+    posts.count = index; posts.instanceMatrix.needsUpdate = true; this.root.add(posts)
+    // Lawn islands and instance based trees.
+    for (const [x, z, w, d] of [[-27, -17, 10, 11], [28, -16, 10, 12], [-26, 9, 11, 8], [27, 9, 10, 8]]) { const lawn = new THREE.Mesh(new THREE.PlaneGeometry(w, d), turf); lawn.rotation.x = -Math.PI / 2; lawn.position.set(x, .002, z); lawn.receiveShadow = true; this.root.add(lawn) }
+    const trunkGeo = new THREE.CylinderGeometry(.22, .32, 2.2, low ? 5 : 8), crownGeo = new THREE.IcosahedronGeometry(1.25, low ? 0 : 1), trunks = new THREE.InstancedMesh(trunkGeo, trunk, 12), crowns = new THREE.InstancedMesh(crownGeo, leaf, 12), treeLocations = [[-30,-19],[-24,-19],[25,-20],[31,-16],[-30,8],[-24,11],[24,8],[30,11],[-29,19],[29,19],[-19,18],[19,18]]
+    treeLocations.forEach(([x,z], i) => { transform.position.set(x, 1.1, z); transform.updateMatrix(); trunks.setMatrixAt(i, transform.matrix); transform.position.set(x, 3.1, z); transform.scale.setScalar(.82 + (i % 3) * .1); transform.updateMatrix(); crowns.setMatrixAt(i, transform.matrix) }); trunks.instanceMatrix.needsUpdate = true; crowns.instanceMatrix.needsUpdate = true; this.root.add(trunks, crowns)
+    // Outdoor electrical room and a legible entrance monument.
+    block(8, 3.8, 6, 25, 0, -2, wall, 'outdoor-electrical-room'); block(8.2, .25, 6.2, 25, 3.8, -2, roof, 'electrical-room-roof'); block(.12, 1.9, 1.15, 25, .15, .9, sign, 'electrical-room-door')
+    block(3.4, 2.3, .45, -8.3, 0, 24.4, sign, 'station-name-monument'); block(3.15, 1.7, .08, -8.3, .3, 24.63, stripe, 'station-name-plaque')
+    this.root.userData.infrastructureMaterials = [asphalt, stripe, fence, turf, trunk, leaf, wall, roof, sign]
   }
   addLabels() {
     const names = this.kind === 'storage' ? [['前池湿井', -17, 7, -2], ['地下调蓄池', 9, 7, -1], ['放空泵站', -17, 4, 7]] : this.kind === 'integrated' ? [['一体化预制泵站', -1, 10, -2], ['电气控制区', 8, 4, 1]] : [['进水格栅湿井', -17, 7, -2], ['提升泵机间', 7, 7, -2], ['电气控制区', 19, 4, 6]]
@@ -228,7 +283,7 @@ export class PumpStationWorld {
       const range = o.userData.levelRange || {}
       const base = range.base ?? .35
       const height = range.height ?? (i ? 4.4 : 2.7)
-      const level = clamp(this.levelRatio, 0, 1)
+      const level = clamp(o.userData.storageWaterSurface ? (this.storageFillRatio ?? this.levelRatio) : this.levelRatio, 0, 1)
       if (range.scaleDepth) {
         const depth = Math.max(.2, level * height)
         if (Math.abs(o.scale.y - depth) > .0001) o.scale.y = depth
@@ -257,6 +312,7 @@ export class PumpStationWorld {
     this.weather?.update?.(time, dt, rain)
     const measured = Number(this.levelOverride ?? this.measuredLevel) || 0
     const hydraulicRise = Number(h?.rainIntensity) > .02 ? Number(pump.wetwellRiseM) : NaN
+    this.storageFillRatio = Number.isFinite(Number(pump.storageFillPct)) && rain > .02 ? clamp(Number(pump.storageFillPct) / 100, 0, 1) : this.levelRatio
     const stop = Number(this.station.stopLevel) || 5
     this.localRainRise = Number.isFinite(hydraulicRise) || !rain ? 0 : Math.min(Math.max(0, stop - measured), this.localRainRise + rain * dt * .16)
     const stormLevel = measured + (Number.isFinite(hydraulicRise) ? hydraulicRise : this.localRainRise)

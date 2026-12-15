@@ -19,6 +19,13 @@ export async function checkPump3d() {
   assert.match(world, /this\.canvas\?\.removeEventListener\('click', this\.onClick\)/)
   assert.match(world, /this\.flow = \[\]/)
   assert.match(world, /this\.weather\?\.update/)
+  assert.match(world, /parking-line[\s\S]*new THREE\.InstancedMesh\(trunkGeo, trunk, 12\)[\s\S]*outdoor-electrical-room[\s\S]*station-name-monument/, '白昼园区道路、停车、实例树木、配电房和站名碑')
+  assert.match(world, /setTheme\('day'\)[\s\S]*sw:twin3d-theme/, '白昼默认与日夜事件监听')
+  assert.match(world, /window\.__tw3dActiveTourHost/, '真场景导览宿主注册')
+  assert.match(world, /addEventListener\('sw:twin3d-tour'/, '导览事件监听')
+  assert.match(world, /storageWaterSurface[\s\S]*storageFillRatio[\s\S]*flowSpeedMult/, '暴雨同步抬升湿井、调蓄池并加速水流')
+  const page = await readFile(new URL('./PumpStation3D.jsx', import.meta.url), 'utf8')
+  assert.match(page, /六档降雨情景[\s\S]*特大暴雨[\s\S]*StormSimBar scope="pump"/, '泵站暴雨条提供六档降雨联动')
   assert.match(engine, /if \(this\._frame == null && !this\.disposed && !document\.hidden\) this\._frame = requestAnimationFrame\(this\._animate\)/)
   assert.match(engine, /Number\.isFinite\(Number\(ms\)\)/)
   assert.match(engine, /setTick\(fn, \{ continuous = true \} = \{\}\)/)
@@ -84,7 +91,7 @@ export async function checkPump3d() {
   }
   assert.equal(renders, 180 * 60)
   assert.equal(frames.size, 1)
-  assert.equal(weatherCreated, 1, 'rain effect created once')
+  assert.equal(weatherCreated, 2, 'rain curtains are layered and created once per layer')
   assert.ok(station.localRainRise <= 4, 'rain accumulation bounded by stop level')
   assert.ok(levelEvents.length <= 901, 'at most five changed-level events per second')
   for (let i = 1; i < levelEvents.length; i++) {
@@ -100,7 +107,7 @@ export async function checkPump3d() {
     frames.delete(id); callback(now)
   }
   assert.equal(frames.size, 0, 'no dynamic content stops rendering')
-  assert.equal(weatherDisposed, 1)
+  assert.equal(weatherDisposed, 2)
   engineInstance.markActive({ id: 'faulty-device' })
   assert.ok(Number.isFinite(engineInstance.activeUntil))
   engineInstance.root.traverse = originalTraverse
