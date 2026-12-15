@@ -1,0 +1,10 @@
+.dr4-summary{display:flex;flex-direction:column;gap:6px;min-width:0;flex:none}
+.dr4-records{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0;overflow:auto;flex:1}
+.dr4-meta,.dr4-note{font-size:11px;line-height:1.5;color:var(--hud-t3);overflow-wrap:anywhere}
+.dr4-record{flex:none;border:1px solid var(--hud-border);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;line-height:1.5;color:var(--hud-t2);background:rgba(6,16,32,.5);overflow-wrap:anywhere}
+.dr4-row{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.dr4-station{width:100%;text-align:left;font-family:inherit;cursor:pointer}
+.dr4-station:hover,.dr4-station:focus-visible{border-color:var(--hud-primary)}
+.dr4-interception{border-top:1px solid var(--hud-border);padding-top:6px;font-size:12px;line-height:1.5}
+.dr4-local-scroll{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;flex:1}
+.dr4-safe-overlay{position:fixed;top:122px;left:16px;right:16px;bottom:calc(var(--hud-copilot-safe-h,60px) + 8px);z-index:32;border-radius:12px;overflow:hidden;background:#040b16;border:1px solid rgba(56,189,248,.32);box-shadow:0 14px 42px rgba(0,0,0,.55)}

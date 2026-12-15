@@ -3,7 +3,7 @@ import P5BPanel from './P5BPanel'
 // 单站组态 + 调蓄池库容曲线与冲洗放空 + 截流溢流记录 + 扬程单耗 + 雨前预降联动 + 峰谷启停建议 + 环境安防
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
 import { MiniPager, PUMP_KIND, PUMP_STATUS, pumpTag, pieOpt, PointSeries, grad, tsLabel, useToast, CaliberNote, VideoPreviewModal } from './common'
@@ -13,6 +13,8 @@ import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteract
 import { useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import ScadaDiagram from './pump/ScadaDiagram'
+import { EnergyMetrics, EnergyRank, OverflowEvents, OverflowSummary } from './pump/DR4Panels'
+import { measuredValid, metaText, metricNumber, metricText, overflowCounts, overflowState } from './pump/dr4'
 import PumpQHPanel from './pro/PumpQHPanel'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
 import './drainage.css'
@@ -78,7 +80,7 @@ export default function Pump() {
         onClick: f => { const p = allRef.current.find(x => x.id === f.properties.id); if (p) setSel(p) },
       }),
       bindInteraction(map, ml, ['cso-wells'], {
-        tip: f => { const o = f.properties; return `<b>${escapeHtml(o.well)}</b>（${escapeHtml(o.river)}）<br/>${o.active === true || o.active === 'true' ? '<b style="color:#ff4d4f">溢流中</b>' : '历史溢流点'} · ${escapeHtml(o.vol)} m³ / ${escapeHtml(o.dur)} min` },
+        tip: f => { const o = f.properties; return '<b>' + escapeHtml(o.well) + '</b>（' + escapeHtml(o.river) + '）<br/>' + escapeHtml(o.stateLabel) + ' · 体积 ' + escapeHtml(o.vol) + ' · 历时 ' + escapeHtml(o.dur) + '<br/>' + escapeHtml(o.meta) },
       }),
     ]
     return () => { stopFlow(); offs.forEach(x => x()) }
@@ -128,8 +130,8 @@ export default function Pump() {
       const o = outMap[ev.outfallId]
       if (o && o.lng && o.lat) {
         feats.push(pointFeature(o.lng, o.lat, {
-          well: ev.wellName, river: ev.river, active: ev.active, vol: ev.volumeM3, dur: ev.durationMin,
-          c: ev.active ? '#ff4d4f' : '#ff8a3d', r: ev.active ? 7 : 4.5,
+          well: ev.wellName, river: ev.river, stateLabel: overflowState(ev).label, vol: metricText(ev, 'volumeM3', 'm³', 2), dur: metricText(ev, 'durationMin', 'min', 0), meta: metaText(ev),
+          c: overflowState(ev).alarm ? '#ff4d4f' : ev.source === 'missing' ? '#8aa' : ev.valid === false ? '#fbbf24' : '#8aa', r: overflowState(ev).alarm ? 7 : 4.5,
         }))
       }
     })
@@ -163,7 +165,10 @@ export default function Pump() {
       .finally(() => setDraftBusy(false))
   }
 
-  const s = stats.data, ed = ext.data, sc = scada.data
+  const s = stats.data, ed = ext.data, sc = scada.data?.station?.id === sel?.id ? scada.data : null
+  const overflowSummary = ed?.overflows
+  const overflowCount = overflowCounts(overflowSummary)
+  const overflowStatus = overflowState(overflowSummary)
   const n = k => s?.status?.find(x => x.k === k)?.n || 0
   const total = (s?.status || []).reduce((a, b) => a + b.n, 0)
 
@@ -172,16 +177,14 @@ export default function Pump() {
     { center: ['30%', '52%'], colors: s.devices.map(x => ({ running: '#34d399', stopped: '#60a5fa', fault: '#f87171', maintain: '#fbbf24' })[x.k] || '#8aa') }), [s])
 
   const scadaSeriesO = useMemo(() => {
-    const ser = sc?.energy?.series; if (!ser?.length) return null
+    const energy = sc?.energy
+    const series = (energy?.series || []).filter(item => metricNumber(item, 'kwh') != null)
+    if (!series.length || energy?.source === 'missing') return null
     return {
-      grid: { left: 42, right: 44, top: 28, bottom: 22 }, tooltip: { trigger: 'axis' },
-      legend: { top: 0, left: 'center', itemWidth: 10, itemHeight: 7, textStyle: { fontSize: 10 } },
-      xAxis: { type: 'category', data: ser.map(x => tsLabel(x.ts)), axisLabel: { fontSize: 10, interval: 11 } },
-      yAxis: [{ type: 'value', name: 'kWh' }, { type: 'value', name: 'm', splitLine: { show: false } }],
-      series: [
-        { name: '分时电耗', type: 'bar', barMaxWidth: 5, data: ser.map(x => ({ value: x.kwh, itemStyle: { color: x.tariff === '峰' ? '#fb923c' : x.tariff === '谷' ? '#34d399' : '#38bdf8' } })) },
-        { name: '前池液位', type: 'line', yAxisIndex: 1, smooth: true, showSymbol: false, data: ser.map(x => x.level), lineStyle: { color: '#2dd4bf', width: 1.5 } },
-      ],
+      grid: { left: 44, right: 12, top: 28, bottom: 30 }, tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: series.map(item => tsLabel(item.ts)) },
+      yAxis: { type: 'value', name: 'kWh' },
+      series: [{ name: '同期区间电量', type: 'bar', barMaxWidth: 24, data: series.map(item => metricNumber(item, 'kwh')), itemStyle: { color: '#38bdf8' } }],
     }
   }, [sc])
 
@@ -235,21 +238,10 @@ export default function Pump() {
         <div className="drh-scroll"><HudAlertList items={listItems} onItem={a => setSel(a.r)} empty="无符合条件的泵站" /></div>
         {list.data && <MiniPager page={page} size={SIZE} total={list.data.total} onChange={setPage} />}
       </>}
-      {leftBotTab === 'overflow' && (!ed?.overflows ? <div className="hud-skel" style={{ height: 140 }} /> : <>
-        <HudKv cols={3} items={[
-          { k: '近30日溢流', v: ed.overflows.totalCount, unit: '次', n: 0 },
-          { k: '溢流历时', v: ed.overflows.totalDurMin, unit: 'min', n: 0 },
-          { k: '估算溢流量', v: ed.overflows.totalVolM3, unit: 'm³', n: 0, color: 'var(--hud-danger)' },
-        ]} />
-        <div className="drh-scroll" style={{ marginTop: 6 }}>
-          <HudAlertList items={(ed.overflows.items || []).map(ev => ({
-            id: ev.id, ev, lv: ev.active ? 1 : 3,
-            tag: <HudTag c={ev.active ? 'red' : 'amber'}>{ev.active ? '溢流中' : '历史'}</HudTag>,
-            title: `${ev.wellName}（${ev.river}）· 闸开度 ${fmt(ev.gateOpenPct, 0)}% · 溢流 ${fmt(ev.volumeM3, 0)}m³ · ${ev.reason}`,
-            time: `${ev.durationMin}m`,
-          }))} empty="暂无截流溢流记录" />
-        </div>
-      </>)}
+      {leftBotTab === 'overflow' && <div className="dr4-local-scroll">
+        <OverflowSummary overview={ed} />
+        <OverflowEvents summary={overflowSummary} />
+      </div>}
       {leftBotTab === 'prelower' && (!ed?.prelower ? <div className="hud-skel" style={{ height: 140 }} /> : <>
         <CaliberNote text={`未来 6h 预报雨量 ${fmt(ed.prelower.forecast6hMm, 1)} mm · ${ed.prelower.note}`} style={{ marginBottom: 6 }} />
         <div className="drh-scroll">
@@ -274,22 +266,13 @@ export default function Pump() {
       icon={rightBotTab === 'gas' ? 'flask' : rightBotTab === 'rank' ? 'chart' : rightBotTab === 'dev' ? 'wrench' : 'zap'}
       flex={1}>
       <div className="dr-pro-tabs">{[{ k: 'qh', t: 'Q-H启停' }, { k: 'ops', t: '单耗峰谷' }, { k: 'rank', t: '排行' }, { k: 'level', t: '液位' }, { k: 'gas', t: 'H₂S' }, { k: 'dev', t: '泵组' }].map(tab => <button key={tab.k} type="button" className={'hud-btn ghost sm' + (rightBotTab === tab.k ? ' dr-pro-tab-active' : '')} aria-pressed={rightBotTab === tab.k} onClick={() => setRightBotTab(tab.k)}>{tab.t}</button>)}</div>
-      {rightBotTab === 'ops' && (!sc ? <div className="hud-skel" style={{ height: 150 }} /> : <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <CaliberNote text={sc.energy?.advice} />
-        <HudKv cols={4} items={[
-          { k: '扬程单耗', v: sc.energy?.headUnitKwh, unit: 'kWh/(m³·m)', n: 4, color: 'var(--hud-primary)' },
-          { k: '扬程 / 水位差', v: `${fmt(sc.energy?.headM, 1)}/${fmt(sc.energy?.waterDiffM, 1)}m` },
-          { k: '泵效', v: sc.energy?.etaPct, unit: '%', n: 0 },
-          { k: '峰谷占', v: `${fmt(sc.energy?.peakSharePct, 0)}/${fmt(sc.energy?.valleySharePct, 0)}%` },
-        ]} />
-        {scadaSeriesO ? <HudChart option={scadaSeriesO} height={145} /> : <div className="hud-empty">无分时电耗曲线</div>}
-        <CaliberNote text={sc.caliber} />
-      </div>)}
-      {rightBotTab === 'rank' && <>
-        <HudRankBar items={ed?.energyRank ? ed.energyRank.map(x => ({ id: x.id, name: `${x.name}(${fmt(x.headUnitKwh, 4)})`, v: +(x.headUnitKwh * 1000).toFixed(2), c: x.overPct > 15 ? 'warn' : 'ok' })) : null}
-          unit="Wh/(m³·m)" n={2} avg limit={12} onItem={x => setSel(allRef.current.find(p => p.id === x.id) || sel)} empty="暂无扬程单耗排行" />
-        <div className="drh-hint" style={{ marginTop: 6 }}>扬程单耗 = 单位体积提升 1 米高程耗电（展示为 Wh/(m³·m) = 1000×kWh/(m³·m)）</div>
-      </>}
+      {rightBotTab === 'ops' && <div className="dr4-local-scroll">
+        <EnergyMetrics energy={sc?.energy} />
+        {scadaSeriesO ? <HudChart option={scadaSeriesO} height={145} /> : <div className="hud-empty">区间电耗缺测</div>}
+        <CaliberNote text={sc?.caliber} />
+      </div>}
+      {rightBotTab === 'rank' && <EnergyRank entries={ed?.energyRank} stations={all.data} scada={sc}
+        onSelect={record => { const station = allRef.current.find(p => p.id === record.id); if (station) setSel(station) }} />}
       {rightBotTab === 'level' && <PointSeries points={levelPts} empty="该泵站未接入液位监测" />}
       {rightBotTab === 'gas' && <>
         {gasPts[0] && <div className="drh-hint" style={{ flex: 'none' }}>限值 <span className="num">{gasPts[0].limit}</span> ppm · 当前 <b className={'num ' + (gasPts[0].last > gasPts[0].limit ? 't-danger' : 't-ok')}>{gasPts[0].last}</b> ppm</div>}
@@ -319,7 +302,7 @@ export default function Pump() {
       <div className="drh-mid drh-layout-responsive" style={midStyle}>
         <div className="drh-float" style={{ padding: '6px 10px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} />
-          <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>演示/估算口径，非现场 SCADA 实测 · 单站数据来源见各项 source 标记</span>
+          <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>实测 / 估算 / 演示按各项来源标识；缺测不补零，演示与估算不形成告警事实</span>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
             <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} compact />
             <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
@@ -330,7 +313,7 @@ export default function Pump() {
         <HudKpis>
           <HudKpi k="泵站 / 调蓄(3D)" icon="pump" v={s ? total : null} n={0} unit="座" sub={`运行 ${n('running')} · 故障 ${n('fault')} · 无人 ${s?.unmanned ?? 0}`} glow={n('fault') ? 'danger' : undefined} />
           <HudKpi k="调蓄可用容积" icon="db" v={ed?.storages ? ed.storages.availVolM3 / 10000 : null} n={2} unit="万m³" color="var(--hud-primary)" sub={`可用率 ${fmt(ed?.storages?.availRatePct, 1)}%（${ed?.storages?.count ?? 0}座）`} />
-          <HudKpi k="截流溢流(30日)" icon="alert" v={ed?.overflows?.totalCount} n={0} unit="次" color="var(--hud-orange)" glow={ed?.overflows?.activeCount ? 'danger' : undefined} sub={`溢流中 ${ed?.overflows?.activeCount ?? 0} · 总量 ${fmt(ed?.overflows?.totalVolM3, 0)}m³`} />
+          <HudKpi k="观测溢流事件" icon="alert" v={metricText(overflowSummary, 'totalCount')} n={0} unit={overflowCount.total == null ? undefined : '次'} glow={overflowStatus.alarm ? 'danger' : undefined} sub={metaText(overflowSummary) + ' · 待核实 ' + (overflowCount.pending == null ? '缺测' : overflowCount.pending + ' 次') + ' · 有效体积 ' + (measuredValid(overflowSummary) ? metricText(overflowSummary, 'totalVolM3', 'm³', 2) : '缺测')} />
           <HudKpi k="雨前预降建议" icon="cloudRain" v={ed?.prelower?.items?.length} n={0} unit="站" color="var(--hud-warn)" sub={`未来6h降雨 ${fmt(ed?.prelower?.forecast6hMm, 1)}mm`} />
           <HudKpi k="环境安防告警" icon="shield" v={ed?.envAlarms} n={0} unit="站" color={ed?.envAlarms ? 'var(--hud-danger)' : 'var(--hud-ok)'} sub="水淹 / 烟感 / 门禁异常" />
         </HudKpis>
@@ -368,7 +351,7 @@ export default function Pump() {
         <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />故障/溢流中</span>
       </div></div>
     </HudStage>
-    {stageMode === '3d' && stageStation && <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    {stageMode === '3d' && stageStation && <div className="dr4-safe-overlay">
       <Suspense fallback={<div className="hud-empty">站内 3D 孪生加载中…</div>}>
         <PumpStation3D key={`${stageStation.id}:${stageStation.kind}`} station={stageStation} scada={sc} devices={devs.data?.list} levelPts={levelPts} gasPts={gasPts} onClose={() => setStageMode('map')} />
       </Suspense>
