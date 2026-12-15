@@ -1,7 +1,8 @@
 // map3d 图层辅助函数：数据一律用 GeoJSON source，setData 式更新，不逐个建 DOM marker。
 // 所有 addXxx 都是幂等的：图层已存在时只更新数据，不会重复增删图层。
 
-export const NET_COLOR = { WS: '#ffb547', YS: '#2fb4ff', HL: '#b37feb' }
+// CityTwin 的 kind 协议：WS 雨水、YS 污水、HL 合流/供水主干；未知 kind 仍由调用方覆盖。
+export const NET_COLOR = { WS: '#45e6a8', YS: '#ffb54a', HL: '#48cfff' }
 export const EMPTY_FC = { type: 'FeatureCollection', features: [] }
 
 export const fc = features => ({ type: 'FeatureCollection', features: features || [] })
@@ -50,12 +51,13 @@ function pipeWidth(stops, opts, factor = 1, extra = 0) {
   return zoomStops ? ['interpolate', ['linear'], ['zoom'], ...zoomStops.flatMap(([z, scale]) => [z, scaled(scale)])] : extra ? ['+', diameter, extra] : diameter
 }
 
-// zoomScale / zoomStops 与 glow 均为可选；旧调用的宽度、颜色和透明度不变。
+// zoomScale / zoomStops 与 glow 均可按调用覆盖；管径线宽随 zoom 分档缩放。
 // zoomStops: [[zoom, 管径线宽倍率], ...]；glow: true | { color, opacity, blur, width }
 export function addLineLayer(map, id, opts = {}) {
-  const { data, colors = NET_COLOR, widthStops = [[0, 1.2], [300, 1.4], [800, 2.2], [1200, 3.2], [2000, 5]], opacity = 0.9, flow = true, before, glow = false, filter } = opts
+  const { data, colors = NET_COLOR, widthStops = [[0, 1], [200, 1.2], [400, 1.55], [800, 2.1], [1200, 2.8], [2000, 4.2]], opacity = 0.9, flow = true, before, glow = { opacity: 0.22, blur: 2.8, width: 6 }, filter } = opts
   upsertSource(map, id, data)
-  const colorExpr = opts.color ?? ['match', ['get', 'kind'], ...Object.entries(colors).flat(), '#8aa']
+  const categoryColor = opts.color ?? ['match', ['get', 'kind'], ...Object.entries(colors).flat(), '#8aa']
+  const colorExpr = ['case', ['any', ['>=', ['to-number', ['get', 'risk'], 0], 3], ['in', ['downcase', ['to-string', ['get', 'risk']]], ['literal', ['high', 'critical', 'fault', 'danger', '超限', '故障']]]], '#ff5268', categoryColor]
   const shared = { source: id, ...zoomRange(opts), ...(filter ? { filter } : {}) }
   const ids = []
   if (glow) {
@@ -69,8 +71,13 @@ export function addLineLayer(map, id, opts = {}) {
   ids.push(id + '-base')
   if (flow) {
     addLayerOnce(map, { ...shared, id: id + '-flow', type: 'line', layout: { 'line-cap': 'butt', 'line-join': 'round' },
-      paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': pipeWidth(widthStops, opts, 0.4), 'line-dasharray': [0, 4, 3] } }, before)
+      paint: { 'line-color': '#d9fbff', 'line-opacity': 0.68, 'line-width': pipeWidth(widthStops, opts, 0.34), 'line-dasharray': [0, 3.2, 2.4] } }, before)
     ids.push(id + '-flow')
+  }
+  if (opts.alert !== false) {
+    addLayerOnce(map, { ...shared, id: id + '-alert', type: 'line', filter: ['all', ...(filter ? [filter] : []), ['any', ['>=', ['to-number', ['get', 'risk'], 0], 2], ['in', ['downcase', ['to-string', ['get', 'risk']]], ['literal', ['high', 'critical', 'fault', 'danger', '超限', '故障']]]]], layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ff5268', 'line-opacity': 0.72, 'line-width': pipeWidth(widthStops, opts, 0.72, 1.2), 'line-blur': 1.2, 'line-dasharray': [1, 1.4] } }, before)
+    ids.push(id + '-alert')
   }
   return { ids, hitId: id + '-base', flowId: flow ? id + '-flow' : null }
 }
@@ -151,7 +158,7 @@ export function addHeatLayer(map, id, opts = {}) {
 export const setData = (map, id, data) => { const s = map.getSource(id); if (s) s.setData(data || EMPTY_FC) }
 export function setVisible(map, ids, vis) { [].concat(ids).forEach(i => map.getLayer(i) && map.setLayoutProperty(i, 'visibility', vis ? 'visible' : 'none')) }
 export function removeLayerGroup(map, id) {
-  ;[id + '-flow', id + '-base', id + '-glow', id + '-line', id + '-fill', id].forEach(l => map.getLayer(l) && map.removeLayer(l))
+  ;[id + '-alert', id + '-flow', id + '-base', id + '-glow', id + '-line', id + '-fill', id].forEach(l => map.getLayer(l) && map.removeLayer(l))
   if (map.getSource(id)) map.removeSource(id)
 }
 

@@ -1,4 +1,5 @@
 const COLORS = { concrete: 0x94a9bd, concreteDark: 0x526b84, blue: 0x278bc2, cyan: 0x4bd8f2, water: 0x147db4, green: 0x42a878, roof: 0x1c4f82, red: 0xff4d4f, orange: 0xffa62b }
+const KIND_COLOR = { waterplant: 0x45d8ff, wwtp: 0xb982ff, pump: 0xffb347, dam: 0x43e6b0, gate: 0x43e6b0, rural: 0x8be36c, beacon: 0xff657a }
 const alertState = state => /fault|danger|over|alert|故障|超限|告警/i.test(String(state || ''))
 
 function mat(THREE, color, opts = {}) { return new THREE.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.25, ...opts }) }
@@ -12,18 +13,24 @@ function cylinder(THREE, group, name, radius, height, pos, material, segments = 
   const key=`cylinder:${radius}:${height}:${segments}`; const mesh = new THREE.Mesh(geometry(THREE,key,()=>new THREE.CylinderGeometry(radius, radius, height, segments)), material)
   mesh.name = name; mesh.position.set(...pos); group.add(mesh); return mesh
 }
-function addBase(THREE, group) {
-  box(THREE, group, 'landmark-plinth', [15, 0.7, 11], [0, 0.35, 0], mat(THREE, 0x102640, { metalness: 0.42, roughness: 0.35 }))
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(5.4, 0.12, 8, 48), mat(THREE, COLORS.cyan, { emissive: COLORS.cyan, emissiveIntensity: 0.65 }))
-  halo.name = 'landmark-halo'; halo.rotation.x = Math.PI / 2; halo.position.y = 0.8; group.add(halo)
-  group.userData.halo = halo
+function addBase(THREE, group, accent) {
+  const trim = mat(THREE, accent, { emissive: accent, emissiveIntensity: 0.42, metalness: 0.62, roughness: 0.26 })
+  box(THREE, group, 'landmark-plinth-shadow', [16.2, 0.32, 12.2], [0, 0.16, 0], mat(THREE, 0x06172a, { metalness: 0.5, roughness: 0.32 }))
+  box(THREE, group, 'landmark-plinth', [15, 0.7, 11], [0, 0.55, 0], mat(THREE, 0x102640, { metalness: 0.55, roughness: 0.3 }))
+  box(THREE, group, 'landmark-plinth-trim', [14.6, 0.12, 10.6], [0, 0.94, 0], trim)
+  const halo = new THREE.Mesh(geometry(THREE, 'torus:5.4:0.12:8:48', () => new THREE.TorusGeometry(5.4, 0.12, 8, 48)), mat(THREE, accent, { emissive: accent, emissiveIntensity: 0.85 }))
+  halo.name = 'landmark-halo'; halo.rotation.x = Math.PI / 2; halo.position.y = 1.08; group.add(halo)
+  const pulse = new THREE.Mesh(geometry(THREE, 'torus:6.4:0.055:6:48', () => new THREE.TorusGeometry(6.4, 0.055, 6, 48)), mat(THREE, accent, { emissive: accent, emissiveIntensity: 0.55, transparent: true, opacity: 0.48 }))
+  pulse.name = 'landmark-pulse-ring'; pulse.rotation.x = Math.PI / 2; pulse.position.y = 1.1; group.add(pulse)
+  group.userData.halo = halo; group.userData.basePulse = pulse; group.userData.categoryColor = accent
 }
 
 export function buildLandmarkMesh(THREE, item = {}) {
   const group = new THREE.Group()
   group.name = `landmark-${item.kind || 'unknown'}`
+  const accent = KIND_COLOR[item.kind] || COLORS.cyan
   const concrete = mat(THREE, COLORS.concrete), dark = mat(THREE, COLORS.concreteDark), roof = mat(THREE, COLORS.roof, { metalness: 0.4 }), water = mat(THREE, COLORS.water, { emissive: 0x06395f, emissiveIntensity: 0.55, transparent: true, opacity: 0.88 }), cyan = mat(THREE, COLORS.cyan, { emissive: COLORS.cyan, emissiveIntensity: 0.9 })
-  addBase(THREE, group)
+  addBase(THREE, group, accent)
   switch (item.kind) {
     case 'wwtp':
       box(THREE, group, 'bio-tank', [7, 1.2, 4], [0, 1.2, 0], water)
@@ -85,9 +92,11 @@ export function buildLandmarkMesh(THREE, item = {}) {
 export function updateLandmarkMesh(THREE, mesh, item = {}, t = 0) {
   if (!mesh) return mesh
   const alert = alertState(item.state)
-  const hue = alert ? (String(item.state).toLowerCase().includes('fault') || String(item.state).includes('故障') ? COLORS.red : COLORS.orange) : COLORS.cyan
+  const hue = alert ? (String(item.state).toLowerCase().includes('fault') || String(item.state).includes('故障') ? COLORS.red : COLORS.orange) : mesh.userData.categoryColor || COLORS.cyan
   const halo = mesh.userData.halo
   if (halo) { halo.material.color.setHex(hue); halo.material.emissive.setHex(hue); halo.material.emissiveIntensity = alert ? 0.65 + 0.6 * (0.5 + 0.5 * Math.sin(t * 0.006)) : 0.5 }
+  const basePulse = mesh.userData.basePulse
+  if (basePulse) { const wave = 0.5 + 0.5 * Math.sin(t * 0.004); basePulse.scale.setScalar(0.94 + wave * 0.12); basePulse.material.opacity = alert ? 0.48 + wave * 0.38 : 0.28 + wave * 0.22; basePulse.material.emissiveIntensity = alert ? 0.85 + wave * 0.7 : 0.45 + wave * 0.25 }
   const pulse = mesh.userData.pulse
   if (pulse) { const s = 0.8 + 0.3 * (0.5 + 0.5 * Math.sin(t * 0.006)); pulse.scale.setScalar(s); pulse.material.opacity = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(t * 0.006)) }
   mesh.userData.isAlert = alert

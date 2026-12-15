@@ -116,24 +116,31 @@ function upsertGeoJSON(map,id,data) {
   if(source) source.setData?.(data)
   else map.addSource(id,{type:'geojson',data,attribution:GEO_ATTRIBUTION})
 }
-function stormLevel() {
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
+function stormRain(payload) {
+  const value = payload?.detail ?? payload ?? {}
+  const rain = Number(value?.rainMmH ?? value?.state?.rainMmH ?? value?.storm?.rainMmH)
+  return Number.isFinite(rain) ? clamp(rain, 0, 100) : null
+}
+function stormLevel(overrideRain) {
   try {
+    if (Number.isFinite(Number(overrideRain))) { const mm=clamp(Number(overrideRain),0,100); return mm===0?0:Math.min(5,Math.ceil(mm/20)) }
     const raw=globalThis.sessionStorage?.getItem('sw-platform:storm-sim:v1')||globalThis.sessionStorage?.getItem('sw_storm_sim')
     if(!raw) return 0
     const data=JSON.parse(raw),mm=Number(data?.rainMmH)
-    if(Number.isFinite(mm)) return mm>=70?3:mm>=35?2:mm>=8?1:0
+    if(Number.isFinite(mm)) { const rain=clamp(mm,0,100); return rain===0?0:Math.min(5,Math.ceil(rain/20)) }
     const p=String(data?.preset||'')
-    if(p==='extreme') return 3
-    if(p==='heavy') return 2
+    if(p==='extreme') return 5
+    if(p==='heavy') return 3
     if(p==='moderate') return 1
     const text=JSON.stringify(data)
-    return /特大暴雨/.test(text)?3:/大暴雨/.test(text)?2:/中雨|暴雨/.test(text)?1:0
+    return /特大暴雨/.test(text)?5:/大暴雨/.test(text)?3:/中雨|暴雨/.test(text)?1:0
   } catch {return 0}
 }
 export function applyCity3DStyle(map,opts={}) {
   const {centers=[],rivers=true,buildings=true,sky=true,light=true,roads=true}=opts
   const before=firstBusinessLayer(map),layerIds=[],sourceIds=[]
-  let removed=false,timer=0,frame=0
+  let removed=false,timer=0,frame=0,rainOverride=null,fillRatio=0
   const addSource=(id,data)=>{upsertGeoJSON(map,id,data);sourceIds.push(id)}
   const addLayer=spec=>{if(!map.getLayer(spec.id)) map.addLayer(spec,before);layerIds.push(spec.id)}
   const rounded={'line-cap':'round','line-join':'round'}
@@ -187,15 +194,18 @@ export function applyCity3DStyle(map,opts={}) {
   }
   const applyWeather=()=>{
     if(removed) return
-    const level=stormLevel()
-    if(sky) try {map.setSky?.(level?{'sky-color':'#263746','horizon-color':'#425766','fog-color':'#182735','sky-horizon-blend':.82,'atmosphere-blend':.72}:{'sky-color':'#05152e','horizon-color':'#0d2b4e','fog-color':'#040b16','sky-horizon-blend':.65,'atmosphere-blend':.5})} catch { /* 兼容不提供 sky 的宿主 */ }
-    if(light) try {map.setLight?.({anchor:'viewport',color:level?'#8296a5':'#cfe8ff',intensity:level?.25:.48,position:[1.5,195,38]})} catch { /* 兼容不提供 light 的宿主 */ }
-    const color=['#145776','#19536a','#204c5d','#29434f'][level]
+    const level=stormLevel(rainOverride),wet=level/5
+    if(sky) try {map.setSky?.({'sky-color':level?'#263746':'#05152e','horizon-color':level?'#425766':'#0d2b4e','fog-color':level?'#182735':'#040b16','sky-horizon-blend':.65+wet*.22,'atmosphere-blend':.5+wet*.25});map.setFog?.({'color':level?'#43535d':'#0b1a29','high-color':level?'#75838b':'#16466a','space-color':'#020914','horizon-blend':.08+wet*.3,'range':[.45-wet*.15,8-wet*3]})} catch { /* 兼容不提供 sky/fog 的宿主 */ }
+    if(light) try {map.setLight?.({anchor:'viewport',color:level?'#8296a5':'#cfe8ff',intensity:.48-wet*.25,position:[1.5,195,38]})} catch { /* 兼容不提供 light 的宿主 */ }
+    const color=['#145776','#17617b','#1c7088','#247b86','#337b7e','#477677'][level]
     for(const [id,property,value] of [
-      [IDS.water,'fill-color',color],[IDS.water,'fill-opacity',.36+level*.04],
-      [IDS.waterGlow,'line-opacity',.28+level*.07],[IDS.shoreline,'line-opacity',.45+level*.06],
-      [IDS.rivers,'line-color',color],[IDS.rivers,'line-opacity',.54+level*.05],[IDS.riverGlow,'line-opacity',.18+level*.04],
+      [IDS.water,'fill-color',color],[IDS.water,'fill-opacity',.36+wet*.19],
+      [IDS.waterGlow,'line-opacity',.28+wet*.34],[IDS.waterGlow,'line-blur',2+wet*2.2],[IDS.shoreline,'line-opacity',.45+wet*.3],
+      [IDS.rivers,'line-color',color],[IDS.rivers,'line-opacity',.54+wet*.2],[IDS.riverGlow,'line-opacity',.18+wet*.26],
     ]) if(rivers&&map.getLayer(id)) map.setPaintProperty(id,property,value)
+    // addLineLayer 的风险光晕随模拟满管率增强，普通地图/无风险数据仍维持低亮度。
+    const pipeAlert=clamp(Math.max(wet*.45, (fillRatio-.72)/.33), 0, 1)
+    for(const layer of map.getStyle?.()?.layers||[]) if(layer.id.endsWith('-alert')&&map.getLayer(layer.id)) map.setPaintProperty(layer.id,'line-opacity',.12+pipeAlert*.82)
   }
   const handle={
     setVisible(vis) {if(!removed) layerIds.forEach(id=>map.getLayer(id)&&map.setLayoutProperty(id,'visibility',vis?'visible':'none'))},
@@ -214,7 +224,16 @@ export function applyCity3DStyle(map,opts={}) {
       sourceIds.forEach(id=>map.getSource(id)&&map.removeSource(id))
     },
   }
-  const handleStorm=()=>applyWeather(),handleRemove=()=>handle.remove()
+  const handleStorm=event=>{
+    const value=event?.detail??{}
+    const direct=stormRain(value)
+    const hydraulics=value?.hydraulics??value?.state?.hydraulics??value?.simulation?.hydraulics
+    const nextFill=Number(hydraulics?.pipe?.fillRatio??value?.pipe?.fillRatio??value?.fillRatio)
+    if(direct!=null) rainOverride=direct
+    else if(event?.type==='storage') rainOverride=null
+    if(Number.isFinite(nextFill)) fillRatio=clamp(nextFill,0,1.2)
+    applyWeather()
+  },handleRemove=()=>handle.remove()
   if(typeof window!=='undefined') {
     window.addEventListener('sw:storm-change',handleStorm)
     window.addEventListener('sw-platform:storm-sim-change',handleStorm)

@@ -16,6 +16,18 @@
 .m3d-wrap .maplibregl-ctrl-group button{background-color:transparent}
 .m3d-wrap .maplibregl-ctrl-group button+button{border-top:1px solid rgba(0,170,255,.3)}
 .m3d-wrap .maplibregl-ctrl-icon{filter:invert(.85) hue-rotate(160deg)}
+.m3d-wrap .maplibregl-ctrl-group{border-radius:9px;overflow:hidden;backdrop-filter:blur(10px);box-shadow:0 0 18px rgba(27,159,220,.14)}
+.m3d-wrap .maplibregl-ctrl-attrib{background:rgba(3,15,31,.72);color:#8daec7;border:1px solid rgba(56,189,248,.16);border-radius:6px}
+.m3d-wrap .maplibregl-ctrl-attrib a{color:#78cafa}
+
+/* 可选图例与天气叠层使用同一套轻量玻璃底板；容器留白区域不拦截地图操作。 */
+.m3d-legend,.m3d-weather{position:absolute;z-index:5;pointer-events:none;color:#c9e8f7;background:rgba(4,18,36,.78);border:1px solid rgba(65,194,232,.28);border-radius:8px;box-shadow:0 0 20px rgba(10,133,185,.12);backdrop-filter:blur(10px)}
+.m3d-legend{left:16px;bottom:18px;display:flex;gap:12px;align-items:center;padding:8px 11px;font-size:11px}
+.m3d-legend-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.m3d-legend-swatch{width:16px;height:3px;border-radius:4px;box-shadow:0 0 8px currentColor}
+.m3d-weather{left:16px;top:16px;padding:7px 10px;font-size:11px;letter-spacing:.02em}
+.m3d-weather strong{color:#e5f8ff;font-variant-numeric:tabular-nums}
+@media(max-width:900px){.m3d-wrap .maplibregl-ctrl-bottom-right{right:12px;bottom:68px}.m3d-legend{left:10px;bottom:10px;gap:8px;max-width:calc(100% - 20px);flex-wrap:wrap}.m3d-weather{left:10px;top:10px}}
 
 /* hover 提示 */
 .m3d-tt.maplibregl-popup{pointer-events:none;z-index:8}
