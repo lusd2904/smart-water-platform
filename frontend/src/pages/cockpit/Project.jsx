@@ -1,10 +1,11 @@
 import { ProjectDelivery } from './P5Insights'
+import InfrastructureBoard from './subpro/InfrastructureBoard'
 import React, { useCallback, useMemo, useState } from 'react'
 import * as echarts from 'echarts/core' // 仅用 graphic 工具；图表注册见 components/ui.jsx
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, Drawer } from '../../components/ui'
-import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudDropdown, HudTag, HudAiCard } from '../../components/hud'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudDropdown, HudSeg, HudTag, HudAiCard } from '../../components/hud'
 import { ck } from './api'
 import { Load, CtxBar, dstr } from './widgets'
 import { PROJ_TYPES, PROJ_STATUS, PROJ_STATUS_C } from './common'
@@ -18,6 +19,7 @@ const riskC = r => r >= 40 ? '#ff4d4f' : r >= 20 ? '#ffc53d' : '#2ee6a6'
 export default function Project() {
   const { ver } = useApp()
   const st = useApi(() => ck.projects(), [ver]), d = st.data
+  const [view, setView] = useState('priority')
   const [tp, setTp] = useState('')
   const [ps, setPs] = useState('')
   const [cur, setCur] = useState(null)
@@ -88,7 +90,8 @@ export default function Project() {
   const ST_TAG = { 完工: 'green', 验收: 'yellow', 在建: 'blue', 招标: 'gray', 规划: 'gray' }
 
   return <div className="ck-e">
-    <CtxBar icon={<Icon n="building" s={15} />} title="项目建设" note="点击甘特条或风险项目查看详情">
+    <CtxBar icon={<Icon n="building" s={15} />} title="项目建设" note="重点基建里程碑与移交推演 · 台账可查看项目详情">
+      <HudSeg value={view} onChange={setView} items={[{ k: 'priority', t: '水务重点基建' }, { k: 'ledger', t: '项目台账' }]} />
       <HudDropdown value={tp} onChange={setTp} icon="grid" width={150} items={[{ k: '', t: '全部类型' }, ...PROJ_TYPES.map(t => ({ k: t, t }))]} />
       <HudDropdown value={ps} onChange={setPs} icon="flag" width={150} items={[{ k: '', t: '全部状态' }, ...PROJ_STATUS.map(t => ({ k: t, t }))]} />
       <ProjectDelivery list={list} />
@@ -101,7 +104,8 @@ export default function Project() {
       <HudKpi k="按期率" icon="clock" v={s.onTimeRate} n={1} unit="%" glow={s.onTimeRate < 80 ? 'warn' : null} sub={d ? `跟踪 ${s.tracked} 个 · 滞后 ${s.delayed} 个` : ''} />
       <HudKpi k="延期风险项目" icon="alert" v={d ? riskN : null} n={0} unit="个" glow={riskN ? 'danger' : null} color={riskN ? 'var(--hud-danger)' : undefined} sub="风险评分 ≥ 40" />
     </HudKpis>
-    <div className="ck-row" style={{ flex: 1.35, gridTemplateColumns: 'minmax(0,1fr) 440px' }}>
+    {view === 'priority' && <InfrastructureBoard list={list} st={st} data={d} ver={ver} onProject={setCur} />}
+    {view === 'ledger' && <><div className="ck-row" style={{ flex: 1.35, gridTemplateColumns: 'minmax(0,1fr) 440px' }}>
       <HudPanel title="项目进度甘特图" icon="calendar" ext={<span>{tp || '全部类型'} · {ps || '全部状态'} · {list.length} 个</span>}
         bodyStyle={{ overflow: 'hidden', padding: '4px 10px 8px', display: 'flex', flexDirection: 'column' }}>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}><Load st={st} data={d && list} empty="当前筛选下无项目"><HudChart option={gantt} onClick={onGantt} /></Load></div>
@@ -129,6 +133,7 @@ export default function Project() {
       <HudPanel title="项目状态分布" icon="flag" bodyStyle={chartBody}><Load st={st} data={d && all} empty="暂无项目"><HudChart option={statusOpt} /></Load></HudPanel>
       <HudPanel title="分类投资完成（万元）" icon="money" bodyStyle={chartBody}><Load st={st} data={d && all} empty="暂无项目"><HudChart option={investOpt} /></Load></HudPanel>
     </div>
+    </>}
     {cur && <Drawer title={cur.name} onClose={() => setCur(null)} width={480}>
       <div className="ck-f"><span>项目编号</span><b>{cur.code}</b></div>
       <div className="ck-f"><span>所属厂站</span><b>{cur.plantName}</b></div>

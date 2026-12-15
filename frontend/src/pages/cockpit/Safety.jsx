@@ -8,6 +8,7 @@ import { ck } from './api'
 import { Load, CtxBar, dstr, mdhm } from './widgets'
 import { HZ_LEVEL_C, HZ_STATUS_C, GAS_OK } from './common'
 import PlantMap from './PlantMap'
+import SafetyRiskMatrix from './subpro/SafetyRiskMatrix'
 import './cockpit.css'
 
 // 安全监管（E 范式，详细设计 2.6）：隐患排查闭环 + 有限空间/危险作业票 + 危化品台账 + 有毒气体监测 + 视频 AI 事件
@@ -25,7 +26,7 @@ export default function Safety() {
   const go = useNavigate(), { pathname } = useLocation()
   const st = useApi(() => ck.safety(), [ver]), d = st.data
   const mapSt = useApi(() => ck.safetyMap(), [ver]), sm = mapSt.data
-  const [pane, setPane] = useState('ledger')
+  const [pane, setPane] = useState('risk')
   const [hs, setHs] = useState('open')
   const [chartBy, setChartBy] = useState('cat')
   const [cur, setCur] = useState(null)
@@ -117,7 +118,7 @@ export default function Safety() {
 
   return <div className="ck-e">
     <CtxBar icon={<Icon n="shield" s={15} />} title="安全监管" note="隐患近 60 天排查 · 气体为近 24h 峰值/限值 · 整改流转、作业票审批、危化品盘点在业务系统办理">
-      <HudSeg items={[{ k: 'ledger', t: '台账' }, { k: 'map', t: '重大危险源' }]} value={pane} onChange={setPane} />
+      <HudSeg items={[{ k: 'risk', t: '四色风险矩阵' }, { k: 'ledger', t: '台账' }, { k: 'map', t: '重大危险源' }]} value={pane} onChange={setPane} />
     </CtxBar>
     <HudKpis>
       <HudKpi k="未闭环隐患" icon="clipboard" v={cnt(k.open.length)} n={0} unit="项" glow={k.major.length ? 'warn' : null}
@@ -134,6 +135,7 @@ export default function Safety() {
           { k: '视频AI事件', v: cnt(video.length), unit: '起', n: 0, color: 'var(--hud-ai)' }]} />
     </HudKpis>
 
+    {pane === 'risk' && <SafetyRiskMatrix st={st} data={d} />}
     {pane === 'map' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)' }}>
       <HudPanel title="重大危险源一张图" icon="pin" bodyStyle={{ padding: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div className="ck-note" style={{ flex: 'none', margin: '8px 12px 0' }}>演示口径，非考核。点位来自重大危险源台账，已按当前组织厂站过滤。气体峰值 = 近 24h 峰值 / 限值。本页只看态势。</div>
