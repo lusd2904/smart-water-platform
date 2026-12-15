@@ -20,10 +20,50 @@ const clamp = (v, lo = 0.15, hi = 0.55) => THREE.MathUtils.clamp(v, lo, hi)
 const number = (v, fallback) => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback
 const key = value => value == null ? '' : String(value)
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const PRESSURE_STOPS = [new THREE.Color(0x2563eb), new THREE.Color(0x22d3ee), new THREE.Color(0xef4444)]
+const PRESSURE_COLOR = new THREE.Color()
 function pressureColor(p) {
-  const t = clamp((p - 0.15) / 0.4, 0, 1), stops = [P.lineOdor, P.blueLight, P.orange, P.red]
-  const segment = Math.min(2, Math.floor(t * 3))
-  return new THREE.Color(stops[segment]).lerp(new THREE.Color(stops[segment + 1]), t * 3 - segment)
+  const scaled = clamp((p - 0.15) / 0.4, 0, 1) * 2, segment = Math.min(1, Math.floor(scaled))
+  return PRESSURE_COLOR.copy(PRESSURE_STOPS[segment]).lerp(PRESSURE_STOPS[segment + 1], scaled - segment)
+}
+function setPipePressureGradient(fx, inlet, outlet) {
+  const geometry = fx.mesh.geometry, segments = geometry.parameters?.tubularSegments || 32
+  let colors = geometry.getAttribute('color')
+  if (!colors) { colors = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3); geometry.setAttribute('color', colors) }
+  const radialSegments = geometry.parameters?.radialSegments || 10
+  for (let i = 0; i <= segments; i++) {
+    const color = pressureColor(inlet + (outlet - inlet) * i / segments)
+    for (let j = 0; j <= radialSegments; j++) colors.setXYZ(i * (radialSegments + 1) + j, color.r, color.g, color.b)
+  }
+  colors.needsUpdate = true; fx.mesh.material.vertexColors = true; fx.mesh.material.color.setHex(0xffffff); fx.mesh.material.needsUpdate = true
+}
+function createDmaSpray(count) {
+  const particles = Array.from({ length: count }, () => ({ age: Math.random(), seed: Math.random() }))
+  const origin = [0, 0.25, 0], direction = [0.12, 1, 0.08], directionLength = Math.hypot(...direction)
+  direction[0] /= directionLength; direction[1] /= directionLength; direction[2] /= directionLength
+  let side = [-direction[1], direction[0], 0], sideLength = Math.hypot(...side)
+  if (sideLength < 0.01) { side = [1, 0, 0]; sideLength = 1 }
+  side[0] /= sideLength; side[1] /= sideLength; side[2] /= sideLength
+  const positions = new Float32Array(count * 3), geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  const material = new THREE.PointsMaterial({ color: P.effluentHi, size: 0.13, transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true })
+  const points = new THREE.Points(geometry, material)
+  const update = (dt = 0, intensity = 1) => {
+    const power = Math.max(0, intensity), speed = 10 * (0.4 + power * 0.6)
+    particles.forEach((particle, i) => {
+      particle.age += dt * (0.35 + power * 0.85)
+      if (particle.age > 1 || particle.age < 0) particle.age = Math.random() * 0.18
+      const t = particle.age * (1.4 / Math.max(0.3, power)), spread = (particle.seed - 0.5) * 0.9 * (0.3 + t) + (particle.seed - 0.5) * 0.6
+      const offset = i * 3
+      positions[offset] = origin[0] + direction[0] * speed * t + side[0] * spread
+      positions[offset + 1] = origin[1] + direction[1] * speed * t + side[1] * spread - 4.9 * t * t
+      positions[offset + 2] = origin[2] + direction[2] * speed * t + side[2] * spread
+    })
+    geometry.attributes.position.needsUpdate = true
+    geometry.setDrawRange(0, Math.floor(count * Math.min(1, power)))
+  }
+  update(0, 1)
+  return { points, update, dispose() { geometry.dispose(); material.dispose() } }
 }
 
 function topology(pipes, burst) {
@@ -90,7 +130,7 @@ function buildStations(root, locations, startIndex = 0) {
   })
   b.build(root, { shadow: false })
 }
-const HGL_STOPS = [new THREE.Color(P.lineOdor), new THREE.Color(P.blueLight), new THREE.Color(P.orange), new THREE.Color(P.red)]
+const HGL_STOPS = PRESSURE_STOPS
 const HGL_COLOR = new THREE.Color()
 function setHglColor(value) {
   const t = clamp((value - 0.15) / 0.4, 0, 1), segment = Math.min(2, Math.floor(t * 3))
@@ -132,7 +172,7 @@ function makeHgl(root, pipes) {
 
 export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'normal', inletPressure = 0.42, onPickPipe } = {}) {
   const world = new THREE.Group(); world.name = 'DMA Hydraulic World'; engine.root.add(world)
-  const effects = [], labels = [], flows = [], tasks = []; let loader, updateHgl, spray, beacon, alarmLabel
+  const effects = [], labels = [], flows = [], tasks = [], valveWarnings = []; let loader, updateHgl, spray, beacon, alarmLabel
   let disposed = false, state = { burst, mode, inletPressure }, incident, affected = new Set()
   const dispose = () => {
     if (disposed) return
@@ -164,7 +204,8 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       html: '<b>' + ['PRV 减压阀井', '电磁流量计井', '声学漏损监测'][i] + '</b>', cls: 'dma3d-station' })))
     tasks.push({ name: '水力水头曲面', build: () => { updateHgl = makeHgl(world, data); return null } })
     data.forEach(pipe => tasks.push({ name: '分区管道 ' + pipe.name, build: () => {
-      const fx = WaterEffects.createFlowPipe(pipe.points.map(p => p.toArray()), { radius: pipe.tier === 1 ? 0.3 : pipe.tier === 2 ? 0.2 : 0.12, color: pressureColor(pipe.pressure), arrowColor: P.lineWaterArrow, speed: 1 })
+      const fx = WaterEffects.createFlowPipe(pipe.points.map(p => p.toArray()), { radius: pipe.tier === 1 ? 0.3 : pipe.tier === 2 ? 0.2 : 0.12, color: 0xffffff, arrowColor: P.lineWaterArrow, speed: 1 })
+      setPipePressureGradient(fx, pipe.pressure, Math.max(0.15, pipe.pressure - 0.05))
       fx.mesh.userData.__pickMeta = pipe
       world.add(fx.mesh); effects.push(fx)
       const label = labels.length < 13 ? engine.labels.add({ id: 'dma-pipe-' + key(pipe.id), anchor: new THREE.LineCurve3(pipe.points[0], pipe.points.at(-1)).getPoint(0.5).setY(0.2), priority: 3,
@@ -173,11 +214,29 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       flows.push({ fx, pipe, label }); return fx.mesh
     } }))
     tasks.push({ name: '爆管喷流与预警雷达', build: () => {
-    spray = WaterEffects.createSprayJet({ count: engine.lowGpu ? 100 : 300, origin: [0, 0.25, 0], dir: [0.12, 1, 0.08], spread: 0.9, speed: 10, color: P.effluentHi })
+    spray = createDmaSpray(engine.lowGpu ? 100 : 300)
     beacon = WaterEffects.createBeaconRing({ radius: 1.4, height: 14, color: P.fault })
     beacon.group.children.forEach(o => { if (o.material) o.material.forceSinglePass = true })
     world.add(spray.points, beacon.group); effects.push(spray, beacon)
     alarmLabel = engine.labels.add({ id: 'dma-incident', anchor: new THREE.Vector3(), priority: 12, html: '爆管推演', cls: 'dma3d-alarm-label' }); labels.push(alarmLabel); return null
+    } })
+    tasks.push({ name: '必关阀门警示', build: () => {
+      ;(burst?.primaryValves || []).slice(0, engine.lowGpu ? 2 : 4).forEach((valve, index) => {
+        const pipe = data.find(item => key(item.id) === key(valve.pipeId)) || data.find(item => key(item.id) === key(burst?.pipe?.id))
+        if (!pipe) return
+        const valveLng = Number(valve.lng), valveLat = Number(valve.lat)
+        let nearest = 0, distance = Infinity
+        if (Number.isFinite(valveLng) && Number.isFinite(valveLat)) pipe.path.forEach((coord, i) => {
+          const d = (Number(coord[0]) - valveLng) ** 2 + (Number(coord[1]) - valveLat) ** 2
+          if (d < distance) { distance = d; nearest = i }
+        })
+        const point = pipe.points[nearest].clone()
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.78, 1.02, 32), new THREE.MeshBasicMaterial({ color: P.fault, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }))
+        ring.rotation.x = -Math.PI / 2; ring.position.copy(point).setY(-0.02); ring.userData.noPick = true; ring.visible = false; world.add(ring)
+        const label = engine.labels.add({ id: 'dma-must-close-' + key(valve.id ?? index), anchor: point.clone().setY(1.15), priority: 11, html: '<b>必关阀 ' + escape(valve.code || valve.name || '') + '</b>', cls: 'dma3d-valve-alert' })
+        label.hidden = true; labels.push(label); valveWarnings.push({ ring, label })
+      })
+      return null
     } })
     const pressureOf = pipe => {
       const loss = state.mode === 'burst' ? (affected.has(key(pipe.id)) ? 0.13 : 0.04) : state.mode === 'isolate' && affected.has(key(pipe.id)) ? 0.25 : 0
@@ -196,10 +255,13 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       alarmLabel.hidden = state.mode === 'normal'
       engine.labels.setHtml(alarmLabel, '<b>' + (state.mode === 'isolate' ? '关阀隔离 · 影响片区' : '爆管点 · 高速喷水') + '</b>')
       spray.points.visible = state.mode === 'burst'; beacon.group.visible = state.mode !== 'normal'
+      valveWarnings.forEach(({ ring, label }) => { const active = state.mode !== 'normal'; ring.visible = active; label.hidden = !active })
       flows.forEach(({ fx, pipe, label }) => {
-        fx.mesh.material.color.copy(pressureColor(pressureOf(pipe)))
+        const pressure = pressureOf(pipe), flow = Number(pipe.flowM3h)
+        const drop = Number.isFinite(flow) ? Math.min(0.08, Math.max(0.025, flow / 10000)) : 0.05
+        setPipePressureGradient(fx, pressure, Math.max(0.15, pressure - drop))
         if (label) {
-          engine.labels.setHtml(label, '<b>' + escape(pipe.name) + '</b><span> ' + pressureOf(pipe).toFixed(3) + ' MPa</span>')
+          engine.labels.setHtml(label, '<b>' + escape(pipe.name) + '</b><span> ' + pressure.toFixed(3) + ' MPa · ' + (Number.isFinite(flow) ? flow.toFixed(1) : '--') + ' m³/h</span>')
           engine.labels.setClass(label, 'dma3d-isolated', state.mode === 'isolate' && affected.has(key(pipe.id)))
         }
       })
@@ -216,8 +278,8 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
         fx.update(closed ? 0 : dt)
         fx.mesh.material.emissive.setHex(closed ? P.fault : P.lineWaterArrow)
         fx.mesh.material.emissiveIntensity = closed ? 0.25 + flash * 0.8 : 0.48
-        if (closed) fx.mesh.material.color.setHex(P.red)
       })
+      valveWarnings.forEach(({ ring }, index) => { if (ring.visible) ring.material.opacity = 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4 + index)) })
       if (spray?.points.visible) spray.update(dt, clamp(state.inletPressure / 0.42, 0.4, 1.3))
       if (beacon?.group.visible) beacon.update(t, true)
     })
