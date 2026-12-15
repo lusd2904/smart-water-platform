@@ -1,9 +1,9 @@
 // MBR 膜池：多廊道倒角池体 + 黄色安全护栏走道桥 + 浸没式帘式中空纤维膜组器（SUS304 吊装架、帘式膜片排布质感、底部穿孔吹扫）
 // + 产水集水真空抽吸管道阀门（真空引水罐、电磁流量计、真空表、抽吸离心泵）+ 膜清洗加药 + 膜池电动桥式吊车
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { M } from '../core/materials.js'
 import { PartBuilder } from '../core/builder.js'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {
   bioMats, uvBox, wall, canvasTex, railing, railingBroken, pipe, pipeRun, flange, valve, walkway, stair,
   bubbleField, boilField, waterSurface, signBoards, controlBox, setLamp, runK, rng,
@@ -86,6 +86,7 @@ function suctionValve(pb, p, dir, r, mats, electric = true) {
 
 export function build(opts = {}) {
   const mats = bioMats()
+  const detail = !opts.lowGpu
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const equip = []
@@ -168,7 +169,8 @@ export function build(opts = {}) {
   // ---------- 膜组器（SUS304 不锈钢吊装架 + 帘式膜片 + 池壁导向槽） ----------
   const CL = 2.6, CW = Math.min(2.0, laneW - 1.2), mY0 = 0.55, mY1 = 3.15, top = 3.45
   const cassX = [-12.2, -6.8, -1.4]
-  const sheetGeos = [], scourSrc = [], cassGroups = []
+  const sheetPositions = [], liftPositions = [], scourSrc = [], cassGroups = []
+  const fiberCount = detail ? 5 : 2
   const fiber = fiberTex()
   const liftedIdx = 3 * (NL - 1) + 1   // 前侧廊道中间一组：吊出水面离线清洗
   let ci = 0, lifted = null
@@ -182,6 +184,12 @@ export function build(opts = {}) {
     fpb.add(uvBox(CL + 0.1, 0.38, CW + 0.1, 1), mats.ss, cx, y0 + 0.19, cz)
     for (const dz of [-CW * 0.28, 0, CW * 0.28]) {
       fpb.add(new THREE.CylinderGeometry(0.045, 0.045, CL - 0.15, 10), mats.ss, cx, y0 + 0.42, cz + dz, 0, 0, Math.PI / 2)
+      // 向下微孔曝气头：短支管上的交错喷孔与端部堵头。
+      if (detail) for (let h = 0; h < 9; h++) {
+        const hx = cx - (CL - 0.3) / 2 + h * (CL - 0.3) / 8
+        fpb.cyl(0.018, 0.012, hx, y0 + 0.39, cz + dz, mats.pvc, 8, Math.PI / 2)
+      }
+      fpb.cyl(0.055, 0.045, cx + (CL - 0.15) / 2, y0 + 0.42, cz + dz, mats.ss, 10, 0, 0, Math.PI / 2)
     }
     // 4 根 SUS304 立柱 + 底座加强板 + 上下横梁 + 侧面斜撑（不锈钢吊装架质感）
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
@@ -225,16 +233,12 @@ export function build(opts = {}) {
       pb.boxC(0.09, HT - 0.2, 0.06, cx + sx * (CL / 2 - 0.06), (HT - 0.2) / 2 + 0.1, cz + sz * (CW / 2 + 0.18), mats.ss)
     }
 
-    // 帘式膜片：22 片紧密排布，带摆动权重
+    // 帘式中空纤维束：22 帘，每帘五条低模丝束，保留透水间隙。
     const n = 22
-    for (let k = 0; k < n; k++) {
-      const g = new THREE.BoxGeometry(0.024, mY1 - mY0, CW - 0.24), uv = g.attributes.uv
-      for (let v = 0; v < uv.count; v++) uv.setX(v, uv.getX(v) * 2.5)
-      g.translate(cx - CL / 2 + 0.16 + k * (CL - 0.32) / (n - 1), y0 + (mY0 + mY1) / 2, cz)
-      const pos = g.attributes.position, wgt = new Float32Array(pos.count)
-      for (let v = 0; v < pos.count; v++) { const f = (pos.getY(v) - y0 - mY0) / (mY1 - mY0); wgt[v] = isLifted ? 0 : Math.sin(Math.PI * Math.min(1, Math.max(0, f))) }
-      g.setAttribute('sway', new THREE.BufferAttribute(wgt, 1))
-      if (!isLifted) sheetGeos.push(g.toNonIndexed())
+    for (let k = 0; k < n; k++) for (let b = 0; b < fiberCount; b++) {
+      const x = cx - CL / 2 + 0.16 + k * (CL - 0.32) / (n - 1)
+      const z = cz - (CW - 0.24) / 2 + b * (CW - 0.24) / (fiberCount - 1)
+      ;(isLifted ? liftPositions : sheetPositions).push([x, y0 + (mY0 + mY1) / 2, z])
     }
     if (!isLifted) {
       for (let k = 0; k < 8; k++) scourSrc.push([cx - CL / 2 + 0.25 + (k % 4) * (CL - 0.5) / 3, cz + (k < 4 ? -1 : 1) * (CW * 0.26)])
@@ -254,14 +258,20 @@ export function build(opts = {}) {
 
   // 膜片合并网格 + 摆动着色
   const uT = { value: 0 }, uAmp = { value: 1 }
+  const sheetGeometry = new THREE.CylinderGeometry(0.06, 0.06, mY1 - mY0, 4, 1, true)
+  const fiberWeights = new Float32Array(sheetGeometry.attributes.position.count)
+  fiberWeights.fill(1)
+  sheetGeometry.setAttribute('sway', new THREE.BufferAttribute(fiberWeights, 1))
   const sheetMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: fiber, roughness: 0.75, metalness: 0, side: THREE.DoubleSide })
   sheetMat.onBeforeCompile = sh => {
     sh.uniforms.uT = uT; sh.uniforms.uAmp = uAmp
     sh.vertexShader = 'uniform float uT;\nuniform float uAmp;\nattribute float sway;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\ntransformed.x += sway * uAmp * 0.055 * sin(uT * 3.1 + position.x * 2.3 + position.z * 1.3);\ntransformed.z += sway * uAmp * 0.032 * sin(uT * 2.3 + position.x * 1.7);')
+      '#include <begin_vertex>\ntransformed.x += sway * uAmp * 0.055 * sin(uT * 3.1 + position.y * 2.3 + position.x * 2.3 + position.z * 1.3);\ntransformed.z += sway * uAmp * 0.032 * sin(uT * 2.3 + position.y * 1.7 + position.x * 1.7);')
   }
   sheetMat.customProgramCacheKey = () => 'mbr-sway'
-  const sheets = new THREE.Mesh(mergeKeep(sheetGeos), sheetMat)
+  const sheets = new THREE.InstancedMesh(sheetGeometry, sheetMat, sheetPositions.length)
+  const fiberMatrix = new THREE.Matrix4()
+  for (let i = 0; i < sheetPositions.length; i++) { fiberMatrix.makeTranslation(...sheetPositions[i]); sheets.setMatrixAt(i, fiberMatrix) }
   sheets.castShadow = true; sheets.userData.noPick = true
   group.add(sheets)
 
@@ -281,7 +291,7 @@ export function build(opts = {}) {
     // 电磁流量计（管段传感器 + 变送表头）
     pb.cyl(0.18, 0.42, xT1 + 0.1, HT + 0.4, zp, mats.actuator, 14, 0, 0, Math.PI / 2)
     pb.boxC(0.22, 0.26, 0.18, xT1 + 0.1, HT + 0.72, zp, mats.cabinet)
-    for (let x = -12; x < xT1; x += 3) pb.boxC(0.1, 0.32, 0.1, x, HT + 0.16, zp, mats.steel)
+    if (detail) for (let x = -12; x < xT1; x += 3) pb.boxC(0.1, 0.32, 0.1, x, HT + 0.16, zp, mats.steel)
   })
   // 真空抽吸辅助总管 + 真空引水罐 / 气水分离罐（位于泵房入口侧）
   const vacX = 8.4, vacZ = -9.2
@@ -348,7 +358,7 @@ export function build(opts = {}) {
     pb.add(new THREE.CylinderGeometry(0.95, 0.95, 0.2, 26), mats.conc, x, 0.3, z)
     pb.add(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 8), mats.pvc, x + 0.4, 2.85, z)
     pb.cyl(0.025, 2.0, x - 0.92, 1.7, z, mats.ss, 8) // 液位计
-    for (let k = 0; k < 2; k++) pb.add(new THREE.TorusGeometry(0.91, 0.03, 6, 26), mats.dark, x, 1.0 + k * 1.1, z, Math.PI / 2, 0, 0)
+    if (detail) for (let k = 0; k < 2; k++) pb.add(new THREE.TorusGeometry(0.91, 0.03, 6, 26), mats.dark, x, 1.0 + k * 1.1, z, Math.PI / 2, 0, 0)
   })
   pb.add(uvBox(1.6, 0.12, 2.2, 1), mats.dark, 16.6, 0.2, -0.6)
   const dose = []
@@ -379,6 +389,11 @@ export function build(opts = {}) {
     for (const dx of [-0.42, 0.42]) {
       cpb.boxC(0.32, 0.56, span, dx, cyT, 0, mats.rail)
       cpb.boxC(0.38, 0.08, span, dx, cyT + 0.28, 0, mats.rail)
+      // 起重机主梁端部黑黄警示标识和防撞缓冲垫。
+      if (detail) for (const sz of [-1, 1]) {
+        cpb.boxC(0.33, 0.08, 0.34, dx, cyT - 0.18, sz * (span / 2 - 0.28), mats.dark)
+        cpb.boxC(0.36, 0.11, 0.08, dx, cyT - 0.25, sz * (span / 2 - 0.3), mats.rail)
+      }
     }
     // 端梁与驱动车轮箱
     for (const s of [-1, 1]) {
@@ -443,7 +458,9 @@ export function build(opts = {}) {
   let status = opts.status || 'run'
   group.userData.setStatus = s => { status = s; setLamp(lamp, s) }
   group.userData.setStatus(status)
-  const ripple = mats.tex.ripple
+  // bioMats 是多模型共享缓存；本模型动画使用私有贴图副本。
+  const ripple = mats.tex.ripple.clone(); ripple.needsUpdate = true
+  water.material.map = ripple
   let airPhase = 0, wavePhase = 0
   group.userData.animate = (t, dt, st, stormIntensity = 0) => {
     if (st && st !== status) group.userData.setStatus(st)
@@ -474,19 +491,9 @@ export function build(opts = {}) {
 
   // 被吊起组器的膜片（挂在该组器下随吊升）
   if (lifted) {
-    const n = 22, cx = liftCx, cz = laneZ[NL - 1], geos = []
-    for (let k = 0; k < n; k++) {
-      const g = new THREE.BoxGeometry(0.024, mY1 - mY0, CW - 0.24); g.translate(cx - CL / 2 + 0.16 + k * (CL - 0.32) / (n - 1), 3.9 + (mY0 + mY1) / 2, cz); geos.push(g.toNonIndexed())
-    }
-    const m = new THREE.Mesh(mergeKeep(geos), new THREE.MeshStandardMaterial({ color: 0xffffff, map: fiber, roughness: 0.75, side: THREE.DoubleSide }))
+    const m = new THREE.InstancedMesh(sheetGeometry, sheetMat, liftPositions.length)
+    for (let i = 0; i < liftPositions.length; i++) { fiberMatrix.makeTranslation(...liftPositions[i]); m.setMatrixAt(i, fiberMatrix) }
     m.userData.noPick = true; lifted.add(m)
   }
   return group
-}
-
-function mergeKeep(list) {
-  // 合并几何（保留 position/normal/uv/sway）
-  const keys = ['position', 'normal', 'uv', 'sway'].filter(k => list.every(g => g.attributes[k]))
-  for (const g of list) for (const k of Object.keys(g.attributes)) if (!keys.includes(k)) g.deleteAttribute(k)
-  return mergeGeometries(list)
 }

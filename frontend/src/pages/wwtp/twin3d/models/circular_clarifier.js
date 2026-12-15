@@ -211,6 +211,7 @@ function sawRing(r, yBase, toothH, n, thick = 0.05) {
 }
 
 export function build(opts = {}) {
+  const detail = !opts.lowGpu
   const variant = opts.variant === 'primary' ? 'primary' : 'secondary'
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
@@ -227,6 +228,11 @@ export function build(opts = {}) {
   ringWall(pb, R_IN - 0.05, R_IN + WALL_T + 0.15, WALL_H, WALL_H + 0.12, M.concreteDark, { seg: 128 })
   pb.add(new THREE.TorusGeometry(R_IN + WALL_T * 0.35, 0.1, 6, 96), cLight, 0, WALL_H + 0.1, 0, Math.PI / 2, 0, 0)
   pb.add(new THREE.TorusGeometry(R_IN + WALL_T + 0.1, 0.045, 6, 80), M.concreteDark, 0, WALL_H - 0.04, 0, Math.PI / 2, 0, 0)
+  // 环池防滑砖缝及内侧细密防滑槽，使用既有材质批次。
+  if (detail) for (let i = 0; i < 192; i++) {
+    const a = i * Math.PI * 2 / 192
+    pb.boxC(0.5, 0.012, 0.014, Math.cos(a) * (R_IN + 0.2), WALL_H + 0.129, Math.sin(a) * (R_IN + 0.2), cLight, 0, -a)
+  }
   // 外壁腰线/分缝
   for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; pb.boxC(0.03, WALL_H - 0.2, 0.06, Math.cos(a) * (R_IN + WALL_T + 0.01), WALL_H / 2, Math.sin(a) * (R_IN + WALL_T + 0.01), M.concreteDark, 0, -a, 0) }
   railArc(pb, R_IN + WALL_T + 0.72, Math.PI / 2 + 0.28, Math.PI / 2 + Math.PI * 2 - 0.28, WALL_H + 0.14, { h: 1.05, mat: M.railing, step: 1.9 })
@@ -249,7 +255,7 @@ export function build(opts = {}) {
   // ── 中心：支墩、进水竖管、稳流筒、中心旋转支座 ──
   pb.cyl(0.9, DECK_Y - 0.2, 0, (DECK_Y - 0.2) / 2, 0, concrete, 32)
   ringWall(pb, R_FEED, R_FEED + 0.04, 1.55, WL + 0.28, stainless, { seg: 48, top: false })
-  pb.add(new THREE.CylinderGeometry(R_FEED + 0.72, R_FEED + 0.04, 0.62, 40, 1, true), stainless, 0, 1.22, 0)
+  pb.add(new THREE.CylinderGeometry(R_FEED + 0.04, R_FEED + 0.72, 0.62, 40, 1, true), stainless, 0, 1.22, 0)
   pb.add(new THREE.TorusGeometry(R_FEED + 0.02, 0.045, 6, 48), M.steel, 0, WL + 0.28, 0, Math.PI / 2, 0, 0)
   pb.add(new THREE.TorusGeometry(R_FEED + 0.7, 0.035, 6, 40), M.steel, 0, 0.92, 0, Math.PI / 2, 0, 0)
   for (let i = 0; i < 12; i++) {
@@ -268,7 +274,22 @@ export function build(opts = {}) {
   pb.box(1.4, 0.55, 1.4, R_IN + 3.2, 0, -2.2, M.concreteDark)   // 排泥井
   // 撇渣斗（浮渣斗，靠池壁 +Z 侧，primary 更明显）
   const sa = Math.PI * 0.5 + 0.15
-  pb.add(new THREE.BoxGeometry(1.4, 0.8, 1.0), stainless, Math.cos(sa) * (R_BAFFLE - 0.7), WL - 0.05, Math.sin(sa) * (R_BAFFLE - 0.7), 0, -sa, 0)
+  // 敞口浮渣斗：上宽下窄四面板与底板，避免实心盒盖住收渣入口。
+  const hopper = new THREE.BufferGeometry()
+  hopper.setAttribute('position', new THREE.Float32BufferAttribute([
+    -0.7, 0.4, -0.5, 0.7, 0.4, -0.5, 0.7, 0.4, 0.5, -0.7, 0.4, 0.5,
+    -0.25, -0.4, -0.18, 0.25, -0.4, -0.18, 0.25, -0.4, 0.18, -0.25, -0.4, 0.18,
+  ], 3))
+  hopper.setIndex([0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0, 4, 7, 6, 4, 6, 5])
+  hopper.computeVertexNormals()
+  const hx = Math.cos(sa) * (R_BAFFLE - 0.7), hz = Math.sin(sa) * (R_BAFFLE - 0.7)
+  pb.add(hopper, weirMat, hx, WL - 0.05, hz, 0, -sa, 0)
+  if (detail) for (const dz of [-0.5, 0.5]) {
+    // 斗口折边随浮渣斗朝向布置，沿周边收渣位置固定。
+    const edge = new THREE.BoxGeometry(1.44, 0.035, 0.045)
+    edge.translate(0, 0, dz); edge.rotateY(-sa)
+    pb.add(edge, stainless, hx, WL + 0.37, hz)
+  }
   pipe(pb, [Math.cos(sa) * (R_BAFFLE - 0.7), WL - 0.5, Math.sin(sa) * (R_BAFFLE - 0.7)], [Math.cos(sa) * (R_IN + 1), 0.5, Math.sin(sa) * (R_IN + 1)], 0.15, M.pipeBrown, 10)
 
   // ── 池顶外侧检修平台 + 爬梯（+Z 操作面） ──
@@ -318,6 +339,21 @@ export function build(opts = {}) {
       if (i < n) { const xa = x, xb = x0 + L * (i + 1) / n, len = Math.hypot(xb - xa, TH), ang = Math.atan2(TH, xb - xa) * (i % 2 ? 1 : -1); bp.add(new THREE.BoxGeometry(len, 0.06, 0.06), paint, (xa + xb) / 2, DECK_Y + TH / 2, sz * BW / 2, 0, 0, ang) }
     }
   }
+  // 桁架桥腹板、连接节点盖板与端部检修踏步，均并入桥架涂装材质。
+  if (detail) for (const s of [-1, 1]) {
+    for (let i = 0; i < Math.round(L / 2.4); i++) {
+      const xa = x0 + i * 2.4, xb = Math.min(x1, xa + 2.4), xm = (xa + xb) / 2
+      if (xb <= xa) continue
+      const len = Math.hypot(xb - xa, TH * 0.82), a = Math.atan2(TH * 0.82, xb - xa)
+      bp.add(new THREE.BoxGeometry(len, 0.055, 0.055), paint, xm, DECK_Y + TH * 0.56, s * BW / 2, 0, 0, a)
+      bp.add(new THREE.BoxGeometry(len, 0.055, 0.055), paint, xm, DECK_Y + TH * 0.56, s * BW / 2, 0, 0, -a)
+      bp.boxC(0.16, 0.2, 0.18, xa, DECK_Y + 0.12, s * BW / 2, M.steel)
+    }
+  }
+  if (detail) {
+    bp.boxC(0.9, 0.08, BW - 0.2, x0 + 0.8, DECK_Y + 0.08, 0, M.grating)
+    bp.boxC(0.9, 0.08, BW - 0.2, x1 - 1.1, DECK_Y + 0.08, 0, M.grating)
+  }
   railLine(bp, x0 + 0.35, BW / 2 + 0.16, x1 - 0.7, BW / 2 + 0.16, DECK_Y + 0.05, { h: 1.05, mat: M.railing, step: 1.85 })
   railLine(bp, x0 + 0.35, -(BW / 2 + 0.16), x1 - 0.7, -(BW / 2 + 0.16), DECK_Y + 0.05, { h: 1.05, mat: M.railing, step: 1.85 })
   const grateCanvas = document.createElement('canvas'); grateCanvas.width = grateCanvas.height = 64
@@ -335,6 +371,11 @@ export function build(opts = {}) {
   bp.cyl(1.05, 0.3, 0, DECK_Y - 0.05, 0, M.darkGray, 32)
   bp.cyl(0.55, 0.5, 0, DECK_Y + 0.35, 0, M.ivory, 24)
   bp.cyl(0.6, 0.06, 0, DECK_Y + 0.62, 0, M.darkGray, 24)
+  // 周边驱动桥的中心从动回转轴承：螺栓圈与润滑接口。
+  if (detail) {
+    for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8; bp.cyl(0.035, 0.09, Math.cos(a) * 0.88, DECK_Y + 0.13, Math.sin(a) * 0.88, stainless, 6) }
+    bp.cyl(0.035, 0.16, 0.45, DECK_Y + 0.7, 0, stainless, 6)
+  }
   // 驱动端梁（端部：减速电机+行走轮），全桥两端、半桥一端
   const wheels = []
   const ends = full ? [1, -1] : [1]
@@ -351,6 +392,10 @@ export function build(opts = {}) {
       const w = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 18), M.rubber.clone())
       w.rotation.z = Math.PI / 2; w.rotation.order = 'ZXY'
       w.position.set(ex, WALL_H + 0.4, wz); bridge.add(w); wheels.push(w)
+      if (detail) for (const side of [-1, 1]) {
+        bp.cyl(0.16, 0.035, ex + side * 0.115, WALL_H + 0.4, wz, stainless, 12, 0, 0, Math.PI / 2)
+        bp.cyl(0.06, 0.045, ex + side * 0.14, WALL_H + 0.4, wz, M.steel, 6, 0, 0, Math.PI / 2)
+      }
       bp.boxC(0.08, 0.62, 0.08, ex, WALL_H + 0.62, wz - 0.2, M.steel)
       bp.boxC(0.08, 0.62, 0.08, ex, WALL_H + 0.62, wz + 0.2, M.steel)
       bp.add(new THREE.CylinderGeometry(0.08, 0.08, 0.46, 10), M.steel, ex, WALL_H + 0.4, wz, Math.PI / 2, 0, 0)
@@ -394,10 +439,11 @@ export function build(opts = {}) {
     // 初沉：对数螺旋刮板（水下）+ 刮臂吊架 + 撇渣板
     const n = 10
     for (let i = 0; i < n; i++) {
-      const r = 3.5 + (R_IN - 4.5) * i / (n - 1), x = r
+      const r = 3.5 * Math.pow((R_IN - 1) / 3.5, i / (n - 1)), x = r
       bp.boxC(0.07, DECK_Y - 0.9, 0.07, x, (DECK_Y + 0.9) / 2, 0.5, paint)
       bp.boxC(0.07, DECK_Y - 0.9, 0.07, x, (DECK_Y + 0.9) / 2, -0.5, paint)
-      bp.add(new THREE.BoxGeometry(1.6, 0.45, 0.04), stainless, x, 1.0, 0.2 + (i % 2) * 0.1, 0, 0.55, 0)   // 刮板（斜置）
+      const a = Math.log(r / 3.5) * 0.24
+      bp.add(new THREE.BoxGeometry(1.6, 0.45, 0.04), stainless, x, 1.0, Math.sin(a) * r * 0.15, 0, 0.55 - a, 0)
     }
     bp.boxC(R_IN - 3.5, 0.12, 1.1, (R_IN + 3.5) / 2, 1.3, 0, paint)
     // 撇渣板：桥前方贴水面斜置，伸向撇渣斗
@@ -406,6 +452,17 @@ export function build(opts = {}) {
     for (let i = 0; i <= 8; i += 2) pipe(bp, [pts[i][0], DECK_Y - 0.1, -0.6], [pts[i][0], WL + 0.2, pts[i][2]], 0.03, M.steel, 6)
     // 撇渣耙（端部）
     bp.boxC(0.8, 0.5, 0.05, R_BAFFLE - 0.5, WL + 0.15, -2.4, M.steel, 0, 0.3, 0)
+  }
+  // 全桥/半桥共用水面旋转浮渣撇渣管、吊撑与末端刮唇。
+  if (detail) {
+  const scumPts = []
+  for (let i = 0; i <= 12; i++) {
+    const r = R_FEED + 0.5 + (R_BAFFLE - R_FEED - 1) * i / 12
+    scumPts.push([r, WL + 0.1, -0.9 - i * 0.1])
+    if (i % 3 === 0) pipe(bp, [r, DECK_Y - 0.16, -0.55], scumPts[i], 0.035, M.steel, 8)
+  }
+  pipeRun(bp, scumPts, 0.085, stainless, 12)
+  bp.boxC(0.9, 0.22, 0.045, R_BAFFLE - 0.55, WL - 0.02, -2.1, M.black, 0, 0.2)
   }
   bp.build(bridge)
   group.add(bridge)

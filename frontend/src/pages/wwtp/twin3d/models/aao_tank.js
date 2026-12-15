@@ -370,6 +370,7 @@ export function runK(status) { return status === 'run' ? 1 : status === 'idle' ?
 // ====================================================================
 export function buildBioTank(opts, cfg) {
   const mats = bioMats()
+  const detail = cfg.type === 'aao_tank' && !opts.lowGpu
   const W = cfg.W, D = cfg.D
   const HT = cfg.HT ?? 6.3           // 池壁顶
   const WY = HT - 0.7                // 水面
@@ -402,6 +403,13 @@ export function buildBioTank(opts, cfg) {
     pb.add(new THREE.BoxGeometry(W - 0.6, 0.028, 0.09), mats.ss, 0, HT + 0.2, s * (zIn + 0.72))
     pb.add(new THREE.BoxGeometry(0.16, 0.16, D - 2.8), mats.concTop, s * (W / 2 - tO - 0.02), HT - 0.02, 0, 0, 0, s * Math.PI / 4)
   }
+  // 现浇扶壁、模板分仓缝及锚栓孔，与混凝土材质批次合并。
+  if (detail) for (const s of [-1, 1]) for (let x = xL + 2; x < xR - 1; x += 5) {
+    pb.add(uvBox(0.55, HT - 0.25, 0.5, 2), mats.conc, x, (HT - 0.25) / 2, s * (D / 2 + 0.24))
+    pb.boxC(0.68, 0.18, 0.64, x, HT - 0.24, s * (D / 2 + 0.24), mats.concTop, s * Math.PI / 4)
+    pb.boxC(0.025, HT - 0.3, 0.015, x + 1.7, HT / 2, s * (D / 2 + 0.012), mats.floor)
+    for (const y of [1.4, 3.4, 5.4]) pb.cyl(0.035, 0.018, x + 1.2, y, s * (D / 2 + 0.02), mats.floor, 8, Math.PI / 2)
+  }
   // 进水渠（-X）：渠底抬高，内侧隔墙
   pb.add(uvBox(xT0 - xL - tO, 3.4, D - 2 * tO, 3), mats.conc, (xL + tO + xT0) / 2, 1.7, 0)
   wall(pb, tI, HT, D - 2 * tO, xT0, 0, 0, mats.conc)
@@ -415,7 +423,20 @@ export function buildBioTank(opts, cfg) {
   }
   // 廊道隔墙（沿 X）与分区隔墙（沿 Z，带过水孔示意），墙顶倒角压边
   for (const z of wallZ) wall(pb, span, HT, tI, (xT0 + xT1) / 2, 0, z, mats.conc)
-  for (const x of [xA, xB]) wall(pb, tI, HT, D - 2 * tO, x, 0, 0, mats.conc)
+  // AAO 交错淹没过水孔：底槛、两侧墙及上部墙梁围合出真实空腔。
+  if (cfg.type === 'aao_tank') {
+    for (const [zone, x] of [xA, xB].entries()) for (let i = 0; i < NL; i++) {
+      const portZ = laneZ[i] + (zone ? 1 : -1) * laneW * 0.23
+      const portW = 1.35, sill = 0.45, lintel = 1.75
+      wall(pb, tI, sill, laneW, x, 0, laneZ[i], mats.conc)
+      wall(pb, tI, HT - lintel, laneW, x, lintel, laneZ[i], mats.conc)
+      for (const [a, b] of [[lz0(i), portZ - portW / 2], [portZ + portW / 2, lz1(i)]]) wall(pb, tI, lintel - sill, b - a, x, sill, (a + b) / 2, mats.conc)
+      if (detail) for (const face of [-1, 1]) {
+        for (const dz of [-portW / 2, portW / 2]) pb.boxC(0.035, lintel - sill + 0.08, 0.06, x + face * (tI / 2 + 0.02), (sill + lintel) / 2, portZ + dz, mats.ss)
+        pb.boxC(0.035, 0.06, portW, x + face * (tI / 2 + 0.02), lintel, portZ, mats.ss)
+      }
+    }
+  } else for (const x of [xA, xB]) wall(pb, tI, HT, D - 2 * tO, x, 0, 0, mats.conc)
   for (const z of wallZ) for (const s of [-1, 1]) pb.add(new THREE.BoxGeometry(span - 0.5, 0.12, 0.12), mats.concTop, (xT0 + xT1) / 2, HT - 0.04, z + s * (tI / 2 + 0.02), s * Math.PI / 4, 0, 0)
   for (const x of [xA, xB]) for (const s of [-1, 1]) pb.add(new THREE.BoxGeometry(0.12, 0.12, D - 2 * tO - 0.6), mats.concTop, x + s * (tI / 2 + 0.02), HT - 0.04, 0, 0, 0, s * Math.PI / 4)
   // 出水堰上方的检修走道（格栅板跨在堰墙上）
@@ -479,6 +500,11 @@ export function buildBioTank(opts, cfg) {
     pipeRun(pb, [[xB, AY, z], [aerX1 + 0.4, AY, z]], airR, mats.air, { flangeEvery: 5 })
     for (let x = xB + 1.5; x < aerX1; x += 3) { pb.boxC(0.12, 0.4, 0.5, x, HT + 0.2, z, mats.steel) }
   }
+  // DN 主风管法兰螺栓及管夹，细节继续并入不锈钢/空气管批次。
+  if (detail) for (const z of headerZ) for (let x = xB + 2; x < aerX1; x += 5) {
+    for (const dx of [-0.06, 0.06]) flange(pb, new THREE.Vector3(x + dx, AY, z), new THREE.Vector3(1, 0, 0), airR, mats.air)
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; pb.add(new THREE.CylinderGeometry(0.026, 0.026, 0.16, 6), mats.ss, x, AY + Math.cos(a) * 0.34, z + Math.sin(a) * 0.34, 0, 0, Math.PI / 2) }
+  }
   // 降管与池底曝气网格
   const discs = []
   const dropStep = cfg.dropStep ?? 6
@@ -509,6 +535,13 @@ export function buildBioTank(opts, cfg) {
     const m = new THREE.Matrix4()
     discs.forEach(([x, z], i) => { m.makeTranslation(x, 0.36, z); im.setMatrixAt(i, m) })
     im.frustumCulled = false; im.userData.noPick = true; group.add(im)
+    // 法兰座支承支管，每八盘一组；一次实例化，不增加逐盘对象。
+    if (detail) {
+      const seats = discs.filter((_, i) => i % 8 === 0)
+      const mounts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.065, 0.065, 0.08, 6), mats.ss, seats.length)
+      seats.forEach(([x, z], i) => { m.makeTranslation(x, 0.31, z); mounts.setMatrixAt(i, m) })
+      mounts.userData.noPick = true; group.add(mounts)
+    }
   }
   // ---------- 内回流：回流泵 + 回流管（沿中墙回到缺氧区首端） ----------
   const midZ = wallZ[1], pumps = []
@@ -522,6 +555,11 @@ export function buildBioTank(opts, cfg) {
     ppb.add(new THREE.CylinderGeometry(0.5, 0.5, 0.6, 20), mats.motor, xP, 1.35, zP)
     ppb.add(new THREE.CylinderGeometry(0.3, 0.5, 0.35, 20), mats.motor, xP, 0.9, zP)
     ppb.boxC(0.2, 0.2, 0.3, xP, 3.15, zP, mats.motor)
+    if (detail) {
+      ppb.add(new THREE.TorusGeometry(0.2, 0.025, 5, 12), mats.ss, xP, 3.22, zP, 0, 0, Math.PI / 2)
+      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; ppb.boxC(0.03, 0.65, 0.04, xP + Math.cos(a) * 0.33, 2.6, zP + Math.sin(a) * 0.33, mats.motor) }
+      for (const dz of [-0.35, 0.35]) ppb.boxC(0.5, 0.12, 0.1, xP - 0.25, 1.05, zP + dz, mats.ss)
+    }
     ppb.build(pg); group.add(pg)
     equip.push({ key: `recycle-pump-${side < 0 ? 1 : 2}`, category: '水泵', object: pg })
     pumps.push(pg)
@@ -549,6 +587,11 @@ export function buildBioTank(opts, cfg) {
     mg.name = `mixer-${++mi}`
     group.add(mg); mixers.push(prop)
     equip.push({ key: `mixer-${mi}`, category: '搅拌器', object: mg, zone })
+    // 导杆滑靴、池底支座与导向夹板，继续按金属材质合批。
+    if (detail) {
+      for (const y of [0.25, HT - 0.28]) pb.boxC(0.5, 0.1, 0.6, xm - 0.1, y, zw - side * 0.68, mats.ss)
+      for (const y of [1.9, 2.5, 3.1]) pb.boxC(0.25, 0.13, 0.24, xm - 0.1, y, zw - side * 0.68, mats.ss)
+    }
     // 导杆、起吊架（davit）、电缆
     const zr = zw - side * (0.26 + 0.42)
     pb.boxC(0.1, HT + 0.3, 0.1, xm - 0.1, (HT + 0.3) / 2, zr, mats.ss)
@@ -574,19 +617,19 @@ export function buildBioTank(opts, cfg) {
   const rippleMap = mats.tex.ripple.clone(); rippleMap.needsUpdate = true
   for (const mesh of [water, inletWater, outWater]) mesh.material.map = rippleMap
   group.add(water, inletWater, outWater)
-  // 缺氧→好氧表面微泡浮沫（避开分区隔墙）
+  // 好氧区逐廊道裁切白沫，厌氧/缺氧保留平缓回流液面。
   const foamTex = mats.tex.foam.clone(); foamTex.needsUpdate = true; foamTex.repeat.set(span / 4, D / 4)
-  const foamStrip = (x0, x1) => {
-    const w = x1 - x0, d = 2 * zIn - tO, g = new THREE.PlaneGeometry(w, d)
-    g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, 0)
+  const foamStrip = (x0, x1, z0, z1) => {
+    const w = x1 - x0, d = z1 - z0, g = new THREE.PlaneGeometry(w, d)
+    g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, (z0 + z1) / 2)
     const uv = g.attributes.uv
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 6, uv.getY(i) * d / 6)
     return g.toNonIndexed()
   }
-  const foam = new THREE.Mesh(mergeGeometries([
-    foamStrip(xA + tI / 2 + 0.08, xB - tI / 2 - 0.08),
-    foamStrip(xB + tI / 2 + 0.08, xT1 - tI / 2 - 0.08),
-  ]), new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 0.55, depthWrite: false }))
+  const foamGeos = cfg.type === 'aao_tank'
+    ? laneZ.map((_, i) => foamStrip(xB + tI / 2 + 0.08, xT1 - tI / 2 - 0.08, lz0(i) + 0.08, lz1(i) - 0.08))
+    : [foamStrip(xA + tI / 2 + 0.08, xB - tI / 2 - 0.08, -zIn + tO / 2, zIn - tO / 2), foamStrip(xB + tI / 2 + 0.08, xT1 - tI / 2 - 0.08, -zIn + tO / 2, zIn - tO / 2)]
+  const foam = new THREE.Mesh(mergeGeometries(foamGeos), new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 0.55, depthWrite: false }))
   const foamBaseY = WY + 0.02
   foam.position.y = foamBaseY; foam.renderOrder = 3; foam.userData.noPick = true
   group.add(foam)
@@ -618,7 +661,12 @@ export function buildBioTank(opts, cfg) {
     const ipb = new PartBuilder()
     ipb.boxC(0.06, 1.3, 0.06, x, HT + 0.65, z, mats.cabinet)
     ipb.boxC(0.32, 0.4, 0.18, x, HT + 1.35, z, mats.cabinet)
-    ipb.boxC(0.2, 0.12, 0.02, x, HT + 1.4, z + 0.1, mats.cabinet)
+    ipb.boxC(0.2, 0.12, 0.02, x, HT + 1.4, z + 0.1, detail ? M.screen : mats.cabinet)
+    if (detail) {
+      ipb.boxC(0.42, 0.035, 0.3, x, HT + 1.58, z, mats.ss)
+      for (const y of [HT + 0.1, HT + 0.9]) ipb.boxC(0.12, 0.05, 0.12, x, y, z, mats.ss)
+      ipb.cyl(0.012, HT - WY + 1.4, x + 0.34, (HT + WY) / 2, z + 0.02, mats.black, 5)
+    }
     ipb.add(new THREE.CylinderGeometry(0.025, 0.025, HT - WY + 1.6, 6), mats.cabinet, x + 0.3, WY + (HT - WY + 1.6) / 2 - 0.8, z)
     ipb.boxC(0.4, 0.04, 0.04, x + 0.15, HT + 1.0, z, mats.cabinet)
     ipb.add(new THREE.CylinderGeometry(0.06, 0.06, 0.4, 10), mats.cabinet, x + 0.3, WY - 0.9, z)

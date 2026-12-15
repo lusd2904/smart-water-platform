@@ -3,6 +3,7 @@
 // 预沉及斜管沉淀区（60°倾斜模块化蜂窝斜管填料 + 中心传动桁架浓缩刮泥机 + 不锈钢淹没集水槽）→ 出水总渠；
 // +X 侧设备间（轻钢雨棚可去顶）：泥渣回流/剩余污泥双泵管廊 + 高梯度磁分离回收机 + PAM 三槽制备 + PAC 储罐与计量加药撬。
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { M } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
 import { signalTower, applyLamps } from '../core/common.js'
@@ -204,6 +205,7 @@ const TRAINS = [-3.9, 3.9]
 const TW = 7.5
 
 export function build(opts = {}) {
+  const detail = !opts.lowGpu
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
   const C0 = M.concrete, CD = M.concreteDark
@@ -250,6 +252,16 @@ export function build(opts = {}) {
   const tt = tubeTex(); tt.repeat.set(3, 2)
   const tubeMat = new THREE.MeshStandardMaterial({ map: tt, roughness: 0.65, metalness: 0.05 })
   const modCount = 6, modX0 = XB + 0.55, modStep = (XS - XB - 1.1) / modCount
+  const cellRows = detail ? 2 : 1, cellCols = detail ? 24 : 16
+  const cellCount = TRAINS.length * modCount * cellRows * cellCols
+  const tubeGeo = mergeGeometries([
+    new THREE.CylinderGeometry(0.13, 0.13, 1.05, 6, 1, true).toNonIndexed(),
+    flipGeo(new THREE.CylinderGeometry(0.117, 0.117, 1.05, 6, 1, true).toNonIndexed()),
+  ])
+  const tubeMesh = new THREE.InstancedMesh(tubeGeo, tubeMat, cellCount)
+  tubeMesh.userData.noPick = true
+  const tubeMatrix = new THREE.Matrix4(), tubePosition = new THREE.Vector3(), tubeQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 6))
+  let tubeIndex = 0
   for (const zc of TRAINS) {
     // 底部工字钢托架梁
     for (let i = 0; i <= modCount; i++) {
@@ -261,12 +273,24 @@ export function build(opts = {}) {
     for (let m = 0; m < modCount; m++) {
       const mx = modX0 + (m + 0.5) * modStep
       const my = WL_BASE - 1.18
-      // 倾斜蜂窝核心体（rz = -Math.PI/6 形成 60° 倾角）
-      pb.boxC(0.86, 1.05, TW - 0.45, mx, my, zc, tubeMat, 0, 0, -Math.PI / 6)
+      // 斜管束：轻量六角环形通道按 60° 排列为开口蜂窝，单一实例批次绘制。
+      for (let row = 0; row < cellRows; row++) for (let col = 0; col < cellCols; col++) {
+        const gx = mx + (row - (cellRows - 1) / 2) * 0.25
+        const gz = zc - ((cellCols - 1) * 0.235) / 2 + col * 0.235 + (row % 2) * 0.11
+        tubePosition.set(gx, my, gz)
+        tubeMatrix.compose(tubePosition, tubeQuaternion, new THREE.Vector3(1, 1, 1))
+        tubeMesh.setMatrixAt(tubeIndex++, tubeMatrix)
+      }
       // 模块不锈钢压条边框（上/下/前/后边肋，强化模块化质感）
       for (const dz of [-TW / 2 + 0.25, 0, TW / 2 - 0.25]) pb.boxC(0.92, 0.06, 0.06, mx + 0.26, my + 0.46, zc + dz, ss)
-      pb.boxC(0.94, 0.04, TW - 0.42, mx + 0.26, my + 0.48, zc, ss)
+      // 顶部压条抬到斜管出口上方，避免遮住六角孔口。
+      pb.boxC(0.94, 0.04, TW - 0.42, mx + 0.26, my + 0.62, zc, ss)
       pb.boxC(0.94, 0.04, TW - 0.42, mx - 0.26, my - 0.46, zc, ss)
+      // 斜管模块上下压条夹具与检修吊环，表现工程化模块化安装。
+      if (detail) for (const dz of [-TW / 2 + 0.24, TW / 2 - 0.24]) {
+        pb.boxC(0.08, 0.12, 0.08, mx - 0.32, my + 0.52, zc + dz, ss)
+        pb.add(new THREE.TorusGeometry(0.07, 0.014, 5, 10), ss, mx, my + 0.62, zc + dz, Math.PI / 2, 0, 0)
+      }
     }
     // 顶部不锈钢淹没孔集水槽（5 条/系列）
     for (let i = 0; i < 5; i++) {
@@ -277,6 +301,8 @@ export function build(opts = {}) {
       for (let k = 0; k < 12; k++) for (const sz of [-1, 1]) pb.cyl(0.032, 0.014, XB + 0.6 + k * 0.62, WL_BASE - 0.02, z + sz * 0.195, M.darkGray, 8, Math.PI / 2, 0, 0)
     }
   }
+  tubeMesh.count = tubeIndex
+  group.add(tubeMesh)
   // 出水渠末端出水管 + 流量计
   pipeRun(pb, [[XE + T, 3.2, -2.5], [XE + 1.6, 3.2, -2.5], [XE + 1.6, 0.6, -2.5], [XE + 1.6, 0.6, -ZW - 1.2]], 0.35, M.pipeGray, 18)
   flange(pb, [XE + 0.8, 3.2, -2.5], 'x', 0.47, ss, 0.08)
@@ -317,6 +343,16 @@ export function build(opts = {}) {
 
   // ── 絮凝导流筒 + 折流挡板 + 搅拌桥 + 刮泥桥 ──
   const XFc = (XM + XF) / 2, XSc = (XB + XS) / 2
+  // 高位投药平台与滴液托盘、计量支管支架，接通外侧巡检走道。
+  if (detail) pb.boxC(2.5, 0.12, 2 * ZW + 1, XM + 1.5, H + 0.4, 0, M.grating)
+  if (detail) for (const x of [XM + 0.25, XM + 2.75]) {
+    railLine(pb, x, -ZW - 0.4, x, -0.75, H + 0.46)
+    railLine(pb, x, 0.75, x, ZW + 0.4, H + 0.46)
+  }
+  if (detail) for (const zc of TRAINS) {
+    pb.boxC(0.7, 0.04, 0.5, XM + 1.5, H + 0.49, zc, ss)
+    pb.boxC(0.04, 0.7, 0.04, XM + 1.5, H + 0.85, zc - 0.3, ss)
+  }
   for (const zc of TRAINS) {
     // 导流筒（不锈钢 + 底部锥形扩口 + 稳流消能格栅）
     ringWall(pb, 1.35, 1.42, 1.0, WL_BASE - 0.55, ss, { seg: 40, cx: XFc, cz: zc })
@@ -501,10 +537,22 @@ export function build(opts = {}) {
   const rot = []
   const mkRotor = (name, buildFn, x, z, w, key, cat) => {
     const g = new THREE.Group(); g.name = name; const p = new PartBuilder(); buildFn(p); p.build(g); g.position.set(x, 0, z); group.add(g)
-    rot.push([g, w]); equip.push({ key, category: cat, object: g, label: name })
+    // 仅轴与叶轮旋转，机壳和减速箱保留在设备交互组内静止。
+    const rotor = new THREE.Group()
+    for (const child of [...g.children]) if (child.material.color.equals(ss.color)) rotor.add(child)
+    g.add(rotor); rot.push([rotor, w]); equip.push({ key, category: cat, object: g, label: name })
   }
   TRAINS.forEach((zc, ti) => {
     const no = ti + 1, s = Math.sign(zc), zm = s * 2.85
+    // 黄色联轴器安全护笼和立式电机散热筋，静态合批。
+    if (detail) for (const [mx, mz] of [[XMc, zm], [XFc, zc]]) {
+      for (let k = 0; k < 12; k++) {
+        const a = k * Math.PI / 6
+        pb.boxC(0.025, 0.32, 0.025, mx + Math.cos(a) * 0.36, H + 0.55, mz + Math.sin(a) * 0.36, M.railing)
+        pb.boxC(0.025, 0.45, 0.025, mx + Math.cos(a) * 0.27, H + 1.03, mz + Math.sin(a) * 0.27, M.motorBlue)
+      }
+      pb.add(new THREE.TorusGeometry(0.36, 0.025, 6, 20), M.railing, mx, H + 0.72, mz, Math.PI / 2)
+    }
     // 1) 强化混合高速搅拌器（带机座、散热立式电机、联轴器罩、双层高速涡轮桨）
     pb.boxC(0.75, 0.25, 0.75, XMc, H + 0.44, zm, M.darkGray)
     mkRotor(`${no}#快速混合搅拌机`, (p) => {
