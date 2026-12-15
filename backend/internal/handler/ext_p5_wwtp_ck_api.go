@@ -21,6 +21,7 @@ func p5aRoutes(h *H, a *gin.RouterGroup) {
 	if err := h.p5aMigrate(); err != nil {
 		log.Printf("P5A 检定台账初始化失败: %v", err)
 	}
+	h.t29p5wMigrate()
 	g := a.Group("/p5")
 	g.GET("/cockpit/resources", h.p5aRead(h.p5aResources))
 	g.GET("/cockpit/settlement", h.p5aRead(h.p5aSettlement))
@@ -125,6 +126,7 @@ func (h *H) p5aResources(q p5aQuery) ([]gin.H, error) {
 	for _, p := range q.plants {
 		rows = append(rows, p5aResource(p, byID[p.ID], q.period.End))
 	}
+	h.t29p5wOverlayResources(q, rows)
 	return rows, nil
 }
 
