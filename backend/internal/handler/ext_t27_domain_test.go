@@ -51,7 +51,7 @@ func t27DomainRouter(db *gorm.DB, ids []uint, path string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set("sw.scope", &mw.Scope{Role: "admin", RootPath: "/1/", Org: model.Org{Path: path}, PlantIDs: ids})
+		c.Set("sw.scope", &mw.Scope{Role: "admin", RootPath: "/1/", Org: model.Org{Base: model.Base{ID: 10}, Path: path}, PlantIDs: ids})
 	})
 	t27DomainRoutes(&H{DB: db}, r.Group("/api"))
 	return r
@@ -152,6 +152,9 @@ func t27DomainFixture(t *testing.T) (*gorm.DB, *gin.Engine) {
 func TestT27DomainWaterBalance(t *testing.T) {
 	_, r := t27DomainFixture(t)
 	d := t27DomainGet(t, r, "water-balance", 200)
+	if d["source"] == nil {
+		t.Fatalf("missing top-level source: %#v", d)
+	}
 	for _, x := range []struct {
 		key    string
 		value  float64
@@ -169,6 +172,9 @@ func TestT27DomainWaterBalance(t *testing.T) {
 func TestT27DomainOutfallTrace(t *testing.T) {
 	_, r := t27DomainFixture(t)
 	d := t27DomainGet(t, r, "outfall-trace?outfallId=41", 200)
+	if d["source"] != "real" || len(d["nodes"].([]any)) == 0 || len(d["paths"].([]any)) == 0 || len(d["trace"].([]any)) == 0 {
+		t.Fatalf("incomplete trace contract: %#v", d)
+	}
 	score := t27DomainObject(t, d["score"])
 	t27DomainNumber(t, score["value"], 56)
 	if score["source"] != "model_est" {
@@ -193,6 +199,9 @@ func TestT27DomainPumpQH(t *testing.T) {
 	for _, path := range []string{"pump-qh?stationType=drainage&id=31", "pump-qh?stationType=supply&id=21"} {
 		t.Run(path, func(t *testing.T) {
 			d := t27DomainGet(t, r, path, 200)
+			if d["source"] != "hydraulic_model" {
+				t.Fatalf("missing source: %#v", d)
+			}
 			curve := d["curve"].([]any)
 			if len(curve) != 7 || d["curveSource"] != "hydraulic_model" {
 				t.Fatal(d)
@@ -224,6 +233,9 @@ func TestT27DomainPumpQH(t *testing.T) {
 func TestT27DomainWWTPPID(t *testing.T) {
 	_, r := t27DomainFixture(t)
 	d := t27DomainGet(t, r, "wwtp-pid?plantId=1", 200)
+	if d["source"] != "estimated" || len(d["edges"].([]any)) == 0 || len(d["links"].([]any)) == 0 {
+		t.Fatalf("incomplete PID contract: %#v", d)
+	}
 	if t27DomainObject(t, d["plant"])["process"] != "AAO_DEEP" {
 		t.Fatal(d)
 	}
@@ -253,6 +265,44 @@ func TestT27DomainWWTPPID(t *testing.T) {
 	raw, _ := json.Marshal(d)
 	if strings.Contains(string(raw), "秘密") {
 		t.Fatalf("cross-plant PID leak: %s", raw)
+	}
+}
+
+func TestT27DomainDefaultsAndOrgIsolation(t *testing.T) {
+	db, r := t27DomainFixture(t)
+	if got := t27DomainGet(t, r, "outfall-trace", 200); t27DomainObject(t, got["outfall"])["id"] != float64(41) {
+		t.Fatalf("wrong default outfall: %#v", got["outfall"])
+	}
+	if got := t27DomainGet(t, r, "pump-qh", 200); t27DomainObject(t, got["station"])["id"] != float64(31) {
+		t.Fatalf("wrong default pump: %#v", got["station"])
+	}
+	if got := t27DomainGet(t, r, "pump-qh?stationType=supply&stationId=21", 200); got["source"] == nil {
+		t.Fatal(got)
+	}
+	if got := t27DomainGet(t, r, "pump-qh?stationType=drainage&pumpId=31", 200); got["source"] == nil {
+		t.Fatal(got)
+	}
+	if got := t27DomainGet(t, r, "wwtp-pid", 200); t27DomainObject(t, got["plant"])["id"] != float64(1) {
+		t.Fatalf("wrong default plant: %#v", got["plant"])
+	}
+	for _, path := range []string{"water-balance?plantId=2", "water-balance?orgId=20", "outfall-trace?outfallId=42", "pump-qh?stationType=drainage&id=32", "wwtp-pid?plantId=2"} {
+		t.Run(path, func(t *testing.T) { t27DomainGet(t, r, path, 404) })
+	}
+	for _, org := range []string{"20", "bogus"} {
+		t.Run("header="+org, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/t27/domain/water-balance", nil)
+			req.Header.Set("X-Org-ID", org)
+			r.ServeHTTP(w, req)
+			if w.Code != 403 {
+				t.Fatalf("expected 403, got %d: %s", w.Code, w.Body.String())
+			}
+		})
+	}
+	// A different authorized scope remains unable to select assets from this org.
+	other := t27DomainRouter(db, []uint{2}, "/1/3/")
+	for _, path := range []string{"outfall-trace?outfallId=41", "pump-qh?stationType=drainage&stationId=31", "wwtp-pid?plantId=1", "water-balance?plantId=1"} {
+		t27DomainGet(t, other, path, 404)
 	}
 }
 
@@ -342,7 +392,7 @@ func TestT27DomainSparseArchives(t *testing.T) {
 }
 func TestT27DomainBadParameters(t *testing.T) {
 	_, r := t27DomainFixture(t)
-	for _, path := range []string{"outfall-trace", "outfall-trace?outfallId=0", "outfall-trace?outfallId=-1", "outfall-trace?outfallId=1%20OR%201=1", "pump-qh?id=21&stationType=invalid", "pump-qh?id=abc&stationType=supply", "wwtp-pid?plantId=4294967296", "wwtp-pid?plantId=0"} {
+	for _, path := range []string{"outfall-trace?outfallId=0", "outfall-trace?outfallId=-1", "outfall-trace?outfallId=1%20OR%201=1", "pump-qh?id=21&stationType=invalid", "pump-qh?id=abc&stationType=supply", "wwtp-pid?plantId=4294967296", "wwtp-pid?plantId=0"} {
 		t.Run(path, func(t *testing.T) { t27DomainGet(t, r, path, 400) })
 	}
 }

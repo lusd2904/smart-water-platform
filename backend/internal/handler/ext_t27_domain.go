@@ -84,6 +84,41 @@ func t27Allowed(ids []uint, id uint) bool {
 	return false
 }
 
+// Reject caller supplied scope overrides unless they stay inside the authenticated scope.
+func t27ScopeRequestAllowed(c *gin.Context, db *gorm.DB) bool {
+	sc := mw.Get(c)
+	if raw := c.GetHeader("X-Org-ID"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || id == 0 || uint(id) != sc.Org.ID {
+			resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+			return false
+		}
+	}
+	for _, key := range []string{"orgId", "plantId"} {
+		raw := c.Query(key)
+		if raw == "" {
+			continue
+		}
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || id == 0 {
+			resp.Fail(c, http.StatusBadRequest, key+" 参数错误")
+			return false
+		}
+		if key == "plantId" && !t27Allowed(sc.PlantIDs, uint(id)) {
+			resp.Fail(c, http.StatusNotFound, "厂站不存在或无权访问")
+			return false
+		}
+		if key == "orgId" {
+			var org model.Org
+			if db.Where("id = ?", id).Take(&org).Error != nil || !strings.HasPrefix(org.Path, sc.Org.Path) {
+				resp.Fail(c, http.StatusNotFound, "组织不存在或无权访问")
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Require both a nonempty plant scope and a canonical, authorized org prefix.
 // This also prevents empty paths or SQL LIKE wildcard characters broadening access.
 func t27SupplyScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
@@ -164,6 +199,9 @@ func t27Metrics(db *gorm.DB, ids []uint, now time.Time) map[uint]map[string]t27V
 }
 
 func (h *H) t27WaterBalance(c *gin.Context) {
+	if !t27ScopeRequestAllowed(c, h.DB) {
+		return
+	}
 	ids := mw.Get(c).PlantIDs
 	now := time.Now()
 	scope := t27SupplyScope(c)
@@ -243,12 +281,11 @@ func (h *H) t27WaterBalance(c *gin.Context) {
 	}{{"supply", "总供水量", supply}, {"sales", "有效售水量", sales}, {"nonRevenuePct", "产销差率", nrw}, {"inflow", "污水进水量", inflow}, {"treated", "污水处理量", treated}, {"reuse", "再生水回用量", reuse}, {"tailwater", "尾水排江量", tailwater}, {"sewageSupplyRatioPct", "污供比", ratio}} {
 		items = append(items, gin.H{"key": x.key, "name": x.name, "value": x.v.Value, "unit": x.v.Unit, "source": x.v.Source, "basis": x.v.Basis})
 	}
-	resp.OK(c, gin.H{"items": items, "balance": gin.H{"supply": supply, "sales": sales, "inflow": inflow, "treated": treated, "reuse": reuse, "tailwater": tailwater, "residual": residual}, "supplyCapacity": supplyCapacity, "plantCount": len(plants), "supplyPlantCount": len(supPlants), "dmaCount": len(dmas), "missingPlantIds": missingPlants, "period": gin.H{"from": now.Add(-24 * time.Hour), "to": now}, "note": "指标读数未携带实测来源时标为 demo；设计能力及 DMA 参数推算标 estimated；容量不是实供水量。"})
+	resp.OK(c, gin.H{"source": "estimated", "items": items, "balance": gin.H{"supply": supply, "sales": sales, "inflow": inflow, "treated": treated, "reuse": reuse, "tailwater": tailwater, "residual": residual}, "supplyCapacity": supplyCapacity, "plantCount": len(plants), "supplyPlantCount": len(supPlants), "dmaCount": len(dmas), "missingPlantIds": missingPlants, "period": gin.H{"from": now.Add(-24 * time.Hour), "to": now}, "note": "指标读数未携带实测来源时标为 demo；设计能力及 DMA 参数推算标 estimated；容量不是实供水量。"})
 }
 
 func (h *H) t27OutfallTrace(c *gin.Context) {
-	id, ok := t27ID(c, "outfallId")
-	if !ok {
+	if !t27ScopeRequestAllowed(c, h.DB) {
 		return
 	}
 	ids := mw.Get(c).PlantIDs
@@ -256,6 +293,22 @@ func (h *H) t27OutfallTrace(c *gin.Context) {
 	if len(ids) == 0 || table == "" {
 		resp.Fail(c, 404, "排口不存在或无权访问")
 		return
+	}
+	id := uint(0)
+	if c.Query("outfallId") != "" {
+		var ok bool
+		id, ok = t27ID(c, "outfallId")
+		if !ok {
+			return
+		}
+	}
+	if id == 0 {
+		var first model.Outfall
+		if h.DB.Table(table).Where("plant_id IN ?", ids).Order("id").Take(&first).Error != nil {
+			resp.Fail(c, 404, "排口不存在或无权访问")
+			return
+		}
+		id = first.ID
 	}
 	var of model.Outfall
 	if h.DB.Table(table).Where("id = ? AND plant_id IN ?", id, ids).Take(&of).Error != nil {
@@ -334,7 +387,7 @@ func (h *H) t27OutfallTrace(c *gin.Context) {
 	if of.DryFlow {
 		score += 35
 	}
-	resp.OK(c, gin.H{"outfall": of, "source": "real", "score": t27Number(math.Min(100, score), "score", "model_est", "晴天出流35 + 高风险管段最多30 + 混接标记最多20 + 淤堵最多15；非污染责任判定"), "upstreamSegments": segmentClues, "householdClues": householdClues, "manholes": holeClues, "statistics": gin.H{"segments": len(segs), "highRiskSegments": high, "mixingSegments": mixed, "siltedSegments": silted, "manholes": len(holes), "households": len(households)}, "note": "仅同厂同片区；topology_upstream 有管网拓扑关联，其余为片区排查线索。"})
+	resp.OK(c, gin.H{"outfall": of, "source": "real", "nodes": holeClues, "paths": segmentClues, "trace": segmentClues, "score": t27Number(math.Min(100, score), "score", "model_est", "晴天出流35 + 高风险管段最多30 + 混接标记最多20 + 淤堵最多15；非污染责任判定"), "upstreamSegments": segmentClues, "householdClues": householdClues, "manholes": holeClues, "statistics": gin.H{"segments": len(segs), "highRiskSegments": high, "mixingSegments": mixed, "siltedSegments": silted, "manholes": len(holes), "households": len(households)}, "note": "仅同厂同片区；topology_upstream 有管网拓扑关联，其余为片区排查线索。"})
 }
 
 // Bound and quality-checked monitor readings are the real-time source. Archives
@@ -376,11 +429,24 @@ func t27FirstValue(m map[string]t27Value, keys ...string) t27Value {
 }
 
 func (h *H) t27PumpQH(c *gin.Context) {
-	id, ok := t27ID(c, "id")
-	if !ok {
+	if !t27ScopeRequestAllowed(c, h.DB) {
 		return
 	}
+	id := uint(0)
+	for _, key := range []string{"pumpId", "stationId", "id"} {
+		if c.Query(key) != "" {
+			var ok bool
+			id, ok = t27ID(c, key)
+			if !ok {
+				return
+			}
+			break
+		}
+	}
 	typ := c.Query("stationType")
+	if typ == "" {
+		typ = "drainage"
+	}
 	if typ != "supply" && typ != "drainage" {
 		resp.Fail(c, 400, "stationType 必须为 supply 或 drainage")
 		return
@@ -400,11 +466,18 @@ func (h *H) t27PumpQH(c *gin.Context) {
 			return
 		}
 		var p SupPumphouse
-		if h.DB.Scopes(t27SupplyScope(c)).Where("id = ?", id).Take(&p).Error != nil {
+		q := h.DB.Scopes(t27SupplyScope(c))
+		if id == 0 {
+			q = q.Order("id")
+		} else {
+			q = q.Where("id = ?", id)
+		}
+		if q.Take(&p).Error != nil {
 			resp.Fail(c, 404, "泵站不存在或无权访问")
 			return
 		}
 		name, status, target = p.Name, p.Status, "pumphouse"
+		id = p.ID
 		plantID = p.PlantID
 		count = 2
 		totalQ = float64(p.Households) * 0.06
@@ -416,11 +489,18 @@ func (h *H) t27PumpQH(c *gin.Context) {
 			return
 		}
 		var p model.PumpStation
-		if h.DB.Table(table).Where("id = ? AND plant_id IN ?", id, ids).Take(&p).Error != nil {
+		q := h.DB.Table(table).Where("plant_id IN ?", ids)
+		if id == 0 {
+			q = q.Order("id")
+		} else {
+			q = q.Where("id = ?", id)
+		}
+		if q.Take(&p).Error != nil {
 			resp.Fail(c, 404, "泵站不存在或无权访问")
 			return
 		}
 		name, status, target = p.Name, p.Status, "pump"
+		id = p.ID
 		plantID = p.PlantID
 		count = p.PumpCount
 		totalQ = p.Capacity
@@ -495,7 +575,7 @@ func (h *H) t27PumpQH(c *gin.Context) {
 	if *q.Value == 0 {
 		advice = "当前无流量，建议停机状态核验"
 	}
-	resp.OK(c, gin.H{"station": gin.H{"id": id, "stationType": typ, "name": name, "status": status}, "curve": curve, "curveSource": "hydraulic_model", "design": gin.H{"q": perPumpQ, "h": designH, "pumpCount": count, "source": designSource, "basis": "单泵参考设计；供水按户数和压差估算，排水按容量及前池液位估算，非厂家认证曲线"}, "operatingPoint": gin.H{"q": *q.Value, "h": *hv.Value, "efficiencyPct": math.Round(eta*100) / 100, "source": t27Combined(q.Source, hv.Source), "sources": gin.H{"q": q, "h": hv, "efficiencyPct": t27Number(eta, "%", "estimated", "由相对单泵流量计算，非实测效率")}}, "diagnosis": gin.H{"source": "hydraulic_model", "perPumpFlowM3h": perQ, "highEfficiencyRange": []float64{perPumpQ * 0.8, perPumpQ * 1.1}, "deviationPct": math.Round(deviation*100) / 100, "inHighEfficiencyZone": deviation == 0 && *q.Value > 0, "suggestedRunningPumps": suggested, "currentRunningPumps": running, "advice": advice, "operationalAction": "只读建议，不触发控制"}})
+	resp.OK(c, gin.H{"source": "hydraulic_model", "station": gin.H{"id": id, "stationType": typ, "name": name, "status": status}, "curve": curve, "curveSource": "hydraulic_model", "design": gin.H{"q": perPumpQ, "h": designH, "pumpCount": count, "source": designSource, "basis": "单泵参考设计；供水按户数和压差估算，排水按容量及前池液位估算，非厂家认证曲线"}, "operatingPoint": gin.H{"q": *q.Value, "h": *hv.Value, "efficiencyPct": math.Round(eta*100) / 100, "source": t27Combined(q.Source, hv.Source), "sources": gin.H{"q": q, "h": hv, "efficiencyPct": t27Number(eta, "%", "estimated", "由相对单泵流量计算，非实测效率")}}, "diagnosis": gin.H{"source": "hydraulic_model", "perPumpFlowM3h": perQ, "highEfficiencyRange": []float64{perPumpQ * 0.8, perPumpQ * 1.1}, "deviationPct": math.Round(deviation*100) / 100, "inHighEfficiencyZone": deviation == 0 && *q.Value > 0, "suggestedRunningPumps": suggested, "currentRunningPumps": running, "advice": advice, "operationalAction": "只读建议，不触发控制"}})
 }
 
 func t27Removal(in, out t27Value) t27Value {
@@ -512,11 +592,25 @@ func t27Interpolate(in, out t27Value, remaining float64) t27Value {
 }
 
 func (h *H) t27WWTPPID(c *gin.Context) {
-	id, ok := t27ID(c, "plantId")
-	if !ok {
+	if !t27ScopeRequestAllowed(c, h.DB) {
 		return
 	}
 	ids := mw.Get(c).PlantIDs
+	id := uint(0)
+	if c.Query("plantId") != "" {
+		var ok bool
+		id, ok = t27ID(c, "plantId")
+		if !ok {
+			return
+		}
+	}
+	if id == 0 {
+		if len(ids) == 0 {
+			resp.Fail(c, 404, "厂站不存在或无权访问")
+			return
+		}
+		id = ids[0]
+	}
 	if !t27Allowed(ids, id) || !t27Has(h.DB, &model.Plant{}) {
 		resp.Fail(c, 404, "厂站不存在或无权访问")
 		return
@@ -594,7 +688,11 @@ func (h *H) t27WWTPPID(c *gin.Context) {
 		}
 		nodes = append(nodes, gin.H{"id": i + 1, "name": name, "configured": len(nodeUnits) > 0, "units": nodeUnits, "parameters": parameters, "flow": flow, "cod": cod, "ammonia": nh, "codRemovalPct": t27Removal(codIn, cod), "ammoniaRemovalPct": t27Removal(nhIn, nh), "upstream": upstream, "downstream": downstream, "source": "estimated"})
 	}
-	resp.OK(c, gin.H{"plant": plant, "nodes": nodes, "loads": gin.H{"inflow": flow, "effluent": func() t27Value {
+	edges := make([]gin.H, 0, len(nodes)-1)
+	for i := 0; i < len(nodes)-1; i++ {
+		edges = append(edges, gin.H{"source": i + 1, "target": i + 2, "from": i + 1, "to": i + 2})
+	}
+	resp.OK(c, gin.H{"plant": plant, "nodes": nodes, "edges": edges, "links": edges, "loads": gin.H{"inflow": flow, "effluent": func() t27Value {
 		v := m["effluent"]
 		if v.Value == nil {
 			v = m["outflow"]
