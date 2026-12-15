@@ -29,6 +29,8 @@ function applyLowGpuRenderBudget(engine, maxPixels = 1_000_000) {
 export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}, series, onClose }) {
   const [engine, setEngine] = useState(null)
   const worldRef = useRef(null)
+  const cameraSnapshotRef = useRef(null)
+  const sceneReservoirIdRef = useRef(reservoir.id ?? null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [view, setView] = useState('all')
@@ -75,9 +77,18 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
 
   useEffect(() => {
     if (!engine) return undefined
+    const reservoirId = reservoir.id ?? null
+    const changedReservoir = sceneReservoirIdRef.current !== reservoirId
+    if (changedReservoir) {
+      sceneReservoirIdRef.current = reservoirId
+      cameraSnapshotRef.current = null
+      setView('reset')
+      setPatrol(false)
+    }
+    const savedView = !changedReservoir && cameraSnapshotRef.current?.reservoirId === reservoirId ? cameraSnapshotRef.current : null
     let alive = true
     engine._recordTiming?.('fix13g-reservoir-world-effect-enter')
-    const world = new ReservoirDamWorld(engine, worldProps)
+    const world = new ReservoirDamWorld(engine, { ...worldProps, initialView: savedView, onViewSnapshot: snapshot => { cameraSnapshotRef.current = snapshot } })
     worldRef.current = world
     setLoading(true)
     setLoadProgress(0)
@@ -129,7 +140,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       engineOpts={{ background: P.bg, clipping: true }}
       views={RESERVOIR_VIEWS}
       activeView={view}
-      onView={setView}
+      onView={key => { setView(key); worldRef.current?.onViewSelected(key) }}
       roofCut={roofCut}
       onRoofCut={setRoofCut}
       shellAlpha={shellAlpha}

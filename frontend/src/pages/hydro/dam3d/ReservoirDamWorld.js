@@ -30,6 +30,7 @@ const LOW_GPU_FRAME_MS = 1000 / 12
 
 export const RESERVOIR_VIEWS = Object.freeze({
   all: { name: '枢纽全景', position: new THREE.Vector3(150, 105, 165), target: new THREE.Vector3(0, 5, 0) },
+  reset: { name: '复位视角', position: new THREE.Vector3(150, 105, 165), target: new THREE.Vector3(0, 5, 0) },
   spillway: { name: '溢洪道闸门', position: new THREE.Vector3(54, 38, 42), target: new THREE.Vector3(0, 9, 0) },
   stilling: { name: '消力池泄洪', position: new THREE.Vector3(88, 28, 34), target: new THREE.Vector3(21, 3, 0) },
   corridor: { name: '大坝X光廊道', position: new THREE.Vector3(48, 19, 52), target: new THREE.Vector3(0, 8, 0) },
@@ -370,6 +371,13 @@ export class ReservoirDamWorld {
     if (!(engine instanceof TwinEngine)) throw new Error('ReservoirDamWorld requires a TwinEngine instance')
     this.engine = engine
     this.props = props
+    this.reservoirId = props.reservoir?.id ?? null
+    this.initialView = props.initialView?.reservoirId === this.reservoirId ? props.initialView : null
+    this.initialCamera = null
+    this.resetCamera = null
+    this.resetRequested = false
+    this.userSelectedView = false
+    this.boundsReady = false
     this.root = new THREE.Group()
     this.root.name = 'reservoir-dam-hub'
     this.root.visible = !engine.lowGpu
@@ -501,18 +509,30 @@ export class ReservoirDamWorld {
               this.engine.resume('reservoir-scene-assembly')
               this.engine.markActive(100)
               onProgress({ pct: 1 }, 0, 0.2)
-              this.loader = createSceneLoader(this.engine, this.root, [...modelTasks, detailTask], { onProgress: progress => onProgress(progress, 0.2, 0.8), onError: error => this.props.onLoadError?.(error), onMounted: prewarmAdded, onDone: () => { if (!this.disposed && !this.engine.disposed) this.props.onLoadProgress?.(1) } }).start()
+              this.loader = createSceneLoader(this.engine, this.root, [...modelTasks, detailTask], { onProgress: progress => onProgress(progress, 0.2, 0.8), onError: error => this.props.onLoadError?.(error), onMounted: prewarmAdded, onDone: () => {
+                if (this.disposed || this.engine.disposed) return
+                this.updateDefaultView()
+                this.props.onLoadProgress?.(1)
+              } }).start()
             }
           }
         })()
       } }).start()
     } else {
-      this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => onProgress(progress), onError: error => this.props.onLoadError?.(error) })
+      this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => onProgress(progress), onError: error => this.props.onLoadError?.(error), onDone: () => {
+        if (!this.disposed && !this.engine.disposed) this.updateDefaultView()
+      } })
     }
     this.syncState()
     this.installTick()
     this.engine.setViews(RESERVOIR_VIEWS)
-    this.engine.goView('all', true)
+    this.engine.animations.length = 0
+    if (this.initialView) {
+      this.engine.camera.position.copy(this.initialView.position)
+      this.engine.controls.target.copy(this.initialView.target)
+      this.engine.controls.update()
+    } else this.engine.goView('all', true)
+    this.initialCamera = { position: this.engine.camera.position.clone(), target: this.engine.controls.target.clone() }
     this.engine.refreshShadow?.()
     this.engine.markActive?.()
     this.engine._recordTiming?.('fix13g-reservoir-build-return', { duration: Math.round(performance.now() - buildStarted), lowGpu: this.engine.lowGpu })
@@ -612,6 +632,37 @@ export class ReservoirDamWorld {
   setShellOpacity(value) { this.engine.setShellOpacity(clamp(value, 0.12, 1)) }
   setClip(value) { this.engine.setClipY(value == null ? null : n(value)) }
   goView(key) { this.engine.goView(key) }
+  onViewSelected(key) {
+    if (key === 'all' || key === 'reset') this.resetView()
+    else { this.resetRequested = false; this.resetCamera = null; this.userSelectedView = true }
+  }
+  resetView() {
+    this.engine.goView('reset', true)
+    if (this.boundsReady || this.disposed) return
+    this.resetRequested = true
+    this.resetCamera = { position: this.engine.camera.position.clone(), target: this.engine.controls.target.clone() }
+  }
+  updateDefaultView() {
+    if (this.boundsReady || this.models.length < MODEL_IDS.length) return
+    const box = new THREE.Box3()
+    for (const model of this.models) box.expandByObject(model)
+    if (box.isEmpty()) return
+    const sphere = box.getBoundingSphere(new THREE.Sphere())
+    const camera = this.engine.camera
+    const verticalFov = THREE.MathUtils.degToRad(camera.fov || 45)
+    const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * Math.max(0.01, camera.aspect || 1))
+    const halfFov = Math.max(0.01, Math.min(verticalFov, horizontalFov) / 2)
+    const distance = Math.max(1, sphere.radius * 1.2 / Math.sin(halfFov))
+    const direction = new THREE.Vector3(150, 100, 165).normalize()
+    const position = sphere.center.clone().addScaledVector(direction, distance)
+    const target = sphere.center.clone()
+    const fittedView = { name: '枢纽全景', position, target }
+    this.engine.setViews({ ...RESERVOIR_VIEWS, all: fittedView, reset: { ...fittedView, name: '复位视角' } })
+    this.boundsReady = true
+    const baseline = this.resetRequested ? this.resetCamera : this.initialCamera
+    const shouldFit = (!this.initialView && !this.userSelectedView) || this.resetRequested
+    if (shouldFit && baseline && camera.position.distanceToSquared(baseline.position) < 1e-6 && this.engine.controls.target.distanceToSquared(baseline.target) < 1e-6) this.engine.goView('reset', true)
+  }
   startPatrol(onChange) {
     const keys = ['basin', 'spillway', 'stilling']
     const points = keys.map(key => {
@@ -625,10 +676,12 @@ export class ReservoirDamWorld {
   setLabelsVisible(visible) { this.engine.setLabelsVisible(visible) }
   dispose() {
     if (this.disposed) return
+    if (this.engine.camera && this.engine.controls) this.props.onViewSnapshot?.({ reservoirId: this.reservoirId, position: this.engine.camera.position.clone(), target: this.engine.controls.target.clone() })
     this.disposed = true
     cancelAnimationFrame(this.startFrame)
     if (this.lowGpuFrame != null) window.clearTimeout(this.lowGpuFrame); this.lowGpuFrame = null
     this.loader?.cancel()
+    this.engine.stopPatrol()
     this.engine.resume('reservoir-detail-prewarm')
     this.engine.resume('reservoir-scene-assembly')
     this.engine.setTick(null)

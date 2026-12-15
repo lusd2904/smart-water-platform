@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b()
 }
 
 async function checkT26Fix9() {
@@ -272,7 +272,7 @@ async function checkT26Fix13e() {
   requireMatch(dispatch, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('dispatch-scene-assembly'\); engine\.markActive\(100\)/, '调度预热失败后仍然显形并恢复引擎')
   requireMatch(levee, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('levee-scene-assembly'\); engine\.markActive\(100\); loaderReadyRef\.current = true; setLoadProgress\(1\)/, '堤防预热失败后仍然显形并推进进度')
   requireMatch(world, /finally \{[\s\S]*?if \(!this\.disposed && !this\.engine\.disposed\) \{[\s\S]*?this\.root\.visible = true[\s\S]*?this\.engine\.resume\('reservoir-scene-assembly'\)[\s\S]*?this\.engine\.markActive\(100\)[\s\S]*?onProgress\(\{ pct: 1 \}, 0, 0\.2\)[\s\S]*?createSceneLoader\(this\.engine, this\.root, \[\.\.\.modelTasks, detailTask\]/, '水库占位预热失败后仍然显形、恢复调度并继续渐进加载')
-  requireMatch(world, /onDone: \(\) => \{ if \(!this\.disposed && !this\.engine\.disposed\) this\.props\.onLoadProgress\?\.\(1\) \}/, '水库详情渐进加载完成后仍然推进到 100%')
+  requireMatch(world, /onDone: \(\) => \{[\s\S]*?this\.updateDefaultView\(\)[\s\S]*?this\.props\.onLoadProgress\?\.\(1\)/, '水库详情渐进加载完成后按真实模型包围盒更新默认视角并推进到 100%')
 
   class MockNode {
     constructor({ visible = true, material = null, light = false, instanced = false, instanceColor = false } = {}) {
@@ -959,4 +959,24 @@ async function checkT26Fix14a() {
   requireMatch(pump, /mountLowGpuScene\(this\.engine, tasks[\s\S]*onDone:/, '泵站模型批次汇总后预热再显示')
   requireMatch(secondary, /mountLowGpuScene\(engine, tasks, options\)/, '二供模型批次汇总后预热再显示')
   return 'T26-FIX-14a：泵站、雨量场与二供 lowGpu 装配及渐进准备结构检查通过'
+}
+
+async function checkT26Fix17b() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [page, world] = await Promise.all([
+    read('src/pages/hydro/dam3d/ReservoirDam3D.jsx'),
+    read('src/pages/hydro/dam3d/ReservoirDamWorld.js'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-17b 不变量失败：' + label) }
+  requireMatch(page, /cameraSnapshotRef = useRef\(null\)[\s\S]*?changedReservoir[\s\S]*?cameraSnapshotRef\.current = null[\s\S]*?initialView: savedView/, '同水库重建保存当前相机，不同水库清除快照')
+  requireMatch(page, /onViewSnapshot: snapshot => \{ cameraSnapshotRef\.current = snapshot \}[\s\S]*?onView=\{key => \{ setView\(key\); worldRef\.current\?\.onViewSelected\(key\) \}\}/, '页面传递销毁时的相机快照并接收复位操作')
+  requireMatch(world, /this\.engine\.camera\.position\.copy\(this\.initialView\.position\)[\s\S]*?this\.engine\.controls\.target\.copy\(this\.initialView\.target\)/, '重建时同时恢复相机位置和 OrbitControls target')
+  requireMatch(world, /this\.props\.onViewSnapshot\?\.\(\{ reservoirId: this\.reservoirId, position: this\.engine\.camera\.position\.clone\(\), target: this\.engine\.controls\.target\.clone\(\) \}\)/, '销毁 World 前快照当前相机和 target')
+  requireMatch(world, /updateDefaultView\(\) \{[\s\S]*?new THREE\.Box3\(\)[\s\S]*?box\.expandByObject\(model\)[\s\S]*?camera\.aspect[\s\S]*?this\.engine\.setViews\(\{ \.\.\.RESERVOIR_VIEWS, all: fittedView, reset:/, '完成后按真实模型包围盒和视口比例更新默认视角与复位视角')
+  requireMatch(world, /onMounted: prewarmAdded,[\s\S]*?onDone: \(\) => \{[\s\S]*?this\.updateDefaultView\(\)/, '低显卡逐模型预热完成后才计算最终包围盒')
+  requireMatch(world, /mountProgressive\(tasks,[\s\S]*?onDone: \(\) => \{[\s\S]*?this\.updateDefaultView\(\)/, '常规画质全部渐进任务完成后更新默认视角')
+  const tick = world.slice(world.indexOf('  installTick()'), world.indexOf('  setProps(props)'))
+  if (tick.includes('updateDefaultView')) throw new Error('T26-FIX-17b 不变量失败：包围盒取景不得在每帧计算')
+  requireMatch(world, /engine\.animations\.length = 0[\s\S]*?this\.engine\.stopPatrol\(\)/, '场景重建时清理旧镜头动画和巡检定时器')
+  return 'T26-FIX-17b：水库重建视角保留、跨水库复位与真实模型包围盒取景检查通过'
 }
