@@ -2,8 +2,10 @@ package handler
 
 import (
 	"math"
+	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"time"
 
 	mw "swplatform/internal/middleware"
@@ -35,7 +37,60 @@ func t27NrwScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 	}
 }
 
+func t27NrwRequestedID(c *gin.Context, key string) (uint, bool) {
+	raw := c.Query(key)
+	if raw == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || id == 0 {
+		resp.Fail(c, http.StatusForbidden, "无权访问请求的数据范围")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+func t27NrwHasID(ids []uint, id uint) bool {
+	for _, allowed := range ids {
+		if allowed == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *H) t27NrwAudit(c *gin.Context) {
+	sc := mw.Get(c)
+	dmaID, ok := t27NrwRequestedID(c, "dmaId")
+	if !ok {
+		return
+	}
+	plantID, ok := t27NrwRequestedID(c, "plantId")
+	if !ok {
+		return
+	}
+	orgID, ok := t27NrwRequestedID(c, "orgId")
+	if !ok {
+		return
+	}
+	headerOrgID, ok := t27NrwRequestedHeaderID(c, "X-Org-ID")
+	if !ok {
+		return
+	}
+	if (plantID != 0 && !t27NrwHasID(sc.PlantIDs, plantID)) ||
+		(orgID != 0 && orgID != sc.Org.ID) ||
+		(headerOrgID != 0 && headerOrgID != sc.Org.ID) {
+		resp.Fail(c, http.StatusForbidden, "无权访问请求的数据范围")
+		return
+	}
+	if raw := c.GetHeader("X-Org-ID"); raw != "" {
+		// The authentication middleware resolves X-Org-ID to the active org scope.
+		// Direct handler invocations must enforce the same boundary.
+		if headerOrgID != sc.Org.ID {
+			resp.Fail(c, http.StatusForbidden, "无权访问请求的数据范围")
+			return
+		}
+	}
 	day := supToday().AddDate(0, 0, -1)
 	if raw := c.Query("date"); raw != "" {
 		parsed, err := time.ParseInLocation("2006-01-02", raw, time.Local)
@@ -48,8 +103,19 @@ func (h *H) t27NrwAudit(c *gin.Context) {
 
 	scope := t27NrwScope(c)
 	var dmas []SupDma
-	if err := h.DB.Scopes(scope).Order("id").Find(&dmas).Error; err != nil {
+	dmaQuery := h.DB.Scopes(scope)
+	if plantID != 0 {
+		dmaQuery = dmaQuery.Where("plant_id = ?", plantID)
+	}
+	if dmaID != 0 {
+		dmaQuery = dmaQuery.Where("id = ?", dmaID)
+	}
+	if err := dmaQuery.Order("id").Find(&dmas).Error; err != nil {
 		resp.Fail(c, 500, "读取 DMA 失败")
+		return
+	}
+	if dmaID != 0 && len(dmas) == 0 {
+		resp.Fail(c, http.StatusForbidden, "无权访问请求的数据范围")
 		return
 	}
 	var exts []SupDmaExt
@@ -170,6 +236,7 @@ func (h *H) t27NrwAudit(c *gin.Context) {
 	}
 	resp.OK(c, gin.H{
 		"date": day.Format("2006-01-02"), "unit": "m³/d", "dmas": rows, "dispatchPriority": queue,
+		"source": gin.H{"registeredSupplyM3d": "estimated_dma_model", "legalBilledM3d": "estimated_dma_model", "balance": "estimated_iwa_balance", "physicalLossM3d": "estimated_mnf_net_flow_capped_to_balance"},
 		"balance": gin.H{"registeredSupplyM3d": supR(totalSupply, 1), "legalBilledM3d": supR(totalBilled, 1),
 			"freePublicM3d": supR(totalFreeRegistered, 1), "apparentLossM3d": supR(totalApparent, 1),
 			"freeUnmeteredM3d": supR(totalFreeUnmetered, 1), "physicalLossM3d": supR(totalPhysical, 1), "closureDiffM3d": supR(totalGap, 1),
@@ -177,6 +244,19 @@ func (h *H) t27NrwAudit(c *gin.Context) {
 		"method":             "IWA 水平衡：供水量=合法用水（收费+免费注册+免费未计量）+表观漏损+真实物理漏损；CJJ 92-2016 评定详见分区结果。MNF 为 02:00–04:00 最小流量扣除夜间合法用水并按 24 小时折算，物理漏损受水平衡剩余量约束。表观漏损含闭合调节量并单独披露，避免伪精确拆分。物理漏损管控阈值按≤10%优、≤12%良、其余待整治，属本接口排序口径。",
 		"economicAssumption": gin.H{"unitWaterValueYuanM3": t27WaterValueYuanM3, "source": "estimated_assumption"},
 	})
+}
+
+func t27NrwRequestedHeaderID(c *gin.Context, key string) (uint, bool) {
+	raw := c.GetHeader(key)
+	if raw == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || id == 0 {
+		resp.Fail(c, http.StatusForbidden, "无权访问请求的数据范围")
+		return 0, false
+	}
+	return uint(id), true
 }
 
 func t27NrwNonnegative(v float64) float64 {

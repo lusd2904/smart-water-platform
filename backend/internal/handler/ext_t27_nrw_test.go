@@ -51,9 +51,16 @@ func t27TestRouter(db *gorm.DB, plantIDs []uint, path string) *gin.Engine {
 }
 
 func t27Response(t *testing.T, r *gin.Engine) (int, map[string]any) {
+	return t27NRWAuditRequest(t, r, "/api/t27/supply/nrw-audit?date=2026-12-14", "")
+}
+
+func t27NRWAuditRequest(t *testing.T, r *gin.Engine, path, orgHeader string) (int, map[string]any) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	wreq := httptest.NewRequest("GET", "/api/t27/supply/nrw-audit?date=2026-12-14", nil)
+	wreq := httptest.NewRequest("GET", path, nil)
+	if orgHeader != "" {
+		wreq.Header.Set("X-Org-ID", orgHeader)
+	}
 	r.ServeHTTP(w, wreq)
 	var body map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -92,6 +99,9 @@ func TestT27NrwBalanceAndOrgScope(t *testing.T) {
 		t.Fatalf("unexpected response: status=%d body=%v", code, body)
 	}
 	data := body["data"].(map[string]any)
+	if source, ok := data["source"].(map[string]any); !ok || source["balance"] == nil {
+		t.Fatalf("missing top-level source contract: %v", data["source"])
+	}
 	rows := data["dmas"].([]any)
 	if len(rows) != 1 {
 		t.Fatalf("organization scope should expose one DMA; got %d", len(rows))
@@ -130,6 +140,28 @@ func TestT27NrwEmptyDBAndDeniedScope(t *testing.T) {
 			t.Fatalf("missing plant scope must deny access: status=%d rows=%s", code, strings.TrimSpace(wrapJSON(rows)))
 		}
 	})
+}
+
+func TestT27NrwRejectsCrossOrganizationSelectors(t *testing.T) {
+	db := t27NrwTestDB(t)
+	dma := SupDma{SupOrgRef: SupOrgRef{PlantID: 2, OrgPath: "/1/3/20/"}, Code: "FOREIGN", Name: "越权分区", Legit: 1000, Leak: 20}
+	if err := db.Create(&dma).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := t27TestRouter(db, []uint{1}, "/1/2/")
+	for _, tc := range []struct {
+		name, path, header string
+	}{{"dmaId", "/api/t27/supply/nrw-audit?dmaId=1", ""},
+		{"plantId", "/api/t27/supply/nrw-audit?plantId=2", ""},
+		{"orgId", "/api/t27/supply/nrw-audit?orgId=3", ""},
+		{"X-Org-ID", "/api/t27/supply/nrw-audit", "3"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, _ := t27NRWAuditRequest(t, router, tc.path, tc.header)
+			if code != 403 && code != 404 {
+				t.Fatalf("cross-organization selector must be denied, got HTTP %d", code)
+			}
+		})
+	}
 }
 
 func TestT27NrwEconomicPriorityAndReadOnly(t *testing.T) {
