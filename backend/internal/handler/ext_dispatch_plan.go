@@ -84,7 +84,7 @@ func (h *H) t29d3RegisterRoutes(a *gin.RouterGroup) {
 	dr.POST("/plans/:id/draft", h.t29d3GenerateDraftByID)
 
 	// 业务端（/biz）方案编制、版本管理、会签与审批
-	b := a.Group("/biz", h.bizLoad())
+	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
 	g := b.Group("/order", bizMenuGuard("order"))
 	bizR(g, http.MethodGet, "/dispatch/plans", "调度方案列表", h.t29d3PlanList)
 	bizR(g, http.MethodGet, "/dispatch/plans/:id", "调度方案详情", h.t29d3PlanDetail)
