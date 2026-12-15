@@ -169,11 +169,25 @@ const FL = 0.3, TOP = 1.9, WL = 1.5          // 渠底 / 墙顶 / 水位
 const Z0 = -1.5, Z1 = 0.3, ZC = (Z0 + Z1) / 2, WT = 0.3
 const XI0 = -9.2, XI1 = -7.2, XU1 = 3.0, XW = 3.6, XF0 = 3.9, XF1 = 8.9
 const BANKS = [-4.6, -1.6], NMOD = 6, NLAMP = 8, LAMP_L = 1.55
+function t293d01Builder(lowGpu) {
+  const builder = new PartBuilder(), add = builder.add
+  builder.add = function (geometry, ...args) {
+    if (lowGpu) {
+      const p = geometry.parameters
+      if (geometry.type === 'CylinderGeometry') geometry = new THREE.CylinderGeometry(p.radiusTop, p.radiusBottom, p.height, Math.max(4, Math.floor(p.radialSegments * 0.32)), 1, p.openEnded, p.thetaStart, p.thetaLength)
+      else if (geometry.type === 'SphereGeometry') geometry = new THREE.SphereGeometry(p.radius, Math.max(4, Math.floor(p.widthSegments * 0.32)), Math.max(3, Math.floor(p.heightSegments * 0.32)), p.phiStart, p.phiLength, p.thetaStart, p.thetaLength)
+      else if (geometry.type === 'TorusGeometry') geometry = new THREE.TorusGeometry(p.radius, p.tube, 3, Math.max(6, Math.floor(p.tubularSegments * 0.32)), p.arc)
+    }
+    return add.call(this, geometry, ...args)
+  }
+  return builder
+}
 
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
-  const pb = new PartBuilder()
-  const rp = new PartBuilder()
+  const lowGpu = Boolean(opts.lowGpu || opts.engine?.lowGpu || opts.lowEnd)
+  const pb = t293d01Builder(lowGpu)
+  const rp = t293d01Builder(lowGpu)
   const roof = new THREE.Group(); roof.name = 'roof'; roof.userData.roof = true; group.add(roof)
   const C = M.concrete, CD = M.concreteDark
   const ss = std(P.stainless, 0.28, 0.75)
@@ -234,9 +248,22 @@ export function build(opts = {}) {
   plate(group, 'UV PDC', px + 0.41, TOP + 0.75, ZC, 0.9, 0.22, Math.PI / 2, { bg: C.labelBg, color: C.labelChem })
   // 电缆桥架：PDC → 控制柜区
   pipeRun(pb, [[px, TOP + 1.0, Z1 + 0.6], [px, TOP + 1.0, 2.0], [px, 0.5, 2.0]], 0.06, M.darkGray, 8)
-  // 固定溢流堰（水位控制）+ 放空阀
-  pb.boxC(0.12, WL - FL - 0.08, Z1 - Z0, XU1 + 0.25, FL + (WL - FL - 0.08) / 2, ZC, ss)
-  pb.boxC(0.06, 0.06, Z1 - Z0, XU1 + 0.3, WL - 0.05, ZC, ss)
+  // 电动丝杠可调液位控制堰 + 放空阀
+  const weirX = XU1 + 0.25
+  // 导槽框架、偏转堰板和丝杠启闭器构成可调液位控制堰。
+  for (const z of [Z0 + 0.06, Z1 - 0.06]) {
+    pb.boxC(0.12, WL - FL + 0.2, 0.12, weirX, FL + (WL - FL + 0.2) / 2, z, ss)
+    pb.boxC(0.16, 0.12, 0.18, weirX, WL + 0.12, z, M.darkGray)
+  }
+  pb.boxC(0.1, 0.16, Z1 - Z0 - 0.12, weirX, FL + 0.1, ZC, M.darkGray)
+  pb.boxC(0.1, 0.12, Z1 - Z0 - 0.12, weirX, WL - 0.02, ZC, ss)
+  pb.boxC(0.12, WL - FL - 0.1, Z1 - Z0 - 0.18, weirX, FL + (WL - FL - 0.1) / 2, ZC, ss, 0, 0, -0.22)
+  pipe(pb, [weirX, WL + 0.08, ZC], [weirX, TOP + 0.86, ZC], 0.045, M.steel, lowGpu ? 6 : 10)
+  pb.cyl(0.16, 0.24, weirX, TOP + 0.82, ZC, M.motorBlue, lowGpu ? 8 : 14)
+  pb.add(new THREE.TorusGeometry(0.15, 0.018, lowGpu ? 4 : 6, lowGpu ? 12 : 20), M.yellow, weirX, TOP + 0.98, ZC, Math.PI / 2, 0, 0)
+  // 下游跌水消能坎与短挡板。
+  pb.boxC(0.3, 0.24, Z1 - Z0 - 0.16, weirX + 0.5, FL + 0.12, ZC, CD)
+  for (const z of [-0.42, 0, 0.42]) pb.boxC(0.16, 0.38, 0.08, weirX + 0.72, FL + 0.32, ZC + z, ss)
   valve(pb, [XU1 + 0.25, FL + 0.25, Z0 - WT - 0.4], 'z', 0.1, M.pipeBlue, M.red, { act: 'wheel' })
   // 汇水渠（堰后跌水）
   pb.box(XF0 - XU1 - 0.4, 0.3, Z1 - Z0, (XU1 + 0.4 + XF0) / 2, FL - 0.25, ZC, CD)
@@ -257,6 +284,14 @@ export function build(opts = {}) {
   pb.boxC(0.06, 0.06, 1.2, lgx, TOP + 0.5, Z1 - 0.3, M.steel); pb.cyl(0.04, 0.5, lgx, TOP + 0.25, Z1 + 0.25, M.steel, 8)
   pb.cyl(0.07, 0.2, lgx, TOP + 0.38, ZC, M.ivory, 16)
   pb.boxC(0.25, 0.32, 0.12, lgx, TOP + 0.75, Z1 + 0.35, M.ivory); pb.boxC(0.16, 0.08, 0.01, lgx, TOP + 0.8, Z1 + 0.415, M.screen)
+  // UVI 在线紫外强度计：防水接线盒、穿墙探头和浸没式光强头。
+  const uviX = XU1 - 0.35, uviZ = Z1 + 0.72, uviProbeZ = Z1 - 0.22
+  pb.boxC(0.48, 0.38, 0.24, uviX, TOP + 0.38, uviZ, frpBox)
+  pb.boxC(0.3, 0.16, 0.014, uviX, TOP + 0.4, uviZ + 0.13, M.screen)
+  pb.boxC(0.12, 0.06, uviZ - uviProbeZ, uviX, TOP + 0.02, (uviZ + uviProbeZ) / 2, ss)
+  pipeRun(pb, [[uviX, TOP + 0.2, uviZ], [uviX, TOP + 0.2, uviProbeZ], [uviX, WL - 0.12, uviProbeZ]], 0.035, ss, lowGpu ? 5 : 8)
+  pb.cyl(0.065, 0.12, uviX, WL - 0.13, uviProbeZ, M.uvGlow, lowGpu ? 6 : 12)
+  pipe(pb, [uviX + 0.2, TOP + 0.2, uviZ], [px, TOP + 0.95, Z1 + 0.6], 0.018, M.darkGray, lowGpu ? 5 : 8)
   // 出水
   pipeRun(pb, [[XF1, 0.65, ZC], [XF1 + 0.9, 0.65, ZC]], 0.38, M.pipeGray, 18)
   pb.box(0.3, TOP - 0.3, Z1 - Z0 + 2 * WT, XF1 + 0.15, 0.3, ZC, C)
@@ -276,21 +311,33 @@ export function build(opts = {}) {
   }
   stairs(pb, XI0 - 0.2 - 0.25 * Math.ceil(TOP / 0.2), Z0 - WT - 0.5, TOP, 0.9, M.grating, { dir: 1, axis: 'x' })
   // 模块检修吊架（单臂吊）
-  pb.cyl(0.08, 2.6, -3.1, TOP + 1.3, Z0 - WT - 0.85, M.yellow, 12)
+  pb.cyl(0.08, 2.6, -3.1, TOP + 1.3, Z0 - WT - 0.85, M.yellow, lowGpu ? 6 : 12)
   pb.boxC(1.6, 0.14, 0.14, -3.1, TOP + 2.55, Z0 - WT - 0.2, M.yellow, 0, Math.PI / 2, 0)
   pb.boxC(0.2, 0.25, 0.2, -3.1, TOP + 2.35, ZC - 0.5, M.darkGray); pipe(pb, [-3.1, TOP + 2.2, ZC - 0.5], [-3.1, TOP + 1.2, ZC - 0.5], 0.01, M.steel, 4)
+  pb.boxC(3.8, 0.12, 0.12, (BANKS[0] + BANKS[1]) / 2, TOP + 2.75, ZC, ss)
+  for (const bx of BANKS) {
+    pb.boxC(0.64, 0.2, 0.2, bx, TOP + 2.62, ZC, M.darkGray)
+    pb.cyl(0.09, 0.18, bx, TOP + 2.42, ZC, M.motorBlue, lowGpu ? 6 : 10)
+    for (const z of [Z0 - 0.16, Z1 + 0.16]) pipe(pb, [bx - 0.82, 0.78, z], [bx + 0.82, 0.78, z], 0.025, ss, lowGpu ? 5 : 8)
+    // 电动葫芦链条与吊钩垂至模块横梁。
+    for (const dx of [-0.06, 0.06]) pipe(pb, [bx + dx, TOP + 2.4, ZC], [bx + dx, TOP + 1.2, ZC], 0.012, M.darkGray, 5)
+    pb.add(new THREE.TorusGeometry(0.09, 0.018, 5, lowGpu ? 8 : 12), M.yellow, bx, TOP + 1.16, ZC, Math.PI / 2, 0, 0)
+  }
   // 维修清洗槽（备用模块存放）
   pb.box(1.9, 0.7, 0.5, -6.0, 0, 2.35, ss)
 
   // ── 控制柜区（+Z 侧地面） ──
   pb.box(6.4, 0.15, 1.4, -0.4, 0, 2.2, M.concreteLight)
-  for (let i = 0; i < 3; i++) { const x = -2.3 + i * 0.95; pb.add(roundedBoxGeo(0.9, 2.0, 0.6, 0.03), M.ivory, x, 1.15, 2.25); pb.boxC(0.82, 1.9, 0.01, x, 1.15, 1.94, M.gray); for (let k = 0; k < 4; k++) pb.boxC(0.6, 0.04, 0.01, x, 0.4 + k * 0.08, 1.93, M.darkGray) }
+  for (let i = 0; i < 3; i++) { const x = -2.3 + i * 0.95; pb.add(roundedBoxGeo(0.9, 2.0, 0.6, 0.03), M.ivory, x, 1.15, 2.25); pb.boxC(0.82, 1.9, 0.01, x, 1.15, 1.94, M.gray); for (let k = 0; k < 4; k++) pb.boxC(0.6, 0.04, 0.01, x, 0.4 + k * 0.08, 1.93, M.darkGray); for (let k = 0; k < (lowGpu ? 3 : 7); k++) pb.boxC(0.54, 0.022, 0.018, x, 1.45 + k * 0.055, 1.92, ss) }
   plate(group, '镇流器柜', -1.35, 2.0, 1.93, 1.6, 0.25, Math.PI, { bg: C.labelBg })
   // SCC 系统控制中心（带触摸屏 + 三色灯）
   const lamps = controlBox(pb, group, 1.3, 0.15, 2.25, Math.PI, { w: 0.9, h: 1.7, d: 0.45, legs: false })
   // 清洗气动站（空压机箱）
   pb.add(roundedBoxGeo(1.0, 0.9, 0.7, 0.05), std(P.blue, 0.45, 0.2), 2.6, 0.6, 2.2)
   pipeRun(pb, [[2.6, 1.05, 1.9], [2.6, TOP + 0.95, 1.9], [BANKS[1], TOP + 0.95, 1.9], [BANKS[1], TOP + 0.95, Z1 + 0.5]], 0.025, M.steel, 6)
+  const uviProbe = new THREE.Group(); uviProbe.name = 'UVI 紫外光强传感器'; uviProbe.position.set(uviX, 0, 0)
+  const uviHit = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.2, uviZ - uviProbeZ + 0.3), new THREE.MeshBasicMaterial({ visible: false }))
+  uviHit.position.set(0, TOP + 0.16, (uviZ + uviProbeZ) / 2); uviHit.name = uviProbe.name; uviProbe.add(uviHit); group.add(uviProbe)
   pb.build(group)
 
   // ── 水面（紫外渠清水，低不透明度以透见灯管） ──
@@ -309,13 +356,13 @@ export function build(opts = {}) {
   const fallMat = waterMat(C.effluentHi, 0.6, 'rgba(255,255,255,0.6)'); fallMat.side = THREE.DoubleSide; fallMat.map.repeat.set(3, 1)
   const fall = new THREE.Mesh(new THREE.PlaneGeometry(Z1 - Z0, WL - FL - 0.2), fallMat); fall.rotation.y = Math.PI / 2; fall.position.set(XU1 + 0.38, (WL + FL) / 2 - 0.05, ZC); group.add(fall)
 
-  // ── 紫外灯模块组（每组 7 模块 × 8 灯） ──
+  // ── 紫外灯模块组（2 组 × 6 模块 × 8 灯） ──
   const banks = [], wipers = [], glowMats = []
   BANKS.forEach((bx, bi) => {
     const bank = new THREE.Group(); bank.name = `${bi + 1}#紫外灯模块组`
-    const bp = new PartBuilder()
-    const glow = new THREE.MeshStandardMaterial({ color: P.uvLamp, emissive: P.uvEmissive, emissiveIntensity: 3.6, roughness: 0.12, toneMapped: false })
-    const sleeve = new THREE.MeshStandardMaterial({ color: 0xf6f3ff, emissive: P.uvEmissive, emissiveIntensity: 0.65, roughness: 0.03, metalness: 0.02, transparent: true, opacity: 0.34, depthWrite: false, toneMapped: false })
+    const bp = t293d01Builder(lowGpu)
+    const glow = new THREE.MeshStandardMaterial({ color: P.uvLamp, emissive: P.uvEmissive, emissiveIntensity: lowGpu ? 1.4 : 3.6, roughness: 0.12, toneMapped: false })
+    const sleeve = new THREE.MeshStandardMaterial({ color: 0xf6f3ff, emissive: P.uvEmissive, emissiveIntensity: 0.35, roughness: 0.03, metalness: 0.02, transparent: true, opacity: 0.34, depthWrite: false, toneMapped: false })
     const lampGeo = [], sleeveGeo = []
     for (let m = 0; m < NMOD; m++) {
       const z = Z0 + 0.13 + m * (Z1 - Z0 - 0.26) / (NMOD - 1)
@@ -332,27 +379,48 @@ export function build(opts = {}) {
       // 灯管 8 支（竖向排列）
       for (let k = 0; k < NLAMP; k++) {
         const y = FL + 0.25 + k * 0.105
-        const lg = new THREE.CylinderGeometry(0.017, 0.017, LAMP_L - 0.06, 8); lg.rotateZ(Math.PI / 2); lg.translate(0, y, z); lampGeo.push(lg)
-        const sg = new THREE.CylinderGeometry(0.024, 0.024, LAMP_L, 10); sg.rotateZ(Math.PI / 2); sg.translate(0, y, z); sleeveGeo.push(sg)
+        const segments = lowGpu ? 4 : 8
+        const lg = new THREE.CylinderGeometry(0.017, 0.017, LAMP_L - 0.06, segments); lg.rotateZ(Math.PI / 2); lg.translate(0, y, z); lampGeo.push(lg)
+        const sg = new THREE.CylinderGeometry(0.024, 0.024, LAMP_L, lowGpu ? 6 : 10); sg.rotateZ(Math.PI / 2); sg.translate(0, y, z); sleeveGeo.push(sg)
+        bp.add(new THREE.CylinderGeometry(0.04, 0.04, 0.06, lowGpu ? 6 : 10), ss, -LAMP_L / 2, y, z, 0, 0, Math.PI / 2)
+        bp.add(new THREE.CylinderGeometry(0.04, 0.04, 0.06, lowGpu ? 6 : 10), ss, LAMP_L / 2, y, z, 0, 0, Math.PI / 2)
+        bp.add(new THREE.CylinderGeometry(0.012, 0.012, 0.12, lowGpu ? 4 : 8), M.uvGlow, 0, y, z, 0, 0, Math.PI / 2)
       }
     }
+    // 每组灯架两侧固定导向杆与清洗气缸，刮环架沿套管往复。
+    bp.cyl(0.035, LAMP_L + 0.12, 0, 0.82, Z0 + 0.03, ss, lowGpu ? 5 : 10, 0, 0, Math.PI / 2)
+    bp.cyl(0.035, LAMP_L + 0.12, 0, 1.62, Z1 - 0.03, ss, lowGpu ? 5 : 10, 0, 0, Math.PI / 2)
+    bp.cyl(0.095, 0.42, -LAMP_L / 2 - 0.24, 1.23, ZC, M.motorBlue, lowGpu ? 5 : 10, 0, 0, Math.PI / 2)
     bp.build(bank)
+    // 灯管几何已烘焙坐标，合并时保留变换，不再重新降段。
     const mergeTo = (geos, mat) => { const p = new PartBuilder(); geos.forEach(g => p.add(g, mat)); const tg = new THREE.Group(); p.build(tg, { cloneMaterials: false, shadow: false }); const m = tg.children[0]; bank.add(m); return m }
     mergeTo(lampGeo, glow); const sl = mergeTo(sleeveGeo, sleeve); sl.renderOrder = 3
     // 自动清洗刮环（随气缸往复）
-    const wip = new THREE.Group(); const wp = new PartBuilder()
-    for (let m = 0; m < NMOD; m++) { const z = Z0 + 0.13 + m * (Z1 - Z0 - 0.26) / (NMOD - 1); wp.boxC(0.05, NLAMP * 0.105 + 0.06, 0.07, 0, FL + 0.25 + (NLAMP - 1) * 0.105 / 2, z, M.darkGray); for (let k = 0; k < NLAMP; k++) wp.add(new THREE.TorusGeometry(0.03, 0.009, 5, 10), M.darkGray, 0, FL + 0.25 + k * 0.105, z, 0, Math.PI / 2, 0) }
+    const wip = new THREE.Group(); const wp = t293d01Builder(lowGpu)
+    for (let m = 0; m < NMOD; m++) { const z = Z0 + 0.13 + m * (Z1 - Z0 - 0.26) / (NMOD - 1); wp.boxC(0.05, NLAMP * 0.105 + 0.06, 0.07, 0, FL + 0.25 + (NLAMP - 1) * 0.105 / 2, z, M.darkGray); for (let k = 0; k < NLAMP; k++) wp.add(new THREE.TorusGeometry(0.03, 0.009, lowGpu ? 4 : 5, lowGpu ? 6 : 10), M.darkGray, 0, FL + 0.25 + k * 0.105, z, 0, Math.PI / 2, 0) }
+    wp.boxC(0.075, 0.075, Z1 - Z0, 0, 1.62, ZC, ss)
+    for (const z of [Z0 + 0.03, Z1 - 0.03]) wp.boxC(0.1, 0.5, 0.06, 0, 1.37, z, ss)
+    // 双导杆、驱动气缸和压缩空气螺旋软管与同步刮环架连接。
+    const hosePoints = []
+    for (let h = 0; h <= (lowGpu ? 12 : 24); h++) { const f = h / (lowGpu ? 12 : 24), a = f * Math.PI * 8; hosePoints.push(new THREE.Vector3(-LAMP_L / 2 - 0.48 + f * 0.44, 1.23 + Math.cos(a) * 0.1, ZC + Math.sin(a) * 0.1)) }
+    const hose = new THREE.CatmullRomCurve3(hosePoints)
+    wp.add(new THREE.TubeGeometry(hose, lowGpu ? 18 : 36, 0.018, lowGpu ? 4 : 6, false), M.pipeBlue)
     wp.build(wip); bank.add(wip); wipers.push(wip)
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, lowGpu ? 5 : 10), ss.clone())
+    rod.rotation.z = Math.PI / 2; rod.position.set(-0.5, 1.23, ZC); rod.userData.noPick = true; bank.add(rod)
+    wip.userData.t293d01Rod = rod
     bank.position.x = bx; group.add(bank); banks.push(bank); glowMats.push(glow)
   })
   // 紫外光照射效果（渠内淡紫光晕）
-  const haloMat = new THREE.MeshBasicMaterial({ color: P.uvHalo, transparent: true, opacity: 0.62, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const haloMat = new THREE.MeshBasicMaterial({ color: P.uvHalo, transparent: true, opacity: lowGpu ? 0.2 : 0.62, depthWrite: false, blending: lowGpu ? THREE.NormalBlending : THREE.AdditiveBlending, toneMapped: false })
   const halo = new THREE.Mesh(new THREE.BoxGeometry(BANKS[1] - BANKS[0] + LAMP_L + 0.5, WL - FL + 0.15, Z1 - Z0 + 0.05), haloMat)
   halo.position.set((BANKS[0] + BANKS[1]) / 2, (WL + FL) / 2, ZC); halo.renderOrder = 1; group.add(halo)
-  const uvLight = new THREE.PointLight(P.uvLight, 10, 8, 1.4); uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight)
+  const uvLight = lowGpu ? null : new THREE.PointLight(P.uvLight, 10, 8, 1.4)
+  if (uvLight) { uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight) }
 
   rp.build(roof)
   const equip = banks.map((b, i) => ({ key: `uv-bank-${i + 1}`, category: '紫外模块', object: b }))
+  equip.push({ key: 'uvi-probe', category: '仪表', object: uviProbe })
   const pxy = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.9, 1.4), new THREE.MeshBasicMaterial({ visible: false })); pxy.position.set(lgx, TOP + 0.5, ZC + 0.6); pxy.name = '巴氏槽超声波流量计'; group.add(pxy)
   equip.push({ key: 'flowmeter', category: '仪表', object: pxy })
   const gpx = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.0, 2.4), new THREE.MeshBasicMaterial({ visible: false })); gpx.position.set(gx, TOP + 0.4, ZC); gpx.name = '进水闸门'; group.add(gpx)
@@ -368,9 +436,9 @@ export function build(opts = {}) {
   const setStatus = (st) => {
     cur = st; applyLamps(lamps, st)
     const on = st === 'run' || st === 'idle'
-    for (const g of glowMats) { g.emissive.setHex(st === 'fault' ? P.uvFault : P.uvEmissive); g.emissiveIntensity = on ? 3.6 : 0.08; g.color.setHex(on ? P.uvLamp : P.uvOff) }
-    halo.visible = on; uvLight.intensity = on ? 10 : 0
-    haloMat.opacity = on ? 0.62 : 0
+    for (const g of glowMats) { g.emissive.setHex(st === 'fault' ? P.uvFault : P.uvEmissive); g.emissiveIntensity = on ? (lowGpu ? 1.6 : 3.6) : 0.08; g.color.setHex(on ? P.uvLamp : P.uvOff) }
+    halo.visible = on; if (uvLight) uvLight.intensity = on ? 10 : 0
+    haloMat.opacity = on ? (lowGpu ? 0.2 : 0.62) : 0
   }
   setStatus(cur); group.userData.setStatus = setStatus
   group.userData.animate = (t, dt, status, stormIntensity = 0) => {
@@ -380,11 +448,16 @@ export function build(opts = {}) {
     const rush = (run ? 1 : 0) + storm * (run ? 3.8 : 1.7)
     if (run) {
       const flick = 3.3 + 0.4 * Math.sin(t * 13) + 0.22 * Math.sin(t * 7.3)
-      for (const g of glowMats) g.emissiveIntensity = flick
-      haloMat.opacity = 0.55 + 0.1 * Math.sin(t * 3)
+      for (const g of glowMats) g.emissiveIntensity = lowGpu ? flick * 0.55 : flick
+      haloMat.opacity = lowGpu ? 0.18 : 0.55 + 0.1 * Math.sin(t * 3)
       // 清洗刮环：每 12s 往复一次
       const ph = (t % 12) / 12, s = ph < 0.5 ? ph * 2 : 2 - ph * 2
-      for (const w of wipers) w.position.x = (s - 0.5) * (LAMP_L - 0.12)
+      for (const w of wipers) {
+        w.position.x = (s - 0.5) * (LAMP_L - 0.12)
+        const rod = w.userData.t293d01Rod, start = -LAMP_L / 2 - 0.04
+        rod.scale.y = Math.max(0.05, w.position.x - start)
+        rod.position.x = (start + w.position.x) / 2
+      }
     }
     if (rush > 0) {
       wUv.map.offset.x = (-t * 0.14 * rush) % 1

@@ -190,6 +190,32 @@ function sandTex() {
   for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${90 + r() * 80},${70 + r() * 60},${40 + r() * 40},0.5)`; g.fillRect(r() * 128, r() * 128, 1.5, 1.5) }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 4); t.colorSpace = THREE.SRGBColorSpace; return t
 }
+function t293d01WeirTeeth(length, count, rise = 0.075) {
+  const pitch = length / count, positions = []
+  for (let i = 0; i < count; i++) {
+    const z = -length / 2 + (i + 0.5) * pitch
+    positions.push(0, rise, z - pitch / 2, 0, 0, z, 0, rise, z + pitch / 2)
+    positions.push(0.02, rise, z + pitch / 2, 0.02, 0, z, 0.02, rise, z - pitch / 2)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+function t293d01Builder(lowGpu) {
+  const builder = new PartBuilder()
+  const add = builder.add
+  builder.add = function (geometry, ...args) {
+    if (lowGpu) {
+      const p = geometry.parameters
+      if (geometry.type === 'CylinderGeometry') geometry = new THREE.CylinderGeometry(p.radiusTop, p.radiusBottom, p.height, Math.max(4, Math.floor(p.radialSegments * 0.4)), 1, p.openEnded, p.thetaStart, p.thetaLength)
+      else if (geometry.type === 'SphereGeometry') geometry = new THREE.SphereGeometry(p.radius, Math.max(4, Math.floor(p.widthSegments * 0.4)), Math.max(3, Math.floor(p.heightSegments * 0.4)), p.phiStart, p.phiLength, p.thetaStart, p.thetaLength)
+      else if (geometry.type === 'TorusGeometry') geometry = new THREE.TorusGeometry(p.radius, p.tube, 3, Math.max(6, Math.floor(p.tubularSegments * 0.4)), p.arc)
+    }
+    return add.call(this, geometry, ...args)
+  }
+  return builder
+}
 function foamTex() {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')
   g.clearRect(0, 0, 256, 256)
@@ -220,10 +246,13 @@ function cellAt(i) {
 
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
-  const pb = new PartBuilder()
+  const lowGpu = Boolean(opts.lowGpu || opts.engine?.lowGpu || opts.lowEnd)
+  const pb = t293d01Builder(lowGpu)
   const conc = M.concrete, CD = M.concreteDark
   const ss = std(P.stainless, 0.3, 0.7)
-  const sand = new THREE.MeshStandardMaterial({ map: sandTex(), roughness: 0.95 })
+  const sand = new THREE.MeshStandardMaterial({ map: sandTex(), roughness: 0.95, transparent: true, opacity: 0.8, depthWrite: false })
+  const gravel = std(0x8c998e, 0.96, 0)
+  const filterBrick = std(0x465764, 0.7, 0.12)
   const valveBody = std(P.navy, 0.45, 0.5)
   const actMat = std(P.yellow, 0.45, 0.2)
   const pe = std(P.pe, 0.6, 0), blowerBody = std(P.steelBlue, 0.45, 0.4), compBlue = std(P.blue, 0.5, 0.2), tankRed = std(P.red, 0.45, 0.3)
@@ -233,9 +262,12 @@ export function build(opts = {}) {
   const yDr = 0.55, yEff = 1.65, yBw = 2.45, yAir = 3.5
   const zDr = zSouth, zEff = zSouth, zBw = zNorth, zAir = zNorth
   const cells = Array.from({ length: NC }, (_, i) => cellAt(i))
+  const lateralMat = std(P.pe, 0.52, 0.02)
   const dial = (x, y, z) => {
     pb.add(new THREE.CylinderGeometry(0.085, 0.085, 0.028, 12), ss, x, y, z, 0, 0, Math.PI / 2)
-    pb.add(new THREE.CylinderGeometry(0.048, 0.048, 0.01, 10), M.screen, x + 0.02, y, z, 0, 0, Math.PI / 2)
+    pb.add(new THREE.CylinderGeometry(0.068, 0.068, 0.01, 12), M.ivory, x + 0.02, y, z, 0, 0, Math.PI / 2)
+    for (let tick = 0; tick < (lowGpu ? 4 : 8); tick++) { const a = -Math.PI * 0.75 + tick * Math.PI * 1.5 / (lowGpu ? 3 : 7); pb.boxC(0.009, 0.018, 0.006, x + 0.028, y + Math.cos(a) * 0.052, z + Math.sin(a) * 0.052, M.darkGray, a, 0, 0) }
+    pipe(pb, [x + 0.035, y, z], [x + 0.035, y + 0.035, z + 0.025], 0.004, M.red, 4)
     pb.boxC(0.02, 0.14, 0.02, x - 0.08, y, z, M.steel)
   }
 
@@ -259,12 +291,43 @@ export function build(opts = {}) {
   pb.add(new THREE.BoxGeometry(spanX - 0.4, 0.14, 0.14), M.concreteLight, midX, H - 0.03, ZN1 - 0.24, -Math.PI / 4, 0, 0)
   for (const c of cells) {
     pb.box(CW - 0.2, 0.32, c.len - 0.15, c.x, 0, c.zc, CD)
-    pb.box(CW - 0.2, BED - 0.32, c.len - 0.15, c.x, 0.32, c.zc, sand)
+    // 左侧保留观察剖带，滤料不遮挡气水分配层。
+    pb.box(CW - 1.2, BED - 1.35, c.len - 0.15, c.x + 0.5, 1.35, c.zc, sand)
+    // 分层滤床剖面：砾石承托层、滤砖配气层与可透视石英砂层。
+    pb.box(CW - 1.2, 0.4, c.len - 0.28, c.x + 0.5, 0.95, c.zc, gravel)
+    const brickShape = new THREE.Shape()
+    brickShape.moveTo(-0.2, -0.18); brickShape.lineTo(0.2, -0.18); brickShape.lineTo(0.2, -0.05); brickShape.lineTo(-0.05, -0.05)
+    brickShape.lineTo(-0.05, 0.05); brickShape.lineTo(0.2, 0.05); brickShape.lineTo(0.2, 0.18); brickShape.lineTo(-0.2, 0.18)
+    brickShape.lineTo(-0.2, -0.02); brickShape.lineTo(0.05, -0.02); brickShape.lineTo(0.05, -0.08); brickShape.lineTo(-0.2, -0.08); brickShape.closePath()
+    for (let brick = 0; brick < (lowGpu ? 5 : 10); brick++) {
+      const x = c.x - CW * 0.42 + brick * CW * 0.84 / (lowGpu ? 4 : 9)
+      pb.add(new THREE.ExtrudeGeometry(brickShape, { depth: c.len - 0.42, bevelEnabled: false }), filterBrick, x, 0.72, c.z0 + 0.21)
+    }
+    const lateralCount = lowGpu ? 4 : 8
+    for (let k = 0; k < lateralCount; k++) {
+      const z = c.z0 + 0.3 + k * (c.len - 0.6) / Math.max(1, lateralCount - 1)
+      const y = 0.44 + (k % 2) * 0.045
+      pipe(pb, [c.x - CW * 0.43, y, z], [c.x + CW * 0.43, y, z], 0.045, lateralMat, lowGpu ? 5 : 8)
+      for (let vent = -1; vent <= 1; vent++) pb.cyl(0.018, 0.035, c.x + vent * CW * 0.22, y + 0.04, z, M.darkGray, lowGpu ? 4 : 6)
+    }
+    // 双侧 V 型集水槽与锯齿堰口，槽端留口接向初滤排水渠。
+    const troughEnd = c.row === 0 ? c.z1 - 0.1 : c.z0 + 0.1
+    for (const side of [-1, 1]) {
+      const troughX = c.x + side * CW * 0.3, troughY = WL - 0.52
+      pb.boxC(0.38, 0.04, c.len - 0.18, troughX - 0.15, troughY + 0.13, c.zc, ss, 0, 0, -0.52)
+      pb.boxC(0.38, 0.04, c.len - 0.18, troughX + 0.15, troughY + 0.13, c.zc, ss, 0, 0, 0.52)
+      pb.boxC(0.12, 0.035, c.len - 0.18, troughX, troughY - 0.03, c.zc, ss)
+      const teeth = t293d01WeirTeeth(c.len - 0.25, lowGpu ? 12 : 20)
+      pb.add(teeth, ss, troughX + side * 0.32, troughY + 0.2, c.zc)
+      pb.add(teeth.clone(), ss, troughX - side * 0.32, troughY + 0.2, c.zc)
+      pb.boxC(0.2, 0.16, 0.18, troughX, troughY - 0.1, troughEnd, ss)
+      pipe(pb, [troughX, troughY - 0.15, troughEnd], [troughX, 0.55, troughEnd], 0.065, M.pipeBrown, 8)
+    }
     const into = c.row === 0 ? 1 : -1
     const zWeir = c.row === 0 ? ZS1 : ZN0
     pb.add(new THREE.CylinderGeometry(1.7, 1.7, 0.42, 20, 1, true, -Math.PI / 2, Math.PI), ss, c.x, WL - 0.02, zWeir + into * 0.28, 0, c.row === 0 ? 0 : Math.PI, 0, 1, 1, 0.38)
     pb.boxC(CW - 0.35, 0.05, 0.05, c.x, WL + 0.08, zWeir + into * 0.08, ss)
-    pb.boxC(0.1, 0.28, c.len - 0.4, c.x, WL - 0.2, c.zc, ss)
+    pipe(pb, [c.x - CW * 0.3, 0.55, troughEnd], [c.x + CW * 0.3, 0.55, troughEnd], 0.08, M.pipeBrown, 8)
   }
   const zInCh = (ZS0 + ZS1) / 2
   pipeRun(pb, [[XA - 2.5, 0.8, zInCh], [XA - 1.2, 0.8, zInCh], [XA - 1.2, 4.6, zInCh], [XA, 4.6, zInCh]], 0.45, M.pipeGray, 20)
@@ -318,9 +381,19 @@ export function build(opts = {}) {
     const xe = c.x - 2.1, xb = c.x - 0.55, xa = c.x + 0.85, xd = c.x + 2.15
     pipeRun(pb, [[xe, yEff, zWall], [xe, yEff, zRack]], 0.16, pipeEff, 10)
     valve(pb, [xe, yEff, (zWall + zRack) / 2], 'z', 0.16, valveBody, actMat)
+    // 止回阀、执行器限位盒和电磁阀岛随每格支路布置。
+    pb.add(new THREE.CylinderGeometry(0.17, 0.17, 0.22, lowGpu ? 8 : 14), valveBody, xe, yEff, (zWall + zRack) / 2 + (c.row === 0 ? -0.36 : 0.36), Math.PI / 2, 0, 0)
+    pb.boxC(0.22, 0.16, 0.18, xe, yEff + 0.46, (zWall + zRack) / 2, actMat)
     dial(xe + 0.28, yEff + 0.28, (zWall + zRack) / 2)
     pipeRun(pb, [[xb, yBw, zWall], [xb, yBw, zRack]], 0.16, pipeBw, 10)
     valve(pb, [xb, yBw, (zWall + zRack) / 2], 'z', 0.16, valveBody, actMat)
+    const meterY = yBw
+    pb.add(new THREE.CylinderGeometry(0.29, 0.29, 0.42, lowGpu ? 8 : 16), ss, c.x, meterY, zRack, Math.PI / 2, 0, 0)
+    flange(pb, [c.x, meterY, zRack - 0.25], 'z', 0.34, ss, 0.055)
+    flange(pb, [c.x, meterY, zRack + 0.25], 'z', 0.34, ss, 0.055)
+    pb.boxC(0.18, 0.22, 0.15, c.x, meterY + 0.38, zRack, M.screen)
+    pb.boxC(0.52, 0.18, 0.24, xb, yBw + 0.53, zWall, ss)
+    for (let coil = 0; coil < 3; coil++) { pb.boxC(0.12, 0.18, 0.14, xb - 0.16 + coil * 0.16, yBw + 0.69, zWall, M.darkGray); pb.cyl(0.025, 0.06, xb - 0.16 + coil * 0.16, yBw + 0.8, zWall, actMat, 6) }
     pipeRun(pb, [[xa, yAir, zWall], [xa, yAir, zRack]], 0.12, pipeAir, 8)
     valve(pb, [xa, yAir, (zWall + zRack) / 2], 'z', 0.12, valveBody, actMat)
     dial(xa + 0.24, yAir + 0.26, (zWall + zRack) / 2)
@@ -329,6 +402,10 @@ export function build(opts = {}) {
     const into = c.row === 0 ? -1 : 1
     pipe(pb, [xb, yBw, zWall], [xb, 0.85, zWall + into * 0.55], 0.09, pipeBw, 8)
     pipe(pb, [xa, yAir, zWall], [xa, 0.7, zWall + into * 0.45], 0.07, pipeAir, 8)
+    pipe(pb, [xb, 0.85, zWall + into * 0.55], [xb, 0.44, c.zc], 0.07, pipeBw, 8)
+    pipe(pb, [xb, 0.44, c.z0 + 0.2], [xb, 0.44, c.z1 - 0.2], 0.08, pipeBw, 8)
+    pipe(pb, [xa, 0.7, zWall + into * 0.45], [xa, 0.48, c.zc], 0.055, pipeAir, 8)
+    pipe(pb, [xa, 0.48, c.z0 + 0.2], [xa, 0.48, c.z1 - 0.2], 0.055, pipeAir, 8)
     flange(pb, [xe, yEff, zWall], 'z', 0.22, valveBody, 0.05)
   }
   pipeRun(pb, [[XB - 0.2, yEff, zEff], [8.9, yEff, zEff], [8.9, 1.12, (ZC0 + ZC1) / 2], [BX1 - 0.2, 1.12, (ZC0 + ZC1) / 2]], 0.28, pipeEff, 14)
@@ -412,16 +489,18 @@ export function build(opts = {}) {
   const foamMat = new THREE.MeshBasicMaterial({ map: foamTex(), transparent: true, opacity: 0.8, depthWrite: false })
   const foam = new THREE.Mesh(new THREE.PlaneGeometry(CW * 0.9, cells[0].len * 0.88), foamMat)
   foam.rotation.x = -Math.PI / 2; foam.renderOrder = 4; group.add(foam)
-  const waveGeo = new THREE.PlaneGeometry(CW * 0.88, cells[0].len * 0.86, 16, 10); waveGeo.rotateX(-Math.PI / 2)
+  const waveGeo = new THREE.PlaneGeometry(CW * 0.88, cells[0].len * 0.86, lowGpu ? 6 : 16, lowGpu ? 4 : 10); waveGeo.rotateX(-Math.PI / 2)
   const waveBase = Float32Array.from(waveGeo.attributes.position.array)
   const waveMat = new THREE.MeshStandardMaterial({ color: P.effluentHi, transparent: true, opacity: 0.45, roughness: 0.12, metalness: 0.04, depthWrite: false })
   const wave = new THREE.Mesh(waveGeo, waveMat); wave.renderOrder = 3; group.add(wave)
-  const NB = 640, bPos = new Float32Array(NB * 3), bSeed = new Float32Array(NB)
+  const NB = lowGpu ? 128 : 640, bPos = new Float32Array(NB * 3), bSeed = new Float32Array(NB)
+  let t293d01Seed = 0x3d01029
+  const t293d01Random = () => { t293d01Seed = (t293d01Seed * 1664525 + 1013904223) >>> 0; return t293d01Seed / 0x100000000 }
   for (let i = 0; i < NB; i++) {
-    bPos[i * 3] = (Math.random() - 0.5) * CW * 0.82
-    bPos[i * 3 + 1] = BED + Math.random() * (WL - BED)
-    bPos[i * 3 + 2] = (Math.random() - 0.5) * cells[0].len * 0.8
-    bSeed[i] = Math.random()
+    bPos[i * 3] = (t293d01Random() - 0.5) * CW * 0.82
+    bPos[i * 3 + 1] = BED + t293d01Random() * (WL - BED)
+    bPos[i * 3 + 2] = (t293d01Random() - 0.5) * cells[0].len * 0.8
+    bSeed[i] = t293d01Random()
   }
   const bGeo = new THREE.BufferGeometry(); bGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3))
   const bubbles = new THREE.Points(bGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.11, transparent: true, opacity: 0.88, depthWrite: false }))
@@ -474,11 +553,13 @@ export function build(opts = {}) {
       foamMat.map.offset.set((t * (0.28 + stormK * 0.22)) % 1, (t * (0.45 + stormK * 0.2)) % 1)
       const amp = (ph < 0.72 ? 0.075 : 0.035) * (0.55 + swell) * (1 + stormK * 0.85)
       const arr = waveGeo.attributes.position.array
-      for (let i = 0; i < arr.length; i += 3) {
-        const x = waveBase[i], z = waveBase[i + 2]
-        arr[i + 1] = waveBase[i + 1] + amp * Math.sin(x * 1.6 + t * 3.1) * Math.cos(z * 1.25 - t * 2.5)
+      if (!lowGpu) {
+        for (let i = 0; i < arr.length; i += 3) {
+          const x = waveBase[i], z = waveBase[i + 2]
+          arr[i + 1] = waveBase[i + 1] + amp * Math.sin(x * 1.6 + t * 3.1) * Math.cos(z * 1.25 - t * 2.5)
+        }
+        waveGeo.attributes.position.needsUpdate = true
       }
-      waveGeo.attributes.position.needsUpdate = true
       wave.position.set(c.x, WL - 0.24 + 0.05 * swell, c.zc)
       bubbles.position.set(c.x, 0, c.zc)
       const step = Math.min(0.05, Math.max(0, dt || 0))
