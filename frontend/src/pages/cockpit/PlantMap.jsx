@@ -16,7 +16,6 @@ const PM_STYLE = `
 .pm-gis { container-type: size; }
 .pm-dock { position: absolute; z-index: 8; left: 50%; top: auto; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 36px)); max-height: calc(100% - 20px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .pm-dock > * { pointer-events: auto; }
-.screen-fit:has(.pm-gis) .hud-copilot-bar { left: auto; right: 28px; bottom: 18px; width: 410px; box-sizing: border-box; transform: none; }
 .pm-callout { overflow: hidden; padding: 5px 10px; border-radius: 10px; color: #e7fbff; background: rgba(6, 22, 40, .72); border: 1px solid rgba(125, 211, 252, .4); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; backdrop-filter: blur(14px); }
 .pm-legend { position: relative; align-self: flex-start; }
 .pm-legend > button { border: 1px solid rgba(166, 222, 255, .4); border-radius: 9px; padding: 4px 10px; background: rgba(6, 22, 40, .72); color: #e7f7ff; font: inherit; font-size: 12px; cursor: pointer; backdrop-filter: blur(12px); }

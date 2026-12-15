@@ -64,17 +64,35 @@ function BizEntry({ todo, nav1 }) {
 // 全局 AI 副驾驶：底部提问条（仅全屏舞台页显示）+ 右侧抽屉，接 /ai/ask
 function Copilot({ open, setOpen, nav1 }) {
   const [q, setQ] = useState(''), [msgs, setMsgs] = useState([]), [busy, setBusy] = useState(false)
-  const body = useRef()
+  const [expanded, setExpanded] = useState(false)
+  const body = useRef(), bar = useRef(), question = useRef()
   useEffect(() => { body.current && (body.current.scrollTop = body.current.scrollHeight) }, [msgs, open])
   useEffect(() => {
-    if (!open) return
-    const k = e => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k)
-  }, [open])
+    if (open) setExpanded(false)
+    else if (expanded) question.current?.focus()
+  }, [expanded, open])
+  useEffect(() => {
+    const onKeyDown = e => {
+      if (e.defaultPrevented || e.isComposing) return
+      if (e.key === 'Escape') {
+        setExpanded(false)
+        if (open) setOpen(false)
+        return
+      }
+      const target = e.target
+      const typing = target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '')
+      if (open || typing || e.repeat || !bar.current?.getClientRects().length) return
+      const slash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey
+      const quick = e.key.toLowerCase() === 'k' && e.ctrlKey && !e.altKey
+      if (slash || quick) { e.preventDefault(); setExpanded(true); question.current?.focus() }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open, setOpen])
   const ask = async text => {
     const s = (text ?? q).trim()
     if (!s || busy) return
-    setQ(''); setOpen(true); setBusy(true)
+    setQ(''); setExpanded(false); setOpen(true); setBusy(true)
     setMsgs(m => [...m, { r: 'q', t: s }])
     try {
       const r = await api.aiAsk(s)
@@ -85,10 +103,18 @@ function Copilot({ open, setOpen, nav1 }) {
   }
   const hints = ASK_HINTS[nav1] || ASK_HINTS.cockpit
   return <>
-    {!open && <div className="hud-copilot-bar">
-      <Icon n="spark" s={16} c="#a78bfa" />
-      <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} placeholder={`问 AI 副驾驶，例如「${hints[0]}」`} />
-      <button className="send" onClick={() => q.trim() ? ask() : setOpen(true)} title="发送"><Icon n="send" s={15} /></button>
+    {!open && <div ref={bar} className={'hud-copilot-bar ' + (expanded ? 'is-expanded' : 'is-collapsed')} data-testid="copilot-bar"
+      onBlur={e => { if (!q.trim() && !e.currentTarget.contains(e.relatedTarget)) setExpanded(false) }}>
+      {expanded ? <>
+        <Icon n="spark" s={16} c="#a78bfa" />
+        <input ref={question} value={q} onChange={e => setQ(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); ask() } }}
+          placeholder={`问 AI 副驾驶，例如「${hints[0]}」`} aria-label="向 AI 副驾驶提问" />
+        <button type="button" className="send" disabled={busy || !q.trim()} onClick={() => ask()} title="发送" aria-label="发送问题"><Icon n="send" s={15} /></button>
+      </> : <button type="button" className="hud-copilot-trigger" onClick={() => setExpanded(true)} aria-expanded={false}
+        aria-keyshortcuts="/ Control+k" title="问 AI（/ 或 Ctrl+K 展开）">
+        <Icon n="spark" s={16} c="#a78bfa" /><span>问 AI</span>
+      </button>}
     </div>}
     {open && <><div className="hud-drawer-mask" onClick={() => setOpen(false)} />
       <div className="hud-drawer">

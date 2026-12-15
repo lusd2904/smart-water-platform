@@ -3,7 +3,6 @@
    用父级作用域 .tw-bg 定位 .t3-* 浮层，避开顶栏、两侧 HudCols 与全局 AI 提问条。 */
 
 .tw-bg{position:absolute;inset:0}
-.screen-fit:has(.tw-bg) .hud-copilot-bar{left:auto;right:28px;bottom:18px;width:344px;box-sizing:border-box;transform:none}
 .tw-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9ec5ea;font-size:14px}
 
 /* 三维：Twin3D 自带视角条移到底部居中（页面控制条之上），图例移到顶部居中，侧栏避开右侧浮层 */

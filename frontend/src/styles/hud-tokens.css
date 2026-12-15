@@ -22,6 +22,9 @@
   --hud-t2: #dbeafe;
   --hud-t3: #9ab5d1;
   --hud-radius: 12px;
+  /* 底部居中 AI 胶囊的保留区，供各页图例与控制条避让。 */
+  --hud-copilot-safe-h: 60px;
+  --hud-copilot-safe-w: 200px;
   --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Zen Hei", -apple-system, sans-serif;
 }
 
@@ -271,15 +274,26 @@
 .hud-ai-box .acts { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .hud-ai-box .adopted { font-size: 12px; color: var(--hud-ok); display: inline-flex; align-items: center; gap: 4px; }
 
-/* 全局 AI 提问条 + 右侧抽屉 */
+/* 底部居中控件上移一个保留区高度；独立 translate 保留原有 translateX 居中。 */
+.hud-avoid-copilot { translate: 0 calc(0px - var(--hud-copilot-safe-h)); }
+
+/* 全局 AI 提问胶囊 + 展开输入框 + 右侧抽屉；交互只占实际胶囊边界。 */
 .hud-copilot-bar {
-  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 40;
-  width: 540px; height: 44px; border-radius: 999px; padding: 0 6px 0 18px;
+  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 40;
+  width: 128px; max-width: 168px; height: 36px; border-radius: 999px; padding: 0; box-sizing: border-box; pointer-events: auto;
   background: linear-gradient(160deg, rgba(7, 19, 38, 0.90), rgba(5, 14, 30, 0.86));
   border: 1px solid rgba(56, 189, 248, 0.42); backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 30px rgba(0, 0, 0, 0.48), 0 0 20px rgba(56, 189, 248, 0.14);
-  display: flex; align-items: center; gap: 10px; color: #b7d7f5; font-size: 13.5px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; color: #b7d7f5; font-size: 13.5px;
 }
+.hud-copilot-bar.is-expanded { width: 520px; max-width: 60%; padding: 0 4px 0 12px; }
+.hud-copilot-bar:focus-within { border-color: var(--hud-border-ai); }
+.hud-copilot-bar > svg { flex: none; }
+.hud-copilot-trigger {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%;
+  border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.hud-copilot-trigger:focus-visible { outline: 2px solid var(--hud-border-ai); outline-offset: 2px; }
 .hud-copilot-bar input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: #f1f5f9; font-size: 13.5px; font-family: inherit; }
 .hud-copilot-bar input::placeholder { color: #6f8fb2; }
 .hud-copilot-bar .send {
