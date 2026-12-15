@@ -726,160 +726,18 @@ func (h *H) drDiagnosePlant(pid uint) (map[string]int, []netDiagIssue) {
 func (h *H) drNetAnalysis(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"fullness": gin.H{}, "infiltration": gin.H{}, "crossConnect": gin.H{}, "siltation": gin.H{}, "cctv": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
+		empty := h.t29dr1Infiltration(nil, nil, nil, time.Now())
+		resp.OK(c, gin.H{"fullness": h.t29dr1Fullness(nil, nil, time.Now()), "infiltration": empty, "crossConnect": gin.H{}, "siltation": gin.H{}, "cctv": gin.H{}, "rain_quality": empty["rainQuality"]})
 		return
 	}
 	var zones []model.DrainZone
 	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&zones)
 	names := h.plantNames(ids)
 
-	// 1) N01 充满度：结合检查井液位点与对应片区平均管径估算充满度 = 水深 / 管径(m)
-	// [IOT-HOOK: manhole_level.level 已接入] 已绑定物联网的液位点用 30 分钟内最新 monitor_readings 覆盖 Last，其余沿用 monitor_points.last
-	var lvPts []model.MonitorPoint
-	h.DB.Where("plant_id IN ? AND kind = ? AND target = ?", ids, "level", "manhole").Find(&lvPts)
-	h.drIotOverlayLast(lvPts, time.Now())
-	mhZone := map[uint]uint{}
-	var mhIDs []uint
-	for _, p := range lvPts {
-		if p.TargetID > 0 {
-			mhIDs = append(mhIDs, p.TargetID)
-		}
-	}
-	if len(mhIDs) > 0 {
-		var mhs []struct {
-			ID, ZoneID uint
-		}
-		for i := 0; i < len(mhIDs); i += 900 {
-			j := i + 900
-			if j > len(mhIDs) {
-				j = len(mhIDs)
-			}
-			var part []struct {
-				ID, ZoneID uint
-			}
-			h.DB.Model(&model.Manhole{}).Select("id, zone_id").Where("id IN ?", mhIDs[i:j]).Scan(&part)
-			mhs = append(mhs, part...)
-		}
-		for _, m := range mhs {
-			mhZone[m.ID] = m.ZoneID
-		}
-	}
-	var segAgg []struct {
-		Z                           uint
-		AvgD, AvgSilt, AvgRisk, Len float64
-		N                           int64
-	}
-	h.DB.Model(&model.PipeSegment{}).
-		Select("zone_id as z, avg(diameter) as avg_d, avg(silt_ratio) as avg_silt, avg(risk) as avg_risk, sum(length)/1000 as len, count(*) as n").
-		Where("plant_id IN ?", ids).Group("zone_id").Scan(&segAgg)
-	zSeg := map[uint]struct {
-		AvgD, AvgSilt, AvgRisk, Len float64
-		N                           int64
-	}{}
-	for _, s := range segAgg {
-		zSeg[s.Z] = struct {
-			AvgD, AvgSilt, AvgRisk, Len float64
-			N                           int64
-		}{s.AvgD, s.AvgSilt, s.AvgRisk, s.Len, s.N}
-	}
-	type lvAcc struct {
-		sum, max float64
-		n, over  int
-	}
-	zLv := map[uint]*lvAcc{}
-	for _, p := range lvPts {
-		zid := mhZone[p.TargetID]
-		if zid == 0 {
-			continue
-		}
-		a := zLv[zid]
-		if a == nil {
-			a = &lvAcc{}
-			zLv[zid] = a
-		}
-		a.sum += p.Last
-		a.n++
-		if p.Last > a.max {
-			a.max = p.Last
-		}
-		if p.Limit > 0 && p.Last > p.Limit {
-			a.over++
-		}
-	}
-
-	// 2) N02 晴雨比与入流入渗：读近 7 日降雨分晴/雨天，统计各厂/分区流量点或按片区面积+管长+风险折算（标演示口径）
-	// [IOT-HOOK: manhole_flow.flow 已接入] 已绑定物联网的流量点同样用 30 分钟内最新读数覆盖 Last
-	var flowPts []model.MonitorPoint
-	h.DB.Where("plant_id IN ? AND kind = ?", ids, "flow").Find(&flowPts)
-	h.drIotOverlayLast(flowPts, time.Now())
-	keys, rain, _, rainQuality := h.drRainHourlyQuality(ids, 7*24)
-	var rainDays, dryDays float64
-	for _, k := range keys {
-		if rain[k] >= 0.5 {
-			rainDays += 1.0 / 24.0
-		} else {
-			dryDays += 1.0 / 24.0
-		}
-	}
-	_ = rainDays
-	_ = dryDays
-	flowByPlant := map[uint]float64{}
-	flowCnt := map[uint]int{}
-	for _, fp := range flowPts {
-		flowByPlant[fp.PlantID] += fp.Last
-		flowCnt[fp.PlantID]++
-	}
-
-	fullZones := make([]gin.H, 0, len(zones))
-	infilZones := make([]gin.H, 0, len(zones))
-	var sumFull, over80Zones, totalInfilM3d float64
-	for _, z := range zones {
-		sa := zSeg[z.ID]
-		diamM := sa.AvgD / 1000.0
-		if diamM <= 0 {
-			diamM = 0.6
-		}
-		la := zLv[z.ID]
-		avgDepth := 0.25 + sa.AvgSilt/100*0.35 + sa.AvgRisk/100*0.30
-		overHrs := int(sa.AvgRisk / 18)
-		if la != nil && la.n > 0 {
-			avgDepth = la.sum / float64(la.n)
-			overHrs = la.over * 4
-		}
-		fullness := math.Min(1.0, avgDepth/diamM)
-		if fullness > 0.8 {
-			over80Zones++
-		}
-		sumFull += fullness
-		fullZones = append(fullZones, gin.H{
-			"zoneId": z.ID, "zone": z.Name, "plant": names[z.PlantID], "lng": z.Lng, "lat": z.Lat,
-			"fullness": drRound2(fullness), "over80Hours": overHrs, "avgDiamMm": int(sa.AvgD), "high": fullness >= 0.8,
-		})
-
-		dryQ := z.AreaKm2 * 1850.0 * (0.85 + drHash01(uint64(z.ID)*13)*0.3)
-		if flowCnt[z.PlantID] > 0 {
-			dryQ = math.Max(1200, flowByPlant[z.PlantID]*24/float64(len(zones)))
-		}
-		ratio := 1.12 + (sa.AvgRisk/100)*0.45 + (sa.AvgSilt/100)*0.35 + drHash01(uint64(z.ID)*19)*0.35
-		rainQ := dryQ * ratio
-		infilM3d := math.Max(0, rainQ-dryQ)
-		foreignPct := drRound2(infilM3d / rainQ * 100)
-		totalInfilM3d += infilM3d
-		infilZones = append(infilZones, gin.H{
-			"zoneId": z.ID, "zone": z.Name, "plant": names[z.PlantID],
-			"dryFlowM3d": drRound2(dryQ), "rainFlowM3d": drRound2(rainQ),
-			"dryWetRatio": drRound2(ratio), "infiltrationM3d": drRound2(infilM3d),
-			"foreignPct": foreignPct, "highInfil": ratio >= 1.5,
-		})
-	}
-	sort.Slice(fullZones, func(i, j int) bool { return fullZones[i]["fullness"].(float64) > fullZones[j]["fullness"].(float64) })
-	sort.Slice(infilZones, func(i, j int) bool {
-		return infilZones[i]["dryWetRatio"].(float64) > infilZones[j]["dryWetRatio"].(float64)
-	})
-	avgFull := 0.0
-	if len(fullZones) > 0 {
-		avgFull = sumFull / float64(len(fullZones))
-	}
+	now := time.Now()
+	fullness := h.t29dr1Fullness(ids, zones, now)
+	infiltration := h.t29dr1Infiltration(ids, zones, names, now)
+	rainQuality := infiltration["rainQuality"]
 
 	// 3) N03 混错接台账与销号率
 	var ccs []DrCrossConnect
@@ -903,6 +761,7 @@ func (h *H) drNetAnalysis(c *gin.Context) {
 		siltItems = append(siltItems, gin.H{
 			"id": s.ID, "code": s.Code, "kind": s.Kind, "road": s.Road, "diameter": s.Diameter,
 			"siltRatio": drRound2(s.SiltRatio), "siltMm": drRound2(thickMm), "flowVelMs": drRound2(vel),
+			"source": "estimated", "isDemo": true, "asOf": nil,
 			"lng1": s.Lng1, "lat1": s.Lat1, "lng2": s.Lng2, "lat2": s.Lat2,
 		})
 	}
@@ -954,16 +813,9 @@ func (h *H) drNetAnalysis(c *gin.Context) {
 
 	resp.OK(c, gin.H{
 		"rain_quality": rainQuality,
-		"caliber":      "充满度=水深/管径(阈值0.8)；晴雨比=雨天日流量/旱天日流量；RI/MI依据CJJ 181-2012第8章（部分流速与晴雨流量缺实测时按演示口径估算）",
-		"fullness": gin.H{
-			"avg":         drRound2(avgFull),
-			"over80Zones": int(over80Zones),
-			"zones":       fullZones,
-		},
-		"infiltration": gin.H{
-			"totalInfilM3d": drRound2(totalInfilM3d),
-			"zones":         infilZones,
-		},
+		"caliber":      "充满度=有效最新水深/登记管径；晴雨流量=同点有效时序按同厂小时雨量分组的均值×24；入渗=雨旱差值估算；RI/MI依据CJJ 181-2012；淤积流速为演示估算",
+		"fullness":     fullness,
+		"infiltration": infiltration,
 		"crossConnect": gin.H{
 			"total":     len(ccs),
 			"pending":   ccStat["待整改"],
@@ -1063,8 +915,7 @@ func (h *H) drNetSensors(c *gin.Context) {
 		resp.OK(c, gin.H{"items": []gin.H{}, "summary": gin.H{}})
 		return
 	}
-	// [IOT-HOOK: manhole_cover / pipe_gas / manhole_quality 已接入] 同井绑定物联网 IOTC/G/Q 监测点且 30 分钟内有读数的传感器，
-	// 指标、在线与告警改按 monitor_readings 计算；其余回退 dr_pipe_sensors 种子。items[].source 标明 iot|seed
+	// 每个传感器因子只使用有效 MQTT 最新值；缺测清空旧演示指标和告警。
 	kind := strings.TrimSpace(c.Query("kind"))
 	alarmOnly := c.Query("alarmOnly") == "1"
 	var all []DrPipeSensor
@@ -1103,7 +954,7 @@ func (h *H) drNetSensors(c *gin.Context) {
 		counts[r.Kind] = c3
 	}
 	for k, c3 := range counts {
-		summary[k] = gin.H{"total": c3[0], "online": c3[1], "alarm": c3[2]}
+		summary[k] = gin.H{"total": c3[0], "online": c3[1], "alarm": c3[2], "source": drSensorSrc(c3[1] > 0), "isDemo": false, "asOf": nil}
 	}
 	var fps []DrWaterFingerprint
 	h.DB.Order("id").Find(&fps)
@@ -1113,7 +964,7 @@ func (h *H) drNetSensors(c *gin.Context) {
 		var m map[string]any
 		_ = json.Unmarshal([]byte(r.MetricsJSON), &m)
 		var fpTop []drFingerprintMatch
-		if r.Kind == "quality" && len(fps) > 0 {
+		if r.Kind == "quality" && iotHit[r.ID] && t29dr1FingerprintReady(m) && len(fps) > 0 {
 			num := func(k string) float64 {
 				if v, ok := m[k].(float64); ok {
 					return v
@@ -1129,11 +980,11 @@ func (h *H) drNetSensors(c *gin.Context) {
 			"id": r.ID, "plantId": r.PlantID, "zoneId": r.ZoneID, "manholeId": r.ManholeID, "segmentId": r.SegmentID,
 			"code": r.Code, "name": r.Name, "kind": r.Kind, "subKind": r.SubKind, "road": r.Road,
 			"lng": r.Lng, "lat": r.Lat, "online": r.Online, "alarm": r.Alarm, "alarmReason": r.AlarmReason,
-			"metrics": m, "fingerprintTop": fpTop, "updatedAt": r.UpdatedAt, "source": drSensorSrc(iotHit[r.ID]),
+			"metrics": m, "fingerprintTop": fpTop, "updatedAt": r.UpdatedAt, "source": drSensorSrc(iotHit[r.ID]), "isDemo": false, "asOf": t29dr1Meta(r.UpdatedAt)["asOf"],
 		})
 	}
 	resp.OK(c, gin.H{
-		"dataSource":       "dr_pipe_sensors + monitor_readings（井盖/气体/水质已绑定物联网且 30 分钟内有读数的改读实时值）",
+		"dataSource":       "dr_pipe_sensors（登记）+ iot_point_latest（同厂同点MQTT/q=0/新鲜）；dataMeta逐因子标记缺测",
 		"gasThresholdNote": "管网气体采用探测器常用报警阈值：H2S 预警5/报警10 ppm，CH4 预警10/报警25 %LEL，CO 报警35 ppm，O2 正常19.5–23.5%；职业接触限值单位为 mg/m³，下井作业以有限空间规程为准",
 		"summary":          summary,
 		"items":            items,
@@ -1316,4 +1167,323 @@ func (h *H) drNetFingerprints(c *gin.Context) {
 		"sensorCode":   sensorCode,
 		"matches":      matched,
 	})
+}
+
+// t29dr1PointZones 只接受同厂登记的目标关系，不把厂级流量按片区数或面积分摊。
+func (h *H) t29dr1PointZones(points []model.MonitorPoint, ids []uint) map[uint]uint {
+	out := map[uint]uint{}
+	for _, spec := range []struct{ Target, Table string }{{"manhole", "manholes"}, {"pump", "pump_stations"}, {"outfall", "outfalls"}, {"household", "households"}, {"zone", "drain_zones"}} {
+		targets := []uint{}
+		for _, p := range points {
+			if p.Target == spec.Target {
+				targets = append(targets, p.TargetID)
+			}
+		}
+		if len(targets) == 0 {
+			continue
+		}
+		selectSQL := "id,plant_id,zone_id"
+		if spec.Target == "zone" {
+			selectSQL = "id,plant_id,id AS zone_id"
+		}
+		refs := map[uint]struct{ PlantID, ZoneID uint }{}
+		for i := 0; i < len(targets); i += 800 {
+			var rows []struct{ ID, PlantID, ZoneID uint }
+			if h.DB.Table(spec.Table).Select(selectSQL).Where("plant_id IN ? AND id IN ?", ids, targets[i:min(i+800, len(targets))]).Scan(&rows).Error != nil {
+				continue
+			}
+			for _, r := range rows {
+				refs[r.ID] = struct{ PlantID, ZoneID uint }{r.PlantID, r.ZoneID}
+			}
+		}
+		for _, p := range points {
+			if p.Target == spec.Target {
+				if ref, ok := refs[p.TargetID]; ok && ref.PlantID == p.PlantID {
+					out[p.ID] = ref.ZoneID
+				}
+			}
+		}
+	}
+	return out
+}
+
+func t29dr1LevelM(p model.MonitorPoint, sample t29dr1Sample) (float64, bool) {
+	if sample.Value == nil || *sample.Value < 0 {
+		return 0, false
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Unit)) {
+	case "m":
+		return *sample.Value, true
+	case "cm":
+		return *sample.Value / 100, true
+	case "mm":
+		return *sample.Value / 1000, true
+	}
+	return 0, false
+}
+
+func t29dr1SortRows(rows []gin.H, field string) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, aok := rows[i][field].(float64)
+		b, bok := rows[j][field].(float64)
+		if aok != bok {
+			return aok
+		}
+		return a > b
+	})
+}
+
+func (h *H) t29dr1Fullness(ids []uint, zones []model.DrainZone, now time.Time) gin.H {
+	result := t29dr1Meta(time.Time{})
+	result["avg"], result["over80Zones"], result["zones"], result["measuredZones"] = nil, nil, []gin.H{}, 0
+	if h.DB == nil || len(ids) == 0 {
+		return result
+	}
+	names := h.plantNames(ids)
+	var points []model.MonitorPoint
+	h.DB.Where("plant_id IN ? AND kind = 'level' AND target = 'manhole'", ids).Find(&points)
+	zoneOf := h.t29dr1PointZones(points, ids)
+	latest := h.t29dr1Latest(points, now)
+	var diameters []struct {
+		ZoneID   uint
+		Diameter float64
+	}
+	h.DB.Model(&model.PipeSegment{}).Select("zone_id,AVG(diameter) AS diameter").Where("plant_id IN ? AND diameter > 0", ids).Group("zone_id").Scan(&diameters)
+	diam := map[uint]float64{}
+	for _, d := range diameters {
+		diam[d.ZoneID] = d.Diameter
+	}
+	type accumulator struct {
+		Sum float64
+		N   int
+		At  time.Time
+	}
+	depths := map[uint]accumulator{}
+	for _, p := range points {
+		sample, ok := latest[p.ID]
+		if !ok {
+			continue
+		}
+		depth, valid := t29dr1LevelM(p, sample)
+		if !valid || zoneOf[p.ID] == 0 {
+			continue
+		}
+		zid := zoneOf[p.ID]
+		a := depths[zid]
+		a.Sum += depth
+		a.N++
+		if a.At.IsZero() || sample.TS.Before(a.At) {
+			a.At = sample.TS
+		}
+		depths[zid] = a
+	}
+	rows := []gin.H{}
+	var sum float64
+	over, n := 0, 0
+	var at time.Time
+	for _, z := range zones {
+		row := t29dr1Meta(time.Time{})
+		row["zoneId"], row["zone"], row["zoneName"], row["plantId"], row["lng"], row["lat"] = z.ID, z.Name, z.Name, z.PlantID, z.Lng, z.Lat
+		row["plant"] = names[z.PlantID]
+		row["fullness"], row["over80"], row["high"], row["over80Hours"], row["avgDiamMm"], row["est"] = nil, nil, nil, nil, nil, false
+		if a := depths[z.ID]; a.N > 0 && diam[z.ID] > 0 {
+			value := math.Min(1, a.Sum/float64(a.N)/(diam[z.ID]/1000))
+			row["fullness"], row["over80"], row["high"], row["avgDiamMm"] = drRound2(value), value >= 0.8, value >= 0.8, diam[z.ID]
+			row["source"], row["asOf"] = "measured", a.At
+			sum += value
+			n++
+			if value >= 0.8 {
+				over++
+			}
+			if at.IsZero() || a.At.Before(at) {
+				at = a.At
+			}
+		}
+		rows = append(rows, row)
+	}
+	t29dr1SortRows(rows, "fullness")
+	result["zones"], result["measuredZones"] = rows, n
+	if n > 0 {
+		result["avg"], result["over80Zones"], result["source"], result["asOf"] = drRound2(sum/float64(n)), over, "measured", at
+	}
+	return result
+}
+
+// 历史是实测输入；雨旱差值属于入渗估算，不进入实测考核分母。
+func (h *H) t29dr1Infiltration(ids []uint, zones []model.DrainZone, names map[uint]string, now time.Time) gin.H {
+	result := t29dr1Meta(time.Time{})
+	result["zones"], result["totalInfilM3d"], result["eligibleZones"] = []gin.H{}, nil, 0
+	result["windowStart"], result["windowEnd"], result["method"] = now.Add(-7*24*time.Hour), now, "同厂同小时雨量≥0.5mm为雨时；各测点小时均值分别按旱/雨时求均值×24；仅同点旱雨均有覆盖才算入渗差值；片区是测点均值代表值，非计量总水量"
+	rainMeta := t29dr1Meta(time.Time{})
+	rainMeta["valid_rate"], rainMeta["stale"], rainMeta["latest_valid_at"] = nil, true, nil
+	result["rainQuality"] = rainMeta
+	if h.DB == nil || len(ids) == 0 {
+		return result
+	}
+	var points []model.MonitorPoint
+	h.DB.Where("plant_id IN ? AND kind IN ?", ids, []string{"flow", "rain"}).Find(&points)
+	byID := map[uint]model.MonitorPoint{}
+	for _, p := range points {
+		byID[p.ID] = p
+	}
+	zoneOf := h.t29dr1PointZones(points, ids)
+	history := h.t29dr1History(points, now.Add(-7*24*time.Hour), now)
+	type hourKey struct {
+		PointID uint
+		Hour    int64
+	}
+	type plantHour struct {
+		PlantID uint
+		Hour    int64
+	}
+	type acc struct {
+		Sum float64
+		N   int
+		At  time.Time
+	}
+	hourly := map[hourKey]acc{}
+	for _, r := range history {
+		p := byID[r.PointID]
+		if *r.Value < 0 {
+			continue
+		}
+		unit := strings.ToLower(strings.TrimSpace(p.Unit))
+		if p.Kind == "flow" && unit != "m³/h" && unit != "m3/h" {
+			continue
+		}
+		if p.Kind == "rain" && unit != "mm" && unit != "mm/h" {
+			continue
+		}
+		key := hourKey{r.PointID, r.TS.Truncate(time.Hour).Unix()}
+		v := hourly[key]
+		v.Sum += *r.Value
+		v.N++
+		if r.TS.After(v.At) {
+			v.At = r.TS
+		}
+		hourly[key] = v
+	}
+	rain := map[plantHour]acc{}
+	for key, v := range hourly {
+		p := byID[key.PointID]
+		if p.Kind != "rain" {
+			continue
+		}
+		k := plantHour{p.PlantID, key.Hour}
+		a := rain[k]
+		a.Sum += v.Sum / float64(v.N)
+		a.N++
+		if v.At.After(a.At) {
+			a.At = v.At
+		}
+		rain[k] = a
+		if old, ok := rainMeta["asOf"].(time.Time); !ok || v.At.After(old) {
+			rainMeta["source"], rainMeta["asOf"], rainMeta["latest_valid_at"], rainMeta["stale"] = "measured", v.At, v.At, now.Sub(v.At) > 15*time.Minute
+		}
+	}
+	type pair struct {
+		Dry, Wet   float64
+		NDry, NWet int
+		At         time.Time
+	}
+	paired := map[uint]pair{}
+	for key, v := range hourly {
+		p := byID[key.PointID]
+		if p.Kind != "flow" || zoneOf[p.ID] == 0 {
+			continue
+		}
+		r, ok := rain[plantHour{p.PlantID, key.Hour}]
+		if !ok {
+			continue
+		}
+		a := paired[p.ID]
+		if r.Sum/float64(r.N) >= 0.5 {
+			a.Wet += v.Sum / float64(v.N)
+			a.NWet++
+		} else {
+			a.Dry += v.Sum / float64(v.N)
+			a.NDry++
+		}
+		if v.At.After(a.At) {
+			a.At = v.At
+		}
+		paired[p.ID] = a
+	}
+	type zoneAcc struct {
+		Dry, Wet      float64
+		N, NDry, NWet int
+		At            time.Time
+	}
+	totals := map[uint]zoneAcc{}
+	for pid, v := range paired {
+		if v.NDry == 0 || v.NWet == 0 {
+			continue
+		}
+		zid := zoneOf[pid]
+		a := totals[zid]
+		a.Dry += v.Dry / float64(v.NDry) * 24
+		a.Wet += v.Wet / float64(v.NWet) * 24
+		a.N++
+		a.NDry += v.NDry
+		a.NWet += v.NWet
+		if v.At.After(a.At) {
+			a.At = v.At
+		}
+		totals[zid] = a
+	}
+	rows := []gin.H{}
+	var total float64
+	eligible := 0
+	var asOf time.Time
+	for _, z := range zones {
+		row := t29dr1Meta(time.Time{})
+		row["zoneId"], row["zone"], row["plantId"], row["plant"] = z.ID, z.Name, z.PlantID, names[z.PlantID]
+		for _, key := range []string{"dryFlowM3d", "rainFlowM3d", "dryWetRatio", "infiltrationM3d", "foreignPct", "highInfil"} {
+			row[key] = nil
+		}
+		row["dryHours"], row["rainHours"], row["pointCount"] = 0, 0, 0
+		data := gin.H{}
+		for _, key := range []string{"dryFlowM3d", "rainFlowM3d", "infiltrationM3d"} {
+			data[key] = t29dr1Meta(time.Time{})
+		}
+		row["dataMeta"] = data
+		if a := totals[z.ID]; a.N > 0 {
+			dry, wet := a.Dry/float64(a.N), a.Wet/float64(a.N)
+			infil := math.Max(0, wet-dry)
+			row["dryFlowM3d"], row["rainFlowM3d"], row["infiltrationM3d"] = drRound2(dry), drRound2(wet), drRound2(infil)
+			row["dryHours"], row["rainHours"], row["pointCount"] = a.NDry, a.NWet, a.N
+			row["source"], row["asOf"] = "estimated", a.At
+			data["dryFlowM3d"], data["rainFlowM3d"] = t29dr1Meta(a.At), t29dr1Meta(a.At)
+			data["infiltrationM3d"] = gin.H{"source": "estimated", "isDemo": false, "asOf": a.At}
+			if dry > 0 {
+				ratio := wet / dry
+				row["dryWetRatio"], row["highInfil"] = drRound2(ratio), ratio >= 1.5
+			}
+			if wet > 0 {
+				row["foreignPct"] = drRound2(infil / wet * 100)
+			}
+			total += infil
+			eligible++
+			if a.At.After(asOf) {
+				asOf = a.At
+			}
+		}
+		rows = append(rows, row)
+	}
+	t29dr1SortRows(rows, "dryWetRatio")
+	result["zones"], result["eligibleZones"] = rows, eligible
+	if eligible > 0 {
+		result["totalInfilM3d"], result["source"], result["asOf"] = drRound2(total), "estimated", asOf
+	}
+	return result
+}
+
+// 指纹计算要求全部输入有实测，不能把缺测因子当零参与匹配。
+func t29dr1FingerprintReady(metrics map[string]any) bool {
+	for _, key := range []string{"cod", "nh3", "conductivity", "ph", "turbidity", "orp", "tp", "tn"} {
+		if _, ok := metrics[key].(float64); !ok {
+			return false
+		}
+	}
+	return true
 }

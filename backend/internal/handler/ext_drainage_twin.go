@@ -250,198 +250,101 @@ func drSeedHouseholdTelemetryIfEmpty(h *H) {
 func (h *H) drTwinSituation(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"fullness": gin.H{}, "overflows": gin.H{}, "pumps3d": []gin.H{}, "onlineRate": gin.H{}})
+		resp.OK(c, gin.H{"fullness": gin.H{"avg": nil, "zones": []gin.H{}, "source": "missing", "isDemo": false, "asOf": nil}, "overflows": gin.H{}, "pumps3d": []gin.H{}, "onlineRate": t29dr1Meta(time.Time{})})
 		return
 	}
 	now := time.Now()
 	names := h.plantNames(ids)
-
-	// 1) 片区充满度（复用 monitor_points + pipe_segments 管径计算）
 	var zones []model.DrainZone
 	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&zones)
-	var segAgg []struct {
-		Z                uint
-		AvgD, AvgSilt, R float64
-	}
-	h.DB.Model(&model.PipeSegment{}).Select("zone_id as z, avg(diameter) as avg_d, avg(silt_ratio) as avg_silt, avg(risk) as r").
-		Where("plant_id IN ?", ids).Group("zone_id").Scan(&segAgg)
-	zSeg := map[uint]struct{ AvgD, AvgSilt, R float64 }{}
-	for _, s := range segAgg {
-		zSeg[s.Z] = struct{ AvgD, AvgSilt, R float64 }{s.AvgD, s.AvgSilt, s.R}
-	}
-	var lvPts []model.MonitorPoint
-	h.DB.Where("plant_id IN ? AND kind = ? AND target = ?", ids, "level", "manhole").Find(&lvPts)
-	mhZone := map[uint]uint{}
-	if len(lvPts) > 0 {
-		var mhIDs []uint
-		for _, p := range lvPts {
-			if p.TargetID > 0 {
-				mhIDs = append(mhIDs, p.TargetID)
+	fullness := h.t29dr1Fullness(ids, zones, now)
+	var points []model.MonitorPoint
+	h.DB.Where("plant_id IN ?", ids).Find(&points)
+	latest := h.t29dr1Latest(points, now)
+	stationPoints := map[uint]t29dr1Sample{}
+	byKind := map[string]gin.H{}
+	var asOf time.Time
+	for _, p := range points {
+		group := byKind[p.Kind]
+		if group == nil {
+			group = gin.H{"k": p.Kind, "n": 0, "v": 0, "source": "missing", "isDemo": false, "asOf": nil}
+			byKind[p.Kind] = group
+		}
+		group["n"] = group["n"].(int) + 1
+		sample, ok := latest[p.ID]
+		if !ok {
+			continue
+		}
+		group["v"] = group["v"].(int) + 1
+		group["source"], group["asOf"] = "measured", sample.TS
+		if asOf.IsZero() || sample.TS.Before(asOf) {
+			asOf = sample.TS
+		}
+		if p.Target == "pump" && p.Kind == "level" {
+			if v, valid := t29dr1LevelM(p, sample); valid {
+				old, exists := stationPoints[p.TargetID]
+				if !exists || sample.TS.After(old.TS) {
+					value := v
+					sample.Value = &value
+					stationPoints[p.TargetID] = sample
+				}
 			}
 		}
-		for i := 0; i < len(mhIDs); i += 900 {
-			j := i + 900
-			if j > len(mhIDs) {
-				j = len(mhIDs)
-			}
-			var part []struct{ ID, ZoneID uint }
-			h.DB.Model(&model.Manhole{}).Select("id, zone_id").Where("id IN ?", mhIDs[i:j]).Scan(&part)
-			for _, m := range part {
-				mhZone[m.ID] = m.ZoneID
-			}
-		}
 	}
-	zLvSum, zLvCnt := map[uint]float64{}, map[uint]int{}
-	for _, p := range lvPts {
-		if zid := mhZone[p.TargetID]; zid > 0 {
-			zLvSum[zid] += p.Last
-			zLvCnt[zid]++
-		}
-	}
-	fullZones := make([]gin.H, 0, len(zones))
-	over80 := 0
-	var sumFull float64
-	for _, z := range zones {
-		sa := zSeg[z.ID]
-		diamM := sa.AvgD / 1000.0
-		if diamM <= 0 {
-			diamM = 0.6
-		}
-		depth := 0.25 + sa.AvgSilt/100*0.35 + sa.R/100*0.30
-		est := true
-		if cnt := zLvCnt[z.ID]; cnt > 0 {
-			depth = zLvSum[z.ID] / float64(cnt)
-			est = false
-		}
-		fullness := math.Min(1.0, depth/diamM)
-		if fullness >= 0.8 {
-			over80++
-		}
-		sumFull += fullness
-		fullZones = append(fullZones, gin.H{
-			"zoneId": z.ID, "zoneName": z.Name, "plant": names[z.PlantID], "lng": z.Lng, "lat": z.Lat,
-			"fullness": drRound2(fullness), "over80": fullness >= 0.8, "est": est,
-		})
-	}
-	sort.Slice(fullZones, func(i, j int) bool { return fullZones[i]["fullness"].(float64) > fullZones[j]["fullness"].(float64) })
-	avgFull := 0.0
-	if len(fullZones) > 0 {
-		avgFull = drRound2(sumFull / float64(len(fullZones)))
-	}
-
-	// 2) 泵站与调蓄池 3D 柱体数据
 	var stations []model.PumpStation
 	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&stations)
-	pumpLvPts := h.dispLevelPoints(ids)
 	curves := h.drStorageCurvesMap(ids)
-	// 查运行泵数
-	var devRun []struct {
-		StationID uint
-		NRun      int64
-	}
-	h.DB.Model(&model.Device{}).Select("station_id, sum(case when status='running' then 1 else 0 end) as n_run").
-		Where("plant_id IN ? AND station_type = ? AND category = ?", ids, "pump", "水泵").Group("station_id").Scan(&devRun)
-	runMap := map[uint]int64{}
-	for _, r := range devRun {
-		runMap[r.StationID] = r.NRun
-	}
-	pumps3d := make([]gin.H, 0, len(stations))
-	for _, s := range stations {
-		lv, alert, _, _, _ := dispStationLevel(s, pumpLvPts)
-		fillRate := drRound2(math.Min(100, lv/math.Max(1, alert)*100))
-		if s.Kind == "storage" {
-			pts := curves[s.ID]
-			if s.Capacity > 0 && len(pts) > 0 {
-				fillRate = drRound2(drCurveVolume(pts, lv, s.Capacity) / s.Capacity * 100)
+	pumps := []gin.H{}
+	for _, station := range stations {
+		row := t29dr1Meta(time.Time{})
+		row["id"], row["code"], row["name"], row["kind"], row["status"] = station.ID, station.Code, station.Name, station.Kind, station.Status
+		row["plantId"], row["plant"], row["lng"], row["lat"], row["capacity"], row["pumpCount"] = station.PlantID, names[station.PlantID], station.Lng, station.Lat, station.Capacity, station.PumpCount
+		row["level"], row["alert"], row["fillRate"], row["height"], row["runningPumps"] = nil, nil, nil, nil, nil
+		if sample, ok := stationPoints[station.ID]; ok && sample.PlantID == station.PlantID {
+			lv := *sample.Value
+			row["level"], row["source"], row["asOf"] = drRound2(lv), "measured", sample.TS
+			row["height"] = drRound2(18 + lv*26)
+			if station.Kind == "storage" && station.Capacity > 0 && len(curves[station.ID]) > 0 {
+				fill := drRound2(drCurveVolume(curves[station.ID], lv, station.Capacity) / station.Capacity * 100)
+				row["fillRate"], row["height"] = fill, drRound2(25+fill*1.2)
+				row["fillRateMeta"] = gin.H{"source": "estimated", "isDemo": true, "asOf": sample.TS}
 			}
 		}
-		// 柱体高度因子（Map3D scale 使用）：按液位/蓄水率与类型缩放
-		height := 18 + lv*26
-		if s.Kind == "storage" {
-			height = 25 + fillRate*1.2
-		}
-		pumps3d = append(pumps3d, gin.H{
-			"id": s.ID, "code": s.Code, "name": s.Name, "kind": s.Kind, "status": s.Status,
-			"plantId": s.PlantID, "plant": names[s.PlantID], "lng": s.Lng, "lat": s.Lat,
-			"capacity": s.Capacity, "level": drRound2(lv), "alert": drRound2(alert),
-			"fillRate": fillRate, "pumpCount": s.PumpCount, "runningPumps": runMap[s.ID],
-			"height": drRound2(height),
-		})
+		pumps = append(pumps, row)
 	}
-
-	// 3) 溢流点实时状态（结合 DrOverflowEvent 与 CSO/晴天出流排口）
-	activeByOutfall := map[uint]DrOverflowEvent{}
+	// 旧溢流事件表没有逐行来源，保持可浏览的演示记录，事实计数为空。
+	var outs []model.Outfall
+	h.DB.Where("plant_id IN ? AND (kind = 'cso' OR dry_flow = ?)", ids, true).Order("id").Find(&outs)
+	var events []DrOverflowEvent
 	if h.DB.Migrator().HasTable(&DrOverflowEvent{}) {
-		var ovs []DrOverflowEvent
-		h.DB.Where("plant_id IN ? AND active = ?", ids, true).Find(&ovs)
-		for _, ov := range ovs {
-			activeByOutfall[ov.OutfallID] = ov
-		}
+		h.DB.Where("plant_id IN ? AND active = ?", ids, true).Find(&events)
 	}
-	var csoOuts []model.Outfall
-	h.DB.Where("plant_id IN ? AND (kind = ? OR dry_flow = ?)", ids, "cso", true).Order("id").Find(&csoOuts)
-	ovItems := make([]gin.H, 0, len(csoOuts))
-	activeCnt, riskCnt := 0, 0
-	for _, o := range csoOuts {
-		ev, isAct := activeByOutfall[o.ID]
-		if isAct {
-			activeCnt++
-		} else if o.DryFlow || o.Status != "normal" {
-			riskCnt++
-		}
-		ovItems = append(ovItems, gin.H{
-			"id": o.ID, "code": o.Code, "kind": o.Kind, "river": o.River,
-			"lng": o.Lng, "lat": o.Lat, "dryFlow": o.DryFlow, "status": o.Status,
-			"active": isAct, "volumeM3": ev.VolumeM3, "durationMin": ev.DurationMin,
-		})
+	eventOf := map[uint]DrOverflowEvent{}
+	for _, ev := range events {
+		eventOf[ev.OutfallID] = ev
 	}
-
-	// 4) 监测点在线率：优先读物联网排水类设备（与 /api/iot/overview 同口径），无设备时回退 monitor_points.online
-	// [IOT-HOOK: iot.overview 已接入] byKind 分项仍按 monitor_points
-	var ptAgg []drKV
-	h.DB.Model(&model.MonitorPoint{}).
-		Select("kind as k, count(*) as n, sum(case when online then 1 else 0 end) as v").
-		Where("plant_id IN ?", ids).Group("kind").Scan(&ptAgg)
-	var ptTotal, ptOn int64
-	for _, x := range ptAgg {
-		ptTotal += x.N
-		ptOn += int64(x.V)
+	overflowItems := []gin.H{}
+	for _, o := range outs {
+		ev, ok := eventOf[o.ID]
+		overflowItems = append(overflowItems, gin.H{"id": o.ID, "code": o.Code, "kind": o.Kind, "river": o.River, "lng": o.Lng, "lat": o.Lat, "dryFlow": o.DryFlow, "status": o.Status, "active": ok, "volumeM3": ev.VolumeM3, "durationMin": ev.DurationMin, "source": "seed", "isDemo": true, "asOf": nil})
 	}
-	onRate := 0.0
-	if ptTotal > 0 {
-		onRate = drRound2(float64(ptOn) / float64(ptTotal) * 100)
+	online := t29dr1Meta(time.Time{})
+	online["total"], online["online"], online["rate"], online["byKind"] = len(points), nil, nil, []gin.H{}
+	kinds := []string{}
+	for kind := range byKind {
+		kinds = append(kinds, kind)
 	}
-	rateNote, rateSrc := "当前视角没有排水类物联网设备，回退 monitor_points.online", "monitor_points"
-	rateTotal, rateOn := ptTotal, ptOn
-	if g, ok := h.iotCatOnline(c, ids, "drainage"); ok {
-		rateTotal, rateOn, onRate = int64(g.Devices), int64(g.Online), g.OnlineRate
-		rateNote, rateSrc = "总在线率读 /api/iot/overview 的排水类设备（超过 3 个采集周期无报文记离线）；byKind 分项仍按 monitor_points.online", "iot_device"
+	sort.Strings(kinds)
+	groups := []gin.H{}
+	for _, kind := range kinds {
+		groups = append(groups, byKind[kind])
 	}
-
-	resp.OK(c, gin.H{
-		"caliber":    "充满度=水深/管径（阈值0.8）；泵站三维柱高按前池液位/调蓄蓄水率映射；监测点在线率优先读 /api/iot/overview 排水类设备，无设备时回退 monitor_points.online",
-		"dataSource": "iot_device + monitor_points + pump_stations + outfalls + dr_overflow_events",
-		"asOf":       now,
-		"fullness": gin.H{
-			"avg":         avgFull,
-			"over80Zones": over80,
-			"zones":       fullZones,
-		},
-		"overflows": gin.H{
-			"total":       len(ovItems),
-			"activeCount": activeCnt,
-			"riskCount":   riskCnt,
-			"items":       ovItems,
-		},
-		"pumps3d": pumps3d,
-		"onlineRate": gin.H{
-			"note": rateNote, "source": rateSrc,
-			"total":  rateTotal,
-			"online": rateOn,
-			"rate":   onRate,
-			"byKind": ptAgg,
-		},
-	})
+	online["byKind"] = groups
+	online["note"] = "有效 MQTT 最新值点位数/登记点位数，缺测与演示均不算在线；不使用台账 online 位"
+	if len(points) > 0 && len(latest) > 0 {
+		online["online"], online["rate"], online["source"], online["asOf"] = len(latest), drRound2(float64(len(latest))/float64(len(points))*100), "measured", asOf
+	}
+	resp.OK(c, gin.H{"caliber": "充满度和泵站液位只读有效 MQTT 最新值；溢流旧表为演示记录；调蓄库容曲线为演示估算", "dataSource": "iot_point_latest + 设施登记；dr_overflow_events(seed)", "source": online["source"], "isDemo": false, "asOf": online["asOf"], "fullness": fullness, "pumps3d": pumps, "onlineRate": online, "overflows": gin.H{"total": len(overflowItems), "activeCount": nil, "riskCount": nil, "items": overflowItems, "source": "seed", "isDemo": true, "asOf": nil, "assessment": gin.H{"source": "missing", "isDemo": false, "asOf": nil, "activeCount": nil, "riskCount": nil}}})
 }
 
 // ---------- 接口 2：GET /drainage/households/situation（H01 许可到期 / H02 在线超排 / H03+X37 偷排三类规则）----------
@@ -449,7 +352,10 @@ func (h *H) drTwinSituation(c *gin.Context) {
 func (h *H) drHouseholdSituation(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"permit": gin.H{}, "overDischarge": gin.H{}, "illegalHotspots": gin.H{}})
+		over, hot := t29dr1Meta(time.Time{}), t29dr1Meta(time.Time{})
+		over["overCount"], over["totalOverHours"], over["items"] = nil, nil, []gin.H{}
+		hot["total"], hot["items"], hot["byRule"] = nil, []gin.H{}, gin.H{"quality_spike": nil, "cond_spike": nil, "flow_anomaly": nil}
+		resp.OK(c, gin.H{"permit": gin.H{}, "overDischarge": over, "illegalHotspots": hot, "observations": []gin.H{}, "source": "missing", "isDemo": false, "asOf": nil})
 		return
 	}
 	ruleFilt := strings.TrimSpace(c.Query("rule"))
@@ -488,117 +394,90 @@ func (h *H) drHouseholdSituation(c *gin.Context) {
 		})
 	}
 
-	// 2) H02 在线超排 + H03/X37 偷排三类规则热点
-	// [IOT-HOOK: household_outlet.cod 已接入] 排口 COD 监测点已被物联网 cod 属性绑定（iot_bind target=monitor）且 30 分钟内有读数的，
-	// COD 改读 monitor_readings 最新值并据此判定超排；nh3 / conductivity / flow 物联网侧暂未绑定，沿用 dr_household_telemetry 种子
-	var tels []DrHouseholdTelemetry
-	h.DB.Where("plant_id IN ?", ids).Order("score desc").Find(&tels)
-	hhIot := h.drHouseholdIot(tels, now)
-	hhIDs := make([]uint, 0, len(tels))
-	for _, t := range tels {
-		hhIDs = append(hhIDs, t.HouseholdID)
-	}
-	hhMap := map[uint]model.Household{}
-	for i := 0; i < len(hhIDs); i += 900 {
-		j := i + 900
-		if j > len(hhIDs) {
-			j = len(hhIDs)
-		}
-		var part []model.Household
-		h.DB.Where("id IN ?", hhIDs[i:j]).Find(&part)
-		for _, x := range part {
-			hhMap[x.ID] = x
-		}
-	}
-
-	overItems := []gin.H{}
-	totalOverHours := 0
-	hotItems := []gin.H{}
+	// 2) 不依赖演示遥测表：有登记户即可显示未监测及逐因子缺测。
+	var households []model.Household
+	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&households)
+	var points []model.MonitorPoint
+	h.DB.Where("plant_id IN ? AND target = 'household'", ids).Find(&points)
+	factors := h.t29dr1HouseholdFactors(points, now)
+	overItems, hotItems, observations := []gin.H{}, []gin.H{}, []gin.H{}
 	byRule := map[string]int{"quality_spike": 0, "cond_spike": 0, "flow_anomaly": 0}
-	hotTotal := 0
-
-	for _, t := range tels {
-		hh, ok := hhMap[t.HouseholdID]
-		if !ok {
+	monitoredByRule := map[string]int{"quality_spike": 0, "cond_spike": 0, "flow_anomaly": 0}
+	monitored, qualityMonitored, overCount, hotTotal := 0, 0, 0, 0
+	var latestAt time.Time
+	for _, hh := range households {
+		safe := map[string]t29dr1Factor{}
+		for key, f := range factors[hh.ID] {
+			if f.Point.PlantID == hh.PlantID {
+				safe[key] = f
+			}
+		}
+		item := t29dr1HouseholdEval(hh, safe)
+		observations = append(observations, item)
+		if item["source"] == "measured" {
+			monitored++
+			at := item["asOf"].(time.Time)
+			if latestAt.IsZero() || at.Before(latestAt) {
+				latestAt = at
+			}
+		}
+		cod, codOK := safe["cod"]
+		nh3, nh3OK := safe["nh3"]
+		if (codOK && cod.Point.Limit > 0) || (nh3OK && nh3.Point.Limit > 0) {
+			qualityMonitored++
+		}
+		if item["overFactors"] != "" {
+			overCount++
+			overItems = append(overItems, item)
+		}
+		states := item["ruleStates"].(gin.H)
+		for key, state := range states {
+			if state.(gin.H)["source"] == "measured" {
+				monitoredByRule[key]++
+			}
+		}
+		rules := item["rules"].([]string)
+		if len(rules) == 0 {
 			continue
 		}
-		codOver := t.CODLimit > 0 && t.COD > t.CODLimit
-		nh3Over := t.NH3Limit > 0 && t.NH3 > t.NH3Limit
-		if codOver || nh3Over || t.CODOverHours > 0 || t.NH3OverHours > 0 {
-			totalOverHours += t.CODOverHours + t.NH3OverHours
-			if len(overItems) < 30 {
-				factors := []string{}
-				if codOver {
-					factors = append(factors, fmt.Sprintf("COD %.0f/%.0f", t.COD, t.CODLimit))
-				}
-				if nh3Over {
-					factors = append(factors, fmt.Sprintf("氨氮 %.1f/%.1f", t.NH3, t.NH3Limit))
-				}
-				overItems = append(overItems, gin.H{
-					"householdId": hh.ID, "code": hh.Code, "name": hh.Name, "industry": hh.Industry,
-					"cod": t.COD, "codLimit": t.CODLimit, "codOverHours": t.CODOverHours,
-					"nh3": t.NH3, "nh3Limit": t.NH3Limit, "nh3OverHours": t.NH3OverHours,
-					"flow": t.Flow, "overFactors": strings.Join(factors, "、"), "source": drSensorSrc(hhIot[t.HouseholdID]),
-					"lng": hh.Lng, "lat": hh.Lat,
-				})
+		hotTotal++
+		include := ruleFilt == "" || ruleFilt == "all"
+		for _, key := range rules {
+			byRule[key]++
+			if key == ruleFilt {
+				include = true
 			}
 		}
-
-		if t.RulesHit != "" {
-			hotTotal++
-			rs := strings.Split(t.RulesHit, ",")
-			hitFilter := ruleFilt == "" || ruleFilt == "all"
-			labels := make([]string, 0, len(rs))
-			for _, rk := range rs {
-				byRule[rk]++
-				if lbl := drRuleLabelMap[rk]; lbl != "" {
-					labels = append(labels, lbl)
-				}
-				if rk == ruleFilt {
-					hitFilter = true
-				}
-			}
-			if hitFilter && len(hotItems) < 40 {
-				hotItems = append(hotItems, gin.H{
-					"householdId": hh.ID, "code": hh.Code, "name": hh.Name, "industry": hh.Industry,
-					"level": hh.Level, "permit": hh.Permit, "lng": hh.Lng, "lat": hh.Lat,
-					"rules": rs, "ruleLabels": labels, "score": t.Score, "evidence": t.Evidence,
-					"cod": t.COD, "codNightRatio": t.CODNightRatio, "conductivity": t.Conductivity,
-					"condSpikePct": t.CondSpikePct, "flow": t.Flow, "nightFlowRatio": t.NightFlowRatio,
-					"flowAnomalyPct": t.FlowAnomalyPct, "source": drSensorSrc(hhIot[t.HouseholdID]),
-				})
-			}
+		if include {
+			hotItems = append(hotItems, item)
 		}
 	}
-
-	resp.OK(c, gin.H{
-		"dataSource": "households + dr_household_telemetry + monitor_readings（排口 COD 已绑定物联网且 30 分钟内有读数的改读实时值，其余指标沿用种子）",
-		"permit": gin.H{
-			"total":      hhTotal,
-			"valid":      pMap["有效"],
-			"expiring":   pMap["临期"],
-			"expired":    pMap["过期"],
-			"unlicensed": pMap["未办"],
-			"due30Count": due30Cnt,
-			"due30List":  dueList,
-		},
-		"overDischarge": gin.H{
-			"monitoredCount": len(tels), "iotCount": len(hhIot),
-			"overCount":      len(overItems),
-			"totalOverHours": totalOverHours,
-			"items":          overItems,
-		},
-		"illegalHotspots": gin.H{
-			"total":  hotTotal,
-			"byRule": byRule,
-			"rulesDesc": []gin.H{
-				{"key": "quality_spike", "name": "水质突变", "rule": "夜间(0–5时)COD/日间≥1.35 或 COD/氨氮超限×1.25"},
-				{"key": "cond_spike", "name": "电导突变", "rule": "电导率突增≥50% 或 实测/基线≥1.60"},
-				{"key": "flow_anomaly", "name": "水量异常", "rule": "夜间0–5时流量占比≥35% 或 偏离核定基线≥45%"},
-			},
-			"items": hotItems,
-		},
-	})
+	t29dr1SortRows(hotItems, "score")
+	if len(hotItems) > 40 {
+		hotItems = hotItems[:40]
+	}
+	if len(overItems) > 30 {
+		overItems = overItems[:30]
+	}
+	overSummary := t29dr1Meta(time.Time{})
+	overSummary["monitoredCount"], overSummary["iotCount"], overSummary["overCount"], overSummary["totalOverHours"], overSummary["items"] = qualityMonitored, monitored, nil, nil, overItems
+	if qualityMonitored > 0 {
+		overSummary["overCount"], overSummary["source"], overSummary["asOf"] = overCount, "measured", latestAt
+	}
+	ruleCounts := gin.H{}
+	for key, count := range byRule {
+		ruleCounts[key] = nil
+		if monitoredByRule[key] > 0 {
+			ruleCounts[key] = count
+		}
+	}
+	hotspotSummary := t29dr1Meta(time.Time{})
+	hotspotSummary["total"], hotspotSummary["byRule"], hotspotSummary["monitoredByRule"], hotspotSummary["items"] = nil, ruleCounts, monitoredByRule, hotItems
+	if monitoredByRule["quality_spike"]+monitoredByRule["cond_spike"]+monitoredByRule["flow_anomaly"] > 0 {
+		hotspotSummary["total"], hotspotSummary["source"], hotspotSummary["asOf"] = hotTotal, "measured", latestAt
+	}
+	hotspotSummary["rulesDesc"] = []gin.H{{"key": "quality_spike", "name": "水质突变", "rule": "有效COD/氨氮>登记限值×1.25，或同点实测COD夜日比≥1.35"}, {"key": "cond_spike", "name": "电导突变", "rule": "有效电导比同点历史小时均值基线升高≥50%"}, {"key": "flow_anomaly", "name": "水量异常", "rule": "有效流量偏离同点历史小时均值基线≥45%，或完整24小时样本夜间占比≥35%"}}
+	resp.OK(c, gin.H{"dataSource": "iot_point_latest（同厂同点MQTT/q=0/新鲜）；monitor_readings（逐行MQTT/q=0）提供历史基线；缺因子未监测", "source": drSensorSrc(monitored > 0), "isDemo": false, "asOf": t29dr1Meta(latestAt)["asOf"], "observations": observations, "permit": gin.H{"total": hhTotal, "valid": pMap["有效"], "expiring": pMap["临期"], "expired": pMap["过期"], "unlicensed": pMap["未办"], "due30Count": due30Cnt, "due30List": dueList}, "overDischarge": overSummary, "illegalHotspots": hotspotSummary})
 }
 
 // ---------- 接口 3：GET /drainage/households/geo（按许可状态着色排水户地图图层，供 Twin 与 CityTwin 使用）----------
