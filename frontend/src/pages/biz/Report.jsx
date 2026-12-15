@@ -2,11 +2,13 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../components/ui'
+import { api } from '../../api'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Area, Select, PlantSelect, askText, fmtN, fmtT, today, light,
 } from './kit'
-import { Rural, Fault } from './ReportRural' // T22-3
+import { Rural, Fault, ConsumptionBar, QualityLinks } from './ReportRural' // T22-3
+import { standardFor, exceeds, limitText, finiteValue } from './ReportStdRule'
 
 export default function Report({ sub }) {
   if (sub === 'daily') return <Daily />
@@ -40,21 +42,40 @@ function Lab() {
   const { can } = useBiz()
   const st = useLoad(() => plantId ? biz.get('/report/lab', { plantId, day }) : Promise.resolve(null), [plantId, day])
   const [vals, setVals] = useState({})
+  const [standard, setStandard] = useState('suzhou')
   const [run, busy] = useAct()
-  const d = st.data
+  const d = String(st.data?.plantId) === String(plantId) && st.data?.day === day ? st.data : null
   useEffect(() => {
     const v = {}; (d?.items || []).forEach(i => { v[i.code] = i.value == null ? '' : String(i.value) }); setVals(v)
   }, [d])
   const editable = can('report.lab.edit')
-  const isOver = i => { const x = parseFloat(vals[i.code]); return i.limit > 0 && !isNaN(x) && x > i.limit }
+  const rule = i => standardFor(i, standard)
+  const isOver = i => exceeds(vals[i.code], rule(i))
+  const online = useLoad(async () => {
+    const codes = (d?.items || []).map(i => i.code)
+    if (!plantId || !codes.length) return null
+    const results = await Promise.all(Array.from({ length: Math.ceil(codes.length / 6) }, (_, n) => api.metricQuery({
+      metrics: codes.slice(n * 6, n * 6 + 6), plantIds: [Number(plantId)], agg: 'avg', groupBy: 'none',
+      timeRange: { start: `${day}T00:00:00+08:00`, end: `${day}T23:59:59+08:00` },
+    })))
+    return { plantId, day, values: Object.assign({}, ...results.map(x => x.rows?.[0] || {})) }
+  }, [plantId, day, d])
+  const onlineValues = !online.loading && !online.error && online.data?.plantId === plantId && online.data?.day === day ? online.data.values : {}
+  const deviation = i => {
+    const lab = finiteValue(vals[i.code]), avg = finiteValue(onlineValues[i.code])
+    if (lab == null || avg == null) return null
+    const delta = Math.abs(lab - avg), ratio = avg > 0 ? delta / avg : lab === 0 ? 0 : null
+    return { avg, ratio, warn: avg === 0 ? lab > 0 : ratio > 0.2 }
+  }
   const overN = (d?.items || []).filter(isOver).length
+  const deviationN = (d?.items || []).filter(i => deviation(i)?.warn).length
   const save = () => {
     const values = {}
     for (const i of d.items) {
       const s = (vals[i.code] ?? '').trim()
       if (s === '') { values[i.code] = null; continue }
       const x = Number(s)
-      if (isNaN(x) || x < 0) return alertBad(i.name)
+      if (!Number.isFinite(x) || x < 0) return alertBad(i.name)
       values[i.code] = x
     }
     run(() => biz.put('/report/lab', { plantId: Number(plantId), day, values })).then(r => {
@@ -75,6 +96,7 @@ function Lab() {
   if (!plants.length) return <div className="biz-alert biz-warn">当前组织下没有可填报的厂站，请在顶栏切换到具体厂站或其上级组织。</div>
   return <>
     <PlantDayBar plants={plants} plantId={plantId} day={day} setQs={setQs}>
+      <QualityLinks plantId={plantId} day={day} supply={standard === 'supply'} />
       {editable && <Btn kind="pri" disabled={busy || !d} onClick={save}>保存化验数据</Btn>}
     </PlantDayBar>
     {!d ? <Loading st={st} /> : <>
@@ -84,16 +106,23 @@ function Lab() {
         <Stat k="超限项目" v={overN} color={overN ? '#dc2626' : '#16a34a'} />
         <Stat k="最后录入" v={<span style={{ fontSize: 15 }}>{d.operator || '--'} {d.updatedAt ? fmtT(d.updatedAt) : ''}</span>} />
       </div>
-      {overN > 0 && <div className="biz-alert biz-err">有 {overN} 项超过排放限值，保存后将自动生成预警并通知厂长。</div>}
+      <div className="biz-alert" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <b>标准阈值</b><Select value={standard} onChange={setStandard} options={[{ v: 'suzhou', n: '污水 · 苏州特别排放限值' }, { v: 'gb', n: '污水 · GB 18918 一级A' }, { v: 'supply', n: '供水 · GB 5749-2022' }]} />
+        <span>{standard === 'supply' ? '浊度 ≤1 NTU · pH 6.5–8.5 · 氨氮 ≤0.5 · 高锰酸盐指数 ≤3 mg/L · 出厂游离氯 0.3–4 mg/L' : standard === 'gb' ? 'COD ≤50 · 氨氮 ≤5（≤12℃时 8）· 总氮 ≤15 · 总磷 ≤0.5 mg/L' : 'COD ≤30 · 氨氮 ≤1.5 · 总氮 ≤10 · 总磷 ≤0.3 mg/L'}</span>
+      </div>
+      <div className="biz-muted" style={{ marginBottom: 12 }}>按实际水样用途选择标准；苏州值为本系统项目预警口径，最终以排污许可为准。一级A氨氮暂按常温值预警；供水余氯按出厂水游离氯口径。无适用规则的进水/工艺项目不判为达标。</div>
+      {overN > 0 && <div className="biz-alert biz-err">有 {overN} 项超出当前标准范围，请复核水样与处理工况；保存仍按厂站配置生成后台预警。</div>}
+      <div className={`biz-alert ${deviationN ? 'biz-warn' : ''}`} role="status">在线偏差核验：同厂站、同日在线仪表日均值，偏差绝对值超过 20% 提醒复测（零均值单独提示）；{online.loading ? '正在读取…' : online.error ? '在线数据读取失败，请到水质趋势页核查。' : deviationN ? `${deviationN} 项待核验，请排查采样时点、仪表校准及录入单位。` : '逐项核验结果见下表，缺测不参与比较。'}{day === today() && ' 今日均值仅统计已到达数据。'}</div>
       <div className="biz-grid2">
         <Card flush title={`化验数据 · ${day}`}>
           <Table rowKey="code" rowClass={i => isOver(i) && 'biz-row-over'} rows={d.items} columns={[
             { k: 'name', t: '项目' }, { k: 'unit', t: '单位', w: 80 },
-            { k: 'limit', t: '限值', w: 80, num: true, r: i => i.limit > 0 ? '≤ ' + i.limit : '--' },
+            { k: 'limit', t: '适用限值', w: 110, num: true, r: i => <span title={rule(i)?.label}>{limitText(rule(i))}</span> },
             { k: 'value', t: '检测值', w: 160, r: i => editable
               ? <Input type="number" min="0" step="any" bad={isOver(i)} value={vals[i.code]} onChange={v => setVals(x => ({ ...x, [i.code]: v }))} style={{ width: 130 }} />
               : <span className={isOver(i) ? 'biz-over' : ''}>{i.value ?? '--'}</span> },
-            { k: 'st', t: '判定', w: 80, r: i => (vals[i.code] ?? '') === '' ? <Tag c="gray">未填</Tag> : isOver(i) ? <Tag c="red">超限</Tag> : <Tag c="green">达标</Tag> },
+            { k: 'st', t: '判定', w: 80, r: i => finiteValue(vals[i.code]) == null ? <Tag c="gray">未填/无效</Tag> : !rule(i) ? <Tag c="gray">仅记录</Tag> : isOver(i) ? <Tag c="red">超限</Tag> : <Tag c="green">达标</Tag> },
+            { k: 'online', t: '在线日均 / 偏差', w: 160, r: i => { const v = deviation(i); return !v ? <span className="biz-muted">{online.loading ? '读取中' : '无可比数据'}</span> : <span className={v.warn ? 'biz-over' : ''}>{fmtN(v.avg, 3)} / {v.ratio == null ? '零均值待核验' : `${(v.ratio * 100).toFixed(1)}%`}{v.warn && ' · 复核'}</span> } },
           ]} />
         </Card>
         <Card title="近 14 天出水关键指标">
@@ -120,27 +149,28 @@ function Daily() {
 
 const dailyNums = [['inflow', '处理水量', 'm³'], ['power', '电耗', 'kWh'], ['pac', 'PAC 投加量', 'kg'], ['carbon', '碳源投加量', 'kg'], ['sludge', '脱水污泥', 't']]
 function DailyFill({ onChanged }) {
+  const go = useNavigate()
   const plants = usePlants()
   const [plantId, day, setQs] = usePlantDay(plants)
   const st = useLoad(() => plantId ? biz.get('/report/daily', { plantId, day }) : Promise.resolve(null), [plantId, day])
   const [f, setF] = useState({})
   const [run, busy] = useAct()
-  const d = st.data, r = d?.report
+  const d = String(st.data?.report?.plantId) === String(plantId) && st.data?.report?.day === day ? st.data : null, r = d?.report
   useEffect(() => {
     if (!r) return
     const x = {}; dailyNums.forEach(([k]) => { x[k] = r.id ? String(r[k] ?? '') : '' })
     ;['runNote', 'equipNote', 'remark'].forEach(k => { x[k] = r[k] || '' }); setF(x)
   }, [r])
   if (!plants.length) return <div className="biz-alert biz-warn">当前组织下没有厂站。</div>
-  const save = action => {
+  const save = (action, trend = false) => {
     const body = { plantId: Number(plantId), day, action, runNote: f.runNote, equipNote: f.equipNote, remark: f.remark }
     for (const [k, n] of dailyNums) {
       const x = f[k] === '' ? 0 : Number(f[k])
-      if (isNaN(x) || x < 0) return window.alert(`「${n}」请输入不小于 0 的数字`)
+      if (!Number.isFinite(x) || x < 0) return window.alert(`「${n}」请输入不小于 0 的数字`)
       body[k] = x
     }
     if (action === 'submit' && (!body.inflow || !f.runNote?.trim())) return window.alert('提交前请填写处理水量和运行情况')
-    run(() => biz.post('/report/daily', body), action === 'submit' ? '已提交，等待厂长审核' : '草稿已保存').then(x => { if (x) { st.reload(); onChanged() } })
+    run(() => biz.post('/report/daily', body), action === 'submit' ? '已提交，等待厂长审核' : '草稿已保存').then(x => { if (x) { st.reload(); onChanged(); if (trend) go(`/wwtp/quality?plantId=${encodeURIComponent(plantId)}&day=${encodeURIComponent(day)}`) } })
   }
   const approve = async pass => {
     const op = await askText(pass ? '审核通过' : '退回日报', { required: !pass, placeholder: pass ? '审核意见（选填）' : '请填写退回原因' })
@@ -148,11 +178,11 @@ function DailyFill({ onChanged }) {
     run(() => biz.post(`/report/daily/${r.id}/approve`, { pass, opinion: op }), pass ? '审核通过' : '已退回').then(x => { if (x) { st.reload(); onChanged() } })
   }
   const inflow = Number(f.inflow) || 0
-  const per = inflow > 0 ? (Number(f.power) || 0) / inflow : null
   const load = inflow > 0 && d?.capacity ? inflow / (d.capacity * 10000) * 100 : null
   return <>
     <PlantDayBar plants={plants} plantId={plantId} day={day} setQs={setQs}>
-      {d?.editable && <><Btn disabled={busy} onClick={() => save('save')}>保存草稿</Btn><Btn kind="pri" disabled={busy} onClick={() => save('submit')}>提交审核</Btn></>}
+      <QualityLinks plantId={plantId} day={day} both />
+      {d?.editable && <><Btn disabled={busy} onClick={() => save('save')}>保存草稿</Btn><Btn disabled={busy} onClick={() => save('submit', true)}>提交并核查趋势</Btn><Btn kind="pri" disabled={busy} onClick={() => save('submit')}>提交审核</Btn></>}
       {d?.approvable && <><Btn kind="danger" disabled={busy} onClick={() => approve(false)}>退回</Btn><Btn kind="ok" disabled={busy} onClick={() => approve(true)}>审核通过</Btn></>}
     </PlantDayBar>
     {!d ? <Loading st={st} /> : <div className="biz-grid3">
@@ -163,7 +193,7 @@ function DailyFill({ onChanged }) {
         <div className="biz-form biz-three">
           {dailyNums.map(([k, n, u]) => <Field key={k} label={`${n}（${u}）`} req={k === 'inflow'}>
             <Input type="number" min="0" step="any" disabled={!d.editable} value={f[k]} onChange={v => setF(x => ({ ...x, [k]: v }))} /></Field>)}
-          <Field label="吨水电耗（自动）"><Input disabled value={per == null ? '' : per.toFixed(3) + ' kWh/m³'} onChange={() => {}} /></Field>
+          <Field label="单耗预警" full><ConsumptionBar values={f} /></Field>
           <Field label="运行情况" req full><Area disabled={!d.editable} value={f.runNote} onChange={v => setF(x => ({ ...x, runNote: v }))} placeholder="工艺运行、水质波动、调整措施等" /></Field>
           <Field label="设备情况" full><Area disabled={!d.editable} value={f.equipNote} onChange={v => setF(x => ({ ...x, equipNote: v }))} placeholder="设备运行、故障与检修情况" /></Field>
           <Field label="备注" full><Input disabled={!d.editable} value={f.remark} onChange={v => setF(x => ({ ...x, remark: v }))} /></Field>

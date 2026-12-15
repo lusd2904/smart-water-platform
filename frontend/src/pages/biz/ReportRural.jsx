@@ -3,6 +3,8 @@
 //   fault 故障登记：农污站故障登记 → 响应 → 修复（report.fault.edit），运维单位按站点镇街自动带出
 // 接口走 /api/biz/report/rural/*、/api/biz/report/faults*，数据按 PlantIDs 过滤。驾驶舱「排水 › 农村污水」保留态势展示。
 import React, { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { INDUSTRY_AVG, consumptionWarning, finiteValue } from './ReportStdRule'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Modal, Field,
   Input, Select, PlantSelect, Search, toast, fmtN, fmtT, today, BizIcon } from './kit'
@@ -13,6 +15,40 @@ const p2 = n => String(n).padStart(2, '0')
 const localInput = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`
 const hrs = h => h == null ? '--' : `${fmtN(h, 1)} h`
 const useMeta = () => useLoad(() => biz.get('/report/rural/meta'), [])
+
+export function QualityLinks({ plantId, day, supply = false, both = false }) {
+  const go = useNavigate()
+  const query = new URLSearchParams({ ...(plantId ? { plantId } : {}), ...(day ? { day } : {}) }).toString()
+  const open = path => go(`${path}${query ? '?' + query : ''}`)
+  return <><Btn sm onClick={() => open(supply ? '/supply/quality' : '/wwtp/quality')}>{both ? '污水趋势核查' : '核查水质趋势'}</Btn>{both && <Btn sm onClick={() => open('/supply/quality')}>供水趋势核查</Btn>}</>
+}
+
+export function ConsumptionBar({ values = {} }) {
+  const flow = finiteValue(values.inflow), power = finiteValue(values.power), pac = finiteValue(values.pac), carbon = finiteValue(values.carbon)
+  const kwh = flow > 0 && power != null ? power / flow : null
+  const drug = flow > 0 && pac != null && carbon != null ? (pac + carbon) * 1000 / flow : null
+  return <div style={{ margin: '12px 0' }} aria-live="polite">
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+      {[[kwh, INDUSTRY_AVG.kwh, '吨水电耗', 'kWh/m³', 3], [drug, INDUSTRY_AVG.drug, '吨水药耗', 'g/m³', 1]].map(([v, avg, name, unit, digits]) => <div key={name} className={`biz-alert ${consumptionWarning(v, avg)}`} style={{ flex: '1 1 240px', marginBottom: 4 }}>
+        <b>{name}　{v == null ? '待核算' : `${v.toFixed(digits)} ${unit}`}</b>
+        <div>{v == null ? '需填写正水量及完整消耗量；零水量/缺项不折算' : v > avg * 1.1 ? '红色预警：超过参考均值 10%' : v > avg ? '黄色预警：超过参考均值' : '参考范围内'} · 参考均值 {avg} {unit}</div>
+      </div>)}
+    </div>
+    <div className="biz-muted">实时核算：用电量 ÷ 水量；药耗 =（PAC + 碳源）× 1000 ÷ 水量。参考值沿用系统运行对标口径（行业均值参考，非强制标准）。</div>
+  </div>
+}
+
+function OperationReview({ plantId, day }) {
+  const st = useLoad(() => plantId && day ? biz.get('/report/daily', { plantId, day }) : Promise.resolve(null), [plantId, day])
+  const r = st.data?.report
+  const current = !st.loading && !st.error && String(r?.plantId) === String(plantId) && r?.day === day
+  return <Card title="运行日报单耗核验" ext={<QualityLinks plantId={plantId} day={day} />}>
+    {!plantId ? <div className="biz-muted">选择运维厂站后按当日报表实时核算。</div> : st.loading ? <div className="biz-muted">读取厂站日报…</div> : st.error ? <div className="biz-alert biz-warn">日报读取失败，请重试。<Btn sm onClick={st.reload}>重试</Btn></div> : <>
+      <ConsumptionBar values={current && r?.id ? r : {}} />
+      <div className="biz-bar"><a href={`/biz/report/daily?plantId=${encodeURIComponent(plantId)}&day=${encodeURIComponent(day)}`}>填报 / 核对 {day} 运行日报</a><Btn sm onClick={st.reload}>刷新单耗</Btn></div>
+    </>}
+  </Card>
+}
 
 // 站点选择：厂站 + 关键字过滤后下拉（后端最多返回 1000 个）
 function StationPick({ value, onChange }) {
@@ -25,7 +61,7 @@ function StationPick({ value, onChange }) {
     <Field label="运维厂站"><PlantSelect plants={plants} value={pid} onChange={v => { setPid(v); onChange('') }} /></Field>
     <Field label="站点检索" hint="编号 / 名称 / 镇街，回车检索"><Search value={kw} onChange={v => { setKw(v); onChange('') }} placeholder="编号/名称/镇街" /></Field>
     <Field label="农污站点" req full hint={cur ? `${cur.town} · ${cur.plantName || '--'} · 运维单位 ${cur.vendor}` : st.data ? `共 ${list.length} 个站点${list.length >= 1000 ? '（仅显示前 1000 个，请缩小范围）' : ''}` : '加载中…'}>
-      <Select value={value} onChange={onChange} all="请选择站点" options={list.map(s => ({ v: String(s.id), n: `${s.code} ${s.name}（${s.town}）` }))} />
+      <Select value={value} onChange={id => onChange(id, list.find(s => String(s.id) === String(id)))} all="请选择站点" options={list.map(s => ({ v: String(s.id), n: `${s.code} ${s.name}（${s.town}）` }))} />
     </Field>
   </>
 }
@@ -45,6 +81,7 @@ export function Rural() {
   const rate = d?.all ? (d.passN * 100 / d.all).toFixed(1) : null
   const over = (v, k) => lim && v > lim[k]
   return <>
+    <OperationReview plantId={f.plantId} day={f.to || today()} />
     <div className="biz-stats">
       <Stat k="抽检次数" v={d?.all} unit="次" onClick={() => pick({ pass: '' })} />
       <Stat k="合格" v={d?.passN} unit="次" color="#16a34a" onClick={() => pick({ pass: '1' })} />
@@ -81,23 +118,25 @@ export function Rural() {
 }
 
 function SampleCreate({ meta, onClose, onDone }) {
+  const go = useNavigate()
+  const [station, setStation] = useState(null)
   const [v, setV] = useState({ stationId: '', sampledAt: localInput(new Date()), cod: '', nh3: '', tp: '', agency: meta?.agencies?.[0] || '' })
   const [run, busy] = useAct()
   const b = k => ({ value: v[k], onChange: x => setV(o => ({ ...o, [k]: x })) })
   const lim = meta?.limits || { cod: 60, nh3: 8, tp: 1.5 }
   const num = (s, max) => s !== '' && !isNaN(Number(s)) && Number(s) >= 0 && Number(s) <= max
   const pass = num(v.cod, 2000) && num(v.nh3, 300) && num(v.tp, 50) ? Number(v.cod) <= lim.cod && Number(v.nh3) <= lim.nh3 && Number(v.tp) <= lim.tp : null
-  const ok = () => {
+  const ok = (trend = false) => {
     const t = new Date(v.sampledAt), yearAgo = new Date(); yearAgo.setFullYear(yearAgo.getFullYear() - 1)
     const msg = !v.stationId ? '请选择站点' : isNaN(t) || t > new Date(Date.now() + 5 * 60e3) ? '抽检时间不能晚于现在' : t < yearAgo ? '只能补登一年内的记录'
       : !num(v.cod, 2000) ? 'COD 需为 0–2000' : !num(v.nh3, 300) ? '氨氮需为 0–300' : !num(v.tp, 50) ? '总磷需为 0–50' : !v.agency ? '请选择检测机构' : ''
     if (msg) return toast.err(msg)
     run(() => biz.post('/report/rural/samples', { stationId: Number(v.stationId), sampledAt: v.sampledAt, cod: Number(v.cod), nh3: Number(v.nh3), tp: Number(v.tp), agency: v.agency }))
-      .then(x => x && onDone(x))
+      .then(x => { if (x) { onDone(x); if (trend) go(`/wwtp/quality?plantId=${encodeURIComponent(station?.plantId || '')}&day=${v.sampledAt.slice(0, 10)}`) } })
   }
-  return <Modal title="农污抽检登记" width={680} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={ok}>登记</Btn></>}>
+  return <Modal title="农污抽检登记" width={680} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn disabled={busy} onClick={() => ok(true)}>登记并核查趋势</Btn><Btn kind="pri" disabled={busy} onClick={() => ok()}>登记</Btn></>}>
     <div className="biz-form">
-      <StationPick value={v.stationId} onChange={x => setV(o => ({ ...o, stationId: x }))} />
+      <StationPick value={v.stationId} onChange={(x, s) => { setStation(s || null); setV(o => ({ ...o, stationId: x })) }} />
       <Field label="抽检时间" req><Input type="datetime-local" {...b('sampledAt')} max={localInput(new Date())} /></Field>
       <Field label="检测机构" req><Select {...b('agency')} options={meta?.agencies || []} /></Field>
       <Field label="COD（mg/L）" req hint={`限值 ≤ ${lim.cod}`}><Input type="number" min={0} step={0.1} {...b('cod')} bad={v.cod !== '' && Number(v.cod) > lim.cod} /></Field>
@@ -105,6 +144,7 @@ function SampleCreate({ meta, onClose, onDone }) {
       <Field label="总磷（mg/L）" req hint={`限值 ≤ ${lim.tp}`}><Input type="number" min={0} step={0.01} {...b('tp')} bad={v.tp !== '' && Number(v.tp) > lim.tp} /></Field>
       <Field label="预判">{pass == null ? <span className="biz-muted">填完三项指标后显示</span> : pass ? <Tag c="green">合格</Tag> : <Tag c="red">不合格</Tag>}</Field>
     </div>
+    <OperationReview plantId={station?.plantId} day={v.sampledAt.slice(0, 10)} />
     <div className="biz-muted" style={{ marginTop: 8 }}>合格判定以后端计算为准（数值保留两位小数）。</div>
   </Modal>
 }
@@ -130,6 +170,7 @@ export function Fault() {
   const step = (x, fix) => run(() => biz.post(`/report/faults/${x.id}/${fix ? 'fix' : 'respond'}`, {}),
     `${x.stationName} · ${x.kind} ${fix ? '已登记修复' : '已登记响应'}`).then(r => r && list.reload())
   return <>
+    <OperationReview plantId={f.plantId} day={f.to || today()} />
     <div className="biz-stats">
       <Stat k="未修复" v={d ? (cn.open || 0) + (cn.responded || 0) : null} unit="起" color={cn.open || cn.responded ? '#d97706' : undefined} onClick={() => pick({ state: '' })} />
       <Stat k="待响应" v={d ? cn.open || 0 : null} unit="起" color={cn.open ? '#dc2626' : undefined} onClick={() => pick({ state: 'open' })} />
@@ -169,20 +210,23 @@ export function Fault() {
 }
 
 function FaultCreate({ meta, onClose, onDone }) {
+  const go = useNavigate()
+  const [station, setStation] = useState(null)
   const [v, setV] = useState({ stationId: '', kind: meta?.kinds?.[0] || '', reportedAt: localInput(new Date()) })
   const [run, busy] = useAct()
-  const ok = () => {
+  const ok = (trend = false) => {
     const t = new Date(v.reportedAt), yearAgo = new Date(); yearAgo.setFullYear(yearAgo.getFullYear() - 1)
     const msg = !v.stationId ? '请选择站点' : !v.kind ? '请选择故障类型' : isNaN(t) || t > new Date(Date.now() + 5 * 60e3) ? '报修时间不能晚于现在' : t < yearAgo ? '只能补登一年内的记录' : ''
     if (msg) return toast.err(msg)
-    run(() => biz.post('/report/faults', { stationId: Number(v.stationId), kind: v.kind, reportedAt: v.reportedAt })).then(x => x && onDone(x))
+    run(() => biz.post('/report/faults', { stationId: Number(v.stationId), kind: v.kind, reportedAt: v.reportedAt })).then(x => { if (x) { onDone(x); if (trend) go(`/wwtp/quality?plantId=${encodeURIComponent(station?.plantId || '')}&day=${v.reportedAt.slice(0, 10)}`) } })
   }
-  return <Modal title="农污站故障登记" width={640} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={ok}>登记</Btn></>}>
+  return <Modal title="农污站故障登记" width={640} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn disabled={busy} onClick={() => ok(true)}>登记并核查趋势</Btn><Btn kind="pri" disabled={busy} onClick={() => ok()}>登记</Btn></>}>
     <div className="biz-form">
-      <StationPick value={v.stationId} onChange={x => setV(o => ({ ...o, stationId: x }))} />
+      <StationPick value={v.stationId} onChange={(x, s) => { setStation(s || null); setV(o => ({ ...o, stationId: x })) }} />
       <Field label="故障类型" req><Select value={v.kind} onChange={x => setV(o => ({ ...o, kind: x }))} options={meta?.kinds || []} /></Field>
       <Field label="报修时间" req><Input type="datetime-local" value={v.reportedAt} max={localInput(new Date())} onChange={x => setV(o => ({ ...o, reportedAt: x }))} /></Field>
     </div>
+    <OperationReview plantId={station?.plantId} day={v.reportedAt.slice(0, 10)} />
     <div className="biz-muted" style={{ marginTop: 8 }}>同一站点同类故障未修复时不能重复登记；运维单位按站点所在镇街自动分配。</div>
   </Modal>
 }
