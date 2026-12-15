@@ -1,4 +1,6 @@
 import P5BPanel from './P5BPanel'
+import ChainBreadcrumb from '../../components/hud/ChainBreadcrumb'
+import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 排水孪生总览（T23 A 范式 + T25 第 2b 批）：
 // 三维管网运行态势（充满度/流向/溢流点/三维泵站柱体）+ 排水户态势卡（H01 许可到期、H02 在线超排、H03+X37 三类并存偷排规则）
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -41,6 +43,7 @@ export default function Twin() {
 
 function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapView }) {
   const go = useNavigate()
+  const focus = useChainFocus()
   const ov = useApi(() => dapi.overview(), [])
   const sit = useApi(() => dapi.twinSituation(), [])
   const balance = useApi(() => dapi.dispatchBalance(), [])
@@ -62,6 +65,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   const [layers, setLayers] = useState({ net: true, pump3d: true, overflow: true, hhPermit: false, hhHot: false, zones: false })
   const [zone, setZone] = useState(null)
   const [hhPop, setHhPop] = useState(null)
+  const appliedFocus = useRef('')
 
   const geoCtl = useRef(null)
   const hhCtl = useRef(null)
@@ -218,6 +222,24 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
     // eslint-disable-next-line
   }, [ready, map, zones.data, sit.data, rankTab])
 
+  useEffect(() => {
+    if (!ready || !map || (!focus.entityId && !focus.plantId && !focus.hasCoordinates)) return
+    const id = focus.entityId || focus.plantId
+    const key = [id, focus.lng, focus.lat].join(':')
+    if (appliedFocus.current === key) return
+    let point = null
+    const household = (hhGeo?.list || []).find(item => String(item.id) === id)
+    const pump = (sit.data?.pumps3d || []).find(item => String(item.id) === id)
+    const overflow = (sit.data?.overflows?.items || []).find(item => String(item.id) === id)
+    const targetZone = (zones.data || []).find(item => String(item.id) === id)
+    if (household) { point = [household.lng, household.lat]; setHhPop(household) }
+    else if (pump) point = [pump.lng, pump.lat]
+    else if (overflow) point = [overflow.lng, overflow.lat]
+    else if (targetZone) { point = [targetZone.lng, targetZone.lat]; setZone(targetZone); setLayers(value => ({ ...value, zones: true })) }
+    if (!point && focus.hasCoordinates) point = [focus.lng, focus.lat]
+    if (point?.[0] != null && point?.[1] != null) { m.flyTo(point, 15); appliedFocus.current = key }
+  }, [ready, map, focus.entityId, focus.plantId, focus.hasCoordinates, focus.lng, focus.lat, hhGeo, sit.data, zones.data, m])
+
   // 图层开关控制
   useEffect(() => {
     if (!ready || !map) return
@@ -372,6 +394,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   </div>
 
   return <HudStage bg={mapView}>
+    <ChainBreadcrumb upstreamTo="/drainage/network" downstreamTo="/wwtp/twin" upstreamLabel="排水管网" downstreamLabel="污水厂孪生" style={{ position: 'absolute', zIndex: 60, top: 8, left: 18 }} />
     <P5BPanel domain="drainage" topic="household" title="排水户态势 · 清掏 / 核定 / 信用" />
     <HudCols left={left} right={right} />
     <div className="drh-mid">

@@ -1,4 +1,6 @@
 import { ShiftBrief } from '../shared/P5Plant'
+import ChainBreadcrumb from '../../../components/hud/ChainBreadcrumb'
+import { useChainFocus } from '../../../components/waterchain/useChainFocus'
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../../../api'
@@ -30,8 +32,10 @@ const line = (name, data, color, extra = {}) => ({ name, type: 'line', smooth: t
 // 孪生总览 /wwtp/twin（B 范式）：全屏三维 / 二维舞台 + 顶部厂站与工艺胶囊 + 左右可折叠浮层 + 底部控制条
 export default function Twin() {
   const go = useNavigate(), { pathname } = useLocation()
+  const focus = useChainFocus()
   const { me } = useApp()
   const { plants, pid, plant, setPid } = usePlants()
+  const appliedFocus = React.useRef('')
   const [ov, setOv] = useState(null)
   const [units, setUnits] = useState([])
   const [ustats, setUstats] = useState([])
@@ -50,6 +54,22 @@ export default function Twin() {
   const [toast, setToast] = useState(null)
   const [anchors, setAnchors] = useState([])
   const canIssue = hasPerm(me, 'control.issue')
+
+  useEffect(() => {
+    if (!plants?.length || !focus.plantId) return
+    const key = focus.plantId + ':' + focus.entityId
+    if (appliedFocus.current === key) return
+    const target = plants.find(p => String(p.id) === focus.plantId)
+    if (!target) return
+    appliedFocus.current = key
+    if (String(pid) !== focus.plantId) setPid(target.id)
+  }, [plants, focus.plantId, focus.entityId, pid, setPid])
+
+  useEffect(() => {
+    if (!focus.entityId || !units.length) return
+    const target = units.find(item => String(item.id) === focus.entityId || String(item.unitId) === focus.entityId)
+    if (target) setUnit(target)
+  }, [focus.entityId, units])
 
   useEffect(() => {
     if (!pid) return
@@ -256,6 +276,7 @@ export default function Twin() {
   const ust = ustats.find(s => s.unitId === unit?.id)
   return <>
     <HudStage bg={bg}>
+      <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/biz/order/workorders" upstreamLabel="水库水源" downstreamLabel="关联工单" style={{ position: 'absolute', zIndex: 60, top: 8, left: 18 }} />
       <div className="tw-top">
         <WwTop left={<>
           <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />

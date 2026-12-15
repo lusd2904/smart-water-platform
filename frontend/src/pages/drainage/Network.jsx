@@ -1,4 +1,5 @@
 import P5BPanel from './P5BPanel'
+import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 管网一张图（T23 A 范式 + T24 Map3D + T25 第 2b 批 N01-N08、X35、X38、X39）
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
@@ -46,6 +47,7 @@ function distToSeg(px, py, x1, y1, x2, y2, k) {
 }
 
 function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, mapView }) {
+  const focus = useChainFocus()
   const { geo, info, load: loadNet } = useNetLines()
   const { list: mhList, truncated: mhTrunc, load: loadMh } = useManholes()
   useEffect(() => { if (viewport) { loadNet(viewport); loadMh(viewport) } }, [viewport, loadNet, loadMh])
@@ -80,6 +82,7 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   const [checked, setChecked] = useState({})
   const [busy, setBusy] = useState(false)
   const [toast, say] = useToast()
+  const focusedQuery = useRef('')
 
   const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show), perspectiveRef = useRef(perspective)
   const pickCtl = useRef(null), popRef = useRef(null), fitted = useRef(false), sensorRef = useRef([]), landmarkRef = useRef(null)
@@ -323,7 +326,39 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
     if (c[0] && c[1]) m.flyTo(c, 15)
     if (id) pick(id, c, s)
   }
-  const focusPoint = (lng, lat) => { if (map && lng && lat) m.flyTo([lng, lat], 15) }
+  const focusPoint = (lng, lat) => {
+    if (!map || lng == null || lat == null) return
+    m.flyTo([lng, lat], 15)
+    setData(map, 'trace-pts', fc([pointFeature(lng, lat, { c: '#ff8a3d', sc: '#ffffff', r: 8, tip: '深链定位焦点' })]))
+  }
+
+  useEffect(() => {
+    if (!ready || !map || (!focus.householdId && !focus.manholeId && !focus.pipeId && !focus.segmentId && !focus.zoneId && !focus.hasCoordinates)) return
+    const key = [focus.householdId, focus.manholeId, focus.pipeId, focus.segmentId, focus.zoneId, focus.lng, focus.lat].join(':')
+    if (focusedQuery.current === key) return
+    let didFocus = false
+    const targetSegmentId = focus.segmentId || focus.pipeId
+    const line = targetSegmentId && geo?.lines?.find(row => String(row[0]) === targetSegmentId)
+    if (line?.[4]?.length >= 4) {
+      const segment = { id: line[0], kind: line[1], diameter: line[2], risk: line[3], lng1: line[4][0], lat1: line[4][1], lng2: line[4][2], lat2: line[4][3] }
+      focusSeg(segment); didFocus = true
+    } else if (targetSegmentId) {
+      focusedQuery.current = key
+      dapi.netTraceExt(targetSegmentId).then(trace => {
+        if (trace?.segment?.lng1 != null && trace?.segment?.lat1 != null && trace?.segment?.lng2 != null && trace?.segment?.lat2 != null) focusSeg(trace.segment)
+      }).catch(() => {})
+      didFocus = true
+    } else if (focus.manholeId) {
+      const manhole = mhList.find(row => String(row[0]) === focus.manholeId)
+      if (manhole) { focusPoint(manhole[3], manhole[4]); didFocus = true }
+    }
+    if (!didFocus && focus.zoneId) {
+      const zone = health.data?.zones?.find(row => String(row.zoneId) === focus.zoneId)
+      if (zone) { setMode('health'); pickZone(zone); didFocus = true }
+    }
+    if (!didFocus && focus.hasCoordinates) { focusPoint(focus.lng, focus.lat); didFocus = true }
+    if (didFocus) focusedQuery.current = key
+  }, [ready, map, geo, mhList, health.data, focus.householdId, focus.manholeId, focus.pipeId, focus.segmentId, focus.zoneId, focus.hasCoordinates, focus.lng, focus.lat])
 
   const st = stats.data, hd = health.data, an = analysis.data, dg = diagnose.data
   const len = k => st?.segments?.find(x => x.k === k)?.len || 0
@@ -444,6 +479,11 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
 
   return <>
     {toast}
+    {focus.hasFocus && <div role="status" style={{ position: 'fixed', zIndex: 90, top: 78, left: 18, display: 'flex', gap: 10, alignItems: 'center', padding: '8px 12px', borderRadius: 8, color: '#dff6ff', background: 'rgba(4,22,40,.94)', border: '1px solid rgba(56,189,248,.45)' }}>
+      <span>来自 {focus.from ? new URL(focus.from, window.location.origin).pathname : focus.sector || '业务链路'} 的定位焦点{focus.householdId ? ' · 排水户 #' + focus.householdId : ''}{focus.manholeId ? ' · 检查井 #' + focus.manholeId : ''}{focus.segmentId || focus.pipeId ? ' · 管段 #' + (focus.segmentId || focus.pipeId) : ''}{focus.zoneId ? ' · 片区 #' + focus.zoneId : ''}</span>
+      {focus.from && <button type="button" className="hud-btn ghost sm" onClick={focus.returnToFrom}>返回原页面</button>}
+      <button type="button" className="hud-btn ghost sm" onClick={focus.clearFocus}>清除聚焦</button>
+    </div>}
     <HudStage bg={mapView}>
       <HudCols left={left} right={right} />
       <div className="drh-mid">

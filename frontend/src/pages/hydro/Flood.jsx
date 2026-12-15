@@ -1,4 +1,6 @@
 import P5BPanel from '../drainage/P5BPanel'
+import ChainBreadcrumb from '../../components/hud/ChainBreadcrumb'
+import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 防汛调度（T23 C4：C 范式）：5 KPI + 主画布（抢险队伍物资一张图 / 面雨量实况+预报 / 各单位预报雨量与风险对象 / 过程记录）
 // 右侧 AI 防汛指挥卡：当前应急响应级别与研判建议、启动 / 升降级 / 解除应急响应（真实写库，按角色能力与上下级关系控制，调整/解除二次确认）
 // 下方风险对象只读 + 深链业务系统（/biz/safety/hazards、/biz/safety/plans）
@@ -29,9 +31,18 @@ const lvColor = l => HYD_LV[l]?.[1] || SUP_C.ok
 const high = (...lvs) => lvs.some(l => l <= 2)
 const SluiceGate3D = lazy(() => import('./gate3d/SluiceGate3D'))
 
-function FloodMapStage({ sites, d, on, setOn }) {
+function FloodMapStage({ sites, d, on, setOn, focusId, focusLng, focusLat }) {
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+  const appliedFocus = React.useRef('')
+  useEffect(() => {
+    if (!ready || !map || (!focusId && (focusLng == null || focusLat == null))) return
+    const key = [focusId, focusLng, focusLat].join(':')
+    if (appliedFocus.current === key) return
+    const target = focusId && sites.find(site => String(site.id) === focusId || String(site.stationId) === focusId)
+    const point = target ? [target.lng, target.lat] : focusLng != null && focusLat != null ? [focusLng, focusLat] : null
+    if (point?.[0] != null && point?.[1] != null) { m.flyTo(point, 13); appliedFocus.current = key }
+  }, [ready, map, sites, focusId, focusLng, focusLat, m])
   useEffect(() => {
     if (!ready || !map || !ml) return
     const city = applyCity3DStyle(map)
@@ -167,6 +178,7 @@ function HydroJointBoard() {
 }
 
 export default function Flood() {
+  const focus = useChainFocus()
   const [ver, setVer] = useState(0)
   const [tab, setTab] = useState('dispatch')
   const ov = useApi(() => hydApi.flood(), [ver])
@@ -247,6 +259,7 @@ export default function Flood() {
 
   return <div className="sup-ce">
     {toast}
+    <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/drainage/network" upstreamLabel="水库水源" downstreamLabel="排水管网" style={{ margin: '4px 18px 8px' }} />
     <HudKpis>
       <SupKpi k="当前应急响应" icon="shield" v={d ? (k.curLv ? lvName(k.curLv) : '无') : null} c={d ? lvColor(k.curLv) : undefined}
         sub={d ? `下级生效 ${k.lower ?? 0} 个` : ''} glow={k.curLv ? (k.curLv <= 2 ? 'danger' : 'warn') : undefined} />
@@ -271,7 +284,7 @@ export default function Flood() {
           <button type="button" role="tab" aria-selected={dispatchStage === 'map'} className={dispatchStage === 'map' ? 'active' : ''} onClick={() => setDispatchStage('map')}>防汛态势地图</button>
           <button type="button" role="tab" aria-selected={dispatchStage === 'gate3d'} className={dispatchStage === 'gate3d' ? 'active' : ''} onClick={() => setDispatchStage('gate3d')}>水闸生态泄流 3D</button>
         </div>
-        {dispatchStage === 'map' ? <FloodMapStage sites={sites} d={d} on={on} setOn={setOn} /> : <Suspense fallback={<div className="hud-empty">水闸三维场景加载中…</div>}><SluiceGate3D gate={selectedGate} gates={[]} onSelectGate={setSelectedGate} onClose={() => setDispatchStage('map')} /></Suspense>}
+        {dispatchStage === 'map' ? <FloodMapStage sites={sites} d={d} on={on} setOn={setOn} focusId={focus.stationId || focus.entityId} focusLng={focus.lng} focusLat={focus.lat} /> : <Suspense fallback={<div className="hud-empty">水闸三维场景加载中…</div>}><SluiceGate3D gate={selectedGate} gates={[]} onSelectGate={setSelectedGate} onClose={() => setDispatchStage('map')} /></Suspense>}
       </HudPanel>
 
       <div className="sup-col">

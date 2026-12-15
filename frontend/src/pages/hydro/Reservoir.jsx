@@ -1,4 +1,6 @@
 import P5BPanel from '../drainage/P5BPanel'
+import ChainBreadcrumb from '../../components/hud/ChainBreadcrumb'
+import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 水库闸泵（T23 C4：A 范式）：全屏水库闸泵一张图（点击水库看气泡）+ 顶部 5 KPI
 // 左栏：水库水位与汛限清单 / 合计入出库流量推演 / 水库规模构成；右栏：单库水位-流量过程 / 闸站泵站运行清单（只读）
 // 水库、闸站台账深链业务系统（/biz/equip/ledger）
@@ -43,6 +45,7 @@ function ReservoirGisBg({ m, res, gates, on }) {
 }
 
 export default function Reservoir() {
+  const focus = useChainFocus()
   const ov = useApi(() => hydApi.reservoir(), [])
   const perm = usePerm(hydApi.perm)
   const d = ov.data
@@ -70,6 +73,16 @@ export default function Reservoir() {
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+  const appliedFocus = useRef('')
+  useEffect(() => {
+    const id = focus.reservoirId || focus.entityId
+    if (!d || !id || appliedFocus.current === id) return
+    const target = res.find(r => String(r.id) === id)
+    if (!target) return
+    appliedFocus.current = id
+    setSel(target.id); setPop(true)
+    if (ready && map && target.lng != null && target.lat != null) m.flyTo([target.lng, target.lat], 13)
+  }, [d, res, focus.reservoirId, focus.entityId, ready, map, m])
 
   // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
   useEffect(() => {
@@ -218,6 +231,7 @@ export default function Reservoir() {
   </div>
   const stageBg = <ReservoirGisBg m={m} res={res} gates={gates} on={on} />
   return <HudStage bg={stageBg}>
+    <ChainBreadcrumb upstreamTo="/hydro/flood" downstreamTo="/drainage/network" upstreamLabel="防汛调度" downstreamLabel="排水管网" style={{ position: 'absolute', zIndex: 60, top: 8, left: 18 }} />
     <div className="sup-a-top">{kpis}</div>
     <HudCols left={left} right={right} top={SUP_KPI_H} />
     <SupFloat pos="tl">
