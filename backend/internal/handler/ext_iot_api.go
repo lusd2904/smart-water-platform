@@ -643,7 +643,7 @@ func (h *H) iotDeviceDetail(c *gin.Context) {
 			"reported": iotJSONAny(shadow.Reported), "desired": iotJSONAny(shadow.Desired),
 			"version": shadow.Version, "updatedAt": shadow.UpdatedAt,
 		},
-		"readings": iotRecentReadings(h.DB, code, n),
+		"readings": iotRecentReadings(h.DB, code, dev.PlantID, n),
 		"hours":    iotDeviceHours(h.DB, code, sec, dev, now),
 		"basis":    iotBasis("24h"),
 	})
@@ -692,24 +692,27 @@ type iotReadingRow struct {
 	Q      int       `json:"q"`
 }
 
-func iotRecentReadings(db *gorm.DB, code string, n int) []iotReadingRow {
+func iotRecentReadings(db *gorm.DB, code string, plantID uint, n int) []iotReadingRow {
 	out := []iotReadingRow{}
 	if db == nil || !db.Migrator().HasTable("iot_bind") {
 		return out
 	}
-	take := func(table, join, extra string) {
+	take := func(table, join, targetJoin, extra string) {
 		if !db.Migrator().HasTable(table) || !db.Migrator().HasColumn(table, "q") {
 			return
 		}
 		var rows []iotReadingRow
 		q := `SELECT b.prop_code AS prop, b.target AS target, b.target_code AS code, r.ts AS ts, r.value AS value, r.q AS q
-FROM iot_bind b JOIN ` + table + ` r ON ` + join + `
+FROM iot_bind b
+JOIN iot_device src ON src.iot_code = b.iot_code AND src.plant_id = ?
+JOIN ` + table + ` r ON ` + join + `
+JOIN ` + targetJoin + `
 WHERE b.iot_code = ? AND b.target = ? ORDER BY r.ts DESC LIMIT ?`
-		db.Raw(q, code, extra, n).Scan(&rows)
+		db.Raw(q, plantID, code, extra, n).Scan(&rows)
 		out = append(out, rows...)
 	}
-	take("monitor_readings", "r.point_id = b.target_id", "monitor")
-	take("device_readings", "r.device_id = b.target_id AND r.code = b.target_code", "device")
+	take("monitor_readings", "r.point_id = b.target_id", "monitor_points target ON target.id = b.target_id AND target.plant_id = src.plant_id AND target.code = b.target_code", "monitor")
+	take("device_readings", "r.device_id = b.target_id AND r.code = b.target_code", "devices target ON target.id = b.target_id AND target.plant_id = src.plant_id", "device")
 	sort.Slice(out, func(i, j int) bool { return out[i].TS.After(out[j].TS) })
 	if len(out) > n {
 		out = out[:n]
@@ -883,6 +886,47 @@ func (h *H) iotDeviceInScope(sc *mw.Scope, code string) (IotDevice, bool) {
 	return dev, dev.ID > 0
 }
 
+// iotBindTargetError confirms that a mapping points to a real target owned by
+// the source IoT device's plant. The caller returns this safe message to clients.
+func (h *H) iotBindTargetError(dev IotDevice, in iotBindIn) string {
+	switch in.Target {
+	case "monitor":
+		var target model.MonitorPoint
+		if h.DB == nil || !h.DB.Migrator().HasTable(&model.MonitorPoint{}) || in.TargetID == 0 || in.TargetCode == "" {
+			return "监测点目标无效或不存在"
+		}
+		err := h.DB.Select("id, plant_id, code").Where("id = ? AND code = ?", in.TargetID, in.TargetCode).Take(&target).Error
+		if err != nil {
+			return "监测点目标无效或不存在"
+		}
+		if target.PlantID != dev.PlantID {
+			return "监测点目标与物联网设备不属于同一厂站"
+		}
+	case "device":
+		var target model.Device
+		if h.DB == nil || !h.DB.Migrator().HasTable(&model.Device{}) || in.TargetID == 0 || in.TargetCode == "" {
+			return "设备读数目标无效或不存在"
+		}
+		if err := h.DB.Select("id, plant_id").Where("id = ?", in.TargetID).Take(&target).Error; err != nil {
+			return "设备读数目标无效或不存在"
+		}
+		if target.PlantID != dev.PlantID {
+			return "设备读数目标与物联网设备不属于同一厂站"
+		}
+	case "metric":
+		if in.TargetID == 0 || in.TargetID != dev.PlantID {
+			return "厂级指标目标必须属于物联网设备所在厂站"
+		}
+		var metric model.MetricDef
+		if h.DB == nil || !h.DB.Migrator().HasTable(&model.MetricDef{}) || in.TargetCode == "" || h.DB.Where("code = ?", in.TargetCode).Take(&metric).Error != nil {
+			return "厂级指标编码无效或不存在"
+		}
+	default:
+		return "目标类型无效"
+	}
+	return ""
+}
+
 func (h *H) iotBindCreate(c *gin.Context) {
 	sc, ok := iotMustScope(c)
 	if !ok {
@@ -907,6 +951,11 @@ func (h *H) iotBindCreate(c *gin.Context) {
 	dev, okDev := h.iotDeviceInScope(sc, in.IotCode)
 	if !okDev {
 		resp.Fail(c, http.StatusNotFound, "设备不存在或无权访问")
+		h.iotWriteAudit(c, "新增物联映射", in)
+		return
+	}
+	if msg := h.iotBindTargetError(dev, in); msg != "" {
+		resp.Fail(c, http.StatusBadRequest, msg)
 		h.iotWriteAudit(c, "新增物联映射", in)
 		return
 	}
@@ -963,8 +1012,14 @@ func (h *H) iotBindUpdate(c *gin.Context) {
 		h.iotWriteAudit(c, "修改物联映射", in)
 		return
 	}
-	if _, okDev := h.iotDeviceInScope(sc, in.IotCode); !okDev {
+	dev, okDev := h.iotDeviceInScope(sc, in.IotCode)
+	if !okDev {
 		resp.Fail(c, http.StatusNotFound, "设备不存在或无权访问")
+		h.iotWriteAudit(c, "修改物联映射", in)
+		return
+	}
+	if msg := h.iotBindTargetError(dev, in); msg != "" {
+		resp.Fail(c, http.StatusBadRequest, msg)
 		h.iotWriteAudit(c, "修改物联映射", in)
 		return
 	}
