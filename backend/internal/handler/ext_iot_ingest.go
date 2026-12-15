@@ -11,7 +11,6 @@ package handler
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -83,12 +82,41 @@ type iotPend struct {
 }
 
 type iotMetPut struct {
-	Plant     uint
-	Code, Agg string
-	Sec       int
-	Value     float64
-	At, Hour  time.Time
+	Plant             uint
+	Source, Code, Agg string
+	Sec               int
+	Value             float64
+	At, Hour          time.Time
 }
+
+// iotMetricHour stores mergeable totals for one hourly value. Its primary key
+// serializes writers across instances; iotMetricSample provides durable deduplication.
+type iotMetricHour struct {
+	PlantID    uint      `gorm:"primaryKey;autoIncrement:false"`
+	Code       string    `gorm:"size:64;primaryKey"`
+	Hour       time.Time `gorm:"primaryKey"`
+	Agg        string    `gorm:"size:8"`
+	Sec        int
+	Count      int64
+	Sum        float64
+	LastValue  float64
+	LastAt     time.Time
+	LastSource string `gorm:"size:128"`
+}
+
+func (iotMetricHour) TableName() string { return "iot_metric_hour" }
+
+type iotMetricSample struct {
+	ID      uint      `gorm:"primaryKey"`
+	PlantID uint      `gorm:"uniqueIndex:uk_iot_metric_sample,priority:1;index:idx_iot_metric_sample_hour,priority:1"`
+	Code    string    `gorm:"size:64;uniqueIndex:uk_iot_metric_sample,priority:2;index:idx_iot_metric_sample_hour,priority:2"`
+	Source  string    `gorm:"size:128;uniqueIndex:uk_iot_metric_sample,priority:3"`
+	At      time.Time `gorm:"uniqueIndex:uk_iot_metric_sample,priority:4"`
+	Hour    time.Time `gorm:"index:idx_iot_metric_sample_hour,priority:3"`
+	Value   float64
+}
+
+func (iotMetricSample) TableName() string { return "iot_metric_samples" }
 
 type iotStatAcc struct {
 	Code     string
@@ -108,8 +136,9 @@ type iotMetAcc struct {
 }
 
 type iotTimed struct {
-	At time.Time
-	V  float64
+	At     time.Time
+	V      float64
+	Source string
 }
 
 type iotAlarmMem struct {
@@ -226,13 +255,35 @@ func iotRun(h *H) {
 }
 
 func newIotIngest(db *gorm.DB) *iotIngest {
-	return &iotIngest{
+	g := &iotIngest{
 		db: db, ch: make(chan iotMsg, 2048), qst: newIotQState(),
 		stat: map[string]*iotStatAcc{}, met: map[string]*iotMetAcc{},
 		seen: map[string]int64{}, alarm: map[uint]*iotAlarmMem{}, alarmOpen: map[string]bool{},
 		live: map[string]iotLive{}, shadow: map[string]string{}, shadowAt: map[string]time.Time{}, adp: map[string]time.Time{},
 		adpHB: map[string]iotAdapterHBRec{},
 	}
+	if db != nil {
+		if err := db.AutoMigrate(&iotMetricHour{}, &iotMetricSample{}); err != nil {
+			log.Printf("[iot] 指标聚合状态表初始化失败: %v", err)
+			return g
+		}
+		if err := db.Where("hour < ?", time.Now().Add(-24*time.Hour)).Delete(&iotMetricSample{}).Error; err != nil {
+			log.Printf("[iot] 清理过期指标采样状态失败: %v", err)
+		}
+		if err := db.Where("hour < ?", time.Now().Add(-24*time.Hour)).Delete(&iotMetricHour{}).Error; err != nil {
+			log.Printf("[iot] 清理过期指标聚合状态失败: %v", err)
+		}
+		// Restore unfinished hours even if no further telemetry arrives after restart.
+		var hours []iotMetricHour
+		if err := db.Select("plant_id", "code", "hour", "agg", "sec").Where("hour >= ?", time.Now().Add(-24*time.Hour)).Find(&hours).Error; err != nil {
+			log.Printf("[iot] 恢复指标聚合状态失败: %v", err)
+		} else {
+			for _, hour := range hours {
+				g.metricAcc(iotMetPut{Plant: hour.PlantID, Code: hour.Code, Hour: hour.Hour, Agg: hour.Agg, Sec: hour.Sec})
+			}
+		}
+	}
+	return g
 }
 
 func iotBrokerLabel(raw string) string {
@@ -367,7 +418,7 @@ func (g *iotIngest) handleLocked(msg iotMsg) {
 				p.devRow = IotDevReading{DeviceID: b.TargetID, Code: b.TargetCode, TS: devTS, Value: val, Q: q}
 			case "metric":
 				p.mets = append(p.mets, iotMetPut{
-					Plant: dev.PlantID, Code: b.TargetCode, Agg: b.Agg, Sec: b.SampleSec,
+					Plant: dev.PlantID, Source: code + "\x00" + prop, Code: b.TargetCode, Agg: b.Agg, Sec: b.SampleSec,
 					Value: val, At: devTS, Hour: hour,
 				})
 			}
@@ -471,6 +522,7 @@ func (g *iotIngest) flush() { g.Flush() }
 
 func (g *iotIngest) flushLocked() {
 	g.flushRows()
+	g.flushMetrics()
 	g.flushStats()
 	g.flushShadow()
 	g.flushDevices()
@@ -494,6 +546,8 @@ func (g *iotIngest) flushRows() {
 		}
 	}
 	var monDup, devDup []bool
+	var merged []*iotMetAcc
+	var metricPoints []model.MetricPoint
 	err := g.db.Transaction(func(tx *gorm.DB) (err error) {
 		monDup, err = iotInsertReadings(tx, mons, []string{"point_id", "ts"},
 			func(r IotMonReading) string { return fmt.Sprintf("%d/%d", r.PointID, r.TS.UnixNano()) },
@@ -506,7 +560,63 @@ func (g *iotIngest) flushRows() {
 			func(r IotDevReading) string { return fmt.Sprintf("%d/%s/%d", r.DeviceID, r.Code, r.TS.UnixNano()) },
 			func(r IotDevReading) []any { return []any{r.DeviceID, r.Code, r.TS} },
 			"DeviceID", "Code", "TS", "Value", "Q")
-		return err
+		if err != nil {
+			return err
+		}
+		groups := map[string]*iotMetAcc{}
+		mi, di := 0, 0
+		for _, p := range g.pending {
+			raw, dups := 0, 0
+			if p.mon {
+				raw++
+				if monDup[mi] {
+					dups++
+				}
+				mi++
+			}
+			if p.devOK {
+				raw++
+				if devDup[di] {
+					dups++
+				}
+				di++
+			}
+			if dups >= raw || p.q != iotQOK {
+				continue
+			}
+			for _, m := range p.mets {
+				if !iotMetricEligible(m) {
+					continue
+				}
+				key := iotMetricKey(m.Plant, m.Code, m.Hour)
+				acc := groups[key]
+				if acc == nil {
+					acc = &iotMetAcc{PlantID: m.Plant, Code: m.Code, Agg: m.Agg, Sec: m.Sec, Hour: m.Hour}
+					groups[key] = acc
+				}
+				acc.Vals = append(acc.Vals, iotTimed{At: m.At, V: m.Value, Source: m.Source})
+			}
+		}
+		// Consistent lock order prevents deadlocks when batches span multiple hours.
+		keys := make([]string, 0, len(groups))
+		for key := range groups {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			acc := groups[key]
+			publish := acc.Hour.Before(time.Now().Truncate(time.Hour))
+			point, err := iotMergeMetric(tx, acc, publish)
+			if err != nil {
+				return err
+			}
+			if point != nil {
+				metricPoints = append(metricPoints, *point)
+			}
+			acc.Written = publish
+			merged = append(merged, acc)
+		}
+		return nil
 	})
 	if err != nil {
 		log.Printf("[iot] 读数批量写入，保留缓冲等待重试: %v", err)
@@ -537,14 +647,16 @@ func (g *iotIngest) flushRows() {
 		if dups >= raw {
 			continue
 		}
-		if p.q == iotQOK {
-			for _, m := range p.mets {
-				g.addMetric(m)
-			}
-		}
 		for _, a := range p.alarms {
 			g.noteAlarm(a)
 		}
+	}
+	for _, acc := range merged {
+		tracked := g.metricAcc(iotMetPut{Plant: acc.PlantID, Code: acc.Code, Agg: acc.Agg, Sec: acc.Sec, Hour: acc.Hour})
+		tracked.Written = tracked.Written || acc.Written
+	}
+	for _, point := range metricPoints {
+		g.noteMetricTS(point)
 	}
 	g.pending = g.pending[:0]
 }
@@ -652,28 +764,41 @@ func (g *iotIngest) flushStats() {
 	clear(g.stat)
 }
 
-func (g *iotIngest) addMetric(m iotMetPut) {
-	if m.Plant == 0 || m.Code == "" {
-		return
-	}
-	if m.Hour.Before(time.Now().Add(-24 * time.Hour)) {
-		return
-	}
-	agg := m.Agg
-	if agg == "" {
-		agg = "avg"
-	}
-	key := fmt.Sprintf("%d\x00%s\x00%d", m.Plant, m.Code, m.Hour.Unix())
+func iotMetricKey(plant uint, code string, hour time.Time) string {
+	return fmt.Sprintf("%d\x00%s\x00%d", plant, code, hour.Unix())
+}
+
+func iotMetricEligible(m iotMetPut) bool {
+	return m.Plant != 0 && m.Code != "" && !m.Hour.Before(time.Now().Add(-24*time.Hour))
+}
+
+func (g *iotIngest) metricAcc(m iotMetPut) *iotMetAcc {
+	key := iotMetricKey(m.Plant, m.Code, m.Hour)
 	acc := g.met[key]
 	if acc == nil {
+		agg := m.Agg
+		if agg == "" {
+			agg = "avg"
+		}
 		acc = &iotMetAcc{PlantID: m.Plant, Code: m.Code, Agg: agg, Sec: m.Sec, Hour: m.Hour}
 		g.met[key] = acc
 	}
-	acc.Vals = append(acc.Vals, iotTimed{At: m.At, V: m.Value})
-	cur := time.Now().Truncate(time.Hour)
-	if acc.Written || acc.Hour.Before(cur) {
-		g.writeMetric(acc)
-		acc.Written = true
+	return acc
+}
+
+func (g *iotIngest) addMetric(m iotMetPut) {
+	if !iotMetricEligible(m) {
+		return
+	}
+	acc := g.metricAcc(m)
+	acc.Vals = append(acc.Vals, iotTimed{At: m.At, V: m.Value, Source: m.Source})
+}
+
+func (g *iotIngest) flushMetrics() {
+	for _, acc := range g.met {
+		if len(acc.Vals) > 0 {
+			g.writeMetric(acc, acc.Written || acc.Hour.Before(time.Now().Truncate(time.Hour)))
+		}
 	}
 }
 
@@ -681,48 +806,124 @@ func (g *iotIngest) rollMetrics(now time.Time) {
 	cur := now.Truncate(time.Hour)
 	for k, acc := range g.met {
 		if !acc.Written && acc.Hour.Before(cur) {
-			g.writeMetric(acc)
-			acc.Written = true
+			g.writeMetric(acc, true)
 		}
-		if acc.Hour.Before(cur.Add(-24 * time.Hour)) {
+		if len(acc.Vals) == 0 && acc.Written && acc.Hour.Before(cur.Add(-24*time.Hour)) {
 			delete(g.met, k)
 		}
 	}
 }
 
-func (g *iotIngest) writeMetric(acc *iotMetAcc) {
-	if len(acc.Vals) == 0 {
+func (g *iotIngest) writeMetric(acc *iotMetAcc, publish bool) {
+	var point *model.MetricPoint
+	err := g.db.Transaction(func(tx *gorm.DB) (err error) {
+		point, err = iotMergeMetric(tx, acc, publish)
+		return err
+	})
+	if err != nil {
+		log.Printf("[iot] 小时指标合并失败，保留缓冲等待重试: %v", err)
 		return
+	}
+	acc.Vals = nil
+	acc.Written = acc.Written || publish
+	if point != nil {
+		g.noteMetricTS(*point)
+	}
+}
+
+// iotMergeMetric holds the unique hour row lock through sample merge and metric
+// update. The transaction commits both together, including its deduplication keys.
+func iotMergeMetric(tx *gorm.DB, acc *iotMetAcc, publish bool) (*model.MetricPoint, error) {
+	agg := acc.Agg
+	if agg == "" {
+		agg = "avg"
+	}
+	state := iotMetricHour{PlantID: acc.PlantID, Code: acc.Code, Hour: acc.Hour, Agg: agg, Sec: acc.Sec}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&state).Error; err != nil {
+		return nil, err
+	}
+	query := tx.Where("plant_id = ? AND code = ? AND hour = ?", acc.PlantID, acc.Code, acc.Hour)
+	if err := query.Clauses(clause.Locking{Strength: "UPDATE"}).First(&state).Error; err != nil {
+		return nil, err
+	}
+	var current model.MetricPoint
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("plant_id = ? AND code = ? AND ts = ?", acc.PlantID, acc.Code, acc.Hour).Order("id ASC").Limit(1).Find(&current).Error; err != nil {
+		return nil, err
+	}
+	// A pre-upgrade aggregate has no recoverable sample count. Keep it as one
+	// baseline contribution so new samples can never replace it with a lone value.
+	if state.Count == 0 && current.ID != 0 {
+		state.Count = 1
+		state.Sum = current.Value
+		state.LastValue = current.Value
+		state.LastAt = acc.Hour.Add(-time.Nanosecond)
+		state.LastSource = "__legacy_hour__"
 	}
 	ordered := append([]iotTimed(nil), acc.Vals...)
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].At.Before(ordered[j].At) })
-	values := make([]float64, len(ordered))
-	for i, v := range ordered {
-		values[i] = v.V
-	}
-	got, ok := iotAggregate(acc.Agg, values, acc.Sec)
-	if !ok {
-		return
-	}
-	var id uint
-	err := g.db.Raw("SELECT id FROM metric_points WHERE plant_id = ? AND code = ? AND ts = ? LIMIT 1", acc.PlantID, acc.Code, acc.Hour).Scan(&id).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		log.Printf("[iot] 指标查询: %v", err)
-		return
-	}
-	if id == 0 {
-		if err := g.db.Create(&model.MetricPoint{PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got}).Error; err != nil {
-			log.Printf("[iot] 指标写入: %v", err)
-		} else {
-			g.noteTS(ts.Point{Kind: "metric", PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got})
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].At.Equal(ordered[j].At) {
+			return ordered[i].Source < ordered[j].Source
 		}
-		return
+		return ordered[i].At.Before(ordered[j].At)
+	})
+	for _, sample := range ordered {
+		row := iotMetricSample{
+			PlantID: acc.PlantID, Code: acc.Code, Source: sample.Source,
+			At: sample.At, Hour: acc.Hour, Value: sample.V,
+		}
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected == 0 {
+			continue
+		}
+		state.Count++
+		state.Sum += sample.V
+		if sample.At.After(state.LastAt) || (sample.At.Equal(state.LastAt) && sample.Source > state.LastSource) {
+			state.LastAt = sample.At
+			state.LastSource = sample.Source
+			state.LastValue = sample.V
+		}
 	}
-	if err := g.db.Model(&model.MetricPoint{}).Where("plant_id = ? AND code = ? AND ts = ?", acc.PlantID, acc.Code, acc.Hour).Update("value", got).Error; err != nil {
-		log.Printf("[iot] 指标更新: %v", err)
+	if err := tx.Model(&iotMetricHour{}).Where("plant_id = ? AND code = ? AND hour = ?", acc.PlantID, acc.Code, acc.Hour).Updates(map[string]any{
+		"count": state.Count, "sum": state.Sum,
+		"last_value": state.LastValue, "last_at": state.LastAt, "last_source": state.LastSource,
+	}).Error; err != nil {
+		return nil, err
+	}
+	if !publish || state.Count == 0 {
+		return nil, nil
+	}
+	got := state.Sum / float64(state.Count)
+	switch state.Agg {
+	case "sum":
+		got = state.Sum
+	case "last":
+		got = state.LastValue
+	case "integral":
+		sec := state.Sec
+		if sec <= 0 {
+			sec = 60
+		}
+		got = state.Sum * float64(sec) / 3600
+	}
+	if current.ID == 0 {
+		current = model.MetricPoint{PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got}
+		if err := tx.Create(&current).Error; err != nil {
+			return nil, err
+		}
 	} else {
-		g.noteTS(ts.Point{Kind: "metric", PlantID: acc.PlantID, Code: acc.Code, TS: acc.Hour, Value: got})
+		if err := tx.Model(&current).Update("value", got).Error; err != nil {
+			return nil, err
+		}
+		current.Value = got
 	}
+	return &current, nil
+}
+
+func (g *iotIngest) noteMetricTS(point model.MetricPoint) {
+	g.noteTS(ts.Point{Kind: "metric", PlantID: point.PlantID, Code: point.Code, TS: point.TS, Value: point.Value})
 }
 
 func (g *iotIngest) noteTS(p ts.Point) {

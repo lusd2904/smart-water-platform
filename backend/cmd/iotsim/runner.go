@@ -18,6 +18,7 @@ type deviceScheduleBucket struct {
 	dev       SimDevice
 	periodSec int
 	props     []PropertySpec
+	key       string
 	nextAt    time.Time
 }
 
@@ -92,6 +93,10 @@ func (r *Runner) Faults() *FaultManager {
 }
 
 func (r *Runner) applySnapshotLocked(snap Snapshot, now time.Time) {
+	previous := make(map[string]*deviceScheduleBucket, len(r.buckets))
+	for _, bucket := range r.buckets {
+		previous[bucket.key] = bucket
+	}
 	r.snap = snap
 	r.stats.Source = snap.Source
 	r.stats.DeviceCount = len(snap.Devices)
@@ -121,15 +126,35 @@ func (r *Runner) applySnapshotLocked(snap Snapshot, now time.Time) {
 		for _, sec := range periods {
 			// 打散首次触发时刻，避免整分钟瞬间涌入全部设备报文
 			offset := int(h % uint32(sec))
-			buckets = append(buckets, &deviceScheduleBucket{
+			props := bySec[sec]
+			key := scheduleBucketKey(dev, sec, props)
+			bucket := &deviceScheduleBucket{
 				dev:       dev,
 				periodSec: sec,
-				props:     bySec[sec],
+				props:     props,
+				key:       key,
 				nextAt:    now.Add(time.Duration(offset) * time.Second),
-			})
+			}
+			if old := previous[key]; old != nil {
+				bucket.nextAt = old.nextAt
+			}
+			buckets = append(buckets, bucket)
 		}
 	}
 	r.buckets = buckets
+}
+
+// scheduleBucketKey changes when any device or property setting that affects generated
+// telemetry changes, while remaining stable across directory reloads.
+func scheduleBucketKey(dev SimDevice, periodSec int, props []PropertySpec) string {
+	ordered := append([]PropertySpec(nil), props...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Code < ordered[j].Code })
+	key, _ := json.Marshal(struct {
+		Device     SimDevice
+		Period     int
+		Properties []PropertySpec
+	}{dev, periodSec, ordered})
+	return string(key)
 }
 
 func effectiveSampleSec(sampleSec int, cfg Config) int {
@@ -170,21 +195,23 @@ func (r *Runner) Run(ctx context.Context) {
 // Step 在给定时间点推进一拍：发送到期设备遥测与适配器心跳
 func (r *Runner) Step(now time.Time) {
 	r.mu.Lock()
-	buckets := r.buckets
+	var due []*deviceScheduleBucket
+	for _, bucket := range r.buckets {
+		if now.Before(bucket.nextAt) {
+			continue
+		}
+		stepDur := time.Duration(bucket.periodSec) * time.Second
+		for !now.Before(bucket.nextAt) {
+			bucket.nextAt = bucket.nextAt.Add(stepDur)
+		}
+		due = append(due, bucket)
+	}
 	adapters := r.snap.Adapters
 	devices := r.snap.Devices
 	propsByProd := r.snap.PropsByProduct
 	r.mu.Unlock()
 
-	for _, b := range buckets {
-		if now.Before(b.nextAt) {
-			continue
-		}
-		stepDur := time.Duration(b.periodSec) * time.Second
-		for !now.Before(b.nextAt) {
-			b.nextAt = b.nextAt.Add(stepDur)
-		}
-
+	for _, b := range due {
 		r.mu.Lock()
 		r.seqByDevice[b.dev.IOTCode]++
 		seq := r.seqByDevice[b.dev.IOTCode]
@@ -229,13 +256,14 @@ func (r *Runner) emitAdapterHeartbeats(now time.Time, adapters []AdapterSpec, de
 		return
 	}
 	r.lastAdapter = now
+	products := r.snap.Products
 	r.mu.Unlock()
 
 	// 统计每种协议下的测点规模
 	pointCountByProto := make(map[string]int)
 	for _, dev := range devices {
 		proto := "mqtt"
-		if spec, ok := r.snap.Products[dev.ProductKey]; ok && spec.Protocol != "" {
+		if spec, ok := products[dev.ProductKey]; ok && spec.Protocol != "" {
 			proto = spec.Protocol
 		}
 		pointCountByProto[proto] += len(FilterPropertiesForDevice(propsByProd[dev.ProductKey], dev.PlantProcess))
