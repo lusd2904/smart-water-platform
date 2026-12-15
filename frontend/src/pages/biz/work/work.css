@@ -41,3 +41,16 @@
 .bw-wo-sub { color: #8592a6; line-height: 1.6; }
 .bw-wo-ops { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .bw-more { padding: 4px; text-align: center; font-size: 12px; }
+.bw-sector-card { margin-bottom: 16px; }
+.bw-sector-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.bw-sector { min-width: 0; padding: 12px; border: 1px solid #e5eaf0; border-radius: 8px; background: #fbfcfe; }
+.bw-sector > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; color: #1f2d3d; }
+.bw-sector > header > span { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.bw-sector-alarm { padding: 9px 0; border-top: 1px solid #eef2f6; }
+.bw-sector-title { overflow: hidden; color: #25354a; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.bw-sector-meta { overflow: hidden; margin-top: 4px; color: #8592a6; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.bw-sector-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.bw-sector-empty { padding: 12px 0; border-top: 1px solid #eef2f6; color: #98a3b3; font-size: 12px; }
+.bw-sector-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 0; border: 0; background: none; color: #1677ff; cursor: pointer; font-size: 12px; }
+@media (max-width: 1200px) { .bw-sector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bw-sector-grid { grid-template-columns: 1fr; } }

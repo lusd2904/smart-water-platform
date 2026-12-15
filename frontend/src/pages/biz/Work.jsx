@@ -6,6 +6,7 @@ import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loadin
 import { bizSub } from './menu'
 import Alarms from './work/Alarms'
 import Board from './work/Board'
+import SectorHub from './work/SectorHub'
 
 // 预警待办：确认（work.alarm）、研判处置（到预警处置页看证据链、生成并派发工单），后端同样校验
 function AlarmActs({ a, onDone }) {
@@ -115,6 +116,8 @@ function Home() {
       <Stat k="未读消息" v={c.unread} icon="bell" tone="purple" spark={sparks.msg} color={c.unread ? '#7c3aed' : undefined}
         onClick={() => go('/biz/work/messages?unread=1')} sub="点击进入消息中心" />
     </div>
+
+    <SectorHub todos={todo} />
 
     <div className="biz-work-grid">
       <Card flush title="待办与预警处置中心" icon="checkSq" ext={<Tabs value={tab} onChange={t => setQs({ tab: t, kind: '' })} items={[
