@@ -142,89 +142,131 @@ func (h *H) hydRainOverview(c *gin.Context) {
 	h.DB.Scopes(hydPlantScope(c)).Order("id").Find(&sts)
 	now := time.Now()
 	child := h.supChildNamer(sc.Org)
-	var grp hydGroup
+	codes := make([]string, 0, len(sts)*5)
+	plantIDs := make([]uint, 0, len(sts))
+	seenPlant := map[uint]bool{}
+	for _, s := range sts {
+		codes = append(codes, t29hy1RainCodes(s.Code)...)
+		if s.PlantID > 0 && !seenPlant[s.PlantID] {
+			seenPlant[s.PlantID] = true
+			plantIDs = append(plantIDs, s.PlantID)
+		}
+	}
+	latest := t29hy1LoadLatest(h.DB, plantIDs, codes, now)
+	order := []string{}
+	units := map[string]*t29hy1UnitRain{}
 	list := []gin.H{}
 	cls := map[string]int{}
 	cls12 := map[string]int{}
-	raining, sum24, sumF, max24, maxF := 0, 0.0, 0.0, 0.0, 0.0
+	raining, measured24, measuredH1 := 0, 0, 0
+	sum24, max24 := 0.0, 0.0
 	maxName := ""
+	var latestAt time.Time
 	alarms := []gin.H{}
 	for _, s := range sts {
-		h1 := hydRainAt(s, now)
-		h12 := hydPast(s, now, 12)
-		h24, h72, f24 := hydPast(s, now, 24), hydPast(s, now, 72), hydFuture(s, now, 24)
-		cl := hydRainClass24(h24)
-		cl12 := hydRainClass12(h12)
-		cls[cl]++
-		cls12[cl12]++
-		if h1 > 0 {
-			raining++
+		h1, at1, ok1 := t29hy1Pick(latest, s.PlantID, s.Code, s.Code+":h1")
+		h12, _, ok12 := t29hy1Pick(latest, s.PlantID, s.Code+":h12")
+		h24, at24, ok24 := t29hy1Pick(latest, s.PlantID, s.Code+":h24")
+		h72, _, ok72 := t29hy1Pick(latest, s.PlantID, s.Code+":h72")
+		var h1v, h12v, h24v, h72v, f24v any
+		if ok1 {
+			h1v = supR(h1, 1)
+			measuredH1++
+			if h1 > 0 {
+				raining++
+			}
+			if at1.After(latestAt) {
+				latestAt = at1
+			}
 		}
-		sum24 += h24
-		sumF += f24
-		if maxName == "" || h24 > max24 {
-			max24, maxName = h24, s.Name
+		if ok12 {
+			h12v = supR(h12, 1)
 		}
-		maxF = math.Max(maxF, f24)
+		if ok24 {
+			h24v = supR(h24, 1)
+			sum24 += h24
+			measured24++
+			if maxName == "" || h24 > max24 {
+				max24, maxName = h24, s.Name
+			}
+			if at24.After(latestAt) {
+				latestAt = at24
+			}
+		}
+		if ok72 {
+			h72v = supR(h72, 1)
+		}
+		cl, cl12 := "缺测", "缺测"
+		if ok24 {
+			cl = hydRainClass24(h24)
+			cls[cl]++
+		}
+		if ok12 {
+			cl12 = hydRainClass12(h12)
+			cls12[cl12]++
+		}
 		u := child(s.OrgPath)
-		grp.add(u, "n", 1)
-		grp.add(u, "h24", h24)
-		grp.add(u, "f24", f24)
+		agg := units[u]
+		if agg == nil {
+			agg = &t29hy1UnitRain{}
+			units[u] = agg
+			order = append(order, u)
+		}
+		agg.n++
+		if ok24 {
+			agg.measured++
+			agg.sum24 += h24
+		}
 		row := gin.H{"id": s.ID, "code": s.Code, "name": s.Name, "kind": s.Kind, "unit": u, "lng": s.Lng, "lat": s.Lat,
-			"h1": h1, "h12": h12, "h24": h24, "h72": h72, "f24": f24,
+			"h1": h1v, "h12": h12v, "h24": h24v, "h72": h72v, "f24": f24v,
 			"class": cl, "class12": cl12, "class24": cl,
 			"color": hydRainColorOf(cl), "color12": hydRainColorOf(cl12), "color24": hydRainColorOf(cl)}
-		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
-		row["forecastSource"], row["forecastQuality"], row["forecastCollectedAt"] = hydSourceEstimated, hydQualityGood, now.UTC().Format(time.RFC3339Nano)
+		if ok1 || ok12 || ok24 || ok72 {
+			at := at1
+			if ok24 {
+				at = at24
+			}
+			t29hy1Mark(row, hydSourceMeasured, hydQualityGood, &at, false)
+		} else {
+			t29hy1Mark(row, t29hy1SourceMissing, hydQualityMissing, nil, false)
+		}
+		row["forecastSource"], row["forecastQuality"], row["forecastCollectedAt"] = t29hy1SourceMissing, hydQualityMissing, nil
+		row["forecastDemo"], row["forecastAsOf"] = false, nil
 		list = append(list, row)
-		switch {
-		case h24 >= 50:
-			alarm := gin.H{"level": "red", "v": h24, "text": fmt.Sprintf("%s 24h 降雨 %.1f mm（%s）", s.Name, h24, cl)}
-			hydSetQuality(alarm, hydSourceSimulated, hydQualityGood, &now)
-			alarms = append(alarms, alarm)
-		case h24 >= 25:
-			alarm := gin.H{"level": "orange", "v": h24, "text": fmt.Sprintf("%s 24h 降雨 %.1f mm（%s）", s.Name, h24, cl)}
-			hydSetQuality(alarm, hydSourceSimulated, hydQualityGood, &now)
-			alarms = append(alarms, alarm)
-		case f24 >= 25:
-			alarm := gin.H{"level": "blue", "v": f24, "text": fmt.Sprintf("%s 未来 24h 预报降雨 %.1f mm", s.Name, f24)}
-			hydSetQuality(alarm, hydSourceEstimated, hydQualityGood, &now)
+		if ok24 && h24 >= 25 {
+			level := "orange"
+			if h24 >= 50 {
+				level = "red"
+			}
+			alarm := gin.H{"level": level, "v": supR(h24, 1), "text": fmt.Sprintf("%s 24h 实测降雨 %.1f mm（%s）", s.Name, h24, cl)}
+			t29hy1Mark(alarm, hydSourceMeasured, hydQualityGood, &at24, false)
 			alarms = append(alarms, alarm)
 		}
 	}
-	sort.SliceStable(list, func(i, j int) bool { return list[i]["h24"].(float64) > list[j]["h24"].(float64) })
+	sort.SliceStable(list, func(i, j int) bool { return t29hy1RainDesc(list[i], list[j], "h24") })
 	sort.SliceStable(alarms, func(i, j int) bool { return alarms[i]["v"].(float64) > alarms[j]["v"].(float64) })
 	if len(alarms) > 8 {
 		alarms = alarms[:8]
 	}
-	grp.avg("h24", "n", "h24")
-	grp.avg("f24", "n", "f24")
-	// 面雨量逐时：过去 48h 实况 + 未来 24h 预报
+	byUnit := make([]gin.H, 0, len(order))
+	for _, name := range order {
+		agg := units[name]
+		item := gin.H{"name": name, "n": agg.n, "h24": nil, "f24": nil}
+		if agg.measured > 0 {
+			item["h24"] = supR(agg.sum24/float64(agg.measured), 2)
+			t29hy1Mark(item, hydSourceMeasured, hydQualityGood, nil, false)
+		} else {
+			t29hy1Mark(item, t29hy1SourceMissing, hydQualityMissing, nil, false)
+		}
+		item["forecastSource"], item["forecastQuality"], item["forecastAsOf"], item["forecastDemo"] = t29hy1SourceMissing, hydQualityMissing, nil, false
+		byUnit = append(byUnit, item)
+	}
 	end := now.Truncate(time.Hour)
-	trend := []gin.H{}
-	cum := 0.0
+	trend := make([]gin.H, 0, 72)
 	for i := -47; i <= 24; i++ {
 		t := end.Add(time.Duration(i) * time.Hour)
-		v := 0.0
-		for _, s := range sts {
-			v += hydRainAt(s, t)
-		}
-		if len(sts) > 0 {
-			v /= float64(len(sts))
-		}
-		cum += v
-		point := gin.H{"ts": t.UnixMilli(), "fc": i > 0}
-		if len(sts) == 0 {
-			point["rain"], point["cum"] = nil, nil
-			source := hydSourceSimulated
-			if i > 0 {
-				source = hydSourceEstimated
-			}
-			hydSetQuality(point, source, hydQualityMissing, nil)
-		} else {
-			point["rain"], point["cum"] = supR(v, 2), supR(cum, 1)
-			hydSetPointQuality(point, i > 0, t, now)
-		}
+		point := gin.H{"ts": t.UnixMilli(), "fc": i > 0, "rain": nil, "cum": nil}
+		t29hy1Mark(point, t29hy1SourceMissing, hydQualityMissing, nil, false)
 		trend = append(trend, point)
 	}
 	classes := []gin.H{}
@@ -233,23 +275,32 @@ func (h *H) hydRainOverview(c *gin.Context) {
 		classes = append(classes, gin.H{"k": k, "n": cls[k], "color": hydRainColorOf(k)})
 		classes12 = append(classes12, gin.H{"k": k, "n": cls12[k], "color": hydRainColorOf(k)})
 	}
-	avg24, avgF := 0.0, 0.0
-	if len(sts) > 0 {
-		avg24, avgF = sum24/float64(len(sts)), sumF/float64(len(sts))
+	var avg24Value, max24Value, maxNameValue any
+	quality := hydQualityMissing
+	var collectedAt *time.Time
+	src := t29hy1SourceMissing
+	if measured24 > 0 {
+		avg24Value = supR(sum24/float64(measured24), 1)
+		max24Value = supR(max24, 1)
+		maxNameValue = maxName
+		quality = hydQualityGood
+		collectedAt = &latestAt
+		src = hydSourceMeasured
 	}
-	var avg24Value, max24Value, maxNameValue, avgFValue, maxFValue any = supR(avg24, 1), max24, maxName, supR(avgF, 1), supR(maxF, 1)
-	quality, collectedAt := hydQualityGood, &now
-	if len(sts) == 0 {
-		avg24Value, max24Value, maxNameValue, avgFValue, maxFValue = nil, nil, nil, nil, nil
-		quality, collectedAt = hydQualityMissing, nil
+	kpi := gin.H{"stations": len(sts), "raining": raining, "avg24": avg24Value, "max24": max24Value, "maxName": maxNameValue,
+		"avgF24": nil, "maxF24": nil, "alarms": len(alarms),
+		"rainSource": src, "forecastSource": t29hy1SourceMissing}
+	if measuredH1 > 0 {
+		kpi["rainingSource"] = hydSourceMeasured
+	} else {
+		kpi["rainingSource"] = t29hy1SourceMissing
 	}
+	t29hy1Mark(kpi, src, quality, collectedAt, false)
 	out := gin.H{
-		"kpi": gin.H{"stations": len(sts), "raining": raining, "avg24": avg24Value, "max24": max24Value, "maxName": maxNameValue,
-			"avgF24": avgFValue, "maxF24": maxFValue, "alarms": len(alarms)},
-		"stations": list, "classes": classes, "classes12": classes12, "trend": trend, "alarms": alarms, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
-		"rainStandard": hydRainStandard, "rainColors": hydRainColor,
+		"kpi": kpi, "stations": list, "classes": classes, "classes12": classes12, "trend": trend, "alarms": alarms,
+		"byUnit": byUnit, "groupBy": supGroupLabel(sc.Org), "rainStandard": hydRainStandard, "rainColors": hydRainColor,
 	}
-	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
+	t29hy1Mark(out, src, quality, collectedAt, false)
 	resp.OK(c, out)
 }
 
@@ -260,18 +311,22 @@ func (h *H) hydStationSeries(c *gin.Context) {
 		return
 	}
 	end := time.Now().Truncate(time.Hour)
+	latest := t29hy1LoadLatest(h.DB, []uint{s.PlantID}, t29hy1RainCodes(s.Code), end)
+	h1, at, ok := t29hy1Pick(latest, s.PlantID, s.Code, s.Code+":h1")
 	pts := []gin.H{}
-	cum := 0.0
 	for i := -71; i <= 24; i++ {
 		t := end.Add(time.Duration(i) * time.Hour)
-		v := hydRainAt(s, t)
-		cum += v
-		point := gin.H{"ts": t.UnixMilli(), "rain": v, "cum": supR(cum, 1), "fc": i > 0}
-		hydSetPointQuality(point, i > 0, t, end)
+		point := gin.H{"ts": t.UnixMilli(), "rain": nil, "cum": nil, "fc": i > 0}
+		if ok && i == 0 {
+			point["rain"] = supR(h1, 1)
+			t29hy1Mark(point, hydSourceMeasured, hydQualityGood, &at, false)
+		} else {
+			t29hy1Mark(point, t29hy1SourceMissing, hydQualityMissing, nil, false)
+		}
 		pts = append(pts, point)
 	}
 	out := gin.H{"station": s, "series": pts}
-	hydSetQuality(out, hydSourceSimulated, hydQualityGood, &end)
+	t29hy1Mark(out, t29hy1SourceMissing, hydQualityMissing, nil, false)
 	resp.OK(c, out)
 }
 
@@ -408,13 +463,29 @@ func (h *H) hydReservoirOverview(c *gin.Context) {
 	if len(rs)+len(gs) == 0 {
 		quality, collectedAt = hydQualityMissing, nil
 	}
+	kpi := gin.H{"reservoirs": len(rs), "capacity": capacityValue, "storage": storageValue, "rate": rateValue,
+		"overLimit": over, "inflow": inflowValue, "outflow": outflowValue, "gates": len(gs), "running": running, "fault": fault,
+		"units": units, "unitsOn": unitsOn, "pump": pumpValue}
 	out := gin.H{
-		"kpi": gin.H{"reservoirs": len(rs), "capacity": capacityValue, "storage": storageValue, "rate": rateValue,
-			"overLimit": over, "inflow": inflowValue, "outflow": outflowValue, "gates": len(gs), "running": running, "fault": fault,
-			"units": units, "unitsOn": unitsOn, "pump": pumpValue},
-		"reservoirs": res, "gates": gates, "scales": sc2, "trend": trend, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
+		"kpi": kpi, "reservoirs": res, "gates": gates, "scales": sc2, "trend": trend, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
 	}
 	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
+	demo := quality != hydQualityMissing
+	t29hy1Stamp(out, demo, collectedAt)
+	t29hy1Stamp(kpi, demo, collectedAt)
+	for _, row := range res {
+		t29hy1Stamp(row, true, &now)
+	}
+	for _, row := range gates {
+		t29hy1Stamp(row, true, &now)
+	}
+	for _, point := range trend {
+		if point["quality"] == hydQualityMissing {
+			t29hy1Stamp(point, false, nil)
+		} else {
+			t29hy1Stamp(point, true, &now)
+		}
+	}
 	resp.OK(c, out)
 }
 
@@ -430,12 +501,15 @@ func (h *H) hydReservoirSeries(c *gin.Context) {
 	for i := -71; i <= 24; i++ {
 		t := end.Add(time.Duration(i) * time.Hour)
 		lvl, inf, outf, sto := hydResAt(r, st, t)
-		point := gin.H{"ts": t.UnixMilli(), "level": lvl, "inflow": inf, "outflow": outf, "storage": sto, "rain": hydRainAt(st, t), "fc": i > 0}
-		hydSetPointQuality(point, i > 0, t, end)
+		point := gin.H{"ts": t.UnixMilli(), "level": lvl, "inflow": inf, "outflow": outf, "storage": sto, "rain": nil, "fc": i > 0}
+		hydSetQuality(point, hydSourceSimulated, hydQualityGood, &t)
+		t29hy1Stamp(point, true, &t)
+		point["rainSource"], point["rainQuality"], point["rainAsOf"], point["rainDemo"] = t29hy1SourceMissing, hydQualityMissing, nil, false
 		pts = append(pts, point)
 	}
 	out := gin.H{"reservoir": r, "station": st.Name, "series": pts}
 	hydSetQuality(out, hydSourceSimulated, hydQualityGood, &end)
+	t29hy1Stamp(out, true, &end)
 	resp.OK(c, out)
 }
 
@@ -492,7 +566,6 @@ func (h *H) hydLeveeOverview(c *gin.Context) {
 	for _, l := range ls {
 		st := stm[l.StationID]
 		lvl := hydLeveeAt(l, st, now)
-		f24 := hydLeveeAt(l, st, now.Add(24*time.Hour))
 		state := hydLeveeState(l, lvl)
 		if lvl > l.Guard {
 			overGuard++
@@ -510,11 +583,13 @@ func (h *H) hydLeveeOverview(c *gin.Context) {
 		grp.add(u, "open", float64(openBy[l.ID]))
 		grp.add(u, "risk", float64(l.RiskPoints))
 		row := gin.H{"id": l.ID, "code": l.Code, "name": l.Name, "river": l.River, "grade": l.Grade, "lengthKm": l.LengthKm, "unit": u,
-			"level": lvl, "f24": f24, "warn": l.Warn, "guard": l.Guard, "crest": l.Crest, "gap": supR(lvl-l.Warn, 2), "state": state,
+			"level": lvl, "f24": nil, "warn": l.Warn, "guard": l.Guard, "crest": l.Crest, "gap": supR(lvl-l.Warn, 2), "state": state,
 			"riskPoints": l.RiskPoints, "open": openBy[l.ID], "lastPatrol": l.LastPatrol, "patrolDays": pd,
 			"lng": l.Lng, "lat": l.Lat, "lng2": l.Lng2, "lat2": l.Lat2}
 		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
-		row["forecastSource"], row["forecastQuality"], row["forecastCollectedAt"] = hydSourceEstimated, hydQualityGood, now.UTC().Format(time.RFC3339Nano)
+		t29hy1Stamp(row, true, &now)
+		row["forecastSource"], row["forecastQuality"], row["forecastCollectedAt"] = t29hy1SourceMissing, hydQualityMissing, nil
+		row["forecastDemo"], row["forecastAsOf"] = false, nil
 		list = append(list, row)
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i]["gap"].(float64) > list[j]["gap"].(float64) })
@@ -539,13 +614,16 @@ func (h *H) hydLeveeOverview(c *gin.Context) {
 	if len(ls) == 0 {
 		lengthValue, quality, collectedAt = nil, hydQualityMissing, nil
 	}
+	kpi := gin.H{"levees": len(ls), "length": lengthValue, "overWarn": overWarn, "overGuard": overGuard, "risk": risk,
+		"open": openSum, "overdue": overdue}
 	out := gin.H{
-		"kpi": gin.H{"levees": len(ls), "length": lengthValue, "overWarn": overWarn, "overGuard": overGuard, "risk": risk,
-			"open": openSum, "overdue": overdue},
-		"levees": list, "kinds": kinds, "status": status, "daily": daily, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
+		"kpi": kpi, "levees": list, "kinds": kinds, "status": status, "daily": daily, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
 		"hazKinds": hydHazKinds, "hazGrades": hydGrades,
 	}
 	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
+	demo := quality != hydQualityMissing
+	t29hy1Stamp(out, demo, collectedAt)
+	t29hy1Stamp(kpi, demo, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -560,14 +638,17 @@ func (h *H) hydLeveeSeries(c *gin.Context) {
 	pts := []gin.H{}
 	for i := -71; i <= 24; i++ {
 		t := end.Add(time.Duration(i) * time.Hour)
-		point := gin.H{"ts": t.UnixMilli(), "level": hydLeveeAt(l, st, t), "rain": hydRainAt(st, t), "fc": i > 0}
-		hydSetPointQuality(point, i > 0, t, end)
+		point := gin.H{"ts": t.UnixMilli(), "level": hydLeveeAt(l, st, t), "rain": nil, "fc": i > 0}
+		hydSetQuality(point, hydSourceSimulated, hydQualityGood, &t)
+		t29hy1Stamp(point, true, &t)
+		point["rainSource"], point["rainQuality"], point["rainAsOf"], point["rainDemo"] = t29hy1SourceMissing, hydQualityMissing, nil, false
 		pts = append(pts, point)
 	}
 	var hz []HydHazard
 	h.DB.Scopes(hydPlantScope(c)).Where("levee_id = ?", l.ID).Order("id desc").Limit(5).Find(&hz)
 	out := gin.H{"levee": l, "station": st.Name, "series": pts, "hazards": hz}
 	hydSetQuality(out, hydSourceSimulated, hydQualityGood, &end)
+	t29hy1Stamp(out, true, &end)
 	resp.OK(c, out)
 }
 
@@ -715,24 +796,9 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 	child := h.supChildNamer(sc.Org)
 	var grp hydGroup
 
-	// 雨情：实况 24h / 预报 24h
+	// 雨情与水位只认 iot_point_latest 的合格实测。公式雨量和模拟水位不进入告警，也不能单独确认应急响应。
 	var sts []HydStation
 	h.DB.Scopes(in).Order("id").Find(&sts)
-	h24Max, h12Max, f24Max, f24Sum := 0.0, 0.0, 0.0, 0.0
-	for _, s := range sts {
-		a, b := hydPast(s, now, 24), hydFuture(s, now, 24)
-		h12 := hydPast(s, now, 12)
-		h24Max = math.Max(h24Max, a)
-		h12Max = math.Max(h12Max, h12)
-		f24Max = math.Max(f24Max, b)
-		f24Sum += b
-		u := child(s.OrgPath)
-		grp.add(u, "n", 1)
-		grp.add(u, "f24", b)
-	}
-	grp.avg("f24", "n", "f24")
-
-	// 工情：水库超汛限、堤防超警/超保、泵站运行
 	var rs []HydReservoir
 	h.DB.Scopes(in).Find(&rs)
 	var ls []HydLevee
@@ -740,38 +806,98 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 	var gs []HydGate
 	h.DB.Scopes(in).Find(&gs)
 	ids := []uint{}
+	plantSeen := map[uint]bool{}
+	plantIDs := []uint{}
+	addPlant := func(id uint) {
+		if id > 0 && !plantSeen[id] {
+			plantSeen[id] = true
+			plantIDs = append(plantIDs, id)
+		}
+	}
+	codes := []string{}
+	for _, s := range sts {
+		addPlant(s.PlantID)
+		codes = append(codes, t29hy1RainCodes(s.Code)...)
+	}
 	for _, r := range rs {
+		addPlant(r.PlantID)
 		ids = append(ids, r.StationID)
 	}
 	for _, l := range ls {
+		addPlant(l.PlantID)
 		ids = append(ids, l.StationID)
 	}
 	for _, g := range gs {
+		addPlant(g.PlantID)
 		ids = append(ids, g.StationID)
 	}
 	stm := h.hydScopedStationMap(c, ids)
+	for _, r := range rs {
+		codes = append(codes, t29hy1LevelCodes(r.Code, stm[r.StationID].Code)...)
+	}
+	for _, l := range ls {
+		codes = append(codes, t29hy1LevelCodes(l.Code, stm[l.StationID].Code)...)
+	}
+	latest := t29hy1LoadLatest(h.DB, plantIDs, codes, now)
+	unitRain := map[string]*t29hy1UnitRain{}
+	h24Max, h12Max := 0.0, 0.0
+	h24N, h12N := 0, 0
+	for _, s := range sts {
+		u := child(s.OrgPath)
+		grp.add(u, "n", 1)
+		agg := unitRain[u]
+		if agg == nil {
+			agg = &t29hy1UnitRain{}
+			unitRain[u] = agg
+		}
+		if h24, _, ok := t29hy1Pick(latest, s.PlantID, s.Code+":h24"); ok {
+			h24Max = math.Max(h24Max, h24)
+			h24N++
+			agg.measured++
+			agg.sum24 += h24
+		}
+		if h12, _, ok := t29hy1Pick(latest, s.PlantID, s.Code+":h12"); ok {
+			h12Max = math.Max(h12Max, h12)
+			h12N++
+		}
+	}
 	overLimit, overWarn, overGuard := 0, 0, 0
+	measuredRes, measuredLevee := 0, 0
 	hot := []gin.H{}
 	for _, r := range rs {
-		lvl, _, _, _ := hydResAt(r, stm[r.StationID], now)
+		st := stm[r.StationID]
+		lvl, at, ok := t29hy1Pick(latest, r.PlantID, t29hy1LevelCodes(r.Code, st.Code)...)
+		if !ok {
+			continue
+		}
+		measuredRes++
 		if lvl > r.FloodLimit {
 			overLimit++
 			grp.add(child(r.OrgPath), "risk", 1)
-			hot = append(hot, gin.H{"kind": "水库", "name": r.Name, "v": lvl, "ref": r.FloodLimit, "gap": supR(lvl-r.FloodLimit, 2), "text": "超汛限"})
+			row := gin.H{"kind": "水库", "name": r.Name, "v": supR(lvl, 2), "ref": r.FloodLimit, "gap": supR(lvl-r.FloodLimit, 2), "text": "超汛限"}
+			t29hy1Mark(row, hydSourceMeasured, hydQualityGood, &at, false)
+			hot = append(hot, row)
 		}
 	}
 	for _, l := range ls {
-		lvl := hydLeveeAt(l, stm[l.StationID], now)
+		st := stm[l.StationID]
+		lvl, at, ok := t29hy1Pick(latest, l.PlantID, t29hy1LevelCodes(l.Code, st.Code)...)
+		if !ok {
+			continue
+		}
+		measuredLevee++
 		if lvl > l.Warn {
-			t := "超警戒"
+			text := "超警戒"
 			if lvl > l.Guard {
 				overGuard++
-				t = "超保证"
+				text = "超保证"
 			} else {
 				overWarn++
 			}
 			grp.add(child(l.OrgPath), "risk", 1)
-			hot = append(hot, gin.H{"kind": "堤防", "name": l.Name, "v": lvl, "ref": l.Warn, "gap": supR(lvl-l.Warn, 2), "text": t})
+			row := gin.H{"kind": "堤防", "name": l.Name, "v": supR(lvl, 2), "ref": l.Warn, "gap": supR(lvl-l.Warn, 2), "text": text}
+			t29hy1Mark(row, hydSourceMeasured, hydQualityGood, &at, false)
+			hot = append(hot, row)
 		}
 	}
 	sort.SliceStable(hot, func(i, j int) bool { return hot[i]["gap"].(float64) > hot[j]["gap"].(float64) })
@@ -786,18 +912,86 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 		}
 		pumpFlow += flow
 	}
-	sug := hydSuggest(f24Max, h24Max, overLimit, overWarn, overGuard)
-	cl12, cl24, clf := hydRainClass12(h12Max), hydRainClass24(h24Max), hydRainClass24(f24Max)
-	reasons := []string{
-		fmt.Sprintf("未来 24h 最大预报雨量 %.1f mm（%s），近 24h 最大实况 %.1f mm", f24Max, hydRainClass(f24Max), h24Max),
-		fmt.Sprintf("水库超汛限 %d 座，堤防超警戒 %d 段、超保证 %d 段", overLimit, overWarn, overGuard),
-		fmt.Sprintf("闸站泵站运行 %d/%d 座，抽排流量 %.1f m³/s", pumpOn, len(gs), pumpFlow),
-		fmt.Sprintf("近 12h 最大实况 %.1f mm（%s）。着色按 %s，12 h 与 24 h 两套等级", h12Max, cl12, hydRainStandard),
+	sug := 0
+	if h24N > 0 || overLimit+overWarn+overGuard > 0 {
+		sug = hydSuggest(0, h24Max, overLimit, overWarn, overGuard)
 	}
+	cl12, cl24 := "缺测", "缺测"
+	if h12N > 0 {
+		cl12 = hydRainClass12(h12Max)
+	}
+	if h24N > 0 {
+		cl24 = hydRainClass24(h24Max)
+	}
+	reasons := []string{"未来 24h 没有气象预报报文，预报雨量缺测，不用雨量函数外推。"}
+	if h24N > 0 {
+		reasons = append(reasons, fmt.Sprintf("近 24h 最大实测雨量 %.1f mm（%s）", h24Max, cl24))
+	} else {
+		reasons = append(reasons, "近 24h 雨量缺测。")
+	}
+	if measuredRes == 0 && measuredLevee == 0 {
+		reasons = append(reasons, "水库与堤防水位缺测。模拟水位不能单独确认应急响应。")
+	} else {
+		reasons = append(reasons, fmt.Sprintf("实测水位超汛限 %d 座，超警戒 %d 段、超保证 %d 段。未接入实测的对象不计入。", overLimit, overWarn, overGuard))
+	}
+	reasons = append(reasons, fmt.Sprintf("闸站泵站运行按演示推算 %d/%d 座，抽排流量 %.1f m³/s，不作为应急确认依据。", pumpOn, len(gs), pumpFlow))
 	sugName := "不启动"
 	if sug > 0 {
 		sugName = hydLvName[sug] + "应急响应"
 	}
+	byUnit := grp.list()
+	for _, item := range byUnit {
+		name, _ := item["name"].(string)
+		agg := unitRain[name]
+		item["f24"] = nil
+		if agg != nil && agg.measured > 0 {
+			item["h24"] = supR(agg.sum24/float64(agg.measured), 2)
+			t29hy1Mark(item, hydSourceMeasured, hydQualityGood, &now, false)
+		} else {
+			item["h24"] = nil
+			t29hy1Mark(item, t29hy1SourceMissing, hydQualityMissing, nil, false)
+		}
+		item["forecastSource"], item["forecastDemo"], item["forecastAsOf"] = t29hy1SourceMissing, false, nil
+	}
+	var h24MaxV, h12MaxV any
+	if h24N > 0 {
+		h24MaxV = supR(h24Max, 1)
+	}
+	if h12N > 0 {
+		h12MaxV = supR(h12Max, 1)
+	}
+	var overLimitV, overWarnV, overGuardV any = 0, 0, 0
+	if len(rs) > 0 && measuredRes == 0 {
+		overLimitV = nil
+	} else if len(rs) > 0 {
+		overLimitV = overLimit
+	}
+	if len(ls) > 0 && measuredLevee == 0 {
+		overWarnV, overGuardV = nil, nil
+	} else if len(ls) > 0 {
+		overWarnV, overGuardV = overWarn, overGuard
+	}
+	h12Row := gin.H{"mm": h12MaxV, "class": cl12, "color": hydRainColorOf(cl12)}
+	h24Row := gin.H{"mm": h24MaxV, "class": cl24, "color": hydRainColorOf(cl24)}
+	f24Row := gin.H{"mm": nil, "class": "缺测", "color": hydRainColorOf("缺测")}
+	if h12N > 0 {
+		t29hy1Mark(h12Row, hydSourceMeasured, hydQualityGood, &now, false)
+	} else {
+		t29hy1Mark(h12Row, t29hy1SourceMissing, hydQualityMissing, nil, false)
+	}
+	if h24N > 0 {
+		t29hy1Mark(h24Row, hydSourceMeasured, hydQualityGood, &now, false)
+	} else {
+		t29hy1Mark(h24Row, t29hy1SourceMissing, hydQualityMissing, nil, false)
+	}
+	t29hy1Mark(f24Row, t29hy1SourceMissing, hydQualityMissing, nil, false)
+	suggest := gin.H{"level": sug, "name": sugName, "reasons": reasons, "action": hydLvAction[sug]}
+	if h24N == 0 && overLimit+overWarn+overGuard == 0 {
+		t29hy1Mark(suggest, t29hy1SourceMissing, hydQualityMissing, nil, false)
+	} else {
+		t29hy1Mark(suggest, hydSourceMeasured, hydQualityGood, &now, false)
+	}
+	measuredLevel := measuredRes+measuredLevee > 0
 
 	// 应急响应
 	rsp := h.hydFloodView(c)
@@ -865,23 +1059,12 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 	var sites []HydResource
 	h.DB.Scopes(in).Order("id").Limit(300).Find(&sites)
 
-	// 面雨量：过去 24h + 未来 24h
 	end := now.Truncate(time.Hour)
 	trend := []gin.H{}
 	for i := -23; i <= 24; i++ {
 		t := end.Add(time.Duration(i) * time.Hour)
-		v := 0.0
-		for _, s := range sts {
-			v += hydRainAt(s, t)
-		}
-		if len(sts) > 0 {
-			v /= float64(len(sts))
-		}
-		point := gin.H{"ts": t.UnixMilli(), "rain": supR(v, 2), "fc": i > 0}
-		hydSetPointQuality(point, i > 0, t, now)
-		if len(sts) == 0 {
-			point["rain"], point["quality"], point["collectedAt"] = nil, hydQualityMissing, nil
-		}
+		point := gin.H{"ts": t.UnixMilli(), "rain": nil, "fc": i > 0}
+		t29hy1Mark(point, t29hy1SourceMissing, hydQualityMissing, nil, false)
 		trend = append(trend, point)
 	}
 
@@ -890,46 +1073,37 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 	if curLv > 0 {
 		curName = hydLvName[curLv] + "应急响应"
 	}
-	f24Avg := 0.0
-	if len(sts) > 0 {
-		f24Avg = f24Sum / float64(len(sts))
+	var pumpValue any = supR(pumpFlow, 1)
+	if len(gs) == 0 {
+		pumpValue = nil
+	}
+	kpi := gin.H{"curLv": curLv, "curName": curName, "lower": lower, "f24Max": nil, "f24Avg": nil, "h24Max": h24MaxV, "h12Max": h12MaxV,
+		"overLimit": overLimitV, "overWarn": overWarnV, "overGuard": overGuardV, "pumpOn": pumpOn, "gates": len(gs), "pumpFlow": pumpValue}
+	switch {
+	case len(gs) > 0:
+		t29hy1Stamp(kpi, true, &now)
+	case h24N > 0 || measuredRes+measuredLevee > 0:
+		t29hy1Stamp(kpi, false, &now)
+	default:
+		t29hy1Stamp(kpi, false, nil)
 	}
 	out := gin.H{
-		"kpi": gin.H{"curLv": curLv, "curName": curName, "lower": lower, "f24Max": supR(f24Max, 1), "f24Avg": supR(f24Avg, 1), "h24Max": supR(h24Max, 1), "h12Max": supR(h12Max, 1),
-			"overLimit": overLimit, "overWarn": overWarn, "overGuard": overGuard, "pumpOn": pumpOn, "gates": len(gs), "pumpFlow": supR(pumpFlow, 1)},
-		"rainClass": gin.H{"standard": hydRainStandard,
-			"h12": gin.H{"mm": supR(h12Max, 1), "class": cl12, "color": hydRainColorOf(cl12)},
-			"h24": gin.H{"mm": supR(h24Max, 1), "class": cl24, "color": hydRainColorOf(cl24)},
-			"f24": gin.H{"mm": supR(f24Max, 1), "class": clf, "color": hydRainColorOf(clf)}},
-		"suggest":   gin.H{"level": sug, "name": sugName, "reasons": reasons, "action": hydLvAction[sug]},
+		"kpi":       kpi,
+		"rainClass": gin.H{"standard": hydRainStandard, "h12": h12Row, "h24": h24Row, "f24": f24Row},
+		"suggest":   suggest,
 		"responses": list, "logs": logOut, "hot": hot, "resources": res, "sites": sites, "trend": trend,
-		"byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
-		"view": gin.H{"org": sc.Org.Name, "type": sc.Org.Type, "canLaunch": canLaunch && hydEmergencyHasMeasuredTrigger(), "canExercise": caps["floodLaunch"] && sc.Org.Type != "plant",
-			"launchBlockReason": hydEmergencyBlockReason, "triggerSources": hydEmergencyTriggerSources(), "canHigh": caps["floodHigh"], "selfActive": selfActive != nil},
+		"byUnit": byUnit, "groupBy": supGroupLabel(sc.Org),
+		"view": gin.H{"org": sc.Org.Name, "type": sc.Org.Type, "canLaunch": canLaunch && t29hy1CanConfirmEmergency(measuredLevel), "canExercise": caps["floodLaunch"] && sc.Org.Type != "plant",
+			"launchBlockReason": hydEmergencyBlockReason, "triggerSources": hydEmergencyTriggerSources(), "canHigh": caps["floodHigh"], "selfActive": selfActive != nil,
+			"simulatedLevelConfirms": false},
 	}
-	quality, collectedAt := hydQualityGood, &now
 	if len(sts)+len(rs)+len(ls)+len(gs) == 0 {
-		quality, collectedAt = hydQualityMissing, nil
+		hydSetQuality(out, t29hy1SourceMissing, hydQualityMissing, nil)
+		t29hy1Stamp(out, false, nil)
+	} else {
+		hydSetQuality(out, hydSourceSimulated, hydQualityGood, &now)
+		t29hy1Stamp(out, true, &now)
 	}
-	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
-	kpi := out["kpi"].(gin.H)
-	if len(sts) == 0 {
-		for _, key := range []string{"f24Max", "f24Avg", "h24Max", "h12Max"} {
-			kpi[key] = nil
-		}
-		for _, key := range []string{"h12", "h24", "f24"} {
-			row := out["rainClass"].(gin.H)[key].(gin.H)
-			row["mm"], row["class"] = nil, "缺测"
-			hydSetQuality(row, hydSourceSimulated, hydQualityMissing, nil)
-		}
-	}
-	if len(gs) == 0 {
-		kpi["pumpFlow"] = nil
-	}
-	for _, row := range hot {
-		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
-	}
-	hydSetQuality(out["suggest"].(gin.H), hydSourceEstimated, quality, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -1177,4 +1351,172 @@ func (h *H) hydProjectOverview(c *gin.Context) {
 			"useRate": supR(used/math.Max(budget, 0.1)*100, 1)},
 		"projects": list, "kinds": kindList, "safety": safeList, "ages": ageList, "byUnit": grp.list(), "groupBy": supGroupLabel(sc.Org),
 	})
+}
+
+// ---------------- T29-HY1 雨情来源 ----------------
+
+const (
+	t29hy1SourceMissing = "missing"
+	t29hy1LatestTable   = "iot_point_latest"
+	t29hy1FreshLimit    = 15 * time.Minute
+)
+
+// t29hy1Hit 是一条能当实测使用的最新值。不合格的行不会进入这个结果。
+type t29hy1Hit struct {
+	Value float64
+	At    time.Time
+}
+
+type t29hy1UnitRain struct {
+	n, measured int
+	sum24       float64
+}
+
+type t29hy1LatestRow struct {
+	PlantID   uint       `gorm:"column:plant_id"`
+	PointCode string     `gorm:"column:point_code"`
+	Value     *float64   `gorm:"column:value"`
+	Q         int        `gorm:"column:q"`
+	DevTS     *time.Time `gorm:"column:dev_ts"`
+	RecvTS    *time.Time `gorm:"column:recv_ts"`
+	Source    string     `gorm:"column:source"`
+}
+
+// t29hy1Stamp 给响应补上 demo / isDemo / asOf。不改已有 source、quality、collectedAt。
+func t29hy1Stamp(dst gin.H, demo bool, asOf *time.Time) {
+	if dst == nil {
+		return
+	}
+	dst["demo"] = demo
+	dst["isDemo"] = demo
+	if asOf != nil && !asOf.IsZero() {
+		dst["asOf"] = asOf.UTC().Format(time.RFC3339Nano)
+	} else {
+		dst["asOf"] = nil
+	}
+	if _, ok := dst["quality"]; !ok {
+		if demo {
+			dst["quality"] = hydQualityGood
+		} else {
+			dst["quality"] = hydQualityMissing
+		}
+	}
+}
+
+// t29hy1Mark 写入统一来源，并带上 demo / quality / asOf。
+func t29hy1Mark(dst gin.H, source, quality string, asOf *time.Time, demo bool) {
+	hydSetQuality(dst, source, quality, asOf)
+	t29hy1Stamp(dst, demo, asOf)
+}
+
+func t29hy1Key(plantID uint, code string) string {
+	return fmt.Sprintf("%d\x00%s", plantID, code)
+}
+
+func t29hy1RainCodes(code string) []string {
+	if code == "" {
+		return nil
+	}
+	return []string{code, code + ":h1", code + ":h12", code + ":h24", code + ":h72"}
+}
+
+func t29hy1LevelCodes(code, stationCode string) []string {
+	out := []string{}
+	if code != "" {
+		out = append(out, code+":level")
+	}
+	if stationCode != "" && stationCode != code {
+		out = append(out, stationCode+":level")
+	}
+	return out
+}
+
+// t29hy1Accept 只承认 source=mqtt、q=0、value 非空、recv_ts 未超过 15 分钟的行。
+func t29hy1Accept(row t29hy1LatestRow, now time.Time) (t29hy1Hit, bool) {
+	if row.Source != "mqtt" || row.Q != 0 || row.Value == nil || row.RecvTS == nil || row.RecvTS.IsZero() {
+		return t29hy1Hit{}, false
+	}
+	if math.IsNaN(*row.Value) || math.IsInf(*row.Value, 0) {
+		return t29hy1Hit{}, false
+	}
+	lag := now.Sub(row.RecvTS.UTC())
+	if lag < -2*time.Minute || lag > t29hy1FreshLimit {
+		return t29hy1Hit{}, false
+	}
+	at := row.RecvTS.UTC()
+	if row.DevTS != nil && !row.DevTS.IsZero() {
+		at = row.DevTS.UTC()
+	}
+	return t29hy1Hit{Value: *row.Value, At: at}, true
+}
+
+// t29hy1LoadLatest 只读 iot_point_latest。表不存在或查询失败时按缺测返回空表，不向上抛错。
+func t29hy1LoadLatest(db *gorm.DB, plantIDs []uint, codes []string, now time.Time) map[string]t29hy1Hit {
+	out := map[string]t29hy1Hit{}
+	if db == nil || len(plantIDs) == 0 || len(codes) == 0 {
+		return out
+	}
+	if !db.Migrator().HasTable(t29hy1LatestTable) {
+		return out
+	}
+	var rows []t29hy1LatestRow
+	err := db.Raw(
+		"SELECT plant_id, point_code, value, q, dev_ts, recv_ts, source FROM "+t29hy1LatestTable+" WHERE plant_id IN ? AND point_code IN ?",
+		plantIDs, codes,
+	).Scan(&rows).Error
+	if err != nil {
+		return map[string]t29hy1Hit{}
+	}
+	for _, row := range rows {
+		hit, ok := t29hy1Accept(row, now)
+		if !ok {
+			continue
+		}
+		key := t29hy1Key(row.PlantID, row.PointCode)
+		if prev, exists := out[key]; exists && !hit.At.After(prev.At) {
+			continue
+		}
+		out[key] = hit
+	}
+	return out
+}
+
+func t29hy1Pick(index map[string]t29hy1Hit, plantID uint, codes ...string) (float64, time.Time, bool) {
+	var best t29hy1Hit
+	found := false
+	for _, code := range codes {
+		if code == "" {
+			continue
+		}
+		hit, ok := index[t29hy1Key(plantID, code)]
+		if !ok {
+			continue
+		}
+		if !found || hit.At.After(best.At) {
+			best = hit
+			found = true
+		}
+	}
+	if !found {
+		return 0, time.Time{}, false
+	}
+	return best.Value, best.At, true
+}
+
+func t29hy1RainDesc(a, b gin.H, key string) bool {
+	av, aok := a[key].(float64)
+	bv, bok := b[key].(float64)
+	if aok != bok {
+		return aok
+	}
+	if !aok {
+		return false
+	}
+	return av > bv
+}
+
+// t29hy1CanConfirmEmergency 模拟水位不能单独确认。没有实测水位时直接拒绝；
+// 有实测水位时仍服从既有 hydEmergencyHasMeasuredTrigger，本任务不放宽写入口。
+func t29hy1CanConfirmEmergency(measuredLevel bool) bool {
+	return measuredLevel && hydEmergencyHasMeasuredTrigger()
 }

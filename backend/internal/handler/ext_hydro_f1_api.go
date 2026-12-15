@@ -4,7 +4,6 @@ package handler
 // 数据范围：plant_id IN mw.Get(c).PlantIDs，并套用与 supIn 相同的 org_path 前缀。PlantIDs 为空时返回空集。
 
 import (
-	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -98,77 +97,26 @@ func (h *H) hydF1RainDefense(c *gin.Context) {
 		quality, collectedAt = hydQualityMissing, nil
 	}
 	hydSetQuality(out, hydSourceEstimated, quality, collectedAt)
+	t29hy1Stamp(out, quality != hydQualityMissing, collectedAt)
 	resp.OK(c, out)
 }
 
 func hydF1Meteo(sts []HydStation, now time.Time) gin.H {
-	now = now.Truncate(time.Hour)
-	f1, f3, f6, f24 := 0.0, 0.0, 0.0, 0.0
-	cover, maxH, maxName := 0, 0.0, ""
-	if n := len(sts); n > 0 {
-		avg := func(hours int) float64 {
-			s := 0.0
-			for _, st := range sts {
-				s += hydFuture(st, now, hours)
-			}
-			return supR(s/float64(n), 1)
-		}
-		f1, f3, f6, f24 = avg(1), avg(3), avg(6), avg(24)
-		for _, st := range sts {
-			wet, peak := false, 0.0
-			for i := 1; i <= 6; i++ {
-				v := hydRainAt(st, now.Add(time.Duration(i)*time.Hour))
-				if i <= 3 && v > 0 {
-					wet = true
-				}
-				if v > peak {
-					peak = v
-				}
-			}
-			if wet {
-				cover++
-			}
-			if maxName == "" || peak > maxH {
-				maxH, maxName = peak, st.Name
-			}
-		}
-	}
-	dirs := []string{"东北", "偏东", "东南", "偏南", "西南", "偏西", "西北", "偏北"}
-	dir := dirs[int(supU01(uint64(supDayIdx(now)), 91)*float64(len(dirs)))%len(dirs)]
-	pct := 0
-	if len(sts) > 0 {
-		pct = int(math.Round(float64(cover) / float64(len(sts)) * 100))
-	}
-	radar := "当前范围没有雨量站或水文站，演示雷达无法落在测站上。"
-	if len(sts) > 0 {
-		radar = fmt.Sprintf("演示雷达说明：未来 3 小时回波覆盖约 %d%% 测站（%d/%d），未来 6 小时最大小时雨强 %.1f mm（%s），回波整体向%s移动。预报由雨量函数向未来小时外推，不是气象部门报文。", pct, cover, len(sts), maxH, maxName, dir)
-	}
-	var coverPct, maxHour any = pct, supR(maxH, 1)
-	var maxStation any = maxName
-	quality, collectedAt := hydQualityGood, &now
-	forecast := []gin.H{
-		{"hours": 1, "mm": f1, "caliber": hydF1Caliber},
-		{"hours": 3, "mm": f3, "caliber": hydF1Caliber},
-		{"hours": 6, "mm": f6, "caliber": hydF1Caliber},
-		{"hours": 24, "mm": f24, "caliber": hydF1Caliber},
-	}
+	radar := "没有气象部门雷达或数值预报报文，未来 1/3/6/24 小时面雨量缺测。不再用雨量函数向未来小时外推充当预报。"
 	if len(sts) == 0 {
-		coverPct, maxHour, maxStation = nil, nil, nil
-		quality, collectedAt = hydQualityMissing, nil
-		for _, row := range forecast {
-			row["mm"] = nil
-			hydSetQuality(row, hydSourceEstimated, hydQualityMissing, nil)
-		}
-	} else {
-		for _, row := range forecast {
-			hydSetQuality(row, hydSourceEstimated, hydQualityGood, &now)
-		}
+		radar = "当前范围没有雨量站或水文站，也没有气象部门雷达报文。未来面雨量缺测。"
+	}
+	forecast := make([]gin.H, 0, 4)
+	for _, hours := range []int{1, 3, 6, 24} {
+		row := gin.H{"hours": hours, "mm": nil, "caliber": hydF1Caliber}
+		t29hy1Mark(row, t29hy1SourceMissing, hydQualityMissing, nil, false)
+		forecast = append(forecast, row)
 	}
 	out := gin.H{
 		"caliber": hydF1Caliber, "rule": hydF1RadarRule, "radar": radar,
-		"coverPct": coverPct, "maxHourMm": maxHour, "maxStation": maxStation, "direction": dir, "forecast": forecast,
+		"coverPct": nil, "maxHourMm": nil, "maxStation": nil, "direction": nil, "forecast": forecast,
 	}
-	hydSetQuality(out, hydSourceEstimated, quality, collectedAt)
+	t29hy1Mark(out, t29hy1SourceMissing, hydQualityMissing, nil, false)
 	return out
 }
 
@@ -332,6 +280,7 @@ func (h *H) hydF1ResFeatures(c *gin.Context) {
 			"featureSource": hydSourceExtSeed, "featureQuality": hydQualityGood, "featureCollectedAt": nil,
 		}
 		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
+		t29hy1Stamp(row, true, &now)
 		storageQuality, rainQuality := hydQualityGood, hydQualityGood
 		if len(levels) == 0 || len(levels) != len(stores) {
 			storageQuality, rainQuality = hydQualityMissing, hydQualityMissing
@@ -372,6 +321,7 @@ func (h *H) hydF1ResFeatures(c *gin.Context) {
 		quality, collectedAt = hydQualityMissing, nil
 	}
 	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
+	t29hy1Stamp(out, quality != hydQualityMissing, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -436,6 +386,7 @@ func (h *H) hydF1Gates(c *gin.Context) {
 			"readonly": true, "readonlyText": hydF1Readonly, "caliber": hydF1Caliber,
 		}
 		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
+		t29hy1Stamp(row, true, &now)
 		row["flowMeta"] = hydQualityMeta(hydSourceEstimated, hydQualityGood, &now)
 		list = append(list, row)
 	}
@@ -452,6 +403,7 @@ func (h *H) hydF1Gates(c *gin.Context) {
 		quality, collectedAt = hydQualityMissing, nil
 	}
 	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
+	t29hy1Stamp(out, quality != hydQualityMissing, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -479,6 +431,7 @@ func hydF1GateOps(g HydGate, st HydStation, now time.Time) []gin.H {
 				"by": hydF1Operator(g.ID), "result": "记录在案", "caliber": hydF1Caliber,
 			}
 			hydSetQuality(row, hydSourceSimulated, hydQualityGood, &t)
+			t29hy1Stamp(row, true, &t)
 			ops = append(ops, row)
 		}
 		prev = cmd
@@ -493,6 +446,7 @@ func hydF1GateOps(g HydGate, st HydStation, now time.Time) []gin.H {
 			"by": hydF1Operator(g.ID), "result": "无新指令", "caliber": hydF1Caliber,
 		}
 		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &end)
+		t29hy1Stamp(row, true, &end)
 		ops = append(ops, row)
 	}
 	return ops
@@ -519,6 +473,7 @@ func (h *H) hydF1Safety(c *gin.Context) {
 			"historySource": hydSourceExtSeed, "historyQuality": hydQualityGood, "historyCollectedAt": nil,
 		}
 		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
+		t29hy1Stamp(row, true, &now)
 		list = append(list, row)
 		if over {
 			exceeded = append(exceeded, row)
@@ -535,6 +490,7 @@ func (h *H) hydF1Safety(c *gin.Context) {
 		quality, collectedAt = hydQualityMissing, nil
 	}
 	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
+	t29hy1Stamp(out, quality != hydQualityMissing, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -602,6 +558,7 @@ func hydF1AppraisalView(aps []HydAppraisal, year int) gin.H {
 		"list": list,
 	}
 	hydSetQuality(out, hydSourceExtSeed, hydQualityGood, nil)
+	t29hy1Stamp(out, true, nil)
 	return out
 }
 
@@ -635,5 +592,6 @@ func (h *H) hydF1SafetySeries(c *gin.Context) {
 	out["series"] = series
 	out["exceeded"] = over
 	hydSetQuality(out, hydSourceSimulated, hydQualityGood, &now)
+	t29hy1Stamp(out, true, &now)
 	resp.OK(c, out)
 }
