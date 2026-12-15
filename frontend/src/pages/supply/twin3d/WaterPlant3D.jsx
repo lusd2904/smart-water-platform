@@ -73,12 +73,8 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
   const gb = processData?.gb5749 || {}
   const gbItems = gb.items || []
   const statusItem = gbItems.find(item => item.pass === false) || gbItems.find(item => /余氯|浊度|pH/.test(item.itemName || ''))
-  const extraTools = <>
-    <button type="button" disabled={!engineReady} className="wp3-tool" aria-pressed={theme === 'night'}
-      onClick={() => { const next = theme === 'day' ? 'night' : 'day'; setTheme(next); worldRef.current?.setTheme(next) }}>{theme === 'day' ? '切换夜景' : '切换日景'}</button>
-    <button type="button" disabled={!engineReady} className={'wp3-tool' + (backwash ? ' is-on' : '')} aria-pressed={backwash}
+  const extraTools = <button type="button" disabled={!engineReady} className={'wp3-tool' + (backwash ? ' is-on' : '')} aria-pressed={backwash}
       onClick={() => { const next = !backwash; worldRef.current?.setBackwash(next, true); setBackwash(next) }}><span className="wp3-tool-dot" />{backwash ? '停止反冲洗演示' : 'V型滤池反冲洗演示'}</button>
-  </>
   const legend = <div className="wp3-legend"><span><i className="wp3-dot flow" />工艺水流</span><span><i className="wp3-dot chem" />加药管</span><span><i className="wp3-dot normal" />运行正常</span><span><i className="wp3-dot alarm" />指标超限</span></div>
   const infoRows = useMemo(() => {
     if (!selected) return []
@@ -101,7 +97,7 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
     loadProgress={loadProgress} loading={!engineReady ? '正在装配水厂三维场景…' : null}
     onEngineReady={handleEngineReady}>
     {engineReady && loading && <div className="wp3-data-status" role="status">正在同步工艺数据…</div>}
-    <div className="wp3-storm" data-blockers=""><div className="wp3-rain-grades" role="group" aria-label="六档暴雨与原水浊度联动">{[['晴', 0], ['小雨', 12], ['中雨', 28], ['大雨', 48], ['暴雨', 68], ['特大', 90]].map(([label, rain]) => <button type="button" key={label} aria-pressed={Math.round(storm.state.rainMmH) === rain} onClick={() => storm.setParams({ rainMmH: rain, durationH: rain ? 1.5 : 0 })}>{label}</button>)}</div><StormSimBar scope="supply" compact /><div className="wp3-storm-status">原水 {stormNtu} NTU　·　混凝加药 ×{(1 + stormLevel * .2).toFixed(1)}　·　{stormLevel >= 2 ? 'V滤池频繁自动反冲洗' : 'V滤池常规过滤'}</div></div>
+    <div className="wp3-storm" data-blockers=""><StormSimBar scope="supply" compact /><div className="wp3-storm-status">原水 {stormNtu} NTU　·　混凝加药 ×{(1 + stormLevel * .2).toFixed(1)}　·　{stormLevel >= 2 ? 'V滤池频繁自动反冲洗' : 'V滤池常规过滤'}</div></div>
     {selected && <aside className="wp3-card" data-blockers="" aria-label="工艺段实时信息">
       <header className="wp3-card-head"><div><span className="wp3-eyebrow">WATER TREATMENT · LIVE</span><h3>{selected.name}</h3></div>
         <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => setSelected(null)}>×</button></header>

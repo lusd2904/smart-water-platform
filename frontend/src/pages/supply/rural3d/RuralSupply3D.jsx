@@ -65,7 +65,7 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
     }, 15000)
     return () => clearTimeout(timer)
   }, [loadProgress])
-  const engineOpts = useMemo(() => ({ background: 0x071827, shadowRadius: 25 }), [])
+  const engineOpts = useMemo(() => ({ background: 0x0b1f38, shadowRadius: 25 }), [])
   const onEngineReady = useCallback(instance => setEngine(instance), [])
   useEffect(() => {
     const sync = event => { const value = typeof event?.detail === 'string' ? event.detail : event?.detail?.theme || event?.detail?.value; setNight(value ? ['night', 'dark'].includes(value) : twinTheme()) }
@@ -136,7 +136,7 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
   useEffect(() => { modelRef.current?.userData.setStormLevel?.(stormTier.turbidity) }, [stormTier.turbidity])
   useEffect(() => {
     if (!engine || engine.disposed) return
-    const color = night ? 0x071321 : 0x91c8df
+    const color = night ? 0x040b16 : 0x0b1f38
     engine.scene.background = new THREE.Color(color)
     engine.renderer?.setClearColor?.(color, 1)
     baseLightsRef.current.forEach(({ node, intensity }) => { node.intensity = intensity * (night ? 0.48 : 1) })

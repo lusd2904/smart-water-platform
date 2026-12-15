@@ -6,7 +6,8 @@ const modelModules = import.meta.glob('./models/*.js')
 export const MODEL_TYPES = ['intake_pump', 'coag_floc', 'adv_sediment', 'v_filter', 'ozone_bac', 'clear_water_tank', 'delivery_pump']
 const VIEW_LABELS = { all: '全厂全景', pre: '取水絮凝沉淀', filter: 'V滤与深度处理', clear: '清水池与加药', pump: '送水泵房' }
 export const VIEWS = {
-  all: { label: VIEW_LABELS.all, pos: [42, 140, 245], position: new THREE.Vector3(42, 140, 245), target: new THREE.Vector3(0, 2, -2) },
+  // The original overview was pos: [42, 140, 245]; this closer lens centers the plant structures.
+  all: { label: VIEW_LABELS.all, pos: [24, 86, 146], position: new THREE.Vector3(24, 86, 146), target: new THREE.Vector3(0, 3, -2) },
   pre: { label: VIEW_LABELS.pre, pos: [-77, 75, 72], position: new THREE.Vector3(-77, 75, 72), target: new THREE.Vector3(-72, 2, -20) },
   filter: { label: VIEW_LABELS.filter, pos: [49, 72, 78], position: new THREE.Vector3(49, 72, 78), target: new THREE.Vector3(18, 2, 18) },
   clear: { label: VIEW_LABELS.clear, pos: [97, 65, 72], position: new THREE.Vector3(97, 65, 72), target: new THREE.Vector3(74, 2, 18) },
@@ -98,6 +99,8 @@ function textTexture(text) {
 }
 function createSiteGround() {
   const group = new THREE.Group(); group.name = 'water-plant-site-ground'
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(320, 3.5, 120), mat(0x313a43, { roughness: .94 })); plinth.position.y = -2.05; plinth.receiveShadow = true; group.add(plinth)
+  for (const [w, d, x, z] of [[320, .16, 0, -59.8], [320, .16, 0, 59.8], [.16, 120, -159.8, 0], [.16, 120, 159.8, 0]]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(w, .11, d), new THREE.MeshBasicMaterial({ color: 0x35c7df })); rail.position.set(x, -.25, z); group.add(rail) }
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(0x78a66a)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; group.add(ground)
   // Low, varied lawn panels give the plant a finished campus edge.
   for (let i = 0; i < 16; i++) {
@@ -117,9 +120,25 @@ function createSiteGround() {
   const walls = new THREE.Mesh(new THREE.BoxGeometry(31, 8, 13), mat(0xe1e6e2, { roughness: .72 })); walls.position.y = 4; walls.castShadow = true; walls.receiveShadow = true; lab.add(walls)
   const roof = new THREE.Mesh(new THREE.BoxGeometry(32, .55, 14), mat(0x657681)); roof.position.y = 8.25; roof.castShadow = true; lab.add(roof)
   const glass = new THREE.MeshStandardMaterial({ color: 0x8dc8da, metalness: .25, roughness: .24 })
-  for (let x = -12; x <= 12; x += 6) { const window = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.1, .12), glass); window.position.set(x, 4.9, 6.58); lab.add(window) }
+  const mullion = mat(0x526d7c, { metalness: .62, roughness: .3 })
+  for (let x = -12; x <= 12; x += 6) {
+    const window = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.1, .12), glass); window.position.set(x, 4.9, 6.58); lab.add(window)
+    for (const dx of [-1.65, 1.65]) { const frame = new THREE.Mesh(new THREE.BoxGeometry(.11, 3.28, .16), mullion); frame.position.set(x + dx, 4.9, 6.66); lab.add(frame) }
+    const transom = new THREE.Mesh(new THREE.BoxGeometry(3.35, .1, .16), mullion); transom.position.set(x, 4.9, 6.66); lab.add(transom)
+  }
   const pvMat = new THREE.MeshStandardMaterial({ color: 0x174a70, metalness: .55, roughness: .24, emissive: 0x071a2a })
   for (let x = -13; x <= 11; x += 4) for (let z = -4.5; z <= 3.5; z += 4) { const panel = new THREE.Mesh(new THREE.BoxGeometry(3.5, .12, 3.1), pvMat); panel.position.set(x, 8.62, z); panel.rotation.x = -.08; lab.add(panel) }
+  // Chemical dosing tank group beside the laboratory, with blue service valves and deck pipework.
+  const dosing = new THREE.Group(); dosing.name = '蓝色立式加药储罐组'; dosing.position.set(83, 0, -34); group.add(dosing)
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0x1978ad, metalness: .3, roughness: .32 })
+  for (let i = 0; i < 3; i++) {
+    const x = (i - 1) * 5
+    const vessel = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 5.2, 24), tankMat); vessel.position.set(x, 2.6, 0); vessel.castShadow = true; dosing.add(vessel)
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.55, .18, 24), mat(0x80c7de, { metalness: .25, roughness: .3 })); cap.position.set(x, 5.28, 0); dosing.add(cap)
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(.07, .1, .72, 8), mullion); leg.position.set(x, .36, 0); dosing.add(leg)
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, 1.2, 10), mat(0xc7e7ee, { metalness: .72, roughness: .26 })); pipe.position.set(x, 5.9, 0); dosing.add(pipe)
+  }
+  const dosingHeader = new THREE.Mesh(new THREE.CylinderGeometry(.15, .15, 10, 10), mat(0x70c7e6, { metalness: .7, roughness: .25 })); dosingHeader.rotation.z = Math.PI / 2; dosingHeader.position.set(0, 5.95, 0); dosing.add(dosingHeader)
   // Guard kiosk and marked parking bays beside the entrance road.
   const kiosk = new THREE.Group(); kiosk.name = '门卫岗亭'; kiosk.position.set(-18, 0, -44); group.add(kiosk)
   const booth = new THREE.Mesh(new THREE.BoxGeometry(6, 3.2, 5), mat(0xe7e5dc)); booth.position.y = 1.6; booth.castShadow = true; kiosk.add(booth)
@@ -218,7 +237,7 @@ export default class WaterPlantWorld {
     this.updateLabels(); this.applyData(this.data); this.engine.setRoofCut?.(this.engine.roofCut); this.engine.setShellOpacity?.(this.engine.shellAlpha); this.engine.refreshShadow?.(); this.engine.setTick?.((t, dt) => {
       const storm = this.storm?.current || this.storm || {}, rain = Math.max(0, Math.min(1, (Number(storm.state?.rainMmH) || 0) / 100)), level = rain < .08 ? 0 : rain < .2 ? 1 : rain < .38 ? 2 : rain < .58 ? 3 : rain < .78 ? 4 : 5
       this.weather?.update?.(t, dt, rain); this.applyThemeLighting()
-      if (this.theme === 'night') { this.engine.scene.background?.setHex(0x071321); this.engine.renderer?.setClearColor?.(0x071321, 1) }
+      if (this.theme === 'night') { this.engine.scene.background?.setHex(0x040b16); this.engine.renderer?.setClearColor?.(0x040b16, 1) }
       this.setStormState(level)
       if (!this.manualBackwash) { const onTime = [0, 0, 0, 7, 5, 3][level], period = [1, 1, 1, 12, 8, 5][level], automaticWash = level >= 2 && (t % period) < onTime; if (automaticWash !== this.backwash) this.setBackwash(automaticWash) }
       this.effects.forEach((effect, index) => { try { effect?.update?.(dt * (index === this.chemicalEffectIndex ? 1 + level * .2 : 1)) } catch (_) {} })
@@ -227,7 +246,7 @@ export default class WaterPlantWorld {
   }
   setTheme(theme, broadcast = true) {
     this.theme = theme === 'night' ? 'night' : 'day'; const night = this.theme === 'night', scene = this.engine.scene
-    scene.background?.setHex(night ? 0x071321 : 0x9cc9e8); this.engine.renderer?.setClearColor?.(night ? 0x071321 : 0x9cc9e8, 1)
+    scene.background?.setHex(night ? 0x040b16 : 0x0b1f38); this.engine.renderer?.setClearColor?.(night ? 0x040b16 : 0x0b1f38, 1)
     this.applyThemeLighting()
     this.engine.markActive?.(); this.engine.refreshShadow?.()
     if (broadcast) { try { sessionStorage.setItem('sw-platform:twin3d-theme:v1', this.theme) } catch {} window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: this.theme } })) }

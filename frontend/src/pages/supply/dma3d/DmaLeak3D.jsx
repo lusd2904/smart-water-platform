@@ -51,12 +51,11 @@ export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, onPi
       {MODES.map(([key, label]) => <button type="button" key={key} aria-pressed={mode === key} className={mode === key ? 'active' : ''} onClick={() => setMode(key)}>{label}</button>)}
     </div>
     <label className="dma3d-pressure">进口压力 <strong>{inletPressure.toFixed(2)} MPa</strong><input aria-label="进口压力微调" type="range" min="0.15" max="0.55" step="0.01" value={inletPressure} onChange={e => setInletPressure(Number(e.target.value))} /></label>
-    <button type="button" className="dma3d-close" aria-pressed={theme === 'night'} onClick={() => setTheme(value => value === 'day' ? 'night' : 'day')}>{theme === 'day' ? '切换夜景' : '切换白昼'}</button>
     <label className="dma3d-pressure">土层透视 <input aria-label="土层透明度" type="range" min="0.08" max="0.42" step="0.02" value={soilOpacity} onChange={e => setSoilOpacity(Number(e.target.value))} /></label>
     {onClose && <button type="button" className="dma3d-close" onClick={onClose}>返回 GIS 地图</button>}
   </div>
   return <div className="dma3d-shell">
-    <TwinCanvas introScene="dma" className="dma3d-canvas" engineOpts={{ background: 0x071421, shadowRadius: 40 }} onEngineReady={onReady} extraTools={tools} error={error}>
+    <TwinCanvas introScene="dma" className="dma3d-canvas" engineOpts={{ background: 0x0b1f38, shadowRadius: 40 }} onEngineReady={onReady} extraTools={tools} error={error}>
       <div className="dma3d-caption" data-blockers=""><b>{dma?.name || 'DMA 典型分区'}</b><span>供水十字街区 · 浅层土壤剖面</span>
         <span>{info?.isDemo ? '内置示意拓扑' : '分区管网示意'}{info?.total > info?.rendered ? ' · 展示 ' + info.rendered + '/' + info.total + ' 段' : ''}</span>
         <span className="dma3d-metrics">压力 {dma?.pressureMPa ?? dma?.pressMPa ?? '--'} MPa · 流量 {dma?.flowM3h ?? '--'} m³/h · 夜间最小流量 {dma?.nightMinFlowM3h ?? dma?.nightFlowM3h ?? dma?.mnf ?? '--'} m³/h</span>

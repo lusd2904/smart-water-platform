@@ -5,6 +5,7 @@
   min-height: 0;
   overflow: hidden;
   color: #e8f4ff;
+  background: radial-gradient(ellipse at 50% 44%, #102a49 0%, #091b33 52%, #050f20 100%);
   --wp3-bg: rgba(7, 20, 38, .91);
   --wp3-border: rgba(125, 211, 252, .2);
   --wp3-muted: #8ea9c4;
@@ -12,9 +13,6 @@
 }
 .wp3-canvas .tw3-bar { flex-wrap: nowrap; max-width: calc(100% - 24px); }
 .wp3-storm { position: absolute; z-index: 12; left: 12px; bottom: 56px; width: min(690px, calc(100% - 24px)); pointer-events: none; }
-.wp3-rain-grades { position: absolute; right: 4px; top: -32px; display: flex; gap: 4px; pointer-events: auto; }
-.wp3-rain-grades button { min-height: 25px; padding: 3px 8px; border: 1px solid rgba(125,211,252,.35); border-radius: 6px; background: rgba(5,17,31,.86); color: #c5e3f4; font: inherit; font-size: 10px; cursor: pointer; }
-.wp3-rain-grades button[aria-pressed="true"] { color: #fff; border-color: #38bdf8; background: rgba(14,116,144,.58); }
 .wp3-storm .storm-sim-bar { position: relative; left: auto; bottom: auto; width: 100%; transform: none; padding: 8px 10px 6px; pointer-events: auto; }
 .wp3-storm .storm-sim-controls { gap: 10px; }
 .wp3-storm .storm-sim-rain { flex-basis: 160px; min-width: 120px; }
@@ -90,8 +88,6 @@
   .wp3-storm .storm-sim-duration, .wp3-storm .storm-sim-metrics { display: none; }
   .wp3-storm .storm-sim-rain { min-width: 0; }
   .wp3-storm .storm-sim-main { flex-wrap: nowrap; overflow-x: auto; }
-  .wp3-rain-grades { left: 0; right: auto; max-width: 100%; overflow-x: auto; }
-  .wp3-rain-grades button { flex: 0 0 auto; padding: 3px 6px; }
   .wp3-card { top: auto; right: 8px; bottom: 52px; width: calc(100% - 16px); max-height: 55%; overflow-y: auto; }
   .wp3-canvas .tw3-bar { overflow-x: auto; }
   .wp3-footnote { display: none; }

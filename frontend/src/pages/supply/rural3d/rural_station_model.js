@@ -35,7 +35,7 @@ export function build(opts = {}) {
     uv: material(0x9977ff, { emissive: 0x593dff, emissiveIntensity: 1.5 }),
     signal: material(0x42daab, { emissive: 0x42daab, emissiveIntensity: 0.7 }),
     hill: material(0x47764f, { roughness: 1, metalness: 0 }), pine: material(0x28583d, { roughness: 1, metalness: 0 }),
-    foliage: material(0x568653, { roughness: 1, metalness: 0 }), stream: material(0x4eabc0, { roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.84 }),
+    soil: material(0x514b42, { roughness: 1, metalness: 0 }), foliage: material(0x568653, { roughness: 1, metalness: 0 }), stream: material(0x4eabc0, { roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.84 }),
     wall: material(0xe7e2d2, { roughness: 0.9, metalness: 0 }), roof: material(0x343b3b, { roughness: 0.84, metalness: 0 }),
     pipe: material(0x5c7278, { roughness: 0.62, metalness: 0.4 }),
   }
@@ -46,25 +46,61 @@ export function build(opts = {}) {
   const stages = [
     { name: '江南山村、溪流取水与站区外围', build: () => {
       const group = new THREE.Group(); group.name = 'jiangnan-village-watershed-and-intake'
-      const hills = new THREE.Group(); hills.name = 'wooded-green-ridges'
-      const ridgeSpecs = [[-15, 4, -15, 14, 8, 3], [-5, 5, -19, 17, 10, 4], [8, 4, -17, 15, 8, 4], [19, 3, -13, 12, 7, 3], [-22, 2.5, -8, 9, 5, 3]]
-      ridgeSpecs.forEach(([x, y, z, sx, sy, sz], i) => { const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), i % 2 ? mats.foliage : mats.hill); mound.position.set(x, y, z); mound.scale.set(sx, sy, sz); mound.receiveShadow = true; hills.add(mound) })
+      const hills = new THREE.Group(); hills.name = 'sculpted-jiangnan-terrain'
+      const terrainGeometry = new THREE.PlaneGeometry(58, 46, 36, 28); terrainGeometry.rotateX(-Math.PI / 2)
+      const terrainPositions = terrainGeometry.attributes.position
+      const terrainHeight = (x, z) => {
+        const rear = THREE.MathUtils.clamp((-z - 3) / 22, 0, 1)
+        const relief = Math.max(0, Math.sin((x + 27) * .19) * .45 + Math.cos(x * .11 - 1.2) * .42 + .32)
+        const stationFlat = THREE.MathUtils.smoothstep(Math.max(Math.abs(x) / 8, Math.abs(z - 1) / 7), .72, 1)
+        const creek = x < -8 ? THREE.MathUtils.smoothstep(Math.abs(z + 8), 1.2, 3.4) : 1
+        return rear * relief * 8.2 * stationFlat * creek
+      }
+      for (let i = 0; i < terrainPositions.count; i++) {
+        const x = terrainPositions.getX(i), z = terrainPositions.getZ(i)
+        terrainPositions.setY(i, terrainHeight(x, z))
+      }
+      terrainGeometry.computeVertexNormals()
+      const terrain = new THREE.Mesh(terrainGeometry, mats.hill); terrain.name = '平滑山坡与站区台地'; terrain.receiveShadow = true; terrain.castShadow = true; hills.add(terrain)
+      const skirtVertices = [], skirtIndices = [], edge = []
+      for (let i = 0; i <= 36; i++) edge.push([-29 + i * 58 / 36, -23])
+      for (let i = 1; i <= 28; i++) edge.push([29, -23 + i * 46 / 28])
+      for (let i = 1; i <= 36; i++) edge.push([29 - i * 58 / 36, 23])
+      for (let i = 1; i <= 28; i++) edge.push([-29, 23 - i * 46 / 28])
+      edge.forEach(([x, z], i) => {
+        skirtVertices.push(x, terrainHeight(x, z), z, x, -2.4, z)
+        if (i) { const n = i * 2; skirtIndices.push(n - 2, n, n - 1, n, n + 1, n - 1) }
+      })
+      const skirtGeometry = new THREE.BufferGeometry()
+      skirtGeometry.setAttribute('position', new THREE.Float32BufferAttribute(skirtVertices, 3)); skirtGeometry.setIndex(skirtIndices); skirtGeometry.computeVertexNormals()
+      const skirt = new THREE.Mesh(skirtGeometry, mats.soil); skirt.name = '沿山势闭合岩土裙边'; hills.add(skirt)
+      batch(hills, p => p.boxC(58, .2, 46, 0, -2.5, 0, mats.soil))
       const treePositions = []
-      for (let i = 0; i < (opts.lowGpu ? 48 : 110); i++) { const x = -23 + ((i * 37) % 470) / 10, z = -22 + ((i * 29) % 95) / 10; if (Math.abs(x) < 7 && z > -9) continue; treePositions.push([x, -0.25, z, 0.7 + ((i * 13) % 9) / 10]) }
+      for (let i = 0; i < (opts.lowGpu ? 48 : 110); i++) { const x = -23 + ((i * 37) % 470) / 10, z = -22 + ((i * 29) % 95) / 10, height = 0.7 + ((i * 13) % 9) / 10, ground = terrainHeight(x, z); if (Math.abs(x) < 7 && z > -9) continue; treePositions.push([x, ground + height * 1.4, z, height]) }
       instance(hills, '江南山坡实例化林木', new THREE.ConeGeometry(0.6, 2.8, 7), mats.pine, treePositions)
+      for (const [dx, dy, dz] of [[-.3, .4, .12], [.3, .65, -.12]]) instance(hills, '错落常绿树冠簇', new THREE.IcosahedronGeometry(.48, 1), mats.foliage, treePositions.filter((_, i) => i % 3 === 0).map(([x, y, z, h]) => [x + dx, y + dy * h, z + dz, h]))
       instance(hills, '常绿阔叶树冠', new THREE.IcosahedronGeometry(0.62, 0), mats.foliage, treePositions.map(([x, y, z, h]) => [x, y + h * 1.32, z, h]))
       group.add(hills)
-      const stream = new THREE.Mesh(new THREE.PlaneGeometry(20, 4, opts.lowGpu ? 2 : 8, 2), mats.stream); stream.rotation.x = -Math.PI / 2; stream.position.set(-10, 0.1, -7.5); streamWater = stream; group.add(stream)
+      const streamCurve = new THREE.CatmullRomCurve3([[-29, -8], [-24, -8.3], [-19, -7.8], [-17, -7.5], [-12, -8], [-9, -7.5]].map(([x, z]) => new THREE.Vector3(x, .08, z)))
+      const streamVertices = [], streamIndices = [], streamPoints = streamCurve.getPoints(opts.lowGpu ? 20 : 44)
+      streamPoints.forEach((point, i) => {
+        const tangent = streamCurve.getTangent(i / (streamPoints.length - 1)), length = Math.hypot(tangent.x, tangent.z)
+        const dx = -tangent.z / length * .65, dz = tangent.x / length * .65
+        streamVertices.push(point.x + dx, .08, point.z + dz, point.x - dx, .08, point.z - dz)
+        if (i) { const n = i * 2; streamIndices.push(n - 2, n, n - 1, n, n + 1, n - 1) }
+      })
+      const streamGeometry = new THREE.BufferGeometry(); streamGeometry.setAttribute('position', new THREE.Float32BufferAttribute(streamVertices, 3)); streamGeometry.setIndex(streamIndices); streamGeometry.computeVertexNormals()
+      const stream = new THREE.Mesh(streamGeometry, mats.stream); stream.name = '沿山脚凹槽蜿蜒溪流'; streamWater = stream; group.add(stream)
       const weir = new THREE.Group(); weir.name = '山溪取水堰'; group.add(weir)
       batch(weir, p => { p.boxC(3.1, 0.55, 0.45, -17, 0.42, -7.5, mats.concrete); p.boxC(0.25, 0.85, 0.65, -17.9, 0.62, -7.5, mats.steel); p.boxC(0.25, 0.85, 0.65, -16.1, 0.62, -7.5, mats.steel); p.cyl(0.15, 1.8, -17, 0.6, -7.5, mats.pipe, 12, 0, 0, Math.PI / 2) })
       batch(group, p => { p.cyl(0.11, 13.8, -10.5, 0.72, -7.5, mats.pipe, 12, 0, 0, Math.PI / 2); p.cyl(0.1, 6.2, -4.2, 0.72, -7.5, mats.blue, 12) })
       const village = new THREE.Group(); village.name = '白墙黛瓦村落与输水支管'
-      for (let i = 0; i < 7; i++) { const x = 12 + (i % 4) * 3.2, z = -16 + Math.floor(i / 4) * 3.7, w = 2.15 + (i % 3) * 0.35, h = 1.8 + (i % 2) * 0.35
-        batch(village, p => { p.boxC(w, h, 1.55, x, h / 2, z, mats.wall); p.add(new THREE.ConeGeometry(w * 0.78, 0.82, 4), mats.roof, x, h + 0.36, z, 0, Math.PI / 4, 0); p.boxC(0.42, 0.82, 0.07, x - 0.45, 0.42, z + 0.79, mats.dark); for (const wx of [x + 0.42]) p.boxC(0.35, 0.42, 0.07, wx, 0.95, z + 0.79, mats.blue) })
+      for (let i = 0; i < 7; i++) { const x = 12 + (i % 4) * 3.2, z = 7 + Math.floor(i / 4) * 3.7, w = 2.15 + (i % 3) * 0.35, h = 1.8 + (i % 2) * 0.35
+        batch(village, p => { p.boxC(w, h, 1.55, x, h / 2, z, mats.wall); p.add(new THREE.ConeGeometry(w * 0.78, 0.82, 4), mats.roof, x, h + 0.36, z, 0, Math.PI / 4, 0); p.boxC(w + .24, .12, 1.85, x, h + .08, z, mats.dark); p.boxC(.42, .82, .07, x - 0.45, 0.42, z + .79, mats.dark); p.boxC(.5, .055, .08, x - .45, .84, z + .8, mats.steel); p.boxC(.045, .72, .08, x - .45, .42, z + .8, mats.steel); p.boxC(.35, .42, .07, x + .42, 0.95, z + .79, mats.blue); p.boxC(.42, .05, .09, x + .42, 1.2, z + .8, mats.steel) })
       }
-      batch(village, p => { p.cyl(0.09, 21, 9.5, 0.42, -13.7, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.08, 11, 1.2, 0.42, -13.7, mats.blue, 10) }); group.add(village)
+      batch(village, p => { p.cyl(0.09, 21, 9.5, 0.42, 10.5, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.08, 11, 1.2, 0.42, 10.5, mats.blue, 10); for (let i = 0; i < 7; i++) p.boxC(2.6, .08, 1.2, 12.8 + (i % 4) * 3.2, .06, 10.9 + Math.floor(i / 4) * 3.7, mats.concrete) }); group.add(village)
       const tower = new THREE.Group(); tower.name = '立式高位清水塔与水位标尺'; group.add(tower)
-      batch(tower, p => { p.cyl(0.58, 3.6, 9.2, 5.8, 2.7, mats.steel, 20); p.cyl(0.68, 0.16, 9.2, 7.6, 2.7, mats.blue, 20); p.cyl(0.64, 0.12, 9.2, 4, 2.7, mats.steel, 20); p.cyl(0.07, 3.9, 8.65, 5.8, 2.7, mats.ivory, 8); for (let y = 4.2; y < 7.5; y += 0.33) p.boxC(0.2, 0.035, 0.025, 8.52, y, 2.65, mats.dark); for (const [x, z] of [[8.7, 2.2], [9.7, 2.2], [8.7, 3.2], [9.7, 3.2]]) p.boxC(0.12, 4, 0.12, x, 2, z, mats.steel); p.cyl(0.075, 5.1, 4.4, 0.45, 2.7, mats.pipe, 10) })
+      batch(tower, p => { p.boxC(2.1, .48, 2.1, 9.2, .24, 2.7, mats.concrete); for (const [x, z] of [[8.7, 2.2], [9.7, 2.2], [8.7, 3.2], [9.7, 3.2]]) { p.boxC(.48, .34, .48, x, .43, z, mats.concrete); p.boxC(.12, 4, .12, x, 2.6, z, mats.steel) }; p.cyl(0.58, 3.6, 9.2, 5.8, 2.7, mats.steel, 20); p.cyl(0.68, 0.16, 9.2, 7.6, 2.7, mats.blue, 20); p.cyl(0.64, 0.12, 9.2, 4, 2.7, mats.steel, 20); p.cyl(0.07, 3.9, 8.65, 5.8, 2.7, mats.ivory, 8); for (let y = 4.2; y < 7.5; y += 0.33) p.boxC(0.2, 0.035, 0.025, 8.52, y, 2.65, mats.dark); p.cyl(0.075, 5.1, 4.4, 0.45, 2.7, mats.pipe, 10) })
       return group
     } },
     { name: '站台与原水混合缓冲罐', build: () => {

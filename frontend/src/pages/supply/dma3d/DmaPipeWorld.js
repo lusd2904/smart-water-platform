@@ -137,13 +137,31 @@ function buildStations(root, locations, startIndex = 0) {
   })
   b.build(root, { shadow: false })
 }
-function buildCityCrossSection(root, lowGpu) {
+function buildCityCrossSection(root, lowGpu, pipes) {
   const b = new OwnedBuilder()
   // Four-way asphalt junction with sidewalks, lane markings and zebra crossings.
-  b.box(52, 0.18, 44, 0, -0.16, 0, M.concreteDark)
-  b.box(52, 0.12, 13, 0, -0.02, 0, M.asphalt)
-  b.box(13, 0.12, 44, 0, -0.02, 0, M.asphalt)
-  b.box(52, 0.18, 5.2, 0, 0.02, 9.1, M.grass); b.box(52, 0.18, 5.2, 0, 0.02, -9.1, M.grass)
+  // Layered perimeter geology frames a central glazed inspection cross over the live mains.
+  for (const [x, z, w, d, color] of [[0, -21.8, 52, 0.36, 0x493e35], [0, 21.8, 52, 0.36, 0x493e35], [-25.8, 0, 0.36, 44, 0x493e35], [25.8, 0, 0.36, 44, 0x493e35], [0, -21.3, 52, 0.28, 0x8c6949], [0, 21.3, 52, 0.28, 0x8c6949], [-25.3, 0, 0.28, 44, 0x8c6949], [25.3, 0, 0.28, 44, 0x8c6949]]) b.box(w, 0.22, d, x, -0.16, z, new THREE.MeshStandardMaterial({ color, roughness: 0.98 }))
+  // Open the surface above the actual main and branch routes, including imported GIS geometry.
+  const segments = pipes.flatMap(pipe => pipe.points.slice(1).map((end, i) => [pipe.points[i], end]))
+  const distanceToPipe = (x, z) => segments.some(([a, c]) => {
+    const dx = c.x - a.x, dz = c.z - a.z, length = dx * dx + dz * dz
+    const t = length ? THREE.MathUtils.clamp(((x - a.x) * dx + (z - a.z) * dz) / length, 0, 1) : 0
+    return Math.hypot(x - a.x - t * dx, z - a.z - t * dz) < 1.35
+  })
+  const surfaces = [[], [], []], cell = 1
+  for (let x = -26; x < 26; x += cell) for (let z = -22; z < 22; z += cell) {
+    const inspection = Math.abs(x + .5) < 1 || Math.abs(z + .5) < 1 || distanceToPipe(x + .5, z + .5)
+    const surface = surfaces[inspection ? 2 : Math.abs(z + .5) < 6.5 || Math.abs(x + .5) < 6.5 ? 0 : 1]
+    const y = inspection ? -.04 : .1
+    surface.push(x,y,z, x,y,z+cell, x+cell,y,z, x+cell,y,z, x,y,z+cell, x+cell,y,z+cell)
+  }
+  const observationGlass = new THREE.MeshStandardMaterial({ color: 0x55cce2, transparent: true, opacity: 0.12, roughness: 0.18, metalness: 0.22, depthWrite: false, side: THREE.DoubleSide })
+  surfaces.forEach((vertices, i) => {
+    if (!vertices.length) return
+    const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3)); geometry.computeVertexNormals()
+    b.add(geometry, [M.asphalt, M.grass, observationGlass][i])
+  })
   // Curbs and continuous lane dividers.
   for (const z of [-6.7, 6.7]) b.box(52, 0.16, 0.18, 0, 0.1, z, M.concreteLight)
   for (const x of [-2.6, 2.6]) b.box(0.12, 0.012, 44, x, 0.05, 0, M.yellow)
@@ -164,19 +182,30 @@ function buildCityCrossSection(root, lowGpu) {
   // Transparent podiums and block outlines frame the open utility section.
   for (const [x, z, w, d, h] of [[-18,-17,10,9,7],[-7,-17,8,9,5],[18,-17,10,9,8],[-18,17,10,9,6],[7,17,8,9,7],[18,17,10,9,5]]) {
     b.box(w, 0.24, d, x, 0.12, z, M.concreteLight)
-    b.box(w - 0.5, h, d - 0.5, x, h / 2 + 0.24, z, M.glassTint)
+    b.box(w - 0.5, h, d - 0.5, x, h / 2 + 0.24, z, M.concreteLight)
     b.box(w, 0.2, d, x, h + 0.34, z, M.concreteTop)
-    for (let floor = 1; floor < Math.floor(h / 1.6); floor++) b.box(w - 0.8, 0.035, 0.035, x, floor * 1.6 + 0.24, z + d / 2 - 0.22, M.cyan)
+    for (let floor = 1; floor < Math.floor(h / 1.6); floor++) {
+      const y = floor * 1.6 + 0.24
+      b.box(w - 0.5, 0.12, 0.08, x, y - 0.56, z + d / 2 - 0.22, M.blue)
+      b.box(w, 0.045, 0.12, x, y - 0.8, z + d / 2 - 0.16, M.concreteTop)
+      for (let wx = -w / 2 + 0.9; wx < w / 2 - 0.4; wx += 1.15) { b.box(0.78, 0.86, 0.07, x + wx, y, z + d / 2 - 0.18, M.glassTint); b.box(0.06, 0.9, 0.09, x + wx, y, z + d / 2 - 0.13, M.chrome) }
+    }
+    b.box(w - 1, 1.2, d - 1, x, h + 1.02, z, M.concreteLight)
   }
   // Low school block and playground outline among the mixed-use buildings.
-  b.box(8, 3.2, 6, 0, 1.6, 17, M.glassTint); b.box(8.4, 0.22, 6.4, 0, 3.32, 17, M.concreteTop)
+  b.box(8, 3.2, 6, 0, 1.6, 17, M.concreteLight); b.box(8.4, 0.22, 6.4, 0, 3.32, 17, M.concreteTop)
+  for (const x of [-2.7, -1.3, 0.1, 1.5, 2.9]) b.box(0.9, 0.76, 0.08, x, 2.15, 13.96, M.glassTint)
   b.box(3.2, 0.04, 0.05, 0, 2.25, 13.96, M.yellow); b.box(7.4, 0.035, 0.035, 0, 0.22, 20.6, M.red)
   b.build(root, { shadow: false })
   // Exposed transparent soil prism: strata edge bands and trench walls.
   const soil = new THREE.Group(); soil.name = 'Transparent soil cutaway'; soil.userData.cutaway = true; root.add(soil)
   const layers = [[-0.42, 0.35, 0xc99b67, 0.16],[-0.88, 0.5, 0xa87752, 0.12],[-1.43, 0.58, 0x745743, 0.1]]
-  layers.forEach(([y, height, color, opacity]) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(48, height, 39), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })); mesh.position.set(0, y, 0); mesh.userData.noPick = true; soil.add(mesh) })
-  const trench = new THREE.Mesh(new THREE.BoxGeometry(47, 1.3, 38), new THREE.MeshBasicMaterial({ color: 0x9bc1ce, transparent: true, opacity: 0.055, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })); trench.position.y = -1.02; trench.userData.noPick = true; soil.add(trench)
+  layers.forEach(([y, height, color]) => {
+    const material = new THREE.MeshBasicMaterial({ color })
+    for (const [w, d, x, z] of [[52,.28,0,-22], [52,.28,0,22], [.28,44,-26,0], [.28,44,26,0]]) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), material); mesh.position.set(x, y, z); mesh.userData.noPick = true; soil.add(mesh)
+    }
+  })
 }
 const HGL_STOPS = PRESSURE_STOPS
 const HGL_COLOR = new THREE.Color()
@@ -238,7 +267,7 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
     // 阴影额外渲染会放大 draw calls；此沙盘通过实体材质与环境光呈现。
     engine.renderer.shadowMap.enabled = false
     engine.scene.traverse(node => { if (node.isLight) themeLights.push({ node, intensity: node.intensity }) })
-    tasks.push({ name: '十字路口街区与透明土层', build: () => { const stage = new THREE.Group(); buildCityCrossSection(stage, engine.lowGpu); stage.traverse(node => { if (node.userData?.cutaway) node.traverse(part => { if (part.material) part.material.opacity = cutawayOpacity }) }); world.add(stage); return stage } })
+    tasks.push({ name: '十字路口街区与透明土层', build: () => { const stage = new THREE.Group(); buildCityCrossSection(stage, engine.lowGpu, data); stage.traverse(node => { if (node.userData?.cutaway) node.traverse(part => { if (part.material) part.material.opacity = cutawayOpacity }) }); world.add(stage); return stage } })
     const locations = [data[0].points[0], data[Math.min(1, data.length - 1)].points[0], data[data.length - 1].points.at(-1)]
     locations.forEach((point, index) => tasks.push({ name: ['控制阀门井', 'DMA 边界流量计井', '测压井'][index], build: () => { const stage = new THREE.Group(); buildStations(stage, [point], index); world.add(stage); return stage } }))
     locations.forEach((point, i) => labels.push(engine.labels.add({ id: 'dma-station-' + i, anchor: point.clone().setY(-0.02), priority: 8,
@@ -355,7 +384,7 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
     }, { continuous: !engine.lowGpu })
     return { total: topologyData.total, rendered: data.length, isDemo: topologyData.isDemo,
       setScenario(next) { if (!disposed) { state = { ...state, ...next }; applyScenario() } },
-      setTheme(theme) { const day = theme !== 'night'; if (engine.scene.background?.isColor) engine.scene.background.setHex(day ? 0xd5e4ed : 0x071421); themeLights.forEach(({ node, intensity }) => { node.intensity = intensity * (day ? 1 : 0.38) }); engine.markActive() },
+      setTheme(theme) { const day = theme !== 'night', color = day ? 0x0b1f38 : 0x040b16; if (engine.scene.background?.isColor) engine.scene.background.setHex(color); engine.renderer?.setClearColor?.(color, 1); themeLights.forEach(({ node, intensity }) => { node.intensity = intensity * (day ? 1 : 0.38) }); engine.markActive() },
       setCutaway(opacity) { cutawayOpacity = opacity; world.traverse(node => { if (node.userData?.cutaway) node.traverse(part => { if (part.material) { part.material.opacity = opacity; part.material.transparent = opacity < 1; part.material.needsUpdate = true } }) }); engine.markActive() },
       dispose() { engine.options.onSelect = undefined; dispose() },
     }

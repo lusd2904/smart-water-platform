@@ -11,11 +11,15 @@ export function build(opts = {}) {
   const root = new THREE.Group(); root.name = opts.id || meta.type
   const pb = new PartBuilder(), walls = new PartBuilder(), roof = new PartBuilder(), equip = []
   const epoxy = sceneMaterial({ color: P.epoxy, roughness: .78, metalness: .06 }, opts.lowGpu)
-  const wallTextureCanvas = document.createElement('canvas'); wallTextureCanvas.width = wallTextureCanvas.height = 128
-  const wallCtx = wallTextureCanvas.getContext('2d'); wallCtx.fillStyle = '#dce2e3'; wallCtx.fillRect(0, 0, 128, 128)
-  for (let i = 0; i < 420; i++) { const x = (i * 47) % 128, y = (i * 83) % 128; wallCtx.fillStyle = i % 3 ? 'rgba(85,105,108,.035)' : 'rgba(255,255,255,.18)'; wallCtx.fillRect(x, y, 2, 2) }
-  const wallMap = new THREE.CanvasTexture(wallTextureCanvas); wallMap.wrapS = wallMap.wrapT = THREE.RepeatWrapping; wallMap.repeat.set(5, 2)
-  const wallFinish = sceneMaterial({ color: 0xffffff, map: wallMap, roughness: .92 }, opts.lowGpu)
+  let wallFinish
+  if (opts.lowGpu) wallFinish = sceneMaterial({ color: 0xdce2e3, roughness: .92 }, true)
+  else {
+    const wallTextureCanvas = document.createElement('canvas'); wallTextureCanvas.width = wallTextureCanvas.height = 128
+    const wallCtx = wallTextureCanvas.getContext('2d'); wallCtx.fillStyle = '#dce2e3'; wallCtx.fillRect(0, 0, 128, 128)
+    for (let i = 0; i < 420; i++) { const x = (i * 47) % 128, y = (i * 83) % 128; wallCtx.fillStyle = i % 3 ? 'rgba(85,105,108,.035)' : 'rgba(255,255,255,.18)'; wallCtx.fillRect(x, y, 2, 2) }
+    const wallMap = new THREE.CanvasTexture(wallTextureCanvas); wallMap.wrapS = wallMap.wrapT = THREE.RepeatWrapping; wallMap.repeat.set(5, 2)
+    wallFinish = sceneMaterial({ color: 0xffffff, map: wallMap, roughness: .92 }, false)
+  }
   pb.box(14, .16, 10, 0, -.16, 0, M.concreteDark); pb.boxC(13.8, .025, 9.8, 0, .006, 0, epoxy)
   // 黄色检修安全线、排水地沟与防滑格栅
   for (const z of [-3.95, 2.6]) pb.boxC(12.3, .012, .055, 0, .03, z, M.floorLine)
@@ -37,6 +41,11 @@ export function build(opts = {}) {
   walls.box(.04, 4.25, 10, 6.9, .15, 0, glass)
   // 前墙留智能门洞（x=4~5.4），玻璃分两块
   walls.box(10.9, 3.5, .045, -1.5, .15, 4.9, glass); walls.box(1.2, 3.5, .045, 6.25, .15, 4.9, glass)
+  // Blue ceramic dado on the solid rear and left walls.
+  const dado = sceneMaterial({ color: 0x9fc9d6, roughness: .38 }, opts.lowGpu)
+  pb.boxC(13.72, 1.05, .045, 0, .53, -4.83, dado); pb.boxC(.045, 1.05, 9.72, -6.83, .53, 0, dado)
+  for (let x = -6.6; x < 6.8; x += .6) pb.boxC(.012, 1.02, .008, x, .53, -4.803, M.white)
+  for (const y of [.35, .7, 1.05]) pb.boxC(13.7, .012, .008, 0, y, -4.803, M.white)
   walls.build(root).forEach(mesh => { mesh.userData.shell = true; mesh.userData.enclosure = true; mesh.material.userData.shell = true })
   pb.boxC(13.85, .22, .09, 0, .12, -4.82, M.darkGray); pb.boxC(.09, .22, 9.75, -6.82, .12, 0, M.darkGray)
   pb.boxC(13.75, .12, .045, 0, .19, -4.76, M.chrome); pb.boxC(.045, .12, 9.65, -6.76, .19, 0, M.chrome)
@@ -108,9 +117,9 @@ export function build(opts = {}) {
   const ep = new PartBuilder(); ep.boxC(.22, 1.1, .22, -6.35, 2.05, 3.95, M.graphite); ep.cyl(.07, .16, -6.35, 2.62, 3.95, M.green, 16); ep.cyl(.07, .16, -6.35, 2.42, 3.95, M.yellow, 16); ep.cyl(.07, .16, -6.35, 2.22, 3.95, M.red, 16); ep.build(envLight); root.add(envLight)
   equip.push({ key: 'environment-status', category: '环境监测', name: '环境状态指示灯', object: envLight })
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, .46), new THREE.MeshBasicMaterial({ map: textTexture('二次供水泵房 · 非请勿入', { font: 'bold 34px sans-serif', bg: '#10253b', color: '#e0f2fe' }), side: THREE.DoubleSide }))
-  sign.position.set(-.6, 3.65, -4.83); root.add(sign)
+  sign.position.set(-.6, 3.65, -4.85); root.add(sign)
   const rules = new THREE.Mesh(new THREE.PlaneGeometry(1.45, .42), new THREE.MeshBasicMaterial({ map: textTexture('巡检 · 清洁消毒 · 禁堆物', { font: 'bold 22px sans-serif', bg: '#f3f0dc', color: '#21403d' }), side: THREE.DoubleSide }))
-  rules.position.set(-4.7, 2.55, -4.82); root.add(rules)
+  rules.position.set(-4.7, 2.55, -4.85); root.add(rules)
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })
   pb.build(root); root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0); root.userData.equip = equip
   let state = { doorOpen: false, floodAlarm: false, smokeAlarm: false, ...opts.state }

@@ -41,7 +41,6 @@ function securitySignal(security, names) {
   return null
 }
 const securityText = value => value == null ? '未知/未接入' : value ? '告警' : '正常'
-const RAIN_STEPS = [0, 8, 18, 35, 60, 90]
 
 export default function Secondary3D({ pumphouse = {}, tank = {}, security = null, onClose }) {
   const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null), tourHostRef = useRef(null)
@@ -51,7 +50,6 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
   const [daylight, setDaylight] = useState(true)
   const storm = useStormSim({ scope: 'network' })
   const rain = Number(storm.state?.rainMmH) || 0
-  const rainLevel = RAIN_STEPS.reduce((best, value, index) => Math.abs(value - rain) < Math.abs(RAIN_STEPS[best] - rain) ? index : best, 0)
   const simulatedPressure = Math.max(0, (num(pumphouse.outP) ?? 0.32) - rain / 1000 * (storm.hydraulics?.pipe?.pressureKpa || 0) / 165)
   const simulatedSump = Math.min(0.72, (storm.hydraulics?.pump?.wetwellRiseM || 0) * 0.2)
   const state = useMemo(() => ({
@@ -84,7 +82,8 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     if (!engine || engineRef.current === engine) return
     engineRef.current = engine; setError(null)
     if (tourHostRef.current) tourHostRef.current.engine = engine
-    engine.scene.background = new THREE.Color(0xe8eef0)
+    engine.scene.background = new THREE.Color(0x0b1f38)
+    engine.renderer?.setClearColor?.(0x0b1f38, 1)
     engine.scene.traverse(light => { if (light.isHemisphereLight) light.intensity = 1.15; else if (light.isDirectionalLight) light.intensity = 1.35 })
     applyLowGpuRenderBudget(engine)
     stopLowGpuAnimationRef.current = startLowGpuAnimation(engine, () => !engine.disposed)
@@ -152,7 +151,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
   useEffect(() => { engineRef.current?.setRoofCut?.(roofCut); engineRef.current?.markActive?.() }, [roofCut])
   useEffect(() => { engineRef.current?.setShellOpacity?.(shellAlpha); engineRef.current?.markActive?.() }, [shellAlpha])
   useEffect(() => { engineRef.current?.setClipX?.(clipValue); engineRef.current?.markActive?.() }, [clipValue])
-  useEffect(() => { const engine = engineRef.current; if (engine?.scene) { engine.scene.background = new THREE.Color(daylight ? 0xe8eef0 : 0x071827); engine.scene.traverse(light => { if (light.isHemisphereLight) light.intensity = daylight ? 1.15 : .48; else if (light.isDirectionalLight) light.intensity = daylight ? 1.35 : .55 }); engine.markActive?.() } }, [daylight])
+  useEffect(() => { const engine = engineRef.current; if (engine?.scene) { const color = daylight ? 0x0b1f38 : 0x040b16; engine.scene.background = new THREE.Color(color); engine.renderer?.setClearColor?.(color, 1); engine.scene.traverse(light => { if (light.isHemisphereLight) light.intensity = daylight ? 1.15 : .48; else if (light.isDirectionalLight) light.intensity = daylight ? 1.35 : .55 }); engine.markActive?.() } }, [daylight])
   useEffect(() => () => {
     loaderRef.current?.cancel?.(); loaderRef.current = null
         effectsRef.current.forEach(effect => effect.dispose?.()); effectsRef.current = []
@@ -182,8 +181,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
       legend={<><span><i className="run" />运行</span><span><i className="idle" />待机</span><span><i className="fault" />故障</span></>}>
       <div className="sec3d__header"><div><b>{pumphouse.name || '二次供水泵房'}</b><small>{pumphouse.code || pumphouse.id || '--'} · {pumphouse.unit || '室内精细孪生'}</small></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></div>
       <nav className="sec3d__views" aria-label="泵房视角">{Object.entries(VIEWS).map(([key, view]) => <button type="button" key={key} className={activeView === key ? 'active' : ''} onClick={() => setActiveView(key)}>{view.label}</button>)}</nav>
-      <div className="sec3d__storm"><StormSimBar scope="network" compact /><small>本地暴雨情景推演 · 不修改真实硬件安防与水质数据</small><div className="sec3d__rain-steps" aria-label="六档降雨强度">{RAIN_STEPS.map((value, index) => <button type="button" key={value} aria-pressed={rainLevel === index} onClick={() => storm.setParams({ rainMmH: value, durationH: value ? 1 : 0 })}>{['晴', '小雨', '中雨', '大雨', '暴雨', '特大暴雨'][index]}</button>)}</div></div>
-      <button className="sec3d__lighting" type="button" onClick={() => setDaylight(value => !value)}>{daylight ? '白昼照明' : '科技夜景'}</button>
+      <div className="sec3d__storm"><StormSimBar scope="network" compact /><small>本地暴雨情景推演 · 不修改真实硬件安防与水质数据</small></div>
       <div className="sec3d__metrics"><span>出水 <b>{fmt(pumphouse.outP, 3)} MPa</b></span><span>水箱 <b>{fmt(pumphouse.tank, 1)}%</b></span><span>泵组 <b>{tank.pumpsRunning ?? '--'}/{tank.pumpsTotal ?? '--'}</b></span></div>
       <div className="sec3d__metrics" aria-label="P5 安防状态"><span>门禁 <b>{state.doorOpen == null ? '未知/未接入' : state.doorOpen ? '告警' : '正常'}</b></span><span>水浸 <b>{securityText(state.floodAlarm)}</b></span><span>烟感 <b>{securityText(state.smokeAlarm)}</b></span></div>
       <div className="sec3d__sim-readout"><span>推演来水压力 <b>{simulatedPressure.toFixed(3)} MPa</b></span><span>集水坑推演水位 <b>{Math.round(simulatedSump * 100)} cm</b></span><span>{simulatedSump >= .45 ? '推演水位告警' : '推演水位正常'}</span></div>
