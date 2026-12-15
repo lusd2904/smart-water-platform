@@ -13,6 +13,7 @@ import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR,
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+import PipelineBalance from './pro/PipelineBalance'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
 import './drainage.css'
 import './drainage-hud.css'
@@ -42,6 +43,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   const go = useNavigate()
   const ov = useApi(() => dapi.overview(), [])
   const sit = useApi(() => dapi.twinSituation(), [])
+  const balance = useApi(() => dapi.dispatchBalance(), [])
   // 监测点在线率统一读 /iot/overview 的排水类设备；无数据时回退 twinSituation 原口径
   const iotD = iotPick(useApi(() => fetchIotOnline(), []).data, 'drainage')
   const zones = useApi(() => dapi.zonesAgg(), [])
@@ -57,7 +59,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   const [hhGeo, setHhGeo] = useState(null)
   const [netMode, setNetMode] = useState('kind') // kind | fullness
   const [rankTab, setRankTab] = useState('full') // full | risk
-  const [layers, setLayers] = useState({ net: true, pump3d: true, overflow: true, hhPermit: true, hhHot: true, zones: true })
+  const [layers, setLayers] = useState({ net: true, pump3d: true, overflow: true, hhPermit: false, hhHot: false, zones: false })
   const [zone, setZone] = useState(null)
   const [hhPop, setHhPop] = useState(null)
 
@@ -143,10 +145,10 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
 
   useEffect(() => {
     if (!ready || !map || !landmarkRef.current) return
-    const pumps = (sit.data?.pumps3d || []).filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pump3dColor(p) }))
-    const hotspots = (hhSit.data?.illegalHotspots?.items || []).filter(x => x.lng && x.lat).map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.name || '偷排热点' }))
+    const pumps = layers.pump3d ? (sit.data?.pumps3d || []).filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pump3dColor(p) })) : []
+    const hotspots = layers.hhHot ? (hhSit.data?.illegalHotspots?.items || []).filter(x => x.lng && x.lat).map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.name || '偷排热点' })) : []
     landmarkRef.current.update([...pumps, ...hotspots])
-  }, [ready, map, sit.data, hhSit.data])
+  }, [ready, map, sit.data, hhSit.data, layers.pump3d, layers.hhHot])
 
   // 管网底图更新
   useEffect(() => {
@@ -380,6 +382,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
         <HudKpi k="排水户态势" icon="building" v={o?.households} n={0} unit="户" sub={`偷排热点 ${hs?.illegalHotspots?.total ?? '--'} · 异常许可 ${fmt(o?.permitBad, 0)}`} glow={hs?.illegalHotspots?.total ? 'warn' : undefined} />
         <HudKpi k="监测点在线率" kind="gauge" v={ptRate} pct={ptRate} unit="%" ringColor="var(--hud-ok)" sub={`超限 ${o?.pointsOver ?? '--'} 点 · 泵组故障 ${fmt(o?.pumpDevFault, 0)}`} />
       </HudKpis>
+      <PipelineBalance balance={balance.data} loading={balance.loading} error={balance.error} zoneCount={o?.zones} pumps={sd?.pumps3d} trunkLoad={sd?.fullness?.avg != null ? sd.fullness.avg * 100 : null} />
       <div className="drh-row">
         <div className="drh-float">
           <button type="button" className="hud-btn" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>

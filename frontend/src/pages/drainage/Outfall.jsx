@@ -12,6 +12,7 @@ import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { addPlainLine, lineFeature, useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
+import OutfallTraceCard from './pro/OutfallTraceCard'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -37,11 +38,13 @@ export default function Outfall() {
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
   const list = useApi(() => api.outfalls({ ...f, page, size: SIZE }), [f.kind, f.dry_flow, page])
+  useEffect(() => { if (!sel && list.data?.list?.length) setSel(list.data.list.find(x => x.dryFlow) || list.data.list[0]) }, [list.data, sel])
   const pts = useApi(() => sel ? dapi.pointsByTarget('outfall', sel.id) : Promise.resolve([]), [sel?.id])
   const detail = useApi(() => sel ? dapi.outfallDetail(sel.id) : Promise.resolve(null), [sel?.id])
 
   const [leftTopTab, setLeftTopTab] = useState('funnel') // funnel | river | black
   const [rightListTab, setRightListTab] = useState('all') // all | dry
+  const [detailTab, setDetailTab] = useState('trace')
   const [showLayers, setShowLayers] = useState({ net: true, outs: true, secs: true, bo: true })
   const [sec, setSec] = useState(null)
   const secSer = useApi(() => sec ? dapi.riverSeries(sec.id) : Promise.resolve(null), [sec?.id])
@@ -275,7 +278,8 @@ export default function Outfall() {
     </HudPanel>
   </>
 
-  const det = detail.data
+  const det = detail.data?.outfall?.id === sel?.id ? detail.data : null
+  const fingerprint = <OutfallTraceCard key={sel?.id} outfall={sel} detail={det} points={(pts.data || []).filter(p => p.targetId === sel?.id)} dryDay={ed?.dryFlow?.isDryDay} traceData={tr?.id === sel?.id ? tr?.data : null} />
   const right = (tr || secTr) ? <>
     <HudPanel title={secTr ? `断面逐级溯源（O06）· ${secTr.data?.section?.name || sec?.name || ''}` : `排口污染溯源 · ${tr.data?.outfall?.code || sel?.code || ''}`}
       icon="route" ext={<button className="hud-btn ghost sm" onClick={backToList}><Icon n="chevLeft" s={13} />返回清单</button>} flex={1}>
@@ -304,6 +308,7 @@ export default function Outfall() {
         }))} onItem={a => map && m.flyTo([a.x.lng, a.x.lat], 16)} empty="上游暂无重点排水户" />
       </div>}
       {tr?.data && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {fingerprint}
         <HudAiCard {...aiProps(tr.data.ai)} style={{ flex: 'none' }} />
         <HudKv cols={4} items={[
           { k: '上游管段', v: tr.data.segments, unit: '段', n: 0 },
@@ -348,8 +353,9 @@ export default function Outfall() {
           metrics: `估算日水量 ${fmt(det.meta.estDailyM3, 0)} m³/d · 旱天流量 ${fmt(det.meta.dryFlowM3h, 1)} m³/h · 责任主体 ${det.meta.owner}`,
         })}><Icon n="video" s={12} />视频</button>}
         <button className="hud-btn sm" onClick={() => runTrace(sel)}><Icon n="route" s={13} />溯源</button>
-      </>} style={{ flex: 'none', height: 325 }}>
-      {!sel ? <div className="hud-empty">点击地图或清单中的排口查看详情</div> : <>
+      </>} flex={1.3}>
+      <div className="dr-pro-tabs">{[{ k: 'trace', t: '晴天出流指纹' }, { k: 'monitor', t: '排口监测与整治' }].map(tab => <button key={tab.k} type="button" className={'hud-btn ghost sm' + (detailTab === tab.k ? ' dr-pro-tab-active' : '')} aria-pressed={detailTab === tab.k} onClick={() => setDetailTab(tab.k)}>{tab.t}</button>)}</div>
+      {detailTab === 'trace' ? <div className="drh-scroll">{fingerprint}</div> : !sel ? <div className="hud-empty">点击地图或清单中的排口查看详情</div> : <>
         {det && <div style={{ marginBottom: 6 }}>
           <div className="drh-bar" style={{ marginBottom: 4 }}>
             <HudTag c={(STAGE_TAG[det.meta?.stage] || ['gray'])[0]}>{det.stageLabel || '建档'}</HudTag>

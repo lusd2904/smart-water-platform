@@ -13,6 +13,7 @@ import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteract
 import { useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import ScadaDiagram from './pump/ScadaDiagram'
+import PumpQHPanel from './pro/PumpQHPanel'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -47,7 +48,7 @@ export default function Pump() {
 
   const [leftTopTab, setLeftTopTab] = useState('kind') // kind | dev | storage | tariff
   const [leftBotTab, setLeftBotTab] = useState('list') // list | overflow | prelower
-  const [rightBotTab, setRightBotTab] = useState('ops') // ops | level | rank | gas | dev
+  const [rightBotTab, setRightBotTab] = useState('qh') // qh | ops | level | rank | gas | dev
   const [showLayers, setShowLayers] = useState({ net: true, pump3d: true, cso: true })
 
   // 管网底图加载
@@ -265,9 +266,10 @@ export default function Pump() {
         onCreateDraft={(st, fb) => createDraft(st, st.kind === 'storage' ? '雨前放空预排至 0.9m（保留低位蓄容空间）' : `前池液位按 ${Math.max(1.2, (fb.alertM || 3.5) - 1.5).toFixed(1)}m 经济恒液位调度`)} />
       <HudDeepLink to="/biz/equip/ledger" params={{ id: sel?.id }}>设备台账与检修 · 去业务系统办理</HudDeepLink>
     </HudPanel>
-    <HudPanel title={{ ops: '扬程单耗与峰谷分析（B04·B06）', level: '前池液位（近72h）', rank: '扬程单耗排行（B04）', gas: 'H₂S 气体监测', dev: '泵组设备明细' }[rightBotTab]}
+    <HudPanel title={{ ops: '扬程单耗与峰谷分析（B04·B06）', level: '前池液位（近72h）', rank: '扬程单耗排行（B04）', gas: 'H₂S 气体监测', dev: '泵组设备明细', qh: '启停控制与 Q-H 效率工况' }[rightBotTab]}
       icon={rightBotTab === 'gas' ? 'flask' : rightBotTab === 'rank' ? 'chart' : rightBotTab === 'dev' ? 'wrench' : 'zap'}
-      ext={<HudSeg items={[{ k: 'ops', t: '单耗峰谷' }, { k: 'rank', t: '排行' }, { k: 'level', t: '液位' }, { k: 'gas', t: 'H₂S' }, { k: 'dev', t: '泵组' }]} value={rightBotTab} onChange={setRightBotTab} />} flex={1}>
+      flex={1}>
+      <div className="dr-pro-tabs">{[{ k: 'qh', t: 'Q-H启停' }, { k: 'ops', t: '单耗峰谷' }, { k: 'rank', t: '排行' }, { k: 'level', t: '液位' }, { k: 'gas', t: 'H₂S' }, { k: 'dev', t: '泵组' }].map(tab => <button key={tab.k} type="button" className={'hud-btn ghost sm' + (rightBotTab === tab.k ? ' dr-pro-tab-active' : '')} aria-pressed={rightBotTab === tab.k} onClick={() => setRightBotTab(tab.k)}>{tab.t}</button>)}</div>
       {rightBotTab === 'ops' && (!sc ? <div className="hud-skel" style={{ height: 150 }} /> : <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <CaliberNote text={sc.energy?.advice} />
         <HudKv cols={4} items={[
@@ -293,6 +295,7 @@ export default function Pump() {
         id: d.id, lv: d.status === 'fault' ? 1 : d.health < 75 ? 2 : 4, tag: devTag(d.status),
         title: `${d.name} · ${d.category} · ${d.powerKw}kW · 累计 ${fmt(d.runHours, 0)}h`, time: `健康 ${fmt(d.health, 1)}`,
       })) : sel ? null : []} empty="暂无泵组设备" /></div>}
+      {rightBotTab === 'qh' && <div className="drh-scroll"><PumpQHPanel key={sel?.id} station={sel} scada={sc?.station?.id === sel?.id ? sc : null} /></div>}
     </HudPanel>
   </>
 
