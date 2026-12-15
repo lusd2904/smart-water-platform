@@ -196,6 +196,28 @@ textarea.open-ipt{height:120px;padding:10px 12px;resize:vertical;line-height:1.6
 .open-dlg-b{padding:18px 20px;overflow:auto;min-height:0}
 .open-chart{height:300px}
 
+/* 公示与便民公告 */
+.open-public-boards{align-items:stretch}
+.open-public-board{height:100%;display:flex;flex-direction:column}
+.open-public-intro{margin:0 0 12px;color:#64748b;font-size:13px;line-height:1.7}
+.open-water-indicators{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 12px}
+.open-water-indicator{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:10px 12px;border:1px solid #eef2f6;border-radius:9px;background:#f8fafc;min-width:0}
+.open-water-indicator>span{font-size:12px;color:#64748b;overflow-wrap:anywhere}
+.open-water-indicator>b{font-size:14px;color:#0f172a;white-space:nowrap}
+.open-water-indicator>b small{font-size:11px;color:#64748b;font-weight:400}
+.open-water-indicator>i{grid-column:1/-1;font-size:11px;color:#94a3b8;font-style:normal}
+.open-board-note{margin-top:auto}
+.open-public-source{margin-top:10px;color:#94a3b8;font-size:11px;line-height:1.7}
+.open-notice-empty{flex:1;min-height:176px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;background:#f8fafc;border:1px dashed #dbe4ef;border-radius:10px;text-align:center}
+.open-notice-empty>span{font-size:26px;color:#1677ff}
+.open-notice-empty>b{margin-top:6px;font-size:14px;color:#334155}
+.open-notice-empty>p{max-width:360px;margin:4px 0 0;color:#94a3b8;font-size:12px;line-height:1.7}
+.open-visit-guide{margin-bottom:14px}
+.open-snap-fields{padding:12px;border:1px solid #e6ecf5;border-radius:9px;background:#f8fafc}
+.open-snap-input{padding:6px 8px;height:auto;min-height:38px}
+.open-snap-previews{display:flex;gap:8px;flex-wrap:wrap}
+.open-snap-previews img{width:82px;height:82px;border-radius:8px;object-fit:cover;border:1px solid #e2e8f0}
+
 @media (max-width:1180px){
   .open-hero-art{width:38%}
   .open-hero-stats{grid-template-columns:repeat(4,minmax(0,1fr));max-width:62%}
@@ -218,4 +240,5 @@ textarea.open-ipt{height:120px;padding:10px 12px;resize:vertical;line-height:1.6
   .open-ms{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .open-plant-hd .meta{margin-left:0;width:100%}
   .open-appeal-grid{grid-template-columns:minmax(0,1fr)}
+  .open-water-indicators{grid-template-columns:minmax(0,1fr)}
 }

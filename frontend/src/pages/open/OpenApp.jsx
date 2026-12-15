@@ -7,6 +7,7 @@ import { Icon } from '../../components/hud'
 import { oapi, useOpen, PHONE_RE, NAME_RE, PHONE4_RE, codeRe, len, tsFmt, weekday } from './api'
 import heroArt from './assets/open-hero.jpg'
 import './open.css'
+import { DrinkingWaterReport, ServiceNoticeBoard, OpenDayGuide, SnapPhotoFields } from './pro/PublicBoards'
 
 // T23：私有 Logo（圆角渐变底 + 白色水滴）
 const OpenLogo = () => <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -138,6 +139,11 @@ function Home() {
       </div>
     </section>
     {ov.error && <div className="open-note warn" style={{ marginTop: 16 }}>{ov.error}</div>}
+
+    <section className="open-sec open-grid open-g2 open-public-boards">
+      <DrinkingWaterReport />
+      <ServiceNoticeBoard />
+    </section>
 
     <section className="open-sec open-grid open-g3">
       {ENTRY.map(([to, ic, c, bg, t, s]) => <Link key={to} to={to} className="open-card open-entry">
@@ -289,6 +295,7 @@ function Visit() {
   const pick = x => { if (x.remain > 0) { setSel(x.id); setRes(null) } }
   return <>
     <div className="open-sec-h"><h2>开放日预约</h2><span className="open-muted" style={{ fontSize: 13 }}>选择场次后填写预约信息，提交后由厂站审核</span></div>
+    <OpenDayGuide />
     <div className="open-grid open-g2" style={{ alignItems: 'start' }}>
       <div>
         <Load st={ss} empty="近期暂无开放报名的场次，敬请关注">{list => <div className="open-grid">{list.map(x => {
@@ -393,6 +400,7 @@ function Complaint() {
   const [v, setV] = useState(EMPTY_C)
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [res, setRes] = useState(null)
   const [qCode, setQCode] = useState('')
+  const [photoFiles, setPhotoFiles] = useState([])
   const set = (k, x) => setV(o => ({ ...o, [k]: x }))
   const ok = () => {
     const b = { category: v.category, location: v.location.trim(), content: v.content.trim(), name: v.name.trim(), phone: v.phone.trim() }
@@ -413,6 +421,7 @@ function Complaint() {
           <FR label="问题类别" req full hint={cur ? `承诺 ${cur.hours} 小时内处置` : null}>
             <select className="open-ipt" value={v.category} onChange={e => set('category', e.target.value)}>
               <option value="">请选择</option>{cats.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}</select></FR>
+          <SnapPhotoFields category={v.category} categories={cats} onCategory={category => set('category', category)} files={photoFiles} onFiles={setPhotoFiles} />
           <FR label="问题位置" req full hint={`${len(v.location.trim())} / 100 字`}><input className="open-ipt" maxLength={110} placeholder="道路门牌 / 小区 / 路口等，便于现场查找" value={v.location} onChange={e => set('location', e.target.value)} /></FR>
           <FR label="问题描述" req full hint={`${len(v.content.trim())} / 500 字，至少 10 字`}><textarea className="open-ipt" maxLength={520} placeholder="请描述发现时间、现象和影响范围" value={v.content} onChange={e => set('content', e.target.value)} /></FR>
           <FR label="称呼" hint="可空"><input className="open-ipt" maxLength={20} placeholder="如：王先生" value={v.name} onChange={e => set('name', e.target.value)} /></FR>
