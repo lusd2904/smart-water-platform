@@ -11,14 +11,13 @@ function embossedTexture(withBump = true) {
   const c = document.createElement('canvas'); c.width = c.height = 256
   const ctx = c.getContext('2d'), tile = 64
   ctx.fillStyle = '#9baab5'; ctx.fillRect(0, 0, 256, 256)
-  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
-    const px = x * tile, py = y * tile, grad = ctx.createLinearGradient(px, py, px + tile, py + tile)
-    grad.addColorStop(0, '#f6fbff'); grad.addColorStop(.42, '#bbc8d1'); grad.addColorStop(1, '#71818d')
-    ctx.fillStyle = grad; ctx.fillRect(px + 2, py + 2, tile - 4, tile - 4)
-    ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3; ctx.strokeRect(px + 4, py + 4, tile - 8, tile - 8)
-    ctx.strokeStyle = 'rgba(38,53,67,.72)'; ctx.lineWidth = 2; ctx.strokeRect(px + 1, py + 1, tile - 2, tile - 2)
-  }
-  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(1.25, 1)
+  const grad = ctx.createLinearGradient(12, 8, 238, 248)
+  grad.addColorStop(0, '#f6fbff'); grad.addColorStop(.42, '#bbc8d1'); grad.addColorStop(1, '#71818d')
+  ctx.fillStyle = grad; ctx.fillRect(5, 5, 246, 246)
+  ctx.strokeStyle = 'rgba(255,255,255,.94)'; ctx.lineWidth = 5; ctx.strokeRect(10, 10, 236, 236)
+  ctx.strokeStyle = 'rgba(38,53,67,.78)'; ctx.lineWidth = 3; ctx.strokeRect(3, 3, 250, 250)
+  ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(18, 18); ctx.lineTo(238, 18); ctx.stroke()
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace
   const bump = withBump ? new THREE.CanvasTexture(c) : null
   if (bump) { bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.copy(map.repeat) }
   return { map, bump }
@@ -53,13 +52,37 @@ export function build(opts = {}) {
     const z = -1.42 + i * .95, y = bottom + .4 + j * .8
     addPanel(.93, .78, tankW / 2, y, z, Math.PI / 2); addPanel(.93, .78, -tankW / 2, y, z, -Math.PI / 2)
   }
-  const shell = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, .055), shellMat, panelTransforms.length)
+  // Pressed SUS304 panel face: a shallow recessed dish and rolled perimeter are real geometry.
+  const tileGeometry = new THREE.PlaneGeometry(1, 1, 12, 12)
+  const tilePos = tileGeometry.attributes.position
+  for (let i = 0; i < tilePos.count; i++) {
+    const x = tilePos.getX(i), y = tilePos.getY(i), edge = Math.max(Math.abs(x), Math.abs(y))
+    const rolledLip = Math.max(0, Math.min(1, (edge - .82) / .15))
+    const dish = (1 - edge * edge) * .018
+    tilePos.setZ(i, dish + rolledLip * .028)
+  }
+  tileGeometry.computeVertexNormals()
+  const shell = new THREE.InstancedMesh(tileGeometry, shellMat, panelTransforms.length)
   const transform = new THREE.Object3D()
   panelTransforms.forEach((p, i) => { transform.position.set(p.x, p.y, p.z); transform.rotation.set(0, p.rz, 0); transform.scale.set(p.w, p.h, 1); transform.updateMatrix(); shell.setMatrixAt(i, transform.matrix) })
   shell.instanceMatrix.needsUpdate = true; shell.userData.shell = true; shell.castShadow = true; shell.receiveShadow = true; g.add(shell); sidePanels.push(shell)
   for (const y of [bottom + .02, bottom + .82, bottom + 1.62, top]) {
     pb.boxC(tankW + .12, .055, .07, 0, y, tankD / 2 + .03, M.steel); pb.boxC(tankW + .12, .055, .07, 0, y, -tankD / 2 - .03, M.steel)
     pb.boxC(.07, .055, tankD, tankW / 2 + .03, y, 0, M.steel); pb.boxC(.07, .055, tankD, -tankW / 2 - .03, y, 0, M.steel)
+  }
+  // Vertical exterior tie channels and diagonal bracing make the panel restraint visible.
+  for (const x of [-2.28, -1.2, 0, 1.2, 2.28]) {
+    pb.boxC(.075, wallH, .095, x, bottom + wallH / 2, tankD / 2 + .085, M.steel)
+    pb.boxC(.095, wallH, .075, tankW / 2 + .085, bottom + wallH / 2, x * .78, M.steel)
+  }
+  for (const y of [bottom + .38, bottom + 1.18, bottom + 1.98]) {
+    pb.cyl(.035, 4.65, 0, y, tankD / 2 + .15, M.chrome, 10, Math.PI / 2)
+    pb.cyl(.035, 3.62, tankW / 2 + .15, y, 0, M.chrome, 10)
+  }
+  for (let i = 0; i < 4; i++) {
+    const x = -1.8 + i * 1.2
+    pb.cyl(.025, 2.18, x, bottom + wallH / 2, tankD / 2 + .2, M.chrome, 8, Math.PI / 2)
+    pb.cyl(.025, 2.18, x + .55, bottom + wallH / 2, tankD / 2 + .2, M.chrome, 8, Math.PI / 2)
   }
   // 内部底板、拉筋与顶梁
   pb.boxC(tankW - .12, .09, tankD - .12, 0, bottom + .03, 0, M.chrome)
@@ -86,15 +109,38 @@ export function build(opts = {}) {
   // Top-mounted UV self-cleaning unit, guarded inspection hatch and locking latch.
   pb.cyl(.28, .32, .35, top + .16, -.8, M.white, 24); pb.cyl(.08, .55, .35, top + .52, -.8, M.stainless, 16)
   pb.cyl(.18, .12, .35, top + .82, -.8, M.blue, 20); pb.boxC(.12, .22, .08, -1.08, top + .15, -.85, M.yellow)
+  pb.boxC(.48, .4, .2, .7, top - .2, tankD / 2 + .18, M.white); pb.boxC(.32, .09, .025, .7, top - .16, tankD / 2 + .29, M.screen)
+  pb.cyl(.035, 1.1, .55, top - .58, tankD / 2 + .12, M.pipeBlue, 12); pb.cyl(.035, 1.1, .92, top - .58, tankD / 2 + .12, M.pipeBlue, 12)
+  pb.cyl(.035, .38, .74, top - .76, tankD / 2 + .12, M.chrome, 12, Math.PI / 2)
   // Internal float valve and lever set against the inlet side.
   pb.cyl(.18, .12, -1.68, top - .3, -.35, M.stainless, 20, Math.PI / 2)
   pb.cyl(.08, .42, -1.68, top - .53, -.35, M.steel, 12)
   pb.cyl(.2, .32, -1.68, top - .78, -.35, M.white, 20)
   pb.boxC(.7, .035, .035, -1.33, top - .37, -.35, M.chrome)
+  // Flanged inlet, outlet, overflow and drain stubs with service color bands.
+  const port = (x, y, z, radius, length, color, horizontal = true) => {
+    pb.cyl(radius, length, x, y, z, M.stainless, 24, horizontal ? Math.PI / 2 : 0)
+    pb.cyl(radius * 1.52, .07, x, y, z, M.steel, 24, horizontal ? Math.PI / 2 : 0)
+    pb.cyl(radius * 1.08, .045, x, y, z + (horizontal ? 0 : .11), color, 24, horizontal ? Math.PI / 2 : 0)
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; pb.cyl(.018, .055, x + Math.cos(a) * radius * 1.3, y + Math.sin(a) * radius * 1.3, z, M.chrome, 8, horizontal ? Math.PI / 2 : 0) }
+  }
+  port(-2.32, top - .4, tankD / 2 + .18, .12, .5, M.blue); port(2.25, bottom + .24, tankD / 2 + .18, .13, .52, M.green)
+  port(2.18, top - .12, tankD / 2 + .18, .09, .42, M.red); port(-2.25, bottom + .12, tankD / 2 + .18, .08, .4, M.yellow)
   pb.cyl(.42, .1, -1.45, top + .06, -.85, M.chrome, 32)
   const hatch = new THREE.Mesh(new THREE.TorusGeometry(.35, .035, 8, 32), M.steel); hatch.position.set(-1.45, top + .13, -.85); g.add(hatch)
   pb.boxC(.72, .12, .72, -1.45, top + .18, -.85, M.grating)
   for (let k = 0; k < 5; k++) pb.boxC(.72, .018, .018, -1.45, top + .25, -.85 - .3 + k * .15, M.steel)
+  // Lockable sealed manway, screened stainless vent and exterior safety cage.
+  pb.cyl(.43, .1, -1.45, top + .12, -.85, M.steel, 32)
+  pb.cyl(.34, .035, -1.45, top + .19, -.85, M.darkGray, 32)
+  pb.boxC(.1, .12, .07, -1.12, top + .17, -.85, M.yellow); pb.cyl(.035, .08, -1.1, top + .19, -.85, M.chrome, 12)
+  pb.cyl(.12, .36, 1.35, top + .21, .85, M.stainless, 20); pb.cyl(.19, .06, 1.35, top + .4, .85, M.steel, 24)
+  pb.cyl(.16, .035, 1.35, top + .44, .85, M.grating, 24)
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; pb.cyl(.012, .16, 1.35 + Math.cos(a) * .12, top + .5, .85 + Math.sin(a) * .12, M.chrome, 6) }
+  for (const x of [1.43, 2.17]) pb.boxC(.045, 2.8, .045, x, bottom + 1.4, tankD / 2 + .5, M.chrome)
+  for (let y = bottom + .1; y < top + .35; y += .22) pb.boxC(.78, .035, .04, 1.8, y, tankD / 2 + .5, M.steel)
+  for (const x of [1.32, 2.28]) pb.boxC(.045, 2.8, .045, x, bottom + 1.4, tankD / 2 + .72, M.steel)
+  for (const y of [bottom + .25, bottom + 1.1, bottom + 2]) pb.boxC(.045, .045, .44, 1.8, y, tankD / 2 + .72, M.steel)
   // 余氯/浊度探头盒、取样管与报警灯
   pb.boxC(.5, .34, .22, 1.92, top - .26, tankD / 2 + .2, M.white); pb.boxC(.3, .08, .025, 1.92, top - .22, tankD / 2 + .32, M.screen)
   pb.cyl(.035, .8, 1.65, top - .55, tankD / 2 - .02, M.pipeBlue, 12)

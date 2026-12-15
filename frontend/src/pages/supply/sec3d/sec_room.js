@@ -21,14 +21,23 @@ export function build(opts = {}) {
     wallFinish = sceneMaterial({ color: 0xffffff, map: wallMap, roughness: .92 }, false)
   }
   pb.box(14, .16, 10, 0, -.16, 0, M.concreteDark); pb.boxC(13.8, .025, 9.8, 0, .006, 0, epoxy)
-  // 黄色检修安全线、排水地沟与防滑格栅
-  for (const z of [-3.95, 2.6]) pb.boxC(12.3, .012, .055, 0, .03, z, M.floorLine)
-  for (const x of [-5.9, 5.9]) pb.boxC(.055, .012, 6.6, x, .03, -.7, M.floorLine)
+  // Epoxy traffic lanes: blue equipment clearances and a green walking route.
+  const laneBlue = sceneMaterial({ color: 0x1676a8, roughness: .55 }, opts.lowGpu), laneGreen = sceneMaterial({ color: 0x28a879, roughness: .55 }, opts.lowGpu)
+  for (const z of [-3.95, 2.6]) pb.boxC(12.3, .014, .055, 0, .03, z, laneBlue)
+  for (const x of [-5.9, 5.9]) pb.boxC(.055, .014, 6.6, x, .03, -.7, laneBlue)
+  for (const z of [-2.85, 1.85]) { pb.boxC(10.8, .014, .07, -.2, .032, z, laneGreen); for (let x = -5.15; x < 5.1; x += .42) pb.boxC(.22, .016, .13, x, .034, z, M.white) }
+  // Raised concrete inertia pads beneath the pump and tank service zones.
+  for (const [x, z, w, d] of [[-.4, -.7, 6.2, 2.8], [-3.6, -1.6, 5.05, 4.05]]) {
+    pb.boxC(w, .2, d, x, .12, z, M.concreteDark); pb.boxC(w - .14, .025, d - .14, x, .232, z, M.concrete)
+    for (const xx of [x - w / 2 + .12, x + w / 2 - .12]) for (const zz of [z - d / 2 + .12, z + d / 2 - .12]) pb.boxC(.12, .025, .12, xx, .25, zz, M.yellow)
+  }
   for (const z of [-4.5, 3.5]) {
     pb.boxC(12.2, .025, .28, 0, .027, z, M.darkGray)
     for (let x = -6; x <= 6; x += .13) pb.boxC(.035, .032, .27, x, .05, z, M.steel)
     pb.boxC(12.2, .045, .02, 0, .06, z - .15, M.chrome); pb.boxC(12.2, .045, .02, 0, .06, z + .15, M.chrome)
   }
+  // Stainless trench covers and a second drainage run along the service wall.
+  for (let x = -6.05; x <= 6.05; x += .3) { pb.boxC(.25, .022, .24, x, .052, 3.5, M.stainless); pb.boxC(.025, .024, .2, x, .065, 3.5, M.darkGray) }
   pb.boxC(1.05, .18, 1.05, 5.55, -.04, 3.48, M.darkGray); pb.boxC(.86, .035, .86, 5.55, .07, 3.48, M.grating)
   for (let n = 0; n < 7; n++) pb.boxC(.025, .04, .78, 5.22 + n * .11, .095, 3.48, M.chrome)
   const sumpWater = new THREE.Mesh(new THREE.CylinderGeometry(.34, .34, .7, 20), sceneMaterial({ color: 0x32b9cd, transparent: true, opacity: .55, roughness: .18 }, opts.lowGpu)); sumpWater.position.set(5.55, -.28, 3.48); sumpWater.userData.noPick = true; root.add(sumpWater)
@@ -59,15 +68,24 @@ export function build(opts = {}) {
   const glow = sceneMaterial({ color: 0xffffff, emissive: 0xfff3d1, emissiveIntensity: 1.35 }, opts.lowGpu)
   for (const z of [-3, 0, 3]) { roof.boxC(10, .055, .08, 0, 4.58, z, glow); roof.boxC(10.1, .09, .2, 0, 4.65, z, M.darkGray); for (const x of [-4.6, 4.6]) roof.boxC(.14, .16, .22, x, 4.65, z, M.steel) }
   roof.build(root).forEach(mesh => { mesh.userData.roof = true; mesh.material.userData.roof = true })
-  // 智能门：独立铰链和门禁读卡器
+  // Double-leaf fire/security door with visible frame, hinges and panic hardware.
   const door = new THREE.Group(); door.name = '智能门禁'; door.position.set(4, 0, 4.84)
-  const db = new PartBuilder(); db.boxC(1.35, 2.5, .07, .675, 1.25, 0, M.steel)
-  db.boxC(.98, 1.48, .09, .675, 1.55, 0, glass); db.boxC(.045, .28, .075, 1.15, 1.2, -.06, M.chrome); db.build(door)
+  const db = new PartBuilder()
+  for (const [cx, hingeX] of [[.36, .06], [1.08, 1.38]]) {
+    db.boxC(.7, 2.48, .07, cx, 1.24, 0, M.blue); db.boxC(.56, 1.52, .035, cx, 1.58, -.045, M.darkGray)
+    db.boxC(.5, 1.34, .025, cx, 1.58, -.067, M.steel); db.boxC(.08, .34, .06, cx + (cx < .7 ? .24 : -.24), 1.05, -.08, M.chrome)
+    for (const y of [.32, 1.2, 2.12]) db.cyl(.035, .12, hingeX, y, .02, M.chrome, 12, Math.PI / 2)
+  }
+  db.boxC(1.52, .1, .16, .74, 2.57, 0, M.darkGray); db.build(door)
   root.add(door); equip.push({ key: 'door', category: '门禁', name: '智能门禁', object: door })
   pb.box(.08, 2.6, .12, 3.92, 0, 4.84, M.darkGray); pb.box(.08, 2.6, .12, 5.43, 0, 4.84, M.darkGray); pb.boxC(1.6, .08, .12, 4.67, 2.62, 4.84, M.darkGray)
   const reader = new THREE.Group(); reader.name = '门禁读卡器'
   const rb = new PartBuilder(); rb.boxC(.17, .28, .1, 5.65, 1.45, 4.76, M.graphite); rb.boxC(.1, .065, .015, 5.65, 1.5, 4.7, M.screen); rb.build(reader)
   root.add(reader); equip.push({ key: 'reader', category: '门禁', name: '门禁读卡器', object: reader })
+  const doorSensors = new PartBuilder(); doorSensors.boxC(.09, .045, .045, 4.13, 2.43, 4.73, M.yellow); doorSensors.boxC(.09, .045, .045, 4.2, 2.43, 4.73, M.white)
+  doorSensors.boxC(.75, .2, .035, 4.68, 2.86, 4.73, M.graphite)
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(.68, .13), new THREE.MeshBasicMaterial({ map: textTexture('泵房 01 · 受控区域', { font: 'bold 18px sans-serif', bg: '#172b39', color: '#e8f7fb' }), side: THREE.DoubleSide }))
+  plaque.position.set(4.68, 2.86, 4.7); root.add(plaque); doorSensors.build(root)
   const hardware = new PartBuilder(); hardware.boxC(.52, .06, .12, 4.68, 2.48, 4.8, M.chrome)
   for (const y of [.38, 1.22, 2.08]) hardware.boxC(.055, .2, .1, 4.09, y, 4.8, M.chrome)
   hardware.boxC(.48, .045, .06, 4.68, 1.12, 4.77, M.stainless); hardware.build(root)
@@ -103,10 +121,20 @@ export function build(opts = {}) {
   const smokeLamp = new THREE.Mesh(new THREE.SphereGeometry(.045, 12, 8), smokeMaterial); smokeLamp.userData.materialMutable = true; smokeLamp.position.set(.8, 4.31, 1.9); smoke.add(smokeLamp)
   root.add(smoke); equip.push({ key: 'smoke', category: '烟感', name: '吸顶烟感探头', object: smoke })
   const camera = new THREE.Group(); camera.name = '高清半球摄像机'
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(.42, .07, .07), M.steel); arm.position.set(5.48, 3.75, -4.67); camera.add(arm)
   const mount = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .09, 24), M.white); mount.position.set(5.7, 3.65, -4.65); camera.add(mount)
   const dome = new THREE.Mesh(new THREE.SphereGeometry(.16, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2), M.glassTint); dome.rotation.x = Math.PI; dome.position.set(5.7, 3.61, -4.65); camera.add(dome)
   const lens = new THREE.Mesh(new THREE.SphereGeometry(.07, 16, 12), M.graphite); lens.position.set(5.7, 3.53, -4.57); camera.add(lens)
   root.add(camera); equip.push({ key: 'camera', category: '摄像机', name: '高清半球摄像机', object: camera })
+  // Ceiling smoke detector, sealed LED battens and a ducted exhaust louver.
+  const ceilingDetails = new PartBuilder(), ceilingMeshes = new THREE.Group(); ceilingMeshes.name = '顶棚灯具与风管'
+  for (const [x, z] of [[-4.1, -1.8], [0, -1.8], [4.1, -1.8], [-4.1, 1.5], [0, 1.5], [4.1, 1.5]]) {
+    ceilingDetails.boxC(2.7, .055, .18, x, 4.48, z, M.white); ceilingDetails.boxC(2.48, .025, .07, x, 4.44, z, glow)
+    for (const dx of [-1.22, 1.22]) ceilingDetails.boxC(.07, .1, .22, x + dx, 4.48, z, M.steel)
+  }
+  ceilingDetails.boxC(.78, .52, .24, -5.95, 3.05, -4.64, M.darkGray); ceilingDetails.boxC(.62, .36, .04, -5.95, 3.05, -4.49, M.steel)
+  for (let i = 0; i < 7; i++) ceilingDetails.boxC(.52, .025, .035, -5.95, 2.9 + i * .05, -4.45, M.chrome)
+  ceilingDetails.build(ceilingMeshes).forEach(mesh => { mesh.userData.roof = true; mesh.material.userData.roof = true }); root.add(ceilingMeshes)
   // Removable anti-flood barrier at the entrance with yellow/black safety markings.
   const barrier = new THREE.Group(); barrier.name = '防淹挡板'; barrier.position.set(4.68, .23, 4.76)
   const bb = new PartBuilder(); bb.boxC(1.55, .42, .09, 0, .21, 0, M.yellow)

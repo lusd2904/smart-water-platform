@@ -24,13 +24,15 @@ export function build(opts = {}) {
   const M = sceneMaterials(STANDARD_M, opts.lowGpu), steel = opts.lowGpu ? new THREE.MeshLambertMaterial({ color: P.stainless }) : steelMaterial()
   const root = new THREE.Group(); root.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = [], pumps = [], pumpX = [-1.9, -.65, .6, 1.85]
-  // 公共不锈钢槽钢撬座
-  for (const z of [-1.15, 1.15]) pb.boxC(5.9, .14, .13, 0, .24, z, steel)
+  // Heavy painted channel skid with elastomer isolators and anchor plates.
+  const framePaint = sceneMaterial({ color: 0x344454, roughness: .46, metalness: .5 }, opts.lowGpu)
+  for (const z of [-1.15, 1.15]) pb.boxC(5.9, .14, .13, 0, .24, z, framePaint)
   for (let x = -2.65; x <= 2.66; x += .55) pb.boxC(.1, .14, 2.3, x, .24, 0, steel)
   pb.boxC(5.6, .035, 2.1, 0, .34, 0, M.grating)
   // Raised channel frame, end caps and adjustable vibration-isolating feet.
   for (const x of [-2.85, 2.85]) pb.boxC(.16, .2, 2.4, x, .25, 0, M.darkGray)
   for (const x of [-2.55, 2.55]) for (const z of [-1.02, 1.02]) { pb.cyl(.07, .12, x, .07, z, M.black, 12); pb.cyl(.035, .16, x, .17, z, M.steel, 10) }
+  for (const x of pumpX) { pb.boxC(.56, .045, .62, x, .37, .77, M.black); pb.boxC(.42, .04, .5, x, .405, .77, M.yellow) }
   // 稳流补偿罐、压力表与真空抑制器
   const compensator = new THREE.Group(); compensator.name = '稳流补偿罐'
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(.4, 1.12, 8, 28), steel); body.position.set(-2.65, 1.25, -.38); compensator.add(body)
@@ -40,6 +42,8 @@ export function build(opts = {}) {
   const dial = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .045, 24), M.white); dial.rotation.x = Math.PI / 2; dial.position.set(-2.65, 1.64, .045); compensator.add(dial)
   const needle = new THREE.Mesh(new THREE.BoxGeometry(.012, .1, .014), M.red); needle.position.set(-2.65, 1.65, .076); needle.rotation.z = -.5; compensator.add(needle)
   const vacuum = new THREE.Mesh(new THREE.CylinderGeometry(.12, .08, .22, 16), steel); vacuum.position.set(-2.65, 2.24, -.38); compensator.add(vacuum)
+  const sight = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .48, 16), M.glassTint); sight.position.set(-2.65, 1.2, .035); compensator.add(sight)
+  const sightMark = new THREE.Mesh(new THREE.BoxGeometry(.018, .3, .018), M.cyan); sightMark.position.set(-2.65, 1.2, .1); compensator.add(sightMark)
   root.add(compensator); equip.push({ key: 'compensator', category: '稳流补偿罐', object: compensator, label: '稳流补偿罐 / 真空抑制器' })
   for (let i = 0; i < 2; i++) {
     const x = -.95 + i * 1.25, tank = new THREE.Group(); tank.name = 'pressure-tank-' + (i + 1)
@@ -77,6 +81,7 @@ export function build(opts = {}) {
     for (let k = 0; k < 12; k++) {
       const a = k * Math.PI / 6; b.boxC(.025, .42, .04, x + Math.cos(a) * .235, 1.8, .77 + Math.sin(a) * .235, M.motorBlue)
     }
+    b.boxC(.2, .09, .22, x, 2.23, .77, M.graphite); b.boxC(.14, .04, .14, x, 2.29, .77, M.steel)
     // 出口蝶阀、止回阀、压力传感器
     b.cyl(.13, .13, x, 2.18, .57, M.steel, 16, Math.PI / 2)
     b.cyl(.1, .12, x, 2.18, .4, M.chrome, 16, Math.PI / 2)
@@ -104,6 +109,8 @@ export function build(opts = {}) {
   for (let k = 0; k < 3; k++) cb.boxC(.32, .025, .008, 2.78, 1.98 - k * .09, -.388, M.cyan)
   for (let j = 0; j < 3; j++) { cb.cyl(.04, .03, 2.58 + j * .2, 1.38, -.44, [M.green, M.yellow, M.red][j], 12, Math.PI / 2); cb.cyl(.055, .025, 2.58 + j * .2, 1.38, -.405, M.chrome, 16, Math.PI / 2) }
   for (let j = 0; j < 5; j++) cb.boxC(.55, .035, .025, 2.78, .65 + j * .08, -.45, M.grating)
+  for (let j = 0; j < 5; j++) cb.boxC(.74, .035, .025, 2.45 + j * .16, 1.1, -.18, M.grating)
+  cb.cyl(.1, .18, 2.78, 1.15, -.42, M.red, 18, Math.PI / 2); cb.boxC(.72, .08, .22, 2.78, 2.53, -.7, M.darkGray)
   cb.build(cabinet); root.add(cabinet); equip.push({ key: 'vfd-cabinet', category: '配电柜', object: cabinet, label: '分体变频控制柜' })
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })
   pb.build(root); root.userData.size = meta.size; root.userData.equip = equip; root.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0)
