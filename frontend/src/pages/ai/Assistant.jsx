@@ -63,7 +63,7 @@ export default function Assistant() {
   const asked = msgs.filter(m => m.me).length
   const denied = msgs.filter(m => m.trace?.some(t => t.kind === 'guard')).length
   const drafts = msgs.filter(m => !m.me).reduce((n,m)=>n+(m.cards||[]).filter(c=>c.type==='draft').length,0)
-  return <div className="grid" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
+  return <div className="grid ai-stage" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="可调用能力" icon="cpu" v={TOOLS.length} n={0} unit="项" sub="查询类直接执行，写操作只出草稿" />
       <HudKpi k="数据范围" icon="factory" v={plants.length} n={0} unit="座厂" sub={org?.name || '当前组织视角'} />
@@ -78,10 +78,10 @@ export default function Assistant() {
       <button type="button" aria-pressed={workspace === 'chat'} onClick={() => setWorkspace('chat')}>智能问答 · {asked} 次提问</button>
       <span>排查记录 → 人工复核 → 跨班次交接</span>
     </div>
-    <div className="subp-workspace" style={{ display: workspace === 'duty' ? 'block' : 'none' }}>
+    <div className="subp-workspace" hidden={workspace !== 'duty'}>
       {me?.user?.id != null && org?.id != null ? <DutyWorkbench key={JSON.stringify([me.user.id, org.id])} scope={JSON.stringify([me.user.id, org.id])} operator={me.user.name || ''} organization={org.name || '当前组织'} /> : <div className="hud-empty">正在载入当前账户与组织…</div>}
     </div>
-    <div className="grid" style={{ display: workspace === 'chat' ? 'grid' : 'none', gridTemplateColumns: '300px minmax(0,1fr) 400px', minHeight: 0 }}>
+    <div className="grid ai-chat-grid" hidden={workspace !== 'chat'} style={{ gridTemplateColumns: '300px minmax(0,1fr) 400px' }}>
       <div className="ai-col">
         <HudPanel title="当前上下文" icon="user" style={{ flex: 'none' }}>
           <div className="ai-ctx"><span>用户</span><b>{me?.user?.name || '--'}</b><span>组织视角</span><b>{org?.name || '--'}</b>

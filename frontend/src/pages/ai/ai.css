@@ -146,8 +146,17 @@
 .ai-ctx{display:grid;grid-template-columns:64px 1fr;gap:6px 8px;font-size:13px}
 .ai-ctx span{color:var(--hud-t3)}.ai-ctx b{font-weight:400;color:var(--hud-t1)}
 
+/* ---------- T29-L06 · 驾驶舱锁在 1920×1080 画布内，底部让出副驾驶胶囊 ---------- */
+.ai-stage{height:100%;min-height:0;min-width:0;overflow:hidden;align-content:stretch;padding-bottom:var(--hud-copilot-safe-h, 60px)}
+.ai-stage.ai-pro-page{overflow:hidden}
+.ai-stage>.ai-pro-context{min-height:0;max-height:148px;overflow:auto}
+.ai-fill{height:100%;min-height:0;min-width:0;overflow:hidden}
+.ai-chat-grid{height:100%;min-height:0;min-width:0;overflow:hidden}
+.subp-workspace[hidden],.ai-chat-grid[hidden]{display:none !important}
+
 /* ---------- T23 · HUD D 范式补充（颜色只用 --hud-* 变量） ---------- */
-.ai-col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
+.ai-col{display:flex;flex-direction:column;gap:12px;height:100%;min-height:0;min-width:0;overflow:hidden}
+.ai-stage .ai-col>.hud-panel,.ai-stage .ai-col>.ai-pro-chain-panel{min-height:0;overflow:hidden}
 .ai-scroll{flex:1;min-height:0;overflow:auto;margin-right:-6px;padding-right:6px}
 .ai-foot{flex:none;display:flex;flex-direction:column;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--hud-border)}
 .ai-pager{flex:none;margin-top:8px;display:flex;justify-content:center}

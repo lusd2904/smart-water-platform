@@ -76,7 +76,7 @@ export default function Agent() {
   const plantId = ana?.alarm?.plantId ?? cur?.plantId
   const stepTools = i => (ana?.trace || []).filter((_, j) => Math.ceil((j + 1) * 4 / Math.max(1, nTrace)) === i + 1)
 
-  return <><div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+  return <><div className="grid ai-stage" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="AI 预警" icon="alert" v={alarms ? all.length : null} n={0} unit="条" sub={`待处置 ${alarms ? nActive : '--'} 条`} />
       <HudKpi k="未处理" icon="bell" v={alarms ? nOpen : null} n={0} unit="条" glow={nOpen ? 'danger' : undefined} color={nOpen ? 'var(--hud-danger)' : undefined} sub="需尽快研判处置" />
@@ -86,7 +86,7 @@ export default function Agent() {
       <HudKpi k="智能体执行" icon="bot" kind="dual" sv={[{ k: '工具调用', v: ana ? nTrace : null, unit: '步', n: 0 }, { k: '总耗时', v: ana?.elapsedMs, unit: 'ms', n: 0 }]} />
     </HudKpis>
 
-    <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px', minHeight: 0 }}>
+    <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px' }}>
       <HudPanel title="实时异常研判队列" icon="alert" ext={<HudTag c="cyan"><span className="num">{list.length}</span> 条</HudTag>}>
         <div style={{ marginBottom: 10 }}><Seg value={flt} onChange={setFlt} items={[['active', '待处置'], ['open', '未处理'], ['ack', '已确认'], ['all', '全部']]} /></div>
         <div className="ai-scroll">
@@ -106,7 +106,7 @@ export default function Agent() {
       </HudPanel>
 
       <div className="ai-col">
-        <HudPanel ai title={<>AI 智能体推理轨迹{ana && <EngineBadge suffix={ana.agent} />}</>} style={{ flex: 'none', height: 186 }}
+        <HudPanel ai title={<>AI 智能体推理轨迹{ana && <EngineBadge suffix={ana.agent} />}</>} style={{ flex: '0 1 186px', minHeight: 0, maxHeight: 186 }}
           ext={ana ? <span>工具调用 <b className="num t-ai">{nTrace}</b> 步 · 总耗时 <b className="num t-ai">{ana.elapsedMs}</b> ms · {Math.min(step, 4)}/4 完成</span> : <PageAbility nav2="智能体研判" />}>
           {!ana ? <div className="hud-empty">{err || (cur ? '智能体规划中…' : '请选择一条预警')}</div> :
             <div className="ai-steps">{STEPS.map(([k, t, sub], i) => {
@@ -128,7 +128,7 @@ export default function Agent() {
               {ana.metrics.slice(0, 4).map(m => <MetricCurve key={m.code} m={m} />)}</div> : <div className="hud-empty">该预警无关联指标曲线</div>}
         </HudPanel>
 
-        <HudPanel ai title={`${ana?.agent || '智能体'} · 综合研判结论`} icon="bot" style={{ flex: 'none' }}
+        <HudPanel ai title={`${ana?.agent || '智能体'} · 综合研判结论`} icon="bot" style={{ flex: '1 1 0', minHeight: 0 }}
           ext={ana && <HudTag c="ai">预警 #{ana.alarm.id} · {ana.alarm.category}</HudTag>}>
           {!ana ? <div className="hud-empty">选择预警后自动生成研判结论与处置工单草稿</div> :
             <Verdict title={`AI 研判 · ${ana.agent}`} conclusion={ana.conclusion} confidence={ana.confidence}

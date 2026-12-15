@@ -1,12 +1,12 @@
-.subp-workspace{min-height:0;overflow:auto}
+.subp-workspace{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;overflow:hidden}
 .subp-workspace-tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .subp-workspace-tabs button,.subp-card button,.p5-catalog-error button{padding:7px 11px;border:1px solid rgba(130,170,205,.25);border-radius:6px;background:rgba(8,28,48,.8);color:var(--hud-t2);font:inherit;font-size:12px;cursor:pointer}
 .subp-workspace-tabs button[aria-pressed=true],.subp-card button[aria-pressed=true],.subp-card .subp-primary{border-color:rgba(74,207,238,.65);color:#bcf0ff;background:rgba(15,77,103,.55)}
 .subp-workspace-tabs>span{margin-left:auto;font-size:11px;color:var(--hud-t3)}
 .subp-card button:disabled{opacity:.4;cursor:default}
 .subp-card button:focus-visible,.subp-workspace-tabs button:focus-visible{outline:2px solid #7dd3fc;outline-offset:2px}
-.subp-workbench{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:14px;align-items:start}
-.subp-card{display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid rgba(65,170,220,.25);border-radius:12px;background:linear-gradient(145deg,rgba(7,25,45,.94),rgba(4,16,31,.94));color:var(--hud-t2);font-size:12px;min-width:0;overflow-wrap:anywhere}
+.subp-workbench{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:14px;align-items:stretch;flex:1;height:100%;min-height:0;min-width:0;overflow:hidden}
+.subp-card{display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid rgba(65,170,220,.25);border-radius:12px;background:linear-gradient(145deg,rgba(7,25,45,.94),rgba(4,16,31,.94));color:var(--hud-t2);font-size:12px;min-width:0;min-height:0;overflow:auto;overflow-wrap:anywhere}
 .subp-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .subp-head>div{display:grid;gap:5px}
 .subp-head h2{margin:0;color:var(--hud-t1);font-size:17px;font-weight:600}
@@ -67,5 +67,5 @@
 .p5-water-catalog .p5c-list{overflow:visible}
 .p5-catalog-error{padding:10px 0;color:#ffd28a;font-size:12px}
 .p5-catalog-error button{margin-left:12px}
-@media(max-width:1200px){.subp-workbench{grid-template-columns:1fr}.p5-domain-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1200px){.subp-workbench{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.p5-domain-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.subp-card{padding:12px}.subp-tabs,.subp-step-nav{grid-template-columns:repeat(2,minmax(0,1fr))}.subp-field-grid{grid-template-columns:1fr}.p5-domain-grid{grid-template-columns:1fr}.subp-workspace-tabs>span{width:100%;margin:0}}

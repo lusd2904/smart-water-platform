@@ -48,7 +48,7 @@ export default function Predict() {
   const accAvg = acc?.length ? acc.reduce((s, r) => s + (accKey ? r[accKey] : (r.inflow + r.cod_out + r.power) / 3), 0) / acc.length : null
   const nm = TARGETS.find(t => t[0] === target)?.[1]
 
-  return <><div className="grid ai-pro-page" style={{ gridTemplateRows: 'auto minmax(0,1fr) minmax(210px,270px) auto' }}>
+  return <><div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto minmax(0,1.15fr) minmax(0,0.7fr) minmax(0,0.85fr)' }}>
     <HudKpis>
       <HudKpi k="未来24h预测峰值" icon="trendUp" v={peak?.yhat} n={peak?.yhat > 100 ? 0 : 2} unit={cur?.target?.unit}
         sub={peak ? `${nm} · 峰值时刻 ${peak.t}` : (err[target] || '模型计算中…')} />
@@ -63,7 +63,7 @@ export default function Predict() {
         sub={acc ? `${acc.length} 座厂 · ${accKey ? nm : '三项指标综合'}` : '计算中…'} />
     </HudKpis>
 
-    <div className="grid" style={{ gridTemplateColumns: 'minmax(0,1fr) 440px', minHeight: 0 }}>
+    <div className="grid ai-fill" style={{ gridTemplateColumns: 'minmax(0,1fr) 440px' }}>
       <HudPanel ai title={<>{cur?.target?.name || nm} · 未来24小时预测<EngineBadge suffix="预测模型" /></>}
         ext={cur ? <><span>近72小时实际 + 未来24小时预测（阴影为 80% 区间）</span><HudTag c="green">MAPE <span className="num">{(cur.mape * 100).toFixed(1)}%</span></HudTag></> : <PageAbility nav2="预测优化" />}>
         <div className="ai-toolrow">
@@ -86,7 +86,7 @@ export default function Predict() {
       </HudPanel>
     </div>
 
-    <div className="grid" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr)) 440px', minHeight: 0 }}>
+    <div className="grid ai-fill" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr)) 440px' }}>
       {BT.map(([k, n]) => <HudPanel key={k} title={`${n}回测`} icon="chart"
         ext={res[k] && <span>准确率 <b className="num" style={{ color: accC(res[k].accuracy) }}>{(res[k].accuracy * 100).toFixed(1)}%</b></span>}>
         {err[k] ? <div className="hud-empty">{err[k]}</div> : res[k] ? (res[k].backtest?.length ? <BacktestChart r={res[k]} /> : <div className="hud-empty">暂无回测数据</div>) : <div className="hud-empty">计算中…</div>}

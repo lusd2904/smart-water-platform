@@ -78,7 +78,7 @@ export default function Ask() {
   const asked = msgs.filter(m => m.role === 'user')
   const answered = msgs.filter(m => m.role === 'ai' && m.result).length
   const history = asked.slice(-6).reverse()
-  return <div className="grid ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
+  return <div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="语义层指标" icon="db" v={catalog.length || defs.length} unit="项" sub="全板块扩展指标目录" />
       <HudKpi k="可问厂站" icon="factory" v={plants.length} unit="座" sub="按当前组织视角的数据权限" />
@@ -90,7 +90,7 @@ export default function Ask() {
 
     <AskContext context={context} busy={busy} onAsk={ask} />
 
-    <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px', minHeight: 0 }}>
+    <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px' }}>
       <div className="ai-col">
         <HudPanel title="推荐问题" icon="compass" ext="点击即问" flex={1}>
           <div className="ai-sugg">{SUGGEST.map(s => <div key={s.q} className="it" onClick={() => ask(s.q)}>

@@ -77,7 +77,7 @@ export default function Vision() {
   }
   const lv = ov?.levels || {}
 
-  return <><div className="grid ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
+  return <><div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="接入摄像头" icon="camera" v={ov ? `${ov.cameras.online}/${ov.cameras.total}` : null}
         sub={ov ? `在线率 ${fmt(ov.cameras.online / Math.max(1, ov.cameras.total) * 100, 1)}%` : '加载中…'} />
@@ -92,7 +92,7 @@ export default function Vision() {
 
     <VisionSceneFilter value={scene} onChange={pickScene} events={allEvents} />
 
-    <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px', minHeight: 0 }}>
+    <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px' }}>
       <HudPanel title="识别事件队列" icon="list" ext={<HudTag c="cyan"><span className="num">{sceneEvents?.length ?? 0}</span> 起</HudTag>}>
         <div style={{ marginBottom: 10 }}><HudSeg value={status} onChange={pickStatus} items={STATUS} /></div>
         <div className="ai-scroll">
@@ -110,7 +110,7 @@ export default function Vision() {
       </HudPanel>
 
       <div className="ai-col">
-        <HudPanel ai title={<>视觉算法仓<EngineBadge suffix="视觉 AI" /></>} style={{ flex: 'none', height: 214 }}
+        <HudPanel ai title={<>视觉算法仓<EngineBadge suffix="视觉 AI" /></>} style={{ flex: '0 1 214px', minHeight: 0, maxHeight: 214 }}
           ext={<>{algo ? <button className="hud-btn ghost sm" onClick={() => pickAlgo('')}><Icon n="x" s={12} />全部算法</button> : <PageAbility nav2="视觉算法" />}
             <button className="hud-btn ghost sm" onClick={()=>setShowCatalog(true)}>完整场景目录</button><HudDeepLink inline to="/biz/config/ai-models">管理视觉算法</HudDeepLink></>}>
           {err && !ov ? <div className="hud-empty">{err}</div> : !ov ? <div className="hud-empty">加载中…</div> : !algos.length ? <div className="hud-empty">暂无接入的视觉算法</div> :
