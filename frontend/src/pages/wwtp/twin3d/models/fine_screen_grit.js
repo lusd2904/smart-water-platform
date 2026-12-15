@@ -130,10 +130,8 @@ function taperBox(wTop, dTop, wBot, dBot, h) {
   for (let i = 0; i < p.count; i++) { const top = p.getY(i) > 0; p.setX(i, p.getX(i) * (top ? wTop : wBot)); p.setZ(i, p.getZ(i) * (top ? dTop : dBot)) }
   g.computeVertexNormals(); return g
 }
-function lampMaterial(status) {
-  const c = { run: P.run, idle: P.idle, fault: P.fault, maint: P.maint }[status] ?? P.run
-  return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4, roughness: 0.3 })
-}
+const lampColor = status => ({ run: P.run, idle: P.idle, fault: P.fault, maint: P.maint }[status] ?? P.run)
+function lampMaterial(status) { const c = lampColor(status); return new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.4, roughness: 0.3 }) }
 // 现场控制箱（立杆安装），lampPb 收集指示灯
 function ctrlBox(pb, lampPb, x, y, z, ry, boxMat, poleMat) {
   const c = Math.cos(ry), s = Math.sin(ry)
@@ -427,7 +425,7 @@ export function build(opts = {}) {
   ]
   let cur = status, bx = 2.0, bdir = 1
   bridge.position.x = bx
-  group.userData.setStatus = (s) => { cur = s; for (const l of [bridgeLamp, lamps]) if (l) { l.material.dispose(); l.material = lampMaterial(s) } }
+  group.userData.setStatus = (s) => { if (s === cur) return; cur = s; const c = lampColor(s); for (const l of [bridgeLamp, lamps]) if (l) { l.material.color.setHex(c); l.material.emissive?.setHex(c) } }
   group.userData.animate = (t, dt, st = cur) => {
     const run = isRun(st)
     waterMesh.material.map.offset.x -= dt * (run ? 0.06 : 0.01)

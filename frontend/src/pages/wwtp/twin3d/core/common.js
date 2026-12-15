@@ -1,7 +1,27 @@
 // 设备通用部件：信号灯塔、状态光环、显示器支臂、地脚
 import * as THREE from 'three';
 import { M, lampMat, statusColor } from './materials.js';
-import { P } from './palette.js';
+import { P, LOOK } from './palette.js';
+
+const appliedLampMaterials = new WeakMap();
+function getAppliedLampMaterial(mesh, color, on, lambert) {
+  const colorKey = typeof color?.getHex === 'function' ? color.getHex() : color;
+  const key = `${lambert ? 'lambert' : 'standard'}:${on ? 'on' : 'off'}:${colorKey}`;
+  let cache = appliedLampMaterials.get(mesh);
+  if (!cache) { cache = new Map(); appliedLampMaterials.set(mesh, cache); }
+  let material = cache.get(key);
+  if (!material) {
+    material = on
+      ? lambert
+        ? new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: LOOK.lampEmissive, transparent: true, opacity: 0.95 })
+        : lampMat(color)
+      : lambert
+        ? new THREE.MeshLambertMaterial({ color: P.lampOff, transparent: true, opacity: 0.85 })
+        : M.lampOff.clone();
+    cache.set(key, material);
+  }
+  return material;
+}
 
 export function signalTower(group, x, y, z, h = 0.28) {
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, h, 8), M.metal);
@@ -9,8 +29,10 @@ export function signalTower(group, x, y, z, h = 0.28) {
   const seg = 0.055, lamps = {};
   const order = [['green', P.run], ['yellow', P.idle], ['red', P.fault], ['blue', P.maint]];
   order.forEach(([k, c], i) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, seg * 0.92, 16), M.lampOff.clone());
-    m.position.set(x, y + h + seg * (i + 0.5), z); m.userData.lampColor = c; group.add(m); lamps[k] = m;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, seg * 0.92, 16));
+    m.userData.lampColor = c; m.userData.lampOn = false; m.userData.appliedLampColor = P.lampOff;
+    m.material = getAppliedLampMaterial(m, P.lampOff, false, false);
+    m.position.set(x, y + h + seg * (i + 0.5), z); group.add(m); lamps[k] = m;
   });
   const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.02, 16), M.darkGray);
   cap.position.set(x, y + h + seg * 4 + 0.01, z); group.add(cap);
@@ -21,9 +43,13 @@ export function applyLamps(lamps, status) {
   if (!lamps) return;
   for (const [k, m] of Object.entries(lamps)) {
     const on = LAMP_OF[status] === k;
-    m.material.dispose();
-    m.material = on ? lampMat(m.userData.lampColor) : M.lampOff.clone();
-    m.userData.on = on;
+    const color = on ? m.userData.lampColor : P.lampOff;
+    const colorKey = typeof color?.getHex === 'function' ? color.getHex() : color;
+    if (m.userData.lampOn === on && m.userData.appliedLampColor === colorKey) continue;
+    const lambert = !!m.material?.isMeshLambertMaterial;
+    m.material = getAppliedLampMaterial(m, color, on, lambert);
+    m.userData.lampOn = m.userData.on = on;
+    m.userData.appliedLampColor = colorKey;
   }
 }
 // 地面状态光环（圆角矩形边框 + 半透明底）

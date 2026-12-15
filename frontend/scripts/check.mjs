@@ -699,3 +699,24 @@ try {
   process.stderr.write('质检失败：' + error.message + '\n')
   process.exitCode = 1
 }
+
+async function checkT26Fix12g() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [common, engine] = await Promise.all([
+    read('src/pages/wwtp/twin3d/core/common.js'),
+    read('src/components/twin3d/TwinEngine.js'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-12g 不变量失败：' + label) }
+  requireMatch(common, /export function applyLamps\(lamps, status\)[\s\S]*lampOn === on && m\.userData\.appliedLampColor === colorKey\) continue/, 'applyLamps 对灯状态与颜色重复应用短路')
+  requireMatch(common, /m\.material\?\.isMeshLambertMaterial[\s\S]*getAppliedLampMaterial\(m, color, on, lambert\)/, '保留已降级灯材质类型')
+  requireMatch(engine, /LOW_GPU_FALLBACK_SCAN_INTERVAL_MS = 500[\s\S]*fallbackScanDue = this\.lowGpu && now - this\._lastLowGpuFallbackScanAt >= LOW_GPU_FALLBACK_SCAN_INTERVAL_MS[\s\S]*if \(fallbackScanDue && this\._simplifyLowGpuMaterials/, 'pre-render-fallback 每 500ms 扫描一次并保留全场景兜底')
+  requireMatch(engine, /_lowGpuFallbackChurnReported\.has\(object\)[\s\S]*_recordTiming\('low-gpu-material-churn'/, '重复降级只记录一次 churn 事件')
+  return 'T26-FIX-12g：灯材质幂等、lowGpu 扫描节流与 churn 保护静态检查通过'
+}
+
+try {
+  process.stdout.write('质检通过：' + await checkT26Fix12g() + '\n')
+} catch (error) {
+  process.stderr.write('质检失败：' + error.message + '\n')
+  process.exitCode = 1
+}

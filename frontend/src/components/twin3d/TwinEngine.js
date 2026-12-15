@@ -8,6 +8,8 @@ import { createProgressiveLoader } from './asyncLoader.js'
 const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 const isMesh = o => o?.isMesh || o?.isInstancedMesh
 const PREPARE_SLICE_MS = 150
+const LOW_GPU_FALLBACK_SCAN_INTERVAL_MS = 500
+const LOW_GPU_MATERIAL_CHURN_THRESHOLD = 3
 
 export class TwinEngine {
   constructor(hostEl, options = {}) {
@@ -35,7 +37,7 @@ export class TwinEngine {
     // Software renderers spend most of their frame budget on PMREM. Keep their
     // environment variant stable at null; the existing lights provide fill.
     // Hardware renderers bake before page code can add or warm scene materials.
-    this._pendingCompiles = new Set(); this._warmMaterials = new Set(); this._warmCopies = new Map(); this._lowGpuSharedMaterials = new Map(); this._preparedProgramKeys = new Set(); this._lowGpuCompileBusy = false; this._startupReady = false; this._startupFrameRecorded = false
+    this._pendingCompiles = new Set(); this._warmMaterials = new Set(); this._warmCopies = new Map(); this._lowGpuSharedMaterials = new Map(); this._preparedProgramKeys = new Set(); this._lowGpuCompileBusy = false; this._startupReady = false; this._startupFrameRecorded = false; this._lastLowGpuFallbackScanAt = -Infinity; this._lowGpuFallbackDowngradeCounts = new WeakMap(); this._lowGpuFallbackChurnReported = new WeakSet()
     this._initDebugTimings()
     if (!this.lowGpu) this._createEnvironment()
     this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake); this.controls.addEventListener('start', this._qualityBusy); this.controls.addEventListener('end', this._qualityIdle)
@@ -152,7 +154,9 @@ export class TwinEngine {
     root.traverse(object => {
       if (!isMesh(object)) return
       const wasArray = Array.isArray(object.material), materials = wasArray ? object.material : [object.material]
-      let changed = false
+      let changed = false, objectDowngraded = false
+      const priorFallbackDowngrades = this._lowGpuFallbackDowngradeCounts.get(object) || 0
+      const logFallbackDowngrade = reason !== 'pre-render-fallback' || priorFallbackDowngrades < LOW_GPU_MATERIAL_CHURN_THRESHOLD
       const simplified = materials.map(source => {
         if (!source) return source
         const mustRemovePbr = source.isMeshStandardMaterial || source.isMeshPhysicalMaterial
@@ -196,12 +200,21 @@ export class TwinEngine {
         if (shared !== material) material.dispose()
         if (mustRemovePbr) {
           downgraded += 1
-          this._recordTiming('low-gpu-material-downgrade', { objectPath: this._objectPath(object), materialType: source.type, reason, droppedCustomShader: dropCustomShader })
+          objectDowngraded = true
+          if (logFallbackDowngrade) this._recordTiming('low-gpu-material-downgrade', { objectPath: this._objectPath(object), materialType: source.type, reason, droppedCustomShader: dropCustomShader })
         }
         return shared
       })
       changed = simplified.some((material, index) => material !== materials[index])
       if (changed) object.material = wasArray ? simplified : simplified[0]
+      if (reason === 'pre-render-fallback' && objectDowngraded) {
+        const count = (this._lowGpuFallbackDowngradeCounts.get(object) || 0) + 1
+        this._lowGpuFallbackDowngradeCounts.set(object, count)
+        if (count > LOW_GPU_MATERIAL_CHURN_THRESHOLD && !this._lowGpuFallbackChurnReported.has(object)) {
+          this._lowGpuFallbackChurnReported.add(object)
+          this._recordTiming('low-gpu-material-churn', { objectPath: this._objectPath(object), count })
+        }
+      }
     })
     return downgraded
   }
@@ -446,7 +459,13 @@ export class TwinEngine {
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
     const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
     this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
-    if (this.lowGpu && this._simplifyLowGpuMaterials(this.scene, 'pre-render-fallback', true)) {
+    // Keep a full-scene safety scan while limiting its traversal to twice per second.
+    // New dynamic PBR materials are downgraded within 500 ms plus at most one 30 Hz frame.
+    const fallbackScanDue = this.lowGpu && now - this._lastLowGpuFallbackScanAt >= LOW_GPU_FALLBACK_SCAN_INTERVAL_MS
+    if (fallbackScanDue) {
+      this._lastLowGpuFallbackScanAt = now
+    }
+    if (fallbackScanDue && this._simplifyLowGpuMaterials(this.scene, 'pre-render-fallback', true)) {
       const pauseReason = 'low-gpu-late-material-prepare'
       this.pause(pauseReason)
       requestAnimationFrame(() => {
