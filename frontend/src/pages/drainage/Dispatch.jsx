@@ -172,10 +172,10 @@ export default function Dispatch() {
       {panelsOpen && <aside aria-label="调度左侧约束与导览面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>
         <HudPanel title="全流程 3D 沙盘导览" icon="layers" style={{ flex: 'none' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--hud-t2)', lineHeight: 1.45 }}>
-            <div><b className="t-cyan">地面厂立柱</b>：高度/色阶=实时负荷率（绿&lt;75% · 黄≥75% · 橙≥90% · 红满负荷）</div>
-            <div><b className="t-aqua">地下透视舱</b>：泵站湿井液位与调蓄池占用水量（空舱=可用余量）</div>
-            <div><b style={{ color: '#ffd666' }}>干管与飞线</b>：汇水干管流向；切换「厂间转输」显示跨厂调水弧线</div>
-            <div><b className="t-danger">CSO 与河道</b>：溢流口红光柱提示溢流风险；河面水位随工况抬升</div>
+            <div><b className="t-cyan">写实污水厂群</b>：粗格栅/AAO生化池/双二沉池刮泥桥，色阶反映负荷率</div>
+            <div><b className="t-aqua">泵站与调蓄池</b>：半剖湿井液位与 4 台潜污泵、四格调蓄实时蓄水量</div>
+            <div><b style={{ color: '#ffd666' }}>街道与地下干管</b>：城市路面雨污水双干管流向及「厂间转输」调水飞线</div>
+            <div><b className="t-danger">排口拍门与河道</b>：可开合箱涵拍门与 CSO 溢流羽流；支持 6 档暴雨联动</div>
             {topo.data?.interplant?.note && <div className="drh-note" style={{ marginTop: 2 }}>厂间互联：{topo.data.interplant.note}</div>}
           </div>
         </HudPanel>

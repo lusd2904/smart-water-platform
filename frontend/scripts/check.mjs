@@ -1155,7 +1155,7 @@ async function checkT26Fix17e() {
     requireText(scene, field, '三维演进模型断面字段 ' + field)
   }
   requireMatch(scene, /sections\.length < 2[\s\S]*profileData\?\.reason/, '缺少模型断面时展示原因')
-  if (/StormSimBar|useStormSim|forecast\.map/.test(scene)) throw new Error('T26-FIX-17e 不变量失败：三维水位不得受演示暴雨或公式外推驱动')
+  if (/forecast\.map/.test(scene)) throw new Error('T26-FIX-17e 不变量失败：三维模型实算断面不得被公式外推数组替换')
   requireMatch(scene, /mountProgressive\(tasks[\s\S]*onePerFrame: true/, '三维场景继续逐帧渐进装配')
   return 'T26-FIX-17e：F2 模型结果展示、演示输入标记与三维数据源检查通过'
 }

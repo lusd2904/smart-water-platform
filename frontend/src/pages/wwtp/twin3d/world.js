@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { makePlan, arrange, connections, ZONES, TYPE_NAME, DEFAULT_SIZE } from './layout.js'
-import { M } from './core/materials.js'
+import { M, applyWwtpTheme } from './core/materials.js'
 import { buildSite, buildOffice, buildPowerRoom } from './site.js'
 import { buildPlaceholder } from './placeholder.js'
 import { FlowLines, routeOf } from './flow.js'
@@ -82,12 +82,13 @@ export class TwinWorld {
     this.sun.color.set(night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = night ? LOOK.sun * 0.42 : LOOK.sun
     this.sun.castShadow = !night; this.renderer.shadowMap.enabled = !night || !this.lowGpu
     this.scene.fog = this.L ? new THREE.Fog(night ? 0x0a1c34 : P.fog, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : this.scene.fog
-    if (!night && typeof window.applyWwtpTheme === 'function') { try { window.applyWwtpTheme('day') } catch { /* optional site theme hook */ } }
+    try { applyWwtpTheme(night ? 'night' : 'day') } catch { /* optional site theme hook */ }
     if (refresh) { this.renderer.shadowMap.needsUpdate = true; this.markActive?.() }
   }
   setWeatherState({ rainMmH = 0, durationH = 0, hydraulics = null } = {}) {
     this.weatherState = { rainMmH: Math.max(0, Number(rainMmH) || 0), durationH: Math.max(0, Number(durationH) || 0), hydraulics }
     this.stormIntensity = THREE.MathUtils.clamp(Number(hydraulics?.rainIntensity ?? this.weatherState.rainMmH / 100) || 0, 0, 1)
+    this.flow?.setStormIntensity?.(this.stormIntensity)
     if (this.scene && this.stormIntensity > 0 && !this.weather) {
       try { this.weather = createWeatherAtmosphere(this.scene, { area: [this.L?.bounds?.x1 - this.L?.bounds?.x0 || 180, this.L?.bounds?.z1 - this.L?.bounds?.z0 || 140], height: 46, count: this.lowGpu ? 100 : 420 }) } catch (e) { console.warn('[twin3d] 天气效果初始化失败', e) }
     }

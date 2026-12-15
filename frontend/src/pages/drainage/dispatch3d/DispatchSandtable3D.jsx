@@ -498,18 +498,36 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
     } }, { name: '写实厂房与泵站工程模块', build: async () => {
       await yieldLowGpuTask(engine); if (engine.disposed) return null
       const campus = new THREE.Group(), pb = new PartBuilder()
-      // 默认兜底：控制室、格栅间、鼓风机房与检修平台，按厂区高程阶梯布置。
-      pb.box(2.5, 1.25, 1.55, -5.8, -0.1, -1.2, M.wallPanel); pb.box(2.6, 0.14, 1.65, -5.8, 1.22, -1.2, M.roof)
-      pb.box(2.1, 0.95, 1.25, -2.7, -0.1, -1.2, M.concreteLight); pb.box(2.2, 0.12, 1.35, -2.7, 0.91, -1.2, M.roofLight)
-      for (const x of [2.8, 4.1]) { pb.cyl(0.48, 0.45, x, 0.09, -1.2, M.concreteLight, 20); pb.cyl(0.37, 0.03, x, 0.33, -1.2, M.water, 20) }
-      pb.box(1.2, 0.1, 2.2, 0, 0.05, -3.7, M.stainless)
-      pb.build(campus); normalizeLowGpuMaterials(campus, engine)
-      // 若集成分支提供高精模型，按模块独立挂入；当前无模型时保留本地工程构件。
+      // 优先装配集成实景工程模块，按厂站网河高程与紧凑比例防重叠排布
       const modelModules = []
-      for (const [file, buildName, position] of [['./models/disp_wwtp_campus.js', 'buildWwtpCampus', [-8, 0, -1.4]], ['./models/disp_pump_storage.js', 'buildPumpStorage', [4, -0.8, 2.6]], ['./models/disp_pipe_river.js', 'buildPipeRiver', [0, -2.2, -8.4]]]) {
+      const specs = [
+        ['./models/disp_wwtp_campus.js', 'buildWwtpCampus', [-7.8, 0.05, -0.6], 0.46, 'wwtp'],
+        ['./models/disp_pump_storage.js', 'buildPumpStorage', [6.2, -0.1, 2.3], 0.46, 'pump'],
+        ['./models/disp_pipe_river.js', 'buildPipeRiver', [0.2, -1.6, -7.8], 0.56, 'river'],
+      ]
+      for (const [file, buildName, position, scale, kind] of specs) {
         const mod = MODEL_MODS[file], build = mod?.[buildName]
         if (!build) continue
-        try { const model = await build({ engine, lowGpu: engine.lowGpu }); const object = model?.isObject3D ? model : model?.group; if (object?.isObject3D) { object.position.set(...position); object.userData.dispatchModel = model; campus.add(object); modelModules.push(model) } } catch (error) { engine._recordTiming?.('dispatch-model-fallback', { file, message: String(error?.message || error) }) }
+        try {
+          const model = await build({ engine, lowGpu: engine.lowGpu })
+          const object = model?.isObject3D ? model : model?.group
+          if (object?.isObject3D) {
+            object.position.set(...position)
+            object.scale.setScalar(scale)
+            object.userData.dispatchModel = model
+            object.userData.dispatchKind = kind
+            normalizeLowGpuMaterials(object, engine)
+            campus.add(object)
+            modelModules.push({ kind, model, object })
+          }
+        } catch (error) { engine._recordTiming?.('dispatch-model-fallback', { file, message: String(error?.message || error) }) }
+      }
+      if (!modelModules.length) {
+        pb.box(2.5, 1.25, 1.55, -5.8, -0.1, -1.2, M.wallPanel); pb.box(2.6, 0.14, 1.65, -5.8, 1.22, -1.2, M.roof)
+        pb.box(2.1, 0.95, 1.25, -2.7, -0.1, -1.2, M.concreteLight); pb.box(2.2, 0.12, 1.35, -2.7, 0.91, -1.2, M.roofLight)
+        for (const x of [2.8, 4.1]) { pb.cyl(0.48, 0.45, x, 0.09, -1.2, M.concreteLight, 20); pb.cyl(0.37, 0.03, x, 0.33, -1.2, M.water, 20) }
+        pb.box(1.2, 0.1, 2.2, 0, 0.05, -3.7, M.stainless)
+        pb.build(campus); normalizeLowGpuMaterials(campus, engine)
       }
       campus.userData.modelModules = modelModules
       sceneRoot.userData.dispatchModelModules = modelModules
@@ -579,9 +597,17 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const modules = sceneRoot.userData.dispatchModelModules || []
       const plantItem = currentRecords.find(([kind]) => kind === 'plant')?.[1]?.[0]
       const pumpItem = currentRecords.find(([kind]) => kind === 'pump')?.[1]?.[0]
-      modules.forEach((model, index) => {
-        const data = index === 0 ? plantItem : index === 1 ? pumpItem : null
-        try { model.userData?.setLoad?.(data?.load); model.userData?.setState?.(data); model.userData?.setHydraulic?.(live.current.hydraulics) } catch (error) { engine._recordTiming?.('dispatch-model-update-error', { message: String(error?.message || error) }) }
+      const storageItem = currentRecords.find(([kind]) => kind === 'storage')?.[1]?.[0]
+      const rain = clamp((Number(live.current.rainMmH) || 0) / 100, 0, 1)
+      const h = live.current.hydraulics
+      modules.forEach(entry => {
+        const kind = entry?.kind, model = entry?.model || entry
+        try {
+          if (kind === 'wwtp') model?.userData?.setLoad?.(plantItem?.load, rain)
+          else if (kind === 'pump') model?.userData?.setState?.({ wetwellM: pumpItem?.level ?? (1.4 + (h?.pump?.wetwellRiseM || 0)), storagePct: storageItem?.rate != null ? (100 - Number(storageItem.rate)) : (h?.pump?.storageFillPct ?? 22), activePumps: Math.max(1, Math.round((h?.pump?.activePumpRatio ?? 0.5) * 4)), stormIntensity: rain })
+          else if (kind === 'river') model?.userData?.setHydraulic?.({ fillRatio: h?.pipe?.fillRatio ?? (0.28 + rain * 0.65), riverLevelM: live.current.mode.river + (h?.flood?.riverBackwaterM || 0) * 0.22, backwater: live.current.mode.id === 'backwater' ? 0.8 : clamp((h?.flood?.riverBackwaterM || 0) / 2.4, 0, 1), plume: live.current.mode.id === 'storm' ? 1 : live.current.mode.id === 'backwater' ? 0.55 : rain, stormIntensity: rain })
+          else { model?.userData?.setLoad?.(plantItem?.load, rain); model?.userData?.setState?.(pumpItem); model?.userData?.setHydraulic?.(h) }
+        } catch (error) { engine._recordTiming?.('dispatch-model-update-error', { message: String(error?.message || error) }) }
       })
       refreshLabels(false)
       engine._recordTiming?.('fix13d-diagnostic', { scene: 'dispatch', prepareCalls: diagnostics.prepareCalls, inPlaceUpdates: diagnostics.inPlaceUpdates, nodeCount: nodes.length })
@@ -598,9 +624,9 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       runtime.current.lastTickAt = now
       const background = live.current.daylight ? 0xc6e5f4 : 0x071525
       if (engine.scene.background?.getHex?.() !== background) engine.scene.background = new THREE.Color(background)
-      sceneRoot.traverse(object => { const model = object.userData?.dispatchModel; model?.userData?.animate?.(time, frameDt) })
-      river?.update(time)
       const rain = live.current.rainMmH / 100, hydraulics = live.current.hydraulics
+      sceneRoot.traverse(object => { const model = object.userData?.dispatchModel; model?.userData?.animate?.(time, frameDt, Math.max(rain, mode.id === 'storm' ? 0.65 : mode.id === 'backwater' ? 0.45 : 0)) })
+      river?.update(time)
       pipes.forEach((pipe, index) => pipe.update(frameDt * (index === 0 ? mode.flow : 0.65 + rain * 1.8)))
       processFlows.forEach(flow => flow.update(frameDt * (0.45 + rain * 1.35)))
       weather?.update?.(time, frameDt, rain)
