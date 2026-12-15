@@ -42,34 +42,54 @@ function addTerrainTile(group, x, z, width, depth, seed, color) {
   const hill = new THREE.Mesh(geometry, material(color, { side: THREE.DoubleSide })); hill.position.set(x, 0, z); hill.receiveShadow = true; group.add(hill)
 }
 
-function addBridge(group, x, z, angle = 0) {
-  const bridge = new THREE.Group(); bridge.position.set(x, 4.5, z); bridge.rotation.y = angle; group.add(bridge)
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.55, 24), material(0xb8b9b2)); deck.castShadow = true; bridge.add(deck)
-  const road = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.12, 19), material(0x394448)); road.position.y = 0.34; bridge.add(road)
-  for (const z0 of [-8, 0, 8]) { const pier = new THREE.Mesh(new THREE.BoxGeometry(0.7, 5, 0.8), material(0x9fa6a2)); pier.position.set(0, -2.7, z0); pier.castShadow = true; bridge.add(pier) }
-  for (const side of [-1, 1]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 20), material(0xd2d3cc)); rail.position.set(side * 1.78, 0.65, 0); bridge.add(rail) }
+function addBridge(group, x, z, angle = 0, elevation = 8.8) {
+  const bridge = new THREE.Group(); bridge.position.set(x, elevation, z); bridge.rotation.y = angle; group.add(bridge)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.55, 42), material(0xb8b9b2)); deck.castShadow = true; bridge.add(deck)
+  const road = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.12, 40), material(0x394448)); road.position.y = 0.34; bridge.add(road)
+  for (const z0 of [-15, -8, 0, 8, 15]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.72, elevation, 0.92), material(0x9fa6a2)); pier.position.set(0, -elevation / 2 - .3, z0); pier.castShadow = true; bridge.add(pier)
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.25, .3, 1.35), material(0xb6b9b0)); cap.position.set(0, -.2, z0); bridge.add(cap)
+    const scale = new THREE.Mesh(new THREE.BoxGeometry(.18, 2.6, .035), material(0xf5df78, { emissive: 0x6c5516, emissiveIntensity: .2 })); scale.position.set(.39, -1.5, z0 + .48); bridge.add(scale)
+    for (let y = -2.55; y <= -.45; y += .3) { const tick = new THREE.Mesh(new THREE.BoxGeometry(.24, .045, .045), material(y > -1.05 ? 0xe66a51 : 0xf3eee0)); tick.position.set(.39, y, z0 + .51); bridge.add(tick) }
+    const fender = new THREE.Mesh(new THREE.CylinderGeometry(.48, .62, .7, 10), material(0xd3a760)); fender.position.set(0, -3.4, z0); bridge.add(fender)
+  }
+  for (const side of [-1, 1]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 40), material(0xd2d3cc)); rail.position.set(side * 1.78, 0.65, 0); bridge.add(rail) }
   for (const z0 of [-7, 7]) { const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.1, 0.12), material(0xe3d9b7, { emissive: 0xffd277, emissiveIntensity: 0.3 })); lamp.position.set(1.25, 0.9, z0); bridge.add(lamp) }
 }
 
+function sectionAt(xs, values, x) {
+  let i = 0
+  while (i < xs.length - 2 && x > xs[i + 1]) i++
+  return lerp(values[i], values[i + 1], clamp((x - xs[i]) / Math.max(.001, xs[i + 1] - xs[i]), 0, 1))
+}
+
 function addBank(group, xs, side, crests, base, scale, channelWidth) {
-  const positions = [], colors = [], indices = [], strips = 8
-  xs.forEach((x, i) => {
-    const crestY = heightAt(crests[i], base, scale), outerZ = side * (channelWidth / 2 + 3.8)
-    for (let j = 0; j <= strips; j += 1) {
-      const t = j / strips, z = lerp(side * (channelWidth / 2 - 0.2), outerZ, t) + Math.sin(x * 0.075) * 1.35
-      const y = lerp(0.72, crestY, t) + Math.sin(t * Math.PI) * 0.36
-      positions.push(x, y, z)
-      const c = new THREE.Color(t < 0.47 ? P.grass : P.concrete)
-      if (t > 0.76 && t < 0.82) c.set(P.yellow)
-      if (t >= 0.82 && t < 0.88) c.set(P.red)
+  // Toe, stone facing, mid-slope berm, crest road and vegetated backslope.
+  const profile = [[0, 0], [1.7, .42], [3.1, .42], [5.2, 1], [7.9, 1], [11.2, .22], [13.4, .08]]
+  const positions = [], colors = [], indices = [], rows = 120, cols = profile.length
+  for (let i = 0; i <= rows; i++) {
+    const x = lerp(xs[0], xs[xs.length - 1], i / rows), crestY = heightAt(sectionAt(xs, crests, x), base, scale)
+    profile.forEach(([offset, fraction], j) => {
+      positions.push(x, lerp(.52, crestY, fraction), riverCenterAt(x) + side * (channelWidth / 2 + offset))
+      const c = new THREE.Color(j < 2 ? 0x9a9d87 : j === 3 || j === 4 ? 0x536167 : 0x718956)
       colors.push(c.r, c.g, c.b)
-      if (i && j) { const a = i * (strips + 1) + j, b = a - strips - 1; indices.push(a, b, a - 1, b, b - 1, a - 1) }
-    }
-  })
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); geometry.setIndex(indices); geometry.computeVertexNormals()
-  const bank = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }))
-  bank.castShadow = true; bank.receiveShadow = true; group.add(bank)
+      if (i && j) { const a = i * cols + j, b = a - cols; indices.push(a, b, a - 1, b, b - 1, a - 1) }
+    })
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); geo.setIndex(indices); geo.computeVertexNormals()
+  const bank = new THREE.Mesh(geo, material(0xffffff, { vertexColors: true, side: THREE.DoubleSide })); bank.castShadow = bank.receiveShadow = true; group.add(bank)
+  for (const offset of [5.4, 7.7]) {
+    const points = Array.from({ length: 121 }, (_, i) => {
+      const x = lerp(xs[0], xs[xs.length - 1], i / 120)
+      return new THREE.Vector3(x, heightAt(sectionAt(xs, crests, x), base, scale) + .035, riverCenterAt(x) + side * (channelWidth / 2 + offset))
+    })
+    addLine(group, points, 0xe9e4c9, .9)
+  }
+  for (let i = 0; i < 36; i++) {
+    const x = lerp(xs[0], xs[xs.length - 1], i / 35), y = heightAt(sectionAt(xs, crests, x), base, scale)
+    const post = new THREE.Mesh(new THREE.BoxGeometry(.1, .55, .1), material(0xd1d5bf)); post.position.set(x, y + .28, riverCenterAt(x) + side * (channelWidth / 2 + 8)); group.add(post)
+    addLine(group, [new THREE.Vector3(x, y + .04, riverCenterAt(x) + side * (channelWidth / 2 + 6.55)), new THREE.Vector3(x + 1, y + .04, riverCenterAt(x + 1) + side * (channelWidth / 2 + 6.55))], 0xe8d47b)
+  }
 }
 
 function addWaterSurface(group, xs, levels, base, scale, color, opacity, animated = false) {
@@ -107,27 +127,43 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
   tasks[0] = { name: '河道底板与核心水网', priority: 1, build: () => initial }
   const base = Math.min(...sorted.flatMap(s => [num(s.level), num(s.warn, num(s.level)), num(s.crest, num(s.level))]))
   const top = Math.max(...sorted.map(s => Math.max(num(s.crest), num(s.warn), num(s.level))))
-  const scale = clamp(7 / Math.max(1.4, top - base), 0.72, 5.2), xs = sorted.map((_, i) => -55 + i * 110 / (count - 1)), width = 13
+  const scale = clamp(7 / Math.max(1.4, top - base), 0.72, 5.2), firstChainage = num(sorted[0].chainage), span = num(sorted[count - 1].chainage) - firstChainage, xs = sorted.map((section, i) => span > 0 ? -55 + (num(section.chainage) - firstChainage) / span * 110 : -55 + i * 110 / (count - 1)), width = 13
   const center = riverCenterAt
   const current = sorted.map(s => num(s.level, base)), crest = sorted.map(s => num(s.crest, top)), warn = sorted.map(s => num(s.warn, base)), flows = sorted.map(s => num(s.flow))
   const averageFlow = flows.reduce((sum, value) => sum + value, 0) / Math.max(1, flows.length)
 
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(145, 108), material(0x748454)); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.48; floor.receiveShadow = true; initial.add(floor)
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(145, 2.6, 108), material(0x748454)); floor.position.y = -1.78; floor.receiveShadow = true; initial.add(floor)
   // Layered floodplain, distant foothills, town blocks, storage gate and two road bridges.
   for (const side of [-1, 1]) {
     addTerrainTile(initial, 0, side * 38, 136, 34, side * 1.7, side < 0 ? 0x607a50 : 0x6b8052)
+    // Layered toe berm and floodplain terraces follow the sinuous river alignment.
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i], bankZ = center(x) + side * 18.4
+      const berm = new THREE.Mesh(new THREE.BoxGeometry(110 / (count - 1) + .25, 1.35, 2.1), material(0x8a816b)); berm.position.set(x, .12, bankZ); berm.rotation.y = Math.sin(x * .075) * .035; berm.receiveShadow = true; initial.add(berm)
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(110 / (count - 1) + .28, .16, 2.3), material(0x6d8154)); cap.position.set(x, .87, bankZ); initial.add(cap)
+    }
     for (let i = 0; i < 9; i += 1) {
-      const x = -50 + i * 12.5, z = side * (15 + (i % 3) * 1.8)
+      const x = -50 + i * 12.5, z = side * (24 + (i % 3) * 1.8) + center(x)
       const terrace = new THREE.Mesh(new THREE.BoxGeometry(10, 0.28, 5.5), material(i % 2 ? 0x82965b : 0x657d4d)); terrace.position.set(x, 0.85 + (i % 3) * 0.18, z); terrace.castShadow = true; initial.add(terrace)
-      if (i % 2 === 0) { const tree = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 7), material(0x426b45)); tree.position.set(x, 1.6, side * (z + 2.5)); initial.add(tree) }
+      if (i % 2 === 0) { const tree = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 7), material(0x426b45)); tree.position.set(x, 1.6, z + side * 2.5); initial.add(tree) }
     }
   }
   for (let i = 0; i < 14; i += 1) {
-    const x = -37 + i * 5.5, z = (i % 2 ? 1 : -1) * (18 + (i % 3) * 2), h = 2.2 + (i % 4) * 0.65
+    const x = -37 + i * 5.5, z = (i % 2 ? 1 : -1) * (32 + (i % 3) * 2), h = 2.2 + (i % 4) * 0.65
     const house = new THREE.Mesh(new THREE.BoxGeometry(2.8, h, 2.6), material([0xc8b89b, 0xb7c4b1, 0xc8d0c7][i % 3])); house.position.set(x, h / 2, z); house.castShadow = true; initial.add(house)
     const roof = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.05, 4), material(0x8f6550)); roof.position.set(x, h + 0.45, z); roof.rotation.y = Math.PI / 4; initial.add(roof)
   }
-  addBridge(initial, -20, 0.3, -0.24); addBridge(initial, 27, -0.6, 0.22)
+  addBridge(initial, -20, center(-20), -0.24, Math.max(...crest.map(v => heightAt(v, base, scale))) + .65); addBridge(initial, 27, center(27), .22, Math.max(...crest.map(v => heightAt(v, base, scale))) + .65)
+  // Hydrometric hut, stilling well, staff gauge and a service path on the bank.
+  const gaugeStation = new THREE.Group(); gaugeStation.position.set(-37, 0, center(-37) - 10.5); initial.add(gaugeStation)
+  const hut = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.5, 2.5), material(0xb9c9c3)); hut.position.set(0, 1.3, -2.6); hut.castShadow = true; gaugeStation.add(hut)
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.5, 1.15, 4), material(0x536674)); roof.position.set(0, 3.05, -2.6); roof.rotation.y = Math.PI / 4; gaugeStation.add(roof)
+  const window = new THREE.Mesh(new THREE.BoxGeometry(1.0, .7, .06), material(0x38859a, { metalness: .12 })); window.position.set(0, 1.55, -1.31); gaugeStation.add(window)
+  const well = new THREE.Mesh(new THREE.CylinderGeometry(.62, .68, 1.2, 14), material(0x8c9a94)); well.position.set(1.5, .62, .4); gaugeStation.add(well)
+  const wellWater = new THREE.Mesh(new THREE.CylinderGeometry(.47, .47, .08, 16), material(0x4a9db0, { transparent: true, opacity: .82 })); wellWater.position.set(1.5, 1.05, .4); gaugeStation.add(wellWater)
+  const gauge = new THREE.Mesh(new THREE.BoxGeometry(.16, 2.7, .08), material(0xe7dfc3)); gauge.position.set(3.8, 1.45, center(0) * .02); gaugeStation.add(gauge)
+  for (let y = .25; y <= 2.65; y += .24) { const tick = new THREE.Mesh(new THREE.BoxGeometry(.23, .035, .1), material(y > 1.9 ? 0xe85c50 : 0x344a4d)); tick.position.set(3.75, y, .05); gaugeStation.add(tick) }
+  const serviceRoad = new THREE.Mesh(new THREE.BoxGeometry(15, .16, 1.35), material(0x555c56)); serviceRoad.position.set(-35, 1.0, center(-35) - 7.2); serviceRoad.rotation.y = -.26; initial.add(serviceRoad)
   const gate = new THREE.Group(); gate.position.set(4, 0, 28); initial.add(gate)
   const gateWall = new THREE.Mesh(new THREE.BoxGeometry(14, 2, 2), material(0xb9bbb4)); gateWall.position.y = 1; gate.add(gateWall)
   for (let i = -2; i <= 2; i += 1) { const pier = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.6, 0.35), material(0xe1e0d6)); pier.position.set(i * 2.5, 2.3, 0); gate.add(pier) }
@@ -138,14 +174,22 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
   const bed = new THREE.Mesh(bedGeo, material(P.sand, { side: THREE.DoubleSide })); bed.receiveShadow = true; initial.add(bed)
   addBank(initial, xs, -1, crest, base, scale, width); addBank(initial, xs, 1, crest, base, scale, width)
   const water = addWaterSurface(initial, xs, current, base, scale, P.clarified, 0.88, true)
+  // Narrow/deep thalweg with shallow margins follows section chainage and the meander centerline.
+  const channelEdge = new THREE.Mesh(new THREE.TubeGeometry(riverCurve, 180, .09, 6, false), material(0x66745e)); channelEdge.position.y = .67; initial.add(channelEdge)
   const tint = water.mesh.geometry.getAttribute('color')
   for (let i = 0; i < tint.count; i += 1) { const section = clamp(Math.round(Math.floor(i / 21) / water.rows * (count - 1)), 0, count - 1); if (current[section] >= warn[section]) tint.setXYZ(i, 0.95, 0.32, 0.12) }
   tint.needsUpdate = true
 
   for (const [levels, color] of [[warn, P.yellow], [crest, P.red]]) for (const side of [-1, 1]) {
-    addLine(initial, xs.map((x, i) => new THREE.Vector3(x, heightAt(levels[i], base, scale), side * (width / 2 + 3.8) + center(x))), color, 0.88)
+    addLine(initial, xs.map((x, i) => new THREE.Vector3(x, heightAt(levels[i], base, scale), side * (width / 2 + 5.2) + center(x))), color, 0.88)
   }
   const labels = [], effects = []
+  // Flow ripples pulse down the modeled channel; crest position follows time, not synthetic forecasts.
+  const rippleMaterial = material(0x9ae9ef, { transparent: true, opacity: .55, depthWrite: false, emissive: 0x247d9d, emissiveIntensity: .35 })
+  const ripples = Array.from({ length: Math.min(9, Math.max(4, count)) }, (_, i) => {
+    const mesh = new THREE.Mesh(new THREE.TorusGeometry(.48, .025, 5, 28), rippleMaterial)
+    mesh.rotation.x = -Math.PI / 2; mesh.position.y = 0.92; mesh.userData.phase = i / Math.min(9, Math.max(4, count)); initial.add(mesh); return mesh
+  })
   sorted.forEach((section, i) => tasks.push({ name: '断面标尺 ' + (section.name || i + 1), priority: 2, build: () => {
     const x = xs[i], z = center(x), crestY = heightAt(crest[i], base, scale)
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, Math.max(1, crestY - 0.62), 10), material(P.steelLight, { metalness: 0.42 })); pole.position.set(x, 0.62 + Math.max(1, crestY - 0.62) / 2, z); pole.castShadow = true; group.add(pole)
@@ -164,7 +208,7 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
   } }))
   // Flow ribbon supplies moving directional marks over the channel.
   tasks.push({ name: '模型断面流向标记', priority: 3, build: () => {
-    const flow = WaterEffects.createFlowRibbon(xs.map(x => [x, 0.92, center(x)]), { width: 0.34, color: P.effluent, arrowColor: P.white, speed: clamp(averageFlow / 220, 0.18, 0.85), yOffset: 0 })
+    const flow = WaterEffects.createFlowRibbon(xs.map((x, i) => [x, heightAt(current[i], base, scale) + .07, center(x)]), { width: 0.34, color: P.effluent, arrowColor: P.white, speed: clamp(averageFlow / 220, 0.18, 0.85), yOffset: 0 })
     group.add(flow.mesh); effects.push({ flow })
     return null
   } })
@@ -190,6 +234,13 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
     lastTick = t
     const rain = Number(stormRefs?.rain?.current) || 0
     water.update(t, clamp(rain / 100, 0, 1) * 0.7)
+    ripples.forEach(mesh => {
+      const along = (mesh.userData.phase + (t * clamp(averageFlow / 1000, .025, .11))) % 1
+      const x = lerp(xs[0], xs[xs.length - 1], along), section = clamp(Math.round(along * (count - 1)), 0, count - 1)
+      const speedScale = clamp(flows[section] / Math.max(1, averageFlow), .7, 1.5)
+      mesh.position.set(x, heightAt(sectionAt(xs, current, x), base, scale) + .06, center(x)); mesh.scale.setScalar(.65 + speedScale * .16 + Math.sin(t * 2 + along * 8) * .04)
+      mesh.material.opacity = .35 + .2 * speedScale
+    })
     water.mesh.material.emissive.set(rain > 35 || current.some((value, i) => value >= warn[i]) ? P.red : P.clarified)
     water.mesh.material.emissiveIntensity = 0.1 + (rain > 35 ? 0.35 + Math.max(0, Math.sin(t * 5)) * 0.45 : 0)
     for (const item of effects) {
@@ -205,6 +256,7 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
     group.removeFromParent()
     effects.forEach(item => { item.beacon?.group.removeFromParent(); item.flow?.mesh.removeFromParent() })
     group.traverse(obj => { obj.geometry?.dispose?.(); if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose()); else obj.material?.dispose?.() })
+    rippleMaterial.dispose()
     effects.forEach(item => { item.beacon?.dispose?.(); item.flow?.dispose?.(); item.weather?.dispose?.() })
   }
 }

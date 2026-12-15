@@ -59,11 +59,16 @@ export async function build(opts = {}) {
   const markerAtlas = opts.lowGpu ? markerAtlasTexture() : null
   parts.boxC(64, 1.45, 76, 0, -1.15, 0, silt)
   parts.boxC(64, 2.15, 76, 0, -2.95, 0, gravel)
+  parts.boxC(64, 0.35, 76, 0, -0.25, 0, soil)
   const core = prism([[-1.35, -2.8], [1.35, -2.8], [0.55, 9.65], [-0.55, 9.65]], clay)
   core.name = '中央防渗心墙'; group.add(core)
   sliceStarted = await yieldBuildSlice(opts, sliceStarted)
   // Upstream concrete facing and downstream turf protection.
   addShell(strip([-21, 0.04], [-3.5, 10.04], M.concreteLight.clone()), '迎水混凝土护坡')
+  // Bedding courses and the toe platform make the revetment read as a built slope.
+  addShell(strip([-21.2, -0.2], [-3.65, 9.85], M.concreteDark.clone()), '护坡垫层与砂砾反滤层')
+  shellParts.box(64, 0.32, 3.8, 0, 0.2, -22.1, M.concreteLight)
+  shellParts.box(64, 0.12, 5.2, 0, 0.38, -24.8, M.concreteDark)
   for (let i = 2; i < PROFILE.length - 1; i++) {
     const a = PROFILE[i], b = PROFILE[i + 1]
     addShell(strip([a[0], a[1] + 0.04], [b[0], b[1] + 0.04], M.grass.clone()), a[1] === b[1] ? '背水侧马道草皮' : '背水草坡')
@@ -74,6 +79,11 @@ export async function build(opts = {}) {
   shellParts.box(64, 1.08, 0.42, 0, 10.0, -3.55, M.concreteLight)
   shellParts.box(64, 0.18, 0.72, 0, 11.08, -3.55, M.concreteLight)
   shellParts.box(64, 0.12, 0.32, 0, 10.06, 3.43, M.floorLine)
+  shellParts.box(0.18, 0.08, 5.9, 0, 10.17, 0, M.white)
+  for (let x = -30; x <= 30; x += 10) {
+    shellParts.box(0.12, 0.025, 0.55, x, 10.17, 0, M.yellow)
+    shellParts.box(0.12, 0.025, 0.55, x + 0.9, 10.17, 0, M.white)
+  }
   for (let x = -30; x <= 30; x += 5) shellParts.box(2.4, 0.018, 0.1, x, 10.17, 0, M.concreteLight)
   for (const [z, y] of [[11.9, 7.5], [21.1, 4.8], [30.8, 0]]) {
     shellParts.box(64, 0.1, 0.5, 0, y + 0.05, z, M.concreteDark)
@@ -82,14 +92,35 @@ export async function build(opts = {}) {
   const filter = addShell(prism([[24.3, 0], [30, 0], [28.8, 1.15], [25.4, 1.15]], M.concreteDark.clone()), '块石反滤排水棱体')
   // 六角块生态护坡合并为单次绘制。
   let rockCount = 0
-  for (let x = -31; x < 32; x += 1.25) for (let row = 0; row < 8; row++) {
-    const z = -20.3 + row * 2.35, y = 0.35 + (20.3 - Math.abs(z)) * 0.48
-    const geo = new THREE.CylinderGeometry(0.64, 0.64, 0.16, 6)
-    parts.add(geo, rocks, x + (row % 2) * 0.62, y, z, -Math.PI / 3, Math.PI / 6, 0); geo.dispose()
+  const facingRows = opts.lowGpu ? 9 : 16, tileRadius = opts.lowGpu ? 1.03 : 0.65
+  for (let x = -31; x < 31; x += tileRadius * 1.78) for (let row = 0; row < facingRows; row++) {
+    const z = -20.35 + row * 16.15 / (facingRows - 1), y = (z + 21) * 10 / 17.5 + 0.23
+    const geo = new THREE.CylinderGeometry(tileRadius, tileRadius, 0.13, 6)
+    parts.add(geo, row % 3 ? M.concreteLight : rocks, x + (row % 2) * tileRadius * .85, y, z, -Math.atan(10 / 17.5), Math.PI / 6, 0); geo.dispose()
     if (++rockCount % 32 === 0) sliceStarted = await yieldBuildSlice(opts, sliceStarted)
   }
   parts.box(64, 0.34, 3.2, 0, 0.05, -22.1, M.concreteDark)
   parts.cyl(0.26, 64, 0, 0.28, 29.2, M.pipeGray, 12, 0, 0, Math.PI / 2)
+  // Stepped grass protection has transverse collector chutes connecting both berms.
+  for (let x = -28; x <= 28; x += 14) {
+    for (let i = 2; i < PROFILE.length - 1; i++) {
+      const a = PROFILE[i], b = PROFILE[i + 1], length = Math.hypot(b[0] - a[0], b[1] - a[1])
+      const slope = -Math.atan2(b[1] - a[1], b[0] - a[0])
+      shellParts.boxC(.38, .1, length, x, (a[1] + b[1]) / 2 + .13, (a[0] + b[0]) / 2, M.concreteDark, slope)
+      for (const side of [-1, 1]) shellParts.boxC(.1, .15, length, x + side * .24, (a[1] + b[1]) / 2 + .17, (a[0] + b[0]) / 2, M.concreteLight, slope)
+    }
+    // Outlets are clear of the downstream toe and drain toward the collector.
+    parts.cyl(.16, 1.5, x, .32, 27.1, M.pipeGray, 10, Math.PI / 2)
+  }
+  // A coarse stone toe and the sand/gravel transition remain distinct in section.
+  const transition = prism([[22.7, -.18], [29.7, -.18], [28.1, .48], [24.2, .48]], gravel.clone())
+  transition.name = '砂卵石反滤过渡层'; group.add(transition)
+  for (let x = -31; x <= 31; x += opts.lowGpu ? 2.6 : 1.45) {
+    for (let row = 0; row < 2; row++) {
+      const geo = new THREE.IcosahedronGeometry(.42 + (row % 2) * .1, 0)
+      shellParts.add(geo, rocks, x, .32 + row * .25, 27.2 + row * .75, 0, x * .3, .2, 1.3, .6, .9); geo.dispose()
+    }
+  }
   // Facing panel joints are visible as narrow dark grooves.
   for (let x = -32; x <= 32; x += 8) {
     const joint = new THREE.BoxGeometry(0.055, 0.035, 20.2)
@@ -126,11 +157,29 @@ export async function build(opts = {}) {
     gnss.cyl(0.045, 2.5, x, 11.72, 0.9, M.metal, 10)
     gnss.cyl(0.16, 0.1, x, 13.02, 0.9, M.yellow, 12)
   }
+  const rescueBoxes = new PartBuilder()
+  for (const x of [-20, 20]) {
+    rescueBoxes.boxC(1.35, 0.9, 0.9, x, 10.62, 2.0, M.concreteDark)
+    rescueBoxes.boxC(1.42, 0.14, 0.96, x, 11.1, 2.0, M.yellow)
+    rescueBoxes.boxC(0.7, 0.035, 0.03, x, 10.65, 2.47, M.white)
+    rescueBoxes.boxC(.08, .35, .06, x, 10.66, 2.49, M.yellow)
+    for (const side of [-1, 1]) rescueBoxes.boxC(.06, .8, .95, x + side * .58, 10.64, 2.0, M.metal)
+  }
+  for (const x of [-25, 25]) {
+    rescueBoxes.cyl(.05, 1.5, x, 10.98, 2.82, M.metal, 8)
+    rescueBoxes.boxC(1.3, .52, .08, x, 11.62, 2.82, M.pipeBlue)
+    rescueBoxes.boxC(.8, .055, .09, x, 11.62, 2.87, M.white)
+  }
+  rescueBoxes.build(group)
   gnss.build(group)
   // Floodplain context: fields, village houses, tree rows and a service track.
   const scenery = new THREE.Group(); scenery.name = '堤防周边农田与村庄'
   const fieldMat = new THREE.MeshStandardMaterial({ color: 0x78994d, roughness: 1 })
   const field = new THREE.Mesh(new THREE.PlaneGeometry(120, 44), fieldMat); field.rotation.x = -Math.PI / 2; field.position.set(0, -0.16, 39); field.receiveShadow = true; scenery.add(field)
+  // Open longitudinal drain at the downstream toe, with gravel bedding and collector pipe.
+  const drainBed = new THREE.Mesh(new THREE.BoxGeometry(64, 0.18, 1.4), earthMaterial(0x68746a)); drainBed.position.set(0, 0.12, 31); scenery.add(drainBed)
+  const drainWater = new THREE.Mesh(new THREE.BoxGeometry(64, 0.08, 0.62), new THREE.MeshStandardMaterial({ color: 0x438c9a, roughness: 0.25, transparent: true, opacity: 0.72 })); drainWater.position.set(0, 0.24, 31); scenery.add(drainWater)
+  const drainPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 64, 12), M.pipeGray.clone()); drainPipe.rotation.z = Math.PI / 2; drainPipe.position.set(0, 0.42, 30); scenery.add(drainPipe)
   const village = new PartBuilder()
   const wallMat = earthMaterial(0xe8e6dc), roofMat = earthMaterial(0x384b57), ridgeMat = earthMaterial(0x68797c)
   const windowMat = earthMaterial(0x284352), timberMat = earthMaterial(0x645345), stoneMat = earthMaterial(0x929a8c)

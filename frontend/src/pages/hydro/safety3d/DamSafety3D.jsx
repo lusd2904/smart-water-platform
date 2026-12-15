@@ -4,6 +4,7 @@ import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d
 import { useStormSim } from '../../../components/twin3d/stormSim';
 import StormSimBar from '../../../components/twin3d/StormSimBar';
 import { createSceneLabels, watchModelFrame } from '../twin3d/sceneLayout.js';
+import { PartBuilder } from '../../wwtp/twin3d/core/builder.js';
 import './safety3d.css';
 const EMPTY_POINTS = Object.freeze([]);
 const VIEWS = {
@@ -42,7 +43,7 @@ const dispose = objects => {
   for (const material of materials) { for (const value of Object.values(material)) if (value?.isTexture) textures.add(value); material.dispose() }
   geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose());
 };
-const colorFor = p => p?.exceeded ? 0xff554e : 0x42e3d0;
+const colorFor = p => p?.exceeded ? 0xff554e : 0x49baff;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;',
   '<': '&lt;',
@@ -79,37 +80,57 @@ function damParts(gate, pressureObjects) {
     }
     if (gate) { for (let i = -2; i <= 2; i++) box(1.9, 6, 9, i * 2.3, 1.2, 0, shell); box(12, .48, 9.4, 0, 4.25, 0, shell) }
     else {
-      const shape = new THREE.Shape(); shape.moveTo(-7.7, -1.4); shape.lineTo(7.7, -1.4); shape.lineTo(4.35, 5.2); shape.lineTo(-4.35, 5.2); shape.closePath()
-      const geometry = new THREE.ExtrudeGeometry(shape, { depth: 8.2, bevelEnabled: true, bevelSegments: 2, bevelSize: .1, bevelThickness: .1 }); geometry.translate(0, 0, -4.1); geometry.computeVertexNormals()
-      const body = new THREE.Mesh(geometry, shell); body.userData.shell = true; body.userData.noPick = true; group.add(body)
-      box(16, .48, .85, 0, 3.85, -4.5, concrete); box(16, .48, .85, 0, 3.85, 4.5, concrete)
-      box(7.5, 2.4, .42, 0, 1.2, -4.25, mat(0x178ab0, .7)); box(6.3, .35, 8.4, 0, 4.25, 0, concrete)
-      for (const x of [-3.1, 3.1]) box(.42, 2.8, 8.2, x, 2.9, 0, mat(0x91a9b7, .75))
-      for (const x of [-5.2, 5.2]) { box(.48, 1.5, 5.1, x, 4.65, 0, concrete); box(.52, 1.7, .18, x, 4.55, -2.58, mat(0xd4e0e3, .76)); box(.52, 1.7, .18, x, 4.55, 2.58, mat(0xd4e0e3, .76)) }
-      box(7.4, .28, 4.3, 0, -.8, -6.4, mat(0x178ab0, .75))
-      for (let i = -2; i <= 2; i++) box(.14, 2.2, .35, i * 2.8, 1.1, 4.24, cyan)
+      // Gravity section is extruded along the dam axis: steep upstream face,
+      // narrow crest and a battered downstream face ending at the toe.
+      const shape = new THREE.Shape([[-4.2, -1.45], [-4.05, 5.3], [-1.7, 5.3], [-1.5, 4.2], [4.9, -1.45]].map(([z, y]) => new THREE.Vector2(z, y)))
+      for (const [z, y] of [[-2.5, -.85], [-2.85, 2.3]]) {
+        const hole = new THREE.Path(); hole.moveTo(z - .5, y); hole.lineTo(z + .5, y); hole.lineTo(z + .5, y + .6)
+        hole.absarc(z, y + .6, .5, 0, Math.PI, false); hole.lineTo(z - .5, y); shape.holes.push(hole)
+      }
+      for (let i = 0; i < 6; i++) {
+        const geometry = new THREE.ExtrudeGeometry(shape, { depth: 2.96, bevelEnabled: false, curveSegments: 12 })
+        geometry.rotateY(-Math.PI / 2); geometry.translate(-6.02 + i * 3, 0, 0)
+        const body = new THREE.Mesh(geometry, shell); body.name = '重力坝混凝土分缝坝段 ' + (i + 1)
+        body.userData.shell = true; body.userData.noPick = true; body.castShadow = body.receiveShadow = true; group.add(body)
+      }
+      box(18, .18, 2.35, 0, 5.38, -2.9, concrete)
+      // Reservoir and tailwater establish the upstream/downstream faces.
+      box(34, .18, 9.2, 0, 1.05, -8.8, mat(0x1684ad, .48, { depthWrite: false }))
+      box(34, .18, 6.2, 0, -1.08, 8.3, mat(0x1684ad, .5, { depthWrite: false }))
+      // Crest roadway, expansion joints and raised parapets.
+      box(17, .22, 2.2, 0, 5.48, -2.85, mat(0x354650))
+      for (let x = -7.5; x <= 7.5; x += 1.5) box(.05, .025, 1.9, x, 5.61, -2.85, mat(0xe6d18a))
+      for (const z of [-4.2, -1.5]) { box(17, .76, .2, 0, 5.88, z, concrete); box(17, .1, .28, 0, 6.31, z, mat(0xd5dfdf)) }
+      // Instrument station cabin, glazing, roof coping and access door.
+      box(2.5, 1.75, 2.0, 7.3, 6.45, -2.8, concrete)
+      box(1.75, .8, .05, 7.3, 6.55, -1.77, mat(0x2b8da6, .8))
+      box(2.8, .18, 2.3, 7.3, 7.42, -2.8, mat(0x405b68))
+      box(.68, 1.25, .08, 6.5, 6.32, -1.76, mat(0x816d58))
     }
     return group
-  }) }, { name: '检修廊道与坝体栏杆', build: boxes(box => {
-    for (const [y, width, depth] of [[2.1, 9, 5.9], [.2, 11, 6.6], [-1.1, 12.8, 7.4]]) {
-      box(width, .18, depth, 0, y - .36, .35, gallery)
-      for (const z of [-depth / 2, depth / 2]) box(width, .11, .12, 0, y, z, cyan)
-      for (let x = -width / 2 + .3; x < width / 2; x += 1.15) box(.075, .75, .075, x, y + .05, .35, cyan)
+  }) }, { name: '纵横向检查廊道与交通桥', build: boxes(box => {
+    for (const [z, y] of [[-2.5, -.85], [-2.85, 2.3]]) {
+      box(18, .1, .9, 0, y + .02, z, gallery)
+      box(18, .06, .08, 0, y + .15, z + .36, cyan)
+      for (let x = -8; x <= 8; x += 2) box(.16, .07, .16, x, y + 1.03, z, mat(0xf4dca1, 1, { emissive: 0x9a642c, emissiveIntensity: .6 }))
+    }
+    for (const x of [-6, 0, 6]) {
+      box(.8, .12, 4.6, x, -.82, -.5, gallery)
+      for (const side of [-1, 1]) box(.06, .07, 4.6, x + side * .32, -.3, -.5, cyan)
+    }
+    box(5, .22, 1.4, 11.4, -.82, -2.5, concrete)
+    for (const z of [-3.13, -1.87]) {
+      box(5, .06, .06, 11.4, -.08, z, concrete)
+      for (let x = 9.2; x <= 13.8; x += 1.1) box(.06, .7, .06, x, -.43, z, concrete)
     }
   }) }]
-  tasks.push({ name: '防渗帷幕与双层排水巡检廊道', build: boxes((box, group) => {
-    const curtain = mat(0x3aa6bd, .32, { emissive: 0x14566a, emissiveIntensity: .25, depthWrite: false });
-    box(.34, 4.4, .34, 0, -1.3, -1.35, curtain);
-    const galleryWall = mat(0x526f7c, .88), floor = mat(0x1b3440), lamp = mat(0xf6d990, .9, { emissive: 0x9b7339, emissiveIntensity: .55 });
-    for (const y of [1.25, -.45]) {
-      box(10.8, .18, 1.45, 0, y - .42, 0, floor);
-      for (const x of [-5.2, 5.2]) box(.18, .95, 1.45, x, y, 0, galleryWall);
-      box(10.8, .13, .12, 0, y + .16, -.62, cyan);
-      for (let x = -4.5; x <= 4.6; x += 2.25) { box(.18, .12, .18, x, y + .12, 0, lamp); box(.12, .34, .12, x, y - .07, .48, concrete) }
+  tasks.push({ name: '坝基双排灌浆帷幕', build: boxes(box => {
+    const curtain = mat(0x5cadb5, .26, { emissive: 0x14566a, emissiveIntensity: .25, depthWrite: false })
+    for (const z of [-3.9, -3.35]) {
+      box(18, 3.4, .05, 0, -1.8, z, curtain)
+      for (let x = -8; x <= 8; x += 1.4) box(.06, 3.4, .06, x, -1.8, z, cyan)
     }
-    for (let x = -4.2; x <= 4.3; x += 1.4) box(.075, 1.45, .075, x, .37, 0, concrete);
-    return group
-  }) });
+  }) })
   const pipeGeo = new THREE.CylinderGeometry(.055, .07, 2.25, 10), casingGeo = new THREE.CylinderGeometry(.11, .11, 2.4, 12, 1, true), gaugeGeo = new THREE.TorusGeometry(.13, .025, 8, 16)
   const pipeMats = [mat(0x36d5c7), mat(0xf0bd61)], casingMat = mat(0x9ce4ef, .22), gaugeMat = mat(0xf0bd61)
   for (let start = -5; start <= 5; start += 3) tasks.push({ name: '坝基渗压仪器', build: () => {
@@ -134,12 +155,50 @@ function damParts(gate, pressureObjects) {
   } })
   tasks.push({ name: '位移基准点与测量标靶', build: () => {
     const group = new THREE.Group()
-    for (const [x, z] of [[-2.5, 2.4], [2.5, -2.4]]) {
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.27, .27, 6.4, 16, 1, true), mat(0x72c9de, .15)); shaft.position.set(x, 1, z); shaft.userData.noPick = true; group.add(shaft)
-      const cord = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 6.25, 8), new THREE.MeshBasicMaterial({ color: 0x5affed })); cord.position.set(x, 1, z); cord.userData.noPick = true; group.add(cord)
-      for (const y of [-1.8, 1.1, 3.8]) { const target = new THREE.Mesh(new THREE.TorusGeometry(.22, .035, 8, 24), mat(0xffdb73, .9)); target.position.set(x, y, z); target.userData.noPick = true; group.add(target) }
+    for (const [x, z] of [[-2.5, -2.4], [2.5, -2.4]]) {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.27, .27, 6.4, 16, 1, true), mat(0x72c9de, .15)); shaft.position.set(x, 1.9, z); shaft.userData.noPick = true; group.add(shaft)
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 6.25, 8), new THREE.MeshBasicMaterial({ color: 0x5affed })); cord.position.set(x, 1.9, z); cord.userData.noPick = true; group.add(cord)
+      for (const y of [-1.1, 2.4, 5.0]) { const target = new THREE.Mesh(new THREE.TorusGeometry(.22, .035, 8, 24), mat(0xffdb73, .9)); target.position.set(x, y, z); target.userData.noPick = true; group.add(target) }
     }
-    const laser = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 10, 8), new THREE.MeshBasicMaterial({ color: 0x4cff81 })); laser.position.set(0, .2, 3.18); laser.rotation.z = Math.PI / 2; laser.userData.noPick = true; group.add(laser)
+    const laser = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 10, 8), new THREE.MeshBasicMaterial({ color: 0x4cff81 })); laser.position.set(0, 5.65, -2.75); laser.rotation.z = Math.PI / 2; laser.userData.noPick = true; group.add(laser)
+    return group
+  } })
+  tasks.push({ name: '纵横廊道拱顶与排水帷幕', build: () => {
+    const group = new THREE.Group(), builder = new PartBuilder()
+    const concreteDetail = mat(0x667c84), drain = mat(0x40b9ef, .92, { emissive: 0x155c8a, emissiveIntensity: .5 })
+    for (const [z, y] of [[-2.5, -.85], [-2.85, 2.3]]) {
+      for (let x = -8; x <= 8; x += 2) {
+        const arch = new THREE.TorusGeometry(.48, .055, 7, 18, Math.PI)
+        builder.add(arch, concreteDetail, x, y + .6, z, 0, Math.PI / 2, 0); arch.dispose()
+        builder.boxC(.1, .6, .1, x, y + .3, z - .46, concreteDetail)
+        builder.boxC(.1, .6, .1, x, y + .3, z + .46, concreteDetail)
+      }
+      builder.boxC(17, .07, .08, 0, y + .12, z + .38, drain)
+      for (let x = -8; x <= 8; x += 1.2) builder.cyl(.035, 1.5, x, y - .1, z, drain, 6)
+    }
+    for (const x of [-6, 0, 6]) builder.boxC(.08, .08, 4.8, x, -1.4, -.4, drain)
+    builder.build(group)
+    concreteDetail.dispose(); drain.dispose()
+    group.traverse(object => { object.userData.noPick = true })
+    return group
+  } })
+  tasks.push({ name: '多排扬压力孔与坐标仪井', build: () => {
+    const group = new THREE.Group(), builder = new PartBuilder()
+    const casing = mat(0x9de5ed, .2, { depthWrite: false }), brass = mat(0xf0c76b)
+    for (const z of [-2.2, -.7, 1.0]) for (let x = -7.2; x <= 7.3; x += 1.8) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(.05, .06, 2.2, 8), mat(0x398df0, 1, { emissive: 0x153c95, emissiveIntensity: .5 }))
+      pipe.position.set(x, -1.15, z); pipe.userData.pressure = true; pipe.userData.noPick = true; pressureObjects.push(pipe); group.add(pipe)
+      builder.cyl(.12, 2.35, x, -1.1, z, casing, 10)
+      builder.cyl(.18, .08, x, .08, z, brass, 12)
+    }
+    for (const x of [-4.5, 4.5]) {
+      builder.cyl(.26, 6.1, x, 1.8, -2.7, casing, 14)
+      builder.cyl(.018, 5.95, x, 1.8, -2.7, brass, 6)
+      for (const y of [-.8, 2.2, 4.9]) builder.cyl(.34, .1, x, y, -2.7, concrete, 14)
+    }
+    builder.build(group)
+    casing.dispose(); brass.dispose()
+    group.traverse(object => { object.userData.noPick = true })
     return group
   } })
   return tasks
@@ -191,7 +250,7 @@ export default function DamSafety3D({
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
-    let alive = true, useAtmosphere = false, water = null, atmosphere = null, rain = null, rainObject = null, labels = null, stopFraming = () => {};
+    let alive = true, useAtmosphere = false, water = null, tailwater = null, atmosphere = null, rain = null, rainObject = null, labels = null, stopFraming = () => {};
     const objects = [], pressureObjects = [], stage = new THREE.Group(), sensors = new THREE.Group(); stage.name = 'dam-safety-stage'; stage.visible = false; sensors.visible = false; engine.root.add(stage); stage.add(sensors)
     const indexed = points.map((pt, i) => ({ pt, i }));
     const baseline = { background: engine.scene.background?.clone(), lights: [] };
@@ -214,7 +273,11 @@ export default function DamSafety3D({
     const tasks = modelParts.map(part => ({ ...part, build: () => { const group = part.build(); objects.push(group); return group } }));
     tasks.push({ name: '库区水面', build: () => {
       water = WaterEffects.createWaterSurface({ width: 18, depth: 12, color: 0x148eb5, opacity: .65, segX: 36, segZ: 26, waveAmp: .1 });
-      water.mesh.position.set(0, .95, -10.1); water.mesh.userData.noPick = true; return water.mesh;
+      water.mesh.position.set(0, 2.6, -10.1); water.mesh.userData.noPick = true; return water.mesh;
+    } });
+    tasks.push({ name: '下游尾水与消能海漫', build: () => {
+      tailwater = WaterEffects.createWaterSurface({ width: 18, depth: 10, color: 0x348eaa, opacity: .7, segX: 24, segZ: 16, waveAmp: .045 });
+      tailwater.mesh.position.set(0, -.8, 10); tailwater.mesh.userData.noPick = true; return tailwater.mesh;
     } });
     tasks.push({ name: '暴雨粒子与反射氛围', build: () => {
       try { atmosphere = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [24, 18], height: 22, count: engine.lowGpu ? 100 : 360 }) } catch { atmosphere = null }
@@ -229,7 +292,7 @@ export default function DamSafety3D({
       const t = indexed.length > 1 ? i / (indexed.length - 1) : .5, k = String(pt.kind || '');
       let x = -5.8 + 11.6 * t, y = 1.5 + i % 3 * .48, z = i % 2 ? 3.4 : -3.4;
       if (k.includes('渗压') || k.includes('扬压力')) [x, y, z] = [-4.8 + 9.6 * t, -.1 + i % 2 * .28, i % 2 ? 1.85 : -1.85];
-      else if (k.includes('变形') || k.includes('位移')) [x, y, z] = [-6.2 + 12.4 * t, 4.3 - Math.abs(-6.2 + 12.4 * t) * .11, i % 2 ? 4.75 : -4.75];
+      else if (k.includes('变形') || k.includes('位移')) [x, y, z] = [-6.2 + 12.4 * t, 5.5, -2.85];
       else if (k.includes('渗流')) [x, y, z] = [6.6 + i % 2 * .25, -.4 + i % 3 * .25, -2.5 + 5 * t];
       const stormPressure = stormActive && /渗压|扬压力/.test(k), c = colorFor(pt), warning = !!pt.exceeded || stormPressure, group = new THREE.Group();
       const coords = pt.position || pt.coordinates;
@@ -267,13 +330,13 @@ export default function DamSafety3D({
       if (!alive) return;
       stage.visible = true;
       sensors.visible = true;
-      let level = .95, shellAlpha = opacity; const faultTint = new THREE.Color(0xff493d), sensorTint = new THREE.Color();
+      let level = 2.6, shellAlpha = opacity; const faultTint = new THREE.Color(0xff493d), sensorTint = new THREE.Color();
       engine.setTick((t, dt) => {
-        labels?.update(); water?.update(t);
+        labels?.update(); water?.update(t); tailwater?.update(t);
         const intensity = stormRef.current.hydraulics.rainIntensity, inflow = stormRef.current.hydraulics.hydro.reservoirInflowMult;
         const stormStep = stormRef.current.state.rainMmH > 0 ? THREE.MathUtils.clamp(Math.round(intensity * 5), 1, 5) : 0, stress = Math.max(stormStep / 5, THREE.MathUtils.clamp((inflow - 1) / 3.5, 0, 1));
-        level += (.95 + stormStep * .29 - level) * Math.min(1, dt * 3); water?.setLevel(level); water?.setColor(stress > .1 ? 0x259bc4 : 0x148eb5);
-        shellAlpha += (opacityRef.current - shellAlpha) * Math.min(1, dt * 8); if (Math.abs(shellAlpha - opacityRef.current) > .001) engine.setShellOpacity(shellAlpha);
+        level += (2.6 + stormStep * .29 - level) * Math.min(1, dt * 3); water?.setLevel(level); tailwater?.setLevel(-.8 + stormStep * .12); water?.setColor(stress > .1 ? 0x259bc4 : 0x148eb5);
+        shellAlpha += (opacityRef.current - shellAlpha) * Math.min(1, dt * 8); if (Math.abs(shellAlpha - opacityRef.current) < .001) shellAlpha = opacityRef.current; if (engine.shellAlpha !== shellAlpha) engine.setShellOpacity(shellAlpha);
         useAtmosphere ? rain?.update(t, dt, intensity) : rain?.update(dt, intensity);
         pressureObjects.forEach(object => {
           object.material.color.set(0x3d83e8).lerp(faultTint, stress);
@@ -295,9 +358,9 @@ export default function DamSafety3D({
     return () => {
       alive = false; loader.cancel(); engine.setTick(null); labels?.dispose(); stopFraming();
       engine.root.remove(stage);
-      stage.remove(sensors, water?.mesh, rainObject);
+      stage.remove(sensors, water?.mesh, tailwater?.mesh, rainObject);
       if (atmosphere?.dispose) atmosphere.dispose(); else rain?.dispose?.();
-      water?.dispose?.();
+      water?.dispose?.(); tailwater?.dispose?.();
       objects.forEach(object => stage.remove(object)); dispose([...modelParts, ...objects, sensors]); poleGeo.dispose(); headGeo.dispose(); arrowRodGeo.dispose(); arrowHeadGeo.dispose(); arrowMats.forEach(material => material.dispose()); beaconGeo.dispose(); beaconMat.dispose();
       window.removeEventListener('sw:twin3d-theme', applyTwinTheme);
       baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity }); if (baseline.background) engine.scene.background = baseline.background;
