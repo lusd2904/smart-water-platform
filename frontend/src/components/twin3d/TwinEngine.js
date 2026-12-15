@@ -34,9 +34,17 @@ export class TwinEngine {
     renderer.domElement.className = 'tw3-canvas'; this.scene = new THREE.Scene(); this.scene.background = this.options.background == null ? null : new THREE.Color(this.options.background)
     this.camera = new THREE.PerspectiveCamera(this.options.fov, 1, this.options.near, this.options.far); this.root = new THREE.Group(); this.root.name = 'TwinEngineRoot'; this.scene.add(this.root); this.scene.userData.lowGpu = this.lowGpu
     this.clipPlaneY = new THREE.Plane(new THREE.Vector3(0, -1, 0), 9999); this.clipPlaneX = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 9999)
-    this.scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi))
+    this.hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi); this.scene.add(this.hemi)
     this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); this.sun.position.set(this.options.shadowRadius * 0.8, this.options.shadowRadius * 1.3, this.options.shadowRadius * 0.9); this.sun.castShadow = !this.lowGpu; this.sun.shadow.mapSize.set(1024, 1024); this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -this.options.shadowRadius; this.sun.shadow.camera.right = this.sun.shadow.camera.top = this.options.shadowRadius; this.sun.shadow.camera.updateProjectionMatrix(); this.scene.add(this.sun, this.sun.target)
-    const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-80, 90, -65); this.scene.add(fill)
+    const fill = this.fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-80, 90, -65); this.scene.add(fill)
+    this._originalLighting = { hemi: this.hemi.intensity, sun: this.sun.intensity, fill: this.fill.intensity }
+    this._themeMode = this._readThemeMode(); this._applyThemeMode(this._themeMode)
+    this._onThemeEvent = event => { if (event.detail?.mode === 'day' || event.detail?.mode === 'night') this._applyThemeMode(event.detail.mode) }
+    window.addEventListener('sw:twin3d-theme', this._onThemeEvent)
+    this._onTourEvent = event => { const detail = event.detail || {}; if (detail.action === 'stop' || detail.type === 'stop') this.clearTourHighlight(); else if (detail.action === 'step' || detail.type === 'step') this.runTourStep(detail.step || detail) }
+    window.addEventListener('sw:twin3d-tour', this._onTourEvent)
+    this._tourHost = { runTourStep: step => this.runTourStep(step), clearTourHighlight: () => this.clearTourHighlight() }
+    window.__tw3dActiveTourHost = this._tourHost
     // Software renderers spend most of their frame budget on PMREM. Keep their
     // environment variant stable at null; the existing lights provide fill.
     // Hardware renderers bake before page code can add or warm scene materials.
@@ -53,6 +61,28 @@ export class TwinEngine {
     this.setQuality(this.options.quality || 'balanced'); this.markActive(1200); this._recordTiming('fix13h-engine-create-end', { lowGpu: this.lowGpu }); this.options.onReady?.(this)
   }
   _wake = () => this.markActive(1200)
+  _readThemeMode() { try { return window.sessionStorage?.getItem('sw-platform:twin3d-theme:v1') === 'night' ? 'night' : 'day' } catch { return 'day' } }
+  _applyThemeMode(mode) {
+    this._themeMode = mode === 'night' ? 'night' : 'day'
+    try { window.sessionStorage?.setItem('sw-platform:twin3d-theme:v1', this._themeMode) } catch {}
+    const root = this.host?.closest?.('.tw3-root') || this.host?.parentElement
+    if (root?.dataset) root.dataset.theme = this._themeMode
+    const day = this._themeMode === 'day'
+    if (this.options.background == null) {
+      this.scene.background = null
+    }
+    this.hemi.intensity = this._originalLighting.hemi * (day ? 1.22 : 0.72)
+    this.sun.intensity = this._originalLighting.sun * (day ? 1.3 : 0.78)
+    this.fill.intensity = this._originalLighting.fill * (day ? 1.08 : 0.72)
+    this.refreshShadow?.(); this.markActive?.()
+  }
+  setThemeMode(mode) {
+    if (mode !== 'day' && mode !== 'night') return this.getThemeMode()
+    this._applyThemeMode(mode)
+    window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { mode } }))
+    return this._themeMode
+  }
+  getThemeMode() { return this._themeMode || 'day' }
   _qualityBusy = () => { this._controlsMoving = true; if (this.qualityMode === 'balanced') this._setRenderDpr(Math.min(this._devicePixelRatio, 1.15)); this.markActive(1200) }
   _qualityIdle = () => { this._controlsMoving = false; this._scheduleQualityRestore() }
   _setRenderDpr(value) {
@@ -477,6 +507,15 @@ export class TwinEngine {
     const dt = Math.min(0.05, Math.max(0, (now - (this.lastFrame || now)) / 1000)); this.lastFrame = now; this.t += dt
     let animating = false
     this.animations = this.animations.filter(a => { const p = Math.min(1, (now - a.start) / a.duration), k = ease(p); this.camera.position.lerpVectors(a.fromPos, a.toPos, k); this.controls.target.lerpVectors(a.fromTarget, a.toTarget, k); if (p >= 1) return false; animating = true; return true })
+    if (this._tourHighlight?.length) {
+      const pulse = 0.45 + (Math.sin(now / 170) + 1) * 0.275
+      for (const item of this._tourHighlight) {
+        const tint = item.emissive ? item.originalEmissive.clone().lerp(item.highlightColor, pulse) : item.originalColor.clone().lerp(item.highlightColor, pulse * 0.45)
+        if (item.emissive) item.material.emissive.copy(tint); else item.material.color.copy(tint)
+        if (item.emissive) item.material.emissiveIntensity = item.originalIntensity + pulse * 0.8
+      }
+      animating = true
+    }
     if (this._wasAnimating && !animating && !this._controlsMoving) this._scheduleQualityRestore()
     this._wasAnimating = animating
     this.controls.update(); const tickActive = this.tick?.(this.t, dt)
@@ -550,6 +589,36 @@ export class TwinEngine {
   }
   setViews(viewsMap = {}) { this.views = viewsMap || {}; this.markActive() }
   goView(key, instant = false) { const view = this.views?.[key]; if (!view) return; const position = view.pos || view.position; if (position && view.target) this.flyTo(position, view.target, instant ? 0 : 0.8); else if (view.box?.isBox3) { const box = view.box; this.fitObject({ ...view, isObject3D: false, box }, view.padFactor || 1.28) } else if (position) this.flyTo(position, view.lookAt || view.target || new THREE.Vector3(), instant ? 0 : 0.8) }
+  goTo(position, target, duration = 0.9) { this.flyTo(position, target, duration) }
+  runTourStep(step) {
+    if (this.disposed || !step) return false
+    if (step.camera?.pos && step.camera?.target) this.goTo(step.camera.pos, step.camera.target)
+    this.clearTourHighlight()
+    const wanted = (Array.isArray(step.highlight) ? step.highlight : [step.highlight]).filter(value => value != null).map(value => String(value).toLowerCase())
+    if (!wanted.length) return true
+    const matches = object => {
+      const data = object.userData || {}
+      return [object.name, data.name, data.introId, data.id, data.intro_id].some(value => value != null && wanted.some(key => String(value).toLowerCase().includes(key)))
+    }
+    const targets = []
+    this.root.traverse(object => { if (matches(object)) targets.push(object) })
+    const snapshots = [], seenMaterials = new Set()
+    for (const target of targets) target.traverse(object => { for (const material of (Array.isArray(object.material) ? object.material : [object.material])) {
+      if (!material || seenMaterials.has(material)) continue
+      seenMaterials.add(material)
+      if (material.emissive?.isColor) snapshots.push({ material, emissive: true, originalEmissive: material.emissive.clone(), originalIntensity: material.emissiveIntensity ?? 1, highlightColor: new THREE.Color(0x5eead4) })
+      else if (material.color?.isColor) snapshots.push({ material, emissive: false, originalColor: material.color.clone(), highlightColor: new THREE.Color(0x5eead4) })
+    } })
+    this._tourHighlight = snapshots; this.markActive(1300)
+    return targets.length > 0
+  }
+  clearTourHighlight() {
+    for (const item of this._tourHighlight || []) {
+      if (item.emissive) { item.material.emissive.copy(item.originalEmissive); item.material.emissiveIntensity = item.originalIntensity }
+      else item.material.color.copy(item.originalColor)
+    }
+    this._tourHighlight = null
+  }
   _toVector3(value) { if (value?.isVector3) return value.clone(); if (Array.isArray(value)) return new THREE.Vector3(value[0] || 0, value[1] || 0, value[2] || 0); return new THREE.Vector3(value?.x || 0, value?.y || 0, value?.z || 0) }
   flyTo(posVec, targetVec, dur = 0.7) { const pos = this._toVector3(posVec), target = this._toVector3(targetVec); if (dur <= 0) { this.camera.position.copy(pos); this.controls.target.copy(target); this.controls.update() } else { this.animations.push({ fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target, start: performance.now(), duration: dur * 1000 }); if (this.qualityMode === 'balanced') this._setRenderDpr(Math.min(this._devicePixelRatio, 1.15)) }; this.markActive(Math.max(1000, dur * 1000 + 100)) }
   fitObject(obj, padFactor = 1.28) { const box = obj?.isObject3D ? new THREE.Box3().setFromObject(obj) : obj?.box?.isBox3 ? obj.box : null; if (!box || box.isEmpty()) return; const sphere = box.getBoundingSphere(new THREE.Sphere()), dir = this.camera.position.clone().sub(this.controls.target); if (dir.lengthSq() < 1e-5) dir.set(1, 0.7, 1); dir.normalize(); const dist = Math.max(sphere.radius * padFactor / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)), 1); this.flyTo(sphere.center.clone().addScaledVector(dir, dist), sphere.center, 0.75) }
@@ -566,7 +635,7 @@ export class TwinEngine {
   setTick(fn, { continuous = true } = {}) { this.tick = typeof fn === 'function' ? fn : null; this.tickContinuous = continuous; this.markActive(this.tick && continuous ? 1e9 : 400) }
   refreshShadow() { if (this.lowGpu) return; this.renderer.shadowMap.needsUpdate = true; this.markActive() }
   dispose() {
-    if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); this.intersectionObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
+    if (this.disposed) return; this.clearTourHighlight(); if (window.__tw3dActiveTourHost === this._tourHost) delete window.__tw3dActiveTourHost; window.removeEventListener('sw:twin3d-theme', this._onThemeEvent); window.removeEventListener('sw:twin3d-tour', this._onTourEvent); this.disposed = true; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); this.intersectionObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
     this.controls.removeEventListener('change', this._wake); this.controls.removeEventListener('start', this._qualityBusy); this.controls.removeEventListener('end', this._qualityIdle); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('pointerdown', this._onPointerDown); this.renderer.domElement.removeEventListener('pointercancel', this._onPointerCancel); this.renderer.domElement.removeEventListener('click', this._onClick); this._pointerDown = null; this.labels.clear(); this.labels.el.remove()
     const release = () => {
     const geometries = new Set(), materials = new Set(), textures = new Set()
