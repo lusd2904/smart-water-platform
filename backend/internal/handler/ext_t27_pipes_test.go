@@ -29,6 +29,11 @@ func TestT27RoadRouteUsesRoadNetwork(t *testing.T) {
 	if route[0] != a || route[len(route)-1] != b {
 		t.Fatalf("route endpoints were not preserved: %#v", route)
 	}
+	for i := 0; i+1 < len(route); i++ {
+		if route[i] == route[i+1] {
+			t.Fatalf("duplicate consecutive vertex at %d: %+v", i, route[i])
+		}
+	}
 	for _, p := range route[1 : len(route)-1] {
 		if t27LakeContains(p.Lng, p.Lat) {
 			t.Fatalf("route enters mapped water at %+v", p)
@@ -370,12 +375,71 @@ func TestT27ProfilesDefaultSelectionAndStrictScope(t *testing.T) {
 		{fmt.Sprintf("/api/t27/profile/drainage?plantId=%d", p2), ""},
 		{fmt.Sprintf("/api/t27/profile/supply?pipeId=%d", foreignSupply.ID), ""},
 		{fmt.Sprintf("/api/t27/profile/supply?orgId=%d", orgs[1].ID), ""},
+		{fmt.Sprintf("/api/t27/profile/supply?regionId=%d", orgs[1].ID), ""},
 		{"/api/t27/profile/drainage", fmt.Sprint(orgs[1].ID)},
 	}
 	for _, check := range checks {
 		rec := call(check.path, p1, orgs[0].Path, check.header)
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("越权请求 %s X-Org-ID=%s 应为404，实际 %d: %s", check.path, check.header, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := call(fmt.Sprintf("/api/t27/profile/supply?regionId=%d", orgs[0].ID), p1, "/1/", ""); rec.Code != http.StatusOK {
+		t.Fatalf("同域 regionId 查询供水纵断面失败: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestT27SupplyNoZeroHopsAndUniqueNodes(t *testing.T) {
+	db := t27PipesTestDB(t)
+	p1, p2 := t27SeedDrainFixture(t, db)
+	var orgs []model.Org
+	db.Order("id").Find(&orgs)
+	sp1 := SupPlant{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "SP1", Name: "水厂甲", Lng: 120.59, Lat: 31.34}
+	sp2 := SupPlant{SupOrgRef: SupOrgRef{PlantID: p2, OrgPath: orgs[1].Path}, Code: "SP2", Name: "水厂乙", Lng: 120.77, Lat: 31.34}
+	if err := db.Create(&[]SupPlant{sp1, sp2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]SupDma{
+		{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "D1", Name: "同区DMA", SupPlant: sp1.ID, Lng: 120.64, Lat: 31.30},
+		{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "D2", Name: "同区DMA", SupPlant: sp1.ID, Lng: 120.70, Lat: 31.30},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]SupPumphouse{
+		{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "PH1", Name: "重名二供泵房", Lng: 120.64, Lat: 31.30},
+		{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "PH2", Name: "重名二供泵房", Lng: 120.75, Lat: 31.30},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := t27BuildSupply(db); err != nil {
+		t.Fatal(err)
+	}
+	var pipes []SupPipe
+	if err := db.Find(&pipes).Error; err != nil || len(pipes) == 0 {
+		t.Fatalf("expected built supply pipes, err=%v len=%d", err, len(pipes))
+	}
+	seenNode := map[string][2]float64{}
+	for _, pipe := range pipes {
+		var pts [][2]float64
+		if err := json.Unmarshal([]byte(pipe.PathJSON), &pts); err != nil || len(pts) < 2 {
+			t.Fatalf("invalid pipe %s path: %v", pipe.Code, err)
+		}
+		for i := 0; i+1 < len(pts); i++ {
+			if d := t27RoadDistance(t27RoadPoint{pts[i][0], pts[i][1]}, t27RoadPoint{pts[i+1][0], pts[i+1][1]}); d < 0.01 {
+				t.Fatalf("pipe %s has zero hop at %d: %+v -> %+v", pipe.Code, i, pts[i], pts[i+1])
+			}
+		}
+		for _, pair := range []struct {
+			k  string
+			pt [2]float64
+		}{{pipe.FromNode, pts[0]}, {pipe.ToNode, pts[len(pts)-1]}} {
+			if prev, ok := seenNode[fmt.Sprintf("%d:%s", pipe.SupPlantID, pair.k)]; ok {
+				if d := t27RoadDistance(t27RoadPoint{prev[0], prev[1]}, t27RoadPoint{pair.pt[0], pair.pt[1]}); d > 2 {
+					t.Fatalf("discontinuous node %s on plant %d: dist=%.2f", pair.k, pipe.SupPlantID, d)
+				}
+			} else {
+				seenNode[fmt.Sprintf("%d:%s", pipe.SupPlantID, pair.k)] = pair.pt
+			}
 		}
 	}
 }

@@ -427,5 +427,13 @@ func (h *H) t27ChainTrace(c *gin.Context) {
 	case "levee":
 		addNode(&ups, "outfall", "河湖排口", "/drainage/outfall", 0)
 	}
-	resp.OK(c, gin.H{"source": "database", "entity": e, "upstream": ups, "downstream": downs, "actions": []gin.H{{"name": "关联预警", "route": "/biz/work/alarms"}, {"name": "处置工单", "route": "/biz/order/workorders"}}})
+	nodes := make([]gin.H, 0, 1+len(ups)+len(downs))
+	nodes = append(nodes, gin.H{"entityType": e.Type, "entityId": e.ID, "name": e.Name, "route": e.Route, "direction": "self"})
+	for _, u := range ups {
+		nodes = append(nodes, gin.H{"entityType": u["entityType"], "entityId": u["entityId"], "name": u["name"], "route": u["route"], "direction": "upstream"})
+	}
+	for _, d := range downs {
+		nodes = append(nodes, gin.H{"entityType": d["entityType"], "entityId": d["entityId"], "name": d["name"], "route": d["route"], "direction": "downstream"})
+	}
+	resp.OK(c, gin.H{"source": "database", "entity": e, "nodes": nodes, "upstream": ups, "downstream": downs, "actions": []gin.H{{"name": "关联预警", "route": "/biz/work/alarms"}, {"name": "处置工单", "route": "/biz/order/workorders"}}})
 }

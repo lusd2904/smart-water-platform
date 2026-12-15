@@ -101,6 +101,12 @@ func TestT27ValveIsolationPrimaryMinimumCut(t *testing.T) {
 	if data["source"] != "graph_isolation_model" {
 		t.Fatalf("source=%v", data["source"])
 	}
+	if valves, ok := data["valves"].([]any); !ok || len(valves) != 2 {
+		t.Fatalf("valves contract=%#v", data["valves"])
+	}
+	if aff, ok := data["affected"].(map[string]any); !ok || aff["pipeCount"] != float64(2) {
+		t.Fatalf("affected contract=%#v", data["affected"])
+	}
 }
 
 func TestT27ValveIsolationFaultExpansion(t *testing.T) {
@@ -189,6 +195,7 @@ func TestT27ValveIsolationRejectsForeignPlantAndOrgHeader(t *testing.T) {
 	}{
 		{name: "foreign pipe", path: "/api/t27/supply/valve-isolation?pipeId=" + strconv.FormatUint(uint64(foreign.ID), 10)},
 		{name: "foreign plant", path: "/api/t27/supply/valve-isolation?plantId=2"},
+		{name: "foreign region", path: "/api/t27/supply/valve-isolation?regionId=3"},
 		{name: "foreign org header", path: "/api/t27/supply/valve-isolation?pipeId=1", headers: map[string]string{"X-Org-ID": "99"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

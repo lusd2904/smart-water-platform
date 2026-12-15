@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	mw "swplatform/internal/middleware"
+	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
@@ -61,11 +62,30 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 		}
 		requestedPlantID = uint(plantID)
 	}
+	var requestedOrgPath string
+	for _, key := range []string{"orgId", "regionId"} {
+		if raw := strings.TrimSpace(c.Query(key)); raw != "" {
+			orgID, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil || orgID == 0 {
+				resp.Fail(c, 400, key+" 参数错误")
+				return
+			}
+			var org model.Org
+			if !h.DB.Migrator().HasTable(&model.Org{}) || h.DB.First(&org, uint(orgID)).Error != nil || !t27OrgPathWithin(org.Path, sc.Org.Path) {
+				resp.Fail(c, 403, "无权访问该组织")
+				return
+			}
+			requestedOrgPath = org.Path
+		}
+	}
 	var target SupPipe
 	if id64 == 0 {
 		query := t27VisiblePipes(h.DB, sc)
 		if requestedPlantID != 0 {
 			query = query.Where("plant_id = ?", requestedPlantID)
+		}
+		if requestedOrgPath != "" {
+			query = query.Where("org_path LIKE ?", t27OrgPathPrefix(requestedOrgPath))
 		}
 		if query.Order("id").First(&target).Error != nil {
 			resp.Fail(c, 404, "供水管段不存在")
@@ -75,7 +95,9 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 		resp.Fail(c, 404, "供水管段不存在")
 		return
 	}
-	if !t27OrgPathWithin(target.OrgPath, sc.Org.Path) || !t27HasPlant(sc.PlantIDs, target.PlantID) || (requestedPlantID != 0 && target.PlantID != requestedPlantID) {
+	if !t27OrgPathWithin(target.OrgPath, sc.Org.Path) || !t27HasPlant(sc.PlantIDs, target.PlantID) ||
+		(requestedPlantID != 0 && target.PlantID != requestedPlantID) ||
+		(requestedOrgPath != "" && !t27OrgPathWithin(target.OrgPath, requestedOrgPath)) {
 		resp.Fail(c, 403, "无权访问该供水管段")
 		return
 	}
@@ -112,6 +134,7 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 		expansion = t27AdjacentValves(target, pipes, valvesByPipe)
 	}
 	primary, expansion = t27UniqueValves(primary), t27UniqueValves(expansion)
+	allValves := t27UniqueValves(append(append([]t27ValveViewData(nil), primary...), expansion...))
 	dmaIDs := map[uint]bool{}
 	if target.DmaID != 0 {
 		dmaIDs[target.DmaID] = true
@@ -148,7 +171,12 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 	if feasible {
 		recommendation = "建议先关闭一级阀门并核验环网压力，必要时按备选阀门扩大关阀后实施双路转供。"
 	}
-	resp.OK(c, gin.H{"pipeId": target.ID, "primaryValves": primary, "expansionValves": expansion, "affectedPipeCount": affected, "affectedDmas": dmas, "estimatedHouseholds": households, "twoSupplyTransferFeasible": feasible, "recommendation": recommendation, "source": "graph_isolation_model"})
+	resp.OK(c, gin.H{
+		"pipeId": target.ID, "primaryValves": primary, "expansionValves": expansion, "valves": allValves,
+		"affectedPipeCount": affected, "affectedDmas": dmas, "estimatedHouseholds": households,
+		"affected":                  gin.H{"pipeCount": affected, "dmas": dmas, "estimatedHouseholds": households},
+		"twoSupplyTransferFeasible": feasible, "recommendation": recommendation, "source": "graph_isolation_model",
+	})
 }
 
 func t27VisiblePipes(db *gorm.DB, sc *mw.Scope) *gorm.DB {

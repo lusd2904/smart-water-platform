@@ -49,3 +49,25 @@ func TestSupplyAudit1GB5749LabStateAndScope(t *testing.T) {
 		t.Fatalf("PlantIDs 范围外水厂不应返回数据: status=%d body=%v", code, denied)
 	}
 }
+
+func TestSupplyNetworkQueryScopeFilter(t *testing.T) {
+	db := supT25TestDB(t)
+	r := supT25TestRouter(db, []uint{1, 2})
+	code, allBody := supReqJSON(t, r, http.MethodGet, "/api/supply/t25/network", nil)
+	if code != http.StatusOK {
+		t.Fatalf("status=%d body=%v", code, allBody)
+	}
+	code, oneBody := supReqJSON(t, r, http.MethodGet, "/api/supply/t25/network?plantId=1", nil)
+	if code != http.StatusOK {
+		t.Fatalf("plantId=1 status=%d body=%v", code, oneBody)
+	}
+	allPipes := allBody["data"].(map[string]any)["pipes"].([]any)
+	onePipes := oneBody["data"].(map[string]any)["pipes"].([]any)
+	if len(allPipes) <= len(onePipes) || len(onePipes) == 0 {
+		t.Fatalf("expected plantId=1 to filter pipes: all=%d one=%d", len(allPipes), len(onePipes))
+	}
+	code, denied := supReqJSON(t, r, http.MethodGet, "/api/supply/t25/network?plantId=99", nil)
+	if code != http.StatusForbidden || denied["code"] == float64(0) {
+		t.Fatalf("expected 403 for foreign plantId, got %d body=%v", code, denied)
+	}
+}

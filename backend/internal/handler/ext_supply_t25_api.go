@@ -7,14 +7,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	mw "swplatform/internal/middleware"
+	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func supAuditDataMeta(product, note string) gin.H {
@@ -510,7 +514,52 @@ func (h *H) supT25LeakCjj92(c *gin.Context) {
 
 // 6. GET /supply/t25/network：S06/X48 连贯三维供水管网 + 阀门 + 大口径监测点 + 压力分区合格率
 func (h *H) supT25Network(c *gin.Context) {
-	sc := supPlantScope(c)
+	ctxScope := mw.Get(c)
+	if ctxScope.Org.Path != "" && t27RequestOrgMismatch(c, ctxScope) {
+		resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+		return
+	}
+	plantIDs := append([]uint(nil), ctxScope.PlantIDs...)
+	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || id == 0 {
+			resp.Fail(c, http.StatusBadRequest, "plantId 参数错误")
+			return
+		}
+		if !t27HasPlant(plantIDs, uint(id)) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该厂站")
+			return
+		}
+		plantIDs = []uint{uint(id)}
+	}
+	for _, key := range []string{"orgId", "regionId"} {
+		if raw := strings.TrimSpace(c.Query(key)); raw != "" {
+			id, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil || id == 0 {
+				resp.Fail(c, http.StatusBadRequest, key+" 参数错误")
+				return
+			}
+			var org model.Org
+			if ctxScope.Org.Path == "" || !h.DB.Migrator().HasTable(&model.Org{}) || h.DB.First(&org, uint(id)).Error != nil || !t27OrgPathWithin(org.Path, ctxScope.Org.Path) {
+				resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+				return
+			}
+			var scoped []uint
+			if len(plantIDs) > 0 && h.DB.Migrator().HasTable(&model.Plant{}) {
+				if err := h.DB.Model(&model.Plant{}).Joins("JOIN orgs ON orgs.id = plants.org_id").Where("plants.id IN ? AND orgs.path LIKE ?", plantIDs, t27OrgPathPrefix(org.Path)).Pluck("plants.id", &scoped).Error; err != nil {
+					resp.Fail(c, http.StatusInternalServerError, "查询组织范围失败")
+					return
+				}
+			}
+			plantIDs = scoped
+		}
+	}
+	sc := func(db *gorm.DB) *gorm.DB {
+		if len(plantIDs) == 0 {
+			return db.Where("1 = 0")
+		}
+		return db.Where("plant_id IN ?", plantIDs)
+	}
 	var pipes []SupPipe
 	h.DB.Scopes(sc).Order("id").Find(&pipes)
 	var valves []SupValve

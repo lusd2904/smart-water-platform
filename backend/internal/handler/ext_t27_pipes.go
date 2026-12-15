@@ -14,7 +14,7 @@ import (
 	"swplatform/pkg/resp"
 )
 
-const t27MigrationKey = "t27_real_municipal_pipes_v2"
+const t27MigrationKey = "t27_real_municipal_pipes_v3"
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
@@ -106,18 +106,22 @@ func t27BuildSupply(tx *gorm.DB) error {
 		for j, p := range rp {
 			path[j] = [2]float64{p.Lng, p.Lat}
 		}
-		add := func(name string, dma uint, org string) {
+		add := func(name, nodeName, org string, dma uint) {
 			bb, _ := json.Marshal(path)
 			l := 0.0
 			for j := 1; j < len(path); j++ {
 				l += t27RoadDistance(t27RoadPoint{path[j-1][0], path[j-1][1]}, t27RoadPoint{path[j][0], path[j][1]})
 			}
-			pipes = append(pipes, SupPipe{Code: fmt.Sprintf("T27-B%04d", i+1), Name: name, SupOrgRef: SupOrgRef{PlantID: pl.PlantID, OrgPath: org}, SupPlantID: pl.ID, DmaID: dma, PressZone: "中压区", Diameter: 300, LengthM: l, BuiltYear: 2018, FromNode: name, ToNode: pl.Name, FlowM3h: 90, PressMPa: .28, VelocityMs: .35, PathJSON: string(bb)})
+			pipes = append(pipes, SupPipe{Code: fmt.Sprintf("T27-B%04d", i+1), Name: name, SupOrgRef: SupOrgRef{PlantID: pl.PlantID, OrgPath: org}, SupPlantID: pl.ID, DmaID: dma, PressZone: "中压区", Diameter: 300, LengthM: l, BuiltYear: 2018, FromNode: t27NodeLabel(nodeName, dma), ToNode: pl.Name, FlowM3h: 90, PressMPa: .28, VelocityMs: .35, PathJSON: string(bb)})
 		}
-		add(d.Name, d.ID, d.OrgPath)
+		orgPath := pl.OrgPath
+		if orgPath == "" {
+			orgPath = d.OrgPath
+		}
+		add(d.Name, d.Name, orgPath, d.ID)
 	}
 	for i, p := range pumps {
-		pl := assets[i%len(assets)]
+		pl := findSupPlantByPlantID(assets, p.PlantID, i)
 		rp := t27RoadRoute(t27RoadPoint{p.Lng, p.Lat}, t27RoadPoint{pl.Lng, pl.Lat})
 		if len(rp) < 2 || !t27RouteClear(rp) {
 			continue
@@ -132,7 +136,11 @@ func t27BuildSupply(tx *gorm.DB) error {
 			}
 		}
 		path, _ := json.Marshal(pathPts)
-		pipes = append(pipes, SupPipe{Code: fmt.Sprintf("T27-P%04d", i+1), Name: p.Name, SupOrgRef: SupOrgRef{PlantID: pl.PlantID, OrgPath: p.OrgPath}, SupPlantID: pl.ID, PressZone: "低压区", Diameter: 200, LengthM: l, BuiltYear: 2018, FromNode: p.Name, ToNode: pl.Name, FlowM3h: 25, PressMPa: .24, VelocityMs: .22, PathJSON: string(path)})
+		orgPath := pl.OrgPath
+		if orgPath == "" {
+			orgPath = p.OrgPath
+		}
+		pipes = append(pipes, SupPipe{Code: fmt.Sprintf("T27-P%04d", i+1), Name: p.Name, SupOrgRef: SupOrgRef{PlantID: pl.PlantID, OrgPath: orgPath}, SupPlantID: pl.ID, PressZone: "低压区", Diameter: 200, LengthM: l, BuiltYear: 2018, FromNode: t27NodeLabel(p.Name, p.ID), ToNode: pl.Name, FlowM3h: 25, PressMPa: .24, VelocityMs: .22, PathJSON: string(path)})
 	}
 	if len(pipes) > 0 {
 		if err := tx.CreateInBatches(&pipes, 300).Error; err != nil {
@@ -424,13 +432,20 @@ func t27DensifyRoute(route []t27RoadPoint, maxM float64) []t27RoadPoint {
 	out := []t27RoadPoint{route[0]}
 	for i := 0; i+1 < len(route); i++ {
 		a, b := route[i], route[i+1]
-		n := int(math.Ceil(t27RoadDistance(a, b) / maxM))
+		dist := t27RoadDistance(a, b)
+		if dist < 0.05 {
+			continue
+		}
+		n := int(math.Ceil(dist / maxM))
 		if n < 1 {
 			n = 1
 		}
 		for j := 1; j <= n; j++ {
 			f := float64(j) / float64(n)
 			p := t27RoadPoint{a.Lng + (b.Lng-a.Lng)*f, a.Lat + (b.Lat-a.Lat)*f}
+			if t27RoadDistance(out[len(out)-1], p) < 0.05 {
+				continue
+			}
 			out = append(out, p)
 		}
 	}
@@ -503,6 +518,33 @@ func findSupPlant(xs []SupPlant, id uint) SupPlant {
 	return SupPlant{}
 }
 
+func findSupPlantByPlantID(xs []SupPlant, plantID uint, fallbackIdx int) SupPlant {
+	if plantID != 0 {
+		for _, x := range xs {
+			if x.PlantID == plantID {
+				return x
+			}
+		}
+	}
+	if len(xs) > 0 {
+		return xs[fallbackIdx%len(xs)]
+	}
+	return SupPlant{}
+}
+
+func t27NodeLabel(name string, id uint) string {
+	suffix := fmt.Sprintf("#%d", id)
+	runes := []rune(strings.TrimSpace(name))
+	maxBase := 48 - len([]rune(suffix))
+	if maxBase < 0 {
+		maxBase = 0
+	}
+	if len(runes) > maxBase {
+		runes = runes[:maxBase]
+	}
+	return string(runes) + suffix
+}
+
 func t27ProfilePlantScope(h *H, c *gin.Context) ([]uint, bool) {
 	sc := mw.Get(c)
 	ids := append([]uint(nil), sc.PlantIDs...)
@@ -524,6 +566,9 @@ func t27ProfilePlantScope(h *H, c *gin.Context) ([]uint, bool) {
 	}
 	orgRequests := []string{}
 	if raw := c.Query("orgId"); raw != "" {
+		orgRequests = append(orgRequests, raw)
+	}
+	if raw := c.Query("regionId"); raw != "" {
 		orgRequests = append(orgRequests, raw)
 	}
 	if raw := c.GetHeader("X-Org-ID"); raw != "" {

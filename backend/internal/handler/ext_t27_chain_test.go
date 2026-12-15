@@ -92,6 +92,7 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 	var traceWrap struct {
 		Data struct {
 			Source string           `json:"source"`
+			Nodes  []map[string]any `json:"nodes"`
 			Entity map[string]any   `json:"entity"`
 			Up     []map[string]any `json:"upstream"`
 			Down   []map[string]any `json:"downstream"`
@@ -101,8 +102,8 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 		t.Fatalf("trace status %d: %s", r.Code, r.Body.String())
 	}
 	trace := traceWrap.Data
-	if trace.Source == "" {
-		t.Fatalf("trace source missing: %#v", trace)
+	if trace.Source == "" || len(trace.Nodes) != 3 {
+		t.Fatalf("trace contract missing: %#v", trace)
 	}
 	if len(trace.Up) != 1 || trace.Up[0]["entityType"] != "source" || len(trace.Down) != 1 || trace.Down[0]["entityType"] != "dma" {
 		t.Fatalf("unexpected trace %#v", trace)

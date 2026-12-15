@@ -236,7 +236,7 @@ func (h *H) t27NrwAudit(c *gin.Context) {
 	}
 	resp.OK(c, gin.H{
 		"date": day.Format("2006-01-02"), "unit": "m³/d", "dmas": rows, "dispatchPriority": queue,
-		"source": gin.H{"registeredSupplyM3d": "estimated_dma_model", "legalBilledM3d": "estimated_dma_model", "balance": "estimated_iwa_balance", "physicalLossM3d": "estimated_mnf_net_flow_capped_to_balance"},
+		"source": gin.H{"type": "estimated_iwa_balance", "registeredSupplyM3d": "estimated_dma_model", "legalBilledM3d": "estimated_dma_model", "balance": "estimated_iwa_balance", "physicalLossM3d": "estimated_mnf_net_flow_capped_to_balance"},
 		"balance": gin.H{"registeredSupplyM3d": supR(totalSupply, 1), "legalBilledM3d": supR(totalBilled, 1),
 			"freePublicM3d": supR(totalFreeRegistered, 1), "apparentLossM3d": supR(totalApparent, 1),
 			"freeUnmeteredM3d": supR(totalFreeUnmetered, 1), "physicalLossM3d": supR(totalPhysical, 1), "closureDiffM3d": supR(totalGap, 1),

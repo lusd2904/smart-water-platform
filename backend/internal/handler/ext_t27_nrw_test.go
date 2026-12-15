@@ -99,7 +99,7 @@ func TestT27NrwBalanceAndOrgScope(t *testing.T) {
 		t.Fatalf("unexpected response: status=%d body=%v", code, body)
 	}
 	data := body["data"].(map[string]any)
-	if source, ok := data["source"].(map[string]any); !ok || source["balance"] == nil {
+	if source, ok := data["source"].(map[string]any); !ok || source["balance"] == nil || source["type"] != "estimated_iwa_balance" {
 		t.Fatalf("missing top-level source contract: %v", data["source"])
 	}
 	rows := data["dmas"].([]any)

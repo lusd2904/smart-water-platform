@@ -3069,10 +3069,10 @@ func t27RoadRoute(from, to t27RoadPoint) []t27RoadPoint {
 	for i := len(rev) - 1; i >= 0; i-- {
 		push(rev[i])
 	}
-	if t27SegmentClear(from, out[0]) {
+	if len(out) > 0 && t27RoadDistance(from, out[0]) >= 0.1 && t27SegmentClear(from, out[0]) {
 		out = append([]t27RoadPoint{from}, out...)
 	}
-	if t27SegmentClear(out[len(out)-1], to) {
+	if len(out) > 0 && t27RoadDistance(out[len(out)-1], to) >= 0.1 && t27SegmentClear(out[len(out)-1], to) {
 		push(to)
 	}
 	return out
