@@ -1,9 +1,9 @@
-// IFAS / MBBR 生物池：AAO 多廊道池型 + 好氧区投加悬浮填料（K5 型生物载体），出口设不锈钢拦截筛网
-// 结构参考：AnoxKaldnes MBBR（悬浮载体 + 出口筛网 + 曝气格栅）、GB 50014-2021 MBBR 条文（填充率≤2/3、投加区设拦截筛网）
+// IFAS / MBBR 生物池：AAO 多廊道池型 + 厌氧/缺氧/好氧生物流化隔墙（45°倒角压顶、流化导流板、防倒流预截留格栅）
+// + 好氧区大量悬浮翻滚 K5 多孔生物填料（InstancedMesh）+ 好氧末段不锈钢楔形丝拦截筛网与检修平台黄色护栏
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { buildBioTank, canvasTex, uvBox, rng } from './aao_tank.js'
-import { P } from '../core/palette.js'
+import { buildBioTank, canvasTex, uvBox, rng, walkway, railing, railingBroken, valve, pipeRun } from './aao_tank.js'
+import { C, P } from '../core/palette.js'
 
 export const meta = {
   type: 'ifas_tank',
@@ -18,96 +18,215 @@ export const meta = {
   size: { w: 56, d: 32, h: 7.4 },
 }
 
-let _sieveTex
+let _sieveTex, _carrierTex
 function sieveMat() {
   if (!_sieveTex) {
-    _sieveTex = canvasTex(64, 64, (g, w, h) => {
-      g.clearRect(0, 0, w, h); g.fillStyle = '#ffffff'
-      for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3, h)
-      for (let y = 0; y < h; y += 16) g.fillRect(0, y, w, 2)
+    _sieveTex = canvasTex(128, 128, (g, w, h) => {
+      g.clearRect(0, 0, w, h)
+      // 不锈钢楔形条缝筛网（密集竖向楔形丝 + 横向支撑筋）
+      g.fillStyle = '#e2ecf5'
+      for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3.5, h)
+      g.fillStyle = '#9aaaba'
+      for (let y = 0; y < h; y += 24) g.fillRect(0, y, w, 3)
     })
   }
-  return new THREE.MeshStandardMaterial({ color: P.stainless, map: _sieveTex, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.8, roughness: 0.3 })
+  return new THREE.MeshStandardMaterial({ color: P.stainless, map: _sieveTex, alphaTest: 0.4, side: THREE.DoubleSide, metalness: 0.72, roughness: 0.3 })
+}
+
+function carrierTex() {
+  if (!_carrierTex) {
+    const R = rng(37)
+    _carrierTex = canvasTex(64, 64, (g, w, h) => {
+      g.fillStyle = C.media; g.fillRect(0, 0, w, h)
+      // 挂膜生物膜浅褐斑纹质感
+      for (let i = 0; i < 90; i++) {
+        g.fillStyle = `rgba(128,98,62,${(0.12 + R() * 0.25).toFixed(2)})`
+        g.beginPath(); g.arc(R() * w, R() * h, 2 + R() * 5, 0, Math.PI * 2); g.fill()
+      }
+      g.fillStyle = 'rgba(245,240,220,0.4)'; g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6)
+    })
+  }
+  return _carrierTex
+}
+
+// 45° 倒角混凝土压顶（合入 pb，0 额外 draw call）
+function chamferCoping(pb, len, w, h, x, y, z, axis, mat, ch = 0.06, tile = 2.5) {
+  const s = new THREE.Shape(), hw = w / 2
+  s.moveTo(-hw, 0); s.lineTo(hw, 0)
+  s.lineTo(hw, Math.max(0.02, h - ch)); s.lineTo(hw - ch, h)
+  s.lineTo(-hw + ch, h); s.lineTo(-hw, Math.max(0.02, h - ch))
+  s.closePath()
+  const g = new THREE.ExtrudeGeometry(s, { depth: len, bevelEnabled: false, steps: 1 })
+  g.translate(0, 0, -len / 2)
+  const uv = g.attributes.uv
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile)
+  pb.add(g, mat, x, y, z, 0, axis === 'x' ? Math.PI / 2 : 0, 0)
+}
+
+// K5 多孔十字筋环形生物填料几何（合并为单一几何用于 InstancedMesh）
+function makeCarrierGeo() {
+  const parts = [
+    new THREE.CylinderGeometry(0.165, 0.165, 0.105, 10, 1, true),
+    new THREE.CylinderGeometry(0.048, 0.048, 0.105, 8),
+    new THREE.BoxGeometry(0.31, 0.09, 0.024),
+    new THREE.BoxGeometry(0.024, 0.09, 0.31),
+  ]
+  return mergeAll(parts.map(g => g.toNonIndexed()))
 }
 
 export function build(opts = {}) {
-  let carriers, CD, sk
+  let sk, carriers, curStorm = 0
   const cfg = {
     type: meta.type, W: meta.size.w, D: meta.size.d, size: meta.size,
-    fAna: 0.12, fAnox: 0.24, bubbles: 1300, dropStep: 5, foamK: 0.35, boilN: 120,
+    fAna: 0.12, fAnox: 0.24, bubbles: 1450, dropStep: 5, foamK: 0.38, boilN: 160,
     zoneColors: { ana: P.bioDeep, anox: P.bio, aer: P.bioLight },
     signs: ['厌氧区', '缺氧区', '好氧区 · IFAS 悬浮填料'],
-    extra: ({ group, pb, mats, equip, laneZ, laneW, xT1, xB, aerX0, aerX1, WY, HT, NL, tI }) => {
-      // ---------- 拦截筛网（好氧区出口，竖向平板筛 + 不锈钢框；兼带水平圆筒筛） ----------
+    extra: ({ group, pb, mats, equip, laneZ, laneW, lz0, lz1, xT0, xT1, xA, xB, aerX0, WY, HT, NL, tI, zIn, W }) => {
+      const xs = xT1 - tI / 2 - 1.55
+
+      // ---------- 1. 厌氧 / 缺氧 / 好氧生物流化隔墙细化（合入 pb，0 额外 draw call） ----------
+      // 池壁倒角压顶 + 外墙扶壁柱
+      for (const s of [-1, 1]) {
+        chamferCoping(pb, W + 0.4, 1.36, 0.14, 0, HT + 0.14, s * (zIn + 0.15), 'x', mats.concTop, 0.05)
+        for (let x = -W / 2 + 2.5; x <= W / 2 - 2.5; x += 6.4) {
+          pb.add(uvBox(0.42, HT - 0.15, 0.26, 2), mats.conc, x, (HT - 0.15) / 2, s * (zIn + 0.36))
+        }
+      }
+      for (const x of [xA, xB]) {
+        chamferCoping(pb, 2 * zIn - 0.6, tI + 0.18, 0.12, x, HT, 0, 'z', mats.concTop, 0.045)
+      }
+      // 各廊道分区隔墙过水孔框 + 流化导流斜板 + 防填料倒流格栅
+      for (let i = 0; i < NL; i++) {
+        const z = laneZ[i]
+        // 厌氧→缺氧（xA）过水导流窗口框架
+        pb.boxC(tI + 0.18, 1.35, laneW * 0.48, xA, WY - 1.2, z, mats.ss)
+        pb.boxC(0.08, 1.5, 0.12, xA + 0.25, WY - 1.2, z, mats.ss)
+        // 缺氧→好氧（xB）过水口 + 防填料回流粗格栅框 + 好氧流化折流斜板（引导悬浮填料形成螺旋环流）
+        pb.boxC(tI + 0.18, 1.45, laneW * 0.56, xB, WY - 1.1, z, mats.ss)
+        for (let k = -2; k <= 2; k++) {
+          pb.boxC(0.04, 1.35, 0.05, xB - 0.22, WY - 1.1, z + k * (laneW * 0.1), mats.ss)
+        }
+        // 流化导流斜板（好氧区首端，将进水斜向下导流至微孔曝气区）
+        pb.add(new THREE.BoxGeometry(0.06, 1.8, laneW - 0.3), mats.ss, xB + 0.55, WY - 1.1, z, 0, 0, 0.42)
+        // 好氧廊道池底两侧流化导角（防止填料堆积死角）
+        for (const s of [-1, 1]) {
+          pb.add(new THREE.BoxGeometry(xs - aerX0, 0.35, 0.35), mats.conc, (aerX0 + xs) / 2, 0.15, z + s * (laneW / 2 - 0.18), Math.PI / 4, 0, 0)
+        }
+      }
+
+      // ---------- 2. 好氧末段不锈钢拦截筛网（竖向楔形丝平板筛 + 水平圆筒筛 + 空气刀冲洗） ----------
       const sm = sieveMat()
-      const xs = xT1 - tI / 2 - 1.4
       const sieveGroup = new THREE.Group(); sieveGroup.name = 'media-sieves'
       const geos = []
       for (let i = 0; i < NL; i++) {
-        const g = new THREE.PlaneGeometry(laneW - 0.1, WY + 0.4), uv = g.attributes.uv
-        for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * laneW / 0.5, uv.getY(k) * (WY + 0.4) / 0.5)
+        const g = new THREE.PlaneGeometry(laneW - 0.12, WY + 0.4), uv = g.attributes.uv
+        for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * laneW / 0.65, uv.getY(k) * (WY + 0.4) / 0.65)
         g.rotateY(Math.PI / 2); g.translate(xs, (WY + 0.4) / 2, laneZ[i]); geos.push(g)
-        // 框架
-        for (const zz of [laneZ[i] - laneW / 2 + 0.06, laneZ[i] + laneW / 2 - 0.06]) pb.boxC(0.14, WY + 0.6, 0.12, xs, (WY + 0.6) / 2, zz, mats.ss)
-        for (const yy of [0.3, WY * 0.5, WY + 0.45]) pb.boxC(0.12, 0.12, laneW - 0.1, xs, yy, laneZ[i], mats.ss)
-        for (let k = 1; k < 4; k++) pb.boxC(0.08, WY + 0.4, 0.08, xs, (WY + 0.4) / 2, laneZ[i] - laneW / 2 + k * laneW / 4, mats.ss)
-        // 圆筒筛（穿堰墙，轴向 X）
-        for (const dz of [-laneW * 0.25, laneW * 0.25]) {
-          const c = new THREE.CylinderGeometry(0.42, 0.42, 1.2, 18, 1, true), cu = c.attributes.uv
-          for (let k = 0; k < cu.count; k++) cu.setXY(k, cu.getX(k) * 6, cu.getY(k) * 2.5)
-          c.rotateZ(Math.PI / 2); c.translate(xs + 0.65, WY - 1.5, laneZ[i] + dz); geos.push(c)
-          pb.add(new THREE.CylinderGeometry(0.45, 0.45, 0.06, 18), mats.ss, xs + 1.25, WY - 1.5, laneZ[i] + dz, 0, 0, Math.PI / 2)
+
+        // 不锈钢重型筛框、竖向立筋、顶部吊耳与池壁导槽（合入 pb）
+        for (const zz of [lz0(i) + 0.07, lz1(i) - 0.07]) {
+          pb.boxC(0.16, WY + 0.75, 0.14, xs, (WY + 0.75) / 2, zz, mats.ss)
+          pb.boxC(0.1, HT, 0.08, xs, HT / 2, zz, mats.ss)
         }
-        // 筛网冲洗空气管（air knife）
-        pb.add(new THREE.CylinderGeometry(0.05, 0.05, laneW - 0.4, 8), mats.ss, xs - 0.25, 0.4, laneZ[i], Math.PI / 2, 0, 0)
-        pb.add(new THREE.CylinderGeometry(0.05, 0.05, HT - 0.4, 8), mats.air, xs - 0.25, HT / 2 + 0.2, laneZ[i] - laneW / 2 + 0.3)
+        for (const yy of [0.3, WY * 0.48, WY + 0.45]) pb.boxC(0.14, 0.12, laneW - 0.08, xs, yy, laneZ[i], mats.ss)
+        for (let k = 1; k < 4; k++) pb.boxC(0.08, WY + 0.45, 0.08, xs, (WY + 0.45) / 2, lz0(i) + k * laneW / 4, mats.ss)
+        for (const dz of [-laneW * 0.26, laneW * 0.26]) {
+          pb.add(new THREE.TorusGeometry(0.1, 0.025, 6, 12), mats.ss, xs, WY + 0.62, laneZ[i] + dz, 0, Math.PI / 2, 0)
+          // 水平圆筒筛（穿入末端出水区，带加强箍环与端盲板）
+          const c = new THREE.CylinderGeometry(0.42, 0.42, 1.25, 18, 1, true), cu = c.attributes.uv
+          for (let k = 0; k < cu.count; k++) cu.setXY(k, cu.getX(k) * 6, cu.getY(k) * 2.5)
+          c.rotateZ(Math.PI / 2); c.translate(xs + 0.68, WY - 1.45, laneZ[i] + dz); geos.push(c)
+          pb.add(new THREE.CylinderGeometry(0.45, 0.45, 0.07, 18), mats.ss, xs + 1.3, WY - 1.45, laneZ[i] + dz, 0, 0, Math.PI / 2)
+          pb.add(new THREE.TorusGeometry(0.43, 0.026, 6, 18), mats.ss, xs + 0.7, WY - 1.45, laneZ[i] + dz, 0, Math.PI / 2, 0)
+        }
+        // 筛网底部空气刀（Air Knife）反吹扫管 + 上引阀门
+        pb.add(new THREE.CylinderGeometry(0.055, 0.055, laneW - 0.36, 8), mats.ss, xs - 0.28, 0.42, laneZ[i], Math.PI / 2, 0, 0)
+        pipeRun(pb, [[xs - 0.28, 0.42, lz0(i) + 0.28], [xs - 0.28, HT + 0.45, lz0(i) + 0.28], [xs - 0.72, HT + 0.45, lz0(i) + 0.28]], 0.05, mats.air, { flanges: false })
+        valve(pb, new THREE.Vector3(xs - 0.28, HT + 0.45, lz0(i) + 0.28), new THREE.Vector3(1, 0, 0), 0.07, mats, false)
       }
-      const geo = geos.map(g => g.toNonIndexed())
-      const merged = new THREE.Mesh(mergeAll(geo), sm)
+      const merged = new THREE.Mesh(mergeAll(geos.map(g => g.toNonIndexed())), sm)
       merged.castShadow = true
       sieveGroup.add(merged); group.add(sieveGroup)
       equip.push({ key: 'media-sieve', category: '格栅机', object: sieveGroup, label: '填料拦截筛网' })
-      // 填料投加口 / 观察平台（好氧区首端）
-      for (let i = 0; i < NL; i += 3) pb.add(uvBox(0.9, 0.9, 0.9, 1), mats.pvc, xB + 2.2, HT, laneZ[i] + (i === 0 ? laneW / 2 - 0.9 : -laneW / 2 + 0.9))
 
-      // ---------- 悬浮填料（InstancedMesh：随曝气翻滚循环） ----------
-      const R = rng(23), N = 4200
-      const cg = new THREE.CylinderGeometry(0.16, 0.16, 0.1, 10)
-      const cm = new THREE.MeshStandardMaterial({ color: P.media, roughness: 0.55, metalness: 0, emissive: P.mediaGlow, emissiveIntensity: 0.25 })
+      // ---------- 3. 好氧末段筛网检修平台与黄色安全护栏（全长横跨 4 条廊道，合入 pb = 0 额外 draw call） ----------
+      const px0 = xs - 0.85, px1 = xs + 0.85
+      walkway(pb, px0, -zIn + 0.55, px1, zIn - 0.55, HT, mats)
+      for (const z of laneZ) pb.boxC(1.75, 0.16, 0.12, xs, HT - 0.1, z, mats.steel)
+      const wallBreaks = []
+      for (let i = 1; i < NL; i++) wallBreaks.push((lz1(i - 1) + lz0(i)) / 2)
+      railingBroken(pb, 'z', px0, -zIn + 0.55, zIn - 0.55, HT, mats.rail, wallBreaks, 1.8)
+      railingBroken(pb, 'z', px1, -zIn + 0.55, zIn - 0.55, HT, mats.rail, wallBreaks, 1.8)
+      // 填料投加 / 取样检修平台与护栏（好氧区首端）
+      for (let i = 0; i < NL; i += 3) {
+        const dz = i === 0 ? laneW / 2 - 0.9 : -laneW / 2 + 0.9
+        const hx = xB + 2.2, hz = laneZ[i] + dz
+        pb.add(uvBox(1.1, 0.85, 1.1, 1), mats.pvc, hx, HT - 0.2, hz)
+        pb.boxC(1.2, 0.06, 1.2, hx, HT + 0.25, hz, mats.grate)
+        railing(pb, hx - 0.6, hz - 0.6, hx + 0.6, hz - 0.6, HT + 0.28, mats.rail, 0.95)
+        railing(pb, hx - 0.6, hz + 0.6, hx + 0.6, hz + 0.6, HT + 0.28, mats.rail, 0.95)
+      }
+
+      // ---------- 4. 大量悬浮随水流翻滚的生物填料颗粒（单 InstancedMesh，1 draw call） ----------
+      const R = rng(23), N = 4600
+      const cg = makeCarrierGeo()
+      const cm = new THREE.MeshStandardMaterial({
+        color: 0xffffff, map: carrierTex(), roughness: 0.55, metalness: 0,
+        emissive: P.mediaGlow, emissiveIntensity: 0.22,
+      })
       carriers = new THREE.InstancedMesh(cg, cm, N)
       carriers.frustumCulled = false; carriers.userData.noPick = true; carriers.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-      const x0 = aerX0, x1 = xs - 0.4, yc = (WY + 0.5) / 2, ryM = (WY - 0.6) / 2
-      CD = []
+      const x0 = aerX0 + 0.35, x1 = xs - 0.38, yc = (WY + 0.5) / 2, ryM = (WY - 0.65) / 2
+      const CD = []
       for (let i = 0; i < N; i++) {
-        const lane = (R() * NL) | 0, surf = R() < 0.55
+        const lane = (R() * NL) | 0, surf = R() < 0.52
         CD.push({
-          lane, x: x0 + R() * (x1 - x0), surf, ph: R() * Math.PI * 2, rf: 0.25 + R() * 0.75, w: 0.25 + R() * 0.25,
-          zs: laneZ[lane] + (R() - 0.5) * (laneW - 0.6), rx: R() * 6, ry: R() * 6, rz: R() * 6, sx: 1 + R() * 2, sy: 1 + R() * 2,
+          lane, x: x0 + R() * (x1 - x0), surf, ph: R() * Math.PI * 2, rf: 0.25 + R() * 0.75, w: 0.25 + R() * 0.28,
+          zs: laneZ[lane] + (R() - 0.5) * (laneW - 0.6), rx: R() * 6, ry: R() * 6, rz: R() * 6, sx: 1.2 + R() * 2.2, sy: 1.2 + R() * 2.2,
         })
       }
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1)
       let tt = 0
-      sk = (t, dt, k) => {
-        tt += dt * (0.15 + 0.85 * k)
+      sk = (t, dt, k, storm = 0) => {
+        const rate = 0.15 + 0.85 * k
+        tt += (dt > 0 ? dt : 0) * rate
         for (let i = 0; i < N; i++) {
           const d = CD[i]
           if (d.surf) {
-            p.set(d.x + Math.sin(tt * 0.7 + d.ph) * 0.5, WY + 0.03 + Math.sin(tt * 3 + d.ph) * 0.04 * (0.3 + k), d.zs + Math.cos(tt * 0.6 + d.ph) * 0.5)
+            p.set(
+              d.x + Math.sin(tt * 0.8 + d.ph) * 0.55,
+              WY + 0.025 + Math.sin(tt * 3.2 + d.ph) * 0.045 * (0.3 + k + storm * 0.5),
+              d.zs + Math.cos(tt * 0.65 + d.ph) * 0.5,
+            )
           } else {
-            const a = tt * d.w * 2 + d.ph, hw = (laneW / 2 - 0.4) * d.rf
-            p.set(d.x + Math.sin(tt * 0.4 + d.ph) * 0.6, yc + Math.sin(a) * ryM * d.rf, laneZ[d.lane] + Math.cos(a) * hw)
+            const a = tt * d.w * 2.1 + d.ph, hw = (laneW / 2 - 0.42) * d.rf
+            p.set(
+              d.x + Math.sin(tt * 0.45 + d.ph) * 0.65,
+              yc + Math.sin(a) * ryM * d.rf,
+              laneZ[d.lane] + Math.cos(a) * hw,
+            )
           }
           e.set(d.rx + tt * d.sx, d.ry + tt * d.sy, d.rz)
           q.setFromEuler(e); m.compose(p, q, one); carriers.setMatrixAt(i, m)
         }
         carriers.instanceMatrix.needsUpdate = true
       }
-      sk(0, 0, 1)
+      sk(0, 0, 1, 0)
       group.add(carriers)
     },
-    animate: (t, dt, k) => sk && sk(t, dt, k),
+    animate: (t, dt, k) => sk && sk(t, dt, k, curStorm),
   }
-  return buildBioTank(opts, cfg)
+  const group = buildBioTank(opts, cfg)
+  const baseAnimate = group.userData.animate
+  let simT = 0
+  group.userData.animate = (t, dt, status, stormIntensity = 0) => {
+    curStorm = Math.max(0, Math.min(2, Number(stormIntensity) || 0))
+    const dts = Math.max(0, dt || 0)
+    if (dts > 0) simT += dts * (1 + curStorm * 0.7)
+    else simT = t
+    baseAnimate?.(simT, dts * (1 + curStorm * 0.65), status)
+  }
+  return group
 }
 
 function mergeAll(list) {
