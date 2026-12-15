@@ -21,6 +21,8 @@ const label = (root, text, position, size, color) => {
   const material = new THREE.MeshBasicMaterial({ map: panelTexture(text, color), side: THREE.DoubleSide, transparent: true })
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...size), material); mesh.position.set(...position); root.add(mesh); return mesh
 }
+// Fixed seed keeps the hand-placed riprap stable across remounts and quality modes.
+const rockNoise = index => { const value = Math.sin((index + 2908) * 127.1) * 43758.5453; return value - Math.floor(value) }
 const addTreeLine = (root, side, lowGpu) => {
   const count = lowGpu ? 7 : 11, trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.12, .19, 2.5, 7), M.brick, count)
   const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), M.grass, count * 3), dummy = new THREE.Object3D()
@@ -41,7 +43,15 @@ function buildBankTasks(engine, fx, outfall) {
   return [
     { name: '河床与生态护岸断面', build: () => {
       const scene = new PartBuilder()
-      scene.box(48, 3.2, 34, 0, -3.6, 0, M.sludgeCake).box(48, .4, 34, 0, -.4, 0, M.concreteDark).box(48, .35, 15, 0, -.08, 0, M.sludgeCake)
+      scene.box(48, 1.15, 34, 0, -4.05, 0, M.sludgeCake)
+      scene.box(48, .72, 34, 0, -3.12, 0, M.brick)
+      scene.box(48, .58, 34, 0, -2.47, 0, M.yellow)
+      scene.box(48, .62, 34, 0, -1.87, 0, M.concreteDark)
+      scene.box(48, .35, 15, 0, -.08, 0, M.sludgeCake)
+      for (let x = -23; x <= 23; x += 3.2) {
+        scene.box(.08, 3.1, .08, x, -2.65, 0, M.concreteLight)
+        scene.box(.08, .08, 28, x, -2.7, 0, M.concreteLight)
+      }
       for (const side of [-1, 1]) {
         scene.box(48, .48, 1.2, 0, -.25, side * 7.9, M.concreteDark)
         for (let level = 0; level < 5; level++) {
@@ -50,9 +60,12 @@ function buildBankTasks(engine, fx, outfall) {
           if (level < 3) for (let x = -22; x < 23; x += 2.2) scene.boxC(1.96, .055, .035, x, y + .57, z, M.concreteDark)
         }
         scene.box(48, 3.5, 4.8, 0, -.4, side * 14, M.sludgeCake)
+        scene.box(48, .18, 4.8, 0, .05, side * 11.4, M.concreteDark)
         scene.box(48, .2, 4.8, 0, 3.12, side * 14, M.grass)
         scene.box(48, .2, 3.2, 0, 3.12, side * 13.15, M.roofLight)
         scene.box(48, .08, 1.65, 0, 3.29, side * 13.15, M.brick)
+        scene.boxC(48, .22, .65, 0, 3.24, side * 11.22, M.concreteTop)
+        scene.boxC(48, .07, .08, 0, 3.72, side * 11.25, M.railing)
         scene.box(48, .09, .16, 0, 4.25, side * 11.25, M.yellow)
         for (let x = -23; x <= 23; x += 2.4) {
           scene.cyl(.055, .95, x, 3.78, side * 11.25, M.yellow, 8)
@@ -66,7 +79,21 @@ function buildBankTasks(engine, fx, outfall) {
         lamps.boxC(.72, .16, .24, x, 7.02, side * 10.7, M.yellow)
       }
       lamps.build(root)
-      const bridge = new PartBuilder(), segments = 20, span = 25
+      const stoneGeo = new THREE.DodecahedronGeometry(.48, 0), stoneMats = [M.concreteLight, M.concreteDark]
+      const columns = lowGpu ? 20 : 36, rows = lowGpu ? 2 : 3
+      const stoneMeshes = stoneMats.map(material => new THREE.InstancedMesh(stoneGeo, material, columns * rows * 2))
+      const stoneDummy = new THREE.Object3D(), stoneCounts = [0, 0]
+      for (const side of [-1, 1]) for (let column = 0; column < columns; column++) for (let level = 0; level < rows; level++) {
+        const seed = column + level * columns + (side + 1) * columns * rows
+        const x = -22 + column * 44 / (columns - 1), z = side * (8.25 + level * .78), y = .2 + level * .6
+        const materialIndex = level % 2, rockIndex = stoneCounts[materialIndex]++
+        stoneDummy.position.set(x + rockNoise(seed) * .25, y, z); stoneDummy.scale.set(1.1 + rockNoise(seed + 7) * .3, .52, .72); stoneDummy.rotation.set(0, rockNoise(seed + 13) * Math.PI, side * .08); stoneDummy.updateMatrix()
+        stoneMeshes[materialIndex].setMatrixAt(rockIndex, stoneDummy.matrix)
+      }
+      for (let i = 0; i < stoneMeshes.length; i++) {
+        const mesh = stoneMeshes[i]; mesh.count = stoneCounts[i]; mesh.castShadow = true; mesh.receiveShadow = true; mesh.instanceMatrix.needsUpdate = true; root.add(mesh)
+      }
+      const bridge = new PartBuilder(), segments = lowGpu ? 12 : 20, span = 25
       for (let i = 0; i < segments; i++) {
         const z = -span / 2 + (i + .5) * span / segments, height = 3.45 + 1.65 * (1 - (z / (span / 2)) ** 2), angle = Math.atan(-3.3 * z / ((span / 2) ** 2))
         bridge.boxC(2.3, .22, span / segments + .08, 11, height, z, M.roofLight, -angle)
@@ -77,33 +104,101 @@ function buildBankTasks(engine, fx, outfall) {
     } },
     { name: '箱涵、翼墙与铰接拍门', build: () => {
       const masonry = new PartBuilder()
+      masonry.frame(2.65, 2.35, .1, -4, .9, -5.25, .12, M.rubber)
       masonry.box(1.15, 3.3, .72, -6.22, .15, -5.95, M.concreteLight)
       masonry.box(1.15, 3.3, .72, -1.78, .15, -5.95, M.concreteLight)
       masonry.box(4.3, .72, .82, -4, 2.86, -5.95, M.concreteLight)
       masonry.box(4.3, .36, 1.05, -4, -.04, -5.82, M.concreteDark)
-      masonry.boxC(1.9, 2.9, .48, -7.15, 1.45, -5.55, M.concrete, 0, -.18, -.1)
-      masonry.boxC(1.9, 2.9, .48, -.85, 1.45, -5.55, M.concrete, 0, .18, .1)
+      // Splayed wingwalls widen toward the receiving channel, with level coping.
+      for (const side of [-1, 1]) {
+        masonry.boxC(.48, 2.9, 3.2, -4 + side * 3.1, 1.4, -4.9, M.concrete, 0, side * .58)
+        masonry.boxC(.65, .18, 3.35, -4 + side * 3.1, 2.93, -4.9, M.concreteTop, 0, side * .58)
+      }
       for (const x of [-6.35, -1.65]) masonry.boxC(.08, 2.8, .12, x, .9, -5.18, M.steel)
       for (const x of [-6, -2]) { masonry.boxC(.22, 2.4, .24, x, 3.7, -5.8, M.steel); masonry.boxC(.85, .15, .9, x, 2.65, -5.8, M.concreteTop) }
       masonry.boxC(4.5, .3, .55, -4, 4.95, -5.8, M.steel); masonry.cyl(.12, 2.5, -4, 3.65, -5.6, M.chrome, 12); masonry.boxC(.72, .45, .58, -4, 5.25, -5.8, M.blue)
       for (const z of [-6.2, -5.4]) masonry.boxC(5.1, .08, .08, -4, 3.3, z, M.railing)
       masonry.build(root)
-      const conduit = new THREE.Mesh(new THREE.CylinderGeometry(1.23, 1.23, 13, 32, 1, true), M.concreteDark)
-      conduit.rotation.x = Math.PI / 2; conduit.position.set(-4, 1.05, -12.1); conduit.castShadow = true; root.add(conduit)
-      const liner = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 13.05, 32, 1, true), M.steelDark || M.steel)
+      const conduit = new THREE.Mesh(new THREE.CylinderGeometry(1.23, 1.23, 6.5, lowGpu ? 16 : 24, 1, true), M.concreteDark)
+      conduit.rotation.x = Math.PI / 2; conduit.position.set(-4, 1.05, -8.85); conduit.castShadow = true; root.add(conduit)
+      const liner = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 6.52, lowGpu ? 16 : 24, 1, true), M.steel)
       liner.rotation.x = Math.PI / 2; liner.position.copy(conduit.position); root.add(liner)
       const flowPipe = WaterEffects.createFlowPipe([[-4, 1.05, -21], [-4, 1.05, -13], [-4, 1.05, -6.1]], { radius: .56, color: P.steelDark, arrowColor: P.cyan, speed: .58 })
       root.add(flowPipe.mesh); fx.flowPipe = flowPipe
       fx.gatePivot = new THREE.Group(); fx.gatePivot.position.set(-4, 2.02, -5.14); root.add(fx.gatePivot)
       const door = new THREE.Group(); fx.gatePivot.add(door); fx.gate = door
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.48, 2.22, .2), new THREE.MeshStandardMaterial({ color: 0x77858b, roughness: .48, metalness: .72 }))
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.48, 2.22, .2), M.stainless)
       slab.position.set(0, -1.1, 0); slab.castShadow = true; door.add(slab)
-      const ribMat = new THREE.MeshStandardMaterial({ color: 0x9da9a9, roughness: .5, metalness: .66 })
-      for (const x of [-.96, 0, .96]) { const rib = new THREE.Mesh(new THREE.BoxGeometry(.12, 1.95, .12), ribMat); rib.position.set(x, -1.1, .15); door.add(rib) }
+      const ribs = new PartBuilder()
+      for (const x of [-.96, 0, .96]) ribs.boxC(.12, 1.95, .12, x, -1.1, .15, M.steel)
+      for (const y of [-.25, -1.95]) ribs.boxC(2.3, .1, .12, 0, y, .15, M.steel)
+      if (!lowGpu) for (const x of [-1.08, 1.08]) {
+        ribs.cyl(.18, .2, x, -.05, .14, M.chrome, 12, 0, 0, Math.PI / 2)
+        for (const y of [-.3, -1.9]) ribs.cyl(.045, .06, x, y, .24, M.chrome, 6, Math.PI / 2)
+      }
+      ribs.build(door)
       const hinge = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, 2.75, 16), M.chrome); hinge.rotation.z = Math.PI / 2; hinge.position.y = .03; fx.gatePivot.add(hinge)
       const nameplate = label(root, outfall?.code || '入河排口', [-8.0, 3.05, -5.25], [4.1, .78], '#7dd3fc'); fx.sign = nameplate
       const headwallLamp = new THREE.Mesh(new THREE.SphereGeometry(.24, 14, 10), new THREE.MeshStandardMaterial({ color: P.run, emissive: P.run, emissiveIntensity: 1.1 }))
       headwallLamp.position.set(-7.2, 3.65, -5.7); headwallLamp.userData.materialMutable = true; root.add(headwallLamp); fx.alarm = headwallLamp
+      return null
+    } },
+    { name: '消能台阶、抛石护坦与截流井', build: () => {
+      const civil = new PartBuilder()
+      for (let step = 0; step < 3; step++) civil.box(7.4 + step * .65, .22, 1.05, -4, .18 - step * .16, -4.6 + step * .95, M.concreteDark)
+      civil.box(9.3, .18, 2.8, -4, -.32, -.55, M.concrete)
+      for (const x of [-8.55, .55]) civil.box(.24, .48, 5.7, x, -.18, -2.0, M.concreteTop)
+      const apronCount = lowGpu ? 18 : 40, dummy = new THREE.Object3D()
+      const apron = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.36, 0), M.concreteDark, apronCount)
+      for (let i = 0; i < apronCount; i++) {
+        dummy.position.set(-8.1 + (i % 10) * .9 + rockNoise(i) * .2, -.05 + rockNoise(i + 2) * .14, -1.65 + Math.floor(i / 10) * .65)
+        dummy.rotation.set(.1, rockNoise(i + 1) * Math.PI, .1); dummy.scale.set(1.2, .6, .85); dummy.updateMatrix(); apron.setMatrixAt(i, dummy.matrix)
+      }
+      apron.instanceMatrix.needsUpdate = true; apron.receiveShadow = true; root.add(apron)
+      // Open inspection section: an upstream interceptor branch below an overflow weir.
+      civil.box(6.4, .35, 6.3, -4, -.35, -15.25, M.concreteDark)
+      for (const x of [-7, -1]) civil.box(.4, 3.3, 6.3, x, 0, -15.25, M.concrete)
+      civil.box(6.4, 3.3, .4, -4, 0, -18.2, M.concrete)
+      for (const x of [-6.2, -1.8]) civil.box(1.55, 2.8, .4, x, 0, -12.3, M.concrete)
+      civil.box(5.7, 1.38, .28, -4, .05, -13.25, M.concreteLight)
+      civil.boxC(5.7, .08, .38, -4, 1.47, -13.25, M.stainless)
+      civil.cyl(.34, 3.7, .45, .65, -15.8, M.pipeBlue, 12, 0, 0, Math.PI / 2)
+      civil.cyl(.47, .13, -1.1, .65, -15.8, M.steel, 12, 0, 0, Math.PI / 2)
+      civil.box(2.6, .12, 2.0, -4.8, 3.32, -16.2, M.grating)
+      for (const x of [-7.05, -.95]) civil.boxC(.55, .16, 6.55, x, 3.36, -15.25, M.concreteTop)
+      if (!lowGpu) {
+        for (const x of [-6.6, -6.05]) civil.cyl(.04, 2.8, x, 1.8, -17.8, M.chrome, 8)
+        for (let i = 0; i < 8; i++) civil.boxC(.58, .045, .06, -6.325, .55 + i * .36, -17.8, M.chrome)
+        for (let i = 0; i < 9; i++) civil.boxC(.12, .025, 1.85, -5.85 + i * .26, 3.46, -16.2, M.steel)
+      }
+      civil.build(root)
+      return null
+    } },
+    { name: '在线监测箱、雷达液位计与水位标识', build: () => {
+      const monitoring = new PartBuilder()
+      monitoring.box(1.45, .2, 1.2, .5, 2.45, -8.2, M.concreteTop)
+      monitoring.box(1.05, 1.5, .65, .5, 2.65, -8.2, M.stainless)
+      monitoring.boxC(1.25, .12, .9, .5, 4.25, -8.2, M.steel)
+      monitoring.boxC(.68, .35, .04, .5, 3.68, -7.855, M.screen)
+      monitoring.box(1, .22, .9, 1.25, .38, -7.5, M.concreteTop)
+      monitoring.boxC(.5, .08, .45, 1.25, .64, -7.5, M.steel)
+      monitoring.cyl(.09, 3.8, 1.25, 2.5, -7.5, M.steel, lowGpu ? 8 : 12)
+      monitoring.boxC(.08, .08, 3.0, 1.25, 4.42, -6.05, M.steel)
+      monitoring.cyl(.18, .22, 1.25, 4.25, -4.6, M.white, 12)
+      monitoring.cyl(.1, .12, 1.25, 4.08, -4.6, M.chrome, 12)
+      monitoring.boxC(.45, 3.7, .12, -11.3, 1.88, -7.3, M.white)
+      for (let i = 0; i <= 18; i++) monitoring.boxC(i % 5 ? .18 : .38, .035, .04, -11.3, .12 + i * .2, -7.21, i < 12 ? M.steel : M.red)
+      monitoring.boxC(2.5, .05, .06, -12.4, .92, -7.2, M.blue)
+      monitoring.boxC(2.5, .05, .06, -12.4, 2.42, -7.2, M.red)
+      if (!lowGpu) {
+        for (const x of [1.08, 1.42]) for (const z of [-7.65, -7.35]) monitoring.cyl(.035, .08, x, .72, z, M.chrome, 6)
+        monitoring.boxC(.06, .35, .06, .82, 3.2, -7.82, M.chrome)
+        for (let i = 0; i < 5; i++) monitoring.boxC(.65, .03, .03, .5, 2.92 + i * .09, -7.85, M.steel)
+        monitoring.cyl(.025, .65, .85, 4.61, -8.2, M.graphite, 6)
+      }
+      monitoring.build(root)
+      label(root, '常水位 · 示意', [-13.8, 1.12, -7.15], [2.8, .48], '#7dd3fc')
+      label(root, '警戒水位 · 示意', [-13.8, 2.65, -7.15], [2.8, .48], '#fb7185')
       return null
     } },
     { name: '河岸浮标与太阳能采样亭', build: () => {
@@ -115,10 +210,19 @@ function buildBankTasks(engine, fx, outfall) {
         stations.boxC(.68, .08, .42, x, 2.54, side * 2.4, M.blue)
         stations.cyl(.1, .72, x, 1.82, side * 2.4, M.white, 12)
       }
+      // The bank sampler has a raised plinth, service door, vents and a visible bottle rack.
+      stations.box(1.9, .18, 1.65, 18, 0, -9.3, M.concreteDark)
       stations.box(1.65, 1.9, 1.35, 18, .15, -9.3, M.white)
       stations.boxC(1.9, .1, 1.55, 18, 2.22, -9.3, M.blue)
       for (const x of [17.35, 18.65]) stations.boxC(.08, 1.65, .08, x, 1.05, -9.3, M.steel)
       stations.box(1.3, .92, .08, 18, 1.12, -8.59, M.glassTint)
+      stations.boxC(.48, .72, .045, 17.53, 1.47, -8.52, M.white)
+      stations.boxC(.04, .32, .04, 17.86, 1.18, -8.47, M.chrome)
+      for (let i = 0; i < 5; i++) stations.boxC(.48, .035, .035, 18.32, .56 + i * .1, -8.48, M.steel)
+      for (const x of [17.45, 17.58, 17.71]) stations.cyl(.075, .28, x, 1.36, -8.84, M.white, 10)
+      for (let i = 0; i < 4; i++) stations.boxC(.09, .035, .48, 18.85, 1.15 + i * .13, -9.3, M.graphite)
+      stations.cyl(.025, .9, 18.72, 2.65, -9.3, M.chrome, 6)
+      stations.boxC(.34, .04, .2, 18.72, 3.12, -9.3, M.blue)
       stations.build(root)
       fx.buoyBeacons = []
       for (const [x, z] of [[-14, -2.4], [15, 2.4]]) {
