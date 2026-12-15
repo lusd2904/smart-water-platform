@@ -6,6 +6,7 @@ import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
+import { createWaterNetworkMesh } from './waterNetworkMesh.js'
 import './city3d.css'
 
 const EMPTY = Object.freeze([])
@@ -344,6 +345,17 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
   data.events.forEach(event => { if (event.plantName) eventCounts.set(event.plantName, (eventCounts.get(event.plantName) || 0) + 1) })
   const tasks = [
     { name: '湖泊与运河水面', priority: 0, build: () => addWater(world) },
+    { name: '城市供排水主干水网', priority: 1, build: () => {
+      const network = createWaterNetworkMesh({
+        THREE, canal: CANAL, lowGpu: engine.lowGpu,
+        colors: { canal: P.effluent, supply: P.lineWater, intercept: P.lineChem },
+        plants: plants.map((plant, index) => ({ plant, position: positions[index] })),
+      })
+      if (!network) return null
+      world.network = addEffect(world, network, 'network', world.flows)
+      world.labels.push(...network.labels)
+      return network.group
+    } },
     { name: '城市降雨粒子', priority: 1, build: () => { world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 100 : 360, area: [148, 118], height: 30, color: P.effluentHi }), 'rain', world.replay); world.rain.points.visible = false; return null } },
     ...plants.map((plant, index) => ({ name: '污水厂与厂牌 ' + (index + 1) + '/' + plants.length, priority: 1, build: () => { const count = eventCounts.get(plant.name) || (plant.shortName ? eventCounts.get(plant.shortName) : 0) || 0; return addPlant(world, plant, positions[index], choosePlant, count) } })),
     ...Array.from({ length: 4 }, (_, index) => ({ name: '城市建筑集群 ' + (index + 1) + '/4', priority: 2, build: () => addBuildings(world, positions) })),
@@ -425,6 +437,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
         for (const { effect, kind } of world.effects) {
           if (kind === 'water') { if (waterDue) effect.update(t, dt) }
           else if (kind === 'flow') { if (controlsRef.current.layers.flows) effect.update(dt * (1 + boost / 100 + rain)) }
+          else if (kind === 'network') { if (controlsRef.current.layers.flows) effect.update(t) }
           else if (kind === 'transfer') { effect.mesh.visible = !!sim.dispatch?.transferActive; if (effect.mesh.visible && controlsRef.current.layers.flows) effect.update(dt * (1 + rain * 2 + boost / 40)) }
           else if (kind === 'rain') effect.update(dt, world.rainIntensity || 0)
           else effect.update(t, true)
