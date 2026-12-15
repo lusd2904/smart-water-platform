@@ -8,6 +8,7 @@ import { useChainFocus } from '../../components/waterchain/useChainFocus'
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Chart, Drawer, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -30,6 +31,97 @@ const lvColor = l => HYD_LV[l]?.[1] || SUP_C.ok
 // 涉及Ⅱ级及以上（level ≤ 2）须集团级（floodHigh），与后端 hydFloodLaunch / hydFloodUpdate 规则一致
 const high = (...lvs) => lvs.some(l => l <= 2)
 const SluiceGate3D = lazy(() => import('./gate3d/SluiceGate3D'))
+
+const STORM_TIERS = [
+  { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
+  { key: 'light', label: '小雨', rainMmH: 8, durationH: 1.0 },
+  { key: 'moderate', label: '中雨', rainMmH: 18, durationH: 1.5, preset: 'moderate' },
+  { key: 'large', label: '大雨', rainMmH: 32, durationH: 2.5 },
+  { key: 'heavy', label: '大暴雨', rainMmH: 50, durationH: 3.0, preset: 'heavy' },
+  { key: 'extreme', label: '特大暴雨', rainMmH: 90, durationH: 4.5, preset: 'extreme' },
+]
+
+function stormTierKey(rainMmH) {
+  if (rainMmH <= 0) return 'clear'
+  if (rainMmH < 13) return 'light'
+  if (rainMmH < 25) return 'moderate'
+  if (rainMmH < 42) return 'large'
+  if (rainMmH < 70) return 'heavy'
+  return 'extreme'
+}
+
+function stormDispatchReadout(hydraulics) {
+  const rainIntensity = hydraulics?.rainIntensity ?? 0
+  const inflowMult = hydraulics?.hydro?.reservoirInflowMult ?? 1
+  const gateOpenPct = rainIntensity > 0 ? Math.round((hydraulics?.hydro?.gateOpenSuggest ?? 0.05) * 100) : 0
+  const riverBackwaterM = hydraulics?.flood?.riverBackwaterM ?? 0
+  const seepageLiftM = Number((rainIntensity * 1.4 + riverBackwaterM * 0.45).toFixed(2))
+  const channelRisk = rainIntensity >= 0.72 || riverBackwaterM >= 1.5
+    ? { label: '漫溢高危', tone: 'red' }
+    : rainIntensity >= 0.45 || riverBackwaterM >= 0.75
+      ? { label: '超警演进', tone: 'orange' }
+      : rainIntensity >= 0.15 || riverBackwaterM >= 0.2
+        ? { label: '水位抬升', tone: 'amber' }
+        : { label: '平稳可控', tone: 'green' }
+  return { inflowMult, gateOpenPct, riverBackwaterM, seepageLiftM, channelRisk }
+}
+
+const FLOOD_HUD_CSS = `
+.hyd-flood-scope { gap: 10px; --hud-glass: rgba(8, 22, 44, .56); --hud-border: rgba(125, 211, 252, .22); }
+.hyd-flood-scope .hud-panel, .hyd-flood-scope .hud-kpi {
+  background: linear-gradient(155deg, rgba(10, 27, 54, .58), rgba(6, 17, 36, .48));
+  border-color: rgba(125, 211, 252, .22);
+  backdrop-filter: blur(16px) saturate(1.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 26px rgba(2, 8, 20, .28);
+}
+.hyd-flood-scope .hud-panel.ai-glow {
+  background: linear-gradient(155deg, rgba(16, 36, 70, .64), rgba(30, 25, 68, .56));
+}
+.hyd-flood-scope .hud-panel-h { height: 38px; padding: 0 14px; }
+.hyd-flood-scope .hud-panel-b { padding: 10px 14px; }
+.hyd-flood-scope .hud-kpis { gap: 14px; }
+.hyd-flood-scope .hud-kpi { padding: 10px 16px; min-height: 88px; }
+.hyd-flood-scope .sup-grid, .hyd-flood-scope .sup-col { gap: 12px; }
+.hyd-flood-scope .hud-alert-row, .hyd-flood-scope .hyd-resp { background: rgba(12, 32, 62, .44); }
+.hyd-flood-tabs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hyd-flood-tabs-ops { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.hyd-hud-collapse-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, .34); background: rgba(10, 32, 60, .66); color: #cbeafe;
+  font: 500 12px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: border-color .15s, background .15s;
+}
+.hyd-hud-collapse-btn:hover, .hyd-hud-collapse-btn.on { border-color: #38bdf8; background: rgba(14, 78, 120, .62); color: #fff; }
+.hyd-flood-storm {
+  flex: none; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px 14px;
+  padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(125, 211, 252, .24);
+  background: linear-gradient(145deg, rgba(8, 22, 44, .64), rgba(6, 17, 36, .54));
+  backdrop-filter: blur(16px) saturate(1.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 24px rgba(2, 8, 20, .28);
+}
+.hyd-flood-storm-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hyd-flood-storm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hyd-storm-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; color: #e2f2ff; white-space: nowrap; }
+.hyd-storm-dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, .85); }
+.hyd-storm-notice { font-size: 11px; color: #fde68a; background: rgba(251, 191, 36, .12); border: 1px solid rgba(251, 191, 36, .28); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.hyd-storm-tiers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.hyd-storm-tier {
+  height: 25px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(148, 195, 240, .2);
+  background: rgba(14, 34, 62, .52); color: #a9c4df; font: 500 11.5px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: .15s;
+}
+.hyd-storm-tier:hover, .hyd-storm-tier.on { border-color: rgba(56, 189, 248, .65); background: rgba(14, 108, 142, .45); color: #f0f9ff; }
+.hyd-storm-tier.warn.on { border-color: rgba(251, 146, 60, .7); background: rgba(154, 52, 18, .48); }
+.hyd-storm-tier.danger.on { border-color: rgba(248, 113, 113, .75); background: rgba(127, 29, 29, .54); }
+.hyd-flood-storm-metrics { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 8px; min-width: 0; }
+.hyd-storm-cell {
+  display: flex; flex-direction: column; gap: 1px; padding: 5px 9px; border-radius: 8px;
+  background: rgba(10, 26, 52, .46); border: 1px solid rgba(148, 195, 240, .12); min-width: 0;
+}
+.hyd-storm-cell.hi { border-color: rgba(56, 189, 248, .36); background: rgba(14, 48, 86, .48); }
+.hyd-storm-cell span { font-size: 11px; color: #8aa7c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hyd-storm-cell b { font: 700 14.5px/1.2 var(--font-num); font-variant-numeric: tabular-nums; color: #f8fafc; white-space: nowrap; }
+.hyd-storm-cell small { font-size: 10px; color: #7f9bb8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hyd-flood-storm-ops { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+`
 
 function FloodMapStage({ sites, d, on, setOn, focusId, focusLng, focusLat }) {
   const m = useSupMap3D({ zoom: 10 })
@@ -196,6 +288,22 @@ export default function Flood() {
   const [on, setOn] = useState({ 抢险队伍: true, 物资仓库: true, 移动泵车: true })
   const [dispatchStage, setDispatchStage] = useState('map')
   const [selectedGate, setSelectedGate] = useState(null)
+  const [midOpen, setMidOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(true)
+  const [stormOpen, setStormOpen] = useState(true)
+  const storm = useStormSim()
+  const stormInfo = useMemo(() => stormDispatchReadout(storm.hydraulics), [storm.hydraulics])
+  const activeTier = stormTierKey(storm.state.rainMmH)
+  const sideFull = !midOpen && !rightOpen
+  const toggleSideFull = () => {
+    const next = !(midOpen && rightOpen)
+    setMidOpen(next)
+    setRightOpen(next)
+  }
+  const applyStormTier = tier => {
+    if (tier.preset) storm.setPreset(tier.preset)
+    else storm.setParams({ rainMmH: tier.rainMmH, durationH: tier.durationH })
+  }
 
   const defLv = sg?.level > 0 ? (high(sg.level) && !v.canHigh ? 3 : sg.level) : 4
   const launchLv = lvSel ?? defLv
@@ -257,9 +365,18 @@ export default function Flood() {
   const upLv = upUp => upUp ? 'danger' : upCnt ? 'warn' : undefined
   const upg = op && op.action === 'adjust' && op.level < op.row.level
 
-  return <div className="sup-ce">
+  const gridCols = midOpen && rightOpen
+    ? 'minmax(0,1.15fr) minmax(0,1fr) 460px'
+    : midOpen
+      ? 'minmax(0,1.25fr) minmax(0,1fr)'
+      : rightOpen
+        ? 'minmax(0,1.4fr) 460px'
+        : 'minmax(0,1fr)'
+
+  return <div className="sup-ce hyd-flood-scope">
+    <style>{FLOOD_HUD_CSS}</style>
     {toast}
-    <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/drainage/network" upstreamLabel="水库水源" downstreamLabel="排水管网" style={{ margin: '4px 18px 8px' }} />
+    <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/drainage/network" upstreamLabel="水库水源" downstreamLabel="排水管网" style={{ margin: '2px 18px 4px' }} />
     <HudKpis>
       <SupKpi k="当前应急响应" icon="shield" v={d ? (k.curLv ? lvName(k.curLv) : '无') : null} c={d ? lvColor(k.curLv) : undefined}
         sub={d ? `下级生效 ${k.lower ?? 0} 个` : ''} glow={k.curLv ? (k.curLv <= 2 ? 'danger' : 'warn') : undefined} />
@@ -274,12 +391,47 @@ export default function Flood() {
       <SupKpi k="闸站泵站运行" icon="pump" v={k.pumpOn} unit={`/${k.gates ?? '--'} 座`} c={SUP_C.aqua} sub={`抽排 ${k.pumpFlow != null ? fmt(k.pumpFlow, 1) : '--'} m³/s`} />
     </HudKpis>
 
-    <div className="f2-tabs" role="tablist">
+    <div className="f2-tabs hyd-flood-tabs-bar" role="tablist">
       {[['dispatch', '调度'], ['loop', '四预'], ['profile', '演进剖面'], ['eco', '生态流量'], ['model', '模型说明'], ['joint', '外江顶托与城市联排'], ['p5b', '灌区与调拨']].map(([k, name]) =>
         <button key={k} type="button" role="tab" aria-selected={tab === k} className={'hud-btn sm' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{name}</button>)}
+      <div className="hyd-flood-tabs-ops">
+        {tab === 'dispatch' && <>
+          <button type="button" className={'hyd-hud-collapse-btn' + (!midOpen ? ' on' : '')} onClick={() => setMidOpen(v => !v)}>{midOpen ? '收起中栏' : '展开中栏'}</button>
+          <button type="button" className={'hyd-hud-collapse-btn' + (!rightOpen ? ' on' : '')} onClick={() => setRightOpen(v => !v)}>{rightOpen ? '收起指挥栏' : '展开指挥栏'}</button>
+          <button type="button" className={'hyd-hud-collapse-btn' + (sideFull ? ' on' : '')} onClick={toggleSideFull}>{sideFull ? '恢复三栏面板' : '收起两侧 · 全屏三维'}</button>
+        </>}
+        {(tab === 'dispatch' || tab === 'profile') && <button type="button" className={'hyd-hud-collapse-btn' + (stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>{stormOpen ? '收起暴雨推演' : '展开暴雨推演'}</button>}
+      </div>
     </div>
-    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 480px', display: tab === 'dispatch' ? undefined : 'none' }}>
-      <HudPanel title="抢险队伍物资一张图" icon="map" noPad bodyStyle={{ overflow: 'hidden' }}>
+
+    {(tab === 'dispatch' || tab === 'profile') && stormOpen && <section className="hyd-flood-storm" aria-label="流域暴雨防洪调度推演">
+      <div className="hyd-flood-storm-meta">
+        <div className="hyd-flood-storm-head">
+          <span className="hyd-storm-title"><i className="hyd-storm-dot" />流域暴雨防御推演</span>
+          <span className="hyd-storm-notice">本地暴雨防洪推演，非实际水文测站报警</span>
+        </div>
+        <div className="hyd-storm-tiers" role="group" aria-label="6 档暴雨情景">
+          {STORM_TIERS.map(tier => {
+            const tone = tier.rainMmH >= 70 ? ' danger' : tier.rainMmH >= 32 ? ' warn' : ''
+            return <button key={tier.key} type="button" className={'hyd-storm-tier' + tone + (activeTier === tier.key ? ' on' : '')} onClick={() => applyStormTier(tier)}>{tier.label}</button>
+          })}
+        </div>
+      </div>
+      <div className="hyd-flood-storm-metrics">
+        <div className="hyd-storm-cell"><span>入库洪峰倍率</span><b style={{ color: SUP_C.aqua }}>{stormInfo.inflowMult.toFixed(2)}×</b><small>流域产流响应</small></div>
+        <div className="hyd-storm-cell hi"><span>推荐水闸开度</span><b style={{ color: SUP_C.primary }}>{stormInfo.gateOpenPct}%</b><small>防洪调度建议·只读</small></div>
+        <div className="hyd-storm-cell"><span>堤防浸润线渗压抬升</span><b style={{ color: stormInfo.seepageLiftM >= 1 ? SUP_C.orange : SUP_C.t2 }}>+{stormInfo.seepageLiftM.toFixed(2)} m</b><small>外江顶托 +{stormInfo.riverBackwaterM.toFixed(2)} m</small></div>
+        <div className="hyd-storm-cell hi"><span>河道断面演进风险</span><div><HudTag c={stormInfo.channelRisk.tone}>{stormInfo.channelRisk.label}</HudTag></div><small>不污染实测水文口径</small></div>
+      </div>
+      <div className="hyd-flood-storm-ops">
+        <span className="sup-mute num">{Math.round(storm.state.rainMmH)} mm/h · {storm.state.durationH.toFixed(1)}h</span>
+        <button type="button" className="hyd-hud-collapse-btn" onClick={storm.togglePlay}>{storm.state.playing ? 'Ⅱ 暂停' : '▶ 自动演进'}</button>
+      </div>
+    </section>}
+
+    <div className="sup-grid" style={{ gridTemplateColumns: gridCols, display: tab === 'dispatch' ? undefined : 'none' }}>
+      <HudPanel title="抢险队伍物资一张图" icon="map" noPad bodyStyle={{ overflow: 'hidden' }}
+        ext={<button type="button" className={'hyd-hud-collapse-btn' + (sideFull ? ' on' : '')} onClick={toggleSideFull}>{sideFull ? '恢复三栏' : '全屏实景'}</button>}>
         <div className="hyd-dispatch-stage-tabs" role="tablist" aria-label="防汛主画布视图">
           <button type="button" role="tab" aria-selected={dispatchStage === 'map'} className={dispatchStage === 'map' ? 'active' : ''} onClick={() => setDispatchStage('map')}>防汛态势地图</button>
           <button type="button" role="tab" aria-selected={dispatchStage === 'gate3d'} className={dispatchStage === 'gate3d' ? 'active' : ''} onClick={() => setDispatchStage('gate3d')}>水闸生态泄流 3D</button>
@@ -287,7 +439,7 @@ export default function Flood() {
         {dispatchStage === 'map' ? <FloodMapStage sites={sites} d={d} on={on} setOn={setOn} focusId={focus.stationId || focus.entityId} focusLng={focus.lng} focusLat={focus.lat} /> : <Suspense fallback={<div className="hud-empty">水闸三维场景加载中…</div>}><SluiceGate3D gate={selectedGate} gates={[]} onSelectGate={setSelectedGate} onClose={() => setDispatchStage('map')} /></Suspense>}
       </HudPanel>
 
-      <div className="sup-col">
+      {midOpen && <div className="sup-col">
         <HudPanel title="面雨量 · 24h 实况与 24h 预报" icon="cloudRain" flex={1} bodyStyle={{ padding: '6px 8px' }} ext={<span className="sup-ext">蓝实况 · 紫预报</span>}>
           {trendO ? (trend.length ? <Chart option={trendO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
         </HudPanel>
@@ -300,9 +452,9 @@ export default function Flood() {
               <div title={`${l.org} ${l.reason}`}><b style={{ color: ACT[l.action]?.[1] }}>{ACT[l.action]?.[0] || l.action}</b>
                 {l.org} {l.action === 'launch' ? lvName(l.toLv) : l.action === 'lift' ? lvName(l.fromLv) : `由 ${lvName(l.fromLv)} 调整为 ${lvName(l.toLv)}`} · {l.by} · {l.reason}</div></div>)}
         </HudPanel>
-      </div>
+      </div>}
 
-      <div className="sup-col">
+      {rightOpen && <div className="sup-col">
         <HudPanel title="防汛指挥 · 应急响应" ai flex={1.7} ext={<SupRole perm={perm} />}>
           {!d ? hydLoading(ov, '研判中…') : <>
             <div className="hyd-cur">
@@ -341,7 +493,7 @@ export default function Flood() {
             : <HudAlertList items={hotItems} empty="当前无超汛限、超警戒对象" act={a => <HudTag c={a.text === '超保证' ? 'red' : 'orange'}>{a.text}</HudTag>}
               deep={{ to: '/biz/safety/hazards', params: { kind: 'flood' }, text: '去业务系统处置风险隐患' }} />}
         </HudPanel>
-      </div>
+      </div>}
     </div>
     {tab === 'p5b' && <P5BPanel domain="hydro" topic="flood" title="灌区与调拨 · 泥沙与航运" inline />}
     {tab === 'joint' && <HydroJointBoard />}
