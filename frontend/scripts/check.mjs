@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c()
 }
 
 async function checkT26Fix9() {
@@ -1156,4 +1156,42 @@ async function checkT26Fix17e() {
   if (/StormSimBar|useStormSim|forecast\.map/.test(scene)) throw new Error('T26-FIX-17e 不变量失败：三维水位不得受演示暴雨或公式外推驱动')
   requireMatch(scene, /mountProgressive\(tasks[\s\S]*onePerFrame: true/, '三维场景继续逐帧渐进装配')
   return 'T26-FIX-17e：F2 模型结果展示、演示输入标记与三维数据源检查通过'
+}
+
+async function checkT26Fix17c() {
+  // Frontend checks must also work when only frontend/ is mounted in Docker.
+  const read = path => readFile(join(root, path), 'utf8')
+  const [qualityUi, rain, levee, f1, f2Levee, routes] = await Promise.all([
+    'src/pages/hydro/hydro_quality.jsx',
+    'src/pages/hydro/Rain.jsx',
+    'src/pages/hydro/Levee.jsx',
+    'src/pages/hydro/f1.jsx',
+    'src/pages/hydro/F2Levee.jsx',
+    'src/pages/hydro/index.js',
+  ].map(read))
+  const requireText = (text, snippet, label) => {
+    if (!text.includes(snippet)) throw new Error('T26-FIX-17c 不变量失败：' + label)
+  }
+  requireText(qualityUi, "meta.source !== 'measured'", '所有非实测来源均显示演示标识')
+  requireText(qualityUi, '演示数据', '非实测数据角标')
+  requireText(qualityUi, "good: '正常', stale: '过期', missing: '缺测'", '质量状态完整映射')
+  requireText(qualityUi, '采集/生成时间', '页面采集时间展示')
+  requireText(qualityUi, 'displayTime(meta.collectedAt)', '统一采集时间字段')
+  requireText(qualityUi, "mode: 'exercise'", '演练模式请求')
+  requireText(qualityUi, '演练确认', '前端演练确认按钮')
+  requireText(qualityUi, 'busy || !canExercise', '演练入口遵守权限')
+  requireText(qualityUi, 'launchBlockReason', '服务端拦截原因可见')
+  requireText(qualityUi, 'createPortal', '沉浸视图仍显示演示边界')
+  for (const endpoint of ['/hydro/reservoir/overview', '/hydro/flood/overview', '/hydro/project/safety']) {
+    requireText(routes, endpoint, endpoint + '共享质量提示')
+  }
+  requireText(f1, 'HydroDataQuality value={block}', 'F1 到报质量展示')
+  requireText(f1, 'HydroDataQuality value={feat.storageMeta}', '曲线缺失时库容质量可见')
+  requireText(f1, 'HydroDataQuality value={feat.rainCapMeta}', '纳雨能力缺测质量可见')
+  requireText(f1, 'HydroDataQuality value={meta}', '安全监测点质量展示')
+  requireText(rain, 'HydroDataQuality value={d}', '雨情页面质量标识')
+  requireText(levee, 'HydroDataQuality value={d}', '堤防页面质量标识')
+  requireText(f2Levee, '演示数据', '四预页演示输入标识')
+  requireText(qualityUi, 'HydroEmergencyExercise key={endpoint} compact overview={query.data}', '防汛页保留演练入口')
+  return 'T26-FIX-17c：演示来源、采集时间/质量、F1 到报与应急演练入口检查通过'
 }

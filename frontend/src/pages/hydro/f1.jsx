@@ -4,6 +4,7 @@ import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
 import { SUP_C, SUP_LEGEND, SupSeg, supTimeAxis, supValAxis, supLine, supPie } from '../supply/common'
 import { HYD_SAFE, hydMarks, hydLoading } from './common'
+import { HydroDataQuality } from './hydro_quality'
 import './f1.css'
 
 export const f1Time = ts => {
@@ -21,9 +22,10 @@ function F1Report({ title, block, empty }) {
   return <section className="hyd-f1-layer">
     <h4>{title} <b className="hyd-f1-k" style={{ color: rateC(block?.rate) }}>{block?.rate == null ? '--' : `${fmt(block.rate, 1)}%`}</b></h4>
     <p>应到 {block?.total ?? 0} · 到报 {block?.arrived ?? 0} · 未到报 {block?.miss ?? 0}</p>
+    <HydroDataQuality value={block} compact />
     <div className="hyd-f1-layer-b">
       <p>心跳 {block?.heartbeat || '--'} · 时限 {block?.limitHours ?? '--'} 小时</p>
-      {block?.total ? (misses.length ? misses.map(s => <div key={s.id} className="hyd-f1-miss">{s.name}{s.kind ? ` · ${s.kind}` : ''} · 最近 {f1Time(s.lastTs)} · 滞后 {s.lagMin} 分钟</div>)
+      {block?.total ? (misses.length ? misses.map(s => <div key={s.id} className="hyd-f1-miss">{s.name}{s.kind ? ` · ${s.kind}` : ''} · 最近 {f1Time(s.lastTs)} · 滞后 {s.lagMin} 分钟 <HydroDataQuality value={s} compact /></div>)
         : <div className="hyd-f1-miss">当前范围全部到报</div>) : <div className="hyd-f1-miss">{empty}</div>}
       <div className="hyd-f1-cal">{block?.rule}</div>
     </div>
@@ -43,6 +45,7 @@ export function F1Defense({ q }) {
         <section className="hyd-f1-layer">
           <h4>气象 · 雷达与预报</h4>
           <div className="hyd-f1-forecast">{fc.map(x => <span key={x.hours}><b>{x.hours}h</b>{fmt(x.mm, 1)} mm</span>)}</div>
+          <HydroDataQuality value={d.meteo} compact />
           <div className="hyd-f1-layer-b">
             <p>{d.meteo?.radar}</p>
             <div className="hyd-f1-cal">{d.meteo?.rule}</div>
@@ -85,6 +88,10 @@ export function F1Storage({ feat, loading, error, rule }) {
           <div className="hyd-f1-row"><span>当前库容（曲线插值）</span><b>{fmt(feat.storageWan, 1)} 万m³</b></div>
           <div className="hyd-f1-row"><span>至汛限 / 至防洪高剩余</span><b>{fmt(feat.remainToLimitWan, 1)} / {fmt(feat.remainToHighWan, 1)} 万m³</b></div>
           <div className="hyd-f1-row"><span>可纳雨</span><b style={{ color: feat.rainCapMm < 0 ? SUP_C.danger : SUP_C.aqua }}>{fmt(feat.rainCapAvailMm, 1)} mm</b></div>
+          <HydroDataQuality value={feat} compact />
+          <HydroDataQuality value={{ source: feat.curveSource, quality: feat.curveQuality, collectedAt: feat.curveCollectedAt }} compact />
+          <HydroDataQuality value={feat.storageMeta} compact />
+          <HydroDataQuality value={feat.rainCapMeta} compact />
           <div className="hyd-f1-cal">（{fmt(feat.floodHighStorageWan, 1)} − {fmt(feat.storageWan, 1)}）× 10 / {fmt(feat.areaKm2, 1)} = {fmt(feat.rainCapMm, 1)} mm{feat.rainCapMm < 0 ? '；已高于防洪高库容，可纳雨按 0' : ''}</div>
           {opt && <div style={{ flex: 1, minHeight: 116 }}><Chart option={opt} /></div>}
           <div className="hyd-f1-cal">{rule}</div>
@@ -125,6 +132,7 @@ export function F1GatePanel({ rows, cur, onPick, error, rule }) {
     {error ? <div className="hud-empty">{error}</div> : <div className="hyd-f1-scroll">
       <div className="hyd-f1-ro">远控只读，不下发</div>
       {!rows ? <div className="loading">加载中…</div> : rows.length === 0 ? <div className="hud-empty">暂无闸站泵站</div> : rows.map(x => <div key={x.id} className={'hyd-f1-pick' + (x.id === cur?.id ? ' on' : '')} onClick={() => onPick?.(x)}>
+        <HydroDataQuality value={x.f1 || x} compact />
         <b>{x.name} · {x.state || x.f1?.state || ''}</b>
         <span>{x.f1 ? `开度 ${fmt(x.f1.actualPct, 1)}% · 指令差 ${fmt(x.f1.diffPct, 1)} · 泄量 ${fmt(x.f1.flow, 1)} m³/s` : `开${x.kind === '节制闸' ? '孔' : '机'} ${x.on}/${x.units}`}</span>
       </div>)}
@@ -132,6 +140,7 @@ export function F1GatePanel({ rows, cur, onPick, error, rule }) {
         <div className="hyd-f1-row"><span>状态</span><b>{g.state}</b></div>
         <div className="hyd-f1-row"><span>实际开度 / 指令开度 / 差</span><b>{fmt(g.actualPct, 1)}% / {fmt(g.cmdPct, 1)}% / {fmt(g.diffPct, 1)}</b></div>
         <div className="hyd-f1-row"><span>{g.flowSource || '泄量'}</span><b>{fmt(g.flow, 1)} m³/s</b></div>
+        <HydroDataQuality value={g.flowMeta} compact />
         <div className="hyd-f1-row"><span>上游水位</span><b>{fmt(g.upLevel, 2)} m</b></div>
         {opt ? <div style={{ height: 148 }}><Chart option={opt} /></div> : <div className="hyd-f1-cal">泵站按开机流量计泄量，没有孔流曲线。</div>}
         <div className="hyd-f1-cal">操作记录只读，页面不提供开闸、关闸或指令下发。</div>
@@ -180,6 +189,7 @@ export function F1SafetyChart({ point, q, kind, onKind }) {
     ext={<SupSeg value={kind} onChange={onKind} options={KINDS} />}>
     {!point && !meta ? (q?.error ? <div className="hud-empty">{q.error}</div> : <div className="hud-empty">暂无监测点</div>)
       : !series ? hydLoading(q) : <div className="hyd-f1-scroll">
+        <HydroDataQuality value={meta} compact />
         <div className="hyd-f1-levels">当前 {fmt(meta.value, 3)} {meta.unit} · 历史极大 {fmt(meta.histMax, 3)}（{meta.histYear || '--'} 年）· 历史极小 {fmt(meta.histMin, 3)}{over ? ` · 近 72h 峰值 ${fmt(meta.peak, 3)} 已超历史极大` : ' · 近 72h 未超历史极大'}</div>
         {opt && <div style={{ flex: 1, minHeight: 108 }}><Chart option={opt} /></div>}
         <div className="hyd-f1-cal hyd-f1-cal-one" title={q?.data?.rule}>{q?.data?.rule}</div>
@@ -205,6 +215,7 @@ export function F1DamPie({ appraisal, loading, error }) {
     {error ? <div className="hud-empty">{error}</div>
       : !appraisal ? <div className={loading ? 'loading' : 'hud-empty'}>{loading ? '加载中…' : '暂无鉴定台账'}</div>
         : <>
+          <HydroDataQuality value={appraisal} compact />
           {(appraisal.classes || []).some(x => x.n) ? <Chart option={opt} /> : <div className="hud-empty">当前范围没有水库大坝</div>}
           <div className="hyd-f1-cal" style={{ padding: '0 8px 6px' }}>一类坝 {appraisal.class1 ?? 0} · 二类坝 {appraisal.class2 ?? 0} · 三类坝 {appraisal.class3 ?? 0} · 口径：《{appraisal.standardName}》</div>
         </>}

@@ -12,7 +12,7 @@ export function f2Dist(m, name) {
 }
 
 export function F2Note({ note }) {
-  return <div className="f2-note"><HudTag c="yellow">演示口径，非考核</HudTag><span>{note || '演示口径，非考核'}</span></div>
+  return <div className="f2-note"><HudTag c="yellow">演示数据</HudTag><span>{note || '演示口径，非考核'}</span></div>
 }
 
 function segItems(list, onPick) {

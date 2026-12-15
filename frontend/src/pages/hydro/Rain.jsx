@@ -10,6 +10,7 @@ import { useApi } from '../../api'
 import { hydApi } from './api'
 import { hydF1Api } from './api_f1'
 import { F1Defense } from './f1'
+import { HydroDataQuality } from './hydro_quality'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, SUP_C, SUP_LEGEND,
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supPie,
@@ -70,7 +71,7 @@ export default function Rain() {
     const off = bindInteraction(map, ml, ['rain-st'], {
       tip: f => {
         const p = f.properties || {}
-        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.unit)}）<br/>1h ${escapeHtml(fmt(+p.h1, 1))} mm · 24h ${escapeHtml(fmt(+p.h24, 1))} mm · ${escapeHtml(p.cls)}<br/>72h ${escapeHtml(fmt(+p.h72, 1))} mm · 预报 24h ${escapeHtml(fmt(+p.f24, 1))} mm`
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.unit)}）<br/>1h ${escapeHtml(fmt(p.h1, 1))} mm · 24h ${escapeHtml(fmt(p.h24, 1))} mm · ${escapeHtml(p.cls)}<br/>72h ${escapeHtml(fmt(p.h72, 1))} mm · 预报 24h ${escapeHtml(fmt(p.f24, 1))} mm`
       },
       onClick: f => {
         const id = f.properties?.id
@@ -85,9 +86,9 @@ export default function Rain() {
   // 数据 / 时段切换 → 只 setData（不重建图层）
   useEffect(() => {
     if (!ready || !map) return
-    const ok = sts.filter(s => s.lat && s.lng)
+    const ok = sts.filter(s => s.lat && s.lng && s[metric] != null && s.quality !== 'missing')
     setData(map, 'rain-st', fc(ok.map(s => {
-      const v = s[metric] || 0
+      const v = s[metric]
       return circlePolygon(s.lng, s.lat, RAIN_R, {
         id: s.id, name: s.name, unit: s.unit, cls: s.class, h1: s.h1, h24: s.h24, h72: s.h72, f24: s.f24,
         color: metricColor(metric, v), h: v * RAIN_H[metric],
@@ -141,7 +142,7 @@ export default function Rain() {
     series: [supBar('24h 实况', units.map(x => x.h24), SUP_C.primary, { barMaxWidth: 12 }), supBar('预报 24h', units.map(x => x.f24), SUP_C.ai, { barMaxWidth: 12 })],
   }, [d])
 
-  const rank = d && sts.map(s => ({ id: s.id, name: s.name, v: s.h24, c: rainCls(s.h24 || 0) }))
+  const rank = d && sts.map(s => ({ id: s.id, name: s.name, v: s.h24, c: s.h24 == null ? undefined : rainCls(s.h24) }))
   const alarms = d?.alarms
 
   const kpis = <HudKpis>
@@ -185,6 +186,7 @@ export default function Rain() {
   </>
 
   if (view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <div style={{ position: 'absolute', zIndex: 40, top: 12, left: 16, pointerEvents: 'none' }}><HydroDataQuality value={d} /></div>
     <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={sceneStationId === undefined ? cur?.id : sceneStationId} onPickStation={pick} /></Suspense>
     <button type="button" className="hyd-3d-pill" data-blockers="" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
   </div>
@@ -192,6 +194,7 @@ export default function Rain() {
     <div className="sup-a-top">{kpis}</div>
     <HudCols left={left} right={right} top={112} />
     <SupFloat pos="tl">
+      <div className="row"><HydroDataQuality value={d} /></div>
       <div className="row"><button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🌧️ IDW 三维等雨量场' : '🗺️ 雨情地图'}</button></div>
       <div className="row"><span className="sup-mute">时段</span><SupSeg value={metric} onChange={setMetric} options={METRICS} /></div>
       <div className="row">{HYD_RAIN.map(([n, c]) => <span key={n} className="sup-lg"><i style={{ background: c }} />{n}</span>)}</div>
@@ -199,6 +202,7 @@ export default function Rain() {
     </SupFloat>
     {pop && cur && <SupPop icon="cloudRain" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.kind || ''}`} color={hydRainColor(cur.h24)}
       onClose={() => setPop(false)} rows={[
+        ['数据来源 / 质量', <HydroDataQuality value={cur} compact />],
         ['1h 雨量', fmt(cur.h1, 1) + ' mm'],
         ['24h 雨量 · 等级', `${fmt(cur.h24, 1)} mm · ${cur.class || '--'}`, hydRainColor(cur.h24)],
         ['72h 雨量', fmt(cur.h72, 1) + ' mm'],

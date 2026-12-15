@@ -13,6 +13,7 @@ import { useApi } from '../../api'
 import { hydApi } from './api'
 import { hydF2 } from './api_f2'
 import { F2DefenseLeft, F2DefenseRight, f2Dist } from './F2Levee'
+import { HydroDataQuality } from './hydro_quality'
 import './f2.css'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, SUP_C, SUP_LEGEND,
@@ -79,7 +80,7 @@ export default function Levee() {
     const off = bindInteraction(map, ml, [ln.hitId], {
       tip: f => {
         const p = f.properties || {}
-        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.grade)} 级 · ${escapeHtml(fmt(+p.lengthKm, 1))} km）· ${escapeHtml(p.kind)}<br/>水位 ${escapeHtml(fmt(+p.level, 2))} m · 警戒 ${escapeHtml(fmt(+p.warn, 2))} · 保证 ${escapeHtml(fmt(+p.guard, 2))}<br/>险工险段 ${escapeHtml(p.riskPoints)} 处 · 未销号险情 ${escapeHtml(p.open)} 起 · 最近巡查 ${escapeHtml(p.lastPatrol)}<br/><span style="opacity:.7">堤线为两端点连线示意</span>`
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.grade)} 级 · ${escapeHtml(fmt(+p.lengthKm, 1))} km）· ${escapeHtml(p.kind)}<br/>水位 ${escapeHtml(fmt(p.level, 2))} m · 警戒 ${escapeHtml(fmt(+p.warn, 2))} · 保证 ${escapeHtml(fmt(+p.guard, 2))}<br/>险工险段 ${escapeHtml(p.riskPoints)} 处 · 未销号险情 ${escapeHtml(p.open)} 起 · 最近巡查 ${escapeHtml(p.lastPatrol)}<br/><span style="opacity:.7">堤线为两端点连线示意</span>`
       },
       onClick: f => {
         const id = f.properties?.id
@@ -114,7 +115,7 @@ export default function Levee() {
     const s = ser.data
     if (!s) return null
     const l = s.levee
-    const lvNums = (s.series || []).map(x => Number(x.level)).filter(Number.isFinite)
+    const lvNums = (s.series || []).filter(x => x.level != null).map(x => Number(x.level)).filter(Number.isFinite)
     if (Number.isFinite(l?.baseLv)) lvNums.push(l.baseLv)
     const hiNums = [...lvNums]
     if (Number.isFinite(l?.guard)) hiNums.push(l.guard)
@@ -201,6 +202,7 @@ export default function Levee() {
   const right = view === 'defense' ? <F2DefenseRight q={defQ} /> : liveRight
 
   if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+    <div style={{ position: 'absolute', zIndex: 40, top: 12, left: 16, pointerEvents: 'none' }}><HydroDataQuality value={d} /></div>
     <Suspense fallback={<div className="m3d-loading">堤防渗压模型加载中…</div>}><Levee3D levee={cur} hazards={hz.data?.list} defense={defQ.data} onClose={() => setStageMode('map')} /></Suspense>
     <button type="button" className="hyd-3d-pill" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setStageMode('map')}>🗺️ 返回 GIS 地图</button>
   </div>
@@ -209,6 +211,7 @@ export default function Levee() {
     <div className="sup-a-top">{kpis}</div>
     <HudCols left={left} right={right} top={SUP_KPI_H} />
     <SupFloat pos="tl">
+      <div className="row"><HydroDataQuality value={d} /></div>
       <div className="row">
         <button className="hyd-3d-pill" onClick={() => setStageMode(stageMode === '3d' ? 'map' : '3d')}>{stageMode === '3d' ? '🗺️ GIS 地图' : '🧱 堤防渗压剖切 3D'}</button>
         <SupSeg value={view} onChange={setView} options={[['live', '态势'], ['defense', '警戒保证']]} />
@@ -225,6 +228,7 @@ export default function Levee() {
     </SupFloat>
     {pop && cur && <SupPop icon="shield" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.grade} 级 · ${fmt(cur.lengthKm, 1)} km`} color={HYD_STATE_C[cur.state] || SUP_C.ok}
       onClose={() => setPop(false)} rows={[
+        ['数据来源 / 质量', <HydroDataQuality value={cur} compact />],
         ['状态', cur.state, HYD_STATE_C[cur.state]],
         ['水位 / 警戒 / 保证', `${fmt(cur.level, 2)} / ${fmt(cur.warn, 2)} / ${fmt(cur.guard, 2)} m`],
         ...(seg ? [

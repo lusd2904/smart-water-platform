@@ -93,6 +93,11 @@ func (h *H) hydF1RainDefense(c *gin.Context) {
 	out["meteo"] = hydF1Meteo(sts, now)
 	out["hydro"] = hydF1StationReport(sts, now)
 	out["eng"] = hydF1PointReport(pts, now)
+	quality, collectedAt := hydQualityGood, &now
+	if len(sts)+len(pts) == 0 {
+		quality, collectedAt = hydQualityMissing, nil
+	}
+	hydSetQuality(out, hydSourceEstimated, quality, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -138,31 +143,63 @@ func hydF1Meteo(sts []HydStation, now time.Time) gin.H {
 	if len(sts) > 0 {
 		radar = fmt.Sprintf("演示雷达说明：未来 3 小时回波覆盖约 %d%% 测站（%d/%d），未来 6 小时最大小时雨强 %.1f mm（%s），回波整体向%s移动。预报由雨量函数向未来小时外推，不是气象部门报文。", pct, cover, len(sts), maxH, maxName, dir)
 	}
-	return gin.H{
-		"caliber": hydF1Caliber, "rule": hydF1RadarRule, "radar": radar,
-		"coverPct": pct, "maxHourMm": supR(maxH, 1), "maxStation": maxName, "direction": dir,
-		"forecast": []gin.H{
-			{"hours": 1, "mm": f1, "caliber": hydF1Caliber},
-			{"hours": 3, "mm": f3, "caliber": hydF1Caliber},
-			{"hours": 6, "mm": f6, "caliber": hydF1Caliber},
-			{"hours": 24, "mm": f24, "caliber": hydF1Caliber},
-		},
+	var coverPct, maxHour any = pct, supR(maxH, 1)
+	var maxStation any = maxName
+	quality, collectedAt := hydQualityGood, &now
+	forecast := []gin.H{
+		{"hours": 1, "mm": f1, "caliber": hydF1Caliber},
+		{"hours": 3, "mm": f3, "caliber": hydF1Caliber},
+		{"hours": 6, "mm": f6, "caliber": hydF1Caliber},
+		{"hours": 24, "mm": f24, "caliber": hydF1Caliber},
 	}
+	if len(sts) == 0 {
+		coverPct, maxHour, maxStation = nil, nil, nil
+		quality, collectedAt = hydQualityMissing, nil
+		for _, row := range forecast {
+			row["mm"] = nil
+			hydSetQuality(row, hydSourceEstimated, hydQualityMissing, nil)
+		}
+	} else {
+		for _, row := range forecast {
+			hydSetQuality(row, hydSourceEstimated, hydQualityGood, &now)
+		}
+	}
+	out := gin.H{
+		"caliber": hydF1Caliber, "rule": hydF1RadarRule, "radar": radar,
+		"coverPct": coverPct, "maxHourMm": maxHour, "maxStation": maxStation, "direction": dir, "forecast": forecast,
+	}
+	hydSetQuality(out, hydSourceEstimated, quality, collectedAt)
+	return out
 }
 
 func hydF1StationReport(sts []HydStation, now time.Time) gin.H {
 	items := make([]gin.H, 0, len(sts))
 	misses := make([]gin.H, 0)
 	arrived := 0
+	stale, missing := 0, 0
+	var latest time.Time
 	for _, s := range sts {
 		last := hydF1LastSeen(s.ID, hydF1StaSalt, now)
 		ok := hydF1Arrived(last, now, hydF1HydroLimit)
 		if ok {
 			arrived++
 		}
+		if last.After(latest) {
+			latest = last
+		}
 		row := gin.H{
 			"id": s.ID, "name": s.Name, "code": s.Code, "kind": s.Kind, "plantId": s.PlantID,
 			"lastTs": last.UnixMilli(), "lagMin": hydF1LagMin(last, now), "arrived": ok, "caliber": hydF1Caliber,
+		}
+		meta := hydArrivalQuality(last, now, hydF1HydroLimit)
+		if meta["quality"] == hydQualityStale {
+			stale++
+		}
+		if meta["quality"] == hydQualityMissing {
+			missing++
+		}
+		for key, value := range meta {
+			row[key] = value
 		}
 		items = append(items, row)
 		if !ok {
@@ -170,28 +207,47 @@ func hydF1StationReport(sts []HydStation, now time.Time) gin.H {
 		}
 	}
 	sort.SliceStable(misses, func(i, j int) bool { return misses[i]["lagMin"].(int) > misses[j]["lagMin"].(int) })
-	return gin.H{
+	out := gin.H{
 		"caliber": hydF1Caliber, "rule": hydF1HydroRule,
 		"heartbeat": "1 小时", "limitHours": 2,
 		"total": len(sts), "arrived": arrived, "miss": len(sts) - arrived, "rate": hydF1Rate(arrived, len(sts)),
 		"items": items, "misses": misses,
 	}
+	for key, value := range hydReportQuality(len(sts), stale, missing, latest) {
+		out[key] = value
+	}
+	return out
 }
 
 func hydF1PointReport(pts []HydSafetyPoint, now time.Time) gin.H {
 	items := make([]gin.H, 0, len(pts))
 	misses := make([]gin.H, 0)
 	arrived := 0
+	stale, missing := 0, 0
+	var latest time.Time
 	for _, p := range pts {
 		last := hydF1LastSeen(p.ID, hydF1PtSalt, now)
 		ok := hydF1Arrived(last, now, hydF1EngLimit)
 		if ok {
 			arrived++
 		}
+		if last.After(latest) {
+			latest = last
+		}
 		row := gin.H{
 			"id": p.ID, "name": p.Name, "kind": p.Kind, "unit": p.Unit, "objectName": p.ObjectName,
 			"plantId": p.PlantID, "lastTs": last.UnixMilli(), "lagMin": hydF1LagMin(last, now),
 			"arrived": ok, "caliber": hydF1Caliber,
+		}
+		meta := hydArrivalQuality(last, now, hydF1EngLimit)
+		if meta["quality"] == hydQualityStale {
+			stale++
+		}
+		if meta["quality"] == hydQualityMissing {
+			missing++
+		}
+		for key, value := range meta {
+			row[key] = value
 		}
 		items = append(items, row)
 		if !ok {
@@ -199,12 +255,16 @@ func hydF1PointReport(pts []HydSafetyPoint, now time.Time) gin.H {
 		}
 	}
 	sort.SliceStable(misses, func(i, j int) bool { return misses[i]["lagMin"].(int) > misses[j]["lagMin"].(int) })
-	return gin.H{
+	out := gin.H{
 		"caliber": hydF1Caliber, "rule": hydF1EngRule,
 		"heartbeat": "6 小时", "limitHours": 6,
 		"total": len(pts), "arrived": arrived, "miss": len(pts) - arrived, "rate": hydF1Rate(arrived, len(pts)),
 		"items": items, "misses": misses,
 	}
+	for key, value := range hydReportQuality(len(pts), stale, missing, latest) {
+		out[key] = value
+	}
+	return out
 }
 
 func (h *H) hydF1ResFeatures(c *gin.Context) {
@@ -252,9 +312,11 @@ func (h *H) hydF1ResFeatures(c *gin.Context) {
 		rain := hydF1RainCapMm(hiSto, curSto, area)
 		pts := make([]gin.H, 0, len(levels))
 		for i := range levels {
-			pts = append(pts, gin.H{"level": levels[i], "storageWan": stores[i]})
+			point := gin.H{"level": levels[i], "storageWan": stores[i]}
+			hydSetQuality(point, hydSourceExtSeed, hydQualityGood, nil)
+			pts = append(pts, point)
 		}
-		list = append(list, gin.H{
+		row := gin.H{
 			"id": r.ID, "name": r.Name, "code": r.Code, "scale": r.Scale, "unit": child(r.OrgPath),
 			"plantId": r.PlantID, "lng": r.Lng, "lat": r.Lat, "caliber": hydF1Caliber,
 			"areaKm2": area,
@@ -266,13 +328,50 @@ func (h *H) hydF1ResFeatures(c *gin.Context) {
 			"storageWan": supR(curSto, 2), "floodLimitStorageWan": supR(limSto, 2), "floodHighStorageWan": supR(hiSto, 2),
 			"remainToLimitWan": supR(limSto-curSto, 2), "remainToHighWan": supR(hiSto-curSto, 2),
 			"rainCapMm": supR(rain, 2), "rainCapAvailMm": supR(math.Max(0, rain), 2),
-			"curve": pts,
-		})
+			"curve": pts, "curveSource": hydSourceExtSeed, "curveQuality": hydQualityGood, "curveCollectedAt": nil,
+			"featureSource": hydSourceExtSeed, "featureQuality": hydQualityGood, "featureCollectedAt": nil,
+		}
+		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
+		storageQuality, rainQuality := hydQualityGood, hydQualityGood
+		if len(levels) == 0 || len(levels) != len(stores) {
+			storageQuality, rainQuality = hydQualityMissing, hydQualityMissing
+			row["curveQuality"] = hydQualityMissing
+			for _, key := range []string{"storageWan", "floodLimitStorageWan", "floodHighStorageWan", "remainToLimitWan", "remainToHighWan"} {
+				row[key] = nil
+			}
+		}
+		if area <= 0 || math.IsNaN(area) {
+			rainQuality = hydQualityMissing
+		}
+		if rainQuality == hydQualityMissing {
+			row["rainCapMm"], row["rainCapAvailMm"] = nil, nil
+		}
+		row["storageMeta"] = hydQualityMeta(hydSourceEstimated, storageQuality, nil)
+		row["rainCapMeta"] = hydQualityMeta(hydSourceEstimated, rainQuality, nil)
+		if storageQuality == hydQualityGood {
+			row["storageMeta"] = hydQualityMeta(hydSourceEstimated, storageQuality, &now)
+		}
+		if rainQuality == hydQualityGood {
+			row["rainCapMeta"] = hydQualityMeta(hydSourceEstimated, rainQuality, &now)
+		}
+		list = append(list, row)
 	}
-	sort.SliceStable(list, func(i, j int) bool { return list[i]["rainCapMm"].(float64) < list[j]["rainCapMm"].(float64) })
+	sort.SliceStable(list, func(i, j int) bool {
+		a, aOK := list[i]["rainCapMm"].(float64)
+		b, bOK := list[j]["rainCapMm"].(float64)
+		if aOK != bOK {
+			return aOK
+		}
+		return aOK && a < b
+	})
 	out := hydF1Meta()
 	out["rule"] = hydF1RainCapRule
 	out["reservoirs"] = list
+	quality, collectedAt := hydQualityGood, &now
+	if len(list) == 0 {
+		quality, collectedAt = hydQualityMissing, nil
+	}
+	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -302,7 +401,9 @@ func (h *H) hydF1Gates(c *gin.Context) {
 		h.DB.Scopes(scope).Where("gate_id IN ?", ids).Order("opening_pct, up_level_m").Find(&rows)
 		for _, row := range rows {
 			curves[row.GateID] = append(curves[row.GateID], hydF1GateSample{Opening: row.OpeningPct, UpLevel: row.UpLevelM, Flow: row.FlowM3s})
-			rawCurves[row.GateID] = append(rawCurves[row.GateID], gin.H{"opening": row.OpeningPct, "upLevel": row.UpLevelM, "flow": row.FlowM3s})
+			point := gin.H{"opening": row.OpeningPct, "upLevel": row.UpLevelM, "flow": row.FlowM3s}
+			hydSetQuality(point, hydSourceExtSeed, hydQualityGood, nil)
+			rawCurves[row.GateID] = append(rawCurves[row.GateID], point)
 		}
 	}
 	stm := h.hydScopedStationMap(c, stIDs)
@@ -324,7 +425,7 @@ func (h *H) hydF1Gates(c *gin.Context) {
 		if cv == nil {
 			cv = []gin.H{}
 		}
-		list = append(list, gin.H{
+		row := gin.H{
 			"id": g.ID, "name": g.Name, "code": g.Code, "kind": g.Kind, "river": g.River,
 			"unit": child(g.OrgPath), "plantId": g.PlantID, "lng": g.Lng, "lat": g.Lat,
 			"status": g.Status, "state": hydGateState(g, on), "units": g.Units, "on": on,
@@ -333,7 +434,10 @@ func (h *H) hydF1Gates(c *gin.Context) {
 			"flow": flow, "unitFlow": unitFlow, "flowSource": source, "capFlow": g.CapFlow,
 			"curves": cv, "ops": hydF1GateOps(g, st, now),
 			"readonly": true, "readonlyText": hydF1Readonly, "caliber": hydF1Caliber,
-		})
+		}
+		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
+		row["flowMeta"] = hydQualityMeta(hydSourceEstimated, hydQualityGood, &now)
+		list = append(list, row)
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		return math.Abs(list[i]["diffPct"].(float64)) > math.Abs(list[j]["diffPct"].(float64))
@@ -343,6 +447,11 @@ func (h *H) hydF1Gates(c *gin.Context) {
 	out["readonly"] = true
 	out["readonlyText"] = hydF1Readonly
 	out["gates"] = list
+	quality, collectedAt := hydQualityGood, &now
+	if len(list) == 0 {
+		quality, collectedAt = hydQualityMissing, nil
+	}
+	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -365,10 +474,12 @@ func hydF1GateOps(g HydGate, st HydStation, now time.Time) []gin.H {
 			default:
 				action = "减小开度"
 			}
-			ops = append(ops, gin.H{
+			row := gin.H{
 				"ts": t.UnixMilli(), "action": action, "cmdPct": cmd, "actualPct": actual, "diffPct": diff,
 				"by": hydF1Operator(g.ID), "result": "记录在案", "caliber": hydF1Caliber,
-			})
+			}
+			hydSetQuality(row, hydSourceSimulated, hydQualityGood, &t)
+			ops = append(ops, row)
 		}
 		prev = cmd
 	}
@@ -377,10 +488,12 @@ func hydF1GateOps(g HydGate, st HydStation, now time.Time) []gin.H {
 	}
 	if len(ops) == 0 {
 		actual, cmd, diff := hydF1OpenAt(g, st, end)
-		ops = append(ops, gin.H{
+		row := gin.H{
 			"ts": end.UnixMilli(), "action": "维持当前开度", "cmdPct": cmd, "actualPct": actual, "diffPct": diff,
 			"by": hydF1Operator(g.ID), "result": "无新指令", "caliber": hydF1Caliber,
-		})
+		}
+		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &end)
+		ops = append(ops, row)
 	}
 	return ops
 }
@@ -403,7 +516,9 @@ func (h *H) hydF1Safety(c *gin.Context) {
 			"value": cur, "histMax": p.HistMax, "histMin": p.HistMin,
 			"peak": peak, "peakTs": peakAt.UnixMilli(), "exceeded": over,
 			"exceedBy": supR(peak-p.HistMax, 3), "caliber": hydF1Caliber,
+			"historySource": hydSourceExtSeed, "historyQuality": hydQualityGood, "historyCollectedAt": nil,
 		}
+		hydSetQuality(row, hydSourceSimulated, hydQualityGood, &now)
 		list = append(list, row)
 		if over {
 			exceeded = append(exceeded, row)
@@ -415,6 +530,11 @@ func (h *H) hydF1Safety(c *gin.Context) {
 	out["points"] = list
 	out["exceeded"] = exceeded
 	out["appraisal"] = hydF1AppraisalView(aps, year)
+	quality, collectedAt := hydQualityGood, &now
+	if len(list) == 0 {
+		quality, collectedAt = hydQualityMissing, nil
+	}
+	hydSetQuality(out, hydSourceSimulated, quality, collectedAt)
 	resp.OK(c, out)
 }
 
@@ -441,13 +561,15 @@ func hydF1AppraisalView(aps []HydAppraisal, year int) gin.H {
 		if !due {
 			yearsToDue = a.AppraisalYear + a.CycleYears - year
 		}
-		list = append(list, gin.H{
+		row := gin.H{
 			"id": a.ID, "reservoirId": a.ReservoirID, "name": a.Name, "plantId": a.PlantID,
 			"class": a.Class, "className": a.ClassName, "meaning": a.Meaning,
 			"appraisalYear": a.AppraisalYear, "cycleYears": a.CycleYears,
 			"due": due, "overdueYears": od, "yearsToDue": yearsToDue,
 			"conclusion": a.Conclusion, "caliber": hydF1Caliber,
-		})
+		}
+		hydSetQuality(row, hydSourceExtSeed, hydQualityGood, nil)
+		list = append(list, row)
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		if list[i]["overdueYears"].(int) != list[j]["overdueYears"].(int) {
@@ -468,7 +590,7 @@ func hydF1AppraisalView(aps []HydAppraisal, year int) gin.H {
 	_, m1 := hydF1DamClass(1)
 	_, m2 := hydF1DamClass(2)
 	_, m3 := hydF1DamClass(3)
-	return gin.H{
+	out := gin.H{
 		"caliber": hydF1Caliber, "standard": hydF1DamStd, "standardName": "水库大坝安全鉴定办法",
 		"cycleYears": hydF1DamCycle, "year": year,
 		"total": len(aps), "class1": c1, "class2": c2, "class3": c3, "overdue": overdueN, "due": dueN,
@@ -479,6 +601,8 @@ func hydF1AppraisalView(aps []HydAppraisal, year int) gin.H {
 		},
 		"list": list,
 	}
+	hydSetQuality(out, hydSourceExtSeed, hydQualityGood, nil)
+	return out
 }
 
 func (h *H) hydF1SafetySeries(c *gin.Context) {
@@ -491,7 +615,10 @@ func (h *H) hydF1SafetySeries(c *gin.Context) {
 	cur, peak, trough, peakAt, over, hourly := hydF1ScanSafety(p, now)
 	series := make([]gin.H, 0, len(hourly))
 	for _, s := range hourly {
-		series = append(series, gin.H{"ts": s.Ts, "value": s.V})
+		point := gin.H{"ts": s.Ts, "value": s.V}
+		collectedAt := time.UnixMilli(s.Ts)
+		hydSetQuality(point, hydSourceSimulated, hydQualityGood, &collectedAt)
+		series = append(series, point)
 	}
 	out := hydF1Meta()
 	out["rule"] = hydF1SafetyRule
@@ -499,9 +626,14 @@ func (h *H) hydF1SafetySeries(c *gin.Context) {
 		"id": p.ID, "name": p.Name, "kind": p.Kind, "unit": p.Unit, "objectName": p.ObjectName,
 		"plantId": p.PlantID, "histMax": p.HistMax, "histMin": p.HistMin, "histYear": p.HistYear,
 		"value": cur, "peak": peak, "trough": trough, "peakTs": peakAt.UnixMilli(),
+		"historySource": hydSourceExtSeed, "historyQuality": hydQualityGood, "historyCollectedAt": nil,
 		"exceeded": over, "caliber": hydF1Caliber,
+	}
+	if point, ok := out["point"].(gin.H); ok {
+		hydSetQuality(point, hydSourceSimulated, hydQualityGood, &now)
 	}
 	out["series"] = series
 	out["exceeded"] = over
+	hydSetQuality(out, hydSourceSimulated, hydQualityGood, &now)
 	resp.OK(c, out)
 }
