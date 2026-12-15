@@ -38,11 +38,12 @@ export default function Rain() {
   const sts = d?.stations || []
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
+  const [sceneStationId, setSceneStationId] = useState(undefined)
   const [metric, setMetric] = useState('h24')
   const [view, setView] = useState('map')
   const cur = sts.find(s => s.id === sel) || sts[0]
   const ser = useApi(() => cur ? hydApi.stationSeries(cur.id) : Promise.resolve(null), [cur?.id])
-  const pick = id => { setSel(id); setPop(true) }
+  const pick = id => { setSel(id); setPop(id != null); setSceneStationId(id) }
   const stsRef = useRef([]); stsRef.current = sts
   const pickRef = useRef(pick); pickRef.current = pick
 
@@ -184,7 +185,7 @@ export default function Rain() {
   </>
 
   if (view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
-    <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={cur?.id} onPickStation={pick} /></Suspense>
+    <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={sceneStationId === undefined ? cur?.id : sceneStationId} onPickStation={pick} /></Suspense>
     <button type="button" className="hyd-3d-pill" data-blockers="" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
   </div>
   return <HudStage bg={<Map3D m={m} />}>

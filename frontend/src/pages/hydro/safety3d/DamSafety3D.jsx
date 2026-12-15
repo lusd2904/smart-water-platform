@@ -286,9 +286,7 @@ export default function DamSafety3D({
       background: 0x06111f,
       clipping: true,
       onHover: data => { hoveredRef.current = data?.id ?? null; },
-      onSelect: data => {
-        if (data?.id != null) pickRef.current?.(data.id);
-      }
+      onSelect: data => pickRef.current?.(data?.id ?? null)
     }), []);
   return <div className="s3d-card dam-safety-3d">
     <div className="s3d-stage">

@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD()
 }
 
 async function checkT26Fix9() {
@@ -719,4 +719,37 @@ try {
 } catch (error) {
   process.stderr.write('质检失败：' + error.message + '\n')
   process.exitCode = 1
+}
+
+async function checkT26Fix7BD() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [engine, waterWorld, secondary, rain, dam, gate, rainPage, project, source] = await Promise.all([
+    'src/components/twin3d/TwinEngine.js',
+    'src/pages/supply/twin3d/WaterPlantWorld.js',
+    'src/pages/supply/sec3d/Secondary3D.jsx',
+    'src/pages/hydro/safety3d/RainField3D.jsx',
+    'src/pages/hydro/safety3d/DamSafety3D.jsx',
+    'src/pages/hydro/gate3d/SluiceGate3D.jsx',
+    'src/pages/hydro/Rain.jsx',
+    'src/pages/hydro/Project.jsx',
+    'src/pages/supply/Source.jsx',
+  ].map(read))
+  const requireText = (text, snippet, label) => {
+    if (!text.includes(snippet)) throw new Error('T26-FIX-7BD 不变量失败：' + label)
+  }
+  requireText(engine, "addEventListener('pointerdown', this._onPointerDown)", '监听画布按下位置')
+  requireText(engine, 'Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 5', '拖拽结束不触发画布拾取')
+  requireText(engine, 'this._findData(h) != null', '拾取略过地面与其他无设备数据的遮挡对象')
+  requireText(engine, "removeEventListener('pointerdown', this._onPointerDown)", '销毁场景时移除拾取事件')
+  requireText(waterWorld, 'this.onSelect?.(u ? { ...u, stageData: this.data?.stages?.[u.stage] || null } : null)', '水厂空白点击清除参数卡')
+  requireText(waterWorld, 'for (const unit of this.units.values()) box.expandByObject(unit.group)', '水厂总览取景按构筑物包围盒计算')
+  requireText(waterWorld, 'pos: [42, 140, 245]', '水厂全景以更正面角度展开构筑物')
+  requireText(secondary, 'if (!obj) { setSelected(null); return }', '二供空白点击清除设备卡')
+  requireText(rain, 'onSelect: data => pickRef.current?.(data?.id ?? null)', '雨量场空白点击清除测站信息')
+  requireText(dam, 'onSelect: data => pickRef.current?.(data?.id ?? null)', '大坝测点场空白点击清除测点信息')
+  requireText(gate, 'if (!data) onSelectGate?.(null)', '水闸空白点击清除选中设备')
+  requireText(rainPage, 'sceneStationId === undefined ? cur?.id : sceneStationId', '雨量场保留初始默认项并支持显式清空')
+  requireText(project, 'scenePointId === undefined ? curP?.id : scenePointId', '大坝测点保留初始默认项并支持显式清空')
+  requireText(source, 'top: 122, left: 16, right: 16, bottom: 0', '沉浸舞台遮住底层面板')
+  return 'T26-FIX-7BD：3D 空白拾取/拖拽与水厂取景/舞台边界检查通过'
 }

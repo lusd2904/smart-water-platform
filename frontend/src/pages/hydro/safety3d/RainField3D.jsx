@@ -470,9 +470,7 @@ export default function RainField3D({
     background: 0x071421,
     clipping: true,
     onHover: data => { hoveredRef.current = data?.id ?? null; },
-    onSelect: data => {
-      if (data?.id != null) pickRef.current?.(data.id);
-    }
+    onSelect: data => pickRef.current?.(data?.id ?? null)
   }), []);
   const selected = samples.find(s => String(s.station.id) === String(selectedStationId));
   const extraTools = <div className="s3d-extra"><span className="s3d-rain-label">{stormActive ? '情景增强 ×' + scale.toFixed(1) : '实时插值'}</span></div>;

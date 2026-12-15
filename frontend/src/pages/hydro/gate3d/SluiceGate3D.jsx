@@ -23,7 +23,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
   const ecoFlow = finite(gate?.ecoFlow ?? gate?.ecologicalFlow, 0.8), ecoTarget = finite(gate?.ecoTarget ?? gate?.ecologicalTarget, 0.6), ecoOk = ecoFlow >= ecoTarget
   const live = useRef(null)
   live.current = { openings, totalFlow, head, upstream, downstream, ecoFlow, ecoOk }
-  selectRef.current = data => { if (data?.key) onSelectGate?.(sourceGates[Number(data.key.split('-')[1]) - 1] || gate) }
+  selectRef.current = data => { if (!data) onSelectGate?.(null); else if (data.key) onSelectGate?.(sourceGates[Number(data.key.split('-')[1]) - 1] || gate) }
   const setup = useCallback(engine => {
     engineRef.current = engine
     const value = live.current

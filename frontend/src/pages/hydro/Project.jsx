@@ -34,6 +34,7 @@ export default function Project() {
   const sf = useApi(() => hydF1Api.safety(), [])
   const perm = usePerm(hydApi.perm)
   const [pid, setPid] = useState(null)
+  const [scenePointId, setScenePointId] = useState(undefined)
   const [skind, setSkind] = useState('')
   const [view, setView] = useState('map')
   const d = ov.data
@@ -49,6 +50,7 @@ export default function Project() {
   const spts = useMemo(() => (sf.data?.points || []).filter(p => !skind || p.kind === skind), [sf.data, skind])
   const curP = spts.find(p => p.id === pid) || spts.find(p => p.exceeded) || spts[0]
   const pser = useApi(() => curP ? hydF1Api.safetySeries(curP.id) : Promise.resolve(null), [curP?.id])
+  const pickPoint = id => { setPid(id); setScenePointId(id) }
   const pick = id => { setSel(id); setPop(true) }
   const psRef = useRef([]); psRef.current = ps
   const pickRef = useRef(pick); pickRef.current = pick
@@ -159,19 +161,19 @@ export default function Project() {
     <HudPanel title={`各${d?.groupBy || '单位'}巡检与资金执行`} icon="chart" flex={1} bodyStyle={{ padding: 4 }} ext={<SupRole perm={perm} />}>
       {unitO ? (units.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
-    <F1SafetyChart point={curP} q={pser} kind={skind} onKind={v => { setSkind(v); setPid(null) }} />
+    <F1SafetyChart point={curP} q={pser} kind={skind} onKind={v => { setSkind(v); setPid(null); setScenePointId(undefined) }} />
   </>
 
   const right = <div className="hyd-prj-wide">
     <div className="sup-row hyd-prj-split" style={{ gridTemplateColumns: 'minmax(0,0.92fr) minmax(0,1.2fr)', flex: 0.9 }}>
       <F1DamPie appraisal={appr} loading={sf.loading} error={sf.error} />
-      <F1Exceed items={sf.data ? (sf.data.exceeded || []) : null} onPick={id => { setPid(id); setSkind('') }} />
+      <F1Exceed items={sf.data ? (sf.data.exceeded || []) : null} onPick={id => { pickPoint(id); setSkind('') }} />
     </div>
     <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
   </div>
 
   if (view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
-    <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={curP?.id} onPickPoint={id => setPid(id)} /></Suspense>
+    <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={scenePointId === undefined ? curP?.id : scenePointId} onPickPoint={pickPoint} /></Suspense>
     <button type="button" className="hyd-3d-pill" data-blockers="" style={{ position: 'absolute', zIndex: 40, right: 16, top: '50%', transform: 'translateY(-50%)', boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
   </div>
   return <HudStage bg={<Map3D m={m} />}>

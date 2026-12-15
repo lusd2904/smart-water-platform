@@ -42,8 +42,8 @@ export class TwinEngine {
     if (!this.lowGpu) this._createEnvironment()
     this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake); this.controls.addEventListener('start', this._qualityBusy); this.controls.addEventListener('end', this._qualityIdle)
     this.labels = new LabelLayer(); this.labels.el.classList.add('tw3-label-layer'); this.host.append(renderer.domElement, this.labels.el)
-    this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this._onMove = e => this._pointer(e, false); this._onClick = e => this._pointer(e, true)
-    renderer.domElement.addEventListener('pointermove', this._onMove); renderer.domElement.addEventListener('click', this._onClick)
+    this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this._pointerDown = null; this._onMove = e => this._pointer(e, false); this._onPointerDown = e => { if (e.button === 0) this._pointerDown = { x: e.clientX, y: e.clientY } }; this._onPointerCancel = () => { this._pointerDown = null }; this._onClick = e => { const down = this._pointerDown; this._pointerDown = null; if (e.detail > 0 && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 5) return; this._pointer(e, true) }
+    renderer.domElement.addEventListener('pointermove', this._onMove); renderer.domElement.addEventListener('pointerdown', this._onPointerDown); renderer.domElement.addEventListener('pointercancel', this._onPointerCancel); renderer.domElement.addEventListener('click', this._onClick)
     this._visibility = () => { if (document.hidden) this.pause('document-hidden'); else this.resume('document-hidden') }; document.addEventListener('visibilitychange', this._visibility)
     if (typeof IntersectionObserver === 'function') { this.pause('offscreen'); this.intersectionObserver = new IntersectionObserver(entries => { const entry = entries[entries.length - 1]; if (entry?.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0) this.resume('offscreen'); else this.pause('offscreen') }); this.intersectionObserver.observe(hostEl) }
     if (document.hidden) this.pause('document-hidden')
@@ -510,7 +510,7 @@ export class TwinEngine {
     const target = event.target; if (target?.closest?.('[data-blockers]')) return
     const rect = this.renderer.domElement.getBoundingClientRect(); if (!rect.width || !rect.height) return
     this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1); this.raycaster.setFromCamera(this.pointer, this.camera)
-    const hit = this.raycaster.intersectObjects(this.root.children, true).find(h => !h.object.userData?.noPick), data = this._findData(hit)
+    const hit = this.raycaster.intersectObjects(this.root.children, true).find(h => !h.object.userData?.noPick && this._findData(h) != null), data = this._findData(hit)
     if (select) this.options.onSelect?.(data, hit?.object || null, event); else this.options.onHover?.(data, hit?.object || null, event)
     this.markActive()
   }
@@ -533,7 +533,7 @@ export class TwinEngine {
   refreshShadow() { if (this.lowGpu) return; this.renderer.shadowMap.needsUpdate = true; this.markActive() }
   dispose() {
     if (this.disposed) return; this.disposed = true; this.stopPatrol(); this._cancelFrame(); clearTimeout(this._qualityTimer); for (const loader of this._progressiveLoaders) loader.cancel(); this._progressiveLoaders.clear(); this.resizeObserver?.disconnect(); this.intersectionObserver?.disconnect(); document.removeEventListener('visibilitychange', this._visibility)
-    this.controls.removeEventListener('change', this._wake); this.controls.removeEventListener('start', this._qualityBusy); this.controls.removeEventListener('end', this._qualityIdle); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('click', this._onClick); this.labels.clear(); this.labels.el.remove()
+    this.controls.removeEventListener('change', this._wake); this.controls.removeEventListener('start', this._qualityBusy); this.controls.removeEventListener('end', this._qualityIdle); this.controls.dispose(); this.renderer.domElement.removeEventListener('pointermove', this._onMove); this.renderer.domElement.removeEventListener('pointerdown', this._onPointerDown); this.renderer.domElement.removeEventListener('pointercancel', this._onPointerCancel); this.renderer.domElement.removeEventListener('click', this._onClick); this._pointerDown = null; this.labels.clear(); this.labels.el.remove()
     const release = () => {
     const geometries = new Set(), materials = new Set(), textures = new Set()
     this.scene.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) materials.add(m) })
