@@ -14,6 +14,7 @@ export const meta = {
     'ONYX-WSH 明渠紫外：8 支 320W 灯/模块、气动在线机械清洗、每渠 UV 传感器+水位传感器、固定堰/电动堰门 https://www.onyxepi.com/products/show-14.html',
     '紫外消毒渠及巴氏计量槽系统：进水井-消毒渠道(闸门/导流栅/模块组)-固定堰水位控制渠-汇水渠-巴氏计量渠-出水井 https://www.jigao616.com/zhuanlijieshao_34820300.aspx',
     'GB50014-2021：灯管前后渠长≥1m，设水位探测和控制装置 https://www.jsjs1982.com/upload/portal/20241217/ae511f43b87c3276cca62676c0c0f485.pdf',
+    '明渠紫外：混凝土壁顶防水压顶、不锈钢模块吊架、石英套管紫蓝辉光、电动闸门、巴氏计量槽与就地 PLC 箱',
   ],
   size: { w: 19, d: 5.8, h: 3.2 },
 }
@@ -185,6 +186,12 @@ export function build(opts = {}) {
   pb.box(XF1 - XI0, TOP - 0.3, WT, (XI0 + XF1) / 2, 0.3, Z1 + WT / 2, C)
   pb.box(WT, TOP - 0.3, Z1 - Z0 + 2 * WT, XI0 - WT / 2, 0.3, ZC, C)
   for (const z of [Z0 - WT / 2, Z1 + WT / 2]) pb.boxC(XF1 - XI0 + 0.2, 0.1, WT + 0.1, (XI0 + XF1) / 2, TOP + 0.05, z, CD)
+  // 壁顶防水压顶与不锈钢滴水沿
+  for (const z of [Z0 - WT / 2, Z1 + WT / 2]) {
+    const sgn = z < ZC ? -1 : 1
+    pb.boxC(XF1 - XI0 + 0.5, 0.022, WT + 0.24, (XI0 + XF1) / 2, TOP + 0.112, z + sgn * 0.05, ss)
+    pb.boxC(XF1 - XI0 + 0.5, 0.045, 0.03, (XI0 + XF1) / 2, TOP + 0.09, z + sgn * (WT / 2 + 0.14), ss)
+  }
   pb.box(XF1 - XI0, FL - 0.3 + 0.01, Z1 - Z0, (XI0 + XF1) / 2, 0.3, ZC, CD)
   void L
   // 进水闸门（渠道闸门，带启闭机）
@@ -195,6 +202,12 @@ export function build(opts = {}) {
   pb.boxC(0.35, 0.4, 0.35, gx, TOP + 1.2, ZC, M.motorBlue)        // 启闭机
   pb.add(new THREE.TorusGeometry(0.18, 0.02, 6, 18), M.red, gx + 0.2, TOP + 1.2, ZC, 0, Math.PI / 2, 0)
   pb.cyl(0.035, 1.2, gx, TOP + 1.6, ZC, M.steel, 8)
+  // 不锈钢电动闸门：导槽、肋板、头罩
+  for (const zz of [Z0 + 0.04, Z1 - 0.04]) pb.boxC(0.11, TOP - FL + 0.35, 0.08, gx, FL + (TOP - FL + 0.35) / 2, zz, ss)
+  pb.boxC(0.02, 0.9, Z1 - Z0 - 0.2, gx - 0.05, 2.15, ZC, ss)
+  for (let k = 0; k < 4; k++) pb.boxC(0.028, 0.035, Z1 - Z0 - 0.28, gx - 0.065, 1.82 + k * 0.2, ZC, ss)
+  pb.add(roundedBoxGeo(0.48, 0.3, 0.4, 0.03), ss, gx, TOP + 1.48, ZC)
+  pb.boxC(0.18, 0.12, 0.16, gx + 0.16, TOP + 1.22, ZC, M.motorBlue)
   // 进水管
   pipeRun(pb, [[XI0 - 1.0, 0.9, ZC], [XI0 - WT, 0.9, ZC]], 0.35, M.pipeGray, 18)
   // 整流导流栅（模块前）
@@ -203,6 +216,12 @@ export function build(opts = {}) {
   // 模块支撑架（横跨渠道的不锈钢横梁）+ 遮光板
   for (const bx of BANKS) {
     for (const dx of [-LAMP_L / 2 - 0.15, LAMP_L / 2 + 0.15]) pb.boxC(0.1, 0.1, Z1 - Z0 + 0.6, bx + dx, TOP + 0.05, ZC, ss)
+  }
+  // 模块吊架纵梁（两组共用）
+  pb.boxC(BANKS[1] - BANKS[0] + LAMP_L + 0.4, 0.07, 0.07, (BANKS[0] + BANKS[1]) / 2, TOP + 0.95, ZC, ss)
+  for (const bx of BANKS) {
+    pb.boxC(0.06, 0.55, 0.06, bx - 0.4, TOP + 0.66, ZC, ss)
+    pb.boxC(0.06, 0.55, 0.06, bx + 0.4, TOP + 0.66, ZC, ss)
   }
   // 遮光盖板：第 2 组盖上（一块掀开），渠道其余部分铝盖板
   rp.boxC(LAMP_L + 0.4, 0.04, Z1 - Z0 + 0.4, BANKS[1] + 0.0, TOP + 0.75, ZC, std(P.metal, 0.35, 0.6))
@@ -230,6 +249,9 @@ export function build(opts = {}) {
   }
   // 喉道底板跌坎
   pb.boxC(0.6, 0.12, 2 * thr, XF0 + 2.1, FL + 0.02, ZC, ss)
+  pb.boxC(0.018, 0.72, 0.1, XF0 + 2.1, FL + 1.02, ZC + thr + 0.12, M.ivory)
+  for (let k = 0; k < 7; k++) pb.boxC(0.012, 0.012, k % 2 ? 0.07 : 0.04, XF0 + 2.115, FL + 0.7 + k * 0.1, ZC + thr + 0.12, M.darkGray)
+  pb.boxC(0.55, 0.025, 0.035, XF0 + 2.1, FL + 0.18, ZC, M.yellow)
   // 超声波液位计（巴氏槽上游 2/3 处）
   const lgx = XF0 + 1.2
   pb.boxC(0.06, 0.06, 1.2, lgx, TOP + 0.5, Z1 - 0.3, M.steel); pb.cyl(0.04, 0.5, lgx, TOP + 0.25, Z1 + 0.25, M.steel, 8)
@@ -243,6 +265,15 @@ export function build(opts = {}) {
   pb.box(XF1 - XI0 + 0.4, 0.06, 1.0, (XI0 + XF1) / 2, TOP, Z0 - WT - 0.5, M.grating)
   for (let x = XI0; x <= XF1; x += 2) { pb.boxC(0.1, TOP, 0.1, x, TOP / 2, Z0 - WT - 0.95, M.steel) }
   railLine(pb, XI0, Z0 - WT - 1.0, XF1, Z0 - WT - 1.0, TOP, { step: 1.6 })
+  // 就地 PLC 防护箱（不锈钢，观察窗，不另加灯塔以免多出网格）
+  {
+    const plcX = -6.15, plcZ = Z0 - WT - 0.42
+    pb.add(roundedBoxGeo(0.52, 0.66, 0.28, 0.025), ss, plcX, TOP + 0.5, plcZ)
+    pb.boxC(0.28, 0.18, 0.014, plcX, TOP + 0.58, plcZ - 0.15, M.screen)
+    pb.boxC(0.6, 0.03, 0.36, plcX, TOP + 0.86, plcZ, M.darkGray)
+    pb.boxC(0.07, 0.045, 0.016, plcX + 0.15, TOP + 0.38, plcZ - 0.15, M.darkGray)
+    pb.cyl(0.018, 0.28, plcX, TOP + 0.14, plcZ, M.steel, 8)
+  }
   stairs(pb, XI0 - 0.2 - 0.25 * Math.ceil(TOP / 0.2), Z0 - WT - 0.5, TOP, 0.9, M.grating, { dir: 1, axis: 'x' })
   // 模块检修吊架（单臂吊）
   pb.cyl(0.08, 2.6, -3.1, TOP + 1.3, Z0 - WT - 0.85, M.yellow, 12)
@@ -283,14 +314,18 @@ export function build(opts = {}) {
   BANKS.forEach((bx, bi) => {
     const bank = new THREE.Group(); bank.name = `${bi + 1}#紫外灯模块组`
     const bp = new PartBuilder()
-    const glow = new THREE.MeshStandardMaterial({ color: P.uvLamp, emissive: P.uvEmissive, emissiveIntensity: 2.2, roughness: 0.3, toneMapped: false })
-    const sleeve = new THREE.MeshStandardMaterial({ color: P.uvSleeve, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35, depthWrite: false })
+    const glow = new THREE.MeshStandardMaterial({ color: P.uvLamp, emissive: P.uvEmissive, emissiveIntensity: 3.6, roughness: 0.12, toneMapped: false })
+    const sleeve = new THREE.MeshStandardMaterial({ color: 0xf6f3ff, emissive: P.uvEmissive, emissiveIntensity: 0.65, roughness: 0.03, metalness: 0.02, transparent: true, opacity: 0.34, depthWrite: false, toneMapped: false })
     const lampGeo = [], sleeveGeo = []
     for (let m = 0; m < NMOD; m++) {
       const z = Z0 + 0.13 + m * (Z1 - Z0 - 0.26) / (NMOD - 1)
       // 模块顶部镇流器/接线盒 + 状态灯条
       bp.add(roundedBoxGeo(LAMP_L + 0.2, 0.26, 0.07, 0.015), ss, 0, TOP + 0.25, z)
       bp.boxC(LAMP_L * 0.6, 0.025, 0.075, 0, TOP + 0.33, z, M.screen)
+      bp.boxC(0.032, 0.38, 0.032, -0.42, TOP + 0.5, z, ss)
+      bp.boxC(0.032, 0.38, 0.032, 0.42, TOP + 0.5, z, ss)
+      bp.boxC(0.9, 0.032, 0.032, 0, TOP + 0.68, z, ss)
+      bp.add(new THREE.TorusGeometry(0.042, 0.009, 5, 10), ss, 0, TOP + 0.73, z)
       // 两侧竖腿（灯架）
       for (const dx of [-LAMP_L / 2 - 0.06, LAMP_L / 2 + 0.06]) bp.boxC(0.05, TOP + 0.15 - FL - 0.1, 0.06, dx, (TOP + 0.15 + FL + 0.1) / 2, z, ss)
       bp.boxC(LAMP_L + 0.17, 0.04, 0.06, 0, FL + 0.12, z, ss)
@@ -311,10 +346,10 @@ export function build(opts = {}) {
     bank.position.x = bx; group.add(bank); banks.push(bank); glowMats.push(glow)
   })
   // 紫外光照射效果（渠内淡紫光晕）
-  const haloMat = new THREE.MeshBasicMaterial({ color: P.uvHalo, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending })
-  const halo = new THREE.Mesh(new THREE.BoxGeometry(BANKS[1] - BANKS[0] + LAMP_L + 0.3, WL - FL - 0.05, Z1 - Z0 - 0.05), haloMat)
+  const haloMat = new THREE.MeshBasicMaterial({ color: P.uvHalo, transparent: true, opacity: 0.62, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const halo = new THREE.Mesh(new THREE.BoxGeometry(BANKS[1] - BANKS[0] + LAMP_L + 0.5, WL - FL + 0.15, Z1 - Z0 + 0.05), haloMat)
   halo.position.set((BANKS[0] + BANKS[1]) / 2, (WL + FL) / 2, ZC); halo.renderOrder = 1; group.add(halo)
-  const uvLight = new THREE.PointLight(P.uvLight, 6, 6, 1.5); uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight)
+  const uvLight = new THREE.PointLight(P.uvLight, 10, 8, 1.4); uvLight.position.set((BANKS[0] + BANKS[1]) / 2, TOP + 0.3, ZC); group.add(uvLight)
 
   rp.build(roof)
   const equip = banks.map((b, i) => ({ key: `uv-bank-${i + 1}`, category: '紫外模块', object: b }))
@@ -333,23 +368,33 @@ export function build(opts = {}) {
   const setStatus = (st) => {
     cur = st; applyLamps(lamps, st)
     const on = st === 'run' || st === 'idle'
-    for (const g of glowMats) { g.emissive.setHex(st === 'fault' ? P.uvFault : P.uvEmissive); g.emissiveIntensity = on ? 2.2 : 0.05; g.color.setHex(on ? P.uvLamp : P.uvOff) }
-    halo.visible = on; uvLight.intensity = on ? 6 : 0
+    for (const g of glowMats) { g.emissive.setHex(st === 'fault' ? P.uvFault : P.uvEmissive); g.emissiveIntensity = on ? 3.6 : 0.08; g.color.setHex(on ? P.uvLamp : P.uvOff) }
+    halo.visible = on; uvLight.intensity = on ? 10 : 0
+    haloMat.opacity = on ? 0.62 : 0
   }
   setStatus(cur); group.userData.setStatus = setStatus
-  group.userData.animate = (t, dt, status) => {
+  group.userData.animate = (t, dt, status, stormIntensity = 0) => {
     const st = status || cur; if (st !== cur) setStatus(st)
+    const storm = THREE.MathUtils.clamp(Number(stormIntensity) || 0, 0, 1)
     const run = st === 'run'
+    const rush = (run ? 1 : 0) + storm * (run ? 3.8 : 1.7)
     if (run) {
-      const flick = 2.1 + 0.15 * Math.sin(t * 13) + 0.1 * Math.sin(t * 7.3)
+      const flick = 3.3 + 0.4 * Math.sin(t * 13) + 0.22 * Math.sin(t * 7.3)
       for (const g of glowMats) g.emissiveIntensity = flick
-      haloMat.opacity = 0.4 + 0.08 * Math.sin(t * 3)
+      haloMat.opacity = 0.55 + 0.1 * Math.sin(t * 3)
       // 清洗刮环：每 12s 往复一次
       const ph = (t % 12) / 12, s = ph < 0.5 ? ph * 2 : 2 - ph * 2
       for (const w of wipers) w.position.x = (s - 0.5) * (LAMP_L - 0.12)
-      wUv.map.offset.x = (-t * 0.12) % 1; wIn.map.offset.x = (-t * 0.08) % 1
-      wF.map.offset.x = (-t * 0.25) % 1; fallMat.map.offset.y = (t * 0.8) % 1
     }
+    if (rush > 0) {
+      wUv.map.offset.x = (-t * 0.14 * rush) % 1
+      wIn.map.offset.x = (-t * 0.1 * rush) % 1
+      wF.map.offset.x = (-t * 0.3 * rush) % 1
+      fallMat.map.offset.y = (t * 0.9 * rush) % 1
+    }
+    wPl.position.y = WL + storm * 0.12 + Math.sin(t * (1.7 + storm * 2.8)) * (0.004 + storm * 0.03)
+    wInP.position.y = WL + 0.05 + storm * 0.14
+    flume.position.y = FL + 0.55 + storm * 0.08
     if (st === 'fault' && lamps.red) lamps.red.material.emissiveIntensity = 0.6 + 0.6 * Math.abs(Math.sin(t * 5))
   }
   return group

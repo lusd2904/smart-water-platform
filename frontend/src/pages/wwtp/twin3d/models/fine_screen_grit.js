@@ -160,6 +160,7 @@ export const meta = {
     '西安第八污水厂：转鼓格栅 φ1600、间隙 6mm，曝气沉砂池 2 组 18×2.6×4m https://emes.xauat.edu.cn/wscypt/dxwscqk/xasdbwsclc_jwzt_.htm',
     'GB50014 曝气沉砂池：有效水深 2–3m，宽深比 1–1.5，曝气 0.1–0.2m³/m³ 污水 http://shigongdaquan.max.book118.com/%E5%BB%BA%E7%AD%91%E8%A7%84%E8%8C%83/%E5%BB%BA%E7%AD%91%E8%A7%84%E8%8C%83GB/GB50014-2006%E5%AE%A4%E5%A4%96%E6%8E%92%E6%B0%B4%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83%20%E6%AD%A3%E5%BC%8F%E7%89%88.pdf',
     '郑州新区污水厂细格栅及曝气沉砂池设计优化（转鼓细格栅、吸砂泵、砂水分离）https://csdqyfh.ijournals.cn/csdqyfh/article/pdf/250275',
+    '细格栅检修平台黄色护栏、双格曝气沉砂桥式吸砂机、池壁堰口与螺旋砂水分离斜槽（图3/图4工业细部）',
   ],
   size: { w: 40, d: 14, h: 6 },
 }
@@ -196,6 +197,11 @@ function buildDrumScreen(mats) {
   pb.cyl(0.16, 0.05, 0, Lt + 1.2, 0, mats.dark, 18)
   for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; pb.boxC(0.02, 0.38, 0.02, 0.15 * Math.cos(a), Lt + 0.95, 0.15 * Math.sin(a), mats.motor) }
   pb.cyl(0.035, 2.2, 0.3, 0.5, 0.0, mats.ss, 8, 0, 0, 0)                                              // 冲洗管
+  // 转鼓罩壳与进水喉管（局部 -X 为倾角抬起后的上方）
+  pb.boxC(0.05, 1.4, 1.62, -0.78, 0.02, 0, mats.ss)
+  for (const s of [-1, 1]) pb.boxC(0.72, 1.38, 0.04, -0.38, 0.02, s * 0.8, mats.ss)
+  pb.boxC(0.5, 0.36, 1.48, 0.4, -0.32, 0, mats.ss)
+  pb.boxC(0.62, 0.06, 0.62, -0.2, 0.78, 0, mats.dark)
   pb.build(axis)
   const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.22, 40, 1, true), mats.drum)
   drum.castShadow = true; axis.add(drum)
@@ -299,6 +305,12 @@ export function build(opts = {}) {
   rail(pb, -11.2, 3.4, SX1, 3.4, DECK, M.railing)
   rail(pb, SX0, -3.4, SX0, 3.4, DECK, M.railing)
   for (const s of [-1, 1]) for (const [xa, xb] of [[-18.7, -13.4], [-10.8, SX1]]) rail(pb, xa, s * 2.9, xb, s * 2.9, DECK, M.railing)
+  // 细格栅出料检修平台：补齐黄色安全护栏（该段走道原先敞开）
+  rail(pb, -13.35, -2.95, -10.85, -2.95, DECK, M.railing, 1.12)
+  rail(pb, -13.35, 2.95, -10.85, 2.95, DECK, M.railing, 1.12)
+  rail(pb, -13.35, -2.95, -13.35, -2.2, DECK, M.railing, 1.12)
+  rail(pb, -13.35, 2.2, -13.35, 2.95, DECK, M.railing, 1.12)
+  rail(pb, -10.85, -2.95, -10.85, 2.95, DECK, M.railing, 1.12)
 
   // ════════ 曝气沉砂池（2 格，x ∈ [-9,17]）════════
   const GX0 = -9, GX1 = 17, CX0 = -7.1, CX1 = 15.0
@@ -309,10 +321,18 @@ export function build(opts = {}) {
   tbox(pb, 0.4, DECK - FLOOR, 8.6, CX0 - 0.2, FLOOR, 0, conc)
   tbox(pb, 0.4, DECK - FLOOR, 8.6, CX1 + 0.2, FLOOR, 0, conc)
   tbox(pb, 0.4, DECK - FLOOR, 8.6, GX1 - 0.2, FLOOR, 0, conc)
-  planeXZ(wpb, CX1 - GX0, 8.6, (GX0 + CX1) / 2, WL_G, 0, water, 4)
   planeXZ(wpb, 1.2, 8.6, CX1 + 1.0, WL_G - 0.25, 0, water, 4)
+  const gritW = CX1 - GX0, gritD = 8.6
+  const gritGeo = new THREE.PlaneGeometry(gritW, gritD, 10, 6); gritGeo.rotateX(-Math.PI / 2)
+  const guv = gritGeo.attributes.uv
+  for (let i = 0; i < guv.count; i++) guv.setXY(i, guv.getX(i) * gritW / 4, guv.getY(i) * gritD / 4)
+  const gritBase = Float32Array.from(gritGeo.attributes.position.array)
+  const gritWater = new THREE.Mesh(gritGeo, water)
+  gritWater.position.set((GX0 + CX1) / 2, WL_G, 0); gritWater.receiveShadow = false; group.add(gritWater)
   // 出水堰板 + 出水管
   pb.boxC(0.06, 0.3, 8.6, CX1 + 0.43, DECK - 0.75, 0, ss)
+  for (let z = -4.05; z <= 4.05; z += 0.32) pb.boxC(0.07, 0.14, 0.07, CX1 + 0.5, DECK - 0.58, z, ss)
+  pb.boxC(0.08, 0.035, 8.3, CX1 + 0.56, DECK - 0.7, 0, ss)
   pipeRun(pb, [[GX1, 1.2, 0], [19.6, 1.2, 0]], 0.55, stl, 22); flangeAB(pb, [GX1 + 0.05, 1.2, 0], 'x', 0.55, stl)
   // 配水渠/出水渠盖板走道
   planeXZ(pb, 1.5, 8.6, (GX0 + 0.4 + CX0 - 0.4) / 2, DECK + 0.02, 0, grate, 1)
@@ -354,6 +374,17 @@ export function build(opts = {}) {
   for (const sx of [-0.6, 0.6]) for (const sz of [-0.45, 0.45]) sp.box(0.08, 1.2, 0.08, SXc + sx, 0, SZc + sz, ss)
   const a0 = [SXc + 0.3, 1.4, SZc], a1 = [SXc + 3.2, 2.9, SZc] // 倾斜螺旋槽
   cylAB(sp, a0, a1, 0.2, ss, 18)
+  {
+    const len = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]), ang = Math.atan2(a1[1] - a0[1], a1[0] - a0[0])
+    const mx = (a0[0] + a1[0]) / 2, my = (a0[1] + a1[1]) / 2
+    for (const s of [-1, 1]) sp.boxC(len, 0.2, 0.025, mx, my + 0.04, SZc + s * 0.2, ss, 0, 0, ang)
+    sp.boxC(len, 0.02, 0.36, mx, my - 0.16, SZc, ss, 0, 0, ang)
+    for (let i = 0; i < 7; i++) {
+      const t = 0.14 + i * 0.11
+      sp.boxC(0.1, 0.02, 0.32, a0[0] + (a1[0] - a0[0]) * t, a0[1] + (a1[1] - a0[1]) * t + 0.07, SZc, ss, 0, 0, ang)
+    }
+    pipeRun(sp, [[a0[0] + 0.05, a0[1] + 0.32, SZc], [a1[0] - 0.15, a1[1] + 0.26, SZc]], 0.022, ss, 8, false)
+  }
   sp.boxC(0.35, 0.35, 0.35, a1[0] + 0.15, a1[1] + 0.1, SZc, M.darkGray)
   sp.add(new THREE.CylinderGeometry(0.13, 0.13, 0.4, 16), M.motorBlue, a1[0] + 0.15, a1[1] + 0.45, SZc)
   sp.boxC(0.3, 0.5, 0.3, a1[0] - 0.1, a1[1] - 0.45, SZc, ss)
@@ -373,7 +404,13 @@ export function build(opts = {}) {
   const bridge = new THREE.Group(); bridge.name = 'sand-bridge'
   const bp = new PartBuilder(), BY = DECK + 0.95, SPAN = 2 * RZ + 0.5
   for (const sx of [-0.55, 0.55]) { bp.boxC(0.16, 0.5, SPAN, sx, BY, 0, blueSteel); bp.boxC(0.26, 0.04, SPAN, sx, BY + 0.27, 0, blueSteel) }
+  for (let i = 0; i < 5; i++) {
+    const zA = -SPAN / 2 + 0.55 + i * (SPAN - 1.1) / 5, zB = zA + (SPAN - 1.1) / 5
+    cylAB(bp, [-0.55, BY + 0.14, zA], [0.55, BY - 0.16, zB], 0.028, blueSteel, 6)
+    cylAB(bp, [0.55, BY + 0.14, zA], [-0.55, BY - 0.16, zB], 0.028, blueSteel, 6)
+  }
   for (let z = -RZ; z <= RZ + 0.01; z += RZ / 3) bp.boxC(1.1, 0.12, 0.1, 0, BY - 0.18, z, blueSteel)
+  for (const s of [-1, 1]) for (const sx of [-0.86, 0.86]) bp.boxC(0.1, 0.12, 0.14, sx, DECK + 0.52, s * (RZ + 0.18), M.darkGray)
   planeXZ(bp, 1.2, SPAN - 0.3, 0, BY + 0.3, 0, grate, 1)
   for (const sx of [-0.62, 0.62]) rail(bp, sx, -SPAN / 2 + 0.2, sx, SPAN / 2 - 0.2, BY + 0.3, M.railing)
   for (const s of [-1, 1]) {
@@ -412,7 +449,7 @@ export function build(opts = {}) {
 
   pb.build(group)
   const lamps = makeLamps(group, lampPb, status)
-  const [waterMesh] = wpb.build(group, { shadow: false }), [foamMesh] = fpb.build(group, { shadow: false })
+  const [waterMesh] = wpb.build(group, { shadow: false, cloneMaterials: false }), [foamMesh] = fpb.build(group, { shadow: false })
 
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, DECK + 3, 0)
@@ -426,18 +463,31 @@ export function build(opts = {}) {
   let cur = status, bx = 2.0, bdir = 1
   bridge.position.x = bx
   group.userData.setStatus = (s) => { if (s === cur) return; cur = s; const c = lampColor(s); for (const l of [bridgeLamp, lamps]) if (l) { l.material.color.setHex(c); l.material.emissive?.setHex(c) } }
-  group.userData.animate = (t, dt, st = cur) => {
+  group.userData.animate = (t, dt, st = cur, stormIntensity = 0) => {
+    const storm = THREE.MathUtils.clamp(Number(stormIntensity) || 0, 0, 1)
     const run = isRun(st)
-    waterMesh.material.map.offset.x -= dt * (run ? 0.06 : 0.01)
+    const flow = (run ? 0.06 : 0.012) * (1 + storm * 2.8)
+    water.map.offset.x -= dt * flow
+    waterMesh.position.y = storm * 0.1
+    gritWater.position.y = WL_G + storm * 0.16
+    const gpos = gritGeo.attributes.position, amp = 0.01 + storm * 0.09, spd = 1.05 + storm * 2.6
+    for (let i = 0; i < gpos.count; i++) {
+      const x = gritBase[i * 3], z = gritBase[i * 3 + 2]
+      gpos.setY(i, gritBase[i * 3 + 1] + amp * (Math.sin(x * 0.62 + t * spd) * 0.66 + Math.sin(z * 0.88 - t * spd * 0.82) * 0.46))
+    }
+    gpos.needsUpdate = true
     if (!run) return
-    foamMesh.material.map.offset.x -= dt * 0.05; foamMesh.material.map.offset.y = Math.sin(t * 0.7) * 0.05
-    drums.forEach(d => { d.drum.rotation.y += dt * 0.9 })
-    helix.rotation.z -= dt * 2.2
-    bx += bdir * dt * 0.7; if (bx > CX1 - 1.6) { bx = CX1 - 1.6; bdir = -1 } else if (bx < CX0 + 1.4) { bx = CX0 + 1.4; bdir = 1 }
+    foamMesh.material.map.offset.x -= dt * (0.05 + storm * 0.14)
+    foamMesh.material.map.offset.y = Math.sin(t * (0.7 + storm * 2.2)) * (0.05 + storm * 0.08)
+    drums.forEach(d => { d.drum.rotation.y += dt * (0.9 + storm * 1.4) })
+    helix.rotation.z -= dt * (2.2 + storm * 1.6)
+    bx += bdir * dt * 0.7 * (1 + storm * 2.4)
+    if (bx > CX1 - 1.6) { bx = CX1 - 1.6; bdir = -1 } else if (bx < CX0 + 1.4) { bx = CX0 + 1.4; bdir = 1 }
     bridge.position.x = bx
-    const p = bgeo.attributes.position.array
-    for (let i = 0; i < NB; i++) { p[i * 3 + 1] += bvel[i] * dt; if (p[i * 3 + 1] > WL_G) p[i * 3 + 1] = FLOOR + 0.5 }
+    const p = bgeo.attributes.position.array, rise = 1 + storm * 1.8
+    for (let i = 0; i < NB; i++) { p[i * 3 + 1] += bvel[i] * dt * rise; if (p[i * 3 + 1] > WL_G + storm * 0.16) p[i * 3 + 1] = FLOOR + 0.5 }
     bgeo.attributes.position.needsUpdate = true
+    bubbles.material.size = 0.13 + storm * 0.07
   }
   if (opts.scale) group.scale.setScalar(opts.scale)
   return group

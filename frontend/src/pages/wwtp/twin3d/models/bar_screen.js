@@ -34,6 +34,22 @@ function gratingTex() {
     g.fillStyle = C.steel; for (let j = 0; j < 4; j++) g.fillRect(0, j * 32, s, 2)
   })
 }
+// 压型钢板：竖向波峰 + 横缝 + 自攻钉，tile≈2m 时波距约 12cm
+function corrugatedTex() {
+  return canvasTex('corrug-panel', 128, (g, s) => {
+    g.fillStyle = C.panel; g.fillRect(0, 0, s, s)
+    for (let x = 0; x < s; x++) {
+      const wave = Math.sin((x / s) * Math.PI * 18)
+      const v = 196 + wave * 34
+      g.fillStyle = `rgb(${v | 0},${(v + 6) | 0},${(v + 12) | 0})`
+      g.fillRect(x, 0, 1, s)
+    }
+    g.strokeStyle = 'rgba(62,76,94,0.62)'; g.lineWidth = 1.4
+    for (let y = 0; y < s; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(s, y); g.stroke() }
+    g.fillStyle = 'rgba(48,58,74,0.75)'
+    for (let y = 6; y < s; y += 32) for (let x = 6; x < s; x += 14) g.fillRect(x, y, 1.5, 1.5)
+  })
+}
 function waterTex(base = C.influent) {
   return canvasTex('water' + base, 256, (g, s) => {
     g.fillStyle = base; g.fillRect(0, 0, s, s)
@@ -160,6 +176,7 @@ export const meta = {
     '新航城西区再生水厂 粗格栅间及进水泵房设备表（潜污泵4用1备、回转式格栅 1.2m×75°、无轴螺旋、3t 电动葫芦）https://www.bjdx.gov.cn/docs/2018-08/20180803125314917780.pdf',
     '西安第五污水厂：提升泵房潜水污水泵 3用1备 https://emes.xauat.edu.cn/wscypt/dxwscqk/xasdwwsclc_ylc_.htm',
     '现场照片参考：兰江 GSHZ 回转式格栅 https://yang2019.cn.goepe.com/apollo/prodetail-16203204.html',
+    '进水泵房工业外立面：压型钢板、防噪百叶进风窗、黄色雨棚大门与屋顶通风机（图4厂房肌理）',
   ],
   size: { w: 31, d: 16, h: 9.2 },
 }
@@ -247,7 +264,7 @@ export function build(opts = {}) {
   const wtex = waterTex(C.influent).clone(); wtex.needsUpdate = true
   const water = new THREE.MeshStandardMaterial({ color: P.influentTint, map: wtex, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55, depthWrite: false })
   const steelBlue = new THREE.MeshStandardMaterial({ color: P.steelBlue, roughness: 0.5, metalness: 0.4 })
-  const panel = new THREE.MeshStandardMaterial({ color: P.panel, roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide })
+  const panel = new THREE.MeshStandardMaterial({ color: 0xffffff, map: corrugatedTex(), roughness: 0.52, metalness: 0.32, side: THREE.DoubleSide })
   const mats = { ss, ss2: ss, bar: ss, dark: M.darkGray, motor: M.motorBlue, yellow: M.darkGray, rake: stl, volute: new THREE.MeshStandardMaterial({ color: P.navy, roughness: 0.5, metalness: 0.35 }) }
 
   const pb = new PartBuilder(), lampPb = new PartBuilder()
@@ -262,8 +279,8 @@ export function build(opts = {}) {
   pipeRun(pb, [[-16.4, 1.0, 0], [X0, 1.0, 0]], 0.75, stl, 28)
   flangeAB(pb, [X0 - 0.05, 1.0, 0], 'x', 0.75, stl); flangeAB(pb, [-16.0, 1.0, 0], 'x', 0.75, stl)
   // 水面
-  const wpb = new PartBuilder()
-  planeXZ(wpb, X1 - X0 - 0.4, 5.0, (X0 + 0.4 + X1) / 2, WL, 0, water, 4)
+  const wCh = new PartBuilder(), wPit = new PartBuilder()
+  planeXZ(wCh, X1 - X0 - 0.4, 5.0, (X0 + 0.4 + X1) / 2, WL, 0, water, 4)
   // 格栅检修走道（钢格板）
   for (const [xa, xb] of [[-12.7, -11.3], [-6.6, -4.9], [-3.5, X1]]) planeXZ(pb, xb - xa, 5.0, (xa + xb) / 2, DECK + 0.02, 0, grate, 1)
   for (const [xa, xb] of [[-12.7, -11.3], [-6.6, -4.9], [-3.5, X1]]) for (const s of [-1, 1]) pb.boxC(xb - xa, 0.16, 0.08, (xa + xb) / 2, DECK - 0.06, s * 2.46, stl)
@@ -323,12 +340,26 @@ export function build(opts = {}) {
   pp.add(new THREE.CylinderGeometry(0.14, 0.14, 0.45, 16), M.motorBlue, CX + 0.38, CY - 0.25, Z1 - 0.05, 0, 0, Math.PI / 2)
   pp.add(new THREE.CylinderGeometry(0.15, 0.15, 0.7, 16), ss, CX, CY + 0.25, Z1 + 2.75)
   pipeRun(pp, [[CX, CY - 0.15, Z1 + 1.7], [CX, DECK + 0.25, Z1 + 1.7], [CX - 0.7, DECK + 0.25, Z1 + 1.7]], 0.05, ss, 10, false)
+  // 压榨筒加强环、接水盘、检修盖、排液口
+  for (const t of [0.28, 0.52, 0.76]) pp.add(new THREE.TorusGeometry(0.23, 0.016, 6, 16), ss, CX, (CY - 0.2) + 0.75 * t, (Z1 + 0.1) + 2.5 * t, Math.PI / 2, 0, 0)
+  pp.boxC(0.62, 0.04, 1.15, CX, CY - 0.42, Z1 + 1.65, ss)
+  pp.boxC(0.5, 0.1, 0.04, CX, CY - 0.36, Z1 + 1.08, ss)
+  pp.boxC(0.5, 0.1, 0.04, CX, CY - 0.22, Z1 + 2.22, ss)
+  pp.boxC(0.36, 0.025, 0.48, CX, CY + 0.66, Z1 + 1.55, M.darkGray)
+  pp.cyl(0.03, 0.14, CX + 0.28, CY - 0.02, Z1 + 1.7, M.darkGray, 8, 0, 0, Math.PI / 2)
   for (const z of [Z1 + 0.6, Z1 + 2.3]) for (const s of [-1, 1]) pp.boxC(0.06, CY - DECK + (z - Z1) * 0.28, 0.06, CX + s * 0.22, DECK + (CY - DECK + (z - Z1) * 0.28) / 2 - 0.25, z, ss)
   pp.build(press); group.add(press)
   const BZ = Z1 + 2.95
   pb.add(taperBox(1.6, 1.3, 1.3, 1.0, 0.95), new THREE.MeshStandardMaterial({ color: P.green, roughness: 0.55, metalness: 0.3 }), CX, DECK + 0.25 + 0.475, BZ)
   for (const sx of [-0.5, 0.5]) for (const sz of [-0.38, 0.38]) pb.add(new THREE.CylinderGeometry(0.09, 0.09, 0.06, 12), M.black, CX + sx, DECK + 0.12, BZ + sz, Math.PI / 2, 0, 0)
   pb.add(taperBox(1.45, 1.15, 1.45, 1.15, 0.12), M.sludgeCake, CX, DECK + 1.08, BZ)
+  for (const sx of [-0.72, 0.72]) pb.boxC(0.045, 0.95, 0.045, CX + sx, DECK + 0.72, BZ, stl)
+  for (const sz of [-0.55, 0.55]) pb.boxC(0.045, 0.95, 0.045, CX, DECK + 0.72, BZ + sz, stl)
+  pb.boxC(1.72, 0.05, 0.05, CX, DECK + 1.22, BZ + 0.68, stl)
+  pb.boxC(1.72, 0.05, 0.05, CX, DECK + 1.22, BZ - 0.68, stl)
+  pb.boxC(0.05, 0.05, 1.4, CX + 0.82, DECK + 1.22, BZ, stl)
+  pb.boxC(0.05, 0.05, 1.4, CX - 0.82, DECK + 1.22, BZ, stl)
+  pb.add(new THREE.CylinderGeometry(0.04, 0.04, 0.16, 10), M.darkGray, CX + 0.55, DECK + 0.32, BZ + 0.5, 0, 0, Math.PI / 2)
   // 外挑平台 + 楼梯
   tbox(pb, 4.2, 0.25, 3.6, -6.1, DECK - 0.25, 5.3, conc)
   for (const x of [-8.0, -4.2]) for (const z of [3.8, 6.9]) tbox(pb, 0.4, DECK - 0.25, 0.4, x, 0, z, conc)
@@ -362,7 +393,7 @@ export function build(opts = {}) {
   tbox(pb, PX1 - PX0 - 0.8, 0.3, PZ - 0.4 + 0.2, (PX0 + PX1) / 2, DECK - 0.3, (-PZ + 0.4 - 0.2) / 2, conc)
   pb.boxC(PX1 - PX0 - 0.8, 0.3, 0.02, (PX0 + PX1) / 2, DECK - 0.15, -0.19, concCut)
   railPath(pb, [[PX0 + 0.4, -0.2], [PX1 - 0.4, -0.2]], DECK, M.railing)
-  planeXZ(wpb, PX1 - PX0 - 0.8, PZ * 2 - 0.8, (PX0 + PX1) / 2, WL_PIT, 0, water, 4)
+  planeXZ(wPit, PX1 - PX0 - 0.8, PZ * 2 - 0.8, (PX0 + PX1) / 2, WL_PIT, 0, water, 4)
   // 渠道出水汇流段走道
   // 潜污泵 ×4 + 耦合底座 + 导杆 + 出水立管 + 阀门 + 出水总管
   const pumpX = [1.2, 4.4, 7.6, 10.8], PZc = 2.6, HZ = -2.4, HY = 3.35
@@ -410,32 +441,96 @@ export function build(opts = {}) {
   const slope = Math.atan2(RY - EY, 6.8)
   rp.add(boxUV(16.5, 0.08, Math.hypot(6.8, RY - EY) + 0.3, 2), M.roof, 5.8, (EY + RY) / 2 + 0.36, -3.4, -slope, 0, 0)
   rp.add(boxUV(16.5, 0.08, 2.4, 2), M.roof, 5.8, RY - 0.18 + 0.36, 1.15, slope, 0, 0)
+  // 屋顶轴流通风机 + 检修吊架（挂在 roof 上，去顶时一并隐藏）
+  for (const x of [2.0, 9.6]) {
+    const z = -2.6, y = EY + (RY - EY) * (1 - Math.abs(z) / 6.8) + 0.48
+    rp.add(new THREE.CylinderGeometry(0.42, 0.48, 0.22, 14), steelBlue, x, y, z)
+    rp.add(new THREE.CylinderGeometry(0.64, 0.5, 0.07, 14), steelBlue, x, y + 0.2, z)
+    rp.add(new THREE.CylinderGeometry(0.09, 0.09, 0.26, 8), steelBlue, x, y + 0.36, z)
+    rp.boxC(0.86, 0.04, 0.86, x, y + 0.52, z, M.roof)
+    for (let k = 0; k < 4; k++) {
+      const a = k / 4 * Math.PI * 2
+      rp.boxC(0.035, 0.18, 0.035, x + Math.cos(a) * 0.28, y + 0.06, z + Math.sin(a) * 0.28, steelBlue)
+    }
+  }
+  rp.cyl(0.055, 0.62, 6.4, RY + 0.2, -1.15, steelBlue, 8)
+  rp.boxC(1.15, 0.07, 0.07, 6.95, RY + 0.5, -1.15, steelBlue)
+  rp.cyl(0.012, 0.42, 7.4, RY + 0.26, -1.15, steelBlue, 6)
+  rp.add(new THREE.TorusGeometry(0.06, 0.016, 6, 10), steelBlue, 7.4, RY + 0.04, -1.15)
   // 墙板：后墙（带窗带）+ 两端山墙后半
-  tbox(pb, 16.3, 0.9, 0.1, 5.8, DECK, -6.95, panel, 1)
-  tbox(ep, 16.3, 1.6, 0.1, 5.8, DECK + 0.9, -6.95, panel, 1)
+  tbox(pb, 16.3, 0.9, 0.1, 5.8, DECK, -6.95, panel, 2)
+  tbox(ep, 16.3, 1.6, 0.1, 5.8, DECK + 0.9, -6.95, panel, 2)
   ep.box(16.3, 1.2, 0.08, 5.8, DECK + 2.5, -6.95, M.glassTint)
   for (let x = -1.8; x < 13.9; x += 1.6) ep.box(0.06, 1.2, 0.12, x, DECK + 2.5, -6.95, steelBlue)
-  tbox(ep, 16.3, EY - DECK - 3.7, 0.1, 5.8, DECK + 3.7, -6.95, panel, 1)
+  tbox(ep, 16.3, EY - DECK - 3.7, 0.1, 5.8, DECK + 3.7, -6.95, panel, 2)
   for (const x of [-2.35, 13.95]) {
-    tbox(pb, 0.1, 0.9, 6.8, x, DECK, -3.4, panel, 1)
-    tbox(ep, 0.1, EY - DECK - 0.9, 6.8, x, DECK + 0.9, -3.4, panel, 1)
+    tbox(pb, 0.1, 0.9, 6.8, x, DECK, -3.4, panel, 2)
+    tbox(ep, 0.1, EY - DECK - 0.9, 6.8, x, DECK + 0.9, -3.4, panel, 2)
     pb.add(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 20), M.darkGray, x, 6.6, -4.5, 0, 0, Math.PI / 2)
     pb.add(new THREE.CylinderGeometry(0.3, 0.3, 0.16, 6), stl, x, 6.6, -4.5, 0, 0, Math.PI / 2)
     ep.boxC(0.1, EY - DECK, 0.06, x, (EY + DECK) / 2, -0.02, concCut)
   }
   const sign = new THREE.MeshBasicMaterial({ map: textTexture('进水泵房', { w: 512, h: 128, color: C.labelText, bg: C.labelBg }) })
   pb.add(new THREE.PlaneGeometry(3.6, 0.9), sign, 5.8, 7.2, -6.88)
-  // 单轨吊车梁 + 电动葫芦
-  const MZ = PZc, MY = 7.4
-  pb.boxC(16.0, 0.32, 0.03, 5.8, MY, MZ, M.yellow); pb.boxC(16.0, 0.03, 0.22, 5.8, MY - 0.16, MZ, M.yellow); pb.boxC(16.0, 0.03, 0.22, 5.8, MY + 0.16, MZ, M.yellow)
-  for (const x of cols) { cylAB(pb, [x, MY, MZ], [x, EY + (RY - EY) * (1 - MZ / 6.8), MZ], 0.04, steelBlue) }
+  // 防噪百叶进风窗（后墙低位 + 两侧山墙）
+  const louver = (x, y, z, w, h, axis) => {
+    const n = 6
+    if (axis === 'z') {
+      ep.boxC(w + 0.08, 0.05, 0.08, x, y + h / 2, z, steelBlue)
+      ep.boxC(w + 0.08, 0.05, 0.08, x, y - h / 2, z, steelBlue)
+      ep.boxC(0.05, h, 0.08, x - w / 2, y, z, steelBlue)
+      ep.boxC(0.05, h, 0.08, x + w / 2, y, z, steelBlue)
+      for (let i = 0; i < n; i++) ep.boxC(w - 0.08, 0.03, 0.1, x, y - h / 2 + (i + 0.55) * h / n, z - 0.03, steelBlue, -0.55, 0, 0)
+    } else {
+      ep.boxC(0.08, 0.05, w + 0.08, x, y + h / 2, z, steelBlue)
+      ep.boxC(0.08, 0.05, w + 0.08, x, y - h / 2, z, steelBlue)
+      ep.boxC(0.08, h, 0.05, x, y, z - w / 2, steelBlue)
+      ep.boxC(0.08, h, 0.05, x, y, z + w / 2, steelBlue)
+      for (let i = 0; i < n; i++) ep.boxC(0.1, 0.03, w - 0.08, x + (x > 0 ? 0.03 : -0.03), y - h / 2 + (i + 0.55) * h / n, z, steelBlue, -0.55, 0, 0)
+    }
+  }
+  louver(1.15, DECK + 1.72, -7.08, 2.35, 1.15, 'z')
+  louver(10.55, DECK + 1.72, -7.08, 2.35, 1.15, 'z')
+  louver(-2.48, DECK + 4.35, -4.15, 1.55, 0.95, 'x')
+  louver(14.08, DECK + 4.35, -4.15, 1.55, 0.95, 'x')
+  // 黄色雨棚大门（后墙检修门）
+  {
+    const dx = 11.2, dz = -7.05
+    pb.boxC(1.72, 2.28, 0.06, dx, DECK + 1.18, dz, M.darkGray)
+    pb.boxC(1.88, 0.08, 0.1, dx, DECK + 2.36, dz, M.yellow)
+    pb.boxC(0.08, 2.36, 0.1, dx - 0.86, DECK + 1.18, dz, M.yellow)
+    pb.boxC(0.08, 2.36, 0.1, dx + 0.86, DECK + 1.18, dz, M.yellow)
+    pb.boxC(0.03, 2.05, 0.02, dx, DECK + 1.12, dz - 0.045, stl)
+    pb.boxC(2.35, 0.07, 0.95, dx, DECK + 2.52, dz - 0.38, M.yellow)
+    pb.boxC(2.35, 0.05, 0.06, dx, DECK + 2.4, dz - 0.84, M.yellow)
+    for (const s of [-1, 1]) pb.boxC(0.06, 0.32, 0.06, dx + s * 1.08, DECK + 2.32, dz - 0.72, M.yellow)
+    pb.boxC(0.06, 0.16, 0.04, dx + 0.52, DECK + 1.12, dz - 0.07, M.yellow)
+  }
+  // 桥式行车：双跑道 + 移动主梁（不放入 roof，去顶后仍能看到行车、潜污泵与格栅）
+  const RZ0 = 1.05, RZ1 = 4.15, MZ = (RZ0 + RZ1) / 2, MY = 7.4, SPANZ = RZ1 - RZ0
+  for (const z of [RZ0, RZ1]) {
+    pb.boxC(16.0, 0.2, 0.1, 5.8, MY + 0.12, z, M.yellow)
+    pb.boxC(16.0, 0.04, 0.2, 5.8, MY + 0.01, z, M.yellow)
+    for (const x of cols) cylAB(pb, [x, MY + 0.12, z], [x, EY + (RY - EY) * (1 - Math.abs(z) / 6.8), z], 0.035, steelBlue, 6)
+  }
   const hoist = new THREE.Group(), hp = new PartBuilder()
-  hp.boxC(0.7, 0.25, 0.4, 0, -0.32, 0, M.orange); hp.cyl(0.18, 0.7, 0, -0.62, 0, M.orange, 16, 0, 0, Math.PI / 2)
-  hp.boxC(0.3, 0.32, 0.3, 0.42, -0.62, 0, M.orange)
-  hp.cyl(0.012, 1.2, 0, -1.55, 0, M.darkGray, 4); hp.add(new THREE.TorusGeometry(0.08, 0.025, 6, 12, Math.PI * 1.4), M.darkGray, 0, -2.2, 0)
+  hp.boxC(0.3, 0.36, SPANZ + 0.12, 0, 0.02, 0, M.yellow)
+  hp.boxC(0.48, 0.07, SPANZ + 0.28, 0, 0.22, 0, M.yellow)
+  for (const z of [-SPANZ / 2, SPANZ / 2]) {
+    hp.boxC(0.62, 0.18, 0.26, 0, 0.06, z, M.orange)
+    hp.add(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 12), M.darkGray, -0.22, -0.04, z, 0, 0, Math.PI / 2)
+    hp.add(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 12), M.darkGray, 0.22, -0.04, z, 0, 0, Math.PI / 2)
+  }
+  hp.boxC(0.7, 0.24, 0.38, 0, -0.26, 0, M.orange)
+  hp.cyl(0.16, 0.66, 0, -0.52, 0, M.orange, 16, 0, 0, Math.PI / 2)
+  hp.boxC(0.28, 0.3, 0.28, 0.4, -0.52, 0, M.orange)
+  hp.cyl(0.012, 1.3, 0, -1.38, 0, M.darkGray, 4)
+  hp.add(new THREE.TorusGeometry(0.08, 0.025, 6, 12, Math.PI * 1.4), M.darkGray, 0, -2.08, 0)
   hp.build(hoist); hoist.position.set(6, MY, MZ); group.add(hoist)
 
-  ep.build(enclosure); rp.build(roof); pb.build(group); const [waterMesh] = wpb.build(group, { shadow: false })
+  ep.build(enclosure); rp.build(roof); pb.build(group)
+  const [channelWater] = wCh.build(group, { shadow: false, cloneMaterials: false })
+  const [pitWater] = wPit.build(group, { shadow: false, cloneMaterials: false })
   const lamps = makeLamps(group, lampPb, status)
 
   group.userData.size = meta.size
@@ -449,13 +544,19 @@ export function build(opts = {}) {
   ]
   let cur = status
   group.userData.setStatus = (s) => { if (s === cur) return; cur = s; if (lamps) { const c = lampColor(s); lamps.material.color.setHex(c); lamps.material.emissive?.setHex(c) } }
-  group.userData.animate = (t, dt, st = cur) => {
+  group.userData.animate = (t, dt, st = cur, stormIntensity = 0) => {
+    const storm = THREE.MathUtils.clamp(Number(stormIntensity) || 0, 0, 1)
     const run = isRun(st)
-    waterMesh.material.map.offset.x -= dt * (run ? 0.08 : 0.015)
+    const flow = (run ? 0.08 : 0.018) * (1 + storm * 3.2)
+    channelWater.material.map.offset.x -= dt * flow
+    // 暴雨：进水渠液面明显抬高并起伏，湿井只轻微跟随
+    channelWater.position.y = storm * 0.46 + Math.sin(t * (1.5 + storm * 3.4)) * (0.008 + storm * 0.042)
+    pitWater.position.y = storm * 0.18 + Math.sin(t * 1.25 + 0.6) * storm * 0.02
     if (!run) return
-    screens.forEach(s => s.step(dt))
-    helix.rotation.z -= dt * 2.2
-    hoist.position.x = 6 + 5 * Math.sin(t * 0.12)
+    const rush = 1 + storm * 2.8
+    screens.forEach(s => s.step(dt * rush))
+    helix.rotation.z -= dt * (2.2 + storm * 2.6)
+    hoist.position.x = 6 + 5 * Math.sin(t * (0.12 + storm * 0.08))
   }
   if (opts.scale) group.scale.setScalar(opts.scale)
   return group
