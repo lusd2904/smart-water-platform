@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d() + '；' + await checkT26Fix18a() + '；' + await checkT26Fix16a()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d() + '；' + await checkT26Fix18a() + '；' + await checkT26Fix16a() + '；' + await runT29Checks()
 }
 
 async function checkT26Fix9() {
@@ -1365,4 +1365,22 @@ async function checkT26Fix16a() {
   requireText(left, '设备上报', '页面标注运行模式的上报来源')
   requireText(page, 'topo.data?.interplant?.note', '拓扑无边原因在页面可见')
   return 'T26-FIX-16a：D01、X25、D04/D05、X22/X23 与 X26/X28 检查通过'
+}
+
+// T29：各并行任务只在 scripts/t29/ 下新增 <编号>.check.mjs（default 导出 async ({ root, readFile, join }) => string，失败时 throw），
+// 不再改上面的调用链，避免并发合入冲突。
+async function runT29Checks() {
+  const dir = join(root, 'scripts', 't29')
+  let names = []
+  try { names = (await readdir(dir)).filter(n => n.endsWith('.check.mjs')).sort() } catch { return 'T29 检查 0 项' }
+  const out = []
+  for (const n of names) {
+    try {
+      const m = await import(new URL('./t29/' + n, import.meta.url).href)
+      out.push(await m.default({ root, readFile, join }))
+    } catch (e) {
+      errors.push('scripts/t29/' + n + '：' + (e?.message || String(e)).slice(0, 300))
+    }
+  }
+  return 'T29 检查 ' + names.length + ' 项：' + out.join('；')
 }
