@@ -15,6 +15,9 @@
   border:1px solid rgba(56,189,248,.4);box-shadow:0 4px 18px rgba(0,0,0,.35);backdrop-filter:blur(4px)}
 .t3-bar{width:max-content;scroll-behavior:smooth;scroll-padding-inline:8px}
 .t3-bar>*{flex:none}
+.t3-theme-btn{padding-inline:7px;font-weight:600}
+.t3-storm-level{display:inline-flex;align-items:center;gap:4px;padding:0 4px;color:#9cc9f0;font-size:11px;white-space:nowrap}
+.t3-storm-level select{max-width:76px;border:1px solid rgba(56,189,248,.35);border-radius:3px;padding:3px 4px;background:#102747;color:#dff4ff;font:inherit}
 .t3-bar:focus-visible,.t3-bar button:focus-visible{outline:2px solid #7dd3fc;outline-offset:-2px}
 .t3-bar .sep{width:1px;height:18px;background:rgba(56,189,248,.35);margin:0 4px}
 .t3-quality{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;flex-shrink:0}
@@ -198,4 +201,11 @@ html.tw-noblur { --hud-glass: rgba(10, 24, 46, .9) }
 .t3-dev .src{margin-top:4px;font-size:11px;line-height:1.5;color:var(--hud-t3)}
 
 @media(max-width:760px){.tw-bg .t3-bar{max-width:calc(100% - 16px);overflow-x:auto;justify-content:flex-start;left:8px;right:8px;bottom:126px;transform:none}.t3-bar{left:8px;right:8px;max-width:calc(100% - 16px);top:8px}}
+/* 暴雨控件留在底部 HUD 上方，避免覆盖构筑物标签与工具条。 */
+.t3-storm .storm-sim-bar{bottom:56px;width:min(740px,calc(100% - 24px));z-index:5;padding:7px 10px 6px;border-radius:8px}
+.t3-storm .storm-sim-bar.is-compact .storm-sim-controls{gap:8px;margin-top:4px;padding-top:4px}
+.t3-storm .storm-sim-bar.is-compact .storm-sim-metrics{gap:10px}
+.t3-storm .storm-sim-footnote{display:none}
+@media(max-width:1100px){.t3-bar{width:calc(100% - 24px);flex-wrap:wrap;white-space:normal;max-height:98px;overflow:auto;justify-content:flex-start;scroll-behavior:auto}.t3-bar .t3-btn{padding:3px 7px;font-size:12px}.t3-bar .t3-load-progress{display:none!important}}
+@media(max-width:760px){.t3-storm .storm-sim-bar{bottom:52px;width:calc(100% - 16px)}.t3-legend{max-width:calc(100% - 16px);overflow:auto;left:8px;transform:none;padding:5px 8px;gap:7px}.t3-stage .t3-bar{max-height:106px}}
 @media(prefers-reduced-motion:reduce){.t3-bar{scroll-behavior:auto}}

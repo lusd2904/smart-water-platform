@@ -12,6 +12,8 @@ import { createPortal } from 'react-dom'
 import { useTwinCameras } from './camApi.js'
 import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import { subscribeIntro } from '../../../components/twin3d/intro/introPause.js'
+import { useStormSim } from '../../../components/twin3d/stormSim.js'
+import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import './twin3d.css'
 
 const healthColor = h => h >= 85 ? C.health : h >= 78 ? C.healthWarn : C.healthBad
@@ -21,6 +23,11 @@ const SERIES = [
   { code: 'current', name: '电流', unit: 'A', color: C.seriesCurrent },
   { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: C.seriesTemp },
   { code: 'freq', name: '频率', unit: 'Hz', color: C.seriesFreq },
+]
+const WWTP_STORM_LEVELS = [
+  { label: '晴天', rainMmH: 0, durationH: 0 }, { label: '小雨', rainMmH: 8, durationH: 0.5 },
+  { label: '中雨', rainMmH: 18, durationH: 1.5 }, { label: '大雨', rainMmH: 40, durationH: 2 },
+  { label: '暴雨', rainMmH: 70, durationH: 3 }, { label: '特大暴雨', rainMmH: 95, durationH: 4.5 },
 ]
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
@@ -34,6 +41,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [patrol, setPatrol] = useState(null)
   const [opt, setOpt] = useState({ labels: true, flow: true, cams: true, cut: false })
   const [quality, setQuality] = useState('balanced')
+  const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') || 'day' } catch { return 'day' } })
+  const storm = useStormSim()
   const [hover, setHover] = useState(null)
   const [sel, setSel] = useState(null)          // unitId
   const [devs, setDevs] = useState(null)
@@ -52,14 +61,28 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       introActiveRef.current = active
       const world = worldRef.current
       if (!world || world.disposed) return
-      if (active) {
-        world._introRunning = world.running; world.running = false
-        cancelAnimationFrame(world._raf); clearTimeout(world._timer)
-      } else if (world._introRunning) {
-        world._introRunning = false; world.running = true; world._paused = false; world._sleeping = true
-        world.clock?.getDelta(); world.markActive()
-      }
+      world._introRunning = !!active
     })
+  }, [])
+  useEffect(() => {
+    let lastStep = ''
+    const publishStep = () => {
+      const dialog = document.querySelector('.scene-intro-dialog[aria-label="污水处理厂场景介绍"]')
+      if (!dialog) {
+        if (lastStep) window.dispatchEvent(new CustomEvent('sw:twin3d-tour', { detail: { clear: true } }))
+        lastStep = ''
+        return
+      }
+      const title = dialog.querySelector('.scene-intro-caption b')?.textContent?.trim()
+      const caption = dialog.querySelector('.scene-intro-caption span')?.textContent?.trim()
+      if (!title || title === lastStep) return
+      lastStep = title
+      window.dispatchEvent(new CustomEvent('sw:twin3d-tour', { detail: { step: { title, caption } } }))
+    }
+    const observer = new MutationObserver(publishStep)
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    publishStep()
+    return () => { observer.disconnect(); if (lastStep) window.dispatchEvent(new CustomEvent('sw:twin3d-tour', { detail: { clear: true } })) }
   }, [])
 
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
@@ -87,16 +110,19 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
         },
       })
       worldRef.current = w
-      if (introActiveRef.current) {
-        w._introRunning = w.running; w.running = false
-        cancelAnimationFrame(w._raf); clearTimeout(w._timer)
-      }
+      if (introActiveRef.current) w._introRunning = true
       w.build().catch(e => { if (alive) { console.error(e); setReady(null); setErr(e.message || String(e)) } })
     } catch (e) { setErr(e.message || String(e)) }
     return () => { alive = false; w?.dispose(); worldRef.current = null }
   }, [plant?.id, unitKey])
   // T23 去顶：场景重建后按工具栏开关恢复
   useEffect(() => { if (ready) worldRef.current?.setCutAll(opt.cut) }, [ready])
+  useEffect(() => { worldRef.current?.setWeatherState({ rainMmH: storm.state.rainMmH, durationH: storm.state.durationH, hydraulics: storm.hydraulics }) }, [storm.state.rainMmH, storm.state.durationH, storm.hydraulics])
+  useEffect(() => {
+    const onTheme = event => setTheme(event.detail?.theme === 'night' ? 'night' : 'day')
+    window.addEventListener('sw:twin3d-theme', onTheme)
+    return () => window.removeEventListener('sw:twin3d-theme', onTheme)
+  }, [])
 
   useEffect(() => { if (ready && worldRef.current) worldRef.current.setStats(stats || [], latest || {}) }, [ready, stats, latest])
   useEffect(() => { onUnit?.(sel) }, [sel])
@@ -134,12 +160,14 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
 
   return <div className={'t3-stage' + (err ? ' has-error' : '')} >
-    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam" />
+    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam,.t3-storm" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
     {err && <div className="t3-loading err" role="status"><div>三维场景初始化失败：{err}</div><small>可使用场景介绍；也可点击页面右上角“二维流程”</small></div>}
 
     <div className="t3-bar" role="toolbar" aria-label="三维场景工具条（可横向滚动）" tabIndex={0}>
       <SceneIntroButton scene="wwtp" />
+      <button type="button" className={'t3-btn t3-theme-btn' + (theme === 'day' ? ' on' : '')} aria-pressed={theme === 'day'} onClick={() => W()?.setTheme(theme === 'day' ? 'night' : 'day')}>{theme === 'day' ? '☀ 日景' : '🌙 夜景'}</button>
+      <label className="t3-storm-level"><span>天气</span><select aria-label="六档天气降雨负荷" value={WWTP_STORM_LEVELS.findIndex(level => level.rainMmH === storm.state.rainMmH && level.durationH === storm.state.durationH)} onChange={event => { const level = WWTP_STORM_LEVELS[Number(event.target.value)]; if (level) storm.setParams(level) }}>{WWTP_STORM_LEVELS.map((level, index) => <option value={index} key={level.label}>{level.label}</option>)}{!WWTP_STORM_LEVELS.some(level => level.rainMmH === storm.state.rainMmH && level.durationH === storm.state.durationH) && <option value={-1}>自定义</option>}</select></label>
       {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
       <i className="sep" />
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>
@@ -151,6 +179,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => !v)}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
       {!ready && !err && prog.total > 0 && <span className="t3-load-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, opacity: 0.8 }}><i style={{ display: 'block', width: 56, height: 2, background: `linear-gradient(90deg, ${C.cyan} ${Math.min(100, Math.round(prog.done / prog.total * 100))}%, #20344b 0)` }} />{Math.round(prog.done / prog.total * 100)}%</span>}
     </div>
+
+    <div className="t3-storm" data-blockers=""><StormSimBar scope="dispatch" compact /></div>
 
     {patrol && <PatrolBar world={W()} patrol={patrol} unit={units.find(u => u.id === patrol.unitId)}
       stat={stats?.find(s => s.unitId === patrol.unitId)} latest={latest} cams={cams} />}

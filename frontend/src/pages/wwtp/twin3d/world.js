@@ -15,6 +15,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { createWeatherAtmosphere } from '../../../components/twin3d/waterFx.js'
 
 const MODS = import.meta.glob('./models/*.js')
 const modCache = {}
@@ -39,12 +40,74 @@ export class TwinWorld {
     this.tintCache = new Map(); this.panelInset = { unit: 350, equip: 470 }; this.unitLabels = new Map(); this.equipLabels = []; this.faultMarks = []
     this.cams = []; this.camById = new Map(); this.camHits = []; this.camLayerOn = true; this.camHover = null; this.camActive = null; this.cameraList = null
     this.initRenderer()
+    this.theme = this.readTheme()
+    this.weatherState = { rainMmH: 0, durationH: 0, hydraulics: null }
+    this.stormIntensity = 0
+    this.applyTheme(this.theme, false)
+    this._onTheme = event => this.setTheme(event.detail?.theme || event.detail || this.readTheme(), false)
+    window.addEventListener('sw:twin3d-theme', this._onTheme)
+    this._tourHost = { goTourStep: step => this.goTourStep(step), clearTourHighlight: () => this.clearTourHighlight() }
+    this._onTour = event => event.detail?.clear ? this._tourHost.clearTourHighlight() : this._tourHost.goTourStep(event.detail?.step ?? event.detail)
+    window.addEventListener('sw:twin3d-tour', this._onTour)
+    window.__tw3dActiveTourHost = this._tourHost
   }
 
   // ---------- 渲染器 / 场景 ----------
+  readTheme() {
+    try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') || 'day' } catch { return 'day' }
+  }
+  makeDaySky() {
+    const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 256
+    const ctx = canvas.getContext('2d'), gradient = ctx.createLinearGradient(0, 0, 0, 256)
+    gradient.addColorStop(0, '#8fd5ff'); gradient.addColorStop(0.46, '#c9edff'); gradient.addColorStop(1, '#f2f8fa')
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, canvas.width, canvas.height)
+    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; return texture
+  }
+  setTheme(theme, persist = true) {
+    const next = theme === 'night' ? 'night' : 'day'
+    this.theme = next
+    if (persist) try { sessionStorage.setItem('sw-platform:twin3d-theme:v1', next) } catch { /* storage can be disabled */ }
+    this.applyTheme(next, true)
+    if (persist) window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: next } }))
+  }
+  applyTheme(theme, refresh = true) {
+    if (!this.scene || !this.sun) return
+    const night = theme === 'night'
+    this.scene.background = night ? new THREE.Color(0x06152b) : this.skyTex
+    this.scene.environmentIntensity = night ? LOOK.envIntensity * 0.56 : LOOK.envIntensity
+    this.scene.traverse(object => {
+      if (object.isHemisphereLight) object.intensity = night ? LOOK.hemi * 0.58 : LOOK.hemi
+      else if (object.isDirectionalLight && object !== this.sun) object.intensity = night ? LOOK.fill * 0.62 : LOOK.fill
+    })
+    this.sun.color.set(night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = night ? LOOK.sun * 0.42 : LOOK.sun
+    this.sun.castShadow = !night; this.renderer.shadowMap.enabled = !night || !this.lowGpu
+    this.scene.fog = this.L ? new THREE.Fog(night ? 0x0a1c34 : P.fog, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : this.scene.fog
+    if (!night && typeof window.applyWwtpTheme === 'function') { try { window.applyWwtpTheme('day') } catch { /* optional site theme hook */ } }
+    if (refresh) { this.renderer.shadowMap.needsUpdate = true; this.markActive?.() }
+  }
+  setWeatherState({ rainMmH = 0, durationH = 0, hydraulics = null } = {}) {
+    this.weatherState = { rainMmH: Math.max(0, Number(rainMmH) || 0), durationH: Math.max(0, Number(durationH) || 0), hydraulics }
+    this.stormIntensity = THREE.MathUtils.clamp(Number(hydraulics?.rainIntensity ?? this.weatherState.rainMmH / 100) || 0, 0, 1)
+    if (this.scene && this.stormIntensity > 0 && !this.weather) {
+      try { this.weather = createWeatherAtmosphere(this.scene, { area: [this.L?.bounds?.x1 - this.L?.bounds?.x0 || 180, this.L?.bounds?.z1 - this.L?.bounds?.z0 || 140], height: 46, count: this.lowGpu ? 100 : 420 }) } catch (e) { console.warn('[twin3d] 天气效果初始化失败', e) }
+    }
+    this.markActive?.()
+  }
+  goTourStep(step) {
+    const source = step?.step ?? step
+    const keys = Array.isArray(source) ? source : Array.isArray(source?.highlight) ? source.highlight : [source?.highlight, source?.title, source?.name, source].filter(Boolean)
+    const text = keys.flat(Infinity).filter(v => typeof v === 'string').join(' ').toLowerCase()
+    const aliases = { screen: ['格栅', '预处理', '进水', 'screen', 'grit'], bio: ['生化', '生物', '曝气', 'bio', 'aao', 'ifas', 'ags', 'mbr'], clarifier: ['沉淀', '二沉', 'clarifier', 'sediment'], filter: ['过滤', '深度处理', 'filter', 'disinfect', 'uv'], sludge: ['污泥', '脱水', 'sludge'] }
+    const wanted = Object.entries(aliases).filter(([, words]) => words.some(word => text.includes(word))).map(([key]) => key)
+    const item = this.items.find(it => wanted.some(key => it.type.toLowerCase().includes(key) || it.name.toLowerCase().includes(key)))
+    const unitId = item?.unitId ?? this.items.find(it => wanted.some(key => it.type.toLowerCase().includes(key)))?.unitId
+    if (unitId != null) this.selectUnit(unitId, { fly: true }); else if (item) { this.clearTourHighlight(); const box = item.box.clone(); const { pos, target } = this.camFor(box, { k: 1.05, dir: [0.42, 0.72, 1], minDist: 32 }); this.flyTo(pos, target, 1.5) }
+    return unitId != null || !!item
+  }
+  clearTourHighlight() { this.selectUnit(null, { fly: false }) }
   initRenderer() {
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
-    r.setClearColor(P.bg, 0)
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' })
+    r.setClearColor(P.bg, 1)
     try {
       const gl = r.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info')
       const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''
@@ -57,7 +120,7 @@ export class TwinWorld {
     // 静态阴影：场景装配后只烘一次（build 末尾 needsUpdate），结构变化时再手动刷新；软件渲染另外降帧
     r.shadowMap.autoUpdate = false
     const scene = this.scene = new THREE.Scene()
-    this.skyTex = null; scene.background = null; scene.fog = null
+    this.skyTex = this.makeDaySky(); scene.background = this.skyTex; scene.fog = null
     const pm = new THREE.PMREMGenerator(r); this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose()
     scene.environment = this.envTex; scene.environmentIntensity = LOOK.envIntensity
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 3000)
@@ -174,6 +237,7 @@ export class TwinWorld {
     if (first) this.flow.add('water', [[L.bounds.x0, first.z], [first.x - first.w / 2, first.z]])
     if (last) this.flow.add('water', [[last.x + last.w / 2, last.z], [L.bounds.x1, last.z]])
     this.scene.add(this.flow.group)
+    this.applyTheme(this.theme, false)
     this.fitShadow()
     this.buildViews()
     this.mount()
@@ -873,7 +937,7 @@ export class TwinWorld {
   }
   // 场景是否有常驻动画（水流、故障闪烁、设备动画、选中呼吸、摄像头、监控画面）
   hasAnim() {
-    if (this.flowOn || this._camView || this.patrol || this.selected != null || this.faultMarks.length) return true
+    if (this.flowOn || this.stormIntensity > 0 || this._camView || this.patrol || this.selected != null || this.faultMarks.length) return true
     if (this.camGroup && this.camGroup.visible && this.cams.length) return true
     for (const it of this.items) if (it.obj.userData.animate || (it.ringMat && it.status === 'fault')) return true
     return false
@@ -906,6 +970,7 @@ export class TwinWorld {
     this.schedule()
     if (!this.lowGpu && this.qMode === 'balanced' && !wasIdle && gap > 0 && gap < 500) this.sampleFrame(gap)
     const dt = Math.min(this.clock.getDelta(), 0.12); this.t += dt; const t = this.t
+    this.weather?.update(t, dt, this.stormIntensity)
     if (this.tween && !this.patrol?.paused) {
       const tw = this.tween; tw.t += dt; const k = ease(Math.min(1, tw.t / tw.dur))
       this.camera.position.lerpVectors(tw.p0, tw.p1, k); this.controls.target.lerpVectors(tw.t0, tw.t1, k)
@@ -922,7 +987,7 @@ export class TwinWorld {
     this.controls.update()
     for (const it of this.items) {
       const f = it.obj.userData.animate
-      if (f) try { f(t, dt, it.modelStatus || 'run') } catch (e) { it.obj.userData.animate = null; console.warn('[twin3d] 动画异常已停用', it.type, e) }
+      if (f) try { f(t, dt, it.modelStatus || 'run', this.stormIntensity) } catch (e) { it.obj.userData.animate = null; console.warn('[twin3d] 动画异常已停用', it.type, e) }
     }
     // T23：分层展开插值（仅变化期间刷新阴影、保持满帧）
     for (const it of this.items) {
@@ -935,7 +1000,9 @@ export class TwinWorld {
       if (k === to && it.unitId != null && it.unitId === this.selected) this.refreshFaultMarks(it.unitId)
       this.renderer.shadowMap.needsUpdate = true; this.markActive()
     }
-    this.flow.update(this.flowOn ? dt : 0)
+    const flowRate = 1 + this.stormIntensity * 1.8
+    this.flow.update(this.flowOn ? dt * flowRate : 0)
+    if (this.flow.mats.water) this.flow.mats.water.emissiveIntensity = 0.45 + (this.stormIntensity > 0.7 ? 0.42 * (0.5 + 0.5 * Math.sin(t * 8)) : this.stormIntensity * 0.18)
     // 光环：故障闪烁、选中呼吸
     const blink = 0.5 + 0.5 * Math.sin(t * 6)
     for (const it of this.items) {
@@ -1004,6 +1071,8 @@ export class TwinWorld {
   // ---------- 清理 ----------
   dispose() {
     this.disposed = true; this.running = false; this._camView = null; window.removeEventListener('resize', this._onWin); document.documentElement.classList.remove('tw-noblur')
+    window.removeEventListener('sw:twin3d-theme', this._onTheme); window.removeEventListener('sw:twin3d-tour', this._onTour)
+    if (window.__tw3dActiveTourHost === this._tourHost) delete window.__tw3dActiveTourHost
     cancelAnimationFrame(this._raf); clearTimeout(this._timer)
     if (this._onVis) document.removeEventListener('visibilitychange', this._onVis)
     this.ro?.disconnect(); this.controls?.dispose()
@@ -1022,6 +1091,7 @@ export class TwinWorld {
     })
     this.tintCache.forEach(m => mats.add(m))
     geos.forEach(g => g.dispose()); mats.forEach(m => m.dispose()); texs.forEach(t => t.dispose())
+    this.weather?.dispose?.(); this.weather = null
     this.flow?.dispose(); this.faultTex?.dispose(); this.bloom?.dispose(); this.outPass?.dispose?.(); this.composer?.dispose?.(); this.skyTex?.dispose(); this.envTex?.dispose()
     this.labels.clear(); this.labels.el.remove()
     this.renderer.dispose(); this.renderer.forceContextLoss(); dom.remove()
