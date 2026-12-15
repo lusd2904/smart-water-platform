@@ -1,88 +1,141 @@
 import * as THREE from 'three'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
-import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 
-export const meta = { type: 'hyd_sluice_gate', name: '水闸枢纽与生态鱼道', size: { w: 34, d: 42, h: 18 }, refs: [] }
-const ZS = [-10, -5, 0, 5, 10]
+export const meta = { type: 'hyd_sluice_gate', name: '三孔节制闸与海漫消能', size: { w: 42, d: 58, h: 21 }, refs: [] }
+const BAYS = [-7, 0, 7]
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const ratio = v => clamp(Number(v) > 1 ? Number(v) / 100 : Number(v) || 0, 0, 1)
 
 export function build(opts = {}) {
-  const group = new THREE.Group(), pb = new PartBuilder()
+  const group = new THREE.Group()
   group.name = opts.id || meta.type
   group.userData.size = meta.size
-  group.userData.labelAnchor = new THREE.Vector3(0, 16.5, -17)
+  group.userData.labelAnchor = new THREE.Vector3(0, 17, -23)
   group.userData.equip = []
-  // Floor slab, upstream apron, stilling basin, piers and energy-dissipation blocks.
-  pb.box(25, 1.5, 37, 0, 0, 0, M.concreteDark)
-  pb.box(27, 0.55, 13, -17, -0.48, 0, M.concrete)
-  pb.box(18, 0.65, 13, 15, -0.42, 0, M.concreteDark)
-  pb.box(0.7, 0.95, 37, -12.5, 0.45, 0, M.concreteLight)
-  pb.box(0.7, 0.95, 37, 12.5, 0.45, 0, M.concreteLight)
-  for (const z of ZS) {
-    pb.box(1.15, 9.5, 1.0, 0, 0.7, z - 2.5, M.concrete)
-    pb.box(1.15, 9.5, 1.0, 0, 0.7, z + 2.5, M.concrete)
-    pb.box(2.5, 0.65, 4.85, 0, 10, z, M.concreteLight)
-    pb.box(0.32, 0.18, 4.3, -0.15, 5.8, z, M.rubber)
+  const material = (source, name) => { const value = source.clone(); value.name = name; return value }
+  const addBox = (name, size, position, mat, parent = group) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mat)
+    mesh.name = name; mesh.position.set(...position); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh
   }
-  pb.box(2.0, 0.8, 30, 0, 10.5, 0, M.concreteDark)
-  // Hoist gallery and the five winches are batched into a small number of meshes.
-  pb.box(8, 5.0, 28, -2.8, 11.2, 0, M.wallPanel)
-  pb.box(8.4, 0.5, 28.4, -2.8, 16.9, 0, M.roof)
-  pb.box(5.7, 3.1, 0.14, 1.22, 12.1, -8.8, M.glass)
-  pb.box(5.7, 3.1, 0.14, 1.22, 12.1, 8.8, M.glass)
-  const drums = [], gates = []
-  for (let i = 0; i < 5; i++) {
-    const z = ZS[i], pivot = new THREE.Group()
-    pivot.name = `第${i + 1}孔闸门`; pivot.position.set(-0.55, 9.0, z)
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.55, 3.4, 4.72), M.steel.clone())
-    leaf.name = `${i + 1}号钢闸门`; leaf.castShadow = true; leaf.userData.__equip = { key: `gate-${i + 1}`, category: '工作闸门', label: leaf.name }; pivot.add(leaf); group.add(pivot); gates.push({ pivot, leaf, target: 0 })
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 3.7, 18), M.chrome)
-    drum.rotation.x = Math.PI / 2; drum.position.set(-2.8, 15.5, z); drum.name = `第${i + 1}孔卷扬滚筒`; group.add(drum); drums.push(drum)
-    for (const dz of [-1.68, 1.68]) pb.cyl(0.025, 5.9, -1.65, 12.1, z + dz, M.chrome, 8)
+  const addRail = (name, a, b, radius, mat, parent = group) => {
+    const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b), delta = end.clone().sub(start)
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), mat)
+    mesh.name = name; mesh.position.copy(start).add(end).multiplyScalar(0.5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()); mesh.castShadow = true; parent.add(mesh); return mesh
+  }
+  const addTree = (x, z, scale = 1) => {
+    const tree = new THREE.Group(); tree.position.set(x, 0.5, z); tree.scale.setScalar(scale); tree.name = '岸顶绿化树木'
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.23, 2.1, 8), material(M.brick, '树干')); trunk.position.y = 1.05; trunk.castShadow = true; tree.add(trunk)
+    for (let i = 0; i < 3; i++) { const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05 - i * 0.13, 1), material(M.grass, '树冠')); crown.position.set((i % 2 ? 0.23 : -0.18), 2.25 + i * 0.53, 0); crown.scale.set(1, 0.85, 0.92); crown.castShadow = true; tree.add(crown) }
+    group.add(tree)
+  }
+
+  // 河床铺盖、消力池和海漫防冲槽。
+  addBox('河底钢筋混凝土铺盖', [29, 0.8, 52], [0, -0.62, 0], M.concreteDark)
+  addBox('闸前混凝土铺盖', [29, 0.45, 13], [-12, -0.18, 0], M.concreteLight)
+  addBox('下游消力池底板', [27, 0.65, 15], [13, -0.28, 0], M.concrete)
+  addBox('海漫抛石防冲槽', [25, 0.5, 10], [25, -0.36, 0], M.grass)
+  for (let i = 0; i < 56; i++) {
+    const x = 16 + Math.random() * 18, z = -12 + Math.random() * 24, s = 0.24 + Math.random() * 0.62
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), material(i % 3 ? M.concreteDark : M.concreteLight, '海漫块石'))
+    stone.position.set(x, -0.06 + Math.random() * 0.17, z); stone.rotation.set(Math.random(), Math.random() * 3, Math.random()); stone.castShadow = true; group.add(stone)
+  }
+
+  // 两岸翼墙及斜坡草地护岸。
+  for (const sign of [-1, 1]) {
+    const side = sign < 0 ? '左岸' : '右岸'
+    const wing = addBox(`${side}浆砌石翼墙`, [1.35, 5.2, 24], [sign * 15.4, 2.1, -1], M.brick)
+    wing.rotation.x = sign * -0.08
+    const slope = new THREE.Mesh(new THREE.BoxGeometry(13, 0.34, 35), material(M.grass, `${side}草坡`))
+    slope.name = `${side}斜坡草地护岸`; slope.position.set(sign * 22.4, 0.72, 0); slope.rotation.z = sign * -0.3; slope.receiveShadow = true; group.add(slope)
+    addBox(`${side}岸顶巡查路`, [12, 0.36, 37], [sign * 22.5, 2.95, 0], M.asphalt)
+    addRail(`${side}岸边安全栏杆`, [sign * 16.9, 3.3, -18], [sign * 16.9, 3.3, 18], 0.07, M.railing)
+    for (let i = 0; i < 7; i++) addTree(sign * (19 + (i % 2) * 3), -16 + i * 5.2, 0.8 + (i % 3) * 0.12)
+  }
+
+  // 三孔闸墩、弧形导水鼻、检修门槽和工作桥。
+  const pierZs = [-11, -3.5, 3.5, 11]
+  for (let i = 0; i < pierZs.length; i++) {
+    const z = pierZs[i], pier = new THREE.Group(); pier.name = `闸墩${i + 1}`; pier.position.z = z
+    addBox(`闸墩${i + 1}墩身`, [29, 12.2, 1.55], [0, 5.7, 0], M.concreteLight, pier)
+    const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 29, 20, 1, false, 0, Math.PI), material(M.concrete, '圆弧导水鼻'))
+    nose.rotation.z = Math.PI / 2; nose.position.set(0, 5.7, 0); nose.castShadow = true; pier.add(nose)
+    for (const slotZ of [-0.48, 0.48]) addBox(`闸墩${i + 1}检修门槽`, [0.22, 6.3, 0.2], [0, 7.1, slotZ], M.steelBlue, pier)
+    group.add(pier)
+  }
+  addBox('交通工作桥桥面', [31.5, 0.7, 3.2], [0, 12.3, 0], M.concreteTop)
+  for (let z of [-1.35, 1.35]) {
+    addRail('工作桥黄色安全栏杆横杆', [-15.4, 13.3, z], [15.4, 13.3, z], 0.065, M.railing)
+    for (let x = -15; x <= 15; x += 2.5) addRail('工作桥栏杆立柱', [x, 12.65, z], [x, 13.3, z], 0.055, M.railing)
+  }
+
+  // 钢结构启闭机房、百叶窗、排风和可剖切屋顶。
+  const house = new THREE.Group(); house.name = '钢结构卷扬启闭机房'; house.position.set(0, 13.1, 0); group.add(house)
+  addBox('机房后墙', [30, 4.7, 0.28], [0, 2.3, 1.45], M.wallPanel, house)
+  for (const x of [-14.8, 14.8]) addBox('机房端墙', [0.28, 4.7, 3.2], [x, 2.3, 0], M.wallPanel, house)
+  for (let x = -12.5; x <= 12.5; x += 1.25) addBox('机房百叶窗', [0.82, 0.11, 0.08], [x, 2.2, -1.62], M.steelBlue, house)
+  const roof = addBox('启闭机房屋顶', [31.5, 0.56, 4.5], [0, 4.8, 0], material(M.roof, '可剖切机房屋顶'), house); roof.userData.roof = true
+  for (let x = -13; x <= 13; x += 2.6) addBox('机房檐口雨棚', [2.4, 0.16, 1.35], [x, 4.08, -2.45], M.roofLight, house)
+  const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.62, 16), material(M.steel, '屋顶排风机')); fan.position.set(12, 5.35, 0.2); house.add(fan)
+  const gates = [], drums = [], ropes = []
+  for (let i = 0; i < BAYS.length; i++) {
+    const z = BAYS[i], pivot = new THREE.Group(); pivot.name = `第${i + 1}孔平板钢闸门`; pivot.position.set(-0.15, 0, z); group.add(pivot)
+    const leaf = addBox(`${i + 1}号钢闸门门叶`, [0.55, 4.4, 8.9], [0, 2.2, 0], material(M.steel, `闸门${i + 1}门叶`), pivot)
+    leaf.userData.__equip = { key: `gate-${i + 1}`, category: '工作闸门', label: leaf.name }
+    // 门叶加强肋与底缘止水橡皮。
+    for (const y of [0.7, 1.55, 2.4, 3.25]) addBox('闸门水平工字钢加强肋', [0.18, 0.2, 8.82], [0, y, 0], M.chrome, pivot)
+    for (const dz of [-2.8, 0, 2.8]) addBox('闸门竖向工字钢加强肋', [0.16, 4.28, 0.2], [0, 2.17, dz], M.steelBlue, pivot)
+    addBox('闸门底缘止水橡皮', [0.15, 0.28, 8.95], [0.26, 0.08, 0], M.rubber, pivot)
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 8.8, 20), material(M.chrome, `第${i + 1}孔卷扬滚筒`)); drum.rotation.x = Math.PI / 2; drum.position.set(0, 17.5, z); drum.castShadow = true; group.add(drum); drums.push(drum)
+    const rope = addRail('闸门启闭钢丝绳', [0, 17.1, z - 2.8], [0, 9.8, z - 2.8], 0.045, M.chrome); ropes.push(rope)
+    addRail('闸门启闭吊杆', [0.2, 9.5, z + 2.8], [0.2, 7.7, z + 2.8], 0.09, M.steelBlue)
+    gates.push({ pivot, leaf, rope, target: 0 })
     group.userData.equip.push({ key: `hoist-${i + 1}`, category: '卷扬启闭机', label: `${i + 1}号卷扬机`, object: drum })
   }
-  // Fishway: five stepped pools with baffles and a dedicated ecological bypass outlet.
-  pb.box(7.0, 0.55, 31, 16.1, 0, 0, M.concrete)
-  pb.box(0.45, 2.1, 31, 12.65, 0.2, 0, M.concreteLight)
-  pb.box(0.45, 2.1, 31, 19.55, 0.2, 0, M.concreteLight)
-  for (let i = 0; i < 5; i++) {
-    const z = -12 + i * 6
-    pb.box(5.8, 0.35, 0.38, 16.1, 0.15 + i * 0.24, z, M.concreteLight)
-    pb.box(0.4, 1.5, 0.28, i % 2 ? 14.5 : 17.7, 0.35 + i * 0.24, z + 1.6, M.concrete)
-  }
-  pb.cyl(0.34, 2.2, 12.9, 5.1, -14.2, M.pipeGreen, 20, 0, 0, Math.PI / 2)
-  pb.build(group)
-  const roof = group.children.find(o => o.isMesh && o.geometry?.type === 'BoxGeometry' && o.position.y > 16)
-  if (roof) { roof.name = '启闭机房屋顶'; roof.userData.roof = true }
-  let openings = Array(5).fill(0)
-  // Each staff gauge follows its own gate's actual lift.
+  // 闸前、闸后电子水尺板及 0–4.40 m 开度机械标尺。
   const gauge = new THREE.Group(); gauge.name = '闸门开启高度标尺'; gauge.userData.noPick = true
-  const gaugeMat = new THREE.MeshBasicMaterial({ color: 0x9bd8e8 })
-  const pointers = ZS.map(z => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.6, 0.08), gaugeMat); rail.position.set(1.6, 11.2, z + 2.2); gauge.add(rail)
-    for (let i = 0; i <= 4; i++) {
-      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, i % 2 ? 0.3 : 0.48), gaugeMat)
-      tick.position.set(1.6, 9 + i * 1.1, z + 2.2); gauge.add(tick)
-    }
-    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.58), new THREE.MeshBasicMaterial({ color: 0xffd166 }))
-    pointer.position.set(1.6, 9, z + 2.2); gauge.add(pointer); return pointer
+  const gaugeMat = new THREE.MeshBasicMaterial({ color: 0xdff8ff }), pointerMat = new THREE.MeshBasicMaterial({ color: 0xffca59 })
+  const pointers = BAYS.map((z, index) => {
+    const x = 1.15 + index * 0.08
+    addBox('上游闸前电子水尺牌', [0.18, 4.85, 2.5], [-16.2, 2.05, z], M.steelBlue)
+    addBox('下游闸后电子水尺牌', [0.18, 4.85, 2.5], [16.2, 2.05, z], M.steelBlue)
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.6, 0.08), gaugeMat); rail.position.set(x, 9, z + 4.45); gauge.add(rail)
+    for (let tick = 0; tick <= 4; tick++) { const mark = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, tick % 2 ? 0.3 : 0.48), gaugeMat); mark.position.set(x, 6.8 + tick * 1.1, z + 4.45); gauge.add(mark) }
+    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.58), pointerMat); pointer.name = `第${index + 1}孔开度指针`; pointer.position.set(x, 6.8, z + 4.45); gauge.add(pointer); return pointer
   }); group.add(gauge)
+  const headBoards = []
+  for (const x of [-16.31, 16.31]) {
+    const board = addBox(x < 0 ? '上游闸前水位水头差电子牌' : '下游闸后水位水头差电子牌', [0.12, 0.82, 2.3], [x, 5.2, 0], M.screen)
+    const bars = []; for (let i = 0; i < 5; i++) bars.push(addBox('电子水尺动态水位指示灯', [0.05, 0.08, 0.22], [x + (x < 0 ? 0.08 : -0.08), 4.93 + i * 0.13, -0.67 + i * 0.32], M.heatGlow))
+    headBoards.push({ board, bars, upstream: x < 0 })
+  }
+  // 下游生态基流涵管与鱼道。
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 4.4, 24), material(M.pipeGreen, '生态基流小涵管')); pipe.rotation.z = Math.PI / 2; pipe.position.set(14.2, 1.05, -13); pipe.castShadow = true; group.add(pipe)
+  for (const x of [12.1, 16.35]) { const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.57, 0.24, 24), material(M.concreteLight, '涵管端口')); collar.rotation.z = Math.PI / 2; collar.position.set(x, 1.05, -13); group.add(collar) }
+  addBox('生态鱼道底板', [5.3, 0.45, 27], [20.1, 0.35, -13], M.concrete)
+  for (const x of [17.45, 22.75]) addBox('生态鱼道侧墙', [0.42, 1.55, 27], [x, 0.75, -13], M.concreteLight)
+  for (let i = 0; i < 5; i++) addBox('鱼道分级消能隔板', [4.8, 0.42, 0.34], [20.1, 0.55 + i * 0.08, -23 + i * 5], M.concreteLight)
+
   group.userData.gateOpeningHeight = 0
   function updateState(state = {}) {
     const src = state.openings ?? state.openingPct ?? state.opening
-    if (Array.isArray(src)) openings = ZS.map((_, i) => ratio(src[i]))
-    else if (src !== undefined) openings = ZS.map(() => ratio(src))
+    const openings = Array.isArray(src) ? BAYS.map((_, i) => ratio(src[i])) : BAYS.map(() => ratio(src))
     gates.forEach((gate, i) => { gate.target = openings[i] * 4.4 })
-    const meanOpening = openings.reduce((sum, value) => sum + value, 0) / openings.length
-    group.userData.gateOpeningHeight = meanOpening * 4.4
+    group.userData.gateOpeningHeight = openings.reduce((sum, value) => sum + value, 0) / openings.length * 4.4
     group.userData.gateState = state.status || (openings.some(v => v > 0.01) ? '泄流' : '待机')
+    const upstream = Number(state.upstream ?? 12.4), downstream = Number(state.downstream ?? 6.8)
+    group.userData.hydraulics = { upstream, downstream, head: Math.max(0, upstream - downstream) }
+    headBoards.forEach(({ bars, upstream: isUpstream }) => { const level = isUpstream ? upstream : downstream; bars.forEach((bar, i) => { bar.visible = level >= 5.5 + i * 1.1 }) })
   }
   group.userData.updateState = updateState
   group.userData.animate = (t, dt) => {
-    gates.forEach((gate, i) => { gate.pivot.position.y += (9 + gate.target - gate.pivot.position.y) * (1 - Math.exp(-Math.max(0, dt) * 2.6)); drums[i].rotation.z = t * (openings[i] > 0.01 ? 1.2 : 0.08); gate.leaf.material.color.setHex(openings[i] > 0.01 ? P.run : P.steel) })
-    pointers.forEach((pointer, index) => { pointer.position.y = gates[index].pivot.position.y })
+    gates.forEach((gate, i) => {
+      gate.pivot.position.y += (gate.target - gate.pivot.position.y) * (1 - Math.exp(-Math.max(0, dt) * 2.8))
+      gate.rope.scale.y = clamp(1 - gate.target / 15, 0.45, 1)
+      drums[i].rotation.z = t * (gate.target > 0.03 ? 1.1 : 0.06)
+      gate.leaf.material.color.setHex(gate.target > 0.03 ? P.run : P.steel)
+      pointers[i].position.y = 6.8 + gate.target
+    })
   }
   updateState(opts.state || {})
   return group

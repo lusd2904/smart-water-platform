@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { TwinCanvas } from '../../../components/twin3d/TwinCanvas.jsx'
+import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { useStormSim } from '../../../components/twin3d/stormSim.js'
+import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import { createFlowRibbon, createSprayJet, createWaterSurface } from '../../../components/twin3d/waterFx.js'
 import { build } from './hyd_sluice_gate.js'
 import { watchModelFrame } from '../twin3d/sceneLayout.js'
@@ -9,87 +11,117 @@ import './gate3d.css'
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const finite = (v, fallback) => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback
 const readOpen = gate => { const v = finite(gate?.openingPct ?? gate?.opening ?? gate?.openRate, 0); return clamp(v > 1 ? v / 100 : v, 0, 1) }
+const stormGrade = intensity => Math.min(5, Math.floor(clamp(intensity, 0, 0.999) * 6))
+const themeIsNight = value => { const theme = typeof value === 'string' ? value : value?.theme ?? value?.mode ?? value?.value; return /night|dark|夜|暗/i.test(String(theme || '')) }
 
 export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
+  const storm = useStormSim()
   const [preview, setPreview] = useState(null), [roofCut, setRoofCut] = useState(false), [snapshot, setSnapshot] = useState({})
-  const engineRef = useRef(null), refs = useRef(null), [loadProgress, setLoadProgress] = useState(0)
-  const views = useMemo(() => ({ all: { label: '水闸全景' } }), [])
-  const selectRef = useRef(null)
-  const sourceGates = useMemo(() => (Array.isArray(gates) && gates.length ? gates : [gate, gate, gate, gate, gate]).slice(0, 5), [gates, gate])
-  const initial = useMemo(() => sourceGates.map(readOpen), [sourceGates])
-  const openings = preview == null ? initial : initial.map(() => preview)
-  const upstream = finite(gate?.upstreamLevel ?? gate?.upstreamWaterLevel, 12.4), downstream = finite(gate?.downstreamLevel ?? gate?.downstreamWaterLevel, 6.8)
-  const head = Math.max(0, upstream - downstream), totalFlow = openings.reduce((sum, value) => sum + value * 42 * Math.sqrt(Math.max(head, 0)), 0)
+  const [loadProgress, setLoadProgress] = useState(0), [night, setNight] = useState(false)
+  const engineRef = useRef(null), refs = useRef(null), selectRef = useRef(null)
+  const views = useMemo(() => ({ all: { label: '三孔水闸全景' } }), [])
+  const sourceGates = useMemo(() => (Array.isArray(gates) && gates.length ? gates : [gate, gate, gate]).slice(0, 3), [gates, gate])
+  const actualOpenings = useMemo(() => [0, 1, 2].map(index => readOpen(sourceGates[index] || gate)), [sourceGates, gate])
+  const stormIntensity = clamp(finite(storm.hydraulics?.rainIntensity ?? storm.state?.rainMmH / 100, 0), 0, 1)
+  const runoff = clamp(finite(storm.hydraulics?.hydro?.reservoirInflowMult, 1) - 1, 0, 3.5) / 3.5
+  const suggestionValue = finite(storm.hydraulics?.hydro?.gateOpenSuggest, 0)
+  const suggestedOpening = clamp(suggestionValue > 1 ? suggestionValue / 100 : suggestionValue, 0, 0.95)
+  const simulatedOpenings = preview == null
+    ? actualOpenings.map(value => Math.max(value, stormIntensity > 0.015 ? suggestedOpening : 0))
+    : actualOpenings.map(() => preview)
+  const upstream = finite(gate?.upstreamLevel ?? gate?.upstreamWaterLevel, 12.4) + runoff * 3.2
+  const downstream = finite(gate?.downstreamLevel ?? gate?.downstreamWaterLevel, 6.8) + runoff * (0.35 + suggestedOpening * 0.5)
+  const head = Math.max(0, upstream - downstream)
+  const totalFlow = simulatedOpenings.reduce((sum, value) => sum + value * 42 * Math.sqrt(Math.max(head, 0)), 0)
   const ecoFlow = finite(gate?.ecoFlow ?? gate?.ecologicalFlow, 0.8), ecoTarget = finite(gate?.ecoTarget ?? gate?.ecologicalTarget, 0.6), ecoOk = ecoFlow >= ecoTarget
   const live = useRef(null)
-  live.current = { openings, totalFlow, head, upstream, downstream, ecoFlow, ecoOk }
+  live.current = { openings: simulatedOpenings, totalFlow, head, upstream, downstream, ecoFlow, ecoOk, stormIntensity, stormGrade: stormGrade(stormIntensity) }
   selectRef.current = data => { if (!data) onSelectGate?.(null); else if (data.key) onSelectGate?.(sourceGates[Number(data.key.split('-')[1]) - 1] || gate) }
+
   const setup = useCallback(engine => {
     engineRef.current = engine
-    const value = live.current
+    const initial = live.current
     const stage = new THREE.Group(); stage.name = 'sluice-gate-stage'; stage.visible = false; engine.root.add(stage)
-    const current = { stage, model: null, up: null, down: null, spray: null, flows: [], fish: null, stopFraming: null, loader: null }
+    const dayBackground = 0x9bc6dc, nightBackground = 0x061321
+    const sun = new THREE.DirectionalLight(0xfff0ca, 2.2); sun.position.set(-20, 32, -14); sun.castShadow = true; engine.scene.add(sun)
+    const daylight = new THREE.HemisphereLight(0xe6f5ff, 0x758259, 1.25); daylight.position.set(0, 28, 0); engine.scene.add(daylight)
+    const current = { stage, model: null, up: null, down: null, spray: null, weather: null, flows: [], fish: null, bubbles: null, stopFraming: null, loader: null, sun, daylight }
     refs.current = current
-    engine.setViews(views)
+    const applyTheme = value => {
+      const isNight = themeIsNight(value); setNight(isNight)
+      engine.scene.background = new THREE.Color(isNight ? nightBackground : dayBackground)
+      sun.intensity = isNight ? 0.3 : 2.2; daylight.intensity = isNight ? 0.38 : 1.25
+      engine.markActive?.(0)
+    }
+    const onTheme = event => applyTheme(event.detail)
+    window.addEventListener('sw:twin3d-theme', onTheme)
+    current.removeTheme = () => window.removeEventListener('sw:twin3d-theme', onTheme)
     const tasks = [
-      { name: '水闸枢纽与五孔闸门', build: () => { current.model = build({ state: { openings: value.openings, outflow: value.totalFlow } }); return current.model } },
-      { name: '上游水面', build: () => { current.up = createWaterSurface({ width: 22, depth: 44, color: 0x287b9c, opacity: 0.55, segX: engine.lowGpu ? 14 : 32, segZ: engine.lowGpu ? 22 : 48 }); current.up.mesh.position.set(-18, 4.3, 0); return current.up.mesh } },
-      { name: '下游水面', build: () => { current.down = createWaterSurface({ width: 19, depth: 28, color: 0x36a8b8, opacity: 0.58, segX: engine.lowGpu ? 12 : 28, segZ: engine.lowGpu ? 16 : 32 }); current.down.mesh.position.set(17, 1.8, 0); return current.down.mesh } },
-      { name: '逐孔加速泄流', build: () => {
-        const flowGroup = new THREE.Group(); flowGroup.name = '过闸泄流加速水纹'
-        for (let i = 0; i < 5; i++) {
-          const z = -10 + i * 5
-          const flow = createFlowRibbon([[-9, 4.3, z], [-1, 4.0, z], [4, 2.5, z], [12, 1.9, z]], { width: 2.0, color: 0x55d7e9, arrowColor: 0xe7fcff, speed: 0.9 })
-          current.flows.push(flow); flowGroup.add(flow.mesh)
-        }
+      { name: '三孔节制闸与启闭机房', build: () => { current.model = build({ state: { openings: initial.openings, upstream: initial.upstream, downstream: initial.downstream, outflow: initial.totalFlow } }); return current.model } },
+      { name: '上游闸前水面', build: () => { current.up = createWaterSurface({ width: 27, depth: 42, color: 0x438db0, opacity: 0.77, segX: engine.lowGpu ? 14 : 32, segZ: engine.lowGpu ? 22 : 48, waveAmp: 0.08 }); current.up.mesh.position.set(-17, 0, 0); return current.up.mesh } },
+      { name: '下游消力池与海漫水面', build: () => { current.down = createWaterSurface({ width: 29, depth: 36, color: 0x54b9c9, opacity: 0.75, segX: engine.lowGpu ? 14 : 30, segZ: engine.lowGpu ? 20 : 40, waveAmp: 0.1 }); current.down.mesh.position.set(15, 0, 0); return current.down.mesh } },
+      { name: '逐孔加速泄流与水跃', build: () => {
+        const flowGroup = new THREE.Group(); flowGroup.name = '三孔泄流与动态水跃'
+        for (let i = 0; i < 3; i++) { const z = [-7, 0, 7][i]; const flow = createFlowRibbon([[-5, 5.2, z], [2, 4.5, z], [9, 2.2, z], [20, 1.1, z]], { width: 4.3, color: 0x73e3ed, arrowColor: 0xf0fdff, speed: 1.1 }); current.flows.push(flow); flowGroup.add(flow.mesh) }
         return flowGroup
       } },
-      { name: '泄流喷雾', build: () => { current.spray = createSprayJet({ count: engine.lowGpu ? 48 : 240, origin: [1, 6, 0], dir: [1, -0.38, 0], spread: 2.2, speed: 8, width: 20, color: 0xb3ecf5 }); return current.spray.points } },
-      { name: '生态鱼道流线', build: () => { current.fish = createFlowRibbon([[13, 1.1, -14], [15, 1.2, -8], [17, 1.3, -2], [15, 1.4, 5], [17, 1.7, 12]], { width: 1.25, color: 0x32c78e, arrowColor: 0x9bffcf, speed: 1.1 }); return current.fish.mesh } },
+      { name: '动态分级白水与浪花', build: () => { current.spray = createSprayJet({ count: engine.lowGpu ? 72 : 360, origin: [3, 4.5, 0], dir: [1, -0.3, 0], spread: 3.8, speed: 9, width: 21, color: 0xe1f8ff }); return current.spray.points } },
+      { name: '消力池翻滚气泡', build: () => { current.bubbles = WaterEffects.createBubbleField({ count: engine.lowGpu ? 38 : 180, area: [8, 19, -11, 11], yMin: 0.3, yMax: 3.2, color: 0xe6f6ff, size: 0.2 }); return current.bubbles.points } },
+      { name: '生态基流涵管与鱼道', build: () => { current.fish = createFlowRibbon([[12, 1.05, -13], [17, 1.2, -17], [21, 1.5, -12], [21, 1.8, -5]], { width: 0.9, color: 0x42d392, arrowColor: 0xb9ffdc, speed: 0.85 }); return current.fish.mesh } },
+      { name: '天气降雨氛围', build: () => { current.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [62, 56], height: 34, count: engine.lowGpu ? 48 : 380 }); current.weather?.group?.removeFromParent(); if (current.weather?.group) stage.add(current.weather.group); current.weather?.update?.(0, 0, live.current.stormIntensity); return current.weather?.group || new THREE.Group() } },
     ]
     current.loader = engine.mountProgressive(tasks, { root: stage, onePerFrame: true, onProgress: progress => setLoadProgress(progress.pct), onDone: () => {
       stage.visible = true
-      current.stopFraming = watchModelFrame(engine, [current.model], { views, direction: [1, .8, 1.15], insets: { top: 236, bottom: 126, left: 16, right: 16 } })
+      current.stopFraming = watchModelFrame(engine, [current.model], { views, direction: [1.1, 0.8, 1.3], insets: { top: 266, bottom: 150, left: 14, right: 14 } })
       setLoadProgress(1)
       engine.setTick((t, dt) => {
-      const scene = refs.current; if (!scene?.model || !scene.up || !scene.down || !scene.spray || !scene.fish) return
-      const value = live.current
-      scene.model.userData.updateState({ openings: value.openings, outflow: value.totalFlow, status: value.totalFlow > 0.1 ? '泄流' : '待机' })
-      scene.model.userData.animate(t, dt); scene.up.update(t); scene.down.update(t); scene.fish.update(dt)
-      scene.up.setLevel(4.3 + value.upstream - 12.4); scene.down.setLevel(1.8 + value.downstream - 6.8)
-      scene.flows.forEach((flow, index) => {
-        const opening = value.openings[index] || 0
-        flow.mesh.visible = opening > 0.002 && value.head > 0.001
-        flow.mesh.scale.z = Math.max(0.08, opening)
-        flow.mesh.position.z = (-10 + index * 5) * (1 - flow.mesh.scale.z)
-        flow.mesh.position.y = value.downstream - 6.8
-        flow.update(dt * (0.25 + Math.sqrt(value.head * 2) * (0.4 + opening)))
-      })
-      scene.spray.update(dt, clamp(value.totalFlow / 240, 0, 1) * clamp(value.head / 5, 0.25, 1))
-      if (Math.floor(t * 4) !== Math.floor((t - dt) * 4)) setSnapshot(value)
+        const scene = refs.current; if (!scene?.model || !scene.up || !scene.down || !scene.spray || !scene.fish) return
+        const value = live.current
+        scene.model.userData.updateState({ openings: value.openings, upstream: value.upstream, downstream: value.downstream, outflow: value.totalFlow, status: value.totalFlow > 0.1 ? '泄流' : '待机' })
+        scene.model.userData.animate(t, dt); scene.up.update(t); scene.down.update(t); scene.fish.update(dt); scene.bubbles?.update(dt, value.totalFlow > 0.1)
+        scene.up.setLevel(4.3 + value.upstream - 12.4); scene.down.setLevel(1.8 + value.downstream - 6.8)
+        scene.flows.forEach((flow, index) => {
+          const opening = value.openings[index] || 0
+          flow.mesh.visible = opening > 0.002 && value.head > 0.001
+          flow.mesh.scale.z = Math.max(0.12, opening)
+          flow.mesh.position.z = [-7, 0, 7][index] * (1 - flow.mesh.scale.z)
+          flow.mesh.position.y = value.downstream - 6.8
+          flow.update(dt * (0.2 + Math.sqrt(value.head * 2) * (0.4 + opening)))
+        })
+        const gradePower = value.stormGrade / 5
+        scene.spray.update(dt, clamp(value.totalFlow / 330, 0, 1) * clamp(value.head / 6, 0.22, 1) * (1 + gradePower * 0.4))
+        scene.weather?.update?.(t, dt, value.stormIntensity)
+        if (Math.floor(t * 4) !== Math.floor((t - dt) * 4)) setSnapshot(value)
       })
       engine.refreshShadow()
     } })
+    applyTheme(window.__SW_TWIN3D_THEME__ || 'day')
   }, [views])
+
   useEffect(() => () => {
     const current = refs.current
     if (!current) return
-    current.loader?.cancel?.(); current.stopFraming?.()
+    current.loader?.cancel?.(); current.stopFraming?.(); current.removeTheme?.()
     engineRef.current?.setTick(null)
-    current.stage?.removeFromParent?.()
-    for (const effect of [current.up, current.down, current.spray, current.fish, ...current.flows]) {
+    current.weather?.dispose?.(); current.stage?.removeFromParent?.()
+    current.sun?.removeFromParent?.(); current.daylight?.removeFromParent?.()
+    for (const effect of [current.up, current.down, current.spray, current.fish, current.bubbles, ...current.flows]) {
       effect?.mesh?.removeFromParent(); effect?.points?.removeFromParent(); effect?.dispose?.()
     }
     refs.current = null
   }, [])
-  const engineOpts = useMemo(() => ({ background: 0x061321, clipping: false, shadowRadius: 42, onSelect: data => selectRef.current?.(data) }), [])
+
+  const engineOpts = useMemo(() => ({ background: 0x9bc6dc, clipping: false, shadowRadius: 48, onSelect: data => selectRef.current?.(data) }), [])
   const extraTools = <button type="button" className="tw3-btn" aria-pressed={roofCut} onClick={() => { engineRef.current?.setRoofCut(!roofCut); setRoofCut(v => !v) }}>{roofCut ? '恢复机房屋顶' : '打开机房屋顶'}</button>
-  return <section className="gate3d-panel" aria-label="水闸生态泄流三维场景">
-    <TwinCanvas introScene="gate" className="gate3d-canvas" engineOpts={engineOpts} onEngineReady={setup} views={views} activeView="all" loadProgress={loadProgress} loading={loadProgress < 1} extraTools={extraTools} legend={<div className="gate3d-legend"><span>上游水面</span><span>下游水跃与喷雾</span><span>生态鱼道常流</span></div>}>
-      <header className="gate3d-header" data-blockers=""><div><b>水闸调度与生态流量泄放</b><span>{gate?.name || '五孔水闸枢纽'} · 五孔独立启闭 · 上下游水位动态</span></div></header>
-      <div className="gate3d-readouts" aria-live="polite" data-blockers=""><div><small>闸门开度</small><b>{Math.round((snapshot.openings || openings).reduce((s, v) => s + v, 0) / 5 * 100)}%</b></div><div><small>上下游水位差</small><b>{(snapshot.head ?? head).toFixed(2)} m</b></div><div><small>总过闸流量</small><b>{(snapshot.totalFlow ?? totalFlow).toFixed(1)} m³/s</b></div><div className={ecoOk ? 'ok' : 'warn'}><small>生态基流</small><b>{ecoOk ? '达标' : '未达标'} · {ecoFlow.toFixed(2)} m³/s</b></div></div>
-      <div className="gate3d-hydraulic-note" data-blockers=""><span>上游 {(snapshot.upstream ?? upstream).toFixed(2)} m → 下游 {(snapshot.downstream ?? downstream).toFixed(2)} m</span><span>标尺 0–4.40 m · 每格 1.10 m · 目标开启 {(snapshot.openings || openings).map(value => (value * 4.4).toFixed(2)).join(' / ')} m</span></div>
-      <div className="gate3d-sim" data-blockers=""><label htmlFor="gate-open-preview"><b>本地只读闸门开度推演，不下发远控</b><span>{Math.round((preview ?? initial.reduce((s, v) => s + v, 0) / Math.max(1, initial.length)) * 100)}%</span></label><input id="gate-open-preview" type="range" min="0" max="1" step="0.01" value={preview ?? initial.reduce((s, v) => s + v, 0) / Math.max(1, initial.length)} onChange={e => setPreview(Number(e.target.value))} /><button type="button" onClick={() => setPreview(null)}>恢复实时开度</button></div>
+  const shownOpenings = snapshot.openings || simulatedOpenings
+  const levelGrade = ['晴天', '微雨', '小到中雨', '大雨', '暴雨', '特大暴雨'][snapshot.stormGrade ?? stormGrade(stormIntensity)]
+  return <section className={'gate3d-panel ' + (night ? 'is-night' : 'is-day')} aria-label="水闸生态泄流三维场景">
+    <TwinCanvas introScene="gate" className="gate3d-canvas" engineOpts={engineOpts} onEngineReady={setup} views={views} activeView="all" loadProgress={loadProgress} loading={loadProgress < 1} extraTools={extraTools} legend={<div className="gate3d-legend"><span>上游闸前水面</span><span>下游水跃与海漫白水</span><span>生态基流涵管</span></div>}>
+      <header className="gate3d-header" data-blockers=""><div><b>三孔节制闸 · 防洪调度与生态基流</b><span>{gate?.name || '节制闸枢纽'} · 三孔独立启闭 · 机房卷扬联动</span></div><i className="gate3d-live">本地推演</i></header>
+      <div className="gate3d-storm-wrap" data-blockers=""><StormSimBar scope="hydro" compact /><span className="gate3d-storm-grade">{levelGrade} · 自动建议开度 {Math.round(suggestedOpening * 100)}%</span></div>
+      <div className="gate3d-readouts" aria-live="polite" data-blockers=""><div><small>闸门平均开度</small><b>{Math.round(shownOpenings.reduce((s, v) => s + v, 0) / 3 * 100)}%</b></div><div><small>上下游水头差 ΔH</small><b>{(snapshot.head ?? head).toFixed(2)} m</b></div><div><small>模拟过闸流量</small><b>{(snapshot.totalFlow ?? totalFlow).toFixed(1)} m³/s</b></div><div className={ecoOk ? 'ok' : 'warn'}><small>生态基流</small><b>{ecoOk ? '达标' : '未达标'} · {ecoFlow.toFixed(2)} m³/s</b></div></div>
+      <div className="gate3d-hydraulic-note" data-blockers=""><span>闸前 {(snapshot.upstream ?? upstream).toFixed(2)} m → 闸后 {(snapshot.downstream ?? downstream).toFixed(2)} m</span><span>开度标尺 0–4.40 m · 每格 1.10 m · 三孔目标 {shownOpenings.map(value => (value * 4.4).toFixed(2)).join(' / ')} m</span></div>
+      <div className="gate3d-sim" data-blockers=""><label htmlFor="gate-open-preview"><b>本地只读开度推演，不下发远控</b><span>{Math.round((preview ?? actualOpenings.reduce((s, v) => s + v, 0) / 3) * 100)}%</span></label><input id="gate-open-preview" type="range" min="0" max="1" step="0.01" value={preview ?? actualOpenings.reduce((s, v) => s + v, 0) / 3} onChange={e => setPreview(Number(e.target.value))} /><button type="button" onClick={() => setPreview(null)}>恢复实时与暴雨建议</button></div>
     </TwinCanvas>
   </section>
 }

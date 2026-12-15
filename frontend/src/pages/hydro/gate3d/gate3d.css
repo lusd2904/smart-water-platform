@@ -1,25 +1,35 @@
-.gate3d-panel { position: absolute; inset: 0; display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; box-sizing: border-box; overflow: hidden; border: 1px solid rgba(89,177,208,.24); border-radius: 9px; background: #061321; color: #e7f5fc; font: 12px/1.45 Inter,"PingFang SC","Microsoft YaHei",sans-serif; }
+.gate3d-panel { --gate-ink: #17354a; --gate-muted: #4b6878; --gate-glass: rgba(248,253,255,.91); --gate-border: rgba(57,113,139,.25); position: absolute; inset: 0; display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; box-sizing: border-box; overflow: hidden; border: 1px solid var(--gate-border); border-radius: 9px; background: #b9d7e4; color: var(--gate-ink); font: 12px/1.45 Inter,"PingFang SC","Microsoft YaHei",sans-serif; }
+.gate3d-panel.is-night { --gate-ink: #e7f5fc; --gate-muted: #91aebf; --gate-glass: rgba(5,19,32,.9); --gate-border: rgba(89,177,208,.24); background: #061321; }
 .gate3d-panel .gate3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; }
-.gate3d-header { position: absolute; top: 44px; left: 10px; right: 10px; display: flex; height: 46px; box-sizing: border-box; align-items: center; padding: 6px 9px; border: 1px solid rgba(89,177,208,.22); border-radius: 6px; background: rgba(5,19,32,.86); }
+.gate3d-header { position: absolute; top: 42px; left: 10px; right: 10px; display: flex; height: 45px; box-sizing: border-box; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--gate-border); border-radius: 7px; background: var(--gate-glass); box-shadow: 0 3px 14px rgba(31,62,77,.08); backdrop-filter: blur(8px); }
 .gate3d-header > div { display: flex; min-width: 0; flex-direction: column; }
-.gate3d-header b { font-size: 13px; }
-.gate3d-header span { overflow: hidden; color: #91aebf; text-overflow: ellipsis; white-space: nowrap; }
-.gate3d-panel .tw3-bar { top: 98px; left: 10px; right: 10px; max-width: calc(100% - 20px); }
-.gate3d-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; color: #a8ccdb; font-size: 10px; }
-.gate3d-legend span:before { display: inline-block; width: 7px; height: 7px; margin: 0 5px 1px 0; border-radius: 50%; background: #42d4c4; content: ""; }
-.gate3d-panel .tw3-legend { bottom: 88px; left: 10px; padding: 5px 8px; }
-.gate3d-readouts { position: absolute; top: 142px; left: 10px; right: 10px; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1px; overflow: hidden; border: 1px solid rgba(89,177,208,.2); border-radius: 6px; background: rgba(89,177,208,.15); }
-.gate3d-readouts > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; padding: 5px 7px; background: rgba(5,19,32,.86); }
-.gate3d-readouts small { color: #91aebf; white-space: nowrap; }
-.gate3d-readouts b { overflow: hidden; color: #ddf8ff; text-overflow: ellipsis; white-space: nowrap; }
-.gate3d-readouts .ok b { color: #5be0ae; }.gate3d-readouts .warn b { color: #f8bd59; }
-.gate3d-hydraulic-note { position: absolute; top: 202px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; color: #b8dfed; font-size: 10px; pointer-events: none; }
-.gate3d-sim { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 3px 10px; padding: 8px 10px; border: 1px solid rgba(89,177,208,.22); border-radius: 7px; background: rgba(5,19,32,.9); }
-.gate3d-sim label { display: flex; justify-content: space-between; gap: 8px; color: #a8c4d3; font-size: 10px; }
-.gate3d-sim label b { color: #e5f8ff; font-weight: 500; }.gate3d-sim label span { white-space: nowrap; }
-.gate3d-sim input { width: 100%; grid-column: 1; accent-color: #42d4c4; }
-.gate3d-sim button { grid-column: 2; grid-row: 1 / span 2; padding: 5px 7px; border: 1px solid rgba(105,170,198,.32); border-radius: 5px; color: #a9c5d4; background: rgba(22,49,68,.75); cursor: pointer; font-family: inherit; font-size: 10px; line-height: 1.3; white-space: nowrap; }
+.gate3d-header b { color: var(--gate-ink); font-size: 13px; }
+.gate3d-header span { overflow: hidden; color: var(--gate-muted); text-overflow: ellipsis; white-space: nowrap; }
+.gate3d-live { flex: 0 0 auto; padding: 3px 7px; border: 1px solid rgba(36,143,111,.26); border-radius: 20px; color: #137456; background: rgba(216,248,233,.8); font-size: 10px; font-style: normal; }
+.gate3d-panel.is-night .gate3d-live { color: #5be0ae; background: rgba(24,75,66,.56); }
+.gate3d-panel .tw3-bar { top: 94px; left: 10px; right: 10px; max-width: calc(100% - 20px); }
+.gate3d-storm-wrap { position: absolute; z-index: 2; top: 94px; left: 10px; right: 10px; }
+.gate3d-storm-wrap .storm-sim-bar { margin: 0; padding: 5px 8px; border-color: var(--gate-border); border-radius: 7px; color: var(--gate-ink); background: var(--gate-glass); box-shadow: 0 3px 14px rgba(31,62,77,.08); backdrop-filter: blur(8px); }
+.gate3d-storm-wrap .storm-sim-title, .gate3d-storm-wrap .storm-sim-control-label, .gate3d-storm-wrap .storm-sim-metric span, .gate3d-storm-wrap .storm-sim-footnote { color: var(--gate-muted); }
+.gate3d-storm-wrap .storm-sim-metric strong, .gate3d-storm-wrap .storm-sim-duration strong { color: var(--gate-ink); }
+.gate3d-storm-grade { display: inline-block; margin-top: 3px; padding: 2px 7px; border: 1px solid var(--gate-border); border-radius: 5px; color: var(--gate-ink); background: var(--gate-glass); font-size: 10px; }
+.gate3d-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--gate-ink); font-size: 10px; }
+.gate3d-legend span:before { display: inline-block; width: 7px; height: 7px; margin: 0 5px 1px 0; border-radius: 50%; background: #168e9b; content: ""; }
+.gate3d-panel .tw3-legend { bottom: 94px; left: 10px; padding: 5px 8px; border: 1px solid var(--gate-border); border-radius: 6px; background: var(--gate-glass); backdrop-filter: blur(7px); }
+.gate3d-readouts { position: absolute; top: 220px; left: 10px; right: 10px; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--gate-border); border-radius: 7px; background: var(--gate-border); box-shadow: 0 3px 14px rgba(31,62,77,.08); }
+.gate3d-readouts > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; padding: 5px 7px; background: var(--gate-glass); backdrop-filter: blur(7px); }
+.gate3d-readouts small { color: var(--gate-muted); white-space: nowrap; }
+.gate3d-readouts b { overflow: hidden; color: var(--gate-ink); text-overflow: ellipsis; white-space: nowrap; }
+.gate3d-readouts .ok b { color: #16865f; }.gate3d-readouts .warn b { color: #a96b0c; }
+.gate3d-panel.is-night .gate3d-readouts .ok b { color: #5be0ae; }.gate3d-panel.is-night .gate3d-readouts .warn b { color: #f8bd59; }
+.gate3d-hydraulic-note { position: absolute; top: 277px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; padding: 4px 7px; border: 1px solid var(--gate-border); border-radius: 5px; color: var(--gate-ink); background: var(--gate-glass); font-size: 10px; pointer-events: none; }
+.gate3d-sim { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 3px 10px; padding: 8px 10px; border: 1px solid var(--gate-border); border-radius: 7px; color: var(--gate-ink); background: var(--gate-glass); box-shadow: 0 3px 14px rgba(31,62,77,.1); backdrop-filter: blur(8px); }
+.gate3d-sim label { display: flex; justify-content: space-between; gap: 8px; color: var(--gate-muted); font-size: 10px; }
+.gate3d-sim label b { color: var(--gate-ink); font-weight: 600; }.gate3d-sim label span { white-space: nowrap; }
+.gate3d-sim input { width: 100%; grid-column: 1; accent-color: #168e9b; }
+.gate3d-sim button { grid-column: 2; grid-row: 1 / span 2; padding: 5px 7px; border: 1px solid var(--gate-border); border-radius: 5px; color: var(--gate-ink); background: rgba(220,239,247,.84); cursor: pointer; font-family: inherit; font-size: 10px; line-height: 1.3; white-space: nowrap; }
+.gate3d-panel.is-night .gate3d-sim button { background: rgba(22,49,68,.75); color: #a9c5d4; }
 .hyd-dispatch-stage-tabs { position: absolute; z-index: 10; top: 8px; right: 10px; display: flex; gap: 5px; }
 .hyd-dispatch-stage-tabs button { padding: 5px 9px; border: 1px solid rgba(101,174,202,.3); border-radius: 5px; color: #a8c4d3; background: rgba(5,19,32,.86); cursor: pointer; font: 11px/1.3 Inter,"PingFang SC","Microsoft YaHei",sans-serif; }
 .hyd-dispatch-stage-tabs button.active { border-color: #42d4c4; color: #e2fffb; background: rgba(25,117,129,.38); }
-@media (max-width: 680px) { .gate3d-readouts > div { padding: 5px; }.gate3d-readouts b { font-size: 10px; } }
+@media (max-width: 680px) { .gate3d-readouts { top: 232px; }.gate3d-readouts > div { padding: 5px; }.gate3d-readouts b { font-size: 10px; }.gate3d-storm-wrap .storm-sim-controls { grid-template-columns: minmax(0,1fr) auto; }.gate3d-storm-wrap .storm-sim-metrics { display: none; }.gate3d-hydraulic-note { top: 291px; font-size: 9px; } }
