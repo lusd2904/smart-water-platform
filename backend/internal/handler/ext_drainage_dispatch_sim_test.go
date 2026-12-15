@@ -138,9 +138,10 @@ func TestDrApplySeriesAndMissingLink(t *testing.T) {
 	zones := []drSimZone{{
 		ID: 1, PlantID: 1,
 		Pumps: []drSimPump{
-			{ID: 1, Kind: "sewage", Capacity: 100, Level: 3},
-			{ID: 2, Kind: "sewage", Capacity: 80, Level: 2},
-			{ID: 3, Kind: "rain", Capacity: 50, Level: 1},
+			{ID: 1, Kind: "sewage", Capacity: 100, Level: 3, SeriesKey: "series:1"},
+			{ID: 2, Kind: "sewage", Capacity: 80, Level: 2, SeriesKey: "series:1"},
+			{ID: 3, Kind: "rain", Capacity: 50, Level: 1, SeriesKey: "series:1"},
+			{ID: 4, Kind: "sewage", Capacity: 60, Level: 2},
 		},
 		Pools: []drSimPool{{ID: 8, Capacity: 1000, Stored: 400, Level: 2}},
 	}}
@@ -149,10 +150,13 @@ func TestDrApplySeriesAndMissingLink(t *testing.T) {
 		{TargetType: "plant", TargetID: 1, Action: "分流", Params: drSimParams{DivertPct: 15, ToPlantID: 2}},
 	})
 	if zones[0].Pumps[0].Reduce != 20 || zones[0].Pumps[1].Reduce != 20 {
-		t.Fatalf("串联泵站应同步减泵，得到 %v %v", zones[0].Pumps[0].Reduce, zones[0].Pumps[1].Reduce)
+		t.Fatalf("同管段连通组串联泵站应同步减泵，得到 %v %v", zones[0].Pumps[0].Reduce, zones[0].Pumps[1].Reduce)
 	}
 	if zones[0].Pumps[2].Reduce != 0 {
 		t.Fatal("雨水泵站不应被污水串联带上")
+	}
+	if zones[0].Pumps[3].Reduce != 0 {
+		t.Fatalf("无管段连通证据的孤立污水泵不应被错误串联，得到 %v", zones[0].Pumps[3].Reduce)
 	}
 	if len(diverts) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "X25") {
 		t.Fatalf("无互联边时分流不得落地：%v %v", warns, diverts)
