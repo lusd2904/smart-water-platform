@@ -724,7 +724,9 @@ func t29wwEnergy(data t29wwData, pid uint, start, end time.Time, gran string) gi
 		if *total.Value > 0 {
 			tou["valleyPct"] = r1(sums["valley"] / *total.Value * 100)
 		}
-		tou["estCost"] = r1(sums["peak"]*tariff.Peak + sums["flat"]*tariff.Flat + sums["valley"]*tariff.Valley)
+		if !tariff.IsDemo {
+			tou["estCost"] = r1(sums["peak"]*tariff.Peak + sums["flat"]*tariff.Flat + sums["valley"]*tariff.Valley)
+		}
 		tou["source"], tou["isDemo"], tou["asOf"], tou["quality"], tou["status"] = tariff.Source, tariff.IsDemo, total.AsOf, "valid", "estimated"
 	}
 	ts := []string{}
@@ -1052,6 +1054,7 @@ func (h *H) wwQualityDetail(c *gin.Context) {
 	now := time.Now().In(wwLoc())
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, wwLoc())
 	start := today.AddDate(0, 0, -days)
+	t29wwcQualityStart := now.Add(-time.Duration(days) * 24 * time.Hour)
 	data := t29wwLoad(h.DB, pid, start, now)
 	b, bound := t29wwMetricBinding(data, pid, code)
 	latest := t29wwRead(data, b, bound, now)
@@ -1064,7 +1067,7 @@ func (h *H) wwQualityDetail(c *gin.Context) {
 	slots := map[int64]bool{}
 	var asOf *time.Time
 	for _, s := range data.History[b.PointID] {
-		if s.Source != "mqtt" || s.RecvTS.IsZero() || s.RecvTS.After(now) || s.RecvTS.Sub(s.TS) > t29wwFreshFor(b.SampleSec) || s.RecvTS.Before(s.TS.Add(-time.Minute)) {
+		if s.TS.Before(t29wwcQualityStart) || s.Source != "mqtt" || s.RecvTS.IsZero() || s.RecvTS.After(now) || s.RecvTS.Sub(s.TS) > t29wwFreshFor(b.SampleSec) || s.RecvTS.Before(s.TS.Add(-time.Minute)) {
 			continue
 		}
 		slot := s.TS.Unix()
@@ -1099,7 +1102,7 @@ func (h *H) wwQualityDetail(c *gin.Context) {
 	var expected, missing *int
 	var rate *float64
 	if bound && b.SampleSec > 0 {
-		v := int(math.Ceil(now.Sub(start).Seconds() / float64(b.SampleSec)))
+		v := int(math.Ceil(now.Sub(t29wwcQualityStart).Seconds() / float64(b.SampleSec)))
 		expected = &v
 		m := max(0, v-received)
 		missing = &m
