@@ -9,7 +9,11 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,8 +23,10 @@ import (
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
+	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func init() {
@@ -645,9 +651,10 @@ func (h *H) iotDeviceDetail(c *gin.Context) {
 			"reported": iotJSONAny(shadow.Reported), "desired": iotJSONAny(shadow.Desired),
 			"version": shadow.Version, "updatedAt": shadow.UpdatedAt,
 		},
-		"readings": iotRecentReadings(h.DB, code, dev.PlantID, n),
-		"hours":    iotDeviceHours(h.DB, code, sec, dev, now),
-		"basis":    iotBasis("24h"),
+		"readings":   iotRecentReadings(h.DB, code, dev.PlantID, n),
+		"hours":      iotDeviceHours(h.DB, code, sec, dev, now),
+		"basis":      iotBasis("24h"),
+		"iotEnabled": iotEnabled(),
 	})
 }
 
@@ -880,12 +887,7 @@ func (in *iotBindIn) norm() string {
 }
 
 func (h *H) iotDeviceInScope(sc *mw.Scope, code string) (IotDevice, bool) {
-	var dev IotDevice
-	if code == "" || !iotHasPlants(sc) {
-		return dev, false
-	}
-	iotApplyPlant(h.DB.Omit("SecretHash").Where("iot_code = ?", code), sc, "plant_id").Limit(1).Find(&dev)
-	return dev, dev.ID > 0
+	return h.t29i6DeviceInScope(sc, code)
 }
 
 // iotBindTargetError confirms that a mapping points to a real target owned by
@@ -1075,12 +1077,29 @@ func (h *H) iotDesiredUpdate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	raw, _ := c.GetRawData()
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	raw, readErr := c.GetRawData()
+	if readErr != nil {
+		resp.Fail(c, http.StatusRequestEntityTooLarge, "请求内容过大或无法读取")
+		return
+	}
 	var body map[string]json.RawMessage
 	if json.Unmarshal(raw, &body) != nil {
 		resp.Fail(c, http.StatusBadRequest, "请求体不是 JSON")
 		h.iotWriteAudit(c, "修改设备阈值", nil)
 		return
+	}
+	if len(body) == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请至少提交一个期望项")
+		h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+		return
+	}
+	for key := range body {
+		if key != "sampleSec" && key != "alarmLimit" {
+			resp.Fail(c, http.StatusBadRequest, "期望项仅支持 sampleSec 和 alarmLimit")
+			h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+			return
+		}
 	}
 	if !h.iotCanEdit(c) {
 		resp.Fail(c, http.StatusForbidden, "无操作权限：物联网映射与阈值维护")
@@ -1088,20 +1107,13 @@ func (h *H) iotDesiredUpdate(c *gin.Context) {
 		return
 	}
 	code := strings.TrimSpace(c.Param("code"))
-	if _, okDev := h.iotDeviceInScope(sc, code); !okDev {
+	dev, okDev := h.iotDeviceInScope(sc, code)
+	if !okDev {
 		resp.Fail(c, http.StatusNotFound, "设备不存在或无权访问")
 		h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
 		return
 	}
-	var shadow IotShadow
-	h.DB.Where("iot_code = ?", code).Limit(1).Find(&shadow)
-	cur := map[string]any{}
-	if strings.TrimSpace(shadow.Desired) != "" {
-		_ = json.Unmarshal([]byte(shadow.Desired), &cur)
-	}
-	if cur == nil {
-		cur = map[string]any{}
-	}
+	patch := map[string]any{}
 	if b, ok := body["sampleSec"]; ok {
 		var sec int
 		if json.Unmarshal(b, &sec) != nil || sec <= 0 || sec > 86400 {
@@ -1109,39 +1121,300 @@ func (h *H) iotDesiredUpdate(c *gin.Context) {
 			h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
 			return
 		}
-		cur["sampleSec"] = sec
+		patch["sampleSec"] = sec
 	}
 	if b, ok := body["alarmLimit"]; ok {
-		var limits map[string]float64
-		if json.Unmarshal(b, &limits) != nil {
+		var values map[string]*float64
+		if json.Unmarshal(b, &values) != nil || len(values) == 0 {
 			resp.Fail(c, http.StatusBadRequest, "报警阈值需为属性到数值的对象")
 			h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
 			return
 		}
-		cur["alarmLimit"] = limits
+		limits := make(map[string]float64, len(values))
+		for prop, value := range values {
+			if value == nil {
+				resp.Fail(c, http.StatusBadRequest, "报警阈值必须为数值，0 表示关闭告警")
+				h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+				return
+			}
+			limits[prop] = *value
+		}
+		var properties []IotProperty
+		if err := h.DB.Where("product_key = ?", dev.ProductKey).Find(&properties).Error; err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "读取物模型属性失败")
+			h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+			return
+		}
+		byCode := make(map[string]IotProperty, len(properties))
+		for _, prop := range properties {
+			byCode[prop.Code] = prop
+		}
+		for propCode, limit := range limits {
+			prop, exists := byCode[propCode]
+			if !exists || math.IsNaN(limit) || math.IsInf(limit, 0) || limit < 0 || (limit > 0 && (limit < prop.RangeLo || limit > prop.RangeHi)) {
+				resp.Fail(c, http.StatusBadRequest, "报警阈值属性不存在或超出有效量程")
+				h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+				return
+			}
+		}
+		patch["alarmLimit"] = limits
 	}
-	buf, _ := json.Marshal(cur)
+	var buf []byte
 	now := time.Now()
 	ver := 1
-	if shadow.ID == 0 {
-		shadow = IotShadow{IotCode: code, Reported: "{}", Desired: string(buf), Version: ver, UpdatedAt: now}
-		if err := h.DB.Create(&shadow).Error; err != nil {
-			resp.Fail(c, http.StatusInternalServerError, "写入影子失败")
-			h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
-			return
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var locked IotDevice
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id, plant_id, product_key").Where("iot_code = ? AND plant_id IN ?", code, sc.PlantIDs).Take(&locked).Error; err != nil {
+			return err
 		}
-	} else {
-		ver = shadow.Version + 1
-		if err := h.DB.Model(&shadow).Updates(map[string]any{
-			"desired": string(buf), "version": ver, "updated_at": now,
+		var current IotShadow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("iot_code = ?", code).Limit(1).Find(&current).Error; err != nil {
+			return err
+		}
+		cur := map[string]any{}
+		if strings.TrimSpace(current.Desired) != "" && json.Unmarshal([]byte(current.Desired), &cur) != nil {
+			return errors.New("已存期望值格式无效")
+		}
+		if cur == nil {
+			cur = map[string]any{}
+		}
+		if sec, ok := patch["sampleSec"]; ok {
+			cur["sampleSec"] = sec
+		}
+		if changed, ok := patch["alarmLimit"].(map[string]float64); ok {
+			limits := map[string]float64{}
+			if old, ok := cur["alarmLimit"]; ok {
+				encoded, err := json.Marshal(old)
+				if err != nil || json.Unmarshal(encoded, &limits) != nil {
+					return errors.New("已存阈值格式无效")
+				}
+			}
+			if limits == nil {
+				limits = map[string]float64{}
+			}
+			for prop, value := range changed {
+				limits[prop] = value
+			}
+			cur["alarmLimit"] = limits
+		}
+		var err error
+		buf, err = json.Marshal(cur)
+		if err != nil {
+			return err
+		}
+		ver = current.Version + 1
+		if current.ID == 0 {
+			current = IotShadow{IotCode: code, Reported: "{}", Desired: string(buf), Version: ver, UpdatedAt: now, DesiredAt: &now}
+			if err := tx.Create(&current).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&current).Updates(map[string]any{
+			"desired": string(buf), "version": ver, "updated_at": now, "desired_at": now,
 		}).Error; err != nil {
-			resp.Fail(c, http.StatusInternalServerError, "写入影子失败")
-			h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
-			return
+			return err
+		}
+		if changed, ok := body["alarmLimit"]; ok {
+			var limits map[string]float64
+			if err := json.Unmarshal(changed, &limits); err != nil {
+				return err
+			}
+			for propCode, limit := range limits {
+				var binds []IotBind
+				if err := tx.Where("iot_code = ? AND prop_code = ? AND target = ?", code, propCode, "monitor").Find(&binds).Error; err != nil {
+					return err
+				}
+				for _, bind := range binds {
+					r := tx.Model(&model.MonitorPoint{}).Where("id = ? AND plant_id = ? AND code = ?", bind.TargetID, dev.PlantID, bind.TargetCode).Update("limit", limit)
+					if r.Error != nil {
+						return r.Error
+					}
+					if r.RowsAffected == 0 {
+						var count int64
+						if err := tx.Model(&model.MonitorPoint{}).Where("id = ? AND plant_id = ? AND code = ?", bind.TargetID, dev.PlantID, bind.TargetCode).Count(&count).Error; err != nil {
+							return err
+						}
+						if count > 0 {
+							continue // SQLite may report zero changed rows when the stored threshold already matches.
+						}
+						return errors.New("绑定的监测点不存在或不属于设备厂站")
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "保存期望值或监测点阈值失败")
+		h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+		return
+	}
+	delivery := "disabled"
+	deliveryMessage := "未接入，不可下发"
+	if iotEnabled() {
+		if err := t29i6PublishConfig(dev, string(buf), ver); err != nil {
+			delivery, deliveryMessage = "failed", err.Error()
+		} else {
+			delivery, deliveryMessage = "sent", "config 已发布，等待设备回报"
 		}
 	}
-	resp.OK(c, gin.H{"iotCode": code, "desired": iotJSONAny(string(buf)), "version": ver})
-	h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
+	resp.OK(c, gin.H{
+		"iotCode": code, "desired": iotJSONAny(string(buf)), "version": ver,
+		"saved": true, "delivered": delivery == "sent", "deliveryStatus": delivery, "deliveryMessage": deliveryMessage,
+	})
+	h.iotWriteAudit(c, "修改设备阈值", gin.H{"request": json.RawMessage(raw), "deliveryStatus": delivery})
+}
+
+func t29i6PublishConfig(dev IotDevice, desired string, version int) error {
+	if !iotEnabled() {
+		return errors.New("未接入，不可下发")
+	}
+	topic, body, err := t29i6ConfigMessage(dev, desired, version)
+	if err != nil {
+		return err
+	}
+	rawURL := strings.TrimSpace(os.Getenv("SW_IOT_MQTT_URL"))
+	if rawURL == "" {
+		return errors.New("物联网通道未配置 MQTT 地址")
+	}
+	options := mqtt.NewClientOptions().AddBroker(rawURL)
+	options.SetClientID(fmt.Sprintf("sw-platform-config-%d-%d", os.Getpid(), time.Now().UnixNano()))
+	options.SetAutoReconnect(false)
+	options.SetConnectRetry(false)
+	options.SetWriteTimeout(5 * time.Second)
+	options.SetConnectTimeout(10 * time.Second)
+	options.SetKeepAlive(30 * time.Second)
+	user := strings.TrimSpace(os.Getenv("SW_IOT_MQTT_USER"))
+	password := os.Getenv("SW_IOT_MQTT_PASSWORD")
+	if password == "" {
+		password = os.Getenv("SW_IOT_MQTT_PASS")
+	}
+	if user == "" || strings.TrimSpace(password) == "" {
+		return errors.New("物联网通道未配置 MQTT 认证")
+	}
+	options.SetUsername(user)
+	options.SetPassword(password)
+	client := mqtt.NewClient(options)
+	defer client.Disconnect(250)
+	connect := client.Connect()
+	if !connect.WaitTimeout(10 * time.Second) {
+		return errors.New("MQTT 连接超时")
+	}
+	if err := connect.Error(); err != nil {
+		return errors.New("MQTT 连接失败，请检查通道配置")
+	}
+	token := client.Publish(topic, 1, false, body)
+	if !token.WaitTimeout(5 * time.Second) {
+		return errors.New("MQTT config 发布超时")
+	}
+	if err := token.Error(); err != nil {
+		return errors.New("MQTT config 发布失败，请检查通道与 ACL")
+	}
+	return nil
+}
+
+func t29i6ConfigMessage(dev IotDevice, desired string, version int) (string, []byte, error) {
+	var value map[string]any
+	if json.Unmarshal([]byte(desired), &value) != nil || value == nil {
+		return "", nil, errors.New("期望值格式无效")
+	}
+	body, err := json.Marshal(gin.H{"iotCode": dev.IotCode, "plantCode": iotPlantCode(dev.PlantID), "productKey": dev.ProductKey, "version": version, "desired": value})
+	if err != nil {
+		return "", nil, err
+	}
+	return fmt.Sprintf("sw/v1/%s/%s/%s/config", iotPlantCode(dev.PlantID), dev.ProductKey, dev.IotCode), body, nil
+}
+
+// t29i6AlarmLimit reads the device/property threshold from the shadow. Ingest callers may
+// use this as the source of truth: ok=true with limit=0 explicitly disables the alarm.
+// Missing, corrupt or unavailable configuration returns ok=false.
+func t29i6AlarmLimit(db *gorm.DB, iotCode, propCode string) (float64, bool) {
+	if db == nil || strings.TrimSpace(iotCode) == "" || strings.TrimSpace(propCode) == "" {
+		return 0, false
+	}
+	var shadow IotShadow
+	if err := db.Select("desired").Where("iot_code = ?", iotCode).Limit(1).Take(&shadow).Error; err != nil {
+		return 0, false
+	}
+	var desired struct {
+		AlarmLimit map[string]*float64 `json:"alarmLimit"`
+	}
+	if json.Unmarshal([]byte(shadow.Desired), &desired) != nil {
+		return 0, false
+	}
+	limit, ok := desired.AlarmLimit[propCode]
+	if !ok || limit == nil || *limit < 0 || math.IsNaN(*limit) || math.IsInf(*limit, 0) {
+		return 0, false
+	}
+	return *limit, true
+}
+
+func (h *H) t29i6PropertyUpdate(c *gin.Context) {
+	if !h.iotCanEdit(c) {
+		resp.Fail(c, http.StatusForbidden, "无操作权限：物联网映射与阈值维护")
+		h.iotWriteAudit(c, "编辑物模型属性", nil)
+		return
+	}
+	var body struct {
+		Name      string  `json:"name"`
+		Unit      string  `json:"unit"`
+		RangeLo   float64 `json:"rangeLo"`
+		RangeHi   float64 `json:"rangeHi"`
+		SampleSec int     `json:"sampleSec"`
+	}
+	if c.ShouldBindJSON(&body) != nil || strings.TrimSpace(body.Name) == "" || len([]rune(strings.TrimSpace(body.Name))) > 64 || len([]rune(strings.TrimSpace(body.Unit))) > 16 || math.IsNaN(body.RangeLo) || math.IsInf(body.RangeLo, 0) || math.IsNaN(body.RangeHi) || math.IsInf(body.RangeHi, 0) || body.RangeHi <= body.RangeLo || body.SampleSec < 1 || body.SampleSec > 86400 {
+		resp.Fail(c, http.StatusBadRequest, "属性名称、有效量程及 1 到 86400 秒采集周期必填")
+		h.iotWriteAudit(c, "编辑物模型属性", nil)
+		return
+	}
+	var prop IotProperty
+	if err := h.DB.Where("product_key = ? AND code = ?", c.Param("key"), c.Param("code")).Take(&prop).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "物模型属性不存在")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	sc := mw.Get(c)
+	if sc == nil || len(sc.PlantIDs) == 0 {
+		resp.Fail(c, http.StatusForbidden, "当前组织没有可维护厂站")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	var assigned, outside int64
+	if err := h.DB.Model(&IotDevice{}).Where("product_key = ?", prop.ProductKey).Count(&assigned).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "检查物模型设备范围失败")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	var inScope int64
+	if err := h.DB.Model(&IotDevice{}).Where("product_key = ? AND plant_id IN ?", prop.ProductKey, sc.PlantIDs).Count(&inScope).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "检查物模型设备范围失败")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	if assigned == 0 || inScope == 0 {
+		resp.Fail(c, http.StatusForbidden, "物模型尚无当前厂站范围内的关联设备")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	if err := h.DB.Model(&IotDevice{}).Where("product_key = ? AND plant_id NOT IN ?", prop.ProductKey, sc.PlantIDs).Count(&outside).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "检查物模型设备范围失败")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	if outside > 0 {
+		resp.Fail(c, http.StatusForbidden, "共享物模型仅可由覆盖全部关联厂站的授权组织维护")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	if err := h.DB.Model(&prop).Updates(map[string]any{
+		"name": strings.TrimSpace(body.Name), "unit": strings.TrimSpace(body.Unit),
+		"range_lo": body.RangeLo, "range_hi": body.RangeHi, "sample_sec": body.SampleSec,
+	}).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "物模型属性保存失败")
+		h.iotWriteAudit(c, "编辑物模型属性", body)
+		return
+	}
+	resp.OK(c, gin.H{"productKey": prop.ProductKey, "code": prop.Code})
+	h.iotWriteAudit(c, "编辑物模型属性", gin.H{"productKey": prop.ProductKey, "code": prop.Code})
 }
 
 func (h *H) iotCanEdit(c *gin.Context) bool {
@@ -1152,22 +1425,19 @@ func (h *H) iotCanEdit(c *gin.Context) bool {
 	if sc.Role == "admin" {
 		return true
 	}
-	var role model.Role
-	if h.DB.Migrator().HasTable("roles") || h.DB.Migrator().HasTable(&model.Role{}) {
-		h.DB.Where("code = ?", sc.Role).Limit(1).Find(&role)
-	}
-	if role.Perms == "*" {
-		return true
-	}
 	menus, buttons := "", ""
+	foundPerm := false
 	if h.DB.Migrator().HasTable("biz_role_perms") {
 		var p BizRolePerm
-		h.DB.Where("role_code = ?", sc.Role).Limit(1).Find(&p)
+		if err := h.DB.Where("role_code = ?", sc.Role).Limit(1).Find(&p).Error; err != nil {
+			return false
+		}
 		if p.ID > 0 {
+			foundPerm = true
 			menus, buttons = p.Menus, p.Buttons
 		}
 	}
-	if menus == "" && buttons == "" {
+	if !foundPerm {
 		if d, ok := bizDefaultPerms[sc.Role]; ok {
 			menus = strings.Join(d.menus, ",")
 			buttons = strings.Join(d.buttons, ",")
