@@ -8,6 +8,7 @@ import { wapi, rangeOf, shortDim } from '../shared/wapi'
 import { w2api, tfmt, dfmt } from '../control/api'
 import { HudPlantPicker, HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import T25Block from './T25Block'
+import ProductionBalance from '../pro/ProductionBalance'
 import '../shared/wwtp.css'
 
 const line = (name, data, extra = {}) => ({ name, type: 'line', smooth: true, symbol: 'none', data, ...extra })
@@ -46,15 +47,18 @@ export default function Production() {
 
   useEffect(() => {
     if (!pid) return
-    setOv(null); setUnits(null)
+    let active = true
+    setOv(null); setUnits(null); setUst([]); setGas([])
     Promise.all([api.plantOverview(pid), api.plantUnits(pid), wapi.unitStats(pid)])
-      .then(([o, u, s]) => { setOv(o); setUnits(u); setUst(s) }).catch(() => setUnits([]))
+      .then(([o, u, s]) => { if (active) { setOv(o); setUnits(u); setUst(s) } }).catch(() => { if (active) setUnits([]) })
     // 除臭系统关键参数：取本厂除臭单元气体检测仪 H2S 最新值中的最高值
-    w2api.safety(pid).then(x => setGas(x?.gas || [])).catch(() => setGas([]))
+    w2api.safety(pid).then(x => { if (active) setGas(x?.gas || []) }).catch(() => { if (active) setGas([]) })
+    return () => { active = false }
   }, [pid])
 
   useEffect(() => {
     if (!pid) return
+    let active = true
     setD(null); setFail(false)
     const r = rangeOf(rk)
     const base = { plantIds: [pid], groupBy: 'time', granularity: r.gran, timeRange: { preset: r.preset } }
@@ -64,7 +68,8 @@ export default function Production() {
       api.metricQuery({ ...base, metrics: ['cod_out', 'nh3_out', 'tn_out', 'tp_out'] }),
       api.metricQuery({ ...base, metrics: ['do_avg', 'mlss'] }),
       api.metricQuery({ plantIds: [pid], groupBy: 'none', timeRange: { preset: r.preset }, metrics: ['inflow', 'power', 'pac', 'carbon', 'sludge', 'do_avg'] }),
-    ]).then(([a, b, c, e, s]) => setD({ a: toSeries(a), b: toSeries(b), c: toSeries(c), e: toSeries(e), sum: s.rows?.[0] || {} })).catch(() => { setD(null); setFail(true) })
+    ]).then(([a, b, c, e, s]) => { if (active) setD({ a: toSeries(a), b: toSeries(b), c: toSeries(c), e: toSeries(e), sum: s.rows?.[0] || {} }) }).catch(() => { if (active) { setD(null); setFail(true) } })
+    return () => { active = false }
   }, [pid, rk])
 
   const r = rangeOf(rk)
@@ -140,8 +145,8 @@ export default function Production() {
   const chart = (key, series) => fail ? <Empty text="数据加载失败" /> : !d ? <div className="hud-skel" style={{ flex: 1 }} />
     : !d[series]?.dims.length ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
-  return <div className="ww-e" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
-    gridTemplateRows: view === 'run' ? '40px auto repeat(2,minmax(0,1fr))' : '40px auto auto minmax(0,1fr) minmax(0,1fr)' }}>
+  return <div className={'ww-e' + (view === 'run' ? ' ww-pro-page' : '')} style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+    gridTemplateRows: view === 'run' ? '40px auto 300px repeat(2,minmax(240px,1fr))' : '40px auto auto minmax(0,1fr) minmax(0,1fr)' }}>
     <WwTop className="ww-span" style={{ gridColumn: '1/-1' }} left={<>
       <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
       <HudSeg value={view} onChange={setView} items={[{ k: 'run', t: '生产运行' }, { k: 'matrix', t: '测点矩阵与能耗' }, { k: 'predict', t: '预测与问数' }]} />
@@ -172,6 +177,7 @@ export default function Production() {
       ]} />
       <HudKpi k="平均 DO" icon="wind" v={s.do_avg} n={2} unit="mg/L" color="var(--hud-ok)" sub="好氧段溶解氧均值" />
     </HudKpis>
+    <ProductionBalance latest={L} summary={s} period={r.t} plantName={plant?.shortName || plant?.name} />
 
     <HudPanel title={`处理水量与负荷率 · ${r.t}`} icon="chart">{chart('flow', 'a')}</HudPanel>
     <HudPanel title={`进水水质 · ${r.t}`} icon="drop" ext={<span>mg/L</span>}>{chart('inq', 'b')}</HudPanel>

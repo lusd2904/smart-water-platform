@@ -7,6 +7,7 @@ import { toSeries, LEG } from '../shared/common'
 import { shortDim } from '../shared/wapi'
 import { HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import '../shared/wwtp.css'
+import SludgeBalance from '../pro/SludgeBalance'
 
 const RANGES = [{ k: '7d', t: '近7天', preset: 'last_7d' }, { k: '30d', t: '近30天', preset: 'last_30d' }, { k: 'tm', t: '本月', preset: 'this_month' }]
 const EF = 0.5703 // 全国电网平均排放因子 tCO2/MWh（生态环境部 2022 年度），用于电耗间接碳排估算
@@ -31,13 +32,15 @@ export default function Sludge() {
   const r = RANGES.find(x => x.k === rk)
   useEffect(() => { api.plants().then(setPlants).catch(() => {}) }, [])
   useEffect(() => {
+    let active = true
     setD(null)
     const tr = { preset: r.preset }
     Promise.all([
       api.metricQuery({ metrics: M, groupBy: 'time', granularity: 'day', timeRange: tr }),
       api.metricQuery({ metrics: M, groupBy: 'plant', timeRange: tr }),
       api.metricQuery({ metrics: M, groupBy: 'none', timeRange: tr }),
-    ]).then(([t, p, s]) => setD({ t: toSeries(t), p: p.rows || [], s: s.rows?.[0] || {} })).catch(() => setD({ t: toSeries(null), p: [], s: {} }))
+    ]).then(([t, p, s]) => { if (active) setD({ t: toSeries(t), p: p.rows || [], s: s.rows?.[0] || {} }) }).catch(() => { if (active) setD({ t: toSeries(null), p: [], s: {} }) })
+    return () => { active = false }
   }, [rk])
 
   const opts = useMemo(() => {
@@ -81,7 +84,7 @@ export default function Sludge() {
   const noTrend = d && !d.t.dims.length
   const trend = key => !d ? <div className="hud-skel" style={{ flex: 1 }} /> : noTrend ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
-  return <div className="ww-e" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto minmax(0,1fr) minmax(0,1fr)' }}>
+  return <div className="ww-e ww-pro-page" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto 300px minmax(240px,1fr) minmax(240px,1fr)' }}>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={rows.length || '--'} unit="座污水厂" />
       <WwCap k="处理水量" v={s.inflow != null ? fmt(s.inflow / 1e4, 1) : null} unit="万m³" />
@@ -106,6 +109,7 @@ export default function Sludge() {
       <HudKpi k="光伏自发自用率" icon="zap" kind="gauge" v={nz(ps.pvr)} pct={Math.min(ps.pvr || 0, 100)} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"
         sub={`发电 ${s.pv_gen != null ? fmt(s.pv_gen / 1e4, 1) : '--'} 万kWh`} />
     </HudKpis>
+    <SludgeBalance summary={s} period={r.t} />
 
     <HudPanel title={`污泥产量趋势 · ${r.t}`} icon="box">{trend('sludge')}</HudPanel>
     <HudPanel title={`电耗 / 光伏趋势 · ${r.t}`} icon="zap">{trend('power')}</HudPanel>

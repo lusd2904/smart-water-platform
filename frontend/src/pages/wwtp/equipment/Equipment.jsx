@@ -12,6 +12,8 @@ import Spares from './Spares'
 import Inspect from './Inspect'
 import '../shared/wwtp.css'
 import './equipment.css'
+import PhmAnalysis, { IsoZoneLegend } from '../pro/PhmAnalysis'
+import { vibrationZone } from '../pro/processModel'
 
 // 设备运维 /wwtp/equipment（E 范式）：顶部页签条 + 各页签「5 张 KPI + 2 行卡片」；台账与办理一律深链业务系统
 export const ST = { plant: '厂内', pump: '泵站', rural: '农污' }
@@ -29,9 +31,7 @@ function HBar({ v }) {
     <span className="num" style={{ color: hColor(v) }}>{fmt(v, 1)}</span></span>
 }
 
-// 仅按既有 PHM 报警/停机值示例划区，不将阈值套作所有机型的标准限值。
-const zones = [[2.3, 'A/B', '#55e6c3'], [4.5, 'B/C 报警', '#fbbf24'], [7.1, 'C/D 停机', '#f87171']]
-const zoneOf = v => 'ABCD'[zones.filter(([edge]) => v >= edge).length]
+const zoneOf = v => vibrationZone(v)?.code || '—'
 
 // 页签：设备台账/PHM | 备品备件 | 巡检管理
 const TABS = [{ k: 'ledger', t: '设备台账 · 预测性维护' }, { k: 'spares', t: '备品备件' }, { k: 'inspect', t: '巡检管理' }]
@@ -196,6 +196,7 @@ function Ledger() {
     <HudPanel className="eq-r" title={tab === 'health' ? '健康度最低 · 关键设备 Top20' : '振动趋势预警 · PHM Top20'} icon={tab === 'health' ? 'gauge' : 'activity'}
       ext={<HudSeg items={[{ k: 'health', t: '健康度' }, { k: 'phm', t: '剩余寿命' }]} value={tab} onChange={setTab} />}
       bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+      <IsoZoneLegend />
       {tab === 'health' ? (!stats ? <Loading /> : !stats.lowestHealth?.length ? <Empty text="暂无关键设备" /> :
         <div className="ww-scroll eq-rank">{stats.lowestHealth.map((d, i) => <div key={d.id} className="it" onClick={() => setSel(d)}>
           <span className={'rk' + (i < 3 ? ' top' : '')}>{i + 1}</span>
@@ -241,38 +242,14 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
   const d = tele?.device || dev
 
   useEffect(() => {
+    let active = true
     setTele(null); setMaint(null); setPhm(null)
-    api.deviceTelemetry(dev.id).then(setTele).catch(() => setTele({ series: {} }))
-    api.deviceMaint(dev.id).then(setMaint).catch(() => setMaint([]))
-    eqApi.phm(dev.id).then(setPhm).catch(e => setPhm({ error: e.message }))
-    setBom(null); eqApi.bom(dev.id).then(setBom).catch(() => setBom({ items: [] }))
+    api.deviceTelemetry(dev.id).then(d => { if (active) setTele(d) }).catch(() => { if (active) setTele({ series: {} }) })
+    api.deviceMaint(dev.id).then(d => { if (active) setMaint(d) }).catch(() => { if (active) setMaint([]) })
+    eqApi.phm(dev.id).then(d => { if (active) setPhm(d) }).catch(e => { if (active) setPhm({ error: e.message }) })
+    setBom(null); eqApi.bom(dev.id).then(d => { if (active) setBom(d) }).catch(() => { if (active) setBom({ items: [] }) })
+    return () => { active = false }
   }, [dev.id])
-
-  const vibOpt = useMemo(() => {
-    const v = tele?.series?.vibration
-    if (!v?.length || !phm) return null
-    const n = v.length
-    const real = v.map((p, i) => [+((i - (n - 1)) / 24).toFixed(3), p[1]])
-    const fit = phm.fit ? [[real[0][0], phm.fit[0][1]], [0, phm.fit[1][1]]] : []
-    const proj = (phm.projection || []).map((p, i) => [i, p[1]])
-    const xmax = proj.length ? proj.length - 1 : 1
-    return {
-      grid: { containLabel: true, left: 4, right: 12, top: 28, bottom: 3 },
-      legend: { ...LEG, top: 0, right: 6, textStyle: { ...LEG.textStyle, fontSize: 11 } },
-      tooltip: { trigger: 'axis', valueFormatter: x => x == null ? '--' : (+x).toFixed(2) + ' mm/s' },
-      xAxis: { type: 'value', splitNumber: 4, min: -7, max: Math.max(xmax, 1), axisLabel: { hideOverlap: true, color: '#7f9bb8', formatter: x => x === 0 ? '现在' : (x > 0 ? '+' : '') + x + 'd' } },
-      yAxis: { type: 'value', splitNumber: 4, axisLabel: { hideOverlap: true }, min: 0, max: v => Math.max(9, Math.ceil(v.max + .5)) },
-      series: [
-        { name: '实测振动', type: 'line', showSymbol: false, data: real, lineStyle: { width: 1.2, color: '#2dd4bf' }, itemStyle: { color: '#2dd4bf' },
-          markLine: { symbol: 'none', silent: true, data: zones.map(([yAxis, name, color]) => ({
-            yAxis, lineStyle: { color, type: 'dashed' }, label: { formatter: `${name} ${yAxis}`, color, fontSize: 10, position: 'insideStartTop' },
-          })) } },
-        { name: '趋势拟合', type: 'line', showSymbol: false, data: fit, lineStyle: { width: 2, color: '#a78bfa' }, itemStyle: { color: '#a78bfa' } },
-        { name: '外推预测', type: 'line', showSymbol: true, symbolSize: 4, data: proj, lineStyle: { width: 2, type: 'dashed', color: '#fb923c' }, itemStyle: { color: '#fb923c' },
-          areaStyle: { color: 'rgba(251,146,60,.08)' } },
-      ],
-    }
-  }, [tele, phm])
 
   const lineOpt = (s, v = tele?.series?.[s.code]) => {
     if (!v?.length) return null
@@ -377,9 +354,9 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
         </div>
       </div>
       <div className="col">
-        <div className="charts">
+        <div className={'charts' + (!showProc ? ' ww-pro-equipment-charts' : '')}>
           {showProc ? pOpts.map((o, i) => <div className="sec" key={proc.codes[i]}>{o ? <HudChart option={o} /> : <Empty text={`${procSeries([proc.codes[i]])[0].name}：近 7 天无数据`} />}</div>) : <>
-          <div className="sec">{waitP ? <Loading /> : vibOpt ? <HudChart option={vibOpt} /> : <Empty text="该设备未接入振动在线监测" />}</div>
+          <div className="sec ww-pro-phm-sec"><PhmAnalysis telemetry={tele} phm={phm} /></div>
           {SERIES.map((s, i) => <div className="sec" key={s.code}>{waitP ? <Loading /> : opts[i] ? <HudChart option={opts[i]} /> :
             <Empty text={`${s.name}：无在线数据`} />}</div>)}</>}
         </div>

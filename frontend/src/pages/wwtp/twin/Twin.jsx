@@ -9,7 +9,7 @@ import { usePlants, NoPlant, LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
 import { w2api, hasPerm } from '../control/api'
 import { HudPlantPicker, WwTop, WwCap, WwToast } from '../shared/hud'
-import TwinStage from './TwinStage'
+import ScadaPid, { PlantNetworkLinks } from '../pro/ScadaPid'
 import '../shared/wwtp.css'
 import './twin.css'
 
@@ -80,9 +80,11 @@ export default function Twin() {
 
   useEffect(() => {
     if (!unit || mode === '3d') return
+    let active = true
     setDevs(null)
-    api.plantDevices(pid, unit.id).then(setDevs).catch(() => setDevs([]))
-  }, [unit])
+    api.plantDevices(pid, unit.id).then(d => { if (active) setDevs(d) }).catch(() => { if (active) setDevs([]) })
+    return () => { active = false }
+  }, [pid, unit, mode])
 
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
 
@@ -240,15 +242,15 @@ export default function Twin() {
     ...(mode === '3d' ? [
       { k: 'legend', t: `图例:${legend ? '开' : '关'}`, icon: 'layers', on: legend, onClick: () => setLegend(v => !v) },
     ] : [
-      { k: 'l-water', t: '水线', dot: '#38bdf8' }, { k: 'l-sludge', t: '污泥线', dot: '#f59e0b' }, { k: 'l-odor', t: '臭气线', dot: '#2dd4bf' },
-      { k: 'tip', t: '点击单元查看设备' },
+      { k: 'l-water', t: '水线', dot: '#38bdf8' }, { k: 'l-sludge', t: '污泥回流', dot: '#fbbf24' }, { k: 'l-return', t: '内回流', dot: '#2dd4bf' },
+      { k: 'tip', t: '点击构筑物查看工艺测点' },
     ]),
   ]
 
   const bg = <div className={'tw-bg' + (hide ? ' full' : '') + (legend ? '' : ' nolegend')}>
-    {!units.length ? <div className="tw-loading">孪生模型加载中…</div>
-      : mode === '3d' ? <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} popupHost={popHost} anchors={anchors} /></Suspense>
-        : <div className="tw-2d"><TwinStage units={units} stats={ustats} latest={L} limits={limits} selected={unit?.id} onSelect={setUnit} /></div>}
+    {mode === '2d' ? <div className="tw-2d"><ScadaPid key={pid} pid={pid} plant={plant} units={units} stats={ustats} latest={L} onDevices={setUnit} /></div>
+      : !units.length ? <div className="tw-loading">孪生模型加载中…</div>
+        : <Suspense fallback={<div className="tw-loading">三维引擎加载中…</div>}><Twin3D plant={plant} units={units} stats={ustats} latest={L} popupHost={popHost} anchors={anchors} /></Suspense>}
   </div>
 
   const ust = ustats.find(s => s.unitId === unit?.id)
@@ -265,7 +267,7 @@ export default function Twin() {
             <ShiftBrief pid={pid} />
           </>}
         </>} right={<>
-          <HudSeg items={[{ k: '3d', t: '三维孪生' }, { k: '2d', t: '二维流程' }]} value={mode} onChange={m => { setMode(m); setUnit(null) }} />
+          <HudSeg items={[{ k: '3d', t: '三维孪生' }, { k: '2d', t: '2D SCADA' }]} value={mode} onChange={m => { setMode(m); setUnit(null) }} />
           <button className={'hud-pill' + (hide ? ' active' : '')} onClick={() => setHide(v => !v)}><Icon n="panelToggle" s={15} />{hide ? '展开面板' : '收起面板'}</button>
         </>} />
       </div>
@@ -275,6 +277,7 @@ export default function Twin() {
       <div className="tw-ctl">{ctlBtns.map(b => b.sep ? <i key={b.k} className="sep" />
         : b.onClick ? <button key={b.k} className={'tw-ctl-btn' + (b.on ? ' on' : '')} onClick={b.onClick} title={b.title}>{b.icon && <Icon n={b.icon} s={14} />}{b.t}</button>
           : <span key={b.k} className="tw-ctl-chip">{b.dot && <i style={{ background: b.dot }} />}{b.t}</span>)}</div>
+      <PlantNetworkLinks pid={pid} plant={plant} />
     </HudStage>
 
     {unit && mode === '2d' && <Drawer title={`${unit.name} · 设备清单`} width={640} onClose={() => setUnit(null)}>
