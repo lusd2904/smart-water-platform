@@ -5,16 +5,14 @@
 import React, { useMemo, useState } from 'react'
 import { http, api } from '../../api'
 import { Chart } from '../../components/ui'
+import GovernanceWorkbench from './data/GovernanceWorkbench'
 import {
   biz, useLoad, useQS, useAct, useBiz, Card, Tag, Btn, Loading, Empty, Table, Pager, Drawer, Select, Search, askText, fmtN, fmtT, light, BizIcon } from './kit'
 
 export default function Data({ sub }) {
-  if (sub === 'asset') return <Asset />
-  if (sub === 'quality') return <Quality />
-  if (sub === 'metric') return <Metric />
-  if (sub === 'share') return <Share />
-  if (sub === 'ops') return <Ops />
-  return <Integration />
+  const pages = { asset: Asset, quality: Quality, metric: Metric, share: Share, ops: Ops }
+  const Page = pages[sub] || Integration
+  return <><GovernanceWorkbench /><Page /></>
 }
 
 // ---------------------------------------------------------------- 公共
