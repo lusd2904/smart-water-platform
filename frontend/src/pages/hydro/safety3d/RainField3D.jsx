@@ -132,23 +132,100 @@ function makeTerrain(lowGpu = false) {
 function makeHydrography(lowGpu = false) {
   const group = new THREE.Group(),
     water = new THREE.MeshBasicMaterial({ color: 0x39d9e8, transparent: true, opacity: .88 }),
-    lake = new THREE.MeshStandardMaterial({ color: 0x168fb5, transparent: true, opacity: .7, roughness: .22, metalness: .08, side: THREE.DoubleSide });
-  for (const [x, z, rx, rz] of [[-25, -5, 8, 5], [21, 11, 11, 6]]) {
-    const geo = new THREE.CircleGeometry(1, lowGpu ? 28 : 48); geo.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(geo, lake); m.position.set(x, terrainY(x, z) + .05, z); m.scale.set(rx, 1, rz); m.receiveShadow = true; group.add(m);
-  }
-  const makeStream = (points, radius) => {
-    const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, terrainY(x, z) + .08, z)));
-    const line = new THREE.Mesh(new THREE.TubeGeometry(curve, lowGpu ? 32 : 64, radius, lowGpu ? 5 : 7, false), water); line.receiveShadow = true; group.add(line);
+    lake = new THREE.MeshStandardMaterial({ color: 0x168fb5, transparent: true, opacity: .7, roughness: .22, metalness: .08, side: THREE.DoubleSide }),
+    bankMaterial = new THREE.LineBasicMaterial({ color: 0x9dbb8e, transparent: true, opacity: .78 }),
+    terraceMaterial = new THREE.LineBasicMaterial({ color: 0xc5b78e, transparent: true, opacity: .52 });
+  const bankSegments = [], terraceSegments = [], shorelineSegments = [], lakeTerraceSegments = [];
+  const addLineSegments = (target, points) => {
+    for (let i = 1; i < points.length; i++) target.push(...points[i - 1], ...points[i]);
   };
-  makeStream([[-45, -28], [-34, -19], [-29, -8], [-22, 1], [-12, 8], [-3, 14], [8, 19], [22, 22], [39, 29], [47, 32]], .22);
-  makeStream([[-42, 27], [-33, 21], [-25, 11], [-22, 1]], .14);
-  makeStream([[0, -31], [3, -20], [2, -9], [-3, 1], [-12, 8]], .13);
-  makeStream([[39, -28], [31, -18], [26, -6], [25, 8], [22, 22]], .15);
-  const dam = new THREE.Group(), concrete = lowGpu ? new THREE.MeshLambertMaterial({ color: 0xb7c2c3 }) : new THREE.MeshStandardMaterial({ color: 0xb7c2c3, roughness: .78 });
-  const crest = new THREE.Mesh(new THREE.BoxGeometry(10, .7, 1.5), concrete); crest.position.set(-25, terrainY(-25, -5) + .65, -5); dam.add(crest);
-  for (const side of [-1, 1]) { const wing = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.2, 1.5), concrete); wing.position.set(-25 + side * 3.9, terrainY(-25, -5) - .55, -5); wing.rotation.z = side * .12; dam.add(wing); }
-  dam.userData.microDam = true; group.add(dam);
+  const addPolyline = (target, points) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(target, 3));
+    const lines = new THREE.LineSegments(geo, points); lines.frustumCulled = false; lines.userData.noPick = true; group.add(lines);
+  };
+  for (const [x, z, rx, rz] of [[-25, -5, 8, 5], [21, 11, 11, 6]]) {
+    const geo = new THREE.CircleGeometry(1, lowGpu ? 20 : 36); geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, lake); m.position.set(x, terrainY(x, z) + .05, z); m.scale.set(rx, 1, rz); m.receiveShadow = true; m.userData.noPick = true; group.add(m);
+    for (const [scale, target] of [[1.08, shorelineSegments], [1.23, lakeTerraceSegments]]) {
+      const count = lowGpu ? 36 : 64, points = [];
+      for (let i = 0; i <= count; i++) {
+        const angle = i / count * Math.PI * 2, px = x + Math.cos(angle) * rx * scale, pz = z + Math.sin(angle) * rz * scale;
+        points.push([px, terrainY(px, pz) + .13, pz]);
+      }
+      addLineSegments(target, points);
+    }
+  }
+  const streams = [
+    [[-45, -28], [-34, -19], [-29, -8], [-22, 1], [-12, 8], [-3, 14], [8, 19], [22, 22], [39, 29], [47, 32], .22],
+    [[-42, 27], [-33, 21], [-25, 11], [-22, 1], .14],
+    [[0, -31], [3, -20], [2, -9], [-3, 1], [-12, 8], .13],
+    [[39, -28], [31, -18], [26, -6], [25, 8], [22, 22], .15],
+  ];
+  streams.forEach(stream => {
+    const radius = stream[stream.length - 1], coords = stream.slice(0, -1),
+      curve = new THREE.CatmullRomCurve3(coords.map(([x, z]) => new THREE.Vector3(x, terrainY(x, z) + .08, z))),
+      line = new THREE.Mesh(new THREE.TubeGeometry(curve, lowGpu ? 24 : 48, radius, lowGpu ? 4 : 6, false), water);
+    line.receiveShadow = true; line.userData.noPick = true; group.add(line);
+    const samples = curve.getPoints(lowGpu ? 18 : 36);
+    for (const [side, offset, target] of [[-1, radius + .32, bankSegments], [1, radius + .32, bankSegments], [-1, radius + .95, terraceSegments], [1, radius + .95, terraceSegments]]) {
+      const edge = samples.map((point, i) => {
+        const before = samples[Math.max(0, i - 1)], after = samples[Math.min(samples.length - 1, i + 1)], dx = after.x - before.x, dz = after.z - before.z, len = Math.hypot(dx, dz) || 1;
+        const px = point.x - dz / len * offset * side, pz = point.z + dx / len * offset * side;
+        return [px, terrainY(px, pz) + .13, pz];
+      });
+      addLineSegments(target, edge);
+    }
+  });
+  addPolyline(bankSegments, bankMaterial); addPolyline(terraceSegments, terraceMaterial);
+  addPolyline(shorelineSegments, bankMaterial); addPolyline(lakeTerraceSegments, terraceMaterial);
+  const confluences = [[-22, 1], [-12, 8], [22, 22]], nodeGeo = new THREE.CylinderGeometry(.32, .48, .12, lowGpu ? 6 : 10),
+    nodeMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x4de7f4, emissive: 0x087a91, emissiveIntensity: .6 }) : new THREE.MeshStandardMaterial({ color: 0x4de7f4, emissive: 0x087a91, emissiveIntensity: .6, metalness: .22, roughness: .4 }),
+    nodeRings = new THREE.TorusGeometry(.58, .035, lowGpu ? 4 : 6, lowGpu ? 12 : 20);
+  const nodePads = new THREE.InstancedMesh(nodeGeo, nodeMat, confluences.length), nodeHalos = new THREE.InstancedMesh(nodeRings, new THREE.MeshBasicMaterial({ color: 0x8af7ff, transparent: true, opacity: .8 }), confluences.length), nodeDummy = new THREE.Object3D();
+  confluences.forEach(([x, z], i) => {
+    const y = terrainY(x, z) + .2; nodeDummy.position.set(x, y, z); nodeDummy.rotation.set(0, 0, 0); nodeDummy.updateMatrix(); nodePads.setMatrixAt(i, nodeDummy.matrix);
+    nodeDummy.position.y = y + .1; nodeDummy.rotation.set(Math.PI / 2, 0, 0); nodeDummy.updateMatrix(); nodeHalos.setMatrixAt(i, nodeDummy.matrix);
+  });
+  nodePads.instanceMatrix.needsUpdate = true; nodeHalos.instanceMatrix.needsUpdate = true; nodePads.userData.noPick = true; nodeHalos.userData.noPick = true; group.add(nodePads, nodeHalos);
+  const dam = new THREE.Group(), concrete = lowGpu ? new THREE.MeshLambertMaterial({ color: 0xb7c2c3 }) : new THREE.MeshStandardMaterial({ color: 0xb7c2c3, roughness: .78 }),
+    damDark = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x263946 }) : new THREE.MeshStandardMaterial({ color: 0x263946, metalness: .62, roughness: .38 }), bridgeMat = lowGpu ? concrete : new THREE.MeshStandardMaterial({ color: 0xd2d8d4, roughness: .74 }),
+    damBase = terrainY(-25, -5) - .25, damProfile = new THREE.Shape();
+  damProfile.moveTo(-1.45, 0); damProfile.lineTo(1.45, 0); damProfile.lineTo(.45, 3.25); damProfile.lineTo(-1.45, 3.25); damProfile.closePath();
+  const bodyGeometry = new THREE.ExtrudeGeometry(damProfile, { depth: 9.4, bevelEnabled: false, curveSegments: 1 });
+  bodyGeometry.rotateY(-Math.PI / 2); bodyGeometry.translate(4.7, 0, 0);
+  const body = new THREE.Mesh(bodyGeometry, concrete); body.position.set(-25, damBase, -5); body.receiveShadow = true; body.castShadow = true; dam.add(body);
+  const crest = new THREE.Mesh(new THREE.BoxGeometry(10.2, .24, 1.24), bridgeMat); crest.position.set(-25, damBase + 3.28, -5); dam.add(crest);
+  // Three gated overflow bays are separated by narrow concrete piers.
+  const pierGeo = new THREE.BoxGeometry(.42, 1.42, .72), gateGeo = new THREE.BoxGeometry(1.88, .62, .1), chuteGeo = new THREE.BoxGeometry(1.82, .16, 2.05);
+  for (const x of [-3.55, -1.2, 1.2, 3.55]) {
+    const pier = new THREE.Mesh(pierGeo, concrete); pier.position.set(-25 + x, damBase + 3.98, -4.38); dam.add(pier);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(.54, .12, .88), bridgeMat); cap.position.set(-25 + x, damBase + 4.75, -4.38); dam.add(cap);
+  }
+  for (const x of [-2.38, 0, 2.38]) {
+    const gate = new THREE.Mesh(gateGeo, damDark); gate.position.set(-25 + x, damBase + 3.45, -4.22); dam.add(gate);
+    const chute = new THREE.Mesh(chuteGeo, concrete); chute.position.set(-25 + x, damBase + 1.95, -3.12); chute.rotation.x = .58; dam.add(chute);
+    const hoist = new THREE.Mesh(new THREE.BoxGeometry(.14, .58, .18), damDark); hoist.position.set(-25 + x, damBase + 4.58, -4.2); dam.add(hoist);
+  }
+  const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(10.15, .2, .82), bridgeMat); bridgeDeck.position.set(-25, damBase + 4.78, -5.02); dam.add(bridgeDeck);
+  const railPostGeo = new THREE.BoxGeometry(.055, .42, .055), railGeo = new THREE.BoxGeometry(10.1, .055, .055);
+  for (const z of [-5.36, -4.68]) {
+    for (let i = 0; i <= 10; i++) { const post = new THREE.Mesh(railPostGeo, damDark); post.position.set(-30 + i, damBase + 5.08, z); dam.add(post); }
+    const rail = new THREE.Mesh(railGeo, damDark); rail.position.set(-25, damBase + 5.29, z); dam.add(rail);
+  }
+  const basin = new THREE.Mesh(new THREE.BoxGeometry(10.6, .24, 2.45), bridgeMat); basin.position.set(-25, damBase + .08, -1.9); dam.add(basin);
+  for (const x of [-3.9, -1.3, 1.3, 3.9]) { const baffle = new THREE.Mesh(new THREE.BoxGeometry(.3, .5, .32), concrete); baffle.position.set(-25 + x, damBase + .44, -1.92); dam.add(baffle); }
+  dam.userData.microDam = true; dam.traverse(object => { object.userData.noPick = true; }); group.add(dam);
+  const radarLayers = new THREE.Group(); radarLayers.name = '分层雷达扫描圈';
+  [
+    [15, 11.7, 0x6ceaff, .38],
+    [24, 14.5, 0x4ec9f1, .28],
+    [33, 17.3, 0x358ebd, .2],
+  ].forEach(([radius, y, color, opacity]) => {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, lowGpu ? .035 : .05, lowGpu ? 3 : 5, lowGpu ? 36 : 64), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+    ring.rotation.x = Math.PI / 2; ring.position.set(0, y, 0); ring.userData.noPick = true; radarLayers.add(ring);
+  });
+  group.add(radarLayers);
   group.userData.hydrography = true;
   return group;
 }
@@ -315,81 +392,122 @@ export default function RainField3D({
     }
     const stationsRoot = new THREE.Group();
     stationsRoot.userData.stations = true;
-    const poleGeometry = new THREE.CylinderGeometry(.075, .12, 1.45, lowGpu ? 7 : 10);
-    const cupGeometry = new THREE.CylinderGeometry(.22, .16, .34, lowGpu ? 8 : 14);
-    const funnelGeometry = new THREE.CylinderGeometry(.27, .1, .22, lowGpu ? 8 : 14, 1, true);
-    const boxGeometry = new THREE.BoxGeometry(.66, .62, .58), louverGeometry = new THREE.BoxGeometry(.7, .055, .62);
-    const panelGeometry = new THREE.BoxGeometry(.76, .05, .55), roofGeometry = new THREE.BoxGeometry(.82, .07, .74), markerGeometry = new THREE.BoxGeometry(.2, .12, .2);
-    const haloGeometry = new THREE.TorusGeometry(.32, .035, lowGpu ? 6 : 8, lowGpu ? 16 : 28);
-    const poleMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x63e3d3, emissive: 0x1b827e, emissiveIntensity: .65 }) : new THREE.MeshStandardMaterial({ color: 0x63e3d3, emissive: 0x1b827e, emissiveIntensity: .65, metalness: .65, roughness: .3 });
-    const cupMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0xe5edf0 }) : new THREE.MeshStandardMaterial({ color: 0xe5edf0, metalness: .58, roughness: .27 });
-    const shelterMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0xf4f5eb }) : new THREE.MeshStandardMaterial({ color: 0xf4f5eb, roughness: .76 });
-    const solarMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x285f83, emissive: 0x0b2437, emissiveIntensity: .25 }) : new THREE.MeshStandardMaterial({ color: 0x285f83, metalness: .42, roughness: .34 });
-    const labels = [],
-      beacons = [];
+    const poleGeometry = new THREE.CylinderGeometry(.035, .06, 2.25, lowGpu ? 6 : 10);
+    const poleMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x63e3d3, emissive: 0x1b827e, emissiveIntensity: .65 }) : new THREE.MeshStandardMaterial({ color: 0x63e3d3, emissive: 0x1b827e, emissiveIntensity: .65, metalness: .62, roughness: .34 });
+    const segments = lowGpu ? 6 : 10,
+      stationMaterials = {
+        concrete: lowGpu ? new THREE.MeshLambertMaterial({ color: 0xaaa99f }) : new THREE.MeshStandardMaterial({ color: 0xaaa99f, roughness: .9 }),
+        metal: poleMaterial,
+        steel: lowGpu ? new THREE.MeshLambertMaterial({ color: 0xdfe7e8 }) : new THREE.MeshStandardMaterial({ color: 0xdfe7e8, metalness: .56, roughness: .3 }),
+        dark: lowGpu ? new THREE.MeshLambertMaterial({ color: 0x52636a }) : new THREE.MeshStandardMaterial({ color: 0x52636a, metalness: .24, roughness: .58 }),
+        shelter: lowGpu ? new THREE.MeshLambertMaterial({ color: 0xf1f2e8 }) : new THREE.MeshStandardMaterial({ color: 0xf1f2e8, roughness: .78 }),
+        cabinet: lowGpu ? new THREE.MeshLambertMaterial({ color: 0xc5d1d4 }) : new THREE.MeshStandardMaterial({ color: 0xc5d1d4, roughness: .62 }),
+        solar: lowGpu ? new THREE.MeshLambertMaterial({ color: 0x285f83 }) : new THREE.MeshStandardMaterial({ color: 0x285f83, metalness: .42, roughness: .34 }),
+        light: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      },
+      stationGeometry = {
+        pad: new THREE.BoxGeometry(.62, .22, .62), foot: new THREE.CylinderGeometry(.13, .16, .1, segments),
+        mast: poleGeometry, arm: new THREE.BoxGeometry(.86, .045, .045),
+        gauge: new THREE.CylinderGeometry(.18, .22, .4, segments), funnel: new THREE.CylinderGeometry(.29, .12, .2, segments, 1, true),
+        lip: new THREE.TorusGeometry(.29, .018, lowGpu ? 3 : 4, lowGpu ? 8 : 10), bucket: new THREE.BoxGeometry(.25, .045, .08),
+        screenPost: new THREE.BoxGeometry(.045, .62, .045), slatX: new THREE.BoxGeometry(.6, .035, .04), slatZ: new THREE.BoxGeometry(.04, .035, .52),
+        roof: new THREE.BoxGeometry(.39, .07, .66), panel: new THREE.BoxGeometry(.82, .045, .54), panelSupport: new THREE.BoxGeometry(.04, .4, .04),
+        panelStripe: new THREE.BoxGeometry(.012, .012, .48), rtu: new THREE.BoxGeometry(.38, .42, .32), rtuDoor: new THREE.BoxGeometry(.29, .32, .025),
+        conduit: new THREE.CylinderGeometry(.018, .018, .76, lowGpu ? 4 : 6), hub: new THREE.IcosahedronGeometry(.075, 0),
+        windArm: new THREE.BoxGeometry(.36, .024, .024), windCup: new THREE.IcosahedronGeometry(.065, 0),
+        windVane: new THREE.BoxGeometry(.64, .03, .06), vaneFin: new THREE.BoxGeometry(.15, .18, .035),
+        lightning: new THREE.CylinderGeometry(.018, .035, .3, lowGpu ? 4 : 6), lightningTip: new THREE.ConeGeometry(.055, .26, lowGpu ? 4 : 6),
+        marker: new THREE.OctahedronGeometry(.1, 0), halo: new THREE.TorusGeometry(.32, .026, lowGpu ? 3 : 3, lowGpu ? 10 : 12),
+        picker: new THREE.BoxGeometry(1.55, 3.9, 1.55),
+      },
+      stationParts = [],
+      labels = [],
+      stationHaloData = [],
+      pickerMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false, side: THREE.DoubleSide }),
+      partEntries = Object.fromEntries(['pad', 'foot', 'mast', 'arm', 'gauge', 'funnel', 'lip', 'bucket', 'screenPost', 'slatX', 'slatZ', 'roof', 'panel', 'panelSupport', 'panelStripe', 'rtu', 'rtuDoor', 'conduit', 'hub', 'windArm', 'windCup', 'windVane', 'vaneFin', 'lightning', 'lightningTip', 'marker', 'halo'].map(key => [key, []])),
+      partGeometry = { pad: 'pad', foot: 'foot', mast: 'mast', arm: 'arm', gauge: 'gauge', funnel: 'funnel', lip: 'lip', bucket: 'bucket', screenPost: 'screenPost', slatX: 'slatX', slatZ: 'slatZ', roof: 'roof', panel: 'panel', panelSupport: 'panelSupport', panelStripe: 'panelStripe', rtu: 'rtu', rtuDoor: 'rtuDoor', conduit: 'conduit', hub: 'hub', windArm: 'windArm', windCup: 'windCup', windVane: 'windVane', vaneFin: 'vaneFin', lightning: 'lightning', lightningTip: 'lightningTip', marker: 'marker', halo: 'halo' },
+      partMaterial = { pad: 'concrete', foot: 'dark', mast: 'metal', arm: 'metal', gauge: 'steel', funnel: 'steel', lip: 'steel', bucket: 'dark', screenPost: 'shelter', slatX: 'shelter', slatZ: 'shelter', roof: 'shelter', panel: 'solar', panelSupport: 'metal', panelStripe: 'steel', rtu: 'cabinet', rtuDoor: 'dark', conduit: 'dark', hub: 'steel', windArm: 'metal', windCup: 'shelter', windVane: 'metal', vaneFin: 'shelter', lightning: 'steel', lightningTip: 'steel', marker: 'light', halo: 'light' },
+      addPart = (kind, x, ground, z, position, scale = [1, 1, 1], rotation = [0, 0, 0], color = null) => partEntries[kind].push({
+        x: x + position[0], y: ground + position[1], z: z + position[2], scale, rotation, color
+      });
     samples.forEach((s, i) => {
-      const g = new THREE.Group();
-      g.position.set(s.x, terrainY(s.x, s.z), s.z);
-      g.userData.__pickMeta = s.station;
-      g.userData.station = s.station;
-      const c = stormActive && max > 0 && s.value >= max * .72 ? 0xff493d : rainColor(s.value, max),
-        m = poleMaterial;
-      const pole = new THREE.Mesh(poleGeometry, m); pole.position.set(0, .76, 0); pole.userData.__pickMeta = s.station; g.add(pole);
-      const cup = new THREE.Mesh(cupGeometry, cupMaterial); cup.position.y = 1.62; cup.userData.__pickMeta = s.station; g.add(cup);
-      const funnel = new THREE.Mesh(funnelGeometry, cupMaterial); funnel.position.y = 1.88; funnel.userData.__pickMeta = s.station; g.add(funnel);
-      const shelter = new THREE.Mesh(boxGeometry, shelterMaterial); shelter.position.set(.56, 1.04, 0); shelter.userData.__pickMeta = s.station; g.add(shelter);
-      for (let louver = 0; louver < 5; louver++) { const slat = new THREE.Mesh(louverGeometry, cupMaterial); slat.position.set(.56, .82 + louver * .105, .015); slat.userData.__pickMeta = s.station; g.add(slat); }
-      const roof = new THREE.Mesh(roofGeometry, shelterMaterial); roof.position.set(.56, 1.39, 0); roof.userData.__pickMeta = s.station; g.add(roof);
-      const panel = new THREE.Mesh(panelGeometry, solarMaterial); panel.position.set(-.52, 1.58, 0); panel.rotation.z = -.28; panel.userData.__pickMeta = s.station; g.add(panel);
-      const dot = new THREE.Mesh(markerGeometry, new THREE.MeshBasicMaterial({ color: c })); dot.position.set(0, 2.04, 0); dot.userData.__pickMeta = s.station; g.add(dot);
-      const halo = new THREE.Mesh(haloGeometry, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .64 })); halo.position.y = 2.1; halo.rotation.x = Math.PI / 2; g.add(halo);
-      if (stormActive && max > 0 && s.value >= max * .72) {
-        const beacon = WaterEffects.createBeaconRing({
-          radius: .75,
-          height: 3,
-          color: 0xff493d
-        });
-        beacon.group.position.y = 1.5;
-        beacon.group.userData.beacon = beacon;
-        beacon.group.traverse(o => {
-          o.userData.noPick = true;
-        });
-        beacons.push(beacon);
-        g.add(beacon.group);
+      const ground = terrainY(s.x, s.z), hot = stormActive && max > 0 && s.value >= max * .72,
+        indicator = hot ? 0xff493d : rainColor(s.value, max), g = new THREE.Group();
+      g.position.set(s.x, ground, s.z); g.userData.__pickMeta = s.station; g.userData.station = s.station;
+      const picker = new THREE.Mesh(stationGeometry.picker, pickerMaterial); picker.position.y = 1.92; picker.userData.__pickMeta = s.station; picker.userData.noClip = true; g.add(picker); stationsRoot.add(g);
+      addPart('pad', s.x, ground, s.z, [0, .11, 0]); addPart('foot', s.x, ground, s.z, [-.34, .29, 0]);
+      addPart('mast', s.x, ground, s.z, [-.34, 1.42, 0]); addPart('arm', s.x, ground, s.z, [.02, 2.14, 0]);
+      addPart('gauge', s.x, ground, s.z, [-.34, 2.35, 0]); addPart('funnel', s.x, ground, s.z, [-.34, 2.66, 0]);
+      addPart('lip', s.x, ground, s.z, [-.34, 2.77, 0], [1, 1, 1], [0, 0, .1]);
+      addPart('bucket', s.x, ground, s.z, [-.34, 2.49, 0], [1, 1, 1], [0, 0, -.08]);
+      for (const [dx, dz] of [[.27, -.25], [.83, -.25], [.27, .25], [.83, .25]]) addPart('screenPost', s.x, ground, s.z, [dx, 1.02, dz]);
+      for (let louver = 0; louver < 4; louver++) {
+        const y = .79 + louver * .14;
+        addPart('slatX', s.x, ground, s.z, [.55, y, -.26]); addPart('slatX', s.x, ground, s.z, [.55, y, .26]);
+        addPart('slatZ', s.x, ground, s.z, [.26, y, 0]); addPart('slatZ', s.x, ground, s.z, [.84, y, 0]);
       }
-      stationsRoot.add(g);
+      addPart('roof', s.x, ground, s.z, [.38, 1.39, 0], [1, 1, 1], [0, 0, -.16]);
+      addPart('roof', s.x, ground, s.z, [.72, 1.39, 0], [1, 1, 1], [0, 0, .16]);
+      addPart('panelSupport', s.x, ground, s.z, [-.69, 1.56, -.22]); addPart('panelSupport', s.x, ground, s.z, [-.22, 1.56, -.22]);
+      addPart('panel', s.x, ground, s.z, [-.46, 1.79, -.22], [1, 1, 1], [0, 0, -.28]);
+      for (let stripe = 0; stripe < 5; stripe++) addPart('panelStripe', s.x, ground, s.z, [-.77 + stripe * .155, 1.816 + (stripe - 2) * .045, -.22], [1, 1, 1], [0, 0, -.28]);
+      addPart('rtu', s.x, ground, s.z, [.55, .39, -.03]); addPart('rtuDoor', s.x, ground, s.z, [.55, .39, .135]);
+      addPart('conduit', s.x, ground, s.z, [.1, .55, 0]);
+      addPart('hub', s.x, ground, s.z, [-.34, 2.98, 0]);
+      for (let arm = 0; arm < 3; arm++) {
+        const angle = arm * Math.PI * 2 / 3;
+        addPart('windArm', s.x, ground, s.z, [-.34 + Math.cos(angle) * .16, 2.98, Math.sin(angle) * .16], [1, 1, 1], [0, -angle, 0]);
+        addPart('windCup', s.x, ground, s.z, [-.34 + Math.cos(angle) * .34, 2.98 + Math.sin(angle) * .045, Math.sin(angle) * .34]);
+      }
+      addPart('windVane', s.x, ground, s.z, [-.34, 2.82, 0]); addPart('vaneFin', s.x, ground, s.z, [-.05, 2.82, 0]);
+      addPart('lightning', s.x, ground, s.z, [.04, 3.04, -.08]); addPart('lightningTip', s.x, ground, s.z, [.04, 3.3, -.08]);
+      addPart('marker', s.x, ground, s.z, [-.34, 3.42, .08], [1, 1, 1], [0, 0, 0], indicator);
+      addPart('halo', s.x, ground, s.z, [-.34, 3.2, .08], [1, 1, 1], [Math.PI / 2, 0, 0], indicator);
+      stationHaloData.push({ x: s.x - .34, y: ground + 3.2, z: s.z + .08, id: s.station.id });
       labels.push({
-        id: 'rain-' + String(s.station.id ?? i),
-        dataId: s.station.id,
+        id: 'rain-' + String(s.station.id ?? i), dataId: s.station.id,
         html: escapeHtml(s.station.name || '测站') + ' · ' + s.value.toFixed(1) + ' mm',
-        anchor: () => {
-          const p = new THREE.Vector3();
-          g.localToWorld(p.set(0, 2.04, 0));
-          return p;
-        },
-        onClick: () => pickRef.current?.(s.station.id),
-        priority: max > 0 ? 1 + 7 * s.value / max : 1
+        anchor: () => { const p = new THREE.Vector3(); g.localToWorld(p.set(-.34, 3.55, .08)); return p; },
+        onClick: () => pickRef.current?.(s.station.id), priority: max > 0 ? 1 + 7 * s.value / max : 1
       });
     });
+    const partDummy = new THREE.Object3D();
+    for (const [kind, entries] of Object.entries(partEntries)) {
+      if (!entries.length) continue;
+      const mesh = new THREE.InstancedMesh(stationGeometry[partGeometry[kind]], stationMaterials[partMaterial[kind]], entries.length);
+      mesh.name = 'rain-station-' + kind; mesh.castShadow = kind === 'mast' || kind === 'panel'; mesh.receiveShadow = true; mesh.userData.noPick = true;
+      entries.forEach((entry, index) => {
+        partDummy.position.set(entry.x, entry.y, entry.z); partDummy.rotation.set(...entry.rotation); partDummy.scale.set(...entry.scale); partDummy.updateMatrix(); mesh.setMatrixAt(index, partDummy.matrix);
+        if (entry.color) mesh.setColorAt(index, new THREE.Color(entry.color));
+      });
+      mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere();
+      stationParts.push(mesh); stationsRoot.add(mesh);
+    }
+    const stationHaloBatch = stationParts.find(mesh => mesh.name === 'rain-station-halo');
     const clouds = new THREE.Group(); clouds.userData.radarClouds = true;
-    const cloudGeometry = new THREE.SphereGeometry(1, lowGpu ? 10 : 14, lowGpu ? 7 : 10);
+    const cloudGeometry = new THREE.SphereGeometry(1, lowGpu ? 8 : 12, lowGpu ? 5 : 8);
     const cloudMats = [0x829aa8, 0xb5c6cf, 0xe7f0f3].map((color, layer) => lowGpu
       ? new THREE.MeshLambertMaterial({ color, transparent: true, opacity: .2, depthWrite: false })
       : new THREE.MeshStandardMaterial({ color, roughness: .96, transparent: true, opacity: .2, depthWrite: false }));
-    const cloudBanks = [], cloudCenters = [[-24, -13], [-8, 4], [13, -15], [26, 14], [-30, 18], [4, 25]];
-    cloudCenters.slice(0, lowGpu ? 8 : 22).forEach(([x, z], i) => {
-      const bank = new THREE.Group(); bank.userData.phase = i * .8; bank.position.set(x, 10.3 + (i % 3) * .38, z);
-      for (let layer = 0; layer < 3; layer++) {
-        const count = layer === 1 ? 3 : 2;
+    const cloudCenters = [[-24, -13], [-8, 4], [13, -15], [26, 14], [-30, 18], [4, 25]],
+      activeCloudCenters = cloudCenters.slice(0, lowGpu ? 8 : 22),
+      cloudCounts = lowGpu ? [1, 2, 1] : [2, 4, 2], cloudInstances = [], cloudMeshes = [];
+    for (let layer = 0; layer < 3; layer++) {
+      const count = cloudCounts[layer], mesh = new THREE.InstancedMesh(cloudGeometry, cloudMats[layer], activeCloudCenters.length * count);
+      mesh.name = 'radar-cloud-layer-' + layer; mesh.userData.noPick = true; cloudMeshes.push(mesh); clouds.add(mesh);
+      activeCloudCenters.forEach(([x, z], bankIndex) => {
         for (let blob = 0; blob < count; blob++) {
-          const mesh = new THREE.Mesh(cloudGeometry, cloudMats[layer]);
-          mesh.position.set((blob - (count - 1) / 2) * (layer === 1 ? 1.75 : 2.1), layer * .62 + (blob % 2) * .12, (blob % 2 ? .55 : -.35));
-          mesh.scale.set(2.15 + layer * .38, .7 + layer * .11, 1.55 + layer * .25); mesh.userData.baseScale = mesh.scale.clone(); bank.add(mesh);
+          const index = bankIndex * count + blob, baseScale = new THREE.Vector3(2.05 + layer * .38, .68 + layer * .11, 1.48 + layer * .25);
+          cloudInstances.push({ mesh, index, x: x + (blob - (count - 1) / 2) * (layer === 1 ? 1.75 : 2.1), y: 10.3 + (bankIndex % 3) * .38 + layer * .62 + (blob % 2) * .12, z: z + (blob % 2 ? .55 : -.35), baseScale, layer, phase: bankIndex * .8 });
         }
-      }
-      cloudBanks.push(bank); clouds.add(bank);
+      });
+    }
+    const cloudDummy = new THREE.Object3D();
+    cloudInstances.forEach(instance => {
+      cloudDummy.position.set(instance.x, instance.y, instance.z); cloudDummy.scale.copy(instance.baseScale); cloudDummy.updateMatrix(); instance.mesh.setMatrixAt(instance.index, cloudDummy.matrix);
     });
-    const sweep = new THREE.Mesh(new THREE.CircleGeometry(29, 64, 0, Math.PI / 3), new THREE.MeshBasicMaterial({
+    cloudMeshes.forEach(mesh => { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); });
+    const sweep = new THREE.Mesh(new THREE.CircleGeometry(29, lowGpu ? 32 : 64, 0, Math.PI / 3), new THREE.MeshBasicMaterial({
       color: 0x5ddfff,
       transparent: true,
       opacity: .12,
@@ -441,19 +559,20 @@ export default function RainField3D({
       });
       const currentStorm = stormRef.current, intensity = currentStorm.hydraulics.rainIntensity;
       const stormStep = currentStorm.state.rainMmH > 0 ? THREE.MathUtils.clamp(Math.round(intensity * 5), 1, 5) : 0, cloudFactor = stormStep / 5;
-      cloudBanks.forEach(bank => {
-        bank.position.x += Math.sin(t * .12 + bank.userData.phase) * .0015;
-        bank.children.forEach((blob, i) => {
-          const layer = Math.floor(i / 2.5), swell = 1 + cloudFactor * (.1 + layer * .1);
-          blob.scale.copy(blob.userData.baseScale).multiplyScalar(swell);
-          blob.material.opacity = .12 + cloudFactor * (.09 + layer * .045);
-        });
+      cloudInstances.forEach(instance => {
+        const swell = 1 + cloudFactor * (.1 + instance.layer * .1);
+        cloudDummy.position.set(instance.x + Math.sin(t * .12 + instance.phase) * .12, instance.y, instance.z);
+        cloudDummy.scale.copy(instance.baseScale).multiplyScalar(swell); cloudDummy.updateMatrix(); instance.mesh.setMatrixAt(instance.index, cloudDummy.matrix);
       });
+      cloudMeshes.forEach((mesh, layer) => { mesh.instanceMatrix.needsUpdate = true; mesh.material.opacity = .12 + cloudFactor * (.09 + layer * .045); });
       sweep.rotation.z = t * .12;
-      stationsRoot.children.forEach(g => g.children.forEach(o => {
-        if (o.userData.beacon) o.userData.beacon.update(t, true);
-        if (o.geometry?.type === 'TorusGeometry') o.scale.setScalar((String(g.userData.station?.id) === String(selectedRef.current) ? 1.6 : 1) + Math.sin(t * 4) * .1);
-      }));
+      if (stationHaloBatch) {
+        stationHaloData.forEach((station, index) => {
+          const selectedHalo = String(station.id) === String(selectedRef.current), pulse = (selectedHalo ? 1.55 : 1) + Math.sin(t * 4 + index * .17) * .09;
+          partDummy.position.set(station.x, station.y, station.z); partDummy.rotation.set(Math.PI / 2, 0, 0); partDummy.scale.setScalar(pulse); partDummy.updateMatrix(); stationHaloBatch.setMatrixAt(index, partDummy.matrix);
+        });
+        stationHaloBatch.instanceMatrix.needsUpdate = true;
+      }
       useAtmosphere ? rain.update(t, dt, intensity) : rain.update(dt, Math.min(1, intensity));
     }, { continuous: !lowGpu });
     layerRef.current = {
@@ -477,16 +596,10 @@ export default function RainField3D({
       rain.points?.removeFromParent();
       atmosphere?.group?.removeFromParent();
       if (useAtmosphere) atmosphere?.dispose?.();else rain.dispose?.();
-      beacons.forEach(b => {
-        b.group.removeFromParent();
-        b.dispose();
-      });
       [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep].forEach(o => {
         engine.root.remove(o);
         dispose(o, resources);
       });
-      cloudGeometry.dispose(); cloudMats.forEach(material => material.dispose());
-      [poleGeometry, cupGeometry, funnelGeometry, boxGeometry, louverGeometry, panelGeometry, roofGeometry, markerGeometry, haloGeometry].forEach(geometry => geometry.dispose());
       layerRef.current = null;
     };
   }, [version, samples, max, sceneStormKey, sceneViews]);

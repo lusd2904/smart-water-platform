@@ -57,12 +57,34 @@ export function buildHazards(opts = {}) {
     glass.position.set(x, base + 3.4, z); g.add(glass)
     const water = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 12), mat(0x38bdf8, { transparent: true, opacity: 0.82, emissive: 0x087cb1, emissiveIntensity: 0.3 }))
     water.name = id + ' 渗压读数柱'; water.position.set(x, base + 0.5, z); g.add(water); piezos.push({ water, base, material: water.material })
-    for (const y of [base, base + 6.8]) g.add(new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 8, 20), M.metal.clone()).translateX(x).translateY(y).translateZ(z))
+    for (const y of [base + 0.1, base + 6.7]) {
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, lowGpu ? 5 : 8, lowGpu ? 14 : 20), M.metal.clone())
+      collar.rotation.x = Math.PI / 2; collar.position.set(x, y, z); g.add(collar)
+    }
+    const scaleMaterial = new THREE.MeshBasicMaterial({ color: 0xf2df9a })
+    const graduation = new THREE.BoxGeometry(0.2, lowGpu ? 0.025 : 0.035, 0.035), tickCount = lowGpu ? 4 : 8
+    const graduations = new THREE.InstancedMesh(graduation, scaleMaterial, tickCount), tick = new THREE.Object3D()
+    for (let mark = 0; mark < tickCount; mark++) {
+      tick.position.set(x + (mark % 2 ? 0.03 : -0.04), base + 0.45 + mark * (lowGpu ? 1.6 : 0.82), z + 0.245)
+      tick.scale.x = mark % 2 ? 0.62 : 1; tick.updateMatrix(); graduations.setMatrixAt(mark, tick.matrix)
+    }
+    graduations.instanceMatrix.needsUpdate = true; graduations.userData.noPick = true; g.add(graduations)
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.16, lowGpu ? 8 : 12), mat(0x2e5966, { metalness: 0.38, roughness: 0.46 }))
+    cap.position.set(x, base + 6.92, z); g.add(cap)
   }
   // GNSS 墩与方向箭头。
-  const arrows = []
+  const arrows = [], gnssEquip = []
   for (const x of [-22, 22]) {
     const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 1.3, 8), M.concreteLight.clone()); pier.position.set(x, 10.2, 2.8); g.add(pier)
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.68, lowGpu ? 6 : 8), M.metal.clone()); mast.position.set(x, 11.18, 2.8); g.add(mast)
+    const radome = new THREE.Mesh(new THREE.SphereGeometry(0.19, lowGpu ? 8 : 12, lowGpu ? 6 : 8), mat(0xe5f1ed, { roughness: 0.52 })); radome.scale.y = 1.18; radome.position.set(x, 11.58, 2.8); g.add(radome)
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.055, 0.52), mat(0x285f83, { metalness: 0.34, roughness: 0.4 })); panel.position.set(x + (x < 0 ? -0.72 : 0.72), 11.24, 2.8); panel.rotation.z = x < 0 ? -0.3 : 0.3; g.add(panel)
+    const panelFoots = new THREE.InstancedMesh(new THREE.BoxGeometry(0.045, 0.35, 0.045), M.metal.clone(), 2), panelFoot = new THREE.Object3D()
+    for (let i = 0; i < 2; i++) { panelFoot.position.set(panel.position.x + (i ? 0.3 : -0.3), 11.04, 2.8); panelFoot.rotation.z = panel.rotation.z; panelFoot.updateMatrix(); panelFoots.setMatrixAt(i, panelFoot.matrix) }
+    panelFoots.instanceMatrix.needsUpdate = true; panelFoots.userData.noPick = true; g.add(panelFoots)
+    const battery = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.36, 0.32), mat(0x66777a, { roughness: 0.72 })); battery.position.set(x, 10.75, 3.3); g.add(battery)
+    const batteryLid = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.045, 0.36), mat(0xd3d8cf, { roughness: 0.68 })); batteryLid.position.set(x, 10.95, 3.3); g.add(batteryLid)
+    gnssEquip.push({ key: 'gnss-' + x, category: '位移监测', name: 'GNSS 太阳能观测墩', object: radome })
     const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(x, 11.2, 2.8), 1.5, 0xff4545, 0.45, 0.28); arrow.visible = false; g.add(arrow); arrows.push(arrow)
   }
   const fx = new THREE.Group(), variants = new Map(); g.add(fx)
@@ -70,6 +92,12 @@ export function buildHazards(opts = {}) {
     const variant = new THREE.Group(); variant.name = '险情效果-' + kind; fx.add(variant); variants.set(kind, variant)
     if (kind === '管涌') {
     const center = new THREE.Vector3(11, 0.2, 24.5), count = lowGpu ? 32 : 96, coords = new Float32Array(count * 3), phases = Array.from({ length: count }, (_, i) => i * 2.399)
+    const filter = new THREE.Group(), filterMat = mat(0x907b57, { roughness: 0.92 }), gravelMat = mat(0xb49c70, { roughness: 0.98 })
+    const filterWall = new THREE.Mesh(new THREE.CylinderGeometry(1.23, 1.32, 0.42, lowGpu ? 10 : 18, 1, true), filterMat); filterWall.position.set(center.x, 0.2, center.z); filter.add(filterWall)
+    const gravelBed = new THREE.Mesh(new THREE.CircleGeometry(1.2, lowGpu ? 10 : 18), gravelMat); gravelBed.rotation.x = -Math.PI / 2; gravelBed.position.set(center.x, 0.12, center.z); filter.add(gravelBed)
+    for (const y of [0.01, 0.41]) { const collar = new THREE.Mesh(new THREE.TorusGeometry(y < 0.1 ? 1.28 : 1.23, 0.075, lowGpu ? 4 : 6, lowGpu ? 12 : 20), M.concrete.clone()); collar.rotation.x = -Math.PI / 2; collar.position.set(center.x, y, center.z); filter.add(collar) }
+    const innerFilter = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.065, lowGpu ? 4 : 6, lowGpu ? 10 : 16), M.metal.clone()); innerFilter.rotation.x = -Math.PI / 2; innerFilter.position.set(center.x, 0.24, center.z); filter.add(innerFilter)
+    filter.userData.noPick = true; variant.add(filter)
     const particleGeo = new THREE.BufferGeometry(); particleGeo.setAttribute('position', new THREE.BufferAttribute(coords, 3))
     const particleMat = new THREE.PointsMaterial({ color: 0xb79564, size: 0.2, transparent: true, opacity: 0.88, depthWrite: false })
     const particles = new THREE.Points(particleGeo, particleMat); variant.add(particles)
@@ -82,9 +110,17 @@ export function buildHazards(opts = {}) {
     variant.userData.animateFx = t => slipFaces.forEach((face, i) => { face.position.z = Math.sin(t * 1.8 + i * 0.35) * 0.18; face.position.y = -0.12 - 0.08 * (0.5 + 0.5 * Math.sin(t * 1.8 + i)) })
     } else {
     const sheetMat = new THREE.MeshStandardMaterial({ color: 0x55c9ef, transparent: true, opacity: 0.76, side: THREE.DoubleSide, emissive: 0x08799d, emissiveIntensity: 0.35 })
-    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.8), sheetMat); sheet.position.set(0, 10.0, -4.1); sheet.rotation.x = -0.45; variant.add(sheet)
-    for (let i = 0; i < 9; i++) { const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.48, 4, 8), M.concrete.clone()); bag.rotation.z = Math.PI / 2; bag.position.set(-3.3 + i * 0.82, 10.0, 3.4); variant.add(bag) }
-    variant.userData.animateFx = t => { sheet.position.z = -4.1 + Math.sin(t * 2.2) * 0.17; sheet.position.y = Math.max(9.7, (currentLevel - baseLv) / Math.max(1, crest - baseLv) * 10); sheet.material.opacity = 0.55 + (0.5 + 0.5 * Math.sin(t * 3)) * 0.25 }
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 3.0, lowGpu ? 4 : 8, lowGpu ? 2 : 4), sheetMat); sheet.position.set(0, 9.8, 3.4); sheet.rotation.x = -0.38; variant.add(sheet)
+    const bagCount = lowGpu ? 18 : 36, bagGeometry = new THREE.CapsuleGeometry(0.2, 0.46, lowGpu ? 2 : 4, lowGpu ? 6 : 8), bagMaterial = mat(0x9d8a65, { roughness: 0.96 }), bags = new THREE.InstancedMesh(bagGeometry, bagMaterial, bagCount), bagDummy = new THREE.Object3D()
+    for (let i = 0; i < bagCount; i++) {
+      const row = Math.floor(i / 12), column = i % 12, x = -4.35 + column * 0.79 + (row % 2) * 0.38, y = 9.55 + row * 0.38
+      bagDummy.position.set(x, y, 3.15 + row * 0.3); bagDummy.rotation.set(0, row % 2 ? -0.035 : 0.035, Math.PI / 2); bagDummy.scale.set(1, 1, 1); bagDummy.updateMatrix(); bags.setMatrixAt(i, bagDummy.matrix)
+    }
+    bags.instanceMatrix.needsUpdate = true; variant.add(bags)
+    const anchorBags = new THREE.InstancedMesh(bagGeometry, bagMaterial, lowGpu ? 10 : 20)
+    for (let i = 0; i < anchorBags.count; i++) { const side = i < anchorBags.count / 2 ? -1 : 1, index = i % (anchorBags.count / 2); bagDummy.position.set(side * (4.15 + (index % 2) * 0.32), 9.35 + Math.floor(index / 2) * 0.24, 3.4 + (index % 3) * 0.28); bagDummy.rotation.set(0, side * 0.1, Math.PI / 2); bagDummy.updateMatrix(); anchorBags.setMatrixAt(i, bagDummy.matrix) }
+    anchorBags.instanceMatrix.needsUpdate = true; variant.add(anchorBags)
+    variant.userData.animateFx = t => { sheet.position.z = 3.4 + Math.sin(t * 2.2) * 0.08; sheet.position.y = Math.max(9.25, (currentLevel - baseLv) / Math.max(1, crest - baseLv) * 10); sheet.material.opacity = 0.55 + (0.5 + 0.5 * Math.sin(t * 3)) * 0.25 }
     }
   }
   const syncHazardVisibility = () => {
@@ -137,6 +173,7 @@ export function buildHazards(opts = {}) {
   g.userData.equip = [
     { key: 'seepage-cloud', category: '渗流监测', name: '三维渗压浸润面', object: surface },
     { key: 'river-level', category: '水位监测', name: '外江水位波面', object: river },
+    ...gnssEquip,
   ]
   g.userData.updateState = state => {
     if (state?.levee) currentLevee = state.levee
