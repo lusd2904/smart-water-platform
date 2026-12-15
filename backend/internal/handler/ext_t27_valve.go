@@ -11,6 +11,7 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func init() {
@@ -30,29 +31,62 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 		resp.Fail(c, 404, "供水管段不存在")
 		return
 	}
-	id64, err := strconv.ParseUint(c.Query("pipeId"), 10, 32)
-	if err != nil || id64 == 0 {
-		resp.Fail(c, 400, "pipeId 参数错误")
+	sc := mw.Get(c)
+	if sc.Org.Path == "" || t27RequestOrgMismatch(c, sc) {
+		resp.Fail(c, 403, "无权访问该组织")
 		return
 	}
+	var id64 uint64
+	for _, key := range []string{"pipeId", "segmentId", "id", "targetId"} {
+		if raw := strings.TrimSpace(c.Query(key)); raw != "" {
+			parsed, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil || parsed == 0 {
+				resp.Fail(c, 400, key+" 参数错误")
+				return
+			}
+			id64 = parsed
+			break
+		}
+	}
+	var requestedPlantID uint
+	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
+		plantID, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || plantID == 0 {
+			resp.Fail(c, 400, "plantId 参数错误")
+			return
+		}
+		if !t27HasPlant(sc.PlantIDs, uint(plantID)) {
+			resp.Fail(c, 403, "无权访问该厂站")
+			return
+		}
+		requestedPlantID = uint(plantID)
+	}
 	var target SupPipe
-	if h.DB.First(&target, uint(id64)).Error != nil {
+	if id64 == 0 {
+		query := t27VisiblePipes(h.DB, sc)
+		if requestedPlantID != 0 {
+			query = query.Where("plant_id = ?", requestedPlantID)
+		}
+		if query.Order("id").First(&target).Error != nil {
+			resp.Fail(c, 404, "供水管段不存在")
+			return
+		}
+	} else if h.DB.First(&target, uint(id64)).Error != nil {
 		resp.Fail(c, 404, "供水管段不存在")
 		return
 	}
-	sc := mw.Get(c)
-	if sc.Org.Path == "" || target.OrgPath == "" || !strings.HasPrefix(target.OrgPath, sc.Org.Path) || !t27HasPlant(sc.PlantIDs, target.PlantID) {
+	if !t27OrgPathWithin(target.OrgPath, sc.Org.Path) || !t27HasPlant(sc.PlantIDs, target.PlantID) || (requestedPlantID != 0 && target.PlantID != requestedPlantID) {
 		resp.Fail(c, 403, "无权访问该供水管段")
 		return
 	}
 	var pipes []SupPipe
-	h.DB.Where("plant_id = ? AND org_path LIKE ?", target.PlantID, sc.Org.Path+"%").Find(&pipes)
+	t27VisiblePipes(h.DB, sc).Where("plant_id = ?", target.PlantID).Find(&pipes)
 	affected := t27ReachablePipeCount(target, pipes)
 	valvesByPipe := map[uint][]SupValve{}
 	valveByCode := map[string]SupValve{}
 	if h.DB.Migrator().HasTable(&SupValve{}) {
 		var valves []SupValve
-		h.DB.Where("plant_id = ? AND org_path LIKE ?", target.PlantID, sc.Org.Path+"%").Order("id").Find(&valves)
+		h.DB.Where("plant_id = ?", target.PlantID).Where("org_path LIKE ?", t27OrgPathPrefix(sc.Org.Path)).Order("id").Find(&valves)
 		for _, v := range valves {
 			valvesByPipe[v.PipeID] = append(valvesByPipe[v.PipeID], v)
 			valveByCode[v.Code] = v
@@ -92,7 +126,7 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 	dmas := []gin.H{}
 	if h.DB.Migrator().HasTable(&SupDma{}) && len(dmaIDs) > 0 {
 		var rows []SupDma
-		h.DB.Where("id IN ? AND plant_id = ? AND org_path LIKE ?", t27IDs(dmaIDs), target.PlantID, sc.Org.Path+"%").Order("id").Find(&rows)
+		h.DB.Where("id IN ? AND plant_id = ? AND org_path LIKE ?", t27IDs(dmaIDs), target.PlantID, t27OrgPathPrefix(sc.Org.Path)).Order("id").Find(&rows)
 		for _, d := range rows {
 			dmas = append(dmas, gin.H{"id": d.ID, "code": d.Code, "name": d.Name})
 			if d.Users > households {
@@ -102,7 +136,7 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 	}
 	if h.DB.Migrator().HasTable(&SupPumphouse{}) {
 		var rows []SupPumphouse
-		h.DB.Where("plant_id = ? AND org_path LIKE ?", target.PlantID, sc.Org.Path+"%").Find(&rows)
+		h.DB.Where("plant_id = ? AND org_path LIKE ?", target.PlantID, t27OrgPathPrefix(sc.Org.Path)).Find(&rows)
 		for _, p := range rows {
 			if t27NearPipe(p.Lng, p.Lat, target.PathJSON) {
 				households += p.Households
@@ -115,6 +149,36 @@ func (h *H) t27ValveIsolation(c *gin.Context) {
 		recommendation = "建议先关闭一级阀门并核验环网压力，必要时按备选阀门扩大关阀后实施双路转供。"
 	}
 	resp.OK(c, gin.H{"pipeId": target.ID, "primaryValves": primary, "expansionValves": expansion, "affectedPipeCount": affected, "affectedDmas": dmas, "estimatedHouseholds": households, "twoSupplyTransferFeasible": feasible, "recommendation": recommendation, "source": "graph_isolation_model"})
+}
+
+func t27VisiblePipes(db *gorm.DB, sc *mw.Scope) *gorm.DB {
+	return db.Where("plant_id IN ?", sc.PlantIDs).Where("org_path LIKE ?", t27OrgPathPrefix(sc.Org.Path))
+}
+
+func t27OrgPathPrefix(root string) string {
+	if !strings.HasSuffix(root, "/") {
+		root += "/"
+	}
+	return root + "%"
+}
+
+func t27OrgPathWithin(path, root string) bool {
+	if path == "" || root == "" {
+		return false
+	}
+	if !strings.HasSuffix(root, "/") {
+		root += "/"
+	}
+	return path == strings.TrimSuffix(root, "/") || strings.HasPrefix(path, root)
+}
+
+func t27RequestOrgMismatch(c *gin.Context, sc *mw.Scope) bool {
+	raw := strings.TrimSpace(c.GetHeader("X-Org-ID"))
+	if raw == "" {
+		return false
+	}
+	id, err := strconv.ParseUint(raw, 10, 32)
+	return err != nil || id == 0 || uint(id) != sc.Org.ID
 }
 
 func t27HasPlant(ids []uint, id uint) bool {

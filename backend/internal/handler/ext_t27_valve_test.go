@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	mw "swplatform/internal/middleware"
@@ -35,13 +36,21 @@ func t27TestDB(t *testing.T, migrate bool) *gorm.DB {
 }
 
 func t27Call(t *testing.T, db *gorm.DB, path string, scope *mw.Scope) (int, map[string]any) {
+	return t27CallHeaders(t, db, path, scope, nil)
+}
+
+func t27CallHeaders(t *testing.T, db *gorm.DB, path string, scope *mw.Scope, headers map[string]string) (int, map[string]any) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("sw.scope", scope); c.Next() })
 	r.GET("/api/t27/supply/valve-isolation", (&H{DB: db}).t27ValveIsolation)
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	r.ServeHTTP(w, req)
 	var body map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v: %s", err, w.Body.String())
@@ -50,7 +59,9 @@ func t27Call(t *testing.T, db *gorm.DB, path string, scope *mw.Scope) (int, map[
 	return w.Code, data
 }
 
-func t27Scope() *mw.Scope { return &mw.Scope{Org: model.Org{Path: "/1/2/"}, PlantIDs: []uint{1}} }
+func t27Scope() *mw.Scope {
+	return &mw.Scope{Org: model.Org{Base: model.Base{ID: 2}, Path: "/1/2/"}, PlantIDs: []uint{1}}
+}
 
 func TestT27ValveIsolationPrimaryMinimumCut(t *testing.T) {
 	db := t27TestDB(t, true)
@@ -127,5 +138,64 @@ func TestT27ValveIsolationCrossOrganizationDenied(t *testing.T) {
 	status, _ := t27Call(t, db, "/api/t27/supply/valve-isolation?pipeId=1", scope)
 	if status != http.StatusForbidden {
 		t.Fatalf("cross-organization status=%d, want 403", status)
+	}
+}
+
+func TestT27ValveIsolationParameterAliases(t *testing.T) {
+	db := t27TestDB(t, true)
+	pipe := SupPipe{SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/"}, Code: "P-1", FromNode: "A", ToNode: "B"}
+	if err := db.Create(&pipe).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"pipeId", "segmentId", "id", "targetId"} {
+		t.Run(key, func(t *testing.T) {
+			status, data := t27Call(t, db, "/api/t27/supply/valve-isolation?"+key+"=1", t27Scope())
+			if status != http.StatusOK || data["pipeId"] != float64(pipe.ID) {
+				t.Fatalf("status=%d data=%v", status, data)
+			}
+		})
+	}
+}
+
+func TestT27ValveIsolationDefaultsToFirstVisiblePipe(t *testing.T) {
+	db := t27TestDB(t, true)
+	foreign := SupPipe{SupOrgRef: SupOrgRef{PlantID: 2, OrgPath: "/1/3/"}, Code: "FOREIGN"}
+	sibling := SupPipe{SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/20/"}, Code: "SIBLING-PREFIX"}
+	visibleLater := SupPipe{Base: model.Base{ID: 7}, SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/"}, Code: "VISIBLE-7"}
+	visibleFirst := SupPipe{Base: model.Base{ID: 3}, SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: "/1/2/"}, Code: "VISIBLE-3"}
+	for _, p := range []SupPipe{foreign, sibling, visibleLater, visibleFirst} {
+		if err := db.Create(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, data := t27Call(t, db, "/api/t27/supply/valve-isolation", t27Scope())
+	if status != http.StatusOK || data["pipeId"] != float64(visibleFirst.ID) {
+		t.Fatalf("status=%d fallback data=%v", status, data)
+	}
+	if data["source"] != "graph_isolation_model" || data["primaryValves"] == nil || data["affectedPipeCount"] == nil {
+		t.Fatalf("missing contract fields: %v", data)
+	}
+}
+
+func TestT27ValveIsolationRejectsForeignPlantAndOrgHeader(t *testing.T) {
+	db := t27TestDB(t, true)
+	foreign := SupPipe{SupOrgRef: SupOrgRef{PlantID: 2, OrgPath: "/1/3/"}, Code: "FOREIGN"}
+	if err := db.Create(&foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		headers    map[string]string
+	}{
+		{name: "foreign pipe", path: "/api/t27/supply/valve-isolation?pipeId=" + strconv.FormatUint(uint64(foreign.ID), 10)},
+		{name: "foreign plant", path: "/api/t27/supply/valve-isolation?plantId=2"},
+		{name: "foreign org header", path: "/api/t27/supply/valve-isolation?pipeId=1", headers: map[string]string{"X-Org-ID": "99"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, _ := t27CallHeaders(t, db, tc.path, t27Scope(), tc.headers)
+			if status != http.StatusForbidden && status != http.StatusNotFound {
+				t.Fatalf("status=%d, want 403 or 404", status)
+			}
+		})
 	}
 }
