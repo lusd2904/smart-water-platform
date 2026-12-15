@@ -5,6 +5,7 @@ package handler
 // O04(断面按 GB 3838 目标类含 DO 达标)、O05(黑臭四指标分级)、O06(断面→排口→管段→户逐级溯源 + X39 水质指纹)。
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 	"math"
@@ -33,18 +34,21 @@ func init() {
 
 // DrOutfallMeta 排口排查整治阶段、责任主体、旱天流量与视频通道（O01/O02/O03）
 type DrOutfallMeta struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	PlantID      uint      `gorm:"index" json:"plantId"`
-	OutfallID    uint      `gorm:"uniqueIndex" json:"outfallId"`
-	Stage        string    `gorm:"size:16" json:"stage"` // pending|investigated|monitored|rectified|closed
-	Owner        string    `gorm:"size:32" json:"owner"`
-	DryFlowM3h   float64   `json:"dryFlowM3h"`
-	DryDurationH float64   `json:"dryDurationH"`
-	EstDailyM3   float64   `json:"estDailyM3"`
-	CameraCode   string    `gorm:"size:32" json:"cameraCode"`
-	CameraName   string    `gorm:"size:96" json:"cameraName"`
-	CameraOnline bool      `json:"cameraOnline"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	PlantID      uint       `gorm:"index" json:"plantId"`
+	OutfallID    uint       `gorm:"uniqueIndex" json:"outfallId"`
+	Stage        string     `gorm:"size:16" json:"stage"` // pending|investigated|monitored|rectified|closed
+	Owner        string     `gorm:"size:32" json:"owner"`
+	DryFlowM3h   float64    `json:"dryFlowM3h"`
+	DryDurationH float64    `json:"dryDurationH"`
+	EstDailyM3   float64    `json:"estDailyM3"`
+	CameraCode   string     `gorm:"size:32" json:"cameraCode"`
+	CameraName   string     `gorm:"size:96" json:"cameraName"`
+	CameraOnline bool       `json:"cameraOnline"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	Source       string     `gorm:"-" json:"source"`
+	IsDemo       bool       `gorm:"-" json:"isDemo"`
+	AsOf         *time.Time `gorm:"-" json:"asOf"`
 }
 
 func (DrOutfallMeta) TableName() string { return "dr_outfall_meta" }
@@ -187,11 +191,125 @@ func drOutfallAlarmCounts(dryOutfalls []model.Outfall, realIOT map[uint]bool) (r
 	for _, outfall := range dryOutfalls {
 		if realIOT[outfall.ID] {
 			realAlarmCount++
-		} else {
+		} else if outfall.DryFlow {
 			demoSampleCount++
 		}
 	}
 	return
+}
+
+type t29dr2LatestValue struct {
+	Value  float64
+	AsOf   time.Time
+	RecvTS time.Time
+}
+
+type t29dr2LatestRow struct {
+	TargetID  uint
+	PropCode  string
+	Value     sql.NullFloat64
+	DevTS     *time.Time
+	RecvTS    time.Time
+	SampleSec int
+}
+
+// t29dr2ReadLatest loads only fresh, normal MQTT values bound to the requested product.
+// Missing tables and query failures are treated as unavailable measurements.
+func (h *H) t29dr2ReadLatest(plantIDs, targetIDs []uint, target, kind, product string, properties []string, now time.Time) map[uint]map[string]t29dr2LatestValue {
+	out := map[uint]map[string]t29dr2LatestValue{}
+	if h == nil || h.DB == nil || len(plantIDs) == 0 || len(targetIDs) == 0 || len(properties) == 0 {
+		return out
+	}
+	for _, table := range []string{"monitor_points", "iot_bind", "iot_property", "iot_point_latest"} {
+		if !h.DB.Migrator().HasTable(table) {
+			return out
+		}
+	}
+	var rows []t29dr2LatestRow
+	err := h.DB.Raw(`SELECT mp.target_id AS target_id, ib.prop_code AS prop_code, l.value AS value,
+		l.dev_ts AS dev_ts, l.recv_ts AS recv_ts, ip.sample_sec AS sample_sec
+		FROM monitor_points mp
+		JOIN iot_bind ib ON ib.target = 'monitor' AND ib.target_id = mp.id AND ib.target_code = mp.code AND ib.product_key = ?
+		JOIN iot_property ip ON ip.product_key = ib.product_key AND ip.code = ib.prop_code
+		JOIN iot_point_latest l ON l.point_id = mp.id AND l.plant_id = mp.plant_id AND l.point_code = mp.code
+		WHERE mp.plant_id IN ? AND mp.target = ? AND mp.kind = ? AND mp.target_id IN ?
+		AND ib.prop_code IN ? AND l.q = 0 AND l.source = 'mqtt'`,
+		product, plantIDs, target, kind, targetIDs, properties).Scan(&rows).Error
+	if err != nil {
+		return out
+	}
+	for _, row := range rows {
+		if !row.Value.Valid || math.IsNaN(row.Value.Float64) || math.IsInf(row.Value.Float64, 0) || row.RecvTS.IsZero() || row.RecvTS.After(now) {
+			continue
+		}
+		freshness := 15 * time.Minute
+		if row.SampleSec > 0 && time.Duration(row.SampleSec)*3*time.Second > freshness {
+			freshness = time.Duration(row.SampleSec) * 3 * time.Second
+		}
+		if now.Sub(row.RecvTS) > freshness {
+			continue
+		}
+		asOf := row.RecvTS
+		if row.DevTS != nil && !row.DevTS.IsZero() {
+			asOf = *row.DevTS
+		}
+		if asOf.After(now) {
+			continue
+		}
+		if out[row.TargetID] == nil {
+			out[row.TargetID] = map[string]t29dr2LatestValue{}
+		}
+		old, exists := out[row.TargetID][row.PropCode]
+		if !exists || row.RecvTS.After(old.RecvTS) {
+			out[row.TargetID][row.PropCode] = t29dr2LatestValue{Value: row.Value.Float64, AsOf: asOf, RecvTS: row.RecvTS}
+		}
+	}
+	return out
+}
+
+func t29dr2SectionMeasurement(values map[string]t29dr2LatestValue) (cod, nh3, tp, doVal *float64, asOf *time.Time, complete bool) {
+	if value, ok := values["cod"]; ok {
+		v := value.Value
+		cod = &v
+	}
+	if value, ok := values["nh3"]; ok {
+		v := value.Value
+		nh3 = &v
+	}
+	if value, ok := values["tp"]; ok {
+		v := value.Value
+		tp = &v
+	}
+	if value, ok := values["do"]; ok {
+		v := value.Value
+		doVal = &v
+	}
+	complete = cod != nil && nh3 != nil && tp != nil && doVal != nil
+	if complete {
+		earliest := values["cod"].AsOf
+		for _, property := range []string{"nh3", "tp", "do"} {
+			if values[property].AsOf.Before(earliest) {
+				earliest = values[property].AsOf
+			}
+		}
+		asOf = &earliest
+	}
+	return
+}
+
+func t29dr2MeasurementField(values map[string]t29dr2LatestValue, property string) gin.H {
+	measurement, ok := values[property]
+	if !ok {
+		return gin.H{"value": nil, "source": "missing", "isDemo": false, "asOf": nil}
+	}
+	return gin.H{"value": measurement.Value, "source": "measured", "isDemo": false, "asOf": measurement.AsOf}
+}
+
+func t29dr2ReachRate(reach, measured int) any {
+	if measured == 0 {
+		return nil
+	}
+	return drRound2(float64(reach) / float64(measured) * 100)
 }
 
 // ---------- 迁移与幂等种子 ----------
@@ -373,22 +491,15 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 	dryItems := []gin.H{}
 	var dryEstTotal, totalDailyM3 float64
 	var camBound, camOnline int
+	outfallIDsInScope := outfallIDs(outs)
+	now := time.Now()
+	measuredOutfalls := h.t29dr2ReadLatest(ids, outfallIDsInScope, "outfall", "flow", "outfall_monitor", []string{"flow"}, now)
 	realIOT := map[uint]bool{}
-	if h.DB.Migrator().HasTable("iot_bind") {
-		var hits []struct{ OutfallID uint }
-		h.DB.Raw(`SELECT DISTINCT mp.target_id AS outfall_id FROM monitor_points mp JOIN iot_bind ib ON ib.target='monitor' AND ib.target_id=mp.id JOIN monitor_readings mr ON mr.point_id=mp.id WHERE mp.target='outfall' AND mp.kind='flow' AND mp.target_id IN ? AND mr.ts >= ? AND mr.value > 0`, outfallIDs(outs), time.Now().Add(-30*time.Minute)).Scan(&hits)
-		for _, hit := range hits {
-			realIOT[hit.OutfallID] = true
+	for outfallID, values := range measuredOutfalls {
+		if flow, ok := values["flow"]; ok && flow.Value > 0 {
+			realIOT[outfallID] = true
 		}
 	}
-	dryOutfalls := make([]model.Outfall, 0)
-	for _, outfall := range outs {
-		if outfall.DryFlow {
-			dryOutfalls = append(dryOutfalls, outfall)
-		}
-	}
-	realAlarmCount, demoSampleCount := drOutfallAlarmCounts(dryOutfalls, realIOT)
-
 	// 查当前 24h 累计雨量判断今日是否旱天（<1.0mm）
 	keys, rain, _, rainQuality := h.drRainHourlyQuality(ids, 24)
 	var rain24h float64
@@ -396,6 +507,17 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 		rain24h += rain[k]
 	}
 	isDryDay := rain24h < 1.0
+	realAlarmCount, demoSampleCount := 0, 0
+	if rainQuality.Source == "iot" && !rainQuality.Stale && isDryDay {
+		realAlarmCount, demoSampleCount = drOutfallAlarmCounts(outs, realIOT)
+	} else {
+		// Seed rainfall cannot establish a dry-day alarm condition.
+		for _, outfall := range outs {
+			if outfall.DryFlow {
+				demoSampleCount++
+			}
+		}
+	}
 
 	for _, o := range outs {
 		m := metaMap[o.ID]
@@ -427,19 +549,26 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 				camOnline++
 			}
 		}
-		if o.DryFlow {
-			source := "seed"
-			if realIOT[o.ID] {
-				source = "iot"
+		if o.DryFlow || realIOT[o.ID] {
+			flowMeasurement, measured := measuredOutfalls[o.ID]["flow"]
+			source, isDemo := "estimated", true
+			var flowValue, flowAsOf any
+			if measured {
+				source, isDemo = "estimated", true
+				flowValue, flowAsOf = flowMeasurement.Value, flowMeasurement.AsOf
+			} else {
+				flowValue = nil
+				flowAsOf = nil
+				dryEstTotal += m.EstDailyM3
 			}
-			dryEstTotal += m.EstDailyM3
 			if len(dryItems) < 50 {
 				dryItems = append(dryItems, gin.H{
 					"id": o.ID, "code": o.Code, "kind": o.Kind, "river": o.River, "diameter": o.Diameter,
 					"lng": o.Lng, "lat": o.Lat, "status": o.Status, "dryFlow": o.DryFlow, "stage": m.Stage, "owner": m.Owner,
 					"dryFlowM3h": m.DryFlowM3h, "dryDurationH": m.DryDurationH, "estDailyM3": m.EstDailyM3,
 					"cameraCode": m.CameraCode, "cameraOnline": m.CameraOnline,
-					"source": source, "isDemo": source != "iot", "asOf": m.UpdatedAt, "valid": source == "iot", "quality": gin.H{"status": source},
+					"source": source, "isDemo": isDemo, "asOf": m.UpdatedAt, "valid": false, "quality": gin.H{"status": source},
+					"flow": gin.H{"value": flowValue, "source": map[bool]string{true: "measured", false: "missing"}[measured], "isDemo": false, "asOf": flowAsOf, "valid": measured},
 				})
 			}
 		}
@@ -463,47 +592,51 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 	for _, s := range secs {
 		sids = append(sids, s.ID)
 	}
-	lastRead := map[uint]DrRiverReading{}
-	if len(sids) > 0 {
-		var ts []time.Time
-		h.DB.Model(&DrRiverReading{}).Where("section_id IN ?", sids).Order("ts desc").Limit(1).Pluck("ts", &ts)
-		if len(ts) > 0 {
-			var rs []DrRiverReading
-			h.DB.Where("section_id IN ? AND ts = ?", sids, ts[0]).Find(&rs)
-			for _, r := range rs {
-				lastRead[r.SectionID] = r
-			}
-		}
-	}
+	sectionValues := h.t29dr2ReadLatest(ids, sids, "river", "quality", "river_section", []string{"cod", "nh3", "tp", "do"}, now)
 	names := h.plantNames(ids)
 	secList := make([]gin.H, 0, len(secs))
-	secReach := 0
-	byTarget := map[string][2]int{} // total, reach
+	secReach, measuredSections, unmeasuredSections := 0, 0, 0
+	var sectionsAsOf *time.Time
+	byTarget := map[string][3]int{} // total, measured, reach
 	for _, s := range secs {
-		rd := lastRead[s.ID]
-		cls, reach, over := drWaterClassGB3838(s.Target, rd.COD, rd.NH3, rd.TP, rd.DO)
-		if reach {
+		cod, nh3, tp, doVal, asOf, measured := t29dr2SectionMeasurement(sectionValues[s.ID])
+		var cls, className, reach, over any
+		var reachValue bool
+		if measured {
+			clsValue, reaches, overFactors := drWaterClassGB3838(s.Target, *cod, *nh3, *tp, *doVal)
+			cls, className, reach, over = clsValue, drClassName[clsValue], reaches, overFactors
+			reachValue = reaches
 			secReach++
+			measuredSections++
+			if sectionsAsOf == nil || asOf.Before(*sectionsAsOf) {
+				sectionsAsOf = asOf
+			}
+		} else {
+			over = []string{}
+			unmeasuredSections++
 		}
 		tn := drClassName[s.Target]
 		bt := byTarget[tn]
 		bt[0]++
-		if reach {
+		if measured {
 			bt[1]++
+		}
+		if measured && reachValue {
+			bt[2]++
 		}
 		byTarget[tn] = bt
 		secList = append(secList, gin.H{
 			"id": s.ID, "code": s.Code, "river": s.River, "name": s.Name, "plant": names[s.PlantID],
 			"lng": s.Lng, "lat": s.Lat, "target": s.Target, "targetName": tn,
 			"targetLimits": drGB3838Limits(s.Target),
-			"cls":          cls, "className": drClassName[cls], "reach": reach, "overFactors": over,
-			"cod": rd.COD, "nh3": rd.NH3, "tp": rd.TP, "do": rd.DO, "ts": rd.TS,
-			"source": "seed", "isDemo": true, "asOf": rd.TS, "valid": false,
+			"cls":          cls, "className": className, "reach": reach, "overFactors": over,
+			"cod": cod, "nh3": nh3, "tp": tp, "do": doVal, "ts": asOf,
+			"source": map[bool]string{true: "measured", false: "missing"}[measured], "isDemo": false, "asOf": asOf, "valid": measured,
 		})
 	}
 	targetBreakdown := []gin.H{}
 	for k, v := range byTarget {
-		targetBreakdown = append(targetBreakdown, gin.H{"target": k, "total": v[0], "reach": v[1]})
+		targetBreakdown = append(targetBreakdown, gin.H{"target": k, "total": v[0], "measured": v[1], "unmeasured": v[0] - v[1], "reach": v[2]})
 	}
 
 	// 3) O05 黑臭四指标清单
@@ -550,12 +683,18 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 			"source":       "seed", "isDemo": true, "asOf": time.Now(), "valid": false,
 		},
 		"sections": gin.H{
-			"standard":  "GB 3838-2002（按断面目标类同时判定 DO、COD、氨氮、总磷四项）",
-			"total":     len(secList),
-			"reach":     secReach,
-			"reachRate": drRound2(float64(secReach) / math.Max(1, float64(len(secList))) * 100),
-			"byTarget":  targetBreakdown,
-			"list":      secList,
+			"standard":   "GB 3838-2002（按断面目标类同时判定 DO、COD、氨氮、总磷四项）",
+			"total":      len(secList),
+			"measured":   measuredSections,
+			"unmeasured": unmeasuredSections,
+			"reach":      secReach,
+			"reachRate":  t29dr2ReachRate(secReach, measuredSections),
+			"source":     map[bool]string{true: "measured", false: "missing"}[measuredSections > 0],
+			"isDemo":     false,
+			"asOf":       sectionsAsOf,
+			"valid":      measuredSections > 0,
+			"byTarget":   targetBreakdown,
+			"list":       secList,
 		},
 		"blackOdor": gin.H{
 			"standard": "住建部《城市黑臭水体整治工作指南》(2015)：透明度/DO/ORP/氨氮四指标",
@@ -581,6 +720,11 @@ func (h *H) drOutfallDetail(c *gin.Context) {
 	}
 	var meta DrOutfallMeta
 	h.DB.Where("outfall_id = ?", of.ID).First(&meta)
+	if meta.ID > 0 {
+		meta.Source = "seed"
+		meta.IsDemo = true
+		meta.AsOf = &meta.UpdatedAt
+	}
 	var pts []model.MonitorPoint
 	h.DB.Where("plant_id IN ? AND target = ? AND target_id = ?", ids, "outfall", of.ID).Find(&pts)
 	stageNames := map[string]string{"pending": "待排查", "investigated": "已排查", "monitored": "已监测", "rectified": "已整治", "closed": "已销号"}
@@ -605,9 +749,17 @@ func (h *H) drRiverSectionTrace(c *gin.Context) {
 		resp.Fail(c, 404, "断面不存在")
 		return
 	}
-	var lastR DrRiverReading
-	h.DB.Where("section_id = ?", sec.ID).Order("ts desc").First(&lastR)
-	cls, reach, over := drWaterClassGB3838(sec.Target, lastR.COD, lastR.NH3, lastR.TP, lastR.DO)
+	now := time.Now()
+	sectionValues := h.t29dr2ReadLatest(ids, []uint{sec.ID}, "river", "quality", "river_section", []string{"cod", "nh3", "tp", "do"}, now)[sec.ID]
+	cod, nh3, tp, doVal, sectionAsOf, sectionMeasured := t29dr2SectionMeasurement(sectionValues)
+	var className, reach any
+	var over []string
+	if sectionMeasured {
+		classValue, reaches, overFactors := drWaterClassGB3838(sec.Target, *cod, *nh3, *tp, *doVal)
+		className, reach, over = drClassName[classValue], reaches, overFactors
+	} else {
+		over = []string{}
+	}
 
 	// 1) 寻找同河道排口（优先同厂且同河道，其次权限范围内同河道，按晴天出流/距离排序）
 	var outs []model.Outfall
@@ -624,9 +776,6 @@ func (h *H) drRiverSectionTrace(c *gin.Context) {
 	for _, o := range outs {
 		d := drHaversineM(sec.Lng, sec.Lat, o.Lng, o.Lat)
 		sc := 100000.0 / (d + 100.0)
-		if o.DryFlow {
-			sc += 500
-		}
 		if o.Kind == "cso" {
 			sc += 250
 		}
@@ -646,6 +795,7 @@ func (h *H) drRiverSectionTrace(c *gin.Context) {
 			"id": co.Outfall.ID, "code": co.Outfall.Code, "kind": co.Outfall.Kind,
 			"dryFlow": co.Outfall.DryFlow, "status": co.Outfall.Status,
 			"lng": co.Outfall.Lng, "lat": co.Outfall.Lat, "distM": drRound2(co.DistM),
+			"source": "seed", "isDemo": true, "asOf": nil,
 		})
 	}
 
@@ -731,31 +881,25 @@ func (h *H) drRiverSectionTrace(c *gin.Context) {
 		}
 	}
 
-	// 3) 水质指纹匹配（X39）：沿排口所在片区找管网水质节点向量与指纹库匹配
-	var fps []DrWaterFingerprint
-	h.DB.Order("id").Find(&fps)
+	// 3) 水质指纹尚无独立实测输入，保留旧字段为空。
 	var fpMatches []drFingerprintMatch
-	if len(fps) > 0 {
-		fpMatches = drMatchFingerprints(drWaterVec{
-			COD: lastR.COD * 8.5, NH3: lastR.NH3 * 12, Conductivity: 1350,
-			PH: 6.9, Turbidity: 140, ORP: -55, TP: lastR.TP * 9, TN: lastR.NH3 * 15,
-		}, fps)
-	}
 
 	// 四级沿程剖面（户 → 管段 → 排口 → 断面）
 	profile := []gin.H{
-		{"stage": "household", "label": "重点排水户汇水", "count": hhTotal, "cod": drRound2(lastR.COD * 7.5), "nh3": drRound2(lastR.NH3 * 9.0)},
-		{"stage": "pipe", "label": "上游管网输送", "count": segCount, "cod": drRound2(lastR.COD * 4.2), "nh3": drRound2(lastR.NH3 * 5.2)},
-		{"stage": "outfall", "label": "入河排口 " + mainOutfall.Code, "count": len(outList), "cod": drRound2(lastR.COD * 1.9), "nh3": drRound2(lastR.NH3 * 2.1)},
-		{"stage": "section", "label": "考核断面 " + sec.Name, "count": 1, "cod": lastR.COD, "nh3": lastR.NH3},
+		{"stage": "household", "label": "重点排水户汇水", "count": hhTotal, "cod": nil, "nh3": nil, "source": "missing", "isDemo": false, "asOf": nil},
+		{"stage": "pipe", "label": "上游管网输送", "count": segCount, "cod": nil, "nh3": nil, "source": "missing", "isDemo": false, "asOf": nil},
+		{"stage": "outfall", "label": "入河排口 " + mainOutfall.Code, "count": len(outList), "cod": nil, "nh3": nil, "source": "missing", "isDemo": false, "asOf": nil},
+		{"stage": "section", "label": "考核断面 " + sec.Name, "count": 1, "cod": cod, "nh3": nh3, "source": map[bool]string{true: "measured", false: "missing"}[sectionMeasured], "isDemo": false, "asOf": sectionAsOf},
 	}
 
 	resp.OK(c, gin.H{
 		"section": gin.H{
 			"id": sec.ID, "code": sec.Code, "name": sec.Name, "river": sec.River,
 			"lng": sec.Lng, "lat": sec.Lat, "target": drClassName[sec.Target],
-			"className": drClassName[cls], "reach": reach, "overFactors": over,
-			"cod": lastR.COD, "nh3": lastR.NH3, "tp": lastR.TP, "do": lastR.DO,
+			"className": className, "reach": reach, "overFactors": over,
+			"cod": cod, "nh3": nh3, "tp": tp, "do": doVal,
+			"measurements": gin.H{"cod": t29dr2MeasurementField(sectionValues, "cod"), "nh3": t29dr2MeasurementField(sectionValues, "nh3"), "tp": t29dr2MeasurementField(sectionValues, "tp"), "do": t29dr2MeasurementField(sectionValues, "do")},
+			"source":       map[bool]string{true: "measured", false: "missing"}[sectionMeasured], "isDemo": false, "asOf": sectionAsOf, "valid": sectionMeasured,
 		},
 		"outfalls":           outList,
 		"primaryOutfall":     mainOutfall,
@@ -768,5 +912,8 @@ func (h *H) drRiverSectionTrace(c *gin.Context) {
 		"suspects":           hhSuspects,
 		"profile":            profile,
 		"fingerprintMatches": fpMatches,
+		"fingerprintSource":  "missing",
+		"fingerprintIsDemo":  false,
+		"fingerprintAsOf":    nil,
 	})
 }
