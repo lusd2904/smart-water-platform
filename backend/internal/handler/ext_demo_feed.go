@@ -1,9 +1,6 @@
-// 演示数据续写（T23）：本地演示库的小时级时序只生成到种子运行时刻，之后无人写入，
-// 驾驶舱 24h 曲线、「今日」电耗药耗、设备与管网监测随时间推移全部变空。
-// 开启 SW_DEMO_FEED=true 且库为本地 Docker MySQL 时：启动后先把各时序表补到当前整点，之后每 5 分钟检查一次；
-// 新数据使用有界日扰动的比值，抵消前一天扰动，保留日内形态且避免随机游走。
-// 时间全部按库内墙钟（NOW() / MAX(ts) 字符串）计算，不依赖 DSN 的 loc 设置。
-// 默认关闭；生产 / 云上库不要开启（DSN 不是本地库时自动跳过）。不改 seed、model、handler.go。
+// 演示数据续写已停用（T29-I1）：种子数据保持一次性生成，启动时不再向时序表补写或定时续写。
+// 下方续写计算函数仅为既有测试保留，不由服务启动路径调用。
+// IoT 时序保留策略独立运行；不改 seed、model、handler.go。
 package handler
 
 import (
@@ -35,41 +32,25 @@ var demoFeedTables = []demoFeedTable{
 
 const demoFeedLayout = "2006-01-02 15:04:05"
 
+// t29i1DemoQuality 使用维护质量位，防止演示补写被 q=0 的实时查询接受。
+const t29i1DemoQuality = 5
+
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
-		demoEnabled := os.Getenv("SW_DEMO_FEED") == "true"
-		if !demoEnabled && !iotRetentionEnabled() {
+		if !iotRetentionEnabled() {
 			return
 		}
 		if os.Getenv("SW_DB_DRIVER") != "mysql" || !demoFeedLocalDB(os.Getenv("SW_DSN")) {
-			fmt.Println("demo feed / IoT retention: 不是本地 Docker MySQL，已跳过")
+			fmt.Println("IoT retention: 不是本地 Docker MySQL，已跳过")
 			return
 		}
 		go func() {
 			time.Sleep(15 * time.Second) // 等其余 ext 模块建表、补数完成
-			if demoEnabled && iotEnabled() {
-				// 物联网开启：等 iot_bind 种子就绪，已绑定的点位改由 MQTT 实时写入，续写跳过
-				select {
-				case <-iotReady:
-				case <-time.After(2 * time.Minute):
-					fmt.Println("demo feed: 等待物联网种子超时，按当前 iot_bind 过滤")
-				}
-				if mon, dev, met, err := IotDemoSkipCounts(h.DB); err == nil {
-					fmt.Printf("demo feed: 物联网已开启，跳过监测点 %d 个、设备读数 %d 项、厂级指标 %d 项\n", mon, dev, met)
-				} else {
-					fmt.Println("demo feed: 统计物联网绑定失败:", err)
-				}
-			}
-			if demoEnabled {
-				h.demoFeed()
-			}
 			h.iotRetentionPruneFromDBClock()
+			// 此定时器只保留 IoT 历史清理，不再补写任何演示读数。
 			t := time.NewTicker(5 * time.Minute)
 			defer t.Stop()
 			for range t.C {
-				if demoEnabled {
-					h.demoFeed()
-				}
 				h.iotRetentionPruneFromDBClock()
 			}
 		}()
@@ -89,39 +70,18 @@ func demoFeedLocalDB(dsn string) bool {
 	return false
 }
 
+// demoFeed 保留已有调用签名，但停用补写；SW_DEMO_FEED=true 也不会重新开启。
 func (h *H) demoFeed() {
-	var nowS string
-	clock := "SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:00:00')"
-	if h.DB.Dialector.Name() == "sqlite" {
-		clock = "SELECT strftime('%Y-%m-%d %H:00:00', 'now')"
-	}
-	if err := h.DB.Raw(clock).Row().Scan(&nowS); err != nil {
-		fmt.Println("demo feed now:", err)
-		return
-	}
-	now, err := time.Parse(demoFeedLayout, nowS)
-	if err != nil {
-		fmt.Println("demo feed now:", err)
-		return
-	}
-	for _, t := range demoFeedTables {
-		n, err := h.demoFeedOne(t, now)
-		if err != nil {
-			fmt.Println("demo feed", t.name+":", err)
-			continue
-		}
-		if n > 0 {
-			fmt.Printf("demo feed %s: +%d rows\n", t.name, n)
-		}
-	}
-	if _, err := h.demoFeedPrune(now); err != nil {
-		fmt.Println("demo feed 清理:", err)
-	}
+	fmt.Println("demo feed: 演示续写已停用，保留一次性种子")
 }
 
 // demoFeedOne 每轮把源窗口 (last-24h, min(last, now-24h)] 整体平移 +1 天写回，
+// 仅供既有离线测试；防御性保留的低层写入会明确标为 demo_feed、q=5。
 // 新行落在 (last, now] 内，不重复也不写到未来；缺口超过 24h 时循环多轮。返回新增行数。
 func (h *H) demoFeedOne(t demoFeedTable, now time.Time) (int64, error) {
+	if err := h.t29i1EnsureDemoProvenance(t); err != nil {
+		return 0, err
+	}
 	if err := h.demoFeedEnsureIndex(t); err != nil {
 		return 0, err
 	}
@@ -196,8 +156,8 @@ func demoFeedSQL(t demoFeedTable, dialect string, iot bool) string {
 		vals[i] = fmt.Sprintf("%s(0, %s)", lo, v)
 	}
 	keys := strings.Join(t.keys, ", ")
-	q := fmt.Sprintf("INSERT INTO %s (%s, ts, %s) SELECT %s, %s, %s FROM %s WHERE ts > ? AND ts <= ?",
-		t.name, keys, strings.Join(t.nums, ", "), keys, next, strings.Join(vals, ", "), t.name)
+	q := fmt.Sprintf("INSERT INTO %s (%s, ts, %s, q, source) SELECT %s, %s, %s, %d, 'demo_feed' FROM %s WHERE ts > ? AND ts <= ?",
+		t.name, keys, strings.Join(t.nums, ", "), keys, next, strings.Join(vals, ", "), t29i1DemoQuality, t.name)
 	if dialect == "sqlite" {
 		q = strings.Replace(q, "ts > ? AND ts <= ?", "ts >= ? AND ts < ?", 1)
 	}
@@ -205,6 +165,23 @@ func demoFeedSQL(t demoFeedTable, dialect string, iot bool) string {
 		q += demoFeedIotFilter[t.name]
 	}
 	return q
+}
+
+// t29i1EnsureDemoProvenance 只在显式调用低层补写函数时补齐来源列；服务启动不执行。
+// 旧表没有质量位时按缺测迁移，已有 q 列和旧读数不改写。迁移失败就拒绝补写。
+func (h *H) t29i1EnsureDemoProvenance(t demoFeedTable) error {
+	for _, column := range []struct{ name, definition string }{
+		{"q", "TINYINT NOT NULL DEFAULT 1"},
+		{"source", "VARCHAR(16) NOT NULL DEFAULT 'seed'"},
+	} {
+		if h.DB.Migrator().HasColumn(t.name, column.name) {
+			continue
+		}
+		if err := h.DB.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", t.name, column.name, column.definition)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // demoFeedEnsureIndex 原模型只有维度在前的联合索引，不能支持跨维度时间窗口。
