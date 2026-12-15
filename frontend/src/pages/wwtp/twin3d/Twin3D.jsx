@@ -66,30 +66,34 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   useEffect(() => {
     if (!hostRef.current || !units?.length) return
     setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null); setBld(null)
-    const w = new TwinWorld(hostRef.current, {
-      plant, units,
-      onEvent: (ev, a) => {
-        if (ev === 'progress') setProg(a)
-        else if (ev === 'cut') setOpt(o => ({ ...o, cut: !!a }))
-        else if (ev === 'ready') setReady(a)
-        else if (ev === 'select') { setSel(a); setEquip(null); setDevQ('all') }
-        else if (ev === 'equip') setEquip(a)
-        else if (ev === 'hover') setHover(a)
-        else if (ev === 'patrol') setPatrol(a)
-        else if (ev === 'view') setView(a)
-        else if (ev === 'camera') setCam(a)
-        else if (ev === 'camHover') setCamHover(a)
-        else if (ev === 'explode') setBld(a)
-        else if (ev === 'blank') { w.selectUnit(null); }
-      },
-    })
-    worldRef.current = w
-    if (introActiveRef.current) {
-      w._introRunning = w.running; w.running = false
-      cancelAnimationFrame(w._raf); clearTimeout(w._timer)
-    }
-    w.build().catch(e => { console.error(e); setErr(e.message || String(e)) })
-    return () => { w.dispose(); worldRef.current = null }
+    let w, alive = true
+    try {
+      w = new TwinWorld(hostRef.current, {
+        plant, units,
+        onEvent: (ev, a) => {
+          if (!alive) return
+          if (ev === 'progress') setProg(a)
+          else if (ev === 'cut') setOpt(o => ({ ...o, cut: !!a }))
+          else if (ev === 'ready') setReady(a)
+          else if (ev === 'select') { setSel(a); setEquip(null); setDevQ('all') }
+          else if (ev === 'equip') setEquip(a)
+          else if (ev === 'hover') setHover(a)
+          else if (ev === 'patrol') setPatrol(a)
+          else if (ev === 'view') setView(a)
+          else if (ev === 'camera') setCam(a)
+          else if (ev === 'camHover') setCamHover(a)
+          else if (ev === 'explode') setBld(a)
+          else if (ev === 'blank') { w.selectUnit(null); }
+        },
+      })
+      worldRef.current = w
+      if (introActiveRef.current) {
+        w._introRunning = w.running; w.running = false
+        cancelAnimationFrame(w._raf); clearTimeout(w._timer)
+      }
+      w.build().catch(e => { if (alive) { console.error(e); setReady(null); setErr(e.message || String(e)) } })
+    } catch (e) { setErr(e.message || String(e)) }
+    return () => { alive = false; w?.dispose(); worldRef.current = null }
   }, [plant?.id, unitKey])
   // T23 去顶：场景重建后按工具栏开关恢复
   useEffect(() => { if (ready) worldRef.current?.setCutAll(opt.cut) }, [ready])
@@ -128,12 +132,13 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     if (!w.focusEquipByDevice(d.id)) setEquip({ key: 'dev' + d.id, category: d.category, unitId: sel, device: d, noModel: true })
   }
 
-  return <div className="t3-stage" >
+
+  return <div className={'t3-stage' + (err ? ' has-error' : '')} >
     <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
-    {err && <div className="t3-loading err">三维场景初始化失败：{err}<br /><small>可切换“二维流程”查看</small></div>}
+    {err && <div className="t3-loading err" role="status"><div>三维场景初始化失败：{err}</div><small>可使用场景介绍；也可点击页面右上角“二维流程”</small></div>}
 
-    <div className="t3-bar">
+    <div className="t3-bar" role="toolbar" aria-label="三维场景工具条（可横向滚动）" tabIndex={0}>
       <SceneIntroButton scene="wwtp" />
       {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
       <i className="sep" />

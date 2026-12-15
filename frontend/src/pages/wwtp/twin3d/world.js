@@ -66,7 +66,7 @@ export class TwinWorld {
     sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05
     scene.add(sun, sun.target)
     const fill = new THREE.DirectionalLight(P.fill, LOOK.fill); fill.position.set(-200, 160, -120); scene.add(fill)
-    this.labels = new LabelLayer()
+    this.labels = new LabelLayer(() => this.markActive())
     this.host.appendChild(r.domElement); this.host.appendChild(this.labels.el)
     this.raycaster = new THREE.Raycaster()
     if (!this.lowGpu) this.initBloom()
@@ -328,7 +328,7 @@ export class TwinWorld {
       const main = list.filter(it => !it.aux); if (!main.length) continue
       const anchor = new THREE.Vector3(); main.forEach(it => anchor.add(new THREE.Vector3(it.x, 0, it.z))); anchor.multiplyScalar(1 / main.length)
       anchor.y = Math.max(...main.map(it => it.h)) + 2
-      const it = this.labels.add({ id: 'u' + unitId, anchor, priority: 5, cls: 't3-lb-unit', onClick: () => this.selectUnit(unitId, { fly: true }) })
+      const it = this.labels.add({ id: 'u' + unitId, anchor, priority: 5, cls: 't3-lb-unit is-compact', avoid: main.map(item => item.box), onClick: () => this.selectUnit(unitId, { fly: true }) })
       this.unitLabels.set(unitId, it); this.refreshLabel(unitId)
     }
     this.auxLabels = this.items.filter(it => it.aux).map(it => {
@@ -373,7 +373,7 @@ export class TwinWorld {
     const st = it.status || 'run', flt = s?.status?.fault || 0
     const name = it.unit?.name || it.name
     const dev = s ? `<span class="dv">设备 ${s.total} · 健康 ${(+s.avgHealth).toFixed(1)}</span>` : ''
-    this.labels.setHtml(lb, `<div class="l1"><i class="dot st-${st}"></i><b>${name}</b>${flt ? `<span class="flt">故障 ${flt}</span>` : ''}</div><div class="l2">${this.keyValue(unitId)}${dev}</div>`)
+    this.labels.setHtml(lb, `<div class="l1"><i class="dot st-${st}"></i><b>${name}</b><span class="flt${flt ? '' : ' is-clear'}">故障 ${flt}</span></div><div class="l2"><span>${this.keyValue(unitId)}</span>${dev}</div>`)
     lb.wrap.classList.toggle('is-sel', this.selected === unitId)
     lb.wrap.classList.toggle('is-alarm', st === 'fault')
     lb.wrap.classList.toggle('is-patrol', this.patrolUnit === unitId)
@@ -981,7 +981,7 @@ export class TwinWorld {
     const hov = this.hovered?.unitId
     for (const [uid, lb] of this.unitLabels) {
       const st = this.byUnit.get(uid)?.[0]?.status
-      const focus = uid === hov || uid === this.selected || uid === this.patrolUnit
+      const focus = lb.hovered || uid === hov || uid === this.selected || uid === this.patrolUnit
       this.labels.setClass(lb, 'is-compact', compact && !focus)
       lb.boost = focus ? 8 : st === 'fault' ? 2 : 0
     }
@@ -989,6 +989,10 @@ export class TwinWorld {
   getBlockers() {
     const now = performance.now(); if (this._blk && now - this._blkT < 300) return this._blk
     const out = [], sel = this.host.dataset.blockers
+    // 与 twin.css 的标签裁剪区一致，避免候选位置落到不可见的 HUD 区域。
+    if (this.host.closest('.tw-bg') && this.size) {
+      out.push({ x: 0, y: 0, w: this.size.w, h: 176 }, { x: 0, y: this.size.h - 140, w: this.size.w, h: 140 })
+    }
     if (sel) {
       const r0 = this.host.getBoundingClientRect(), sc = r0.width / (this.host.clientWidth || 1)
       const root = this.host.parentElement || this.host
