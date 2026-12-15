@@ -21,6 +21,7 @@ import {
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 
 const DmaLeak3D = lazy(() => import('./dma3d/DmaLeak3D'))
+const HglProfileCard = lazy(() => import('./HglProfileCard'))
 const EMPTY_PIPE_LIST = Object.freeze([])
 
 export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue', '已确认'], repairing: ['orange', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
@@ -74,6 +75,7 @@ export default function Leak() {
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
   const [pipeSel, setPipeSel] = useState(null)
+  const [profileTarget, setProfileTarget] = useState(null)
   const [lchart, setLchart] = useState('waterfall') // waterfall | flow | day
   const [rtab, setRtab] = useState('rank') // rank | tree
   const [st, setSt] = useState('open')
@@ -91,13 +93,19 @@ export default function Leak() {
   }, [nd?.pipes, cur?.id])
   const det = useApi(() => cur ? supApi.dma(cur.id) : Promise.resolve(null), [cur?.id, ver])
   const orders = useApi(() => supApi.leakOrders({ page: 1, size: 6, status: st }), [st, ver])
-  const burst = useApi(() => supApi.burstAnalysis(pipeSel), [pipeSel])
+  const burstQuery = useApi(() => supApi.burstAnalysis(pipeSel), [pipeSel])
+  const burst = { ...burstQuery, data: pipeSel != null && String(burstQuery.data?.pipe?.id) !== String(pipeSel) ? null : burstQuery.data }
 
   const dt = det.data
   const open = (d?.orderStatus || []).filter(x => ['pending', 'confirmed', 'repairing'].includes(x.k)).reduce((a, b) => a + b.n, 0)
-  const pick = id => { setSel(id); setPop(true) }
+  const pick = id => { setSel(id); setPop(true); const dma = cjjDmas.find(x => String(x.id) === String(id)); if (dma) setProfileTarget({ dmaId: id, name: dma.name }) }
   const pickRef = useRef(pick); pickRef.current = pick
-  const pickPipeRef = useRef(id => { setPipeSel(id); setView('network') }); pickPipeRef.current = id => { setPipeSel(id); setView('network') }
+  const pickPipe = id => {
+    setPipeSel(id)
+    setProfileTarget({ pipeId: id, name: (nd?.pipes || []).find(p => String(p.id) === String(id))?.name })
+    setView('network')
+  }
+  const pickPipeRef = useRef(pickPipe); pickPipeRef.current = pickPipe
 
   const create = () => {
     const s = dt?.ai?.suggest
@@ -194,6 +202,10 @@ export default function Leak() {
   </HudKpis>
 
   const bd = burst.data
+  const burstDmaIds = new Set([
+    ...(bd?.affectedDmaIds || []), ...(bd?.affectedDMAIds || []), ...(bd?.affectedDmas || []).map(x => x?.id ?? x?.dmaId ?? x),
+    ...(nd?.pipes || []).filter(p => (bd?.affectedPipeIds || []).some(id => String(id) === String(p.id)) || String(p.id) === String(bd?.pipe?.id)).map(p => p.dmaId),
+  ].filter(x => x != null).map(String))
   const left = view === 'cjj92' ? <>
     <HudPanel title={lchart === 'waterfall' ? 'CJJ 92 水平衡瀑布图(S11/X03)' : lchart === 'flow' ? `${cur?.name || ''} · 48h流量与合法扣减` : '近 30 日产销差 / MNF'}
       icon="chart" flex={1.15} bodyStyle={{ padding: '6px 8px' }}
@@ -224,8 +236,9 @@ export default function Leak() {
           <b>{bd.pipe?.name || '请选择管段'} (DN{bd.pipe?.diameter})</b>
           <HudTag c={bd.needExpand ? 'red' : 'orange'}>{bd.needExpand ? '需扩大关阀' : '一级关阀可控'}</HudTag>
         </div>
-        <HudKv cols={3} items={[
+        <HudKv cols={4} items={[
           { k: '影响户数', v: bd.impactHouseholds, unit: '户', n: 0, color: SUP_C.danger },
+          { k: '波及 DMA', v: burstDmaIds.size, unit: '个', n: 0, color: SUP_C.warn },
           { k: '受影响管段', v: (bd.affectedPipeIds || []).length, unit: '段', n: 0 },
           { k: '预计抢修', v: bd.estRepairHours, unit: 'h', n: 1 },
         ]} />
@@ -234,7 +247,7 @@ export default function Leak() {
         {bd.impactKeyUsers && <div className="sup-mute">重点单位：{bd.impactKeyUsers}</div>}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span className="sup-hint">{bd.note}</span>
-          <HudDeepLink to="/biz/order/leak" params={{ kind: '爆管', pipeId: bd.pipe?.id }} inline>去业务系统开票</HudDeepLink>
+          <div className="sup-ops"><button className="hud-btn sm" disabled={!bd.pipe?.id} onClick={() => setProfileTarget({ pipeId: bd.pipe?.id, name: bd.pipe?.name })}>查看 HGL 剖面</button><HudDeepLink to="/biz/order/leak" params={{ kind: '爆管', pipeId: bd.pipe?.id }} inline>去业务系统开票</HudDeepLink></div>
         </div>
       </div>}
     </HudPanel>
@@ -282,6 +295,7 @@ export default function Leak() {
         <span className="sup-lg"><i style={{ background: SUP_C.danger }} />&gt;12% / MNF超阈</span>
         <span className="sup-mute">点击管段执行爆管关阀模拟</span>
       </div>
+      {view === 'network' && bd && <div className="row sup-burst-legend"><span>爆管 <b>{bd.pipe?.name || '--'}</b></span><span>受影响管段 {bd.affectedPipeIds?.length || 0} 段</span><span>必关阀 {(bd.primaryValves || []).length} 座</span><span>波及 DMA {burstDmaIds.size} 个 / {fmt(bd.impactHouseholds, 0)} 户</span></div>}
     </SupFloat>}
     {scene === 'gis' && pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
       onClose={() => setPop(false)} rows={[
@@ -292,12 +306,13 @@ export default function Leak() {
         ['真实/表观漏失(日)', `${fmt(cur.realLossM3d, 0)} / ${fmt(cur.apparentLossM3d, 0)} m³`],
       ]}
       foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
+    {profileTarget && scene === 'gis' && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={nd} onClose={() => setProfileTarget(null)} /></Suspense>}
   </>
   if (scene === 'dma3d') {
     const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
     return <><HudStage /><div role="dialog" aria-label="DMA 三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
       <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null}
-        onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setView('network') } }} onClose={() => setScene('gis')} />
+        onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setProfileTarget({ pipeId: Number(id) || id }); setView('network') } }} onClose={() => setScene('gis')} />
     </Suspense></div></>
   }
   return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={left} right={right}>{stageChildren}</LeakGisStage>
@@ -345,36 +360,40 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
   useEffect(() => {
     if (!ready || !map) return
     const ok = cjjDmas.filter(p => p.lat && p.lng)
+    const bd = burst.data
+    const impactedDmaSet = new Set((view === 'network' ? [...(bd?.affectedDmaIds || []), ...(bd?.affectedDMAIds || []), ...(bd?.affectedDmas || []).map(d => d?.id ?? d?.dmaId ?? d),
+      ...(nd?.pipes || []).filter(p => (bd?.affectedPipeIds || []).some(id => String(id) === String(p.id)) || String(p.id) === String(bd?.pipe?.id)).map(p => p.dmaId),
+    ] : []).filter(id => id != null).map(String))
     setData(map, 'leak-dma', fc(ok.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply), {
       ftype: 'dma', id: p.id, name: p.name, nrw: p.nrw, rbl: p.rbl, cjjGrade: p.cjjGrade,
       mnf: p.mnf, nightLegitM3h: p.nightLegitM3h,
-      color: p.mnfOver ? SUP_C.danger : rblColor(p.rbl), h: (p.rbl || 0) * 95,
+      color: impactedDmaSet.has(String(p.id)) ? '#ef4444' : (p.mnfOver ? SUP_C.danger : rblColor(p.rbl)),
+      h: impactedDmaSet.has(String(p.id)) ? Math.max(420, (p.rbl || 0) * 95) : (p.rbl || 0) * 95,
     }))))
     setVisible(map, 'leak-dma', showDma)
 
-    const bd = burst.data
     const burstPipeId = bd?.pipe?.id
-    const affSet = new Set(bd?.affectedPipeIds || [])
+    const affSet = new Set((bd?.affectedPipeIds || []).map(String))
     const pipes = (nd?.pipes || []).filter(p => p.path?.length > 1)
     setData(map, 'leak-pipe', fc(pipes.map(p => {
       let kind = p.pressZone || '中压区'
       if (view === 'network') {
-        if (p.id === burstPipeId) kind = 'burst'
-        else if (affSet.has(p.id)) kind = 'affected'
+        if (String(p.id) === String(burstPipeId)) kind = 'burst'
+        else if (affSet.has(String(p.id))) kind = 'affected'
       }
       return {
         type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-        properties: { ftype: 'pipe', id: p.id, kind, d: p.id === burstPipeId ? 1000 : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa },
+        properties: { ftype: 'pipe', id: p.id, kind, d: view === 'network' && String(p.id) === String(burstPipeId) ? 1000 : view === 'network' && affSet.has(String(p.id)) ? Math.max(700, p.diameter) : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa },
       }
     })))
     setVisible(map, ['leak-pipe-base', 'leak-pipe-flow'], showPipe)
 
-    const priSet = new Set((bd?.primaryValves || []).map(v => v.id))
-    const secSet = new Set((bd?.secondaryValves || []).map(v => v.id))
+    const priSet = new Set((bd?.primaryValves || []).map(v => String(v.id)))
+    const secSet = new Set((bd?.secondaryValves || []).map(v => String(v.id)))
     setData(map, 'leak-valve', fc((nd?.valves || []).filter(v => v.lng && v.lat).map(v => pointFeature(v.lng, v.lat, {
       ftype: 'valve', id: v.id, name: v.name, kind: v.kind, diameter: v.diameter, status: v.status, hh: v.impactHouseholds,
-      c: (view === 'network' && priSet.has(v.id)) ? '#ef4444' : (view === 'network' && secSet.has(v.id)) ? '#fb923c' : (v.status === 'fault' ? SUP_C.danger : '#a78bfa'),
-      r: (view === 'network' && (priSet.has(v.id) || secSet.has(v.id))) ? 7 : 3.8,
+      c: (view === 'network' && priSet.has(String(v.id))) ? '#ef4444' : (view === 'network' && secSet.has(String(v.id))) ? '#fb923c' : (v.status === 'fault' ? SUP_C.danger : '#a78bfa'),
+      r: (view === 'network' && (priSet.has(String(v.id)) || secSet.has(String(v.id)))) ? 7 : 3.8,
     }))))
     setVisible(map, 'leak-valve', showValve)
 
@@ -385,8 +404,8 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
     setVisible(map, 'leak-meter', showValve)
 
     const landmarks = [
-      ...(showValve ? (nd?.valves || []).filter(v => v.lng && v.lat && (priSet.has(v.id) || secSet.has(v.id) || v.status === 'fault')).map(v => ({
-        lng: v.lng, lat: v.lat, kind: 'gate', name: v.name, state: priSet.has(v.id) || v.status === 'fault' ? 'alert' : 'normal',
+      ...(showValve ? (nd?.valves || []).filter(v => v.lng && v.lat && (priSet.has(String(v.id)) || secSet.has(String(v.id)) || v.status === 'fault')).map(v => ({
+        lng: v.lng, lat: v.lat, kind: 'gate', name: v.name, state: priSet.has(String(v.id)) || v.status === 'fault' ? 'alert' : 'normal',
         info: `${v.kind} DN${v.diameter} · ${v.status}`,
       })) : []),
       ...(showDma ? cjjDmas.filter(p => p.lng && p.lat && (p.mnfOver || p.rbl > 10)).map(p => ({
@@ -394,7 +413,7 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
         info: `高漏损 DMA · RBL ${fmt(p.rbl, 1)}% · MNF ${fmt(p.mnf, 1)} m³/h`,
       })) : []),
     ]
-    const burstPath = view === 'network' ? burst.data?.pipe?.path : null
+    const burstPath = view === 'network' ? burst.data?.pipe?.path || (nd?.pipes || []).find(p => String(p.id) === String(burst.data?.pipe?.id))?.path : null
     const burstCenter = pathMidpoint(burstPath)
     if (burstCenter) landmarks.push({
       lng: burstCenter[0], lat: burstCenter[1], kind: 'beacon', state: 'alert',

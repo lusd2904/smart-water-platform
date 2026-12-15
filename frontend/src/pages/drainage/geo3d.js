@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { http } from '../../api'
 import { EMPTY_FC, fc, pointFeature } from '../../components/map3d/layers'
 
-// 缩放级别 → 管径下限（沿用 Twin / 须知）
-export const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
-// 检查井只在高缩放时叠加
-export const MANHOLE_MIN_Z = 15
+// 三级 LOD：宏观保留主干截污/雨干渠，片区展开次干管，井段显示支管。
+export const drainageLod = z => z < 12 ? 1 : z < 14.5 ? 2 : 3
+export const minDiaOf = z => z < 12 ? 1000 : z < 14.5 ? 400 : 0
+export const MANHOLE_MIN_Z = 14.5
 
 // 视窗外扩 10%
 const padBox = v => {
@@ -19,7 +19,7 @@ const padBox = v => {
 // 返回 { geo:{lines,truncated,vertices,pumps,outfalls}|null, info:{z,minD,n,trunc,loading}, load(viewport) }
 export function useNetLines() {
   const [geo, setGeo] = useState(null)
-  const [info, setInfo] = useState({ z: 11, minD: 1200, n: 0, trunc: false, loading: true })
+  const [info, setInfo] = useState({ z: 11, minD: minDiaOf(11), n: 0, trunc: false, loading: true })
   const ctl = useRef(null)
   const load = useCallback(v => {
     ctl.current?.abort()
@@ -77,4 +77,7 @@ export function addPlainLine(map, id, { data, color = '#3ff2ff', width = 3, opac
 export const lineFeature = (coords, props = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: props })
 
 // 图层显隐过滤：HL 合流管恒显示，WS / YS 受开关控制
-export const kindFilter = show => ['any', ['==', ['get', 'kind'], 'HL'], ['in', ['get', 'kind'], ['literal', ['WS', 'YS'].filter(k => show[k])]]]
+export const kindFilter = (show, perspective = 'all') => {
+  const kinds = perspective === 'all' || perspective === 'mixed' ? ['WS', 'YS'].filter(k => show[k]) : [perspective]
+  return ['any', ['==', ['get', 'kind'], 'HL'], ['in', ['get', 'kind'], ['literal', kinds]]]
+}

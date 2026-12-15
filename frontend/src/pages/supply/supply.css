@@ -94,7 +94,11 @@
 /* ===== T25 供水扩展样式：八张图导览条 / 工艺剖面 / 五级分区树 / 爆管关阀 / 方案对比 ===== */
 .sup-8bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 10px;border-radius:10px;
   background:var(--hud-glass);border:1px solid var(--hud-border);backdrop-filter:blur(14px);font-size:12px}
-.sup-8bar.stage{position:absolute;left:440px;right:440px;top:114px;z-index:22;pointer-events:auto;justify-content:center}
+.sup-8bar.stage{position:absolute;left:440px;right:440px;top:112px;z-index:22;pointer-events:auto;justify-content:flex-start;flex-wrap:nowrap;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.sup-8bar.stage::-webkit-scrollbar{display:none}
+.sup-8links{display:contents}.sup-8extra{display:flex;align-items:center;gap:6px;flex:none}
+.sup-8bar.stage>.sup-8links{display:flex;align-items:center;gap:6px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:thin}
+.sup-8links>.sup-8pill,.sup-8links>.sup-8bar-lbl{flex:none}
 .sup-8bar-lbl{color:var(--hud-t3);font-size:11px;margin-right:2px;white-space:nowrap}
 .sup-8pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;cursor:pointer;
   color:var(--hud-t2);background:rgba(15,34,62,.52);border:1px solid rgba(148,195,240,.14);white-space:nowrap;text-decoration:none;transition:all .15s}
@@ -102,8 +106,21 @@
 .sup-8pill.on{background:rgba(56,189,248,.22);border-color:var(--hud-primary);color:#fff;font-weight:600}
 .sup-8note{margin-left:auto;font-size:11px;color:var(--hud-t3);white-space:nowrap}
 
+.sup-hgl-backdrop{position:fixed;inset:0;z-index:1500;display:flex;align-items:flex-end;justify-content:center;padding:22px;background:rgba(2,8,18,.4);backdrop-filter:blur(3px);pointer-events:auto}
+.sup-hgl-card{width:min(820px,calc(100vw - 32px));height:min(390px,52vh);min-height:300px;padding:14px 16px;border:1px solid var(--hud-border-hi);border-radius:12px;background:rgba(5,17,35,.97);box-shadow:0 18px 56px rgba(0,0,0,.55);color:#e2e8f0;display:flex;flex-direction:column}
+.sup-hgl-card header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none}
+.sup-hgl-card header>div:first-child{display:flex;flex-direction:column;gap:3px}.sup-hgl-card header small{font-size:11px;color:var(--hud-t3)}
+.sup-hgl-card header button{border:1px solid var(--hud-border);border-radius:6px;background:rgba(15,34,62,.7);color:var(--hud-t2);padding:5px 9px;cursor:pointer}
+.sup-hgl-meta{display:flex;gap:16px;flex-wrap:wrap;margin:9px 0 3px;color:var(--hud-t3);font-size:11px}.sup-hgl-meta span:first-child{color:var(--hud-primary)}.sup-hgl-meta b{color:#e2e8f0}
+
 .sup-a-float.under8{top:162px}
 .sup-a-pop.under8{top:162px}
+
+/* 横向导览固定一行；中间地图区域预留左右浮栏，底部控件独立留白。 */
+.sup-8bar.stage>*{flex-shrink:0}.sup-8bar.stage>.sup-8links{flex-shrink:1}
+.sup-8bar.stage~.sup-a-float.tl{max-width:calc(100% - 904px);box-sizing:border-box}
+.sup-8bar.stage~.sup-a-float.tl .row{gap:5px 8px}
+.sup-burst-legend{border-top:1px solid rgba(248,113,113,.24);padding-top:6px;color:#fdba74;font-size:11px}.sup-burst-legend b{color:#fca5a5}
 
 .sup-proc{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:8px}
 .sup-proc-step{padding:8px 10px;border-radius:9px;background:rgba(13,31,58,.68);border:1px solid var(--hud-border);display:flex;flex-direction:column;gap:4px;min-width:0}

@@ -1,7 +1,7 @@
 import P5BPanel from '../drainage/P5BPanel'
 // 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
 // 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar, HudTag } from '../../components/hud'
 import {
@@ -36,6 +36,7 @@ const PH_COLOR = { running: SUP_C.ok, standby: SUP_C.blue, fault: SUP_C.danger, 
 const PLANT_R = 260, PLANT_H = 180
 const dmaRadius = supply => 450 + Math.min(1300, Math.sqrt(supply || 0) * 6)
 const DMA_H_PER_PCT = 90
+const HglProfileCard = lazy(() => import('./HglProfileCard'))
 
 export default function Overview() {
   const ov = useApi(() => supApi.overview(), [])
@@ -55,6 +56,8 @@ export default function Overview() {
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
   const landmarkRef = useRef(null)
+  const [profileTarget, setProfileTarget] = useState(null)
+  const [zoom, setZoom] = useState(10)
   const [on, setOn] = useState({
     rawPipe: true, supPipe: true, source: true, plant: true,
     dma: true, pumphouse: true, valve: true, quality: false,
@@ -75,7 +78,11 @@ export default function Overview() {
       data: EMPTY_FC, colors: { 高压区: '#f87171', 中压区: '#2dd4bf', 低压区: '#60a5fa' },
       widthStops: [[200, 1.3], [500, 2.4], [900, 3.8]], opacity: 0.82, flow: true,
     })
-    addExtrusionLayer(map, 'sup-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.5 })
+    map.setPaintProperty('ov-rawpipe-base', 'line-gap-width', 3)
+    map.setPaintProperty('ov-rawpipe-base', 'line-width', 1.8)
+    map.setPaintProperty('ov-suppipe-base', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 10, ['case', ['==', ['get', 'trunk'], true], 0.95, 0.18], 12, ['case', ['==', ['get', 'trunk'], true], 1, 0.7]])
+    map.setPaintProperty('ov-suppipe-flow', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 10, ['case', ['==', ['get', 'trunk'], true], 0.65, 0.1], 12, 0.55])
+    addExtrusionLayer(map, 'sup-dma', { data: EMPTY_FC, heightProp: 'h', color: ['get', 'color'], opacity: 0.24 })
     addExtrusionLayer(map, 'sup-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.24 })
     addPointLayer(map, 'sup-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 1 })
     addPointLayer(map, 'ov-dev', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1, opacity: 0.92 })
@@ -90,8 +97,15 @@ export default function Overview() {
         if (p.kind === 'dma') return `<b>${escapeHtml(p.name)}</b><br/>昨日供水 ${escapeHtml(fmt(+p.supply, 0))} m³ · 产销差 ${escapeHtml(fmt(+p.nrw, 1))}%<br/>用户 ${escapeHtml(fmt(+p.users, 0))} 户`
         return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.info || '')}`
       },
+      onClick: f => {
+        const p = f.properties || {}
+        if (p.ftype === 'pipe') setProfileTarget({ pipeId: p.id, name: p.name })
+        else if (p.kind === 'dma' && p.id != null) setProfileTarget({ dmaId: p.id, name: p.name })
+      },
     })
-    return () => { s1(); s2(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+    const zoomed = () => setZoom(map.getZoom())
+    zoomed(); map.on('zoomend', zoomed)
+    return () => { map.off('zoomend', zoomed); s1(); s2(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
   }, [ready, map, ml, m.lowEnd])
 
   useEffect(() => {
@@ -110,8 +124,8 @@ export default function Overview() {
       })),
     ])
 
-    setData(map, 'sup-dma', fc(dmas.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply),
-      { kind: 'dma', name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT }))))
+    setData(map, 'sup-dma', fc(dmas.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply) * 0.68,
+      { kind: 'dma', id: p.id, name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT * 0.3 }))))
     setData(map, 'sup-plant', fc(pts.filter(p => p.type === 'plant').map(p => circlePolygon(p.lng, p.lat, PLANT_R, { kind: 'plant', name: p.name, info: p.info, h: PLANT_H }))))
     setData(map, 'sup-pt', fc([
       ...pts.filter(p => p.type !== 'plant').map(p => pointFeature(p.lng, p.lat, {
@@ -136,7 +150,7 @@ export default function Overview() {
     setData(map, 'ov-suppipe', fc(supPipes.map(p => ({
       type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
       properties: {
-        ftype: 'pipe', id: p.id, kind: p.pressZone || '中压区', d: p.diameter || 400, name: p.name,
+        ftype: 'pipe', id: p.id, kind: p.pressZone || '中压区', d: p.diameter || 400, name: p.name, trunk: !!p.isTrunk,
         diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa,
       },
     }))))
@@ -144,7 +158,7 @@ export default function Overview() {
 
     const devs = []
     if (on.valve) {
-      for (const v of (net.data?.valves || [])) {
+      for (const v of (zoom >= 11.8 ? (net.data?.valves || []) : (net.data?.valves || []).filter(x => x.status === 'fault'))) {
         if (v.lng && v.lat) devs.push(pointFeature(v.lng, v.lat, {
           name: v.name, info: `${v.kind} DN${v.diameter} · ${v.pressZone}`,
           color: v.status === 'fault' ? SUP_C.danger : '#a78bfa', r: 3.5,
@@ -166,7 +180,7 @@ export default function Overview() {
       }
     }
     setData(map, 'ov-dev', fc(devs))
-  }, [ready, map, d, net.data, raw.data, on])
+  }, [ready, map, d, net.data, raw.data, on, zoom])
 
   const fitPts = useMemo(() => d ? [...(d.points || []), ...(d.dmaPoints || [])].map(p => [p.lng, p.lat]) : [], [d])
   useSupFit3D(m, fitPts, d && 'ok', { pad: SUP_FIT_PAD })
@@ -276,6 +290,7 @@ export default function Overview() {
         <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: c }} />{n}</span></label>)}</div>
       <div className="row sup-mute">连贯三维管网（原水管→水厂→压力分区供水干支管→DMA/泵房/阀门） · 产销差 ≠ CJJ 92 漏损率</div>
     </SupFloat>
+    {profileTarget && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={net.data} onClose={() => setProfileTarget(null)} /></Suspense>}
   </SupStage3D>
 }
 

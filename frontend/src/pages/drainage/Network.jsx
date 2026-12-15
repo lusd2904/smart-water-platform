@@ -10,7 +10,7 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
-import { useNetLines, useManholes, minDiaOf, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter } from './geo3d'
+import { useNetLines, useManholes, drainageLod, minDiaOf, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter } from './geo3d'
 import { NetTopDetail, NetBottomAnalysis, NetSensorPanel, QualityNodePopup } from './network/NetPanels'
 import './drainage.css'
 import './drainage-hud.css'
@@ -21,6 +21,7 @@ const GRADE_TAG = { A: 'green', B: 'blue', C: 'yellow', D: 'red' }
 const pumpColor = s => s === 'fault' ? '#ff4d4f' : s === 'standby' ? '#7a9ab8' : '#2ee6a6'
 const CC_COLOR = { 待整改: '#ff4d4f', 整改中: '#ff8a3d', 已销号: '#2ee6a6' }
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
+const PipeProfileDrawer = lazy(() => import('./network/PipeProfileDrawer'))
 
 function NetworkMapView({ onState, onViewport }) {
   const m = useMap3D({ zoom: 11, onViewport })
@@ -58,7 +59,8 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   const sensors = useApi(() => dapi.netSensors(), [])
 
   const [mode, setMode] = useState('kind') // kind | risk | fullness | silt | health
-  const [show, setShow] = useState({ WS: true, YS: true, pump: true, out: true, mh: true, cc: true, sensor: true, diag: true })
+  const [show, setShow] = useState({ WS: true, YS: true, pump: true, out: true, mh: true, cc: false, sensor: false, diag: false })
+  const [perspective, setPerspective] = useState('all')
   const [fac, setFac] = useState(null)
   const [sel, setSel] = useState(null)
   const [selSensor, setSelSensor] = useState(null)
@@ -79,9 +81,10 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   const [busy, setBusy] = useState(false)
   const [toast, say] = useToast()
 
-  const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show)
+  const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show), perspectiveRef = useRef(perspective)
   const pickCtl = useRef(null), popRef = useRef(null), fitted = useRef(false), sensorRef = useRef([]), landmarkRef = useRef(null)
   lowRef.current = m.lowEnd; hdRef.current = health.data; showRef.current = show; sensorRef.current = sensors.data?.items || []
+  perspectiveRef.current = perspective
 
   // 初始化 Map3D 图层（只建一次）
   useEffect(() => {
@@ -139,9 +142,9 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   useEffect(() => {
     if (!ready || !map || !landmarkRef.current) return
     const pumps = (fac?.pumps || []).filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pumpColor(p.status) }))
-    const hotspots = (analysis.data?.crossConnect?.items || []).filter(x => x.lng && x.lat && x.status !== '已销号').map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.code || '混错接/偷排热点' }))
+    const hotspots = (analysis.data?.crossConnect?.items || []).filter(x => x.lng && x.lat && x.status !== '已销号' && ((viewport?.z || 11) >= 12 || show.cc || perspective === 'mixed')).map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.code || '混错接/偷排热点' }))
     landmarkRef.current.update([...pumps, ...hotspots])
-  }, [ready, map, fac, analysis.data])
+  }, [ready, map, fac, analysis.data, viewport?.z, show.cc, perspective])
 
   // 管网 + 泵站排口
   useEffect(() => {
@@ -197,14 +200,18 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   // 图层开关
   useEffect(() => {
     if (!ready || !map) return
-    ;['net-base', 'net-flow', 'net-hit'].forEach(i => map.getLayer(i) && map.setFilter(i, kindFilter(show)))
+    ;['net-base', 'net-flow', 'net-hit'].forEach(i => map.getLayer(i) && map.setFilter(i, kindFilter(show, perspective)))
     setVisible(map, 'pumps', show.pump)
     setVisible(map, 'outs', show.out)
     setVisible(map, 'manholes', show.mh)
-    setVisible(map, 'cc-pts', show.cc)
-    setVisible(map, 'pipe-sensors', show.sensor)
+    const z = viewport?.z ?? map.getZoom(), lod = drainageLod(z)
+    setVisible(map, 'cc-pts', show.cc || perspective === 'mixed' || lod >= 2)
+    setVisible(map, 'pipe-sensors', show.sensor || lod >= 2)
+    if (map.getLayer('cc-pts')) map.setFilter('cc-pts', show.cc || perspective === 'mixed' || lod === 3 ? null : ['!=', ['get', 'status'], '已销号'])
+    if (map.getLayer('pipe-sensors')) map.setFilter('pipe-sensors', show.sensor || lod === 3 ? null : ['==', ['get', 'alarm'], true])
     setVisible(map, 'diag-lines', show.diag)
-  }, [ready, map, show])
+    setVisible(map, 'zones', z >= 12.2)
+  }, [ready, map, show, perspective, viewport?.z])
 
   // 管网着色模式：类型 / 风险 / 充满度 / 淤积 / 片区健康
   useEffect(() => {
@@ -215,9 +222,9 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
       : mode === 'risk' ? ['step', ['get', 'risk'], riskColor(0), 40, riskColor(40), 70, riskColor(70), 85, riskColor(85)]
       : '#5b7a99'
     map.setPaintProperty('net-base', 'line-color', color)
-    map.setPaintProperty('net-base', 'line-opacity', mode === 'health' ? 0.25 : 0.78)
-    setVisible(map, 'net-flow', mode === 'kind')
-  }, [ready, map, mode])
+    map.setPaintProperty('net-base', 'line-opacity', mode === 'health' || perspective === 'mixed' ? 0.25 : 0.9)
+    setVisible(map, 'net-flow', mode === 'kind' && perspective !== 'mixed')
+  }, [ready, map, mode, perspective])
 
   // 片区气泡（片区健康或充满度模式显示）
   useEffect(() => {
@@ -248,8 +255,8 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
   }
 
   // 选中管段 → 调用 trace-ext（N08 + X39 水质指纹）
-  const pick = useCallback((id, lngLat) => {
-    setSel({ id, lngLat, trace: null })
+  const pick = useCallback((id, lngLat, segment = null) => {
+    setSel({ id, lngLat, segment, trace: null })
     dapi.netTraceExt(id).then(t => setSel(s => s?.id === id ? { ...s, trace: t } : s))
       .catch(e => setSel(s => s?.id === id ? { ...s, err: e.message } : s))
   }, [])
@@ -259,22 +266,22 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
     const z = map.getZoom(), tol = 8 * 360 / (512 * Math.pow(2, z)), k = Math.cos(ll.lat * Math.PI / 180), box = tol * 1.5
     pickCtl.current?.abort(); const c = new AbortController(); pickCtl.current = c
     try {
-      const kinds = ['HL', ...Object.keys(showRef.current).filter(kind => showRef.current[kind])]
+      const kinds = ['HL', ...['WS', 'YS'].filter(kind => ['all', 'mixed'].includes(perspectiveRef.current) ? showRef.current[kind] : kind === perspectiveRef.current)]
       const res = await dapi.pick({ lng: ll.lng, lat: ll.lat, tol: Math.max(10, Math.round(box * 111320)), minDiameter: minDiaOf(z), kinds: kinds.join(',') }, c.signal)
       if (pickCtl.current !== c) return
-      if (res?.segment?.id) pick(res.segment.id, [ll.lng, ll.lat])
+      if (res?.segment?.id) pick(res.segment.id, [ll.lng, ll.lat], res.segment)
     } catch (e) {
       if (e?.name === 'AbortError' || e?.code === 'ERR_CANCELED' || c.signal.aborted || pickCtl.current !== c) return
       try {
         const d = await dapi.geo({ w: ll.lng - box / k, s: ll.lat - box, e: ll.lng + box / k, n: ll.lat + box, minDiameter: minDiaOf(z) }, c.signal)
         if (pickCtl.current !== c) return
         let best = null, bd = box
-        for (const [id, kind, , , p] of d.lines || []) {
-          if (!(kind === 'HL' || showRef.current[kind]) || !p || p.length < 4) continue
+        for (const [id, kind, diameter, risk, p] of d.lines || []) {
+          if (!(kind === 'HL' || (['all', 'mixed'].includes(perspectiveRef.current) ? showRef.current[kind] : kind === perspectiveRef.current)) || !p || p.length < 4) continue
           const dd = distToSeg(ll.lng, ll.lat, p[0], p[1], p[2], p[3], k)
-          if (dd < bd) { bd = dd; best = id }
+          if (dd < bd) { bd = dd; best = { id, kind, diameter, risk, lng1: p[0], lat1: p[1], lng2: p[2], lat2: p[3] } }
         }
-        if (best != null) pick(best, [ll.lng, ll.lat])
+        if (best != null) pick(best.id, [ll.lng, ll.lat], best)
       } catch (fallbackError) { /* 兼容路径失败时忽略 */ }
     }
   }, [map, pick])
@@ -314,7 +321,7 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
     const id = s.id || s.segmentId
     const c = [(s.lng1 + s.lng2) / 2, (s.lat1 + s.lat2) / 2]
     if (c[0] && c[1]) m.flyTo(c, 15)
-    if (id) pick(id, c)
+    if (id) pick(id, c, s)
   }
   const focusPoint = (lng, lat) => { if (map && lng && lat) m.flyTo([lng, lat], 15) }
 
@@ -450,12 +457,13 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
         <div className="drh-row">
           <div className="drh-float">
             <button type="button" className="hud-btn" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>
+            <div className="row" aria-label="雨污分流透视切换条"><span className="t-muted">雨污分流透视</span><HudSeg items={[{ k: 'all', t: '全部' }, { k: 'WS', t: '污水 WS' }, { k: 'YS', t: '雨水 YS' }, { k: 'mixed', t: '混错接' }]} value={perspective} onChange={setPerspective} /></div>
             <div className="row"><span className="t-muted">着色</span><HudSeg items={[{ k: 'kind', t: '类型' }, { k: 'risk', t: '风险' }, { k: 'fullness', t: '充满度' }, { k: 'silt', t: '淤积' }, { k: 'health', t: '片区健康' }]} value={mode} onChange={setMode} /></div>
             <div className="row">{[['WS', '污水'], ['YS', '雨水'], ['pump', '泵站'], ['out', '排口'], ['mh', '检查井'], ['cc', '混错接'], ['sensor', '井盖气体水质'], ['diag', '结构诊断']].map(([k, n]) =>
               <label key={k} className="drh-chk"><input type="checkbox" checked={show[k]} onChange={e => setShow(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}</div>
           </div>
           <div className="drh-float">
-            <div className="row"><Icon n="layers" s={13} c="var(--hud-primary)" /><span>z<span className="num">{fmt(info.z, 1)}</span> · ≥DN<span className="num">{info.minD}</span> · 已渲染 <b className="num t-cyan">{fmt(info.n, 0)}</b> 段</span></div>
+            <div className="row"><Icon n="layers" s={13} c="var(--hud-primary)" /><span>L{drainageLod(info.z)} · z<span className="num">{fmt(info.z, 1)}</span> · ≥DN<span className="num">{info.minD}</span> · 已渲染 <b className="num t-cyan">{fmt(info.n, 0)}</b> 段</span></div>
             {info.z >= MANHOLE_MIN_Z && <div className="row"><span>检查井 <b className="num t-cyan">{fmt(mhList.length, 0)}</b> 座{mhTrunc && '(截断)'}</span></div>}
             <div className="row" style={{ marginTop: 4, justifyContent: 'flex-end' }}><P5BPanel domain="drainage" topic="network" title="水力情景 · 管网养护" compact /></div>
           </div>
@@ -471,6 +479,7 @@ function NetworkContent({ stageMode, setStageMode, clearMapState, m, viewport, m
         </div>
       </div>
       <QualityNodePopup sensor={selSensor} onClose={() => setSelSensor(null)} />
+      {sel && <Suspense fallback={null}><PipeProfileDrawer segment={{ id: sel.id, ...sel.segment, ...sel.trace?.segment }} manholes={mhList} onClose={() => setSel(null)} /></Suspense>}
     </HudStage>
   </>
 }
