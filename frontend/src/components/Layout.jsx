@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../ctx'
 import { api } from '../api'
 import { Icon, HudDropdown, deepLink } from './hud'
+import { STORM_PRESETS, useStormSim, setStormParams, setStormPreset } from './twin3d/stormSim'
 
 // 驾驶舱统一框架：顶栏（标题/板块切换/组织切换/AI 副驾驶/业务系统入口/用户）+ 二级导航 + 全局 AI 提问条与抽屉
 // T22：板块下拉只列驾驶舱 6 个板块（已迁到业务系统的项由 ctx 过滤）；「统一工作台」并入业务系统「我的工作」
@@ -106,6 +107,151 @@ function Copilot({ open, setOpen, nav1 }) {
   </>
 }
 
+const TWIN3D_THEME_KEY = 'sw-platform:twin3d-theme:v1'
+const TWIN3D_THEME_EVENT = 'sw:twin3d-theme'
+
+const WEATHER_PRESETS_6 = [
+  { key: 'clear', label: '晴天', short: '晴', rainMmH: 0, durationH: 0, icon: '☀' },
+  { key: 'light', label: '小雨', short: '小雨', rainMmH: 5, durationH: 0.8, icon: '🌦' },
+  { key: 'moderate', label: '中雨', short: '中雨', rainMmH: 18, durationH: 1.5, icon: '🌧' },
+  { key: 'heavy', label: '大雨', short: '大雨', rainMmH: 35, durationH: 2.2, icon: '🌧' },
+  { key: 'storm', label: '暴雨', short: '暴雨', rainMmH: 55, durationH: 3.0, icon: '⛈' },
+  { key: 'extreme', label: '特大暴雨', short: '特大', rainMmH: 90, durationH: 4.5, icon: '⛈' },
+]
+
+function weatherMeta(rainMmH, label = '') {
+  const r = Number(rainMmH) || 0
+  if (r <= 0) return { icon: '☀', short: '晴' }
+  if (r <= 10) return { icon: '🌦', short: '小雨' }
+  if (r <= 25) return { icon: '🌧', short: '中雨' }
+  if (r <= 45) return { icon: '🌧', short: '大雨' }
+  if (r <= 70 || (label && !label.includes('特大'))) return { icon: '⛈', short: label.includes('大暴雨') ? '大暴雨' : '暴雨' }
+  return { icon: '⛈', short: '特大' }
+}
+
+function readTwinTheme() {
+  try {
+    if (typeof sessionStorage === 'undefined') return 'day'
+    const raw = sessionStorage.getItem(TWIN3D_THEME_KEY)
+    if (raw === 'day' || raw === 'night') return raw
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      const val = typeof parsed === 'string' ? parsed : (parsed?.theme || parsed?.mode)
+      if (val === 'day' || val === 'night') return val
+    }
+  } catch { /* 隐私模式或非 JSON 忽略 */ }
+  return 'day'
+}
+
+// 顶栏全站天气降雨 6 档 + 日/夜快切胶囊
+function TopWeatherTwin() {
+  const { state, setPreset, setParams, togglePlay } = useStormSim()
+  const [open, setOpen] = useState(false)
+  const [theme, setTheme] = useState(readTwinTheme)
+  const wrapRef = useRef(null)
+
+  const presets = Array.isArray(STORM_PRESETS) && STORM_PRESETS.length >= 6
+    ? STORM_PRESETS.slice(0, 6).map(p => ({ ...p, ...weatherMeta(p.rainMmH, p.label) }))
+    : WEATHER_PRESETS_6
+
+  const rain = Math.round(Number(state?.rainMmH) || 0)
+  const durationH = Number(state?.durationH) || 0
+  const activePreset = presets.find(p => p.rainMmH === rain) || presets.find(p => p.key === state?.preset)
+  const pillMeta = activePreset ? { icon: activePreset.icon, short: activePreset.short } : weatherMeta(rain)
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.twin3dTheme = theme
+  }, [theme])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onTheme = e => {
+      const d = e?.detail
+      const next = typeof d === 'string' ? d : (d?.theme || d?.mode || readTwinTheme())
+      if ((next === 'day' || next === 'night') && next !== theme) setTheme(next)
+    }
+    window.addEventListener(TWIN3D_THEME_EVENT, onTheme)
+    return () => window.removeEventListener(TWIN3D_THEME_EVENT, onTheme)
+  }, [theme])
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = e => { if (!wrapRef.current?.contains(e.target)) setOpen(false) }
+    const onKey = e => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const selectPreset = item => {
+    const canPreset = Array.isArray(STORM_PRESETS) && STORM_PRESETS.length >= 6 &&
+      STORM_PRESETS.some(p => p.key === item.key && p.rainMmH === item.rainMmH)
+    if (canPreset) (setPreset || setStormPreset)(item.key)
+    else (setParams || setStormParams)({ rainMmH: item.rainMmH, durationH: item.durationH, preset: item.key })
+  }
+
+  const toggleTheme = () => {
+    const next = theme === 'day' ? 'night' : 'day'
+    setTheme(next)
+    try { sessionStorage.setItem(TWIN3D_THEME_KEY, next) } catch { /* 隐私模式忽略 */ }
+    if (typeof document !== 'undefined') document.documentElement.dataset.twin3dTheme = next
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(TWIN3D_THEME_EVENT, {
+        detail: { theme: next, mode: next, isDay: next === 'day' },
+      }))
+    }
+  }
+
+  return <div className="hud-env-wrap" ref={wrapRef}>
+    <button type="button" className={'hud-pill hud-weather-pill' + (open ? ' active' : '') + (rain > 0 ? ' is-rain' : '')}
+      onClick={() => setOpen(v => !v)} aria-expanded={open} aria-haspopup="true"
+      title={`全站天气降雨：${activePreset?.label || pillMeta.short} ${rain} mm/h（点击调整情景）`}>
+      <span className="hud-weather-ico" aria-hidden="true">{pillMeta.icon}</span>
+      <span className="hud-weather-txt">{pillMeta.short} {rain}mm</span>
+      <Icon n="chevDown" s={12} style={{ opacity: .7, transform: open ? 'rotate(180deg)' : null, transition: 'transform .15s' }} />
+    </button>
+    <button type="button" className={'hud-pill hud-theme-btn ' + (theme === 'day' ? 'is-day' : 'is-night')}
+      onClick={toggleTheme} aria-pressed={theme === 'night'}
+      aria-label={theme === 'day' ? '切换为夜景模式' : '切换为白昼模式'}
+      title={theme === 'day' ? '当前：白昼晴空（点击切至深色夜景）' : '当前：深色夜景（点击切至白昼晴空）'}>
+      <span aria-hidden="true">{theme === 'day' ? '☀' : '🌙'}</span>
+    </button>
+    {open && <div className="hud-dd-menu right hud-weather-menu" role="dialog" aria-label="全局天气与降雨设置">
+      <div className="hud-weather-head">
+        <span>全站天气 · 降雨情景</span>
+        <span className="hud-weather-badge">{rain} mm/h · {durationH.toFixed(1)}h</span>
+      </div>
+      <div className="hud-weather-grid">
+        {presets.map(item => {
+          const on = item.rainMmH === rain && (rain === 0 || Math.abs(durationH - item.durationH) < 0.05 || state?.preset === item.key)
+            || (item.rainMmH === rain && !presets.some(p => p !== item && p.rainMmH === rain))
+          return <button type="button" key={item.key} className={'hud-weather-opt' + (on ? ' on' : '')}
+            aria-pressed={on} onClick={() => selectPreset(item)}>
+            <span className="opt-l"><span aria-hidden="true">{item.icon}</span>{item.label}</span>
+            <span className="opt-r">{item.rainMmH}mm</span>
+          </button>
+        })}
+      </div>
+      <label className="hud-weather-slider">
+        <div className="hud-weather-slider-row"><span>降雨强度</span><b>{rain} mm/h</b></div>
+        <input type="range" min={0} max={100} step={1} value={rain} aria-label="全局降雨强度 mm/h"
+          onChange={e => (setParams || setStormParams)({ rainMmH: Number(e.target.value) })} />
+      </label>
+      <div className="hud-weather-foot">
+        <button type="button" className={'hud-weather-play' + (state?.playing ? ' on' : '')}
+          aria-pressed={Boolean(state?.playing)} onClick={togglePlay}>
+          <span aria-hidden="true">{state?.playing ? '⏸' : '▶'}</span>
+          {state?.playing ? '暂停演进' : '自动演进'}
+        </button>
+        <span className="hud-weather-dur">历时 {durationH.toFixed(1)} / 6.0 h</span>
+      </div>
+    </div>}
+  </div>
+}
+
 // 顶栏时钟自己计时，避免每秒 setState 把整个 Layout 重渲染
 function HudClock() {
   const [now, setNow] = useState(new Date())
@@ -146,7 +292,8 @@ export default function Layout({ children }) {
           onChange={code => { const c = nav.find(n => n.code === code)?.children?.[0]; c && go(c.path) }} />
         <button className={'hud-pill ai-btn' + (ai ? ' active' : '')} onClick={() => setAi(!ai)} title="AI 副驾驶"><Icon n="spark" s={15} c="#c4b5fd" />AI 副驾驶</button>
       </div>
-      <div className="right">
+      <div className="right" style={{ gap: 8 }}>
+        <TopWeatherTwin />
         <HudClock />
         <HudDropdown value={org?.id || ''} items={orgItems} icon="building" align="right" menuWidth={260} title="切换组织（全站数据按该组织范围取数）"
           onChange={id => setOrgId(id)} />
