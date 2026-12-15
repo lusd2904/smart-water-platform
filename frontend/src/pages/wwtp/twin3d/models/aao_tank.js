@@ -1,6 +1,7 @@
 // AAO 生物池（厌氧-缺氧-好氧）· 多廊道矩形池
 // 结构参考：HJ 576-2010《厌氧-缺氧-好氧活性污泥法污水处理工程技术规范》、改良 AAO 生化池设计图（走道板/栏杆/曝气管安装大样/出水堰）
 // 本文件同时导出生物池通用工具（栏杆、走道、管道、潜水搅拌器、曝气气泡场、水面），供 ifas_tank / ags_reactor / mbr_tank 复用。
+// T28-45：倒角防水压顶、黄栏杆格栅栈桥、厌氧→好氧水面渐变与微泡浮沫；animate(t, dt, status, stormIntensity=0) 暴雨时抬高进水溢流堰并加强曝气翻腾。
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { M, lampMat, statusColor } from '../core/materials.js'
@@ -65,25 +66,39 @@ export function bioMats() {
     g.fillStyle = C.steel; for (let y = 0; y < h; y += 32) g.fillRect(0, y, w, 3)
   })
   const ripple = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = C.concreteTop; g.fillRect(0, 0, w, h)
-    for (let i = 0; i < 170; i++) {
-      const x = R() * w, y = R() * h, r = 5 + R() * 24
+    g.fillStyle = '#8aa4a8'; g.fillRect(0, 0, w, h)
+    for (let i = 0; i < 90; i++) {
+      const x = R() * w, y = R() * h, r = 8 + R() * 28
       for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
-        const gr = g.createRadialGradient(x + dx, y + dy, r * 0.4, x + dx, y + dy, r)
-        gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.75, `rgba(255,255,255,${0.25 + R() * 0.3})`); gr.addColorStop(1, 'rgba(255,255,255,0)')
+        const gr = g.createRadialGradient(x + dx, y + dy, r * 0.15, x + dx, y + dy, r)
+        gr.addColorStop(0, 'rgba(255,255,255,0.05)'); gr.addColorStop(0.7, `rgba(230,246,248,${0.18 + R() * 0.22})`); gr.addColorStop(1, 'rgba(255,255,255,0)')
         g.fillStyle = gr; g.beginPath(); g.arc(x + dx, y + dy, r, 0, 7); g.fill()
       }
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.28)'; g.lineWidth = 1
+    for (let i = 0; i < 46; i++) {
+      const x = R() * w, y = R() * h, rw = 10 + R() * 26
+      g.beginPath(); g.ellipse(x, y, rw, 1.2 + R() * 1.6, R() * 0.6, 0, 7); g.stroke()
+    }
+    for (let i = 0; i < 180; i++) {
+      g.fillStyle = `rgba(255,255,255,${0.25 + R() * 0.55})`
+      g.beginPath(); g.arc(R() * w, R() * h, 0.6 + R() * 1.5, 0, 7); g.fill()
     }
   })
   const foam = canvasTex(256, 256, (g, w, h) => {
     g.clearRect(0, 0, w, h)
-    for (let i = 0; i < 260; i++) {
-      const x = R() * w, y = R() * h, r = 2 + R() * 9
+    for (let i = 0; i < 420; i++) {
+      const x = R() * w, y = R() * h, r = 1.2 + R() * 7.5
       for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
         const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r)
-        gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.6, 'rgba(250,250,245,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)')
+        gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.45, 'rgba(236,242,236,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)')
         g.fillStyle = gr; g.beginPath(); g.arc(x + dx, y + dy, r, 0, 7); g.fill()
       }
+    }
+    for (let i = 0; i < 18; i++) {
+      const x = R() * w, y = R() * h, r = 16 + R() * 28
+      g.fillStyle = `rgba(255,255,255,${0.08 + R() * 0.1})`
+      g.beginPath(); g.ellipse(x, y, r, r * (0.35 + R() * 0.3), R() * 3, 0, 7); g.fill()
     }
   })
   const fall = canvasTex(64, 256, (g, w, h) => {
@@ -116,11 +131,17 @@ export function railing(pb, x0, z0, x1, z1, y, mat, h = 1.1, step = 1.8) {
   const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz)
   if (L < 0.15) return
   const ry = Math.atan2(-dz, dx), n = Math.max(1, Math.round(L / step))
-  for (let i = 0; i <= n; i++) { const f = i / n; pb.boxC(0.05, h, 0.05, x0 + dx * f, y + h / 2, z0 + dz * f, mat) }
+  for (let i = 0; i <= n; i++) {
+    const f = i / n, x = x0 + dx * f, z = z0 + dz * f
+    pb.boxC(0.06, h, 0.06, x, y + h / 2, z, mat)
+    pb.boxC(0.1, 0.045, 0.1, x, y + h + 0.02, z, mat)
+    pb.boxC(0.09, 0.04, 0.09, x, y + 0.02, z, mat)
+  }
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
-  pb.add(new THREE.CylinderGeometry(0.03, 0.03, L, 8), mat, cx, y + h, cz, 0, ry, Math.PI / 2)
-  pb.add(new THREE.BoxGeometry(L, 0.035, 0.035), mat, cx, y + h * 0.52, cz, 0, ry, 0)
-  pb.add(new THREE.BoxGeometry(L, 0.1, 0.012), mat, cx, y + 0.05, cz, 0, ry, 0)
+  pb.add(new THREE.CylinderGeometry(0.04, 0.04, L, 8), mat, cx, y + h, cz, 0, ry, Math.PI / 2)
+  pb.add(new THREE.BoxGeometry(L, 0.042, 0.042), mat, cx, y + h * 0.62, cz, 0, ry, 0)
+  pb.add(new THREE.BoxGeometry(L, 0.036, 0.036), mat, cx, y + h * 0.3, cz, 0, ry, 0)
+  pb.add(new THREE.BoxGeometry(L, 0.12, 0.018), mat, cx, y + 0.06, cz, 0, ry, 0)
 }
 // 沿直线的栏杆，在 breaks（沿线坐标）处断开 gap 宽，用于走道交叉口
 export function railingBroken(pb, axis, c, a0, a1, y, mat, breaks = [], gap = 1.0) {
@@ -175,8 +196,13 @@ export function valve(pb, p, dir, r, mats, electric = false) {
 export function walkway(pb, x0, z0, x1, z1, y, mats) {
   const w = Math.abs(x1 - x0), d = Math.abs(z1 - z0), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
   const g = uvBox(w, 0.06, d, 1.2); pb.add(g, mats.grate, cx, y + 0.03, cz)
-  if (w >= d) { for (const s of [-1, 1]) pb.boxC(w, 0.16, 0.06, cx, y - 0.02, cz + s * d / 2, mats.steel) }
-  else { for (const s of [-1, 1]) pb.boxC(0.06, 0.16, d, cx + s * w / 2, y - 0.02, cz, mats.steel) }
+  if (w >= d) {
+    for (const s of [-1, 1]) pb.boxC(w, 0.16, 0.06, cx, y - 0.02, cz + s * d / 2, mats.steel)
+    if (w > 8) pb.boxC(w, 0.08, 0.1, cx, y - 0.18, cz, mats.steel)
+  } else {
+    for (const s of [-1, 1]) pb.boxC(0.06, 0.16, d, cx + s * w / 2, y - 0.02, cz, mats.steel)
+    if (d > 8) pb.boxC(0.1, 0.08, d, cx, y - 0.18, cz, mats.steel)
+  }
 }
 // 钢梯（单跑 ~45°），底部在 (x0,0,z)，沿 dir(±1) 方向的 X 上升到 rise
 export function stair(pb, x0, z, rise, dir, mats, width = 1.0, y0 = 0) {
@@ -185,13 +211,18 @@ export function stair(pb, x0, z, rise, dir, mats, width = 1.0, y0 = 0) {
   for (const s of [-1, 1]) {
     pb.add(new THREE.BoxGeometry(L, 0.2, 0.06), mats.steel, cx, cy, z + s * width / 2, 0, 0, dir * ang)
     // 斜扶手
-    pb.add(new THREE.CylinderGeometry(0.03, 0.03, L, 8), mats.rail, cx, cy + 1.0, z + s * (width / 2 + 0.03), 0, 0, Math.PI / 2 + dir * ang)
-    pb.add(new THREE.BoxGeometry(L, 0.035, 0.035), mats.rail, cx, cy + 0.55, z + s * (width / 2 + 0.03), 0, 0, dir * ang)
-    const n = Math.round(L / 1.4)
-    for (let i = 0; i <= n; i++) { const f = i / n; pb.boxC(0.05, 1.0, 0.05, x0 + dir * run * f, y0 + rise * f + 0.5, z + s * (width / 2 + 0.03), mats.rail) }
+    pb.add(new THREE.CylinderGeometry(0.038, 0.038, L, 8), mats.rail, cx, cy + 1.05, z + s * (width / 2 + 0.04), 0, 0, Math.PI / 2 + dir * ang)
+    pb.add(new THREE.BoxGeometry(L, 0.04, 0.04), mats.rail, cx, cy + 0.62, z + s * (width / 2 + 0.04), 0, 0, dir * ang)
+    pb.add(new THREE.BoxGeometry(L, 0.032, 0.032), mats.rail, cx, cy + 0.28, z + s * (width / 2 + 0.04), 0, 0, dir * ang)
+    const n = Math.round(L / 1.35)
+    for (let i = 0; i <= n; i++) { const f = i / n; pb.boxC(0.055, 1.05, 0.055, x0 + dir * run * f, y0 + rise * f + 0.52, z + s * (width / 2 + 0.04), mats.rail) }
   }
   const steps = Math.round(rise / 0.2)
-  for (let i = 1; i < steps; i++) { const f = i / steps; pb.add(uvBox(0.26, 0.04, width, 1.2), mats.grate, x0 + dir * run * f, y0 + rise * f - 0.02, z) }
+  for (let i = 1; i < steps; i++) {
+    const f = i / steps, x = x0 + dir * run * f, yy = y0 + rise * f - 0.02
+    pb.add(uvBox(0.28, 0.04, width, 1.2), mats.grate, x, yy, z)
+    pb.boxC(0.045, 0.028, width + 0.02, x + dir * 0.1, yy + 0.01, z, mats.rail)
+  }
 }
 // 潜水搅拌器 / 推流器：电机沿 +X 推流，返回 {group, prop}
 export function makeMixer({ dia = 1.8, motorR = 0.26, len = 0.9, bodyMat, propMat, blades = 3 } = {}) {
@@ -236,14 +267,14 @@ export function bubbleField({ src, n = 1200, yMin = 0.3, yMax = 5.5, size = 0.09
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3()
   const H = yMax - yMin
-  function update(t, k = 1, yTop) {
-    const top = yTop ?? yMax, h = Math.max(0.2, top - yMin)
+  function update(t, k = 1, yTop, speedK = 1) {
+    const top = yTop ?? yMax, h = Math.max(0.2, top - yMin), sp = Math.max(0.2, speedK || 1)
     mesh.count = Math.floor(n * Math.max(0, Math.min(1, k)))
     mesh.visible = mesh.count > 0
     for (let i = 0; i < mesh.count; i++) {
-      const d = D[i], f = (t * d.v / H + d.ph) % 1, y = yMin + f * h
-      p.set(d.x + Math.sin(t * 3 + d.w) * d.a, y, d.z + Math.cos(t * 2.6 + d.w) * d.a)
-      const s = d.s * (0.6 + f * 0.8); sc.set(s, s, s)
+      const d = D[i], f = (t * d.v * sp / H + d.ph) % 1, y = yMin + f * h, wob = d.a * (0.7 + 0.45 * sp)
+      p.set(d.x + Math.sin(t * 3 * sp + d.w) * wob, y, d.z + Math.cos(t * 2.6 * sp + d.w) * wob)
+      const s = d.s * (0.55 + f * 0.95); sc.set(s, s * (1 + 0.15 * f), s)
       m.compose(p, q, sc); mesh.setMatrixAt(i, m)
     }
     mesh.instanceMatrix.needsUpdate = true
@@ -261,10 +292,11 @@ export function boilField({ src, n = 150, y = 5.6, r = 0.7, seed = 9 }) {
   const D = []
   for (let i = 0; i < n; i++) { const s = typeof src === 'function' ? src(R) : src[(R() * src.length) | 0]; D.push({ x: s[0], z: s[1], ph: R() * 10, sp: 0.6 + R() }) }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3()
-  function update(t, k = 1, yy = y) {
+  function update(t, k = 1, yy = y, speedK = 1) {
+    const sp = Math.max(0.2, speedK || 1)
     mesh.visible = k > 0.02
     for (let i = 0; i < n; i++) {
-      const d = D[i], f = (t * d.sp * 0.5 + d.ph) % 1, s = r * (0.3 + f) * Math.max(0.15, k)
+      const d = D[i], f = (t * d.sp * 0.5 * sp + d.ph) % 1, s = r * (0.3 + f) * Math.max(0.15, k)
       p.set(d.x, yy + 0.03, d.z); sc.set(s, 1, s); m.compose(p, q, sc); mesh.setMatrixAt(i, m)
     }
     mesh.instanceMatrix.needsUpdate = true
@@ -274,13 +306,17 @@ export function boilField({ src, n = 150, y = 5.6, r = 0.7, seed = 9 }) {
 }
 // 水面：多个矩形（每块各自颜色）合并为一个网格（顶点色 + 波纹贴图）
 export function waterSurface(rects, opacity = 0.8) {
-  const mats = bioMats(), geos = [], c = new THREE.Color()
+  const mats = bioMats(), geos = [], c = new THREE.Color(), c2 = new THREE.Color()
   for (const r of rects) {
     const w = r.x1 - r.x0, d = r.z1 - r.z0
     const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2); g.translate((r.x0 + r.x1) / 2, r.y, (r.z0 + r.z1) / 2)
     const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 7, uv.getY(i) * d / 7)
-    c.set(r.color); const col = new Float32Array(g.attributes.position.count * 3)
-    for (let i = 0; i < col.length; i += 3) { col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b }
+    c.set(r.color); c2.set(r.color2 == null ? r.color : r.color2)
+    const pos = g.attributes.position, col = new Float32Array(pos.count * 3), span = Math.max(0.001, w)
+    for (let i = 0; i < pos.count; i++) {
+      const u = r.color2 == null ? 0 : Math.max(0, Math.min(1, (pos.getX(i) - r.x0) / span))
+      col[i * 3] = c.r + (c2.r - c.r) * u; col[i * 3 + 1] = c.g + (c2.g - c.g) * u; col[i * 3 + 2] = c.b + (c2.b - c.b) * u
+    }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3)); geos.push(g.toNonIndexed())
   }
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: mats.tex.ripple, roughness: 0.12, metalness: 0.15, transparent: true, opacity, depthWrite: false })
@@ -358,9 +394,14 @@ export function buildBioTank(opts, cfg) {
   pb.add(uvBox(W, 0.3, D, 4), mats.floor, 0, -0.13, 0)                     // 底板（池底）
   wall(pb, W, HT, tO, 0, 0, -zIn, mats.conc); wall(pb, W, HT, tO, 0, 0, zIn, mats.conc)
   wall(pb, tO, HT, D, xL + tO / 2, 0, 0, mats.conc); wall(pb, tO, HT, D, xR - tO / 2, 0, 0, mats.conc)
-  // 外墙压顶（混凝土走道）
+  // 外墙压顶（混凝土走道）+ 内侧 45° 防水倒角 + 不锈钢泛水压条
   for (const s of [-1, 1]) pb.add(uvBox(W + 0.4, 0.15, 1.3, 2), mats.concTop, 0, HT + 0.075, s * (zIn + 0.15))
   for (const s of [-1, 1]) pb.add(uvBox(1.3, 0.15, D - 2.2, 2), mats.concTop, s * (W / 2 - 0.4), HT + 0.075, 0)
+  for (const s of [-1, 1]) {
+    pb.add(new THREE.BoxGeometry(W - 1.6, 0.16, 0.16), mats.concTop, 0, HT - 0.02, s * (zIn - tO / 2 - 0.02), s * Math.PI / 4, 0, 0)
+    pb.add(new THREE.BoxGeometry(W - 0.6, 0.028, 0.09), mats.ss, 0, HT + 0.2, s * (zIn + 0.72))
+    pb.add(new THREE.BoxGeometry(0.16, 0.16, D - 2.8), mats.concTop, s * (W / 2 - tO - 0.02), HT - 0.02, 0, 0, 0, s * Math.PI / 4)
+  }
   // 进水渠（-X）：渠底抬高，内侧隔墙
   pb.add(uvBox(xT0 - xL - tO, 3.4, D - 2 * tO, 3), mats.conc, (xL + tO + xT0) / 2, 1.7, 0)
   wall(pb, tI, HT, D - 2 * tO, xT0, 0, 0, mats.conc)
@@ -372,9 +413,11 @@ export function buildBioTank(opts, cfg) {
     pb.boxC(0.03, 0.3, laneW, xT1 - tI / 2 - 0.02, weirY - 0.1, laneZ[i], mats.ss)                  // 不锈钢堰板
     for (let k = 0; k < Math.floor(laneW / 0.25); k++) pb.boxC(0.035, 0.08, 0.1, xT1 - tI / 2 - 0.02, weirY + 0.03, lz0(i) + 0.15 + k * 0.25, mats.ss) // 三角堰齿
   }
-  // 廊道隔墙（沿 X）与分区隔墙（沿 Z，带过水孔示意）
+  // 廊道隔墙（沿 X）与分区隔墙（沿 Z，带过水孔示意），墙顶倒角压边
   for (const z of wallZ) wall(pb, span, HT, tI, (xT0 + xT1) / 2, 0, z, mats.conc)
   for (const x of [xA, xB]) wall(pb, tI, HT, D - 2 * tO, x, 0, 0, mats.conc)
+  for (const z of wallZ) for (const s of [-1, 1]) pb.add(new THREE.BoxGeometry(span - 0.5, 0.12, 0.12), mats.concTop, (xT0 + xT1) / 2, HT - 0.04, z + s * (tI / 2 + 0.02), s * Math.PI / 4, 0, 0)
+  for (const x of [xA, xB]) for (const s of [-1, 1]) pb.add(new THREE.BoxGeometry(0.12, 0.12, D - 2 * tO - 0.6), mats.concTop, x + s * (tI / 2 + 0.02), HT - 0.04, 0, 0, 0, s * Math.PI / 4)
   // 出水堰上方的检修走道（格栅板跨在堰墙上）
   walkway(pb, xT1 - 0.6, -zIn + 0.25, xT1 + 0.6, zIn - 0.25, HT, mats)
   for (let i = 0; i < NL; i++) for (const zz of [lz0(i) + 0.4, lz1(i) - 0.4]) pb.boxC(0.25, HT - weirY, 0.25, xT1, weirY + (HT - weirY) / 2 - 0.1, zz, mats.conc)
@@ -447,6 +490,9 @@ export function buildBioTank(opts, cfg) {
     for (let x = aerX0 + 1.2; x < aerX1; x += dropStep) {
       pipeRun(pb, [[x, AY, z], [x, AY, zEdge], [x, 0.45, zEdge], [x, 0.45, zMan]], 0.1, mats.ss, { flanges: false })
       valve(pb, new THREE.Vector3(x, AY, z + side * 0.4), new THREE.Vector3(0, 0, 1), 0.11, mats, false)
+      pb.add(new THREE.CylinderGeometry(0.075, 0.075, 0.028, 12), mats.ss, x, AY + 0.2, z + side * 0.72, Math.PI / 2, 0, 0)
+      pb.add(new THREE.CylinderGeometry(0.042, 0.042, 0.012, 10), mats.dark, x, AY + 0.2, z + side * 0.7, Math.PI / 2, 0, 0)
+      pb.boxC(0.02, 0.14, 0.02, x, AY + 0.1, z + side * 0.72, mats.steel)
     }
     pipe(pb, new THREE.Vector3(aerX0, 0.35, zMan), new THREE.Vector3(aerX1, 0.35, zMan), 0.12, mats.pvc)
     for (let x = aerX0 + 0.4; x < aerX1; x += 1.25) {
@@ -518,18 +564,31 @@ export function buildBioTank(opts, cfg) {
   const rects = []
   for (let i = 0; i < NL; i++) {
     const z0 = lz0(i), z1 = lz1(i)
-    rects.push({ x0: xT0 + tI / 2, x1: xA - tI / 2, z0, z1, y: WY, color: zoneCol.ana })
-    rects.push({ x0: xA + tI / 2, x1: xB - tI / 2, z0, z1, y: WY, color: zoneCol.anox })
-    rects.push({ x0: xB + tI / 2, x1: xT1 - tI / 2, z0, z1, y: WY, color: zoneCol.aer })
+    rects.push({ x0: xT0 + tI / 2, x1: xA - tI / 2, z0, z1, y: WY, color: zoneCol.ana, color2: zoneCol.anox })
+    rects.push({ x0: xA + tI / 2, x1: xB - tI / 2, z0, z1, y: WY, color: zoneCol.anox, color2: zoneCol.aer })
+    rects.push({ x0: xB + tI / 2, x1: xT1 - tI / 2, z0, z1, y: WY, color: zoneCol.aer, color2: 0xa8906c })
   }
-  rects.push({ x0: xL + tO, x1: xT0 - tI / 2, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY + 0.1, color: P.influent })
-  rects.push({ x0: xT1 + tI / 2, x1: xR - tO, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY - 1.0, color: P.clarified })
   const water = waterSurface(rects, 0.8)
-  group.add(water)
-  // 好氧区泡沫层
+  const inletWater = waterSurface([{ x0: xL + tO, x1: xT0 - tI / 2, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY + 0.1, color: P.influent, color2: P.influentDeep }], 0.88)
+  const outWater = waterSurface([{ x0: xT1 + tI / 2, x1: xR - tO, z0: -zIn + tO / 2, z1: zIn - tO / 2, y: WY - 1.0, color: P.clarified, color2: P.effluent }], 0.8)
+  const rippleMap = mats.tex.ripple.clone(); rippleMap.needsUpdate = true
+  for (const mesh of [water, inletWater, outWater]) mesh.material.map = rippleMap
+  group.add(water, inletWater, outWater)
+  // 缺氧→好氧表面微泡浮沫（避开分区隔墙）
   const foamTex = mats.tex.foam.clone(); foamTex.needsUpdate = true; foamTex.repeat.set(span / 4, D / 4)
-  const foam = new THREE.Mesh(new THREE.PlaneGeometry(xT1 - xB - tI, 2 * zIn - tO), new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 0.55, depthWrite: false }))
-  foam.rotation.x = -Math.PI / 2; foam.position.set((xB + xT1) / 2, WY + 0.02, 0); foam.renderOrder = 3; foam.userData.noPick = true
+  const foamStrip = (x0, x1) => {
+    const w = x1 - x0, d = 2 * zIn - tO, g = new THREE.PlaneGeometry(w, d)
+    g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, 0)
+    const uv = g.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 6, uv.getY(i) * d / 6)
+    return g.toNonIndexed()
+  }
+  const foam = new THREE.Mesh(mergeGeometries([
+    foamStrip(xA + tI / 2 + 0.08, xB - tI / 2 - 0.08),
+    foamStrip(xB + tI / 2 + 0.08, xT1 - tI / 2 - 0.08),
+  ]), new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 0.55, depthWrite: false }))
+  const foamBaseY = WY + 0.02
+  foam.position.y = foamBaseY; foam.renderOrder = 3; foam.userData.noPick = true
   group.add(foam)
   // 出水堰跌水
   {
@@ -543,13 +602,14 @@ export function buildBioTank(opts, cfg) {
     const fall = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }))
     fall.renderOrder = 3; fall.userData.noPick = true; group.add(fall)
     group.userData._fall = tex
+    group.userData._fallMesh = fall
   }
   // 曝气气泡（好氧廊道）
   const aerLanes = []
   for (let i = 0; i < NL; i++) aerLanes.push([lz0(i) + 0.5, lz1(i) - 0.5])
   const srcAer = R => { const l = aerLanes[(R() * NL) | 0]; return [aerX0 + R() * (aerX1 - aerX0), l[0] + R() * (l[1] - l[0])] }
-  const bub = bubbleField({ src: srcAer, n: cfg.bubbles ?? 1500, yMin: 0.4, yMax: WY, size: 0.085, speed: 1.4 })
-  const boil = boilField({ src: srcAer, n: cfg.boilN ?? 260, y: WY, r: 0.6 })
+  const bub = bubbleField({ src: srcAer, n: cfg.bubbles ?? 1500, yMin: 0.4, yMax: WY, size: cfg.bubbleSize ?? 0.085, speed: 1.45, spread: 0.42 })
+  const boil = boilField({ src: srcAer, n: cfg.boilN ?? 260, y: WY, r: 0.62 })
   group.add(bub.mesh, boil.mesh)
 
   // ---------- 仪表（DO / ORP） ----------
@@ -589,23 +649,35 @@ export function buildBioTank(opts, cfg) {
   group.userData.labelAnchor = new THREE.Vector3(0, HT + 3, 0)
   group.userData.equip = equip
   let status = opts.status || 'run'
-  const ripple = mats.tex.ripple
   group.userData.setStatus = s => { status = s; setLamp(lamp, s) }
   group.userData.setStatus(status)
-  const fallTex = group.userData._fall; delete group.userData._fall
-  let ang = 0
-  group.userData.animate = (t, dt, st) => {
+  const fallTex = group.userData._fall
+  const fallMesh = group.userData._fallMesh
+  delete group.userData._fall
+  delete group.userData._fallMesh
+  let ang = 0, stormK = 0
+  group.userData.animate = (t, dt, st, stormIntensity = 0) => {
     if (st && st !== status) group.userData.setStatus(st)
     const k = runK(status)
-    ripple.offset.set(t * 0.012, t * 0.02)
-    foamTex.offset.set(t * 0.025, Math.sin(t * 0.2) * 0.05)
-    foam.material.opacity = (0.1 + 0.35 * k) * (cfg.foamK ?? 1)
-    fallTex.offset.y = t * 0.9
+    const storm = Math.max(0, Math.min(1, Number(stormIntensity) || 0))
+    const damp = dt > 0 ? 1 - Math.exp(-2.6 * Math.min(dt, 0.1)) : 1
+    stormK += (storm - stormK) * damp
+    const turb = 1 + stormK * 0.85
+    const slosh = Math.sin(t * (1.5 + stormK * 2.4)) * 0.018 * stormK
+    inletWater.position.y = stormK * 0.28 + slosh
+    outWater.position.y = stormK * 0.16 + slosh * 0.45
+    water.position.y = stormK * 0.07
+    foam.position.y = foamBaseY + stormK * 0.07
+    fallMesh.position.y = stormK * 0.2
+    rippleMap.offset.set(t * 0.012 * turb, t * 0.02 * turb)
+    foamTex.offset.set(t * 0.025 * turb, Math.sin(t * 0.2) * 0.05)
+    foam.material.opacity = Math.min(0.92, (0.12 + 0.38 * k) * (cfg.foamK ?? 1) * (1 + stormK * 0.55))
+    fallTex.offset.y = -t * (0.9 + stormK * 1.15)
     ang += dt * 4.5 * k
     for (const p of mixers) p.rotation.x = ang
-    bub.update(t, k)
-    boil.update(t, k)
-    for (const pg of pumps) pg.position.y = k > 0 ? Math.sin(t * 40) * 0.004 : 0
+    bub.update(t, k, WY + stormK * 0.12, turb)
+    boil.update(t, k * (1 + stormK * 0.45), WY + stormK * 0.07, turb)
+    for (const pg of pumps) pg.position.y = k > 0 ? Math.sin(t * 40) * 0.004 * (1 + stormK * 0.4) : 0
     if (status === 'fault') lamp.visible = Math.floor(t * 2.5) % 2 === 0; else lamp.visible = true
     if (cfg.animate) cfg.animate(t, dt, k, status)
   }
@@ -616,6 +688,7 @@ export function build(opts = {}) {
   return buildBioTank(opts, {
     type: meta.type, W: meta.size.w, D: meta.size.d, size: meta.size,
     fAna: 0.13, fAnox: 0.25,
+    bubbles: 2400, boilN: 380, bubbleSize: 0.07,
     zoneColors: { ana: P.bioDeep, anox: P.bio, aer: P.bioLight },
     signs: ['厌氧区', '缺氧区', '好氧区（微孔曝气）'],
   })

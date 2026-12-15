@@ -1,5 +1,6 @@
 // 圆形沉淀池（辐流式，中心进水/周边出水）— 初沉/二沉通用
 // opts.variant: 'secondary'（默认，全桥周边传动刮吸泥机：吸泥管+集泥槽+虹吸）| 'primary'（半桥周边传动刮泥机：对数螺旋刮板+撇渣）
+// T28-45：池壁倒角、立体三角堰槽、配水筒导流裙板、黄栏杆格子板桁架与边沿滚轮；animate 第 4 参 stormIntensity 抬高液位并加快撇渣流。
 import * as THREE from 'three'
 import { M, lampMat, statusColor } from '../core/materials.js'
 import { PartBuilder, roundedBoxGeo, textTexture } from '../core/builder.js'
@@ -175,21 +176,37 @@ const R_BAFFLE = 16.2        // 浮渣挡板
 const R_FEED = 2.6           // 稳流筒
 const DECK_Y = 3.55          // 桥面标高
 
-// 三角堰板（锯齿环）
-function sawRing(r, y, h, n) {
+// 不锈钢三角锯齿堰（有厚度的 V 形齿环）
+function sawRing(r, yBase, toothH, n, thick = 0.05) {
   const pos = [], nor = []
+  const inn = r - thick * 0.5, out = r + thick * 0.5
+  const P = (a, yy, rad) => [Math.cos(a) * rad, yy, Math.sin(a) * rad]
+  const tri = (a, b, c) => {
+    const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2]
+    const bx = c[0] - a[0], by = c[1] - a[1], bz = c[2] - a[2]
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx
+    const len = Math.hypot(nx, ny, nz) || 1
+    nx /= len; ny /= len; nz /= len
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
+  }
   for (let i = 0; i < n; i++) {
     const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2, am = (a0 + a1) / 2
-    // 每齿：两个三角形构成 "W" 中的一个倒 V 缺口（齿尖在 a0、a1，缺口底在 am）
-    const p = (a, yy) => [Math.cos(a) * r, yy, Math.sin(a) * r]
-    const quad = [p(a0, y), p(a1, y), p(a1, y + h), p(a0, y), p(am, y + h * 0.35), p(a0, y + h), p(a1, y), p(a1, y + h), p(am, y + h * 0.35)]
-    // 底部条 + 左齿 + 右齿（以三角形拼）
-    const tris = [p(a0, y), p(a1, y), p(am, y + h * 0.35), p(a0, y), p(am, y + h * 0.35), p(a0, y + h), p(a1, y), p(a1, y + h), p(am, y + h * 0.35)]
-    void quad
-    for (const v of tris) { pos.push(...v); nor.push(-Math.cos(am), 0, -Math.sin(am)) }
+    const yTip = yBase + toothH, yN = yBase + toothH * 0.2
+    const b0i = P(a0, yBase, inn), b0o = P(a0, yBase, out)
+    const b1i = P(a1, yBase, inn), b1o = P(a1, yBase, out)
+    const t0i = P(a0, yTip, inn), t0o = P(a0, yTip, out)
+    const t1i = P(a1, yTip, inn), t1o = P(a1, yTip, out)
+    const ni = P(am, yN, inn), no = P(am, yN, out)
+    tri(b0i, t0i, ni); tri(b0i, ni, b1i); tri(b1i, ni, t1i)
+    tri(b0o, no, t0o); tri(b0o, b1o, no); tri(b1o, t1o, no)
+    tri(t0i, t0o, no); tri(t0i, no, ni)
+    tri(t1i, ni, no); tri(t1i, no, t1o)
+    tri(b0i, b0o, b1o); tri(b0i, b1o, b1i)
   }
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
   return g
 }
 
@@ -206,19 +223,23 @@ export function build(opts = {}) {
   // ── 地坪与池体 ──
   pb.add(new THREE.RingGeometry(R_IN + WALL_T, R_IN + WALL_T + 1.6, 96), cLight, 0, 0.02, 0, -Math.PI / 2, 0, 0)
   ringWall(pb, R_IN, R_IN + WALL_T, 0, WALL_H, concrete, { seg: 128 })
-  // 池顶压顶（走轮轨道面）
+  // 池顶压顶（走轮轨道面）+ 圆角防水沿、外滴水线
   ringWall(pb, R_IN - 0.05, R_IN + WALL_T + 0.15, WALL_H, WALL_H + 0.12, M.concreteDark, { seg: 128 })
+  pb.add(new THREE.TorusGeometry(R_IN + WALL_T * 0.35, 0.1, 6, 96), cLight, 0, WALL_H + 0.1, 0, Math.PI / 2, 0, 0)
+  pb.add(new THREE.TorusGeometry(R_IN + WALL_T + 0.1, 0.045, 6, 80), M.concreteDark, 0, WALL_H - 0.04, 0, Math.PI / 2, 0, 0)
   // 外壁腰线/分缝
   for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; pb.boxC(0.03, WALL_H - 0.2, 0.06, Math.cos(a) * (R_IN + WALL_T + 0.01), WALL_H / 2, Math.sin(a) * (R_IN + WALL_T + 0.01), M.concreteDark, 0, -a, 0) }
+  railArc(pb, R_IN + WALL_T + 0.72, Math.PI / 2 + 0.28, Math.PI / 2 + Math.PI * 2 - 0.28, WALL_H + 0.14, { h: 1.05, mat: M.railing, step: 1.9 })
   // 池底（锥形泥斗面）与污泥层
   pb.add(new THREE.CylinderGeometry(R_IN, 3, 0.6, 64, 1, true), concrete, 0, 0.3, 0, Math.PI, 0, 0)
   pb.add(new THREE.CircleGeometry(R_IN, 64), M.concreteDark, 0, 0.62, 0, -Math.PI / 2, 0, 0)
   pb.add(new THREE.CylinderGeometry(R_IN - 0.5, 3, 0.35, 64), M.sludge, 0, 0.82, 0)
 
-  // ── 出水槽（环形）+ 三角堰 ──
-  ringWall(pb, R_LAUNDER_IN, R_LAUNDER_IN + 0.18, 1.9, WL - 0.12, concrete, { seg: 128 })
-  pb.add(new THREE.RingGeometry(R_LAUNDER_IN + 0.18, R_IN, 128), M.concreteDark, 0, 2.05, 0, -Math.PI / 2, 0, 0)
-  pb.add(sawRing(R_LAUNDER_IN - 0.01, WL - 0.25, 0.3, 360), weirMat)
+  // ── 出水槽（环形）+ 立体三角堰 ──
+  ringWall(pb, R_LAUNDER_IN, R_LAUNDER_IN + 0.18, 1.9, WL - 0.08, concrete, { seg: 96 })
+  pb.add(new THREE.RingGeometry(R_LAUNDER_IN + 0.18, R_IN, 96), M.concreteDark, 0, 2.05, 0, -Math.PI / 2, 0, 0)
+  ringWall(pb, R_LAUNDER_IN - 0.015, R_LAUNDER_IN + 0.03, WL - 0.46, WL - 0.22, stainless, { seg: 80, top: false })
+  pb.add(sawRing(R_LAUNDER_IN - 0.07, WL - 0.4, 0.34, 168, 0.055), weirMat)
   // 出水槽支撑牛腿
   for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2; pb.boxC(0.12, 0.25, 0.4, Math.cos(a) * (R_LAUNDER_IN + 0.3), 1.95, Math.sin(a) * (R_LAUNDER_IN + 0.3), concrete, 0, -a, 0) }
   // 浮渣挡板 + 支架
@@ -227,8 +248,15 @@ export function build(opts = {}) {
 
   // ── 中心：支墩、进水竖管、稳流筒、中心旋转支座 ──
   pb.cyl(0.9, DECK_Y - 0.2, 0, (DECK_Y - 0.2) / 2, 0, concrete, 32)
-  ringWall(pb, R_FEED, R_FEED + 0.03, 1.4, WL + 0.25, stainless, { seg: 64, top: false })
-  pb.add(new THREE.TorusGeometry(R_FEED + 0.02, 0.05, 6, 64), M.steel, 0, WL + 0.25, 0, Math.PI / 2, 0, 0)
+  ringWall(pb, R_FEED, R_FEED + 0.04, 1.55, WL + 0.28, stainless, { seg: 48, top: false })
+  pb.add(new THREE.CylinderGeometry(R_FEED + 0.72, R_FEED + 0.04, 0.62, 40, 1, true), stainless, 0, 1.22, 0)
+  pb.add(new THREE.TorusGeometry(R_FEED + 0.02, 0.045, 6, 48), M.steel, 0, WL + 0.28, 0, Math.PI / 2, 0, 0)
+  pb.add(new THREE.TorusGeometry(R_FEED + 0.7, 0.035, 6, 40), M.steel, 0, 0.92, 0, Math.PI / 2, 0, 0)
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2
+    pb.boxC(0.42, 0.85, 0.035, Math.cos(a) * (R_FEED + 0.28), 2.15, Math.sin(a) * (R_FEED + 0.28), stainless, 0, -a, 0)
+    pb.boxC(0.16, 0.22, 0.16, Math.cos(a) * (R_FEED - 0.15), 1.15, Math.sin(a) * (R_FEED - 0.15), M.darkGray, 0, -a, 0)
+  }
   for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; pipe(pb, [Math.cos(a) * 0.9, WL + 0.2, Math.sin(a) * 0.9], [Math.cos(a) * R_FEED, WL + 0.2, Math.sin(a) * R_FEED], 0.04, M.steel, 6) }
   // 进水管（-X 方向埋地进入，地面露出检查井）
   pb.box(1.6, 0.5, 1.6, -R_IN - 3.2, 0, 0, M.concreteDark)
@@ -266,8 +294,12 @@ export function build(opts = {}) {
   feedW.material.map.repeat.set(2, 2)
   feedW.rotation.x = -Math.PI / 2; feedW.position.y = WL + 0.02; group.add(feedW)
   const lMat = waterMat(C.effluent, 0.78); lMat.map.repeat.set(60, 1)
-  const launder = new THREE.Mesh(new THREE.RingGeometry(R_LAUNDER_IN + 0.18, R_IN, 128, 1), lMat)
+  const launder = new THREE.Mesh(new THREE.RingGeometry(R_LAUNDER_IN + 0.18, R_IN, 96, 1), lMat)
   launder.rotation.x = -Math.PI / 2; launder.position.y = WL - 0.45; group.add(launder)
+  const scumMat = waterMat(C.foam, 0.62, 'rgba(255,255,255,0.55)')
+  scumMat.map.repeat.set(28, 1)
+  const scum = new THREE.Mesh(new THREE.RingGeometry(R_BAFFLE - 1.15, R_BAFFLE - 0.06, 80), scumMat)
+  scum.rotation.x = -Math.PI / 2; scum.position.y = WL + 0.03; scum.renderOrder = 3; group.add(scum)
 
   // ── 旋转工作桥 ──
   const bridge = new THREE.Group(); bridge.name = variant === 'secondary' ? '周边传动刮吸泥机' : '周边传动刮泥机'
@@ -285,9 +317,19 @@ export function build(opts = {}) {
       bp.boxC(0.08, TH, 0.08, x, DECK_Y + TH / 2, sz * BW / 2, paint)
       if (i < n) { const xa = x, xb = x0 + L * (i + 1) / n, len = Math.hypot(xb - xa, TH), ang = Math.atan2(TH, xb - xa) * (i % 2 ? 1 : -1); bp.add(new THREE.BoxGeometry(len, 0.06, 0.06), paint, (xa + xb) / 2, DECK_Y + TH / 2, sz * BW / 2, 0, 0, ang) }
     }
-    bp.cyl(0.025, L, cxB, DECK_Y + TH + 0.1, sz * (BW / 2 + 0.02), M.railing, 6, 0, 0, Math.PI / 2)  // 顶部扶手
   }
-  bp.boxC(L, 0.05, BW - 0.05, cxB, DECK_Y + 0.02, 0, M.grating)
+  railLine(bp, x0 + 0.35, BW / 2 + 0.16, x1 - 0.7, BW / 2 + 0.16, DECK_Y + 0.05, { h: 1.05, mat: M.railing, step: 1.85 })
+  railLine(bp, x0 + 0.35, -(BW / 2 + 0.16), x1 - 0.7, -(BW / 2 + 0.16), DECK_Y + 0.05, { h: 1.05, mat: M.railing, step: 1.85 })
+  const grateCanvas = document.createElement('canvas'); grateCanvas.width = grateCanvas.height = 64
+  const gg = grateCanvas.getContext('2d')
+  gg.fillStyle = '#2a3442'; gg.fillRect(0, 0, 64, 64)
+  gg.fillStyle = '#d5dee8'; for (let x = 0; x < 64; x += 5) gg.fillRect(x, 0, 2, 64)
+  gg.fillStyle = '#8ea0b4'; for (let y = 0; y < 64; y += 32) gg.fillRect(0, y, 64, 3)
+  const grateTex = new THREE.CanvasTexture(grateCanvas)
+  grateTex.wrapS = grateTex.wrapT = THREE.RepeatWrapping; grateTex.colorSpace = THREE.SRGBColorSpace
+  grateTex.repeat.set(Math.max(2, L / 1.1), 2.2)
+  const deckMat = new THREE.MeshStandardMaterial({ map: grateTex, roughness: 0.62, metalness: 0.42 })
+  bp.boxC(L, 0.05, BW - 0.02, cxB, DECK_Y + 0.03, 0, deckMat)
   for (let i = 0; i < Math.round(L / 2); i++) bp.boxC(0.06, 0.06, BW, x0 + 1 + i * 2, DECK_Y - 0.2, 0, paint)   // 横梁
   // 中心旋转支座 + 集电环罩
   bp.cyl(1.05, 0.3, 0, DECK_Y - 0.05, 0, M.darkGray, 32)
@@ -304,11 +346,14 @@ export function build(opts = {}) {
     // 减速电机
     motor(bp, ex - s * 0.05, WALL_H + 1.05, 0.95, 0.18, 0.45, 'z', M.motorBlue)
     bp.boxC(0.4, 0.32, 0.36, ex - s * 0.05, WALL_H + 1.05, 0.55, M.darkGray)
-    // 行走轮（实心胶轮）
-    for (const wz of [-0.85, 0.85]) {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.22, 20), M.rubber.clone())
+    // 行走轮（实心胶轮）+ 钢叉
+    for (const wz of [-0.9, 0.9]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 18), M.rubber.clone())
       w.rotation.z = Math.PI / 2; w.rotation.order = 'ZXY'
-      w.position.set(ex, WALL_H + 0.42, wz); bridge.add(w); wheels.push(w)
+      w.position.set(ex, WALL_H + 0.4, wz); bridge.add(w); wheels.push(w)
+      bp.boxC(0.08, 0.62, 0.08, ex, WALL_H + 0.62, wz - 0.2, M.steel)
+      bp.boxC(0.08, 0.62, 0.08, ex, WALL_H + 0.62, wz + 0.2, M.steel)
+      bp.add(new THREE.CylinderGeometry(0.08, 0.08, 0.46, 10), M.steel, ex, WALL_H + 0.4, wz, Math.PI / 2, 0, 0)
     }
     // 出水堰清洗刷臂
     pipe(bp, [ex, WALL_H + 0.5, -1.2], [s * (R_LAUNDER_IN - 0.2), WL - 0.1, -1.4], 0.03, M.steel, 6)
@@ -378,21 +423,31 @@ export function build(opts = {}) {
   const setStatus = (st) => { cur = st; applyLamps(lamps, st) }
   setStatus(cur)
   group.userData.setStatus = setStatus
-  let ang = 0
-  group.userData.animate = (t, dt, status) => {
+  let ang = 0, stormK = 0
+  group.userData.animate = (t, dt, status, stormIntensity = 0) => {
     const st = status || cur
     if (st !== cur) setStatus(st)
     const run = st === 'run'
+    const storm = Math.max(0, Math.min(1, Number(stormIntensity) || 0))
+    const damp = dt > 0 ? 1 - Math.exp(-2.4 * Math.min(dt, 0.1)) : 1
+    stormK += (storm - stormK) * damp
     if (run) {
       const w = 0.045            // rad/s（示意加速：真实约 40~70 min/圈）
       ang += w * dt
       bridge.rotation.y = ang
-      for (const wh of wheels) wh.rotation.x -= w * (R_IN + 0.2) / 0.3 * dt
+      for (const wh of wheels) wh.rotation.x -= w * (R_IN + 0.2) / 0.32 * dt
     }
-    // 水面：缓慢径向波纹 + 出水槽流动
-    wMat.map.offset.x = (t * 0.004) % 1; wMat.map.offset.y = (t * 0.006) % 1
-    lMat.map.offset.x = (-(run ? t : 0) * 0.02) % 1
-    feedW.material.map.offset.y = (t * 0.03) % 1
+    const rise = stormK * 0.16, slosh = Math.sin(t * (1.3 + stormK * 2)) * 0.012 * stormK
+    water.position.y = WL + rise * 0.85 + slosh
+    feedW.position.y = WL + 0.02 + rise * 0.7 + slosh * 0.6
+    launder.position.y = WL - 0.45 + rise * 1.25
+    scum.position.y = WL + 0.03 + rise + slosh
+    const flow = (run ? 1 : 0.2) * (1 + stormK * 1.9)
+    wMat.map.offset.x = (t * (0.004 + stormK * 0.008)) % 1; wMat.map.offset.y = (t * 0.006 * flow) % 1
+    lMat.map.offset.x = (-t * 0.02 * flow) % 1
+    scumMat.map.offset.x = (t * 0.028 * flow) % 1
+    feedW.material.map.offset.y = (t * (0.03 + stormK * 0.04)) % 1
+    scumMat.opacity = 0.38 + 0.28 * Math.min(1, flow / 2)
     // 故障闪烁：红灯
     if (st === 'fault' && lamps.red) lamps.red.material.emissiveIntensity = 0.6 + 0.6 * Math.abs(Math.sin(t * 5))
   }
