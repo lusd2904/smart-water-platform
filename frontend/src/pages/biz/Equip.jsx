@@ -1,7 +1,7 @@
 // T22-2 设备资产：设备台账（详情含 PHM 研判、BOM 部件寿命、维保记录）、备品备件（出入库登记）、巡检计划（启停、执行记录、异常转工单）、设备 BOM 标准库
 // 来源：驾驶舱 污水厂 › 设备运维 的台账与办理部分；驾驶舱侧保留态势、监测与预测性维护研判
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { http } from '../../api'
 import { Chart } from '../../components/ui'
 import {
@@ -12,15 +12,35 @@ import {
   DeviceEditModal, AssetBindingModal, AssetCsvModal, AssetLedgerDrawer,
   SpareEditModal, SpareToPurchaseModal, AvailabilityStatsCard,
 } from './EquipAssetsModal'
+import { T29B5_NOT_FOUND, t29b5FindPumpDevice } from './t29b5DeepLinks'
+import './t29b5-deep-link.css'
 
 export default function Equip({ sub }) {
   const [qs] = useQS()
+  const stationId = qs('stationId')
+  const location = useLocation(), navigate = useNavigate()
+  const needsLedger = Boolean(stationId && ((sub && sub !== 'ledger') || qs('tab')))
+  const handledStationId = useRef('')
+  const redirectStation = needsLedger && handledStationId.current !== stationId
+  useEffect(() => {
+    if (!stationId) {
+      handledStationId.current = ''
+      return
+    }
+    if (handledStationId.current === stationId) return
+    handledStationId.current = stationId
+    if (!needsLedger) return
+    const params = new URLSearchParams(location.search)
+    params.delete('tab')
+    navigate('/biz/equip/ledger?' + params, { replace: true })
+  }, [stationId, needsLedger, location.search, navigate])
+  if (redirectStation) return <div role="status" className="biz-muted">正在定位泵站设备…</div>
   if (sub === 'spares') return <Spares key={['plantId', 'category', 'deviceCat', 'kw', 'low'].map(qs).join('|')} />
   if (sub === 'inspect') return <Inspect />
   if (sub === 'bom') return <Bom />
   if (qs('tab') === 'records' || qs('tab') === 'plans') return <Inspect />
   // URL 深链或浏览器返回改变筛选时重新分页，打开设备抽屉不重置页码。
-  return <Ledger key={['plantId', 'category', 'status', 'stationType', 'kw', 'critical', 'low', 'facility', 'kind', 'unitId', 'bound'].map(qs).join('|')} />
+  return <Ledger key={['plantId', 'category', 'status', 'stationType', 'kw', 'critical', 'low', 'facility', 'kind', 'unitId', 'bound'].map(qs).join('|')} initialStationId={qs('stationId')} />
 }
 
 const devStatus = { running: ['运行', 'green'], stopped: ['停机', 'gray'], fault: ['故障', 'red'], maintain: ['检修', 'orange'] }
@@ -50,14 +70,19 @@ function SpareWarning({ stats, plantId, onFilter, onToPurchase }) {
 }
 
 // ---------------------------------------------------------------- 设备台账
-function Ledger() {
+function Ledger({ initialStationId = '' }) {
   const { can } = useBiz()
   const canEdit = can('equip.asset.edit') || can('equip.inspect.edit')
   const [qs, setQs] = useQS()
   const plantId = qs('plantId'), category = qs('category'), status = qs('status'), stationType = qs('stationType'), kw = qs('kw'), id = qs('id')
   const facility = qs('facility') || (qs('kind') === 'gate' ? 'reservoir' : ''), unitId = qs('unitId'), bound = qs('bound')
   const critical = qs('critical') === '1', low = qs('low') === '1'
-  const [page, setPage] = useState(1)
+  const [page, setPage] = useState(() => {
+    const deepPage = Number(qs('t29b5Page'))
+    return Number.isInteger(deepPage) && deepPage > 0 ? deepPage : 1
+  })
+  const [deepLinkNotice, setDeepLinkNotice] = useState(false)
+  const userChanged = useRef(false)
   const [editDev, setEditDev] = useState(null)
   const [bindDev, setBindDev] = useState(null)
   const [csvOpen, setCsvOpen] = useState(false)
@@ -73,10 +98,61 @@ function Ledger() {
   }), [plantId, facility, unitId, category, status, stationType, kw, critical, low, bound, page])
 
   const s = sts.data, d = st.data
-  const pick = p => { setPage(1); setQs(p) }
+  const pick = p => {
+    userChanged.current = true
+    setDeepLinkNotice(false)
+    setPage(1)
+    setQs({ ...p, id: '', stationId: '', t29b5Page: '' })
+  }
   const toggle = (k, v) => pick({ [k]: qs(k) === v ? '' : v })
   const reloadAll = () => { st.reload(); sts.reload(); availSt.reload() }
   const selectedRow = useMemo(() => (d?.list || []).find(x => String(x.id) === String(id)) || null, [d, id])
+  const setQsRef = useRef(setQs)
+  setQsRef.current = setQs
+  const deepPageParam = qs('t29b5Page')
+  useEffect(() => {
+    const deepPage = Number(deepPageParam)
+    if (!Number.isInteger(deepPage) || deepPage < 1) return
+    setPage(deepPage)
+    setQsRef.current({ t29b5Page: '' })
+  }, [deepPageParam])
+  useEffect(() => {
+    if (!initialStationId) return
+    userChanged.current = false
+    setDeepLinkNotice(false)
+    let alive = true
+    t29b5FindPumpDevice(initialStationId, biz.get, () => alive && !userChanged.current)
+      .then(found => {
+        if (!alive || userChanged.current) return
+        if (!found) {
+          setQsRef.current({ stationId: '', id: '' })
+          setDeepLinkNotice(true)
+          return
+        }
+        const targetPage = Math.floor(found.index / 20) + 1
+        setDeepLinkNotice(false)
+        setQsRef.current({
+          id: String(found.device.id), stationType: 'pump', facility: 'drainage', stationId: '', plantId: '', kind: '',
+          category: '', status: '', kw: '', critical: '', low: '', bound: '', unitId: '',
+          t29b5Page: String(targetPage),
+        })
+      })
+      .catch(() => {
+        if (alive && !userChanged.current) {
+          setQsRef.current({ stationId: '', id: '' })
+          setDeepLinkNotice(true)
+        }
+      })
+    return () => { alive = false }
+  }, [initialStationId])
+  const deepSelectedId = stationType === 'pump' && facility === 'drainage' ? id : ''
+  useEffect(() => {
+    if (!deepSelectedId || !(d?.list || []).some(x => String(x.id) === deepSelectedId)) return
+    const timer = setTimeout(() => {
+      document.querySelector('.biz-row-on')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [deepSelectedId, d?.list])
 
   const delDev = x => {
     if (!window.confirm(`确定删除设备「${x.name} (${x.code})」？`)) return
@@ -88,6 +164,7 @@ function Ledger() {
   }
 
   return <>
+    {deepLinkNotice && <div role="status" className="biz-alert biz-warn">{T29B5_NOT_FOUND}</div>}
     {availSt.data && <AvailabilityStatsCard data={availSt.data} onFilterStatus={v => pick({ status: v })} />}
     {s && <div className="biz-stats">
       <Stat k="设备总数" v={s.total} unit="台" onClick={() => pick({ status: '', critical: '', low: '' })} />
@@ -120,7 +197,7 @@ function Ledger() {
       {canEdit && <Btn kind="pri" icon="plus" onClick={() => setEditDev({})}>新增设备</Btn>}
     </>}>
       {st.loading || !d ? <Loading st={st} /> : st.error ? <div className="biz-alert biz-err">加载失败：{st.error}</div> : <>
-        <Table rows={d.list} empty={facility ? `当前筛选范围暂无${FACILITY_NAME[facility] || '该分类'}设备档案` : '暂无符合条件的设备'} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
+        <Table rows={d.list} empty={facility ? `当前筛选范围暂无${FACILITY_NAME[facility] || '该分类'}设备档案` : '暂无符合条件的设备'} selected={Number(id)} onRow={x => { userChanged.current = true; setQs({ id: x.id, stationId: '' }) }} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
           { k: 'code', t: '编码' },
           { k: 'name', t: '名称', r: x => <>{x.critical && <Tag c="purple">关键</Tag>} {x.name}</> },
           { k: 'plantName', t: '厂站' }, { k: 'stationType', t: '场所', r: x => stationName[x.stationType] || x.stationType },
@@ -143,7 +220,11 @@ function Ledger() {
             </>}
           </span> },
         ]} />
-        <Pager page={page} size={20} total={d.total} onChange={setPage} />
+        <Pager page={page} size={20} total={d.total} onChange={next => {
+          userChanged.current = true
+          setQs({ stationId: '' })
+          setPage(next)
+        }} />
       </>}
     </Card>
     {id && <DeviceDrawer id={id} row={selectedRow} canEdit={canEdit} onEdit={dv => setEditDev(dv)} onBind={dv => setBindDev(dv)} onClose={() => setQs({ id: '' })} />}

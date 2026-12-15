@@ -1,16 +1,34 @@
 // T22-2 安全应急：隐患排查治理（厂站隐患 / 集团督办两条闭环）、有限空间/危险作业票、危化品台账（盘点）、应急预案库（含演练）、堤防险情（上报 / 处置 / 销号）
 // 来源：驾驶舱 污水厂 › 安全应急、集团 › 安全监管、水利 › 堤防河湖 的台账与办理部分；驾驶舱侧保留态势、气体监测与指挥类操作
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { http } from '../../api'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Area, Select, PlantSelect, Search, Check, askText, fmtN, fmtT, today, BizIcon } from './kit'
+import { T29B5_NOT_FOUND, t29b5FindLeveeHazard } from './t29b5DeepLinks'
+import './t29b5-deep-link.css'
 
 export default function Safety({ sub }) {
+  const [qs] = useQS()
+  const hazardId = qs('hazardId')
+  const location = useLocation(), navigate = useNavigate()
+  const handledHazardId = useRef('')
+  const redirectHazard = hazardId && sub !== 'levee' && handledHazardId.current !== hazardId
+  useEffect(() => {
+    if (!hazardId) {
+      handledHazardId.current = ''
+      return
+    }
+    if (handledHazardId.current === hazardId) return
+    handledHazardId.current = hazardId
+    if (sub !== 'levee') navigate('/biz/safety/levee' + location.search, { replace: true })
+  }, [hazardId, sub, location.search, navigate])
+  if (redirectHazard) return <div role="status" className="biz-muted">正在定位堤防险情…</div>
+  if (sub === 'levee') return <Levee />
   if (sub === 'permits') return <Permits />
   if (sub === 'chemicals') return <Chemicals />
   if (sub === 'plans') return <Plans />
-  if (sub === 'levee') return <Levee />
   return <Hazards />
 }
 
@@ -606,8 +624,14 @@ const lvColor = { reported: 'red', handling: 'orange', closed: 'green' }
 function Levee() {
   const { can } = useBiz()
   const [qs, setQs] = useQS()
+  const setQsRef = useRef(setQs)
+  setQsRef.current = setQs
+  const hazardId = qs('hazardId')
   const status = qs('status') || 'open', leveeId = qs('leveeId')
   const [page, setPage] = useState(1)
+  const [targetHazardId, setTargetHazardId] = useState('')
+  const [deepLinkNotice, setDeepLinkNotice] = useState(false)
+  const userChanged = useRef(false)
   const [adding, setAdding] = useState(false)
   const meta = useLoad(() => biz.get('/safety/levee/meta'), [])
   const st = useLoad(() => biz.get('/safety/levee/hazards', { status: status === 'all' ? '' : status, leveeId, page, size: 10 }), [status, leveeId, page])
@@ -616,8 +640,48 @@ function Levee() {
   const caps = m?.caps || {}
   const canReport = caps.report && can('safety.levee.report'), canHandle = caps.handle && can('safety.levee.handle'), canClose = caps.close && can('safety.levee.close')
   const sn = m?.statusNames || { reported: '已上报', handling: '处置中', closed: '已销号' }
-  const pick = p => { setPage(1); setQs(p) }
+  const pick = p => {
+    userChanged.current = true
+    setTargetHazardId('')
+    setDeepLinkNotice(false)
+    setPage(1)
+    setQs({ ...p, hazardId: '' })
+  }
   const reload = () => { st.reload(); meta.reload() }
+  useEffect(() => {
+    if (!hazardId) return
+    userChanged.current = false
+    setDeepLinkNotice(false)
+    setTargetHazardId('')
+    let alive = true
+    t29b5FindLeveeHazard(hazardId, biz.get, () => alive && !userChanged.current)
+      .then(found => {
+        if (!alive || userChanged.current) return
+        if (!found) {
+          setQsRef.current({ hazardId: '' })
+          setDeepLinkNotice(true)
+          return
+        }
+        setDeepLinkNotice(false)
+        setTargetHazardId(String(found.hazard.id))
+        setQsRef.current({ status: 'all', leveeId: String(found.hazard.leveeId), hazardId: '' })
+        setPage(Math.floor(found.index / 10) + 1)
+      })
+      .catch(() => {
+        if (alive && !userChanged.current) {
+          setQsRef.current({ hazardId: '' })
+          setDeepLinkNotice(true)
+        }
+      })
+    return () => { alive = false }
+  }, [hazardId])
+  useEffect(() => {
+    if (!targetHazardId || !(d?.list || []).some(x => String(x.id) === targetHazardId)) return
+    const timer = setTimeout(() => {
+      document.querySelector('.t29b5-hazard-target')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [targetHazardId, d?.list])
   const flow = async (x, to) => {
     const n = to === 'handle' ? '开始处置' : '险情销号'
     const remark = await askText(`${n}：${x.leveeName} ${x.location}`, { placeholder: to === 'handle' ? '处置措施（选填）' : '销号说明（选填）', okText: n })
@@ -625,6 +689,7 @@ function Levee() {
     run(() => biz.post(`/safety/levee/hazards/${x.id}/${to}`, { remark }), to === 'handle' ? '已转入处置' : '已销号').then(r => r && reload())
   }
   return <>
+    {deepLinkNotice && <div role="status" className="biz-alert biz-warn">{T29B5_NOT_FOUND}</div>}
     {m && <div className="biz-stats">
       {['reported', 'handling', 'closed'].map(k => <Stat key={k} k={sn[k]} v={m.byStatus?.[k] || 0} color={k === 'reported' && m.byStatus?.[k] ? '#dc2626' : undefined}
         onClick={() => pick({ status: status === k ? 'open' : k })} />)}
@@ -640,7 +705,14 @@ function Levee() {
         {canReport && <Btn kind="pri" onClick={() => setAdding(true)}>+ 上报险情</Btn>}
       </>}>
         {!d ? <Loading st={st} /> : <>
-          <Table rows={d.list} rowClass={x => x.grade === '重大' && x.status !== 'closed' && 'biz-row-over'} columns={[
+          <Table maxH="48vh" rows={d.list} selected={targetHazardId ? Number(targetHazardId) : undefined} onRow={x => {
+            userChanged.current = true
+            setQs({ hazardId: '' })
+            setTargetHazardId(String(x.id))
+          }} rowClass={x => [
+            x.grade === '重大' && x.status !== 'closed' && 'biz-row-over',
+            String(x.id) === targetHazardId && 't29b5-hazard-target',
+          ].filter(Boolean).join(' ')} columns={[
             { k: 'code', t: '编号' }, { k: 'leveeName', t: '堤段' }, { k: 'location', t: '桩号' },
             { k: 'kind', t: '险情类型' }, { k: 'grade', t: '等级', r: x => <Tag c={levelColor[x.grade] || 'gray'}>{x.grade}</Tag> },
             { k: 'reporter', t: '上报人' }, { k: 'createdAt', t: '上报时间', r: x => fmtT(x.createdAt) },
@@ -649,7 +721,12 @@ function Levee() {
             { k: 'op', t: '操作', r: x => x.status === 'reported' && canHandle ? <Btn sm kind="link" disabled={busy} onClick={() => flow(x, 'handle')}>处置</Btn>
               : x.status === 'handling' && canClose ? <Btn sm kind="link" disabled={busy} onClick={() => flow(x, 'close')}>销号</Btn> : null },
           ]} />
-          <Pager page={page} size={10} total={d.total} onChange={setPage} />
+          <Pager page={page} size={10} total={d.total} onChange={next => {
+            userChanged.current = true
+            setQs({ hazardId: '' })
+            setTargetHazardId('')
+            setPage(next)
+          }} />
         </>}
       </Card>
       <Card flush title="堤段">
