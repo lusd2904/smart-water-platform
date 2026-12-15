@@ -6,6 +6,7 @@ import { statusTag } from '../../components/ui'
 import { HudDeepLink, HudKpi, HudKpis, HudPanel, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
 import { AutoChart, ChatRow, ConfBar, EngineBadge, PageAbility, ThinkSteps, limitMap, lvTag, tm, Trace, useEngine } from './common'
+import DutyWorkbench from './subpro/DutyWorkbench'
 import './ai.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 左栏上下文 / 可调用能力 + 中央对话 + 右栏工具调用轨迹 / 安全与权限
@@ -34,6 +35,7 @@ export default function Assistant() {
   const [sel, setSel] = useState(null)
   const [plants, setPlants] = useState([])
   const [defs, setDefs] = useState([])
+  const [workspace, setWorkspace] = useState('duty')
   const limits = useMemo(() => limitMap(defs), [defs])
   const ref = useRef()
   useEffect(() => { api.plants().then(setPlants).catch(() => {}); api.metricDefs().then(setDefs).catch(() => {}) }, [])
@@ -61,7 +63,7 @@ export default function Assistant() {
   const asked = msgs.filter(m => m.me).length
   const denied = msgs.filter(m => m.trace?.some(t => t.kind === 'guard')).length
   const drafts = msgs.filter(m => !m.me).reduce((n,m)=>n+(m.cards||[]).filter(c=>c.type==='draft').length,0)
-  return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+  return <div className="grid" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="可调用能力" icon="cpu" v={TOOLS.length} n={0} unit="项" sub="查询类直接执行，写操作只出草稿" />
       <HudKpi k="数据范围" icon="factory" v={plants.length} n={0} unit="座厂" sub={org?.name || '当前组织视角'} />
@@ -71,7 +73,15 @@ export default function Assistant() {
       <HudKpi k="工具调用" icon="bot" kind="dual" sv={[{ k: '步数', v: sel ? sel.trace?.length || 0 : null, unit: '步', n: 0 }, { k: '耗时', v: sel?.elapsedMs, unit: 'ms', n: 0 }]} />
     </HudKpis>
 
-    <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 400px', minHeight: 0 }}>
+    <div className="subp-workspace-tabs" role="group" aria-label="助手工作区">
+      <button type="button" aria-pressed={workspace === 'duty'} onClick={() => setWorkspace('duty')}>全水循环异常排查向导</button>
+      <button type="button" aria-pressed={workspace === 'chat'} onClick={() => setWorkspace('chat')}>智能问答 · {asked} 次提问</button>
+      <span>排查记录 → 人工复核 → 跨班次交接</span>
+    </div>
+    <div className="subp-workspace" style={{ display: workspace === 'duty' ? 'block' : 'none' }}>
+      {me?.user?.id != null && org?.id != null ? <DutyWorkbench key={JSON.stringify([me.user.id, org.id])} scope={JSON.stringify([me.user.id, org.id])} operator={me.user.name || ''} organization={org.name || '当前组织'} /> : <div className="hud-empty">正在载入当前账户与组织…</div>}
+    </div>
+    <div className="grid" style={{ display: workspace === 'chat' ? 'grid' : 'none', gridTemplateColumns: '300px minmax(0,1fr) 400px', minHeight: 0 }}>
       <div className="ai-col">
         <HudPanel title="当前上下文" icon="user" style={{ flex: 'none' }}>
           <div className="ai-ctx"><span>用户</span><b>{me?.user?.name || '--'}</b><span>组织视角</span><b>{org?.name || '--'}</b>
