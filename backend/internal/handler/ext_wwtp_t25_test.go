@@ -220,6 +220,7 @@ func TestWwPlantScopeAndCalibers(t *testing.T) {
 		t.Fatalf("应返回本厂设备剩余寿命，实际 %v", ruls)
 	}
 
+	h.DB.Create(&WwControlLog{PlantID: p1.ID, Loop: "sludge", Mode: "采纳建议", Suggest: 10, After: 10, SavingPct: 5})
 	code, body = ckDoJSON(t, r, "GET", "/api/wwtp/control/"+strconv.FormatUint(uint64(p1.ID), 10)+"/eval", grpTok)
 	if code != 200 || body["code"].(float64) != 0 {
 		t.Fatalf("控制评估失败: %d %v", code, body)
