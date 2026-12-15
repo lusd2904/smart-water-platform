@@ -182,7 +182,7 @@ function foamTex() {
 }
 
 // 转鼓式细格栅：local +Y 为螺旋轴（倾角 35°），原点为转鼓中心
-function buildDrumScreen(mats) {
+function buildDrumScreen(mats, lowGpu = false) {
   const g = new THREE.Group(), axis = new THREE.Group(); axis.rotation.z = -(Math.PI / 2 - ANG); g.add(axis)
   const pb = new PartBuilder(), Lt = 6.2
   pb.add(new THREE.TorusGeometry(0.7, 0.05, 8, 32), mats.ss, 0, -0.62, 0, Math.PI / 2, 0, 0)      // 转鼓进口环
@@ -205,6 +205,15 @@ function buildDrumScreen(mats) {
   pb.build(axis)
   const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.22, 40, 1, true), mats.drum)
   drum.castShadow = true; axis.add(drum)
+  // Stainless longitudinal bars rotate with the existing slotted screen drum.
+  const barCount = lowGpu ? 24 : 32
+  const bars = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.014, 0.014, 1.22, 6), mats.ss, barCount)
+  const barMatrix = new THREE.Matrix4()
+  for (let i = 0; i < barCount; i++) {
+    const a = i * Math.PI * 2 / barCount
+    barMatrix.makeTranslation(0.68 * Math.cos(a), 0, 0.68 * Math.sin(a)); bars.setMatrixAt(i, barMatrix)
+  }
+  bars.name = 'drum-screen-cage-bars'; bars.instanceMatrix.needsUpdate = true; bars.castShadow = !lowGpu; drum.add(bars)
   const lp = (y) => new THREE.Vector3(Math.sin(Math.PI / 2 - ANG) * y, Math.cos(Math.PI / 2 - ANG) * y, 0) // 轴向点（相对中心）
   return { group: g, drum, lp, Lt }
 }
@@ -229,6 +238,7 @@ export function build(opts = {}) {
   _seed = 11
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const status = opts.status || 'run'
+  const lowGpu = !!opts.lowGpu
   const conc = new THREE.MeshStandardMaterial({ color: P.concreteTint, map: concreteTex(), roughness: 0.93 })
   const grate = new THREE.MeshStandardMaterial({ color: 0xffffff, map: gratingTex(), roughness: 0.55, metalness: 0.3 })
   const ss = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: 0.42, metalness: 0.25 })
@@ -268,7 +278,7 @@ export function build(opts = {}) {
   // 转鼓格栅 ×3
   const drums = [], DX = -17.3, DY = 1.15
   chZ.forEach((z, i) => {
-    const d = buildDrumScreen(mats); d.group.position.set(DX, DY, z); d.group.name = 'drum-screen-' + (i + 1)
+    const d = buildDrumScreen(mats, lowGpu); d.group.position.set(DX, DY, z); d.group.name = 'drum-screen-' + (i + 1)
     group.add(d.group); drums.push(d)
     // 支架：螺旋管 → 格栅平台
     const p = d.lp(4.6).add(new THREE.Vector3(DX, DY, z))
@@ -333,6 +343,18 @@ export function build(opts = {}) {
   pb.boxC(0.06, 0.3, 8.6, CX1 + 0.43, DECK - 0.75, 0, ss)
   for (let z = -4.05; z <= 4.05; z += 0.32) pb.boxC(0.07, 0.14, 0.07, CX1 + 0.5, DECK - 0.58, z, ss)
   pb.boxC(0.08, 0.035, 8.3, CX1 + 0.56, DECK - 0.7, 0, ss)
+  // Continuous V-notch crest meters flow evenly across each outlet lane.
+  for (const s of [-1, 1]) {
+    const weir = new THREE.Shape(), width = 3.8, teeth = 12
+    weir.moveTo(-width / 2, 0); weir.lineTo(width / 2, 0); weir.lineTo(width / 2, 0.32)
+    for (let i = teeth - 1; i >= 0; i--) {
+      const z = -width / 2 + i * width / teeth
+      weir.lineTo(z + width / teeth / 2, 0.17); weir.lineTo(z, 0.32)
+    }
+    weir.closePath()
+    pb.add(new THREE.ShapeGeometry(weir), ssD, CX1 + 0.47, WL_G - 0.17, s * 2.2, 0, Math.PI / 2)
+    pb.boxC(0.2, 0.055, 3.8, CX0 - 0.08, WL_G + 0.15, s * 2.2, ss) // 进水配水堰压条
+  }
   pipeRun(pb, [[GX1, 1.2, 0], [19.6, 1.2, 0]], 0.55, stl, 22); flangeAB(pb, [GX1 + 0.05, 1.2, 0], 'x', 0.55, stl)
   // 配水渠/出水渠盖板走道
   planeXZ(pb, 1.5, 8.6, (GX0 + 0.4 + CX0 - 0.4) / 2, DECK + 0.02, 0, grate, 1)
@@ -348,6 +370,14 @@ export function build(opts = {}) {
     pb.boxC(0.12, 0.12, 0.08, x, AY + 0.04, s * 0.2, M.darkGray)
   }
   for (let x = CX0 + 1.0; x < CX1 - 0.5; x += 2.0) pb.boxC(0.1, 0.32, 0.3, x, DECK + 0.16, 0, stl)
+  // Floor aeration laterals connect every existing downcomer to coarse-bubble outlets.
+  for (const s of [-1, 1]) {
+    cylAB(pb, [CX0 + 0.6, FLOOR + 0.5, s * 0.42], [CX1 - 0.5, FLOOR + 0.5, s * 0.42], 0.05, M.pipeYellow, 10)
+    for (let x = CX0 + 1.0; x < CX1 - 0.5; x += 2.0) {
+      cylAB(pb, [x, FLOOR + 0.5, s * 0.42], [x, FLOOR + 0.5, s * 1.2], 0.032, M.pipeYellow, 8)
+      if (!lowGpu) for (const z of [0.65, 0.95, 1.2]) pb.cyl(0.047, 0.08, x, FLOOR + 0.52, s * z, M.darkGray, 8)
+    }
+  }
   // 鼓风机 ×2（罗茨）+ 送风管
   const blowers = []
   for (let i = 0; i < 2; i++) {
@@ -390,6 +420,16 @@ export function build(opts = {}) {
   sp.boxC(0.3, 0.5, 0.3, a1[0] - 0.1, a1[1] - 0.45, SZc, ss)
   for (const t of [0.45, 0.85]) { const x = a0[0] + (a1[0] - a0[0]) * t, y = a0[1] + (a1[1] - a0[1]) * t; sp.box(0.08, y - 0.15, 0.08, x, 0, SZc - 0.2, ss); sp.box(0.08, y - 0.15, 0.08, x, 0, SZc + 0.2, ss) }
   pipeRun(sp, [[SXc - 0.7, 2.0, SZc], [SXc - 1.2, 2.0, SZc], [SXc - 1.2, 0.3, SZc]], 0.07, ss, 10, false)  // 溢流
+  // Classifier feed baffle, overflow lip, drain valve and inclined-trough service covers.
+  sp.boxC(0.06, 0.4, 0.78, SXc - 0.32, 2.12, SZc, ss)
+  sp.boxC(0.1, 0.06, 0.85, SXc - 0.66, 2.14, SZc, M.darkGray)
+  pipeRun(sp, [[SXc, 1.1, SZc], [SXc, 0.5, SZc], [SXc - 0.55, 0.5, SZc]], 0.055, M.pipeGray, 8, false)
+  gateValve(sp, SXc - 0.35, 0.5, SZc, 0.055, 'x', M.darkGray, M.yellow)
+  if (!lowGpu) for (const t of [0.3, 0.6, 0.8]) {
+    const x = a0[0] + (a1[0] - a0[0]) * t, y = a0[1] + (a1[1] - a0[1]) * t
+    sp.boxC(0.25, 0.025, 0.24, x, y + 0.17, SZc, M.darkGray, 0, 0, Math.atan2(1.5, 2.9))
+    sp.boxC(0.06, 0.06, 0.12, x, y + 0.23, SZc, ss)
+  }
   sp.build(sep); group.add(sep)
   pb.add(taperBox(1.3, 1.0, 1.1, 0.85, 0.8), binMat, a1[0] - 0.1, 0.55, SZc)
   pb.add(taperBox(1.15, 0.85, 1.15, 0.85, 0.08), new THREE.MeshStandardMaterial({ color: P.sand, roughness: 0.95 }), a1[0] - 0.1, 0.92, SZc)
@@ -403,6 +443,17 @@ export function build(opts = {}) {
   // ── 桥式吸砂机（往返行走）──
   const bridge = new THREE.Group(); bridge.name = 'sand-bridge'
   const bp = new PartBuilder(), BY = DECK + 0.95, SPAN = 2 * RZ + 0.5
+  // Runway baseplates, end stops and resilient buffers stay within the existing pool footprint.
+  for (const s of [-1, 1]) {
+    for (let x = CX0 + 0.5; x < CX1; x += 1.8) {
+      pb.boxC(0.32, 0.035, 0.28, x, DECK + 0.018, s * RZ, M.steel)
+      if (!lowGpu) for (const dz of [-0.11, 0.11]) pb.cyl(0.025, 0.055, x, DECK + 0.055, s * RZ + dz, M.darkGray, 6)
+    }
+    for (const x of [CX0, CX1 - 0.1]) {
+      pb.boxC(0.18, 0.28, 0.3, x, DECK + 0.14, s * RZ, M.steel)
+      pb.boxC(0.12, 0.16, 0.18, x + (x < 0 ? 0.14 : -0.14), DECK + 0.18, s * RZ, M.rubber)
+    }
+  }
   for (const sx of [-0.55, 0.55]) { bp.boxC(0.16, 0.5, SPAN, sx, BY, 0, blueSteel); bp.boxC(0.26, 0.04, SPAN, sx, BY + 0.27, 0, blueSteel) }
   for (let i = 0; i < 5; i++) {
     const zA = -SPAN / 2 + 0.55 + i * (SPAN - 1.1) / 5, zB = zA + (SPAN - 1.1) / 5
@@ -432,12 +483,19 @@ export function build(opts = {}) {
     bp.boxC(0.05, 0.55, 3.4, 0.85, WL_G, z, ss)                                                     // 撇渣板
   }
   bp.box(0.6, 1.0, 0.35, -0.2, BY + 0.3, 0.3, M.ivory)                                                // 控制柜
+  // Bolted wheel bearings and anti-lift brackets travel with the bridge.
+  for (const s of [-1, 1]) for (const x of [-0.7, 0.7]) {
+    bp.boxC(0.28, 0.22, 0.08, x, DECK + 0.3, s * (RZ + 0.1), M.steel)
+    bp.cyl(0.065, 0.1, x, DECK + 0.26, s * (RZ + 0.14), M.darkGray, 12, Math.PI / 2)
+    bp.boxC(0.08, 0.3, 0.045, x, DECK + 0.19, s * (RZ + 0.2), M.steel)
+    bp.boxC(0.08, 0.04, 0.12, x, DECK + 0.06, s * (RZ + 0.16), M.steel)
+  }
   lampB.add(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 10), LAMP_PLACE, -0.05, BY + 1.15, 0.48, Math.PI / 2, 0, 0)
   bp.build(bridge); group.add(bridge)
   const bridgeLamp = makeLamps(bridge, lampB, status)
 
   // 气泡粒子
-  const NB = 700, bpos = new Float32Array(NB * 3), bvel = new Float32Array(NB)
+  const NB = lowGpu ? 320 : 700, bpos = new Float32Array(NB * 3), bvel = new Float32Array(NB)
   for (let i = 0; i < NB; i++) {
     const s = i % 2 ? 1 : -1
     bpos[i * 3] = CX0 + 0.3 + rnd() * (CX1 - CX0 - 0.6); bpos[i * 3 + 1] = FLOOR + 0.5 + rnd() * (WL_G - FLOOR - 0.5); bpos[i * 3 + 2] = s * (0.45 + rnd() * 1.1)

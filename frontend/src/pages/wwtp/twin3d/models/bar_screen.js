@@ -194,7 +194,7 @@ function rakeGeo(W) {
   return mergeGeometries(parts.map(g => g.toNonIndexed()))
 }
 
-function buildScreen(W, L, mats) {
+function buildScreen(W, L, mats, lowGpu = false) {
   const g = new THREE.Group(), pb = new PartBuilder()
   const c = 0.1, R = 0.22, yb = R + 0.06, yt = L - 0.5, Ls = yt - yb
   // 侧板 / 机架
@@ -217,11 +217,44 @@ function buildScreen(W, L, mats) {
   pb.add(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 18), mats.dark, c + 0.65, L - 0.5, W / 2 + 0.3, 0, 0, Math.PI / 2)
   for (let k = 0; k < 6; k++) pb.boxC(0.4, 0.02, 0.02, c + 0.38, L - 0.5 + 0.15 * Math.cos(k), W / 2 + 0.3 + 0.15 * Math.sin(k), mats.motor)
   pb.boxC(0.35, 0.35, 0.05, c, L - 0.5, W / 2 + 0.08, mats.yellow) // 链轮护罩
+  for (const z of [-W / 2 - 0.07, W / 2 + 0.07]) for (const y of [yb, yt]) {
+    pb.boxC(0.35, 0.24, 0.08, c, y, z, mats.ss) // 轴承座
+    pb.cyl(0.11, 0.11, c, y, z, mats.dark, 12, Math.PI / 2)
+  }
+  if (!lowGpu) {
+    for (const y of [L - 0.22, L + 0.15]) pb.boxC(0.025, 0.025, W * 0.66, c - 0.45, y, 0, mats.ss)
+    pb.boxC(0.035, 0.14, 0.04, c - 0.46, L, W * 0.24, mats.ss) // 检修门把手
+  }
   pb.build(g)
   // 齿耙链（实例化，沿体育场形回路运动）
   const N = 11, rakes = new THREE.InstancedMesh(rakeGeo(W), mats.rake, N)
   rakes.castShadow = true; g.add(rakes)
   const P = 2 * Ls + 2 * Math.PI * R, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3()
+  // Twin stainless chain runs carry the comb bars around the lower and upper sprockets.
+  const chainPath = new THREE.Curve()
+  chainPath.getPoint = (t, out = new THREE.Vector3()) => {
+    let s = t * P, x, y
+    if (s < Ls) { x = c - R; y = yb + s }
+    else if ((s -= Ls) < Math.PI * R) { const a = Math.PI - s / R; x = c + R * Math.cos(a); y = yt + R * Math.sin(a) }
+    else if ((s -= Math.PI * R) < Ls) { x = c + R; y = yt - s }
+    else { s -= Ls; const a = -s / R; x = c + R * Math.cos(a); y = yb + R * Math.sin(a) }
+    return out.set(x, y, 0)
+  }
+  const chainGeo = new THREE.TubeGeometry(chainPath, 96, 0.018, 5, true)
+  const chains = new THREE.InstancedMesh(chainGeo, mats.dark, 2), chainMatrix = new THREE.Matrix4()
+  for (let i = 0; i < 2; i++) { chainMatrix.makeTranslation(0, 0, (i ? 1 : -1) * (W / 2 - 0.02)); chains.setMatrixAt(i, chainMatrix) }
+  chains.name = 'rake-drive-chains'; chains.castShadow = !lowGpu; chains.instanceMatrix.needsUpdate = true; g.add(chains)
+  // Bearing bolts are useful close up and omitted on software-rendered/low-memory devices.
+  if (!lowGpu) {
+    const bolts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 0.025, 8), mats.dark, 8)
+    let bolt = 0
+    for (const z of [-W / 2 - 0.061, W / 2 + 0.061]) for (const y of [0.36, L - 0.45]) {
+      for (const x of [c - 0.2, c + 0.2]) {
+        chainMatrix.makeRotationX(Math.PI / 2); chainMatrix.setPosition(x, y, z); bolts.setMatrixAt(bolt++, chainMatrix)
+      }
+    }
+    bolts.name = 'screen-bearing-bolts'; bolts.instanceMatrix.needsUpdate = true; g.add(bolts)
+  }
   let phase = 0
   const place = () => {
     for (let i = 0; i < N; i++) {
@@ -238,13 +271,14 @@ function buildScreen(W, L, mats) {
   return { group: g, step: (dt) => { phase = (phase + dt * 0.22) % P; place() } }
 }
 
-function buildPump(mats) {
+function buildPump(mats, lowGpu = false) {
   const g = new THREE.Group(), pb = new PartBuilder()
   pb.cyl(0.46, 0.38, 0, 0.19, 0, mats.volute, 24)                    // 蜗壳
   pb.cyl(0.3, 0.08, 0, 0.42, 0, mats.volute, 24)
   pb.add(new THREE.CylinderGeometry(0.16, 0.2, 0.55, 16), mats.volute, 0, 0.2, -0.55, Math.PI / 2, 0, 0) // 出口
   pb.cyl(0.33, 0.95, 0, 0.92, 0, mats.motor, 24)                     // 电机
-  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; pb.boxC(0.04, 0.8, 0.04, Math.cos(a) * 0.33, 0.9, Math.sin(a) * 0.33, mats.motor) }
+  const fins = lowGpu ? 8 : 12
+  for (let k = 0; k < fins; k++) { const a = k / fins * Math.PI * 2; pb.boxC(0.04, 0.8, 0.04, Math.cos(a) * 0.33, 0.9, Math.sin(a) * 0.33, mats.motor) }
   pb.cyl(0.26, 0.12, 0, 1.45, 0, mats.volute, 20)
   pb.add(new THREE.TorusGeometry(0.1, 0.025, 6, 16), mats.volute, 0, 1.6, 0, 0, Math.PI / 2, 0) // 吊环
   pb.build(g)
@@ -255,6 +289,7 @@ export function build(opts = {}) {
   _seed = 7
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const status = opts.status || 'run'
+  const lowGpu = !!opts.lowGpu
   const conc = new THREE.MeshStandardMaterial({ color: P.concreteTint, map: concreteTex(), roughness: 0.93 })
   const concCut = new THREE.MeshStandardMaterial({ color: P.concreteDark, map: concreteTex(), roughness: 0.95 })
   const grate = new THREE.MeshStandardMaterial({ color: 0xffffff, map: gratingTex(), roughness: 0.55, metalness: 0.3 })
@@ -292,6 +327,8 @@ export function build(opts = {}) {
     gp.boxC(0.08, 1.0, CW - 0.12, -11.98, DECK + 0.45, z, M.midGray)        // 闸板（已提起）
     for (let k = 0; k < 3; k++) gp.boxC(0.1, 0.06, CW - 0.12, -11.93, DECK + 0.1 + k * 0.35, z, M.midGray)
     gp.cyl(0.03, 1.2, -12, DECK + 2.5, z, M.midGray, 8)
+    gp.cyl(0.07, 0.16, -12, DECK + 1.92, z, M.steel, 12) // 丝杆推力轴承
+    for (const s of [-1, 1]) gp.boxC(0.3, 0.08, 0.25, -12, DECK + 0.04, z + s * (CW / 2 - 0.04), M.steel)
     gp.boxC(0.42, 0.5, 0.36, -12, DECK + 2.25, z, M.motorBlue)               // 电动启闭机
     gp.add(new THREE.TorusGeometry(0.16, 0.02, 6, 18), M.motorBlue, -11.75, DECK + 2.25, z, 0, Math.PI / 2, 0)
   }
@@ -300,7 +337,7 @@ export function build(opts = {}) {
   // 回转式格栅除污机 ×3
   const screens = [], L = (DECK + 1.75 - FLOOR) / Math.cos(TILT), XS = -8.0
   chZ.forEach((z, i) => {
-    const s = buildScreen(CW - 0.12, L, mats)
+    const s = buildScreen(CW - 0.12, L, mats, lowGpu)
     s.group.position.set(XS, FLOOR, z); s.group.rotation.z = -TILT; s.group.name = 'screen-' + (i + 1)
     group.add(s.group); screens.push(s)
     ctrlBox(pb, lampPb, -10.4 + i * 0.7, DECK, -3.15, 0, M.ivory, stl)
@@ -319,6 +356,22 @@ export function build(opts = {}) {
   cp.boxC(0.36, 0.36, 0.32, CX, CY, Z0 - 0.2, M.darkGray)
   cp.add(new THREE.CylinderGeometry(0.13, 0.13, 0.42, 16), M.motorBlue, CX + 0.36, CY, Z0 - 0.2, 0, 0, Math.PI / 2)
   cp.build(conv); group.add(conv)
+  // Wheeled screenings collection trolley beside the press discharge.
+  const cartX = -7.35, cartZ = 4.1, cartY = DECK + 0.12, cart = new PartBuilder()
+  cart.boxC(1.05, 0.08, 0.82, cartX, cartY, cartZ, M.darkGray)
+  cart.boxC(1.02, 0.58, 0.055, cartX, cartY + 0.33, cartZ - 0.38, M.steel)
+  cart.boxC(1.02, 0.58, 0.055, cartX, cartY + 0.33, cartZ + 0.38, M.steel)
+  cart.boxC(0.055, 0.58, 0.76, cartX - 0.48, cartY + 0.33, cartZ, M.steel)
+  cart.boxC(0.055, 0.58, 0.76, cartX + 0.48, cartY + 0.33, cartZ, M.steel)
+  for (const sx of [-0.42, 0.42]) for (const sz of [-0.32, 0.32]) {
+    cart.cyl(0.12, 0.08, cartX + sx, cartY - 0.05, cartZ + sz, M.black, 12, Math.PI / 2)
+    cart.cyl(0.045, 0.09, cartX + sx, cartY - 0.05, cartZ + sz, M.steel, 10, Math.PI / 2)
+  }
+  cart.boxC(0.05, 0.05, 0.6, cartX, cartY + 0.69, cartZ + 0.65, M.steel)
+  cart.boxC(0.05, 0.28, 0.05, cartX - 0.28, cartY + 0.55, cartZ + 0.9, M.steel)
+  cart.boxC(0.05, 0.28, 0.05, cartX + 0.28, cartY + 0.55, cartZ + 0.9, M.steel)
+  cart.boxC(0.62, 0.05, 0.05, cartX, cartY + 0.7, cartZ + 0.9, M.steel)
+  cart.build(group, { shadow: !lowGpu })
   const helix = new THREE.Group(); helix.position.set(CX, CY, 0)
   const curve = new THREE.Curve(); const HL = Z1 - Z0 - 0.2, turns = HL / 0.24
   curve.getPoint = (t, out = new THREE.Vector3()) => out.set(0.17 * Math.cos(t * turns * Math.PI * 2), 0.17 * Math.sin(t * turns * Math.PI * 2), Z0 + 0.1 + t * HL)
@@ -347,6 +400,16 @@ export function build(opts = {}) {
   pp.boxC(0.5, 0.1, 0.04, CX, CY - 0.22, Z1 + 2.22, ss)
   pp.boxC(0.36, 0.025, 0.48, CX, CY + 0.66, Z1 + 1.55, M.darkGray)
   pp.cyl(0.03, 0.14, CX + 0.28, CY - 0.02, Z1 + 1.7, M.darkGray, 8, 0, 0, Math.PI / 2)
+  // Wash manifold, isolation valve and press drain connect the compaction section.
+  cylAB(pp, [CX - 0.26, CY + 0.33, Z1 + 0.7], [CX - 0.26, CY + 0.65, Z1 + 2.1], 0.025, ss, 8)
+  for (const t of [0.25, 0.5, 0.75]) {
+    const z = Z1 + 0.7 + 1.4 * t, y = CY + 0.33 + 0.32 * t
+    cylAB(pp, [CX - 0.26, y, z], [CX - 0.12, y - 0.08, z], 0.018, ss, 6)
+  }
+  pp.boxC(0.08, 0.08, 0.08, CX - 0.26, CY + 0.33, Z1 + 0.7, M.darkGray)
+  if (!lowGpu) for (const z of [Z1 + 0.5, Z1 + 1.1, Z1 + 1.8]) for (const s of [-1, 1]) {
+    pp.boxC(0.06, 0.025, 0.12, CX + s * 0.19, CY + 0.65, z, ss) // 盖板卡扣
+  }
   for (const z of [Z1 + 0.6, Z1 + 2.3]) for (const s of [-1, 1]) pp.boxC(0.06, CY - DECK + (z - Z1) * 0.28, 0.06, CX + s * 0.22, DECK + (CY - DECK + (z - Z1) * 0.28) / 2 - 0.25, z, ss)
   pp.build(press); group.add(press)
   const BZ = Z1 + 2.95
@@ -399,10 +462,13 @@ export function build(opts = {}) {
   const pumpX = [1.2, 4.4, 7.6, 10.8], PZc = 2.6, HZ = -2.4, HY = 3.35
   const pumps = []
   pumpX.forEach((x, i) => {
-    const p = buildPump(mats); p.position.set(x, 0.3, PZc); p.name = 'pump-' + (i + 1); group.add(p); pumps.push(p)
+    const p = buildPump(mats, lowGpu); p.position.set(x, 0.3, PZc); p.name = 'pump-' + (i + 1); group.add(p); pumps.push(p)
     pb.boxC(0.5, 0.35, 0.5, x, 0.47, PZc - 1.0, M.darkGray)                         // 耦合底座
     pipeRun(pb, [[x, 0.62, PZc - 1.0], [x, HY, PZc - 1.0], [x, HY, HZ + 0.4]], 0.2, M.pipeBlue, 16)
-    for (const s of [-1, 1]) cylAB(pb, [x + s * 0.16, 0.6, PZc - 0.75], [x + s * 0.16, DECK + 0.1, PZc - 0.75], 0.025, stl, 6)
+    for (const s of [-1, 1]) {
+      cylAB(pb, [x + s * 0.16, 0.6, PZc - 0.75], [x + s * 0.16, DECK + 0.1, PZc - 0.75], 0.025, stl, 6)
+      for (const y of [1.05, 2.35]) pb.boxC(0.18, 0.06, 0.08, x + s * 0.16, y, PZc - 0.75, M.darkGray) // 导杆夹座
+    }
     cylAB(pb, [x, 1.95, PZc], [x + 0.25, DECK + 0.6, PZc - 1.5], 0.012, M.darkGray, 4)  // 起吊链
     flangeAB(pb, [x, HY, -0.6], 'z', 0.2, M.pipeBlue)
     pb.add(new THREE.CylinderGeometry(0.27, 0.27, 0.5, 16), M.darkGray, x, HY, -0.95, Math.PI / 2, 0, 0)  // 止回阀
@@ -524,6 +590,12 @@ export function build(opts = {}) {
   hp.boxC(0.7, 0.24, 0.38, 0, -0.26, 0, M.orange)
   hp.cyl(0.16, 0.66, 0, -0.52, 0, M.orange, 16, 0, 0, Math.PI / 2)
   hp.boxC(0.28, 0.3, 0.28, 0.4, -0.52, 0, M.orange)
+  for (const x of [-0.31, 0.31]) hp.cyl(0.21, 0.04, x, -0.52, 0, M.darkGray, 16, 0, 0, Math.PI / 2) // 卷筒挡绳缘
+  hp.cyl(0.12, 0.3, -0.5, -0.52, 0, M.motorBlue, 14, 0, 0, Math.PI / 2)
+  if (!lowGpu) {
+    hp.boxC(0.18, 0.23, 0.1, -0.3, -0.94, 0.25, M.ivory) // 随行检修手柄
+    cylAB(hp, [-0.3, -0.83, 0.25], [-0.3, -0.3, 0.25], 0.012, M.darkGray, 4)
+  }
   hp.cyl(0.012, 1.3, 0, -1.38, 0, M.darkGray, 4)
   hp.add(new THREE.TorusGeometry(0.08, 0.025, 6, 12, Math.PI * 1.4), M.darkGray, 0, -2.08, 0)
   hp.build(hoist); hoist.position.set(6, MY, MZ); group.add(hoist)

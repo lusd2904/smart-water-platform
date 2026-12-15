@@ -151,6 +151,7 @@ const WL_BASE = 3.12, WL_MAX = 4.28
 
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
+  const lowGpu = !!opts.lowGpu
   const pb = new PartBuilder(), equip = []
   const C0 = M.concrete, CD = M.concreteDark
   const SS = std(0xcbd6e2, 0.35, 0.35)
@@ -284,6 +285,16 @@ export function build(opts = {}) {
   const subMixers = [[-5.0, -3.1, 0.35], [2.2, 3.1, -0.35 + Math.PI]]
   for (const [mx, mz] of subMixers) {
     const wz = Math.sign(mz) * ZW
+    // Stainless twin guide bars, wall anchors and lift cable terminate over each mixer.
+    for (const dx of [-0.12, 0.12]) {
+      pb.cyl(0.035, H + 0.45, mx + dx, (H + 0.45) / 2, wz - Math.sign(mz) * 0.25, M.steel, 8)
+      for (const y of [0.55, 1.85, 3.15, 4.45]) {
+        pb.boxC(0.08, 0.07, 0.08, mx + dx, y, wz - Math.sign(mz) * 0.25, M.darkGray)
+      }
+    }
+    pb.boxC(0.46, 0.1, 0.18, mx, H + 0.15, wz - Math.sign(mz) * 0.25, M.steel)
+    pb.cyl(0.018, 2.2, mx, H + 1.25, wz - Math.sign(mz) * 0.25, M.chrome, 6)
+    pb.add(new THREE.TorusGeometry(0.055, 0.012, 5, 12), M.chrome, mx, H + 0.16, wz - Math.sign(mz) * 0.25, Math.PI / 2)
     pb.boxC(0.12, H + 0.3, 0.12, mx, (H + 0.3) / 2 + 0.1, wz - Math.sign(mz) * 0.25, SS)
     pb.boxC(0.6, 0.2, 0.6, mx, H + 0.1, wz + Math.sign(mz) * 0.1, M.steel)
     pb.cyl(0.07, 2.0, mx, H + 1.1, wz + Math.sign(mz) * 0.1, M.steel, 10)
@@ -306,6 +317,25 @@ export function build(opts = {}) {
   railLine(pb, X0 - T, -ZW - T - 1.05, X1 + T, -ZW - T - 1.05, H)
   railLine(pb, X0, ZW, XP, ZW, H, { toe: false }); railLine(pb, X0, -ZW, XP, -ZW, H, { toe: false })
   railLine(pb, X0, -ZW, X0, ZW, H, { toe: false }); railLine(pb, XS, -ZW, XS, ZW, H, { toe: false }); railLine(pb, XP, -ZW, XP, ZW, H)
+  // Fixed access ladder on the north wall, with wall brackets and extended grab rails.
+  const ladderX = X0 + 1.0, ladderZ = ZW + T / 2 + 0.04, ladderTop = H + 0.42
+  for (const dx of [-0.23, 0.23]) {
+    pb.cyl(0.025, ladderTop, ladderX + dx, ladderTop / 2, ladderZ, M.chrome, 8)
+    pb.boxC(0.12, 0.08, 0.14, ladderX + dx, H - 0.35, ladderZ - 0.04, M.steel)
+    pb.boxC(0.12, 0.08, 0.14, ladderX + dx, H * 0.55, ladderZ - 0.04, M.steel)
+  }
+  for (let y = 0.32; y < ladderTop; y += 0.28) pb.cyl(0.018, 0.46, ladderX, y, ladderZ, M.chrome, 8, 0, 0, Math.PI / 2)
+  for (const dx of [-0.23, 0.23]) pb.cyl(0.025, 0.72, ladderX + dx, H + 0.36, ladderZ, M.chrome, 8)
+  // Stainless staff gauge with contrasting decimetre marks and a protected level-transmitter head.
+  pb.boxC(0.08, 3.45, 0.035, X0 + 0.55, 2.55, ZW - T / 2 + 0.02, M.ivory)
+  if (!lowGpu) for (let i = 0; i <= 17; i++) {
+    const y = 0.86 + i * 0.2, len = i % 5 === 0 ? 0.22 : 0.12
+    pb.boxC(0.025, 0.018, len, X0 + 0.55, y, ZW - T / 2 + 0.042, i % 5 === 0 ? M.red : M.darkGray)
+  }
+  pb.boxC(0.34, 0.28, 0.22, X0 + 1.48, H + 0.98, -1.2, M.ivory)
+  pb.boxC(0.24, 0.08, 0.025, X0 + 1.48, H + 1.01, -1.075, M.screen)
+  pb.cyl(0.035, 0.62, X0 + 1.48, H + 0.42, -1.2, M.steel, 10)
+  if (!lowGpu) for (const x of [X0 + 1.37, X0 + 1.59]) pb.cyl(0.024, 0.04, x, H + 1.11, -1.05, M.green, 8, Math.PI / 2)
   const run = stairs(pb, -6.2, ZW + T + 1.65, H, 1.0, M.grating, { dir: 1, axis: 'x' })
   pb.box(1.2, 0.06, 1.25, -6.2 + run + 0.6, H, ZW + T + 1.55, M.grating)
   // 超声波液位计
