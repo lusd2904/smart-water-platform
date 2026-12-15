@@ -1,0 +1,236 @@
+.dispatch-plans-t29 {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 0 var(--hud-copilot-safe-h, 60px);
+  color: #17324d;
+}
+
+.dispatch-plans-t29__header {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dispatch-plans-t29__header h2 {
+  margin: 0;
+  color: #123658;
+  font-size: 20px;
+}
+
+.dispatch-plans-t29__header p {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.dispatch-plans-t29__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dispatch-plans-t29__toolbar .biz-in {
+  width: 150px;
+  min-width: 120px;
+}
+
+.dispatch-plans-t29__permission {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.dispatch-plans-t29__body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.55fr) minmax(330px, 0.95fr);
+  gap: 10px;
+  min-height: 0;
+}
+
+.dispatch-plans-t29__list,
+.dispatch-plans-t29__detail {
+  min-width: 0;
+  min-height: 0;
+}
+
+.dispatch-plans-t29__list > .biz-card,
+.dispatch-plans-t29__detail > .biz-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.dispatch-plans-t29__list .biz-card-bd,
+.dispatch-plans-t29__detail .biz-card-bd {
+  flex: 1;
+  min-height: 0 !important;
+  overflow: hidden;
+}
+
+.dispatch-plans-t29__list .biz-table-wrap {
+  width: 100%;
+}
+
+.dispatch-plans-t29__subtext {
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.dispatch-plans-t29__approval-brief {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: #526579;
+  font-size: 11px;
+}
+
+.dispatch-plans-t29__detail-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.dispatch-plans-t29__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dispatch-plans-t29__facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid #e2eaf2;
+  border-radius: 8px;
+  background: #f8fbfe;
+  font-size: 12px;
+}
+
+.dispatch-plans-t29__facts span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.dispatch-plans-t29__facts b {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.dispatch-plans-t29__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 8px;
+  border-bottom: 1px solid #e5edf5;
+}
+
+.dispatch-plans-t29__value-block,
+.dispatch-plans-t29__section {
+  min-width: 0;
+}
+
+.dispatch-plans-t29__value-block h4,
+.dispatch-plans-t29__section h4 {
+  margin: 0 0 6px;
+  color: #244b6d;
+  font-size: 12px;
+}
+
+.dispatch-plans-t29__value-block dl {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.75fr) minmax(0, 1.25fr);
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.dispatch-plans-t29__value-block dl > div {
+  display: contents;
+}
+
+.dispatch-plans-t29__value-block dt {
+  color: #64748b;
+}
+
+.dispatch-plans-t29__value-block dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.dispatch-plans-t29__empty {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: #64748b;
+}
+
+.dispatch-plans-t29__form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+  max-height: min(68vh, 680px);
+  overflow: auto;
+  padding: 4px 2px;
+}
+
+.dispatch-plans-t29__form .biz-full {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .dispatch-plans-t29__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .dispatch-plans-t29__toolbar {
+    justify-content: flex-start;
+  }
+
+  .dispatch-plans-t29__body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(270px, 1.05fr) minmax(270px, 0.95fr);
+    overflow: auto;
+  }
+}
+
+@media (max-width: 700px) {
+  .dispatch-plans-t29__form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dispatch-plans-t29__form .biz-full {
+    grid-column: auto;
+  }
+
+  .dispatch-plans-t29__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
