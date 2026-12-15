@@ -24,7 +24,7 @@ func init() {
 }
 
 func t27Migrate(h *H) {
-	if h.DB == nil || !h.DB.Migrator().HasTable(&SwMigration{}) || !h.DB.Migrator().HasTable(&model.PipeSegment{}) || !h.DB.Migrator().HasTable(&SupPipe{}) {
+	if h.DB == nil || !h.DB.Migrator().HasTable(&SwMigration{}) || !h.DB.Migrator().HasTable(&model.PipeSegment{}) || !h.DB.Migrator().HasTable(&model.Manhole{}) || !h.DB.Migrator().HasTable(&SupPipe{}) {
 		return
 	}
 	var np, ns int64
@@ -35,7 +35,10 @@ func t27Migrate(h *H) {
 	}
 	_, err := h.migrateOnce(t27MigrationKey, func(tx *gorm.DB) error {
 		// The migration uses the existing seeded assets as its ownership source.
-		return t27BuildSupply(tx)
+		if err := t27BuildSupply(tx); err != nil {
+			return err
+		}
+		return t27BuildDrainage(tx)
 	})
 	if err != nil {
 		fmt.Printf("[t27] migration: %v\n", err)
@@ -144,11 +147,346 @@ func t27BuildSupply(tx *gorm.DB) error {
 	return nil
 }
 
+func t27BuildDrainage(tx *gorm.DB) error {
+	var plants []model.Plant
+	if err := tx.Order("id").Find(&plants).Error; err != nil {
+		return err
+	}
+	if len(plants) == 0 {
+		return nil
+	}
+	var zones []model.DrainZone
+	var pumps []model.PumpStation
+	var outfalls []model.Outfall
+	if tx.Migrator().HasTable(&model.DrainZone{}) {
+		if err := tx.Order("id").Find(&zones).Error; err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasTable(&model.PumpStation{}) {
+		if err := tx.Order("id").Find(&pumps).Error; err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasTable(&model.Outfall{}) {
+		if err := tx.Order("id").Find(&outfalls).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.PipeSegment{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.Manhole{}).Error; err != nil {
+		return err
+	}
+	orgs := map[uint]model.Org{}
+	var allOrgs []model.Org
+	if tx.Migrator().HasTable(&model.Org{}) {
+		tx.Find(&allOrgs)
+		for _, o := range allOrgs {
+			orgs[o.ID] = o
+		}
+	}
+	zonesBy := map[uint][]model.DrainZone{}
+	for _, z := range zones {
+		zonesBy[z.PlantID] = append(zonesBy[z.PlantID], z)
+	}
+	pumpsBy := map[uint][]model.PumpStation{}
+	for _, p := range pumps {
+		pumpsBy[p.PlantID] = append(pumpsBy[p.PlantID], p)
+	}
+	outsBy := map[uint][]model.Outfall{}
+	for _, o := range outfalls {
+		outsBy[o.PlantID] = append(outsBy[o.PlantID], o)
+	}
+	mhs := make([]model.Manhole, 0, 3000)
+	segs := make([]model.PipeSegment, 0, 3000)
+	rootBy := map[string]uint{}
+	rootInvert := map[string]float64{}
+	seq := 0
+	for _, pl := range plants {
+		org := orgs[pl.OrgID]
+		plantPoint := t27RoadPoint{org.Lng, org.Lat}
+		if plantPoint.Lng < 120.42 || plantPoint.Lng > 120.84 || plantPoint.Lat < 31.08 || plantPoint.Lat > 31.48 {
+			if zs := zonesBy[pl.ID]; len(zs) > 0 {
+				plantPoint = t27RoadPoint{zs[0].Lng, zs[0].Lat}
+			} else {
+				plantPoint = t27RoadPoint{120.62, 31.30}
+			}
+		}
+		plantPoint = t27NearestRoad(plantPoint)
+		for _, kind := range []string{"WS", "YS"} {
+			rootPt := plantPoint
+			rootRoad := t27RoadName(rootPt)
+			if kind == "YS" {
+				if os := outsBy[pl.ID]; len(os) > 0 {
+					rootPt = t27NearestRoad(t27RoadPoint{os[0].Lng, os[0].Lat})
+					rootRoad = t27RoadName(rootPt)
+				} else {
+					for _, p := range pumpsBy[pl.ID] {
+						if p.Kind == "rain" {
+							rootPt = t27NearestRoad(t27RoadPoint{p.Lng, p.Lat})
+							rootRoad = t27RoadName(rootPt)
+							break
+						}
+					}
+				}
+			}
+			key := fmt.Sprintf("%d:%s", pl.ID, kind)
+			seq++
+			ground := t27Ground(rootPt)
+			inv := ground - 2.5
+			root := model.Manhole{PlantID: pl.ID, Kind: kind, Lng: rootPt.Lng, Lat: rootPt.Lat, GroundEl: ground, Depth: 2.5, Material: "钢筋混凝土", Road: rootRoad, Code: fmt.Sprintf("T27-%s-P%03d-R", kind, pl.ID), Status: "normal"}
+			mhs = append(mhs, root)
+			rootBy[key] = uint(len(mhs)) // resolved to persisted ID after batch insert
+			rootInvert[key] = inv
+			type target struct {
+				point    t27RoadPoint
+				zone     uint
+				pressure bool
+			}
+			targets := make([]target, 0, len(zonesBy[pl.ID])+len(pumpsBy[pl.ID]))
+			for _, z := range zonesBy[pl.ID] {
+				targets = append(targets, target{point: t27RoadPoint{z.Lng, z.Lat}, zone: z.ID})
+			}
+			for _, p := range pumpsBy[pl.ID] {
+				if kind == "WS" && p.Kind == "sewage" || kind == "YS" && p.Kind == "rain" {
+					targets = append(targets, target{point: t27RoadPoint{p.Lng, p.Lat}, zone: p.ZoneID, pressure: true})
+				}
+			}
+			if len(targets) == 0 {
+				targets = append(targets, target{point: t27RoadPoint{plantPoint.Lng - 0.025, plantPoint.Lat - 0.015}})
+			}
+			for ti, t := range targets {
+				start := t27NearestRoad(t.point)
+				route := t27RoadRoute(start, rootPt)
+				if len(route) < 3 || !t27RouteOnLand(route) {
+					continue
+				}
+				points := t27DensifyRoute(route, 180)
+				if len(points) < 2 {
+					continue
+				}
+				if t27RoadDistance(points[len(points)-1], rootPt) > 1 {
+					points = append(points, rootPt)
+				}
+				distToRoot := make([]float64, len(points))
+				for i := len(points) - 2; i >= 0; i-- {
+					distToRoot[i] = distToRoot[i+1] + t27RoadDistance(points[i], points[i+1])
+				}
+				ids := make([]uint, len(points))
+				for i, p := range points {
+					if i == len(points)-1 {
+						ids[i] = rootBy[key]
+						continue
+					}
+					seq++
+					el := inv + distToRoot[i]*0.00065
+					g := el + 2.5
+					mh := model.Manhole{PlantID: pl.ID, ZoneID: t.zone, Kind: kind, Lng: p.Lng, Lat: p.Lat, GroundEl: g, Depth: 2.5, Material: "钢筋混凝土", Road: t27RoadName(p), Code: fmt.Sprintf("T27-%s-P%03d-%05d", kind, pl.ID, seq), Status: "normal"}
+					mhs = append(mhs, mh)
+					ids[i] = uint(len(mhs))
+				}
+				for i := 0; i+1 < len(points); i++ {
+					up, down := ids[i], ids[i+1]
+					if up == 0 || down == 0 {
+						continue
+					}
+					a, b := points[i], points[i+1]
+					length := t27RoadDistance(a, b)
+					if length < .1 {
+						continue
+					}
+					dtr := distToRoot[i+1]
+					diam := t27DrainDiameter(kind, dtr)
+					slope := 0.65
+					if kind == "YS" {
+						slope = .8
+					}
+					segs = append(segs, model.PipeSegment{PlantID: pl.ID, ZoneID: t.zone, Code: fmt.Sprintf("T27-%s-%06d-%06d-%06d", kind, pl.ID, ti+1, i+1), Kind: kind, UpID: up, DownID: down, Lng1: a.Lng, Lat1: a.Lat, Lng2: b.Lng, Lat2: b.Lat, Diameter: diam, Length: length, Slope: slope, Material: "钢筋混凝土", PressureMain: t.pressure, BuiltYear: 2018, Road: t27RoadName(a), Risk: 12})
+				}
+			}
+		}
+	}
+	if len(mhs) == 0 {
+		return nil
+	}
+	if err := tx.CreateInBatches(&mhs, 500).Error; err != nil {
+		return err
+	}
+	// The IDs above were staged as one-based positions; replace them with the
+	// IDs assigned by GORM, preserving the directed branch topology.
+	for i := range segs {
+		if segs[i].UpID > 0 && int(segs[i].UpID) <= len(mhs) {
+			segs[i].UpID = mhs[segs[i].UpID-1].ID
+		}
+		if segs[i].DownID > 0 && int(segs[i].DownID) <= len(mhs) {
+			segs[i].DownID = mhs[segs[i].DownID-1].ID
+		}
+	}
+	if len(segs) > 0 {
+		if err := tx.CreateInBatches(&segs, 500).Error; err != nil {
+			return err
+		}
+	}
+	// Reattach existing field assets to their nearest rebuilt inspection well.
+	byPlant := map[uint][]model.Manhole{}
+	for _, m := range mhs {
+		byPlant[m.PlantID] = append(byPlant[m.PlantID], m)
+	}
+	nearest := func(pid uint, lng, lat float64) uint {
+		best := math.Inf(1)
+		var id uint
+		for _, m := range byPlant[pid] {
+			d := t27RoadDistance(t27RoadPoint{lng, lat}, t27RoadPoint{m.Lng, m.Lat})
+			if d < best {
+				best = d
+				id = m.ID
+			}
+		}
+		return id
+	}
+	for _, p := range pumps {
+		if id := nearest(p.PlantID, p.Lng, p.Lat); id > 0 {
+			if err := tx.Model(&model.PumpStation{}).Where("id = ?", p.ID).Update("manhole_id", id).Error; err != nil {
+				return err
+			}
+		}
+	}
+	for _, o := range outfalls {
+		if id := nearest(o.PlantID, o.Lng, o.Lat); id > 0 {
+			if err := tx.Model(&model.Outfall{}).Where("id = ?", o.ID).Update("manhole_id", id).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if tx.Migrator().HasTable(&model.Household{}) {
+		var hs []model.Household
+		tx.Find(&hs)
+		for _, x := range hs {
+			if id := nearest(x.PlantID, x.Lng, x.Lat); id > 0 {
+				if err := tx.Model(&model.Household{}).Where("id = ?", x.ID).Update("manhole_id", id).Error; err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if tx.Migrator().HasTable(&model.MonitorPoint{}) {
+		var ms []model.MonitorPoint
+		tx.Find(&ms)
+		for _, x := range ms {
+			if id := nearest(x.PlantID, x.Lng, x.Lat); id > 0 && x.Target == "manhole" {
+				if err := tx.Model(&model.MonitorPoint{}).Where("id = ?", x.ID).Update("target_id", id).Error; err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func t27RouteOnLand(route []t27RoadPoint) bool {
+	for i := 0; i+1 < len(route); i++ {
+		a, b := route[i], route[i+1]
+		canalBridge := t27BridgeOnEdge(a, b)
+		steps := int(math.Ceil(t27RoadDistance(a, b) / 80))
+		if steps < 1 {
+			steps = 1
+		}
+		for j := 0; j <= steps; j++ {
+			f := float64(j) / float64(steps)
+			lng, lat := a.Lng+(b.Lng-a.Lng)*f, a.Lat+(b.Lat-a.Lat)*f
+			if t27LakeContains(lng, lat) && !(canalBridge && lng >= 120.608 && lng <= 120.612) {
+				return false
+			}
+		}
+	}
+	return true
+}
+func t27BridgeOnEdge(a, b t27RoadPoint) bool {
+	minX, maxX := math.Min(a.Lng, b.Lng), math.Max(a.Lng, b.Lng)
+	if minX > 120.612 || maxX < 120.608 {
+		return false
+	}
+	for _, p := range t27BridgeCrossings {
+		if math.Abs(a.Lat-p.Lat) < .006 && math.Abs(b.Lat-p.Lat) < .006 {
+			return true
+		}
+	}
+	return false
+}
+func t27DensifyRoute(route []t27RoadPoint, maxM float64) []t27RoadPoint {
+	if len(route) < 2 {
+		return nil
+	}
+	out := []t27RoadPoint{route[0]}
+	for i := 0; i+1 < len(route); i++ {
+		a, b := route[i], route[i+1]
+		bridge := t27BridgeOnEdge(a, b)
+		n := int(math.Ceil(t27RoadDistance(a, b) / maxM))
+		if n < 1 {
+			n = 1
+		}
+		for j := 1; j <= n; j++ {
+			f := float64(j) / float64(n)
+			p := t27RoadPoint{a.Lng + (b.Lng-a.Lng)*f, a.Lat + (b.Lat-a.Lat)*f}
+			if !t27LakeContains(p.Lng, p.Lat) || (bridge && p.Lng >= 120.608 && p.Lng <= 120.612) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+func t27Ground(p t27RoadPoint) float64 { return 9.0 + (31.48-p.Lat)*8 + (120.84-p.Lng)*1.2 }
+func t27DrainDiameter(kind string, dist float64) int {
+	if kind == "YS" {
+		switch {
+		case dist > 6000:
+			return 1000
+		case dist > 3000:
+			return 1400
+		case dist > 1200:
+			return 1800
+		default:
+			return 2200
+		}
+	}
+	switch {
+	case dist > 6000:
+		return 300
+	case dist > 3000:
+		return 500
+	case dist > 1200:
+		return 800
+	case dist > 500:
+		return 1200
+	default:
+		return 1500
+	}
+}
+func t27RoadName(p t27RoadPoint) string {
+	best := math.Inf(1)
+	name := "市政道路"
+	for _, r := range t27Roads {
+		for _, q := range r.Points {
+			d := t27RoadDistance(p, q)
+			if d < best {
+				best = d
+				name = r.Name
+			}
+		}
+	}
+	return name
+}
+
 func t27NearestRoad(p t27RoadPoint) t27RoadPoint {
 	best := math.Inf(1)
 	out := t27RoadPoint{120.62, 31.30}
 	for _, r := range t27Roads {
 		for _, q := range r.Points {
+			if t27LakeContains(q.Lng, q.Lat) {
+				continue
+			}
 			d := t27RoadDistance(p, q)
 			if d < best {
 				best = d
@@ -181,24 +519,117 @@ func (h *H) t27DrainProfile(c *gin.Context) {
 		resp.Fail(c, 404, "管段不存在")
 		return
 	}
+	dir := c.DefaultQuery("dir", "both")
+	if dir != "both" && dir != "down" && dir != "up" {
+		resp.Fail(c, 400, "dir 参数错误")
+		return
+	}
+	var all []model.PipeSegment
+	if err := h.DB.Where("plant_id = ? AND kind = ?", seg.PlantID, seg.Kind).Order("id").Find(&all).Error; err != nil {
+		resp.Fail(c, 500, "管网拓扑查询失败")
+		return
+	}
+	up := t27TraceDrain(all, seg.UpID, false, seg, 8)
+	down := t27TraceDrain(all, seg.DownID, true, seg, 8)
+	chain := make([]model.PipeSegment, 0, 17)
+	if dir != "down" {
+		for i := len(up) - 1; i >= 0; i-- {
+			chain = append(chain, up[i])
+		}
+	}
+	chain = append(chain, seg)
+	if dir != "up" {
+		chain = append(chain, down...)
+	}
+	if len(chain) > 17 {
+		chain = chain[:17]
+	}
+	ids := make([]uint, 0, len(chain)+1)
+	if len(chain) > 0 {
+		ids = append(ids, chain[0].UpID)
+		for _, s := range chain {
+			ids = append(ids, s.DownID)
+		}
+	}
 	var nodes []model.Manhole
-	h.DB.Where("id IN ? AND plant_id IN ?", []uint{seg.UpID, seg.DownID}, mw.Get(c).PlantIDs).Find(&nodes)
-	if len(nodes) != 2 {
-		resp.Fail(c, 404, "上下游节点不存在")
+	if err := h.DB.Where("id IN ? AND plant_id = ?", ids, seg.PlantID).Find(&nodes).Error; err != nil {
+		resp.Fail(c, 500, "检查井查询失败")
 		return
 	}
 	by := map[uint]model.Manhole{}
 	for _, n := range nodes {
 		by[n.ID] = n
 	}
-	a, b := by[seg.UpID], by[seg.DownID]
-	l := seg.Length
-	if l <= 0 {
-		l = t27RoadDistance(t27RoadPoint{seg.Lng1, seg.Lat1}, t27RoadPoint{seg.Lng2, seg.Lat2})
+	if len(ids) < 2 || len(nodes) != len(ids) {
+		resp.Fail(c, 404, "拓扑链检查井不存在")
+		return
 	}
-	invA := a.GroundEl - a.Depth
-	invB := b.GroundEl - b.Depth
-	resp.OK(c, gin.H{"segmentId": seg.ID, "kind": seg.Kind, "road": seg.Road, "source": "model_topology", "nodes": []gin.H{{"manholeId": a.ID, "code": a.Code, "road": a.Road, "distM": 0, "groundEl": a.GroundEl, "invertEl": invA, "crownEl": invA + float64(seg.Diameter)/1000, "waterEl": invA + float64(seg.Diameter)/2000, "depth": a.Depth, "diameter": seg.Diameter, "slope": seg.Slope, "fullnessPct": 50, "velocityMs": .7, "pressureMain": seg.PressureMain}, {"manholeId": b.ID, "code": b.Code, "road": b.Road, "distM": l, "groundEl": b.GroundEl, "invertEl": invB, "crownEl": invB + float64(seg.Diameter)/1000, "waterEl": invB + float64(seg.Diameter)/2000, "depth": b.Depth, "diameter": seg.Diameter, "slope": seg.Slope, "fullnessPct": 50, "velocityMs": .7, "pressureMain": seg.PressureMain}}})
+	profile := make([]gin.H, 0, len(ids))
+	dist := 0.0
+	for i, id := range ids {
+		m, ok := by[id]
+		if !ok {
+			resp.Fail(c, 404, "检查井不存在")
+			return
+		}
+		var d model.PipeSegment
+		if i < len(chain) {
+			d = chain[i]
+		} else if len(chain) > 0 {
+			d = chain[len(chain)-1]
+		}
+		if i > 0 {
+			prev := by[ids[i-1]]
+			edge := chain[i-1]
+			l := edge.Length
+			if l <= 0 {
+				l = t27RoadDistance(t27RoadPoint{prev.Lng, prev.Lat}, t27RoadPoint{m.Lng, m.Lat})
+			}
+			dist += l
+		}
+		invert := m.GroundEl - m.Depth
+		diam := d.Diameter
+		if diam <= 0 {
+			diam = 300
+		}
+		profile = append(profile, gin.H{"manholeId": m.ID, "code": m.Code, "road": m.Road, "distM": dist, "groundEl": m.GroundEl, "invertEl": invert, "crownEl": invert + float64(diam)/1000, "waterEl": invert + float64(diam)*.0005, "depth": m.Depth, "diameter": diam, "slope": d.Slope, "fullnessPct": 50, "velocityMs": .7, "pressureMain": d.PressureMain})
+	}
+	resp.OK(c, gin.H{"segmentId": seg.ID, "kind": seg.Kind, "road": seg.Road, "source": "model_topology", "nodes": profile})
+}
+
+func t27TraceDrain(all []model.PipeSegment, node uint, downstream bool, seed model.PipeSegment, max int) []model.PipeSegment {
+	out := make([]model.PipeSegment, 0, max)
+	seen := map[uint]bool{seed.ID: true}
+	for len(out) < max {
+		var best *model.PipeSegment
+		for i := range all {
+			s := &all[i]
+			if seen[s.ID] || s.PlantID != seed.PlantID || s.Kind != seed.Kind || s.ZoneID != seed.ZoneID {
+				continue
+			}
+			match := s.DownID == node
+			if downstream {
+				match = s.UpID == node
+			}
+			if !match {
+				continue
+			}
+			if best == nil || s.Diameter > best.Diameter || s.Diameter == best.Diameter && s.ID < best.ID {
+				best = s
+			}
+		}
+		if best == nil {
+			break
+		}
+		out = append(out, *best)
+		seen[best.ID] = true
+		if downstream {
+			node = best.DownID
+		} else {
+			node = best.UpID
+		}
+	}
+	return out
 }
 
 func (h *H) t27SupplyProfile(c *gin.Context) {

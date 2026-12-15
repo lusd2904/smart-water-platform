@@ -32,6 +32,10 @@ var t27Roads = []t27Road{
 	{"苏州湾大道", []t27RoadPoint{{120.43, 31.10}, {120.43, 31.18}, {120.43, 31.26}, {120.43, 31.34}}},
 }
 
+// Named arterial crossings over the Grand Canal form the only allowed
+// water-crossing corridors in this compact centerline graph.
+var t27BridgeCrossings = []t27RoadPoint{{120.610, 31.34}, {120.610, 31.30}, {120.610, 31.27}, {120.610, 31.22}, {120.610, 31.25}, {120.610, 31.12}}
+
 // t27LakeContains represents conservative water avoidance envelopes for the
 // Taihu shore, Yangcheng, Jinji, Dushu, Shihu and Grand Canal corridors.
 func t27LakeContains(lng, lat float64) bool {
@@ -153,9 +157,14 @@ func t27RoadRoute(from, to t27RoadPoint) []t27RoadPoint {
 		}
 	}
 	out := []t27RoadPoint{from}
-	for i := len(rev) - 1; i >= 0; i-- {
-		out = append(out, rev[i])
+	push := func(p t27RoadPoint) {
+		if len(out) == 0 || out[len(out)-1] != p {
+			out = append(out, p)
+		}
 	}
-	out = append(out, to)
+	for i := len(rev) - 1; i >= 0; i-- {
+		push(rev[i])
+	}
+	push(to)
 	return out
 }
