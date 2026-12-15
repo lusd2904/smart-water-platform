@@ -23,18 +23,24 @@ export function createWaterNetworkMesh({ THREE, canal, lowGpu, colors, plants = 
   const supply = [
     [-48, -34], [-28, -47], [14, -47], [46, -30], [54, 2],
     [39, 34], [8, 45], [-28, 39], [-50, 14],
-  ].map(([x, z]) => new THREE.Vector3(x, 1.1, z))
+  ].map(([x, z]) => new THREE.Vector3(x, 0.28, z))
   const intercept = [
     [-18, -56], [-15, -37], [-14, -18], [-10, 2], [-12, 23], [-6, 43], [-2, 57],
-  ].map(([x, z]) => new THREE.Vector3(x, 0.72, z))
+  ].map(([x, z]) => new THREE.Vector3(x, 0.08, z))
+  const rainwater = [
+    [-62, -45], [-43, -29], [-25, -15], [-3, -6], [18, -1], [39, 12], [58, 32],
+    [51, 47], [27, 51], [4, 40], [-24, 32], [-48, 17], [-62, -2], [-62, -45],
+  ].map(([x, z]) => new THREE.Vector3(x, 0.12, z))
   const routes = [
-    { id: 'canal', points: canals, color: colors.canal, radius: 0.32, closed: false },
-    { id: 'supply', points: supply, color: colors.supply, radius: 0.22, closed: true },
-    { id: 'intercept', points: intercept, color: colors.intercept, radius: 0.25, closed: false },
+    { id: 'canal', points: canals, color: colors.canal, radius: 0.25, closed: false, width: 'river' },
+    { id: 'supply', points: supply, color: colors.supply, radius: 0.2, closed: true, width: 'supply' },
+    { id: 'intercept', points: intercept, color: colors.intercept, radius: 0.27, closed: false, width: 'sewer' },
+    { id: 'rainwater', points: rainwater, color: colors.rain || 0x42a9ed, radius: 0.18, closed: false, width: 'rain' },
   ]
   const labels = [
     { id: 'water-network-supply-ring', html: '供水主干环网', anchor: supply[2].clone().add(new THREE.Vector3(0, 1.4, 0)), priority: 12, cls: 'city3d-water-label' },
     { id: 'water-network-intercept-main', html: '污水截污主干', anchor: intercept[3].clone().add(new THREE.Vector3(0, 1.5, 0)), priority: 11, cls: 'city3d-water-label' },
+    { id: 'water-network-rain-main', html: '雨水行泄通道', anchor: rainwater[7].clone().add(new THREE.Vector3(0, 1.5, 0)), priority: 10, cls: 'city3d-water-label' },
   ]
   const hubs = []
   plants.slice(0, 4).forEach(({ plant, position }, index) => {
@@ -58,11 +64,11 @@ export function createWaterNetworkMesh({ THREE, canal, lowGpu, colors, plants = 
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3))
-    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88, depthWrite: false })))
+    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92, depthWrite: false })))
   } else {
     routes.forEach((route, index) => {
       const geometry = new THREE.TubeGeometry(curves[index], SAMPLE_STEPS, route.radius, 6, route.closed)
-      const material = new THREE.MeshStandardMaterial({ color: route.color, emissive: route.color, emissiveIntensity: 0.9, roughness: 0.4, metalness: 0.08 })
+      const material = new THREE.MeshStandardMaterial({ color: route.color, emissive: route.color, emissiveIntensity: route.width === 'sewer' ? 0.75 : 0.55, roughness: 0.38, metalness: 0.06 })
       group.add(new THREE.Mesh(geometry, material))
     })
   }
@@ -81,7 +87,11 @@ export function createWaterNetworkMesh({ THREE, canal, lowGpu, colors, plants = 
     pulseGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     pulseGeometry.setAttribute('color', new THREE.BufferAttribute(vertexColors, 3))
     group.add(new THREE.Points(pulseGeometry, new THREE.PointsMaterial({ size: 1.55, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 0.96, depthWrite: false })))
-    group.userData.update = time => {
+    group.userData.update = (time, rain = 0) => {
+      routes.forEach((route, index) => {
+        const mesh = group.children[index]
+        if (mesh?.material?.emissiveIntensity != null) mesh.material.emissiveIntensity = route.width === 'sewer' && rain > 0.62 ? 1.25 + Math.sin(time * 5) * 0.3 : route.width === 'rain' ? 0.45 + rain * 0.72 : route.width === 'supply' ? 0.58 : 0.42
+      })
       const attribute = pulseGeometry.getAttribute('position')
       pulseRoutes.forEach((route, routeIndex) => {
         const curve = curves[routeIndex + 1], divisions = route.closed ? PULSE_COUNT : PULSE_COUNT - 1
@@ -99,7 +109,7 @@ export function createWaterNetworkMesh({ THREE, canal, lowGpu, colors, plants = 
 
   return {
     group, labels, hubs,
-    update(time) { group.userData.update?.(time) },
+    update(time, rain = 0) { group.userData.update?.(time, rain) },
     dispose() {
       group.traverse(object => {
         object.geometry?.dispose()

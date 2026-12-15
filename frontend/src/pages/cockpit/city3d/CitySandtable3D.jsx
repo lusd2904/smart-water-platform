@@ -83,6 +83,19 @@ function addEffect(world, effect, kind, layer = world.base) {
   return effect
 }
 
+function createPulseRing(radius, color) {
+  const group = new THREE.Group()
+  const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.68, side: THREE.DoubleSide, depthWrite: false })
+  const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.76, radius, 40), material)
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; group.add(ring)
+  return {
+    group,
+    update(time, active = true) { const pulse = active ? (Math.sin(time * 3.2) + 1) * 0.5 : 0.18; ring.scale.setScalar(0.9 + pulse * 0.24); material.opacity = 0.24 + pulse * 0.5 },
+    setColor(value) { material.color.set(value) },
+    dispose() { ring.geometry.dispose(); material.dispose() },
+  }
+}
+
 function disposeWorld(world) {
   world.disposed = true
   cancelAnimationFrame(world.startFrame)
@@ -105,18 +118,31 @@ function disposeWorld(world) {
 
 function addBoard(world) {
   const body = new PartBuilder()
-  const material = new THREE.MeshStandardMaterial({ color: P.groundPlate, metalness: 0.42, roughness: 0.7, emissive: P.navy, emissiveIntensity: 0.12 })
+  const material = new THREE.MeshStandardMaterial({ color: 0x465f50, roughness: 0.92, metalness: 0.02 })
   body.box(150, 2.2, 120, 0, -2.2, 0, material)
   body.build(world.base, { cloneMaterials: false })
-  addLoop(world.base, [[-75, 0.04, -60], [75, 0.04, -60], [75, 0.04, 60], [-75, 0.04, 60]].map(p => new THREE.Vector3(...p)), P.cyan, 0.65)
-  const grid = []
-  for (let x = -70; x <= 70; x += 5) grid.push(x, 0.025, -60, x, 0.025, 60)
-  for (let z = -55; z <= 55; z += 5) grid.push(-75, 0.025, z, 75, 0.025, z)
-  lineSegments(world.base, grid, P.hoverTint, 0.075)
-  const ticks = []
-  for (let x = -70; x <= 70; x += 10) ticks.push(x, 0.05, -60, x, 0.05, -58.8, x, 0.05, 60, x, 0.05, 58.8)
-  for (let z = -50; z <= 50; z += 10) ticks.push(-75, 0.05, z, -73.8, 0.05, z)
-  lineSegments(world.base, ticks, P.cyan, 0.5)
+  const terrain = new THREE.PlaneGeometry(148, 118, 64, 52), positions = terrain.attributes.position, colors = []
+  const lowland = new THREE.Color(0x91aa7c), hill = new THREE.Color(0xb7c58c), wetland = new THREE.Color(0x77977b)
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i), z = positions.getY(i)
+    const relief = 0.035 * Math.sin(x * 0.16) * Math.cos(z * 0.12) + 0.018 * Math.sin((x + z) * 0.29)
+    positions.setZ(i, relief)
+    const c = lowland.clone().lerp(hill, clamp((relief + 0.06) / 0.13, 0, 0.45))
+    if (x < -48 && Math.abs(z) < 38) c.lerp(wetland, 0.28)
+    colors.push(c.r, c.g, c.b)
+  }
+  terrain.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); terrain.computeVertexNormals()
+  const ground = new THREE.Mesh(terrain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }))
+  ground.rotation.x = -Math.PI / 2; ground.position.y = 0; ground.receiveShadow = true; world.base.add(ground)
+  addLoop(world.base, [[-75, 0.04, -60], [75, 0.04, -60], [75, 0.04, 60], [-75, 0.04, 60]].map(p => new THREE.Vector3(...p)), 0x627e70, 0.75)
+  const roads = []
+  for (const z of [-48, -34, -20, -5, 12, 29, 46]) roads.push(-66, 0.02, z, 66, 0.02, z)
+  for (const x of [-56, -39, -23, -4, 15, 32, 49, 64]) roads.push(x, 0.02, -52, x, 0.02, 52)
+  for (const [x, z, rx, rz] of [[-6, -4, 38, 27], [38, 6, 23, 18], [-42, 32, 20, 17]]) for (let i = 0; i < 48; i++) {
+    const a = i / 48 * Math.PI * 2, b = (i + 1) / 48 * Math.PI * 2
+    roads.push(x + Math.cos(a) * rx, 0.03, z + Math.sin(a) * rz, x + Math.cos(b) * rx, 0.03, z + Math.sin(b) * rz)
+  }
+  lineSegments(world.base, roads, 0xe8ddbd, 0.76)
 }
 
 // These are schematic water bodies; no map tiles, network assets or measured
@@ -127,6 +153,11 @@ const LAKES = [
   { id: 'jinji', name: '金鸡湖', x: 43, z: 7, width: 19, depth: 23, angle: -0.13 },
 ]
 const CANAL = [[-18, -60], [-14, -38], [-17, -18], [-10, 4], [-14, 24], [-5, 44], [-2, 60]]
+const CITY_THEME_EVENT = 'sw:twin3d-theme'
+const CITY_THEMES = {
+  day: { background: 0xdcecef, ambient: 1.55, sun: 1.9 },
+  night: { background: 0x071728, ambient: 0.68, sun: 0.88 },
+}
 
 function addWater(world) {
   const layer = new THREE.Group(); world.base.add(layer)
@@ -179,31 +210,27 @@ function insideWater(x, z, padding = 0) {
   return false
 }
 
-function addBuildings(world, plantPositions, limit = 18) {
-  const random = world.buildingRandom ||= randomSource(260018)
-  const builder = new PartBuilder(), unit = new THREE.BoxGeometry(1, 1, 1), layer = new THREE.Group(); world.shells.add(layer)
-  const material = new THREE.MeshStandardMaterial({ color: P.glass, emissive: P.bGlassGlow, emissiveIntensity: 0.18, metalness: 0.16, roughness: 0.55, transparent: true, opacity: 0.23, depthWrite: false })
-  const edges = [], occupied = world.buildingOccupied ||= []
-  const cornerPairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]
-  let count = 0
-  for (let attempt = 0; count < limit && attempt < 3000; attempt++) {
+function addBuildings(world, plantPositions) {
+  const random = world.buildingRandom ||= randomSource(260018), layer = new THREE.Group(); world.shells.add(layer)
+  const instances = [], occupied = world.buildingOccupied ||= []
+  for (let attempt = 0; occupied.length < 360 && attempt < 5000; attempt++) {
     const x = -68 + random() * 136, z = -53 + random() * 106
-    const width = 1.15 + random() * 2.3, depth = 1.25 + random() * 2.2
-    const height = 1.8 + random() ** 2 * 9.5 + (Math.abs(x) < 30 && Math.abs(z) < 24 ? 2.4 : 0)
-    if (insideWater(x, z, 1.9) || plantPositions.some(p => Math.hypot(x - p.x, z - p.z) < 6)) continue
-    if (occupied.some(p => Math.abs(x - p.x) < (width + p.width) / 2 + 0.7 && Math.abs(z - p.z) < (depth + p.depth) / 2 + 0.7)) continue
-    if (Math.abs(z + 12) < 1.8 || Math.abs(x - 23) < 1.6) continue
-    occupied.push({ x, z, width, depth })
-    builder.add(unit, material, x, height / 2 + 0.07, z, 0, 0, 0, width, height, depth)
-    const corners = [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1], [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]]
-      .map(([cx, cy, cz]) => [x + cx * width / 2, 0.07 + (cy + 1) * height / 2, z + cz * depth / 2])
-    cornerPairs.forEach(([a, b]) => edges.push(...corners[a], ...corners[b]))
-    count++
+    if (insideWater(x, z, 2.1) || plantPositions.some(p => Math.hypot(x - p.x, z - p.z) < 7) || Math.abs(z + 12) < 2 || Math.abs(x - 23) < 2) continue
+    if (occupied.some(p => Math.abs(x - p.x) < 2.5 && Math.abs(z - p.z) < 2.5)) continue
+    const core = Math.abs(x) < 30 && Math.abs(z) < 23, h = core ? 4 + random() * 11 : 1.8 + random() * 5
+    occupied.push({ x, z }); instances.push({ x, z, h, w: 1.1 + random() * 1.2, core })
   }
-  unit.dispose()
-  builder.build(layer, { cloneMaterials: false, shadow: false }).forEach(mesh => { mesh.userData.shell = true })
-  lineSegments(layer, edges, P.hoverTint, 0.25)
-  world.shells.userData.buildingCount = occupied.length
+  const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xd5d9cb, roughness: 0.88, transparent: true, opacity: 0.84 }), instances.length)
+  const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.72, 1, 0.72), new THREE.MeshStandardMaterial({ color: 0xaab5a5, roughness: 0.9, transparent: true, opacity: 0.88 }), instances.length)
+  const dummy = new THREE.Object3D()
+  instances.forEach((item, i) => {
+    dummy.position.set(item.x, item.h / 2 + 0.04, item.z); dummy.scale.set(item.w, item.h, item.w); dummy.updateMatrix(); bodies.setMatrixAt(i, dummy.matrix)
+    dummy.position.y = item.h + 0.08; dummy.scale.set(item.w * 0.74, Math.min(1.2, item.h * 0.16), item.w * 0.74); dummy.updateMatrix(); roofs.setMatrixAt(i, dummy.matrix)
+    bodies.setColorAt(i, new THREE.Color(item.core ? 0xbac7c1 : 0xe1dfc9)); roofs.setColorAt(i, new THREE.Color(item.core ? 0x829e9c : 0xb2baa8))
+  })
+  bodies.instanceMatrix.needsUpdate = true; roofs.instanceMatrix.needsUpdate = true
+  bodies.userData.shell = true; roofs.userData.shell = true; layer.add(bodies, roofs)
+  world.buildingCount = instances.length; world.shells.userData.buildingCount = instances.length
   return layer
 }
 
@@ -213,34 +240,51 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
   group.position.copy(point); group.position.y = 0.22; group.scale.setScalar(scale)
   group.userData.__pickMeta = { kind: 'plant', id: plant.id, plant }
   builder.box(8.2, 0.3, 6.4, 0, 0, 0, M.asphalt)
-  // Two circular final clarifiers with exposed water, central piers and scraper bridges.
-  for (const z of [-1.5, 1.5]) {
-    builder.cyl(1.25, 0.6, -2.1, 0.6, z, M.concreteLight, 28)
-    builder.cyl(1.08, 0.05, -2.1, 0.93, z, M.waterClear, 28)
-    builder.cyl(0.13, 0.68, -2.1, 1.08, z, M.steel, 12)
-    builder.box(2.6, 0.1, 0.18, -2.1, 1.35, z, M.railing)
+  const identity = [plant.kind, plant.type, plant.typeName, plant.plantType, plant.factoryType, plant.processType, plant.category, plant.name, plant.shortName].filter(Boolean).join(' ')
+  const kind = /水库|闸坝|水闸|dam|reservoir/i.test(identity) ? 'reservoir' : /泵站|调蓄|提升泵|pump|storage/i.test(identity) ? 'pump' : /净水|自来水|供水厂|水厂|purification|waterworks/i.test(identity) ? 'clean' : 'waste'
+  if (kind === 'clean') {
+    // Waterworks: paired settling basins, filter hall and a compact blue droplet emblem.
+    for (const z of [-1.75, 1.5]) { builder.cyl(1.18, 0.38, -2.35, 0.52, z, M.concreteLight, 28); builder.cyl(1.04, 0.045, -2.35, 0.74, z, M.waterClear, 28); builder.cyl(0.12, 0.5, -2.35, 0.98, z, M.steel, 12); builder.box(2.2, 0.08, 0.12, -2.35, 1.13, z, M.railing) }
+    builder.box(2.5, 1.55, 2.45, 0.55, 0.3, -1.55, M.wallPanel); builder.box(2.8, 0.16, 2.75, 0.55, 2.0, -1.55, M.roofLight || M.roof)
+    for (const x of [-0.25, 0.45, 1.15]) builder.box(0.45, 0.82, 2.2, x, 0.38, 1.42, M.waterMixed)
+    const badge = new THREE.Group(); badge.position.set(3.45, 1.8, 1.7)
+    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), new THREE.MeshStandardMaterial({ color: 0x168bd1, emissive: 0x0878bd, emissiveIntensity: 0.25 })); drop.scale.set(0.7, 1.05, 0.32); badge.add(drop)
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.42, 12), drop.material); tip.position.y = 0.32; badge.add(tip); group.add(badge)
+  } else if (kind === 'pump') {
+    // Pump and storage hub: open steel portal frame and a marked wet well.
+    builder.box(4.4, 0.18, 3.5, -0.25, 0.35, -0.55, M.concrete)
+    for (const x of [-2.2, -0.65, 0.9, 2.2]) { builder.cyl(0.055, 2.15, x, 1.48, -0.55, M.steel, 8); builder.box(0.11, 0.1, 3.3, x, 2.52, -0.55, M.railing) }
+    builder.boxC(4.5, 0.12, 3.6, -0.15, 2.65, -0.55, M.roof, 0, 0, 0)
+    builder.cyl(0.85, 0.28, 2.8, 0.52, 1.75, M.concreteLight, 20); builder.cyl(0.68, 0.04, 2.8, 0.68, 1.75, M.waterMixed, 20)
+    builder.box(0.55, 0.12, 0.55, 2.8, 0.86, 1.75, M.heat || M.roof)
+    for (const x of [-1.35, -0.25, 0.85]) { builder.cyl(0.35, 0.45, x, 0.64, -0.55, M.steel, 16); builder.cyl(0.12, 0.62, x, 1.18, -0.55, M.glassTint, 12) }
+  } else if (kind === 'reservoir') {
+    // Flood-control node: curved embankment represented by segmented sloped blocks and visible gate bays.
+    for (let i = 0; i < 7; i++) { const x = -3 + i; const z = -1.9 + Math.abs(i - 3) * 0.13; builder.boxC(0.9, 1.7, 0.72, x, 1.05, z, M.concreteLight, 0, 0, (i - 3) * 0.035); builder.box(0.58, 1.05, 0.12, x, 0.32, z + 0.42, M.steel) }
+    builder.box(7, 0.18, 0.6, 0, 2.02, -2.1, M.concrete); builder.box(7.4, 0.14, 1.0, 0, 0.25, -2.75, M.concrete)
+    builder.box(2.3, 0.08, 1.5, 0, 0.37, 1.35, M.waterClear)
+    for (const x of [-2.4, 0, 2.4]) { builder.cyl(0.08, 0.9, x, 2.35, -2.05, M.heat || M.railing, 8); builder.box(0.65, 0.08, 0.08, x, 2.75, -2.05, M.heat || M.railing) }
+  } else {
+    // Wastewater hub: open multi-lane biological basins, two final clarifiers and dosing tanks.
+    builder.box(3.05, 0.12, 3.25, 0.35, 0.34, -0.75, M.concrete)
+    for (const x of [-1.12, -0.05, 1.02]) builder.box(0.12, 0.82, 3.15, x, 0.43, -0.75, M.concreteLight)
+    for (const z of [-2.32, 0.82]) builder.box(3.1, 0.72, 0.12, 0.35, 0.4, z, M.concreteLight)
+    builder.box(2.85, 0.035, 3.0, 0.35, 0.86, -0.75, M.waterMixed)
+    for (const z of [-1.65, 1.55]) { builder.cyl(1.08, 0.42, -2.45, 0.58, z, M.concreteLight, 28); builder.cyl(0.94, 0.04, -2.45, 0.82, z, M.waterClear, 28); builder.cyl(0.1, 0.55, -2.45, 1.1, z, M.steel, 12); builder.box(2.0, 0.07, 0.12, -2.45, 1.22, z, M.railing) }
+    builder.box(2.0, 1.35, 2.1, 2.5, 0.3, -0.9, M.wallPanel); builder.box(2.2, 0.14, 2.3, 2.5, 1.74, -0.9, M.roof)
+    for (const z of [-2.1, -0.9, 0.3]) { builder.cyl(0.4, 1.18, 3.2, 0.96, z, M.glassTint, 16); builder.cyl(0.42, 0.09, 3.2, 1.6, z, M.roofLight || M.roof, 16) }
   }
-  // Rectangular biological tank: open cells rather than a solid colored cuboid.
-  builder.box(2.9, 0.16, 3.5, 0.6, 0.34, -0.9, M.concrete)
-  for (const x of [-0.9, 0.6, 2.1]) builder.box(0.13, 0.8, 3.5, x, 0.4, -0.9, M.concreteLight)
-  for (const z of [-2.65, 0.85]) builder.box(3.1, 0.8, 0.13, 0.6, 0.4, z, M.concreteLight)
-  builder.box(2.7, 0.04, 3.25, 0.6, 0.89, -0.9, M.waterMixed)
-  builder.box(1.6, 1.65, 3.6, 3.05, 0.3, -0.65, M.wallPanel)
-  builder.box(1.8, 0.16, 3.8, 3.05, 1.95, -0.65, M.roof)
-  builder.box(2.8, 1.15, 1.6, 0.7, 0.3, 2, M.white)
-  builder.box(3, 0.16, 1.8, 0.7, 1.45, 2, M.roofLight || M.roof)
-  builder.box(0.04, 0.5, 2.6, 3.88, 1, -0.65, M.glassTint)
   builder.build(group, { shadow: false })
   const measured = plant.loadPct ?? plant.loadRatePct ?? plant.loadRate ?? plant.load
   const flow = plant.flow ?? plant.inflow
   const loadBase = clamp(number(measured, flow != null && number(plant.capacity) > 0 ? number(flow) / number(plant.capacity) * 100 : 60), 0, 150)
-  const loadBar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1, 0.65), new THREE.MeshStandardMaterial({ color: P.cyan, emissive: P.cyan, emissiveIntensity: 0.55 }))
-  loadBar.position.set(3.2, 2.35, 2.7); loadBar.scale.y = 0.01; group.add(loadBar)
+  const loadBar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.07, 0.22), new THREE.MeshStandardMaterial({ color: P.cyan, emissive: P.cyan, emissiveIntensity: 0.35 }))
+  loadBar.position.set(2.35, 0.2, 2.8); group.add(loadBar)
   world.plants.add(group)
   world.plantLoads.push({ plant, bar: loadBar, base: loadBase, measured: measured != null || plant.flow != null || plant.inflow != null })
   const color = eventCount ? P.heat : P.cyan
   // Ring colors encode only known linked-event presence, never fabricated running status.
-  const ring = addEffect(world, WaterEffects.createBeaconRing({ radius: 5.2 * scale, height: 0.45, color }), 'plant-ring', world.plants)
+  const ring = addEffect(world, createPulseRing(5.2 * scale, color), 'plant-ring', world.plants)
   ring.group.position.copy(point); ring.group.position.y = 0.2
   const stage = new THREE.Group(); world.plants.add(stage); stage.add(group, ring.group)
   world.plantRings.push({ plant, effect: ring, color })
@@ -286,7 +330,11 @@ function addZone(world, zone, point, target, targetPoint) {
   mesh.userData.__pickMeta = { kind: 'zone', id: zone.id, zone }
   const stage = new THREE.Group(); world.zones.add(stage); stage.add(mesh)
   const outline = addLoop(stage, points, color, 0.65)
-  world.zonesRisk.push({ mesh, outline, color, labelAnchor: point.clone().add(new THREE.Vector3(0, height + 1.1, 0)), baseHeight: height })
+  const warningRing = new THREE.Mesh(new THREE.RingGeometry(radius * 0.88, radius, 48), new THREE.MeshBasicMaterial({ color: 0xf04b43, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }))
+  warningRing.rotation.x = -Math.PI / 2; warningRing.position.set(point.x, 0.18, point.z); stage.add(warningRing)
+  world.riskRings.push({ ring: warningRing, radius, phase: Math.random() * Math.PI * 2 })
+  const labelAnchor = point.clone().add(new THREE.Vector3(0, height + 1.1, 0))
+  world.zonesRisk.push({ mesh, outline, color, labelAnchor, baseHeight: height })
   if (target && targetPoint) {
     const from = point.clone(); from.y = height + 0.3
     const to = targetPoint.clone(); to.y = 1.3
@@ -294,14 +342,37 @@ function addZone(world, zone, point, target, targetPoint) {
     world.pendingFlows.push(() => addEffect(world, WaterEffects.createFlowPipe([from, middle, to].map(point => point.toArray()), { radius: 0.09, color, arrowColor: P.lineWaterArrow, speed: 0.8 }), 'flow', world.flows).mesh)
   }
   world.labels.push({ id: 'zone-' + zone.id, html: escapeHtml(zone.name) + '<small>' + escapeHtml(zone.grade || '') + ' · ' + heat.toFixed(0) + '</small>', anchor: world.zonesRisk.at(-1).labelAnchor, priority: 3, cls: 'city3d-zone-label' })
+  world.labels.push({ id: 'zone-warning-' + zone.id, html: '⚠ ' + escapeHtml(zone.name) + ' · 内涝高风险', anchor: labelAnchor.clone().add(new THREE.Vector3(0, 1.8, 0)), priority: 16, cls: 'city3d-zone-warning-label' })
   return stage
 }
 
+function createStormBands(world, lowGpu) {
+  const group = new THREE.Group(); group.name = 'suzhou-storm-rain-bands'; world.shells.add(group)
+  const material = new THREE.MeshStandardMaterial({ color: 0x788b98, transparent: true, opacity: 0.42, roughness: 1, metalness: 0, depthWrite: false })
+  const cloudGeometry = new THREE.SphereGeometry(1, lowGpu ? 8 : 12, lowGpu ? 6 : 8)
+  const bands = []
+  for (let i = 0; i < 4; i++) {
+    const cloud = new THREE.Group(); cloud.position.set(-58 + i * 36, 29 + (i % 2) * 3, -34 + i * 18)
+    for (let puff = 0; puff < 5; puff++) { const mesh = new THREE.Mesh(cloudGeometry, material); mesh.position.set((puff - 2) * 2.8, (puff % 2) * 0.55, Math.sin(puff) * 1.2); mesh.scale.set(3.8, 1.1, 2.0); cloud.add(mesh) }
+    group.add(cloud); bands.push(cloud)
+  }
+  world.stormBands = { group, bands, update(time, rain) {
+    group.visible = rain > 0.12
+    bands.forEach((band, i) => { band.position.x = -68 + ((time * (3 + rain * 9) + i * 37) % 150); band.position.y = 27 + (i % 2) * 3 + rain * 2; band.visible = rain > 0.12 })
+    material.opacity = 0.2 + rain * 0.34
+  } }
+  return group
+}
+
+function visibleLabels(world, layers) {
+  return world.labels.filter(label => (layers.zones || !label.cls.includes('zone')) && (world.stormWarnings || label.cls !== 'city3d-zone-warning-label'))
+}
+
 function addEvent(world, event, point) {
-  const effect = addEffect(world, WaterEffects.createBeaconRing({ radius: 1.45, height: 7.5, color: eventColor(event) }), 'event', world.events)
+  const effect = addEffect(world, createPulseRing(1.45, eventColor(event)), 'event', world.events)
   effect.group.position.copy(point); effect.group.position.y = 0.3
   effect.group.userData.__pickMeta = { kind: 'event', id: event.id, event }
-  world.labels.push({ id: 'event-' + event.id, html: escapeHtml(event.title || '关联事件'), anchor: point.clone().add(new THREE.Vector3(0, 9.2, 0)), priority: 10, cls: 'city3d-event-label' })
+  world.labels.push({ id: 'event-' + event.id, html: escapeHtml(event.title || '关联事件'), anchor: point.clone().add(new THREE.Vector3(0, 2.6, 0)), priority: 10, cls: 'city3d-event-label' })
   return effect.group
 }
 
@@ -332,7 +403,7 @@ function replayMarkers(replay, frame) {
 }
 
 function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError) {
-  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], plantRings: [], plantLoads: [], zonesRisk: [], pendingFlows: [], frame: null }
+  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], plantRings: [], plantLoads: [], zonesRisk: [], riskRings: [], pendingFlows: [], stormWarnings: false, frame: null }
   world.base.name = 'city-water-sandtable'
   world.base.add(world.shells, world.plants, world.zones, world.flows, world.events, world.replay)
   engine.root.add(world.base)
@@ -356,9 +427,9 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       world.labels.push(...network.labels)
       return network.group
     } },
-    { name: '城市降雨粒子', priority: 1, build: () => { world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 100 : 360, area: [148, 118], height: 30, color: P.effluentHi }), 'rain', world.replay); world.rain.points.visible = false; return null } },
+    { name: '全城雨幕与移动雨带', priority: 1, build: () => { createStormBands(world, engine.lowGpu); world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 72 : 720, area: [148, 118], height: 34, color: 0x6b9abd }), 'rain', world.replay); world.rain.points.visible = false; return world.stormBands.group } },
     ...plants.map((plant, index) => ({ name: '污水厂与厂牌 ' + (index + 1) + '/' + plants.length, priority: 1, build: () => { const count = eventCounts.get(plant.name) || (plant.shortName ? eventCounts.get(plant.shortName) : 0) || 0; return addPlant(world, plant, positions[index], choosePlant, count) } })),
-    ...Array.from({ length: 4 }, (_, index) => ({ name: '城市建筑集群 ' + (index + 1) + '/4', priority: 2, build: () => addBuildings(world, positions) })),
+    { name: '城市分区建筑群', priority: 2, build: () => addBuildings(world, positions) },
     ...zones.map(zone => ({ name: '内涝热力 ' + (zone.name || zone.id), priority: 2, build: () => { const target = nearestPlant(zone, plants); return addZone(world, zone, project(zone), target, target ? project(target) : null) } })),
     ...zones.map((zone, i) => ({ name: '片区水网流光 ' + (i + 1), priority: 3, build: () => world.pendingFlows.shift()?.() || null })),
     ...positions.slice(0, -1).map((point, i) => ({ name: '厂间转输流光 ' + (i + 1), priority: 3, build: () => {
@@ -368,13 +439,13 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       effect.mesh.visible = false; return effect.mesh
     } })),
     ...data.events.filter(validPoint).map((event, index) => ({ name: '关联事件 ' + (index + 1) + '/' + data.events.length, priority: 3, build: () => addEvent(world, event, project(event)) })),
-    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 34, count: engine.lowGpu ? 180 : 560 }) || null; world.weather?.group?.removeFromParent(); return world.weather?.group || null } },
+    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 38, count: engine.lowGpu ? 72 : 720 }) || null; world.weather?.group?.removeFromParent(); return world.weather?.group || null } },
   ]
   // Replay particles are added after the initial basin frame.
   world.loader = engine.mountProgressive(tasks, { root: world.base, onePerFrame: true, onProgress: progress => {
     if (world.disposed) return
     const moved = progress.pct >= 1 || world.lastUiProgress == null || progress.pct - world.lastUiProgress >= 0.08
-    if (moved) { world.lastUiProgress = progress.pct; onProgress(progress); const controls = controlsRef.current; engine.setLabels(world.labels.filter(label => controls.layers.zones || !label.cls.includes('zone'))) }
+    if (moved) { world.lastUiProgress = progress.pct; onProgress(progress); const controls = controlsRef.current; engine.setLabels(visibleLabels(world, controls.layers)) }
     engine.markActive(500)
   }, onError, onDone: () => { if (!world.disposed) { engine.refreshShadow(); engine.markActive() } } })
   return world
@@ -389,6 +460,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   const [sceneError, setSceneError] = useState('')
   const [hoverText, setHoverText] = useState('')
   const [loadProgress, setLoadProgress] = useState(0)
+  const [theme, setTheme] = useState(() => { try { const value = localStorage.getItem('sw:twin3d-theme') || ''; return /night|dark|夜/i.test(value) ? 'night' : 'day' } catch { return 'day' } })
   const storm = useStormSim()
   const worldRef = useRef(null), callbacks = useRef(null), controlsRef = useRef(null)
   callbacks.current = { onSelectPlant, onEnterPlant }
@@ -400,7 +472,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
 
   const choosePlant = useCallback(plant => { setLocalPlantId(plant.id); callbacks.current?.onSelectPlant?.(plant) }, [])
   const engineOpts = useMemo(() => ({
-    fov: 39, near: 0.2, far: 900, background: P.bg, shadowRadius: 100,
+    fov: 39, near: 0.2, far: 900, background: CITY_THEMES[theme].background, shadowRadius: 100,
     onSelect: meta => { if (meta?.kind === 'plant' && meta.plant) choosePlant(meta.plant) },
     onHover: meta => {
       if (meta?.kind === 'plant') setHoverText((meta.plant.shortName || meta.plant.name) + ' · 点击查看厂站')
@@ -408,23 +480,43 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
       else if (meta?.kind === 'event') setHoverText((meta.event.title || '关联事件') + (meta.event.plantName ? ' · ' + meta.event.plantName : ''))
       else setHoverText('')
     },
-  }), [choosePlant])
+  }), [choosePlant, theme])
   const onEngineReady = useCallback(next => { setEngine(next); return () => { worldRef.current = null } }, [])
 
   useEffect(() => {
+    const changeTheme = event => {
+      const incoming = event?.detail?.theme || event?.detail?.mode || event?.detail || 'day'
+      setTheme(/night|dark|夜/i.test(String(incoming)) ? 'night' : 'day')
+    }
+    window.addEventListener(CITY_THEME_EVENT, changeTheme)
+    return () => window.removeEventListener(CITY_THEME_EVENT, changeTheme)
+  }, [])
+
+  useEffect(() => {
+    if (!engine) return
+    const palette = CITY_THEMES[theme]
+    engine.renderer.setClearColor(palette.background, 1); engine.scene.background = new THREE.Color(palette.background)
+    engine.scene.traverse(object => { if (object.isAmbientLight || object.isHemisphereLight) object.intensity = palette.ambient; else if (object.isDirectionalLight) object.intensity = palette.sun })
+    engine.markActive()
+  }, [engine, theme])
+
+  useEffect(() => {
     if (!engine) return undefined
-    let world
+    let world, tourHost, previousTourHost
     try {
       setLoadProgress(0)
       world = buildWorld(engine, data, choosePlant, controlsRef, setLoadProgress, error => setSceneError(error?.message || '沙盘细节加载失败'))
       worldRef.current = world
+      previousTourHost = window.__tw3dActiveTourHost
+      tourHost = { element: engine.host, engine, scene: world.base, labels: world.labels, views: VIEWS, goView: key => engine.goView(key), focus: (point, distance) => engine.focus?.(point, distance) }
+      window.__tw3dActiveTourHost = tourHost
       const options = controlsRef.current
       world.shells.visible = options.layers.shells; world.flows.visible = options.layers.flows; world.zones.visible = options.layers.zones
       engine.setShellOpacity(options.shellAlpha)
-      engine.setLabels(world.labels.filter(label => options.layers.zones || !label.cls.includes('zone')))
+      engine.setLabels(visibleLabels(world, options.layers))
       engine.goView(activeView, true)
       engine.refreshShadow()
-      let lastTick = engine.t || 0, lastWater = engine.t || 0
+      let lastTick = engine.t || 0, lastWater = engine.t || 0, lastStormLabel = false
       engine.setTick(t => {
         const dt = t - lastTick, moving = engine._controlsMoving || engine.animations?.length
         if (dt < (engine.lowGpu || moving ? 1 / 15 : 1 / 30)) return
@@ -433,11 +525,14 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
         const rain = Math.max(clamp(number(sim.rainIntensity), 0, 1), world.replayRain || 0)
         const boost = Math.max(0, number(sim.dispatch?.plantLoadBoostPct))
         const storming = rain >= 0.5
+        const stormTier = rain <= 0.005 ? 0 : rain < 0.16 ? 1 : rain < 0.34 ? 2 : rain < 0.54 ? 3 : rain < 0.76 ? 4 : 5
+        const warningLabels = stormTier >= 3
+        if (warningLabels !== lastStormLabel) { lastStormLabel = warningLabels; world.stormWarnings = warningLabels; engine.setLabels(visibleLabels(world, controlsRef.current.layers)) }
         const waterDue = t - lastWater >= (engine.lowGpu || moving ? 1 / 8 : 1 / 15)
         for (const { effect, kind } of world.effects) {
-          if (kind === 'water') { if (waterDue) effect.update(t, dt) }
+          if (kind === 'water') { if (waterDue) effect.update(t, dt); effect.setLevel?.(0.13 + rain * 0.34); effect.setColor?.(rain > 0.42 ? 0x5bb7d4 : 0x5bbed2) }
           else if (kind === 'flow') { if (controlsRef.current.layers.flows) effect.update(dt * (1 + boost / 100 + rain)) }
-          else if (kind === 'network') { if (controlsRef.current.layers.flows) effect.update(t) }
+          else if (kind === 'network') { if (controlsRef.current.layers.flows) effect.update(t, rain) }
           else if (kind === 'transfer') { effect.mesh.visible = !!sim.dispatch?.transferActive; if (effect.mesh.visible && controlsRef.current.layers.flows) effect.update(dt * (1 + rain * 2 + boost / 40)) }
           else if (kind === 'rain') effect.update(dt, world.rainIntensity || 0)
           else effect.update(t, true)
@@ -445,9 +540,11 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
         world.rainIntensity = rain
         if (world.rain) world.rain.points.visible = rain > 0
         if (waterDue) lastWater = t
-        world.plantLoads.forEach(({ bar, base }) => { const load = clamp(base + boost, 0, 150), height = Math.max(0.02, load / 100 * 5); bar.scale.y = height; bar.position.y = 0.3 + height / 2; bar.material.color.set(load > 90 ? P.fault : P.cyan); bar.material.emissive.set(load > 90 ? P.fault : P.cyan); bar.material.emissiveIntensity = load > 90 ? 0.8 + 0.35 * Math.sin(t * 4) : 0.5 })
+        world.plantLoads.forEach(({ bar, base }) => { const load = clamp(base + boost, 0, 150); bar.scale.x = 0.35 + load / 100; bar.material.color.set(load > 90 ? P.fault : P.cyan); bar.material.emissive.set(load > 90 ? P.fault : P.cyan); bar.material.emissiveIntensity = load > 90 ? 0.8 + 0.35 * Math.sin(t * 4) : 0.35 })
         world.plantRings.forEach(({ plant, effect, color }) => { const load = world.plantLoads.find(item => sameId(item.plant.id, plant.id)); effect.setColor(load && load.base + boost > 90 ? P.fault : sameId(plant.id, controlsRef.current.activeId) ? P.sel : color) })
         world.zonesRisk.forEach(({ mesh, outline, color, labelAnchor, baseHeight }) => { const rise = storming ? 0.9 + rain * 1.4 : 0; mesh.scale.y = 1 + rise / baseHeight; outline.position.y = rise; outline.material.color.set(storming ? P.fault : color); labelAnchor.y = baseHeight + 1.1 + rise; mesh.material.color.set(storming ? P.fault : color); mesh.material.emissive.set(storming ? P.fault : color); mesh.material.emissiveIntensity = storming ? 0.7 + 0.3 * Math.sin(t * 4) : 0.45 })
+        world.riskRings.forEach(({ ring, phase }) => { const pulse = (Math.sin(t * (2 + stormTier) + phase) + 1) / 2; ring.visible = stormTier >= 2; ring.scale.setScalar(1 + pulse * (0.18 + stormTier * 0.055)); ring.material.opacity = ring.visible ? 0.18 + pulse * 0.46 : 0 })
+        world.stormBands?.update(t, rain)
         world.weather?.update?.(t, dt, rain)
       })
       setSceneError('')
@@ -458,6 +555,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
     }
     return () => {
       world?.loader?.cancel(); engine.setTick(null); engine.setLabels([])
+      if (tourHost && window.__tw3dActiveTourHost === tourHost) window.__tw3dActiveTourHost = previousTourHost
       if (world && worldRef.current === world) { disposeWorld(world); worldRef.current = null }
     }
     // View changes are handled by TwinCanvas; data refresh preserves the current view.
@@ -468,7 +566,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
     const world = worldRef.current
     if (!engine || !world) return
     world.shells.visible = layers.shells; world.flows.visible = layers.flows; world.zones.visible = layers.zones
-    engine.setLabels(world.labels.filter(label => layers.zones || !label.cls.includes('zone')))
+    engine.setLabels(visibleLabels(world, layers))
     engine.markActive()
   }, [engine, data, layers])
 
@@ -485,7 +583,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
     const effects = []
     world.replayRain = frame ? clamp(number(frame.rain) / 20, 0, 1) : 0
     for (const { point, color } of replayMarkers(replay, frame)) {
-      const effect = addEffect(world, WaterEffects.createBeaconRing({ radius: 1.15, height: 5.5, color }), 'replay', world.replay)
+      const effect = addEffect(world, createPulseRing(1.15, color), 'replay', world.replay)
       effect.group.position.copy(world.project(point)); effect.group.position.y = 0.25
       effects.push(effect)
     }
@@ -498,6 +596,13 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   }, [engine, data, replay, frame])
 
   const toggleLayer = key => setLayers(current => ({ ...current, [key]: !current[key] }))
+  const selectRainTier = rainMmH => storm.setParams({ rainMmH, durationH: rainMmH ? 1.5 : 0 })
+  const toggleTheme = () => {
+    const next = theme === 'day' ? 'night' : 'day'
+    setTheme(next)
+    try { localStorage.setItem('sw:twin3d-theme', next) } catch {}
+    window.dispatchEvent(new CustomEvent(CITY_THEME_EVENT, { detail: next }))
+  }
   const missing = data.plants.filter(plant => !validPoint(plant)).length
   const legend = <div className="city3d-legend">
     <span><i className="city3d-key plant" />真实厂站</span><span><i className="city3d-key event" />关联事件</span>
@@ -505,24 +610,28 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   </div>
   const extraTools = <div className="city3d-tools">
     {[[ 'shells', '城市白模' ], [ 'flows', '收集飞线' ], [ 'zones', '热力浮台' ]].map(([key, label]) => <button type="button" key={key} aria-pressed={layers[key]} className={layers[key] ? 'on' : ''} onClick={() => toggleLayer(key)}>{label}</button>)}
+    <button type="button" className="city3d-theme-toggle" aria-label={theme === 'day' ? '切换夜景' : '切换日景'} onClick={toggleTheme}>{theme === 'day' ? '☼ 日景' : '☾ 夜景'}</button>
+    <span className="city3d-rain-tiers" role="group" aria-label="全城六档暴雨情景">
+      {[[0, '晴'], [12, '小雨'], [28, '中雨'], [48, '大雨'], [72, '暴雨'], [100, '极端']].map(([rain, label]) => <button type="button" key={rain} aria-pressed={Number(storm.state.rainMmH) === rain} className={Number(storm.state.rainMmH) === rain ? 'on' : ''} onClick={() => selectRainTier(rain)}>{label}</button>)}
+    </span>
   </div>
 
-  return <div className="city3d-stage">
+  return <div className="city3d-stage" data-theme={theme}>
     <TwinCanvas introScene="city" className="city3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={activeView} onView={setActiveView}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} onEngineReady={onEngineReady} extraTools={extraTools}
       legend={legend} hoverText={hoverText} error={sceneError || undefined} loadProgress={loadProgress}>
       <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="city" compact /></div>
-      <div className="city3d-caption" data-city3d-blocker="true"><span>SUZHOU WATER DIGITAL TWIN</span><b>厂 · 站 · 网 · 河</b><small>城市级三维水务沙盘</small></div>
+      <div className="city3d-caption" data-blockers=""><span>SUZHOU WATER DIGITAL TWIN</span><b>厂 · 站 · 网 · 河</b><small>城市级三维水务沙盘</small></div>
       <div className="city3d-compass" aria-label="北向"><span>N</span><i>▲</i></div>
-      <div className="city3d-note" data-city3d-blocker="true">水系与白模为示意景观 · 厂区按真实点位映射<br />收集与厂间飞线为调度示意，非实测管网拓扑 · 缺少负荷数据时按 60% 推演基准{missing > 0 && <span> · {missing} 座厂站待补充坐标</span>}</div>
+      <div className="city3d-note" data-blockers="">水系与白模为示意景观 · 厂区按真实点位映射<br />收集与厂间飞线为调度示意，非实测管网拓扑 · 缺少负荷数据时按 60% 推演基准{missing > 0 && <span> · {missing} 座厂站待补充坐标</span>}</div>
       {!data.plants.length && <div className="city3d-empty" role="status">暂无厂站数据<span>水网景观已就绪，等待集团厂站信息</span></div>}
-      {selected && <aside className="city3d-selection" data-city3d-blocker="true" aria-label="已选厂站详情">
+      {selected && <aside className="city3d-selection" data-blockers="" aria-label="已选厂站详情">
         <span className="city3d-selection-tag">已选厂站</span><strong>{selected.name || selected.shortName}</strong>
         <div><small>设计规模</small><b>{selected.capacity == null ? '—' : number(selected.capacity).toLocaleString('zh-CN')}<em>万m³/d</em></b></div>
         <div><small>暴雨负荷增幅</small><b>+{number(storm.hydraulics?.dispatch?.plantLoadBoostPct).toFixed(1)}<em>%</em></b></div>
         <button type="button" className="city3d-enter" disabled={!onEnterPlant} onClick={() => callbacks.current?.onEnterPlant?.(selected)}>进入厂级三维孪生 ›</button>
       </aside>}
-      {frame && <div className="city3d-replay" role="status" data-city3d-blocker="true"><i />回放 {frame.t || ''}<span>降雨 {number(frame.rain).toFixed(1)} mm</span><span>超限 {Array.isArray(frame.over) ? frame.over.length : 0}</span></div>}
+      {frame && <div className="city3d-replay" role="status" data-blockers=""><i />回放 {frame.t || ''}<span>降雨 {number(frame.rain).toFixed(1)} mm</span><span>超限 {Array.isArray(frame.over) ? frame.over.length : 0}</span></div>}
     </TwinCanvas>
   </div>
 }
