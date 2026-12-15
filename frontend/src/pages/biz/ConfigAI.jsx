@@ -15,6 +15,10 @@ const GREEN = '#16a34a', RED = '#dc2626', ORANGE = '#d97706', BLUE = '#1677ff'
 const ellip = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
 const AL = { color: '#5b6b80', fontSize: 11 }
 
+function GovernanceNotice() {
+  return <div className="biz-alert biz-warn">驾驶舱指标与页面默认只读；AI 页面操作按对应权限白名单开放，由服务端复核并记录安全审计。</div>
+}
+
 // ---------------------------------------------------------------- 公共小组件
 function S({ k, v, unit, color, sub, onClick }) {
   return <div className={'biz-stat' + (onClick ? ' biz-click' : '')} onClick={onClick}>
@@ -191,6 +195,8 @@ export function AIModels() {
   }), [all, phases])
 
   return <>
+    <GovernanceNotice />
+    <div className="biz-alert">知识依据按知识库文档记录展示版本与出处；模型目录展示算法、输入输出和应用场景，详情中的知识文档来源与版本以原文元数据为准。</div>
     <div className="biz-bar"><b style={{ color: '#102a4c' }}>模型仓总览</b><Engine /><div className="biz-sp" /></div>
     <div className="biz-stats">
       <S k="模型总数" v={all.length} unit="个" onClick={() => { pickNav1(''); setStatus(''); setPhase('') }} />
@@ -316,7 +322,7 @@ export function AIReport() {
     toast.ok(r.created ? '已初始化示例模板' : '示例模板已存在')
   }
 
-  return <div style={{ display: 'grid', gridTemplateColumns: '360px minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+  return <><GovernanceNotice /><div style={{ display: 'grid', gridTemplateColumns: '360px minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
     <Card flush title="报表模板" ext={<><span className="biz-muted">{list?.length ?? 0} 个</span><Btn sm disabled={busy} onClick={init}>初始化示例模板</Btn></>}>
       {!list ? <Loading st={listSt} /> : !list.length ? <Empty text="暂无报表模板" /> : list.map(t => {
         const k = kindOf(t.name)
@@ -356,7 +362,7 @@ export function AIReport() {
           : <ResultTable result={result} limits={limits} />}
       </Card>
     </div>
-  </div>
+  </div></>
 }
 
 function ComplianceTable({ result, limits, compliance }) {
@@ -422,7 +428,7 @@ export function AIPage() {
 
   const sp = gen?.spec
   const okAll = gen?.checks ? gen.checks.every(c => c.ok) : true
-  return <div style={{ display: 'grid', gridTemplateColumns: '380px minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+  return <><GovernanceNotice /><div style={{ display: 'grid', gridTemplateColumns: '380px minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
       <Card title={<>一句话生成页面<Engine /></>}>
         <textarea className="biz-in" rows={3} value={prompt} placeholder="描述你要的监控看板，例如：做一个金湖厂出水水质监控页" onChange={e => setPrompt(e.target.value)}
@@ -468,7 +474,7 @@ export function AIPage() {
           : showJson ? <pre className="biz-pre" style={{ maxHeight: 640, overflow: 'auto', margin: 0 }}>{JSON.stringify(sp, null, 2)}</pre>
             : <PageRender spec={sp} limits={limits} />}
     </Card>
-  </div>
+  </div></>
 }
 
 // 通用页面渲染器：按 spec 栅格摆放组件，每个组件按自己的 DSL 取数（经后端权限校验）

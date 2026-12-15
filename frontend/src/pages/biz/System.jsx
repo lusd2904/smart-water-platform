@@ -164,10 +164,12 @@ const methodColor = { POST: 'blue', PUT: 'orange', DELETE: 'red', PATCH: 'purple
 
 function Audit() {
   const [qs, setQs] = useQS()
-  const kw = qs('kw'), method = qs('method'), result = qs('result'), from = qs('from'), to = qs('to')
+  const kw = qs('kw'), area = qs('area'), method = qs('method'), result = qs('result'), from = qs('from'), to = qs('to')
+  const areaPath = { assess: '/assess/', public: '/public/', config: '/config/', system: '/system/', order: '/order/' }
+  const auditKw = areaPath[area] || kw
   const [page, setPage] = useState(1)
   const [row, setRow] = useState(null)
-  const st = useLoad(() => biz.get('/system/audit', { kw, method, result, from, to, page, size: 20 }), [kw, method, result, from, to, page])
+  const st = useLoad(() => biz.get('/system/audit', { kw: auditKw, method, result, from, to, page, size: 20 }), [auditKw, method, result, from, to, page])
   const d = st.data
   const pick = p => { setPage(1); setQs(p) }
   return <>
@@ -176,7 +178,8 @@ function Audit() {
       <Stat k="近 7 天失败操作" v={d.fail7d} color={d.fail7d ? '#dc2626' : '#16a34a'} onClick={() => pick({ result: 'fail' })} />
     </div>}
     <Card flush title="安全审计" ext={<>
-      <Search value={kw} onChange={v => pick({ kw: v })} placeholder="用户/操作/路径" />
+      <Select value={area} onChange={v => pick({ area: v })} all="全部业务板块" options={[{ v: 'assess', n: '人员考核' }, { v: 'public', n: '公众服务' }, { v: 'config', n: '基础配置 / AI' }, { v: 'system', n: '系统管理' }, { v: 'order', n: '工单中心' }]} />
+      {area ? <span className="biz-muted">按所选板块路径筛选</span> : <Search value={kw} onChange={v => pick({ kw: v })} placeholder="用户/操作/路径" />}
       <Select value={method} onChange={v => pick({ method: v })} all="全部方法" options={['POST', 'PUT', 'DELETE']} />
       <Select value={result} onChange={v => pick({ result: v })} all="全部结果" options={[{ v: 'ok', n: '成功' }, { v: 'fail', n: '失败' }]} />
       <Input type="date" value={from} max={to || undefined} onChange={v => pick({ from: v })} />

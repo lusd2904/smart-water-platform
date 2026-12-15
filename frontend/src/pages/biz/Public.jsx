@@ -1,7 +1,7 @@
 // T22-3 公众服务（业务系统浅色版）：诉求受理 / 转工单 / 处置反馈 / 回访，信息公开配置与发布，开放日场次、预约审核与科普内容
 // 接口走 /api/biz/public/*（后端复用 /api/public/* 的处理逻辑，写操作按按钮码 public.* 控制）；
 // 诉求人、预约人的姓名与手机号由后端打码后返回，前端直接展示。原驾驶舱大屏版 pages/public 已无入口（/public/* 经 legacyTo 重定向到本组），T22-3 删除；公众端 /open 不受影响。
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
@@ -30,6 +30,14 @@ const SESS_ST = { open: ['green', '报名中'], closed: ['gray', '已截止报�
 const REC_ST = { published: ['green', '生效中'], superseded: ['gray', '已更新'], revoked: ['red', '已撤回'] }
 const SCI_ST = { draft: ['gray', '草稿'], published: ['green', '已发布'] }
 const PRIORITY = [{ v: '1', n: '高（紧急）' }, { v: '2', n: '中' }, { v: '3', n: '低' }]
+const waterIssue = text => {
+  const s = String(text || '')
+  if (/浑浊|发黄|水质异常/.test(s)) return { tag: '水质浑浊', category: '水质疑问' }
+  if (/水压不足|水压低|水压小|没水|停水/.test(s)) return { tag: '水压不足', category: '其他' }
+  if (/漏水|冒水|渗水/.test(s)) return { tag: '路面漏水', category: '管网破损' }
+  if (/内涝|积水|淹水|雨水倒灌/.test(s)) return { tag: '内涝积水', category: '排水不畅' }
+  return null
+}
 
 // ================================================================ 诉求受理
 const A_FILTERS = [['', '全部'], ['accepted', '待转办'], ['dispatched', '处置中'], ['handled', '待回访'], ['visited', '已办结'], ['overdue', '超时']]
@@ -46,6 +54,7 @@ function Appeal() {
   const list = useLoad(() => biz.get(P + '/appeals', { status, category, q: kw, page, size: 20 }), [status, category, kw, page])
   const k = stats.data?.kpi, s = stats.data, d = list.data
   const cats = meta.data?.categories || []
+  const openLink = <a href="/open" target="_blank" rel="noreferrer">打开公众公示预览 /open ›</a>
   const pick = p => { setPage(1); setQs(p) }
   const reload = () => { list.reload(); stats.reload() }
   const trendO = useMemo(() => s?.trend && light({
@@ -60,7 +69,7 @@ function Appeal() {
       <span className="biz-muted">统计周期</span>
       <Select value={String(days)} onChange={v => setQs({ days: v === '30' ? '' : v })} options={[{ v: '7', n: '近 7 天' }, { v: '30', n: '近 30 天' }, { v: '90', n: '近 90 天' }]} />
       <div className="biz-sp" />
-      <span className="biz-muted">诉求分布热力图在驾驶舱「公众服务 › 公众诉求」查看</span>
+      <span className="biz-muted">诉求分布热力图在驾驶舱「公众服务 › 公众诉求」查看</span>{openLink}
     </div>
     <div className="biz-stats">
       <Stat k={`近${days}天受理`} v={fmtN(k?.total, 0)} unit="件" />
@@ -72,6 +81,7 @@ function Appeal() {
       <Stat k="回访满意率" v={k?.satisfiedRate} unit="%" color="#16a34a" />
     </div>
     <Tabs value={status} onChange={v => pick({ status: v })} items={A_FILTERS.map(([k2, n]) => ({ k: k2, n }))} />
+    <div className="biz-alert biz-warn">闭环导引：已受理 → 转工单（选择处置厂站、工单类型与班组）→ 工单中心派发处置 → 登记反馈 → 回访办结。转单后可从诉求详情打开关联工单。</div>
     <Card flush title="诉求工单" ext={<>
       <Select value={category} onChange={v => pick({ category: v })} all="全部分类" options={cats.map(c => c.name)} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编号/位置/内容" />
@@ -158,6 +168,17 @@ function AppealDetail({ id, meta, onClose, onChanged }) {
 function AppealCreate({ meta, onClose, onDone }) {
   const [v, setV] = useState({ source: '12345', category: '', plantId: '', urgent: false, location: '', name: '', phone: '', content: '' })
   const [run, busy] = useAct()
+  const detected = waterIssue(v.content + ' ' + v.location)
+  const lastAutoCategory = useRef('')
+  useEffect(() => {
+    if (detected) {
+      lastAutoCategory.current = detected.category
+      if (v.category !== detected.category) setV(o => ({ ...o, category: detected.category }))
+    } else if (lastAutoCategory.current && v.category === lastAutoCategory.current) {
+      lastAutoCategory.current = ''
+      setV(o => ({ ...o, category: '' }))
+    }
+  }, [detected?.category, v.category])
   const b = k => ({ value: v[k], onChange: x => setV(o => ({ ...o, [k]: x })) })
   const ok = () => {
     const loc = v.location.trim(), ct = v.content.trim(), nm = v.name.trim(), ph = v.phone.trim()
@@ -169,7 +190,7 @@ function AppealCreate({ meta, onClose, onDone }) {
   return <Modal title="受理登记" width={680} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={ok}>受理</Btn></>}>
     <div className="biz-form">
       <Field label="受理来源" req><Select {...b('source')} options={[{ v: '12345', n: '12345 热线转办' }, { v: 'hotline', n: '服务热线来电' }]} /></Field>
-      <Field label="诉求分类" req><Select {...b('category')} all="请选择" options={(meta?.categories || []).map(c => ({ v: c.name, n: `${c.name}（${c.hours} 小时）` }))} /></Field>
+      <Field label="诉求分类" req hint={detected ? `自动识别水务标签「${detected.tag}」，按「${detected.category}」流转` : '可输入水质浑浊、水压不足、路面漏水或内涝积水，自动识别分类'}><Select {...b('category')} all="请选择" options={(meta?.categories || []).map(c => ({ v: c.name, n: `${c.name}（${c.hours} 小时）` }))} /></Field>
       <Field label="处置厂站" hint="可暂不分派，转工单时再选"><Select {...b('plantId')} all="暂不分派" options={(meta?.plants || []).map(p => ({ v: String(p.id), n: p.name }))} /></Field>
       <Field label="紧急程度"><Check checked={v.urgent} onChange={x => setV(o => ({ ...o, urgent: x }))}>紧急（涉及人身安全或严重冒溢）</Check></Field>
       <Field label="问题位置" req full><Input {...b('location')} maxLength={120} placeholder="道路门牌 / 小区 / 路口" /></Field>
@@ -293,6 +314,7 @@ function Disclose() {
     </div>
     <Card flush title="公开项配置" ext={<>
       <span className="biz-muted">“每小时”取最新实时值、“每日”取昨日日均值；配置变更后需重新发布才对公众端 /open 生效</span>
+      <a href="/open" target="_blank" rel="noreferrer">预览公众公示 /open ›</a>
       <Search value={q} onChange={setQ} placeholder="厂站/行政区" />
     </>}>
       {!items.data ? <Loading st={items} /> : <>

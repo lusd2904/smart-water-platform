@@ -8,6 +8,11 @@ import {
 import { AIModels, AIReport, AIPage } from './ConfigAI'
 
 export default function Config({ sub }) {
+  const aiPage = ['ai-models', 'ai-report', 'ai-page'].includes(sub)
+  return <>{!aiPage && <GovernanceNotice />}<ConfigContent sub={sub} /></>
+}
+
+function ConfigContent({ sub }) {
   if (sub === 'ai-models') return <AIModels />
   if (sub === 'ai-report') return <AIReport />
   if (sub === 'ai-page') return <AIPage />
@@ -16,7 +21,10 @@ export default function Config({ sub }) {
   return <Forms />
 }
 
-const ReadonlyHint = () => <div className="biz-alert">当前角色无「基础配置」编辑权限（config.edit，仅集团级），以下内容只读。</div>
+function GovernanceNotice() {
+  const { can } = useBiz()
+  return <div className="biz-alert biz-warn">驾驶舱数据默认只读；本业务端的新增、保存等写操作仅向白名单按钮权限开放（{can('config.edit') ? '当前账号可维护基础配置' : '当前账号只读'}），服务端校验并记录安全审计。</div>
+}
 
 // ---------------------------------------------------------------- 表单设计
 const formCats = ['运行填报', '工单任务', '物资采购', '运维考核']
@@ -31,7 +39,6 @@ function Forms() {
   const [edit, setEdit] = useState(null)
   const editable = can('config.edit')
   return <>
-    {!editable && <ReadonlyHint />}
     <Card flush title="表单设计" ext={<>
       <Select value={category} onChange={v => setQs({ category: v })} all="全部业务" options={formCats} />
       {editable && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增表单</Btn>}
@@ -142,7 +149,6 @@ function Flows() {
   const editable = can('config.edit')
   if (!st.data) return <Loading st={st} />
   return <>
-    {!editable && <ReadonlyHint />}
     <div className="biz-alert">节点与业务状态绑定，只能调整节点名称、处理角色和时限（0~720 小时）；工单时限 = 节点时限 × 优先级系数。</div>
     {st.data.map(f => <FlowCard key={f.code || f.id} f={f} editable={editable && f.id > 0} onSaved={st.reload} />)}
   </>
@@ -191,7 +197,6 @@ function ReportTpls() {
   const editable = can('config.edit')
   const mName = useMemo(() => Object.fromEntries((ms.data || []).map(m => [m.code, m.name])), [ms.data])
   return <>
-    {!editable && <ReadonlyHint />}
     <Card flush title="报表模板" ext={<>
       <span className="biz-muted">基于化验录入与运行日报数据生成</span>
       {editable && <Btn kind="pri" disabled={!ms.data} onClick={() => setEdit({})}>+ 新增模板</Btn>}

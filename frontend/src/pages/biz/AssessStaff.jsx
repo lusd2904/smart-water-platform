@@ -23,6 +23,8 @@ const barOpt = (rows, name) => light({
   series: [{ name, type: 'bar', barMaxWidth: 28, data: rows.map(x => x.n) }],
 })
 const certState = { expired: ['red', '已过期'], expiring: ['orange', '临期'], valid: ['green', '有效'] }
+const SPECIAL_CERTS = ['电工', '有限空间', '化学检验', '化验', '危险化学品', '危化']
+const isSpecialCert = value => SPECIAL_CERTS.some(name => String(value || '').includes(name))
 const CertTag = ({ st, d }) => !st ? <span className="biz-muted">--</span>
   : <Tag c={certState[st][0]}>{st === 'expired' ? `已过期 ${-d} 天` : st === 'expiring' ? `${d} 天后到期` : '有效'}</Tag>
 
@@ -43,6 +45,8 @@ export function Staff() {
     {s && <div className="biz-stats">
       <Stat k="在册人员" v={s.total} unit="人" onClick={() => pick({ post: '', team: '', cert: '' })} />
       <Stat k="平均年龄" v={fmtN(s.avgAge, 1)} unit="岁" />
+      <Stat k="特种证 30 天内到期" v={s.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) >= new Date() && new Date(x.certExpire) < new Date(Date.now() + 30 * 86400000)).length || 0} color="#dc2626" onClick={() => go(certsTo({ state: 'soon30', kind: 'special', plantId }))} />
+      <Stat k="特种证已过期" v={s.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) < new Date()).length || 0} color="#dc2626" onClick={() => go(certsTo({ state: 'expired', kind: 'special', plantId }))} />
       <Stat k="证书临期（60 天内）" v={s.certExpiring} color={s.certExpiring ? '#d97706' : '#16a34a'} onClick={() => pick({ cert: cert === 'expiring' ? '' : 'expiring' })} />
       <Stat k="证书已过期" v={s.certExpired} color={s.certExpired ? '#dc2626' : '#16a34a'} onClick={() => go(certsTo({ state: 'expired', plantId }))} />
       <Stat k="班组" v={teams.length} unit="个" onClick={() => go(`/biz/assess/shifts${plantId ? `?plantId=${plantId}` : ''}`)} />
@@ -67,8 +71,8 @@ export function Staff() {
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} columns={[
           { k: 'code', t: '工号' }, { k: 'name', t: '姓名' }, { k: 'gender', t: '性别' }, { k: 'age', t: '年龄', num: true },
           { k: 'plantId', t: '厂站', r: x => pn[x.plantId] || '--' }, { k: 'post', t: '岗位' }, { k: 'title', t: '职称/职务' },
-          { k: 'team', t: '班组', r: x => x.team || '--' }, { k: 'cert', t: '证书', r: x => x.cert || '--' },
-          { k: 'certExpire', t: '证书有效期', r: x => fmtD(x.certExpire) },
+          { k: 'team', t: '班组', r: x => x.team || '--' }, { k: 'cert', t: '证书', r: x => <>{x.cert || '--'}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> },
+          { k: 'certExpire', t: '证书有效期', r: x => { const days = x.certExpire ? Math.ceil((new Date(x.certExpire) - new Date()) / 86400000) : null; return <span className={days != null && days < 0 ? 'biz-over' : undefined}>{fmtD(x.certExpire)}{isSpecialCert(x.cert) && days != null && days < 30 && <Tag c="red">{days < 0 ? '已过期' : '30 天内到期'}</Tag>}</span> } },
           { k: 'entryYear', t: '入职年份' }, { k: 'status', t: '状态', r: x => <Tag c={x.status === '在岗' ? 'green' : 'gray'}>{x.status || '--'}</Tag> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
@@ -139,30 +143,36 @@ export function Shifts() {
 export function Certs() {
   const { can } = useBiz()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), state = qs('state') || 'all', post = qs('post'), kw = qs('kw')
-  const st = useLoad(() => biz.get('/assess/staff/certs', { plantId, state, post, keyword: kw }), [plantId, state, post, kw])
+  const plantId = qs('plantId'), state = qs('state') || 'all', post = qs('post'), kw = qs('kw'), kind = qs('kind')
+  const st = useLoad(() => biz.get('/assess/staff/certs', { plantId, post, keyword: kw }), [plantId, post, kw])
   const [renew, setRenew] = useState(null)
   const d = st.data, ss = d?.stats || {}
+  const records = (d?.list || []).filter(x => !kind || kind !== 'special' || isSpecialCert(x.cert))
+  const soon30 = records.filter(x => x.state === 'expiring' && x.daysLeft < 30)
+  const expired = records.filter(x => x.state === 'expired')
+  const shown = state === 'soon30' ? soon30 : state === 'expired' ? expired : state === 'expiring' ? records.filter(x => x.state === 'expiring') : state === 'valid' ? records.filter(x => x.state === 'valid') : records
   const toggle = k => setQs({ state: state === k ? '' : k })
   return <>
     {d && <div className="biz-stats">
-      <Stat k="持证人员" v={d.total} unit="人" onClick={() => setQs({ state: '' })} />
-      <Stat k="已过期" v={ss.expired} color={ss.expired ? '#dc2626' : '#16a34a'} onClick={() => toggle('expired')} />
-      <Stat k={`临期（${d.warnDays} 天内）`} v={ss.expiring} color={ss.expiring ? '#d97706' : '#16a34a'} onClick={() => toggle('expiring')} />
-      <Stat k="有效" v={ss.valid} color="#16a34a" onClick={() => toggle('valid')} />
+      <Stat k="持证人员" v={records.length} unit="人" onClick={() => setQs({ state: '' })} />
+      <Stat k={kind === 'special' ? '特种证已过期' : '已过期'} v={kind === 'special' ? expired.length : ss.expired} color={(kind === 'special' ? expired.length : ss.expired) ? '#dc2626' : '#16a34a'} onClick={() => setQs({ state: 'expired' })} />
+      <Stat k={kind === 'special' ? '特种证 30 天内到期' : '30 天内到期'} v={soon30.length} color={soon30.length ? '#dc2626' : '#16a34a'} onClick={() => setQs({ state: 'soon30' })} />
+      <Stat k={`临期（${d.warnDays} 天内）`} v={kind === 'special' ? records.filter(x => x.state === 'expiring').length : ss.expiring} color="#d97706" onClick={() => toggle('expiring')} />
+      <Stat k="有效" v={kind === 'special' ? records.filter(x => x.state === 'valid').length : ss.valid} color="#16a34a" onClick={() => toggle('valid')} />
     </div>}
     {d?.rule && <div className="biz-alert">{d.rule}</div>}
     {d?.byCert && Object.keys(d.byCert).length > 0 && <div className="biz-chips" style={{ marginBottom: 8 }}>
       {Object.entries(d.byCert).map(([k, n]) => <span key={k} className="biz-tag gray">{k} {n}</span>)}</div>}
     <Card flush title="证书台账" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
-      <Select value={state === 'all' ? '' : state} onChange={v => setQs({ state: v })} all="全部状态" options={[{ v: 'expired', n: '已过期' }, { v: 'expiring', n: '临期' }, { v: 'valid', n: '有效' }]} />
+      <Select value={kind} onChange={v => setQs({ kind: v })} all="全部证书类型" options={[{ v: 'special', n: '特种作业证' }]} />
+      <Select value={state === 'all' ? '' : state} onChange={v => setQs({ state: v })} all="全部状态" options={[{ v: 'expired', n: '已过期' }, { v: 'soon30', n: '30 天内到期' }, { v: 'expiring', n: '60 天内到期' }, { v: 'valid', n: '有效' }]} />
       <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="姓名/工号/证书" />
     </>}>
-      {!d ? <Loading st={st} /> : <Table rows={d.list} empty="暂无持证人员" rowClass={x => x.state === 'expired' && 'biz-row-over'} columns={[
+      {!d ? <Loading st={st} /> : <Table rows={shown} empty="暂无持证人员" rowClass={x => (x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30)) && 'biz-row-over'} columns={[
         { k: 'code', t: '工号' }, { k: 'name', t: '姓名' }, { k: 'plantName', t: '厂站' }, { k: 'post', t: '岗位' }, { k: 'team', t: '班组', r: x => x.team || '--' },
-        { k: 'cert', t: '证书' }, { k: 'certExpire', t: '有效期至', r: x => <span className={x.state === 'expired' ? 'biz-over' : ''}>{fmtD(x.certExpire)}</span> },
-        { k: 'state', t: '状态', r: x => <CertTag st={x.state} d={x.daysLeft} /> },
+        { k: 'cert', t: '证书', r: x => <>{x.cert}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> }, { k: 'certExpire', t: '有效期至', r: x => <span className={x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30) ? 'biz-over' : ''}>{fmtD(x.certExpire)}</span> },
+        { k: 'state', t: '状态', r: x => x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30) ? <Tag c="red">{x.state === 'expired' ? `已过期 ${-x.daysLeft} 天` : `${x.daysLeft} 天内到期`}</Tag> : <CertTag st={x.state} d={x.daysLeft} /> },
         { k: 'op', t: '操作', r: x => can('assess.staff.edit') && <Btn sm kind="link" onClick={() => setRenew(x)}>复审换证</Btn> },
       ]} />}
     </Card>

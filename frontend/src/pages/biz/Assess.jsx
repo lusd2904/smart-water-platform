@@ -9,9 +9,9 @@ import {
 import { Staff, Shifts, Certs } from './AssessStaff'
 
 export default function Assess({ sub }) {
-  if (sub === 'staff') return <Staff />
+  if (sub === 'staff') return <><div className="biz-alert biz-warn">特种作业证重点关注：电工、有限空间、化验及危化证到期前 30 天红标，已过期标红；可从证书临期卡片进入状态筛选。</div><Staff /></>
   if (sub === 'shifts') return <Shifts />
-  if (sub === 'certs') return <Certs />
+  if (sub === 'certs') return <><div className="biz-alert biz-warn">电工、有限空间、化验及危化特种作业证：30 天内到期与已过期均红标，可按证书类型和状态筛选。</div><Certs /></>
   if (sub === 'indicators') return <Indicators />
   if (sub === 'score') return <Scores />
   return <Contracts />
