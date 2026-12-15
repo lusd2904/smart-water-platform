@@ -10,6 +10,7 @@ import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { LIMITS_KEYS, byPlantMap } from './common'
 import { mdhm } from './widgets'
+import { WaterChainBar } from '../../components/waterchain'
 import './cockpit.css'
 
 // 综合驾驶舱（A 范式：全屏 GIS + 两侧浮层）
@@ -244,5 +245,6 @@ export default function Overview() {
       <div><i style={{ background: C.bad }} />昨日出水超限</div>
       <div className="mu">圆点大小 = 设计规模 · 点击厂站查看详情</div>
     </div>
+    <WaterChainBar variant="cockpit" />
   </HudStage>
 }

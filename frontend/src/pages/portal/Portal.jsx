@@ -6,6 +6,7 @@ import { Icon, HudDropdown } from '../../components/hud'
 import { LAST_COCKPIT_KEY } from '../../components/Layout'
 import { groupNav } from '../../navGroups'
 import { cockpitIcon, picIcon } from './iconMap'
+import { WaterChainBar } from '../../components/waterchain'
 import coreArt from './assets/portal-core.jpg'
 import './portal.css'
 
@@ -160,6 +161,7 @@ export default function Portal() {
     <Header groups={groups} cur={cur} onTab={onTab} />
 
     {isCockpit ? <>
+      <WaterChainBar variant="portal" />
       {lastLabel && <button className="pt-resume" onClick={() => go(last)} title={last}>
         <Icon n="clock" s={15} c="#7dd3fc" /><span>继续上次驾驶舱</span><b>{lastLabel}</b><Icon n="arrowRight" s={15} />
       </button>}
@@ -230,6 +232,7 @@ function Panel({ g, go }) {
     </button>
   }
   return <div className="pt-panel">
+    <WaterChainBar variant="portal" />
     <div className="pt-ph">
       <span className="ic"><Icon n={picIcon(g.icon)} s={26} /></span>
       <div className="t"><b>{g.name}</b><span>{g.en}</span></div>
