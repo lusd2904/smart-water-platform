@@ -180,7 +180,8 @@ export class TwinWorld {
     let tSlice = performance.now()
     for (const it of plan) {
       if (this.disposed) return
-      const opts = { id: it.key, name: it.name, status: 'run', code: it.unit?.code || it.type, variant: it.variant }
+      // T29：模型 build 读取 opts.lowGpu 切换低显卡几何/实例预算（M10/M11b/M12/3D-01）
+      const opts = { id: it.key, name: it.name, status: 'run', code: it.unit?.code || it.type, variant: it.variant, lowGpu: !!this.lowGpu }
       let obj = null
       try {
         if (it.type === 'office') obj = buildOffice(opts)
