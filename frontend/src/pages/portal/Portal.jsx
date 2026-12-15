@@ -161,7 +161,7 @@ export default function Portal() {
     <Header groups={groups} cur={cur} onTab={onTab} />
 
     {isCockpit ? <>
-      <WaterChainBar variant="portal" />
+      <WaterChainBar variant="drawer" />
       {lastLabel && <button className="pt-resume" onClick={() => go(last)} title={last}>
         <Icon n="clock" s={15} c="#7dd3fc" /><span>继续上次驾驶舱</span><b>{lastLabel}</b><Icon n="arrowRight" s={15} />
       </button>}
@@ -232,7 +232,6 @@ function Panel({ g, go }) {
     </button>
   }
   return <div className="pt-panel">
-    <WaterChainBar variant="portal" />
     <div className="pt-ph">
       <span className="ic"><Icon n={picIcon(g.icon)} s={26} /></span>
       <div className="t"><b>{g.name}</b><span>{g.en}</span></div>
