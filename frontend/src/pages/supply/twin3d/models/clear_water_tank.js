@@ -24,19 +24,34 @@ export function build(opts = {}) {
   pipe(pb, [-17, 2.25, -6.2], [-14.5, 2.25, -6.2], .34, M.pipeBlue); pipe(pb, [8.5, 2.25, 6.2], [11.2, 2.25, 6.2], .34, M.pipeBlue)
   for (let i = 0; i < 5; i++) { const x = -12 + i * 4.2, z = i % 2 ? -6.2 : 6.2; pipe(pb, [x - .65, 3.9, z], [x + .65, 3.9, z], .045, M.cyan) }
   const water = new THREE.Mesh(new THREE.BoxGeometry(25.3, 1, 17.2), waterMat); water.position.set(-3, 2, 0); water.userData.noPick = true; root.add(water)
-  // Access hatches and ventilating cowls on the removable buried roof.
-  for (const x of [-13, -7, -1, 5]) {
-    roofPB.cyl(.62, .16, x, 4.5, -7.2, M.stainless, 24); roofPB.cyl(.42, .1, x, 4.63, -7.2, M.darkGray, 24)
-    roofPB.cyl(.13, .62, x, 4.72, 7.2, M.steel, 12); roofPB.cyl(.4, .12, x, 5.05, 7.2, M.stainless, 20)
+  // Access hatches, a full stainless vent array, and the liquid-level radar.
+  for (const x of [-13, -7, -1, 5, 10]) {
+    roofPB.cyl(.62, .16, x, 5.28, -7.2, M.stainless, 24); roofPB.cyl(.42, .1, x, 5.4, -7.2, M.darkGray, 24)
     equip.push({ key: `tank-hatch-${x}`, category: '检修人孔', name: '清水池检修人孔', object: root })
   }
-  roofPB.box(26.8, .32, 18.8, -3, 4.45, 0, M.concreteLight)
+  for (const x of [-14.1, -10.6, -7.1, -3.6, -.1, 3.4, 6.9, 9.2]) {
+    roofPB.cyl(.14, .58, x, 5.48, 7.25, M.stainless, 16); roofPB.cyl(.42, .12, x, 5.82, 7.25, M.chrome, 24)
+  }
+  roofPB.cyl(.045, 2.0, 7.8, 5.45, 6.5, M.steel, 12); roofPB.cyl(.16, .25, 7.8, 6.5, 6.5, M.yellow, 16)
+  roofPB.boxC(.28, .42, .26, 7.8, 6.18, 6.5, M.screen)
+  equip.push({ key: 'tank-level-radar', category: '液位雷达', name: '清水池液位雷达', object: root })
+  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(26.8, .32, 18.8), M.concreteLight.clone()); roofSlab.position.set(-3, 4.45, 0); roofSlab.userData.shell = true; roofSlab.userData.roof = true; root.add(roofSlab)
   // Soil cover is hideable independently to switch between buried and cutaway views.
-  const soil = new THREE.Mesh(new THREE.BoxGeometry(27.2, .62, 19.2), new THREE.MeshStandardMaterial({ color: P.grass, roughness: .96 })); soil.position.set(-3, 4.92, 0); soil.userData.shell = true; soil.userData.roof = true; root.add(soil)
-  for (const z of [-9.08, 9.08]) shellPB.box(26.4, 4.0, .1, -3, 2.15, z, M.concrete)
+  const soil = new THREE.Mesh(new THREE.PlaneGeometry(27.2, 19.2), new THREE.MeshStandardMaterial({ color: P.grass, roughness: .96, side: THREE.DoubleSide })); soil.rotation.x = -Math.PI / 2; soil.position.set(-3, 5.24, 0); soil.userData.shell = true; soil.userData.roof = true; root.add(soil)
+  for (let i = 0; i < 11; i++) {
+    const patch = new THREE.Mesh(new THREE.BoxGeometry(1.6 + (i % 3) * .6, .035, .22 + (i % 2) * .1), new THREE.MeshStandardMaterial({ color: i % 2 ? 0x608265 : 0x41694f, roughness: 1 }))
+    patch.position.set(-14 + (i * 17 % 27), 5.255, -8 + (i * 13 % 16)); patch.userData.roof = true; patch.userData.shell = true; root.add(patch)
+  }
+  for (const z of [-9.08, 9.08]) {
+    if (z < 0) { shellPB.box(4.25, 4.0, .1, -14.25, 2.15, z, M.concrete); shellPB.box(4.25, 4.0, .1, 8.25, 2.15, z, M.concrete) }
+    else shellPB.box(26.4, 4.0, .1, -3, 2.15, z, M.concrete)
+  }
   for (const x of [-16.08, 10.08]) shellPB.box(.1, 4.0, 18.2, x, 2.15, 0, M.concrete)
   const wallMeshes = shellPB.build(root); wallMeshes.forEach(m => { m.userData.shell = true; m.material.userData.shell = true })
-  roofPB.build(root).forEach(m => { m.userData.shell = true; m.userData.roof = true; m.material.userData.roof = true })
+  roofPB.build(root).forEach(m => { m.userData.shell = true })
+  const waterWindow = new THREE.Mesh(new THREE.BoxGeometry(17.5, 2.15, .16), new THREE.MeshStandardMaterial({ color: P.effluentHi, roughness: .12, metalness: .08, transparent: true, opacity: .32, depthWrite: false }))
+  waterWindow.position.set(-3, 2.2, -9.0); waterWindow.userData.shell = true; root.add(waterWindow)
+  for (const x of [-11.8, 5.8]) pb.boxC(.18, 2.35, .22, x, 2.2, -9.16, M.stainless)
   // Sodium hypochlorite room and dosing skid, separated by a low containment curb.
   pb.box(6.2, .22, 8.3, annexX, .2, -4.25, M.epoxy)
   for (const z of [-8.25, -.25]) pb.box(6.2, 3.1, .22, annexX, .3, z, M.concrete)

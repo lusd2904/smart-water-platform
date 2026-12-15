@@ -18,6 +18,13 @@ export function build(opts = {}) {
   shellPB.box(23, 2.2, .18, 0, .35, -6.45, M.wallPanel)
   shellPB.box(.18, 2.2, 13, -11.5, .35, 0, M.wallPanel)
   shellPB.box(.18, 2.2, 13, 11.5, .35, 0, M.wallPanel)
+  // Industrial louver banks and personnel doors on the side elevations.
+  for (const z of [-5.9, 5.9]) for (const x of [-9.3, -5.2, -.9, 3.5, 8.4]) {
+    pb.boxC(2.5, 1.35, .08, x, 3.9, z, M.graphite)
+    for (let y = 3.35; y <= 4.45; y += .14) pb.boxC(2.35, .035, .12, x, y, z, M.chrome, 0, 0, -.12)
+    for (const dx of [-1.28, 1.28]) pb.boxC(.08, 1.48, .1, x + dx, 3.9, z, M.steel)
+  }
+  for (const x of [-10.8, 10.8]) { pb.boxC(1.25, 2.4, .12, x, 1.2, -6.15, M.steelBlue); pb.boxC(.88, 2.05, .05, x, 1.2, -6.06, M.wallPanel); pb.boxC(.07, .12, .12, x + .38, 1.2, -5.96, M.yellow) }
   const shellMeshes = shellPB.build(root); shellMeshes.forEach(m => { m.userData.enclosure = true; m.userData.shell = true })
   // Four horizontal double suction pumps with volute housings, guard and finned motors.
   for (let i = 0; i < xs.length; i++) {
@@ -45,10 +52,19 @@ export function build(opts = {}) {
     const proxy = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.8, 3.8), new THREE.MeshBasicMaterial({ visible: false })); proxy.name = `${i + 1}号送水泵`; proxy.position.set(x, 2.2, 0); root.add(proxy)
     equip.push({ key: `delivery-pump-${i + 1}`, category: '送水泵', name: `${i + 1}号双吸离心泵`, object: proxy })
   }
-  // High pressure finished-water header and paired branches.
-  pipe(pb, [-10.2, 5.55, -2.5], [10.8, 5.55, -2.5], .34, M.pipeBlue)
-  for (const x of xs) { pipe(pb, [x, 5.55, -2.5], [x, 5.55, 0], .19, M.pipeBlue); pb.cyl(.36, .2, x, 5.55, -2.5, M.stainless, 20, Math.PI / 2) }
-  pb.cyl(.4, .5, 9.6, 5.55, -2.5, M.stainless, 24, 0, 0, Math.PI / 2); pb.cyl(.1, .75, 9.6, 6.03, -2.5, M.steel, 12)
+  // Large municipal finished-water header, check valves, and anti-surge branch.
+  pipe(pb, [-10.2, 5.55, -2.5], [10.8, 5.55, -2.5], .44, M.pipeBlue)
+  for (const x of xs) {
+    pipe(pb, [x, 5.55, -2.5], [x, 5.55, 0], .24, M.pipeBlue)
+    pb.cyl(.4, .32, x, 5.55, -1.9, M.stainless, 24, Math.PI / 2)
+    pb.cyl(.34, .48, x, 5.55, -1.28, M.darkGray, 24, Math.PI / 2)
+    pb.boxC(.25, .35, .3, x, 5.92, -1.28, M.motorBlue)
+  }
+  pb.cyl(.52, .6, 9.6, 5.55, -2.5, M.stainless, 28, 0, 0, Math.PI / 2); pb.cyl(.12, .95, 9.6, 6.25, -2.5, M.steel, 14)
+  // Surge vessel and pressure relief line at the discharge manifold.
+  pb.cyl(.7, 2.4, 8.9, 2.05, -4.3, M.stainless, 28); pb.cyl(.73, .14, 8.9, .85, -4.3, M.chrome, 24); pb.cyl(.73, .14, 8.9, 3.25, -4.3, M.chrome, 24)
+  pipe(pb, [8.9, 3.25, -4.3], [8.9, 5.45, -4.3], .1, M.pipeBlue); pipe(pb, [8.9, 5.45, -4.3], [9.6, 5.55, -2.5], .1, M.pipeBlue)
+  pb.cyl(.26, .38, 8.9, 4.15, -4.3, M.yellow, 20); pb.boxC(.2, .45, .2, 9.18, 4.1, -4.3, M.red)
   // Single beam traveling crane with runway, trolley, cable and hook.
   for (const z of [-5.65, 5.65]) { pb.box(22, .22, .32, 0, 6.25, z, M.steelBlue); pb.boxC(22, .055, .36, 0, 6.39, z, M.chrome) }
   pb.boxC(.42, .38, 11.2, -1, 6.55, 0, M.yellow); pb.boxC(.85, .32, 1.2, -1, 6.32, 0, M.darkGray)
@@ -60,6 +76,16 @@ export function build(opts = {}) {
   roofPB.box(23.7, .25, 13.7, 0, 7.45, 0, M.roof)
   for (let x = -10.5; x <= 10.6; x += 3.5) roofPB.boxC(.08, .24, 13.4, x, 7.28, 0, M.steel)
   roofPB.build(root).forEach(m => { m.userData.roof = true; m.material.userData.roof = true })
+  // Roof exhaust fans remain as distinct objects for roof cutaway controls.
+  for (const [x, z] of [[-8, -3.8], [0, -3.8], [8, -3.8], [-4, 3.8], [4, 3.8]]) {
+    const fan = new THREE.Group(); fan.position.set(x, 7.65, z); fan.name = `roof-exhaust-fan-${x}-${z}`
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.62, .72, .18, 20), M.steelBlue); base.position.y = -.08; fan.add(base)
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(.38, .58, .62, 20), M.stainless); shroud.position.y = .28; fan.add(shroud)
+    const rotor = new THREE.Group(); rotor.position.y = .04
+    for (let i = 0; i < 6; i++) { const blade = new THREE.Mesh(new THREE.BoxGeometry(.62, .045, .12), M.yellow); blade.position.x = .18; blade.rotation.y = i * Math.PI / 3; rotor.add(blade) }
+    fan.add(rotor); fan.userData.roof = true; fan.userData.rotor = rotor; root.add(fan)
+    if (!root.userData.roofFans) root.userData.roofFans = []; root.userData.roofFans.push(rotor)
+  }
   const front = new THREE.Mesh(new THREE.BoxGeometry(23.2, 4.8, .04), new THREE.MeshStandardMaterial({ color: P.glass, transparent: true, opacity: .12, depthWrite: false, side: THREE.DoubleSide })); front.position.set(0, 2.8, 6.43); front.userData.enclosure = true; front.userData.shell = true; root.add(front)
   const tower = signalTower(root, 11, 6.9, -5.6, .25); applyLamps(tower, opts.ok === false ? 'fault' : 'run')
   const signTex = textTexture('送水泵房 · 出厂水总管', { w: 768, h: 144, bg: C.labelBg, color: C.labelText, font: 'bold 48px sans-serif' }); const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.8, .65), new THREE.MeshBasicMaterial({ map: signTex })); sign.position.set(0, 8.05, -6.85); root.add(sign)
@@ -67,6 +93,6 @@ export function build(opts = {}) {
   let ok = opts.ok !== false, running = THREE.MathUtils.clamp(Number(opts.running ?? 3), 0, 4)
   const updateState = state => { if (!state) return; if (state.ok !== undefined) ok = !!state.ok; if (state.running !== undefined) running = THREE.MathUtils.clamp(Number(state.running) || 0, 0, 4); if (state.status) { ok = state.status === 'run'; applyLamps(tower, state.status) } }
   root.userData.updateState = updateState
-  root.userData.animate = (t, dt = 1 / 60, state) => { if (state) updateState(state); for (let i = 0; i < 4; i++) { const active = i < running; if (active) rotors[i].rotation.x += dt * 14; const color = ok && active ? P.run : ok ? P.idle : P.fault; lamps[i].material.color.setHex(color); lamps[i].material.emissive.setHex(color) } }
+  root.userData.animate = (t, dt = 1 / 60, state) => { if (state) updateState(state); for (let i = 0; i < 4; i++) { const active = i < running; if (active) rotors[i].rotation.x += dt * 14; const color = ok && active ? P.run : ok ? P.idle : P.fault; lamps[i].material.color.setHex(color); lamps[i].material.emissive.setHex(color) } root.userData.roofFans?.forEach((rotor, i) => { rotor.rotation.y += dt * (1.5 + i % 2) }) }
   return root
 }

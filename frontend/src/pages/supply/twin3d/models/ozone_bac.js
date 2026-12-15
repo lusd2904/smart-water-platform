@@ -11,17 +11,30 @@ function pipe(pb, a, b, radius, mat) {
 }
 export function build(opts = {}) {
   const root = new THREE.Group(); root.name = opts.id || meta.type
-  const pb = new PartBuilder(), equip = [], glowWindows = []
+  const pb = new PartBuilder(), equip = [], glowWindows = [], bubbleGroups = []
   const carbon = new THREE.MeshStandardMaterial({ color: P.black, roughness: .95 }), media2 = new THREE.MeshStandardMaterial({ color: P.media, roughness: .9 })
   const ozoneGlow = new THREE.MeshStandardMaterial({ color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .75, roughness: .25 })
   pb.box(25.5, .32, 13.5, 0, 0, 0, M.concreteDark)
   // Oxygen storage and vaporization package, placed at the plant service end.
-  pb.cyl(.9, 3.8, -10.6, 2.05, -3.7, M.stainless, 32)
-  pb.cyl(.91, .2, -10.6, .2, -3.7, M.chrome, 24); pb.cyl(.91, .2, -10.6, 3.9, -3.7, M.chrome, 24)
-  pb.cyl(.72, .16, -10.6, 4.0, -3.7, M.steel, 24)
-  for (const x of [-11.15, -10.05]) pb.boxC(.11, 2.6, 1.25, x, 1.2, -3.7, M.steel)
-  pb.box(1.1, 1.4, .65, -8.5, .3, -3.7, M.ivory); pb.cyl(.2, .5, -8.5, 2.0, -3.7, M.pipeBlue, 16)
-  pipe(pb, [-10.6, 4.0, -3.7], [-8.5, 2.0, -3.7], .065, M.pipeBlue)
+  for (const x of [-12.25, -10.6, -8.95]) {
+    pb.cyl(.9, 3.8, x, 2.05, -3.7, M.pipeBlue, 32)
+    pb.cyl(.92, .18, x, .18, -3.7, M.steel, 24); pb.cyl(.92, .18, x, 3.92, -3.7, M.chrome, 24)
+    pb.cyl(.72, .12, x, 4.05, -3.7, M.steel, 24)
+    pb.cyl(.12, .22, x, 4.2, -3.7, M.chrome, 12)
+    for (const dx of [-.48, .48]) pb.boxC(.09, 2.8, .09, x + dx, 2.0, -2.78, M.chrome)
+    for (let y = .65; y < 3.5; y += .45) pb.boxC(.98, .055, .06, x, y, -2.78, M.chrome)
+  }
+  pb.box(1.1, 1.4, .65, -7.2, .3, -3.7, M.ivory); pb.cyl(.2, .5, -7.2, 2.0, -3.7, M.pipeBlue, 16)
+  pipe(pb, [-12.25, 4.0, -3.7], [-7.2, 2.0, -3.7], .065, M.pipeBlue)
+  pb.box(8.6, .22, 10.6, -7.6, .22, -2.5, M.concreteDark)
+  for (const x of [-11.8, -9.7, -7.6, -5.5, -3.4]) {
+    pb.boxC(.14, 4.4, .14, x, 2.35, -7.7, M.steelBlue)
+    pb.boxC(.14, 4.4, .14, x, 2.35, 2.7, M.steelBlue)
+  }
+  for (const z of [-6.8, -4.3, -1.8, .7, 2.6]) {
+    pb.boxC(1.7, 2.65, .12, -5.5, 2.0, z, M.graphite)
+    for (let y = .82; y < 3.3; y += .16) pb.boxC(1.65, .035, .16, -5.5, y, z, M.chrome)
+  }
   equip.push({ key: 'liquid-oxygen-tank', category: '液氧储罐', name: '液氧立式储罐', object: root })
   // Three high output ozone generators with blue inspection windows and manifolds.
   for (let i = 0; i < 3; i++) {
@@ -43,11 +56,17 @@ export function build(opts = {}) {
   // Ozone contact basin and BAC filter cells share basin walls and media strata.
   for (const z of [-6.35, 6.35]) pb.box(18.4, 3.85, .28, 5.15, .35, z, M.concrete)
   for (const x of [-3.95, 14.25]) pb.box(.28, 3.85, 12.7, x, .35, 0, M.concrete)
-  pb.box(7.2, .55, 11.8, 1.0, .35, 0, M.water)
+  for (const x of [2.2, 7.15]) pb.box(.22, 3.8, 12.4, x, .35, 0, M.concreteLight)
+  for (const z of [-4.1, 0, 4.1]) pb.box(18, .14, .14, 5.15, 3.95, z, M.concreteTop)
+  const contactWater = new THREE.Mesh(new THREE.BoxGeometry(5.8, .62, 11.8), M.water.clone()); contactWater.position.set(-.9, 1.45, 0); root.add(contactWater)
   // Microporous diffuser discs in a repeatable matrix.
   for (let x = -2.0; x <= 4.0; x += 1.5) for (let z = -4.6; z <= 4.6; z += 1.5) {
     pb.cyl(.22, .08, x, .72, z, M.stainless, 16); pb.cyl(.09, .16, x, .84, z, ozoneGlow, 12)
   }
+  const bubbleGeo = new THREE.BufferGeometry(), bubbleCount = 88, bubblePositions = new Float32Array(bubbleCount * 3)
+  for (let i = 0; i < bubbleCount; i++) { bubblePositions[i * 3] = -3.6 + (i * 47 % 71) / 71 * 5.4; bubblePositions[i * 3 + 1] = (i * 19 % 97) / 97 * 2.3; bubblePositions[i * 3 + 2] = -5.6 + (i * 31 % 89) / 89 * 11.2 }
+  bubbleGeo.setAttribute('position', new THREE.BufferAttribute(bubblePositions, 3))
+  const bubbles = new THREE.Points(bubbleGeo, new THREE.PointsMaterial({ color: P.bubble, size: .14, transparent: true, opacity: .85, depthWrite: false })); bubbles.userData.base = bubblePositions.slice(); root.add(bubbles); bubbleGroups.push(bubbles)
   pipe(pb, [-2.5, .6, -5.2], [-2.5, .6, 5.2], .13, M.pipeBlue); pipe(pb, [-2.5, .6, 0], [4.3, .6, 0], .13, M.pipeBlue)
   // BAC bed, filter floor, troughs and exposed water surface.
   pb.box(10.5, .16, 11.8, 9.0, .4, 0, M.grating)
@@ -64,7 +83,7 @@ export function build(opts = {}) {
   let status = opts.status || 'run'
   const updateState = state => { if (state?.status) { status = state.status; applyLamps(lamps, status) } }
   root.userData.updateState = updateState
-  root.userData.animate = (t, dt = 1 / 60, state) => { if (state) updateState(state); const on = status === 'run'; glowWindows.forEach((w, i) => { w.material.emissiveIntensity = on ? .5 + .3 * Math.sin(t * 3 + i) : .08 }) }
+  root.userData.animate = (t, dt = 1 / 60, state) => { if (state) updateState(state); const on = status === 'run'; glowWindows.forEach((w, i) => { w.material.emissiveIntensity = on ? .5 + .3 * Math.sin(t * 3 + i) : .08 }); bubbleGroups.forEach(points => { const a = points.geometry.attributes.position, base = points.userData.base; for (let i = 0; i < a.count; i++) { a.setY(i, .2 + ((base[i * 3 + 1] + t * 1.25 + i % 5 * .17) % 2.6)); a.setX(i, base[i * 3] + Math.sin(t * 2 + i) * .09) } a.needsUpdate = true }) }
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item })
   return root
 }

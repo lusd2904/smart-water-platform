@@ -14,7 +14,7 @@ function pipe(pb, a, b, radius, mat) {
 }
 export function build(opts = {}) {
   const root = new THREE.Group(); root.name = opts.id || meta.type
-  const pb = new PartBuilder(), equip = [], cells = [], waters = []
+  const pb = new PartBuilder(), equip = [], cells = [], waters = [], foams = [], drains = []
   const quartz = media(P.sand), anthracite = media(P.black), gravel = media(P.midGray)
   const waterMat = M.water.clone(), dirtyMat = M.waterMixed.clone()
   pb.box(33.5, .32, 17.5, 0, 0, 0, M.concreteDark)
@@ -28,16 +28,25 @@ export function build(opts = {}) {
     pb.box(9.55, .34, 7.5, x, 1.3, z, gravel)
     pb.box(9.55, .68, 7.5, x, 1.81, z, quartz)
     pb.box(9.55, .72, 7.5, x, 2.51, z, anthracite)
+    // Visible graded quartz grains along each exposed cutaway edge.
+    for (let k = 0; k < 54; k++) {
+      const gx = x - 4.6 + (k * 37 % 89) / 89 * 9.2, gz = z - 3.55 + (k * 53 % 83) / 83 * 7.1
+      pb.cyl(.075 + (k % 3) * .018, .09, gx, 2.05 + (k % 3) * .04, gz, k % 4 ? quartz : gravel, 7, 0, (k % 5) * .2, .25)
+    }
     // Perforated underdrain laterals, represented by evenly spaced filter nozzles.
     for (let j = 0; j < 10; j++) { const xx = x - 4.25 + j * .94; pipe(pb, [xx, 1.02, z - 3.55], [xx, 1.02, z + 3.55], .045, M.stainless) }
     for (const zz of [-3.4, 3.4]) {
-      // V-shaped wash trough, with its lower lip toward the filter bed.
-      pipe(pb, [x - 4.7, 4.15, z + zz], [x, 3.45, z + zz], .11, M.stainless)
-      pipe(pb, [x + 4.7, 4.15, z + zz], [x, 3.45, z + zz], .11, M.stainless)
-      pb.boxC(9.2, .09, .12, x, 4.2, z + zz, M.chrome)
+      // Open steel V inlet launders, with lips facing down into the filter cell.
+      pb.boxC(9.3, .12, .18, x, 4.35, z + zz, M.chrome)
+      pipe(pb, [x - 4.55, 4.3, z + zz], [x, 3.48, z + zz], .13, M.stainless)
+      pipe(pb, [x + 4.55, 4.3, z + zz], [x, 3.48, z + zz], .13, M.stainless)
+      pb.boxC(.12, .18, .18, x, 3.47, z + zz, M.chrome)
     }
     const surface = new THREE.Mesh(new THREE.PlaneGeometry(9.35, 7.35), waterMat.clone())
     surface.rotation.x = -Math.PI / 2; surface.position.set(x, 3.5, z); root.add(surface); waters.push(surface)
+    const foam = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 7.15), new THREE.MeshStandardMaterial({ color: P.foam, transparent: true, opacity: .82, roughness: .4, depthWrite: false, side: THREE.DoubleSide }))
+    foam.rotation.x = -Math.PI / 2; foam.position.set(x, 3.56, z); foam.visible = false; root.add(foam); foams.push(foam)
+    const drain = new THREE.Mesh(new THREE.CylinderGeometry(.13, .19, 1.7, 12), dirtyMat.clone()); drain.position.set(x + 4.15, 3.0, z + 3.55); drain.visible = false; root.add(drain); drains.push(drain)
     const n = 28, positions = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) { positions[i * 3] = ((i * 37) % 89 / 89 - .5) * 9; positions[i * 3 + 1] = (i * 17 % 100) / 100 * 2.4; positions[i * 3 + 2] = ((i * 53) % 97 / 97 - .5) * 7 }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
@@ -45,19 +54,27 @@ export function build(opts = {}) {
     bubbles.position.set(x, 1.1, z); bubbles.visible = false; root.add(bubbles); cells.push({ id, bubbles, positions })
     equip.push({ key: `filter-cell-${id + 1}`, category: '滤池', name: `${id + 1}号滤格`, object: surface })
   }
-  // Central wash-water gallery, air/water manifolds and four actuator groups.
-  pb.box(33, .24, 1.45, 0, .28, 0, M.concreteDark)
-  pipe(pb, [-16, 2.35, -.34], [16, 2.35, -.34], .2, M.pipeBlue)
-  pipe(pb, [-16, 1.72, .36], [16, 1.72, .36], .14, M.cyan)
-  for (let i = 0; i < 4; i++) {
-    const x = -12 + i * 8
-    pb.cyl(.28, .4, x, 2.35, -.34, M.stainless, 20, Math.PI / 2)
-    pb.cyl(.08, .58, x, 2.77, -.34, M.steel, 12)
-    pb.boxC(.48, .3, .38, x, 3.08, -.34, M.motorBlue)
-    pb.cyl(.23, .34, x, 1.72, .36, M.stainless, 20, Math.PI / 2)
-    pb.cyl(.07, .38, x, 2.05, .36, M.steel, 12)
-    pb.boxC(.4, .25, .34, x, 2.3, .36, M.yellow)
-    equip.push({ key: `backwash-valve-${i + 1}`, category: '反冲洗阀', name: `${i + 1}号气动蝶阀`, object: root })
+  // Deep, walkable central pipe gallery with a clear wash-water channel.
+  pb.box(33, .24, 1.85, 0, .28, 0, M.concreteDark)
+  pb.box(32.5, .32, .76, 0, .48, 0, M.water)
+  for (const z of [-.92, .92]) pb.boxC(33, .12, .12, 0, 1.0, z, M.concreteTop)
+  pipe(pb, [-16, 1.65, -.38], [16, 1.65, -.38], .24, M.pipeBlue)
+  pipe(pb, [-16, 2.28, .42], [16, 2.28, .42], .19, M.cyan)
+  for (let i = 0; i < 12; i++) {
+    const x = -15 + i * 2.72
+    for (const [z, y, r, mat] of [[-.38, 1.65, .19, M.pipeBlue], [.42, 2.28, .14, M.cyan]]) {
+      pipe(pb, [x, y, z], [x, y + .55, z], r * .75, mat)
+      pb.cyl(r * 1.28, .22, x, y + .26, z, M.stainless, 22, Math.PI / 2)
+      pb.cyl(.06, .42, x, y + .84, z, M.steel, 12)
+      pb.boxC(.34, .24, .3, x, y + 1.08, z, M.motorBlue)
+      equip.push({ key: `backwash-valve-${i + 1}-${z < 0 ? 'air' : 'water'}`, category: z < 0 ? '反冲洗气阀' : '反冲洗水阀', name: `${i + 1}号电动蝶阀`, object: root })
+    }
+    for (const row of [-1, 1]) {
+      const zz = row * 2.7
+      pipe(pb, [x, 1.15, zz], [x, 1.65, -.38], .075, M.pipeBlue)
+      pb.cyl(.24, .16, x, 1.38, zz, M.stainless, 20, Math.PI / 2)
+      pb.boxC(.12, .42, .12, x, 1.68, zz, M.yellow)
+    }
   }
   // Grated operator walkways and continuous handrails.
   pb.box(32.5, .13, 1.0, 0, 5.05, 0, M.grating)
@@ -66,6 +83,12 @@ export function build(opts = {}) {
   }
   for (const z of [-.47, .47]) { pb.boxC(32.5, .045, .045, 0, 6.08, z, M.railing); pb.boxC(32.5, .035, .035, 0, 5.62, z, M.railing) }
   for (const x of [-15, 0, 15]) pb.boxC(.12, 4.2, .12, x, 2.85, 0, M.steel)
+  // Yellow access ladders, toe boards, and safety rails at both operator approaches.
+  for (const x of [-15.2, 15.2]) {
+    for (const z of [-1.0, 1.0]) pb.boxC(.09, 3.4, .09, x, 2.55, z, M.yellow)
+    for (let y = 1.0; y < 4.1; y += .32) pb.boxC(.09, .07, 2.0, x, y, 0, M.yellow)
+    pb.boxC(1.2, .08, .08, x, 4.3, -1.0, M.yellow); pb.boxC(1.2, .08, .08, x, 4.3, 1.0, M.yellow)
+  }
   pb.build(root)
   const lamps = signalTower(root, 16.1, 5.2, 7.9, .25); applyLamps(lamps, opts.status || 'run')
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 7, 0); root.userData.equip = equip
@@ -83,9 +106,14 @@ export function build(opts = {}) {
       const attr = bubbles.geometry.attributes.position
       for (let i = 0; i < attr.count; i++) attr.setY(i, (positions[i * 3 + 1] + t * (washing ? 1.8 : 0)) % 2.4)
       attr.needsUpdate = true
-      waters[id].material.color.setHex(washing ? P.foamDirty : P.clarified)
-      waters[id].material.opacity = washing ? .55 : .7
-      waters[id].position.y = 3.5 + Math.sin(t * (washing ? 7 : 1.4) + id) * (washing ? .07 : .015)
+      const phase = (t + id * .37) % 6, dumping = washing && phase > 4.3
+      waters[id].material.color.setHex(dumping ? P.influent : washing ? P.foamDirty : P.clarified)
+      waters[id].material.opacity = washing ? .84 : .7
+      waters[id].position.y = 3.5 + Math.sin(t * (washing ? 11 : 1.4) + id) * (washing ? .2 : .015)
+      foams[id].visible = washing; foams[id].material.opacity = washing ? .5 + .38 * Math.sin(t * 10 + id) ** 2 : 0
+      foams[id].position.y = 3.58 + (washing ? .1 * Math.sin(t * 12 + id) : 0)
+      drains[id].visible = dumping; drains[id].material.color.setHex(P.influentDeep)
+      drains[id].scale.y = dumping ? .55 + .2 * Math.sin(t * 15 + id) ** 2 : .01
     })
   }
   root.userData.animate(0, 0); return root
