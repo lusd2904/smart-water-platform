@@ -30,8 +30,8 @@ export function demHeight(x, z) {
   return clamp(bed + slope + relief, 0, 22)
 }
 
-function terrainGeometry() {
-  const geo = new THREE.PlaneGeometry(130, 90, 192, 132)
+function terrainGeometry(segmentsX = 192, segmentsZ = 132) {
+  const geo = new THREE.PlaneGeometry(130, 90, segmentsX, segmentsZ)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
   const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.48)
@@ -50,15 +50,15 @@ function terrainGeometry() {
   return geo
 }
 
-async function terrainGeometrySliced(onBuildSlice) {
-  const geo = new THREE.PlaneGeometry(130, 90, 192, 132)
+async function terrainGeometrySliced(onBuildSlice, segmentsX = 128, segmentsZ = 88) {
+  const geo = new THREE.PlaneGeometry(130, 90, segmentsX, segmentsZ)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
   const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.48)
   const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green), c = new THREE.Color()
-  const columns = 193, rowsPerSlice = 4
+  const columns = segmentsX + 1, rowsPerSlice = 4
   let sliceStarted = performance.now()
-  for (let row = 0; row <= 132; row++) {
+  for (let row = 0; row <= segmentsZ; row++) {
     const end = (row + 1) * columns
     for (let i = row * columns; i < end; i++) {
       const x = pos.getX(i), z = pos.getZ(i), h = demHeight(x, z)
@@ -77,8 +77,8 @@ async function terrainGeometrySliced(onBuildSlice) {
   return geo
 }
 
-function waterSurface(x0, x1, level, color) {
-  const geo = new THREE.PlaneGeometry(x1 - x0, 90, 96, 96)
+function waterSurface(x0, x1, level, color, segments = 96) {
+  const geo = new THREE.PlaneGeometry(x1 - x0, 90, segments, segments)
   geo.rotateX(-Math.PI / 2); geo.translate((x0 + x1) / 2, 0, 0)
   const pos = geo.attributes.position, beds = new Float32Array(pos.count)
   for (let i = 0; i < pos.count; i++) beds[i] = demHeight(pos.getX(i), pos.getZ(i))
@@ -104,12 +104,12 @@ function waterSurface(x0, x1, level, color) {
   return { mesh, uniforms }
 }
 
-async function waterSurfaceSliced(x0, x1, level, color, onBuildSlice) {
-  const geo = new THREE.PlaneGeometry(x1 - x0, 90, 96, 96)
+async function waterSurfaceSliced(x0, x1, level, color, onBuildSlice, segments = 64) {
+  const geo = new THREE.PlaneGeometry(x1 - x0, 90, segments, segments)
   geo.rotateX(-Math.PI / 2); geo.translate((x0 + x1) / 2, 0, 0)
-  const pos = geo.attributes.position, beds = new Float32Array(pos.count), columns = 97
+  const pos = geo.attributes.position, beds = new Float32Array(pos.count), columns = segments + 1
   let sliceStarted = performance.now()
-  for (let row = 0; row <= 96; row++) {
+  for (let row = 0; row <= segments; row++) {
     for (let i = row * columns; i < (row + 1) * columns; i++) beds[i] = demHeight(pos.getX(i), pos.getZ(i))
     if (row % 6 === 5) await yieldLowGpuSlice()
     if (row % 6 === 5) { onBuildSlice?.(performance.now() - sliceStarted); sliceStarted = performance.now() }
@@ -256,8 +256,8 @@ function assembleModel(opts, terrainGeo, lake, river) {
 
 export async function build(opts = {}) {
   if (!opts.lowGpu) return assembleModel(opts, terrainGeometry(), waterSurface(-65, -3.68, 9, P.effluent), waterSurface(20, 65, 0.9, P.clarified))
-  const terrain = await terrainGeometrySliced(opts.onBuildSlice)
-  const lake = await waterSurfaceSliced(-65, -3.68, 9, P.effluent, opts.onBuildSlice)
-  const river = await waterSurfaceSliced(20, 65, 0.9, P.clarified, opts.onBuildSlice)
+  const terrain = await terrainGeometrySliced(opts.onBuildSlice, 128, 88)
+  const lake = await waterSurfaceSliced(-65, -3.68, 9, P.effluent, opts.onBuildSlice, 64)
+  const river = await waterSurfaceSliced(20, 65, 0.9, P.clarified, opts.onBuildSlice, 64)
   return assembleModel(opts, terrain, lake, river)
 }

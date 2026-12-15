@@ -60,8 +60,21 @@ function lowGpuMaterial(source, engine, shell = false, encodeColor = true) {
   return cache.get(key)
 }
 
-function programVariantKey(object, material, scene, clippingPlanes = material.clippingPlanes) {
-  return [material.type, object.isInstancedMesh ? 'instanced' : 'single', object.instanceColor ? 'instanceColor' : 'noInstanceColor', clippingPlanes?.length || 0, !!material.transparent, material.side, !!material.forceSinglePass, !!material.vertexColors, material.fog && scene.fog ? 'fog' : 'noFog', material.map ? 'map' : 'noMap', object.geometry?.attributes?.color ? 'geometryColor' : 'noGeometryColor', object.isSkinnedMesh ? 'skinned' : 'static', object.morphTargetInfluences?.length ? 'morph' : 'noMorph', material.flatShading, material.toneMapped, material.alphaTest, material.map?.channel ?? 0, material.alphaMap ? 'alphaMap' : 'noAlphaMap', material.normalMap ? 'normalMap' : 'noNormalMap', material.defines ? JSON.stringify(material.defines) : '', material.customProgramCacheKey?.() || '', scene.environment?.uuid || ''].join(':')
+function programVariantKey(engine, object, material, clippingPlanes = material.clippingPlanes, clipShadows = material.clipShadows) {
+  const originalPlanes = material.clippingPlanes, originalClipShadows = material.clipShadows
+  material.clippingPlanes = clippingPlanes; material.clipShadows = clipShadows
+  try {
+    const geometry = object.geometry || {}, colorItemSize = material.vertexColors ? geometry.attributes?.color?.itemSize || 0 : 0
+    const morph = Object.keys(geometry.morphAttributes || {}).sort().map(name => name + ':' + (geometry.morphAttributes[name]?.length || 0)).join(',')
+    return [engine._programVariantKey(object, material), colorItemSize, morph, !!geometry.morphTargetsRelative, !!object.isBatchedMesh, !!material.clipIntersection].join(':')
+  }
+  finally { material.clippingPlanes = originalPlanes; material.clipShadows = originalClipShadows }
+}
+
+function programRepresentativeCost(object) {
+  const geometry = object.geometry, position = geometry?.attributes?.position
+  const drawCount = Number.isFinite(geometry?.drawRange?.count) ? geometry.drawRange.count : geometry?.index?.count ?? position?.count ?? 0
+  return Math.max(1, drawCount) * Math.max(1, geometry?.groups?.length || 1) * (object.isInstancedMesh ? Math.max(1, object.count) : 1)
 }
 
 async function prepareLowGpuProgramVariants(engine, root, diagnostics, sceneName) {
@@ -79,8 +92,10 @@ async function prepareLowGpuProgramVariants(engine, root, diagnostics, sceneName
     return
   }
   const addVariant = (object, material, planes, clipShadows) => {
-    const key = programVariantKey(object, material, renderScene, planes)
-    if (!warmed.has(key) && !variants.has(key)) variants.set(key, { object, material, planes, clipShadows })
+    const key = programVariantKey(engine, object, material, planes, clipShadows)
+    if (warmed.has(key)) return
+    const cost = programRepresentativeCost(object), current = variants.get(key)
+    if (!current || cost < current.cost) variants.set(key, { object, material, planes, clipShadows, cost })
   }
   root.traverse(object => {
     if (!object.geometry || !object.material || (object.isInstancedMesh && object.count === 0)) return
@@ -140,7 +155,7 @@ async function prepareLowGpuProgramVariants(engine, root, diagnostics, sceneName
           } catch (error) { recordError(error, variant) }
         }
         warmed.add(variant)
-        engine._recordTiming?.('program-prewarm', { scene: sceneName, variant, renderDurationMs, programs })
+        engine._recordTiming?.('program-prewarm', { scene: sceneName, variant, representativeDrawCount: entry.cost, renderDurationMs, programs })
       } catch (error) { recordError(error, variant) }
       finally {
         object.material = objectMaterial; object.frustumCulled = frustumCulled
@@ -162,7 +177,7 @@ function createSceneLoader(engine, root, tasks, { onProgress, onDone } = {}) {
   const staged = tasks.map(task => ({ ...task, build: async () => {
     const started = performance.now(), pending = task.build(), synchronousMs = performance.now() - started
     const object = await pending
-    engine._recordTiming?.('task-build', { task: task.name || 'unnamed', duration: Math.round(synchronousMs) })
+    engine._recordTiming?.('task-build', { task: task.name || 'unnamed', duration: Math.round(synchronousMs), elapsedMs: Math.round(performance.now() - started) })
     if (object?.isObject3D && !object.parent && object !== root) root.add(object)
     const additions = object?.isObject3D && object !== root ? [object] : []
     if (additions.length) engine._applyMountedState(additions)
@@ -351,11 +366,13 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   const live = useRef(null), runtime = useRef(null)
   live.current = { selected, onSelect, mode: MODES.find(m => m.id === modeId) || MODES[0], records: [['plant', plants, -1.6], ['pump', pumps, 4.2], ['storage', storages, 1.15], ['cso', csos, -5.2]] }
   const onReady = useCallback(engine => {
+    if (engine.lowGpu) {
+      engine.pause('dispatch-scene-assembly')
+    }
     applyLowGpuRenderBudget(engine)
     const sceneRoot = new THREE.Group(), diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [], programWarmupMs: 0 }
     sceneRoot.name = 'dispatch-sandtable-scene'; sceneRoot.visible = !engine.lowGpu; engine.root.add(sceneRoot)
     if (engine.lowGpu) {
-      engine.pause('dispatch-scene-assembly')
       const originalPrepareMaterials = engine.prepareMaterials.bind(engine)
       engine.prepareMaterials = (...args) => { diagnostics.prepareCalls++; return originalPrepareMaterials(...args) }
     }
@@ -535,7 +552,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
         try {
           await prepareLowGpuProgramVariants(engine, sceneRoot, diagnostics, 'dispatch')
         } catch (error) { engine._recordTiming?.('program-prewarm-error', { scene: 'dispatch', message: String(error?.message || error) }) }
-        finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('dispatch-scene-assembly'); engine.markActive(100) } }
+        finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('dispatch-scene-assembly'); engine.markActive(100); engine._recordTiming?.('fix13g-dispatch-before-first-frame', { nodeCount: nodes.length, programCount: engine.renderer.info?.programs?.length || 0 }) } }
       } }).start()
     } else {
       loader = engine.mountProgressive(tasks, { onePerFrame: true, root: sceneRoot, onDone: () => syncData(live.current.records) })

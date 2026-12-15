@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h()
 }
 
 async function checkT26Fix9() {
@@ -239,20 +239,30 @@ async function checkT26Fix13d() {
 
 async function checkT26Fix13e() {
   const read = path => readFile(join(root, path), 'utf8')
-  const [dispatch, levee, world] = await Promise.all([
+  const [dispatch, levee, world, engine] = await Promise.all([
     'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx',
     'src/pages/hydro/levee3d/Levee3D.jsx',
     'src/pages/hydro/dam3d/ReservoirDamWorld.js',
+    'src/components/twin3d/TwinEngine.js',
   ].map(read))
   const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13e 不变量失败：' + label) }
+  const engineKeyStart = engine.indexOf('  _programVariantKey(object, material')
+  const engineKeyEnd = engine.indexOf('\n  _createWarmScene', engineKeyStart)
+  const engineKey = engine.slice(engineKeyStart, engineKeyEnd)
+  if (engineKeyStart < 0 || engineKeyEnd < 0) throw new Error('T26-FIX-13e 不变量失败：TwinEngine shader 键边界缺失')
+  for (const [label, pattern] of [
+    ['材质类型', /material\.type/], ['实例化', /object\.isInstancedMesh/], ['实例颜色', /object\.instanceColor/],
+    ['裁剪数量', /material\.clippingPlanes\?\.length/], ['透明状态', /material\.transparent/], ['材质面', /material\.side/],
+    ['单次透明绘制', /material\.forceSinglePass/], ['顶点颜色', /material\.vertexColors/], ['雾效', /material\.fog/], ['贴图映射', /mapFlags[\s\S]*?material\[key\]/],
+  ]) requireMatch(engineKey, pattern, 'TwinEngine 变体键仍包含' + label)
   for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
     const active = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
     const key = active.slice(active.indexOf('function programVariantKey'), active.indexOf('async function prepare'))
+    requireMatch(key, /engine\._programVariantKey\(object, material\)/, name + '复用 TwinEngine 完整 Three 变体键')
     for (const [label, pattern] of [
-      ['材质类型', /material\.type/], ['实例化', /object\.isInstancedMesh/], ['实例颜色', /object\.instanceColor/],
-      ['裁剪数量', /clippingPlanes\?\.length/], ['透明状态', /material\.transparent/], ['材质面', /material\.side/],
-      ['单次透明绘制', /material\.forceSinglePass/], ['顶点颜色', /material\.vertexColors/], ['雾效', /material\.fog/], ['贴图', /material\.map/],
+      ['顶点颜色分量', /colorItemSize/], ['morph 属性', /morph/], ['裁剪交集', /material\.clipIntersection/],
     ]) requireMatch(key, pattern, name + '预热去重键包含' + label)
+    requireMatch(engineKey, /return \[object\.isPoints[\s\S]*?material\.type[\s\S]*?material\.side[\s\S]*?material\.transparent/, name + 'TwinEngine 键包含 Three 材质和对象状态')
     requireMatch(active, /engine\.renderer\.render\(engine\.scene, engine\.camera\)/, name + '使用真实场景渲染')
     requireMatch(active, /new Set\(renderer\.info\.programs \|\| \[\]\)[\s\S]*?program\.getUniforms\(\)/, name + '链接渲染新增程序')
     requireMatch(active, /for \(const item of sceneObjects\) item\.visible = item\.isLight[\s\S]*?item\.visible = true/, name + '仅显示目标对象及必要的光源')
@@ -261,7 +271,8 @@ async function checkT26Fix13e() {
   }
   requireMatch(dispatch, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('dispatch-scene-assembly'\); engine\.markActive\(100\)/, '调度预热失败后仍然显形并恢复引擎')
   requireMatch(levee, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('levee-scene-assembly'\); engine\.markActive\(100\); loaderReadyRef\.current = true; setLoadProgress\(1\)/, '堤防预热失败后仍然显形并推进进度')
-  requireMatch(world, /finally \{ if \(!this\.disposed && !this\.engine\.disposed\) \{ this\.root\.visible = true; this\.engine\.resume\('reservoir-scene-assembly'\); this\.engine\.markActive\(100\); this\.props\.onLoadProgress\?\.\(1\)/, '水库预热失败后仍然显形并推进进度')
+  requireMatch(world, /finally \{[\s\S]*?if \(!this\.disposed && !this\.engine\.disposed\) \{[\s\S]*?this\.root\.visible = true[\s\S]*?this\.engine\.resume\('reservoir-scene-assembly'\)[\s\S]*?this\.engine\.markActive\(100\)[\s\S]*?onProgress\(\{ pct: 1 \}, 0, 0\.2\)[\s\S]*?createSceneLoader\(this\.engine, this\.root, \[\.\.\.modelTasks, detailTask\]/, '水库占位预热失败后仍然显形、恢复调度并继续渐进加载')
+  requireMatch(world, /onDone: \(\) => \{ if \(!this\.disposed && !this\.engine\.disposed\) this\.props\.onLoadProgress\?\.\(1\) \}/, '水库详情渐进加载完成后仍然推进到 100%')
 
   class MockNode {
     constructor({ visible = true, material = null, light = false, instanced = false, instanceColor = false } = {}) {
@@ -448,6 +459,99 @@ async function checkT26Fix13f() {
   if (renderer.info.programs.length !== 2 || renderer.info.programs.some(program => !program.linked)) throw new Error('T26-FIX-13f mock 未同步链接两个变体程序')
   assertOriginalVisibility('预热结束')
   return 'T26-FIX-13f：逐变体状态快照、同步恢复、resize 保留与 Three 0.160 程序链接检查通过'
+}
+
+async function checkT26Fix13g() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const scenes = [
+    ['调度', 'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx', 'async function prepareLowGpuProgramVariants('],
+    ['堤防', 'src/pages/hydro/levee3d/Levee3D.jsx', 'async function prepareLowGpuProgramVariants('],
+    ['水库', 'src/pages/hydro/dam3d/ReservoirDamWorld.js', 'export async function prepareReservoirLowGpuPrograms('],
+  ]
+  const sources = new Map()
+  for (const [name, path, marker] of scenes) {
+    const source = await read(path), start = source.indexOf(marker), end = source.indexOf('\nfunction createSceneLoader', start)
+    if (start < 0 || end < 0) throw new Error('T26-FIX-13g 不变量失败：' + name + '预热边界缺失')
+    const warmup = source.slice(start, end), guard = warmup.indexOf('if (renderer.getRenderTarget?.() !== null)'), traversal = warmup.indexOf('root.traverse(object =>')
+    if (guard < 0 || traversal < 0 || guard > traversal) throw new Error('T26-FIX-13g 不变量失败：' + name + '必须先确认默认渲染目标')
+    if (!source.includes('function programVariantKey(engine, object, material') || !source.includes('engine._programVariantKey(object, material)') || !source.includes('!!material.clipIntersection')) throw new Error('T26-FIX-13g 不变量失败：' + name + '必须按 Three shader 键与裁剪交集分组')
+    if (!source.includes('geometry.attributes?.color?.itemSize') || !source.includes('geometry.morphAttributes') || !source.includes('geometry.morphTargetsRelative') || !source.includes('object.isBatchedMesh')) throw new Error('T26-FIX-13g 不变量失败：' + name + '必须区分 Three 几何 shader 属性')
+    if (!source.includes('programRepresentativeCost(object)') || !source.includes('cost < current.cost')) throw new Error('T26-FIX-13g 不变量失败：' + name + '必须选择同组最小几何体预热')
+    if (source.includes("extensions?.get('KHR_parallel_shader_compile')") || source.includes('renderer.debug.checkShaderErrors = false')) throw new Error('T26-FIX-13g 不变量失败：' + name + '不得重复初始化引擎 lowGpu 编译设置')
+    if (!warmup.includes('representativeDrawCount: entry.cost')) throw new Error('T26-FIX-13g 不变量失败：' + name + '必须记录预热代表几何成本')
+    sources.set(name, source)
+  }
+
+  const reservoirView = await read('src/pages/hydro/dam3d/ReservoirDam3D.jsx')
+  const reservoirWorld = sources.get('水库'), terrain = await read('src/pages/hydro/dam3d/models/hyd_terrain_lake.js')
+  if (reservoirView.includes("extensions?.get('KHR_parallel_shader_compile')") || reservoirView.includes('renderer.debug.checkShaderErrors = false')) throw new Error('T26-FIX-13g 不变量失败：水库页面不得重复初始化引擎 lowGpu 编译设置')
+  for (const marker of ['fix13g-reservoir-engine-ready', 'fix13g-reservoir-world-effect-enter', 'fix13g-reservoir-world-build-resolved']) {
+    if (!reservoirView.includes(marker)) throw new Error('T26-FIX-13g 不变量失败：ReservoirDam3D 缺少阶段计时 ' + marker)
+  }
+  for (const marker of ['fix13g-reservoir-build-enter', 'fix13g-reservoir-build-return', 'fix13g-reservoir-prewarm-start', 'fix13g-reservoir-before-first-frame']) {
+    if (!reservoirWorld.includes(marker)) throw new Error('T26-FIX-13g 不变量失败：ReservoirDamWorld 缺少阶段计时 ' + marker)
+  }
+  if (!terrain.includes('terrainGeometrySliced(opts.onBuildSlice, 128, 88)') || !terrain.includes('opts.onBuildSlice, 64)') || !terrain.includes('terrainGeometry(), waterSurface(-65, -3.68, 9, P.effluent)')) throw new Error('T26-FIX-13g 不变量失败：只允许 lowGpu 降低 DEM / 水面分段')
+
+  const keyFunction = reservoirWorld.match(/function programVariantKey\(engine,[\s\S]*?\n\}/)?.[0]
+  const costFunction = reservoirWorld.match(/function programRepresentativeCost\(object\)[\s\S]*?\n\}/)?.[0]
+  if (!keyFunction || !costFunction) throw new Error('T26-FIX-13g mock 缺少实际分组 helper')
+  const makeKey = new Function('return (' + keyFunction + ')')()
+  const representativeCost = new Function('return (' + costFunction + ')')()
+  const mockEngine = { _programVariantKey(object, material) { return [material.type, Object.keys(object.geometry.attributes).sort().join(','), material.side, material.transparent, material.clippingPlanes?.length || 0, material.clipShadows].join(':') } }
+  const geometry = count => ({ attributes: { position: { count, itemSize: 3 }, uv: { itemSize: 2 }, color: { itemSize: 3 } }, index: { count: count * 3 }, groups: [], drawRange: { count: Infinity } })
+  const material = { type: 'MeshLambertMaterial', side: 2, transparent: false, vertexColors: true, clippingPlanes: null, clipShadows: false, clipIntersection: false }
+  const large = { geometry: geometry(300), isInstancedMesh: false }, small = { geometry: geometry(3), isInstancedMesh: false }
+  const largeKey = makeKey(mockEngine, large, material, null, false), smallKey = makeKey(mockEngine, small, material, null, false)
+  if (largeKey !== smallKey || representativeCost(small) >= representativeCost(large)) throw new Error('T26-FIX-13g mock 未合并同 shader 几何或未优先选小几何')
+  const representatives = new Map([[largeKey, { object: large, cost: representativeCost(large) }]])
+  const candidateCost = representativeCost(small), current = representatives.get(smallKey)
+  if (candidateCost < current.cost) representatives.set(smallKey, { object: small, cost: candidateCost })
+  if (representatives.size !== 1 || representatives.get(largeKey).object !== small) throw new Error('T26-FIX-13g mock 同 shader 变体未去重')
+  const uv2 = { geometry: { ...geometry(3), attributes: { ...geometry(3).attributes, uv2: {} } }, isInstancedMesh: false }
+  if (makeKey(mockEngine, uv2, material, null, false) === smallKey) throw new Error('T26-FIX-13g mock 未区分 uv2 shader 变体')
+  const colorAlpha = { geometry: { ...geometry(3), attributes: { ...geometry(3).attributes, color: { itemSize: 4 } } }, isInstancedMesh: false }
+  if (makeKey(mockEngine, colorAlpha, material, null, false) === smallKey) throw new Error('T26-FIX-13g mock 未区分 vertex alpha shader 变体')
+  const plane = {}, clippedKey = makeKey(mockEngine, small, material, [plane], true)
+  if (clippedKey === smallKey || material.clippingPlanes !== null || material.clipShadows !== false) throw new Error('T26-FIX-13g mock 未隔离裁剪键或未恢复材质状态')
+  material.clipIntersection = true
+  if (makeKey(mockEngine, small, material, null, false) === smallKey) throw new Error('T26-FIX-13g mock 未区分 clipIntersection')
+  return 'T26-FIX-13g：完整 shader 键、裁剪变体、轻几何预热、启动计时与 lowGpu LOD mock 检查通过'
+}
+
+async function checkT26Fix13h() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [engine, reservoir, world, terrain, dispatch, levee] = await Promise.all([
+    read('src/components/twin3d/TwinEngine.js'),
+    read('src/pages/hydro/dam3d/ReservoirDam3D.jsx'),
+    read('src/pages/hydro/dam3d/ReservoirDamWorld.js'),
+    read('src/pages/hydro/dam3d/models/hyd_terrain_lake.js'),
+    read('src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx'),
+    read('src/pages/hydro/levee3d/Levee3D.jsx'),
+  ])
+  const requireText = (text, snippet, label) => { if (!text.includes(snippet)) throw new Error('T26-FIX-13h 不变量失败：' + label) }
+  requireText(engine, 'if (renderer.debug) renderer.debug.checkShaderErrors = false', 'TwinEngine 关闭 lowGpu 着色器日志读回')
+  requireText(engine, "renderer.extensions?.get?.('KHR_parallel_shader_compile')", 'TwinEngine 预取可选并行编译扩展')
+  for (const marker of ['fix13h-engine-create-start', 'fix13h-engine-create-end', 'fix13h-first-frame-render-start', 'fix13h-first-frame-render-end']) requireText(engine, marker, 'TwinEngine 缺少起止边界 ' + marker)
+  for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', reservoir]]) {
+    if (source.includes("KHR_parallel_shader_compile") || source.includes('checkShaderErrors = false')) throw new Error('T26-FIX-13h 不变量失败：' + name + '页面重复设置 TwinEngine 已处理的选项')
+  }
+  const placeholderLoader = world.indexOf('createSceneLoader(this.engine, this.root, [placeholderTask]')
+  const placeholderWarmup = world.indexOf('await prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics)', placeholderLoader)
+  const firstVisible = world.indexOf('this.root.visible = true', placeholderWarmup)
+  const detailsLoader = world.indexOf('createSceneLoader(this.engine, this.root, [...modelTasks, detailTask]', firstVisible)
+  if (placeholderLoader < 0 || placeholderWarmup < placeholderLoader || firstVisible < placeholderWarmup || detailsLoader < firstVisible) throw new Error('T26-FIX-13h 不变量失败：占位物必须先预热并显示，再启动非首屏模型')
+  requireText(world, 'if (this.engine.lowGpu) model.visible = false', '新模型保持隐藏直到真实对象预热完成')
+  requireText(world, 'onMounted: prewarmAdded', '新模型挂载后执行逐对象预热')
+  requireText(world, 'await prepareReservoirLowGpuPrograms(this.engine, addition, this.diagnostics)', '逐个预热新增真实模型')
+  requireText(world, 'this.engine._startupReady = true', '记录占位物后的首帧耗时')
+  requireText(world, 'importMs: Math.round(importMs), modelBuildMs: Math.round(modelBuildMs), sliceCount: slices.count, maxSliceMs: Math.round(slices.maxMs)', '分开记录模块导入、模型构造与最大切片耗时')
+  for (const marker of ['fix13h-reservoir-module-eval-start', 'fix13h-reservoir-module-eval-end', 'fix13h-model-module-eval-start', 'fix13h-model-module-eval-end', 'fix13h-model-geometry-build-start', 'fix13h-model-geometry-build-end', 'fix13h-reservoir-placeholder-build-start', 'fix13h-reservoir-placeholder-build-end']) requireText(world, marker, 'ReservoirDamWorld 缺少阶段边界 ' + marker)
+  requireText(world, 'synchronousMs: Math.round(synchronousMs), elapsedMs: Math.round(performance.now() - started)', '异步任务同时记录同步段和总耗时')
+  requireText(terrain, 'terrainGeometrySliced(opts.onBuildSlice, 128, 88)', 'lowGpu DEM 使用 128×88')
+  requireText(terrain, 'opts.onBuildSlice, 64)', 'lowGpu 水面使用 64×64')
+  requireText(terrain, 'if (!opts.lowGpu) return assembleModel(opts, terrainGeometry(), waterSurface(-65, -3.68, 9, P.effluent), waterSurface(20, 65, 0.9, P.clarified))', '常规画质保留原始 DEM 和水面分段')
+  return 'T26-FIX-13h：首屏分阶段显示、低显卡设置单点初始化与长任务分段计时检查通过'
 }
 
 async function checkT26Fix12() {

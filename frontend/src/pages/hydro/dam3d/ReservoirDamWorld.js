@@ -3,6 +3,14 @@ import { TwinEngine, WaterEffects } from '../../../components/twin3d'
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
 import { P, C, rgba } from '../../wwtp/twin3d/core/palette.js'
 
+const reservoirModuleEvaluationStartedAt = performance.now()
+function recordReservoirModulePhase(type, time = performance.now()) {
+  if (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('debug3d') !== '1') return
+  window.__tw3dPendingStartupEvents ||= []
+  window.__tw3dPendingStartupEvents.push({ type, time })
+}
+recordReservoirModulePhase('fix13h-reservoir-module-eval-start', reservoirModuleEvaluationStartedAt)
+
 const modules = import.meta.glob('./models/*.js')
 const releaseModel = group => {
   const geometries = new Set(), materials = new Set(), textures = new Set()
@@ -180,8 +188,21 @@ function normalizeLowGpuMaterials(root, engine) {
   return root
 }
 
-function programVariantKey(object, material, scene, clippingPlanes = material.clippingPlanes) {
-  return [material.type, object.isInstancedMesh ? 'instanced' : 'single', object.instanceColor ? 'instanceColor' : 'noInstanceColor', clippingPlanes?.length || 0, !!material.transparent, material.side, !!material.forceSinglePass, !!material.vertexColors, material.fog && scene.fog ? 'fog' : 'noFog', material.map ? 'map' : 'noMap', object.geometry?.attributes?.color ? 'geometryColor' : 'noGeometryColor', object.isSkinnedMesh ? 'skinned' : 'static', object.morphTargetInfluences?.length ? 'morph' : 'noMorph', material.flatShading, material.toneMapped, material.alphaTest, material.map?.channel ?? 0, material.alphaMap ? 'alphaMap' : 'noAlphaMap', material.normalMap ? 'normalMap' : 'noNormalMap', material.defines ? JSON.stringify(material.defines) : '', material.customProgramCacheKey?.() || '', scene.environment?.uuid || ''].join(':')
+function programVariantKey(engine, object, material, clippingPlanes = material.clippingPlanes, clipShadows = material.clipShadows) {
+  const originalPlanes = material.clippingPlanes, originalClipShadows = material.clipShadows
+  material.clippingPlanes = clippingPlanes; material.clipShadows = clipShadows
+  try {
+    const geometry = object.geometry || {}, colorItemSize = material.vertexColors ? geometry.attributes?.color?.itemSize || 0 : 0
+    const morph = Object.keys(geometry.morphAttributes || {}).sort().map(name => name + ':' + (geometry.morphAttributes[name]?.length || 0)).join(',')
+    return [engine._programVariantKey(object, material), colorItemSize, morph, !!geometry.morphTargetsRelative, !!object.isBatchedMesh, !!material.clipIntersection].join(':')
+  }
+  finally { material.clippingPlanes = originalPlanes; material.clipShadows = originalClipShadows }
+}
+
+function programRepresentativeCost(object) {
+  const geometry = object.geometry, position = geometry?.attributes?.position
+  const drawCount = Number.isFinite(geometry?.drawRange?.count) ? geometry.drawRange.count : geometry?.index?.count ?? position?.count ?? 0
+  return Math.max(1, drawCount) * Math.max(1, geometry?.groups?.length || 1) * (object.isInstancedMesh ? Math.max(1, object.count) : 1)
 }
 
 export async function prepareReservoirLowGpuPrograms(engine, root = engine.root, diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [] }, sceneName = 'reservoir') {
@@ -199,8 +220,10 @@ export async function prepareReservoirLowGpuPrograms(engine, root = engine.root,
     return
   }
   const addVariant = (object, material, planes, clipShadows) => {
-    const key = programVariantKey(object, material, renderScene, planes)
-    if (!warmed.has(key) && !variants.has(key)) variants.set(key, { object, material, planes, clipShadows })
+    const key = programVariantKey(engine, object, material, planes, clipShadows)
+    if (warmed.has(key)) return
+    const cost = programRepresentativeCost(object), current = variants.get(key)
+    if (!current || cost < current.cost) variants.set(key, { object, material, planes, clipShadows, cost })
   }
   root.traverse(object => {
     if (!object.geometry || !object.material || (object.isInstancedMesh && object.count === 0)) return
@@ -260,7 +283,7 @@ export async function prepareReservoirLowGpuPrograms(engine, root = engine.root,
           } catch (error) { recordError(error, variant) }
         }
         warmed.add(variant)
-        engine._recordTiming?.('program-prewarm', { scene: sceneName, variant, renderDurationMs, programs })
+        engine._recordTiming?.('program-prewarm', { scene: sceneName, variant, representativeDrawCount: entry.cost, renderDurationMs, programs })
       } catch (error) { recordError(error, variant) }
       finally {
         object.material = objectMaterial; object.frustumCulled = frustumCulled
@@ -278,15 +301,16 @@ export async function prepareReservoirLowGpuPrograms(engine, root = engine.root,
   diagnostics.prepareCalls = diagnostics.prepareCalls || 0
   engine._recordTiming?.('fix13e-diagnostic', { scene: sceneName, prepareCalls: diagnostics.prepareCalls, inPlaceUpdates: diagnostics.inPlaceUpdates, programVariantCount: diagnostics.programVariantCount, programCount: linked.size, programWarmupMs: diagnostics.programWarmupMs, programWarmupErrors: diagnostics.programWarmupErrors?.length || 0, targetPreserved: renderer.getRenderTarget?.() === target })
 }
-function createSceneLoader(engine, root, tasks, { onProgress, onDone, onError } = {}) {
+function createSceneLoader(engine, root, tasks, { onProgress, onDone, onError, onMounted } = {}) {
   const staged = tasks.map(task => ({ ...task, build: async () => {
     const previous = new Set(root.children), started = performance.now(), pending = task.build(), synchronousMs = performance.now() - started
     const object = await pending
-    engine._recordTiming?.('task-build', { task: task.name || 'unnamed', duration: Math.round(synchronousMs) })
+    engine._recordTiming?.('task-build', { task: task.name || 'unnamed', synchronousMs: Math.round(synchronousMs), elapsedMs: Math.round(performance.now() - started) })
     if (object?.isObject3D && !object.parent && object !== root) root.add(object)
     const additions = root.children.filter(child => !previous.has(child))
     if (object?.isObject3D && object !== root && !additions.includes(object)) additions.push(object)
     if (additions.length) engine._applyMountedState(additions)
+    await onMounted?.(object, additions, task)
     engine.markActive(100)
     return null
   } }))
@@ -372,36 +396,56 @@ export class ReservoirDamWorld {
   }
 
   async build() {
+    const buildStarted = performance.now()
+    this.engine._recordTiming?.('fix13g-reservoir-build-enter', { modelCount: MODEL_IDS.length, lowGpu: this.engine.lowGpu })
     const loaded = []
-    const tasks = [{ name: '水库地形占位', priority: 1, build: async () => {
+    const placeholderTask = { name: '水库首屏占位', priority: 1, build: async () => {
       await yieldLowGpuTask(this.engine)
       if (this.disposed || this.engine.disposed) return null
       const started = performance.now(), placeholder = new THREE.Group()
+      this.engine._recordTiming?.('fix13h-reservoir-placeholder-build-start', { modelCount: MODEL_IDS.slice(0, 2).length })
       for (const id of MODEL_IDS.slice(0, 2)) {
         const model = normalizeLowGpuMaterials(buildFallback(id), this.engine)
         this.modelGroups[id] = model; this.models.push(model); placeholder.add(model)
       }
       this.engine._recordTiming?.('reservoir-placeholder-build', { duration: Math.round(performance.now() - started), models: this.models.length })
+      this.engine._recordTiming?.('fix13h-reservoir-placeholder-build-end', { duration: Math.round(performance.now() - started) })
       return placeholder
-    } }, ...MODEL_IDS.map(id => ({ name: id, priority: 2, build: async () => {
+    } }
+    const modelTasks = MODEL_IDS.map(id => ({ name: id, priority: 2, build: async () => {
       await yieldLowGpuTask(this.engine)
       if (this.disposed || this.engine.disposed) return null
       const path = numberFor(modules, id)
       let instance = null
+      let importMs = 0, modelBuildMs = 0
+      const slices = { count: 0, maxMs: 0 }
+      let mod = null
       if (path) {
-        try {
-          const mod = await modules[path]()
-          if (this.disposed || this.engine.disposed) return null
+        const importStarted = performance.now()
+        this.engine._recordTiming?.('fix13h-model-module-eval-start', { model: id })
+        try { mod = await modules[path]() } catch { mod = null }
+        importMs = performance.now() - importStarted
+        this.engine._recordTiming?.('fix13h-model-module-eval-end', { model: id, duration: Math.round(importMs), loaded: !!mod })
+        if (this.disposed || this.engine.disposed) return null
+      }
+      const geometryStarted = performance.now()
+      this.engine._recordTiming?.('fix13h-model-geometry-build-start', { model: id })
+      try {
+        if (mod) {
           const api = mod.default || mod
-          const buildOptions = { reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu, onBuildSlice: duration => this.engine._recordTiming?.('task-build', { task: id, duration: Math.round(duration) }) }
+          const buildOptions = { reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu, onBuildSlice: duration => { slices.count++; slices.maxMs = Math.max(slices.maxMs, duration) } }
+          const modelStarted = performance.now()
           if (typeof api.build === 'function') instance = await api.build(buildOptions)
           else if (typeof mod.build === 'function') instance = await mod.build(buildOptions)
-          if (!instance?.isObject3D) instance = null
-        } catch {
-          instance = null
+          modelBuildMs = performance.now() - modelStarted
         }
-      }
+        if (!instance?.isObject3D) instance = buildFallback(id)
+      } catch { instance = buildFallback(id) }
+      this.engine._recordTiming?.('fix13h-model-geometry-build-end', { model: id, duration: Math.round(performance.now() - geometryStarted), built: !!instance?.isObject3D })
+      this.engine._recordTiming?.('fix13g-reservoir-model-stage', { model: id, importMs: Math.round(importMs), modelBuildMs: Math.round(modelBuildMs), sliceCount: slices.count, maxSliceMs: Math.round(slices.maxMs) })
+      const normalizeStarted = performance.now()
       const model = normalizeLowGpuMaterials(instance || buildFallback(id), this.engine)
+      this.engine._recordTiming?.('fix13g-reservoir-normalize-stage', { model: id, duration: Math.round(performance.now() - normalizeStarted) })
       if (this.disposed || this.engine.disposed) { releaseModel(model); return null }
       model.name ||= id
       const previous = this.modelGroups[id]
@@ -410,26 +454,60 @@ export class ReservoirDamWorld {
       this.models.push(model)
       loaded.push({ id, fallback: !instance })
       model.userData?.updateState?.(this.state)
+      if (this.engine.lowGpu) model.visible = false
       return model
-    } }))]
-    tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installDischargeSpray(); this.installWeather(); return null } })
-    const onProgress = progress => {
+    } }))
+    const detailTask = { name: '泄洪喷雾、天气与标签', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installDischargeSpray(); this.installWeather(); return null } }
+    const tasks = [placeholderTask, ...modelTasks, detailTask]
+    const onProgress = (progress, start = 0, span = 1) => {
       if (this.disposed) return
-      this.props.onLoadProgress?.(progress)
+      this.props.onLoadProgress?.({ ...progress, pct: start + span * (progress?.pct ?? 0) })
       this.engine.markActive?.()
     }
     if (this.engine.lowGpu) {
-      this.loader = createSceneLoader(this.engine, this.root, tasks, { onProgress, onError: error => this.props.onLoadError?.(error), onDone: () => {
+      const prewarmAdded = async (object, additions, task) => {
+        if (!additions.length || this.disposed || this.engine.disposed) return
+        const started = performance.now()
+        this.engine._recordTiming?.('fix13g-reservoir-prewarm-start', { stage: task?.name || 'detail', objectCount: additions.length })
+        this.engine.pause('reservoir-detail-prewarm')
+        try {
+          for (const addition of additions) {
+            if (this.disposed || this.engine.disposed) break
+            await prepareReservoirLowGpuPrograms(this.engine, addition, this.diagnostics)
+          }
+        } catch (error) { this.engine._recordTiming?.('program-prewarm-error', { scene: 'reservoir', message: String(error?.message || error) }) }
+        finally {
+          if (!this.disposed && !this.engine.disposed) {
+            if (object?.isObject3D) object.visible = true
+            this.engine.resume('reservoir-detail-prewarm')
+            this.engine.markActive(100)
+            this.engine._recordTiming?.('fix13g-reservoir-detail-ready', { stage: task?.name || 'detail', duration: Math.round(performance.now() - started) })
+          }
+        }
+      }
+      this.loader = createSceneLoader(this.engine, this.root, [placeholderTask], { onProgress: progress => onProgress(progress, 0, 0.2), onError: error => this.props.onLoadError?.(error), onDone: () => {
         void (async () => {
           if (this.disposed || this.engine.disposed) return
+          this.engine._recordTiming?.('fix13g-reservoir-prewarm-start', { stage: 'placeholder', objectCount: this.root.children.length })
           try {
             await prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics)
           } catch (error) { this.engine._recordTiming?.('program-prewarm-error', { scene: 'reservoir', message: String(error?.message || error) }) }
-          finally { if (!this.disposed && !this.engine.disposed) { this.root.visible = true; this.engine.resume('reservoir-scene-assembly'); this.engine.markActive(100); this.props.onLoadProgress?.(1) } }
+          finally {
+            if (!this.disposed && !this.engine.disposed) {
+              this.root.visible = true
+              this.engine._startupReady = true
+              this.engine._startupFrameRecorded = false
+              this.engine._recordTiming?.('fix13g-reservoir-before-first-frame', { stage: 'placeholder', objectCount: this.root.children.length, programCount: this.engine.renderer.info?.programs?.length || 0 })
+              this.engine.resume('reservoir-scene-assembly')
+              this.engine.markActive(100)
+              onProgress({ pct: 1 }, 0, 0.2)
+              this.loader = createSceneLoader(this.engine, this.root, [...modelTasks, detailTask], { onProgress: progress => onProgress(progress, 0.2, 0.8), onError: error => this.props.onLoadError?.(error), onMounted: prewarmAdded, onDone: () => { if (!this.disposed && !this.engine.disposed) this.props.onLoadProgress?.(1) } }).start()
+            }
+          }
         })()
       } }).start()
     } else {
-      this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress, onError: error => this.props.onLoadError?.(error) })
+      this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => onProgress(progress), onError: error => this.props.onLoadError?.(error) })
     }
     this.syncState()
     this.installTick()
@@ -437,6 +515,7 @@ export class ReservoirDamWorld {
     this.engine.goView('all', true)
     this.engine.refreshShadow?.()
     this.engine.markActive?.()
+    this.engine._recordTiming?.('fix13g-reservoir-build-return', { duration: Math.round(performance.now() - buildStarted), lowGpu: this.engine.lowGpu })
     return { models: loaded }
   }
 
@@ -515,7 +594,10 @@ export class ReservoirDamWorld {
       inflow: n(reservoir.inflow) * n(this.props.storm?.hydraulics?.hydro?.reservoirInflowMult, 1),
     }
     this.diagnostics.inPlaceUpdates++
-    this.engine._recordTiming?.('fix13d-diagnostic', { scene: 'reservoir', prepareCalls: this.diagnostics.prepareCalls, inPlaceUpdates: this.diagnostics.inPlaceUpdates })
+    if (!this.diagnostics.initialStateRecorded) {
+      this.diagnostics.initialStateRecorded = true
+      this.engine._recordTiming?.('fix13d-diagnostic', { scene: 'reservoir', prepareCalls: this.diagnostics.prepareCalls, inPlaceUpdates: this.diagnostics.inPlaceUpdates })
+    }
     for (const model of this.models) model.userData?.updateState?.(this.state)
     const { name, state: status } = reservoir
     if (this.labelsReady) this.engine.setLabels([
@@ -547,6 +629,8 @@ export class ReservoirDamWorld {
     cancelAnimationFrame(this.startFrame)
     if (this.lowGpuFrame != null) window.clearTimeout(this.lowGpuFrame); this.lowGpuFrame = null
     this.loader?.cancel()
+    this.engine.resume('reservoir-detail-prewarm')
+    this.engine.resume('reservoir-scene-assembly')
     this.engine.setTick(null)
     this.spray?.dispose()
     this.diagnostics.warmupMaterials?.forEach(material => material.dispose())
@@ -572,3 +656,4 @@ export const formatReservoirState = state => ({
   waterColor: rgba(P.clarified || P.effluent || 0x3a8ea6, 0.82),
   accent: C.lineWater,
 })
+recordReservoirModulePhase('fix13h-reservoir-module-eval-end')

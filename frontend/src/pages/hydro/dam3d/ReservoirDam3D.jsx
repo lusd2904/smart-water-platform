@@ -42,9 +42,10 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [loadProgress, setLoadProgress] = useState(0)
   const storm = useStormSim()
   const onEngineReady = useCallback(value => {
-    applyLowGpuRenderBudget(value)
+    value._recordTiming?.('fix13g-reservoir-engine-ready', { lowGpu: value.lowGpu })
     if (value.lowGpu) value.pause('reservoir-scene-assembly')
-    // prepareReservoirLowGpuPrograms(value) runs after the complete world is mounted.
+    applyLowGpuRenderBudget(value)
+    // The world shows and prepares its placeholder before loading detail models.
     if (!value.disposed) setEngine(value)
   }, [])
 
@@ -75,12 +76,17 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   useEffect(() => {
     if (!engine) return undefined
     let alive = true
+    engine._recordTiming?.('fix13g-reservoir-world-effect-enter')
     const world = new ReservoirDamWorld(engine, worldProps)
     worldRef.current = world
     setLoading(true)
     setLoadProgress(0)
     setError('')
-    world.build().then(() => { if (alive) setLoading(false) }).catch(err => {
+    const buildStarted = performance.now()
+    world.build().then(() => {
+      engine._recordTiming?.('fix13g-reservoir-world-build-resolved', { duration: Math.round(performance.now() - buildStarted) })
+      if (alive) setLoading(false)
+    }).catch(err => {
       if (alive) { setLoading(false); setError(err?.message || '场景构建失败') }
     })
     return () => {

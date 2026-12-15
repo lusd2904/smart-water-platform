@@ -15,9 +15,12 @@ export class TwinEngine {
   constructor(hostEl, options = {}) {
     if (!hostEl) throw new Error('TwinEngine requires a host element')
     this.host = hostEl; this.options = { fov: 40, near: 0.5, far: 4000, background: null, clipping: true, shadowRadius: 120, ...options }
+    this._initDebugTimings()
+    this._recordTiming('fix13h-engine-create-start')
     this.disposed = false; this.t = 0; this.tick = null; this.activeUntil = 0; this.animations = []; this.views = {}; this.roofCut = false; this.shellAlpha = 1; this.labelsOn = true; this._clipValues = { x: null, y: null }; this.qualityMode = 'balanced'; this._progressiveLoaders = new Set(); this._pauseReasons = new Set(); this._paused = false; this._frame = null
     const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: !this.options.background, powerPreference: 'high-performance' })
     try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; this.lowGpu = /swiftshader|llvmpipe|software/i.test(name) } catch { this.lowGpu = false }
+    if (this._debugTimings) this._debugTimings.lowGpu = this.lowGpu
     if (this.lowGpu) {
       // SwiftShader stalls on synchronous shader diagnostics after a busy frame.
       // Keep program setup enabled while skipping Three's debug-only status/log queries.
@@ -38,7 +41,6 @@ export class TwinEngine {
     // environment variant stable at null; the existing lights provide fill.
     // Hardware renderers bake before page code can add or warm scene materials.
     this._pendingCompiles = new Set(); this._warmMaterials = new Set(); this._warmCopies = new Map(); this._lowGpuSharedMaterials = new Map(); this._preparedProgramKeys = new Set(); this._lowGpuCompileBusy = false; this._startupReady = false; this._startupFrameRecorded = false; this._lastLowGpuFallbackScanAt = -Infinity; this._lowGpuFallbackDowngradeCounts = new WeakMap(); this._lowGpuFallbackChurnReported = new WeakSet()
-    this._initDebugTimings()
     if (!this.lowGpu) this._createEnvironment()
     this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake); this.controls.addEventListener('start', this._qualityBusy); this.controls.addEventListener('end', this._qualityIdle)
     this.labels = new LabelLayer(); this.labels.el.classList.add('tw3-label-layer'); this.host.append(renderer.domElement, this.labels.el)
@@ -48,7 +50,7 @@ export class TwinEngine {
     if (typeof IntersectionObserver === 'function') { this.pause('offscreen'); this.intersectionObserver = new IntersectionObserver(entries => { const entry = entries[entries.length - 1]; if (entry?.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0) this.resume('offscreen'); else this.pause('offscreen') }); this.intersectionObserver.observe(hostEl) }
     if (document.hidden) this.pause('document-hidden')
     this.resizeObserver = new ResizeObserver(() => { this.resize(); this.markActive() }); this.resizeObserver.observe(hostEl); this.resize()
-    this.setQuality(this.options.quality || 'balanced'); this.markActive(1200); this.options.onReady?.(this)
+    this.setQuality(this.options.quality || 'balanced'); this.markActive(1200); this._recordTiming('fix13h-engine-create-end', { lowGpu: this.lowGpu }); this.options.onReady?.(this)
   }
   _wake = () => this.markActive(1200)
   _qualityBusy = () => { this._controlsMoving = true; if (this.qualityMode === 'balanced') this._setRenderDpr(Math.min(this._devicePixelRatio, 1.15)); this.markActive(1200) }
@@ -60,7 +62,9 @@ export class TwinEngine {
   _initDebugTimings() {
     if (new URLSearchParams(window.location.search).get('debug3d') !== '1') return
     window.__tw3dTimings ||= { engines: [] }
-    this._debugTimings = { startedAt: performance.now(), lowGpu: this.lowGpu, events: [], firstFramePrograms: [], postFirstFramePrograms: [] }
+    const startedAt = performance.now()
+    const pendingStartupEvents = window.__tw3dPendingStartupEvents?.splice(0) || []
+    this._debugTimings = { startedAt, lowGpu: this.lowGpu, events: pendingStartupEvents.map(event => ({ type: event.type, at: Math.round(event.time - startedAt) })), firstFramePrograms: [], postFirstFramePrograms: [] }
     window.__tw3dTimings.engines.push(this._debugTimings)
   }
   _recordTiming(type, details = {}) {
@@ -474,9 +478,14 @@ export class TwinEngine {
       })
       return
     }
-    const programsBefore = this.renderer.info?.programs?.length ?? 0, renderStarted = performance.now()
-    this.renderer.render(this.scene, this.camera)
-    const renderDuration = performance.now() - renderStarted, programsAfter = this.renderer.info?.programs?.length ?? 0
+    const programsBefore = this.renderer.info?.programs?.length ?? 0, isStartupFrame = this._startupReady && !this._startupFrameRecorded, renderStarted = performance.now()
+    if (isStartupFrame) this._recordTiming('fix13h-first-frame-render-start', { programsBefore })
+    let renderDuration, programsAfter
+    try { this.renderer.render(this.scene, this.camera) }
+    finally {
+      renderDuration = performance.now() - renderStarted; programsAfter = this.renderer.info?.programs?.length ?? 0
+      if (isStartupFrame) this._recordTiming('fix13h-first-frame-render-end', { duration: Math.round(renderDuration), programsAfter })
+    }
     if (this._startupReady && !this._startupFrameRecorded) {
       const programInfo = (this.renderer.info?.programs || []).map(program => this._programInfo(program))
       this._startupProgramSnapshot = new Set(this.renderer.info?.programs || []); this._startupFrameAt = performance.now(); this._lateProgramWindowClosed = false
