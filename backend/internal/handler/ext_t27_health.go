@@ -81,6 +81,10 @@ type t27Trust struct {
 }
 
 type t27HealthResult struct {
+	Source        string                 `json:"source"`
+	Summary       map[string]any         `json:"summary"`
+	Checks        []map[string]any       `json:"checks"`
+	Issues        []map[string]any       `json:"issues"`
 	AsOf          time.Time              `json:"asOf"`
 	Topology      map[string]t27Topology `json:"topology"`
 	Sensors       t27Sensors             `json:"sensors"`
@@ -205,16 +209,49 @@ func t27Road(s string) bool {
 }
 
 func (h *H) t27QualityAudit(c *gin.Context) {
-	if _, ok := iotMustScope(c); !ok {
+	sc, ok := iotMustScope(c)
+	if !ok {
 		return
 	}
 	if h == nil || h.DB == nil {
 		resp.Fail(c, http.StatusServiceUnavailable, "体检数据库不可用")
 		return
 	}
+	// Query filters may narrow the authenticated scope, but may never broaden it.
+	if raw := c.Query("plantId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 || !t27HealthHasPlant(sc.PlantIDs, uint(id)) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该厂站")
+			return
+		}
+	}
+	if raw := c.Query("orgId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		var org model.Org
+		if err != nil || id == 0 || sc.Org.ID == 0 || !t27OrgPath(sc.Org.Path) || h.DB.First(&org, uint(id)).Error != nil ||
+			!t27OrgPath(org.Path) || !strings.HasPrefix(org.Path, sc.Org.Path) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+			return
+		}
+	}
+	if raw := c.GetHeader("X-Org-ID"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 || sc.Org.ID == 0 || uint(id) != sc.Org.ID {
+			resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+			return
+		}
+	}
 	r := &t27HealthReader{db: h.DB.WithContext(c.Request.Context()), tables: map[string]bool{}, missing: []string{}}
 	r.scope(mw.Get(c))
-	out := t27HealthResult{AsOf: time.Now(), Topology: map[string]t27Topology{}, Trust: []t27Trust{}, Notes: []string{
+	if raw := c.Query("plantId"); raw != "" {
+		id, _ := strconv.ParseUint(raw, 10, 64) // validated above
+		if !t27HealthHasPlant(r.ids, uint(id)) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该厂站")
+			return
+		}
+		r.ids = []uint{uint(id)}
+	}
+	out := t27HealthResult{Source: "T27业务库实测数据与接入健康状态；模拟器或演示数据无法据此识别为真实现场数据", AsOf: time.Now(), Topology: map[string]t27Topology{}, Trust: []t27Trust{}, Notes: []string{
 		"所有比例单位为%，分母为0时返回0；缺表不建表、不补种子，查询错误返回失败。",
 		"疑似孤立指同厂站管段两端均无其他管段连接；缺失关联含空端点、自环及关联对象缺失，suspected为二者并集，属于筛查线索。",
 		"在线率=online且last_seen在产品最短采集周期的3倍内的设备/设备总数，缺省周期60秒。",
@@ -256,7 +293,26 @@ func (h *H) t27QualityAudit(c *gin.Context) {
 		return
 	}
 	out.MissingTables = r.missing
+	out.Summary = map[string]any{"devices": out.Sensors.Devices, "online": out.Sensors.Online, "assets": len(assets), "measuredAssets": len(measured), "estimatedDemoAssets": len(assets) - len(measured)}
+	out.Checks = []map[string]any{
+		{"name": "sensor_online", "status": "measured", "value": out.Sensors.Online, "total": out.Sensors.Devices, "basis": "设备在线字段及最近上报时间实测"},
+		{"name": "sensor_quality", "status": "measured", "value": out.Sensors.NormalSamples, "total": out.Sensors.LatestSamples, "basis": "最新读数质量码实测；缺失质量码计入unknownSamples"},
+		{"name": "asset_trust", "status": "estimated_or_connected", "value": len(measured), "total": len(assets), "basis": "有效绑定与30分钟内最新正常读数的接入覆盖估算，不代表现场来源真实性"},
+	}
+	out.Issues = []map[string]any{}
+	if len(r.missing) > 0 {
+		out.Issues = append(out.Issues, map[string]any{"code": "missing_tables", "severity": "warning", "tables": r.missing, "message": "依赖表缺失，相关指标可能不完整"})
+	}
 	resp.OK(c, out)
+}
+
+func t27HealthHasPlant(ids []uint, target uint) bool {
+	for _, id := range ids {
+		if id == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *t27HealthReader) topology(assets map[string]t27Asset) (t27Topology, t27Topology) {

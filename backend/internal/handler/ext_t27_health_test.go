@@ -54,11 +54,11 @@ func t27HealthRequest(t *testing.T, db *gorm.DB, ids []uint, path string) (int, 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
-		c.Set("sw.scope", &mw.Scope{PlantIDs: ids, Org: model.Org{Path: path, Type: "group"}})
+		c.Set("sw.scope", &mw.Scope{PlantIDs: ids, Org: model.Org{Base: model.Base{ID: 1}, Path: path, Type: "group"}})
 	})
 	t27HealthRoutes(&H{DB: db}, r.Group("/api"))
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/t27/data/quality-audit?plantId=2&orgPath=/9/", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/t27/data/quality-audit", nil))
 	var body struct {
 		Code int
 		Data t27HealthResult
@@ -187,6 +187,49 @@ func TestT27HealthAuditReadOnly(t *testing.T) {
 	}
 	if got.AsOf.IsZero() || len(got.Notes) < 5 {
 		t.Fatalf("missing basis: %s", raw)
+	}
+	var contract struct {
+		Source  string           `json:"source"`
+		Summary map[string]any   `json:"summary"`
+		Checks  []map[string]any `json:"checks"`
+		Issues  []map[string]any `json:"issues"`
+	}
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil || json.Unmarshal(envelope.Data, &contract) != nil {
+		t.Fatalf("invalid compatibility contract: %s", raw)
+	}
+	if contract.Source == "" || len(contract.Summary) == 0 || len(contract.Checks) == 0 || contract.Issues == nil {
+		t.Fatalf("missing contract fields/source basis: %s", raw)
+	}
+}
+
+func TestT27HealthRejectsForeignScopeFilters(t *testing.T) {
+	db := t27HealthFixture(t)
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct{ name, query, orgHeader string }{
+		{"foreign plant query", "?plantId=2", ""},
+		{"foreign organization query", "?orgId=13", ""},
+		{"foreign organization header", "", "11"},
+		{"malformed plant query", "?plantId=bogus", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			r.Use(func(c *gin.Context) {
+				c.Set("sw.scope", &mw.Scope{PlantIDs: []uint{1}, Org: model.Org{Base: model.Base{ID: 1}, Path: "/1/", Type: "group"}})
+			})
+			t27HealthRoutes(&H{DB: db}, r.Group("/api"))
+			req := httptest.NewRequest(http.MethodGet, "/api/t27/data/quality-audit"+tc.query, nil)
+			if tc.orgHeader != "" {
+				req.Header.Set("X-Org-ID", tc.orgHeader)
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
+				t.Fatalf("expected scope denial, got %d: %s", w.Code, w.Body.String())
+			}
+		})
 	}
 }
 
