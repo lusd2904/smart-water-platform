@@ -32,6 +32,16 @@ const (
 	iotAdapterCheckEvery = 30 * time.Second
 )
 
+// t29i7QualityAlarmLevels is the configurable severity table for bad quality values.
+// The constants are intentionally centralized so deployments can replace the policy
+// without changing the q calculation itself.
+var t29i7QualityAlarmLevels = map[int8]int{
+	iotQRange: 2,
+	iotQFlat:  3,
+	iotQSpike: 2,
+	iotQFault: 1,
+}
+
 // iotPropRule 判定一个属性用的量程和种类。Hi<=Lo 时不判超量程、不判突变。
 type iotPropRule struct {
 	Kind      string
@@ -55,14 +65,15 @@ func iotQKey(code, prop string) string { return code + "\x00" + prop }
 
 // iotTelemetry 一条设备报文。Props 里的 nil 表示该属性缺测。
 type iotTelemetry struct {
-	TS       int64
-	Seq      int64
-	Props    map[string]*float64
-	Maint    bool
-	Fault    bool
-	Backfill bool
-	PtMaint  map[string]bool // 单点维护标记 points[].flag="M"
-	PtFault  map[string]bool // 单点故障标记 points[].flag="F"
+	t29i7Source string
+	TS          int64
+	Seq         int64
+	Props       map[string]*float64
+	Maint       bool
+	Fault       bool
+	Backfill    bool
+	PtMaint     map[string]bool // 单点维护标记 points[].flag="M"
+	PtFault     map[string]bool // 单点故障标记 points[].flag="F"
 }
 
 type iotTelFlags struct {
@@ -90,6 +101,8 @@ func iotParseTelemetry(raw []byte) (iotTelemetry, error) {
 		Points   []iotTelPoint       `json:"points"`
 		Flags    *iotTelFlags        `json:"flags"`
 		Backfill bool                `json:"backfill"`
+		Source   string              `json:"source"`
+		IsDemo   bool                `json:"isDemo"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return iotTelemetry{}, err
@@ -98,7 +111,7 @@ func iotParseTelemetry(raw []byte) (iotTelemetry, error) {
 	if err != nil {
 		return iotTelemetry{}, err
 	}
-	out := iotTelemetry{TS: ts, Seq: body.Seq, Props: body.Props, Backfill: body.Backfill}
+	out := iotTelemetry{TS: ts, Seq: body.Seq, Props: body.Props, Backfill: body.Backfill, t29i7Source: t29i7TelemetrySource(body.Source, body.IsDemo)}
 	if out.Props == nil {
 		out.Props = map[string]*float64{}
 	}

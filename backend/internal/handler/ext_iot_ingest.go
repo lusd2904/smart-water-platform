@@ -11,6 +11,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -47,6 +48,7 @@ type iotDevInfo struct {
 	Code, Product, Protocol, OrgPath string
 	PlantID                          uint
 	Secs                             []int
+	t29i7CreatedAt                   time.Time
 }
 
 type iotBindInfo struct {
@@ -69,16 +71,19 @@ type iotAlarmHit struct {
 }
 
 type iotPend struct {
-	mon, devOK bool
-	monRow     IotMonReading
-	devRow     IotDevReading
-	mets       []iotMetPut
-	code, prop string
-	hour       time.Time
-	q          int8
-	late       bool
-	alarms     []iotAlarmHit
-	plant      uint
+	mon, devOK   bool
+	monRow       IotMonReading
+	devRow       IotDevReading
+	t29i7Latest  []t29i7IotPointLatest
+	t29i7Source  string
+	t29i7Current bool
+	mets         []iotMetPut
+	code, prop   string
+	hour         time.Time
+	q            int8
+	late         bool
+	alarms       []iotAlarmHit
+	plant        uint
 }
 
 type iotMetPut struct {
@@ -158,32 +163,37 @@ type iotAdapterHBRec struct {
 }
 
 type iotIngest struct {
-	mu          sync.Mutex
-	synchronous bool
-	db          *gorm.DB
-	ch          chan iotMsg
-	dev         map[string]*iotDevInfo
-	binds       map[string][]iotBindInfo
-	qst         *iotQState
-	pending     []iotPend
-	stat        map[string]*iotStatAcc
-	met         map[string]*iotMetAcc
-	seen        map[string]int64
-	alarm       map[uint]*iotAlarmMem
-	alarmOpen   map[string]bool
-	live        map[string]iotLive
-	shadow      map[string]string
-	shadowAt    map[string]time.Time
-	adp         map[string]time.Time
-	adpHB       map[string]iotAdapterHBRec
-	adpCheckAt  time.Time
-	expAt       time.Time
-	logAt       time.Time
-	dropN       int64
-	badN        int
-	skipN       int
-	tsw         ts.Writer
-	tsBuf       []ts.Point
+	mu                 sync.Mutex
+	synchronous        bool
+	db                 *gorm.DB
+	ch                 chan iotMsg
+	dev                map[string]*iotDevInfo
+	binds              map[string][]iotBindInfo
+	qst                *iotQState
+	pending            []iotPend
+	stat               map[string]*iotStatAcc
+	met                map[string]*iotMetAcc
+	seen               map[string]int64
+	alarm              map[uint]*iotAlarmMem
+	alarmOpen          map[string]bool
+	live               map[string]iotLive
+	shadow             map[string]string
+	shadowAt           map[string]time.Time
+	adp                map[string]time.Time
+	adpHB              map[string]iotAdapterHBRec
+	t29i7LatestReady   bool
+	t29i7Samples       map[string]t29i7Sample
+	t29i7DeviceSources map[string]string
+	t29i7AlarmLevels   map[string]int
+	t29i7StartedAt     time.Time
+	adpCheckAt         time.Time
+	expAt              time.Time
+	logAt              time.Time
+	dropN              int64
+	badN               int
+	skipN              int
+	tsw                ts.Writer
+	tsBuf              []ts.Point
 }
 
 func iotRun(h *H) {
@@ -260,9 +270,11 @@ func newIotIngest(db *gorm.DB) *iotIngest {
 		stat: map[string]*iotStatAcc{}, met: map[string]*iotMetAcc{},
 		seen: map[string]int64{}, alarm: map[uint]*iotAlarmMem{}, alarmOpen: map[string]bool{},
 		live: map[string]iotLive{}, shadow: map[string]string{}, shadowAt: map[string]time.Time{}, adp: map[string]time.Time{},
-		adpHB: map[string]iotAdapterHBRec{},
+		adpHB:        map[string]iotAdapterHBRec{},
+		t29i7Samples: map[string]t29i7Sample{}, t29i7DeviceSources: map[string]string{}, t29i7AlarmLevels: map[string]int{}, t29i7StartedAt: time.Now(),
 	}
 	if db != nil {
+		g.t29i7LatestReady = db.Migrator().HasTable(&t29i7IotPointLatest{})
 		if err := db.AutoMigrate(&iotMetricHour{}, &iotMetricSample{}); err != nil {
 			log.Printf("[iot] 指标聚合状态表初始化失败: %v", err)
 			return g
@@ -280,6 +292,12 @@ func newIotIngest(db *gorm.DB) *iotIngest {
 		} else {
 			for _, hour := range hours {
 				g.metricAcc(iotMetPut{Plant: hour.PlantID, Code: hour.Code, Hour: hour.Hour, Agg: hour.Agg, Sec: hour.Sec})
+			}
+		}
+		g.t29i7RestoreSamples()
+		if db.Migrator().HasTable(&model.Alarm{}) {
+			if open, err := iotOpenAlarms(db); err == nil {
+				g.alarmOpen = open
 			}
 		}
 	}
@@ -369,6 +387,7 @@ func (g *iotIngest) handleLocked(msg iotMsg) {
 	msgFault := tel.Fault || iotSkewFault(devTS, msg.recv) || iotAnySelfcheckBad(tel.Props)
 	g.noteLive(dev, msg.recv, tel)
 	binds := g.binds[code]
+	persistedDuplicates := g.t29i7PersistedDuplicates(binds, tel, devTS)
 	byProp := map[string][]iotBindInfo{}
 	var order []string
 	for _, b := range binds {
@@ -391,29 +410,61 @@ func (g *iotIngest) handleLocked(msg iotMsg) {
 			val = *ptr
 		}
 		rule := list[0].Rule
-		q := iotJudgeQ(g.qst, iotQKey(code, prop), rule, present, val, msgFault || tel.PtFault[prop], tel.Maint || tel.PtMaint[prop])
-		key := fmt.Sprintf("%s\x00%s\x00%d", code, prop, tel.TS)
-		if !present {
-			if g.dupMem(key, hour) {
-				g.addStat(code, hour, iotTally(1, 1, q, late), 0)
-				continue
-			}
-			g.addStat(code, hour, iotTally(0, 0, q, late), 0)
-			g.hitAlarms(dev, list, 0, q, devTS)
+		rule.SampleSec = t29i7SampleSec(list[0])
+		fault, maint := msgFault || tel.PtFault[prop], tel.Maint || tel.PtMaint[prop]
+		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", code, prop, tel.TS, tel.t29i7Source)
+		if g.dupMem(key, hour) || persistedDuplicates[prop] || (tel.t29i7Source == "mqtt" && g.t29i7IsResend(code, prop, devTS, tel.Seq, rule, present, val, fault, maint)) {
+			g.addStat(code, hour, iotTally(1, 1, iotQOK, late), 0)
 			continue
 		}
-		p := iotPend{code: code, prop: prop, hour: hour, q: q, late: late, plant: dev.PlantID}
+		q, current := g.t29i7JudgeSample(code, prop, devTS, msg.recv, tel.t29i7Source, rule, present, val, fault, maint)
+		if current {
+			sample := g.t29i7Samples[iotQKey(code, prop)]
+			sample.Seq = tel.Seq
+			g.t29i7Samples[iotQKey(code, prop)] = sample
+		}
+		if !present {
+			p := iotPend{code: code, prop: prop, hour: hour, q: q, late: late, plant: dev.PlantID, t29i7Source: tel.t29i7Source, t29i7Current: current}
+			for _, b := range list {
+				if b.Target == "monitor" {
+					p.t29i7Latest = append(p.t29i7Latest, t29i7IotPointLatest{
+						PointID: b.TargetID, PlantID: dev.PlantID, PointCode: t29i7PointCode(b, list, dev.PlantID), IotCode: code, PropCode: prop, SampleSec: t29i7SampleSec(b), Value: nil, Q: q,
+						DevTS: &devTS, RecvTS: msg.recv, Source: tel.t29i7Source,
+					})
+				}
+			}
+			// A null without a monitor destination has no database row to flush.
+			// Preserve immediate received/missing accounting for metric-only batches.
+			if len(p.t29i7Latest) == 0 {
+				g.addStat(code, hour, iotTally(0, 0, q, late), 0)
+				if current {
+					g.t29i7PointReport(code, prop, dev.PlantID, q)
+					for _, b := range list {
+						g.t29i7QualityAlarmEvent(t29i7QualityEvidence(code, prop, b.Target, b.TargetID, b.TargetCode), dev.PlantID, prop, "属性 "+prop, q)
+					}
+				}
+				continue
+			}
+			g.pending = append(g.pending, p)
+			continue
+		}
+		p := iotPend{code: code, prop: prop, hour: hour, q: q, late: late, plant: dev.PlantID, t29i7Source: tel.t29i7Source, t29i7Current: current}
 		for _, b := range list {
 			switch b.Target {
 			case "monitor":
 				p.mon = true
 				p.monRow = IotMonReading{PointID: b.TargetID, TS: devTS, Value: val, Q: q}
-				if b.Limit > 0 {
-					p.alarms = append(p.alarms, iotAlarmHit{
-						Point: b.TargetID, Name: b.PointName, Limit: b.Limit, Value: val,
-						Q: q, At: devTS, Plant: dev.PlantID, Org: dev.OrgPath,
-					})
-				}
+				value := val
+				p.t29i7Latest = append(p.t29i7Latest, t29i7IotPointLatest{
+					PointID: b.TargetID, PlantID: dev.PlantID, PointCode: t29i7PointCode(b, list, dev.PlantID), IotCode: code, PropCode: prop, SampleSec: t29i7SampleSec(b), Value: &value, Q: q,
+					QualityRun: g.t29i7QualityRun(code, prop),
+					DevTS:      &devTS, RecvTS: msg.recv, Source: tel.t29i7Source,
+				})
+				limit := t29i7ResolveAlarmLimit(g.db, code, prop, b.Limit)
+				p.alarms = append(p.alarms, iotAlarmHit{
+					Point: b.TargetID, Name: b.PointName, Limit: limit, Value: val,
+					Q: q, At: devTS, Plant: dev.PlantID, Org: dev.OrgPath,
+				})
 			case "device":
 				if b.TargetCode == "" || len(b.TargetCode) > 16 {
 					continue
@@ -428,15 +479,20 @@ func (g *iotIngest) handleLocked(msg iotMsg) {
 			}
 		}
 		if !p.mon && !p.devOK {
-			if g.dupMem(key, hour) {
-				g.addStat(code, hour, iotTally(1, 1, q, late), 0)
-				continue
-			}
 			g.addStat(code, hour, iotTally(0, 0, q, late), 0)
-			if q == iotQOK {
+			if q == iotQOK && tel.t29i7Source == "mqtt" {
 				for _, m := range p.mets {
 					g.addMetric(m)
 				}
+			}
+			for _, m := range p.mets {
+				if !current || tel.t29i7Source != "mqtt" {
+					continue
+				}
+				g.t29i7QualityAlarmEvent(t29i7QualityEvidence(code, prop, "metric", 0, m.Code), dev.PlantID, m.Code, "指标 "+m.Code, q)
+			}
+			if current {
+				g.t29i7PointReport(code, prop, dev.PlantID, q)
 			}
 			continue
 		}
@@ -455,6 +511,10 @@ func (g *iotIngest) noteLive(dev *iotDevInfo, recv time.Time, tel iotTelemetry) 
 	if recv.Before(g.shadowAt[dev.Code]) {
 		return
 	}
+	if g.t29i7DeviceSources == nil {
+		g.t29i7DeviceSources = map[string]string{}
+	}
+	g.t29i7DeviceSources[dev.Code] = tel.t29i7Source
 	g.live[dev.Code] = iotLive{At: recv, Online: online}
 	if dev.Protocol != "" && dev.PlantID > 0 {
 		key := fmt.Sprintf("%d\x00%s", dev.PlantID, dev.Protocol)
@@ -469,7 +529,8 @@ func (g *iotIngest) noteLive(dev *iotDevInfo, recv time.Time, tel iotTelemetry) 
 		Maint    bool                `json:"maint"`
 		Fault    bool                `json:"fault"`
 		Backfill bool                `json:"backfill"`
-	}{tel.TS, tel.Seq, tel.Props, tel.Maint, tel.Fault, tel.Backfill})
+		Source   string              `json:"source"`
+	}{tel.TS, tel.Seq, tel.Props, tel.Maint, tel.Fault, tel.Backfill, tel.t29i7Source})
 	if err == nil {
 		g.shadow[dev.Code] = string(body)
 		g.shadowAt[dev.Code] = recv
@@ -552,6 +613,7 @@ func (g *iotIngest) flushRows() {
 	var monDup, devDup []bool
 	var merged []*iotMetAcc
 	var metricPoints []model.MetricPoint
+	var latestRows []t29i7IotPointLatest
 	err := g.db.Transaction(func(tx *gorm.DB) (err error) {
 		monDup, err = iotInsertReadings(tx, mons, []string{"point_id", "ts"},
 			func(r IotMonReading) string { return fmt.Sprintf("%d/%d", r.PointID, r.TS.UnixNano()) },
@@ -585,7 +647,13 @@ func (g *iotIngest) flushRows() {
 				}
 				di++
 			}
-			if dups >= raw || p.q != iotQOK {
+			if raw > 0 && dups >= raw {
+				continue
+			}
+			if g.t29i7LatestReady {
+				latestRows = append(latestRows, p.t29i7Latest...)
+			}
+			if p.q != iotQOK || p.t29i7Source != "mqtt" {
 				continue
 			}
 			for _, m := range p.mets {
@@ -620,6 +688,11 @@ func (g *iotIngest) flushRows() {
 			acc.Written = publish
 			merged = append(merged, acc)
 		}
+		if g.t29i7LatestReady {
+			if err := t29i7UpsertLatest(tx, latestRows); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -648,11 +721,24 @@ func (g *iotIngest) flushRows() {
 			di++
 		}
 		g.addStat(p.code, p.hour, iotTally(raw, dups, p.q, p.late), 0)
-		if dups >= raw {
+		if raw > 0 && dups >= raw {
+			continue
+		}
+		if !p.t29i7Current || p.t29i7Source != "mqtt" {
 			continue
 		}
 		for _, a := range p.alarms {
 			g.noteAlarm(a)
+		}
+		for _, latest := range p.t29i7Latest {
+			g.t29i7QualityAlarm(latest, p.q)
+		}
+		g.t29i7PointReport(p.code, p.prop, p.plant, p.q)
+		if len(p.t29i7Latest) == 0 && p.devOK {
+			g.t29i7QualityAlarmEvent(
+				t29i7QualityEvidence(p.code, p.prop, "device", p.devRow.DeviceID, p.devRow.Code),
+				p.plant, p.devRow.Code, fmt.Sprintf("设备 %d 属性 %s", p.devRow.DeviceID, p.prop), p.q,
+			)
 		}
 	}
 	for _, acc := range merged {
@@ -949,7 +1035,15 @@ func (g *iotIngest) flushTS() {
 }
 
 func (g *iotIngest) noteAlarm(a iotAlarmHit) {
-	if a.Point == 0 || a.Limit <= 0 {
+	if a.Point == 0 {
+		return
+	}
+	ev := fmt.Sprintf(`{"pointId":%d}`, a.Point)
+	if a.Limit <= 0 {
+		delete(g.alarm, a.Point)
+		if g.alarmOpen[ev] {
+			g.t29i7CloseAlarm(ev)
+		}
 		return
 	}
 	st := g.alarm[a.Point]
@@ -959,9 +1053,16 @@ func (g *iotIngest) noteAlarm(a iotAlarmHit) {
 	if st != nil && !st.Last.IsZero() && a.At.Sub(st.Last) > iotAlarmGap {
 		st = nil
 	}
-	over := a.Q == iotQOK && a.Value > a.Limit
+	if a.Q != iotQOK {
+		delete(g.alarm, a.Point)
+		return
+	}
+	over := a.Value > a.Limit
 	if !over {
 		delete(g.alarm, a.Point)
+		if g.alarmOpen[ev] {
+			g.t29i7CloseAlarm(ev)
+		}
 		return
 	}
 	if st == nil {
@@ -972,7 +1073,6 @@ func (g *iotIngest) noteAlarm(a iotAlarmHit) {
 	if st.Fired || a.At.Sub(st.Since) < iotAlarmSustain {
 		return
 	}
-	ev := fmt.Sprintf(`{"pointId":%d}`, a.Point)
 	if g.alarmOpen[ev] {
 		st.Fired = true
 		return
@@ -982,7 +1082,7 @@ func (g *iotIngest) noteAlarm(a iotAlarmHit) {
 		name = fmt.Sprintf("#%d", a.Point)
 	}
 	row := model.Alarm{
-		PlantID: a.Plant, OrgPath: a.Org, Level: 2, Category: "工艺", Source: "rule",
+		PlantID: a.Plant, OrgPath: a.Org, Level: t29i7OfflineAlarmLevels["limit"], Category: "工艺", Source: "rule",
 		Title:    iotClip(fmt.Sprintf("监测点超限 %s", name), 80),
 		Content:  fmt.Sprintf("监测点 %d 值 %.4g 超过限值 %.4g，已持续 %d 分钟", a.Point, a.Value, a.Limit, int(iotAlarmSustain/time.Minute)),
 		Evidence: ev, Status: "open",
@@ -993,6 +1093,100 @@ func (g *iotIngest) noteAlarm(a iotAlarmHit) {
 	}
 	st.Fired = true
 	g.alarmOpen[ev] = true
+}
+
+func (g *iotIngest) t29i7QualityAlarm(row t29i7IotPointLatest, q int8) {
+	if g == nil || g.db == nil || row.PointID == 0 {
+		return
+	}
+	evidence := fmt.Sprintf(`{"kind":"iot_quality","pointId":%d}`, row.PointID)
+	name := row.PointCode
+	if name == "" {
+		name = fmt.Sprintf("#%d", row.PointID)
+	}
+	g.t29i7QualityAlarmEvent(evidence, row.PlantID, name, fmt.Sprintf("监测点 %d", row.PointID), q)
+}
+
+func t29i7QualityEvidence(iotCode, propCode, target string, targetID uint, targetCode string) string {
+	evidence, _ := json.Marshal(struct {
+		Kind       string `json:"kind"`
+		IotCode    string `json:"iotCode"`
+		PropCode   string `json:"propCode"`
+		Target     string `json:"target"`
+		TargetID   uint   `json:"targetId"`
+		TargetCode string `json:"targetCode"`
+	}{"iot_quality", iotCode, propCode, target, targetID, targetCode})
+	return string(evidence)
+}
+
+func (g *iotIngest) t29i7QualityAlarmEvent(evidence string, plant uint, name, subject string, q int8) {
+	if g == nil || g.db == nil || evidence == "" {
+		return
+	}
+	if level, ok := t29i7QualityAlarmLevels[q]; ok {
+		g.t29i7OpenAlarm(evidence, plant, "数据质量", level,
+			fmt.Sprintf("采集质量异常 %s", name),
+			fmt.Sprintf("%s质量码 q=%d", subject, q))
+		return
+	}
+	if q == iotQOK {
+		g.t29i7CloseAlarm(evidence)
+	}
+}
+
+func (g *iotIngest) t29i7OpenAlarm(evidence string, plant uint, category string, level int, title, content string) {
+	if evidence == "" || g == nil || g.db == nil {
+		return
+	}
+	if g.alarmOpen == nil {
+		g.alarmOpen = map[string]bool{}
+	}
+	if g.t29i7AlarmLevels == nil {
+		g.t29i7AlarmLevels = map[string]int{}
+	}
+	if g.alarmOpen[evidence] && g.t29i7AlarmLevels[evidence] == level {
+		return
+	}
+	var existing model.Alarm
+	err := g.db.Where("source = ? AND evidence = ? AND status <> ?", "rule", evidence, "closed").First(&existing).Error
+	if err == nil {
+		if existing.Level != level || existing.Content != content {
+			if err := g.db.Model(&existing).Updates(map[string]any{"level": level, "title": iotClip(title, 80), "content": content}).Error; err != nil {
+				log.Printf("[iot] 更新告警等级失败: %v", err)
+				return
+			}
+		}
+		g.alarmOpen[evidence] = true
+		g.t29i7AlarmLevels[evidence] = level
+		return
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Printf("[iot] 查询告警状态: %v", err)
+		return
+	}
+	row := model.Alarm{PlantID: plant, Level: level, Category: category, Source: "rule", Title: iotClip(title, 80), Content: content, Evidence: evidence, Status: "open"}
+	if err := g.db.Create(&row).Error; err != nil {
+		log.Printf("[iot] 告警写入: %v", err)
+		return
+	}
+	g.alarmOpen[evidence] = true
+	g.t29i7AlarmLevels[evidence] = level
+}
+
+func (g *iotIngest) t29i7CloseAlarm(evidence string) {
+	if evidence == "" || g == nil || g.db == nil {
+		return
+	}
+	if !g.alarmOpen[evidence] {
+		return
+	}
+	now := time.Now()
+	if err := g.db.Model(&model.Alarm{}).Where("source = ? AND evidence = ? AND status <> ?", "rule", evidence, "closed").Updates(map[string]any{"status": "closed", "closed_at": now}).Error; err != nil {
+		log.Printf("[iot] 告警恢复: %v", err)
+		return
+	}
+	delete(g.alarmOpen, evidence)
+	delete(g.t29i7AlarmLevels, evidence)
 }
 
 func (g *iotIngest) flushShadow() {
@@ -1179,22 +1373,81 @@ func (g *iotIngest) checkAdapterOffline(now time.Time) {
 	}
 	g.adpCheckAt = now
 	var rows []IotAdapter
-	if err := g.db.Select("id, sample_sec, last_heartbeat_at, last_msg_at, status").Find(&rows).Error; err != nil {
+	if err := g.db.Select("id, name, plant_id, sample_sec, last_heartbeat_at, last_msg_at, status, created_at").Find(&rows).Error; err != nil {
 		log.Printf("[iot] 检查适配器超时: %v", err)
-		return
 	}
 	for _, a := range rows {
-		if a.Status == "offline" {
-			continue
-		}
 		timeout := iotAdapterTimeout(a.SampleSec)
-		expired := (a.LastHeartbeatAt != nil && now.Sub(*a.LastHeartbeatAt) > timeout) ||
-			(a.LastHeartbeatAt == nil && a.LastMsgAt != nil && now.Sub(*a.LastMsgAt) > timeout)
-		if !expired {
+		lastActivity := a.LastHeartbeatAt
+		if a.LastMsgAt != nil && (lastActivity == nil || a.LastMsgAt.After(*lastActivity)) {
+			lastActivity = a.LastMsgAt
+		}
+		if lastActivity == nil {
+			lastActivity = &a.CreatedAt
+		}
+		expired := !lastActivity.IsZero() && now.Sub(*lastActivity) > timeout
+		evidence := fmt.Sprintf(`{"kind":"iot_offline_adapter","adapterId":%d}`, a.ID)
+		if expired {
+			if a.Status != "offline" {
+				if err := g.db.Model(&IotAdapter{}).Where("id = ?", a.ID).Update("status", "offline").Error; err != nil {
+					log.Printf("[iot] 标记适配器离线: %v", err)
+				}
+			}
+			g.t29i7OpenAlarm(evidence, a.PlantID, "设备", t29i7OfflineAlarmLevels["adapter"], "采集适配器离线", fmt.Sprintf("适配器 %s 超过 %d 个采集周期未收到报文", a.Name, iotOfflinePeriods))
+		} else {
+			if a.Status == "offline" {
+				if err := g.db.Model(&IotAdapter{}).Where("id = ?", a.ID).Update("status", "online").Error; err != nil {
+					log.Printf("[iot] 恢复适配器在线状态: %v", err)
+				}
+			}
+			g.t29i7CloseAlarm(evidence)
+		}
+	}
+	g.t29i7CheckDeviceOffline(now)
+	g.t29i7CheckPointMissing(now)
+}
+
+func (g *iotIngest) t29i7CheckDeviceOffline(now time.Time) {
+	var rows []IotDevice
+	if err := g.db.Select("id, iot_code, plant_id, created_at, last_seen, online").Find(&rows).Error; err != nil {
+		log.Printf("[iot] 检查设备超时: %v", err)
+		return
+	}
+	for _, dev := range rows {
+		if source := g.t29i7DeviceSources[dev.IotCode]; source != "" && source != "mqtt" {
 			continue
 		}
-		if err := g.db.Model(&IotAdapter{}).Where("id = ?", a.ID).Update("status", "offline").Error; err != nil {
-			log.Printf("[iot] 标记适配器离线: %v", err)
+		sec := 0
+		if cached := g.dev[dev.IotCode]; cached != nil {
+			for _, v := range cached.Secs {
+				if v > 0 && (sec == 0 || v < sec) {
+					sec = v
+				}
+			}
+		}
+		if sec <= 0 {
+			sec = iotDefaultSampleSec
+		}
+		lastSeen := dev.LastSeen
+		if lastSeen == nil {
+			lastSeen = &dev.CreatedAt
+		}
+		expired := !lastSeen.IsZero() && now.Sub(*lastSeen) > iotDeviceTimeout(sec)
+		evidence := fmt.Sprintf(`{"kind":"iot_offline_device","iotCode":"%s"}`, dev.IotCode)
+		if expired {
+			if dev.Online {
+				if err := g.db.Model(&IotDevice{}).Where("id = ?", dev.ID).Update("online", false).Error; err != nil {
+					log.Printf("[iot] 标记设备离线: %v", err)
+				}
+			}
+			g.t29i7OpenAlarm(evidence, dev.PlantID, "设备", t29i7OfflineAlarmLevels["device"], "物联网设备离线", fmt.Sprintf("设备 %s 超过 %d 个采集周期未收到报文", dev.IotCode, iotOfflinePeriods))
+		} else {
+			if !dev.Online {
+				if err := g.db.Model(&IotDevice{}).Where("id = ?", dev.ID).Update("online", true).Error; err != nil {
+					log.Printf("[iot] 恢复设备在线状态: %v", err)
+				}
+			}
+			g.t29i7CloseAlarm(evidence)
 		}
 	}
 }
@@ -1251,6 +1504,8 @@ func (g *iotIngest) reload() error {
 	g.dev = dev
 	g.binds = binds
 	g.alarmOpen = open
+	clear(g.t29i7AlarmLevels)
+	g.t29i7RestoreSamples()
 	for point, st := range g.alarm {
 		if st == nil || !st.Fired {
 			continue
@@ -1292,14 +1547,14 @@ func iotLoadCache(db *gorm.DB) (map[string]*iotDevInfo, map[string][]iotBindInfo
 		orgPath[o.ID] = o.Path
 	}
 	var devs []IotDevice
-	if err := db.Select("iot_code", "product_key", "plant_id").Find(&devs).Error; err != nil {
+	if err := db.Select("iot_code", "product_key", "plant_id", "created_at").Find(&devs).Error; err != nil {
 		return nil, nil, nil, fmt.Errorf("读设备: %w", err)
 	}
 	out := map[string]*iotDevInfo{}
 	for _, d := range devs {
 		out[d.IotCode] = &iotDevInfo{
 			Code: d.IotCode, Product: d.ProductKey, Protocol: proto[d.ProductKey],
-			PlantID: d.PlantID, OrgPath: orgPath[d.PlantID],
+			PlantID: d.PlantID, OrgPath: orgPath[d.PlantID], t29i7CreatedAt: d.CreatedAt,
 		}
 	}
 	var pts []model.MonitorPoint
@@ -1329,11 +1584,19 @@ func iotLoadCache(db *gorm.DB) (map[string]*iotDevInfo, map[string][]iotBindInfo
 		} else {
 			info.SampleSec = 60
 		}
+		device := out[b.IotCode]
+		if device == nil || device.Product != b.ProductKey {
+			continue
+		}
 		if b.Target == "monitor" {
-			if p, ok := pt[b.TargetID]; ok {
-				info.Limit = p.Limit
-				info.PointName = p.Name
+			p, ok := pt[b.TargetID]
+			if !ok || p.PlantID != device.PlantID || p.Code != b.TargetCode {
+				continue
 			}
+			info.Limit, info.PointName = p.Limit, p.Name
+		}
+		if b.Target == "metric" && b.TargetID != device.PlantID {
+			continue
 		}
 		binds[b.IotCode] = append(binds[b.IotCode], info)
 		if secSeen[b.IotCode] == nil {
@@ -1369,9 +1632,7 @@ func iotOpenAlarms(db *gorm.DB) (map[string]bool, error) {
 	}
 	open := map[string]bool{}
 	for _, e := range evs {
-		if strings.HasPrefix(e, `{"pointId":`) {
-			open[e] = true
-		}
+		open[e] = true
 	}
 	return open, nil
 }
