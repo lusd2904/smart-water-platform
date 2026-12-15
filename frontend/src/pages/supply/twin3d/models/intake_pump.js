@@ -56,6 +56,12 @@ export function build(opts = {}) {
   for (const z of [-5.85, 5.85]) pb.box(10.7, 2.35, 0.35, -5.25, 0.55, z, M.concrete)
   pb.box(0.35, 2.35, 11.7, -10.45, 0.55, 0, M.concrete)
   for (const z of [-1.95, 1.95]) pb.box(5.0, 2.0, 0.18, -7.85, 0.55, z, M.concrete)
+  // Stainless access grating and guard rails protect the open wet-well bays.
+  for (const z of [-5.25, 5.25]) {
+    pb.boxC(10.2, 0.1, 1.05, -5.3, 2.52, z, M.grating)
+    rail(pb, [-10.15, z - 0.45], [-0.5, z - 0.45], 2.57)
+    rail(pb, [-10.15, z + 0.45], [-0.5, z + 0.45], 2.57)
+  }
   // 倾斜细格栅、各渠检修桥和栅渣提升箱。
   for (const z of [-3.9, 0, 3.9]) {
     for (const dz of [-1.55, 1.55]) pipe(pb, [[-8.9, 0.65, z + dz], [-7.9, 3.15, z + dz]], 0.065, M.steel)
@@ -77,11 +83,12 @@ export function build(opts = {}) {
     for (const y of [4.2, 5.8, 7.1]) pb.boxC(13.8, 0.07, 0.11, 3.5, y, z, steelBlue)
     // Tight standing seams make the insulated metal cladding read at facility scale.
     for (let x = -3.15; x <= 10.2; x += 0.42) pb.boxC(0.035, 2.55, 0.045, x, 4.05, z + Math.sign(z) * 0.035, steelBlue)
-    // Protected high-level louver banks for the pump hall.
-    for (let x = -2.8; x <= 9.6; x += 0.78) {
-      pb.boxC(0.52, 0.7, 0.08, x, 6.45, z + Math.sign(z) * 0.08, M.darkGray)
-      for (let j = 0; j < 5; j++) pb.boxC(0.46, 0.035, 0.1, x, 6.2 + j * 0.12, z + Math.sign(z) * 0.13, M.chrome)
+    // High-side clerestory glazing sits above the insulated wall panels.
+    for (let x = -2.9; x <= 9.4; x += 1.55) {
+      pb.boxC(1.34, 0.66, 0.035, x, 6.4, z + Math.sign(z) * 0.045, M.glass)
+      for (const dx of [-0.7, 0.7]) pb.boxC(0.045, 0.78, 0.08, x + dx, 6.4, z + Math.sign(z) * 0.08, steelBlue)
     }
+    for (const y of [6.02, 6.78]) pb.boxC(13.5, 0.055, 0.08, 3.4, y, z + Math.sign(z) * 0.08, steelBlue)
   }
   // Weather canopy and a clearly marked personnel door on the operating side.
   pb.boxC(2.7, 0.16, 1.2, 8.7, 4.0, 6.85, steelBlue, -0.08)
@@ -119,12 +126,22 @@ export function build(opts = {}) {
   cp.add(new THREE.TorusGeometry(0.14, 0.035, 8, 20, Math.PI * 1.65), M.chrome, -1.8, 5.55, 0)
   cp.build(crane); group.add(crane)
   equip.push({ key: 'intake-crane', category: '起重设备', name: crane.name, object: crane })
+  // The overhead service beam carries a compact electric trolley and cable festoon.
+  const hoist = new THREE.Group(); hoist.name = '电动葫芦与检修吊梁'
+  const hp = new PartBuilder()
+  hp.boxC(0.92, 0.35, 0.72, -1.8, 6.98, 0, M.motorBlue)
+  for (const z of [-0.28, 0.28]) hp.cyl(0.13, 0.16, -1.8, 6.79, z, M.rubber, 12, Math.PI / 2)
+  hp.cyl(0.18, 0.3, -1.8, 6.68, 0, M.darkGray, 16)
+  pipe(hp, [[-1.8, 6.55, 0], [-1.8, 5.8, 0]], 0.018, M.chrome)
+  hp.build(hoist); crane.add(hoist)
   // 共用出水母管沿泵列汇集，再折向 +X 配水端。
   pipe(pb, [[4.7, 4.0, -4.1], [4.7, 4.0, 4.1], [10.5, 4.0, 4.1]], 0.31, M.pipeBlue)
   for (const z of [-3.5, 0, 3.5]) {
     const i = pumps.length, pump = new THREE.Group(); pump.position.set(-1.8, 0, z); pump.name = (i + 1) + '#立式长轴取水泵'
     const pp = new PartBuilder()
     pp.box(1.65, 0.22, 1.65, 0, 3.15, 0, M.darkGray)
+    // Twin channels and anchor plates make the vertical-pump stool legible.
+    for (const x of [-0.57, 0.57]) { pp.boxC(0.14, 0.52, 0.18, x, 3.48, 0, M.steel); pp.boxC(0.3, 0.08, 0.34, x, 3.18, 0, M.chrome) }
     pp.cyl(0.44, 0.28, 0, 3.52, 0, M.motorBlue, 24)
     pp.cyl(0.1, 3.25, 0, 2.42, 0, M.chrome, 16)
     pp.cyl(0.34, 0.48, 0, 1.05, 0, M.motorBlue, 24)

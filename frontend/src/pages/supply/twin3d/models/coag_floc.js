@@ -17,9 +17,9 @@ function pipe(pb, a, b, r, mat) {
   pb.add(new THREE.CylinderGeometry(r, r, length, 10), mat, mid.x, mid.y, mid.z, e.x, e.y, e.z)
 }
 function rail(pb, x0, z0, x1, z1, y) {
-  for (const dy of [0.5, 1]) pipe(pb, [x0, y + dy, z0], [x1, y + dy, z1], 0.025, M.railing)
+  for (const dy of [0.5, 1]) pipe(pb, [x0, y + dy, z0], [x1, y + dy, z1], 0.025, M.yellow)
   const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 1.5)
-  for (let i = 0; i <= n; i++) pb.box(0.045, 1, 0.045, x0 + (x1 - x0) * i / n, y, z0 + (z1 - z0) * i / n, M.railing)
+  for (let i = 0; i <= n; i++) pb.box(0.045, 1, 0.045, x0 + (x1 - x0) * i / n, y, z0 + (z1 - z0) * i / n, M.yellow)
 }
 function bridge(pb, x) {
   for (const dx of [-0.42, 0.42]) { pb.box(0.09, 0.18, 12.1, x + dx, 4.55, 0, M.steel); rail(pb, x + dx, -5.55, x + dx, 5.55, 4.78) }
@@ -52,17 +52,20 @@ export function build(opts = {}) {
     pb.box(0.4, 0.12, 12.4, bounds[i], H, 0, M.concreteLight)
     for (let k = 0; k < 14; k++) pb.box(0.06, 2.6, 0.05, bounds[i], 1.1, (i % 2 ? 4.45 : -6.0) + k * 0.11, M.steel)
   }
-  // 三级折板/网格：各段两个折板屏，折线面板由逐片交错折角组成。
+  // Full-length zig-zag plate packs sit in stainless compression frames.
   for (let cell = 1; cell < 4; cell++) {
     const xc = (bounds[cell] + bounds[cell + 1]) / 2
     for (const side of [-1, 1]) {
       const x = xc + side * 2.15
-      for (let k = 0; k < 12; k++) {
-        const z = -5.35 + k * 0.9
-        pb.boxC(0.045, 2.55, 0.95, x + (k % 2) * 0.2, 2.65, z, plate, 0, k % 2 ? 0.25 : -0.25)
-        for (let n = 0; n < 3; n++) pb.boxC(0.045, 2.6, 0.025, x - 0.16, 2.65, z - 0.3 + n * 0.3, M.steel)
-      }
-      for (const z of [-5.8, 5.8]) pb.box(0.12, 3.5, 0.12, x, 0.55, z, M.steel)
+      const profile = new THREE.Shape(); profile.moveTo(-0.35, 1.28)
+      for (let fold = 0; fold <= 8; fold++) profile.lineTo(fold % 2 ? 0.35 : -0.35, 1.28 + fold * 0.34)
+      profile.lineTo(-0.35, 4.0); profile.closePath()
+      const panelGeo = new THREE.ExtrudeGeometry(profile, { depth: 10.45, bevelEnabled: false, steps: 1 })
+      panelGeo.translate(x, 0, -5.225)
+      pb.add(panelGeo, plate, 0, 0, 0)
+      // Top and bottom clamp channels with end posts.
+      for (const y of [1.2, 4.08]) pb.boxC(0.16, 0.12, 10.7, x, y, 0, M.chrome)
+      for (const z of [-5.35, 5.35]) pb.boxC(0.15, 3.05, 0.15, x, 2.65, z, M.chrome)
     }
   }
   // 明确可通行的 +Z 格栅走道、-Z 连廊以及四座搅拌桥。
@@ -73,6 +76,20 @@ export function build(opts = {}) {
   }
   const centers = bounds.slice(0, -1).map((x, i) => (x + bounds[i + 1]) / 2)
   centers.forEach(x => bridge(pb, x))
+  // A steep galvanized access stair climbs from the plant apron to the service walk.
+  for (let step = 0; step < 12; step++) {
+    const x = -12.2 + step * 0.34, y = 0.42 + step * 0.34
+    pb.boxC(0.38, 0.08, 1.15, x, y, 6.05, M.grating)
+    pipe(pb, [[x - 0.14, y + 0.08, 5.48], [x + 0.2, y + 0.42, 5.48]], 0.035, M.steel)
+    pipe(pb, [[x - 0.14, y + 0.08, 6.62], [x + 0.2, y + 0.42, 6.62]], 0.035, M.steel)
+  }
+  for (const z of [5.46, 6.64]) {
+    pipe(pb, [[-12.3, 1.48, z], [-8.55, 5.18, z]], 0.035, M.yellow)
+    for (let step = 0; step < 12; step += 3) {
+      const x = -12.2 + step * 0.34, y = 0.42 + step * 0.34
+      pipe(pb, [[x, y + 0.08, z], [x, y + 1.0, z]], 0.03, M.yellow)
+    }
+  }
   // 搅拌机机架、电机散热片为静态；传动轴与两层桨叶独立旋转。
   centers.forEach((x, i) => {
     const unit = new THREE.Group(); unit.position.x = x; unit.name = i ? i + '#渐减速絮凝搅拌机' : '快速机械混合搅拌机'

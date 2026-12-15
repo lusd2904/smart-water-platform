@@ -37,7 +37,7 @@ function cutaway() {
 }
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
-  const pb = new PartBuilder(), mediaPB = new PartBuilder(), equip = [], media = new THREE.Group(); media.name = '60°蜂窝斜管填料组'
+  const pb = new PartBuilder(), equip = [], media = new THREE.Group(); media.name = '60°蜂窝斜管填料组'
   const steelBlue = M.steel.clone(); steelBlue.color.setHex(P.steelBlue)
   const sludge = M.sludge.clone(); sludge.color.setHex(P.sludgeCake)
   const floor = 0.35, WL = 4.75
@@ -52,18 +52,21 @@ export function build(opts = {}) {
   }
   pb.box(3.2, 0.22, 14.5, -15.6, 5.12, 0, M.steel)
   for (let z = -6.9; z < 7; z += 0.5) pb.box(0.055, 0.1, 0.035, -15.6, 5.3, z, M.chrome)
-  // 六列有支承框、交错60°斜板和蜂窝截面纹理的填料模块。
-  const mediaMat = M.steel.clone(); mediaMat.map = trellisTexture(); mediaMat.color.setHex(P.white); mediaMat.side = THREE.DoubleSide
-  const edgeMat = steelBlue
+  // Repeated inclined tube walls are instanced into six supported media banks.
+  const mediaMat = new THREE.MeshStandardMaterial({ color: '#b8c9d6', roughness: 0.55, metalness: 0.22, side: THREE.DoubleSide })
+  const wallGeo = new THREE.BoxGeometry(0.045, 1.15, 0.045), dummy = new THREE.Object3D()
   for (let bank = 0; bank < 6; bank++) {
     const x = -9.9 + bank * 3.15
     pb.boxC(2.95, 0.1, 13.8, x, 3.82, 0, M.steel)
-    for (let z = -6.65; z <= 6.65; z += 0.32) {
-      const a = new THREE.BoxGeometry(2.85, 0.04, 0.075); a.translate(0, 0, z); a.rotateY(Math.PI / 3)
-      mediaPB.add(a, mediaMat, x, 4.13, 0)
-      const b = new THREE.BoxGeometry(2.85, 0.04, 0.075); b.translate(0, 0, z); b.rotateY(-Math.PI / 3)
-      mediaPB.add(b, edgeMat, x, 4.13, 0)
+    const walls = new THREE.InstancedMesh(wallGeo, mediaMat, 2 * 6 * 14)
+    let instance = 0
+    for (const sign of [-1, 1]) for (let row = 0; row < 6; row++) for (let col = 0; col < 14; col++) {
+      const z = -6.2 + col * 0.95 + (row % 2) * 0.12
+      dummy.position.set(x + (row - 2.5) * 0.45, 4.2 + sign * (row - 2.5) * 0.13, z)
+      dummy.rotation.set(0, 0, sign * Math.PI / 3)
+      dummy.updateMatrix(); walls.setMatrixAt(instance++, dummy.matrix)
     }
+    walls.instanceMatrix.needsUpdate = true; walls.computeBoundingSphere(); walls.name = '60度交错斜管壁组'; media.add(walls)
     for (const z of [-6.8, -3.4, 0, 3.4, 6.8]) pb.boxC(0.12, 0.55, 0.12, x, 4.18, z, M.steel)
   }
   // 池底泥斗、落泥孔和沿池长布置的吸泥总管。
@@ -89,6 +92,18 @@ export function build(opts = {}) {
       const shape = new THREE.Shape(); shape.moveTo(-0.12, 0.11); shape.lineTo(0.12, 0.11); shape.lineTo(0, -0.12); shape.closePath()
       teeth.add(new THREE.ShapeGeometry(shape), weir, x, 5.51, z - 0.22, -Math.PI / 2, 0, 0)
     }
+  }
+  // Collection slots discharge to valved sludge lines in a recessed end chamber.
+  for (const z of [-6.5, -4.35, -2.15, 0, 2.15, 4.35, 6.5]) {
+    pipe(pb, [[17.1, 4.95, z], [17.72, 4.95, z]], 0.075, M.chrome)
+    pb.cyl(0.15, 0.08, 17.36, 4.95, z, M.steel, 12, 0, 0, Math.PI / 2)
+  }
+  pb.boxC(0.9, 0.32, 1.35, 17.1, 0.65, -6.8, M.concreteDark)
+  pb.boxC(0.72, 0.06, 1.15, 17.1, 0.84, -6.8, M.concreteLight)
+  for (const z of [-7.18, -6.42]) {
+    pb.cyl(0.17, 0.24, 17.1, 0.47, z, M.pipeBrown, 12)
+    pb.cyl(0.11, 0.28, 17.1, 0.78, z, M.motorBlue, 12)
+    pb.boxC(0.34, 0.1, 0.1, 17.1, 0.95, z, M.chrome)
   }
   // 导轨、端梁、箱形桁架、刮板、传动轮和吸泥虹吸管作为一组行车往复。
   for (const z of [-7.15, 7.15]) { pb.boxC(34.6, 0.2, 0.27, 0, 5.82, z, steelBlue); pb.boxC(34.5, 0.08, 0.4, 0, 5.96, z, M.chrome) }
@@ -130,7 +145,7 @@ export function build(opts = {}) {
     const mat = new THREE.MeshStandardMaterial({ color, map, roughness: 0.12, metalness: 0.08, transparent: true, opacity: 0.78, emissive: color, emissiveIntensity: 0.035, depthWrite: false })
     const water = new THREE.Mesh(new THREE.PlaneGeometry(w, 14.6, 16, 8), mat); water.rotation.x = -Math.PI / 2; water.position.set(x, WL, 0); water.renderOrder = 1; group.add(water); waters.push(water)
   }
-  mediaPB.build(media); group.add(media); pb.build(group); teeth.build(group); group.add(cutaway())
+  group.add(media); pb.build(group); teeth.build(group); group.add(cutaway())
   const ring = statusRing(35.5, 15.5); group.add(ring)
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1.0, 0)
