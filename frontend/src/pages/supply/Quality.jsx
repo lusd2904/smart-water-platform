@@ -151,6 +151,7 @@ export default function Quality() {
   const rc = k.rate != null ? supRateColor(k.rate) : undefined
 
   return <div className="sup-ce">
+    <div style={{ position: 'absolute', top: 74, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag></div>
     <EightMapsBar active="quality" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>点位</span>
       <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />

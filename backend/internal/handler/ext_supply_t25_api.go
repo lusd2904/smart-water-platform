@@ -17,6 +17,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func supAuditDataMeta(product, note string) gin.H {
+	meta := supDataMeta(product, note)
+	meta["demo"] = true
+	meta["caliber"] = "演示口径/非考核"
+	return meta
+}
+
 func supParsePath(raw string) [][2]float64 {
 	var pts [][2]float64
 	_ = json.Unmarshal([]byte(raw), &pts)
@@ -188,7 +195,7 @@ func (h *H) supT25Overview(c *gin.Context) {
 		},
 		"iotRates": h.supIotRates(c),
 		"caliber":  "CJJ 92-2016（漏损评定）；分项电耗=取水/送水/二供各自电量÷各自水量（kWh/m³）",
-		"dataMeta": supDataMeta("supply_energy", "取水/送水/二供分项电耗当前读 ext 种子，第0批合入后切分项电表"),
+		"dataMeta": supAuditDataMeta("supply_energy", "取水/送水/二供分项电耗当前读 ext 种子，第0批合入后切分项电表"),
 	})
 }
 
@@ -308,7 +315,7 @@ func (h *H) supT25RawWater(c *gin.Context) {
 		"rawPipes": pipeOut,
 		"plants":   plantOut,
 		"caliber":  "S01 取水许可按年累计取水量/年许可指标统计；X43 在线四项为浊度/余氯/pH/水温",
-		"dataMeta": supDataMeta("supply_source", "水源在线四项与原水泵站实时量当前读 ext 种子，第0批接入后切换"),
+		"dataMeta": supAuditDataMeta("supply_source", "水源在线四项与原水泵站实时量当前读 ext 种子，第0批接入后切换"),
 	})
 }
 
@@ -328,7 +335,7 @@ func (h *H) supT25SourceSeries(c *gin.Context) {
 		turb, cl, ph, temp, lv := supT25SourceLive(s, pm, t)
 		rows = append(rows, gin.H{"ts": t.UnixMilli(), "turb": turb, "cl": cl, "ph": ph, "temp": temp, "level": lv})
 	}
-	resp.OK(c, gin.H{"source": s, "permit": pm, "series": rows, "dataMeta": supDataMeta("supply_source", "")})
+	resp.OK(c, gin.H{"source": s, "permit": pm, "series": rows, "dataMeta": supAuditDataMeta("supply_source", "")})
 }
 
 // 4. GET /supply/t25/plants/:id/process：S02 水厂工艺过程 + S03/X44 GB 5749 出厂全项
@@ -382,15 +389,17 @@ func (h *H) supT25PlantProcess(c *gin.Context) {
 		"series": series,
 		"gb5749": gin.H{
 			"total":       len(labs),
+			"testedCount": len(labs),
+			"hasLabData":  len(labs) > 0,
 			"pass":        passN,
 			"fail":        failN,
-			"allPass":     failN == 0 && isGb5749FactoryPass(outCl, contactMin, outTurb, outPH),
+			"allPass":     len(labs) > 0 && failN == 0 && isGb5749FactoryPass(outCl, contactMin, outTurb, outPH),
 			"failedItems": failed,
 			"contactMin":  contactMin,
 			"items":       labs,
 			"standard":    "GB 5749-2022《生活饮用水卫生标准》表1及表4（游离氯接触 ≥30 min 且出厂 ≥0.3 mg/L）",
 		},
-		"dataMeta": supDataMeta("supply_plant", "水厂过程测点与化验全项当前读 ext 种子，第0批合入后切 supply_* 实时点"),
+		"dataMeta": supAuditDataMeta("supply_plant", "水厂过程测点与化验全项当前读 ext 种子，第0批合入后切 supply_* 实时点"),
 	})
 }
 
@@ -495,7 +504,7 @@ func (h *H) supT25LeakCjj92(c *gin.Context) {
 		"zoneTree":  trees,
 		"zoneStats": gin.H{"lv2Total": lv2Total, "lv2Over200": lv2Over200, "lv2Rule": "二级骨干分区平均供水宜小于 200 m³/h"},
 		"caliber":   "CJJ 92-2016：RWL=(供水总量−注册用水)/供水总量，RBL=RWL−修正值（一级≤10%，二级≤12%）；产销差≠漏损率",
-		"dataMeta":  supDataMeta("supply_dma", "DMA 流量/压力/噪声监测当前读 ext 种子，第0批合入后切入"),
+		"dataMeta":  supAuditDataMeta("supply_dma", "DMA 流量/压力/噪声监测当前读 ext 种子，第0批合入后切入"),
 	})
 }
 
@@ -604,7 +613,7 @@ func (h *H) supT25Network(c *gin.Context) {
 		"qualityPoints": qpOut,
 		"pressZones":    pressZones,
 		"caliber":       fmt.Sprintf("服务压力合格下限 %.2f MPa（演示口径）；大口径流量压力点覆盖 DN500 及以上主干管", supPressMin),
-		"dataMeta":      supDataMeta("supply_network", "管网阀门拓扑与大口径压力流量点当前读 ext 种子，第0批切入"),
+		"dataMeta":      supAuditDataMeta("supply_network", "管网阀门拓扑与大口径压力流量点当前读 ext 种子，第0批切入"),
 	})
 }
 
@@ -790,7 +799,7 @@ func (h *H) supT25SecondaryTanks(c *gin.Context) {
 		},
 		"tanks":    items,
 		"caliber":  "清洗周期按 180 天计，剩余 ≤30 天标临期、<0 天标逾期；水箱水质按余氯≥0.05 mg/L、浊度≤1.0 NTU 判定",
-		"dataMeta": supDataMeta("supply_secondary", "水箱余氯/浊度/液位及清洗台账当前读 ext 种子，第0批合入后切入"),
+		"dataMeta": supAuditDataMeta("supply_secondary", "水箱余氯/浊度/液位及清洗台账当前读 ext 种子，第0批合入后切入"),
 	})
 }
 
@@ -872,7 +881,7 @@ func (h *H) supT25QualityClosure(c *gin.Context) {
 		"closures": cls,
 		"labItems": labSummary,
 		"caliber":  "S08 末梢游离氯 ≥0.05 mg/L（GB 5749-2022 表4），复测闭环时长=发现至复测合格耗时；出厂全项按 GB 5749-2022 表1/表4 判定",
-		"dataMeta": supDataMeta("supply_quality", "出厂化验与末梢闭环当前读 ext 种子，第0批合入后在线指标切换"),
+		"dataMeta": supAuditDataMeta("supply_quality", "出厂化验与末梢闭环当前读 ext 种子，第0批合入后在线指标切换"),
 	})
 }
 
@@ -1003,7 +1012,7 @@ func (h *H) supT25DispatchEnhanced(c *gin.Context) {
 		},
 		"rawModes": rawModes,
 		"caliber":  "S09 需水误差 MAPE=|(预测−实际)/实际|×100%；X49 仅做只读方案对比与草稿生成，不直接写 PLC",
-		"dataMeta": supDataMeta("supply_dispatch", "调度模拟基于现有 DMA/水厂模型，第0批接入后自动切实时测点"),
+		"dataMeta": supAuditDataMeta("supply_dispatch", "调度模拟基于现有 DMA/水厂模型，第0批接入后自动切实时测点"),
 	})
 }
 

@@ -3,7 +3,7 @@ import P5BPanel from '../drainage/P5BPanel'
 // S04 CJJ 92(RWL/RBL/四项修正/一级10%二级12%) + S05 MNF扣除合法用水 + S11/X03 水平衡瀑布图 +
 // X45 五级分区(二级宜<200m³/h) + S06 压力分区与爆管关阀只读分析 + X48 大口径流量压力监测
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Chart, DataTable, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink, HudStage } from '../../components/hud'
 import {
@@ -49,7 +49,9 @@ const pathMidpoint = path => {
 }
 
 export default function Leak() {
-  const { search } = useLocation()
+  const location = useLocation()
+  const { search } = location
+  const navigate = useNavigate()
   const initView = new URLSearchParams(search).get('view') === 'network' ? 'network' : 'cjj92'
   const [ver, setVer] = useState(0)
   const [view, setView] = useState(initView) // cjj92 | network
@@ -86,6 +88,18 @@ export default function Leak() {
   const [toast, say] = useSupToast()
 
   const cur = cjjDmas.find(x => x.id === sel) || cjjDmas[0] || legDmas[0]
+  const [deepLink, setDeepLink] = useState(null)
+  useEffect(() => {
+    const params = new URLSearchParams(search)
+    const dmaId = params.get('dmaId'), pipeId = params.get('pipeId'), id = dmaId || pipeId
+    if (!id) { setDeepLink(null); return }
+    const entity = dmaId ? cjjDmas.find(x => String(x.id) === dmaId) : (nd?.pipes || []).find(x => String(x.id) === pipeId)
+    if (!entity) return
+    setDeepLink({ key: dmaId ? 'dmaId' : 'pipeId', name: entity.name || entity.code || id })
+    if (dmaId) { setSel(entity.id); setPop(true); setProfileTarget({ dmaId: entity.id, name: entity.name }) }
+    else { setPipeSel(entity.id); setProfileTarget({ pipeId: entity.id, name: entity.name }); setView('network') }
+  }, [search, cjjDmas, nd?.pipes])
+  const clearDeepLink = () => { navigate(location.pathname, { replace: true }); setDeepLink(null); setSel(null); setPipeSel(null); setProfileTarget(null); setPop(false) }
   const dmaPipes = useMemo(() => {
     const pipes = nd?.pipes || EMPTY_PIPE_LIST
     const local = pipes.filter(p => String(p.dmaId) === String(cur?.id))
@@ -279,7 +293,9 @@ export default function Leak() {
   </>
 
   const stageChildren = <>
+    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed / 模型估算 · 演示口径 · 非考核</HudTag></div>
     <P5BPanel domain="supply" topic="leak" title="管龄材质 · 水泵健康" />
+    {deepLink && <SupFloat pos="tl" style={{ top: 118 }}><HudTag c="cyan">筛选：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除筛选"> ×</button></HudTag></SupFloat>}
     {toast}
     <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage
       extra={<><SupSeg value={scene} onChange={setScene} options={[['gis', 'GIS 地图'], ['dma3d', 'DMA 水力 3D']]} /><SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} /></>} />

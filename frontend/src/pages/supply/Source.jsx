@@ -190,6 +190,7 @@ function RawWaterView({ onSwitch }) {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 在线四项演示口径 · 非考核</HudTag></div>
     <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" />
     <EightMapsBar active="raw" stage extra={<SupSeg value="raw" onChange={onSwitch} options={[['raw', '原水一张图'], ['plant', '制水生产']]} />} />
     <SupFloat pos="tl" style={{ top: 162 }}>
@@ -276,6 +277,7 @@ function PlantProcessView({ onSwitch }) {
   const qc = k.qualityRate != null ? supRateColor(k.qualityRate) : undefined
 
   return <div className="sup-ce sup-source-page">
+    <div style={{ position: 'absolute', top: 74, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed / 估算过程值 · 演示口径 · 非考核</HudTag></div>
     <EightMapsBar active="plant" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>切换视图</span>
       <SupSeg value="plant" onChange={onSwitch} options={[['raw', '原水一张图(X42)'], ['plant', '制水与GB 5749']]} />
@@ -294,8 +296,8 @@ function PlantProcessView({ onSwitch }) {
       <HudKpi kind="gauge" k="综合负荷率" icon="gauge" v={k.load} unit="%" n={1} pct={k.load} ringColor={lc} color={lc} sub="出水 / 设计规模" />
       <HudKpi kind="gauge" k="出厂在线达标" icon="shield" v={k.qualityRate} unit="%" n={1} pct={k.qualityRate} ringColor={qc} color={qc} sub="GB 5749-2022 表4" glow={rateGlow(k.qualityRate)} />
       <SupKpi k="GB 5749 全项检核(S03)" icon="flask" v={gb.total ? `${gb.pass}/${gb.total}` : '--'} unit="项"
-        c={gb.fail ? SUP_C.danger : SUP_C.ok} glow={gb.fail ? 'danger' : undefined}
-        sub={gb.fail ? `超标：${(gb.failedItems || []).join('、')}` : '全项达标 · 含微生物/毒理'} />
+        c={gb.fail ? SUP_C.danger : gb.hasLabData || gb.testedCount > 0 ? SUP_C.ok : SUP_C.warn} glow={gb.fail ? 'danger' : undefined}
+        sub={gb.fail ? `超标：${(gb.failedItems || []).join('、')}` : gb.hasLabData || gb.testedCount > 0 ? '全项达标 · 含微生物/毒理' : '待化验 · 无检测数据'} />
     </HudKpis>
 
     <div className="sup-grid sup-source-grid">
@@ -340,7 +342,7 @@ function PlantProcessView({ onSwitch }) {
       </HudPanel>
 
       <HudPanel title={cur ? `${cur.name} · 出厂水 GB 5749-2022 全项(S03/X44)` : 'GB 5749 全项'} icon="flask"
-        ext={<HudTag c={gb.allPass ? 'green' : 'red'}>{gb.allPass ? '全部合格' : `超标 ${gb.fail || 0} 项`}</HudTag>}>
+        ext={<HudTag c={gb.allPass ? 'green' : !gb.hasLabData && !gb.testedCount ? 'yellow' : 'red'}>{gb.allPass ? '全部合格' : !gb.hasLabData && !gb.testedCount ? '待化验 · 无检测数据' : `超标 ${gb.fail || 0} 项`}</HudTag>}>
         <div className="sup-tb"><DataTable columns={gbCols} rows={gb.items} rowKey="id" /></div>
         <div className="sup-mute" style={{ marginTop: 4 }}>{gb.standard}</div>
       </HudPanel>

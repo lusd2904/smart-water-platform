@@ -35,7 +35,7 @@ export default function Dispatch() {
   const plants = d?.plants || []
   const sugs = d?.suggestions || []
   const [sel, setSel] = useState(null)
-  const cur = plants.find(p => p.id === sel) || plants[0]
+  const cur = plants.find(p => p.id === sel) || plants.at(0)
   const [st, setSt] = useState('')
   const [page, setPage] = useState(1)
   const orders = useApi(() => supApi.dispOrders({ page, size: 6, status: st }), [page, st, ver])
@@ -47,6 +47,8 @@ export default function Dispatch() {
 
   const [busy, setBusy] = useState(false)
   const [ask, setAsk] = useState(null)
+  const [confirmDraft, setConfirmDraft] = useState(null)
+  const [emergencyPlanId, setEmergencyPlanId] = useState(null)
   const [drafted, setDrafted] = useState({})
   const [toast, say] = useSupToast()
 
@@ -77,7 +79,7 @@ export default function Dispatch() {
         if (key != null) setDrafted(x => ({ ...x, [key]: (r || []).map(o => o.code).join('、') || true }))
         setSt(''); setPage(1); setVer(v => v + 1)
       })
-      .catch(e => say('起草失败：' + e.message, true)).finally(() => { setBusy(false); setAsk(null) })
+      .catch(e => say('起草失败：' + e.message, true)).finally(() => { setBusy(false); setAsk(null); setConfirmDraft(null) })
   }
 
   // ===== 紧急调度(S10/X49) Map3D 备用水源一张图 =====
@@ -174,6 +176,10 @@ export default function Dispatch() {
   const lowP = minP && minP.minPress < PRESS_MIN
   const fcEval = ed?.forecastEval || {}
   const em = ed?.emergency || {}
+  const selectedEmergencyPlan = (em.plans || []).find(plan => String(plan.id) === String(emergencyPlanId))
+  useEffect(() => {
+    if (emergencyPlanId == null && em.plans?.length) setEmergencyPlanId(em.plans.at(0)?.id)
+  }, [emergencyPlanId, em.plans])
 
   const op = (s, i) => {
     if (drafted[i]) return <><HudTag c="green">已起草 · 待审核</HudTag><span className="sup-mute sup-ell" style={{ maxWidth: 160 }}>{drafted[i]}</span></>
@@ -194,6 +200,7 @@ export default function Dispatch() {
   ]
 
   const emCols = [
+    { k: 'select', t: '选择', r: r => <button type="button" className={'hud-btn sm' + (String(r.id) === String(emergencyPlanId) ? ' on' : '')} onClick={() => setEmergencyPlanId(r.id)}>{String(r.id) === String(emergencyPlanId) ? '已选' : '选此预案'}</button> },
     { k: 'name', t: '应急预案(S10)', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}</span> },
     { k: 'backupSourceName', t: '备用水源' },
     { k: 'availWanM3', t: '可用万m³', r: r => <span className="num t-aqua">{fmt(r.availWanM3, 0)}</span> },
@@ -203,6 +210,7 @@ export default function Dispatch() {
 
   return <div className="sup-ce">
     {toast}
+    <div style={{ position: 'absolute', top: 74, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed / 估算模型 · 演示口径 · 非考核</HudTag></div>
     <EightMapsBar active="dispatch" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>原水四类调度(X49)</span>
       <SupSeg value={rawMode} onChange={setRawMode} options={[['command', '调度指挥'], ['daily', '日常调度'], ['simulate', '模拟调度'], ['emergency', '紧急调度']]} />
@@ -235,9 +243,8 @@ export default function Dispatch() {
           </SupPanelMap3D>
         </HudPanel>
         <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}
-          ext={caps.dispCreate && plants[0] && em.plans?.[0] && <button className="hud-btn ai sm" disabled={busy}
-            onClick={() => draftTargets(`应急调度启动：启用 ${em.plans[0].backupSourceName}（可用 ${fmt(em.plans[0].availWanM3, 0)} 万m³）`,
-              [{ type: 'plant', id: plants[0].id, command: `紧急切换至 ${em.plans[0].backupSourceName} 并启动应急加压 ${em.plans[0].emergencyBoosters} 套` }], 'em_0')}>
+          ext={caps.dispCreate && cur && selectedEmergencyPlan && <button className="hud-btn ai sm" disabled={busy}
+            onClick={() => setConfirmDraft({ key: 'em_0', title: '应急切换草稿', plantName: cur.name, sourceName: selectedEmergencyPlan.backupSourceName, reason: `应急调度启动：启用 ${selectedEmergencyPlan.backupSourceName}（可用 ${fmt(selectedEmergencyPlan.availWanM3, 0)} 万m³）`, targets: [{ type: 'plant', id: cur.id, command: `紧急切换至 ${selectedEmergencyPlan.backupSourceName} 并启动应急加压 ${selectedEmergencyPlan.emergencyBoosters} 套` }] })}>
             {drafted.em_0 ? '已起草 ' + drafted.em_0 : '生成应急切换草稿'}
           </button>}>
           <div className="sup-tb"><DataTable columns={emCols} rows={em.plans} rowKey="id" /></div>
@@ -313,8 +320,8 @@ export default function Dispatch() {
             <div className="t"><b>当前模拟推演结果</b><HudTag c={simRes.safeCheck ? 'green' : 'red'}>{simRes.safeCheck ? '安全通过' : '压力越限'}</HudTag></div>
             <div className="d">{simRes.suggestedCmd}</div>
             <div className="d">节电 {fmt(simRes.savePct, 1)}% · {simRes.safeDetail}</div>
-            {caps.dispCreate && plants[0] && <button className="hud-btn ai sm" style={{ marginTop: 6 }} disabled={busy}
-              onClick={() => draftTargets('模拟调度推演采纳', [{ type: 'plant', id: plants[0].id, command: simRes.suggestedCmd }], 'sim')}>
+            {caps.dispCreate && cur && <button className="hud-btn ai sm" style={{ marginTop: 6 }} disabled={busy}
+              onClick={() => setConfirmDraft({ key: 'sim', title: '模拟调度草稿', plantName: cur.name, sourceName: simCfg.useBackupSource ? selectedEmergencyPlan?.backupSourceName || '未指定备用水源' : '当前水源', reason: '模拟调度推演采纳', targets: [{ type: 'plant', id: cur.id, command: simRes.suggestedCmd }] })}>
               {drafted.sim ? '已起草 ' + drafted.sim : '采纳模拟参数生成草稿'}
             </button>}
           </div>}
@@ -332,5 +339,6 @@ export default function Dispatch() {
         </HudPanel>
       </div>
     </div>
+    {confirmDraft && <div role="dialog" aria-modal="true" aria-label="确认生成调度草稿" style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'grid', placeItems: 'center', background: 'rgba(1,8,20,.76)' }}><div style={{ minWidth: 320, padding: 20, border: '1px solid rgba(56,189,248,.45)', borderRadius: 12, background: '#07172b', boxShadow: '0 18px 54px rgba(0,0,0,.55)' }}><b>{confirmDraft.title}</b><p>目标水厂：{confirmDraft.plantName}</p><p>备用源：{confirmDraft.sourceName}</p><div><button className="hud-btn ai sm" disabled={busy} onClick={() => draftTargets(confirmDraft.reason, confirmDraft.targets, confirmDraft.key)}>确认生成草稿</button><button className="hud-btn ghost sm" disabled={busy} onClick={() => setConfirmDraft(null)}>取消</button></div></div></div>}
   </div>
 }

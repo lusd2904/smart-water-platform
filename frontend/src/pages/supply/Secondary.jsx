@@ -223,7 +223,12 @@ export default function Secondary() {
       ]}
       foot={<><button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 泵房室内 3D 孪生</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看泵房台账</HudDeepLink></>} />}
     </>}
+    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 演示口径 · 非考核 · 安防未接入项显示未知</HudTag></div>
   </HudStage>
-    {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} onClose={() => setViewMode('map')} /></Suspense></div>}
+    {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} security={{ points: [
+      { type: 'door', name: '门禁', status: cur?.door ?? null, online: cur?.door != null },
+      { type: 'flood', name: '水浸', status: null, online: null },
+      { type: 'smoke', name: '烟感', status: null, online: null },
+    ] }} onClose={() => setViewMode('map')} /></Suspense></div>}
   </>
 }

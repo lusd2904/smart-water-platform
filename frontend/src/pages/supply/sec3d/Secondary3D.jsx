@@ -26,14 +26,19 @@ function lowGpuFlow(points, color) {
   return { mesh, update() {}, dispose() { geometry.dispose(); material.dispose() } }
 }
 function securitySignal(security, names) {
-  if (!security) return false
+  if (!security) return null
   const rows = Array.isArray(security) ? security : [...(security.points || security.list || security.items || [])]
   const row = rows.find(item => names.some(name => new RegExp(name, 'i').test(String(item.name || item.type || item.category || item.code || ''))))
-  if (row) return signalOn(row.alarm ?? row.alarmState ?? row.status ?? row.value ?? row.state)
+  if (row) {
+    const value = row.alarm ?? row.alarmState ?? row.status ?? row.value ?? row.state
+    if (value == null || row.online === false || /^(unknown|offline|unavailable|未接入|未知|离线)$/i.test(String(value).trim())) return null
+    return signalOn(value)
+  }
   const direct = names.map(name => security[name]).find(value => value != null)
   if (direct != null) return signalOn(direct)
-  return false
+  return null
 }
+const securityText = value => value == null ? '未知/未接入' : value ? '告警' : '正常'
 
 export default function Secondary3D({ pumphouse = {}, tank = {}, security = null, onClose }) {
   const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null)
@@ -44,7 +49,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     tankPct: num(pumphouse.tank) ?? 0, pumpsRunning: num(tank.pumpsRunning) ?? 0, pumpsTotal: num(tank.pumpsTotal) ?? 4,
     pumpsFault: num(tank.pumpsFault) ?? 0, outP: num(pumphouse.outP) ?? 0,
     cleanOverdue: isOverdue(tank), qualityBad: isQualityBad(pumphouse),
-    doorOpen: securitySignal(security, ['doorOpen', 'door', '门禁']) || signalOn(pumphouse.door),
+    doorOpen: securitySignal(security, ['doorOpen', 'door', '门禁']) ?? (pumphouse.door == null ? null : signalOn(pumphouse.door)),
     floodAlarm: securitySignal(security, ['floodAlarm', 'flood', 'water', '水浸']),
     smokeAlarm: securitySignal(security, ['smokeAlarm', 'smoke', '烟感']),
   }), [pumphouse, tank, security])
@@ -146,7 +151,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     ['运行 / 总台数', (tank.pumpsRunning ?? '--') + ' / ' + (tank.pumpsTotal ?? '--')], ['故障台数', tank.pumpsFault ?? '--'],
     ['出口压力', fmt(pumphouse.outP, 3) + ' MPa'], ['压力设定', fmt(pumphouse.setP, 2) + ' MPa'], ['泵房模式', pumphouse.mode || '--'],
   ] : [
-    ['门禁', state.doorOpen ? '已开启' : '关闭'], ['水浸', state.floodAlarm ? '报警' : '正常'], ['烟感', state.smokeAlarm ? '报警' : '正常'],
+    ['门禁', state.doorOpen == null ? '未知/未接入' : state.doorOpen ? '已开启/告警' : '关闭/正常'], ['水浸', securityText(state.floodAlarm)], ['烟感', securityText(state.smokeAlarm)],
     ['余氯 / 浊度', fmt(pumphouse.cl, 2) + ' mg/L · ' + fmt(pumphouse.turb, 2) + ' NTU'], ['状态', pumphouse.status || '--'],
   ]
   return <div className="sec3d" style={{ position: 'absolute', inset: 0, zIndex: 1 }} role="dialog" aria-label="二次供水泵房三维孪生">
@@ -159,6 +164,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
       <div className="sec3d__header"><div><b>{pumphouse.name || '二次供水泵房'}</b><small>{pumphouse.code || pumphouse.id || '--'} · {pumphouse.unit || '室内精细孪生'}</small></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></div>
       <nav className="sec3d__views" aria-label="泵房视角">{Object.entries(VIEWS).map(([key, view]) => <button type="button" key={key} className={activeView === key ? 'active' : ''} onClick={() => setActiveView(key)}>{view.label}</button>)}</nav>
       <div className="sec3d__metrics"><span>出水 <b>{fmt(pumphouse.outP, 3)} MPa</b></span><span>水箱 <b>{fmt(pumphouse.tank, 1)}%</b></span><span>泵组 <b>{tank.pumpsRunning ?? '--'}/{tank.pumpsTotal ?? '--'}</b></span></div>
+      <div className="sec3d__metrics" aria-label="P5 安防状态"><span>门禁 <b>{state.doorOpen == null ? '未知/未接入' : state.doorOpen ? '告警' : '正常'}</b></span><span>水浸 <b>{securityText(state.floodAlarm)}</b></span><span>烟感 <b>{securityText(state.smokeAlarm)}</b></span></div>
       {selected && <aside className="sec3d__detail"><button type="button" aria-label="关闭设备详情" onClick={() => setSelected(null)}>×</button><small>{detail.category}</small><h3>{detail.name || detail.label || detail.key}</h3>{rows.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</aside>}
       <footer className="sec3d__note">实时只读 · {pumphouse.households == null ? '--' : pumphouse.households + ' 户'} · 清洗周期 180 天</footer>
     </TwinCanvas>

@@ -2,6 +2,7 @@ import P5BPanel from '../drainage/P5BPanel'
 // 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
 // 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar, HudTag } from '../../components/hud'
 import {
@@ -39,6 +40,8 @@ const DMA_H_PER_PCT = 90
 const HglProfileCard = lazy(() => import('./HglProfileCard'))
 
 export default function Overview() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const ov = useApi(() => supApi.overview(), [])
   const t25 = useApi(() => supApi.t25Overview(), [])
   const net = useApi(() => supApi.network(), [])
@@ -64,6 +67,19 @@ export default function Overview() {
   })
   const [ltab, setLtab] = useState('trend') // trend | energy | hourly
   const [rtab, setRtab] = useState('unit') // unit | energy
+  const [deepLink, setDeepLink] = useState(null)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const entry = ['dmaId', 'pipeId', 'stationId', 'plantId'].map(key => [key, params.get(key)]).find(([, value]) => value)
+    if (!entry) { setDeepLink(null); return }
+    const [key, id] = entry
+    const entity = key === 'dmaId' ? (d?.dmaPoints || []).find(x => String(x.id) === id) : key === 'pipeId' ? (net.data?.pipes || []).find(x => String(x.id) === id) : [...(d?.points || []), ...(raw.data?.rawPumps || [])].find(x => String(x.id) === id)
+    if (!entity) return
+    setDeepLink({ key, id, name: entity.name || entity.code || id })
+    if (key === 'dmaId' || key === 'pipeId') setProfileTarget({ [key]: entity.id, name: entity.name })
+    if (entity.lng != null && entity.lat != null && map) map.flyTo({ center: [entity.lng, entity.lat], zoom: key === 'pipeId' ? 14 : 12, duration: 900 })
+  }, [location.search, d, net.data, raw.data, map])
+  const clearDeepLink = () => { navigate(location.pathname, { replace: true }); setDeepLink(null); setProfileTarget(null) }
 
   useEffect(() => {
     if (!ready || !map || !ml) return
@@ -235,7 +251,7 @@ export default function Overview() {
   const kpis = <HudKpis>
     <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" c={SUP_C.aqua}
       sub={`售水 ${k.salesY != null ? fmt(k.salesY, 2) : '--'} 万m³ · 负荷率 ${k.loadRate != null ? fmt(k.loadRate, 1) : '--'}%`} />
-    <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjj.rblPct != null ? fmt(cjj.rblPct, 2) : fmt(k.nrw, 1)} unit="%"
+    <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjj.rblPct != null ? fmt(cjj.rblPct, 2) : null} unit="%"
       c={cjj.rblPct != null ? (cjj.rblPct <= 10 ? SUP_C.ok : cjj.rblPct <= 12 ? SUP_C.warn : SUP_C.danger) : undefined}
       sub={`RWL ${fmt(cjj.rwlPct, 1)}% · 产销差 ${fmt(k.nrw, 1)}% · ${cjj.grade || '--'}级`} />
     <HudGaugeKpi k="服务压力合格率" v={k.pressRate} />
@@ -282,6 +298,8 @@ export default function Overview() {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
+    <div style={{ position: 'absolute', top: 92, right: 18, zIndex: 5 }}><HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag></div>
+    {deepLink && <SupFloat pos="tl" style={{ top: 118 }}><HudTag c="cyan">定位：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除定位"> ×</button></HudTag></SupFloat>}
     <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" />
     <EightMapsBar active="overview" stage />
     <SupFloat pos="tl" style={{ top: 162 }}>
