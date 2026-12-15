@@ -22,6 +22,9 @@ func t27TestHandler(t *testing.T) (*H, *mw.Scope) {
 	}
 	path := "/1/"
 	rows := []any{
+		&model.Org{Base: model.Base{ID: 1}, Path: path, Code: "org-1", Name: "当前组织"},
+		&model.Org{Base: model.Base{ID: 2}, Path: "/2/", Code: "org-2", Name: "其他组织"},
+		&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "污水厂一", Status: "normal"},
 		&HydReservoir{Base: model.Base{ID: 1}, SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: path}, Name: "库一"},
 		&SupSource{Base: model.Base{ID: 2}, SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: path}, Name: "水源一"},
 		&SupPlant{Base: model.Base{ID: 3}, SupOrgRef: SupOrgRef{PlantID: 1, OrgPath: path}, Name: "水厂一", SourceID: 2, SourceName: "水源一", PumpsOn: 2},
@@ -59,6 +62,9 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 	}
 	var topWrap struct {
 		Data struct {
+			Source    string           `json:"source"`
+			Nodes     []any            `json:"nodes"`
+			Edges     []any            `json:"edges"`
 			Physical  []map[string]any `json:"physicalStages"`
 			Ops       []any            `json:"opsLoop"`
 			Scenarios []any            `json:"scenarios"`
@@ -68,6 +74,9 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	top := topWrap.Data
+	if top.Source == "" || top.Nodes == nil || top.Edges == nil {
+		t.Fatalf("topology contract fields missing: source=%q nodes=%#v edges=%#v", top.Source, top.Nodes, top.Edges)
+	}
 	if len(top.Physical) != 6 || len(top.Ops) != 6 || len(top.Scenarios) != 3 {
 		t.Fatalf("graph sizes physical=%d ops=%d scenarios=%d", len(top.Physical), len(top.Ops), len(top.Scenarios))
 	}
@@ -82,6 +91,7 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 	r = t27ChainRequest(h, sc, h.t27ChainTrace, "/trace?entityType=sup_plant&entityId=3")
 	var traceWrap struct {
 		Data struct {
+			Source string           `json:"source"`
 			Entity map[string]any   `json:"entity"`
 			Up     []map[string]any `json:"upstream"`
 			Down   []map[string]any `json:"downstream"`
@@ -91,6 +101,9 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 		t.Fatalf("trace status %d: %s", r.Code, r.Body.String())
 	}
 	trace := traceWrap.Data
+	if trace.Source == "" {
+		t.Fatalf("trace source missing: %#v", trace)
+	}
 	if len(trace.Up) != 1 || trace.Up[0]["entityType"] != "source" || len(trace.Down) != 1 || trace.Down[0]["entityType"] != "dma" {
 		t.Fatalf("unexpected trace %#v", trace)
 	}
@@ -103,5 +116,40 @@ func TestT27ChainTopologyAndTraceScope(t *testing.T) {
 	r = t27ChainRequest(h, &orgLimited, h.t27ChainTrace, "/trace?entityType=levee&entityId=6")
 	if r.Code != 404 {
 		t.Fatalf("outside organization trace status %d: %s", r.Code, r.Body.String())
+	}
+}
+
+func TestT27ChainSelectorsEnforceScopeAndTraceDefaults(t *testing.T) {
+	h, sc := t27TestHandler(t)
+	for _, query := range []string{"/topology?plantId=2", "/topology?orgId=2", "/topology"} {
+		r := t27ChainRequest(h, sc, h.t27ChainTopology, query)
+		if query == "/topology" { // validate a hostile organization header independently
+			gin.SetMode(gin.TestMode)
+			r = httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(r)
+			c.Request = httptest.NewRequest("GET", "/api/t27/chain/topology", nil)
+			c.Request.Header.Set("X-Org-Id", "2")
+			c.Set("sw.scope", sc)
+			h.t27ChainTopology(c)
+		}
+		if r.Code != 403 {
+			t.Fatalf("expected selector rejection for %s, got %d: %s", query, r.Code, r.Body.String())
+		}
+	}
+	for _, query := range []string{"/trace?entityType=levee&id=6", "/trace?entityType=levee&pipeId=6"} {
+		r := t27ChainRequest(h, sc, h.t27ChainTrace, query)
+		if r.Code != 404 {
+			t.Fatalf("expected out-of-scope trace rejection for %s, got %d: %s", query, r.Code, r.Body.String())
+		}
+	}
+	r := t27ChainRequest(h, sc, h.t27ChainTrace, "/trace")
+	if r.Code != 200 {
+		t.Fatalf("expected default trace entity, got %d: %s", r.Code, r.Body.String())
+	}
+	for _, query := range []string{"/trace?pipeId=10", "/trace?plantId=1"} {
+		r = t27ChainRequest(h, sc, h.t27ChainTrace, query)
+		if r.Code != 200 {
+			t.Fatalf("expected trace alias %s, got %d: %s", query, r.Code, r.Body.String())
+		}
 	}
 }

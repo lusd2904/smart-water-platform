@@ -51,8 +51,81 @@ func t27PathScope(db *gorm.DB, sc *mw.Scope) *gorm.DB {
 	return db.Where("plant_id IN ?", sc.PlantIDs).Where("org_path LIKE ?", sc.Org.Path+"%").Where("org_path LIKE ?", sc.RootPath+"%")
 }
 
+func t27RejectOutOfScopeSelectors(c *gin.Context, db *gorm.DB, sc *mw.Scope) bool {
+	for _, key := range []string{"plantId"} {
+		if raw := c.Query(key); raw != "" {
+			id, err := strconv.ParseUint(raw, 10, 64)
+			allowed := false
+			for _, pid := range sc.PlantIDs {
+				allowed = allowed || uint64(pid) == id
+			}
+			if err != nil || id == 0 || !allowed {
+				resp.Fail(c, http.StatusForbidden, "无权访问指定厂站")
+				return true
+			}
+		}
+	}
+	orgValues := []string{c.Query("orgId"), c.GetHeader("X-Org-Id")}
+	for _, raw := range orgValues {
+		if raw == "" {
+			continue
+		}
+		id, err := strconv.ParseUint(raw, 10, 64)
+		var org model.Org
+		valid := err == nil && id > 0 && db.First(&org, uint(id)).Error == nil
+		if valid {
+			valid = strings.HasPrefix(org.Path, sc.Org.Path) && strings.HasPrefix(org.Path, sc.RootPath)
+		}
+		if !valid {
+			resp.Fail(c, http.StatusForbidden, "无权访问指定组织")
+			return true
+		}
+	}
+	return false
+}
+
+func t27EntityIDInScope(db *gorm.DB, sc *mw.Scope, id uint64) bool {
+	checks := []struct {
+		model any
+		idCol string
+		query func(*gorm.DB) *gorm.DB
+	}{
+		{&HydReservoir{}, "id", func(q *gorm.DB) *gorm.DB { return t27PathScope(q, sc) }},
+		{&SupSource{}, "id", func(q *gorm.DB) *gorm.DB { return t27PathScope(q, sc) }},
+		{&SupPlant{}, "id", func(q *gorm.DB) *gorm.DB { return t27PathScope(q, sc) }},
+		{&SupDma{}, "id", func(q *gorm.DB) *gorm.DB { return t27PathScope(q, sc) }},
+		{&HydLevee{}, "id", func(q *gorm.DB) *gorm.DB { return t27PathScope(q, sc) }},
+		{&model.PumpStation{}, "id", func(q *gorm.DB) *gorm.DB { return q.Where("plant_id IN ?", sc.PlantIDs) }},
+		{&model.Outfall{}, "id", func(q *gorm.DB) *gorm.DB { return q.Where("plant_id IN ?", sc.PlantIDs) }},
+		{&model.PipeSegment{}, "id", func(q *gorm.DB) *gorm.DB { return q.Where("plant_id IN ?", sc.PlantIDs) }},
+		{&model.Plant{}, "plants.id", func(q *gorm.DB) *gorm.DB {
+			return q.Joins("JOIN orgs ON orgs.id = plants.org_id").Where("plants.id IN ?", sc.PlantIDs).Where("orgs.path LIKE ?", sc.Org.Path+"%").Where("orgs.path LIKE ?", sc.RootPath+"%")
+		}},
+	}
+	for _, check := range checks {
+		if db.Migrator().HasTable(check.model) {
+			var count int64
+			q := check.query(db.Model(check.model)).Where(check.idCol+" = ?", id)
+			if q.Count(&count).Error == nil && count > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (h *H) t27ChainTopology(c *gin.Context) {
 	sc := mw.Get(c)
+	if t27RejectOutOfScopeSelectors(c, h.DB, sc) {
+		return
+	}
+	if raw := c.Query("entityId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 || !t27EntityIDInScope(h.DB, sc, id) {
+			resp.Fail(c, http.StatusForbidden, "无权访问指定实体")
+			return
+		}
+	}
 	counts := map[string]int{}
 	entities := map[string][]t27Entity{}
 	add := func(key, typ, name, route string, id, pid uint, path string, online bool) {
@@ -180,17 +253,54 @@ func (h *H) t27ChainTopology(c *gin.Context) {
 	}
 	ops := []gin.H{{"key": "iot", "name": "IoT 采集监测", "route": "/biz/iot/overview", "count": iotCount, "onlineCount": onlineIot}, {"key": "alarm", "name": "异常预警汇聚", "route": "/biz/work/alarms", "count": alarms}, {"key": "ai", "name": "AI 根因研判与预演", "route": "/ai/ask", "count": aiAlarms}, {"key": "dispatch", "name": "驾驶舱辅助调度", "route": "/drainage/dispatch", "alternateRoute": "/supply/dispatch", "count": dispatchCount}, {"key": "workorder", "name": "工单办理", "route": "/biz/order/workorders", "count": work}, {"key": "review", "name": "集团复盘与经营考核", "route": "/cockpit/benchmark", "count": len(sc.PlantIDs)}}
 	scenarios := []gin.H{{"key": "leak", "name": "供水漏损与爆管关阀闭环", "description": "从 DMA 夜间流量异常定位漏点，调度关阀并派单修复，复核恢复供水。", "steps": []gin.H{{"name": "DMA 漏损监测", "route": "/supply/leak"}, {"name": "AI 漏损研判", "route": "/ai/ask"}, {"name": "供水调度关阀", "route": "/supply/dispatch"}, {"name": "抢修工单", "route": "/biz/order/workorders"}, {"name": "漏损复盘", "route": "/cockpit/benchmark"}}}, {"key": "flood", "name": "暴雨内涝厂站网河联排闭环", "description": "汇聚雨情水情与泵站状态，预演调度并联排，事后复盘。", "steps": []gin.H{{"name": "IoT 雨情", "route": "/biz/iot/overview"}, {"name": "内涝预警", "route": "/biz/work/alarms"}, {"name": "AI 洪涝预演", "route": "/ai/ask"}, {"name": "排水调度", "route": "/drainage/dispatch"}, {"name": "处置复盘", "route": "/cockpit/benchmark"}}}, {"key": "outfall", "name": "排口异常溯源与工单销号闭环", "description": "发现排口异常后逐级溯源至排水户，整改工单办理并核验销号。", "steps": []gin.H{{"name": "排口监测", "route": "/drainage/outfall"}, {"name": "异常预警", "route": "/biz/work/alarms"}, {"name": "排口溯源", "route": "/drainage/outfall"}, {"name": "整改工单", "route": "/biz/order/workorders"}, {"name": "销号复核", "route": "/cockpit/benchmark"}}}}
-	resp.OK(c, gin.H{"physicalStages": stages, "opsLoop": ops, "scenarios": scenarios, "pendingAlarms": alarms, "pendingWorkOrders": work})
+	nodes, edges := []gin.H{}, []gin.H{}
+	for _, group := range entities {
+		for _, entity := range group {
+			nodes = append(nodes, gin.H{"id": entity.ID, "type": entity.Type, "name": entity.Name, "plantId": entity.PlantID})
+		}
+	}
+	resp.OK(c, gin.H{"source": "database", "nodes": nodes, "edges": edges, "physicalStages": stages, "opsLoop": ops, "scenarios": scenarios, "pendingAlarms": alarms, "pendingWorkOrders": work})
 }
 
 func (h *H) t27ChainTrace(c *gin.Context) {
-	typ, idText := c.Query("entityType"), c.Query("entityId")
-	id, err := strconv.ParseUint(idText, 10, 64)
-	if err != nil || id == 0 {
-		resp.Fail(c, http.StatusBadRequest, "实体参数无效")
+	sc := mw.Get(c)
+	if t27RejectOutOfScopeSelectors(c, h.DB, sc) {
 		return
 	}
-	sc := mw.Get(c)
+	typ := c.Query("entityType")
+	idText := ""
+	for _, key := range []string{"entityId", "id", "pipeId", "plantId"} {
+		if c.Query(key) != "" {
+			idText = c.Query(key)
+			if typ == "" {
+				switch key {
+				case "pipeId":
+					typ = "pipe"
+				case "plantId":
+					typ = "wwtp"
+				default:
+					typ = "sup_plant"
+				}
+			}
+			break
+		}
+	}
+	if typ == "" {
+		typ = "sup_plant"
+	}
+	if idText == "" {
+		if typ == "sup_plant" {
+			var first SupPlant
+			if h.DB.Migrator().HasTable(&first) && t27PathScope(h.DB.Model(&first), sc).Order("id").First(&first).Error == nil {
+				idText = strconv.FormatUint(uint64(first.ID), 10)
+			}
+		}
+	}
+	id, err := strconv.ParseUint(idText, 10, 64)
+	if err != nil || id == 0 {
+		resp.Fail(c, http.StatusNotFound, "当前权限范围内没有可追溯实体")
+		return
+	}
 	var e t27Entity
 	found := false
 	switch typ {
@@ -242,6 +352,16 @@ func (h *H) t27ChainTrace(c *gin.Context) {
 				name = fmt.Sprintf("排口 #%d", x.ID)
 			}
 			e = t27Entity{x.ID, typ, name, "/drainage/outfall", x.PlantID, "", x.Status == "normal"}
+			found = true
+		}
+	case "pipe", "pipe_segment":
+		var x model.PipeSegment
+		if h.DB.Migrator().HasTable(&x) && h.DB.Where("id = ? AND plant_id IN ?", id, sc.PlantIDs).First(&x).Error == nil {
+			name := x.Code
+			if name == "" {
+				name = fmt.Sprintf("管段 #%d", x.ID)
+			}
+			e = t27Entity{x.ID, "pipe", name, "/drainage/network", x.PlantID, "", true}
 			found = true
 		}
 	case "levee":
@@ -307,5 +427,5 @@ func (h *H) t27ChainTrace(c *gin.Context) {
 	case "levee":
 		addNode(&ups, "outfall", "河湖排口", "/drainage/outfall", 0)
 	}
-	resp.OK(c, gin.H{"entity": e, "upstream": ups, "downstream": downs, "actions": []gin.H{{"name": "关联预警", "route": "/biz/work/alarms"}, {"name": "处置工单", "route": "/biz/order/workorders"}}})
+	resp.OK(c, gin.H{"source": "database", "entity": e, "upstream": ups, "downstream": downs, "actions": []gin.H{{"name": "关联预警", "route": "/biz/work/alarms"}, {"name": "处置工单", "route": "/biz/order/workorders"}}})
 }
