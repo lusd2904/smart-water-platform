@@ -7,6 +7,11 @@ import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Select, PlantSelect, Search, fmtN, fmtT, light, BizIcon } from './kit'
+import {
+  FACILITIES, FACILITY_NAME, bizDel,
+  DeviceEditModal, AssetBindingModal, AssetCsvModal, AssetLedgerDrawer,
+  SpareEditModal, SpareToPurchaseModal, AvailabilityStatsCard,
+} from './EquipAssetsModal'
 
 export default function Equip({ sub }) {
   const [qs] = useQS()
@@ -15,7 +20,7 @@ export default function Equip({ sub }) {
   if (sub === 'bom') return <Bom />
   if (qs('tab') === 'records' || qs('tab') === 'plans') return <Inspect />
   // URL 深链或浏览器返回改变筛选时重新分页，打开设备抽屉不重置页码。
-  return <Ledger key={['plantId', 'category', 'status', 'stationType', 'kw', 'critical', 'low', 'facility', 'kind', 'unitId'].map(qs).join('|')} />
+  return <Ledger key={['plantId', 'category', 'status', 'stationType', 'kw', 'critical', 'low', 'facility', 'kind', 'unitId', 'bound'].map(qs).join('|')} />
 }
 
 const devStatus = { running: ['运行', 'green'], stopped: ['停机', 'gray'], fault: ['故障', 'red'], maintain: ['检修', 'orange'] }
@@ -28,44 +33,14 @@ const usePlantName = () => {
   return useMemo(() => Object.fromEntries(ps.map(p => [p.id, p.shortName || p.name])), [ps])
 }
 
-const facilities = [
-  ['water', '净水厂'], ['wastewater', '污水厂'], ['drainage', '排水泵站'], ['reservoir', '水库闸泵'], ['secondary', '二供泵房'],
-]
-const facilityName = Object.fromEntries(facilities)
-function facilityOf(device, plants) {
-  const plant = plants.find(p => String(p.id) === String(device.plantId))
-  // 泵站先按自身名称识别，避免把所属污水厂当作设备所在场所。
-  const ownName = `${device.stationName || ''} ${device.name || ''}`
-  if (/二供|二次供水|增压泵房/.test(ownName)) return 'secondary'
-  if (/水库|闸站|闸门|闸泵/.test(ownName)) return 'reservoir'
-  if (device.stationType === 'pump') return 'drainage'
-  if (device.stationType !== 'plant') return ''
-  const name = `${plant?.name || device.plantName || ''} ${plant?.shortName || ''}`
-  if (/二供|二次供水/.test(name)) return 'secondary'
-  if (/水库|闸站|闸泵/.test(name)) return 'reservoir'
-  if (/污水|再生水/.test(name)) return 'wastewater'
-  if (/净水|自来水|供水|水厂/.test(name)) return 'water'
-  return ''
-}
-
-// 服务端尚无厂站分类、单元筛选；取齐现有接口分页后再过滤，避免只过滤当前页。
-async function loadLedger(params, all) {
-  if (!all) return biz.get('/equip/ledger', params)
-  const size = 200
-  const first = await biz.get('/equip/ledger', { ...params, page: 1, size })
-  const list = [...(first.list || [])]
-  for (let page = 2; (page - 1) * size < first.total; page++) {
-    const next = await biz.get('/equip/ledger', { ...params, page, size })
-    list.push(...(next.list || []))
-  }
-  return { ...first, list }
-}
-
-function SpareWarning({ stats, plantId, onFilter }) {
+function SpareWarning({ stats, plantId, onFilter, onToPurchase }) {
   if (!(stats?.low > 0)) return null
   const to = `/biz/equip/spares?${new URLSearchParams({ low: '1', ...(plantId ? { plantId } : {}) })}`
   return <Card title={<><BizIcon n="alert" /> 备品备件低库存自动警示 <Tag c="red">{stats.low} 类</Tag></>}
-    ext={onFilter ? <Btn sm onClick={onFilter}>查看全部低库存备件 ›</Btn> : <Link to={to}>查看全部低库存备件 ›</Link>}>
+    ext={<div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      {onToPurchase && <Btn sm kind="pri" onClick={onToPurchase}>低库存一键转请购</Btn>}
+      {onFilter ? <Btn sm onClick={onFilter}>查看全部低库存备件 ›</Btn> : <Link to={to}>查看全部低库存备件 ›</Link>}
+    </div>}>
     <div role="status" className="biz-alert biz-warn">当前{plantId ? '厂站' : '权限范围内'}有 {stats.low} 类备件低于安全库存，零库存共 {stats.zero || 0} 类；请结合采购周期及时补货。</div>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{(stats.lowList || []).slice(0, 3).map(p => <div key={p.id}>
       <Tag c={p.stock <= 0 ? 'red' : 'orange'}>{p.stock <= 0 ? '缺货' : '低库存'}</Tag> {p.name}（{p.code}） · 库存 {fmtN(p.stock)} / 安全库存 {fmtN(p.safeStock)} {p.unit}
@@ -76,25 +51,46 @@ function SpareWarning({ stats, plantId, onFilter }) {
 
 // ---------------------------------------------------------------- 设备台账
 function Ledger() {
+  const { can } = useBiz()
+  const canEdit = can('equip.asset.edit') || can('equip.inspect.edit')
   const [qs, setQs] = useQS()
-  const plants = usePlants()
   const plantId = qs('plantId'), category = qs('category'), status = qs('status'), stationType = qs('stationType'), kw = qs('kw'), id = qs('id')
-  const facility = qs('facility') || (qs('kind') === 'gate' ? 'reservoir' : ''), unitId = qs('unitId')
-  const localFilter = !!(facility || unitId)
+  const facility = qs('facility') || (qs('kind') === 'gate' ? 'reservoir' : ''), unitId = qs('unitId'), bound = qs('bound')
   const critical = qs('critical') === '1', low = qs('low') === '1'
   const [page, setPage] = useState(1)
+  const [editDev, setEditDev] = useState(null)
+  const [bindDev, setBindDev] = useState(null)
+  const [csvOpen, setCsvOpen] = useState(false)
+  const [assetsOpen, setAssetsOpen] = useState(false)
+  const [run, busy] = useAct()
+
   const sts = useLoad(() => biz.get('/equip/ledger/stats', { plantId }), [plantId])
+  const availSt = useLoad(() => biz.get('/equip/assets/availability', { plantId, facilityType: facility }), [plantId, facility])
   const spares = useLoad(() => biz.get('/equip/spares/stats', { plantId }), [plantId])
-  const st = useLoad(() => loadLedger({ plantId, category, status, stationType, keyword: kw, critical, low, page, size: 20 }, localFilter),
-    [plantId, category, status, stationType, kw, critical, low, localFilter ? 1 : page])
-  const filtered = useMemo(() => (st.data?.list || []).filter(x => (!facility || facilityOf(x, plants) === facility) && (!unitId || String(x.unitId) === unitId)), [st.data, facility, unitId, plants])
-  const s = sts.data, d = st.data && (localFilter ? { list: filtered.slice((page - 1) * 20, page * 20), total: filtered.length } : st.data)
+  const unitsSt = useLoad(() => biz.get('/equip/assets/units', { plantId }), [plantId])
+  const st = useLoad(() => biz.get('/equip/assets/devices', {
+    plantId, facilityType: facility, unitId, category, status, stationType, keyword: kw, critical, low, bound, page, size: 20,
+  }), [plantId, facility, unitId, category, status, stationType, kw, critical, low, bound, page])
+
+  const s = sts.data, d = st.data
   const pick = p => { setPage(1); setQs(p) }
   const toggle = (k, v) => pick({ [k]: qs(k) === v ? '' : v })
+  const reloadAll = () => { st.reload(); sts.reload(); availSt.reload() }
+  const selectedRow = useMemo(() => (d?.list || []).find(x => String(x.id) === String(id)) || null, [d, id])
+
+  const delDev = x => {
+    if (!window.confirm(`确定删除设备「${x.name} (${x.code})」？`)) return
+    run(() => bizDel(`/equip/assets/devices/${x.id}`), '设备已删除').then(r => {
+      if (!r) return
+      if (String(id) === String(x.id)) setQs({ id: '' })
+      reloadAll()
+    })
+  }
+
   return <>
+    {availSt.data && <AvailabilityStatsCard data={availSt.data} onFilterStatus={v => pick({ status: v })} />}
     {s && <div className="biz-stats">
       <Stat k="设备总数" v={s.total} unit="台" onClick={() => pick({ status: '', critical: '', low: '' })} />
-      <Stat k="故障" v={s.byStatus?.fault || 0} color={s.byStatus?.fault ? '#dc2626' : undefined} onClick={() => toggle('status', 'fault')} />
       <Stat k="检修中" v={s.byStatus?.maintain || 0} color={s.byStatus?.maintain ? '#d97706' : undefined} onClick={() => toggle('status', 'maintain')} />
       <Stat k="关键设备" v={s.critical} unit={s.criticalFault ? `台 · 故障 ${s.criticalFault}` : '台'} onClick={() => toggle('critical', '1')} />
       <Stat k="健康度低于 60" v={s.low} color={s.low ? '#dc2626' : '#16a34a'} onClick={() => toggle('low', '1')} />
@@ -102,9 +98,12 @@ function Ledger() {
       <Stat k="近 30 天维保" v={s.maint30} unit="次" />
     </div>}
     <SpareWarning stats={!spares.loading && !spares.error ? spares.data : null} plantId={plantId} />
-    <Card title="设备所属分类" ext={<Link to="/wwtp/equipment">PHM 振动健康研判 ›</Link>}>
+    <Card title="设备所属分类" ext={<div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+      <Btn sm icon="layers" onClick={() => setAssetsOpen(true)}>全要素资产管理（厂站/泵站/管网/3D-GIS）</Btn>
+      <Link to="/wwtp/equipment">PHM 振动健康研判 ›</Link>
+    </div>}>
       <div role="group" aria-label="设备所属分类筛选" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {[['', '全部设备'], ...facilities].map(([v, n]) => <button key={v} type="button" className={'biz-chip-f' + (facility === v ? ' biz-on' : '')}
+        {[['', '全部设备'], ...FACILITIES].map(([v, n]) => <button key={v} type="button" className={'biz-chip-f' + (facility === v ? ' biz-on' : '')}
           aria-pressed={facility === v} onClick={() => pick({ facility: v, kind: '', id: '' })}>{n}</button>)}
       </div>
     </Card>
@@ -113,27 +112,45 @@ function Ledger() {
       <Select value={stationType} onChange={v => pick({ stationType: v })} all="全部场所" options={Object.entries(stationName).map(([v, n]) => ({ v, n }))} />
       <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={(s?.byCategory || []).map(x => x.category).filter(Boolean)} />
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={Object.entries(devStatus).map(([v, [n]]) => ({ v, n }))} />
-      <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/型号/厂家" />
+      <Select value={bound} onChange={v => pick({ bound: v })} all="3D/GIS 全部" options={[{ v: '1', n: '已关联 3D/GIS' }, { v: '0', n: '未关联 3D/GIS' }]} />
+      <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/型号/3D节点/GIS ID" />
       {(critical || low) && <Btn sm onClick={() => pick({ critical: '', low: '' })}>清除快捷筛选 ×</Btn>}
       {unitId && <Btn sm onClick={() => pick({ unitId: '', id: '' })}>工艺单元 #{unitId} ×</Btn>}
+      <Btn icon="file" onClick={() => setCsvOpen(true)}>导入 / 导出</Btn>
+      {canEdit && <Btn kind="pri" icon="plus" onClick={() => setEditDev({})}>新增设备</Btn>}
     </>}>
       {st.loading || !d ? <Loading st={st} /> : st.error ? <div className="biz-alert biz-err">加载失败：{st.error}</div> : <>
-        <Table rows={d.list} empty={facility ? `当前筛选范围暂无${facilityName[facility] || '该分类'}设备档案` : '暂无符合条件的设备'} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
+        <Table rows={d.list} empty={facility ? `当前筛选范围暂无${FACILITY_NAME[facility] || '该分类'}设备档案` : '暂无符合条件的设备'} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
           { k: 'code', t: '编码' },
           { k: 'name', t: '名称', r: x => <>{x.critical && <Tag c="purple">关键</Tag>} {x.name}</> },
           { k: 'plantName', t: '厂站' }, { k: 'stationType', t: '场所', r: x => stationName[x.stationType] || x.stationType },
-          { k: 'facility', t: '所属分类', r: x => facilityName[facilityOf(x, plants)] || '未分类' },
-          { k: 'category', t: '类别' }, { k: 'model', t: '型号' }, { k: 'maker', t: '厂家' },
-          { k: 'powerKw', t: '功率', num: true, r: x => `${fmtN(x.powerKw, 1)} kW` }, { k: 'installYear', t: '投运' },
+          { k: 'facilityType', t: '所属分类', r: x => FACILITY_NAME[x.facilityType] || '未分类' },
+          { k: 'category', t: '类别' }, { k: 'model', t: '型号' },
+          { k: 'bind', t: '3D / GIS 关联键', r: x => <div onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {x.modelRef ? <Tag c="blue">{x.modelRef}</Tag> : <span className="biz-muted">未绑 3D</span>}
+            {x.gisObjectId ? <Tag c="green">{x.gisObjectId}</Tag> : <span className="biz-muted">未绑 GIS</span>}
+          </div> },
+          { k: 'powerKw', t: '功率', num: true, r: x => `${fmtN(x.powerKw, 1)} kW` },
           { k: 'status', t: '状态', r: x => stTag(x.status) },
           { k: 'health', t: '健康度', num: true, r: x => <b style={{ color: healthColor(x.health) }}>{fmtN(x.health, 1)}</b> },
           { k: 'phm', t: 'PHM 振动健康', r: x => <PhmBadge id={x.id} /> },
           { k: 'runHours', t: '累计运行', num: true, r: x => `${fmtN(x.runHours, 0)} h` },
+          { k: 'op', t: '操作', r: x => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+            {canEdit && <>
+              <Btn sm kind="link" onClick={() => setBindDev(x)}>3D/GIS</Btn>
+              <Btn sm kind="link" onClick={() => setEditDev(x)}>编辑</Btn>
+              <Btn sm kind="link" disabled={busy} onClick={() => delDev(x)}>删除</Btn>
+            </>}
+          </span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
     </Card>
-    {id && <DeviceDrawer id={id} onClose={() => setQs({ id: '' })} />}
+    {id && <DeviceDrawer id={id} row={selectedRow} canEdit={canEdit} onEdit={dv => setEditDev(dv)} onBind={dv => setBindDev(dv)} onClose={() => setQs({ id: '' })} />}
+    {editDev && <DeviceEditModal device={editDev} units={unitsSt.data || []} onClose={() => setEditDev(null)} onDone={() => { setEditDev(null); reloadAll() }} />}
+    {bindDev && <AssetBindingModal assetType="device" asset={bindDev} onClose={() => setBindDev(null)} onDone={() => { setBindDev(null); reloadAll() }} />}
+    {csvOpen && <AssetCsvModal defaultType="device" plantId={plantId} onClose={() => setCsvOpen(false)} onDone={reloadAll} />}
+    {assetsOpen && <AssetLedgerDrawer plantId={plantId} onClose={() => setAssetsOpen(false)} onChanged={reloadAll} />}
   </>
 }
 
@@ -150,17 +167,22 @@ function PhmBadge({ id }) {
   </Link>
 }
 
-function DeviceDrawer({ id, onClose }) {
+function DeviceDrawer({ id, row, canEdit, onEdit, onBind, onClose }) {
   const nav = useNavigate()
   const st = useLoad(() => biz.get(`/equip/devices/${id}`), [id])
   const bom = useLoad(() => biz.get(`/equip/devices/${id}/bom`), [id])
-  const d = st.data, dv = d?.device, phm = d?.phm
+  const d = st.data, dv = d?.device ? { ...(row || {}), ...d.device } : row, phm = d?.phm
   const [ln, lc] = phmLv[phm?.level] || ['--', 'gray']
   return <Drawer title={dv ? `${dv.name}（${dv.code}）` : '设备详情'} width={860} onClose={onClose}
-    footer={dv && <Btn kind="pri" onClick={() => nav(`/biz/equip/spares?plantId=${dv.plantId}&deviceCat=${encodeURIComponent(dv.category || '')}`)}>查看本类备件 ›</Btn>}>
+    footer={dv && <div style={{ display: 'flex', gap: 8 }}>
+      {canEdit && <><Btn onClick={() => onBind?.(dv)}>维护 3D/GIS 关联</Btn><Btn onClick={() => onEdit?.(dv)}>编辑设备</Btn></>}
+      <Btn kind="pri" onClick={() => nav(`/biz/equip/spares?plantId=${dv.plantId}&deviceCat=${encodeURIComponent(dv.category || '')}`)}>查看本类备件 ›</Btn>
+    </div>}>
     {!d ? <Loading st={st} /> : <>
       <dl className="biz-desc">
         <div><dt>厂站</dt><dd>{dv.plantName}</dd></div>
+        <div><dt>所属分类</dt><dd>{FACILITY_NAME[dv.facilityType] || '未分类'}</dd></div>
+        <div><dt>工艺单元</dt><dd>{dv.unitName || (dv.unitId ? `#${dv.unitId}` : '--')}</dd></div>
         <div><dt>状态</dt><dd>{stTag(dv.status)} {dv.critical && <Tag c="purple">关键设备</Tag>}</dd></div>
         <div><dt>类别</dt><dd>{dv.category || '--'}</dd></div>
         <div><dt>场所</dt><dd>{stationName[dv.stationType] || dv.stationType || '--'}</dd></div>
@@ -170,6 +192,8 @@ function DeviceDrawer({ id, onClose }) {
         <div><dt>投运年份</dt><dd>{dv.installYear || '--'}</dd></div>
         <div><dt>健康度</dt><dd><b style={{ color: healthColor(dv.health) }}>{fmtN(dv.health, 1)}</b></dd></div>
         <div><dt>累计运行</dt><dd>{fmtN(dv.runHours, 0)} h</dd></div>
+        <div><dt>3D 模型节点</dt><dd>{dv.modelRef ? <code>{dv.modelRef}</code> : '--'}{dv.sceneCode ? ` (${dv.sceneCode})` : ''}</dd></div>
+        <div><dt>GIS 对象</dt><dd>{dv.gisObjectId ? <code>{dv.gisObjectId}</code> : '--'}{dv.gisLayer ? ` (${dv.gisLayer})` : ''}</dd></div>
       </dl>
       {phm && <>
         <h4 style={{ margin: '16px 0 8px' }}>PHM 健康研判 <Tag c={lc}>{ln}</Tag> <Link to="/wwtp/equipment">查看振动趋势 ›</Link></h4>
@@ -206,18 +230,38 @@ function DeviceDrawer({ id, onClose }) {
 // ---------------------------------------------------------------- 备品备件
 function Spares() {
   const { can } = useBiz()
+  const canEditSpare = can('equip.spare.edit') || can('equip.spare.txn')
+  const canDeleteSpare = can('equip.spare.edit') || can('equip.inspect.edit')
+  const canPurchase = can('material.purchase.apply') || can('equip.spare.txn')
   const pn = usePlantName()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId'), category = qs('category'), deviceCat = qs('deviceCat'), kw = qs('kw'), low = qs('low') === '1'
   const [page, setPage] = useState(1)
   const [txn, setTxn] = useState(null)
   const [flow, setFlow] = useState(null)
+  const [editSpare, setEditSpare] = useState(null)
+  const [csvOpen, setCsvOpen] = useState(false)
+  const [buySpares, setBuySpares] = useState(null)
+  const [run, busy] = useAct()
+
   const sts = useLoad(() => biz.get('/equip/spares/stats', { plantId }), [plantId])
   const st = useLoad(() => biz.get('/equip/spares', { plantId, category, deviceCat, keyword: kw, low, page, size: 20 }), [plantId, category, deviceCat, kw, low, page])
   const s = sts.data, d = st.data
   const pick = p => { setPage(1); setQs(p) }
   const reload = () => { st.reload(); sts.reload() }
   const isLow = p => p.stock < p.safeStock
+
+  const delSpare = p => {
+    if (!window.confirm(`确定删除备件「${p.name} (${p.code})」？`)) return
+    run(() => bizDel(`/equip/assets/spares/${p.id}?force=1`), '备件已删除').then(r => r && reload())
+  }
+
+  const openLowPurchase = () => {
+    const lowItems = (s?.lowList && s.lowList.length ? s.lowList : (d?.list || []).filter(isLow))
+    if (!lowItems.length) return window.alert('当前筛选范围内暂无低于安全库存的备件')
+    setBuySpares(lowItems)
+  }
+
   return <>
     {s && <div className="biz-stats">
       <Stat k="备件品类" v={s.kinds} />
@@ -227,13 +271,18 @@ function Spares() {
       <Stat k="近 30 天入库" v={s.in30} unit="笔" />
       <Stat k="近 30 天领用" v={s.out30} unit="笔" />
     </div>}
-    <SpareWarning stats={!sts.loading && !sts.error ? s : null} plantId={plantId} onFilter={() => pick({ low: '1', category: '', deviceCat: '', kw: '' })} />
+    <SpareWarning stats={!sts.loading && !sts.error ? s : null} plantId={plantId}
+      onFilter={() => pick({ low: '1', category: '', deviceCat: '', kw: '' })}
+      onToPurchase={canPurchase ? openLowPurchase : null} />
     <Card flush title="备品备件台账" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={(s?.byCategory || []).map(x => x.category).filter(Boolean)} />
       {deviceCat && <Btn sm onClick={() => pick({ deviceCat: '' })}>适用设备：{deviceCat} ×</Btn>}
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/规格" />
       <Btn kind={low ? 'pri' : undefined} onClick={() => pick({ low: low ? '' : '1' })}>只看预警</Btn>
+      {canPurchase && s?.low > 0 && <Btn onClick={openLowPurchase}>低库存一键转请购</Btn>}
+      <Btn icon="file" onClick={() => setCsvOpen(true)}>导入 / 导出</Btn>
+      {canEditSpare && <Btn kind="pri" icon="plus" onClick={() => setEditSpare({})}>新增备件</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} rowClass={p => isLow(p) && 'biz-row-over'} columns={[
@@ -248,13 +297,20 @@ function Spares() {
           { k: 'op', t: '操作', r: p => <span style={{ display: 'flex', gap: 4 }}>
             <Btn sm kind="link" onClick={() => setFlow(p)}>流水</Btn>
             {can('equip.spare.txn') && <><Btn sm kind="link" onClick={() => setTxn({ p, kind: 'in' })}>入库</Btn>
-              <Btn sm kind="link" disabled={p.stock <= 0} onClick={() => setTxn({ p, kind: 'out' })}>领用</Btn></>}</span> },
+              <Btn sm kind="link" disabled={p.stock <= 0} onClick={() => setTxn({ p, kind: 'out' })}>领用</Btn></>}
+            {canPurchase && isLow(p) && <Btn sm kind="link" onClick={() => setBuySpares([p])}>转请购</Btn>}
+            {canEditSpare && <Btn sm kind="link" onClick={() => setEditSpare(p)}>编辑</Btn>}
+            {canDeleteSpare && <Btn sm kind="link" disabled={busy} onClick={() => delSpare(p)}>删除</Btn>}
+          </span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
     </Card>
     {txn && <SpareTxnDlg {...txn} onClose={() => setTxn(null)} onDone={() => { setTxn(null); reload() }} />}
     {flow && <SpareFlow p={flow} onClose={() => setFlow(null)} />}
+    {editSpare && <SpareEditModal spare={editSpare} onClose={() => setEditSpare(null)} onDone={() => { setEditSpare(null); reload() }} />}
+    {csvOpen && <AssetCsvModal defaultType="spare" plantId={plantId} onClose={() => setCsvOpen(false)} onDone={reload} />}
+    {buySpares && <SpareToPurchaseModal spares={buySpares} plantId={plantId} onClose={() => setBuySpares(null)} onDone={() => reload()} />}
   </>
 }
 
