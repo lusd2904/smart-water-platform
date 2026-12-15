@@ -54,8 +54,7 @@ export default function Flood() {
   const typ = useApi(() => dapi.floodTyphoon(), [])
   const ops = useApi(() => dapi.floodOps(), [])
   const joint = useApi(() => dapi.floodJoint(), [])
-  const [lver, setLver] = useState(0)
-  const launches = useApi(() => dapi.floodLaunches(), [lver])
+  const launches = useApi(() => dapi.floodLaunches(), [])
 
   const [mode, setMode] = useState('now') // now | replay | predict
   const [idx, setIdx] = useState(null)
@@ -299,10 +298,14 @@ export default function Flood() {
   }, [o, mode, pred, depthOf, curRain, displayPts])
 
   const modeTxt = { now: '实时', replay: curTs ? '回放 ' + tsLabel(curTs) : '回放', predict: '网格推演' }[mode]
-  const launch = lv => {
-    if (!window.confirm(`生成${LEVEL_NAME[lv]}防汛待办？（生成草稿后由业务系统办理）`)) return
-    const reason = mode === 'predict' && pred?.data ? pred.data.ai.conclusion : `${modeTxt}：面雨量 ${fmt(curRain, 1)} mm/h，实时积水>${FLOOD_DEPTH_CM.red}cm ${cntL('red')} 处`
-    dapi.floodLaunch(lv, reason).then(x => { say(`已生成${LEVEL_NAME[lv]}预案启动单 ${x.batch}，待确认`); setLver(v => v + 1) }).catch(e => say('启动失败：' + e.message, true))
+  const t29fluLaunchParams = lv => {
+    const t29fluReason = mode === 'predict' && pred?.data?.ai?.conclusion
+      ? pred.data.ai.conclusion
+      : modeTxt + '：面雨量 ' + fmt(curRain, 1) + ' mm/h，实时积水>' + FLOOD_DEPTH_CM.red + 'cm ' + cntL('red') + ' 处'
+    const t29fluScenarioMatches = mode === 'predict' && inund?.data?.scenario?.rainMm === SCEN[scen][0] && inund?.data?.scenario?.hours === SCEN[scen][1]
+    return { from: '/drainage/flood', level: lv, reason: t29fluReason.slice(0, 255),
+      ...(mode === 'predict' ? { rainMm: SCEN[scen][0], hours: SCEN[scen][1],
+        gridRunId: t29fluScenarioMatches ? inund.data.gridResult?.runId : undefined } : {}) }
   }
   const createPreEmptyDraft = item => {
     setDraftBusy(true)
@@ -436,7 +439,7 @@ export default function Flood() {
         <HudPanel title={rtTopTab === 'plan' ? '预案建议与待办' : '雨前预排空联动（F05）'} icon='shield'
           ext={<HudSeg items={[{ k: 'plan', t: '预案' }, { k: 'preEmpty', t: `预排空(${ops.data?.preEmpty?.items?.length || 0})` }]} value={rtTopTab} onChange={setRtTopTab} />} flex={1.05}>
           {rtTopTab === 'plan' ? <div className='drh-scroll'>
-            <HudAlertList items={planItems} act={a => <button className={'hud-btn sm' + (sugLevel === a.p.level ? ' danger' : ' ghost')} onClick={() => launch(a.p.level)}>生成待办</button>} />
+            <HudAlertList items={planItems} act={a => <HudDeepLink to='/biz/safety/flood-launch' params={t29fluLaunchParams(a.p.level)} inline>生成待办</HudDeepLink>} />
             <div className='drh-hint' style={{ margin: '6px 0 4px' }}>启动记录（含演示演练场次）：</div>
             <HudAlertList items={launchItems} empty='暂无启动记录' />
             <HudDeepLink to='/biz/safety/flood-launch' params={{ from: '/drainage/flood' }}>启动单办理 · 去业务系统</HudDeepLink>

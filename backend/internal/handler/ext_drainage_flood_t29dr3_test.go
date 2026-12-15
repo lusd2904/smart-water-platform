@@ -370,15 +370,15 @@ func TestT29DR3BizPlanStateAndScope(t *testing.T) {
 		button string
 		want   int
 	}{
-		{"closed", []uint{plantID}, "safety.hazard.accept", 409},
+		{"closed", []uint{plantID}, "safety.flood.edit", 409},
 		{"confirmed", []uint{plantID}, "safety.hazard.handle", 403},
-		{"confirmed", nil, "safety.hazard.accept", 404},
-		{"confirmed", []uint{plantID}, "safety.hazard.accept", 200},
-		{"cancelled", []uint{plantID}, "safety.hazard.handle", 409},
-		{"cancelled", []uint{otherID}, "safety.hazard.handle", 200},
-		{"confirmed", []uint{otherID}, "safety.hazard.accept", 409},
-		{"closed", []uint{plantID}, "safety.hazard.accept", 200},
-		{"closed", []uint{plantID}, "safety.hazard.accept", 409},
+		{"confirmed", nil, "safety.flood.edit", 404},
+		{"confirmed", []uint{plantID}, "safety.flood.edit", 200},
+		{"cancelled", []uint{plantID}, "safety.flood.edit", 409},
+		{"cancelled", []uint{otherID}, "safety.flood.edit", 200},
+		{"confirmed", []uint{otherID}, "safety.flood.edit", 409},
+		{"closed", []uint{plantID}, "safety.flood.edit", 200},
+		{"closed", []uint{plantID}, "safety.flood.edit", 409},
 	}
 	for _, step := range steps {
 		w = t29dr3TestCall(t, h.t29dr3BizFloodLaunchUpdate, http.MethodPatch, path, gin.H{"status": step.status}, step.ids, step.button)
@@ -417,7 +417,7 @@ func TestT29DR3BizPlanStateAndScope(t *testing.T) {
 	if err := h.DB.Table("dr_flood_grid_results_t29dr3").Where("plant_id = ?", plantID).Update("as_of", time.Now().Add(-16*time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	w = t29dr3TestCall(t, h.t29dr3BizFloodLaunchUpdate, http.MethodPatch, "/api/biz/drainage/flood/launches/"+second, gin.H{"status": "confirmed"}, []uint{plantID}, "safety.hazard.accept")
+	w = t29dr3TestCall(t, h.t29dr3BizFloodLaunchUpdate, http.MethodPatch, "/api/biz/drainage/flood/launches/"+second, gin.H{"status": "confirmed"}, []uint{plantID}, "safety.flood.edit")
 	if w.Code != 409 {
 		t.Fatalf("expired confirmation accepted: %d", w.Code)
 	}
@@ -425,7 +425,7 @@ func TestT29DR3BizPlanStateAndScope(t *testing.T) {
 	if err := h.DB.Create(&legacy).Error; err != nil {
 		t.Fatal(err)
 	}
-	w = t29dr3TestCall(t, h.t29dr3BizFloodLaunchUpdate, http.MethodPatch, "/api/biz/drainage/flood/launches/legacy-draft", gin.H{"status": "confirmed"}, []uint{plantID}, "safety.hazard.accept")
+	w = t29dr3TestCall(t, h.t29dr3BizFloodLaunchUpdate, http.MethodPatch, "/api/biz/drainage/flood/launches/legacy-draft", gin.H{"status": "confirmed"}, []uint{plantID}, "safety.flood.edit")
 	if w.Code != 409 {
 		t.Fatalf("seed confirmation accepted: %d", w.Code)
 	}
@@ -453,12 +453,9 @@ func TestT29DR3BizRoutesEnforceLegalPermissions(t *testing.T) {
 		req := httptest.NewRequest(request.method, request.path, strings.NewReader(t29dr3TestJSON(t, request.body)))
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(w, req)
-		// Operator has handle but lacks accept; a missing calibrated grid blocks drafts.
-		if request.method == http.MethodPatch && w.Code != 403 {
-			t.Fatalf("confirmation lacks acceptance guard: %d %s", w.Code, w.Body.String())
-		}
-		if request.method == http.MethodPost && strings.HasSuffix(request.path, "/launches") && w.Code != 409 {
-			t.Fatalf("legal handle code should pass permission guard: %d %s", w.Code, w.Body.String())
+		// 防汛办理统一要求 safety.flood.edit；隐患整改权限不能代替。
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("operator lacks flood permission: %d %s", w.Code, w.Body.String())
 		}
 	}
 }

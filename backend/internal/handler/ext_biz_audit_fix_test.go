@@ -176,15 +176,15 @@ func TestT29b1FloodLaunchAuditAndPerms(t *testing.T) {
 		t.Fatalf("unexpected audit log for cross-plant 404: %+v", audit)
 	}
 
-	// 4. pm1 合法确认本厂启动单（200 + 审计留痕 + 状态变更）
-	w = th.do(http.MethodPost, "/api/biz/safety/flood/launches/YA-P1/status", map[string]string{"status": "confirmed"}, pm1Scope)
+	// 4. pm1 可撤销无网格证据的历史草稿（确认须走 DR3 证据校验）
+	w = th.do(http.MethodPost, "/api/biz/safety/flood/launches/YA-P1/status", map[string]string{"status": "cancelled"}, pm1Scope)
 	if w.Code != http.StatusOK {
 		t.Fatalf("pm1 flood update expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 	var updated DrFloodLaunch
 	db.Where("batch = ?", "YA-P1").First(&updated)
-	if updated.Status != "confirmed" {
-		t.Fatalf("expected confirmed, got %q", updated.Status)
+	if updated.Status != "cancelled" {
+		t.Fatalf("expected cancelled, got %q", updated.Status)
 	}
 	audit = t29b1LastAudit(t, db)
 	if audit.Status != http.StatusOK || audit.UserID != 3 || audit.Action != "防汛启动单办理" {

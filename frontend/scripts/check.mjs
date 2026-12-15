@@ -1023,7 +1023,7 @@ async function checkT26Fix18b() {
   requireText(flood, "to='/biz/safety/flood-launch' params={{ from: '/drainage/flood' }}", '跳转业务办理并保留返回来源')
   requireText(launch, "can('safety.flood.edit')", '启动单操作复用后端权限码')
   for (const status of ['confirmed', 'cancelled', 'closed']) requireText(launch, "['" + status + "',", '业务页承载状态流转 ' + status)
-  requireText(launch, 'biz.post(`/safety/flood/launches/${encodeURIComponent(item.batch)}/status`, { status })', '业务页复用现有启动单接口')
+  requireText(launch, "http.patch('/biz/drainage/flood/launches/' + encodeURIComponent(item.batch), { status })", '业务页复用 DR3 启动单状态接口')
   requireText(menu, "s('flood-launch', '防汛启动单', { page: lazy(() => import('./FloodLaunchOps'))", '业务菜单注册新页面')
   if (menu.split("s('flood-launch'").length !== 2) throw new Error('T26-FIX-18b 不变量失败：业务菜单只能注册一个防汛启动单入口')
   requireText(rules, 'IOT_FRESH_MS = 30 * 60 * 1000', '30分钟新鲜度阈值')

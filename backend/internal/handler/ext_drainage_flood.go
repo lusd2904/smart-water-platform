@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -232,9 +233,9 @@ func t29dr3LegacyLaunchNotice(c *gin.Context) {
 func (h *H) t29dr3RegisterBizFlood(a *gin.RouterGroup) {
 	g := a.Group("/biz/drainage/flood", h.bizAudit(), h.bizLoad(), bizMenuGuard("safety"))
 	bizR(g, "GET", "/launches", "防汛启动单列表", h.t29dr3BizFloodLaunches)
-	bizR(g, "POST", "/launches", "防汛启动草稿", bizNeed("safety.hazard.handle"), h.t29dr3BizFloodLaunch)
+	bizR(g, "POST", "/launches", "防汛启动草稿", bizNeed(t29fluFloodPermission), h.t29dr3BizFloodLaunch)
 	bizR(g, "PATCH", "/launches/:batch", "防汛确认撤销解除", h.t29dr3BizFloodLaunchUpdate)
-	bizR(g, "POST", "/deploys/:id/check-in", "防汛队伍事件签到", bizNeed("safety.hazard.handle"), h.t29dr3FloodCheckIn)
+	bizR(g, "POST", "/deploys/:id/check-in", "防汛队伍事件签到", bizNeed(t29fluFloodPermission), h.t29dr3FloodCheckIn)
 }
 
 func (h *H) t29dr3BizFloodLaunch(c *gin.Context) {
@@ -245,11 +246,13 @@ func (h *H) t29dr3BizFloodLaunch(c *gin.Context) {
 		RainMm    float64 `json:"rainMm"`
 		Hours     float64 `json:"hours"`
 	}
-	if c.ShouldBindJSON(&in) != nil || in.Level < 1 || in.Level > 4 || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 255 || len(in.GridRunID) > 64 ||
+	if c.ShouldBindJSON(&in) != nil || in.Level < 1 || in.Level > 4 || strings.TrimSpace(in.Reason) == "" || utf8.RuneCountInString(in.Reason) > 255 || len(in.GridRunID) > 64 ||
 		in.RainMm <= 0 || in.RainMm > 300 || in.Hours <= 0 || in.Hours > 24 {
 		resp.Fail(c, 400, "预案等级或原因非法")
 		return
 	}
+	in.Reason = strings.TrimSpace(in.Reason)
+	in.GridRunID = strings.TrimSpace(in.GridRunID)
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
 		resp.Fail(c, 403, "当前范围没有可办理的厂站")
@@ -290,7 +293,14 @@ func (h *H) t29dr3BizFloodLaunches(c *gin.Context) {
 		return
 	}
 	var evidence []t29dr3LaunchEvidence
-	h.DB.Table("dr_flood_launch_evidence_t29dr3").Where("plant_id IN ?", ids).Find(&evidence)
+	// 只读取当前列表的证据；缺失证据的历史场次继续标为演示，不能确认。
+	t29fluBatches := []string{}
+	for _, row := range rows {
+		t29fluBatches = append(t29fluBatches, row.Batch)
+	}
+	if len(t29fluBatches) > 0 {
+		h.DB.Table("dr_flood_launch_evidence_t29dr3").Where("plant_id IN ? AND batch IN ?", ids, t29fluBatches).Order("plant_id").Find(&evidence)
+	}
 	byBatch := map[string]map[uint]t29dr3LaunchEvidence{}
 	for _, e := range evidence {
 		if byBatch[e.Batch] == nil {
@@ -307,11 +317,22 @@ func (h *H) t29dr3BizFloodLaunches(c *gin.Context) {
 		if item == nil {
 			item = gin.H{"batch": row.Batch, "level": row.Level, "reason": row.Reason, "issuer": row.Issuer,
 				"status": row.Status, "createdAt": row.CreatedAt, "plants": 0,
-				"source": "measured", "isDemo": false, "asOf": e.AsOf, "gridRunId": e.RunID}
+				"source": "measured", "isDemo": false, "asOf": e.AsOf, "gridRunId": e.RunID,
+				"rainMm": e.RainMm, "hours": e.Hours, "evidence": []gin.H{}}
 			grouped[row.Batch] = item
 			out = append(out, item)
 		}
 		item["plants"] = item["plants"].(int) + 1
+		if hasEvidence {
+			t29fluSource := "measured"
+			if e.IsDemo {
+				t29fluSource = "seed"
+			}
+			item["evidence"] = append(item["evidence"].([]gin.H), gin.H{
+				"plantId": e.PlantID, "gridRunId": e.RunID, "rainMm": e.RainMm, "hours": e.Hours,
+				"source": t29fluSource, "isDemo": e.IsDemo, "asOf": e.AsOf,
+			})
+		}
 		if isDemo {
 			item["source"], item["isDemo"], item["asOf"] = "seed", true, row.CreatedAt
 		}
@@ -327,11 +348,7 @@ func (h *H) t29dr3BizFloodLaunchUpdate(c *gin.Context) {
 		resp.Fail(c, 400, "状态非法")
 		return
 	}
-	permission := "safety.hazard.handle"
-	if in.Status == "confirmed" || in.Status == "closed" {
-		permission = "safety.hazard.accept"
-	}
-	if !bizCheckBtn(c, permission) {
+	if !bizCheckBtn(c, t29fluFloodPermission) {
 		return
 	}
 	ids := drScopePlantIDs(c)

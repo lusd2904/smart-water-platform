@@ -1314,46 +1314,14 @@ func (h *H) drFloodPredict(c *gin.Context) {
 	}})
 }
 
+// 兼容驾驶舱只读和 B1 业务入口；列表、证据和状态全部复用 DR3。
 func (h *H) drFloodLaunches(c *gin.Context) {
-	ids := mw.Get(c).PlantIDs
-	var rows []DrFloodLaunch
-	h.DB.Where("plant_id IN ?", ids).Order("id desc").Limit(200).Find(&rows)
-	seen := map[string]bool{}
-	out := []gin.H{}
-	cnt := map[string]int{}
-	for _, r := range rows {
-		cnt[r.Batch]++
-	}
-	for _, r := range rows {
-		if seen[r.Batch] {
-			continue
-		}
-		seen[r.Batch] = true
-		out = append(out, gin.H{"batch": r.Batch, "level": r.Level, "reason": r.Reason, "issuer": r.Issuer, "status": r.Status, "createdAt": r.CreatedAt, "plants": cnt[r.Batch]})
-		if len(out) >= 20 {
-			break
-		}
-	}
-	resp.OK(c, out)
+	h.t29dr3BizFloodLaunches(c)
 }
 
-// drFloodLaunch 预案启动：只生成待确认记录（写操作人工确认）
+// 旧写入口不再保留绕过网格证据的实现。
 func (h *H) drFloodLaunch(c *gin.Context) {
-	var in struct {
-		Level  int    `json:"level"`
-		Reason string `json:"reason"`
-	}
-	if c.ShouldBindJSON(&in) != nil || in.Level < 1 || in.Level > 4 {
-		resp.Fail(c, 400, "预案等级非法")
-		return
-	}
-	ids := mw.Get(c).PlantIDs
-	batch := "YA" + time.Now().Format("060102150405")
-	issuer := drUserName(h, c)
-	for _, id := range ids {
-		h.DB.Create(&DrFloodLaunch{Batch: batch, PlantID: id, Level: in.Level, Reason: in.Reason, Issuer: issuer, Status: "draft"})
-	}
-	resp.OK(c, gin.H{"batch": batch, "plants": len(ids)})
+	t29dr3LegacyLaunchNotice(c)
 }
 
 // ---------------- 一体化调度 ----------------
@@ -2056,30 +2024,9 @@ func (h *H) drRuralVendors(c *gin.Context) {
 
 // ---------------- 预案启动确认 ----------------
 
+// B1 的 POST /biz/safety/flood/launches/:batch/status 与 DR3 PATCH 共用实现。
 func (h *H) drFloodLaunchUpdate(c *gin.Context) {
-	var in struct {
-		Status string `json:"status"`
-	}
-	c.ShouldBindJSON(&in)
-	if in.Status != "confirmed" && in.Status != "cancelled" && in.Status != "closed" {
-		resp.Fail(c, 400, "状态非法")
-		return
-	}
-	ids := mw.Get(c).PlantIDs
-	var rows []DrFloodLaunch
-	h.DB.Where("batch = ? AND plant_id IN ?", c.Param("batch"), ids).Find(&rows)
-	if len(rows) == 0 {
-		resp.Fail(c, 404, "启动单不存在")
-		return
-	}
-	cur := rows[0].Status
-	ok := (cur == "draft" && (in.Status == "confirmed" || in.Status == "cancelled")) || (cur == "confirmed" && in.Status == "closed")
-	if !ok {
-		resp.Fail(c, 400, fmt.Sprintf("不能从 %s 流转到 %s", cur, in.Status))
-		return
-	}
-	h.DB.Model(&DrFloodLaunch{}).Where("batch = ? AND plant_id IN ?", c.Param("batch"), ids).Update("status", in.Status)
-	resp.OK(c, gin.H{"batch": c.Param("batch"), "status": in.Status})
+	h.t29dr3BizFloodLaunchUpdate(c)
 }
 
 // ---------------- T24-E 检查井按视窗查询（只读，高缩放叠加用） ----------------
