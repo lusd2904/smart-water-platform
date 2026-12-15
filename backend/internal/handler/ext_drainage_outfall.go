@@ -356,7 +356,7 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 	var camBound, camOnline int
 
 	// 查当前 24h 累计雨量判断今日是否旱天（<1.0mm）
-	keys, rain, _ := h.drRainHourly(ids, 24)
+	keys, rain, _, rainQuality := h.drRainHourlyQuality(ids, 24)
 	var rain24h float64
 	for _, k := range keys {
 		rain24h += rain[k]
@@ -475,6 +475,7 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 	}
 
 	resp.OK(c, gin.H{
+		"rain_quality": rainQuality,
 		"funnel": gin.H{
 			"total":        totalOut,
 			"investigated": invCnt,

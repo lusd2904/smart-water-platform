@@ -726,7 +726,7 @@ func (h *H) drDiagnosePlant(pid uint) (map[string]int, []netDiagIssue) {
 func (h *H) drNetAnalysis(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"fullness": gin.H{}, "infiltration": gin.H{}, "crossConnect": gin.H{}, "siltation": gin.H{}, "cctv": gin.H{}})
+		resp.OK(c, gin.H{"fullness": gin.H{}, "infiltration": gin.H{}, "crossConnect": gin.H{}, "siltation": gin.H{}, "cctv": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
 		return
 	}
 	var zones []model.DrainZone
@@ -812,7 +812,7 @@ func (h *H) drNetAnalysis(c *gin.Context) {
 	var flowPts []model.MonitorPoint
 	h.DB.Where("plant_id IN ? AND kind = ?", ids, "flow").Find(&flowPts)
 	h.drIotOverlayLast(flowPts, time.Now())
-	keys, rain, _ := h.drRainHourly(ids, 7*24)
+	keys, rain, _, rainQuality := h.drRainHourlyQuality(ids, 7*24)
 	var rainDays, dryDays float64
 	for _, k := range keys {
 		if rain[k] >= 0.5 {
@@ -953,7 +953,8 @@ func (h *H) drNetAnalysis(c *gin.Context) {
 	sort.Slice(defTop, func(i, j int) bool { return defTop[i]["n"].(int) > defTop[j]["n"].(int) })
 
 	resp.OK(c, gin.H{
-		"caliber": "充满度=水深/管径(阈值0.8)；晴雨比=雨天日流量/旱天日流量；RI/MI依据CJJ 181-2012第8章（部分流速与晴雨流量缺实测时按演示口径估算）",
+		"rain_quality": rainQuality,
+		"caliber":      "充满度=水深/管径(阈值0.8)；晴雨比=雨天日流量/旱天日流量；RI/MI依据CJJ 181-2012第8章（部分流速与晴雨流量缺实测时按演示口径估算）",
 		"fullness": gin.H{
 			"avg":         drRound2(avgFull),
 			"over80Zones": int(over80Zones),

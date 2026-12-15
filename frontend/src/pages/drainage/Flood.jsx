@@ -303,6 +303,9 @@ export default function Flood() {
   }
 
   const rgSum = rg.data?.summary || {}
+  const rainQuality = rg.data?.rain_quality
+  const rainRate = Number.isFinite(rainQuality?.valid_rate) ? rainQuality.valid_rate.toFixed(1) + '%' : '--'
+  const rainSource = { iot: '物联网', seed: '种子回退', stale: '陈旧' }[rainQuality?.source] || '未知'
   const radFrame = rad.data?.frames?.[radIdx]
   const res = o?.resSum || {}
   const sourceCounts = displayPts.reduce((counts, p) => { counts[p.source] = (counts[p.source] || 0) + 1; return counts }, {})
@@ -330,6 +333,10 @@ export default function Flood() {
       <div className='drh-col'>
         <HudPanel title='降雨过程（GB/T 28592 着色）' icon='cloudRain' ext={<span>{rg.data?.standard || 'GB/T 28592-2012'}</span>} flex={0.75}>
           {rainO ? <HudChart option={rainO} onClick={onChartClick} /> : <div className='hud-skel' style={{ flex: 1 }} />}
+          <div className='drh-bar' style={{ justifyContent: 'space-between', marginTop: 4, marginBottom: 0 }}>
+            <span>雨量数据有效率</span>
+            <HudTag c={rainQuality?.stale ? 'amber' : 'green'}>{rainRate} · 来源 {rainSource}{rainQuality?.stale ? ' · 陈旧' : ''}</HudTag>
+          </div>
           <div className='drh-bar' style={{ marginTop: 4, marginBottom: 0 }}>
             {(rg.data?.palette || []).map(p => <span key={p.name} className='drh-lg' style={{ fontSize: 10 }}><i className='dot' style={{ background: p.color }} />{p.name}</span>)}
           </div>

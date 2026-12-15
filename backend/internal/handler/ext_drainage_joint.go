@@ -129,6 +129,7 @@ type drJointResp struct {
 	Note         string            `json:"note"`
 	Caliber      string            `json:"caliber"`
 	AsOf         time.Time         `json:"asOf"`
+	RainQuality  drRainQuality     `json:"rain_quality"`
 	Thresholds   drJointThresholds `json:"thresholds"`
 	Summary      drJointSummary    `json:"summary"`
 	Simultaneous []drJointPoint    `json:"simultaneous"`
@@ -325,6 +326,7 @@ func drJointEmpty(now time.Time, note string) drJointResp {
 	}
 	return drJointResp{
 		Note: note, Caliber: drJointCaliber, AsOf: now, Thresholds: drJointThresholdsNow(),
+		RainQuality:  drRainQuality{Source: "stale", Stale: true},
 		Simultaneous: []drJointPoint{}, Points: []drJointPoint{}, Drafts: []drJointDraft{},
 	}
 }
@@ -461,15 +463,12 @@ func (h *H) drJointRainByPlant(ids []uint, now time.Time) map[uint]drJointRain {
 		return out
 	}
 	plantOf := map[uint]uint{}
-	pids := make([]uint, 0, len(pts))
 	for _, p := range pts {
 		plantOf[p.ID] = p.PlantID
-		pids = append(pids, p.ID)
 	}
 	hourNow := now.Truncate(time.Hour)
 	since := hourNow.Add(-5 * time.Hour)
-	var rs []model.MonitorReading
-	h.DB.Where("point_id IN ? AND ts >= ? AND ts <= ?", pids, since, now).Find(&rs)
+	rs, _, _ := h.drRainRead(ids, since, now)
 	type acc struct{ sum, n float64 }
 	bucket := map[uint]map[int64]*acc{}
 	for _, r := range rs {
@@ -654,6 +653,7 @@ func (h *H) drJointAssemble(ids []uint, now time.Time) drJointResp {
 	groups := h.drJointLeveeGroups(hour)
 	snaps, _ := h.drWaterlogSnapshot(ids)
 	rainBy := h.drJointRainByPlant(ids, now)
+	_, _, _, rainQuality := h.drRainHourlyQualityAt(ids, 6, now)
 	points := make([]drJointPoint, 0, len(snaps))
 	for _, s := range snaps {
 		points = append(points, drJointBuildPoint(s, drJointLeveeGroup(groups, s.River), rainBy[s.PlantID], hour))
@@ -666,7 +666,7 @@ func (h *H) drJointAssemble(ids []uint, now time.Time) drJointResp {
 		}
 	}
 	return drJointResp{
-		Note: drJointNote, Caliber: drJointCaliber, AsOf: now, Thresholds: drJointThresholdsNow(),
+		Note: drJointNote, Caliber: drJointCaliber, AsOf: now, RainQuality: rainQuality, Thresholds: drJointThresholdsNow(),
 		Summary: drJointSummarize(points), Simultaneous: sim, Points: points, Drafts: drJointDrafts(points),
 	}
 }

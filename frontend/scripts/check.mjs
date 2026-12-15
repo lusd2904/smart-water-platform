@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d() + '；' + await checkT26Fix18a()
 }
 
 async function checkT26Fix9() {
@@ -1291,4 +1291,16 @@ async function checkT26Fix16d() {
   requireText(ruralRoutes, "'/drainage/rural':", '农污模块是唯一 /drainage/rural 来源')
   if (legacy) throw new Error('T26-FIX-16d 不变量失败：旧农污 shadow 仍然存在')
   return 'T26-FIX-16d：农污数据质量、R06 复盘、唯一页面来源与 3D HUD 布局检查通过'
+}
+
+async function checkT26Fix18a() {
+  const flood = await readFile(join(root, 'src/pages/drainage/Flood.jsx'), 'utf8')
+  const requireText = (snippet, label) => {
+    if (!flood.includes(snippet)) throw new Error('T26-FIX-18a 不变量失败：' + label)
+  }
+  requireText('rg.data?.rain_quality', '防汛页读取雨量质量字段')
+  requireText('rainQuality?.valid_rate', '显示雨量有效率')
+  requireText('rainQuality?.source', '显示雨量来源')
+  requireText('rainQuality?.stale', '标识陈旧雨量')
+  return 'T26-FIX-18a：防汛页雨量有效率、来源和陈旧标识检查通过'
 }

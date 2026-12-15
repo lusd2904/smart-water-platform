@@ -223,12 +223,8 @@ func (h *H) drRainSeries(c *gin.Context) {
 	if hours <= 0 || hours > 24*30 {
 		hours = 72
 	}
-	var pids []uint
-	h.DB.Model(&model.MonitorPoint{}).Where("plant_id IN ? AND kind = ?", ids, "rain").Pluck("id", &pids)
-	var rs []model.MonitorReading
-	if len(pids) > 0 {
-		h.DB.Where("point_id IN ? AND ts >= ?", pids, time.Now().Add(-time.Duration(hours)*time.Hour)).Order("ts").Find(&rs)
-	}
+	now := time.Now()
+	rs, stations, rainQuality := h.drRainRead(ids, now.Add(-time.Duration(hours)*time.Hour), now)
 	type acc struct {
 		sum, max float64
 		n        int
@@ -260,7 +256,7 @@ func (h *H) drRainSeries(c *gin.Context) {
 		cum += avg
 		out = append(out, gin.H{"ts": time.Unix(k, 0), "avg": drRound2(avg), "max": drRound2(a.max), "cum": drRound2(cum)})
 	}
-	resp.OK(c, gin.H{"stations": len(pids), "series": out})
+	resp.OK(c, gin.H{"stations": stations, "series": out, "rain_quality": rainQuality})
 }
 
 func drRound2(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }
@@ -487,24 +483,10 @@ func drMigrate(h *H) {
 	if len(zones) == 0 {
 		return
 	}
-	// 每厂雨量（逐时平均）
+	// 每厂雨量（逐时平均，按质量位筛选）
 	rainOf := map[uint]map[int64]float64{}
 	for _, p := range plants {
-		var pids []uint
-		h.DB.Model(&model.MonitorPoint{}).Where("plant_id = ? AND kind = ?", p.ID, "rain").Pluck("id", &pids)
-		var rs []model.MonitorReading
-		if len(pids) > 0 {
-			h.DB.Where("point_id IN ?", pids).Find(&rs)
-		}
-		sum, cnt := map[int64]float64{}, map[int64]float64{}
-		for _, x := range rs {
-			k := x.TS.Truncate(time.Hour).Unix()
-			sum[k] += x.Value
-			cnt[k]++
-		}
-		for k := range sum {
-			sum[k] /= cnt[k]
-		}
+		_, sum, _, _ := h.drRainHourlyQuality([]uint{p.ID}, 24*30)
 		rainOf[p.ID] = sum
 	}
 	// 60 个易涝点按片区轮询分布
@@ -1058,25 +1040,8 @@ func drLevelOf(rain1h float64, depths []float64) int {
 }
 
 func (h *H) drRainHourly(ids []uint, hours int) ([]int64, map[int64]float64, int) {
-	var pids []uint
-	h.DB.Model(&model.MonitorPoint{}).Where("plant_id IN ? AND kind = ?", ids, "rain").Pluck("id", &pids)
-	var rs []model.MonitorReading
-	if len(pids) > 0 {
-		h.DB.Where("point_id IN ? AND ts >= ?", pids, time.Now().Add(-time.Duration(hours)*time.Hour)).Find(&rs)
-	}
-	sum, cnt := map[int64]float64{}, map[int64]float64{}
-	for _, x := range rs {
-		k := x.TS.Truncate(time.Hour).Unix()
-		sum[k] += x.Value
-		cnt[k]++
-	}
-	keys := []int64{}
-	for k := range sum {
-		sum[k] = drRound2(sum[k] / cnt[k])
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	return keys, sum, len(pids)
+	keys, rain, stations, _ := h.drRainHourlyQuality(ids, hours)
+	return keys, rain, stations
 }
 
 func drDepthLevel(d float64) string {
@@ -1092,7 +1057,7 @@ func drDepthLevel(d float64) string {
 
 func (h *H) drFloodOverview(c *gin.Context) {
 	ids := mw.Get(c).PlantIDs
-	keys, rain, stations := h.drRainHourly(ids, 7*24)
+	keys, rain, stations, rainQuality := h.drRainHourlyQuality(ids, 7*24)
 	var last1, cum24, cum72, peak float64
 	var peakTs int64
 	now := time.Now()
@@ -1180,7 +1145,7 @@ func (h *H) drFloodOverview(c *gin.Context) {
 	resp.OK(c, gin.H{
 		"rain":   gin.H{"stations": stations, "last1h": last1, "cum24h": drRound2(cum24), "cum72h": drRound2(cum72), "peak": peak, "peakTs": time.Unix(peakTs, 0), "asOf": latestTs},
 		"points": list, "deep15": d15, "deep27": d27, "resources": res, "resSum": resSum, "levelOver": mpOver, "rainPumps": rainPumps,
-		"plans": drPlans, "suggestLevel": drLevelOf(last1, depths),
+		"plans": drPlans, "suggestLevel": drLevelOf(last1, depths), "rain_quality": rainQuality,
 	})
 }
 
@@ -1191,7 +1156,7 @@ func (h *H) drFloodReplay(c *gin.Context) {
 	if hours <= 0 || hours > 168 {
 		hours = 168
 	}
-	keys, rain, _ := h.drRainHourly(ids, hours)
+	keys, rain, _, rainQuality := h.drRainHourlyQuality(ids, hours)
 	var pids []uint
 	h.DB.Model(&DrWaterlogPoint{}).Where("plant_id IN ?", ids).Order("id").Pluck("id", &pids)
 	var rs []DrWaterlogReading
@@ -1232,7 +1197,7 @@ func (h *H) drFloodReplay(c *gin.Context) {
 	for i, k := range ts {
 		tt[i] = time.Unix(k, 0)
 	}
-	resp.OK(c, gin.H{"ts": tt, "rain": rv, "depth": dm})
+	resp.OK(c, gin.H{"ts": tt, "rain": rv, "depth": dm, "rain_quality": rainQuality})
 }
 
 func (h *H) drFloodPointSeries(c *gin.Context) {
@@ -1698,22 +1663,7 @@ func drSeedExtra(h *H) {
 	end := time.Now().Truncate(time.Hour)
 	var rd []DrRiverReading
 	for _, sct := range secs {
-		var pids []uint
-		h.DB.Model(&model.MonitorPoint{}).Where("plant_id = ? AND kind = ?", sct.PlantID, "rain").Pluck("id", &pids)
-		rain := map[int64]float64{}
-		if len(pids) > 0 {
-			var rs []model.MonitorReading
-			h.DB.Where("point_id IN ?", pids).Find(&rs)
-			cnt := map[int64]float64{}
-			for _, x := range rs {
-				k := x.TS.Truncate(time.Hour).Unix()
-				rain[k] += x.Value
-				cnt[k]++
-			}
-			for k := range rain {
-				rain[k] /= cnt[k]
-			}
-		}
+		_, rain, _, _ := h.drRainHourlyQuality([]uint{sct.PlantID}, 7*24)
 		shock := 0.0
 		for i := 7 * 24; i >= 1; i-- {
 			ts := end.Add(-time.Duration(i) * time.Hour)

@@ -1052,10 +1052,10 @@ func (h *H) drFloodManholeSeries(c *gin.Context) {
 func (h *H) drFloodRainGrade(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"standard": hydRainStandard, "series": []gin.H{}})
+		resp.OK(c, gin.H{"standard": hydRainStandard, "series": []gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
 		return
 	}
-	keys, rain, stations := h.drRainHourly(ids, 7*24)
+	keys, rain, stations, rainQuality := h.drRainHourlyQuality(ids, 7*24)
 	series := make([]gin.H, 0, len(keys))
 	for i, k := range keys {
 		t := time.Unix(k, 0)
@@ -1114,9 +1114,10 @@ func (h *H) drFloodRainGrade(c *gin.Context) {
 		})
 	}
 	resp.OK(c, gin.H{
-		"standard": hydRainStandard,
-		"note":     "降雨等级严格按 GB/T 28592-2012《降水量等级》12h / 24h 两套阈值着色，同时保留 1h 雨强（mm/h）",
-		"stations": stations,
+		"standard":     hydRainStandard,
+		"note":         "降雨等级严格按 GB/T 28592-2012《降水量等级》12h / 24h 两套阈值着色，同时保留 1h 雨强（mm/h）",
+		"stations":     stations,
+		"rain_quality": rainQuality,
 		"summary": gin.H{
 			"rain1h":   drRound2(last1h),
 			"max1h":    drRound2(max1h),
@@ -1391,11 +1392,12 @@ func (h *H) drFloodTyphoon(c *gin.Context) {
 func (h *H) drFloodOps(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"preEmpty": gin.H{"items": []gin.H{}}, "deploy": gin.H{"source": "demo", "items": []DrFloodDeploy{}}, "events": gin.H{"source": "demo", "items": []DrFloodEvent{}}})
+		resp.OK(c, gin.H{"preEmpty": gin.H{"items": []gin.H{}}, "deploy": gin.H{"source": "demo", "items": []DrFloodDeploy{}}, "events": gin.H{"source": "demo", "items": []DrFloodEvent{}}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
 		return
 	}
 	// 1) F05 雨前预排空（复用 dispRainWindow 与 DrStorageCurve）
 	rain := h.dispRainWindow(ids, time.Now().Truncate(time.Hour))
+	_, _, _, rainQuality := h.drRainHourlyQuality(ids, 6)
 	var stations []model.PumpStation
 	h.DB.Where("plant_id IN ? AND kind IN ?", ids, []string{"storage", "rain", "integrated"}).Order("id").Find(&stations)
 	lvPts := h.dispLevelPoints(ids)
@@ -1509,6 +1511,7 @@ func (h *H) drFloodOps(c *gin.Context) {
 	}
 
 	resp.OK(c, gin.H{
+		"rain_quality": rainQuality,
 		"preEmpty": gin.H{
 			"note":           "仅生成调度指令草稿（POST /drainage/dispatch/orders），不直接下发 PLC（F05）",
 			"forecast6hMm":   rain.Forecast6h,

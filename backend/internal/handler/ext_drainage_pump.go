@@ -264,6 +264,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 	lvPts := h.dispLevelPoints([]uint{ps.PlantID})
 	lv, alert, lvSrc, online, hasPt := dispStationLevel(ps, lvPts)
 	rain := h.dispRainWindow([]uint{ps.PlantID}, time.Now().Truncate(time.Hour))
+	_, _, _, rainQuality := h.drRainHourlyQuality([]uint{ps.PlantID}, 6)
 	modeKey := dispPumpMode(ps, lv, hasPt && !online, rain.Recent6h+rain.Forecast6h)
 	modeNames := map[string]string{
 		"economic": "经济恒液位", "full": "暴雨全负荷", "joint": "联调", "preset": "断网预置", "local": "本地",
@@ -467,8 +468,9 @@ func (h *H) drPumpScada(c *gin.Context) {
 	}
 
 	resp.OK(c, gin.H{
-		"caliber": "扬程单耗 = 2.725×H/(η×1000×ΔH) [kWh/(m³·m)]；峰谷电价：峰(8–11/17–22) 1.08、平 0.65、谷(0–8) 0.32 元/kWh；部分泵组电流/频率无实测时按功率估算(est=true)",
-		"station": ps,
+		"rain_quality": rainQuality,
+		"caliber":      "扬程单耗 = 2.725×H/(η×1000×ΔH) [kWh/(m³·m)]；峰谷电价：峰(8–11/17–22) 1.08、平 0.65、谷(0–8) 0.32 元/kWh；部分泵组电流/频率无实测时按功率估算(est=true)",
+		"station":      ps,
 		"forebay": gin.H{
 			"levelM":      drRound2(lv),
 			"alertM":      drRound2(alert),
@@ -523,7 +525,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 func (h *H) drPumpOverviewExt(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"storages": gin.H{}, "overflows": gin.H{}, "energyRank": []gin.H{}, "prelower": gin.H{}, "tariffSummary": gin.H{}})
+		resp.OK(c, gin.H{"storages": gin.H{}, "overflows": gin.H{}, "energyRank": []gin.H{}, "prelower": gin.H{}, "tariffSummary": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
 		return
 	}
 	var stations []model.PumpStation
@@ -532,6 +534,7 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 	curves := h.drStorageCurvesMap(ids)
 	names := h.plantNames(ids)
 	rain := h.dispRainWindow(ids, time.Now().Truncate(time.Hour))
+	_, _, _, rainQuality := h.drRainHourlyQuality(ids, 6)
 
 	var envs []DrPumpEnv
 	h.DB.Where("plant_id IN ?", ids).Find(&envs)
@@ -678,7 +681,8 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 	nStations := math.Max(1, float64(len(rankRows)))
 
 	resp.OK(c, gin.H{
-		"envAlarms": envAlarmCnt,
+		"rain_quality": rainQuality,
+		"envAlarms":    envAlarmCnt,
 		"storages": gin.H{
 			"count":        len(storageItems),
 			"capacityM3":   drRound2(storCap),
