@@ -1,6 +1,6 @@
-// ext_wwtp_t25.go T25 第 1 批：污水厂主态势补齐（W01–W07、W11、X01、X29、X33、X34、Twin3D 报警定位与统一新指标 ext 种子）。
+// ext_wwtp_t25.go 污水厂主态势：绑定实测、缺测、许可口径与只读控制评估。
 // 包括：
-//   - 21 个新指标 metric_points 幂等 ext 种子（绝不覆盖已有数据或未来 iot-sim 写入）
+//   - 工艺测点仅初始化定义；实时数值读取 I7 最新表，不生成历史业务值
 //   - GET /wwtp/production/:id/detail（W01 测点矩阵、W02/X34 6套工艺模板、W07 水量平衡、W11 分单元/峰谷电量、W06/X01 排泥回路、X33 SV30/SVI、2D 工艺流程总图）
 //   - GET /wwtp/quality/detail（W03 q 标记带、W04 biz_lab_records 化验比对、W05 wwtp_permit_limits 8因子许可执行）
 //   - GET /wwtp/control/:id/eval（X29 建议值 vs 实际值、节电/节药/减泥效果评估与保护上下限）
@@ -10,9 +10,9 @@
 package handler
 
 import (
-	"fmt"
+	"encoding/json"
 	"math"
-	"math/rand"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +25,7 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // ===================== 新表定义（ext_wwtp_t25）=====================
@@ -69,7 +70,9 @@ func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		mdMigrate(h)
 		_ = h.DB.AutoMigrate(&WwUnitSensor{}, &WwQualityFlag{}, &WwControlLog{}, &BizLabRecord{}, &AICamera{}, &AIVisionEvent{})
-		h.wwEnsureT25Seeds()
+		var plants []model.Plant
+		h.DB.Order("id").Find(&plants)
+		h.wwEnsureUnitSensors(plants)
 		a.GET("/wwtp/production/:id/detail", h.wwProductionDetail)
 		a.GET("/wwtp/quality/detail", h.wwQualityDetail)
 		a.GET("/wwtp/control/:id/eval", h.wwControlEval)
@@ -81,1386 +84,1164 @@ func init() {
 
 func wwLoc() *time.Location { return ckCST }
 
-// wwEnsureT25Seeds 幂等补齐污水厂第 1 批所需全部 ext 种子与新指标历史数据。
-func (h *H) wwEnsureT25Seeds() {
-	var plants []model.Plant
-	h.DB.Order("id").Find(&plants)
-	if len(plants) == 0 {
-		return
-	}
-	h.wwEnsureMetricExtSeeds(plants)
-	h.wwEnsureUnitSensors(plants)
-	h.wwEnsureQualityFlags(plants)
-}
+// wwEnsureT25Seeds retains its signature for other modules. Reads never seed measurements.
+func (h *H) wwEnsureT25Seeds()                           {}
+func (h *H) wwEnsureMetricExtSeeds(plants []model.Plant) {}
+func (h *H) wwEnsureQualityFlags(plants []model.Plant)   {}
 
-// wwEnsureMetricExtSeeds 为第 0 批新增的 21 个 metric_defs 幂等补充历史 ext 种子，逐 code 判空绝不覆盖已有数据。
-func (h *H) wwEnsureMetricExtSeeds(plants []model.Plant) {
-	if len(plants) == 0 {
-		return
-	}
-	extCodes := []string{
-		"power_blower", "power_lift", "power_dewater", "power_dose", "pam", "naclo",
-		"bod_in", "ss_out", "ph_out",
-		"collection_rate", "foreign_water_ratio", "leak_rate_rwl", "leak_rate_rbl",
-		"fullness", "dry_wet_ratio", "overflow_count", "overflow_volume",
-		"online_rate", "arrival_rate", "valid_rate", "benchmark_score",
-	}
-	var existing []struct {
-		Code string
-		N    int64
-	}
-	h.DB.Model(&model.MetricPoint{}).Select("code, COUNT(*) as n").Where("code IN ?", extCodes).Group("code").Scan(&existing)
-	hasCode := map[string]bool{}
-	for _, e := range existing {
-		if e.N > 0 {
-			hasCode[e.Code] = true
-		}
-	}
-	needAny := false
-	for _, c := range extCodes {
-		if !hasCode[c] {
-			needAny = true
-			break
-		}
-	}
-	if !needAny {
-		return
-	}
-
-	now := time.Now().In(wwLoc()).Truncate(time.Hour)
-	start30 := now.AddDate(0, 0, -30)
-	start7 := now.Add(-7 * 24 * time.Hour)
-
-	// 读取各厂现有关键基础点做联动基线
-	var basePts []model.MetricPoint
-	h.DB.Where("code IN ? AND ts >= ?", []string{"inflow", "power", "sludge", "cod_in", "cod_out"}, start30).Find(&basePts)
-	type bKey struct {
-		pid uint
-		ts  int64
-	}
-	bMap := map[bKey]map[string]float64{}
-	for _, pt := range basePts {
-		k := bKey{pt.PlantID, pt.TS.Truncate(time.Hour).Unix()}
-		if bMap[k] == nil {
-			bMap[k] = map[string]float64{}
-		}
-		bMap[k][pt.Code] = pt.Value
-	}
-
-	r := rand.New(rand.NewSource(2503))
-	var batch []model.MetricPoint
-	add := func(pid uint, code string, ts time.Time, v float64) {
-		if hasCode[code] {
-			return
-		}
-		batch = append(batch, model.MetricPoint{PlantID: pid, Code: code, TS: ts, Value: math.Round(v*1000) / 1000})
-	}
-
-	for idx, p := range plants {
-		lowBod := p.BuiltYear <= 2010 || strings.Contains(p.ShortName, "虎丘") || strings.Contains(p.ShortName, "运河")
-		bodRatio := 0.48
-		collBase := 75.5 + float64((idx*3)%8)
-		fwBase := 16.0 + float64((idx*2)%6)
-		if lowBod {
-			bodRatio = 0.37
-			collBase = 63.5 + float64(idx%4)*1.5
-			fwBase = 29.0 + float64(idx%3)*3.0
-		}
-		blowerShare := 0.51
-		if p.Process == "MBR" {
-			blowerShare = 0.56
-		} else if p.Process == "AGS" {
-			blowerShare = 0.48
-		}
-
-		// 前 23 天按日 + 近 7 天按小时，保持体积可控且支撑小时曲线与月日趋势
-		for d := -29; d <= 0; d++ {
-			dayTS := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, wwLoc()).AddDate(0, 0, d)
-			isHourly := !dayTS.Before(start7)
-			if !isHourly {
-				inflowD := p.Capacity * 10000 * (0.78 + r.Float64()*0.14)
-				powerD := inflowD * 0.28 * (0.94 + r.Float64()*0.12)
-				sludgeD := inflowD * 0.00068
-				add(p.ID, "power_blower", dayTS, powerD*blowerShare)
-				add(p.ID, "power_lift", dayTS, powerD*0.21)
-				add(p.ID, "power_dewater", dayTS, powerD*0.12)
-				add(p.ID, "power_dose", dayTS, powerD*0.08)
-				add(p.ID, "pam", dayTS, sludgeD*5.2)
-				add(p.ID, "naclo", dayTS, inflowD*0.0042)
-				add(p.ID, "bod_in", dayTS, (220+float64((idx*11)%35))*bodRatio)
-				add(p.ID, "ss_out", dayTS, 4.8+r.Float64()*2.6)
-				add(p.ID, "ph_out", dayTS, 7.1+r.Float64()*0.3)
-			}
-			// 板块/物联日指标（供 AI 问数全覆盖）
-			add(p.ID, "collection_rate", dayTS, collBase+(r.Float64()-0.5)*1.2)
-			add(p.ID, "foreign_water_ratio", dayTS, fwBase+(r.Float64()-0.5)*2.0)
-			add(p.ID, "leak_rate_rwl", dayTS, 12.2+float64(idx%4)*0.8+(r.Float64()-0.5)*0.4)
-			add(p.ID, "leak_rate_rbl", dayTS, 8.6+float64(idx%4)*0.7+(r.Float64()-0.5)*0.3)
-			add(p.ID, "fullness", dayTS, 0.54+float64(idx%5)*0.06+(r.Float64()-0.5)*0.08)
-			add(p.ID, "dry_wet_ratio", dayTS, 1.45+float64(idx%4)*0.22+(r.Float64()-0.5)*0.15)
-			ovCnt := float64((idx + (d + 30)) % 3)
-			add(p.ID, "overflow_count", dayTS, ovCnt)
-			add(p.ID, "overflow_volume", dayTS, ovCnt*(240+r.Float64()*320))
-			add(p.ID, "online_rate", dayTS, 97.6+float64(idx%3)*0.6-(r.Float64()*0.8))
-			add(p.ID, "arrival_rate", dayTS, 96.8+float64(idx%3)*0.5-(r.Float64()*0.9))
-			add(p.ID, "valid_rate", dayTS, 96.4+float64(idx%3)*0.6-(r.Float64()*0.8))
-			add(p.ID, "benchmark_score", dayTS, 82.0+float64((idx*3)%10)+(r.Float64()-0.5)*2.0)
-		}
-
-		// 近 7 天逐时生成厂级分项电量、PAM/次钠药量及进水 BOD5/出水 SS/pH
-		for ts := start7; !ts.After(now); ts = ts.Add(time.Hour) {
-			vals := bMap[bKey{p.ID, ts.Unix()}]
-			inflow := vals["inflow"]
-			if inflow <= 0 {
-				inflow = p.Capacity * 10000 / 24 * 0.85
-			}
-			power := vals["power"]
-			if power <= 0 {
-				power = inflow * 0.28
-			}
-			sludge := vals["sludge"]
-			if sludge <= 0 {
-				sludge = inflow * 0.00068
-			}
-			codIn := vals["cod_in"]
-			if codIn <= 0 {
-				codIn = 230
-			}
-			codOut := vals["cod_out"]
-			if codOut <= 0 {
-				codOut = 16
-			}
-			wave := 1 + 0.04*math.Sin(float64(ts.Hour())/24*2*math.Pi)
-			add(p.ID, "power_blower", ts, power*blowerShare*wave)
-			add(p.ID, "power_lift", ts, power*0.21*(2-wave))
-			add(p.ID, "power_dewater", ts, power*0.12*(0.9+r.Float64()*0.2))
-			add(p.ID, "power_dose", ts, power*0.08*(0.92+r.Float64()*0.16))
-			add(p.ID, "pam", ts, sludge*5.2*(0.94+r.Float64()*0.12))
-			add(p.ID, "naclo", ts, inflow*0.0042*(0.95+r.Float64()*0.1))
-			add(p.ID, "bod_in", ts, codIn*bodRatio*(0.96+r.Float64()*0.08))
-			add(p.ID, "ss_out", ts, math.Max(2.5, math.Min(9.4, codOut*0.34+r.Float64()*0.8)))
-			add(p.ID, "ph_out", ts, 7.15+(r.Float64()-0.5)*0.36)
-		}
-	}
-	if len(batch) > 0 {
-		h.DB.CreateInBatches(&batch, 500)
-	}
-}
-
-// wwEnsureUnitSensors 生成 W01 测点矩阵、W02/X34 六套工艺模板专用点、X01 排泥回路点与 X33 SV30/SVI 点。
+// wwEnsureUnitSensors initializes metadata only, once at route registration.
 func (h *H) wwEnsureUnitSensors(plants []model.Plant) {
-	var cnt int64
-	if h.DB.Model(&WwUnitSensor{}).Count(&cnt); cnt > 0 {
-		return
-	}
-	now := time.Now().In(wwLoc())
-	r := rand.New(rand.NewSource(2508))
-	var rows []WwUnitSensor
-	for idx, p := range plants {
+	for _, p := range plants {
+		var count int64
+		if h.DB.Model(&WwUnitSensor{}).Where("plant_id = ?", p.ID).Count(&count).Error != nil || count > 0 {
+			continue
+		}
 		var units []model.ProcessUnit
-		h.DB.Where("plant_id = ?", p.ID).Order("sort, id").Find(&units)
-		findUnit := func(kw ...string) model.ProcessUnit {
+		if h.DB.Where("plant_id = ?", p.ID).Order("sort, id").Find(&units).Error != nil {
+			continue
+		}
+		find := func(words ...string) model.ProcessUnit {
 			for _, u := range units {
-				for _, k := range kw {
-					if strings.Contains(u.Name, k) || strings.Contains(u.Stage, k) {
+				for _, word := range words {
+					if strings.Contains(u.Name, word) || strings.Contains(u.Stage, word) {
 						return u
 					}
 				}
 			}
-			if len(units) > 0 {
-				return units[0]
+			return model.ProcessUnit{}
+		}
+		preU, bioU := find("格栅", "沉砂", "预处理"), find("生物", "AGS", "MBR", "IFAS")
+		clarU, deepU := find("二沉"), find("滤池", "膜池", "深度处理")
+		disU, sluU, odorU := find("消毒"), find("污泥"), find("除臭")
+		specs := []struct {
+			u                       model.ProcessUnit
+			group, code, name, unit string
+			lo, hi                  float64
+			hint                    string
+		}{
+			{preU, "matrix", "screen_diff", "格栅前后液位差", "cm", 0, 25, "wwtp_unit.screen_diff"},
+			{preU, "matrix", "ss_in", "进水悬浮物 SS", "mg/L", 0, 350, "wwtp_unit.ss_in"},
+			{bioU, "matrix", "orp_anaerobic", "厌氧区 ORP", "mV", -450, -200, "wwtp_unit.orp_anaerobic"},
+			{bioU, "matrix", "orp_anoxic", "缺氧区 ORP", "mV", -200, 0, "wwtp_unit.orp_anoxic"},
+			{bioU, "matrix", "ph_anoxic", "缺氧区 pH", "无量纲", 6.5, 8.2, "wwtp_unit.ph_anoxic"},
+			{bioU, "matrix", "no3_anoxic", "缺氧末 NO3-N", "mg/L", 0, 5.0, "wwtp_unit.no3_anoxic"},
+			{bioU, "matrix", "do_aerobic_1", "好氧前段 DO", "mg/L", 1.0, 2.8, "wwtp_unit.do_aerobic_1"},
+			{bioU, "matrix", "do_aerobic_2", "好氧中段 DO", "mg/L", 1.5, 3.0, "wwtp_unit.do_aerobic_2"},
+			{bioU, "matrix", "do_aerobic_3", "好氧末段 DO", "mg/L", 1.5, 3.5, "wwtp_unit.do_aerobic_3"},
+			{bioU, "matrix", "po4_bio", "生化池正磷酸盐", "mg/L", 0, 1.2, "wwtp_unit.po4_bio"},
+			{bioU, "matrix", "ir_ratio", "内回流比(硝化液)", "%", 150, 350, "wwtp_unit.ir_ratio"},
+			{bioU, "matrix", "ras_ratio", "外回流比(污泥)", "%", 50, 120, "wwtp_unit.ras_ratio"},
+			{bioU, "matrix", "srt", "污泥龄 SRT", "d", 8, 25, "wwtp_unit.srt"},
+			{bioU, "matrix", "air_branch_flow", "曝气支管空气流量", "m³/h", 200, 6000, "wwtp_unit.air_branch_flow"},
+			{bioU, "matrix", "air_branch_press", "曝气支管压力", "kPa", 35, 75, "wwtp_unit.air_branch_press"},
+			{bioU, "matrix", "air_valve_open", "调节阀开度", "%", 15, 95, "wwtp_unit.air_valve_open"},
+			{bioU, "matrix", "blower_flow", "鼓风机风量", "m³/min", 20, 400, "wwtp_meter.blower_flow"},
+			{bioU, "matrix", "blower_press", "风机出口压力", "kPa", 45, 80, "wwtp_meter.blower_press"},
+			{clarU, "matrix", "sludge_level", "二沉池泥位", "m", 0.2, 1.6, "wwtp_unit.sludge_level"},
+			{clarU, "matrix", "clar_ss_out", "二沉池出水 SS", "mg/L", 0, 15, "wwtp_unit.clar_ss_out"},
+			{sluU, "matrix", "sludge_tank_lvl", "储泥池液位", "m", 0.5, 4.2, "wwtp_unit.sludge_tank_lvl"},
+			{sluU, "matrix", "sludge_valve", "排泥电动阀开度", "%", 0, 100, "wwtp_unit.sludge_valve"},
+			{disU, "matrix", "cl_residual", "消毒出水余氯", "mg/L", 0.1, 1.5, "wwtp_unit.cl_residual"},
+			{disU, "matrix", "naclo_flow", "次氯酸钠投加流量", "L/h", 0, 150, "wwtp_unit.naclo_flow"},
+			{disU, "matrix", "uv_intensity", "紫外线透射/强度", "mW/cm²", 20, 60, "wwtp_unit.uv_intensity"},
+			{odorU, "matrix", "odor_h2s", "除臭排放口 H2S", "ppm", 0, 5.0, "wwtp_unit.odor_h2s"},
+			{odorU, "matrix", "odor_nh3", "除臭排放口 NH3", "ppm", 0, 15.0, "wwtp_unit.odor_nh3"},
+			{deepU, "matrix", "reuse_flow", "再生水回用流量", "m³/h", 0, 1500, "wwtp_unit.reuse_flow"},
+			{deepU, "mbr", "mbr_tmp", "跨膜压差 TMP", "kPa", 2, 35, "wwtp_unit.mbr_tmp"},
+			{deepU, "mbr", "mbr_flux", "膜通量", "LMH", 8, 25, "wwtp_unit.mbr_flux"},
+			{deepU, "mbr", "mbr_turb", "膜产水浊度", "NTU", 0, 0.5, "wwtp_unit.mbr_turb"},
+			{deepU, "mbr", "mbr_clean_h", "距下次化学清洗", "h", 12, 240, "wwtp_unit.mbr_clean_h"},
+			{bioU, "mbbr", "mbbr_fluid", "填料流化率", "%", 70, 100, "wwtp_unit.mbbr_fluid"},
+			{bioU, "mbbr", "mbbr_screen_dp", "拦截筛网压差", "kPa", 0, 5.0, "wwtp_unit.mbbr_screen_dp"},
+			{bioU, "mbbr", "mbbr_biofilm", "生物膜厚度", "μm", 100, 500, "wwtp_unit.mbbr_biofilm"},
+			{bioU, "mbbr", "mbbr_fill", "填料填充比", "%", 25, 65, "wwtp_unit.mbbr_fill"},
+			{bioU, "ags", "ags_phase", "SBR周期阶段(1曝/2沉/3排)", "阶段", 1, 3, "wwtp_unit.ags_phase"},
+			{bioU, "ags", "ags_rem_min", "当前阶段剩余时长", "min", 0, 120, "wwtp_unit.ags_rem_min"},
+			{bioU, "ags", "ags_svi5", "颗粒污泥 SVI5", "mL/g", 30, 90, "wwtp_unit.ags_svi5"},
+			{bioU, "ags", "ags_svi30", "颗粒污泥 SVI30", "mL/g", 25, 80, "wwtp_unit.ags_svi30"},
+			{bioU, "ags", "ags_diam", "好氧颗粒平均粒径", "mm", 0.5, 2.5, "wwtp_unit.ags_diam"},
+			{bioU, "oxditch", "ox_brush_freq", "转刷/微曝运行频率", "Hz", 25, 50, "wwtp_unit.ox_brush_freq"},
+			{bioU, "oxditch", "ox_velocity", "沟道混合液流速", "m/s", 0.25, 0.5, "wwtp_unit.ox_velocity"},
+			{bioU, "oxditch", "ox_do_grad", "首末端 DO 梯度", "mg/L", 0.5, 3.0, "wwtp_unit.ox_do_grad"},
+			{bioU, "oxditch", "ox_anoxic_pct", "缺氧段容积占比", "%", 20, 45, "wwtp_unit.ox_anoxic_pct"},
+			{deepU, "daf", "daf_press", "溶气罐压力", "MPa", 0.30, 0.55, "wwtp_unit.daf_press"},
+			{deepU, "daf", "daf_recycle", "溶气水回流比", "%", 10, 30, "wwtp_unit.daf_recycle"},
+			{deepU, "daf", "daf_scraper_hz", "刮渣机运行频率", "Hz", 10, 50, "wwtp_unit.daf_scraper_hz"},
+			{deepU, "daf", "daf_ss", "气浮出水 SS", "mg/L", 0, 10, "wwtp_unit.daf_ss"},
+			{deepU, "clothfilter", "cf_headloss", "纤维转盘过滤液位差", "m", 0.05, 0.45, "wwtp_unit.cf_headloss"},
+			{deepU, "clothfilter", "cf_backwash", "反冲洗频次", "次/h", 0.5, 6, "wwtp_unit.cf_backwash"},
+			{deepU, "clothfilter", "cf_dp", "滤布运行压差", "kPa", 0, 6.0, "wwtp_unit.cf_dp"},
+			{deepU, "clothfilter", "cf_turb", "滤后出水浊度", "NTU", 0, 2.0, "wwtp_unit.cf_turb"},
+			{clarU, "sludge_loop", "sl_level", "二沉池泥水界面", "m", 0.2, 1.6, "wwtp_unit.sludge_level"},
+			{clarU, "sludge_loop", "sl_ss_out", "二沉池出水 SS", "mg/L", 0, 15, "wwtp_unit.clar_ss_out"},
+			{sluU, "sludge_loop", "sl_tank_lvl", "储泥池液位", "m", 0.5, 4.2, "wwtp_unit.sludge_tank_lvl"},
+			{sluU, "sludge_loop", "sl_valve", "排泥阀开度", "%", 10, 95, "wwtp_unit.sludge_valve"},
+			{sluU, "sludge_loop", "sl_waste_flow", "剩余污泥排出量", "m³/d", 50, 2500, "wwtp_unit.sludge_waste_flow"},
+			{bioU, "svi", "sv30", "30分钟沉降比 SV30", "%", 15, 50, "wwtp_unit.sv30"},
+		}
+		rows := make([]WwUnitSensor, 0, len(specs))
+		for _, m := range specs {
+			rows = append(rows, WwUnitSensor{PlantID: p.ID, UnitID: m.u.ID, UnitName: m.u.Name, Stage: m.u.Stage, Group: m.group, Code: m.code, Name: m.name, Unit: m.unit, LoLimit: m.lo, HiLimit: m.hi, Source: "missing", Status: "offline", Q: int(iotQMissing), IotPropHint: m.hint})
+		}
+		if len(rows) > 0 {
+			h.DB.CreateInBatches(&rows, 300)
+		}
+	}
+}
+
+// t29wwBinding identifies one exact point and its actual device asset.
+type t29wwBinding struct {
+	PointID                                              uint
+	PointCode, IotCode, PropCode, ProductKey, TargetType string
+	TargetID                                             uint
+	SampleSec                                            int
+	Unit, Kind, Agg                                      string
+}
+type t29wwReading struct {
+	Value  *float64   `json:"value"`
+	Source string     `json:"source"`
+	IsDemo bool       `json:"isDemo"`
+	AsOf   *time.Time `json:"asOf"`
+	Q      int8       `json:"q"`
+	State  string     `json:"state"`
+	Origin string     `json:"origin,omitempty"`
+}
+type t29wwSample struct {
+	PointID uint
+	TS      time.Time
+	Value   *float64
+	Q       int8
+	Source  string
+	RecvTS  time.Time
+}
+type t29wwData struct {
+	Bindings []t29wwBinding
+	Latest   map[uint]t29i7IotPointLatest
+	History  map[uint][]t29wwSample
+}
+
+func t29wwMissing(state string) t29wwReading {
+	return t29wwReading{Source: "missing", Q: iotQMissing, State: state}
+}
+func t29wwFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func t29wwFreshFor(sec int) time.Duration {
+	age := 15 * time.Minute
+	if sec > 0 && time.Duration(sec)*3*time.Second > age {
+		age = time.Duration(sec) * 3 * time.Second
+	}
+	return age
+}
+func t29wwLatest(row t29i7IotPointLatest, b t29wwBinding, now time.Time) t29wwReading {
+	r := t29wwMissing("missing")
+	r.Q, r.Origin = row.Q, row.Source
+	if !row.RecvTS.IsZero() {
+		at := row.RecvTS
+		r.AsOf = &at
+	}
+	sec := b.SampleSec
+	if sec <= 0 {
+		sec = row.SampleSec
+	}
+	switch {
+	case row.Source != "mqtt":
+		r.State = "non_measured"
+	case row.Q != iotQOK:
+		r.State = "quality_error"
+	case row.RecvTS.IsZero() || row.RecvTS.After(now) || now.Sub(row.RecvTS) > t29wwFreshFor(sec):
+		r.State = "stale"
+	case row.Value == nil || !t29wwFinite(*row.Value):
+		r.State = "missing"
+	default:
+		v := *row.Value
+		r.Value = &v
+		r.Source = "measured"
+		r.State = "measured"
+	}
+	return r
+}
+func t29wwLoad(db *gorm.DB, plantID uint, start, now time.Time) t29wwData {
+	out := t29wwData{Latest: map[uint]t29i7IotPointLatest{}, History: map[uint][]t29wwSample{}}
+	if db == nil || plantID == 0 {
+		return out
+	}
+	var latest []t29i7IotPointLatest
+	if db.Raw("SELECT * FROM iot_point_latest WHERE plant_id = ?", plantID).Scan(&latest).Error != nil {
+		return out
+	}
+	var bindings []t29wwBinding
+	if db.Raw(`SELECT b.target_id AS point_id,b.target_code AS point_code,b.iot_code,b.prop_code,
+ d.product_key,d.target_type,d.target_id,COALESCE(p.sample_sec,0) AS sample_sec,p.unit,p.kind,
+ (SELECT mb.agg FROM iot_bind mb WHERE mb.iot_code=b.iot_code AND mb.prop_code=b.prop_code AND mb.target='metric' AND mb.target_id=d.plant_id LIMIT 1) AS agg
+ FROM iot_bind b JOIN iot_device d ON d.iot_code=b.iot_code
+ JOIN monitor_points m ON m.id=b.target_id AND m.plant_id=d.plant_id AND m.code=b.target_code
+ LEFT JOIN iot_property p ON p.product_key=d.product_key AND p.code=b.prop_code
+ WHERE b.target='monitor' AND d.plant_id=?`, plantID).Scan(&bindings).Error != nil {
+		return out
+	}
+	counts := map[uint]int{}
+	for _, b := range bindings {
+		counts[b.PointID]++
+	}
+	ids := []uint{}
+	for _, b := range bindings {
+		if counts[b.PointID] == 1 {
+			out.Bindings = append(out.Bindings, b)
+			ids = append(ids, b.PointID)
+		}
+	}
+	for _, row := range latest {
+		for _, b := range out.Bindings {
+			if row.PlantID == plantID && row.PointID == b.PointID && row.PointCode == b.PointCode && (row.IotCode == "" || row.IotCode == b.IotCode) && (row.PropCode == "" || row.PropCode == b.PropCode) {
+				out.Latest[b.PointID] = row
 			}
-			return model.ProcessUnit{Name: "全厂工艺段", Stage: "生物处理"}
 		}
-		preU := findUnit("格栅", "沉砂", "预处理")
-		bioU := findUnit("生物", "AGS", "MBR", "IFAS")
-		clarU := findUnit("二沉", "缓冲", "沉淀")
-		deepU := findUnit("滤池", "沉淀", "膜池", "深度处理")
-		disU := findUnit("消毒")
-		sluU := findUnit("污泥")
-		odorU := findUnit("除臭")
-
-		mk := func(u model.ProcessUnit, grp, code, name, unit string, val, lo, hi float64, hint string) {
-			st := "normal"
-			if (hi > 0 && val > hi) || (lo != 0 && val < lo) {
-				st = "warn"
-			}
-			rows = append(rows, WwUnitSensor{
-				PlantID: p.ID, UnitID: u.ID, UnitName: u.Name, Stage: u.Stage,
-				Group: grp, Code: code, Name: name, Unit: unit, Value: r2(val),
-				LoLimit: lo, HiLimit: hi, Status: st, Source: "ext_seed", IotPropHint: hint, UpdatedAtTS: now,
-			})
-		}
-
-		// W01：全工艺测点矩阵
-		mk(preU, "matrix", "screen_diff", "格栅前后液位差", "cm", 12.5+float64(idx%4)*2.1, 0, 25, "wwtp_unit.screen_diff")
-		mk(preU, "matrix", "ss_in", "进水悬浮物 SS", "mg/L", 168+float64(idx*9), 0, 350, "wwtp_unit.ss_in")
-		mk(bioU, "matrix", "orp_anaerobic", "厌氧区 ORP", "mV", -310+float64(idx%5)*14, -450, -200, "wwtp_unit.orp_anaerobic")
-		mk(bioU, "matrix", "orp_anoxic", "缺氧区 ORP", "mV", -95+float64(idx%4)*12, -200, 0, "wwtp_unit.orp_anoxic")
-		mk(bioU, "matrix", "ph_anoxic", "缺氧区 pH", "无量纲", 7.12+r.Float64()*0.22, 6.5, 8.2, "wwtp_unit.ph_anoxic")
-		mk(bioU, "matrix", "no3_anoxic", "缺氧末 NO3-N", "mg/L", 2.1+r.Float64()*1.3, 0, 5.0, "wwtp_unit.no3_anoxic")
-		mk(bioU, "matrix", "do_aerobic_1", "好氧前段 DO", "mg/L", 1.55+r.Float64()*0.3, 1.0, 2.8, "wwtp_unit.do_aerobic_1")
-		mk(bioU, "matrix", "do_aerobic_2", "好氧中段 DO", "mg/L", 2.05+r.Float64()*0.35, 1.5, 3.0, "wwtp_unit.do_aerobic_2")
-		mk(bioU, "matrix", "do_aerobic_3", "好氧末段 DO", "mg/L", 2.38+r.Float64()*0.4, 1.5, 3.5, "wwtp_unit.do_aerobic_3")
-		mk(bioU, "matrix", "po4_bio", "生化池正磷酸盐", "mg/L", 0.38+r.Float64()*0.25, 0, 1.2, "wwtp_unit.po4_bio")
-		mk(bioU, "matrix", "ir_ratio", "内回流比(硝化液)", "%", 220+float64((idx*15)%60), 150, 350, "wwtp_unit.ir_ratio")
-		mk(bioU, "matrix", "ras_ratio", "外回流比(污泥)", "%", 72+float64((idx*7)%25), 50, 120, "wwtp_unit.ras_ratio")
-		mk(bioU, "matrix", "srt", "污泥龄 SRT", "d", 14.5+float64(idx%5)*1.2, 8, 25, "wwtp_unit.srt")
-		mk(bioU, "matrix", "air_branch_flow", "曝气支管空气流量", "m³/h", 1420+p.Capacity*65, 200, 6000, "wwtp_unit.air_branch_flow")
-		mk(bioU, "matrix", "air_branch_press", "曝气支管压力", "kPa", 54.5+r.Float64()*4, 35, 75, "wwtp_unit.air_branch_press")
-		mk(bioU, "matrix", "air_valve_open", "调节阀开度", "%", 64+float64(idx%4)*5, 15, 95, "wwtp_unit.air_valve_open")
-		mk(bioU, "matrix", "blower_flow", "鼓风机风量", "m³/min", 95+p.Capacity*4.8, 20, 400, "wwtp_meter.blower_flow")
-		mk(bioU, "matrix", "blower_press", "风机出口压力", "kPa", 62.4+r.Float64()*3.5, 45, 80, "wwtp_meter.blower_press")
-		mk(clarU, "matrix", "sludge_level", "二沉池泥位", "m", 0.92+float64(idx%3)*0.22, 0.2, 1.6, "wwtp_unit.sludge_level")
-		mk(clarU, "matrix", "clar_ss_out", "二沉池出水 SS", "mg/L", 7.8+r.Float64()*2.8, 0, 15, "wwtp_unit.clar_ss_out")
-		mk(sluU, "matrix", "sludge_tank_lvl", "储泥池液位", "m", 2.45+r.Float64()*0.7, 0.5, 4.2, "wwtp_unit.sludge_tank_lvl")
-		mk(sluU, "matrix", "sludge_valve", "排泥电动阀开度", "%", 48+float64((idx*9)%28), 0, 100, "wwtp_unit.sludge_valve")
-		mk(disU, "matrix", "cl_residual", "消毒出水余氯", "mg/L", 0.35+r.Float64()*0.25, 0.1, 1.5, "wwtp_unit.cl_residual")
-		mk(disU, "matrix", "naclo_flow", "次氯酸钠投加流量", "L/h", 26+p.Capacity*2.1, 0, 150, "wwtp_unit.naclo_flow")
-		mk(disU, "matrix", "uv_intensity", "紫外线透射/强度", "mW/cm²", 32.5+r.Float64()*5, 20, 60, "wwtp_unit.uv_intensity")
-		mk(odorU, "matrix", "odor_h2s", "除臭排放口 H2S", "ppm", 0.85+r.Float64()*1.2, 0, 5.0, "wwtp_unit.odor_h2s")
-		mk(odorU, "matrix", "odor_nh3", "除臭排放口 NH3", "ppm", 2.4+r.Float64()*2.1, 0, 15.0, "wwtp_unit.odor_nh3")
-		mk(deepU, "matrix", "reuse_flow", "再生水回用流量", "m³/h", 65+p.Capacity*8.5, 0, 1500, "wwtp_unit.reuse_flow")
-
-		// W02 + X34 六套工艺模板专用参数
-		mk(deepU, "mbr", "mbr_tmp", "跨膜压差 TMP", "kPa", 18.4+float64(idx%4)*3.2, 2, 35, "wwtp_unit.mbr_tmp")
-		mk(deepU, "mbr", "mbr_flux", "膜通量", "LMH", 16.8+r.Float64()*2.6, 8, 25, "wwtp_unit.mbr_flux")
-		mk(deepU, "mbr", "mbr_turb", "膜产水浊度", "NTU", 0.14+r.Float64()*0.08, 0, 0.5, "wwtp_unit.mbr_turb")
-		mk(deepU, "mbr", "mbr_clean_h", "距下次化学清洗", "h", 96+float64((idx*17)%72), 12, 240, "wwtp_unit.mbr_clean_h")
-
-		mk(bioU, "mbbr", "mbbr_fluid", "填料流化率", "%", 88.5+r.Float64()*7, 70, 100, "wwtp_unit.mbbr_fluid")
-		mk(bioU, "mbbr", "mbbr_screen_dp", "拦截筛网压差", "kPa", 2.1+r.Float64()*1.1, 0, 5.0, "wwtp_unit.mbbr_screen_dp")
-		mk(bioU, "mbbr", "mbbr_biofilm", "生物膜厚度", "μm", 285+float64(idx*15), 100, 500, "wwtp_unit.mbbr_biofilm")
-		mk(bioU, "mbbr", "mbbr_fill", "填料填充比", "%", 42.0, 25, 65, "wwtp_unit.mbbr_fill")
-
-		mk(bioU, "ags", "ags_phase", "SBR周期阶段(1曝/2沉/3排)", "阶段", float64(1+(idx%3)), 1, 3, "wwtp_unit.ags_phase")
-		mk(bioU, "ags", "ags_rem_min", "当前阶段剩余时长", "min", 22+float64(idx*4), 0, 120, "wwtp_unit.ags_rem_min")
-		mk(bioU, "ags", "ags_svi5", "颗粒污泥 SVI5", "mL/g", 58+r.Float64()*10, 30, 90, "wwtp_unit.ags_svi5")
-		mk(bioU, "ags", "ags_svi30", "颗粒污泥 SVI30", "mL/g", 44+r.Float64()*8, 25, 80, "wwtp_unit.ags_svi30")
-		mk(bioU, "ags", "ags_diam", "好氧颗粒平均粒径", "mm", 1.35+r.Float64()*0.35, 0.5, 2.5, "wwtp_unit.ags_diam")
-
-		mk(bioU, "oxditch", "ox_brush_freq", "转刷/微曝运行频率", "Hz", 41.5+r.Float64()*4.5, 25, 50, "wwtp_unit.ox_brush_freq")
-		mk(bioU, "oxditch", "ox_velocity", "沟道混合液流速", "m/s", 0.34+r.Float64()*0.06, 0.25, 0.5, "wwtp_unit.ox_velocity")
-		mk(bioU, "oxditch", "ox_do_grad", "首末端 DO 梯度", "mg/L", 1.85+r.Float64()*0.4, 0.5, 3.0, "wwtp_unit.ox_do_grad")
-		mk(bioU, "oxditch", "ox_anoxic_pct", "缺氧段容积占比", "%", 34.0, 20, 45, "wwtp_unit.ox_anoxic_pct")
-
-		mk(deepU, "daf", "daf_press", "溶气罐压力", "MPa", 0.42+r.Float64()*0.05, 0.30, 0.55, "wwtp_unit.daf_press")
-		mk(deepU, "daf", "daf_recycle", "溶气水回流比", "%", 18.5+r.Float64()*3.5, 10, 30, "wwtp_unit.daf_recycle")
-		mk(deepU, "daf", "daf_scraper_hz", "刮渣机运行频率", "Hz", 28.0+r.Float64()*6, 10, 50, "wwtp_unit.daf_scraper_hz")
-		mk(deepU, "daf", "daf_ss", "气浮出水 SS", "mg/L", 4.6+r.Float64()*1.8, 0, 10, "wwtp_unit.daf_ss")
-
-		mk(deepU, "clothfilter", "cf_headloss", "纤维转盘过滤液位差", "m", 0.24+r.Float64()*0.12, 0.05, 0.45, "wwtp_unit.cf_headloss")
-		mk(deepU, "clothfilter", "cf_backwash", "反冲洗频次", "次/h", 2.4+r.Float64()*1.0, 0.5, 6, "wwtp_unit.cf_backwash")
-		mk(deepU, "clothfilter", "cf_dp", "滤布运行压差", "kPa", 3.1+r.Float64()*1.2, 0, 6.0, "wwtp_unit.cf_dp")
-		mk(deepU, "clothfilter", "cf_turb", "滤后出水浊度", "NTU", 0.85+r.Float64()*0.35, 0, 2.0, "wwtp_unit.cf_turb")
-
-		// X01/W06 排泥控制回路专用点
-		sludgeM3 := p.Capacity * 10000 * 0.0042 * (0.9 + r.Float64()*0.2)
-		mk(clarU, "sludge_loop", "sl_level", "二沉池泥水界面", "m", 0.92+float64(idx%3)*0.24, 0.2, 1.6, "wwtp_unit.sludge_level")
-		mk(clarU, "sludge_loop", "sl_ss_out", "二沉池出水 SS", "mg/L", 7.8+r.Float64()*2.8, 0, 15, "wwtp_unit.clar_ss_out")
-		mk(sluU, "sludge_loop", "sl_tank_lvl", "储泥池液位", "m", 2.45+r.Float64()*0.7, 0.5, 4.2, "wwtp_unit.sludge_tank_lvl")
-		mk(sluU, "sludge_loop", "sl_valve", "排泥阀开度", "%", 48+float64((idx*9)%28), 10, 95, "wwtp_unit.sludge_valve")
-		mk(sluU, "sludge_loop", "sl_waste_flow", "剩余污泥排出量", "m³/d", sludgeM3, 50, 2500, "wwtp_unit.sludge_waste_flow")
-
-		// X33 SV30 / SVI（演示口径 150）
-		sv30 := 36.0 + float64((idx*5)%14)
-		if idx%4 == 2 {
-			sv30 = 56.0 // 构造 1~2 座高 SVI 厂演示超过 150 预警
-		}
-		mk(bioU, "svi", "sv30", "30分钟沉降比 SV30", "%", sv30, 15, 50, "wwtp_unit.sv30")
 	}
-	h.DB.CreateInBatches(&rows, 300)
-}
-
-// wwEnsureQualityFlags 为 8 厂 4 因子生成近 30 天逐时 HJ 356 质控标记（W03）。
-func (h *H) wwEnsureQualityFlags(plants []model.Plant) {
-	var cnt int64
-	if h.DB.Model(&WwQualityFlag{}).Count(&cnt); cnt > 0 {
-		return
+	if len(ids) == 0 {
+		return out
 	}
-	now := time.Now().In(wwLoc()).Truncate(time.Hour)
-	start := now.AddDate(0, 0, -30)
-	type qRule struct {
-		q    int
-		flag string
-		note string
-	}
-	abn := []qRule{
-		{5, "M", "在线仪表日常维护校准（HJ 356 标记 M）"},
-		{6, "F", "分析仪故障/试剂余量不足（HJ 356 标记 F）"},
-		{1, "D", "传输中断缺测，缺测不补0（HJ 356 标记 D）"},
-		{3, "C", "连续3小时读数恒值异常（HJ 356 标记 C）"},
-		{2, "T", "超量程异常标记（HJ 356 标记 T）"},
-		{4, "T", "瞬时突变异常标记（HJ 356 标记 T）"},
-	}
-	r := rand.New(rand.NewSource(2503))
-	var batch []WwQualityFlag
-	for pi, p := range plants {
-		for ci, code := range complianceCodes {
-			// 在近 30 天内布置 3 段连续 2~3 小时的非 0 异常标记带，其余保持 q=0 正常
-			abnSlots := map[int64]qRule{}
-			for seg := 0; seg < 3; seg++ {
-				hOff := (seg*9+pi*3+ci*2)*24 + 6 + r.Intn(12)
-				dur := 2 + r.Intn(2)
-				qr := abn[(pi+ci+seg)%len(abn)]
-				anchor := start.Add(time.Duration(hOff) * time.Hour)
-				for k := 0; k < dur; k++ {
-					t := anchor.Add(time.Duration(k) * time.Hour)
-					if !t.After(now) {
-						abnSlots[t.Unix()] = qr
-					}
-				}
-			}
-			for ts := start; !ts.After(now); ts = ts.Add(time.Hour) {
-				if qr, ok := abnSlots[ts.Unix()]; ok {
-					batch = append(batch, WwQualityFlag{PlantID: p.ID, Code: code, TS: ts, Q: qr.q, FlagCode: qr.flag, Note: qr.note})
-				} else {
-					batch = append(batch, WwQualityFlag{PlantID: p.ID, Code: code, TS: ts, Q: 0, FlagCode: "N"})
-				}
+	var samples []t29wwSample
+	// SELECT * permits legacy history, but missing per-row source/recv_ts makes
+	// those rows ineligible. A good current MQTT row cannot certify old seeds.
+	if db.Raw("SELECT * FROM monitor_readings WHERE point_id IN ? AND ts >= ? AND ts < ? ORDER BY ts", ids, start, now).Scan(&samples).Error == nil {
+		for _, v := range samples {
+			if !v.RecvTS.After(now) {
+				out.History[v.PointID] = append(out.History[v.PointID], v)
 			}
 		}
 	}
-	h.DB.CreateInBatches(&batch, 1000)
-}
-
-// wwQualityFlagsFor 查询某厂某因子 HJ 356 标记序列；第 0 批合入后优先探测 monitor_readings.q。
-func (h *H) wwQualityFlagsFor(plantID uint, code string, start, end time.Time) (map[int64]WwQualityFlag, string) {
-	out := map[int64]WwQualityFlag{}
-	if h.DB.Migrator().HasTable("monitor_readings") && h.DB.Migrator().HasTable("monitor_points") && h.DB.Migrator().HasTable("iot_bind") && h.DB.Migrator().HasColumn("monitor_readings", "q") {
-		var rows []struct {
-			TS time.Time
-			Q  int
+	for _, b := range out.Bindings {
+		row, ok := out.Latest[b.PointID]
+		if !ok || row.DevTS == nil || row.DevTS.Before(start) || !row.DevTS.Before(now) {
+			continue
 		}
-		err := h.DB.Raw(`SELECT mr.ts, mr.q FROM monitor_readings mr JOIN monitor_points mp ON mp.id = mr.point_id
-			JOIN iot_bind ib ON ib.target = 'monitor' AND ib.target_id = mp.id
-			WHERE mp.plant_id = ? AND mp.kind = 'quality' AND mp.target IN ('plant','outfall')
-			AND (mp.code = ? OR mp.code LIKE ? OR ib.target_code = ? OR ib.prop_code = ?)
-			AND mr.ts >= ? AND mr.ts <= ?`, plantID, code, "%"+code+"%", code, code, start, end).Scan(&rows).Error
-		if err == nil && len(rows) > 0 {
-			flagMap := map[int]string{0: "N", 1: "D", 2: "T", 3: "C", 4: "T", 5: "M", 6: "F"}
-			for _, r := range rows {
-				ts := r.TS.Truncate(time.Hour)
-				out[ts.Unix()] = WwQualityFlag{PlantID: plantID, Code: code, TS: ts, Q: r.Q, FlagCode: flagMap[r.Q], Note: "来自 iot-sim/monitor_readings.q"}
+		duplicate := false
+		for _, v := range out.History[b.PointID] {
+			if v.TS.Equal(*row.DevTS) {
+				duplicate = true
+				break
 			}
-			return out, "iot_live"
+		}
+		if !duplicate && !row.RecvTS.After(now) {
+			out.History[b.PointID] = append(out.History[b.PointID], t29wwSample{PointID: b.PointID, TS: *row.DevTS, Value: row.Value, Q: row.Q, Source: row.Source, RecvTS: row.RecvTS})
 		}
 	}
-	var qfs []WwQualityFlag
-	h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts <= ?", plantID, code, start, end).Order("ts").Find(&qfs)
-	for _, f := range qfs {
-		out[f.TS.Truncate(time.Hour).Unix()] = f
-	}
-	return out, "ext_seed"
+	return out
 }
-
-// wwMeasuredBlowerRatio 读取近 24h 实测鼓风占比 power_blower / power（W11），用于替代精确曝气写死 55%。
-func (h *H) wwMeasuredBlowerRatio(plantID uint) (ratio float64, source string) {
-	now := time.Now()
-	var res []struct {
-		Code string
-		Sum  float64
-	}
-	h.DB.Model(&model.MetricPoint{}).Select("code, coalesce(sum(value),0) as sum").
-		Where("plant_id = ? AND code IN ? AND ts >= ?", plantID, []string{"power_blower", "power"}, now.Add(-24*time.Hour)).
-		Group("code").Scan(&res)
-	var blower, total float64
-	for _, x := range res {
-		if x.Code == "power_blower" {
-			blower = x.Sum
-		} else if x.Code == "power" {
-			total = x.Sum
+func t29wwSelect(data t29wwData, accept func(t29wwBinding) bool) (t29wwBinding, bool) {
+	var chosen t29wwBinding
+	n := 0
+	for _, b := range data.Bindings {
+		if accept(b) {
+			chosen = b
+			n++
 		}
 	}
-	if total > 0 && blower > 0 && blower <= total {
-		return r2(blower / total), "W11 分项电表实测"
-	}
-	return 0.55, "默认基线(0.55，待接分项电表)"
+	return chosen, n == 1
 }
-
-// wwSVI 污泥容积指数：SV30(%) × 10000 ÷ MLSS(mg/L)。MLSS 低于 800 时按 800 计，避免除零和演示尖峰。
-func wwSVI(sv30, mlss float64) float64 {
-	return r1(sv30 * 10000 / math.Max(800, mlss))
-}
-
-// wwBalanceResidual 水量闭合差（m³）及其占进水的百分比。闭合差 = 进水 − 出水 − 回用 − 厂内自用 − 污泥带走。
-func wwBalanceResidual(inflow, effluent, reuse, selfUse, sludge float64) (m3, pct float64) {
-	m3 = math.Round(inflow - effluent - reuse - selfUse - sludge)
-	pct = r2(m3 / math.Max(1, inflow) * 100)
-	return m3, pct
-}
-
-// wwBoundUnitReading reads the newest bound monitor value for a unit sensor.
-func (h *H) wwBoundUnitReading(plantID uint, sensor WwUnitSensor, since time.Time) (float64, int, string, time.Time, bool) {
-	if h.DB.Migrator().HasTable("iot_bind") && h.DB.Migrator().HasTable("device_readings") {
-		prop := strings.TrimPrefix(sensor.IotPropHint, "wwtp_unit.")
-		aliases := map[string][]string{
-			"orp_anaerobic": {"orp"}, "orp_anoxic": {"orp"}, "ph_anoxic": {"ph"}, "no3_anoxic": {"no3n"},
-			"do_aerobic_1": {"do"}, "do_aerobic_2": {"do"}, "do_aerobic_3": {"do"},
-			"po4_bio": {"po4"}, "air_branch_flow": {"air_flow"}, "blower_flow": {"air_flow"},
-			"air_branch_press": {"air_press"}, "blower_press": {"air_press"}, "mbr_tmp": {"tmp"},
-			"mbr_flux": {"flux"}, "sv30": {"svi"}, "cl_residual": {"cl"}, "uv_intensity": {"uv"},
-			"odor_h2s": {"h2s"}, "odor_nh3": {"nh3"}, "sludge_tank_lvl": {"sludge_tank_level"},
-			"sludge_valve": {"sludge_valve"}, "naclo_flow": {"naclo_flow"}, "reuse_flow": {"reuse_flow"},
-		}
-		props := append([]string{prop}, aliases[sensor.Code]...)
-		var row struct {
-			Value float64
-			Q     int
-			TS    time.Time
-		}
-		query := `SELECT dr.value, COALESCE(dr.q,0) AS q, dr.ts FROM device_readings dr
-			JOIN iot_bind ib ON ib.target = 'device' AND ib.target_id = dr.device_id AND ib.target_code = dr.code
-			JOIN iot_device d ON d.id = dr.device_id
-			WHERE d.plant_id = ? AND d.target_type = 'plant_unit' AND d.target_id = ?
-			AND ib.prop_code IN ? AND dr.ts >= ? ORDER BY dr.ts DESC LIMIT 1`
-		if h.DB.Migrator().HasTable("iot_device") && h.DB.Migrator().HasColumn("device_readings", "q") && h.DB.Raw(query, plantID, sensor.UnitID, props, since).Scan(&row).Error == nil && !row.TS.IsZero() {
-			return row.Value, row.Q, "iot_live", row.TS, true
-		}
-	}
-	if h.DB.Migrator().HasTable("iot_bind") && h.DB.Migrator().HasTable("monitor_readings") && h.DB.Migrator().HasTable("monitor_points") {
-		var row struct {
-			Value float64
-			Q     int
-			TS    time.Time
-		}
-		err := h.DB.Raw(`SELECT mr.value, COALESCE(mr.q,0) AS q, mr.ts FROM monitor_readings mr
-			JOIN monitor_points mp ON mp.id = mr.point_id
-			JOIN iot_bind ib ON ib.target = 'monitor' AND ib.target_id = mp.id
-			WHERE mp.plant_id = ? AND (ib.target_code = ? OR ib.prop_code = ? OR ib.prop_code = ?)
-			AND mr.ts >= ? ORDER BY mr.ts DESC LIMIT 1`, plantID, sensor.IotPropHint, sensor.IotPropHint, strings.TrimPrefix(sensor.IotPropHint, "wwtp_unit."), since).Scan(&row).Error
-		if err == nil && !row.TS.IsZero() {
-			return row.Value, row.Q, "iot_live", row.TS, true
-		}
-	}
-	var metric model.MetricPoint
-	if err := h.DB.Where("plant_id = ? AND code = ? AND ts >= ?", plantID, sensor.Code, since).Order("ts desc").First(&metric).Error; err == nil {
-		return metric.Value, 0, "metric_points", metric.TS, true
-	}
-	return 0, 0, "", time.Time{}, false
-}
-
-func wwApplyUnitReading(sensor *WwUnitSensor, value float64, q int, source string, at time.Time, ok bool) {
+func t29wwRead(data t29wwData, b t29wwBinding, ok bool, now time.Time) t29wwReading {
 	if !ok {
-		sensor.Source = "demo"
+		return t29wwMissing("unbound_or_ambiguous")
+	}
+	row, exists := data.Latest[b.PointID]
+	if !exists {
+		return t29wwMissing("missing")
+	}
+	return t29wwLatest(row, b, now)
+}
+func t29wwUnitBinding(data t29wwData, sensor WwUnitSensor) (t29wwBinding, bool) {
+	product, prop, _ := strings.Cut(sensor.IotPropHint, ".")
+	// No generic DO/ORP aliases for zonal values, and SVI is not SV30.
+	aliases := map[string]string{"mbr_tmp": "tmp", "mbr_flux": "flux", "sl_level": "sludge_level", "sl_tank_lvl": "sludge_tank_level", "cl_residual": "cl", "uv_intensity": "uv", "odor_h2s": "h2s", "odor_nh3": "nh3"}
+	return t29wwSelect(data, func(b t29wwBinding) bool {
+		return sensor.UnitID > 0 && b.TargetType == "plant_unit" && b.TargetID == sensor.UnitID && b.ProductKey == product && (b.PropCode == prop || b.PointCode == sensor.Code || b.PointCode == sensor.IotPropHint || (aliases[sensor.Code] != "" && b.PropCode == aliases[sensor.Code]))
+	})
+}
+func t29wwMetricBinding(data t29wwData, pid uint, code string) (t29wwBinding, bool) {
+	aliases := map[string]string{"inflow": "flow_in", "effluent": "flow_out", "outflow": "flow_out", "power_blower": "power_blow", "pac": "flow_pac", "carbon": "flow_carbon"}
+	prop := code
+	if v := aliases[code]; v != "" {
+		prop = v
+	}
+	return t29wwSelect(data, func(b t29wwBinding) bool {
+		return b.TargetType == "plant" && b.TargetID == pid && (b.ProductKey == "wwtp_inout" || b.ProductKey == "wwtp_meter") && b.PropCode == prop
+	})
+}
+func (h *H) wwBoundUnitReading(pid uint, sensor WwUnitSensor, since time.Time) (float64, int, string, time.Time, bool) {
+	now := time.Now()
+	data := t29wwLoad(h.DB, pid, since, now)
+	b, ok := t29wwUnitBinding(data, sensor)
+	r := t29wwRead(data, b, ok, now)
+	at := time.Time{}
+	if r.AsOf != nil {
+		at = *r.AsOf
+	}
+	if r.Value == nil {
+		return 0, int(r.Q), r.Source, at, false
+	}
+	return *r.Value, int(r.Q), r.Source, at, true
+}
+func wwApplyUnitReading(s *WwUnitSensor, v float64, q int, source string, at time.Time, ok bool) {
+	s.Value, s.Q, s.Source, s.UpdatedAtTS, s.Status = 0, q, "missing", at, "offline"
+	if !ok || source != "measured" || q != int(iotQOK) || !t29wwFinite(v) {
 		return
 	}
-	sensor.Value, sensor.Q, sensor.Source, sensor.UpdatedAtTS = value, q, source, at
-	if q == 1 || q == 5 || q == 6 {
-		sensor.Status = "offline"
-	} else if q != 0 || (sensor.HiLimit > 0 && value > sensor.HiLimit) || (sensor.LoLimit != 0 && value < sensor.LoLimit) {
-		sensor.Status = "warn"
-	} else {
-		sensor.Status = "normal"
+	s.Value, s.Source, s.Status = v, "measured", "normal"
+	if (s.HiLimit > 0 && v > s.HiLimit) || (s.LoLimit != 0 && v < s.LoLimit) {
+		s.Status = "warn"
 	}
 }
 
-func wwPermitMetric(factor string) string {
-	return map[string]string{"cod": "cod_out", "nh3": "nh3_out", "tn": "tn_out", "tp": "tp_out", "ss": "ss_out", "ph": "ph_out", "bod5": "bod_out"}[factor]
+type t29wwSensor struct {
+	WwUnitSensor
+	Value  *float64   `json:"value"`
+	IsDemo bool       `json:"isDemo"`
+	AsOf   *time.Time `json:"asOf"`
+	State  string     `json:"state"`
 }
 
-func wwMonitorRate(measuredDays, periodDays int) float64 { return mdDayRate(measuredDays, periodDays) }
+func t29wwSensorView(s WwUnitSensor, r t29wwReading) t29wwSensor {
+	at := time.Time{}
+	if r.AsOf != nil {
+		at = *r.AsOf
+	}
+	v := 0.0
+	if r.Value != nil {
+		v = *r.Value
+	}
+	wwApplyUnitReading(&s, v, int(r.Q), r.Source, at, r.Value != nil)
+	return t29wwSensor{WwUnitSensor: s, Value: r.Value, IsDemo: r.IsDemo, AsOf: r.AsOf, State: r.State}
+}
+func t29wwSampleGood(s t29wwSample, b t29wwBinding) bool {
+	return s.Source == "mqtt" && s.Q == iotQOK && s.Value != nil && t29wwFinite(*s.Value) && !s.RecvTS.IsZero() && !s.RecvTS.Before(s.TS.Add(-time.Minute)) && s.RecvTS.Sub(s.TS) <= t29wwFreshFor(b.SampleSec)
+}
 
+// Complete quantities require provenance on every configured interval.
+func t29wwQuantity(data t29wwData, b t29wwBinding, ok bool, start, end time.Time) t29wwReading {
+	r := t29wwMissing("incomplete_or_unverified_history")
+	if !ok || b.SampleSec <= 0 || !end.After(start) {
+		return r
+	}
+	rate := b.Unit == "m³/h" || b.Unit == "m3/h" || b.Unit == "kW"
+	interval := b.Kind == "accum" && b.Agg == "sum" && (b.Unit == "kWh" || b.Unit == "m³" || b.Unit == "m3" || b.Unit == "kg")
+	if !rate && !interval {
+		r.State = "unknown_meter_basis"
+		return r
+	}
+	slots := map[int64]float64{}
+	bad := map[int64]bool{}
+	var at time.Time
+	for _, s := range data.History[b.PointID] {
+		if s.TS.Before(start) || !s.TS.Before(end) {
+			continue
+		}
+		slot := int64(s.TS.Sub(start).Seconds()) / int64(b.SampleSec)
+		if !t29wwSampleGood(s, b) || *s.Value < 0 {
+			bad[slot] = true
+			continue
+		}
+		if _, exists := slots[slot]; exists {
+			bad[slot] = true
+			continue
+		}
+		slots[slot] = *s.Value
+		if s.RecvTS.After(at) {
+			at = s.RecvTS
+		}
+	}
+	expected := int(math.Ceil(end.Sub(start).Seconds() / float64(b.SampleSec)))
+	if len(slots) != expected || len(bad) > 0 {
+		return r
+	}
+	sum := 0.0
+	for _, v := range slots {
+		if rate {
+			v *= float64(b.SampleSec) / 3600
+		}
+		sum += v
+	}
+	if !t29wwFinite(sum) {
+		return r
+	}
+	sum = r2(sum)
+	return t29wwReading{Value: &sum, Source: "measured", AsOf: &at, Q: iotQOK, State: "complete"}
+}
+func t29wwTotal(data t29wwData, pid uint, codes []string, start, end time.Time) t29wwReading {
+	var b t29wwBinding
+	n := 0
+	seen := map[uint]bool{}
+	for _, code := range codes {
+		candidate, ok := t29wwMetricBinding(data, pid, code)
+		if ok && !seen[candidate.PointID] {
+			b = candidate
+			n++
+			seen[b.PointID] = true
+		}
+	}
+	return t29wwQuantity(data, b, n == 1, start, end)
+}
+func (h *H) wwMetricTotal(pid uint, codes []string, start, end time.Time) (float64, string) {
+	r := t29wwTotal(t29wwLoad(h.DB, pid, start, end), pid, codes, start, end)
+	if r.Value == nil {
+		return 0, "missing"
+	}
+	return *r.Value, r.Source
+}
 func wwWaterTerm(value float64, source string, inflow, ratio float64) (float64, string) {
-	if source != "" {
+	if source == "measured" && t29wwFinite(value) {
 		return value, source
 	}
-	return math.Round(inflow * ratio), "estimated"
+	return 0, "missing"
 }
-
-func (h *H) wwMetricTotal(plantID uint, codes []string, start, end time.Time) (float64, string) {
-	var pts []model.MetricPoint
-	if err := h.DB.Where("plant_id = ? AND code IN ? AND ts >= ? AND ts <= ?", plantID, codes, start, end).Order("ts").Find(&pts).Error; err != nil || len(pts) == 0 {
-		return 0, ""
+func wwBalanceResidual(inflow, effluent, reuse, selfUse, sludge float64) (m3, pct float64) {
+	m3 = r2(inflow - effluent - reuse - selfUse - sludge)
+	if inflow > 0 {
+		pct = r2(m3 / inflow * 100)
 	}
-	var total float64
-	for _, p := range pts {
-		total += p.Value
-	}
-	return math.Round(total), "metric_points"
+	return
 }
-
-// wwPlantInScope 解析查询参数 plantId；为空时取当前视角第一座可见厂。不在 PlantIDs 内返回 403。
+func wwSVI(sv30, mlss float64) float64 {
+	if mlss <= 0 || sv30 < 0 {
+		return 0
+	}
+	return r1(sv30 * 10000 / mlss)
+}
+func (h *H) wwMeasuredBlowerRatio(pid uint) (float64, string) {
+	now := time.Now()
+	start := now.Add(-24 * time.Hour)
+	data := t29wwLoad(h.DB, pid, start, now)
+	total, blower := t29wwTotal(data, pid, []string{"power"}, start, now), t29wwTotal(data, pid, []string{"power_blower"}, start, now)
+	if total.Value == nil || blower.Value == nil || *total.Value <= 0 || *blower.Value > *total.Value {
+		return 0, "missing"
+	}
+	return r2(*blower.Value / *total.Value), "measured"
+}
+func (h *H) wwQualityFlagsFor(pid uint, code string, start, end time.Time) (map[int64]WwQualityFlag, string) {
+	out := map[int64]WwQualityFlag{}
+	data := t29wwLoad(h.DB, pid, start, end)
+	b, ok := t29wwMetricBinding(data, pid, code)
+	if !ok {
+		return out, "missing"
+	}
+	flags := map[int8]string{iotQOK: "N", iotQMissing: "D", iotQRange: "T", iotQFlat: "C", iotQSpike: "T", iotQMaint: "M", iotQFault: "F"}
+	for _, s := range data.History[b.PointID] {
+		if s.Source != "mqtt" || s.RecvTS.IsZero() || s.RecvTS.After(end) {
+			continue
+		}
+		ts := s.TS.Truncate(time.Hour)
+		out[ts.Unix()] = WwQualityFlag{PlantID: pid, Code: code, TS: ts, Q: int(s.Q), FlagCode: flags[s.Q], Note: "绑定 MQTT 点位质量位"}
+	}
+	if len(out) == 0 {
+		return out, "missing"
+	}
+	return out, "measured"
+}
+func wwPermitMetric(factor string) string {
+	return map[string]string{"cod": "cod_out", "nh3": "nh3_out", "tn": "tn_out", "tp": "tp_out", "ss": "ss_out", "ph": "ph_out", "bod5": "bod_out", "fecal": "fecal_out"}[factor]
+}
+func wwMonitorRate(measuredDays, periodDays int) float64 { return mdDayRate(measuredDays, periodDays) }
 func (h *H) wwPlantInScope(c *gin.Context) (uint, bool) {
-	sc := mw.Get(c)
-	ids := sc.PlantIDs
+	ids := mw.Get(c).PlantIDs
 	if len(ids) == 0 {
 		resp.Fail(c, 403, "当前视角无可见厂站")
 		return 0, false
 	}
-	pid := ids[0]
-	if pStr := c.Query("plantId"); pStr != "" {
-		parsed, _ := strconv.Atoi(pStr)
-		allowed := false
-		for _, id := range ids {
-			if id == uint(parsed) {
-				allowed = true
-				pid = id
-				break
+	if raw := c.Query("plantId"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err == nil {
+			for _, id := range ids {
+				if uint64(id) == n {
+					return id, true
+				}
 			}
 		}
-		if !allowed {
-			resp.Fail(c, 403, "无权访问该厂站")
-			return 0, false
+		resp.Fail(c, 403, "无权访问该厂站")
+		return 0, false
+	}
+	return ids[0], true
+}
+func t29wwPathInScope(c *gin.Context) (uint, bool) {
+	n, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err == nil && n > 0 {
+		for _, id := range mw.Get(c).PlantIDs {
+			if uint64(id) == n {
+				return id, true
+			}
 		}
 	}
-	return pid, true
+	resp.Fail(c, 403, "无权访问该厂站")
+	return 0, false
+}
+func t29wwMeta(items ...t29wwReading) (string, *time.Time) {
+	var at *time.Time
+	for _, r := range items {
+		if r.Value == nil || r.Source != "measured" {
+			return "missing", nil
+		}
+		if r.AsOf != nil && (at == nil || r.AsOf.After(*at)) {
+			at = r.AsOf
+		}
+	}
+	if len(items) == 0 {
+		return "missing", nil
+	}
+	return "measured", at
+}
+func t29wwWaterBalance(data t29wwData, pid uint, start, end time.Time) gin.H {
+	names := []string{"inflow", "effluent", "reuse", "selfUse", "sludgeLoss"}
+	codes := [][]string{{"inflow"}, {"effluent", "outflow", "flow_out"}, {"reuse_flow"}, {"self_use", "selfuse_flow"}, {"sludge_waste_flow"}}
+	readings := make([]t29wwReading, len(names))
+	out := gin.H{}
+	sources := gin.H{}
+	terms := gin.H{}
+	for i, name := range names {
+		readings[i] = t29wwTotal(data, pid, codes[i], start, end)
+		out[name] = readings[i].Value
+		sources[name] = readings[i].Source
+		terms[name] = readings[i]
+	}
+	source, at := t29wwMeta(readings...)
+	var residual, pct, absResidual *float64
+	if source == "measured" {
+		a, b := wwBalanceResidual(*readings[0].Value, *readings[1].Value, *readings[2].Value, *readings[3].Value, *readings[4].Value)
+		residual = &a
+		if *readings[0].Value > 0 {
+			pct = &b
+		}
+		v := math.Abs(a)
+		absResidual = &v
+	}
+	nodes := []gin.H{{"name": "进水总管"}, {"name": "厂内水处理主线"}, {"name": "达标出水排河"}, {"name": "再生水回用"}, {"name": "厂内自用水"}, {"name": "剩余污泥带走"}, {"name": "计量闭合差"}}
+	links := []gin.H{}
+	for i, target := range []string{"厂内水处理主线", "达标出水排河", "再生水回用", "厂内自用水", "剩余污泥带走"} {
+		from := "厂内水处理主线"
+		if i == 0 {
+			from = "进水总管"
+		}
+		links = append(links, gin.H{"source": from, "target": target, "value": readings[i].Value, "measurementSource": readings[i].Source, "isDemo": false, "asOf": readings[i].AsOf})
+	}
+	links = append(links, gin.H{"source": "厂内水处理主线", "target": "计量闭合差", "value": absResidual, "measurementSource": source, "isDemo": false, "asOf": at})
+	out["sources"], out["readings"], out["source"], out["isDemo"], out["asOf"] = sources, terms, source, false, at
+	out["residualM3"], out["residualPct"], out["nodes"], out["links"] = residual, pct, nodes, links
+	out["formula"] = "闭合差 = 进水 − 出水 − 回用 − 厂内自用 − 污泥带走；任一未计量分项为空"
+	return out
 }
 
-// wwProductionDetail 生产运行扩展详情（W01、W02、X34、W07、W11、W06/X01、X33、2D 工艺总图）。
+type t29wwTariff struct {
+	Peak   float64    `json:"peak"`
+	Flat   float64    `json:"flat"`
+	Valley float64    `json:"valley"`
+	Source string     `json:"source"`
+	IsDemo bool       `json:"isDemo"`
+	AsOf   *time.Time `json:"asOf"`
+	Note   string     `json:"note"`
+}
+
+func t29wwTariffConfig() t29wwTariff {
+	demo := t29wwTariff{Peak: 0.98, Flat: 0.65, Valley: 0.34, Source: "seed", IsDemo: true, Note: "演示费率，非考核；配置 SW_WW_TARIFF_PEAK/FLAT/VALLEY 后使用配置费率"}
+	values := []float64{}
+	for _, key := range []string{"SW_WW_TARIFF_PEAK", "SW_WW_TARIFF_FLAT", "SW_WW_TARIFF_VALLEY"} {
+		v, err := strconv.ParseFloat(os.Getenv(key), 64)
+		if err != nil || !t29wwFinite(v) || v < 0 {
+			return demo
+		}
+		values = append(values, v)
+	}
+	return t29wwTariff{Peak: values[0], Flat: values[1], Valley: values[2], Source: "estimated", Note: "配置电价；费用为估算，时段为峰08-11/17-22、谷23-07、其余平，须与当地合同核对"}
+}
+func t29wwTouBucket(at time.Time) string {
+	hour := at.In(wwLoc()).Hour()
+	if (hour >= 8 && hour < 11) || (hour >= 17 && hour < 22) {
+		return "peak"
+	}
+	if hour >= 23 || hour < 7 {
+		return "valley"
+	}
+	return "flat"
+}
+func t29wwEnergy(data t29wwData, pid uint, start, end time.Time, gran string) gin.H {
+	codes := []string{"power", "power_blower", "power_lift", "power_dewater", "power_dose"}
+	labels := []string{"总电表", "鼓风曝气", "进水提升", "污泥脱水", "加药系统"}
+	readings := make([]t29wwReading, 5)
+	items, measured, missing := []gin.H{}, []gin.H{}, []gin.H{}
+	covered := 0
+	for i, code := range codes {
+		readings[i] = t29wwTotal(data, pid, []string{code}, start, end)
+		if readings[i].Value != nil {
+			covered++
+		}
+	}
+	total := readings[0]
+	var blowerPct *float64
+	for i := 1; i < len(codes); i++ {
+		var pct *float64
+		if readings[i].Value != nil && total.Value != nil && *total.Value > 0 && *readings[i].Value <= *total.Value {
+			v := r1(*readings[i].Value / *total.Value * 100)
+			pct = &v
+			if i == 1 {
+				blowerPct = pct
+			}
+		}
+		item := gin.H{"code": codes[i], "name": labels[i], "kwh": readings[i].Value, "pct": pct, "source": readings[i].Source, "isDemo": false, "asOf": readings[i].AsOf, "status": readings[i].Source, "quality": readings[i].State}
+		items = append(items, item)
+		if readings[i].Value != nil {
+			measured = append(measured, item)
+		} else {
+			missing = append(missing, item)
+		}
+	}
+	source, at := t29wwMeta(readings...)
+	var other *float64
+	otherSource := "missing"
+	if source == "measured" {
+		v := *total.Value
+		for _, r := range readings[1:] {
+			v -= *r.Value
+		}
+		if v >= 0 {
+			v = r1(v)
+			other = &v
+			otherSource = "estimated"
+		}
+	}
+	otherItem := gin.H{"code": "power_other", "name": "辅助照明及其他", "kwh": other, "pct": nil, "source": otherSource, "isDemo": false, "asOf": at, "status": otherSource, "quality": "total_minus_submeters"}
+	items = append(items, otherItem)
+	missing = append(missing, otherItem)
+	tariff := t29wwTariffConfig()
+	tou := gin.H{"peakKwh": nil, "flatKwh": nil, "valleyKwh": nil, "valleyPct": nil, "estCost": nil, "source": "missing", "isDemo": false, "asOf": nil, "quality": "missing", "status": "missing", "tariff": tariff, "note": tariff.Note}
+	b, ok := t29wwMetricBinding(data, pid, "power")
+	if ok && total.Value != nil {
+		sums := map[string]float64{"peak": 0, "flat": 0, "valley": 0}
+		for _, s := range data.History[b.PointID] {
+			if !s.TS.Before(start) && s.TS.Before(end) && t29wwSampleGood(s, b) {
+				v := *s.Value
+				if b.Unit == "kW" {
+					v *= float64(b.SampleSec) / 3600
+				}
+				sums[t29wwTouBucket(s.TS)] += v
+			}
+		}
+		tou["peakKwh"], tou["flatKwh"], tou["valleyKwh"] = r1(sums["peak"]), r1(sums["flat"]), r1(sums["valley"])
+		if *total.Value > 0 {
+			tou["valleyPct"] = r1(sums["valley"] / *total.Value * 100)
+		}
+		tou["estCost"] = r1(sums["peak"]*tariff.Peak + sums["flat"]*tariff.Flat + sums["valley"]*tariff.Valley)
+		tou["source"], tou["isDemo"], tou["asOf"], tou["quality"], tou["status"] = tariff.Source, tariff.IsDemo, total.AsOf, "valid", "estimated"
+	}
+	ts := []string{}
+	series := map[string][]*float64{"blower": {}, "lift": {}, "dewater": {}, "dose": {}, "other": {}}
+	step := time.Hour
+	if gran == "day" {
+		step = 24 * time.Hour
+	}
+	for t := start; t.Before(end); t = t.Add(step) {
+		e := t.Add(step)
+		if e.After(end) {
+			e = end
+		}
+		ts = append(ts, t.In(wwLoc()).Format("01-02 15:04"))
+		for i, key := range []string{"blower", "lift", "dewater", "dose"} {
+			r := t29wwTotal(data, pid, []string{codes[i+1]}, t, e)
+			series[key] = append(series[key], r.Value)
+		}
+		series["other"] = append(series["other"], nil)
+	}
+	return gin.H{"totalPower": total.Value, "blowerRatio": blowerPct, "blowerSource": map[bool]string{true: "measured", false: "missing"}[blowerPct != nil], "source": source, "isDemo": false, "asOf": at, "quality": gin.H{"status": source, "measuredCoveragePct": r1(float64(covered) / 5 * 100), "meterCount": 5, "coveredMeterCount": covered}, "measured": gin.H{"items": measured, "totalKwh": total.Value, "tou": gin.H{"peakKwh": tou["peakKwh"], "flatKwh": tou["flatKwh"], "valleyKwh": tou["valleyKwh"], "source": total.Source, "isDemo": false, "asOf": total.AsOf}}, "estimated": gin.H{"items": missing, "tou": gin.H{"status": "unavailable", "reason": "缺少逐条来源与完整分时总表时不估算分时电量"}}, "items": items, "series": gin.H{"t": ts, "blower": series["blower"], "lift": series["lift"], "dewater": series["dewater"], "dose": series["dose"], "other": series["other"], "source": source, "isDemo": false, "asOf": at}, "tou": tou}
+}
+func t29wwDailyLoad(data t29wwData, p model.Plant, now time.Time) gin.H {
+	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, wwLoc())
+	start := end.AddDate(0, 0, -1)
+	volume := t29wwTotal(data, p.ID, []string{"inflow"}, start, end)
+	var pct *float64
+	if volume.Value != nil && p.Capacity > 0 && t29wwFinite(p.Capacity) {
+		v := r2(*volume.Value / (p.Capacity * 10000) * 100)
+		pct = &v
+	}
+	return gin.H{"day": start.Format("2006-01-02"), "start": start, "end": end, "inflowM3": volume.Value, "loadPct": pct, "source": volume.Source, "isDemo": false, "asOf": volume.AsOf, "compliance": map[bool]string{true: "available", false: "no_data"}[pct != nil], "basis": "日负荷率 = 昨日完整自然日实测进水量(m³) ÷ 设计日规模(万m³/d × 10000)；不以当前小时外推"}
+}
+
+// wwProductionDetail returns values only from exact, scoped bindings.
 func (h *H) wwProductionDetail(c *gin.Context) {
-	id, ok := h.plantID(c)
+	id, ok := t29wwPathInScope(c)
 	if !ok {
 		return
 	}
-	h.wwEnsureT25Seeds()
-
 	var p model.Plant
 	h.DB.First(&p, id)
-	rk := c.DefaultQuery("range", "24h")
 	now := time.Now().In(wwLoc())
-	var start time.Time
+	rk := c.DefaultQuery("range", "24h")
+	start := now.Add(-24 * time.Hour)
 	gran := "hour"
 	switch rk {
 	case "7d":
-		start = now.Add(-7 * 24 * time.Hour)
+		start = now.AddDate(0, 0, -7)
 	case "30d":
-		start = now.Add(-30 * 24 * time.Hour)
+		start = now.AddDate(0, 0, -30)
 		gran = "day"
 	default:
 		rk = "24h"
-		start = now.Add(-24 * time.Hour)
 	}
-
-	// 1. W01 工艺测点矩阵 & W02/X34 专用模板 & X01 排泥回路 & X33 SV30
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, wwLoc()).AddDate(0, 0, -1)
+	loadStart := start
+	if yesterday.Before(loadStart) {
+		loadStart = yesterday
+	}
+	data := t29wwLoad(h.DB, id, loadStart, now)
 	var sensors []WwUnitSensor
 	h.DB.Where("plant_id = ?", id).Order("id").Find(&sensors)
-	for i := range sensors {
-		v, q, src, at, ok := h.wwBoundUnitReading(id, sensors[i], now.Add(-24*time.Hour))
-		wwApplyUnitReading(&sensors[i], v, q, src, at, ok)
-	}
-	matrixGroups := map[string][]WwUnitSensor{}
-	stageOrder := []string{"预处理", "生物处理", "深度处理", "消毒", "污泥处理", "除臭"}
-	tmplMap := map[string][]WwUnitSensor{}
-	var sludgeSensors []WwUnitSensor
-	var sv30Sensor *WwUnitSensor
-	for i := range sensors {
-		s := sensors[i]
+	matrixMap, templateMap := map[string][]t29wwSensor{}, map[string][]t29wwSensor{}
+	sludgeSensors := []t29wwSensor{}
+	byCode := map[string]t29wwReading{}
+	for _, s := range sensors {
+		b, bound := t29wwUnitBinding(data, s)
+		r := t29wwRead(data, b, bound, now)
+		view := t29wwSensorView(s, r)
+		byCode[s.Code] = r
 		switch s.Group {
 		case "matrix":
-			matrixGroups[s.Stage] = append(matrixGroups[s.Stage], s)
+			matrixMap[s.Stage] = append(matrixMap[s.Stage], view)
 		case "sludge_loop":
-			sludgeSensors = append(sludgeSensors, s)
-		case "svi":
-			if s.Code == "sv30" {
-				sv30Sensor = &sensors[i]
-			}
+			sludgeSensors = append(sludgeSensors, view)
 		default:
-			tmplMap[s.Group] = append(tmplMap[s.Group], s)
+			templateMap[s.Group] = append(templateMap[s.Group], view)
 		}
 	}
-	var matrix []gin.H
-	for _, st := range stageOrder {
-		if items := matrixGroups[st]; len(items) > 0 {
-			matrix = append(matrix, gin.H{"stage": st, "items": items})
+	matrix := []gin.H{}
+	stages := []string{}
+	for stage := range matrixMap {
+		stages = append(stages, stage)
+	}
+	sort.Strings(stages)
+	for _, stage := range stages {
+		matrix = append(matrix, gin.H{"stage": stage, "items": matrixMap[stage]})
+	}
+	active := map[string]string{"MBR": "mbr", "MBBR_IFAS": "mbbr", "AGS": "ags"}[p.Process]
+	if active == "" {
+		active = "oxditch"
+	}
+	templates := []gin.H{}
+	for _, m := range [][3]string{{"mbr", "MBR 膜生物反应器", "跨膜压差、膜通量、产水浊度"}, {"mbbr", "MBBR / IFAS 移动床", "填料流化率、拦网压差、生物膜厚度"}, {"ags", "AGS 好氧颗粒污泥", "周期阶段、沉降指数、颗粒粒径"}, {"oxditch", "氧化沟 / 改良 AAO", "分区溶解氧、流速、转刷频率"}, {"daf", "高效气浮 (DAF)", "溶气压力、回流比、出水悬浮物"}, {"clothfilter", "纤维转盘滤池", "过滤压差、反冲洗频次、浊度"}} {
+		items := templateMap[m[0]]
+		if items == nil {
+			items = []t29wwSensor{}
 		}
+		templates = append(templates, gin.H{"key": m[0], "name": m[1], "desc": m[2], "isPlantProcess": active == m[0], "sensors": items})
 	}
-
-	// 默认激活模板匹配 plants.process
-	activeTmpl := "oxditch"
-	switch p.Process {
-	case "MBR":
-		activeTmpl = "mbr"
-	case "MBBR_IFAS":
-		activeTmpl = "mbbr"
-	case "AGS":
-		activeTmpl = "ags"
-	default:
-		activeTmpl = "oxditch"
+	sl := byCode["sl_waste_flow"]
+	if sl.Source == "" {
+		sl = t29wwMissing("unbound")
 	}
-	tmplMeta := []struct{ Key, Name, Desc string }{
-		{"mbr", "MBR 膜生物反应器", "重点监控跨膜压差 TMP、膜通量、产水浊度与化学清洗周期"},
-		{"mbbr", "MBBR / IFAS 移动床", "重点监控填料流化率、拦网压差与生物膜厚度"},
-		{"ags", "AGS 好氧颗粒污泥", "重点监控周期阶段(曝/沉/排)、SVI5/SVI30 与颗粒粒径"},
-		{"oxditch", "氧化沟 / 改良 AAO", "重点监控转刷频率、沟道流速、首末端 DO 梯度与缺氧容积占比"},
-		{"daf", "高效气浮 (DAF)", "重点监控溶气压力、溶气回流比、刮渣机频率与出水 SS"},
-		{"clothfilter", "纤维转盘滤池", "重点监控过滤液位差、反冲洗频次、滤布压差与滤后浊度"},
-	}
-	templates := make([]gin.H, 0, len(tmplMeta))
-	for _, m := range tmplMeta {
-		templates = append(templates, gin.H{
-			"key": m.Key, "name": m.Name, "desc": m.Desc, "isPlantProcess": m.Key == activeTmpl,
-			"sensors": tmplMap[m.Key],
+	sludge := gin.H{"sensors": sludgeSensors, "currentWaste": sl.Value, "suggestWaste": nil, "unit": "m³/d", "source": sl.Source, "isDemo": false, "asOf": sl.AsOf, "guard": gin.H{"lo": 50, "hi": 2500, "status": "无关联反馈", "source": "seed", "isDemo": true, "asOf": nil}, "series": gin.H{"t": []string{}, "level": []any{}, "current": []any{}, "suggest": []any{}}, "note": "只展示绑定读数；缺少同期控制日志与仪表反馈时不合成建议或趋势"}
+	svi := gin.H{"sv30": nil, "mlss": nil, "svi": nil, "threshold": 150, "alarm": nil, "source": "missing", "isDemo": false, "asOf": nil, "series": gin.H{"t": []string{}, "sv30": []any{}, "svi": []any{}}, "caliberNote": "SVI = SV30(%) × 10000 ÷ MLSS(mg/L)；要求同单元同期绑定读数；150 为演示阈值，不生成告警"}
+	for _, sensor := range sensors {
+		if sensor.Code != "sv30" {
+			continue
+		}
+		b, ok := t29wwSelect(data, func(b t29wwBinding) bool {
+			return b.ProductKey == "wwtp_unit" && b.TargetType == "plant_unit" && b.TargetID == sensor.UnitID && b.PropCode == "mlss"
 		})
-	}
-
-	// 2. W07 厂内水量平衡。没有计量点时各分项明确标记估算。
-	var inflowPts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts <= ?", id, "inflow", start, now).Order("ts").Find(&inflowPts)
-	var totInflow float64
-	for _, pt := range inflowPts {
-		totInflow += pt.Value
-	}
-	inflowSource := "metric_points"
-	if totInflow == 0 {
-		inflowSource = "estimated"
-		totInflow = p.Capacity * 10000 * (now.Sub(start).Hours() / 24) * 0.85
-	}
-	if totInflow == 0 {
-		totInflow = 0
-	}
-	effVol, effSrc := h.wwMetricTotal(id, []string{"effluent", "flow_out", "outflow"}, start, now)
-	reuseVol, reuseSrc := h.wwMetricTotal(id, []string{"reuse_flow"}, start, now)
-	selfVol, selfSrc := h.wwMetricTotal(id, []string{"self_use", "selfuse_flow"}, start, now)
-	sludgeVol, sludgeSrc := h.wwMetricTotal(id, []string{"sludge_waste_flow"}, start, now)
-	effVol, effSrc = wwWaterTerm(effVol, effSrc, totInflow, .95)
-	reuseVol, reuseSrc = wwWaterTerm(reuseVol, reuseSrc, totInflow, .028)
-	selfVol, selfSrc = wwWaterTerm(selfVol, selfSrc, totInflow, .015)
-	sludgeVol, sludgeSrc = wwWaterTerm(sludgeVol, sludgeSrc, totInflow, .006)
-	residualVol, residualPct := wwBalanceResidual(totInflow, effVol, reuseVol, selfVol, sludgeVol)
-
-	waterBalance := gin.H{
-		"inflow": math.Round(totInflow), "effluent": effVol, "reuse": reuseVol, "sources": gin.H{"inflow": inflowSource, "effluent": effSrc, "reuse": reuseSrc, "selfUse": selfSrc, "sludgeLoss": sludgeSrc},
-		"selfUse": selfVol, "sludgeLoss": sludgeVol,
-		"residualM3": residualVol, "residualPct": residualPct,
-		"formula": "闭合差 = 进水 − 出水 − 回用 − 厂内自用 − 污泥带走",
-		"nodes": []gin.H{
-			{"name": "进水总管"}, {"name": "厂内水处理主线"}, {"name": "达标出水排河"},
-			{"name": "再生水回用"}, {"name": "厂内自用水"}, {"name": "剩余污泥带走"}, {"name": "计量闭合差"},
-		},
-		"links": []gin.H{
-			{"source": "进水总管", "target": "厂内水处理主线", "value": math.Round(totInflow)},
-			{"source": "厂内水处理主线", "target": "达标出水排河", "value": effVol},
-			{"source": "厂内水处理主线", "target": "再生水回用", "value": reuseVol},
-			{"source": "厂内水处理主线", "target": "厂内自用水", "value": selfVol},
-			{"source": "厂内水处理主线", "target": "剩余污泥带走", "value": sludgeVol},
-			{"source": "厂内水处理主线", "target": "计量闭合差", "value": math.Abs(residualVol)},
-		},
-	}
-
-	// 3. W11 分单元电量与峰谷电量
-	eCodes := []string{"power", "power_blower", "power_lift", "power_dewater", "power_dose"}
-	var ePts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code IN ? AND ts >= ? AND ts <= ?", id, eCodes, start, now).Order("ts").Find(&ePts)
-	bucketMap := map[string]map[string]float64{}
-	eTotals := map[string]float64{}
-	eSamples := map[string]int{}
-	var peakKwh, flatKwh, valleyKwh float64
-	for _, pt := range ePts {
-		lt := pt.TS.In(wwLoc())
-		dim := lt.Format("01-02 15时")
-		if gran == "day" {
-			dim = lt.Format("01-02")
-		}
-		if bucketMap[dim] == nil {
-			bucketMap[dim] = map[string]float64{}
-		}
-		bucketMap[dim][pt.Code] += pt.Value
-		eTotals[pt.Code] += pt.Value
-		eSamples[pt.Code]++
-		if pt.Code == "power" {
-			hr := lt.Hour()
-			switch {
-			case (hr >= 8 && hr < 11) || (hr >= 17 && hr < 22):
-				peakKwh += pt.Value
-			case hr >= 23 || hr < 7:
-				valleyKwh += pt.Value
-			default:
-				flatKwh += pt.Value
-			}
+		mlss := t29wwRead(data, b, ok, now)
+		sv := byCode["sv30"]
+		if sv.Value != nil && mlss.Value != nil && *mlss.Value > 0 && sv.AsOf != nil && mlss.AsOf != nil && math.Abs(sv.AsOf.Sub(*mlss.AsOf).Seconds()) <= float64(max(1, b.SampleSec)) {
+			v := wwSVI(*sv.Value, *mlss.Value)
+			svi["sv30"], svi["mlss"], svi["svi"], svi["source"], svi["asOf"] = sv.Value, mlss.Value, v, "measured", mlss.AsOf
 		}
 	}
-	var dims []string
-	for k := range bucketMap {
-		dims = append(dims, k)
-	}
-	sort.Strings(dims)
-	serBlower, serLift, serDewater, serDose, serOther := make([]float64, 0, len(dims)), make([]float64, 0, len(dims)), make([]float64, 0, len(dims)), make([]float64, 0, len(dims)), make([]float64, 0, len(dims))
-	for _, dim := range dims {
-		m := bucketMap[dim]
-		tot := m["power"]
-		sub := m["power_blower"] + m["power_lift"] + m["power_dewater"] + m["power_dose"]
-		oth := math.Max(0, tot-sub)
-		serBlower = append(serBlower, r1(m["power_blower"]))
-		serLift = append(serLift, r1(m["power_lift"]))
-		serDewater = append(serDewater, r1(m["power_dewater"]))
-		serDose = append(serDose, r1(m["power_dose"]))
-		serOther = append(serOther, r1(oth))
-	}
-	totPow := eTotals["power"]
-	subSum := eTotals["power_blower"] + eTotals["power_lift"] + eTotals["power_dewater"] + eTotals["power_dose"]
-	otherPow := math.Max(0, totPow-subSum)
-	measuredItems := []gin.H{}
-	estimatedItems := []gin.H{}
-	energyNames := map[string]string{"power_blower": "鼓风曝气", "power_lift": "进水提升", "power_dewater": "污泥脱水", "power_dose": "加药系统"}
-	for _, code := range []string{"power_blower", "power_lift", "power_dewater", "power_dose"} {
-		item := gin.H{"code": code, "name": energyNames[code], "kwh": r1(eTotals[code]), "status": "missing", "quality": "no_meter", "source": "missing"}
-		if eSamples[code] > 0 {
-			item["status"], item["quality"], item["source"] = "measured", "valid", "metric_points"
-			measuredItems = append(measuredItems, item)
-		} else {
-			estimatedItems = append(estimatedItems, item)
-		}
-	}
-	estimatedItems = append(estimatedItems, gin.H{"code": "power_other", "name": "辅助照明及其他", "kwh": r1(otherPow), "status": "estimated", "quality": "residual_estimate", "source": "total_minus_submeters"})
-	measuredTou := gin.H{"peakKwh": r1(peakKwh), "flatKwh": r1(flatKwh), "valleyKwh": r1(valleyKwh), "quality": "missing", "source": "missing"}
-	if eSamples["power"] > 0 {
-		measuredTou["quality"], measuredTou["source"] = "valid", "metric_points"
-	}
-	measuredCoverage := 0.0
-	coveredMeters := 0
-	for _, code := range eCodes {
-		if eSamples[code] > 0 {
-			coveredMeters++
-		}
-	}
-	measuredCoverage = r1(float64(coveredMeters) / float64(len(eCodes)) * 100)
-	blowerRatio, blowerSrc := h.wwMeasuredBlowerRatio(id)
-	touSum := peakKwh + flatKwh + valleyKwh
-	// 演示峰谷电价：峰 0.98 元/kWh，平 0.65，谷 0.34
-	touCost := peakKwh*0.98 + flatKwh*0.65 + valleyKwh*0.34
-	energySplit := gin.H{
-		"totalPower": r1(totPow), "blowerRatio": r1(blowerRatio * 100), "blowerSource": blowerSrc,
-		"quality":   gin.H{"status": "partial", "measuredCoveragePct": measuredCoverage, "meterCount": len(eCodes), "coveredMeterCount": coveredMeters},
-		"measured":  gin.H{"items": measuredItems, "tou": measuredTou, "totalKwh": r1(totPow)},
-		"estimated": gin.H{"items": estimatedItems, "tou": gin.H{"status": "unavailable", "reason": "缺少分时总电表读数，无法可靠推算峰平谷分布"}},
-		"items": []gin.H{
-			{"code": "power_blower", "name": "鼓风曝气", "kwh": r1(eTotals["power_blower"]), "pct": r1(eTotals["power_blower"] / math.Max(1, totPow) * 100)},
-			{"code": "power_lift", "name": "进水提升", "kwh": r1(eTotals["power_lift"]), "pct": r1(eTotals["power_lift"] / math.Max(1, totPow) * 100)},
-			{"code": "power_dewater", "name": "污泥脱水", "kwh": r1(eTotals["power_dewater"]), "pct": r1(eTotals["power_dewater"] / math.Max(1, totPow) * 100)},
-			{"code": "power_dose", "name": "加药系统", "kwh": r1(eTotals["power_dose"]), "pct": r1(eTotals["power_dose"] / math.Max(1, totPow) * 100)},
-			{"code": "power_other", "name": "辅助照明及其他", "kwh": r1(otherPow), "pct": r1(otherPow / math.Max(1, totPow) * 100)},
-		},
-		"series": gin.H{"t": dims, "blower": serBlower, "lift": serLift, "dewater": serDewater, "dose": serDose, "other": serOther},
-		"tou": gin.H{
-			"peakKwh": r1(peakKwh), "flatKwh": r1(flatKwh), "valleyKwh": r1(valleyKwh),
-			"valleyPct": r1(valleyKwh / math.Max(1, touSum) * 100),
-			"estCost":   r1(touCost),
-			"quality":   measuredTou["quality"], "status": "measured", "source": measuredTou["source"],
-			"note": "按厂站当地时区逐条读取 power 总表数据并按峰08-11/17-22、谷23-07、其余平归类；电价 0.98/0.65/0.34 元为演示费率（演示口径，非考核）。无总表读数时不估算峰平谷。",
-		},
-	}
-
-	// 4. W06/X01 排泥控制回路 + X33 SV30/SVI
-	slCur := 420.0
-	slLevel := 1.05
-	for _, s := range sludgeSensors {
-		if s.Code == "sl_waste_flow" {
-			slCur = s.Value
-		} else if s.Code == "sl_level" {
-			slLevel = s.Value
-		}
-	}
-	slSug := math.Round(slCur * clampF(1+0.35*(slLevel-1.0), 0.75, 1.25))
-	var slTS []string
-	var slCurArr, slSugArr, slLvlArr []float64
-	for i := -23; i <= 0; i++ {
-		t := now.Add(time.Duration(i) * time.Hour)
-		slTS = append(slTS, t.Format("15:04"))
-		lv := r2(slLevel + 0.12*math.Sin(float64(i)/6))
-		slLvlArr = append(slLvlArr, lv)
-		slCurArr = append(slCurArr, r1(slCur*(0.96+0.04*math.Cos(float64(i)/5))))
-		slSugArr = append(slSugArr, r1(slCur*clampF(1+0.35*(lv-1.0), 0.75, 1.25)))
-	}
-	sludgeLoop := gin.H{
-		"sensors": sludgeSensors, "currentWaste": slCur, "suggestWaste": slSug,
-		"unit": "m³/d", "guard": gin.H{"lo": 50, "hi": 2500, "status": "受控正常（演示只读）"},
-		"series": gin.H{"t": slTS, "level": slLvlArr, "current": slCurArr, "suggest": slSugArr},
-		"note":   "X01 排泥控制回路：依据二沉池泥位、MLSS 与储泥池液位给出剩余污泥排泥建议，采纳仅写入控制日志，不直接写 PLC",
-	}
-
-	var mlssPts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code = ? AND ts >= ?", id, "mlss", now.Add(-24*time.Hour)).Order("ts").Find(&mlssPts)
-	sv30Val := 38.0
-	if sv30Sensor != nil {
-		sv30Val = sv30Sensor.Value
-	}
-	var sviT []string
-	var sviSeries, sv30Series []float64
-	latestMLSS := 3600.0
-	for i, mp := range mlssPts {
-		sviT = append(sviT, mp.TS.In(wwLoc()).Format("15:04"))
-		v30 := r1(sv30Val + 1.8*math.Sin(float64(i)/4))
-		sv30Series = append(sv30Series, v30)
-		sviSeries = append(sviSeries, wwSVI(v30, mp.Value))
-		latestMLSS = mp.Value
-	}
-	latestSVI := wwSVI(sv30Val, latestMLSS)
-	sviObj := gin.H{
-		"sv30": sv30Val, "mlss": r1(latestMLSS), "svi": latestSVI, "threshold": 150,
-		"alarm": latestSVI > 150, "series": gin.H{"t": sviT, "sv30": sv30Series, "svi": sviSeries},
-		"caliberNote": "演示口径，非考核：SVI = SV30(%) × 10000 ÷ MLSS(mg/L)；阈值 150 mL/g 为演示报警线（采纳周期 45–60 分钟）",
-	}
-
-	// 5. 2D 工艺流程总图数据
 	var units []model.ProcessUnit
-	h.DB.Where("plant_id = ?", id).Order("sort, id").Find(&units)
-	var devAgg []struct {
-		UnitID uint
-		Status string
-		N      int64
-		AvgH   float64
-	}
-	h.DB.Model(&model.Device{}).Select("unit_id, status, count(*) as n, avg(health) as avg_h").
-		Where("plant_id = ? AND station_type = ?", id, "plant").Group("unit_id, status").Scan(&devAgg)
-	uDev := map[uint]struct {
-		tot, run, fault int64
-		hSum            float64
-	}{}
-	for _, a := range devAgg {
-		x := uDev[a.UnitID]
-		x.tot += a.N
-		x.hSum += a.AvgH * float64(a.N)
-		if a.Status == "running" {
-			x.run += a.N
-		} else if a.Status == "fault" {
-			x.fault += a.N
-		}
-		uDev[a.UnitID] = x
-	}
-	latestVals, _ := h.TS.Latest(id, []string{"inflow", "cod_in", "do_avg", "mlss", "cod_out", "nh3_out", "tn_out", "tp_out", "ss_out", "cl_residual"})
-	flowNodes := make([]gin.H, 0, len(units))
+	h.DB.Where("plant_id = ?", id).Order("sort,id").Find(&units)
+	nodes := []gin.H{}
 	for _, u := range units {
-		d := uDev[u.ID]
-		avgH := 90.0
-		if d.tot > 0 {
-			avgH = r1(d.hSum / float64(d.tot))
+		values := gin.H{}
+		for _, sensor := range sensors {
+			if sensor.UnitID == u.ID {
+				values[sensor.Code] = byCode[sensor.Code]
+			}
 		}
-		keyVal := "--"
-		switch {
-		case strings.Contains(u.Name, "泵房"):
-			keyVal = fmt.Sprintf("%.0f m³/h", latestVals["inflow"])
-		case strings.Contains(u.Name, "格栅") || strings.Contains(u.Name, "沉砂"):
-			keyVal = fmt.Sprintf("COD %.0f mg/L", latestVals["cod_in"])
-		case u.Stage == "生物处理" && !strings.Contains(u.Name, "二沉"):
-			keyVal = fmt.Sprintf("DO %.2f · MLSS %.0f", latestVals["do_avg"], latestVals["mlss"])
-		case strings.Contains(u.Name, "二沉"):
-			keyVal = fmt.Sprintf("泥位 %.2f m", slLevel)
-		case strings.Contains(u.Name, "沉淀"):
-			keyVal = fmt.Sprintf("TP %.2f mg/L", latestVals["tp_out"])
-		case strings.Contains(u.Name, "滤池"):
-			keyVal = fmt.Sprintf("TN %.1f mg/L", latestVals["tn_out"])
-		case strings.Contains(u.Name, "消毒"):
-			keyVal = fmt.Sprintf("COD %.1f mg/L", latestVals["cod_out"])
-		case strings.Contains(u.Name, "污泥"):
-			keyVal = fmt.Sprintf("排泥 %.0f m³/d", slCur)
-		}
-		flowNodes = append(flowNodes, gin.H{
-			"id": u.ID, "code": u.Code, "name": u.Name, "stage": u.Stage,
-			"total": d.tot, "running": d.run, "fault": d.fault, "avgHealth": avgH, "keyParam": keyVal,
-		})
+		nodes = append(nodes, gin.H{"id": u.ID, "code": u.Code, "name": u.Name, "stage": u.Stage, "total": nil, "running": nil, "fault": nil, "avgHealth": nil, "keyParam": "缺测：查看已绑定测点", "readings": values, "source": "missing", "isDemo": false, "asOf": nil})
 	}
-
-	resp.OK(c, gin.H{
-		"plant": gin.H{
-			"id": p.ID, "name": p.Name, "shortName": p.ShortName, "capacity": p.Capacity,
-			"processCode": p.Process, "processName": seed.ProcessName[p.Process], "standard": p.Standard,
-		},
-		"range": rk, "matrix": matrix,
-		"processPanel": gin.H{"activeTemplate": activeTmpl, "templates": templates},
-		"waterBalance": waterBalance,
-		"energySplit":  energySplit,
-		"sludgeLoop":   sludgeLoop,
-		"svi":          sviObj,
-		"flow2d":       gin.H{"nodes": flowNodes},
-	})
+	balance := t29wwWaterBalance(data, id, start, now)
+	resp.OK(c, gin.H{"plant": gin.H{"id": p.ID, "name": p.Name, "shortName": p.ShortName, "capacity": p.Capacity, "processCode": p.Process, "processName": seed.ProcessName[p.Process], "standard": p.Standard}, "range": rk, "matrix": matrix, "processPanel": gin.H{"activeTemplate": active, "templates": templates}, "waterBalance": balance, "energySplit": t29wwEnergy(data, id, start, now, gran), "dailyLoad": t29wwDailyLoad(data, p, now), "sludgeLoop": sludge, "svi": svi, "flow2d": gin.H{"nodes": nodes}, "source": balance["source"], "isDemo": false, "asOf": balance["asOf"], "compliance": "no_data"})
 }
 
-// wwQualityDetail 水质合规扩展：W03 q 标记带、W04 在线与化验比对（biz_lab_records）、W05 排污许可执行。
+// Permit frequency is configured independently from daily and instant limits.
+// Example SW_WW_PERMIT_FREQUENCY_JSON: {"1":{"cod":{"samplesPerDay":1440}}}.
+type t29wwPermitRule struct {
+	SamplesPerDay int      `json:"samplesPerDay"`
+	DailyLower    *float64 `json:"dailyLower"`
+	InstantLower  *float64 `json:"instantLower"`
+}
+
+func t29wwPermitRules(pid uint) map[string]t29wwPermitRule {
+	all := map[string]map[string]t29wwPermitRule{}
+	if json.Unmarshal([]byte(os.Getenv("SW_WW_PERMIT_FREQUENCY_JSON")), &all) != nil {
+		return map[string]t29wwPermitRule{}
+	}
+	out := map[string]t29wwPermitRule{}
+	for factor, r := range all[strconv.FormatUint(uint64(pid), 10)] {
+		if r.SamplesPerDay > 0 && r.SamplesPerDay <= 86400 && (r.DailyLower == nil || t29wwFinite(*r.DailyLower)) && (r.InstantLower == nil || t29wwFinite(*r.InstantLower)) {
+			out[factor] = r
+		}
+	}
+	return out
+}
+func t29wwConfirmedLimit(source string) bool {
+	lower := strings.ToLower(source)
+	return strings.TrimSpace(source) != "" && !strings.Contains(source, "待") && !strings.Contains(source, "演示") && !strings.Contains(lower, "seed") && !strings.Contains(lower, "demo") && !strings.Contains(lower, "estimated")
+}
+func t29wwDayMean(data t29wwData, b t29wwBinding, ok bool, day time.Time) t29wwReading {
+	r := t29wwMissing("incomplete_or_unverified_history")
+	if !ok || b.SampleSec <= 0 {
+		return r
+	}
+	end := day.AddDate(0, 0, 1)
+	slots := map[int64]float64{}
+	bad := false
+	var at time.Time
+	for _, s := range data.History[b.PointID] {
+		if s.TS.Before(day) || !s.TS.Before(end) {
+			continue
+		}
+		slot := int64(s.TS.Sub(day).Seconds()) / int64(b.SampleSec)
+		if !t29wwSampleGood(s, b) {
+			bad = true
+			continue
+		}
+		if _, exists := slots[slot]; exists {
+			bad = true
+			continue
+		}
+		slots[slot] = *s.Value
+		if s.RecvTS.After(at) {
+			at = s.RecvTS
+		}
+	}
+	n := int(math.Ceil(end.Sub(day).Seconds() / float64(b.SampleSec)))
+	if bad || len(slots) != n || n == 0 {
+		return r
+	}
+	sum := 0.0
+	for _, v := range slots {
+		sum += v
+	}
+	v := r2(sum / float64(n))
+	return t29wwReading{Value: &v, Source: "measured", AsOf: &at, State: "complete"}
+}
+func t29wwOver(value, upper float64, lower *float64) bool {
+	return value > upper || (lower != nil && value < *lower)
+}
+func t29wwPermitRow(data t29wwData, pid uint, plim WwtpPermitLimit, rule t29wwPermitRule, start, now time.Time, days int) gin.H {
+	code := wwPermitMetric(plim.Factor)
+	b, ok := t29wwMetricBinding(data, pid, code)
+	latest := t29wwRead(data, b, ok, now)
+	limitOK := t29wwConfirmedLimit(plim.Source) && t29wwFinite(plim.DailyLimit) && t29wwFinite(plim.InstantLimit)
+	// Temperature-qualified winter limits and pH lower bounds need their own evidence.
+	boundsOK := plim.WinterLimit <= 0 && (plim.Factor != "ph" || (rule.DailyLower != nil && rule.InstantLower != nil))
+	dailyLimitOK := limitOK && boundsOK && plim.DailyLimit > 0
+	instantLimitOK := limitOK && boundsOK && plim.InstantLimit > 0
+	var avg, maxVal, actualTon, limitTon, rate *float64
+	var overDaily, instantOver *int
+	completed, received := 0, 0
+	expectedDays := 0
+	sum := 0.0
+	maxValue := math.Inf(-1)
+	overD, overI := 0, 0
+	var asOf *time.Time
+	for _, s := range data.History[b.PointID] {
+		if s.TS.Before(start) || !s.TS.Before(now) || !t29wwSampleGood(s, b) {
+			continue
+		}
+		received++
+		if asOf == nil || s.RecvTS.After(*asOf) {
+			at := s.RecvTS
+			asOf = &at
+		}
+		if *s.Value > maxValue {
+			maxValue = *s.Value
+		}
+		if instantLimitOK && t29wwOver(*s.Value, plim.InstantLimit, rule.InstantLower) {
+			overI++
+		}
+	}
+	for day := start; !day.AddDate(0, 0, 1).After(now); day = day.AddDate(0, 0, 1) {
+		expectedDays++
+		if rule.SamplesPerDay <= 0 || b.SampleSec <= 0 || int(math.Ceil(86400/float64(b.SampleSec))) < rule.SamplesPerDay {
+			continue
+		}
+		r := t29wwDayMean(data, b, ok, day)
+		if r.Value == nil {
+			continue
+		}
+		completed++
+		sum += *r.Value
+		asOf = r.AsOf
+		if dailyLimitOK && t29wwOver(*r.Value, plim.DailyLimit, rule.DailyLower) {
+			overD++
+		}
+	}
+	source := "missing"
+	compliance := "no_data"
+	if completed > 0 {
+		v := r2(sum / float64(completed))
+		avg = &v
+		source = "measured"
+	}
+	if received > 0 {
+		source = "measured"
+		v := r2(maxValue)
+		maxVal = &v
+		if instantLimitOK {
+			instantOver = &overI
+		}
+	}
+	factorVolume := t29wwTotal(data, pid, []string{"inflow"}, start, now)
+	if avg != nil && factorVolume.Value != nil && *factorVolume.Value > 0 {
+		actual := r2(*avg * *factorVolume.Value / 1e6)
+		actualTon = &actual
+		if dailyLimitOK {
+			limit := r2(plim.DailyLimit * *factorVolume.Value / 1e6)
+			limitTon = &limit
+		}
+	}
+	if rule.SamplesPerDay > 0 && completed > 0 && expectedDays > 0 {
+		v := r1(float64(completed) / float64(expectedDays) * 100)
+		rate = &v
+	}
+	if completed > 0 && dailyLimitOK {
+		overDaily = &overD
+	}
+	if completed == expectedDays && expectedDays > 0 && dailyLimitOK && instantLimitOK {
+		compliance = "compliant"
+		if overD > 0 || overI > 0 {
+			compliance = "non_compliant"
+		}
+	}
+	instantCompliance := "no_data"
+	if latest.Value != nil && instantLimitOK {
+		instantCompliance = "compliant"
+		if t29wwOver(*latest.Value, plim.InstantLimit, rule.InstantLower) {
+			instantCompliance = "non_compliant"
+		}
+	}
+	var expected *int
+	if rule.SamplesPerDay > 0 {
+		v := expectedDays * rule.SamplesPerDay
+		expected = &v
+	}
+	return gin.H{"factor": plim.Factor, "name": map[string]string{"cod": "化学需氧量 COD", "nh3": "氨氮 NH3-N", "tn": "总氮 TN", "tp": "总磷 TP", "bod5": "五日生化需氧量 BOD5", "ss": "悬浮物 SS", "ph": "pH 值", "fecal": "粪大肠菌群"}[plim.Factor], "dailyLimit": plim.DailyLimit, "instantLimit": plim.InstantLimit, "dailyLower": rule.DailyLower, "instantLower": rule.InstantLower, "winterLimit": plim.WinterLimit, "winterTempC": plim.WinterTempC, "permitSource": plim.Source, "limitsConfirmed": limitOK, "seasonalLimitUnresolved": plim.WinterLimit > 0, "samplesPerDay": rule.SamplesPerDay, "expectedSamples": expected, "receivedSamples": received, "completedDays": completed, "expectedDays": expectedDays, "avgVal": avg, "maxVal": maxVal, "actualTon": actualTon, "limitTon": limitTon, "overDaily": overDaily, "instantOver": instantOver, "selfMonitorRate": rate, "dataGap": compliance == "no_data", "measurementSource": source, "source": source, "isDemo": false, "asOf": asOf, "compliance": compliance, "latest": latest, "instantCompliance": instantCompliance, "completionBasis": "完整有效自然日 ÷ 应测日；需独立配置许可证应测频次，历史逐条来源可核验。未配置频次、冬季条件未核实、pH 下限缺失时不判达标；无同期出水计量时排放吨数为空"}
+}
+
+// wwQualityDetail never writes labs, quality flags, or metric seeds.
 func (h *H) wwQualityDetail(c *gin.Context) {
-	h.wwEnsureT25Seeds()
-	sc := mw.Get(c)
-	ids := sc.PlantIDs
-	if len(ids) == 0 {
-		resp.Fail(c, 403, "当前视角无可见厂站")
-		return
-	}
-	pid := ids[0]
-	if pStr := c.Query("plantId"); pStr != "" {
-		parsed, _ := strconv.Atoi(pStr)
-		allowed := false
-		for _, id := range ids {
-			if id == uint(parsed) {
-				allowed = true
-				pid = id
-				break
-			}
-		}
-		if !allowed {
-			resp.Fail(c, 403, "无权访问该厂站")
-			return
-		}
-	}
-	days, _ := strconv.Atoi(c.DefaultQuery("days", "30"))
-	if days <= 0 || days > 90 {
-		days = 30
-	}
-	code := c.DefaultQuery("code", "cod_out")
-	codeOK := false
-	for _, cc := range complianceCodes {
-		if cc == code {
-			codeOK = true
-			break
-		}
-	}
-	if !codeOK {
-		code = "cod_out"
-	}
-
-	var pl model.Plant
-	h.DB.First(&pl, pid)
-	names := h.plantNames(ids)
-	now := time.Now().In(wwLoc())
-	start := now.AddDate(0, 0, -days)
-
-	permits := h.ckPermitsByPlant([]uint{pid})
-	defLim := h.ckMetricDefLimits()
-	dailyLim, instantLim := mdPermitDailyInstant(permits, pid, code, defLim[code])
-
-	// 1. W03 在线值 + q 标记带
-	var pts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts <= ?", pid, code, start, now).Order("ts").Find(&pts)
-	qMap, qSource := h.wwQualityFlagsFor(pid, code, start, now)
-
-	qLabels := map[int]struct{ code, name, color string }{
-		0: {"N", "正常", "#34d399"},
-		1: {"D", "缺测", "#64748b"},
-		2: {"T", "超量程", "#f87171"},
-		3: {"C", "恒值", "#fbbf24"},
-		4: {"T", "突变", "#fb923c"},
-		5: {"M", "维护/校准", "#a78bfa"},
-		6: {"F", "仪表故障", "#ef4444"},
-	}
-	qCounts := map[string]int{"N": 0, "M": 0, "F": 0, "D": 0, "C": 0, "T": 0}
-	type qPt struct {
-		T     string  `json:"t"`
-		Value float64 `json:"value"`
-		Q     int     `json:"q"`
-		Flag  string  `json:"flag"`
-		Label string  `json:"label"`
-	}
-	type qBand struct {
-		Start string `json:"start"`
-		End   string `json:"end"`
-		Q     int    `json:"q"`
-		Flag  string `json:"flag"`
-		Label string `json:"label"`
-		Color string `json:"color"`
-		Hours int    `json:"hours"`
-		Note  string `json:"note"`
-	}
-	qSeries := make([]qPt, 0, len(pts))
-	var bands []qBand
-	var curBand *qBand
-	validN := 0
-	for _, pt := range pts {
-		tLocal := pt.TS.In(wwLoc())
-		tStr := tLocal.Format("01-02 15:00")
-		qf, hasF := qMap[pt.TS.Truncate(time.Hour).Unix()]
-		q := 0
-		note := ""
-		if hasF {
-			q = qf.Q
-			note = qf.Note
-		}
-		ql := qLabels[q]
-		if ql.code == "" {
-			ql = qLabels[0]
-		}
-		qCounts[ql.code]++
-		if q == 0 {
-			validN++
-			if curBand != nil {
-				bands = append(bands, *curBand)
-				curBand = nil
-			}
-		} else {
-			if curBand != nil && curBand.Q == q {
-				curBand.End = tStr
-				curBand.Hours++
-			} else {
-				if curBand != nil {
-					bands = append(bands, *curBand)
-				}
-				curBand = &qBand{Start: tStr, End: tStr, Q: q, Flag: ql.code, Label: ql.name, Color: ql.color, Hours: 1, Note: note}
-			}
-		}
-		qSeries = append(qSeries, qPt{T: tStr, Value: r2(pt.Value), Q: q, Flag: ql.code, Label: ql.name})
-	}
-	if curBand != nil {
-		bands = append(bands, *curBand)
-	}
-	expectedN := days * 24
-	if expectedN < len(pts) {
-		expectedN = len(pts)
-	}
-	validRate := mdDayRate(validN, expectedN)
-
-	// 2. W04 在线与化验比对（biz_lab_records 真实表 vs metric_points 日均）
-	var labRecs []BizLabRecord
-	labStartDay := start.Format("2006-01-02")
-	h.DB.Where("plant_id = ? AND day >= ?", pid, labStartDay).Order("day desc, code").Find(&labRecs)
-	demoLabCount := 0
-	var onlinePts []model.MetricPoint
-	compareCodes := []string{"cod_out", "nh3_out", "tn_out", "tp_out", "cod_in", "nh3_in"}
-	h.DB.Where("plant_id = ? AND code IN ? AND ts >= ? AND ts <= ?", pid, compareCodes, start, now).Find(&onlinePts)
-	type dayCode struct{ day, code string }
-	onDaySum := map[dayCode]float64{}
-	onDayN := map[dayCode]int{}
-	for _, pt := range onlinePts {
-		dc := dayCode{pt.TS.In(wwLoc()).Format("2006-01-02"), pt.Code}
-		onDaySum[dc] += pt.Value
-		onDayN[dc]++
-	}
-	var defs []model.MetricDef
-	h.DB.Where("code IN ?", compareCodes).Find(&defs)
-	defName := map[string]string{}
-	for _, d := range defs {
-		defName[d.Code] = d.Name
-	}
-
-	var labPairs []gin.H
-	var needCalib []gin.H
-	var passPairs int
-	calibSeen := map[string]bool{}
-	for _, lr := range labRecs {
-		if lr.Operator == "化验员" { // bizSeedReport legacy demo rows have a fixed operator label.
-			demoLabCount++
-			continue
-		}
-		dc := dayCode{lr.Day, lr.Code}
-		n := onDayN[dc]
-		if n == 0 {
-			continue
-		}
-		onlineAvg := r2(onDaySum[dc] / float64(n))
-		absDiff := math.Abs(onlineAvg - lr.Value)
-		relDiff := r1(absDiff / math.Max(0.01, lr.Value) * 100)
-		// HJ 355-2019 简化判定：常规相对误差 ≤ 15%；低浓度 TP≤0.5 时绝对误差 ≤0.05，氨氮≤2 时绝对误差 ≤0.3
-		pass := relDiff <= 15.0
-		if lr.Code == "tp_out" && lr.Value <= 0.5 {
-			pass = absDiff <= 0.05 || relDiff <= 15.0
-		} else if lr.Code == "nh3_out" && lr.Value <= 2.0 {
-			pass = absDiff <= 0.3 || relDiff <= 15.0
-		}
-		if pass {
-			passPairs++
-		} else if !calibSeen[lr.Code] {
-			calibSeen[lr.Code] = true
-			needCalib = append(needCalib, gin.H{
-				"code": lr.Code, "name": defName[lr.Code], "day": lr.Day,
-				"onlineVal": onlineAvg, "labVal": lr.Value, "relDiffPct": relDiff,
-				"advice": "超出 HJ 355-2019 比对误差允许范围，建议安排仪表校准并复测",
-			})
-		}
-		labPairs = append(labPairs, gin.H{
-			"day": lr.Day, "code": lr.Code, "name": defName[lr.Code],
-			"onlineVal": onlineAvg, "labVal": lr.Value, "absDiff": r2(absDiff),
-			"relDiffPct": relDiff, "pass": pass, "operator": lr.Operator,
-		})
-	}
-	labPassRate := mdDayRate(passPairs, len(labPairs))
-
-	// 3. W05 排污许可执行（8 因子）
-	var pLimits []WwtpPermitLimit
-	h.DB.Where("plant_id = ?", pid).Order("id").Find(&pLimits)
-	var flowPts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code = ? AND ts >= ? AND ts <= ?", pid, "inflow", start, now).Find(&flowPts)
-	flowByDay := map[string]float64{}
-	var totFlowM3 float64
-	for _, fp := range flowPts {
-		flowByDay[fp.TS.In(wwLoc()).Format("2006-01-02")] += fp.Value
-		totFlowM3 += fp.Value
-	}
-	factorName := map[string]string{
-		"cod": "化学需氧量 COD", "nh3": "氨氮 NH3-N", "tn": "总氮 TN", "tp": "总磷 TP",
-		"bod5": "五日生化需氧量 BOD5", "ss": "悬浮物 SS", "ph": "pH 值", "fecal": "粪大肠菌群",
-	}
-	var allOutPts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code IN ? AND ts >= ? AND ts <= ?", pid, []string{"cod_out", "nh3_out", "tn_out", "tp_out", "ss_out", "ph_out", "bod_out"}, start, now).Find(&allOutPts)
-	byCodeDay := map[string]map[string]*struct {
-		sum float64
-		n   int
-		mx  float64
-	}{}
-	instOverByCode := map[string]int{}
-	limByCode := map[string]WwtpPermitLimit{}
-	for _, plim := range pLimits {
-		if mc := wwPermitMetric(plim.Factor); mc != "" {
-			limByCode[mc] = plim
-		}
-	}
-	for _, pt := range allOutPts {
-		if byCodeDay[pt.Code] == nil {
-			byCodeDay[pt.Code] = map[string]*struct {
-				sum float64
-				n   int
-				mx  float64
-			}{}
-		}
-		dk := pt.TS.In(wwLoc()).Format("2006-01-02")
-		b := byCodeDay[pt.Code][dk]
-		if b == nil {
-			b = &struct {
-				sum float64
-				n   int
-				mx  float64
-			}{}
-			byCodeDay[pt.Code][dk] = b
-		}
-		b.sum += pt.Value
-		b.n++
-		if pt.Value > b.mx {
-			b.mx = pt.Value
-		}
-		if il := limByCode[pt.Code].InstantLimit; il > 0 && pt.Value > il {
-			instOverByCode[pt.Code]++
-		}
-	}
-
-	var permitRows []gin.H
-	for _, plim := range pLimits {
-		mc := wwPermitMetric(plim.Factor)
-		var avgVal, maxVal, actualTon, limitTon float64
-		var overDaily, measDays int
-		if mc != "" {
-			var sumAll float64
-			for _, b := range byCodeDay[mc] {
-				if b.n == 0 {
-					continue
-				}
-				measDays++
-				dAvg := b.sum / float64(b.n)
-				sumAll += dAvg
-				if b.mx > maxVal {
-					maxVal = b.mx
-				}
-				if plim.DailyLimit > 0 && dAvg > plim.DailyLimit {
-					overDaily++
-				}
-			}
-			if measDays > 0 {
-				avgVal = r2(sumAll / float64(measDays))
-			}
-		}
-		// 排放量估算(t) = 浓度(mg/L) × 水量(m³) / 1e6
-		if plim.Factor != "ph" && plim.Factor != "fecal" && totFlowM3 > 0 && avgVal > 0 {
-			actualTon = r2(avgVal * totFlowM3 / 1e6)
-			limitTon = r2(plim.DailyLimit * totFlowM3 / 1e6)
-		}
-		monitorRate := wwMonitorRate(measDays, days)
-		frequencyGap := plim.Factor == "bod5" || plim.Factor == "fecal"
-		measurementSource := "metric_points"
-		if mc == "" || measDays == 0 {
-			measurementSource = "缺少有效出水监测记录"
-		} else if frequencyGap {
-			measurementSource = "metric_points；许可证化验频次未配置"
-		}
-		permitRows = append(permitRows, gin.H{
-			"factor": plim.Factor, "name": factorName[plim.Factor],
-			"dailyLimit": plim.DailyLimit, "instantLimit": plim.InstantLimit,
-			"winterLimit": plim.WinterLimit, "winterTempC": plim.WinterTempC,
-			"source": plim.Source, "avgVal": avgVal, "maxVal": r2(maxVal),
-			"actualTon": actualTon, "limitTon": limitTon,
-			"overDaily": overDaily, "instantOver": instOverByCode[mc],
-			"selfMonitorRate": monitorRate, "dataGap": mc == "" || measDays == 0 || frequencyGap,
-			"measurementSource": measurementSource,
-			"completionBasis":   "近期间有有效监测记录天数 ÷ 期间日数；许可证化验频次未配置时仅供查缺，不作为正式履约率",
-		})
-	}
-
-	var plantList []gin.H
-	for _, idItem := range ids {
-		plantList = append(plantList, gin.H{"id": idItem, "name": names[idItem]})
-	}
-
-	missingN := expectedN - len(pts)
-	if missingN < 0 {
-		missingN = 0
-	}
-	resp.OK(c, gin.H{
-		"plant":  gin.H{"id": pl.ID, "name": pl.Name, "shortName": pl.ShortName, "standard": pl.Standard},
-		"plants": plantList,
-		"code":   code, "days": days,
-		"qSummary": gin.H{
-			"totalPoints": expectedN, "receivedPoints": len(pts), "missingPoints": missingN, "validPoints": validN, "validRate": validRate,
-			"counts": qCounts, "dataSource": qSource,
-			"dailyLimit": dailyLim, "instantLimit": instantLim,
-			"basis": "HJ 356-2019 有效性判别与标记（N正常/M维护/F故障/D缺测/C恒值/T超限），有效率 = q=0条数 ÷ 应测条数",
-		},
-		"qSeries": qSeries, "qBands": bands,
-		"labCompare": gin.H{
-			"totalPairs": len(labPairs), "passPairs": passPairs, "passRate": labPassRate, "source": "biz_lab_records", "empty": len(labPairs) == 0, "demoCount": demoLabCount,
-			"needCalibration": needCalib, "pairs": labPairs,
-			"basis": "HJ 355-2019 在线与手工化验比对：常规相对偏差 ≤ 15%（低浓度 TP≤0.5mg/L 绝对差 ≤0.05、NH3≤2 绝对差 ≤0.3）",
-		},
-		"permitExec": gin.H{
-			"list":   permitRows,
-			"notice": "四项日均值与瞬时值对照 GB 18918 修改单及 wwtp_permit_limits，标注「待许可证核对」待正式副本核准",
-		},
-	})
-}
-
-// wwControlEval 控制效果评估：建议值对比实际值、节电量、节药量、减泥量与安全保护状态（X29）。
-func (h *H) wwControlEval(c *gin.Context) {
-	id, ok := h.plantID(c)
+	pid, ok := h.wwPlantInScope(c)
 	if !ok {
 		return
 	}
-	h.wwEnsureT25Seeds()
-
+	days, err := strconv.Atoi(c.DefaultQuery("days", "30"))
+	if err != nil || days <= 0 || days > 90 {
+		days = 30
+	}
+	code := c.DefaultQuery("code", "cod_out")
+	valid := false
+	for _, factor := range []string{"cod", "nh3", "tn", "tp", "ss", "ph", "bod5", "fecal"} {
+		if wwPermitMetric(factor) == code {
+			valid = true
+		}
+	}
+	if !valid {
+		code = "cod_out"
+	}
+	now := time.Now().In(wwLoc())
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, wwLoc())
+	start := today.AddDate(0, 0, -days)
+	data := t29wwLoad(h.DB, pid, start, now)
+	b, bound := t29wwMetricBinding(data, pid, code)
+	latest := t29wwRead(data, b, bound, now)
 	var pl model.Plant
-	h.DB.First(&pl, id)
-	var logs []WwControlLog
-	h.DB.Where("plant_id = ?", id).Order("created_at desc").Limit(100).Find(&logs)
-	if len(logs) == 0 {
-		resp.OK(c, gin.H{"plant": gin.H{"id": id}, "days": 14, "empty": true, "message": "暂无真实控制采纳/调整日志，无法评估前后效果", "summary": gin.H{"logCount": 0, "adoptedCount": 0, "modifiedCount": 0, "adoptRate": 0, "caliberNote": "暂无真实控制日志"}, "byLoop": []gin.H{}, "dailySavings": []gin.H{}, "protections": []gin.H{}})
+	h.DB.First(&pl, pid)
+	counts := map[string]int{"N": 0, "M": 0, "F": 0, "D": 0, "C": 0, "T": 0}
+	flags := map[int8]string{iotQOK: "N", iotQMissing: "D", iotQRange: "T", iotQFlat: "C", iotQSpike: "T", iotQMaint: "M", iotQFault: "F"}
+	series, bands := []gin.H{}, []gin.H{}
+	received, good := 0, 0
+	slots := map[int64]bool{}
+	var asOf *time.Time
+	for _, s := range data.History[b.PointID] {
+		if s.Source != "mqtt" || s.RecvTS.IsZero() || s.RecvTS.After(now) || s.RecvTS.Sub(s.TS) > t29wwFreshFor(b.SampleSec) || s.RecvTS.Before(s.TS.Add(-time.Minute)) {
+			continue
+		}
+		slot := s.TS.Unix()
+		if b.SampleSec > 0 {
+			slot /= int64(b.SampleSec)
+		}
+		if slots[slot] {
+			continue
+		}
+		slots[slot] = true
+		received++
+		flag := flags[s.Q]
+		if flag == "" {
+			flag = "D"
+		}
+		counts[flag]++
+		r := t29wwMissing("quality_error")
+		r.Q = s.Q
+		r.AsOf = &s.RecvTS
+		if t29wwSampleGood(s, b) {
+			good++
+			r.Value = s.Value
+			r.Source = "measured"
+			r.State = "measured"
+		}
+		asOf = r.AsOf
+		series = append(series, gin.H{"t": s.TS.In(wwLoc()).Format("01-02 15:04"), "value": r.Value, "q": s.Q, "flag": flag, "label": map[bool]string{true: "正常", false: "缺测或质量异常"}[r.Value != nil], "source": r.Source, "isDemo": false, "asOf": r.AsOf})
+		if r.Value == nil {
+			bands = append(bands, gin.H{"start": s.TS.Format("01-02 15:04"), "end": s.TS.Format("01-02 15:04"), "q": s.Q, "flag": flag, "label": "质量异常", "color": "#64748b", "hours": nil, "note": "绑定点位原始质量位"})
+		}
+	}
+	var expected, missing *int
+	var rate *float64
+	if bound && b.SampleSec > 0 {
+		v := int(math.Ceil(now.Sub(start).Seconds() / float64(b.SampleSec)))
+		expected = &v
+		m := max(0, v-received)
+		missing = &m
+		counts["D"] += m
+		if received > 0 && v >= received && v > 0 {
+			r := r1(float64(good) / float64(v) * 100)
+			rate = &r
+		}
+	}
+	source := "missing"
+	if good > 0 {
+		source = "measured"
+	}
+	var limits []WwtpPermitLimit
+	h.DB.Where("plant_id = ?", pid).Order("id").Find(&limits)
+	rules := t29wwPermitRules(pid)
+	limitMap := map[string]WwtpPermitLimit{}
+	for _, limit := range limits {
+		limitMap[limit.Factor] = limit
+	}
+	rows := []gin.H{}
+	overall := "compliant"
+	var dailyLimit, instantLimit *float64
+	for _, factor := range []string{"cod", "nh3", "tn", "tp", "bod5", "ss", "ph", "fecal"} {
+		limit, exists := limitMap[factor]
+		if !exists {
+			limit = WwtpPermitLimit{PlantID: pid, Factor: factor}
+		}
+		row := t29wwPermitRow(data, pid, limit, rules[factor], start, now, days)
+		rows = append(rows, row)
+		state := row["compliance"].(string)
+		if state == "non_compliant" {
+			overall = state
+		} else if state == "no_data" && overall != "non_compliant" {
+			overall = "no_data"
+		}
+		if wwPermitMetric(factor) == code {
+			dailyLimit = &limit.DailyLimit
+			instantLimit = &limit.InstantLimit
+		}
+	}
+	labs := []BizLabRecord{}
+	h.DB.Where("plant_id = ? AND day >= ? AND day < ?", pid, start.Format("2006-01-02"), today.Format("2006-01-02")).Order("day desc,code").Find(&labs)
+	pairs, calibration := []gin.H{}, []gin.H{}
+	demoCount, passed := 0, 0
+	for _, lab := range labs {
+		if lab.OperatorID == 0 || lab.Operator == "化验员" {
+			demoCount++
+			continue
+		}
+		day, err := time.ParseInLocation("2006-01-02", lab.Day, wwLoc())
+		if err != nil || !t29wwFinite(lab.Value) {
+			continue
+		}
+		binding, ok := t29wwMetricBinding(data, pid, lab.Code)
+		avg := t29wwDayMean(data, binding, ok, day)
+		if avg.Value == nil {
+			continue
+		}
+		diff := math.Abs(*avg.Value - lab.Value)
+		var rel *float64
+		pass := false
+		if lab.Value != 0 {
+			v := r1(diff / math.Abs(lab.Value) * 100)
+			rel = &v
+			pass = v <= 15
+		}
+		if lab.Code == "tp_out" && lab.Value <= 0.5 {
+			pass = pass || diff <= 0.05
+		}
+		if lab.Code == "nh3_out" && lab.Value <= 2 {
+			pass = pass || diff <= 0.3
+		}
+		pair := gin.H{"day": lab.Day, "code": lab.Code, "name": lab.Code, "onlineVal": avg.Value, "labVal": lab.Value, "absDiff": r2(diff), "relDiffPct": rel, "pass": pass, "operator": lab.Operator, "source": "measured", "isDemo": false, "asOf": avg.AsOf}
+		pairs = append(pairs, pair)
+		if pass {
+			passed++
+		} else {
+			calibration = append(calibration, gin.H{"code": lab.Code, "name": lab.Code, "day": lab.Day, "onlineVal": avg.Value, "labVal": lab.Value, "relDiffPct": rel, "advice": "比对偏差超限，安排仪表校准并复测", "source": "measured", "isDemo": false, "asOf": avg.AsOf})
+		}
+	}
+	var passRate *float64
+	labSource := "missing"
+	if len(pairs) > 0 {
+		v := r1(float64(passed) / float64(len(pairs)) * 100)
+		passRate = &v
+		labSource = "measured"
+	}
+	plantList := []gin.H{}
+	names := h.plantNames(mw.Get(c).PlantIDs)
+	for _, id := range mw.Get(c).PlantIDs {
+		plantList = append(plantList, gin.H{"id": id, "name": names[id]})
+	}
+	resp.OK(c, gin.H{"plant": gin.H{"id": pl.ID, "name": pl.Name, "shortName": pl.ShortName, "standard": pl.Standard}, "plants": plantList, "code": code, "days": days, "source": source, "isDemo": false, "asOf": asOf, "compliance": overall, "latest": latest, "qSummary": gin.H{"totalPoints": expected, "receivedPoints": received, "missingPoints": missing, "validPoints": good, "validRate": rate, "counts": counts, "dataSource": source, "source": source, "isDemo": false, "asOf": asOf, "dailyLimit": dailyLimit, "instantLimit": instantLimit, "basis": "有效率 = 绑定点位 q=0 且逐条来源为 MQTT 的样本数 ÷ 配置采样周期的应测数；无来源历史不参与"}, "qSeries": series, "qBands": bands, "labCompare": gin.H{"totalPairs": len(pairs), "passPairs": passed, "passRate": passRate, "source": labSource, "isDemo": false, "asOf": asOf, "empty": len(pairs) == 0, "demoCount": demoCount, "needCalibration": calibration, "pairs": pairs, "basis": "仅认证操作员化验与同日完整 MQTT 在线均值配对；不补演示化验，无配对返回无数据"}, "permitExec": gin.H{"list": rows, "source": source, "isDemo": false, "asOf": asOf, "compliance": overall, "notice": "许可证因子、日均限值、瞬时限值、应测频次分别配置；缺测不计为完成，待核对许可证不判达标"}})
+}
+
+// Logs contain accepted setpoints, not actual instrument feedback. Without a
+// log-to-reading association this endpoint must not claim measured savings.
+func (h *H) wwControlEval(c *gin.Context) {
+	id, ok := t29wwPathInScope(c)
+	if !ok {
 		return
 	}
-
-	var adoptedN, modifiedN int
-	byLoopStats := map[string]struct {
-		cnt        int
-		maeSum     float64
-		followSum  float64
-		savePctSum float64
-	}{}
-	for _, lg := range logs {
-		if lg.Mode == "采纳建议" {
-			adoptedN++
+	var pl model.Plant
+	h.DB.First(&pl, id)
+	logs := []WwControlLog{}
+	h.DB.Where("plant_id = ? AND created_at >= ?", id, time.Now().AddDate(0, 0, -14)).Order("created_at desc").Limit(100).Find(&logs)
+	adopted, modified := 0, 0
+	for _, log := range logs {
+		if log.Mode == "采纳建议" {
+			adopted++
 		} else {
-			modifiedN++
+			modified++
 		}
-		st := byLoopStats[lg.Loop]
-		st.cnt++
-		st.maeSum += math.Abs(lg.After - lg.Suggest)
-		if lg.Suggest > 0 {
-			st.followSum += math.Max(0, 1-math.Abs(lg.After-lg.Suggest)/lg.Suggest)
-		}
-		st.savePctSum += lg.SavingPct
-		byLoopStats[lg.Loop] = st
 	}
-
-	// 计算 14 天基准消耗用于估算累计节电节药量（演示评估口径）
-	now := time.Now().In(wwLoc())
-	start14 := now.AddDate(0, 0, -14)
-	var pts []model.MetricPoint
-	h.DB.Where("plant_id = ? AND code IN ? AND ts >= ? AND ts <= ?", id, []string{"power", "pac", "carbon", "sludge"}, start14, now).Find(&pts)
-	dayMap := map[string]map[string]float64{}
-	tot14 := map[string]float64{}
-	for _, pt := range pts {
-		dk := pt.TS.In(wwLoc()).Format("01-02")
-		if dayMap[dk] == nil {
-			dayMap[dk] = map[string]float64{}
-		}
-		dayMap[dk][pt.Code] += pt.Value
-		tot14[pt.Code] += pt.Value
-	}
-	aerRate := 0.0
-	if st := byLoopStats["aeration"]; st.cnt > 0 && st.savePctSum > 0 {
-		aerRate = clampF(st.savePctSum/float64(st.cnt)/100, 0.03, 0.18)
-	}
-	pacRate := 0.0
-	if st := byLoopStats["pac"]; st.cnt > 0 && st.savePctSum > 0 {
-		pacRate = clampF(st.savePctSum/float64(st.cnt)/100, 0.02, 0.18)
-	}
-	carbRate := 0.0
-	if st := byLoopStats["carbon"]; st.cnt > 0 && st.savePctSum > 0 {
-		carbRate = clampF(st.savePctSum/float64(st.cnt)/100, 0.02, 0.20)
-	}
-	sludgeRate := 0.0
-	if st := byLoopStats["sludge"]; st.cnt > 0 && st.savePctSum > 0 {
-		sludgeRate = clampF(st.savePctSum/float64(st.cnt)/100, 0.02, 0.16)
-	}
-
-	var dKeys []string
-	for k := range dayMap {
-		dKeys = append(dKeys, k)
-	}
-	sort.Strings(dKeys)
-	var dailySavings []gin.H
-	for i, dk := range dKeys {
-		m := dayMap[dk]
-		w := 0.92 + 0.16*math.Sin(float64(i)/3)
-		dailySavings = append(dailySavings, gin.H{
-			"day": dk, "powerSaveKwh": r1(m["power"] * aerRate * w),
-			"pacSaveKg": r1(m["pac"] * pacRate * w), "carbonSaveKg": r1(m["carbon"] * carbRate * w),
-		})
-	}
-
-	savedPower := r1(tot14["power"] * aerRate)
-	savedPac := r1(tot14["pac"] * pacRate)
-	savedCarbon := r1(tot14["carbon"] * carbRate)
-	savedSludge := r1(tot14["sludge"] * sludgeRate)
-	savedMoneyWan := r2((savedPower*0.65 + savedPac*2.2 + savedCarbon*3.5 + savedSludge*280) / 10000)
-
-	// 各回路 14 日建议 vs 实际对比与保护边界
-	bounds := map[string][2]float64{"aeration": {0.5, 4.0}, "pac": {1, 200}, "carbon": {1, 300}, "sludge": {50, 2500}}
-	loopOrder := []string{"aeration", "pac", "carbon", "sludge"}
-	var byLoop []gin.H
-	var protections []gin.H
-	var followSumAll float64
-	var followLoopN int
-
-	for _, lp := range loopOrder {
+	loops, protections := []gin.H{}, []gin.H{}
+	bounds := map[string][2]float64{"aeration": {0.5, 4}, "pac": {1, 200}, "carbon": {1, 300}, "sludge": {50, 2500}}
+	for _, lp := range []string{"aeration", "pac", "carbon", "sludge"} {
 		meta := w2Loops[lp]
-		st := byLoopStats[lp]
-		mae, follow := 0.0, 0.0
-		if st.cnt > 0 {
-			mae = round(st.maeSum/float64(st.cnt), 3)
-			follow = r1(st.followSum / float64(st.cnt) * 100)
-			followSumAll += follow
-			followLoopN++
-		}
-		loopSavePct := map[string]float64{"aeration": aerRate, "pac": pacRate, "carbon": carbRate, "sludge": sludgeRate}[lp] * 100
-		// 构造 14 天建议 vs 实际均值对比系列
-		var tsArr []string
-		var beforeArr, sugArr, actArr []float64
+		ts := []string{}
+		before, suggest, setpoints := []float64{}, []float64{}, []float64{}
+		actual := []*float64{}
 		for i := len(logs) - 1; i >= 0; i-- {
-			if logs[i].Loop != lp {
+			log := logs[i]
+			if log.Loop != lp {
 				continue
 			}
-			tsArr = append(tsArr, logs[i].CreatedAt.In(wwLoc()).Format("01-02 15:04"))
-			beforeArr = append(beforeArr, round(logs[i].Before, 2))
-			sugArr = append(sugArr, round(logs[i].Suggest, 2))
-			actArr = append(actArr, round(logs[i].After, 2))
+			ts = append(ts, log.CreatedAt.In(wwLoc()).Format("01-02 15:04"))
+			before = append(before, log.Before)
+			suggest = append(suggest, log.Suggest)
+			setpoints = append(setpoints, log.After)
+			actual = append(actual, nil)
 		}
-		b := bounds[lp]
-		byLoop = append(byLoop, gin.H{
-			"loop": lp, "name": meta.name, "param": meta.param, "unit": meta.unit,
-			"count": st.cnt, "mae": mae, "followRate": follow,
-			"savePct": r1(loopSavePct),
-			"series":  gin.H{"t": tsArr, "before": beforeArr, "suggest": sugArr, "actual": actArr},
-		})
-		protections = append(protections, gin.H{
-			"loop": lp, "name": meta.name, "param": meta.param,
-			"lo": b[0], "hi": b[1], "unit": meta.unit,
-			"status": map[bool]string{true: "已记录", false: "暂无日志"}[st.cnt > 0], "autoFallback": "超限自动切回手动（仅记录日志，不向 PLC 下发）",
-		})
+		loops = append(loops, gin.H{"loop": lp, "name": meta.name, "param": meta.param, "unit": meta.unit, "count": len(ts), "mae": nil, "followRate": nil, "savePct": nil, "source": "missing", "isDemo": false, "asOf": nil, "compliance": "no_data", "series": gin.H{"t": ts, "before": before, "suggest": suggest, "actual": actual, "acceptedSetpoint": setpoints}, "actualBasis": "采纳设定值保留在 acceptedSetpoint；actual 需要关联仪表反馈"})
+		protections = append(protections, gin.H{"loop": lp, "name": meta.name, "param": meta.param, "lo": bounds[lp][0], "hi": bounds[lp][1], "unit": meta.unit, "status": "无关联反馈", "source": "seed", "isDemo": true, "asOf": nil, "autoFallback": "仅示意保护边界，不向 PLC 下发"})
 	}
-
-	avgFollow := 0.0
-	if followLoopN > 0 {
-		avgFollow = r1(followSumAll / float64(followLoopN))
-	}
-	adoptRate := 0.0
+	var adoptRate *float64
 	if len(logs) > 0 {
-		adoptRate = r1(float64(adoptedN) / float64(len(logs)) * 100)
+		v := r1(float64(adopted) / float64(len(logs)) * 100)
+		adoptRate = &v
 	}
-
-	resp.OK(c, gin.H{
-		"plant": pl, "days": 14,
-		"summary": gin.H{
-			"logCount": len(logs), "adoptedCount": adoptedN, "modifiedCount": modifiedN,
-			"adoptRate": adoptRate, "avgFollowRate": avgFollow,
-			"savedPowerKwh": savedPower, "savedPowerPct": r1(aerRate * 100),
-			"savedPacKg": savedPac, "savedCarbonKg": savedCarbon,
-			"savedSludgeT": savedSludge, "savedMoneyWan": savedMoneyWan,
-			"caliberNote": "演示口径，非考核：节电量/节药量/减泥量基于近14天实测消耗与采纳建议偏差对比估算",
-		},
-		"byLoop":       byLoop,
-		"dailySavings": dailySavings,
-		"protections":  protections,
-	})
+	resp.OK(c, gin.H{"plant": pl, "days": 14, "empty": true, "source": "missing", "isDemo": false, "asOf": nil, "compliance": "no_data", "message": "无控制日志关联的同期仪表读数，暂无控制效果数据", "summary": gin.H{"logCount": len(logs), "adoptedCount": adopted, "modifiedCount": modified, "adoptRate": adoptRate, "avgFollowRate": nil, "savedPowerKwh": nil, "savedPowerPct": nil, "savedPacKg": nil, "savedCarbonKg": nil, "savedSludgeT": nil, "savedMoneyWan": nil, "source": "missing", "isDemo": false, "asOf": nil, "caliberNote": "日志中的设定值及 savingPct 不作为实测反馈或节省事实"}, "byLoop": loops, "dailySavings": []gin.H{}, "protections": protections})
 }
 
 // wwAlarmAnchors 厂级 Twin3D 报警三维定位锚点（匹配工艺单元、故障设备及附近摄像头）。
