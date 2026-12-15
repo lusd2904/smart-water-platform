@@ -23,6 +23,8 @@ export default function T25Block({ pid, predict }) {
 
   const active = (d?.processPanel?.templates || []).find(t => t.key === (tpl || d?.processPanel?.activeTemplate))
   const wb = d?.waterBalance
+  const matrixRows = (d?.matrix || []).flatMap(g => (g.items || []).map(x => ({ ...x, stage: g.stage })))
+  const sourceName = s => s === 'demo' ? '演示' : s === 'estimated' ? '未计量（估算）' : s === 'iot_live' ? '实测' : s === 'metric_points' ? '实测' : (s || '缺测')
   const en = d?.energySplit
   const svi = d?.svi
   // 复用已注册的柱图；水量分配不依赖首屏未加载的桑基图模块。
@@ -69,26 +71,26 @@ export default function T25Block({ pid, predict }) {
       峰谷电价{en?.tou?.note || ''}；SVI {svi?.caliberNote || ''}。驾驶舱只看态势，录入与审批在业务系统。
     </div>
     <HudKpis style={{ gridColumn: '1 / -1' }}>
-      <HudKpi k="测点矩阵" icon="grid" v={d.matrix?.length} n={0} unit="点" sub="W01 全工艺在线测点" />
+      <HudKpi k="测点矩阵" icon="grid" v={matrixRows.length} n={0} unit="点" sub="实测 / 离线 / 演示分开标识" />
       <HudKpi k="水量闭合差" icon="drop" v={wb?.residualPct} n={2} unit="%" sub={`${fmt(wb?.residualM3, 0)} m³`} />
       <HudKpi k="鼓风电量占比" icon="zap" v={en?.blowerRatio} n={1} unit="%" sub={en?.blowerSource} />
       <HudKpi k="SVI" icon="flask" v={svi?.svi} n={1} unit="mL/g" glow={svi?.alarm ? 'warn' : null} sub="演示口径，非考核 · 阈值 150" />
     </HudKpis>
     {!predict && <>
     <HudPanel title="全工艺测点矩阵" icon="grid" style={{ gridColumn: '1 / 3' }} bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
-      <div className="ww-scroll"><DataTable rows={d.matrix || []} rowKey="code" columns={[
+      <div className="ww-scroll"><DataTable rows={matrixRows} rowKey="code" columns={[
         { k: 'stage', t: '工段', w: 72 },
         { k: 'name', t: '测点' },
         { k: 'value', t: '当前值', r: x => <span className="num">{fmt(x.value, 2)} {x.unit}</span> },
-        { k: 'status', t: '状态', w: 64, r: x => <HudTag c={x.status === 'alarm' ? 'red' : x.status === 'warn' ? 'amber' : 'green'}>{x.status === 'normal' ? '正常' : x.status}</HudTag> },
-        { k: 'source', t: '来源', w: 80 },
+        { k: 'status', t: '状态', w: 76, r: x => <HudTag c={x.source === 'demo' ? 'amber' : x.status === 'offline' ? 'red' : x.status === 'warn' ? 'amber' : 'green'}>{x.source === 'demo' ? '演示' : x.status === 'offline' ? '离线' : '实测'}</HudTag> },
+        { k: 'source', t: '来源', w: 110, r: x => <span>{sourceName(x.source)}{x.source === 'iot_live' ? ` · q=${x.q}` : ''}</span> },
       ]} /></div>
     </HudPanel>
     <HudPanel title="工艺模板" icon="layers" ext={<select value={tpl} onChange={e => setTpl(e.target.value)} style={{ background: 'transparent', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
       {(d.processPanel?.templates || []).map(t => <option key={t.key} value={t.key}>{t.name}</option>)}
     </select>}>
       <div className="ck-note">{active?.desc}</div>
-      {(active?.sensors || []).map(s => <div key={s.code} className="ck-f"><span>{s.name}</span><b>{fmt(s.value, 2)} {s.unit}</b></div>)}
+      {(active?.sensors || []).map(s => <div key={s.code} className="ck-f"><span>{s.name} · {s.source === 'demo' ? '演示' : s.status === 'offline' ? '离线' : '实测'}{s.source === 'iot_live' ? ` · q=${s.q}` : ''}</span><b>{fmt(s.value, 2)} {s.unit}</b></div>)}
       <div className="ck-note">X34 已含氧化沟、气浮、转盘滤池。当前厂工艺高亮项：{d.processPanel?.activeTemplate || '--'}。</div>
     </HudPanel>
     <HudPanel title="厂内水量平衡" icon="drop" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
@@ -100,6 +102,7 @@ export default function T25Block({ pid, predict }) {
         { k: '污泥带走', v: wb?.sludgeLoss, unit: 'm³', n: 0 },
         { k: '闭合差', v: wb?.residualM3, unit: 'm³', n: 0 },
       ]} />
+      <div className="ck-note">计量来源：{Object.entries(wb?.sources || {}).map(([k, v]) => `${({ inflow: '进水', effluent: '出水', reuse: '回用', selfUse: '自用', sludgeLoss: '污泥带走' })[k]} ${sourceName(v)}`).join('；')}。闭合差 {fmt(wb?.residualM3, 0)} m³（{fmt(wb?.residualPct, 2)}%）。</div>
       {balance && <HudChart option={balance} />}
       <div className="ck-note">{wb?.formula}</div>
     </HudPanel>

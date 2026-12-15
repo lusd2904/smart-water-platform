@@ -14,6 +14,7 @@ export default function EvalPanel({ pid }) {
   }, [pid])
   if (d === null) return <Loading text="汇总近 14 天控制效果…" />
   if (!d) return <Empty text="效果评估加载失败" />
+  if (d.empty || !(d.summary?.logCount > 0)) return <Empty text={d.message || '暂无真实控制采纳/调整日志，无法评估前后效果'} />
   const s = d.summary || {}
   return <div className="ww-scroll">
     <div className="ck-note">{s.caliberNote}</div>

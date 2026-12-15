@@ -26,10 +26,12 @@ export default function T25Quality({ pid }) {
   if (d === null) return <div style={{ gridColumn: '1 / -1' }}><Loading text="加载质控与许可…" /></div>
   if (!d) return null
   return <>
-    <div className="ck-note" style={{ gridColumn: '1 / -1' }}>{q?.basis}。日均限值 {q?.dailyLimit}，瞬时限值 {q?.instantLimit}。数据来源 {q?.dataSource}。许可执行见下表，标「待许可证核对」的限值不能当正式考核。</div>
+    <div className="ck-note" style={{ gridColumn: '1 / -1' }}>{q?.basis}。日均限值 {q?.dailyLimit}，瞬时限值 {q?.instantLimit}。质控标记来源 {q?.dataSource}；许可执行见下表，标「待许可证核对」的限值不能当正式考核。</div>
     <HudPanel title="HJ 356 质控标记" icon="activity" style={{ gridColumn: '1 / 3' }}>
       <HudKv cols={4} items={[
         { k: '应测', v: q?.totalPoints, n: 0 },
+        { k: '收到', v: q?.receivedPoints, n: 0 },
+        { k: '缺测', v: q?.missingPoints, n: 0 },
         { k: '有效', v: q?.validPoints, n: 0 },
         { k: '有效率', v: q?.validRate, unit: '%', n: 1 },
         { k: '因子', v: d.code },
@@ -38,7 +40,7 @@ export default function T25Quality({ pid }) {
       <div className="ck-note">非正常时段 {(d.qBands || []).length} 段。{(d.qBands || []).slice(0, 3).map(b => `${b.label} ${b.start}–${b.end}`).join('；')}</div>
     </HudPanel>
     <HudPanel title="在线与化验比对" icon="flask">
-      <div className="ck-note">{d.labCompare?.basis}。比对合格率 {fmt(d.labCompare?.passRate, 1)}%。</div>
+      <div className="ck-note">{d.labCompare?.pairs?.length ? `${d.labCompare?.basis}。比对合格率 ${fmt(d.labCompare?.passRate, 1)}%。数据来源：真实化验记录。` : '暂无真实 LIMS 化验与在线数据的同日对比，当前没有校验结论。'}{d.labCompare?.demoCount ? ` 已识别 ${d.labCompare.demoCount} 条演示化验样本，未参与判定。` : ''}</div>
       <div className="ww-scroll"><DataTable rows={(d.labCompare?.pairs || []).slice(0, 12)} rowKey={x => x.day + x.code} columns={[
         { k: 'day', t: '日期', w: 88 },
         { k: 'name', t: '指标' },
@@ -54,6 +56,9 @@ export default function T25Quality({ pid }) {
         { k: 'dailyLimit', t: '日均限值', r: x => <span className="num">{x.dailyLimit || '--'}</span> },
         { k: 'instantLimit', t: '瞬时限值', r: x => <span className="num">{x.instantLimit || '--'}</span> },
         { k: 'avgVal', t: '实测日均', r: x => <span className="num">{fmt(x.avgVal, 2)}</span> },
+        { k: 'selfMonitorRate', t: '监测完成率%', r: x => <span className="num">{fmt(x.selfMonitorRate, 1)}</span> },
+        { k: 'measurementSource', t: '监测数据', r: x => <span>{x.measurementSource}</span> },
+        { k: 'completionBasis', t: '完成率口径', r: x => <span>{x.completionBasis}{x.dataGap ? ' · 存在缺口' : ''}</span> },
         { k: 'overDaily', t: '日均超标天', r: x => <span className="num">{x.overDaily || 0}</span> },
         { k: 'instantOver', t: '瞬时超限次', r: x => <span className="num">{x.instantOver || 0}</span> },
         { k: 'source', t: '限值来源' },
