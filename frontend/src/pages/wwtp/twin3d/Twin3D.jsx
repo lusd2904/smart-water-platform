@@ -24,11 +24,6 @@ const SERIES = [
   { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: C.seriesTemp },
   { code: 'freq', name: '频率', unit: 'Hz', color: C.seriesFreq },
 ]
-const WWTP_STORM_LEVELS = [
-  { label: '晴天', rainMmH: 0, durationH: 0 }, { label: '小雨', rainMmH: 8, durationH: 0.5 },
-  { label: '中雨', rainMmH: 18, durationH: 1.5 }, { label: '大雨', rainMmH: 40, durationH: 2 },
-  { label: '暴雨', rainMmH: 70, durationH: 3 }, { label: '特大暴雨', rainMmH: 95, durationH: 4.5 },
-]
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
@@ -167,7 +162,6 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     <div className="t3-bar" role="toolbar" aria-label="三维场景工具条（可横向滚动）" tabIndex={0}>
       <SceneIntroButton scene="wwtp" />
       <button type="button" className={'t3-btn t3-theme-btn' + (theme === 'day' ? ' on' : '')} aria-pressed={theme === 'day'} onClick={() => W()?.setTheme(theme === 'day' ? 'night' : 'day')}>{theme === 'day' ? '☀ 日景' : '🌙 夜景'}</button>
-      <label className="t3-storm-level"><span>天气</span><select aria-label="六档天气降雨负荷" value={WWTP_STORM_LEVELS.findIndex(level => level.rainMmH === storm.state.rainMmH && level.durationH === storm.state.durationH)} onChange={event => { const level = WWTP_STORM_LEVELS[Number(event.target.value)]; if (level) storm.setParams(level) }}>{WWTP_STORM_LEVELS.map((level, index) => <option value={index} key={level.label}>{level.label}</option>)}{!WWTP_STORM_LEVELS.some(level => level.rainMmH === storm.state.rainMmH && level.durationH === storm.state.durationH) && <option value={-1}>自定义</option>}</select></label>
       {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
       <i className="sep" />
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>

@@ -12,7 +12,7 @@ import { wapi } from '../shared/wapi'
 import { w2api, hasPerm } from '../control/api'
 import { HudPlantPicker, WwTop, WwCap, WwToast } from '../shared/hud'
 import ScadaPid, { PlantNetworkLinks } from '../pro/ScadaPid'
-import { STORM_PRESETS, useStormSim } from '../../../components/twin3d/stormSim'
+import { useStormSim } from '../../../components/twin3d/stormSim'
 import '../shared/wwtp.css'
 import './twin.css'
 
@@ -50,11 +50,9 @@ const TWIN_GLASS_CSS = `
 .tw-storm-cell span{display:block;font-size:11px;color:#94b2d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tw-storm-cell b{display:block;margin-top:2px;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:16px;font-weight:600;color:#f8fafc;white-space:nowrap}
 .tw-storm-cell small{display:block;margin-top:1px;font-size:10.5px;color:#7f9bb8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tw-storm-foot{margin-top:7px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.tw-storm-tip{font-size:11.5px;line-height:1.4;color:#cbd5e1;flex:1;min-width:0}
-.tw-storm-presets{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.tw-storm-btn{height:22px;padding:0 7px;border-radius:5px;border:1px solid rgba(148,195,240,.22);background:rgba(12,30,58,.52);color:#9ec5ea;font-size:11px;cursor:pointer;white-space:nowrap}
-.tw-storm-btn:hover,.tw-storm-btn.on{color:#fff;border-color:rgba(56,189,248,.6);background:rgba(14,116,144,.42)}
+.tw-storm-foot{margin-top:7px;display:flex;flex-direction:column;align-items:stretch;gap:5px}
+.tw-storm-tip{font-size:11.5px;line-height:1.4;color:#cbd5e1;min-width:0;overflow-wrap:anywhere}
+.tw-storm-presets{display:block;font-size:10px;line-height:1.4;color:#7f9bb8}
 `
 
 const DEV_ST = [['running', '运行', '#34d399'], ['stopped', '备用/停机', '#7f9bb8'], ['maintain', '检修', '#fbbf24'], ['fault', '故障', '#f87171']]
@@ -68,7 +66,7 @@ const ago = t => {
 const axisX = arr => ({ type: 'category', data: arr.map(p => p[0].slice(6)), axisLabel: { color: '#7f9bb8', interval: 5 } })
 const line = (name, data, color, extra = {}) => ({ name, type: 'line', smooth: true, symbol: 'none', data, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra })
 
-// 孪生总览 /wwtp/twin（B 范式）：全屏三维 / 二维舞台 + 顶部厂站与工艺胶囊 + 左右可折叠浮层 + 底部控制条
+// 孪生总览 /wwtp/twin（B 范式）：全屏三维 / 二维舞台 + 顶部厂站与工艺胶囊 + 左右可折叠浮层 + 顶部控制条
 export default function Twin() {
   const go = useNavigate(), { pathname } = useLocation()
   const focus = useChainFocus()
@@ -93,7 +91,7 @@ export default function Twin() {
   const [toast, setToast] = useState(null)
   const [anchors, setAnchors] = useState([])
   const canIssue = hasPerm(me, 'control.issue')
-  const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset } = useStormSim()
+  const { state: stormState, hydraulics: stormHydraulics } = useStormSim()
 
   useEffect(() => {
     if (!plants?.length || !focus.plantId) return
@@ -274,13 +272,7 @@ export default function Twin() {
       </div>
       <div className="tw-storm-foot">
         <span className="tw-storm-tip">{stormRisk.tip}</span>
-        <div className="tw-storm-presets" role="group" aria-label="本地暴雨情景快捷切换">
-          {STORM_PRESETS.map(p => (
-            <button key={p.key} type="button" className={'tw-storm-btn' + (stormState.preset === p.key ? ' on' : '')} onClick={() => setStormPreset(p.key)}>
-              {p.key === 'clear' ? '晴天' : p.label}
-            </button>
-          ))}
-        </div>
+        <span className="tw-storm-presets">情景档位请使用下方暴雨推演条切换</span>
       </div>
     </HudPanel>
     <HudPanel title={inTab === 'flow' ? '进水流量 / COD · 24h' : '进水氮磷 · 24h'} icon="wave" flex={1}
@@ -343,8 +335,8 @@ export default function Twin() {
     </HudPanel>
   </>
 
-  // 底部页面控制条：按钮数组 {k, t, icon?, on?, onClick?, dot?, sep?}
-  // 三维视角 / 巡检 / 标签 / 水流由 Twin3D 自带 .t3-bar 提供（twin.css 定位到本条上方）；
+  // 顶部页面控制条：按钮数组 {k, t, icon?, on?, onClick?, dot?, sep?}
+  // 三维视角 / 巡检 / 标签 / 水流由 Twin3D 自带 .t3-bar 提供（twin.css 定位到底部）；
   // T23-T 摄像头等按钮直接追加到本数组（// T23-T camera）
   const ctlBtns = [
     ...(mode === '3d' ? [

@@ -14,18 +14,19 @@ const padOf = p => p ? [p.paddingTopLeft?.[1] ?? 250, p.paddingBottomRight?.[0] 
 const PLANT_LEGEND = [['#3ff2ff', '常态'], ['#ffc53d', '关注'], ['#ff4d4f', '告警']]
 const PM_STYLE = `
 .pm-gis { container-type: size; }
-.pm-dock { position: absolute; z-index: 8; left: 50%; top: 54%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 36px)); max-height: calc(100% - 20px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.pm-dock { position: absolute; z-index: 8; left: 50%; top: auto; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 36px)); max-height: calc(100% - 20px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .pm-dock > * { pointer-events: auto; }
+.screen-fit:has(.pm-gis) .hud-copilot-bar { left: auto; right: 28px; bottom: 18px; width: 410px; box-sizing: border-box; transform: none; }
 .pm-callout { overflow: hidden; padding: 5px 10px; border-radius: 10px; color: #e7fbff; background: rgba(6, 22, 40, .72); border: 1px solid rgba(125, 211, 252, .4); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; backdrop-filter: blur(14px); }
 .pm-legend { position: relative; align-self: flex-start; }
 .pm-legend > button { border: 1px solid rgba(166, 222, 255, .4); border-radius: 9px; padding: 4px 10px; background: rgba(6, 22, 40, .72); color: #e7f7ff; font: inherit; font-size: 12px; cursor: pointer; backdrop-filter: blur(12px); }
 .pm-legend > button.on { border-color: rgba(103, 232, 249, .72); }
-.pm-legend-pop { position: absolute; left: 0; top: calc(100% + 6px); display: flex; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(166, 222, 255, .38); background: rgba(6, 20, 38, .84); color: #e7f3fb; font-size: 12px; white-space: nowrap; backdrop-filter: blur(14px); }
+.pm-legend-pop { position: absolute; left: 0; bottom: calc(100% + 6px); display: flex; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(166, 222, 255, .38); background: rgba(6, 20, 38, .84); color: #e7f3fb; font-size: 12px; white-space: nowrap; backdrop-filter: blur(14px); }
 .pm-legend-pop span { display: inline-flex; align-items: center; gap: 5px; }
 .pm-legend-pop i { width: 8px; height: 8px; border-radius: 50%; }
 .pm-dock .storm-sim-bar, .pm-dock .storm-sim-bar.is-compact { position: relative; left: auto; right: auto; bottom: auto; width: 100%; max-width: 100%; transform: none; }
 @container (max-height: 460px) {
-  .pm-dock { top: 8px; transform: translateX(-50%); width: min(720px, calc(100% - 16px)); }
+  .pm-dock { top: auto; bottom: 8px; transform: translateX(-50%); width: min(720px, calc(100% - 16px)); }
   .pm-dock .storm-sim-footnote { display: none; }
 }
 `

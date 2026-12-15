@@ -1,23 +1,26 @@
 /* T23-C2 孪生页 B 范式布局（tw- 前缀）
    坐标说明：.tw-bg 在 HudStage 背景层，铺满 1920×1080 舞台；浮层（.tw-top / HudCols / .tw-ctl）在 .page 区域（1864×928，left 28 / top 130）。
-   twin3d 目录不可改，这里用父级作用域 .tw-bg 局部覆盖 .t3-* 浮层定位（局部绕过），避开顶栏、两侧 HudCols 与全局 AI 提问条。 */
+   用父级作用域 .tw-bg 定位 .t3-* 浮层，避开顶栏、两侧 HudCols 与全局 AI 提问条。 */
 
 .tw-bg{position:absolute;inset:0}
+.screen-fit:has(.tw-bg) .hud-copilot-bar{left:auto;right:28px;bottom:18px;width:344px;box-sizing:border-box;transform:none}
 .tw-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9ec5ea;font-size:14px}
 
 /* 三维：Twin3D 自带视角条移到底部居中（页面控制条之上），图例移到顶部居中，侧栏避开右侧浮层 */
-.tw-bg .t3-bar{left:50%;top:auto;bottom:126px;transform:translateX(-50%);height:40px;padding:0 6px;border-radius:10px;
+.tw-bg .t3-bar{left:50%;top:auto;bottom:92px;transform:translateX(-50%);height:36px;padding:0 5px;border-radius:10px;
   background:rgba(10,25,48,.86);border-color:rgba(56,189,248,.35);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .tw-bg .t3-btn{border-radius:6px}
+.tw-bg .t3-storm .storm-sim-bar.is-compact{left:50%;right:auto;bottom:12px;width:min(1040px,calc(100% - 24px));padding:6px 9px}
+.tw-bg .t3-storm .storm-sim-bar.is-compact .storm-sim-controls{margin-top:0;padding-top:0}
 .tw-bg .t3-legend{top:188px;bottom:auto}
 .tw-bg .t3-patrol{top:230px;border-radius:8px}
-.tw-bg .t3-hover{left:420px;bottom:180px;border-radius:6px}
+.screen-fit .tw-bg .t3-stage .t3-hover{left:50%;right:auto;top:auto;bottom:158px;max-width:min(360px,calc(100% - 840px));border-radius:6px}
 /* T23：单元/设备面板顶边让出图例条（图例 top 188、高约 30），标题栏与关闭按钮不再被压住 */
 .tw-bg .t3-side{right:420px;top:228px;bottom:180px;border-radius:12px;overflow:hidden;z-index:6}
 .tw-bg .t3-alarms{left:420px;right:auto;width:300px}
 .tw-bg.full .t3-side{right:40px}
 .tw-bg.full .t3-alarms{left:40px;right:auto}
-.tw-bg.full .t3-hover{left:40px}
+.screen-fit .tw-bg.full .t3-stage .t3-hover{max-width:360px}
 .tw-bg.nolegend .t3-legend{display:none}
 /* T23-T 摄像头弹窗：避开顶部页签 / 厂站胶囊行（约 0-180px）、图例（188）与巡检条（230），面板展开时让出左栏 */
 .tw-bg .t3-cam{left:420px;top:272px}
@@ -42,8 +45,8 @@
 /* 顶部：厂站与工艺胶囊（左）+ 三维/二维、收起面板（右） */
 .tw-top{position:absolute;left:0;right:0;top:0;pointer-events:auto}
 
-/* 底部页面控制条：按钮数组渲染，T23-T 摄像头等按钮追加到 Twin.jsx 的 ctlBtns */
-.tw-ctl{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:30;pointer-events:auto;display:flex;align-items:center;gap:4px;
+/* 页面控制条停靠顶部右侧，底部留给视角与暴雨情景条。 */
+.tw-ctl{position:absolute;right:366px;top:60px;left:auto;bottom:auto;transform:none;z-index:30;pointer-events:auto;display:flex;align-items:center;gap:4px;
   height:40px;padding:0 6px;border-radius:10px;background:rgba(10,25,48,.86);border:1px solid rgba(56,189,248,.35);backdrop-filter:blur(16px);
   box-shadow:0 10px 30px rgba(0,0,0,.45);white-space:nowrap}
 .tw-ctl .sep{width:1px;height:18px;background:rgba(148,195,240,.22);margin:0 4px}
@@ -53,6 +56,7 @@
 .tw-ctl-btn.on{color:#fff;background:rgba(56,189,248,.22);border-color:rgba(56,189,248,.45)}
 .tw-ctl-chip{display:inline-flex;align-items:center;gap:6px;padding:0 10px;font-size:12px;color:#cbd5e1}
 .tw-ctl-chip i{display:inline-block;width:16px;height:4px;border-radius:2px}
+.hud-stage-fg:has(.tw-pop.full) .tw-ctl{right:18px}
 
 /* 左右浮层面板内部 */
 .tw-dev{display:flex;align-items:center;gap:14px;height:100%}

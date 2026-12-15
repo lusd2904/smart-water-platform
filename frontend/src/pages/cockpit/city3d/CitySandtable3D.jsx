@@ -54,13 +54,6 @@ function riskColor(zone) {
   return heat >= 75 || zone?.grade === '高' ? P.fault : heat >= 45 || zone?.grade === '中' ? P.heat : heat >= 20 || zone?.grade === '低' ? P.idle : P.run
 }
 
-function eventColor(event) {
-  const kind = String(event.eventType || '').toLowerCase()
-  if (/fault|alarm|incident|故障|报警|告警/.test(kind)) return P.fault
-  if (/flood|rain|overflow|warn|涝|雨|溢|预警/.test(kind)) return P.heat
-  return P.lineChem
-}
-
 function lineSegments(group, positions, color, opacity = 0.45) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -155,8 +148,8 @@ const LAKES = [
 const CANAL = [[-18, -60], [-14, -38], [-17, -18], [-10, 4], [-14, 24], [-5, 44], [-2, 60]]
 const CITY_THEME_EVENT = 'sw:twin3d-theme'
 const CITY_THEMES = {
-  day: { background: 0xdcecef, ambient: 1.55, sun: 1.9 },
-  night: { background: 0x071728, ambient: 0.68, sun: 0.88 },
+  day: { background: 0x0b1f38, ambient: 1.55, sun: 1.9 },
+  night: { background: 0x040b16, ambient: 0.68, sun: 0.88 },
 }
 
 function addWater(world) {
@@ -191,7 +184,6 @@ function addWater(world) {
     water.mesh.position.set((x0 + x1) / 2, 0.12, (z0 + z1) / 2)
     water.mesh.rotation.y = Math.atan2(x1 - x0, z1 - z0)
   }
-  world.labels.push({ id: 'grand-canal', html: '京杭大运河', anchor: new THREE.Vector3(-13, 0.8, -30), priority: 1, cls: 'city3d-water-label' })
   return layer
 }
 
@@ -288,7 +280,7 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
   ring.group.position.copy(point); ring.group.position.y = 0.2
   const stage = new THREE.Group(); world.plants.add(stage); stage.add(group, ring.group)
   world.plantRings.push({ plant, effect: ring, color })
-  world.labels.push({
+  if (world.labels.filter(label => label.cls === 'city3d-plant-label').length < 8) world.labels.push({
     id: 'plant-' + plant.id,
     html: '<span class="city3d-label-dot"></span><b>' + escapeHtml(plant.shortName || plant.name || '未命名厂站') + '</b>',
     anchor: point.clone().add(new THREE.Vector3(0, 5.6 * scale, 0)), priority: 20,
@@ -341,14 +333,13 @@ function addZone(world, zone, point, target, targetPoint) {
     const middle = from.clone().lerp(to, 0.5); middle.y += clamp(from.distanceTo(to) * 0.2, 5, 17)
     world.pendingFlows.push(() => addEffect(world, WaterEffects.createFlowPipe([from, middle, to].map(point => point.toArray()), { radius: 0.09, color, arrowColor: P.lineWaterArrow, speed: 0.8 }), 'flow', world.flows).mesh)
   }
-  world.labels.push({ id: 'zone-' + zone.id, html: escapeHtml(zone.name) + '<small>' + escapeHtml(zone.grade || '') + ' · ' + heat.toFixed(0) + '</small>', anchor: world.zonesRisk.at(-1).labelAnchor, priority: 3, cls: 'city3d-zone-label' })
-  world.labels.push({ id: 'zone-warning-' + zone.id, html: '⚠ ' + escapeHtml(zone.name) + ' · 内涝高风险', anchor: labelAnchor.clone().add(new THREE.Vector3(0, 1.8, 0)), priority: 16, cls: 'city3d-zone-warning-label' })
+  world.selectableLabels.push({ id: 'zone-' + zone.id, html: escapeHtml(zone.name) + '<small>' + escapeHtml(zone.grade || '') + ' · ' + heat.toFixed(0) + '</small>', anchor: world.zonesRisk.at(-1).labelAnchor, priority: 3, cls: 'city3d-zone-label', meta: { kind: 'zone', zone } })
   return stage
 }
 
 function createStormBands(world, lowGpu) {
   const group = new THREE.Group(); group.name = 'suzhou-storm-rain-bands'; world.shells.add(group)
-  const material = new THREE.MeshStandardMaterial({ color: 0x788b98, transparent: true, opacity: 0.42, roughness: 1, metalness: 0, depthWrite: false })
+  const material = new THREE.MeshStandardMaterial({ color: 0x2c3e52, transparent: true, opacity: 0.42, roughness: 1, metalness: 0, depthWrite: false })
   const cloudGeometry = new THREE.SphereGeometry(1, lowGpu ? 8 : 12, lowGpu ? 6 : 8)
   const bands = []
   for (let i = 0; i < 4; i++) {
@@ -365,14 +356,18 @@ function createStormBands(world, lowGpu) {
 }
 
 function visibleLabels(world, layers) {
-  return world.labels.filter(label => (layers.zones || !label.cls.includes('zone')) && (world.stormWarnings || label.cls !== 'city3d-zone-warning-label'))
+  const selected = world.selectedLabel && (layers.zones || world.selectedLabel.meta.kind !== 'zone') ? [world.selectedLabel] : []
+  const overview = world.labels.filter(label => label.cls === 'city3d-plant-label' || (label.cls === 'city3d-water-label' && /^water-(taihu|yangcheng|jinji)$/.test(label.id)))
+  return [...overview.slice(0, 11), ...selected].slice(0, 12)
 }
 
 function addEvent(world, event, point) {
-  const effect = addEffect(world, createPulseRing(1.45, eventColor(event)), 'event', world.events)
+  const effect = addEffect(world, WaterEffects.createBeaconRing({ radius: 1.45, height: 5.5, color: P.fault }), 'event', world.events)
   effect.group.position.copy(point); effect.group.position.y = 0.3
   effect.group.userData.__pickMeta = { kind: 'event', id: event.id, event }
-  world.labels.push({ id: 'event-' + event.id, html: escapeHtml(event.title || '关联事件'), anchor: point.clone().add(new THREE.Vector3(0, 2.6, 0)), priority: 10, cls: 'city3d-event-label' })
+  effect.group.userData.eventSeverity = number(event.severity ?? event.level ?? event.priority)
+  world.topEvents = world.events.children.slice().sort((a, b) => b.userData.eventSeverity - a.userData.eventSeverity).slice(0, 2)
+  world.selectableLabels.push({ id: 'event-' + event.id, html: escapeHtml(event.title || '关联事件'), anchor: point.clone().add(new THREE.Vector3(0, 2.6, 0)), priority: 10, cls: 'city3d-event-label', meta: { kind: 'event', event } })
   return effect.group
 }
 
@@ -403,7 +398,7 @@ function replayMarkers(replay, frame) {
 }
 
 function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError) {
-  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], plantRings: [], plantLoads: [], zonesRisk: [], riskRings: [], pendingFlows: [], stormWarnings: false, frame: null }
+  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], selectableLabels: [], plantRings: [], plantLoads: [], zonesRisk: [], riskRings: [], pendingFlows: [], topEvents: [], stormWarnings: false, selectedLabel: null, frame: null }
   world.base.name = 'city-water-sandtable'
   world.base.add(world.shells, world.plants, world.zones, world.flows, world.events, world.replay)
   engine.root.add(world.base)
@@ -424,7 +419,6 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       })
       if (!network) return null
       world.network = addEffect(world, network, 'network', world.flows)
-      world.labels.push(...network.labels)
       return network.group
     } },
     { name: '全城雨幕与移动雨带', priority: 1, build: () => { createStormBands(world, engine.lowGpu); world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 72 : 720, area: [148, 118], height: 34, color: 0x6b9abd }), 'rain', world.replay); world.rain.points.visible = false; return world.stormBands.group } },
@@ -439,7 +433,7 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       effect.mesh.visible = false; return effect.mesh
     } })),
     ...data.events.filter(validPoint).map((event, index) => ({ name: '关联事件 ' + (index + 1) + '/' + data.events.length, priority: 3, build: () => addEvent(world, event, project(event)) })),
-    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 38, count: engine.lowGpu ? 72 : 720 }) || null; world.weather?.group?.removeFromParent(); return world.weather?.group || null } },
+    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 38, count: engine.lowGpu ? 72 : 720 }) || null; return world.weather?.group || null } },
   ]
   // Replay particles are added after the initial basin frame.
   world.loader = engine.mountProgressive(tasks, { root: world.base, onePerFrame: true, onProgress: progress => {
@@ -459,22 +453,26 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   const [engine, setEngine] = useState(null)
   const [sceneError, setSceneError] = useState('')
   const [hoverText, setHoverText] = useState('')
+  const [selectedMeta, setSelectedMeta] = useState(null)
+  const [hoveredMeta, setHoveredMeta] = useState(null)
   const [loadProgress, setLoadProgress] = useState(0)
-  const [theme, setTheme] = useState(() => { try { const value = localStorage.getItem('sw:twin3d-theme') || ''; return /night|dark|夜/i.test(value) ? 'night' : 'day' } catch { return 'day' } })
+  const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') === 'night' ? 'night' : 'day' } catch { return 'day' } })
   const storm = useStormSim()
   const worldRef = useRef(null), callbacks = useRef(null), controlsRef = useRef(null)
   callbacks.current = { onSelectPlant, onEnterPlant }
   const data = useMemo(() => ({ plants: Array.isArray(plants) ? plants : EMPTY, zones: Array.isArray(zones) ? zones : EMPTY, events: Array.isArray(events) ? events : EMPTY }), [plants, zones, events])
   const activeId = selectedPlantId === undefined ? localPlantId : selectedPlantId
   const selected = data.plants.find(plant => sameId(plant.id, activeId))
+  const detailMeta = [hoveredMeta, selectedMeta].find(meta => meta?.kind === 'zone' || meta?.kind === 'event') || null
   const frame = currentReplay(replay)
   controlsRef.current = { layers, shellAlpha, activeId, frame, replay, storm }
 
-  const choosePlant = useCallback(plant => { setLocalPlantId(plant.id); callbacks.current?.onSelectPlant?.(plant) }, [])
+  const choosePlant = useCallback(plant => { setSelectedMeta(null); setHoveredMeta(null); setLocalPlantId(plant.id); callbacks.current?.onSelectPlant?.(plant) }, [])
   const engineOpts = useMemo(() => ({
     fov: 39, near: 0.2, far: 900, background: CITY_THEMES[theme].background, shadowRadius: 100,
-    onSelect: meta => { if (meta?.kind === 'plant' && meta.plant) choosePlant(meta.plant) },
+    onSelect: meta => { setSelectedMeta(meta || null); if (meta?.kind === 'plant' && meta.plant) choosePlant(meta.plant) },
     onHover: meta => {
+      setHoveredMeta(meta || null)
       if (meta?.kind === 'plant') setHoverText((meta.plant.shortName || meta.plant.name) + ' · 点击查看厂站')
       else if (meta?.kind === 'zone') setHoverText(meta.zone.name + ' · 风险评分 ' + number(meta.zone.heat).toFixed(0))
       else if (meta?.kind === 'event') setHoverText((meta.event.title || '关联事件') + (meta.event.plantName ? ' · ' + meta.event.plantName : ''))
@@ -544,6 +542,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
         world.plantRings.forEach(({ plant, effect, color }) => { const load = world.plantLoads.find(item => sameId(item.plant.id, plant.id)); effect.setColor(load && load.base + boost > 90 ? P.fault : sameId(plant.id, controlsRef.current.activeId) ? P.sel : color) })
         world.zonesRisk.forEach(({ mesh, outline, color, labelAnchor, baseHeight }) => { const rise = storming ? 0.9 + rain * 1.4 : 0; mesh.scale.y = 1 + rise / baseHeight; outline.position.y = rise; outline.material.color.set(storming ? P.fault : color); labelAnchor.y = baseHeight + 1.1 + rise; mesh.material.color.set(storming ? P.fault : color); mesh.material.emissive.set(storming ? P.fault : color); mesh.material.emissiveIntensity = storming ? 0.7 + 0.3 * Math.sin(t * 4) : 0.45 })
         world.riskRings.forEach(({ ring, phase }) => { const pulse = (Math.sin(t * (2 + stormTier) + phase) + 1) / 2; ring.visible = stormTier >= 2; ring.scale.setScalar(1 + pulse * (0.18 + stormTier * 0.055)); ring.material.opacity = ring.visible ? 0.18 + pulse * 0.46 : 0 })
+        world.events.children.forEach(marker => { marker.visible = stormTier < 5 || world.topEvents.includes(marker) })
         world.stormBands?.update(t, rain)
         world.weather?.update?.(t, dt, rain)
       })
@@ -572,6 +571,14 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
 
   useEffect(() => {
     const world = worldRef.current
+    if (!engine || !world) return
+    world.selectedLabel = world.selectableLabels.find(label => label.meta.kind === detailMeta?.kind && sameId(label.meta[detailMeta.kind]?.id, detailMeta[detailMeta.kind]?.id)) || null
+    engine.setLabels(visibleLabels(world, layers))
+    engine.markActive()
+  }, [engine, data, detailMeta, layers, loadProgress])
+
+  useEffect(() => {
+    const world = worldRef.current
     if (!world || !engine) return
     for (const { plant, effect, color } of world.plantRings) effect.setColor(sameId(plant.id, activeId) ? P.sel : color)
     engine.markActive()
@@ -596,13 +603,6 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   }, [engine, data, replay, frame])
 
   const toggleLayer = key => setLayers(current => ({ ...current, [key]: !current[key] }))
-  const selectRainTier = rainMmH => storm.setParams({ rainMmH, durationH: rainMmH ? 1.5 : 0 })
-  const toggleTheme = () => {
-    const next = theme === 'day' ? 'night' : 'day'
-    setTheme(next)
-    try { localStorage.setItem('sw:twin3d-theme', next) } catch {}
-    window.dispatchEvent(new CustomEvent(CITY_THEME_EVENT, { detail: next }))
-  }
   const missing = data.plants.filter(plant => !validPoint(plant)).length
   const legend = <div className="city3d-legend">
     <span><i className="city3d-key plant" />真实厂站</span><span><i className="city3d-key event" />关联事件</span>
@@ -610,22 +610,23 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
   </div>
   const extraTools = <div className="city3d-tools">
     {[[ 'shells', '城市白模' ], [ 'flows', '收集飞线' ], [ 'zones', '热力浮台' ]].map(([key, label]) => <button type="button" key={key} aria-pressed={layers[key]} className={layers[key] ? 'on' : ''} onClick={() => toggleLayer(key)}>{label}</button>)}
-    <button type="button" className="city3d-theme-toggle" aria-label={theme === 'day' ? '切换夜景' : '切换日景'} onClick={toggleTheme}>{theme === 'day' ? '☼ 日景' : '☾ 夜景'}</button>
-    <span className="city3d-rain-tiers" role="group" aria-label="全城六档暴雨情景">
-      {[[0, '晴'], [12, '小雨'], [28, '中雨'], [48, '大雨'], [72, '暴雨'], [100, '极端']].map(([rain, label]) => <button type="button" key={rain} aria-pressed={Number(storm.state.rainMmH) === rain} className={Number(storm.state.rainMmH) === rain ? 'on' : ''} onClick={() => selectRainTier(rain)}>{label}</button>)}
-    </span>
   </div>
 
   return <div className="city3d-stage" data-theme={theme}>
     <TwinCanvas introScene="city" className="city3d-canvas" engineOpts={engineOpts} views={VIEWS} activeView={activeView} onView={setActiveView}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} onEngineReady={onEngineReady} extraTools={extraTools}
       legend={legend} hoverText={hoverText} error={sceneError || undefined} loadProgress={loadProgress}>
-      <div data-blockers="" style={{ position: 'absolute', left: 0, right: 0, bottom: 52 }}><StormSimBar scope="city" compact /></div>
+      <div className="city3d-storm-dock" data-blockers=""><StormSimBar scope="city" compact /></div>
       <div className="city3d-caption" data-blockers=""><span>SUZHOU WATER DIGITAL TWIN</span><b>厂 · 站 · 网 · 河</b><small>城市级三维水务沙盘</small></div>
       <div className="city3d-compass" aria-label="北向"><span>N</span><i>▲</i></div>
       <div className="city3d-note" data-blockers="">水系与白模为示意景观 · 厂区按真实点位映射<br />收集与厂间飞线为调度示意，非实测管网拓扑 · 缺少负荷数据时按 60% 推演基准{missing > 0 && <span> · {missing} 座厂站待补充坐标</span>}</div>
       {!data.plants.length && <div className="city3d-empty" role="status">暂无厂站数据<span>水网景观已就绪，等待集团厂站信息</span></div>}
-      {selected && <aside className="city3d-selection" data-blockers="" aria-label="已选厂站详情">
+      {detailMeta ? <aside className="city3d-selection" data-blockers="" aria-label="片区与事件详情">
+        <span className="city3d-selection-tag">{detailMeta.kind === 'zone' ? '片区风险' : '关联事件'}</span>
+        <strong>{detailMeta.zone?.name || detailMeta.event?.title || '关联事件'}</strong>
+        <div><small>{detailMeta.kind === 'zone' ? '风险评分' : '关联厂站'}</small><b>{detailMeta.kind === 'zone' ? number(detailMeta.zone.heat).toFixed(0) + ' / 100' : detailMeta.event?.plantName || '全市水务'}</b></div>
+        <button type="button" className="city3d-enter" onClick={() => { setSelectedMeta(null); setHoveredMeta(null) }}>关闭详情</button>
+      </aside> : selected && <aside className="city3d-selection" data-blockers="" aria-label="已选厂站详情">
         <span className="city3d-selection-tag">已选厂站</span><strong>{selected.name || selected.shortName}</strong>
         <div><small>设计规模</small><b>{selected.capacity == null ? '—' : number(selected.capacity).toLocaleString('zh-CN')}<em>万m³/d</em></b></div>
         <div><small>暴雨负荷增幅</small><b>+{number(storm.hydraulics?.dispatch?.plantLoadBoostPct).toFixed(1)}<em>%</em></b></div>

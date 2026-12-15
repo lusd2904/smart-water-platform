@@ -139,7 +139,45 @@ export default function Overview() {
   const glowComp = comp == null ? null : comp >= 99 ? 'ok' : comp >= 95 ? 'warn' : 'danger'
   const toAlarms = extra => go(deepLink('/biz/work/alarms', { status: 'active', ...extra }, pathname))
 
+  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex="none" bodyStyle={{ overflow: 'hidden' }}>
+        {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
+          <HudKv cols={2} items={[
+            { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
+            { k: '吨水药耗', v: yd.inflow ? drug / yd.inflow * 1e3 : null, unit: 'g/m³', n: 1 },
+            { k: '昨日污泥', v: yd.sludge, unit: 't', n: 0 },
+            { k: '昨日碳源', v: yd.carbon != null ? yd.carbon / 1e3 : null, unit: 't', n: 1 },
+          ]} />
+          <CarbonBrief />
+          <div className="ck-acts" style={{ justifyContent: 'space-between' }}>
+            <span className="ck-note">待办工单 <b className="ck-num" style={{ color: '#e2e8f0' }}>{fmt(dash.pendingWorkOrders, 0)}</b> 件</span>
+            <HudDeepLink inline to="/biz/work/board">去办理</HudDeepLink>
+          </div>
+        </>}
+      </HudPanel>
+  const efficiencyPanel = <HudPanel title="提质增效与今日达标" icon="target" flex="none" bodyStyle={{ overflow: 'hidden' }}>
+        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : <>
+          <HudKv cols={2} items={[
+            { k: '收集率', v: ext.efficiency?.summary?.collectionRate, unit: '%', n: 1 },
+            { k: 'BOD>100规模', v: ext.efficiency?.summary?.bodAbove100CapPct, unit: '%', n: 1 },
+            { k: '一厂一策', v: ext.efficiency?.summary?.onePlantCount, unit: '座', n: 0 },
+            { k: '外水比例', v: ext.efficiency?.summary?.avgForeignWaterPct, unit: '%', n: 1 },
+            { k: '今日有效率', v: ext.complianceToday?.summary?.validRateToday, unit: '%', n: 1 },
+            { k: '瞬时超限', v: ext.complianceToday?.summary?.instantOverToday, unit: '次', n: 0 },
+            { k: '预警超时', v: ext.alarmSla?.overdueCount, unit: '条', n: 0 },
+            { k: '工单 新/超期/闭环', v: `${fmt(ext.workOrders?.newToday, 0)}/${fmt(ext.workOrders?.overdue, 0)}/${fmt(ext.workOrders?.closed, 0)}` },
+          ]} />
+          <div className="ck-note">口径：{ext.efficiency?.summary?.basis}。预警：{ext.alarmSla?.caliberNote}。工单闭环率 {fmt(ext.workOrders?.closeRate, 1)}%（X32，来源 /cockpit/overview/ext）。混错接线索 {fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</div>
+        </>}
+      </HudPanel>
+  const mapLegend = <div className="ck-legend">
+      <div><i style={{ background: C.ok }} />运行正常</div>
+      <div><i style={{ background: C.warn }} />存在一级未处理预警</div>
+      <div><i style={{ background: C.bad }} />昨日出水超限</div>
+      <div className="mu">圆点大小 = 设计规模 · 点击厂站查看详情</div>
+    </div>
+
   const left = <>
+    {operationSupplement}
     <HudPanel title="近30天处理水量与用电量" icon="chart" flex={1.15} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '8px 10px' }}>
       {!dash ? <div className="hud-skel" style={{ flex: 1 }} /> : !trendRows.length ? <div className="hud-empty">暂无趋势数据</div> : <HudChart option={trendOpt} />}
     </HudPanel>
@@ -170,9 +208,11 @@ export default function Overview() {
         <HudChart option={devOpt} />
       </>}
     </HudPanel>
+    {mapLegend}
   </>
 
   const right = <>
+    {efficiencyPanel}
     <HudPanel title="各厂对标排行（昨日）" icon="target" flex={1}
       ext={<HudSeg items={Object.entries(RANK).map(([k, r]) => ({ k, t: r.n }))} value={rankBy} onChange={setRankBy} />}>
       {rank.R && <div className="ck-note" style={{ marginBottom: 6 }}>{rank.R.asc ? '越低越优' : '越高越优'} · 单位 {rank.R.u} · 竖线为均值{rank.avg != null ? ` ${fmt(rank.avg, rank.R.d)}` : ''}</div>}
@@ -202,49 +242,9 @@ export default function Overview() {
       </HudKpis>
     </div>
 
-    <HudCols top={KPI_H + GAP} width={COL_W} left={left} right={right} />
+    <style>{'.ck-overview-columns .hud-col{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}.ck-overview-columns .hud-col>.hud-panel{flex-shrink:0;min-height:180px}.ck-overview-columns .ck-legend{flex-shrink:0}'}</style>
+    <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom={56} width={COL_W} left={left} right={right} /></div>
 
-    {/* 地图内浮层：其余运行指标 + 图例（位于两侧列之间，避开底部 AI 提问条） */}
-    <div className="ck-float" style={{ top: KPI_H + GAP, right: COL_W + 32, width: 268 }}>
-      <HudPanel title="昨日运行补充" icon="flask" bodyStyle={{ overflow: 'hidden' }}>
-        {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
-          <HudKv cols={2} items={[
-            { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
-            { k: '吨水药耗', v: yd.inflow ? drug / yd.inflow * 1e3 : null, unit: 'g/m³', n: 1 },
-            { k: '昨日污泥', v: yd.sludge, unit: 't', n: 0 },
-            { k: '昨日碳源', v: yd.carbon != null ? yd.carbon / 1e3 : null, unit: 't', n: 1 },
-          ]} />
-          <CarbonBrief />
-          <div className="ck-acts" style={{ justifyContent: 'space-between' }}>
-            <span className="ck-note">待办工单 <b className="ck-num" style={{ color: '#e2e8f0' }}>{fmt(dash.pendingWorkOrders, 0)}</b> 件</span>
-            <HudDeepLink inline to="/biz/work/board">去办理</HudDeepLink>
-          </div>
-        </>}
-      </HudPanel>
-    </div>
-    <div className="ck-float" style={{ left: COL_W + 300, right: COL_W + 32, bottom: 0 }}>
-      <HudPanel title="提质增效与今日达标" icon="target" bodyStyle={{ overflow: 'hidden' }}>
-        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : <>
-          <HudKv cols={4} items={[
-            { k: '收集率', v: ext.efficiency?.summary?.collectionRate, unit: '%', n: 1 },
-            { k: 'BOD>100规模', v: ext.efficiency?.summary?.bodAbove100CapPct, unit: '%', n: 1 },
-            { k: '一厂一策', v: ext.efficiency?.summary?.onePlantCount, unit: '座', n: 0 },
-            { k: '外水比例', v: ext.efficiency?.summary?.avgForeignWaterPct, unit: '%', n: 1 },
-            { k: '今日有效率', v: ext.complianceToday?.summary?.validRateToday, unit: '%', n: 1 },
-            { k: '瞬时超限', v: ext.complianceToday?.summary?.instantOverToday, unit: '次', n: 0 },
-            { k: '预警超时', v: ext.alarmSla?.overdueCount, unit: '条', n: 0 },
-            { k: '工单 新/超期/闭环', v: `${fmt(ext.workOrders?.newToday, 0)}/${fmt(ext.workOrders?.overdue, 0)}/${fmt(ext.workOrders?.closed, 0)}` },
-          ]} />
-          <div className="ck-note">口径：{ext.efficiency?.summary?.basis}。预警：{ext.alarmSla?.caliberNote}。工单闭环率 {fmt(ext.workOrders?.closeRate, 1)}%（X32，来源 /cockpit/overview/ext）。混错接线索 {fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</div>
-        </>}
-      </HudPanel>
-    </div>
-    <div className="ck-float ck-legend" style={{ left: COL_W + 32, bottom: 0 }}>
-      <div><i style={{ background: C.ok }} />运行正常</div>
-      <div><i style={{ background: C.warn }} />存在一级未处理预警</div>
-      <div><i style={{ background: C.bad }} />昨日出水超限</div>
-      <div className="mu">圆点大小 = 设计规模 · 点击厂站查看详情</div>
-    </div>
     <WaterChainBar variant="cockpit" />
   </HudStage>
 }

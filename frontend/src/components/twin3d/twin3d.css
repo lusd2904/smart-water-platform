@@ -1,4 +1,4 @@
-.tw3-root { position: relative; width: 100%; height: 100%; min-height: 220px; overflow: hidden; isolation: isolate; color: var(--hud-text, #e0f2fe); background: linear-gradient(180deg, #d9efff 0%, #b9dcf0 46%, #d5e6e8 100%); font: 12px/1.4 Inter, ui-sans-serif, system-ui, sans-serif; }
+.tw3-root { position: relative; width: 100%; height: 100%; min-height: 220px; overflow: hidden; isolation: isolate; color: var(--hud-text, #e0f2fe); background: radial-gradient(ellipse at 50% 44%, #102a49 0%, #091b33 52%, #050f20 100%); font: 12px/1.4 Inter, ui-sans-serif, system-ui, sans-serif; }
 .tw3-root[data-theme="night"] { background: radial-gradient(ellipse at 50% 38%, #0c2137 0%, #071424 56%, #040b16 100%); }
 .tw3-host, .tw3-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; }
 .tw3-label-layer { position: absolute; inset: 0 auto auto 0; z-index: 2; overflow: hidden; pointer-events: none; }

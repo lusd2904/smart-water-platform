@@ -58,32 +58,35 @@ export function createWaterSurface({ width = 20, depth = 12, color = P.clarified
 
 export function createWeatherAtmosphere(scene, { area = [120, 120], height = 42, count = 700, stormIntensity: initialIntensity = 0, weatherTier = 'clear' } = {}) {
   const simple = !!scene.userData?.lowGpu
-  count = simple ? Math.min(count, 72) : count
+  count = simple ? Math.min(192, Math.max(120, count)) : count
   const group = new THREE.Group(); group.name = 'TwinWeatherAtmosphere'; group.userData.materialMutable = true; scene.add(group)
   const previous = { fog: scene.fog, background: scene.background, environmentIntensity: scene.environmentIntensity }
-  const originalBackgroundColor = previous.background?.isColor ? previous.background.clone() : null
-  const fogColor = new THREE.Color(0x26384c), clearSkyColor = new THREE.Color(0x8bb9d8), stormSkyColor = new THREE.Color(0x35485d)
+  let originalBackgroundColor = previous.background?.isColor ? previous.background.clone() : null
+  let appliedBackground = scene.background
+  let appliedFog = scene.fog, appliedEnvironmentIntensity = scene.environmentIntensity
+  const fogColor = new THREE.Color(0x091626), clearSkyColor = new THREE.Color(0x0b1f38), stormSkyColor = new THREE.Color(0x050e1a)
   const fog = new THREE.FogExp2(fogColor, 0.00001)
   const lights = []
-  scene.traverse(object => { if (object.isLight) lights.push({ object, intensity: object.intensity }) })
+  scene.traverse(object => { if (object.isLight) lights.push({ object, intensity: object.intensity, appliedIntensity: object.intensity }) })
   const rainLayers = []
   const createRainLayer = (layerCount, speedScale, lengthScale, opacity) => {
     const geometry = new THREE.BufferGeometry(), positions = new Float32Array(layerCount * 6)
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const material = new THREE.LineBasicMaterial({ color: 0xa8c9df, transparent: true, opacity, depthWrite: false })
+    const material = new THREE.LineBasicMaterial({ color: 0xc8ecff, transparent: true, opacity: simple ? Math.min(0.92, opacity * 1.8) : opacity, depthWrite: false })
     const lines = new THREE.LineSegments(geometry, material); group.add(lines)
     const drops = Array.from({ length: layerCount }, () => ({ x: (Math.random() - 0.5) * area[0], y: Math.random() * height, z: (Math.random() - 0.5) * area[1], speed: (18 + Math.random() * 17) * speedScale, sway: Math.random() * 0.8, length: (0.6 + Math.random() * 0.8) * lengthScale }))
-    rainLayers.push({ geometry, lines, drops, positions, opacity })
+    rainLayers.push({ geometry, lines, drops, positions, opacity: material.opacity })
   }
-  createRainLayer(count, 1, 1, 0.48)
-  if (!simple) { createRainLayer(Math.round(count * 0.52), 0.72, 0.68, 0.22); createRainLayer(Math.round(count * 0.28), 1.22, 1.45, 0.18) }
+  createRainLayer(count, 1, simple ? 1.6 : 1, 0.48)
+  createRainLayer(Math.max(18, Math.round(count * 0.52)), 0.72, simple ? 1.25 : 0.68, simple ? 0.5 : 0.22)
+  createRainLayer(Math.max(12, Math.round(count * 0.28)), 1.22, simple ? 1.8 : 1.45, simple ? 0.42 : 0.18)
   const clouds = []
-  if (!simple) {
-    for (let i = 0; i < 7; i++) {
-      const geometry = new THREE.SphereGeometry(1, 12, 8)
-      const material = new THREE.MeshBasicMaterial({ color: 0x526477, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
+  {
+    for (let i = 0; i < (simple ? 3 : 7); i++) {
+      const geometry = new THREE.SphereGeometry(1, simple ? 7 : 12, simple ? 5 : 8)
+      const material = new THREE.MeshBasicMaterial({ color: 0x2c3e52, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
       const cloud = new THREE.Mesh(geometry, material)
-      cloud.position.set((i - 3) * area[0] * 0.24, height * (0.72 + (i % 3) * 0.045), (i % 2 ? 1 : -1) * area[1] * 0.22)
+      cloud.position.set((i - (simple ? 1 : 3)) * area[0] * 0.24, height * (0.72 + (i % 3) * 0.045), (i % 2 ? 1 : -1) * area[1] * 0.22)
       cloud.scale.set(area[0] * (0.16 + (i % 3) * 0.035), height * 0.055, area[1] * (0.13 + (i % 2) * 0.04))
       cloud.userData.drift = 0.12 + (i % 3) * 0.035
       cloud.userData.baseScaleY = cloud.scale.y
@@ -102,26 +105,34 @@ export function createWeatherAtmosphere(scene, { area = [120, 120], height = 42,
   let intensity = 0, elapsed = 0, lightningAt = 4 + Math.random() * 9, lightning = 0, disposed = false
   function update(t, dt, stormIntensity = initialIntensity) {
     if (disposed) return
+    if (scene.background !== appliedBackground) {
+      previous.background = scene.background
+      originalBackgroundColor = scene.background?.isColor ? scene.background.clone() : null
+    }
+    if (scene.fog !== appliedFog) previous.fog = scene.fog
+    if (scene.environmentIntensity !== appliedEnvironmentIntensity) previous.environmentIntensity = scene.environmentIntensity
+    for (const entry of lights) if (entry.object.intensity !== entry.appliedIntensity) entry.intensity = entry.object.intensity
     const target = THREE.MathUtils.clamp(stormIntensity, 0, 1), delta = Math.max(0, Math.min(dt || 0, 0.1))
-    intensity += (target - intensity) * Math.min(1, delta * 2.4)
+    intensity += (target - intensity) * Math.min(1, delta * 8 + (target > 0 && intensity === 0 ? 0.55 : 0))
     if (intensity < 0.002) intensity = 0
     elapsed += delta
     group.visible = intensity > 0
-    const darkness = intensity * 0.3
-    if (!simple) {
+    const darkness = intensity * 0.58
+    {
       scene.fog = intensity ? fog : previous.fog
       fog.color.copy(clearSkyColor.clone().lerp(fogColor, intensity))
       fog.density = 0.00008 + intensity * 0.0022
       if (intensity) {
-        if (originalBackgroundColor) scene.background = originalBackgroundColor.clone().lerp(stormSkyColor, intensity * 0.72)
-        else if (previous.background == null) scene.background = clearSkyColor.clone().lerp(stormSkyColor, intensity * 0.72)
+        scene.background = (originalBackgroundColor || clearSkyColor).clone().lerp(stormSkyColor, intensity * 0.9)
         scene.environmentIntensity = (previous.environmentIntensity ?? 1) * (1 - darkness)
       } else { scene.background = previous.background; scene.environmentIntensity = previous.environmentIntensity }
+      appliedBackground = scene.background
+      appliedFog = scene.fog; appliedEnvironmentIntensity = scene.environmentIntensity
       const derivedTier = intensity >= 0.84 ? 'extreme' : intensity >= 0.65 ? 'storm' : intensity >= 0.44 ? 'heavy' : intensity >= 0.23 ? 'moderate' : intensity >= 0.06 ? 'light' : 'clear'
       const tier = weatherTier === 'clear' ? derivedTier : weatherTier
       const tierBoost = tier === 'extreme' ? 1 : tier === 'storm' ? 0.88 : tier === 'heavy' ? 0.76 : tier === 'moderate' ? 0.62 : tier === 'light' ? 0.46 : 0.3
-      clouds.forEach((cloud, i) => { cloud.position.x += delta * cloud.userData.drift * (i % 2 ? 1 : -1); if (cloud.position.x > area[0] * 0.7) cloud.position.x = -area[0] * 0.7; if (cloud.position.x < -area[0] * 0.7) cloud.position.x = area[0] * 0.7; cloud.scale.y = cloud.userData.baseScaleY * (0.25 + intensity * 1.2); cloud.material.opacity = intensity * (0.12 + 0.5 * tierBoost) * (0.82 + (i % 3) * 0.08); cloud.material.color.copy(new THREE.Color(0x91a3b1).lerp(new THREE.Color(0x283747), intensity)) })
-      for (const entry of lights) entry.object.intensity = entry.intensity * (1 - darkness) + (lightning > 0 ? entry.intensity * lightning * 0.8 : 0)
+      clouds.forEach((cloud, i) => { cloud.position.x += delta * cloud.userData.drift * (i % 2 ? 1 : -1); if (cloud.position.x > area[0] * 0.7) cloud.position.x = -area[0] * 0.7; if (cloud.position.x < -area[0] * 0.7) cloud.position.x = area[0] * 0.7; cloud.scale.y = cloud.userData.baseScaleY * (0.25 + intensity * 1.2); cloud.material.opacity = intensity * (0.12 + 0.5 * tierBoost) * (0.82 + (i % 3) * 0.08); cloud.material.color.set(0x2c3e52) })
+      for (const entry of lights) { entry.object.intensity = entry.intensity * (1 - darkness) + (lightning > 0 ? entry.intensity * lightning * 0.8 : 0); entry.appliedIntensity = entry.object.intensity }
       lightning = Math.max(0, lightning - delta * 2.3)
       if (intensity >= 0.75 && elapsed >= lightningAt) { lightning = 0.8 + Math.random() * 0.5; lightningAt = elapsed + 7 + Math.random() * 15 }
     }
@@ -133,7 +144,7 @@ export function createWeatherAtmosphere(scene, { area = [120, 120], height = 42,
         if (drop.y < 0) { drop.y = height * (0.55 + Math.random() * 0.45); drop.x = (Math.random() - 0.5) * area[0]; drop.z = (Math.random() - 0.5) * area[1] }
         const j = i * 6; layer.positions[j] = drop.x - slant * drop.length; layer.positions[j + 1] = Math.min(height, drop.y + drop.length * (0.8 + intensity * 1.6)); layer.positions[j + 2] = drop.z; layer.positions[j + 3] = drop.x; layer.positions[j + 4] = drop.y; layer.positions[j + 5] = drop.z
       })
-      layer.geometry.attributes.position.needsUpdate = true; layer.lines.visible = true; layer.lines.material.opacity = layer.opacity * (0.3 + intensity)
+      layer.geometry.attributes.position.needsUpdate = true; layer.lines.visible = true; layer.lines.material.opacity = Math.min(1, layer.opacity * (0.3 + intensity))
     })
     ripples.forEach(ripple => { ripple.phase = (ripple.phase + delta * ripple.speed * (0.4 + intensity)) % 1; ripple.rings.forEach((ring, layer) => { ring.position.x = ripple.x; ring.position.z = ripple.z; const p = (ripple.phase + layer / 3) % 1; ring.scale.setScalar(0.45 + p * (2.5 + intensity)); ring.material.opacity = intensity * (1 - p) * 0.5 }) })
   }

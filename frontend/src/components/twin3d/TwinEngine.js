@@ -18,7 +18,7 @@ export class TwinEngine {
     this._initDebugTimings()
     this._recordTiming('fix13h-engine-create-start')
     this.disposed = false; this.t = 0; this.tick = null; this.activeUntil = 0; this.animations = []; this.views = {}; this.roofCut = false; this.shellAlpha = 1; this.labelsOn = true; this._clipValues = { x: null, y: null }; this.qualityMode = 'balanced'; this._progressiveLoaders = new Set(); this._pauseReasons = new Set(); this._paused = false; this._frame = null
-    const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: !this.options.background, powerPreference: 'high-performance' })
+    const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: this.options.background == null, powerPreference: 'high-performance' })
     try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; this.lowGpu = /swiftshader|llvmpipe|software/i.test(name) } catch { this.lowGpu = false }
     if (this._debugTimings) this._debugTimings.lowGpu = this.lowGpu
     if (this.lowGpu) {
@@ -31,6 +31,7 @@ export class TwinEngine {
     this._devicePixelRatio = window.devicePixelRatio || 1; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = LOOK.exposure
     renderer.shadowMap.enabled = !this.lowGpu; renderer.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.localClippingEnabled = !!this.options.clipping
     if (this.options.background != null) renderer.setClearColor(this.options.background, 1)
+    else renderer.setClearColor(0x0b1f38, 0)
     renderer.domElement.className = 'tw3-canvas'; this.scene = new THREE.Scene(); this.scene.background = this.options.background == null ? null : new THREE.Color(this.options.background)
     this.camera = new THREE.PerspectiveCamera(this.options.fov, 1, this.options.near, this.options.far); this.root = new THREE.Group(); this.root.name = 'TwinEngineRoot'; this.scene.add(this.root); this.scene.userData.lowGpu = this.lowGpu
     this.clipPlaneY = new THREE.Plane(new THREE.Vector3(0, -1, 0), 9999); this.clipPlaneX = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 9999)
@@ -74,6 +75,10 @@ export class TwinEngine {
     this.hemi.intensity = this._originalLighting.hemi * (day ? 1.22 : 0.72)
     this.sun.intensity = this._originalLighting.sun * (day ? 1.3 : 0.78)
     this.fill.intensity = this._originalLighting.fill * (day ? 1.08 : 0.72)
+    this.hemi.color.set(day ? P.hemiSky : 0x507397)
+    this.hemi.groundColor.set(day ? P.hemiGround : 0x080e19)
+    this.sun.color.set(day ? P.sun : 0x91baff)
+    this.fill.color.set(day ? P.fill : 0x507bb2)
     this.refreshShadow?.(); this.markActive?.()
   }
   setThemeMode(mode) {

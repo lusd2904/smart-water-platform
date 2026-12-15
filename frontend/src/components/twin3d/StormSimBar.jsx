@@ -62,7 +62,7 @@ export function StormSimBar({ scope = 'flood', compact = false, className = '' }
   const metrics = scopeMetrics[scope] || scopeMetrics.flood
   const barClass = 'storm-sim-bar' + (compact ? ' is-compact' : '') + (className ? ' ' + className : '')
   return (
-    <section className={barClass} aria-label="本地暴雨一体化推演控制" data-weather-tier={hydraulics.weatherTier}>
+    <section className={barClass} aria-label="本地暴雨一体化推演控制" data-weather-tier={hydraulics.weatherTier} title="本地暴雨一体化推演（非现场远控）">
       <div className="storm-sim-main">
         <div className="storm-sim-title"><span className="storm-sim-live" aria-hidden="true" /><span>暴雨情景</span></div>
         <div className="storm-sim-presets" role="group" aria-label="暴雨情景预设">

@@ -6,13 +6,9 @@ const normalize = (mode) => mode === 'night' ? 'night' : 'day'
 export function readThemeMode() { try { return normalize(globalThis.sessionStorage?.getItem(THEME_STORAGE_KEY) || 'day') } catch { return 'day' } }
 export function createDaylightBackdrop(scene, opts = {}) {
   const mode = normalize(opts.mode || readThemeMode())
-  scene.background = new THREE.Color(mode === 'night' ? '#040b16' : (opts.background || '#c9d9e7'))
+  scene.background = new THREE.Color(mode === 'night' ? '#040b16' : (opts.background ?? '#0b1f38'))
   const old = scene.getObjectByName('realistic-daylight-haze')
   if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose() }
-  if (mode === 'day' && opts.ground !== false) {
-    const haze = new THREE.Mesh(new THREE.SphereGeometry(900, 12, 8), new THREE.MeshBasicMaterial({ color: 0xe7eef1, side: THREE.BackSide, fog: false }))
-    haze.name = 'realistic-daylight-haze'; haze.userData.realisticEnvironment = true; scene.add(haze)
-  }
   return scene.background
 }
 export function applyThemeLighting(engineOrCtx, mode = 'day') {

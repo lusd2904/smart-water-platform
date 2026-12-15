@@ -44,7 +44,7 @@ export class TwinWorld {
     this.weatherState = { rainMmH: 0, durationH: 0, hydraulics: null }
     this.stormIntensity = 0
     this.applyTheme(this.theme, false)
-    this._onTheme = event => this.setTheme(event.detail?.theme || event.detail || this.readTheme(), false)
+    this._onTheme = event => this.setTheme(event.detail?.theme || event.detail?.mode || event.detail || this.readTheme(), false)
     window.addEventListener('sw:twin3d-theme', this._onTheme)
     this._tourHost = { goTourStep: step => this.goTourStep(step), clearTourHighlight: () => this.clearTourHighlight() }
     this._onTour = event => event.detail?.clear ? this._tourHost.clearTourHighlight() : this._tourHost.goTourStep(event.detail?.step ?? event.detail)
@@ -59,7 +59,7 @@ export class TwinWorld {
   makeDaySky() {
     const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 256
     const ctx = canvas.getContext('2d'), gradient = ctx.createLinearGradient(0, 0, 0, 256)
-    gradient.addColorStop(0, '#8fd5ff'); gradient.addColorStop(0.46, '#c9edff'); gradient.addColorStop(1, '#f2f8fa')
+    gradient.addColorStop(0, '#051122'); gradient.addColorStop(0.46, '#0f2c52'); gradient.addColorStop(1, '#081a32')
     ctx.fillStyle = gradient; ctx.fillRect(0, 0, canvas.width, canvas.height)
     const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; return texture
   }
@@ -73,7 +73,7 @@ export class TwinWorld {
   applyTheme(theme, refresh = true) {
     if (!this.scene || !this.sun) return
     const night = theme === 'night'
-    this.scene.background = night ? new THREE.Color(0x06152b) : this.skyTex
+    this.scene.background = night ? new THREE.Color(0x040b16) : this.skyTex
     this.scene.environmentIntensity = night ? LOOK.envIntensity * 0.56 : LOOK.envIntensity
     this.scene.traverse(object => {
       if (object.isHemisphereLight) object.intensity = night ? LOOK.hemi * 0.58 : LOOK.hemi
@@ -81,7 +81,7 @@ export class TwinWorld {
     })
     this.sun.color.set(night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = night ? LOOK.sun * 0.42 : LOOK.sun
     this.sun.castShadow = !night; this.renderer.shadowMap.enabled = !night || !this.lowGpu
-    this.scene.fog = this.L ? new THREE.Fog(night ? 0x0a1c34 : P.fog, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : this.scene.fog
+    this.scene.fog = this.L ? new THREE.Fog(night ? 0x040b16 : 0x0b1f38, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : this.scene.fog
     try { applyWwtpTheme(night ? 'night' : 'day') } catch { /* optional site theme hook */ }
     if (refresh) { this.renderer.shadowMap.needsUpdate = true; this.markActive?.() }
   }
@@ -293,7 +293,7 @@ export class TwinWorld {
     s.shadow.camera.updateProjectionMatrix()
     this.center = new THREE.Vector3(cx, 0, cz); this.radius = R
     // 轻量线性雾：远处构筑物向 HUD 底色收敛，与地台渐隐一起消除硬边
-    this.scene.fog = new THREE.Fog(P.fog, R * LOOK.fogNear, R * LOOK.fogFar)
+    this.scene.fog = new THREE.Fog(0x0b1f38, R * LOOK.fogNear, R * LOOK.fogFar)
   }
 
   // ---------- 视角 ----------

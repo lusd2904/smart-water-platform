@@ -1,4 +1,4 @@
-.city3d-stage{position:relative;width:100%;height:100%;min-height:400px;isolation:isolate;color:var(--hud-t1,#e0f2fe);background:#040b16;overflow:hidden}
+.city3d-stage{position:relative;width:100%;height:100%;min-height:400px;isolation:isolate;color:var(--hud-t1,#e0f2fe);background:radial-gradient(ellipse at 50% 45%,#102a49 0%,#081a31 55%,#040d1b 100%);overflow:hidden}
 .city3d-stage .city3d-canvas{width:100%;height:100%;min-height:400px}
 .city3d-caption{position:absolute;left:22px;top:68px;z-index:3;display:flex;flex-direction:column;gap:5px;max-width:240px;padding:4px 0 4px 13px;border-left:2px solid rgba(56,189,248,.6);pointer-events:none;text-shadow:0 2px 12px #040b16}
 .city3d-caption>span{font:9px/1.5 var(--font-num,ui-monospace,monospace);letter-spacing:1.7px;color:#6194ba}
@@ -6,7 +6,7 @@
 .city3d-caption>small{font-size:11px;letter-spacing:2px;color:#87b7d5}
 .city3d-compass{position:absolute;right:25px;top:79px;z-index:3;display:flex;flex-direction:column;align-items:center;gap:3px;color:#86d7f4;font:12px/1.3 var(--font-num,ui-monospace,monospace);pointer-events:none}
 .city3d-compass i{font-size:22px;font-style:normal;line-height:1;filter:drop-shadow(0 0 8px rgba(56,189,248,.4))}
-.city3d-note{position:absolute;left:18px;bottom:56px;z-index:3;max-width:370px;font-size:10px;line-height:1.7;letter-spacing:.3px;color:#6b9ab9;pointer-events:none;text-shadow:0 1px 5px #040b16}
+.city3d-note{position:absolute;left:18px;bottom:88px;z-index:3;max-width:370px;font-size:10px;line-height:1.7;letter-spacing:.3px;color:#6b9ab9;pointer-events:none;text-shadow:0 1px 5px #040b16}
 .city3d-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .city3d-tools button{font:inherit;font-size:11px;white-space:nowrap;padding:4px 8px;color:#82a9c6;border:1px solid rgba(125,211,252,.2);border-radius:4px;background:rgba(5,24,43,.72);cursor:pointer}
 .city3d-tools button.on{color:#d8f4ff;border-color:rgba(125,211,252,.55);background:rgba(20,82,116,.4)}
@@ -18,7 +18,7 @@
 .city3d-key.plant{border:1px solid #7dd3fc;background:rgba(56,189,248,.22);box-shadow:0 0 6px rgba(56,189,248,.4)}
 .city3d-key.event{width:6px;height:12px;border-radius:1px;background:linear-gradient(0deg,#f87171,rgba(248,113,113,.15))}
 .city3d-key.heat{width:30px;height:5px;background:linear-gradient(90deg,#34d399,#fbbf24,#fb923c,#f87171)}
-.city3d-selection{position:absolute;right:20px;bottom:72px;z-index:6;width:252px;max-width:calc(100% - 40px);box-sizing:border-box;padding:15px 16px 12px;border:1px solid rgba(125,211,252,.4);border-radius:7px;background:linear-gradient(140deg,rgba(13,38,62,.97),rgba(4,18,34,.96));box-shadow:0 8px 32px rgba(0,0,0,.32),inset 0 1px rgba(125,211,252,.08);backdrop-filter:blur(10px);pointer-events:auto}
+.city3d-selection{position:absolute;right:20px;bottom:148px;z-index:6;width:252px;max-width:calc(100% - 40px);box-sizing:border-box;padding:15px 16px 12px;border:1px solid rgba(125,211,252,.4);border-radius:7px;background:linear-gradient(140deg,rgba(13,38,62,.97),rgba(4,18,34,.96));box-shadow:0 8px 32px rgba(0,0,0,.32),inset 0 1px rgba(125,211,252,.08);backdrop-filter:blur(10px);pointer-events:auto}
 .city3d-selection-tag{display:block;color:#6bb5d7;font-size:10px;letter-spacing:2px;margin-bottom:6px}
 .city3d-selection>strong{display:block;font-size:17px;font-weight:500;line-height:1.5;color:#effaff;overflow-wrap:anywhere}
 .city3d-selection>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:12px 0;padding-top:10px;border-top:1px solid rgba(125,211,252,.12)}
@@ -30,6 +30,10 @@
 .city3d-enter:disabled{opacity:.45;cursor:default}
 .city3d-empty{position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);z-index:4;padding:14px 24px;border:1px solid rgba(125,211,252,.15);border-radius:6px;background:rgba(4,18,34,.76);font-size:14px;line-height:1.6;text-align:center;pointer-events:none;max-width:calc(100% - 40px);box-sizing:border-box;white-space:nowrap}
 .city3d-empty>span{display:block;margin-top:5px;font-size:11px;color:#82a9c6}
+.city3d-storm-dock{position:absolute;left:0;right:0;bottom:0;height:0;z-index:12;pointer-events:none}
+.city3d-storm-dock .storm-sim-bar.is-compact{bottom:12px;min-height:56px;max-height:68px;pointer-events:auto}
+.city3d-stage .tw3-hover{top:auto;left:auto;right:14px;bottom:92px;max-width:min(300px,40%);z-index:5}
+.city3d-stage .tw3-legend{bottom:132px}
 .city3d-replay{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:12px;max-width:calc(100% - 32px);box-sizing:border-box;padding:7px 12px;border:1px solid rgba(251,191,36,.3);border-radius:4px;background:rgba(11,27,43,.88);font-size:11px;line-height:1.4;color:#fbd889;white-space:nowrap;pointer-events:none}
 .city3d-replay i{flex:none;width:6px;height:6px;border-radius:50%;background:#fbbf24;box-shadow:0 0 8px rgba(251,191,36,.55)}
 .city3d-replay>span{color:#a3bdcf}
@@ -43,21 +47,7 @@
 .city3d-event-label .t3-label-box{border-color:rgba(248,113,113,.45);background:rgba(42,20,35,.85);color:#f5c0c8;font-size:10px}
 @media(max-width:1000px){.city3d-caption{left:15px;top:92px}.city3d-caption>span{display:none}.city3d-caption>b{font-size:16px}.city3d-compass{top:99px;right:17px}.city3d-note{max-width:270px;font-size:9px}.city3d-selection{right:14px;width:226px}.city3d-replay{left:16px;transform:none;bottom:113px;gap:8px}}
 @media(max-width:640px){.city3d-stage,.city3d-stage .city3d-canvas{min-height:460px}.city3d-caption{top:123px;gap:1px}.city3d-caption>small{font-size:9px}.city3d-compass{top:130px}.city3d-selection{bottom:70px;width:194px;padding:11px}.city3d-selection>strong{font-size:14px}.city3d-selection b{font-size:18px}.city3d-note{bottom:52px;max-width:calc(100% - 32px);font-size:8px}.city3d-replay{top:186px;bottom:auto;left:15px;gap:7px;font-size:10px;padding:5px 8px}.city3d-legend{gap:8px;font-size:10px}.city3d-empty{font-size:12px;padding:12px}.city3d-empty>span{font-size:10px;white-space:normal}}
-.city3d-stage{background:#dcecef;color:#18384a}
-.city3d-stage[data-theme="night"]{background:#071728;color:#d7edf5}
+.city3d-stage{background:radial-gradient(ellipse at 50% 45%,#102a49 0%,#081a31 55%,#040d1b 100%);color:#e0f2fe}
+.city3d-stage[data-theme="night"]{background:radial-gradient(ellipse at 50% 38%,#0c2137 0%,#071424 56%,#040b16 100%);color:#d7edf5}
 .city3d-tools{gap:4px}
-.city3d-tools .city3d-rain-tiers{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid rgba(43,113,139,.25);border-radius:5px;background:rgba(220,239,241,.78)}
-.city3d-tools .city3d-rain-tiers button{padding:3px 6px;font-size:10px;color:#38677a;border-color:transparent;background:transparent}
-.city3d-tools .city3d-rain-tiers button.on{color:#fff;border-color:#3186a5;background:#277d9a}
-.city3d-tools .city3d-theme-toggle{color:#27647c;border-color:rgba(43,113,139,.32);background:rgba(232,245,245,.92)}
-.city3d-stage[data-theme="night"] .city3d-tools .city3d-rain-tiers{border-color:rgba(125,211,252,.24);background:rgba(5,24,43,.84)}
-.city3d-stage[data-theme="night"] .city3d-tools .city3d-rain-tiers button{color:#82a9c6}
-.city3d-stage[data-theme="night"] .city3d-tools .city3d-rain-tiers button.on{color:#fff;border-color:#38bdf8;background:rgba(20,82,116,.7)}
-.city3d-stage[data-theme="night"] .city3d-tools .city3d-theme-toggle{color:#d8f4ff;border-color:rgba(125,211,252,.3);background:rgba(5,24,43,.84)}
-.city3d-stage[data-theme="day"] .city3d-caption{border-color:rgba(28,116,145,.58);text-shadow:0 1px 8px rgba(231,246,244,.82)}
-.city3d-stage[data-theme="day"] .city3d-caption>span{color:#477487}
-.city3d-stage[data-theme="day"] .city3d-caption>b{color:#163c4e}
-.city3d-stage[data-theme="day"] .city3d-caption>small,.city3d-stage[data-theme="day"] .city3d-note{color:#416879;text-shadow:0 1px 5px rgba(235,246,241,.9)}
-.city3d-stage[data-theme="day"] .city3d-compass{color:#24738e}
-.city3d-zone-warning-label .t3-label-box{padding:4px 8px;border:1px solid rgba(239,91,62,.72);border-radius:4px;background:rgba(255,246,229,.94);box-shadow:0 2px 12px rgba(152,68,40,.24);color:#a7382e;font-size:11px;font-weight:600}
-@media(max-width:1000px){.city3d-tools .city3d-rain-tiers button{padding:3px 4px;font-size:9px}}
+@media(max-width:1000px){.city3d-storm-dock .storm-sim-bar.is-compact{bottom:10px}.city3d-stage .tw3-hover{right:10px;bottom:86px;max-width:42%}}
