@@ -5,15 +5,20 @@ import { useApi } from '../../api'
 import { ruralApi } from './api'
 
 const pad = n => String(n).padStart(2, '0')
-const fmtTs = t => { if (!t) return '--'; const d = new Date(t); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
+const fmtTs = t => { if (t == null) return '缺测'; const d = new Date(t); return Number.isNaN(d.getTime()) ? '缺测' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 
 const qualityLabel = { good: '正常', stale: '已过期', missing: '缺测' }
 function RuralMeta({ meta }) {
-  const quality = meta?.quality || 'missing'
-  const source = meta?.source || '来源未知'
-  const timestamp = meta?.timestamp ? fmtTs(meta.timestamp) : '--'
+  const missing = !meta || meta.source == null || meta.source === 'missing' || meta.quality === 'missing'
+  const quality = missing ? 'missing' : (meta.quality || 'missing')
+  const labels = { measured: '实测', mqtt: '实测', estimated: '估算', simulated: '估算', seed: '种子', ext_seed: '种子', demo_feed: '种子', missing: '缺测' }
+  const source = missing ? '缺测' : (labels[meta.source] || '缺测')
+  const asOf = meta?.asOf ?? meta?.timestamp
+  const timestamp = missing ? '缺测' : fmtTs(asOf)
+  const demo = !missing && meta?.isDemo === true
   const label = qualityLabel[quality] || '质量未知'
-  return <span className={'rr-meta ' + quality} title={'来源：' + source + ' · 质量：' + label + ' · 时间：' + timestamp}>{source} · {label} · {timestamp}</span>
+  const text = [source, demo ? '演示' : '', quality === 'stale' ? label : '', 'asOf ' + timestamp].filter(Boolean).join(' · ')
+  return <span className={'rr-meta ' + quality} title={text}>{text}</span>
 }
 
 function parseBBox(s) {
@@ -84,7 +89,8 @@ export default function RuralVideoPopup({ stationId, onClose }) {
   }, [sim, stationId])
 
   if (!stationId) return null
-  const pendingBoxes = online ? events.filter(e => e.status === 'pending' && e.quality === 'good').map(e => ({ e, b: parseBBox(e.bbox) })).filter(x => x.b) : []
+  const eventMeasured = e => e?.source === 'measured' && e?.isDemo !== true && e?.quality === 'good'
+  const pendingBoxes = online ? events.filter(e => eventMeasured(e) && e.status === 'pending').map(e => ({ e, b: parseBBox(e.bbox) })).filter(x => x.b) : []
 
   return <div className="rr-vpop">
     <div className="rr-vpop-hd">
@@ -92,7 +98,7 @@ export default function RuralVideoPopup({ stationId, onClose }) {
       <b>{st ? `${st.name} · 关键站视频` : '加载视频通道…'}</b>
       {cam && <span className="num t-muted">{cam.code}</span>}
       {cam && <HudTag c={online ? 'green' : 'red'}>{online ? '在线' : '离线'}</HudTag>}
-      <HudTag c="orange">演示数据</HudTag>
+      {res.data?.dataMeta?.isDemo === true && <HudTag c="orange">演示数据</HudTag>}
       <span className="rr-x" onClick={onClose} title="关闭（Esc）"><Icon n="x" s={16} /></span>
     </div>
     <div className="rr-vpop-meta">视频通道 <RuralMeta meta={res.data?.dataMeta} /> · 演示画面与事件不代表现场实测</div>
@@ -118,12 +124,12 @@ export default function RuralVideoPopup({ stationId, onClose }) {
     <div className="rr-vpop-ev">
       <div style={{ fontSize: 12, color: 'var(--hud-t2)', fontWeight: 600 }}>最近 10 条视频识别事件（满溢 / 运维离岗 / 闯入） · <RuralMeta meta={res.data?.eventMeta} /></div>
       {!events.length ? <div className="rr-hint">{res.data?.eventMeta?.quality === 'missing' ? '事件记录缺测' : res.data?.eventMeta?.quality === 'stale' ? '事件记录已过期' : '暂无异常识别事件'}</div> : events.map(ev => <div key={ev.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-        <HudTag c={ev.status === 'pending' ? 'orange' : 'gray'}>{ev.kind}</HudTag>
+        <HudTag c={eventMeasured(ev) ? (ev.status === 'pending' ? 'orange' : 'gray') : 'gray'}>{eventMeasured(ev) ? ev.kind : ev.isDemo === true ? '演示事件 · ' + ev.kind : '事件缺测'}</HudTag>
         <RuralMeta meta={ev} />
         <span className="num t-muted">置信度 {(ev.confidence * 100).toFixed(0)}%</span>
         <span className="rr-sp" />
         <span className="num t-muted">{fmtTs(ev.occurredAt)}</span>
-        <HudTag c={ev.status === 'pending' ? 'red' : 'green'}>{ev.status === 'pending' ? '待处置' : '已确认'}</HudTag>
+        <HudTag c={eventMeasured(ev) ? (ev.status === 'pending' ? 'red' : 'green') : 'gray'}>{eventMeasured(ev) ? (ev.status === 'pending' ? '待处置' : '已确认') : ev.isDemo === true ? '演示' : '缺测'}</HudTag>
       </div>)}
     </div>
 

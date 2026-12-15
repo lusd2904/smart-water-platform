@@ -24,27 +24,72 @@ const DEV_TAG = { running: ['green', '运行'], stopped: ['gray', '停机'], sta
 const rTag = s => <HudTag c={{ running: 'green', offline: 'yellow', fault: 'red' }[s] || 'gray'}>{STATUS_NAME[s] || s}</HudTag>
 const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c={c}>{t}</HudTag> }
 const pad2 = n => String(n).padStart(2, '0')
-const dateLabel = t => t ? new Date(t).toLocaleDateString('zh-CN') : '--'
-const QUALITY_LABEL = { good: '正常', stale: '已过期', missing: '缺测' }
-const metaTime = value => {
-  if (!value) return '--'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '--' : date.toLocaleString('zh-CN', { hour12: false })
+const dateLabel = t => {
+  if (t == null) return '缺测'
+  const date = new Date(t)
+  return Number.isNaN(date.getTime()) ? '缺测' : date.toLocaleDateString('zh-CN')
 }
-const metricValue = (value, meta) => meta?.quality === 'missing' ? null : value
+const QUALITY_LABEL = { good: '正常', stale: '已过期', missing: '缺测' }
+const SOURCE_LABEL = { measured: '实测', mqtt: '实测', estimated: '估算', simulated: '估算', seed: '种子', demo_feed: '种子', ext_seed: '种子', missing: '缺测', '推算': '估算' }
+const metaTime = value => {
+  if (value == null) return '缺测'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '缺测' : date.toLocaleString('zh-CN', { hour12: false })
+}
+const isMissingMetric = (value, meta) => value == null || meta?.source == null || meta?.source === 'missing' || meta?.quality === 'missing'
+const metricValue = (value, meta) => {
+  const qualityValue = meta?.quality === 'missing' ? null : value
+  return isMissingMetric(qualityValue, meta) ? null : qualityValue
+}
+const metricText = (value, meta, digits = 1, unit = '') => isMissingMetric(value, meta) ? '缺测' : `${fmt(value, digits)}${unit}`
+const sourceText = source => SOURCE_LABEL[source] || '缺测'
+const measuredFreshPoint = point => point?.measured === true && point?.isDemo !== true && point?.source != null && point.source !== 'missing' && point?.quality === 'good' && typeof point?.value === 'number' && Number.isFinite(point.value)
+const stationHeartbeat = row => row?.iotLatest?.heartbeat
+const stationEnergy = row => row?.iotLatest?.energy
+const measuredCompliance = row => row?.compSource === 'measured' && (row?.compStatus === 'pass' || row?.compStatus === 'fail')
 
 function RuralMeta({ meta, compact = false }) {
-  const quality = meta?.quality || 'missing'
+  const missing = !meta || meta?.source == null || meta?.source === 'missing' || meta?.quality === 'missing'
+  const quality = missing ? 'missing' : (meta?.quality || 'missing')
   const label = QUALITY_LABEL[quality] || '质量未知'
-  const source = meta?.source || '来源未知'
-  const timestamp = metaTime(meta?.timestamp)
-  return <span className={'rr-meta ' + quality} title={'来源：' + source + ' · 质量：' + label + ' · 时间：' + timestamp}>
-    {compact ? label : source + ' · ' + label + ' · ' + timestamp}
+  const source = missing ? '缺测' : sourceText(meta?.source)
+  const asOfValue = meta?.asOf ?? meta?.timestamp
+  const timestamp = missing ? '缺测' : metaTime(asOfValue)
+  const demo = !missing && meta?.isDemo === true
+  const text = [source, demo ? '演示' : '', quality === 'stale' ? label : '', `asOf ${timestamp}`].filter(Boolean).join(' · ')
+  return <span className={'rr-meta ' + quality + (compact ? ' compact' : '')} title={text}>
+    {text}
   </span>
 }
 function RuralMetric({ row, field, unit = '' }) {
-  const meta = row.metricMeta?.[field] || (field === 'runRate' ? row.runMeta : field === 'avgFixH' ? row.fixMeta : row)
-  return <span className="rr-metric"><span className="num">{fmt(metricValue(row[field], meta), 1)}{unit}</span><RuralMeta meta={meta} compact /></span>
+  const meta = row.metricMeta?.[field] || (field === 'runRate' ? row.runMeta : field === 'avgFixH' ? row.fixMeta : field === 'passRate' ? row.passMeta : row)
+  const missing = isMissingMetric(row[field], meta)
+  return <span className="rr-metric"><span className="num">{metricText(row[field], meta, 1, missing ? '' : unit)}</span><RuralMeta meta={meta} compact /></span>
+}
+function RuralPassMetric({ row }) {
+  const meta = row.metricMeta?.passRate || row.passMeta || row
+  const rateMissing = isMissingMetric(row.passRate, meta)
+  const numerator = rateMissing || row.compliant == null ? '缺测' : fmt(row.compliant, 0)
+  const denominator = row.testedCount == null ? '缺测' : fmt(row.testedCount, 0)
+  const untested = row.untestedCount == null ? '缺测' : fmt(row.untestedCount, 0)
+  return <span className="rr-metric rr-pass-metric">
+    <span className="num">{rateMissing ? '缺测' : `${fmt(row.passRate, 1)}%`}</span>
+    <small>{numerator}/{denominator} 站</small>
+    <small>未测 {untested} 站</small>
+    <RuralMeta meta={meta} compact />
+  </span>
+}
+function RuralVendorPassMetric({ row }) {
+  const meta = row.metricMeta?.passRate || row
+  const rateMissing = isMissingMetric(row.passRate, meta)
+  const tested = row.testedStations == null ? '缺测' : fmt(row.testedStations, 0)
+  const untested = row.untestedCount == null ? '缺测' : fmt(row.untestedCount, 0)
+  return <span className="rr-metric rr-pass-metric">
+    <span className="num">{rateMissing ? '缺测' : `${fmt(row.passRate, 1)}%`}</span>
+    <small>分子 缺测 / 分母 {tested} 站</small>
+    <small>未测 {untested} 站</small>
+    <RuralMeta meta={meta} compact />
+  </span>
 }
 const tsHH = t => { const d = new Date(t); return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00` }
 
@@ -55,25 +100,26 @@ const pieOpt = data => ({
 })
 
 function pointColor(p, mode) {
-  if (mode !== 'status' && p.quality !== 'good') return '#8b9db2'
   if (mode === 'offline') {
+    if (!p.heartbeatMeasured || !Number.isFinite(p.offlineH)) return '#8b9db2'
     if (p.offlineH > 24) return '#f87171'
     if (p.offlineH > 6) return '#fb923c'
     if (p.offlineH > 0) return '#fbbf24'
     return '#2ee6a6'
   }
   if (mode === 'power') {
-    if (p.powerAnom) return '#e879f9'
+    if (!p.energyMeasured || !Number.isFinite(p.dailyKwh)) return '#8b9db2'
     if (p.dailyKwh <= 0) return '#fbbf24'
     return '#2ee6a6'
   }
-  return STATUS_COLOR[p.st] || '#8aa'
+  if (!p.heartbeatMeasured) return '#8b9db2'
+  return p.st === 'offline' ? STATUS_COLOR.offline : STATUS_COLOR.running
 }
 
 function pointRadius(p, mode) {
-  if (mode === 'offline') return p.offlineH > 24 ? 6.5 : p.offlineH > 0 ? 5 : 3.4
-  if (mode === 'power') return p.powerAnom ? 6.8 : 3.5
-  return p.st === 'running' ? 3.5 : 5.5
+  if (mode === 'offline') return !p.heartbeatMeasured || !Number.isFinite(p.offlineH) ? 3.4 : p.offlineH > 24 ? 6.5 : p.offlineH > 0 ? 5 : 3.4
+  if (mode === 'power') return !p.energyMeasured || !Number.isFinite(p.dailyKwh) ? 3.4 : p.dailyKwh <= 0 ? 5.8 : 3.5
+  return p.heartbeatMeasured && p.st === 'offline' ? 5.5 : 3.5
 }
 
 export default function Rural() {
@@ -100,6 +146,10 @@ export default function Rural() {
   const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
 
   const list = useApi(() => ruralApi.stations({ town: f.town, status: f.status, page, size: SIZE }), [f.town, f.status, page])
+  const geoRows = Array.isArray(geo.data) ? geo.data : []
+  const geoFor = id => geoRows.find(point => String(point.id) === String(id))
+  const selGeo = sel ? geoFor(sel.id) : null
+  const totalPages = Number.isFinite(list.data?.total) ? Math.max(1, Math.ceil(list.data.total / SIZE)) : null
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
   const pick = r => { setSel(r); setPop(true) }
   const open3D = station => { if (station) setSel(station); setStageMode('3d') }
@@ -118,11 +168,14 @@ export default function Rural() {
   const kMeta = ov.data?.kpiMeta || {}
   const overviewMeta = ov.data?.dataMeta
   const showKpi = key => metricValue(k[key], kMeta[key])
-  const stO = useMemo(() => ov.data && [k.runningCount, k.offlineCount, k.faultCount].every(Number.isFinite) && pieOpt([
-    { name: '运行', value: k.runningCount, itemStyle: { color: STATUS_COLOR.running } },
-    { name: '离线', value: k.offlineCount, itemStyle: { color: STATUS_COLOR.offline } },
-    { name: '故障', value: k.faultCount, itemStyle: { color: STATUS_COLOR.fault } },
-  ]), [ov.data])
+  const stO = useMemo(() => {
+    const counts = ['runningCount', 'offlineCount', 'faultCount'].map(showKpi)
+    return ov.data && counts.every(Number.isFinite) && pieOpt([
+      { name: '运行', value: counts[0], itemStyle: { color: STATUS_COLOR.running } },
+      { name: '离线', value: counts[1], itemStyle: { color: STATUS_COLOR.offline } },
+      { name: '故障', value: counts[2], itemStyle: { color: STATUS_COLOR.fault } },
+    ])
+  }, [ov.data])
 
   const slaO = useMemo(() => {
     const isTrend = slaView === 'trend'
@@ -164,34 +217,52 @@ export default function Rural() {
   const vCols = [
     { k: 'vendor', t: '运维单位' },
     { k: 'runRate', t: '运行率', r: r => <RuralMetric row={r} field="runRate" unit="%" /> },
-    { k: 'passRate', t: '达标率', r: r => <RuralMetric row={r} field="passRate" unit="%" /> },
+    { k: 'passRate', t: '达标率', r: r => <RuralVendorPassMetric row={r} /> },
     { k: 'inspectRate', t: '巡检率', r: r => <RuralMetric row={r} field="inspectRate" unit="%" /> },
     { k: 'avgFixH', t: '修复', r: r => <RuralMetric row={r} field="avgFixH" unit="h" /> },
-    { k: 'allMet', t: '合同', r: r => r.allMet == null ? <HudTag c="gray">缺测</HudTag> : r.allMet ? <HudTag c="green">达标</HudTag> : <HudTag c="orange">待提升</HudTag> },
+    { k: 'allMet', t: '合同', r: r => r.source === 'missing' || r.allMet == null ? <HudTag c="gray">缺测</HudTag> : r.isDemo === true ? <HudTag c="gray">演示</HudTag> : r.allMet ? <HudTag c="green">达标</HudTag> : <HudTag c="orange">待提升</HudTag> },
   ]
   const tCols = [
     { k: 'town', t: '镇街' },
     { k: 'total', t: '站', r: r => <span className="num">{r.total}</span> },
     { k: 'runRate', t: '运行率', r: r => <RuralMetric row={r} field="runRate" unit="%" /> },
-    { k: 'passRate', t: '达标率', r: r => <RuralMetric row={r} field="passRate" unit="%" /> },
-    { k: 'powerAnomaly', t: '电量异常', r: r => <span className="num" style={{ color: r.powerAnomaly ? '#e879f9' : 'var(--hud-t3)' }}>{r.powerAnomaly}</span> },
+    { k: 'passRate', t: '达标率', r: r => <RuralPassMetric row={r} /> },
+    { k: 'powerAnomaly', t: '电量异常', r: r => <RuralMetric row={r} field="powerAnomaly" /> },
     { k: 'avgFixH', t: '修复', r: r => <RuralMetric row={r} field="avgFixH" unit="h" /> },
   ]
+  const vendorRows = Array.isArray(vendors.data?.list)
+    ? [...vendors.data.list].sort((a, b) => String(a.vendor).localeCompare(String(b.vendor), 'zh-CN'))
+    : []
 
-  const anomList = ltab2 === 'offline' ? (ov.data?.offlineTop || []) : (ov.data?.powerTop || [])
+  const anomList = (ltab2 === 'offline' ? (ov.data?.offlineTop || []) : (ov.data?.powerTop || []))
+    .filter(row => row.source === 'measured' && row.isDemo !== true && row.quality === 'good')
   const anomItems = anomList.map(r => ({
     id: r.id, r,
-    lv: (r.offlineHours > 24 || r.zeroPowerDays >= 2) ? 1 : 2,
-    tag: <>{ltab2 === 'offline' ? <HudTag c={r.offlineHours > 24 ? 'red' : 'yellow'}>{fmt(r.offlineHours, 1)}h</HudTag> : <HudTag c="ai">{r.zeroPowerDays}日0电</HudTag>}<RuralMeta meta={r} compact /></>,
+    lv: ltab2 === 'offline' && r.offlineHours > 24 ? 1 : 2,
+    tag: <>{ltab2 === 'offline' ? <HudTag c={r.offlineHours > 24 ? 'red' : 'yellow'}>{fmt(r.offlineHours, 1)}h</HudTag> : <HudTag c="ai">{fmt(r.zeroPowerDays, 0)}日0电</HudTag>}<RuralMeta meta={r} /></>,
     title: `${r.name} · ${r.town}`,
-    time: ltab2 === 'offline' ? (r.zeroPowerDays ? `${r.zeroPowerDays}日0电` : '心跳中断') : `日电 ${fmt(r.dailyKwh, 1)} kWh`,
+    time: ltab2 === 'offline' ? '心跳实测' : `日电 ${metricText(r.dailyKwh, r, 1, ' kWh')}`,
   }))
 
-  const listItems = list.data ? list.data.list.map(r => ({
-    id: r.id, r, lv: r.status === 'fault' ? 1 : !r.compliant ? 2 : r.status === 'offline' ? 3 : 4, tag: rTag(r.status),
-    title: `${r.code} · ${r.name} · ${r.town} · ${r.capacity} m³/d${r.compliant ? '' : ' · 超标'}`,
-    time: `负荷 ${fmt(r.loadRate, 1)}%`,
-  })) : null
+  const listItems = list.data ? list.data.list.map(r => {
+    const site = geoFor(r.id)
+    const heartbeat = stationHeartbeat(site)
+    const heartbeatMeasured = measuredFreshPoint(heartbeat)
+    const actualStatus = heartbeatMeasured ? (heartbeat.value >= 1 ? 'running' : 'offline') : null
+    const compFailed = site?.compStatus === 'fail' && measuredCompliance(site)
+    const statusTag = heartbeatMeasured
+      ? <HudTag c={actualStatus === 'offline' ? 'yellow' : 'green'}>{actualStatus === 'offline' ? '离线 · 实测' : '运行 · 实测'}</HudTag>
+      : <HudTag c="gray">{site?.isDemo === true ? '状态演示' : '状态缺测'}</HudTag>
+    const complianceTag = measuredCompliance(site)
+      ? <HudTag c={site.compStatus === 'pass' ? 'green' : 'orange'}>{site.compStatus === 'pass' ? '出水达标' : '出水超标'}</HudTag>
+      : <HudTag c="gray">达标缺测</HudTag>
+    return {
+      id: r.id, r, lv: compFailed || actualStatus === 'offline' ? 2 : 4,
+      tag: <>{statusTag}{complianceTag}</>,
+      title: `${r.code} · ${r.name} · ${r.town} · ${r.capacity} m³/d`,
+      time: <RuralMeta meta={site} />,
+    }
+  }) : null
 
   const left = <>
     <HudPanel title="运行 · 标准 · 修复时效" icon="activity" style={{ flex: 'none', height: ltab1 === 'sla' ? 300 : 218 }}
@@ -200,7 +271,7 @@ export default function Rural() {
       {ltab1 === 'std' && <div className="rr-scroll">
         {(ov.data?.byStd || []).map(x => <div key={x.level} className="rr-std-row">
           <div><b>{x.level}</b> <span className="rr-hint">({x.total}座 · {x.rule})</span></div>
-          <span className="rr-metric"><span className="num">{fmt(metricValue(x.passRate, x.passMeta), 1)}%</span><RuralMeta meta={x.passMeta} compact /></span>
+          <RuralPassMetric row={x} />
         </div>)}
         <div className="rr-hint">依据 DB32/3462-2020 江苏省农污排放标准按规模分档判定</div>
       </div>}
@@ -222,7 +293,7 @@ export default function Rural() {
     <HudPanel title={ltab2 === 'offline' ? '连续离线 Top10（R02）' : '零电量疑似停机（R02）'} icon="zap" style={{ flex: 'none', height: 210 }}
       ext={<HudSeg items={[{ k: 'offline', t: '离线时长' }, { k: 'power', t: '零电量停机' }]} value={ltab2} onChange={setLtab2} />}>
       <div className="rr-scroll">
-        <HudAlertList items={anomItems} empty={overviewMeta?.quality === 'missing' ? '统计缺测，无法判定站点异常' : overviewMeta?.quality === 'stale' ? '统计已过期，暂无可确认的当前异常' : ltab2 === 'offline' ? '未发现连续离线记录' : '未发现连续零电量记录'}
+        <HudAlertList items={anomItems} empty={overviewMeta?.quality === 'missing' ? '统计缺测，无法判定站点异常' : overviewMeta?.quality === 'stale' ? '统计已过期，暂无可确认的当前异常' : ltab2 === 'offline' ? '暂无可确认的实测离线记录' : '暂无可确认的实测0电量记录'}
           onItem={a => ruralApi.detail(a.id).then(d => { if (d?.station) pick(d.station) }).catch(() => {})} />
       </div>
     </HudPanel>
@@ -231,7 +302,7 @@ export default function Rural() {
       ext={<HudSeg items={[{ k: 'vendor', t: '三率考核' }, { k: 'town', t: '镇街分布' }]} value={rtab} onChange={setRtab} />} flex={1}>
       <div className="rr-scroll">
         {rtab === 'vendor'
-          ? <DataTable columns={vCols} rows={vendors.data?.list} rowKey="vendor" />
+          ? <DataTable columns={vCols} rows={vendorRows} rowKey="vendor" />
           : <DataTable columns={tCols} rows={ov.data?.towns} rowKey="town" selected={f.town} onRow={r => set('town', f.town === r.town ? '' : r.town)} />}
       </div>
       <div className="rr-hint" style={{ flex: 'none', marginTop: 4 }}>
@@ -253,10 +324,10 @@ export default function Rural() {
         {list.error ? <div className="hud-empty">{list.error}</div>
           : <HudAlertList items={listItems} onItem={a => pick(a.r)} empty="无符合条件的站点" />}
       </div>
-      {list.data && <div className="rr-pager"><span>共 <b className="num t-cyan">{fmt(list.data.total, 0)}</b> 座</span>
+      {list.data && <div className="rr-pager"><span>共 <b className="num t-cyan">{list.data.total == null ? '缺测' : fmt(list.data.total, 0)}</b> 座</span>
         <button className="hud-btn ghost sm" disabled={page <= 1} onClick={() => setPage(page - 1)}><Icon n="chevLeft" s={13} /></button>
-        <span className="num">{page} / {Math.max(1, Math.ceil((list.data.total || 0) / SIZE))}</span>
-        <button className="hud-btn ghost sm" disabled={page >= Math.ceil((list.data.total || 0) / SIZE)} onClick={() => setPage(page + 1)}><Icon n="chevRight" s={13} /></button></div>}
+        <span className="num">{page} / {totalPages == null ? '缺测' : totalPages}</span>
+        <button className="hud-btn ghost sm" disabled={totalPages == null || page >= totalPages} onClick={() => setPage(page + 1)}><Icon n="chevRight" s={13} /></button></div>}
     </HudPanel>
 
     <HudPanel title={sel ? sel.name : '站点详情与 72h 过程'} icon="leaf" flex={sel ? 1.35 : undefined} style={sel ? undefined : { flex: 'none', height: 96 }}
@@ -269,9 +340,9 @@ export default function Rural() {
   if (stageMode === '3d') return <div className="rr-3d-stage" style={{ position: 'fixed', inset: '122px 16px 68px', zIndex: 32, overflow: 'hidden' }} role="region" aria-label="一体化农污站三维舞台">
     <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={stationFor3D} onClose={() => setStageMode('map')} /></Suspense>
   </div>
-  const stageBg = <RuralGisBg geoData={geo.data} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
+  const stageBg = <RuralGisBg geoData={geo.data} cameraMeta={ov.data?.videoMeta} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
 
-  const fillRatio = stormHydraulics?.pipe?.fillRatio ?? 0.32
+  const fillRatio = Number.isFinite(stormHydraulics?.pipe?.fillRatio) ? stormHydraulics.pipe.fillRatio : 0.32
   const stormRunoff = Math.max(0, Math.min(1, (fillRatio - 0.32) / 0.73))
   const eqTankLevelPct = Math.round(54 + stormRunoff * 32)
   const inflowMult = stormHydraulics?.pipe?.flowSpeedMult ?? 1
@@ -286,24 +357,24 @@ export default function Rural() {
   return <HudStage bg={stageBg}>
     <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
     <div className="rr-mid" style={midStyle}>
-      <div className="rr-demo-banner" role="status" aria-label="演示数据状态">
-        <HudTag c="orange">演示数据</HudTag>
+      <div className="rr-demo-banner" role="status" aria-label="数据来源">
+        {overviewMeta?.isDemo === true && <HudTag c="orange">演示数据</HudTag>}
         <span>统计 <RuralMeta meta={overviewMeta} /></span>
         <span>视频 <RuralMeta meta={ov.data?.videoMeta} /></span>
         <span>事件 <RuralMeta meta={ov.data?.eventMeta} /></span>
       </div>
       <HudKpis>
-        <HudKpi k="站点总数" icon="leaf" v={metricValue(k.total, overviewMeta)} n={0} unit="座" sub={`规模 ${fmt(k.capacity, 0)} m³/d · ${fmt(k.households, 0)} 户`} />
-        <HudKpi kind="gauge" k="正常运行率(R01)" icon="activity" v={showKpi('normalRunRate')} pct={showKpi('normalRunRate')} n={1} unit="%" ringColor="var(--hud-ok)"
-          sub={`近30日天数口径 · 瞬时 ${fmt(k.instantRunRate, 1)}%`} />
-        <HudKpi kind="gauge" k="出水达标率(R01)" icon="shield" v={showKpi('compliantRate')} pct={showKpi('compliantRate')} n={1} unit="%" ringColor="var(--hud-primary)"
-          sub={`DB32地方标准 · 超标 ${k.total != null ? k.total - (k.compliantCount || 0) : '--'} 座`} />
-        <HudKpi kind="dual" k="离线与电量异常(R02)" icon="zap" n={0} glow={k.powerAnomalyCount ? 'warn' : undefined} sv={[
-          { k: `离线(>24h ${showKpi('offlineOver24h') ?? '--'}座)`, v: showKpi('offlineCount'), color: k.offlineCount ? 'var(--hud-warn)' : 'var(--hud-ok)' },
-          { k: '0电量疑似停机', v: showKpi('powerAnomalyCount'), color: k.powerAnomalyCount ? '#e879f9' : 'var(--hud-ok)' },
+        <HudKpi k="站点总数" icon="leaf" v={showKpi('total') == null ? '缺测' : showKpi('total')} n={0} unit={showKpi('total') == null ? undefined : '座'} sub={`规模 ${metricText(k.capacity, kMeta.capacity, 0)} m³/d · ${metricText(k.households, kMeta.households, 0)} 户`} />
+        <HudKpi kind="gauge" k="正常运行率(R01)" icon="activity" v={showKpi('normalRunRate') == null ? '缺测' : showKpi('normalRunRate')} pct={showKpi('normalRunRate')} n={1} unit={showKpi('normalRunRate') == null ? undefined : '%'} ringColor={kMeta.normalRunRate?.source === 'measured' && kMeta.normalRunRate?.isDemo !== true ? 'var(--hud-ok)' : '#94a3b8'}
+          sub={`近30日天数口径 · 瞬时 ${metricText(k.instantRunRate, kMeta.instantRunRate, 1, '%')}`} />
+        <HudKpi kind="gauge" k="出水达标率(R01)" icon="shield" v={showKpi('compliantRate') == null ? '缺测' : showKpi('compliantRate')} pct={showKpi('compliantRate')} n={1} unit={showKpi('compliantRate') == null ? undefined : '%'} ringColor={kMeta.compliantRate?.source === 'measured' && kMeta.compliantRate?.isDemo !== true ? 'var(--hud-primary)' : '#94a3b8'}
+          sub={`DB32地方标准 · 达标 ${metricText(k.compliantCount, kMeta.compliantCount, 0)}/${metricText(k.testedCount, kMeta.testedCount, 0)} 站 · 未测 ${metricText(k.untestedCount, kMeta.untestedCount, 0)} 站`} />
+        <HudKpi kind="dual" k="离线与电量异常(R02)" icon="zap" n={0} glow={kMeta.powerAnomalyCount?.source === 'measured' && kMeta.powerAnomalyCount?.isDemo !== true && k.powerAnomalyCount > 0 ? 'warn' : undefined} sv={[
+          { k: `离线(>24h ${metricText(k.offlineOver24h, kMeta.offlineOver24h, 0)}座)`, v: showKpi('offlineCount') == null ? '缺测' : showKpi('offlineCount'), color: kMeta.offlineCount?.source === 'measured' && kMeta.offlineCount?.isDemo !== true && k.offlineCount > 0 ? 'var(--hud-warn)' : 'var(--hud-t3)' },
+          { k: '0电量疑似停机', v: showKpi('powerAnomalyCount') == null ? '缺测' : showKpi('powerAnomalyCount'), color: kMeta.powerAnomalyCount?.source === 'measured' && kMeta.powerAnomalyCount?.isDemo !== true && k.powerAnomalyCount > 0 ? '#e879f9' : 'var(--hud-t3)' },
         ]} />
-        <HudKpi k="平均修复时长(R06)" icon="clock" v={showKpi('avgFixH')} n={1} unit="h" color={k.avgFixH > 24 ? 'var(--hud-orange)' : 'var(--hud-ok)'}
-          sub={`响应 ${fmt(k.avgRespH, 1)}h · 视频在线 ${fmt(k.cameraOnlineRate, 0)}%`} />
+        <HudKpi k="平均修复时长(R06)" icon="clock" v={showKpi('avgFixH') == null ? '缺测' : showKpi('avgFixH')} n={1} unit={showKpi('avgFixH') == null ? undefined : 'h'} color={kMeta.avgFixH?.source === 'measured' && kMeta.avgFixH?.isDemo !== true && k.avgFixH > 24 ? 'var(--hud-orange)' : undefined}
+          sub={`响应 ${metricText(k.avgRespH, kMeta.avgRespH, 1, 'h')} · 视频在线 ${metricText(k.cameraOnlineRate, kMeta.cameraOnlineRate, 0, '%')}`} />
       </HudKpis>
       <div className="rr-kpi-meta" aria-label="指标数据质量">
         <span>运行率 <RuralMeta meta={kMeta.normalRunRate} compact /></span>
@@ -317,14 +388,14 @@ export default function Rural() {
           <button className={stageMode === 'map' ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setStageMode('map')}>宏观 GIS</button>
           <button className={stageMode === '3d' ? 'hud-btn ai sm rr-3d-btn' : 'hud-btn ghost sm rr-3d-btn'} onClick={() => open3D(sel || list.data?.list?.[0])}>🏠 一体化农污站 3D 透视</button>
           <span className="t-muted">着色</span>
-          <HudSeg items={[{ k: 'status', t: '运行状态' }, { k: 'offline', t: '离线时长(R02)' }, { k: 'power', t: '电量异常(R02)' }]} value={mapMode} onChange={setMapMode} />
-          <label className="rr-chk"><input type="checkbox" checked={showCam} onChange={e => setShowCam(e.target.checked)} />视频点({k.cameraTotal ?? 0})</label>
+          <HudSeg items={[{ k: 'status', t: '运行状态' }, { k: 'offline', t: '离线时长(R02)' }, { k: 'power', t: '实测电量(R02)' }]} value={mapMode} onChange={setMapMode} />
+          <label className="rr-chk"><input type="checkbox" checked={showCam} onChange={e => setShowCam(e.target.checked)} />视频点({metricText(k.cameraTotal, kMeta.cameraTotal, 0)})</label>
           <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
             <Icon n="panelToggle" s={13} />{panelsFolded ? '展开侧栏' : '收起侧栏'}
           </button>
         </div></div>
         <div className="rr-float"><div className="row">
-          <HudSeg items={[{ k: '', t: '全部' }, { k: 'fault', t: '仅故障' }, { k: 'offline', t: '仅离线' }, { k: 'powerAnom', t: '零电量' }, { k: 'nonComp', t: '超标' }]} value={only} onChange={setOnly} />
+          <HudSeg items={[{ k: '', t: '全部' }, { k: 'offline', t: '实测离线' }, { k: 'powerAnom', t: '实测0电量' }, { k: 'nonComp', t: '已测超标' }]} value={only} onChange={setOnly} />
         </div></div>
       </div>
 
@@ -351,7 +422,11 @@ export default function Rural() {
     </div>
 
     <div className="rr-bl rr-float" style={blStyle} aria-label="地图图例"><div className="row">
-      {mapMode === 'status' && Object.entries(STATUS_NAME).map(([key, v]) => <span key={key} className="rr-lg"><i className="dot" style={{ background: STATUS_COLOR[key] }} />{v}</span>)}
+      {mapMode === 'status' && <>
+        <span className="rr-lg"><i className="dot" style={{ background: STATUS_COLOR.running }} />运行（实测）</span>
+        <span className="rr-lg"><i className="dot" style={{ background: STATUS_COLOR.offline }} />离线（实测）</span>
+        <span className="rr-lg"><i className="dot" style={{ background: '#8b9db2' }} />缺测 / 演示</span>
+      </>}
       {mapMode === 'offline' && <>
         <span className="rr-lg"><i className="dot" style={{ background: '#2ee6a6' }} />在线</span>
         <span className="rr-lg"><i className="dot" style={{ background: '#fbbf24' }} />≤6h</span>
@@ -359,20 +434,27 @@ export default function Rural() {
         <span className="rr-lg"><i className="dot" style={{ background: '#f87171' }} />&gt;24h</span>
       </>}
       {mapMode === 'power' && <>
-        <span className="rr-lg"><i className="dot" style={{ background: '#2ee6a6' }} />电量正常</span>
-        <span className="rr-lg"><i className="dot" style={{ background: '#e879f9' }} />连续0电量(疑似停机)</span>
+        <span className="rr-lg"><i className="dot" style={{ background: '#2ee6a6' }} />实测电量大于0</span>
+        <span className="rr-lg"><i className="dot" style={{ background: '#fbbf24' }} />实测电量为0</span>
+        <span className="rr-lg"><i className="dot" style={{ background: '#8b9db2' }} />缺测 / 演示</span>
       </>}
-      {mapMode !== 'status' && <span className="rr-lg"><i className="dot" style={{ background: '#8b9db2' }} />缺测 / 已过期</span>}
-      <span className="rr-lg"><i className="dot" style={{ border: '2px solid #ff8a3d', background: 'transparent' }} />出水超标</span>
+      {mapMode === 'offline' && <span className="rr-lg"><i className="dot" style={{ background: '#8b9db2' }} />缺测 / 演示</span>}
+      <span className="rr-lg"><i className="dot" style={{ border: '2px solid #ff8a3d', background: 'transparent' }} />已测出水超标</span>
       {showCam && <span className="rr-lg"><i className="dot" style={{ background: '#38bdf8', border: '2px solid #a78bfa' }} />视频通道</span>}
     </div></div>
 
     {sel && pop && <div className="hud-map-popup rr-pop" style={popStyle}>
       <div className="rr-pop-h"><span>{sel.name}</span>
         <span className="rr-x" onClick={() => setPop(false)} title="关闭"><Icon n="x" s={14} /></span></div>
-      <div className="rr-bar" style={{ marginBottom: 0 }}>{rTag(sel.status)}
-        {sel.compliant ? <HudTag c="green">出水达标</HudTag> : <HudTag c="orange">出水超标</HudTag>}
+      <div className="rr-bar" style={{ marginBottom: 0 }}>
+        {measuredFreshPoint(stationHeartbeat(selGeo))
+          ? <HudTag c={stationHeartbeat(selGeo).value >= 1 ? 'green' : 'yellow'}>{stationHeartbeat(selGeo).value >= 1 ? '运行 · 实测' : '离线 · 实测'}</HudTag>
+          : <HudTag c="gray">状态缺测</HudTag>}
+        {measuredCompliance(selGeo)
+          ? <HudTag c={selGeo.compStatus === 'pass' ? 'green' : 'orange'}>{selGeo.compStatus === 'pass' ? '出水达标' : '出水超标'}</HudTag>
+          : <HudTag c="gray">达标缺测</HudTag>}
         <span className="t-muted">{sel.town} · {sel.process}</span></div>
+      <RuralMeta meta={selGeo} />
       <button className="hud-btn ai rr-3d-btn" onClick={() => open3D(sel)}>🏠 一体化农污站 3D 透视</button>
       <HudKv cols={3} items={[
         { k: '规模', v: sel.capacity, unit: 'm³/d', n: 0 },
@@ -385,7 +467,7 @@ export default function Rural() {
   </HudStage>
 }
 
-function RuralGisBg({ geoData, selected, mapMode, only, showCam, onPick, onCamera }) {
+function RuralGisBg({ geoData, cameraMeta, selected, mapMode, only, showCam, onPick, onCamera }) {
   const m = useMap3D({ zoom: 10 })
   const { map, ml, ready } = m
   const fitted = useRef(false)
@@ -411,34 +493,52 @@ function RuralGisBg({ geoData, selected, mapMode, only, showCam, onPick, onCamer
     const offPts = bindInteraction(map, ml, ['rural-bad', 'rural-ok'], {
       tip: feat => {
         const p = feat.properties
+        const state = p.heartbeatMeasured ? (p.st === 'offline' ? '离线 · 实测' : '运行 · 实测') : p.isDemo ? '状态演示' : '状态缺测'
+        const compliance = p.compStatus === 'pass' ? '出水达标 · 实测' : p.compStatus === 'fail' ? '出水超标 · 实测' : '达标缺测'
+        const offline = p.heartbeatMeasured && Number.isFinite(p.offlineH) ? fmt(p.offlineH, 1) + 'h' : '缺测'
+        const energy = p.energyMeasured && Number.isFinite(p.dailyKwh) ? fmt(p.dailyKwh, 1) + ' kWh' : '缺测'
+        const asOf = p.source == null || p.source === 'missing' ? '缺测' : metaTime(p.asOf)
+        const source = sourceText(p.source) + (p.isDemo ? ' · 演示' : '') + ' · asOf ' + asOf
         return '<b>' + escapeHtml(p.name) + '</b>' + (p.code ? ' · ' + escapeHtml(p.code) : '') + '<br/>'
-          + escapeHtml(STATUS_NAME[p.st] || p.st) + ' · 标准 ' + escapeHtml(p.stdLevel || 'DB32') + '<br/>'
-          + '离线 ' + fmt(+p.offlineH, 1) + 'h · 日电 ' + fmt(+p.dailyKwh, 1) + ' kWh'
-          + (p.powerAnom === true || p.powerAnom === 'true' ? '<br/><b style="color:#e879f9">连续' + p.zeroDays + '日零电量·疑似停机</b>' : '')
-          + (p.comp === true || p.comp === 'true' ? '' : '<br/><b style="color:#ff8a3d">出水超标</b>')
+          + escapeHtml(state) + ' · ' + escapeHtml(compliance) + ' · 标准 ' + escapeHtml(p.stdLevel || 'DB32') + '<br/>'
+          + '离线 ' + escapeHtml(offline) + ' · 日电 ' + escapeHtml(energy) + '<br/>'
+          + '<span style="opacity:.75">' + escapeHtml(source) + '</span>'
       },
       onClick: feat => { ruralApi.detail(feat.properties.id).then(d => { if (d?.station) callbacks.current.onPick(d.station) }).catch(() => {}) },
     })
     const offCam = bindInteraction(map, ml, ['rural-cam'], {
       tip: feat => {
         const p = feat.properties
-        return '<b>[视频] ' + escapeHtml(p.name) + '</b><br/>通道：' + (p.camOn === true || p.camOn === 'true' ? '在线' : '离线')
-          + (+p.camPend > 0 ? ' · <b style="color:#fb923c">待处理事件 ' + p.camPend + ' 条</b>' : '') + '<br/><span style="opacity:.7">点击打开只读实时视频</span>'
+        const cameraMissing = !cameraMeta || cameraMeta.source == null || cameraMeta.source === 'missing' || cameraMeta.quality === 'missing'
+        const cameraMeasured = cameraMeta?.source === 'measured' && cameraMeta?.isDemo !== true && cameraMeta?.quality === 'good'
+        const status = cameraMissing ? '缺测' : cameraMeta.isDemo === true ? '演示' : cameraMeasured ? (p.camOn === true ? '在线 · 实测' : '离线 · 实测') : '缺测'
+        const pending = cameraMeasured && Number.isFinite(p.camPend) && p.camPend > 0
+          ? ' · 待处理事件 ' + p.camPend + ' 条' : ''
+        const asOf = p.source == null || p.source === 'missing' ? '缺测' : metaTime(p.asOf)
+        const source = sourceText(p.source) + (p.isDemo ? ' · 演示' : '') + ' · asOf ' + asOf
+        const cameraAsOf = cameraMissing || cameraMeta?.asOf == null ? '缺测' : metaTime(cameraMeta.asOf)
+        const cameraSource = sourceText(cameraMeta?.source) + (cameraMeta?.isDemo === true ? ' · 演示' : '') + ' · asOf ' + cameraAsOf
+        return '<b>[视频] ' + escapeHtml(p.name) + '</b><br/>通道：' + escapeHtml(status)
+          + pending + '<br/><span style="opacity:.7">站点 ' + escapeHtml(source) + '<br/>视频 ' + escapeHtml(cameraSource) + ' · 点击查看</span>'
       },
       onClick: feat => callbacks.current.onCamera(feat.properties.id),
     })
     return () => { offPts(); offCam() }
-  }, [ready, map, ml])
+  }, [ready, map, ml, cameraMeta])
 
   useEffect(() => {
     if (!ready || !map || !ml || !geoData) return
-    const ranked = geoData.filter(x => x.lng && x.lat && (x.hasCam || x.st === 'fault' || x.powerAnom || x.offlineH > 24))
-      .sort((a, b) => {
-        const rank = x => (x.st === 'fault' || x.powerAnom || x.offlineH > 24 ? 4 : 0) + (x.hasCam ? 2 : 0)
-        return rank(b) - rank(a)
-      })
+    const ranked = geoData.filter(x => {
+      const heartbeat = stationHeartbeat(x)
+      const measuredOffline = measuredFreshPoint(heartbeat) && heartbeat.value < 1 && Number.isFinite(x.offlineH)
+      const measuredFail = x.compStatus === 'fail' && measuredCompliance(x)
+      return x.lng != null && x.lat != null && (measuredOffline || measuredFail)
+    }).sort((a, b) => {
+      const rank = x => (x.compStatus === 'fail' && measuredCompliance(x) ? 4 : 0) + (Number.isFinite(x.offlineH) && measuredFreshPoint(stationHeartbeat(x)) ? x.offlineH : 0)
+      return rank(b) - rank(a)
+    })
       .slice(0, 36)
-      .map(x => ({ id: x.id, name: x.name, lng: x.lng, lat: x.lat, kind: 'rural', state: x.st === 'fault' || x.powerAnom || x.offlineH > 24 ? 'alert' : 'normal' }))
+      .map(x => ({ id: x.id, name: x.name, lng: x.lng, lat: x.lat, kind: 'rural', state: 'alert' }))
     if (!landmarks.current) landmarks.current = addThreeLandmarkLayer(map, ml, 'rural-lm-3d', { items: ranked })
     else landmarks.current.update(ranked)
     return () => { landmarks.current?.remove(); landmarks.current = null }
@@ -447,31 +547,46 @@ function RuralGisBg({ geoData, selected, mapMode, only, showCam, onPick, onCamer
   useEffect(() => {
     if (!ready || !map || !geoData) return
     const rows = geoData.filter(x => {
-      if (!x.lng || !x.lat) return false
-      if (only === 'powerAnom') return !!x.powerAnom
-      if (only === 'nonComp') return !x.comp
-      if (only) return x.st === only
+      if (x.lng == null || x.lat == null) return false
+      const heartbeat = stationHeartbeat(x)
+      const energy = stationEnergy(x)
+      if (only === 'powerAnom') return measuredFreshPoint(energy) && energy.value === 0
+      if (only === 'nonComp') return x.compStatus === 'fail' && measuredCompliance(x)
+      if (only === 'offline') return measuredFreshPoint(heartbeat) && heartbeat.value < 1
       return true
     })
-    const toFeat = x => pointFeature(x.lng, x.lat, {
-      id: x.id, st: x.st, comp: !!x.comp, name: x.name || '', code: x.code || '', stdLevel: x.stdLevel || '',
-      offlineH: x.offlineH || 0, dailyKwh: x.dailyKwh || 0, zeroDays: x.zeroDays || 0, powerAnom: !!x.powerAnom,
-      c: pointColor(x, mapMode), r: pointRadius(x, mapMode),
-      sc: x.comp ? (x.powerAnom ? '#e879f9' : pointColor(x, mapMode)) : '#ff8a3d', sw: x.comp ? (x.powerAnom ? 2 : 1) : 2,
-    })
-    const isHi = x => x.st !== 'running' || x.powerAnom || !x.comp || x.offlineH > 0
+    const toFeat = x => {
+      const heartbeat = stationHeartbeat(x)
+      const energy = stationEnergy(x)
+      const heartbeatMeasured = measuredFreshPoint(heartbeat)
+      const energyMeasured = measuredFreshPoint(energy)
+      const compMeasured = measuredCompliance(x)
+      const view = {
+        st: heartbeatMeasured && heartbeat.value < 1 ? 'offline' : 'running',
+        heartbeatMeasured, offlineH: heartbeatMeasured && Number.isFinite(x.offlineH) ? x.offlineH : null,
+        energyMeasured, dailyKwh: energyMeasured ? energy.value : null,
+      }
+      const color = pointColor(view, mapMode)
+      const compFailed = compMeasured && x.compStatus === 'fail'
+      return pointFeature(x.lng, x.lat, {
+        id: x.id, ...view, compStatus: compMeasured ? x.compStatus : 'untested', name: x.name || '', code: x.code || '', stdLevel: x.stdLevel || '',
+        source: x.source || 'missing', isDemo: x.isDemo === true, asOf: x.asOf == null ? null : x.asOf,
+        c: color, r: pointRadius(view, mapMode), sc: compFailed ? '#ff8a3d' : color, sw: compFailed ? 2 : 1,
+      })
+    }
+    const isHi = x => (measuredFreshPoint(stationHeartbeat(x)) && stationHeartbeat(x).value < 1) || (x.compStatus === 'fail' && measuredCompliance(x))
     setData(map, 'rural-ok', fc(rows.filter(x => !isHi(x)).map(toFeat)))
     setData(map, 'rural-bad', fc(rows.filter(isHi).map(toFeat)))
-    setData(map, 'rural-cam', fc(geoData.filter(x => x.hasCam && x.lng && x.lat).map(x => pointFeature(x.lng, x.lat, {
-      id: x.id, name: x.name, camOn: !!x.camOn, camPend: x.camPend || 0,
-      c: x.camPend > 0 ? '#fb923c' : (x.camOn ? '#38bdf8' : '#64748b'),
+    setData(map, 'rural-cam', fc(geoData.filter(x => x.hasCam && x.lng != null && x.lat != null).map(x => pointFeature(x.lng, x.lat, {
+      id: x.id, name: x.name, camOn: x.camOn, camPend: x.camPend, source: x.source, isDemo: x.isDemo, asOf: x.asOf,
+      c: cameraMeta?.source === 'measured' && cameraMeta?.isDemo !== true && cameraMeta?.quality === 'good' ? (x.camOn ? '#38bdf8' : '#64748b') : '#8b9db2',
     }))))
     setVisible(map, 'rural-cam', showCam)
     if (!fitted.current && geoData.length) {
       fitted.current = true
-      m.fitPoints(geoData.filter(x => x.lng && x.lat).map(x => [x.lng, x.lat]), { pad: [220, 460, 80, 460] })
+      m.fitPoints(geoData.filter(x => x.lng != null && x.lat != null).map(x => [x.lng, x.lat]), { pad: [220, 460, 80, 460] })
     }
-  }, [ready, map, geoData, mapMode, only, showCam, m.fitPoints])
+  }, [ready, map, geoData, cameraMeta, mapMode, only, showCam, m.fitPoints])
 
   useEffect(() => {
     if (!ready || !map) return
@@ -493,16 +608,24 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
   const rs = d.data?.runStat
   const cam = d.data?.camera
   const sd = ser.data
+  const compliance = d.data?.compliance
+  const heartbeat = d.data?.iotLatest?.heartbeat
+  const energy = d.data?.iotLatest?.energy
+  const heartbeatMeasured = measuredFreshPoint(heartbeat)
+  const energyMeasured = measuredFreshPoint(energy)
+  const complianceKnown = compliance?.tested === true && compliance?.source === 'measured' && compliance?.isDemo !== true && compliance?.quality !== 'missing' && compliance?.compliant != null
+  const runRateMeta = d.data?.runRateMeta
 
   const chartOpt = useMemo(() => {
-    if (!sd?.series?.some(point => point.quality !== 'missing' && [point.flow, point.cod, point.nh3, point.tp, point.kwh].some(Number.isFinite))) return null
+    if (!sd?.series?.some(point => point.source != null && point.source !== 'missing' && point.quality !== 'missing' && [point.flow, point.cod, point.nh3, point.tp, point.kwh].some(Number.isFinite))) return null
     const lim = sd.limits || {}
-    const rows = sd.series
+    const rows = sd.series.map(point => ({ ...point, ...Object.fromEntries(['flow', 'cod', 'nh3', 'tp', 'kwh'].map(field => [field, metricValue(point[field], point)])) }))
     const processTooltip = params => {
       const row = rows[params[0]?.dataIndex]
       if (!row) return ''
-      return [tsHH(row.ts), row.source + ' · ' + QUALITY_LABEL[row.quality] + ' · ' + metaTime(row.timestamp),
-        ...params.map(item => item.seriesName + '：' + (item.value == null ? '--' : item.value)),
+      const asOf = row.source == null || row.source === 'missing' ? null : (row.asOf ?? row.timestamp)
+      return [tsHH(row.ts), sourceText(row.source) + (row.isDemo === true ? ' · 演示' : '') + ' · ' + (QUALITY_LABEL[row.quality] || '缺测') + ' · asOf ' + (asOf == null ? '缺测' : metaTime(asOf)),
+        ...params.map(item => item.seriesName + '：' + (item.value == null ? '缺测' : item.value)),
       ].join('\n')
     }
     if (chartMode === 'flow') {
@@ -556,11 +679,12 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
 
   return <>
     <div className="rr-bar">
-      {rTag(st.status)}
-      <HudTag c={st.compliant ? 'green' : 'orange'}>{st.compliant ? '达标' : '超标'}</HudTag>
+      {heartbeatMeasured
+        ? <HudTag c={heartbeat.value >= 1 ? 'green' : 'yellow'}>{heartbeat.value >= 1 ? '运行 · 实测' : '离线 · 实测'}</HudTag>
+        : <HudTag c="gray">{d.data.dataMeta?.isDemo === true ? '状态演示' : '状态缺测'}</HudTag>}
+      {complianceKnown ? <HudTag c={compliance.compliant ? 'green' : 'orange'}>{compliance.compliant ? '出水达标' : '出水超标'}</HudTag> : <HudTag c="gray">达标缺测 · 未测站</HudTag>}
       {rs?.stdLevel && <HudTag c="cyan">{rs.stdLevel}</HudTag>}
-      {rs?.powerAnomaly && <HudTag c="ai">连续{rs.zeroPowerDays}日0电量</HudTag>}
-      <RuralMeta meta={d.data.dataMeta} compact />
+      {rs?.powerAnomaly && <HudTag c="gray">0电量台账 · 演示</HudTag>}
       <span className="rr-sp" />
       <button className="hud-btn ai sm rr-3d-btn" onClick={() => onOpen3D(st)}>🏠 一体化农污站 3D 透视</button>
       {cam && <button className="hud-btn ai sm" onClick={() => onOpenVideo(st.id)}>
@@ -569,12 +693,26 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
     </div>
     <div style={{ flex: 'none' }}><HudKv cols={3} items={[
       { k: '镇街 / 运维', v: `${st.town}` },
-      { k: '30日运行率', v: d.data.normalRunPct, unit: '%', n: 1, color: d.data.normalRunPct >= 95 ? 'var(--hud-ok)' : 'var(--hud-warn)' },
-      { k: '连续离线', v: rs?.offlineHours, unit: 'h', n: 1, color: (rs?.offlineHours || 0) > 24 ? 'var(--hud-danger)' : undefined },
-      { k: '日电量', v: rs?.dailyKwh, unit: 'kWh', n: 1, color: rs?.powerAnomaly ? '#e879f9' : undefined },
+      { k: '30日运行率', v: metricText(d.data.normalRunPct, runRateMeta, 1, '%') },
+      { k: '连续离线（实测）', v: heartbeatMeasured ? metricText(rs?.offlineHours, heartbeat, 1, 'h') : '缺测' },
+      { k: '电量（实测）', v: energyMeasured ? metricText(energy.value, energy, 1, 'kWh') : '缺测' },
       { k: '设计规模', v: st.capacity, unit: 'm³/d', n: 0 },
       { k: '工艺', v: st.process },
     ]} /></div>
+    <div className="rr-station-meta" aria-label="站点数据来源">
+      <span>站点 <RuralMeta meta={d.data.dataMeta} /></span>
+      <span>运行率 <RuralMeta meta={runRateMeta} /></span>
+      <span>出水判定 <RuralMeta meta={compliance} /></span>
+      <span>心跳 <RuralMeta meta={heartbeat} /></span>
+      <span>电量 <RuralMeta meta={energy} /></span>
+    </div>
+    <div className="rr-compliance-values" aria-label="出水最新值">
+      {['cod', 'nh3', 'tp'].map(field => {
+        const point = compliance
+        const labels = { cod: 'COD', nh3: '氨氮', tp: '总磷' }
+        return <span key={field}><b>{labels[field]}</b> {metricText(point?.[field], point, 2, ' mg/L')} <RuralMeta meta={point} compact /></span>
+      })}
+    </div>
 
     <div className="rr-bar" style={{ margin: '8px 0 6px' }}>
       <HudSeg items={[
