@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d()
 }
 
 async function checkT26Fix9() {
@@ -1085,4 +1085,21 @@ async function checkT26Fix16c() {
   requireMatch(css, /\.rural3d-header, \.rural3d-toolbar, \.rural3d-data, \.rural3d-device-card \{[^}]*?pointer-events: auto/, 'HUD 操作区域恢复指针事件')
   requireMatch(css, /@media \(max-width: 1440px\), \(max-height: 900px\)[\s\S]*?\.rural3d-toolbar \{[^}]*?overflow-x: auto/, '窄屏工具栏使用横向滚动')
   return 'T26-FIX-16c：农村供水前端数据质量、消毒离线建议、漏损演示与 3D 窄屏检查通过' + (handler && api ? '（含后端源静态断言）' : '（后端源未挂载，已跳过后端源静态断言）')
+}
+
+async function checkT26Fix17d() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const panel = await read('src/pages/drainage/P5BPanel.jsx')
+  const requireMatch = (source, pattern, label) => {
+    if (!pattern.test(source)) throw new Error('T26-FIX-17d 不变量失败：' + label)
+  }
+  requireMatch(panel, /const provenanceName = source =>/, '前端按来源显示角标')
+  requireMatch(panel, /measured: '实测'.*business: '业务记录'.*estimated: '估算'.*simulated: '演示数据'/, '来源类别展示名称')
+  requireMatch(panel, /meta\?\.observedAt && '数据时间 ' \+ fmtIso\(meta\.observedAt\)/, '来源说明展示数据时间')
+  requireMatch(panel, /<Provenance meta=\{k\.provenance\} \/>/, '灌区态势指标显示来源角标')
+  requireMatch(panel, /<Provenance meta=\{row\.provenance\?\.\[key\]\} \/>/, '态势字段显示来源角标')
+  requireMatch(panel, /当前权限范围暂无已登记的防汛物资业务记录/, '物资业务记录为空时显示空态')
+  requireMatch(panel, /HudDeepLink to={businessLink}/, '空态和分组提供业务系统深链')
+  requireMatch(panel, /灌区台账待接入/, '灌区演示态势不伪装成正式业务台账')
+  return 'T26-FIX-17d：灌区指标可追溯、物资业务态势与空态深链检查通过'
 }

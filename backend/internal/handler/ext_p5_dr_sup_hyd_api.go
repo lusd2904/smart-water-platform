@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 	"time"
@@ -17,8 +18,12 @@ func p5bRound(v float64) float64 { return math.Round(v*100) / 100 }
 func p5bWave(id uint, t time.Time) float64 {
 	return (1 + math.Sin(float64(t.Unix()/3600)/9+float64(id)*1.73)) / 2
 }
-func p5bMetric(label string, value any, unit string) gin.H {
-	return gin.H{"label": label, "value": value, "unit": unit, "caliber": p5bCaliber}
+func p5bMetric(label string, value any, unit string, provenance ...gin.H) gin.H {
+	metric := gin.H{"label": label, "value": value, "unit": unit, "caliber": p5bCaliber}
+	if len(provenance) > 0 {
+		metric["provenance"] = provenance[0]
+	}
+	return metric
 }
 func p5bGroup(key, title string, cols [][2]string, rows []gin.H) gin.H {
 	return gin.H{"key": key, "title": title, "columns": cols, "items": rows, "caliber": p5bCaliber}
@@ -52,6 +57,172 @@ func p5bRate(n, d float64) float64 {
 		return 0
 	}
 	return p5bRound(n / d * 100)
+}
+
+func p5bProvenance(source, quality string, at time.Time, reference string) gin.H {
+	return gin.H{"source": source, "quality": quality, "observedAt": at.UTC().Format(time.RFC3339), "reference": reference}
+}
+
+func p5bEmergencyMaterialText(values ...string) bool {
+	keywords := []string{"防汛", "防洪", "抢险", "应急", "救生", "沙袋", "编织袋", "挡水", "抽水泵", "移动泵", "防水"}
+	for _, value := range values {
+		for _, keyword := range keywords {
+			if strings.Contains(value, keyword) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// p5bHydroMaterialSummary reads the same scoped purchase and stock-movement
+// records used by /biz/material. It excludes the known PRB/zero-operator demo
+// rows and only counts records explicitly related to flood response.
+func (h *H) p5bHydroMaterialSummary(plantIDs []uint, now time.Time) (gin.H, []gin.H, error) {
+	stats := gin.H{"recordCount": 0, "requestCount": 0, "awaitingInbound": 0, "arrived": 0, "outbound": 0, "latestEventAt": ""}
+	if len(plantIDs) == 0 {
+		return stats, []gin.H{}, nil
+	}
+	if !h.DB.Migrator().HasTable(&BizPurchaseReq{}) && !h.DB.Migrator().HasTable(&BizMaterialTxn{}) {
+		return stats, []gin.H{}, nil
+	}
+
+	var requests []BizPurchaseReq
+	if h.DB.Migrator().HasTable(&BizPurchaseReq{}) {
+		if err := h.DB.Where("plant_id IN ?", plantIDs).Order("created_at DESC, id DESC").Limit(2000).Find(&requests).Error; err != nil {
+			return stats, nil, err
+		}
+	}
+	eligible := make([]BizPurchaseReq, 0, len(requests))
+	requestIDs := make([]uint, 0, len(requests))
+	for _, request := range requests {
+		if request.ApplicantID == 0 || strings.HasPrefix(request.Code, "PRB") {
+			continue
+		}
+		eligible = append(eligible, request)
+		requestIDs = append(requestIDs, request.ID)
+	}
+
+	itemsByRequest := map[uint][]BizPurchaseItem{}
+	if len(requestIDs) > 0 && h.DB.Migrator().HasTable(&BizPurchaseItem{}) {
+		var purchaseItems []BizPurchaseItem
+		if err := h.DB.Where("req_id IN ?", requestIDs).Order("id").Find(&purchaseItems).Error; err != nil {
+			return stats, nil, err
+		}
+		for _, item := range purchaseItems {
+			itemsByRequest[item.ReqID] = append(itemsByRequest[item.ReqID], item)
+		}
+	}
+
+	selected := make([]BizPurchaseReq, 0, len(eligible))
+	selectedIDs := make([]uint, 0, len(eligible))
+	itemsForRequest := map[uint][]BizPurchaseItem{}
+	for _, request := range eligible {
+		requestRelevant := p5bEmergencyMaterialText(request.Title, request.Reason)
+		for _, item := range itemsByRequest[request.ID] {
+			if requestRelevant || p5bEmergencyMaterialText(item.Name, item.Spec) {
+				itemsForRequest[request.ID] = append(itemsForRequest[request.ID], item)
+			}
+		}
+		if len(itemsForRequest[request.ID]) == 0 {
+			continue
+		}
+		selected = append(selected, request)
+		selectedIDs = append(selectedIDs, request.ID)
+	}
+
+	flowsByRequest := map[uint][]BizPurchaseFlow{}
+	if len(selectedIDs) > 0 && h.DB.Migrator().HasTable(&BizPurchaseFlow{}) {
+		var flows []BizPurchaseFlow
+		if err := h.DB.Where("req_id IN ?", selectedIDs).Order("created_at, id").Find(&flows).Error; err != nil {
+			return stats, nil, err
+		}
+		for _, flow := range flows {
+			if flow.Result == "pass" {
+				flowsByRequest[flow.ReqID] = append(flowsByRequest[flow.ReqID], flow)
+			}
+		}
+	}
+
+	var transactions []BizMaterialTxn
+	if h.DB.Migrator().HasTable(&BizMaterialTxn{}) {
+		query := h.DB.Where("plant_id IN ? AND operator_id > 0", plantIDs)
+		if err := query.Order("created_at DESC, id DESC").Limit(2000).Find(&transactions).Error; err != nil {
+			return stats, nil, err
+		}
+	}
+	inboundByRequest := map[uint]time.Time{}
+	manualInbound, manualOutbound := []BizMaterialTxn{}, []BizMaterialTxn{}
+	for _, transaction := range transactions {
+		if transaction.PurchaseID > 0 {
+			if transaction.Kind == "in" && transaction.PurchaseID > 0 {
+				if previous := inboundByRequest[transaction.PurchaseID]; transaction.CreatedAt.After(previous) {
+					inboundByRequest[transaction.PurchaseID] = transaction.CreatedAt
+				}
+			}
+			continue
+		}
+		if !p5bEmergencyMaterialText(transaction.Name, transaction.Purpose) {
+			continue
+		}
+		if transaction.Kind == "in" {
+			manualInbound = append(manualInbound, transaction)
+		} else if transaction.Kind == "out" {
+			manualOutbound = append(manualOutbound, transaction)
+		}
+	}
+
+	var latest time.Time
+	for _, request := range selected {
+		stats["requestCount"] = stats["requestCount"].(int) + 1
+		if request.UpdatedAt.After(latest) {
+			latest = request.UpdatedAt
+		}
+		for _, flow := range flowsByRequest[request.ID] {
+			if flow.CreatedAt.After(latest) {
+				latest = flow.CreatedAt
+			}
+		}
+		if request.Status == "approved" {
+			stats["awaitingInbound"] = stats["awaitingInbound"].(int) + 1
+		}
+		if request.Status == "received" {
+			stats["arrived"] = stats["arrived"].(int) + 1
+			if arrivedAt := inboundByRequest[request.ID]; arrivedAt.After(latest) {
+				latest = arrivedAt
+			}
+		}
+	}
+	stats["arrived"] = stats["arrived"].(int) + len(manualInbound)
+	stats["outbound"] = len(manualOutbound)
+	stats["recordCount"] = len(selected) + len(manualInbound) + len(manualOutbound)
+	for _, transaction := range append(manualInbound, manualOutbound...) {
+		if transaction.CreatedAt.After(latest) {
+			latest = transaction.CreatedAt
+		}
+	}
+	if !latest.IsZero() {
+		stats["latestEventAt"] = latest.UTC().Format(time.RFC3339)
+	}
+	if stats["recordCount"].(int) == 0 {
+		return stats, []gin.H{}, nil
+	}
+
+	meta := func(reference string) gin.H {
+		at := latest
+		if at.IsZero() {
+			at = now
+		}
+		return p5bProvenance("business", "已登记业务记录；排除初始化演示记录", at, reference)
+	}
+	stats["provenance"] = meta("防汛相关物资业务记录汇总")
+	row := gin.H{"id": "flood-material-summary", "name": "防汛相关物资业务态势", "requestCount": stats["requestCount"],
+		"awaitingInbound": stats["awaitingInbound"], "arrived": stats["arrived"], "outbound": stats["outbound"], "latestEventAt": stats["latestEventAt"]}
+	row["provenance"] = gin.H{
+		"requestCount": meta("业务采购申请及其明细"), "awaitingInbound": meta("已批准、尚未入库的业务申请"),
+		"arrived": meta("采购入库或手工入库流水"), "outbound": meta("手工出库流水"), "latestEventAt": meta("最近业务记录时间"),
+	}
+	return stats, []gin.H{row}, nil
 }
 
 func (h *H) p5bRead(c *gin.Context, domain, topic string) {
@@ -123,9 +294,13 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 	series := []gin.H{}
 	lines := []gin.H{}
 	items := []gin.H{}
+	businessLinks := map[string]string{}
 	note := "静态演示目录；所有过程值按对象 ID 与时间读时推算；只读，不生成业务工单、不下发设备指令。"
 	link := "/biz/equip/ledger"
 	for _, r := range rows {
+		if domain == "hydro" && topic == "flood" && r.Kind == "allocation" {
+			continue
+		}
 		x := p5bBase(r)
 		w := p5bWave(r.ID, at)
 		i := int(r.ID % 7)
@@ -244,23 +419,6 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 			x["closure"] = "发现 → 派发 → 处置 → 复核 → 销号 → 归档"
 		case "hydro/flood":
 			x["kind"] = r.Kind
-			if r.Kind == "allocation" {
-				stage := int(w * 2.99)
-				x["material"] = []string{"编织袋", "移动泵", "救生衣"}[i%3]
-				x["quantity"] = []int{500, 2, 80}[i%3]
-				x["status"] = []string{"申领", "在途", "到位"}[stage]
-				x["from"] = r.Category + "中心仓"
-				x["to"] = r.Category + "抢险点"
-				x["requestedAt"] = at.Add(-6 * time.Hour).Format(time.RFC3339)
-				x["departedAt"] = "待出库"
-				x["arrivedAt"] = "待签收"
-				if stage > 0 {
-					x["departedAt"] = at.Add(-3 * time.Hour).Format(time.RFC3339)
-				}
-				if stage > 1 {
-					x["arrivedAt"] = at.Add(-time.Hour).Format(time.RFC3339)
-				}
-			}
 			if r.Kind == "irrigation" {
 				incoming := p5bRound(8 + w*6)
 				demand := p5bRound(9 + w*3)
@@ -275,7 +433,16 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 				x["crop"] = "冬小麦"
 				x["ndvi"] = p5bRound(.42 + w*.38)
 				x["feeWan"] = p5bRound(allocation * 86400 * .08 / 10000)
-				x["aqueduct"] = []string{"正常", "伸缩缝待巡查", "渗漏待复核"}[i%3]
+				x["aqueduct"] = "未接入渡槽巡查台账"
+				x["provenance"] = gin.H{
+					"incoming":    p5bProvenance("simulated", "演示值，未接入灌区计量", at, r.Code),
+					"demand":      p5bProvenance("simulated", "演示值，未接入农业需水业务", at, r.Code),
+					"allocated":   p5bProvenance("estimated", "按演示来水与需水取较小值", at, r.Code),
+					"gap":         p5bProvenance("estimated", "按演示需水减配水计算", at, r.Code),
+					"moisturePct": p5bProvenance("simulated", "演示值，未接入墒情传感器", at, r.Code),
+					"ndvi":        p5bProvenance("simulated", "演示值，未接入遥感产品", at, r.Code),
+					"feeWan":      p5bProvenance("estimated", "按演示配水量乘固定示例费率", at, r.Code),
+				}
 			}
 			if r.Kind == "sediment" {
 				x["sedimentKgM3"] = p5bRound(.4 + w*2)
@@ -383,18 +550,65 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 			key := x["kind"].(string)
 			subsets[key] = append(subsets[key], x)
 		}
-		add("allocation", "Y12 · 防汛物资调拨追踪", [][2]string{{"material", "物资"}, {"quantity", "数量"}, {"status", "状态"}, {"from", "调出"}, {"to", "到达"}, {"requestedAt", "申领"}, {"departedAt", "在途"}, {"arrivedAt", "到位"}}, subsets["allocation"])
+		materialStats, materialRows, err := h.p5bHydroMaterialSummary(ids, at)
+		if err != nil {
+			resp.Fail(c, 500, "防汛物资业务记录读取失败")
+			return
+		}
+		subsets["allocation"] = materialRows
+		add("allocation", "Y12 · 防汛物资业务态势", [][2]string{{"requestCount", "业务申请"}, {"awaitingInbound", "已批准待入库"}, {"arrived", "已到位入库"}, {"outbound", "出库领用"}, {"latestEventAt", "最近业务记录"}}, subsets["allocation"])
+		if demoRows := subsets["irrigation"]; len(demoRows) > 0 {
+			incoming, demand := p5bSum(demoRows, "incoming"), p5bSum(demoRows, "demand")
+			allocated, gap := p5bSum(demoRows, "allocated"), p5bSum(demoRows, "gap")
+			var moisture, ndvi float64
+			for _, row := range demoRows {
+				moisture += row["moisturePct"].(float64)
+				ndvi += row["ndvi"].(float64)
+			}
+			moisture = p5bRound(moisture / float64(len(demoRows)))
+			ndvi = p5bRound(ndvi / float64(len(demoRows)))
+			fee := p5bSum(demoRows, "feeWan")
+			reference := "确定性演示目录汇总；未接入灌区计量或农业业务"
+			provenance := gin.H{
+				"incoming":    p5bProvenance("simulated", "演示值，未校准", at, reference),
+				"demand":      p5bProvenance("simulated", "演示值，未校准", at, reference),
+				"allocated":   p5bProvenance("estimated", "由演示来水与需水计算", at, reference),
+				"gap":         p5bProvenance("estimated", "由演示需水减配水计算", at, reference),
+				"moisturePct": p5bProvenance("simulated", "演示值，未接入墒情传感器", at, reference),
+				"ndvi":        p5bProvenance("simulated", "演示值，未接入遥感产品", at, reference),
+				"feeWan":      p5bProvenance("estimated", "按示例费率计算，非正式计费", at, reference),
+			}
+			subsets["irrigation"] = []gin.H{{"id": "irrigation-summary", "name": "灌区综合态势", "incoming": incoming, "demand": demand,
+				"allocated": allocated, "gap": gap, "channel": "演示目录汇总", "schedule": "未接入配水计划业务",
+				"moisturePct": moisture, "crop": "未接入农业业务", "ndvi": ndvi, "feeWan": fee,
+				"aqueduct": "未接入渡槽巡查台账", "provenance": provenance}}
+		}
 		add("irrigation", "X52 · 来水—需水—配水与渠系联调", [][2]string{{"incoming", "来水 m³/s"}, {"demand", "需水 m³/s"}, {"allocated", "配水 m³/s"}, {"gap", "缺口 m³/s"}, {"channel", "渠系"}, {"schedule", "联调方案"}}, subsets["irrigation"])
 		add("agriculture", "X52 · 墒情、遥感、资源费与渡槽", [][2]string{{"moisturePct", "相对墒情 %"}, {"crop", "作物"}, {"ndvi", "遥感 NDVI"}, {"feeWan", "资源费 万元/d"}, {"aqueduct", "渡槽"}}, subsets["irrigation"])
 		add("sediment", "X53 · 泥沙调度与航运约束", [][2]string{{"sedimentKgM3", "含沙 kg/m³"}, {"flowM3s", "流量 m³/s"}, {"draftM", "通航水深 m"}, {"minDraftM", "水深约束 m"}, {"navigation", "通航受限"}, {"constraint", "调度约束"}}, subsets["sediment"])
-		kpis = []gin.H{p5bMetric("调拨记录", len(subsets["allocation"]), "单"), p5bMetric("来水", p5bSum(subsets["irrigation"], "incoming"), "m³/s"), p5bMetric("需水", p5bSum(subsets["irrigation"], "demand"), "m³/s"), p5bMetric("配水", p5bSum(subsets["irrigation"], "allocated"), "m³/s")}
+		if len(subsets["allocation"]) > 0 {
+			kpis = append(kpis, p5bMetric("防汛物资业务记录", materialStats["recordCount"], "条", materialStats["provenance"].(gin.H)))
+		}
+		if len(subsets["irrigation"]) > 0 {
+			summary := subsets["irrigation"][0]
+			meta := summary["provenance"].(gin.H)
+			kpis = append(kpis,
+				p5bMetric("来水", summary["incoming"], "m³/s", meta["incoming"].(gin.H)),
+				p5bMetric("需水", summary["demand"], "m³/s", meta["demand"].(gin.H)),
+				p5bMetric("配水", summary["allocated"], "m³/s", meta["allocated"].(gin.H)),
+				p5bMetric("墒情", summary["moisturePct"], "%", meta["moisturePct"].(gin.H)),
+				p5bMetric("NDVI", summary["ndvi"], "", meta["ndvi"].(gin.H)),
+				p5bMetric("水资源费", summary["feeWan"], "万元/d", meta["feeWan"].(gin.H)),
+			)
+		}
+		businessLinks = map[string]string{"allocation": "/biz/material/stock", "irrigation": "/biz", "agriculture": "/biz", "sediment": "/biz"}
 		link = "/biz/material/stock"
-		note += " 配水=min(来水,需水)；资源费=配水×86400×0.08元/m³，仅演示。遥感、墒情与航运约束未接外部系统。"
+		note += " 灌区无已发现的配水、计量、墒情、遥感或水资源费业务表，来水/需水/墒情/NDVI 为确定性演示值，配水/缺口/资源费为估算；各项附来源、质量与数据时间。物资态势只统计 PlantIDs 范围内明确关联防汛/抢险的非初始化业务记录；现有物资表没有单独运输节点，已批准待入库不代表已发运，详细台账留在 /biz。"
 	case "hydro/reservoir":
 		add("archive", "X54 · 一库一档一图一码", [][2]string{{"archiveCode", "完整档案码"}, {"mapRef", "档案图定位"}, {"inspection", "巡查状态"}, {"inspectionAt", "最近巡查"}}, items)
 		add("management", "X54 · 四全四管 / 六位一体", [][2]string{{"fourAll", "四全"}, {"fourManage", "四管"}, {"sixInOne", "六位一体"}, {"archiveNote", "口径"}}, items)
 		kpis = []gin.H{p5bMetric("已建档水库", len(items), "座"), p5bMetric("档案码", len(items), "个")}
 		note += " 档案关联现有水库 ID；演示档案码不是主管部门正式编码。"
 	}
-	resp.OK(c, gin.H{"caliber": p5bCaliber, "readOnly": true, "persisted": false, "at": at.Format(time.RFC3339), "period": period, "selectedObjectId": selected, "groups": groups, "kpis": kpis, "options": options, "series": series, "lines": lines, "note": note, "businessLink": link})
+	resp.OK(c, gin.H{"caliber": p5bCaliber, "readOnly": true, "persisted": false, "at": at.Format(time.RFC3339), "period": period, "selectedObjectId": selected, "groups": groups, "kpis": kpis, "options": options, "series": series, "lines": lines, "note": note, "businessLink": link, "businessLinks": businessLinks})
 }

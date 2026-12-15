@@ -20,6 +20,14 @@ const text = value => {
   const s = String(value)
   return ISO_Z.test(s) ? fmtIso(s) : s
 }
+const provenanceName = source => ({ measured: '实测', business: '业务记录', estimated: '估算', simulated: '演示数据' }[source] || '来源未分类')
+const provenanceTitle = meta => [meta?.source, meta?.quality, meta?.observedAt && '数据时间 ' + fmtIso(meta.observedAt), meta?.reference].filter(Boolean).join(' · ')
+function Provenance({ meta }) {
+  if (!meta) return null
+  return <span title={provenanceTitle(meta)} aria-label={provenanceTitle(meta)} style={{ display: 'block', marginTop: 3, color: meta.source === 'business' || meta.source === 'measured' ? '#86efac' : '#ffd789', fontSize: 10, lineHeight: 1.35 }}>
+    {provenanceName(meta.source)} · {meta.observedAt ? fmtIso(meta.observedAt) : '时间未记录'}
+  </span>
+}
 
 function reservoirMetrics(data) {
   const rows = data?.groups?.find(group => group.key === 'archive')?.items || []
@@ -102,6 +110,7 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
   }
   const group = data?.groups?.find(g => g.key === tab) || data?.groups?.[0]
   const rows = group?.items || []
+  const businessLink = data?.businessLinks?.[group?.key] || data?.businessLink || '/biz/equip/ledger'
   const chart = data?.series?.length ? {
     grid: { left: 18, right: 24, top: 48, bottom: 12, containLabel: true },
     legend: { top: 4, textStyle: { color: '#b9d6e8' } }, tooltip: { trigger: 'axis' },
@@ -119,18 +128,18 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
       <button type="button" className="p5b-button" onClick={q.retry}>刷新</button>
     </div>
     {q.loading ? <div className="p5b-state" role="status">正在读取当前权限范围…</div> : q.error ? <div className="p5b-state" role="alert">{q.error}<button className="p5b-button" onClick={q.retry}>重试</button></div> : <>
-      {!!data?.kpis?.length && <div className="p5b-kpis">{data.kpis.map(k => <div key={k.label} className="p5b-kpi"><span>{k.label}</span><b>{text(k.value)} <small>{k.unit}</small></b></div>)}</div>}
+      {!!data?.kpis?.length && <div className="p5b-kpis">{data.kpis.map(k => <div key={k.label} className="p5b-kpi"><span>{k.label}</span><b>{text(k.value)} <small>{k.unit}</small></b><Provenance meta={k.provenance} /></div>)}</div>}
       <div className="p5b-tabs" role="tablist" aria-label="深度态势分类">{data?.groups?.map(g => <button key={g.key} type="button" role="tab" aria-selected={g.key === group?.key} className="p5b-button" onClick={() => setTab(g.key)}>{g.title}</button>)}</div>
       <div className="p5b-scroll" role="tabpanel" aria-label={group?.title}>
-        {!rows.length ? <div className="p5b-state">当前权限范围暂无数据</div> : <>
+        {!rows.length ? <div className="p5b-state">{topic === 'flood' && domain === 'hydro' && group?.key === 'allocation' ? <>当前权限范围暂无已登记的防汛物资业务记录。<HudDeepLink to={businessLink}>前往物资台账与办理</HudDeepLink></> : '当前权限范围暂无数据'}</div> : <>
           {topic === 'quality' && <P5Heat rows={rows} quality lowOn={lowOn} />}
           {topic === 'outfall' && group?.key === 'patrol' && <P5Heat rows={rows} />}
           {topic === 'outfall' && group?.key === 'ecology' && chart && <div className="p5b-chart"><HudChart option={chart} /></div>}
-          <div className="p5b-table-wrap"><table className="p5b-table"><thead><tr>{group?.columns?.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}>{group.columns.map(([key]) => <td key={key}>{text(row[key])}</td>)}</tr>)}</tbody></table></div>
+          <div className="p5b-table-wrap"><table className="p5b-table"><thead><tr>{group?.columns?.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}>{group.columns.map(([key]) => <td key={key}>{text(row[key])}<Provenance meta={row.provenance?.[key]} /></td>)}</tr>)}</tbody></table></div>
         </>}
       </div>
       <p className="p5b-note">{data?.note}</p>
-      <HudDeepLink to={data?.businessLink || '/biz/equip/ledger'}>{topic === 'flood' && domain === 'drainage' ? '复盘报告 · 前往业务系统' : '档案与办理 · 前往业务系统'}</HudDeepLink>
+      <HudDeepLink to={businessLink}>{topic === 'flood' && domain === 'drainage' ? '复盘报告 · 前往业务系统' : topic === 'flood' && domain === 'hydro' && group?.key === 'allocation' ? '物资台账与办理 · 前往业务系统' : topic === 'flood' && domain === 'hydro' && ['irrigation', 'agriculture'].includes(group?.key) ? '灌区台账待接入 · 前往业务系统' : topic === 'flood' && domain === 'hydro' ? '业务系统入口 · 前往业务系统' : '档案与办理 · 前往业务系统'}</HudDeepLink>
     </>}
   </div>
 }
