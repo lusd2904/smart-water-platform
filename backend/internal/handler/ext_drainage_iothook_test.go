@@ -2,13 +2,35 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"swplatform/internal/model"
 )
 
-// 易涝点水深：绑定物联网监测点（IOTW{id}d）且 30 分钟内有读数时优先读物联网，否则回退 dr_waterlog_readings 种子。
+func t29dr1bBindMonitorPoint(t *testing.T, h *H, point model.MonitorPoint, prop string, sampleSec int) {
+	t.Helper()
+	if err := h.DB.AutoMigrate(&IotProduct{}, &IotDevice{}, &IotProperty{}, &IotBind{}, &t29i7IotPointLatest{}); err != nil {
+		t.Fatal(err)
+	}
+	productKey := fmt.Sprintf("drb-%d", point.ID)
+	iotCode := fmt.Sprintf("drbdev-%d", point.ID)
+	if err := h.DB.Create(&IotProduct{Key: productKey, Name: "排水测试设备", Protocol: "mqtt", Category: "drainage"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.Create(&IotProperty{ProductKey: productKey, Code: prop, SampleSec: sampleSec, Kind: "analog"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.Create(&IotDevice{IotCode: iotCode, ProductKey: productKey, PlantID: point.PlantID, TargetType: point.Target, TargetID: point.TargetID, Online: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.Create(&IotBind{ProductKey: productKey, PropCode: prop, IotCode: iotCode, Target: "monitor", TargetID: point.ID, TargetCode: point.Code, Agg: "last"}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 易涝点水深：只把绑定监测点的有效 MQTT 最新值当实测；缺测时显示种子并标明来源。
 func TestDrWaterlogIotFirst(t *testing.T) {
 	h, p1, _ := dr2bTestDB(t)
 	var wp DrWaterlogPoint
@@ -26,42 +48,50 @@ func TestDrWaterlogIotFirst(t *testing.T) {
 		return DrWaterlogSnap{}
 	}
 
-	// 1) 未绑定物联网监测点：读种子 12cm
+	// 1) 没有有效 MQTT 最新值：明确回退到种子 12cm
 	if s := snapOf(); s.Source != "seed" || s.DepthCm != 12 {
-		t.Fatalf("无物联网数据时应回退种子 12cm，得到 source=%s depth=%v", s.Source, s.DepthCm)
+		t.Fatalf("无有效 MQTT 最新值时应回退种子 12cm，得到 source=%s depth=%v", s.Source, s.DepthCm)
 	}
 
-	// 2) 只有过期读数（2 小时前）：仍回退种子
 	mp := model.MonitorPoint{PlantID: p1, Code: iotPtCode("W", wp.ID, "d"), Name: "易涝点积水", Kind: "iot", Target: "waterlog", TargetID: wp.ID, Unit: "cm", Limit: 30}
 	if err := h.DB.Create(&mp).Error; err != nil {
 		t.Fatal(err)
 	}
+	t29dr1bBindMonitorPoint(t, h, mp, "d", 60)
 	now := time.Now()
-	h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-2 * time.Hour), Value: 45})
+	drFloodTestLatest(t, h, mp, 45, iotQOK, now.Add(-2*time.Hour))
 	if s := snapOf(); s.Source != "seed" || s.DepthCm != 12 {
-		t.Fatalf("物联网读数过期时应回退种子，得到 source=%s depth=%v", s.Source, s.DepthCm)
+		t.Fatalf("最新 MQTT 值过期时应回退种子，得到 source=%s depth=%v", s.Source, s.DepthCm)
 	}
 
-	// 3) 有新鲜读数：读物联网最新值，持续时长从最近一次无积水读数起算，7 日峰值取 MAX
-	h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-40 * time.Minute), Value: 0.2})
-	h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-20 * time.Minute), Value: 18})
-	h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-5 * time.Minute), Value: 20})
+	// 3) 只有新鲜最新值是实测；旧历史和种子峰值不补入实测历史统计。
+	drFloodTestLatest(t, h, mp, 20, iotQOK, now.Add(-5*time.Minute))
 	s := snapOf()
 	if s.Source != "iot" || s.DepthCm != 20 {
-		t.Fatalf("应优先读物联网 20cm，得到 source=%s depth=%v", s.Source, s.DepthCm)
+		t.Fatalf("应读取可信 MQTT 最新值 20cm，得到 source=%s depth=%v", s.Source, s.DepthCm)
 	}
-	if s.Max7dCm != 45 {
-		t.Fatalf("7 日峰值应为 45，得到 %v", s.Max7dCm)
+	if s.Max7dCm != 0 {
+		t.Fatalf("最新值不能拼接种子 7 日峰值，得到 %v", s.Max7dCm)
 	}
-	if s.DurationMin < 34 || s.DurationMin > 36 {
-		t.Fatalf("持续时长应约 35 分钟，得到 %d", s.DurationMin)
+	if s.DurationMin != 0 {
+		t.Fatalf("没有可验证实测历史时持续时长应为 0，得到 %d", s.DurationMin)
 	}
 	if s.Level != drDepthLevel(20) {
 		t.Fatalf("积水等级应按物联网水深计算，得到 %s", s.Level)
 	}
+	drFloodTestLatest(t, h, mp, 99, iotQFault, now.Add(-time.Minute))
+	if s := snapOf(); s.Source != "seed" || s.DepthCm != 12 {
+		t.Fatalf("坏质量最新值不能覆盖种子，得到 source=%s depth=%v", s.Source, s.DepthCm)
+	}
+	if err := h.DB.Model(&t29i7IotPointLatest{}).Where("point_id = ?", mp.ID).Update("source", "demo_feed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if s := snapOf(); s.Source != "seed" || s.DepthCm != 12 {
+		t.Fatalf("非 MQTT 最新值不能覆盖种子，得到 source=%s depth=%v", s.Source, s.DepthCm)
+	}
 }
 
-// 窨井液位/流量：已绑定物联网且 30 分钟内有读数的监测点用最新读数覆盖 Last；没有绑定或读数过期的沿用原值。
+// 窨井液位/流量：只把有效 MQTT 最新值写入兼容字段，缺测和过期值清空演示 Last。
 func TestDrIotOverlayLast(t *testing.T) {
 	h, p1, _ := dr2bTestDB(t)
 	var lv model.MonitorPoint
@@ -86,36 +116,35 @@ func TestDrIotOverlayLast(t *testing.T) {
 		return pts
 	}
 
-	// 1) 没有 iot_bind 表：不覆盖
+	// 1) 没有可信最新值表：报告无样本，不保留 Last 中的演示值。
 	pts := load()
-	if n := h.drIotOverlayLast(pts, now); n != 0 || pts[0].Last != lv.Last {
-		t.Fatalf("无 iot_bind 表时不应覆盖，得到 n=%d last=%v", n, pts[0].Last)
+	if n := h.drIotOverlayLast(pts, now); n != 0 || pts[0].Last != 0 {
+		t.Fatalf("缺测时应清除演示 Last，得到 n=%d last=%v", n, pts[0].Last)
 	}
 
-	// 2) 有表但没有绑定：不覆盖
+	// 2) 有绑定表但没有映射或最新值：仍明确保持缺测。
 	if err := h.DB.AutoMigrate(&IotBind{}); err != nil {
 		t.Fatal(err)
 	}
 	pts = load()
-	if n := h.drIotOverlayLast(pts, now); n != 0 || pts[0].Last != lv.Last {
-		t.Fatalf("未绑定时不应覆盖，得到 n=%d last=%v", n, pts[0].Last)
+	if n := h.drIotOverlayLast(pts, now); n != 0 || pts[0].Last != 0 {
+		t.Fatalf("没有最新值时应保持缺测，得到 n=%d last=%v", n, pts[0].Last)
 	}
 
-	// 3) 两点都绑定：新鲜读数覆盖，过期读数不覆盖
+	// 3) 两点都完成设备/属性/绑定映射：只有新鲜 MQTT 最新值覆盖。
 	for _, p := range []model.MonitorPoint{lv, stale} {
-		b := IotBind{IotCode: "T" + p.Code, PropCode: "level", Target: "monitor", TargetID: p.ID, TargetCode: p.Code, Agg: "last"}
-		if err := h.DB.Create(&b).Error; err != nil {
-			t.Fatal(err)
-		}
+		t29dr1bBindMonitorPoint(t, h, p, "level", 60)
 	}
+	drFloodTestLatest(t, h, lv, 3.3, iotQOK, now.Add(-2*time.Minute))
+	drFloodTestLatest(t, h, stale, 9.9, iotQOK, now.Add(-2*time.Hour))
 	pts = load()
 	n := h.drIotOverlayLast(pts, now)
-	if n != 1 || pts[0].Last != 3.3 || pts[1].Last != 1.1 {
-		t.Fatalf("应只覆盖有新鲜读数的点，得到 n=%d last=%v/%v", n, pts[0].Last, pts[1].Last)
+	if n != 1 || pts[0].Last != 3.3 || pts[1].Last != 0 {
+		t.Fatalf("应只覆盖有新鲜读数的点并清除过期演示值，得到 n=%d last=%v/%v", n, pts[0].Last, pts[1].Last)
 	}
 }
 
-// 管网传感器：同井绑定物联网气体监测点且 30 分钟内有读数时改读实时值并重算告警；读数过期的水质节点沿用种子。
+// 管网传感器：同厂同井的有效 MQTT 因子重算告警；缺测因子清除种子值并单独标记。
 func TestDrPipeSensorIot(t *testing.T) {
 	h, p1, _ := dr2bTestDB(t)
 	if err := h.DB.AutoMigrate(&DrPipeSensor{}); err != nil {
@@ -136,13 +165,15 @@ func TestDrPipeSensorIot(t *testing.T) {
 		if err := h.DB.Create(&mp).Error; err != nil {
 			t.Fatal(err)
 		}
-		h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-3 * time.Minute), Value: v})
+		t29dr1bBindMonitorPoint(t, h, mp, code, 60)
+		drFloodTestLatest(t, h, mp, v, iotQOK, now.Add(-3*time.Minute))
 	}
 	mpq := model.MonitorPoint{PlantID: p1, Code: iotPtCode("Q", 902, "cod"), Name: "水质cod", Kind: "iot", Target: "manhole", TargetID: 902}
 	if err := h.DB.Create(&mpq).Error; err != nil {
 		t.Fatal(err)
 	}
-	h.DB.Create(&model.MonitorReading{PointID: mpq.ID, TS: now.Add(-2 * time.Hour), Value: 100})
+	t29dr1bBindMonitorPoint(t, h, mpq, "cod", 60)
+	drFloodTestLatest(t, h, mpq, 100, iotQOK, now.Add(-2*time.Hour))
 
 	rows := []DrPipeSensor{gas, qual}
 	hit := h.drPipeSensorIot(rows, now)
@@ -154,71 +185,84 @@ func TestDrPipeSensorIot(t *testing.T) {
 	if err := json.Unmarshal([]byte(g.MetricsJSON), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["h2s"] != 15.0 || m["o2"] != 20.8 || m["ch4"] != 3.0 {
-		t.Fatalf("气体指标应被物联网值覆盖且保留未上报项，得到 %v", m)
+	if m["h2s"] != 15.0 || m["o2"] != 20.8 || m["ch4"] != nil {
+		t.Fatalf("只应保留已实测因子，缺测气体因子应清空，得到 %v", m)
 	}
 	if !g.Online || !g.Alarm || g.AlarmReason == "" {
 		t.Fatalf("H2S 15 ppm 应在线且告警，得到 online=%v alarm=%v reason=%q", g.Online, g.Alarm, g.AlarmReason)
 	}
 	q := rows[1]
-	if q.MetricsJSON != `{"cod":560}` || !q.Alarm || q.AlarmReason != "种子告警" {
-		t.Fatalf("读数过期的水质节点应沿用种子，得到 %+v", q)
+	var qm map[string]any
+	if err := json.Unmarshal([]byte(q.MetricsJSON), &qm); err != nil {
+		t.Fatal(err)
+	}
+	if q.Online || q.Alarm || q.AlarmReason != "" || qm["cod"] != nil || qm["dataMeta"].(map[string]any)["cod"].(map[string]any)["source"] != "missing" {
+		t.Fatalf("过期 COD 不能沿用种子或告警，且应标记缺测，得到 %+v metrics=%v", q, qm)
 	}
 }
 
-// 重点排水户排口：COD 监测点被物联网 cod 属性绑定且 30 分钟内有读数时改读实时值；未绑定或读数过期的沿用种子。
+// 重点排水户排口：只采纳有绑定的有效 MQTT 因子，未绑定或过期因子保持缺测。
 func TestDrHouseholdIot(t *testing.T) {
 	h, p1, _ := dr2bTestDB(t)
 	now := time.Now()
-	mk := func(hh uint, code string, ago time.Duration, v float64) model.MonitorPoint {
+	mk := func(hh uint, code string) model.MonitorPoint {
 		mp := model.MonitorPoint{PlantID: p1, Code: code, Name: code + "出口COD", Kind: "quality", Target: "household", TargetID: hh, Unit: "mg/L", Limit: 500}
 		if err := h.DB.Create(&mp).Error; err != nil {
 			t.Fatal(err)
 		}
-		h.DB.Create(&model.MonitorReading{PointID: mp.ID, TS: now.Add(-ago), Value: v})
 		return mp
 	}
-	fresh := mk(701, "HHT1", 3*time.Minute, 620)
-	stale := mk(702, "HHT2", 2*time.Hour, 900)
-	mk(703, "HHT3", 3*time.Minute, 880)
+	fresh := mk(701, "HHT1")
+	stale := mk(702, "HHT2")
+	unbound := mk(703, "HHT3")
 	tels := func() []DrHouseholdTelemetry {
 		return []DrHouseholdTelemetry{
-			{HouseholdID: 701, COD: 200, CODLimit: 500},
-			{HouseholdID: 702, COD: 300, CODLimit: 500},
-			{HouseholdID: 703, COD: 100, CODLimit: 500},
+			{PlantID: p1, HouseholdID: 701, COD: 200, CODLimit: 500},
+			{PlantID: p1, HouseholdID: 702, COD: 300, CODLimit: 500},
+			{PlantID: p1, HouseholdID: 703, COD: 100, CODLimit: 500},
 		}
 	}
 
-	// 1) 没有 iot_bind 表：不改
+	// 1) 没有 iot_bind 表：种子 COD 不应被当作实测。
 	ts := tels()
-	if hit := h.drHouseholdIot(ts, now); len(hit) != 0 || ts[0].COD != 200 {
-		t.Fatalf("无 iot_bind 表时不应改读，得到 hit=%v cod=%v", hit, ts[0].COD)
+	if hit := h.drHouseholdIot(ts, now); len(hit) != 0 || ts[0].COD != 0 {
+		t.Fatalf("无绑定时种子 COD 应保持缺测，得到 hit=%v cod=%v", hit, ts[0].COD)
 	}
 
-	// 2) 绑定 701（新鲜）与 702（过期）；703 有新鲜读数但未绑定
-	if err := h.DB.AutoMigrate(&IotBind{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []model.MonitorPoint{fresh, stale} {
-		b := monBind("cod", p.ID, p.Code)
-		b.IotCode = "T" + p.Code
-		if err := h.DB.Create(&b).Error; err != nil {
-			t.Fatal(err)
+	// 2) 绑定 701（新鲜）与 702（过期）；703 有新鲜值但未绑定。
+	for _, item := range []struct {
+		point model.MonitorPoint
+		value float64
+		age   time.Duration
+	}{{fresh, 620, 3 * time.Minute}, {stale, 900, 2 * time.Hour}, {unbound, 880, 3 * time.Minute}} {
+		if item.point.ID != unbound.ID {
+			t29dr1bBindMonitorPoint(t, h, item.point, "cod", 60)
 		}
+		drFloodTestLatest(t, h, item.point, item.value, iotQOK, now.Add(-item.age))
 	}
 	ts = tels()
 	hit := h.drHouseholdIot(ts, now)
 	if !hit[701] || hit[702] || hit[703] {
 		t.Fatalf("应只有 701 改读物联网，得到 %v", hit)
 	}
-	if ts[0].COD != 620 || ts[1].COD != 300 || ts[2].COD != 100 {
-		t.Fatalf("COD 应为 620/300/100，得到 %v/%v/%v", ts[0].COD, ts[1].COD, ts[2].COD)
+	if ts[0].COD != 620 || ts[1].COD != 0 || ts[2].COD != 0 {
+		t.Fatalf("只有已绑定且新鲜的 COD 才能作为实测，得到 %v/%v/%v", ts[0].COD, ts[1].COD, ts[2].COD)
 	}
 }
 
-// 泵站 RTU：按 (device_id, code) 取最新读数，不再被高频上报的泵挤掉；已绑定物联网的泵只认 30 分钟内读数。
+// 泵站 RTU：按 (device_id, code) 只保留 15 分钟内最新 MQTT/q=0 行，坏来源会挡住更旧的正常值。
 func TestDrPumpRtuLatest(t *testing.T) {
 	h, p1, _ := dr2bTestDB(t)
+	if !h.DB.Migrator().HasColumn("device_readings", "source") {
+		if err := h.DB.Exec("ALTER TABLE device_readings ADD COLUMN source VARCHAR(16)").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !h.DB.Migrator().HasColumn("device_readings", "q") {
+		if err := h.DB.Exec("ALTER TABLE device_readings ADD COLUMN q INTEGER").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	now := time.Now()
 	mkDev := func(code string) model.Device {
 		d := model.Device{PlantID: p1, StationType: "pump", Code: code, Name: code, Category: "水泵", PowerKW: 30, Status: "running"}
@@ -243,14 +287,21 @@ func TestDrPumpRtuLatest(t *testing.T) {
 	rd(dB.ID, "freq", 2*time.Minute, 48)
 	rd(dC.ID, "current", 2*time.Hour, 40)
 	ids := []uint{dA.ID, dB.ID, dC.ID}
-
-	// 1) 没有 iot_bind 表：全部按最新读数，不标物联网
-	v, iot := h.drPumpRtuLatest(ids, now)
-	if len(iot) != 0 || v[dA.ID]["current"] != 20 || v[dB.ID]["current"] != 55.5 || v[dC.ID]["current"] != 40 {
-		t.Fatalf("无绑定时应取各泵最新读数，得到 v=%v iot=%v", v, iot)
+	if err := h.DB.Exec("UPDATE device_readings SET source = 'mqtt', q = ?", iotQOK).Error; err != nil {
+		t.Fatal(err)
+	}
+	rd(dA.ID, "current", time.Minute, 99)
+	if err := h.DB.Exec("UPDATE device_readings SET source = 'demo_feed' WHERE device_id = ? AND code = 'current' AND ts > ?", dA.ID, now.Add(-2*time.Minute)).Error; err != nil {
+		t.Fatal(err)
 	}
 
-	// 2) dB current/freq 与 dC current 绑定物联网：dB 新鲜 → iot；dC 只有 2h 前读数 → 清空待估算
+	// 1) 来源与质量可信的新鲜读数可标为实测，不依赖展示层种子值。
+	v, iot := h.drPumpRtuLatest(ids, now)
+	if len(iot) != 1 || !iot[dB.ID] || len(v) != 1 || v[dB.ID]["current"] != 55.5 || v[dB.ID]["freq"] != 48 {
+		t.Fatalf("只应保留新鲜有效 MQTT 行，得到 v=%v iot=%v", v, iot)
+	}
+
+	// 2) 有绑定时保持相同的来源判定；过期的 dC 与新于旧实测的 demo_feed 行都不回退。
 	if err := h.DB.AutoMigrate(&IotBind{}); err != nil {
 		t.Fatal(err)
 	}
@@ -264,10 +315,13 @@ func TestDrPumpRtuLatest(t *testing.T) {
 	if !iot[dB.ID] || iot[dA.ID] || iot[dC.ID] {
 		t.Fatalf("应只有 dB 读物联网实时值，得到 %v", iot)
 	}
-	if v[dB.ID]["current"] != 55.5 || v[dB.ID]["freq"] != 48 || v[dA.ID]["current"] != 20 {
+	if len(v) != 1 || v[dB.ID]["current"] != 55.5 || v[dB.ID]["freq"] != 48 {
 		t.Fatalf("取值不对，得到 %v", v)
 	}
-	if _, ok := v[dC.ID]["current"]; ok {
+	if _, ok := v[dC.ID]; ok {
 		t.Fatalf("已绑定但读数过期的泵不应沿用旧值，得到 %v", v[dC.ID])
+	}
+	if _, ok := v[dA.ID]; ok {
+		t.Fatalf("较新的非 MQTT 行应屏蔽旧正常值，得到 %v", v[dA.ID])
 	}
 }
