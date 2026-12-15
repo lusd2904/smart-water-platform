@@ -11,6 +11,14 @@ import './f4.css'
 const TABLE_MAX = 376
 const CHART_H = 260
 const DEMO_FALLBACK = '三个率来自设备最后上报和小时统计，演示口径，非考核。'
+const CATEGORY_DIAG = [
+  { name: '原水', aliases: ['原水', 'raw', 'source'], to: '/supply/source?view=raw' },
+  { name: '供水', aliases: ['供水', 'supply'], to: '/supply/overview' },
+  { name: '排水', aliases: ['排水', 'drainage'], to: '/drainage/twin' },
+  { name: '污水', aliases: ['污水', '污水厂', 'wwtp'], to: '/wwtp/twin' },
+  { name: '水利', aliases: ['水利', 'hydro'], to: '/hydro/levee' },
+  { name: '农水', aliases: ['农水', '农村供水', 'rural'], to: '/supply/rural-supply' },
+]
 
 const rateNum = v => {
   const n = Number(v)
@@ -46,6 +54,33 @@ function CategoryChart({ rows }) {
       { name: '有效率', type: 'bar', barMaxWidth: 16, data: rows.map(x => rateNum(x.validRate)) },
     ],
   }} />
+}
+
+function CategoryDiagnostics({ rows, idle }) {
+  const find = item => (rows || []).find(row => item.aliases.some(alias =>
+    [row.name, row.k].some(value => String(value || '').toLowerCase() === alias.toLowerCase())))
+  return <div className="biz-grid2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
+    {CATEGORY_DIAG.map(item => {
+      const row = find(item)
+      const metrics = [
+        { label: '设备在线率', value: row?.onlineRate, denominator: row?.devices, basis: row ? '在线 ' + row.online + ' / 设备 ' + row.devices : '未接入该板块设备' },
+        { label: '数据完整率', value: row?.arrivalRate, denominator: row?.expected, basis: row ? '实收 ' + row.received + ' / 应到 ' + row.expected : '暂无应到与实收统计' },
+        { label: '上报及时率', value: null, denominator: 0, basis: '准时上报计数待接入' },
+      ]
+      return <a key={item.name} href={item.to} style={{ display: 'block', padding: '12px 14px', border: '1px solid var(--biz-line, #dbe4ee)', borderRadius: 8, color: 'inherit', textDecoration: 'none' }} title={'进入' + item.name + '驾驶舱'}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <strong>{item.name}</strong><span className="biz-muted">进入驾驶舱 →</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 12 }}>
+          {metrics.map(({ label, value, denominator, basis }) => <div key={label} title={basis}>
+            <div className="biz-muted">{label}</div><b style={{ color: idle || !denominator || value == null ? '#64748b' : rateColor(value) }}>{idle ? '待机' : denominator && value != null ? pct(value) + '%' : '--'}</b>
+            <div className="biz-muted" style={{ marginTop: 4 }}>{basis}</div>
+          </div>)}
+        </div>
+        <div className="biz-muted" style={{ marginTop: 10 }}>{!row ? '暂无该板块分类数据，请核对设备所属板块' : idle ? '实时链路未启用，暂不判定故障' : '离线 ' + Math.max(0, row.devices - row.online) + ' 台 · 缺报 ' + Math.max(0, row.expected - row.received) + ' 条 · 无效 ' + Math.max(0, row.received - row.valid) + ' 条'}</div>
+      </a>
+    })}
+  </div>
 }
 
 const linkTag = (s, idle = false) => {
@@ -88,6 +123,10 @@ export default function Overview() {
           <CategoryChart rows={d.byCategory} />
         </Card>
       </div>
+      <Card title="六大板块三率诊断" style={{ marginBottom: 16 }}>
+        <p className="biz-muted" style={{ marginTop: 0 }}>设备在线率=在线设备/设备数；数据完整率按到报率（实收/应到）诊断，可能因补报超过 100%；上报及时率需准时上报计数，当前接口未提供。有效率继续在上方展示，三率为演示诊断口径。</p>
+        <CategoryDiagnostics rows={d.byCategory} idle={iotIdle} />
+      </Card>
       <div className="biz-grid2 iot-fit">
         <Card flush title="离线 Top" ext={<span className="biz-muted">从未上报在前，超出 8 条可滚动</span>}>
           {offline.length ? <Table rows={offline} rowKey="iotCode" maxH={TABLE_MAX} columns={[
