@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { P, C } from '../../../wwtp/twin3d/core/palette.js'
 import { textTexture } from '../../../wwtp/twin3d/core/builder.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export const meta = {
   type: 'hyd_terrain_lake', name: 'DEM 峡谷与动态库区',
@@ -34,15 +35,17 @@ function terrainGeometry(segmentsX = 192, segmentsZ = 132) {
   const geo = new THREE.PlaneGeometry(130, 90, segmentsX, segmentsZ)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
-  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.48)
-  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green), c = new THREE.Color()
+  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.32)
+  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green).lerp(new THREE.Color(0x27533b), 0.18), shore = new THREE.Color(0x8c795c), c = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), h = demHeight(x, z)
     const dx = (demHeight(x + 0.35, z) - demHeight(x - 0.35, z)) / 0.7
     const dz = (demHeight(x, z + 0.35) - demHeight(x, z - 0.35)) / 0.7
     pos.setY(i, h)
-    c.copy(rock).lerp(grass, clamp((h - 1) / 7, 0, 1)).lerp(ridge, clamp((h - 10) / 12, 0, 1))
-    c.lerp(rock, clamp((Math.hypot(dx, dz) - 0.75) * 0.55, 0, 0.65))
+    const grade = Math.hypot(dx, dz)
+    c.copy(rock).lerp(grass, clamp((h - 1.2) / 5.8, 0, 1)).lerp(ridge, clamp((h - 8) / 9, 0, 1))
+    c.lerp(rock, clamp((grade - 0.72) * 0.62, 0, 0.72))
+    if (h < 2.4) c.lerp(shore, 0.34)
     c.toArray(colors, i * 3)
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
@@ -54,8 +57,8 @@ async function terrainGeometrySliced(onBuildSlice, segmentsX = 128, segmentsZ = 
   const geo = new THREE.PlaneGeometry(130, 90, segmentsX, segmentsZ)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
-  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.48)
-  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green), c = new THREE.Color()
+  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.32)
+  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green).lerp(new THREE.Color(0x27533b), 0.18), shore = new THREE.Color(0x8c795c), c = new THREE.Color()
   const columns = segmentsX + 1, rowsPerSlice = 4
   let sliceStarted = performance.now()
   for (let row = 0; row <= segmentsZ; row++) {
@@ -65,8 +68,10 @@ async function terrainGeometrySliced(onBuildSlice, segmentsX = 128, segmentsZ = 
       const dx = (demHeight(x + 0.35, z) - demHeight(x - 0.35, z)) / 0.7
       const dz = (demHeight(x, z + 0.35) - demHeight(x, z - 0.35)) / 0.7
       pos.setY(i, h)
-      c.copy(rock).lerp(grass, clamp((h - 1) / 7, 0, 1)).lerp(ridge, clamp((h - 10) / 12, 0, 1))
-      c.lerp(rock, clamp((Math.hypot(dx, dz) - 0.75) * 0.55, 0, 0.65))
+      const grade = Math.hypot(dx, dz)
+      c.copy(rock).lerp(grass, clamp((h - 1.2) / 5.8, 0, 1)).lerp(ridge, clamp((h - 8) / 9, 0, 1))
+      c.lerp(rock, clamp((grade - 0.72) * 0.62, 0, 0.72))
+      if (h < 2.4) c.lerp(shore, 0.34)
       c.toArray(colors, i * 3)
     }
     if (row % rowsPerSlice === rowsPerSlice - 1) await yieldLowGpuSlice()
@@ -175,6 +180,34 @@ function assembleModel(opts, terrainGeo, lake, river) {
   g.name = opts.id || meta.type
   const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }))
   terrain.name = '程序化 DEM 峡谷'; terrain.receiveShadow = true; g.add(terrain)
+  const treeParts = [
+    new THREE.CylinderGeometry(0.11, 0.17, 1.35, 5).translate(0, 0.675, 0),
+    new THREE.ConeGeometry(0.67, 1.7, 6).translate(0, 1.6, 0),
+    new THREE.ConeGeometry(0.48, 1.35, 6).translate(0, 2.25, 0),
+  ]
+  const treeGeometry = mergeGeometries(treeParts, false)
+  treeParts.forEach(part => part.dispose())
+  const treeMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: false })
+  const treeCount = opts.lowGpu ? 220 : 980
+  const trees = new THREE.InstancedMesh(treeGeometry, treeMaterial, treeCount)
+  trees.name = '两岸常绿针阔混交林'; trees.castShadow = !opts.lowGpu; trees.receiveShadow = false; trees.userData.noPick = true
+  const treeColors = [0x376b43, 0x477b49, 0x2f6041, 0x58824d, 0x3b714d].map(color => new THREE.Color(color))
+  const dummy = new THREE.Object3D(), treeColor = new THREE.Color()
+  const hash = (n, salt) => { const value = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453; return value - Math.floor(value) }
+  for (let i = 0; i < treeCount; i++) {
+    const x = -62 + hash(i, 1) * 124, side = i % 2 ? 1 : -1
+    const shore = shoreZ(x, 1.15, side)
+    const z = side * (Math.abs(shore ?? 8) + 3.5 + hash(i, 2) * 28)
+    const h = demHeight(x, z)
+    dummy.position.set(x, h - 0.05, z)
+    const scale = 0.68 + hash(i, 3) * 0.82
+    dummy.scale.set(scale * (0.82 + hash(i, 4) * 0.3), scale, scale * (0.82 + hash(i, 5) * 0.3))
+    dummy.rotation.y = hash(i, 6) * Math.PI * 2; dummy.updateMatrix()
+    trees.setMatrixAt(i, dummy.matrix)
+    trees.setColorAt(i, treeColor.copy(treeColors[Math.floor(hash(i, 7) * treeColors.length)]).multiplyScalar(0.84 + hash(i, 8) * 0.3))
+  }
+  trees.instanceMatrix.needsUpdate = true; if (trees.instanceColor) trees.instanceColor.needsUpdate = true
+  trees.computeBoundingSphere(); g.add(trees)
   lake.mesh.name = '上游动态库面'; river.mesh.name = '下游河槽水面'; g.add(lake.mesh, river.mesh)
   const atlas = opts.lowGpu ? featureLabelAtlas() : null
   const markers = FEATURES.map((feature, index) => {

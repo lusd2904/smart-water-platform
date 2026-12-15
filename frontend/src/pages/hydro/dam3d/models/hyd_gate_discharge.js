@@ -47,6 +47,33 @@ function curtainGeometry(z, width = 5.1) {
   return geo
 }
 
+function radialGateGeometry(radius = 3.25, width = 5.05) {
+  const positions = [], indices = [], rows = 20
+  for (let layer = 0; layer < 2; layer++) {
+    const r = radius - layer * 0.16
+    for (let row = 0; row <= rows; row++) {
+      const a = row / rows * 1.05
+      const x = r * (1 - Math.cos(a)), y = -r * Math.sin(a)
+      positions.push(x, y, -width / 2, x, y, width / 2)
+    }
+  }
+  const rowVerts = (rows + 1) * 2
+  for (let layer = 0; layer < 2; layer++) for (let row = 0; row < rows; row++) {
+    const a = layer * rowVerts + row * 2, b = a + 2
+    indices.push(a, b, a + 1, b, b + 1, a + 1)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geo.setIndex(indices); geo.computeVertexNormals()
+  return geo
+}
+
+function betweenCylinder(a, b, radius, material, radialSegments = 10) {
+  const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b), delta = end.clone().sub(start)
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), radialSegments), material)
+  mesh.position.copy(start).add(end).multiplyScalar(0.5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize())
+  return mesh
+}
+
 function makeFlowMaterial(lowGpu = false) {
   if (lowGpu) {
     const material = new THREE.MeshLambertMaterial({ color: P.effluentHi, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false, emissive: 0x08799d, emissiveIntensity: 0.3 })
@@ -82,6 +109,9 @@ export async function build(opts = {}) {
   for (const z of [-12.5, 12.5]) pb.box(0.65, 3.4, 0.65, -2.5, 16.65, z, M.steel)
   pb.boxC(0.55, 0.35, 26, -2.5, 20.05, 0, M.steel)
   pb.box(5.8, 2.5, 8.5, -5.1, 17.0, 0, M.wallPanel)
+  for (let y = 16.1; y <= 17.8; y += 0.34) pb.box(0.08, 0.075, 7.9, -2.16, y, 0, M.steel)
+  for (const z of [-3.9, 3.9]) pb.box(0.08, 1.7, 0.08, -2.16, 17.0, z, M.steel)
+  pb.box(5.3, 0.12, 0.14, -5.1, 19.34, 0, M.steel)
   const roof = new THREE.Mesh(new THREE.BoxGeometry(6.05, 0.3, 8.75), M.roof.clone())
   roof.position.set(-5.1, 19.65, 0); roof.name = '启闭机房屋顶'; roof.userData.roof = true; roof.castShadow = true; g.add(roof)
   pb.boxC(5.82, 0.12, 8.52, -5.1, 17.1, 0, M.concreteDark)
@@ -93,8 +123,8 @@ export async function build(opts = {}) {
     const pivot = new THREE.Group()
     pivot.name = ['左孔', '中孔', '右孔'][i] + '工作闸门'
     pivot.position.set(-1.45, 15.8, z)
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 3.3, 5.05), M.steel.clone())
-    leaf.position.set(0.15, -1.65, 0)
+    const leafMaterial = M.steel.clone(); leafMaterial.side = THREE.DoubleSide
+    const leaf = new THREE.Mesh(radialGateGeometry(), leafMaterial)
     leaf.castShadow = true; leaf.name = pivot.name + '门叶'
     pivot.add(leaf); g.add(pivot)
     const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 5.35, 16), M.chrome)
@@ -102,7 +132,16 @@ export async function build(opts = {}) {
     const seals = []
     for (const side of [-1, 1]) {
       const seal = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.35, 0.16), M.rubber)
-      seal.position.set(0.24, -1.65, side * 2.52); pivot.add(seal); seals.push(seal)
+      seal.position.set(0.25, -1.5, side * 2.52); seal.rotation.z = -0.36; pivot.add(seal); seals.push(seal)
+    }
+    for (const y of [-0.55, -1.55, -2.5]) pivot.add(betweenCylinder([0.15, y + 0.45, -2.48], [0.15, y + 0.45, 2.48], 0.075, M.chrome, 8))
+    for (const side of [-1, 1]) {
+      const zSide = side * 2.2
+      pivot.add(betweenCylinder([-0.08, -0.1, zSide], [1.15, -2.35, zSide], 0.12, M.steel, 10))
+      pivot.add(betweenCylinder([-0.25, 0.1, side * 2.75], [0.35, -1.75, side * 2.75], 0.18, M.stainless, 12))
+      pivot.add(betweenCylinder([0.18, -0.6, side * 2.75], [0.34, -1.7, side * 2.75], 0.085, M.chrome, 10))
+      const trunnion = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.45, 16), M.chrome)
+      trunnion.rotation.x = Math.PI / 2; trunnion.position.set(-0.12, 0, side * 2.7); pivot.add(trunnion)
     }
     gates.push({ pivot, leaf, seals }); pivots.push(pivot)
     g.userData.equip.push({ key: 'gate-' + (i + 1), category: '工作闸门', object: leaf, label: ['左孔工作闸门', '中孔工作闸门', '右孔工作闸门'][i] })
@@ -145,6 +184,8 @@ export async function build(opts = {}) {
       gates[i].pivot.position.y = 15.8 + v * 0.35
       drums[i].rotation.z = v * 5.5
       flowMeshes[i].visible = v > 0.005
+      flowMeshes[i].scale.y = 0.28 + v * 0.72
+      flowMeshes[i].position.y = -4.8 * (1 - v)
     })
     const total = openings.reduce((a, b) => a + b, 0)
     const outflow = Math.max(0, Number(state.outflow ?? total * 420))

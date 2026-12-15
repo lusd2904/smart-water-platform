@@ -93,15 +93,36 @@ export async function build(opts = {}) {
     for (let i = 0; i < 5; i++) pb.box(1.15, 0.28, 25, 5 + i * 1.8, i % 2 ? 0.25 : 0.48, 0, M.concreteLight)
     if (opts.lowGpu) await yieldBuildSlice()
   }
-  // Crest road, parapets, railings, light columns and bridge piers.
-  pb.box(0.7, 0.7, 56, -4.8, 15.8, 0, M.asphalt)
-  pb.box(0.22, 0.55, 56, -5.15, 16.05, -27.4, M.concreteLight)
-  pb.box(0.22, 0.55, 56, -5.15, 16.05, 27.4, M.concreteLight)
+  // Two way crest road with a broken center line, edge lines and raised parapets.
+  pb.box(1.45, 0.38, 56, -4.8, 15.86, 0, M.asphalt)
+  for (const x of [-5.35, -4.25]) pb.box(0.035, 0.025, 55, x, 16.065, 0, M.white)
+  for (let z = -26; z < 27; z += 3.5) pb.box(0.045, 0.025, 1.8, -4.8, 16.068, z, M.white)
+  pb.box(0.24, 0.72, 56, -5.72, 16.14, 0, M.concreteLight)
+  pb.box(0.24, 0.72, 56, -3.88, 16.14, 0, M.concreteLight)
+  for (const x of [-5.57, -4.03]) {
+    for (let z = -27; z <= 27; z += 2.25) pb.box(0.1, 0.88, 0.1, x, 16.34, z, M.yellow)
+    pb.box(0.1, 0.1, 56, x, 16.78, 0, M.yellow)
+  }
+  // Portal bridge beams and cross bracing frame the gate hoists on every spillway bay.
+  for (const z of [-12, -4, 4, 12]) {
+    pb.box(0.28, 2.8, 0.3, -1.8, 17.15, z, M.steel)
+    pb.box(0.28, 2.8, 0.3, 1.8, 17.15, z, M.steel)
+    pb.box(4.0, 0.28, 0.3, 0, 18.45, z, M.steel)
+    pb.box(0.12, 2.1, 0.12, -1.75, 16.9, z + (z < 0 ? 0.18 : -0.18), M.metal)
+  }
+  // Inspection lights wash the roadway and downstream apron.
   for (const z of [-27, -18, -9, 0, 9, 18, 27]) {
-    pb.box(0.12, 0.72, 0.12, -4.8, 16.45, z, M.metal)
-    pb.cyl(0.055, 0.09, -4.8, 17.0, z, M.yellow, 10)
+    pb.box(0.13, 1.8, 0.13, -6.65, 16.85, z, M.metal)
+    pb.box(0.48, 0.12, 0.16, -6.42, 17.72, z, M.metal)
+    pb.box(0.34, 0.12, 0.24, -6.2, 17.64, z, M.white)
     pb.box(0.8, 0.2, 0.55, 7.6, 15.8, z, M.concreteDark)
   }
+  // Physical staff gauge on the upstream heel, with colored flood and normal pools.
+  pb.box(0.14, 12.6, 0.18, -9.35, 7.0, -23.5, M.white)
+  for (let y = 1.2; y <= 13.2; y += 1) pb.box(0.06, 0.07, 0.2, -9.24, y, -23.5, M.darkGray)
+  pb.box(0.08, 0.16, 0.22, -9.19, 8.8, -23.5, M.yellow)
+  pb.box(0.08, 0.16, 0.22, -9.19, 12.8, -23.5, M.red)
+  pb.box(0.08, 0.1, 0.25, -9.19, 11.0, -23.5, M.cyan)
   // Cutaway-compatible inspection gallery and four seepage/inverted-plumb instruments.
   const galleryMat = new THREE.MeshStandardMaterial({ color: P.darkGray, roughness: 0.82, side: THREE.DoubleSide })
   const gallery = new THREE.Mesh(new THREE.TorusGeometry(1, 0.17, 8, 56, Math.PI * 1.35), galleryMat)
