@@ -5,8 +5,16 @@ import { useApi } from '../../api'
 import { ruralApi } from './api'
 
 const pad = n => String(n).padStart(2, '0')
-const fmtClock = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 const fmtTs = t => { if (!t) return '--'; const d = new Date(t); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
+
+const qualityLabel = { good: '正常', stale: '已过期', missing: '缺测' }
+function RuralMeta({ meta }) {
+  const quality = meta?.quality || 'missing'
+  const source = meta?.source || '来源未知'
+  const timestamp = meta?.timestamp ? fmtTs(meta.timestamp) : '--'
+  const label = qualityLabel[quality] || '质量未知'
+  return <span className={'rr-meta ' + quality} title={'来源：' + source + ' · 质量：' + label + ' · 时间：' + timestamp}>{source} · {label} · {timestamp}</span>
+}
 
 function parseBBox(s) {
   try {
@@ -19,7 +27,6 @@ function parseBBox(s) {
 export default function RuralVideoPopup({ stationId, onClose }) {
   const res = useApi(() => stationId ? ruralApi.video(stationId) : Promise.resolve(null), [stationId])
   const cvs = useRef(null)
-  const [now, setNow] = useState(() => new Date())
   const [vidErr, setVidErr] = useState(false)
 
   const st = res.data?.station
@@ -30,7 +37,6 @@ export default function RuralVideoPopup({ stationId, onClose }) {
   const sim = online && !useVideo
 
   useEffect(() => { setVidErr(false) }, [stationId, cam?.streamUrl])
-  useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => {
     const k = e => { if (e.key === 'Escape') onClose?.() }
     window.addEventListener('keydown', k)
@@ -78,7 +84,7 @@ export default function RuralVideoPopup({ stationId, onClose }) {
   }, [sim, stationId])
 
   if (!stationId) return null
-  const pendingBoxes = online ? events.filter(e => e.status === 'pending').map(e => ({ e, b: parseBBox(e.bbox) })).filter(x => x.b) : []
+  const pendingBoxes = online ? events.filter(e => e.status === 'pending' && e.quality === 'good').map(e => ({ e, b: parseBBox(e.bbox) })).filter(x => x.b) : []
 
   return <div className="rr-vpop">
     <div className="rr-vpop-hd">
@@ -86,18 +92,21 @@ export default function RuralVideoPopup({ stationId, onClose }) {
       <b>{st ? `${st.name} · 关键站视频` : '加载视频通道…'}</b>
       {cam && <span className="num t-muted">{cam.code}</span>}
       {cam && <HudTag c={online ? 'green' : 'red'}>{online ? '在线' : '离线'}</HudTag>}
+      <HudTag c="orange">演示数据</HudTag>
       <span className="rr-x" onClick={onClose} title="关闭（Esc）"><Icon n="x" s={16} /></span>
     </div>
+    <div className="rr-vpop-meta">视频通道 <RuralMeta meta={res.data?.dataMeta} /> · 演示画面与事件不代表现场实测</div>
 
     <div className="rr-vpop-view">
       {res.error && <div className="rr-vpop-off"><b>{res.error}</b></div>}
-      {!res.error && !cam && <div className="rr-vpop-off">正在接入视频通道…</div>}
+      {!res.error && !res.data && <div className="rr-vpop-off">正在读取视频通道…</div>}
+      {!res.error && res.data && !cam && <div className="rr-vpop-off"><b>视频通道缺测</b><small><RuralMeta meta={res.data.dataMeta} /></small></div>}
       {cam && useVideo && <video key={cam.streamUrl} src={cam.streamUrl} autoPlay muted loop playsInline onError={() => setVidErr(true)} />}
       {cam && sim && <canvas ref={cvs} width={480} height={270} />}
       {cam && !online && <div className="rr-vpop-off"><b>通道离线</b><small>{cam.code} · 无信号回传</small></div>}
       {cam && online && <>
         <div className="rr-vpop-osd tl"><span className="num">{cam.code}</span><span>{st?.town || ''}</span></div>
-        <div className="rr-vpop-osd tr"><i className="rec" />REC <span className="num">{fmtClock(now)}</span></div>
+        <div className="rr-vpop-osd tr">演示样本时间 <span className="num">{fmtTs(res.data?.dataMeta?.timestamp)}</span></div>
         {sim && <div className="rr-vpop-osd bl">模拟画面 · 未接入实时流</div>}
         {pendingBoxes.map(({ e, b }) => <div key={e.id} className="rr-vpop-box"
           style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }}>
@@ -107,9 +116,10 @@ export default function RuralVideoPopup({ stationId, onClose }) {
     </div>
 
     <div className="rr-vpop-ev">
-      <div style={{ fontSize: 12, color: 'var(--hud-t2)', fontWeight: 600 }}>近 7 天智能识别事件（满溢 / 运维离岗 / 闯入）</div>
-      {!events.length ? <div className="rr-hint">暂无异常识别事件</div> : events.map(ev => <div key={ev.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+      <div style={{ fontSize: 12, color: 'var(--hud-t2)', fontWeight: 600 }}>最近 10 条视频识别事件（满溢 / 运维离岗 / 闯入） · <RuralMeta meta={res.data?.eventMeta} /></div>
+      {!events.length ? <div className="rr-hint">{res.data?.eventMeta?.quality === 'missing' ? '事件记录缺测' : res.data?.eventMeta?.quality === 'stale' ? '事件记录已过期' : '暂无异常识别事件'}</div> : events.map(ev => <div key={ev.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
         <HudTag c={ev.status === 'pending' ? 'orange' : 'gray'}>{ev.kind}</HudTag>
+        <RuralMeta meta={ev} />
         <span className="num t-muted">置信度 {(ev.confidence * 100).toFixed(0)}%</span>
         <span className="rr-sp" />
         <span className="num t-muted">{fmtTs(ev.occurredAt)}</span>

@@ -1,4 +1,4 @@
-// 农污板块 T25 独立入口（接管 /drainage/rural 路由，零修改 pages/drainage）
+// /drainage/rural 唯一入口：农污页面与 3D 统一由本模块维护。
 import { lazy } from 'react'
 
 const Rural = lazy(() => import('./Rural.jsx'))

@@ -4,7 +4,7 @@ package handler
 // 覆盖缺口：R01（正常运行率与地方标准达标率）、R02（离线时长与零电量停机）、R03（运维单位三率）、
 //           R04（关键站视频与满溢/离岗事件）、R05（72h 进出水过程曲线）、R06（故障响应/修复时效）。
 // 数据权限：严格按 mw.Get(c).PlantIDs 过滤。
-// 第 0 批衔接：ruralReadSeries 集中封装遥测读取层，当前读 ext 种子 + 确定性曲线，合入后可切换读取 monitor_readings / iot_stats_hour。
+// 第 0 批衔接：ruralReadSeries 只读既有 ext 种子，缺测保留空值；真实点位适配另行接入。
 
 import (
 	"fmt"
@@ -31,7 +31,7 @@ func init() {
 		g.GET("/stations/:id/detail", h.ruralT25StationDetail)
 		g.GET("/stations/:id/series", h.ruralT25StationSeries)
 		g.GET("/stations/:id/video", h.ruralT25StationVideo)
-		g.GET("/faults/sla", h.ruralT25FaultsSLA)
+		g.GET("/faults/sla", h.ruralT26FaultsSLA)
 		ruralT25Migrate(h)
 	})
 }
@@ -325,7 +325,7 @@ func ruralT25Seed(db *gorm.DB) error {
 			}
 		}
 
-		// 4. RuralTelemetry（为前 40 座重点站落库 72h 样本；其余站由读取层确定性生成）
+		// 4. RuralTelemetry（一次性为前 40 座重点站落库固定 72h 演示样本；读取层不补点、不续写）
 		tx.Model(&RuralTelemetry{}).Count(&cnt)
 		if cnt == 0 {
 			limit := min(40, len(stations))
@@ -377,29 +377,37 @@ func ruralSynthPoint(st model.RuralStation, codL, nh3L, tpL float64, t time.Time
 	return
 }
 
-// ruralReadSeries R05 过程曲线读取适配层：优先读表内种子，缺失时确定性补齐；第 0 批接入后切 monitor_readings
-func (h *H) ruralReadSeries(st model.RuralStation, stat RuralRunStat) ([]gin.H, string) {
+// ruralReadSeries R05 只读固定量的表内种子；缺行、Q 异常和过期数据都不合成、不插值。
+func (h *H) ruralReadSeries(st model.RuralStation) ([]gin.H, string) {
 	var rows []RuralTelemetry
-	h.DB.Where("station_id = ?", st.ID).Order("ts asc").Find(&rows)
-	if len(rows) > 0 {
-		out := make([]gin.H, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, gin.H{
-				"ts": r.TS.UnixMilli(), "flow": r.FlowM3h, "cod": r.CodOut, "nh3": r.Nh3Out, "tp": r.TpOut, "kwh": r.KwhHour, "q": r.Q,
-			})
-		}
-		return out, "ext_seed_table"
+	h.DB.Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Order("ts desc").Limit(72).Find(&rows)
+	byHour := map[int64]RuralTelemetry{}
+	for _, row := range rows {
+		byHour[row.TS.Truncate(time.Hour).UnixMilli()] = row
 	}
-	end := time.Now().Truncate(time.Hour)
+	end := time.Now().UTC().Truncate(time.Hour)
+	if len(rows) > 0 {
+		end = rows[0].TS.Truncate(time.Hour)
+	}
 	out := make([]gin.H, 0, 72)
 	for i := 71; i >= 0; i-- {
 		t := end.Add(-time.Duration(i) * time.Hour)
-		fl, cod, nh3, tp, kwh, q := ruralSynthPoint(st, stat.CodLimit, stat.Nh3Limit, stat.TpLimit, t)
-		out = append(out, gin.H{
-			"ts": t.UnixMilli(), "flow": fl, "cod": cod, "nh3": nh3, "tp": tp, "kwh": kwh, "q": q,
-		})
+		r, exists := byHour[t.UnixMilli()]
+		point := gin.H{"ts": t.UnixMilli(), "flow": nil, "cod": nil, "nh3": nil, "tp": nil, "kwh": nil, "q": 1}
+		meta := ruralDataMeta("ext_seed", time.Time{}, 0)
+		if exists {
+			meta = ruralDataMeta("ext_seed", r.TS, 72*time.Hour)
+			point["q"] = r.Q
+			if r.Q != 0 {
+				meta["quality"] = "missing"
+			}
+			if meta["quality"] == "good" {
+				point["flow"], point["cod"], point["nh3"], point["tp"], point["kwh"] = r.FlowM3h, r.CodOut, r.Nh3Out, r.TpOut, r.KwhHour
+			}
+		}
+		out = append(out, ruralAttachMeta(point, meta))
 	}
-	return out, "ext_seed_synth"
+	return out, "ext_seed"
 }
 
 // ---------------- 接口实现 ----------------
@@ -412,9 +420,20 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	var stats []RuralRunStat
 	h.DB.Scopes(sc).Find(&stats)
 	statByID := map[uint]RuralRunStat{}
+	statAt := time.Time{}
 	for _, s := range stats {
 		statByID[s.StationID] = s
+		if !s.LastHeartbeat.IsZero() {
+			statAt = ruralOldestTime(statAt, s.LastHeartbeat)
+		}
 	}
+	statCount := 0
+	for _, station := range stations {
+		if stat, ok := statByID[station.ID]; ok && !stat.LastHeartbeat.IsZero() {
+			statCount++
+		}
+	}
+	runComplete := len(stations) > 0 && statCount == len(stations)
 
 	var faults []DrRuralFault
 	if h.DB.Migrator().HasTable(&DrRuralFault{}) {
@@ -422,35 +441,74 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	}
 	var cams []RuralCamera
 	h.DB.Scopes(sc).Find(&cams)
+	faultAt, cameraAt := time.Time{}, time.Time{}
+	for _, fault := range faults {
+		for _, at := range []time.Time{fault.ReportedAt, ruralTimeValue(fault.RespondedAt), ruralTimeValue(fault.FixedAt)} {
+			if at.After(faultAt) {
+				faultAt = at
+			}
+		}
+	}
+	for _, camera := range cams {
+		if camera.UpdatedAt.After(cameraAt) {
+			cameraAt = camera.UpdatedAt
+		}
+	}
+	overviewAt := statAt
+	statSource := "ext_seed"
+	for _, station := range stations {
+		if _, ok := statByID[station.ID]; !ok {
+			statSource = "推算"
+			overviewAt = ruralOldestTime(overviewAt, station.UpdatedAt)
+		}
+	}
+	statMeta := ruralDataMeta(statSource, overviewAt, 15*time.Minute)
+	if !runComplete {
+		statMeta["quality"] = "missing"
+	}
+	faultMeta := ruralDataMeta("推算", faultAt, 90*24*time.Hour)
+	cameraMeta := ruralDataMeta("ext_seed", cameraAt, 15*time.Minute)
 	var evs []RuralVideoEvent
-	h.DB.Scopes(sc).Where("status = ?", "pending").Find(&evs)
+	if h.DB.Migrator().HasTable(&RuralVideoEvent{}) {
+		h.DB.Scopes(sc).Find(&evs)
+	}
+	eventAt, pendingEventN := time.Time{}, 0
+	for _, event := range evs {
+		if event.Status == "pending" {
+			pendingEventN++
+		}
+		if event.OccurredAt.After(eventAt) {
+			eventAt = event.OccurredAt
+		}
+	}
 
 	type townAgg struct {
-		Town      string  `json:"town"`
-		Total     int     `json:"total"`
-		Running   int     `json:"running"`
-		Offline   int     `json:"offline"`
-		Fault     int     `json:"fault"`
-		Compliant int     `json:"compliant"`
-		PowerAnom int     `json:"powerAnomaly"`
-		ExpDays   int     `json:"-"`
-		NormDays  int     `json:"-"`
-		FixSumH   float64 `json:"-"`
-		FixCount  int     `json:"-"`
-		RunRate   float64 `json:"runRate"`
-		PassRate  float64 `json:"passRate"`
-		AvgFixH   float64 `json:"avgFixH"`
+		Town         string  `json:"town"`
+		Total        int     `json:"total"`
+		Running      int     `json:"running"`
+		Offline      int     `json:"offline"`
+		Fault        int     `json:"fault"`
+		Compliant    int     `json:"compliant"`
+		PowerAnom    int     `json:"powerAnomaly"`
+		ExpDays      int     `json:"-"`
+		NormDays     int     `json:"-"`
+		FixSumH      float64 `json:"-"`
+		FixCount     int     `json:"-"`
+		MissingStats int     `json:"-"`
+		RunRate      any     `json:"runRate"`
+		PassRate     float64 `json:"passRate"`
+		AvgFixH      any     `json:"avgFixH"`
 	}
 	townMap := map[string]*townAgg{}
 	var townOrder []string
 	stTown := map[uint]string{}
 
 	type stdAgg struct {
-		Level     string  `json:"level"`
-		Rule      string  `json:"rule"`
-		Total     int     `json:"total"`
-		Compliant int     `json:"compliant"`
-		PassRate  float64 `json:"passRate"`
+		Level     string `json:"level"`
+		Rule      string `json:"rule"`
+		Total     int    `json:"total"`
+		Compliant int    `json:"compliant"`
+		PassRate  any    `json:"passRate"`
 	}
 	stdRule := map[string]string{
 		"DB32-1A": "COD≤50 · NH₃-N≤5 · TP≤0.5",
@@ -498,41 +556,40 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 
 		rs, ok := statByID[st.ID]
-		if !ok {
-			lv, cL, nL, tL := ruralStdByCapacity(st.Capacity)
-			rs = RuralRunStat{ExpectedDays: 30, NormalDays: 30, StdLevel: lv, CodLimit: cL, Nh3Limit: nL, TpLimit: tL, DailyKwh: st.Capacity * 0.7}
-			if st.Status != "running" {
-				rs.NormalDays = 22
-			}
+		stdLevel := rs.StdLevel
+		if !ok || rs.LastHeartbeat.IsZero() {
+			stdLevel, _, _, _ = ruralStdByCapacity(st.Capacity)
+			ta.MissingStats++
+		} else {
+			totExp += rs.ExpectedDays
+			totNorm += rs.NormalDays
+			ta.ExpDays += rs.ExpectedDays
+			ta.NormDays += rs.NormalDays
 		}
-		totExp += rs.ExpectedDays
-		totNorm += rs.NormalDays
-		ta.ExpDays += rs.ExpectedDays
-		ta.NormDays += rs.NormalDays
 
-		if sa := stdMap[rs.StdLevel]; sa != nil {
+		if sa := stdMap[stdLevel]; sa != nil {
 			sa.Total++
 			if st.Compliant {
 				sa.Compliant++
 			}
 		}
-		if rs.OfflineHours > 24 {
+		if ok && !rs.LastHeartbeat.IsZero() && rs.OfflineHours > 24 {
 			off24N++
 		}
-		if rs.OfflineHours > 0 {
-			offlineList = append(offlineList, gin.H{
+		if ok && !rs.LastHeartbeat.IsZero() && rs.OfflineHours > 0 {
+			offlineList = append(offlineList, ruralAttachMeta(gin.H{
 				"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": st.Status,
 				"offlineHours": rs.OfflineHours, "zeroPowerDays": rs.ZeroPowerDays, "lng": st.Lng, "lat": st.Lat,
-			})
+			}, ruralDataMeta("ext_seed", rs.LastHeartbeat, 15*time.Minute)))
 		}
-		if rs.PowerAnomaly {
+		if ok && !rs.LastHeartbeat.IsZero() && rs.PowerAnomaly {
 			pwrAnomN++
 			ta.PowerAnom++
-			powerList = append(powerList, gin.H{
+			powerList = append(powerList, ruralAttachMeta(gin.H{
 				"id": st.ID, "code": st.Code, "name": st.Name, "town": st.Town, "status": st.Status,
 				"dailyKwh": rs.DailyKwh, "zeroPowerDays": rs.ZeroPowerDays, "offlineHours": rs.OfflineHours,
 				"lng": st.Lng, "lat": st.Lat,
-			})
+			}, ruralDataMeta("ext_seed", rs.LastHeartbeat, 15*time.Minute)))
 		}
 	}
 
@@ -578,7 +635,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 	}
 
-	towns := make([]*townAgg, 0, len(townOrder))
+	towns := make([]gin.H, 0, len(townOrder))
 	for _, t := range townOrder {
 		ta := townMap[t]
 		if ta.ExpDays > 0 {
@@ -589,18 +646,49 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 		if ta.FixCount > 0 {
 			ta.AvgFixH = ruralRound(ta.FixSumH/float64(ta.FixCount), 1)
+		} else {
+			ta.AvgFixH = nil
 		}
-		towns = append(towns, ta)
+		townMeta := ruralDataMeta("推算", overviewAt, 15*time.Minute)
+		if ta.MissingStats > 0 {
+			townMeta["quality"] = "missing"
+		}
+		runMeta := townMeta
+		if ta.MissingStats > 0 {
+			runMeta = ruralDataMeta("ext_seed", time.Time{}, 0)
+		}
+		if ta.MissingStats > 0 || ta.ExpDays == 0 {
+			ta.RunRate = nil
+			runMeta = ruralDataMeta("推算", time.Time{}, 0)
+		}
+		fixMeta := ruralDataMeta("推算", faultAt, 90*24*time.Hour)
+		if ta.FixCount == 0 {
+			fixMeta = ruralDataMeta("推算", time.Time{}, 0)
+		}
+		towns = append(towns, ruralAttachMeta(gin.H{
+			"town": ta.Town, "total": ta.Total, "running": ta.Running, "offline": ta.Offline, "fault": ta.Fault,
+			"compliant": ta.Compliant, "powerAnomaly": ta.PowerAnom, "runRate": ta.RunRate, "passRate": ta.PassRate, "avgFixH": ta.AvgFixH,
+			"runMeta": runMeta, "fixMeta": fixMeta,
+		}, townMeta))
 	}
-	sort.Slice(towns, func(i, j int) bool { return towns[i].Total > towns[j].Total })
+	sort.Slice(towns, func(i, j int) bool { return towns[i]["total"].(int) > towns[j]["total"].(int) })
 
-	byStd := []stdAgg{}
+	byStd := []gin.H{}
 	for _, lv := range []string{"DB32-1A", "DB32-1B", "DB32-2"} {
 		sa := stdMap[lv]
 		if sa.Total > 0 {
 			sa.PassRate = ruralRound(float64(sa.Compliant)/float64(sa.Total)*100, 1)
+		} else {
+			sa.PassRate = nil
 		}
-		byStd = append(byStd, *sa)
+		passMeta := ruralDataMeta("推算", overviewAt, 15*time.Minute)
+		if sa.Total == 0 {
+			passMeta = ruralDataMeta("推算", time.Time{}, 0)
+		}
+		byStd = append(byStd, ruralAttachMeta(gin.H{
+			"level": sa.Level, "rule": sa.Rule, "total": sa.Total, "compliant": sa.Compliant, "passRate": sa.PassRate,
+			"passMeta": passMeta,
+		}, ruralDataMeta("推算", overviewAt, 15*time.Minute)))
 	}
 
 	camOnline := 0
@@ -610,60 +698,91 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		}
 	}
 
-	nTot := float64(max(1, len(stations)))
-	normalRunRate := 0.0
+	nTot := float64(len(stations))
+	var normalRunRate any
 	if totExp > 0 {
-		normalRunRate = float64(totNorm) / float64(totExp) * 100
+		normalRunRate = ruralRound(float64(totNorm)/float64(totExp)*100, 1)
 	}
-	avgRespH, avgFixH, fix24Rate := 0.0, 0.0, 100.0
+	var avgRespH, avgFixH, fix24Rate any
 	if fRespN > 0 {
-		avgRespH = sumRespH / float64(fRespN)
+		avgRespH = ruralRound(sumRespH/float64(fRespN), 1)
 	}
 	if fFixN > 0 {
-		avgFixH = sumFixH / float64(fFixN)
-		fix24Rate = float64(fFix24N) / float64(fFixN) * 100
+		avgFixH = ruralRound(sumFixH/float64(fFixN), 1)
+		fix24Rate = ruralRound(float64(fFix24N)/float64(fFixN)*100, 1)
 	}
-	camRate := 100.0
+	var camRate any
 	if len(cams) > 0 {
-		camRate = float64(camOnline) / float64(len(cams)) * 100
+		camRate = ruralRound(float64(camOnline)/float64(len(cams))*100, 1)
+	}
+	var avgLoad any
+	if nTot > 0 {
+		avgLoad = ruralRound(loadSum/nTot, 1)
+	}
+	instantRunRate := any(nil)
+	compliantRate := any(nil)
+	overallOnlineRate := any(nil)
+	if nTot > 0 {
+		instantRunRate = ruralRound(float64(runN)/nTot*100, 1)
+		compliantRate = ruralRound(float64(compN)/nTot*100, 1)
+		overallOnlineRate = ruralRound(float64(onlineN)/nTot*100, 1)
+	}
+	kpi := gin.H{
+		"total": len(stations), "capacity": ruralRound(capSum, 0), "households": hhSum, "avgLoad": avgLoad,
+		"runningCount": runN, "instantRunRate": instantRunRate, "normalRunRate": normalRunRate,
+		"normalDays": totNorm, "expectedDays": totExp, "compliantCount": compN, "compliantRate": compliantRate,
+		"onlineCount": onlineN, "onlineRate": overallOnlineRate, "offlineCount": offN, "offlineOver24h": off24N,
+		"faultCount": faultN, "powerAnomalyCount": pwrAnomN, "cameraTotal": len(cams), "cameraOnline": camOnline,
+		"cameraOnlineRate": camRate, "videoPendingEvents": len(evs), "faultTotal": len(faults),
+		"faultOpen": fOpen, "avgRespH": avgRespH, "avgFixH": avgFixH,
+		"fix24hRate": fix24Rate, "overdue48hCount": fOver48N,
+	}
+	statFields := gin.H{}
+	for _, key := range []string{"total", "capacity", "households", "avgLoad", "runningCount", "instantRunRate", "normalRunRate", "normalDays", "expectedDays", "compliantCount", "compliantRate", "onlineCount", "onlineRate", "offlineCount", "offlineOver24h", "faultCount", "powerAnomalyCount"} {
+		statFields[key] = kpi[key]
+	}
+	_, statKpiMeta := ruralStatisticMeta(statFields, "推算", overviewAt, len(stations) > 0)
+	if !runComplete {
+		for _, key := range []string{"normalRunRate", "normalDays", "expectedDays", "offlineCount", "offlineOver24h", "powerAnomalyCount"} {
+			statKpiMeta[key] = ruralDataMeta("ext_seed", time.Time{}, 0)
+			kpi[key] = nil
+		}
+	}
+	faultFields := gin.H{"faultTotal": kpi["faultTotal"], "faultOpen": kpi["faultOpen"], "avgRespH": avgRespH, "avgFixH": avgFixH, "fix24hRate": fix24Rate, "overdue48hCount": kpi["overdue48hCount"]}
+	_, faultKpiMeta := ruralStatisticMeta(faultFields, "推算", faultAt, len(faults) > 0)
+	videoFields := gin.H{"cameraTotal": kpi["cameraTotal"], "cameraOnline": kpi["cameraOnline"], "cameraOnlineRate": camRate}
+	_, videoKpiMeta := ruralStatisticMeta(videoFields, "ext_seed", cameraAt, len(cams) > 0)
+	eventFields := gin.H{"videoPendingEvents": pendingEventN}
+	_, eventKpiMeta := ruralStatisticMeta(eventFields, "ext_seed", eventAt, len(evs) > 0)
+	kpiMeta := gin.H{}
+	for key, meta := range statKpiMeta {
+		kpiMeta[key] = meta
+	}
+	for key, meta := range faultKpiMeta {
+		kpiMeta[key] = meta
+	}
+	for key, meta := range videoKpiMeta {
+		kpiMeta[key] = meta
+	}
+	for key, meta := range eventKpiMeta {
+		kpiMeta[key] = meta
+	}
+	kpi["videoPendingEvents"] = pendingEventN
+	for key, value := range kpiMeta {
+		if value.(gin.H)["quality"] == "missing" {
+			kpi[key] = nil
+		}
 	}
 
 	resp.OK(c, gin.H{
-		"kpi": gin.H{
-			"total":              len(stations),
-			"capacity":           ruralRound(capSum, 0),
-			"households":         hhSum,
-			"avgLoad":            ruralRound(loadSum/nTot, 1),
-			"runningCount":       runN,
-			"instantRunRate":     ruralRound(float64(runN)/nTot*100, 1),
-			"normalRunRate":      ruralRound(normalRunRate, 1),
-			"normalDays":         totNorm,
-			"expectedDays":       totExp,
-			"compliantCount":     compN,
-			"compliantRate":      ruralRound(float64(compN)/nTot*100, 1),
-			"onlineCount":        onlineN,
-			"onlineRate":         ruralRound(float64(onlineN)/nTot*100, 1),
-			"offlineCount":       offN,
-			"offlineOver24h":     off24N,
-			"faultCount":         faultN,
-			"powerAnomalyCount":  pwrAnomN,
-			"cameraTotal":        len(cams),
-			"cameraOnline":       camOnline,
-			"cameraOnlineRate":   ruralRound(camRate, 1),
-			"videoPendingEvents": len(evs),
-			"faultTotal":         len(faults),
-			"faultOpen":          fOpen,
-			"avgRespH":           ruralRound(avgRespH, 1),
-			"avgFixH":            ruralRound(avgFixH, 1),
-			"fix24hRate":         ruralRound(fix24Rate, 1),
-			"overdue48hCount":    fOver48N,
-		},
+		"kpi": kpi, "kpiMeta": kpiMeta,
 		"byStd":      byStd,
 		"towns":      towns,
 		"offlineTop": offlineList,
 		"powerTop":   powerList,
 		"caliber":    "正常运行率=近30日正常运行天数÷应运行天数；达标率按 DB32/3462-2020 分档判定；连续≥2日0电量视为疑似停机",
-		"dataMeta":   supDataMeta("rural_station", "农污站心跳、日电量与过程曲线当前读 ext 种子，第0批合入后切入"),
+		"dataMeta":   statMeta, "faultMeta": faultMeta, "videoMeta": cameraMeta,
+		"eventMeta": ruralDataMeta("ext_seed", eventAt, 7*24*time.Hour),
 	})
 }
 
@@ -671,9 +790,9 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 func (h *H) ruralT25Geo(c *gin.Context) {
 	sc := ruralPlantScope(c)
 	var stations []model.RuralStation
-	h.DB.Scopes(sc).Select("id, lng, lat, status, compliant, name, code, town, capacity").Find(&stations)
+	h.DB.Scopes(sc).Select("id, lng, lat, status, compliant, name, code, town, capacity, updated_at").Find(&stations)
 	var stats []RuralRunStat
-	h.DB.Scopes(sc).Select("station_id, offline_hours, daily_kwh, zero_power_days, power_anomaly, std_level").Find(&stats)
+	h.DB.Scopes(sc).Select("station_id, offline_hours, daily_kwh, zero_power_days, power_anomaly, std_level, last_heartbeat").Find(&stats)
 	statMap := map[uint]RuralRunStat{}
 	for _, s := range stats {
 		statMap[s.StationID] = s
@@ -693,15 +812,25 @@ func (h *H) ruralT25Geo(c *gin.Context) {
 
 	out := make([]gin.H, 0, len(stations))
 	for _, st := range stations {
-		rs := statMap[st.ID]
+		rs, hasStat := statMap[st.ID]
 		camOn, hasCam := camMap[st.ID]
-		out = append(out, gin.H{
+		metaAt := rs.LastHeartbeat
+		if metaAt.IsZero() && !hasStat {
+			metaAt = st.UpdatedAt
+		}
+		meta := ruralDataMeta("ext_seed", metaAt, 15*time.Minute)
+		offlineHours, dailyKwh, zeroDays, powerAnom, stdLevel := any(rs.OfflineHours), any(rs.DailyKwh), any(rs.ZeroPowerDays), any(rs.PowerAnomaly), any(rs.StdLevel)
+		if !hasStat || rs.LastHeartbeat.IsZero() {
+			offlineHours, dailyKwh, zeroDays, powerAnom, stdLevel = nil, nil, nil, nil, nil
+			meta = ruralDataMeta("ext_seed", time.Time{}, 0)
+		}
+		out = append(out, ruralAttachMeta(gin.H{
 			"id": st.ID, "lng": st.Lng, "lat": st.Lat, "st": st.Status, "comp": st.Compliant,
 			"name": st.Name, "code": st.Code, "town": st.Town, "cap": st.Capacity,
-			"offlineH": rs.OfflineHours, "dailyKwh": rs.DailyKwh, "zeroDays": rs.ZeroPowerDays,
-			"powerAnom": rs.PowerAnomaly, "stdLevel": rs.StdLevel,
+			"offlineH": offlineHours, "dailyKwh": dailyKwh, "zeroDays": zeroDays,
+			"powerAnom": powerAnom, "stdLevel": stdLevel,
 			"hasCam": hasCam, "camOn": camOn, "camPend": evCnt[st.ID],
-		})
+		}, meta))
 	}
 	resp.OK(c, out)
 }
@@ -710,9 +839,9 @@ func (h *H) ruralT25Geo(c *gin.Context) {
 func (h *H) ruralT25Vendors(c *gin.Context) {
 	sc := ruralPlantScope(c)
 	var stations []model.RuralStation
-	h.DB.Scopes(sc).Select("id, town, status, compliant").Find(&stations)
+	h.DB.Scopes(sc).Select("id, town, status, compliant, updated_at").Find(&stations)
 	var stats []RuralRunStat
-	h.DB.Scopes(sc).Select("station_id, expected_days, normal_days, power_anomaly").Find(&stats)
+	h.DB.Scopes(sc).Select("station_id, expected_days, normal_days, power_anomaly, last_heartbeat").Find(&stats)
 	statMap := map[uint]RuralRunStat{}
 	for _, s := range stats {
 		statMap[s.StationID] = s
@@ -725,30 +854,32 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 	}
 	var samples []DrRuralSample
 	if h.DB.Migrator().HasTable(&DrRuralSample{}) {
-		h.DB.Scopes(sc).Select("station_id, pass").Find(&samples)
+		h.DB.Scopes(sc).Select("station_id, pass, sampled_at").Find(&samples)
 	}
 
 	type agg struct {
-		Vendor        string
-		Towns         map[string]bool
-		Stations      int
-		ExpDays       int
-		NormDays      int
-		CompStations  int
-		Samples       int
-		SamplePass    int
-		Online        int
-		PowerAnom     int
-		InspectPlan   int
-		InspectDone   int
-		TargetRun     float64
-		TargetPass    float64
-		TargetInspect float64
-		Faults        int
-		OpenFaults    int
-		RespH, FixH   float64
-		NResp, NFix   int
-		Contracts     int
+		Vendor                                string
+		Towns                                 map[string]bool
+		Stations                              int
+		ExpDays                               int
+		NormDays                              int
+		CompStations                          int
+		Samples                               int
+		SamplePass                            int
+		Online                                int
+		PowerAnom                             int
+		InspectPlan                           int
+		InspectDone                           int
+		TargetRun                             float64
+		TargetPass                            float64
+		TargetInspect                         float64
+		Faults                                int
+		OpenFaults                            int
+		RespH, FixH                           float64
+		NResp, NFix                           int
+		Contracts                             int
+		MissingStats                          int
+		RunAt, StationAt, InspectAt, SampleAt time.Time
 	}
 	m := map[string]*agg{}
 	vOf := map[uint]string{}
@@ -764,6 +895,7 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		vOf[st.ID] = v
 		a := ensure(v)
 		a.Stations++
+		a.StationAt = ruralOldestTime(a.StationAt, st.UpdatedAt)
 		a.Towns[st.Town] = true
 		if st.Status != "offline" {
 			a.Online++
@@ -772,23 +904,20 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 			a.CompStations++
 		}
 		rs, ok := statMap[st.ID]
-		if ok {
+		if ok && !rs.LastHeartbeat.IsZero() {
+			a.RunAt = ruralOldestTime(a.RunAt, rs.LastHeartbeat)
 			a.ExpDays += rs.ExpectedDays
 			a.NormDays += rs.NormalDays
 			if rs.PowerAnomaly {
 				a.PowerAnom++
 			}
 		} else {
-			a.ExpDays += 30
-			if st.Status == "running" {
-				a.NormDays += 30
-			} else {
-				a.NormDays += 22
-			}
+			a.MissingStats++
 		}
 	}
 	for _, ct := range cons {
 		a := ensure(ct.Vendor)
+		a.InspectAt = ruralOldestTime(a.InspectAt, ct.UpdatedAt)
 		a.InspectPlan += ct.InspectPlanned
 		a.InspectDone += ct.InspectDone
 		a.TargetRun = ct.TargetRunRate
@@ -799,14 +928,26 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 	for _, s := range samples {
 		if v := vOf[s.StationID]; v != "" {
 			a := ensure(v)
+			a.SampleAt = ruralOldestTime(a.SampleAt, s.SampledAt)
 			a.Samples++
 			if s.Pass {
 				a.SamplePass++
 			}
 		}
 	}
+	faultAtByVendor := map[string]time.Time{}
 	for _, f := range faults {
 		if a := m[f.Vendor]; a != nil {
+			at := f.ReportedAt
+			if f.FixedAt != nil && f.FixedAt.After(at) {
+				at = *f.FixedAt
+			}
+			if f.RespondedAt != nil && f.RespondedAt.After(at) {
+				at = *f.RespondedAt
+			}
+			if at.After(faultAtByVendor[f.Vendor]) {
+				faultAtByVendor[f.Vendor] = at
+			}
 			a.Faults++
 			if f.FixedAt == nil {
 				a.OpenFaults++
@@ -833,44 +974,110 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		if a.Samples > 0 {
 			passRate = float64(a.SamplePass) / float64(a.Samples) * 100
 		}
-		inspectRate := 95.0
+		var inspectRate any
 		if a.InspectPlan > 0 {
-			inspectRate = float64(a.InspectDone) / float64(a.InspectPlan) * 100
+			inspectRate = ruralRound(float64(a.InspectDone)/float64(a.InspectPlan)*100, 1)
 		}
-		allMet := runRate >= a.TargetRun && passRate >= a.TargetPass && inspectRate >= a.TargetInspect
-		respH := 0.0
+		var allMet any
+		if inspectRate != nil && a.Contracts > 0 && a.Stations > 0 {
+			allMet = runRate >= a.TargetRun && passRate >= a.TargetPass && inspectRate.(float64) >= a.TargetInspect
+		}
+		var respH, fixH any
 		if a.NResp > 0 {
-			respH = a.RespH / float64(a.NResp)
+			respH = ruralRound(a.RespH/float64(a.NResp), 1)
 		}
-		fixH := 0.0
 		if a.NFix > 0 {
-			fixH = a.FixH / float64(a.NFix)
+			fixH = ruralRound(a.FixH/float64(a.NFix), 1)
 		}
-		out = append(out, gin.H{
+		var passValue any
+		if a.Stations > 0 {
+			passValue = ruralRound(passRate, 1)
+		}
+		var runValue any
+		if a.ExpDays > 0 {
+			runValue = ruralRound(runRate, 1)
+		}
+		var onlineRate any
+		if a.Stations > 0 {
+			onlineRate = ruralRound(float64(a.Online)/float64(a.Stations)*100, 1)
+		}
+		row := gin.H{
 			"vendor":            a.Vendor,
 			"towns":             len(a.Towns),
 			"stations":          a.Stations,
-			"runRate":           ruralRound(runRate, 1),
-			"passRate":          ruralRound(passRate, 1),
-			"inspectRate":       ruralRound(inspectRate, 1),
+			"runRate":           runValue,
+			"passRate":          passValue,
+			"inspectRate":       inspectRate,
 			"targetRunRate":     a.TargetRun,
 			"targetPassRate":    a.TargetPass,
 			"targetInspectRate": a.TargetInspect,
 			"inspectDone":       a.InspectDone,
 			"inspectPlanned":    a.InspectPlan,
 			"allMet":            allMet,
-			"onlineRate":        ruralRound(float64(a.Online)/math.Max(1, float64(a.Stations))*100, 1),
+			"onlineRate":        onlineRate,
 			"powerAnomaly":      a.PowerAnom,
 			"faults":            a.Faults,
 			"openFaults":        a.OpenFaults,
-			"avgRespH":          ruralRound(respH, 1),
-			"avgFixH":           ruralRound(fixH, 1),
+			"avgRespH":          respH,
+			"avgFixH":           fixH,
 			"samples":           a.Samples,
-		})
+		}
+		meta := ruralDataMeta("推算", a.RunAt, 15*time.Minute)
+		if a.Stations == 0 || a.MissingStats > 0 {
+			meta = ruralDataMeta("ext_seed", time.Time{}, 0)
+		}
+		metricMeta := gin.H{
+			"runRate":     ruralDataMeta("推算", a.RunAt, 15*time.Minute),
+			"passRate":    ruralDataMeta("推算", a.StationAt, 15*time.Minute),
+			"inspectRate": ruralDataMeta("推算", a.InspectAt, 90*24*time.Hour),
+			"avgRespH":    ruralDataMeta("推算", time.Time{}, 0),
+			"avgFixH":     ruralDataMeta("推算", time.Time{}, 0),
+		}
+		if a.Samples > 0 {
+			metricMeta["passRate"] = ruralDataMeta("推算", a.SampleAt, 180*24*time.Hour)
+		}
+		if a.ExpDays == 0 || a.MissingStats > 0 {
+			metricMeta["runRate"] = ruralDataMeta("推算", time.Time{}, 0)
+		}
+		if a.Stations == 0 {
+			metricMeta["passRate"] = ruralDataMeta("ext_seed", time.Time{}, 0)
+		}
+		if a.InspectPlan == 0 {
+			metricMeta["inspectRate"] = ruralDataMeta("ext_seed", time.Time{}, 0)
+		}
+		if a.NResp > 0 {
+			metricMeta["avgRespH"] = ruralDataMeta("推算", faultAtByVendor[a.Vendor], 90*24*time.Hour)
+		}
+		if a.NFix > 0 {
+			metricMeta["avgFixH"] = ruralDataMeta("推算", faultAtByVendor[a.Vendor], 90*24*time.Hour)
+		}
+		row["metricMeta"] = metricMeta
+		for key, value := range metricMeta {
+			if value.(gin.H)["quality"] == "missing" {
+				row[key] = nil
+			}
+		}
+		if a.Contracts == 0 || a.MissingStats > 0 {
+			row["allMet"] = nil
+		}
+		if row["runRate"] == nil || row["passRate"] == nil || row["inspectRate"] == nil {
+			row["allMet"] = nil
+		}
+		if a.Contracts == 0 {
+			row["targetRunRate"], row["targetPassRate"], row["targetInspectRate"] = nil, nil, nil
+		}
+		row["missingStats"] = a.MissingStats
+		out = append(out, ruralAttachMeta(row, meta))
 	}
 	sort.Slice(out, func(i, j int) bool {
-		si := out[i]["runRate"].(float64) + out[i]["passRate"].(float64) + out[i]["inspectRate"].(float64)
-		sj := out[j]["runRate"].(float64) + out[j]["passRate"].(float64) + out[j]["inspectRate"].(float64)
+		number := func(value any) float64 {
+			if n, ok := value.(float64); ok {
+				return n
+			}
+			return 0
+		}
+		si := number(out[i]["runRate"]) + number(out[i]["passRate"]) + number(out[i]["inspectRate"])
+		sj := number(out[j]["runRate"]) + number(out[j]["passRate"]) + number(out[j]["inspectRate"])
 		return si > sj
 	})
 	resp.OK(c, gin.H{
@@ -888,14 +1095,24 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 		return
 	}
 	var rs RuralRunStat
-	h.DB.Where("station_id = ?", st.ID).Limit(1).Find(&rs)
+	h.DB.Scopes(sc).Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Limit(1).Find(&rs)
+	hasRunStat := rs.ID > 0 && !rs.LastHeartbeat.IsZero()
 	if rs.ID == 0 {
-		lv, cL, nL, tL := ruralStdByCapacity(st.Capacity)
-		rs = RuralRunStat{StationID: st.ID, PlantID: st.PlantID, ExpectedDays: 30, NormalDays: 29, StdLevel: lv, CodLimit: cL, Nh3Limit: nL, TpLimit: tL, DailyKwh: ruralRound(st.Capacity*0.7, 1)}
+		rs.StdLevel, rs.CodLimit, rs.Nh3Limit, rs.TpLimit = ruralStdByCapacity(st.Capacity)
 	}
-	runPct := 0.0
-	if rs.ExpectedDays > 0 {
+	var runPct any
+	if hasRunStat && rs.ExpectedDays > 0 {
 		runPct = ruralRound(float64(rs.NormalDays)/float64(rs.ExpectedDays)*100, 1)
+	}
+	runStat := gin.H{"stationId": st.ID, "plantId": st.PlantID, "expectedDays": nil, "normalDays": nil, "stdLevel": rs.StdLevel, "codLimit": rs.CodLimit, "nh3Limit": rs.Nh3Limit, "tpLimit": rs.TpLimit, "lastHeartbeat": nil, "offlineHours": nil, "dailyKwh": nil, "zeroPowerDays": nil, "powerAnomaly": nil}
+	if hasRunStat {
+		runStat["expectedDays"], runStat["normalDays"] = rs.ExpectedDays, rs.NormalDays
+		runStat["lastHeartbeat"], runStat["offlineHours"] = rs.LastHeartbeat, rs.OfflineHours
+		runStat["dailyKwh"], runStat["zeroPowerDays"], runStat["powerAnomaly"] = rs.DailyKwh, rs.ZeroPowerDays, rs.PowerAnomaly
+	}
+	statMeta := ruralDataMeta("ext_seed", rs.LastHeartbeat, 15*time.Minute)
+	if !hasRunStat {
+		statMeta = ruralDataMeta("ext_seed", time.Time{}, 0)
 	}
 
 	var devs []model.Device
@@ -909,24 +1126,23 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 		h.DB.Scopes(sc).Where("station_id = ?", st.ID).Order("reported_at desc").Limit(12).Find(&faults)
 	}
 	var cam RuralCamera
-	h.DB.Where("station_id = ?", st.ID).Limit(1).Find(&cam)
+	h.DB.Scopes(sc).Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Limit(1).Find(&cam)
 	var camPtr *RuralCamera
 	var vPending int64
 	if cam.ID > 0 {
 		camPtr = &cam
-		h.DB.Model(&RuralVideoEvent{}).Where("camera_id = ? AND status = ?", cam.ID, "pending").Count(&vPending)
+		h.DB.Model(&RuralVideoEvent{}).Scopes(sc).Where("camera_id = ? AND plant_id = ? AND status = ?", cam.ID, st.PlantID, "pending").Count(&vPending)
 	}
 
 	resp.OK(c, gin.H{
-		"station":      st,
-		"vendor":       drVendorOf(st.Town),
-		"runStat":      rs,
-		"normalRunPct": runPct,
+		"station": st, "vendor": drVendorOf(st.Town),
+		"runStat": ruralAttachMeta(runStat, statMeta), "normalRunPct": runPct,
 		"devices":      devs,
 		"samples":      samples,
 		"faults":       faults,
 		"camera":       camPtr,
 		"videoPending": vPending,
+		"dataMeta":     statMeta,
 	})
 }
 
@@ -938,20 +1154,40 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 		return
 	}
 	var rs RuralRunStat
-	h.DB.Where("station_id = ?", st.ID).Limit(1).Find(&rs)
+	h.DB.Scopes(ruralPlantScope(c)).Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Limit(1).Find(&rs)
 	if rs.ID == 0 {
 		rs.StdLevel, rs.CodLimit, rs.Nh3Limit, rs.TpLimit = ruralStdByCapacity(st.Capacity)
 	}
-	series, srcMode := h.ruralReadSeries(st, rs)
+	series, srcMode := h.ruralReadSeries(st)
+	seriesAt := time.Time{}
+	for _, point := range series {
+		if point["quality"] == "missing" {
+			continue
+		}
+		if at, ok := point["timestamp"].(time.Time); ok && at.After(seriesAt) {
+			seriesAt = at
+		}
+	}
+	seriesMeta := ruralDataMeta(srcMode, seriesAt, 2*time.Hour)
+	if seriesMeta["quality"] == "stale" {
+		for _, point := range series {
+			if point["quality"] != "missing" {
+				point["quality"] = "stale"
+			}
+			for _, key := range []string{"flow", "cod", "nh3", "tp", "kwh"} {
+				point[key] = nil
+			}
+		}
+	}
 	var samples []DrRuralSample
 	if h.DB.Migrator().HasTable(&DrRuralSample{}) {
 		h.DB.Scopes(ruralPlantScope(c)).Where("station_id = ?", st.ID).Order("sampled_at asc").Limit(12).Find(&samples)
 	}
 	samplePts := make([]gin.H, 0, len(samples))
 	for _, s := range samples {
-		samplePts = append(samplePts, gin.H{
+		samplePts = append(samplePts, ruralAttachMeta(gin.H{
 			"ts": s.SampledAt.UnixMilli(), "cod": s.COD, "nh3": s.NH3, "tp": s.TP, "pass": s.Pass, "agency": s.Agency,
-		})
+		}, ruralDataMeta("ext_seed", s.SampledAt, 180*24*time.Hour)))
 	}
 	resp.OK(c, gin.H{
 		"station": st,
@@ -961,7 +1197,8 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 		},
 		"series":   series,
 		"samples":  samplePts,
-		"dataMeta": supDataMeta("rural_station", "读取方式："+srcMode+"，第0批合入后切 monitor_readings"),
+		"dataMeta": seriesMeta,
+		"caliber":  "固定演示样本只读展示；Q 异常或缺失小时留空，不补点、不插值。",
 	})
 }
 
@@ -973,138 +1210,40 @@ func (h *H) ruralT25StationVideo(c *gin.Context) {
 		return
 	}
 	var cam RuralCamera
-	if h.DB.Where("station_id = ?", st.ID).Limit(1).Find(&cam); cam.ID == 0 {
-		resp.Fail(c, 404, "该站点暂未接入视频监控通道")
+	if h.DB.Scopes(ruralPlantScope(c)).Where("station_id = ? AND plant_id = ?", st.ID, st.PlantID).Limit(1).Find(&cam); cam.ID == 0 {
+		resp.OK(c, gin.H{
+			"station": st, "camera": nil, "pending": nil, "events": []gin.H{},
+			"dataMeta":  ruralDataMeta("ext_seed", time.Time{}, 0),
+			"eventMeta": ruralDataMeta("ext_seed", time.Time{}, 0), "readOnly": true,
+		})
 		return
 	}
 	var evs []RuralVideoEvent
-	h.DB.Where("camera_id = ?", cam.ID).Order("occurred_at desc").Limit(10).Find(&evs)
+	h.DB.Scopes(ruralPlantScope(c)).Where("camera_id = ? AND plant_id = ?", cam.ID, st.PlantID).Order("occurred_at desc").Limit(10).Find(&evs)
 	pendN := 0
+	eventAt := time.Time{}
+	eventRows := make([]gin.H, 0, len(evs))
 	for _, e := range evs {
 		if e.Status == "pending" {
 			pendN++
 		}
+		if e.OccurredAt.After(eventAt) {
+			eventAt = e.OccurredAt
+		}
+		eventRows = append(eventRows, ruralAttachMeta(gin.H{
+			"id": e.ID, "cameraId": e.CameraID, "stationId": e.StationID, "plantId": e.PlantID,
+			"kind": e.Kind, "level": e.Level, "confidence": e.Confidence, "bbox": e.BBox,
+			"status": e.Status, "occurredAt": e.OccurredAt,
+		}, ruralDataMeta("ext_seed", e.OccurredAt, 7*24*time.Hour)))
 	}
 	resp.OK(c, gin.H{
-		"station":  st,
-		"camera":   cam,
-		"pending":  pendN,
-		"events":   evs,
-		"readOnly": true,
+		"station": st, "camera": cam, "pending": pendN, "events": eventRows,
+		"dataMeta":  ruralDataMeta("ext_seed", cam.UpdatedAt, 15*time.Minute),
+		"eventMeta": ruralDataMeta("ext_seed", eventAt, 7*24*time.Hour), "readOnly": true,
 	})
 }
 
-// 7. GET /rural/faults/sla：R06 故障响应与修复时效专题
+// Keep the previous handler name for internal callers while the router uses the expanded R06 contract.
 func (h *H) ruralT25FaultsSLA(c *gin.Context) {
-	sc := ruralPlantScope(c)
-	var faults []DrRuralFault
-	if h.DB.Migrator().HasTable(&DrRuralFault{}) {
-		h.DB.Scopes(sc).Order("reported_at desc").Find(&faults)
-	}
-	var stations []model.RuralStation
-	h.DB.Scopes(sc).Select("id, code, name, town").Find(&stations)
-	stMap := map[uint]model.RuralStation{}
-	for _, st := range stations {
-		stMap[st.ID] = st
-	}
-
-	type kAgg struct {
-		Kind              string  `json:"kind"`
-		Total             int     `json:"total"`
-		Open              int     `json:"open"`
-		SumRespH, SumFixH float64 `json:"-"`
-		NResp, NFix       int     `json:"-"`
-		AvgRespH          float64 `json:"avgRespH"`
-		AvgFixH           float64 `json:"avgFixH"`
-	}
-	byKind := map[string]*kAgg{}
-	var kindOrder []string
-	var openN, fix24N, over48N, nResp, nFix int
-	var sumRespH, sumFixH float64
-	overdueList := []gin.H{}
-
-	for _, f := range faults {
-		ka := byKind[f.Kind]
-		if ka == nil {
-			ka = &kAgg{Kind: f.Kind}
-			byKind[f.Kind] = ka
-			kindOrder = append(kindOrder, f.Kind)
-		}
-		ka.Total++
-		if f.FixedAt == nil {
-			ka.Open++
-			openN++
-		}
-		var respH, fixH float64
-		if f.RespondedAt != nil {
-			respH = f.RespondedAt.Sub(f.ReportedAt).Hours()
-			sumRespH += respH
-			nResp++
-			ka.SumRespH += respH
-			ka.NResp++
-		}
-		if f.FixedAt != nil {
-			fixH = f.FixedAt.Sub(f.ReportedAt).Hours()
-			sumFixH += fixH
-			nFix++
-			ka.SumFixH += fixH
-			ka.NFix++
-			if fixH <= 24 {
-				fix24N++
-			}
-			if fixH > 48 {
-				over48N++
-			}
-		} else {
-			waitH := time.Since(f.ReportedAt).Hours()
-			if waitH > 48 {
-				over48N++
-			}
-			st := stMap[f.StationID]
-			overdueList = append(overdueList, gin.H{
-				"id": f.ID, "stationId": f.StationID, "stationName": st.Name, "town": st.Town,
-				"vendor": f.Vendor, "kind": f.Kind, "reportedAt": f.ReportedAt,
-				"elapsedH": ruralRound(waitH, 1), "responded": f.RespondedAt != nil,
-			})
-		}
-	}
-
-	kinds := make([]*kAgg, 0, len(kindOrder))
-	for _, k := range kindOrder {
-		ka := byKind[k]
-		if ka.NResp > 0 {
-			ka.AvgRespH = ruralRound(ka.SumRespH/float64(ka.NResp), 1)
-		}
-		if ka.NFix > 0 {
-			ka.AvgFixH = ruralRound(ka.SumFixH/float64(ka.NFix), 1)
-		}
-		kinds = append(kinds, ka)
-	}
-	sort.Slice(kinds, func(i, j int) bool { return kinds[i].Total > kinds[j].Total })
-	if len(overdueList) > 15 {
-		overdueList = overdueList[:15]
-	}
-
-	avgRespH, avgFixH, fix24Rate := 0.0, 0.0, 100.0
-	if nResp > 0 {
-		avgRespH = sumRespH / float64(nResp)
-	}
-	if nFix > 0 {
-		avgFixH = sumFixH / float64(nFix)
-		fix24Rate = float64(fix24N) / float64(nFix) * 100
-	}
-
-	resp.OK(c, gin.H{
-		"kpi": gin.H{
-			"total":      len(faults),
-			"open":       openN,
-			"avgRespH":   ruralRound(avgRespH, 1),
-			"avgFixH":    ruralRound(avgFixH, 1),
-			"fix24hRate": ruralRound(fix24Rate, 1),
-			"overdue48h": over48N,
-		},
-		"byKind":   kinds,
-		"openList": overdueList,
-		"caliber":  "R06 故障响应=接报至到场耗时，修复时效=接报至修复闭环耗时（目标 ≤24h，超 48h 预警）",
-	})
+	h.ruralT26FaultsSLA(c)
 }

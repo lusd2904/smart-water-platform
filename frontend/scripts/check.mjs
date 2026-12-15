@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d()
 }
 
 async function checkT26Fix9() {
@@ -1254,4 +1254,41 @@ async function checkT26Fix17g() {
   requireMatch(page, /供水演示[\s\S]*数据源：|供水为 ext_seed 演示数据/, '标识演示数据来源')
   requireMatch(api, /http\.get\('\/crossdomain\/overview', \{ signal \}\)/, '读取跨域只读总览 API')
   return 'T26-FIX-17g：跨域页面路由、地图、跳转、空态与数据来源检查通过'
+}
+
+async function checkT26Fix16d() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [rural, api, video, page3d, css, routes, ruralRoutes, legacy] = await Promise.all([
+    read('src/pages/rural/Rural.jsx'),
+    read('src/pages/rural/api.js'),
+    read('src/pages/rural/RuralVideoPopup.jsx'),
+    read('src/pages/rural/rural3d/RuralStation3D.jsx'),
+    read('src/pages/rural/rural3d/rural3d.css'),
+    read('src/pages/drainage/index.js'),
+    read('src/pages/rural/index.js'),
+    read('src/pages/drainage/Rural.jsx').catch(() => ''),
+  ])
+  const requireText = (text, snippet, label) => { if (!text.includes(snippet)) throw new Error('T26-FIX-16d 不变量失败：' + label) }
+  requireText(api, 'faultsSla', '页面仍调用扩展故障复盘接口')
+  requireText(api, '/rural/faults/sla', '故障复盘 API 地址保持有效')
+  requireText(rural, '演示数据', '页面醒目标注演示数据')
+  requireText(rural, "meta?.quality === 'missing' ? null : value", '缺测值不以零显示')
+  requireText(rural, '修复中位数 P50', '页面展示 R06 P50')
+  requireText(rural, '修复 P90', '页面展示 R06 P90')
+  requireText(rural, 'slaTrend', '页面提供 R06 趋势分组')
+  requireText(rural, 'row.openExcluded', 'R06 分组显示未恢复剔除数量')
+  requireText(rural, 'sla.data?.byVendor', 'R06 页面读取运维单位统计')
+  requireText(rural, 'trendGroup?.trend', 'R06 按故障类型和运维单位切换月趋势')
+  requireText(rural, 'connectNulls: false', '曲线缺测值断线显示')
+  requireText(video, '事件记录缺测', '视频事件展示缺测态')
+  requireText(video, '演示数据', '视频弹窗标注演示数据')
+  requireText(page3d, 'dataMeta?.quality', '3D 展示数据质量')
+  requireText(page3d, 'r3d-demo-badge', '3D 醒目标注演示数据')
+  requireText(page3d, 'Object.assign(frameState, currentRef.current)', '3D 每帧复用状态对象')
+  requireText(css, '@media(max-width:1440px),(max-height:900px)', '覆盖 1440×900 HUD 布局')
+  requireText(css, 'grid-template-areas:"head head" "demo demo" "views controls" ". data" "storm storm"', '工具栏和数据卡使用独立布局区域')
+  if (routes.includes("import('./Rural.jsx')") || routes.includes("'/drainage/rural':")) throw new Error('T26-FIX-16d 不变量失败：排水模块仍重复注册农污页')
+  requireText(ruralRoutes, "'/drainage/rural':", '农污模块是唯一 /drainage/rural 来源')
+  if (legacy) throw new Error('T26-FIX-16d 不变量失败：旧农污 shadow 仍然存在')
+  return 'T26-FIX-16d：农污数据质量、R06 复盘、唯一页面来源与 3D HUD 布局检查通过'
 }

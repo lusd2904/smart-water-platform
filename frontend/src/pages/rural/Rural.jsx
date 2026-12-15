@@ -1,4 +1,4 @@
-// 农村污水 T25 全景驾驶舱（独立模块，不改 pages/drainage/Rural.jsx）
+// 农村污水 T25 全景驾驶舱
 // 覆盖缺口：R01 正常运行率(天数比)与 DB32 地方标准达标率；R02 离线时长与连续零电量疑似停机；
 // R03 运维单位合同三率（正常运行率/出水达标率/巡检到位率）；R04 关键站视频叠加与弹窗；
 // R05 单站 72h 进出水过程曲线与限值；R06 故障响应与修复时效。
@@ -24,6 +24,27 @@ const rTag = s => <HudTag c={{ running: 'green', offline: 'yellow', fault: 'red'
 const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c={c}>{t}</HudTag> }
 const pad2 = n => String(n).padStart(2, '0')
 const dateLabel = t => t ? new Date(t).toLocaleDateString('zh-CN') : '--'
+const QUALITY_LABEL = { good: '正常', stale: '已过期', missing: '缺测' }
+const metaTime = value => {
+  if (!value) return '--'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '--' : date.toLocaleString('zh-CN', { hour12: false })
+}
+const metricValue = (value, meta) => meta?.quality === 'missing' ? null : value
+
+function RuralMeta({ meta, compact = false }) {
+  const quality = meta?.quality || 'missing'
+  const label = QUALITY_LABEL[quality] || '质量未知'
+  const source = meta?.source || '来源未知'
+  const timestamp = metaTime(meta?.timestamp)
+  return <span className={'rr-meta ' + quality} title={'来源：' + source + ' · 质量：' + label + ' · 时间：' + timestamp}>
+    {compact ? label : source + ' · ' + label + ' · ' + timestamp}
+  </span>
+}
+function RuralMetric({ row, field, unit = '' }) {
+  const meta = row.metricMeta?.[field] || (field === 'runRate' ? row.runMeta : field === 'avgFixH' ? row.fixMeta : row)
+  return <span className="rr-metric"><span className="num">{fmt(metricValue(row[field], meta), 1)}{unit}</span><RuralMeta meta={meta} compact /></span>
+}
 const tsHH = t => { const d = new Date(t); return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00` }
 
 const pieOpt = data => ({
@@ -33,6 +54,7 @@ const pieOpt = data => ({
 })
 
 function pointColor(p, mode) {
+  if (mode !== 'status' && p.quality !== 'good') return '#8b9db2'
   if (mode === 'offline') {
     if (p.offlineH > 24) return '#f87171'
     if (p.offlineH > 6) return '#fb923c'
@@ -68,6 +90,8 @@ export default function Rural() {
   const [only, setOnly] = useState('') // '' | running | offline | fault | powerAnom | nonComp
   const [showCam, setShowCam] = useState(true)
   const [ltab1, setLtab1] = useState('status') // status | std | sla
+  const [slaView, setSlaView] = useState('kind') // kind | vendor | trend
+  const [slaTrend, setSlaTrend] = useState('all')
   const [ltab2, setLtab2] = useState('offline') // offline | power
   const [rtab, setRtab] = useState('vendor') // vendor | town
   const [stageMode, setStageMode] = useState('map') // map | 3d
@@ -76,52 +100,86 @@ export default function Rural() {
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
   const pick = r => { setSel(r); setPop(true) }
   const open3D = station => { if (station) setSel(station); setStageMode('3d') }
+  const stageStation = sel || list.data?.list?.[0]
+  const stageGeo = geo.data?.find(point => point.id === stageStation?.id)
+  const stationFor3D = stageStation ? {
+    ...stageStation,
+    dataMeta: stageGeo || null,
+    dailyKwh: stageGeo?.dailyKwh,
+    offlineHours: stageGeo?.offlineH,
+    powerAnom: stageGeo?.powerAnom,
+    zeroDays: stageGeo?.zeroDays,
+  } : stageStation
 
   const k = ov.data?.kpi || {}
-  const stO = useMemo(() => ov.data && pieOpt([
-    { name: '运行', value: k.runningCount || 0, itemStyle: { color: STATUS_COLOR.running } },
-    { name: '离线', value: k.offlineCount || 0, itemStyle: { color: STATUS_COLOR.offline } },
-    { name: '故障', value: k.faultCount || 0, itemStyle: { color: STATUS_COLOR.fault } },
+  const kMeta = ov.data?.kpiMeta || {}
+  const overviewMeta = ov.data?.dataMeta
+  const showKpi = key => metricValue(k[key], kMeta[key])
+  const stO = useMemo(() => ov.data && [k.runningCount, k.offlineCount, k.faultCount].every(Number.isFinite) && pieOpt([
+    { name: '运行', value: k.runningCount, itemStyle: { color: STATUS_COLOR.running } },
+    { name: '离线', value: k.offlineCount, itemStyle: { color: STATUS_COLOR.offline } },
+    { name: '故障', value: k.faultCount, itemStyle: { color: STATUS_COLOR.fault } },
   ]), [ov.data])
 
   const slaO = useMemo(() => {
-    const rows = sla.data?.byKind || []
+    const isTrend = slaView === 'trend'
+    const trendGroup = (sla.data?.byKind || []).find(row => 'kind:' + row.kind === slaTrend)
+      || (sla.data?.byVendor || []).find(row => 'vendor:' + row.vendor === slaTrend)
+    const rows = isTrend ? (trendGroup?.trend || sla.data?.trend || []) : (slaView === 'vendor' ? (sla.data?.byVendor || []) : (sla.data?.byKind || []))
     if (!rows.length) return null
     return {
-      grid: { left: 68, right: 18, top: 26, bottom: 22 },
+      grid: { left: isTrend ? 42 : 76, right: 18, top: 26, bottom: 26 },
       legend: { textStyle: { color: '#94b2d0', fontSize: 11 }, top: 0, right: 8, itemWidth: 10, itemHeight: 8 },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      xAxis: { type: 'value', name: '小时', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, axisLabel: { color: '#7f9bb8', fontSize: 11 } },
-      yAxis: { type: 'category', data: rows.map(x => x.kind), inverse: true, axisLabel: { color: '#cbd5e1', fontSize: 11 } },
-      series: [
-        { name: '响应', type: 'bar', data: rows.map(x => x.avgRespH), barMaxWidth: 9, itemStyle: { color: '#38bdf8', borderRadius: [0, 3, 3, 0] } },
-        { name: '修复', type: 'bar', data: rows.map(x => x.avgFixH), barMaxWidth: 9, itemStyle: { color: '#fb923c', borderRadius: [0, 3, 3, 0] } },
+      tooltip: {
+        trigger: 'axis', renderMode: 'richText', axisPointer: { type: isTrend ? 'line' : 'shadow' },
+        formatter: params => {
+          const row = rows[params[0]?.dataIndex]
+          if (!row) return ''
+          return [row.kind || row.vendor || row.period,
+            'P50 ' + fmt(row.medianFixH, 1) + 'h · P90 ' + fmt(row.p90FixH, 1) + 'h',
+            '已修复 ' + row.completed + ' · 未恢复并剔除 ' + row.openExcluded,
+            (row.fixMeta?.source || row.source) + ' · ' + (QUALITY_LABEL[row.fixMeta?.quality] || QUALITY_LABEL[row.quality]) + ' · ' + metaTime(row.fixMeta?.timestamp || row.timestamp),
+          ].join('\n')
+        },
+      },
+      xAxis: isTrend
+        ? { type: 'category', data: rows.map(x => x.period), axisLabel: { color: '#7f9bb8', fontSize: 10 } }
+        : { type: 'value', name: '修复时长（小时）', nameTextStyle: { color: '#7f9bb8', fontSize: 10 }, axisLabel: { color: '#7f9bb8', fontSize: 10 } },
+      yAxis: isTrend
+        ? { type: 'value', name: '小时', axisLabel: { color: '#7f9bb8', fontSize: 10 } }
+        : { type: 'category', data: rows.map(x => x.kind || x.vendor), inverse: true, axisLabel: { color: '#cbd5e1', fontSize: 10 } },
+      series: isTrend ? [
+        { name: '修复中位数 P50', type: 'line', data: rows.map(x => x.medianFixH), showSymbol: true, connectNulls: false, itemStyle: { color: '#38bdf8' } },
+        { name: '修复 P90', type: 'line', data: rows.map(x => x.p90FixH), showSymbol: true, connectNulls: false, itemStyle: { color: '#fb923c' } },
+      ] : [
+        { name: '修复中位数 P50', type: 'bar', data: rows.map(x => x.medianFixH), barMaxWidth: 9, itemStyle: { color: '#38bdf8', borderRadius: [0, 3, 3, 0] } },
+        { name: '修复 P90', type: 'bar', data: rows.map(x => x.p90FixH), barMaxWidth: 9, itemStyle: { color: '#fb923c', borderRadius: [0, 3, 3, 0] } },
       ],
     }
-  }, [sla.data])
+  }, [sla.data, slaView, slaTrend])
 
   const vCols = [
     { k: 'vendor', t: '运维单位' },
-    { k: 'runRate', t: '运行率', r: r => <span className="num" style={{ color: r.runRate >= r.targetRunRate ? 'var(--hud-ok)' : 'var(--hud-danger)' }}>{fmt(r.runRate, 1)}%</span> },
-    { k: 'passRate', t: '达标率', r: r => <span className="num" style={{ color: r.passRate >= r.targetPassRate ? 'var(--hud-ok)' : 'var(--hud-orange)' }}>{fmt(r.passRate, 1)}%</span> },
-    { k: 'inspectRate', t: '巡检率', r: r => <span className="num" style={{ color: r.inspectRate >= r.targetInspectRate ? 'var(--hud-ok)' : 'var(--hud-warn)' }}>{fmt(r.inspectRate, 1)}%</span> },
-    { k: 'avgFixH', t: '修复', r: r => <span className="num">{fmt(r.avgFixH, 1)}h</span> },
-    { k: 'allMet', t: '合同', r: r => r.allMet ? <HudTag c="green">达标</HudTag> : <HudTag c="orange">待提升</HudTag> },
+    { k: 'runRate', t: '运行率', r: r => <RuralMetric row={r} field="runRate" unit="%" /> },
+    { k: 'passRate', t: '达标率', r: r => <RuralMetric row={r} field="passRate" unit="%" /> },
+    { k: 'inspectRate', t: '巡检率', r: r => <RuralMetric row={r} field="inspectRate" unit="%" /> },
+    { k: 'avgFixH', t: '修复', r: r => <RuralMetric row={r} field="avgFixH" unit="h" /> },
+    { k: 'allMet', t: '合同', r: r => r.allMet == null ? <HudTag c="gray">缺测</HudTag> : r.allMet ? <HudTag c="green">达标</HudTag> : <HudTag c="orange">待提升</HudTag> },
   ]
   const tCols = [
     { k: 'town', t: '镇街' },
     { k: 'total', t: '站', r: r => <span className="num">{r.total}</span> },
-    { k: 'runRate', t: '运行率', r: r => <span className="num t-ok">{fmt(r.runRate, 1)}%</span> },
-    { k: 'passRate', t: '达标率', r: r => <span className="num">{fmt(r.passRate, 1)}%</span> },
+    { k: 'runRate', t: '运行率', r: r => <RuralMetric row={r} field="runRate" unit="%" /> },
+    { k: 'passRate', t: '达标率', r: r => <RuralMetric row={r} field="passRate" unit="%" /> },
     { k: 'powerAnomaly', t: '电量异常', r: r => <span className="num" style={{ color: r.powerAnomaly ? '#e879f9' : 'var(--hud-t3)' }}>{r.powerAnomaly}</span> },
-    { k: 'avgFixH', t: '修复', r: r => <span className="num">{r.avgFixH ? fmt(r.avgFixH, 1) + 'h' : '--'}</span> },
+    { k: 'avgFixH', t: '修复', r: r => <RuralMetric row={r} field="avgFixH" unit="h" /> },
   ]
 
   const anomList = ltab2 === 'offline' ? (ov.data?.offlineTop || []) : (ov.data?.powerTop || [])
   const anomItems = anomList.map(r => ({
     id: r.id, r,
     lv: (r.offlineHours > 24 || r.zeroPowerDays >= 2) ? 1 : 2,
-    tag: ltab2 === 'offline' ? <HudTag c={r.offlineHours > 24 ? 'red' : 'yellow'}>{fmt(r.offlineHours, 1)}h</HudTag> : <HudTag c="ai">{r.zeroPowerDays}日0电</HudTag>,
+    tag: <>{ltab2 === 'offline' ? <HudTag c={r.offlineHours > 24 ? 'red' : 'yellow'}>{fmt(r.offlineHours, 1)}h</HudTag> : <HudTag c="ai">{r.zeroPowerDays}日0电</HudTag>}<RuralMeta meta={r} compact /></>,
     title: `${r.name} · ${r.town}`,
     time: ltab2 === 'offline' ? (r.zeroPowerDays ? `${r.zeroPowerDays}日0电` : '心跳中断') : `日电 ${fmt(r.dailyKwh, 1)} kWh`,
   }))
@@ -133,26 +191,35 @@ export default function Rural() {
   })) : null
 
   const left = <>
-    <HudPanel title="运行 · 标准 · 修复时效" icon="activity" style={{ flex: 'none', height: 218 }}
+    <HudPanel title="运行 · 标准 · 修复时效" icon="activity" style={{ flex: 'none', height: ltab1 === 'sla' ? 300 : 218 }}
       ext={<HudSeg items={[{ k: 'status', t: '状态' }, { k: 'std', t: '地方标准' }, { k: 'sla', t: '修复时效' }]} value={ltab1} onChange={setLtab1} />}>
-      {ltab1 === 'status' && (stO ? <HudChart option={stO} /> : <div className="hud-skel" style={{ flex: 1 }} />)}
+      {ltab1 === 'status' && (stO ? <><RuralMeta meta={overviewMeta} /><HudChart option={stO} /></> : <div className="hud-empty">{ov.error || (ov.data ? '运行统计缺测' : '加载运行统计…')}</div>)}
       {ltab1 === 'std' && <div className="rr-scroll">
         {(ov.data?.byStd || []).map(x => <div key={x.level} className="rr-std-row">
           <div><b>{x.level}</b> <span className="rr-hint">({x.total}座 · {x.rule})</span></div>
-          <span className="num" style={{ color: x.passRate >= 90 ? 'var(--hud-ok)' : 'var(--hud-orange)' }}>{fmt(x.passRate, 1)}%</span>
+          <span className="rr-metric"><span className="num">{fmt(metricValue(x.passRate, x.passMeta), 1)}%</span><RuralMeta meta={x.passMeta} compact /></span>
         </div>)}
         <div className="rr-hint">依据 DB32/3462-2020 江苏省农污排放标准按规模分档判定</div>
       </div>}
-      {ltab1 === 'sla' && (slaO ? <>
-        <div className="rr-hint" style={{ marginBottom: 4 }}>24h 修复率 <b className="num t-ok">{fmt(k.fix24hRate, 1)}%</b> · 超48h <b className="num t-danger">{k.overdue48hCount ?? 0}</b> 起</div>
-        <HudChart option={slaO} />
-      </> : <div className="hud-empty">暂无故障统计</div>)}
+      {ltab1 === 'sla' && <>
+        <div className="rr-sla-tools">
+          <span title={sla.data?.caliber}>已修复 {fmt(sla.data?.kpi?.completed, 0)} 起 · 未恢复并剔除 {fmt(metricValue(sla.data?.kpi?.openExcluded, sla.data?.kpiMeta?.openExcluded), 0)} 起</span>
+          <RuralMeta meta={sla.data?.dataMeta} compact />
+          <HudSeg items={[{ k: 'kind', t: '按故障类型' }, { k: 'vendor', t: '按运维单位' }, { k: 'trend', t: '月趋势' }]} value={slaView} onChange={setSlaView} />
+          {slaView === 'trend' && <select className="rr-sla-select" aria-label="选择月趋势分组" value={slaTrend} onChange={e => setSlaTrend(e.target.value)}>
+            <option value="all">全体工单</option>
+            {(sla.data?.byKind || []).map(row => <option key={'kind:' + row.kind} value={'kind:' + row.kind}>故障类型 · {row.kind}</option>)}
+            {(sla.data?.byVendor || []).map(row => <option key={'vendor:' + row.vendor} value={'vendor:' + row.vendor}>运维单位 · {row.vendor}</option>)}
+          </select>}
+        </div>
+        {slaO ? <HudChart option={slaO} /> : <div className="hud-empty">{sla.error || (sla.data ? '暂无已恢复工单时长样本' : '加载故障复盘…')}</div>}
+      </>}
     </HudPanel>
 
     <HudPanel title={ltab2 === 'offline' ? '连续离线 Top10（R02）' : '零电量疑似停机（R02）'} icon="zap" style={{ flex: 'none', height: 210 }}
       ext={<HudSeg items={[{ k: 'offline', t: '离线时长' }, { k: 'power', t: '零电量停机' }]} value={ltab2} onChange={setLtab2} />}>
       <div className="rr-scroll">
-        <HudAlertList items={anomItems} empty={ltab2 === 'offline' ? '全网通讯在线' : '无连续零电量停机站点'}
+        <HudAlertList items={anomItems} empty={overviewMeta?.quality === 'missing' ? '统计缺测，无法判定站点异常' : overviewMeta?.quality === 'stale' ? '统计已过期，暂无可确认的当前异常' : ltab2 === 'offline' ? '未发现连续离线记录' : '未发现连续零电量记录'}
           onItem={a => ruralApi.detail(a.id).then(d => { if (d?.station) pick(d.station) }).catch(() => {})} />
       </div>
     </HudPanel>
@@ -197,26 +264,38 @@ export default function Rural() {
 
   // 3D owns a real foreground stage. GIS HUDs and their charts must leave the render tree.
   if (stageMode === '3d') return <div className="rr-3d-stage" style={{ position: 'fixed', inset: '122px 16px 68px', zIndex: 32, overflow: 'hidden' }} role="region" aria-label="一体化农污站三维舞台">
-    <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={sel || list.data?.list?.[0]} onClose={() => setStageMode('map')} /></Suspense>
+    <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={stationFor3D} onClose={() => setStageMode('map')} /></Suspense>
   </div>
   const stageBg = <RuralGisBg geoData={geo.data} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
 
   return <HudStage bg={stageBg}>
     <HudCols left={left} right={right} />
     <div className="rr-mid">
+      <div className="rr-demo-banner" role="status" aria-label="演示数据状态">
+        <HudTag c="orange">演示数据</HudTag>
+        <span>统计 <RuralMeta meta={overviewMeta} /></span>
+        <span>视频 <RuralMeta meta={ov.data?.videoMeta} /></span>
+        <span>事件 <RuralMeta meta={ov.data?.eventMeta} /></span>
+      </div>
       <HudKpis>
-        <HudKpi k="站点总数" icon="leaf" v={k.total} n={0} unit="座" sub={`规模 ${fmt(k.capacity, 0)} m³/d · ${fmt(k.households, 0)} 户`} />
-        <HudKpi kind="gauge" k="正常运行率(R01)" icon="activity" v={k.normalRunRate} pct={k.normalRunRate} n={1} unit="%" ringColor="var(--hud-ok)"
+        <HudKpi k="站点总数" icon="leaf" v={metricValue(k.total, overviewMeta)} n={0} unit="座" sub={`规模 ${fmt(k.capacity, 0)} m³/d · ${fmt(k.households, 0)} 户`} />
+        <HudKpi kind="gauge" k="正常运行率(R01)" icon="activity" v={showKpi('normalRunRate')} pct={showKpi('normalRunRate')} n={1} unit="%" ringColor="var(--hud-ok)"
           sub={`近30日天数口径 · 瞬时 ${fmt(k.instantRunRate, 1)}%`} />
-        <HudKpi kind="gauge" k="出水达标率(R01)" icon="shield" v={k.compliantRate} pct={k.compliantRate} n={1} unit="%" ringColor="var(--hud-primary)"
+        <HudKpi kind="gauge" k="出水达标率(R01)" icon="shield" v={showKpi('compliantRate')} pct={showKpi('compliantRate')} n={1} unit="%" ringColor="var(--hud-primary)"
           sub={`DB32地方标准 · 超标 ${k.total != null ? k.total - (k.compliantCount || 0) : '--'} 座`} />
         <HudKpi kind="dual" k="离线与电量异常(R02)" icon="zap" n={0} glow={k.powerAnomalyCount ? 'warn' : undefined} sv={[
-          { k: `离线(>24h ${k.offlineOver24h ?? 0}座)`, v: k.offlineCount, color: k.offlineCount ? 'var(--hud-warn)' : 'var(--hud-ok)' },
-          { k: '0电量疑似停机', v: k.powerAnomalyCount, color: k.powerAnomalyCount ? '#e879f9' : 'var(--hud-ok)' },
+          { k: `离线(>24h ${showKpi('offlineOver24h') ?? '--'}座)`, v: showKpi('offlineCount'), color: k.offlineCount ? 'var(--hud-warn)' : 'var(--hud-ok)' },
+          { k: '0电量疑似停机', v: showKpi('powerAnomalyCount'), color: k.powerAnomalyCount ? '#e879f9' : 'var(--hud-ok)' },
         ]} />
-        <HudKpi k="平均修复时长(R06)" icon="clock" v={k.avgFixH} n={1} unit="h" color={k.avgFixH > 24 ? 'var(--hud-orange)' : 'var(--hud-ok)'}
+        <HudKpi k="平均修复时长(R06)" icon="clock" v={showKpi('avgFixH')} n={1} unit="h" color={k.avgFixH > 24 ? 'var(--hud-orange)' : 'var(--hud-ok)'}
           sub={`响应 ${fmt(k.avgRespH, 1)}h · 视频在线 ${fmt(k.cameraOnlineRate, 0)}%`} />
       </HudKpis>
+      <div className="rr-kpi-meta" aria-label="指标数据质量">
+        <span>运行率 <RuralMeta meta={kMeta.normalRunRate} compact /></span>
+        <span>达标率 <RuralMeta meta={kMeta.compliantRate} compact /></span>
+        <span>电量异常 <RuralMeta meta={kMeta.powerAnomalyCount} compact /></span>
+        <span>修复时长 <RuralMeta meta={kMeta.avgFixH} compact /></span>
+      </div>
 
       <div className="rr-row">
         <div className="rr-float rr-mode-bar"><div className="row">
@@ -244,6 +323,7 @@ export default function Rural() {
         <span className="rr-lg"><i className="dot" style={{ background: '#2ee6a6' }} />电量正常</span>
         <span className="rr-lg"><i className="dot" style={{ background: '#e879f9' }} />连续0电量(疑似停机)</span>
       </>}
+      {mapMode !== 'status' && <span className="rr-lg"><i className="dot" style={{ background: '#8b9db2' }} />缺测 / 已过期</span>}
       <span className="rr-lg"><i className="dot" style={{ border: '2px solid #ff8a3d', background: 'transparent' }} />出水超标</span>
       {showCam && <span className="rr-lg"><i className="dot" style={{ background: '#38bdf8', border: '2px solid #a78bfa' }} />视频通道</span>}
     </div></div>
@@ -376,21 +456,28 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
   const sd = ser.data
 
   const chartOpt = useMemo(() => {
-    if (!sd?.series?.length) return null
+    if (!sd?.series?.some(point => point.quality !== 'missing' && [point.flow, point.cod, point.nh3, point.tp, point.kwh].some(Number.isFinite))) return null
     const lim = sd.limits || {}
     const rows = sd.series
+    const processTooltip = params => {
+      const row = rows[params[0]?.dataIndex]
+      if (!row) return ''
+      return [tsHH(row.ts), row.source + ' · ' + QUALITY_LABEL[row.quality] + ' · ' + metaTime(row.timestamp),
+        ...params.map(item => item.seriesName + '：' + (item.value == null ? '--' : item.value)),
+      ].join('\n')
+    }
     if (chartMode === 'flow') {
       return {
         grid: { left: 44, right: 44, top: 30, bottom: 24 },
         legend: { textStyle: { color: '#94b2d0', fontSize: 11 }, top: 0, left: 'center' },
-        tooltip: { trigger: 'axis' },
+        tooltip: { trigger: 'axis', renderMode: 'richText', formatter: processTooltip },
         xAxis: { type: 'category', data: rows.map(r => tsHH(r.ts)), axisLabel: { color: '#7f9bb8', fontSize: 10 } },
         yAxis: [
           { type: 'value', name: 'm³/h', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, axisLabel: { color: '#7f9bb8', fontSize: 11 } },
           { type: 'value', name: 'kWh', position: 'right', splitLine: { show: false }, nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, axisLabel: { color: '#7f9bb8', fontSize: 11 } },
         ],
         series: [
-          { name: '处理水量', type: 'line', smooth: true, showSymbol: false, data: rows.map(r => r.flow), itemStyle: { color: '#2dd4bf' }, areaStyle: { color: 'rgba(45,212,191,0.18)' } },
+          { name: '处理水量', type: 'line', smooth: false, connectNulls: false, showSymbol: false, data: rows.map(r => r.flow), itemStyle: { color: '#2dd4bf' }, areaStyle: { color: 'rgba(45,212,191,0.18)' } },
           { name: '小时电耗', type: 'bar', yAxisIndex: 1, barMaxWidth: 6, data: rows.map(r => r.kwh), itemStyle: { color: '#38bdf8' } },
         ],
       }
@@ -398,17 +485,17 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
     return {
       grid: { left: 42, right: 44, top: 30, bottom: 24 },
       legend: { textStyle: { color: '#94b2d0', fontSize: 11 }, top: 0, left: 'center' },
-      tooltip: { trigger: 'axis' },
+      tooltip: { trigger: 'axis', renderMode: 'richText', formatter: processTooltip },
       xAxis: { type: 'category', data: rows.map(r => tsHH(r.ts)), axisLabel: { color: '#7f9bb8', fontSize: 10 } },
       yAxis: [
         { type: 'value', name: 'COD mg/L', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, axisLabel: { color: '#7f9bb8', fontSize: 11 } },
         { type: 'value', name: '氨氮/TP', position: 'right', splitLine: { show: false }, nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, axisLabel: { color: '#7f9bb8', fontSize: 11 } },
       ],
       series: [
-        { name: '出水COD', type: 'line', smooth: true, showSymbol: false, data: rows.map(r => r.cod), itemStyle: { color: '#38bdf8' },
+          { name: '出水COD', type: 'line', smooth: false, connectNulls: false, showSymbol: false, data: rows.map(r => r.cod), itemStyle: { color: '#38bdf8' },
           markLine: lim.cod ? { silent: true, symbol: 'none', lineStyle: { color: '#f87171', type: 'dashed' }, label: { color: '#f87171', formatter: `COD≤${lim.cod}`, fontSize: 10 }, data: [{ yAxis: lim.cod }] } : undefined },
-        { name: '氨氮', type: 'line', smooth: true, showSymbol: false, yAxisIndex: 1, data: rows.map(r => r.nh3), itemStyle: { color: '#fbbf24' } },
-        { name: '总磷', type: 'line', smooth: true, showSymbol: false, yAxisIndex: 1, data: rows.map(r => r.tp), itemStyle: { color: '#a78bfa' } },
+        { name: '氨氮', type: 'line', smooth: false, connectNulls: false, showSymbol: false, yAxisIndex: 1, data: rows.map(r => r.nh3), itemStyle: { color: '#fbbf24' } },
+        { name: '总磷', type: 'line', smooth: false, connectNulls: false, showSymbol: false, yAxisIndex: 1, data: rows.map(r => r.tp), itemStyle: { color: '#a78bfa' } },
       ],
     }
   }, [sd, chartMode])
@@ -434,6 +521,7 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
       <HudTag c={st.compliant ? 'green' : 'orange'}>{st.compliant ? '达标' : '超标'}</HudTag>
       {rs?.stdLevel && <HudTag c="cyan">{rs.stdLevel}</HudTag>}
       {rs?.powerAnomaly && <HudTag c="ai">连续{rs.zeroPowerDays}日0电量</HudTag>}
+      <RuralMeta meta={d.data.dataMeta} compact />
       <span className="rr-sp" />
       <button className="hud-btn ai sm rr-3d-btn" onClick={() => onOpen3D(st)}>🏠 一体化农污站 3D 透视</button>
       {cam && <button className="hud-btn ai sm" onClick={() => onOpenVideo(st.id)}>
@@ -464,11 +552,12 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
 
     {tab === 'series'
       ? (chartOpt ? <>
+        <div className="rr-series-meta"><RuralMeta meta={sd?.dataMeta} /> <span>{sd?.caliber}</span></div>
         <div style={{ flex: 1, minHeight: 0 }}><HudChart option={chartOpt} /></div>
         {sd?.limits && <div className="rr-hint" style={{ marginTop: 2 }}>
-          执行标准 {sd.limits.stdLevel}：COD≤{sd.limits.cod} · 氨氮≤{sd.limits.nh3} · 总磷≤{sd.limits.tp} mg/L（{sd.dataMeta?.source || 'ext_seed'}）
+          执行标准 {sd.limits.stdLevel}：COD≤{sd.limits.cod} · 氨氮≤{sd.limits.nh3} · 总磷≤{sd.limits.tp} mg/L
         </div>}
-      </> : <div className="hud-empty">{ser.error || '加载 72h 过程曲线…'}</div>)
+      </> : <div className="hud-empty">{ser.error || (sd ? <>72h 曲线无可用测点 <RuralMeta meta={sd.dataMeta} /></> : '加载 72h 过程曲线…')}</div>)
       : <div className="rr-scroll"><HudAlertList items={items} empty="暂无记录" /></div>}
 
     <div className="rr-bar" style={{ margin: '6px 0 0', gap: 14 }}>
