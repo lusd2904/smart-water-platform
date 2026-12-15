@@ -5,6 +5,7 @@ import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { build as buildLevee } from './hyd_levee_section.js'
 import { buildHazards } from './hyd_seepage_hazard.js'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
 import './levee3d.css'
 
 const VIEWS = {
@@ -15,7 +16,7 @@ const VIEWS = {
 }
 const LOW_GPU_FRAME_MS = 1000 / 12
 
-const LOW_GPU_PROGRAM_BUDGET = 2
+const LOW_GPU_PROGRAM_BUDGET = 1
 const yieldLowGpuTask = engine => engine.lowGpu ? new Promise(resolve => window.setTimeout(resolve, 0)) : Promise.resolve()
 
 function lowGpuWhiteTexture(engine) {
@@ -26,19 +27,32 @@ function lowGpuWhiteTexture(engine) {
   return texture
 }
 
-function lowGpuMaterial(source, engine, shell = false) {
+function lowGpuMaterial(source, engine, shell = false, encodeColor = true) {
   const map = source?.map || source?.emissiveMap || lowGpuWhiteTexture(engine)
   map.colorSpace = THREE.SRGBColorSpace
-  const material = new THREE.MeshLambertMaterial({
-    color: source?.color || 0xffffff, emissive: source?.emissive || 0x000000,
-    emissiveIntensity: source?.emissiveIntensity ?? 1, map, vertexColors: true,
-    transparent: true, opacity: shell ? 1 : source?.opacity ?? 1,
-    depthWrite: shell ? true : source?.depthWrite ?? true, side: THREE.DoubleSide,
-    alphaTest: 0, fog: false, toneMapped: true,
-  })
-  material.name = source?.name || 'low-gpu-shared-lambert'
-  material.userData = { ...source?.userData, __lowGpuNormalized: true }
-  return material
+  const sourceColor = source?.color?.isColor ? source.color : new THREE.Color(source?.color ?? 0xffffff)
+  const color = encodeColor ? new THREE.Color(0xffffff) : sourceColor
+  const emissive = source?.emissive?.isColor ? source.emissive : new THREE.Color(source?.emissive ?? 0x000000)
+  const emissiveIntensity = source?.emissiveIntensity ?? 1
+  const opacity = shell ? 1 : source?.opacity ?? 1
+  const transparent = source?.transparent ?? false
+  const depthWrite = shell ? true : source?.depthWrite ?? true
+  const sideKey = source?.side ?? THREE.FrontSide, side = THREE.DoubleSide
+  const key = [sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map.uuid].join('|')
+  const variantKey = [encodeColor ? 'vertex-tint' : sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, shell, map.uuid].join('|')
+  const cache = engine.__leveeLowGpuMaterials ||= new Map()
+  const variants = engine.__leveeLowGpuVariants ||= new Map()
+  if (!cache.has(key)) {
+    let material = variants.get(variantKey)
+    if (!material) {
+      material = new THREE.MeshLambertMaterial({ color, emissive, emissiveIntensity, map, vertexColors: true, transparent, opacity, depthWrite, side, alphaTest: 0, fog: false, toneMapped: true })
+      material.name = source?.name || 'low-gpu-shared-lambert'
+      material.userData = { __lowGpuNormalized: true, __lowGpuSharedMaterial: true, __lowGpuKey: variantKey }
+      variants.set(variantKey, material)
+    }
+    cache.set(key, material)
+  }
+  return cache.get(key)
 }
 
 function lineGeometry(source, segments, isSegments, width = 0.025) {
@@ -46,8 +60,10 @@ function lineGeometry(source, segments, isSegments, width = 0.025) {
   for (let i = 0; i < segments; i++) indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2)
   const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
   output.setAttribute('position', attribute); output.setIndex(indices)
+  let lastVersion = -1, lastSegmentCount = -1
   const sync = () => {
     const segmentCount = source.userData.__lowGpuSegmentCount ?? segments
+    if (input.version === lastVersion && segmentCount === lastSegmentCount) return
     for (let i = 0; i < segmentCount; i++) {
       const a = isSegments ? i * 2 : i, b = isSegments ? a + 1 : (a + 1) % input.count
       const ax = input.getX(a), ay = input.getY(a), az = input.getZ(a), bx = input.getX(b), by = input.getY(b), bz = input.getZ(b)
@@ -60,6 +76,8 @@ function lineGeometry(source, segments, isSegments, width = 0.025) {
     }
     attribute.needsUpdate = true
     output.setDrawRange(0, segmentCount * 6)
+    output.computeVertexNormals()
+    lastVersion = input.version; lastSegmentCount = segmentCount
   }
   sync(); output.computeVertexNormals()
   return { geometry: output, sync }
@@ -72,14 +90,18 @@ function pointGeometry(source, size = 0.08) {
   for (let i = 0; i < input.count; i++) for (const face of faces) indices.push(i * 6 + face)
   const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
   output.setAttribute('position', attribute); output.setIndex(indices)
+  let lastVersion = -1, lastDrawCount = -1
   const sync = () => {
+    const drawCount = source.drawRange.count
+    if (input.version === lastVersion && drawCount === lastDrawCount) return
     for (let i = 0; i < input.count; i++) {
       const x = input.getX(i), y = input.getY(i), z = input.getZ(i)
       for (let j = 0; j < corners.length; j++) positions.set([x + corners[j][0] * size, y + corners[j][1] * size, z + corners[j][2] * size], (i * 6 + j) * 3)
     }
     attribute.needsUpdate = true
-    const range = source.drawRange.count === Infinity ? input.count : Math.min(input.count, source.drawRange.count)
+    const range = drawCount === Infinity ? input.count : Math.min(input.count, drawCount)
     output.setDrawRange(0, range * faces.length)
+    lastVersion = input.version; lastDrawCount = drawCount
   }
   sync(); output.computeVertexNormals()
   return { geometry: output, sync }
@@ -112,14 +134,26 @@ function normalizeLowGpuMaterials(root, engine) {
     const shell = !!object.userData?.shell
     const original = Array.isArray(object.material) ? object.material : [object.material]
     if (original.every(material => material?.userData?.__lowGpuNormalized)) return
-    const rendered = original.map(material => lowGpuMaterial(material, engine, shell))
+    const rendered = original.map(material => lowGpuMaterial(material, engine, shell, original.length === 1))
     object.material = rendered.length === 1 ? rendered[0] : rendered
+    object.userData.__lowGpuSourceMaterials = original
+    let previousColor = null
+    const colorAttribute = geometry.attributes.color
+    const baseColors = Float32Array.from(colorAttribute.array)
+    const syncVertexColor = source => {
+      if (!source?.color || previousColor?.equals(source.color)) return
+      for (let i = 0; i < colorAttribute.count; i++) colorAttribute.setXYZ(i, baseColors[i * 3] * source.color.r, baseColors[i * 3 + 1] * source.color.g, baseColors[i * 3 + 2] * source.color.b)
+      colorAttribute.needsUpdate = true
+      previousColor ||= new THREE.Color(); previousColor.copy(source.color)
+    }
+    if (original.length === 1) syncVertexColor(original[0])
     const beforeRender = object.onBeforeRender
     object.onBeforeRender = function (...args) {
       beforeRender?.apply(this, args)
+      if (original.length === 1) syncVertexColor(original[0])
       rendered.forEach((material, index) => {
         const source = original[index]
-        if (source?.color) material.color.copy(source.color)
+        if (original.length !== 1 && source?.color) material.color.copy(source.color)
         if (source?.emissive) material.emissive.copy(source.emissive)
         if (Number.isFinite(source?.emissiveIntensity)) material.emissiveIntensity = source.emissiveIntensity
         if (!shell && Number.isFinite(source?.opacity)) material.opacity = source.opacity
@@ -144,30 +178,119 @@ function applyLowGpuRenderBudget(engine, maxPixels = 850_000) {
   engine.resize()
 }
 
-function createLowGpuClipProbe(engine, plane) {
-  const geometry = new THREE.BoxGeometry(1, 1, 1)
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(1), 3))
-  const material = lowGpuMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff }), engine)
-  material.clippingPlanes = [plane]; material.clipShadows = true
-  const probe = new THREE.Mesh(geometry, material)
-  probe.visible = false; probe.userData.noClip = true; probe.name = 'low-gpu-clipping-program-warmup'
-  return probe
+function programVariantKey(object, material, scene, clippingPlanes = material.clippingPlanes) {
+  return [material.type, object.isInstancedMesh ? 'instanced' : 'single', object.instanceColor ? 'instanceColor' : 'noInstanceColor', clippingPlanes?.length || 0, !!material.transparent, material.side, !!material.forceSinglePass, !!material.vertexColors, material.fog && scene.fog ? 'fog' : 'noFog', material.map ? 'map' : 'noMap', object.geometry?.attributes?.color ? 'geometryColor' : 'noGeometryColor', object.isSkinnedMesh ? 'skinned' : 'static', object.morphTargetInfluences?.length ? 'morph' : 'noMorph', material.flatShading, material.toneMapped, material.alphaTest, material.map?.channel ?? 0, material.alphaMap ? 'alphaMap' : 'noAlphaMap', material.normalMap ? 'normalMap' : 'noNormalMap', material.defines ? JSON.stringify(material.defines) : '', material.customProgramCacheKey?.() || '', scene.environment?.uuid || ''].join(':')
 }
 
-function disposeLayer(layer) {
-  layer.traverse(object => {
-    object.geometry?.dispose()
-    object.userData.__lowGpuSourceGeometry?.dispose()
+async function prepareLowGpuProgramVariants(engine, root, diagnostics, sceneName) {
+  if (!engine.lowGpu || engine.disposed) return
+  const renderer = engine.renderer, renderScene = engine.scene, variants = new Map()
+  const warmed = engine.__lowGpuProgramVariants ||= new Set()
+  const recordError = (error, variant = '') => {
+    const message = String(error?.message || error)
+    diagnostics.programWarmupErrors ||= []; diagnostics.programWarmupErrors.push({ variant, message })
+    engine._recordTiming?.('program-prewarm-error', { scene: sceneName, variant, message })
+  }
+  if (renderer.getRenderTarget?.() !== null) {
+    diagnostics.programWarmupSkipped = 'non-default-render-target'
+    engine._recordTiming?.('program-prewarm-skipped', { scene: sceneName, reason: diagnostics.programWarmupSkipped })
+    return
+  }
+  const addVariant = (object, material, planes, clipShadows) => {
+    const key = programVariantKey(object, material, renderScene, planes)
+    if (!warmed.has(key) && !variants.has(key)) variants.set(key, { object, material, planes, clipShadows })
+  }
+  root.traverse(object => {
+    if (!object.geometry || !object.material || (object.isInstancedMesh && object.count === 0)) return
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       if (!material) continue
-      for (const value of Object.values(material)) if (value?.isTexture && !value.userData?.__lowGpuShared) value.dispose()
-      material.dispose()
+      const planes = material.clippingPlanes, clipShadows = material.clipShadows
+      addVariant(object, material, planes, clipShadows)
+      if (engine.options.clipping && sceneName !== 'dispatch' && !object.userData?.noClip) {
+        const plane = sceneName === 'levee' ? engine.clipPlaneX : engine.clipPlaneY
+        if (planes?.length) addVariant(object, material, null, false)
+        else addVariant(object, material, [plane], true)
+      }
     }
   })
+  diagnostics.programVariantCount = variants.size
+  const target = renderer.getRenderTarget?.()
+  const started = performance.now(), linked = new Set()
+  const variantEntries = [...variants]
+  try {
+    for (let variantIndex = 0; variantIndex < variantEntries.length; variantIndex++) {
+      const [variant, entry] = variantEntries[variantIndex]
+      if (engine.disposed) break
+      if (renderer.getRenderTarget?.() !== null) {
+        diagnostics.programWarmupSkipped = 'non-default-render-target'
+        engine._recordTiming?.('program-prewarm-skipped', { scene: sceneName, reason: diagnostics.programWarmupSkipped })
+        break
+      }
+      const { object, material, planes, clipShadows } = entry
+      // Snapshot live state per variant so UI changes during the previous yield survive.
+      const visibility = new Map()
+      renderScene.traverse(item => visibility.set(item, item.visible))
+      const sceneObjects = [...visibility.keys()].filter(item => item !== renderScene)
+      const viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4())
+      const scissorTest = renderer.getScissorTest()
+      const objectMaterial = object.material, frustumCulled = object.frustumCulled
+      const originalPlanes = material.clippingPlanes, originalClipShadows = material.clipShadows
+      try {
+        renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1)
+        for (const item of sceneObjects) item.visible = item.isLight && visibility.get(item)
+        for (let item = object; item; item = item.parent) { item.visible = true; if (item === renderScene) break }
+        object.frustumCulled = false
+        if (Array.isArray(objectMaterial)) object.material = material
+        material.clippingPlanes = planes; material.clipShadows = clipShadows
+        if ((originalPlanes?.length || 0) !== (planes?.length || 0)) material.needsUpdate = true
+        const before = new Set(renderer.info.programs || []), renderStarted = performance.now()
+        engine.renderer.render(engine.scene, engine.camera)
+        const renderDurationMs = performance.now() - renderStarted
+        const added = [...(renderer.info.programs || [])].filter(program => !before.has(program))
+        if (added.length > LOW_GPU_PROGRAM_BUDGET) recordError(new Error('program-per-task budget exceeded: ' + added.length), variant)
+        const programs = []
+        for (const program of added) {
+          const linkStarted = performance.now()
+          try {
+            program.getUniforms()
+            const result = { cacheKey: program.cacheKey ?? null, linkDurationMs: performance.now() - linkStarted }
+            linked.add(program); programs.push(result); diagnostics.programLinks.push(result)
+          } catch (error) { recordError(error, variant) }
+        }
+        warmed.add(variant)
+        engine._recordTiming?.('program-prewarm', { scene: sceneName, variant, renderDurationMs, programs })
+      } catch (error) { recordError(error, variant) }
+      finally {
+        object.material = objectMaterial; object.frustumCulled = frustumCulled
+        material.clippingPlanes = originalPlanes; material.clipShadows = originalClipShadows
+        if ((planes?.length || 0) !== (originalPlanes?.length || 0)) material.needsUpdate = true
+        for (const [item, visible] of visibility) item.visible = visible
+        renderer.setScissor(scissor.x, scissor.y, scissor.z, scissor.w)
+        renderer.setScissorTest(scissorTest)
+        renderer.setViewport(viewport.x, viewport.y, viewport.z, viewport.w)
+      }
+      if (variantIndex + 1 < variantEntries.length) await new Promise(resolve => window.setTimeout(resolve, 0))
+    }
+  } catch (error) { recordError(error) }
+  diagnostics.programWarmupMs = performance.now() - started
+  diagnostics.prepareCalls = diagnostics.prepareCalls || 0
+  engine._recordTiming?.('fix13e-diagnostic', { scene: sceneName, prepareCalls: diagnostics.prepareCalls, inPlaceUpdates: diagnostics.inPlaceUpdates, programVariantCount: diagnostics.programVariantCount, programCount: linked.size, programWarmupMs: diagnostics.programWarmupMs, programWarmupErrors: diagnostics.programWarmupErrors?.length || 0, targetPreserved: renderer.getRenderTarget?.() === target })
+}
+function createSceneLoader(engine, root, tasks, { onProgress, onDone } = {}) {
+  const staged = tasks.map(task => ({ ...task, build: async () => {
+    const started = performance.now(), pending = task.build(), synchronousMs = performance.now() - started
+    const object = await pending
+    engine._recordTiming?.('task-build', { task: task.name || 'unnamed', duration: Math.round(synchronousMs) })
+    if (object?.isObject3D && !object.parent && object !== root) root.add(object)
+    if (object?.isObject3D && object !== root) engine._applyMountedState([object])
+    engine.markActive(100)
+    return null
+  } }))
+  return createProgressiveLoader(root, staged, { onePerFrame: true, deferFirst: true, onProgress, onDone })
 }
 
 export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazard }) {
-  const engineRef = useRef(null), hazardLayerRef = useRef(null), hazardBuildRef = useRef(null), ribbonRef = useRef(null), loaderRef = useRef(null), weatherRef = useRef(null), beaconRef = useRef(null), loaderReadyRef = useRef(false), rainRef = useRef(0), rainFadeUntilRef = useRef(0), lowGpuFrameRef = useRef(null), previousRainRef = useRef(0)
+  const engineRef = useRef(null), sceneRootRef = useRef(null), diagnosticsRef = useRef(null), hazardLayerRef = useRef(null), ribbonRef = useRef(null), loaderRef = useRef(null), weatherRef = useRef(null), beaconRef = useRef(null), loaderReadyRef = useRef(false), rainRef = useRef(0), rainFadeUntilRef = useRef(0), lowGpuFrameRef = useRef(null), previousRainRef = useRef(0)
   const [sceneReady, setSceneReady] = useState(false)
   const [view, setView] = useState('all'), [shellAlpha, setShellAlpha] = useState(0.55)
   const [clip, setClip] = useState(28), [level, setLevel] = useState(Number(levee.level ?? levee.baseLv ?? 0))
@@ -191,14 +314,33 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     if (!engine || engineRef.current === engine) return
     engineRef.current = engine
     applyLowGpuRenderBudget(engine)
+    const sceneRoot = new THREE.Group(), diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [], programWarmupMs: 0 }
+    sceneRoot.name = 'levee-scene'; sceneRoot.visible = !engine.lowGpu; engine.root.add(sceneRoot)
+    sceneRootRef.current = sceneRoot; diagnosticsRef.current = diagnostics
+    if (engine.lowGpu) {
+      engine.pause('levee-scene-assembly')
+      const originalPrepareMaterials = engine.prepareMaterials.bind(engine)
+      engine.prepareMaterials = (...args) => { diagnostics.prepareCalls++; return originalPrepareMaterials(...args) }
+    }
     const tasks = [
-      { name: '堤防断面与护岸主体', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; return normalizeLowGpuMaterials(buildLevee({ id: levee.id, shellAlpha }), engine) } },
+      { name: '堤防断面与护岸主体', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const group = await buildLevee({ id: levee.id, shellAlpha, lowGpu: engine.lowGpu, onBuildSlice: duration => engine._recordTiming?.('task-build', { task: '堤防断面与护岸主体', duration: Math.round(duration) }) }); return normalizeLowGpuMaterials(group, engine) } },
       { name: '天气效果', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [100, 90], height: 36, count: engine.lowGpu ? 36 : 340 }); weatherRef.current?.group?.removeFromParent(); if (weatherRef.current?.group) stage.add(weatherRef.current.group); weatherRef.current?.update?.(performance.now() / 1000, 0, rainRef.current); return normalizeLowGpuMaterials(stage, engine) } },
-      { name: '险情标记与渗流流线', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM, lowGpu: engine.lowGpu }); hazardLayerRef.current = layer; hazardBuildRef.current = { levee, visibleHazards, activeHazard }; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return normalizeLowGpuMaterials(stage, engine) } },
+      { name: '险情标记与渗流流线', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM, lowGpu: engine.lowGpu }); hazardLayerRef.current = layer; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return normalizeLowGpuMaterials(stage, engine) } },
     ]
-    if (engine.lowGpu && engine.options.clipping) tasks.unshift({ name: '低显卡剖切程序预热', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; return createLowGpuClipProbe(engine, engine.clipPlaneX) } })
     loaderReadyRef.current = false
-    loaderRef.current = engine.mountProgressive(tasks, { onePerFrame: true, onProgress: setLoadProgress, onDone: () => { loaderReadyRef.current = true; setLoadProgress(1); setSceneReady(true) } })
+    if (engine.lowGpu) {
+      loaderRef.current = createSceneLoader(engine, sceneRoot, tasks, { onProgress: setLoadProgress, onDone: () => {
+        void (async () => {
+          if (engine.disposed) return
+          try {
+            await prepareLowGpuProgramVariants(engine, sceneRoot, diagnostics, 'levee')
+          } catch (error) { engine._recordTiming?.('program-prewarm-error', { scene: 'levee', message: String(error?.message || error) }) }
+          finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('levee-scene-assembly'); engine.markActive(100); loaderReadyRef.current = true; setLoadProgress(1); setSceneReady(true) } }
+        })()
+      } }).start()
+    } else {
+      loaderRef.current = engine.mountProgressive(tasks, { root: sceneRoot, onePerFrame: true, onProgress: setLoadProgress, onDone: () => { loaderReadyRef.current = true; setLoadProgress(1); setSceneReady(true) } })
+    }
     const tickState = { lastAt: null }
     engine.setTick((t, dt) => {
       const now = performance.now(), time = engine.lowGpu ? now / 1000 : t
@@ -225,28 +367,16 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     if (!engine || engine.disposed) return
     if (!sceneReady || !loaderReadyRef.current) return
     let layer = hazardLayerRef.current
-    const built = hazardBuildRef.current
-    if (!layer || built?.levee !== levee || built?.visibleHazards !== visibleHazards || built?.activeHazard !== activeHazard) {
-      if (layer) { layer.removeFromParent(); disposeLayer(layer) }
-      layer = normalizeLowGpuMaterials(buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level, lowGpu: engine.lowGpu }), engine)
-      hazardLayerRef.current = layer; hazardBuildRef.current = { levee, visibleHazards, activeHazard }
-      loaderRef.current?.cancel()
-      loaderRef.current = engine.mountProgressive([{ name: '险情状态更新', build: () => layer }], { onePerFrame: true })
-    }
-    layer.userData.setConditions?.({ rainIntensity, riverBackwaterM })
-    layer.userData.updateLevel(THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax))
+    if (!layer) return
+    layer.userData.updateState?.({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM })
+    const diagnostics = diagnosticsRef.current
+    if (diagnostics) diagnostics.inPlaceUpdates++
+    engine._recordTiming?.('fix13d-diagnostic', { scene: 'levee', prepareCalls: diagnostics?.prepareCalls ?? 0, inPlaceUpdates: diagnostics?.inPlaceUpdates ?? 0 })
     engine.markActive(0)
-  }, [sceneReady, levee, visibleHazards, activeHazard, level])
+  }, [sceneReady, levee, visibleHazards, activeHazard, level, rainIntensity, riverBackwaterM, levelMin, levelMax])
   useEffect(() => { engineRef.current?.setShellOpacity(shellAlpha) }, [shellAlpha, sceneReady])
   useEffect(() => { engineRef.current?.setClipX(clip >= 28 ? null : clip) }, [clip, sceneReady])
   useEffect(() => { if (view) engineRef.current?.goView(view) }, [view])
-  useEffect(() => {
-    const layer = hazardLayerRef.current, engine = engineRef.current
-    if (!layer || !engine || engine.disposed) return
-    layer.userData.setConditions?.({ rainIntensity, riverBackwaterM })
-    layer.userData.updateLevel?.(THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax))
-    engine.markActive(0)
-  }, [sceneReady, level, rainIntensity, riverBackwaterM, levelMin, levelMax])
   useEffect(() => {
     if (previousRainRef.current > 0.002 && rainIntensity <= 0.002) rainFadeUntilRef.current = performance.now() + 900
     previousRainRef.current = rainIntensity
@@ -259,9 +389,15 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     ribbonRef.current?.dispose?.(); ribbonRef.current = null
     beaconRef.current?.dispose?.(); beaconRef.current = null
     if (lowGpuFrameRef.current != null) window.clearTimeout(lowGpuFrameRef.current); lowGpuFrameRef.current = null
-    hazardBuildRef.current = null
     loaderReadyRef.current = false
     const engine = engineRef.current; engineRef.current = null
+    diagnosticsRef.current?.warmupMaterials?.forEach(material => material.dispose())
+    sceneRootRef.current?.removeFromParent(); sceneRootRef.current = null; diagnosticsRef.current = null; hazardLayerRef.current = null
+    engine?.root?.traverse(object => object.userData.__lowGpuSourceMaterials?.forEach(material => material.dispose()))
+    for (const material of new Set(engine?.__leveeLowGpuVariants?.values?.() || [])) material.dispose()
+    engine?.__leveeLowGpuMaterials?.clear?.()
+    engine?.__leveeLowGpuVariants?.clear?.()
+    engine?.__leveeLowGpuWhiteTexture?.dispose?.()
     if (engine && !engine.disposed) engine.dispose()
   }, [])
 

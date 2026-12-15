@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { TwinEngine, WaterEffects } from '../../../components/twin3d'
+import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
 import { P, C, rgba } from '../../wwtp/twin3d/core/palette.js'
 
 const modules = import.meta.glob('./models/*.js')
@@ -8,7 +9,7 @@ const releaseModel = group => {
   group?.traverse(object => {
     if (object.geometry) geometries.add(object.geometry)
     if (object.userData.__lowGpuSourceGeometry) geometries.add(object.userData.__lowGpuSourceGeometry)
-    for (const material of [object.material].flat()) if (material) materials.add(material)
+    for (const material of [object.material, object.userData.__lowGpuSourceMaterials].flat(2)) if (material && !material.userData?.__lowGpuSharedMaterial) materials.add(material)
   })
   for (const material of materials) { for (const value of Object.values(material)) if (value?.isTexture && !value.userData?.__lowGpuShared) textures.add(value); material.dispose() }
   geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose())
@@ -32,7 +33,7 @@ function numberFor(mapping, name) {
 }
 
 // 模型文件尚未生成或单个模型构建失败时，保留该工段的本地可视几何。
-const LOW_GPU_PROGRAM_BUDGET = 2
+const LOW_GPU_PROGRAM_BUDGET = 1
 const yieldLowGpuTask = engine => engine.lowGpu ? new Promise(resolve => window.setTimeout(resolve, 0)) : Promise.resolve()
 
 function lowGpuWhiteTexture(engine) {
@@ -43,19 +44,32 @@ function lowGpuWhiteTexture(engine) {
   return texture
 }
 
-function lowGpuMaterial(source, engine, shell = false) {
+function lowGpuMaterial(source, engine, shell = false, encodeColor = true) {
   const map = source?.map || source?.emissiveMap || lowGpuWhiteTexture(engine)
   map.colorSpace = THREE.SRGBColorSpace
-  const material = new THREE.MeshLambertMaterial({
-    color: source?.color || 0xffffff, emissive: source?.emissive || 0x000000,
-    emissiveIntensity: source?.emissiveIntensity ?? 1, map, vertexColors: true,
-    transparent: true, opacity: shell ? 1 : source?.opacity ?? 1,
-    depthWrite: shell ? true : source?.depthWrite ?? true, side: THREE.DoubleSide,
-    alphaTest: 0, fog: false, toneMapped: true,
-  })
-  material.name = source?.name || 'low-gpu-shared-lambert'
-  material.userData = { ...source?.userData, __lowGpuNormalized: true }
-  return material
+  const sourceColor = source?.color?.isColor ? source.color : new THREE.Color(source?.color ?? 0xffffff)
+  const color = encodeColor ? new THREE.Color(0xffffff) : sourceColor
+  const emissive = source?.emissive?.isColor ? source.emissive : new THREE.Color(source?.emissive ?? 0x000000)
+  const emissiveIntensity = source?.emissiveIntensity ?? 1
+  const opacity = shell ? 1 : source?.opacity ?? 1
+  const transparent = source?.transparent ?? false
+  const depthWrite = shell ? true : source?.depthWrite ?? true
+  const sideKey = source?.side ?? THREE.FrontSide, side = THREE.DoubleSide
+  const key = [sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map.uuid].join('|')
+  const variantKey = [encodeColor ? 'vertex-tint' : sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, shell, map.uuid].join('|')
+  const cache = engine.__reservoirLowGpuMaterials ||= new Map()
+  const variants = engine.__reservoirLowGpuVariants ||= new Map()
+  if (!cache.has(key)) {
+    let material = variants.get(variantKey)
+    if (!material) {
+      material = new THREE.MeshLambertMaterial({ color, emissive, emissiveIntensity, map, vertexColors: true, transparent, opacity, depthWrite, side, alphaTest: 0, fog: false, toneMapped: true })
+      material.name = source?.name || 'low-gpu-shared-lambert'
+      material.userData = { __lowGpuNormalized: true, __lowGpuSharedMaterial: true, __lowGpuKey: variantKey }
+      variants.set(variantKey, material)
+    }
+    cache.set(key, material)
+  }
+  return cache.get(key)
 }
 
 function lineGeometry(source, segments, isSegments, width = 0.025) {
@@ -63,8 +77,10 @@ function lineGeometry(source, segments, isSegments, width = 0.025) {
   for (let i = 0; i < segments; i++) indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 1, i * 4 + 3, i * 4 + 2)
   const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
   output.setAttribute('position', attribute); output.setIndex(indices)
+  let lastVersion = -1, lastSegmentCount = -1
   const sync = () => {
     const segmentCount = source.userData.__lowGpuSegmentCount ?? segments
+    if (input.version === lastVersion && segmentCount === lastSegmentCount) return
     for (let i = 0; i < segmentCount; i++) {
       const a = isSegments ? i * 2 : i, b = isSegments ? a + 1 : (a + 1) % input.count
       const ax = input.getX(a), ay = input.getY(a), az = input.getZ(a), bx = input.getX(b), by = input.getY(b), bz = input.getZ(b)
@@ -77,6 +93,8 @@ function lineGeometry(source, segments, isSegments, width = 0.025) {
     }
     attribute.needsUpdate = true
     output.setDrawRange(0, segmentCount * 6)
+    output.computeVertexNormals()
+    lastVersion = input.version; lastSegmentCount = segmentCount
   }
   sync(); output.computeVertexNormals()
   return { geometry: output, sync }
@@ -89,14 +107,18 @@ function pointGeometry(source, size = 0.08) {
   for (let i = 0; i < input.count; i++) for (const face of faces) indices.push(i * 6 + face)
   const output = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
   output.setAttribute('position', attribute); output.setIndex(indices)
+  let lastVersion = -1, lastDrawCount = -1
   const sync = () => {
+    const drawCount = source.drawRange.count
+    if (input.version === lastVersion && drawCount === lastDrawCount) return
     for (let i = 0; i < input.count; i++) {
       const x = input.getX(i), y = input.getY(i), z = input.getZ(i)
       for (let j = 0; j < corners.length; j++) positions.set([x + corners[j][0] * size, y + corners[j][1] * size, z + corners[j][2] * size], (i * 6 + j) * 3)
     }
     attribute.needsUpdate = true
-    const range = source.drawRange.count === Infinity ? input.count : Math.min(input.count, source.drawRange.count)
+    const range = drawCount === Infinity ? input.count : Math.min(input.count, drawCount)
     output.setDrawRange(0, range * faces.length)
+    lastVersion = input.version; lastDrawCount = drawCount
   }
   sync(); output.computeVertexNormals()
   return { geometry: output, sync }
@@ -129,14 +151,26 @@ function normalizeLowGpuMaterials(root, engine) {
     const shell = !!object.userData?.shell
     const original = Array.isArray(object.material) ? object.material : [object.material]
     if (original.every(material => material?.userData?.__lowGpuNormalized)) return
-    const rendered = original.map(material => lowGpuMaterial(material, engine, shell))
+    const rendered = original.map(material => lowGpuMaterial(material, engine, shell, original.length === 1))
     object.material = rendered.length === 1 ? rendered[0] : rendered
+    object.userData.__lowGpuSourceMaterials = original
+    let previousColor = null
+    const colorAttribute = geometry.attributes.color
+    const baseColors = Float32Array.from(colorAttribute.array)
+    const syncVertexColor = source => {
+      if (!source?.color || previousColor?.equals(source.color)) return
+      for (let i = 0; i < colorAttribute.count; i++) colorAttribute.setXYZ(i, baseColors[i * 3] * source.color.r, baseColors[i * 3 + 1] * source.color.g, baseColors[i * 3 + 2] * source.color.b)
+      colorAttribute.needsUpdate = true
+      previousColor ||= new THREE.Color(); previousColor.copy(source.color)
+    }
+    if (original.length === 1) syncVertexColor(original[0])
     const beforeRender = object.onBeforeRender
     object.onBeforeRender = function (...args) {
       beforeRender?.apply(this, args)
+      if (original.length === 1) syncVertexColor(original[0])
       rendered.forEach((material, index) => {
         const source = original[index]
-        if (source?.color) material.color.copy(source.color)
+        if (original.length !== 1 && source?.color) material.color.copy(source.color)
         if (source?.emissive) material.emissive.copy(source.emissive)
         if (Number.isFinite(source?.emissiveIntensity)) material.emissiveIntensity = source.emissiveIntensity
         if (!shell && Number.isFinite(source?.opacity)) material.opacity = source.opacity
@@ -146,14 +180,117 @@ function normalizeLowGpuMaterials(root, engine) {
   return root
 }
 
-function createLowGpuClipProbe(engine, plane) {
-  const geometry = new THREE.BoxGeometry(1, 1, 1)
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(1), 3))
-  const material = lowGpuMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff }), engine)
-  material.clippingPlanes = [plane]; material.clipShadows = true
-  const probe = new THREE.Mesh(geometry, material)
-  probe.visible = false; probe.userData.noClip = true; probe.name = 'low-gpu-clipping-program-warmup'
-  return probe
+function programVariantKey(object, material, scene, clippingPlanes = material.clippingPlanes) {
+  return [material.type, object.isInstancedMesh ? 'instanced' : 'single', object.instanceColor ? 'instanceColor' : 'noInstanceColor', clippingPlanes?.length || 0, !!material.transparent, material.side, !!material.forceSinglePass, !!material.vertexColors, material.fog && scene.fog ? 'fog' : 'noFog', material.map ? 'map' : 'noMap', object.geometry?.attributes?.color ? 'geometryColor' : 'noGeometryColor', object.isSkinnedMesh ? 'skinned' : 'static', object.morphTargetInfluences?.length ? 'morph' : 'noMorph', material.flatShading, material.toneMapped, material.alphaTest, material.map?.channel ?? 0, material.alphaMap ? 'alphaMap' : 'noAlphaMap', material.normalMap ? 'normalMap' : 'noNormalMap', material.defines ? JSON.stringify(material.defines) : '', material.customProgramCacheKey?.() || '', scene.environment?.uuid || ''].join(':')
+}
+
+export async function prepareReservoirLowGpuPrograms(engine, root = engine.root, diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [] }, sceneName = 'reservoir') {
+  if (!engine.lowGpu || engine.disposed) return
+  const renderer = engine.renderer, renderScene = engine.scene, variants = new Map()
+  const warmed = engine.__lowGpuProgramVariants ||= new Set()
+  const recordError = (error, variant = '') => {
+    const message = String(error?.message || error)
+    diagnostics.programWarmupErrors ||= []; diagnostics.programWarmupErrors.push({ variant, message })
+    engine._recordTiming?.('program-prewarm-error', { scene: sceneName, variant, message })
+  }
+  if (renderer.getRenderTarget?.() !== null) {
+    diagnostics.programWarmupSkipped = 'non-default-render-target'
+    engine._recordTiming?.('program-prewarm-skipped', { scene: sceneName, reason: diagnostics.programWarmupSkipped })
+    return
+  }
+  const addVariant = (object, material, planes, clipShadows) => {
+    const key = programVariantKey(object, material, renderScene, planes)
+    if (!warmed.has(key) && !variants.has(key)) variants.set(key, { object, material, planes, clipShadows })
+  }
+  root.traverse(object => {
+    if (!object.geometry || !object.material || (object.isInstancedMesh && object.count === 0)) return
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      if (!material) continue
+      const planes = material.clippingPlanes, clipShadows = material.clipShadows
+      addVariant(object, material, planes, clipShadows)
+      if (engine.options.clipping && sceneName !== 'dispatch' && !object.userData?.noClip) {
+        const plane = sceneName === 'levee' ? engine.clipPlaneX : engine.clipPlaneY
+        if (planes?.length) addVariant(object, material, null, false)
+        else addVariant(object, material, [plane], true)
+      }
+    }
+  })
+  diagnostics.programVariantCount = variants.size
+  const target = renderer.getRenderTarget?.()
+  const started = performance.now(), linked = new Set()
+  const variantEntries = [...variants]
+  try {
+    for (let variantIndex = 0; variantIndex < variantEntries.length; variantIndex++) {
+      const [variant, entry] = variantEntries[variantIndex]
+      if (engine.disposed) break
+      if (renderer.getRenderTarget?.() !== null) {
+        diagnostics.programWarmupSkipped = 'non-default-render-target'
+        engine._recordTiming?.('program-prewarm-skipped', { scene: sceneName, reason: diagnostics.programWarmupSkipped })
+        break
+      }
+      const { object, material, planes, clipShadows } = entry
+      // Snapshot live state per variant so UI changes during the previous yield survive.
+      const visibility = new Map()
+      renderScene.traverse(item => visibility.set(item, item.visible))
+      const sceneObjects = [...visibility.keys()].filter(item => item !== renderScene)
+      const viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4())
+      const scissorTest = renderer.getScissorTest()
+      const objectMaterial = object.material, frustumCulled = object.frustumCulled
+      const originalPlanes = material.clippingPlanes, originalClipShadows = material.clipShadows
+      try {
+        renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1)
+        for (const item of sceneObjects) item.visible = item.isLight && visibility.get(item)
+        for (let item = object; item; item = item.parent) { item.visible = true; if (item === renderScene) break }
+        object.frustumCulled = false
+        if (Array.isArray(objectMaterial)) object.material = material
+        material.clippingPlanes = planes; material.clipShadows = clipShadows
+        if ((originalPlanes?.length || 0) !== (planes?.length || 0)) material.needsUpdate = true
+        const before = new Set(renderer.info.programs || []), renderStarted = performance.now()
+        engine.renderer.render(engine.scene, engine.camera)
+        const renderDurationMs = performance.now() - renderStarted
+        const added = [...(renderer.info.programs || [])].filter(program => !before.has(program))
+        if (added.length > LOW_GPU_PROGRAM_BUDGET) recordError(new Error('program-per-task budget exceeded: ' + added.length), variant)
+        const programs = []
+        for (const program of added) {
+          const linkStarted = performance.now()
+          try {
+            program.getUniforms()
+            const result = { cacheKey: program.cacheKey ?? null, linkDurationMs: performance.now() - linkStarted }
+            linked.add(program); programs.push(result); diagnostics.programLinks.push(result)
+          } catch (error) { recordError(error, variant) }
+        }
+        warmed.add(variant)
+        engine._recordTiming?.('program-prewarm', { scene: sceneName, variant, renderDurationMs, programs })
+      } catch (error) { recordError(error, variant) }
+      finally {
+        object.material = objectMaterial; object.frustumCulled = frustumCulled
+        material.clippingPlanes = originalPlanes; material.clipShadows = originalClipShadows
+        if ((planes?.length || 0) !== (originalPlanes?.length || 0)) material.needsUpdate = true
+        for (const [item, visible] of visibility) item.visible = visible
+        renderer.setScissor(scissor.x, scissor.y, scissor.z, scissor.w)
+        renderer.setScissorTest(scissorTest)
+        renderer.setViewport(viewport.x, viewport.y, viewport.z, viewport.w)
+      }
+      if (variantIndex + 1 < variantEntries.length) await new Promise(resolve => window.setTimeout(resolve, 0))
+    }
+  } catch (error) { recordError(error) }
+  diagnostics.programWarmupMs = performance.now() - started
+  diagnostics.prepareCalls = diagnostics.prepareCalls || 0
+  engine._recordTiming?.('fix13e-diagnostic', { scene: sceneName, prepareCalls: diagnostics.prepareCalls, inPlaceUpdates: diagnostics.inPlaceUpdates, programVariantCount: diagnostics.programVariantCount, programCount: linked.size, programWarmupMs: diagnostics.programWarmupMs, programWarmupErrors: diagnostics.programWarmupErrors?.length || 0, targetPreserved: renderer.getRenderTarget?.() === target })
+}
+function createSceneLoader(engine, root, tasks, { onProgress, onDone, onError } = {}) {
+  const staged = tasks.map(task => ({ ...task, build: async () => {
+    const previous = new Set(root.children), started = performance.now(), pending = task.build(), synchronousMs = performance.now() - started
+    const object = await pending
+    engine._recordTiming?.('task-build', { task: task.name || 'unnamed', duration: Math.round(synchronousMs) })
+    if (object?.isObject3D && !object.parent && object !== root) root.add(object)
+    const additions = root.children.filter(child => !previous.has(child))
+    if (object?.isObject3D && object !== root && !additions.includes(object)) additions.push(object)
+    if (additions.length) engine._applyMountedState(additions)
+    engine.markActive(100)
+    return null
+  } }))
+  return createProgressiveLoader(root, staged, { batchMs: 1, onePerFrame: true, deferFirst: true, onProgress, onDone, onError })
 }
 
 export function buildFallback(type) {
@@ -211,6 +348,7 @@ export class ReservoirDamWorld {
     this.props = props
     this.root = new THREE.Group()
     this.root.name = 'reservoir-dam-hub'
+    this.root.visible = !engine.lowGpu
     this.engine.root.add(this.root)
     this.models = []
     this.modelGroups = {}
@@ -225,11 +363,17 @@ export class ReservoirDamWorld {
     this.lowGpuFrame = null
     this.detailsReady = false
     this.labelsReady = false
+    this.diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [], programWarmupMs: 0 }
+    if (engine.lowGpu) {
+      engine.pause('reservoir-scene-assembly')
+      const originalPrepareMaterials = engine.prepareMaterials.bind(engine)
+      engine.prepareMaterials = (...args) => { this.diagnostics.prepareCalls++; return originalPrepareMaterials(...args) }
+    }
   }
 
   async build() {
     const loaded = []
-    const tasks = [{ name: '水库地形占位', priority: 3, build: async () => {
+    const tasks = [{ name: '水库地形占位', priority: 1, build: async () => {
       await yieldLowGpuTask(this.engine)
       if (this.disposed || this.engine.disposed) return null
       const started = performance.now(), placeholder = new THREE.Group()
@@ -249,8 +393,9 @@ export class ReservoirDamWorld {
           const mod = await modules[path]()
           if (this.disposed || this.engine.disposed) return null
           const api = mod.default || mod
-          if (typeof api.build === 'function') instance = api.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu })
-          else if (typeof mod.build === 'function') instance = mod.build({ reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu })
+          const buildOptions = { reservoir: this.props.reservoir, feature: this.props.feature, gate: this.props.gate, lowGpu: this.engine.lowGpu, onBuildSlice: duration => this.engine._recordTiming?.('task-build', { task: id, duration: Math.round(duration) }) }
+          if (typeof api.build === 'function') instance = await api.build(buildOptions)
+          else if (typeof mod.build === 'function') instance = await mod.build(buildOptions)
           if (!instance?.isObject3D) instance = null
         } catch {
           instance = null
@@ -267,13 +412,25 @@ export class ReservoirDamWorld {
       model.userData?.updateState?.(this.state)
       return model
     } }))]
-    tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installWeather(); return null } })
-    if (this.engine.lowGpu && this.engine.options.clipping) tasks.unshift({ name: '低显卡剖切程序预热', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; return createLowGpuClipProbe(this.engine, this.engine.clipPlaneY) } })
-    this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => {
+    tasks.push({ name: '泄洪喷雾、天气与标签', priority: 3, build: async () => { await yieldLowGpuTask(this.engine); if (this.disposed || this.engine.disposed) return null; this.detailsReady = true; this.labelsReady = true; this.syncState(); this.installDischargeSpray(); this.installWeather(); return null } })
+    const onProgress = progress => {
       if (this.disposed) return
       this.props.onLoadProgress?.(progress)
       this.engine.markActive?.()
-    }, onError: error => this.props.onLoadError?.(error) })
+    }
+    if (this.engine.lowGpu) {
+      this.loader = createSceneLoader(this.engine, this.root, tasks, { onProgress, onError: error => this.props.onLoadError?.(error), onDone: () => {
+        void (async () => {
+          if (this.disposed || this.engine.disposed) return
+          try {
+            await prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics)
+          } catch (error) { this.engine._recordTiming?.('program-prewarm-error', { scene: 'reservoir', message: String(error?.message || error) }) }
+          finally { if (!this.disposed && !this.engine.disposed) { this.root.visible = true; this.engine.resume('reservoir-scene-assembly'); this.engine.markActive(100); this.props.onLoadProgress?.(1) } }
+        })()
+      } }).start()
+    } else {
+      this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress, onError: error => this.props.onLoadError?.(error) })
+    }
     this.syncState()
     this.installTick()
     this.engine.setViews(RESERVOIR_VIEWS)
@@ -293,6 +450,19 @@ export class ReservoirDamWorld {
         if (this.weather.group.parent !== this.root) this.root.add(this.weather.group)
       }
     } catch { this.weather = null }
+  }
+
+  installDischargeSpray() {
+    if (this.spray || !WaterEffects?.createSprayJet) return
+    try {
+      this.spray = WaterEffects.createSprayJet({
+        count: this.engine.lowGpu ? 48 : 130, origin: [11, 2.4, 0], dir: [0.86, 0.27, 0], spread: 0.44, speed: 5 + (this.state?.dischargeIntensity || 0) * 5,
+        width: 7, color: P.effluentHi || P.bubble || 0xb3ecf5,
+      })
+      normalizeLowGpuMaterials(this.spray.points, this.engine)
+      this.root.add(this.spray.points)
+      this.spray.update(0, this.state?.dischargeIntensity || 0)
+    } catch { this.spray = null }
   }
 
   installTick() {
@@ -344,6 +514,8 @@ export class ReservoirDamWorld {
       rainIntensity: clamp(n(this.props.storm?.hydraulics?.rainIntensity), 0, 1),
       inflow: n(reservoir.inflow) * n(this.props.storm?.hydraulics?.hydro?.reservoirInflowMult, 1),
     }
+    this.diagnostics.inPlaceUpdates++
+    this.engine._recordTiming?.('fix13d-diagnostic', { scene: 'reservoir', prepareCalls: this.diagnostics.prepareCalls, inPlaceUpdates: this.diagnostics.inPlaceUpdates })
     for (const model of this.models) model.userData?.updateState?.(this.state)
     const { name, state: status } = reservoir
     if (this.labelsReady) this.engine.setLabels([
@@ -351,20 +523,7 @@ export class ReservoirDamWorld {
       { id: 'dam-water-level', priority: 10, anchor: new THREE.Vector3(-19, hydro.levelNorm * 14 + 4, 0), html: '<b>当前水位 ' + hydro.level.toFixed(2) + ' m</b><br/><span>汛限 ' + n(hydro.levels.floodLimit).toFixed(2) + ' m</span>' },
       { id: 'dam-gate-flow', priority: 9, anchor: new THREE.Vector3(4, 19, 0), html: '<b>闸门开度 ' + openingPct.toFixed(1) + '%</b><br/><span>曲线泄量 ' + outflow.toFixed(1) + ' m³/s</span>' },
     ])
-    if (this.detailsReady && !this.spray && this.state.dischargeIntensity > 0 && WaterEffects?.createSprayJet) {
-      try {
-        this.spray = WaterEffects.createSprayJet({
-          count: this.engine.lowGpu ? 48 : 130, origin: [11, 2.4, 0], dir: [0.86, 0.27, 0], spread: 0.44, speed: 5 + this.state.dischargeIntensity * 5,
-          width: 7, color: P.effluentHi || P.bubble || 0xb3ecf5,
-        })
-        normalizeLowGpuMaterials(this.spray.points, this.engine)
-        this.root.add(this.spray.points)
-      } catch {
-        this.spray = null
-      }
-    }
     if (this.spray) this.spray.update(0, this.state.dischargeIntensity)
-    this.installWeather()
   }
 
   setRoofCut(value) { this.engine.setRoofCut(!!value) }
@@ -390,10 +549,15 @@ export class ReservoirDamWorld {
     this.loader?.cancel()
     this.engine.setTick(null)
     this.spray?.dispose()
+    this.diagnostics.warmupMaterials?.forEach(material => material.dispose())
     this.weather?.group?.traverse(object => object.userData.__lowGpuSourceGeometry?.dispose())
     this.weather?.dispose?.()
     this.spray?.points.removeFromParent()
     for (const model of this.models) releaseModel(model)
+    for (const material of new Set(this.engine.__reservoirLowGpuVariants?.values?.() || [])) material.dispose()
+    this.engine.__reservoirLowGpuMaterials?.clear?.()
+    this.engine.__reservoirLowGpuVariants?.clear?.()
+    this.engine.__reservoirLowGpuWhiteTexture?.dispose?.()
     this.root.removeFromParent()
     this.models.length = 0
     this.engine.markActive?.()

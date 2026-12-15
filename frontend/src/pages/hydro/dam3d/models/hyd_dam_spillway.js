@@ -2,9 +2,27 @@ import * as THREE from 'three'
 import { P } from '../../../wwtp/twin3d/core/palette.js'
 import { M } from '../../../wwtp/twin3d/core/materials.js'
 import { PartBuilder, textTexture } from '../../../wwtp/twin3d/core/builder.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export const meta = { type: 'hyd_dam_spillway', name: '重力坝与溢洪道', size: { w: 26, d: 56, h: 18 }, refs: ['hyd_terrain_lake', 'hyd_gate_discharge'] }
 const centers = [-8, 0, 8]
+const yieldLowGpuSlice = () => new Promise(resolve => window.setTimeout(resolve, 0))
+
+async function buildPartsSliced(builder, group, onBuildSlice) {
+  for (const [material, parts] of builder.parts) {
+    for (let start = 0; start < parts.length; start += 16) {
+      const sliceStarted = performance.now()
+      const chunk = parts.slice(start, start + 16), geometry = mergeGeometries(chunk, false)
+      const safeMaterial = material || new THREE.MeshStandardMaterial({ color: 0x8ea4ba, roughness: 0.7 })
+      const mesh = new THREE.Mesh(geometry, safeMaterial.clone())
+      mesh.castShadow = !safeMaterial.transparent; mesh.receiveShadow = !safeMaterial.transparent; group.add(mesh)
+      chunk.forEach(part => part.dispose())
+      onBuildSlice?.(performance.now() - sliceStarted)
+      await yieldLowGpuSlice()
+    }
+  }
+  builder.parts.clear()
+}
 
 function chuteGeometry(centerZ, width = 5.2) {
   const verts = [], indices = [], nx = 24
@@ -32,7 +50,9 @@ function curvedPipe(points, radius, material) {
   return new THREE.Mesh(new THREE.TubeGeometry(curve, 28, radius, 7, false), material)
 }
 
-export function build(opts = {}) {
+export async function build(opts = {}) {
+  let sliceStarted = performance.now()
+  const yieldBuildSlice = async () => { opts.onBuildSlice?.(performance.now() - sliceStarted); await yieldLowGpuSlice(); sliceStarted = performance.now() }
   const g = new THREE.Group()
   g.name = opts.id || meta.type
   g.userData.size = meta.size
@@ -54,21 +74,24 @@ export function build(opts = {}) {
     shell.name = '重力坝混凝土壳体'; shell.userData.shell = true
     shell.castShadow = shell.receiveShadow = true
     g.add(shell); shellMeshes.push(shell)
+    if (opts.lowGpu) await yieldBuildSlice()
   }
 
   // Three independently legible WES overflow surfaces and flip buckets.
-  centers.forEach((z, i) => {
+  for (const [i, z] of centers.entries()) {
     const chute = new THREE.Mesh(chuteGeometry(z), M.concreteLight.clone())
     chute.name = 'WES 溢流面 ' + (i + 1); chute.receiveShadow = true; chute.renderOrder = 1; g.add(chute)
     pb.boxC(0.3, 0.45, 5.5, 9.45, 8.25, z, M.concreteTop, 0, 0, -0.26)
     pb.boxC(0.55, 0.5, 5.55, 10.2, 7.92, z, M.concreteDark, 0, 0, 0.22)
-  })
+    if (opts.lowGpu) await yieldBuildSlice()
+  }
   // Upstream heel and downstream stepped stilling basin with training walls.
   pb.box(2.2, 1.0, 56, -9.8, 0, 0, M.concreteDark)
   pb.box(15, 0.65, 26, 12.8, 0, 0, M.concreteDark)
   for (let s = -1; s <= 1; s += 2) {
     pb.box(13, 1.45, 0.55, 12.2, 0.65, s * 13.1, M.concrete)
     for (let i = 0; i < 5; i++) pb.box(1.15, 0.28, 25, 5 + i * 1.8, i % 2 ? 0.25 : 0.48, 0, M.concreteLight)
+    if (opts.lowGpu) await yieldBuildSlice()
   }
   // Crest road, parapets, railings, light columns and bridge piers.
   pb.box(0.7, 0.7, 56, -4.8, 15.8, 0, M.asphalt)
@@ -100,7 +123,7 @@ export function build(opts = {}) {
   }
   // Crest stone sign using the shared text texture helper.
   pb.box(2.8, 0.85, 0.28, -4.4, 16.05, -25.6, M.navy)
-  pb.build(g)
+  if (opts.lowGpu) await buildPartsSliced(pb, g, opts.onBuildSlice); else pb.build(g)
   const signTex = textTexture('青岚水库大坝', { w: 512, h: 128, color: '#e0f2fe', bg: '#0d1f3a', font: 'bold 54px sans-serif' })
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 0.63), new THREE.MeshBasicMaterial({ map: signTex, transparent: true }))
   sign.position.set(-4.18, 16.48, -25.44); sign.name = '坝名石碑'; g.add(sign)

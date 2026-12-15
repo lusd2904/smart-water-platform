@@ -26,6 +26,7 @@ function makeSeepageSurface(lowGpu = false) {
 
 export function buildHazards(opts = {}) {
   const { levee = {}, hazards = [], activeKind = hazards[0]?.kind, level = levee.level ?? 4, rainIntensity = 0, riverBackwaterM = 0, lowGpu = false } = opts
+  let currentLevee = levee, currentHazards = hazards, currentKind = String(activeKind || '')
   let currentRain = Number(rainIntensity) || 0, currentBackwater = Number(riverBackwaterM) || 0
   const g = new THREE.Group(); g.name = 'seepage-hazard-layer'
   const surface = makeSeepageSurface(lowGpu); g.add(surface)
@@ -33,6 +34,8 @@ export function buildHazards(opts = {}) {
   const river = riverFx.mesh; river.position.set(0, level, -23); river.name = '外江水面'; g.add(river)
   const baseLv = Number(levee.baseLv ?? 0), crest = Number(levee.crest ?? 10)
   let currentLevel = Number(level)
+  let lastSurfaceState = null
+  const seepageColor = new THREE.Color()
   const elevationY = value => (Number(value) - baseLv) / Math.max(1, crest - baseLv) * 10
   const warn = elevationY(levee.warn ?? (baseLv + (crest - baseLv) * 0.75)), guard = elevationY(levee.guard ?? (baseLv + (crest - baseLv) * 0.9))
   g.add(line([-32, warn, -8.35], [32, warn, -8.35], 0xffd44d, 0.055)); g.add(line([-32, guard, -8.35], [32, guard, -8.35], 0xff5353, 0.065))
@@ -51,38 +54,48 @@ export function buildHazards(opts = {}) {
     const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 1.3, 8), M.concreteLight.clone()); pier.position.set(x, 10.2, 2.8); g.add(pier)
     const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(x, 11.2, 2.8), 1.5, 0xff4545, 0.45, 0.28); arrow.visible = false; g.add(arrow); arrows.push(arrow)
   }
-  const fx = new THREE.Group(); g.add(fx)
-  const kind = String(activeKind || '')
-  if (kind.includes('管涌')) {
+  const fx = new THREE.Group(), variants = new Map(); g.add(fx)
+  for (const kind of ['管涌', '滑坡', '漫溢']) {
+    const variant = new THREE.Group(); variant.name = '险情效果-' + kind; fx.add(variant); variants.set(kind, variant)
+    if (kind === '管涌') {
     const center = new THREE.Vector3(11, 0.2, 24.5), count = lowGpu ? 32 : 96, coords = new Float32Array(count * 3), phases = Array.from({ length: count }, (_, i) => i * 2.399)
     const particleGeo = new THREE.BufferGeometry(); particleGeo.setAttribute('position', new THREE.BufferAttribute(coords, 3))
     const particleMat = new THREE.PointsMaterial({ color: 0xb79564, size: 0.2, transparent: true, opacity: 0.88, depthWrite: false })
-    const particles = new THREE.Points(particleGeo, particleMat); fx.add(particles)
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.11, 8, 48), mat(0xff3333, { emissive: 0xff2222, emissiveIntensity: 0.9, transparent: true, opacity: 0.85 })); ring.rotation.x = -Math.PI / 2; ring.position.set(center.x, 0.15, center.z); fx.add(ring)
-    fx.userData.animateFx = t => { ring.scale.setScalar(0.78 + 0.35 * (0.5 + 0.5 * Math.sin(t * 4))); phases.forEach((phase, i) => { const q = (t * (0.75 + currentRain * 1.3) + phase) % 1; coords.set([center.x + Math.sin(phase + t * 3) * q * 0.8, center.y + q * 2.3, center.z + Math.cos(phase + t * 3) * q * 0.8], i * 3) }); particleGeo.attributes.position.needsUpdate = true }
-  } else if (kind.includes('滑坡')) {
+    const particles = new THREE.Points(particleGeo, particleMat); variant.add(particles)
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.11, 8, 48), mat(0xff3333, { emissive: 0xff2222, emissiveIntensity: 0.9, transparent: true, opacity: 0.85 })); ring.rotation.x = -Math.PI / 2; ring.position.set(center.x, 0.15, center.z); variant.add(ring)
+    variant.userData.animateFx = t => { ring.scale.setScalar(0.78 + 0.35 * (0.5 + 0.5 * Math.sin(t * 4))); phases.forEach((phase, i) => { const q = (t * (0.75 + currentRain * 1.3) + phase) % 1; coords.set([center.x + Math.sin(phase + t * 3) * q * 0.8, center.y + q * 2.3, center.z + Math.cos(phase + t * 3) * q * 0.8], i * 3) }); particleGeo.attributes.position.needsUpdate = true }
+    } else if (kind === '滑坡') {
     const slipFaces = []
-    for (let i = 0; i < 4; i++) { const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-3 + i * 0.3, 5.6 - i * 0.2, 5.7), new THREE.Vector3(0.5, 5.1 - i * 0.2, 6.9), new THREE.Vector3(4.4, 4.5 - i * 0.2, 5.8)); const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.055, 6, false), mat(0xff3232, { emissive: 0xc40000, emissiveIntensity: 1.1 })); fx.add(mesh); slipFaces.push(mesh) }
-    const sign = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.0, 3), mat(0xff3131, { emissive: 0xc40000, emissiveIntensity: 0.7 })); sign.position.set(0, 7.5, 6.4); fx.add(sign)
-    fx.userData.animateFx = t => slipFaces.forEach((face, i) => { face.position.z = Math.sin(t * 1.8 + i * 0.35) * 0.18; face.position.y = -0.12 - 0.08 * (0.5 + 0.5 * Math.sin(t * 1.8 + i)) })
-  } else if (kind.includes('漫溢')) {
+    for (let i = 0; i < 4; i++) { const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-3 + i * 0.3, 5.6 - i * 0.2, 5.7), new THREE.Vector3(0.5, 5.1 - i * 0.2, 6.9), new THREE.Vector3(4.4, 4.5 - i * 0.2, 5.8)); const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.055, 6, false), mat(0xff3232, { emissive: 0xc40000, emissiveIntensity: 1.1 })); variant.add(mesh); slipFaces.push(mesh) }
+    const sign = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.0, 3), mat(0xff3131, { emissive: 0xc40000, emissiveIntensity: 0.7 })); sign.position.set(0, 7.5, 6.4); variant.add(sign)
+    variant.userData.animateFx = t => slipFaces.forEach((face, i) => { face.position.z = Math.sin(t * 1.8 + i * 0.35) * 0.18; face.position.y = -0.12 - 0.08 * (0.5 + 0.5 * Math.sin(t * 1.8 + i)) })
+    } else {
     const sheetMat = new THREE.MeshStandardMaterial({ color: 0x55c9ef, transparent: true, opacity: 0.76, side: THREE.DoubleSide, emissive: 0x08799d, emissiveIntensity: 0.35 })
-    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.8), sheetMat); sheet.position.set(0, 10.0, -4.1); sheet.rotation.x = -0.45; fx.add(sheet)
-    for (let i = 0; i < 9; i++) { const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.48, 4, 8), M.concrete.clone()); bag.rotation.z = Math.PI / 2; bag.position.set(-3.3 + i * 0.82, 10.0, 3.4); fx.add(bag) }
-    fx.userData.animateFx = t => { sheet.position.z = -4.1 + Math.sin(t * 2.2) * 0.17; sheet.position.y = Math.max(9.7, (currentLevel - baseLv) / Math.max(1, crest - baseLv) * 10); sheet.material.opacity = 0.55 + (0.5 + 0.5 * Math.sin(t * 3)) * 0.25 }
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.8), sheetMat); sheet.position.set(0, 10.0, -4.1); sheet.rotation.x = -0.45; variant.add(sheet)
+    for (let i = 0; i < 9; i++) { const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.48, 4, 8), M.concrete.clone()); bag.rotation.z = Math.PI / 2; bag.position.set(-3.3 + i * 0.82, 10.0, 3.4); variant.add(bag) }
+    variant.userData.animateFx = t => { sheet.position.z = -4.1 + Math.sin(t * 2.2) * 0.17; sheet.position.y = Math.max(9.7, (currentLevel - baseLv) / Math.max(1, crest - baseLv) * 10); sheet.material.opacity = 0.55 + (0.5 + 0.5 * Math.sin(t * 3)) * 0.25 }
+    }
+  }
+  const syncHazardVisibility = () => {
+    for (const [kind, variant] of variants) variant.visible = currentKind.includes(kind)
+    const alert = currentRain >= 0.6 || ['超警戒', '超保证'].includes(currentLevee.state) || currentHazards.some(hazard => hazard.grade === '重大' || hazard.grade === '较大')
+    arrows.forEach(arrow => { arrow.visible = alert })
   }
   g.userData.updateLevel = next => {
     currentLevel = Number(next)
     const normalized = THREE.MathUtils.clamp((Number(next) + currentBackwater - baseLv) / Math.max(1, crest - baseLv), 0.12, 1.1)
     riverFx.setLevel(normalized * 10)
     piezos.forEach(({ water, base, factor }) => { const h = THREE.MathUtils.clamp(normalized * 8.3 * factor, 0.35, 6.3); water.scale.y = h; water.position.y = base + h / 2 })
+    const surfaceState = [normalized, currentRain, currentBackwater].join('|')
+    if (surfaceState === lastSurfaceState) return
+    lastSurfaceState = surfaceState
     const pos = surface.geometry.attributes.position, colors = surface.geometry.attributes.color
     let i = 0
     const { nx, nz } = surface.userData.grid
     for (let ix = 0; ix <= nx; ix++) for (let iz = 0; iz <= nz; iz++) {
       const t = iz / nz, z = -12.5 + t * 33, head = normalized * (8.4 - 7.2 * t) + 0.55 * Math.sin(t * Math.PI) + currentRain * (1 - t) * 1.8
-      pos.setY(i, Math.max(0.15, head)); const hot = THREE.MathUtils.clamp(1 - t, 0, 1), c = new THREE.Color().setHSL(0.58 - hot * 0.54, 0.9, 0.5)
-      c.setHSL(THREE.MathUtils.clamp(0.58 - hot * 0.54 - currentRain * 0.18, 0, 0.58), 0.9, 0.5); colors.setXYZ(i, c.r, c.g, c.b); i++
+      pos.setY(i, Math.max(0.15, head)); const hot = THREE.MathUtils.clamp(1 - t, 0, 1)
+      seepageColor.setHSL(THREE.MathUtils.clamp(0.58 - hot * 0.54 - currentRain * 0.18, 0, 0.58), 0.9, 0.5); colors.setXYZ(i, seepageColor.r, seepageColor.g, seepageColor.b); i++
     }
     pos.needsUpdate = true; colors.needsUpdate = true; surface.geometry.computeVertexNormals()
   }
@@ -91,11 +104,10 @@ export function buildHazards(opts = {}) {
     g.userData.updateLevel(currentLevel)
   }
   g.userData.animate = (t = 0) => {
-    riverFx.update(t); g.userData.updateLevel(currentLevel); fx.userData.animateFx?.(t)
-    arrows.forEach((a, i) => {
-      a.visible = currentRain >= 0.6 || levee.state === '超警戒' || levee.state === '超保证' || hazards.some(h => h.grade === '重大' || h.grade === '较大')
-      if (a.visible) { const pulse = 0.84 + 0.2 * (0.5 + 0.5 * Math.sin(t * 5 + i)); a.setLength(1.5 * pulse, 0.45 * pulse, 0.28 * pulse) }
-    })
+    riverFx.update(t); g.userData.updateLevel(currentLevel)
+    for (const [kind, variant] of variants) if (variant.visible) variant.userData.animateFx?.(t)
+    syncHazardVisibility()
+    arrows.forEach((a, i) => { if (a.visible) { const pulse = 0.84 + 0.2 * (0.5 + 0.5 * Math.sin(t * 5 + i)); a.setLength(1.5 * pulse, 0.45 * pulse, 0.28 * pulse) } })
   }
   g.userData.labelAnchor = new THREE.Vector3(0, 13, 8)
   g.userData.equip = [
@@ -103,12 +115,17 @@ export function buildHazards(opts = {}) {
     { key: 'river-level', category: '水位监测', name: '外江水位波面', object: river },
   ]
   g.userData.updateState = state => {
+    if (state?.levee) currentLevee = state.levee
+    if (Array.isArray(state?.hazards)) currentHazards = state.hazards
+    if (state?.activeKind !== undefined) currentKind = String(state.activeKind || '')
     if (Number.isFinite(Number(state?.level))) g.userData.updateLevel(Number(state.level))
     if (Number.isFinite(Number(state?.rainIntensity)) || Number.isFinite(Number(state?.riverBackwaterM))) {
       g.userData.setConditions({ rainIntensity: state?.rainIntensity, riverBackwaterM: state?.riverBackwaterM })
     }
+    syncHazardVisibility()
   }
   g.userData.updateLevel(level)
+  syncHazardVisibility()
   return g
 }
 

@@ -41,7 +41,12 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [previewOpening, setPreviewOpening] = useState(null)
   const [loadProgress, setLoadProgress] = useState(0)
   const storm = useStormSim()
-  const onEngineReady = useCallback(value => { applyLowGpuRenderBudget(value); setEngine(value) }, [])
+  const onEngineReady = useCallback(value => {
+    applyLowGpuRenderBudget(value)
+    if (value.lowGpu) value.pause('reservoir-scene-assembly')
+    // prepareReservoirLowGpuPrograms(value) runs after the complete world is mounted.
+    if (!value.disposed) setEngine(value)
+  }, [])
 
   const levels = feature?.levels || {}
   const dead = num(levels.dead, num(reservoir.level) - 5)

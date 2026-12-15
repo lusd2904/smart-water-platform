@@ -9,6 +9,7 @@ export const meta = {
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const finite = v => v !== null && v !== '' && Number.isFinite(Number(v))
+const yieldLowGpuSlice = () => new Promise(resolve => window.setTimeout(resolve, 0))
 const FEATURES = [
   { key: 'dead', name: '死水位', y: 5, color: P.midGray },
   { key: 'floodLimit', name: '汛限水位', y: 9, color: P.yellow },
@@ -49,6 +50,33 @@ function terrainGeometry() {
   return geo
 }
 
+async function terrainGeometrySliced(onBuildSlice) {
+  const geo = new THREE.PlaneGeometry(130, 90, 192, 132)
+  geo.rotateX(-Math.PI / 2)
+  const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
+  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.48)
+  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green), c = new THREE.Color()
+  const columns = 193, rowsPerSlice = 4
+  let sliceStarted = performance.now()
+  for (let row = 0; row <= 132; row++) {
+    const end = (row + 1) * columns
+    for (let i = row * columns; i < end; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), h = demHeight(x, z)
+      const dx = (demHeight(x + 0.35, z) - demHeight(x - 0.35, z)) / 0.7
+      const dz = (demHeight(x, z + 0.35) - demHeight(x, z - 0.35)) / 0.7
+      pos.setY(i, h)
+      c.copy(rock).lerp(grass, clamp((h - 1) / 7, 0, 1)).lerp(ridge, clamp((h - 10) / 12, 0, 1))
+      c.lerp(rock, clamp((Math.hypot(dx, dz) - 0.75) * 0.55, 0, 0.65))
+      c.toArray(colors, i * 3)
+    }
+    if (row % rowsPerSlice === rowsPerSlice - 1) await yieldLowGpuSlice()
+    if (row % rowsPerSlice === rowsPerSlice - 1) { onBuildSlice?.(performance.now() - sliceStarted); sliceStarted = performance.now() }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  return geo
+}
+
 function waterSurface(x0, x1, level, color) {
   const geo = new THREE.PlaneGeometry(x1 - x0, 90, 96, 96)
   geo.rotateX(-Math.PI / 2); geo.translate((x0 + x1) / 2, 0, 0)
@@ -76,6 +104,37 @@ function waterSurface(x0, x1, level, color) {
   return { mesh, uniforms }
 }
 
+async function waterSurfaceSliced(x0, x1, level, color, onBuildSlice) {
+  const geo = new THREE.PlaneGeometry(x1 - x0, 90, 96, 96)
+  geo.rotateX(-Math.PI / 2); geo.translate((x0 + x1) / 2, 0, 0)
+  const pos = geo.attributes.position, beds = new Float32Array(pos.count), columns = 97
+  let sliceStarted = performance.now()
+  for (let row = 0; row <= 96; row++) {
+    for (let i = row * columns; i < (row + 1) * columns; i++) beds[i] = demHeight(pos.getX(i), pos.getZ(i))
+    if (row % 6 === 5) await yieldLowGpuSlice()
+    if (row % 6 === 5) { onBuildSlice?.(performance.now() - sliceStarted); sliceStarted = performance.now() }
+  }
+  geo.setAttribute('bedHeight', new THREE.BufferAttribute(beds, 1))
+  const uniforms = { waterTime: { value: 0 }, waterLevel: { value: level } }
+  const mat = new THREE.MeshStandardMaterial({
+    color, roughness: 0.17, metalness: 0.25, transparent: true, opacity: 0.76,
+    emissive: P.clarified, emissiveIntensity: 0.08, depthWrite: false,
+  })
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float bedHeight; varying float vBed; uniform float waterTime;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = normalize(vec3(-0.027*cos(position.x*0.36+waterTime*1.8),1.0,0.021*sin(position.z*0.44-waterTime*1.3)));')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBed=bedHeight; transformed.y += 0.075*sin(position.x*0.36+waterTime*1.8)+0.048*cos(position.z*0.44-waterTime*1.3);')
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBed; uniform float waterLevel;')
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif(vBed > waterLevel-0.08) discard;')
+  }
+  mat.customProgramCacheKey = () => 'hyd-dem-water-v1'
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.position.y = level; mesh.userData.noPick = true; mesh.renderOrder = 2
+  geo.computeBoundingBox(); geo.boundingBox.expandByScalar(0.15); geo.computeBoundingSphere(); geo.boundingSphere.radius += 0.15
+  return { mesh, uniforms }
+}
+
 function shoreZ(x, height, side) {
   let lo = 0, hi = 45
   if (demHeight(x, side * hi) < height) return null
@@ -88,37 +147,56 @@ function shoreZ(x, height, side) {
 }
 
 function laserGeometry(height) {
-  const points = []
+  const positions = new Float32Array(234 * 3)
   // Trace the sloping upstream face, then both actual DEM shoreline contours.
   const faceX = -3.6 - (16 - height) * 2.2 / 16 - 0.08
-  points.push(faceX, height, -27.5, faceX, height, 27.5)
+  positions.set([faceX, height, -27.5, faceX, height, 27.5], 0)
+  let offset = 6
   for (const side of [-1, 1]) for (let x = -64; x < -6; x += 1) {
     const a = shoreZ(x, height, side), b = shoreZ(x + 1, height, side)
-    if (a !== null && b !== null) points.push(x, height + 0.08, a, x + 1, height + 0.08, b)
+    if (a !== null && b !== null) positions.set([x, height + 0.08, a, x + 1, height + 0.08, b], offset)
+    else positions.set([x, height + 0.08, 0, x, height + 0.08, 0], offset)
+    offset += 6
   }
-  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3))
 }
 
-export function build(opts = {}) {
+function featureLabelAtlas() {
+  const canvas = document.createElement('canvas'); canvas.width = 2560; canvas.height = 128
+  const context = canvas.getContext('2d'); context.fillStyle = C.labelBg; context.fillRect(0, 0, canvas.width, canvas.height)
+  context.font = 'bold 46px sans-serif'; context.fillStyle = C.labelText; context.textAlign = 'center'; context.textBaseline = 'middle'
+  FEATURES.forEach((feature, i) => context.fillText(feature.name, i * 512 + 256, 64))
+  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4
+  return texture
+}
+
+function assembleModel(opts, terrainGeo, lake, river) {
   const g = new THREE.Group()
   g.name = opts.id || meta.type
-  const terrain = new THREE.Mesh(terrainGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }))
+  const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }))
   terrain.name = '程序化 DEM 峡谷'; terrain.receiveShadow = true; g.add(terrain)
-  const lake = waterSurface(-65, -3.68, 9, P.effluent)
-  const river = waterSurface(20, 65, 0.9, P.clarified)
   lake.mesh.name = '上游动态库面'; river.mesh.name = '下游河槽水面'; g.add(lake.mesh, river.mesh)
-  const markers = FEATURES.map(feature => {
+  const atlas = opts.lowGpu ? featureLabelAtlas() : null
+  const markers = FEATURES.map((feature, index) => {
     const material = new THREE.LineBasicMaterial({ color: feature.color, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false })
     const line = new THREE.LineSegments(laserGeometry(feature.y), material)
     line.name = feature.name; line.userData.noPick = true; line.renderOrder = 3; g.add(line)
-    const label = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: textTexture(feature.name, { color: C.labelText, bg: C.labelBg, font: 'bold 46px sans-serif' }),
-      depthWrite: false, toneMapped: false,
-    }))
-    label.position.set(-6.5, feature.y + 0.3, -29.5); label.scale.set(6, 1.2, 1); label.userData.noPick = true; g.add(label)
+    const map = atlas || textTexture(feature.name, { color: C.labelText, bg: C.labelBg, font: 'bold 46px sans-serif' })
+    const label = opts.lowGpu
+      ? new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }))
+      : new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, toneMapped: false }))
+    if (atlas) {
+      const uv = label.geometry.attributes.uv, u0 = index / FEATURES.length, span = 1 / FEATURES.length
+      for (let vertex = 0; vertex < uv.count; vertex++) uv.setX(vertex, u0 + (vertex % 2) * span)
+      uv.needsUpdate = true
+    }
+    label.position.set(-6.5, feature.y + 0.3, -29.5); label.scale.set(6, 1.2, 1); label.userData.noPick = true; label.userData.noClip = true
+    if (opts.lowGpu) label.onBeforeRender = function (_renderer, _scene, camera) { this.quaternion.copy(camera.quaternion) }
+    g.add(label)
     return { ...feature, line, label, warning: false }
   })
   const state = { level: 9, levels: {}, outflow: 0, showLevels: opts.showLevels ?? true }
+  const markerMaterial = marker => marker.line.userData.__lowGpuSourceMaterials?.[0] || marker.line.material
   function updateState(patch = {}) {
     if (!patch || typeof patch !== 'object') return
     if (finite(patch.level)) state.level = clamp(Number(patch.level), 0.4, 18)
@@ -131,7 +209,10 @@ export function build(opts = {}) {
         const value = Array.isArray(patch.levels) ? patch.levels[i] : patch.levels[marker.key]
         if (!finite(value)) return
         marker.y = clamp(Number(value), 0.4, 18)
-        marker.line.geometry.dispose(); marker.line.geometry = laserGeometry(marker.y)
+        const sourceGeometry = marker.line.userData.__lowGpuSourceGeometry || marker.line.geometry
+        const nextGeometry = laserGeometry(marker.y), position = sourceGeometry.attributes.position
+        position.array.set(nextGeometry.attributes.position.array); position.needsUpdate = true
+        nextGeometry.dispose()
         marker.label.position.y = marker.y + 0.3
       })
     }
@@ -146,8 +227,9 @@ export function build(opts = {}) {
       const visible = Array.isArray(state.showLevels) ? state.showLevels.includes(marker.key) : typeof state.showLevels === 'object' && state.showLevels !== null ? state.showLevels[marker.key] !== false : !!state.showLevels
       marker.line.visible = marker.label.visible = visible
       marker.warning = marker.key === 'floodLimit' && state.level > limit || marker.key === 'floodHigh' && state.level > high
-      marker.line.material.color.setHex(marker.warning ? (state.level > high ? P.red : P.yellow) : marker.color)
-      marker.line.material.opacity = marker.warning ? 1 : 0.8
+      const material = markerMaterial(marker)
+      material.color.setHex(marker.warning ? (state.level > high ? P.red : P.yellow) : marker.color)
+      material.opacity = marker.warning ? 1 : 0.8
     })
     g.userData.level = state.level
   }
@@ -159,7 +241,7 @@ export function build(opts = {}) {
       if (marker.warning) {
         const warningColor = marker.key === 'floodHigh' ? P.orange : P.red
         const glow = 1.2 + 1.1 * Math.abs(Math.sin(time * 4))
-        marker.line.material.color.setHex(warningColor).multiplyScalar(glow)
+        markerMaterial(marker).color.setHex(warningColor).multiplyScalar(glow)
       }
     })
   }
@@ -170,4 +252,12 @@ export function build(opts = {}) {
   g.userData.animate = animate; g.userData.updateState = updateState
   updateState(opts.state || {})
   return g
+}
+
+export async function build(opts = {}) {
+  if (!opts.lowGpu) return assembleModel(opts, terrainGeometry(), waterSurface(-65, -3.68, 9, P.effluent), waterSurface(20, 65, 0.9, P.clarified))
+  const terrain = await terrainGeometrySliced(opts.onBuildSlice)
+  const lake = await waterSurfaceSliced(-65, -3.68, 9, P.effluent, opts.onBuildSlice)
+  const river = await waterSurfaceSliced(20, 65, 0.9, P.clarified, opts.onBuildSlice)
+  return assembleModel(opts, terrain, lake, river)
 }

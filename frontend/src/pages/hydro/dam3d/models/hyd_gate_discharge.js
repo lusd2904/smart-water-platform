@@ -2,10 +2,27 @@ import * as THREE from 'three'
 import { P } from '../../../wwtp/twin3d/core/palette.js'
 import { M } from '../../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../../wwtp/twin3d/core/builder.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export const meta = { type: 'hyd_gate_discharge', name: '弧形闸门与泄洪', size: { w: 20, d: 34, h: 22 }, refs: ['hyd_dam_spillway'] }
 const BAY_Z = [-8, 0, 8]
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+const yieldLowGpuSlice = () => new Promise(resolve => window.setTimeout(resolve, 0))
+
+async function buildPartsSliced(builder, group, onBuildSlice) {
+  for (const [material, parts] of builder.parts) {
+    for (let start = 0; start < parts.length; start += 16) {
+      const sliceStarted = performance.now()
+      const chunk = parts.slice(start, start + 16), geometry = mergeGeometries(chunk, false)
+      const mesh = new THREE.Mesh(geometry, material.clone())
+      mesh.castShadow = !material.transparent; mesh.receiveShadow = !material.transparent; group.add(mesh)
+      chunk.forEach(part => part.dispose())
+      onBuildSlice?.(performance.now() - sliceStarted)
+      await yieldLowGpuSlice()
+    }
+  }
+  builder.parts.clear()
+}
 
 function curtainGeometry(z, width = 5.1) {
   const verts = [], uv = [], indices = [], rows = 18, cols = 4
@@ -44,8 +61,10 @@ function makeFlowMaterial(lowGpu = false) {
   })
 }
 
-export function build(opts = {}) {
+export async function build(opts = {}) {
   const lowGpu = !!opts.lowGpu
+  let sliceStarted = performance.now()
+  const yieldBuildSlice = async () => { opts.onBuildSlice?.(performance.now() - sliceStarted); await yieldLowGpuSlice(); sliceStarted = performance.now() }
   const g = new THREE.Group()
   g.name = opts.id || meta.type
   g.userData.size = meta.size
@@ -66,10 +85,11 @@ export function build(opts = {}) {
   const roof = new THREE.Mesh(new THREE.BoxGeometry(6.05, 0.3, 8.75), M.roof.clone())
   roof.position.set(-5.1, 19.65, 0); roof.name = '启闭机房屋顶'; roof.userData.roof = true; roof.castShadow = true; g.add(roof)
   pb.boxC(5.82, 0.12, 8.52, -5.1, 17.1, 0, M.concreteDark)
+  if (lowGpu) await yieldBuildSlice()
 
   const gates = [], drums = [], flowMeshes = [], flowMaterial = makeFlowMaterial(lowGpu)
   const pivots = []
-  BAY_Z.forEach((z, i) => {
+  for (const [i, z] of BAY_Z.entries()) {
     const pivot = new THREE.Group()
     pivot.name = ['左孔', '中孔', '右孔'][i] + '工作闸门'
     pivot.position.set(-1.45, 15.8, z)
@@ -96,7 +116,8 @@ export function build(opts = {}) {
     }
     const curtain = new THREE.Mesh(curtainGeometry(z), flowMaterial)
     curtain.name = '泄洪水幕 ' + (i + 1); curtain.visible = false; curtain.userData.noPick = true; g.add(curtain); flowMeshes.push(curtain)
-  })
+    if (lowGpu) await yieldBuildSlice()
+  }
 
   const particleCount = lowGpu ? 48 : 144
   const particleGeo = lowGpu ? new THREE.BufferGeometry() : new THREE.SphereGeometry(0.14, 7, 5)
@@ -158,7 +179,7 @@ export function build(opts = {}) {
     }
     spray.instanceMatrix.needsUpdate = true
   }
-  pb.build(g)
+  if (lowGpu) await buildPartsSliced(pb, g, opts.onBuildSlice); else pb.build(g)
   g.userData.updateState = updateState
   g.userData.animate = animate
   updateState(opts.state || {})

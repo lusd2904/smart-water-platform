@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e()
 }
 
 async function checkT26Fix9() {
@@ -143,20 +143,311 @@ async function checkT26Fix13b() {
     'src/components/twin3d/TwinEngine.js',
   ].map(read))
   const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13b 不变量失败：' + label) }
-  for (const [name, source, budget] of [['调度', dispatch, 1], ['堤防', levee, 2], ['水库', world, 2]]) {
-    requireMatch(source, new RegExp('LOW_GPU_PROGRAM_BUDGET = ' + budget), name + '软件渲染程序预算')
-    requireMatch(source, /function lowGpuMaterial\(source, engine[\s\S]*?new THREE\.MeshLambertMaterial\([\s\S]*?vertexColors: true[\s\S]*?transparent: true/, name + '软件渲染统一网格材质特征')
+  for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
+    requireMatch(source, /LOW_GPU_PROGRAM_BUDGET = 1/, name + '每个程序变体每片最多新增一个程序')
+    requireMatch(source, /function lowGpuMaterial\(source, engine[\s\S]*?new THREE\.MeshLambertMaterial\([\s\S]*?vertexColors: true[\s\S]*?transparent, opacity, depthWrite, side/, name + '共享低显卡 Lambert 物料特征')
+    requireMatch(source, /const key = \[sourceColor\.getHex\(\), emissive\.getHex\(\), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map\.uuid\]/, name + '完整材质键保留源渲染属性')
+    requireMatch(source, /const cache = engine\.__[A-Za-z]+LowGpuMaterials \|\|= new Map\(\)/, name + '材质缓存跨对象共享')
     requireMatch(source, /if \(!engine\.lowGpu \|\| !root\) return root/, name + '只在低显卡路径规范化材质')
     requireMatch(source, /window\.setTimeout\(resolve, 0\)/, name + '装配任务间宏任务让出')
     requireMatch(source, /mountProgressive\([\s\S]*?onePerFrame: true/, name + '按帧渐进装配')
+    requireMatch(source, /if \(input\.version === lastVersion/, name + '线与粒子仅在源几何变化时同步')
   }
   requireMatch(dispatch, /engine\.mountProgressive\(tasks, \{ onePerFrame: true/, '调度场景接入渐进装配')
-  requireMatch(dispatch, /useMemo\(\(\) => JSON\.stringify\(\[[\s\S]*?item\.load[\s\S]*?item\.overflowing/, '调度签名只序列化渲染字段')
-  requireMatch(levee, /createLowGpuClipProbe\(engine, engine\.clipPlaneX\)/, '堤防预热剖切程序')
-  requireMatch(world, /createLowGpuClipProbe\(this\.engine, this\.engine\.clipPlaneY\)/, '水库预热剖切程序')
+  requireMatch(dispatch, /async function prepareLowGpuProgramVariants\([\s\S]*?engine\.renderer\.render\(engine\.scene, engine\.camera\)/, '调度场景独立使用真实渲染预热程序')
+  requireMatch(levee, /async function prepareLowGpuProgramVariants\([\s\S]*?engine\.renderer\.render\(engine\.scene, engine\.camera\)/, '堤防场景独立预热真实剖切材质')
+  requireMatch(world, /export async function prepareReservoirLowGpuPrograms\([\s\S]*?engine\.renderer\.render\(engine\.scene, engine\.camera\)/, '水库场景独立预热真实剖切材质')
+  for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
+    const start = Math.max(source.indexOf('async function prepareLowGpuProgramVariants'), source.indexOf('export async function prepareReservoirLowGpuPrograms'))
+    const warmup = source.slice(start, source.indexOf('function createSceneLoader', start))
+    if (/prepareMaterials|compileAsync|\.compile\s*\(/.test(warmup)) throw new Error('T26-FIX-13b 不变量失败：' + name + '预热不得依赖 TwinEngine.prepareMaterials 或 compile')
+  }
   requireMatch(gate, /const lowGpu = !!opts\.lowGpu[\s\S]*?lowGpu \? new THREE\.Points[\s\S]*?: new THREE\.InstancedMesh/, '水库低显卡粒子使用统一网格路径且硬件路径保留实例质量')
   requireMatch(engine, /for \(let offset = 0; offset < samples\.length; offset \+= 1\)[\s\S]*?this\.lowGpu && !await this\._waitForLowGpuCompileSlot\(\)[\s\S]*?await new Promise\(resolve => this\.lowGpu \? setTimeout\(resolve, 0\) : requestAnimationFrame\(resolve\)\)/, '每个着色器程序独立预热并让出主线程')
   return 'T26-FIX-13b：低显卡材质预算、剖切预热、宏任务让出与渐进装配检查通过'
+}
+
+async function checkT26Fix13c() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [dispatch, levee, hazards, world, reservoir, terrain, spillway, gate] = await Promise.all([
+    'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx',
+    'src/pages/hydro/levee3d/Levee3D.jsx',
+    'src/pages/hydro/levee3d/hyd_seepage_hazard.js',
+    'src/pages/hydro/dam3d/ReservoirDamWorld.js',
+    'src/pages/hydro/dam3d/ReservoirDam3D.jsx',
+    'src/pages/hydro/dam3d/models/hyd_terrain_lake.js',
+    'src/pages/hydro/dam3d/models/hyd_dam_spillway.js',
+    'src/pages/hydro/dam3d/models/hyd_gate_discharge.js',
+  ].map(read))
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13c 不变量失败：' + label) }
+  requireMatch(dispatch, /useCallback\(engine => \{[\s\S]*?\}, \[\]\)/, '调度引擎只创建一次')
+  if (/key=\{sceneKey\}|sceneKey/.test(dispatch)) throw new Error('T26-FIX-13c 不变量失败：调度实时数据不得触发整场景重建')
+  requireMatch(dispatch, /const updateNode = \(node, item\)[\s\S]*?positions\.setY\(/, '调度指标只原地更新节点几何')
+  requireMatch(dispatch, /const syncData = currentRecords[\s\S]*?updateNode\(node, item\)[\s\S]*?refreshLabels\(false\)/, '调度数据同步复用节点并刷新标签')
+  requireMatch(dispatch, /const tasks = \[\{ name: '场景底座'[\s\S]*?name: '厂区渠道'[\s\S]*?name: '河面'/, '调度底座与河面拆为独立渐进任务')
+  if ((dispatch.match(/\.mountProgressive\(/g) || []).length !== 1) throw new Error('T26-FIX-13c 不变量失败：调度稳态不得重复触发渐进挂载')
+  for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
+    requireMatch(source, /const variantKey = \[[\s\S]*?map\.uuid\]/, name + '不同顶点颜色共享同一着色器物料')
+    requireMatch(source, /const baseColors = Float32Array\.from\(colorAttribute\.array\)[\s\S]*?previousColor\?\.equals\(source\.color\)/, name + '顶点颜色只在源颜色变化时更新')
+  }
+  requireMatch(hazards, /lastSurfaceState[\s\S]*?if \(surfaceState === lastSurfaceState\) return/, '堤防静止时不重复重算法向量')
+  requireMatch(terrain, /rowsPerSlice = 4[\s\S]*?await yieldLowGpuSlice\(\)/, '水库 DEM 按短片段让出主线程')
+  requireMatch(terrain, /row % 6 === 5\) await yieldLowGpuSlice\(\)/, '水库水面床高按短片段让出主线程')
+  requireMatch(terrain, /position\.array\.set\(nextGeometry\.attributes\.position\.array\); position\.needsUpdate = true/, '水库水位线原地更新几何')
+  requireMatch(spillway, /buildPartsSliced[\s\S]*?start \+= 16[\s\S]*?await yieldLowGpuSlice\(\)/, '水库溢洪道按几何批次让出主线程')
+  requireMatch(gate, /buildPartsSliced[\s\S]*?start \+= 16[\s\S]*?await yieldLowGpuSlice\(\)/, '水库闸门按几何批次让出主线程')
+  requireMatch(world, /instance = await api\.build[\s\S]*?await mod\.build/, '水库渐进任务等待分片模型构建')
+  requireMatch(world, /await prepareReservoirLowGpuPrograms\(this\.engine, this\.root, this\.diagnostics\)[\s\S]*?this\.root\.visible = true/, '水库实际装配路径完成预热后再显形')
+  return 'T26-FIX-13c：稳态原地更新、低显卡材质/程序复用与水库构建切片检查通过'
+}
+
+async function checkT26Fix13d() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [dispatch, levee, hazards, world] = await Promise.all([
+    'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx',
+    'src/pages/hydro/levee3d/Levee3D.jsx',
+    'src/pages/hydro/levee3d/hyd_seepage_hazard.js',
+    'src/pages/hydro/dam3d/ReservoirDamWorld.js',
+  ].map(read))
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13d 不变量失败：' + label) }
+  const stripComments = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+  for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
+    const active = stripComments(source)
+    if (/\bWebGLRenderTarget\b/.test(active)) throw new Error('T26-FIX-13d 不变量失败：' + name + '预热不得创建 WebGLRenderTarget')
+    if (/\brenderer\s*\.\s*setRenderTarget\s*\(/.test(active) || /\bObject\.setPrototypeOf\s*\(/.test(active)) throw new Error('T26-FIX-13d 不变量失败：' + name + '预热不得改变渲染目标或对象原型')
+    if (/\brenderer\s*\.\s*compileAsync\s*\(/.test(active)) throw new Error('T26-FIX-13d 不变量失败：' + name + '不得依赖 compileAsync 链接')
+    requireMatch(active, /engine\.renderer\.render\(engine\.scene, engine\.camera\)[\s\S]*?program\.getUniforms\(\)/, name + '真实渲染后链接新增 WebGLProgram')
+    requireMatch(active, /cacheKey: program\.cacheKey[\s\S]*?linkDurationMs:/, name + '记录程序 cacheKey 与链接耗时')
+    requireMatch(active, /getRenderTarget\?\.\(\) !== null[\s\S]*?programWarmupSkipped/, name + '非默认渲染目标安全跳过预热')
+    requireMatch(active, /setScissorTest\(true\)[\s\S]*?setScissor\(0, 0, 1, 1\)[\s\S]*?setViewport\(0, 0, 1, 1\)[\s\S]*?setScissorTest\(scissorTest\)[\s\S]*?setViewport\(viewport\./, name + '预热使用并恢复 1×1 绘制区域')
+    requireMatch(active, /window\.setTimeout\(resolve, 0\)/, name + '变体之间让出宏任务')
+    requireMatch(active, /engine\.__lowGpuProgramVariants/, name + '已预热变体直接跳过')
+    requireMatch(active, /prepareCalls: diagnostics\.prepareCalls[\s\S]*?inPlaceUpdates: diagnostics\.inPlaceUpdates/, name + '记录准备调用与原地更新计数')
+  }
+  const dispatchRefresh = dispatch.slice(dispatch.indexOf('const syncData = currentRecords'), dispatch.indexOf('engine.camera.position.set(20, 16, 24)', dispatch.indexOf('const syncData = currentRecords')))
+  if (/prepareMaterials|mountProgressive/.test(dispatchRefresh)) throw new Error('T26-FIX-13d 不变量失败：调度数据刷新不得重复准备或挂载')
+  const leveeRefreshStart = levee.indexOf('const engine = engineRef.current', levee.indexOf('  useEffect(() => {', levee.indexOf('const syncEngine')))
+  const leveeRefreshEnd = levee.indexOf('  useEffect(() => { engineRef.current?.setShellOpacity(shellAlpha)', leveeRefreshStart)
+  const leveeRefresh = levee.slice(leveeRefreshStart, leveeRefreshEnd)
+  if (/buildHazards\s*\(|prepareMaterials|mountProgressive/.test(leveeRefresh)) throw new Error('T26-FIX-13d 不变量失败：堤防数据刷新必须更新已建对象')
+  const worldRefresh = world.slice(world.indexOf('  setProps(props)'), world.indexOf('  syncState()'))
+  if (/prepareMaterials|mountProgressive|createSprayJet|createWeatherAtmosphere/.test(worldRefresh)) throw new Error('T26-FIX-13d 不变量失败：水库数据刷新不得创建或准备场景对象')
+  requireMatch(hazards, /variants\.set\(kind, variant\)[\s\S]*?variant\.visible = currentKind\.includes\(kind\)/, '堤防险情通过既有对象可见性切换')
+  requireMatch(world, /installDischargeSpray\(\)[\s\S]*?this\.spray\.update\(0, this\.state\?\.dischargeIntensity/, '水库泄洪喷雾在首轮装配时创建并原地更新')
+  return 'T26-FIX-13d：真实渲染程序链接、默认目标预热、无重复准备与原地数据刷新检查通过'
+}
+
+async function checkT26Fix13e() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [dispatch, levee, world] = await Promise.all([
+    'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx',
+    'src/pages/hydro/levee3d/Levee3D.jsx',
+    'src/pages/hydro/dam3d/ReservoirDamWorld.js',
+  ].map(read))
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-13e 不变量失败：' + label) }
+  for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
+    const active = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    const key = active.slice(active.indexOf('function programVariantKey'), active.indexOf('async function prepare'))
+    for (const [label, pattern] of [
+      ['材质类型', /material\.type/], ['实例化', /object\.isInstancedMesh/], ['实例颜色', /object\.instanceColor/],
+      ['裁剪数量', /clippingPlanes\?\.length/], ['透明状态', /material\.transparent/], ['材质面', /material\.side/],
+      ['单次透明绘制', /material\.forceSinglePass/], ['顶点颜色', /material\.vertexColors/], ['雾效', /material\.fog/], ['贴图', /material\.map/],
+    ]) requireMatch(key, pattern, name + '预热去重键包含' + label)
+    requireMatch(active, /engine\.renderer\.render\(engine\.scene, engine\.camera\)/, name + '使用真实场景渲染')
+    requireMatch(active, /new Set\(renderer\.info\.programs \|\| \[\]\)[\s\S]*?program\.getUniforms\(\)/, name + '链接渲染新增程序')
+    requireMatch(active, /for \(const item of sceneObjects\) item\.visible = item\.isLight[\s\S]*?item\.visible = true/, name + '仅显示目标对象及必要的光源')
+    requireMatch(active, /finally \{[\s\S]*?item\.visible = visible[\s\S]*?setScissor\(scissor\.[\s\S]*?setViewport\(viewport\./, name + '无论成功失败都恢复可见性和绘制区域')
+    if (/createProgramSample|makeSample|warmScene|WebGLRenderTarget|setRenderTarget\s*\(/.test(active)) throw new Error('T26-FIX-13e 不变量失败：' + name + '不得创建代用样本或渲染目标')
+  }
+  requireMatch(dispatch, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('dispatch-scene-assembly'\); engine\.markActive\(100\)/, '调度预热失败后仍然显形并恢复引擎')
+  requireMatch(levee, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('levee-scene-assembly'\); engine\.markActive\(100\); loaderReadyRef\.current = true; setLoadProgress\(1\)/, '堤防预热失败后仍然显形并推进进度')
+  requireMatch(world, /finally \{ if \(!this\.disposed && !this\.engine\.disposed\) \{ this\.root\.visible = true; this\.engine\.resume\('reservoir-scene-assembly'\); this\.engine\.markActive\(100\); this\.props\.onLoadProgress\?\.\(1\)/, '水库预热失败后仍然显形并推进进度')
+
+  class MockNode {
+    constructor({ visible = true, material = null, light = false, instanced = false, instanceColor = false } = {}) {
+      this.visible = visible; this.material = material; this.isLight = light; this.isInstancedMesh = instanced; this.instanceColor = instanceColor
+      this.geometry = material ? { attributes: {} } : null; this.children = []; this.parent = null; this.userData = {}
+    }
+    add(child) { child.parent = this; this.children.push(child); return child }
+    traverse(callback) { callback(this); for (const child of this.children) child.traverse(callback) }
+  }
+  class MockThree160Renderer {
+    constructor() { this.info = { programs: [] }; this.numClippingPlanes = 0; this.target = null; this.throwOnRender = false }
+    cacheKey(object, material) { return [material.type, object.isInstancedMesh ? 1 : 0, object.instanceColor ? 1 : 0, this.numClippingPlanes, !!material.transparent, material.side].join('|') }
+    addProgram(key) {
+      let program = this.info.programs.find(item => item.cacheKey === key)
+      if (!program) { program = { cacheKey: key, getUniforms() {} }; this.info.programs.push(program) }
+      return program
+    }
+    compile(scene) {
+      scene.traverse(object => {
+        if (!object.material) return
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) this.addProgram(this.cacheKey(object, material))
+      })
+    }
+    render(scene) {
+      if (this.throwOnRender) throw new Error('mock render failure')
+      scene.traverse(object => {
+        if (!object.material) return
+        for (let ancestor = object; ancestor; ancestor = ancestor.parent) if (!ancestor.visible) return
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          this.numClippingPlanes = material.clippingPlanes?.length || 0
+          this.addProgram(this.cacheKey(object, material))
+        }
+      })
+    }
+    getRenderTarget() { return this.target }
+  }
+  async function warmMockScene(engine, root) {
+    const sceneObjects = []
+    engine.scene.traverse(object => sceneObjects.push(object))
+    const visibility = new Map(sceneObjects.map(object => [object, object.visible]))
+    const targets = sceneObjects.filter(object => object.geometry && object.material)
+    try {
+      for (const object of targets) {
+        for (const item of sceneObjects) item.visible = item.isLight && visibility.get(item)
+        for (let item = object; item; item = item.parent) { item.visible = true; if (item === engine.scene) break }
+        const before = engine.renderer.info.programs.length
+        engine.renderer.render(engine.scene)
+        if (engine.renderer.info.programs.length - before > 1) throw new Error('mock program budget exceeded')
+        for (const [item, visible] of visibility) item.visible = visible
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+    } finally {
+      for (const [item, visible] of visibility) item.visible = visible
+      if (!engine.disposed) { root.visible = true; engine.resumed = true; engine.active = true; engine.progress = 1 }
+    }
+  }
+
+  const scene = new MockNode(), rootNode = scene.add(new MockNode({ visible: false }))
+  scene.add(new MockNode({ light: true }))
+  const clippedMaterial = { type: 'Lambert', clippingPlanes: [{}], transparent: true, side: 2 }
+  const clippedObject = rootNode.add(new MockNode({ material: clippedMaterial }))
+  const mockRenderer = new MockThree160Renderer(), mockEngine = { scene, renderer: mockRenderer, disposed: false }
+  mockRenderer.compile(scene)
+  if (!mockRenderer.info.programs.some(program => program.cacheKey.split('|')[3] === '0')) throw new Error('T26-FIX-13e mock 未复现 compile 忽略可见性且沿用上次裁剪数')
+  await warmMockScene(mockEngine, rootNode)
+  const warmedClipped = mockRenderer.info.programs.find(program => program.cacheKey === 'Lambert|0|0|1|true|2')
+  if (!warmedClipped) throw new Error('T26-FIX-13e mock 未链接真实剖切材质的 cacheKey')
+  const beforeReveal = mockRenderer.info.programs.length
+  mockRenderer.render(scene)
+  if (mockRenderer.info.programs.length - beforeReveal !== 0) throw new Error('T26-FIX-13e mock 显形后新增了程序')
+  if (mockRenderer.cacheKey(clippedObject, clippedMaterial) !== warmedClipped.cacheKey) throw new Error('T26-FIX-13e mock 剖切 cacheKey 与显形渲染不一致')
+
+  const failingScene = new MockNode(), failingRoot = failingScene.add(new MockNode({ visible: false }))
+  failingRoot.add(new MockNode({ material: { type: 'Lambert', clippingPlanes: [], transparent: false, side: 0 } }))
+  const failingEngine = { scene: failingScene, renderer: new MockThree160Renderer(), disposed: false }
+  failingEngine.renderer.throwOnRender = true
+  try { await warmMockScene(failingEngine, failingRoot) } catch {}
+  if (!failingRoot.visible || !failingEngine.resumed || !failingEngine.active || failingEngine.progress !== 1) throw new Error('T26-FIX-13e mock 预热失败后未显形或推进进度')
+  return 'T26-FIX-13e：Three 0.160 渲染裁剪 mock、每片单程序、显形零增量与失败恢复检查通过'
+}
+
+async function checkT26Fix13f() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const scenes = [
+    ['调度', 'src/pages/drainage/dispatch3d/DispatchSandtable3D.jsx', 'async function prepareLowGpuProgramVariants('],
+    ['堤防', 'src/pages/hydro/levee3d/Levee3D.jsx', 'async function prepareLowGpuProgramVariants('],
+    ['水库', 'src/pages/hydro/dam3d/ReservoirDamWorld.js', 'export async function prepareReservoirLowGpuPrograms('],
+  ]
+  for (const [name, path, marker] of scenes) {
+    const source = await read(path), start = source.indexOf(marker)
+    const end = source.indexOf('\nfunction createSceneLoader', start)
+    if (start < 0 || end < 0) throw new Error('T26-FIX-13f 不变量失败：' + name + '预热函数边界缺失')
+    const warmup = source.slice(start, end)
+    const loop = warmup.indexOf('for (let variantIndex = 0; variantIndex < variantEntries.length; variantIndex++)')
+    const visibilitySnapshot = warmup.indexOf('const visibility = new Map()', loop)
+    const viewportSnapshot = warmup.indexOf('renderer.getViewport(new THREE.Vector4())', loop)
+    const smallViewport = warmup.indexOf('renderer.setViewport(0, 0, 1, 1)')
+    const restoredViewport = warmup.indexOf('renderer.setViewport(viewport.x, viewport.y, viewport.z, viewport.w)', smallViewport)
+    const render = warmup.indexOf('engine.renderer.render(engine.scene, engine.camera)')
+    const restoredVisibility = warmup.indexOf('for (const [item, visible] of visibility) item.visible = visible', render)
+    if (loop < 0 || visibilitySnapshot < loop || viewportSnapshot < loop) throw new Error('T26-FIX-13f 不变量失败：' + name + '必须在每个变体开始时读取可见性和视口')
+    if (smallViewport < 0 || restoredViewport < 0 || /\bawait\b/.test(warmup.slice(smallViewport, restoredViewport))) throw new Error('T26-FIX-13f 不变量失败：' + name + '设置与恢复 1×1 视口之间不得 await')
+    if (render < 0 || restoredVisibility < render || /\bawait\b/.test(warmup.slice(render, restoredVisibility))) throw new Error('T26-FIX-13f 不变量失败：' + name + '渲染后必须在同一同步段恢复可见性')
+    if (!/for \(const item of sceneObjects\) item\.visible = item\.isLight && visibility\.get\(item\)[\s\S]*?engine\.renderer\.render\(engine\.scene, engine\.camera\)/.test(warmup)) throw new Error('T26-FIX-13f 不变量失败：' + name + '可见性隔离与真实渲染必须在同一同步段')
+    if (/renderer\s*\.\s*compile(?:Async)?\s*\(/.test(warmup)) throw new Error('T26-FIX-13f 不变量失败：' + name + '不得使用 renderer.compile 或 compileAsync 预热')
+    if (!warmup.includes('program-per-task budget exceeded') || !warmup.includes('getRenderTarget?.() !== null') || !warmup.includes('program-prewarm-error') || !warmup.includes('fix13e-diagnostic')) throw new Error('T26-FIX-13f 不变量失败：' + name + '必须保留预算、默认目标、错误诊断与 FIX-13e 记录')
+  }
+
+  class MockNode {
+    constructor(name, { visible = true, light = false, material = null } = {}) {
+      this.name = name; this.visible = visible; this.isLight = light; this.material = material
+      this.geometry = material ? {} : null; this.children = []; this.parent = null; this.userData = {}
+    }
+    add(child) { child.parent = this; this.children.push(child); return child }
+    traverse(callback) { callback(this); for (const child of this.children) child.traverse(callback) }
+  }
+  class MockThree160Renderer {
+    constructor() {
+      this.info = { programs: [] }; this.target = null
+      this.viewport = { x: 0, y: 0, z: 640, w: 480 }; this.scissor = { x: 3, y: 4, z: 320, w: 240 }; this.scissorTest = false
+    }
+    getRenderTarget() { return this.target }
+    getViewport(out) { return Object.assign(out, this.viewport) }
+    getScissor(out) { return Object.assign(out, this.scissor) }
+    getScissorTest() { return this.scissorTest }
+    setViewport(x, y, z, w) { this.viewport = { x, y, z, w } }
+    setScissor(x, y, z, w) { this.scissor = { x, y, z, w } }
+    setScissorTest(value) { this.scissorTest = value }
+    setSize(width, height) { this.viewport = { x: 0, y: 0, z: width, w: height } }
+    addProgram(key) {
+      let program = this.info.programs.find(item => item.cacheKey === key)
+      if (!program) { program = { cacheKey: key, linked: false, getUniforms() { this.linked = true } }; this.info.programs.push(program) }
+      return program
+    }
+    render(scene) {
+      if (this.viewport.z !== 1 || this.viewport.w !== 1 || this.scissor.z !== 1 || this.scissor.w !== 1 || !this.scissorTest) throw new Error('mock render escaped 1×1 viewport')
+      scene.traverse(object => {
+        if (!object.material) return
+        for (let item = object; item; item = item.parent) if (!item.visible) return
+        this.addProgram(object.name + '|' + object.material.type)
+      })
+    }
+  }
+  const scene = new MockNode('scene'), mockRoot = scene.add(new MockNode('hidden-root', { visible: false }))
+  const first = mockRoot.add(new MockNode('first', { material: { type: 'Lambert' } }))
+  const second = mockRoot.add(new MockNode('second', { material: { type: 'Phong' } }))
+  scene.add(new MockNode('light', { light: true }))
+  const renderer = new MockThree160Renderer(), originalVisibility = new Map()
+  scene.traverse(object => originalVisibility.set(object, object.visible))
+  const assertOriginalVisibility = where => {
+    scene.traverse(object => { if (object.visible !== originalVisibility.get(object)) throw new Error('T26-FIX-13f mock ' + where + '可见性未恢复：' + object.name) })
+  }
+  const engine = { scene, renderer, camera: {}, lowGpu: true, disposed: false }
+  const targets = [first, second]
+  for (let index = 0; index < targets.length; index++) {
+    const object = targets[index], visibility = new Map()
+    scene.traverse(item => visibility.set(item, item.visible))
+    const sceneObjects = [...visibility.keys()].filter(item => item !== scene)
+    const viewport = renderer.getViewport({}), scissor = renderer.getScissor({}), scissorTest = renderer.getScissorTest()
+    try {
+      renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1)
+      for (const item of sceneObjects) item.visible = item.isLight && visibility.get(item)
+      for (let item = object; item; item = item.parent) { item.visible = true; if (item === scene) break }
+      const before = new Set(renderer.info.programs)
+      renderer.render(scene)
+      for (const program of renderer.info.programs.filter(item => !before.has(item))) program.getUniforms()
+    } finally {
+      for (const [item, visible] of visibility) item.visible = visible
+      renderer.setScissor(scissor.x, scissor.y, scissor.z, scissor.w); renderer.setScissorTest(scissorTest)
+      renderer.setViewport(viewport.x, viewport.y, viewport.z, viewport.w)
+    }
+    if (index + 1 < targets.length) {
+      assertOriginalVisibility('await 前')
+      await new Promise(resolve => setTimeout(() => {
+        assertOriginalVisibility('让出期间')
+        renderer.setSize(960, 540)
+        assertOriginalVisibility('setSize 后')
+        resolve()
+      }, 0))
+      assertOriginalVisibility('await 后')
+    }
+  }
+  if (renderer.viewport.x !== 0 || renderer.viewport.y !== 0 || renderer.viewport.z !== 960 || renderer.viewport.w !== 540) throw new Error('T26-FIX-13f mock 预热结束后覆盖了 setSize 的新视口')
+  if (renderer.info.programs.length !== 2 || renderer.info.programs.some(program => !program.linked)) throw new Error('T26-FIX-13f mock 未同步链接两个变体程序')
+  assertOriginalVisibility('预热结束')
+  return 'T26-FIX-13f：逐变体状态快照、同步恢复、resize 保留与 Three 0.160 程序链接检查通过'
 }
 
 async function checkT26Fix12() {
