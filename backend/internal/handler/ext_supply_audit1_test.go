@@ -18,12 +18,23 @@ func TestSupplyAudit1GB5749LabStateAndScope(t *testing.T) {
 	}
 	data := empty["data"].(map[string]any)
 	gb := data["gb5749"].(map[string]any)
-	if gb["allPass"] != false || gb["hasLabData"] != false || gb["testedCount"].(float64) != 0 {
+	if gb["hasLabData"] != false || gb["testedCount"].(float64) != 0 {
 		t.Fatalf("无检测样本必须明确为待化验: %+v", gb)
 	}
+	for _, t29oldtKey := range []string{"pass", "fail", "allPass", "contactMin"} {
+		if t29oldtValue, t29oldtOK := gb[t29oldtKey]; !t29oldtOK || t29oldtValue != nil {
+			t.Fatalf("无可信检测数据时 %s 必须明确为 null: %+v", t29oldtKey, gb)
+		}
+	}
+	if gb["total"].(float64) != 0 || gb["hasLabData"] != false || gb["testedCount"].(float64) != 0 || gb["source"] != "missing" || gb["isDemo"] != false || gb["asOf"] != nil {
+		t.Fatalf("缺测化验不得回填合格结论，且来源须明确为 missing: %+v", gb)
+	}
 	meta := data["dataMeta"].(map[string]any)
-	if meta["source"] != "ext_seed" || meta["demo"] != true || meta["caliber"] != "演示口径/非考核" {
-		t.Fatalf("化验接口来源标识缺失: %+v", meta)
+	if meta["source"] != "missing" || meta["isDemo"] != false || meta["asOf"] != nil {
+		t.Fatalf("无可信过程测点和化验来源时应明确缺测: %+v", meta)
+	}
+	if meta["note"] != "过程点仅认有效 MQTT；化验来源待核验" {
+		t.Fatalf("化验来源说明未保留: %+v", meta)
 	}
 
 	var plant SupPlant
@@ -35,9 +46,25 @@ func TestSupplyAudit1GB5749LabStateAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, passed := supReqJSON(t, r, http.MethodGet, "/api/supply/t25/plants/1/process", nil)
-	passGB := passed["data"].(map[string]any)["gb5749"].(map[string]any)
-	if code != http.StatusOK || passGB["allPass"] != true || passGB["hasLabData"] != true || passGB["testedCount"].(float64) != 1 {
-		t.Fatalf("存在真实合格样本时应通过: status=%d gb=%+v", code, passGB)
+	t29oldtPassData := passed["data"].(map[string]any)
+	passGB := t29oldtPassData["gb5749"].(map[string]any)
+	if code != http.StatusOK || passGB["allPass"] != nil || passGB["hasLabData"] != false || passGB["testedCount"].(float64) != 0 || passGB["total"].(float64) != 1 {
+		t.Fatalf("来源未核验的化验台账须保留但不能作为真实检测或合格结论: status=%d gb=%+v", code, passGB)
+	}
+	if passGB["source"] != "missing" || passGB["isDemo"] != false {
+		t.Fatalf("含来源未核验台账时结果仍须标记缺测: %+v", passGB)
+	}
+	t29oldtItems, t29oldtItemsOK := passGB["items"].([]any)
+	if !t29oldtItemsOK || len(t29oldtItems) != 1 {
+		t.Fatalf("未核验化验台账应保留在列表中: %+v", passGB["items"])
+	}
+	t29oldtLabRow, t29oldtLabRowOK := t29oldtItems[0].(map[string]any)
+	if !t29oldtLabRowOK || t29oldtLabRow["itemCode"] != "AUDIT-OK" || t29oldtLabRow["sourceType"] != "lab" || t29oldtLabRow["value"] != float64(.2) || t29oldtLabRow["pass"] != true || t29oldtLabRow["source"] != "seed" || t29oldtLabRow["isDemo"] != true {
+		t.Fatalf("台账记录应保留并明确标为 seed 演示数据: %+v", t29oldtItems[0])
+	}
+	t29oldtPassMeta := t29oldtPassData["dataMeta"].(map[string]any)
+	if t29oldtPassMeta["source"] != "missing" || t29oldtPassMeta["isDemo"] != false || t29oldtPassMeta["asOf"] != nil {
+		t.Fatalf("未核验化验台账不能使过程点来源变成实测: %+v", t29oldtPassMeta)
 	}
 
 	var other SupPlant

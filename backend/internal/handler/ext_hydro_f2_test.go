@@ -305,6 +305,7 @@ func TestHydF2API(t *testing.T) {
 	if again := hydF2SnapOf(t, db); again != before {
 		t.Fatalf("清标记后重跑不应增行 before=%+v after=%+v", before, again)
 	}
+	t.Setenv(hydF2ModelResultFileEnv, "")
 
 	hold := []uint{1, 2}
 	r := gin.New()
@@ -398,29 +399,27 @@ func TestHydF2API(t *testing.T) {
 	if hydF2Num(t, h72, "peakLevel") < hydF2Num(t, h24, "peakLevel") {
 		t.Fatal("72 h 峰值水位应覆盖 24 h")
 	}
-	if h24["peakAt"] != "甲库" || h24["caliber"] != hydF2Caliber {
+	if h24["peakAt"] != "示范河下游断面" || h24["caliber"] != hydF2Caliber {
 		t.Fatalf("峰值 %v", h24)
 	}
-	if !strings.Contains(fc["summary"].(string), "洪量") || strings.Contains(fmt.Sprint(fc), "乙库") {
+	if h24["source"] != "seed" || h24["isDemo"] != true || h72["source"] != "seed" || h72["isDemo"] != true || fc["source"] != "seed" || fc["isDemo"] != true || fc["degraded"] != false {
+		t.Fatalf("预计算样例必须明确标为 seed 演示数据: h24=%v top=%v", h24, fc)
+	}
+	if !strings.Contains(fc["summary"].(string), "示范河下游断面") || strings.Contains(fmt.Sprint(fc), "乙库") {
 		t.Fatal("预报摘要或串入乙库")
 	}
+	t29oldtModelResult := hydF2Obj(t, fc, "modelResult")
+	if t29oldtModelResult["modelName"] != "示范河道预计算演进结果" || t29oldtModelResult["dataSource"] != "seed" || t29oldtModelResult["degraded"] != false || t29oldtModelResult["isDemo"] != true {
+		t.Fatalf("模型结果须保留预计算来源: %v", t29oldtModelResult)
+	}
 	w := hydF2Obj(t, fc, "warning")
-	wantLv := hydSuggest(hydF2Num(t, w, "f24"), hydF2Num(t, w, "h24"), int(hydF2Num(t, w, "overLimit")), int(hydF2Num(t, w, "overWarn")), int(hydF2Num(t, w, "overGuard")))
-	if int(hydF2Num(t, w, "level")) != wantLv {
-		t.Fatalf("预警等级 %v 期望 %d", w["level"], wantLv)
-	}
-	hit := 0
-	for _, raw := range hydF2Arr(t, w, "triggers") {
-		tr := raw.(map[string]any)
-		if tr["text"] == "" {
-			t.Fatal("触发条件缺文字")
-		}
-		if tr["hit"] == true {
-			hit++
+	for _, t29oldtKey := range []string{"f24", "h24", "overLimit", "overWarn", "overGuard"} {
+		if _, t29oldtOK := w[t29oldtKey]; !t29oldtOK || w[t29oldtKey] != nil {
+			t.Fatalf("预计算样例没有可信预警输入，%s 应为 null: %v", t29oldtKey, w)
 		}
 	}
-	if (wantLv > 0 && hit == 0) || (wantLv == 0 && hit > 0) {
-		t.Fatalf("触发与等级不一致 level=%d hit=%d", wantLv, hit)
+	if w["level"] != float64(0) || w["source"] != "missing" || w["isDemo"] != false || len(hydF2Arr(t, w, "triggers")) != 0 {
+		t.Fatalf("缺少实测预警输入时不得生成告警: %v", w)
 	}
 	models := hydF2Arr(t, fc, "models")
 	if len(models) != 3 {
@@ -608,7 +607,8 @@ func TestHydF2API(t *testing.T) {
 	}
 	code, body = hydF2Req(t, r, http.MethodGet, "/api/hydro/flood/forecast", nil)
 	none := hydF2Data(t, code, body)
-	if hydF2Num(t, hydF2Obj(t, none, "h24"), "volume") != 0 || strings.Contains(fmt.Sprint(none), "甲库") {
+	t29oldtNoScopeH24 := hydF2Obj(t, none, "h24")
+	if _, t29oldtVolumeOK := t29oldtNoScopeH24["volume"]; !t29oldtVolumeOK || t29oldtNoScopeH24["volume"] != nil || t29oldtNoScopeH24["source"] != "missing" || none["source"] != "missing" || strings.Contains(fmt.Sprint(none), "甲库") {
 		t.Fatal("空范围不应返回水库")
 	}
 	code, body = hydF2Req(t, r, http.MethodGet, "/api/hydro/flood/rehearsal", nil)

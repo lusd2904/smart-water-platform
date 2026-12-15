@@ -197,7 +197,22 @@ func TestCkNavEnsureRegion(t *testing.T) {
 }
 
 func TestCkOverviewExt_G01_G02_G05_X32(t *testing.T) {
-	_, r, grpTok, _ := ckTestEnv(t)
+	h, r, grpTok, _ := ckTestEnv(t)
+	// 同源按北京时间自然日合并；显式放在昨天中午，避免 now-6h 在凌晨跨日。
+	var t29oldtAlarms []model.Alarm
+	if err := h.DB.Where("status = ?", "open").Order("id").Find(&t29oldtAlarms).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(t29oldtAlarms) != 2 {
+		t.Fatalf("应有两条同源未处理告警，得到 %d", len(t29oldtAlarms))
+	}
+	t29oldtNow := time.Now().In(ckCST)
+	t29oldtAt := time.Date(t29oldtNow.Year(), t29oldtNow.Month(), t29oldtNow.Day()-1, 12, 0, 0, 0, ckCST)
+	for i, alarm := range t29oldtAlarms {
+		if err := h.DB.Model(&alarm).Update("created_at", t29oldtAt.Add(time.Duration(i)*time.Minute)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	code, body := ckDoJSON(t, r, "GET", "/api/cockpit/overview/ext", grpTok)
 	if code != 200 || body["code"].(float64) != 0 {
 		t.Fatalf("unexpected response: %d %v", code, body)
@@ -229,14 +244,27 @@ func TestCkOverviewExt_G01_G02_G05_X32(t *testing.T) {
 	if sla["rawOpenCount"].(float64) != 2 || sla["mergedOpenCount"].(float64) != 1 {
 		t.Fatalf("同源合并计数异常: raw=%v merged=%v", sla["rawOpenCount"], sla["mergedOpenCount"])
 	}
-	if sla["overdueCount"].(float64) < 1 {
-		t.Fatalf("应识别出超时未处理 1 级预警: %v", sla)
+	if sla["overdueCount"].(float64) != 2 {
+		t.Fatalf("两条昨天的 1 级预警都应超时: %v", sla)
 	}
 
 	// X32 工单统计
 	wo := data["workOrders"].(map[string]any)
 	if wo["total"].(float64) != 3 || wo["overdue"].(float64) != 1 || wo["closed"].(float64) != 1 {
 		t.Fatalf("工单统计不符: %v", wo)
+	}
+
+	// 同源跨自然日应保留两条，不能为了合并计数忽略日期。
+	if err := h.DB.Model(&t29oldtAlarms[1]).Update("created_at", t29oldtAt.AddDate(0, 0, -1)).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, body = ckDoJSON(t, r, "GET", "/api/cockpit/overview/ext", grpTok)
+	if code != http.StatusOK || body["code"] != float64(0) {
+		t.Fatalf("跨日告警查询失败: %d %v", code, body)
+	}
+	sla = body["data"].(map[string]any)["alarmSla"].(map[string]any)
+	if sla["rawOpenCount"] != float64(2) || sla["mergedOpenCount"] != float64(2) || sla["overdueCount"] != float64(2) {
+		t.Fatalf("同源跨日告警不可合并且均应超时: %v", sla)
 	}
 }
 
