@@ -90,14 +90,22 @@ function createPulseRing(radius, color) {
 }
 
 function disposeWorld(world) {
+  if (world.disposed) return
   world.disposed = true
   cancelAnimationFrame(world.startFrame)
   world.loader?.cancel()
+  const t293d04Textures = new Set()
+  world.base.traverse(object => {
+    for (const material of [object.material].flat().filter(Boolean)) {
+      for (const value of Object.values(material)) if (value?.isTexture) t293d04Textures.add(value)
+    }
+  })
   world.weather?.dispose?.()
   world.effects.forEach(({ effect }) => { (effect.mesh || effect.group || effect.points)?.removeFromParent(); effect.dispose() })
   const geometries = new Set(), materials = new Set(), textures = new Set()
   world.base.traverse(object => {
     if (object.geometry) geometries.add(object.geometry)
+    if (object.isInstancedMesh) object.dispose()
     for (const material of [object.material].flat().filter(Boolean)) {
       materials.add(material)
       for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
@@ -105,16 +113,16 @@ function disposeWorld(world) {
   })
   geometries.forEach(geometry => geometry.dispose())
   materials.forEach(material => material.dispose())
-  textures.forEach(texture => texture.dispose())
+  for (const texture of new Set([...textures, ...t293d04Textures])) texture.dispose()
   world.base.removeFromParent()
 }
 
-function addBoard(world) {
+function addBoard(world, lowGpu = false) {
   const body = new PartBuilder()
   const material = new THREE.MeshStandardMaterial({ color: 0x465f50, roughness: 0.92, metalness: 0.02 })
   body.box(150, 2.2, 120, 0, -2.2, 0, material)
   body.build(world.base, { cloneMaterials: false })
-  const terrain = new THREE.PlaneGeometry(148, 118, 64, 52), positions = terrain.attributes.position, colors = []
+  const terrain = new THREE.PlaneGeometry(148, 118, lowGpu ? 28 : 64, lowGpu ? 24 : 52), positions = terrain.attributes.position, colors = []
   const lowland = new THREE.Color(0x91aa7c), hill = new THREE.Color(0xb7c58c), wetland = new THREE.Color(0x77977b)
   for (let i = 0; i < positions.count; i++) {
     const x = positions.getX(i), z = positions.getY(i)
@@ -125,17 +133,10 @@ function addBoard(world) {
     colors.push(c.r, c.g, c.b)
   }
   terrain.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); terrain.computeVertexNormals()
-  const ground = new THREE.Mesh(terrain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }))
+  const groundMaterial = lowGpu ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })
+  const ground = new THREE.Mesh(terrain, groundMaterial)
   ground.rotation.x = -Math.PI / 2; ground.position.y = 0; ground.receiveShadow = true; world.base.add(ground)
   addLoop(world.base, [[-75, 0.04, -60], [75, 0.04, -60], [75, 0.04, 60], [-75, 0.04, 60]].map(p => new THREE.Vector3(...p)), 0x627e70, 0.75)
-  const roads = []
-  for (const z of [-48, -34, -20, -5, 12, 29, 46]) roads.push(-66, 0.02, z, 66, 0.02, z)
-  for (const x of [-56, -39, -23, -4, 15, 32, 49, 64]) roads.push(x, 0.02, -52, x, 0.02, 52)
-  for (const [x, z, rx, rz] of [[-6, -4, 38, 27], [38, 6, 23, 18], [-42, 32, 20, 17]]) for (let i = 0; i < 48; i++) {
-    const a = i / 48 * Math.PI * 2, b = (i + 1) / 48 * Math.PI * 2
-    roads.push(x + Math.cos(a) * rx, 0.03, z + Math.sin(a) * rz, x + Math.cos(b) * rx, 0.03, z + Math.sin(b) * rz)
-  }
-  lineSegments(world.base, roads, 0xe8ddbd, 0.76)
 }
 
 // These are schematic water bodies; no map tiles, network assets or measured
@@ -146,6 +147,12 @@ const LAKES = [
   { id: 'jinji', name: '金鸡湖', x: 43, z: 7, width: 19, depth: 23, angle: -0.13 },
 ]
 const CANAL = [[-18, -60], [-14, -38], [-17, -18], [-10, 4], [-14, 24], [-5, 44], [-2, 60]]
+const t293d04Parks = [
+  { x: -42, z: -20, rx: 9, rz: 7, name: 'west' },
+  { x: 8, z: 37, rx: 12, rz: 7, name: 'north' },
+  { x: 62, z: 20, rx: 8, rz: 10, name: 'east' },
+  { x: -42, z: 44, rx: 7, rz: 5, name: 'wetland' },
+]
 const CITY_THEME_EVENT = 'sw:twin3d-theme'
 const CITY_THEMES = {
   day: { background: 0x0b1f38, ambient: 1.55, sun: 1.9 },
@@ -153,9 +160,10 @@ const CITY_THEMES = {
 }
 
 function addWater(world) {
+  const t293d04LowGpu = world.t293d04LowGpu
   const layer = new THREE.Group(); world.base.add(layer)
   LAKES.forEach(lake => {
-    const effect = addEffect(world, WaterEffects.createWaterSurface({ width: lake.width, depth: lake.depth, color: P.clarified, opacity: 0.78, waveAmp: 0.08, segX: 18, segZ: 24 }), 'water', layer)
+    const effect = addEffect(world, WaterEffects.createWaterSurface({ width: lake.width, depth: lake.depth, color: P.clarified, opacity: 0.78, waveAmp: 0.08, segX: t293d04LowGpu ? 8 : 18, segZ: t293d04LowGpu ? 10 : 24 }), 'water', layer)
     effect.mesh.position.set(lake.x, 0.13, lake.z)
     effect.mesh.rotation.y = lake.angle
     // Round the planar patch using a local alpha mask (the wave geometry remains intact).
@@ -180,9 +188,204 @@ function addWater(world) {
   for (let i = 0; i < CANAL.length - 1; i++) {
     const [x0, z0] = CANAL[i], [x1, z1] = CANAL[i + 1]
     const length = Math.hypot(x1 - x0, z1 - z0)
-    const water = addEffect(world, WaterEffects.createWaterSurface({ width: 2.8, depth: length + 0.6, color: P.effluent, opacity: 0.7, waveAmp: 0.035, segX: 4, segZ: 12 }), 'water', layer)
+    const water = addEffect(world, WaterEffects.createWaterSurface({ width: 2.8, depth: length + 0.6, color: P.effluent, opacity: 0.7, waveAmp: 0.035, segX: t293d04LowGpu ? 2 : 4, segZ: t293d04LowGpu ? 6 : 12 }), 'water', layer)
     water.mesh.position.set((x0 + x1) / 2, 0.12, (z0 + z1) / 2)
     water.mesh.rotation.y = Math.atan2(x1 - x0, z1 - z0)
+  }
+  return layer
+}
+
+function t293d04HashUnit(value) {
+  let hash = 2166136261
+  for (const char of String(value ?? '')) { hash ^= char.charCodeAt(0); hash = Math.imul(hash, 16777619) }
+  hash ^= hash >>> 16; hash = Math.imul(hash, 0x7feb352d); hash ^= hash >>> 15
+  return (hash >>> 0) / 4294967296
+}
+
+function t293d04AddRoadMesh(group, segments, color, lowGpu, y = 0.055, t293d04Height = 0.045) {
+  if (!segments.length) return null
+  const material = lowGpu
+    ? new THREE.MeshLambertMaterial({ color })
+    : new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0.02 })
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, segments.length)
+  const dummy = new THREE.Object3D()
+  segments.forEach(([x0, z0, x1, z1, width, level = y], index) => {
+    const dx = x1 - x0, dz = z1 - z0
+    dummy.position.set((x0 + x1) / 2, level, (z0 + z1) / 2)
+    dummy.rotation.set(0, Math.atan2(dx, dz), 0)
+    dummy.scale.set(width, t293d04Height, Math.hypot(dx, dz))
+    dummy.updateMatrix(); mesh.setMatrixAt(index, dummy.matrix)
+  })
+  mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = !lowGpu; mesh.receiveShadow = !lowGpu
+  group.add(mesh)
+  return mesh
+}
+
+function t293d04AppendPathSegments(target, path, width, y) {
+  for (let index = 0; index < path.length - 1; index++) {
+    const a = path[index], b = path[index + 1]
+    target.push([a[0], a[1], b[0], b[1], width, y])
+  }
+}
+
+function t293d04FactoryRoofGeometry() {
+  const geometry = new THREE.BufferGeometry()
+  const a = [-0.5, 0, -0.5], b = [0, 0.38, -0.5], c = [0, 0.38, 0.5], d = [-0.5, 0, 0.5]
+  const e = [0.5, 0, -0.5], f = [0.5, 0, 0.5]
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    ...a, ...b, ...c, ...a, ...c, ...d, ...b, ...e, ...f, ...b, ...f, ...c,
+    ...a, ...d, ...f, ...a, ...f, ...e, ...a, ...e, ...b, ...d, ...c, ...f,
+  ], 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+function t293d04AddCityInfrastructure(world, lowGpu) {
+  const layer = new THREE.Group(); layer.name = 't293d04-city-infrastructure'; world.shells.add(layer)
+  const primary = [], secondary = [], elevated = [], bridgeDecks = [], piers = [], laneMarks = [], riverbanks = [], riverWalks = []
+  for (const z of [-34, -5, 29]) { primary.push([-70, z, 70, z, 3.5], [-70, z + 0.48, 70, z + 0.48, 0.12]) }
+  for (const x of [-39, -4, 32]) primary.push([x, -56, x, 56, 3.1])
+  for (const z of [-48, -20, 12, 46]) secondary.push([-68, z, 68, z, 1.8])
+  for (const x of [-56, -23, 15, 49, 64]) secondary.push([x, -54, x, 54, 1.65])
+  for (const z of [-34, -5, 29]) laneMarks.push([-68, z + 0.72, 68, z + 0.72], [-68, z - 0.72, 68, z - 0.72])
+  const ring = [[-48, -28], [-37, -38], [36, -38], [49, -25], [49, 25], [36, 38], [-38, 38], [-50, 25], [-48, -28]]
+  t293d04AppendPathSegments(elevated, ring, 3.4, 1.18)
+  const bridgeCenters = [-34, -5, 29].map(z => {
+    const index = CANAL.findIndex((point, i) => i < CANAL.length - 1 && point[1] <= z && CANAL[i + 1][1] >= z)
+    const a = CANAL[index], b = CANAL[index + 1]
+    return [a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]), z]
+  })
+  bridgeCenters.forEach(([x, z]) => {
+    bridgeDecks.push([x - 5.2, z, x + 5.2, z, 3.5, 0.55])
+    piers.push([x - 3.2, z, 0.5], [x + 3.2, z, 0.5])
+  })
+  const highwaySupports = [[-37, -38], [0, -38], [36, -38], [49, 0], [36, 38], [0, 38], [-38, 38], [-50, 0]]
+  highwaySupports.forEach(([x, z]) => piers.push([x, z, 1.16]))
+  for (let index = 0; index < CANAL.length - 1; index++) {
+    const [x0, z0] = CANAL[index], [x1, z1] = CANAL[index + 1]
+    const dx = x1 - x0, dz = z1 - z0, length = Math.hypot(dx, dz) || 1
+    const nx = -dz / length, nz = dx / length
+    for (const side of [-1, 1]) {
+      riverbanks.push([x0 + nx * side * 1.48, z0 + nz * side * 1.48, x1 + nx * side * 1.48, z1 + nz * side * 1.48, 0.28, 0.19])
+      if (index % (lowGpu ? 3 : 2) === 0) riverWalks.push([x0 + nx * side * 1.8, z0 + nz * side * 1.8, Math.atan2(-dz, dx)])
+    }
+  }
+  t293d04AddRoadMesh(layer, secondary, 0x746e5f, lowGpu, 0.036)
+  t293d04AddRoadMesh(layer, primary, 0x625f56, lowGpu, 0.061)
+  t293d04AddRoadMesh(layer, elevated, 0x505760, lowGpu, 1.18)
+  t293d04AddRoadMesh(layer, bridgeDecks, 0x77766d, lowGpu, 0.55, 0.16)
+  t293d04AddRoadMesh(layer, riverbanks, 0x93a18c, lowGpu, 0.19, 0.18)
+  const pierMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x99978d }) : new THREE.MeshStandardMaterial({ color: 0x99978d, roughness: 0.86 })
+  const pierMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.48, 1, 0.58), pierMat, piers.length)
+  const dummy = new THREE.Object3D()
+  piers.forEach(([x, z, height], index) => { dummy.position.set(x, height / 2, z); dummy.scale.set(1, height, 1); dummy.updateMatrix(); pierMesh.setMatrixAt(index, dummy.matrix) })
+  pierMesh.instanceMatrix.needsUpdate = true; layer.add(pierMesh)
+  const marking = []
+  laneMarks.forEach(([x0, z0, x1, z1]) => {
+    const dx = x1 - x0, dz = z1 - z0, count = Math.floor(Math.hypot(dx, dz) / 4)
+    for (let index = 0; index < count; index++) {
+      if (index % 2) continue
+      const a = index / count, b = Math.min(1, a + 0.045)
+      marking.push(x0 + dx * a, 0.09, z0 + dz * a, x0 + dx * b, 0.09, z0 + dz * b)
+    }
+  })
+  lineSegments(layer, marking, 0xe4d49f, 0.7)
+
+  const parkMaterial = lowGpu
+    ? new THREE.MeshLambertMaterial({ color: 0x668b58, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: 0x668b58, roughness: 1, side: THREE.DoubleSide })
+  const wetlandMaterial = lowGpu
+    ? new THREE.MeshLambertMaterial({ color: 0x729778, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: 0x729778, roughness: 1, side: THREE.DoubleSide })
+  t293d04Parks.forEach((park, parkIndex) => {
+    const shape = new THREE.Shape()
+    const steps = 18
+    for (let index = 0; index < steps; index++) {
+      const angle = index / steps * Math.PI * 2
+      const wave = 0.92 + t293d04HashUnit(park.name + ':' + index) * 0.11
+      const x = Math.cos(angle) * park.rx * wave, z = Math.sin(angle) * park.rz * wave
+      if (index === 0) shape.moveTo(x, z); else shape.lineTo(x, z)
+    }
+    shape.closePath()
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape, lowGpu ? 5 : 8), parkIndex === 3 ? wetlandMaterial : parkMaterial)
+    mesh.rotation.x = -Math.PI / 2; mesh.position.set(park.x, 0.026, park.z); mesh.receiveShadow = !lowGpu; layer.add(mesh)
+    const edge = []
+    for (let index = 0; index <= steps; index++) {
+      const angle = index % steps / steps * Math.PI * 2, wave = 0.93
+      edge.push(new THREE.Vector3(park.x + Math.cos(angle) * park.rx * wave, 0.042, park.z + Math.sin(angle) * park.rz * wave))
+    }
+    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(edge), new THREE.LineBasicMaterial({ color: parkIndex === 3 ? 0x8eae88 : 0x9bb879, transparent: true, opacity: 0.72, depthWrite: false }))
+    layer.add(border)
+  })
+
+  const candidates = [], random = randomSource(0x3d040429)
+  const roadClear = (x, z) => t293d04NearRoad(x, z, 0.5)
+  t293d04Parks.forEach(park => {
+    const step = lowGpu ? 4.1 : 3.1
+    for (let z = -park.rz + 1; z <= park.rz - 1; z += step) for (let x = -park.rx + 1; x <= park.rx - 1; x += step) {
+      const px = park.x + x + (random() - 0.5) * 1.25, pz = park.z + z + (random() - 0.5) * 1.25
+      if ((x / park.rx) ** 2 + (z / park.rz) ** 2 > 0.72 || insideWater(px, pz, 1.2) || roadClear(px, pz)) continue
+      candidates.push({ x: px, z: pz, broadleaf: random() > 0.58, scale: 0.78 + random() * 0.42 })
+    }
+  })
+  const treeCount = Math.min(candidates.length, lowGpu ? 12 : 24), chosen = candidates.slice(0, treeCount)
+  if (chosen.length) {
+    const seg = lowGpu ? 4 : 6, dummy = new THREE.Object3D()
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.16, 1.45, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x735640 }) : new THREE.MeshStandardMaterial({ color: 0x735640, roughness: 0.95 }), chosen.length)
+    const t293d04Conifers = chosen.filter(tree => !tree.broadleaf)
+    const tiers = [
+      new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1.5, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x426b45 }) : new THREE.MeshStandardMaterial({ color: 0x426b45, roughness: 1 }), t293d04Conifers.length),
+      new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1.34, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x547c4b }) : new THREE.MeshStandardMaterial({ color: 0x547c4b, roughness: 1 }), t293d04Conifers.length),
+    ]
+    const broadTrees = chosen.filter(tree => tree.broadleaf)
+    const broad = new THREE.InstancedMesh(new THREE.SphereGeometry(1, seg, lowGpu ? 3 : 4), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x5d824e }) : new THREE.MeshStandardMaterial({ color: 0x5d824e, roughness: 1 }), broadTrees.length)
+    chosen.forEach((tree, index) => {
+      dummy.position.set(tree.x, 0.72 * tree.scale, tree.z); dummy.scale.setScalar(tree.scale); dummy.updateMatrix(); trunk.setMatrixAt(index, dummy.matrix)
+    })
+    t293d04Conifers.forEach((tree, index) => {
+      dummy.position.set(tree.x, 1.55 * tree.scale, tree.z); dummy.scale.set(0.94 * tree.scale, tree.scale, 0.94 * tree.scale); dummy.updateMatrix(); tiers[0].setMatrixAt(index, dummy.matrix)
+      dummy.position.set(tree.x, 2.12 * tree.scale, tree.z); dummy.scale.set(0.69 * tree.scale, 0.78 * tree.scale, 0.69 * tree.scale); dummy.updateMatrix(); tiers[1].setMatrixAt(index, dummy.matrix)
+    })
+    broadTrees.forEach((tree, index) => {
+      dummy.position.set(tree.x, 1.85 * tree.scale, tree.z); dummy.scale.set(0.94 * tree.scale, 0.85 * tree.scale, 0.92 * tree.scale); dummy.updateMatrix(); broad.setMatrixAt(index, dummy.matrix)
+    })
+    for (const mesh of [trunk, ...tiers, broad]) { mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = !lowGpu; mesh.receiveShadow = !lowGpu; layer.add(mesh) }
+  }
+
+  const boardwalks = riverWalks, t293d04LakeBanks = []
+  LAKES.forEach(lake => {
+    const points = []
+    const t293d04Steps = lowGpu ? 16 : 32
+    for (let index = 0; index < t293d04Steps; index++) {
+      const angle = index / t293d04Steps * Math.PI * 2
+      const x = Math.cos(angle) * lake.width * 0.49, z = Math.sin(angle) * lake.depth * 0.49
+      points.push(new THREE.Vector3(lake.x + x * Math.cos(lake.angle) + z * Math.sin(lake.angle), 0.08, lake.z - x * Math.sin(lake.angle) + z * Math.cos(lake.angle)))
+      if (index % (lowGpu ? 8 : 7) === 2) {
+        const next = points.at(-1), angleY = Math.atan2(Math.cos(angle) * lake.width, -Math.sin(angle) * lake.depth) + lake.angle
+        boardwalks.push([next.x, next.z, angleY])
+      }
+    }
+    points.forEach((point, index) => {
+      const t293d04Next = points[(index + 1) % points.length]
+      t293d04LakeBanks.push([point.x, point.z, t293d04Next.x, t293d04Next.z, 0.32, 0.19])
+    })
+    const shoreline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0x9caa89, transparent: true, opacity: 0.68, depthWrite: false }))
+    layer.add(shoreline)
+  })
+  const t293d04ShoreMesh = t293d04AddRoadMesh(layer, t293d04LakeBanks, 0x9caa89, lowGpu, 0.19, 0.18)
+  t293d04ShoreMesh.name = 't293d04-lake-revetments'
+  if (boardwalks.length) {
+    const deck = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x8b8066 }) : new THREE.MeshStandardMaterial({ color: 0x8b8066, roughness: 0.84 }), boardwalks.length)
+    const boardwalkDummy = new THREE.Object3D()
+    boardwalks.forEach(([x, z, angle], index) => { boardwalkDummy.position.set(x, 0.32, z); boardwalkDummy.rotation.y = angle; boardwalkDummy.scale.set(2.4, 0.12, 0.75); boardwalkDummy.updateMatrix(); deck.setMatrixAt(index, boardwalkDummy.matrix) })
+    deck.name = 't293d04-waterfront-boardwalks'
+    deck.instanceMatrix.needsUpdate = true; layer.add(deck)
+    const t293d04Rails = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.06, 0.055), pierMat, boardwalks.length)
+    boardwalks.forEach(([x, z, angle], index) => {
+      boardwalkDummy.position.set(x + Math.sin(angle) * 0.3, 0.88, z + Math.cos(angle) * 0.3)
+      boardwalkDummy.rotation.set(0, angle, 0); boardwalkDummy.scale.setScalar(1); boardwalkDummy.updateMatrix(); t293d04Rails.setMatrixAt(index, boardwalkDummy.matrix)
+    })
+    t293d04Rails.name = 't293d04-boardwalk-rails'; layer.add(t293d04Rails)
   }
   return layer
 }
@@ -202,32 +405,116 @@ function insideWater(x, z, padding = 0) {
   return false
 }
 
-function addBuildings(world, plantPositions) {
-  const random = world.buildingRandom ||= randomSource(260018), layer = new THREE.Group(); world.shells.add(layer)
-  const instances = [], occupied = world.buildingOccupied ||= []
-  for (let attempt = 0; occupied.length < 360 && attempt < 5000; attempt++) {
-    const x = -68 + random() * 136, z = -53 + random() * 106
-    if (insideWater(x, z, 2.1) || plantPositions.some(p => Math.hypot(x - p.x, z - p.z) < 7) || Math.abs(z + 12) < 2 || Math.abs(x - 23) < 2) continue
-    if (occupied.some(p => Math.abs(x - p.x) < 2.5 && Math.abs(z - p.z) < 2.5)) continue
-    const core = Math.abs(x) < 30 && Math.abs(z) < 23, h = core ? 4 + random() * 11 : 1.8 + random() * 5
-    occupied.push({ x, z }); instances.push({ x, z, h, w: 1.1 + random() * 1.2, core })
-  }
-  const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xd5d9cb, roughness: 0.88, transparent: true, opacity: 0.84 }), instances.length)
-  const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.72, 1, 0.72), new THREE.MeshStandardMaterial({ color: 0xaab5a5, roughness: 0.9, transparent: true, opacity: 0.88 }), instances.length)
-  const dummy = new THREE.Object3D()
-  instances.forEach((item, i) => {
-    dummy.position.set(item.x, item.h / 2 + 0.04, item.z); dummy.scale.set(item.w, item.h, item.w); dummy.updateMatrix(); bodies.setMatrixAt(i, dummy.matrix)
-    dummy.position.y = item.h + 0.08; dummy.scale.set(item.w * 0.74, Math.min(1.2, item.h * 0.16), item.w * 0.74); dummy.updateMatrix(); roofs.setMatrixAt(i, dummy.matrix)
-    bodies.setColorAt(i, new THREE.Color(item.core ? 0xbac7c1 : 0xe1dfc9)); roofs.setColorAt(i, new THREE.Color(item.core ? 0x829e9c : 0xb2baa8))
+function t293d04NearRoad(x, z, t293d04Padding = 0) {
+  if ([-34, -5, 29].some(value => Math.abs(z - value) < 1.8 + t293d04Padding)
+    || [-39, -4, 32].some(value => Math.abs(x - value) < 1.6 + t293d04Padding)
+    || [-48, -20, 12, 46].some(value => Math.abs(z - value) < 0.9 + t293d04Padding)
+    || [-56, -23, 15, 49, 64].some(value => Math.abs(x - value) < 0.9 + t293d04Padding)) return true
+  const t293d04Ring = [[-48, -28], [-37, -38], [36, -38], [49, -25], [49, 25], [36, 38], [-38, 38], [-50, 25], [-48, -28]]
+  return t293d04Ring.slice(0, -1).some(([ax, az], index) => {
+    const [bx, bz] = t293d04Ring[index + 1]
+    const t = clamp(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2), 0, 1)
+    return Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < 1.8 + t293d04Padding
   })
-  bodies.instanceMatrix.needsUpdate = true; roofs.instanceMatrix.needsUpdate = true
-  bodies.userData.shell = true; roofs.userData.shell = true; layer.add(bodies, roofs)
+}
+
+function addBuildings(world, plantPositions, lowGpu) {
+  const random = world.buildingRandom ||= randomSource(260018), layer = new THREE.Group(); layer.name = 't293d04-city-buildings'; world.shells.add(layer)
+  const instances = [], occupied = world.buildingOccupied ||= [], targetCount = lowGpu ? 216 : 360
+  const insidePark = (x, z) => t293d04Parks.some(park => ((x - park.x) / (park.rx + 2.2)) ** 2 + ((z - park.z) / (park.rz + 2.2)) ** 2 < 1)
+  for (let attempt = 0; occupied.length < targetCount && attempt < 12000; attempt++) {
+    const x = -68 + random() * 136, z = -53 + random() * 106
+    if (insideWater(x, z, 2.1) || insidePark(x, z) || plantPositions.some(p => Math.hypot(x - p.x, z - p.z) < 7) || t293d04NearRoad(x, z, 1.8)) continue
+    if (occupied.some(p => Math.abs(x - p.x) < 2.5 && Math.abs(z - p.z) < 2.5)) continue
+    const core = Math.abs(x) < 30 && Math.abs(z) < 23
+    const sample = random(), type = core ? (sample < 0.58 ? 'tower' : 'slab') : (sample < 0.2 ? 'factory' : sample < 0.62 ? 'slab' : 'tower')
+    const h = type === 'tower' ? (core ? 7 + random() * 10 : 4 + random() * 4.5) : type === 'factory' ? 2.2 + random() * 1.8 : 3.2 + random() * (core ? 4.2 : 2.3)
+    occupied.push({ x, z }); instances.push({ x, z, h, w: type === 'factory' ? 2.6 + random() * 2.2 : 1.15 + random() * (type === 'slab' ? 1.45 : 0.9), d: type === 'factory' ? 2.1 + random() * 1.8 : 0.8 + random() * 0.55, core, type, tint: random() })
+  }
+  const far = new THREE.Group(), mid = new THREE.Group(), near = new THREE.Group()
+  far.name = 't293d04-building-lod-far'; mid.name = 't293d04-building-lod-mid'; near.name = 't293d04-building-lod-near'
+  layer.add(far, mid, near)
+  const bodyMaterial = lowGpu
+    ? new THREE.MeshLambertMaterial({ color: 0xd5d9cb, transparent: true, opacity: 0.88 })
+    : new THREE.MeshStandardMaterial({ color: 0xd5d9cb, roughness: 0.88, transparent: true, opacity: 0.84 })
+  const dummy = new THREE.Object3D()
+  const bodyMeshes = ['tower', 'slab', 'factory'].map(type => {
+    const items = instances.filter(item => item.type === type)
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bodyMaterial, items.length)
+    mesh.name = 't293d04-building-' + type + '-body'; mesh.userData.shell = true
+    items.forEach((item, index) => {
+      const shaftHeight = type === 'tower' ? item.h * 0.78 : item.h
+      dummy.position.set(item.x, shaftHeight / 2 + 0.04, item.z); dummy.scale.set(item.w, shaftHeight, item.d); dummy.updateMatrix(); mesh.setMatrixAt(index, dummy.matrix)
+      mesh.setColorAt(index, new THREE.Color().setHSL(0.23 + item.tint * 0.04, 0.11 + item.tint * 0.04, item.type === 'factory' ? 0.69 : item.core ? 0.74 : 0.82))
+    })
+    mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; far.add(mesh)
+    return items
+  })
+  const detailMaterial = lowGpu
+    ? new THREE.MeshLambertMaterial({ color: 0xaab5a5, transparent: true, opacity: 0.9 })
+    : new THREE.MeshStandardMaterial({ color: 0xaab5a5, roughness: 0.9, transparent: true, opacity: 0.88 })
+  const podiumItems = instances.filter(item => item.type !== 'factory')
+  const podiums = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), detailMaterial, podiumItems.length)
+  podiumItems.forEach((item, index) => {
+    const t293d04PodiumHeight = Math.min(1.3, item.h * 0.22)
+    dummy.position.set(item.x, t293d04PodiumHeight / 2 + 0.04, item.z); dummy.scale.set(item.w * 1.28, t293d04PodiumHeight, item.d * 1.24); dummy.updateMatrix(); podiums.setMatrixAt(index, dummy.matrix)
+  })
+  podiums.instanceMatrix.needsUpdate = true; podiums.userData.shell = true; mid.add(podiums)
+  const towerItems = bodyMeshes[0], slabItems = bodyMeshes[1], factoryItems = bodyMeshes[2]
+  const towerSetbacks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bodyMaterial, towerItems.length)
+  towerItems.forEach((item, index) => {
+    dummy.position.set(item.x, item.h * 0.89, item.z); dummy.scale.set(item.w * 0.74, item.h * 0.22, item.d * 0.74); dummy.updateMatrix(); towerSetbacks.setMatrixAt(index, dummy.matrix)
+    towerSetbacks.setColorAt(index, new THREE.Color().setHSL(0.23 + item.tint * 0.04, 0.11 + item.tint * 0.04, item.core ? 0.74 : 0.82))
+  })
+  towerSetbacks.instanceMatrix.needsUpdate = true; if (towerSetbacks.instanceColor) towerSetbacks.instanceColor.needsUpdate = true; towerSetbacks.userData.shell = true; far.add(towerSetbacks)
+  const caps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), detailMaterial, towerItems.length)
+  towerItems.forEach((item, index) => { dummy.position.set(item.x, item.h + 0.045, item.z); dummy.scale.set(item.w * 0.78, 0.09, item.d * 0.78); dummy.updateMatrix(); caps.setMatrixAt(index, dummy.matrix) })
+  caps.instanceMatrix.needsUpdate = true; caps.userData.shell = true; mid.add(caps)
+  const slabCaps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), detailMaterial, slabItems.length)
+  slabItems.forEach((item, index) => { dummy.position.set(item.x, item.h + 0.1, item.z); dummy.scale.set(item.w * 0.9, 0.18, item.d * 1.08); dummy.updateMatrix(); slabCaps.setMatrixAt(index, dummy.matrix) })
+  slabCaps.instanceMatrix.needsUpdate = true; slabCaps.userData.shell = true; mid.add(slabCaps)
+  const roofMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x737b78 }) : new THREE.MeshStandardMaterial({ color: 0x737b78, roughness: 0.8, metalness: 0.06 })
+  const factoryRoofs = new THREE.InstancedMesh(t293d04FactoryRoofGeometry(), roofMat, factoryItems.length)
+  factoryRoofs.material.side = THREE.DoubleSide
+  factoryItems.forEach((item, index) => { dummy.position.set(item.x, item.h + 0.04, item.z); dummy.scale.set(item.w * 1.03, 1, item.d * 1.04); dummy.updateMatrix(); factoryRoofs.setMatrixAt(index, dummy.matrix) })
+  factoryRoofs.instanceMatrix.needsUpdate = true; factoryRoofs.userData.shell = true; mid.add(factoryRoofs)
+  const windows = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.18, 0.025), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x78929a }) : new THREE.MeshStandardMaterial({ color: 0x78929a, roughness: 0.36, metalness: 0.12 }), lowGpu ? 0 : Math.min(144, towerItems.length * 2))
+  if (!lowGpu) {
+    const selected = towerItems.filter((item, index) => index % 3 === 0).slice(0, Math.floor(windows.count / 2))
+    selected.forEach((item, index) => {
+      const floor = 1 + index % Math.max(1, Math.floor(item.h / 3)), y = Math.min(item.h - 0.4, floor * 2.25)
+      dummy.position.set(item.x, y, item.z + item.d / 2 + 0.02); dummy.rotation.y = 0; dummy.scale.setScalar(1); dummy.updateMatrix(); windows.setMatrixAt(index * 2, dummy.matrix)
+      dummy.position.set(item.x + item.w / 2 + 0.02, y, item.z); dummy.rotation.y = Math.PI / 2; dummy.updateMatrix(); windows.setMatrixAt(index * 2 + 1, dummy.matrix)
+    })
+    windows.count = selected.length * 2
+  }
+  windows.instanceMatrix.needsUpdate = true; windows.userData.shell = true; near.add(windows)
+  const units = new THREE.InstancedMesh(new THREE.BoxGeometry(0.52, 0.24, 0.38), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x69777b }) : new THREE.MeshStandardMaterial({ color: 0x69777b, roughness: 0.7 }), lowGpu ? 0 : Math.min(72, Math.floor(towerItems.length / 2)))
+  if (!lowGpu) {
+    const selected = towerItems.filter((item, index) => index % 2 === 0).slice(0, units.count)
+    selected.forEach((item, index) => { dummy.position.set(item.x, item.h + 0.18, item.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(item.w, 1, item.d); dummy.updateMatrix(); units.setMatrixAt(index, dummy.matrix) })
+    units.count = selected.length
+  }
+  units.instanceMatrix.needsUpdate = true; units.userData.shell = true; near.add(units)
+  mid.visible = false; near.visible = false
+  world.t293d04BuildingLod = { update(camera, target) {
+    const distance = camera.position.distanceTo(target)
+    const showNear = !lowGpu && distance < 72
+    mid.visible = distance < (lowGpu ? 100 : 148)
+    near.visible = showNear
+  } }
+  for (const mesh of [...far.children, ...mid.children, ...near.children]) { mesh.castShadow = !lowGpu; mesh.receiveShadow = !lowGpu }
   world.buildingCount = instances.length; world.shells.userData.buildingCount = instances.length
   return layer
 }
 
 function addPlant(world, plant, point, choosePlant, eventCount) {
   const group = new THREE.Group(), builder = new PartBuilder()
+  const t293d04Segments = world.t293d04LowGpu ? 6 : 12
+  const t293d04Detail = (world.t293d04PlantDetailCount || 0) < (world.t293d04LowGpu ? 4 : 8)
+  world.t293d04PlantDetailCount = (world.t293d04PlantDetailCount || 0) + 1
+  const t293d04Cylinder = builder.cyl.bind(builder)
+  builder.cyl = (r, h, x, y, z, mat, seg = 20, ...t293d04Rest) => t293d04Cylinder(r, h, x, y, z, mat, Math.min(seg, t293d04Segments), ...t293d04Rest)
   const scale = clamp(0.8 + Math.sqrt(Math.max(0, number(plant.capacity))) * 0.095, 0.82, 1.55)
   group.position.copy(point); group.position.y = 0.22; group.scale.setScalar(scale)
   group.userData.__pickMeta = { kind: 'plant', id: plant.id, plant }
@@ -239,9 +526,22 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
     for (const z of [-1.75, 1.5]) { builder.cyl(1.18, 0.38, -2.35, 0.52, z, M.concreteLight, 28); builder.cyl(1.04, 0.045, -2.35, 0.74, z, M.waterClear, 28); builder.cyl(0.12, 0.5, -2.35, 0.98, z, M.steel, 12); builder.box(2.2, 0.08, 0.12, -2.35, 1.13, z, M.railing) }
     builder.box(2.5, 1.55, 2.45, 0.55, 0.3, -1.55, M.wallPanel); builder.box(2.8, 0.16, 2.75, 0.55, 2.0, -1.55, M.roofLight || M.roof)
     for (const x of [-0.25, 0.45, 1.15]) builder.box(0.45, 0.82, 2.2, x, 0.38, 1.42, M.waterMixed)
+    if (t293d04Detail) {
+      for (const x of [-1.15, -0.25, 0.65, 1.55]) {
+        builder.box(0.58, 0.1, 0.94, x, 0.92, -1.55, M.concreteLight)
+        builder.box(0.42, 0.66, 0.72, x, 1.25, -1.55, M.waterMixed)
+      }
+      builder.cyl(0.055, 1.25, 2.05, 0.72, 1.3, M.steel, 8)
+      builder.cyl(0.26, 0.16, 2.05, 0.92, 1.3, M.heat || M.roofLight, 10)
+      builder.cyl(0.055, 0.55, 2.95, 0.6, -0.5, M.steel, 8)
+      for (const t293d04Z of [-0.1, 1.0]) {
+        builder.cyl(0.32, 1.25, 2.7, 0.93, t293d04Z, M.pipeBlue, 10)
+        builder.cyl(0.35, 0.1, 2.7, 1.6, t293d04Z, M.roofLight, 10)
+      }
+    }
     const badge = new THREE.Group(); badge.position.set(3.45, 1.8, 1.7)
-    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), new THREE.MeshStandardMaterial({ color: 0x168bd1, emissive: 0x0878bd, emissiveIntensity: 0.25 })); drop.scale.set(0.7, 1.05, 0.32); badge.add(drop)
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.42, 12), drop.material); tip.position.y = 0.32; badge.add(tip); group.add(badge)
+    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.32, t293d04Segments, world.t293d04LowGpu ? 4 : 8), new THREE.MeshStandardMaterial({ color: 0x168bd1, emissive: 0x0878bd, emissiveIntensity: 0.25 })); drop.scale.set(0.7, 1.05, 0.32); badge.add(drop)
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.42, t293d04Segments), drop.material); tip.position.y = 0.32; badge.add(tip); group.add(badge)
   } else if (kind === 'pump') {
     // Pump and storage hub: open steel portal frame and a marked wet well.
     builder.box(4.4, 0.18, 3.5, -0.25, 0.35, -0.55, M.concrete)
@@ -249,13 +549,27 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
     builder.boxC(4.5, 0.12, 3.6, -0.15, 2.65, -0.55, M.roof, 0, 0, 0)
     builder.cyl(0.85, 0.28, 2.8, 0.52, 1.75, M.concreteLight, 20); builder.cyl(0.68, 0.04, 2.8, 0.68, 1.75, M.waterMixed, 20)
     builder.box(0.55, 0.12, 0.55, 2.8, 0.86, 1.75, M.heat || M.roof)
-    for (const x of [-1.35, -0.25, 0.85]) { builder.cyl(0.35, 0.45, x, 0.64, -0.55, M.steel, 16); builder.cyl(0.12, 0.62, x, 1.18, -0.55, M.glassTint, 12) }
+    for (const x of [-1.35, -0.25, 0.85]) {
+      builder.cyl(0.35, 0.45, x, 0.64, -0.55, M.steel, 12); builder.cyl(0.12, 0.62, x, 1.18, -0.55, M.glassTint, 10)
+      if (t293d04Detail) { builder.cyl(0.22, 0.18, x, 0.96, -0.55, M.concreteLight, 10)
+      builder.cyl(0.045, 0.65, x + 0.44, 0.96, -0.55, M.waterClear, 8) }
+    }
+    if (t293d04Detail) {
+      builder.box(3.8, 0.12, 0.16, -0.25, 1.62, -0.55, M.steel)
+      for (const x of [-1.7, 0.2, 1.45]) { builder.cyl(0.09, 0.18, x, 1.7, -0.55, M.heat || M.railing, 8); builder.cyl(0.045, 0.42, x, 1.98, -0.55, M.steel, 8) }
+    }
   } else if (kind === 'reservoir') {
     // Flood-control node: curved embankment represented by segmented sloped blocks and visible gate bays.
     for (let i = 0; i < 7; i++) { const x = -3 + i; const z = -1.9 + Math.abs(i - 3) * 0.13; builder.boxC(0.9, 1.7, 0.72, x, 1.05, z, M.concreteLight, 0, 0, (i - 3) * 0.035); builder.box(0.58, 1.05, 0.12, x, 0.32, z + 0.42, M.steel) }
+    if (t293d04Detail) builder.boxC(1.2, 1.5, 1.1, -3.7, 1.05, -2.0, M.concrete, 0, 0, -0.12)
+    if (t293d04Detail) builder.boxC(1.2, 1.5, 1.1, 3.7, 1.05, -2.0, M.concrete, 0, 0, 0.12)
     builder.box(7, 0.18, 0.6, 0, 2.02, -2.1, M.concrete); builder.box(7.4, 0.14, 1.0, 0, 0.25, -2.75, M.concrete)
     builder.box(2.3, 0.08, 1.5, 0, 0.37, 1.35, M.waterClear)
-    for (const x of [-2.4, 0, 2.4]) { builder.cyl(0.08, 0.9, x, 2.35, -2.05, M.heat || M.railing, 8); builder.box(0.65, 0.08, 0.08, x, 2.75, -2.05, M.heat || M.railing) }
+    for (const x of [-2.4, 0, 2.4]) {
+      if (t293d04Detail) builder.box(0.12, 0.92, 0.58, x, 0.3, -1.62, M.steel)
+      if (t293d04Detail) builder.cyl(0.16, 0.22, x, 2.22, -2.02, M.roofLight || M.railing, 8)
+      builder.cyl(0.08, 0.9, x, 2.35, -2.05, M.heat || M.railing, 8); builder.box(0.65, 0.08, 0.08, x, 2.75, -2.05, M.heat || M.railing)
+    }
   } else {
     // Wastewater hub: open multi-lane biological basins, two final clarifiers and dosing tanks.
     builder.box(3.05, 0.12, 3.25, 0.35, 0.34, -0.75, M.concrete)
@@ -265,6 +579,15 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
     for (const z of [-1.65, 1.55]) { builder.cyl(1.08, 0.42, -2.45, 0.58, z, M.concreteLight, 28); builder.cyl(0.94, 0.04, -2.45, 0.82, z, M.waterClear, 28); builder.cyl(0.1, 0.55, -2.45, 1.1, z, M.steel, 12); builder.box(2.0, 0.07, 0.12, -2.45, 1.22, z, M.railing) }
     builder.box(2.0, 1.35, 2.1, 2.5, 0.3, -0.9, M.wallPanel); builder.box(2.2, 0.14, 2.3, 2.5, 1.74, -0.9, M.roof)
     for (const z of [-2.1, -0.9, 0.3]) { builder.cyl(0.4, 1.18, 3.2, 0.96, z, M.glassTint, 16); builder.cyl(0.42, 0.09, 3.2, 1.6, z, M.roofLight || M.roof, 16) }
+    if (t293d04Detail) {
+      for (const z of [-1.65, 1.55]) {
+        builder.boxC(1.78, 0.06, 0.1, -2.45, 1.08, z, M.steel)
+        builder.boxC(0.1, 0.07, 2.0, -2.45, 1.08, z, M.steel)
+      }
+      builder.cyl(0.24, 1.35, 3.2, 2.02, 1.35, M.glassTint, 10)
+      builder.cyl(0.34, 0.16, 3.2, 2.78, 1.35, M.steel, 10)
+      builder.box(0.82, 0.08, 0.82, 3.2, 0.08, 1.35, M.concrete)
+    }
   }
   builder.build(group, { shadow: false })
   const measured = plant.loadPct ?? plant.loadRatePct ?? plant.loadRate ?? plant.load
@@ -324,7 +647,7 @@ function addZone(world, zone, point, target, targetPoint) {
   const outline = addLoop(stage, points, color, 0.65)
   const warningRing = new THREE.Mesh(new THREE.RingGeometry(radius * 0.88, radius, 48), new THREE.MeshBasicMaterial({ color: 0xf04b43, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }))
   warningRing.rotation.x = -Math.PI / 2; warningRing.position.set(point.x, 0.18, point.z); stage.add(warningRing)
-  world.riskRings.push({ ring: warningRing, radius, phase: Math.random() * Math.PI * 2 })
+  world.riskRings.push({ ring: warningRing, radius, phase: t293d04HashUnit(zone.id ?? zone.name ?? `${point.x},${point.z}`) * Math.PI * 2 })
   const labelAnchor = point.clone().add(new THREE.Vector3(0, height + 1.1, 0))
   world.zonesRisk.push({ mesh, outline, color, labelAnchor, baseHeight: height })
   if (target && targetPoint) {
@@ -398,7 +721,7 @@ function replayMarkers(replay, frame) {
 }
 
 function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError) {
-  const world = { base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], selectableLabels: [], plantRings: [], plantLoads: [], zonesRisk: [], riskRings: [], pendingFlows: [], topEvents: [], stormWarnings: false, selectedLabel: null, frame: null }
+  const world = { t293d04LowGpu: engine.lowGpu, base: new THREE.Group(), shells: new THREE.Group(), plants: new THREE.Group(), zones: new THREE.Group(), flows: new THREE.Group(), events: new THREE.Group(), replay: new THREE.Group(), effects: [], labels: [], selectableLabels: [], plantRings: [], plantLoads: [], zonesRisk: [], riskRings: [], pendingFlows: [], topEvents: [], stormWarnings: false, selectedLabel: null, frame: null }
   world.base.name = 'city-water-sandtable'
   world.base.add(world.shells, world.plants, world.zones, world.flows, world.events, world.replay)
   engine.root.add(world.base)
@@ -406,7 +729,7 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
   const project = createCityProjector([...plants, ...zones, ...data.events.filter(validPoint)])
   world.project = project
   const positions = plants.map(project)
-  addBoard(world)
+  addBoard(world, engine.lowGpu)
   const eventCounts = new Map()
   data.events.forEach(event => { if (event.plantName) eventCounts.set(event.plantName, (eventCounts.get(event.plantName) || 0) + 1) })
   const tasks = [
@@ -424,7 +747,8 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
     { name: '全城雨幕与移动雨带', priority: 1, build: () => { createStormBands(world, engine.lowGpu); world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 72 : 720, area: [148, 118], height: 34, color: 0x6b9abd }), 'rain', world.replay); world.rain.points.visible = false; return world.stormBands.group } },
     { name: '城市暴雨氛围', priority: 1, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 38, count: engine.lowGpu ? 72 : 720 }) || null; return world.weather?.group || null } },
     ...plants.map((plant, index) => ({ name: '污水厂与厂牌 ' + (index + 1) + '/' + plants.length, priority: 1, build: () => { const count = eventCounts.get(plant.name) || (plant.shortName ? eventCounts.get(plant.shortName) : 0) || 0; return addPlant(world, plant, positions[index], choosePlant, count) } })),
-    { name: '城市分区建筑群', priority: 2, build: () => addBuildings(world, positions) },
+    { name: '城市道路与生态绿地', priority: 1, build: () => { t293d04AddCityInfrastructure(world, engine.lowGpu); return world.shells.children.find(child => child.name === 't293d04-city-infrastructure') } },
+    { name: '城市分区建筑群', priority: 2, build: () => addBuildings(world, positions, engine.lowGpu) },
     ...zones.map(zone => ({ name: '内涝热力 ' + (zone.name || zone.id), priority: 2, build: () => { const target = nearestPlant(zone, plants); return addZone(world, zone, project(zone), target, target ? project(target) : null) } })),
     ...zones.map((zone, i) => ({ name: '片区水网流光 ' + (i + 1), priority: 3, build: () => world.pendingFlows.shift()?.() || null })),
     ...positions.slice(0, -1).map((point, i) => ({ name: '厂间转输流光 ' + (i + 1), priority: 3, build: () => {
@@ -525,6 +849,7 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
         const rain = Math.max(clamp(number(sim.rainIntensity), 0, 1), world.replayRain || 0)
         const boost = Math.max(0, number(sim.dispatch?.plantLoadBoostPct))
         const storming = rain >= 0.5
+        world.t293d04BuildingLod?.update(engine.camera, engine.controls.target)
         const stormTier = rain <= 0.005 ? 0 : rain < 0.16 ? 1 : rain < 0.34 ? 2 : rain < 0.54 ? 3 : rain < 0.76 ? 4 : 5
         const warningLabels = stormTier >= 3
         if (warningLabels !== lastStormLabel) { lastStormLabel = warningLabels; world.stormWarnings = warningLabels; engine.setLabels(visibleLabels(world, controlsRef.current.layers)) }
