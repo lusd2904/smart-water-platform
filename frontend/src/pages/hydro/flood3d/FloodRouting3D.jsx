@@ -223,7 +223,7 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
   const sections = useMemo(() => (Array.isArray(profileData?.sections) ? profileData.sections : []).filter(s => s && Number.isFinite(Number(s.chainage))), [profileData?.sections])
   const shownHour = hour == null ? localHour : num(hour)
   const changeHour = useCallback(next => { setLocalHour(next); onHourChange?.(next) }, [onHourChange])
-  const ready = useCallback(value => setEngine(value), [])
+  const ready = useCallback(value => { if (value) { value.setViews?.(VIEWS); value.goView?.(viewRef.current || 'all', true) } setEngine(value) }, [])
   useEffect(() => { if (hour != null) setLocalHour(num(hour)) }, [hour])
   useEffect(() => {
     const onTheme = event => { const value = event.detail?.mode ?? event.detail?.theme ?? event.detail; setTheme(/night|dark/i.test(String(value)) ? 'night' : 'day') }
@@ -250,10 +250,11 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
     setLoadProgress(0)
     const tasks = [{ name: '河道底板与核心水网', priority: 1, build: () => null }]
     const dispose = makeScene(engine, sections, viewRef.current, tasks, { rain: stormRef, theme: themeRef })
-    const loader = engine.mountProgressive(tasks, { root: tasks.root || engine.root, onePerFrame: true, onProgress: progress => { setLoadProgress(progress.pct); engine.markActive?.() }, onDone: () => { if (tasks.root) tasks.root.visible = true; setLoadProgress(1) } })
+    const loader = engine.mountProgressive(tasks, { root: tasks.root || engine.root, onePerFrame: true, onProgress: progress => { setLoadProgress(progress.pct); engine.markActive?.() }, onDone: () => { if (tasks.root) tasks.root.visible = true; engine.goView?.(viewRef.current || 'all', true); engine.markActive?.(800); setLoadProgress(1) } })
     return () => { loader.cancel(); dispose() }
   }, [engine, sections])
   useEffect(() => { engine?.setLabelsVisible?.(labelsOn) }, [engine, labelsOn])
+  useEffect(() => { engine?.markActive?.(1200) }, [engine, stormRain])
   const toolbar = <div className="flood3d-toolbar">
     <button type="button" className={'flood3d-tool ' + (labelsOn ? 'on' : '')} onClick={() => { setLabelsOn(v => !v); engine?.setLabelsVisible?.(!labelsOn) }}>断面标牌</button>
     <button type="button" className="flood3d-tool" onClick={() => engine?.setThemeMode?.(theme === 'day' ? 'night' : 'day')}>{theme === 'day' ? '☾ 夜景' : '☀ 白昼'}</button>

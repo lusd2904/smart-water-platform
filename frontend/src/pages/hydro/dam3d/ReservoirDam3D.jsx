@@ -311,7 +311,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   </div>
 
   const floatText = <div className="dam3-float" aria-live="polite">
-    <div className="dam3-float-head"><span>水库特征水位</span>{onClose && <button type="button" aria-label="关闭三维场景" onClick={onClose}>×</button>}</div>
+    <div className="dam3-float-head"><span>水库特征水位</span>{onClose && <button type="button" aria-label="返回水库地图" onClick={onClose}>×</button>}</div>
     <div className="dam3-waterline"><span>当前水位</span><b className={'is-' + waterlineColor}>{fmt(shownLevel)} m</b><i>汛限 {fmt(floodLimit)} m</i></div>
     <div className="dam3-float-grid">
       <div><span>可纳雨</span><b>{fmt(feature.rainCapAvailMm, 1)} <small>mm</small></b></div>

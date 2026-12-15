@@ -33,12 +33,12 @@
 .storm-sim-metric strong { color: #b9ecff; font: 600 14px var(--font-num, monospace); white-space: nowrap; }
 .storm-sim-footnote { margin-top: 7px; color: #6f8ba8; font-size: 9px; letter-spacing: .2px; text-align: right; }
 .storm-sim-bar button:focus-visible, .storm-sim-bar input:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
-.storm-sim-bar.is-compact { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 24px 20px; align-items: center; gap: 4px; width: min(1040px, calc(100% - 24px)); height: 62px; min-height: 56px; max-height: 68px; box-sizing: border-box; bottom: 12px; padding: 6px 9px; }
-.storm-sim-bar.is-compact .storm-sim-main { flex: 0 1 auto; gap: 6px; flex-wrap: nowrap; }
+.storm-sim-bar.is-compact { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; gap: 4px; width: min(1040px, calc(100% - 24px)); height: auto; min-height: 56px; max-height: none; box-sizing: border-box; bottom: 12px; padding: 6px 9px; }
+.storm-sim-bar.is-compact .storm-sim-main { flex: 0 1 auto; min-width: 0; gap: 4px 6px; flex-wrap: wrap; }
 .storm-sim-bar.is-compact .storm-sim-title { font-size: 11px; }
-.storm-sim-bar.is-compact .storm-sim-presets { flex: 1 1 auto; gap: 3px; flex-wrap: nowrap; }
+.storm-sim-bar.is-compact .storm-sim-presets { flex: 1 1 auto; min-width: 0; gap: 3px; flex-wrap: wrap; }
 .storm-sim-bar.is-compact .storm-sim-preset { height: 24px; padding: 0 6px; font-size: 10px; }
-.storm-sim-bar.is-compact .storm-sim-play { height: 24px; padding: 0 7px; font-size: 10px; }
+.storm-sim-bar.is-compact .storm-sim-play { flex: 0 0 auto; white-space: nowrap; height: 24px; padding: 0 7px; font-size: 10px; }
 .storm-sim-bar.is-compact .storm-sim-controls { flex: 1 1 auto; min-width: 0; gap: 9px; margin-top: 0; padding-top: 0; border-top: 0; }
 .storm-sim-bar.is-compact .storm-sim-rain { display: flex; align-items: center; gap: 7px; flex: 1 1 240px; min-width: 140px; }
 .storm-sim-bar.is-compact .storm-sim-rain input { min-width: 44px; margin-top: 0; }

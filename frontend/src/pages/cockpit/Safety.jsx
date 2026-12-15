@@ -139,7 +139,7 @@ export default function Safety() {
     {pane === 'map' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)' }}>
       <HudPanel title="重大危险源一张图" icon="pin" bodyStyle={{ padding: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div className="ck-note" style={{ flex: 'none', margin: '8px 12px 0' }}>演示口径，非考核。点位来自重大危险源台账，已按当前组织厂站过滤。气体峰值 = 近 24h 峰值 / 限值。本页只看态势。</div>
-        <div style={{ flex: 1, minHeight: 280 }}><PlantMap items={mapItems} /></div>
+        <div style={{ flex: 1, minHeight: 280 }}><PlantMap items={mapItems} showStorm={false} /></div>
       </HudPanel>
       <HudPanel title="危险源与气体" icon="wind" bodyStyle={colBody}>
         <HudKpis>

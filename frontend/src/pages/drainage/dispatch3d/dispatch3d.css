@@ -1,5 +1,5 @@
 .drh3d-stage{position:absolute;inset:0;display:grid;grid-template-rows:40px auto minmax(20px,1fr) auto auto;gap:9px;padding:10px;box-sizing:border-box;overflow:hidden;background:#0b1f38;color:#e3f2ff;pointer-events:none}
-.drh3d-canvas{position:absolute;inset:0;width:auto;height:auto;pointer-events:auto}
+.drh3d-stage > .tw3-root.drh3d-canvas{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-height:0;margin:0;pointer-events:auto}
 .drh3d-readonly,.drh3d-selected{position:relative;z-index:5;justify-self:center;max-width:100%;box-sizing:border-box;padding:7px 12px;border:1px solid #5bafdc57;border-radius:8px;background:#05111fe8;box-shadow:0 8px 26px #0004;font-size:12px;text-align:center}
 .drh3d-readonly{grid-row:3;align-self:start;color:#ffd891}
 .drh3d-selected{grid-row:4;color:#b9d7eb}

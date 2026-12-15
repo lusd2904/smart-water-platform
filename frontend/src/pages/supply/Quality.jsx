@@ -202,7 +202,7 @@ export default function Quality() {
         c={ck.labFailCount ? SUP_C.warn : SUP_C.ok} sub={`GB 5749 全项 · 超标 ${ck.labFailCount ?? 0} 项`} />
     </HudKpis>
 
-    {(stormActive || stormOpen) && <div className="sup-8bar" style={{ flex: 'none', justifyContent: 'space-between', borderColor: 'rgba(56,189,248,.45)' }}>
+    {((stormActive && sceneMode !== 'chain') || stormOpen) && <div className="sup-8bar" style={{ flex: 'none', justifyContent: 'space-between', borderColor: 'rgba(56,189,248,.45)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
         <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>

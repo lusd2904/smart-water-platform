@@ -3,8 +3,8 @@
   --flood-line: rgba(106, 151, 190, .2);
   position: relative;
   display: flex;
-  min-height: 520px;
-  height: min(66vh, 720px);
+  min-height: 400px;
+  height: 100%;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--flood-line);
@@ -33,6 +33,7 @@
 .flood3d-shell.day .flood3d-canvas-host { background: #0b1f38; }
 .flood3d-shell.night .flood3d-canvas-host { background: #040b16; }
 .flood3d-storm { position: absolute; z-index: 6; right: 14px; bottom: 10px; max-width: min(510px, 58%); padding: 7px 10px; border: 1px solid rgba(126, 184, 220, .24); border-radius: 8px; background: rgba(4, 13, 25, .72); backdrop-filter: blur(9px); }
+.flood3d-storm .storm-sim-bar, .flood3d-storm .storm-sim-bar.is-compact { position: relative; left: auto; right: auto; bottom: auto; transform: none; width: 100%; max-width: 100%; margin: 0; }
 .flood3d-shell.day .flood3d-heading { background: rgba(17, 39, 45, .78); }
 
 .flood3d-heading {

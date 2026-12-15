@@ -83,7 +83,7 @@ export function createWeatherAtmosphere(scene, { area = [120, 120], height = 42,
   const clouds = []
   {
     for (let i = 0; i < (simple ? 3 : 7); i++) {
-      const geometry = new THREE.SphereGeometry(1, simple ? 7 : 12, simple ? 5 : 8)
+      const geometry = new THREE.SphereGeometry(1, simple ? 10 : 14, simple ? 6 : 9)
       const material = new THREE.MeshBasicMaterial({ color: 0x2c3e52, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
       const cloud = new THREE.Mesh(geometry, material)
       cloud.position.set((i - (simple ? 1 : 3)) * area[0] * 0.24, height * (0.72 + (i % 3) * 0.045), (i % 2 ? 1 : -1) * area[1] * 0.22)

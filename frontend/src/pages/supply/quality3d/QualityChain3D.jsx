@@ -162,16 +162,24 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
     showSelection(selectedValue); return sample
   } })))
   if (rainLevel > 0) tasks.push({ name: '六档立体降雨幕', build: () => {
-    const count = lowGpu ? rainLevel * 14 : rainLevel * 30, positions = new Float32Array(count * 6)
+    const rainGroup = new THREE.Group(); rainGroup.name = 'QualityRainCurtain'; rainGroup.userData.noPick = true
+    const count = lowGpu ? rainLevel * 32 : rainLevel * 64, positions = new Float32Array(count * 6)
     for (let i = 0; i < count; i++) {
-      const x = -20 + (i * 37 % 400) / 10, z = -5 + (i * 19 % 100) / 10, y = 2 + (i * 29 % 180) / 20
-      positions.set([x, y, z, x - 0.12, y - 0.7, z], i * 6)
+      const x = -21 + (i * 37 % 420) / 10, z = -6 + (i * 19 % 120) / 10, y = 1.6 + (i * 29 % 180) / 18
+      positions.set([x, y, z, x - 0.14, y - 0.9, z], i * 6)
     }
     const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const rainMaterial = material(M.glass, { color: 0x8bdcff, transparent: true, opacity: 0.22 + rainLevel * 0.035, depthWrite: false })
-    const rainMesh = new THREE.LineSegments(geometry, rainMaterial); rainMesh.name = 'QualityRainCurtain'; rainMesh.userData.noPick = true
-    addEffect({ mesh: rainMesh, update: t => { rainMesh.position.y = -((t * 3.2) % 8) }, dispose() {} }, root, 'rain')
-    return rainMesh
+    const rainMaterial = material(M.glass, { color: 0xa6e5ff, transparent: true, opacity: Math.min(0.92, 0.45 + rainLevel * 0.08), depthWrite: false })
+    const rainMesh = new THREE.LineSegments(geometry, rainMaterial)
+    const cloudMat = new THREE.MeshBasicMaterial({ color: 0x26384c, transparent: true, opacity: Math.min(0.62, 0.22 + rainLevel * 0.08), depthWrite: false, side: THREE.DoubleSide })
+    materials.add(cloudMat)
+    for (const [cx, cy, cz, sx] of [[-12, 11.2, -2.5, 6.2], [0, 12.1, -1.5, 7.2], [12, 11.4, -2.2, 6.0]]) {
+      const cloud = new THREE.Mesh(new THREE.SphereGeometry(1, lowGpu ? 10 : 12, lowGpu ? 6 : 8), cloudMat)
+      cloud.position.set(cx, cy, cz); cloud.scale.set(sx, 1.05, 3.6); rainGroup.add(cloud)
+    }
+    rainGroup.add(rainMesh)
+    addEffect({ mesh: rainGroup, update: t => { rainMesh.position.y = -((t * 3.8) % 8) }, dispose() {} }, root, 'rain')
+    return rainGroup
   } })
   for (let i = 0; i < STAGES.length - 1; i++) {
     const from = STAGES[i], to = STAGES[i + 1], fromRange = thresholds(means[i], limits), toRange = thresholds(means[i + 1], limits)
@@ -232,24 +240,28 @@ export default function QualityChain3D({ points = [], limits = {}, selectedId, m
       return () => { scene.dispose(); sceneRef.current = null }
     } catch (cause) { setError(cause.message || '水质剖面构建失败') }
   }, [engine, data, activeMetric, thresholds, pickPoint, rainBand, durationBand])
-  const applyTheme = useCallback((nextTheme, target = engine) => {
+  const applyTheme = useCallback((nextTheme, target = engine, stormBand = rainBand) => {
     const night = nextTheme === 'night'
     setTheme(night ? 'night' : 'day')
     if (!target || target.disposed) return
-    const background = night ? 0x040b16 : 0x0b1f38
-    target.scene.background = new THREE.Color(background); target.renderer.setClearColor(background, 1)
+    const rainFactor = Math.min(1, (Number(stormBand) || 0) / 100)
+    const baseColor = new THREE.Color(night ? 0x040b16 : 0x0b1f38)
+    const stormColor = new THREE.Color(0x030914)
+    const bgColor = baseColor.lerp(stormColor, rainFactor * 0.85)
+    target.scene.background = bgColor; target.renderer.setClearColor(bgColor, 1)
+    const lightFactor = 1 - rainFactor * 0.46
     target.scene.traverse(object => {
-      if (object.isHemisphereLight) object.intensity = night ? 0.48 : 1.0
-      if (object.isDirectionalLight) object.intensity = night ? 0.62 : 1.0
+      if (object.isHemisphereLight) object.intensity = (night ? 0.48 : 1.0) * lightFactor
+      if (object.isDirectionalLight) object.intensity = (night ? 0.62 : 1.0) * lightFactor
     })
-    target.markActive(120)
-  }, [engine])
+    target.markActive(1200)
+  }, [engine, rainBand])
   useEffect(() => {
-    applyTheme(theme)
-    const onTheme = event => { const value = event.detail?.theme ?? event.detail?.mode ?? event.detail; if (value === 'night' || value === 'day') applyTheme(value) }
+    applyTheme(theme, engine, rainBand)
+    const onTheme = event => { const value = event.detail?.theme ?? event.detail?.mode ?? event.detail; if (value === 'night' || value === 'day') applyTheme(value, engine, rainBand) }
     window.addEventListener('sw:twin3d-theme', onTheme)
     return () => window.removeEventListener('sw:twin3d-theme', onTheme)
-  }, [engine, theme, applyTheme])
+  }, [engine, theme, rainBand, applyTheme])
   useEffect(() => { sceneRef.current?.showSelection(selectedId) }, [selectedId])
   useEffect(() => { if (!engine) return; return () => { engine.dispose(); engine.renderer.forceContextLoss() } }, [engine])
   const selected = data.find(point => String(point.id) === String(selectedId)), info = METRICS[activeMetric]

@@ -7,14 +7,15 @@
 .tw-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9ec5ea;font-size:14px}
 
 /* 三维：Twin3D 自带视角条移到底部居中（页面控制条之上），图例移到顶部居中，侧栏避开右侧浮层 */
-.tw-bg .t3-bar{left:50%;top:auto;bottom:92px;transform:translateX(-50%);height:36px;padding:0 5px;border-radius:10px;
+.tw-bg .t3-bar{left:50%;top:auto;bottom:138px;z-index:26;transform:translateX(-50%);height:36px;padding:0 5px;border-radius:10px;
   background:rgba(10,25,48,.86);border-color:rgba(56,189,248,.35);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .tw-bg .t3-btn{border-radius:6px}
-.tw-bg .t3-storm .storm-sim-bar.is-compact{left:50%;right:auto;bottom:12px;width:min(1040px,calc(100% - 24px));padding:6px 9px}
+.tw-bg .t3-storm .storm-sim-bar.is-compact{left:50%;right:auto;bottom:68px;z-index:25;width:min(900px,calc(100% - 760px));padding:6px 9px}
+.tw-bg.full .t3-storm .storm-sim-bar.is-compact{width:min(960px,calc(100% - 48px))}
 .tw-bg .t3-storm .storm-sim-bar.is-compact .storm-sim-controls{margin-top:0;padding-top:0}
 .tw-bg .t3-legend{top:188px;bottom:auto}
 .tw-bg .t3-patrol{top:230px;border-radius:8px}
-.screen-fit .tw-bg .t3-stage .t3-hover{left:50%;right:auto;top:auto;bottom:158px;max-width:min(360px,calc(100% - 840px));border-radius:6px}
+.screen-fit .tw-bg .t3-stage .t3-hover{left:50%;right:auto;top:auto;bottom:184px;max-width:min(360px,calc(100% - 840px));border-radius:6px}
 /* T23：单元/设备面板顶边让出图例条（图例 top 188、高约 30），标题栏与关闭按钮不再被压住 */
 .tw-bg .t3-side{right:420px;top:228px;bottom:180px;border-radius:12px;overflow:hidden;z-index:6}
 .tw-bg .t3-alarms{left:420px;right:auto;width:300px}

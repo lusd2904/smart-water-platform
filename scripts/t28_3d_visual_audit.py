@@ -73,6 +73,10 @@ SCENES = (
     scene('floodRoute', '/hydro/flood', '^演进剖面$'),
     scene('rain', '/hydro/rain', 'IDW.*(?:三维|3D).*等雨量场'),
     scene('damSafety', '/hydro/project', '大坝安全 3D 监测'),
+    scene('cockpit-region', '/cockpit/region', twin=False),
+    scene('cockpit-safety', '/cockpit/safety', '^重大危险源$', twin=False),
+    scene('supply-dispatch', '/supply/dispatch', '^紧急调度$', twin=False),
+    scene('supply-raw', '/supply/raw', twin=False),
 )
 
 MONITOR_JS = r"""(() => {

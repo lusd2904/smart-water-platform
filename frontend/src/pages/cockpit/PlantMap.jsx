@@ -51,7 +51,7 @@ function PlantStormDock() {
   </div>
 }
 
-export default function PlantMap({ items, height = '100%', fitPad }) {
+export default function PlantMap({ items, height = '100%', fitPad, showStorm = true }) {
   const m = useMap3D({ center: [120.65, 31.32], zoom: 10.5 })
   const { map, ml, ready } = m
   const itemsRef = useRef([]); itemsRef.current = items || []
@@ -97,5 +97,5 @@ export default function PlantMap({ items, height = '100%', fitPad }) {
     // eslint-disable-next-line
   }, [ready, map, items])
 
-  return <div className='ck-map-wrap pm-gis' style={{ height }}><style>{PM_STYLE}</style><Map3D m={m} /><PlantStormDock /></div>
+  return <div className='ck-map-wrap pm-gis' style={{ height }}><style>{PM_STYLE}</style><Map3D m={m} />{showStorm && <PlantStormDock />}</div>
 }

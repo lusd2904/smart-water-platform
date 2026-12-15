@@ -228,6 +228,10 @@ function F2Profile() {
         <select className="hyd-in" value={activeRiver} onChange={e => setRiver(e.target.value)}>{(d?.rivers || []).map(n => <option key={n} value={n}>{n}</option>)}</select>
       </span>}>
       {q.error ? <div className="hud-empty">{q.error}</div> : d ? <>
+        {profileReason ? <div className="hud-empty">{profileReason}</div> : view3d
+          ? <div style={{ height: 460, minHeight: 400, position: 'relative' }}><Suspense fallback={<div className="loading">河道洪水演进沙盘加载中…</div>}><FloodRouting3D profileData={{ ...d, sections: secs, at: secs[0]?.at }} hour={hour} onHourChange={setHour} river={activeRiver} /></Suspense></div>
+          : opt ? <Chart option={opt} style={{ height: 260 }} /> : <div className="hud-empty">{profileReason || '这条河没有对应的模型结果'}</div>}
+        <p className="f2-sum">模型结果：{activeRiver || '—'}，请求时刻 {hour > 0 ? '+' : ''}{hour} h；断面时刻 {secs[0]?.at || d.calculatedAt || '—'}。预报最高水位只取文件中后续时刻结果。</p>
         <div className="f2-meta">
           <div><span>模型</span><b>{d.modelName} · {d.version}</b><HudTag c="yellow">{d.assessment ? '考核口径' : '非考核'}</HudTag></div>
           <div><span>模型族</span><b>{d.modelFamilyDescription}</b></div>
@@ -237,10 +241,6 @@ function F2Profile() {
           <div className="span2"><span>不确定度</span><b>{d.uncertaintyDescription || '—'}</b></div>
           {(d.inputs || []).map(input => <div className="span2" key={input.code + input.plantId}><span>{input.name}</span><b>{fmt(input.value, 2)} {input.unit} · {input.source} · {input.quality} · {input.at}</b>{input.quality !== 'observed' && <HudTag c="yellow">演示数据</HudTag>}</div>)}
         </div>
-        <p className="f2-sum">模型结果：{activeRiver || '—'}，请求时刻 {hour > 0 ? '+' : ''}{hour} h；断面时刻 {secs[0]?.at || d.calculatedAt || '—'}。预报最高水位只取文件中后续时刻结果。</p>
-        {profileReason ? <div className="hud-empty">{profileReason}</div> : view3d
-          ? <div style={{ height: 300, minHeight: 240, position: 'relative' }}><Suspense fallback={<div className="loading">河道洪水演进沙盘加载中…</div>}><FloodRouting3D profileData={{ ...d, sections: secs, at: secs[0]?.at }} hour={hour} onHourChange={setHour} river={activeRiver} /></Suspense></div>
-          : opt ? <Chart option={opt} style={{ height: 260 }} /> : <div className="hud-empty">{profileReason || '这条河没有对应的模型结果'}</div>}
         {!!secs.length && <table className="f2-table">
           <thead><tr><th>断面</th><th>里程 km</th><th>当前水位</th><th>预报最高</th><th>警戒</th><th>堤顶</th></tr></thead>
           <tbody>{secs.map(s => <tr key={s.id}>

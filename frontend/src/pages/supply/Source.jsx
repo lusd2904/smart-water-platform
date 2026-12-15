@@ -350,7 +350,7 @@ function PlantProcessView({ onSwitch }) {
           <button type="button" className={plantView === '2d' && processTab === 'trend' ? 'on' : ''} aria-pressed={plantView === '2d' && processTab === 'trend'} onClick={() => { setPlantView('2d'); setProcessTab('trend'); setImmersive(false) }}>过程趋势</button>
           <button type="button" className={'sup-3d-full-toggle' + (immersive ? ' sup-source-return' : '')} aria-pressed={immersive} onClick={() => setImmersive(v => !v)}>{immersive ? '← 返回制水生产' : plantView === '3d' ? '全屏沉浸' : '展开工艺'}</button>
         </div>}>
-        <RawStormStrip storm={storm} measuredTurb={measuredRawTurb ?? cur?.turb} />
+        {plantView !== '3d' && <RawStormStrip storm={storm} measuredTurb={measuredRawTurb ?? cur?.turb} />}
         {plantView === '3d' ? <div className="sup-3d-wrap">
           <Suspense fallback={<div className="loading">自来水厂三维孪生加载中…</div>}>
             <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} immersive={immersive} />

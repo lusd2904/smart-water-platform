@@ -41,7 +41,7 @@
 .rural3d-storm b { color: #d2f3ff; font-size: 11px; white-space: nowrap; }
 .rural3d-storm span, .rural3d-storm small { color: #91b5c9; font-size: 10px; }
 .rural3d-storm small { color: #edbd76; }
-.rural3d-storm .storm-sim-bar.is-compact { position: relative; inset: auto; flex: 0 0 360px; width: 360px; max-width: calc(100vw - 48px); min-width: 0; padding: 0; transform: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
+.rural3d-storm .storm-sim-bar.is-compact { position: relative; inset: auto; flex: 1 1 380px; width: min(440px, 100%); max-width: calc(100vw - 48px); min-width: 0; padding: 0; transform: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
 .rural3d-storm .storm-sim-metrics { display: none; }
 .rural3d-device-card { right: 22px; bottom: 26px; width: 310px; padding: 16px; }
 .rural3d-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

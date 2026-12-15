@@ -50,8 +50,8 @@ export default function Region() {
     </HudKpis>
     <WaterBalance regionId={sum.regionId} summary={sum} plants={plants} />
     <div className="ck-row" style={{ flex: 1.1, gridTemplateColumns: 'minmax(0,1.1fr) minmax(0,1fr)' }}>
-      <HudPanel title="区域厂站分布" icon="pin" bodyStyle={{ padding: 0, position: 'relative' }}>
-        <PlantMap items={mapItems} />
+      <HudPanel title="区域厂站分布" icon="pin" style={{ minHeight: 290 }} bodyStyle={{ padding: 0, position: 'relative' }}>
+        <PlantMap items={mapItems} showStorm={false} />
         <div className="ck-note" style={{ position: 'absolute', left: 12, bottom: 10, right: 12 }}>黄点为一厂一策（进水 BOD5 &lt; 100 mg/L），红点为今日存在瞬时超限。来源：/cockpit/region。</div>
       </HudPanel>
       <HudPanel title="计划偏差" icon="target" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>

@@ -422,6 +422,7 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       return network.group
     } },
     { name: '全城雨幕与移动雨带', priority: 1, build: () => { createStormBands(world, engine.lowGpu); world.rain = addEffect(world, WaterEffects.createRainField({ count: engine.lowGpu ? 72 : 720, area: [148, 118], height: 34, color: 0x6b9abd }), 'rain', world.replay); world.rain.points.visible = false; return world.stormBands.group } },
+    { name: '城市暴雨氛围', priority: 1, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 38, count: engine.lowGpu ? 72 : 720 }) || null; return world.weather?.group || null } },
     ...plants.map((plant, index) => ({ name: '污水厂与厂牌 ' + (index + 1) + '/' + plants.length, priority: 1, build: () => { const count = eventCounts.get(plant.name) || (plant.shortName ? eventCounts.get(plant.shortName) : 0) || 0; return addPlant(world, plant, positions[index], choosePlant, count) } })),
     { name: '城市分区建筑群', priority: 2, build: () => addBuildings(world, positions) },
     ...zones.map(zone => ({ name: '内涝热力 ' + (zone.name || zone.id), priority: 2, build: () => { const target = nearestPlant(zone, plants); return addZone(world, zone, project(zone), target, target ? project(target) : null) } })),
@@ -432,8 +433,7 @@ function buildWorld(engine, data, choosePlant, controlsRef, onProgress, onError)
       const effect = addEffect(world, WaterEffects.createFlowPipe([from, middle, to].map(point => point.toArray()), { radius: 0.13, color: P.cyan, arrowColor: P.white, speed: 1.1 }), 'transfer', world.flows)
       effect.mesh.visible = false; return effect.mesh
     } })),
-    ...data.events.filter(validPoint).map((event, index) => ({ name: '关联事件 ' + (index + 1) + '/' + data.events.length, priority: 3, build: () => addEvent(world, event, project(event)) })),
-    { name: '城市暴雨氛围', priority: 3, build: () => { world.weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [150, 120], height: 38, count: engine.lowGpu ? 72 : 720 }) || null; return world.weather?.group || null } },
+    { name: '关联事件标记', priority: 2, build: () => { data.events.filter(validPoint).forEach(event => addEvent(world, event, project(event))); return null } },
   ]
   // Replay particles are added after the initial basin frame.
   world.loader = engine.mountProgressive(tasks, { root: world.base, onePerFrame: true, onProgress: progress => {
@@ -497,6 +497,8 @@ export default function CitySandtable3D({ plants = EMPTY, zones = EMPTY, events 
     engine.scene.traverse(object => { if (object.isAmbientLight || object.isHemisphereLight) object.intensity = palette.ambient; else if (object.isDirectionalLight) object.intensity = palette.sun })
     engine.markActive()
   }, [engine, theme])
+
+  useEffect(() => { engine?.markActive?.(1500) }, [engine, storm.state?.rainMmH, storm.state?.durationH])
 
   useEffect(() => {
     if (!engine) return undefined

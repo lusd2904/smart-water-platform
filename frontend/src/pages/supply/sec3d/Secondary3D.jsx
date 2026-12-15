@@ -43,7 +43,7 @@ function securitySignal(security, names) {
 const securityText = value => value == null ? '未知/未接入' : value ? '告警' : '正常'
 
 export default function Secondary3D({ pumphouse = {}, tank = {}, security = null, onClose }) {
-  const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null), tourHostRef = useRef(null)
+  const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), weatherRef = useRef(null), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null), tourHostRef = useRef(null)
   const [activeView, setActiveView] = useState('all'), [shellAlpha, setShellAlpha] = useState(.22), [clipValue, setClipValue] = useState(null)
   const [selected, setSelected] = useState(null), [engineReady, setEngineReady] = useState(false), [roofCut, setRoofCut] = useState(true), [loadProgress, setLoadProgress] = useState(0)
   const [error, setError] = useState(null)
@@ -85,6 +85,8 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
     engine.scene.background = new THREE.Color(0x0b1f38)
     engine.renderer?.setClearColor?.(0x0b1f38, 1)
     engine.scene.traverse(light => { if (light.isHemisphereLight) light.intensity = 1.15; else if (light.isDirectionalLight) light.intensity = 1.35 })
+    weatherRef.current?.dispose?.()
+    weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [28, 24], height: 15, count: engine.lowGpu ? 96 : 300 }) || null
     applyLowGpuRenderBudget(engine)
     stopLowGpuAnimationRef.current = startLowGpuAnimation(engine, () => !engine.disposed)
     try {
@@ -117,6 +119,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
         models?.room?.userData?.updateState?.(live); models?.skid?.userData?.updateState?.({ ...live, outP: live.simulatedPressure }); models?.tank?.userData?.updateState?.(live)
         models?.room?.userData?.animate?.(t, dt, live); models?.skid?.userData?.animate?.(t, dt, live); models?.tank?.userData?.animate?.(t, dt, live)
         effectsRef.current.forEach(fx => { try { fx?.update?.(dt) } catch (_) {} })
+        weatherRef.current?.update?.(t, dt, Math.min(1, (live?.simRain || 0) / 100))
       })
       tasks.push({ name: '工艺流光', build: () => {
         const points = [[-2.6, 2.18, -.15], [-1.2, 2.18, -.15], [1.6, 2.18, -.15], [3.2, 2.18, -.15]]
@@ -152,9 +155,11 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
   useEffect(() => { engineRef.current?.setShellOpacity?.(shellAlpha); engineRef.current?.markActive?.() }, [shellAlpha])
   useEffect(() => { engineRef.current?.setClipX?.(clipValue); engineRef.current?.markActive?.() }, [clipValue])
   useEffect(() => { const engine = engineRef.current; if (engine?.scene) { const color = daylight ? 0x0b1f38 : 0x040b16; engine.scene.background = new THREE.Color(color); engine.renderer?.setClearColor?.(color, 1); engine.scene.traverse(light => { if (light.isHemisphereLight) light.intensity = daylight ? 1.15 : .48; else if (light.isDirectionalLight) light.intensity = daylight ? 1.35 : .55 }); engine.markActive?.() } }, [daylight])
+  useEffect(() => { engineRef.current?.markActive?.(1200) }, [rain])
   useEffect(() => () => {
     loaderRef.current?.cancel?.(); loaderRef.current = null
         effectsRef.current.forEach(effect => effect.dispose?.()); effectsRef.current = []
+        weatherRef.current?.dispose?.(); weatherRef.current = null
         stopLowGpuAnimationRef.current?.(); stopLowGpuAnimationRef.current = null
     modelsRef.current?.stage?.removeFromParent?.()
     modelsRef.current = null; engineRef.current = null
