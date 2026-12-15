@@ -6,7 +6,7 @@ import { createUndergroundNetScene, createUndergroundNetViews } from './Undergro
 import './net3d.css'
 
 const EMPTY_ROWS = Object.freeze([])
-const ENGINE_OPTIONS = Object.freeze({ fov: 32, near: .2, far: 600, background: 0x07111c, clipping: true })
+const ENGINE_OPTIONS = Object.freeze({ fov: 32, near: .2, far: 600, background: 0xc5dce7, clipping: true })
 const CLIP_RANGE = Object.freeze({ min: -8, max: .5, step: .2 })
 const DEFAULT_CLIP_Y = 0.2
 
@@ -19,6 +19,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
   const [empty, setEmpty] = useState(false)
   const [loadProgress, setLoadProgress] = useState(0)
   const [engine, setEngine] = useState(null)
+  const [surfaceVisible, setSurfaceVisible] = useState(true)
   const footerRef = useRef(null), engineRef = useRef(null), sceneRef = useRef(null), stormRef = useRef(null), settingsRef = useRef(null)
   const stormSim = useStormSim()
   stormRef.current = stormSim
@@ -57,6 +58,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
       onPickManhole: manhole => { setPicked({ type: 'manhole', value: manhole }); onPickManhole?.(manhole) },
     })
     sceneRef.current = scene
+    scene.setSurfaceVisible?.(surfaceVisible)
     setPicked(null)
     setEmpty(!!scene.empty)
     scene.updateClip?.(settingsRef.current.clipY)
@@ -114,6 +116,7 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
         </div>
         <div className="underground-net3d__storm" data-blockers=""><StormSimBar scope="network" compact /></div>
       </div>
+      <button type="button" className="underground-net3d__surface-toggle" aria-pressed={surfaceVisible} onClick={() => { const next = !surfaceVisible; setSurfaceVisible(next); sceneRef.current?.setSurfaceVisible?.(next) }}>{surfaceVisible ? '隐藏地表' : '显示地表'}</button>
       {pickedData && <aside className="underground-net3d__card" data-blockers="">
         <button type="button" className="close" aria-label="关闭参数卡" onClick={() => setPicked(null)}>×</button>
         <strong>{pipe ? '管段参数' : '检查井参数'}</strong>

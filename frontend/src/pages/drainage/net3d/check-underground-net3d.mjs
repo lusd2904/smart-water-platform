@@ -249,7 +249,7 @@ const arrowMesh = instances.find(object => object.name === 'static-flow-directio
 assert.ok(arrowMesh?.count > 0 && arrowMesh.count <= 72, 'static flow arrows are generated within their instance budget')
 assert.equal(arrowMesh.material, pipes.material, 'flow arrows reuse the shared pipe material')
 for (const mesh of instances.filter(object => object.count > 0)) {
-  assert.ok((mesh.visible || ['network-manhole-shafts', 'network-manhole-water', 'network-manhole-levels', 'network-manhole-junctions', 'network-surge-markers'].includes(mesh.name)) && mesh.layers.mask === 1, mesh.name + ' follows its scene visibility and remains on the default camera layer')
+  assert.ok((mesh.visible || ['network-manhole-shafts', 'network-manhole-water', 'network-manhole-levels', 'network-manhole-junctions', 'network-manhole-ladder-rungs', 'network-surge-markers'].includes(mesh.name)) && mesh.layers.mask === 1, mesh.name + ' follows its scene visibility and remains on the default camera layer')
   assert.ok(mesh.instanceMatrix.version > 0 && mesh.boundingSphere, mesh.name + ' has uploaded matrices and a final bound')
   mesh.geometry.computeBoundingSphere()
   if (['network-pipes', 'network-pipe-joints', 'static-flow-directions'].includes(mesh.name)) continue

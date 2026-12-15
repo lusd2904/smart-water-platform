@@ -37,6 +37,20 @@
   min-width: 0;
   pointer-events: none;
 }
+.underground-net3d__surface-toggle {
+  position: absolute;
+  z-index: 5;
+  top: 60px;
+  right: 14px;
+  padding: 7px 11px;
+  border: 1px solid rgba(110, 174, 205, .45);
+  border-radius: 7px;
+  color: #e5f5fb;
+  background: rgba(5, 17, 31, .84);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, .2);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
 .underground-net3d__status { display: flex; flex: 0 1 auto; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%; }
 .underground-net3d__legend,
 .underground-net3d__card,
@@ -93,4 +107,5 @@
   .underground-net3d .tw3-bar { top: 8px; left: 8px; right: 8px; max-width: calc(100% - 16px); }
   .underground-net3d__footer { right: 8px; bottom: 8px; left: 8px; gap: 8px; }
   .underground-net3d__card { right: 8px; width: 190px; }
+  .underground-net3d__surface-toggle { top: 54px; right: 8px; }
 }
