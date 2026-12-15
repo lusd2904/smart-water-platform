@@ -11,13 +11,14 @@ import { useApi, http } from '../../api'
 import { dapi } from './api'
 import { useManholes, MANHOLE_MIN_Z } from './geo3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
-import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, PERMIT_COLOR, RULE_LABEL, RULE_TAG_C, CaliberNote, permitTag, grad, tsLabel } from './common'
+import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, PERMIT_COLOR, CaliberNote, permitTag, grad, tsLabel } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import PipelineBalance from './pro/PipelineBalance'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
+import { DrainageRuleMonitor, DrainageSourcePanel } from './twin-t29/DrainageDataPanels'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -26,6 +27,7 @@ const COL_WIDTH = 376
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const fullColor = f => f >= 0.8 ? '#ff4d4f' : f >= 0.6 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
 const pump3dColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
+const nullableCount = (value, meta) => value == null || meta?.source === 'missing' ? '缺测' : fmt(value, 0)
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
 const DEFAULT_NET_VP = { w: 120.52, s: 31.23, e: 120.76, n: 31.38, z: 13 }
 
@@ -147,6 +149,8 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const iotD = iotPick(useApi(() => fetchIotOnline(), []).data, 'drainage')
   const zones = useApi(() => dapi.zonesAgg(), [])
   const rain = useApi(() => dapi.rainSeries(72), [])
+  const netAnalysis = useApi(() => dapi.netAnalysis(), [])
+  const waterlog = useApi(() => dapi.floodWaterlog(), [])
   const [hhTab, setHhTab] = useState('illegal') // permit | over | illegal
   const [ruleFilt, setRuleFilt] = useState('all')
   const hhSit = useApi(() => dapi.householdSituation({ rule: ruleFilt }), [ruleFilt])
@@ -427,24 +431,17 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
       {!hs ? <div className="hud-skel" style={{ height: 140 }} /> : <>
         {hhTab === 'illegal' && <>
           <div className="dr2-tabs">
-            {[['all', `全部 ${hs.illegalHotspots.total}`], ['quality_spike', `水质突变 ${hs.illegalHotspots.byRule.quality_spike || 0}`],
-              ['cond_spike', `电导突变 ${hs.illegalHotspots.byRule.cond_spike || 0}`], ['flow_anomaly', `水量异常 ${hs.illegalHotspots.byRule.flow_anomaly || 0}`]].map(([k, t]) =>
+            {[['all', `全部 ${nullableCount(hs.illegalHotspots.total, hs.illegalHotspots)}`], ['quality_spike', `水质突变 ${nullableCount(hs.illegalHotspots.byRule.quality_spike, hs.illegalHotspots)}`],
+              ['cond_spike', `电导突变 ${nullableCount(hs.illegalHotspots.byRule.cond_spike, hs.illegalHotspots)}`], ['flow_anomaly', `水量异常 ${nullableCount(hs.illegalHotspots.byRule.flow_anomaly, hs.illegalHotspots)}`]].map(([k, t]) =>
               <span key={k} className={'dr2-tab' + (ruleFilt === k ? ' on' : '')} onClick={() => setRuleFilt(k)}>{t}</span>)}
           </div>
-          <div className="drh-scroll">
-            <HudAlertList items={hs.illegalHotspots.items.map(x => ({
-              id: x.householdId, x, lv: x.score >= 70 ? 1 : 2,
-              tag: <HudTag c={RULE_TAG_C[x.rules?.[0]] || 'red'}>{x.ruleLabels?.join('+') || '异常'}</HudTag>,
-              title: `${x.name} · ${x.industry} · ${x.evidence}`,
-              time: `${fmt(x.score, 0)}分`,
-            }))} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })} empty="暂无命中偷排规则的排水户" />
-          </div>
+          <DrainageRuleMonitor data={hs} onSelect={x => focusPoint(x.lng, x.lat, null, { ...x, id: x.householdId })} />
         </>}
         {hhTab === 'over' && <>
           <HudKv cols={3} items={[
             { k: '监测户数', v: hs.overDischarge.monitoredCount, unit: '户', n: 0 },
-            { k: '在线超排', v: hs.overDischarge.overCount, unit: '户', n: 0, color: 'var(--hud-danger)' },
-            { k: '累计超标', v: hs.overDischarge.totalOverHours, unit: 'h', n: 0, color: 'var(--hud-warn)' },
+            { k: '在线超排', v: nullableCount(hs.overDischarge.overCount, hs.overDischarge), unit: hs.overDischarge.overCount == null ? null : '户', n: 0, color: hs.overDischarge.overCount == null ? undefined : 'var(--hud-danger)' },
+            { k: '累计超标', v: nullableCount(hs.overDischarge.totalOverHours, hs.overDischarge), unit: hs.overDischarge.totalOverHours == null ? null : 'h', n: 0, color: hs.overDischarge.totalOverHours == null ? undefined : 'var(--hud-warn)' },
           ]} />
           <div className="drh-scroll" style={{ marginTop: 8 }}>
             <HudAlertList items={hs.overDischarge.items.map(x => ({
@@ -480,6 +477,9 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     <StormSimLinkageCard storm={storm} />
     <HudPanel title="降雨过程（近72小时）" icon="cloudRain" ext={<span>{rain.data?.stations ?? '--'} 站 · 累计 <b className="num t-ok">{fmt(rain.data?.series?.at(-1)?.cum, 1)}</b> mm</span>} style={{ flex: 'none', height: 192 }}>
       {rainO ? <HudChart option={rainO} /> : rain.data ? <div className="hud-empty">暂无降雨数据</div> : <div className="hud-skel" style={{ flex: 1 }} />}
+    </HudPanel>
+    <HudPanel title="入渗估算与易涝点水深" icon="drop" style={{ flex: 'none', maxHeight: 178 }}>
+      <DrainageSourcePanel infiltration={netAnalysis.data?.infiltration} waterlog={waterlog.data} loading={netAnalysis.loading || waterlog.loading} />
     </HudPanel>
     <HudPanel title={rankTab === 'full' ? '片区充满度排行' : '片区高风险管段排行'} icon="chart"
       ext={<><HudSeg items={[{ k: 'full', t: '充满度' }, { k: 'risk', t: '高风险' }]} value={rankTab} onChange={setRankTab} />
@@ -519,7 +519,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
         <HudKpi k="排水管网" icon="pipe" v={segLen || null} n={0} unit="km" sub={`${fmt(sumN(o?.segments), 0)} 段 · ${o?.zones ?? '--'} 片区`} />
         <HudKpi k="泵站调蓄(3D)" icon="pump" v={o ? sumN(o.pumps) : null} n={0} unit="座" sub={`运行 ${pumpN('running')} · 故障 ${pumpN('fault')}`} glow={pumpN('fault') ? 'danger' : undefined} />
         <HudKpi k="CSO 溢流 / 混接" icon="drop" v={sd?.overflows?.total ?? null} n={0} unit="个" sub={`溢流中 ${sd?.overflows?.activeCount ?? 0} · 风险 ${sd?.overflows?.riskCount ?? 0}`} glow={sd?.overflows?.activeCount ? 'danger' : undefined} />
-        <HudKpi k="排水户态势" icon="building" v={o?.households} n={0} unit="户" sub={`偷排热点 ${hs?.illegalHotspots?.total ?? '--'} · 异常许可 ${fmt(o?.permitBad, 0)}`} glow={hs?.illegalHotspots?.total ? 'warn' : undefined} />
+        <HudKpi k="排水户态势" icon="building" v={o?.households} n={0} unit="户" sub={`偷排热点 ${nullableCount(hs?.illegalHotspots?.total, hs?.illegalHotspots)} · 异常许可 ${fmt(o?.permitBad, 0)}`} glow={hs?.illegalHotspots?.total != null && hs.illegalHotspots.total > 0 ? 'warn' : undefined} />
         <HudKpi k="监测点在线率" kind="gauge" v={ptRate} pct={ptRate} unit="%" ringColor="var(--hud-ok)" sub={`超限 ${o?.pointsOver ?? '--'} 点 · 泵组故障 ${fmt(o?.pumpDevFault, 0)}`} />
       </HudKpis>
       <div className="drh-row">

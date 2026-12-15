@@ -1,0 +1,38 @@
+.t29-dtwin-monitor{display:flex;flex:1;flex-direction:column;gap:6px;min-height:0;overflow:auto;padding:2px 3px 2px 0}
+.t29-dtwin-household{display:flex;width:100%;flex:none;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(148,195,240,.16);border-radius:8px;background:rgba(4,16,33,.62);color:var(--hud-t1);text-align:left;cursor:pointer}
+.t29-dtwin-household:hover,.t29-dtwin-household:focus-visible{border-color:rgba(56,189,248,.55);outline:none;background:rgba(8,28,50,.78)}
+.t29-dtwin-household-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+.t29-dtwin-household-name{overflow:hidden;color:#e5f2ff;font-size:12px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+.t29-dtwin-household-kind{flex:none;color:var(--hud-t3);font-size:10px}
+.t29-dtwin-row-meta{display:flex;min-width:0;overflow:hidden}
+.t29-dtwin-rule-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.t29-dtwin-rule{display:flex;min-width:0;flex-direction:column;gap:4px;padding:6px;border:1px solid rgba(148,195,240,.12);border-radius:6px;background:rgba(11,29,51,.72)}
+.t29-dtwin-rule.is-monitored{border-color:rgba(45,212,191,.25)}
+.t29-dtwin-rule-name{overflow:hidden;color:#b9cee2;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.t29-dtwin-rule-status{color:#54e0c2;font-size:10px;font-weight:650;white-space:nowrap}
+.t29-dtwin-rule.is-unmonitored .t29-dtwin-rule-status{color:#a3b2c2}
+.t29-dtwin-meta{display:inline-flex;min-width:0;align-items:center;gap:4px;color:var(--hud-t3);font-size:9px;line-height:1.35;white-space:nowrap}
+.t29-dtwin-source,.t29-dtwin-demo{display:inline-flex;flex:none;align-items:center;padding:1px 4px;border:1px solid rgba(148,195,240,.18);border-radius:4px;color:#a9bed2;background:rgba(148,195,240,.08);font-size:9px}
+.t29-dtwin-source-measured{border-color:rgba(45,212,191,.32);color:#8ee9d8;background:rgba(45,212,191,.08)}
+.t29-dtwin-source-estimated{border-color:rgba(251,191,36,.34);color:#f5d17a;background:rgba(251,191,36,.08)}
+.t29-dtwin-source-seed{border-color:rgba(167,139,250,.34);color:#c7b4ff;background:rgba(167,139,250,.08)}
+.t29-dtwin-source-missing{border-color:rgba(148,163,184,.24);color:#a3b2c2;background:rgba(148,163,184,.08)}
+.t29-dtwin-demo{border-color:rgba(167,139,250,.24);color:#b9a6f5;background:rgba(167,139,250,.06)}
+.t29-dtwin-meta time{overflow:hidden;text-overflow:ellipsis}
+.t29-dtwin-empty{padding:10px 4px;color:var(--hud-t3);font-size:11px;text-align:center}
+.t29-dtwin-source-panel{display:flex;min-height:0;flex-direction:column;gap:9px;overflow:auto}
+.t29-dtwin-source-metric,.t29-dtwin-waterlog{display:flex;flex-direction:column;gap:5px;padding:7px 8px;border:1px solid rgba(148,195,240,.14);border-radius:7px;background:rgba(4,16,33,.55)}
+.t29-dtwin-source-heading{display:flex;min-width:0;align-items:center;justify-content:space-between;gap:8px}
+.t29-dtwin-source-heading strong{color:#dcecff;font-size:11px;font-weight:600;white-space:nowrap}
+.t29-dtwin-value{color:#f5d17a;font-size:17px;font-weight:700;line-height:1.2}
+.t29-dtwin-value small{color:var(--hud-t3);font-size:10px;font-weight:400}
+.t29-dtwin-waterlog-list{display:flex;flex-direction:column;gap:4px}
+.t29-dtwin-waterlog-row{display:grid;grid-template-columns:minmax(58px,1fr) auto;align-items:center;gap:2px 8px;padding-top:4px;border-top:1px solid rgba(148,195,240,.09)}
+.t29-dtwin-waterlog-name{overflow:hidden;color:#c5d7e9;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.t29-dtwin-waterlog-value{color:#e5f2ff;font-size:11px;font-weight:650;white-space:nowrap}
+.t29-dtwin-waterlog-meta{grid-column:1/-1;display:flex;min-width:0;align-items:center;justify-content:space-between;gap:6px}
+.t29-dtwin-fallback-note{flex:none;color:#c7b4ff;font-size:9px;white-space:nowrap}
+.t29-dtwin-source-loading{display:flex;flex-direction:column;gap:7px;padding:5px 0}
+.t29-dtwin-source-loading i{display:block;height:18px;border-radius:5px;background:rgba(148,195,240,.1);animation:t29-dtwin-pulse 1.5s ease-in-out infinite}
+@keyframes t29-dtwin-pulse{50%{opacity:.42}}
+@media(max-width:1100px){.t29-dtwin-rule-grid{grid-template-columns:1fr}.t29-dtwin-rule{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}.t29-dtwin-rule .t29-dtwin-meta{grid-column:1/-1}}
