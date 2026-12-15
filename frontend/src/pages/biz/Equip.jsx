@@ -1,17 +1,21 @@
 // T22-2 设备资产：设备台账（详情含 PHM 研判、BOM 部件寿命、维保记录）、备品备件（出入库登记）、巡检计划（启停、执行记录、异常转工单）、设备 BOM 标准库
 // 来源：驾驶舱 污水厂 › 设备运维 的台账与办理部分；驾驶舱侧保留态势、监测与预测性维护研判
-import React, { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { http } from '../../api'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Select, PlantSelect, Search, fmtN, fmtT, light, BizIcon } from './kit'
 
 export default function Equip({ sub }) {
-  if (sub === 'spares') return <Spares />
+  const [qs] = useQS()
+  if (sub === 'spares') return <Spares key={['plantId', 'category', 'deviceCat', 'kw', 'low'].map(qs).join('|')} />
   if (sub === 'inspect') return <Inspect />
   if (sub === 'bom') return <Bom />
-  return <Ledger />
+  if (qs('tab') === 'records' || qs('tab') === 'plans') return <Inspect />
+  // URL 深链或浏览器返回改变筛选时重新分页，打开设备抽屉不重置页码。
+  return <Ledger key={['plantId', 'category', 'status', 'stationType', 'kw', 'critical', 'low', 'facility', 'kind', 'unitId'].map(qs).join('|')} />
 }
 
 const devStatus = { running: ['运行', 'green'], stopped: ['停机', 'gray'], fault: ['故障', 'red'], maintain: ['检修', 'orange'] }
@@ -24,16 +28,67 @@ const usePlantName = () => {
   return useMemo(() => Object.fromEntries(ps.map(p => [p.id, p.shortName || p.name])), [ps])
 }
 
+const facilities = [
+  ['water', '净水厂'], ['wastewater', '污水厂'], ['drainage', '排水泵站'], ['reservoir', '水库闸泵'], ['secondary', '二供泵房'],
+]
+const facilityName = Object.fromEntries(facilities)
+function facilityOf(device, plants) {
+  const plant = plants.find(p => String(p.id) === String(device.plantId))
+  // 泵站先按自身名称识别，避免把所属污水厂当作设备所在场所。
+  const ownName = `${device.stationName || ''} ${device.name || ''}`
+  if (/二供|二次供水|增压泵房/.test(ownName)) return 'secondary'
+  if (/水库|闸站|闸门|闸泵/.test(ownName)) return 'reservoir'
+  if (device.stationType === 'pump') return 'drainage'
+  if (device.stationType !== 'plant') return ''
+  const name = `${plant?.name || device.plantName || ''} ${plant?.shortName || ''}`
+  if (/二供|二次供水/.test(name)) return 'secondary'
+  if (/水库|闸站|闸泵/.test(name)) return 'reservoir'
+  if (/污水|再生水/.test(name)) return 'wastewater'
+  if (/净水|自来水|供水|水厂/.test(name)) return 'water'
+  return ''
+}
+
+// 服务端尚无厂站分类、单元筛选；取齐现有接口分页后再过滤，避免只过滤当前页。
+async function loadLedger(params, all) {
+  if (!all) return biz.get('/equip/ledger', params)
+  const size = 200
+  const first = await biz.get('/equip/ledger', { ...params, page: 1, size })
+  const list = [...(first.list || [])]
+  for (let page = 2; (page - 1) * size < first.total; page++) {
+    const next = await biz.get('/equip/ledger', { ...params, page, size })
+    list.push(...(next.list || []))
+  }
+  return { ...first, list }
+}
+
+function SpareWarning({ stats, plantId, onFilter }) {
+  if (!(stats?.low > 0)) return null
+  const to = `/biz/equip/spares?${new URLSearchParams({ low: '1', ...(plantId ? { plantId } : {}) })}`
+  return <Card title={<><BizIcon n="alert" /> 备品备件低库存自动警示 <Tag c="red">{stats.low} 类</Tag></>}
+    ext={onFilter ? <Btn sm onClick={onFilter}>查看全部低库存备件 ›</Btn> : <Link to={to}>查看全部低库存备件 ›</Link>}>
+    <div role="status" className="biz-alert biz-warn">当前{plantId ? '厂站' : '权限范围内'}有 {stats.low} 类备件低于安全库存，零库存共 {stats.zero || 0} 类；请结合采购周期及时补货。</div>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{(stats.lowList || []).slice(0, 3).map(p => <div key={p.id}>
+      <Tag c={p.stock <= 0 ? 'red' : 'orange'}>{p.stock <= 0 ? '缺货' : '低库存'}</Tag> {p.name}（{p.code}） · 库存 {fmtN(p.stock)} / 安全库存 {fmtN(p.safeStock)} {p.unit}
+      <span className="biz-over"> · 缺口 {fmtN(Math.max(0, p.safeStock - p.stock))} {p.unit}</span>{p.leadDays > 0 && ` · 采购周期 ${p.leadDays} 天`}
+    </div>)}</div>
+  </Card>
+}
+
 // ---------------------------------------------------------------- 设备台账
 function Ledger() {
   const [qs, setQs] = useQS()
+  const plants = usePlants()
   const plantId = qs('plantId'), category = qs('category'), status = qs('status'), stationType = qs('stationType'), kw = qs('kw'), id = qs('id')
+  const facility = qs('facility') || (qs('kind') === 'gate' ? 'reservoir' : ''), unitId = qs('unitId')
+  const localFilter = !!(facility || unitId)
   const critical = qs('critical') === '1', low = qs('low') === '1'
   const [page, setPage] = useState(1)
   const sts = useLoad(() => biz.get('/equip/ledger/stats', { plantId }), [plantId])
-  const st = useLoad(() => biz.get('/equip/ledger', { plantId, category, status, stationType, keyword: kw, critical, low, page, size: 20 }),
-    [plantId, category, status, stationType, kw, critical, low, page])
-  const s = sts.data, d = st.data
+  const spares = useLoad(() => biz.get('/equip/spares/stats', { plantId }), [plantId])
+  const st = useLoad(() => loadLedger({ plantId, category, status, stationType, keyword: kw, critical, low, page, size: 20 }, localFilter),
+    [plantId, category, status, stationType, kw, critical, low, localFilter ? 1 : page])
+  const filtered = useMemo(() => (st.data?.list || []).filter(x => (!facility || facilityOf(x, plants) === facility) && (!unitId || String(x.unitId) === unitId)), [st.data, facility, unitId, plants])
+  const s = sts.data, d = st.data && (localFilter ? { list: filtered.slice((page - 1) * 20, page * 20), total: filtered.length } : st.data)
   const pick = p => { setPage(1); setQs(p) }
   const toggle = (k, v) => pick({ [k]: qs(k) === v ? '' : v })
   return <>
@@ -46,6 +101,13 @@ function Ledger() {
       <Stat k="平均健康度" v={fmtN(s.avgHealth, 1)} color={healthColor(s.avgHealth)} />
       <Stat k="近 30 天维保" v={s.maint30} unit="次" />
     </div>}
+    <SpareWarning stats={!spares.loading && !spares.error ? spares.data : null} plantId={plantId} />
+    <Card title="设备所属分类" ext={<Link to="/wwtp/equipment">PHM 振动健康研判 ›</Link>}>
+      <div role="group" aria-label="设备所属分类筛选" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {[['', '全部设备'], ...facilities].map(([v, n]) => <button key={v} type="button" className={'biz-chip-f' + (facility === v ? ' biz-on' : '')}
+          aria-pressed={facility === v} onClick={() => pick({ facility: v, kind: '', id: '' })}>{n}</button>)}
+      </div>
+    </Card>
     <Card flush title="设备台账" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={stationType} onChange={v => pick({ stationType: v })} all="全部场所" options={Object.entries(stationName).map(([v, n]) => ({ v, n }))} />
@@ -53,16 +115,19 @@ function Ledger() {
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={Object.entries(devStatus).map(([v, [n]]) => ({ v, n }))} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/型号/厂家" />
       {(critical || low) && <Btn sm onClick={() => pick({ critical: '', low: '' })}>清除快捷筛选 ×</Btn>}
+      {unitId && <Btn sm onClick={() => pick({ unitId: '', id: '' })}>工艺单元 #{unitId} ×</Btn>}
     </>}>
-      {!d ? <Loading st={st} /> : <>
-        <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
+      {st.loading || !d ? <Loading st={st} /> : st.error ? <div className="biz-alert biz-err">加载失败：{st.error}</div> : <>
+        <Table rows={d.list} empty={facility ? `当前筛选范围暂无${facilityName[facility] || '该分类'}设备档案` : '暂无符合条件的设备'} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
           { k: 'code', t: '编码' },
           { k: 'name', t: '名称', r: x => <>{x.critical && <Tag c="purple">关键</Tag>} {x.name}</> },
           { k: 'plantName', t: '厂站' }, { k: 'stationType', t: '场所', r: x => stationName[x.stationType] || x.stationType },
+          { k: 'facility', t: '所属分类', r: x => facilityName[facilityOf(x, plants)] || '未分类' },
           { k: 'category', t: '类别' }, { k: 'model', t: '型号' }, { k: 'maker', t: '厂家' },
           { k: 'powerKw', t: '功率', num: true, r: x => `${fmtN(x.powerKw, 1)} kW` }, { k: 'installYear', t: '投运' },
           { k: 'status', t: '状态', r: x => stTag(x.status) },
           { k: 'health', t: '健康度', num: true, r: x => <b style={{ color: healthColor(x.health) }}>{fmtN(x.health, 1)}</b> },
+          { k: 'phm', t: 'PHM 振动健康', r: x => <PhmBadge id={x.id} /> },
           { k: 'runHours', t: '累计运行', num: true, r: x => `${fmtN(x.runHours, 0)} h` },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
@@ -74,6 +139,16 @@ function Ledger() {
 
 const phmLv = { normal: ['良好', 'green'], attention: ['关注', 'blue'], warning: ['预警', 'orange'], danger: ['危险', 'red'] }
 const maintColor = { 巡检: 'blue', 保养: 'green', 维修: 'orange', 大修: 'red' }
+
+function PhmBadge({ id }) {
+  const st = useLoad(() => http.get(`/devices/${id}/phm`), [id])
+  const phm = !st.loading && !st.error ? st.data : null
+  const [name, color] = phmLv[phm?.level] || ['暂无研判', 'gray']
+  const label = st.loading ? '研判中…' : st.error ? '研判不可用' : phm?.hasData === false ? '未接入振动' : name
+  return <Link to="/wwtp/equipment" onClick={e => e.stopPropagation()} title={phm?.conclusion || '前往 PHM 振动健康研判'}>
+    <Tag c={st.loading || st.error || phm?.hasData === false ? 'gray' : color}>{label}{phm?.hasData && phm.current != null ? ` · ${fmtN(phm.current, 2)} mm/s` : ''}</Tag>
+  </Link>
+}
 
 function DeviceDrawer({ id, onClose }) {
   const nav = useNavigate()
@@ -97,7 +172,7 @@ function DeviceDrawer({ id, onClose }) {
         <div><dt>累计运行</dt><dd>{fmtN(dv.runHours, 0)} h</dd></div>
       </dl>
       {phm && <>
-        <h4 style={{ margin: '16px 0 8px' }}>PHM 健康研判 <Tag c={lc}>{ln}</Tag></h4>
+        <h4 style={{ margin: '16px 0 8px' }}>PHM 健康研判 <Tag c={lc}>{ln}</Tag> <Link to="/wwtp/equipment">查看振动趋势 ›</Link></h4>
         <div className={'biz-alert' + (phm.level === 'danger' ? ' biz-err' : '')}>{phm.conclusion || '--'}</div>
         {!!phm.advice?.length && <ul style={{ margin: '8px 0', paddingLeft: 20 }}>{phm.advice.map(a => <li key={a}>{a}</li>)}</ul>}
         {phm.method && <div className="biz-muted">研判方法：{phm.method}</div>}
@@ -152,6 +227,7 @@ function Spares() {
       <Stat k="近 30 天入库" v={s.in30} unit="笔" />
       <Stat k="近 30 天领用" v={s.out30} unit="笔" />
     </div>}
+    <SpareWarning stats={!sts.loading && !sts.error ? s : null} plantId={plantId} onFilter={() => pick({ low: '1', category: '', deviceCat: '', kw: '' })} />
     <Card flush title="备品备件台账" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={(s?.byCategory || []).map(x => x.category).filter(Boolean)} />
@@ -177,14 +253,6 @@ function Spares() {
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
     </Card>
-    {s?.lowList?.length > 0 && !low && <Card title="补货提醒" ext={<span className="biz-muted">低于安全库存的备件，请按采购周期提前申请（物资采购 › 采购申请）</span>}>
-      <Table rows={s.lowList.slice(0, 10)} columns={[
-        { k: 'code', t: '编码' }, { k: 'name', t: '名称' }, { k: 'plant', t: '厂站', r: p => pn[p.plantId] || '--' },
-        { k: 'stock', t: '库存', num: true, r: p => <span className="biz-over">{fmtN(p.stock)} {p.unit}</span> },
-        { k: 'safeStock', t: '安全库存', num: true, r: p => `${fmtN(p.safeStock)} ${p.unit}` },
-        { k: 'leadDays', t: '采购周期', num: true, r: p => p.leadDays ? `${p.leadDays} 天` : '--' },
-      ]} />
-    </Card>}
     {txn && <SpareTxnDlg {...txn} onClose={() => setTxn(null)} onDone={() => { setTxn(null); reload() }} />}
     {flow && <SpareFlow p={flow} onClose={() => setFlow(null)} />}
   </>
@@ -234,14 +302,22 @@ function SpareFlow({ p, onClose }) {
 }
 
 // ---------------------------------------------------------------- 巡检计划
-const recColor = { done: ['已完成', 'green'], abnormal: ['有异常', 'red'], missed: ['漏检', 'orange'], doing: ['进行中', 'blue'] }
+const recColor = { done: ['已完成', 'green'], abnormal: ['有异常', 'red'], missed: ['逾期 / 漏检', 'orange'], doing: ['进行中', 'blue'] }
+const recordStatus = s => s === 'overdue' ? 'missed' : s
 const recTag = s => { const [n, c] = recColor[s] || [s, 'gray']; return <Tag c={c}>{n}</Tag> }
 
 function Inspect() {
   const [qs, setQs] = useQS()
-  const tab = qs('tab') || 'plans', plantId = qs('plantId')
+  const status = recordStatus(qs('status')), planId = qs('planId')
+  const tab = qs('tab') === 'records' || (!qs('tab') && (status || planId)) ? 'records' : 'plans', plantId = qs('plantId')
+  const recordsRef = useRef(null)
   const sts = useLoad(() => biz.get('/equip/inspect/stats', { plantId, days: 14 }), [plantId])
   const s = sts.data
+  useEffect(() => {
+    if (tab !== 'records') return
+    recordsRef.current?.scrollIntoView({ block: 'start' })
+    recordsRef.current?.focus({ preventScroll: true })
+  }, [tab, plantId, status, planId, sts.loading])
   const chart = s?.byDay?.length ? light({
     tooltip: { trigger: 'axis' }, legend: { data: ['完成', '异常', '漏检', '进行中'] },
     xAxis: { type: 'category', data: s.byDay.map(x => String(x.date).slice(5)) }, yAxis: { type: 'value', minInterval: 1 },
@@ -250,16 +326,18 @@ function Inspect() {
   }) : null
   return <>
     {s && <div className="biz-stats">
-      <Stat k="巡检计划" v={s.plans} unit={`个 · 启用 ${s.enabled ?? '--'}`} onClick={() => setQs({ tab: 'plans' })} />
+      <Stat k="巡检计划" v={s.plans} unit={`个 · 启用 ${s.enabled ?? '--'}`} onClick={() => setQs({ tab: 'plans', status: '', planId: '' })} />
       <Stat k={`近 ${s.days} 天应检`} v={s.total} unit="次" />
       <Stat k="完成率" v={fmtN(s.rate, 1)} unit="%" color={s.rate < 90 ? '#d97706' : '#16a34a'} />
-      <Stat k="漏检" v={s.missed} color={s.missed ? '#d97706' : undefined} onClick={() => setQs({ tab: 'records', status: 'missed' })} />
+      <Stat k="逾期 / 漏检" v={s.missed} color={s.missed ? '#d97706' : undefined} onClick={() => setQs({ tab: 'records', status: 'missed', planId: '' })} />
       <Stat k="发现异常" v={s.abnormal} unit={`次 · 问题 ${s.issues ?? 0} 项`} color={s.abnormal ? '#dc2626' : undefined} onClick={() => setQs({ tab: 'records', status: 'abnormal' })} />
       <Stat k="异常未转工单" v={s.unhandled} color={s.unhandled ? '#dc2626' : '#16a34a'} onClick={() => setQs({ tab: 'records', status: 'abnormal' })} />
     </div>}
-    {chart && <Card title={`近 ${s.days} 天巡检执行`}><div className="biz-chart" style={{ height: 220 }}><Chart option={chart} /></div></Card>}
     <Tabs value={tab} onChange={k => setQs({ tab: k, status: '', planId: '' })} items={[{ k: 'plans', n: '巡检计划' }, { k: 'records', n: '执行记录', c: s?.unhandled }]} />
-    {tab === 'records' ? <Records onChanged={sts.reload} /> : <Plans onChanged={sts.reload} />}
+    {tab === 'records' ? <div ref={recordsRef} tabIndex={-1} aria-label="巡检执行记录" style={{ scrollMarginTop: 'calc(var(--biz-top, 56px) + 16px)' }}>
+      <Records key={[plantId, status, planId].join('|')} onChanged={sts.reload} />
+    </div> : <Plans onChanged={sts.reload} />}
+    {chart && <Card title={`近 ${s.days} 天巡检执行`}><div className="biz-chart" style={{ height: 220 }}><Chart option={chart} /></div></Card>}
   </>
 }
 
@@ -297,7 +375,7 @@ function Records({ onChanged }) {
   const nav = useNavigate()
   const pn = usePlantName()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), status = qs('status'), planId = qs('planId')
+  const plantId = qs('plantId'), status = recordStatus(qs('status')), planId = qs('planId')
   const [page, setPage] = useState(1)
   const st = useLoad(() => biz.get('/equip/inspect/records', { plantId, planId, status, page, size: 20 }), [plantId, planId, status, page])
   const [run, busy] = useAct()
@@ -312,15 +390,17 @@ function Records({ onChanged }) {
   return <Card flush title="巡检执行记录" ext={<>
     <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
     <Select value={status} onChange={v => pick({ status: v })} all="全部结果" options={Object.entries(recColor).map(([v, [n]]) => ({ v, n }))} />
+    {status && <Btn sm onClick={() => pick({ status: '' })}>清除结果筛选 ×</Btn>}
     {planId && <Btn sm onClick={() => pick({ planId: '' })}>清除计划筛选 ×</Btn>}
   </>}>
-    {!d ? <Loading st={st} /> : <>
-      <Table rows={d.list} rowClass={r => r.status === 'abnormal' && !r.workOrderId && 'biz-row-over'} columns={[
+    {status === 'missed' && <div role="status" className="biz-alert biz-warn" style={{ margin: 12 }}>已定位逾期 / 漏检巡检记录；匹配项已高亮，可切换厂站或清除结果筛选查看其他记录。</div>}
+    {st.loading || !d ? <Loading st={st} /> : st.error ? <div className="biz-alert biz-err">加载失败：{st.error}</div> : <>
+      <Table rows={d.list} empty={status === 'missed' ? '当前筛选范围暂无逾期 / 漏检记录' : '暂无符合条件的巡检记录'} rowClass={r => (recordStatus(r.status) === 'missed' || (r.status === 'abnormal' && !r.workOrderId)) && 'biz-row-over'} columns={[
         { k: 'startAt', t: '开始时间', r: r => fmtT(r.startAt) }, { k: 'planName', t: '巡检计划' },
         { k: 'plant', t: '厂站', r: r => pn[r.plantId] || '--' }, { k: 'executor', t: '执行人' },
         { k: 'checked', t: '已检/点位', num: true, r: r => `${r.checked} / ${r.points}` },
         { k: 'abnormal', t: '异常项', num: true, r: r => r.abnormal ? <span className="biz-over">{r.abnormal}</span> : 0 },
-        { k: 'status', t: '结果', r: r => recTag(r.status) },
+        { k: 'status', t: '结果', r: r => recTag(recordStatus(r.status)) },
         { k: 'findings', t: '发现问题', r: r => r.findings || '--' },
         { k: 'wo', t: '工单', r: r => r.workOrderId
           ? <a onClick={() => nav(`/biz/order/workorders?id=${r.workOrderId}`)}>已转工单<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>
