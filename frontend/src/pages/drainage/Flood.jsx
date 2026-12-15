@@ -334,7 +334,7 @@ export default function Flood() {
     return { id: x.batch, x, lv: x.status === 'confirmed' ? 1 : x.status === 'draft' ? 2 : 4, tag: <HudTag c={c}>{t}</HudTag>, title: `${LEVEL_NAME[x.level]} · ${x.batch} · ${x.issuer}` }
   }) : null
 
-  return <div className='drh-c'>
+  return <div className='drh-c drh-flood-layout'>
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudKpis>

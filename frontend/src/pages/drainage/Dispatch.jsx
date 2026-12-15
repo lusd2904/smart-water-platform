@@ -128,7 +128,7 @@ const DispatchGISStage = forwardRef(function DispatchGISStage({ view, net, show,
     const pumps = [...(view.pumps || []), ...(view.storages || [])].filter(p => p.lng != null && p.lat != null).map(p => ({ ...p, kind: 'pump', state: p.status || 'normal' }))
     landmarkRef.current.update([...plants, ...pumps])
   }, [m.ready, view.plants, view.pumps, view.storages])
-  return <Map3D m={m} right={ctlRight} bottom={ctlBottom}><PumpLabels map={m.map} ready={m.ready} pumps={view.pumps} visible={show.pump} /></Map3D>
+  return <Map3D m={m} right={ctlRight} bottom={ctlBottom} className="drh-safe-map"><PumpLabels map={m.map} ready={m.ready} pumps={view.pumps} visible={show.pump} /></Map3D>
 })
 
 const SHOW0 = { net: true, WS: true, YS: true, zone: true, plant: true, pump: true, storage: true, cso: true, link: true, arrow: true, rain: true }
@@ -168,7 +168,7 @@ export default function Dispatch() {
   </>
 
   if (stageMode === '3d') {
-    return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
+    return <div className="drh-dispatch-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
       {panelsOpen && <aside aria-label="调度左侧约束与导览面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>
         <HudPanel title="全流程 3D 沙盘导览" icon="layers" style={{ flex: 'none' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--hud-t2)', lineHeight: 1.45 }}>
@@ -202,7 +202,7 @@ export default function Dispatch() {
     <HudCols key={panelsOpen ? 'open' : 'closed'} width={COL_WIDTH}
       left={panelsOpen ? leftCols : null}
       right={panelsOpen ? rightCols : null} />
-    <div className="drh-topbar" style={{ left: panelsOpen ? COL_WIDTH + 14 : 14, right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
+    <div className="drh-topbar drh-dispatch-responsive" style={{ left: panelsOpen ? COL_WIDTH + 14 : 14, right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <div className="drh-float" style={{ padding: '6px 10px', gap: 5 }}>
         <div className="row" style={{ gap: 8, justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

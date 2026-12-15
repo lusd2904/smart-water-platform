@@ -123,7 +123,7 @@ function StormSimLinkageCard({ storm }) {
 function TwinMapView({ onState, onViewport, ctlRight = 396 }) {
   const m = useMap3D({ zoom: 10.2, onViewport })
   useEffect(() => { onState(m) }, [m.map, m.ml, m.ready, m.lowEnd, m.mode, onState])
-  return <Map3D m={m} right={ctlRight} bottom={84} />
+  return <Map3D m={m} right={ctlRight} bottom={84} className="drh-safe-map" />
 }
 
 export default function Twin() {
@@ -160,7 +160,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const [rankTab, setRankTab] = useState('full') // full | risk
   const [layers, setLayers] = useState({ net: true, pump3d: true, overflow: true, hhPermit: false, hhHot: false, zones: false })
   const [layersOpen, setLayersOpen] = useState(false)
-  const [balanceOpen, setBalanceOpen] = useState(true)
+  const [balanceOpen, setBalanceOpen] = useState(false)
   const [zone, setZone] = useState(null)
   const [hhPop, setHhPop] = useState(null)
   const appliedFocus = useRef('')
@@ -498,7 +498,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     </HudPanel>
   </>
 
-  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
+  if (stageMode === '3d') return <div className="drh-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
     {panelsOpen && <aside aria-label="孪生左侧运行态势面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{left}</aside>}
     <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
       <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} colorMode={netMode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
@@ -514,7 +514,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     <HudCols key={panelsOpen ? 'open' : 'closed'} width={COL_WIDTH}
       left={panelsOpen ? left : null}
       right={panelsOpen ? right : null} />
-    <div className="drh-mid" style={{ left: panelsOpen ? COL_WIDTH + 14 : 14, right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
+    <div className="drh-mid drh-layout-responsive" style={{ left: panelsOpen ? COL_WIDTH + 14 : 14, right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <HudKpis>
         <HudKpi k="排水管网" icon="pipe" v={segLen || null} n={0} unit="km" sub={`${fmt(sumN(o?.segments), 0)} 段 · ${o?.zones ?? '--'} 片区`} />
         <HudKpi k="泵站调蓄(3D)" icon="pump" v={o ? sumN(o.pumps) : null} n={0} unit="座" sub={`运行 ${pumpN('running')} · 故障 ${pumpN('fault')}`} glow={pumpN('fault') ? 'danger' : undefined} />

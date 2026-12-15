@@ -276,7 +276,7 @@ export default function Outfall() {
           act={a => <button className="hud-btn ghost sm" onClick={e => { e.stopPropagation(); runSectionTrace(a.x) }}>溯源</button>} empty="暂无河道断面" />
       </div>
     </HudPanel>
-    <HudPanel title={sec ? `${sec.name} · 7日趋势（目标${sec.targetName}）` : '断面水质趋势'} icon="flask" style={{ flex: 'none', height: 210 }}>
+    <HudPanel title={sec ? `${sec.name} · 7日趋势（目标${sec.targetName}）` : '断面水质趋势'} icon="flask" style={{ flex: 'none', height: sec ? 210 : 96 }}>
       {!sec ? <div className="hud-empty">选择断面查看近 7 天水质</div> : secO ? <HudChart option={secO} /> : <div className="hud-skel" style={{ height: 150 }} />}
     </HudPanel>
   </>
@@ -394,9 +394,9 @@ export default function Outfall() {
 
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
-    <HudStage bg={<Map3D m={m} />}>
+    <HudStage bg={<Map3D m={m} className="drh-safe-map" />}>
       <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
-      <div className="drh-mid" style={midStyle}>
+      <div className="drh-mid drh-layout-responsive" style={midStyle}>
         <div className="drh-float" style={{ padding: '6px 10px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <HudSeg items={[{ k: 'map', t: '🗺️ 排口溯源图' }, { k: '3d', t: '🌊 排口河道 3D 断面' }]} value={stageMode} onChange={setStageMode} />
           <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>排口演示样本与 IoT 实测告警分开统计；种子/估算数据不计入实测超标告警</span>

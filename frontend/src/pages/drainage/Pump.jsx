@@ -314,9 +314,9 @@ export default function Pump() {
   return <>
     {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
-    <HudStage bg={stageMode === 'map' ? <Map3D m={m} /> : null}>
+    <HudStage bg={stageMode === 'map' ? <Map3D m={m} className="drh-safe-map" /> : null}>
       <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
-      <div className="drh-mid" style={midStyle}>
+      <div className="drh-mid drh-layout-responsive" style={midStyle}>
         <div className="drh-float" style={{ padding: '6px 10px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} />
           <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>演示/估算口径，非现场 SCADA 实测 · 单站数据来源见各项 source 标记</span>

@@ -36,6 +36,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
   const [page, setPage] = useState(1)
   const [st, setSt] = useState('')
   const [ver, setVer] = useState(0)
+  const [simOpen, setSimOpen] = useState(false)
   const orders = useApi(() => dapi.dispatchOrders({ page, size: SIZE, status: st }), [page, st, ver])
   const [effect, setEffect] = useState(null)
   const [sim, setSim] = useState(null)
@@ -109,9 +110,12 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
               </div>)}
       </div>
     </HudPanel>
-    <HudPanel title="方案对比 · 未来 6 h" icon="chart" style={{ flex: 'none', maxHeight: 230 }}
-      ext={<button className="hud-btn sm" disabled={!!sim?.loading} onClick={runSim}>{sim?.loading ? '计算中…' : '对比'}</button>}>
-      <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <HudPanel title="方案对比 · 未来 6 h" icon="chart" className={simOpen ? 'drh-compare-panel' : 'drh-compare-panel is-collapsed'} style={{ flex: 'none', height: simOpen ? 230 : 44 }}
+      ext={<>
+        <button className="hud-btn sm" disabled={!!sim?.loading} onClick={() => { setSimOpen(true); runSim() }}>{sim?.loading ? '计算中…' : '对比'}</button>
+        {simOpen && <button type="button" className="hud-btn ghost sm" onClick={() => setSimOpen(false)} aria-label="收起方案对比">收起</button>}
+      </>}>
+      {simOpen && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {!sim ? <div className="hud-empty">对比不调度与当前草稿。初雨以溢流次数和溢流量表示。</div>
           : sim.loading ? <div className="hud-skel" style={{ height: 72 }} />
             : sim.error ? <div className="hud-empty">{sim.error}</div>
@@ -131,7 +135,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
                 </div>
                 {!peaks.length && <div className="drh-hint">各厂峰值负荷暂无</div>}
               </>}
-      </div>
+      </div>}
     </HudPanel>
     <HudPanel title="调度指令" icon="dispatch" flex={1.15}
       ext={<HudSeg items={[{ k: '', t: '全部' }, { k: 'draft', t: '待确认' }, { k: 'executing', t: '执行中' }, { k: 'done', t: '已完成' }]} value={st} onChange={v => { setSt(v); setPage(1) }} />}>

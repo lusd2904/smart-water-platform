@@ -15,7 +15,7 @@ const modeSourceText = s => ({ monitor_readings: '设备上报', monitor_points_
 export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   const d = ov.data
   if (ov.loading || !d) return <>
-    <HudPanel title="约束总览" icon="gauge"><div className="hud-skel" style={{ height: 120 }} /></HudPanel>
+    <HudPanel title="约束总览" icon="gauge" flex={1.35}><div className="hud-skel" style={{ height: 120 }} /></HudPanel>
     <HudPanel title="厂负荷与剩余能力" icon="factory" flex={1}><div className="hud-skel" style={{ flex: 1 }} /></HudPanel>
   </>
   const top = [...(d.forebays || [])].sort((a, b) => {
@@ -39,7 +39,7 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   const riverText = riverBits.length ? `河道水位：${riverBits.join(' · ')}` : `河道水位：${rv.note || '未关联外江测站'}`
 
   return <>
-    <HudPanel title="约束总览" icon="gauge" style={{ flex: 'none' }}>
+    <HudPanel title="约束总览" icon="gauge" flex={1.35}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <CaliberLine note={d.note} error={ov.error} />
         <div className="drh-hint" style={rv.backed ? { color: 'var(--hud-danger)' } : null}>{riverText}{rv.caliber ? `（${rv.caliber}）` : ''}</div>
@@ -84,7 +84,7 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
         })}
       </div>
     </HudPanel>
-    <HudPanel title="泵站运行模式" icon="pump" style={{ flex: 'none' }} ext={<span>{qualityText(d.modeQuality) || '五类分布'}</span>}>
+    <HudPanel title="泵站运行模式" icon="pump" flex={1} ext={<span>{qualityText(d.modeQuality) || '五类分布'}</span>}>
       <div className="hud-bars">
         {d.modes.map(m => <HudBar key={m.k} name={m.name} v={m.n == null ? '暂无' : m.n} max={modeMax} n={0} unit={m.n == null ? '' : '座'} />)}
       </div>

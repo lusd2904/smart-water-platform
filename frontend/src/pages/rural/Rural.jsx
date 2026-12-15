@@ -259,7 +259,7 @@ export default function Rural() {
         <button className="hud-btn ghost sm" disabled={page >= Math.ceil((list.data.total || 0) / SIZE)} onClick={() => setPage(page + 1)}><Icon n="chevRight" s={13} /></button></div>}
     </HudPanel>
 
-    <HudPanel title={sel ? sel.name : '站点详情与 72h 过程'} icon="leaf" flex={1.35}
+    <HudPanel title={sel ? sel.name : '站点详情与 72h 过程'} icon="leaf" flex={sel ? 1.35 : undefined} style={sel ? undefined : { flex: 'none', height: 96 }}
       ext={sel && geo.data?.some(x => x.id === sel.id && x.hasCam) && <button className="hud-btn ghost sm" onClick={() => setVideoId(sel.id)} title="打开站点视频监控"><Icon n="video" s={13} />视频</button>}>
       {sel ? <RuralDetail id={sel.id} onOpenVideo={setVideoId} onOpen3D={open3D} /> : <div className="hud-empty">请在地图或列表中选择农污站点</div>}
     </HudPanel>
@@ -480,7 +480,7 @@ function RuralGisBg({ geoData, selected, mapMode, only, showCam, onPick, onCamer
     m.flyTo([selected.lng, selected.lat], Math.max(map.getZoom(), 13))
   }, [selected, ready, map, m.flyTo])
 
-  return <Map3D m={m} />
+  return <Map3D m={m} className="rr-safe-map" />
 }
 
 function RuralDetail({ id, onOpenVideo, onOpen3D }) {
