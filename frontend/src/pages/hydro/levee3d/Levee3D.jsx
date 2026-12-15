@@ -306,14 +306,14 @@ function createSceneLoader(engine, root, tasks, { onProgress, onDone } = {}) {
 }
 
 export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazard }) {
-  const engineRef = useRef(null), sceneRootRef = useRef(null), diagnosticsRef = useRef(null), hazardLayerRef = useRef(null), ribbonRef = useRef(null), loaderRef = useRef(null), weatherRef = useRef(null), beaconRef = useRef(null), loaderReadyRef = useRef(false), rainRef = useRef(0), rainFadeUntilRef = useRef(0), lowGpuFrameRef = useRef(null), previousRainRef = useRef(0)
+  const engineRef = useRef(null), sceneRootRef = useRef(null), diagnosticsRef = useRef(null), hazardLayerRef = useRef(null), ribbonRef = useRef(null), loaderRef = useRef(null), weatherRef = useRef(null), beaconRef = useRef(null), loaderReadyRef = useRef(false), rainRef = useRef(0), rainFadeUntilRef = useRef(0), lowGpuFrameRef = useRef(null), previousRainRef = useRef(0), themeCleanupRef = useRef(null), tourHostRef = useRef(null)
   const [sceneReady, setSceneReady] = useState(false)
   const [view, setView] = useState('all'), [shellAlpha, setShellAlpha] = useState(0.55)
   const [clip, setClip] = useState(28), [level, setLevel] = useState(Number(levee.level ?? levee.baseLv ?? 0))
   const [loadProgress, setLoadProgress] = useState(0)
   const [selectedHazard, setSelectedHazard] = useState('')
   useEffect(() => { setLevel(Number(levee.level ?? levee.baseLv ?? 0)) }, [levee.id, levee.level, levee.baseLv])
-  const { state: stormState, hydraulics } = useStormSim()
+  const { state: stormState, hydraulics, setParams: setStormParams } = useStormSim()
   const rainIntensity = Number(hydraulics?.rainIntensity ?? stormState?.rainIntensity ?? 0)
   const riverBackwaterM = Number(hydraulics?.flood?.riverBackwaterM ?? stormState?.flood?.riverBackwaterM ?? 0)
   const reservoirInflowMult = Number(hydraulics?.hydro?.reservoirInflowMult ?? stormState?.hydro?.reservoirInflowMult ?? 1)
@@ -321,8 +321,9 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
   const gateOpenText = gateOpenSuggest == null ? '' : ` · 建议闸开 ${Number(gateOpenSuggest) <= 1 ? Math.round(Number(gateOpenSuggest) * 100) : Math.round(Number(gateOpenSuggest))}%`
   rainRef.current = rainIntensity
   const levelMin = Number(levee.baseLv ?? Math.min(level, 0)), levelMax = Number(levee.crest ?? Math.max(level + 1, 10))
-  const modeledLevel = THREE.MathUtils.clamp(level + rainIntensity * 3.2 + riverBackwaterM, levelMin, levelMax)
-  const seepage = useMemo(() => seepageState(levee, modeledLevel, rainIntensity), [levee, modeledLevel, rainIntensity])
+  const localFloodLevel = THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax)
+  const seepage = useMemo(() => seepageState(levee, localFloodLevel, rainIntensity, riverBackwaterM), [levee, localFloodLevel, rainIntensity, riverBackwaterM])
+  const modeledLevel = seepage.riverLevel
   const activeHazard = selectedHazard || (rainIntensity >= 0.6 ? (modeledLevel >= levelMax ? '漫溢' : '管涌') : hazards[0]?.kind || '')
   const visibleHazards = useMemo(() => hazards.filter(h => !h.status || !['closed', '已销号'].includes(h.status)), [hazards])
   const defenseText = typeof defense === 'string' || typeof defense === 'number' ? defense : defense?.status || defense?.name || ''
@@ -338,14 +339,28 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     const sceneRoot = new THREE.Group(), diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [], programWarmupMs: 0 }
     sceneRoot.name = 'levee-scene'; sceneRoot.visible = !engine.lowGpu; engine.root.add(sceneRoot)
     sceneRootRef.current = sceneRoot; diagnosticsRef.current = diagnostics
+    const previousHost = window.__tw3dActiveTourHost
+    const tourHost = { scene: 'levee', engine, root: sceneRoot, camera: engine.camera, views: VIEWS, goView: key => { if (VIEWS[key]) engine.goView(key) }, getState: () => ({ level: modeledLevel, rainIntensity: rainRef.current, hazards: hazardLayerRef.current }) }
+    window.__tw3dActiveTourHost = tourHost; tourHostRef.current = { host: tourHost, previous: previousHost }
+    let themeNight = false
+    const applyTheme = (event, target = sceneRoot) => {
+      const theme = event?.detail?.theme ?? event?.detail ?? document.documentElement.dataset.theme ?? 'day'
+      const night = String(theme).toLowerCase().includes('night') || String(theme).toLowerCase().includes('dark')
+      themeNight = night
+      target.traverse(object => { if (object.name === '堤防日照灯光') { object.children[0].intensity = night ? 0.35 : 2.1; object.children[1].intensity = night ? 0.5 : 1.15 } })
+      engine.scene.background?.set?.(night ? 0x071423 : 0xa9d3ed)
+      engine.markActive(0)
+    }
+    sceneRoot.userData.applyLeveeTheme = (target = sceneRoot) => applyTheme(themeNight ? { detail: 'night' } : { detail: 'day' }, target)
+    window.addEventListener('sw:twin3d-theme', applyTheme); themeCleanupRef.current = () => window.removeEventListener('sw:twin3d-theme', applyTheme); applyTheme()
     if (engine.lowGpu) {
       const originalPrepareMaterials = engine.prepareMaterials.bind(engine)
       engine.prepareMaterials = (...args) => { diagnostics.prepareCalls++; return originalPrepareMaterials(...args) }
     }
     const tasks = [
-      { name: '堤防断面与护岸主体', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const group = await buildLevee({ id: levee.id, shellAlpha, lowGpu: engine.lowGpu, onBuildSlice: duration => engine._recordTiming?.('task-build', { task: '堤防断面与护岸主体', duration: Math.round(duration) }) }); return normalizeLowGpuMaterials(group, engine) } },
+      { name: '堤防断面与护岸主体', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const group = await buildLevee({ id: levee.id, shellAlpha, lowGpu: engine.lowGpu, onBuildSlice: duration => engine._recordTiming?.('task-build', { task: '堤防断面与护岸主体', duration: Math.round(duration) }) }); sceneRoot.userData.applyLeveeTheme?.(group); return normalizeLowGpuMaterials(group, engine) } },
       { name: '天气效果', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); weatherRef.current = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [100, 90], height: 36, count: engine.lowGpu ? 36 : 340 }); weatherRef.current?.group?.removeFromParent(); if (weatherRef.current?.group) stage.add(weatherRef.current.group); weatherRef.current?.update?.(performance.now() / 1000, 0, rainRef.current); return normalizeLowGpuMaterials(stage, engine) } },
-      { name: '险情标记与渗流流线', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM, lowGpu: engine.lowGpu }); hazardLayerRef.current = layer; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return normalizeLowGpuMaterials(stage, engine) } },
+      { name: '险情标记与渗流流线', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const stage = new THREE.Group(); const layer = buildHazards({ levee, hazards: visibleHazards, activeKind: activeHazard, level: localFloodLevel, rainIntensity, riverBackwaterM, lowGpu: engine.lowGpu }); hazardLayerRef.current = layer; stage.add(layer); const ribbon = WaterEffects.createFlowRibbon([[-32, modeledLevel, -9], [32, modeledLevel, -9]], { width: 0.2, color: 0x42d8ff, arrowColor: 0xe0f8ff, speed: 0.3 }); ribbonRef.current = ribbon; stage.add(ribbon.mesh); const beacon = WaterEffects.createBeaconRing({ radius: 2.6, height: 18, color: 0xff4b58 }); beacon.group.position.set(11, 0, 10.2); stage.add(beacon.group); beaconRef.current = beacon; return normalizeLowGpuMaterials(stage, engine) } },
     ]
     loaderReadyRef.current = false
     if (engine.lowGpu) {
@@ -388,7 +403,7 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
     if (!sceneReady || !loaderReadyRef.current) return
     let layer = hazardLayerRef.current
     if (!layer) return
-    layer.userData.updateState?.({ levee, hazards: visibleHazards, activeKind: activeHazard, level: THREE.MathUtils.clamp(level + rainIntensity * 3.2, levelMin, levelMax), rainIntensity, riverBackwaterM })
+    layer.userData.updateState?.({ levee, hazards: visibleHazards, activeKind: activeHazard, level: localFloodLevel, rainIntensity, riverBackwaterM })
     const diagnostics = diagnosticsRef.current
     if (diagnostics) diagnostics.inPlaceUpdates++
     engine._recordTiming?.('fix13d-diagnostic', { scene: 'levee', prepareCalls: diagnostics?.prepareCalls ?? 0, inPlaceUpdates: diagnostics?.inPlaceUpdates ?? 0 })
@@ -404,6 +419,9 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
   }, [rainIntensity])
   useEffect(() => () => {
     loaderRef.current?.cancel(); loaderRef.current = null
+    themeCleanupRef.current?.(); themeCleanupRef.current = null
+    if (window.__tw3dActiveTourHost === tourHostRef.current?.host) window.__tw3dActiveTourHost = tourHostRef.current.previous
+    tourHostRef.current = null
     weatherRef.current?.group?.traverse(object => object.userData.__lowGpuSourceGeometry?.dispose())
     weatherRef.current?.dispose?.(); weatherRef.current = null
     ribbonRef.current?.dispose?.(); ribbonRef.current = null
@@ -442,6 +460,6 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
 
   return <section className="lv3-shell" aria-label={levee.name || '堤防三维孪生'}>
     <TwinCanvas introScene="levee" className="lv3-stage" engineOpts={{ fov: 42, near: 0.2, far: 500, background: 0x071423, clipping: true }} views={VIEWS} activeView={view} onView={setView} shellAlpha={shellAlpha} clipRange={{ min: -28, max: 28, step: 1 }} clipValue={clip >= 28 ? null : clip} onClipChange={setClip} clipLabel="X 轴剖切" clipAxis="x" extraTools={extraTools} loadProgress={loadProgress} onEngineReady={syncEngine}>{overlay}</TwinCanvas>
-    <div className="lv3-storm"><StormSimBar scope="hydro" /><span>入库 {reservoirInflowMult.toFixed(2)}×{gateOpenText}</span><span>本地暴雨溃堤渗流推演，不控制现场工程</span></div>
+    <div className="lv3-storm"><div className="lv3-storm-stages" role="group" aria-label="六档堤防暴雨推演">{[0, 20, 40, 60, 80, 100].map((rainMmH, index) => <button type="button" key={rainMmH} aria-pressed={Math.round(stormState.rainMmH) === rainMmH} onClick={() => setStormParams({ rainMmH, durationH: rainMmH ? Math.max(stormState.durationH, 0.5) : 0 })}>{['晴', '小雨', '中雨', '大雨', '暴雨', '特大暴雨'][index]}</button>)}</div><StormSimBar scope="levee" compact /><span>外河顶托 {riverBackwaterM.toFixed(2)} m · 入库 {reservoirInflowMult.toFixed(2)}×{gateOpenText}</span><span>本地暴雨溃堤渗流推演，不控制现场工程</span></div>
   </section>
 }

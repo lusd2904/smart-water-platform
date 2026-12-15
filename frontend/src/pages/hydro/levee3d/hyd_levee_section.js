@@ -127,6 +127,33 @@ export async function build(opts = {}) {
     gnss.cyl(0.16, 0.1, x, 13.02, 0.9, M.yellow, 12)
   }
   gnss.build(group)
+  // Floodplain context: fields, village houses, tree rows and a service track.
+  const scenery = new THREE.Group(); scenery.name = '堤防周边农田与村庄'
+  const fieldMat = new THREE.MeshStandardMaterial({ color: 0x78994d, roughness: 1 })
+  const field = new THREE.Mesh(new THREE.PlaneGeometry(120, 44), fieldMat); field.rotation.x = -Math.PI / 2; field.position.set(0, -0.16, 39); field.receiveShadow = true; scenery.add(field)
+  const villageMat = new THREE.MeshStandardMaterial({ color: 0xd5c3a2, roughness: 0.9 })
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8f4935, roughness: 0.86 })
+  const treeMat = new THREE.MeshStandardMaterial({ color: 0x477344, roughness: 1 })
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x72533b, roughness: 1 })
+  for (let i = 0; i < 6; i++) {
+    const x = -43 + i * 17, z = 48 + (i % 2) * 4
+    const house = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.2, 4.2), villageMat); house.position.set(x, 1.45, z); house.castShadow = true; scenery.add(house)
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.9, 2.15, 4), roofMat); roof.rotation.y = Math.PI / 4; roof.position.set(x, 4.12, z); roof.castShadow = true; scenery.add(roof)
+    for (const tx of [x - 5.2, x + 5.2]) {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.1, 6), trunkMat); trunk.position.set(tx, 0.9, z + 2.6); scenery.add(trunk)
+      const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.25, 1), treeMat); crown.position.set(tx, 2.5, z + 2.6); scenery.add(crown)
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    const row = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 30), new THREE.MeshStandardMaterial({ color: i % 2 ? 0x9ab56a : 0x6f8d48, roughness: 1 }))
+    row.position.set(-46 + i * 6, -0.125, 25); scenery.add(row)
+  }
+  // Daylight starts bright; the theme event updates these existing light objects.
+  const daylight = new THREE.Group(); daylight.name = '堤防日照灯光';
+  const sun = new THREE.DirectionalLight(0xffedc2, 2.1); sun.position.set(-32, 52, -24); sun.castShadow = true; daylight.add(sun)
+  const fill = new THREE.HemisphereLight(0xcce8ff, 0x71804c, 1.15); daylight.add(fill); scenery.add(daylight)
+  scenery.userData.daylight = daylight
+  group.add(scenery)
   if (opts.lowGpu) {
     sliceStarted = await buildPartsSliced(parts, group, opts, sliceStarted)
     sliceStarted = await buildPartsSliced(shellParts, group, opts, sliceStarted, 32, true, shells)
@@ -147,6 +174,7 @@ export async function build(opts = {}) {
     { key: 'levee-piezometers', category: '安全监测', name: '阵列测压管', object: equipMeshes[0] },
   ]
   group.userData.shells = shells
+  group.userData.daylight = daylight
   group.userData.updateState = state => { if (Number.isFinite(state?.shellAlpha)) setAlpha(state.shellAlpha) }
   group.userData.animate = () => {}
   soil.dispose(); silt.dispose(); gravel.dispose(); clay.dispose(); rocks.dispose()
