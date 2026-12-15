@@ -57,6 +57,44 @@ func bizCheckBtn(c *gin.Context, code string) bool {
 	return false
 }
 
+// bizDrDispatchApplyStatus applies the shared drainage dispatch state flow and button permission.
+func (h *H) bizDrDispatchApplyStatus(c *gin.Context, o *DrDispatchOrder, target string) bool {
+	allowed := false
+	for _, status := range drDispFlow[o.Status] {
+		allowed = allowed || status == target
+	}
+	if !allowed {
+		resp.Fail(c, http.StatusBadRequest, "当前状态不能执行该操作")
+		return false
+	}
+
+	permission := "order.dispatch.exec"
+	if target == "issued" || target == "rejected" {
+		permission = "order.dispatch.edit"
+	}
+	if !bizCheckBtn(c, permission) {
+		return false
+	}
+
+	ids := mw.Get(c).PlantIDs
+	result := h.DB.Model(&DrDispatchOrder{}).
+		Where("id = ? AND plant_id IN ? AND status = ?", o.ID, ids, o.Status).
+		Updates(map[string]any{"status": target, "updated_at": time.Now()})
+	if result.Error != nil {
+		resp.Fail(c, http.StatusInternalServerError, result.Error.Error())
+		return false
+	}
+	if result.RowsAffected == 0 {
+		resp.Fail(c, http.StatusConflict, "指令状态已变化，请刷新")
+		return false
+	}
+	if err := h.DB.Where("id = ? AND plant_id IN ?", o.ID, ids).Limit(1).First(o).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "指令不存在或无权访问")
+		return false
+	}
+	return true
+}
+
 // bizPlantScope plant_id IN PlantIDs，并处理可选 ?plantId=；越权返回 false（已写 403）
 func bizPlantScope(c *gin.Context, q *gorm.DB) (*gorm.DB, bool) {
 	q = q.Where("plant_id IN ?", mw.Get(c).PlantIDs)
@@ -309,28 +347,9 @@ func (h *H) bizDispStatus(c *gin.Context) {
 			resp.Fail(c, http.StatusNotFound, "指令不存在或无权访问")
 			return
 		}
-		ok := false
-		for _, s := range drDispFlow[o.Status] {
-			ok = ok || s == in.Status
-		}
-		if !ok {
-			resp.Fail(c, http.StatusBadRequest, "当前状态不能执行该操作")
+		if !h.bizDrDispatchApplyStatus(c, &o, in.Status) {
 			return
 		}
-		if !bizCheckBtn(c, btnOf(in.Status)) {
-			return
-		}
-		r := h.DB.Model(&DrDispatchOrder{}).Where("id = ? AND status = ?", o.ID, o.Status).
-			Updates(map[string]any{"status": in.Status, "updated_at": time.Now()})
-		if r.Error != nil {
-			resp.Fail(c, http.StatusInternalServerError, r.Error.Error())
-			return
-		}
-		if r.RowsAffected == 0 {
-			resp.Fail(c, http.StatusConflict, "指令状态已变化，请刷新")
-			return
-		}
-		h.DB.Limit(1).Find(&o, o.ID)
 		row = bizDrDispRow(o)
 	default:
 		resp.Fail(c, http.StatusBadRequest, "参数错误")

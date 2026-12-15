@@ -59,7 +59,7 @@ func init() {
 		g.GET("/dispatch/balance", h.drDispatchBalance)
 		g.GET("/dispatch/orders", h.drDispatchOrders)
 		g.POST("/dispatch/orders", mw.RequirePerm(h.DB, "workorder.create"), h.drDispatchCreate)
-		g.PATCH("/dispatch/orders/:id", h.drDispatchUpdate)
+		g.PATCH("/dispatch/orders/:id", h.bizLoad(), h.drDispatchUpdate)
 		g.POST("/dispatch/simulate", h.drDispatchSimulate)
 		g.GET("/dispatch/orders/:id/effect", h.drDispatchEffect)
 		// T24-E：检查井按视窗查询（只读，高缩放叠加用）
@@ -1454,22 +1454,19 @@ func (h *H) drDispatchUpdate(c *gin.Context) {
 	var in struct {
 		Status string `json:"status"`
 	}
-	c.ShouldBindJSON(&in)
+	if c.ShouldBindJSON(&in) != nil {
+		resp.Fail(c, 400, "参数错误")
+		return
+	}
 	var o DrDispatchOrder
-	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), mw.Get(c).PlantIDs).First(&o).Error != nil {
-		resp.Fail(c, 404, "指令不存在")
+	ids := mw.Get(c).PlantIDs
+	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&o).Error != nil {
+		resp.Fail(c, 404, "指令不存在或无权访问")
 		return
 	}
-	ok := false
-	for _, s := range drDispFlow[o.Status] {
-		ok = ok || s == in.Status
-	}
-	if !ok {
-		resp.Fail(c, 400, fmt.Sprintf("不能从 %s 流转到 %s", o.Status, in.Status))
+	if !h.bizDrDispatchApplyStatus(c, &o, in.Status) {
 		return
 	}
-	o.Status = in.Status
-	h.DB.Save(&o)
 	resp.OK(c, o)
 }
 
