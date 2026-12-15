@@ -12,6 +12,7 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func init() {
@@ -34,12 +35,16 @@ type t27Event struct {
 }
 
 func (h *H) t27EventsFeed(c *gin.Context) {
+	sc := mw.Get(c)
+	if !t27EventsScopeParamsAllowed(c, h.DB, sc) {
+		resp.Fail(c, http.StatusForbidden, "无权访问请求的组织或厂站")
+		return
+	}
 	domain := c.DefaultQuery("domain", "all")
 	if domain != "all" && domain != "supply" && domain != "drainage" && domain != "wwtp" && domain != "hydro" {
 		resp.Fail(c, http.StatusBadRequest, "无效的事件域")
 		return
 	}
-	sc := mw.Get(c)
 	events := make([]t27Event, 0)
 	if domain == "all" || domain == "supply" {
 		var rows []SupLeakOrder
@@ -97,6 +102,19 @@ func (h *H) t27EventsFeed(c *gin.Context) {
 			events = append(events, t27MakeEvent("hydro", sev, "堤防险情："+row.Kind+" "+row.Location, "levee_hazard", row.ID, "/hydro/levee", "/biz/work/alarms", "hyd_hazards", row.CreatedAt))
 		}
 	}
+	if values, ok := c.Request.URL.Query()["entityId"]; ok {
+		allowed := make(map[uint]bool, len(events))
+		for _, event := range events {
+			allowed[event.EntityID] = true
+		}
+		for _, value := range values {
+			id, err := strconv.ParseUint(value, 10, 32)
+			if err != nil || id == 0 || !allowed[uint(id)] {
+				resp.Fail(c, http.StatusForbidden, "无权访问请求的事件")
+				return
+			}
+		}
+	}
 	sort.SliceStable(events, func(i, j int) bool {
 		if events[i].Severity != events[j].Severity {
 			return events[i].Severity < events[j].Severity
@@ -109,7 +127,40 @@ func (h *H) t27EventsFeed(c *gin.Context) {
 		}
 		return events[i].EntityID < events[j].EntityID
 	})
-	resp.OK(c, gin.H{"list": events, "total": len(events)})
+	resp.OK(c, gin.H{"source": "t27_events_feed", "list": events, "total": len(events)})
+}
+
+func t27EventsScopeParamsAllowed(c *gin.Context, db *gorm.DB, sc *mw.Scope) bool {
+	for _, key := range []string{"plantId"} {
+		for _, value := range c.Request.URL.Query()[key] {
+			id, err := strconv.ParseUint(value, 10, 32)
+			if err != nil || id == 0 || !t27Allowed(sc.PlantIDs, uint(id)) {
+				return false
+			}
+		}
+	}
+	orgIDs := append([]string(nil), c.Request.URL.Query()["orgId"]...)
+	if header := c.GetHeader("X-Org-Id"); header != "" {
+		orgIDs = append(orgIDs, header)
+	}
+	for _, value := range orgIDs {
+		id, err := strconv.ParseUint(value, 10, 32)
+		if err != nil || id == 0 {
+			return false
+		}
+		if uint(id) == sc.Org.ID {
+			continue
+		}
+		if db == nil || !db.Migrator().HasTable(&model.Org{}) {
+			return false
+		}
+		var org model.Org
+		if err := db.Select("id", "path").First(&org, uint(id)).Error; err != nil ||
+			sc.Org.Path == "" || !strings.HasPrefix(org.Path, sc.Org.Path) {
+			return false
+		}
+	}
+	return true
 }
 
 func t27MakeEvent(domain string, severity int, title, entityType string, id uint, cockpitRoute, bizRoute, source string, at time.Time) t27Event {

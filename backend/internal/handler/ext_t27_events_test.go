@@ -24,13 +24,13 @@ func t27Router(t *testing.T, migrate bool) (*gin.Engine, *gorm.DB) {
 		t.Fatal(err)
 	}
 	if migrate {
-		if err := db.AutoMigrate(&SupLeakOrder{}, &model.PumpStation{}, &model.Outfall{}, &model.Alarm{}, &model.Device{}, &HydHazard{}); err != nil {
+		if err := db.AutoMigrate(&model.Org{}, &SupLeakOrder{}, &model.PumpStation{}, &model.Outfall{}, &model.Alarm{}, &model.Device{}, &HydHazard{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r := gin.New()
 	r.GET("/api/t27/events/feed", func(c *gin.Context) {
-		c.Set("sw.scope", &mw.Scope{RootPath: "/1/2/", PlantIDs: []uint{11}})
+		c.Set("sw.scope", &mw.Scope{RootPath: "/1/2/", Org: model.Org{Base: model.Base{ID: 2}, Path: "/1/2/"}, PlantIDs: []uint{11}})
 		(&H{DB: db}).t27EventsFeed(c)
 	})
 	return r, db
@@ -50,8 +50,9 @@ func t27Payload(t *testing.T, w *httptest.ResponseRecorder) []t27Event {
 	t.Helper()
 	var body struct {
 		Data struct {
-			List  []t27Event `json:"list"`
-			Total int        `json:"total"`
+			Source string     `json:"source"`
+			List   []t27Event `json:"list"`
+			Total  int        `json:"total"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -59,6 +60,9 @@ func t27Payload(t *testing.T, w *httptest.ResponseRecorder) []t27Event {
 	}
 	if body.Data.Total != len(body.Data.List) {
 		t.Fatalf("total %d != list length %d", body.Data.Total, len(body.Data.List))
+	}
+	if body.Data.Source == "" {
+		t.Fatal("feed is missing top-level source")
 	}
 	return body.Data.List
 }
@@ -119,5 +123,51 @@ func TestT27EventsEmptyTablesAndInvalidDomain(t *testing.T) {
 	w = t27Request(r, "other")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid domain status=%d", w.Code)
+	}
+}
+
+func TestT27EventsRejectsOutOfScopeSelectors(t *testing.T) {
+	r, db := t27Router(t, true)
+	for _, org := range []model.Org{
+		{Base: model.Base{ID: 1}, Code: "ORG-1", Path: "/1/"},
+		{Base: model.Base{ID: 2}, Code: "ORG-2", Path: "/1/2/"},
+		{Base: model.Base{ID: 3}, Code: "ORG-3", Path: "/1/3/"},
+		{Base: model.Base{ID: 4}, Code: "ORG-4", Path: "/1/2/4/"},
+	} {
+		if err := db.Create(&org).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.PumpStation{PlantID: 11, Code: "AUTHORIZED-11", Name: "授权泵站", Status: "fault"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		path   string
+		org    string
+		wantOK bool
+	}{
+		{name: "allowed plant", path: "/api/t27/events/feed?plantId=11", wantOK: true},
+		{name: "allowed organization query", path: "/api/t27/events/feed?orgId=4", wantOK: true},
+		{name: "foreign plant", path: "/api/t27/events/feed?plantId=99"},
+		{name: "foreign organization query", path: "/api/t27/events/feed?orgId=3"},
+		{name: "foreign organization header", path: "/api/t27/events/feed", org: "3"},
+		{name: "foreign entity", path: "/api/t27/events/feed?entityId=99"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			if tt.org != "" {
+				req.Header.Set("X-Org-Id", tt.org)
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if tt.wantOK && w.Code != http.StatusOK {
+				t.Fatalf("authorized selector status=%d body=%s", w.Code, w.Body.String())
+			}
+			if !tt.wantOK && w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
+				t.Fatalf("out-of-scope selector status=%d, want 403 or 404: %s", w.Code, w.Body.String())
+			}
+		})
 	}
 }
