@@ -134,12 +134,13 @@ func (IotBind) TableName() string { return "iot_bind" }
 
 // IotShadow 设备影子：reported 为最近一次上报的属性值，desired 只存采集周期与报警阈值
 type IotShadow struct {
-	ID        uint      `gorm:"primaryKey" json:"-"`
-	IotCode   string    `gorm:"size:40;uniqueIndex" json:"iotCode"`
-	Reported  string    `gorm:"type:text" json:"reported"` // JSON
-	Desired   string    `gorm:"type:text" json:"desired"`  // JSON：{"sampleSec":60,"alarmLimit":{"属性code":阈值}}
-	Version   int       `json:"version"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        uint       `gorm:"primaryKey" json:"-"`
+	IotCode   string     `gorm:"size:40;uniqueIndex" json:"iotCode"`
+	Reported  string     `gorm:"type:text" json:"reported"` // JSON
+	Desired   string     `gorm:"type:text" json:"desired"`  // JSON：{"sampleSec":60,"alarmLimit":{"属性code":阈值}}
+	DesiredAt *time.Time `json:"desiredAt"`
+	Version   int        `json:"version"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 }
 
 func (IotShadow) TableName() string { return "iot_shadow" }

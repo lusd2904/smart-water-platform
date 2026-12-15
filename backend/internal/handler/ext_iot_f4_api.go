@@ -13,7 +13,47 @@ import (
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+func init() {
+	AddRoutes(func(h *H, _ *gin.RouterGroup) {
+		installIotShadowDesiredAtCallbacks(h.DB)
+	})
+}
+
+// The legacy configuration endpoint uses map-based GORM updates. Track only
+// desired changes so telemetry updates cannot extend the acknowledgement clock.
+func installIotShadowDesiredAtCallbacks(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	_ = db.Callback().Create().Before("gorm:create").Register("iot:shadow_desired_at_create", func(tx *gorm.DB) {
+		if tx.Statement.Schema == nil || tx.Statement.Schema.Table != "iot_shadow" {
+			return
+		}
+		now := time.Now()
+		tx.Statement.SetColumn("DesiredAt", &now)
+	})
+	_ = db.Callback().Update().Before("gorm:update").Register("iot:shadow_desired_at_update", func(tx *gorm.DB) {
+		if tx.Statement.Schema == nil || tx.Statement.Schema.Table != "iot_shadow" || !iotShadowDesiredChanged(tx) {
+			return
+		}
+		now := time.Now()
+		tx.Statement.SetColumn("DesiredAt", &now)
+	})
+}
+
+func iotShadowDesiredChanged(tx *gorm.DB) bool {
+	if values, ok := tx.Statement.Dest.(map[string]any); ok {
+		for key := range values {
+			if strings.EqualFold(key, "desired") {
+				return true
+			}
+		}
+	}
+	return tx.Statement.Changed("Desired")
+}
 
 func iotF4Plants(c *gin.Context) ([]uint, bool) {
 	if _, ok := iotMustScope(c); !ok {
@@ -158,7 +198,11 @@ func (h *H) f4ShadowBody(dev IotDevice, now time.Time) gin.H {
 	desired := f4JSONMap(shadow.Desired)
 	cfg, hasCfg := f4ReportedCfg(root)
 	ver := f4DesiredVer(shadow.Version, desired)
-	ack := f4Ack(hasCfg, cfg, ver, shadow.UpdatedAt, now, time.Duration(iotF4AckTimeoutMin)*time.Minute)
+	desiredAt := shadow.UpdatedAt // legacy rows without desired_at use their previous clock.
+	if shadow.DesiredAt != nil {
+		desiredAt = *shadow.DesiredAt
+	}
+	ack := f4Ack(hasCfg, cfg, ver, desiredAt, now, time.Duration(iotF4AckTimeoutMin)*time.Minute)
 	var cfgOut any
 	if hasCfg {
 		cfgOut = cfg
@@ -175,11 +219,12 @@ func (h *H) f4ShadowBody(dev IotDevice, now time.Time) gin.H {
 		"rows":           f4ShadowTable(desired, props),
 		"desired":        desired,
 		"desiredVersion": ver,
+		"desiredAt":      desiredAt,
 		"cfgVersion":     cfgOut,
 		"ack":            ack,
 		"ackText":        f4AckText(ack),
 		"ackTimeoutMin":  iotF4AckTimeoutMin,
-		"receiptNote":    "iot-sim 未订阅配置下发主题，不会把 cfgVersion 回填进 reported。未带回执版本时显示待回执；影子超过 " + strconv.Itoa(iotF4AckTimeoutMin) + " 分钟仍无 cfgVersion 记为回执超时。在线上报会刷新影子时间，所以在线设备通常一直是待回执。掉线仍返回最后上报值和期望配置。",
+		"receiptNote":    "iot-sim 未订阅配置下发主题，不会把 cfgVersion 回填进 reported。未带回执版本时显示待回执；期望配置超过 " + strconv.Itoa(iotF4AckTimeoutMin) + " 分钟仍无 cfgVersion 记为回执超时。掉线仍返回最后上报值和期望配置。",
 	}
 }
 

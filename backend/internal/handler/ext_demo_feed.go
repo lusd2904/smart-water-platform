@@ -37,16 +37,17 @@ const demoFeedLayout = "2006-01-02 15:04:05"
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
-		if os.Getenv("SW_DEMO_FEED") != "true" {
+		demoEnabled := os.Getenv("SW_DEMO_FEED") == "true"
+		if !demoEnabled && !iotRetentionEnabled() {
 			return
 		}
 		if os.Getenv("SW_DB_DRIVER") != "mysql" || !demoFeedLocalDB(os.Getenv("SW_DSN")) {
-			fmt.Println("demo feed: 不是本地 Docker MySQL，已跳过")
+			fmt.Println("demo feed / IoT retention: 不是本地 Docker MySQL，已跳过")
 			return
 		}
 		go func() {
 			time.Sleep(15 * time.Second) // 等其余 ext 模块建表、补数完成
-			if iotEnabled() {
+			if demoEnabled && iotEnabled() {
 				// 物联网开启：等 iot_bind 种子就绪，已绑定的点位改由 MQTT 实时写入，续写跳过
 				select {
 				case <-iotReady:
@@ -59,11 +60,17 @@ func init() {
 					fmt.Println("demo feed: 统计物联网绑定失败:", err)
 				}
 			}
-			h.demoFeed()
+			if demoEnabled {
+				h.demoFeed()
+			}
+			h.iotRetentionPruneFromDBClock()
 			t := time.NewTicker(5 * time.Minute)
 			defer t.Stop()
 			for range t.C {
-				h.demoFeed()
+				if demoEnabled {
+					h.demoFeed()
+				}
+				h.iotRetentionPruneFromDBClock()
 			}
 		}()
 	})
@@ -256,12 +263,113 @@ func (h *H) demoFeedPrune(now time.Time) (int64, error) {
 		if baseline := last.AddDate(0, 0, -7); tableCut.After(baseline) {
 			tableCut = baseline
 		}
-		q := "DELETE FROM " + t.name + " WHERE ts < ? ORDER BY ts ASC LIMIT 10000"
+		q := "DELETE FROM " + t.name + " WHERE ts < ?"
+		if h.DB.Migrator().HasTable("iot_bind") {
+			q += demoFeedNonIotRows(t.name)
+		}
+		q += " ORDER BY ts ASC LIMIT 10000"
 		if h.DB.Dialector.Name() == "sqlite" {
 			// SQLite 默认不编译 DELETE ORDER BY LIMIT，使用等价的主键子查询。
-			q = "DELETE FROM " + t.name + " WHERE id IN (SELECT id FROM " + t.name + " WHERE ts < ? ORDER BY ts ASC LIMIT 10000)"
+			inner := "SELECT id FROM " + t.name + " WHERE ts < ?"
+			if h.DB.Migrator().HasTable("iot_bind") {
+				inner += demoFeedNonIotRows(t.name)
+			}
+			q = "DELETE FROM " + t.name + " WHERE id IN (" + inner + " ORDER BY ts ASC LIMIT 10000)"
 		}
 		r := h.DB.Exec(q, tableCut.Format(demoFeedLayout))
+		if r.Error != nil {
+			return total, r.Error
+		}
+		total += r.RowsAffected
+	}
+	return total, nil
+}
+
+// Generic demo pruning must leave IoT-bound points to SW_IOT_KEEP_DAYS and its
+// independent enable switch. Unbound demo rows retain the existing policy.
+func demoFeedNonIotRows(table string) string {
+	switch table {
+	case "device_readings":
+		return " AND NOT EXISTS (SELECT 1 FROM iot_bind b WHERE b.target = 'device' AND b.target_id = device_readings.device_id AND b.target_code = device_readings.code)"
+	case "monitor_readings":
+		return " AND NOT EXISTS (SELECT 1 FROM iot_bind b WHERE b.target = 'monitor' AND b.target_id = monitor_readings.point_id)"
+	case "metric_points":
+		return " AND NOT EXISTS (SELECT 1 FROM iot_bind b WHERE b.target = 'metric' AND b.target_id = metric_points.plant_id AND b.target_code = metric_points.code)"
+	default:
+		return ""
+	}
+}
+
+// IoT retention defaults to the demo-feed switch for compatibility; setting it
+// to true runs retention independently when demo continuation is disabled.
+func iotRetentionEnabled() bool {
+	v := strings.TrimSpace(os.Getenv("SW_IOT_RETENTION_ENABLE"))
+	if v == "" {
+		return os.Getenv("SW_DEMO_FEED") == "true"
+	}
+	return strings.EqualFold(v, "true") || v == "1"
+}
+
+func iotRetentionKeepDays() int {
+	keep := 45
+	if n, err := strconv.Atoi(os.Getenv("SW_IOT_KEEP_DAYS")); err == nil {
+		keep = n
+	}
+	if keep < 14 {
+		keep = 14
+	}
+	if keep > 36500 {
+		keep = 36500
+	}
+	return keep
+}
+
+// iotRetentionPruneFromDBClock uses the database wall clock, matching the
+// timestamp storage convention used by the IoT reading tables.
+func (h *H) iotRetentionPruneFromDBClock() {
+	clock := "SELECT NOW()"
+	if h.DB.Dialector.Name() == "sqlite" {
+		clock = "SELECT datetime('now')"
+	}
+	var now time.Time
+	if err := h.DB.Raw(clock).Scan(&now).Error; err != nil {
+		fmt.Println("IoT retention clock:", err)
+		return
+	}
+	if _, err := h.iotRetentionPrune(now); err != nil {
+		fmt.Println("IoT retention 清理:", err)
+	}
+}
+
+// iotRetentionPrune deletes expired IoT readings and hourly counters in
+// bounded batches. The strict hour cutoff leaves the current hour untouched.
+func (h *H) iotRetentionPrune(now time.Time) (int64, error) {
+	if !iotRetentionEnabled() || os.Getenv("SW_DB_DRIVER") != "mysql" || !demoFeedLocalDB(os.Getenv("SW_DSN")) {
+		return 0, nil
+	}
+	cut := now.AddDate(0, 0, -iotRetentionKeepDays())
+	tables := []struct {
+		name, column string
+	}{
+		{"device_readings", "ts"},
+		{"monitor_readings", "ts"},
+		{"iot_stats_hour", "hour"},
+	}
+	var total int64
+	for _, table := range tables {
+		if !h.DB.Migrator().HasTable(table.name) {
+			continue
+		}
+		if table.name == "iot_stats_hour" && !h.DB.Migrator().HasIndex(table.name, "idx_iot_retention_hour") {
+			if err := h.DB.Exec("CREATE INDEX idx_iot_retention_hour ON iot_stats_hour (hour)").Error; err != nil {
+				return total, err
+			}
+		}
+		q := fmt.Sprintf("DELETE FROM %s WHERE %s < ? ORDER BY %s ASC LIMIT 10000", table.name, table.column, table.column)
+		if h.DB.Dialector.Name() == "sqlite" {
+			q = fmt.Sprintf("DELETE FROM %s WHERE id IN (SELECT id FROM %s WHERE %s < ? ORDER BY %s ASC LIMIT 10000)", table.name, table.name, table.column, table.column)
+		}
+		r := h.DB.Exec(q, cut.Format(demoFeedLayout))
 		if r.Error != nil {
 			return total, r.Error
 		}
