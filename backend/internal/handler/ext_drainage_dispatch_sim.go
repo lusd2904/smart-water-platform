@@ -1953,7 +1953,7 @@ func (h *H) drDispatchEffect(c *gin.Context) {
 	bw := drEffWindow{From: anchor.Add(-drSimHours * time.Hour), To: anchor, Series: before, Summary: drEffSummarize(before)}
 	aw := drEffWindow{From: anchor, To: anchor.Add(drSimHours * time.Hour), Series: after, Summary: drEffSummarize(after)}
 	plan := drParseDispatchPlan(o.Command)
-	note := "效果窗口为执行时刻前后各 6 小时；无执行记录时显式使用创建时刻作对照，完成回执缺少开始回执时标为 completedAt。历史液位、流量缺少来源证明，均标为 estimated；缺测不补流量。溢流仅为有读数时的能力差估算，连续正值段计一次，不作为实测告警或考核。COD 负荷与易涝点水深见 effects，均附来源。"
+	note := "执行效果为" + drSimCaliber + "。效果窗口为执行时刻前后各 6 小时；无执行记录时显式使用创建时刻作对照，完成回执缺少开始回执时标为 completedAt。历史液位、流量缺少来源证明，均标为 estimated；缺测不补流量。溢流仅为有读数时的能力差估算，连续正值段计一次，不作为实测告警或考核。COD 负荷与易涝点水深见 effects，均附来源。"
 	deviation := drEffDeviation(plan, before, after, o.Status, source)
 	if anchorSource == "createdAt" {
 		deviation.Actual = nil
