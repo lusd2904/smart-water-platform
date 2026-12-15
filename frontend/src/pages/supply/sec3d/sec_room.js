@@ -1,14 +1,16 @@
 import * as THREE from 'three'
-import { M, lampMat } from '../../wwtp/twin3d/core/materials.js'
+import { M as STANDARD_M, lampMat } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder, textTexture } from '../../wwtp/twin3d/core/builder.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
+import { sceneMaterials, sceneMaterial } from './lowGpu.js'
 
 export const meta = { type: 'sec_room', name: '二次供水标准泵房', refs: ['标准二次供水泵房：14×10×4.8m 室内半剖、排水沟、智能门禁及水浸烟感视频安防'], size: { w: 14, d: 10, h: 4.8 } }
 
 export function build(opts = {}) {
+  const M = sceneMaterials(STANDARD_M, opts.lowGpu)
   const root = new THREE.Group(); root.name = opts.id || meta.type
   const pb = new PartBuilder(), walls = new PartBuilder(), roof = new PartBuilder(), equip = []
-  const epoxy = new THREE.MeshStandardMaterial({ color: P.epoxy, roughness: .78, metalness: .06 })
+  const epoxy = sceneMaterial({ color: P.epoxy, roughness: .78, metalness: .06 }, opts.lowGpu)
   pb.box(14, .16, 10, 0, -.16, 0, M.concreteDark); pb.boxC(13.8, .025, 9.8, 0, .006, 0, epoxy)
   // 黄色检修安全线、排水地沟与防滑格栅
   for (const z of [-3.95, 2.6]) pb.boxC(12.3, .012, .055, 0, .03, z, M.floorLine)
@@ -20,7 +22,7 @@ export function build(opts = {}) {
   }
   // 后 / 左实墙，前 / 右玻璃透视框；墙皮独立标记支持透明度
   walls.box(14, 4.8, .13, 0, 0, -4.92, M.wallPanel); walls.box(.13, 4.8, 10, -6.92, 0, 0, M.wallPanel)
-  const glass = new THREE.MeshStandardMaterial({ color: P.glass, transparent: true, opacity: .14, metalness: .1, roughness: .16, depthWrite: false, side: THREE.DoubleSide })
+  const glass = sceneMaterial({ color: P.glass, transparent: true, opacity: .14, metalness: .1, roughness: .16, depthWrite: false, side: THREE.DoubleSide }, opts.lowGpu)
   walls.box(.04, 4.25, 10, 6.9, .15, 0, glass)
   // 前墙留智能门洞（x=4~5.4），玻璃分两块
   walls.box(10.9, 3.5, .045, -1.5, .15, 4.9, glass); walls.box(1.2, 3.5, .045, 6.25, .15, 4.9, glass)
@@ -32,7 +34,7 @@ export function build(opts = {}) {
   for (const z of [-2.4, 0, 2.4]) pb.box(.06, 3.5, .06, 6.82, .15, z, M.steel)
   // 顶部吊顶与照明灯带，统一去顶标记
   roof.boxC(14, .08, 10, 0, 4.76, 0, M.roof)
-  const glow = new THREE.MeshStandardMaterial({ color: P.white, emissive: P.effluentHi, emissiveIntensity: 1.2 })
+  const glow = sceneMaterial({ color: P.white, emissive: P.effluentHi, emissiveIntensity: 1.2 }, opts.lowGpu)
   for (const z of [-3, 0, 3]) { roof.boxC(10, .07, .12, 0, 4.58, z, glow); roof.boxC(10.1, .08, .22, 0, 4.65, z, M.darkGray) }
   roof.build(root).forEach(mesh => { mesh.userData.roof = true; mesh.material.userData.roof = true })
   // 智能门：独立铰链和门禁读卡器
@@ -66,13 +68,14 @@ export function build(opts = {}) {
   const rings = []
   for (let i = 0; i < 3; i++) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(.2, .24, 48), new THREE.MeshBasicMaterial({ color: P.fault, transparent: true, opacity: .7, depthWrite: false, side: THREE.DoubleSide }))
-    ring.rotation.x = -Math.PI / 2; ring.position.set(2.7, .08 + i * .002, 3.5); ring.userData.noPick = true; rings.push(ring); flood.add(ring)
+    ring.rotation.x = -Math.PI / 2; ring.position.set(2.7, .08 + i * .002, 3.5); ring.userData.noPick = true; ring.userData.materialMutable = true; rings.push(ring); flood.add(ring)
   }
   root.add(flood); equip.push({ key: 'flood', category: '水浸', name: '地沟水浸传感器', object: flood })
   // 吸顶烟感位于顶层下方，去顶仍可定位安防测点
   const smoke = new THREE.Group(); smoke.name = '吸顶烟感'
   const smokeBody = new THREE.Mesh(new THREE.CylinderGeometry(.17, .2, .08, 24), M.white); smokeBody.position.set(.8, 4.38, 1.9); smoke.add(smokeBody)
-  const smokeLamp = new THREE.Mesh(new THREE.SphereGeometry(.045, 12, 8), lampMat(P.run)); smokeLamp.position.set(.8, 4.31, 1.9); smoke.add(smokeLamp)
+  const smokeMaterial = opts.lowGpu ? new THREE.MeshLambertMaterial({ color: P.run, emissive: P.run }) : lampMat(P.run)
+  const smokeLamp = new THREE.Mesh(new THREE.SphereGeometry(.045, 12, 8), smokeMaterial); smokeLamp.userData.materialMutable = true; smokeLamp.position.set(.8, 4.31, 1.9); smoke.add(smokeLamp)
   root.add(smoke); equip.push({ key: 'smoke', category: '烟感', name: '吸顶烟感探头', object: smoke })
   const camera = new THREE.Group(); camera.name = '高清半球摄像机'
   const mount = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .09, 24), M.white); mount.position.set(5.7, 3.65, -4.65); camera.add(mount)

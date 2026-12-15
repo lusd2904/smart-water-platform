@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import { P } from '../../../wwtp/twin3d/core/palette.js'
-import { M, lampMat } from '../../../wwtp/twin3d/core/materials.js'
+import { M as STANDARD_M, lampMat } from '../../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../../wwtp/twin3d/core/builder.js'
-import { signalTower } from '../../../wwtp/twin3d/core/common.js'
+import { sceneMaterials, sceneLamp, sceneSignalTower } from '../lowGpu.js'
 
 export const meta = { type: 'ps_wetwell', name: '进水格栅湿井', size: { w: 20, d: 14, h: 8 }, refs: ['进水闸门井', '机械格栅', '深集水前池'] }
 const box = (g, w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); g.add(m); return m }
 const cyl = (g, r, h, x, y, z, mat, rx = 0, rz = 0) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 20), mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); g.add(m); return m }
 export function build(opts = {}) {
+  const M = sceneMaterials(STANDARD_M, opts.lowGpu)
   const g = new THREE.Group(), pb = new PartBuilder(), equip = [], moving = []
   g.name = meta.type; g.userData.size = { ...meta.size }
   // 地下混凝土池体，前侧开口用于观察水位与格栅。
@@ -47,8 +48,8 @@ export function build(opts = {}) {
   // 可透视前立面壳体，mesh 独立标记，观察者可隐藏。
   const shell = new THREE.Mesh(new THREE.BoxGeometry(18, 6.2, .35), M.concrete.clone()); shell.position.set(0, 2.7, 6.05); shell.material.transparent = true; shell.material.opacity = .23; shell.material.depthWrite = false; shell.userData.shell = true; g.add(shell)
   pb.build(g)
-  const alarm = cyl(g, .12, .14, 7.9, 6.45, -4.9, lampMat(P.run)); alarm.userData.lampColor = P.run
-  const lamps = signalTower(g, 8.2, 6.3, -4.9, .22)
+  const alarm = cyl(g, .12, .14, 7.9, 6.45, -4.9, opts.lowGpu ? sceneLamp(P.run, true) : lampMat(P.run)); alarm.userData.lampColor = P.run
+  const lamps = sceneSignalTower(g, 8.2, 6.3, -4.9, .22, M)
   g.userData.labelAnchor = new THREE.Vector3(0, 8.3, 0); g.userData.equip = equip
   let gateTarget = 0, clock = 0
   g.userData.animate = (t = 0, dt = .016, state = {}) => { clock = t; gateTarget = THREE.MathUtils.clamp(state.gateOpen ?? gateTarget, 0, 1); gate.position.y = 2.8 + (1 - gateTarget) * 1.45; rakeGroups.forEach((r, i) => { const phase = state.animating ? Math.sin(t * 2.4 + i) : 0; r.userData.rake.position.y = phase * .65; r.children.filter(o=>o.userData.screenChain).forEach(o=>{o.rotation.z=phase*.08}) }); const level = THREE.MathUtils.clamp(state.levelRatio ?? .1, .1, .95); const overflow=state.overflowRisk ?? level>.82; const flash = overflow && state.animating && Math.sin(t * 8) > 0; alarm.material.color.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); alarm.material.emissive.setHex(flash ? P.fault : overflow ? P.lampOff : P.run); for (const m of Object.values(lamps)) { m.material.color.setHex(flash ? P.fault : P.lampOff); m.material.emissive?.setHex(flash ? P.fault : P.run) } }

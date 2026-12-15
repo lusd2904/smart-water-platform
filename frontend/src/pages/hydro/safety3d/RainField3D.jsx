@@ -4,6 +4,7 @@ import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d
 import { useStormSim } from '../../../components/twin3d/stormSim';
 import StormSimBar from '../../../components/twin3d/StormSimBar';
 import { createSceneLabels, watchModelFrame } from '../twin3d/sceneLayout.js';
+import { applyLowGpuRenderBudget, startLowGpuAnimation } from '../../drainage/pump3d/lowGpuRuntime.js';
 import './safety3d.css';
 const EMPTY_STATIONS = Object.freeze([]);
 const W = 96,
@@ -78,8 +79,8 @@ function mapStations(stations, metric, scale = 1) {
     value: valueOf(s, metric) * scale
   }));
 }
-function surfaceGeometry(samples, max) {
-  const geo = new THREE.PlaneGeometry(W, D, NX - 1, NZ - 1);
+function surfaceGeometry(samples, max, lowGpu = false) {
+  const geo = new THREE.PlaneGeometry(W, D, lowGpu ? 31 : NX - 1, lowGpu ? 23 : NZ - 1);
   geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position,
     colors = new Float32Array(p.count * 3),
@@ -99,8 +100,8 @@ function surfaceGeometry(samples, max) {
   geo.computeVertexNormals();
   return geo;
 }
-function makeTerrain() {
-  const geo = new THREE.PlaneGeometry(W, D, 96, 72);
+function makeTerrain(lowGpu = false) {
+  const geo = new THREE.PlaneGeometry(W, D, lowGpu ? 48 : 96, lowGpu ? 36 : 72);
   geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position,
     colors = new Float32Array(p.count * 3);
@@ -114,16 +115,17 @@ function makeTerrain() {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+  const terrainMaterial = lowGpu ? new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: .94,
     side: THREE.DoubleSide
-  }));
+  });
+  const terrain = new THREE.Mesh(geo, terrainMaterial);
   terrain.receiveShadow = true;
   terrain.userData.staticTerrain = true;
   return terrain;
 }
-function makeHydrography() {
+function makeHydrography(lowGpu = false) {
   const group = new THREE.Group(),
     water = new THREE.MeshBasicMaterial({
       color: 0x39d9e8,
@@ -144,39 +146,47 @@ function makeHydrography() {
     m.scale.set(rx, 1, rz);
     group.add(m);
   }
-  for (let j = 0; j < 7; j++) {
+  for (let j = 0; j < (lowGpu ? 4 : 7); j++) {
     const pts = [];
-    for (let i = 0; i <= 40; i++) {
-      const t = i / 40,
-        x = -46 + i * 2.3,
-        z = -25 + j * 8 + Math.sin(i * .22 + j) * 3;
+    const segments = lowGpu ? 24 : 40;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments,
+        x = -46 + t * 92,
+        z = -25 + j * 8 + Math.sin((lowGpu ? t * 40 : i) * .22 + j) * 3;
       pts.push(new THREE.Vector3(x, terrainY(x, z) + .08, z));
     }
-    const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 100, .11, 6, false), water);
+    const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), lowGpu ? 32 : 100, .11, lowGpu ? 4 : 6, false), water);
     group.add(line);
   }
   group.userData.hydrography = true;
   return group;
 }
-function dispose(object) {
+function dispose(object, resources = { geometries: new Set(), materials: new Set(), textures: new Set() }) {
   object?.traverse?.(n => {
-    n.geometry?.dispose();
+    if (n.geometry && !resources.geometries.has(n.geometry)) { resources.geometries.add(n.geometry); n.geometry.dispose(); }
     for (const m of Array.isArray(n.material) ? n.material : [n.material]) {
-      if (!m) continue;
-      for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      if (!m || resources.materials.has(m)) continue;
+      resources.materials.add(m);
+      for (const v of Object.values(m)) if (v?.isTexture && !resources.textures.has(v)) { resources.textures.add(v); v.dispose(); }
       m.dispose();
     }
   });
+  return resources;
 }
-function progressiveAdd(engine, objects, alive, onProgress, onError) {
+function progressiveAdd(engine, objects, alive, onProgress, onError, resources, lowGpu) {
   const stage = new THREE.Group(); stage.name = 'rain-field-stage'; stage.visible = false; engine.root.add(stage)
-  const loader = engine.mountProgressive(objects.map((object, i) => ({
-    name: '分批装配 ' + (i + 1),
-    priority: i,
-    build: () => alive() ? object : null
-  })), {
+  const primary = new THREE.Group(), decorations = new THREE.Group()
+  if (lowGpu) { primary.add(...objects.slice(0, 3)); decorations.add(...objects.slice(3)) }
+  const tasks = lowGpu ? [
+    { name: '雨量场主体', build: () => alive() ? primary : null },
+    { name: '测站与次要装饰', build: () => alive() ? decorations : null },
+  ] : objects.map((object, i) => ({ name: '分批装配 ' + (i + 1), priority: i, build: () => alive() ? object : null }))
+  const options = {
     root: stage, onePerFrame: true,
-    onProgress: progress => onProgress(progress.pct),
+    onProgress: progress => {
+      if (lowGpu && progress.pct >= .5) stage.visible = true
+      onProgress(progress.pct)
+    },
     onError: cause => { if (alive()) onError(cause?.message || '雨量场装配失败'); },
     onDone: () => {
       if (alive()) {
@@ -185,11 +195,12 @@ function progressiveAdd(engine, objects, alive, onProgress, onError) {
         onProgress(1);
       }
     }
-  });
+  };
+  const loader = engine.mountProgressive(tasks, { ...options, root: stage });
   return () => {
     loader.cancel();
     stage.removeFromParent();
-    objects.forEach(object => dispose(object));
+    objects.forEach(object => dispose(object, resources));
   };
 }
 export default function RainField3D({
@@ -200,6 +211,7 @@ export default function RainField3D({
 }) {
   const engineRef = useRef(null),
     layerRef = useRef(null),
+    stopLowGpuAnimationRef = useRef(null),
     [version, setVersion] = useState(0),
     [view, setView] = useState('all'),
     [loadProgress, setLoadProgress] = useState(0),
@@ -212,9 +224,11 @@ export default function RainField3D({
     stormIntensity = storm.hydraulics.rainIntensity;
   const scale = stormActive ? 1 + Math.min(3, stormIntensity * 2.2) : 1,
     stationSource = Array.isArray(stations) && stations.length ? stations : EMPTY_STATIONS,
-    samples = useMemo(() => mapStations(stationSource, metric, scale), [stationSource, metric, scale]),
+    sampleScale = engineRef.current?.lowGpu ? 1 : scale,
+    samples = useMemo(() => mapStations(stationSource, metric, sampleScale), [stationSource, metric, sampleScale]),
     max = Math.max(0, ...samples.map(s => s.value)),
     top = useMemo(() => [...samples].sort((a, b) => b.value - a.value).slice(0, 4), [samples]);
+  const sceneStormKey = engineRef.current?.lowGpu ? 'low-gpu' : `${stormActive}:${stormIntensity}`;
   const pickRef = useRef(onPickStation),
     selectedRef = useRef(selectedStationId),
     stormRef = useRef(storm);
@@ -228,18 +242,28 @@ export default function RainField3D({
   };
   const ready = engine => {
     if (!(engine instanceof TwinEngine)) return;
+    applyLowGpuRenderBudget(engine);
+    stopLowGpuAnimationRef.current?.();
+    stopLowGpuAnimationRef.current = startLowGpuAnimation(engine, () => !engine.disposed);
     engineRef.current = engine;
     setVersion(v => v + 1);
   };
+  useEffect(() => () => {
+    stopLowGpuAnimationRef.current?.();
+    stopLowGpuAnimationRef.current = null;
+  }, []);
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
     let alive = true;
     setLoadProgress(0);
     setLoadError('');
-    const terrain = makeTerrain(),
-      hydro = makeHydrography();
-    const field = new THREE.Mesh(surfaceGeometry(samples, max), new THREE.MeshStandardMaterial({
+    const lowGpu = !!engine.lowGpu, resources = { geometries: new Set(), materials: new Set(), textures: new Set() };
+    const terrain = makeTerrain(lowGpu),
+      hydro = makeHydrography(lowGpu);
+    const fieldMaterial = lowGpu ? new THREE.MeshLambertMaterial({
+      vertexColors: true, transparent: true, opacity: .7, side: THREE.DoubleSide, depthWrite: false
+    }) : new THREE.MeshStandardMaterial({
       vertexColors: true,
       transparent: true,
       opacity: .7,
@@ -247,7 +271,8 @@ export default function RainField3D({
       metalness: .04,
       side: THREE.DoubleSide,
       depthWrite: false
-    }));
+    });
+    const field = new THREE.Mesh(surfaceGeometry(samples, max, lowGpu), fieldMaterial);
     field.userData.rainField = true;
     field.material.color.set(0xffffff);
     const bandTime = {
@@ -262,10 +287,11 @@ export default function RainField3D({
     field.material.customProgramCacheKey = () => 'hydro-idw-bands-v1';
     const contourGroup = new THREE.Group();
     contourGroup.userData.contours = true;
+    const contourStep = lowGpu ? 3.4 : 1.7;
     for (let level = 0; level < 5; level++) {
       const target = max * (level + 1) / 5,
         segments = [];
-      for (let z = -D / 2; z <= D / 2; z += 1.7) for (let x = -W / 2; x <= W / 2; x += 1.7) {
+      for (let z = -D / 2; z <= D / 2; z += contourStep) for (let x = -W / 2; x <= W / 2; x += contourStep) {
         const v = interpolateRainIDW(x, z, samples);
         if (Math.abs(v - target) < Math.max(.8, max * .035)) segments.push(x, terrainY(x, z) + .45 + (max ? target / Math.max(30, max) * Math.min(10, 2 + max * .045) : 0), z);
       }
@@ -284,6 +310,12 @@ export default function RainField3D({
     }
     const stationsRoot = new THREE.Group();
     stationsRoot.userData.stations = true;
+    const poleGeometry = new THREE.CylinderGeometry(.09, .15, 1.1, lowGpu ? 8 : 12);
+    const cupGeometry = new THREE.CylinderGeometry(.24, .18, .28, lowGpu ? 10 : 16);
+    const dotGeometry = new THREE.SphereGeometry(.17, lowGpu ? 10 : 16, lowGpu ? 8 : 12);
+    const haloGeometry = new THREE.TorusGeometry(.32, .035, lowGpu ? 6 : 8, lowGpu ? 16 : 28);
+    const poleMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x63e3d3, emissive: 0x1b827e, emissiveIntensity: .65 }) : new THREE.MeshStandardMaterial({ color: 0x63e3d3, emissive: 0x1b827e, emissiveIntensity: .65, metalness: .65, roughness: .3 });
+    const cupMaterial = lowGpu ? new THREE.MeshLambertMaterial({ color: 0xd7eef5 }) : new THREE.MeshStandardMaterial({ color: 0xd7eef5, metalness: .8, roughness: .18 });
     const labels = [],
       beacons = [];
     samples.forEach((s, i) => {
@@ -292,31 +324,21 @@ export default function RainField3D({
       g.userData.__pickMeta = s.station;
       g.userData.station = s.station;
       const c = stormActive && max > 0 && s.value >= max * .72 ? 0xff493d : rainColor(s.value, max),
-        m = new THREE.MeshStandardMaterial({
-          color: 0x63e3d3,
-          emissive: 0x1b827e,
-          emissiveIntensity: .65,
-          metalness: .65,
-          roughness: .3
-        });
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(.09, .15, 1.1, 12), m);
+        m = poleMaterial;
+      const pole = new THREE.Mesh(poleGeometry, m);
       pole.position.y = .55;
       pole.userData.__pickMeta = s.station;
       g.add(pole);
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(.24, .18, .28, 16), new THREE.MeshStandardMaterial({
-        color: 0xd7eef5,
-        metalness: .8,
-        roughness: .18
-      }));
+      const cup = new THREE.Mesh(cupGeometry, cupMaterial);
       cup.position.y = 1.22;
       g.add(cup);
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(.17, 16, 12), new THREE.MeshBasicMaterial({
+      const dot = new THREE.Mesh(dotGeometry, new THREE.MeshBasicMaterial({
         color: c
       }));
       dot.position.y = 1.48;
       dot.userData.__pickMeta = s.station;
       g.add(dot);
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(.32, .035, 8, 28), new THREE.MeshBasicMaterial({
+      const halo = new THREE.Mesh(haloGeometry, new THREE.MeshBasicMaterial({
         color: c,
         transparent: true,
         opacity: .64
@@ -354,7 +376,7 @@ export default function RainField3D({
     });
     const clouds = new THREE.Group();
     clouds.userData.radarClouds = true;
-    samples.filter(s => s.value > 0).slice(0, 22).forEach((s, i) => {
+    samples.filter(s => s.value > 0).slice(0, lowGpu ? 8 : 22).forEach((s, i) => {
       const intensity = max ? s.value / max : 0;
       for (let layer = 0; layer < 3; layer++) {
         const blob = new THREE.Mesh(new THREE.SphereGeometry(2.4 + intensity * 3.8 - layer * .25, 16, 10), new THREE.MeshBasicMaterial({
@@ -383,7 +405,8 @@ export default function RainField3D({
     try {
       atmosphere = WaterEffects.createWeatherAtmosphere?.(engine.scene, {
         area: [W, D],
-        height: 32
+        height: 32,
+        count: lowGpu ? 48 : 700
       });
     } catch {
       atmosphere = null;
@@ -391,7 +414,7 @@ export default function RainField3D({
     atmosphere?.group?.removeFromParent();
     const useAtmosphere = Boolean(atmosphere?.update),
       rain = useAtmosphere ? atmosphere : WaterEffects.createRainField({
-        count: stormActive ? 1200 : 420,
+        count: lowGpu ? 120 : stormActive ? 1200 : 420,
         area: [W, D],
         height: 32,
         color: 0xa5d8f3
@@ -411,7 +434,7 @@ export default function RainField3D({
     const layerObjects = [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep, atmosphere?.group || rain.points],
       cancel = progressiveAdd(engine, layerObjects, () => alive && engineRef.current === engine && !engine.disposed, progress => {
         if (alive) setLoadProgress(progress);
-      }, setLoadError);
+      }, setLoadError, resources, lowGpu);
     engine.setTick((t, dt) => {
       sceneLabels.update();
       bandTime.value = t;
@@ -430,7 +453,7 @@ export default function RainField3D({
       const currentStorm = stormRef.current,
         intensity = currentStorm.hydraulics.rainIntensity;
       useAtmosphere ? rain.update(t, dt, intensity) : rain.update(dt, Math.min(1, intensity));
-    });
+    }, { continuous: !lowGpu });
     layerRef.current = {
       engine,
       terrain,
@@ -458,11 +481,11 @@ export default function RainField3D({
       });
       [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep].forEach(o => {
         engine.root.remove(o);
-        dispose(o);
+        dispose(o, resources);
       });
       layerRef.current = null;
     };
-  }, [version, samples, max, stormActive, stormIntensity, sceneViews]);
+  }, [version, samples, max, sceneStormKey, sceneViews]);
   const engineOpts = useMemo(() => ({
     fov: 45,
     near: .1,

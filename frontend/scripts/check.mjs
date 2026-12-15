@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a()
 }
 
 async function checkT26Fix9() {
@@ -928,4 +928,35 @@ async function checkT26Fix15b() {
   requireMatch(api, /jointFlood:.*\/hydro\/flood\/joint[\s\S]*jointFloodRehearsal:.*\/hydro\/flood\/joint\/rehearsal/, '前端 API 对应新路由')
   requireMatch(style, /\.y10-point\.backed[\s\S]*\.y10-point\.near[\s\S]*@media \(max-width: 1100px\)/, '顶托高亮及窄屏布局')
   return 'T26-FIX-15b：联排接口、来源标记、预演入口与布局静态检查通过'
+}
+
+async function checkT26Fix14a() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [pump, pumpModels, rain, secondary, room, skid, tank, pumpMaterials, supplyMaterials, runtime] = await Promise.all([
+    read('src/pages/drainage/pump3d/PumpStationWorld.js'),
+    Promise.all(['ps_wetwell.js', 'ps_pumps_crane.js', 'ps_storage_tank.js', 'ps_prefab.js'].map(name => read('src/pages/drainage/pump3d/models/' + name))).then(parts => parts.join('\n')),
+    read('src/pages/hydro/safety3d/RainField3D.jsx'),
+    read('src/pages/supply/sec3d/Secondary3D.jsx'),
+    read('src/pages/supply/sec3d/sec_room.js'),
+    read('src/pages/supply/sec3d/sec_skid.js'),
+    read('src/pages/supply/sec3d/sec_tank.js'),
+    read('src/pages/drainage/pump3d/lowGpu.js'),
+    read('src/pages/supply/sec3d/lowGpu.js'),
+    read('src/pages/drainage/pump3d/lowGpuRuntime.js'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-14a 不变量失败：' + label) }
+  requireMatch(pump, /lowGpu: this\.engine\.lowGpu[\s\S]*?new THREE\.InstancedMesh\(postGeometry, postMaterial, 11\)/, '泵站模型接收 lowGpu 并合并重复围栏柱')
+  requireMatch(pumpModels, /sceneMaterials\(STANDARD_M, opts\.lowGpu\)/, '泵站模型从构建开始选用 lowGpu 材质')
+  requireMatch(pumpModels, /sceneSignalTower\(/, '泵站状态灯塔直接使用场景材质')
+  requireMatch(pumpMaterials, /if \(!lowGpu\) return source[\s\S]*new THREE\.MeshLambertMaterial/, '泵站仅 lowGpu 使用 Lambert 材质')
+  requireMatch(rain, /function surfaceGeometry\(samples, max, lowGpu = false\)[\s\S]*lowGpu \? 31 : NX - 1[\s\S]*function makeTerrain\(lowGpu = false\)[\s\S]*lowGpu \? 48 : 96[\s\S]*const contourStep = lowGpu \? 3\.4 : 1\.7/, '雨量主体降低 lowGpu 顶点与插值密度')
+  requireMatch(rain, /const primary = new THREE\.Group\(\), decorations = new THREE\.Group\(\)[\s\S]*name: '雨量场主体'[\s\S]*name: '测站与次要装饰'[\s\S]*progress\.pct >= .5/, '雨量主体先准备显示并将装饰合并为一个批次')
+  requireMatch(rain, /const poleGeometry[\s\S]*const poleMaterial = lowGpu \? new THREE\.MeshLambertMaterial[\s\S]*slice\(0, lowGpu \? 8 : 22\)/, '雨量站共享几何与材质并限制低显卡装饰数量')
+  requireMatch(secondary, /build\(\{ state: stateRef\.current, lowGpu: engine\.lowGpu \}\)/, '二供模型构建接收硬件能力')
+  for (const [name, source] of [['泵房主体', room], ['泵组', skid], ['水箱', tank]]) requireMatch(source, /sceneMaterials\(STANDARD_M, opts\.lowGpu\)/, name + '装配期间直接选择低显卡材质')
+  requireMatch(supplyMaterials, /if \(!lowGpu\) return source[\s\S]*new THREE\.MeshLambertMaterial/, '二供仅 lowGpu 使用 Lambert 材质')
+  requireMatch(runtime, /renderer\.getRenderTarget\(\) !== null[\s\S]*setScissor\(0, 0, 1, 1\)[\s\S]*setViewport\(0, 0, 1, 1\)[\s\S]*renderer\.render\(engine\.scene, engine\.camera\)[\s\S]*geometry\.setDrawRange\(drawRange\.start, drawRange\.count\)[\s\S]*await new Promise\(resolve => setTimeout\(resolve, 0\)\)/, '三场景逐变体使用默认目标、1×1 真实渲染并恢复状态')
+  requireMatch(pump, /mountLowGpuScene\(this\.engine, tasks[\s\S]*onDone:/, '泵站模型批次汇总后预热再显示')
+  requireMatch(secondary, /mountLowGpuScene\(engine, tasks, options\)/, '二供模型批次汇总后预热再显示')
+  return 'T26-FIX-14a：泵站、雨量场与二供 lowGpu 装配及渐进准备结构检查通过'
 }

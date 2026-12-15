@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { WaterEffects } from '../../../components/twin3d'
 import { P, C } from '../../wwtp/twin3d/core/palette.js'
+import { applyLowGpuRenderBudget, mountLowGpuScene, startLowGpuAnimation } from './lowGpuRuntime.js'
 
 const MODEL_LOADERS = import.meta.glob('./models/*.js')
 const MODEL_NAMES = ['ps_wetwell', 'ps_pumps_crane', 'ps_storage_tank', 'ps_prefab']
@@ -9,9 +10,17 @@ const CAMERAS = { all: { position: [54, 49, 66], target: [0, 0, 0] }, wetwell: {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) ? Number(v) : lo))
 const statusFault = s => /fault|alarm|故障|报警/i.test(String(s || ''))
 
+function createLowGpuFlowPipe(points, color = C.lineWater) {
+  const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)))
+  const geometry = new THREE.TubeGeometry(curve, Math.max(16, points.length * 8), .25, 6, false)
+  const material = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: .35 })
+  const mesh = new THREE.Mesh(geometry, material); mesh.userData.materialMutable = true
+  return { mesh, update() {}, dispose() { geometry.dispose(); material.dispose() } }
+}
+
 export function buildFallback(type, opts = {}) {
   const g = new THREE.Group(); g.name = opts.name || type
-  const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...extra })
+  const mat = (color, extra = {}) => opts.lowGpu ? new THREE.MeshLambertMaterial({ color, ...extra }) : new THREE.MeshStandardMaterial({ color, roughness: 0.72, ...extra })
   const concrete = mat(P.concrete), steel = mat(P.steel), blue = mat(P.blue), water = mat(P.influent, { transparent: true, opacity: 0.78, depthWrite: false }), glass = mat(P.glass, { transparent: true, opacity: 0.3, depthWrite: false })
   const box = (w, h, d, x, y, z, m, name) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); o.castShadow = true; o.receiveShadow = true; if (name) o.name = name; g.add(o); return o }
   const cylinder = (r, h, x, y, z, m, name, radial = 20) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, radial), m); o.position.set(x, y + h / 2, z); o.castShadow = true; if (name) o.name = name; g.add(o); return o }
@@ -52,6 +61,7 @@ export class PumpStationWorld {
     this.init(); this.build()
   }
   init() {
+    if (typeof applyLowGpuRenderBudget === 'function') applyLowGpuRenderBudget(this.engine)
     this.root = new THREE.Group(); this.root.name = 'pump-station-root'; this.root.visible = false; this.engine.root.add(this.root)
     this.engine.setClipY?.(null)
     this.camera = this.engine.camera || this.engine.views?.camera
@@ -60,11 +70,14 @@ export class PumpStationWorld {
     this.raycaster = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.onClick = e => this.pick(e); this.canvas?.addEventListener('click', this.onClick)
     // TwinEngine owns the host ResizeObserver and the only render loop.
     this.engine.setTick?.((time, dt) => this.tick(time, dt), { continuous: false })
+    this.stopLowGpuAnimation = typeof startLowGpuAnimation === 'function' ? startLowGpuAnimation(this.engine, () => !this.disposed && this.root?.visible) : null
   }
   build() {
     const base = new THREE.Group(); base.name = 'pump-station-base'
-    const groundMat = new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); base.add(road)
+    const lowGpu = !!this.engine.lowGpu
+    const groundMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.groundPlate }) : new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
+    const roadMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.asphalt }) : new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), roadMat); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); base.add(road)
     const types = this.kind === 'storage' ? ['ps_wetwell', 'ps_storage_tank'] : this.kind === 'integrated' ? ['ps_prefab'] : ['ps_wetwell', 'ps_pumps_crane']
     const positions = this.kind === 'storage' ? [[-17, 0, -2], [9, 0, -1]] : this.kind === 'integrated' ? [[-1, 0, -2]] : [[-17, 0, -2], [7, 0, -2]]
     types.forEach((type, i) => this.items.push({ type, obj: null, position: positions[i] }))
@@ -79,15 +92,25 @@ export class PumpStationWorld {
           if (!loader) throw new Error('model loader unavailable')
           const mod = await loader()
           if (typeof mod.build !== 'function') throw new Error('model build unavailable')
-          obj = mod.build({ station: this.station, type: item.type })
-        } catch (cause) { this._recordFallbackModel(item.type, cause); obj = buildFallback(item.type, { name: item.type }) }
+          obj = mod.build({ station: this.station, type: item.type, lowGpu: this.engine.lowGpu })
+        } catch (cause) { this._recordFallbackModel(item.type, cause); obj = buildFallback(item.type, { name: item.type, lowGpu: this.engine.lowGpu }) }
         if (this.disposed) return null
-        if (!obj?.isObject3D) { this._recordFallbackModel(item.type, new Error('model build returned no Object3D')); obj = buildFallback(item.type, { name: item.type }) }
+        if (!obj?.isObject3D) { this._recordFallbackModel(item.type, new Error('model build returned no Object3D')); obj = buildFallback(item.type, { name: item.type, lowGpu: this.engine.lowGpu }) }
         obj.position.set(...item.position); item.obj = obj
         this.engine.markActive?.(); return obj
       },
     }))]
-    this.progressive = this.engine.mountProgressive(tasks, { root: this.root, onePerFrame: true,
+    const progressive = this.engine.lowGpu ? mountLowGpuScene(this.engine, tasks, { root: this.root, clipAxis: 'y',
+      onProgress: info => { if (!this.disposed) this.onProgress(info.pct) },
+      beforePrepare: (_, additions) => this._applyPumpMountedState(additions),
+      onError: error => { if (!this.disposed) this.onError?.(error) },
+      onDone: () => {
+        if (this.disposed) return
+        this.root.visible = true; this.cacheWaterSurfaces(); this.bindDeviceState()
+        this.updateLevel(this.levelOverride ?? this.measuredLevel ?? this.station.level); this.tick(this.time, 0)
+        this.refreshShadow(); this.onProgress(1)
+      },
+    }) : this.engine.mountProgressive(tasks, { root: this.root, onePerFrame: true,
       onProgress: info => { if (!this.disposed) this.onProgress(info.pct) },
       beforePrepare: (_, additions) => this._applyPumpMountedState(additions),
       onError: error => { if (!this.disposed) this.onError?.(error) },
@@ -98,6 +121,7 @@ export class PumpStationWorld {
         this.refreshShadow(); this.onProgress(1)
       },
     })
+    this.progressive = progressive
   }
   _recordFallbackModel(type, cause) {
     if (!this.fallbackModels.includes(type)) this.fallbackModels.push(type)
@@ -119,13 +143,22 @@ export class PumpStationWorld {
     if (rain <= .02 && this.weather) { this.weather.dispose?.(); this.weather = null }
   }
   addInfrastructure() {
-    const pipeMat = new THREE.MeshStandardMaterial({ color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .5, metalness: .45, roughness: .32 })
+    const pipeOptions = { color: P.lineWater, emissive: P.lineWater, emissiveIntensity: .5 }
+    const pipeMat = this.engine.lowGpu ? new THREE.MeshLambertMaterial(pipeOptions) : new THREE.MeshStandardMaterial({ ...pipeOptions, metalness: .45, roughness: .32 })
     const lines = this.kind === 'integrated' ? [[[-10, 1, 11], [16, 1, 11]]] : [[[-28, 1, -2], [-25, 1, -2], [-25, 2.5, -2], [-20, 2.5, -2]], [[12, 5.5, -6], [20, 5.5, -6], [20, 2, -6], [29, 2, -6]], [[-3, 4.5, -10], [13, 4.5, -10], [13, 4.5, 0]]]
     for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) { const a = new THREE.Vector3(...pts[i]), b = new THREE.Vector3(...pts[i + 1]), d = b.clone().sub(a); const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, d.length(), 12), pipeMat); mesh.position.copy(a.add(b).multiplyScalar(.5)); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); this.root.add(mesh) }
-    if (this.kind === 'integrated') for (let x = -25; x <= 25; x += 5) { const post = new THREE.Mesh(new THREE.BoxGeometry(.18, 1.5, .18), new THREE.MeshStandardMaterial({ color: P.steel })); post.position.set(x, .75, 14); this.root.add(post) }
+    if (this.kind === 'integrated') {
+      const postGeometry = new THREE.BoxGeometry(.18, 1.5, .18)
+      const postMaterial = this.engine.lowGpu ? new THREE.MeshLambertMaterial({ color: P.steel }) : new THREE.MeshStandardMaterial({ color: P.steel })
+      if (this.engine.lowGpu) {
+        const posts = new THREE.InstancedMesh(postGeometry, postMaterial, 11), transform = new THREE.Object3D()
+        for (let index = 0; index < 11; index++) { transform.position.set(-25 + index * 5, .75, 14); transform.updateMatrix(); posts.setMatrixAt(index, transform.matrix) }
+        posts.instanceMatrix.needsUpdate = true; this.root.add(posts)
+      } else for (let x = -25; x <= 25; x += 5) { const post = new THREE.Mesh(postGeometry, postMaterial); post.position.set(x, .75, 14); this.root.add(post) }
+    }
     this.flow = []
     for (const points of lines) {
-      try { const effect = WaterEffects.createFlowPipe(points, { color: C.lineWater, arrowColor: C.lineWaterArrow, speed: 1.2 }); this.root.add(effect.mesh); this.flow.push(effect) } catch { /* Keep any effects already created so disposal can release them. */ }
+      try { const effect = this.engine.lowGpu ? createLowGpuFlowPipe(points) : WaterEffects.createFlowPipe(points, { color: C.lineWater, arrowColor: C.lineWaterArrow, speed: 1.2 }); this.root.add(effect.mesh); this.flow.push(effect) } catch { /* Keep any effects already created so disposal can release them. */ }
     }
   }
   addLabels() {
@@ -253,7 +286,7 @@ export class PumpStationWorld {
   }
   dispose() {
     if (this.disposed) return
-    this.disposed = true; this.progressive?.cancel?.(); this.weather?.dispose?.()
+    this.disposed = true; this.progressive?.cancel?.(); this.stopLowGpuAnimation?.(); this.weather?.dispose?.()
     if (!this.engine.disposed) { this.engine.setTick?.(null); this.engine.setLabels?.([]); this.disposeObject(this.root); this.root.clear() }
     this.canvas?.removeEventListener('click', this.onClick)
     for (const effect of this.flow) effect.dispose?.()

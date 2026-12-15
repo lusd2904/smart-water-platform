@@ -1,12 +1,13 @@
 import * as THREE from 'three'
-import { M } from '../../wwtp/twin3d/core/materials.js'
+import { M as STANDARD_M } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
+import { sceneMaterials, sceneMaterial } from './lowGpu.js'
 
 export const meta = { type: 'sec_tank', name: 'SUS304 拼装生活水箱', refs: ['二次供水生活水箱典型拼装结构：1m 模压不锈钢板、拉筋、爬梯、顶人孔及在线水质探头'], size: { w: 5, d: 4, h: 3.25 } }
-const lamp = color => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.7 })
+const lamp = (color, lowGpu) => lowGpu ? new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 1.7 }) : new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.7 })
 
-function embossedTexture() {
+function embossedTexture(withBump = true) {
   const c = document.createElement('canvas'); c.width = c.height = 256
   const ctx = c.getContext('2d'), tile = 64
   ctx.fillStyle = '#9baab5'; ctx.fillRect(0, 0, 256, 256)
@@ -18,7 +19,8 @@ function embossedTexture() {
     ctx.strokeStyle = 'rgba(38,53,67,.72)'; ctx.lineWidth = 2; ctx.strokeRect(px + 1, py + 1, tile - 2, tile - 2)
   }
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(1.25, 1)
-  const bump = new THREE.CanvasTexture(c); bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.copy(map.repeat)
+  const bump = withBump ? new THREE.CanvasTexture(c) : null
+  if (bump) { bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.copy(map.repeat) }
   return { map, bump }
 }
 function signTexture() {
@@ -31,9 +33,10 @@ function signTexture() {
 }
 
 export function build(opts = {}) {
+  const M = sceneMaterials(STANDARD_M, opts.lowGpu)
   const g = new THREE.Group(); g.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = [], tankW = 4.8, tankD = 3.8, bottom = .48, wallH = 2.42, top = bottom + wallH
-  const emboss = embossedTexture(), shellMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: emboss.map, bumpMap: emboss.bump, bumpScale: .025, metalness: .82, roughness: .28, transparent: true, opacity: .9, side: THREE.DoubleSide, depthWrite: false, userData: { shell: true } })
+  const emboss = embossedTexture(!opts.lowGpu), shellMat = sceneMaterial({ color: 0xffffff, map: emboss.map, bumpMap: emboss.bump, bumpScale: .025, metalness: .82, roughness: .28, transparent: true, opacity: .9, side: THREE.DoubleSide, depthWrite: false, userData: { shell: true } }, opts.lowGpu)
   // 槽钢底座与地梁
   for (let z = -1.8; z <= 1.81; z += .6) pb.boxC(tankW + .16, .12, .1, 0, .22, z, M.darkGray)
   for (const x of [-2.25, 2.25]) pb.boxC(.12, .2, tankD, x, .27, 0, M.darkGray)
@@ -63,7 +66,9 @@ export function build(opts = {}) {
   for (const x of [-1.6, 0, 1.6]) { pb.boxC(.07, wallH - .1, .07, x, bottom + wallH / 2, 0, M.steel); pb.boxC(.07, .07, tankD - .16, x, bottom + wallH / 2, 0, M.steel) }
   for (const z of [-1.2, 0, 1.2]) pb.boxC(tankW - .14, .07, .07, 0, top - .03, z, M.steel)
   // 随实时液位平滑升降的清澈水体
-  const water = new THREE.Mesh(new THREE.BoxGeometry(tankW - .2, 1, tankD - .2), new THREE.MeshPhysicalMaterial({ color: 0x36c7df, roughness: .12, metalness: .05, transparent: true, opacity: .56, transmission: .12, side: THREE.DoubleSide }))
+  const waterOptions = { color: 0x36c7df, roughness: .12, metalness: .05, transparent: true, opacity: .56, transmission: .12, side: THREE.DoubleSide }
+  const waterMaterial = opts.lowGpu ? new THREE.MeshLambertMaterial(waterOptions) : new THREE.MeshPhysicalMaterial(waterOptions)
+  const water = new THREE.Mesh(new THREE.BoxGeometry(tankW - .2, 1, tankD - .2), waterMaterial)
   water.position.set(0, bottom + .08, 0); water.userData.noPick = true; g.add(water)
   const surface = new THREE.Mesh(new THREE.PlaneGeometry(tankW - .2, tankD - .2), new THREE.MeshBasicMaterial({ color: 0x9af5ff, transparent: true, opacity: .4, side: THREE.DoubleSide, depthWrite: false }))
   surface.rotation.x = -Math.PI / 2; surface.position.y = bottom + .08; surface.userData.noPick = true; g.add(surface)
@@ -91,8 +96,8 @@ export function build(opts = {}) {
   // 余氯/浊度探头盒、取样管与报警灯
   pb.boxC(.5, .34, .22, 1.92, top - .26, tankD / 2 + .2, M.white); pb.boxC(.3, .08, .025, 1.92, top - .22, tankD / 2 + .32, M.screen)
   pb.cyl(.035, .8, 1.65, top - .55, tankD / 2 - .02, M.pipeBlue, 12)
-  const alarm = new THREE.Mesh(new THREE.SphereGeometry(.09, 16, 12), lamp(P.run)); alarm.position.set(2.15, top + .1, tankD / 2 + .2); g.add(alarm)
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .42), new THREE.MeshStandardMaterial({ map: signTexture(), metalness: .18, roughness: .5, side: THREE.DoubleSide }))
+  const alarm = new THREE.Mesh(new THREE.SphereGeometry(.09, 16, 12), lamp(P.run, opts.lowGpu)); alarm.userData.materialMutable = true; alarm.position.set(2.15, top + .1, tankD / 2 + .2); g.add(alarm)
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .42), sceneMaterial({ map: signTexture(), metalness: .18, roughness: .5, side: THREE.DoubleSide }, opts.lowGpu))
   plate.position.set(-.85, 1.02, tankD / 2 + .072); g.add(plate)
   const tankEquip = new THREE.Group(); tankEquip.name = '生活水箱'; tankEquip.add(...sidePanels, water, surface, alarm, plate); g.add(tankEquip)
   equip.push({ key: 'tank', category: '水箱', name: 'SUS304 生活水箱', object: tankEquip, label: 'SUS304 生活水箱' })

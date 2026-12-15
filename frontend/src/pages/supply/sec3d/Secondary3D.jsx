@@ -4,6 +4,7 @@ import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
 import { build as buildRoom } from './sec_room.js'
 import { build as buildSkid } from './sec_skid.js'
 import { build as buildTank } from './sec_tank.js'
+import { applyLowGpuRenderBudget, mountLowGpuScene, startLowGpuAnimation } from '../../drainage/pump3d/lowGpuRuntime.js'
 import './sec3d.css'
 
 const VIEWS = {
@@ -17,6 +18,13 @@ const fmt = (v, d = 2) => num(v) == null ? '--' : num(v).toFixed(d)
 const isOverdue = tank => num(tank?.remainDays) < 0 || /逾期/.test(tank?.cleanState || '')
 const isQualityBad = pumphouse => (num(pumphouse?.cl) != null && num(pumphouse.cl) < .05) || (num(pumphouse?.turb) != null && num(pumphouse.turb) > 1)
 const signalOn = value => value === true || value === 1 || /^(1|true|open|opened|alarm|fault|active|开启|打开|报警|故障)$/i.test(String(value ?? '').trim())
+function lowGpuFlow(points, color) {
+  const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point)))
+  const geometry = new THREE.TubeGeometry(curve, Math.max(16, points.length * 8), .19, 6, false)
+  const material = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: .3 })
+  const mesh = new THREE.Mesh(geometry, material)
+  return { mesh, update() {}, dispose() { geometry.dispose(); material.dispose() } }
+}
 function securitySignal(security, names) {
   if (!security) return false
   const rows = Array.isArray(security) ? security : [...(security.points || security.list || security.items || [])]
@@ -28,7 +36,7 @@ function securitySignal(security, names) {
 }
 
 export default function Secondary3D({ pumphouse = {}, tank = {}, security = null, onClose }) {
-  const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), stateRef = useRef(null), selectRef = useRef(null)
+  const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null)
   const [activeView, setActiveView] = useState('all'), [shellAlpha, setShellAlpha] = useState(.22), [clipValue, setClipValue] = useState(null)
   const [selected, setSelected] = useState(null), [engineReady, setEngineReady] = useState(false), [roofCut, setRoofCut] = useState(true), [loadProgress, setLoadProgress] = useState(0)
   const [error, setError] = useState(null)
@@ -55,11 +63,13 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
   const onEngineReady = useCallback(engine => {
     if (!engine || engineRef.current === engine) return
     engineRef.current = engine; setError(null)
+    applyLowGpuRenderBudget(engine)
+    stopLowGpuAnimationRef.current = startLowGpuAnimation(engine, () => !engine.disposed)
     try {
       setEngineReady(false); setLoadProgress(0)
       const buildSafely = (build, name) => {
         try {
-          const model = build({ state: stateRef.current })
+          const model = build({ state: stateRef.current, lowGpu: engine.lowGpu })
           if (model?.isObject3D) return model
           setError(`${name}模型未能构建，已使用空场景占位`)
         } catch (_) { setError(`${name}模型暂不可用，其余设备仍可查看`) }
@@ -87,12 +97,13 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
         effectsRef.current.forEach(fx => { try { fx?.update?.(dt) } catch (_) {} })
       })
       tasks.push({ name: '工艺流光', build: () => {
-        const flow = WaterEffects?.createFlowPipe?.([[-2.6, 2.18, -.15], [-1.2, 2.18, -.15], [1.6, 2.18, -.15], [3.2, 2.18, -.15]], { radius: .19, color: 0x38bdf8, arrowColor: 0xe0f2fe, speed: .8 })
+        const points = [[-2.6, 2.18, -.15], [-1.2, 2.18, -.15], [1.6, 2.18, -.15], [3.2, 2.18, -.15]]
+        const flow = engine.lowGpu ? lowGpuFlow(points, 0x38bdf8) : WaterEffects?.createFlowPipe?.(points, { radius: .19, color: 0x38bdf8, arrowColor: 0xe0f2fe, speed: .8 })
         if (flow?.mesh?.isObject3D) { effectsRef.current.push(flow); return flow.mesh }
         setError('水流特效暂不可用，泵房模型仍可查看'); return null
       } })
       try {
-        loaderRef.current = engine.mountProgressive(tasks, { root: stage, onePerFrame: true, onProgress: progress => setLoadProgress(progress.pct), onError: cause => setError(cause?.message || '泵房场景装配失败'), onDone: () => {
+        const options = { root: stage, clipAxis: 'x', onProgress: progress => setLoadProgress(progress.pct), onError: cause => setError(cause?.message || '泵房场景装配失败'), onDone: () => {
           if (engine.disposed) return
           stage.visible = true
           const tankModel = modelsRef.current?.tank
@@ -102,7 +113,8 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
             { id: 'skid', html: '无负压变频泵组', anchor: new THREE.Vector3(.7, 3.1, -.45), priority: 3 },
           ])
           setLoadProgress(1); setEngineReady(true); engine.markActive()
-        } })
+        } }
+        loaderRef.current = engine.lowGpu ? mountLowGpuScene(engine, tasks, options) : engine.mountProgressive(tasks, { ...options, onePerFrame: true })
       } catch (cause) { setError(cause?.message || '水流特效暂不可用') }
     } catch (e) { setError(e?.message || '泵房场景初始化失败'); setEngineReady(true) }
   }, [shellAlpha])
@@ -119,7 +131,8 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
   useEffect(() => { engineRef.current?.setClipX?.(clipValue); engineRef.current?.markActive?.() }, [clipValue])
   useEffect(() => () => {
     loaderRef.current?.cancel?.(); loaderRef.current = null
-    effectsRef.current.forEach(effect => effect.dispose?.()); effectsRef.current = []
+        effectsRef.current.forEach(effect => effect.dispose?.()); effectsRef.current = []
+        stopLowGpuAnimationRef.current?.(); stopLowGpuAnimationRef.current = null
     modelsRef.current?.stage?.removeFromParent?.()
     modelsRef.current = null; engineRef.current = null
   }, [])

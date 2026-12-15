@@ -1,10 +1,11 @@
 import * as THREE from 'three'
-import { M, lampMat } from '../../wwtp/twin3d/core/materials.js'
+import { M as STANDARD_M, lampMat } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
+import { sceneMaterials, sceneMaterial } from './lowGpu.js'
 
 export const meta = { type: 'sec_skid', name: '箱式无负压变频供水机组', refs: ['箱式管网叠压供水机组：稳流补偿罐、立式多级泵、气压罐、总管及分体变频控制柜'], size: { w: 6.5, d: 3.4, h: 2.8 } }
-const steel = new THREE.MeshStandardMaterial({ color: P.stainless, roughness: .29, metalness: .82 })
+const steelMaterial = () => new THREE.MeshStandardMaterial({ color: P.stainless, roughness: .29, metalness: .82 })
 function pipe(a, b, radius, material) {
   const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b), delta = end.clone().sub(start)
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 16), material)
@@ -20,6 +21,7 @@ function bladeGeo() {
 }
 
 export function build(opts = {}) {
+  const M = sceneMaterials(STANDARD_M, opts.lowGpu), steel = opts.lowGpu ? new THREE.MeshLambertMaterial({ color: P.stainless }) : steelMaterial()
   const root = new THREE.Group(); root.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = [], pumps = [], pumpX = [-1.9, -.65, .6, 1.85]
   // 公共不锈钢槽钢撬座
@@ -84,9 +86,9 @@ export function build(opts = {}) {
     b.build(pump)
     // 泵联轴器观察窗：可见转轴和六叶轮，只有运行泵旋转
     const shaft = new THREE.Group(); shaft.position.set(x, 1.5, .77); shaft.name = 'shaft-' + (i + 1)
-    const wheel = new THREE.Mesh(bladeGeo(), new THREE.MeshStandardMaterial({ color: P.chrome, metalness: .8, roughness: .18, side: THREE.DoubleSide }))
+    const wheel = new THREE.Mesh(bladeGeo(), sceneMaterial({ color: P.chrome, metalness: .8, roughness: .18, side: THREE.DoubleSide }, opts.lowGpu))
     wheel.rotation.x = -Math.PI / 2; shaft.add(wheel); pump.add(shaft)
-    const light = new THREE.Mesh(new THREE.SphereGeometry(.065, 12, 8), lampMat(P.run)); light.position.set(x + .27, 2.05, .83); pump.add(light)
+    const light = new THREE.Mesh(new THREE.SphereGeometry(.065, 12, 8), opts.lowGpu ? new THREE.MeshLambertMaterial({ color: P.run, emissive: P.run }) : lampMat(P.run)); light.userData.materialMutable = true; light.position.set(x + .27, 2.05, .83); pump.add(light)
     pb.cyl(.065, 1.02, x, .6, .26, steel, 16, Math.PI / 2); pb.cyl(.06, .47, x, 2.18, .535, steel, 16, Math.PI / 2)
     root.add(pump); pumps.push({ pump, shaft, light, index: i }); equip.push({ key: pump.name, category: '水泵', object: pump, label: (i + 1) + '# 立式多级泵', index: i })
   }
