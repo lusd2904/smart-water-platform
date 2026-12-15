@@ -104,11 +104,12 @@ export function Leak() {
 // ================================================================ 调度指令台账
 const DISP_ST = { draft: ['gray', '草稿·待下达'], issued: ['blue', '已下达'], executing: ['orange', '执行中'], done: ['green', '已完成'], rejected: ['red', '已驳回'] }
 const DISP_NEXT = {
-  draft: [['issued', '审核下达', 'order.dispatch.edit', 'pri'], ['rejected', '驳回', 'order.dispatch.edit', 'danger']],
+  draft: [['issued', '下发设备', 'order.dispatch.exec', 'pri'], ['rejected', '驳回', 'order.dispatch.edit', 'danger']],
   issued: [['executing', '开始执行', 'order.dispatch.exec', 'pri']],
   executing: [['done', '执行完成', 'order.dispatch.exec', 'ok']],
 }
 const SRC = { supply: ['blue', '供水调度'], drainage: ['purple', '排水调度'] }
+const CMD_SOURCE = { manual: '人工确认', device: '设备回执', simulated: '模拟回执', system: '超时判定' }
 const DISP_TABS = [['', '全部'], ['draft', '待下达'], ['issued', '已下达'], ['executing', '执行中'], ['done', '已完成'], ['rejected', '已驳回']]
 
 export function Dispatch() {
@@ -126,8 +127,27 @@ export function Dispatch() {
   // 供水与排水两表 id 可能重复，行主键用 source-id
   const rows = (d?.list || []).map(o => ({ ...o, _k: rk(o) }))
   const sel = rows.find(o => o._k === key)
+  const commandLog = useLoad(() => sel ? biz.get(`/order/dispatch/${sel.source}/${sel.id}/commands`) : Promise.resolve({ events: [] }), [sel?._k])
   const ops = o => (DISP_NEXT[o.status] || []).filter(x => can(x[2]))
   const move = async (o, to, name) => {
+    if (to === 'issued') {
+      let mode
+      try { mode = await biz.get(`/order/dispatch/${o.source}/${o.id}/commands`) }
+      catch (e) { toast.err(e.message || '无法读取命令通道状态'); return }
+      const simulated = mode?.simulated === true
+      let pointCode = 'dispatch'
+      if (!simulated) {
+        pointCode = await askText(`设备控制点 · ${o.targetName}`, { required: true, okText: '继续确认', placeholder: '输入设备端配置的控制点代码' })
+        if (pointCode == null) return
+        pointCode = pointCode.trim()
+        if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(pointCode)) return toast.err('控制点代码格式无效')
+      }
+      const modeText = simulated ? '当前为演示模式，将生成模拟回执，不会连接真实设备。' : '命令将经 MQTT 发布到目标设备，并等待设备回执。'
+      if (!window.confirm(`确认下发调度指令？\n${o.code} · ${o.targetName}\n${o.command}\n控制点：${pointCode}\n${modeText}`)) return
+      run(() => biz.post(`/order/dispatch/${o.source}/${o.id}/command`, { pointCode, action: 'dispatch', parameters: { commandText: o.command } }), `${o.code} → ${simulated ? '模拟命令' : '设备命令'}已提交`)
+        .then(x => { list.reload(); commandLog.reload(); if (x && simulated) window.setTimeout(commandLog.reload, 1500) })
+      return
+    }
     if (to === 'rejected' || to === 'issued') {
       const v = await askText(`${name} · ${o.code}：${o.targetName} — ${o.command}`, { okText: name, danger: to === 'rejected', placeholder: '备注（选填，不落库）' })
       if (v == null) return
@@ -175,6 +195,23 @@ export function Dispatch() {
         <div className="biz-full"><dt>指令内容</dt><dd>{sel.command}</dd></div>
         <div className="biz-full"><dt>调度依据</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{sel.reason || '--'}</dd></div>
       </dl>
+      <div className="biz-desc" style={{ marginTop: 16 }}>
+        <div className="biz-full"><dt>命令状态时间线</dt><dd>
+          <Btn sm onClick={commandLog.reload}>刷新时间线</Btn>
+          {commandLog.loading && !commandLog.data ? <span className="biz-muted">读取命令记录…</span> : (commandLog.data?.events || []).length ? (
+            <div style={{ display: 'grid', gap: 9 }}>
+              {(commandLog.data.events || []).map((event, i) => <div key={`${event.commandId || 'manual'}-${event.event}-${i}`} style={{ borderLeft: '2px solid #bfdbfe', paddingLeft: 10 }}>
+                <strong>{event.label || CMD_SOURCE[event.source] || '调度事件'}</strong> · {event.status || '--'} <span className="biz-muted">{ts(event.at)}</span>
+                {event.note && <div className="biz-muted" style={{ fontSize: 12 }}>{event.note}</div>}
+              </div>)}
+            </div>
+          ) : <span className="biz-muted">暂无状态事件</span>}
+          {commandLog.data?.command && <div className="biz-muted" style={{ marginTop: 10, fontSize: 12 }}>
+            命令状态：{commandLog.data.command.status} · 命令 ID：{commandLog.data.command.commandId} · 控制点：{commandLog.data.command.pointCode || '--'}
+          </div>}
+          {commandLog.error && <div className="biz-alert">命令时间线读取失败：{commandLog.error}</div>}
+        </dd></div>
+      </div>
       {!ops(sel).length && !['done', 'rejected'].includes(sel.status) && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
     </Drawer>}
   </>

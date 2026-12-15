@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f()
 }
 
 async function checkT26Fix9() {
@@ -979,4 +979,17 @@ async function checkT26Fix17b() {
   if (tick.includes('updateDefaultView')) throw new Error('T26-FIX-17b 不变量失败：包围盒取景不得在每帧计算')
   requireMatch(world, /engine\.animations\.length = 0[\s\S]*?this\.engine\.stopPatrol\(\)/, '场景重建时清理旧镜头动画和巡检定时器')
   return 'T26-FIX-17b：水库重建视角保留、跨水库复位与真实模型包围盒取景检查通过'
+}
+
+async function checkT26Fix17f() {
+  const text = await readFile(join(root, 'src/pages/biz/OrderOps.jsx'), 'utf8')
+  const requireText = (snippet, label) => {
+    if (!text.includes(snippet)) throw new Error('T26-FIX-17f 不变量失败：' + label)
+  }
+  requireText('/order/dispatch/${o.source}/${o.id}/command', '下发按钮使用命令接口')
+  requireText('确认下发调度指令？', '下发前二次确认')
+  requireText('event.label', '状态时间线使用后端事件来源标签')
+  requireText('模拟回执', '演示回执标签')
+  requireText('设备回执', '设备回执标签')
+  return 'T26-FIX-17f：命令接口、下发确认与回执时间线静态检查通过'
 }
