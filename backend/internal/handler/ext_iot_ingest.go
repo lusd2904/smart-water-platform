@@ -296,7 +296,11 @@ func iotBrokerLabel(raw string) string {
 
 func (g *iotIngest) onMessage(_ mqtt.Client, m mqtt.Message) {
 	body := append([]byte(nil), m.Payload()...)
-	msg := iotMsg{topic: m.Topic(), body: body, recv: time.Now()}
+	now := time.Now()
+	if err := iotAuthenticate(g.db, m.Topic(), body, now); err != nil {
+		return
+	}
+	msg := iotMsg{topic: m.Topic(), body: body, recv: now}
 	select {
 	case g.ch <- msg:
 	default:

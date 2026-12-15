@@ -1,0 +1,209 @@
+package handler
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func iotAuthTestSetup(t *testing.T, code string) (*gorm.DB, string, time.Time) {
+	t.Helper()
+	db := iotAPITestDB(t).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	if err := db.AutoMigrate(&IotDevice{}); err != nil {
+		t.Fatal(err)
+	}
+	var entropy [32]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		t.Fatal("cannot generate test credential")
+	}
+	hash := sha256.Sum256(entropy[:])
+	secret := hex.EncodeToString(hash[:])
+	if err := db.Create(&IotDevice{IotCode: code, ProductKey: "pump", PlantID: 7, SecretHash: secret}).Error; err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Close()
+		iotAuthReplay.Lock()
+		defer iotAuthReplay.Unlock()
+		for key := range iotAuthReplay.seen {
+			if strings.HasPrefix(key, code+"\x00") {
+				delete(iotAuthReplay.seen, key)
+			}
+		}
+	})
+	return db, secret, time.Now().UTC().Truncate(time.Millisecond)
+}
+
+func iotAuthTestPayload(t *testing.T, secret, topic, code string, ts time.Time, nonce string) []byte {
+	t.Helper()
+	body := map[string]any{"ts": ts.UnixMilli(), "props": map[string]any{"flow": 1.25}, "deviceCode": code, "iotCode": code, "plantCode": "P07", "productKey": "pump"}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := iotAuthSign(secret, topic, raw, ts.UnixMilli(), nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body["auth"] = iotAuthClaims{TS: ts.UnixMilli(), Nonce: nonce, Sig: sig}
+	raw, err = json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestIotAuthValidSignatureAndTuple(t *testing.T) {
+	t.Setenv("SW_IOT_AUTH_MODE", "enforce")
+	db, secret, now := iotAuthTestSetup(t, "AUTH-VALID")
+	code := "AUTH-VALID"
+	topic := "sw/v1/P07/pump/" + code + "/telemetry"
+	if err := iotAuthenticate(db, topic, iotAuthTestPayload(t, secret, topic, code, now, "valid-nonce"), now); err != nil {
+		t.Fatalf("valid signed tuple rejected: %v", err)
+	}
+}
+
+func TestIotAuthRejectsTopicAndPayloadTupleMismatch(t *testing.T) {
+	t.Setenv("SW_IOT_AUTH_MODE", "compat")
+	db, _, now := iotAuthTestSetup(t, "AUTH-TUPLE")
+	topic := "sw/v1/P07/pump/AUTH-TUPLE/telemetry"
+	unsigned := []byte("{\"ts\":1,\"props\":{},\"plantCode\":\"P08\"}")
+	for _, tc := range []struct {
+		topic string
+		body  []byte
+	}{
+		{"sw/v1/P08/pump/AUTH-TUPLE/telemetry", unsigned},
+		{topic, unsigned},
+		{topic, []byte("{\"ts\":1,\"props\":{},\"productKey\":\"other\"}")},
+		{"sw/v1/P07/other/AUTH-TUPLE/telemetry", []byte("{\"ts\":1,\"props\":{}}")},
+	} {
+		if err := iotAuthenticate(db, tc.topic, tc.body, now); err == nil {
+			t.Fatalf("mismatch accepted: %s", tc.topic)
+		}
+	}
+}
+
+func TestIotAuthRejectsTamperReplayExpiryAndForgery(t *testing.T) {
+	t.Setenv("SW_IOT_AUTH_MODE", "enforce")
+	db, secret, now := iotAuthTestSetup(t, "AUTH-SECURITY")
+	code := "AUTH-SECURITY"
+	topic := "sw/v1/P07/pump/" + code + "/telemetry"
+	valid := iotAuthTestPayload(t, secret, topic, code, now, "once")
+	var altered map[string]any
+	if err := json.Unmarshal(valid, &altered); err != nil {
+		t.Fatal(err)
+	}
+	altered["props"].(map[string]any)["flow"] = 99
+	tampered, _ := json.Marshal(altered)
+	if err := iotAuthenticate(db, topic, tampered, now); err == nil {
+		t.Fatal("tampered message accepted")
+	}
+	if err := iotAuthenticate(db, topic, valid, now); err != nil {
+		t.Fatalf("valid message rejected after tamper: %v", err)
+	}
+	if err := iotAuthenticate(db, topic, valid, now); err == nil {
+		t.Fatal("replayed nonce accepted")
+	}
+	expired := iotAuthTestPayload(t, secret, topic, code, now.Add(-iotAuthWindow-time.Second), "expired")
+	if err := iotAuthenticate(db, topic, expired, now); err == nil {
+		t.Fatal("expired signature accepted")
+	}
+	forged := iotAuthTestPayload(t, secret, topic, code, now, "forged")
+	var forgedBody map[string]any
+	_ = json.Unmarshal(forged, &forgedBody)
+	forgedBody["auth"].(map[string]any)["sig"] = strings.Repeat("0", 64)
+	forged, _ = json.Marshal(forgedBody)
+	t.Setenv("SW_IOT_AUTH_MODE", "compat")
+	if err := iotAuthenticate(db, topic, forged, now); err == nil {
+		t.Fatal("compat accepted forged signature")
+	}
+}
+
+func TestIotAuthModeAndRedactedLogs(t *testing.T) {
+	db, secret, now := iotAuthTestSetup(t, "AUTH-MODE")
+	topic := "sw/v1/P07/pump/AUTH-MODE/telemetry"
+	unsigned := []byte("{\"ts\":1,\"props\":{}}")
+	t.Setenv("SW_IOT_AUTH_MODE", "enforce")
+	if err := iotAuthenticate(db, topic, unsigned, now); err == nil {
+		t.Fatal("enforce accepted unsigned telemetry")
+	}
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	t.Setenv("SW_IOT_AUTH_MODE", "compat")
+	if err := iotAuthenticate(db, topic, unsigned, now); err != nil {
+		t.Fatalf("compat rejected unsigned telemetry: %v", err)
+	}
+	bad := []byte("{\"auth\":{\"ts\":1,\"nonce\":\"invalid\",\"sig\":\"invalid\"}}")
+	if err := iotAuthenticate(db, topic, bad, now); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatal("compat must reject invalid credentials with a redacted error")
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatal("authentication log disclosed SecretHash")
+	}
+}
+
+func TestIotAuthRejectsPayloadIdentityAliases(t *testing.T) {
+	t.Setenv("SW_IOT_AUTH_MODE", "compat")
+	db, _, now := iotAuthTestSetup(t, "AUTH-ALIASES")
+	topic := "sw/v1/P07/pump/AUTH-ALIASES/telemetry"
+	for _, field := range []string{"deviceCode", "iotCode", "plantCode", "productKey"} {
+		for _, wrong := range []any{"other", 7, nil} {
+			raw, err := json.Marshal(map[string]any{"ts": now.UnixMilli(), "props": map[string]any{}, field: wrong})
+			if err != nil {
+				t.Fatal("cannot construct test payload")
+			}
+			if err := iotAuthenticate(db, topic, raw, now); err == nil {
+				t.Fatalf("compat accepted mismatched identity alias %s", field)
+			}
+		}
+	}
+}
+
+func TestIotAuthBrokerCredentialsRequired(t *testing.T) {
+	t.Setenv("SW_IOT_MQTT_USER", "")
+	t.Setenv("SW_IOT_MQTT_PASSWORD", "")
+	t.Setenv("SW_IOT_MQTT_PASS", "")
+	if iotAuthBrokerConfigured() {
+		t.Fatal("empty MQTT credentials accepted")
+	}
+	t.Setenv("SW_IOT_MQTT_USER", "test-subscriber")
+	if iotAuthBrokerConfigured() {
+		t.Fatal("empty MQTT password accepted")
+	}
+	var entropy [32]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		t.Fatal("cannot generate test credential")
+	}
+	t.Setenv("SW_IOT_MQTT_PASSWORD", hex.EncodeToString(entropy[:]))
+	if !iotAuthBrokerConfigured() {
+		t.Fatal("configured MQTT credentials rejected")
+	}
+}
+
+func TestIotAuthFutureSignatureReplayWindow(t *testing.T) {
+	t.Setenv("SW_IOT_AUTH_MODE", "enforce")
+	db, secret, now := iotAuthTestSetup(t, "AUTH-FUTURE")
+	topic := "sw/v1/P07/pump/AUTH-FUTURE/telemetry"
+	msg := iotAuthTestPayload(t, secret, topic, "AUTH-FUTURE", now.Add(iotAuthWindow-time.Second), "future")
+	if err := iotAuthenticate(db, topic, msg, now); err != nil {
+		t.Fatalf("within-window future signature rejected: %v", err)
+	}
+	if err := iotAuthenticate(db, topic, msg, now.Add(iotAuthWindow+time.Second)); err == nil {
+		t.Fatal("nonce expired before future-dated signature expired")
+	}
+}

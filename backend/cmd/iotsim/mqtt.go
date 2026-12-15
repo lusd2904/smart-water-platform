@@ -4,13 +4,19 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +41,7 @@ type MQTTClient struct {
 	clientID     string
 	username     string
 	password     string
+	deviceHashes map[string]string
 	keepAliveSec uint16
 	dialTimeout  time.Duration
 	ackTimeout   time.Duration
@@ -58,7 +65,7 @@ func NewMQTTClient(brokerURL, clientID, username, password string) (*MQTTClient,
 	if strings.TrimSpace(clientID) == "" {
 		clientID = "sw-iot-sim"
 	}
-	return &MQTTClient{
+	c := &MQTTClient{
 		addr:         addr,
 		useTLS:       useTLS,
 		clientID:     clientID,
@@ -68,7 +75,35 @@ func NewMQTTClient(brokerURL, clientID, username, password string) (*MQTTClient,
 		dialTimeout:  10 * time.Second,
 		ackTimeout:   5 * time.Second,
 		pending:      make(map[uint16]chan struct{}),
-	}, nil
+	}
+	if dsn := strings.TrimSpace(envStr("SW_DSN", "")); dsn != "" {
+		db, dbErr := OpenReadOnlyDB(envStr("SW_DB_DRIVER", "mysql"), dsn)
+		if dbErr != nil {
+			return nil, errors.New("无法读取设备认证摘要")
+		}
+		if db != nil {
+			var rows []struct {
+				Code string `gorm:"column:iot_code"`
+				Hash string `gorm:"column:secret_hash"`
+			}
+			if err := db.Table("iot_device").Select("iot_code, secret_hash").Find(&rows).Error; err != nil {
+				if sqlDB, e := db.DB(); e == nil {
+					_ = sqlDB.Close()
+				}
+				return nil, errors.New("无法读取设备认证摘要")
+			}
+			c.deviceHashes = make(map[string]string, len(rows))
+			for _, row := range rows {
+				if _, err := hex.DecodeString(row.Hash); err == nil && len(row.Hash) == sha256.Size*2 {
+					c.deviceHashes[row.Code] = row.Hash
+				}
+			}
+			if sqlDB, e := db.DB(); e == nil {
+				_ = sqlDB.Close()
+			}
+		}
+	}
+	return c, nil
 }
 
 func parseMQTTURL(raw string) (addr string, useTLS bool, err error) {
@@ -108,6 +143,9 @@ func parseMQTTURL(raw string) (addr string, useTLS bool, err error) {
 
 // Connect 建立 TCP/TLS 连接并完成 MQTT CONNECT / CONNACK 握手
 func (c *MQTTClient) Connect() error {
+	if strings.TrimSpace(c.username) == "" || strings.TrimSpace(c.password) == "" {
+		return errors.New("MQTT 账号或口令为空，拒绝连接")
+	}
 	c.connMu.Lock()
 	if c.closed {
 		c.connMu.Unlock()
@@ -178,10 +216,15 @@ func (c *MQTTClient) Connect() error {
 
 // Publish 发送一条 MQTT 消息；若处于断线状态会自动重连一次并补发
 func (c *MQTTClient) Publish(topic string, qos byte, payload []byte) error {
+	var err error
+	payload, err = c.signTelemetry(topic, payload)
+	if err != nil {
+		return err
+	}
 	if qos > 1 {
 		qos = 1
 	}
-	err := c.publishOnce(topic, qos, payload)
+	err = c.publishOnce(topic, qos, payload)
 	if err == nil {
 		return nil
 	}
@@ -190,6 +233,50 @@ func (c *MQTTClient) Publish(topic string, qos byte, payload []byte) error {
 		return err
 	}
 	return c.publishOnce(topic, qos, payload)
+}
+
+func (c *MQTTClient) signTelemetry(topic string, payload []byte) ([]byte, error) {
+	parts := strings.Split(topic, "/")
+	if len(parts) != 6 || parts[0] != "sw" || parts[1] != "v1" || parts[5] != "telemetry" {
+		return payload, nil
+	}
+	secret := c.deviceHashes[parts[4]]
+	if secret == "" {
+		if c.deviceHashes == nil {
+			return payload, nil // catalog-only mode has no device credential to sign with
+		}
+		return nil, errors.New("设备认证摘要缺失")
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &body); err != nil {
+		return nil, errors.New("遥测 JSON 无效")
+	}
+	delete(body, "auth")
+	canonical, err := json.Marshal(body)
+	if err != nil {
+		return nil, errors.New("遥测 JSON 无效")
+	}
+	var nonceRaw [16]byte
+	if _, err := rand.Read(nonceRaw[:]); err != nil {
+		return nil, errors.New("生成认证随机数失败")
+	}
+	nonce := hex.EncodeToString(nonceRaw[:])
+	ts := time.Now().UnixMilli()
+	key, err := hex.DecodeString(secret)
+	if err != nil {
+		return nil, errors.New("设备认证摘要无效")
+	}
+	digest := sha256.Sum256(canonical)
+	message := topic + "\n" + strconv.FormatInt(ts, 10) + "\n" + nonce + "\n" + hex.EncodeToString(digest[:])
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(message))
+	authRaw, _ := json.Marshal(map[string]any{"ts": ts, "nonce": nonce, "sig": hex.EncodeToString(mac.Sum(nil))})
+	body["auth"] = authRaw
+	out, err := json.Marshal(body)
+	if err != nil {
+		return nil, errors.New("遥测 JSON 无效")
+	}
+	return out, nil
 }
 
 func (c *MQTTClient) publishOnce(topic string, qos byte, payload []byte) error {

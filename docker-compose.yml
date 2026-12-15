@@ -8,14 +8,14 @@ services:
     image: mysql:8.0
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
       MYSQL_DATABASE: sw_platform
       TZ: Asia/Shanghai
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--innodb-buffer-pool-size=1G", "--max-allowed-packet=64M", "--disable-log-bin", "--innodb-flush-log-at-trx-commit=2"]
     volumes: [mysql-data:/var/lib/mysql]
     ports: ["127.0.0.1:${MYSQL_PORT:-13306}:3306"]
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-}"]
       interval: 5s
       retries: 30
 
@@ -47,27 +47,34 @@ services:
       EMQX_AUTHENTICATION__1__PASSWORD_HASH_ALGORITHM__SALT_POSITION: suffix
       EMQX_AUTHENTICATION__1__BOOTSTRAP_FILE: /tmp/emqx-bootstrap.csv
       EMQX_AUTHENTICATION__1__BOOTSTRAP_TYPE: plain
+      EMQX_AUTHORIZATION__SOURCES__1__TYPE: file
+      EMQX_AUTHORIZATION__SOURCES__1__ENABLE: "true"
+      EMQX_AUTHORIZATION__SOURCES__1__PATH: /tmp/acl.conf
+      EMQX_AUTHORIZATION__NO_MATCH: deny
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
-      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
       SW_IOT_SIM_USER: ${SW_IOT_SIM_USER:-}
-      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:?请在 .env 设置 SW_IOT_SIM_PASSWORD}
+      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:-}
     entrypoint:
       - /bin/sh
       - -ec
       - |
         umask 077
+        if [ -z "$$SW_IOT_MQTT_USER" ] || [ -z "$$SW_IOT_MQTT_PASSWORD" ] || [ -z "$$SW_IOT_SIM_USER" ] || [ -z "$$SW_IOT_SIM_PASSWORD" ]; then
+          echo 'EMQX requires non-empty backend and simulator MQTT credentials' >&2; exit 1
+        fi
+        case "$$SW_IOT_MQTT_USER$$SW_IOT_SIM_USER" in *[!A-Za-z0-9_.-]*) echo 'MQTT usernames contain unsupported characters' >&2; exit 1;; esac
+        if [ "$$SW_IOT_MQTT_USER" = "$$SW_IOT_SIM_USER" ]; then echo 'MQTT role usernames must differ' >&2; exit 1; fi
+        sed -e "s|__BACKEND_USER__|$$SW_IOT_MQTT_USER|g" -e "s|__SIM_USER__|$$SW_IOT_SIM_USER|g" /opt/emqx/etc/acl.conf > /tmp/acl.conf
         printf 'user_id,password,is_superuser\n' > /tmp/emqx-bootstrap.csv
-        if [ -n "$$SW_IOT_MQTT_USER" ] && [ -n "$$SW_IOT_MQTT_PASSWORD" ]; then
-          printf '%s,%s,true\n' "$$SW_IOT_MQTT_USER" "$$SW_IOT_MQTT_PASSWORD" >> /tmp/emqx-bootstrap.csv
-        fi
-        if [ -n "$$SW_IOT_SIM_USER" ] && [ -n "$$SW_IOT_SIM_PASSWORD" ] && [ "$$SW_IOT_SIM_USER" != "$$SW_IOT_MQTT_USER" ]; then
-          printf '%s,%s,false\n' "$$SW_IOT_SIM_USER" "$$SW_IOT_SIM_PASSWORD" >> /tmp/emqx-bootstrap.csv
-        fi
+        printf '%s,%s,false\n' "$$SW_IOT_MQTT_USER" "$$SW_IOT_MQTT_PASSWORD" >> /tmp/emqx-bootstrap.csv
+        printf '%s,%s,false\n' "$$SW_IOT_SIM_USER" "$$SW_IOT_SIM_PASSWORD" >> /tmp/emqx-bootstrap.csv
         exec /usr/bin/docker-entrypoint.sh "$$@"
       # sh -c 的第一个额外参数会成为 $0 而不进入 "$@"；这里占位，保证 command 完整传给官方入口脚本
       - emqx-entry
     command: ["/opt/emqx/bin/emqx", "foreground"]
     volumes:
+      - ./deploy/emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
       - emqx-data:/opt/emqx/data
       - emqx-log:/opt/emqx/log
     healthcheck:
@@ -86,7 +93,7 @@ services:
     environment:
       SW_ADDR: ":8080"
       SW_DB_DRIVER: mysql
-      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:?请在 .env 设置 SW_DB_PASSWORD}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
       SW_JWT_SECRET: ${SW_JWT_SECRET:?请在 .env 设置 SW_JWT_SECRET}
       SW_SEED_DEMO: "true"
       # T23 演示数据续写：仅对本地 Docker MySQL 生效（DSN 不是本地库时后端自动跳过），云上部署可设 SW_DEMO_FEED=false
@@ -105,8 +112,9 @@ services:
       SW_IOT_ENABLE: ${SW_IOT_ENABLE:-false}
       SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
-      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
       SW_IOT_MQTT_CLIENT_ID: ${SW_IOT_MQTT_CLIENT_ID:-sw-backend-sub}
+      SW_IOT_AUTH_MODE: ${SW_IOT_AUTH_MODE:-enforce}
       # 时序库默认 mysql。切到 tdengine 要叠加 deploy/docker-compose.tdengine.yml 并起 profile tdengine，连不上时后端回退 SQLStore。
       SW_TS_BACKEND: ${SW_TS_BACKEND:-mysql}
       SW_TDENGINE_URL: ${SW_TDENGINE_URL:-http://tdengine:6041}
@@ -132,12 +140,12 @@ services:
     environment:
       TZ: Asia/Shanghai
       SW_DB_DRIVER: ${SW_DB_DRIVER:-mysql}
-      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:?请在 .env 设置 SW_DB_PASSWORD}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
       SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
       SW_IOT_SIM_USER: ${SW_IOT_SIM_USER:-}
-      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:?请在 .env 设置 SW_IOT_SIM_PASSWORD}
+      SW_IOT_SIM_PASSWORD: ${SW_IOT_SIM_PASSWORD:-}
       SW_IOT_MQTT_USER: ${SW_IOT_MQTT_USER:-}
-      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:?请在 .env 设置 SW_IOT_MQTT_PASSWORD}
+      SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
       SW_IOT_SIM_CLIENT_ID: ${SW_IOT_SIM_CLIENT_ID:-sw-iot-sim}
       SW_IOT_SIM_QOS: ${SW_IOT_SIM_QOS:-1}
       SW_IOT_SIM_TOPIC_PREFIX: ${SW_IOT_SIM_TOPIC_PREFIX:-sw/v1}
