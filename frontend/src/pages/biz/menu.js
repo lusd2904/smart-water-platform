@@ -53,7 +53,8 @@ export const BIZ_MENUS = [
     subs: [s('hazards', '隐患排查治理'),
       s('permits', '有限空间/危险作业票'),
       s('chemicals', '危化品台账'), s('plans', '应急预案库'),
-      s('levee', '堤防险情')] },
+      s('levee', '堤防险情'),
+      s('flood-launch', '防汛启动单', { page: lazy(() => import('./FloodLaunchOps')), from: '排水 › 防汛排涝（启动单）' })] },
   { code: 'archive', name: '档案台账', icon: 'folder', pic: 'house', section: 'asset', desc: '排水户档案与排水许可、到期提醒',
     subs: [s('household', '排水户档案', { from: '排水 › 排水户' })] },
   // ---------------- 管理

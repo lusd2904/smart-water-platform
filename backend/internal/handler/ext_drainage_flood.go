@@ -130,6 +130,7 @@ type DrFloodDeploy struct {
 	CheckedInAt     *time.Time `json:"checkedInAt"`
 	Lng             float64    `json:"lng"`
 	Lat             float64    `json:"lat"`
+	Source          string     `gorm:"-" json:"source"` // 当前仅有种子布防记录。
 }
 
 func (DrFloodDeploy) TableName() string { return "dr_flood_deploy" }
@@ -152,6 +153,7 @@ type DrFloodEvent struct {
 	TeamName        string     `gorm:"size:64" json:"teamName"`
 	PumpFlowM3h     float64    `json:"pumpFlowM3h"`
 	Note            string     `gorm:"size:255" json:"note"`
+	Source          string     `gorm:"-" json:"source"` // 当前仅有种子事件记录。
 }
 
 func (DrFloodEvent) TableName() string { return "dr_flood_events" }
@@ -579,31 +581,88 @@ type DrWaterlogCamSnap struct {
 
 // DrWaterlogSnap 易涝点完整结构化快照（F02/X36 + 供第 4 批水利联排 Y10 消费）
 type DrWaterlogSnap struct {
-	ID              uint                  `json:"id"`
-	Code            string                `json:"code"`
-	Name            string                `json:"name"`
-	Road            string                `json:"road"`
-	PlantID         uint                  `json:"plantId"`
-	Plant           string                `json:"plant"`
-	ZoneID          uint                  `json:"zoneId"`
-	Lng             float64               `json:"lng"`
-	Lat             float64               `json:"lat"`
-	DepthCm         float64               `json:"depthCm"`
-	DurationMin     int                   `json:"durationMin"`
-	Max7dCm         float64               `json:"max7dCm"`
-	Source          string                `json:"source"` // iot=物联网实时读数 | seed=dr_waterlog_readings 种子
-	HistMaxCm       float64               `json:"histMaxCm"`
-	Level           string                `json:"level"`      // none|blue|yellow|red
-	LevelLabel      string                `json:"levelLabel"` // 无积水|蓝色轻度|黄色中度|红色重度
-	PumpID          uint                  `json:"pumpId"`
-	PumpName        string                `json:"pumpName"`
-	Imperv          float64               `json:"imperv"`
-	River           string                `json:"river"`
-	StopDrainLevelM float64               `json:"stopDrainLevelM"` // 外江顶托停排水位 m（Y10 联排使用）
-	OnePointPolicy  string                `json:"onePointPolicy"`
-	PolicyStatus    string                `json:"policyStatus"`
-	Camera          DrWaterlogCamSnap     `json:"camera"`
-	Manhole         DrWaterlogManholeSnap `json:"manhole"`
+	ID               uint                  `json:"id"`
+	Code             string                `json:"code"`
+	Name             string                `json:"name"`
+	Road             string                `json:"road"`
+	PlantID          uint                  `json:"plantId"`
+	Plant            string                `json:"plant"`
+	ZoneID           uint                  `json:"zoneId"`
+	Lng              float64               `json:"lng"`
+	Lat              float64               `json:"lat"`
+	DepthCm          float64               `json:"depthCm"`
+	DurationMin      int                   `json:"durationMin"`
+	Max7dCm          float64               `json:"max7dCm"`
+	Source           string                `json:"source"` // iot=新鲜物联网读数 | stale=过期物联网读数 | seed=演示种子读数
+	ObservedAt       *time.Time            `json:"observedAt"`
+	Freshness        string                `json:"freshness"` // fresh|stale|demo，与 source 共同说明可用性
+	FreshnessMinutes *int                  `json:"freshnessMinutes"`
+	HistMaxCm        float64               `json:"histMaxCm"`
+	Level            string                `json:"level"`      // none|blue|yellow|red
+	LevelLabel       string                `json:"levelLabel"` // 无积水|蓝色轻度|黄色中度|红色重度
+	PumpID           uint                  `json:"pumpId"`
+	PumpName         string                `json:"pumpName"`
+	Imperv           float64               `json:"imperv"`
+	River            string                `json:"river"`
+	StopDrainLevelM  float64               `json:"stopDrainLevelM"` // 外江顶托停排水位 m（Y10 联排使用）
+	OnePointPolicy   string                `json:"onePointPolicy"`
+	PolicyStatus     string                `json:"policyStatus"`
+	Camera           DrWaterlogCamSnap     `json:"camera"`
+	Manhole          DrWaterlogManholeSnap `json:"manhole"`
+}
+
+const (
+	drFloodSourceIoT   = "iot"
+	drFloodSourceSeed  = "seed"
+	drFloodSourceStale = "stale"
+
+	// 水深分级阈值与 drDepthLevel（ext_drainage.go）保持一致；实时预警计数只使用新鲜 IoT 读数。
+	drFloodWetDepthCm    = 0.5
+	drFloodYellowDepthCm = 15.0
+	drFloodRedDepthCm    = 27.0
+	drFloodIoTFreshAfter = drWlIotFresh // 超过 30 分钟没有有效报文即视为陈旧。
+)
+
+func drFloodObservationSource(hasIoT bool, observedAt, now time.Time) string {
+	if !hasIoT {
+		return drFloodSourceSeed
+	}
+	if observedAt.IsZero() || observedAt.After(now) || now.Sub(observedAt) > drFloodIoTFreshAfter {
+		return drFloodSourceStale
+	}
+	return drFloodSourceIoT
+}
+
+func drFloodFreshnessMinutes(observedAt, now time.Time) int {
+	if observedAt.IsZero() || !now.After(observedAt) {
+		return 0
+	}
+	return int(math.Ceil(now.Sub(observedAt).Minutes()))
+}
+
+func drFloodFreshnessLabel(source string) string {
+	switch source {
+	case drFloodSourceIoT:
+		return "fresh"
+	case drFloodSourceStale:
+		return "stale"
+	default:
+		return "demo"
+	}
+}
+
+func drFloodDepthLevel(depthCm float64) string {
+	// 分级边界统一引用命名阈值，0.5/15/27cm 与现有雨水深度口径一致。
+	switch {
+	case depthCm <= drFloodWetDepthCm:
+		return "none"
+	case depthCm <= drFloodYellowDepthCm:
+		return "blue"
+	case depthCm <= drFloodRedDepthCm:
+		return "yellow"
+	default:
+		return "red"
+	}
 }
 
 var drDepthLabels = map[string]string{
@@ -613,9 +672,66 @@ var drDepthLabels = map[string]string{
 	"red":    "红色重度(>27cm)",
 }
 
+// drWaterlogIotLatest 读取易涝点绑定测点最近一条质量正常的读数，用于区分过期 IoT 值与演示种子。
+func (h *H) drWaterlogIotLatest(wids []uint) map[uint]drWlIot {
+	out := map[uint]drWlIot{}
+	if len(wids) == 0 || !h.DB.Migrator().HasTable("monitor_readings") {
+		return out
+	}
+	code2w := make(map[string]uint, len(wids))
+	codes := make([]string, 0, len(wids))
+	for _, id := range wids {
+		code := iotPtCode("W", id, "d")
+		code2w[code] = id
+		codes = append(codes, code)
+	}
+	var mps []model.MonitorPoint
+	h.DB.Select("id, code").Where("code IN ?", codes).Find(&mps)
+	mp2w := make(map[uint]uint, len(mps))
+	mpIDs := make([]uint, 0, len(mps))
+	for _, mp := range mps {
+		if wid, ok := code2w[mp.Code]; ok {
+			mp2w[mp.ID] = wid
+			mpIDs = append(mpIDs, mp.ID)
+		}
+	}
+	if len(mpIDs) == 0 {
+		return out
+	}
+	cond := "point_id IN ?"
+	args := []any{mpIDs}
+	hasQuality := h.DB.Migrator().HasColumn("monitor_readings", "q")
+	if hasQuality {
+		cond += " AND q = ?"
+		args = append(args, iotQOK)
+	}
+	type readingRow struct {
+		PointID uint
+		Value   float64
+		TS      time.Time
+	}
+	var rows []readingRow
+	query := "SELECT r.point_id, r.value, r.ts FROM monitor_readings r JOIN (SELECT point_id, MAX(ts) AS mt FROM monitor_readings WHERE " + cond + " GROUP BY point_id) m ON m.point_id = r.point_id AND m.mt = r.ts"
+	if hasQuality {
+		query += " WHERE r.q = ?"
+		args = append(args, iotQOK)
+	}
+	h.DB.Raw(query, args...).Scan(&rows)
+	for _, row := range rows {
+		wid, ok := mp2w[row.PointID]
+		if !ok {
+			continue
+		}
+		prev := out[wid]
+		if prev.At.IsZero() || row.TS.After(prev.At) || (row.TS.Equal(prev.At) && row.Value > prev.Depth) {
+			out[wid] = drWlIot{Depth: row.Value, At: row.TS}
+		}
+	}
+	return out
+}
+
 // drWaterlogSnapshot 内部共用查询：供 /drainage/flood/waterlog 与第 4 批水利联排(Y10)调用。
-// [IOT-HOOK: waterlog.depth 已接入] 绑定物联网易涝点设备且 30 分钟内有读数的点位改读 monitor_readings（IOTW{id}d），
-// 其余点位回退 dr_waterlog_readings 种子；快照 source 字段标明 iot|seed。
+// 新鲜 IoT 优先；没有新鲜 IoT 时先使用演示种子（source=seed）；无种子可用时才展示过期 IoT（source=stale）。
 func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 	if len(ids) == 0 {
 		return []DrWaterlogSnap{}, time.Time{}
@@ -653,6 +769,7 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 	latestMap := map[uint]float64{}
 	max7dMap := map[uint]float64{}
 	durMinMap := map[uint]int{}
+	observedAtMap := map[uint]time.Time{}
 	byPt := map[uint][]DrWaterlogReading{}
 	var asOf time.Time
 	for _, r := range rds {
@@ -667,10 +784,11 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 	for pid, arr := range byPt {
 		if len(arr) > 0 {
 			latestMap[pid] = arr[0].Depth
+			observedAtMap[pid] = arr[0].TS
 			// 连续积水(>0.5cm)小时段数 × 60 分钟
 			hrs := 0
 			for _, x := range arr {
-				if x.Depth > 0.5 {
+				if x.Depth > drFloodWetDepthCm {
 					hrs++
 				} else {
 					break
@@ -679,12 +797,24 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 			durMinMap[pid] = hrs * 60
 		}
 	}
+	now := time.Now()
 	srcMap := map[uint]string{}
-	for wid, iv := range h.drWaterlogIot(pids, time.Now()) {
+	iotStats := h.drWaterlogIot(pids, now)
+	for wid, iv := range h.drWaterlogIotLatest(pids) {
+		src := drFloodObservationSource(true, iv.At, now)
+		// 保留既有种子回退约定；只有无种子时才用陈旧 IoT 值作参考。
+		if iv.At.IsZero() || (src != drFloodSourceIoT && !observedAtMap[wid].IsZero()) {
+			continue
+		}
+		// 当前值使用内外层均过滤质量码的查询，避免同时间戳的坏质量记录混入。
 		latestMap[wid] = iv.Depth
-		max7dMap[wid] = iv.Max7d
-		durMinMap[wid] = iv.DurMin
-		srcMap[wid] = "iot"
+		max7dMap[wid], durMinMap[wid] = 0, 0 // 陈旧值不拼接种子峰值和持续时长。
+		if src == drFloodSourceIoT {
+			max7dMap[wid] = iotStats[wid].Max7d
+			durMinMap[wid] = iotStats[wid].DurMin
+		}
+		srcMap[wid] = src
+		observedAtMap[wid] = iv.At
 		if iv.At.After(asOf) {
 			asOf = iv.At
 		}
@@ -695,9 +825,17 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 		d := drRound2(latestMap[p.ID])
 		src := srcMap[p.ID]
 		if src == "" {
-			src = "seed"
+			src = drFloodSourceSeed
 		}
-		lv := drDepthLevel(d)
+		observedAt := observedAtMap[p.ID]
+		var observedAtPtr *time.Time
+		var freshnessMinutes *int
+		if !observedAt.IsZero() {
+			observedAtPtr = &observedAt
+			minutes := drFloodFreshnessMinutes(observedAt, now)
+			freshnessMinutes = &minutes
+		}
+		lv := drFloodDepthLevel(d)
 		e := extMap[p.ID]
 		mhSnap := DrWaterlogManholeSnap{
 			ManholeID:   e.ManholeID,
@@ -713,35 +851,38 @@ func (h *H) drWaterlogSnapshot(ids []uint) ([]DrWaterlogSnap, time.Time) {
 			mhSnap.Online = mp.Online
 			if mp.Limit > 0 && mp.Last > mp.Limit {
 				mhSnap.Over = true
-				if d <= 15 {
+				if src == drFloodSourceIoT && d <= drFloodYellowDepthCm {
 					mhSnap.WarnAhead = true
 				}
 			}
 		}
 		out = append(out, DrWaterlogSnap{
-			ID:              p.ID,
-			Code:            p.Code,
-			Name:            p.Name,
-			Road:            p.Road,
-			PlantID:         p.PlantID,
-			Plant:           names[p.PlantID],
-			ZoneID:          p.ZoneID,
-			Lng:             p.Lng,
-			Lat:             p.Lat,
-			DepthCm:         d,
-			DurationMin:     durMinMap[p.ID],
-			Max7dCm:         drRound2(max7dMap[p.ID]),
-			Source:          src,
-			HistMaxCm:       p.HistMax,
-			Level:           lv,
-			LevelLabel:      drDepthLabels[lv],
-			PumpID:          p.PumpID,
-			PumpName:        p.PumpName,
-			Imperv:          p.Imperv,
-			River:           e.River,
-			StopDrainLevelM: e.StopDrainLevelM,
-			OnePointPolicy:  e.OnePointPolicy,
-			PolicyStatus:    e.PolicyStatus,
+			ID:               p.ID,
+			Code:             p.Code,
+			Name:             p.Name,
+			Road:             p.Road,
+			PlantID:          p.PlantID,
+			Plant:            names[p.PlantID],
+			ZoneID:           p.ZoneID,
+			Lng:              p.Lng,
+			Lat:              p.Lat,
+			DepthCm:          d,
+			DurationMin:      durMinMap[p.ID],
+			Max7dCm:          drRound2(max7dMap[p.ID]),
+			Source:           src,
+			ObservedAt:       observedAtPtr,
+			Freshness:        drFloodFreshnessLabel(src),
+			FreshnessMinutes: freshnessMinutes,
+			HistMaxCm:        p.HistMax,
+			Level:            lv,
+			LevelLabel:       drDepthLabels[lv],
+			PumpID:           p.PumpID,
+			PumpName:         p.PumpName,
+			Imperv:           p.Imperv,
+			River:            e.River,
+			StopDrainLevelM:  e.StopDrainLevelM,
+			OnePointPolicy:   e.OnePointPolicy,
+			PolicyStatus:     e.PolicyStatus,
 			Camera: DrWaterlogCamSnap{
 				Code:   e.CameraCode,
 				Name:   e.CameraName,
@@ -768,9 +909,15 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 
 	var filtered []DrWaterlogSnap
 	cntLv := map[string]int{"none": 0, "blue": 0, "yellow": 0, "red": 0}
+	displayCntLv := map[string]int{"none": 0, "blue": 0, "yellow": 0, "red": 0}
+	sourceCounts := map[string]int{drFloodSourceIoT: 0, drFloodSourceSeed: 0, drFloodSourceStale: 0}
 	aheadCount, camOn, policyDone := 0, 0, 0
 	for _, s := range snaps {
-		cntLv[s.Level]++
+		displayCntLv[s.Level]++
+		sourceCounts[s.Source]++
+		if s.Source == drFloodSourceIoT {
+			cntLv[s.Level]++
+		}
 		if s.Manhole.WarnAhead {
 			aheadCount++
 		}
@@ -798,16 +945,18 @@ func (h *H) drFloodWaterlog(c *gin.Context) {
 		return filtered[i].ID < filtered[j].ID
 	})
 	resp.OK(c, gin.H{
-		"note":       "易涝点分级标准：无积水≤0.5cm、蓝色(轻度)0.5–15cm、黄色(中度)15–27cm、红色(重度)>27cm；窨井液位先于地面积水上涨（X36）；stopDrainLevelM 供第 4 批水利外江顶托联排(Y10)使用",
-		"dataSource": "dr_waterlog_readings + monitor_points(manhole) + dr_waterlog_ext（第 0 批合入后切 waterlog.depth）",
+		"note":       "易涝点分级标准：无积水≤0.5cm、蓝色(轻度)0.5–15cm、黄色(中度)15–27cm、红色(重度)>27cm；实时预警只统计 freshness=fresh 的 iot 读数，seed 为演示、stale 为陈旧；窨井液位先于地面积水上涨（X36）",
+		"dataSource": "monitor_readings（水深 IoT）+ dr_waterlog_readings（演示回退）+ monitor_points（关联窨井）+ dr_waterlog_ext",
 		"asOf":       asOf,
-		"thresholds": gin.H{"blueCm": 0.5, "yellowCm": 15, "redCm": 27},
+		"thresholds": gin.H{"blueCm": drFloodWetDepthCm, "yellowCm": drFloodYellowDepthCm, "redCm": drFloodRedDepthCm, "iotFreshMinutes": int(drFloodIoTFreshAfter / time.Minute)},
 		"summary": gin.H{
 			"total":          len(snaps),
 			"red":            cntLv["red"],
 			"yellow":         cntLv["yellow"],
 			"blue":           cntLv["blue"],
 			"none":           cntLv["none"],
+			"displayCounts":  displayCntLv,
+			"sourceCounts":   sourceCounts,
 			"manholeAhead":   aheadCount,
 			"cameraOnline":   camOn,
 			"policyDoneRate": drRound2(float64(policyDone) / math.Max(1, float64(len(snaps))) * 100),
@@ -1242,7 +1391,7 @@ func (h *H) drFloodTyphoon(c *gin.Context) {
 func (h *H) drFloodOps(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"preEmpty": gin.H{"items": []gin.H{}}, "deploy": gin.H{"items": []DrFloodDeploy{}}, "events": gin.H{"items": []DrFloodEvent{}}})
+		resp.OK(c, gin.H{"preEmpty": gin.H{"items": []gin.H{}}, "deploy": gin.H{"source": "demo", "items": []DrFloodDeploy{}}, "events": gin.H{"source": "demo", "items": []DrFloodEvent{}}})
 		return
 	}
 	// 1) F05 雨前预排空（复用 dispRainWindow 与 DrStorageCurve）
@@ -1320,6 +1469,9 @@ func (h *H) drFloodOps(c *gin.Context) {
 	// 2) F06 布防签到
 	var deploys []DrFloodDeploy
 	h.DB.Where("plant_id IN ?", ids).Order("id").Find(&deploys)
+	for i := range deploys {
+		deploys[i].Source = "demo"
+	}
 	checkedIn, pumping, totalAssigned, totalChecked := 0, 0, 0.0, 0.0
 	for _, d := range deploys {
 		totalAssigned += d.AssignedQty
@@ -1339,6 +1491,9 @@ func (h *H) drFloodOps(c *gin.Context) {
 	// 3) F07 积水事件闭环
 	var events []DrFloodEvent
 	h.DB.Where("plant_id IN ?", ids).Order("found_at desc").Find(&events)
+	for i := range events {
+		events[i].Source = "demo"
+	}
 	openCnt, sumDur, closedCnt := 0, 0, 0
 	for _, ev := range events {
 		if ev.Status != "drained" {
@@ -1361,6 +1516,7 @@ func (h *H) drFloodOps(c *gin.Context) {
 			"items":          preItems,
 		},
 		"deploy": gin.H{
+			"source":       "demo",
 			"total":        len(deploys),
 			"checkedIn":    checkedIn,
 			"pumping":      pumping,
@@ -1370,6 +1526,7 @@ func (h *H) drFloodOps(c *gin.Context) {
 			"items":        deploys,
 		},
 		"events": gin.H{
+			"source":         "demo",
 			"total":          len(events),
 			"openCount":      openCnt,
 			"closedCount":    closedCnt,

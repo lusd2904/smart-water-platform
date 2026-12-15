@@ -6,20 +6,21 @@ import { fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, HudDeepLink, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { dapi } from './api'
-import { grad, aiProps, useToast, tsLabel, DEPTH_COLOR, depthLevel, LEVEL_NAME, LEVEL_COLOR, CaliberNote, VideoPreviewModal } from './common'
+import { grad, aiProps, useToast, tsLabel, DEPTH_COLOR, LEVEL_NAME, LEVEL_COLOR, CaliberNote, VideoPreviewModal } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, addExtrusionLayer, addPolygonLayer, addHeatLayer, bindInteraction, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { addPlainLine, lineFeature } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { WaterlogManholePanel, FloodDeployPanel, FloodEventsPanel } from './flood/FloodPanels'
+import { FLOOD_DEPTH_CM, SOURCE_META, isFreshIot, pointSourceMeta, currentWaterlog, waterlogLevel as depthLevel } from './flood/waterlog'
 import { JointPanel } from './flood/JointPanel'
 import './drainage.css'
 import './drainage-hud.css'
 
 const UnderpassFlood3D = lazy(() => import('./flood3d/UnderpassFlood3D'))
 
-const RES_COLOR = '#7dd3fc'
+const RES_COLOR = '#a78bfa' // F06 布防位置仍是演示来源。
 const SCEN = [[30, 2], [50, 2], [80, 3], [120, 3]]
 const LV_TAG = { 1: 'red', 2: 'orange', 3: 'amber', 4: 'cyan' }
 const LAUNCH_ST = { draft: ['gray', '待确认'], confirmed: ['red', '已启动'], cancelled: ['gray', '已撤销'], closed: ['green', '已解除'] }
@@ -34,9 +35,10 @@ const cellPoly = (lng, lat, dlng, dlat, props) => ({
 const kmCircle = (lng, lat, km, props) => circlePolygon(lng, lat, km * 1000, props, 36)
 
 export default function Flood() {
+  const [snapshotClock, setSnapshotClock] = useState(() => Date.now())
   const ov = useApi(() => dapi.floodOverview(), [])
   const rp = useApi(() => dapi.floodReplay(168), [])
-  const wl = useApi(() => dapi.floodWaterlog(), [])
+  const wl = useApi(() => dapi.floodWaterlog(), [snapshotClock])
   const rg = useApi(() => dapi.floodRainGrade(), [])
   const rad = useApi(() => dapi.floodRadar(), [])
   const typ = useApi(() => dapi.floodTyphoon(), [])
@@ -45,7 +47,7 @@ export default function Flood() {
   const [lver, setLver] = useState(0)
   const launches = useApi(() => dapi.floodLaunches(), [lver])
 
-  const [mode, setMode] = useState('replay') // now | replay | predict
+  const [mode, setMode] = useState('now') // now | replay | predict
   const [idx, setIdx] = useState(null)
   const [play, setPlay] = useState(false)
   const [scen, setScen] = useState(1)
@@ -73,9 +75,17 @@ export default function Flood() {
   const wlPts = wl.data?.points || []
   const mergedPts = useMemo(() => {
     const mapWl = Object.fromEntries(wlPts.map(x => [x.id, x]))
-    return (o?.points || []).map(p => ({ ...p, ...(mapWl[p.id] || {}) }))
-  }, [o, wlPts])
-  ptsRef.current = mergedPts
+    return (o?.points || []).map(p => currentWaterlog({ ...p, ...(mapWl[p.id] || {}) }))
+  }, [o, wlPts, snapshotClock])
+  const displayPts = useMemo(() => mergedPts.map(p => mode === 'now' ? p : ({ ...p, source: 'seed', freshness: 'demo' })), [mergedPts, mode])
+  const selectedPoint = displayPts.find(p => p.id === selPt?.id)
+  const stagePoint = selectedPoint || displayPts[0]
+  ptsRef.current = displayPts
+
+  useEffect(() => {
+    const timer = setInterval(() => setSnapshotClock(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     if (!r || idx != null) return
@@ -99,11 +109,11 @@ export default function Flood() {
   const depthOf = useMemo(() => {
     const dm = {}
     if (!o) return dm
-    if (mode === 'now') o.points.forEach(p => dm[p.id] = p.depth)
+    if (mode === 'now') mergedPts.forEach(p => dm[p.id] = p.depthCm ?? p.depth ?? 0)
     else if (mode === 'replay' && r && idx != null) o.points.forEach(p => dm[p.id] = r.depth[p.id]?.[idx] ?? 0)
     else if (mode === 'predict' && pred?.data) pred.data.points.forEach(p => dm[p.id] = p.depth)
     return dm
-  }, [o, r, idx, mode, pred])
+  }, [o, mergedPts, r, idx, mode, pred])
   depthRef.current = depthOf
 
   useEffect(() => {
@@ -114,10 +124,10 @@ export default function Flood() {
   }, [ready, map, ml, m.lowEnd])
 
   useEffect(() => {
-    landmarkRef.current?.update(mergedPts.filter(p => p.lng && p.lat && (depthOf[p.id] || 0) > 15).map(p => ({
+    landmarkRef.current?.update(displayPts.filter(p => p.lng && p.lat && isFreshIot(p) && (depthOf[p.id] || 0) > FLOOD_DEPTH_CM.yellow).map(p => ({
       lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', label: p.name,
     })))
-  }, [mergedPts, depthOf])
+  }, [displayPts, depthOf])
 
   // Map3D 图层初始化（只建一次）
   useEffect(() => {
@@ -138,7 +148,10 @@ export default function Flood() {
         tip: f => {
           const p = ptsRef.current.find(x => x.id === f.properties.id); if (!p) return null
           const d = depthRef.current[p.id] || 0, lv = depthLevel(d)
-          return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.plant)}）<br/>积水 <b style='color:${DEPTH_COLOR[lv]}'>${fmt(d, 1)} cm</b>${p.manhole?.warnAhead ? ' · <b style="color:#ffc53d">窨井超前预警</b>' : ''}<br/>关联泵站：${escapeHtml(p.pumpName || '--')} · 停排水位 ${fmt(p.stopDrainLevelM, 2)}m`
+          const src = pointSourceMeta(p)
+          const observed = p.observedAt ? `${tsLabel(p.observedAt)} · ${p.freshnessMinutes ?? 0} 分钟前` : '无观测时刻'
+          const depthColor = isFreshIot(p) ? DEPTH_COLOR[lv] : src.color
+          return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.plant)}）<br/><b style='color:${src.color}'>${src.label}</b> · ${escapeHtml(observed)}<br/>积水 <b style='color:${depthColor}'>${fmt(d, 1)} cm</b>${isFreshIot(p) && p.manhole?.warnAhead ? ' · <b style="color:#ffc53d">窨井超前预警</b>' : ''}<br/>关联泵站：${escapeHtml(p.pumpName || '--')} · 停排水位 ${fmt(p.stopDrainLevelM, 2)}m`
         },
         onClick: f => { const p = ptsRef.current.find(x => x.id === f.properties.id); if (p) setSelPt(p) },
       }),
@@ -146,7 +159,7 @@ export default function Flood() {
         tip: f => `<b>关联窨井：${escapeHtml(f.properties.code)}</b><br/>液位 ${escapeHtml(f.properties.lv)}m / 限 ${escapeHtml(f.properties.lim)}m（超前 ${escapeHtml(f.properties.lead)}min）`,
       }),
       bindInteraction(map, ml, ['res'], {
-        tip: f => { const x = f.properties; return `${escapeHtml(x.name)}<br/>${escapeHtml(x.kind)} · ${escapeHtml(x.status)}` },
+        tip: f => { const x = f.properties; return `${escapeHtml(x.name)}<br/>演示来源 · source=demo<br/>${escapeHtml(x.kind)} · ${escapeHtml(x.status)}` },
       }),
       bindInteraction(map, ml, ['typhoon-pts'], {
         tip: f => `<b>${escapeHtml(f.properties.storm)}</b> · ${escapeHtml(f.properties.grade)}<br/>气压 ${escapeHtml(f.properties.pres)} hPa · 风速 ${escapeHtml(f.properties.wind)} m/s`,
@@ -173,16 +186,23 @@ export default function Flood() {
   // 易涝点 3D 柱 + 窨井超限关联点 + 预计算内涝网格 3D
   useEffect(() => {
     if (!ready || !map || !mergedPts.length) return
-    const ps = mergedPts.filter(p => p.lng && p.lat)
+    const ps = displayPts.filter(p => p.lng && p.lat)
     setData(map, 'flood-pts', fc(ps.map(p => {
       const d = depthOf[p.id] || 0, lv = depthLevel(d)
+      const live = isFreshIot(p)
+      const source = pointSourceMeta(p)
       return pointFeature(p.lng, p.lat, {
-        id: p.id, c: DEPTH_COLOR[lv], r: 4 + Math.min(12, d / 4),
-        sc: p.manhole?.warnAhead ? '#ffc53d' : '#ffffff', sw: selPt?.id === p.id ? 2.8 : p.manhole?.warnAhead ? 2.2 : 1,
+        id: p.id, c: live ? DEPTH_COLOR[lv] : source.color, r: 4 + Math.min(12, d / 4),
+        sc: source.color,
+        sw: selPt?.id === p.id ? 2.8 : 1.8,
       })
     })))
-    setData(map, 'flood-col', fc(ps.filter(p => (depthOf[p.id] || 0) > 0.5).map(p => circlePolygon(p.lng, p.lat, COL_RADIUS_M, { id: p.id, h: depthOf[p.id] || 0, c: DEPTH_COLOR[depthLevel(depthOf[p.id] || 0)] }))))
-    setData(map, 'mh-over', fc(ps.filter(p => p.manhole?.over && p.lng && p.lat).map(p => pointFeature(p.lng + 0.0006, p.lat + 0.0005, {
+    setData(map, 'flood-col', fc(ps.filter(p => (depthOf[p.id] || 0) > FLOOD_DEPTH_CM.wet).map(p => {
+      const live = isFreshIot(p)
+      const color = live ? DEPTH_COLOR[depthLevel(depthOf[p.id] || 0)] : pointSourceMeta(p).color
+      return circlePolygon(p.lng, p.lat, COL_RADIUS_M, { id: p.id, h: depthOf[p.id] || 0, c: color })
+    })))
+    setData(map, 'mh-over', fc(ps.filter(p => isFreshIot(p) && p.manhole?.over && p.lng && p.lat).map(p => pointFeature(p.lng + 0.0006, p.lat + 0.0005, {
       code: p.manhole.code || '检查井', lv: p.manhole.levelM, lim: p.manhole.limitM, lead: p.manhole.leadMinutes,
     }))))
     setData(map, 'zone-risk', mode === 'predict' && pred?.data
@@ -191,7 +211,7 @@ export default function Flood() {
     setData(map, 'inundation-3d', mode === 'predict' && inund?.data?.cells
       ? fc(inund.data.cells.map(c => cellPoly(c.lng, c.lat, c.dLng, c.dLat, { h: c.depthCm, c: DEPTH_COLOR[c.level] || '#2fb4ff' })))
       : EMPTY_FC)
-  }, [ready, map, mergedPts, depthOf, selPt?.id, mode, pred, inund])
+  }, [ready, map, displayPts, mergedPts, depthOf, selPt?.id, mode, pred, inund])
 
   // 雷达短临热力图层更新（F04）
   useEffect(() => {
@@ -251,25 +271,28 @@ export default function Flood() {
   }, [rg.data, idx, mode])
 
   const onChartClick = useMemo(() => p => { if (p.dataIndex != null && r?.ts?.length) { setMode('replay'); setPlay(false); setIdx(Math.min(p.dataIndex, r.ts.length - 1)) } }, [r])
-  const cntL = lv => mergedPts.filter(p => depthLevel(depthOf[p.id] || 0) === lv).length
-  const alerts = useMemo(() => mergedPts.map(p => ({ ...p, d: depthOf[p.id] || 0 })).filter(p => p.d > 15 || p.manhole?.warnAhead).sort((a, b) => b.d - a.d), [mergedPts, depthOf])
+  const cntL = lv => displayPts.filter(p => isFreshIot(p) && depthLevel(depthOf[p.id] || 0) === lv).length
+  const alerts = useMemo(() => displayPts.map(p => ({ ...p, d: depthOf[p.id] || 0 }))
+    .filter(p => isFreshIot(p) && (p.d > FLOOD_DEPTH_CM.yellow || p.manhole?.warnAhead))
+    .sort((a, b) => b.d - a.d), [displayPts, depthOf])
+  const nonRealtimePoints = displayPts.filter(p => !isFreshIot(p))
+  const manholeAhead = displayPts.filter(p => isFreshIot(p) && p.manhole?.warnAhead).length
   const curRain = mode === 'now' ? o?.rain.last1h : mode === 'replay' ? r?.rain[idx] : SCEN[scen][0] / SCEN[scen][1]
   const sugLevel = useMemo(() => {
     if (!o) return 0
     if (mode === 'predict') return pred?.data?.suggestLevel || 0
-    const ds = mergedPts.map(p => depthOf[p.id] || 0)
+    const ds = displayPts.filter(isFreshIot).map(p => depthOf[p.id] || 0)
     let lv = 0
     o.plans.forEach(p => { if (((curRain || 0) >= p.rain || ds.filter(d => d > p.depth).length >= p.points) && (!lv || p.level < lv)) lv = p.level })
     return lv
-  }, [o, mode, pred, depthOf, curRain, mergedPts])
+  }, [o, mode, pred, depthOf, curRain, displayPts])
 
   const modeTxt = { now: '实时', replay: curTs ? '回放 ' + tsLabel(curTs) : '回放', predict: '网格推演' }[mode]
   const launch = lv => {
-    if (!window.confirm(`确认生成${LEVEL_NAME[lv]}防汛预案启动单？（草稿，需人工确认）`)) return
-    const reason = mode === 'predict' && pred?.data ? pred.data.ai.conclusion : `${modeTxt}：面雨量 ${fmt(curRain, 1)} mm/h，积水>27cm ${cntL('red')} 处`
+    if (!window.confirm(`生成${LEVEL_NAME[lv]}防汛待办？（生成草稿后由业务系统办理）`)) return
+    const reason = mode === 'predict' && pred?.data ? pred.data.ai.conclusion : `${modeTxt}：面雨量 ${fmt(curRain, 1)} mm/h，实时积水>${FLOOD_DEPTH_CM.red}cm ${cntL('red')} 处`
     dapi.floodLaunch(lv, reason).then(x => { say(`已生成${LEVEL_NAME[lv]}预案启动单 ${x.batch}，待确认`); setLver(v => v + 1) }).catch(e => say('启动失败：' + e.message, true))
   }
-  const setLaunch = (batch, st) => dapi.floodLaunchUpdate(batch, st).then(() => { say({ confirmed: '预案已确认启动', cancelled: '启动单已撤销', closed: '预案已解除' }[st]); setLver(v => v + 1) }).catch(e => say(e.message, true))
   const createPreEmptyDraft = item => {
     setDraftBusy(true)
     dapi.dispatchCreate({
@@ -282,6 +305,7 @@ export default function Flood() {
   const rgSum = rg.data?.summary || {}
   const radFrame = rad.data?.frames?.[radIdx]
   const res = o?.resSum || {}
+  const sourceCounts = displayPts.reduce((counts, p) => { counts[p.source] = (counts[p.source] || 0) + 1; return counts }, {})
   const planItems = o ? [...o.plans].reverse().map(p => ({
     id: p.level, p, lv: p.level, tag: <HudTag c={LV_TAG[p.level]}>{LEVEL_NAME[p.level]}</HudTag>,
     title: `${p.name} · 雨强≥${p.rain}mm/h 或 ≥${p.points}处>${p.depth}cm`, time: sugLevel === p.level ? '建议' : '',
@@ -297,8 +321,8 @@ export default function Flood() {
     <HudKpis>
       <HudKpi k='降雨等级(GB/T 28592)' icon='cloudRain' v={rgSum.grade24h || '--'} color={rgSum.color24h} sub={`1h ${fmt(rgSum.rain1h, 1)}mm · 12h ${fmt(rgSum.cum12h, 1)}mm(${rgSum.grade12h || '--'})`} />
       <HudKpi k='24h / 72h 累计雨量' icon='drop' kind='dual' sv={[{ k: '24h累计', v: rgSum.cum24h, unit: 'mm' }, { k: '72h累计', v: rgSum.cum72h, unit: 'mm' }]} />
-      <HudKpi k={`易涝点(${modeTxt})`} icon='alert' v={o ? cntL('red') : null} n={0} unit='红' color='var(--hud-danger)' glow={cntL('red') ? 'danger' : undefined} sub={`黄 ${cntL('yellow')} · 窨井超前 ${wl.data?.summary?.manholeAhead ?? 0} 处`} />
-      <HudKpi k='布防签到 / 积水事件' icon='box' v={ops.data?.deploy?.checkRatePct} n={1} unit='%' color='var(--hud-ok)' sub={`到岗 ${ops.data?.deploy?.checkedIn ?? '--'}/${ops.data?.deploy?.total ?? '--'} · 未闭环 ${ops.data?.events?.openCount ?? 0}起`} />
+      <HudKpi k='易涝点实时预警' icon='alert' v={o ? cntL('red') : null} n={0} unit='红' color={cntL('red') ? 'var(--hud-danger)' : 'var(--hud-t1)'} glow={cntL('red') ? 'danger' : undefined} sub={`黄 ${cntL('yellow')} · 窨井超前 ${manholeAhead} 处`} />
+      <HudKpi k='布防签到 / 积水事件' icon='box' v={ops.data?.deploy?.source === 'demo' ? '--' : ops.data?.deploy?.checkRatePct} n={1} unit={ops.data?.deploy?.source === 'demo' ? '' : '%'} color='var(--hud-t1)' sub={`演示数据 · 到岗 ${ops.data?.deploy?.checkedIn ?? '--'}/${ops.data?.deploy?.total ?? '--'} · 未闭环 ${ops.data?.events?.openCount ?? 0}起`} />
       <HudKpi k='建议响应预案' icon='shield' v={o ? (sugLevel ? LEVEL_NAME[sugLevel] : '未达条件') : null} color={sugLevel ? LEVEL_COLOR[sugLevel] : 'var(--hud-ok)'} glow={sugLevel && sugLevel <= 2 ? 'danger' : undefined} sub={typ.data ? `${typ.data.stormName?.slice(0, 9)} 距${fmt(typ.data.distKm, 0)}km` : modeTxt} />
     </HudKpis>
 
@@ -342,7 +366,7 @@ export default function Flood() {
       </div>
 
       <HudPanel title='城市内涝积水与联排态势一张图' icon='map' noPad flex={1}
-        ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{modeTxt} · 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%<P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" compact /></span>}>
+        ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{modeTxt} · 实时预警 红 <b className='num t-danger'>{cntL('red')}</b> · 黄 <b className='num' style={{ color: 'var(--hud-warn)' }}>{cntL('yellow')}</b> · 一点一策完成 {fmt(wl.data?.summary?.policyDoneRate, 0)}%<P5BPanel domain="drainage" topic="flood" title="历史场次 · 内涝复盘" compact /></span>}>
         <div className='drh-mapwrap' style={{ display: 'flex', flexDirection: 'column' }}>
           <div className='drh-bar' style={{ position: 'relative', zIndex: 5, flex: 'none', padding: '6px 10px', background: 'rgba(6,19,38,0.85)', pointerEvents: 'auto' }}>
             <HudSeg items={[{ k: 'map', t: '🗺️ 防汛态势图' }, { k: '3d', t: '🌊 下凹立交 3D 实景' }]} value={stageMode} onChange={setStageMode} />
@@ -353,11 +377,15 @@ export default function Flood() {
                 <HudSeg items={[{ k: 'now', t: '实时' }, { k: 'replay', t: '回放' }, { k: 'predict', t: '网格推演' }]} value={mode} onChange={v => { setMode(v); setPlay(false) }} /></div>
               <div className='row'>{[['flood', '易涝3D柱'], ['grid', '淹没网格'], ['radar', '雷达回波'], ['typhoon', '台风路径'], ['deploy', '布防'], ['mh', '超限窨井']].map(([k, lbl]) =>
                 <label key={k} className='drh-chk'><input type='checkbox' checked={showL[k]} onChange={e => setShowL(x => ({ ...x, [k]: e.target.checked }))} />{lbl}</label>)}</div>
+              <div className='row'>{Object.entries(SOURCE_META).map(([source, meta]) => <HudTag key={source} c={meta.hud}>{meta.label} {sourceCounts[source] || 0}点</HudTag>)}</div>
             </div>
             <div className='drh-ovl tr drh-float'><div className='row'>
-              {['red', 'yellow', 'blue', 'none'].map(k => <span key={k} className='drh-lg'><i className='dot' style={{ background: DEPTH_COLOR[k] }} />{{ red: '>27cm', yellow: '15–27', blue: '0.5–15', none: '正常' }[k]}</span>)}
+              {['red', 'yellow', 'blue', 'none'].map(k => <span key={k} className='drh-lg'><i className='dot' style={{ background: DEPTH_COLOR[k] }} />{{ red: '实时 IoT >27cm', yellow: '实时 IoT 15–27', blue: '实时 IoT 0.5–15', none: '实时 IoT 正常' }[k]}</span>)}
+              <span className='drh-lg'><i className='dot' style={{ background: SOURCE_META.seed.color }} />演示 seed</span>
+              <span className='drh-lg'><i className='dot' style={{ background: SOURCE_META.stale.color }} />陈旧 stale</span>
               <span className='drh-lg'><i className='dot' style={{ background: '#ffc53d', border: '1.5px solid #ff4d4f' }} />超限窨井</span>
-            </div></div>
+              <span className='drh-lg'><i className='dot' style={{ background: RES_COLOR }} />演示布防</span>
+            </div><div className='drh-hint'>实时 IoT：有效观测≤30分钟；演示/陈旧数据不计实时预警。</div></div>
             {mode === 'replay' && r && <div className='drh-ovl bc drh-float'><div className='row' style={{ flexWrap: 'nowrap' }}>
               <button className='hud-btn sm' onClick={() => setPlay(p => !p)}><Icon n={play ? 'pause' : 'play'} s={13} />{play ? '暂停' : '播放'}</button>
               <input className='drh-range' type='range' min={0} max={r.ts.length - 1} value={idx ?? 0} onChange={e => { setPlay(false); setIdx(+e.target.value) }} />
@@ -367,21 +395,21 @@ export default function Flood() {
           </Map3D></div> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
             <button className='hud-btn sm' style={{ position: 'absolute', zIndex: 2, right: 12, top: 12 }} onClick={() => setStageMode('map')}>返回防汛态势图</button>
             <Suspense fallback={<div className='hud-empty'>下凹立交 3D 实景加载中…</div>}>
-              <UnderpassFlood3D point={selPt || mergedPts[0]} depthCm={depthOf[(selPt || mergedPts[0])?.id] || 0} rainMmH={r?.rain?.[idx] ?? 0} manhole={(selPt || mergedPts[0])?.manhole} onClose={() => setStageMode('map')} />
+              <UnderpassFlood3D point={stagePoint} depthCm={isFreshIot(stagePoint) ? depthOf[stagePoint.id] || 0 : 0} rainMmH={r?.rain?.[idx] ?? 0} manhole={isFreshIot(stagePoint) ? stagePoint?.manhole : null} onClose={() => setStageMode('map')} />
             </Suspense>
+            {stagePoint && !isFreshIot(stagePoint) && <div className='drh-ovl tl'><HudTag c={pointSourceMeta(stagePoint).hud}>{pointSourceMeta(stagePoint).label}；此视图不按实时预警显示水深</HudTag></div>}
           </div>}
         </div>
       </HudPanel>
 
       <div className='drh-col'>
-        <HudPanel title={rtTopTab === 'plan' ? '防汛预案与启动记录' : '雨前预排空联动（F05）'} icon='shield'
+        <HudPanel title={rtTopTab === 'plan' ? '预案建议与待办' : '雨前预排空联动（F05）'} icon='shield'
           ext={<HudSeg items={[{ k: 'plan', t: '预案' }, { k: 'preEmpty', t: `预排空(${ops.data?.preEmpty?.items?.length || 0})` }]} value={rtTopTab} onChange={setRtTopTab} />} flex={1.05}>
           {rtTopTab === 'plan' ? <div className='drh-scroll'>
-            <HudAlertList items={planItems} act={a => <button className={'hud-btn sm' + (sugLevel === a.p.level ? ' danger' : ' ghost')} onClick={() => launch(a.p.level)}>生成启动单</button>} />
+            <HudAlertList items={planItems} act={a => <button className={'hud-btn sm' + (sugLevel === a.p.level ? ' danger' : ' ghost')} onClick={() => launch(a.p.level)}>生成待办</button>} />
             <div className='drh-hint' style={{ margin: '6px 0 4px' }}>启动记录（含演示演练场次）：</div>
-            <HudAlertList items={launchItems} empty='暂无启动记录' act={a => a.x.status === 'draft'
-              ? <><button className='hud-btn sm' onClick={() => setLaunch(a.x.batch, 'confirmed')}>确认</button> <button className='hud-btn ghost sm' onClick={() => setLaunch(a.x.batch, 'cancelled')}>撤销</button></>
-              : a.x.status === 'confirmed' ? <button className='hud-btn ghost sm' onClick={() => setLaunch(a.x.batch, 'closed')}>解除</button> : null} />
+            <HudAlertList items={launchItems} empty='暂无启动记录' />
+            <HudDeepLink to='/biz/safety/flood-launch' params={{ from: '/drainage/flood' }}>启动单办理 · 去业务系统</HudDeepLink>
           </div> : <div className='drh-scroll'>
             <CaliberNote text={ops.data?.preEmpty?.note} style={{ marginBottom: 6 }} />
             <HudAlertList items={(ops.data?.preEmpty?.items || []).map(x => ({
@@ -406,14 +434,21 @@ export default function Flood() {
         <HudPanel title={rtBotTab === 'warn' ? '易涝点分级与窨井关联（F02·X36）' : '积水事件闭环（F07）'} icon='alert'
           ext={<HudSeg items={[{ k: 'warn', t: '易涝预警' }, { k: 'events', t: '事件闭环' }]} value={rtBotTab} onChange={setRtBotTab} />} flex={1.25}>
           {rtBotTab === 'warn' ? <>
-            <WaterlogManholePanel selPt={selPt} mhSeries={mhSeries.data} depthOf={depthOf} onOpenVideo={setVideoModal} onClose={() => setSelPt(null)} />
+            <WaterlogManholePanel selPt={selectedPoint} mhSeries={mhSeries.data} depthOf={depthOf} mode={mode} observedAt={mode === 'replay' ? curTs : null} onOpenVideo={setVideoModal} onClose={() => setSelPt(null)} />
             <div className='drh-scroll'>
               <HudAlertList items={alerts.map(p => ({
-                id: p.id, p, lv: p.d > 27 ? 1 : 2,
-                tag: <HudTag c={p.d > 27 ? 'red' : p.d > 15 ? 'yellow' : 'orange'}>{p.d > 27 ? '红色' : p.d > 15 ? '黄色' : '井超前'}</HudTag>,
+                id: p.id, p, lv: p.d > FLOOD_DEPTH_CM.red ? 1 : 2,
+                tag: <HudTag c={p.d > FLOOD_DEPTH_CM.red ? 'red' : p.d > FLOOD_DEPTH_CM.yellow ? 'yellow' : 'orange'}>{p.d > FLOOD_DEPTH_CM.red ? '红色' : p.d > FLOOD_DEPTH_CM.yellow ? '黄色' : '井超前'}</HudTag>,
                 title: `${p.name} · 泵 ${p.pumpName || '--'} · 停排水位 ${fmt(p.stopDrainLevelM, 2)}m`,
                 time: `${fmt(p.d, 1)} cm`,
               }))} onItem={a => { setSelPt(a.p); map && m.flyTo([a.p.lng, a.p.lat], 14) }} empty='暂无积水超 15cm 或窨井预警易涝点' />
+              {nonRealtimePoints.length > 0 && <><div className='drh-hint'>演示 / 陈旧数据（不计实时预警）</div>
+                <HudAlertList items={nonRealtimePoints.map(p => ({
+                  id: p.id, p, lv: 4, tag: <HudTag c={pointSourceMeta(p).hud}>{pointSourceMeta(p).label}</HudTag>,
+                  title: p.name + ' · ' + fmt(depthOf[p.id], 1) + 'cm',
+                  time: mode === 'now' && p.observedAt ? tsLabel(p.observedAt) : modeTxt,
+                }))} onItem={a => { setSelPt(a.p); map && m.flyTo([a.p.lng, a.p.lat], 14) }} />
+              </>}
             </div>
             <HudDeepLink to='/biz/work/alarms'>预警处置 · 去业务系统办理</HudDeepLink>
           </> : <FloodEventsPanel events={ops.data?.events} pts={mergedPts} onFocusPoint={(lng, lat, p) => { setSelPt(p); setRtBotTab('warn'); map && m.flyTo([lng, lat], 14) }} />}

@@ -2,13 +2,14 @@
 import React, { useMemo } from 'react'
 import { fmt } from '../../../components/ui'
 import { HudKv, HudTag, HudAlertList, HudChart, Icon } from '../../../components/hud'
-import { DEPTH_COLOR, depthLevel, CaliberNote, tsLabel } from '../common'
+import { DEPTH_COLOR, CaliberNote, tsLabel } from '../common'
+import { isFreshIot, pointSourceMeta, waterlogLevel as depthLevel } from './waterlog'
 
 const EV_ST = { discovered: ['red', '已发现'], dispatched: ['orange', '已派单'], pumping: ['amber', '抽排中'], drained: ['green', '已排干'] }
 const DEP_ST = { 抽排中: 'red', 已到岗: 'green', 赴援中: 'amber', 待命: 'gray' }
 
 // 积水点关联窨井 72h 对比曲线（X36）
-export function WaterlogManholePanel({ selPt, mhSeries, depthOf, onOpenVideo, onClose }) {
+export function WaterlogManholePanel({ selPt, mhSeries, depthOf, mode = 'now', observedAt, onOpenVideo, onClose }) {
   const opt = useMemo(() => {
     const ser = mhSeries?.series
     if (!ser?.length) return null
@@ -26,23 +27,26 @@ export function WaterlogManholePanel({ selPt, mhSeries, depthOf, onOpenVideo, on
   }, [mhSeries])
   if (!selPt) return null
   const d = depthOf[selPt.id] ?? selPt.depthCm ?? 0
+  const source = mode === 'now' ? pointSourceMeta(selPt) : { label: mode === 'replay' ? '演示回放' : '演示推演', hud: 'purple' }
+  const live = mode === 'now' && isFreshIot(selPt)
   return <div style={{ flex: 'none', marginBottom: 8, paddingBottom: 8, borderBottom: '1px solid var(--hud-border)' }}>
     <div className='drh-pop-h' style={{ marginBottom: 4 }}>
-      <span>{selPt.name} <HudTag c={selPt.policyStatus === '已完成' ? 'green' : 'amber'}>{selPt.policyStatus || '一点一策'}</HudTag></span>
+      <span>{selPt.name} <HudTag c={source.hud}>{source.label}{mode === 'now' && selPt.freshnessMinutes != null ? ` · ${selPt.freshnessMinutes} 分钟前` : ''}</HudTag> <HudTag c={selPt.policyStatus === '已完成' ? 'green' : 'amber'}>{selPt.policyStatus || '一点一策'}</HudTag></span>
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
         {selPt.camera?.code && <button className='hud-btn ghost sm' onClick={() => onOpenVideo?.({
           title: `${selPt.name} · 积水现场视频`, code: selPt.camera.code, online: selPt.camera.online,
-          metrics: `实时积水 ${fmt(d, 1)} cm · 关联窨井 ${selPt.manhole?.code || '--'} (${fmt(selPt.manhole?.levelM, 2)}m) · 停排水位 ${fmt(selPt.stopDrainLevelM, 2)}m`,
+          metrics: `积水深度 ${fmt(d, 1)} cm（${source.label}）· 关联窨井 ${selPt.manhole?.code || '--'} (${fmt(selPt.manhole?.levelM, 2)}m) · 停排水位 ${fmt(selPt.stopDrainLevelM, 2)}m`,
         })}><Icon n='video' s={12} />视频</button>}
         <span className='drh-x' onClick={onClose} title='关闭'><Icon n='x' s={14} /></span>
       </span>
     </div>
     <HudKv cols={4} items={[
-      { k: '积水深度', v: d, unit: 'cm', n: 1, color: DEPTH_COLOR[depthLevel(d)] },
+      { k: '积水深度', v: d, unit: 'cm', n: 1, color: live ? DEPTH_COLOR[depthLevel(d)] : undefined },
       { k: '持续时长', v: selPt.durationMin, unit: 'min', n: 0 },
-      { k: '关联窨井', v: selPt.manhole?.levelM, unit: `m/${fmt(selPt.manhole?.limitM, 1)}`, n: 2, color: selPt.manhole?.over ? 'var(--hud-danger)' : undefined },
+      { k: '关联窨井', v: selPt.manhole?.levelM, unit: `m/${fmt(selPt.manhole?.limitM, 1)}`, n: 2, color: live && selPt.manhole?.over ? 'var(--hud-danger)' : undefined },
       { k: '外江停排水位', v: selPt.stopDrainLevelM, unit: 'm', n: 2 },
     ]} />
+    <div className='drh-hint'>观测时刻：{mode === 'now' ? selPt.observedAt ? new Date(selPt.observedAt).toLocaleString('zh-CN') : '无观测记录' : observedAt ? tsLabel(observedAt) : '情景模拟'}{!live ? ' · 不计实时预警' : ''}</div>
     {selPt.onePointPolicy && <div className='drh-hint' style={{ marginTop: 4 }}>一点一策：{selPt.onePointPolicy}（受纳：{selPt.river || '--'}）</div>}
     {mhSeries?.note && <CaliberNote text={mhSeries.note} style={{ marginTop: 4 }} />}
     {opt && <HudChart option={opt} height={115} />}
@@ -53,16 +57,17 @@ export function WaterlogManholePanel({ selPt, mhSeries, depthOf, onOpenVideo, on
 export function FloodDeployPanel({ deploy, onFocusPoint }) {
   if (!deploy) return <div className='hud-skel' style={{ height: 100 }} />
   return <>
+    <div className='drh-hint' style={{ marginBottom: 5 }}><HudTag c='purple'>演示来源 · source=demo</HudTag></div>
     <HudKv cols={4} items={[
       { k: '应到点位', v: deploy.total, unit: '组', n: 0 },
-      { k: '已签到', v: deploy.checkedIn, unit: '组', n: 0, color: 'var(--hud-ok)' },
-      { k: '抽排中', v: deploy.pumping, unit: '组', n: 0, color: 'var(--hud-danger)' },
-      { k: '到岗率', v: deploy.checkRatePct, unit: '%', n: 1, color: 'var(--hud-primary)' },
+      { k: '已签到', v: deploy.checkedIn, unit: '组', n: 0, color: deploy.source === 'demo' ? undefined : 'var(--hud-ok)' },
+      { k: '抽排中', v: deploy.pumping, unit: '组', n: 0, color: deploy.source === 'demo' ? undefined : 'var(--hud-danger)' },
+      { k: '到岗率', v: deploy.checkRatePct, unit: '%', n: 1, color: deploy.source === 'demo' ? undefined : 'var(--hud-primary)' },
     ]} />
     <div className='drh-scroll' style={{ marginTop: 6 }}>
       <HudAlertList items={(deploy.items || []).map(x => ({
-        id: x.id, x, lv: x.status === '抽排中' ? 1 : x.status === '待命' ? 3 : 4,
-        tag: <HudTag c={DEP_ST[x.status] || 'gray'}>{x.status}</HudTag>,
+        id: x.id, x, lv: x.source === 'demo' ? 4 : x.status === '抽排中' ? 1 : x.status === '待命' ? 3 : 4,
+        tag: <HudTag c={x.source === 'demo' ? 'purple' : DEP_ST[x.status] || 'gray'}>{x.source === 'demo' ? `演示 · ${x.status}` : x.status}</HudTag>,
         title: `${x.resourceName} → ${x.targetPointName}（到岗 ${fmt(x.checkedInQty, 0)}/${fmt(x.assignedQty, 0)}）`,
       }))} onItem={a => onFocusPoint?.(a.x.lng, a.x.lat)} empty='暂无布防记录' />
     </div>
@@ -73,17 +78,18 @@ export function FloodDeployPanel({ deploy, onFocusPoint }) {
 export function FloodEventsPanel({ events, onFocusPoint, pts }) {
   if (!events) return <div className='hud-skel' style={{ height: 120 }} />
   return <>
+    <div className='drh-hint' style={{ marginBottom: 5 }}><HudTag c='purple'>演示来源 · source=demo</HudTag></div>
     <HudKv cols={3} items={[
       { k: '累计事件', v: events.total, unit: '起', n: 0 },
-      { k: '未关闭', v: events.openCount, unit: '起', n: 0, color: events.openCount ? 'var(--hud-danger)' : 'var(--hud-ok)' },
+      { k: '未关闭', v: events.openCount, unit: '起', n: 0 },
       { k: '平均排干', v: events.avgDurationMin, unit: 'min', n: 0 },
     ]} />
     <div className='drh-scroll' style={{ marginTop: 6 }}>
       <HudAlertList items={(events.items || []).map(ev => {
         const [c, t] = EV_ST[ev.status] || ['gray', ev.status]
         return {
-          id: ev.id, ev, lv: ev.status !== 'drained' ? 1 : 4,
-          tag: <HudTag c={c}>{t}</HudTag>,
+          id: ev.id, ev, lv: ev.source === 'demo' ? 4 : ev.status !== 'drained' ? 1 : 4,
+          tag: <HudTag c={ev.source === 'demo' ? 'purple' : c}>{ev.source === 'demo' ? `演示 · ${t}` : t}</HudTag>,
           title: `${ev.code} · ${ev.pointName} · 峰值 ${fmt(ev.maxDepthCm, 1)}cm · ${ev.teamName}（${ev.durationMin}min）`,
         }
       })} onItem={a => {

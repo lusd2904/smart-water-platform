@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b()
 }
 
 async function checkT26Fix9() {
@@ -992,4 +992,50 @@ async function checkT26Fix17f() {
   requireText('模拟回执', '演示回执标签')
   requireText('设备回执', '设备回执标签')
   return 'T26-FIX-17f：命令接口、下发确认与回执时间线静态检查通过'
+}
+
+async function checkT26Fix18b() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [flood, panels, launch, menu, rules] = await Promise.all([
+    'src/pages/drainage/Flood.jsx',
+    'src/pages/drainage/flood/FloodPanels.jsx',
+    'src/pages/biz/FloodLaunchOps.jsx',
+    'src/pages/biz/menu.js',
+    'src/pages/drainage/flood/waterlog.js',
+  ].map(read))
+  const requireText = (text, snippet, label) => { if (!text.includes(snippet)) throw new Error('T26-FIX-18b 不变量失败：' + label) }
+  requireText(flood, 'currentWaterlog(', '主视图规范化来源与观测新鲜度')
+  requireText(flood, "const cntL = lv => displayPts.filter(p => isFreshIot(p)", '实时计数只统计新鲜 IoT')
+  requireText(flood, '.filter(p => isFreshIot(p) && (p.d > FLOOD_DEPTH_CM.yellow', '实时预警列表排除演示与陈旧')
+  requireText(flood, '演示/陈旧数据不计实时预警', '图例明确说明实时统计口径')
+  requireText(flood, 'SOURCE_META.seed.color', '地图图例显示演示颜色')
+  requireText(flood, 'SOURCE_META.stale.color', '地图图例显示陈旧颜色')
+  requireText(flood, 'live ? DEPTH_COLOR[lv] : source.color', '非实时点位不显示实时等级色')
+  requireText(panels, 'pointSourceMeta(selPt)', '详情与主视图使用相同来源标签')
+  requireText(panels, 'isFreshIot(selPt)', '详情与主视图使用相同来源判定')
+  requireText(panels, '观测时刻：', '详情显示观测时刻')
+  requireText(panels, '不计实时预警', '详情显示预警可用性')
+  if (panels.split('source=demo').length !== 3) throw new Error('T26-FIX-18b 不变量失败：F06/F07 必须分别标出演示来源')
+  for (const forbidden of ['floodLaunchUpdate', '确认启动', '解除预案']) if (flood.includes(forbidden)) throw new Error('T26-FIX-18b 不变量失败：驾驶舱不得办理启动单状态流转')
+  requireText(flood, '生成待办', '驾驶舱保留草稿入口')
+  requireText(flood, "to='/biz/safety/flood-launch' params={{ from: '/drainage/flood' }}", '跳转业务办理并保留返回来源')
+  requireText(launch, "can('workorder.create')", '启动单操作复用后端权限码')
+  for (const status of ['confirmed', 'cancelled', 'closed']) requireText(launch, "['" + status + "',", '业务页承载状态流转 ' + status)
+  requireText(launch, 'dapi.floodLaunchUpdate(item.batch, status)', '业务页复用现有启动单接口')
+  requireText(menu, "s('flood-launch', '防汛启动单', { page: lazy(() => import('./FloodLaunchOps'))", '业务菜单注册新页面')
+  if (menu.split("s('flood-launch'").length !== 2) throw new Error('T26-FIX-18b 不变量失败：业务菜单只能注册一个防汛启动单入口')
+  requireText(rules, 'IOT_FRESH_MS = 30 * 60 * 1000', '30分钟新鲜度阈值')
+
+  // 覆盖边界与伪造 freshness，防止只有来源标签却仍触发预警。
+  const { currentWaterlog, isFreshIot, waterlogLevel, IOT_FRESH_MS, SOURCE_META } = await import('../src/pages/drainage/flood/waterlog.js')
+  const now = Date.parse('2026-12-15T12:00:00Z')
+  const point = { source: 'iot', freshness: 'fresh', observedAt: new Date(now - IOT_FRESH_MS).toISOString() }
+  const assert = (ok, label) => { if (!ok) throw new Error('T26-FIX-18b 行为失败：' + label) }
+  assert(isFreshIot(currentWaterlog(point, now)), '30分钟边界仍新鲜')
+  assert(!isFreshIot(currentWaterlog(point, now + 1)), '超过30分钟自动过期')
+  for (const source of ['seed', 'stale', undefined]) assert(!isFreshIot(currentWaterlog({ ...point, source }, now)), '演示/陈旧/缺少来源不得预警')
+  for (const observedAt of [null, 'invalid', new Date(now + 1).toISOString()]) assert(!isFreshIot(currentWaterlog({ ...point, observedAt }, now)), '缺少/无效/未来观测不得预警')
+  assert(new Set(Object.values(SOURCE_META).map(x => x.color)).size === 3, '三种来源颜色不同')
+  for (const [depth, level] of [[0.5, 'none'], [0.51, 'blue'], [15, 'blue'], [15.01, 'yellow'], [27, 'yellow'], [27.01, 'red']]) assert(waterlogLevel(depth) === level, '水深边界 ' + depth)
+  return 'T26-FIX-18b：防汛来源、新鲜度、演示隔离与业务启动单边界检查通过'
 }
