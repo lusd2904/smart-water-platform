@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i()
 }
 
 async function checkT26Fix9() {
@@ -146,7 +146,7 @@ async function checkT26Fix13b() {
   for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
     requireMatch(source, /LOW_GPU_PROGRAM_BUDGET = 1/, name + '每个程序变体每片最多新增一个程序')
     requireMatch(source, /function lowGpuMaterial\(source, engine[\s\S]*?new THREE\.MeshLambertMaterial\([\s\S]*?vertexColors: true[\s\S]*?transparent, opacity, depthWrite, side/, name + '共享低显卡 Lambert 物料特征')
-    requireMatch(source, /const key = \[sourceColor\.getHex\(\), emissive\.getHex\(\), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map\.uuid\]/, name + '完整材质键保留源渲染属性')
+    requireMatch(source, /const key = \[sourceColor\.getHex\(\), emissive\.getHex\(\), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map(?:\.|\?\.)uuid(?: \|\| '')?\]/, name + '完整材质键保留源渲染属性并允许无贴图')
     requireMatch(source, /const cache = engine\.__[A-Za-z]+LowGpuMaterials \|\|= new Map\(\)/, name + '材质缓存跨对象共享')
     requireMatch(source, /if \(!engine\.lowGpu \|\| !root\) return root/, name + '只在低显卡路径规范化材质')
     requireMatch(source, /window\.setTimeout\(resolve, 0\)/, name + '装配任务间宏任务让出')
@@ -187,7 +187,7 @@ async function checkT26Fix13c() {
   requireMatch(dispatch, /const tasks = \[\{ name: '场景底座'[\s\S]*?name: '厂区渠道'[\s\S]*?name: '河面'/, '调度底座与河面拆为独立渐进任务')
   if ((dispatch.match(/\.mountProgressive\(/g) || []).length !== 1) throw new Error('T26-FIX-13c 不变量失败：调度稳态不得重复触发渐进挂载')
   for (const [name, source] of [['调度', dispatch], ['堤防', levee], ['水库', world]]) {
-    requireMatch(source, /const variantKey = \[[\s\S]*?map\.uuid\]/, name + '不同顶点颜色共享同一着色器物料')
+    requireMatch(source, /const variantKey = \[[\s\S]*?map(?:\.|\?\.)uuid(?: \|\| '')?\]/, name + '不同顶点颜色共享同一着色器物料')
     requireMatch(source, /const baseColors = Float32Array\.from\(colorAttribute\.array\)[\s\S]*?previousColor\?\.equals\(source\.color\)/, name + '顶点颜色只在源颜色变化时更新')
   }
   requireMatch(hazards, /lastSurfaceState[\s\S]*?if \(surfaceState === lastSurfaceState\) return/, '堤防静止时不重复重算法向量')
@@ -197,7 +197,8 @@ async function checkT26Fix13c() {
   requireMatch(spillway, /buildPartsSliced[\s\S]*?start \+= 16[\s\S]*?await yieldLowGpuSlice\(\)/, '水库溢洪道按几何批次让出主线程')
   requireMatch(gate, /buildPartsSliced[\s\S]*?start \+= 16[\s\S]*?await yieldLowGpuSlice\(\)/, '水库闸门按几何批次让出主线程')
   requireMatch(world, /instance = await api\.build[\s\S]*?await mod\.build/, '水库渐进任务等待分片模型构建')
-  requireMatch(world, /await prepareReservoirLowGpuPrograms\(this\.engine, this\.root, this\.diagnostics\)[\s\S]*?this\.root\.visible = true/, '水库实际装配路径完成预热后再显形')
+  requireMatch(world, /this\.root\.visible = true[\s\S]*?const startDetails = \(\) => \{[\s\S]*?prepareReservoirLowGpuPrograms\(this\.engine, this\.root, this\.diagnostics, 'reservoir-placeholder', 1\)[\s\S]*?scheduleReservoirIdle\(startDetails\)/, '水库占位先显形，再于空闲期预热单个代表变体')
+  requireMatch(world, /const prewarmAdded = async[\s\S]*?finally \{[\s\S]*?object\.visible = true[\s\S]*?engine\.resume\('reservoir-detail-prewarm'\)[\s\S]*?onMounted: prewarmAdded/, '水库真实模型预热结束后显形')
   return 'T26-FIX-13c：稳态原地更新、低显卡材质/程序复用与水库构建切片检查通过'
 }
 
@@ -271,8 +272,9 @@ async function checkT26Fix13e() {
   }
   requireMatch(dispatch, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('dispatch-scene-assembly'\); engine\.markActive\(100\)/, '调度预热失败后仍然显形并恢复引擎')
   requireMatch(levee, /finally \{ if \(!engine\.disposed\) \{ sceneRoot\.visible = true; engine\.resume\('levee-scene-assembly'\); engine\.markActive\(100\); loaderReadyRef\.current = true; setLoadProgress\(1\)/, '堤防预热失败后仍然显形并推进进度')
-  requireMatch(world, /finally \{[\s\S]*?if \(!this\.disposed && !this\.engine\.disposed\) \{[\s\S]*?this\.root\.visible = true[\s\S]*?this\.engine\.resume\('reservoir-scene-assembly'\)[\s\S]*?this\.engine\.markActive\(100\)[\s\S]*?onProgress\(\{ pct: 1 \}, 0, 0\.2\)[\s\S]*?createSceneLoader\(this\.engine, this\.root, \[\.\.\.modelTasks, detailTask\]/, '水库占位预热失败后仍然显形、恢复调度并继续渐进加载')
-  requireMatch(world, /onDone: \(\) => \{[\s\S]*?this\.updateDefaultView\(\)[\s\S]*?this\.props\.onLoadProgress\?\.\(1\)/, '水库详情渐进加载完成后按真实模型包围盒更新默认视角并推进到 100%')
+  requireMatch(world, /this\.root\.visible = true[\s\S]*?this\.engine\.resume\('reservoir-scene-assembly'\)[\s\S]*?scheduleReservoirIdle\(startDetails\)/, '水库占位在空闲预热前显形并恢复引擎')
+  requireMatch(world, /prepareReservoirLowGpuPrograms\(this\.engine, this\.root, this\.diagnostics, 'reservoir-placeholder', 1\)[\s\S]*?createSceneLoader\(this\.engine, this\.root, \[\.\.\.modelTasks, detailTask\]/, '水库空闲预热结束后继续渐进加载详情')
+  requireMatch(world, /onDone: \(\) => \{ if \(!this\.disposed && !this\.engine\.disposed\) \{ this\.updateDefaultView\(\); this\.props\.onLoadProgress\?\.\(1\) \} \}/, '水库详情渐进加载完成后按真实模型包围盒更新默认视角并推进到 100%')
 
   class MockNode {
     constructor({ visible = true, material = null, light = false, instanced = false, instanceColor = false } = {}) {
@@ -537,10 +539,10 @@ async function checkT26Fix13h() {
     if (source.includes("KHR_parallel_shader_compile") || source.includes('checkShaderErrors = false')) throw new Error('T26-FIX-13h 不变量失败：' + name + '页面重复设置 TwinEngine 已处理的选项')
   }
   const placeholderLoader = world.indexOf('createSceneLoader(this.engine, this.root, [placeholderTask]')
-  const placeholderWarmup = world.indexOf('await prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics)', placeholderLoader)
-  const firstVisible = world.indexOf('this.root.visible = true', placeholderWarmup)
-  const detailsLoader = world.indexOf('createSceneLoader(this.engine, this.root, [...modelTasks, detailTask]', firstVisible)
-  if (placeholderLoader < 0 || placeholderWarmup < placeholderLoader || firstVisible < placeholderWarmup || detailsLoader < firstVisible) throw new Error('T26-FIX-13h 不变量失败：占位物必须先预热并显示，再启动非首屏模型')
+  const firstVisible = world.indexOf('this.root.visible = true', placeholderLoader)
+  const placeholderWarmup = world.indexOf("prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics, 'reservoir-placeholder', 1)", firstVisible)
+  const detailsLoader = world.indexOf('createSceneLoader(this.engine, this.root, [...modelTasks, detailTask]', placeholderWarmup)
+  if (placeholderLoader < 0 || firstVisible < placeholderLoader || placeholderWarmup < firstVisible || detailsLoader < placeholderWarmup) throw new Error('T26-FIX-13h 不变量失败：占位物必须先显示，再空闲预热后启动非首屏模型')
   requireText(world, 'if (this.engine.lowGpu) model.visible = false', '新模型保持隐藏直到真实对象预热完成')
   requireText(world, 'onMounted: prewarmAdded', '新模型挂载后执行逐对象预热')
   requireText(world, 'await prepareReservoirLowGpuPrograms(this.engine, addition, this.diagnostics)', '逐个预热新增真实模型')
@@ -1194,4 +1196,39 @@ async function checkT26Fix17c() {
   requireText(f2Levee, '演示数据', '四预页演示输入标识')
   requireText(qualityUi, 'HydroEmergencyExercise key={endpoint} compact overview={query.data}', '防汛页保留演练入口')
   return 'T26-FIX-17c：演示来源、采集时间/质量、F1 到报与应急演练入口检查通过'
+}
+
+async function checkT26Fix13i() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [engine, page, world] = await Promise.all([
+    read('src/components/twin3d/TwinEngine.js'),
+    read('src/pages/hydro/dam3d/ReservoirDam3D.jsx'),
+    read('src/pages/hydro/dam3d/ReservoirDamWorld.js'),
+  ])
+  const requireText = (source, snippet, label) => { if (!source.includes(snippet)) throw new Error('T26-FIX-13i 不变量失败：' + label) }
+  for (const marker of ['fix13i-engine-pause', 'fix13i-engine-resume', 'fix13i-engine-quality-start', 'fix13i-engine-quality-end', 'fix13i-engine-dpr-unchanged', 'fix13i-engine-dpr-change-start', 'fix13i-engine-dpr-change-end', 'fix13i-engine-first-frame-start', 'fix13i-engine-first-frame-tick-end', 'fix13i-engine-first-frame-labels-end', 'fix13i-engine-first-render-start', 'fix13i-engine-first-render-end', 'fix13i-engine-first-frame-end']) requireText(engine, marker, 'TwinEngine 缺少引擎帧/暂停边界 ' + marker)
+  for (const marker of ['fix13i-reservoir-ready-callback-start', 'fix13i-reservoir-render-budget-end', 'fix13i-reservoir-resize-queued', 'fix13i-reservoir-resize-start', 'fix13i-reservoir-resize-buffer', 'fix13i-reservoir-resize-end', 'fix13i-reservoir-world-init-start', 'fix13i-reservoir-world-init-end', 'fix13i-reservoir-world-build-sync-end', 'fix13i-reservoir-layout-commit', 'fix13i-browser-longtask', 'fix13i-reservoir-ui-render']) requireText(page, marker, 'ReservoirDam3D 缺少 React 或就绪分段计时 ' + marker)
+  if (!page.includes('mountWorld(value, worldPropsRef.current, reservoirIdRef.current)') || page.includes('setEngine(value)')) throw new Error('T26-FIX-13i 不变量失败：world 必须在引擎就绪回调内启动，避免等待状态重渲染')
+  if (!page.includes('observer.observe({ type: \'longtask\', buffered: true })') || !page.includes('<Profiler id="reservoir-dam-ui"')) throw new Error('T26-FIX-13i 不变量失败：缺少浏览器长任务与 React 子树耗时记录')
+  const propsEffect = page.indexOf('useEffect(() => {\n    const value = engineRef.current')
+  const longTaskEffect = page.indexOf('useEffect(() => {\n    if (new URLSearchParams(window.location.search).get(\'debug3d\') !== \'1\') return undefined')
+  if (propsEffect < 0 || longTaskEffect <= propsEffect) throw new Error('T26-FIX-13i 不变量失败：水库 world props 同步必须独立于 debug3d 开关')
+  for (const marker of ['fix13i-prewarm-selection', 'fix13i-placeholder-visible', 'fix13i-placeholder-idle-prewarm-start', 'fix13i-placeholder-idle-prewarm-end']) requireText(world, marker, 'ReservoirDamWorld 缺少延后预热边界 ' + marker)
+  const reveal = world.indexOf('this.root.visible = true', world.indexOf('createSceneLoader(this.engine, this.root, [placeholderTask]'))
+  const idleCallback = world.indexOf('const startDetails = () => {', reveal)
+  const warm = world.indexOf("prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics, 'reservoir-placeholder', 1)", idleCallback)
+  const idle = world.indexOf('scheduleReservoirIdle(startDetails)', warm)
+  if (reveal < 0 || idleCallback < reveal || warm < idleCallback || idle < warm) throw new Error('T26-FIX-13i 不变量失败：占位场景必须先显示，再在空闲回调中只预热最便宜代表材质')
+  requireText(page, 'window.requestIdleCallback(resize, { timeout: 250 })', '低显卡 drawing buffer 调整移入可合并的空闲任务')
+  requireText(page, 'canvas.width !== bufferWidth || canvas.height !== bufferHeight', '相同绘图尺寸不重复分配 drawing buffer')
+  requireText(page, "engine.pause('reservoir-buffer-resize')", '缓冲区调整期间暂停渲染以避免 GPU 任务争抢')
+  if (page.includes('engine.renderer.setPixelRatio')) throw new Error('T26-FIX-13i 不变量失败：页面不再与 TwinEngine 争抢 lowGpu DPR')
+  requireText(world, 'const map = source?.map || source?.emissiveMap || null', '无贴图材质不再被强加 1×1 sRGB 贴图')
+  requireText(world, 'new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true', 'lowGpu 占位材质使用无贴图的基础着色器')
+  requireText(world, 'forceSinglePass: side === THREE.DoubleSide', 'lowGpu 双面材质在透明或外壳透视时只生成一次 shader pass')
+  requireText(world, 'if (this.engine.lowGpu) this.placeholderMaterials = simplifyLowGpuPlaceholder(placeholder)', '整个首屏占位场景统一使用简化材质')
+  requireText(world, 'maxVariants = Infinity', '预热器允许限制代表变体数量')
+  requireText(world, 'if (object?.isObject3D) object.visible = true', '真实模型预热完成或失败后都恢复可见')
+  requireText(world, "this.engine.resume('reservoir-placeholder-idle-prewarm')", '销毁或切换水库时释放占位预热暂停')
+  return 'T26-FIX-13i：首开 React 阻塞诊断、同步路径前移、低显卡占位材质与空闲预热检查通过'
 }

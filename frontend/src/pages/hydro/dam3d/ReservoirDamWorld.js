@@ -45,17 +45,9 @@ function numberFor(mapping, name) {
 const LOW_GPU_PROGRAM_BUDGET = 1
 const yieldLowGpuTask = engine => engine.lowGpu ? new Promise(resolve => window.setTimeout(resolve, 0)) : Promise.resolve()
 
-function lowGpuWhiteTexture(engine) {
-  if (engine.__reservoirLowGpuWhiteTexture) return engine.__reservoirLowGpuWhiteTexture
-  const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat)
-  texture.colorSpace = THREE.SRGBColorSpace; texture.needsUpdate = true; texture.userData.__lowGpuShared = true
-  engine.__reservoirLowGpuWhiteTexture = texture
-  return texture
-}
-
 function lowGpuMaterial(source, engine, shell = false, encodeColor = true) {
-  const map = source?.map || source?.emissiveMap || lowGpuWhiteTexture(engine)
-  map.colorSpace = THREE.SRGBColorSpace
+  const map = source?.map || source?.emissiveMap || null
+  if (map) map.colorSpace = THREE.SRGBColorSpace
   const sourceColor = source?.color?.isColor ? source.color : new THREE.Color(source?.color ?? 0xffffff)
   const color = encodeColor ? new THREE.Color(0xffffff) : sourceColor
   const emissive = source?.emissive?.isColor ? source.emissive : new THREE.Color(source?.emissive ?? 0x000000)
@@ -64,14 +56,17 @@ function lowGpuMaterial(source, engine, shell = false, encodeColor = true) {
   const transparent = source?.transparent ?? false
   const depthWrite = shell ? true : source?.depthWrite ?? true
   const sideKey = source?.side ?? THREE.FrontSide, side = THREE.DoubleSide
-  const key = [sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map.uuid].join('|')
-  const variantKey = [encodeColor ? 'vertex-tint' : sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, shell, map.uuid].join('|')
+  const key = [sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, sideKey, map?.uuid || ''].join('|')
+  const variantKey = [encodeColor ? 'vertex-tint' : sourceColor.getHex(), emissive.getHex(), emissiveIntensity, opacity, transparent, depthWrite, shell, map?.uuid || ''].join('|')
   const cache = engine.__reservoirLowGpuMaterials ||= new Map()
   const variants = engine.__reservoirLowGpuVariants ||= new Map()
   if (!cache.has(key)) {
     let material = variants.get(variantKey)
     if (!material) {
-      material = new THREE.MeshLambertMaterial({ color, emissive, emissiveIntensity, map, vertexColors: true, transparent, opacity, depthWrite, side, alphaTest: 0, fog: false, toneMapped: true })
+      // Three r160 otherwise links back/front programs in one transparent draw,
+      // violating the one-program slice budget (including each clipping variant).
+      // Keep it set for opaque shells too: the opacity control can turn them transparent.
+      material = new THREE.MeshLambertMaterial({ color, emissive, emissiveIntensity, map, vertexColors: true, transparent, opacity, depthWrite, side, forceSinglePass: side === THREE.DoubleSide, alphaTest: 0, fog: false, toneMapped: true })
       material.name = source?.name || 'low-gpu-shared-lambert'
       material.userData = { __lowGpuNormalized: true, __lowGpuSharedMaterial: true, __lowGpuKey: variantKey }
       variants.set(variantKey, material)
@@ -79,6 +74,36 @@ function lowGpuMaterial(source, engine, shell = false, encodeColor = true) {
     cache.set(key, material)
   }
   return cache.get(key)
+}
+
+function simplifyLowGpuPlaceholder(root) {
+  const opaque = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, forceSinglePass: true, fog: false, toneMapped: true })
+  const transparent = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, transparent: true, forceSinglePass: true, opacity: 0.72, depthWrite: false, fog: false, toneMapped: true })
+  opaque.name = 'reservoir-placeholder-basic'
+  transparent.name = 'reservoir-placeholder-basic-transparent'
+  opaque.userData.__lowGpuSharedMaterial = true
+  transparent.userData.__lowGpuSharedMaterial = true
+  root.traverse(object => {
+    if (!object.isMesh) return
+    const materials = Array.isArray(object.material) ? object.material : [object.material]
+    object.material = materials.some(material => material?.transparent) ? transparent : opaque
+  })
+  return [opaque, transparent]
+}
+
+function scheduleReservoirIdle(callback) {
+  let cancelIdle = null
+  // The engine's already queued frame gets to show the cheap placeholder first.
+  const frame = window.requestAnimationFrame(() => {
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(callback, { timeout: 400 })
+      cancelIdle = () => window.cancelIdleCallback?.(id)
+    } else {
+      const id = window.setTimeout(callback, 180)
+      cancelIdle = () => window.clearTimeout(id)
+    }
+  })
+  return () => { window.cancelAnimationFrame(frame); cancelIdle?.() }
 }
 
 function lineGeometry(source, segments, isSegments, width = 0.025) {
@@ -206,7 +231,7 @@ function programRepresentativeCost(object) {
   return Math.max(1, drawCount) * Math.max(1, geometry?.groups?.length || 1) * (object.isInstancedMesh ? Math.max(1, object.count) : 1)
 }
 
-export async function prepareReservoirLowGpuPrograms(engine, root = engine.root, diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [] }, sceneName = 'reservoir') {
+export async function prepareReservoirLowGpuPrograms(engine, root = engine.root, diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [] }, sceneName = 'reservoir', maxVariants = Infinity) {
   if (!engine.lowGpu || engine.disposed) return
   const renderer = engine.renderer, renderScene = engine.scene, variants = new Map()
   const warmed = engine.__lowGpuProgramVariants ||= new Set()
@@ -242,7 +267,8 @@ export async function prepareReservoirLowGpuPrograms(engine, root = engine.root,
   diagnostics.programVariantCount = variants.size
   const target = renderer.getRenderTarget?.()
   const started = performance.now(), linked = new Set()
-  const variantEntries = [...variants]
+  const variantEntries = [...variants].sort((a, b) => a[1].cost - b[1].cost).slice(0, maxVariants)
+  engine._recordTiming?.('fix13i-prewarm-selection', { scene: sceneName, availableVariants: variants.size, selectedVariants: variantEntries.length, representativeDrawCount: variantEntries[0]?.[1].cost ?? 0 })
   try {
     for (let variantIndex = 0; variantIndex < variantEntries.length; variantIndex++) {
       const [variant, entry] = variantEntries[variantIndex]
@@ -395,6 +421,8 @@ export class ReservoirDamWorld {
     this.lowGpuFrame = null
     this.detailsReady = false
     this.labelsReady = false
+    this.placeholderMaterials = []
+    this.placeholderWarmupCancel = null
     this.diagnostics = { prepareCalls: 0, inPlaceUpdates: 0, programLinks: [], programWarmupMs: 0 }
     if (engine.lowGpu) {
       engine.pause('reservoir-scene-assembly')
@@ -416,6 +444,7 @@ export class ReservoirDamWorld {
         const model = normalizeLowGpuMaterials(buildFallback(id), this.engine)
         this.modelGroups[id] = model; this.models.push(model); placeholder.add(model)
       }
+      if (this.engine.lowGpu) this.placeholderMaterials = simplifyLowGpuPlaceholder(placeholder)
       this.engine._recordTiming?.('reservoir-placeholder-build', { duration: Math.round(performance.now() - started), models: this.models.length })
       this.engine._recordTiming?.('fix13h-reservoir-placeholder-build-end', { duration: Math.round(performance.now() - started) })
       return placeholder
@@ -494,29 +523,31 @@ export class ReservoirDamWorld {
         }
       }
       this.loader = createSceneLoader(this.engine, this.root, [placeholderTask], { onProgress: progress => onProgress(progress, 0, 0.2), onError: error => this.props.onLoadError?.(error), onDone: () => {
-        void (async () => {
+        if (this.disposed || this.engine.disposed) return
+        this.root.visible = true
+        this.engine._startupReady = true
+        this.engine._startupFrameRecorded = false
+        this.engine._recordTiming?.('fix13g-reservoir-before-first-frame', { stage: 'placeholder', objectCount: this.root.children.length, programCount: this.engine.renderer.info?.programs?.length || 0 })
+        this.engine._recordTiming?.('fix13i-placeholder-visible', { objectCount: this.root.children.length, materialVariants: this.placeholderMaterials.length })
+        this.engine.resume('reservoir-scene-assembly')
+        this.engine.markActive(100)
+        onProgress({ pct: 1 }, 0, 0.2)
+        const startDetails = () => {
           if (this.disposed || this.engine.disposed) return
-          this.engine._recordTiming?.('fix13g-reservoir-prewarm-start', { stage: 'placeholder', objectCount: this.root.children.length })
-          try {
-            await prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics)
-          } catch (error) { this.engine._recordTiming?.('program-prewarm-error', { scene: 'reservoir', message: String(error?.message || error) }) }
-          finally {
-            if (!this.disposed && !this.engine.disposed) {
-              this.root.visible = true
-              this.engine._startupReady = true
-              this.engine._startupFrameRecorded = false
-              this.engine._recordTiming?.('fix13g-reservoir-before-first-frame', { stage: 'placeholder', objectCount: this.root.children.length, programCount: this.engine.renderer.info?.programs?.length || 0 })
-              this.engine.resume('reservoir-scene-assembly')
-              this.engine.markActive(100)
-              onProgress({ pct: 1 }, 0, 0.2)
-              this.loader = createSceneLoader(this.engine, this.root, [...modelTasks, detailTask], { onProgress: progress => onProgress(progress, 0.2, 0.8), onError: error => this.props.onLoadError?.(error), onMounted: prewarmAdded, onDone: () => {
-                if (this.disposed || this.engine.disposed) return
-                this.updateDefaultView()
-                this.props.onLoadProgress?.(1)
-              } }).start()
-            }
-          }
-        })()
+          this.engine._recordTiming?.('fix13i-placeholder-idle-prewarm-start')
+          const pauseReason = 'reservoir-placeholder-idle-prewarm'
+          this.engine.pause(pauseReason)
+          const warmStarted = performance.now()
+          void prepareReservoirLowGpuPrograms(this.engine, this.root, this.diagnostics, 'reservoir-placeholder', 1).catch(error => {
+            this.engine._recordTiming?.('program-prewarm-error', { scene: 'reservoir-placeholder', message: String(error?.message || error) })
+          }).finally(() => {
+            if (this.disposed || this.engine.disposed) return
+            this.engine._recordTiming?.('fix13i-placeholder-idle-prewarm-end', { duration: Math.round(performance.now() - warmStarted) })
+            this.engine.resume(pauseReason)
+            this.loader = createSceneLoader(this.engine, this.root, [...modelTasks, detailTask], { onProgress: progress => onProgress(progress, 0.2, 0.8), onError: error => this.props.onLoadError?.(error), onMounted: prewarmAdded, onDone: () => { if (!this.disposed && !this.engine.disposed) { this.updateDefaultView(); this.props.onLoadProgress?.(1) } } }).start()
+          })
+        }
+        this.placeholderWarmupCancel = scheduleReservoirIdle(startDetails)
       } }).start()
     } else {
       this.loader = this.engine.mountProgressive(tasks, { root: this.root, batchMs: 1, onePerFrame: true, onProgress: progress => onProgress(progress), onError: error => this.props.onLoadError?.(error), onDone: () => {
@@ -682,7 +713,9 @@ export class ReservoirDamWorld {
     if (this.lowGpuFrame != null) window.clearTimeout(this.lowGpuFrame); this.lowGpuFrame = null
     this.loader?.cancel()
     this.engine.stopPatrol()
+    this.placeholderWarmupCancel?.(); this.placeholderWarmupCancel = null
     this.engine.resume('reservoir-detail-prewarm')
+    this.engine.resume('reservoir-placeholder-idle-prewarm')
     this.engine.resume('reservoir-scene-assembly')
     this.engine.setTick(null)
     this.spray?.dispose()
@@ -694,7 +727,8 @@ export class ReservoirDamWorld {
     for (const material of new Set(this.engine.__reservoirLowGpuVariants?.values?.() || [])) material.dispose()
     this.engine.__reservoirLowGpuMaterials?.clear?.()
     this.engine.__reservoirLowGpuVariants?.clear?.()
-    this.engine.__reservoirLowGpuWhiteTexture?.dispose?.()
+    this.placeholderMaterials.forEach(material => material.dispose())
+    this.placeholderMaterials.length = 0
     this.root.removeFromParent()
     this.models.length = 0
     this.engine.markActive?.()

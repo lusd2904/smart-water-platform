@@ -55,16 +55,34 @@ export class TwinEngine {
   _wake = () => this.markActive(1200)
   _qualityBusy = () => { this._controlsMoving = true; if (this.qualityMode === 'balanced') this._setRenderDpr(Math.min(this._devicePixelRatio, 1.15)); this.markActive(1200) }
   _qualityIdle = () => { this._controlsMoving = false; this._scheduleQualityRestore() }
-  _setRenderDpr(value) { const ratio = this.lowGpu ? 1 : value ?? this._qualityDpr(); if (Math.abs((this.renderer.getPixelRatio?.() || 1) - ratio) < 0.001) return; this.renderer.setPixelRatio(ratio); this.resize(); this.markActive(100) }
+  _setRenderDpr(value) {
+    const before = this.renderer.getPixelRatio?.() || 1, ratio = this.lowGpu ? 1 : value ?? this._qualityDpr()
+    if (Math.abs(before - ratio) < 0.001) { this._recordTiming('fix13i-engine-dpr-unchanged', { pixelRatio: before, requestedPixelRatio: ratio }); return }
+    const started = performance.now()
+    this._recordTiming('fix13i-engine-dpr-change-start', { pixelRatio: before, requestedPixelRatio: ratio })
+    try { this.renderer.setPixelRatio(ratio); this.resize(); this.markActive(100) }
+    finally { this._recordTiming('fix13i-engine-dpr-change-end', { duration: Math.round(performance.now() - started), pixelRatio: this.renderer.getPixelRatio?.() || 1, requestedPixelRatio: ratio }) }
+  }
   _qualityDpr() { if (this.qualityMode === 'smooth') return 1; if (this.qualityMode === 'ultra') return Math.min(this._devicePixelRatio, 1.75); return Math.min(this._devicePixelRatio, 1.25) }
   _scheduleQualityRestore() { clearTimeout(this._qualityTimer); if (this.qualityMode !== 'balanced' || this.lowGpu) return; this._qualityTimer = setTimeout(() => { this._qualityTimer = null; if (!this.disposed && !this._controlsMoving && !this.animations.length) { this._setRenderDpr(this._qualityDpr()); this.markActive(50) } }, 180) }
-  setQuality(mode = 'balanced') { this.qualityMode = ['ultra', 'balanced', 'smooth'].includes(mode) ? mode : 'balanced'; this.renderer.shadowMap.enabled = !this.lowGpu && this.qualityMode !== 'smooth'; this.sun.castShadow = this.renderer.shadowMap.enabled; this._setRenderDpr(this.qualityMode === 'balanced' && this._controlsMoving ? Math.min(this._devicePixelRatio, 1.15) : this._qualityDpr()); this.refreshShadow(); return this.qualityMode }
+  setQuality(mode = 'balanced') {
+    const started = performance.now()
+    this._recordTiming('fix13i-engine-quality-start', { requestedMode: mode, pixelRatio: this.renderer.getPixelRatio?.() || 1 })
+    try {
+      this.qualityMode = ['ultra', 'balanced', 'smooth'].includes(mode) ? mode : 'balanced'
+      this.renderer.shadowMap.enabled = !this.lowGpu && this.qualityMode !== 'smooth'
+      this.sun.castShadow = this.renderer.shadowMap.enabled
+      this._setRenderDpr(this.qualityMode === 'balanced' && this._controlsMoving ? Math.min(this._devicePixelRatio, 1.15) : this._qualityDpr())
+      this.refreshShadow()
+      return this.qualityMode
+    } finally { this._recordTiming('fix13i-engine-quality-end', { mode: this.qualityMode, duration: Math.round(performance.now() - started), pixelRatio: this.renderer.getPixelRatio?.() || 1, shadows: this.renderer.shadowMap.enabled }) }
+  }
   _initDebugTimings() {
     if (new URLSearchParams(window.location.search).get('debug3d') !== '1') return
     window.__tw3dTimings ||= { engines: [] }
     const startedAt = performance.now()
     const pendingStartupEvents = window.__tw3dPendingStartupEvents?.splice(0) || []
-    this._debugTimings = { startedAt, lowGpu: this.lowGpu, events: pendingStartupEvents.map(event => ({ type: event.type, at: Math.round(event.time - startedAt) })), firstFramePrograms: [], postFirstFramePrograms: [] }
+    this._debugTimings = { startedAt, lowGpu: this.lowGpu, events: pendingStartupEvents.map(({ type, time, ...details }) => ({ type, at: Math.round(time - startedAt), ...details })), firstFramePrograms: [], postFirstFramePrograms: [] }
     window.__tw3dTimings.engines.push(this._debugTimings)
   }
   _recordTiming(type, details = {}) {
@@ -446,13 +464,15 @@ export class TwinEngine {
     this._recordTiming('environment-bake', { duration: Math.round(performance.now() - started), programs: this.renderer.info?.programs?.length ?? 0 })
   }
   resize() { if (this.host.clientWidth && this.host.clientHeight) this.resume('zero-size'); else this.pause('zero-size'); const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h, false); this.labels.el.style.width = `${this.renderer.domElement.clientWidth}px`; this.labels.el.style.height = `${this.renderer.domElement.clientHeight}px` }
-  pause(reason = 'manual') { if (this.disposed) return; if (!this._pauseReasons.size) this._pausedAt = performance.now(); this._pauseReasons.add(reason); this._paused = true; this._cancelFrame() }
-  resume(reason = 'manual') { if (this.disposed) return; this._pauseReasons.delete(reason); if (this._pauseReasons.size || !this._paused) return; const gap = performance.now() - this._pausedAt; this.animations.forEach(a => { a.start += gap }); this._paused = false; this.lastFrame = 0; this.markActive() }
+  pause(reason = 'manual') { if (this.disposed) return; const added = !this._pauseReasons.has(reason); if (!this._pauseReasons.size) this._pausedAt = performance.now(); this._pauseReasons.add(reason); this._paused = true; this._cancelFrame(); if (added) this._recordTiming('fix13i-engine-pause', { reason, pauseReasons: [...this._pauseReasons] }) }
+  resume(reason = 'manual') { if (this.disposed) return; const removed = this._pauseReasons.delete(reason); if (removed) this._recordTiming('fix13i-engine-resume', { reason, pauseReasons: [...this._pauseReasons] }); if (this._pauseReasons.size || !this._paused) return; const gap = performance.now() - this._pausedAt; this.animations.forEach(a => { a.start += gap }); this._paused = false; this.lastFrame = 0; this.markActive() }
   markActive(ms = 1000) { if (this.disposed) return; const duration = Number.isFinite(Number(ms)) ? Math.max(0, Number(ms)) : 1000; this.activeUntil = Math.max(this.activeUntil, performance.now() + duration); if (this._frame == null && !document.hidden && !this._paused) this._frame = requestAnimationFrame(this._animate) }
   _cancelFrame() { if (this._frame != null) cancelAnimationFrame(this._frame); this._frame = null }
   _animate = now => {
     this._frame = null; if (this.disposed || document.hidden || this._paused) return
     if (this.lowGpu && now - (this.lastRenderAt || 0) < 1000 / 30) { this._frame = requestAnimationFrame(this._animate); return }
+    const firstFrameStarted = !this._fix13iFirstFrameRecorded ? performance.now() : 0
+    if (firstFrameStarted) this._recordTiming('fix13i-engine-first-frame-start')
     this.lastRenderAt = now
     const dt = Math.min(0.05, Math.max(0, (now - (this.lastFrame || now)) / 1000)); this.lastFrame = now; this.t += dt
     let animating = false
@@ -460,9 +480,11 @@ export class TwinEngine {
     if (this._wasAnimating && !animating && !this._controlsMoving) this._scheduleQualityRestore()
     this._wasAnimating = animating
     this.controls.update(); const tickActive = this.tick?.(this.t, dt)
+    if (firstFrameStarted) this._recordTiming('fix13i-engine-first-frame-tick-end', { duration: Math.round(performance.now() - firstFrameStarted) })
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
     const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
     this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
+    if (firstFrameStarted) this._recordTiming('fix13i-engine-first-frame-labels-end', { duration: Math.round(performance.now() - firstFrameStarted) })
     // Keep a full-scene safety scan while limiting its traversal to twice per second.
     // New dynamic PBR materials are downgraded within 500 ms plus at most one 30 Hz frame.
     const fallbackScanDue = this.lowGpu && now - this._lastLowGpuFallbackScanAt >= LOW_GPU_FALLBACK_SCAN_INTERVAL_MS
@@ -480,12 +502,15 @@ export class TwinEngine {
     }
     const programsBefore = this.renderer.info?.programs?.length ?? 0, isStartupFrame = this._startupReady && !this._startupFrameRecorded, renderStarted = performance.now()
     if (isStartupFrame) this._recordTiming('fix13h-first-frame-render-start', { programsBefore })
+    if (firstFrameStarted) this._recordTiming('fix13i-engine-first-render-start', { programsBefore, preRenderMs: Math.round(renderStarted - firstFrameStarted) })
     let renderDuration, programsAfter
     try { this.renderer.render(this.scene, this.camera) }
     finally {
       renderDuration = performance.now() - renderStarted; programsAfter = this.renderer.info?.programs?.length ?? 0
       if (isStartupFrame) this._recordTiming('fix13h-first-frame-render-end', { duration: Math.round(renderDuration), programsAfter })
+      if (firstFrameStarted) this._recordTiming('fix13i-engine-first-render-end', { duration: Math.round(renderDuration), programsAfter })
     }
+    if (firstFrameStarted) { this._fix13iFirstFrameRecorded = true; this._recordTiming('fix13i-engine-first-frame-end', { duration: Math.round(performance.now() - firstFrameStarted), renderDuration: Math.round(renderDuration) }) }
     if (this._startupReady && !this._startupFrameRecorded) {
       const programInfo = (this.renderer.info?.programs || []).map(program => this._programInfo(program))
       this._startupProgramSnapshot = new Set(this.renderer.info?.programs || []); this._startupFrameAt = performance.now(); this._lateProgramWindowClosed = false

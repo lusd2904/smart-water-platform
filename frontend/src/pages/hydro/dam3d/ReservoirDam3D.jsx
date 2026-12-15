@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Profiler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
@@ -11,26 +11,77 @@ const num = (value, fallback = 0) => value != null && value !== '' && Number.isF
 const clamp = (value, min, max) => Math.min(max, Math.max(min, num(value, min)))
 const stateText = value => ({ 正常: '正常', 预警: '预警', 超汛限: '超汛限', 超设计: '超设计', 故障: '故障' }[value] || value || '状态未知')
 
+function recordReservoirStartup(type, time = performance.now(), details = {}, instance = null) {
+  if (typeof window === 'undefined' || new URLSearchParams(window.location.search).get('debug3d') !== '1') return
+  const engine = instance?._debugTimings
+  if (engine) engine.events.push({ type, at: Math.round(time - engine.startedAt), ...details })
+  else {
+    window.__tw3dPendingStartupEvents ||= []
+    window.__tw3dPendingStartupEvents.push({ type, time, ...details })
+  }
+}
+
 function applyLowGpuRenderBudget(engine, maxPixels = 1_000_000) {
   if (!engine.lowGpu) return
-  const resize = engine.resize.bind(engine)
+  // Keep DPR at the engine's lowGpu value (1). Changing it here used to call
+  // WebGLRenderer.setSize twice, then quality setup changed it back to 1.
+  // Budget the drawing buffer dimensions instead and coalesce observer calls.
+  let cancelResize = null
   engine.resize = () => {
-    const width = Math.max(1, engine.host.clientWidth), height = Math.max(1, engine.host.clientHeight)
-    const ratio = Math.min(1, Math.sqrt(maxPixels / (width * height)))
-    if (Math.abs((engine.renderer.getPixelRatio?.() || 1) - ratio) > 0.001) engine.renderer.setPixelRatio(ratio)
-    resize()
+    cancelResize?.()
+    engine.pause('reservoir-buffer-resize')
+    engine._recordTiming?.('fix13i-reservoir-resize-queued')
+    const resize = () => {
+      cancelResize = null
+      if (engine.disposed) return
+      const started = performance.now()
+      engine._recordTiming?.('fix13i-reservoir-resize-start')
+      try {
+        const width = Math.max(1, engine.host.clientWidth), height = Math.max(1, engine.host.clientHeight)
+        if (engine.host.clientWidth && engine.host.clientHeight) engine.resume('zero-size')
+        else engine.pause('zero-size')
+        const ratio = Math.min(1, Math.sqrt(maxPixels / (width * height)))
+        const bufferWidth = Math.max(1, Math.floor(width * ratio)), bufferHeight = Math.max(1, Math.floor(height * ratio))
+        engine.camera.aspect = width / height
+        engine.camera.updateProjectionMatrix()
+        const canvas = engine.renderer.domElement
+        const reallocate = canvas.width !== bufferWidth || canvas.height !== bufferHeight
+        engine._recordTiming?.('fix13i-reservoir-resize-buffer', { previousWidth: canvas.width, previousHeight: canvas.height, bufferWidth, bufferHeight, pixelRatio: engine.renderer.getPixelRatio?.(), reallocate })
+        if (reallocate) engine.renderer.setSize(bufferWidth, bufferHeight, false)
+        engine.labels.el.style.width = canvas.clientWidth + 'px'
+        engine.labels.el.style.height = canvas.clientHeight + 'px'
+        engine.markActive(100)
+      } finally {
+        engine._recordTiming?.('fix13i-reservoir-resize-end', { duration: Math.round(performance.now() - started) })
+        engine.resume('reservoir-buffer-resize')
+      }
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(resize, { timeout: 250 })
+      cancelResize = () => window.cancelIdleCallback(id)
+    } else {
+      const id = window.setTimeout(resize, 0)
+      cancelResize = () => window.clearTimeout(id)
+    }
   }
   const markActive = engine.markActive.bind(engine)
   engine.markActive = (ms = 1000) => markActive(Math.min(100, Number.isFinite(Number(ms)) ? Math.max(0, Number(ms)) : 1000))
   engine.activeUntil = Math.min(engine.activeUntil, performance.now() + 100)
   engine.resize()
+  return () => { cancelResize?.(); cancelResize = null; engine.resume('reservoir-buffer-resize') }
 }
 
 export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}, series, onClose }) {
-  const [engine, setEngine] = useState(null)
+  const componentRenderStarted = performance.now()
+  const engineRef = useRef(null)
+  recordReservoirStartup('fix13i-reservoir-component-render-start', componentRenderStarted, {}, engineRef.current)
   const worldRef = useRef(null)
   const cameraSnapshotRef = useRef(null)
-  const sceneReservoirIdRef = useRef(reservoir.id ?? null)
+  const worldReservoirIdRef = useRef(null)
+  const worldGenerationRef = useRef(0)
+  const worldPropsRef = useRef(null)
+  const reservoirIdRef = useRef(reservoir.id)
+  const cancelBudgetRef = useRef(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [view, setView] = useState('all')
@@ -42,14 +93,9 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [previewLevel, setPreviewLevel] = useState(null)
   const [previewOpening, setPreviewOpening] = useState(null)
   const [loadProgress, setLoadProgress] = useState(0)
+  const stormStarted = performance.now()
   const storm = useStormSim()
-  const onEngineReady = useCallback(value => {
-    value._recordTiming?.('fix13g-reservoir-engine-ready', { lowGpu: value.lowGpu })
-    if (value.lowGpu) value.pause('reservoir-scene-assembly')
-    applyLowGpuRenderBudget(value)
-    // The world shows and prepares its placeholder before loading detail models.
-    if (!value.disposed) setEngine(value)
-  }, [])
+  recordReservoirStartup('fix13i-reservoir-storm-hook', performance.now(), { durationMs: Math.round(performance.now() - stormStarted) }, engineRef.current)
 
   const levels = feature?.levels || {}
   const dead = num(levels.dead, num(reservoir.level) - 5)
@@ -72,46 +118,97 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     reservoir: { ...reservoir, level: shownLevel, outflow: shownOutflow },
     feature,
     gate: { ...gate, actualPct: shownOpening, flow: shownOutflow },
-    storm, onLoadProgress: setLoadProgress, onLoadError: cause => setError(cause?.message || '场景细节加载失败'),
+    storm, onLoadProgress: progress => { setLoadProgress(progress); if ((progress?.pct ?? 0) >= 0.2) setLoading(false) }, onLoadError: cause => setError(cause?.message || '场景细节加载失败'),
   }), [reservoir, feature, gate, shownLevel, shownOpening, shownOutflow, storm])
+  worldPropsRef.current = worldProps
+  reservoirIdRef.current = reservoir.id
 
-  useEffect(() => {
-    if (!engine) return undefined
-    const reservoirId = reservoir.id ?? null
-    const changedReservoir = sceneReservoirIdRef.current !== reservoirId
+  const mountWorld = useCallback((value, props, reservoirId) => {
+    const normalizedId = reservoirId ?? null
+    const changedReservoir = worldReservoirIdRef.current !== null && worldReservoirIdRef.current !== normalizedId
+    const generation = ++worldGenerationRef.current
+    worldRef.current?.dispose()
     if (changedReservoir) {
-      sceneReservoirIdRef.current = reservoirId
       cameraSnapshotRef.current = null
       setView('reset')
       setPatrol(false)
     }
-    const savedView = !changedReservoir && cameraSnapshotRef.current?.reservoirId === reservoirId ? cameraSnapshotRef.current : null
-    let alive = true
-    engine._recordTiming?.('fix13g-reservoir-world-effect-enter')
-    const world = new ReservoirDamWorld(engine, { ...worldProps, initialView: savedView, onViewSnapshot: snapshot => { cameraSnapshotRef.current = snapshot } })
+    const savedView = !changedReservoir && cameraSnapshotRef.current?.reservoirId === normalizedId ? cameraSnapshotRef.current : null
+    value._recordTiming?.('fix13g-reservoir-world-effect-enter')
+    value._recordTiming?.('fix13i-reservoir-world-init-start', { reservoirId })
+    const initStarted = performance.now()
+    const world = new ReservoirDamWorld(value, { ...props, initialView: savedView, onViewSnapshot: snapshot => { cameraSnapshotRef.current = snapshot } })
     worldRef.current = world
+    worldReservoirIdRef.current = reservoirId
+    value._recordTiming?.('fix13i-reservoir-world-init-end', { duration: Math.round(performance.now() - initStarted) })
     setLoading(true)
     setLoadProgress(0)
     setError('')
     const buildStarted = performance.now()
-    world.build().then(() => {
-      engine._recordTiming?.('fix13g-reservoir-world-build-resolved', { duration: Math.round(performance.now() - buildStarted) })
-      if (alive) setLoading(false)
+    const build = world.build()
+    value._recordTiming?.('fix13i-reservoir-world-build-sync-end', { duration: Math.round(performance.now() - buildStarted) })
+    build.then(() => {
+      value._recordTiming?.('fix13g-reservoir-world-build-resolved', { duration: Math.round(performance.now() - buildStarted) })
     }).catch(err => {
-      if (alive) { setLoading(false); setError(err?.message || '场景构建失败') }
+      if (worldGenerationRef.current === generation) { setLoading(false); setError(err?.message || '场景构建失败') }
     })
-    return () => {
-      alive = false
-      world.dispose()
-      if (worldRef.current === world) worldRef.current = null
-    }
-  // Scene geometry belongs to one reservoir; the world receives subsequent telemetry through setProps.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, reservoir.id])
+  }, [])
+
+  const onEngineReady = useCallback(value => {
+    value._recordTiming?.('fix13g-reservoir-engine-ready', { lowGpu: value.lowGpu })
+    value._recordTiming?.('fix13i-reservoir-ready-callback-start')
+    if (value.lowGpu) value.pause('reservoir-scene-assembly')
+    if (value.disposed) return
+    engineRef.current = value
+    cancelBudgetRef.current?.()
+    const budgetStarted = performance.now()
+    cancelBudgetRef.current = applyLowGpuRenderBudget(value)
+    value._recordTiming?.('fix13i-reservoir-render-budget-end', { duration: Math.round(performance.now() - budgetStarted), environment: !!value.scene.environment, shadows: value.renderer.shadowMap.enabled })
+    mountWorld(value, worldPropsRef.current, reservoirIdRef.current)
+    value._recordTiming?.('fix13i-reservoir-ready-callback-end')
+  }, [mountWorld])
+
+  useLayoutEffect(() => {
+    recordReservoirStartup('fix13i-reservoir-layout-commit', performance.now(), { elapsedSinceRenderMs: Math.round(performance.now() - componentRenderStarted) }, engineRef.current)
+  })
 
   useEffect(() => {
-    worldRef.current?.setProps(worldProps)
-  }, [worldProps])
+    const value = engineRef.current
+    if (!value || value.disposed) return
+    if (worldReservoirIdRef.current !== reservoir.id) mountWorld(value, worldProps, reservoir.id)
+    else worldRef.current?.setProps(worldProps)
+  }, [worldProps, reservoir.id, mountWorld])
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('debug3d') !== '1') return undefined
+    if (typeof PerformanceObserver !== 'function' || !PerformanceObserver.supportedEntryTypes?.includes('longtask')) return undefined
+    const observer = new PerformanceObserver(list => {
+      const value = engineRef.current
+      for (const entry of list.getEntries()) {
+        const details = { durationMs: Math.round(entry.duration), taskStartAt: value?._debugTimings ? Math.round(entry.startTime - value._debugTimings.startedAt) : null }
+        const attribution = entry.attribution?.[0]
+        if (attribution) Object.assign(details, { containerType: attribution.containerType, containerName: attribution.containerName, containerId: attribution.containerId })
+        if (value && !value.disposed) value._recordTiming?.('fix13i-browser-longtask', details)
+        else recordReservoirStartup('fix13i-browser-longtask', entry.startTime + entry.duration, details, value)
+      }
+    })
+    observer.observe({ type: 'longtask', buffered: true })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => () => {
+    worldGenerationRef.current++
+    cancelBudgetRef.current?.(); cancelBudgetRef.current = null
+    worldRef.current?.dispose()
+    worldRef.current = null
+    engineRef.current = null
+  }, [])
+
+  const recordUiRender = useCallback((id, phase, actualDuration, baseDuration, startTime) => {
+    const value = engineRef.current
+    if (!value || value.disposed) return
+    value._recordTiming?.('fix13i-reservoir-ui-render', { phase, actualDurationMs: Math.round(actualDuration), baseDurationMs: Math.round(baseDuration), renderStartAt: value._debugTimings ? Math.round(startTime - value._debugTimings.startedAt) : null })
+  }, [])
 
   const restorePreview = () => { setPreviewLevel(null); setPreviewOpening(null) }
   const extraTools = <div className="dam3-preview-tools">
@@ -134,7 +231,8 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     {previewLevel != null || previewOpening != null ? <div className="dam3-preview-flag">预演数值 · 后端真实水位 {fmt(actualLevel)} m</div> : null}
   </div>
 
-  return <section className="dam3-stage" aria-label={(reservoir.name || '水库') + '大坝三维孪生'}>
+  const content = <section className="dam3-stage" aria-label={(reservoir.name || '水库') + '大坝三维孪生'}>
+    <Profiler id="reservoir-dam-ui" onRender={recordUiRender}>
     <TwinCanvas introScene="reservoir"
       className="dam3-canvas"
       engineOpts={{ background: P.bg, clipping: true }}
@@ -166,5 +264,8 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       <div className="dam3-name-tag"><b>{reservoir.name || '水库'}</b><span>{stateText(reservoir.state)}</span></div>
       {previewLevel != null || previewOpening != null ? <div className="dam3-readonly-tag">本地只读预演 · 不下发控制</div> : null}
     </TwinCanvas>
+    </Profiler>
   </section>
+  recordReservoirStartup('fix13i-reservoir-component-render-end', performance.now(), { durationMs: Math.round(performance.now() - componentRenderStarted) }, engineRef.current)
+  return content
 }
