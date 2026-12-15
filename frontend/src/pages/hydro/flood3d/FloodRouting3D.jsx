@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { M } from '../../wwtp/twin3d/core/materials.js'
@@ -80,20 +79,23 @@ function addWaterSurface(group, xs, levels, base, scale, color, opacity, animate
 function makeScene(engine, sections, schemes, selectedScheme, compare, view, stormRef, tasks) {
   const sorted = [...sections].sort((a, b) => num(a.chainage) - num(b.chainage)), count = sorted.length
   if (count < 2 || !engine?.root) return () => {}
-  const group = new THREE.Group(); group.name = 'flood-routing-scene'; engine.root.add(group)
+  const group = new THREE.Group(); group.name = 'flood-routing-scene'; group.visible = false; engine.root.add(group)
+  const initial = new THREE.Group(); initial.name = 'flood-routing-core'; group.add(initial)
+  tasks.root = group
+  tasks[0] = { name: '河道底板与核心水网', priority: 1, build: () => initial }
   const base = Math.min(...sorted.flatMap(s => [num(s.level), num(s.warn, num(s.level)), num(s.crest, num(s.level))]))
   const top = Math.max(...sorted.map(s => Math.max(num(s.crest), num(s.fcPeak), num(s.warn), num(s.level))))
   const scale = clamp(7 / Math.max(1.4, top - base), 0.72, 5.2), xs = sorted.map((_, i) => -55 + i * 110 / (count - 1)), width = 13
   const center = x => Math.sin(x * 0.075) * 1.35
   const current = sorted.map(s => num(s.level, base)), crest = sorted.map(s => num(s.crest, top)), warn = sorted.map(s => num(s.warn, base)), forecast = sorted.map(s => num(s.fcPeak, num(s.level, base)))
 
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(128, 0.55, 52), M.graphite.clone()); floor.position.y = -0.2; floor.receiveShadow = true; group.add(floor)
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(128, 0.55, 52), M.graphite.clone()); floor.position.y = -0.2; floor.receiveShadow = true; initial.add(floor)
   const bedPositions = [], bedIndices = []
   xs.forEach((x, i) => { for (let j = 0; j < 9; j += 1) { const across = j / 8; bedPositions.push(x, 0.62 + Math.sin(across * Math.PI) * 0.16 + i * 0.003, (across - 0.5) * width + center(x)); if (i && j) { const a = i * 9 + j, b = a - 9; bedIndices.push(a, b, a - 1, b, b - 1, a - 1) } } })
   const bedGeo = new THREE.BufferGeometry(); bedGeo.setAttribute('position', new THREE.Float32BufferAttribute(bedPositions, 3)); bedGeo.setIndex(bedIndices); bedGeo.computeVertexNormals()
-  const bed = new THREE.Mesh(bedGeo, material(P.sand, { side: THREE.DoubleSide })); bed.receiveShadow = true; group.add(bed)
-  addBank(group, xs, -1, crest, base, scale, width); addBank(group, xs, 1, crest, base, scale, width)
-  const water = addWaterSurface(group, xs, current, base, scale, P.clarified, 0.88, true)
+  const bed = new THREE.Mesh(bedGeo, material(P.sand, { side: THREE.DoubleSide })); bed.receiveShadow = true; initial.add(bed)
+  addBank(initial, xs, -1, crest, base, scale, width); addBank(initial, xs, 1, crest, base, scale, width)
+  const water = addWaterSurface(initial, xs, current, base, scale, P.clarified, 0.88, true)
   const tint = water.mesh.geometry.getAttribute('color')
   const normalTint = tint.array.slice(), forecasts = []
   for (let i = 0; i < tint.count; i += 1) { const section = clamp(Math.round(Math.floor(i / 21) / water.rows * (count - 1)), 0, count - 1); if (current[section] >= warn[section]) tint.setXYZ(i, 0.95, 0.32, 0.12) }
@@ -105,7 +107,7 @@ function makeScene(engine, sections, schemes, selectedScheme, compare, view, sto
     tasks.push({ name: '洪峰预演对比水面', priority: 2, build: () => { forecasts.push(addWaterSurface(group, xs, forecast, base, scale, P.red, 0.23).mesh, addWaterSurface(group, xs, forecast.map(v => v + delta), base, scale, P.violet, 0.36).mesh); return null } })
   }
   for (const [levels, color] of [[warn, P.yellow], [crest, P.red]]) for (const side of [-1, 1]) {
-    addLine(group, xs.map((x, i) => new THREE.Vector3(x, heightAt(levels[i], base, scale), side * (width / 2 + 3.8) + center(x))), color, 0.88)
+    addLine(initial, xs.map((x, i) => new THREE.Vector3(x, heightAt(levels[i], base, scale), side * (width / 2 + 3.8) + center(x))), color, 0.88)
   }
   const labels = [], effects = []
   sorted.forEach((section, i) => tasks.push({ name: '断面标尺 ' + (section.name || i + 1), priority: 2, build: () => {
@@ -202,9 +204,8 @@ export default function FloodRouting3D({ profileData, rehearsalData, hour, onHou
     setLoadProgress(0)
     const tasks = [{ name: '河道底板与核心水网', priority: 1, build: () => null }]
     const dispose = makeScene(engine, sections, schemes, activeScheme, compare, viewRef.current, stormRef, tasks)
-    const loader = createProgressiveLoader(engine.root, tasks, { batchMs: 1, onProgress: progress => { setLoadProgress(progress); engine.markActive?.(); engine.refreshShadow?.() } })
-    const frame = requestAnimationFrame(() => loader.start())
-    return () => { cancelAnimationFrame(frame); loader.cancel(); dispose() }
+    const loader = engine.mountProgressive(tasks, { root: tasks.root || engine.root, onePerFrame: true, onProgress: progress => { setLoadProgress(progress.pct); engine.markActive?.() }, onDone: () => { if (tasks.root) tasks.root.visible = true; setLoadProgress(1) } })
+    return () => { loader.cancel(); dispose() }
   }, [engine, sections, schemes, activeScheme, compare])
   useEffect(() => { engine?.setLabelsVisible?.(labelsOn) }, [engine, labelsOn])
   const toolbar = <div className="flood3d-toolbar">

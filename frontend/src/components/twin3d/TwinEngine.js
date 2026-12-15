@@ -7,6 +7,7 @@ import { createProgressiveLoader } from './asyncLoader.js'
 
 const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 const isMesh = o => o?.isMesh || o?.isInstancedMesh
+const PREPARE_SLICE_MS = 150
 
 export class TwinEngine {
   constructor(hostEl, options = {}) {
@@ -19,7 +20,7 @@ export class TwinEngine {
     renderer.shadowMap.enabled = !this.lowGpu; renderer.shadowMap.type = this.lowGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.localClippingEnabled = !!this.options.clipping
     if (this.options.background != null) renderer.setClearColor(this.options.background, 1)
     renderer.domElement.className = 'tw3-canvas'; this.scene = new THREE.Scene(); this.scene.background = this.options.background == null ? null : new THREE.Color(this.options.background)
-    this.camera = new THREE.PerspectiveCamera(this.options.fov, 1, this.options.near, this.options.far); this.root = new THREE.Group(); this.root.name = 'TwinEngineRoot'; this.scene.add(this.root)
+    this.camera = new THREE.PerspectiveCamera(this.options.fov, 1, this.options.near, this.options.far); this.root = new THREE.Group(); this.root.name = 'TwinEngineRoot'; this.scene.add(this.root); this.scene.userData.lowGpu = this.lowGpu
     this.clipPlaneY = new THREE.Plane(new THREE.Vector3(0, -1, 0), 9999); this.clipPlaneX = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 9999)
     this.scene.add(new THREE.HemisphereLight(P.hemiSky, P.hemiGround, LOOK.hemi))
     this.sun = new THREE.DirectionalLight(P.sun, LOOK.sun); this.sun.position.set(this.options.shadowRadius * 0.8, this.options.shadowRadius * 1.3, this.options.shadowRadius * 0.9); this.sun.castShadow = !this.lowGpu; this.sun.shadow.mapSize.set(1024, 1024); this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -this.options.shadowRadius; this.sun.shadow.camera.right = this.sun.shadow.camera.top = this.options.shadowRadius; this.sun.shadow.camera.updateProjectionMatrix(); this.scene.add(this.sun, this.sun.target)
@@ -27,7 +28,7 @@ export class TwinEngine {
     // Software renderers spend most of their frame budget on PMREM. Keep their
     // environment variant stable at null; the existing lights provide fill.
     // Hardware renderers bake before page code can add or warm scene materials.
-    this._pendingCompiles = new Set(); this._warmMaterials = new Set()
+    this._pendingCompiles = new Set(); this._warmMaterials = new Set(); this._warmCopies = new Map(); this._lowGpuSharedMaterials = new Map(); this._preparedProgramKeys = new Set(); this._lowGpuCompileBusy = false; this._startupReady = false; this._startupFrameRecorded = false
     this._initDebugTimings()
     if (!this.lowGpu) this._createEnvironment()
     this.controls = new OrbitControls(this.camera, renderer.domElement); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.485; this.controls.addEventListener('change', this._wake); this.controls.addEventListener('start', this._qualityBusy); this.controls.addEventListener('end', this._qualityIdle)
@@ -50,14 +51,24 @@ export class TwinEngine {
   _initDebugTimings() {
     if (new URLSearchParams(window.location.search).get('debug3d') !== '1') return
     window.__tw3dTimings ||= { engines: [] }
-    this._debugTimings = { startedAt: performance.now(), lowGpu: this.lowGpu, events: [] }
+    this._debugTimings = { startedAt: performance.now(), lowGpu: this.lowGpu, events: [], firstFramePrograms: [], postFirstFramePrograms: [] }
     window.__tw3dTimings.engines.push(this._debugTimings)
   }
   _recordTiming(type, details = {}) {
     if (!this._debugTimings) return
     this._debugTimings.events.push({ type, at: Math.round(performance.now() - this._debugTimings.startedAt), ...details })
   }
+  _programInfo(program) { return { cacheKey: String(program?.cacheKey || '').slice(0, 120), name: String(program?.name || '') } }
+  _visibleProgramCandidates() {
+    const candidates = []
+    this.root.traverse(object => {
+      if (!object.visible || !object.geometry || !object.material) return
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) if (material) candidates.push({ object: object.name || object.type, material: material.name || material.type, programKey: this._programVariantKey(object, material).slice(0, 120) })
+    })
+    return candidates.slice(0, 512)
+  }
   mountProgressive(tasks, opts = {}) {
+    this._startupReady = false; this._startupFrameRecorded = false
     const root = opts.root || this.root, onDone = opts.onDone
     let cancelled = false, loader
     const staged = tasks.map(task => {
@@ -73,10 +84,8 @@ export class TwinEngine {
         const additions = root.children.filter(child => !previous.has(child))
         if (object?.isObject3D && object !== root && !additions.some(child => child === object || child.getObjectById(object.id))) additions.push(object)
         this._applyMountedState(additions)
-        const visibility = additions.map(child => [child, child.visible])
-        visibility.forEach(([child]) => { child.visible = false })
-        try { for (const child of additions) { if (cancelled || this.disposed) break; await this.prepareMaterials(child, item.name) } }
-        finally { if (!cancelled && !this.disposed) visibility.forEach(([child, visible]) => { child.visible = visible }) }
+        opts.beforePrepare?.(object, additions, item)
+        for (const child of additions) { if (cancelled || this.disposed) break; await this.prepareMaterials(child, item.name) }
         if (cancelled || this.disposed) return null
         this.markActive(500)
         return object
@@ -86,6 +95,7 @@ export class TwinEngine {
       this._progressiveLoaders.delete(loader)
       requestAnimationFrame(() => {
         if (cancelled || this.disposed) return
+        this._startupReady = true
         onDone?.(); this.markActive()
         if (this.renderer.shadowMap.enabled) requestAnimationFrame(() => { if (!this.disposed) this.refreshShadow() })
       })
@@ -96,8 +106,8 @@ export class TwinEngine {
   }
   _applyMountedState(roots) {
     const activePlanes = []
-    if (this._clipValues.x != null) activePlanes.push(this.clipPlaneX)
-    if (this._clipValues.y != null) activePlanes.push(this.clipPlaneY)
+    if (this.options.clipping && this._clipValues.x != null) activePlanes.push(this.clipPlaneX)
+    if (this.options.clipping && this._clipValues.y != null) activePlanes.push(this.clipPlaneY)
     const seen = new Set()
     for (const root of roots) root.traverse(object => {
       if (seen.has(object)) return
@@ -123,42 +133,261 @@ export class TwinEngine {
       }
     })
   }
+  _simplifyLowGpuMaterials(root) {
+    if (!this.lowGpu) return
+    root.traverse(object => {
+      if (!isMesh(object)) return
+      const wasArray = Array.isArray(object.material), materials = wasArray ? object.material : [object.material]
+      let changed = false
+      const simplified = materials.map(source => {
+        if (!this._canSimplifyLowGpuMaterial(object, source)) return source
+        const supported = source.isMeshLambertMaterial || source.isMeshBasicMaterial || source.isMeshStandardMaterial || source.isMeshPhysicalMaterial || source.isMeshPhongMaterial
+        if (!supported) return source
+        if (source.isMeshBasicMaterial) {
+          const material = source.clone()
+          material.userData = { ...(source.userData || {}) }
+          material.forceSinglePass = !!(material.transparent && material.side === THREE.DoubleSide)
+          material.needsUpdate = true
+          const shared = this._shareLowGpuMaterial(object, material)
+          if (shared !== material) material.dispose()
+          return shared
+        }
+        const material = new THREE.MeshLambertMaterial({
+          color: source.color?.clone?.() || source.color,
+          emissive: source.emissive?.clone?.() || 0,
+          emissiveIntensity: source.emissiveIntensity ?? 1,
+          map: source.map || null, alphaMap: source.alphaMap || null, emissiveMap: source.emissiveMap || null,
+          opacity: source.opacity, transparent: source.transparent, side: source.side,
+          vertexColors: source.vertexColors, flatShading: source.flatShading, wireframe: source.wireframe,
+          clippingPlanes: source.clippingPlanes ? source.clippingPlanes.slice() : null,
+          clipIntersection: source.clipIntersection, clipShadows: source.clipShadows,
+          fog: source.fog, toneMapped: source.toneMapped, dithering: source.dithering,
+          depthWrite: source.depthWrite, depthTest: source.depthTest,
+          alphaTest: source.alphaTest, blending: source.blending,
+          premultipliedAlpha: source.premultipliedAlpha,
+          alphaHash: source.alphaHash, alphaToCoverage: source.alphaToCoverage,
+          polygonOffset: source.polygonOffset, polygonOffsetFactor: source.polygonOffsetFactor, polygonOffsetUnits: source.polygonOffsetUnits,
+        })
+        material.userData = { ...(source.userData || {}) }
+        material.onBeforeCompile = source.onBeforeCompile
+        if (source.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey) material.customProgramCacheKey = source.customProgramCacheKey.bind(source)
+        material.forceSinglePass = !!(material.transparent && material.side === THREE.DoubleSide)
+        material.needsUpdate = true
+        const shared = this._shareLowGpuMaterial(object, material)
+        if (shared !== material) material.dispose()
+        return shared
+      })
+      changed = simplified.some((material, index) => material !== materials[index])
+      if (changed) object.material = wasArray ? simplified : simplified[0]
+    })
+  }
+  _canSimplifyLowGpuMaterial(object, material) {
+    if (!material) return false
+    if (!(material.isMeshLambertMaterial || material.isMeshBasicMaterial || material.isMeshStandardMaterial || material.isMeshPhysicalMaterial || material.isMeshPhongMaterial)) return false
+    if (material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && typeof material.customProgramCacheKey !== 'function') return false
+    return true
+  }
+  _isMutableLowGpuMaterial(object, material) {
+    if (Object.keys(material?.userData || {}).length) return true
+    for (let node = object; node; node = node.parent) {
+      const data = node.userData || {}
+      if (data.shell || data.waterSurface || data.__pickMeta || data.deviceId || data.materialMutable || typeof data.animate === 'function' || typeof data.updateState === 'function' || typeof data.setState === 'function' || typeof data.setShellAlpha === 'function' || typeof data.setShellOpacity === 'function') return true
+      if (node === this.root) break
+    }
+    return false
+  }
+  _shareLowGpuMaterial(object, material) {
+    if (this._isMutableLowGpuMaterial(object, material)) return material
+    const color = material.color?.getHex?.() ?? ''
+    const emissive = material.emissive?.getHex?.() ?? ''
+    const maps = ['map', 'alphaMap', 'emissiveMap', 'normalMap'].map(key => { const map = material[key]; return map ? [map.uuid, map.channel || 0, map.mapping || 0, map.colorSpace || ''].join('/') : '' }).join(',')
+    const defines = Object.keys(material.defines || {}).sort().map(name => name + '=' + material.defines[name]).join(',')
+    const key = [material.type, color, emissive, material.emissiveIntensity, material.opacity, material.transparent, material.visible, material.side,
+      material.vertexColors, material.flatShading, material.wireframe, material.alphaTest, material.blending,
+      material.depthWrite, material.depthTest, material.colorWrite, material.premultipliedAlpha, material.alphaHash,
+      material.alphaToCoverage, material.polygonOffset, material.polygonOffsetFactor, material.polygonOffsetUnits,
+      material.toneMapped, material.fog, material.dithering, material.customProgramCacheKey?.(), defines, maps].join(':')
+    let shared = this._lowGpuSharedMaterials.get(key)
+    if (!shared) { shared = material; this._lowGpuSharedMaterials.set(key, shared) }
+    return shared
+  }
+  _programVariantKey(object, material, lightKey = '') {
+    const geometry = object.geometry || {}
+    const attrs = Object.keys(geometry.attributes || {}).sort().join(',')
+    const morph = Object.keys(geometry.morphAttributes || {}).sort().join(',')
+    const mapFlags = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap'].map(key => {
+      const map = material[key]
+      return map ? key + ':' + (map.channel || 0) + ':' + (map.mapping || 0) + ':' + (map.colorSpace || '') : key + ':0'
+    }).join('|')
+    let customKey = ''
+    try { customKey = material.customProgramCacheKey?.() || '' } catch {}
+    const defines = Object.keys(material.defines || {}).sort().map(key => key + '=' + material.defines[key]).join(',')
+    const clipping = this.options.clipping ? (material.clippingPlanes?.length || 0) : 0
+    return [object.isPoints ? 'points' : object.isLine ? 'line' : 'mesh', material.type, attrs, morph,
+      !!object.isInstancedMesh, !!object.instanceColor, !!object.isSkinnedMesh, !!object.morphTargetInfluences,
+      material.side, material.vertexColors, material.flatShading, material.wireframe, material.alphaTest > 0,
+      material.transparent, material.blending, material.premultipliedAlpha, material.alphaHash, material.alphaToCoverage,
+      material.toneMapped, material.dithering, material.depthPacking,
+      mapFlags, defines, customKey, clipping, !!material.clipShadows, !!material.forceSinglePass, material.fog, this.scene.fog?.constructor?.name || '',
+      !!this.renderer.shadowMap.enabled, this.renderer.localClippingEnabled, this.renderer.shadowMap.enabled && !!object.castShadow,
+      this.renderer.shadowMap.enabled && !!object.receiveShadow, !!object.customDepthMaterial, !!object.customDistanceMaterial,
+      lightKey, this.scene.environment?.mapping || 0].join(':')
+  }
+  _createWarmScene(sample, includeLights = true) {
+    const scene = new THREE.Scene()
+    scene.name = 'TwinEngineWarmScene'
+    scene.background = this.scene.background
+    scene.environment = this.scene.environment
+    scene.environmentIntensity = this.scene.environmentIntensity
+    scene.fog = this.scene.fog?.clone?.() || null
+    if (includeLights) for (const light of this.scene.children.filter(child => child.isLight)) {
+      const copy = light.clone()
+      scene.add(copy)
+      if (copy.target && !copy.target.parent) scene.add(copy.target)
+    }
+    scene.add(sample)
+    return scene
+  }
+  _getWarmCopy(material, key) {
+    let copy = this._warmCopies.get(key)
+    if (!copy) { copy = material.clone(); this._warmCopies.set(key, copy); this._warmMaterials.add(copy) }
+    return copy
+  }
+  async _waitForLowGpuCompileSlot() {
+    while (this._lowGpuCompileBusy && !this.disposed) await new Promise(resolve => setTimeout(resolve, 0))
+    if (this.disposed) return false
+    this._lowGpuCompileBusy = true
+    return true
+  }
+  _forceWarmProgram(object, material) {
+    if (!this.lowGpu) return { programs: [], linkMs: 0, cacheKeys: [] }
+    // WebGLRenderer.compile() traverses the whole scene without honoring visible
+    // and does not initialize clipping state. Use the normal render path so the
+    // program key matches the first visible frame.
+    if (this.renderer.getRenderTarget() !== null) return { programs: [], linkMs: 0, cacheKeys: [], skipped: 'non-default-render-target' }
+    const before = new Set(this.renderer.info?.programs || []), started = performance.now()
+    const visiblePath = new Set(), lightPath = new Set()
+    for (let node = object; node; node = node.parent) { visiblePath.add(node); if (node === this.scene) break }
+    this.scene.traverse(node => {
+      if (!node.isLight) return
+      for (let ancestor = node; ancestor; ancestor = ancestor.parent) { lightPath.add(ancestor); if (ancestor === this.scene) break }
+    })
+    const previousMaterial = object.material
+    const previousFrustumCulled = object.frustumCulled
+    const previousScissorTest = this.renderer.getScissorTest()
+    const previousScissor = this.renderer.getScissor(new THREE.Vector4())
+    const previousViewport = this.renderer.getViewport(new THREE.Vector4())
+    const visibility = []
+    try {
+      this.scene.traverse(node => {
+        if (node.isLight || node.visible === (visiblePath.has(node) || lightPath.has(node))) return
+        visibility.push([node, node.visible]); node.visible = visiblePath.has(node) || lightPath.has(node)
+      })
+      object.material = material
+      object.frustumCulled = false
+      this.renderer.setScissorTest(true)
+      this.renderer.setScissor(0, 0, 1, 1)
+      this.renderer.setViewport(0, 0, 1, 1)
+      this.renderer.render(this.scene, this.camera)
+    }
+    finally {
+      object.material = previousMaterial
+      object.frustumCulled = previousFrustumCulled
+      for (let index = visibility.length - 1; index >= 0; index -= 1) visibility[index][0].visible = visibility[index][1]
+      try { this.renderer.setScissor(previousScissor.x, previousScissor.y, previousScissor.z, previousScissor.w) }
+      finally {
+        try { this.renderer.setViewport(previousViewport.x, previousViewport.y, previousViewport.z, previousViewport.w) }
+        finally { this.renderer.setScissorTest(previousScissorTest) }
+      }
+    }
+    const programs = (this.renderer.info?.programs || []).filter(program => !before.has(program))
+    const cacheKeys = []
+    for (const program of programs) {
+      program.getUniforms?.()
+      cacheKeys.push(String(program.cacheKey || program.name || '').slice(0, 120))
+    }
+    return { programs, linkMs: Math.round(performance.now() - started), cacheKeys }
+  }
   async prepareMaterials(root = this.root, taskName = 'manual') {
-    if (this.disposed || !this.renderer.compileAsync) return
+    if (this.disposed || (!this.renderer.compileAsync && !this.renderer.compile)) return
+    const started = performance.now(), programsBefore = this.renderer.info?.programs?.length ?? 0
+    try {
+    this._simplifyLowGpuMaterials(root)
     this._preparedMaterials ||= new WeakMap()
-    const samples = []
+    const lightCounts = new Map(), shadowTypes = []
+    this.scene.traverse(object => { if (object.isLight) { lightCounts.set(object.type, (lightCounts.get(object.type) || 0) + 1); if (object.castShadow && this.renderer.shadowMap.enabled) shadowTypes.push(object.type) } })
+    const lightKey = [...lightCounts].sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => type + '=' + count).join(',') + '/shadow:' + shadowTypes.sort().join(',')
+    const samples = [], programKeys = new Set()
+    const makeSample = (object, copy) => {
+      let sample
+      if (object.isInstancedMesh) {
+        sample = new THREE.InstancedMesh(object.geometry, copy, 1)
+        if (object.instanceColor) sample.instanceColor = new THREE.InstancedBufferAttribute(object.instanceColor.array.slice(0, 3), 3)
+      } else if (object.isSkinnedMesh) {
+        sample = new THREE.SkinnedMesh(object.geometry, copy); sample.skeleton = object.skeleton
+        sample.bindMatrix.copy(object.bindMatrix); sample.bindMatrixInverse.copy(object.bindMatrixInverse)
+      } else sample = object.isPoints ? new THREE.Points(object.geometry, copy) : object.isLine ? new THREE.Line(object.geometry, copy) : new THREE.Mesh(object.geometry, copy)
+      sample.castShadow = object.castShadow; sample.receiveShadow = object.receiveShadow
+      sample.morphTargetInfluences = object.morphTargetInfluences
+      sample.customDepthMaterial = object.customDepthMaterial; sample.customDistanceMaterial = object.customDistanceMaterial
+      sample.frustumCulled = false; sample.visible = true
+      return sample
+    }
     root.traverse(object => {
       if (!object.material || !object.geometry) return
-      const variant = [!!object.isInstancedMesh, !!object.instanceColor, !!object.isSkinnedMesh, !!object.geometry.attributes.color, !!this.scene.fog, this.renderer.shadowMap.enabled, this.scene.environment?.uuid].join(':')
-      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-        const key = variant + ':' + material.version
+      const materials = Array.isArray(object.material) ? object.material : [object.material]
+      for (const material of materials) {
+        if (!material) continue
+        const key = this._programVariantKey(object, material, lightKey)
         let known = this._preparedMaterials.get(material)
         if (!known) this._preparedMaterials.set(material, known = new Set())
-        if (known.has(key)) continue
-        known.add(key)
-        const copy = material.clone()
-        // compileAsync only inspects geometry and shader flags; do not clone userData or instance buffers.
-        const sample = object.isPoints ? new THREE.Points(object.geometry, copy) : object.isLine ? new THREE.Line(object.geometry, copy) : new THREE.Mesh(object.geometry, copy)
-        if (object.isInstancedMesh) { sample.isInstancedMesh = true; sample.instanceColor = object.instanceColor }
-        if (object.isSkinnedMesh) { sample.isSkinnedMesh = true; sample.skeleton = object.skeleton }
-        samples.push({ sample, copy })
+        const wasKnown = known.has(key)
+        if (!wasKnown && !programKeys.has(key) && !this._preparedProgramKeys.has(key)) {
+          programKeys.add(key)
+          if (this.lowGpu) samples.push({ object, material, key })
+          else { const copy = this._getWarmCopy(material, key); samples.push({ sample: makeSample(object, copy), copy, key }) }
+        }
       }
     })
     if (!samples.length) return
-    const started = performance.now(), perFrame = this.lowGpu ? 2 : 16
+    let sliceStarted = started
     try {
-      for (let offset = 0; offset < samples.length; offset += perFrame) {
+      for (let offset = 0; offset < samples.length; offset += 1) {
         if (this.disposed) return
-        const batch = new THREE.Group()
-        const slice = samples.slice(offset, offset + perFrame)
-        for (const { sample } of slice) batch.add(sample)
-        const compilation = Promise.resolve().then(() => this.renderer.compileAsync(batch, this.camera, this.scene))
+        if (this.lowGpu && !await this._waitForLowGpuCompileSlot()) return
+        const { sample, object, material, copy, key } = samples[offset]
+        const warmScene = this.lowGpu ? null : this._createWarmScene(sample, true)
+        const before = this.renderer.info?.programs?.length ?? 0, compileStarted = performance.now()
+        const compilation = Promise.resolve().then(() => this.lowGpu ? this._forceWarmProgram(object, material) : (this.renderer.compileAsync ? this.renderer.compileAsync(warmScene, this.camera) : this.renderer.compile(warmScene, this.camera, this.scene)))
         this._pendingCompiles.add(compilation)
-        try { await compilation }
-        finally { this._pendingCompiles.delete(compilation); slice.forEach(({ copy }) => this._warmMaterials.add(copy)) }
-        if (offset + perFrame < samples.length) await new Promise(resolve => requestAnimationFrame(resolve))
+        let warmInfo = { programs: [], linkMs: 0, cacheKeys: [] }
+        try {
+          warmInfo = await compilation
+          if (warmInfo?.skipped) this._recordTiming('warmup-error', { task: taskName, programKey: key.slice(0, 96), error: warmInfo.skipped })
+          else {
+            this._preparedProgramKeys.add(key)
+            this._preparedMaterials.get(material)?.add(key)
+          }
+        }
+        catch (error) {
+          this._recordTiming('warmup-error', { task: taskName, programKey: key.slice(0, 96), error: String(error?.message || error).slice(0, 240) })
+        }
+        finally { this._pendingCompiles.delete(compilation); this._lowGpuCompileBusy = false; warmScene?.clear() }
+        this._recordTiming('prepare-program', { task: taskName, duration: Math.round(performance.now() - compileStarted), programsBefore: before, programsAfter: this.renderer.info?.programs?.length ?? before, programKey: key.slice(0, 96), threeCacheKey: warmInfo?.cacheKeys?.[0] || '', threeCacheKeys: warmInfo?.cacheKeys || [], linkMs: warmInfo?.linkMs || 0 })
+        if (this.lowGpu && (warmInfo?.linkMs || 0) > PREPARE_SLICE_MS) this._recordTiming('warmup-error', { task: taskName, programKey: key.slice(0, 96), error: 'single-program-link-budget-exceeded', linkMs: warmInfo.linkMs, budgetMs: PREPARE_SLICE_MS })
+        if (offset + 1 < samples.length && (this.lowGpu || performance.now() - sliceStarted >= PREPARE_SLICE_MS)) {
+          await new Promise(resolve => this.lowGpu ? setTimeout(resolve, 0) : requestAnimationFrame(resolve))
+          sliceStarted = performance.now()
+        }
       }
-    } finally { this._recordTiming('task-prepare', { task: taskName, materials: samples.length, duration: Math.round(performance.now() - started) }) }
+    } finally { this._lowGpuCompileBusy = false }
+    } catch (error) {
+      this._recordTiming('warmup-error', { task: taskName, error: String(error?.message || error).slice(0, 240) })
+    } finally {
+      this._lowGpuCompileBusy = false
+      this._recordTiming('task-prepare', { task: taskName, programs: this.renderer.info?.programs?.length - programsBefore || 0, duration: Math.round(performance.now() - started), programsBefore, programsAfter: this.renderer.info?.programs?.length ?? programsBefore, programDelta: (this.renderer.info?.programs?.length ?? programsBefore) - programsBefore })
+      if (!this.disposed) this.markActive(500)
+    }
   }
   _createEnvironment() {
     if (this.disposed || this.lowGpu || this.scene.environment) return
@@ -193,9 +422,28 @@ export class TwinEngine {
     const programsBefore = this.renderer.info?.programs?.length ?? 0, renderStarted = performance.now()
     this.renderer.render(this.scene, this.camera)
     const renderDuration = performance.now() - renderStarted, programsAfter = this.renderer.info?.programs?.length ?? 0
-    if (!this._firstFrameRecorded || renderDuration > 50) this._recordTiming(this._firstFrameRecorded ? 'slow-frame' : 'first-frame', { duration: Math.round(renderDuration), programsBefore, programsAfter, programDelta: programsAfter - programsBefore })
-    this._firstFrameRecorded = true
-    this._warmMaterials?.forEach(material => material.dispose()); this._warmMaterials?.clear()
+    if (this._startupReady && !this._startupFrameRecorded) {
+      const programInfo = (this.renderer.info?.programs || []).map(program => this._programInfo(program))
+      this._startupProgramSnapshot = new Set(this.renderer.info?.programs || []); this._startupFrameAt = performance.now(); this._lateProgramWindowClosed = false
+      if (this._debugTimings) this._debugTimings.firstFramePrograms = programInfo
+      this._recordTiming('first-frame', { duration: Math.round(renderDuration), programsBefore, programsAfter, programDelta: programsAfter - programsBefore, programCacheKeys: programInfo.map(item => item.cacheKey), programNames: programInfo.map(item => item.name) })
+      this._startupFrameRecorded = true
+    } else if (renderDuration > 50) this._recordTiming('slow-frame', { phase: this._startupReady ? 'steady' : 'progressive-load', duration: Math.round(renderDuration), programsBefore, programsAfter, programDelta: programsAfter - programsBefore })
+    if (this._startupFrameRecorded && !this._lateProgramWindowClosed && this._startupFrameAt != null) {
+      const sinceFirstFrame = performance.now() - this._startupFrameAt
+      if (sinceFirstFrame <= 3000) {
+        const latePrograms = (this.renderer.info?.programs || []).filter(program => !this._startupProgramSnapshot?.has(program))
+        if (latePrograms.length) {
+          const info = latePrograms.map(program => this._programInfo(program))
+          latePrograms.forEach(program => this._startupProgramSnapshot.add(program))
+          if (this._debugTimings) this._debugTimings.postFirstFramePrograms.push(...info)
+          this._recordTiming('post-first-frame-programs', { sinceFirstFrameMs: Math.round(sinceFirstFrame), programCacheKeys: info.map(item => item.cacheKey), programNames: info.map(item => item.name), candidates: this._visibleProgramCandidates() })
+        }
+      } else this._lateProgramWindowClosed = true
+    }
+    if (this._startupReady && this._startupFrameRecorded) {
+      this._warmMaterials?.forEach(material => material.dispose()); this._warmMaterials?.clear(); this._warmCopies?.clear()
+    }
     // controls.update() and tick() may already have queued the next frame via markActive().
     // Keep that handle: overwriting it here forks an uncancellable animation loop every frame.
     if ((this.tick && (this.tickContinuous !== false || tickActive === true)) || animating || now < this.activeUntil || this.controls.enabled && this.controls.enableDamping && this._controlsMoving) {
@@ -218,7 +466,7 @@ export class TwinEngine {
   fitObject(obj, padFactor = 1.28) { const box = obj?.isObject3D ? new THREE.Box3().setFromObject(obj) : obj?.box?.isBox3 ? obj.box : null; if (!box || box.isEmpty()) return; const sphere = box.getBoundingSphere(new THREE.Sphere()), dir = this.camera.position.clone().sub(this.controls.target); if (dir.lengthSq() < 1e-5) dir.set(1, 0.7, 1); dir.normalize(); const dist = Math.max(sphere.radius * padFactor / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)), 1); this.flyTo(sphere.center.clone().addScaledVector(dir, dist), sphere.center, 0.75) }
   setRoofCut(cut, root = this.root) { this.roofCut = !!cut; let changed = false; root.traverse(o => { const mats = Array.isArray(o.material) ? o.material : [o.material]; if (o.userData?.roof || o.userData?.enclosure || mats.some(m => m?.userData?.roof || m?.userData?.enclosure)) { const visible = !this.roofCut; if (o.visible !== visible) changed = true; o.visible = visible } }); if (changed) this.refreshShadow(); this.markActive() }
   setShellOpacity(alpha, root = this.root) { this.shellAlpha = THREE.MathUtils.clamp(alpha, 0, 1); root.traverse(o => { if (!isMesh(o) || !o.userData?.shell) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; m.userData._tw3ShellOriginal ||= { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite }; const original = m.userData._tw3ShellOriginal, wasTransparent = m.transparent, wasDepthWrite = m.depthWrite; if (this.shellAlpha < 0.99) { m.transparent = true; m.depthWrite = false; m.opacity = this.shellAlpha } else { m.opacity = original.opacity; m.transparent = original.transparent; m.depthWrite = original.depthWrite } if (wasTransparent !== m.transparent || wasDepthWrite !== m.depthWrite) m.needsUpdate = true } }); this.markActive() }
-  _setClip(axis, value, root = this.root) { this._clipValues[axis] = value; const plane = axis === 'y' ? this.clipPlaneY : this.clipPlaneX; plane.constant = value == null ? 9999 : value; const active = []; if (this._clipValues.x != null) active.push(this.clipPlaneX); if (this._clipValues.y != null) active.push(this.clipPlaneY); root.traverse(o => { if (!isMesh(o) || o.userData?.noClip) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; const changed = (m.clippingPlanes?.length || 0) !== active.length; m.clippingPlanes = active.length ? active.slice() : null; m.clipShadows = active.length > 0; if (changed) m.needsUpdate = true } }); this.markActive() }
+  _setClip(axis, value, root = this.root) { this._clipValues[axis] = value; const plane = axis === 'y' ? this.clipPlaneY : this.clipPlaneX; plane.constant = value == null ? 9999 : value; const active = []; if (this.options.clipping && this._clipValues.x != null) active.push(this.clipPlaneX); if (this.options.clipping && this._clipValues.y != null) active.push(this.clipPlaneY); root.traverse(o => { if (!isMesh(o) || o.userData?.noClip) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { if (!m) continue; const changed = (m.clippingPlanes?.length || 0) !== active.length; m.clippingPlanes = active.length ? active.slice() : null; m.clipShadows = active.length > 0; if (changed) m.needsUpdate = true } }); this.markActive() }
   setClipY(y) { this._setClip('y', y) }
   setClipX(x) { this._setClip('x', x) }
   startPatrol(waypoints, intervalMs = 4200) { this.stopPatrol(); if (!Array.isArray(waypoints) || !waypoints.length) return; let i = 0; this.patrolTimer = window.setInterval(() => { if (this._paused) return; const p = waypoints[i++ % waypoints.length]; if (p?.position && p?.target) this.flyTo(p.position, p.target, Math.min(1.4, intervalMs / 1000 * 0.65)); else if (p?.key) this.goView(p.key) }, intervalMs); this.markActive(intervalMs + 1000) }
@@ -236,7 +484,7 @@ export class TwinEngine {
     this.scene.traverse(o => { if (o.geometry) geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) materials.add(m) })
     for (const m of materials) { for (const value of Object.values(m)) if (value?.isTexture) textures.add(value); m.dispose() }
     geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose())
-    this._warmMaterials?.forEach(material => material.dispose()); this._warmMaterials?.clear(); this.scene.environment = null; this.environmentTarget?.dispose(); this.pmrem?.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); this.scene.clear()
+    this._warmMaterials?.forEach(material => material.dispose()); this._warmMaterials?.clear(); this._warmCopies?.clear(); this._lowGpuSharedMaterials?.clear(); this._preparedProgramKeys?.clear(); this.scene.environment = null; this.environmentTarget?.dispose(); this.pmrem?.dispose(); this.renderer.dispose(); this.renderer.domElement.remove(); this.scene.clear()
     }
     if (this._pendingCompiles?.size) void Promise.allSettled([...this._pendingCompiles]).then(release); else release()
   }

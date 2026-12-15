@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
 import { TwinCanvas } from '../../../components/twin3d/TwinCanvas.jsx'
 import { createFlowRibbon, createSprayJet, createWaterSurface } from '../../../components/twin3d/waterFx.js'
 import { build } from './hyd_sluice_gate.js'
@@ -26,34 +27,41 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
   const setup = useCallback(engine => {
     engineRef.current = engine
     const value = live.current
-    const model = build({ state: { openings: value.openings, outflow: value.totalFlow } }); engine.root.add(model)
-    const up = createWaterSurface({ width: 22, depth: 44, color: 0x287b9c, opacity: 0.55, segX: 32, segZ: 48 }); up.mesh.position.set(-18, 4.3, 0); engine.root.add(up.mesh)
-    const down = createWaterSurface({ width: 19, depth: 28, color: 0x36a8b8, opacity: 0.58, segX: 28, segZ: 32 }); down.mesh.position.set(17, 1.8, 0); engine.root.add(down.mesh)
-    const spray = createSprayJet({ count: 240, origin: [1, 6, 0], dir: [1, -0.38, 0], spread: 2.2, speed: 8, width: 20, color: 0xb3ecf5 }); engine.root.add(spray.points)
-    const fish = createFlowRibbon([[13, 1.1, -14], [15, 1.2, -8], [17, 1.3, -2], [15, 1.4, 5], [17, 1.7, 12]], { width: 1.25, color: 0x32c78e, arrowColor: 0x9bffcf, speed: 1.1 }); engine.root.add(fish.mesh)
-    const stopFraming = watchModelFrame(engine, [model], {
-      views, direction: [1, .8, 1.15],
-      insets: { top: 210, bottom: 126, left: 16, right: 16 },
-    })
-    refs.current = { model, up, down, spray, fish, stopFraming }
-    setLoadProgress(1)
-    engine.setTick((t, dt) => {
-      const current = refs.current; if (!current) return
+    const stage = new THREE.Group(); stage.name = 'sluice-gate-stage'; stage.visible = false; engine.root.add(stage)
+    const current = { stage, model: null, up: null, down: null, spray: null, fish: null, stopFraming: null, loader: null }
+    refs.current = current
+    engine.setViews(views)
+    const tasks = [
+      { name: '水闸枢纽与五孔闸门', build: () => { current.model = build({ state: { openings: value.openings, outflow: value.totalFlow } }); return current.model } },
+      { name: '上游水面', build: () => { current.up = createWaterSurface({ width: 22, depth: 44, color: 0x287b9c, opacity: 0.55, segX: engine.lowGpu ? 14 : 32, segZ: engine.lowGpu ? 22 : 48 }); current.up.mesh.position.set(-18, 4.3, 0); return current.up.mesh } },
+      { name: '下游水面', build: () => { current.down = createWaterSurface({ width: 19, depth: 28, color: 0x36a8b8, opacity: 0.58, segX: engine.lowGpu ? 12 : 28, segZ: engine.lowGpu ? 16 : 32 }); current.down.mesh.position.set(17, 1.8, 0); return current.down.mesh } },
+      { name: '泄流喷雾', build: () => { current.spray = createSprayJet({ count: engine.lowGpu ? 48 : 240, origin: [1, 6, 0], dir: [1, -0.38, 0], spread: 2.2, speed: 8, width: 20, color: 0xb3ecf5 }); return current.spray.points } },
+      { name: '生态鱼道流线', build: () => { current.fish = createFlowRibbon([[13, 1.1, -14], [15, 1.2, -8], [17, 1.3, -2], [15, 1.4, 5], [17, 1.7, 12]], { width: 1.25, color: 0x32c78e, arrowColor: 0x9bffcf, speed: 1.1 }); return current.fish.mesh } },
+    ]
+    current.loader = engine.mountProgressive(tasks, { root: stage, onePerFrame: true, onProgress: progress => setLoadProgress(progress.pct), onDone: () => {
+      stage.visible = true
+      current.stopFraming = watchModelFrame(engine, [current.model], { views, direction: [1, .8, 1.15], insets: { top: 210, bottom: 126, left: 16, right: 16 } })
+      setLoadProgress(1)
+      engine.setTick((t, dt) => {
+      const scene = refs.current; if (!scene?.model || !scene.up || !scene.down || !scene.spray || !scene.fish) return
       const value = live.current
-      current.model.userData.updateState({ openings: value.openings, outflow: value.totalFlow, status: value.totalFlow > 0.1 ? '泄流' : '待机' })
-      current.model.userData.animate(t, dt); current.up.update(t); current.down.update(t); current.fish.update(dt)
-      current.up.setLevel(4.3 + value.upstream - 12.4); current.down.setLevel(1.8 + value.downstream - 6.8)
-      current.spray.update(dt, clamp(value.totalFlow / 240, 0, 1) * clamp(value.head / 5, 0.25, 1))
+      scene.model.userData.updateState({ openings: value.openings, outflow: value.totalFlow, status: value.totalFlow > 0.1 ? '泄流' : '待机' })
+      scene.model.userData.animate(t, dt); scene.up.update(t); scene.down.update(t); scene.fish.update(dt)
+      scene.up.setLevel(4.3 + value.upstream - 12.4); scene.down.setLevel(1.8 + value.downstream - 6.8)
+      scene.spray.update(dt, clamp(value.totalFlow / 240, 0, 1) * clamp(value.head / 5, 0.25, 1))
       if (Math.floor(t * 4) !== Math.floor((t - dt) * 4)) setSnapshot(value)
-    })
+      })
+      engine.refreshShadow()
+    } })
   }, [views])
   useEffect(() => () => {
     const current = refs.current
     if (!current) return
-    current.stopFraming()
+    current.loader?.cancel?.(); current.stopFraming?.()
     engineRef.current?.setTick(null)
+    current.stage?.removeFromParent?.()
     for (const effect of [current.up, current.down, current.spray, current.fish]) {
-      effect.mesh?.removeFromParent(); effect.points?.removeFromParent(); effect.dispose?.()
+      effect?.mesh?.removeFromParent(); effect?.points?.removeFromParent(); effect?.dispose?.()
     }
     refs.current = null
   }, [])

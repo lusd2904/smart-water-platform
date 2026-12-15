@@ -16,6 +16,7 @@ function instances(group, name, geometry, mat, transforms) {
 
 export function build(opts = {}) {
   const root = new THREE.Group(); root.name = opts.id || meta.type
+  const simple = !!opts.lowGpu
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 5.4, 0)
   const mats = {
     concrete: material(0x667b89, { roughness: 0.95, metalness: 0 }), steel: material(0xa3bac8, { metalness: 0.8 }),
@@ -99,8 +100,9 @@ export function build(opts = {}) {
       const group = makeGroup('constructed-wetland')
       batch(group, p => { p.boxC(2.5, 0.22, 4.9, 5.6, 1.98, 0, mats.gravel); p.boxC(2.5, 0.15, 4.9, 5.6, 1.79, 0, mats.dark); p.cyl(0.13, 1.2, 7, 1.05, 0, mats.blue, 12, 0, 0, Math.PI / 2) })
       const stones = [], stems = [], heads = []
-      for (let i = 0; i < 96; i++) stones.push([4.5 + (i % 8) * 0.31, 2.13, -2.1 + Math.floor(i / 8) * 0.38, 1, 0.65, 1])
-      for (let i = 0; i < 36; i++) { const x = 4.55 + (i % 6) * 0.4, z = -2 + Math.floor(i / 6) * 0.78, h = 0.85 + (i % 5) * 0.1; stems.push([x, 2.15 + h / 2, z, 1, h, 1, (i % 3 - 1) * 0.09]); heads.push([x, 2.15 + h, z]) }
+      const stoneCount = simple ? 36 : 96, reedCount = simple ? 18 : 36
+      for (let i = 0; i < stoneCount; i++) stones.push([4.5 + (i % 8) * 0.31, 2.13, -2.1 + Math.floor(i / 8) * 0.38, 1, 0.65, 1])
+      for (let i = 0; i < reedCount; i++) { const x = 4.55 + (i % 6) * 0.4, z = -2 + Math.floor(i / 6) * 0.78, h = 0.85 + (i % 5) * 0.1; stems.push([x, 2.15 + h / 2, z, 1, h, 1, (i % 3 - 1) * 0.09]); heads.push([x, 2.15 + h, z]) }
       instances(group, 'wetland-gravel-pebbles', new THREE.IcosahedronGeometry(0.14, 0), mats.gravel, stones)
       instances(group, 'aquatic-reed-stems', new THREE.CylinderGeometry(0.018, 0.035, 1, 5), mats.green, stems)
       instances(group, 'reed-seed-heads', new THREE.CylinderGeometry(0.045, 0.035, 0.23, 6), mats.dark, heads)
@@ -131,7 +133,7 @@ export function build(opts = {}) {
     } },
     { name: '实例化气泡、站区流线与生态围护', build: () => {
       const group = makeGroup('water-effects-and-perimeter')
-      const positions = new Float32Array(90 * 3), geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+      const positions = new Float32Array((simple ? 36 : 90) * 3), geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
       bubbles = new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0xc5f4ff, transparent: true, opacity: 0.75, size: 0.09, depthWrite: false })); bubbles.name = 'aeration-bubbles'; group.add(bubbles)
       const fence = new THREE.Group(); fence.name = 'removable-perimeter-enclosure'; group.add(fence)
       batch(fence, p => { for (const z of [-4.65, 4.65]) { for (let x = -7.5; x < 7.6; x += 0.75) p.boxC(0.035, 0.95, 0.035, x, 0.7, z, mats.green); p.boxC(15.1, 0.04, 0.04, 0, 1.15, z, mats.green) } for (const x of [-7.5, 7.5]) p.boxC(0.04, 0.04, 9.3, x, 1.15, 0, mats.green) }, { enclosure: true, roof: true })
@@ -139,13 +141,16 @@ export function build(opts = {}) {
     } },
   ]
   root.userData.chambers = chambers; root.userData.equip = equip; root.userData.lamps = lamps
-  root.userData.setShellOpacity = value => { alpha = THREE.MathUtils.clamp(Number(value), 0.15, 1); mats.shell.opacity = alpha; mats.shell.transparent = alpha < 1; mats.shell.depthWrite = alpha >= 1 }
+  root.userData.setShellOpacity = value => {
+    alpha = THREE.MathUtils.clamp(Number(value), 0.15, 1)
+    root.traverse(node => { if (!node.userData.shell) return; for (const shell of Array.isArray(node.material) ? node.material : [node.material]) { if (!shell) continue; shell.opacity = alpha; shell.transparent = alpha < 1; shell.depthWrite = alpha >= 1 } })
+  }
   root.userData.setRoofCut = value => { roofCut = !!value; root.traverse(node => { if (node.userData.roof || node.userData.enclosure) node.visible = !roofCut }) }
   root.userData.setCutProgress = value => root.userData.setRoofCut(Number(value) > 0.5)
   root.userData.updateState = next => {
     Object.assign(state, next || {}); root.userData.running = state.status === 'running' && !state.powerAnom; root.userData.warning = !!state.powerAnom || ['fault', 'offline'].includes(state.status)
     const runoff = THREE.MathUtils.clamp(Number(state.stormRunoff) || 0, 0, 1), qualityBad = state.compliant === false
-    mats.clear.color.setHex(qualityBad ? 0xb76534 : runoff > 0.6 ? 0x927647 : 0x55c4d3)
+    if (chambers[4]?.water.material?.color) chambers[4].water.material.color.setHex(qualityBad ? 0xb76534 : runoff > 0.6 ? 0x927647 : 0x55c4d3)
     if (chambers[0]) chambers[0].water.position.y = 1.52 + runoff * 0.9
     if (bubbles) bubbles.visible = root.userData.running
     for (const [key, mesh] of Object.entries(lamps)) { const active = root.userData.warning ? key === 'red' : key === 'green' && root.userData.running; mesh.userData.active = active; mesh.material.color.setHex(active ? mesh.userData.lampColor : 0x253949); mesh.material.emissive.setHex(active ? mesh.userData.lampColor : 0); mesh.material.emissiveIntensity = active ? 1.5 : 0 }

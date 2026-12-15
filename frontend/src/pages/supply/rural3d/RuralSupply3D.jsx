@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
 import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { build } from './rural_station_model.js'
 import './rural3d.css'
 
@@ -46,33 +45,32 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
     try {
       model = modelRef.current = build({ id: station.id, station, state: stateRef.current, progressive: true })
       if (!model?.isObject3D || !Array.isArray(model.userData?.stages)) throw new Error('水站模型结构无效')
+      model.visible = false
       engine.root.add(model)
       const tasks = model.userData.stages.filter(stage => typeof stage?.build === 'function').map(stage => ({ name: stage.name, build: async () => {
-        await new Promise(resolve => (globalThis.requestAnimationFrame || (callback => setTimeout(callback, 0)))(resolve))
         if (!active || engine.disposed) return null
         await stage.build(); engine.markActive(); return null
       } }))
       tasks.push({ name: '工艺流光、气泡与预警雷达', build: async () => {
-        await new Promise(resolve => (globalThis.requestAnimationFrame || (callback => setTimeout(callback, 0)))(resolve)); if (!active || engine.disposed) return null
+        if (!active || engine.disposed) return null
         fxRef.current = []
         flow = WaterEffects.createFlowPipe([[-5.6, 1.1, 0], [-4.9, 1.1, 0], [-3.2, 2.9, 0], [-1.8, 2.9, 0], [1.4, 1.6, 0], [3.1, 1.6, 0]], { radius: 0.065, color: 0x1585ba, arrowColor: 0x92e6ff, speed: 0.75 }); fxRef.current.push(flow)
-        bubbles = WaterEffects.createBubbleField({ count: 42, area: [-4.5, -3.6, -0.6, 0.6], yMin: 0.6, yMax: 1.85, color: 0xb9f5ff, size: 0.09 }); fxRef.current.push(bubbles)
+        bubbles = WaterEffects.createBubbleField({ count: engine.lowGpu ? 18 : 42, area: [-4.5, -3.6, -0.6, 0.6], yMin: 0.6, yMax: 1.85, color: 0xb9f5ff, size: 0.09 }); fxRef.current.push(bubbles)
         radar = WaterEffects.createBeaconRing({ radius: 0.85, height: 5.6, color: 0xff9255 }); fxRef.current.push(radar); radar.group.position.set(5.15, 0.04, -2.65); radar.group.visible = false
         model.add(flow.mesh, bubbles.points, radar.group); return null
       } })
-      loader = loaderRef.current = createProgressiveLoader(model, tasks, { batchMs: 1, onProgress: info => {
+      loader = loaderRef.current = engine.mountProgressive(tasks, { root: model, batchMs: 1, onePerFrame: true, onProgress: info => {
         if (!active) return
         const value = typeof info === 'number' ? info : (info?.pct ?? 0)
         const progress = Number.isFinite(Number(value)) ? Number(value) : 0
         setLoadProgress(current => Math.max(current, Math.max(0, Math.min(1, progress > 1 ? progress / 100 : progress))))
-      }, onError: cause => { if (active) { setError(cause?.message || '水站装配失败'); finishLoading() } }, onDone: () => { if (active) { finishLoading(); try { engine.refreshShadow() } catch (_) {} } } })
+      }, onError: cause => { if (active) { setError(cause?.message || '水站装配失败'); finishLoading() } }, onDone: () => { if (active) { model.visible = true; finishLoading(); try { engine.refreshShadow() } catch (_) {} } } })
       engine.setViews(VIEWS); engine.goView('all', true); model.userData.setShellAlpha(shellAlpha); model.userData.setRoofCut(hideRoof)
       engine.setTick((t, dt) => {
         const live = stateRef.current, fault = !!live.powerAnom || ['fault', 'offline', 'stopped', '停机'].includes(live.status)
         model.userData.setState?.(live); model.userData.animate?.(t, dt)
         if (!fault) flow?.update(dt); bubbles?.update(dt, !fault); if (bubbles) bubbles.points.visible = !fault; radar?.update(t, fault); if (radar) radar.group.visible = fault
       })
-      loader.start()
     } catch (cause) {
       setError(cause?.message || '水站场景初始化失败'); finishLoading()
       loader?.cancel?.()
@@ -83,7 +81,7 @@ export default function RuralSupply3D({ station = {}, series = [], onClose }) {
     return () => {
       active = false; loader?.cancel?.(); loader?.dispose?.(); engine.setTick(null)
       fxRef.current.forEach(effect => { (effect.mesh || effect.points || effect.group)?.removeFromParent(); effect.dispose?.() }); fxRef.current = []
-      model?.userData?.dispose?.(); if (modelRef.current === model) modelRef.current = null
+      model?.userData?.dispose?.(); model?.removeFromParent?.(); if (modelRef.current === model) modelRef.current = null
     }
   }, [engine, station.id, station.kind])
   useEffect(() => { modelRef.current?.userData.setState?.(state) }, [state])

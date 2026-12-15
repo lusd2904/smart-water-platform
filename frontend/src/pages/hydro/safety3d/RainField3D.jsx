@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d';
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader';
 import { useStormSim } from '../../../components/twin3d/stormSim';
 import StormSimBar from '../../../components/twin3d/StormSimBar';
 import { createSceneLabels, watchModelFrame } from '../twin3d/sceneLayout.js';
@@ -170,31 +169,27 @@ function dispose(object) {
   });
 }
 function progressiveAdd(engine, objects, alive, onProgress, onError) {
-  const loader = createProgressiveLoader(engine.root, objects.map((object, i) => ({
+  const stage = new THREE.Group(); stage.name = 'rain-field-stage'; stage.visible = false; engine.root.add(stage)
+  const loader = engine.mountProgressive(objects.map((object, i) => ({
     name: '分批装配 ' + (i + 1),
     priority: i,
-    build: async () => {
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      return alive() ? object : null;
-    }
+    build: () => alive() ? object : null
   })), {
-    batchMs: 4,
+    root: stage, onePerFrame: true,
     onProgress: progress => onProgress(progress.pct),
     onError: cause => { if (alive()) onError(cause?.message || '雨量场装配失败'); },
     onDone: () => {
       if (alive()) {
+        stage.visible = true;
         engine.setShellOpacity(engine.shellAlpha);
-        engine.refreshShadow();
         onProgress(1);
       }
     }
   });
-  loader.start();
   return () => {
     loader.cancel();
-    objects.forEach(object => {
-      if (!object.parent) dispose(object);
-    });
+    stage.removeFromParent();
+    objects.forEach(object => dispose(object));
   };
 }
 export default function RainField3D({
@@ -393,7 +388,7 @@ export default function RainField3D({
     } catch {
       atmosphere = null;
     }
-    if (atmosphere?.group) engine.root.add(atmosphere.group);else if (atmosphere?.points) engine.root.add(atmosphere.points);
+    atmosphere?.group?.removeFromParent();
     const useAtmosphere = Boolean(atmosphere?.update),
       rain = useAtmosphere ? atmosphere : WaterEffects.createRainField({
         count: stormActive ? 1200 : 420,
@@ -401,7 +396,6 @@ export default function RainField3D({
         height: 32,
         color: 0xa5d8f3
       });
-    if (!useAtmosphere) engine.root.add(rain.points);
     const sceneLabels = createSceneLabels(engine, labels, () => [selectedRef.current, hoveredRef.current]);
     const stopFraming = watchModelFrame(engine, [terrain, hydro, field], {
       views: sceneViews, direction: [1, 1.1, 1.15],
@@ -414,7 +408,7 @@ export default function RainField3D({
     if (atmosphere?.group) atmosphere.group.traverse(n => {
       n.userData.noPick = true;
     });
-    const layerObjects = [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep],
+    const layerObjects = [terrain, hydro, field, contourGroup, stationsRoot, clouds, sweep, atmosphere?.group || rain.points],
       cancel = progressiveAdd(engine, layerObjects, () => alive && engineRef.current === engine && !engine.disposed, progress => {
         if (alive) setLoadProgress(progress);
       }, setLoadError);

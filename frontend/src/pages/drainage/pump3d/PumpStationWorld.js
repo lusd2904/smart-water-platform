@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import { WaterEffects } from '../../../components/twin3d'
-import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader'
 import { P, C } from '../../wwtp/twin3d/core/palette.js'
 
 const MODEL_LOADERS = import.meta.glob('./models/*.js')
@@ -48,12 +47,12 @@ export class PumpStationWorld {
     this.engine = engine
     this.host = hostEl; this.station = station; this.scada = scada; this.devices = devices; this.levelPts = levelPts; this.gasPts = gasPts; this.emit = onEvent; this.onError = onError
     this.kind = ['sewage', 'rain', 'storage', 'integrated'].includes(station.kind) ? station.kind : 'sewage'
-    this.items = []; this.waterSurfaces = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress = onProgress; this.hydraulics = null; this.weather = null; this.weatherIntensity = 0; this.localRainRise = 0; this.lastLevelEmitAt = -Infinity; this.animationState = {}; this.runningCount = 0; this.faultCount = 0
+    this.items = []; this.waterSurfaces = []; this.labelsOn = true; this.selected = null; this.time = 0; this.disposed = false; this.levelOverride = null; this.rainOn = false; this.flushOn = false; this.shellAlpha = 1; this.clip = null; this.cut = false; this.onProgress = onProgress; this.hydraulics = null; this.weather = null; this.weatherIntensity = 0; this.localRainRise = 0; this.lastLevelEmitAt = -Infinity; this.animationState = {}; this.runningCount = 0; this.faultCount = 0; this.fallbackModels = []
     this.measuredLevel = station.level
     this.init(); this.build()
   }
   init() {
-    this.root = this.engine.root; this.root.name = this.root.name || 'pump-station-root'
+    this.root = new THREE.Group(); this.root.name = 'pump-station-root'; this.root.visible = false; this.engine.root.add(this.root)
     this.engine.setClipY?.(null)
     this.camera = this.engine.camera || this.engine.views?.camera
     this.renderer = this.engine.renderer
@@ -63,54 +62,51 @@ export class PumpStationWorld {
     this.engine.setTick?.((time, dt) => this.tick(time, dt), { continuous: false })
   }
   build() {
-    const groundMat = new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; this.root.add(ground)
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); this.root.add(road)
+    const base = new THREE.Group(); base.name = 'pump-station-base'
+    const groundMat = new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(74, 62), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 7), new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })); road.rotation.x = -Math.PI / 2; road.position.set(0, -.04, 22); base.add(road)
     const types = this.kind === 'storage' ? ['ps_wetwell', 'ps_storage_tank'] : this.kind === 'integrated' ? ['ps_prefab'] : ['ps_wetwell', 'ps_pumps_crane']
     const positions = this.kind === 'storage' ? [[-17, 0, -2], [9, 0, -1]] : this.kind === 'integrated' ? [[-1, 0, -2]] : [[-17, 0, -2], [7, 0, -2]]
-    types.forEach((type, i) => { const o = buildFallback(type, { name: type }); o.position.set(...positions[i]); this.root.add(o); this.items.push({ type, obj: o, position: positions[i] }) })
-    this.addInfrastructure()
-    this.addLabels()
-    this.bindDeviceState()
-    this.cacheWaterSurfaces()
-    this.setViews(VIEWS)
-    this.updateLevel(this.station.level)
-    this.refreshShadow()
-    const tasks = this.items.map(item => ({
+    types.forEach((type, i) => this.items.push({ type, obj: null, position: positions[i] }))
+    const previousRoot = this.root; this.root = base; this.addInfrastructure(); this.root = previousRoot
+    this.addLabels(); this.setViews(VIEWS); this.updateLevel(this.station.level)
+    const tasks = [{ name: '泵站基础与管线', build: () => base }, ...this.items.map(item => ({
       name: item.type,
       build: async () => {
-        const loader = MODEL_LOADERS[`./models/${item.type}.js`]
-        if (!loader) throw new Error(`缺少泵站模型：${item.type}`)
-        const mod = await loader()
+        const loader = MODEL_LOADERS['./models/' + item.type + '.js']
+        let obj
+        try {
+          if (!loader) throw new Error('model loader unavailable')
+          const mod = await loader()
+          if (typeof mod.build !== 'function') throw new Error('model build unavailable')
+          obj = mod.build({ station: this.station, type: item.type })
+        } catch (cause) { this._recordFallbackModel(item.type, cause); obj = buildFallback(item.type, { name: item.type }) }
         if (this.disposed) return null
-        if (typeof mod.build !== 'function') throw new Error(`泵站模型缺少 build：${item.type}`)
-        const obj = mod.build({ station: this.station, type: item.type })
-        if (!obj?.isObject3D) throw new Error(`泵站模型无效：${item.type}`)
-        obj.position.set(...item.position)
-        const fallback = item.obj
-        this.root.remove(fallback)
-        this.disposeObject(fallback)
-        item.obj = obj
-        this.root.add(obj)
-        this.cacheWaterSurfaces()
-        this.engine.markActive?.()
-        return obj
+        if (!obj?.isObject3D) { this._recordFallbackModel(item.type, new Error('model build returned no Object3D')); obj = buildFallback(item.type, { name: item.type }) }
+        obj.position.set(...item.position); item.obj = obj
+        this.engine.markActive?.(); return obj
       },
-    }))
-    this.progressive = createProgressiveLoader(this.root, tasks, {
-      batchMs: 10,
+    }))]
+    this.progressive = this.engine.mountProgressive(tasks, { root: this.root, onePerFrame: true,
       onProgress: info => { if (!this.disposed) this.onProgress(info.pct) },
+      beforePrepare: (_, additions) => this._applyPumpMountedState(additions),
       onError: error => { if (!this.disposed) this.onError?.(error) },
       onDone: () => {
         if (this.disposed) return
-        this.bindDeviceState()
-        this.setRoofCut(this.cut)
-        this.setShellOpacity(this.shellAlpha)
-        this.setClipY(this.clip)
-        this.tick(this.time, 0)
-        this.refreshShadow()
-        this.onProgress(1)
+        this.root.visible = true; this.cacheWaterSurfaces(); this.bindDeviceState()
+        this.updateLevel(this.levelOverride ?? this.measuredLevel ?? this.station.level); this.tick(this.time, 0)
+        this.refreshShadow(); this.onProgress(1)
       },
-    }).start()
+    })
+  }
+  _recordFallbackModel(type, cause) {
+    if (!this.fallbackModels.includes(type)) this.fallbackModels.push(type)
+    if (this.engine._debugTimings) {
+      this.engine._debugTimings.fallbackModels ||= []
+      if (!this.engine._debugTimings.fallbackModels.includes(type)) this.engine._debugTimings.fallbackModels.push(type)
+    }
+    this.engine._recordTiming?.('fallback-model', { model: type, reason: cause?.message || String(cause || 'unknown') })
+    console.warn('[PumpStationWorld] model fallback:', type, cause?.message || cause || 'unknown')
   }
   setHydraulics(hydraulics) { this.hydraulics = hydraulics || null; this.rainOn = Number(hydraulics?.rainIntensity) > 0; this.flushOn = Number(hydraulics?.rainIntensity) > .55; this.engine.markActive?.(400) }
   setWeather(intensity) {
@@ -143,9 +139,21 @@ export class PumpStationWorld {
     this.viewBoxes = viewBoxes; this.engine.setViews?.(CAMERAS); this.goView('all')
   }
   goView(key) { const [target, distance] = this.viewBoxes?.[key] || [new THREE.Vector3(0, 0, 0), 75]; const preset = CAMERAS[key]; if (this.camera && preset) { this.camera.position.fromArray(preset.position); this.camera.lookAt(...preset.target) } else if (this.camera) { this.camera.position.copy(target).add(new THREE.Vector3(.72, .66, 1).normalize().multiplyScalar(distance)); this.camera.lookAt(target) } this.engine.goView?.(key, true); this.activeView = key }
-  setRoofCut(on) { this.cut = !!on; this.engine.setRoofCut?.(this.cut); this.root.traverse(o => { if (o.userData.roof || /roof/i.test(o.name)) o.visible = !this.cut }) }
-  setShellOpacity(value) { this.shellAlpha = clamp(value, .12, 1); this.engine.setShellOpacity?.(this.shellAlpha); this.root.traverse(o => { if (o.isMesh && (o.userData.shell || /wetwell|prefab|shell|wall/i.test(o.name))) { o.material.transparent = this.shellAlpha < .98; o.material.opacity = this.shellAlpha; o.material.depthWrite = this.shellAlpha >= .98 } }) }
-  setClipY(value) { this.clip = value == null || Number(value) <= -5 ? null : clamp(value, -5, 8); this.engine.setClipY?.(this.clip) }
+  _applyPumpMountedState(roots) {
+    for (const root of roots) root.traverse(object => {
+      if (object.userData.roof || /roof/i.test(object.name)) object.visible = !this.cut
+      if (!object.isMesh || !(object.userData.shell || /wetwell|prefab|shell|wall/i.test(object.name))) return
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (!material) continue
+        const transparent = this.shellAlpha < .98
+        if (material.transparent !== transparent) material.needsUpdate = true
+        material.transparent = transparent; material.opacity = this.shellAlpha; material.depthWrite = !transparent
+      }
+    })
+  }
+  setRoofCut(on) { this.cut = !!on; this.engine.setRoofCut?.(this.cut, this.root); this._applyPumpMountedState([this.root]) }
+  setShellOpacity(value) { this.shellAlpha = clamp(value, .12, 1); this.engine.setShellOpacity?.(this.shellAlpha, this.root); this._applyPumpMountedState([this.root]) }
+  setClipY(value) { this.clip = value == null || Number(value) <= -5 ? null : clamp(value, -5, 8); this.engine.setClipY?.(this.clip, this.root) }
   setLabels(value) { this.engine.setLabels?.(this.labels || []); this.setLabelsVisible(value) }
   setLabelsVisible(value) { this.labelsOn = !!value; this.engine.setLabelsVisible?.(this.labelsOn) }
   setTick(t) { this.time = t }
@@ -232,7 +240,7 @@ export class PumpStationWorld {
     const dynamic = rain > .02 || flushing || state.runningCount > 0 || this.faultCount > 0 || this.gasAlarm || state.overflowRisk
     state.animating = !!dynamic
     // Model closures cache their moving parts; none of these updates scans the scene.
-    for (const { obj } of this.items) obj.userData.animate?.(time, dt, state)
+    for (const { obj } of this.items) obj?.userData?.animate?.(time, dt, state)
     if (dynamic) for (const effect of this.flow) effect.update?.(dt * state.flowSpeedMult)
     return !!dynamic
   }

@@ -96,18 +96,38 @@ function textTexture(text) {
   x.fillStyle = '#e9f7ff'; x.font = 'bold 66px "PingFang SC","Microsoft YaHei",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text || '自来水厂', c.width / 2, c.height / 2)
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
 }
-function buildSite(root, plant) {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(P.grass)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; root.add(ground)
-  for (const [w, d, x, z] of [[292, 7, 0, -50], [292, 7, 0, 42], [7, 98, -149, -4], [7, 98, 149, -4]]) { const r = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(P.asphalt)); r.rotation.x = -Math.PI / 2; r.position.set(x, -.15, z); root.add(r) }
+function createSiteGround() {
+  const group = new THREE.Group(); group.name = 'water-plant-site-ground'
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(P.grass)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; group.add(ground)
+  return group
+}
+function createSiteRoads() {
+  const group = new THREE.Group(); group.name = 'water-plant-site-roads'
+  for (const [w, d, x, z] of [[292, 7, 0, -50], [292, 7, 0, 42], [7, 98, -149, -4], [7, 98, 149, -4]]) { const road = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(P.asphalt)); road.rotation.x = -Math.PI / 2; road.position.set(x, -.15, z); group.add(road) }
+  return group
+}
+function createSiteFence() {
+  const group = new THREE.Group(); group.name = 'water-plant-site-fence'
+  const postInstances = [], railInstances = []
   for (const z of [-56, 54]) for (let x = -148; x <= 148; x += 8) {
     if (z === -56 && Math.abs(x) <= 12) continue
-    const p = new THREE.Mesh(new THREE.BoxGeometry(.35, 2.5, .35), mat(P.steelBlue)); p.position.set(x, 1.25, z); root.add(p)
-    if (x < 145) { const segment = new THREE.Mesh(new THREE.BoxGeometry(z === -56 && x === -20 ? 8 : 7.65, .35, .35), mat(P.ivory)); segment.position.set(x + 4, 1.35, z); root.add(segment) }
+    postInstances.push([x, 1.25, z])
+    if (x < 145) railInstances.push([x + 4, 1.35, z, z === -56 && x === -20 ? 8 : 7.65])
   }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(22, .7, 1), mat(P.navy)); beam.position.set(0, 5.2, -56); root.add(beam)
-  const tex = textTexture(plant?.name || '自来水厂'); const sign = new THREE.Mesh(new THREE.PlaneGeometry(20, 4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide })); sign.position.set(0, 5.2, -55.45); root.add(sign)
-  for (const x of [-9.5, 9.5]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(.65, 4.6, .8), mat(P.steelBlue)); leg.position.set(x, 2.3, -56); root.add(leg) }
-  return () => tex.dispose()
+  const dummy = new THREE.Object3D(), posts = new THREE.InstancedMesh(new THREE.BoxGeometry(.35, 2.5, .35), mat(P.steelBlue), postInstances.length)
+  postInstances.forEach(([x, y, z], i) => { dummy.position.set(x, y, z); dummy.updateMatrix(); posts.setMatrixAt(i, dummy.matrix) }); posts.instanceMatrix.needsUpdate = true; group.add(posts)
+  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(1, .35, .35), mat(P.ivory), railInstances.length)
+  railInstances.forEach(([x, y, z, length], i) => { dummy.position.set(x, y, z); dummy.scale.set(length, 1, 1); dummy.updateMatrix(); rails.setMatrixAt(i, dummy.matrix) }); rails.instanceMatrix.needsUpdate = true; group.add(rails)
+  return group
+}
+function createSiteEntrance(plant) {
+  const group = new THREE.Group(); group.name = 'water-plant-site-entrance'
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(22, .7, 1), mat(P.navy)); beam.position.set(0, 5.2, -56); group.add(beam)
+  const tex = textTexture(plant?.name || '自来水厂'), sign = new THREE.Mesh(new THREE.PlaneGeometry(20, 4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }))
+  sign.position.set(0, 5.2, -55.45); group.add(sign)
+  for (const x of [-9.5, 9.5]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(.65, 4.6, .8), mat(P.steelBlue)); leg.position.set(x, 2.3, -56); group.add(leg) }
+  group.userData.disposeTexture = () => tex.dispose()
+  return group
 }
 function addPipe(root, points, color, radius = .25) { try { const fx = WaterEffects.createFlowPipe(points, { radius, color, arrowColor: P.lineWaterArrow, speed: .8 }); if (fx?.mesh) root.add(fx.mesh); return fx } catch (_) { return { update() {}, dispose() {} } } }
 
@@ -117,7 +137,7 @@ export default class WaterPlantWorld {
     this.onProgress = onProgress; this.activeView = activeView
     this.ownsEngine = !host?.root
     this.engine = host?.root ? host : new TwinEngine(host, { fov: 40, near: .1, far: 900, background: P.bg, clipping: true, shadowRadius: 180, onSelect: x => this.select(x), onHover })
-    this.root = this.engine.root; this.cleanSite = buildSite(this.root, plant)
+    this.root = new THREE.Group(); this.root.name = 'water-plant-world'; this.root.visible = false; this.engine.root.add(this.root); this.cleanSite = null
     this.views = views || { ...VIEWS }
     this.engine.setViews(this.views)
     this.engine.setLabelsVisible(true); this.build(); this.applyData(this.data)
@@ -129,34 +149,47 @@ export default class WaterPlantWorld {
     this.resizeObserver.observe(this.engine.host)
   }
   build() {
-    // The complete plant is visible immediately, while individual chunks load.
-    for (const d of FACILITIES) this.mountUnit(d, buildFallback(d.type, d.name))
+    for (const d of FACILITIES) this.mountUnit(d, this.engine.lowGpu ? new THREE.Group() : buildFallback(d.type, d.name))
     this.applyData(this.data)
     this.fitOverview()
-    this.loader = this.engine.mountProgressive(FACILITIES.map(d => ({ name: d.name, build: async () => {
+    const tasks = [
+      { name: '场地地面', build: () => createSiteGround() },
+      { name: '场区道路', build: () => createSiteRoads() },
+      { name: '场区围栏', build: () => createSiteFence() },
+      { name: '入口标牌', build: () => { const entrance = createSiteEntrance(this.plant); this.cleanSite = () => entrance.userData.disposeTexture?.(); return entrance } },
+      ...FACILITIES.map(d => ({ name: d.name, build: async () => {
       const g = await loadModel(d.type, d.name)
       if (this.disposed) { release(g); return }
       const previous = this.units.get(d.type)?.group
       previous?.removeFromParent(); release(previous)
       this.mountUnit(d, g)
       this.applyData(this.data)
-    } })), {
-      onProgress: progress => { if (!this.disposed) this.onProgress?.(progress.pct) },
-      onDone: () => this.finishBuild(),
+      return g
+      } })), { name: '工艺流线', build: () => this.buildProcessPipes() }]
+    this.loader = this.engine.mountProgressive(tasks, { root: this.root, onePerFrame: true,
+      onProgress: progress => {
+        if (this.disposed) return
+        this.onProgress?.(progress.pct)
+      },
+      onDone: () => { if (!this.disposed) { this.root.visible = true; this.finishBuild() } },
     })
   }
   finishBuild() {
     if (this.disposed) return
-    this.effects.push(addPipe(this.root, [[-158, 1.2, -20], [-135, 1.2, -20], [-114, 1.2, -20]], P.lineWater, .46))
+    this.fitOverview()
+    this.updateLabels(); this.applyData(this.data); this.engine.setRoofCut?.(this.engine.roofCut); this.engine.setShellOpacity?.(this.engine.shellAlpha); this.engine.refreshShadow?.(); this.engine.setTick?.((t, dt) => { this.effects.forEach(e => { try { e?.update?.(dt) } catch (_) {} }); this.units.forEach(u => { try { u.group.userData.animate?.(t, dt, u.state) } catch (_) {} }) }); this.onReady?.(this.engine)
+  }
+  buildProcessPipes() {
+    const root = new THREE.Group(); root.name = 'water-plant-process-lines'
+    this.effects.push(addPipe(root, [[-158, 1.2, -20], [-135, 1.2, -20], [-114, 1.2, -20]], P.lineWater, .46))
     for (let i = 0; i < FACILITIES.length - 1; i++) {
       const a = FACILITIES[i].pos, b = FACILITIES[i + 1].pos, midX = (a[0] + b[0]) / 2
       const points = a[2] === b[2] ? [[a[0] + 6, 3, a[2]], [b[0] - 6, 3, b[2]]] : [[a[0] + 6, 3, a[2]], [midX, 3, a[2]], [midX, 3, b[2]], [b[0] - 6, 3, b[2]]]
-      this.effects.push(addPipe(this.root, points, i < 2 ? P.lineWater : P.lineOdor, .28))
+      this.effects.push(addPipe(root, points, i < 2 ? P.lineWater : P.lineOdor, .28))
     }
-    this.effects.push(addPipe(this.root, [[-72, 6, -28], [-72, 6, -39], [36, 6, -39], [36, 6, 9]], P.lineChem, .15))
-    this.effects.push(addPipe(this.root, [[-8, 2, 18], [-12, 2, 18], [-12, 2, 34], [12, 2, 34], [12, 2, 18], [8, 2, 18]], P.lineAir, .17))
-    this.fitOverview()
-    this.updateLabels(); this.applyData(this.data); this.engine.setRoofCut?.(this.engine.roofCut); this.engine.setShellOpacity?.(this.engine.shellAlpha); this.engine.refreshShadow?.(); this.engine.setTick?.((t, dt) => { this.effects.forEach(e => { try { e?.update?.(dt) } catch (_) {} }); this.units.forEach(u => { try { u.group.userData.animate?.(t, dt, u.state) } catch (_) {} }) }); this.onReady?.(this.engine)
+    this.effects.push(addPipe(root, [[-72, 6, -28], [-72, 6, -39], [36, 6, -39], [36, 6, 9]], P.lineChem, .15))
+    this.effects.push(addPipe(root, [[-8, 2, 18], [-12, 2, 18], [-12, 2, 34], [12, 2, 34], [12, 2, 18], [8, 2, 18]], P.lineAir, .17))
+    return root
   }
   fitOverview() {
     const { camera, host } = this.engine
@@ -249,6 +282,7 @@ export default class WaterPlantWorld {
     for (const u of this.units.values()) { u.group?.removeFromParent(); release(u.group) }
     this.effects.forEach(e => e?.dispose?.())
     this.cleanSite?.()
+    this.root?.removeFromParent()
     this.units.clear()
     if (this.ownsEngine) this.engine.dispose()
   }

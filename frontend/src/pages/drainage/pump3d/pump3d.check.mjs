@@ -52,7 +52,7 @@ export async function checkPump3d() {
   }
   const engineInstance = new TwinEngine()
   Object.assign(engineInstance, {
-    disposed: false, t: 0, activeUntil: 0, animations: [], _frame: null,
+    disposed: false, t: 0, activeUntil: 0, animations: [], _frame: null, _progressiveLoaders: new Set(),
     host: { querySelectorAll: () => [], querySelector: () => canvas },
     root: new THREE.Group(), scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
     renderer: { domElement: canvas, shadowMap: {}, render: () => { renders++ } },
@@ -66,7 +66,8 @@ export async function checkPump3d() {
     onEvent: (type, value) => { if (type === 'level') levelEvents.push({ time: now, value: value.level }) },
   })
   assert.equal(listeners.size, 1, 'one world click listener')
-  assert.ok(station.waterSurfaces.length > 0, 'water surfaces cached at construction')
+  assert.equal(station.root.visible, false, 'pump scene stays hidden until progressive preparation completes')
+  assert.ok(station.progressive, 'pump scene uses the shared progressive loader')
   assert.equal(engineInstance.tickContinuous, false)
   station.setSimulation({ rainOn: true })
   const originalTraverse = engineInstance.root.traverse

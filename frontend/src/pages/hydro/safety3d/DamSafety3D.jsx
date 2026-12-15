@@ -127,9 +127,9 @@ function damParts(gate, pressureObjects) {
   } })
   return tasks
 }
-function progressiveAdd(engine, tasks, alive, onProgress, onError, onDone) {
+function progressiveAdd(engine, tasks, alive, onProgress, onError, onDone, root = engine.root) {
   return engine.mountProgressive(tasks, {
-    onePerFrame: true,
+    root, onePerFrame: true,
     onProgress: progress => { onProgress(progress.pct); engine.markActive(500) },
     onError: cause => { if (alive()) onError?.(cause.message || '三维装配失败') },
     onDone,
@@ -175,14 +175,15 @@ export default function DamSafety3D({
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
     let alive = true, useAtmosphere = false, water = null, atmosphere = null, rain = null, rainObject = null, labels = null, stopFraming = () => {};
-    const objects = [], pressureObjects = [], sensors = new THREE.Group(), beacons = [];
+    const objects = [], pressureObjects = [], stage = new THREE.Group(), sensors = new THREE.Group(); stage.name = 'dam-safety-stage'; stage.visible = false; sensors.visible = false; engine.root.add(stage); stage.add(sensors)
     const indexed = points.map((pt, i) => ({ pt, i }));
     const baseline = { background: engine.scene.background?.clone(), lights: [] };
     engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) });
-    sensors.name = 'dam-sensors'; engine.root.add(sensors);
+    sensors.name = 'dam-sensors';
     setLoadProgress(0); setLoadError(''); setBodyReady(false);
     const modelParts = damParts(gate, pressureObjects);
-    const poleGeo = new THREE.CylinderGeometry(.055, .1, .62, 10), headGeo = new THREE.SphereGeometry(.17, 14, 10);
+    const poleGeo = new THREE.CylinderGeometry(.055, .1, .62, 10), headGeo = new THREE.SphereGeometry(.17, 14, 10), arrowRodGeo = new THREE.CylinderGeometry(.035, .035, 1, 8), arrowHeadGeo = new THREE.ConeGeometry(.13, .3, 8), arrowMats = new Map(), beaconGeo = new THREE.TorusGeometry(.6, .04, 6, 18), beaconMat = new THREE.MeshBasicMaterial({ color: 0xff514d, transparent: true, opacity: .72, depthWrite: false });
+    const arrowMaterial = color => { const key = Number(color) >>> 0; let material = arrowMats.get(key); if (!material) { material = new THREE.MeshLambertMaterial({ color: key }); arrowMats.set(key, material) } return material };
 
     const tasks = modelParts.map(part => ({ ...part, build: () => { const group = part.build(); objects.push(group); return group } }));
     tasks.push({ name: '库区水面', build: () => {
@@ -194,10 +195,11 @@ export default function DamSafety3D({
       useAtmosphere = Boolean(atmosphere?.update);
       rain = useAtmosphere ? atmosphere : WaterEffects.createRainField({ count: engine.lowGpu ? 180 : 480, area: [24, 18], height: 15, color: 0x88d9ff });
       rainObject = atmosphere?.group || atmosphere?.points || rain.points;
-      if (rainObject) { rainObject.traverse(o => { o.userData.noPick = true }); engine.root.add(rainObject) }
+      if (rainObject) { rainObject.traverse(o => { o.userData.noPick = true }); stage.add(rainObject) }
       return null;
     } });
-    for (const { pt, i } of indexed) tasks.push({ name: '监测点 ' + (i + 1) + '/' + indexed.length, build: () => {
+    tasks.push({ name: '监测点阵列', build: () => {
+      for (const { pt, i } of indexed) {
       const t = indexed.length > 1 ? i / (indexed.length - 1) : .5, k = String(pt.kind || '');
       let x = -5.8 + 11.6 * t, y = 1.5 + i % 3 * .48, z = i % 2 ? 3.4 : -3.4;
       if (k.includes('渗压') || k.includes('扬压力')) [x, y, z] = [-4.8 + 9.6 * t, -.1 + i % 2 * .28, i % 2 ? 1.85 : -1.85];
@@ -213,12 +215,17 @@ export default function DamSafety3D({
       head.position.y = .7; head.userData.__pickMeta = pt; group.add(head);
       const rawVector = pt.vector || pt.displacementVector || [pt.dx, pt.dy, pt.dz];
       const vector = Array.isArray(rawVector) && rawVector.length === 3 && rawVector.every(v => Number.isFinite(Number(v))) && rawVector.some(v => Number(v) !== 0) ? new THREE.Vector3(...rawVector.map(Number)).normalize() : new THREE.Vector3(.5, .75, .25).normalize();
-      const dir = new THREE.ArrowHelper(vector, new THREE.Vector3(0, .68, 0), Math.min(1.8, Math.max(.6, Math.abs(Number(pt.value) || 0) * .05)), c, .3, .2);
-      dir.userData.__pickMeta = pt; group.add(dir);
-      const beacon = WaterEffects.createBeaconRing({ radius: .6, height: 2.5, color: 0xff514d });
-      beacon.group.position.y = -.4; beacon.group.userData.beacon = beacon; beacon.group.visible = warning;
-      beacon.group.traverse(o => { o.userData.noPick = true }); beacons.push(beacon); group.add(beacon.group); sensors.add(group);
-      return group;
+      const arrowLength = Math.min(1.8, Math.max(.6, Math.abs(Number(pt.value) || 0) * .05));
+      if (!engine.lowGpu) { const dir = new THREE.ArrowHelper(vector, new THREE.Vector3(0, .68, 0), arrowLength, c, .3, .2); dir.userData.__pickMeta = pt; group.add(dir) }
+      else {
+        const arrow = new THREE.Group(); arrow.position.y = .68; arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vector); arrow.userData.__pickMeta = pt;
+        const arrowMat = arrowMaterial(c), shaft = new THREE.Mesh(arrowRodGeo, arrowMat), tip = new THREE.Mesh(arrowHeadGeo, arrowMat);
+        shaft.scale.y = arrowLength; shaft.position.y = arrowLength / 2; tip.position.y = arrowLength; arrow.add(shaft, tip); group.add(arrow);
+      }
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat); beacon.position.y = -.4; beacon.visible = warning; beacon.userData.sensorBeacon = true; beacon.userData.noPick = true; group.add(beacon)
+      sensors.add(group)
+      }
+      return sensors
     } });
     tasks.push({ name: '关键测点标牌与构图', build: () => {
       labels = createSceneLabels(engine, indexed.map(({ pt, i }) => ({
@@ -232,6 +239,8 @@ export default function DamSafety3D({
     let progressDrawn = 0
     const loader = progressiveAdd(engine, tasks, () => alive && engineRef.current === engine && !engine.disposed, pct => { if (pct > 0) setBodyReady(true); if (pct >= 1 || pct - progressDrawn >= .06) { progressDrawn = pct; setLoadProgress(pct) } }, setLoadError, () => {
       if (!alive) return;
+      stage.visible = true;
+      sensors.visible = true;
       let level = .95, shellAlpha = opacity; const faultTint = new THREE.Color(0xff493d), sensorTint = new THREE.Color();
       engine.setTick((t, dt) => {
         labels?.update(); water?.update(t);
@@ -244,20 +253,21 @@ export default function DamSafety3D({
           const stress = (stormRef.current.hydraulics.hydro.reservoirInflowMult - 1) / 3.5, point = points[i], pressure = /渗压|扬压力/.test(String(point.kind || '')), warning = !!point.exceeded || pressure && stress > .35;
           const color = sensorTint.set(colorFor(point)).lerp(faultTint, pressure ? stress : 0);
           group.children[0].material.color.copy(color); group.children[0].material.emissive.copy(color); group.children[1].material.color.copy(color);
-          const beacon = group.children.find(object => object.userData.beacon); if (beacon) beacon.visible = warning;
-          group.children.forEach(child => { if (child.userData.beacon) child.userData.beacon.update(t, true); if (child.geometry?.type === 'SphereGeometry') child.scale.setScalar((String(point.id) === String(selectedRef.current) ? 1.6 : 1) + Math.sin(t * 3) * .1) });
+          const beacon = group.children.find(object => object.userData.sensorBeacon); if (beacon) beacon.visible = warning;
+          group.children.forEach(child => { if (child.userData.sensorBeacon) child.scale.setScalar(.94 + .08 * Math.sin(t * 3)); if (child.geometry?.type === 'SphereGeometry') child.scale.setScalar((String(point.id) === String(selectedRef.current) ? 1.6 : 1) + Math.sin(t * 3) * .1) });
         });
       });
       engine.setShellOpacity(opacityRef.current); engine.setClipX(clipRef.current); engine.refreshShadow(); setLoadProgress(1);
-    });
+    }, stage);
     modelRef.current = { engine, objects, sensors, get water() { return water }, get rain() { return rain }, cancel: () => loader.cancel() };
     engine.setShellOpacity(opacity); engine.setClipX(section ? .25 : null);
     return () => {
       alive = false; loader.cancel(); engine.setTick(null); labels?.dispose(); stopFraming();
-      engine.root.remove(sensors, water?.mesh, rainObject);
+      engine.root.remove(stage);
+      stage.remove(sensors, water?.mesh, rainObject);
       if (atmosphere?.dispose) atmosphere.dispose(); else rain?.dispose?.();
-      water?.dispose?.(); beacons.forEach(beacon => { beacon.group.removeFromParent(); beacon.dispose() });
-      objects.forEach(object => engine.root.remove(object)); dispose([...modelParts, ...objects, sensors]); poleGeo.dispose(); headGeo.dispose();
+      water?.dispose?.();
+      objects.forEach(object => stage.remove(object)); dispose([...modelParts, ...objects, sensors]); poleGeo.dispose(); headGeo.dispose(); arrowRodGeo.dispose(); arrowHeadGeo.dispose(); arrowMats.forEach(material => material.dispose()); beaconGeo.dispose(); beaconMat.dispose();
       baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity }); if (baseline.background) engine.scene.background = baseline.background;
       modelRef.current = null;
     };
