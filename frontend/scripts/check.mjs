@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d() + '；' + await checkT26Fix18a()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g() + '；' + await checkT26Fix16d() + '；' + await checkT26Fix18a() + '；' + await checkT26Fix16a()
 }
 
 async function checkT26Fix9() {
@@ -1303,4 +1303,66 @@ async function checkT26Fix18a() {
   requireText('rainQuality?.source', '显示雨量来源')
   requireText('rainQuality?.stale', '标识陈旧雨量')
   return 'T26-FIX-18a：防汛页雨量有效率、来源和陈旧标识检查通过'
+}
+
+async function checkT26Fix16a() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [dispatch, quality, balance, sim, left, right, bottom, normalize, page] = await Promise.all([
+    '../backend/internal/handler/ext_drainage_dispatch.go',
+    '../backend/internal/handler/ext_drainage_dispatch_quality.go',
+    '../backend/internal/handler/ext_drainage_dispatch_balance.go',
+    '../backend/internal/handler/ext_drainage_dispatch_sim.go',
+    'src/pages/drainage/dispatch/LeftColumn.jsx',
+    'src/pages/drainage/dispatch/RightColumn.jsx',
+    'src/pages/drainage/dispatch/BottomBar.jsx',
+    'src/pages/drainage/dispatch/normalize.js',
+    'src/pages/drainage/Dispatch.jsx',
+  ].map(read))
+  const requireText = (text, snippet, label) => { if (!text.includes(snippet)) throw new Error('T26-FIX-16a 不变量失败：' + label) }
+  requireText(quality, 'D01:load>=85 AND level>=3.2 AND storage<=20 AND rain>=5', 'D01 四约束合取规则')
+  requireText(quality, 'item.Status = item.Quality', 'D01 缺测与过期状态区分')
+  requireText(left, 'd.constraintCheck.map(check', 'D01 逐厂约束项完整展示')
+  requireText(left, 'statusText(item.status)', 'D01 约束超限、缺测和过期状态展示')
+  requireText(left, 'qualityTag(item.quality)', 'D01 实测或推算质量展示')
+  requireText(dispatch, 'drPlantLedgerEdges(ids)', '厂间边由可见台账管段产生')
+  requireText(dispatch, 'interplant_transfer', '有依据厂间边进入拓扑')
+  requireText(dispatch, '未生成厂间边或调水路线（X25）', '无跨厂管段时说明未关联原因')
+  requireText(sim, 'links := h.drPlantLedgerEdges(ids)', '模拟只使用权限范围内的台账互联边')
+  if (!/Measures\s+map\[string\]dispDataMeta/.test(dispatch)) throw new Error('T26-FIX-16a 不变量失败：平衡逐项携带来源和时间覆盖')
+  requireText(balance, 'dispMeta(', '平衡计算时间覆盖率')
+  requireText(balance, 'dispStorageLevelCoverage(stations, levelPoints, from, now)', '调蓄水位按监测读数统计时间覆盖')
+  requireText(balance, 'dispFluxFromMatchedSeries(values["cod_in"], inflow, 1', 'COD 通量只用同小时匹配流量')
+  requireText(balance, 'dispFluxFromMatchedSeries(values["nh3_in"], inflow, 1', '氨氮通量只用同小时匹配流量')
+  requireText(balance, 'no_segment_cod_monitoring', 'COD 未监测片区和提升断面显示缺测')
+  requireText(balance, 'no_segment_nh3_monitoring', '氨氮未监测片区和提升断面显示缺测')
+  requireText(balance, 'no_river_cod_monitoring', '排河 COD 无测点显示缺测')
+  requireText(balance, 'no_river_nh3_monitoring', '排河氨氮无测点显示缺测')
+  requireText(bottom, 'volumeQuality', '平衡页展示流量来源质量')
+  requireText(bottom, 'codQuality', '平衡页展示 COD 质量')
+  requireText(bottom, 'nh3Quality', '平衡页展示氨氮质量')
+  requireText(bottom, '逐厂来源与时间覆盖率', '平衡页逐厂展示来源与时间覆盖')
+  requireText(quality, 'sig.ModeSource, sig.ModeQuality = mode, value.source, value.quality', '泵站模式优先使用上报质量')
+  requireText(quality, 'rule:status+level+rain', '泵站模式推算回退有来源标记')
+  requireText(sim, 'drSimSeriesGroups', '串联泵站分组函数')
+  requireText(sim, 'SeriesKey: seriesGroups[s.ID]', '泵站同开使用拓扑连通组')
+  requireText(sim, 'for _, last := range stationAt[next]', '串联分组保留同井多泵站并沿管段连通')
+  requireText(sim, 'return leftHours > rightHours', '泵组减载优先选择累计运行时长较长的泵')
+  requireText(sim, 'drSimPumpUnitCuts', '泵组减载按单台累计运行时长分配')
+  requireText(sim, '按累计运行时长优先降载', '泵组均衡规则说明累计运行时长')
+  requireText(quality, 'CurveSource', '调蓄曲线来源显式标注')
+  requireText(quality, 'curve.Source, curve.Quality = "mixed", "estimated"', '混合来源曲线保守标记为推算')
+  requireText(dispatch, 'LevelCoverage.Percent', '站点水位关联覆盖率输出')
+  requireText(dispatch, 'LevelQuality string', '站点液位质量单独呈现')
+  requireText(quality, 'drCurveVolume(curve.Points', '总览复用调蓄曲线换算函数')
+  requireText(sim, 'drCurveVolume(curveAt[s.ID]', '模拟复用调蓄曲线换算函数')
+  requireText(sim, 'drCurveVolume(pool.Curve', '预降和调蓄动作复用调蓄曲线')
+  requireText(normalize, 'interplant: d.interplant', '前端保留互联可用状态')
+  requireText(normalize, 'curveSource: text(p.curveSource', '前端保留曲线来源')
+  requireText(normalize, 'levelQuality: text(p.levelQuality', '前端保留水位质量')
+  requireText(normalize, 'levelCoverage: storageObj.levelCoverage', '前端保留水位关联覆盖')
+  requireText(right, '触发约束：{s.triggers', '建议卡显示实际触发项')
+  requireText(right, 's.conditions.map', '建议卡显示 D01 全约束核对')
+  requireText(left, '设备上报', '页面标注运行模式的上报来源')
+  requireText(page, 'topo.data?.interplant?.note', '拓扑无边原因在页面可见')
+  return 'T26-FIX-16a：D01、X25、D04/D05、X22/X23 与 X26/X28 检查通过'
 }

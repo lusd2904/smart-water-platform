@@ -118,6 +118,7 @@ function normalizePlant(p) {
     lng: num(pick(p, ['lng', 'lon', 'longitude'])), lat: num(pick(p, ['lat', 'latitude'])),
     load, capacity, remain, remainDerived, remainUnit: text(pick(p, ['remainUnit']) || '万m³/d'),
     inflow: num(pick(p, ['inflow', 'in'])),
+    source: text(p.source || ''), quality: text(p.quality || ''), dataTs: p.dataTs || null,
   }
 }
 
@@ -130,6 +131,7 @@ function normalizeTriggers(s) {
       value: pick(t, ['value', 'v', 'actual']) ?? null,
       limit: pick(t, ['limit', 'threshold', 'max', 'constraint']) ?? null,
       unit: text(pick(t, ['unit']) || ''),
+      source: text(t.source || ''), quality: text(t.quality || ''), status: text(t.status || ''), dataTs: t.dataTs || null,
     }
   })
 }
@@ -152,6 +154,8 @@ function normalizeSuggestion(s, i) {
     model: text(pick(s, ['model']) || ''),
     confidence: num(pick(s, ['confidence', 'conf'])),
     triggers: normalizeTriggers(s),
+    conditions: arr(s.conditions).map(x => ({ ...x, name: text(x.name || x.key || ''), value: num(x.value), source: text(x.source || ''), quality: text(x.quality || ''), status: text(x.status || '') })),
+    source: text(s.source || ''), quality: text(s.quality || ''),
     targets,
     actions: arr(pick(s, ['actions', 'simActions'])).map(a => ({
       targetType: text(pick(a, ['targetType', 'type']) || ''),
@@ -174,6 +178,9 @@ function normalizeForebay(p) {
     warn: num(pick(p, ['warn', 'alert', 'alarm', 'warnLevel', 'alarmLevel', 'limit'])),
     gap: forebayGap(p),
     running: num(pick(p, ['running', 'runCount', 'runningPumps', 'pumpsOn', 'onCount'])),
+    source: text(p.source || ''), quality: text(p.quality || ''), dataTs: p.dataTs || null,
+    mode: text(p.mode || ''), modeSource: text(p.modeSource || ''), modeQuality: text(p.modeQuality || ''),
+    runtimeHours: arr(p.runtimeHours).map(num).filter(v => v != null), runtimeSource: text(p.runtimeSource || ''), runtimeQuality: text(p.runtimeQuality || ''),
   }
 }
 
@@ -200,6 +207,10 @@ function normalizeStorage(p) {
     volume: num(pick(p, ['volume', 'stored', 'storage'])),
     capacity: num(pick(p, ['capacity', 'volumeCap', 'effective', 'effectiveVolume'])),
     level: num(pick(p, ['level'])),
+    source: text(p.source || ''), quality: text(p.quality || ''), curveSource: text(p.curveSource || ''),
+    curve: arr(p.curve).map(x => ({ level: num(x.level), volume: num(x.volume) })).filter(x => x.level != null && x.volume != null),
+    levelLinked: p.levelLinked === true,
+    levelQuality: text(p.levelQuality || ''),
   }
 }
 
@@ -284,8 +295,14 @@ export function normalizeOverview(raw) {
     zones: arr(pick(d, ['zones'])).map(normalizeZone),
     suggestions: arr(pick(d, ['suggestions', 'drafts', 'advice'])).map(normalizeSuggestion),
     modes: normalizeModes(pick(d, ['modes', 'pumpModes', 'runModes', 'modeDist'])),
+    modeSource: text(d.modes?.source || ''), modeQuality: text(d.modes?.quality || ''),
+    modeStations: arr(d.modes?.stations).map(s => ({ id: s.id, name: text(s.name || ''), mode: text(s.mode || ''), source: text(s.source || ''), quality: text(s.quality || ''), runtimeHours: arr(s.runtimeHours).map(num).filter(v => v != null), runtimeSource: text(s.runtimeSource || ''), runtimeQuality: text(s.runtimeQuality || '') })),
+    constraintCheck: arr(d.constraintCheck).map(c => ({ plantId: c.plantId, plantName: text(c.plantName || ''), qualified: c.qualified === true, quality: text(c.quality || ''), items: arr(c.items).map(x => ({ ...x, value: num(x.value), source: text(x.source || ''), quality: text(x.quality || ''), status: text(x.status || '') })) })),
+    storageInfo: storageObj ? { source: text(storageObj.source || ''), quality: text(storageObj.quality || ''), levelCoverage: storageObj.levelCoverage || null } : null,
+    riverCoverage: d.riverCoverage || null,
     storageRate: storageObj && storageObj.availRate != null
       ? (num(storageObj.count) ? num(storageObj.availRate) : null)
+      : storageObj ? (num(storageObj.count) ? num(storageObj.availRate) : null)
       : aggregateStorageRate(storages, num(pick(d, ['storageRate', 'storageAvail', 'storageAvailableRate']))),
     rain6h: rain.rain6h, rain1h: rain.rain1h, rainPoints: rain.points,
     csoRisk: csoRisk != null ? csoRisk : (csoKnown.length ? csoKnown.filter(c => c.overflowing).length : null),
@@ -343,6 +360,8 @@ function normalizeEdge(e) {
     to,
     kind: text(pick(e, ['kind', 'type']) || ''),
     source: text(pick(e, ['ledger', 'origin', 'sourceNote', 'ref']) || (typeof e.source === 'string' && from ? e.source : '')),
+    quality: text(e.quality || ''), verified: e.verified === true,
+    coords: arr(e.coords).map(p => [num(p?.[0]), num(p?.[1])]).filter(p => p[0] != null && p[1] != null),
     role: edgeRole(pick(e, ['kind', 'type'])),
   }
 }
@@ -361,6 +380,7 @@ export function normalizeTopology(raw) {
     nodes: arr(d.nodes).map(normalizeNode).filter(n => n.id),
     edges: arr(pick(d, ['edges', 'links'])).map(normalizeEdge).filter(e => e.from && e.to),
     unlinked: normalizeUnlinked(d.unlinked),
+    interplant: d.interplant && typeof d.interplant === 'object' ? { available: d.interplant.available === true, count: num(d.interplant.count) ?? 0, note: text(d.interplant.note || '') } : { available: false, count: 0, note: '' },
   }
 }
 
@@ -466,7 +486,7 @@ function normalizeSankey(d) {
     const name = c > 1 ? `${base}#${c}` : base
     if (n && typeof n === 'object' && n.id != null) idName.set(sid(n.id), name)
     const obj = n && typeof n === 'object' ? n : null
-    return { name, est: !!(obj && obj.est === true), stage: text(obj && obj.stage), value: obj ? num(obj.value) : null }
+    return { name, est: !!(obj && obj.est === true), stage: text(obj && obj.stage), value: obj ? num(obj.value) : null, source: text(obj?.source || ''), quality: text(obj?.quality || ''), coverage: obj?.coverage || null }
   })
   const names = new Set(nodes.map(n => n.name))
   const nameOf = v => (typeof v === 'number' ? nodes[v]?.name : idName.get(sid(v)) ?? text(v))
@@ -474,6 +494,7 @@ function normalizeSankey(d) {
     source: nameOf(pick(l, ['source', 'from'])),
     target: nameOf(pick(l, ['target', 'to'])),
     value: num(pick(l, ['value', 'flow', 'v'])),
+    quality: text(l.quality || ''), origin: text(l.origin || ''),
   })).filter(l => l.source && l.target && l.value != null && l.source !== l.target && names.has(l.source) && names.has(l.target))
   return { nodes: nodes.filter(n => n.name), links }
 }
@@ -482,7 +503,8 @@ function normalizeSankey(d) {
 function profileFlux(rows, key) {
   return arr(rows).map(r => {
     const f = r && typeof r[key] === 'object' && r[key] ? r[key] : {}
-    return { name: text(pick(r, ['label', 'stage', 'name']) || ''), km: null, flux: num(f.flux), conc: num(f.conc), est: f.est === true }
+    const missing = f.quality === 'missing'
+    return { name: text(pick(r, ['label', 'stage', 'name']) || ''), km: null, flux: missing ? null : num(f.flux), conc: missing ? null : num(f.conc), est: f.est === true, source: text(f.source || ''), quality: text(f.quality || ''), coverage: f.coverage || null }
   }).filter(p => p.name)
 }
 
@@ -492,7 +514,7 @@ export function normalizeBalance(raw) {
   const cl = d.closure
   const closureObj = cl && typeof cl === 'object' ? {
     in: num(cl.in), out: num(cl.out), diff: num(cl.diff), diffRate: num(cl.diffRate),
-    note: text(cl.note || ''), caliber: text(cl.caliber || ''),
+    note: text(cl.note || ''), caliber: text(cl.caliber || ''), source: text(cl.source || ''), quality: text(cl.quality || ''), coverage: cl.coverage || null,
   } : null
   const codRaw = pick(d, ['cod', 'codProfile', 'codFlux'])
   const nh3Raw = pick(d, ['nh3', 'nh3n', 'ammonia', 'nh3Profile', 'anProfile', 'nh3Flux'])
@@ -501,9 +523,12 @@ export function normalizeBalance(raw) {
   const inflowNote = inflowRaw && typeof inflowRaw === 'object' && !Array.isArray(inflowRaw) ? text(inflowRaw.note || '') : ''
   return {
     note: text(pick(d, ['note', 'notes']) || ''),
+    source: text(d.source || ''), quality: text(d.quality || ''),
     sankey,
     closure: closureObj ? closureObj.diff : num(pick(d, ['closure', 'closureGap', 'balanceGap', 'imbalance', 'residual', 'closeError'])),
     closureObj,
+    plants: arr(d.plants).map(p => ({ id: p.id, name: text(p.name || ''), measures: Object.entries(p.measures || {}).map(([key, m]) => ({ key, source: text(m.source || ''), quality: text(m.quality || ''), coverage: m.coverage || null })) })),
+    profile: arr(d.profile).map(r => ({ label: text(r.label || r.stage || ''), stage: text(r.stage || ''), volume: num(r.volume), volumeSource: text(r.volumeSource || ''), volumeQuality: text(r.volumeQuality || ''), coverage: r.coverage || null, codQuality: text(r.cod?.quality || ''), codSource: text(r.cod?.source || ''), nh3Quality: text(r.nh3?.quality || ''), nh3Source: text(r.nh3?.source || '') })),
     cod: codRaw != null ? normalizeProfile(codRaw, ['flux', 'value', 'cod', 'v']) : profileFlux(d.profile, 'cod'),
     nh3: nh3Raw != null ? normalizeProfile(nh3Raw, ['flux', 'value', 'nh3', 'nh3n', 'v']) : profileFlux(d.profile, 'nh3'),
     inflow72: normalizeInflow(inflowRaw),
@@ -531,6 +556,8 @@ export function normalizeSimulate(raw) {
   const groups = d.groups && typeof d.groups === 'object' ? d.groups : {}
   return {
     note: text(pick(d, ['note', 'notes']) || ''),
+    source: text(d.source || ''), quality: text(d.quality || ''), linkCount: num(d.linkCount) ?? 0,
+    curveSources: arr(d.curveSources).map(x => ({ poolId: x.poolId, source: text(x.source || ''), quality: text(x.quality || ''), levelSource: text(x.levelSource || ''), levelQuality: text(x.levelQuality || ''), levelLinked: x.levelLinked === true })),
     baseline: normalizeSimSide(pick(d, ['baseline', 'none', 'noDispatch', 'without', 'base']) || groups.none || groups.baseline),
     draft: normalizeSimSide(pick(d, ['draft', 'plan', 'with', 'scheduled']) || groups.draft || groups.plan),
     applied: arr(d.applied).map(a => ({ action: text(a?.action || ''), targetType: text(a?.targetType || ''), targetId: a?.targetId ?? null, detail: text(a?.detail || '') })),
@@ -683,7 +710,7 @@ export function joinView(ov, topo, zoneRows, geo) {
   const byId = new Map(nodes.map(n => [n.id, n]))
   const edges = topology.edges.map(e => {
     const a = byId.get(e.from), b = byId.get(e.to)
-    const coords = a?.lng != null && b?.lng != null ? [[a.lng, a.lat], [b.lng, b.lat]] : null
+    const coords = e.coords?.length > 1 ? e.coords : a?.lng != null && b?.lng != null ? [[a.lng, a.lat], [b.lng, b.lat]] : null
     return { ...e, coords }
   })
 

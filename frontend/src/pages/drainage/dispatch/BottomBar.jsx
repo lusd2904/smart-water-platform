@@ -37,6 +37,8 @@ function wanTick(v) {
 }
 
 const TICK_LABEL = { color: '#88a9ca', fontSize: 10, margin: 4, formatter: wanTick }
+const qualityText = q => ({ measured: '实测', estimated: '推算', missing: '缺测', stale: '过期', partial: '部分覆盖' }[q] || q || '缺测')
+const measureText = k => ({ zoneIn: '片区入流', lift: '泵站提升', gravity: '重力直入', plantIn: '进厂', plantOut: '出厂', storage: '调蓄', cso: '溢流', river: '排河' }[k] || k)
 
 function sankeyStage(n) {
   if (n.stage) return n.stage
@@ -83,6 +85,9 @@ function sankeyOption(sk) {
       stage: n.stage,
       est: n.est,
       bal: n.value,
+      source: n.source,
+      quality: n.quality,
+      coverage: n.coverage,
       label: {
         show: !crowded || edge,
         position,
@@ -100,11 +105,14 @@ function sankeyOption(sk) {
       formatter(p) {
         if (p.dataType === 'edge') {
           const v = p.data?.value
-          return `${p.data?.source} → ${p.data?.target}<br/>${v == null ? '暂无' : `${fmt(v, 2)} 万m³`}`
+          return `${p.data?.source} → ${p.data?.target}<br/>${v == null ? '暂无' : `${fmt(v, 2)} 万m³`}${p.data?.origin ? `<br/>来源 ${p.data.origin}` : ''}`
         }
-        const est = p.data?.est ? ' · 估算' : ''
+        const quality = qualityText(p.data?.quality)
         const v = p.data?.bal
-        return `${p.name}${est}${v == null ? '' : `<br/>${fmt(v, 2)} 万m³`}`
+        const value = v == null ? '' : '<br/>' + fmt(v, 2) + ' 万m³'
+        const source = p.data?.source ? '<br/>来源 ' + p.data.source : ''
+        const coverage = p.data?.coverage?.expected ? '<br/>时间覆盖 ' + p.data.coverage.samples + '/' + p.data.coverage.expected + '（' + fmt(p.data.coverage.percent, 0) + '%）' : ''
+        return p.name + ' · ' + quality + value + source + coverage
       },
     },
     legend: { show: false },
@@ -134,12 +142,25 @@ function profileOption(cod, nh3) {
   ;(cod || []).forEach(x => add(x.name))
   ;(nh3 || []).forEach(x => add(x.name))
   if (!names.length) return null
-  const val = (arr, n) => arr.find(x => x.name === n)?.flux ?? null
-  const codData = names.map(n => val(cod || [], n))
-  const nh3Data = names.map(n => val(nh3 || [], n))
+  const point = (arr, n) => {
+    const item = arr.find(x => x.name === n)
+    return { value: item?.flux ?? null, quality: item?.quality || 'missing', source: item?.source || '', coverage: item?.coverage?.percent ?? null }
+  }
+  const codData = names.map(n => point(cod || [], n))
+  const nh3Data = names.map(n => point(nh3 || [], n))
   return {
     grid: { left: 4, right: 4, top: 26, bottom: names.length > 5 ? 8 : 2, containLabel: true },
-    tooltip: { ...TIP, trigger: 'axis' },
+    tooltip: { ...TIP, trigger: 'axis', formatter(params) {
+      const list = Array.isArray(params) ? params : [params]
+      const rows = list.map(p => {
+        const d = p.data || {}
+        const value = d.value == null ? '缺测' : `${fmt(d.value, 1)} kg`
+        const quality = qualityText(d.quality)
+        const coverage = d.coverage == null ? '' : ` · 覆盖 ${fmt(d.coverage, 0)}%`
+        return `${p.marker || ''}${p.seriesName}：${value} · ${quality}${coverage}${d.source ? `<br/>来源 ${d.source}` : ''}`
+      })
+      return [list[0]?.axisValueLabel || '', ...rows].filter(Boolean).join('<br/>')
+    } },
     legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
     xAxis: { type: 'category', data: names, axisLabel: { fontSize: 10, color: '#88a9ca', interval: 0, rotate: names.length > 5 ? 28 : 0 } },
     yAxis: [
@@ -234,7 +255,7 @@ function inflowOption(rows, plant) {
 export default function BottomBar({ bal, inflowFallback }) {
   const d = bal.data
   const note = d?.note || ''
-  const demo = isDemoNote(note)
+  const demo = isDemoNote(note) || d?.quality === 'mixed' || d?.quality === 'estimated'
   const sankey = useMemo(() => sankeyOption(d?.sankey), [d])
   const profile = useMemo(() => profileOption(d?.cod, d?.nh3), [d])
   const rows = d?.inflow72?.length ? d.inflow72 : (inflowFallback || [])
@@ -245,7 +266,7 @@ export default function BottomBar({ bal, inflowFallback }) {
   const inflowNote = d?.inflowNote || ''
   const closure = d?.closure
   const cobj = d?.closureObj
-  const closureTip = [cobj?.note, closure == null ? '' : `闭合差 ${fmt(closure, 2)} 万m³`, cobj?.diffRate != null ? `${fmt(cobj.diffRate, 1)}%` : ''].filter(Boolean).join('；')
+  const closureTip = [cobj?.note, cobj?.source, cobj?.coverage?.percent == null ? '' : `时间覆盖 ${fmt(cobj.coverage.percent, 0)}%`, closure == null ? '' : `闭合差 ${fmt(closure, 2)} 万m³`, cobj?.diffRate != null ? `${fmt(cobj.diffRate, 1)}%` : ''].filter(Boolean).join('；')
   const closureText = closure == null ? '闭合差 暂无' : `闭合差 ${fmt(closure, 2)}万${cobj?.diffRate != null ? ` ${fmt(cobj.diffRate, 1)}%` : ''}`
   return <div className="drh-bot">
     <HudPanel className="drh-panel-fit" title="水量平衡" icon="wave" ext={<span title={closureTip}>{closureText}</span>}>
@@ -253,8 +274,15 @@ export default function BottomBar({ bal, inflowFallback }) {
         : bal.error ? <div className="hud-empty">{bal.error}</div>
           : sankey ? <HudChart option={sankey} /> : <div className="hud-empty">暂无水量平衡</div>}
       <NoteLine note={note} compact />
+      {!!d?.plants?.length && <details className="drh-hint">
+        <summary>逐厂来源与时间覆盖率</summary>
+        <div className="drh-scroll" style={{ maxHeight: 74 }}>
+          {d.plants.map(p => <div key={p.id}><b>{p.name}</b>：{p.measures.map(m => <span key={m.key}>{measureText(m.key)} {qualityText(m.quality)} {m.coverage?.percent ?? 0}% · {m.source}；</span>)}</div>)}
+        </div>
+      </details>}
+      {d?.profile?.length > 0 && <div className="drh-hint" style={{ maxHeight: 36, overflow: 'auto' }}>{d.profile.map(p => `${p.label}：流量${p.volumeQuality === 'missing' ? '缺测' : `${p.coverage?.percent ?? '—'}% 覆盖 ${p.volumeSource || ''}`}；COD ${p.codQuality || '缺测'} ${p.codSource || ''}；氨氮 ${p.nh3Quality || '缺测'} ${p.nh3Source || ''}`).join(' · ')}</div>}
     </HudPanel>
-    <HudPanel className="drh-panel-fit" title="COD / 氨氮通量" icon="flask" ext={demo ? <HudTag c="yellow">演示口径，非考核</HudTag> : null}>
+    <HudPanel className="drh-panel-fit" title="COD / 氨氮通量" icon="flask" ext={demo ? <HudTag c="yellow">推算 / 部分实测</HudTag> : null}>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : profile ? <HudChart option={profile} /> : <div className="hud-empty">暂无沿程通量</div>}
     </HudPanel>

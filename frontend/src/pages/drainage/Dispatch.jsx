@@ -98,6 +98,7 @@ export default function Dispatch() {
           <span className="t-muted">柱高：厂=负荷率，调蓄=可用容积率 · 泵旁数字=运行泵数</span>
         </div>
         {(topo.data?.note || topo.error) && <div className="drh-note">{topo.error ? `拓扑 ${topo.error}` : topo.data.note}</div>}
+        {topo.data?.interplant?.note && <div className="drh-note">厂间互联：{topo.data.interplant.note}</div>}
         {!!view.unlinked?.length && <div className="t-muted">未关联 {view.unlinked.length}：{view.unlinked.slice(0, 8).map(u => u.name).join('、')}{view.unlinked.length > 8 ? '…' : ''}。没有台账的边不画。</div>}
       </div>
     </div>

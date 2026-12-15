@@ -10,13 +10,16 @@ import { NoteLine } from './bits'
 
 const SIZE = 6
 const ST = { draft: ['gray', '草稿·待确认'], issued: ['blue', '已下发'], executing: ['yellow', '执行中'], done: ['green', '已完成'], rejected: ['red', '已驳回'] }
+const QUALITY_TEXT = { measured: '实测', estimated: '推算', demo: '演示数据', missing: '缺测', stale: '过期', partial: '部分覆盖', mixed: '混合口径', ledger: '台账' }
+const CURVE_TEXT = { measured: '测量曲线', design: '设计曲线', formula: '公式推算', mixed: '混合来源曲线' }
 const CHAIN_TYPES = new Set(['pump', 'storage', 'cso', 'outfall'])
 const cell = (v, n, unit) => (v == null ? '暂无' : fmt(v, n) + (unit || ''))
 
 function triggerText(t) {
   const v = t.value == null || t.value === '' ? '暂无' : `${t.value}${t.unit || ''}`
   const lim = t.limit == null || t.limit === '' ? '' : `（约束 ${t.limit}${t.unit || ''}）`
-  return `${t.name} ${v}${lim}`
+  const quality = QUALITY_TEXT[t.quality] || t.quality
+  return `${t.name} ${v}${lim}${quality ? ` · ${quality}` : ''}${t.source ? ` [${t.source}]` : ''}`
 }
 
 function peakRows(base, draft) {
@@ -101,6 +104,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
                 <div className="t">{s.conclusion || '暂无结论'}</div>
                 {s.action && <div className="drh-hint">建议：{s.action}</div>}
                 <div className="drh-hint">触发约束：{s.triggers.length ? s.triggers.map(triggerText).join('；') : (s.evidence || '暂无')}</div>
+                {!!s.conditions?.length && <div className="drh-hint">D01 四项核对：{s.conditions.map(triggerText).join('；')}</div>}
                 <div className="drh-hint">对象 {s.targets.length ? s.targets.map(t => t.name || t.command).join('、') : '暂无'}{s.actions?.length ? `；可模拟动作 ${s.actions.length} 项` : ''}</div>
               </div>)}
       </div>
@@ -113,6 +117,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
             : sim.error ? <div className="hud-empty">{sim.error}</div>
               : <>
                 <NoteLine note={sim.data?.note} />
+                <div className="drh-hint">互联候选 {sim.data?.linkCount ?? 0} 条 · 曲线/水位：{sim.data?.curveSources?.length ? sim.data.curveSources.map(x => `${x.poolId}：${CURVE_TEXT[x.source] || x.source}（${QUALITY_TEXT[x.quality] || x.quality}），水位${x.levelLinked ? '已关联' : '未关联'}·${QUALITY_TEXT[x.levelQuality] || x.levelQuality || '缺测'}`).join('、') : '无可用曲线，使用公式推算'} · {QUALITY_TEXT[sim.data?.quality] || sim.data?.quality || '推算'}</div>
                 <div className="drh-hint">{sim.sent ? `已按建议套用 ${sim.data?.applied?.length ?? 0} / ${sim.sent} 项动作` : '当前建议没有可模拟动作，草稿与不调度相同'}</div>
                 {!!sim.data?.warnings?.length && <div className="drh-hint">提示：{sim.data.warnings.join('；')}</div>}
                 <div className="drh-cmp">

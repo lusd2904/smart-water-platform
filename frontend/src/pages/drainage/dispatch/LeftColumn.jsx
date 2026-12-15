@@ -6,6 +6,11 @@ import { sid } from './normalize'
 import { CaliberLine } from './bits'
 
 const txt = (v, n, unit) => (v == null ? '暂无' : `${fmt(v, n)}${unit || ''}`)
+const qualityText = q => ({ measured: '实测', estimated: '推算', demo: '演示数据', missing: '缺测', stale: '过期', partial: '部分覆盖', ledger: '设计台账', mixed: '混合口径' }[q] || q || '')
+const statusText = s => ({ exceeded: '超限', normal: '未超限', missing: '缺测', stale: '过期' }[s] || qualityText(s))
+const modeText = m => ({ economic: '经济恒液位', full: '暴雨全负荷', joint: '联调', preset: '断网预置', local: '本地' }[m] || m || '暂无')
+const curveText = s => ({ measured: '测量曲线', design: '设计曲线', formula: '公式推算', mixed: '混合来源曲线' }[s] || '曲线缺测')
+const modeSourceText = s => ({ monitor_readings: '设备上报', monitor_points_snapshot: '点位快照推算', 'rule:status+level+rain': '规则推算' }[s] || s || '来源缺测')
 
 export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   const d = ov.data
@@ -22,6 +27,8 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   const modeMax = Math.max(1, ...d.modes.map(m => m.n || 0))
   const pumpAt = id => pumps.find(p => sid(p.id) === sid(id))
   const rv = d.riverLevel || {}
+  const qualityTag = q => q && q !== 'measured' ? ` · ${qualityText(q)}` : ''
+  const coverage = d.storageInfo?.levelCoverage
   const riverBits = []
   if (rv.available && rv.value != null) {
     riverBits.push(`${rv.river || '受纳河道'} ${fmt(rv.value, 2)} m`)
@@ -36,19 +43,27 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <CaliberLine note={d.note} error={ov.error} />
         <div className="drh-hint" style={rv.backed ? { color: 'var(--hud-danger)' } : null}>{riverText}{rv.caliber ? `（${rv.caliber}）` : ''}</div>
+        {d.riverCoverage && <div className="drh-hint">河道测站关联 {d.riverCoverage.linked}/{d.riverCoverage.total}（{fmt(d.riverCoverage.percent, 0)}%） · {qualityText(d.riverCoverage.quality)}</div>}
         <HudKv cols={2} items={[
           { k: '调蓄可用容积率', v: d.storageRate == null ? '暂无' : d.storageRate, n: 0, unit: d.storageRate == null ? '' : '%' },
           { k: '未来 6 h 降雨', v: d.rain6h == null ? '暂无' : d.rain6h, n: 1, unit: d.rain6h == null ? '' : 'mm' },
           { k: '溢流风险点', v: d.csoRisk == null ? '暂无' : d.csoRisk, n: 0, unit: d.csoRisk == null ? '' : '个', color: d.csoRisk ? 'var(--hud-danger)' : undefined },
           { k: '过去 1 h 降雨', v: d.rain1h == null ? '暂无' : d.rain1h, n: 1, unit: d.rain1h == null ? '' : 'mm' },
         ]} />
+        {!!d.constraintCheck?.length && <div className="drh-scroll" style={{ maxHeight: 92, display: 'flex', flexDirection: 'column', gap: 3 }}>
+          {d.constraintCheck.map(check => <div key={check.plantId} className="drh-hint">
+            <b>{check.plantName}</b>{check.qualified ? ' · 四项同时满足' : ' · 未同时满足'}：{check.items.map(item => `${item.name} ${item.value == null ? '缺测' : `${fmt(item.value, 1)}${item.unit || ''}`} (${statusText(item.status)}${qualityTag(item.quality)})`).join('；')}
+          </div>)}
+        </div>}
+        {coverage && <div className="drh-hint">调蓄水位关联 {coverage.linked}/{coverage.total}（{fmt(coverage.percent, 0)}%）；实测 {coverage.measured} · 推算 {coverage.estimated} · 过期 {coverage.stale} · 缺测 {coverage.missing}</div>}
+        {!!d.storages?.length && <div className="drh-scroll" style={{ maxHeight: 56 }}>{d.storages.map(s => <div key={s.id} className="drh-hint">{s.name}：{curveText(s.curveSource)} · 水位{s.levelLinked ? '已关联' : '未关联'}（{qualityText(s.levelQuality)}）{qualityTag(s.quality)}</div>)}</div>}
       </div>
     </HudPanel>
     <HudPanel title="厂负荷与剩余能力" icon="factory" ext={<span>{plants.length ? `${plants.length} 座` : '暂无'}</span>} flex={1.15}>
       <div className="drh-scroll">
         {!plants.length ? <div className="hud-empty">暂无厂站负荷</div> : plants.map(p => {
           const remain = p.remain == null ? '剩余暂无' : `余 ${fmt(p.remain, 2)} ${p.remainUnit || ''}${p.remainDerived ? '（折算）' : ''}`
-          return <HudBar key={p.id ?? p.short} name={`${p.short || p.name || '厂'} · ${remain}`}
+          return <HudBar key={p.id ?? p.short} name={`${p.short || p.name || '厂'} · ${remain}${qualityTag(p.quality)}`}
             v={p.load == null ? '暂无' : p.load} limit={100} max={120} n={0} unit={p.load == null ? '' : '%'}
             c={p.load == null ? '' : p.load >= 100 ? 'danger' : p.load >= 90 ? 'warn' : 'ok'}
             onClick={() => onPick({ kind: 'plant', id: p.id, name: p.short || p.name, lng: p.lng, lat: p.lat }, true)} />
@@ -64,15 +79,18 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
             onClick={() => onPick({ kind: 'pump', id: f.id, name: f.name, lng: g?.lng ?? f.lng, lat: g?.lat ?? f.lat }, true)}>
             <span className="idx">{i + 1}</span>
             <span className="name" title={f.plantName ? `${f.plantName} · ${f.name}` : f.name}>{f.name || '暂无'}</span>
-            <span className="val" style={f.gap != null && f.gap <= 0 ? { color: 'var(--hud-danger)' } : null}>{txt(f.gap, 2, ' m')}</span>
+            <span className="val" title={`${qualityText(f.quality)} · ${f.source || ''}`} style={f.gap != null && f.gap <= 0 ? { color: 'var(--hud-danger)' } : null}>{txt(f.gap, 2, ' m')}{qualityTag(f.quality)}</span>
           </div>
         })}
       </div>
     </HudPanel>
-    <HudPanel title="泵站运行模式" icon="pump" style={{ flex: 'none' }} ext={<span>五类分布</span>}>
+    <HudPanel title="泵站运行模式" icon="pump" style={{ flex: 'none' }} ext={<span>{qualityText(d.modeQuality) || '五类分布'}</span>}>
       <div className="hud-bars">
         {d.modes.map(m => <HudBar key={m.k} name={m.name} v={m.n == null ? '暂无' : m.n} max={modeMax} n={0} unit={m.n == null ? '' : '座'} />)}
       </div>
+      {!!d.modeStations?.length && <div className="drh-scroll" style={{ maxHeight: 68, marginTop: 5 }}>
+        {d.modeStations.map(s => <div key={s.id} className="drh-hint" title={[s.source, s.runtimeSource].filter(Boolean).join(' · ')}>{s.name}：{modeText(s.mode)} · {modeSourceText(s.source)}{qualityTag(s.quality)} · 累计运行时长 {s.runtimeHours.length ? fmt(Math.min(...s.runtimeHours), 0) + '–' + fmt(Math.max(...s.runtimeHours), 0) + ' h' + qualityTag(s.runtimeQuality) : '缺测'}</div>)}
+      </div>}
     </HudPanel>
   </>
 }
