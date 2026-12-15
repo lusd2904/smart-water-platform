@@ -5,8 +5,11 @@ import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
+import { useStormSim } from '../../../components/twin3d/stormSim.js'
+import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import './dispatch3d.css'
 
+const MODEL_MODS = import.meta.glob('./models/*.js', { eager: true })
 const EMPTY = []
 const MODES = [
   { id: 'dry', name: '晴天基准', flow: 0.6, fill: 0, river: -1.8 },
@@ -14,6 +17,7 @@ const MODES = [
   { id: 'transfer', name: '厂间转输', flow: 1, fill: 0.12, river: -1.8 },
   { id: 'backwater', name: '河道顶托', flow: -0.35, fill: 0.24, river: -0.25 },
 ]
+const RAIN_LEVELS = [{ value: 0, label: '晴' }, { value: 8, label: '小雨' }, { value: 18, label: '中雨' }, { value: 35, label: '大雨' }, { value: 65, label: '暴雨' }, { value: 100, label: '极端' }]
 const keyOf = p => String(p?.id ?? '')
 const value = (v, unit = '') => v == null ? '暂无' : Number(v).toFixed(1) + unit
 const escape = text => String(text ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
@@ -319,36 +323,51 @@ function buildNode(item, kind, x, z) {
   let liquid = null, ratio = null, bottom = -4, depth = 3.2
   let metricMaterial = null, metricMesh = null
   if (kind === 'plant') {
-    // 缺负荷只画灰色基座，不补造业务负荷。
-    const height = plantHeight(item.load)
+    // 低面数污水厂：厂房、曝气池、二沉池与出水渠合并成少量材质网格。
+    const height = plantHeight(item.load), tankWater = new THREE.MeshStandardMaterial({ color: P.bio, roughness: 0.28, metalness: 0.05 })
+    ownedMaterials.push(tankWater)
     const color = loadColor(item.load)
     const material = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.16, roughness: 0.48 })
     ownedMaterials.push(material); metricMaterial = material
-    pb.box(2, 0.18, 1.6, 0, 0, 0, M.concrete)
-    pb.box(1.45, height, 1.05, 0, 0.18, 0, material)
-    pb.box(0.35, 0.6, 0.4, -0.8, 0.18, 0.5, M.blue)
-    group.userData.labelY = height + 0.45
+    pb.box(3.7, 0.18, 2.3, 0, 0, 0, M.concreteLight)
+    pb.box(1.55, 1.05, 1.15, -0.65, 0.18, -0.15, M.wallPanel)
+    pb.box(1.7, 0.12, 1.3, -0.65, 1.23, -0.15, M.roof)
+    pb.box(0.12, 0.72, 0.07, -0.65, 0.35, 0.44, M.glassTint)
+    pb.cyl(0.75, 0.55, 1.15, 0.4, -0.45, M.concrete, 24)
+    pb.cyl(0.61, 0.035, 1.15, 0.69, -0.45, tankWater, 24)
+    pb.cyl(0.43, 0.48, 1.15, 0.4, 0.8, M.concreteLight, 20)
+    pb.cyl(0.33, 0.025, 1.15, 0.66, 0.8, M.waterClear, 20)
+    pb.cyl(0.13, height, -1.45, 0.18, 0.75, material, 12)
+    pb.cyl(0.2, 0.12, -1.45, 0.18 + height / 2, 0.75, M.stainless, 12)
+    pb.box(0.08, 0.68, 0.08, 1.15, 0.72, -0.45, M.railing)
+    group.userData.labelY = 1.55
   } else if (kind === 'pump' || kind === 'storage') {
-    const width = kind === 'storage' ? 2.4 : 1.7
-    pb.box(width, 0.16, 1.5, 0, bottom - 0.16, 0, M.concrete)
-    // 开口透视舱：后壁与侧壁可见，前壁透视，以看清地下水位。
-    pb.box(width, depth, 0.12, 0, bottom, -0.75, M.glassTint)
-    for (const side of [-1, 1]) pb.box(0.12, depth, 1.5, side * width / 2, bottom, 0, M.glass)
+    const width = kind === 'storage' ? 2.8 : 2.1
+    pb.box(width, 0.18, 2, 0, bottom - 0.16, 0, M.concrete)
+    // 半剖湿井/调蓄池，透明前壁保留水位可读性。
+    pb.box(width, depth, 0.12, 0, bottom, -1, M.glassTint)
+    for (const side of [-1, 1]) pb.box(0.14, depth, 2, side * width / 2, bottom, 0, M.concreteLight)
+    pb.box(width, 0.12, 0.22, 0, bottom + depth, 0, M.railing)
     if (kind === 'pump') {
-      pb.box(0.7, 0.45, 0.8, 0, 0, -0.4, M.graphite)
-      pb.cyl(0.23, 0.65, 0, 0.65, -0.4, M.blue)
+      pb.cyl(0.29, 0.42, -0.35, -0.25, 0.35, M.motorBlue, 16)
+      pb.cyl(0.12, 0.78, -0.35, 0.34, 0.35, M.pipeBlue, 12)
+      pb.cyl(0.29, 0.42, 0.4, -0.25, 0.35, M.motorBlue, 16)
+      pb.cyl(0.12, 0.78, 0.4, 0.34, 0.35, M.pipeBlue, 12)
       // 接口液位按 m 展示；仅将湿井深度映射到剖面范围。
       ratio = item.level == null ? null : clamp(item.level / depth, 0, 1)
     } else {
       ratio = item.rate == null ? null : clamp(1 - item.rate / 100, 0, 1)
+      pb.cyl(0.16, 0.55, 0, -0.1, 0.65, M.pipeBlue, 12)
     }
-    liquid = new THREE.Mesh(new THREE.BoxGeometry(width - 0.25, 1, 1.18), new THREE.MeshStandardMaterial({ color: ratio == null ? P.offline : P.clarified, opacity: 0.72, transparent: true, depthWrite: false }))
+    liquid = new THREE.Mesh(new THREE.BoxGeometry(width - 0.28, 1, 1.55), new THREE.MeshStandardMaterial({ color: ratio == null ? P.offline : P.clarified, opacity: 0.72, transparent: true, depthWrite: false }))
     group.add(liquid)
-    group.userData.labelY = kind === 'pump' ? 1.25 : -0.5
+    group.userData.labelY = kind === 'pump' ? 1.35 : -0.45
   } else {
-    pb.box(1.2, 0.2, 1, 0, -0.9, 0, M.concrete)
-    pb.cyl(0.26, 0.9, 0, -0.65, 0, M.orange, 16, Math.PI / 2)
-    group.userData.labelY = 0.25
+    pb.box(1.6, 0.22, 1.2, 0, -0.9, 0, M.concrete)
+    pb.cyl(0.42, 0.55, 0, -0.52, 0, M.pipeBlue, 20, Math.PI / 2)
+    pb.cyl(0.3, 0.09, 0, -0.52, 0, M.stainless, 20, Math.PI / 2)
+    pb.box(0.12, 0.8, 0.12, -0.55, -0.43, 0, M.railing)
+    group.userData.labelY = 0.2
   }
   const metricPartIndex = metricMaterial ? [...pb.parts.keys()].indexOf(metricMaterial) : -1
   const builtMeshes = pb.build(group)
@@ -363,8 +382,20 @@ function buildNode(item, kind, x, z) {
 
 export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, storages = EMPTY, csos = EMPTY, selected = null, onSelect, onClose }) {
   const [modeId, setModeId] = useState('dry')
+  const storm = useStormSim({ scope: 'network' })
+  const rainMmH = Number(storm?.state?.rainMmH ?? 0)
+  const [daylight, setDaylight] = useState(true)
   const live = useRef(null), runtime = useRef(null)
-  live.current = { selected, onSelect, mode: MODES.find(m => m.id === modeId) || MODES[0], records: [['plant', plants, -1.6], ['pump', pumps, 4.2], ['storage', storages, 1.15], ['cso', csos, -5.2]] }
+  live.current = { selected, onSelect, mode: MODES.find(m => m.id === modeId) || MODES[0], records: [['plant', plants, -1.6], ['pump', pumps, 4.2], ['storage', storages, 1.15], ['cso', csos, -5.2]], rainMmH, hydraulics: storm.hydraulics, daylight }
+  useEffect(() => {
+    const syncTheme = event => {
+      const theme = String(event?.detail?.theme ?? event?.detail?.mode ?? event?.detail ?? '').toLowerCase()
+      if (/night|dark|夜/.test(theme)) setDaylight(false)
+      if (/day|light|sun|日/.test(theme)) setDaylight(true)
+    }
+    window.addEventListener('sw:twin3d-theme', syncTheme)
+    return () => window.removeEventListener('sw:twin3d-theme', syncTheme)
+  }, [])
   const onReady = useCallback(engine => {
     if (engine.lowGpu) {
       engine.pause('dispatch-scene-assembly')
@@ -376,8 +407,8 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const originalPrepareMaterials = engine.prepareMaterials.bind(engine)
       engine.prepareMaterials = (...args) => { diagnostics.prepareCalls++; return originalPrepareMaterials(...args) }
     }
-    const effects = [], pipes = [], nodes = [], transfers = []
-    let river = null, loader = null
+    const effects = [], pipes = [], nodes = [], transfers = [], processFlows = []
+    let river = null, loader = null, weather = null, outfallSpray = null
     const addEffect = (effect, parent = sceneRoot) => {
       const object = effect.mesh || effect.points || effect.group
       object.traverse(o => { o.userData.noPick = true })
@@ -436,27 +467,65 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
       const base = new THREE.Group(), pb = new PartBuilder()
-      pb.box(21, 0.3, 18, 0, -4.5, 0, M.graphite)
+      pb.box(34, 0.35, 24, 0, -0.35, 0, M.grass)
+      pb.box(33, 0.12, 7.2, 0, -0.25, 4.8, M.asphalt)
+      for (let x = -15; x <= 15; x += 3) pb.box(1.2, 0.018, 0.08, x, -0.12, 4.8, M.floorLine)
+      pb.box(11, 0.18, 0.25, -8, -0.12, -2.8, M.concreteLight)
+      pb.box(10, 0.18, 0.25, 5, -0.12, -2.8, M.concreteLight)
+      pb.box(11, 0.18, 0.25, -8, -0.12, 1.5, M.concreteLight)
+      pb.box(10, 0.18, 0.25, 5, -0.12, 1.5, M.concreteLight)
       pb.build(base); normalizeLowGpuMaterials(base, engine); return base
     } }, { name: '厂区渠道', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
       const base = new THREE.Group(), pb = new PartBuilder()
-      pb.box(20, 0.12, 2.2, 0, -0.12, -1.6, M.concreteDark)
-      pb.box(20, 0.12, 1.8, 0, -0.12, 4.2, M.concreteDark)
-      pb.box(20, 0.16, 2.8, 0, -2.5, -7.1, M.concreteDark)
+      pb.box(19, 0.35, 0.35, 0, -0.2, -2.8, M.concreteDark)
+      pb.box(19, 0.35, 0.35, 0, -0.2, 1.5, M.concreteDark)
+      pb.box(17, 0.25, 2.3, 0, -2.5, -8.4, M.concreteDark)
+      pb.box(16, 0.08, 1.75, 0, -2.34, -8.4, M.water)
+      // 道路雨水口、检查井与厂内管廊。
+      for (let x = -14; x <= 14; x += 4) { pb.cyl(0.34, 0.12, x, -4.12, 4.8, M.concreteLight, 16); pb.cyl(0.22, 0.025, x, -4.045, 4.8, M.grating, 16) }
+      pb.cyl(0.2, 18, 0, -3.55, 4.8, M.pipeBlue, 16, 0, 0, Math.PI / 2)
       pb.build(base)
       normalizeLowGpuMaterials(base, engine); return base
     } }, { name: '河面', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
       const surface = new THREE.Group()
-      river = WaterEffects.createWaterSurface({ width: 20, depth: 2.8, color: P.clarified, waveAmp: 0.06, segX: 24, segZ: 8 })
-      river.mesh.position.set(0, -1.8, -7.1); addEffect(river, surface)
+      river = WaterEffects.createWaterSurface({ width: 24, depth: 3.4, color: 0x3f9db6, waveAmp: 0.08, segX: 24, segZ: 8 })
+      river.mesh.position.set(0, -2.2, -8.4); addEffect(river, surface)
       return surface
+    } }, { name: '写实厂房与泵站工程模块', build: async () => {
+      await yieldLowGpuTask(engine); if (engine.disposed) return null
+      const campus = new THREE.Group(), pb = new PartBuilder()
+      // 默认兜底：控制室、格栅间、鼓风机房与检修平台，按厂区高程阶梯布置。
+      pb.box(2.5, 1.25, 1.55, -5.8, -0.1, -1.2, M.wallPanel); pb.box(2.6, 0.14, 1.65, -5.8, 1.22, -1.2, M.roof)
+      pb.box(2.1, 0.95, 1.25, -2.7, -0.1, -1.2, M.concreteLight); pb.box(2.2, 0.12, 1.35, -2.7, 0.91, -1.2, M.roofLight)
+      for (const x of [2.8, 4.1]) { pb.cyl(0.48, 0.45, x, 0.09, -1.2, M.concreteLight, 20); pb.cyl(0.37, 0.03, x, 0.33, -1.2, M.water, 20) }
+      pb.box(1.2, 0.1, 2.2, 0, 0.05, -3.7, M.stainless)
+      pb.build(campus); normalizeLowGpuMaterials(campus, engine)
+      // 若集成分支提供高精模型，按模块独立挂入；当前无模型时保留本地工程构件。
+      const modelModules = []
+      for (const [file, buildName, position] of [['./models/disp_wwtp_campus.js', 'buildWwtpCampus', [-8, 0, -1.4]], ['./models/disp_pump_storage.js', 'buildPumpStorage', [4, -0.8, 2.6]], ['./models/disp_pipe_river.js', 'buildPipeRiver', [0, -2.2, -8.4]]]) {
+        const mod = MODEL_MODS[file], build = mod?.[buildName]
+        if (!build) continue
+        try { const model = await build({ engine, lowGpu: engine.lowGpu }); const object = model?.isObject3D ? model : model?.group; if (object?.isObject3D) { object.position.set(...position); object.userData.dispatchModel = model; campus.add(object); modelModules.push(model) } } catch (error) { engine._recordTiming?.('dispatch-model-fallback', { file, message: String(error?.message || error) }) }
+      }
+      campus.userData.modelModules = modelModules
+      sceneRoot.userData.dispatchModelModules = modelModules
+      engine.root.userData.dispatchModelModules = modelModules
+      return campus
     } }, ...nodeTasks]
+    tasks.push({ name: '生化池至二沉池水流', build: async () => {
+      await yieldLowGpuTask(engine); if (engine.disposed) return null
+      const flow = addEffect(WaterEffects.createFlowRibbon([[-2.2, 0.2, -0.45], [-1.15, 0.2, -0.45], [0.05, 0.2, -0.45], [1.15, 0.2, -0.45]], { width: 0.16, speed: 0.7, color: P.clarified, arrowColor: P.effluentHi }))
+      processFlows.push(flow); return flow.mesh
+    } })
     const networkNodes = recordItems.filter(({ kind }) => kind === 'pump' || kind === 'storage')
     tasks.push({ name: '截流干管', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const pipe = addPipe([[-9, -3.6, 4.9], [-3, -3.45, 4.9], [3, -3.3, 4.9], [9, -3.15, 4.9]], { radius: 0.2 }); const group = pipe.mesh; group.removeFromParent(); normalizeLowGpuMaterials(group, engine); return group } })
+    tasks.push({ name: '雨水主干管与排口', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; const pipe = addPipe([[-14, -3.7, 4.8], [-8, -3.65, 4.8], [-2, -3.5, 4.8], [2, -3.4, 1.2], [2, -2.7, -8.4]], { radius: 0.15, color: 0x39a9d6, arrowColor: 0xd9f5ff }); const group = pipe.mesh; group.removeFromParent(); return group } })
+    tasks.push({ name: '暴雨超越排口羽流', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; outfallSpray = addEffect(WaterEffects.createSprayJet({ count: engine.lowGpu ? 24 : 72, origin: [2, -2.45, -7.65], dir: [0, -0.05, -1], speed: 1.5, spread: 0.28, width: 0.72 })); outfallSpray.points.visible = false; return outfallSpray.points } })
+    tasks.push({ name: '城市降雨氛围', build: async () => { await yieldLowGpuTask(engine); if (engine.disposed) return null; weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [34, 26], height: 20, count: engine.lowGpu ? 36 : 240 }) || null; weather?.group?.removeFromParent(); if (weather?.group) { sceneRoot.add(weather.group); weather.update?.(0, 0, live.current.rainMmH / 100) } return weather?.group || null } })
     for (const item of networkNodes) tasks.push({ name: '厂站连接支管', build: async () => {
       await yieldLowGpuTask(engine)
       if (engine.disposed) return null
@@ -507,10 +576,18 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
         const plant = nodeById.get('plant:' + String(node.item.plantId ?? ''))
         node.linkPipe.mesh.visible = node.group.visible && !!plant?.group.visible
       }
+      const modules = sceneRoot.userData.dispatchModelModules || []
+      const plantItem = currentRecords.find(([kind]) => kind === 'plant')?.[1]?.[0]
+      const pumpItem = currentRecords.find(([kind]) => kind === 'pump')?.[1]?.[0]
+      modules.forEach((model, index) => {
+        const data = index === 0 ? plantItem : index === 1 ? pumpItem : null
+        try { model.userData?.setLoad?.(data?.load); model.userData?.setState?.(data); model.userData?.setHydraulic?.(live.current.hydraulics) } catch (error) { engine._recordTiming?.('dispatch-model-update-error', { message: String(error?.message || error) }) }
+      })
       refreshLabels(false)
       engine._recordTiming?.('fix13d-diagnostic', { scene: 'dispatch', prepareCalls: diagnostics.prepareCalls, inPlaceUpdates: diagnostics.inPlaceUpdates, nodeCount: nodes.length })
     }
-    engine.camera.position.set(20, 16, 24); engine.controls.target.set(0, -0.5, -0.5); engine.controls.update()
+    engine.scene.background = new THREE.Color(live.current.daylight ? 0xc6e5f4 : 0x071525)
+    engine.camera.position.set(20, 16, 24); engine.controls.target.set(0, -1.3, -1.6); engine.controls.update()
     engine.controls.minDistance = 8; engine.controls.maxDistance = 70
     engine.options.onSelect = data => { if (data) live.current.onSelect?.(data) }
     runtime.current = { engine, nodes, nodeById, defaultLabels: [], lowGpuFrame: null, lastTickAt: null, syncData, diagnostics }
@@ -519,13 +596,22 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
       const now = performance.now(), time = engine.lowGpu ? now / 1000 : t
       const frameDt = engine.lowGpu ? Math.min(0.15, runtime.current.lastTickAt == null ? dt : Math.max(0, (now - runtime.current.lastTickAt) / 1000)) : dt
       runtime.current.lastTickAt = now
-      river?.update(time); if (river) river.setLevel(THREE.MathUtils.damp(river.mesh.position.y, mode.river, 3, frameDt))
-      pipes.forEach(pipe => pipe.update(frameDt * mode.flow))
+      const background = live.current.daylight ? 0xc6e5f4 : 0x071525
+      if (engine.scene.background?.getHex?.() !== background) engine.scene.background = new THREE.Color(background)
+      sceneRoot.traverse(object => { const model = object.userData?.dispatchModel; model?.userData?.animate?.(time, frameDt) })
+      river?.update(time)
+      const rain = live.current.rainMmH / 100, hydraulics = live.current.hydraulics
+      pipes.forEach((pipe, index) => pipe.update(frameDt * (index === 0 ? mode.flow : 0.65 + rain * 1.8)))
+      processFlows.forEach(flow => flow.update(frameDt * (0.45 + rain * 1.35)))
+      weather?.update?.(time, frameDt, rain)
+      if (outfallSpray) { const plume = mode.id === 'storm' ? 1 : mode.id === 'backwater' ? 0.55 : rain; outfallSpray.points.visible = plume > 0.16; outfallSpray.update(frameDt, plume) }
+      river?.setLevel(THREE.MathUtils.damp(river.mesh.position.y, mode.river + (hydraulics?.flood?.riverBackwaterM || 0) * 0.22, 3, frameDt))
       transfers.forEach(ribbon => { ribbon.mesh.visible = mode.id === 'transfer'; if (ribbon.mesh.visible) ribbon.update(frameDt) })
       nodes.forEach(node => {
         node.halo.visible = picked?.kind === node.kind && keyOf(picked) === keyOf(node.item)
         if (node.liquid) {
-          const ratio = node.ratio == null ? 0.01 : clamp(node.ratio + mode.fill, 0.01, 0.97)
+          const stormRise = node.kind === 'pump' ? (hydraulics?.pump?.wetwellRiseM || 0) / node.depth : node.kind === 'storage' ? (hydraulics?.pump?.storageFillPct || 0) / 130 : 0
+          const ratio = node.ratio == null ? (rain > 0 ? stormRise : 0.01) : clamp(node.ratio + mode.fill + stormRise * 0.28, 0.01, 0.97)
           const height = node.depth * ratio
           node.liquid.scale.y = THREE.MathUtils.damp(node.liquid.scale.y, height, 3, frameDt)
           node.liquid.position.y = node.bottom + node.liquid.scale.y / 2
@@ -536,7 +622,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
           node.overflow.spray.update(frameDt, active ? 1 : 0); node.overflow.beacon.update(time, active)
         }
       })
-      const evolving = mode.id !== 'dry' || nodes.some(node => node.item.overflowing === true)
+      const evolving = mode.id !== 'dry' || live.current.rainMmH > 0.5 || nodes.some(node => node.item.overflowing === true)
       if (engine.lowGpu && evolving && runtime.current.lowGpuFrame == null) {
         runtime.current.lowGpuFrame = window.setTimeout(() => {
           if (runtime.current?.engine === engine) runtime.current.lowGpuFrame = null
@@ -571,6 +657,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
         })
         object.removeFromParent(); effect.dispose()
       })
+      weather?.dispose?.()
       engine.root.traverse(child => child.userData.__lowGpuSourceMaterials?.forEach(material => material.dispose()))
       for (const material of new Set(engine.__dispatchLowGpuVariants?.values?.() || [])) material.dispose()
       engine.__dispatchLowGpuMaterials?.clear?.(); engine.__dispatchLowGpuVariants?.clear?.()
@@ -587,6 +674,13 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
     if (modeId === 'dry' && current.lowGpuFrame != null) { window.clearTimeout(current.lowGpuFrame); current.lowGpuFrame = null }
     current.engine.markActive(0)
   }, [modeId])
+  useEffect(() => {
+    const current = runtime.current
+    if (!current) return
+    const modules = current.engine.root.userData.dispatchModelModules || []
+    modules.forEach(model => { try { model.userData?.setHydraulic?.(storm.hydraulics) } catch {} })
+    current.engine.markActive(0)
+  }, [rainMmH, storm.state?.durationH, daylight, storm.hydraulics])
   useEffect(() => { runtime.current?.syncData(live.current.records) }, [plants, pumps, storages, csos])
   useEffect(() => {
     const current = runtime.current
@@ -602,10 +696,11 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   }, [selected])
   const total = plants.length + pumps.length + storages.length + csos.length
   return <div className="drh3d-stage">
-    <TwinCanvas introScene="dispatch" className="drh3d-canvas" engineOpts={{ background: P.bg, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
-      extraTools={<div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>}
-      legend={<><div>地面厂负荷 → 地下提升湿井 / 调蓄舱 → CSO → 受纳河道</div><div>高程为相对地面剖面示意，厂属连线为关系示意；缺测显示暂无</div><div>柱高 / 色阶：实时厂负荷；蓝舱：占用水量；空舱：可用容积</div><div>工况水位、倒流及 CSO 光效为本地推演；标牌保留实时值</div>{!total && <div>暂无厂站池口数据</div>}</>} />
+    <TwinCanvas introScene="dispatch" className="drh3d-canvas" engineOpts={{ background: 0xc6e5f4, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
+      extraTools={<div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}<button type="button" onClick={() => setDaylight(value => !value)}>{daylight ? '切换夜景' : '切换日景'}</button>{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>}
+      legend={<><div>街道雨污管网 → 提升泵站与调蓄池 → 污水厂处理 → 排口拍门入河</div><div>蓝色流带：雨水主干管 · 青色流带：厂间转输 · 入河羽流：暴雨超越</div><div>厂负荷、湿井液位、池容和排口状态绑定实时数据；缺测如实显示暂无</div><div>本地降雨与水力过程为联调推演，标牌显示实时值</div>{!total && <div>暂无厂站池口数据</div>}</>} />
     <div className="drh3d-readonly">本地只读高程联调推演，不直接下发自控</div>
+    <div className="drh3d-storm" data-blockers=""><StormSimBar scope="network" compact /><div className="drh3d-rain-levels" aria-label="六档降雨情景">{RAIN_LEVELS.map(level => <button key={level.value} type="button" aria-pressed={rainMmH === level.value} className={rainMmH === level.value ? 'is-active' : ''} onClick={() => storm.setParams({ rainMmH: level.value })}>{level.label}</button>)}</div></div>
     <div className="drh3d-selected">当前选中：{selected?.name || '无'} · {plants.length} 厂 / {pumps.length} 站 / {storages.length} 池 / {csos.length} 排口</div>
   </div>
 }
