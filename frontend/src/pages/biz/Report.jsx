@@ -9,10 +9,14 @@ import {
 } from './kit'
 import { Rural, Fault, ConsumptionBar, QualityLinks } from './ReportRural' // T22-3
 import { standardFor, exceeds, limitText, finiteValue } from './ReportStdRule'
+import ReportMonthly from './ReportMonthly'
+import MaintPlanPanel from './MaintPlanPanel'
 
 export default function Report({ sub }) {
   if (sub === 'daily') return <Daily />
+  if (sub === 'monthly') return <ReportMonthly />
   if (sub === 'inspect') return <Inspect />
+  if (sub === 'maint') return <MaintPlanPanel />
   if (sub === 'rural') return <Rural /> // T22-3
   if (sub === 'fault') return <Fault /> // T22-3
   return <Lab />
@@ -40,16 +44,22 @@ function Lab() {
   const plants = usePlants()
   const [plantId, day, setQs] = usePlantDay(plants)
   const { can } = useBiz()
-  const st = useLoad(() => plantId ? biz.get('/report/lab', { plantId, day }) : Promise.resolve(null), [plantId, day])
   const [vals, setVals] = useState({})
   const [standard, setStandard] = useState('suzhou')
+  const sector = standard === 'supply' ? 'supply' : 'wwtp'
+  const st = useLoad(() => plantId ? biz.get('/report/ops/lab', { plantId, day, sector, standard }) : Promise.resolve(null), [plantId, day, sector, standard])
   const [run, busy] = useAct()
-  const d = String(st.data?.plantId) === String(plantId) && st.data?.day === day ? st.data : null
+  const d = String(st.data?.plantId) === String(plantId) && st.data?.day === day && st.data?.sector === sector ? st.data : null
   useEffect(() => {
     const v = {}; (d?.items || []).forEach(i => { v[i.code] = i.value == null ? '' : String(i.value) }); setVals(v)
   }, [d])
   const editable = can('report.lab.edit')
-  const rule = i => standardFor(i, standard)
+  const rule = i => {
+    const r = standardFor(i, standard)
+    if (r) return r
+    if (i.min != null || i.hasMax) return { min: i.min ?? undefined, max: i.hasMax ? i.limit : undefined, label: i.rule || '行业标准' }
+    return null
+  }
   const isOver = i => exceeds(vals[i.code], rule(i))
   const online = useLoad(async () => {
     const codes = (d?.items || []).map(i => i.code)
@@ -78,7 +88,7 @@ function Lab() {
       if (!Number.isFinite(x) || x < 0) return alertBad(i.name)
       values[i.code] = x
     }
-    run(() => biz.put('/report/lab', { plantId: Number(plantId), day, values })).then(r => {
+    run(() => biz.put('/report/ops/lab', { plantId: Number(plantId), day, sector, standard, values })).then(r => {
       if (!r) return
       st.reload()
       ;(r.over && (Array.isArray(r.over) ? r.over.length : r.over)) ? alertOver(r.over) : null
@@ -86,13 +96,13 @@ function Lab() {
   }
   const chart = useMemo(() => {
     if (!d?.history?.length) return null
-    const codes = (d.items || []).filter(i => i.limit > 0).slice(0, 5)
+    const codes = (d.items || []).filter(i => i.hasMax || i.limit > 0).slice(0, 5)
     return light({
       legend: { data: codes.map(c => c.name), top: 0, right: 10, textStyle: { color: '#4b5b70' } },
-      xAxis: { type: 'category', data: d.history.map(h => h.day.slice(5)) }, yAxis: { type: 'value', name: 'mg/L' },
+      xAxis: { type: 'category', data: d.history.map(h => h.day.slice(5)) }, yAxis: { type: 'value', name: sector === 'supply' ? '检测值' : 'mg/L' },
       series: codes.map(c => ({ name: c.name, type: 'line', smooth: true, connectNulls: true, data: d.history.map(h => h.values?.[c.code] ?? null) })),
     })
-  }, [d])
+  }, [d, sector])
   if (!plants.length) return <div className="biz-alert biz-warn">当前组织下没有可填报的厂站，请在顶栏切换到具体厂站或其上级组织。</div>
   return <>
     <PlantDayBar plants={plants} plantId={plantId} day={day} setQs={setQs}>
@@ -107,8 +117,9 @@ function Lab() {
         <Stat k="最后录入" v={<span style={{ fontSize: 15 }}>{d.operator || '--'} {d.updatedAt ? fmtT(d.updatedAt) : ''}</span>} />
       </div>
       <div className="biz-alert" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <b>标准阈值</b><Select value={standard} onChange={setStandard} options={[{ v: 'suzhou', n: '污水 · 苏州特别排放限值' }, { v: 'gb', n: '污水 · GB 18918 一级A' }, { v: 'supply', n: '供水 · GB 5749-2022' }]} />
-        <span>{standard === 'supply' ? '浊度 ≤1 NTU · pH 6.5–8.5 · 氨氮 ≤0.5 · 高锰酸盐指数 ≤3 mg/L · 出厂游离氯 0.3–4 mg/L' : standard === 'gb' ? 'COD ≤50 · 氨氮 ≤5（≤12℃时 8）· 总氮 ≤15 · 总磷 ≤0.5 mg/L' : 'COD ≤30 · 氨氮 ≤1.5 · 总氮 ≤10 · 总磷 ≤0.3 mg/L'}</span>
+        <b>业态与标准</b><Select value={standard} onChange={setStandard} options={[{ v: 'suzhou', n: '污水 · 苏州特别排放限值' }, { v: 'gb', n: '污水 · GB 18918 一级A' }, { v: 'supply', n: '供水 · GB 5749-2022' }]} />
+        {sector === 'supply' ? <Tag c="blue">供水专属指标</Tag> : <Tag c="green">污水专属指标</Tag>}
+        <span>{standard === 'supply' ? '浊度 ≤1 NTU · 出厂游离氯 0.3–4 · 末梢余氯 ≥0.05 · pH 6.5–8.5 · CODMn ≤3 · 菌落总数 ≤100 CFU/mL · 大肠菌群 0' : standard === 'gb' ? 'COD ≤50 · 氨氮 ≤5（≤12℃时 8）· 总氮 ≤15 · 总磷 ≤0.5 mg/L' : 'COD ≤30 · 氨氮 ≤1.5 · 总氮 ≤10 · 总磷 ≤0.3 mg/L'}</span>
       </div>
       <div className="biz-muted" style={{ marginBottom: 12 }}>按实际水样用途选择标准；苏州值为本系统项目预警口径，最终以排污许可为准。一级A氨氮暂按常温值预警；供水余氯按出厂水游离氯口径。无适用规则的进水/工艺项目不判为达标。</div>
       {overN > 0 && <div className="biz-alert biz-err">有 {overN} 项超出当前标准范围，请复核水样与处理工况；保存仍按厂站配置生成后台预警。</div>}
@@ -142,8 +153,8 @@ function Daily() {
   const tab = qs('tab') || 'fill'
   const st = useLoad(() => biz.get('/report/daily/list', { status: 'submitted', size: 1 }), [])
   return <>
-    <Tabs value={tab} onChange={t => setQs({ tab: t })} items={[{ k: 'fill', n: '日报填报' }, { k: 'list', n: '日报列表', c: st.data?.pending }]} />
-    {tab === 'list' ? <DailyList onChanged={st.reload} /> : <DailyFill onChanged={st.reload} />}
+    <Tabs value={tab} onChange={t => setQs({ tab: t })} items={[{ k: 'fill', n: '日报填报' }, { k: 'list', n: '日报列表', c: st.data?.pending }, { k: 'monthly', n: '运行月报' }]} />
+    {tab === 'monthly' ? <ReportMonthly /> : tab === 'list' ? <DailyList onChanged={st.reload} /> : <DailyFill onChanged={st.reload} />}
   </>
 }
 
@@ -242,22 +253,38 @@ function DailyList({ onChanged }) {
   </Card>
 }
 
-// ---------------------------------------------------------------- 巡检记录
+// ---------------------------------------------------------------- 统一巡检记录、计划与闭环验收
+const acceptColor = { none: 'gray', wait_wo: 'blue', ready_accept: 'orange', accepted: 'green', rejected: 'red' }
+
 function Inspect() {
+  const [qs, setQs] = useQS()
+  const itab = ['records', 'plans', 'maint'].includes(qs('itab')) ? qs('itab') : 'records'
+  return <>
+    <Tabs value={itab} onChange={k => setQs({ itab: k })} items={[
+      { k: 'records', n: '巡检执行与闭环验收' },
+      { k: 'plans', n: '巡检计划管理' },
+      { k: 'maint', n: '定期维保与设备报修' },
+    ]} />
+    {itab === 'plans' ? <InspectPlans /> : itab === 'maint' ? <MaintPlanPanel /> : <InspectRecords />}
+  </>
+}
+
+function InspectRecords() {
   const [qs, setQs] = useQS()
   const { can } = useBiz()
   const plantId = qs('plantId'), day = qs('day'), abnormal = qs('abnormal') === '1', id = qs('id')
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
-  const st = useLoad(() => biz.get('/report/inspections', { plantId, day, abnormal, page, size: 20 }), [plantId, day, abnormal, page])
+  const st = useLoad(() => biz.get('/report/ops/inspect/records', { plantId, day, abnormal, page, size: 20 }), [plantId, day, abnormal, page])
   const d = st.data
   return <>
     {d && <div className="biz-stats">
       <Stat k="今日巡检" v={d.stats?.today} unit="次" />
-      <Stat k="待处理异常" v={d.stats?.pendingAbnormal} color={d.stats?.pendingAbnormal ? '#dc2626' : undefined} onClick={() => setQs({ abnormal: '1' })} />
+      <Stat k="异常待转工单" v={d.stats?.pendingAbnormal} color={d.stats?.pendingAbnormal ? '#dc2626' : undefined} onClick={() => setQs({ abnormal: '1' })} />
+      <Stat k="待验收(工单已闭环)" v={d.stats?.readyAccept ?? 0} color={d.stats?.readyAccept ? '#d97706' : '#16a34a'} onClick={() => setQs({ abnormal: '1' })} />
       <Stat k="记录总数" v={d.total} />
     </div>}
-    <Card flush title="巡检记录" ext={<>
+    <Card flush title="巡检记录（计划 → 执行 → 工单 → 验收闭环）" ext={<>
       <PlantSelect value={plantId} onChange={v => { setPage(1); setQs({ plantId: v }) }} />
       <Input type="date" value={day} onChange={v => { setPage(1); setQs({ day: v }) }} />
       <Btn kind={abnormal ? 'pri' : undefined} onClick={() => { setPage(1); setQs({ abnormal: abnormal ? '' : '1' }) }}>只看异常</Btn>
@@ -265,9 +292,12 @@ function Inspect() {
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} columns={[
-          { k: 'day', t: '日期' }, { k: 'shift', t: '班次' }, { k: 'plantName', t: '厂站' }, { k: 'route', t: '巡检路线' },
+          { k: 'day', t: '日期' }, { k: 'shift', t: '班次' }, { k: 'plantName', t: '厂站' },
+          { k: 'planName', t: '关联计划', r: x => x.planName || <span className="biz-muted">通用巡检</span> },
+          { k: 'route', t: '巡检路线' },
           { k: 'inspector', t: '巡检人' }, { k: 'total', t: '巡检点', num: true },
           { k: 'abnormal', t: '异常', num: true, r: x => x.abnormal ? <span className="biz-over">{x.abnormal}</span> : 0 },
+          { k: 'acceptStatusName', t: '闭环验收', r: x => <Tag c={acceptColor[x.acceptStatus] || 'gray'}>{x.acceptStatusName || '无需验收'}</Tag> },
           { k: 'createdAt', t: '登记时间', r: x => fmtT(x.createdAt) },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
@@ -280,23 +310,44 @@ function Inspect() {
 
 function InspDetail({ id, onClose, onChanged }) {
   const go = useNavigate()
-  const st = useLoad(() => biz.get(`/report/inspections/${id}`), [id])
+  const st = useLoad(() => biz.get(`/report/ops/inspect/records/${id}`), [id])
   const [run, busy] = useAct()
   const d = st.data
-  const toWo = it => run(() => biz.post(`/report/inspections/items/${it.id}/towo`), '已转工单').then(w => { if (w) { st.reload(); onChanged() } })
-  return <Drawer title="巡检详情" onClose={onClose} width={720}>
+  const toWo = it => run(() => biz.post(`/report/ops/inspect/items/${it.id}/towo`), '已转工单').then(w => { if (w) { st.reload(); onChanged() } })
+  const acceptItem = async (it, pass) => {
+    const note = await askText(pass ? `验收通过：${it.point}` : `退回整改：${it.point}`, {
+      required: !pass, danger: !pass, placeholder: pass ? '验收复核意见（选填）' : '请填写退回整改原因（必填）',
+    })
+    if (note == null) return
+    run(() => biz.post('/report/ops/inspect/accept', { itemId: it.id, pass, note }), pass ? '已验收闭环' : '已退回并派发复查工单')
+      .then(r => { if (r) { st.reload(); onChanged() } })
+  }
+  return <Drawer title="巡检详情与验收闭环" onClose={onClose} width={820}>
     {!d ? <Loading st={st} /> : <>
       <dl className="biz-desc">
         <div><dt>厂站</dt><dd>{d.inspection.plantName}</dd></div><div><dt>日期班次</dt><dd>{d.inspection.day} {d.inspection.shift}</dd></div>
-        <div><dt>巡检路线</dt><dd>{d.inspection.route}</dd></div><div><dt>巡检人</dt><dd>{d.inspection.inspector}</dd></div>
-        <div className="biz-full"><dt>备注</dt><dd>{d.inspection.remark || '--'}</dd></div>
+        <div><dt>关联计划</dt><dd>{d.planName || '通用全厂巡检'}</dd></div><div><dt>巡检路线</dt><dd>{d.inspection.route}</dd></div>
+        <div><dt>巡检人</dt><dd>{d.inspection.inspector}</dd></div><div><dt>备注</dt><dd>{d.inspection.remark || '--'}</dd></div>
       </dl>
       <Table rows={d.items} rowClass={x => x.result === 'abnormal' && 'biz-row-over'} columns={[
         { k: 'area', t: '区域' }, { k: 'point', t: '巡检点' },
         { k: 'result', t: '结果', r: x => x.result === 'abnormal' ? <Tag c="red">异常</Tag> : <Tag c="green">正常</Tag> },
         { k: 'detail', t: '描述' },
-        { k: 'wo', t: '工单', r: x => x.workOrderId ? <a onClick={() => go(`/biz/order/workorders?id=${x.workOrderId}`)}>{x.woCode} {x.woStatusName}</a>
-          : x.result === 'abnormal' && d.canToWo ? <Btn sm kind="pri" disabled={busy} onClick={() => toWo(x)}>转工单</Btn> : '' },
+        { k: 'wo', t: '工单与验收', r: x => {
+          if (x.result !== 'abnormal') return <span className="biz-muted">正常</span>
+          if (!x.workOrderId) return d.canToWo ? <Btn sm kind="pri" disabled={busy} onClick={() => toWo(x)}>转工单</Btn> : <Tag c="gray">待转单</Tag>
+          return <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <a onClick={() => go(`/biz/order/workorders?id=${x.workOrderId}`)}>{x.woCode} {x.woStatusName}</a>
+            <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Tag c={acceptColor[x.acceptStatus] || 'gray'}>{x.acceptStatusName || '处理中'}</Tag>
+              {x.acceptStatus === 'ready_accept' && d.canAccept && <>
+                <Btn sm kind="ok" disabled={busy} onClick={() => acceptItem(x, true)}>验收通过</Btn>
+                <Btn sm kind="danger" disabled={busy} onClick={() => acceptItem(x, false)}>退回</Btn>
+              </>}
+            </div>
+            {x.acceptedBy && <span className="biz-muted" style={{ fontSize: 12 }}>{x.acceptedBy}：{x.acceptNote}</span>}
+          </div>
+        } },
       ]} />
     </>}
   </Drawer>
@@ -305,26 +356,44 @@ function InspDetail({ id, onClose, onChanged }) {
 function InspAdd({ onClose, onDone }) {
   const plants = usePlants()
   const pts = useLoad(() => biz.get('/report/inspect-points'), [])
-  const [f, setF] = useState({ plantId: '', day: today(), shift: new Date().getHours() >= 8 && new Date().getHours() < 20 ? '白班' : '夜班', route: '全厂工艺巡检', remark: '' })
+  const [f, setF] = useState({ plantId: '', planId: '', day: today(), shift: new Date().getHours() >= 8 && new Date().getHours() < 20 ? '白班' : '夜班', route: '全厂工艺巡检', remark: '' })
   const [items, setItems] = useState([])
   const [run, busy] = useAct()
-  useEffect(() => { if (pts.data) setItems(pts.data.map(p => ({ ...p, result: 'normal', detail: '' }))) }, [pts.data])
+  const plansSt = useLoad(() => f.plantId ? biz.get('/report/ops/inspect/plans', { plantId: f.plantId }) : Promise.resolve([]), [f.plantId])
+  const plans = (plansSt.data || []).filter(p => p.status === 'enabled')
+
   useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
+  useEffect(() => {
+    if (f.planId) {
+      const p = plans.find(x => String(x.id) === String(f.planId))
+      if (p?.parsedItems?.length) {
+        setItems(p.parsedItems.map(it => ({ ...it, result: 'normal', detail: '' })))
+        setF(x => ({ ...x, route: p.route || p.name }))
+        return
+      }
+    }
+    if (pts.data) setItems(pts.data.map(p => ({ ...p, result: 'normal', detail: '' })))
+  }, [pts.data, f.planId, plansSt.data])
+
   const setIt = (i, patch) => setItems(l => l.map((x, j) => j === i ? { ...x, ...patch } : x))
   const abn = items.filter(x => x.result === 'abnormal').length
   const submit = () => {
     if (!f.plantId || !f.route.trim()) return window.alert('请选择厂站并填写巡检路线')
     const bad = items.find(x => x.result === 'abnormal' && !x.detail.trim())
     if (bad) return window.alert(`「${bad.point}」为异常，请填写异常描述`)
-    run(() => biz.post('/report/inspections', { ...f, plantId: Number(f.plantId), items: items.map(({ area, point, result, detail }) => ({ area, point, result, detail })) }),
-      abn ? `已登记，${abn} 个异常点` : '巡检已登记').then(r => r && onDone(r.id))
+    run(() => biz.post('/report/ops/inspect/records', {
+      ...f, plantId: Number(f.plantId), planId: Number(f.planId || 0),
+      items: items.map(({ area, point, result, detail }) => ({ area, point, result, detail })),
+    }), abn ? `已登记，${abn} 个异常点` : '巡检已登记').then(r => r && onDone(r.id))
   }
-  return <Modal title="巡检登记" width={820} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>提交</Btn></>}>
+  return <Modal title="统一巡检登记" width={820} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>提交</Btn></>}>
     <div className="biz-form biz-three" style={{ marginBottom: 12 }}>
-      <Field label="厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => setF(x => ({ ...x, plantId: v }))} /></Field>
+      <Field label="厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => setF(x => ({ ...x, plantId: v, planId: '' }))} /></Field>
+      <Field label="关联巡检计划"><Select value={f.planId} onChange={v => setF(x => ({ ...x, planId: v }))} all="通用全厂巡检（12 点位）"
+        options={plans.map(p => ({ v: String(p.id), n: `${p.code} ${p.name} (${p.cycle})` }))} /></Field>
       <Field label="日期" req><Input type="date" max={today()} value={f.day} onChange={v => setF(x => ({ ...x, day: v }))} /></Field>
       <Field label="班次" req><Select value={f.shift} onChange={v => setF(x => ({ ...x, shift: v }))} options={['白班', '夜班']} /></Field>
-      <Field label="巡检路线" req full><Input value={f.route} onChange={v => setF(x => ({ ...x, route: v }))} /></Field>
+      <Field label="巡检路线" req style={{ gridColumn: 'span 2' }}><Input value={f.route} onChange={v => setF(x => ({ ...x, route: v }))} /></Field>
     </div>
     {!pts.data ? <Loading st={pts} /> : <Table rowKey="point" rows={items.map((x, i) => ({ ...x, i }))} rowClass={x => x.result === 'abnormal' && 'biz-row-over'} columns={[
       { k: 'area', t: '区域', w: 110 }, { k: 'point', t: '巡检点' },
@@ -333,5 +402,59 @@ function InspAdd({ onClose, onDone }) {
         placeholder={x.result === 'abnormal' ? '必填' : ''} onChange={v => setIt(x.i, { detail: v })} style={{ width: '100%' }} /> },
     ]} />}
     <div className="biz-form biz-one" style={{ marginTop: 12 }}><Field label="备注"><Input value={f.remark} onChange={v => setF(x => ({ ...x, remark: v }))} /></Field></div>
+  </Modal>
+}
+
+function InspectPlans() {
+  const { can } = useBiz()
+  const [qs, setQs] = useQS()
+  const plantId = qs('plantId')
+  const [adding, setAdding] = useState(false)
+  const st = useLoad(() => biz.get('/report/ops/inspect/plans', { plantId }), [plantId])
+  const [run, busy] = useAct()
+  const toggle = p => {
+    const to = p.status === 'enabled' ? 'paused' : 'enabled'
+    run(() => biz.post(`/report/ops/inspect/plans/${p.id}/status`, { status: to }), to === 'paused' ? '计划已暂停' : '计划已启用')
+      .then(r => r && st.reload())
+  }
+  return <>
+    <Card flush title="统一巡检计划（EqInspectPlan）" ext={<>
+      <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
+      {can('equip.inspect.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建巡检计划</Btn>}
+    </>}>
+      {!st.data ? <Loading st={st} /> : <Table rows={st.data} rowClass={p => p.status !== 'enabled' && 'biz-muted'} empty="暂无巡检计划" columns={[
+        { k: 'code', t: '编号' }, { k: 'plantName', t: '厂站' }, { k: 'name', t: '计划名称' }, { k: 'kind', t: '类型' },
+        { k: 'route', t: '路线' }, { k: 'cycle', t: '周期' }, { k: 'points', t: '点位数', num: true },
+        { k: 'owner', t: '负责人' },
+        { k: 'rate14', t: '近14天执行率', num: true, r: p => `${fmtN(p.rate14, 1)}% (${p.count14}次)` },
+        { k: 'status', t: '状态', r: p => p.status === 'enabled' ? <Tag c="green">启用</Tag> : <Tag c="gray">已暂停</Tag> },
+        { k: 'op', t: '操作', r: p => can('equip.inspect.edit') ? <Btn sm kind="link" disabled={busy} onClick={() => toggle(p)}>{p.status === 'enabled' ? '暂停' : '启用'}</Btn> : '--' },
+      ]} />}
+    </Card>
+    {adding && <InspectPlanCreate onClose={() => setAdding(false)} onDone={() => { setAdding(false); st.reload() }} />}
+  </>
+}
+
+function InspectPlanCreate({ onClose, onDone }) {
+  const plants = usePlants()
+  const [f, setF] = useState({ plantId: '', name: '', kind: '日常巡检', route: '', cycle: '每日', team: '甲班', owner: '', items: '' })
+  const [run, busy] = useAct()
+  useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
+  const submit = () => {
+    if (!f.plantId || !f.name.trim() || !f.items.trim()) return window.alert('请选择厂站并填写计划名称和巡检点位项')
+    run(() => biz.post('/report/ops/inspect/plans', { ...f, plantId: Number(f.plantId) }), '巡检计划已新增').then(r => r && onDone())
+  }
+  return <Modal title="新建巡检计划" width={600} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>保存</Btn></>}>
+    <div className="biz-form">
+      <Field label="厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => setF(x => ({ ...x, plantId: v }))} /></Field>
+      <Field label="计划名称" req><Input value={f.name} placeholder="如：二沉池与鼓风机专项巡检" onChange={v => setF(x => ({ ...x, name: v }))} /></Field>
+      <Field label="类型"><Select value={f.kind} onChange={v => setF(x => ({ ...x, kind: v }))} options={['日常巡检', '专项巡检', '安全巡检']} /></Field>
+      <Field label="周期"><Select value={f.cycle} onChange={v => setF(x => ({ ...x, cycle: v }))} options={['每班', '每日', '每周']} /></Field>
+      <Field label="巡检路线"><Input value={f.route} placeholder="默认同计划名称" onChange={v => setF(x => ({ ...x, route: v }))} /></Field>
+      <Field label="责任班组"><Input value={f.team} onChange={v => setF(x => ({ ...x, team: v }))} /></Field>
+      <Field label="巡检点位/检查项（用分号或换行分隔）" req full>
+        <Area value={f.items} placeholder="例如：粗格栅液位与运行声音；进水泵房电机温度；生物池曝气均匀性" onChange={v => setF(x => ({ ...x, items: v }))} />
+      </Field>
+    </div>
   </Modal>
 }
