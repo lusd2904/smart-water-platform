@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -21,13 +20,17 @@ func iotAuthTestSetup(t *testing.T, code string) (*gorm.DB, string, time.Time) {
 	if err := db.AutoMigrate(&IotDevice{}); err != nil {
 		t.Fatal(err)
 	}
-	var entropy [32]byte
-	if _, err := rand.Read(entropy[:]); err != nil {
-		t.Fatal("cannot generate test credential")
+	// T29-I3: signing keys live in SW_IOT_DEVICE_KEY_DIR; the database only keeps a verifier.
+	t29i3TestDirectory(t)
+	secret, err := t29i3DeviceKey(code, true)
+	if err != nil {
+		t.Fatal("cannot provision test device key")
 	}
-	hash := sha256.Sum256(entropy[:])
-	secret := hex.EncodeToString(hash[:])
-	if err := db.Create(&IotDevice{IotCode: code, ProductKey: "pump", PlantID: 7, SecretHash: secret}).Error; err != nil {
+	verifier, err := t29i3KeyVerifier(code, secret)
+	if err != nil {
+		t.Fatal("cannot derive test verifier")
+	}
+	if err := db.Create(&IotDevice{IotCode: code, ProductKey: "pump", PlantID: 7, SecretHash: verifier}).Error; err != nil {
 		t.Fatal(err)
 	}
 	conn, err := db.DB()
