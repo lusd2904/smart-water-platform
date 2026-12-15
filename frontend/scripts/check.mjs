@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e() + '；' + await checkT26Fix17a() + '；' + await checkT26Fix15b() + '；' + await checkT26Fix14a() + '；' + await checkT26Fix17b() + '；' + await checkT26Fix17f() + '；' + await checkT26Fix18b() + '；' + await checkT26Fix16c() + '；' + await checkT26Fix17d() + '；' + await checkT26Fix17e() + '；' + await checkT26Fix17c() + '；' + await checkT26Fix13i() + '；' + await checkT26Fix17g()
 }
 
 async function checkT26Fix9() {
@@ -1231,4 +1231,27 @@ async function checkT26Fix13i() {
   requireText(world, 'if (object?.isObject3D) object.visible = true', '真实模型预热完成或失败后都恢复可见')
   requireText(world, "this.engine.resume('reservoir-placeholder-idle-prewarm')", '销毁或切换水库时释放占位预热暂停')
   return 'T26-FIX-13i：首开 React 阻塞诊断、同步路径前移、低显卡占位材质与空闲预热检查通过'
+}
+
+async function checkT26Fix17g() {
+  const read = path => readFile(join(root, path), 'utf8')
+  const [registry, page, api] = await Promise.all([
+    read('src/pages/registry.js'),
+    read('src/pages/crossdomain/Crossdomain.jsx'),
+    read('src/pages/crossdomain/api.js'),
+  ])
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-17g 不变量失败：' + label) }
+  requireMatch(registry, /cockpit\['\/cockpit\/crossdomain'\] = React\.lazy\(\(\) => import\('\.\/crossdomain\/Crossdomain\.jsx'\)\)/, '登记跨域态势页面路由')
+  requireMatch(page, /useMap3D[\s\S]*Map3D/, '使用项目 Map3D 地图底座')
+  requireMatch(page, /供水调度[\s\S]*排水调度/, '提供供水与排水驾驶舱跳转')
+  const summaryJump = /navigate\((?:item|order)\.domain === 'supply' \? '\/supply\/dispatch' : '\/drainage\/dispatch'\)/g
+  if ((page.match(summaryJump) || []).length !== 2) throw new Error('T26-FIX-17g 不变量失败：告警与调度摘要都跳转到对应驾驶舱')
+  const navigationTargets = [...page.matchAll(/navigate\(([^)]*)\)/g)].map(match => match[1].trim())
+  const isCockpitTarget = target => /^'\/(?:supply|drainage)\/dispatch'$/.test(target) || /^(?:item|order|selectedNode)\.domain === 'supply' \? '\/supply\/dispatch' : '\/drainage\/dispatch'$/.test(target)
+  if (!navigationTargets.length || navigationTargets.some(target => !isCockpitTarget(target))) throw new Error('T26-FIX-17g 不变量失败：一键跳转仅可进入供水或排水态势/指挥驾驶舱')
+  if (/<form\b|\/(?:biz\/order\/dispatch|biz\/work\/alarms)/i.test(page)) throw new Error('T26-FIX-17g 不变量失败：跨域页面不得加入填报、台账或审批入口')
+  requireMatch(page, /当前组织范围暂无厂站或管网数据/, '空数据时显示空态')
+  requireMatch(page, /供水演示[\s\S]*数据源：|供水为 ext_seed 演示数据/, '标识演示数据来源')
+  requireMatch(api, /http\.get\('\/crossdomain\/overview', \{ signal \}\)/, '读取跨域只读总览 API')
+  return 'T26-FIX-17g：跨域页面路由、地图、跳转、空态与数据来源检查通过'
 }

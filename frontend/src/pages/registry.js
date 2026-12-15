@@ -20,4 +20,5 @@ function withPageSuspense(routes) {
   return wrapped
 }
 
+cockpit['/cockpit/crossdomain'] = React.lazy(() => import('./crossdomain/Crossdomain.jsx'))
 export default withPageSuspense({ ...cockpit, ...wwtp, ...drainage, ...ai, ...supply, ...hydro, ...rural })
