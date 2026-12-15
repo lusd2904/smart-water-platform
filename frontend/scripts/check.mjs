@@ -59,7 +59,7 @@ async function checkSource() {
     }
   }
   await import('../src/pages/drainage/net3d/check-underground-net3d.mjs')
-  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h()
+  return '已检查 ' + files.length + ' 个源文件；' + await checkPump3d() + '；' + await checkT26Fix9() + '；' + await checkT26Fix13() + '；' + await checkT26Fix13b() + '；' + await checkT26Fix13c() + '；' + await checkT26Fix13d() + '；' + await checkT26Fix13e() + '；' + await checkT26Fix13f() + '；' + await checkT26Fix13g() + '；' + await checkT26Fix12() + '；' + await checkT26Fix12d() + '；' + await checkT26Fix12e() + '；' + await checkT26Fix12f() + '；' + await checkT26Fix7BD() + '；' + await checkT26Fix13h() + '；' + await checkT26Fix16e()
 }
 
 async function checkT26Fix9() {
@@ -856,4 +856,27 @@ async function checkT26Fix7BD() {
   requireText(project, 'scenePointId === undefined ? curP?.id : scenePointId', '大坝测点保留初始默认项并支持显式清空')
   requireText(source, 'top: 122, left: 16, right: 16, bottom: 0', '沉浸舞台遮住底层面板')
   return 'T26-FIX-7BD：3D 空白拾取/拖拽与水厂取景/舞台边界检查通过'
+}
+
+async function checkT26Fix16e() {
+  const scene = await readFile(join(root, 'src/pages/drainage/net3d/UndergroundNetScene.js'), 'utf8')
+  const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-16e 不变量失败：' + label) }
+  const framePaths = [
+    ['updateArrows', 'const updateArrows =', '  updateArrows()'],
+    ['updateSurgeIndicators', 'const updateSurgeIndicators =', '  const screenRadiusAt'],
+    ['updatePipeJoints', 'const updatePipeJoints =', '  const updateScreenWidths'],
+    ['updateScreenWidths', 'const updateScreenWidths =', '  const scheduleScreenWidthUpdate'],
+    ['tick callback', 'engine?.setTick?.((t, dt) => {', '  }, { continuous: false })'],
+  ]
+  const temporaryThreeObjects = /\bnew\s+(?:THREE\s*\.\s*)?(?:Object3D|Vector[234]|Matrix[34]|Color|Quaternion)\s*\(/
+  for (const [label, startMarker, endMarker] of framePaths) {
+    const start = scene.indexOf(startMarker), end = scene.indexOf(endMarker, start)
+    if (start < 0 || end < 0) throw new Error('T26-FIX-16e 不变量失败：无法定位 ' + label + ' 更新路径')
+    if (temporaryThreeObjects.test(scene.slice(start, end))) throw new Error('T26-FIX-16e 不变量失败：' + label + ' 更新路径不得逐次创建 Three.js 临时对象')
+  }
+  requireMatch(scene, /const arrowDummy = new THREE\.Object3D\(\), arrowDelta = new THREE\.Vector3\(\), arrowColor = new THREE\.Color\(0x8fefff\)/, '箭头更新复用 Object3D、Vector3 与 Color')
+  requireMatch(scene, /const surgeDummy = new THREE\.Object3D\(\)[\s\S]*const updateSurgeIndicators =/, '溢流动画在闭包中复用 Object3D')
+  requireMatch(scene, /const widthUpdateDummy = new THREE\.Object3D\(\), widthCameraView = new THREE\.Matrix4\(\)/, '管径更新复用 Object3D 与 Matrix4')
+  requireMatch(scene, /view: widthCameraView\.copy\(engine\.camera\.matrixWorldInverse\)/, '相机宽度更新复用 Matrix4 快照')
+  return 'T26-FIX-16e：逐帧与相机更新路径复用 Three.js 临时对象检查通过'
 }

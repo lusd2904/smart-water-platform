@@ -531,14 +531,15 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     diagnostics.totalPipeBuildMs = nowMs() - totalStartedAt
     if (!pipeJointMesh) { widthUpdateReady = true; if (widthUpdateRequested) scheduleScreenWidthUpdate() }
   }
+  const buildJointDummy = new THREE.Object3D()
   const updatePipeJointInstances = async mesh => {
     let end = 0
     while (end < pipeJointEntries.length) {
-      const sliceStart = nowMs(), jointDummy = new THREE.Object3D()
+      const sliceStart = nowMs()
       do {
         const entry = pipeJointEntries[end]
-        jointDummy.position.copy(entry.position); jointDummy.scale.setScalar(entry.radius * 1.015); jointDummy.updateMatrix()
-        mesh.setMatrixAt(end, jointDummy.matrix); mesh.setColorAt(end, entry.color); end++
+        buildJointDummy.position.copy(entry.position); buildJointDummy.scale.setScalar(entry.radius * 1.015); buildJointDummy.updateMatrix()
+        mesh.setMatrixAt(end, buildJointDummy.matrix); mesh.setColorAt(end, entry.color); end++
       } while (end < pipeJointEntries.length && nowMs() - sliceStart < PIPE_BUILD_SLICE_MS)
       mesh.count = end; mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
@@ -660,13 +661,13 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const arrowEntries = arrowCandidates.slice(0, MAX_FLOW_ARROWS)
   const arrows = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 3), pipeMaterial, arrowEntries.length); arrows.renderOrder = 6
   arrows.name = 'static-flow-directions'; arrows.frustumCulled = false
+  const arrowDummy = new THREE.Object3D(), arrowDelta = new THREE.Vector3(), arrowColor = new THREE.Color(0x8fefff)
   const updateArrows = () => {
-    const dummy = new THREE.Object3D()
     arrowEntries.forEach((entry, index) => {
-      const delta = new THREE.Vector3().subVectors(entry.b, entry.a), length = delta.length()
-      dummy.position.copy(entry.a).lerp(entry.b, .62); dummy.position.y += entry.radius * 1.15
-      dummy.quaternion.setFromUnitVectors(pipeAxis, delta.normalize()); dummy.scale.set(entry.radius * 1.65, Math.min(length * .28, Math.max(entry.radius * 6, .2)), entry.radius * 1.1)
-      dummy.updateMatrix(); arrows.setMatrixAt(index, dummy.matrix); arrows.setColorAt(index, new THREE.Color(0x8fefff))
+      const length = arrowDelta.subVectors(entry.b, entry.a).length()
+      arrowDummy.position.copy(entry.a).lerp(entry.b, .62); arrowDummy.position.y += entry.radius * 1.15
+      arrowDummy.quaternion.setFromUnitVectors(pipeAxis, arrowDelta.normalize()); arrowDummy.scale.set(entry.radius * 1.65, Math.min(length * .28, Math.max(entry.radius * 6, .2)), entry.radius * 1.1)
+      arrowDummy.updateMatrix(); arrows.setMatrixAt(index, arrowDummy.matrix); arrows.setColorAt(index, arrowColor)
     })
     arrows.instanceMatrix.needsUpdate = true
     if (arrowEntries.length) arrows.instanceColor.needsUpdate = true
@@ -705,6 +706,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   pending[2].push(...traceObjects.map(item => () => underground.add(item)), () => underground.add(arrows))
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
   const labelCandidates = spatialOrder(holeObjects, item => coord(item.manhole), () => 0, 10)
+  const labelAnchors = new Map(labelCandidates.map(item => [item, item.position.clone().setY(.55)])), labelProjected = new THREE.Vector3()
   let labelsReady = false, labelUpdateTimer = null, lastLabelUpdateAt = 0, lastLabelSignature = null, labelVisibleCount = 0, labelVisiblePlacements = [], labelShortfallReason = null
   const updateLabels = () => {
     if (!labelsReady || !engine.camera) return labelVisibleCount
@@ -715,7 +717,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     for (const item of labelCandidates) {
       if (labels.length >= MAX_MANHOLE_LABELS) break
       const code = String(item.manhole.code || item.manhole.id || '检查井')
-      const projected = item.position.clone().setY(.55).project(engine.camera)
+      const anchor = labelAnchors.get(item), projected = labelProjected.copy(anchor).project(engine.camera)
       if (projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1.05 || Math.abs(projected.y) > 1.05) continue
       const x = (projected.x + 1) * .5 * width, y = (1 - projected.y) * .5 * height
       const textWidth = Array.from(code).reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 12 : 7), 0)
@@ -734,7 +736,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       }
       if (!bestRect) continue
       placed.push(bestRect)
-      labels.push({ id: 'net-manhole-' + item.index, html: '<b>' + escapeHtml(code) + '</b>', anchor: item.position.clone().setY(.55), priority: 2 })
+      labels.push({ id: 'net-manhole-' + item.index, html: '<b>' + escapeHtml(code) + '</b>', anchor, priority: 2 })
     }
     labelVisibleCount = labels.length
     labelVisiblePlacements = placed.map(rect => ({ ...rect }))
@@ -767,13 +769,14 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     root.add(weather.group)
   }
   const puddle = new THREE.Mesh(new THREE.PlaneGeometry(groundWidth, groundDepth), new THREE.MeshBasicMaterial({ color: 0x7bb8cf, transparent: true, opacity: 0, depthWrite: false })); puddle.rotation.x = -Math.PI / 2; puddle.position.set(center.x, .045, center.z); puddle.userData.noClip = true; puddle.renderOrder = 2; shell.add(puddle)
+  const surgeDummy = new THREE.Object3D()
   const updateSurgeIndicators = (time, active) => {
     surgeMesh.visible = active
     if (!active) return
-    const dummy = new THREE.Object3D(), pulse = .72 + .22 * (0.5 + 0.5 * Math.sin(time * 4))
+    const pulse = .72 + .22 * (0.5 + 0.5 * Math.sin(time * 4))
     surgeEntries.forEach((hole, index) => {
-      dummy.position.set(hole.position.x, .15 + pulse * .42, hole.position.z); dummy.scale.set(.72 + pulse * .24, .72 + pulse, .72 + pulse * .24)
-      dummy.updateMatrix(); surgeMesh.setMatrixAt(index, dummy.matrix)
+      surgeDummy.position.set(hole.position.x, .15 + pulse * .42, hole.position.z); surgeDummy.scale.set(.72 + pulse * .24, .72 + pulse, .72 + pulse * .24)
+      surgeDummy.updateMatrix(); surgeMesh.setMatrixAt(index, surgeDummy.matrix)
     })
     surgeMesh.instanceMatrix.needsUpdate = true
   }
@@ -785,9 +788,9 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     return Math.max(engine.camera.near, depthA, depthB) * worldPerPixel * PIPE_RADIUS_PIXELS[tierOf(pipe)]
   }
   const yieldWidthSlice = () => new Promise(resolve => setTimeout(resolve, 0))
+  const widthUpdateDummy = new THREE.Object3D(), widthCameraView = new THREE.Matrix4()
   const updatePipeJoints = async cameraState => {
     if (!pipeJointsReady || !pipeJointMesh) return false
-    const jointDummy = new THREE.Object3D()
     let changed = false, index = 0
     while (index < pipeJointEntries.length) {
       if (sceneDisposed) return changed
@@ -795,8 +798,8 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
       do {
         const entry = pipeJointEntries[index], radius = screenRadiusAt(entry.pipe, entry.position, entry.position, cameraState)
         if (Math.abs(radius - entry.radius) >= Math.max(.001, entry.radius * .02)) {
-          entry.radius = radius; jointDummy.position.copy(entry.position); jointDummy.scale.setScalar(radius * 1.015); jointDummy.updateMatrix()
-          pipeJointMesh.setMatrixAt(index, jointDummy.matrix); dirty = true; changed = true
+          entry.radius = radius; widthUpdateDummy.position.copy(entry.position); widthUpdateDummy.scale.setScalar(radius * 1.015); widthUpdateDummy.updateMatrix()
+          pipeJointMesh.setMatrixAt(index, widthUpdateDummy.matrix); dirty = true; changed = true
         }
         index++
       } while (index < pipeJointEntries.length && nowMs() - sliceStart < PIPE_BUILD_SLICE_MS)
@@ -809,7 +812,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     if (sceneDisposed) return
     if (widthUpdateRunning || !widthUpdateReady || !engine.camera || !engine.host) { widthUpdateRequested = true; return }
     widthUpdateRunning = true; widthUpdateRequested = false; lastWidthUpdateAt = nowMs()
-    const cameraState = { view: engine.camera.matrixWorldInverse.clone(), fov: engine.camera.fov, height: Math.max(1, engine.host.clientHeight) }
+    const cameraState = { view: widthCameraView.copy(engine.camera.matrixWorldInverse), fov: engine.camera.fov, height: Math.max(1, engine.host.clientHeight) }
     let changed = false
     try {
       engine.camera.updateMatrixWorld(true); cameraState.view.copy(engine.camera.matrixWorldInverse)
