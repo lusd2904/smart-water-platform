@@ -48,7 +48,7 @@ func TestT27WaterMask(t *testing.T) {
 }
 
 func TestT27MigrationIsIdempotent(t *testing.T) {
-	db := t27TestDB(t)
+	db := t27PipesTestDB(t)
 	p1, _ := t27SeedDrainFixture(t, db)
 	src := SupSource{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: "/1/2/10/"}, Code: "T27-SRC", Name: "测试水源", Lng: 120.70, Lat: 31.34}
 	if err := db.Create(&src).Error; err != nil {
@@ -76,7 +76,7 @@ func TestT27MigrationIsIdempotent(t *testing.T) {
 	}
 }
 
-func t27TestDB(t *testing.T) *gorm.DB {
+func t27PipesTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:t27_%s?mode=memory&cache=shared", t.Name())), &gorm.Config{})
 	if err != nil {
@@ -121,7 +121,7 @@ func t27SeedDrainFixture(t *testing.T, db *gorm.DB) (uint, uint) {
 }
 
 func TestT27DrainageBuildConnectivitySlopeAndWaterAvoidance(t *testing.T) {
-	db := t27TestDB(t)
+	db := t27PipesTestDB(t)
 	p1, p2 := t27SeedDrainFixture(t, db)
 	if err := t27BuildDrainage(db); err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func drainReachesSink(at uint, edges map[uint][]uint, seen map[uint]bool) bool {
 }
 
 func TestT27DrainProfileMultiManholeAndPlantScope(t *testing.T) {
-	db := t27TestDB(t)
+	db := t27PipesTestDB(t)
 	p1, p2 := t27SeedDrainFixture(t, db)
 	if err := t27BuildDrainage(db); err != nil {
 		t.Fatal(err)

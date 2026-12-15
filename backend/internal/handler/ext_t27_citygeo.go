@@ -8,12 +8,12 @@ import (
 // t27 roads are centerline corridors in WGS84. Shared intersections form a
 // routable graph; the lake polygons are deliberately kept out of the graph.
 type t27RoadPoint struct{ Lng, Lat float64 }
-type t27Road struct {
+type t27CityRoad struct {
 	Name   string
 	Points []t27RoadPoint
 }
 
-var t27Roads = []t27Road{
+var t27Roads = []t27CityRoad{
 	{"干将路", []t27RoadPoint{{120.52, 31.30}, {120.58, 31.30}, {120.64, 31.30}, {120.70, 31.30}}},
 	{"现代大道", []t27RoadPoint{{120.59, 31.34}, {120.65, 31.34}, {120.71, 31.34}, {120.77, 31.34}}},
 	{"金鸡湖大道", []t27RoadPoint{{120.58, 31.27}, {120.64, 31.27}, {120.70, 31.27}, {120.76, 31.27}}},
