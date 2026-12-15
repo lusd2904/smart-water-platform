@@ -57,16 +57,32 @@ export function build(opts = {}) {
   const roof = group.children.find(o => o.isMesh && o.geometry?.type === 'BoxGeometry' && o.position.y > 16)
   if (roof) { roof.name = '启闭机房屋顶'; roof.userData.roof = true }
   let openings = Array(5).fill(0)
+  // Each staff gauge follows its own gate's actual lift.
+  const gauge = new THREE.Group(); gauge.name = '闸门开启高度标尺'; gauge.userData.noPick = true
+  const gaugeMat = new THREE.MeshBasicMaterial({ color: 0x9bd8e8 })
+  const pointers = ZS.map(z => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.6, 0.08), gaugeMat); rail.position.set(1.6, 11.2, z + 2.2); gauge.add(rail)
+    for (let i = 0; i <= 4; i++) {
+      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, i % 2 ? 0.3 : 0.48), gaugeMat)
+      tick.position.set(1.6, 9 + i * 1.1, z + 2.2); gauge.add(tick)
+    }
+    const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.58), new THREE.MeshBasicMaterial({ color: 0xffd166 }))
+    pointer.position.set(1.6, 9, z + 2.2); gauge.add(pointer); return pointer
+  }); group.add(gauge)
+  group.userData.gateOpeningHeight = 0
   function updateState(state = {}) {
     const src = state.openings ?? state.openingPct ?? state.opening
     if (Array.isArray(src)) openings = ZS.map((_, i) => ratio(src[i]))
     else if (src !== undefined) openings = ZS.map(() => ratio(src))
     gates.forEach((gate, i) => { gate.target = openings[i] * 4.4 })
+    const meanOpening = openings.reduce((sum, value) => sum + value, 0) / openings.length
+    group.userData.gateOpeningHeight = meanOpening * 4.4
     group.userData.gateState = state.status || (openings.some(v => v > 0.01) ? '泄流' : '待机')
   }
   group.userData.updateState = updateState
   group.userData.animate = (t, dt) => {
     gates.forEach((gate, i) => { gate.pivot.position.y += (9 + gate.target - gate.pivot.position.y) * (1 - Math.exp(-Math.max(0, dt) * 2.6)); drums[i].rotation.z = t * (openings[i] > 0.01 ? 1.2 : 0.08); gate.leaf.material.color.setHex(openings[i] > 0.01 ? P.run : P.steel) })
+    pointers.forEach((pointer, index) => { pointer.position.y = gates[index].pivot.position.y })
   }
   updateState(opts.state || {})
   return group

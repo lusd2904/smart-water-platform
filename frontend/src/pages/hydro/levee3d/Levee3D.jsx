@@ -5,6 +5,7 @@ import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { build as buildLevee } from './hyd_levee_section.js'
 import { buildHazards } from './hyd_seepage_hazard.js'
+import { seepageState } from './seepageState.js'
 import { createProgressiveLoader } from '../../../components/twin3d/asyncLoader.js'
 import './levee3d.css'
 
@@ -311,6 +312,7 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
   const [clip, setClip] = useState(28), [level, setLevel] = useState(Number(levee.level ?? levee.baseLv ?? 0))
   const [loadProgress, setLoadProgress] = useState(0)
   const [selectedHazard, setSelectedHazard] = useState('')
+  useEffect(() => { setLevel(Number(levee.level ?? levee.baseLv ?? 0)) }, [levee.id, levee.level, levee.baseLv])
   const { state: stormState, hydraulics } = useStormSim()
   const rainIntensity = Number(hydraulics?.rainIntensity ?? stormState?.rainIntensity ?? 0)
   const riverBackwaterM = Number(hydraulics?.flood?.riverBackwaterM ?? stormState?.flood?.riverBackwaterM ?? 0)
@@ -320,6 +322,7 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
   rainRef.current = rainIntensity
   const levelMin = Number(levee.baseLv ?? Math.min(level, 0)), levelMax = Number(levee.crest ?? Math.max(level + 1, 10))
   const modeledLevel = THREE.MathUtils.clamp(level + rainIntensity * 3.2 + riverBackwaterM, levelMin, levelMax)
+  const seepage = useMemo(() => seepageState(levee, modeledLevel, rainIntensity), [levee, modeledLevel, rainIntensity])
   const activeHazard = selectedHazard || (rainIntensity >= 0.6 ? (modeledLevel >= levelMax ? '漫溢' : '管涌') : hazards[0]?.kind || '')
   const visibleHazards = useMemo(() => hazards.filter(h => !h.status || !['closed', '已销号'].includes(h.status)), [hazards])
   const defenseText = typeof defense === 'string' || typeof defense === 'number' ? defense : defense?.status || defense?.name || ''
@@ -429,6 +432,11 @@ export default function Levee3D({ levee = {}, hazards = [], defense, onPickHazar
   const overlay = <div className="lv3-overlay">
     <header className="lv3-header"><div><span>水利堤防 · 三维孪生</span><strong>{levee.name || '复式断面堤防'}</strong><small>{levee.river || '外江河道'} · {levee.grade || '堤防'} · {levee.lengthKm ?? 0} km</small></div><span className="lv3-live"><i />实时态势</span></header>
     <div className="lv3-level"><span>外江推演水位</span><b>{modeledLevel.toFixed(2)} m</b><small>警戒 {Number(levee.warn ?? 0).toFixed(2)} · 保证 {Number(levee.guard ?? 0).toFixed(2)}</small></div>
+    <div className="lv3-seepage-readings" data-blockers="" aria-live="polite" style={{ '--seepage-hue': 194 * (1 - seepage.risk) }}>
+      <b>浸润线 · 渗压管水头</b><small>蓝 → 黄 → 红 · 外河涨水同步抬升</small>
+      <div>{seepage.readings.map(reading => <span key={reading.id}><i style={{ height: Math.max(2, reading.height / 6.3 * 40) }} /><strong>{reading.id}</strong><em>{reading.head.toFixed(2)} m</em></span>)}</div>
+      <small>断面与读数为本地渗流推演值</small>
+    </div>
     {defenseText && <div className="lv3-defense">{defenseText}</div>}
   </div>
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { WaterEffects } from '../../../components/twin3d'
 import { M } from '../../wwtp/twin3d/core/materials.js'
+import { PIEZOMETERS, seepageState } from './seepageState.js'
 
 export const meta = { type: 'hyd_seepage_hazard', name: '堤防暴雨渗流与险情', refs: [], size: { w: 64, d: 52, h: 15 } }
 const mat = (color, options = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, ...options })
@@ -30,6 +31,16 @@ export function buildHazards(opts = {}) {
   let currentRain = Number(rainIntensity) || 0, currentBackwater = Number(riverBackwaterM) || 0
   const g = new THREE.Group(); g.name = 'seepage-hazard-layer'
   const surface = makeSeepageSurface(lowGpu); g.add(surface)
+  const sectionSegments = lowGpu ? 32 : 64
+  const sectionGeometry = new THREE.BufferGeometry(), sectionPositions = new Float32Array((sectionSegments + 1) * 6), sectionIndices = []
+  const linePositions = new Float32Array((sectionSegments + 1) * 3)
+  for (let i = 0; i < sectionSegments; i++) { const a = i * 2; sectionIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+  sectionGeometry.setAttribute('position', new THREE.BufferAttribute(sectionPositions, 3).setUsage(THREE.DynamicDrawUsage)); sectionGeometry.setIndex(sectionIndices)
+  const sectionMaterial = mat(0x35ccdf, { transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide })
+  const section = new THREE.Mesh(sectionGeometry, sectionMaterial); section.name = '堤身浸润线动态断面'; section.userData.noPick = true; section.userData.noClip = true; g.add(section)
+  const phreaticGeometry = new THREE.BufferGeometry(); phreaticGeometry.setAttribute('position', new THREE.BufferAttribute(linePositions, 3).setUsage(THREE.DynamicDrawUsage))
+  const phreaticMaterial = new THREE.LineBasicMaterial({ color: 0x7df5ff })
+  const phreaticLine = new THREE.Line(phreaticGeometry, phreaticMaterial); phreaticLine.name = '断面浸润线'; phreaticLine.userData.noClip = true; g.add(phreaticLine)
   const riverFx = WaterEffects.createWaterSurface({ width: 64, depth: 28, color: 0x2585a5, opacity: lowGpu ? 0.62 : 0.72, segX: lowGpu ? 28 : 56, segZ: lowGpu ? 10 : 18, waveAmp: 0.1 })
   const river = riverFx.mesh; river.position.set(0, level, -23); river.name = '外江水面'; g.add(river)
   const baseLv = Number(levee.baseLv ?? 0), crest = Number(levee.crest ?? 10)
@@ -39,13 +50,13 @@ export function buildHazards(opts = {}) {
   const elevationY = value => (Number(value) - baseLv) / Math.max(1, crest - baseLv) * 10
   const warn = elevationY(levee.warn ?? (baseLv + (crest - baseLv) * 0.75)), guard = elevationY(levee.guard ?? (baseLv + (crest - baseLv) * 0.9))
   g.add(line([-32, warn, -8.35], [32, warn, -8.35], 0xffd44d, 0.055)); g.add(line([-32, guard, -8.35], [32, guard, -8.35], 0xff5353, 0.065))
-  // 三根玻璃测压管，柱内水头随外江水位变化。
+  // 五根玻璃测压管与断面使用同一水头模型，蓝—黄—红同步渐变。
   const piezos = []
-  for (const [x, z, base, factor] of [[-24, 3.9, 2.2, 0.74], [-12, 3.9, 2.2, 0.66], [0, 4.0, 2.0, 0.52], [12, 5.4, 1.5, 0.4], [24, 7.7, 1.0, 0.3]]) {
+  for (const { id, x, z, base } of PIEZOMETERS) {
     const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 6.8, 16, 1, true), mat(0x86d8ef, { transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }))
     glass.position.set(x, base + 3.4, z); g.add(glass)
     const water = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 12), mat(0x38bdf8, { transparent: true, opacity: 0.82, emissive: 0x087cb1, emissiveIntensity: 0.3 }))
-    water.position.set(x, base + 0.5, z); g.add(water); piezos.push({ water, base, factor })
+    water.name = id + ' 渗压读数柱'; water.position.set(x, base + 0.5, z); g.add(water); piezos.push({ water, base, material: water.material })
     for (const y of [base, base + 6.8]) g.add(new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 8, 20), M.metal.clone()).translateX(x).translateY(y).translateZ(z))
   }
   // GNSS 墩与方向箭头。
@@ -83,19 +94,32 @@ export function buildHazards(opts = {}) {
   }
   g.userData.updateLevel = next => {
     currentLevel = Number(next)
-    const normalized = THREE.MathUtils.clamp((Number(next) + currentBackwater - baseLv) / Math.max(1, crest - baseLv), 0.12, 1.1)
-    riverFx.setLevel(normalized * 10)
-    piezos.forEach(({ water, base, factor }) => { const h = THREE.MathUtils.clamp(normalized * 8.3 * factor, 0.35, 6.3); water.scale.y = h; water.position.y = base + h / 2 })
-    const surfaceState = [normalized, currentRain, currentBackwater].join('|')
+    const surfaceState = [currentLevel, currentRain, currentBackwater, currentLevee.baseLv, currentLevee.crest, currentLevee.warn, currentLevee.guard].join('|')
     if (surfaceState === lastSurfaceState) return
     lastSurfaceState = surfaceState
+    const state = seepageState(currentLevee, currentLevel, currentRain, currentBackwater)
+    riverFx.setLevel(state.riverY)
+    seepageColor.setHSL(0.54 * (1 - state.risk), 0.88, 0.54)
+    sectionMaterial.color.copy(seepageColor); phreaticMaterial.color.copy(seepageColor)
+    piezos.forEach(({ water, base, material }, index) => {
+      const { height, head } = state.readings[index]
+      water.visible = height > 0.001; water.scale.y = Math.max(0.001, height); water.position.y = base + height / 2
+      material.color.copy(seepageColor); water.userData.reading = head
+    })
+    for (let i = 0; i <= sectionSegments; i++) {
+      const z = -21 + i / sectionSegments * 47, head = state.headAt(z)
+      sectionPositions.set([32.12, 0, z, 32.12, head, z], i * 6); linePositions.set([32.2, head + 0.03, z], i * 3)
+    }
+    sectionGeometry.attributes.position.needsUpdate = true; sectionGeometry.computeVertexNormals(); sectionGeometry.computeBoundingSphere()
+    phreaticGeometry.attributes.position.needsUpdate = true; phreaticGeometry.computeBoundingSphere()
+    g.userData.seepageReadings = state.readings
     const pos = surface.geometry.attributes.position, colors = surface.geometry.attributes.color
     let i = 0
     const { nx, nz } = surface.userData.grid
     for (let ix = 0; ix <= nx; ix++) for (let iz = 0; iz <= nz; iz++) {
-      const t = iz / nz, z = -12.5 + t * 33, head = normalized * (8.4 - 7.2 * t) + 0.55 * Math.sin(t * Math.PI) + currentRain * (1 - t) * 1.8
-      pos.setY(i, Math.max(0.15, head)); const hot = THREE.MathUtils.clamp(1 - t, 0, 1)
-      seepageColor.setHSL(THREE.MathUtils.clamp(0.58 - hot * 0.54 - currentRain * 0.18, 0, 0.58), 0.9, 0.5); colors.setXYZ(i, seepageColor.r, seepageColor.g, seepageColor.b); i++
+      const t = iz / nz, z = -12.5 + t * 33, head = state.headAt(z)
+      pos.setY(i, head)
+      seepageColor.setHSL(0.54 * (1 - state.risk) + t * 0.04, 0.9, 0.5); colors.setXYZ(i, seepageColor.r, seepageColor.g, seepageColor.b); i++
     }
     pos.needsUpdate = true; colors.needsUpdate = true; surface.geometry.computeVertexNormals()
   }
