@@ -12,8 +12,159 @@ const _boxRect = (box, camera, width, height) => {
   }
   return minX === Infinity ? null : { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
 }
+
+const THEME_KEY = 'sw-platform:twin3d-theme:v1'
+const THEME_EVENT = 'sw:twin3d-theme'
+const STYLE_ID = 't3-label-theme-style'
+
+const DAY_THEME_CSS = `
+.t3-labels.is-day .t3-label .t3-label-box{
+  color:#f8fcff;
+  background:rgba(10,31,64,.90);
+  background:linear-gradient(180deg,rgba(12,38,76,.92),rgba(8,26,56,.90));
+  border:1px solid rgba(147,213,255,.72);
+  box-shadow:0 4px 14px rgba(8,24,52,.28),0 1px 3px rgba(8,24,52,.22),inset 0 1px 0 rgba(255,255,255,.16);
+  -webkit-backdrop-filter:blur(8px) saturate(135%);
+  backdrop-filter:blur(8px) saturate(135%);
+  text-shadow:none;
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+.t3-labels.is-day .t3-label .t3-label-box b{color:#ffffff;font-weight:600;}
+.t3-labels.is-day .t3-label .t3-label-box span,
+.t3-labels.is-day .t3-label .t3-label-box small{color:#d3ebff;}
+.t3-labels.is-day .t3-label .t3-label-stem{
+  background:linear-gradient(180deg,rgba(12,52,98,.92),rgba(14,78,138,.36));
+  box-shadow:0 0 2px rgba(255,255,255,.45);
+}
+.t3-labels.is-day .t3-label .t3-label-stem::after{
+  background:#0b4a82;
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.85),0 1px 4px rgba(8,24,52,.35);
+}
+.t3-labels.is-day .t3-label.t3-lb-unit .l2{color:#d3ebff;}
+.t3-labels.is-day .t3-label.t3-lb-unit .l2 b{color:#7dd3fc;}
+.t3-labels.is-day .t3-label.t3-lb-unit .l2 .dv{color:#b8dcfa;}
+.t3-labels.is-day .t3-label.t3-lb-unit .flt{color:#ffffff;background:#e11d48;}
+.t3-labels.is-day .t3-label.t3-lb-unit .flt.is-clear{
+  color:#dff3ff;
+  background:rgba(125,211,252,.20);
+  border:1px solid rgba(125,211,252,.32);
+}
+.t3-labels.is-day .t3-label.t3-lb-aux .t3-label-box{
+  background:rgba(10,31,64,.90);
+  color:#e6f4ff;
+  border-color:rgba(125,211,252,.65);
+}
+.t3-labels.is-day .t3-label.t3-lb-aux .t3-label-stem{background:rgba(12,52,98,.78);}
+.t3-labels.is-day .t3-label.t3-lb-eq .t3-label-box{
+  background:rgba(10,31,64,.90);
+  color:#f0f8ff;
+  border-color:rgba(147,213,255,.62);
+}
+.t3-labels.is-day .t3-label.is-sel .t3-label-box,
+.t3-labels.is-day .t3-label.t3-lb-eq.is-sel .t3-label-box{
+  background:rgba(8,76,146,.95);
+  border-color:#bae6fd;
+  box-shadow:0 6px 18px rgba(8,36,78,.38),0 0 0 1px rgba(186,230,253,.45);
+}
+.t3-labels.is-day .t3-label.is-patrol .t3-label-box{
+  border-color:#fcd34d;
+  box-shadow:0 6px 18px rgba(180,120,12,.32),0 0 0 1px rgba(252,211,77,.45);
+}
+.t3-labels.is-day .t3-label.wp3-overview .t3-label-box span{color:#86efac;}
+.t3-labels.is-day .t3-label.is-alarm .t3-label-box,
+.t3-labels.is-day .t3-label.wp3-alarm .t3-label-box,
+.t3-labels.is-day .t3-label.dma3d-isolated .t3-label-box,
+.t3-labels.is-day .t3-label.dma3d-alarm-label .t3-label-box,
+.t3-labels.is-day .t3-label.dma3d-valve-alert .t3-label-box,
+.t3-labels.is-day .t3-label.city3d-event-label .t3-label-box{
+  background:rgba(88,18,30,.94);
+  border-color:rgba(251,113,133,.88);
+  color:#fff1f2;
+  box-shadow:0 4px 16px rgba(127,29,29,.34),inset 0 1px 0 rgba(255,255,255,.16);
+}
+.t3-labels.is-day .t3-label.wp3-alarm .t3-label-box span{color:#fecdd3;}
+.t3-labels.is-day .t3-label.q3d-alert-label .t3-label-box{
+  background:rgba(68,34,14,.94);
+  border-color:rgba(251,191,36,.82);
+  color:#fef3c7;
+}
+.t3-labels.is-day .t3-label.city3d-zone-label .t3-label-box{
+  background:rgba(12,34,68,.90);
+  border-color:rgba(251,191,36,.58);
+  color:#f8fcff;
+}
+.t3-labels.is-day .t3-label.city3d-zone-label small{color:#fde68a;}
+.t3-labels.is-day .t3-label.city3d-water-label .t3-label-box{
+  border:0;
+  background:transparent;
+  box-shadow:none;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  color:#0b3c68;
+  font-weight:600;
+  text-shadow:0 1px 3px rgba(255,255,255,.92),0 0 6px rgba(255,255,255,.85);
+}
+`
+
+function normalizeTheme(val) {
+  if (val && typeof val === 'object') val = val.theme ?? val.mode ?? val.value
+  const s = String(val || '').trim().toLowerCase()
+  return (s === 'night' || s === 'dark') ? 'night' : 'day'
+}
+
+function readStoredTheme() {
+  try {
+    if (typeof sessionStorage === 'undefined') return 'day'
+    return normalizeTheme(sessionStorage.getItem(THEME_KEY) || 'day')
+  } catch {
+    return 'day'
+  }
+}
+
+function ensureThemeStyle() {
+  if (typeof document === 'undefined' || !document.head) return
+  if (document.getElementById(STYLE_ID)) return
+  const style = document.createElement('style')
+  style.id = STYLE_ID
+  style.textContent = DAY_THEME_CSS
+  document.head.appendChild(style)
+}
+
 export class LabelLayer {
-  constructor(onChange = () => {}) { this.el = document.createElement('div'); this.el.className = 't3-labels'; this.items = []; this.visible = true; this.onChange = onChange }
+  constructor(onChange = () => {}) {
+    this.el = document.createElement('div'); this.el.className = 't3-labels'
+    this.items = []; this.visible = true; this.onChange = onChange; this.disposed = false
+    ensureThemeStyle()
+    this.theme = readStoredTheme()
+    this.setTheme(this.theme, false)
+    this._onTheme = event => {
+      if (this.disposed) return
+      const detail = event?.detail
+      const raw = typeof detail === 'string'
+        ? detail
+        : (detail && typeof detail === 'object' ? (detail.theme ?? detail.mode ?? detail.value) : undefined)
+      const next = raw !== undefined && raw !== null && raw !== '' ? normalizeTheme(raw) : readStoredTheme()
+      this.setTheme(next)
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener(THEME_EVENT, this._onTheme)
+    }
+  }
+  setTheme(theme, notify = true) {
+    const next = normalizeTheme(theme)
+    const changed = this.theme !== next
+    this.theme = next
+    if (this.el) {
+      this.el.dataset.theme = next
+      this.el.classList.toggle('is-day', next === 'day')
+      this.el.classList.toggle('is-night', next === 'night')
+    }
+    if (changed) {
+      for (const it of this.items) it.dirty = true
+      if (notify) this.onChange?.()
+    }
+  }
   add({ id, html = '', anchor, priority = 0, cls = '', onClick, avoid = [] }) {
     const wrap = document.createElement('div'); wrap.className = 't3-label ' + cls
     wrap.innerHTML = `<div class="t3-label-box"></div><div class="t3-label-stem"></div>`
@@ -78,5 +229,15 @@ export class LabelLayer {
   setClass(it, cls, on) {
     if (it.wrap.classList.contains(cls) === !!on) return
     it.wrap.classList.toggle(cls, !!on); it.dirty = true
+  }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function' && this._onTheme) {
+      window.removeEventListener(THEME_EVENT, this._onTheme)
+    }
+    this._onTheme = null
+    this.clear()
+    this.el?.remove?.()
   }
 }
