@@ -262,6 +262,7 @@ export default function Pump() {
 
   const right = <>
     <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 6 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} style={{ flex: 'none' }}>
+      {sc && <div className="drh-bar"><HudTag c={sc.forebay?.isDemo ? 'orange' : 'green'}>{sc.forebay?.isDemo ? '演示/估算' : 'IoT 液位'}</HudTag><span className="drh-hint">source: {sc.forebay?.source || 'unknown'} · 非现场 SCADA 实测</span></div>}
       <ScadaDiagram sel={sel} scada={sc} onOpenVideo={setVideoModal} draftBusy={draftBusy}
         onCreateDraft={(st, fb) => createDraft(st, st.kind === 'storage' ? '雨前放空预排至 0.9m（保留低位蓄容空间）' : `前池液位按 ${Math.max(1.2, (fb.alertM || 3.5) - 1.5).toFixed(1)}m 经济恒液位调度`)} />
       <HudDeepLink to="/biz/equip/ledger" params={{ id: sel?.id }}>设备台账与检修 · 去业务系统办理</HudDeepLink>
@@ -304,6 +305,7 @@ export default function Pump() {
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={stageMode === 'map' ? <Map3D m={m} /> : null}>
     <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} />
+      <div className="drh-hint" style={{ color: 'var(--hud-warn)', padding: '3px 10px' }}>演示/估算口径，非现场 SCADA 实测 · 单站数据来源见各项 source 标记</div>
       <HudCols left={left} right={right} />
       <div className="drh-mid">
         <div className="drh-float"><div className="row"><HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} /></div></div>

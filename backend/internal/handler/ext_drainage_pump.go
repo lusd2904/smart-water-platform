@@ -77,6 +77,21 @@ type DrOverflowEvent struct {
 
 func (DrOverflowEvent) TableName() string { return "dr_overflow_events" }
 
+func drPumpOverflowDemoItems(events []DrOverflowEvent) []gin.H {
+	items := make([]gin.H, 0, len(events))
+	for _, event := range events {
+		items = append(items, gin.H{
+			"id": event.ID, "plantId": event.PlantID, "zoneId": event.ZoneID, "outfallId": event.OutfallID,
+			"code": event.Code, "wellName": event.WellName, "river": event.River, "gateOpenPct": event.GateOpenPct,
+			"peakLevel": event.PeakLevel, "startAt": event.StartAt, "endAt": event.EndAt, "durationMin": event.DurationMin,
+			"volumeM3": event.VolumeM3, "rainMm": event.RainMm, "reason": event.Reason, "active": event.Active,
+			"source": "seed", "isDemo": true, "asOf": event.StartAt, "valid": false,
+			"quality": gin.H{"status": "demo_sample", "note": "演示事件，不代表现场实测告警"},
+		})
+	}
+	return items
+}
+
 // ---------- 迁移与幂等种子 ----------
 
 func drPumpExtMigrate(h *H) {
@@ -316,19 +331,25 @@ func (h *H) drPumpScada(c *gin.Context) {
 			pFlow = drRound2((ps.Capacity / float64(pumpCount)) * (freq / 50.0))
 		}
 		pumpsOut = append(pumpsOut, gin.H{
-			"id":       d.ID,
-			"seq":      i + 1,
-			"code":     d.Code,
-			"name":     d.Name,
-			"status":   d.Status,
-			"powerKw":  d.PowerKW,
-			"currentA": drRound2(cur),
-			"freqHz":   drRound2(freq),
-			"flowM3h":  pFlow,
-			"health":   d.Health,
-			"runHours": d.RunHours,
-			"est":      est,
-			"source":   src,
+			"id":           d.ID,
+			"seq":          i + 1,
+			"code":         d.Code,
+			"name":         d.Name,
+			"status":       d.Status,
+			"powerKw":      d.PowerKW,
+			"currentA":     drRound2(cur),
+			"freqHz":       drRound2(freq),
+			"flowM3h":      pFlow,
+			"health":       d.Health,
+			"runHours":     d.RunHours,
+			"est":          est,
+			"source":       src,
+			"statusSource": "seed",
+			"flowSource":   "estimated",
+			"isDemo":       true,
+			"asOf":         time.Now(),
+			"valid":        false,
+			"quality":      gin.H{"status": map[bool]string{true: "partial_iot", false: "demo_or_estimated"}[src == "iot"], "note": "仅电流/频率可能来自 IoT；启停状态来自档案，流量按容量与频率估算"},
 		})
 	}
 	if pumpCount == 0 {
@@ -459,6 +480,11 @@ func (h *H) drPumpScada(c *gin.Context) {
 			"inFlowM3h":    env.InFlow,
 			"outFlowM3h":   env.OutFlow,
 			"curve":        pts,
+			"source":       "estimated",
+			"isDemo":       true,
+			"asOf":         time.Now(),
+			"valid":        false,
+			"quality":      gin.H{"status": "estimated", "note": "液位/蓄量由档案液位与库容曲线推算"},
 		}
 	}
 
@@ -482,6 +508,10 @@ func (h *H) drPumpScada(c *gin.Context) {
 			"gateInPct":   env.GateInPct,
 			"gateOutPct":  env.GateOutPct,
 			"instFlowM3h": instFlow,
+			"isDemo":      lvSrc != "iot",
+			"asOf":        time.Now(),
+			"valid":       lvSrc == "iot",
+			"quality":     gin.H{"status": lvSrc, "note": "液位来源以 source 为准；推算值不代表现场 SCADA 实测"},
 		},
 		"pumps": pumpsOut,
 		"energy": gin.H{
@@ -516,7 +546,8 @@ func (h *H) drPumpScada(c *gin.Context) {
 			"cameraName":   env.CameraName,
 			"cameraOnline": env.CameraOnline,
 		},
-		"storage": storageInfo,
+		"storage":     storageInfo,
+		"dataQuality": gin.H{"source": "estimated", "isDemo": true, "asOf": time.Now(), "valid": false, "note": "演示/估算口径，非现场 SCADA 实测"},
 	})
 }
 
@@ -576,6 +607,8 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 				"levelM": drRound2(lv), "currentVolM3": drRound2(curV), "availVolM3": drRound2(availV),
 				"fillRatePct": fillRate, "availRatePct": drRound2(100 - fillRate),
 				"state": e.StorageState, "inFlowM3h": e.InFlow, "outFlowM3h": e.OutFlow,
+				"source": "estimated", "isDemo": true, "asOf": e.UpdatedAt, "valid": false,
+				"quality": gin.H{"status": "estimated", "note": "档案液位与库容曲线推算"},
 			})
 			targetLv := 0.9
 			rel := math.Max(0, curV-drCurveVolume(pts, targetLv, s.Capacity))
@@ -696,7 +729,11 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 			"activeCount": ovActive,
 			"totalDurMin": ovTotalDur,
 			"totalVolM3":  drRound2(ovTotalVol),
-			"items":       ovs,
+			"items":       drPumpOverflowDemoItems(ovs),
+			"source":      "seed",
+			"isDemo":      true,
+			"asOf":        time.Now(),
+			"valid":       false,
 		},
 		"energyRank": energyRank,
 		"prelower": gin.H{

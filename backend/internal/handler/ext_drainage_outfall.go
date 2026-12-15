@@ -175,6 +175,25 @@ func drBlackOdorGrade(trans, doVal, orp, nh3 float64) (grade string, factors []s
 	}
 }
 
+func outfallIDs(outfalls []model.Outfall) []uint {
+	ids := make([]uint, 0, len(outfalls))
+	for _, outfall := range outfalls {
+		ids = append(ids, outfall.ID)
+	}
+	return ids
+}
+
+func drOutfallAlarmCounts(dryOutfalls []model.Outfall, realIOT map[uint]bool) (realAlarmCount, demoSampleCount int) {
+	for _, outfall := range dryOutfalls {
+		if realIOT[outfall.ID] {
+			realAlarmCount++
+		} else {
+			demoSampleCount++
+		}
+	}
+	return
+}
+
 // ---------- 迁移与幂等种子 ----------
 
 func drOutfallExtMigrate(h *H) {
@@ -354,6 +373,21 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 	dryItems := []gin.H{}
 	var dryEstTotal, totalDailyM3 float64
 	var camBound, camOnline int
+	realIOT := map[uint]bool{}
+	if h.DB.Migrator().HasTable("iot_bind") {
+		var hits []struct{ OutfallID uint }
+		h.DB.Raw(`SELECT DISTINCT mp.target_id AS outfall_id FROM monitor_points mp JOIN iot_bind ib ON ib.target='monitor' AND ib.target_id=mp.id JOIN monitor_readings mr ON mr.point_id=mp.id WHERE mp.target='outfall' AND mp.kind='flow' AND mp.target_id IN ? AND mr.ts >= ? AND mr.value > 0`, outfallIDs(outs), time.Now().Add(-30*time.Minute)).Scan(&hits)
+		for _, hit := range hits {
+			realIOT[hit.OutfallID] = true
+		}
+	}
+	dryOutfalls := make([]model.Outfall, 0)
+	for _, outfall := range outs {
+		if outfall.DryFlow {
+			dryOutfalls = append(dryOutfalls, outfall)
+		}
+	}
+	realAlarmCount, demoSampleCount := drOutfallAlarmCounts(dryOutfalls, realIOT)
 
 	// 查当前 24h 累计雨量判断今日是否旱天（<1.0mm）
 	keys, rain, _, rainQuality := h.drRainHourlyQuality(ids, 24)
@@ -394,6 +428,10 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 			}
 		}
 		if o.DryFlow {
+			source := "seed"
+			if realIOT[o.ID] {
+				source = "iot"
+			}
 			dryEstTotal += m.EstDailyM3
 			if len(dryItems) < 50 {
 				dryItems = append(dryItems, gin.H{
@@ -401,6 +439,7 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 					"lng": o.Lng, "lat": o.Lat, "status": o.Status, "dryFlow": o.DryFlow, "stage": m.Stage, "owner": m.Owner,
 					"dryFlowM3h": m.DryFlowM3h, "dryDurationH": m.DryDurationH, "estDailyM3": m.EstDailyM3,
 					"cameraCode": m.CameraCode, "cameraOnline": m.CameraOnline,
+					"source": source, "isDemo": source != "iot", "asOf": m.UpdatedAt, "valid": source == "iot", "quality": gin.H{"status": source},
 				})
 			}
 		}
@@ -459,6 +498,7 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 			"targetLimits": drGB3838Limits(s.Target),
 			"cls":          cls, "className": drClassName[cls], "reach": reach, "overFactors": over,
 			"cod": rd.COD, "nh3": rd.NH3, "tp": rd.TP, "do": rd.DO, "ts": rd.TS,
+			"source": "seed", "isDemo": true, "asOf": rd.TS, "valid": false,
 		})
 	}
 	targetBreakdown := []gin.H{}
@@ -499,12 +539,15 @@ func (h *H) drOutfallOverviewExt(c *gin.Context) {
 			"count":      len(dryItems),
 			"estDailyM3": drRound2(dryEstTotal),
 			"items":      dryItems,
+			"source":     "estimated", "isDemo": true, "asOf": time.Now(), "valid": false,
+			"realAlarmCount": realAlarmCount, "demoSampleCount": demoSampleCount,
 		},
 		"video": gin.H{
 			"boundCount":   camBound,
 			"onlineCount":  camOnline,
 			"onlineRate":   drRound2(float64(camOnline) / math.Max(1, float64(camBound)) * 100),
 			"totalDailyM3": drRound2(totalDailyM3),
+			"source":       "seed", "isDemo": true, "asOf": time.Now(), "valid": false,
 		},
 		"sections": gin.H{
 			"standard":  "GB 3838-2002（按断面目标类同时判定 DO、COD、氨氮、总磷四项）",

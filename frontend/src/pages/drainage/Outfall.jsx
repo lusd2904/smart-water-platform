@@ -335,7 +335,8 @@ export default function Outfall() {
         <div className="drh-scroll"><HudAlertList items={outItems} onItem={a => setSel(a.r)} empty="无符合条件的排口" /></div>
         {list.data && <MiniPager page={page} size={SIZE} total={list.data.total} onChange={setPage} />}
       </> : (!ed?.dryFlow ? <div className="hud-skel" style={{ height: 140 }} /> : <>
-        <CaliberNote text={`近24h雨量 ${ed.dryFlow.rain24hMm}mm（${ed.dryFlow.isDryDay ? '旱天' : '非旱天'}）· 估日排 ${fmt(ed.dryFlow.estDailyM3, 0)}m³`} style={{ marginBottom: 6 }} />
+        <CaliberNote text={`近24h雨量 ${ed.dryFlow.rain24hMm}mm（${ed.dryFlow.isDryDay ? '旱天' : '非旱天'}）· 估日排 ${fmt(ed.dryFlow.estDailyM3, 0)}m³ · 实测告警 ${ed.dryFlow.realAlarmCount || 0} · 演示样本 ${ed.dryFlow.demoSampleCount || 0}`} style={{ marginBottom: 6 }} />
+        <div className="drh-bar"><HudTag c="red">实测告警 {ed.dryFlow.realAlarmCount || 0}</HudTag><HudTag c="orange">演示样本 {ed.dryFlow.demoSampleCount || 0}</HudTag></div>
         <div className="drh-scroll">
           <HudAlertList items={(ed.dryFlow.items || []).map(x => ({
             id: x.id, x, lv: 1,
@@ -381,6 +382,7 @@ export default function Outfall() {
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={<Map3D m={m} />}>
+      <div className="drh-hint" style={{ color: 'var(--hud-warn)', padding: '3px 10px' }}>排口演示样本与 IoT 实测告警分开统计；种子/估算数据不计入实测超标告警</div>
     <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" />
       <HudCols left={left} right={right} />
       <div className="drh-mid">
