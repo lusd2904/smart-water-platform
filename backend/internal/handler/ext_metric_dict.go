@@ -75,6 +75,14 @@ var mdMetricSeeds = []mdMetricSeed{
 	{"arrival_rate", "到报率", "%", "物联网", "avg", "口径：统计周期实收属性点数(received)/应收属性点数(expected)×100%；补传计入实收，重复报文不重复计。限值来源：HJ 212传输统计，非排放限值。", 0},
 	{"valid_rate", "有效率", "%", "物联网", "avg", "口径：有效属性点数(valid，质量位q=0)/实收属性点数(received)×100%；缺测不补0。限值来源：HJ 356有效率。", 0},
 	{"benchmark_score", "对标综合得分", "分", "对标", "avg", "演示口径。综合得分=电耗30+药耗20+出水水质40+负荷率10，仅供演示，不能作为考核结果。", 0},
+	// T29-D4 调度口径。计算在 ext_metric_dispatch_calc.go，缺测不回填种子。
+	{"inlet_hourly", "进厂小时水量", "m³/h", "水量", "avg", "口径：同一小时进厂inflow实测点取平均，单位m³/h。缺测返回空，不用种子或外推回填。限值来源：无排放限值。", 0},
+	{"load_rate", "负荷率", "%", "调度", "avg", "口径：小时进水(m³/h)÷(设计规模万m³/d×10000/24)×100%。规模或水量缺测为空，不回0。限值来源：运行关注，非排放限值。", 0},
+	{"intercept_multiple", "截流倍数", "无量纲", "排水", "avg", "口径：GB 50014，n0=(截流能力-旱流污水量)/旱流污水量。缺测为空，不回填种子。限值来源：设计截流倍数，非排放限值。", 0},
+	{"intercept_rate", "截流率", "%", "排水", "avg", "口径：实际截流雨水量/雨天混流总量×100%。缺测为空；混流可由截流与溢流相加，不加种子。限值来源：设计与考核，非排放限值。", 0},
+	{"pump_kwh_per_kt", "泵站千吨水电耗", "kWh/千吨", "能耗", "avg", "口径：电表kWh/提升水量(千吨)，1m³按1t。不用理论扬程2.725H/η。缺测为空。限值来源：无排放限值。", 0},
+	{"pressure_pass_rate", "压力点合格率", "%", "供水", "avg", "口径：服务压力测点合格时数/有效实测时数×100%。种子、估算、缺测不进分母。限值来源：当地或CJJ服务压力下限，由输入给出。", 0},
+	{"quality_pass_rate", "水质合格率", "%", "水质", "avg", "口径：合格实测样本/可考核样本×100%。污水厂按许可证日均，供水按GB 5749。无样本不报达标。限值来源：许可证或GB 5749。", 0},
 }
 
 // mdPermitSpec 一条许可证因子。FromMetric 非空时日均优先取 metric_defs.limit。
@@ -125,7 +133,10 @@ func (h *H) mdSeedMetrics() error {
 		if err := h.DB.Where("code = ?", m.code).Attrs(def).FirstOrCreate(&model.MetricDef{}).Error; err != nil {
 			return err
 		}
-		if m.code == "online_rate" || m.code == "arrival_rate" || m.code == "valid_rate" {
+		if m.code == "online_rate" || m.code == "arrival_rate" || m.code == "valid_rate" ||
+			m.code == "inlet_hourly" || m.code == "load_rate" || m.code == "intercept_multiple" ||
+			m.code == "intercept_rate" || m.code == "pump_kwh_per_kt" || m.code == "pressure_pass_rate" ||
+			m.code == "quality_pass_rate" {
 			if err := h.DB.Model(&model.MetricDef{}).Where("code = ?", m.code).Update("synonyms", m.synonyms).Error; err != nil {
 				return err
 			}
