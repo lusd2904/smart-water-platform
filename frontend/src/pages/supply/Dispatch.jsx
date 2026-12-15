@@ -40,6 +40,76 @@ const DISP_LV = { draft: 3, issued: 2, executing: 2, rejected: 1 }
 const loadCls = v => v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
 const PRESS_MIN = 0.28
 
+function EmergencyMapPanel({ em, rawPipes }) {
+  const emMap = useSupMap3D({ zoom: 10 })
+  const { map, ml, ready } = emMap
+  const landmarkRef = useRef(null)
+  useEffect(() => {
+    if (!ready || !map || !ml) return
+    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
+    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-disp-3d', { items: [], lowEnd: emMap.lowEnd })
+    landmarkRef.current = landmarks
+    addLineLayer(map, 'em-pipe', { data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c' }, widthStops: [[800, 2.5], [1400, 4]], opacity: 0.9, flow: true })
+    addExtrusionLayer(map, 'em-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.88 })
+    addPointLayer(map, 'em-src', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
+    const sFlow = startFlow(map, 'em-pipe-flow')
+    const off = bindInteraction(map, ml, ['em-src', 'em-plant'], {
+      tip: f => `<b>${escapeHtml(f.properties?.name)}</b><br/>${escapeHtml(f.properties?.info || '')}`,
+    })
+    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
+  }, [ready, map, ml, emMap.lowEnd])
+
+  useEffect(() => {
+    if (!ready || !map) return
+    const rPipes = rawPipes || []
+    setData(map, 'em-pipe', fc(rPipes.filter(p => p.path?.length > 1).map(p => ({
+      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
+      properties: { id: p.id, kind: p.status === 'backup' ? 'backup' : 'normal', d: p.diameter },
+    }))))
+    setData(map, 'em-plant', fc((em?.plants || []).filter(p => p.lng && p.lat).map(p => circlePolygon(p.lng, p.lat, 380, {
+      name: p.name, info: `供水规模 ${fmt(p.capacity, 0)} 万m³/d`, h: 360,
+    }))))
+    setData(map, 'em-src', fc([
+      ...(em?.sources || []).filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
+        name: s.name, info: `${s.kind} · ${s.switchStatus} · 余量 ${fmt(s.remainWanM3, 0)} 万m³`,
+        c: s.kind === '应急备用' ? SUP_C.orange : SUP_C.primary, r: s.kind === '应急备用' ? 9 : 7,
+      })),
+      ...(em?.plans || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, {
+        name: p.name, info: `应急可用 ${fmt(p.availWanM3, 0)} 万m³ (${fmt(p.supplyDays, 1)}天) · 切换 ${p.switchMin}min`,
+        c: SUP_C.danger, r: 6,
+      })),
+    ]))
+    landmarkRef.current?.update([
+      ...(em?.plants || []).filter(p => p.lng && p.lat).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.name, state: 'normal',
+        info: `供水规模 ${fmt(p.capacity, 0)} 万m³/d`,
+      })),
+      ...(em?.sources || []).filter(s => s.lng && s.lat).map(s => ({
+        lng: s.lng, lat: s.lat, kind: s.kind === '应急备用' ? 'waterplant' : 'pump', name: s.name,
+        state: s.switchStatus, info: `${s.kind} · ${s.switchStatus} · 余量 ${fmt(s.remainWanM3, 0)} 万m³`,
+      })),
+      ...(em?.plans || []).filter(p => p.lng && p.lat).map(p => ({
+        lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name,
+        info: `应急可用 ${fmt(p.availWanM3, 0)} 万m³ · 切换 ${p.switchMin}min`,
+      })),
+    ])
+  }, [ready, map, em, rawPipes])
+
+  const emFitPts = useMemo(() => (em?.sources || []).map(s => [s.lng, s.lat]), [em])
+  useSupFit3D(emMap, emFitPts, em ? 'ok' : '', { pad: SUP_FIT_PAD_PANEL })
+
+  return <HudPanel title="应急与备用水源一张图(S10 · X49 紧急调度)" icon="map" noPad style={{ gridColumn: 'span 2' }}>
+    <SupPanelMap3D m={emMap}>
+      <div className="sup-ovl bl"><div className="row">
+        <span className="sup-lg"><i style={{ background: SUP_C.primary }} />主水源</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.orange }} />应急备用水源</span>
+        <span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />水厂</span>
+        <span className="sup-lg"><i style={{ background: SUP_C.danger }} />应急加压预案点</span>
+      </div></div>
+    </SupPanelMap3D>
+  </HudPanel>
+}
+
 export default function Dispatch() {
   const [ver, setVer] = useState(0)
   const [rawMode, setRawMode] = useState('command') // command | daily | simulate | emergency
@@ -107,65 +177,6 @@ export default function Dispatch() {
       })
       .catch(e => say('起草失败：' + e.message, true)).finally(() => { setBusy(false); setAsk(null); setConfirmDraft(null) })
   }
-
-  // ===== 紧急调度(S10/X49) Map3D 备用水源一张图 =====
-  const emMap = useSupMap3D({ zoom: 10 })
-  const { map, ml, ready } = emMap
-  const landmarkRef = useRef(null)
-  useEffect(() => {
-    if (rawMode !== 'emergency' || !ready || !map || !ml) return
-    const cityStyle = applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
-    const landmarks = addThreeLandmarkLayer(map, ml, 'sup-disp-3d', { items: [], lowEnd: emMap.lowEnd })
-    landmarkRef.current = landmarks
-    addLineLayer(map, 'em-pipe', { data: EMPTY_FC, colors: { normal: '#38bdf8', backup: '#fb923c' }, widthStops: [[800, 2.5], [1400, 4]], opacity: 0.9, flow: true })
-    addExtrusionLayer(map, 'em-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.88 })
-    addPointLayer(map, 'em-src', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.5, opacity: 1 })
-    const sFlow = startFlow(map, 'em-pipe-flow')
-    const off = bindInteraction(map, ml, ['em-src', 'em-plant'], {
-      tip: f => `<b>${escapeHtml(f.properties?.name)}</b><br/>${escapeHtml(f.properties?.info || '')}`,
-    })
-    return () => { sFlow(); off(); landmarks.remove?.(); cityStyle.remove?.(); landmarkRef.current = null }
-  }, [rawMode, ready, map, ml, emMap.lowEnd])
-
-  useEffect(() => {
-    if (rawMode !== 'emergency' || !ready || !map) return
-    const em = ed?.emergency
-    const rPipes = raw.data?.rawPipes || []
-    setData(map, 'em-pipe', fc(rPipes.filter(p => p.path?.length > 1).map(p => ({
-      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-      properties: { id: p.id, kind: p.status === 'backup' ? 'backup' : 'normal', d: p.diameter },
-    }))))
-    setData(map, 'em-plant', fc((em?.plants || []).filter(p => p.lng && p.lat).map(p => circlePolygon(p.lng, p.lat, 380, {
-      name: p.name, info: `供水规模 ${fmt(p.capacity, 0)} 万m³/d`, h: 360,
-    }))))
-    setData(map, 'em-src', fc([
-      ...(em?.sources || []).filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
-        name: s.name, info: `${s.kind} · ${s.switchStatus} · 余量 ${fmt(s.remainWanM3, 0)} 万m³`,
-        c: s.kind === '应急备用' ? SUP_C.orange : SUP_C.primary, r: s.kind === '应急备用' ? 9 : 7,
-      })),
-      ...(em?.plans || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, {
-        name: p.name, info: `应急可用 ${fmt(p.availWanM3, 0)} 万m³ (${fmt(p.supplyDays, 1)}天) · 切换 ${p.switchMin}min`,
-        c: SUP_C.danger, r: 6,
-      })),
-    ]))
-    landmarkRef.current?.update([
-      ...(em?.plants || []).filter(p => p.lng && p.lat).map(p => ({
-        lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.name, state: 'normal',
-        info: `供水规模 ${fmt(p.capacity, 0)} 万m³/d`,
-      })),
-      ...(em?.sources || []).filter(s => s.lng && s.lat).map(s => ({
-        lng: s.lng, lat: s.lat, kind: s.kind === '应急备用' ? 'waterplant' : 'pump', name: s.name,
-        state: s.switchStatus, info: `${s.kind} · ${s.switchStatus} · 余量 ${fmt(s.remainWanM3, 0)} 万m³`,
-      })),
-      ...(em?.plans || []).filter(p => p.lng && p.lat).map(p => ({
-        lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name,
-        info: `应急可用 ${fmt(p.availWanM3, 0)} 万m³ · 切换 ${p.switchMin}min`,
-      })),
-    ])
-  }, [rawMode, ready, map, ed, raw.data])
-
-  const emFitPts = useMemo(() => (ed?.emergency?.sources || []).map(s => [s.lng, s.lat]), [ed])
-  useSupFit3D(emMap, emFitPts, rawMode === 'emergency' && ed ? 'ok' : '', { pad: SUP_FIT_PAD_PANEL })
 
   const plantO = useMemo(() => cur && {
     grid: { left: 52, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
@@ -262,7 +273,7 @@ export default function Dispatch() {
         <button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button>
       </div>
     </div>
-    {(stormActive || stormOpen) && <div className="sup-8bar" style={{ flex: 'none', justifyContent: 'space-between', borderColor: 'rgba(56,189,248,.45)' }}>
+    {((stormActive && rawMode !== 'emergency') || stormOpen) && <div className="sup-8bar" style={{ flex: 'none', justifyContent: 'space-between', borderColor: 'rgba(56,189,248,.45)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
         <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
@@ -275,16 +286,7 @@ export default function Dispatch() {
     </div>}
     <div className="sup-grid" style={{ gridTemplateColumns: hideSide ? 'minmax(0,1fr) minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr) 460px', gridTemplateRows: 'minmax(0,1.25fr) minmax(0,1fr)' }}>
       {rawMode === 'emergency' ? <>
-        <HudPanel title="应急与备用水源一张图(S10 · X49 紧急调度)" icon="map" noPad style={{ gridColumn: 'span 2' }}>
-          <SupPanelMap3D m={emMap}>
-            <div className="sup-ovl bl"><div className="row">
-              <span className="sup-lg"><i style={{ background: SUP_C.primary }} />主水源</span>
-              <span className="sup-lg"><i style={{ background: SUP_C.orange }} />应急备用水源</span>
-              <span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />水厂</span>
-              <span className="sup-lg"><i style={{ background: SUP_C.danger }} />应急加压预案点</span>
-            </div></div>
-          </SupPanelMap3D>
-        </HudPanel>
+        <EmergencyMapPanel em={ed?.emergency} rawPipes={raw.data?.rawPipes} />
         <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}
           ext={caps.dispCreate && cur && selectedEmergencyPlan && <button className="hud-btn ai sm" disabled={busy}
             onClick={() => setConfirmDraft({ key: 'em_0', title: '应急切换草稿', plantName: cur.name, sourceName: selectedEmergencyPlan.backupSourceName, reason: `应急调度启动：启用 ${selectedEmergencyPlan.backupSourceName}（可用 ${fmt(selectedEmergencyPlan.availWanM3, 0)} 万m³）`, targets: [{ type: 'plant', id: cur.id, command: `紧急切换至 ${selectedEmergencyPlan.backupSourceName} 并启动应急加压 ${selectedEmergencyPlan.emergencyBoosters} 套` }] })}>

@@ -49,8 +49,8 @@ export default function Region() {
           { k: '超期工单', v: sum.overdueWorkOrders, unit: '件', n: 0 }]} />
     </HudKpis>
     <WaterBalance regionId={sum.regionId} summary={sum} plants={plants} />
-    <div className="ck-row" style={{ flex: 1.1, gridTemplateColumns: 'minmax(0,1.1fr) minmax(0,1fr)' }}>
-      <HudPanel title="区域厂站分布" icon="pin" style={{ minHeight: 290 }} bodyStyle={{ padding: 0, position: 'relative' }}>
+    <div className="ck-row" style={{ flex: '1.7 0 340px', minHeight: 340, gridTemplateColumns: 'minmax(0,1.1fr) minmax(0,1fr)' }}>
+      <HudPanel title="区域厂站分布" icon="pin" style={{ minHeight: 340 }} bodyStyle={{ padding: 0, position: 'relative' }}>
         <PlantMap items={mapItems} showStorm={false} />
         <div className="ck-note" style={{ position: 'absolute', left: 12, bottom: 10, right: 12 }}>黄点为一厂一策（进水 BOD5 &lt; 100 mg/L），红点为今日存在瞬时超限。来源：/cockpit/region。</div>
       </HudPanel>
@@ -66,7 +66,7 @@ export default function Region() {
         </Load>
       </HudPanel>
     </div>
-    <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.3fr) minmax(0,1fr)' }}>
+    <div className="ck-row" style={{ flex: '0.8 1 0', gridTemplateColumns: 'minmax(0,1.3fr) minmax(0,1fr)' }}>
       <HudPanel title="厂站明细" icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         <div className="ck-scroll"><DataTable rows={plants} rowKey="plantId" columns={[
           { k: 'shortName', t: '厂站', r: p => <PlantDrill plantId={p.plantId}>{p.shortName}</PlantDrill> },

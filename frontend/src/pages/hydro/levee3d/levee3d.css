@@ -2,11 +2,12 @@
 .lv3-stage{position:absolute;inset:0;z-index:1}
 .lv3-shell .tw3-root{position:absolute;inset:0;border:0;border-radius:0;background:transparent}
 .lv3-shell .tw3-host{position:absolute;inset:0}
-.lv3-shell .tw3-bar{z-index:6;left:50%;right:auto;top:auto;bottom:16px;transform:translateX(-50%);max-width:calc(100% - 420px);flex-wrap:wrap;justify-content:center;background:rgba(5,16,29,.84);border:1px solid rgba(113,174,217,.23);backdrop-filter:blur(12px)}
+.lv3-shell .tw3-bar{z-index:8;left:50%;right:auto;top:auto;bottom:16px;transform:translateX(-50%);max-width:calc(100% - 420px);flex-wrap:wrap;justify-content:center;background:rgba(5,16,29,.84);border:1px solid rgba(113,174,217,.23);backdrop-filter:blur(12px)}
 .lv3-shell .tw3-view-group{flex-wrap:wrap;justify-content:center}
 .lv3-shell .tw3-overlay{position:absolute;inset:0;pointer-events:none}
-.lv3-shell .tw3-overlay>*{pointer-events:auto}
+.lv3-shell .tw3-overlay>*{pointer-events:none}
 .lv3-overlay{position:absolute;inset:0;pointer-events:none}
+.lv3-overlay>*{pointer-events:auto}
 .lv3-header{position:absolute;left:20px;top:18px;display:flex;align-items:center;gap:24px;padding:12px 16px;border:1px solid rgba(114,177,222,.2);border-radius:10px;background:rgba(5,17,31,.82);box-shadow:0 12px 32px #02091255;backdrop-filter:blur(10px)}
 .lv3-header>div{display:grid;gap:2px}.lv3-header>div>span{color:#67c7e9;font-size:10px;letter-spacing:.12em}.lv3-header strong{font-size:17px;color:#f0f7ff}.lv3-header small{color:#91a9c1;font-size:11px}
 .lv3-live{display:flex;align-items:center;gap:7px;padding:5px 9px;border-radius:16px;background:#0d382f;color:#71e5be;white-space:nowrap}.lv3-live i{width:7px;height:7px;border-radius:50%;background:#45e4a8;box-shadow:0 0 10px #45e4a8}
