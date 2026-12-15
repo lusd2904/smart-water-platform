@@ -177,22 +177,31 @@ function LoopView({ l }) {
   const s = l.series || {}
   const opt = useMemo(() => {
     const isAer = l.loop === 'aeration'
+    const guard = l.guard || {}
     const area = { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: ui.color + '55' }, { offset: 1, color: ui.color + '00' }] } }
     const ln = (name, data, color, extra) => ({ name, type: 'line', smooth: true, symbol: 'none', data, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra })
+    const hasGuard = Number.isFinite(+guard.lo) && Number.isFinite(+guard.hi)
+    const envelope = hasGuard ? { markArea: { silent: true, itemStyle: { color: 'rgba(52,211,153,.09)' }, label: { show: true, color: '#6ee7b7', fontSize: 10, formatter: `保护包络 ${guard.lo}–${guard.hi} ${guard.unit || l.unit}`, position: 'insideTopLeft' }, data: [[{ yAxis: +guard.lo }, { yAxis: +guard.hi }]] } } : {}
+    const times = s.t || []
     const series = isAer ? [
-      ln('DO 实测', s.measured, ui.color, { areaStyle: area }),
+      ln('DO 实测', s.measured, ui.color, { areaStyle: area, ...envelope }),
       ln('AI 建议设定', s.suggest, '#a78bfa', { smooth: false, step: 'middle', lineStyle: { color: '#a78bfa', width: 2, type: 'dashed' } }),
+      ln('目标设定值', times.map(() => l.suggest), '#e879f9', { smooth: false, lineStyle: { color: '#e879f9', width: 1.5, type: 'dotted' } }),
       ln('出水氨氮', s.aux, '#fb923c', { yAxisIndex: 1, lineStyle: { color: '#fb923c', width: 1 } }),
     ] : [
-      ln('实际投加率', s.current, ui.color, { areaStyle: area }),
+      ln('实际投加率', s.current, ui.color, { areaStyle: area, ...envelope }),
       ln('AI 建议投加率', s.suggest, '#a78bfa', { smooth: false, step: 'middle', lineStyle: { color: '#a78bfa', width: 2, type: 'dashed' } }),
+      ln('目标设定值', times.map(() => l.suggest), '#e879f9', { smooth: false, lineStyle: { color: '#e879f9', width: 1.5, type: 'dotted' } }),
       ln(l.loop === 'pac' ? '出水TP' : '出水TN', s.measured, '#fb923c', { yAxisIndex: 1, lineStyle: { color: '#fb923c', width: 1 } }),
     ]
     return {
       grid: { left: 48, right: 52, top: 36, bottom: 26 }, legend: { ...LEG, top: 0, left: 'center' },
       tooltip: { trigger: 'axis' },
       xAxis: { type: 'category', data: s.t || [], axisLabel: { color: '#7f9bb8', interval: 3 } },
-      yAxis: [{ type: 'value', scale: true, name: l.unit }, { type: 'value', scale: true, splitLine: { show: false }, name: 'mg/L' }],
+      yAxis: [{ type: 'value', scale: true, name: l.unit,
+        min: hasGuard ? v => Math.min(v.min, +guard.lo) : undefined,
+        max: hasGuard ? v => Math.max(v.max, +guard.hi) : undefined },
+      { type: 'value', scale: true, splitLine: { show: false }, name: 'mg/L' }],
       series,
     }
   }, [l])

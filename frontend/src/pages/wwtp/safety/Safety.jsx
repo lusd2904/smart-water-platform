@@ -21,6 +21,12 @@ const AL_ST = { open: ['red', '未处理'], ack: ['amber', '已确认'], process
 const AL_LV = { 1: ['red', '紧急'], 2: ['orange', '重要'], 3: ['amber', '一般'] }
 const tagOf = (m, k) => <HudTag c={m[k]?.[0] || 'gray'}>{m[k]?.[1] || k}</HudTag>
 const GAS_C = { h2s: '#fb923c', ch4: '#38bdf8', nh3: '#a78bfa' }
+const PERMIT_GASES = [
+  { key: 'h2s', name: '硫化氢 H₂S', unit: 'ppm', min: 0, max: 20, warn: 5, alarm: 10, limit: '预警 5 · 报警 10 ppm' },
+  { key: 'ch4', name: '甲烷 CH₄', unit: '%LEL', min: 0, max: 50, alarm: 10, limit: '作业限值 <10 %LEL' },
+  { key: 'o2', name: '氧气 O₂', unit: '%', min: 15, max: 25, safe: [19.5, 23.5], limit: '允许 19.5–23.5%' },
+  { key: 'co', name: '一氧化碳 CO', unit: 'ppm', min: 0, max: 50, alarm: 25, limit: '参考报警 25 ppm' },
+]
 const HZ_SEG = [{ k: 'open', t: '未验收' }, { k: '待整改', t: '待整改' }, { k: '整改中', t: '整改中' }, { k: 'all', t: '全部' }]
 
 export default function Safety() {
@@ -79,6 +85,8 @@ export default function Safety() {
   const hz = (d?.hazards || []).filter(x => hzF === 'all' ? true : hzF === 'open' ? x.status !== '已验收' : x.status === hzF)
   const now = Date.now()
   const selGas = d?.gas.find(g => g.deviceId === gasSel)
+  const hasPermitReading = p => p.o2 != null && Number.isFinite(Number(p.o2))
+  const permitSample = d?.permits?.find(p => p.status === '作业中' && hasPermitReading(p)) || d?.permits?.find(p => p.status !== '待审批' && hasPermitReading(p))
   const drillsOf = p => (d?.drills || []).filter(x => x.planId === p.id)
 
   return <div className="ww-e sf">
@@ -109,14 +117,23 @@ export default function Safety() {
     </HudKpis>
 
     {err ? <div className="sf-err"><Empty text={`加载失败：${err}`} /></div> : <>
-      <HudPanel title="有毒有害气体监测" icon="wind" ext={<span>H₂S 预警 5 / 报警 10 ppm · CH₄ 10 / 25 %LEL</span>} bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
-        {!d ? <Loading /> : !d.gas.length ? <Empty text="本厂未配置气体检测仪" /> :
-          <div className="ww-scroll sf-gas">{d.gas.map(g => <div key={g.deviceId} className={'it' + (g.deviceId === gasSel ? ' sel' : '')} onClick={() => setGasSel(g.deviceId)}>
-            <i className="sf-dot" style={{ background: LV[g.level][0] }} />
-            <div className="nm"><div title={g.name}>{g.name.replace(g.unit, '')}</div><small>{g.unit} · <span className="num">{g.code}</span></small></div>
-            {g.level === 'offline' ? <div className="vals">{tagOf(DEV_ST, g.status)}</div> :
-              <div className="vals">{g.gases.map(x => <span key={x.gas} style={{ color: LV[x.level][0] }}>{x.name}<b className="num">{fmt(x.value, 1)}</b><small>{x.unit}</small></span>)}</div>}
-          </div>)}</div>}
+      <HudPanel title="有限空间四气体安全阈值" icon="wind" ext={<HudDeepLink inline to="/biz/safety/permits" params={{ plantId: pid, src: 'plant' }}>作业票闭环</HudDeepLink>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {!d ? <Loading /> : <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, flex: 'none' }}>
+            {PERMIT_GASES.map(g => <PermitGasGauge key={g.key} gas={g} permit={permitSample} />)}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 11, color: '#7f9bb8' }}>
+            <span>{permitSample ? '检测来源：作业票 ' + permitSample.code + ' · ' + permitSample.status : '暂无已检测作业票读数'}</span>
+            <span>作业票采样值 · 参考阈值 · 审批以业务系统校验为准</span>
+          </div>
+          {!d.gas.length ? <Empty text="本厂未配置气体检测仪" /> :
+            <div className="ww-scroll sf-gas">{d.gas.map(g => <div key={g.deviceId} className={'it' + (g.deviceId === gasSel ? ' sel' : '')} onClick={() => setGasSel(g.deviceId)}>
+              <i className="sf-dot" style={{ background: LV[g.level][0] }} />
+              <div className="nm"><div title={g.name}>{g.name.replace(g.unit, '')}</div><small>{g.unit} · <span className="num">{g.code}</span></small></div>
+              {g.level === 'offline' ? <div className="vals">{tagOf(DEV_ST, g.status)}</div> :
+                <div className="vals">{g.gases.map(x => <span key={x.gas} style={{ color: LV[x.level][0] }}>{x.name}<b className="num">{fmt(x.value, 1)}</b><small>{x.unit}</small></span>)}</div>}
+            </div>)}</div>}
+        </div>}
       </HudPanel>
 
       <HudPanel title="隐患排查治理" icon="shield" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
@@ -156,7 +173,7 @@ export default function Safety() {
           { k: 'code', t: '票号', w: 112, r: x => <span className="num">{x.code}</span> },
           { k: 'place', t: '作业地点', r: x => <span>{x.place} <span className="t-muted">· {x.workType}</span></span> },
           { k: 'people', t: '作业/监护', w: 120, r: x => <span>{x.applicant}<span className="t-muted"> 等{x.workers}人 / </span>{x.guardian}</span> },
-          { k: 'gas', t: 'O₂% / H₂S / CH₄', w: 124, r: x => x.status === '待审批' ? <span className="t-muted">待检测</span> : <span className="num"><span style={{ color: x.o2 < 19.5 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{x.o2}</span> / {x.h2s} / {x.ch4}</span> },
+          { k: 'gas', t: 'O₂% / H₂S / CH₄ / CO', w: 154, r: x => x.status === '待审批' ? <span className="t-muted">待检测</span> : <span className="num"><span style={{ color: x.o2 < 19.5 || x.o2 > 23.5 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{x.o2}</span> / {x.h2s} / {x.ch4} / {x.co}</span> },
           { k: 'startAt', t: '开始时间', w: 96, r: x => <span className="num">{tfmt(x.startAt)}</span> },
           { k: 'status', t: '状态', w: 64, r: x => <HudTag c={PM_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
         ]} /></div>}
@@ -195,5 +212,34 @@ export default function Safety() {
         <div className="ft"><HudDeepLink inline to="/biz/safety/plans" params={{ id: plan.id, plantId: pid }}>预案修订：去业务系统办理</HudDeepLink></div>
       </div>
     </Drawer>}
+  </div>
+}
+
+function PermitGasGauge({ gas, permit }) {
+  const reading = permit?.[gas.key]
+  const value = Number(reading)
+  const valid = reading != null && Number.isFinite(value)
+  const pct = valid ? Math.max(0, Math.min(100, (value - gas.min) / (gas.max - gas.min) * 100)) : 0
+  const inSafeRange = gas.safe ? valid && value >= gas.safe[0] && value <= gas.safe[1] : valid && value < gas.alarm
+  const alarm = valid && (gas.safe ? !inSafeRange : value >= gas.alarm)
+  const warn = valid && !alarm && gas.warn != null && value >= gas.warn
+  const color = !valid ? '#7f9bb8' : alarm ? '#f87171' : warn ? '#fbbf24' : '#34d399'
+  const at = n => Math.max(0, Math.min(100, (n - gas.min) / (gas.max - gas.min) * 100))
+  const band = gas.safe
+    ? `linear-gradient(90deg, rgba(248,113,113,.4) 0 ${at(gas.safe[0])}%, rgba(52,211,153,.35) ${at(gas.safe[0])}% ${at(gas.safe[1])}%, rgba(248,113,113,.4) ${at(gas.safe[1])}% 100%)`
+    : gas.warn != null
+      ? `linear-gradient(90deg, rgba(52,211,153,.35) 0 ${at(gas.warn)}%, rgba(251,191,36,.45) ${at(gas.warn)}% ${at(gas.alarm)}%, rgba(248,113,113,.45) ${at(gas.alarm)}% 100%)`
+      : `linear-gradient(90deg, rgba(52,211,153,.35) 0 ${at(gas.alarm)}%, rgba(248,113,113,.45) ${at(gas.alarm)}% 100%)`
+  return <div style={{ minWidth: 0, padding: '9px 10px 8px', border: '1px solid rgba(148,195,240,.16)', borderRadius: 8, background: 'rgba(8,20,40,.55)' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+      <span style={{ color: '#cbd5e1', fontSize: 12, whiteSpace: 'nowrap' }}>{gas.name}</span>
+      <HudTag c={!valid ? 'gray' : alarm ? 'red' : warn ? 'amber' : 'green'}>{!valid ? '待检测' : alarm ? '超限' : warn ? '预警' : '正常'}</HudTag>
+    </div>
+    <div className="num" style={{ marginTop: 3, color, fontSize: 21, lineHeight: 1.2 }}>{valid ? fmt(value, 1) : '--'}<small style={{ marginLeft: 4, color: '#7f9bb8', fontSize: 11 }}>{gas.unit}</small></div>
+    <div style={{ position: 'relative', height: 8, margin: '8px 0 5px', borderRadius: 99, background: band }}>
+      {gas.safe ? gas.safe.map(v => <i key={v} style={{ position: 'absolute', left: `${at(v)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(226,232,240,.8)' }} />) : <i style={{ position: 'absolute', left: `${at(gas.alarm)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(226,232,240,.8)' }} />}
+      {valid && <i style={{ position: 'absolute', left: `${pct}%`, top: -3, width: 3, height: 14, borderRadius: 2, background: '#f8fafc', boxShadow: `0 0 8px ${color}`, transform: 'translateX(-50%)' }} />}
+    </div>
+    <div style={{ color: '#8ea5c2', fontSize: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{gas.limit}</div>
   </div>
 }
