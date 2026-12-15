@@ -1,0 +1,136 @@
+.drh-meta-panel {
+  min-width: 0;
+}
+
+.drh-meta-panel .hud-panel-b {
+  min-width: 0;
+}
+
+.drh-meta-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 194px;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.drh-meta-rule,
+.drh-meta-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.drh-meta-heading,
+.drh-meta-facts,
+.drh-meta-hits {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.drh-meta-heading {
+  justify-content: space-between;
+  color: var(--hud-t1);
+}
+
+.drh-meta-facts {
+  color: var(--hud-t2);
+}
+
+.drh-meta-facts b {
+  color: var(--hud-t1);
+  font-weight: 600;
+}
+
+.drh-meta-select select {
+  max-width: 132px;
+  height: 22px;
+  border: 1px solid rgba(148, 195, 240, .32);
+  border-radius: 5px;
+  padding: 0 5px;
+  background: rgba(6, 16, 32, .86);
+  color: var(--hud-t1);
+  font-size: 11px;
+}
+
+.drh-meta-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.drh-meta-caveat,
+.drh-meta-note,
+.drh-meta-origin {
+  color: #d6be8a;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.drh-meta-label {
+  flex: none;
+  color: var(--hud-t2);
+}
+
+.drh-meta-hit,
+.drh-meta-est,
+.drh-meta-muted {
+  min-width: 0;
+  color: #86efac;
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.drh-meta-est { color: #fcd34d; }
+.drh-meta-muted { color: var(--hud-t2); }
+
+.drh-meta-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.drh-meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 5px;
+  border: 1px solid rgba(148, 195, 240, .12);
+  border-radius: 5px;
+  background: rgba(4, 14, 28, .42);
+}
+
+.drh-meta-name,
+.drh-meta-value,
+.drh-meta-source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.drh-meta-name { color: var(--hud-t2); font-size: 10px; }
+.drh-meta-value { color: var(--hud-t1); font-size: 11px; font-weight: 600; }
+.drh-meta-source { color: #8ba7c4; font-size: 9px; line-height: 1.3; }
+
+@media (max-height: 920px) {
+  .drh-meta-panel { max-height: 216px !important; }
+  .drh-meta-scroll { max-height: 164px; }
+}
+
+@media (max-width: 1500px) {
+  .drh-meta-list { grid-template-columns: minmax(0, 1fr); }
+  .drh-meta-scroll { max-height: 158px; }
+  .drh-meta-panel { max-height: 210px !important; }
+}
