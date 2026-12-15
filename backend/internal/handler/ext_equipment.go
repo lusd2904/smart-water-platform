@@ -2,8 +2,10 @@ package handler
 
 // 设备运维扩展接口（T10）：预测性维护 PHM —— 基于振动趋势线性外推估算剩余寿命
 //   GET /devices/:id/phm      单台设备 PHM 结论（剩余寿命、建议、拟合与外推线）
-//   GET /devices/phm/rank     数据范围内振动趋势风险排行（按距停机阈值天数升序）
-// 阈值依据 ISO 10816 中型机组经验：振动速度有效值 4.5 mm/s 报警、7.1 mm/s 停机
+//   GET /devices/phm/rank     数据范围内振动趋势风险排行（按距该机型停机阈值天数升序）
+//   GET /devices/vibration-profiles  已配置机型的振动烈度分区（带来源标准）
+// 分区只使用已配置的机型标准（ISO 10816-3 / GB/T 6075.3 刚性支承）。
+// 功率或类别对不上配置档的设备不套用 2.3/4.5/7.1 示例区界，也不进入全厂排序。
 
 import (
 	"fmt"
@@ -24,44 +26,73 @@ import (
 )
 
 const (
-	vibAlarm = 4.5
-	vibTrip  = 7.1
+	t29eqStdCode = "ISO 10816-3"
+	t29eqStdGB   = "GB/T 6075.3-2011"
+	// ISO 10816-3:2009 表 1 / GB/T 6075.3-2011：刚性支承速度有效值区界（mm/s）。
+	t29eqGroup1Cite = "ISO 10816-3:2009 / GB/T 6075.3-2011 表1，第1组（额定功率大于 300 kW），刚性支承，非旋转部件振动速度有效值（mm/s）。区界 A/B=2.3、B/C=4.5、C/D=7.1。柔性支承未配置，不套用 3.5/7.1/11.0。"
+	t29eqGroup2Cite = "ISO 10816-3:2009 / GB/T 6075.3-2011 表1，第2组（15 kW 至 300 kW），刚性支承，非旋转部件振动速度有效值（mm/s）。区界 A/B=1.4、B/C=2.8、C/D=4.5。柔性支承未配置，不套用 2.3/4.5/7.1。"
+	t29eqFresh      = 15 * time.Minute
 )
 
 type vibrationProfile struct {
 	standardCode, machineGroup string
 	zoneThresholds             gin.H
 	tripThreshold              float64
+	t29eqConfigured            bool
+	t29eqAlarm                 float64
+	t29eqCitation              string
 }
 
-// Profiles use velocity RMS boundaries for their stated machine group. Unknown
-// equipment receives an explicitly broad fallback and is not ranked together
-// with profiled machines as if the boundaries were interchangeable.
-func deviceVibrationProfile(d *model.Device) vibrationProfile {
+// t29eqRotatingClass 是已列入 ISO 10816-3 配置档的转动设备类别。
+// 关键字与原分组一致；功率不在 15 kW 以上的不视为已配置。
+func t29eqRotatingClass(d *model.Device) bool {
+	if d == nil {
+		return false
+	}
 	category := strings.ToLower(d.Category + " " + d.Name)
-	p := vibrationProfile{standardCode: "ISO 10816-3", machineGroup: "unclassified / foundation unknown", tripThreshold: vibTrip, zoneThresholds: gin.H{"aMax": 2.3, "bMax": 4.5, "cMax": 7.1}}
 	switch {
 	case strings.Contains(category, "blower") || strings.Contains(category, "鼓风") || strings.Contains(category, "centrifuge") || strings.Contains(category, "离心"):
-		if d.PowerKW >= 300 {
-			p.machineGroup = "Group 1 / rigid foundation (power-based profile)"
-			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 2.3, "bMax": 4.5, "cMax": 7.1}, 7.1
-		} else {
-			p.machineGroup = "Group 2 / rigid foundation (power-based profile)"
-			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 1.4, "bMax": 2.8, "cMax": 4.5}, 4.5
-		}
+		return true
 	case strings.Contains(category, "pump") || strings.Contains(category, "泵"):
-		if d.PowerKW >= 300 {
-			p.machineGroup = "Group 1 / rigid foundation (power-based profile)"
-			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 2.3, "bMax": 4.5, "cMax": 7.1}, 7.1
-		} else {
-			p.machineGroup = "Group 2 / rigid foundation (power-based profile)"
-			p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 1.4, "bMax": 2.8, "cMax": 4.5}, 4.5
-		}
+		return true
 	case strings.Contains(category, "mixer") || strings.Contains(category, "搅拌"):
-		p.machineGroup = "Group 2 / rigid foundation (power-based profile)"
-		p.zoneThresholds, p.tripThreshold = gin.H{"aMax": 1.4, "bMax": 2.8, "cMax": 4.5}, 4.5
+		return true
+	default:
+		return false
 	}
-	return p
+}
+
+func t29eqUnconfiguredModel() vibrationProfile {
+	return vibrationProfile{
+		machineGroup:    "unclassified / no standard configured",
+		zoneThresholds:  gin.H{"aMax": nil, "bMax": nil, "cMax": nil},
+		t29eqConfigured: false,
+	}
+}
+
+func t29eqRigidProfile(group string, a, b, c float64, citation string) vibrationProfile {
+	label := "Group 2 / rigid foundation (power-based profile)"
+	if group == "1" {
+		label = "Group 1 / rigid foundation (power-based profile)"
+	}
+	return vibrationProfile{
+		standardCode: t29eqStdCode, machineGroup: label,
+		zoneThresholds: gin.H{"aMax": a, "bMax": b, "cMax": c}, tripThreshold: c,
+		t29eqConfigured: true, t29eqAlarm: b, t29eqCitation: citation,
+	}
+}
+
+// deviceVibrationProfile 按机型功率给出已配置的烈度区界。
+// 类别不识别，或额定功率低于 ISO 10816-3 第 2 组下限（15 kW），视为无配置：
+// 不回填示例区界。恰好 300 kW 属于第 2 组，大于 300 kW 属于第 1 组。
+func deviceVibrationProfile(d *model.Device) vibrationProfile {
+	if !t29eqRotatingClass(d) || d.PowerKW < 15 {
+		return t29eqUnconfiguredModel()
+	}
+	if d.PowerKW > 300 {
+		return t29eqRigidProfile("1", 2.3, 4.5, 7.1, t29eqGroup1Cite)
+	}
+	return t29eqRigidProfile("2", 1.4, 2.8, 4.5, t29eqGroup2Cite)
 }
 
 func init() {
@@ -75,7 +106,29 @@ func init() {
 
 func vibrationProfileView(d model.Device) gin.H {
 	p := deviceVibrationProfile(&d)
-	return gin.H{"deviceId": d.ID, "standardCode": p.standardCode, "machineGroup": p.machineGroup, "zoneThresholds": p.zoneThresholds, "thresholdSource": "standard_profile", "isDemo": false}
+	if !p.t29eqConfigured {
+		return t29eqUnconfiguredView(d)
+	}
+	return gin.H{
+		"deviceId": d.ID, "standardCode": p.standardCode, "machineGroup": p.machineGroup,
+		"zoneThresholds": p.zoneThresholds, "alarmThreshold": p.t29eqAlarm, "tripThreshold": p.tripThreshold,
+		"thresholdSource": "standard_profile", "configured": true,
+		"standardCitation": p.t29eqCitation, "gbStandard": t29eqStdGB,
+		"evaluationQuantity": "velocity_rms", "support": "rigid",
+		"isDemo": false, "asOf": nil,
+	}
+}
+
+func t29eqUnconfiguredView(d model.Device) gin.H {
+	return gin.H{
+		"deviceId": d.ID, "standardCode": "", "machineGroup": "unclassified / no standard configured",
+		"zoneThresholds": gin.H{"aMax": nil, "bMax": nil, "cMax": nil},
+		"alarmThreshold": nil, "tripThreshold": nil,
+		"thresholdSource": "missing", "configured": false,
+		"standardCitation": "", "gbStandard": "",
+		"source": "missing", "isDemo": false, "asOf": nil,
+		"countsAsAlarm": false,
+	}
 }
 
 func vibrationZoneFor(value float64, profile vibrationProfile) string {
@@ -116,10 +169,15 @@ func (h *H) deviceVibrationProfiles(c *gin.Context) {
 	}
 	q.Order("id").Limit(500).Find(&devices)
 	out := make([]gin.H, 0, len(devices))
+	unconfigured := make([]gin.H, 0)
 	for _, d := range devices {
+		if !deviceVibrationProfile(&d).t29eqConfigured {
+			unconfigured = append(unconfigured, t29eqUnconfiguredView(d))
+			continue
+		}
 		out = append(out, vibrationProfileView(d))
 	}
-	resp.OK(c, gin.H{"list": out})
+	resp.OK(c, gin.H{"list": out, "unconfigured": unconfigured})
 }
 
 // linFit 最小二乘：x 为小时偏移，返回斜率、截距、R²
@@ -167,10 +225,10 @@ func (h *H) devicePHM(c *gin.Context) {
 // phmCalc 单台设备预测性维护结论
 func (h *H) phmCalc(d *model.Device) gin.H {
 	profile := deviceVibrationProfile(d)
-	alarmThreshold, tripThreshold := 4.5, profile.tripThreshold
-	if profile.machineGroup == "Group 2 / rigid foundation (power-based profile)" {
-		alarmThreshold = 2.8
+	if !profile.t29eqConfigured {
+		return h.t29eqPhmUnconfigured(d)
 	}
+	alarmThreshold, tripThreshold := profile.t29eqAlarm, profile.tripThreshold
 	var rs []model.DeviceReading
 	h.DB.Where("device_id = ? AND code IN ?", d.ID, []string{"vibration", "bearing_temp"}).Order("ts").Find(&rs)
 	var vib, tmp []model.DeviceReading
@@ -182,7 +240,8 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 		}
 	}
 	out := gin.H{"deviceId": d.ID, "code": d.Code, "name": d.Name, "health": d.Health,
-		"alarmThreshold": alarmThreshold, "tripThreshold": tripThreshold, "standardCode": profile.standardCode, "machineGroup": profile.machineGroup, "zoneThresholds": profile.zoneThresholds, "thresholdSource": "standard_profile", "isDemo": false, "method": "振动速度有效值 7 天最小二乘线性回归外推（按机组分组的 ISO 10816-3 配置档）"}
+		"alarmThreshold": alarmThreshold, "tripThreshold": tripThreshold, "standardCode": profile.standardCode, "machineGroup": profile.machineGroup, "zoneThresholds": profile.zoneThresholds, "thresholdSource": "standard_profile", "configured": true, "standardCitation": profile.t29eqCitation, "gbStandard": t29eqStdGB, "evaluationQuantity": "velocity_rms", "support": "rigid", "isDemo": false, "source": "missing", "asOf": nil, "countsAsAlarm": false, "method": "振动速度有效值 7 天最小二乘线性回归外推。" + profile.t29eqCitation}
+	t29eqAttachLatest(out, h.DB, d)
 	if len(vib) < 24 {
 		// 无在线振动监测：按健康度给出定性结论
 		lvl, adv := "normal", []string{"该设备未接入振动在线监测，按健康度与维保周期管理", "建议纳入月度点检，补测振动/温度"}
@@ -266,6 +325,10 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 		}
 		adv = []string{"保持常规巡检与润滑周期"}
 	}
+	seriesSource, seriesDemo, seriesAsOf := t29eqSeriesMeta(vib[len(vib)-1].TS)
+	if seriesDemo {
+		concl += "。振动序列未证明为实测（source=seed），不作为告警事实"
+	}
 	if tSlope > 0.5 {
 		adv = append(adv, fmt.Sprintf("轴承温度上升 %.1f ℃/天，注意润滑与散热", tSlope))
 	}
@@ -294,6 +357,10 @@ func (h *H) phmCalc(d *model.Device) gin.H {
 		rul = 365
 	}
 	out["hasData"] = true
+	out["source"] = seriesSource
+	out["isDemo"] = seriesDemo
+	out["asOf"] = seriesAsOf
+	out["countsAsAlarm"] = seriesSource == "measured"
 	out["zone"] = vibrationZoneFor(level, profile)
 	out["level"] = lv
 	out["conclusion"] = concl
@@ -339,12 +406,18 @@ func (h *H) devicePHMRank(c *gin.Context) {
 		days float64
 	}
 	var cs []cand
+	excludedUnconfigured := 0
 	for _, r := range rows {
 		var d model.Device
 		if h.DB.Where("id = ? AND plant_id IN ?", r.DeviceID, ids).First(&d).Error != nil {
 			continue
 		}
-		trip := deviceVibrationProfile(&d).tripThreshold
+		profile := deviceVibrationProfile(&d)
+		if !profile.t29eqConfigured {
+			excludedUnconfigured++
+			continue
+		}
+		trip := profile.tripThreshold
 		den := r.N*r.Sxx - r.Sx*r.Sx
 		if r.N < 24 || den == 0 {
 			continue
@@ -361,6 +434,7 @@ func (h *H) devicePHMRank(c *gin.Context) {
 		cs = append(cs, cand{r.DeviceID, days})
 	}
 	sort.Slice(cs, func(i, j int) bool { return cs[i].days < cs[j].days })
+	eligible := len(cs)
 	if len(cs) > limit {
 		cs = cs[:limit]
 	}
@@ -376,7 +450,119 @@ func (h *H) devicePHMRank(c *gin.Context) {
 		delete(r, "projection")
 		out = append(out, r)
 	}
-	resp.OK(c, gin.H{"monitored": len(rows), "list": out})
+	resp.OK(c, gin.H{"monitored": len(rows), "eligible": eligible, "excludedUnconfigured": excludedUnconfigured, "list": out, "rankBasis": "iso10816_configured_only"})
+}
+
+// t29eqPhmUnconfigured 无机型标准时不套用示例区界，也不给出可进入全厂排序的剩余寿命。
+func (h *H) t29eqPhmUnconfigured(d *model.Device) gin.H {
+	var n int64
+	h.DB.Model(&model.DeviceReading{}).Where("device_id = ? AND code = ?", d.ID, "vibration").Count(&n)
+	conclusion := "未配置适用的机型振动标准（ISO 10816-3 / GB/T 6075.3），不划分 A/B/C/D 区，不参与全厂排序"
+	if n > 0 {
+		conclusion = fmt.Sprintf("已有 %d 条振动读数，但未配置适用的机型振动标准（ISO 10816-3 / GB/T 6075.3），不划分 A/B/C/D 区，不参与全厂排序", n)
+	}
+	out := gin.H{
+		"deviceId": d.ID, "code": d.Code, "name": d.Name, "health": d.Health,
+		"hasData": false, "configured": false, "level": "normal",
+		"conclusion": conclusion,
+		"advice": []string{
+			"该机型未列入 ISO 10816-3 / GB/T 6075.3 刚性支承配置档（类别未识别，或额定功率低于 15 kW）",
+			"未配置前不使用 2.3/4.5/7.1 mm/s 示例区界外推剩余寿命，也不进入全厂排序",
+		},
+		"method":          "无适用振动烈度标准，不做分区与外推",
+		"standardCode":    "",
+		"machineGroup":    "unclassified / no standard configured",
+		"zoneThresholds":  gin.H{"aMax": nil, "bMax": nil, "cMax": nil},
+		"thresholdSource": "missing",
+		"alarmThreshold":  nil, "tripThreshold": nil, "zone": nil,
+		"standardCitation": "", "gbStandard": "",
+		"source": "missing", "isDemo": false, "asOf": nil,
+		"countsAsAlarm": false, "samples": n,
+	}
+	t29eqAttachLatest(out, h.DB, d)
+	return out
+}
+
+// t29eqSeriesMeta 标注外推所用 device_readings 的来源。
+// 这些行没有报文来源列，不能当成 mqtt 实测。
+func t29eqSeriesMeta(last time.Time) (string, bool, string) {
+	if last.IsZero() {
+		return "missing", false, ""
+	}
+	return "seed", true, last.Format(time.RFC3339)
+}
+
+// t29eqAttachLatest 只读 iot_point_latest。表不存在或查询失败时不附加，也不返回 500。
+func t29eqAttachLatest(out gin.H, db *gorm.DB, d *model.Device) {
+	val, asOf, ok := t29eqLatestMeasured(db, d)
+	if !ok {
+		return
+	}
+	out["latest"] = gin.H{"value": val, "source": "measured", "isDemo": false, "asOf": asOf, "q": 0}
+}
+
+func t29eqLatestMeasured(db *gorm.DB, d *model.Device) (float64, string, bool) {
+	if db == nil || d == nil || d.ID == 0 {
+		return 0, "", false
+	}
+	if !db.Migrator().HasTable("iot_point_latest") || !db.Migrator().HasTable("iot_bind") {
+		return 0, "", false
+	}
+	type row struct {
+		Value  *float64 `gorm:"column:value"`
+		Q      int      `gorm:"column:q"`
+		DevTS  *string  `gorm:"column:dev_ts"`
+		RecvTS *string  `gorm:"column:recv_ts"`
+		Source string   `gorm:"column:source"`
+	}
+	var rows []row
+	err := db.Raw(`SELECT l.value AS value, l.q AS q, l.dev_ts AS dev_ts, l.recv_ts AS recv_ts, l.source AS source
+		FROM iot_point_latest l
+		JOIN iot_bind b ON b.target = 'device' AND b.target_id = ? AND b.target_code = 'vibration'
+			AND (l.point_code = b.prop_code OR l.point_code = b.iot_code)
+		WHERE l.plant_id = ?`, d.ID, d.PlantID).Scan(&rows).Error
+	if err != nil {
+		return 0, "", false
+	}
+	var best *row
+	var bestAt time.Time
+	for i := range rows {
+		r := &rows[i]
+		recv, ok := t29eqParseTS(r.RecvTS)
+		if r.Value == nil || r.Source != "mqtt" || r.Q != 0 || !ok {
+			continue
+		}
+		if time.Since(recv) > t29eqFresh {
+			continue
+		}
+		if best == nil || recv.After(bestAt) {
+			best, bestAt = r, recv
+		}
+	}
+	if best == nil {
+		return 0, "", false
+	}
+	asOf := bestAt
+	if dev, ok := t29eqParseTS(best.DevTS); ok {
+		asOf = dev
+	}
+	return *best.Value, asOf.Format(time.RFC3339), true
+}
+
+func t29eqParseTS(raw *string) (time.Time, bool) {
+	if raw == nil {
+		return time.Time{}, false
+	}
+	text := strings.TrimSpace(*raw)
+	if text == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02 15:04:05.000", "2006-01-02T15:04:05"} {
+		if ts, err := time.ParseInLocation(layout, text, time.Local); err == nil {
+			return ts, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // =====================================================================
