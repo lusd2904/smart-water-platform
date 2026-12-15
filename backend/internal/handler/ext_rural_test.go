@@ -191,8 +191,11 @@ func TestRuralStdAndEndpoints(t *testing.T) {
 	if code != 200 || ovE["code"].(float64) != 0 {
 		t.Fatalf("空 PlantIDs 请求失败: %v", ovE)
 	}
-	if ovE["data"].(map[string]any)["kpi"].(map[string]any)["total"].(float64) != 0 {
-		t.Fatal("空 PlantIDs 应返回 0 座站点")
+	dataE := ovE["data"].(map[string]any)
+	kpiE := dataE["kpi"].(map[string]any)
+	kpiMetaE := dataE["kpiMeta"].(map[string]any)
+	if kpiE["total"] != nil || kpiMetaE["total"].(map[string]any)["quality"] != "missing" || len(dataE["towns"].([]any)) != 0 {
+		t.Fatalf("空 PlantIDs 应返回缺测空值与空片区，实际 total=%v meta=%v towns=%d", kpiE["total"], kpiMetaE["total"], len(dataE["towns"].([]any)))
 	}
 }
 
