@@ -30,6 +30,8 @@
 .wp3-dot.alarm { background: #f87171; box-shadow: 0 0 8px #f87171; }
 .wp3-canvas .tw3-label-layer .t3-label-box { min-width: 132px; border-color: rgba(125, 211, 252, .38); border-radius: 7px; background: rgba(8, 24, 42, .94); box-shadow: 0 5px 16px rgba(0,0,0,.34); }
 .wp3-canvas .tw3-label-layer .t3-label-box b, .wp3-canvas .tw3-label-layer .t3-label-box span { display: block; white-space: nowrap; }
+.wp3-canvas .tw3-label-layer .t3-label.wp3-overview .t3-label-box { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 5px 8px; }
+.wp3-canvas .tw3-label-layer .t3-label.wp3-overview .t3-label-box span { margin-top: 0; color: #8fe3bf; font-size: 10px; }
 .wp3-canvas .tw3-label-layer .t3-label-box span { margin-top: 3px; color: #9dd9ef; font-size: 10px; }
 .wp3-canvas .tw3-label-layer .t3-label.wp3-alarm .t3-label-box { border-color: rgba(248, 113, 113, .82); background: rgba(72, 20, 32, .96); color: #ffe4e6; box-shadow: 0 0 15px rgba(248, 113, 113, .24); }
 .wp3-canvas .tw3-label-layer .t3-label.wp3-alarm .t3-label-box span { color: #fda4af; }

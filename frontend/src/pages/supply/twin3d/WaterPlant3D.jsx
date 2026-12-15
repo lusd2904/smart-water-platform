@@ -15,7 +15,7 @@ export default function WaterPlant3D({ plant, processData, loading, immersive, o
   const [roofCut, setRoofCut] = useState(false), [shellAlpha, setShellAlpha] = useState(.84)
   const [clipValue, setClipValue] = useState(null), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
   const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null)
-  const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => setHover(hit?.name || null) }), [])
+  const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => { worldRef.current?.setHover(hit); setHover(hit?.name || null) } }), [])
   latestRef.current = { plant, processData, onSelectStage, clipValue, roofCut, shellAlpha, labelsOn, view }
 
   const handleEngineReady = useCallback(engine => {

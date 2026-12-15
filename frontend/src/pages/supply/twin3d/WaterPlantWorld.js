@@ -21,7 +21,7 @@ const FACILITIES = [
   { type: 'clear_water_tank', name: '清水池', pos: [72, 0, 18], view: 'clear', stage: 3, metric: '清水池液位', unit: '%' },
   { type: 'delivery_pump', name: '送水泵房', pos: [108, 0, 18], view: 'pump', stage: 5, metric: '出厂浊度/pH', unit: 'NTU' },
 ]
-const OVERVIEW_LABELS = new Set(['intake_pump', 'v_filter', 'delivery_pump'])
+const OVERVIEW_LABELS = new Set(FACILITIES.map(unit => unit.type))
 const mat = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: opts.roughness ?? .8, metalness: opts.metalness ?? 0, transparent: !!opts.transparent, opacity: opts.opacity ?? 1, depthWrite: !opts.transparent })
 const num = v => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null
 const fmt = (v, d = 2) => num(v) == null ? '--' : num(v).toFixed(d)
@@ -130,6 +130,7 @@ function createSiteEntrance(plant) {
   return group
 }
 function addPipe(root, points, color, radius = .25) { try { const fx = WaterEffects.createFlowPipe(points, { radius, color, arrowColor: P.lineWaterArrow, speed: .8 }); if (fx?.mesh) root.add(fx.mesh); return fx } catch (_) { return { update() {}, dispose() {} } } }
+function addRibbon(root, points, color = P.lineWater, speed = .9) { try { const fx = WaterEffects.createFlowRibbon(points, { width: .9, color, arrowColor: P.lineWaterArrow, speed }); if (fx?.mesh) root.add(fx.mesh); return fx } catch (_) { return { mesh: null, update() {}, dispose() {} } } }
 
 export default class WaterPlantWorld {
   constructor(host, { plant, processData, onSelect, onHover, onReady, onProgress, views, activeView = 'all' } = {}) {
@@ -182,13 +183,17 @@ export default class WaterPlantWorld {
   buildProcessPipes() {
     const root = new THREE.Group(); root.name = 'water-plant-process-lines'
     this.effects.push(addPipe(root, [[-158, 1.2, -20], [-135, 1.2, -20], [-114, 1.2, -20]], P.lineWater, .46))
-    for (let i = 0; i < FACILITIES.length - 1; i++) {
-      const a = FACILITIES[i].pos, b = FACILITIES[i + 1].pos, midX = (a[0] + b[0]) / 2
-      const points = a[2] === b[2] ? [[a[0] + 6, 3, a[2]], [b[0] - 6, 3, b[2]]] : [[a[0] + 6, 3, a[2]], [midX, 3, a[2]], [midX, 3, b[2]], [b[0] - 6, 3, b[2]]]
-      this.effects.push(addPipe(root, points, i < 2 ? P.lineWater : P.lineOdor, .28))
-    }
+    const processRoutes = [
+      [[-64, 2.4, -20], [-44, 2.4, -20]],
+      [[-28, 2.4, -20], [-18, 2.4, -20], [-18, 2.4, 18], [-8, 2.4, 18]],
+      [[8, 2.4, 18], [64, 2.4, 18]],
+      [[80, 2.4, 18], [100, 2.4, 18]],
+    ]
+    processRoutes.forEach(points => this.effects.push(addRibbon(root, points)))
+    this.backwashRibbon = addRibbon(root, [[5, 2.7, 18], [0, 2.7, 18], [-5, 2.7, 18]], P.airPipe, -1.25)
+    if (this.backwashRibbon.mesh) this.backwashRibbon.mesh.visible = !!this.backwash
+    this.effects.push(this.backwashRibbon)
     this.effects.push(addPipe(root, [[-72, 6, -28], [-72, 6, -39], [36, 6, -39], [36, 6, 9]], P.lineChem, .15))
-    this.effects.push(addPipe(root, [[-8, 2, 18], [-12, 2, 18], [-12, 2, 34], [12, 2, 34], [12, 2, 18], [8, 2, 18]], P.lineAir, .17))
     return root
   }
   fitOverview() {
@@ -252,7 +257,11 @@ export default class WaterPlantWorld {
       u.state = { ...st, value, metric, unit, ok: bad ? false : st.ok, status: bad ? 'fault' : 'run', backwash: u.type === 'v_filter' ? !!this.backwash : false, running: u.type === 'delivery_pump' ? (this.plant?.load > 0 ? 4 : 0) : undefined, cl: u.type === 'delivery_pump' ? ((this.data?.gb5749?.items || []).find(x => /余氯/.test(x.itemName || x.name || ''))?.value ?? this.plant?.cl) : undefined, tankPct: u.type === 'clear_water_tank' ? value : undefined, contactMin: u.type === 'ozone_bac' ? value : undefined }
       try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}
       u.halo.material.color.setHex(bad ? P.fault : P.lineWater); u.halo.material.opacity = bad ? .95 : .42
-      u.label = '<b>' + String(MODEL_TYPES.indexOf(u.type) + 1).padStart(2, '0') + ' · ' + esc(u.name) + '</b><span>' + esc(metric) + ' ' + fmt(value) + ' ' + esc(unit) + '</span>'
+      const running = u.type === 'v_filter' && u.state.backwash ? '反冲洗中' : bad ? '指标超限' : '运行正常'
+      const overview = this.activeView === 'all' && this.hoveredType !== u.type
+      u.label = overview
+        ? '<b>' + esc(u.name) + '</b><span>· ' + running + '</span>'
+        : '<b>' + esc(u.name) + (u.state.backwash && u.type === 'v_filter' ? ' · 反冲洗中' : '') + '</b><span>' + esc(metric) + ' ' + fmt(value) + ' ' + esc(unit) + '</span>'
     }
     this.updateLabels(); this.engine.markActive?.()
   }
@@ -260,11 +269,26 @@ export default class WaterPlantWorld {
     const units = [...this.units.values()].filter(u => u.state?.ok === false || (this.activeView === 'all' ? OVERVIEW_LABELS.has(u.type) : u.view === this.activeView))
     this.engine.setLabels?.(units.map(u => ({
       id: u.type, html: u.label || '<b>' + String(MODEL_TYPES.indexOf(u.type) + 1).padStart(2, '0') + ' · ' + esc(u.name) + '</b><span>' + esc(u.metric) + ' -- ' + u.unit + '</span>',
-      anchor: u.group.userData.labelAnchor?.clone?.().multiply(u.group.scale).add(u.group.position) || new THREE.Vector3(u.pos[0], 8, u.pos[2]),
+      anchor: u.group.userData.labelAnchor?.clone?.().multiply(u.group.scale).add(u.group.position) || new THREE.Vector3(u.pos[0] + (this.activeView === 'all' ? (MODEL_TYPES.indexOf(u.type) % 2 ? 2 : -2) : 0), this.activeView === 'all' ? 12 : 9, u.pos[2]),
       // Priorities below 10 let the shared label layer hide a label when no free slot exists.
-      priority: u.state?.ok === false ? 9 : 8,
-      cls: u.state?.ok === false || u.state?.pumpOk === false ? 'wp3-alarm' : '', onClick: () => this.select(u.type),
+      priority: u.state?.ok === false ? 9 : this.hoveredType === u.type ? 1 : this.activeView === 'all' ? 3 : 8,
+      cls: (u.state?.ok === false || u.state?.pumpOk === false ? 'wp3-alarm ' : '') + (this.activeView === 'all' && this.hoveredType !== u.type ? 'wp3-overview' : ''), onClick: () => this.select(u.type),
     })))
+  }
+  setHover(hit) {
+    let type = hit?.type || hit?.userData?.type || hit?.object?.userData?.type
+    for (let node = hit?.object; node; node = node.parent) if (node.userData?.__unit?.type) { type = node.userData.__unit.type; break }
+    const next = this.units.has(type) ? type : null
+    if (next === this.hoveredType) return
+    this.hoveredType = next
+    this.units.forEach(u => {
+      const metric = u.state?.metric || u.metric, value = u.state?.value, unit = u.state?.unit || u.unit
+      const bad = u.state?.ok === false
+      const running = u.type === 'v_filter' && u.state?.backwash ? '反冲洗中' : bad ? '指标超限' : '运行正常'
+      const overview = this.activeView === 'all' && this.hoveredType !== u.type
+      u.label = overview ? '<b>' + esc(u.name) + '</b><span>· ' + running + '</span>' : '<b>' + esc(u.name) + (u.state?.backwash && u.type === 'v_filter' ? ' · 反冲洗中' : '') + '</b><span>' + esc(metric) + ' ' + fmt(value) + ' ' + esc(unit) + '</span>'
+    })
+    this.updateLabels()
   }
   setActiveView(k) { this.activeView = k; this.updateLabels() }
   goView(k, instant = false) { this.setActiveView(k); if (k === 'all') this.fitOverview(); this.engine.goView(k, instant) }
@@ -274,7 +298,7 @@ export default class WaterPlantWorld {
   setLabelsVisible(v) { this.engine.setLabelsVisible(!!v) }
   startPatrol() { this.patrolling = true; this.engine.startPatrol([{ key: 'pre', position: new THREE.Vector3(-135, 20, 28), target: new THREE.Vector3(-72, 2, -20), title: '原水取水', note: '取水泵房→絮凝沉淀' }, { key: 'filter', position: new THREE.Vector3(5, 16, 32), target: new THREE.Vector3(0, 2, -20), title: '絮凝滤池', note: 'V滤与深度处理' }, { key: 'clear', position: new THREE.Vector3(135, 15, 30), target: new THREE.Vector3(90, 2, -20), title: '清水送水', note: '清水池→送水泵房' }]) }
   stopPatrol() { this.patrolling = false; this.engine.stopPatrol() }
-  setBackwash(on) { this.backwash = !!on; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: !!on }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.engine.markActive() }
+  setBackwash(on) { this.backwash = !!on; if (this.backwashRibbon?.mesh) this.backwashRibbon.mesh.visible = this.backwash; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: this.backwash }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.applyData(this.data); this.engine.markActive() }
   dispose() {
     if (this.disposed) return; this.disposed = true
     this.loader?.cancel()
