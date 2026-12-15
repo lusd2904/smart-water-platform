@@ -9,8 +9,23 @@ const canvas = { clientWidth: 1280, clientHeight: 720, addEventListener() {}, re
 const controlListeners = new Map()
 const compileRecords = []
 const linkRecords = []
+const renderRecords = []
 let compilingSceneRoot = null
 const mockPrograms = new Map()
+let lastRenderClipPlanes = 0
+let mockScissor = [0, 0, 1280, 720], mockViewport = [0, 0, 1280, 720], mockScissorTest = false
+const mockProgramKey = (object, material, clippingPlanes, side = material.side) => [material.type, !!object.isInstancedMesh, !!object.instanceColor, clippingPlanes, !!material.transparent, side].join(':')
+const mockProgramSides = material => material.transparent && material.side === THREE.DoubleSide && !material.forceSinglePass ? [THREE.BackSide, THREE.FrontSide] : [material.side]
+const addMockProgram = (renderer, key, material, visibleCount) => {
+  if (mockPrograms.has(key)) return false
+  const program = {
+    cacheKey: key,
+    name: material.name || material.type || 'unknown',
+    program: { getUniforms() { linkRecords.push({ visible: compilingSceneRoot?.visible, visibleCount, cacheKey: key }) } },
+  }
+  mockPrograms.set(key, program); renderer.info.programs.push(program)
+  return true
+}
 const engine = {
   root,
   scene: root,
@@ -19,18 +34,45 @@ const engine = {
   renderer: {
     domElement: canvas,
     info: { programs: [] },
+    toneMapping: THREE.NoToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+    getRenderTarget() { return null },
+    getScissorTest() { return mockScissorTest },
+    getScissor(target) { return target.set(...mockScissor) },
+    getViewport(target) { return target.set(...mockViewport) },
+    setScissorTest(value) { mockScissorTest = value },
+    setScissor(x, y, width, height) { mockScissor = [x, y, width, height] },
+    setViewport(x, y, width, height) { mockViewport = [x, y, width, height] },
     compile(batch, camera, targetScene) {
-      const sample = batch.children[0]
-      compileRecords.push({ visible: compilingSceneRoot?.visible, targetScene, material: sample?.material, instanced: !!sample?.isInstancedMesh, instanceColor: !!sample?.instanceColor })
-      const key = [sample?.material?.type, sample?.isInstancedMesh, !!sample?.instanceColor, sample?.material?.clippingPlanes?.length || 0].join(':')
-      if (!mockPrograms.has(key)) {
-        const program = {
-          cacheKey: key,
-          name: sample?.material?.name || sample?.material?.type || 'unknown',
-          program: { getUniforms() { linkRecords.push({ visible: compilingSceneRoot?.visible, cacheKey: key }) } },
+      const materialObjects = []
+      batch.traverse(object => {
+        if (!object.geometry || !object.material || object.isInstancedMesh && object.count === 0) return
+        const materials = Array.isArray(object.material) ? object.material : [object.material]
+        for (const material of materials) if (material) materialObjects.push({ object, material })
+      })
+      for (const { object, material } of materialObjects) for (const side of mockProgramSides(material)) addMockProgram(this, mockProgramKey(object, material, lastRenderClipPlanes, side), material, materialObjects.length)
+      compileRecords.push({ targetScene: batch === engine.scene, visibleObjects: materialObjects.length, visibleRoot: compilingSceneRoot?.visible, clippingPlanes: lastRenderClipPlanes, objectNames: materialObjects.map(({ object }) => object.name || object.type) })
+    },
+    render(batch, camera) {
+      const visibleObjects = []
+      batch.traverse(object => {
+        if (!object.geometry || !object.material || object.isInstancedMesh && object.count === 0) return
+        let visible = true
+        for (let parent = object; parent; parent = parent.parent) if (!parent.visible) { visible = false; break }
+        if (visible) visibleObjects.push(object)
+      })
+      const before = this.info.programs.length, visibleRootObjects = visibleObjects.filter(object => compilingSceneRoot?.getObjectById(object.id))
+      let renderedClippingPlanes = 0
+      for (const object of visibleObjects) {
+        const materials = Array.isArray(object.material) ? object.material : [object.material]
+        for (const material of materials) {
+          if (!material) continue
+          renderedClippingPlanes = material.clippingPlanes?.length || 0
+          for (const side of mockProgramSides(material)) addMockProgram(this, mockProgramKey(object, material, renderedClippingPlanes, side), material, visibleObjects.length)
         }
-        mockPrograms.set(key, program); this.info.programs.push(program)
       }
+      lastRenderClipPlanes = renderedClippingPlanes
+      renderRecords.push({ defaultTarget: this.getRenderTarget() === null, visibleNames: visibleRootObjects.map(object => object.name || object.type), visibleRoot: compilingSceneRoot?.visible, newProgramCount: this.info.programs.length - before, scissorTest: mockScissorTest, scissor: [...mockScissor], viewport: [...mockViewport], clippingPlanes: renderedClippingPlanes })
     },
   },
   controls: {
@@ -82,6 +124,7 @@ const lines = [
 ]
 const previousWindow = globalThis.window
 globalThis.window = { location: { search: '?scene=network&debug3d=1' } }
+const firstSceneRenderStart = renderRecords.length
 const scene = createUndergroundNetScene(engine, {
   lines,
   manholes: [['mh-1', 'MH-1', 'WS', 121.0005, 31.0005, 'normal', 4]],
@@ -93,9 +136,39 @@ compilingSceneRoot = scene.root
 await engine.loading
 assert.equal(scene.root.visible, true, 'the network becomes visible after shader variants are warmed')
 assert.equal(engine.pausedFor, null, 'the engine resumes after first-frame preparation')
-assert.ok(compileRecords.length > 0 && compileRecords.every(record => record.visible === false), 'all initial shader variants compile while the scene is hidden')
-assert.ok(linkRecords.length > 0 && linkRecords.every(record => record.visible === false), 'new programs synchronously check link status while the scene is hidden')
-assert.equal(engine.renderer.render, undefined, 'warmup does not render a separate scene')
+const transparentDoubleSideMaterials = []
+scene.root.traverse(object => { for (const material of (Array.isArray(object.material) ? object.material : [object.material])) if (material?.transparent && material.side === THREE.DoubleSide) transparentDoubleSideMaterials.push(material) })
+assert.ok(transparentDoubleSideMaterials.length > 0 && transparentDoubleSideMaterials.every(material => material.forceSinglePass), 'transparent double-sided materials compile in one render pass')
+const firstSceneWarmupRenders = renderRecords.slice(firstSceneRenderStart)
+assert.ok(firstSceneWarmupRenders.length > 0 && firstSceneWarmupRenders.every(record => record.visibleRoot === true && record.visibleNames.length === 1), 'each warmup render reveals only its real network object')
+assert.ok(firstSceneWarmupRenders.every(record => record.defaultTarget), 'warmup renders only into the default target')
+assert.ok(firstSceneWarmupRenders.every(record => record.newProgramCount <= 1), 'each yielding warmup slice adds at most one program')
+assert.ok(linkRecords.length > 0 && linkRecords.every(record => record.visible === true && record.visibleCount > 0), 'new programs synchronously check links while their real object is visible')
+assert.equal(compileRecords.length, 0, 'warmup uses render because compile traverses hidden materials and cannot set clipping state')
+assert.ok(firstSceneWarmupRenders.every(record => record.scissorTest && record.scissor.join(',') === '0,0,1,1' && record.viewport.join(',') === '0,0,1,1'), 'warmup renders use a one-pixel scissor and viewport')
+assert.deepEqual(mockScissor, [0, 0, 1280, 720], 'warmup restores the prior scissor')
+assert.deepEqual(mockViewport, [0, 0, 1280, 720], 'warmup restores the prior viewport')
+assert.equal(mockScissorTest, false, 'warmup restores the prior scissor test')
+assert.equal(engine.renderer.toneMapping, THREE.NoToneMapping, 'warmup preserves tone mapping')
+assert.equal(engine.renderer.outputColorSpace, THREE.SRGBColorSpace, 'warmup preserves output color space')
+const firstFrameProgramCount = engine.renderer.info.programs.length
+assert.ok(firstFrameProgramCount <= 4, 'the visible network stays within the four-program target')
+engine.renderer.render(engine.scene, engine.camera)
+assert.equal(engine.renderer.info.programs.length, firstFrameProgramCount, 'the first visible frame adds no programs')
+const compileProbeScene = new THREE.Scene(), compileProbeMaterial = new THREE.MeshBasicMaterial({ clippingPlanes: [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1)] })
+compileProbeMaterial.type = 'CompileProbeMaterial'
+const compileProbe = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), compileProbeMaterial)
+compileProbe.name = 'hidden-compile-probe'; compileProbe.visible = false; compileProbeScene.add(compileProbe)
+const compileProbeRenderer = { info: { programs: [] } }, originalRenderClipPlanes = lastRenderClipPlanes
+lastRenderClipPlanes = 0
+engine.renderer.compile.call(compileProbeRenderer, compileProbeScene, engine.camera)
+assert.ok(compileRecords.at(-1).objectNames.includes('hidden-compile-probe') && compileRecords.at(-1).clippingPlanes === 0, 'mock compile traverses hidden materials and starts with clipping state at zero')
+lastRenderClipPlanes = 1
+engine.renderer.compile.call(compileProbeRenderer, compileProbeScene, engine.camera)
+assert.equal(compileRecords.at(-1).clippingPlanes, 1, 'mock compile uses clipping state from the previous render')
+assert.notEqual(compileProbeRenderer.info.programs[0].cacheKey, compileProbeRenderer.info.programs[1].cacheKey, 'mock compile keys programs with its stale clipping-plane count')
+for (const program of compileProbeRenderer.info.programs) mockPrograms.delete(program.cacheKey)
+lastRenderClipPlanes = originalRenderClipPlanes
 
 const instances = []
 scene.root.traverse(object => { if (object.isInstancedMesh) instances.push(object) })
@@ -203,7 +276,10 @@ assert.equal(riskMarkers?.count, 1, 'high risk pipes in kind mode get a sparse r
 assert.equal(riskMarkers.material.color.getHex(), 0xff4d4f, 'risk is expressed by a marker while kind pipe color stays categorical')
 assert.equal(engine.tickOptions?.continuous, false, 'static network rendering remains on demand')
 assert.equal(scene.empty, false, 'the synthetic network is not treated as empty')
+const programAuditPulse = setInterval(() => engine.renderer.render(engine.scene, engine.camera), 100)
 await new Promise(resolve => setTimeout(resolve, 3100))
+clearInterval(programAuditPulse)
+assert.equal(engine.renderer.info.programs.length, firstFrameProgramCount, 'visible frames add no programs during the three-second audit window')
 const debug = globalThis.window.__net3dDebug?.()
 assert.ok(debug, 'the read-only diagnostic hook is enabled by debug3d=1')
 assert.equal(debug.clipY, 0.2, 'the diagnostic snapshot reports the default clip value')
@@ -218,7 +294,7 @@ assert.deepEqual(debug.pipeWidthPixels, { min: 3, max: 9 }, 'pipe width spans th
 assert.equal(debug.pipeDiameterTiers.length, 4, 'diameters use four quantile tiers')
 assert.ok(debug.pipeDiameterTiers.every(tier => tier.count === 1 && tier.widthPixels >= 3 && tier.widthPixels <= 9), 'each populated pipe diameter tier reports its count and width')
 assert.ok(debug.programWarmup.count > 0 && debug.programWarmup.visibleAfterWarmup, 'all scene programs are warmed before the network becomes visible')
-assert.ok(debug.programVariantLimit <= 32 && debug.programWarmup.variants.length <= debug.programVariantLimit, 'shader preparation includes every scene program variant within its safety cap')
+assert.ok(debug.programVariantLimit <= 4 && debug.programWarmup.variants.length <= debug.programVariantLimit, 'shader preparation stays within four real-object program variants')
 assert.equal(debug.programWarmup.forcedLink, true, 'warmup synchronously checks program links after compilation')
 assert.equal(debug.programWarmup.perProgramMs.length, debug.programWarmup.count, 'warmup reports duration for each forced program link')
 assert.equal(debug.programWarmup.perProgramMs.reduce((count, item) => count + item.newProgramCount, 0), debug.programWarmup.newProgramCount, 'warmup diagnostics account for every newly linked program')
@@ -230,6 +306,7 @@ assert.ok(debug.postRevealPrograms.observedMs >= 3000 && debug.postRevealProgram
 assert.ok(debug.postRevealPrograms.samples.at(-1).terminal && debug.postRevealPrograms.samples.every(sample => Number.isFinite(sample.count) && Number.isFinite(sample.delta)), 'the program audit ends with a terminal count and per-sample deltas')
 assert.deepEqual(debug.postRevealPrograms.newPrograms, [], 'the post-reveal cache-key/name diff is empty when no new program is created')
 assert.deepEqual(debug.programWarmup.errors, [], 'program warmup completes without compile errors')
+process.stdout.write('默认场景预热变体：' + JSON.stringify(debug.programWarmup.variants) + '\n')
 assert.ok(debug.programWarmup.variants.some(variant => variant.includes('instanceColor')), 'program preparation includes instanced pipe colors')
 assert.ok(debug.meshes.some(mesh => mesh.materials.some(material => material.transparent)), 'transparent materials remain in the prepared scene')
 assert.ok(debug.programWarmup.variants.some(variant => variant.includes(':1:')), 'program preparation includes the clipping variant')
@@ -248,6 +325,40 @@ assert.ok(debug.phaseTimings.some(item => item.name === 'set-labels'), 'debug ti
 assert.ok(debug.phaseTimings.some(item => item.name === 'clip-loaded-batch'), 'debug timing includes clipping before shared material preparation')
 assert.ok(debug.phaseTimings.some(item => item.name === 'prewarm-programs'), 'debug timing includes batched shader preparation')
 scene.dispose()
+const originalFrame = { width: canvas.clientWidth, height: canvas.clientHeight, hostWidth: engine.host.clientWidth, hostHeight: engine.host.clientHeight, aspect: engine.camera.aspect, fov: engine.camera.fov }
+canvas.clientWidth = engine.host.clientWidth = 1886
+canvas.clientHeight = engine.host.clientHeight = 888
+engine.camera.aspect = 1886 / 888
+engine.camera.fov = 32
+engine.camera.updateProjectionMatrix()
+const frameClusters = [[121, 31], [121.0028, 31.0002], [121.0002, 31.0026], [121.003, 31.0028]]
+const framingLines = frameClusters.flatMap(([x, y], cluster) => Array.from({ length: 8 }, (_, index) => {
+  const offset = (index - 3.5) * 0.000035
+  return [`frame-${cluster}-${index}`, cluster % 2 ? 'YS' : 'WS', 250 + index * 100, index % 4 ? 15 : 92, [[x, y + offset], [x + 0.0011, y + offset], [x + 0.00115, y + offset + 0.00002]]]
+}))
+const framingScene = createUndergroundNetScene(engine, { lines: framingLines, colorMode: 'kind' })
+compilingSceneRoot = framingScene.root
+await engine.loading
+const framingInsets = { top: .07, bottom: .17, left: .02, right: .02 }
+const framingViews = createUndergroundNetViews(engine.camera, framingScene.bounds, framingInsets, framingScene.pipeEntries.flatMap(entry => [entry.a, entry.b]))
+const framingDistance = Math.hypot(...framingViews.all.position.map((value, index) => value - framingViews.all.target[index]))
+const framingSize = framingScene.bounds.getSize(new THREE.Vector3())
+assert.ok(framingDistance >= Math.max(framingSize.x, framingSize.z, 12) * .9, 'the default wide view stays beyond the near manhole threshold')
+engine.camera.position.fromArray(framingViews.all.position)
+engine.camera.lookAt(new THREE.Vector3(...framingViews.all.target))
+engine.camera.updateMatrixWorld(true)
+engine.controls.target.fromArray(framingViews.all.target)
+engine.controls.dispatch('change')
+const framingDebug = globalThis.window.__net3dDebug?.()
+assert.ok(framingDebug.framing.pipeScreenWidthRatio >= .75, `the 1886x888 multi-cluster view fills at least 75% width (got ${framingDebug.framing.pipeScreenWidthRatio})`)
+assert.ok(framingDebug.framing.topBlankRatio <= .12, `the 1886x888 multi-cluster view leaves at most 12% top blank (got ${framingDebug.framing.topBlankRatio})`)
+process.stdout.write('多簇取景实测：' + JSON.stringify({ pipeScreenWidthRatio: framingDebug.framing.pipeScreenWidthRatio, topBlankRatio: framingDebug.framing.topBlankRatio, distanceSceneSpanRatio: framingDebug.framing.distanceSceneSpanRatio, shortfallReason: framingDebug.framing.shortfallReason }) + '\n')
+framingScene.dispose()
+canvas.clientWidth = engine.host.clientWidth = originalFrame.width
+canvas.clientHeight = engine.host.clientHeight = originalFrame.height
+engine.camera.aspect = originalFrame.aspect
+engine.camera.fov = originalFrame.fov
+engine.camera.updateProjectionMatrix()
 
 const manyLines = Array.from({ length: 420 }, (_, index) => {
   const kinds = ['WS', 'YS', 'HL'], kind = kinds[index % kinds.length]
@@ -256,6 +367,7 @@ const manyLines = Array.from({ length: 420 }, (_, index) => {
   return ['pipe-' + index, kind, 300 + index % 4 * 100, index % 4 ? 95 : 5.56, coords]
 })
 const coverageScene = createUndergroundNetScene(engine, { lines: manyLines, colorMode: 'risk' })
+compilingSceneRoot = coverageScene.root
 await engine.loading
 const coverageDebug = globalThis.window.__net3dDebug?.()
 const coveragePipes = []
@@ -288,6 +400,7 @@ const connectedLines = Array.from({ length: 450 }, (_, index) => {
   return ['isolated-' + index, 'WS', 250, 0, [[x, y], [x + 0.00008, y]]]
 }))
 const connectedScene = createUndergroundNetScene(engine, { lines: connectedLines, colorMode: 'kind' })
+compilingSceneRoot = connectedScene.root
 await engine.loading
 const connectedPipeMeshes = []
 connectedScene.root.traverse(object => { if (object.name === 'network-pipes') connectedPipeMeshes.push(object) })
@@ -297,6 +410,7 @@ assert.ok(connectedIds.every(id => String(id).startsWith('connected-')), 'select
 connectedScene.dispose()
 
 const fallbackScene = createUndergroundNetScene(engine, { lines, colorMode: 'kind' })
+compilingSceneRoot = fallbackScene.root
 await engine.loading
 const fallbackDebug = globalThis.window.__net3dDebug?.()
 const fallbackMeshes = []
@@ -306,6 +420,22 @@ assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-shafts'
 assert.ok(fallbackMeshes.find(object => object.name === 'network-manhole-covers')?.count > 0, 'fallback manhole covers are instanced and visible')
 assert.ok(fallbackDebug.manholes.selectedCount <= 120, 'manhole selection obeys MAX_MANHOLES')
 fallbackScene.dispose()
+const budgetProgress = []
+const budgetScene = createUndergroundNetScene(engine, { lines, colorMode: 'kind', onLoadProgress: value => budgetProgress.push(value) })
+compilingSceneRoot = budgetScene.root
+for (let index = 0; index < 6; index++) {
+  const material = new THREE.MeshBasicMaterial({ color: 0x334455 + index })
+  material.type = 'BudgetMaterial' + index
+  const object = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material)
+  object.name = 'budget-variant-' + index
+  budgetScene.root.add(object)
+}
+await engine.loading
+const budgetDebug = globalThis.window.__net3dDebug?.()
+assert.ok(budgetScene.root.visible && engine.pausedFor === null && budgetProgress.includes(100), 'program budget overflow still reveals the network, resumes the engine, and completes progress')
+assert.ok(budgetDebug.programWarmup.variants.length > budgetDebug.programVariantLimit && budgetDebug.programWarmup.errors.some(error => error.includes('program variant budget exceeded')), 'budget overflow is reported while excess variants are skipped')
+assert.ok(budgetDebug.programWarmup.count <= budgetDebug.programVariantLimit, 'budget overflow warms only variants within the limit')
+budgetScene.dispose()
 
 const networkSource = readFileSync(new URL('../Network.jsx', import.meta.url), 'utf8')
 const twinSource = readFileSync(new URL('../Twin.jsx', import.meta.url), 'utf8')
@@ -325,15 +455,18 @@ const tickSource = sceneSource.slice(sceneSource.indexOf('engine?.setTick?.('), 
 assert.doesNotMatch(tickSource, /new THREE\.[A-Za-z]+Material|\.clone\(\)/, 'the runtime tick creates no materials after the first frame')
 assert.doesNotMatch(sceneSource, /WaterEffects\.createSprayJet|WaterEffects\.createBeaconRing/, 'surge effects reuse the prepared mesh material')
 const variantLimit = Number(sceneSource.match(/MAX_PROGRAM_VARIANTS = (\d+)/)?.[1])
-assert.ok(Number.isInteger(variantLimit) && variantLimit <= 32, 'the source keeps shader variant preparation bounded')
-assert.match(sceneSource, /renderer\.compile\(warmupScene, engine\.camera, renderScene\)[\s\S]*forceProgramLink\(entry\)[\s\S]*setTimeout\(resolve, 0\)/, 'programs compile and synchronously check links one per yielding slice before reveal')
-assert.doesNotMatch(sceneSource, /WebGLRenderTarget|renderer\.render\(/, 'shader preparation uses the default render target without rendering')
+assert.ok(Number.isInteger(variantLimit) && variantLimit <= 4, 'the source keeps shader variants within the four-program target')
+assert.match(sceneSource, /material\.transparent && !material\.forceSinglePass[\s\S]*material\.forceSinglePass = true/, 'transparent double-sided variants avoid separate front and back programs')
+assert.match(sceneSource, /renderer\.getRenderTarget\(\) !== null[\s\S]*renderer\.render\(engine\.scene, engine\.camera\)[\s\S]*forceProgramLink\(entry\)[\s\S]*setTimeout\(resolve, 0\)/, 'real scene variants render and synchronously check links between yielding batches')
+assert.match(sceneSource, /renderScene\.traverse\(item => visibility\.push\(\[item, item\.visible\]\)\)[\s\S]*for \(let item = object; item; item = item\.parent\)[\s\S]*renderScene\.traverse\(item => \{[\s\S]*item\.visible = visiblePath\.has\(item\)[\s\S]*for \(const \[item, visible\] of visibility\) item\.visible = visible/, 'each render batch reveals one real object path and restores visibility')
+assert.match(sceneSource, /renderer\.setScissorTest\?\.\(true\)[\s\S]*renderer\.setScissor\?\.\(0, 0, 1, 1\)[\s\S]*renderer\.setViewport\?\.\(0, 0, 1, 1\)[\s\S]*rendererState\.scissorTest/, 'program warmup limits draws and restores renderer viewport state')
+assert.doesNotMatch(sceneSource, /WebGLRenderTarget|setRenderTarget/, 'shader preparation never creates or switches render targets')
 assert.match(sceneSource, /requestFrame = globalThis\.requestAnimationFrame[\s\S]*MIN_PROGRAM_AUDIT_SAMPLES[\s\S]*terminal: true/, 'the three-second program audit uses animation frames and takes a terminal sample')
 assert.match(sceneSource, /samples\.push\(\{ timeMs: elapsedMs, count, delta \}\)/, 'each program audit sample records the count and delta')
 assert.match(sceneSource, /newPrograms: \[\][\s\S]*baselineIds[\s\S]*diagnostics\.postRevealPrograms\.newPrograms/, 'the reveal audit records the cache-key/name difference')
-assert.doesNotMatch(sceneSource, /minimumDistance/, 'the default camera has no 1.25 minimum-distance floor')
+assert.match(sceneSource, /MANHOLE_NEAR_DISTANCE_RATIO[\s\S]*minimumDistance = label === '地下透视全景'/, 'the default camera remains outside the near-manhole threshold')
 assert.match(sceneSource, /waterMesh\.visible = near; barMesh\.visible = near; junctions\.visible = near/, 'far manhole details hide water columns and rings together with shafts')
-assert.match(sceneSource, /pipeScreenWidthRatio:[\s\S]*topBlankRatio:[\s\S]*bottomBlankRatio:/, 'framing diagnostics report the camera-projected pipe envelope')
+assert.match(sceneSource, /pipeScreenWidthRatio,[\s\S]*topBlankRatio,[\s\S]*bottomBlankRatio,[\s\S]*shortfallReason/, 'framing diagnostics report projected envelope and any framing shortfall')
 assert.match(sceneSource, /shaftMesh\.visible = near; coverMesh\.visible = true/, 'only manhole covers stay visible in distant mode')
 assert.match(sceneSource, /const incident = new Map\(\)[\s\S]*expandNetworks\(familySeeds\)/, 'pipe rows are selected through endpoint-connected breadth-first expansion')
 if (previousWindow === undefined) delete globalThis.window

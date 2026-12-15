@@ -9,7 +9,7 @@ const MAX_PIPE_SEGMENTS = 4
 const MAX_PIPE_INSTANCES = MAX_PIPES * MAX_PIPE_SEGMENTS
 const MAX_MANHOLE_LABELS = 14
 const MAX_FLOW_ARROWS = 72
-const MAX_PROGRAM_VARIANTS = 32
+const MAX_PROGRAM_VARIANTS = 4
 const TARGET_PIPE_SCREEN_WIDTH_RATIO = 0.78
 const MANHOLE_NEAR_DISTANCE_RATIO = 0.9
 const MIN_PROGRAM_AUDIT_SAMPLES = 10
@@ -208,47 +208,85 @@ function spatialCellCount(items, coordinateOf, gridSize = 8) {
   return cells.size
 }
 
-export function createUndergroundNetViews(camera, bounds, insets = {}) {
+export function createUndergroundNetViews(camera, bounds, insets = {}, framingPoints = null) {
   const box = bounds?.isBox3 && !bounds.isEmpty() ? bounds : new THREE.Box3(new THREE.Vector3(-8, -8, -8), new THREE.Vector3(8, 0.5, 8))
   const center = box.getCenter(new THREE.Vector3())
   const size = box.getSize(new THREE.Vector3()), longX = size.x >= size.z
   const tanY = Math.tan(THREE.MathUtils.degToRad((camera?.fov || 42) / 2))
   const tanX = tanY * Math.max(0.01, camera?.aspect || 1)
-  const screenLeft = -1 + 2 * Math.max(.1, insets.left || 0), screenRight = 1 - 2 * Math.max(.1, insets.right || 0)
+  const leftInset = clamp(num(insets.left, .02), .01, .45), rightInset = clamp(num(insets.right, .02), .01, .45)
+  const screenLeft = -1 + 2 * leftInset, screenRight = 1 - 2 * rightInset
   const screenTop = 1 - 2 * (insets.top || 0), screenBottom = -1 + 2 * (insets.bottom || 0)
-  const offsetX = 0, offsetY = 0
+  const offsetX = (screenLeft + screenRight) / 2, offsetY = (screenTop + screenBottom) / 2
   const corners = []
   for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z).sub(center))
+  const fitPoints = Array.isArray(framingPoints) && framingPoints.length ? framingPoints.map(point => point.clone().sub(center)) : corners
   const fit = (label, direction) => {
     const forward = new THREE.Vector3(...direction).normalize()
     const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forward).normalize()
     const up = new THREE.Vector3().crossVectors(forward, right).normalize()
-    // Fit the network bounds inside the unobstructed canvas area.
-    const fittedDistance = corners.reduce((max, corner) => {
-      const x = corner.dot(right) / tanX, y = corner.dot(up) / tanY, z = corner.dot(forward)
-      return Math.max(max, (x + screenRight * z) / Math.max(.01, screenRight - offsetX), (-x - screenLeft * z) / Math.max(.01, offsetX - screenLeft), (y + screenTop * z) / Math.max(.01, screenTop - offsetY), (-y - screenBottom * z) / Math.max(.01, offsetY - screenBottom), z + (camera?.near || .2) * 2)
-    }, 4)
-    const distance = fittedDistance
-    const target = center.clone().addScaledVector(right, -offsetX * distance * tanX).addScaledVector(up, -offsetY * distance * tanY)
-    return { label, position: target.clone().addScaledVector(forward, distance).toArray(), target: target.toArray() }
+    const minimumDistance = label === '地下透视全景' ? Math.max(size.x, size.z, 12) * MANHOLE_NEAR_DISTANCE_RATIO : 0
+    let distance = 4, viewOffsetX = offsetX, viewOffsetY = offsetY
+    if (label === '地下透视全景') {
+      const offsetRange = atDistance => {
+        let minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity
+        for (const point of fitPoints) {
+          const depth = atDistance - point.dot(forward)
+          if (depth <= (camera?.near || .2)) return null
+          const x = point.dot(right), y = point.dot(up)
+          minX = Math.max(minX, screenLeft * depth / atDistance - x / (atDistance * tanX))
+          maxX = Math.min(maxX, screenRight * depth / atDistance - x / (atDistance * tanX))
+          minY = Math.max(minY, screenBottom * depth / atDistance - y / (atDistance * tanY))
+          maxY = Math.min(maxY, screenTop * depth / atDistance - y / (atDistance * tanY))
+        }
+        return minX <= maxX && minY <= maxY ? { minX, maxX, minY, maxY } : null
+      }
+      let farDistance = minimumDistance, fitRange = offsetRange(farDistance)
+      if (!fitRange) {
+        farDistance = Math.max(farDistance, 4)
+        while (!fitRange && farDistance < 100000) { farDistance *= 2; fitRange = offsetRange(farDistance) }
+        if (fitRange) {
+          let nearDistance = minimumDistance
+          for (let iteration = 0; iteration < 24; iteration++) {
+            const middle = (nearDistance + farDistance) / 2, middleRange = offsetRange(middle)
+            if (middleRange) { farDistance = middle; fitRange = middleRange }
+            else nearDistance = middle
+          }
+        }
+      }
+      distance = farDistance
+      if (fitRange) { viewOffsetX = (fitRange.minX + fitRange.maxX) / 2; viewOffsetY = (fitRange.minY + fitRange.maxY) / 2 }
+    } else {
+      const fittedDistance = fitPoints.reduce((max, point) => {
+        const x = point.dot(right) / tanX, y = point.dot(up) / tanY, z = point.dot(forward)
+        return Math.max(max, (x + screenRight * z) / Math.max(.01, screenRight - offsetX), (-x - screenLeft * z) / Math.max(.01, offsetX - screenLeft), (y + screenTop * z) / Math.max(.01, screenTop - offsetY), (-y - screenBottom * z) / Math.max(.01, offsetY - screenBottom), z + (camera?.near || .2) * 2)
+      }, 4)
+      distance = Math.max(fittedDistance, minimumDistance)
+    }
+    const target = center.clone().addScaledVector(right, -viewOffsetX * distance * tanX).addScaledVector(up, -viewOffsetY * distance * tanY)
+    return { label, position: target.clone().addScaledVector(forward, distance).toArray(), target: target.toArray(), offsetX: viewOffsetX, offsetY: viewOffsetY }
   }
   const viewCoverage = (direction, view) => {
     const forward = new THREE.Vector3(...direction).normalize()
     const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forward).normalize()
     const up = new THREE.Vector3().crossVectors(forward, right).normalize()
     const distance = new THREE.Vector3(...view.position).distanceTo(new THREE.Vector3(...view.target))
+    const viewOffsetX = view.offsetX ?? offsetX, viewOffsetY = view.offsetY ?? offsetY
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-    for (const corner of corners) {
+    for (const corner of fitPoints) {
       const depth = Math.max(camera?.near || .2, distance - corner.dot(forward))
-      const x = corner.dot(right) / (depth * tanX), y = corner.dot(up) / (depth * tanY)
+      const x = (corner.dot(right) + viewOffsetX * distance * tanX) / (depth * tanX)
+      const y = (corner.dot(up) + viewOffsetY * distance * tanY) / (depth * tanY)
       minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y)
     }
     const widthRatio = (maxX - minX) / 2, heightRatio = (maxY - minY) / 2
-    const blankPenalty = Math.max(0, (1 - maxY) / 2 - (insets.top || 0)) * .25 + Math.max(0, (1 + minY) / 2 - (insets.bottom || 0)) * .08
-    return { score: Math.min(widthRatio / TARGET_PIPE_SCREEN_WIDTH_RATIO, heightRatio / Math.max(.2, screenTop - screenBottom)) - blankPenalty, widthRatio, heightRatio }
+    const topBlankRatio = (1 - maxY) / 2, bottomBlankRatio = (1 + minY) / 2
+    const topOverflow = Math.max(0, topBlankRatio - .12), bottomOverflow = Math.max(0, bottomBlankRatio - (insets.bottom || 0) - .04)
+    const widthShortfall = Math.max(0, TARGET_PIPE_SCREEN_WIDTH_RATIO - widthRatio)
+    return { score: widthRatio - widthShortfall * 10 - topOverflow * 1000 - bottomOverflow * 100, widthRatio, heightRatio, topBlankRatio, bottomBlankRatio }
   }
   let all = null, bestScore = -Infinity
-  for (let pitchDegrees = 0; pitchDegrees <= 50; pitchDegrees += 2) for (let yawDegrees = -40; yawDegrees <= 40; yawDegrees += 2) {
+  for (let pitchDegrees = 12; pitchDegrees <= 42; pitchDegrees += 2) for (let yawDegrees = -40; yawDegrees <= 40; yawDegrees += 2) {
     const pitch = THREE.MathUtils.degToRad(pitchDegrees), yaw = THREE.MathUtils.degToRad(yawDegrees), cosPitch = Math.cos(pitch)
     const direction = longX ? [Math.sin(yaw) * cosPitch, Math.sin(pitch), Math.cos(yaw) * cosPitch] : [Math.cos(yaw) * cosPitch, Math.sin(pitch), Math.sin(yaw) * cosPitch]
     const view = fit('地下透视全景', direction), coverage = viewCoverage(direction, view)
@@ -268,25 +306,12 @@ function assignDiameterTiers(pipes) {
   return { tierByPipe, tiers: tiers.map(tier => ({ ...tier, minMm: tier.count ? tier.minMm : null, maxMm: tier.count ? tier.maxMm : null })) }
 }
 
-function createProgramSample(object, material) {
-  let sample
-  if (object.isInstancedMesh) {
-    sample = new THREE.InstancedMesh(object.geometry, material, 1)
-    if (object.instanceColor) sample.instanceColor = object.instanceColor
-  } else if (object.isPoints) sample = new THREE.Points(object.geometry, material)
-  else if (object.isLineSegments) sample = new THREE.LineSegments(object.geometry, material)
-  else if (object.isLine) sample = new THREE.Line(object.geometry, material)
-  else sample = new THREE.Mesh(object.geometry, material)
-  sample.frustumCulled = false
-  return sample
-}
-
 function programVariantKey(object, material, scene, renderer) {
   return [
     material.type, object.isInstancedMesh ? 'instanced' : 'single', object.instanceColor ? 'instanceColor' : 'noInstanceColor',
     object.isPoints ? 'points' : object.isLine ? 'line' : 'mesh',
     object.geometry?.attributes?.color ? 'vertexColor' : 'noVertexColor', material.vertexColors,
-    material.clippingPlanes?.length || 0, material.side, material.flatShading, material.toneMapped, material.alphaTest,
+    material.clippingPlanes?.length || 0, material.side, material.flatShading, material.toneMapped, material.alphaTest, material.transparent ? 'transparent' : 'opaque',
     material.map ? 'map' : 'noMap', material.alphaMap ? 'alphaMap' : 'noAlphaMap', material.normalMap ? 'normalMap' : 'noNormalMap',
     material.defines ? JSON.stringify(material.defines) : '',
     material.customProgramCacheKey?.() || '', material.fog && scene.fog?.isFogExp2 ? 'fogExp2' : material.fog && scene.fog ? 'fog' : 'noFog', renderer.shadowMap?.enabled, scene.environment?.uuid || '',
@@ -314,8 +339,8 @@ function forceProgramLink(programEntry) {
   }
   throw new Error('compiled program does not expose a synchronous link check')
 }
-function framePipeEnvelope(camera, entries, renderer, host) {
-  if (!camera || !entries.length) return { pipeScreenWidthRatio: 0, topBlankRatio: 0, bottomBlankRatio: 0 }
+function framePipeEnvelope(camera, entries, renderer, host, sceneSpan, target) {
+  if (!camera || !entries.length) return { pipeScreenWidthRatio: 0, topBlankRatio: 0, bottomBlankRatio: 0, distance: null, sceneSpan: sceneSpan ?? null, distanceSceneSpanRatio: null, shortfallReason: 'pipe envelope is unavailable' }
   camera.updateMatrixWorld(true)
   const width = Math.max(1, renderer?.domElement?.clientWidth || host?.clientWidth || 1)
   const height = Math.max(1, renderer?.domElement?.clientHeight || host?.clientHeight || 1)
@@ -325,14 +350,20 @@ function framePipeEnvelope(camera, entries, renderer, host) {
     point.copy(endpoint).project(camera)
     if (point.z >= -1 && point.z <= 1) projected.push({ x: (point.x + 1) * .5 * width, y: (1 - point.y) * .5 * height })
   }
-  if (!projected.length) return { pipeScreenWidthRatio: 0, topBlankRatio: 0, bottomBlankRatio: 0 }
+  if (!projected.length) return { pipeScreenWidthRatio: 0, topBlankRatio: 0, bottomBlankRatio: 0, distance: null, sceneSpan: sceneSpan ?? null, distanceSceneSpanRatio: null, shortfallReason: 'pipe endpoints are outside the camera frustum' }
   const radiusPixels = entries.reduce((max, entry) => {
     const depth = Math.max(camera.position.distanceTo(entry.a), camera.near)
     return Math.max(max, entry.radius * height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth))
   }, 0)
   const minX = Math.min(...projected.map(point => point.x)) - radiusPixels, maxX = Math.max(...projected.map(point => point.x)) + radiusPixels
   const minY = Math.min(...projected.map(point => point.y)) - radiusPixels, maxY = Math.max(...projected.map(point => point.y)) + radiusPixels
-  return { pipeScreenWidthRatio: clamp((maxX - minX) / width, 0, 1), topBlankRatio: clamp(minY / height, 0, 1), bottomBlankRatio: clamp((height - maxY) / height, 0, 1) }
+  const pipeScreenWidthRatio = clamp((maxX - minX) / width, 0, 1), topBlankRatio = clamp(minY / height, 0, 1), bottomBlankRatio = clamp((height - maxY) / height, 0, 1)
+  const distance = target ? camera.position.distanceTo(target) : null, distanceSceneSpanRatio = distance != null && sceneSpan ? distance / sceneSpan : null
+  const shortfalls = []
+  if (distanceSceneSpanRatio != null && distanceSceneSpanRatio < MANHOLE_NEAR_DISTANCE_RATIO) shortfalls.push('distance is below the manhole visibility threshold')
+  if (pipeScreenWidthRatio < .75) shortfalls.push('pipe width is below 0.75 screen ratio while preserving the manhole visibility threshold')
+  if (topBlankRatio > .12) shortfalls.push('top blank exceeds 0.12')
+  return { pipeScreenWidthRatio, topBlankRatio, bottomBlankRatio, distance, sceneSpan: sceneSpan ?? null, distanceSceneSpanRatio, shortfallReason: shortfalls.join('; ') || null }
 }
 export function createUndergroundNetScene(engine, { lines = [], manholes = [], sensors = [], crossConnects = [], trace = null, colorMode = 'kind', shellAlpha = 0.15, storm = {}, stormRef, onLoadProgress, onPickPipe, onPickManhole } = {}) {
   const setupStartedAt = nowMs()
@@ -896,9 +927,9 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     batchMs: 10,
     onProgress: info => { onLoadProgress?.(Math.min(99, Math.round((info?.pct ?? 0) * 100))); engine?.markActive?.(100) },
     onDone: async () => {
-      const startedAt = nowMs(), renderer = engine.renderer, renderScene = engine.scene || scene, samples = new Map()
-      const warmupBaselinePrograms = rendererProgramList(renderer)
-      const collectVariants = () => root.traverse(object => {
+      const startedAt = nowMs(), renderer = engine.renderer, renderScene = engine.scene || scene, batches = [], variants = new Map()
+      let warmupBaselinePrograms = [], warmed = 0
+      const collectBatches = () => root.traverse(object => {
         if (!object.geometry || !object.material) return
         if (object.isInstancedMesh && object.count === 0) return
         const materials = Array.isArray(object.material) ? object.material : [object.material]
@@ -907,92 +938,143 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
           let changed = false
           if (material.fog) { material.fog = false; changed = true }
           if (material.side !== THREE.DoubleSide) { material.side = THREE.DoubleSide; changed = true }
+          if (material.transparent && !material.forceSinglePass) { material.forceSinglePass = true; changed = true }
           if (material.toneMapped) { material.toneMapped = false; changed = true }
           if (changed) material.needsUpdate = true
           const key = programVariantKey(object, material, renderScene, renderer)
-          if (!samples.has(key)) samples.set(key, createProgramSample(object, material))
+          if (!variants.has(key)) {
+            const variant = { object, material, key, objectName: object.name || object.type, materialType: material.type }
+            variants.set(key, variant)
+            batches.push(variant)
+          }
         }
       })
-      if (renderer?.compile) collectVariants()
-      diagnostics.programVariants = [...samples.keys()]
-      if (samples.size > MAX_PROGRAM_VARIANTS) {
-        diagnostics.programWarmupErrors.push('program variant budget exceeded: ' + samples.size + ' > ' + MAX_PROGRAM_VARIANTS)
+      try {
+        warmupBaselinePrograms = rendererProgramList(renderer)
+        collectBatches()
+        diagnostics.programVariants = [...variants.keys()]
+        if (variants.size > MAX_PROGRAM_VARIANTS) diagnostics.programWarmupErrors.push('program variant budget exceeded: ' + variants.size + ' > ' + MAX_PROGRAM_VARIANTS)
+        if (!renderer?.render) throw new Error('renderer.render is required to warm programs through the visible scene')
+        for (let index = 0; index < Math.min(batches.length, MAX_PROGRAM_VARIANTS); index++) {
+          if (sceneDisposed) break
+          const { object, material, key, objectName } = batches[index]
+          const warmupStartedAt = nowMs(), programBaseline = rendererProgramList(renderer), visibility = []
+          let originalMaterial = object.material, originalFrustumCulled = object.frustumCulled, rendererState = null, renderDurationMs = 0
+          try {
+            if (!engine.camera || !engine.scene) throw new Error('engine.scene and engine.camera are required to render the visible scene program')
+            if (typeof renderer.getRenderTarget !== 'function' || renderer.getRenderTarget() !== null) throw new Error('program warmup requires the default render target (null)')
+            renderScene.traverse(item => visibility.push([item, item.visible]))
+            const visiblePath = new Set()
+            for (let item = object; item; item = item.parent) {
+              visiblePath.add(item)
+              if (item === renderScene) break
+            }
+            renderScene.traverse(item => {
+              if (item.isMesh || item.isLine || item.isPoints || item.isSprite) item.visible = visiblePath.has(item)
+            })
+            for (const item of visiblePath) item.visible = true
+            object.frustumCulled = false
+            if (Array.isArray(originalMaterial)) object.material = material
+            const scissor = new THREE.Vector4(), viewport = new THREE.Vector4()
+            rendererState = {
+              scissorTest: renderer.getScissorTest?.(),
+              scissor: renderer.getScissor?.(scissor)?.clone?.() || scissor.clone(),
+              viewport: renderer.getViewport?.(viewport)?.clone?.() || viewport.clone(),
+              toneMapping: renderer.toneMapping, outputColorSpace: renderer.outputColorSpace,
+            }
+            renderer.setScissorTest?.(true)
+            renderer.setScissor?.(0, 0, 1, 1)
+            renderer.setViewport?.(0, 0, 1, 1)
+            const renderStartedAt = nowMs()
+            renderer.render(engine.scene, engine.camera)
+            renderDurationMs = nowMs() - renderStartedAt
+            if (renderer.toneMapping !== rendererState.toneMapping || renderer.outputColorSpace !== rendererState.outputColorSpace) throw new Error('program warmup changed tone mapping or output color space')
+            const addedPrograms = programSetDifference(programBaseline, rendererProgramEntries(renderer)), linkedPrograms = []
+            for (const entry of addedPrograms) {
+              const linkStartedAt = nowMs()
+              try {
+                const linkCheck = forceProgramLink(entry)
+                linkedPrograms.push({ cacheKey: entry.cacheKey, name: entry.name, linkCheck, linkDurationMs: nowMs() - linkStartedAt })
+              } catch (error) {
+                const message = String(error?.message || error)
+                diagnostics.programWarmupErrors.push(message)
+                linkedPrograms.push({ cacheKey: entry.cacheKey, name: entry.name, error: message, linkDurationMs: nowMs() - linkStartedAt })
+              }
+            }
+            if (addedPrograms.length > 1) diagnostics.programWarmupErrors.push('one warmup render added ' + addedPrograms.length + ' programs for variant ' + key)
+            diagnostics.programWarmupPerProgramMs.push({ batch: index + 1, objectName, variant: key, durationMs: nowMs() - warmupStartedAt, renderDurationMs, newProgramCount: addedPrograms.length, cacheHit: addedPrograms.length === 0, programs: linkedPrograms })
+            diagnostics.programWarmupForcedLink = true
+            warmed++
+          } catch (error) {
+            const message = String(error?.message || error)
+            diagnostics.programWarmupErrors.push(message)
+            diagnostics.programWarmupPerProgramMs.push({ batch: index + 1, objectName, variant: key, durationMs: nowMs() - warmupStartedAt, renderDurationMs, newProgramCount: programSetDifference(programBaseline, rendererProgramEntries(renderer)).length, cacheHit: false, programs: [], error: message })
+          } finally {
+            if (Array.isArray(originalMaterial)) object.material = originalMaterial
+            object.frustumCulled = originalFrustumCulled
+            for (const [item, visible] of visibility) item.visible = visible
+            if (rendererState) {
+              try {
+                const { x: sx, y: sy, z: sw, w: sh } = rendererState.scissor
+                const { x: vx, y: vy, z: vw, w: vh } = rendererState.viewport
+                renderer.setScissor?.(sx, sy, sw, sh)
+                renderer.setViewport?.(vx, vy, vw, vh)
+                renderer.setScissorTest?.(rendererState.scissorTest)
+              } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+            }
+          }
+          if (index + 1 < Math.min(batches.length, MAX_PROGRAM_VARIANTS)) await new Promise(resolve => setTimeout(resolve, 0))
+        }
+      } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+      finally {
+        if (!sceneDisposed) {
+          root.visible = true
+          try { engine.resume?.(PREWARM_PAUSE_REASON) } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+          try { engine.markActive?.(100) } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+          try { onLoadProgress?.(100) } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+        }
+        diagnostics.programWarmupCount = warmed
+        try { diagnostics.programWarmupNewProgramCount = programSetDifference(warmupBaselinePrograms, rendererProgramList(renderer)).length }
+        catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+        diagnostics.programWarmupCacheHitCount = diagnostics.programWarmupPerProgramMs.filter(item => item.cacheHit).length
         diagnostics.programWarmupMs = nowMs() - startedAt
         diagnostics.phaseTimings.push({ name: 'prewarm-programs', startTime: startedAt, durationMs: diagnostics.programWarmupMs })
-        return
-      }
-      let warmed = 0
-      let index = 0
-      for (const [key, sample] of samples) {
-        if (sceneDisposed) break
-        const compileStartedAt = nowMs(), programBaseline = rendererProgramList(renderer), warmupScene = new THREE.Scene()
-        warmupScene.environment = renderScene.environment
-        warmupScene.fog = renderScene.fog
-        warmupScene.add(sample)
-        let compileDurationMs = 0
-        try {
-          if (!engine.camera) throw new Error('engine.camera is required to prepare the visible scene program')
-          renderer.compile(warmupScene, engine.camera, renderScene)
-          compileDurationMs = nowMs() - compileStartedAt
-          const addedPrograms = programSetDifference(programBaseline, rendererProgramEntries(renderer))
-          const linkedPrograms = []
-          for (const entry of addedPrograms) {
-            const linkStartedAt = nowMs()
-            const linkCheck = forceProgramLink(entry)
-            linkedPrograms.push({ cacheKey: entry.cacheKey, name: entry.name, linkCheck, linkDurationMs: nowMs() - linkStartedAt })
-          }
-          diagnostics.programWarmupPerProgramMs.push({ variant: key, durationMs: nowMs() - compileStartedAt, compileDurationMs, newProgramCount: linkedPrograms.length, cacheHit: linkedPrograms.length === 0, programs: linkedPrograms })
-          diagnostics.programWarmupForcedLink = true
-          warmed++
+        if (!sceneDisposed) {
+          try {
+            const programsBeforeReveal = rendererProgramList(renderer)
+            const baseline = renderer?.info?.programs?.length ?? null
+            const baselineIds = new Set(programsBeforeReveal.map(program => program.id)), revealedPrograms = new Map()
+            diagnostics.postRevealPrograms = { baseline, maxDelta: baseline == null ? null : 0, newPrograms: [], observedMs: 0, samples: [] }
+            if (baseline != null) {
+            try {
+              const revealAt = nowMs()
+              const requestFrame = globalThis.requestAnimationFrame?.bind(globalThis) || (callback => setTimeout(() => callback(nowMs()), 16))
+              cancelProgramAuditFrame = globalThis.cancelAnimationFrame?.bind(globalThis) || clearTimeout
+              const samplePrograms = () => {
+                programAuditFrame = null
+                if (sceneDisposed) return
+                const programs = rendererProgramList(renderer), count = renderer?.info?.programs?.length ?? programs.length, elapsedMs = nowMs() - revealAt, delta = count - baseline
+                for (const program of programs) if (!baselineIds.has(program.id)) revealedPrograms.set(program.id, program)
+                diagnostics.postRevealPrograms.newPrograms = [...revealedPrograms.values()].map(program => ({ ...program }))
+                diagnostics.postRevealPrograms.samples.push({ timeMs: elapsedMs, count, delta })
+                diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, delta)
+                diagnostics.postRevealPrograms.observedMs = elapsedMs
+                if (elapsedMs >= 3000 && diagnostics.postRevealPrograms.samples.length >= MIN_PROGRAM_AUDIT_SAMPLES) {
+                  const finalPrograms = rendererProgramList(renderer), finalCount = renderer?.info?.programs?.length ?? finalPrograms.length, finalTimeMs = nowMs() - revealAt, finalDelta = finalCount - baseline
+                  for (const program of finalPrograms) if (!baselineIds.has(program.id)) revealedPrograms.set(program.id, program)
+                  diagnostics.postRevealPrograms.newPrograms = [...revealedPrograms.values()].map(program => ({ ...program }))
+                  diagnostics.postRevealPrograms.samples.push({ timeMs: finalTimeMs, count: finalCount, delta: finalDelta, terminal: true })
+                  diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, finalDelta)
+                  diagnostics.postRevealPrograms.observedMs = finalTimeMs
+                  return
+                }
+                programAuditFrame = requestFrame(samplePrograms)
+              }
+              programAuditFrame = requestFrame(samplePrograms)
+            } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
+            }
+          } catch (error) { diagnostics.programWarmupErrors.push(String(error?.message || error)) }
         }
-        catch (error) {
-          const message = String(error?.message || error)
-          diagnostics.programWarmupErrors.push(message)
-          diagnostics.programWarmupPerProgramMs.push({ variant: key, durationMs: nowMs() - compileStartedAt, compileDurationMs, newProgramCount: 0, cacheHit: false, programs: [], error: message })
-        }
-        finally { warmupScene.remove(sample); warmupScene.clear() }
-        index++
-        if (index < samples.size) await new Promise(resolve => setTimeout(resolve, 0))
-      }
-      diagnostics.programWarmupCount = warmed
-      diagnostics.programWarmupNewProgramCount = programSetDifference(warmupBaselinePrograms, rendererProgramList(renderer)).length
-      diagnostics.programWarmupCacheHitCount = diagnostics.programWarmupPerProgramMs.filter(item => item.cacheHit).length
-      diagnostics.programWarmupMs = nowMs() - startedAt
-      diagnostics.phaseTimings.push({ name: 'prewarm-programs', startTime: startedAt, durationMs: diagnostics.programWarmupMs })
-      if (sceneDisposed || warmed !== samples.size || diagnostics.programWarmupErrors.length) return
-      const programsBeforeReveal = rendererProgramList(renderer)
-      const baseline = renderer?.info?.programs?.length ?? null
-      const baselineIds = new Set(programsBeforeReveal.map(program => program.id)), revealedPrograms = new Map()
-      diagnostics.postRevealPrograms = { baseline, maxDelta: baseline == null ? null : 0, newPrograms: [], observedMs: 0, samples: [] }
-      root.visible = true
-      engine.resume?.(PREWARM_PAUSE_REASON)
-      engine.markActive?.(100)
-      onLoadProgress?.(100)
-      if (baseline != null) {
-        const revealAt = nowMs()
-        const requestFrame = globalThis.requestAnimationFrame?.bind(globalThis) || (callback => setTimeout(() => callback(nowMs()), 16))
-        cancelProgramAuditFrame = globalThis.cancelAnimationFrame?.bind(globalThis) || clearTimeout
-        const samplePrograms = () => {
-          programAuditFrame = null
-          if (sceneDisposed) return
-          const programs = rendererProgramList(renderer), count = renderer?.info?.programs?.length ?? programs.length, elapsedMs = nowMs() - revealAt, delta = count - baseline
-          for (const program of programs) if (!baselineIds.has(program.id)) revealedPrograms.set(program.id, program)
-          diagnostics.postRevealPrograms.newPrograms = [...revealedPrograms.values()].map(program => ({ ...program }))
-          diagnostics.postRevealPrograms.samples.push({ timeMs: elapsedMs, count, delta })
-          diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, delta)
-          diagnostics.postRevealPrograms.observedMs = elapsedMs
-          if (elapsedMs >= 3000 && diagnostics.postRevealPrograms.samples.length >= MIN_PROGRAM_AUDIT_SAMPLES) {
-            const finalPrograms = rendererProgramList(renderer), finalCount = renderer?.info?.programs?.length ?? finalPrograms.length, finalTimeMs = nowMs() - revealAt, finalDelta = finalCount - baseline
-            for (const program of finalPrograms) if (!baselineIds.has(program.id)) revealedPrograms.set(program.id, program)
-            diagnostics.postRevealPrograms.newPrograms = [...revealedPrograms.values()].map(program => ({ ...program }))
-            diagnostics.postRevealPrograms.samples.push({ timeMs: finalTimeMs, count: finalCount, delta: finalDelta, terminal: true })
-            diagnostics.postRevealPrograms.maxDelta = Math.max(diagnostics.postRevealPrograms.maxDelta, finalDelta)
-            diagnostics.postRevealPrograms.observedMs = finalTimeMs
-            return
-          }
-          programAuditFrame = requestFrame(samplePrograms)
-        }
-        programAuditFrame = requestFrame(samplePrograms)
       }
     },
   }
@@ -1053,7 +1135,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
         programVariantLimit: MAX_PROGRAM_VARIANTS,
         programWarmup: { count: diagnostics.programWarmupCount, newProgramCount: diagnostics.programWarmupNewProgramCount, cacheHitCount: diagnostics.programWarmupCacheHitCount, durationMs: diagnostics.programWarmupMs, perProgramMs: diagnostics.programWarmupPerProgramMs.map(item => ({ ...item })), forcedLink: diagnostics.programWarmupForcedLink, variants: [...diagnostics.programVariants], errors: [...diagnostics.programWarmupErrors], visibleAfterWarmup: root.visible },
         postRevealPrograms: { ...diagnostics.postRevealPrograms, newPrograms: diagnostics.postRevealPrograms.newPrograms.map(item => ({ ...item })), samples: diagnostics.postRevealPrograms.samples.map(item => ({ ...item })) },
-        framing: framePipeEnvelope(engine.camera, pipeEntries, engine.renderer, engine.host),
+        framing: framePipeEnvelope(engine.camera, pipeEntries, engine.renderer, engine.host, sceneSpan, engine.controls?.target || center),
         groundMargin: { x: pipeFootprint.x ? (groundWidth / pipeFootprint.x - 1) / 2 : 0, z: pipeFootprint.z ? (groundDepth / pipeFootprint.z - 1) / 2 : 0 },
         cameraWidthUpdate: { intervalMs: CAMERA_WIDTH_UPDATE_INTERVAL_MS, ready: widthUpdateReady, running: widthUpdateRunning },
         performanceId: perfId, phaseTimings: diagnostics.phaseTimings.map(item => ({ ...item })),
@@ -1064,7 +1146,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
     }
     window.__net3dDebug = debugHook
   }
-  return { root, hitTargets, manholeHits, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, updateLabels, dispose: () => { sceneDisposed = true; engine.resume?.(PREWARM_PAUSE_REASON); loader.cancel(); clearTimeout(labelUpdateTimer); clearTimeout(widthUpdateTimer); if (programAuditFrame != null) cancelProgramAuditFrame?.(programAuditFrame); engine.controls?.removeEventListener?.('change', onCameraChange); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); engine?.resume?.(PREWARM_PAUSE_REASON); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
+  return { root, hitTargets, manholeHits, pipeEntries, projection, bounds, farthest: projection.farthest, empty: !segmentCount && !holeObjects.length, setShellAlpha, updateClip, updateLabels, dispose: () => { sceneDisposed = true; engine.resume?.(PREWARM_PAUSE_REASON); loader.cancel(); clearTimeout(labelUpdateTimer); clearTimeout(widthUpdateTimer); if (programAuditFrame != null) cancelProgramAuditFrame?.(programAuditFrame); engine.controls?.removeEventListener?.('change', onCameraChange); longTaskObserver?.disconnect(); if (debugHook && window.__net3dDebug === debugHook) { if (previousDebugHook === undefined) delete window.__net3dDebug; else window.__net3dDebug = previousDebugHook } canvas?.removeEventListener('click', onClick); engine?.setTick?.(null); engine?.setLabels?.([]); weather?.dispose?.(); engine?.resume?.(PREWARM_PAUSE_REASON); scene.remove(root); root.traverse(o => { o.geometry?.dispose?.(); if (Array.isArray(o.material)) o.material.forEach(m => m.dispose?.()); else o.material?.dispose?.() }); terrainMaterials.forEach(material => material.map?.dispose?.()); root.clear() } }
 }
 
 export default createUndergroundNetScene

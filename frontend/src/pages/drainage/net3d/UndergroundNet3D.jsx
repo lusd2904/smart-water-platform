@@ -32,11 +32,12 @@ export default function UndergroundNet3D({ lines = EMPTY_ROWS, manholes = EMPTY_
     const toolbar = current.host.parentElement.querySelector('.tw3-bar')?.getBoundingClientRect()
     const footer = footerRef.current?.getBoundingClientRect()
     current.host.parentElement.style.setProperty('--net3d-footer-height', (footer?.height || 0) + 'px')
+    const framingPoints = sceneRef.current?.pipeEntries?.flatMap(entry => [entry.a, entry.b])
     const nextViews = createUndergroundNetViews(current.camera, sceneRef.current?.bounds, {
       top: Math.min(.12, Math.max(0, (toolbar?.bottom ?? rect.top) - rect.top + 12) / Math.max(1, rect.height)),
       bottom: Math.min(.4, Math.max(0, rect.bottom - (footer?.top ?? rect.bottom) + 12) / Math.max(1, rect.height)),
-      left: .1, right: .1,
-    })
+      left: .02, right: .02,
+    }, framingPoints)
     const viewDistances = Object.values(nextViews).map(item => Math.hypot(...item.position.map((value, i) => value - item.target[i])))
     const farthestView = Math.max(...viewDistances)
     current.camera.far = Math.min(100000, Math.max(600, (sceneRef.current?.farthest ?? 0) + farthestView + 100, farthestView * 3))
