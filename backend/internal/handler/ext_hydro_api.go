@@ -1,7 +1,7 @@
 package handler
 
 // ext_hydro_api.go 水利板块（T21）接口实现：水雨情、水库闸泵、堤防河湖（含险情上报/处置/销号）、
-// 防汛调度（含应急响应启动/调整/解除）、工程运行。数据范围统一按当前视角 org_path 前缀过滤。
+// 防汛调度（含应急响应启动/调整/解除）、工程运行。基础资产按 PlantIDs 与当前 org_path 共同过滤。
 
 import (
 	"errors"
@@ -80,6 +80,19 @@ func (h *H) hydStationMap(ids []uint) map[uint]HydStation {
 	return m
 }
 
+func (h *H) hydScopedStationMap(c *gin.Context, ids []uint) map[uint]HydStation {
+	m := map[uint]HydStation{}
+	if len(ids) == 0 {
+		return m
+	}
+	var sts []HydStation
+	h.DB.Scopes(hydPlantScope(c)).Where("id IN ?", ids).Find(&sts)
+	for _, s := range sts {
+		m[s.ID] = s
+	}
+	return m
+}
+
 // hydPast 截至 now 所在小时的近 n 小时累计雨量
 func hydPast(st HydStation, now time.Time, n int) float64 {
 	s := 0.0
@@ -126,7 +139,7 @@ func hydAppendRemark(old, add string) string {
 func (h *H) hydRainOverview(c *gin.Context) {
 	sc := mw.Get(c)
 	var sts []HydStation
-	h.DB.Scopes(supIn(c)).Order("id").Find(&sts)
+	h.DB.Scopes(hydPlantScope(c)).Order("id").Find(&sts)
 	now := time.Now()
 	child := h.supChildNamer(sc.Org)
 	var grp hydGroup
@@ -213,7 +226,7 @@ func (h *H) hydRainOverview(c *gin.Context) {
 
 func (h *H) hydStationSeries(c *gin.Context) {
 	var s HydStation
-	if h.DB.Scopes(supIn(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&s); s.ID == 0 {
+	if h.DB.Scopes(hydPlantScope(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&s); s.ID == 0 {
 		resp.Fail(c, 404, "测站不存在或无权访问")
 		return
 	}
@@ -257,7 +270,7 @@ func hydGateState(g HydGate, on int) string {
 
 func (h *H) hydReservoirOverview(c *gin.Context) {
 	sc := mw.Get(c)
-	in := supIn(c)
+	in := hydPlantScope(c)
 	var rs []HydReservoir
 	h.DB.Scopes(in).Order("id").Find(&rs)
 	var gs []HydGate
@@ -269,7 +282,7 @@ func (h *H) hydReservoirOverview(c *gin.Context) {
 	for _, g := range gs {
 		ids = append(ids, g.StationID)
 	}
-	stm := h.hydStationMap(ids)
+	stm := h.hydScopedStationMap(c, ids)
 	now := time.Now()
 	child := h.supChildNamer(sc.Org)
 	var grp hydGroup
@@ -345,11 +358,11 @@ func (h *H) hydReservoirOverview(c *gin.Context) {
 
 func (h *H) hydReservoirSeries(c *gin.Context) {
 	var r HydReservoir
-	if h.DB.Scopes(supIn(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&r); r.ID == 0 {
+	if h.DB.Scopes(hydPlantScope(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&r); r.ID == 0 {
 		resp.Fail(c, 404, "水库不存在或无权访问")
 		return
 	}
-	st := h.hydStationMap([]uint{r.StationID})[r.StationID]
+	st := h.hydScopedStationMap(c, []uint{r.StationID})[r.StationID]
 	end := time.Now().Truncate(time.Hour)
 	pts := []gin.H{}
 	for i := -71; i <= 24; i++ {
@@ -384,14 +397,14 @@ func hydPatrolDays(date string, now time.Time) int {
 
 func (h *H) hydLeveeOverview(c *gin.Context) {
 	sc := mw.Get(c)
-	in := supIn(c)
+	in := hydPlantScope(c)
 	var ls []HydLevee
 	h.DB.Scopes(in).Order("id").Find(&ls)
 	ids := []uint{}
 	for _, l := range ls {
 		ids = append(ids, l.StationID)
 	}
-	stm := h.hydStationMap(ids)
+	stm := h.hydScopedStationMap(c, ids)
 	// 未销号险情按堤段计数
 	var open []struct {
 		LeveeID uint
@@ -462,11 +475,11 @@ func (h *H) hydLeveeOverview(c *gin.Context) {
 
 func (h *H) hydLeveeSeries(c *gin.Context) {
 	var l HydLevee
-	if h.DB.Scopes(supIn(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&l); l.ID == 0 {
+	if h.DB.Scopes(hydPlantScope(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&l); l.ID == 0 {
 		resp.Fail(c, 404, "堤段不存在或无权访问")
 		return
 	}
-	st := h.hydStationMap([]uint{l.StationID})[l.StationID]
+	st := h.hydScopedStationMap(c, []uint{l.StationID})[l.StationID]
 	end := time.Now().Truncate(time.Hour)
 	pts := []gin.H{}
 	for i := -71; i <= 24; i++ {
@@ -474,12 +487,12 @@ func (h *H) hydLeveeSeries(c *gin.Context) {
 		pts = append(pts, gin.H{"ts": t.UnixMilli(), "level": hydLeveeAt(l, st, t), "rain": hydRainAt(st, t), "fc": i > 0})
 	}
 	var hz []HydHazard
-	h.DB.Where("levee_id = ?", l.ID).Order("id desc").Limit(5).Find(&hz)
+	h.DB.Scopes(hydPlantScope(c)).Where("levee_id = ?", l.ID).Order("id desc").Limit(5).Find(&hz)
 	resp.OK(c, gin.H{"levee": l, "station": st.Name, "series": pts, "hazards": hz})
 }
 
 func (h *H) hydHazards(c *gin.Context) {
-	q := h.DB.Model(&HydHazard{}).Scopes(supIn(c))
+	q := h.DB.Model(&HydHazard{}).Scopes(hydPlantScope(c))
 	switch s := c.Query("status"); s {
 	case "":
 	case "open":
@@ -522,7 +535,7 @@ func (h *H) hydHazardCreate(c *gin.Context) {
 		return
 	}
 	var l HydLevee
-	if h.DB.Scopes(supIn(c)).Where("id = ?", in.LeveeID).Limit(1).Find(&l); l.ID == 0 {
+	if h.DB.Scopes(hydPlantScope(c)).Where("id = ?", in.LeveeID).Limit(1).Find(&l); l.ID == 0 {
 		resp.Fail(c, 403, "堤段不在权限范围内")
 		return
 	}
@@ -541,7 +554,7 @@ func (h *H) hydHazardCreate(c *gin.Context) {
 			return err
 		}
 		// 上报即视为一次巡查，刷新堤段最近巡查日期
-		return tx.Model(&HydLevee{}).Where("id = ?", l.ID).Update("last_patrol", now.Format("2006-01-02")).Error
+		return tx.Model(&HydLevee{}).Scopes(hydPlantScope(c)).Where("id = ?", l.ID).Update("last_patrol", now.Format("2006-01-02")).Error
 	})
 	if err != nil {
 		resp.Fail(c, 500, err.Error())
@@ -566,7 +579,7 @@ func (h *H) hydHazardUpdate(c *gin.Context) {
 		return
 	}
 	var o HydHazard
-	if h.DB.Scopes(supIn(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&o); o.ID == 0 {
+	if h.DB.Scopes(hydPlantScope(c)).Where("id = ?", c.Param("id")).Limit(1).Find(&o); o.ID == 0 {
 		resp.Fail(c, 404, "险情不存在或无权访问")
 		return
 	}
@@ -590,7 +603,7 @@ func (h *H) hydHazardUpdate(c *gin.Context) {
 	if strings.TrimSpace(in.Remark) != "" {
 		upd["remark"] = hydAppendRemark(o.Remark, in.Remark)
 	}
-	res := h.DB.Model(&HydHazard{}).Where("id = ? AND status = ?", o.ID, o.Status).Updates(upd)
+	res := h.DB.Model(&HydHazard{}).Scopes(hydPlantScope(c)).Where("id = ? AND status = ?", o.ID, o.Status).Updates(upd)
 	if res.Error != nil {
 		resp.Fail(c, 500, res.Error.Error())
 		return
@@ -599,7 +612,7 @@ func (h *H) hydHazardUpdate(c *gin.Context) {
 		resp.Fail(c, 409, "险情状态已变化，请刷新")
 		return
 	}
-	h.DB.Limit(1).Find(&o, o.ID)
+	h.DB.Model(&HydHazard{}).Scopes(hydPlantScope(c)).Limit(1).Find(&o, o.ID)
 	resp.OK(c, o)
 }
 
@@ -607,16 +620,15 @@ func (h *H) hydHazardUpdate(c *gin.Context) {
 
 // hydFloodView 当前视角相关的应急响应：本级及上级（覆盖本视角）、下级（本视角子树内）
 func (h *H) hydFloodView(c *gin.Context) []HydFloodResponse {
-	sc := mw.Get(c)
 	var rs []HydFloodResponse
-	h.DB.Where("org_path IN ? OR org_path LIKE ?", hydAncestors(sc.Org.Path), sc.Org.Path+"%").
+	h.DB.Model(&HydFloodResponse{}).Scopes(hydFloodResponseScope(h, c)).
 		Order("status asc, id desc").Limit(30).Find(&rs)
 	return rs
 }
 
 func (h *H) hydFloodOverview(c *gin.Context) {
 	sc := mw.Get(c)
-	in := supIn(c)
+	in := hydPlantScope(c)
 	lv := supLevel(c)
 	caps := hydCaps(h, c)
 	now := time.Now()
@@ -657,7 +669,7 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 	for _, g := range gs {
 		ids = append(ids, g.StationID)
 	}
-	stm := h.hydStationMap(ids)
+	stm := h.hydScopedStationMap(c, ids)
 	overLimit, overWarn, overGuard := 0, 0, 0
 	hot := []gin.H{}
 	for _, r := range rs {
@@ -733,7 +745,7 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 			selfActive = &rsp[i]
 		}
 		// 可调整：在用户权限根子树内、启动人级别不高于当前用户、具备审批能力；涉及Ⅱ/Ⅰ级须集团级
-		canAdj := active && caps["floodLaunch"] && strings.HasPrefix(x.OrgPath, sc.RootPath) && lv >= x.LaunchLv
+		canAdj := active && caps["floodLaunch"] && strings.HasPrefix(x.OrgPath, sc.RootPath) && lv >= x.LaunchLv && hydFloodCanWrite(h.DB, c, x.OrgPath)
 		list = append(list, gin.H{"id": x.ID, "code": x.Code, "orgName": x.OrgName, "level": x.Level, "levelName": hydLvName[x.Level],
 			"status": x.Status, "reason": x.Reason, "launcher": x.Launcher, "launchLv": x.LaunchLv, "liftedBy": x.LiftedBy, "liftedAt": x.LiftedAt,
 			"createdAt": x.CreatedAt, "rel": rel, "canAdjust": canAdj, "canHigh": caps["floodHigh"]})
@@ -788,7 +800,7 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 		trend = append(trend, gin.H{"ts": t.UnixMilli(), "rain": supR(v, 2), "fc": i > 0})
 	}
 
-	canLaunch := caps["floodLaunch"] && sc.Org.Type != "plant" && selfActive == nil
+	canLaunch := caps["floodLaunch"] && sc.Org.Type != "plant" && selfActive == nil && hydFloodCanWrite(h.DB, c, sc.Org.Path)
 	curName := "未启动"
 	if curLv > 0 {
 		curName = hydLvName[curLv] + "应急响应"
@@ -834,6 +846,11 @@ func (h *H) hydFloodLaunch(c *gin.Context) {
 		resp.Fail(c, 403, "启动Ⅱ级及以上应急响应须集团级")
 		return
 	}
+	if !hydFloodCanWrite(h.DB, c, sc.Org.Path) {
+		resp.Fail(c, 403, "当前视角的厂站不全在权限范围内，不能启动应急响应")
+		return
+	}
+	responseScope := hydFloodResponseScope(h, c)
 	if strings.TrimSpace(in.Reason) == "" {
 		in.Reason = "根据汛情综合研判启动"
 	}
@@ -842,7 +859,7 @@ func (h *H) hydFloodLaunch(c *gin.Context) {
 		Status: "active", Reason: in.Reason, Launcher: user, LaunchLv: supLevel(c)}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var n int64
-		tx.Model(&HydFloodResponse{}).Where("org_path = ? AND status = ?", sc.Org.Path, "active").Count(&n)
+		tx.Model(&HydFloodResponse{}).Scopes(responseScope).Where("org_path = ? AND status = ?", sc.Org.Path, "active").Count(&n)
 		if n > 0 {
 			return errHydConflict
 		}
@@ -873,9 +890,14 @@ func (h *H) hydFloodUpdate(c *gin.Context) {
 		return
 	}
 	sc := mw.Get(c)
+	responseScope := hydFloodResponseScope(h, c)
 	var o HydFloodResponse
-	if h.DB.Where("id = ? AND org_path LIKE ?", c.Param("id"), sc.RootPath+"%").Limit(1).Find(&o); o.ID == 0 {
+	if h.DB.Model(&HydFloodResponse{}).Scopes(responseScope).Where("id = ? AND org_path LIKE ?", c.Param("id"), sc.RootPath+"%").Limit(1).Find(&o); o.ID == 0 {
 		resp.Fail(c, 404, "应急响应不存在或不在权限范围内")
+		return
+	}
+	if !hydFloodCanWrite(h.DB, c, o.OrgPath) {
+		resp.Fail(c, 403, "应急响应覆盖的厂站不全在权限范围内")
 		return
 	}
 	if o.Status != "active" {
@@ -927,7 +949,7 @@ func (h *H) hydFloodUpdate(c *gin.Context) {
 		lg.Reason = map[string]string{"upgrade": "汛情发展，提升响应级别", "downgrade": "汛情缓和，降低响应级别", "lift": "汛情解除"}[lg.Action]
 	}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&HydFloodResponse{}).Where("id = ? AND status = ? AND level = ?", o.ID, "active", o.Level).Updates(upd)
+		res := tx.Model(&HydFloodResponse{}).Scopes(responseScope).Where("id = ? AND org_path LIKE ? AND status = ? AND level = ?", o.ID, sc.RootPath+"%", "active", o.Level).Updates(upd)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -944,7 +966,7 @@ func (h *H) hydFloodUpdate(c *gin.Context) {
 		resp.Fail(c, 500, err.Error())
 		return
 	}
-	h.DB.Limit(1).Find(&o, o.ID)
+	h.DB.Model(&HydFloodResponse{}).Scopes(responseScope).Limit(1).Find(&o, o.ID)
 	resp.OK(c, o)
 }
 
@@ -953,7 +975,7 @@ func (h *H) hydFloodUpdate(c *gin.Context) {
 func (h *H) hydProjectOverview(c *gin.Context) {
 	sc := mw.Get(c)
 	var ps []HydProject
-	h.DB.Scopes(supIn(c)).Order("id").Find(&ps)
+	h.DB.Scopes(hydPlantScope(c)).Order("id").Find(&ps)
 	year := time.Now().Year()
 	child := h.supChildNamer(sc.Org)
 	var grp hydGroup

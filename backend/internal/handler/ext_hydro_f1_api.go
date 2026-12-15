@@ -229,12 +229,12 @@ func (h *H) hydF1ResFeatures(c *gin.Context) {
 	curves := map[uint][]HydStorageCurve{}
 	if len(ids) > 0 {
 		var rows []HydStorageCurve
-		h.DB.Where("reservoir_id IN ?", ids).Order("level_m").Find(&rows)
+		h.DB.Scopes(scope).Where("reservoir_id IN ?", ids).Order("level_m").Find(&rows)
 		for _, row := range rows {
 			curves[row.ReservoirID] = append(curves[row.ReservoirID], row)
 		}
 	}
-	stm := h.hydStationMap(stIDs)
+	stm := h.hydScopedStationMap(c, stIDs)
 	child := h.supChildNamer(mw.Get(c).Org)
 	now := time.Now()
 	list := make([]gin.H, 0, len(ids))
@@ -299,13 +299,13 @@ func (h *H) hydF1Gates(c *gin.Context) {
 	rawCurves := map[uint][]gin.H{}
 	if len(ids) > 0 {
 		var rows []HydGateCurve
-		h.DB.Where("gate_id IN ?", ids).Order("opening_pct, up_level_m").Find(&rows)
+		h.DB.Scopes(scope).Where("gate_id IN ?", ids).Order("opening_pct, up_level_m").Find(&rows)
 		for _, row := range rows {
 			curves[row.GateID] = append(curves[row.GateID], hydF1GateSample{Opening: row.OpeningPct, UpLevel: row.UpLevelM, Flow: row.FlowM3s})
 			rawCurves[row.GateID] = append(rawCurves[row.GateID], gin.H{"opening": row.OpeningPct, "upLevel": row.UpLevelM, "flow": row.FlowM3s})
 		}
 	}
-	stm := h.hydStationMap(stIDs)
+	stm := h.hydScopedStationMap(c, stIDs)
 	child := h.supChildNamer(mw.Get(c).Org)
 	now := time.Now()
 	list := make([]gin.H, 0, len(gs))

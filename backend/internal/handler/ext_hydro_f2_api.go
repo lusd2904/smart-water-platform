@@ -53,7 +53,7 @@ func (h *H) hydF2Load(c *gin.Context) *hydF2Bag {
 	for _, r := range x.rs {
 		ids = append(ids, r.StationID)
 	}
-	x.stm = h.hydStationMap(ids)
+	x.stm = h.hydScopedStationMap(c, ids)
 	for _, s := range x.sts {
 		x.stm[s.ID] = s
 	}
