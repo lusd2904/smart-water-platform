@@ -1,8 +1,8 @@
 import P5BPanel from './P5BPanel'
 import ChainBreadcrumb from '../../components/hud/ChainBreadcrumb'
 import { useChainFocus } from '../../components/waterchain/useChainFocus'
-// 排水孪生总览（T23 A 范式 + T25 第 2b 批）：
-// 三维管网运行态势（充满度/流向/溢流点/三维泵站柱体）+ 排水户态势卡（H01 许可到期、H02 在线超排、H03+X37 三类并存偷排规则）
+// 排水孪生总览（T23 A 范式 + T25 第 2b 批 + T28-54）：
+// 三维管网运行态势 + 排水户态势卡 + 悬浮 HUD 通透布局与 6 档暴雨情景隔离推演
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
@@ -14,6 +14,7 @@ import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { MiniPager, riskColor, PT_KIND, PUMP_STATUS, RURAL_STATUS, STATUS_COLOR, PERMIT_COLOR, RULE_LABEL, RULE_TAG_C, CaliberNote, permitTag, grad, tsLabel } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
+import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import PipelineBalance from './pro/PipelineBalance'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
@@ -21,29 +22,123 @@ import './drainage.css'
 import './drainage-hud.css'
 
 const OVER_SIZE = 6
+const COL_WIDTH = 376
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const fullColor = f => f >= 0.8 ? '#ff4d4f' : f >= 0.6 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
 const pump3dColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
 
-function TwinMapView({ onState, onViewport }) {
+const STORM_TIERS = [
+  { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
+  { key: 'light', label: '小雨', rainMmH: 8, durationH: 1.0 },
+  { key: 'moderate', label: '中雨', rainMmH: 18, durationH: 1.5, preset: 'moderate' },
+  { key: 'heavyRain', label: '大雨', rainMmH: 35, durationH: 2.5 },
+  { key: 'heavy', label: '大暴雨', rainMmH: 50, durationH: 3.0, preset: 'heavy' },
+  { key: 'extreme', label: '特大暴雨', rainMmH: 90, durationH: 4.5, preset: 'extreme' },
+]
+
+const RISK_LABEL = { normal: '正常', warn: '警戒', high: '高满管', critical: '满管溢流' }
+const RISK_COLOR = { normal: 'green', warn: 'yellow', high: 'orange', critical: 'red' }
+
+function activeStormTier(state) {
+  const rain = Number(state?.rainMmH) || 0
+  if (rain <= 0 && !state?.playing && (!state?.durationH || state.durationH <= 0)) return STORM_TIERS[0]
+  if (rain >= 70) return STORM_TIERS[5]
+  if (rain >= 45) return STORM_TIERS[4]
+  if (rain >= 25) return STORM_TIERS[3]
+  if (rain >= 14) return STORM_TIERS[2]
+  if (rain > 0) return STORM_TIERS[1]
+  return STORM_TIERS[0]
+}
+
+function StormSimLinkageCard({ storm }) {
+  const { state, hydraulics, setPreset, setParams, togglePlay } = storm
+  const tier = activeStormTier(state)
+  const active = Boolean(state.playing || state.rainMmH > 0 || state.durationH > 0 || (state.preset && state.preset !== 'clear'))
+  const pipePct = Math.round((hydraulics?.pipe?.fillRatio || 0) * 100)
+  const pumpPct = Math.round((hydraulics?.pump?.activePumpRatio || 0) * 100)
+  const boostPct = Math.round(hydraulics?.dispatch?.plantLoadBoostPct || 0)
+  const transferOn = Boolean(hydraulics?.dispatch?.transferActive)
+  const risk = hydraulics?.pipe?.surchargeRisk || 'normal'
+  const pickTier = item => (item.preset ? setPreset(item.preset) : setParams({ rainMmH: item.rainMmH, durationH: item.durationH }))
+
+  return <section aria-label="本地暴雨情景推演（非实测/非远控）" style={{
+    flex: 'none', borderRadius: 10, padding: '8px 10px',
+    border: active ? '1px dashed rgba(251, 191, 36, 0.56)' : '1px dashed rgba(148, 195, 240, 0.28)',
+    background: active ? 'linear-gradient(145deg, rgba(18, 38, 68, 0.9), rgba(58, 36, 12, 0.44))' : 'rgba(10, 24, 46, 0.78)',
+    backdropFilter: 'blur(14px)', display: 'flex', flexDirection: 'column', gap: 6,
+  }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+      <span style={{ fontSize: 12, fontWeight: 600, color: '#fde68a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        本地暴雨情景推演（非实测/非远控）
+      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 'none' }}>
+        <HudTag c={active ? 'amber' : 'gray'}>{active ? `${tier.label} · ${Math.round(state.rainMmH)}mm/h` : '待机'}</HudTag>
+        <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={togglePlay} aria-pressed={state.playing}>
+          {state.playing ? '暂停' : '演进'}
+        </button>
+      </div>
+    </div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4 }} role="group" aria-label="6 档暴雨情景切换">
+      {STORM_TIERS.map(item => {
+        const on = tier.key === item.key && (item.key !== 'clear' || !active)
+        return <button key={item.key} type="button" onClick={() => pickTier(item)} aria-pressed={on} style={{
+          height: 23, padding: '0 2px', borderRadius: 5, fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap',
+          border: on ? '1px solid rgba(251, 191, 36, 0.7)' : '1px solid rgba(148, 195, 240, 0.18)',
+          background: on ? 'rgba(217, 119, 6, 0.34)' : 'rgba(15, 34, 62, 0.68)',
+          color: on ? '#fef3c7' : '#b7cde3',
+        }}>{item.label}</button>
+      })}
+    </div>
+    {active && <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '5px 10px', padding: '6px 8px', borderRadius: 7, background: 'rgba(4, 14, 28, 0.68)', border: '1px solid rgba(251, 191, 36, 0.2)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
+          <span style={{ color: '#9ab4cf' }}>厂进水增幅</span>
+          <b className="num" style={{ color: boostPct >= 25 ? '#fb923c' : '#7dd3fc' }}>+{boostPct}%</b>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
+          <span style={{ color: '#9ab4cf' }}>管网充盈度</span>
+          <b className="num" style={{ color: risk === 'critical' || risk === 'high' ? '#f87171' : '#34d399' }}>
+            {pipePct}% <small style={{ fontWeight: 400, fontSize: 10 }}>({RISK_LABEL[risk]})</small>
+          </b>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
+          <span style={{ color: '#9ab4cf' }}>建议开泵</span>
+          <b className="num" style={{ color: '#5eead4' }}>{pumpPct}% <small style={{ fontWeight: 400, fontSize: 10, color: '#9ab4cf' }}>+{hydraulics.pump.wetwellRiseM.toFixed(1)}m</small></b>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
+          <span style={{ color: '#9ab4cf' }}>跨厂调水态势</span>
+          <HudTag c={transferOn ? 'orange' : RISK_COLOR[risk] === 'green' ? 'cyan' : 'yellow'}>{transferOn ? '已激活·跨厂分流' : '待命'}</HudTag>
+        </div>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, color: '#d6be8a', gap: 6 }}>
+        <span>独立推演（历时 {state.durationH.toFixed(1)}h）· 与真实库监测/预案口径严格隔离</span>
+        <button type="button" className="hud-btn ghost sm" style={{ height: 20, padding: '0 6px', fontSize: 10.5 }} onClick={() => setPreset('clear')}>复位</button>
+      </div>
+    </>}
+  </section>
+}
+
+function TwinMapView({ onState, onViewport, ctlRight = 396 }) {
   const m = useMap3D({ zoom: 10.2, onViewport })
   useEffect(() => { onState(m) }, [m.map, m.ml, m.ready, m.lowEnd, m.mode, onState])
-  return <Map3D m={m} />
+  return <Map3D m={m} right={ctlRight} bottom={84} />
 }
 
 export default function Twin() {
   const [stageMode, setStageMode] = useState('map')
   const [mapState, setMapState] = useState(null)
   const [viewport, setViewport] = useState(null)
+  const [panelsOpen, setPanelsOpen] = useState(true)
   const onState = useCallback(next => setMapState(next), [])
   const m = stageMode === 'map' ? (mapState || { lowEnd: false, fitPoints() {}, flyTo() {} }) : { lowEnd: false, fitPoints() {}, flyTo() {} }
-  return <TwinContent stageMode={stageMode} setStageMode={setStageMode} clearMapState={() => setMapState(null)} m={m} viewport={viewport} mapView={stageMode === 'map' ? <TwinMapView onState={onState} onViewport={setViewport} /> : null} />
+  return <TwinContent stageMode={stageMode} setStageMode={setStageMode} panelsOpen={panelsOpen} setPanelsOpen={setPanelsOpen} clearMapState={() => setMapState(null)} m={m} viewport={viewport} mapView={stageMode === 'map' ? <TwinMapView onState={onState} onViewport={setViewport} ctlRight={panelsOpen ? COL_WIDTH + 18 : 24} /> : null} />
 }
 
-function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapView }) {
+function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clearMapState, m, viewport, mapView }) {
   const go = useNavigate()
   const focus = useChainFocus()
+  const storm = useStormSim()
   const ov = useApi(() => dapi.overview(), [])
   const sit = useApi(() => dapi.twinSituation(), [])
   const balance = useApi(() => dapi.dispatchBalance(), [])
@@ -63,6 +158,8 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   const [netMode, setNetMode] = useState('kind') // kind | fullness
   const [rankTab, setRankTab] = useState('full') // full | risk
   const [layers, setLayers] = useState({ net: true, pump3d: true, overflow: true, hhPermit: false, hhHot: false, zones: false })
+  const [layersOpen, setLayersOpen] = useState(false)
+  const [balanceOpen, setBalanceOpen] = useState(true)
   const [zone, setZone] = useState(null)
   const [hhPop, setHhPop] = useState(null)
   const appliedFocus = useRef('')
@@ -295,6 +392,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   })) : null
 
   const left = <>
+    <ChainBreadcrumb upstreamTo="/drainage/network" downstreamTo="/wwtp/twin" upstreamLabel="排水管网" downstreamLabel="污水厂孪生" />
     <HudPanel title="资产与运行态势" icon="db" ext={<span className="num">{o?.zones ?? '--'} 个片区</span>} style={{ flex: 'none' }}>
       <HudKv cols={3} items={[
         { k: '检查井', v: o?.manholes, unit: '座', n: 0 },
@@ -369,7 +467,8 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
   </>
 
   const right = <>
-    <HudPanel title="降雨过程（近72小时）" icon="cloudRain" ext={<span>{rain.data?.stations ?? '--'} 站 · 累计 <b className="num t-ok">{fmt(rain.data?.series?.at(-1)?.cum, 1)}</b> mm</span>} style={{ flex: 'none', height: 210 }}>
+    <StormSimLinkageCard storm={storm} />
+    <HudPanel title="降雨过程（近72小时）" icon="cloudRain" ext={<span>{rain.data?.stations ?? '--'} 站 · 累计 <b className="num t-ok">{fmt(rain.data?.series?.at(-1)?.cum, 1)}</b> mm</span>} style={{ flex: 'none', height: 192 }}>
       {rainO ? <HudChart option={rainO} /> : rain.data ? <div className="hud-empty">暂无降雨数据</div> : <div className="hud-skel" style={{ flex: 1 }} />}
     </HudPanel>
     <HudPanel title={rankTab === 'full' ? '片区充满度排行' : '片区高风险管段排行'} icon="chart"
@@ -382,22 +481,30 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
         }} empty="暂无片区数据" />
     </HudPanel>
     <HudPanel title="监测超限与溢流告警" icon="alert"
-      ext={<><HudTag c="orange">溢流中 {sd?.overflows?.activeCount ?? 0}</HudTag><HudTag c="red">{over.data?.total ?? '--'} 点超限</HudTag></>} flex={1.1}>
+      ext={<><HudTag c="orange">溢流中 {sd?.overflows?.activeCount ?? 0}</HudTag><HudTag c="red">{over.data?.total ?? '--'} 点超限</HudTag></>} flex={1}>
       <div className="drh-scroll"><HudAlertList items={overItems} empty="当前无超限监测点" /></div>
       {over.data && over.data.total > OVER_SIZE && <MiniPager page={op} size={OVER_SIZE} total={over.data.total} onChange={setOp} />}
       <HudDeepLink to="/biz/work/alarms">预警处置 · 去业务系统办理</HudDeepLink>
     </HudPanel>
   </>
 
-  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', minHeight: 0, minWidth: 0, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
-    <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} colorMode={netMode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
+  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
+    {panelsOpen && <aside aria-label="孪生左侧运行态势面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{left}</aside>}
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
+      <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} colorMode={netMode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
+      <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}
+        style={{ position: 'absolute', top: 52, left: 12, zIndex: 10, pointerEvents: 'auto' }}>
+        {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
+      </button>
+    </div>
+    {panelsOpen && <aside aria-label="孪生右侧推演与告警面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{right}</aside>}
   </div>
 
   return <HudStage bg={mapView}>
-    <ChainBreadcrumb upstreamTo="/drainage/network" downstreamTo="/wwtp/twin" upstreamLabel="排水管网" downstreamLabel="污水厂孪生" style={{ position: 'absolute', zIndex: 60, top: 8, left: 18 }} />
-    <P5BPanel domain="drainage" topic="household" title="排水户态势 · 清掏 / 核定 / 信用" />
-    <HudCols left={left} right={right} />
-    <div className="drh-mid">
+    <HudCols key={panelsOpen ? 'open' : 'closed'} width={COL_WIDTH}
+      left={panelsOpen ? left : null}
+      right={panelsOpen ? right : null} />
+    <div className="drh-mid" style={{ left: panelsOpen ? COL_WIDTH + 14 : 14, right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <HudKpis>
         <HudKpi k="排水管网" icon="pipe" v={segLen || null} n={0} unit="km" sub={`${fmt(sumN(o?.segments), 0)} 段 · ${o?.zones ?? '--'} 片区`} />
         <HudKpi k="泵站调蓄(3D)" icon="pump" v={o ? sumN(o.pumps) : null} n={0} unit="座" sub={`运行 ${pumpN('running')} · 故障 ${pumpN('fault')}`} glow={pumpN('fault') ? 'danger' : undefined} />
@@ -405,27 +512,48 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
         <HudKpi k="排水户态势" icon="building" v={o?.households} n={0} unit="户" sub={`偷排热点 ${hs?.illegalHotspots?.total ?? '--'} · 异常许可 ${fmt(o?.permitBad, 0)}`} glow={hs?.illegalHotspots?.total ? 'warn' : undefined} />
         <HudKpi k="监测点在线率" kind="gauge" v={ptRate} pct={ptRate} unit="%" ringColor="var(--hud-ok)" sub={`超限 ${o?.pointsOver ?? '--'} 点 · 泵组故障 ${fmt(o?.pumpDevFault, 0)}`} />
       </HudKpis>
-      <PipelineBalance balance={balance.data} loading={balance.loading} error={balance.error} zoneCount={o?.zones} pumps={sd?.pumps3d} trunkLoad={sd?.fullness?.avg != null ? sd.fullness.avg * 100 : null} />
       <div className="drh-row">
-        <div className="drh-float">
-          <button type="button" className="hud-btn" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>
-          <div className="row"><span className="t-muted">管网着色</span><HudSeg items={[{ k: 'kind', t: '按类型' }, { k: 'fullness', t: '充满度/风险' }]} value={netMode} onChange={setNetMode} /></div>
-          <div className="row">{[['net', '连贯管网'], ['pump3d', '泵站3D'], ['overflow', '溢流点'], ['hhPermit', '排水户(许可)'], ['hhHot', '偷排热点'], ['zones', '片区态势']].map(([k, n]) =>
-            <label key={k} className="drh-chk"><input type="checkbox" checked={layers[k]} onChange={e => setLayers(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}</div>
-        </div>
-        <div className="drh-float">
-          <div className="row"><span className="t-muted">农污站</span>{['running', 'offline', 'fault'].map(k => <span key={k} className="drh-lg"><i className="dot" style={{ background: STATUS_COLOR[k] }} />{RURAL_STATUS[k]} <b className="num">{ruralN(k)}</b></span>)}</div>
-          <div className="row"><span className="t-muted">泵站　</span>{['running', 'standby', 'fault'].map(k => <span key={k} className="drh-lg"><i className="dot" style={{ background: STATUS_COLOR[k] }} />{PUMP_STATUS[k]} <b className="num">{pumpN(k)}</b></span>)}</div>
+        <div className="drh-float" style={{ flex: 1, padding: '6px 10px' }}>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="hud-btn sm" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>
+              <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}>
+                {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
+              </button>
+              <button type="button" className="hud-btn ghost sm" onClick={() => setBalanceOpen(v => !v)} aria-expanded={balanceOpen}>
+                {balanceOpen ? '收起全链平衡 ▴' : '全链负荷平衡 ▾'}
+              </button>
+              <P5BPanel domain="drainage" topic="household" title="排水户态势 · 清掏 / 核定 / 信用" compact />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="t-muted">着色</span>
+              <HudSeg items={[{ k: 'kind', t: '按类型' }, { k: 'fullness', t: '充满度/风险' }]} value={netMode} onChange={setNetMode} />
+              <button type="button" className="hud-btn ghost sm" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
+                {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
+              </button>
+            </div>
+          </div>
+          {layersOpen && <>
+            <div className="row" style={{ paddingTop: 6, borderTop: '1px solid rgba(148,195,240,.12)' }}>
+              {[['net', '连贯管网'], ['pump3d', '泵站3D'], ['overflow', '溢流点'], ['hhPermit', '排水户(许可)'], ['hhHot', '偷排热点'], ['zones', '片区态势']].map(([k, n]) =>
+                <label key={k} className="drh-chk"><input type="checkbox" checked={layers[k]} onChange={e => setLayers(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}
+            </div>
+            <div className="row">
+              <span className="t-muted">农污</span>{['running', 'offline', 'fault'].map(k => <span key={k} className="drh-lg"><i className="dot" style={{ background: STATUS_COLOR[k] }} />{RURAL_STATUS[k]} <b className="num">{ruralN(k)}</b></span>)}
+              <span className="t-muted">泵站</span>{['running', 'standby', 'fault'].map(k => <span key={k} className="drh-lg"><i className="dot" style={{ background: STATUS_COLOR[k] }} />{PUMP_STATUS[k]} <b className="num">{pumpN(k)}</b></span>)}
+            </div>
+            <div className="row">
+              <span className="t-muted">许可</span>{Object.entries(PERMIT_COLOR).map(([k, c]) => <span key={k} className="drh-lg"><i className="dot" style={{ background: c }} />{k}</span>)}
+              <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f', border: '1.5px solid #fff' }} />偷排热点</span>
+              <span className="drh-lg"><i style={{ background: '#ffb547' }} />污水</span><span className="drh-lg"><i style={{ background: '#2fb4ff' }} />雨水</span>
+              <span className="drh-lg"><i className="dot" style={{ background: '#b37feb' }} />调蓄3D</span><span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />溢流CSO</span>
+            </div>
+          </>}
         </div>
       </div>
+      {balanceOpen && <PipelineBalance balance={balance.data} loading={balance.loading} error={balance.error} zoneCount={o?.zones} pumps={sd?.pumps3d} trunkLoad={sd?.fullness?.avg != null ? sd.fullness.avg * 100 : null} />}
     </div>
-    <div className="drh-bl drh-float">
-      <div className="row"><span className="t-muted">排水户许可</span>{Object.entries(PERMIT_COLOR).map(([k, c]) => <span key={k} className="drh-lg"><i className="dot" style={{ background: c }} />{k}</span>)}
-        <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f', border: '1.5px solid #fff' }} />偷排热点</span></div>
-      <div className="row"><span className="drh-lg"><i style={{ background: '#ffb547' }} />污水</span><span className="drh-lg"><i style={{ background: '#2fb4ff' }} />雨水</span>
-        <span className="drh-lg"><i className="dot" style={{ background: '#b37feb' }} />调蓄3D</span><span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />溢流CSO</span></div>
-    </div>
-    {zone && <div className="hud-map-popup drh-pop">
+    {zone && <div className="hud-map-popup drh-pop" style={{ right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <div className="drh-pop-h"><span>{zone.name} <span className="t-muted" style={{ fontSize: 12, fontWeight: 400 }}>{zone.district}</span></span>
         <span className="drh-x" onClick={() => setZone(null)} title="关闭"><Icon n="x" s={14} /></span></div>
       <HudKv cols={3} items={[
@@ -438,7 +566,7 @@ function TwinContent({ stageMode, setStageMode, clearMapState, m, viewport, mapV
       ]} />
       <HudDeepLink to="/biz/archive/household" params={{ zoneId: zone.id }}>排水户档案 · 去业务系统办理</HudDeepLink>
     </div>}
-    {hhPop && <div className="hud-map-popup drh-pop">
+    {hhPop && <div className="hud-map-popup drh-pop" style={{ right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <div className="drh-pop-h"><span>{hhPop.name}</span>
         <span className="drh-x" onClick={() => setHhPop(null)} title="关闭"><Icon n="x" s={14} /></span></div>
       <div className="drh-bar" style={{ marginBottom: 4 }}>
