@@ -1,11 +1,12 @@
 package handler
 
 // ext_hydro_y10.go 为水利防汛页提供外江顶托与城市内涝联排态势。
-// 只读现有水利、排水与 IoT 数据；联合预演按规则计算返回，不写业务台账。
+// 只读现有水利、排水与 iot_point_latest；缺测保持缺测，联合预演不写业务台账。
 
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	mw "swplatform/internal/middleware"
@@ -18,18 +19,25 @@ import (
 
 const (
 	hydY10NearMarginM = 0.3
-	hydY10IoTFresh    = 30 * time.Minute
+	t29hy2FreshFloor  = 15 * time.Minute
 )
 
 type hydY10FieldMeta struct {
 	Source      string     `json:"source"`
 	Quality     string     `json:"quality"`
 	CollectedAt *time.Time `json:"collectedAt,omitempty"`
+	// DataSource 为统一口径：measured / estimated / seed / missing。Source 仍留给现有页面识别 iot、demo、none。
+	DataSource string     `json:"dataSource,omitempty"`
+	IsDemo     bool       `json:"isDemo"`
+	AsOf       *time.Time `json:"asOf,omitempty"`
+	Degraded   bool       `json:"degraded,omitempty"`
 }
 
 type hydY10Sample struct {
-	Value float64
-	At    time.Time
+	Value    float64
+	At       time.Time
+	Origin   string
+	Degraded bool
 }
 
 type hydY10Depth struct {
@@ -109,12 +117,15 @@ type hydY10PreviewPoint struct {
 }
 
 type hydY10Preview struct {
-	Note    string               `json:"note"`
-	AsOf    time.Time            `json:"asOf"`
-	Source  string               `json:"source"`
-	Quality string               `json:"quality"`
-	Summary hydY10Summary        `json:"summary"`
-	Points  []hydY10PreviewPoint `json:"points"`
+	Note       string               `json:"note"`
+	AsOf       time.Time            `json:"asOf"`
+	Source     string               `json:"source"`
+	Quality    string               `json:"quality"`
+	DataSource string               `json:"dataSource,omitempty"`
+	IsDemo     bool                 `json:"isDemo"`
+	Degraded   bool                 `json:"degraded"`
+	Summary    hydY10Summary        `json:"summary"`
+	Points     []hydY10PreviewPoint `json:"points"`
 }
 
 func init() {
@@ -126,26 +137,40 @@ func init() {
 }
 
 func hydY10DemoMeta() hydY10FieldMeta {
-	return hydY10FieldMeta{Source: "demo", Quality: "demo"}
+	return hydY10FieldMeta{Source: "demo", Quality: "demo", DataSource: "seed", IsDemo: true}
 }
 
 func hydY10MissingMeta() hydY10FieldMeta {
-	return hydY10FieldMeta{Source: "none", Quality: "missing"}
+	return hydY10FieldMeta{Source: "none", Quality: "missing", DataSource: "missing", IsDemo: false}
 }
 
 func hydY10MeasuredMeta(at time.Time) hydY10FieldMeta {
 	t := at
-	return hydY10FieldMeta{Source: "iot", Quality: "good", CollectedAt: &t}
+	return hydY10FieldMeta{Source: "iot", Quality: "good", CollectedAt: &t, DataSource: "measured", IsDemo: false, AsOf: &t}
+}
+
+func t29hy2DegradedMeta(at time.Time) hydY10FieldMeta {
+	t := at
+	return hydY10FieldMeta{Source: "mixed", Quality: "degraded", CollectedAt: &t, DataSource: "estimated", IsDemo: false, AsOf: &t, Degraded: true}
 }
 
 func hydY10DerivedMeta(a, b hydY10FieldMeta) hydY10FieldMeta {
+	if a.DataSource == "measured" && b.DataSource == "measured" {
+		meta := hydY10FieldMeta{Source: "iot", Quality: "derived", DataSource: "measured", IsDemo: false}
+		if a.AsOf != nil {
+			t := *a.AsOf
+			meta.AsOf = &t
+			meta.CollectedAt = &t
+		}
+		return meta
+	}
+	if t29hy2AllowsConclusion(a.DataSource, a.Degraded) && b.DataSource == "seed" {
+		return a
+	}
 	if a.Source == "iot" && b.Source == "iot" {
-		return hydY10FieldMeta{Source: "iot", Quality: "derived"}
+		return hydY10FieldMeta{Source: "iot", Quality: "derived", DataSource: "measured", IsDemo: false}
 	}
-	if a.Source == "iot" || b.Source == "iot" {
-		return hydY10FieldMeta{Source: "mixed", Quality: "demo"}
-	}
-	return hydY10DemoMeta()
+	return hydY10MissingMeta()
 }
 
 func (h *H) hydY10Joint(c *gin.Context) {
@@ -178,7 +203,7 @@ func (h *H) hydY10JointRehearsal(c *gin.Context) {
 
 func (h *H) hydY10Assemble(ids []uint, now time.Time) (hydY10Response, error) {
 	out := hydY10Response{
-		Note: "易涝点、泵站与外江测站按当前 PlantIDs 过滤。外江水位优先使用 30 分钟内质量码正常且有 iot_bind 绑定的实测，否则返回规则计算演示值；警戒与停排水位来自静态台账。余量=停排水位−外江水位，≤0 为已顶托，0–0.30m 为临近顶托。预演只对未来 6 小时规则水位与当前积水、泵站状态作对照，不写库。",
+		Note: "易涝点、泵站与外江测站按当前 PlantIDs 过滤。外江水位和积水只认 iot_point_latest 中 source=mqtt、q=0 且未过期的绑定实测；没有则缺测，不用规则水位或种子水深回填。警戒与停排水位来自静态台账。顶托只对实测水位，或明确标记为降级的估计值出结论。预演没有预报序列时不外推，不写库。",
 		AsOf: now, NearMargin: hydY10NearMarginM, Points: make([]hydY10Point, 0),
 	}
 	if h.DB == nil {
@@ -222,6 +247,7 @@ func (h *H) hydY10Assemble(ids []uint, now time.Time) (hydY10Response, error) {
 				"outerLevelM": hydY10MissingMeta(), "warningLevelM": hydY10MissingMeta(),
 				"stopDrainLevelM": hydY10MissingMeta(), "depthCm": hydY10MissingMeta(),
 				"pumpStatus": pump.Meta, "backpressure": hydY10MissingMeta(),
+				"forecast": hydY10MissingMeta(),
 			},
 			Forecast: make([]hydY10Forecast, 0),
 		}
@@ -230,7 +256,7 @@ func (h *H) hydY10Assemble(ids []uint, now time.Time) (hydY10Response, error) {
 			p.StopDrainLevelM = &v
 			p.Sources["stopDrainLevelM"] = hydY10DemoMeta()
 		}
-		if hasDepth {
+		if hasDepth && depth.Meta.DataSource == "measured" && !depth.Meta.IsDemo {
 			v := dispR2(depth.Value)
 			p.DepthCm = &v
 			p.DepthRisk = drDepthLevel(v)
@@ -241,33 +267,25 @@ func (h *H) hydY10Assemble(ids []uint, now time.Time) (hydY10Response, error) {
 		lv, linked := drJointChoose(place.Lng, place.Lat, drJointLeveeGroup(groups, ext.River))
 		if linked {
 			p.LeveeName, p.StationName = lv.Levee.Name, lv.Station.Name
-			p.Sources["outerLevelM"] = hydY10DemoMeta()
-			if sample, ok := leveeSamples[lv.Levee.ID]; ok {
-				lv.Level = sample.Value
-				p.Sources["outerLevelM"] = hydY10MeasuredMeta(sample.At)
-			}
-			v := dispR2(lv.Level)
-			p.OuterLevelM = &v
 			if lv.Levee.Warn > 0 {
 				w := dispR2(lv.Levee.Warn)
 				p.WarningLevelM = &w
 				p.Sources["warningLevelM"] = hydY10DemoMeta()
 			}
-			if ext.StopDrainLevelM > 0 {
-				margin := dispR2(ext.StopDrainLevelM - lv.Level)
-				p.MarginM = &margin
-				p.Backpressure = hydY10Backpressure(lv.Level, lv.Levee.Warn, ext.StopDrainLevelM)
-				p.Sources["backpressure"] = hydY10DerivedMeta(p.Sources["outerLevelM"], p.Sources["stopDrainLevelM"])
-			}
-			for _, f := range lv.Forecast {
-				var margin *float64
-				risk := "unknown"
-				if ext.StopDrainLevelM > 0 {
-					m := dispR2(ext.StopDrainLevelM - f.LevelM)
-					margin = &m
-					risk = hydY10Backpressure(f.LevelM, lv.Levee.Warn, ext.StopDrainLevelM)
+			if sample, ok := leveeSamples[lv.Levee.ID]; ok && t29hy2AllowsConclusion(sample.Origin, sample.Degraded) {
+				v := dispR2(sample.Value)
+				p.OuterLevelM = &v
+				meta := hydY10MeasuredMeta(sample.At)
+				if sample.Degraded {
+					meta = t29hy2DegradedMeta(sample.At)
 				}
-				p.Forecast = append(p.Forecast, hydY10Forecast{At: f.TS, LevelM: dispR2(f.LevelM), MarginM: margin, Risk: risk, Meta: hydY10DemoMeta()})
+				p.Sources["outerLevelM"] = meta
+				if ext.StopDrainLevelM > 0 {
+					risk, margin := t29hy2Backpressure(v, lv.Levee.Warn, ext.StopDrainLevelM)
+					p.MarginM = &margin
+					p.Backpressure = risk
+					p.Sources["backpressure"] = meta
+				}
 			}
 		}
 		out.Points = append(out.Points, p)
@@ -288,19 +306,22 @@ func (h *H) hydY10Assemble(ids []uint, now time.Time) (hydY10Response, error) {
 		if p.OuterLevelM != nil && p.StopDrainLevelM != nil {
 			out.Summary.Linked++
 		}
-		if p.Backpressure == "unknown" {
+		if p.LeveeName == "" {
 			out.Summary.Unlinked++
 		}
-		if p.Backpressure == "backed" {
-			out.Summary.Backed++
+		bp := p.Sources["backpressure"]
+		if t29hy2CountBackpressure(bp.DataSource, bp.Degraded, p.Backpressure) {
+			switch p.Backpressure {
+			case "backed":
+				out.Summary.Backed++
+			case "near":
+				out.Summary.Near++
+			case "river_warning":
+				out.Summary.RiverWarning++
+			}
 		}
-		if p.Backpressure == "near" {
-			out.Summary.Near++
-		}
-		if p.Backpressure == "river_warning" {
-			out.Summary.RiverWarning++
-		}
-		if p.DepthRisk == "yellow" || p.DepthRisk == "red" {
+		depthMeta := p.Sources["depthCm"]
+		if (p.DepthRisk == "yellow" || p.DepthRisk == "red") && depthMeta.DataSource == "measured" && !depthMeta.IsDemo {
 			out.Summary.Flooded++
 		}
 	}
@@ -328,76 +349,19 @@ func hydY10LoadDepths(h *H, ids []uint, places []DrWaterlogPoint, now time.Time)
 	for _, p := range places {
 		pids = append(pids, p.ID)
 	}
-	seed := map[uint]hydY10Sample{}
-	if h.DB.Migrator().HasTable(&DrWaterlogReading{}) {
-		var rows []DrWaterlogReading
-		h.DB.Where("point_id IN ?", pids).Order("point_id, ts DESC").Find(&rows)
-		for _, row := range rows {
-			if _, ok := seed[row.PointID]; !ok {
-				seed[row.PointID] = hydY10Sample{Value: row.Depth, At: row.TS}
-			}
-		}
-	}
 	actual := hydY10LoadMonitorSamples(h.DB, ids, "waterlog", pids, "depth", now)
 	for _, p := range places {
-		if sample, ok := actual[p.ID]; ok {
-			out[p.ID] = hydY10Depth{Value: sample.Value, Meta: hydY10MeasuredMeta(sample.At)}
-		} else if sample, ok := seed[p.ID]; ok {
-			t := sample.At
-			out[p.ID] = hydY10Depth{Value: sample.Value, Meta: hydY10FieldMeta{Source: "demo", Quality: "demo", CollectedAt: &t}}
+		sample, ok := actual[p.ID]
+		if !ok || sample.Origin != "measured" || sample.Degraded {
+			continue
 		}
+		out[p.ID] = hydY10Depth{Value: sample.Value, Meta: hydY10MeasuredMeta(sample.At)}
 	}
 	return out
 }
 
 func hydY10LoadMonitorSamples(db *gorm.DB, ids []uint, target string, targetIDs []uint, prop string, now time.Time) map[uint]hydY10Sample {
-	out := map[uint]hydY10Sample{}
-	if len(targetIDs) == 0 || !db.Migrator().HasTable(&model.MonitorPoint{}) ||
-		!db.Migrator().HasTable(&IotBind{}) || !db.Migrator().HasTable("monitor_readings") ||
-		!db.Migrator().HasColumn("monitor_readings", "q") {
-		return out
-	}
-	var points []model.MonitorPoint
-	if db.Where("plant_id IN ? AND target = ? AND target_id IN ?", ids, target, targetIDs).Find(&points).Error != nil || len(points) == 0 {
-		return out
-	}
-	pointCodes := map[uint]string{}
-	pids := make([]uint, 0, len(points))
-	for _, p := range points {
-		pointCodes[p.ID] = p.Code
-		pids = append(pids, p.ID)
-	}
-	var binds []IotBind
-	if db.Where("target = ? AND target_id IN ? AND prop_code = ?", "monitor", pids, prop).Find(&binds).Error != nil {
-		return out
-	}
-	bound := map[uint]string{}
-	for _, b := range binds {
-		if pointCodes[b.TargetID] == b.TargetCode {
-			bound[b.TargetID] = b.TargetCode
-		}
-	}
-	if len(bound) == 0 {
-		return out
-	}
-	boundIDs := make([]uint, 0, len(bound))
-	for id := range bound {
-		boundIDs = append(boundIDs, id)
-	}
-	var rows []IotMonReading
-	if db.Where("point_id IN ? AND ts >= ? AND ts <= ? AND q = ?", boundIDs, now.Add(-hydY10IoTFresh), now, iotQOK).
-		Order("ts DESC").Find(&rows).Error != nil {
-		return out
-	}
-	for _, row := range rows {
-		if bound[row.PointID] != pointCodes[row.PointID] || now.Sub(row.TS) > hydY10IoTFresh {
-			continue
-		}
-		if _, exists := out[row.PointID]; !exists {
-			out[row.PointID] = hydY10Sample{Value: row.Value, At: row.TS}
-		}
-	}
-	return out
+	return t29hy2MeasuredSamples(db, ids, target, prop, targetIDs, now)
 }
 
 func (h *H) hydY10LeveeGroups(ids []uint, now time.Time) (map[string][]drJointLv, map[uint]hydY10Sample) {
@@ -431,12 +395,17 @@ func (h *H) hydY10LeveeGroups(ids []uint, now time.Time) (map[string][]drJointLv
 		if !ok || drJointRiverKey(levee.River) == "" {
 			continue
 		}
-		level, forecast := drJointSeries(levee, station, now.Truncate(time.Hour))
 		key := drJointRiverKey(levee.River)
-		groups[key] = append(groups[key], drJointLv{Levee: levee, Station: station, Level: level, Forecast: forecast})
+		groups[key] = append(groups[key], drJointLv{Levee: levee, Station: station})
 	}
 	for id, sample := range hydY10LoadMonitorSamples(h.DB, ids, "hyd_levee", leveeIDs, "level", now) {
+		if sample.Origin != "measured" && !(sample.Origin == "estimated" && sample.Degraded) {
+			continue
+		}
 		samples[id] = sample
+		if sample.Origin != "measured" || sample.Degraded {
+			continue
+		}
 		for key := range groups {
 			for i := range groups[key] {
 				if groups[key][i].Levee.ID == id {
@@ -465,77 +434,42 @@ func (h *H) hydY10PumpStates(ids, pumpIDs []uint, now time.Time) map[uint]hydY10
 			devicesByStation[d.StationID] = append(devicesByStation[d.StationID], d)
 		}
 	}
-	runSamples := map[uint]hydY10Sample{}
-	if len(devices) > 0 && h.DB.Migrator().HasTable(&IotBind{}) && h.DB.Migrator().HasTable("device_readings") && h.DB.Migrator().HasColumn("device_readings", "q") {
-		deviceIDs := make([]uint, 0, len(devices))
-		for _, d := range devices {
-			deviceIDs = append(deviceIDs, d.ID)
-		}
-		var binds []IotBind
-		h.DB.Where("target = ? AND target_id IN ? AND prop_code = ?", "device", deviceIDs, "pump_run").Find(&binds)
-		boundCodes := map[uint]string{}
-		for _, b := range binds {
-			boundCodes[b.TargetID] = b.TargetCode
-		}
-		codes := make([]string, 0, len(boundCodes))
-		for _, code := range boundCodes {
-			codes = append(codes, code)
-		}
-		if len(codes) > 0 {
-			var rows []IotDevReading
-			h.DB.Where("device_id IN ? AND code IN ? AND ts >= ? AND ts <= ? AND q = ?", deviceIDs, codes, now.Add(-hydY10IoTFresh), now, iotQOK).
-				Order("ts DESC").Find(&rows)
-			for _, row := range rows {
-				if boundCodes[row.DeviceID] != row.Code || now.Sub(row.TS) > hydY10IoTFresh {
-					continue
-				}
-				if _, exists := runSamples[row.DeviceID]; !exists {
-					runSamples[row.DeviceID] = hydY10Sample{Value: row.Value, At: row.TS}
-				}
-			}
-		}
-	}
+	runSamples := t29hy2PumpRunSamples(h.DB, ids, devices, now)
 	for _, station := range stations {
 		units := devicesByStation[station.ID]
-		state := hydY10PumpState{ID: station.ID, Name: station.Name, Meta: hydY10DemoMeta()}
+		state := hydY10PumpState{ID: station.ID, Name: station.Name, Meta: hydY10MissingMeta(), State: "缺测"}
 		if len(units) == 0 {
-			state.Total = station.PumpCount
-			if station.Status == "running" {
-				state.Running = state.Total
-			}
-			state.State = hydY10StationState(station.Status, state.Running, state.Total)
 			out[station.ID] = state
 			continue
 		}
 		state.Total = len(units)
-		iotCount := 0
+		measuredN := 0
 		var latest time.Time
 		for _, unit := range units {
-			if sample, ok := runSamples[unit.ID]; ok {
-				iotCount++
-				if sample.Value >= 0.5 {
-					state.Running++
-				}
-				if sample.At.After(latest) {
-					latest = sample.At
-				}
-			} else if unit.Status == "running" {
+			sample, ok := runSamples[unit.ID]
+			if !ok || sample.Origin != "measured" || sample.Degraded {
+				continue
+			}
+			measuredN++
+			if sample.Value >= 0.5 {
 				state.Running++
+			}
+			if sample.At.After(latest) {
+				latest = sample.At
 			}
 		}
 		switch {
-		case iotCount == 0:
-			state.Meta = hydY10DemoMeta()
-		case iotCount == len(units):
+		case measuredN == 0:
+			state.Running = 0
+			state.Meta = hydY10MissingMeta()
+			state.State = "缺测"
+		case measuredN == len(units):
 			state.Meta = hydY10MeasuredMeta(latest)
+			state.State = hydY10StationState("", state.Running, state.Total)
 		default:
-			state.Meta = hydY10FieldMeta{Source: "mixed", Quality: "demo"}
-			if !latest.IsZero() {
-				t := latest
-				state.Meta.CollectedAt = &t
-			}
+			state.Meta = hydY10MissingMeta()
+			state.State = fmt.Sprintf("部分缺测 %d/%d 台有实测", measuredN, len(units))
 		}
-		state.State = hydY10StationState(station.Status, state.Running, state.Total)
 		out[station.ID] = state
 	}
 	return out
@@ -610,11 +544,12 @@ func hydY10DepthOrder(risk string) int {
 
 func hydY10BuildPreview(data hydY10Response) hydY10Preview {
 	out := hydY10Preview{
-		Note: "6 小时规则预演：逐时对照外江水位、警戒水位与停排水位，并带入当前易涝点风险和泵站状态。预报水位为演示计算，不是水动力模型结果；本次预演未写入台账。",
-		AsOf: data.AsOf, Source: "demo", Quality: "demo", Points: make([]hydY10PreviewPoint, 0),
+		Note: "没有外江预报序列。缺测保持缺测，不使用水位公式外推，也不据此给出顶托结论。本次预演未写入台账。",
+		AsOf: data.AsOf, Source: "none", Quality: "missing", DataSource: "missing", IsDemo: false, Degraded: true,
+		Points: make([]hydY10PreviewPoint, 0),
 	}
 	for _, p := range data.Points {
-		if len(p.Forecast) == 0 {
+		if !t29hy2ForecastUsable(p.Forecast) {
 			continue
 		}
 		row := hydY10PreviewPoint{
@@ -645,18 +580,305 @@ func hydY10BuildPreview(data hydY10Response) hydY10Preview {
 		if row.StopDrainLevelM != nil && row.WarningLevelM != nil {
 			out.Summary.Linked++
 		}
-		if row.Risk == "backed" {
-			out.Summary.Backed++
+		alarm := true
+		for _, step := range row.Forecast {
+			if step.Meta.DataSource != "measured" || step.Meta.Degraded || step.Meta.IsDemo {
+				alarm = false
+				break
+			}
 		}
-		if row.Risk == "near" {
-			out.Summary.Near++
+		if alarm && t29hy2CountBackpressure("measured", false, row.Risk) {
+			switch row.Risk {
+			case "backed":
+				out.Summary.Backed++
+			case "near":
+				out.Summary.Near++
+			case "river_warning":
+				out.Summary.RiverWarning++
+			}
 		}
-		if row.Risk == "river_warning" {
-			out.Summary.RiverWarning++
+		var depthMeta hydY10FieldMeta
+		if p.Sources != nil {
+			depthMeta = p.Sources["depthCm"]
 		}
-		if row.DepthRisk == "yellow" || row.DepthRisk == "red" {
+		if alarm && (row.DepthRisk == "yellow" || row.DepthRisk == "red") && depthMeta.DataSource == "measured" && !depthMeta.IsDemo {
 			out.Summary.Flooded++
 		}
 	}
+	if len(out.Points) > 0 {
+		measured := true
+		for _, row := range out.Points {
+			for _, step := range row.Forecast {
+				if step.Meta.DataSource != "measured" || step.Meta.Degraded || step.Meta.IsDemo {
+					measured = false
+				}
+			}
+		}
+		if measured {
+			out.Degraded = false
+			out.Source = "iot"
+			out.Quality = "good"
+			out.DataSource = "measured"
+			out.IsDemo = false
+			out.Note = "预演只对照实测预报水位，未写入台账。"
+		} else {
+			out.Degraded = true
+			out.Source = "mixed"
+			out.Quality = "degraded"
+			out.DataSource = "estimated"
+			out.IsDemo = false
+			out.Note = "预演含明确降级的估计水位，只作对照，不进入告警汇总，未写入台账。"
+		}
+	}
 	return out
+}
+
+// t29hy2AllowsConclusion 顶托只接受实测，或明确标成降级的估计值。种子、演示和公式值不能出结论。
+func t29hy2AllowsConclusion(dataSource string, degraded bool) bool {
+	if dataSource == "measured" && !degraded {
+		return true
+	}
+	return dataSource == "estimated" && degraded
+}
+
+// t29hy2CountBackpressure 告警汇总只计入实测结论。降级估计值可以展示，但不进汇总。
+func t29hy2CountBackpressure(dataSource string, degraded bool, risk string) bool {
+	if dataSource != "measured" || degraded {
+		return false
+	}
+	switch risk {
+	case "backed", "near", "river_warning":
+		return true
+	default:
+		return false
+	}
+}
+
+func t29hy2Backpressure(level, warning, stop float64) (string, float64) {
+	return hydY10Backpressure(level, warning, stop), dispR2(stop - level)
+}
+
+func t29hy2ForecastUsable(steps []hydY10Forecast) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	for _, step := range steps {
+		if !t29hy2AllowsConclusion(step.Meta.DataSource, step.Meta.Degraded) {
+			return false
+		}
+	}
+	return true
+}
+
+func t29hy2FreshLimit(sampleSec int) time.Duration {
+	limit := t29hy2FreshFloor
+	if sampleSec > 0 {
+		triple := time.Duration(sampleSec) * 3 * time.Second
+		if triple > limit {
+			limit = triple
+		}
+	}
+	return limit
+}
+
+type t29hy2LatestRow struct {
+	PointID   uint       `gorm:"column:point_id"`
+	PlantID   uint       `gorm:"column:plant_id"`
+	PointCode string     `gorm:"column:point_code"`
+	Value     *float64   `gorm:"column:value"`
+	Q         int8       `gorm:"column:q"`
+	DevTS     *time.Time `gorm:"column:dev_ts"`
+	RecvTS    *time.Time `gorm:"column:recv_ts"`
+	Source    string     `gorm:"column:source"`
+}
+
+func t29hy2LoadLatest(db *gorm.DB, plantIDs []uint) []t29hy2LatestRow {
+	if db == nil || len(plantIDs) == 0 || !db.Migrator().HasTable("iot_point_latest") {
+		return nil
+	}
+	var rows []t29hy2LatestRow
+	err := db.Raw(`SELECT point_id, plant_id, point_code, value, q, dev_ts, recv_ts, source FROM iot_point_latest WHERE plant_id IN ?`, plantIDs).Scan(&rows).Error
+	if err != nil {
+		return nil
+	}
+	return rows
+}
+
+func t29hy2PropertySampleSeconds(db *gorm.DB, binds []IotBind) map[string]int {
+	out := map[string]int{}
+	if db == nil || len(binds) == 0 || !db.Migrator().HasTable(&IotProperty{}) {
+		return out
+	}
+	products := make([]string, 0, len(binds))
+	seen := map[string]bool{}
+	for _, bind := range binds {
+		if bind.ProductKey == "" || seen[bind.ProductKey] {
+			continue
+		}
+		seen[bind.ProductKey] = true
+		products = append(products, bind.ProductKey)
+	}
+	if len(products) == 0 {
+		return out
+	}
+	var properties []IotProperty
+	if db.Where("product_key IN ?", products).Find(&properties).Error != nil {
+		return out
+	}
+	for _, property := range properties {
+		out[property.ProductKey+":"+property.Code] = property.SampleSec
+	}
+	return out
+}
+
+func t29hy2RowMeasured(row t29hy2LatestRow, now time.Time, limit time.Duration) bool {
+	if row.Value == nil || row.Q != 0 || strings.TrimSpace(row.Source) != "mqtt" || row.RecvTS == nil || limit <= 0 {
+		return false
+	}
+	age := now.Sub(*row.RecvTS)
+	if age < 0 {
+		return true
+	}
+	return age <= limit
+}
+
+func t29hy2BestRow(rows []t29hy2LatestRow, match func(t29hy2LatestRow) bool, now time.Time, limit time.Duration) (t29hy2LatestRow, bool) {
+	var best t29hy2LatestRow
+	found := false
+	for _, row := range rows {
+		if !match(row) || !t29hy2RowMeasured(row, now, limit) || row.RecvTS == nil {
+			continue
+		}
+		if !found || row.RecvTS.After(*best.RecvTS) {
+			best = row
+			found = true
+		}
+	}
+	return best, found
+}
+
+func t29hy2SampleAt(row t29hy2LatestRow) time.Time {
+	if row.DevTS != nil && !row.DevTS.IsZero() {
+		return *row.DevTS
+	}
+	if row.RecvTS != nil {
+		return *row.RecvTS
+	}
+	return time.Time{}
+}
+
+func t29hy2RowMatchesMonitor(row t29hy2LatestRow, point model.MonitorPoint, bind IotBind) bool {
+	if row.PlantID != point.PlantID || row.Value == nil {
+		return false
+	}
+	code := strings.TrimSpace(row.PointCode)
+	if code == "" {
+		return false
+	}
+	return code == point.Code || code == strings.TrimSpace(bind.IotCode) || code == strings.TrimSpace(bind.TargetCode)
+}
+
+func t29hy2MeasuredSamples(db *gorm.DB, plantIDs []uint, target, prop string, targetIDs []uint, now time.Time) map[uint]hydY10Sample {
+	out := map[uint]hydY10Sample{}
+	if db == nil || len(plantIDs) == 0 || len(targetIDs) == 0 {
+		return out
+	}
+	if !db.Migrator().HasTable(&model.MonitorPoint{}) || !db.Migrator().HasTable(&IotBind{}) {
+		return out
+	}
+	var points []model.MonitorPoint
+	if db.Where("plant_id IN ? AND target = ? AND target_id IN ?", plantIDs, target, targetIDs).Find(&points).Error != nil || len(points) == 0 {
+		return out
+	}
+	ids := make([]uint, 0, len(points))
+	for _, point := range points {
+		ids = append(ids, point.ID)
+	}
+	var binds []IotBind
+	if db.Where("target = ? AND target_id IN ? AND prop_code = ?", "monitor", ids, prop).Find(&binds).Error != nil {
+		return out
+	}
+	bindByPoint := map[uint]IotBind{}
+	for _, bind := range binds {
+		if _, ok := bindByPoint[bind.TargetID]; !ok {
+			bindByPoint[bind.TargetID] = bind
+		}
+	}
+	rows := t29hy2LoadLatest(db, plantIDs)
+	sampleSecs := t29hy2PropertySampleSeconds(db, binds)
+	for _, point := range points {
+		bind, ok := bindByPoint[point.ID]
+		if !ok || bind.TargetCode != point.Code {
+			continue
+		}
+		limit := t29hy2FreshLimit(sampleSecs[bind.ProductKey+":"+bind.PropCode])
+		row, found := t29hy2BestRow(rows, func(row t29hy2LatestRow) bool {
+			return t29hy2RowMatchesMonitor(row, point, bind)
+		}, now, limit)
+		if !found {
+			continue
+		}
+		out[point.TargetID] = hydY10Sample{Value: *row.Value, At: t29hy2SampleAt(row), Origin: "measured"}
+	}
+	return out
+}
+
+func t29hy2PumpRunSamples(db *gorm.DB, plantIDs []uint, devices []model.Device, now time.Time) map[uint]hydY10Sample {
+	out := map[uint]hydY10Sample{}
+	if db == nil || len(devices) == 0 || len(plantIDs) == 0 || !db.Migrator().HasTable(&IotBind{}) {
+		return out
+	}
+	deviceIDs := make([]uint, 0, len(devices))
+	deviceByID := map[uint]model.Device{}
+	for _, device := range devices {
+		deviceIDs = append(deviceIDs, device.ID)
+		deviceByID[device.ID] = device
+	}
+	var binds []IotBind
+	if db.Where("target = ? AND target_id IN ? AND prop_code = ?", "device", deviceIDs, "pump_run").Find(&binds).Error != nil {
+		return out
+	}
+	bindByDevice := map[uint]IotBind{}
+	for _, bind := range binds {
+		if strings.TrimSpace(bind.TargetCode) == "" {
+			continue
+		}
+		if _, ok := deviceByID[bind.TargetID]; ok {
+			bindByDevice[bind.TargetID] = bind
+		}
+	}
+	if len(bindByDevice) == 0 {
+		return out
+	}
+	rows := t29hy2LoadLatest(db, plantIDs)
+	sampleSecs := t29hy2PropertySampleSeconds(db, binds)
+	for _, device := range devices {
+		bind, ok := bindByDevice[device.ID]
+		if !ok {
+			continue
+		}
+		limit := t29hy2FreshLimit(sampleSecs[bind.ProductKey+":"+bind.PropCode])
+		row, found := t29hy2BestRow(rows, func(row t29hy2LatestRow) bool {
+			return t29hy2RowMatchesDevice(row, device, bind)
+		}, now, limit)
+		if !found {
+			continue
+		}
+		out[device.ID] = hydY10Sample{Value: *row.Value, At: t29hy2SampleAt(row), Origin: "measured"}
+	}
+	return out
+}
+
+func t29hy2RowMatchesDevice(row t29hy2LatestRow, device model.Device, bind IotBind) bool {
+	if row.PlantID != device.PlantID || row.Value == nil {
+		return false
+	}
+	code := strings.TrimSpace(row.PointCode)
+	if code == "" {
+		return false
+	}
+	if row.PointID == device.ID && (code == bind.TargetCode || code == device.Code || code == strings.TrimSpace(bind.IotCode)) {
+		return true
+	}
+	return code == strings.TrimSpace(bind.IotCode) || code == device.Code
 }

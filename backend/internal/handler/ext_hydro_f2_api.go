@@ -325,32 +325,102 @@ func (h *H) hydF2LeveeDefense(c *gin.Context) {
 }
 
 func (h *H) hydF2Forecast(c *gin.Context) {
-	x := h.hydF2Load(c)
-	a := hydF2DoAssess(x)
 	modelResult, modelErr := hydF2ScopedModelResult(c)
-	modelMetadata := gin.H{"source": "unavailable", "assessment": false, "reason": "模型结果输入暂不可用。"}
-	modelInputs := []hydF2ModelInput{}
-	if modelErr == nil {
-		modelMetadata = hydF2ModelMetadata(modelResult)
-		modelInputs = modelResult.Inputs
+	resp.OK(c, t29hy2ForecastView(modelResult, modelErr))
+}
+
+func t29hy2ForecastView(result *hydF2ModelResult, loadErr error) gin.H {
+	var meta gin.H
+	inputs := []hydF2ModelInput{}
+	if loadErr != nil || result == nil {
+		meta = t29hy2UnavailableModel("模型结果不可用，未使用公式外推充当预报。")
+		result = nil
+	} else {
+		meta = hydF2ModelMetadata(result)
+		if result.Inputs != nil {
+			inputs = result.Inputs
+		}
 	}
-	block := func(hours int, vol, q, z float64, name string) gin.H {
-		return gin.H{"hours": hours, "volume": vol, "peakFlow": q, "peakLevel": z, "peakAt": name, "caliber": hydF2Caliber}
+	degraded, _ := meta["degraded"].(bool)
+	dataSource, _ := meta["dataSource"].(string)
+	if dataSource == "" {
+		dataSource = "missing"
 	}
-	summary := fmt.Sprintf("未来 24 h 入库洪量 %.1f 万m³，峰值流量 %.1f m³/s、峰值水位 %.2f m（%s）；72 h 洪量 %.1f 万m³，峰值流量 %.1f m³/s、峰值水位 %.2f m（%s）。洪量由水库入库流量按小时积分，雨量来自 hydFuture / hydPast。",
-		a.V24, a.Q24, a.Z24, hydF2WinName(a.N24), a.V72, a.Q72, a.Z72, hydF2WinName(a.N72))
-	resp.OK(c, gin.H{
-		"note": hydF2Note, "caliber": hydF2Caliber, "summary": summary,
-		"h24": block(24, a.V24, a.Q24, a.Z24, a.N24),
-		"h72": block(72, a.V72, a.Q72, a.Z72, a.N72),
-		"warning": gin.H{
-			"level": a.Level, "name": hydF2LvText(a.Level), "f24": a.F24, "h24": a.H24,
-			"overLimit": a.OverLimit, "overWarn": a.OverWarn, "overGuard": a.OverGuard,
-			"triggers": a.Triggers, "rule": hydF2WarnRule, "caliber": hydF2Caliber,
-		},
+	isDemo, _ := meta["isDemo"].(bool)
+	h24 := t29hy2HorizonBlock(result, 24)
+	h72 := t29hy2HorizonBlock(result, 72)
+	var asOf any
+	if result != nil && result.PublishedAt != nil {
+		asOf = *result.PublishedAt
+	} else if result != nil && !result.CalculatedAt.IsZero() {
+		asOf = result.CalculatedAt
+	}
+	return gin.H{
+		"note":        hydF2Note + " 预报数字只来自模型断面结果；没有结果时为缺测，不用入库流量积分或雨量函数外推。",
+		"caliber":     hydF2Caliber,
+		"summary":     t29hy2ForecastSummary(result, h24, h72),
+		"h24":         h24,
+		"h72":         h72,
+		"warning":     t29hy2SilentWarning(degraded),
 		"models":      hydF2Models(),
-		"modelResult": modelMetadata, "modelInputs": modelInputs,
-	})
+		"modelResult": meta, "modelInputs": inputs,
+		"degraded": degraded, "source": dataSource, "isDemo": isDemo, "asOf": asOf,
+	}
+}
+
+func t29hy2ForecastSummary(result *hydF2ModelResult, h24, h72 gin.H) string {
+	if result == nil || len(result.Sections) == 0 || result.Degraded {
+		published := "发布时间缺测"
+		if result != nil && result.PublishedAt != nil {
+			published = "发布时间 " + result.PublishedAt.Format(time.RFC3339)
+		} else if result != nil && !result.CalculatedAt.IsZero() {
+			published = "发布时间 " + result.CalculatedAt.Format(time.RFC3339)
+		}
+		return "当前没有可用的洪水预报结果，状态为降级。" + published + "。模型族说明仍保留。未使用公式外推充当预报，预警不据此判定。"
+	}
+	kind := "外部模型结果"
+	if result.IsDemo || result.DataSource == "seed" {
+		kind = "预计算演示结果"
+	}
+	publishedAt := result.CalculatedAt
+	if result.PublishedAt != nil {
+		publishedAt = *result.PublishedAt
+	}
+	return fmt.Sprintf("%s（%s %s，发布于 %s）。未来 24 h 洪量 %s 万m³，峰值流量 %s m³/s、峰值水位 %s m（%s）；72 h 洪量 %s 万m³，峰值流量 %s m³/s、峰值水位 %s m（%s）。数字来自模型断面，不是公式外推，不进入考核和告警。",
+		kind, result.ModelName, result.Version, publishedAt.Format(time.RFC3339),
+		t29hy2FmtNum(h24["volume"], 1), t29hy2FmtNum(h24["peakFlow"], 1), t29hy2FmtNum(h24["peakLevel"], 2), t29hy2FmtName(h24["peakAt"]),
+		t29hy2FmtNum(h72["volume"], 1), t29hy2FmtNum(h72["peakFlow"], 1), t29hy2FmtNum(h72["peakLevel"], 2), t29hy2FmtName(h72["peakAt"]))
+}
+
+func t29hy2FmtNum(v any, prec int) string {
+	switch n := v.(type) {
+	case float64:
+		return strconv.FormatFloat(n, 'f', prec, 64)
+	case float32:
+		return strconv.FormatFloat(float64(n), 'f', prec, 64)
+	default:
+		return "缺测"
+	}
+}
+
+func t29hy2FmtName(v any) string {
+	name, _ := v.(string)
+	if name == "" {
+		return "缺测"
+	}
+	return name
+}
+
+func t29hy2SilentWarning(degraded bool) gin.H {
+	return gin.H{
+		"level": 0, "name": hydF2LvText(0),
+		"f24": nil, "h24": nil,
+		"overLimit": nil, "overWarn": nil, "overGuard": nil,
+		"triggers": []gin.H{},
+		"rule":     "预警不使用雨量函数或库水位公式外推。模型结果、演示种子和缺测都不进入告警事实与考核汇总。",
+		"caliber":  hydF2Caliber,
+		"source":   "missing", "isDemo": false, "asOf": nil, "degraded": degraded,
+	}
 }
 
 func (h *H) hydF2Rehearsal(c *gin.Context) {
