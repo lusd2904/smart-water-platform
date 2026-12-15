@@ -1050,27 +1050,31 @@ async function checkT26Fix16c() {
       throw error
     }
   }
-  const [handler, api, page, scene, model, css] = await Promise.all([
+  const [handler, api, common, page, scene, model, css] = await Promise.all([
     readOptional('../backend/internal/handler/ext_supply_t25.go'),
     readOptional('../backend/internal/handler/ext_supply_t25_api.go'),
+    readOptional('../backend/internal/handler/ext_supply_common.go'),
     read('src/pages/supply/RuralSupply.jsx'),
     read('src/pages/supply/rural3d/RuralSupply3D.jsx'),
     read('src/pages/supply/rural3d/rural_station_model.js'),
     read('src/pages/supply/rural3d/rural3d.css'),
   ])
   const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-16c 不变量失败：' + label) }
-  if (handler && api) {
+  if (handler && api && common) {
     requireMatch(handler, /type supRuralReading struct[\s\S]*?Source\s+string[\s\S]*?Quality\s+string[\s\S]*?CollectedAt \*time\.Time/, '农村读数携带来源、质量与采集时间')
-    requireMatch(handler, /func supT25RuralSampleState[\s\S]*?return "missing"[\s\S]*?return "stale"[\s\S]*?return "good"/, '农村读数明确区分缺测、过期与正常')
-    requireMatch(handler, /func supT25RuralReadings[\s\S]*?supT25RuralReading\(nil, "ext_seed", quality[\s\S]*?supT25RuralSupplyLive/, '缺测读数返回空值并对其余来源打标')
-    requireMatch(handler, /func supT25RuralLeakZone[\s\S]*?RZ-%03d[\s\S]*?inputM3d[\s\S]*?outputM3d[\s\S]*?lossRatePct[\s\S]*?nightMinFlowM3h/, '农村独立演示分区进出水、漏损和夜间流量')
+    // T29-SUP：农村读数改读 iot_point_latest，按坏质量/非实测/过期/缺测/实测五态区分，不再合成种子读数。
+    requireMatch(common, /func t29supReadLatest[\s\S]*?"quality_error"[\s\S]*?"non_measured"[\s\S]*?"stale"[\s\S]*?"missing"[\s\S]*?"measured"/, '农村读数明确区分缺测、过期、坏质量与实测')
+    requireMatch(common, /func t29supRuralReadings[\s\S]*?"sup_rural_station"[\s\S]*?disinfection_status[\s\S]*?input_m3_day[\s\S]*?night_min_flow/, '农村读数只读绑定的最新值点位')
+    requireMatch(handler, /func supT25RuralReadings[\s\S]*?supT25RuralReading\(nil, "missing", "missing"/, '无数据库的旧助手一律缺测，不合成种子')
+    if (/supT25RuralReading\([^)]*"ext_seed"/.test(handler)) throw new Error('T26-FIX-16c 不变量失败：农村读数不得再以 ext_seed 合成')
+    requireMatch(common, /func t29supRuralLeakZone[\s\S]*?inputM3d[\s\S]*?outputM3d[\s\S]*?Source == "measured"[\s\S]*?lossRatePct[\s\S]*?nightMinFlowM3h/, '农村分区漏损只用实测进出水表差')
     requireMatch(handler, /func supT25RuralDisinfection[\s\S]*?equipmentStatus[\s\S]*?doseMgL[\s\S]*?residualMgL/, '消毒设备、投加量与余氯反馈指标')
-    requireMatch(handler, /func supT25RuralOffline[\s\S]*?hours >= 8[\s\S]*?hours >= 2[\s\S]*?alertLevel/, '连续离线按时长分级')
+    requireMatch(handler, /func supT25RuralOffline[\s\S]*?"alertLevel": nil[\s\S]*?"source": "missing"/, '离线时长未接入时不分级告警')
     requireMatch(api, /h\.DB\.Scopes\(supPlantScope\(c\)\)[\s\S]*?"readings": readings[\s\S]*?"disinfection": disinfection[\s\S]*?"leakZone": leakZone/, '接口按 PlantIDs 过滤并返回逐项质量数据')
-    requireMatch(api, /"dataMeta": gin\.H\{"source": "ext_seed", "demo": true/, '接口显式标记演示数据')
+    requireMatch(api, /"dataMeta": t29supMeta\(nil, "农村站[^"]*缺测不计达标或告警"\)/, '接口显式声明缺测不计达标或告警')
     requireMatch(api, /"ts": t\.UnixMilli\(\), "readings": readings/, '24 小时曲线逐项返回带质量的读数')
     if (/"(?:pressMPa|flowM3h|cl|turb)": (?:pr|fl|cl|tb)\.Value/.test(api)) throw new Error('T26-FIX-16c 不变量失败：接口不输出缺少质量元数据的重复读数')
-  } else if (handler || api) {
+  } else if (handler || api || common) {
     throw new Error('T26-FIX-16c 不变量失败：农村供水后端静态检查源文件未完整挂载')
   }
   requireMatch(page, /reading\.quality === 'missing' \|\| reading\.value == null[\s\S]*?过期/, '页面缺测/过期读数不显示成零')
