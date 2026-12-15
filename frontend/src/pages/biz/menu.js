@@ -46,7 +46,8 @@ export const BIZ_MENUS = [
       s('rural', '农污抽检', { from: '排水 › 农污（抽检登记）' }), s('fault', '故障登记', { from: '排水 › 农污（故障登记）' })] },
   { code: 'order', name: '工单任务', icon: 'wrench', pic: 'tool', section: 'daily', desc: '工单流转、任务中心、超时督办、漏损工单、调度指令',
     subs: [s('workorders', '工单中心'), s('tasks', '任务中心'), s('overdue', '超时督办'), s('templates', '周期任务模板'),
-      s('leak', '漏损工单', { from: '供水 › 管网漏损（漏损工单）' }), s('dispatch', '调度指令台账', { from: '供水调度 / 排水一体化调度（指令台账）' })] },
+      s('leak', '漏损工单', { from: '供水 › 管网漏损（漏损工单）' }), s('dispatch', '调度指令台账', { from: '供水调度 / 排水一体化调度（指令台账）' }),
+      s('dispatch-plans', '调度方案管理', { page: lazy(() => import('./DispatchPlans')), from: '排水一体化调度（方案编制/会签/审批/启用）' })] },
   // ---------------- 资产与安全
   { code: 'equip', name: '设备资产', icon: 'cpu', pic: 'pump', section: 'asset', desc: '设备台账、备品备件、巡检计划、设备 BOM',
     subs: [s('ledger', '设备台账'), s('spares', '备品备件'),
