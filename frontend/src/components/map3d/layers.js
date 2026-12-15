@@ -36,18 +36,52 @@ function addLayerOnce(map, spec, before) {
   if (!map.getLayer(spec.id)) map.addLayer(spec, before && map.getLayer(before) ? before : undefined)
 }
 
-// ---- 线：宽度随管径插值、颜色按 kind、dasharray 流向动画 ----
-// opts: { data, colors, widthStops:[[d,w],...], opacity, flow:true, before }
+// 不传入 zoom 范围时，保持已有图层的可见范围。
+function zoomRange({ minzoom, maxzoom }) {
+  return { ...(minzoom == null ? {} : { minzoom }), ...(maxzoom == null ? {} : { maxzoom }) }
+}
+
+const PIPE_ZOOM_STOPS = [[9, 0.65], [12, 1], [16, 2], [20, 3.5]]
+function pipeWidth(stops, opts, factor = 1, extra = 0) {
+  const diameter = ['interpolate', ['linear'], ['to-number', ['get', 'd'], 0], ...stops.flatMap(([d, w]) => [d, Math.max(factor < 1 ? 0.8 : 0, w * factor)])]
+  const scaled = scale => extra ? ['+', ['*', diameter, scale], extra] : ['*', diameter, scale]
+  // zoom 必须位于最外层 interpolate，不能嵌入乘法。
+  const zoomStops = opts.zoomStops || (opts.zoomScale ? PIPE_ZOOM_STOPS : null)
+  return zoomStops ? ['interpolate', ['linear'], ['zoom'], ...zoomStops.flatMap(([z, scale]) => [z, scaled(scale)])] : extra ? ['+', diameter, extra] : diameter
+}
+
+// zoomScale / zoomStops 与 glow 均为可选；旧调用的宽度、颜色和透明度不变。
+// zoomStops: [[zoom, 管径线宽倍率], ...]；glow: true | { color, opacity, blur, width }
 export function addLineLayer(map, id, opts = {}) {
-  const { data, colors = NET_COLOR, widthStops = [[0, 1.2], [300, 1.4], [800, 2.2], [1200, 3.2], [2000, 5]], opacity = 0.9, flow = true, before } = opts
+  const { data, colors = NET_COLOR, widthStops = [[0, 1.2], [300, 1.4], [800, 2.2], [1200, 3.2], [2000, 5]], opacity = 0.9, flow = true, before, glow = false, filter } = opts
   upsertSource(map, id, data)
-  const colorExpr = ['match', ['get', 'kind'], ...Object.entries(colors).flat(), '#8aa']
-  // 底层：实线；上层：dasharray 流向（亮色，细）
-  addLayerOnce(map, { id: id + '-base', type: 'line', source: id, layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': colorExpr, 'line-opacity': opacity * 0.8, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat()] } }, before)
-  if (flow) addLayerOnce(map, { id: id + '-flow', type: 'line', source: id, layout: { 'line-cap': 'butt', 'line-join': 'round' },
-    paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['get', 'd'], ...widthStops.flat().map((v, i) => i % 2 ? Math.max(0.8, v * 0.4) : v)], 'line-dasharray': [0, 4, 3] } }, before)
-  return { ids: flow ? [id + '-base', id + '-flow'] : [id + '-base'], hitId: id + '-base', flowId: flow ? id + '-flow' : null }
+  const colorExpr = opts.color ?? ['match', ['get', 'kind'], ...Object.entries(colors).flat(), '#8aa']
+  const shared = { source: id, ...zoomRange(opts), ...(filter ? { filter } : {}) }
+  const ids = []
+  if (glow) {
+    const halo = typeof glow === 'object' ? glow : {}
+    addLayerOnce(map, { ...shared, id: id + '-glow', type: 'line', layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': halo.color ?? colorExpr, 'line-opacity': halo.opacity ?? opacity * 0.22, 'line-width': pipeWidth(widthStops, opts, 1, halo.width ?? 5), 'line-blur': halo.blur ?? 2.5 } }, before)
+    ids.push(id + '-glow')
+  }
+  addLayerOnce(map, { ...shared, id: id + '-base', type: 'line', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': colorExpr, 'line-opacity': opacity * 0.8, 'line-width': pipeWidth(widthStops, opts) } }, before)
+  ids.push(id + '-base')
+  if (flow) {
+    addLayerOnce(map, { ...shared, id: id + '-flow', type: 'line', layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': pipeWidth(widthStops, opts, 0.4), 'line-dasharray': [0, 4, 3] } }, before)
+    ids.push(id + '-flow')
+  }
+  return { ids, hitId: id + '-base', flowId: flow ? id + '-flow' : null }
+}
+
+// data 为选中管段、上下游路径或关阀影响段；filter 可筛选同源数据。
+// 返回值兼容统一显隐/移除函数，并提供便捷句柄。
+export function addPipeHighlightLayer(map, id, opts = {}) {
+  const group = addLineLayer(map, id, { color: '#9cecff', opacity: 1, flow: false, glow: true, zoomScale: true,
+    widthStops: [[0, 2.5], [300, 3], [800, 4], [1200, 5], [2000, 7]], ...opts })
+  group.ids.forEach(layerId => map.setFilter(layerId, opts.filter ?? null))
+  return { ...group, setData: data => setData(map, id, data), setVisible: visible => setVisible(map, group.ids, visible), remove: () => removeLayerGroup(map, id) }
 }
 
 // 流向动画：循环切换 dasharray 相位。仅在页面可见、画布在视口内、非低端模式、地图非空闲时运行。
@@ -77,7 +111,7 @@ export function startFlow(map, layerId, { fps = 12, idleMs = 15000, enabled = ()
 export function addPointLayer(map, id, opts = {}) {
   const { data, color = '#2ee6a6', radius = 4, strokeColor = '#021028', strokeWidth = 1, opacity = 0.95, before } = opts
   upsertSource(map, id, data)
-  addLayerOnce(map, { id, type: 'circle', source: id, paint: { 'circle-color': color, 'circle-radius': radius, 'circle-opacity': opacity, 'circle-stroke-color': strokeColor, 'circle-stroke-width': strokeWidth, 'circle-pitch-alignment': 'map' } }, before)
+  addLayerOnce(map, { id, ...zoomRange(opts), type: 'circle', source: id, paint: { 'circle-color': color, 'circle-radius': radius, 'circle-opacity': opacity, 'circle-stroke-color': strokeColor, 'circle-stroke-width': strokeWidth, 'circle-pitch-alignment': 'map' } }, before)
   return { ids: [id], hitId: id }
 }
 
@@ -87,7 +121,7 @@ export function addPointLayer(map, id, opts = {}) {
 export function addExtrusionLayer(map, id, opts = {}) {
   const { data, heightProp = 'h', scale = 1, color = '#38bdf8', base = 0, opacity = 0.85, before } = opts
   upsertSource(map, id, data)
-  addLayerOnce(map, { id, type: 'fill-extrusion', source: id, paint: { 'fill-extrusion-color': color, 'fill-extrusion-height': ['*', ['to-number', ['get', heightProp], 0], scale], 'fill-extrusion-base': base, 'fill-extrusion-opacity': opacity, 'fill-extrusion-vertical-gradient': true } }, before)
+  addLayerOnce(map, { id, ...zoomRange(opts), type: 'fill-extrusion', source: id, paint: { 'fill-extrusion-color': color, 'fill-extrusion-height': ['*', ['to-number', ['get', heightProp], 0], scale], 'fill-extrusion-base': base, 'fill-extrusion-opacity': opacity, 'fill-extrusion-vertical-gradient': true } }, before)
   return { ids: [id], hitId: id }
 }
 
@@ -96,8 +130,8 @@ export function addExtrusionLayer(map, id, opts = {}) {
 export function addPolygonLayer(map, id, opts = {}) {
   const { data, fillColor = '#2fb4ff', fillOpacity = 0.18, lineColor = '#2fb4ff', lineWidth = 1.2, before } = opts
   upsertSource(map, id, data)
-  addLayerOnce(map, { id: id + '-fill', type: 'fill', source: id, paint: { 'fill-color': fillColor, 'fill-opacity': fillOpacity } }, before)
-  addLayerOnce(map, { id: id + '-line', type: 'line', source: id, paint: { 'line-color': lineColor, 'line-width': lineWidth, 'line-opacity': 0.8 } }, before)
+  addLayerOnce(map, { id: id + '-fill', ...zoomRange(opts), type: 'fill', source: id, paint: { 'fill-color': fillColor, 'fill-opacity': fillOpacity } }, before)
+  addLayerOnce(map, { id: id + '-line', ...zoomRange(opts), type: 'line', source: id, paint: { 'line-color': lineColor, 'line-width': lineWidth, 'line-opacity': 0.8 } }, before)
   return { ids: [id + '-fill', id + '-line'], hitId: id + '-fill' }
 }
 
@@ -105,7 +139,7 @@ export function addPolygonLayer(map, id, opts = {}) {
 export function addHeatLayer(map, id, opts = {}) {
   const { data, weightProp = 'w', maxWeight = 1, radius = 24, intensity = 1, before } = opts
   upsertSource(map, id, data)
-  addLayerOnce(map, { id, type: 'heatmap', source: id, paint: {
+  addLayerOnce(map, { id, ...zoomRange(opts), type: 'heatmap', source: id, paint: {
     'heatmap-weight': ['interpolate', ['linear'], ['to-number', ['get', weightProp], 0], 0, 0, maxWeight, 1],
     'heatmap-intensity': intensity, 'heatmap-radius': radius, 'heatmap-opacity': 0.8,
     'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(0,0,0,0)', 0.2, '#2fb4ff', 0.5, '#2ee6a6', 0.75, '#ffc53d', 1, '#ff4d4f'],
@@ -117,7 +151,7 @@ export function addHeatLayer(map, id, opts = {}) {
 export const setData = (map, id, data) => { const s = map.getSource(id); if (s) s.setData(data || EMPTY_FC) }
 export function setVisible(map, ids, vis) { [].concat(ids).forEach(i => map.getLayer(i) && map.setLayoutProperty(i, 'visibility', vis ? 'visible' : 'none')) }
 export function removeLayerGroup(map, id) {
-  ;[id, id + '-base', id + '-flow', id + '-fill', id + '-line'].forEach(l => map.getLayer(l) && map.removeLayer(l))
+  ;[id + '-flow', id + '-base', id + '-glow', id + '-line', id + '-fill', id].forEach(l => map.getLayer(l) && map.removeLayer(l))
   if (map.getSource(id)) map.removeSource(id)
 }
 
