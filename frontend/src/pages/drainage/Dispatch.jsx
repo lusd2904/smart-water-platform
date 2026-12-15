@@ -222,7 +222,7 @@ export default function Dispatch() {
             <HudSeg items={[{ k: 'f6', t: '未来6h' }, { k: 'p1', t: '过去1h' }]} value={rainMode} onChange={setRainMode} />
             <span>{rainN ? <>站点 <b className="num t-cyan">{rainN}</b></> : '暂无雨量站'}</span>
             <span className="t-muted">z <b className="num">{fmt(info.z, 1)}</b> · ≥DN{info.minD} · <b className="num">{fmt(info.n, 0)}</b>段{info.trunc ? '(截断)' : ''}{info.loading ? ' · 加载中' : ''}</span>
-            <button type="button" className="hud-btn ghost sm" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
+            <button type="button" className="hud-btn ghost sm" data-testid="map-legend" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
               {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
             </button>
           </div>

@@ -627,7 +627,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
                 <div className="row"><span className="t-muted">着色</span><HudSeg items={[{ k: 'kind', t: '类型' }, { k: 'risk', t: '风险' }, { k: 'fullness', t: '充满度' }, { k: 'silt', t: '淤积' }, { k: 'health', t: '片区健康' }]} value={mode} onChange={setMode} /></div>
                 <span className="t-muted"><Icon n="layers" s={12} c="var(--hud-primary)" /> L{drainageLod(info.z)} · z<span className="num">{fmt(info.z, 1)}</span> · ≥DN<span className="num">{info.minD}</span> · <b className="num t-cyan">{fmt(info.n, 0)}</b>段{info.z >= MANHOLE_MIN_Z ? ` · 井${fmt(mhList.length, 0)}${mhTrunc ? '+' : ''}` : ''}</span>
                 <P5BPanel domain="drainage" topic="network" title="水力情景 · 管网养护" compact />
-                <button type="button" className="hud-btn ghost sm" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
+                <button type="button" className="hud-btn ghost sm" data-testid="map-legend" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
                   {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
                 </button>
               </div>

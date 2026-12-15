@@ -43,7 +43,7 @@ function PlantStormDock() {
   const [legendOpen, setLegendOpen] = useState(false)
   return <div className="pm-dock">
     <div className="pm-callout" role="status">本地暴雨推演 · {stormReadout(state)} · 不改写接口口径</div>
-    <div className="pm-legend">
+    <div className="pm-legend" data-testid="map-legend">
       <button type="button" className={legendOpen ? 'on' : ''} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
       {legendOpen && <div className="pm-legend-pop" role="list">{PLANT_LEGEND.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}<span>圆点大小约等于规模</span></div>}
     </div>

@@ -169,12 +169,6 @@ export default function Overview() {
           <div className="ck-note">口径：{ext.efficiency?.summary?.basis}。预警：{ext.alarmSla?.caliberNote}。工单闭环率 {fmt(ext.workOrders?.closeRate, 1)}%（X32，来源 /cockpit/overview/ext）。混错接线索 {fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</div>
         </>}
       </HudPanel>
-  const mapLegend = <div className="ck-legend">
-      <div><i style={{ background: C.ok }} />运行正常</div>
-      <div><i style={{ background: C.warn }} />存在一级未处理预警</div>
-      <div><i style={{ background: C.bad }} />昨日出水超限</div>
-      <div className="mu">圆点大小 = 设计规模 · 点击厂站查看详情</div>
-    </div>
 
   const left = <>
     {operationSupplement}
@@ -208,7 +202,6 @@ export default function Overview() {
         <HudChart option={devOpt} />
       </>}
     </HudPanel>
-    {mapLegend}
   </>
 
   const right = <>
@@ -242,7 +235,7 @@ export default function Overview() {
       </HudKpis>
     </div>
 
-    <style>{'.ck-overview-columns .hud-col{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}.ck-overview-columns .hud-col>.hud-panel{flex-shrink:0;min-height:180px}.ck-overview-columns .ck-legend{flex-shrink:0}'}</style>
+    <style>{'.ck-overview-columns .hud-col{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}.ck-overview-columns .hud-col>.hud-panel{flex-shrink:0;min-height:180px}'}</style>
     <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom={56} width={COL_W} left={left} right={right} /></div>
 
     <WaterChainBar variant="cockpit" />

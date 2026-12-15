@@ -538,7 +538,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="t-muted">着色</span>
               <HudSeg items={[{ k: 'kind', t: '按类型' }, { k: 'fullness', t: '充满度/风险' }]} value={netMode} onChange={setNetMode} />
-              <button type="button" className="hud-btn ghost sm" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
+              <button type="button" className="hud-btn ghost sm" data-testid="map-legend" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
                 {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
               </button>
             </div>
