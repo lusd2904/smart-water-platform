@@ -12,11 +12,50 @@ import { wapi } from '../shared/wapi'
 import { w2api, hasPerm } from '../control/api'
 import { HudPlantPicker, WwTop, WwCap, WwToast } from '../shared/hud'
 import ScadaPid, { PlantNetworkLinks } from '../pro/ScadaPid'
+import { STORM_PRESETS, useStormSim } from '../../../components/twin3d/stormSim'
 import '../shared/wwtp.css'
 import './twin.css'
 
 // three 只在进入三维模式时按需加载，不进入首屏依赖
 const Twin3D = lazy(() => import('../twin3d/Twin3D'))
+
+// T28-58：清透玻璃态侧栏 + 暴雨冲击负荷推演提示卡局部样式（避免覆盖白昼 3D 主体与底部 StormSimBar）
+const TWIN_GLASS_CSS = `
+.tw-cols-shell{--hud-glass:rgba(8,22,44,.54);--hud-border:rgba(125,211,252,.28)}
+.tw-cols-shell .hud-col{gap:8px}
+.tw-cols-shell .hud-panel{
+  background:linear-gradient(155deg,rgba(8,22,44,.56),rgba(6,18,36,.42));
+  border:1px solid rgba(125,211,252,.28);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 26px rgba(2,8,20,.22);
+  text-shadow:0 1px 2px rgba(2,8,20,.5)
+}
+.tw-cols-shell .hud-panel.ai-glow{
+  background:linear-gradient(155deg,rgba(16,36,68,.60),rgba(32,24,72,.48));
+  border-color:rgba(167,139,250,.48);
+  box-shadow:inset 0 1px 0 rgba(221,214,254,.2),0 10px 26px rgba(2,8,20,.26)
+}
+.tw-cols-shell .hud-panel-h{
+  height:36px;padding:0 13px;border-bottom:1px solid rgba(148,195,240,.14);
+  background:linear-gradient(90deg,rgba(56,189,248,.09),transparent)
+}
+.tw-cols-shell .hud-panel-title{font-size:14px}
+.tw-cols-shell .hud-panel-b{padding:8px 12px}
+.tw-cols-shell .hud-kv-grid.cols-3{gap:8px 12px}
+.tw-cols-shell .hud-kv-item .v{font-size:18px}
+.tw-cols-shell .hud-alert-row{background:rgba(10,26,52,.46);border-color:rgba(148,195,240,.14)}
+.tw-cols-shell .hud-ai-box{background:linear-gradient(135deg,rgba(14,40,74,.52),rgba(44,28,88,.40));border-color:rgba(167,139,250,.38)}
+.tw-cols-shell .hud-col-toggle{background:rgba(8,22,44,.64);border-color:rgba(125,211,252,.32)}
+.tw-storm-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tw-storm-cell{padding:6px 8px;border-radius:8px;background:rgba(6,18,38,.44);border:1px solid rgba(125,211,252,.16);min-width:0}
+.tw-storm-cell span{display:block;font-size:11px;color:#94b2d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tw-storm-cell b{display:block;margin-top:2px;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:16px;font-weight:600;color:#f8fafc;white-space:nowrap}
+.tw-storm-cell small{display:block;margin-top:1px;font-size:10.5px;color:#7f9bb8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tw-storm-foot{margin-top:7px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tw-storm-tip{font-size:11.5px;line-height:1.4;color:#cbd5e1;flex:1;min-width:0}
+.tw-storm-presets{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.tw-storm-btn{height:22px;padding:0 7px;border-radius:5px;border:1px solid rgba(148,195,240,.22);background:rgba(12,30,58,.52);color:#9ec5ea;font-size:11px;cursor:pointer;white-space:nowrap}
+.tw-storm-btn:hover,.tw-storm-btn.on{color:#fff;border-color:rgba(56,189,248,.6);background:rgba(14,116,144,.42)}
+`
 
 const DEV_ST = [['running', '运行', '#34d399'], ['stopped', '备用/停机', '#7f9bb8'], ['maintain', '检修', '#fbbf24'], ['fault', '故障', '#f87171']]
 const ST_TAG = { running: ['green', '运行'], stopped: ['gray', '停机'], standby: ['gray', '备用'], maintain: ['amber', '检修'], fault: ['red', '故障'], offline: ['gray', '离线'] }
@@ -54,6 +93,7 @@ export default function Twin() {
   const [toast, setToast] = useState(null)
   const [anchors, setAnchors] = useState([])
   const canIssue = hasPerm(me, 'control.issue')
+  const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset } = useStormSim()
 
   useEffect(() => {
     if (!plants?.length || !focus.plantId) return
@@ -184,6 +224,25 @@ export default function Twin() {
     title: `${a.source === 'ai' ? 'AI · ' : ''}${a.category} · ${a.title}`,
   })) : null
 
+  // ---------- 本地暴雨冲击负荷推演（非实测，与中央 3D 厂区雨幕与流速同步联动） ----------
+  const rainMmH = Number(stormState?.rainMmH) || 0
+  const durationH = Number(stormState?.durationH) || 0
+  const boostPct = stormHydraulics?.dispatch?.plantLoadBoostPct ?? 0
+  const wetwellRiseM = stormHydraulics?.pump?.wetwellRiseM ?? 0
+  const storageFillPct = stormHydraulics?.pump?.storageFillPct ?? 10
+  const flowSpeedMult = stormHydraulics?.pipe?.flowSpeedMult ?? 1
+  const overflowRisk = Boolean(stormHydraulics?.pump?.overflowRisk)
+  const surchargeRisk = stormHydraulics?.pipe?.surchargeRisk || 'normal'
+  const transferActive = Boolean(stormHydraulics?.dispatch?.transferActive)
+  const projectedInflow = L.inflow != null ? L.inflow * (1 + boostPct / 100) : null
+  const stormRisk = overflowRisk || surchargeRisk === 'critical'
+    ? { tag: 'red', label: '溢流高风险', short: '高风险', color: 'var(--hud-danger)', tip: `调蓄 ${Math.round(storageFillPct)}%${transferActive ? ' · 建议跨厂调水' : ''} · 注意超越溢流` }
+    : surchargeRisk === 'high' || storageFillPct >= 65
+      ? { tag: 'orange', label: '湿井高位预警', short: '中风险', color: 'var(--hud-orange)', tip: `调蓄 ${Math.round(storageFillPct)}% · 湿井明显抬升，注意削峰预降` }
+      : rainMmH > 0
+        ? { tag: 'cyan', label: `降雨 ${Math.round(rainMmH)} mm/h`, short: '低风险', color: 'var(--hud-primary)', tip: `历时 ${durationH.toFixed(1)}h · 管网流速 ×${flowSpeedMult.toFixed(2)}（联动 3D 雨幕）` }
+        : { tag: 'green', label: '晴天基准', short: '无风险', color: 'var(--hud-ok)', tip: '旱天稳态工况，可切换暴雨情景联动 3D 雨幕与流速' }
+
   const leftCol = <>
     <HudPanel title="进水实时监测" icon="drop" flex="none" ext={<span>小时值 · {plant?.shortName || '--'}</span>}>
       <HudKv cols={3} items={[
@@ -195,13 +254,42 @@ export default function Twin() {
         { k: '总磷', v: L.tp_in, unit: 'mg/L', n: 2 },
       ]} />
     </HudPanel>
+    <HudPanel title="本地暴雨冲击负荷推演（非实测）" icon="cloudRain" flex="none" ext={<HudTag c={stormRisk.tag}>{stormRisk.label}</HudTag>}>
+      <div className="tw-storm-grid">
+        <div className="tw-storm-cell">
+          <span>预期进水增幅</span>
+          <b style={{ color: boostPct > 0 ? 'var(--hud-primary)' : '#f8fafc' }}>+{fmt(boostPct, 0)}%</b>
+          <small>{projectedInflow != null ? `推演 ${fmt(projectedInflow, 0)} m³/h` : `流速 ×${flowSpeedMult.toFixed(2)}`}</small>
+        </div>
+        <div className="tw-storm-cell">
+          <span>调节湿井水位</span>
+          <b style={{ color: wetwellRiseM >= 2 ? 'var(--hud-orange)' : wetwellRiseM > 0 ? 'var(--hud-aqua)' : '#f8fafc' }}>+{wetwellRiseM.toFixed(2)} m</b>
+          <small>调蓄占用 {Math.round(storageFillPct)}%</small>
+        </div>
+        <div className="tw-storm-cell">
+          <span>超越溢流风险</span>
+          <b style={{ color: stormRisk.color }}>{stormRisk.short}</b>
+          <small>流速 ×{flowSpeedMult.toFixed(2)}</small>
+        </div>
+      </div>
+      <div className="tw-storm-foot">
+        <span className="tw-storm-tip">{stormRisk.tip}</span>
+        <div className="tw-storm-presets" role="group" aria-label="本地暴雨情景快捷切换">
+          {STORM_PRESETS.map(p => (
+            <button key={p.key} type="button" className={'tw-storm-btn' + (stormState.preset === p.key ? ' on' : '')} onClick={() => setStormPreset(p.key)}>
+              {p.key === 'clear' ? '晴天' : p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </HudPanel>
     <HudPanel title={inTab === 'flow' ? '进水流量 / COD · 24h' : '进水氮磷 · 24h'} icon="wave" flex={1}
-      ext={<HudSeg items={[{ k: 'flow', t: '水量/COD' }, { k: 'n', t: '氮磷' }]} value={inTab} onChange={setInTab} />} bodyStyle={{ padding: '8px 10px' }}>
+      ext={<HudSeg items={[{ k: 'flow', t: '水量/COD' }, { k: 'n', t: '氮磷' }]} value={inTab} onChange={setInTab} />} bodyStyle={{ padding: '6px 10px' }}>
       {!series ? <div className="hud-skel" style={{ flex: 1 }} /> : !series.inflow?.length ? <div className="hud-empty tw-empty">近 24h 暂无监测数据</div> : <HudChart key={inTab} option={inTab === 'flow' ? inOpt : nOpt} />}
     </HudPanel>
-    <HudPanel title="厂内工艺设备状态" icon="cpu" flex="none" ext={<HudDeepLink inline to="/biz/equip/ledger" params={{ plantId: pid }}>设备台账</HudDeepLink>} bodyStyle={{ height: 150 }}>
+    <HudPanel title="厂内工艺设备状态" icon="cpu" flex="none" ext={<HudDeepLink inline to="/biz/equip/ledger" params={{ plantId: pid }}>设备台账</HudDeepLink>} bodyStyle={{ height: 126 }}>
       {!ustats.length ? <div className="hud-empty">{ov ? '暂无设备统计' : '加载中…'}</div> : <div className="tw-dev">
-        <div className="ring"><HudChart option={devOpt} height={120} />
+        <div className="ring"><HudChart option={devOpt} height={108} />
           <div className="c"><b>{devTotal ? fmt((devMap.running || 0) / devTotal * 100, 1) : '--'}%</b><span>运行率</span></div></div>
         <div className="ls">{DEV_ST.map(([k, n, c]) => <div key={k}><span><i style={{ background: c }} />{n}</span><b style={{ color: c }}>{fmt(devMap[k] || 0, 0)}</b></div>)}
           <div className="sum" style={{ gridColumn: '1/3' }}>共 <b className="num" style={{ fontSize: 14, color: '#f8fafc' }}>{fmt(devTotal, 0)}</b> 台</div></div>
@@ -220,7 +308,7 @@ export default function Twin() {
   </>
 
   const rightCol = <>
-    <HudPanel title="出水水质达标监控" icon="checkSq" flex="none" bodyStyle={{ height: 168 }}
+    <HudPanel title="出水水质达标监控" icon="checkSq" flex="none" bodyStyle={{ height: 162 }}
       ext={<>{outTag}<HudSeg items={[{ k: 'now', t: '实时' }, { k: '24h', t: '24h' }]} value={outTab} onChange={setOutTab} /></>}>
       {outTab === 'now' ? <>
         <div className="hud-bars">{outRows.map(x => <HudBar key={x.c} name={x.n} v={x.v} limit={x.lim} unit="mg/L" n={x.dg} />)}</div>
@@ -265,6 +353,8 @@ export default function Twin() {
       { k: 'l-water', t: '水线', dot: '#38bdf8' }, { k: 'l-sludge', t: '污泥回流', dot: '#fbbf24' }, { k: 'l-return', t: '内回流', dot: '#2dd4bf' },
       { k: 'tip', t: '点击构筑物查看工艺测点' },
     ]),
+    { k: 'sep-view', sep: true },
+    { k: 'panorama', t: hide ? '展开数据栏' : '全屏全景', icon: hide ? 'panelToggle' : 'maximize', on: hide, onClick: () => setHide(v => !v), title: hide ? '展开两侧数据栏' : '一键收起两侧面板，全屏观看高清 3D 污水厂园区' },
   ]
 
   const bg = <div className={'tw-bg' + (hide ? ' full' : '') + (legend ? '' : ' nolegend')}>
@@ -275,8 +365,8 @@ export default function Twin() {
 
   const ust = ustats.find(s => s.unitId === unit?.id)
   return <>
-    <HudStage bg={bg}>
-      <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/biz/order/workorders" upstreamLabel="水库水源" downstreamLabel="关联工单" style={{ position: 'absolute', zIndex: 60, top: 8, left: 18 }} />
+    <style>{TWIN_GLASS_CSS}</style>
+    <HudStage bg={bg} vignette={mode !== '3d'}>
       <div className="tw-top">
         <WwTop left={<>
           <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
@@ -288,12 +378,16 @@ export default function Twin() {
             <ShiftBrief pid={pid} />
           </>}
         </>} right={<>
+          <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/biz/order/workorders" upstreamLabel="水库水源" downstreamLabel="关联工单" />
           <HudSeg items={[{ k: '3d', t: '三维孪生' }, { k: '2d', t: '2D SCADA' }]} value={mode} onChange={m => { setMode(m); setUnit(null) }} />
-          <button className={'hud-pill' + (hide ? ' active' : '')} onClick={() => setHide(v => !v)}><Icon n="panelToggle" s={15} />{hide ? '展开面板' : '收起面板'}</button>
+          <button type="button" className={'hud-pill' + (hide ? ' hi active' : '')} onClick={() => setHide(v => !v)}
+            title={hide ? '恢复两侧数据面板' : '一键收起两侧面板，只看高清 3D 污水厂园区'}>
+            <Icon n={hide ? 'panelToggle' : 'maximize'} s={15} />{hide ? '展开数据栏' : '全屏全景'}
+          </button>
         </>} />
       </div>
       <div style={{ position: 'absolute', left: 0, right: 0, top: 52 }}><WwToast t={toast} /></div>
-      {!hide && <HudCols top={54} width={360} left={leftCol} right={rightCol} />}
+      {!hide && <div className="tw-cols-shell"><HudCols top={52} bottom={56} width={344} left={leftCol} right={rightCol} /></div>}
       <div ref={setPopHost} className={'tw-pop' + (hide ? ' full' : '')} data-min-top="54" />
       <div className="tw-ctl">{ctlBtns.map(b => b.sep ? <i key={b.k} className="sep" />
         : b.onClick ? <button key={b.k} className={'tw-ctl-btn' + (b.on ? ' on' : '')} onClick={b.onClick} title={b.title}>{b.icon && <Icon n={b.icon} s={14} />}{b.t}</button>
