@@ -172,8 +172,17 @@ func (h *H) p5bHydroMaterialSummary(plantIDs []uint, now time.Time) (gin.H, []gi
 		}
 	}
 
+	var matchedPlantIDs []uint
+	seenPlantID := map[uint]bool{}
+	addMatchedPlant := func(pid uint) {
+		if pid > 0 && !seenPlantID[pid] {
+			seenPlantID[pid] = true
+			matchedPlantIDs = append(matchedPlantIDs, pid)
+		}
+	}
 	var latest time.Time
 	for _, request := range selected {
+		addMatchedPlant(request.PlantID)
 		stats["requestCount"] = stats["requestCount"].(int) + 1
 		if request.UpdatedAt.After(latest) {
 			latest = request.UpdatedAt
@@ -197,6 +206,7 @@ func (h *H) p5bHydroMaterialSummary(plantIDs []uint, now time.Time) (gin.H, []gi
 	stats["outbound"] = len(manualOutbound)
 	stats["recordCount"] = len(selected) + len(manualInbound) + len(manualOutbound)
 	for _, transaction := range append(manualInbound, manualOutbound...) {
+		addMatchedPlant(transaction.PlantID)
 		if transaction.CreatedAt.After(latest) {
 			latest = transaction.CreatedAt
 		}
@@ -218,6 +228,13 @@ func (h *H) p5bHydroMaterialSummary(plantIDs []uint, now time.Time) (gin.H, []gi
 	stats["provenance"] = meta("防汛相关物资业务记录汇总")
 	row := gin.H{"id": "flood-material-summary", "name": "防汛相关物资业务态势", "requestCount": stats["requestCount"],
 		"awaitingInbound": stats["awaitingInbound"], "arrived": stats["arrived"], "outbound": stats["outbound"], "latestEventAt": stats["latestEventAt"]}
+	if len(matchedPlantIDs) > 0 {
+		row["plantId"] = matchedPlantIDs[0]
+		row["plantIds"] = matchedPlantIDs
+	} else if len(plantIDs) > 0 {
+		row["plantId"] = plantIDs[0]
+		row["plantIds"] = plantIDs
+	}
 	row["provenance"] = gin.H{
 		"requestCount": meta("业务采购申请及其明细"), "awaitingInbound": meta("已批准、尚未入库的业务申请"),
 		"arrived": meta("采购入库或手工入库流水"), "outbound": meta("手工出库流水"), "latestEventAt": meta("最近业务记录时间"),
@@ -561,7 +578,13 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 			incoming, demand := p5bSum(demoRows, "incoming"), p5bSum(demoRows, "demand")
 			allocated, gap := p5bSum(demoRows, "allocated"), p5bSum(demoRows, "gap")
 			var moisture, ndvi float64
+			var irrPlantIDs []uint
+			seenIrr := map[uint]bool{}
 			for _, row := range demoRows {
+				if pid, ok := row["plantId"].(uint); ok && pid > 0 && !seenIrr[pid] {
+					seenIrr[pid] = true
+					irrPlantIDs = append(irrPlantIDs, pid)
+				}
 				moisture += row["moisturePct"].(float64)
 				ndvi += row["ndvi"].(float64)
 			}
@@ -578,10 +601,15 @@ func (h *H) p5bRead(c *gin.Context, domain, topic string) {
 				"ndvi":        p5bProvenance("simulated", "演示值，未接入遥感产品", at, reference),
 				"feeWan":      p5bProvenance("estimated", "按示例费率计算，非正式计费", at, reference),
 			}
-			subsets["irrigation"] = []gin.H{{"id": "irrigation-summary", "name": "灌区综合态势", "incoming": incoming, "demand": demand,
+			irrSummary := gin.H{"id": "irrigation-summary", "name": "灌区综合态势", "incoming": incoming, "demand": demand,
 				"allocated": allocated, "gap": gap, "channel": "演示目录汇总", "schedule": "未接入配水计划业务",
 				"moisturePct": moisture, "crop": "未接入农业业务", "ndvi": ndvi, "feeWan": fee,
-				"aqueduct": "未接入渡槽巡查台账", "provenance": provenance}}
+				"aqueduct": "未接入渡槽巡查台账", "provenance": provenance}
+			if len(irrPlantIDs) > 0 {
+				irrSummary["plantId"] = irrPlantIDs[0]
+				irrSummary["plantIds"] = irrPlantIDs
+			}
+			subsets["irrigation"] = []gin.H{irrSummary}
 		}
 		add("irrigation", "X52 · 来水—需水—配水与渠系联调", [][2]string{{"incoming", "来水 m³/s"}, {"demand", "需水 m³/s"}, {"allocated", "配水 m³/s"}, {"gap", "缺口 m³/s"}, {"channel", "渠系"}, {"schedule", "联调方案"}}, subsets["irrigation"])
 		add("agriculture", "X52 · 墒情、遥感、资源费与渡槽", [][2]string{{"moisturePct", "相对墒情 %"}, {"crop", "作物"}, {"ndvi", "遥感 NDVI"}, {"feeWan", "资源费 万元/d"}, {"aqueduct", "渡槽"}}, subsets["irrigation"])
