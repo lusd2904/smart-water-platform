@@ -1,8 +1,9 @@
-.dma3d-shell { position: absolute; inset: 0; color: #d9e8f4; background: #071421; }
+.dma3d-shell { position: absolute; inset: 0; color: #253746; background: #d5e4ed; }
 .dma3d-canvas.tw3-root { position: absolute; inset: 0; width: 100%; height: 100%; }
 .dma3d-canvas .tw3-bar { top: 214px; left: 460px; right: 460px; justify-content: center; }
 .dma3d-canvas .tw3-extra { margin: 0; }
 .dma3d-tools { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.dma3d-tools .scene-intro-button { border: 1px solid rgba(25,85,110,.28); border-radius: 5px; padding: 6px 9px; background: rgba(230,244,250,.92); color: #164e63; font: inherit; cursor: pointer; }
 .dma3d-modes { display: flex; gap: 4px; }
 .dma3d-modes button, .dma3d-close { border: 1px solid rgba(125,211,252,.28); border-radius: 5px; padding: 6px 9px; background: rgba(15,35,55,.9); color: #c9deee; font: inherit; cursor: pointer; }
 .dma3d-modes button.active { background: #155e75; color: #ecfeff; border-color: #38bdf8; }
@@ -14,6 +15,7 @@
 .dma3d-caption, .dma3d-status, .dma3d-legend { position: absolute; border: 1px solid rgba(125,211,252,.2); border-radius: 7px; background: rgba(5,16,29,.88); font-size: 12px; color: #9db5c9; }
 .dma3d-caption { left: 460px; right: 460px; top: 120px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 13px; }
 .dma3d-caption b { font-size: 14px; color: #e0f2fe; }
+.dma3d-metrics { color: #a5f3fc; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dma3d-readonly { color: #fbbf24; flex-basis: 100%; }
 .dma3d-status { bottom: 145px; left: 460px; max-width: 360px; display: grid; gap: 5px; padding: 10px 13px; }
 .dma3d-status b { color: #e0f2fe; }
@@ -27,11 +29,24 @@
 .dma3d-canvas .dma3d-isolated .t3-label-box, .dma3d-canvas .dma3d-alarm-label .t3-label-box { border-color: #f87171; color: #fecaca; animation: dma3d-alert 1s ease-in-out infinite alternate; }
 .dma3d-canvas .dma3d-station .t3-label-box { border-color: #38bdf8; color: #bae6fd; }
 .dma3d-canvas .dma3d-valve-alert .t3-label-box { border-color: #fb7185; color: #ffe4e6; animation: dma3d-alert .7s ease-in-out infinite alternate; }
+.dma3d-canvas .dma3d-valve-alert .t3-label-box { display: grid; gap: 3px; font-weight: 800; background: rgba(127,29,29,.92); box-shadow: 0 0 18px rgba(248,113,113,.65); }
+.dma3d-canvas .dma3d-valve-alert .t3-label-box span { font-size: 10px; color: #fff1f2; }
+.dma3d-storm { position: absolute; z-index: 8; left: 50%; bottom: 12px; width: min(850px, calc(100% - 32px)); transform: translateX(-50%); }
+.dma3d-storm > span { display: block; margin-top: 4px; color: #d9effa; font-size: 10px; text-align: right; text-shadow: 0 1px 5px #123; }
+.dma3d-storm .storm-sim-bar { position: relative; left: auto; bottom: auto; width: 100%; transform: none; }
 @keyframes dma3d-alert { to { background: rgba(153,27,27,.85); box-shadow: 0 0 16px rgba(248,113,113,.55); } }
 @media (max-width: 1200px) {
   .dma3d-canvas .tw3-bar, .dma3d-caption { left: 22%; right: 22%; }
   .dma3d-status { left: 22%; }
   .dma3d-legend { right: 22%; }
+  .dma3d-storm { width: min(760px, calc(100% - 24px)); }
+}
+@media (max-width: 760px) {
+  .dma3d-canvas .tw3-bar { top: 152px; left: 10px; right: 10px; }
+  .dma3d-caption { left: 10px; right: 10px; top: 70px; font-size: 10px; }
+  .dma3d-status { left: 10px; bottom: 168px; max-width: calc(100% - 20px); }
+  .dma3d-legend { right: 10px; bottom: 128px; }
+  .dma3d-storm { bottom: 8px; width: calc(100% - 16px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .dma3d-canvas .dma3d-isolated .t3-label-box, .dma3d-canvas .dma3d-alarm-label .t3-label-box, .dma3d-canvas .dma3d-valve-alert .t3-label-box { animation: none; }

@@ -85,7 +85,7 @@ function topology(pipes, burst) {
     name: p.name || ['DMA 干管', '分区支管', '入户监测管'][(p.tier || 2) - 1] || '监测管段',
     tier: p.tier || (number(p.diameter, 200) >= 400 ? 1 : number(p.diameter, 200) >= 150 ? 2 : 3),
     pressure: clamp(number(p.pressMPa, [0.42, 0.34, 0.26][i % 3])),
-    points: p.path.map(c => new THREE.Vector3(isDemo ? Number(c[0]) : (Number(c[0]) - (minX + maxX) / 2) * longitudeScale * scale, -0.38, isDemo ? Number(c[1]) : ((minZ + maxZ) / 2 - Number(c[1])) * scale)),
+    points: p.path.map(c => new THREE.Vector3(isDemo ? Number(c[0]) : (Number(c[0]) - (minX + maxX) / 2) * longitudeScale * scale, -1.45, isDemo ? Number(c[1]) : ((minZ + maxZ) / 2 - Number(c[1])) * scale)),
   })) }
 }
 
@@ -103,12 +103,12 @@ function releaseTree(root) {
   geometries.forEach(g => g.dispose()); textures.forEach(t => t.dispose()); root.clear()
 }
 function buildStations(root, locations, startIndex = 0) {
-  const b = new OwnedBuilder(), y = -0.38
+  const b = new OwnedBuilder(), y = -1.45
   locations.forEach((p, index) => {
     const i = index + startIndex, { x, z } = p
-    b.cyl(1.35, 0.22, x, -0.75, z, M.concreteDark, 24)
+    b.cyl(1.35, 0.22, x, -2.05, z, M.concreteDark, 24)
     // 四周井壁留出开口；地下阀体、法兰与仪表可见。
-    for (const dz of [-0.9, 0.9]) b.box(2.3, 0.85, 0.16, x, -0.65, z + dz, M.concreteLight)
+    for (const dz of [-0.9, 0.9]) b.box(2.3, 1.05, 0.16, x, -1.65, z + dz, M.concreteLight)
     for (const dx of [-0.58, 0.58]) {
       b.cyl(0.39, 0.13, x + dx, y, z, M.steel, 20, 0, 0, Math.PI / 2)
       for (let j = 0; j < 6; j++) {
@@ -118,23 +118,71 @@ function buildStations(root, locations, startIndex = 0) {
     }
     b.cyl(0.29, 1.05, x, y, z, M.blue, 20, 0, 0, Math.PI / 2)
     if (i < 2) {
-      b.cyl(0.15, 0.7, x, 0, z, M.steel, 16)
-      b.cyl(0.34, 0.08, x, 0.38, z, i === 0 ? M.red : M.cyan, 24)
-      b.box(0.46, 0.24, 0.22, x + 0.65, 0.16, z, M.graphite)
-      b.box(0.37, 0.015, 0.16, x + 0.65, 0.405, z, M.screen)
+      b.cyl(0.15, 0.72, x, -0.62, z, M.steel, 16)
+      b.cyl(0.34, 0.08, x, -0.23, z, i === 0 ? M.red : M.cyan, 24)
+      b.box(0.46, 0.24, 0.22, x + 0.65, -0.45, z, M.graphite)
+      b.box(0.37, 0.015, 0.16, x + 0.65, -0.205, z, M.screen)
+      if (i === 0) {
+        b.add(new THREE.TorusGeometry(0.34, 0.045, 8, 20), M.yellow, x, y + 0.62, z)
+        b.boxC(0.06, 0.62, 0.06, x, y + 0.62, z, M.chrome)
+        b.boxC(0.62, 0.06, 0.06, x, y + 0.62, z, M.chrome)
+      }
     } else {
-      b.box(0.55, 0.52, 0.42, x, -0.18, z, M.graphite)
-      b.box(0.34, 0.02, 0.24, x, 0.35, z, M.screen)
-      b.cyl(0.035, 0.65, x + 0.2, 0.55, z, M.chrome, 8)
+      b.box(0.55, 0.52, 0.42, x, -1.12, z, M.graphite)
+      b.box(0.34, 0.02, 0.24, x, -0.84, z, M.screen)
+      b.cyl(0.035, 0.65, x + 0.2, -0.8, z, M.chrome, 8)
+      b.add(new THREE.TorusGeometry(0.22, 0.035, 6, 16), M.cyan, x + 0.2, y + 0.5, z)
+      b.boxC(0.28, 0.035, 0.035, x + 0.2, y + 0.5, z, M.red, 0, 0, -0.55)
     }
   })
   b.build(root, { shadow: false })
 }
+function buildCityCrossSection(root, lowGpu) {
+  const b = new OwnedBuilder()
+  // Four-way asphalt junction with sidewalks, lane markings and zebra crossings.
+  b.box(52, 0.18, 44, 0, -0.16, 0, M.concreteDark)
+  b.box(52, 0.12, 13, 0, -0.02, 0, M.asphalt)
+  b.box(13, 0.12, 44, 0, -0.02, 0, M.asphalt)
+  b.box(52, 0.18, 5.2, 0, 0.02, 9.1, M.grass); b.box(52, 0.18, 5.2, 0, 0.02, -9.1, M.grass)
+  // Curbs and continuous lane dividers.
+  for (const z of [-6.7, 6.7]) b.box(52, 0.16, 0.18, 0, 0.1, z, M.concreteLight)
+  for (const x of [-2.6, 2.6]) b.box(0.12, 0.012, 44, x, 0.05, 0, M.yellow)
+  // Crosswalk bars at each approach.
+  for (const sign of [-1, 1]) for (let i = -4; i <= 4; i++) {
+    b.box(0.58, 0.016, 0.12, i * 0.72, 0.052, sign * 5.35, M.white)
+    b.box(0.12, 0.016, 0.58, sign * 5.35, 0.052, i * 0.72, M.white)
+  }
+  // Kerbed planted median, trees, street lights and recognizable red hydrants.
+  for (const x of [-21, -14, 14, 21]) {
+    b.cyl(0.13, 1.8, x, 0.98, 9.1, M.concreteDark, 8); b.cyl(0.74, 1.05, x, 2.16, 9.1, M.grass, 10)
+    if (!lowGpu || Math.abs(x) === 14) { b.cyl(0.13, 2.8, x + 1.1, 1.48, 9.1, M.concreteDark, 8); b.cyl(0.48, 0.14, x + 1.1, 2.93, 9.1, M.yellow, 10) }
+  }
+  for (const x of [-23, 23]) {
+    b.cyl(0.16, 0.72, x, 0.4, 0, M.red, 12); b.cyl(0.28, 0.16, x, 0.78, 0, M.red, 12)
+    b.cyl(0.12, 0.52, x - 0.24, 0.42, 0, M.red, 8, 0, 0, Math.PI / 2)
+  }
+  // Transparent podiums and block outlines frame the open utility section.
+  for (const [x, z, w, d, h] of [[-18,-17,10,9,7],[-7,-17,8,9,5],[18,-17,10,9,8],[-18,17,10,9,6],[7,17,8,9,7],[18,17,10,9,5]]) {
+    b.box(w, 0.24, d, x, 0.12, z, M.concreteLight)
+    b.box(w - 0.5, h, d - 0.5, x, h / 2 + 0.24, z, M.glassTint)
+    b.box(w, 0.2, d, x, h + 0.34, z, M.concreteTop)
+    for (let floor = 1; floor < Math.floor(h / 1.6); floor++) b.box(w - 0.8, 0.035, 0.035, x, floor * 1.6 + 0.24, z + d / 2 - 0.22, M.cyan)
+  }
+  // Low school block and playground outline among the mixed-use buildings.
+  b.box(8, 3.2, 6, 0, 1.6, 17, M.glassTint); b.box(8.4, 0.22, 6.4, 0, 3.32, 17, M.concreteTop)
+  b.box(3.2, 0.04, 0.05, 0, 2.25, 13.96, M.yellow); b.box(7.4, 0.035, 0.035, 0, 0.22, 20.6, M.red)
+  b.build(root, { shadow: false })
+  // Exposed transparent soil prism: strata edge bands and trench walls.
+  const soil = new THREE.Group(); soil.name = 'Transparent soil cutaway'; soil.userData.cutaway = true; root.add(soil)
+  const layers = [[-0.42, 0.35, 0xc99b67, 0.16],[-0.88, 0.5, 0xa87752, 0.12],[-1.43, 0.58, 0x745743, 0.1]]
+  layers.forEach(([y, height, color, opacity]) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(48, height, 39), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })); mesh.position.set(0, y, 0); mesh.userData.noPick = true; soil.add(mesh) })
+  const trench = new THREE.Mesh(new THREE.BoxGeometry(47, 1.3, 38), new THREE.MeshBasicMaterial({ color: 0x9bc1ce, transparent: true, opacity: 0.055, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })); trench.position.y = -1.02; trench.userData.noPick = true; soil.add(trench)
+}
 const HGL_STOPS = PRESSURE_STOPS
 const HGL_COLOR = new THREE.Color()
 function setHglColor(value) {
-  const t = clamp((value - 0.15) / 0.4, 0, 1), segment = Math.min(2, Math.floor(t * 3))
-  return HGL_COLOR.copy(HGL_STOPS[segment]).lerp(HGL_STOPS[segment + 1], t * 3 - segment)
+  const t = clamp((value - 0.15) / 0.4, 0, 1) * 2, segment = Math.min(1, Math.floor(t))
+  return HGL_COLOR.copy(HGL_STOPS[segment]).lerp(HGL_STOPS[segment + 1], t - segment)
 }
 function makeHgl(root, pipes) {
   const segmentsX = 28, segmentsZ = 22
@@ -145,7 +193,7 @@ function makeHgl(root, pipes) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true })
   const mesh = new THREE.Mesh(geometry, material); mesh.userData.noPick = true; mesh.name = 'HGL pressure head'; root.add(mesh)
   const initial = pipes.length ? pipes.reduce((sum, pipe) => sum + pipe.pressure, 0) / pipes.length : 0.3, initialColor = setHglColor(initial)
-  for (let i = 0; i < positions.count; i++) { positions.setY(i, 0.5 + initial * 1e6 / (1000 * 9.81) * 0.16); colors.setXYZ(i, initialColor.r, initialColor.g, initialColor.b) }
+  for (let i = 0; i < positions.count; i++) { positions.setY(i, -0.55 + initial * 1e6 / (1000 * 9.81) * 0.005); colors.setXYZ(i, initialColor.r, initialColor.g, initialColor.b) }
   let frame = 0, generation = 0
   const update = pressureOf => {
     cancelAnimationFrame(frame); const run = ++generation; let row = 0
@@ -158,7 +206,7 @@ function makeHgl(root, pipes) {
         for (const sample of samples) { const w = 1 / (0.3 + (sample.point.x - x) ** 2 + (sample.point.z - z) ** 2); pressure += pressureOf(sample.pipe) * w; weights += w }
         const value = clamp(pressure / weights), color = setHglColor(value)
         // p/(rho*g) 转水头米，再按沙盘竖向比例 0.16 展示。
-        positions.setY(i, 0.5 + value * 1e6 / (1000 * 9.81) * 0.16); colors.setXYZ(i, color.r, color.g, color.b)
+        positions.setY(i, -0.55 + value * 1e6 / (1000 * 9.81) * 0.005); colors.setXYZ(i, color.r, color.g, color.b)
       }
       positions.needsUpdate = true; colors.needsUpdate = true
       if (row <= segmentsZ) frame = requestAnimationFrame(updateRow)
@@ -172,12 +220,16 @@ function makeHgl(root, pipes) {
 
 export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'normal', inletPressure = 0.42, onPickPipe } = {}) {
   const world = new THREE.Group(); world.name = 'DMA Hydraulic World'; engine.root.add(world)
-  const effects = [], labels = [], flows = [], tasks = [], valveWarnings = []; let loader, updateHgl, spray, beacon, alarmLabel
-  let disposed = false, state = { burst, mode, inletPressure }, incident, affected = new Set()
+  const effects = [], labels = [], flows = [], tasks = [], valveWarnings = []; let loader, updateHgl, spray, beacon, alarmLabel, weather, puddle
+  let disposed = false, state = { burst, mode, inletPressure }, incident, affected = new Set(), cutawayOpacity = 0.18
+  const themeLights = [], initialBackground = engine.scene.background?.clone?.() || engine.scene.background
   const dispose = () => {
     if (disposed) return
     disposed = true; loader?.cancel(); updateHgl?.cancel?.(); engine.setTick(null)
     labels.forEach(label => engine.labels.remove(label))
+    themeLights.forEach(({ node, intensity }) => { node.intensity = intensity })
+    if (initialBackground) engine.scene.background = initialBackground
+    if (typeof window !== 'undefined' && window.__tw3dActiveTourHost?.engine === engine) delete window.__tw3dActiveTourHost
     effects.forEach(fx => { (fx.mesh || fx.points || fx.group)?.removeFromParent(); fx.dispose() })
     releaseTree(world); world.removeFromParent()
   }
@@ -185,23 +237,12 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
     const topologyData = topology(pipes, burst), data = topologyData.pipes
     // 阴影额外渲染会放大 draw calls；此沙盘通过实体材质与环境光呈现。
     engine.renderer.shadowMap.enabled = false
-    const ground = new OwnedBuilder()
-    ground.box(49, 0.45, 41, 0, -1.55, 0, M.concreteDark)
-    ground.box(48, 0.06, 40, 0, -1.07, 0, M.asphalt)
-    for (const [x, z] of [[-19, -14], [20, 14], [-19, 14]]) {
-      ground.box(5, 0.18, 5, x, -0.95, z, M.grass)
-      ground.box(2.5, 1.5, 2.5, x, -0.77, z, M.concreteLight)
-      ground.box(2.7, 0.12, 2.7, x, 0.73, z, M.navy)
-    }
-    ground.build(world, { shadow: false })
-    const trenchMat = M.glass.clone(); trenchMat.opacity = 0.1; trenchMat.forceSinglePass = true
-    const trench = new THREE.Mesh(new THREE.BoxGeometry(46, 0.9, 38), trenchMat)
-    trench.position.y = -0.5; trench.userData.noPick = true; world.add(trench)
-    const grid = new THREE.GridHelper(48, 16, P.steelBlue, P.graphite); grid.position.y = -1.02; world.add(grid)
+    engine.scene.traverse(node => { if (node.isLight) themeLights.push({ node, intensity: node.intensity }) })
+    tasks.push({ name: '十字路口街区与透明土层', build: () => { const stage = new THREE.Group(); buildCityCrossSection(stage, engine.lowGpu); stage.traverse(node => { if (node.userData?.cutaway) node.traverse(part => { if (part.material) part.material.opacity = cutawayOpacity }) }); world.add(stage); return stage } })
     const locations = [data[0].points[0], data[Math.min(1, data.length - 1)].points[0], data[data.length - 1].points.at(-1)]
-    locations.forEach((point, index) => tasks.push({ name: ['减压阀井', '流量计井', '声学监测井'][index], build: () => { const stage = new THREE.Group(); buildStations(stage, [point], index); world.add(stage); return stage } }))
-    locations.forEach((point, i) => labels.push(engine.labels.add({ id: 'dma-station-' + i, anchor: point.clone().setY(1), priority: 8,
-      html: '<b>' + ['PRV 减压阀井', '电磁流量计井', '声学漏损监测'][i] + '</b>', cls: 'dma3d-station' })))
+    locations.forEach((point, index) => tasks.push({ name: ['控制阀门井', 'DMA 边界流量计井', '测压井'][index], build: () => { const stage = new THREE.Group(); buildStations(stage, [point], index); world.add(stage); return stage } }))
+    locations.forEach((point, i) => labels.push(engine.labels.add({ id: 'dma-station-' + i, anchor: point.clone().setY(-0.02), priority: 8,
+      html: '<b>' + ['控制阀门井', 'DMA 边界电磁流量计井', '测压井'][i] + '</b>', cls: 'dma3d-station' })))
     tasks.push({ name: '水力水头曲面', build: () => { updateHgl = makeHgl(world, data); return null } })
     data.forEach(pipe => tasks.push({ name: '分区管道 ' + pipe.name, build: () => {
       const fx = WaterEffects.createFlowPipe(pipe.points.map(p => p.toArray()), { radius: pipe.tier === 1 ? 0.3 : pipe.tier === 2 ? 0.2 : 0.12, color: 0xffffff, arrowColor: P.lineWaterArrow, speed: 1 })
@@ -213,15 +254,24 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       if (label) labels.push(label)
       flows.push({ fx, pipe, label }); return fx.mesh
     } }))
+    tasks.push({ name: '天气与街面积水氛围', build: () => {
+      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [54, 46], height: 28, count: engine.lowGpu ? 42 : 180 }) || null
+      weather?.group?.removeFromParent(); if (weather?.group) world.add(weather.group); if (weather) effects.push(weather)
+      const stage = new THREE.Group(); const geo = new THREE.CircleGeometry(1.65, engine.lowGpu ? 18 : 28); geo.rotateX(-Math.PI / 2)
+      const mat = new THREE.MeshBasicMaterial({ color: 0x35b9d0, transparent: true, opacity: 0.44, depthWrite: false, side: THREE.DoubleSide }); puddle = new THREE.Mesh(geo, mat); puddle.position.y = 0.065; stage.add(puddle)
+      const crackMat = new THREE.MeshBasicMaterial({ color: 0x151a20, transparent: true, opacity: 0.92, depthWrite: false })
+      for (let i = 0; i < 8; i++) { const crack = new THREE.Mesh(new THREE.BoxGeometry(0.95 + (i % 3) * 0.35, 0.018, 0.055), crackMat); crack.position.set(Math.cos(i * Math.PI / 4) * 0.72, 0.075, Math.sin(i * Math.PI / 4) * 0.72); crack.rotation.y = i * Math.PI / 4; stage.add(crack) }
+      stage.userData.noPick = true; world.add(stage); effects.push({ group: stage, dispose() { geo.dispose(); mat.dispose(); crackMat.dispose(); stage.clear() } }); return stage
+    } })
     tasks.push({ name: '爆管喷流与预警雷达', build: () => {
-    spray = createDmaSpray(engine.lowGpu ? 100 : 300)
-    beacon = WaterEffects.createBeaconRing({ radius: 1.4, height: 14, color: P.fault })
+    spray = WaterEffects.createSprayJet({ count: engine.lowGpu ? 48 : 144, origin: [0, 0.15, 0], dir: [0.08, 1, 0.04], spread: 0.62, speed: 8.2, width: 1.8, color: P.effluentHi })
+    beacon = WaterEffects.createBeaconRing({ radius: 1.15, height: 10, color: P.fault })
     beacon.group.children.forEach(o => { if (o.material) o.material.forceSinglePass = true })
     world.add(spray.points, beacon.group); effects.push(spray, beacon)
     alarmLabel = engine.labels.add({ id: 'dma-incident', anchor: new THREE.Vector3(), priority: 12, html: '爆管推演', cls: 'dma3d-alarm-label' }); labels.push(alarmLabel); return null
     } })
     tasks.push({ name: '必关阀门警示', build: () => {
-      ;(burst?.primaryValves || []).slice(0, engine.lowGpu ? 2 : 4).forEach((valve, index) => {
+      ;(burst?.primaryValves || []).slice(0, 6).forEach((valve, index) => {
         const pipe = data.find(item => key(item.id) === key(valve.pipeId)) || data.find(item => key(item.id) === key(burst?.pipe?.id))
         if (!pipe) return
         const valveLng = Number(valve.lng), valveLat = Number(valve.lat)
@@ -231,10 +281,19 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
           if (d < distance) { distance = d; nearest = i }
         })
         const point = pipe.points[nearest].clone()
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.78, 1.02, 32), new THREE.MeshBasicMaterial({ color: P.fault, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }))
-        ring.rotation.x = -Math.PI / 2; ring.position.copy(point).setY(-0.02); ring.userData.noPick = true; ring.visible = false; world.add(ring)
-        const label = engine.labels.add({ id: 'dma-must-close-' + key(valve.id ?? index), anchor: point.clone().setY(1.15), priority: 11, html: '<b>必关阀 ' + escape(valve.code || valve.name || '') + '</b>', cls: 'dma3d-valve-alert' })
-        label.hidden = true; labels.push(label); valveWarnings.push({ ring, label })
+        // Surface marker sits directly over the underground valve chamber.
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.22, 32), new THREE.MeshBasicMaterial({ color: P.fault, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }))
+        ring.rotation.x = -Math.PI / 2; ring.position.copy(point).setY(0.12); ring.userData.noPick = true; ring.visible = false; world.add(ring)
+        const marker = new THREE.Group(); marker.position.copy(point).setY(0.16); marker.visible = false; marker.userData.noPick = true
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.07, 1.15, 8), new THREE.MeshBasicMaterial({ color: P.fault })); post.position.y = 0.58; marker.add(post)
+        const badge = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshBasicMaterial({ color: P.fault })); badge.position.y = 1.2; marker.add(badge); world.add(marker)
+        // Visible handwheel actuator inside the open valve chamber.
+        const valveBody = new THREE.Group(); valveBody.position.copy(point); valveBody.userData.noPick = true
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.62, 16), new THREE.MeshStandardMaterial({ color: 0x256b9b, metalness: 0.55, roughness: 0.32 })); body.rotation.z = Math.PI / 2; valveBody.add(body)
+        const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.045, 8, 20), new THREE.MeshStandardMaterial({ color: 0xe9a83e, metalness: 0.65, roughness: 0.3 })); wheel.position.y = 0.55; valveBody.add(wheel)
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.58, 8), wheel.material); stem.position.y = 0.28; valveBody.add(stem); world.add(valveBody)
+        const label = engine.labels.add({ id: 'dma-must-close-' + key(valve.id ?? index), anchor: point.clone().setY(1.8), priority: 11, html: '<b>必关阀 ' + escape(valve.code || valve.name || '') + '</b><span>状态：' + escape(valve.status || '待关闭') + '</span>', cls: 'dma3d-valve-alert' })
+        label.hidden = true; labels.push(label); valveWarnings.push({ ring, marker, label })
       })
       return null
     } })
@@ -249,13 +308,21 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       // 空数据演示隔离支管及下游入户；有分析数据则严格采用分析返回的影响集。
       if (!state.burst?.affectedPipeIds?.length) data.filter(p => topologyData.isDemo ? p.tier > 1 && Math.sign(p.points.at(-1).z) === Math.sign(incident.points.at(-1).z) : p.id === incident.id).forEach(p => affected.add(key(p.id)))
       affected.add(key(incident.id))
-      const point = new THREE.CatmullRomCurve3(incident.points).getPoint(0.5)
+      let point = new THREE.CatmullRomCurve3(incident.points).getPoint(0.5)
+      const burstPoint = state.burst?.point || state.burst?.burstPoint || state.burst?.location
+      const bx = Number(Array.isArray(burstPoint) ? burstPoint[0] : burstPoint?.lng ?? state.burst?.lng), bz = Number(Array.isArray(burstPoint) ? burstPoint[1] : burstPoint?.lat ?? state.burst?.lat)
+      if (Number.isFinite(bx) && Number.isFinite(bz) && incident.path?.length > 1) {
+        let nearest = 0, distance = Infinity
+        incident.path.forEach((coord, index) => { const d = (Number(coord[0]) - bx) ** 2 + (Number(coord[1]) - bz) ** 2; if (d < distance) { distance = d; nearest = index } })
+        point = incident.points[nearest].clone()
+      }
       spray.points.position.copy(point); beacon.group.position.copy(point).setY(-0.05)
+      if (puddle?.parent) puddle.parent.position.set(point.x, 0, point.z)
       alarmLabel.anchor.copy(point).setY(2)
       alarmLabel.hidden = state.mode === 'normal'
       engine.labels.setHtml(alarmLabel, '<b>' + (state.mode === 'isolate' ? '关阀隔离 · 影响片区' : '爆管点 · 高速喷水') + '</b>')
       spray.points.visible = state.mode === 'burst'; beacon.group.visible = state.mode !== 'normal'
-      valveWarnings.forEach(({ ring, label }) => { const active = state.mode !== 'normal'; ring.visible = active; label.hidden = !active })
+      valveWarnings.forEach(({ ring, marker, label }) => { const active = state.mode !== 'normal'; ring.visible = active; marker.visible = active; label.hidden = !active })
       flows.forEach(({ fx, pipe, label }) => {
         const pressure = pressureOf(pipe), flow = Number(pipe.flowM3h)
         const drop = Number.isFinite(flow) ? Math.min(0.08, Math.max(0.025, flow / 10000)) : 0.05
@@ -279,12 +346,17 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
         fx.mesh.material.emissive.setHex(closed ? P.fault : P.lineWaterArrow)
         fx.mesh.material.emissiveIntensity = closed ? 0.25 + flash * 0.8 : 0.48
       })
-      valveWarnings.forEach(({ ring }, index) => { if (ring.visible) ring.material.opacity = 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4 + index)) })
+      valveWarnings.forEach(({ ring, marker }, index) => { if (ring.visible) { ring.material.opacity = 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4 + index)); marker.position.y = 0.16 + 0.08 * Math.sin(t * 3 + index) } })
       if (spray?.points.visible) spray.update(dt, clamp(state.inletPressure / 0.42, 0.4, 1.3))
       if (beacon?.group.visible) beacon.update(t, true)
-    })
+      const rain = Number(state.storm?.rainMmH) || 0
+      weather?.update?.(t, dt, rain / 100)
+      if (puddle) { puddle.visible = state.mode === 'burst'; puddle.scale.setScalar(0.9 + 0.18 * (0.5 + 0.5 * Math.sin(t * 1.4))) }
+    }, { continuous: !engine.lowGpu })
     return { total: topologyData.total, rendered: data.length, isDemo: topologyData.isDemo,
       setScenario(next) { if (!disposed) { state = { ...state, ...next }; applyScenario() } },
+      setTheme(theme) { const day = theme !== 'night'; if (engine.scene.background?.isColor) engine.scene.background.setHex(day ? 0xd5e4ed : 0x071421); themeLights.forEach(({ node, intensity }) => { node.intensity = intensity * (day ? 1 : 0.38) }); engine.markActive() },
+      setCutaway(opacity) { cutawayOpacity = opacity; world.traverse(node => { if (node.userData?.cutaway) node.traverse(part => { if (part.material) { part.material.opacity = opacity; part.material.transparent = opacity < 1; part.material.needsUpdate = true } }) }); engine.markActive() },
       dispose() { engine.options.onSelect = undefined; dispose() },
     }
   } catch (error) { dispose(); throw error }
