@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -13,7 +14,7 @@ import (
 	"swplatform/pkg/resp"
 )
 
-const t27MigrationKey = "t27_real_municipal_pipes_v1"
+const t27MigrationKey = "t27_real_municipal_pipes_v2"
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
@@ -68,15 +69,24 @@ func t27BuildSupply(tx *gorm.DB) error {
 	var pipes []SupPipe
 	var raw []SupRawPipe
 	// Named arterial centerlines create closed ring corridors where their
-	// intersections meet; every stored segment retains its road vertices.
+	// intersections meet; each stored path follows a clear, densified route.
 	for ri, r := range t27Roads {
 		for i := 0; i+1 < len(r.Points); i++ {
 			a, b := r.Points[i], r.Points[i+1]
-			if t27LakeContains(a.Lng, a.Lat) || t27LakeContains(b.Lng, b.Lat) {
+			route := t27RoadRoute(a, b)
+			if len(route) < 2 || !t27RouteClear(route) {
 				continue
 			}
-			path, _ := json.Marshal([][2]float64{{a.Lng, a.Lat}, {b.Lng, b.Lat}})
-			l := t27RoadDistance(a, b)
+			points := t27DensifyRoute(route, 180)
+			pathPoints := make([][2]float64, len(points))
+			l := 0.0
+			for j, point := range points {
+				pathPoints[j] = [2]float64{point.Lng, point.Lat}
+				if j > 0 {
+					l += t27RoadDistance(points[j-1], point)
+				}
+			}
+			path, _ := json.Marshal(pathPoints)
 			pipes = append(pipes, SupPipe{Code: fmt.Sprintf("T27-R%02d-%02d", ri, i), Name: r.Name, SupOrgRef: SupOrgRef{PlantID: assets[ri%len(assets)].PlantID, OrgPath: assets[ri%len(assets)].OrgPath}, SupPlantID: assets[ri%len(assets)].ID, PressZone: "中压区", Diameter: 800, IsTrunk: true, LengthM: l, BuiltYear: 2018, FromNode: fmt.Sprintf("%s-%d", r.Name, i), ToNode: fmt.Sprintf("%s-%d", r.Name, i+1), FlowM3h: 650, PressMPa: .35, VelocityMs: .36, PathJSON: string(path)})
 		}
 	}
@@ -88,6 +98,10 @@ func t27BuildSupply(tx *gorm.DB) error {
 			continue
 		}
 		rp := t27RoadRoute(t27RoadPoint{d.Lng, d.Lat}, t27RoadPoint{pl.Lng, pl.Lat})
+		if len(rp) < 2 || !t27RouteClear(rp) {
+			continue
+		}
+		rp = t27DensifyRoute(rp, 180)
 		path := make([][2]float64, len(rp))
 		for j, p := range rp {
 			path[j] = [2]float64{p.Lng, p.Lat}
@@ -105,6 +119,10 @@ func t27BuildSupply(tx *gorm.DB) error {
 	for i, p := range pumps {
 		pl := assets[i%len(assets)]
 		rp := t27RoadRoute(t27RoadPoint{p.Lng, p.Lat}, t27RoadPoint{pl.Lng, pl.Lat})
+		if len(rp) < 2 || !t27RouteClear(rp) {
+			continue
+		}
+		rp = t27DensifyRoute(rp, 180)
 		pathPts := make([][2]float64, len(rp))
 		l := 0.0
 		for j, q := range rp {
@@ -127,6 +145,10 @@ func t27BuildSupply(tx *gorm.DB) error {
 				continue
 			}
 			rp := t27RoadRoute(t27RoadPoint{s.Lng, s.Lat}, t27RoadPoint{pl.Lng, pl.Lat})
+			if len(rp) < 2 || !t27RouteClear(rp) {
+				continue
+			}
+			rp = t27DensifyRoute(rp, 180)
 			pts := make([][2]float64, len(rp))
 			l := 0.0
 			for n, q := range rp {
@@ -260,7 +282,7 @@ func t27BuildDrainage(tx *gorm.DB) error {
 			for ti, t := range targets {
 				start := t27NearestRoad(t.point)
 				route := t27RoadRoute(start, rootPt)
-				if len(route) < 2 || t27RoadDistance(route[0], route[len(route)-1]) < 100 || !t27RouteOnLand(route) {
+				if len(route) < 2 || t27RoadDistance(route[0], route[len(route)-1]) < 100 || !t27RouteClear(route) {
 					continue
 				}
 				points := t27DensifyRoute(route, 180)
@@ -387,33 +409,13 @@ func t27BuildDrainage(tx *gorm.DB) error {
 
 func t27RouteOnLand(route []t27RoadPoint) bool {
 	for i := 0; i+1 < len(route); i++ {
-		a, b := route[i], route[i+1]
-		canalBridge := t27BridgeOnEdge(a, b)
-		steps := int(math.Ceil(t27RoadDistance(a, b) / 80))
-		if steps < 1 {
-			steps = 1
-		}
-		for j := 0; j <= steps; j++ {
-			f := float64(j) / float64(steps)
-			lng, lat := a.Lng+(b.Lng-a.Lng)*f, a.Lat+(b.Lat-a.Lat)*f
-			if t27LakeContains(lng, lat) && !(canalBridge && lng >= 120.608 && lng <= 120.612) {
+		for _, poly := range t27WaterObstacles() {
+			if t27SegmentHitsObstacle(route[i], route[i+1], poly) {
 				return false
 			}
 		}
 	}
 	return true
-}
-func t27BridgeOnEdge(a, b t27RoadPoint) bool {
-	minX, maxX := math.Min(a.Lng, b.Lng), math.Max(a.Lng, b.Lng)
-	if minX > 120.612 || maxX < 120.608 {
-		return false
-	}
-	for _, p := range t27BridgeCrossings {
-		if math.Abs(a.Lat-p.Lat) < .006 && math.Abs(b.Lat-p.Lat) < .006 {
-			return true
-		}
-	}
-	return false
 }
 func t27DensifyRoute(route []t27RoadPoint, maxM float64) []t27RoadPoint {
 	if len(route) < 2 {
@@ -422,7 +424,6 @@ func t27DensifyRoute(route []t27RoadPoint, maxM float64) []t27RoadPoint {
 	out := []t27RoadPoint{route[0]}
 	for i := 0; i+1 < len(route); i++ {
 		a, b := route[i], route[i+1]
-		bridge := t27BridgeOnEdge(a, b)
 		n := int(math.Ceil(t27RoadDistance(a, b) / maxM))
 		if n < 1 {
 			n = 1
@@ -430,9 +431,7 @@ func t27DensifyRoute(route []t27RoadPoint, maxM float64) []t27RoadPoint {
 		for j := 1; j <= n; j++ {
 			f := float64(j) / float64(n)
 			p := t27RoadPoint{a.Lng + (b.Lng-a.Lng)*f, a.Lat + (b.Lat-a.Lat)*f}
-			if !t27LakeContains(p.Lng, p.Lat) || (bridge && p.Lng >= 120.608 && p.Lng <= 120.612) {
-				out = append(out, p)
-			}
+			out = append(out, p)
 		}
 	}
 	return out
@@ -504,14 +503,101 @@ func findSupPlant(xs []SupPlant, id uint) SupPlant {
 	return SupPlant{}
 }
 
+func t27ProfilePlantScope(h *H, c *gin.Context) ([]uint, bool) {
+	sc := mw.Get(c)
+	ids := append([]uint(nil), sc.PlantIDs...)
+	allowed := func(id uint) bool {
+		for _, candidate := range ids {
+			if candidate == id {
+				return true
+			}
+		}
+		return false
+	}
+	if raw := c.Query("plantId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 || !allowed(uint(id)) {
+			resp.Fail(c, 404, "厂站不存在")
+			return nil, false
+		}
+		ids = []uint{uint(id)}
+	}
+	orgRequests := []string{}
+	if raw := c.Query("orgId"); raw != "" {
+		orgRequests = append(orgRequests, raw)
+	}
+	if raw := c.GetHeader("X-Org-ID"); raw != "" {
+		orgRequests = append(orgRequests, raw)
+	}
+	for _, orgRaw := range orgRequests {
+		id, err := strconv.ParseUint(orgRaw, 10, 64)
+		var org model.Org
+		if err != nil || id == 0 || sc.Org.Path == "" {
+			resp.Fail(c, 404, "组织不存在")
+			return nil, false
+		}
+		if c.GetHeader("X-Org-ID") == orgRaw && sc.Org.ID != 0 && uint(id) != sc.Org.ID {
+			resp.Fail(c, 404, "组织不存在")
+			return nil, false
+		}
+		if err := h.DB.First(&org, uint(id)).Error; err != nil || !strings.HasPrefix(org.Path, sc.Org.Path) {
+			resp.Fail(c, 404, "组织不存在")
+			return nil, false
+		}
+		var scoped []uint
+		if err := h.DB.Model(&model.Plant{}).Joins("JOIN orgs ON orgs.id = plants.org_id").Where("plants.id IN ? AND orgs.path LIKE ?", ids, org.Path+"%").Pluck("plants.id", &scoped).Error; err != nil || len(scoped) == 0 {
+			resp.Fail(c, 404, "组织无可访问厂站")
+			return nil, false
+		}
+		ids = scoped
+	}
+	return ids, true
+}
+
+func t27ProfileID(c *gin.Context, keys ...string) (uint64, bool, bool) {
+	var selected uint64
+	found := false
+	for _, key := range keys {
+		raw := c.Query(key)
+		if raw == "" {
+			continue
+		}
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			resp.Fail(c, 400, key+" 参数错误")
+			return 0, true, false
+		}
+		if found && selected != id {
+			resp.Fail(c, 400, "纵断面标识冲突")
+			return 0, true, false
+		}
+		selected, found = id, true
+	}
+	return selected, found, true
+}
+
 func (h *H) t27DrainProfile(c *gin.Context) {
-	id, e := strconv.ParseUint(c.Query("segId"), 10, 64)
-	if e != nil || id == 0 {
-		resp.Fail(c, 400, "segId 参数错误")
+	plantIDs, ok := t27ProfilePlantScope(h, c)
+	if !ok {
+		return
+	}
+	id, hasID, ok := t27ProfileID(c, "segId", "segmentId", "pipeId", "id")
+	if !ok {
+		return
+	}
+	manholeID, hasManhole, ok := t27ProfileID(c, "manholeId")
+	if !ok {
 		return
 	}
 	var seg model.PipeSegment
-	if h.DB.Where("id = ? AND plant_id IN ?", id, mw.Get(c).PlantIDs).First(&seg).Error != nil {
+	q := h.DB.Model(&model.PipeSegment{}).Where("plant_id IN ?", plantIDs)
+	if hasID {
+		q = q.Where("id = ?", id)
+	}
+	if hasManhole {
+		q = q.Where("up_id = ? OR down_id = ?", manholeID, manholeID)
+	}
+	if q.Order("id").First(&seg).Error != nil {
 		resp.Fail(c, 404, "管段不存在")
 		return
 	}
@@ -590,7 +676,7 @@ func (h *H) t27DrainProfile(c *gin.Context) {
 		}
 		profile = append(profile, gin.H{"manholeId": m.ID, "code": m.Code, "road": m.Road, "distM": dist, "groundEl": m.GroundEl, "invertEl": invert, "crownEl": invert + float64(diam)/1000, "waterEl": invert + float64(diam)*.0005, "depth": m.Depth, "diameter": diam, "slope": d.Slope, "fullnessPct": 50, "velocityMs": .7, "pressureMain": d.PressureMain})
 	}
-	resp.OK(c, gin.H{"segmentId": seg.ID, "kind": seg.Kind, "road": seg.Road, "source": "model_topology", "nodes": profile})
+	resp.OK(c, gin.H{"segmentId": seg.ID, "kind": seg.Kind, "road": seg.Road, "source": "model_topology", "nodes": profile, "profile": profile})
 }
 
 func t27TraceDrain(all []model.PipeSegment, node uint, downstream bool, seed model.PipeSegment, max int) []model.PipeSegment {
@@ -629,15 +715,29 @@ func t27TraceDrain(all []model.PipeSegment, node uint, downstream bool, seed mod
 }
 
 func (h *H) t27SupplyProfile(c *gin.Context) {
+	plantIDs, ok := t27ProfilePlantScope(h, c)
+	if !ok {
+		return
+	}
 	var p SupPipe
-	q := h.DB.Model(&SupPipe{}).Where("org_path LIKE ? AND plant_id IN ?", mw.Get(c).Org.Path+"%", mw.Get(c).PlantIDs)
-	if id, e := strconv.ParseUint(c.Query("pipeId"), 10, 64); e == nil && id > 0 {
+	q := h.DB.Model(&SupPipe{}).Where("plant_id IN ?", plantIDs)
+	if path := mw.Get(c).Org.Path; path != "" {
+		q = q.Where("org_path LIKE ?", path+"%")
+	}
+	id, hasID, ok := t27ProfileID(c, "pipeId", "id")
+	if !ok {
+		return
+	}
+	if hasID {
 		q = q.Where("id = ?", id)
 	} else if dma, e := strconv.ParseUint(c.Query("dmaId"), 10, 64); e == nil && dma > 0 {
 		q = q.Where("dma_id = ?", dma).Order("is_trunk desc, id")
 	} else {
-		resp.Fail(c, 400, "pipeId 或 dmaId 参数错误")
-		return
+		if c.Query("dmaId") != "" {
+			resp.Fail(c, 400, "dmaId 参数错误")
+			return
+		}
+		q = q.Order("is_trunk desc, id")
 	}
 	if q.First(&p).Error != nil {
 		resp.Fail(c, 404, "供水管段不存在")
@@ -646,7 +746,8 @@ func (h *H) t27SupplyProfile(c *gin.Context) {
 	var pts [][2]float64
 	_ = json.Unmarshal([]byte(p.PathJSON), &pts)
 	if len(pts) < 2 {
-		pts = [][2]float64{{120.62, 31.30}, {120.64, 31.30}}
+		resp.Fail(c, 404, "供水管段轨迹不存在")
+		return
 	}
 	var nodes []gin.H
 	dist := 0.0
@@ -657,5 +758,5 @@ func (h *H) t27SupplyProfile(c *gin.Context) {
 		el := 10.0
 		nodes = append(nodes, gin.H{"name": fmt.Sprintf("%s-%d", p.Name, i+1), "distM": dist, "groundEl": el, "hglEl": el + math.Max(1, p.PressMPa*100), "freePressMPa": p.PressMPa, "velocityMs": p.VelocityMs, "ageHours": dist / 1000, "chlorineMgL": math.Max(.05, 1.0-dist/100000), "diameter": p.Diameter})
 	}
-	resp.OK(c, gin.H{"pipeId": p.ID, "name": p.Name, "pressZone": p.PressZone, "source": "hydraulic_est", "nodes": nodes})
+	resp.OK(c, gin.H{"pipeId": p.ID, "name": p.Name, "pressZone": p.PressZone, "source": "hydraulic_est", "nodes": nodes, "profile": nodes})
 }

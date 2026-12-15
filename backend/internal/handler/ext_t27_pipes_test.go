@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	mw "swplatform/internal/middleware"
@@ -36,14 +37,14 @@ func TestT27RoadRouteUsesRoadNetwork(t *testing.T) {
 }
 
 func TestT27WaterMask(t *testing.T) {
-	if !t27LakeContains(120.70, 31.30) {
+	if !t27LakeContains(120.68, 31.305) {
 		t.Fatal("Jinji Lake should be masked")
 	}
 	if t27LakeContains(120.64, 31.30) {
 		t.Fatal("urban road corridor should remain routable")
 	}
-	if t27RouteOnLand([]t27RoadPoint{{120.60, 31.31}, {120.62, 31.31}}) {
-		t.Fatal("undeclared Grand Canal crossing should be rejected")
+	if t27RouteOnLand([]t27RoadPoint{{120.67, 31.305}, {120.72, 31.305}}) {
+		t.Fatal("a line crossing the real Jinji Lake polygon should be rejected")
 	}
 }
 
@@ -121,6 +122,12 @@ func t27SeedDrainFixture(t *testing.T, db *gorm.DB) (uint, uint) {
 }
 
 func TestT27DrainageBuildConnectivitySlopeAndWaterAvoidance(t *testing.T) {
+	if got := len(t27WaterObstacles()); got != 10 {
+		t.Fatalf("expected all 10 water polygons, got %d", got)
+	}
+	if got := len(t27BuildingObstacles()); got != 1400 {
+		t.Fatalf("expected all 1,400 building polygons, got %d", got)
+	}
 	db := t27PipesTestDB(t)
 	p1, p2 := t27SeedDrainFixture(t, db)
 	if err := t27BuildDrainage(db); err != nil {
@@ -139,6 +146,7 @@ func TestT27DrainageBuildConnectivitySlopeAndWaterAvoidance(t *testing.T) {
 	}
 	byID := map[uint]model.Manhole{}
 	outgoing := map[uint][]uint{}
+	geometry := map[string]map[string]bool{}
 	for _, m := range mhs {
 		if m.Road == "" {
 			t.Fatalf("井 %d 缺少道路名", m.ID)
@@ -151,8 +159,12 @@ func TestT27DrainageBuildConnectivitySlopeAndWaterAvoidance(t *testing.T) {
 		if !aok || !bok || a.PlantID != s.PlantID || b.PlantID != s.PlantID {
 			t.Fatalf("管段 %d 拓扑或厂站归属断裂", s.ID)
 		}
-		if !t27RouteOnLand([]t27RoadPoint{{s.Lng1, s.Lat1}, {s.Lng2, s.Lat2}}) {
+		path := []t27RoadPoint{{s.Lng1, s.Lat1}, {s.Lng2, s.Lat2}}
+		if !t27RouteOnLand(path) {
 			t.Fatalf("管段 %d 穿越水域", s.ID)
+		}
+		if !t27RouteClear(path) {
+			t.Fatalf("管段 %d 穿越水体或建筑", s.ID)
 		}
 		if a.GroundEl-a.Depth <= b.GroundEl-b.Depth {
 			t.Fatalf("管段 %d 逆坡", s.ID)
@@ -161,7 +173,44 @@ func TestT27DrainageBuildConnectivitySlopeAndWaterAvoidance(t *testing.T) {
 			t.Fatalf("污水段跨厂")
 		}
 		outgoing[s.UpID] = append(outgoing[s.UpID], s.DownID)
+		aKey := fmt.Sprintf("%.7f,%.7f", s.Lng1, s.Lat1)
+		bKey := fmt.Sprintf("%.7f,%.7f", s.Lng2, s.Lat2)
+		if geometry[aKey] == nil {
+			geometry[aKey] = map[string]bool{}
+		}
+		if geometry[bKey] == nil {
+			geometry[bKey] = map[string]bool{}
+		}
+		geometry[aKey][bKey], geometry[bKey][aKey] = true, true
 	}
+	components, unvisited := 0, map[string]bool{}
+	for point := range geometry {
+		unvisited[point] = true
+	}
+	for len(unvisited) > 0 {
+		components++
+		var start string
+		for point := range unvisited {
+			start = point
+			break
+		}
+		delete(unvisited, start)
+		queue := []string{start}
+		for len(queue) > 0 {
+			point := queue[0]
+			queue = queue[1:]
+			for next := range geometry[point] {
+				if unvisited[next] {
+					delete(unvisited, next)
+					queue = append(queue, next)
+				}
+			}
+		}
+	}
+	if components != 1 {
+		t.Fatalf("audited pipe coordinates must form one connected component, got %d", components)
+	}
+	t.Logf("validated segments=%d water_crossings=0 building_crossings=0 coordinate_components=%d", len(segs), components)
 	for _, s := range segs {
 		if !drainReachesSink(s.UpID, outgoing, map[uint]bool{}) {
 			t.Fatalf("管段 %d 未连通到下游根节点", s.ID)
@@ -239,5 +288,94 @@ func TestT27DrainProfileMultiManholeAndPlantScope(t *testing.T) {
 	}
 	if r := call(p2); r.Code != http.StatusNotFound {
 		t.Fatalf("跨厂访问应返回404, got %d", r.Code)
+	}
+}
+
+func TestT27ProfilesDefaultSelectionAndStrictScope(t *testing.T) {
+	db := t27PipesTestDB(t)
+	p1, p2 := t27SeedDrainFixture(t, db)
+	if err := t27BuildDrainage(db); err != nil {
+		t.Fatal(err)
+	}
+	var orgs []model.Org
+	if err := db.Order("id").Find(&orgs).Error; err != nil {
+		t.Fatal(err)
+	}
+	sources := []SupSource{
+		{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "T27-PS1", Name: "测试水源一", Lng: 120.60, Lat: 31.34},
+		{SupOrgRef: SupOrgRef{PlantID: p2, OrgPath: orgs[1].Path}, Code: "T27-PS2", Name: "测试水源二", Lng: 120.60, Lat: 31.25},
+	}
+	if err := db.Create(&sources).Error; err != nil {
+		t.Fatal(err)
+	}
+	plants := []SupPlant{
+		{SupOrgRef: SupOrgRef{PlantID: p1, OrgPath: orgs[0].Path}, Code: "T27-SP1", Name: "测试供水厂一", SourceID: sources[0].ID, Lng: 120.59, Lat: 31.34},
+		{SupOrgRef: SupOrgRef{PlantID: p2, OrgPath: orgs[1].Path}, Code: "T27-SP2", Name: "测试供水厂二", SourceID: sources[1].ID, Lng: 120.59, Lat: 31.25},
+	}
+	if err := db.Create(&plants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := t27BuildSupply(db); err != nil {
+		t.Fatal(err)
+	}
+	var foreignDrain model.PipeSegment
+	if err := db.Where("plant_id = ?", p2).First(&foreignDrain).Error; err != nil {
+		t.Fatal(err)
+	}
+	var foreignManhole model.Manhole
+	if err := db.Where("plant_id = ?", p2).First(&foreignManhole).Error; err != nil {
+		t.Fatal(err)
+	}
+	var foreignSupply SupPipe
+	if err := db.Where("plant_id = ?", p2).First(&foreignSupply).Error; err != nil {
+		t.Fatal(err)
+	}
+	h := &H{DB: db}
+	call := func(path string, plant uint, orgPath string, orgHeader string) *httptest.ResponseRecorder {
+		gin.SetMode(gin.TestMode)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		if orgHeader != "" {
+			c.Request.Header.Set("X-Org-ID", orgHeader)
+		}
+		c.Set("sw.scope", &mw.Scope{PlantIDs: []uint{plant}, Org: model.Org{Path: orgPath}})
+		if strings.Contains(path, "/drainage") {
+			h.t27DrainProfile(c)
+		} else {
+			h.t27SupplyProfile(c)
+		}
+		return rec
+	}
+	for _, route := range []string{"/api/t27/profile/drainage", "/api/t27/profile/supply"} {
+		rec := call(route, p1, orgs[0].Path, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("缺省纵断面 %s status=%d body=%s", route, rec.Code, rec.Body.String())
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		data, ok := envelope["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s 响应缺少 data: %s", route, rec.Body.String())
+		}
+		if src, ok := data["source"].(string); !ok || src == "" {
+			t.Fatalf("%s 缺少 data.source: %s", route, rec.Body.String())
+		}
+	}
+	checks := []struct{ path, header string }{
+		{fmt.Sprintf("/api/t27/profile/drainage?segId=%d", foreignDrain.ID), ""},
+		{fmt.Sprintf("/api/t27/profile/drainage?manholeId=%d", foreignManhole.ID), ""},
+		{fmt.Sprintf("/api/t27/profile/drainage?plantId=%d", p2), ""},
+		{fmt.Sprintf("/api/t27/profile/supply?pipeId=%d", foreignSupply.ID), ""},
+		{fmt.Sprintf("/api/t27/profile/supply?orgId=%d", orgs[1].ID), ""},
+		{"/api/t27/profile/drainage", fmt.Sprint(orgs[1].ID)},
+	}
+	for _, check := range checks {
+		rec := call(check.path, p1, orgs[0].Path, check.header)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("越权请求 %s X-Org-ID=%s 应为404，实际 %d: %s", check.path, check.header, rec.Code, rec.Body.String())
+		}
 	}
 }
