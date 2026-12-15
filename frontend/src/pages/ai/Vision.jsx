@@ -5,6 +5,8 @@ import { HudChart, HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudRankBar, Hu
 import { aiApi } from './api'
 import { P5Overlay, P5Vision } from './P5Catalog'
 import { C, EngineBadge, LEG, PageAbility, Verdict, lvTag, tm } from './common'
+import { loadVisionEvents, VisionEventLinks, VisionSceneFilter } from './pro/Vision'
+import { visionScene } from './pro/domain'
 import './ai.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 左栏识别事件队列 + 中央（视觉算法仓 / 事件研判：抓拍 + AI 研判卡）+ 右栏（识别趋势 / 厂站分布）
@@ -32,19 +34,23 @@ export default function Vision() {
   const [err, setErr] = useState('')
   const [algo, setAlgo] = useState('')
   const [status, setStatus] = useState('')
+  const [scene, setScene] = useState('')
   const [page, setPage] = useState(1)
   const [ev, setEv] = useState(null)
+  const [allEvents, setAllEvents] = useState(null)
   const [cur, setCur] = useState(null)
   const [showCatalog,setShowCatalog]=useState(false)
 
   const loadOv = () => aiApi.visionOverview().then(setOv).catch(e => setErr(e.message))
   useEffect(() => { loadOv() }, [])
   useEffect(() => {
-    aiApi.visionEvents({ algo: algo || undefined, status: status || undefined, page, size: SIZE }).then(r => {
-      setEv(r); setCur(c => r.list.find(x => x.id === c?.id) || r.list[0] || null)
-    }).catch(e => { setErr(e.message); setEv({ list: [], total: 0 }) })
-  }, [algo, status, page])
-  const onUpdated = e => { setCur(e); setEv(x => x && { ...x, list: x.list.map(y => y.id === e.id ? e : y) }); loadOv() }
+    let active = true
+    setAllEvents(null)
+    loadVisionEvents({ algo: algo || undefined, status: status || undefined }, () => active).then(list => {
+      if (active) { setAllEvents(list); setErr('') }
+    }).catch(e => { if (active) { setErr(e.message); setAllEvents([]) } })
+    return () => { active = false }
+  }, [algo, status])
 
   const algos = ov?.algos || []
   const avgAcc = algos.length ? algos.reduce((a, x) => a + x.accuracy, 0) / algos.length : null
@@ -56,9 +62,22 @@ export default function Vision() {
   }), [ov])
   const pickAlgo = code => { setAlgo(code); setPage(1) }
   const pickStatus = s => { setStatus(s); setPage(1) }
+  const sceneEvents = useMemo(() => allEvents?.filter(e => !scene || visionScene(e) === scene) || null, [allEvents, scene])
+  const pageEvents = useMemo(() => sceneEvents?.slice((page - 1) * SIZE, page * SIZE) || [], [sceneEvents, page])
+  useEffect(() => {
+    if (!sceneEvents) return
+    setEv({ list: pageEvents, total: sceneEvents.length })
+    setCur(current => pageEvents.find(e => e.id === current?.id) || pageEvents[0] || null)
+  }, [sceneEvents, page])
+  const pickScene = value => { setScene(value); setPage(1) }
+  const onUpdated = e => {
+    setCur(e)
+    setAllEvents(list => list?.map(y => y.id === e.id ? e : y) || list)
+    loadOv()
+  }
   const lv = ov?.levels || {}
 
-  return <><div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+  return <><div className="grid ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="接入摄像头" icon="camera" v={ov ? `${ov.cameras.online}/${ov.cameras.total}` : null}
         sub={ov ? `在线率 ${fmt(ov.cameras.online / Math.max(1, ov.cameras.total) * 100, 1)}%` : '加载中…'} />
@@ -71,8 +90,10 @@ export default function Vision() {
       <HudKpi k="近7天误报率" icon="shield" v={ov ? fr * 100 : null} n={1} unit="%" sub="误报 ÷ 已复核" />
     </HudKpis>
 
+    <VisionSceneFilter value={scene} onChange={pickScene} events={allEvents} />
+
     <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px', minHeight: 0 }}>
-      <HudPanel title="识别事件队列" icon="list" ext={<HudTag c="cyan"><span className="num">{ev?.total ?? 0}</span> 起</HudTag>}>
+      <HudPanel title="识别事件队列" icon="list" ext={<HudTag c="cyan"><span className="num">{sceneEvents?.length ?? 0}</span> 起</HudTag>}>
         <div style={{ marginBottom: 10 }}><HudSeg value={status} onChange={pickStatus} items={STATUS} /></div>
         <div className="ai-scroll">
           {!ev ? <div className="hud-empty">{err || '加载中…'}</div> : !ev.list.length ? <div className="hud-empty">没有符合条件的识别事件</div> :
@@ -81,10 +102,11 @@ export default function Vision() {
                 <div className="ai-qrow-b">
                   <div className="h"><i className="ai-dot" style={{ background: ALGO_C[e.algo] || C.t3 }} /><span className="hud-alert-title">{e.algoName}</span>{lvTag(e.level)}{stTag(e.status)}</div>
                   <div className="m"><span>{e.plantName}</span><span className="ell">{e.cameraName}</span><span className="num">{tm(e.createdAt)}</span><span className="num">{Math.round(e.confidence * 100)}%</span></div>
+                  <VisionEventLinks event={e} compact />
                 </div>
               </div>)}</div>}
         </div>
-        {ev?.total > SIZE && <div className="ai-pager"><Pager page={page} size={SIZE} total={ev.total} onChange={setPage} /></div>}
+        {sceneEvents?.length > SIZE && <div className="ai-pager"><Pager page={page} size={SIZE} total={sceneEvents.length} onChange={setPage} /></div>}
       </HudPanel>
 
       <div className="ai-col">

@@ -3,6 +3,8 @@ import { api } from '../../api'
 import { useApp } from '../../ctx'
 import { HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
+import { AskContext, KnowledgeReferences, useEntityContext } from './pro/Ask'
+import { contextualQuestion } from './pro/domain'
 import { AutoChart, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
 import './ai.css'
 import './p5c.css'
@@ -27,6 +29,7 @@ const onePlant = dsl => dsl?.plantIds?.length === 1 ? dsl.plantIds[0] : undefine
 
 export default function Ask() {
   const { me } = useApp()
+  const context = useEntityContext()
   const [msgs, setMsgs] = useState([{ id: ++seq, role: 'ai', welcome: true }])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -39,6 +42,7 @@ export default function Ask() {
   const engine = useEngine().name
   const listRef = useRef()
   const limits = useMemo(() => limitMap(defs), [defs])
+  useEffect(() => { if (context.prompt) setInput(context.prompt) }, [context.prompt])
 
   useEffect(() => {
     api.metricDefs().then(setDefs).catch(() => {})
@@ -60,10 +64,11 @@ export default function Ask() {
     setBusy(true)
     const t0 = Date.now()
     try {
-      const r = await aiApi.query(q)
+      const actualQuestion = contextualQuestion(q, context, plants)
+      const r = await aiApi.query(actualQuestion)
       if (/地图|空间|附近|管段|排口|排水户|高风险/.test(q)) aiApi.p5Spatial(q).then(setSpatial).catch(()=>setSpatial({items:[],note:"空间检索暂不可用。",caliber:"演示口径，非考核"}))
       await new Promise(ok => setTimeout(ok, Math.max(0, 1300 - (Date.now() - t0))))
-      const m = { id: ++seq, role: 'ai', q, answer: r.answer, dsl: r.dsl, result: r.result, ms: Date.now() - t0, denied: r.denied, confidence: r.confidence, followUps: r.followUps, advice: r.advice }
+      const m = { id: ++seq, role: 'ai', q, knowledgeQuery: actualQuestion, answer: r.answer, dsl: r.dsl, result: r.result, ms: Date.now() - t0, denied: r.denied, confidence: r.confidence, followUps: r.followUps, advice: r.advice }
       setMsgs(x => [...x, m]); if (r.result) setSel(m)
     } catch (e) {
       setMsgs(x => [...x, { id: ++seq, role: 'ai', q, answer: '查询失败：' + e.message }])
@@ -73,7 +78,7 @@ export default function Ask() {
   const asked = msgs.filter(m => m.role === 'user')
   const answered = msgs.filter(m => m.role === 'ai' && m.result).length
   const history = asked.slice(-6).reverse()
-  return <div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
+  return <div className="grid ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="语义层指标" icon="db" v={catalog.length || defs.length} unit="项" sub="全板块扩展指标目录" />
       <HudKpi k="可问厂站" icon="factory" v={plants.length} unit="座" sub="按当前组织视角的数据权限" />
@@ -82,6 +87,8 @@ export default function Ask() {
         pct={sel?.confidence != null ? sel.confidence * 100 : 0} ringColor="var(--hud-ai)" sub={sel ? '当前选中回答' : '提问后显示'} />
       <HudKpi k="当前结果" icon="list" kind="dual" sv={[{ k: '结果行数', v: sel?.result ? sel.result.rows.length : null, n: 0 }, { k: '耗时', v: sel ? sel.ms / 1000 : null, unit: 's', n: 1 }]} />
     </HudKpis>
+
+    <AskContext context={context} busy={busy} onAsk={ask} />
 
     <div className="grid" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px', minHeight: 0 }}>
       <div className="ai-col">
@@ -130,9 +137,20 @@ function Welcome({ name, onAsk }) {
 function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
   const [open, setOpen] = useState(false)
   const [raw, setRaw] = useState(false)
+  const [references, setReferences] = useState([])
+  const [knowledgeError, setKnowledgeError] = useState('')
+  useEffect(() => {
+    let alive = true
+    setReferences([]); setKnowledgeError('')
+    aiApi.knowledge({ q: m.knowledgeQuery || m.q }).then(r => {
+      if (alive) setReferences(r.list || [])
+    }).catch(e => { if (alive) setKnowledgeError(e.message || '知识检索失败') })
+    return () => { alive = false }
+  }, [m.id, m.knowledgeQuery, m.q])
   const stop = e => e.stopPropagation()
   return <ChatRow wide className={(m.result ? 'click' : '') + (active ? ' act' : '') + (m.denied ? ' deny' : '')} onClick={onSelect}>
     <div>{m.denied && <HudTag c="red" icon="lock" style={{ marginRight: 6 }}>数据权限拦截</HudTag>}{m.answer}</div>
+    <KnowledgeReferences references={references} error={knowledgeError} question={m.q} />
     {m.result && <>
       <div className="ai-meta"><HudTag c="cyan" icon="calendar">{rangeText(m.dsl?.timeRange)}</HudTag>
         <span><b className="num">{m.result.rows.length}</b> 条结果</span><span>耗时 <b className="num">{(m.ms / 1000).toFixed(1)}</b>s</span>

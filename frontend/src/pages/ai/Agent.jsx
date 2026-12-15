@@ -4,6 +4,8 @@ import { fmt, statusTag } from '../../components/ui'
 import { HudChart, HudDeepLink, HudKpi, HudKpis, HudPanel, HudRankBar, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
 import { P5Agent, P5Overlay } from './P5Catalog'
+import CausalChain from './pro/Agent'
+import { useEntityContext } from './pro/Ask'
 import { C, EngineBadge, PageAbility, Seg, Verdict, areaGrad, lvTag, tm } from './common'
 import './ai.css'
 
@@ -15,6 +17,7 @@ const VERDICT = [['agree', '同意签发'], ['revise', '修改后签发'], ['rej
 const STEPS = [['observe', '异常感知', 'OBSERVE'], ['evidence', '多源取证', 'EVIDENCE'], ['reasoning', '根因推理', 'REASONING'], ['advice', '处置建议', 'ADVICE']]
 
 export default function Agent() {
+  const context = useEntityContext()
   const [alarms, setAlarms] = useState(null)
   const [flt, setFlt] = useState('active')
   const [cur, setCur] = useState(null)
@@ -115,6 +118,8 @@ export default function Agent() {
               </div>
             })}</div>}
         </HudPanel>
+
+        <CausalChain analysis={ana} alarm={cur} context={context} />
 
         <HudPanel title="多源关联证据 · 相关指标曲线（近72小时）" icon="activity" flex={1}
           ext={ana && <span>{ana.alarm.plantName} · <span className="t-ok">绿虚线</span>=30天日均基线 · <span className="t-danger">红虚线</span>=排放限值</span>}>

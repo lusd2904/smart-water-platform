@@ -3,6 +3,8 @@ import { fmt } from '../../components/ui'
 import { HudChart, HudDeepLink, HudKpi, HudKpis, HudPanel, HudTag } from '../../components/hud'
 import { aiApi } from './api'
 import { P5Agent, P5Overlay } from './P5Catalog'
+import ScenarioMatrix from './pro/Predict'
+import { useEntityContext } from './pro/Ask'
 import { C, EngineBadge, LEG, PageAbility, PlantSeg, Seg, Verdict, areaGrad, usePlantPick } from './common'
 import './ai.css'
 
@@ -13,6 +15,7 @@ const BT = [['inflow', '进水水量'], ['cod_out', '出水COD'], ['power', '电
 const accC = v => v >= 0.9 ? 'var(--hud-ok)' : v >= 0.85 ? 'var(--hud-primary)' : 'var(--hud-warn)'
 
 export default function Predict() {
+  const context = useEntityContext()
   const { plants, pid, setPid, plant } = usePlantPick()
   const [target, setTarget] = useState('inflow')
   const [res, setRes] = useState({})
@@ -45,7 +48,7 @@ export default function Predict() {
   const accAvg = acc?.length ? acc.reduce((s, r) => s + (accKey ? r[accKey] : (r.inflow + r.cod_out + r.power) / 3), 0) / acc.length : null
   const nm = TARGETS.find(t => t[0] === target)?.[1]
 
-  return <><div className="grid" style={{ gridTemplateRows: 'auto minmax(0,1fr) 270px' }}>
+  return <><div className="grid ai-pro-page" style={{ gridTemplateRows: 'auto minmax(0,1fr) minmax(210px,270px) auto' }}>
     <HudKpis>
       <HudKpi k="未来24h预测峰值" icon="trendUp" v={peak?.yhat} n={peak?.yhat > 100 ? 0 : 2} unit={cur?.target?.unit}
         sub={peak ? `${nm} · 峰值时刻 ${peak.t}` : (err[target] || '模型计算中…')} />
@@ -95,6 +98,7 @@ export default function Predict() {
               {['inflow', 'cod_out', 'power'].map(k => <td key={k} className="num" style={{ color: accC(r[k]) }}>{fmt(r[k] * 100, 1)}%</td>)}</tr>)}</tbody></table>}
       </HudPanel>
     </div>
+    <ScenarioMatrix context={context} plantId={pid} plantName={plant?.name || plant?.shortName} forecasts={res} />
   </div>{showCases&&<P5Overlay onClose={()=>setShowCases(false)}><P5Agent /></P5Overlay>}</>
 }
 
