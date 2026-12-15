@@ -7,7 +7,10 @@ export const meta = {
 }
 const material = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.3, ...extra })
 const mark = (group, flags) => { group.traverse(node => Object.assign(node.userData, flags)); return group }
-const batch = (group, draw, flags = {}) => { const parts = new PartBuilder(); draw(parts); parts.build(group, { cloneMaterials: false }); mark(group, flags); return group }
+class OwnedBuilder extends PartBuilder {
+  add(geometry, ...args) { try { return super.add(geometry, ...args) } finally { geometry.dispose() } }
+}
+const batch = (group, draw, flags = {}) => { const parts = new OwnedBuilder(); draw(parts); parts.build(group, { cloneMaterials: false }); mark(group, flags); return group }
 function instances(group, name, geometry, mat, transforms) {
   const mesh = new THREE.InstancedMesh(geometry, mat, transforms.length), dummy = new THREE.Object3D()
   transforms.forEach(([x, y, z, sx = 1, sy = 1, sz = 1, rz = 0], index) => { dummy.position.set(x, y, z); dummy.scale.set(sx, sy, sz); dummy.rotation.set(0, 0, rz); dummy.updateMatrix(); mesh.setMatrixAt(index, dummy.matrix) })
@@ -29,9 +32,11 @@ export function build(opts = {}) {
     influent: material(0x999044, { transparent: true, opacity: 0.4, depthWrite: false }),
     bio: material(0x62847a, { transparent: true, opacity: 0.28, depthWrite: false }),
     clear: material(0x55c4d3, { transparent: true, opacity: 0.38, depthWrite: false }),
+    uv: material(0xb8b6fa, { emissive: 0x7768e3, emissiveIntensity: .75, roughness: .18 }),
   }
   const chambers = [], rotors = [], equip = [], lamps = {}, groups = {}, resources = new Set(Object.values(mats))
-  const state = { ...opts }; let disposed = false, alpha = opts.shellAlpha ?? 0.4, roofCut = false, display, bubbles, wetlandSurface, inletOverflow
+  const state = { ...opts }; let disposed = false, alpha = opts.shellAlpha ?? 0.4, roofCut = false, display, bubbles, wetlandSurface, inletOverflow, wetlandPlants, uvLamps
+  const plantDummy = new THREE.Object3D()
   const makeGroup = name => { const group = new THREE.Group(); group.name = name; groups[name] = group; return group }
   const stages = [
     { name: '站台、五室隔墙与透视厢体', build: () => {
@@ -40,6 +45,10 @@ export function build(opts = {}) {
         p.boxC(16, 0.32, 10, 0, -0.16, 0, mats.concrete); p.boxC(14, 0.18, 5.2, 0, 0.18, 0, mats.concrete)
         for (let i = 1; i < 5; i++) p.boxC(0.11, 2.55, 5.1, -7 + i * 2.8, 1.5, 0, mats.concrete)
         p.boxC(14, 0.08, 0.18, 0, 0.12, 3.15, mats.steel)
+        for (const x of [-6.5,-3.9,-1.3,1.3,3.9,6.5]) for (const z of [-2.72,2.72]) {
+          p.boxC(.045,.13,.09,x,2.85,z,mats.steel); p.boxC(.24,.045,.24,x,2.95,z,mats.steel)
+        }
+        for(let x=-6.4;x<=6.41;x+=1.6) p.boxC(.09,.22,.09,x,3.22,2.58,mats.steel)
       })
       const shell = new THREE.Group(); shell.name = 'rainproof-xray-shell'; group.add(shell)
       batch(shell, p => {
@@ -50,13 +59,38 @@ export function build(opts = {}) {
       batch(frame, p => {
         for (const x of [-7, -4.2, -1.4, 1.4, 4.2, 7]) for (const z of [-2.65, 2.65]) p.boxC(0.075, 2.85, 0.075, x, 1.65, z, mats.steel)
         for (const z of [-2.65, 2.65]) p.boxC(14.1, 0.1, 0.1, 0, 3.04, z, mats.steel)
+        for (const z of [-2.69,2.69]) for (let x = -6.9; x <= 6.91; x += 1.4) {
+          p.boxC(.06,2.6,.12,x,1.55,z,mats.blue)
+          p.boxC(.2,.065,.13,x,.26,z,mats.steel); p.boxC(.2,.065,.13,x,2.86,z,mats.steel)
+        }
+        for (const z of [-2.69,2.69]) for (const y of [.4,1.5,2.7]) p.boxC(14,.065,.06,0,y,z,mats.blue)
       }, { enclosure: true, roof: true })
       const lids = new THREE.Group(); lids.name = 'removable-process-roof'; group.add(lids)
-      batch(lids, p => { for (let i = 0; i < 4; i++) p.boxC(2.65, 0.07, 5.15, -5.6 + i * 2.8, 3.1, 0, mats.steel) }, { roof: true })
+      batch(lids, p => {
+        for (let i = 0; i < 5; i++) {
+          const x=-5.6+i*2.8
+          p.boxC(2.65,.07,5.15,x,3.1,0,mats.blue)
+          p.boxC(.95,.08,1.35,x,3.17,0,mats.steel)
+          for(const dx of [-.24,.24]) p.boxC(.045,.12,.24,x+dx,3.26,0,mats.dark)
+          for(const dz of [-2.35,2.35]) for(const dx of [-1.05,1.05]) p.cyl(.035,.035,x+dx,3.16,dz,mats.steel,6)
+          p.cyl(.12,.27,x,3.27,-1.7,mats.dark,10); p.cyl(.18,.045,x,3.42,-1.7,mats.steel,12)
+        }
+      }, { roof: true })
       for (let i = 0; i < 5; i++) {
         const water = new THREE.Mesh(new THREE.BoxGeometry(2.63, 0.055, 4.92), i === 0 ? mats.influent : i === 4 ? mats.clear : mats.bio)
         water.name = 'process-water-' + (i + 1); water.position.set(-5.6 + i * 2.8, 1.52, 0); water.userData.chamber = i + 1; water.userData.noPick = true; group.add(water); chambers.push({ water, bio: i === 2, outlet: i === 4 })
       }
+      const uv = new THREE.Group(); uv.name = 'ultraviolet-disinfection-bank'; uv.position.set(5.6,1.52,0); group.add(uv)
+      const uvBuilder = new OwnedBuilder()
+      for(let z=-1.65;z<=1.651;z+=.55) {
+        uvBuilder.cyl(.065,2.05,0,.08,z,mats.uv,10,0,0,Math.PI/2)
+        uvBuilder.cyl(.105,.14,-.92,.08,z,mats.ivory,10,0,0,Math.PI/2)
+        uvBuilder.cyl(.105,.14,.92,.08,z,mats.ivory,10,0,0,Math.PI/2)
+      }
+      uvBuilder.build(uv,{cloneMaterials:false})
+      uvLamps=uv.children.find(mesh=>mesh.material===mats.uv)
+      uvLamps.userData.materialMutable=true
+      uv.userData.process = 'uv-disinfection'
       return group
     } },
     { name: '格栅提篮、电动葫芦与潜水搅拌器', build: () => {
@@ -69,6 +103,8 @@ export function build(opts = {}) {
         p.boxC(2.4, 0.13, 0.13, -5.6, 3.8, -0.45, mats.steel); p.boxC(0.4, 0.26, 0.32, -5.6, 3.58, -0.45, mats.blue)
         for (const x of [-5.65, -5.55]) p.cyl(0.018, 1.5, x, 2.7, -0.45, mats.dark, 6)
         p.boxC(0.4, 0.06, 0.3, -5.6, 1.96, -0.45, mats.steel)
+        p.boxC(.32,.16,1.9,-5.6,2.12,.2,mats.steel)
+        for(let i=0;i<6;i++) p.boxC(.035,.045,1.7,-5.78+i*.072,2.2,.2,mats.steel)
       })
       for (const [index, x] of [-5.5, -2.8].entries()) {
         const mixer = new THREE.Group(); mixer.name = index === 0 ? 'anaerobic-mixer' : 'anoxic-mixer'; mixer.position.set(x, 0.95, 1.45); group.add(mixer)
@@ -87,11 +123,25 @@ export function build(opts = {}) {
         for (const z of [-2.1, 2.1]) p.boxC(2.1, 0.06, 0.08, 0, 2.2, z, mats.steel)
         for (let z = -1.8; z < 2; z += 0.6) p.cyl(0.045, 2.1, 0, 0.42, z, mats.blue, 8, 0, 0, Math.PI / 2)
         p.cyl(0.07, 4.4, 1.05, 0.42, 0, mats.blue, 8, Math.PI / 2)
+        for (let z=-1.9; z<=1.91; z+=.38) p.cyl(.024,1.25,.52,1.15,z,mats.teal,6,0,0,.08)
+        for (const z of [-1.85,1.85]) p.boxC(2.15,.06,.075,0,2.22,z,mats.steel)
+        for(const z of [-1.9,1.9]) p.boxC(2.25,.07,.08,-2.8,2.2,z,mats.steel)
+        for(let x=-3.85;x<=-1.7;x+=.42) for(let z=-1.8;z<=1.81;z+=.6) p.cyl(.012,1.45,x,1.45,z,mats.dark,5)
+        p.boxC(2.35,.08,4.3,2.8,.45,0,mats.dark)
+        for(const z of [-2.18,2.18]) {
+          p.boxC(2.5,.3,.12,2.8,2.05,z,mats.steel)
+          for(let x=1.7;x<3.91;x+=.22) p.boxC(.08,.12,.04,x,2.24,z,mats.dark)
+        }
+        p.cyl(.09,4.5,2.8,.58,0,mats.blue,10,Math.PI/2)
       })
-      const carriers = [], discs = [], tubes = []
+      const carriers = [], discs = [], anoxicCarriers = [], tubes = []
       for (let z = -1.8; z <= 1.8; z += 0.6) for (let x = -0.9; x <= 0.91; x += 0.45) {
         discs.push([x, 0.48, z]); for (let y = 0.85; y < 2.1; y += 0.32) carriers.push([x, y, z])
       }
+      for(let z=-1.8;z<=1.81;z+=.6) for(let x=-3.9;x<=-1.8;x+=.42) {
+        for(let y=.85;y<2.1;y+=.34) anoxicCarriers.push([x,y,z,1,.9,1,(x+z)%2*.08])
+      }
+      instances(group, 'anoxic-zone-submerged-biofilm-carriers', new THREE.TorusGeometry(0.13,0.035,4,8), mats.teal, anoxicCarriers)
       instances(group, 'biofilm-carrier-matrix', new THREE.TorusGeometry(0.13, 0.035, 4, 8), mats.teal, carriers)
       instances(group, 'microporous-aeration-discs', new THREE.CylinderGeometry(0.13, 0.13, 0.05, 10), mats.dark, discs)
       for (let x = 1.85; x < 3.85; x += 0.32) for (let z = -1.9; z < 2; z += 0.34) tubes.push([x, 1.85, z, 1, 1, 1, -0.5])
@@ -101,31 +151,60 @@ export function build(opts = {}) {
     } },
     { name: '卵石滤床与水生芦苇湿地', build: () => {
       const group = makeGroup('constructed-wetland')
-      batch(group, p => { p.boxC(2.5, 0.22, 4.9, 5.6, 1.98, 0, mats.gravel); p.boxC(2.5, 0.15, 4.9, 5.6, 1.79, 0, mats.dark); p.cyl(0.13, 1.2, 7, 1.05, 0, mats.blue, 12, 0, 0, Math.PI / 2) })
+      batch(group, p => {
+        p.boxC(2.5, 0.22, 4.9, 11.1, 1.98, 0, mats.gravel); p.boxC(2.5, 0.15, 4.9, 11.1, 1.79, 0, mats.dark); p.cyl(0.13, 1.2, 12.5, 1.05, 0, mats.blue, 12, 0, 0, Math.PI / 2)
+        p.boxC(.16,.52,4.95,9.82,2.08,0,mats.stone); p.boxC(.16,.52,4.95,12.38,2.08,0,mats.stone)
+        p.boxC(.3,.16,4.95,12.68,1.7,0,mats.concrete); p.boxC(1.9,.13,4.95,13.75,1.59,0,mats.stone)
+        p.boxC(2.2,.08,.17,11.1,2.25,-2.52,mats.steel); p.boxC(2.2,.08,.17,11.1,2.25,2.52,mats.steel)
+      })
       wetlandSurface = new THREE.Mesh(new THREE.PlaneGeometry(2.32, 4.72, simple ? 6 : 12, simple ? 8 : 16), mats.clear.clone())
-      wetlandSurface.material.opacity = 0.36; wetlandSurface.rotation.x = -Math.PI / 2; wetlandSurface.position.set(5.6, 2.12, 0); wetlandSurface.name = 'dynamic-subsurface-wetland-water'; wetlandSurface.userData.noPick = true; group.add(wetlandSurface)
+      wetlandSurface.material.opacity = 0.36; wetlandSurface.rotation.x = -Math.PI / 2; wetlandSurface.position.set(11.1, 2.12, 0); wetlandSurface.name = 'dynamic-subsurface-wetland-water'; wetlandSurface.userData.noPick = true; group.add(wetlandSurface)
       const stones = [], stems = [], heads = []
       const stoneCount = simple ? 36 : 96, reedCount = simple ? 18 : 36
-      for (let i = 0; i < stoneCount; i++) stones.push([4.5 + (i % 8) * 0.31, 2.13, -2.1 + Math.floor(i / 8) * 0.38, 1, 0.65, 1])
-      for (let i = 0; i < reedCount; i++) { const x = 4.55 + (i % 6) * 0.4, z = -2 + Math.floor(i / 6) * 0.78, h = 0.85 + (i % 5) * 0.1; stems.push([x, 2.15 + h / 2, z, 1, h, 1, (i % 3 - 1) * 0.09]); heads.push([x, 2.15 + h, z]) }
+      for (let i = 0; i < stoneCount; i++) stones.push([10 + (i % 8) * 0.31, 2.13, -2.1 + Math.floor(i / 8) * 0.38, 1, 0.65, 1])
+      for (let i = 0; i < reedCount; i++) { const x = 10.05 + (i % 6) * 0.4, z = -2 + Math.floor(i / 6) * 0.78, h = 0.85 + (i % 5) * 0.1; stems.push([x, 2.15 + h / 2, z, 1, h, 1, (i % 3 - 1) * 0.09]); heads.push([x, 2.15 + h, z]) }
       instances(group, 'wetland-gravel-pebbles', new THREE.IcosahedronGeometry(0.14, 0), mats.gravel, stones)
-      instances(group, 'aquatic-reed-stems', new THREE.CylinderGeometry(0.018, 0.035, 1, 5), mats.green, stems)
-      instances(group, 'reed-seed-heads', new THREE.CylinderGeometry(0.045, 0.035, 0.23, 6), mats.dark, heads)
+      wetlandPlants = {
+        stems: instances(group, 'aquatic-reed-stems', new THREE.CylinderGeometry(0.018, 0.035, 1, 5), mats.green, stems),
+        heads: instances(group, 'reed-seed-heads', new THREE.CylinderGeometry(0.045, 0.035, 0.23, 6), mats.dark, heads),
+        stemTransforms: stems, headTransforms: heads,
+      }
       return group
     } },
     { name: '隔音罗茨风机房、光伏与视频球机', build: () => {
       const group = makeGroup('blower-pv-and-telemetry')
       const blower = new THREE.Group(); blower.name = 'roots-blower'; blower.position.set(-1.1, 0.2, -3.7); group.add(blower); equip.push({ key: 'roots-blower', category: '风机', object: blower })
-      batch(blower, p => { p.boxC(2.4, 0.14, 1.4, 0, 0.07, 0, mats.dark); p.cyl(0.31, 0.9, -0.5, 0.52, 0, mats.blue, 16, 0, 0, Math.PI / 2); p.cyl(0.35, 0.7, 0.5, 0.5, 0, mats.steel, 16, 0, 0, Math.PI / 2); p.cyl(0.1, 1.5, 0.6, 0.6, 0.6, mats.blue, 10, Math.PI / 2) })
+      batch(blower, p => {
+        p.boxC(2.4, 0.14, 1.4, 0, 0.07, 0, mats.dark); p.cyl(0.31, 0.9, -0.5, 0.52, 0, mats.blue, 16, 0, 0, Math.PI / 2); p.cyl(0.35, 0.7, 0.5, 0.5, 0, mats.steel, 16, 0, 0, Math.PI / 2); p.cyl(0.1, 1.5, 0.6, 0.6, 0.6, mats.blue, 10, Math.PI / 2)
+        p.cyl(.29,.48,-.5,.52,.48,mats.steel,12,0,0,Math.PI/2); p.cyl(.29,.48,.5,.5,.38,mats.steel,12,0,0,Math.PI/2)
+        p.cyl(.055,.72,1.05,.58,.58,mats.blue,8,Math.PI/2); p.cyl(.11,.09,1.05,.99,.58,mats.steel,8)
+      })
       const hood = new THREE.Group(); hood.name = 'acoustic-removable-blower-hood'; blower.add(hood)
       batch(hood, p => { for (const z of [-0.74, 0.74]) p.boxC(2.5, 1.4, 0.055, 0, 0.85, z, mats.ivory); for (const x of [-1.25, 1.25]) p.boxC(0.055, 1.4, 1.5, x, 0.85, 0, mats.ivory); p.boxC(2.55, 0.06, 1.55, 0, 1.58, 0, mats.ivory); for (let i = 0; i < 9; i++) p.boxC(0.15, 0.65, 0.06, -0.85 + i * 0.21, 0.85, 0.78, mats.dark) }, { enclosure: true, roof: true })
       const fan = new THREE.Group(); fan.name = 'blower-cooling-fan'; fan.position.set(-0.95, 0.54, 0); blower.add(fan)
       batch(fan, p => { for (let i = 0; i < 4; i++) p.boxC(0.035, 0.42, 0.08, 0, 0, 0, mats.steel, i * Math.PI / 4) }); root.userData.fan = fan
       const solar = new THREE.Group(); solar.name = 'pv-canopy-and-supports'; group.add(solar)
-      batch(solar, p => { for (const x of [2.3, 5.7]) for (const z of [-4.4, -3]) p.boxC(0.08, 3.5, 0.08, x, 1.95, z, mats.steel); p.boxC(4, 0.08, 2.1, 4, 3.75, -3.7, mats.steel); for (let i = 0; i < 6; i++) p.boxC(0.6, 0.045, 1.95, 2.4 + i * 0.64, 3.83, -3.7, mats.pv, -0.14) }, { roof: true, enclosure: true })
+      batch(solar, p => {
+        for (const x of [2.3, 5.7]) for (const z of [-4.4, -3]) p.boxC(0.08, 3.5, 0.08, x, 1.95, z, mats.steel)
+        p.boxC(4, 0.08, 2.1, 4, 3.75, -3.7, mats.steel)
+        for (let i = 0; i < 6; i++) {
+          const x=2.4+i*.64
+          p.boxC(0.6,0.045,1.95,x,3.83,-3.7,mats.pv,-.14)
+          p.boxC(.012,.018,1.85,x-.16,3.87,-3.7,mats.steel,-.14)
+          p.boxC(.012,.018,1.85,x,3.87,-3.7,mats.steel,-.14)
+          p.boxC(.012,.018,1.85,x+.16,3.87,-3.7,mats.steel,-.14)
+          for(const dz of [-.48,0,.48]) p.boxC(.55,.018,.012,x,3.87,-3.7+dz,mats.steel,-.14)
+        }
+      }, { roof: true, enclosure: true })
       batch(group, p => {
         p.boxC(0.75, 1.2, 0.4, 6.7, 0.9, -3.7, mats.ivory); p.boxC(0.55, 0.38, 0.04, 6.7, 1.18, -3.47, mats.dark)
         p.boxC(0.55, 0.8, 0.24, 2.4, 0.95, -3.5, mats.ivory); p.boxC(0.4, 0.12, 0.03, 2.4, 1.15, -3.36, mats.blue)
+        // Chemical dosing vessel, bund, tubing, and local pressure gauge.
+        p.cyl(.31,.9,1.3,.49,-3.3,mats.teal,16); p.cyl(.34,.1,1.3,.98,-3.3,mats.steel,16)
+        p.cyl(.045,.72,1.3,1.32,-3.3,mats.blue,8); p.cyl(.15,.07,1.3,1.72,-3.3,mats.ivory,12)
+        p.box(.92,.12,.82,1.3,.12,-3.3,mats.concrete); p.cyl(.12,.05,1.9,1.42,-3.3,mats.ivory,12,Math.PI/2)
+        p.cyl(.012,.22,1.9,1.43,-3.3,mats.wood,6,0,0,.35)
+        for(let rib=-5.2;rib<=-2.2;rib+=.5) p.boxC(.035,.035,.94,2.35,3.9,rib,mats.steel)
         p.cyl(0.055, 4.2, -7.2, 2.3, 3.8, mats.steel, 10); p.boxC(0.65, 0.08, 0.08, -6.9, 4.3, 3.8, mats.steel)
         p.cyl(0.16, 0.14, -6.6, 4.14, 3.8, mats.ivory, 12)
       })
@@ -160,6 +239,12 @@ export function build(opts = {}) {
           p.boxC(4.9, 0.2, 7.5, x - 2.15, 3.95, z, mats.tile, 0, 0, 0.48)
           p.boxC(4.9, 0.2, 7.5, x + 2.15, 3.95, z, mats.tile, 0, 0, -0.48)
           p.boxC(0.28, 0.3, 7.7, x, 5.1, z, mats.dark)
+          for(let row=0;row<6;row++) for(let tile=-3;tile<=3;tile++) {
+            const zz=z-3.05+tile*.92, offset=(row%2)*.42
+            p.boxC(.72,.055,.035,x-2.1+row*.82+offset,3.88+row*.34,zz,mats.stone,0,0,.48)
+            p.boxC(.72,.055,.035,x+2.1-row*.82-offset,3.88+row*.34,zz,mats.stone,0,0,-.48)
+          }
+          p.boxC(8.8,.14,.18,x,2.85,z+3.82,mats.dark)
           for (const dx of [-2.7, 2.7]) for (const dz of [-3.18, 3.18]) p.boxC(0.34, 3.2, 0.34, x + dx, 1.48, z + dz, mats.plaster)
           for (const wx of [-2.35, 2.35]) { p.boxC(0.92, 1.2, 0.08, x + wx, 1.92, z + 3.21, mats.dark); p.boxC(0.92, 0.08, 0.13, x + wx, 2.54, z + 3.24, mats.wood) }
           p.boxC(1.1, 2.2, 0.13, x, 1.12, z + 3.26, mats.wood)
@@ -178,6 +263,13 @@ export function build(opts = {}) {
         p.boxC(74, 0.26, 3.4, 0, -0.02, 25, mats.blue)
         p.boxC(74, 0.38, 1.2, 0, 0.08, 23, mats.stone); p.boxC(74, 0.38, 1.2, 0, 0.08, 27, mats.stone)
         for (let x = -35; x < 36; x += 2) p.boxC(1.45, 0.018, 1.2, x, -0.115, -27, mats.green)
+        // Downstream planted polishing channel and riprap lined creek to the village river.
+        p.boxC(13,.18,2.8,13.8,1.02,1.6,mats.gravel); p.boxC(12.6,.07,2.25,13.8,1.15,1.6,mats.clear)
+        p.boxC(12.8,.42,.18,13.8,1.25,.13,mats.stone); p.boxC(12.8,.42,.18,13.8,1.25,3.08,mats.stone)
+        p.boxC(2.1,.18,2.5,20.8,.92,1.6,mats.stone)
+        for(let x=8.2;x<20;x+=.85) { p.cyl(.025,.74,x,1.46,.48,mats.green,5); p.cyl(.025,.68,x+.24,1.43,2.65,mats.green,5) }
+        for(let x=8.5;x<19.5;x+=1.15) p.boxC(.72,.08,.22,x,.63,1.58,mats.stone)
+        p.boxC(16,.22,.18,13.5,.16,5.4,mats.green); p.boxC(16,.18,.18,13.5,.16,7.2,mats.green)
       })
       const treeData = [], shrubData = []
       const treeCount = simple ? 16 : 34
@@ -269,6 +361,19 @@ export function build(opts = {}) {
     root.userData.elapsed = t
     if (root.userData.running) { rotors.forEach((rotor, i) => { rotor.rotation.y += Math.min(dt, 0.05) * (i ? 0.8 : -0.65) }); if (root.userData.fan) root.userData.fan.rotation.x += Math.min(dt, 0.05) * 8 }
     if (bubbles && root.userData.running) { const pos = bubbles.geometry.attributes.position; for (let i = 0; i < pos.count; i++) pos.setXYZ(i, -0.95 + (i % 6) * 0.38 + Math.sin(t + i) * 0.04, 0.55 + (t * (0.35 + i % 5 * 0.08) + i * 0.27) % 1.85, -1.8 + (i % 7) * 0.6); pos.needsUpdate = true }
+    if(wetlandPlants) {
+      wetlandPlants.stemTransforms.forEach(([x,y,z,sx,sy,sz],i)=>{
+        plantDummy.position.set(x+Math.sin(t*.85+i*.7)*.12,y,z+Math.cos(t*.7+i*.6)*.07)
+        plantDummy.scale.set(sx,sy,sz); plantDummy.rotation.set(0,0,(i%3-1)*.09+Math.sin(t*.8+i)*.045); plantDummy.updateMatrix(); wetlandPlants.stems.setMatrixAt(i,plantDummy.matrix)
+      })
+      wetlandPlants.stems.instanceMatrix.needsUpdate=true
+      wetlandPlants.headTransforms.forEach(([x,y,z],i)=>{
+        plantDummy.position.set(x+Math.sin(t*.85+i*.7)*.12,y,z+Math.cos(t*.7+i*.6)*.07)
+        plantDummy.scale.set(1,1,1); plantDummy.rotation.set(0,0,Math.sin(t*.8+i)*.05); plantDummy.updateMatrix(); wetlandPlants.heads.setMatrixAt(i,plantDummy.matrix)
+      })
+      wetlandPlants.heads.instanceMatrix.needsUpdate=true
+    }
+    if(uvLamps) uvLamps.material.emissiveIntensity=.55+.18*Math.sin(t*1.6)
     if (lamps.red) lamps.red.material.emissiveIntensity = root.userData.warning ? (Math.floor(t * 4) % 2 ? 2.2 : 0.08) : 0
   }
   root.userData.stages = stages.map(stage => ({ ...stage, build: () => { if (disposed) return null; const group = stage.build(); root.add(group); root.userData.updateState(state); root.userData.setShellOpacity(alpha); root.userData.setRoofCut(roofCut); for (const entry of equip) entry.object.userData.__equip = entry; return group } }))

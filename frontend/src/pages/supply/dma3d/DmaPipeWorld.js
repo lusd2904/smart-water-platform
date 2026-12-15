@@ -4,7 +4,7 @@ import { M } from '../../wwtp/twin3d/core/materials.js'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { WaterEffects } from '../../../components/twin3d/index.js'
 
-const PIPE_LIMIT = 20 // 静态材质合并 + 20 管段 + HGL/特效：含透明面渲染仍不超过 60 draw calls。
+const PIPE_LIMIT = 20 // 管件、街区按材质合批；导入的大型 GIS 网络保持固定管段预算。
 const FALLBACK = [
   { id: 'demo-main-a', tier: 1, pressMPa: 0.45, path: [[-21, 0], [-8, 0]] },
   { id: 'demo-main-b', tier: 1, pressMPa: 0.4, path: [[-8, 0], [7, 0]] },
@@ -15,6 +15,9 @@ const FALLBACK = [
   { id: 'demo-house-n2', tier: 3, pressMPa: 0.24, path: [[3, 12], [3, 17]] },
   { id: 'demo-house-s1', tier: 3, pressMPa: 0.22, path: [[11, -12], [11, -17]] },
   { id: 'demo-house-s2', tier: 3, pressMPa: 0.2, path: [[17, -12], [17, -17]] },
+  { id: 'demo-ring-n', tier: 2, pressMPa: 0.32, path: [[4, 12], [20, 12], [20, 0]] },
+  { id: 'demo-ring-s', tier: 2, pressMPa: 0.31, path: [[18, -12], [20, -12], [20, 0]] },
+  { id: 'demo-ring-west', tier: 2, pressMPa: 0.35, path: [[7, -12], [-21, -12], [-21, 0]] },
 ]
 const clamp = (v, lo = 0.15, hi = 0.55) => THREE.MathUtils.clamp(v, lo, hi)
 const number = (v, fallback) => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback
@@ -117,6 +120,22 @@ function buildStations(root, locations, startIndex = 0) {
       }
     }
     b.cyl(0.29, 1.05, x, y, z, M.blue, 20, 0, 0, Math.PI / 2)
+    b.add(new THREE.TorusGeometry(0.76, 0.075, 8, 28), M.graphite, x, -0.04, z, Math.PI / 2)
+    for (const dx of [-.3, .3]) b.boxC(.045, 1.5, .05, x + dx, -.95, z - .78, M.chrome)
+    for (let rung = 0; rung < 7; rung++) b.boxC(.64, .045, .06, x, -1.62 + rung * .22, z - .78, M.chrome)
+    for (const dz of [-1.13, 1.13]) b.box(2.55, 0.16, 0.18, x, -0.95, z + dz, M.concreteDark)
+    // Rear semicircle is retained; the camera-facing half exposes the valve and brick courses.
+    b.add(new THREE.CylinderGeometry(1.18, 1.18, 1.65, 24, 1, true, Math.PI / 2, Math.PI), M.brick, x, -1.02, z)
+    for (let row = 0; row < 6; row++) b.add(new THREE.TorusGeometry(1.19, .024, 4, 20, Math.PI), M.concreteDark, x, -1.75 + row * .26, z, Math.PI / 2, 0, Math.PI / 2)
+    b.cyl(.68,.09,x+1.65,.12,z,M.graphite,24)
+    for (let line=-2;line<=2;line++) b.boxC(1.0,.016,.035,x+1.65,.175,z+line*.18,M.steel)
+    if (i === 1) {
+      b.cyl(.07,2.8,x+1.6,1.5,z+.95,M.steel,10)
+      b.boxC(.4,.65,.25,x+1.6,2.5,z+.95,M.ivory)
+      b.boxC(.28,.25,.03,x+1.6,2.6,z+1.09,M.screen)
+      b.boxC(.75,.045,.5,x+1.6,2.9,z+.95,M.navy,0,0,-.18)
+      b.cyl(.018,.42,x+1.78,3.08,z+.95,M.graphite,6)
+    }
     if (i < 2) {
       b.cyl(0.15, 0.72, x, -0.62, z, M.steel, 16)
       b.cyl(0.34, 0.08, x, -0.23, z, i === 0 ? M.red : M.cyan, 24)
@@ -163,34 +182,90 @@ function buildCityCrossSection(root, lowGpu, pipes) {
     b.add(geometry, [M.asphalt, M.grass, observationGlass][i])
   })
   // Curbs and continuous lane dividers.
-  for (const z of [-6.7, 6.7]) b.box(52, 0.16, 0.18, 0, 0.1, z, M.concreteLight)
-  for (const x of [-2.6, 2.6]) b.box(0.12, 0.012, 44, x, 0.05, 0, M.yellow)
+  for (const side of [-1, 1]) for (const sign of [-1, 1]) {
+    b.box(19, .16, .18, sign * 16.5, .1, side * 6.7, M.concreteLight)
+    b.box(.18, .16, 15, side * 6.7, .1, sign * 14.5, M.concreteLight)
+    b.box(.1,.016,14,side * .25,.11,sign * 15,M.yellow)
+    b.box(18,.016,.1,sign * 17,.11,side * .25,M.yellow)
+  }
   // Crosswalk bars at each approach.
   for (const sign of [-1, 1]) for (let i = -4; i <= 4; i++) {
-    b.box(0.58, 0.016, 0.12, i * 0.72, 0.052, sign * 5.35, M.white)
-    b.box(0.12, 0.016, 0.58, sign * 5.35, 0.052, i * 0.72, M.white)
+    b.box(0.48, 0.016, 1.6, i * 0.72, 0.11, sign * 5.35, M.white)
+    b.box(1.6, 0.016, 0.48, sign * 5.35, 0.11, i * 0.72, M.white)
+  }
+  for (let mark = -19; mark <= 19; mark += 4) {
+    if (Math.abs(mark) < 8) continue
+    b.box(0.13, 0.015, 1.75, -1.25, 0.11, mark, M.white)
+    b.box(1.75, 0.015, 0.13, mark, 0.11, -1.25, M.white)
+  }
+  for (const sign of [-1, 1]) {
+    const z = sign * 9.8, x = sign * 9.8
+    b.box(.16,.02,1.15,sign * 3.8,.11,z,M.white)
+    b.boxC(.62,.02,.15,sign * 3.8-.2,.12,z-sign*.5,M.white,0,sign*Math.PI/4)
+    b.boxC(.62,.02,.15,sign * 3.8+.2,.12,z-sign*.5,M.white,0,-sign*Math.PI/4)
+    b.box(1.15,.02,.16,x,.11,-sign*3.8,M.white)
+    b.boxC(.15,.02,.62,x-sign*.5,.12,-sign*3.8-.2,M.white,0,sign*Math.PI/4)
+    b.boxC(.15,.02,.62,x-sign*.5,.12,-sign*3.8+.2,M.white,0,-sign*Math.PI/4)
+  }
+  for (const side of [-1, 1]) for (let x = -25; x < 26; x += 0.75) {
+    b.box(0.68, 0.04, 0.62, x + 0.34, 0.045, side * 7.7, (Math.round(x / .75) % 2) ? M.concreteTop : M.concreteLight)
+  }
+  for (const side of [-1, 1]) for (let z = -21; z < 22; z += 0.75) {
+    b.box(0.62, 0.04, 0.68, side * 7.7, 0.045, z + 0.34, (Math.round(z / .75) % 2) ? M.concreteTop : M.concreteLight)
+  }
+  for (const side of [-1, 1]) for (let i = -4; i <= 4; i++) {
+    b.box(0.62, 0.022, 0.38, i * 0.72, 0.07, side * 7.05, M.yellow)
+    b.box(0.38, 0.022, 0.62, side * 7.05, 0.07, i * 0.72, M.yellow)
   }
   // Kerbed planted median, trees, street lights and recognizable red hydrants.
   for (const x of [-21, -14, 14, 21]) {
-    b.cyl(0.13, 1.8, x, 0.98, 9.1, M.concreteDark, 8); b.cyl(0.74, 1.05, x, 2.16, 9.1, M.grass, 10)
-    if (!lowGpu || Math.abs(x) === 14) { b.cyl(0.13, 2.8, x + 1.1, 1.48, 9.1, M.concreteDark, 8); b.cyl(0.48, 0.14, x + 1.1, 2.93, 9.1, M.yellow, 10) }
+    b.cyl(0.18, 1.25, x, 0.72, 9.1, M.pallet, 8); b.cyl(0.62, 1.02, x, 1.95, 9.1, M.grass, 10)
+    b.cyl(0.55, 0.72, x - .38, 2.05, 9.18, M.grass, 8); b.cyl(.52, .62, x + .38, 1.9, 9.04, M.grass, 8)
+    if (!lowGpu || Math.abs(x) === 14) {
+      const lx = x + 1.1
+      b.cyl(0.11, 3.1, lx, 1.55, 9.1, M.graphite, 10); b.cyl(0.28, 0.08, lx, 3.12, 9.1, M.chrome, 12)
+      b.cyl(0.38, 0.12, lx, 3.08, 9.35, M.white, 12); b.box(.6,.09,.1,lx,3.06,9.02,M.white)
+    }
   }
   for (const x of [-23, 23]) {
-    b.cyl(0.16, 0.72, x, 0.4, 0, M.red, 12); b.cyl(0.28, 0.16, x, 0.78, 0, M.red, 12)
-    b.cyl(0.12, 0.52, x - 0.24, 0.42, 0, M.red, 8, 0, 0, Math.PI / 2)
+    b.cyl(0.16, 0.72, x, 0.56, 8.15, M.red, 12); b.cyl(0.25, 0.12, x, .99, 8.15, M.red, 12)
+    b.cyl(0.12, 0.64, x, .64, 8.15, M.red, 10, 0, 0, Math.PI / 2)
+    for(const dx of [-.35,.35]) b.cyl(.13,.07,x+dx,.64,8.15,M.chrome,10,0,0,Math.PI/2)
+    b.cyl(.26,.06,x,.18,8.15,M.graphite,12)
   }
   // Transparent podiums and block outlines frame the open utility section.
   for (const [x, z, w, d, h] of [[-18,-17,10,9,7],[-7,-17,8,9,5],[18,-17,10,9,8],[-18,17,10,9,6],[7,17,8,9,7],[18,17,10,9,5]]) {
     b.box(w, 0.24, d, x, 0.12, z, M.concreteLight)
-    b.box(w - 0.5, h, d - 0.5, x, h / 2 + 0.24, z, M.concreteLight)
+    b.box(w - 0.5, h, d - 0.5, x, h / 2 + 0.24, z, M.concreteTop)
+    b.box(w - 0.36, h - 0.22, .09, x, (h - .22) / 2 + .26, z + d / 2 - .2, M.concreteLight)
     b.box(w, 0.2, d, x, h + 0.34, z, M.concreteTop)
     for (let floor = 1; floor < Math.floor(h / 1.6); floor++) {
       const y = floor * 1.6 + 0.24
       b.box(w - 0.5, 0.12, 0.08, x, y - 0.56, z + d / 2 - 0.22, M.blue)
       b.box(w, 0.045, 0.12, x, y - 0.8, z + d / 2 - 0.16, M.concreteTop)
-      for (let wx = -w / 2 + 0.9; wx < w / 2 - 0.4; wx += 1.15) { b.box(0.78, 0.86, 0.07, x + wx, y, z + d / 2 - 0.18, M.glassTint); b.box(0.06, 0.9, 0.09, x + wx, y, z + d / 2 - 0.13, M.chrome) }
+      for (let wx = -w / 2 + 0.9; wx < w / 2 - 0.4; wx += 1.15) {
+        b.box(0.8, 0.88, 0.07, x + wx, y, z + d / 2 - 0.18, M.glassTint)
+        b.box(0.06, 0.92, 0.1, x + wx, y, z + d / 2 - 0.12, M.chrome)
+        b.box(0.84, 0.055, 0.1, x + wx, y - .48, z + d / 2 - 0.12, M.chrome)
+        b.box(.8,.035,.45,x+wx,y-.55,z+d/2+.03,M.concreteTop)
+      }
+      if (floor === 1) {
+        b.box(w - 1.3, 0.12, 0.18, x, 0.6, z + d / 2 + .02, M.red)
+        for (let bay = -w / 2 + .7; bay < w / 2 - .5; bay += 1.25) {
+          b.box(.86,.68,.1,x+bay,.95,z+d/2-.12,M.blue); b.box(.88,.08,.16,x+bay,.6,z+d/2-.06,M.yellow)
+        }
+      }
     }
-    b.box(w - 1, 1.2, d - 1, x, h + 1.02, z, M.concreteLight)
+    for (const dz of [-d/2+.2,d/2-.2]) b.box(w,.45,.15,x,h+.44,z+dz,M.concreteLight)
+    for (const dx of [-w/2+.2,w/2-.2]) b.box(.15,.45,d,x+dx,h+.44,z,M.concreteLight)
+    for (const dx of [-w/2+1,w/2-1]) {
+      b.box(.68,.54,.55,x+dx,h+.53,z,M.ivory)
+      for(let grille=0;grille<5;grille++) b.box(.5,.035,.025,x+dx,h+.58+grille*.085,z+.29,M.graphite)
+    }
+    if (!lowGpu) { b.cyl(.42,.82,x+.5,h+1.33,z-.45,M.steel,12); b.cyl(.56,.18,x-.75,h+1.0,z-.5,M.blue,14); b.cyl(.12,.65,x-.75,h+1.4,z-.5,M.steel,8) }
+    b.box(w-1.2,1.16,.08,x,.88,z+d/2-.11,M.graphite); b.box(w-1.45,.68,.07,x,.9,z+d/2-.05,M.glassTint)
+    b.box(w-1.05,.12,.22,x,1.65,z+d/2+.02,M.red)
+    for (let wx=-w/2+1;wx<w/2;wx+=1.25) b.box(.045,1.2,.12,x+wx,.86,z+d/2+.02,M.chrome)
   }
   // Low school block and playground outline among the mixed-use buildings.
   b.box(8, 3.2, 6, 0, 1.6, 17, M.concreteLight); b.box(8.4, 0.22, 6.4, 0, 3.32, 17, M.concreteTop)
@@ -199,13 +274,46 @@ function buildCityCrossSection(root, lowGpu, pipes) {
   b.build(root, { shadow: false })
   // Exposed transparent soil prism: strata edge bands and trench walls.
   const soil = new THREE.Group(); soil.name = 'Transparent soil cutaway'; soil.userData.cutaway = true; root.add(soil)
-  const layers = [[-0.42, 0.35, 0xc99b67, 0.16],[-0.88, 0.5, 0xa87752, 0.12],[-1.43, 0.58, 0x745743, 0.1]]
+  const layers = [[-.12,.18,0x303737],[-.39,.35,0xaaa28d],[-.95,.77,0xb38c64],[-1.65,.64,0x6e503d]]
   layers.forEach(([y, height, color]) => {
-    const material = new THREE.MeshBasicMaterial({ color })
+    const material = new THREE.MeshStandardMaterial({ color, roughness: 1, transparent: true, opacity: .18, depthWrite: false })
     for (const [w, d, x, z] of [[52,.28,0,-22], [52,.28,0,22], [.28,44,-26,0], [.28,44,26,0]]) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), material); mesh.position.set(x, y, z); mesh.userData.noPick = true; soil.add(mesh)
     }
   })
+}
+function buildNetworkDetails(root, pipes, lowGpu) {
+  const b = new OwnedBuilder(), orientation = new THREE.Quaternion(), forward = new THREE.Vector3(0,0,1)
+  const jointNodes = new Map()
+  for(const pipe of pipes) {
+    const radius = pipe.tier === 1 ? .3 : pipe.tier === 2 ? .2 : .12
+    pipe.points.forEach(point => {
+      const id = point.x.toFixed(2) + ':' + point.z.toFixed(2)
+      const node = jointNodes.get(id) || { point, radius, count: 0 }; node.count++; node.radius = Math.max(radius,node.radius); jointNodes.set(id,node)
+    })
+    pipe.points.slice(1).forEach((end,index) => {
+      const start=pipe.points[index], axis=end.clone().sub(start), length=axis.length()
+      if(length < .1) return
+      axis.normalize(); orientation.setFromUnitVectors(forward,axis)
+      const step=lowGpu ? 4.5 : 2.8
+      for(let offset=.25;offset<length;offset+=step) {
+        const point=start.clone().addScaledVector(axis,offset)
+        const ring=new THREE.TorusGeometry(radius*1.12,radius*.14,5,12); ring.applyQuaternion(orientation)
+        b.add(ring,M.graphite,point.x,point.y,point.z)
+        const flange=new THREE.TorusGeometry(radius*1.16,.025,5,12); flange.applyQuaternion(orientation)
+        b.add(flange,M.steel,point.x+axis.x*.12,point.y,point.z+axis.z*.12)
+      }
+    })
+  }
+  for(const {point,radius,count} of jointNodes.values()) {
+    if(count>1) b.add(new THREE.SphereGeometry(radius*1.16,10,8),M.pipeBlue,point.x,point.y,point.z)
+    b.boxC(.85,.22,.8,point.x,-1.92,point.z,M.concreteDark)
+    if(count>2) {
+      b.cyl(radius*.65,.8,point.x,-1.1,point.z,M.pipeBlue,10)
+      b.cyl(radius*.9,.08,point.x,-.7,point.z,M.steel,10)
+    }
+  }
+  b.build(root,{shadow:false})
 }
 const HGL_STOPS = PRESSURE_STOPS
 const HGL_COLOR = new THREE.Color()
@@ -273,6 +381,7 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
     locations.forEach((point, i) => labels.push(engine.labels.add({ id: 'dma-station-' + i, anchor: point.clone().setY(-0.02), priority: 8,
       html: '<b>' + ['控制阀门井', 'DMA 边界电磁流量计井', '测压井'][i] + '</b>', cls: 'dma3d-station' })))
     tasks.push({ name: '水力水头曲面', build: () => { updateHgl = makeHgl(world, data); return null } })
+    tasks.push({ name: '球墨铸铁承插接口与混凝土支墩', build: () => { const group=new THREE.Group(); group.name='ductile-iron-network-fittings'; buildNetworkDetails(group,data,engine.lowGpu); world.add(group); return group } })
     data.forEach(pipe => tasks.push({ name: '分区管道 ' + pipe.name, build: () => {
       const fx = WaterEffects.createFlowPipe(pipe.points.map(p => p.toArray()), { radius: pipe.tier === 1 ? 0.3 : pipe.tier === 2 ? 0.2 : 0.12, color: 0xffffff, arrowColor: P.lineWaterArrow, speed: 1 })
       setPipePressureGradient(fx, pipe.pressure, Math.max(0.15, pipe.pressure - 0.05))
