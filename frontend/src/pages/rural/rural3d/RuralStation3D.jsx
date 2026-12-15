@@ -14,16 +14,21 @@ const CAMERAS = {
   wetland: { label: '生态出水', position: new THREE.Vector3(12, 6, 10), target: new THREE.Vector3(4.8, 1.5, 0) },
 }
 const num = (v, digits = 1) => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : '--'
+const THEME_KEY = 'sw:twin3d-theme'
+const readTheme = () => { try { return localStorage.getItem(THEME_KEY) === 'night' ? 'night' : 'day' } catch { return 'day' } }
+const RAIN_LEVELS = [0, 8, 18, 35, 60, 90].map((rainMmH, index) => ({ rainMmH, label: ['无雨', '微雨', '中雨', '大雨', '暴雨', '特大暴雨'][index] }))
 
 export default function RuralStation3D({ station = {}, detail, onClose }) {
-  const engineRef = useRef(null), loaderRef = useRef(null), modelRef = useRef(null), fxRef = useRef([]), stormRef = useRef(null), currentRef = useRef(null)
+  const engineRef = useRef(null), loaderRef = useRef(null), modelRef = useRef(null), fxRef = useRef([]), stormRef = useRef(null), currentRef = useRef(null), themeRef = useRef('day'), themeApplyRef = useRef(null)
   const [engine, setEngine] = useState(null), [error, setError] = useState(null)
   const [view, setView] = useState('all'), [shellOpacity, setShellOpacity] = useState(0.4), [cut, setCut] = useState(false), [loadProgress, setLoadProgress] = useState(0)
-  const storm = useStormSim({ scope: 'network' })
+  const [theme, setTheme] = useState(readTheme)
+  themeRef.current = theme
+  const storm = useStormSim({ scope: 'rural' })
   stormRef.current = storm
   const current = useMemo(() => ({ ...station, ...(detail?.station || {}) }), [station, detail?.station])
   currentRef.current = current
-  const engineOpts = useMemo(() => ({ background: 0x06111e, shadowRadius: 28 }), [])
+  const engineOpts = useMemo(() => ({ background: 0x9bc9df, shadowRadius: 28 }), [])
   const onEngineReady = useCallback(instance => setEngine(instance), [])
   useEffect(() => {
     if (!engine || engine.disposed) return undefined
@@ -34,16 +39,25 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
     model.visible = false
     engine.root.add(model)
     let rain, weather, flow, radar
-    const baseline = { background: engine.scene.background?.clone(), lights: [] }
+    const baseline = { background: engine.scene.background?.clone(), lights: [], fog: engine.scene.fog, environmentIntensity: engine.scene.environmentIntensity }
     engine.scene.traverse(node => { if (node.isLight) baseline.lights.push([node, node.intensity]) })
+    const applyTheme = mode => {
+      const day = mode === 'day'
+      if (engine.scene.background?.isColor) engine.scene.background.setHex(day ? 0x9bc9df : 0x071523)
+      engine.scene.fog = day ? new THREE.Fog(0xc6d9df, 48, 120) : null
+      baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity * (day ? 1.2 : 0.48) })
+      engine.scene.environmentIntensity = day ? 1 : 0.42
+    }
+    themeApplyRef.current = applyTheme
+    applyTheme(themeRef.current)
     const steps = model.userData.stages.map((stage, index) => ({ ...stage, name: stage.name || '站区设施 ' + (index + 1), build: () => { if (!active || engine.disposed) return null; const group = stage.build(); engine.markActive(); return group } }))
     steps.push({ name: '流光、降雨与预警雷达', build: () => {
       if (!active || engine.disposed) return null
       const stage = new THREE.Group()
       rain = WaterEffects.createRainField({ count: engine.lowGpu ? 64 : 360, area: [36, 24], height: 22, color: 0xa6d8f2 }); rain.points.visible = false; stage.add(rain.points)
-      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [36, 24], height: 22, count: engine.lowGpu ? 100 : 360 })
+      weather = WaterEffects.createWeatherAtmosphere?.(engine.scene, { area: [78, 58], height: 28, count: engine.lowGpu ? 72 : 420 })
       weather?.group?.removeFromParent(); if (weather?.group) stage.add(weather.group)
-      flow = WaterEffects.createFlowPipe([[-7.8, 1.5, 0], [-7, 1.5, 0], [-5.5, 1.5, 0]], { radius: 0.08, speed: 0.7 })
+      flow = WaterEffects.createFlowPipe([[-18, 0.35, 8], [-12, 0.4, 7], [-8, 0.45, 3], [-5.5, 1.45, 0]], { radius: 0.1, speed: 0.7 })
       radar = WaterEffects.createBeaconRing({ radius: 1, height: 5, color: 0xff9255 }); radar.group.position.set(6.7, 0.1, 3.5); radar.group.visible = false; stage.add(flow.mesh, radar.group)
       fxRef.current = [rain, flow, radar, weather].filter(Boolean); return stage
     } })
@@ -55,25 +69,36 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
       const hydraulics = live?.hydraulics, runoff = Math.max(0, Math.min(1, hydraulics?.pipe?.fillRatio ? (hydraulics.pipe.fillRatio - 0.32) / 0.73 : 0))
       Object.assign(frameState, currentRef.current)
       frameState.stormRunoff = runoff
+      frameState.stormRainMmH = rainMmH
       model.userData.updateState?.(frameState)
       model.userData.animate?.(t, dt)
       rain?.update(dt, rainfall); if (rain) rain.points.visible = rainMmH > 0
       weather?.update?.(t, dt, rainfall)
+      const day = themeRef.current === 'day'
+      if (engine.scene.background?.isColor) engine.scene.background.setHex(day ? 0x9bc9df : 0x071523)
+      baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity * (day ? 1.2 : 0.48) * (1 - rainfall * 0.3) })
       flow?.update(dt * (live?.hydraulics?.pipe?.flowSpeedMult || 1))
-      const warning = currentRef.current.powerAnom || currentRef.current.compliant === false || runoff > 0.6
+      const warning = currentRef.current.powerAnom || currentRef.current.compliant === false || runoff > 0.78
       if (radar) { radar.group.visible = !!warning; radar.update(t, warning) }
-      if (!weather) {
-        if (baseline.background) engine.scene.background.copy(baseline.background).multiplyScalar(1 - rainfall * 0.55)
-        baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity * (1 - rainfall * 0.55) })
-      }
     })
     return () => {
       active = false; loader.cancel(); loader.dispose?.(); engine.setTick(null)
       fxRef.current.forEach(effect => { (effect.mesh || effect.points || effect.group)?.removeFromParent(); effect.dispose?.() }); fxRef.current = []
       model.userData.dispose(); model.removeFromParent(); if (modelRef.current === model) modelRef.current = null
+      if (themeApplyRef.current === applyTheme) themeApplyRef.current = null
       baseline.lights.forEach(([light, intensity]) => { light.intensity = intensity }); if (baseline.background) engine.scene.background = baseline.background
+      engine.scene.fog = baseline.fog; engine.scene.environmentIntensity = baseline.environmentIntensity
     }
   }, [engine, station.id, station.code])
+  useEffect(() => {
+    const sync = () => setTheme(readTheme())
+    window.addEventListener('storage', sync)
+    window.addEventListener('sw:twin3d-theme-change', sync)
+    return () => { window.removeEventListener('storage', sync); window.removeEventListener('sw:twin3d-theme-change', sync) }
+  }, [])
+  useEffect(() => {
+    themeApplyRef.current?.(theme)
+  }, [theme])
   useEffect(() => { if (modelRef.current) modelRef.current.userData.updateState?.(current) }, [current])
   useEffect(() => { engineRef.current?.goView(view) }, [view])
   useEffect(() => { engineRef.current?.setShellOpacity(shellOpacity); modelRef.current?.userData.setShellOpacity(shellOpacity) }, [shellOpacity])
@@ -82,16 +107,19 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
   const dataMeta = current.dataMeta
   const qualityName = { good: '正常', stale: '已过期', missing: '缺测' }[dataMeta?.quality] || '缺测'
   const timestamp = dataMeta?.timestamp ? new Date(dataMeta.timestamp).toLocaleString('zh-CN', { hour12: false }) : '--'
+  const rainRunoff = Math.max(0, Math.min(1, ((storm.hydraulics?.pipe?.fillRatio || 0.32) - 0.32) / 0.73))
+  const rainTier = rainRunoff < 0.08 ? 1 : rainRunoff < 0.2 ? 2 : rainRunoff < 0.38 ? 3 : rainRunoff < 0.58 ? 4 : rainRunoff < 0.8 ? 5 : 6
+  const equalizationLevel = Math.min(99, 46 + rainRunoff * 52)
   const data = [['负荷率', num(current.loadRate) + '%'], ['日耗电', num(current.dailyKwh) + ' kWh'], ['出水', current.compliant === false ? '超标' : current.compliant === true ? '达标' : '--'], ['连续零电量', num(current.zeroDays, 0) + ' 天']]
   return <section className="r3d-wrap" aria-label="农村污水处理站三维孪生">
     <TwinCanvas className="r3d-canvas" engineOpts={engineOpts} views={CAMERAS} activeView={view} onView={setView} roofCut={cut}  shellAlpha={shellOpacity}  loadProgress={loadProgress} error={error} loading={loadProgress === 0} onEngineReady={onEngineReady}>
       <div className="r3d-overlay">
         <div className="r3d-demo-badge" role="status">演示数据 · {dataMeta?.source || 'ext_seed'} · {qualityName}<small>数据时间 {timestamp} · 暴雨面板为本地推演</small></div>
         <header className="r3d-head"><div className="r3d-title"><span className={'r3d-status ' + (current.status || 'offline')} /><div><strong>{current.name || '农村污水一体化处理站'}</strong><small>{current.code || current.id || '--'} · {current.town || '--'} · {current.process || '五室生物处理'}</small></div></div><div className="r3d-head-meta"><span>{current.capacity ?? '--'} m³/d</span><span className={'r3d-state ' + (current.status || 'offline')}>{statusName}</span>{onClose && <button type="button" className="r3d-close" onClick={onClose} aria-label="关闭三维孪生">×</button>}</div></header>
-        <nav className="r3d-views" aria-label="三维机位"><SceneIntroButton scene="ruralStation" />{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}</nav>
+        <nav className="r3d-views" aria-label="三维机位"><SceneIntroButton scene="ruralStation" />{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}<button type="button" className="r3d-theme-toggle" aria-pressed={theme === 'night'} onClick={() => { const next = theme === 'day' ? 'night' : 'day'; try { localStorage.setItem(THEME_KEY, next) } catch { /* storage can be disabled */ } setTheme(next); window.dispatchEvent(new CustomEvent('sw:twin3d-theme-change', { detail: next })) }}>{theme === 'day' ? '☼ 白昼' : '☾ 夜景'}</button></nav>
         <aside className="r3d-controls"><label><span>厢体透明度</span><input aria-label="厢体透明度" type="range" min="0.15" max="1" step="0.02" value={shellOpacity} onChange={e => setShellOpacity(Number(e.target.value))} /></label><label><span>去顶剥离</span><input aria-label="去顶剥离" type="checkbox" checked={cut} onChange={e => setCut(e.target.checked)} /></label></aside>
-        <aside className="r3d-data" aria-label="站点运行数据"><div className="r3d-data-title"><b>{current.code || '站点运行概览'}</b><span className={current.powerAnom ? 'warning' : ''}>{current.powerAnom ? '疑似停机 · ' + num(current.zeroDays, 0) + '日零电量' : '实时状态'}</span></div><div className="r3d-data-grid">{data.map(([label, value]) => <div key={label}><small>{label}</small><strong className={label === '出水' && current.compliant === false ? 'warning' : ''}>{value}</strong></div>)}</div><div className="r3d-storm-warning">管网来水 ×{(storm.hydraulics?.pipe?.flowSpeedMult || 1).toFixed(2)} · 调节池液位 {(54 + Math.min(1, Math.max(0, ((storm.hydraulics?.pipe?.fillRatio || 0.32) - 0.32) / 0.73)) * 32).toFixed(0)}%</div>{(storm.hydraulics?.pipe?.fillRatio || 0) > 0.76 && <div className="r3d-storm-warning">暴雨合流冲击 · 出水浑浊风险预警（推演）</div>}</aside>
-        <div className="r3d-storm-bar"><StormSimBar scope="network" compact /></div>
+        <aside className="r3d-data" aria-label="站点运行数据"><div className="r3d-data-title"><b>{current.code || '站点运行概览'}</b><span className={current.powerAnom ? 'warning' : ''}>{current.powerAnom ? '疑似停机 · ' + num(current.zeroDays, 0) + '日零电量' : '实时状态'}</span></div><div className="r3d-data-grid">{data.map(([label, value]) => <div key={label}><small>{label}</small><strong className={label === '出水' && current.compliant === false ? 'warning' : ''}>{value}</strong></div>)}</div><div className="r3d-storm-warning">雨情 {rainTier}/6 · 村落汇流 ×{(storm.hydraulics?.pipe?.flowSpeedMult || 1).toFixed(2)} · 调节池液位 {equalizationLevel.toFixed(0)}%</div>{rainTier >= 5 && <div className="r3d-storm-warning">调节池逼近溢流线 · 湿地高水位波动及尾水浑浊风险（推演）</div>}</aside>
+        <div className="r3d-storm-bar"><StormSimBar scope="rural" compact /><div className="r3d-rain-levels" role="group" aria-label="六档村落暴雨情景">{RAIN_LEVELS.map((level, index) => <button key={level.rainMmH} type="button" aria-pressed={Math.abs(storm.state.rainMmH - level.rainMmH) < 0.5} onClick={() => storm.setParams({ rainMmH: level.rainMmH })}><span>{index + 1}</span>{level.label}</button>)}</div></div>
       </div>
     </TwinCanvas>
   </section>

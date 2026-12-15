@@ -22,13 +22,16 @@ export function build(opts = {}) {
     concrete: material(0x667b89, { roughness: 0.95, metalness: 0 }), steel: material(0xa3bac8, { metalness: 0.8 }),
     dark: material(0x253b4b), blue: material(0x246d99), teal: material(0x6ba9a3), green: material(0x56844c),
     gravel: material(0x9a9277, { roughness: 1, metalness: 0 }), ivory: material(0xc4d4d5), pv: material(0x173e6b, { emissive: 0x07192e, metalness: 0.6 }),
+    soil: material(0x758653, { roughness: 1, metalness: 0 }), stone: material(0xb5b09e, { roughness: 0.95, metalness: 0 }),
+    plaster: material(0xe5dfcf, { roughness: 0.92, metalness: 0 }), tile: material(0x353e43, { roughness: 0.82, metalness: 0 }),
+    wood: material(0x76583c, { roughness: 0.95, metalness: 0 }), foliage: material(0x477b48, { roughness: 0.96, metalness: 0 }),
     shell: material(0x99b5c9, { transparent: true, opacity: opts.shellAlpha ?? 0.4, side: THREE.DoubleSide, depthWrite: false }),
     influent: material(0x999044, { transparent: true, opacity: 0.4, depthWrite: false }),
     bio: material(0x62847a, { transparent: true, opacity: 0.28, depthWrite: false }),
     clear: material(0x55c4d3, { transparent: true, opacity: 0.38, depthWrite: false }),
   }
   const chambers = [], rotors = [], equip = [], lamps = {}, groups = {}, resources = new Set(Object.values(mats))
-  const state = { ...opts }; let disposed = false, alpha = opts.shellAlpha ?? 0.4, roofCut = false, display, bubbles
+  const state = { ...opts }; let disposed = false, alpha = opts.shellAlpha ?? 0.4, roofCut = false, display, bubbles, wetlandSurface, inletOverflow
   const makeGroup = name => { const group = new THREE.Group(); group.name = name; groups[name] = group; return group }
   const stages = [
     { name: '站台、五室隔墙与透视厢体', build: () => {
@@ -99,6 +102,8 @@ export function build(opts = {}) {
     { name: '卵石滤床与水生芦苇湿地', build: () => {
       const group = makeGroup('constructed-wetland')
       batch(group, p => { p.boxC(2.5, 0.22, 4.9, 5.6, 1.98, 0, mats.gravel); p.boxC(2.5, 0.15, 4.9, 5.6, 1.79, 0, mats.dark); p.cyl(0.13, 1.2, 7, 1.05, 0, mats.blue, 12, 0, 0, Math.PI / 2) })
+      wetlandSurface = new THREE.Mesh(new THREE.PlaneGeometry(2.32, 4.72, simple ? 6 : 12, simple ? 8 : 16), mats.clear.clone())
+      wetlandSurface.material.opacity = 0.36; wetlandSurface.rotation.x = -Math.PI / 2; wetlandSurface.position.set(5.6, 2.12, 0); wetlandSurface.name = 'dynamic-subsurface-wetland-water'; wetlandSurface.userData.noPick = true; group.add(wetlandSurface)
       const stones = [], stems = [], heads = []
       const stoneCount = simple ? 36 : 96, reedCount = simple ? 18 : 36
       for (let i = 0; i < stoneCount; i++) stones.push([4.5 + (i % 8) * 0.31, 2.13, -2.1 + Math.floor(i / 8) * 0.38, 1, 0.65, 1])
@@ -139,6 +144,77 @@ export function build(opts = {}) {
       batch(fence, p => { for (const z of [-4.65, 4.65]) { for (let x = -7.5; x < 7.6; x += 0.75) p.boxC(0.035, 0.95, 0.035, x, 0.7, z, mats.green); p.boxC(15.1, 0.04, 0.04, 0, 1.15, z, mats.green) } for (const x of [-7.5, 7.5]) p.boxC(0.04, 0.04, 9.3, x, 1.15, 0, mats.green) }, { enclosure: true, roof: true })
       return group
     } },
+    { name: '苏南水乡村落、石板路与受纳河道', build: () => {
+      const group = makeGroup('jiangnan-waterside-village')
+      batch(group, p => {
+        p.boxC(82, 0.18, 62, 0, -0.22, 0, mats.soil)
+        p.boxC(57, 0.1, 3.2, -2, -0.08, 12.2, mats.stone)
+        p.boxC(54, 0.06, 2.1, -1, -0.01, 12.2, mats.concrete)
+        for (let i = 0; i < 18; i++) p.boxC(0.035, 0.035, 1.75, -27 + i * 3.05, 0.04, 12.2, mats.dark)
+        p.boxC(0.12, 0.56, 45, -17, 0.23, -1, mats.wood); p.boxC(0.12, 0.56, 45, 17, 0.23, -1, mats.wood)
+        for (let z = -22; z < 21; z += 2.2) for (const x of [-17, 17]) p.boxC(0.12, 0.58, 0.12, x, 0.25, z, mats.wood)
+        for (let i = 0; i < 4; i++) {
+          const x = -26 + i * 15, z = -20 - (i % 2) * 3
+          p.boxC(8.2, 3.1, 6.3, x, 1.45, z, mats.plaster)
+          p.boxC(9.1, 0.48, 7.1, x, 3.25, z, mats.tile, 0, 0, 0.03)
+          p.boxC(9.7, 0.23, 3.4, x, 3.43, z, mats.tile, 0.08)
+          for (const dx of [-2.7, 2.7]) for (const dz of [-3.18, 3.18]) p.boxC(0.34, 3.2, 0.34, x + dx, 1.48, z + dz, mats.plaster)
+          for (const wx of [-2.35, 2.35]) { p.boxC(0.92, 1.2, 0.08, x + wx, 1.92, z - 3.21, mats.dark); p.boxC(0.92, 0.08, 0.13, x + wx, 2.54, z - 3.24, mats.wood) }
+          p.boxC(1.1, 2.2, 0.13, x, 1.12, z - 3.26, mats.wood)
+        }
+        p.boxC(74, 0.26, 3.4, 0, -0.02, 25, mats.blue)
+        p.boxC(74, 0.38, 1.2, 0, 0.08, 23, mats.stone); p.boxC(74, 0.38, 1.2, 0, 0.08, 27, mats.stone)
+        for (let x = -35; x < 36; x += 2) p.boxC(1.45, 0.018, 1.2, x, -0.115, -27, mats.green)
+      })
+      const treeData = [], shrubData = []
+      const treeCount = simple ? 16 : 34
+      for (let i = 0; i < treeCount; i++) {
+        const side = i % 2 ? -1 : 1, x = side * (19 + (i % 4) * 3.2), z = -21 + Math.floor(i / 2) * 2.6
+        treeData.push([x, 2.2, z, 1, 1.8 + (i % 4) * 0.16, 1])
+        shrubData.push([x + side * 1.4, 0.7, z + 1.1, 1.3, 1, 1.1])
+      }
+      instances(group, 'waterside-tree-canopies', new THREE.SphereGeometry(1, 8, 6), mats.foliage, treeData)
+      instances(group, 'waterside-tree-trunks', new THREE.CylinderGeometry(0.13, 0.2, 2.3, 6), mats.wood, treeData.map(([x, y, z]) => [x, 0.9, z, 1, 1, 1]))
+      instances(group, 'field-edge-shrubs', new THREE.SphereGeometry(0.7, 7, 5), mats.green, shrubData)
+      return group
+    } },
+    { name: '人工格栅井、进水跌水与巴氏槽监测', build: () => {
+      const group = makeGroup('inlet-screen-and-parshall-monitor')
+      batch(group, p => {
+        p.boxC(2.4, 0.45, 2.5, -9.1, 0.08, 0, mats.concrete)
+        p.boxC(1.92, 0.12, 2.02, -9.1, 0.33, 0, mats.dark)
+        p.boxC(1.72, 0.08, 1.8, -9.1, 0.44, 0, mats.influent)
+        for (let i = 0; i < 8; i++) p.boxC(0.055, 1.25, 0.055, -9.65 + i * 0.16, 0.88, -0.1, mats.steel, 0, 0, -0.22)
+        p.boxC(0.22, 0.22, 0.22, -9.1, 1.72, -0.1, mats.blue)
+        p.boxC(2.4, 0.65, 1.1, 9.1, 0.24, 0.1, mats.concrete)
+        p.boxC(1.95, 0.055, 0.75, 9.1, 0.61, 0.1, mats.clear)
+        p.boxC(0.22, 1.4, 0.22, 9.1, 1.1, 0.75, mats.steel)
+        p.cyl(0.28, 0.18, 9.1, 1.82, 0.75, mats.dark, 12)
+        p.cyl(0.11, 0.08, 9.1, 1.88, 0.61, mats.ivory, 12)
+        p.cyl(0.05, 1.2, 7.7, 2.9, 3.4, mats.steel, 8)
+        p.boxC(0.48, 0.07, 0.08, 7.7, 3.5, 3.4, mats.dark)
+        p.cyl(0.14, 0.16, 7.82, 3.39, 3.4, mats.ivory, 12)
+      })
+      const camera = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), mats.dark); camera.position.set(7.82, 3.39, 3.4); group.add(camera)
+      return group
+    } },
+    { name: '调节池溢流堰与应急回流', build: () => {
+      const group = makeGroup('storm-equalization-overflow')
+      batch(group, p => {
+        p.boxC(2.35, 0.5, 2.45, -9.1, 0.05, 0, mats.concrete)
+        p.boxC(2.05, 0.08, 2.15, -9.1, 0.34, 0, mats.dark)
+        p.boxC(2.1, 0.12, 0.12, -9.1, 1.1, -0.88, mats.steel)
+        p.cyl(0.09, 3.2, -9.1, 0.8, -0.72, mats.blue, 10, Math.PI / 2)
+        p.boxC(0.8, 0.3, 0.15, -8.3, 1.0, -0.72, mats.blue)
+        p.boxC(1.35, 0.11, 0.95, -1.3, 3.18, -2.75, mats.steel)
+        p.boxC(1.12, 0.08, 0.72, -1.3, 3.26, -2.75, mats.dark)
+        p.boxC(0.7, 1.1, 0.65, 2.35, 0.64, -3.55, mats.ivory)
+        p.boxC(0.45, 0.14, 0.04, 2.35, 0.84, -3.21, mats.blue)
+      })
+      inletOverflow = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.045, 1.72), mats.influent.clone())
+      inletOverflow.position.set(-9.1, 0.48, 0); inletOverflow.name = 'dynamic-equalization-water'; inletOverflow.userData.noPick = true; group.add(inletOverflow)
+      return group
+    } },
   ]
   root.userData.chambers = chambers; root.userData.equip = equip; root.userData.lamps = lamps
   root.userData.setShellOpacity = value => {
@@ -150,6 +226,10 @@ export function build(opts = {}) {
   root.userData.updateState = next => {
     Object.assign(state, next || {}); root.userData.running = state.status === 'running' && !state.powerAnom; root.userData.warning = !!state.powerAnom || ['fault', 'offline'].includes(state.status)
     const runoff = THREE.MathUtils.clamp(Number(state.stormRunoff) || 0, 0, 1), qualityBad = state.compliant === false
+    const rainTier = runoff < 0.08 ? 0 : runoff < 0.2 ? 1 : runoff < 0.38 ? 2 : runoff < 0.58 ? 3 : runoff < 0.8 ? 4 : 5
+    root.userData.rainTier = rainTier
+    if (inletOverflow) { inletOverflow.position.y = 0.48 + runoff * 0.74; inletOverflow.material.color.setHex(rainTier >= 5 ? 0x9a6440 : 0x999044) }
+    if (wetlandSurface) { wetlandSurface.position.y = 2.1 + runoff * 0.31; wetlandSurface.material.opacity = 0.3 + runoff * 0.16 }
     if (chambers[4]?.water.material?.color) chambers[4].water.material.color.setHex(qualityBad ? 0xb76534 : runoff > 0.6 ? 0x927647 : 0x55c4d3)
     if (chambers[0]) chambers[0].water.position.y = 1.52 + runoff * 0.9
     if (bubbles) bubbles.visible = root.userData.running
