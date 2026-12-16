@@ -1041,6 +1041,7 @@ func (h *H) ckRegion(c *gin.Context) {
 			}
 		}
 	}
+	ckUseCompleteYesterday(h.DB, ids, ydMap, ckNow())
 	monMap := map[uint]map[string]any{}
 	if monRes != nil {
 		for _, r := range monRes.Rows {
@@ -1391,6 +1392,65 @@ func (h *H) ckRegion(c *gin.Context) {
 		"planDeviations": planDeviations, "commonIssues": commonIssues,
 		"caliberNote": "区域汇总严格按当前登录账号 PlantIDs 数据权限过滤；计划进度按本月已过天数折算；" + mdLoadBasis,
 	})
+}
+
+// ckUseCompleteYesterday replaces partial yesterday aggregates with the latest
+// earlier natural day that has at least 20 hourly inflow samples for that plant.
+func ckUseCompleteYesterday(db *gorm.DB, ids []uint, out map[uint]map[string]any, now time.Time) {
+	if db == nil || len(ids) == 0 || !db.Migrator().HasTable(&model.MetricPoint{}) {
+		return
+	}
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ckCST).AddDate(0, 0, -1)
+	end := yesterday.AddDate(0, 0, 1)
+	var rows []struct {
+		PlantID uint
+		N       int64
+	}
+	if db.Model(&model.MetricPoint{}).Select("plant_id, count(*) as n").Where("plant_id IN ? AND code = ? AND ts >= ? AND ts < ?", ids, "inflow", yesterday, end).Group("plant_id").Scan(&rows).Error != nil {
+		return
+	}
+	for _, row := range rows {
+		if row.N >= 20 {
+			continue
+		}
+		var prior []model.MetricPoint
+		if db.Select("ts").Where("plant_id = ? AND code = ? AND ts < ? AND ts >= ?", row.PlantID, "inflow", yesterday, yesterday.AddDate(0, 0, -14)).Find(&prior).Error != nil {
+			continue
+		}
+		dayCounts := map[string]int{}
+		for _, point := range prior {
+			dayCounts[point.TS.In(ckCST).Format("2006-01-02")]++
+		}
+		var completeDay time.Time
+		for day, count := range dayCounts {
+			if count < 20 {
+				continue
+			}
+			parsed, err := time.ParseInLocation("2006-01-02", day, ckCST)
+			if err == nil && parsed.After(completeDay) {
+				completeDay = parsed
+			}
+		}
+		if completeDay.IsZero() {
+			continue
+		}
+		dayEnd := completeDay.AddDate(0, 0, 1)
+		var sums []struct {
+			Code  string
+			Total float64
+		}
+		if db.Model(&model.MetricPoint{}).Select("code, sum(value) as total").Where("plant_id = ? AND code IN ? AND ts >= ? AND ts < ?", row.PlantID, []string{"inflow", "power", "pac", "carbon"}, completeDay, dayEnd).Group("code").Scan(&sums).Error != nil {
+			continue
+		}
+		m := out[row.PlantID]
+		if m == nil {
+			m = map[string]any{"plantId": row.PlantID}
+			out[row.PlantID] = m
+		}
+		for _, s := range sums {
+			m[s.Code] = s.Total
+		}
+	}
 }
 
 // ckTwinEvents 城市数字孪生可三维定位事件 + 关联摄像头弹窗数据（G04）。
