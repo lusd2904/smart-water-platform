@@ -157,7 +157,15 @@ export function buildQualityStage(builder, index, { lowGpu, palette }) {
     cyl(0.37, 0.13, -0.85, 0.25, -2.5, amber); ring(0.31, 0.07, -0.85, 0.33, -2.5, chrome, Math.PI / 2)
     cyl(0.12, 0.27, -0.85, 0.48, -2.5, white); cyl(0.025, 0.85, -0.85, 0.9, -2.5, chrome)
     box(0.46, 0.045, 0.32, -0.85, 0.86, -2.5, glass, -0.25); cyl(0.06, 0.14, -0.85, 1.38, -2.5, amber)
+    // Separate photovoltaic cells, telemetry antenna and color-coded immersed probes.
     for (const dx of [-0.12, 0.12]) cyl(0.025, 0.5, -0.85 + dx, 0.02, -2.5, chrome)
+    for (let cell = 0; cell < (lowGpu ? 2 : 4); cell++) box(0.085, 0.012, 0.27, -0.98 + cell * 0.085, 0.89, -2.5, blue)
+    cyl(0.018, 0.3, -0.62, 1.06, -2.5, chrome); ring(0.09, 0.012, -0.62, 1.2, -2.5, amber)
+    for (const [dx, mat] of [[-0.09, blue], [0, amber], [0.09, red]]) {
+      cyl(0.022, 0.55, -0.85 + dx, -0.08, -2.5, chrome)
+      cyl(0.045, 0.12, -0.85 + dx, -0.37, -2.5, mat)
+    }
+    for (const x of [-3.25, 3.1]) { cyl(0.055, 0.28, x, 0.08, -0.8, steel); box(0.42, 0.06, 0.12, x, 0.24, -0.8, chrome) }
     for (const [x, z, s] of [[-3.35, -4, 0.9], [0.5, -4, 0.75], [3.3, -3.8, 0.8]]) tree(x, z, s)
   } else if (index === 1) {
     // Open basins: folded baffles and a clearly slanted lamella settler, not sealed boxes.
@@ -187,6 +195,9 @@ export function buildQualityStage(builder, index, { lowGpu, palette }) {
     box(6.1, 0.035, 4.25, 0, 0.84, -1.3, water)
     for (const x of [-1.6, 0, 1.6]) box(0.09, 0.7, 3.4, x, 0.62, -1.6, concrete)
     box(6.48, 0.16, 1.8, 0, 1.19, -2.65, concrete); box(6.48, 0.14, 1.8, 0, 1.33, -2.65, grass)
+    // Waterproofing upstand and a visible membrane seam along the exposed reservoir cut.
+    box(6.72, 0.18, 0.12, 0, 0.95, -3.58, dark); box(6.62, 0.035, 0.09, 0, 1.07, -3.58, blue)
+    for (const x of [-3.15, 3.15]) box(0.14, 0.94, 4.78, x, 0.62, -1.3, concrete)
     for (const x of [-2.65, -1.35, 0, 1.35, 2.65]) {
       cyl(0.055, 0.7, x, 1.69, -2.7, chrome); elbow(x + 0.18, 2.04, -2.7, 0.055); cyl(0.055, 0.2, x + 0.36, 1.94, -2.7, chrome); cyl(0.085, 0.025, x + 0.36, 1.84, -2.7, dark)
     }
@@ -194,10 +205,15 @@ export function buildQualityStage(builder, index, { lowGpu, palette }) {
     // Bunded sodium-hypochlorite skid, metering pumps and an analyser shelter.
     box(2.25, 0.1, 1.15, -1.9, 0.08, 1.62, dark)
     for (const x of [-2.6, -1.75]) { cyl(0.28, 0.8, x, 0.53, 1.62, blue); cyl(0.29, 0.07, x, 0.97, 1.62, white); pipe([x, 0.98, 1.62], [x, 1.16, 1.62], 0.025, chrome, false) }
+    for (const x of [-2.6, -1.75]) { ring(0.24, 0.014, x, 0.45, 1.62, chrome); box(0.035, 0.25, 0.035, x + 0.3, 0.52, 1.62, white) }
     pump(-0.95, 1.62, 0.18); pipe([-2.6, 1.16, 1.62], [-0.8, 1.16, 1.62], 0.025, chrome, false)
     cabinet(2.1, 1.72, 0, 0.85); roof(2.1, 1.72, 1.35, 1.02, 1.55)
     for (const side of [-1, 1]) box(0.045, 1.5, 0.045, 2.1 + side * 0.6, 0.75, 1.32, steel)
     pipe([1.48, 0.18, 1.82], [1.48, 0.95, 1.82], 0.035, chrome, false)
+    // Wall-mounted emergency eyewash with twin bowls and a high-visibility pull handle.
+    cyl(0.035, 1.05, 3.05, 0.55, 1.25, chrome); pipe([2.82, 0.88, 1.25], [3.28, 0.88, 1.25], 0.025, amber, false)
+    for (const x of [2.88, 3.22]) { cyl(0.12, 0.035, x, 0.94, 1.25, chrome); cyl(0.018, 0.15, x, 0.85, 1.25, blue) }
+    ring(0.1, 0.018, 3.05, 1.08, 1.25, amber)
   } else if (index === 3) {
     // Raised road lets the buried main read clearly above the common stage plinth.
     box(7.7, 0.43, 3.7, 0, 0.22, -0.7, soil)
@@ -218,6 +234,14 @@ export function buildQualityStage(builder, index, { lowGpu, palette }) {
       cyl(0.19, 0.3, x, 1.07, 0.05, blue); cyl(0.035, 0.29, x, 1.35, 0.05, chrome); ring(0.17, 0.025, x, 1.5, 0.05, red, Math.PI / 2)
       box(0.86, 0.055, 0.8, x, 1.57, 0.05, steel)
     }
+    // A concrete butterfly-valve chamber exposes the handwheel and flanged isolator.
+    box(1.28, 0.08, 1.18, 0.15, 0.92, -2.38, concrete)
+    for (const x of [-0.49, 0.79]) box(0.1, 0.78, 0.1, x, 0.52, -2.38, steel)
+    pipe([-0.65, 0.84, -2.38], [0.95, 0.84, -2.38], 0.12, blue)
+    ring(0.25, 0.045, 0.15, 0.84, -2.38, chrome, 0, Math.PI / 2)
+    cyl(0.025, 0.45, 0.15, 1.15, -2.38, chrome); ring(0.17, 0.025, 0.15, 1.4, -2.38, amber)
+    // Small analyser kiosk and pressure transmitter remain visible above the cut road.
+    building(2.8, -2.3, 1.0, 0.85, 1.3); cabinet(2.8, -1.85, 0.18, 0.55)
     cyl(0.09, 0.72, -2.8, 1.83, 0.25, red); cyl(0.13, 0.08, -2.8, 2.22, 0.25, red)
     pipe([-3, 2.04, 0.25], [-2.6, 2.04, 0.25], 0.065, red); ring(0.1, 0.018, -2.8, 2.3, 0.25, chrome, Math.PI / 2)
     cabinet(2.9, 1.8, 0, 0.78); tree(3.45, -3.4, 0.9); tree(-3.3, -3.45, 0.7)
@@ -227,6 +251,11 @@ export function buildQualityStage(builder, index, { lowGpu, palette }) {
       pipe([x + 0.66, 0.3, z + 0.5], [x + 0.66, h + 0.45, z + 0.5], 0.045, chrome, false)
       box(0.36, 0.2, 0.32, x - 0.4, h + 0.17, z + 0.3, blue)
     }
+    // Roof tanks read as stainless break tanks with guard rails and access ladders.
+    for (const [x, z, h] of [[-2.65, -2.65, 3.35], [-0.55, -3, 4.15], [1.6, -2.6, 3.65]]) {
+      for (const side of [-1, 1]) cyl(0.018, 0.34, x + side * 0.55, h + 0.92, z, chrome)
+      pipe([x - 0.55, h + 1.09, z], [x + 0.55, h + 1.09, z], 0.018, chrome, false)
+    }
     // A booster house with an open front exposes twin motors and the manifold.
     box(2.45, 0.12, 1.3, -1.9, 0.08, 0.48, concrete); box(2.45, 1.02, 0.1, -1.9, 0.6, -0.12, white)
     for (const x of [-3.05, -0.75]) box(0.1, 1.02, 1.25, x, 0.6, 0.48, white)
@@ -234,6 +263,10 @@ export function buildQualityStage(builder, index, { lowGpu, palette }) {
     pipe([-2.5, 0.87, 0.48], [-1.2, 0.87, 0.48], 0.07, chrome)
     cabinet(2.1, 0.72, 0, 0.88); pipe([1.52, 0.2, 0.78], [1.52, 1.05, 0.78], 0.035, chrome, false)
     box(1.15, 0.08, 0.9, 2.1, 1.24, 0.72, blue)
+    // End-point chlorine analyser tap, sample cup, and compact digital readout.
+    box(0.72, 0.96, 0.18, 3.05, 0.58, 1.05, white); box(0.54, 0.28, 0.035, 3.05, 0.82, 1.16, dark)
+    box(0.46, 0.19, 0.04, 3.05, 0.82, 1.19, glass); pipe([2.72, 0.48, 1.05], [2.48, 0.48, 1.05], 0.025, chrome, false)
+    cyl(0.045, 0.22, 2.45, 0.39, 1.05, chrome); ring(0.085, 0.018, 2.45, 0.26, 1.05, amber)
     for (const [x, z] of [[-3.4, 1.5], [0.4, 0.8], [3.25, -1]]) tree(x, z, 0.72)
     for (let x = -3.2; x < 3.6; x += 0.85) box(0.5, 0.025, 0.55, x, 0.03, 2.05, gravel)
   }

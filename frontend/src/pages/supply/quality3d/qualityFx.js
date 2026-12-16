@@ -21,7 +21,13 @@ export function createChlorineFlow(from, to, { fromValue, toValue, fromMin, toMi
   const bend = start.clone().lerp(end, 0.5); bend.y += lift
   const curve = new THREE.CatmullRomCurve3([start, bend, end])
   const fromColor = chlorineColor(fromValue, fromMin, fromMax), toColor = chlorineColor(toValue, toMin, toMax)
-  const colorAt = (t, target) => hasReadings ? target.copy(fromColor).lerp(toColor, t) : target.set(T.missing)
+  const stormColor = new THREE.Color(0x98774b)
+  const colorAt = (t, target) => {
+    if (!hasReadings) return target.set(T.missing)
+    target.copy(fromColor).lerp(toColor, t)
+    if (stormLoad > 0) target.lerp(stormColor, THREE.MathUtils.clamp(stormLoad * (0.08 + 0.1 * (1 - t)), 0, 0.18))
+    return target
+  }
   const material = new THREE.MeshBasicMaterial({ vertexColors: true })
   const tube = new THREE.TubeGeometry(curve, lowGpu ? 16 : 32, radius, lowGpu ? 5 : 8, false)
   const colors = new Float32Array(tube.attributes.position.count * 3), color = new THREE.Color()
@@ -49,15 +55,7 @@ export function createChlorineFlow(from, to, { fromValue, toValue, fromMin, toMi
     const collar = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.34, radius * 0.18, lowGpu ? 4 : 6, lowGpu ? 10 : 16), new THREE.MeshBasicMaterial({ color: 0x99c6d6 }))
     collar.position.copy(point); collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent); group.add(collar)
   }
-  // Rainfall scenario only shifts the treatment-stream color; it never fabricates readings.
-  if (stormLoad > 0) {
-    const rainTone = new THREE.Color(0x98774b), values = tube.attributes.color
-    for (let i = 0; i < values.count; i++) {
-      const color = new THREE.Color().fromBufferAttribute(values, i).lerp(rainTone, THREE.MathUtils.clamp(stormLoad * 0.18, 0, 0.18))
-      values.setXYZ(i, color.r, color.g, color.b)
-    }
-    values.needsUpdate = true
-  }
+  // Storm load shades the upstream end toward raw-water brown without changing readings.
   function update(t = 0) {
     if (!pulses) return
     const positions = pulseGeometry.attributes.position, pulseColors = pulseGeometry.attributes.color
@@ -100,6 +98,13 @@ export function createQualityBuoy({ chlorineBad = false, turbidityBad = false, s
   if (!chlorineBad && !turbidityBad) add(new THREE.SphereGeometry(0.32, lowGpu ? 6 : 10, lowGpu ? 4 : 6), tone, 0, 3.85, -0.32)
   const geometry = mergeGeometries(parts, false); parts.forEach(part => part.dispose())
   const material = new THREE.MeshBasicMaterial({ vertexColors: true }), mesh = new THREE.Mesh(geometry, material); group.add(mesh)
+  const waveGeometry = new THREE.RingGeometry(0.58, 0.72, lowGpu ? 12 : 24)
+  const waveMaterial = new THREE.MeshBasicMaterial({ color: chlorineBad ? T.low : T.turb, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+  const wave = new THREE.Mesh(waveGeometry, waveMaterial); wave.rotation.x = -Math.PI / 2; wave.position.y = 0.12; wave.visible = !!(chlorineBad || turbidityBad || state === 'bad'); group.add(wave)
   noPick(group)
-  return { group, update(t = 0) { group.position.y = 0.04 * Math.sin(t * 2.2); const scale = 1 + 0.025 * Math.sin(t * 3.2); group.scale.set(scale, 1, scale) }, dispose() { geometry.dispose(); material.dispose(); if (mesh.material !== material) mesh.material.dispose() } }
+  return { group, update(t = 0) {
+    group.position.y = 0.04 * Math.sin(t * 2.2)
+    const scale = 1 + 0.025 * Math.sin(t * 3.2); group.scale.set(scale, 1, scale)
+    if (wave.visible) { const phase = (t * 0.7) % 1; wave.scale.setScalar(0.72 + phase * 1.35); wave.material.opacity = 0.48 * (1 - phase) }
+  }, dispose() { geometry.dispose(); waveGeometry.dispose(); material.dispose(); waveMaterial.dispose(); if (mesh.material !== material) mesh.material.dispose() } }
 }
