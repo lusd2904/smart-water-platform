@@ -28,6 +28,7 @@ export function build(opts = {}) {
   box(g,2.05,2.05,2.45,-9.25,3.7,-2.9,M.concreteDark);box(g,1.8,1.8,2.4,-8.9,3.7,-2.9,M.concreteLight);cyl(g, .82, 3.4, -9.3, 3.7, -2.9, M.pipeGray, 0, Math.PI / 2); cyl(g, .94, .18, -8.9, 3.7, -2.9, M.chrome, 0, Math.PI / 2)
   const gate = new THREE.Group(); gate.position.set(-7.7, 2.8, -2.9); g.add(gate)
   box(gate, .16, 2.4, 1.8, 0, 0, 0, M.steel); cyl(gate, .12, .8, 0, 1.55, 0, M.motorBlue); cyl(gate, .04, 1.1, 0, .95, 0, M.chrome)
+  const gateDetail = new PartBuilder(); gateDetail.box(2.35,.14,2.35,-7.7,.08,-2.9,M.concreteLight).box(.12,3.9,.12,-8.62,1.95,-2.9,M.steel).box(.12,3.9,.12,-6.78,1.95,-2.9,M.steel); gateDetail.cyl(.055,2.7,-7.7,4.05,-2.9,M.chrome,12).cyl(.28,.08,-7.7,5.42,-2.9,M.yellow,16,Math.PI/2); for(let spoke=0;spoke<6;spoke++){const a=spoke*Math.PI/3;gateDetail.box(.035,.5,-.035,-7.7+Math.cos(a)*.2,5.42+Math.sin(a)*.2,-2.9,M.yellow)} gateDetail.build(g)
   equip.push({ key: 'inlet-gate', category: '电动调节闸门', object: gate })
   // 双回转格栅、栅条、耙齿及螺旋压榨机。
   const rakeGroups = []
@@ -55,11 +56,13 @@ export function build(opts = {}) {
   screenDetail.build(g)
   // Fixed access ladder, fall-arrest hoops and double safety rails at the open channel.
   const access = new PartBuilder()
+  access.box(5.9,.12,3.1,5.55,4.18,-1.15,M.grating).box(5.9,.12,.08,5.55,4.3,-2.68,M.yellow)
   for (const x of [8.05,8.62]) { access.cyl(.045,4.9,x,3.12,-5.32,M.chrome,8); access.cyl(.075,.16,x,5.55,-5.32,M.steel,8) }
   for(let i=0;i<13;i++) access.box(.64,.045,.045,8.335,.85+i*.36,-5.32,M.chrome)
   for(let i=0;i<5;i++) access.box(.72,.035,.035,8.335,2.72+i*.48,-5.32,M.yellow)
   for(const z of [-4.9,4.9]) { access.box(5.4,.07,.07,5.55,4.65,z,M.yellow).box(5.4,.07,.07,5.55,5.62,z,M.yellow).box(5.4,.12,.09,5.55,4.34,z,M.yellow); for(let i=0;i<9;i++) access.box(.06,1.0,.06,3.05+i*.62,5.13,z,M.yellow) }
   access.build(g)
+  const flowDetail = new PartBuilder(); for(const x of [3.4,4.55,5.7,6.85]) flowDetail.box(.22,1.1,.62,x,.1,-.65,M.concreteDark); for(const x of [6.25,6.82]) flowDetail.cyl(.045,3.7,x,2.05,3.72,M.chrome,8); for(let i=0;i<10;i++) flowDetail.box(.64,.045,.045,6.535,.55+i*.32,3.72,M.chrome); flowDetail.build(g)
   const instrument = new PartBuilder()
   instrument.box(.08,1.55,.08,7.55,5.08,1.4,M.steel).box(.82,.1,.1,7.55,5.82,1.4,M.chrome).box(.48,.16,.4,7.55,5.68,1.4,M.white)
   instrument.cyl(.07,.14,7.55,5.51,1.4,M.chrome,12).box(.1,1.1,.1,7.1,5.24,1.4,M.steel)

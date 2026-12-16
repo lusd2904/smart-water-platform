@@ -25,14 +25,16 @@ export function build(opts={}){
  for(let i=0;i<4;i++){const x=-11.4+i*7.6;flushDetail.box(.12,.12,2.0,x,4.16,-7.4,M.chrome).box(.08,.52,.08,x,3.82,-7.15,M.steel).box(.08,.52,.08,x,3.82,-7.65,M.steel);flushDetail.cyl(.08,.18,x,4.42,-7.4,M.orange,10,Math.PI/2)}
  flushDetail.build(g)
  for(let i=0;i<2;i++){const x=-12+i*2.1,p=new THREE.Group();p.position.set(x,0,7.4);g.add(p);const q=new PartBuilder();q.cyl(.42,.85,0,.75,0,M.motorBlue,20);q.cyl(.56,.15,0,.22,0,M.steel);q.cyl(.14,.25,0,1.28,0,M.green);q.build(p);pumps.push(p);equip.push({key:`drain-pump-${i+1}`,category:'放空潜污泵',object:p})}
+ const sumpDetail=new PartBuilder(); for(const x of [-12,-9.9]) sumpDetail.box(1.45,.22,1.25,x,.02,7.4,M.concreteDark).box(.7,.08,.7,x,.16,7.4,M.steel); sumpDetail.box(5.2,.08,.12,-10.95,.34,7.4,M.pipeGreen); sumpDetail.build(g)
  const odor=new THREE.Group();g.add(odor);box(odor,3.3,2.3,2.4,18.1,1.35,-5.4,M.frp);for(let i=0;i<5;i++)box(odor,.3,1.55,.3,17+i*.55,.65,-5.4,M.media);box(odor,3.15,.12,2.25,18.1,2.58,-5.4,M.stainless);cyl(odor,1.35,3.2,18.1,4.25,-5.4,M.frp);cyl(odor,1.47,.16,18.1,5.9,-5.4,M.green);cyl(odor,.14,2.8,16.4,4.4,-5.4,M.pipeGreen);cyl(odor,.14,4.8,18.1,6.95,-5.4,M.pipeGreen,Math.PI/2);cyl(odor,.13,5.3,15.9,6.95,-3.9,M.pipeGreen);equip.push({key:'bio-odor',category:'玻璃钢生物除臭洗涤箱及通风立管',object:odor})
  // 地面检修口盖与周边黄色防护栏，作为可辨认的维护入口。
  for(const [x,z] of [[-13,-5.3],[-2.7,-5.3],[7.8,5.3]]){box(g,2.05,.16,1.6,x,5.66,z,M.steel);box(g,1.7,.08,1.25,x,5.78,z,M.concreteTop);for(const dx of [-1.4,1.4]){box(g,.07,.72,.07,x+dx,5.75,z-.9,M.yellow);box(g,.07,.72,.07,x+dx,5.75,z+.9,M.yellow)}for(const dz of [-.9,.9]){box(g,2.8,.07,.07,x,6.08,z+dz,M.yellow);box(g,2.8,.07,.07,x,5.58,z+dz,M.yellow)}}
  // Roof access collars, mushroom vents and a readable internal level staff.
  for(const [x,z] of [[-13,-5.3],[-2.7,-5.3],[7.8,5.3]]) { const collar=box(g,1.82,.22,1.38,x,5.88,z,M.steel);collar.userData.roof=true;const cover=box(g,.82,.08,1.42,x,6.03,z,M.chrome);cover.userData.roof=true;for(const dx of [-.32,.32]){const hinge=box(g,.06,.22,.08,x+dx,6.12,z-.68,M.yellow);hinge.userData.roof=true} }
  const vents=new PartBuilder()
- for(const [x,z] of [[-10,5.9],[0,5.9],[10,5.9]]) { vents.cyl(.16,1.25,x,6.12,z,M.pipeGray,12).cyl(.24,.12,x,6.78,z,M.steel,12).cyl(.22,.08,x,6.84,z,M.chrome,12) }
+ for(const [x,z] of [[-10,5.9],[0,5.9],[10,5.9]]) { vents.cyl(.16,1.25,x,6.12,z,M.pipeGray,12).cyl(.24,.12,x,6.78,z,M.steel,12).cyl(.22,.08,x,6.84,z,M.chrome,12); vents.box(.65,.08,.28,x,6.91,z,M.steel) }
  vents.build(g).forEach(mesh=>mesh.userData.roof=true)
+ const odorMonitor=new PartBuilder(); odorMonitor.box(.72,.55,.28,16.25,6.55,-5.38,M.stainless).box(.42,.18,.04,16.25,6.68,-5.54,M.screen).cyl(.05,.08,16.02,6.72,-5.54,M.red,10,Math.PI/2).cyl(.05,.08,16.2,6.72,-5.54,M.green,10,Math.PI/2); odorMonitor.build(g)
  const levelStaff=new PartBuilder()
  levelStaff.box(.1,4.35,.1,14.45,2.4,8.55,M.steel)
  for(let i=0;i<=17;i++) levelStaff.box(i%2? .22:.38,.035,.08,14.27, .38+i*.24,8.48,i<9?M.green:i<14?M.yellow:M.red)
