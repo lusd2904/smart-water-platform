@@ -5,33 +5,38 @@
 .tw-bg{position:absolute;inset:0}
 .tw-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9ec5ea;font-size:14px}
 
-/* 三维：Twin3D 自带视角条移到底部居中（页面控制条之上），图例移到顶部居中，侧栏避开右侧浮层 */
-.tw-bg .t3-bar{left:50%;top:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 112px);z-index:26;transform:translateX(-50%);height:36px;padding:0 5px;border-radius:10px;
+/* 三维：Twin3D 底部垂直停靠栈（视角条 / 暴雨胶囊 / 厂站网联动条零重叠），图例默认收起于右上角，侧栏避开右侧浮层 */
+.tw-bg .t3-bottom-dock{left:50%;bottom:calc(var(--hud-copilot-safe-h, 60px) + 6px);transform:translateX(-50%);z-index:26;
+  width:min(920px,calc(100% - 760px));max-width:calc(100% - 760px)}
+.tw-bg.full .t3-bottom-dock{width:min(980px,calc(100% - 48px));max-width:calc(100% - 48px)}
+.tw-bg .t3-bottom-dock .t3-bar{height:36px;padding:0 5px;border-radius:10px;
   background:rgba(10,25,48,.86);border-color:rgba(56,189,248,.35);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .tw-bg .t3-btn{border-radius:6px}
-.tw-bg .t3-storm .storm-sim-bar.is-compact{left:50%;right:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 42px);z-index:25;width:min(900px,calc(100% - 760px));padding:6px 9px}
-.tw-bg.full .t3-storm .storm-sim-bar.is-compact{width:min(960px,calc(100% - 48px))}
-.tw-bg .t3-storm .storm-sim-bar.is-compact .storm-sim-controls{margin-top:0;padding-top:0}
-.tw-bg .t3-legend{top:188px;bottom:auto}
-.tw-bg .t3-patrol{top:230px;border-radius:8px}
-.screen-fit .tw-bg .t3-stage .t3-hover{left:50%;right:auto;top:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 140px);max-width:min(360px,calc(100% - 840px));border-radius:6px}
-/* T23：单元/设备面板顶边让出图例条（图例 top 188、高约 30），标题栏与关闭按钮不再被压住 */
-.tw-bg .t3-side{right:420px;top:228px;bottom:calc(var(--hud-copilot-safe-h, 60px) + 140px);border-radius:12px;overflow:hidden;z-index:6}
+.tw-bg .t3-bottom-dock .t3-storm .storm-sim-bar.is-compact{width:min(860px,100%);padding:6px 9px}
+.tw-bg .t3-bottom-dock .t3-storm .storm-sim-bar.is-collapsed{width:fit-content}
+.tw-bg .t3-bottom-dock .t3-storm .storm-sim-bar.is-compact .storm-sim-controls{margin-top:0;padding-top:0}
+.tw-bg .t3-bottom-dock .ww-pro-network{flex-wrap:wrap;gap:6px 10px;padding:4px 14px;border-radius:999px;
+  background:rgba(6,21,39,.88);border:1px solid rgba(56,189,248,.28);box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.tw-bg .t3-legend-dock{top:186px;right:388px;max-width:calc(100% - 776px)}
+.tw-bg.full .t3-legend-dock{right:20px;max-width:calc(100% - 40px)}
+.tw-bg .t3-patrol{top:222px;border-radius:8px}
+.screen-fit .tw-bg .t3-stage .t3-hover{left:50%;right:auto;top:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 176px);max-width:min(360px,calc(100% - 840px));border-radius:6px}
+/* T23：单元/设备面板顶边让出顶部 HUD 与图例触发按钮 */
+.tw-bg .t3-side{right:420px;top:222px;bottom:calc(var(--hud-copilot-safe-h, 60px) + 132px);border-radius:12px;overflow:hidden;z-index:6}
 .tw-bg .t3-alarms{left:420px;right:auto;width:300px}
 .tw-bg.full .t3-side{right:40px}
 .tw-bg.full .t3-alarms{left:40px;right:auto}
 .screen-fit .tw-bg.full .t3-stage .t3-hover{max-width:360px}
-.tw-bg.nolegend .t3-legend{display:none}
-/* T23-T 摄像头弹窗：避开顶部页签 / 厂站胶囊行（约 0-180px）、图例（188）与巡检条（230），面板展开时让出左栏 */
-.tw-bg .t3-cam{left:420px;top:272px}
+/* T23-T 摄像头弹窗：避开顶部页签 / 厂站胶囊行（约 0-180px）与巡检条（222），面板展开时让出左栏 */
+.tw-bg .t3-cam{left:420px;top:264px}
 .tw-bg.full .t3-cam{left:40px}
 /* T23：监控弹窗宿主层（.page 坐标，HUD 面板 z20 / 底部控制条 z30 之上）；拖动上限 data-min-top=54 不进顶栏 */
 .tw-pop{position:absolute;inset:0;z-index:40;pointer-events:none}
 .tw-pop .t3-cam{left:392px;top:142px;pointer-events:auto;max-height:calc(100% - 62px);overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.55)}
 .tw-pop.full .t3-cam{left:12px}
 /* T23-T / T29-L04 三维标签层：裁掉顶部页签区、两侧 HUD 栏及底部控件/副驾驶安全区，避免标签浮到 HUD 或底部 AI 胶囊上 */
-.tw-bg .t3-labels{clip-path:inset(176px 376px calc(var(--hud-copilot-safe-h, 60px) + 132px) 376px)}
-.tw-bg.full .t3-labels{clip-path:inset(176px 0 calc(var(--hud-copilot-safe-h, 60px) + 132px) 0)}
+.tw-bg .t3-labels{clip-path:inset(176px 376px calc(var(--hud-copilot-safe-h, 60px) + 124px) 376px)}
+.tw-bg.full .t3-labels{clip-path:inset(176px 0 calc(var(--hud-copilot-safe-h, 60px) + 124px) 0)}
 .hud-stage-fg:has(.tw-pop.full) .ww-pro-network{width:min(760px,calc(100% - 48px))}
 /* T23 顶部 HUD 底衬：顶栏 + 板块页签 + 厂站胶囊行（约 0-180px）静止不动，下方三维在动，全透明显得乱；
    铺在三维画布 / 标签层（z2）之上、图例 / 侧栏 / 弹窗（z5+）之下，底部 1px 细边收口 */
@@ -74,3 +79,11 @@
 .tw-empty{flex:1;display:flex;align-items:center;justify-content:center}
 .tw-out-sum{margin-top:10px;font-size:12px;color:var(--hud-t3)}
 .tw-confirm{right:0;top:0}
+
+/* 顶部「交接班与口径」收纳气泡内容样式 */
+.tw-caliber-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11.5px;color:#94b2d0}
+.tw-caliber-meta b{color:#e2e8f0;font-weight:600}
+.tw-shift-pop .p5a-shift{display:flex;flex-wrap:wrap;gap:5px 10px;padding:6px 8px;border-left:2px solid #4ddfc0;border-radius:6px;
+  background:rgba(10,30,56,.6);white-space:normal;font-size:12px;line-height:1.5;color:#cbd5e1}
+.tw-shift-pop .p5a-shift small{display:block;width:100%;color:#94a3b8;font-size:11px}
+.tw-caliber-note{font-size:11px;line-height:1.45;color:#94a3b8}

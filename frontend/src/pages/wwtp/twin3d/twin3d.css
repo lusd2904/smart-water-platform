@@ -6,9 +6,19 @@
   background:radial-gradient(ellipse at center,rgba(8,50,110,.85),rgba(2,14,36,.95));z-index:6;text-align:center}
 .t3-loading.err{color:#ff8a8a;pointer-events:none}
 .t3-loading.err>div{max-width:min(560px,calc(100% - 32px));overflow-wrap:anywhere}
-.t3-stage.has-error .t3-bar{z-index:7}
+.t3-stage.has-error .t3-bar,.t3-stage.has-error .t3-bottom-dock{z-index:27}
 .t3-loading .ring{width:46px;height:46px;border-radius:50%;border:3px solid rgba(125,211,252,.2);border-top-color:#7dd3fc;animation:t3spin 1s linear infinite}
 @keyframes t3spin{to{transform:rotate(360deg)}}
+
+/* 底部垂直停靠栈（3D 场景控制条 / 暴雨情景胶囊 / 厂站网联动条）：零重叠零穿透 */
+.t3-bottom-dock{position:absolute;left:50%;bottom:calc(var(--hud-copilot-safe-h, 60px) + 6px);transform:translateX(-50%);z-index:26;
+  display:flex;flex-direction:column;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 24px);pointer-events:none}
+.t3-bottom-dock .t3-bar{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;max-width:100%;pointer-events:auto}
+.t3-bottom-dock .t3-storm{display:flex;justify-content:center;width:100%;max-width:100%;pointer-events:none}
+.t3-bottom-dock .t3-storm .storm-sim-bar{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;width:min(740px,100%);z-index:5;padding:7px 10px 6px;border-radius:8px;pointer-events:auto}
+.t3-bottom-dock .t3-storm .storm-sim-bar.is-collapsed{width:fit-content}
+.t3-bottom-dock .t3-bottom-slot{display:flex;justify-content:center;width:100%;max-width:100%;pointer-events:none}
+.t3-bottom-dock .t3-bottom-slot .ww-pro-network{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;width:auto;max-width:100%;pointer-events:auto}
 
 /* 工具条 */
 .t3-bar{position:absolute;left:12px;top:10px;z-index:5;display:flex;gap:4px;align-items:center;white-space:nowrap;max-width:calc(100% - 24px);box-sizing:border-box;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:5px 6px;background:rgba(3,22,52,.82);
@@ -52,9 +62,17 @@
 .tw-bg.full .t3-stage .t3-hover{max-width:calc(100% - 24px)}
 .t3-hover small{color:var(--hud-t3,#8fb3d9);margin-left:8px}
 
-/* 图例（居中悬浮科技胶囊） */
-.t3-legend{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:10px;align-items:center;padding:5px 16px;font-size:12px;color:#cfe8ff;
-  border-radius:999px;background:rgba(3,18,44,.80);border:1px solid rgba(125,211,252,.34);box-shadow:0 6px 22px rgba(0,0,0,.48);backdrop-filter:blur(8px);white-space:nowrap}
+/* 图例（默认收起为单按钮，点击展开居中/靠右悬浮科技胶囊） */
+.t3-legend-dock{position:absolute;top:12px;right:12px;z-index:7;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:calc(100% - 24px);pointer-events:none}
+.t3-legend-toggle{pointer-events:auto;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border-radius:999px;
+  border:1px solid rgba(125,211,252,.36);background:rgba(6,22,46,.82);color:#bae6fd;font-size:12px;font-family:inherit;cursor:pointer;
+  box-shadow:0 4px 14px rgba(0,0,0,.35);backdrop-filter:blur(8px);transition:border-color .15s,color .15s,background .15s}
+.t3-legend-toggle:hover,.t3-legend-toggle.on{color:#fff;border-color:rgba(125,211,252,.72);background:rgba(12,48,90,.92)}
+.t3-stage.is-engineering .t3-legend-toggle{background:rgba(248,250,252,.92);border-color:#9bb0b9;color:#24343c;box-shadow:0 2px 8px rgba(32,46,52,.14)}
+.t3-stage.is-engineering .t3-legend-toggle:hover,.t3-stage.is-engineering .t3-legend-toggle.on{color:#0f2b38;border-color:#2c7e9f;background:#e4f1f6}
+.t3-legend-dock .t3-legend{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;pointer-events:auto;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+.t3-legend{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:8px 10px;align-items:center;padding:5px 14px;font-size:12px;color:#cfe8ff;
+  border-radius:999px;background:rgba(3,18,44,.88);border:1px solid rgba(125,211,252,.34);box-shadow:0 6px 22px rgba(0,0,0,.48);backdrop-filter:blur(8px);white-space:nowrap}
 .t3-legend .sep{width:1px;height:12px;background:rgba(125,211,252,.28);flex:none}
 .t3-legend .ring{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid;margin-right:4px;vertical-align:-1px}
 .t3-legend .ln{display:inline-block;width:16px;height:4px;margin-right:4px;vertical-align:middle;border-radius:2px}
@@ -227,12 +245,11 @@ html.tw-noblur { --hud-glass: rgba(10, 24, 46, .9) }
 .tw-bg .t3-stage .sw-exp-panel--left{top:228px;left:420px;max-height:calc(100% - 368px - var(--hud-copilot-safe-h, 60px))}
 .tw-bg.full .t3-stage .sw-exp-panel--left{left:40px}
 
-@media(max-width:760px){.tw-bg .t3-bar{max-width:calc(100% - 16px);overflow-x:auto;justify-content:flex-start;left:8px;right:8px;bottom:126px;transform:none}.t3-bar{left:8px;right:8px;max-width:calc(100% - 16px);top:8px}.t3-stage .sw-exp-panel--left,.tw-bg .t3-stage .sw-exp-panel--left,.tw-bg.full .t3-stage .sw-exp-panel--left{top:56px;left:8px;right:8px;width:auto;max-height:calc(100% - 168px - var(--hud-copilot-safe-h, 60px))}}
+@media(max-width:760px){.t3-bottom-dock{bottom:calc(var(--hud-copilot-safe-h, 60px) + 4px);width:calc(100% - 16px);max-width:calc(100% - 16px)}.tw-bg .t3-bottom-dock .t3-bar,.t3-bottom-dock .t3-bar{max-width:100%;overflow-x:auto;justify-content:flex-start;left:auto;right:auto;bottom:auto;transform:none}.t3-bar{left:8px;right:8px;max-width:calc(100% - 16px);top:8px}.t3-stage .sw-exp-panel--left,.tw-bg .t3-stage .sw-exp-panel--left,.tw-bg.full .t3-stage .sw-exp-panel--left{top:56px;left:8px;right:8px;width:auto;max-height:calc(100% - 168px - var(--hud-copilot-safe-h, 60px))}}
 /* 暴雨控件留在底部 HUD 上方，避免覆盖构筑物标签与工具条。 */
-.t3-storm .storm-sim-bar{bottom:56px;width:min(740px,calc(100% - 24px));z-index:5;padding:7px 10px 6px;border-radius:8px}
 .t3-storm .storm-sim-bar.is-compact .storm-sim-controls{gap:8px;margin-top:4px;padding-top:4px}
 .t3-storm .storm-sim-bar.is-compact .storm-sim-metrics{gap:10px}
 .t3-storm .storm-sim-footnote{display:none}
 @media(max-width:1100px){.t3-bar{width:calc(100% - 24px);flex-wrap:wrap;white-space:normal;max-height:98px;overflow:auto;justify-content:flex-start;scroll-behavior:auto}.t3-bar .t3-btn{padding:3px 7px;font-size:12px}.t3-bar .t3-load-progress{display:none!important}}
-@media(max-width:760px){.t3-storm .storm-sim-bar{bottom:52px;width:calc(100% - 16px)}.t3-legend{max-width:calc(100% - 16px);overflow:auto;left:8px;transform:none;padding:5px 8px;gap:7px}.t3-stage .t3-bar{max-height:106px}}
-@media(prefers-reduced-motion:reduce){.t3-bar{scroll-behavior:auto}}
+@media(max-width:760px){.t3-legend-dock{top:8px;right:8px;max-width:calc(100% - 16px)}.t3-legend{max-width:100%;overflow:auto;left:auto;transform:none;padding:5px 8px;gap:7px}.t3-stage .t3-bar{max-height:106px}}
+@media(prefers-reduced-motion:reduce){.t3-bar,.t3-legend-toggle{scroll-behavior:auto;transition:none}}

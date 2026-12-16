@@ -30,7 +30,7 @@ const readPresentationMode = () => { try { return sessionStorage.getItem(PRESENT
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
-export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors }) {
+export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors, bottomSlot }) {
   const hostRef = useRef(null), worldRef = useRef(null), introActiveRef = useRef(false), exploderRef = useRef(null)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
@@ -54,6 +54,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [camHover, setCamHover] = useState(null)
   const [bld, setBld] = useState(null)            // 分层展开中的建筑
   const [showAlm, setShowAlm] = useState(false)
+  const [legendOpen, setLegendOpen] = useState(false)
   const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [breakdownSnapshot, setBreakdownSnapshot] = useState(null)
   const [breakdownRatio, setBreakdownRatio] = useState(0.85)
@@ -233,36 +234,39 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
 
   return <div className={'t3-stage' + (presentationMode === 'engineering' ? ' is-engineering' : '') + (err ? ' has-error' : '')} >
-    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam,.t3-storm,.sw-exp-panel" />
+    <div className="t3-host" ref={hostRef} data-blockers=".t3-bottom-dock,.t3-bar,.t3-side,.t3-legend-dock,.t3-legend,.t3-patrol,.t3-cam,.t3-storm,.sw-exp-panel" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
     {err && <div className="t3-loading err" role="status"><div>三维场景初始化失败：{err}</div><small>可使用场景介绍；也可点击页面右上角“二维流程”</small></div>}
 
-    <div className="t3-bar" role="toolbar" aria-label="三维场景工具条（可横向滚动）" tabIndex={0}>
-      <SceneIntroButton scene="wwtp" />
-      <span className="t3-presentation" role="group" aria-label="三维视图模式">
-        <button type="button" className={'t3-btn' + (presentationMode === 'operations' ? ' on' : '')} aria-pressed={presentationMode === 'operations'} onClick={() => choosePresentation('operations')}>运行态势</button>
-        <button type="button" className={'t3-btn' + (presentationMode === 'engineering' ? ' on' : '')} aria-pressed={presentationMode === 'engineering'} onClick={() => choosePresentation('engineering')}>工程模型</button>
-      </span>
-      {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
-      <i className="sep" />
-      <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>
-      <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
-      <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
-      <span className="t3-quality" aria-label="画质"><button className={'t3-btn' + (quality === 'ultra' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('ultra'); W()?.setQuality('ultra') }}>高清</button><button className={'t3-btn' + (quality === 'balanced' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('balanced'); W()?.setQuality('balanced') }}>自适应</button><button className={'t3-btn' + (quality === 'smooth' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('smooth'); W()?.setQuality('smooth') }}>流畅</button></span>
-      <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
-      <ModelBreakdownTrigger
-        compact
-        disabled={!ready}
-        active={breakdownOpen}
-        label={breakdownOpen ? '收起拆解' : (sel != null ? '拆解当前构筑物' : '模型拆解')}
-        onClick={toggleBreakdown}
-      />
-      {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
-      <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => { const next = !v; if (next) setBreakdownOpen(false); return next })}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
-      {!ready && !err && prog.total > 0 && <span className="t3-load-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, opacity: 0.8 }}><i style={{ display: 'block', width: 56, height: 2, background: `linear-gradient(90deg, ${C.cyan} ${Math.min(100, Math.round(prog.done / prog.total * 100))}%, #20344b 0)` }} />{Math.round(prog.done / prog.total * 100)}%</span>}
-    </div>
+    <div className="t3-bottom-dock">
+      <div className="t3-bar" role="toolbar" aria-label="三维场景工具条（可横向滚动）" tabIndex={0}>
+        <SceneIntroButton scene="wwtp" />
+        <span className="t3-presentation" role="group" aria-label="三维视图模式">
+          <button type="button" className={'t3-btn' + (presentationMode === 'operations' ? ' on' : '')} aria-pressed={presentationMode === 'operations'} onClick={() => choosePresentation('operations')}>运行态势</button>
+          <button type="button" className={'t3-btn' + (presentationMode === 'engineering' ? ' on' : '')} aria-pressed={presentationMode === 'engineering'} onClick={() => choosePresentation('engineering')}>工程模型</button>
+        </span>
+        {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
+        <i className="sep" />
+        <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>
+        <button className={'t3-btn' + (opt.labels ? ' on' : '')} onClick={() => toggle('labels')}>标签</button>
+        <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
+        <span className="t3-quality" aria-label="画质"><button className={'t3-btn' + (quality === 'ultra' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('ultra'); W()?.setQuality('ultra') }}>高清</button><button className={'t3-btn' + (quality === 'balanced' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('balanced'); W()?.setQuality('balanced') }}>自适应</button><button className={'t3-btn' + (quality === 'smooth' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('smooth'); W()?.setQuality('smooth') }}>流畅</button></span>
+        <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
+        <ModelBreakdownTrigger
+          compact
+          disabled={!ready}
+          active={breakdownOpen}
+          label={breakdownOpen ? '收起拆解' : (sel != null ? '拆解当前构筑物' : '模型拆解')}
+          onClick={toggleBreakdown}
+        />
+        {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
+        <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => { const next = !v; if (next) setBreakdownOpen(false); return next })}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
+        {!ready && !err && prog.total > 0 && <span className="t3-load-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, opacity: 0.8 }}><i style={{ display: 'block', width: 56, height: 2, background: `linear-gradient(90deg, ${C.cyan} ${Math.min(100, Math.round(prog.done / prog.total * 100))}%, #20344b 0)` }} />{Math.round(prog.done / prog.total * 100)}%</span>}
+      </div>
 
-    <div className="t3-storm" data-blockers=""><StormSimBar scope="dispatch" compact /></div>
+      <div className="t3-storm" data-blockers=""><StormSimBar scope="dispatch" compact defaultCollapsed /></div>
+      {bottomSlot ? <div className="t3-bottom-slot">{bottomSlot}</div> : null}
+    </div>
 
     {patrol && <PatrolBar world={W()} patrol={patrol} unit={units.find(u => u.id === patrol.unitId)}
       stat={stats?.find(s => s.unitId === patrol.unitId)} latest={latest} cams={cams} />}
@@ -341,15 +345,29 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       />
     )}
 
-    <div className="t3-legend">
-      {[['run', '运行'], ['maint', '检修'], ['fault', '故障']].map(([k, n]) => <span key={k}><i className={'ring st-' + k} />{n}</span>)}
-      <i className="sep" />
-      {Object.entries(LINE_STYLE).map(([k, s]) => <span key={k}><i className="ln" style={{ background: s.color }} />{s.name}</span>)}
-      <i className="sep" />
-      {opt.cams && cams?.length > 0 && <><span><i className="cam on" />摄像头</span><span><i className="cam alarm" />待处理</span><span><i className="cam off" />离线</span></>}
-      <i className="sep" />
-      <span className="tip">旋转 · 平移 · 缩放 · 点击查看</span>
-      {ready?.models?.placeholder?.length > 0 && <span className="tip" title={ready.models.placeholder.join(', ')}>精细模型 {ready.models.real.length}/{ready.models.real.length + ready.models.placeholder.length}</span>}
+    <div className={'t3-legend-dock' + (legendOpen ? ' is-open' : '')}>
+      <button
+        type="button"
+        className={'t3-legend-toggle' + (legendOpen ? ' on' : '')}
+        aria-expanded={legendOpen}
+        aria-label={legendOpen ? '收起三维图例' : '展开三维图例'}
+        onClick={() => setLegendOpen(v => !v)}
+      >
+        <Icon n="layers" s={13} />
+        <span>图例</span>
+      </button>
+      {legendOpen && (
+        <div className="t3-legend">
+          {[['run', '运行'], ['maint', '检修'], ['fault', '故障']].map(([k, n]) => <span key={k}><i className={'ring st-' + k} />{n}</span>)}
+          <i className="sep" />
+          {Object.entries(LINE_STYLE).map(([k, s]) => <span key={k}><i className="ln" style={{ background: s.color }} />{s.name}</span>)}
+          <i className="sep" />
+          {opt.cams && cams?.length > 0 && <><span><i className="cam on" />摄像头</span><span><i className="cam alarm" />待处理</span><span><i className="cam off" />离线</span></>}
+          <i className="sep" />
+          <span className="tip">旋转 · 平移 · 缩放 · 点击查看</span>
+          {ready?.models?.placeholder?.length > 0 && <span className="tip" title={ready.models.placeholder.join(', ')}>精细模型 {ready.models.real.length}/{ready.models.real.length + ready.models.placeholder.length}</span>}
+        </div>
+      )}
     </div>
   </div>
 }
