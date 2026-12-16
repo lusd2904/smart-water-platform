@@ -300,3 +300,49 @@ func t29i3KeyVerifier(code, credential string) (string, error) {
 	_, _ = mac.Write([]byte("sw/iot/device-verifier/v1\x00" + code))
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
+
+// t29i3WriteDeviceKey 同步写入设备密钥目录（仅当 SW_IOT_DEVICE_KEY_DIR 已配置）并返回对应的派生 verifier。
+// 未配置密钥目录时返回空串与 nil，由调用方决定是否回退旧摘要存储。
+func t29i3WriteDeviceKey(code, rawSecret string) (string, error) {
+	if strings.TrimSpace(os.Getenv("SW_IOT_DEVICE_KEY_DIR")) == "" {
+		return "", nil
+	}
+	dir, err := t29i3KeyDir(true)
+	if err != nil {
+		return "", err
+	}
+	path, err := t29i3KeyPath(dir, code)
+	if err != nil {
+		return "", err
+	}
+	hexKey := strings.TrimSpace(rawSecret)
+	if decoded, decErr := hex.DecodeString(hexKey); decErr != nil || len(decoded) != sha256.Size {
+		sum := sha256.Sum256([]byte(rawSecret))
+		hexKey = hex.EncodeToString(sum[:])
+	}
+	f, err := os.CreateTemp(dir, ".device-key-*")
+	if err != nil {
+		return "", errors.New("cannot create device key")
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return "", errors.New("cannot secure device key")
+	}
+	if _, err := f.WriteString(hexKey); err != nil {
+		_ = f.Close()
+		return "", errors.New("cannot write device key")
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return "", errors.New("cannot persist device key")
+	}
+	if err := f.Close(); err != nil {
+		return "", errors.New("cannot close device key")
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return "", errors.New("cannot publish device key")
+	}
+	return t29i3KeyVerifier(code, hexKey)
+}

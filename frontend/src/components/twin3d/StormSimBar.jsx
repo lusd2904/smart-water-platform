@@ -5,7 +5,6 @@ import './stormSim.css'
 const HUD_STYLE_ID = 't29-storm-sim-hud-css'
 const HUD_STYLE_TEXT = `
 .storm-sim-bar {
-  bottom: calc(10px + var(--hud-copilot-safe-h, 60px));
   width: min(920px, calc(100% - 32px));
   padding: 7px 12px 6px;
   border: 1px solid var(--hud-border, rgba(148, 195, 240, 0.24));
@@ -17,7 +16,7 @@ const HUD_STYLE_TEXT = `
   font: 11.5px/1.35 var(--font-sans, "PingFang SC", sans-serif);
 }
 .storm-sim-bar.is-hud-floating {
-  bottom: calc(10px + var(--hud-copilot-safe-h, 60px)) !important;
+  bottom: calc(10px + var(--hud-copilot-safe-h, 60px));
 }
 .storm-sim-bar .storm-sim-main {
   gap: 8px;
@@ -95,7 +94,6 @@ const HUD_STYLE_TEXT = `
   white-space: nowrap;
 }
 .storm-sim-bar.is-compact {
-  bottom: calc(8px + var(--hud-copilot-safe-h, 60px));
   width: min(880px, calc(100% - 24px));
   min-height: 52px;
   gap: 3px;
@@ -259,8 +257,16 @@ export function StormSimBar({ scope = 'flood', compact = false, defaultCollapsed
     const el = barRef.current
     if (!el || typeof window === 'undefined') return undefined
     const checkPosition = () => {
-      const pos = window.getComputedStyle(el).position
-      setIsFloating(pos === 'absolute' || pos === 'fixed')
+      const cs = window.getComputedStyle(el)
+      const pos = cs.position
+      if (pos !== 'absolute' && pos !== 'fixed') {
+        setIsFloating(false)
+        return
+      }
+      const rootSafe = Number.parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue('--hud-copilot-safe-h'))
+      const safeH = Number.isFinite(rootSafe) && rootSafe > 0 ? rootSafe : 60
+      const curBottom = Number.parseFloat(cs.bottom)
+      setIsFloating(!Number.isFinite(curBottom) || curBottom < safeH + 10)
     }
     checkPosition()
     window.addEventListener('resize', checkPosition)

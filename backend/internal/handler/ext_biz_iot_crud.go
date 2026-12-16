@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/csv"
 	"encoding/hex"
 	"io"
@@ -152,12 +151,23 @@ func t29i6SecretHash(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func t29i6StoreSecret(code, secret string) (string, error) {
+	verifier, err := t29i3WriteDeviceKey(code, secret)
+	if err != nil {
+		return "", err
+	}
+	if verifier != "" {
+		return verifier, nil
+	}
+	return t29i6SecretHash(secret), nil
+}
+
 func t29i6NewSecret() (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+	return hex.EncodeToString(raw[:]), nil
 }
 
 func (h *H) t29i6DeviceCreate(c *gin.Context) {
@@ -183,7 +193,12 @@ func (h *H) t29i6DeviceCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusConflict, "设备码已存在")
 		return
 	}
-	dev := IotDevice{IotCode: in.IotCode, Name: in.Name, ProductKey: in.ProductKey, PlantID: in.PlantID, TargetType: in.TargetType, TargetID: in.TargetID, Lng: in.Lng, Lat: in.Lat, Battery: in.Battery, SecretHash: t29i6SecretHash(in.Secret)}
+	secretHash, err := t29i6StoreSecret(in.IotCode, in.Secret)
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "设备密钥写入失败")
+		return
+	}
+	dev := IotDevice{IotCode: in.IotCode, Name: in.Name, ProductKey: in.ProductKey, PlantID: in.PlantID, TargetType: in.TargetType, TargetID: in.TargetID, Lng: in.Lng, Lat: in.Lat, Battery: in.Battery, SecretHash: secretHash}
 	if err := h.DB.Create(&dev).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "设备注册失败")
 		return
@@ -224,7 +239,12 @@ func (h *H) t29i6DeviceUpdate(c *gin.Context) {
 	}
 	updates := map[string]any{"name": in.Name, "target_type": in.TargetType, "target_id": in.TargetID, "lng": in.Lng, "lat": in.Lat, "battery": in.Battery}
 	if in.Secret != "" {
-		updates["secret_hash"] = t29i6SecretHash(in.Secret)
+		secretHash, err := t29i6StoreSecret(dev.IotCode, in.Secret)
+		if err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "设备密钥更新失败")
+			return
+		}
+		updates["secret_hash"] = secretHash
 	}
 	if err := h.DB.Model(&dev).Updates(updates).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "设备信息保存失败")
@@ -390,7 +410,11 @@ func (h *H) t29i6DeviceImport(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			dev := IotDevice{IotCode: in.IotCode, Name: in.Name, ProductKey: in.ProductKey, PlantID: in.PlantID, TargetType: in.TargetType, TargetID: in.TargetID, Lng: in.Lng, Lat: in.Lat, Battery: in.Battery, SecretHash: t29i6SecretHash(secret)}
+			secretHash, err := t29i6StoreSecret(in.IotCode, secret)
+			if err != nil {
+				return err
+			}
+			dev := IotDevice{IotCode: in.IotCode, Name: in.Name, ProductKey: in.ProductKey, PlantID: in.PlantID, TargetType: in.TargetType, TargetID: in.TargetID, Lng: in.Lng, Lat: in.Lat, Battery: in.Battery, SecretHash: secretHash}
 			if err := tx.Create(&dev).Error; err != nil {
 				return err
 			}

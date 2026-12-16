@@ -6,7 +6,7 @@
 .tw-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9ec5ea;font-size:14px}
 
 /* 三维：Twin3D 自带视角条移到底部居中（页面控制条之上），图例移到顶部居中，侧栏避开右侧浮层 */
-.tw-bg .t3-bar{left:50%;top:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 96px);z-index:26;transform:translateX(-50%);height:36px;padding:0 5px;border-radius:10px;
+.tw-bg .t3-bar{left:50%;top:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 112px);z-index:26;transform:translateX(-50%);height:36px;padding:0 5px;border-radius:10px;
   background:rgba(10,25,48,.86);border-color:rgba(56,189,248,.35);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .tw-bg .t3-btn{border-radius:6px}
 .tw-bg .t3-storm .storm-sim-bar.is-compact{left:50%;right:auto;bottom:calc(var(--hud-copilot-safe-h, 60px) + 42px);z-index:25;width:min(900px,calc(100% - 760px));padding:6px 9px}

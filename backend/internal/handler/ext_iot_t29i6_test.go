@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -382,5 +385,47 @@ func TestT29I6ConfigUsesAllowedTopicAndDisabledChannel(t *testing.T) {
 	}
 	if err := t29i6PublishConfig(dev, "{}", 4); err == nil {
 		t.Fatal("disabled channel must reject publishing without opening a connection")
+	}
+}
+
+func TestT29I6CreateAndRotateSecretAuthenticatesWithKeyDir(t *testing.T) {
+	keyDir := filepath.Join(t.TempDir(), "keys")
+	if err := os.MkdirAll(keyDir, 0700); err != nil {
+		t.Fatalf("mkdir keyDir: %v", err)
+	}
+	t.Setenv("SW_IOT_DEVICE_KEY_DIR", keyDir)
+	t.Setenv("SW_IOT_AUTH_MODE", "enforce")
+
+	db, r := t29i6LedgerFixture(t)
+	sec1 := strings.Repeat("1a", 32)
+	sec2 := strings.Repeat("2b", 32)
+
+	code, raw := iotDo(t, r, http.MethodPost, "/api/biz/iot/devices", fmt.Sprintf(`{"iotCode":"auth-dev-1","name":"签权设备","productKey":"flow","plantId":1,"secret":"%s"}`, sec1))
+	if code != http.StatusOK {
+		t.Fatalf("create device status=%d body=%s", code, string(raw))
+	}
+	now := time.Now()
+	topic := "sw/v1/P01/flow/auth-dev-1/telemetry"
+	signPayload := func(cred, nonce string) []byte {
+		base := []byte(`{"flow":12.3}`)
+		sig, err := iotAuthSign(cred, topic, base, now.UnixMilli(), nonce)
+		if err != nil {
+			t.Fatalf("sign: %v", err)
+		}
+		return []byte(fmt.Sprintf(`{"flow":12.3,"auth":{"ts":%d,"nonce":"%s","sig":"%s"}}`, now.UnixMilli(), nonce, sig))
+	}
+	if err := iotAuthenticate(db, topic, signPayload(sec1, "n-create-1"), now); err != nil {
+		t.Fatalf("newly registered device failed authentication: %v", err)
+	}
+
+	code, raw = iotDo(t, r, http.MethodPut, "/api/biz/iot/devices/auth-dev-1", fmt.Sprintf(`{"name":"签权设备","productKey":"flow","plantId":1,"secret":"%s"}`, sec2))
+	if code != http.StatusOK {
+		t.Fatalf("rotate device secret status=%d body=%s", code, string(raw))
+	}
+	if err := iotAuthenticate(db, topic, signPayload(sec1, "n-old-2"), now); err == nil {
+		t.Fatal("old device secret must be rejected after rotation")
+	}
+	if err := iotAuthenticate(db, topic, signPayload(sec2, "n-new-3"), now); err != nil {
+		t.Fatalf("rotated device secret failed authentication: %v", err)
 	}
 }

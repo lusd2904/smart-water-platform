@@ -75,14 +75,14 @@
   bottom: auto;
   left: auto;
   width: 100%;
-  min-width: 620px;
+  min-width: 0;
   box-sizing: border-box;
   transform: none;
-  white-space: nowrap;
+  white-space: normal;
 }
 .underground-net3d__storm .storm-sim-main,
 .underground-net3d__storm .storm-sim-controls,
-.underground-net3d__storm .storm-sim-presets { flex-wrap: nowrap; }
+.underground-net3d__storm .storm-sim-presets { flex-wrap: wrap; }
 .underground-net3d__storm .storm-sim-main > * { flex-shrink: 0; }
 .underground-net3d__storm .storm-sim-title { width: auto; }
 .underground-net3d__storm .storm-sim-metrics { flex: 0 0 auto; }
