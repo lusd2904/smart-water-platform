@@ -183,7 +183,7 @@ export default function Quality() {
   const grp = d?.groupBy || '下级单位'
   const rc = k.rate != null ? supRateColor(k.rate) : undefined
 
-  return <div className="sup-ce">
+  return <div className="sup-ce sup-l02-stage sup-quality-page">
     <EightMapsBar active="quality" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>点位</span>
       <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
@@ -221,7 +221,7 @@ export default function Quality() {
       </div>
     </div>}
 
-    <div className="sup-grid" style={{ gridTemplateColumns: hideSide ? '1fr' : '1.2fr 1.1fr 0.95fr', gridTemplateRows: hideSide ? 'minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr)' }}>
+    <div className={'sup-grid sup-quality-grid' + (hideSide ? ' hide-side' : '')}>
       <HudPanel title={sceneMode === 'gis' ? '水质点位与管网' : sceneMode === 'pro' ? '四级水质保障链' : '全流程水质剖面'} icon="map" ext={<><SupSeg value={sceneMode} onChange={setSceneMode} options={[["pro", "达标漏斗"], ["gis", "GIS"], ["chain", "水质链 3D"]]} /><button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button></>} noPad style={{ gridRow: hideSide ? 'span 1' : 'span 2' }}>
         {sceneMode === 'pro' ? <QualityJourney points={all} rawData={raw.data} rawError={raw.error} onStage={kind => { setKind(kind); setOnlyBad(false); setSel(null); setRtab('points') }} /> : sceneMode === 'gis' ? <QualityGisMap all={all} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} dataMeta={d?.dataMeta} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('pro')} /></Suspense>}
       </HudPanel>

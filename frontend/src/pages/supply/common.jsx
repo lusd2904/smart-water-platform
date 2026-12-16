@@ -18,14 +18,14 @@ export const SUP_C = {
 // A 范式顶部 KPI 条高度（stage3d.jsx 的 SupStage3D 使用）
 export const SUP_KPI_H = 112
 // 地图区悬浮件：pos = tl（左上，图层开关 / 图例）| tr（右上）
-export function SupFloat({ pos = 'tl', children, style }) {
-  return <div className={'sup-a-float ' + pos} style={style}>{children}</div>
+export function SupFloat({ pos = 'tl', className = '', children, style }) {
+  return <div className={'sup-a-float ' + pos + (className ? ' ' + className : '')} style={style}>{children}</div>
 }
 
 // 点位气泡（.hud-map-popup）：rows = [[名称, 值, 颜色?]]；foot 放深链或白名单写操作
-export function SupPop({ icon = 'pin', title, sub, color = SUP_C.primary, rows = [], foot, onClose, style }) {
+export function SupPop({ icon = 'pin', title, sub, color = SUP_C.primary, rows = [], foot, onClose, className = '', style }) {
   if (!title) return null
-  return <div className="hud-map-popup sup-a-pop" style={{ borderColor: color + '88', ...style }}>
+  return <div className={'hud-map-popup sup-a-pop' + (className ? ' ' + className : '')} style={{ borderColor: color + '88', ...style }}>
     <div className="ph"><div className="ic" style={{ color, borderColor: color + '73', background: color + '24' }}><Icon n={icon} s={17} /></div>
       <div style={{ minWidth: 0 }}><b title={title}>{title}</b>{sub && <span style={{ color }}>{sub}</span>}</div>
       {onClose && <span className="x" onClick={onClose} title="关闭"><Icon n="x" s={14} /></span>}</div>

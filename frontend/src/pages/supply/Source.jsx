@@ -90,6 +90,7 @@ function RawWaterView({ onSwitch }) {
   const sources = d?.sources || []
   const [selSrc, setSelSrc] = useState(null)
   const [pop, setPop] = useState(false)
+  const [panelsOpen, setPanelsOpen] = useState(true)
   const curSrc = sources.find(s => s.id === selSrc) || sources[0]
   const ser = useApi(() => curSrc ? supApi.sourceSeries(curSrc.id) : Promise.resolve(null), [curSrc?.id])
 
@@ -218,7 +219,7 @@ function RawWaterView({ onSwitch }) {
   </>
 
   const right = <>
-    <HudPanel title={curSrc ? `${curSrc.name} · 在线四项(X43)` : '水源监测'} icon="flask" flex="none" style={HUD_GLASS}>
+    <HudPanel title={curSrc ? `${curSrc.name} · 在线四项(X43)` : '水源监测'} icon="flask" className="sup-panel-cap" flex="none" style={HUD_GLASS}>
       <div style={{ marginBottom: 6 }}><T29supfMeta data={d} /></div>
       {curSrc ? <HudKv cols={3} items={[
         { k: '原水浊度', v: t29supfReadingDetail(curSrc.readings?.turb, 2, 'NTU') },
@@ -235,24 +236,34 @@ function RawWaterView({ onSwitch }) {
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>
-    <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" />
-    <EightMapsBar active="raw" stage extra={<SupSeg value="raw" onChange={onSwitch} options={[['raw', '原水一张图'], ['plant', '制水生产']]} />} />
-    <SupFloat pos="tl" style={{ top: 168, left: 424, maxWidth: 320, background: 'rgba(11,26,49,.5)' }}>
-      <div className="row">
-        <span className="sup-lg"><i className="ln" style={{ background: '#38bdf8' }} />主供原水管</span>
-        <span className="sup-lg"><i className="ln" style={{ background: '#fb923c' }} />备用水源连线</span>
-        <span className="sup-lg"><i style={{ background: SUP_C.ok }} />原水泵站</span>
-        <span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />自来水厂</span>
+  return <SupStage3D m={m} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null} mapRight={panelsOpen ? 452 : 24} mapBottom={16} mapClassName="sup-safe-map">
+    <div className="sup-stage-mid sup-l02-stage">
+      <EightMapsBar active="raw" stage extra={<SupSeg value="raw" onChange={onSwitch} options={[['raw', '原水一张图'], ['plant', '制水生产']]} />} />
+      <div className="sup-stage-mid-row">
+        <SupFloat pos="tl" style={{ flex: '1 1 340px', maxWidth: panelsOpen ? (pop && curSrc ? 540 : 760) : 960, background: 'rgba(11,26,49,.58)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" compact />
+              <T29supfMeta data={d} />
+            </div>
+            <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
+          </div>
+          <div className="row">
+            <span className="sup-lg"><i className="ln" style={{ background: '#38bdf8' }} />主供原水管</span>
+            <span className="sup-lg"><i className="ln" style={{ background: '#fb923c' }} />备用水源连线</span>
+            <span className="sup-lg"><i style={{ background: SUP_C.ok }} />原水泵站</span>
+            <span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />自来水厂</span>
+          </div>
+        </SupFloat>
+        {pop && curSrc && <SupPop icon="drop" title={curSrc.name} sub={`${curSrc.permitNo || ''} · ${curSrc.switchStatus || '缺测（未接入）'}`} color={SUP_C.primary}
+          onClose={() => setPop(false)} rows={[
+            ['取水许可进度', `${t29supfSeedText(curSrc.ytdIntakeWanM3, 0, '万m³', '未接入同日计量')} / ${t29supfSeedText(curSrc.annualQuotaWanM3, 0, '万m³')} (${t29supfSeedText(curSrc.quotaPct, 1, '%', '许可台账缺失')}) · 演示/台账种子`],
+            ['水位 / 警戒下限', `${t29supfReadingDetail(curSrc.readings?.level, 2, 'm')} / ${t29supfSeedText(curSrc.lowLevel, 1, 'm', '许可台账缺失')}`],
+            ['在线四项(X43)', `浊度 ${t29supfReadingDetail(curSrc.readings?.turb, 1, 'NTU')} · 余氯 ${t29supfReadingDetail(curSrc.readings?.cl, 2, 'mg/L')} · pH ${t29supfReadingDetail(curSrc.readings?.ph, 2)} · ${t29supfReadingDetail(curSrc.readings?.temp, 1, '℃')}`],
+            ['类别 · 藻密度', `${CLS[curSrc.waterClass] || curSrc.waterClass || '--'}类 · ${t29supfReadingDetail(curSrc.readings?.algae, 0, '万个/L')}`],
+          ]} foot={<HudDeepLink to="/biz/work/alarms" params={{ kind: 'source', id: curSrc.id }}>去业务系统查看水源档案</HudDeepLink>} />}
       </div>
-    </SupFloat>
-    {pop && curSrc && <SupPop icon="drop" title={curSrc.name} sub={`${curSrc.permitNo || ''} · ${curSrc.switchStatus || '缺测（未接入）'}`} color={SUP_C.primary}
-      onClose={() => setPop(false)} rows={[
-        ['取水许可进度', `${t29supfSeedText(curSrc.ytdIntakeWanM3, 0, '万m³', '未接入同日计量')} / ${t29supfSeedText(curSrc.annualQuotaWanM3, 0, '万m³')} (${t29supfSeedText(curSrc.quotaPct, 1, '%', '许可台账缺失')}) · 演示/台账种子`],
-        ['水位 / 警戒下限', `${t29supfReadingDetail(curSrc.readings?.level, 2, 'm')} / ${t29supfSeedText(curSrc.lowLevel, 1, 'm', '许可台账缺失')}`],
-        ['在线四项(X43)', `浊度 ${t29supfReadingDetail(curSrc.readings?.turb, 1, 'NTU')} · 余氯 ${t29supfReadingDetail(curSrc.readings?.cl, 2, 'mg/L')} · pH ${t29supfReadingDetail(curSrc.readings?.ph, 2)} · ${t29supfReadingDetail(curSrc.readings?.temp, 1, '℃')}`],
-        ['类别 · 藻密度', `${CLS[curSrc.waterClass] || curSrc.waterClass || '--'}类 · ${t29supfReadingDetail(curSrc.readings?.algae, 0, '万个/L')}`],
-      ]} foot={<HudDeepLink to="/biz/work/alarms" params={{ kind: 'source', id: curSrc.id }}>去业务系统查看水源档案</HudDeepLink>} />}
+    </div>
   </SupStage3D>
 }
 
@@ -323,8 +334,7 @@ function PlantProcessView({ onSwitch }) {
   const qc = k.qualityRate != null ? supRateColor(k.qualityRate) : undefined
 
   const measuredRawTurb = raw.data?.sources?.[0]?.turb
-  return <div className="sup-ce sup-source-page">
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><T29supfMeta data={d} /></div>
+  return <div className="sup-ce sup-source-page sup-l02-stage">
     <EightMapsBar active="plant" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>切换视图</span>
       <SupSeg value="plant" onChange={onSwitch} options={[['raw', '原水一张图(X42)'], ['plant', '制水与GB 5749']]} />
@@ -332,6 +342,7 @@ function PlantProcessView({ onSwitch }) {
       <HudDropdown value={cur?.id} icon="factory" menuWidth={260} onChange={setSel} label={plants.length ? undefined : '暂无水厂'}
         items={plants.map(p => ({ k: p.id, t: p.name, r: fmt(p.load, 0) + '%' }))} />
       <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" compact />
+      <T29supfMeta data={d} />
     </>} />
 
     <HudKpis>
@@ -375,7 +386,7 @@ function PlantProcessView({ onSwitch }) {
             <SupSeg value={metric} onChange={setMetric} options={[['proc', 'S02 工艺过程(浊度/水损/接触/液位)'], ['output', '出水量'], ['quality', '余氯/浊度']]} />
             <span className="sup-mute" style={{ marginLeft: 'auto' }}>{pd.dataMeta?.note}</span>
           </div>
-          <div style={{ flex: 1, minHeight: 0, marginTop: 6 }}>{serO ? <Chart option={serO} /> : <div className="hud-empty">暂无带来源的历史</div>}</div>
+          <div style={{ flex: 1, minHeight: 150, marginTop: 6 }}>{serO ? <Chart option={serO} /> : <div className="hud-empty">暂无带来源的历史</div>}</div>
         </>}
       </HudPanel>
 

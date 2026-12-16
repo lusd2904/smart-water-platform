@@ -312,7 +312,7 @@ export default function Leak() {
           </div>)}
         </div>}
     </HudPanel>
-    <HudPanel title="夜间流量研判(S05 扣除合法用水)" ai flex="none" bodyStyle={{ padding: '10px 12px' }}>
+    <HudPanel title="夜间流量研判(S05 扣除合法用水)" ai className="sup-panel-cap" flex="none" bodyStyle={{ padding: '10px 12px' }}>
       {!dt ? loading(det, '研判中…') : <SupAi ai={dt.ai} title="苏水智脑"
         extra={dt.ai?.suggest && <>
           {caps.leakCreate
@@ -323,11 +323,10 @@ export default function Leak() {
   </>
 
   const stageChildren = <>
-    <P5BPanel domain="supply" topic="leak" title="管龄材质 · 水泵健康" />
     {toast}
-    <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage />
-    <div style={{ position: 'absolute', top: 176, left: panelsOpen ? 440 : 20, right: panelsOpen ? 440 : 20, zIndex: 21, pointerEvents: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
+    <div className="sup-stage-mid sup-l02-stage">
+      <EightMapsBar active={view === 'network' ? 'network' : 'leak'} stage />
+      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ borderColor: 'rgba(56,189,248,.45)' }}>
         <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
@@ -340,8 +339,8 @@ export default function Leak() {
           </div>
         </div>
       </div>}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
-        {scene === 'gis' && <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', flex: '1 1 380px', maxWidth: panelsOpen ? (pop && cur ? 650 : 940) : 1120 }}>
+      <div className="sup-stage-mid-row">
+        {scene === 'gis' && <SupFloat pos="tl" style={{ flex: '1 1 360px', maxWidth: panelsOpen ? (pop && cur ? 620 : 940) : 1120 }}>
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <SupSeg value={scene} onChange={setScene} options={[['gis', 'GIS 地图'], ['dma3d', 'DMA 水力 3D']]} />
@@ -349,7 +348,8 @@ export default function Leak() {
               <T29supfMeta data={d} /><T29supfMeta data={cd} /><T29supfMeta data={nd} /><T29supfRowMeta row={dt?.dma} />
               {deepLink && <HudTag c="cyan">筛选：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除筛选" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <P5BPanel domain="supply" topic="leak" title="管龄材质 · 水泵健康" compact />
               <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
               <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
             </div>
@@ -366,7 +366,7 @@ export default function Leak() {
           {view === 'network' && bd && <div className="row sup-burst-legend"><span>爆管 <b>{bd.pipe?.name || '--'}</b></span><span>受影响管段 {bd.affectedPipeIds?.length || 0} 段</span><span>必关阀 {(bd.primaryValves || []).length} 座</span><span>波及 DMA {burstDmaIds.size} 个 / {fmt(bd.impactHouseholds, 0)} 户</span></div>}
         </SupFloat>}
         {scene === 'gis' && pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
-          style={{ position: 'relative', right: 'auto', top: 'auto', flex: 'none' }}
+          style={{ flex: 'none' }}
           onClose={() => setPop(false)} rows={[
             ['CJJ 92 RWL / RBL', t29supfDailyText(cur.rwl, 2, '%') + ' / ' + t29supfDailyText(cur.rbl, 2, '%'), rblColor(cur.rbl)],
             ['产销差 NRW(对照)', t29supfDailyText(cur.nrw, 2, '%')],
@@ -380,16 +380,16 @@ export default function Leak() {
     {profileTarget && scene === 'gis' && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={nd} onClose={() => setProfileTarget(null)} /></Suspense>}
   </>
   if (scene === 'dma3d') {
-    const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
-    return <><HudStage /><div role="dialog" aria-label="DMA 三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
+    const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 8px)', zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
+    return <><HudStage /><div className="sup-l02-stage" role="dialog" aria-label="DMA 三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
       <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null} dataMeta={cd?.dataMeta}
         onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setProfileTarget({ pipeId: Number(id) || id }); setView('network') } }} onClose={() => setScene('gis')} />
     </Suspense></div></>
   }
-  return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null}>{stageChildren}</LeakGisStage>
+  return <LeakGisStage cjjDmas={cjjDmas} cur={cur} cd={cd} nd={nd} burst={burst} view={view} showDma={showDma} showPipe={showPipe} showValve={showValve} pickRef={pickRef} pickPipeRef={pickPipeRef} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null} panelsOpen={panelsOpen}>{stageChildren}</LeakGisStage>
 }
 
-function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, showValve, pickRef, pickPipeRef, kpis, left, right, children }) {
+function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, showValve, pickRef, pickPipeRef, kpis, left, right, panelsOpen, children }) {
   // ===== Map3D：DMA 柱 + 连贯供水管网 + 爆管影响高亮 + 阀门 + X48大口径 =====
   const m = useSupMap3D({ zoom: 11 })
   const { map, ml, ready } = m
@@ -500,7 +500,7 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
 
   useSupFit3D(m, cjjDmas.map(p => [p.lng, p.lat]), cd && 'ok', { pad: SUP_FIT_PAD })
 
-  return <SupStage3D m={m} kpis={kpis} left={left} right={right}>{children}</SupStage3D>
+  return <SupStage3D m={m} kpis={kpis} left={left} right={right} mapRight={panelsOpen ? 452 : 24} mapBottom={16} mapClassName={panelsOpen ? 'sup-safe-map sup-panels-open' : 'sup-safe-map'}>{children}</SupStage3D>
 }
 
 function HudGaugeKpi({ k, v }) {

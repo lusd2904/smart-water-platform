@@ -249,7 +249,7 @@ export default function Dispatch() {
     { k: 'switchMin', t: '切换', r: r => <span className="num">{r.switchMin}min</span> },
   ]
 
-  return <div className="sup-ce">
+  return <div className="sup-ce sup-l02-stage sup-dispatch-page">
     {toast}
     <EightMapsBar active="dispatch" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>原水四类调度(X49)</span>
@@ -288,7 +288,7 @@ export default function Dispatch() {
         {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
       </div>
     </div>}
-    <div className="sup-grid" style={{ gridTemplateColumns: hideSide ? 'minmax(0,1fr) minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,1fr) 460px', gridTemplateRows: 'minmax(0,1.25fr) minmax(0,1fr)' }}>
+    <div className={'sup-grid sup-disp-grid' + (hideSide ? ' hide-side' : '')}>
       {rawMode === 'emergency' ? <>
         <EmergencyMapPanel em={ed?.emergency} rawPipes={raw.data?.rawPipes} />
         <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}
@@ -319,7 +319,7 @@ export default function Dispatch() {
             { k: '模拟最不利压力', v: simRes.simMinPress, unit: 'MPa', n: 3, color: simRes.simMinPress == null ? SUP_C.muted : simRes.simMinPress >= PRESS_MIN ? SUP_C.ok : SUP_C.danger },
             { k: '安全校核', v: simRes.safeCheck == null ? '缺测 · 暂无评估' : simRes.safeCheck ? '通过' : '越限', color: simRes.safeCheck == null ? SUP_C.muted : simRes.safeCheck ? SUP_C.ok : SUP_C.danger },
           ]} />}
-          <div style={{ flex: 1, minHeight: 0, marginTop: 6 }}>{simO ? <Chart option={simO} /> : <div className="hud-empty">暂无带来源的历史 · 未建立可信模型，暂无评估</div>}</div>
+          <div style={{ flex: 1, minHeight: 140, marginTop: 6 }}>{simO ? <Chart option={simO} /> : <div className="hud-empty">暂无带来源的历史 · 未建立可信模型，暂无评估</div>}</div>
         </HudPanel>
         <HudPanel title={cur ? `${cur.name} · 实际与预测` : '水厂实际与预测'} icon="chart" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px' }}>
           {plantO ? <Chart option={plantO} /> : loading(ov)}

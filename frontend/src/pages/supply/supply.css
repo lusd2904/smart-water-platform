@@ -166,3 +166,251 @@
 .t29supf-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: #91abc0; font-size: 11px; line-height: 1.5; max-width: 100%; }
 .t29supf-reading { display: inline-flex; flex-direction: column; gap: 2px; color: #a8bfd1; }
 .t29supf-reading small { font-size: 10px; font-weight: 400; line-height: 1.4; }
+
+/* ===== T29-L02：供水 6 屏大屏布局整理（1920x1080 / 1440x900 真实视口自适应、内部滚动、Copilot 安全区避让） ===== */
+.screen-fit:has(.sup-l02-stage) {
+  width: 100vw !important;
+  height: 100vh !important;
+  transform: none !important;
+}
+
+/* 顶部居中浮层容器：替代硬编码 top/left/right，随左右栏折叠与视口宽度自适应，避免与八张图导航互相遮挡 */
+.sup-stage-mid {
+  position: absolute;
+  top: 112px;
+  left: 424px;
+  right: 424px;
+  z-index: 21;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100% - 112px - var(--hud-copilot-safe-h, 60px) - 8px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.sup-stage-mid > * { flex-shrink: 0; }
+.sup-stage-mid .sup-8bar.stage {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+.sup-stage-mid-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.sup-stage-mid-row > * { pointer-events: auto; }
+.sup-stage-mid .sup-a-float {
+  position: relative;
+  left: auto;
+  top: auto;
+  max-width: 100%;
+}
+.sup-stage-mid .sup-a-pop {
+  position: relative;
+  right: auto;
+  top: auto;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.hud-stage-fg:has(.sup-l02-stage) .hud-cols:not(:has(.hud-col.l)) ~ .sup-stage-mid { left: 20px; }
+.hud-stage-fg:has(.sup-l02-stage) .hud-cols:not(:has(.hud-col.r)) ~ .sup-stage-mid { right: 20px; }
+
+/* A 范式左右栏面板：严格锁高在视口内，超长内容在面板内部滚动 */
+.hud-stage-fg:has(.sup-l02-stage) .hud-cols { bottom: 0; }
+.hud-stage-fg:has(.sup-l02-stage) .hud-col { gap: 12px; overflow: hidden; }
+.hud-stage-fg:has(.sup-l02-stage) .hud-col > .hud-panel { min-height: 0; overflow: hidden; }
+.hud-stage-fg:has(.sup-l02-stage) .hud-col > .hud-panel > .hud-panel-b {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.hud-stage-fg:has(.sup-l02-stage) .hud-col > .sup-panel-cap {
+  flex: 0 1 auto !important;
+  max-height: 48%;
+}
+.hud-stage-fg:has(.sup-l02-stage) .hud-col > .sup-panel-cap-sm {
+  flex: 0 1 auto !important;
+  max-height: 24%;
+}
+.hud-stage-fg:has(.sup-l02-stage) .sup-pro-clean { margin-bottom: 0; }
+
+/* C/E 范式舞台：锁高并底部让出 --hud-copilot-safe-h 安全区 */
+.sup-ce.sup-l02-stage {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  gap: 10px;
+  padding-bottom: calc(var(--hud-copilot-safe-h, 60px) - 22px);
+  box-sizing: border-box;
+}
+.sup-ce.sup-l02-stage > .sup-grid { flex: 1; min-height: 0; gap: 12px; }
+.sup-ce.sup-l02-stage .hud-panel { min-height: 0; min-width: 0; overflow: hidden; }
+.sup-ce.sup-l02-stage .hud-panel-b { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.sup-ce.sup-l02-stage .sup-plant-panel:not(.is-3d) > .hud-panel-b { overflow-y: auto; }
+
+/* 表格与卡片容器自身限高可滚，防止撑出面板边界 */
+.sup-l02-stage .sup-tb,
+.hud-stage-fg:has(.sup-l02-stage) .sup-tb {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.sup-l02-stage .sup-cards,
+.hud-stage-fg:has(.sup-l02-stage) .sup-cards {
+  flex: 1;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  align-content: start;
+}
+.sup-l02-stage .sup-card,
+.hud-stage-fg:has(.sup-l02-stage) .sup-card { padding: 6px 9px; }
+
+/* 统一卡片标题与分段器层级，允许窄宽下适度换行避免标题被截断 */
+.sup-l02-stage .hud-panel-h,
+.hud-stage-fg:has(.sup-l02-stage) .hud-panel-h {
+  height: auto;
+  min-height: 40px;
+  padding: 6px 12px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 8px;
+}
+.sup-l02-stage .hud-panel-title,
+.hud-stage-fg:has(.sup-l02-stage) .hud-panel-title {
+  font-size: 14px;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.sup-l02-stage .hud-panel-ext,
+.hud-stage-fg:has(.sup-l02-stage) .hud-panel-ext {
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.sup-l02-stage .hud-panel-ext .hud-seg span,
+.hud-stage-fg:has(.sup-l02-stage) .hud-panel-ext .hud-seg span {
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+
+/* 6 页专属网格与紧凑排版 */
+.sup-ce.sup-l02-stage .sup-source-grid {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
+  grid-template-rows: minmax(0, 1.85fr) minmax(0, 1fr);
+}
+.sup-l02-stage .sup-3d-full {
+  bottom: calc(var(--hud-copilot-safe-h, 60px) + 8px) !important;
+}
+.sup-quality-grid {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 0.95fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+.sup-quality-grid.hide-side {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.sup-disp-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 410px;
+  grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+.sup-disp-grid.hide-side {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+.sup-disp-grid .sup-cards {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+}
+.sup-l02-stage .sup-plan {
+  padding: 7px 9px;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.sup-rural-kv .hud-kv-grid { gap: 8px 12px; }
+.sup-rural-kv .hud-kv-item .v { font-size: 16px; line-height: 1.2; }
+.sup-rural-chart-panel { min-height: 165px; }
+
+/* 底部 Map3D 图例 / 缩放控件 / 弹窗安全区避让 Copilot 胶囊 */
+.m3d-wrap.sup-safe-map .m3d-legend {
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
+  translate: 0 calc(0px - var(--hud-copilot-safe-h, 60px));
+}
+.m3d-wrap.sup-safe-map .m3d-ctl,
+.m3d-wrap.sup-safe-map .maplibregl-ctrl-bottom-right {
+  translate: 0 calc(0px - var(--hud-copilot-safe-h, 60px));
+}
+.page:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.r))) .m3d-wrap.sup-safe-map .m3d-ctl,
+.page:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.r))) .m3d-wrap.sup-safe-map .maplibregl-ctrl-bottom-right {
+  right: 24px !important;
+}
+.sup-l02-stage .sup-map .m3d-wrap .maplibregl-ctrl-bottom-right { right: 12px; bottom: 12px; }
+.sup-l02-stage .sup-map .m3d-wrap .m3d-ctl { right: 12px; bottom: 118px; }
+.sup-l02-stage .sup-map .sup-ovl.bl { left: 12px; bottom: 12px; }
+.screen-fit:has(.sup-l02-stage) .sup-hgl-backdrop {
+  padding-bottom: calc(var(--hud-copilot-safe-h, 60px) + 12px);
+}
+
+/* 1440x900 及 <=1600px 视口响应式（禁止整体缩放） */
+@media (max-width: 1600px) {
+  .screen-fit:has(.sup-l02-stage) .topbar .t { font-size: 22px; letter-spacing: 2px; }
+  .screen-fit:has(.sup-l02-stage) .topbar > .right { max-width: calc(50% - 120px); flex-wrap: nowrap; justify-content: flex-end; }
+  .screen-fit:has(.sup-l02-stage) .topbar > .right .hud-clock { position: absolute; top: 38px; right: 0; font-size: 11px; }
+  .screen-fit:has(.sup-l02-stage) .topbar > .right .hud-pill { padding-left: 8px; padding-right: 8px; font-size: 12px; gap: 5px; }
+  .screen-fit:has(.sup-l02-stage) .topbar > .right > .hud-dd { max-width: 170px; min-width: 0; }
+  .screen-fit:has(.sup-l02-stage) .topbar > .right > .hud-dd > .hud-pill { max-width: 100%; }
+  .screen-fit:has(.sup-l02-stage) .topbar > .right > button:last-child { max-width: 105px; overflow: hidden; }
+  .screen-fit:has(.sup-l02-stage) .subnav a { padding: 0 12px; font-size: 13px; }
+  .screen-fit:has(.sup-l02-stage) .page { left: 20px; right: 20px; top: 126px; bottom: 18px; }
+
+  .hud-stage-fg:has(.sup-l02-stage) .hud-cols { top: 96px !important; }
+  .hud-stage-fg:has(.sup-l02-stage) .hud-col { width: 340px !important; gap: 10px; }
+  .hud-stage-fg:has(.sup-l02-stage) .hud-cols:has(.hud-col.l) > .hud-col-toggle.l { left: 340px !important; }
+  .hud-stage-fg:has(.sup-l02-stage) .hud-cols:has(.hud-col.r) > .hud-col-toggle.r { right: 340px !important; }
+  .hud-stage-fg:has(.sup-l02-stage) .hud-cols:has(.hud-col.l) ~ .sup-stage-mid { left: 354px; }
+  .hud-stage-fg:has(.sup-l02-stage) .hud-cols:has(.hud-col.r) ~ .sup-stage-mid { right: 354px; }
+  .hud-stage-fg:has(.sup-l02-stage) .sup-stage-mid {
+    top: 96px;
+    max-height: calc(100% - 96px - var(--hud-copilot-safe-h, 60px) - 8px);
+  }
+  .page:has(.sup-l02-stage):has(.hud-cols:has(.hud-col.r)) .m3d-wrap.sup-safe-map .m3d-ctl,
+  .page:has(.sup-l02-stage):has(.hud-cols:has(.hud-col.r)) .m3d-wrap.sup-safe-map .maplibregl-ctrl-bottom-right {
+    right: 374px !important;
+  }
+
+  .screen-fit:has(.sup-l02-stage) .hud-kpis { gap: 8px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi { padding: 9px 10px; min-height: 78px; gap: 4px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-head { font-size: 12px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-val { font-size: 24px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-gauge { gap: 6px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-gauge svg { width: 32px; height: 32px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-gauge .hud-kpi-val { font-size: 21px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-val small { font-size: 11px; margin-left: 2px; }
+  .screen-fit:has(.sup-l02-stage) .hud-kpi-subval { font-size: 18px; }
+
+  .sup-l02-stage .hud-panel-title,
+  .hud-stage-fg:has(.sup-l02-stage) .hud-panel-title { font-size: 13px; }
+  .sup-ce.sup-l02-stage > .sup-8bar .sup-8note { display: none; }
+  .sup-ce.sup-l02-stage .sup-source-grid { grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr); }
+  .sup-disp-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 340px;
+    grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+  .sup-disp-grid .sup-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .sup-l02-stage .sup-pro-quality { padding: 8px; gap: 6px; }
+  .sup-l02-stage .sup-pro-quality .sup-pro-chart { min-height: 150px; }
+  .sup-l02-stage .sup-pro-dispatch .sup-pro-chart { min-height: 170px; }
+  .sup-l02-stage .sup-pro-scada svg { max-height: 210px; }
+}

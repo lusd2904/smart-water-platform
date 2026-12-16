@@ -27,8 +27,8 @@ export function useSupFit3D(m, pts, key, opts) {
 
 // SupStage3D：A 范式（GIS 全屏）—— Map3D 铺满 1920×1080 舞台，顶部 ≤5 张 KPI，两侧 HudCols 410px 可折叠浮层
 // children 为地图区内的悬浮件（SupFloat 图例 / SupPop 点位气泡）；底部居中留给全局 AI 提问条
-export function SupStage3D({ m, kpis, left, right, children, controls = true }) {
-  return <HudStage bg={<Map3D m={m} controls={controls} />}>
+export function SupStage3D({ m, kpis, left, right, children, controls = true, mapRight, mapBottom, mapClassName = '', mapPanels }) {
+  return <HudStage bg={<Map3D m={m} controls={controls} right={mapRight} bottom={mapBottom} className={mapClassName} />}>
     {kpis && <div className="sup-a-top">{kpis}</div>}
     <HudCols left={left} right={right} top={kpis ? SUP_KPI_H : 0} />
     {children}
