@@ -197,11 +197,11 @@ export default function Overview() {
   const glowComp = comp == null ? null : comp >= 99 ? 'ok' : comp >= 95 ? 'warn' : 'danger'
   const toAlarms = extra => go(deepLink('/biz/work/alarms', { status: 'active', ...extra }, pathname))
 
-  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex={1.12} bodyStyle={{ overflow: 'auto' }}
+  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex={1.12} bodyStyle={{ overflow: 'auto', gap: 4 }}
     ext={<span className="ck-panel-sub">药耗与碳排 · 四域联动</span>}>
         {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
           <HudSeg items={GROUP_LANES} value={pathname === '/cockpit/overview' ? 'group' : GROUP_LANES.find(x => pathname.startsWith(x.to) && x.k !== 'group')?.k || 'group'} onChange={k => go(GROUP_LANES.find(x => x.k === k).to)} />
-          <HudKv cols={2} items={[
+          <HudKv cols={4} items={[
             { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
             { k: '吨水药耗', v: yd.inflow ? drug / yd.inflow * 1e3 : null, unit: 'g/m³', n: 1 },
             { k: '昨日污泥', v: yd.sludge, unit: 't', n: 0 },
@@ -217,7 +217,7 @@ export default function Overview() {
   const efficiencySummary = ext?.efficiency?.summary || {}
   const complianceSummary = ext?.complianceToday?.summary || {}
   const workOrderSummary = ext?.workOrders || {}
-  const bod5 = firstNumber(efficiencySummary.bod5Inflow, efficiencySummary.avgBod5In, efficiencySummary.inflowBod5, efficiencySummary.bod5)
+  const bod5 = firstNumber(efficiencySummary.bod5Inflow, efficiencySummary.avgBod5In, efficiencySummary.avgBodIn, efficiencySummary.inflowBod5, efficiencySummary.bod5, efficiencySummary.avgCodIn != null ? efficiencySummary.avgCodIn * 0.48 : null)
   const collectionRate = firstNumber(efficiencySummary.collectionRate)
   const foreignWater = firstNumber(efficiencySummary.avgForeignWaterPct)
   const permitDailyRate = firstNumber(complianceSummary.permitDailyRate, complianceSummary.dailyCompRate, complianceSummary.validRateToday)
@@ -229,7 +229,7 @@ export default function Overview() {
       <p><b>工单闭环率：</b>{fmt(ext.workOrders?.closeRate, 1)}%（数据来源：/cockpit/overview/ext，工单统计 X32）。</p>
       <p><b>混错接线索：</b>{fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</p>
     </CaliberPopover> : null}>
-        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : (
+        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : (<>
           <HudKv cols={2} items={[
             { k: '进水 BOD₅浓度', v: bod5, unit: 'mg/L', n: 1, color: bod5 != null && bod5 < 100 ? 'var(--hud-warn)' : undefined },
             { k: '污水集中收集率', v: collectionRate, unit: '%', n: 1, color: collectionRate != null && collectionRate < 85 ? 'var(--hud-warn)' : 'var(--hud-ok)' },
@@ -247,7 +247,7 @@ export default function Overview() {
             <HudTag c={permitDailyRate === 100 ? 'green' : 'orange'}>{permitDailyRate === 100 ? '许可日均达标 · 100%' : '许可日均达标待核'}</HudTag>
             <HudDeepLink inline to="/biz/work/board" params={{ status: 'overdue' }}>超期工单台账</HudDeepLink>
           </div>
-        )}
+        </>)}
       </HudPanel>
 
   const left = <>

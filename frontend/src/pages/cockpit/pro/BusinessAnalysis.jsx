@@ -43,7 +43,7 @@ export default function BusinessAnalysis({ total, preset, loading, error }) {
       yAxis: { type: 'value', name: '元/m³', nameTextStyle: { color: '#7fb0dd' }, splitNumber: 4 },
       series: [
         { name: '累计底座', type: 'bar', stack: 'total', silent: true, tooltip: { show: false }, itemStyle: { color: 'transparent' }, emphasis: { disabled: true }, data: parts.map(x => x.base).concat(0) },
-        { name: '成本增量', type: 'bar', stack: 'total', barMaxWidth: 42, data: parts.map(x => ({ value: x.value, itemStyle: { color: x.color } })).concat({ value: model.ton, itemStyle: { color: '#3ff2ff' } }), label: { show: true, position: 'top', color: '#d8f2ff', formatter: p => show(p.value, 3) }, markLine: { symbol: 'none', lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { formatter: '行业先进 0.78', color: '#ffc53d' }, data: [{ yAxis: 0.78 }] } },
+        { name: '成本增量', type: 'bar', stack: 'total', barMaxWidth: 42, data: parts.map(x => ({ value: x.value, itemStyle: { color: x.color } })).concat({ value: model.ton, itemStyle: { color: '#3ff2ff' } }), label: { show: true, position: 'top', color: '#d8f2ff', formatter: p => show(p.value, 3) }, markLine: { symbol: 'none', lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { position: 'insideEndTop', formatter: '行业先进 0.78', color: '#ffc53d' }, data: [{ yAxis: 0.78 }] } },
       ],
     }
   }, [model])

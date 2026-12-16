@@ -11,7 +11,7 @@
 .t2713-action[aria-pressed=true]{color:#fff;text-decoration:underline}
 .t2713-project button:focus-visible,.t2713-safety button:focus-visible{outline:2px solid #b8eeff;outline-offset:3px}
 .t2713-project-bottom{display:grid;grid-template-columns:minmax(280px,.8fr) minmax(420px,1.2fr);gap:12px;min-width:0;min-height:0}
-.t2713-table-scroll{overflow:auto;min-height:0;flex:1}
+.t2713-table-scroll{overflow:auto;min-height:215px;max-height:260px;flex:1}
 .t2713-gantt{width:100%;min-width:850px;border-collapse:collapse;table-layout:fixed;font-size:12px}
 .t2713-gantt th:first-child{width:260px;text-align:left;padding:7px 12px 7px 0}
 .t2713-gantt th small,.t2713-matrix th small{display:block;font-size:10px;font-weight:400;color:#94b5d0;line-height:1.6}

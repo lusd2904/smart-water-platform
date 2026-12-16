@@ -70,7 +70,7 @@ func polishMetricPoints(tx *gorm.DB, plants []model.Plant) error {
 	for _, p := range points {
 		byKey[fmt.Sprintf("%d/%s/%d", p.PlantID, p.Code, p.TS.Unix())] = p
 	}
-	metrics := []string{"inflow", "cod_in", "nh3_in", "tn_in", "tp_in", "cod_out", "nh3_out", "tn_out", "tp_out", "do_avg", "mlss", "power", "pac", "carbon", "sludge"}
+	metrics := []string{"inflow", "cod_in", "bod_in", "nh3_in", "tn_in", "tp_in", "cod_out", "nh3_out", "tn_out", "tp_out", "do_avg", "mlss", "power", "pac", "carbon", "sludge"}
 	batch := make([]model.MetricPoint, 0, 2000)
 	for _, pl := range plants {
 		kwh, drug := plantProcessRates(pl)
@@ -79,13 +79,16 @@ func polishMetricPoints(tx *gorm.DB, plants []model.Plant) error {
 			if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
 				daily = .85
 			}
+			dayIdx := float64(t.YearDay())
+			dayWave := 1 + 0.018*math.Sin(dayIdx*0.65+float64(pl.ID)*0.9) + stableNoise(pl.ID, t.Truncate(24*time.Hour), 11)*0.014
+			drugWave := 1 + 0.024*math.Cos(dayIdx*0.55+float64(pl.ID)*1.1) + stableNoise(pl.ID, t.Truncate(24*time.Hour), 12)*0.018
 			flow := pl.Capacity * 10000 / 24 * (daily + .045*math.Sin(float64(t.Hour())/24*2*math.Pi) + stableNoise(pl.ID, t, 0)*.018)
 			cod, nh3 := 300+stableNoise(pl.ID, t, 1)*18, 31+stableNoise(pl.ID, t, 2)*2.4
 			codOut, nh3Out := 14+stableNoise(pl.ID, t, 4)*2, .34+stableNoise(pl.ID, t, 5)*.08
 			if strings.Contains(strings.ToUpper(pl.Process), "MBR") {
 				codOut, nh3Out = 10.8+stableNoise(pl.ID, t, 4)*.6, .24+stableNoise(pl.ID, t, 5)*.05
 			}
-			vals := map[string]float64{"inflow": flow, "cod_in": cod, "nh3_in": nh3, "tn_in": nh3 * 1.35, "tp_in": 4 + stableNoise(pl.ID, t, 3)*.3, "cod_out": codOut, "nh3_out": nh3Out, "tn_out": 6.5 + stableNoise(pl.ID, t, 6)*.5, "tp_out": .12 + stableNoise(pl.ID, t, 7)*.025, "do_avg": 2 + stableNoise(pl.ID, t, 8)*.2, "mlss": 4000 + stableNoise(pl.ID, t, 9)*250, "power": flow * kwh, "pac": flow * drug / 1000 * .38, "carbon": flow * drug / 1000 * .62, "sludge": flow * .00072}
+			vals := map[string]float64{"inflow": flow, "cod_in": cod, "bod_in": cod * 0.48, "nh3_in": nh3, "tn_in": nh3 * 1.35, "tp_in": 4 + stableNoise(pl.ID, t, 3)*.3, "cod_out": codOut, "nh3_out": nh3Out, "tn_out": 6.5 + stableNoise(pl.ID, t, 6)*.5, "tp_out": .12 + stableNoise(pl.ID, t, 7)*.025, "do_avg": 2 + stableNoise(pl.ID, t, 8)*.2, "mlss": 4000 + stableNoise(pl.ID, t, 9)*250, "power": flow * kwh * dayWave, "pac": flow * drug * drugWave / 1000 * .38, "carbon": flow * drug * drugWave / 1000 * .62, "sludge": flow * .00072}
 			for _, code := range metrics {
 				key := fmt.Sprintf("%d/%s/%d", pl.ID, code, t.Unix())
 				point := model.MetricPoint{PlantID: pl.ID, Code: code, TS: t, Value: math.Round(vals[code]*1000) / 1000}
@@ -186,11 +189,13 @@ func polishReservoirs(tx *gorm.DB) error {
 		return err
 	}
 	for i, r := range rs {
-		gap := .7 + float64(i%8)*.14
+		gap := .9 + float64(i%8)*.11
+		rise := .38 + float64(i%4)*.08
 		if i >= 10 {
-			gap = -(.15 + float64(i%3)*.1)
+			gap = -(.18 + float64(i%3)*.06)
+			rise = .55
 		}
-		if err := tx.Model(&HydReservoir{}).Where("id = ?", r.ID).Update("base_lv", r.FloodLimit-gap).Error; err != nil {
+		if err := tx.Model(&HydReservoir{}).Where("id = ?", r.ID).Updates(map[string]any{"base_lv": r.FloodLimit - gap, "rise": rise}).Error; err != nil {
 			return err
 		}
 	}
@@ -206,7 +211,15 @@ func polishHazards(tx *gorm.DB, plants []model.Plant) error {
 	}
 	now := time.Now()
 	topics := []struct{ cat, loc, title, measure string }{{"有限空间", "进水泵房集水井", "集水井作业口气体检测记录未及时更新", "复测氧气、硫化氢和可燃气体并上传作业票附件"}, {"危化品", "次氯酸钠加药间", "储罐围堰排液阀铅封缺失", "恢复铅封并核对围堰防渗及巡检记录"}, {"爆管抢修", "DN800进水干管K2+140", "抢修围挡外侧临时旁通软管防脱卡箍松动", "停泵卸压后更换卡箍并开展压力复核"}, {"城市内涝", "厂区西侧低洼泵站", "强降雨前备用泵自动切换试验未留痕", "完成双电源切换试验并复核备用泵启停液位"}}
-	for i := 0; i < maxInt(36, len(rows)); i++ {
+	totalHazards := maxInt(36, len(rows))
+	openTarget := totalHazards / 10
+	if openTarget < 4 {
+		openTarget = 4
+	}
+	if openTarget > 10 {
+		openTarget = 10
+	}
+	for i := 0; i < totalHazards; i++ {
 		p := plants[i%len(plants)]
 		x := topics[i%len(topics)]
 		var row SafetyHazard
@@ -222,6 +235,9 @@ func polishHazards(tx *gorm.DB, plants []model.Plant) error {
 		if i < 3 {
 			status = "整改中"
 			deadline = now.AddDate(0, 0, -i-1)
+		} else if i < openTarget {
+			status = "待整改"
+			deadline = now.AddDate(0, 0, 5+(i%5)*2)
 		} else {
 			v := found.AddDate(0, 0, 2+i%7)
 			closed = &v

@@ -63,7 +63,7 @@ export default function BenchmarkRadar({ rows, currentId, onSelect, costData, re
         return escape(p.name) + '<br/>' + scored + measured
       } },
       legend: { bottom: 0, textStyle: { color: '#9cc9f0', fontSize: 10 }, itemWidth: 12 },
-      radar: { center: ['50%', '45%'], radius: '64%', indicator: DIMENSIONS.map(name => ({ name, max: 100 })), splitNumber: 4, axisName: { color: '#a8d6f5', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(70,170,235,.24)' } }, splitArea: { areaStyle: { color: ['rgba(0,90,200,.04)', 'rgba(0,90,200,.1)'] } }, axisLine: { lineStyle: { color: 'rgba(70,170,235,.28)' } } },
+      radar: { center: ['50%', '43%'], radius: '54%', indicator: DIMENSIONS.map(name => ({ name, max: 100 })), splitNumber: 4, axisName: { color: '#a8d6f5', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(70,170,235,.24)' } }, splitArea: { areaStyle: { color: ['rgba(0,90,200,.04)', 'rgba(0,90,200,.1)'] } }, axisLine: { lineStyle: { color: 'rgba(70,170,235,.28)' } } },
       series: [{ type: 'radar', data: [
         { name: '集团均值', value: mean, lineStyle: { color: '#ffc53d', type: 'dashed' }, itemStyle: { color: '#ffc53d' } },
         { name: '最优标杆', value: best, lineStyle: { color: '#2ee6a6', type: 'dotted' }, itemStyle: { color: '#2ee6a6' } },
