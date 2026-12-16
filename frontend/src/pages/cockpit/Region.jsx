@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable } from '../../components/ui'
-import { Icon, HudKpis, HudKpi, HudPanel, HudSeg, HudKv, HudTag, HudDeepLink } from '../../components/hud'
+import { Icon, HudKpis, HudKpi, HudPanel, HudSeg, HudKv, HudTag, HudDeepLink, CaliberPopover } from '../../components/hud'
 import { ck } from './api'
 import { CtxBar, Load } from './widgets'
 import WaterBalance from './pro/WaterBalance'
@@ -13,6 +13,18 @@ import './cockpit.css'
 
 // 区域公司驾驶舱（G03、X31）。数据来自 GET /cockpit/region，按登录组织的 PlantIDs 过滤。
 const DEV_C = { 滞后预警: 'red', 轻度滞后: 'orange', 超额完成: 'green', 正常: 'cyan' }
+const health = (value, kind) => {
+  if (value == null || !Number.isFinite(Number(value))) return 'gray'
+  const v = Number(value)
+  if (kind === 'load') return v >= 75 && v <= 95 ? 'green' : v < 60 || v > 100 ? 'red' : 'orange'
+  if (kind === 'energy') return v <= .35 ? 'green' : v <= .5 ? 'orange' : 'red'
+  return v >= 80 ? 'green' : v >= 60 ? 'orange' : 'red'
+}
+const metricCell = (value, kind, digits) => {
+  const tone = health(value, kind)
+  const color = tone === 'green' ? 'var(--hud-ok)' : tone === 'orange' ? 'var(--hud-warn)' : tone === 'red' ? 'var(--hud-danger)' : 'var(--hud-muted)'
+  return <span className="ck-num" style={{ color }}>{fmt(value, digits)}</span>
+}
 
 export default function Region() {
   const { ver } = useApp()
@@ -36,7 +48,7 @@ export default function Region() {
   })), [d])
 
   return <div className="ck-e ck-region">
-    <CtxBar icon={<Icon n="map" s={15} />} title="区域公司" note={d?.caliberNote || '按当前账号可见厂站汇总'}>
+    <CtxBar icon={<Icon n="map" s={15} />} title="区域公司" note={<><span>按当前账号可见厂站汇总</span><CaliberPopover label="口径" title="区域指标口径" width={390} direction="down"><p>负荷率按小时进水量与设计规模折算；吨水电耗按厂站电耗/处理水量；收集率按污水收集量/合法用水量。</p><p>水量平衡效率指标缺测显示“—”，分母为 0 时不计算。</p></CaliberPopover></>}>
       <HudSeg items={regions.map(r => ({ k: String(r.regionId), t: r.name }))} value={sum.regionId != null ? String(sum.regionId) : ''} onChange={k => setRid(+k)} />
     </CtxBar>
     <HudKpis>
@@ -67,26 +79,26 @@ export default function Region() {
       </HudPanel>
     </div>
     <div className="ck-row" style={{ flex: '1 1 0', minHeight: 128, gridTemplateColumns: 'minmax(0,1.3fr) minmax(0,1fr)' }}>
-      <HudPanel title="厂站明细" icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
-        <div className="ck-scroll"><DataTable rows={plants} rowKey="plantId" columns={[
+      <HudPanel title="厂站明细" icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div className="ck-scroll" style={{ minHeight: 0, overflow: 'auto' }}><DataTable rows={plants} rowKey="plantId" columns={[
           { k: 'shortName', t: '厂站', r: p => <PlantDrill plantId={p.plantId}>{p.shortName}</PlantDrill> },
           { k: 'processName', t: '工艺' },
           { k: 'capacity', t: '规模', r: p => <span className="ck-num">{p.capacity}</span> },
-          { k: 'loadRate', t: '负荷%', r: p => <span className="ck-num">{fmt(p.loadRate, 1)}</span> },
-          { k: 'kwhT', t: '吨水电耗', r: p => <span className="ck-num">{fmt(p.kwhT, 3)}</span> },
-          { k: 'collectionRate', t: '收集率', r: p => <span className="ck-num">{fmt(p.collectionRate, 1)}</span> },
+          { k: 'loadRate', t: '负荷%', r: p => metricCell(p.loadRate, 'load', 1) },
+          { k: 'kwhT', t: '吨水电耗', r: p => metricCell(p.kwhT, 'energy', 3) },
+          { k: 'collectionRate', t: '收集率', r: p => metricCell(p.collectionRate, 'collection', 1) },
           { k: 'onePlantPolicy', t: '一厂一策', r: p => p.onePlantPolicy ? <HudTag c="yellow">是</HudTag> : '否' },
           { k: 'overdueWorkOrders', t: '超期工单', r: p => <span className="ck-num">{p.overdueWorkOrders}</span> },
           { k: 'action', t: '经营钻取', r: p => <HudDeepLink inline to="/biz/assess/score" params={{ plantId: p.plantId, regionId: sum.regionId }}>绩效考核</HudDeepLink> },
         ]} /></div>
       </HudPanel>
-      <HudPanel title="共性问题" icon="alert" bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <HudPanel title="共性问题" icon="alert" bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 0, overflow: 'hidden' }}>
         <Load st={st} data={d && (d.commonIssues || [])} empty="当前区域未归纳出共性问题">
-          {(d?.commonIssues || []).map(x => <div key={x.code} className="ck-note" style={{ borderBottom: '1px solid rgba(148,195,240,.12)', paddingBottom: 6 }}>
+          <div style={{ minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>{(d?.commonIssues || []).map(x => <div key={x.code} className="ck-note" style={{ borderBottom: '1px solid rgba(148,195,240,.12)', paddingBottom: 5, marginBottom: 5 }}>
             <b style={{ color: '#e2e8f0' }}>{x.title}</b> <HudTag c={x.severity === '高' ? 'red' : 'orange'}>{x.severity}</HudTag>
             <div>{x.metricSummary}</div>
             <div>{x.suggestion}</div>
-          </div>)}
+          </div>)}</div>
         </Load>
         {sum.regionId != null && <HudKv cols={2} items={[
           { k: '吨水电耗', v: sum.kwhT, unit: 'kWh/m³', n: 3 },

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { http } from '../../../api'
 import { useApp } from '../../../ctx'
 import { fmt } from '../../../components/ui'
-import { HudDeepLink } from '../../../components/hud'
+import { HudDeepLink, HudTag } from '../../../components/hud'
 import { balanceFallback } from './models'
 import { loadBalance } from './loadBalance'
 import './pro.css'
@@ -43,6 +43,8 @@ export default function WaterBalance({ regionId, summary, plants }) {
   ]
   const periodRange = b.periodRange?.from && b.periodRange?.to ? b.periodRange.from + ' 至 ' + b.periodRange.to : b.period
   const note = b.note || '供水侧：总供水 = 合法用水 + 产销差；处理侧：处理 = 回用 + 排放 + 厂内用水等。缺项不强制配平。'
+  const metricTone = (value, kind) => value == null ? 'gray' : kind === 'nrw' ? value <= 9 ? 'green' : value <= 12 ? 'orange' : 'red' : value >= 80 ? 'green' : value >= 60 ? 'orange' : 'red'
+  const metric = (label, value, kind, detail) => <div className="pro-balance-metric" title={detail} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto auto', alignItems: 'center', gap: 8, minWidth: 0 }}><span style={{ color: '#9fb9d4', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span><strong style={{ fontSize: 17, color: '#e8f4ff', whiteSpace: 'nowrap' }}>{amount(value)}<em style={{ fontSize: 11, fontStyle: 'normal', marginLeft: 2 }}>%</em></strong><HudTag c={metricTone(value, kind)}>{value == null ? '缺测' : kind === 'nrw' ? value <= 9 ? '优' : value <= 12 ? '关注' : '预警' : value >= 80 ? '优' : value >= 60 ? '关注' : '预警'}</HudTag></div>
   return <section className="pro-water-balance" aria-label="区域水量平衡闭环" style={{ maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
     <div className="pro-balance-head" style={{ flexWrap: 'nowrap' }}>
       <b style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={periodRange}>区域水量平衡闭环 <small>{summary?.name} · {b.period || '待取数'}</small></b>
@@ -61,6 +63,11 @@ export default function WaterBalance({ regionId, summary, plants }) {
       </React.Fragment>)}</div>
       <div className="pro-balance-return" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>↶ 再生回用返回城市用水端
         <span style={{ float: 'none' }}>供水侧差额 {amount(supplyResidual)} {unitFor('supply')} · 处理侧差额 {amount(dischargeResidual)} {unitFor('treatment')}</span>
+      </div>
+      <div className="pro-balance-metrics" aria-label="区域水量平衡效率指标" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 8, padding: '8px 10px', border: '1px solid rgba(148,195,240,.12)', borderRadius: 6, background: 'rgba(17,44,71,.28)' }}>
+        {metric('产销差率 NRW', b.nrwRate, 'nrw', '产销差 ÷ 总供水量 × 100%，CJJ 92 对照目标 9%')}
+        {metric('污水折污收集率', b.collectionRate, 'collection', '污水收集 ÷ 合法用水 × 100%')}
+        {metric('再生水回用率', b.reuseRate, 'reuse', '再生回用 ÷ 污水处理 × 100%')}
       </div>
       <div className="pro-note" title={note} style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>{note}</div>
     </>}
