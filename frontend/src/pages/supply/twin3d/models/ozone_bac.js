@@ -50,7 +50,14 @@ export function build(opts = {}) {
   // Exhaust ozone catalytic destruction column and vent stack.
   pb.cyl(.52, 2.75, -1.8, 1.55, -4.7, M.stainless, 28); pb.cyl(.58, .18, -1.8, .25, -4.7, M.chrome, 24)
   pb.boxC(.55, .12, .55, -1.8, 3.0, -4.7, M.darkGray); pb.cyl(.16, 1.35, -1.8, 3.72, -4.7, M.steel, 16)
+  pb.cyl(.21, .72, -1.8, 2.18, -4.7, M.yellow, 20); pb.cyl(.29, .08, -1.8, 2.58, -4.7, M.chrome, 20)
   for (let y = .7; y < 2.8; y += .35) pb.boxC(.7, .04, .7, -1.8, y, -4.7, M.yellow)
+  // Lifting lugs, access hatch and breathing valve on the sealed contactor roof.
+  for (const [x, z] of (opts.lowGpu ? [] : [[-2.2, -5.1], [.35, -5.1], [-2.2, -2.9], [.35, -2.9]])) {
+    pb.cyl(.055, .28, x, 4.28, z, M.stainless, 12); pb.cyl(.18, .12, x, 4.46, z, M.chrome, 16)
+  }
+  pb.cyl(.5, .18, -.9, 4.12, -2.8, M.stainless, 24); pb.cyl(.38, .12, -.9, 4.28, -2.8, M.darkGray, 20)
+  pb.cyl(.16, .32, 1.55, 4.24, -4.8, M.stainless, 16); pb.cyl(.34, .12, 1.55, 4.46, -4.8, M.chrome, 20)
   pipe(pb, [-4.1, 2.6, -4.7], [-2.3, 2.6, -4.7], .09, M.pipeBlue)
   equip.push({ key: 'tail-gas-destroyer', category: '尾气破坏器', name: '催化臭氧尾气破坏装置', object: root })
   // Ozone contact basin and BAC filter cells share basin walls and media strata.
@@ -75,8 +82,25 @@ export function build(opts = {}) {
   for (let z = -5; z <= 5; z += 2.5) { pb.boxC(.14, .24, .14, 9, 3.15, z, M.stainless); pb.boxC(10.2, .12, .14, 9, 3.25, z, M.stainless) }
   for (let x = 5; x <= 13; x += 2) pipe(pb, [x, 3.05, -5.3], [x, 3.05, 5.3], .055, M.chrome)
   const surface = new THREE.Mesh(new THREE.PlaneGeometry(10.2, 11.4), M.waterClear.clone()); surface.rotation.x = -Math.PI / 2; surface.position.set(9, 3.55, 0); root.add(surface)
-  // Support frames and access grating.
+  // Heavy segmented concrete covers seal the contact and BAC cells; roof flags keep cutaway access.
+  const roofCells = [-1.0, 4.0, 8.5, 12.1].flatMap(x => [-3.05, 3.05].map(z => [x, z]))
+  const roofDummy = new THREE.Object3D()
+  const covers = new THREE.InstancedMesh(new THREE.BoxGeometry(4, .3, 5.85), M.concreteLight.clone(), roofCells.length)
+  const hatches = new THREE.InstancedMesh(new THREE.CylinderGeometry(.43, .43, .12, 20), M.stainless.clone(), roofCells.length)
+  roofCells.forEach(([x, z], i) => {
+    roofDummy.position.set(x, 4.08, z); roofDummy.updateMatrix(); covers.setMatrixAt(i, roofDummy.matrix)
+    roofDummy.position.set(x, 4.3, z); roofDummy.updateMatrix(); hatches.setMatrixAt(i, roofDummy.matrix)
+  })
+  covers.instanceMatrix.needsUpdate = hatches.instanceMatrix.needsUpdate = true
+  covers.userData.roof = hatches.userData.roof = true; covers.userData.shell = true; root.add(covers, hatches)
+  // Operator walkways with yellow toe boards and continuous safety rails.
   pb.box(9, .12, 1.1, -5.4, 3.0, 5.3, M.grating); pb.box(8, .12, 1.0, 8.8, 3.75, -5.5, M.grating)
+  for (const [cx, cy, cz, length] of (opts.lowGpu ? [] : [[-5.4, 3.68, 5.3, 8.6], [8.8, 3.68, -5.5, 7.6]])) {
+    for (const z of [cz - .48, cz + .48]) {
+      for (let x = cx - length / 2; x <= cx + length / 2; x += 1.25) pb.cyl(.035, .88, x, cy + .43, z, M.yellow, 8)
+      pb.boxC(length, .055, .055, cx, cy + .86, z, M.yellow)
+    }
+  }
   pb.build(root)
   const lamps = signalTower(root, 12.5, 3.5, -5.8, .25); applyLamps(lamps, opts.status || 'run')
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 6.7, 0); root.userData.equip = equip
