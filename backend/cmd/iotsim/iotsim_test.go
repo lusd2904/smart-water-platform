@@ -2,12 +2,16 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -580,6 +584,17 @@ func TestMQTTClientWithLocalMockBroker(t *testing.T) {
 	_ = badClient.Close()
 
 	// 2. 正确账号 CONNECT + 大于 256 字节 QoS 1 PUBLISH + PUBACK + DISCONNECT
+	keyDir := filepath.Join(t.TempDir(), "devkeys")
+	if err := os.Mkdir(keyDir, 0700); err != nil {
+		t.Fatalf("mkdir keyDir failed: %v", err)
+	}
+	keyName := sha256.Sum256([]byte("sw/iot/device-key/v1\x00pump_rtu-0001"))
+	keyHex := strings.Repeat("a1", 32)
+	if err := os.WriteFile(filepath.Join(keyDir, hex.EncodeToString(keyName[:])+".key"), []byte(keyHex), 0600); err != nil {
+		t.Fatalf("write device key failed: %v", err)
+	}
+	t.Setenv("SW_IOT_DEVICE_KEY_DIR", keyDir)
+
 	client, err := NewMQTTClient(brokerURL, "good-client", wantUser, wantPass)
 	if err != nil {
 		t.Fatalf("NewMQTTClient failed: %v", err)
@@ -610,8 +625,19 @@ func TestMQTTClientWithLocalMockBroker(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(received) != 1 || received[0].qos != 1 || received[0].payload != largePayload {
+	if len(received) != 1 || received[0].qos != 1 {
 		t.Fatalf("unexpected received broker messages: %+v (ping=%v disconnect=%v)", received, seenPing, seenDisconnect)
+	}
+	var gotBody map[string]any
+	if err := json.Unmarshal([]byte(received[0].payload), &gotBody); err != nil {
+		t.Fatalf("received payload is not valid JSON: %v", err)
+	}
+	if gotBody["pad"] != strings.Repeat("x", 320) {
+		t.Fatalf("expected pad preserved, got len=%d", len(fmt.Sprint(gotBody["pad"])))
+	}
+	authObj, ok := gotBody["auth"].(map[string]any)
+	if !ok || fmt.Sprint(authObj["sig"]) == "" || fmt.Sprint(authObj["nonce"]) == "" {
+		t.Fatalf("expected signed auth block in telemetry payload, got=%v", gotBody["auth"])
 	}
 	if !seenDisconnect {
 		t.Fatalf("expected broker to observe DISCONNECT packet")
