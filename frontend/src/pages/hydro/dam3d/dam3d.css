@@ -18,6 +18,7 @@
 .dam3-storm-controls { position: absolute; z-index: 5; left: 16px; bottom: 10px; width: min(860px, calc(100% - 500px)); display: flex; flex-direction: column; gap: 5px; pointer-events: auto; }
 .dam3-storm-controls .storm-sim-bar { position: relative; left: auto; bottom: auto; width: 100%; max-width: none; margin: 0; transform: none; box-sizing: border-box; }
 .dam3-canvas .tw3-legend { left: auto; right: 16px; bottom: 14px; max-width: 460px; }
+.dam3-canvas .sw-exp-panel--left { top: 96px; max-height: calc(100% - 178px); }
 
 .dam3-right-rail {
   position: absolute;
