@@ -38,19 +38,90 @@ export function balanceFallback(summary, plants, supply) {
   }
 }
 
+const balanceText = value => typeof value === 'string' ? value.trim() : ''
+const balanceSource = sources => sources.includes('demo') ? 'demo' : sources.includes('estimated') ? 'estimated' : sources.find(Boolean) || ''
+
+function balancePeriod(data, root) {
+  const label = balanceText(data?.periodLabel) || balanceText(root.periodLabel) || balanceText(data?.period)
+  if (label) return label
+  const period = data?.period || root.period
+  const from = typeof period?.from === 'string' ? Date.parse(period.from) : NaN
+  const to = typeof period?.to === 'string' ? Date.parse(period.to) : NaN
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return '接口统计期'
+  if (Math.abs(to - from - 86400000) < 1000) return '近24小时口径'
+  return `${period.from.replace('T', ' ')} 至 ${period.to.replace('T', ' ')}`
+}
+
 export function normalizeBalance(data) {
-  const root = data?.balance || data?.summary || data || {}
-  return {
-    unit: data?.unit || root.unit || '接口单位待确认', period: data?.periodLabel || root.periodLabel || '接口统计期',
-    supply: pick(root, ['supplyVolume', 'totalSupply', 'supply']),
-    gap: pick(root, ['productionSalesGap', 'nonRevenueWater', 'loss']),
-    legal: pick(root, ['authorizedUse', 'legalUse', 'salesVolume', 'sales']),
-    collection: pick(root, ['collectedVolume', 'sewageCollected', 'collection']),
-    treatment: pick(root, ['treatedVolume', 'treatmentVolume', 'treated', 'treatment']),
-    reuse: pick(root, ['reuseVolume', 'reclaimedReuse', 'reuse']),
-    discharge: pick(root, ['effluentVolume', 'dischargeVolume', 'discharge', 'effluent', 'tailwater']),
-    selfUse: pick(root, ['selfUse', 'plantUse']), note: data?.caliberNote || data?.caliber || '',
+  const roots = [data?.balance, data?.summary, data].filter(root => root && typeof root === 'object')
+  const root = roots[0] || {}
+  const items = Array.isArray(data?.items) ? data.items : []
+  const fields = {
+    supply: ['supply', 'supplyVolume', 'totalSupply'],
+    legal: ['sales', 'authorizedUse', 'legalUse', 'salesVolume', 'legal'],
+    gap: ['productionSalesGap', 'gap', 'nonRevenueWater', 'loss'],
+    collection: ['inflow', 'collectedVolume', 'sewageCollected', 'collection'],
+    treatment: ['treated', 'treatedVolume', 'treatmentVolume', 'treatment'],
+    reuse: ['reuse', 'reuseVolume', 'reclaimedReuse'],
+    discharge: ['tailwater', 'effluentVolume', 'dischargeVolume', 'discharge', 'effluent'],
+    selfUse: ['residual', 'selfUse', 'plantUse'],
   }
+  const declaredUnit = balanceText(data?.unit) || balanceText(root.unit)
+  const readings = Object.fromEntries(Object.entries(fields).map(([name, aliases]) => {
+    let raw
+    for (const candidate of roots) {
+      const key = aliases.find(key => Object.hasOwn(candidate, key) && candidate[key] !== undefined)
+      if (key) { raw = candidate[key]; break }
+    }
+    const item = aliases.map(key => items.find(item => item?.key === key)).find(Boolean)
+    if (raw === undefined && item) raw = item
+    const wrapped = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
+    const value = wrapped ? wrapped.value : raw
+    return [name, {
+      // Explicit nulls are authoritative, including when another alias has a value.
+      present: raw !== undefined,
+      value: typeof value === 'number' || (typeof value === 'string' && value.trim()) ? number(value) : null,
+      unit: balanceText(wrapped?.unit) || balanceText(item?.unit) || declaredUnit,
+      source: balanceText(wrapped?.source) || balanceText(item?.source) || balanceText(data?.source),
+      basis: balanceText(wrapped?.basis) || balanceText(item?.basis),
+    }]
+  }))
+
+  // Keep a legacy top-level unit. For per-reading contracts, prefer compact daily
+  // volumes; only convert an explicitly declared m³/d or 万m³/d reading.
+  const firstUnit = Object.values(readings).find(reading => reading.unit)?.unit || ''
+  const targetUnit = declaredUnit || (firstUnit === 'm³/d' ? '万m³/d' : firstUnit)
+  for (const reading of Object.values(readings)) {
+    const factor = reading.unit === 'm³/d' && targetUnit === '万m³/d' ? 1 / 10000
+      : reading.unit === '万m³/d' && targetUnit === 'm³/d' ? 10000 : null
+    if (factor != null) {
+      if (reading.value != null) reading.value = number(reading.value * factor)
+      reading.unit = targetUnit
+    }
+  }
+  const { supply, legal, gap } = readings
+  if (!gap.present && supply.value != null && legal.value != null && supply.unit === legal.unit) {
+    gap.value = number(Math.max(0, supply.value - legal.value))
+    gap.unit = supply.unit
+    gap.source = balanceSource([supply.source, legal.source])
+    gap.basis = '供水 − 合法用水（产销差量，下限为0）'
+  }
+  const knownUnits = [...new Set(Object.values(readings).map(reading => reading.unit).filter(Boolean))]
+  const unit = knownUnits.length > 1 ? '分项单位' : knownUnits[0] || '接口单位待确认'
+  const result = {
+    unit, period: balancePeriod(data, root), periodRange: data?.period || root.period || null,
+    source: balanceText(data?.source) || balanceSource(Object.values(readings).map(reading => reading.source)),
+    note: balanceText(data?.note) || balanceText(root.note) || balanceText(data?.caliberNote) || balanceText(data?.caliber),
+    units: {}, sources: {}, basis: {},
+  }
+  for (const [name, reading] of Object.entries(readings)) {
+    result[name] = reading.value
+    result.units[name] = reading.unit || (reading.value == null && knownUnits.length === 1 ? unit : '接口单位待确认')
+    result.sources[name] = reading.source
+    result.basis[name] = reading.basis
+  }
+  result.residual = result.selfUse
+  return result
 }
 
 // The first two dimensions reward lower NRW/cost. Carbon combines green share
