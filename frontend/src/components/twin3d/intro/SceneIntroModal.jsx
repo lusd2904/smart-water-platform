@@ -114,15 +114,70 @@ export default function SceneIntroModal({ scene, engine, viewport, onClose }) {
   }, [config])
 
   useEffect(() => {
-    if (live) return watchTourDock(panelRef.current, viewport, tourRef.current?.host)
-    return undefined
+    if (!live || !panelRef.current) return undefined
+    const panelEl = panelRef.current
+    const stopDock = watchTourDock(panelEl, viewport, tourRef.current?.host)
+    let applying = false
+
+    const resolveSafeBottom = () => {
+      const rootStyle = window.getComputedStyle(document.documentElement)
+      const tokenVal = Number.parseFloat(rootStyle.getPropertyValue('--hud-copilot-safe-h'))
+      const safeH = Number.isFinite(tokenVal) && tokenVal > 0 ? tokenVal : 60
+      let minBottom = safeH + 12
+      const copilot = document.querySelector('[data-testid="copilot-bar"], .hud-copilot-bar')
+      if (copilot && copilot.getClientRects().length > 0) {
+        const rect = copilot.getBoundingClientRect()
+        minBottom = Math.max(minBottom, Math.ceil(window.innerHeight - rect.top + 10))
+      }
+      return minBottom
+    }
+
+    const liftAboveCopilot = () => {
+      if (applying || !panelEl.isConnected) return
+      const minBottom = resolveSafeBottom()
+      const currentBottom = Number.parseFloat(panelEl.style.bottom)
+      if (!Number.isFinite(currentBottom) || currentBottom < minBottom - 0.5) {
+        applying = true
+        panelEl.style.bottom = `${minBottom}px`
+        applying = false
+      }
+    }
+
+    liftAboveCopilot()
+    const observer = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(liftAboveCopilot)
+      : null
+    observer?.observe(panelEl, { attributes: true, attributeFilter: ['style'] })
+    window.addEventListener('resize', liftAboveCopilot)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', liftAboveCopilot)
+      stopDock?.()
+    }
   }, [live, viewport, engine])
 
   useEffect(() => {
     const previous = document.activeElement
     closeButton.current?.focus({ preventScroll: true })
     const key = event => {
-      if (event.key === 'Escape') { event.stopPropagation(); exitRef.current?.() }
+      if (event.key === 'Escape') { event.stopPropagation(); exitRef.current?.(); return }
+      const target = event.target
+      const typing = target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '')
+      if (!typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          const cur = playerRef.current?.activeStep ?? 0
+          playerRef.current?.setStep(Math.max(0, cur - 1))
+          return
+        }
+        if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          const cur = playerRef.current?.activeStep ?? 0
+          playerRef.current?.setStep(Math.min(config.steps.length - 1, cur + 1))
+          return
+        }
+      }
       if (live || event.key !== 'Tab') return
       const buttons = [...panelRef.current.querySelectorAll('button:not(:disabled)')]
       const first = buttons[0], last = buttons[buttons.length - 1]
@@ -134,7 +189,7 @@ export default function SceneIntroModal({ scene, engine, viewport, onClose }) {
       document.removeEventListener('keydown', key)
       if (previous?.isConnected) previous.focus?.({ preventScroll: true })
     }
-  }, [live])
+  }, [live, config.steps.length])
 
   const move = next => playerRef.current?.setStep(Math.max(0, Math.min(config.steps.length - 1, next)))
   const toggle = () => {
@@ -146,12 +201,14 @@ export default function SceneIntroModal({ scene, engine, viewport, onClose }) {
     tourRef.current?.step(player.activeStep, config.steps[player.activeStep])
   }
   const active = config.steps[index] || config.steps[0]
+  const progressPct = Math.round(((index + 1) / Math.max(1, config.steps.length)) * 100)
   const panel = <section ref={panelRef} className={live ? 'scene-intro-live' : 'scene-intro-dialog'} data-blockers="" role={live ? 'region' : 'dialog'} aria-modal={live ? undefined : 'true'} aria-label={config.title + '工程导览'} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-    <header className="scene-intro-header"><div className="scene-intro-heading"><small>{live ? '实景工程导览' : '工程工艺图解'}</small><b>{config.title}</b></div><span className="scene-intro-count" aria-label={'第' + (index + 1) + '步，共' + config.steps.length + '步'}>{index + 1}/{config.steps.length}</span><button ref={closeButton} type="button" className="scene-intro-close" aria-label="关闭场景介绍，退出导览" onClick={() => exitRef.current?.()}>退出导览</button></header>
+    <div className="scene-intro-progress" aria-hidden="true"><i style={{ width: progressPct + '%' }} /></div>
+    <header className="scene-intro-header"><div className="scene-intro-heading"><small>{live ? '实景工程导览' : '工程工艺图解'}</small><b>{config.title}</b></div><span className="scene-intro-count" aria-label={'第' + (index + 1) + '步，共' + config.steps.length + '步'}>步骤 {index + 1}/{config.steps.length}</span><button ref={closeButton} type="button" className="scene-intro-close" aria-label="关闭场景介绍，退出导览" onClick={() => exitRef.current?.()}>退出导览</button></header>
     {!live && <div className="scene-intro-viewport"><ProcessDiagram config={config} active={active} /><small>箭头表示工艺或信息流向 · 青色节点对应当前讲解</small></div>}
     <div className="scene-intro-caption" aria-live="polite" aria-atomic="true"><b>{active.title}</b><p>{active.caption}</p></div>
     {unavailable && <p className="scene-intro-note" role="status">实景连接暂不可用，可继续阅读工程图解。</p>}
-    <nav className="scene-intro-controls" aria-label="场景介绍播放控制"><button type="button" disabled={index === 0} onClick={() => move(index - 1)}>上一步</button><button type="button" aria-pressed={playing} disabled={reduced} title={reduced ? '已按减少动态效果偏好关闭自动播放，可手动逐步阅读' : undefined} onClick={toggle}>{playing ? '暂停' : '自动播放'}</button><div className="scene-intro-dots">{config.steps.map((step, i) => <button type="button" key={step.title} className="scene-intro-dot" aria-label={'第 ' + (i + 1) + ' 步：' + step.title} aria-current={i === index ? 'step' : undefined} onClick={() => move(i)} />)}</div><button type="button" disabled={index === config.steps.length - 1} onClick={() => move(index + 1)}>下一步</button></nav>
+    <nav className="scene-intro-controls" aria-label="场景介绍播放控制"><button type="button" disabled={index === 0} onClick={() => move(index - 1)}>上一步</button><button type="button" aria-pressed={playing} disabled={reduced} title={reduced ? '已按减少动态效果偏好关闭自动播放，可手动逐步阅读' : undefined} onClick={toggle}>{playing ? '暂停' : '自动播放'}</button><div className="scene-intro-dots">{config.steps.map((step, i) => <button type="button" key={step.title} className={'scene-intro-dot' + (i < index ? ' is-done' : '')} aria-label={'第 ' + (i + 1) + ' 步：' + step.title} aria-current={i === index ? 'step' : undefined} onClick={() => move(i)} />)}</div><button type="button" disabled={index === config.steps.length - 1} onClick={() => move(index + 1)}>下一步</button></nav>
     {reduced && <small className="scene-intro-note">减少动态效果已启用 · 镜头直接定位 · 手动切换步骤</small>}
   </section>
   return live ? panel : <div className="scene-intro-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) exitRef.current?.() }}>{panel}</div>

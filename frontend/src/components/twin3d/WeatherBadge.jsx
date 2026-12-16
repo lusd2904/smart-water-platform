@@ -1,6 +1,81 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { STORM_PRESETS, useStormSim } from './stormSim.js'
 import './weatherBadge.css'
+
+const WEATHER_HUD_STYLE_ID = 't29-weather-badge-hud-css'
+const WEATHER_HUD_STYLE_TEXT = `
+.weather-badge {
+  color: var(--hud-t1, #f8fafc);
+  font: 12px/1.35 var(--font-sans, "PingFang SC", sans-serif);
+  color-scheme: dark;
+}
+.weather-badge-trigger,
+.weather-badge-popover {
+  border: 1px solid var(--hud-border, rgba(148, 195, 240, 0.28));
+  background: var(--hud-glass-grad, linear-gradient(158deg, rgba(8, 22, 44, 0.92) 0%, rgba(5, 14, 30, 0.88) 55%, rgba(7, 19, 38, 0.9) 100%));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 10px 28px rgba(2, 8, 20, 0.44);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+}
+.weather-badge-trigger {
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  box-sizing: border-box;
+  padding: 0 11px;
+  line-height: 1;
+}
+.weather-badge-rain {
+  font-family: var(--font-num, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.weather-badge-popover {
+  width: min(312px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 108px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  border-radius: var(--hud-radius, 12px);
+}
+.weather-badge-control strong {
+  font-family: var(--font-num, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-color-scheme: light) {
+  .weather-badge { color: var(--hud-t1, #f8fafc); color-scheme: dark; }
+  .weather-badge-trigger,
+  .weather-badge-popover {
+    border-color: var(--hud-border, rgba(148, 195, 240, 0.28));
+    background: var(--hud-glass-grad, linear-gradient(158deg, rgba(8, 22, 44, 0.92) 0%, rgba(5, 14, 30, 0.88) 55%, rgba(7, 19, 38, 0.9) 100%));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 10px 28px rgba(2, 8, 20, 0.44);
+  }
+  .weather-badge-trigger:hover, .weather-badge-trigger[aria-expanded="true"] {
+    border-color: rgba(103, 220, 255, 0.6);
+    background: linear-gradient(145deg, rgba(17, 55, 78, 0.97), rgba(8, 28, 45, 0.96));
+  }
+  .weather-badge-rain { color: #a9e9ff; }
+  .weather-badge-rain small, .weather-badge-chevron { color: #8bb5d2; }
+  .weather-badge-header strong { color: #edf8ff; }
+  .weather-badge-header > div > span, .weather-badge-control > span:first-child { color: #9bb5c8; }
+  .weather-badge-theme, .weather-badge-play { border-color: rgba(139, 186, 218, 0.2); color: #cee8f7; background: rgba(26, 56, 78, 0.7); }
+  .weather-badge-preset { border-color: rgba(129, 175, 207, 0.16); color: #abc4d5; background: rgba(13, 33, 52, 0.65); }
+  .weather-badge-preset small, .weather-badge-range-scale { color: #718fa6; }
+  .weather-badge-preset:hover, .weather-badge-preset.is-active { border-color: rgba(63, 203, 236, 0.5); color: #effbff; background: rgba(15, 101, 127, 0.35); }
+  .weather-badge-control strong { color: #e5f7ff; }
+  .weather-badge-control strong small { color: #86a3b8; }
+  .weather-badge-play { border-color: rgba(64, 203, 191, 0.24); color: #dbfffa; background: rgba(10, 70, 75, 0.45); }
+}
+`
+
+function ensureWeatherHudStyles() {
+  if (typeof document === 'undefined') return
+  if (document.getElementById(WEATHER_HUD_STYLE_ID)) return
+  const style = document.createElement('style')
+  style.id = WEATHER_HUD_STYLE_ID
+  style.textContent = WEATHER_HUD_STYLE_TEXT
+  document.head.appendChild(style)
+}
 
 const WEATHER_PRESETS = [
   { key: 'clear', label: '晴天', icon: '☀', rainMmH: 0, durationH: 0 },
@@ -32,10 +107,17 @@ export function WeatherBadge({ showThemeToggle = true, className = '' }) {
   const { state, setPreset, setParams, togglePlay } = useStormSim()
   const [open, setOpen] = useState(false)
   const [theme, setTheme] = useState(readTheme)
+  const [popoverShift, setPopoverShift] = useState({ dx: 0, dy: 0, maxHeight: undefined })
   const rootRef = useRef(null)
+  const popoverRef = useRef(null)
+  const appliedShiftRef = useRef({ dxScreen: 0, dyScreen: 0 })
   const currentPreset = getWeatherPreset(state.rainMmH)
   const rainValue = clamp(state.rainMmH, 0, 100)
   const durationValue = clamp(state.durationH, 0, 6)
+
+  useEffect(() => {
+    ensureWeatherHudStyles()
+  }, [])
 
   useEffect(() => {
     const onPointerDown = event => {
@@ -61,6 +143,64 @@ export function WeatherBadge({ showThemeToggle = true, className = '' }) {
     return () => window.removeEventListener(THEME_EVENT, onThemeChange)
   }, [])
 
+  useLayoutEffect(() => {
+    if (!open || typeof window === 'undefined') {
+      appliedShiftRef.current = { dxScreen: 0, dyScreen: 0 }
+      setPopoverShift({ dx: 0, dy: 0, maxHeight: undefined })
+      return undefined
+    }
+    const adjustPopoverBounds = () => {
+      const root = rootRef.current
+      const pop = popoverRef.current
+      if (!root || !pop) return
+      const rootRect = root.getBoundingClientRect()
+      const popRect = pop.getBoundingClientRect()
+      const scaleX = root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1
+      const scaleY = root.offsetHeight > 0 ? rootRect.height / root.offsetHeight : 1
+      const baseLeft = popRect.left - appliedShiftRef.current.dxScreen
+      const baseRight = popRect.right - appliedShiftRef.current.dxScreen
+      const baseTop = popRect.top - appliedShiftRef.current.dyScreen
+
+      let navBottom = 0
+      document.querySelectorAll('.topbar, .subnav').forEach(navEl => {
+        const style = window.getComputedStyle(navEl)
+        if (style.display === 'none' || style.visibility === 'hidden') return
+        const rect = navEl.getBoundingClientRect()
+        if (rect.height > 0 && rect.top < 160 && rect.bottom <= 220) {
+          navBottom = Math.max(navBottom, rect.bottom)
+        }
+      })
+
+      let dxScreen = 0
+      const margin = 12
+      if (baseRight > window.innerWidth - margin) {
+        dxScreen = (window.innerWidth - margin) - baseRight
+      }
+      if (baseLeft + dxScreen < margin) {
+        dxScreen = margin - baseLeft
+      }
+
+      let dyScreen = 0
+      if (navBottom > 0 && baseTop < navBottom + 8) {
+        dyScreen = (navBottom + 8) - baseTop
+      }
+
+      const maxHeight = Math.max(180, Math.floor((window.innerHeight - (baseTop + dyScreen) - 14) / (scaleY || 1)))
+      const dx = Math.round(dxScreen / (scaleX || 1))
+      const dy = Math.round(dyScreen / (scaleY || 1))
+      appliedShiftRef.current = { dxScreen: dx * (scaleX || 1), dyScreen: dy * (scaleY || 1) }
+      setPopoverShift(prev => (
+        prev.dx === dx && prev.dy === dy && prev.maxHeight === maxHeight
+          ? prev
+          : { dx, dy, maxHeight }
+      ))
+    }
+
+    adjustPopoverBounds()
+    window.addEventListener('resize', adjustPopoverBounds)
+    return () => window.removeEventListener('resize', adjustPopoverBounds)
+  }, [open])
+
   const choosePreset = preset => {
     const compatible = STORM_PRESETS.find(item => item.rainMmH === preset.rainMmH && item.durationH === preset.durationH)
     if (compatible) setPreset(compatible.key)
@@ -73,6 +213,13 @@ export function WeatherBadge({ showThemeToggle = true, className = '' }) {
     try { sessionStorage.setItem(THEME_STORAGE_KEY, nextTheme) } catch { /* storage can be disabled */ }
     window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: { theme: nextTheme } }))
   }
+
+  const popoverStyle = (popoverShift.dx || popoverShift.dy || popoverShift.maxHeight)
+    ? {
+        translate: (popoverShift.dx || popoverShift.dy) ? `${popoverShift.dx}px ${popoverShift.dy}px` : undefined,
+        maxHeight: popoverShift.maxHeight ? `${popoverShift.maxHeight}px` : undefined,
+      }
+    : undefined
 
   return (
     <div className={'weather-badge' + (className ? ' ' + className : '')} ref={rootRef}>
@@ -91,7 +238,13 @@ export function WeatherBadge({ showThemeToggle = true, className = '' }) {
       </button>
 
       {open && (
-        <section className="weather-badge-popover" role="dialog" aria-label="全局天气推演控制">
+        <section
+          ref={popoverRef}
+          className="weather-badge-popover"
+          style={popoverStyle}
+          role="dialog"
+          aria-label="全局天气推演控制"
+        >
           <header className="weather-badge-header">
             <div>
               <strong>全局天气推演</strong>
