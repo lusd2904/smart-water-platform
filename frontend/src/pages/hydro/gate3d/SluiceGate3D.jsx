@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import { createFlowRibbon, createSprayJet, createWaterSurface } from '../../../components/twin3d/waterFx.js'
@@ -18,6 +18,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
   const storm = useStormSim()
   const [preview, setPreview] = useState(null), [roofCut, setRoofCut] = useState(false), [snapshot, setSnapshot] = useState({})
   const [loadProgress, setLoadProgress] = useState(0), [night, setNight] = useState(false)
+  const [explodeOpen, setExplodeOpen] = useState(false), [selectedBay, setSelectedBay] = useState(null), [modelGroup, setModelGroup] = useState(null)
   const engineRef = useRef(null), refs = useRef(null), selectRef = useRef(null)
   const views = useMemo(() => ({ all: { label: '三孔水闸全景' } }), [])
   const sourceGates = useMemo(() => (Array.isArray(gates) && gates.length ? gates : [gate, gate, gate]).slice(0, 3), [gates, gate])
@@ -36,7 +37,11 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
   const ecoFlow = finite(gate?.ecoFlow ?? gate?.ecologicalFlow, 0.8), ecoTarget = finite(gate?.ecoTarget ?? gate?.ecologicalTarget, 0.6), ecoOk = ecoFlow >= ecoTarget
   const live = useRef(null)
   live.current = { openings: simulatedOpenings, totalFlow, head, upstream, downstream, ecoFlow, ecoOk, stormIntensity, stormGrade: stormGrade(stormIntensity) }
-  selectRef.current = data => { if (!data) onSelectGate?.(null); else if (data.key) onSelectGate?.(sourceGates[Number(data.key.split('-')[1]) - 1] || gate) }
+  selectRef.current = data => {
+    setSelectedBay(data || null)
+    if (!data) onSelectGate?.(null)
+    else if (data.key) onSelectGate?.(sourceGates[Number(data.key.split('-')[1]) - 1] || gate)
+  }
 
   const setup = useCallback(engine => {
     engineRef.current = engine
@@ -72,6 +77,7 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
     ]
     current.loader = engine.mountProgressive(tasks, { root: stage, onePerFrame: true, onProgress: progress => setLoadProgress(progress.pct), onDone: () => {
       stage.visible = true
+      setModelGroup(current.model || null)
       current.stopFraming = watchModelFrame(engine, [current.model], { views, direction: [1.1, 0.8, 1.3], insets: { top: 108, bottom: 112, left: 16, right: 16 } })
       setLoadProgress(1)
       engine.setTick((t, dt) => {
@@ -108,16 +114,22 @@ export default function SluiceGate3D({ gate, gates = [], onSelectGate }) {
     for (const effect of [current.up, current.down, current.spray, current.fish, current.bubbles, ...current.flows]) {
       effect?.mesh?.removeFromParent(); effect?.points?.removeFromParent(); effect?.dispose?.()
     }
+    setModelGroup(null)
     refs.current = null
   }, [])
 
   const engineOpts = useMemo(() => ({ background: 0x0b1f38, clipping: false, shadowRadius: 48, onSelect: data => selectRef.current?.(data) }), [])
+  const explodeTarget = useMemo(() => (
+    modelGroup
+      ? { object: modelGroup, key: 'sluice_gate', title: selectedBay?.label ? `${selectedBay.label} · 三孔节制闸主体` : '多孔节制水闸主体构筑物' }
+      : { key: 'sluice_gate', title: '多孔节制水闸主体构筑物' }
+  ), [modelGroup, selectedBay])
   const extraTools = <button type="button" className="tw3-btn" aria-pressed={roofCut} onClick={() => { engineRef.current?.setRoofCut(!roofCut); setRoofCut(v => !v) }}>{roofCut ? '恢复机房屋顶' : '打开机房屋顶'}</button>
   const shownOpenings = snapshot.openings || simulatedOpenings
   const levelGrade = ['晴天', '微雨', '小到中雨', '大雨', '暴雨', '特大暴雨'][snapshot.stormGrade ?? stormGrade(stormIntensity)]
   return <section className={'gate3d-panel ' + (night ? 'is-night' : 'is-day')} aria-label="水闸生态泄流三维场景">
-    <TwinCanvas introScene="gate" className="gate3d-canvas" engineOpts={engineOpts} onEngineReady={setup} views={views} activeView="all" loadProgress={loadProgress} loading={loadProgress < 1} extraTools={extraTools} legend={<div className="gate3d-legend"><span>上游闸前水面</span><span>下游水跃与海漫白水</span><span>生态基流涵管</span></div>}>
-      <header className="gate3d-header" data-blockers=""><div><b>三孔节制闸 · 防洪调度与生态基流</b><span>{gate?.name || '节制闸枢纽'} · 三孔独立启闭 · 机房卷扬联动</span></div><i className="gate3d-live">本地推演</i></header>
+    <TwinCanvas introScene="gate" explodeScene="sluice_gate" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="gate3d-canvas" engineOpts={engineOpts} onEngineReady={setup} views={views} activeView="all" loadProgress={loadProgress} loading={loadProgress < 1} extraTools={extraTools} legend={<div className="gate3d-legend"><span>上游闸前水面</span><span>下游水跃与海漫白水</span><span>生态基流涵管</span></div>}>
+      <header className="gate3d-header" data-blockers=""><div><b>三孔节制闸 · 防洪调度与生态基流</b><span>{gate?.name || '节制闸枢纽'} · {selectedBay?.label ? `已选 ${selectedBay.label}` : '三孔独立启闭 · 机房卷扬联动'}</span></div><div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /><i className="gate3d-live">本地推演</i></div></header>
       <div className="gate3d-storm-wrap" data-blockers=""><StormSimBar scope="hydro" compact /><span className="gate3d-storm-grade">{levelGrade} · 自动建议开度 {Math.round(suggestedOpening * 100)}%</span></div>
       <div className="gate3d-readouts" aria-live="polite" data-blockers=""><div><small>闸门平均开度</small><b>{Math.round(shownOpenings.reduce((s, v) => s + v, 0) / 3 * 100)}%</b></div><div><small>上下游水头差 ΔH</small><b>{(snapshot.head ?? head).toFixed(2)} m</b></div><div><small>模拟过闸流量</small><b>{(snapshot.totalFlow ?? totalFlow).toFixed(1)} m³/s</b></div><div className={ecoOk ? 'ok' : 'warn'}><small>生态基流</small><b>{ecoOk ? '达标' : '未达标'} · {ecoFlow.toFixed(2)} m³/s</b></div></div>
       <div className="gate3d-hydraulic-note" data-blockers=""><span>闸前 {(snapshot.upstream ?? upstream).toFixed(2)} m → 闸后 {(snapshot.downstream ?? downstream).toFixed(2)} m</span><span>开度标尺 0–4.40 m · 每格 1.10 m · 三孔目标 {shownOpenings.map(value => (value * 4.4).toFixed(2)).join(' / ')} m</span></div>

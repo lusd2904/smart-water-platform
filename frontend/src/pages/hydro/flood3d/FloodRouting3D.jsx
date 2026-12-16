@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { P } from '../../wwtp/twin3d/core/palette.js'
@@ -329,7 +329,7 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
   const themeRef = useRef('day')
   const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') === 'night' ? 'night' : 'day' } catch { return 'day' } })
   themeRef.current = theme
-  const [engine, setEngine] = useState(null), [localHour, setLocalHour] = useState(hour ?? 0), [view, setView] = useState('all'), [playing, setPlaying] = useState(false), [labelsOn, setLabelsOn] = useState(true), [loadProgress, setLoadProgress] = useState(0)
+  const [engine, setEngine] = useState(null), [localHour, setLocalHour] = useState(hour ?? 0), [view, setView] = useState('all'), [playing, setPlaying] = useState(false), [labelsOn, setLabelsOn] = useState(true), [loadProgress, setLoadProgress] = useState(0), [explodeOpen, setExplodeOpen] = useState(false)
   const viewRef = useRef(view)
   viewRef.current = view
   const sections = useMemo(() => (Array.isArray(profileData?.sections) ? profileData.sections : []).filter(s => s && Number.isFinite(Number(s.chainage))), [profileData?.sections])
@@ -373,8 +373,8 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
   </div>
   if (profileData?.reason || sections.length < 2) return <div className="flood3d-empty"><span className="flood3d-empty-icon">≈</span><b>当前没有可用的模型断面结果</b><small>{profileData?.reason || '至少需要两个有效的预计算模型断面才能构建洪水演进沙盘。'}</small></div>
   return <section className={'flood3d-shell ' + theme} aria-label="三维洪水演进沙盘">
-    <TwinCanvas engineOpts={{ background: 0x0b1f38 }} introScene="floodRoute" className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />模型断面水位</span><span><i className="warn" />警戒水位</span><span><i className="keep" />保证水位</span></div>} onEngineReady={ready}>
-      <div className="flood3d-heading"><span className="flood3d-live"><i /> 三维演进沙盘</span><b>{river || profileData?.river || '流域河道'}</b><small>{profileData?.at || ('模型时刻 +' + shownHour + ' h')} · 暴雨 {stormRain} mm/h</small><em>{profileData?.modelName || '模型结果'} · {profileData?.version || '—'} · 计算于 {profileData?.calculatedAt || '—'} · {profileData?.source || '—'} · {profileData?.assessment ? '考核口径' : '非考核'}</em></div>
+    <TwinCanvas engineOpts={{ background: 0x0b1f38 }} introScene="floodRoute" explodeScene="flood_route" explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="flood3d-canvas-host" activeView={view} onView={setView} views={VIEWS} labelsOn={labelsOn} onLabelsOn={setLabelsOn} extraTools={toolbar} loadProgress={loadProgress} legend={<div className="flood3d-legend"><span><i className="water" />模型断面水位</span><span><i className="warn" />警戒水位</span><span><i className="keep" />保证水位</span></div>} onEngineReady={ready}>
+      <div className="flood3d-heading"><span className="flood3d-live"><i /> 三维演进沙盘</span><b>{river || profileData?.river || '流域河道'}</b><small>{profileData?.at || ('模型时刻 +' + shownHour + ' h')} · 暴雨 {stormRain} mm/h</small><em>{profileData?.modelName || '模型结果'} · {profileData?.version || '—'} · 计算于 {profileData?.calculatedAt || '—'} · {profileData?.source || '—'} · {profileData?.assessment ? '考核口径' : '非考核'}</em><div data-blockers="" style={{ pointerEvents: 'auto', marginTop: 4 }}><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></div></div>
       <div className="flood3d-storm" data-blockers=""><StormSimBar scope="hydro" compact /></div>
     </TwinCanvas>
     <div className="flood3d-controls"><button type="button" className={'flood3d-play ' + (playing ? 'on' : '')} onClick={() => setPlaying(v => !v)}>{playing ? 'Ⅱ 暂停' : '▶ 推演播放'}</button><div className="flood3d-timeline">{HOURS.map(value => <button type="button" key={value} className={shownHour === value ? 'on' : ''} onClick={() => { changeHour(value); setPlaying(false) }}><span>{value === 0 ? '现在' : (value > 0 ? '+' : '−') + Math.abs(value) + 'h'}</span><i /></button>)}</div><span className="flood3d-river-name">{river || profileData?.river || '流域河道'}</span></div>

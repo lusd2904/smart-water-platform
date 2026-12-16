@@ -492,6 +492,7 @@ export class ReservoirDamWorld {
       model.name ||= id
       const previous = this.modelGroups[id]
       if (previous) { previous.removeFromParent(); this.models = this.models.filter(value => value !== previous); releaseModel(previous) }
+      this._bindExplodePickTargets(id, model)
       this.modelGroups[id] = model
       this.models.push(model)
       loaded.push({ id, fallback: !instance })
@@ -698,6 +699,52 @@ export class ReservoirDamWorld {
   setRoofCut(value) { this.engine.setRoofCut(!!value) }
   setShellOpacity(value) { this.engine.setShellOpacity(clamp(value, 0.12, 1)) }
   setClip(value) { this.engine.setClipY(value == null ? null : n(value)) }
+  _bindExplodePickTargets(id, model) {
+    if (!model?.isObject3D) return
+    const equip = Array.isArray(model.userData?.equip) ? model.userData.equip : []
+    for (const entry of equip) {
+      if (entry?.object?.userData && !entry.object.userData.__equip) entry.object.userData.__equip = entry
+    }
+    if (id === 'hyd_dam_spillway' && !model.userData.__equip) {
+      model.userData.__equip = { key: 'dam_body', category: '大坝主体', label: '混凝土重力坝主体与溢洪道' }
+    } else if (id === 'hyd_gate_discharge') {
+      if (!model.userData.__equip) model.userData.__equip = { key: 'spillway_gates', category: '泄洪闸门', label: '溢洪道弧形闸门与启闭机' }
+      const hoistRoof = model.getObjectByName('启闭机房屋顶')
+      if (hoistRoof?.userData && !hoistRoof.userData.__equip) {
+        hoistRoof.userData.__equip = { key: 'hoist_house', category: '启闭机房', label: '坝顶启闭机房与门机' }
+      }
+    }
+  }
+  getExplodeTarget(selectedKey) {
+    const raw = String(selectedKey || '').trim().toLowerCase()
+    const damGroup = this.modelGroups.hyd_dam_spillway || null
+    const gateGroup = this.modelGroups.hyd_gate_discharge || null
+    if (!raw || raw === 'all' || raw === 'hub' || raw === 'reservoir_dam' || raw === 'reservoir') {
+      return { object: this.root, key: 'reservoir_dam', title: '水库大坝枢纽全场景' }
+    }
+    if (/hoist|crest|roof/.test(raw)) {
+      return {
+        object: gateGroup || damGroup || this.root,
+        key: 'sluice_gate',
+        title: '坝顶启闭机房与门机系统',
+      }
+    }
+    if (/gate|spillway/.test(raw)) {
+      return {
+        object: gateGroup || damGroup || this.root,
+        key: 'reservoir_dam',
+        title: '溢洪道弧形闸门与泄洪系统',
+      }
+    }
+    if (/dam|body|seepage|apron|gallery/.test(raw)) {
+      return {
+        object: damGroup || this.root,
+        key: 'reservoir_dam',
+        title: '混凝土重力坝主体与溢洪道',
+      }
+    }
+    return { object: this.root, key: 'reservoir_dam', title: '水库大坝枢纽全场景' }
+  }
   goView(key) { this.engine.goView(key) }
   onViewSelected(key) {
     if (key === 'all' || key === 'reset') this.resetView()

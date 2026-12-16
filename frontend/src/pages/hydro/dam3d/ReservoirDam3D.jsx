@@ -1,5 +1,5 @@
 import React, { Profiler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { TwinCanvas } from '../../../components/twin3d'
+import { TwinCanvas, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { ReservoirDamWorld, RESERVOIR_VIEWS } from './ReservoirDamWorld.js'
@@ -96,6 +96,11 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const [previewLevel, setPreviewLevel] = useState(null)
   const [previewOpening, setPreviewOpening] = useState(null)
   const [loadProgress, setLoadProgress] = useState(0)
+  const [explodeOpen, setExplodeOpen] = useState(false)
+  const [selectedPart, setSelectedPart] = useState(null)
+  const [worldReadySeq, setWorldReadySeq] = useState(0)
+  const selectPartRef = useRef(null)
+  selectPartRef.current = data => setSelectedPart(data || null)
   const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem(THEME_KEY) || 'day' } catch { return 'day' } })
   themeRef.current = theme
   tourStateRef.current = { view, roofCut, shellAlpha, clipValue, patrol, labelsOn, previewLevel, previewOpening }
@@ -124,7 +129,14 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
     reservoir: { ...reservoir, level: shownLevel, outflow: shownOutflow },
     feature,
     gate: { ...gate, actualPct: shownOpening, flow: shownOutflow },
-    storm, onLoadProgress: progress => { setLoadProgress(progress); if ((progress?.pct ?? 0) >= 0.2) setLoading(false) }, onLoadError: cause => setError(cause?.message || '场景细节加载失败'),
+    storm,
+    onLoadProgress: progress => {
+      setLoadProgress(progress)
+      const pct = typeof progress === 'number' ? progress : (progress?.pct ?? 0)
+      if (pct >= 0.2) setLoading(false)
+      if (pct >= 1) setWorldReadySeq(v => v + 1)
+    },
+    onLoadError: cause => setError(cause?.message || '场景细节加载失败'),
   }), [reservoir, feature, gate, shownLevel, shownOpening, shownOutflow, storm])
   worldPropsRef.current = worldProps
   reservoirIdRef.current = reservoir.id
@@ -302,11 +314,18 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   }, [])
 
   const restorePreview = () => { setPreviewLevel(null); setPreviewOpening(null) }
+  const explodeTarget = useMemo(() => (
+    worldRef.current?.getExplodeTarget?.(selectedPart?.key || 'all') || { key: 'reservoir_dam', title: '水库大坝枢纽全场景' }
+  ), [selectedPart, worldReadySeq])
+  const engineOpts = useMemo(() => ({ background: 0x0b1f38, clipping: true, onSelect: data => selectPartRef.current?.(data) }), [])
   const extraTools = <div className="dam3-preview-tools">
     <div className="dam3-preview-title"><b>本地水位预演</b><span>本地只读预演 · 不下发控制</span></div>
     <label className="dam3-range-row"><span>水位</span><input aria-label="本地预演水位" type="range" min={dead} max={previewMax} step="0.1" value={clamp(shownLevel - stormRise, dead, previewMax)} onChange={event => setPreviewLevel(+event.target.value)} /><output>{fmt(shownLevel)} m</output></label>
     <label className="dam3-range-row"><span>闸门开度</span><input aria-label="本地预演闸门开度" type="range" min="0" max="100" step="1" value={clamp(shownOpening, 0, 100)} onChange={event => setPreviewOpening(+event.target.value)} /><output>{fmt(shownOpening, 0)}%</output></label>
-    <button type="button" className="dam3-restore" onClick={restorePreview}>恢复真实水位与开度</button>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+      <ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} />
+      <button type="button" className="dam3-restore" onClick={restorePreview}>恢复真实水位与开度</button>
+    </div>
     {stormRise > 0 && <small>暴雨入库 ×{fmt(inflowMult, 1)} · 附加水位 +{fmt(stormRise)} m · 建议开度 {fmt(suggestedOpening, 0)}%</small>}
   </div>
 
@@ -319,14 +338,27 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       <div><span>闸门开度</span><b>{fmt(shownOpening, 1)} <small>%</small></b></div>
       <div><span>{previewOpening == null && !stormRise ? '曲线泄量' : '预演泄量'}</span><b>{fmt(previewOpening == null && !stormRise ? liveSeriesFlow : shownOutflow, 1)} <small>m³/s</small></b></div>
     </div>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 9, paddingTop: 8, borderTop: '1px solid rgba(89, 169, 211, 0.22)', flexWrap: 'wrap' }}>
+      <span style={{ fontSize: 11, color: '#9fc5df' }}>
+        {selectedPart ? `已选部位：${selectedPart.label || selectedPart.name || selectedPart.key}` : '点击大坝/闸门部位可定点拆解'}
+      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {selectedPart && <button type="button" className="dam3-restore" onClick={() => setSelectedPart(null)}>全枢纽</button>}
+        <ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} />
+      </div>
+    </div>
     {previewLevel != null || previewOpening != null ? <div className="dam3-preview-flag">预演数值 · 后端真实水位 {fmt(actualLevel)} m</div> : null}
   </div>
 
   const content = <section className="dam3-stage" aria-label={(reservoir.name || '水库') + '大坝三维孪生'}>
     <Profiler id="reservoir-dam-ui" onRender={recordUiRender}>
     <TwinCanvas introScene="reservoir"
+      explodeScene="reservoir_dam"
+      explodeTarget={explodeTarget}
+      explodeOpen={explodeOpen}
+      onExplodeOpenChange={setExplodeOpen}
       className="dam3-canvas"
-      engineOpts={{ background: 0x0b1f38, clipping: true }}
+      engineOpts={engineOpts}
       views={RESERVOIR_VIEWS}
       activeView={view}
       onView={key => { setView(key); worldRef.current?.onViewSelected(key) }}

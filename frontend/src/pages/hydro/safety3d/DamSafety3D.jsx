@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { TwinEngine, TwinCanvas, WaterEffects } from '../../../components/twin3d';
+import { TwinEngine, TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d';
 import { useStormSim } from '../../../components/twin3d/stormSim';
 import StormSimBar from '../../../components/twin3d/StormSimBar';
 import { createSceneLabels, watchModelFrame } from '../twin3d/sceneLayout.js';
@@ -319,7 +319,7 @@ export default function DamSafety3D({
     [clip, setClip] = useState(.25),
     [version, setVersion] = useState(0),
     [loadProgress, setLoadProgress] = useState(0),
-    [loadError, setLoadError] = useState(''), [bodyReady, setBodyReady] = useState(false);
+    [loadError, setLoadError] = useState(''), [bodyReady, setBodyReady] = useState(false), [explodeOpen, setExplodeOpen] = useState(false);
   const sceneViews = useMemo(() => ({ ...VIEWS }), []);
   const viewRef = useRef(view), hoveredRef = useRef(null);
   viewRef.current = view;
@@ -479,13 +479,13 @@ export default function DamSafety3D({
     }), []);
   return <div className="s3d-card dam-safety-3d">
     <div className="s3d-stage">
-      <TwinCanvas introScene="damSafety" className="s3d-shared-canvas" engineOpts={engineOpts} views={sceneViews} activeView={view} onView={setView}
+      <TwinCanvas introScene="damSafety" explodeScene="dam_safety" explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="s3d-shared-canvas" engineOpts={engineOpts} views={sceneViews} activeView={view} onView={setView}
         loadProgress={loadProgress} loading={!bodyReady && !loadError} error={loadError}
         extraTools={<div className="s3d-extra"><label>外壳透视<input aria-label="外壳透明度" type="range" min=".05" max="1" step=".01" value={opacity} onChange={e => setOpacity(Number(e.target.value))} /></label><button type="button" aria-pressed={section} className={section ? 'active' : ''} onClick={() => setSection(v => !v)}>{section ? '关闭截面剖切' : '开启截面剖切'}</button></div>}
         clipRange={{ min: -7, max: 7, step: .1 }} clipValue={section ? clip : null}
         onClipChange={value => { setClip(value); setSection(true); }} clipAxis="x" onEngineReady={ready}
         legend={<div className="s3d-shared-legend">{points.length} 个测点 · {points.filter(p => p.exceeded).length} 个超限 · 关键标牌默认显示，悬停或选择查看其余</div>}>
-        <header className="s3d-toolbar" data-blockers=""><div><b>{gate ? '大型水闸枢纽' : '大坝工程'} X 光监测场</b><span>{project?.name || '当前工程'} · {project?.safetyClass ? '安全类别 ' + project.safetyClass : '安全监测'}</span></div></header>
+        <header className="s3d-toolbar" data-blockers=""><div><b>{gate ? '大型水闸枢纽' : '大坝工程'} X 光监测场</b><span>{project?.name || '当前工程'} · {project?.safetyClass ? '安全类别 ' + project.safetyClass : '安全监测'}</span></div><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></header>
         <div className="s3d-hud" data-blockers=""><span>{points.length} 个测点</span><span>{points.filter(p => p.exceeded).length} 个超限</span>{stormActive && <span className="storm-alert">暴雨联动 · 扬压力逐步上升</span>}</div>
         <div className="s3d-storm" data-blockers=""><StormSimBar scope="hydro" compact /></div>
         <div className="s3d-selected" data-blockers="">{selected ? <><b>{selected.name}</b><span>{selected.kind} · {selected.value ?? '--'} {selected.unit || ''} / 限值 {selected.limit ?? '--'} {selected.unit || ''}</span></> : <span>选择三维测点查看实时监测值</span>}</div>
