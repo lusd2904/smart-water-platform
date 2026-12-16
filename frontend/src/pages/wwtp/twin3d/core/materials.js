@@ -71,6 +71,10 @@ export const M = {
   membrane: std(P.white, 0.7, 0.0),
   frp: std(P.blueLight, 0.5, 0.1),
 };
+// 记录材质在模型中的语义键，以便场景主题切换时同步更新 PartBuilder 克隆出的材质。
+for (const [key, material] of Object.entries(M)) {
+  if (material?.isMaterial) material.userData.wwtpMaterialKey = key;
+}
 // T23：屋顶标记（PartBuilder 克隆材质时 userData 一并复制），选中单元时据此隐藏屋面
 M.roof.userData.roof = true
 // 唯一一套设备状态色（world.ST_COLOR、信号灯塔、状态光环、各模型状态灯都引用这里）
@@ -81,11 +85,28 @@ const NIGHT_MATERIAL_COLORS = {
   glass: 0xa5d8f3, glassTint: 0x4b6886, roof: 0x4b6383, wallPanel: 0xdce4ed,
 };
 const DAY_MATERIAL_COLORS = { white: 0xf4f5f2, ivory: 0xe7e8e3, gray: 0xbfc4c1, midGray: 0x777f7b, darkGray: 0x424947, graphite: 0x292f2d, black: 0x191d1c, concrete: 0xc8cbc6, concreteDark: 0x929892, concreteLight: 0xe0e1dc, concreteTop: 0xd9dad5, asphalt: 0x343a39, grass: 0x397b3f, glass: 0xb9dce4, glassTint: 0x64838b, roof: 0x4b6383, wallPanel: 0xe5e7e3 };
+const ENGINEERING_MATERIAL_COLORS = {
+  white: 0xf7f8f7, ivory: 0xe7e9e8, gray: 0xbfc5c7, midGray: 0x7c8589, darkGray: 0x545d61, graphite: 0x3b4448, black: 0x252c30,
+  concrete: 0xd0d4d4, concreteDark: 0xa2aaad, concreteLight: 0xe5e8e8, concreteTop: 0xd9dede, asphalt: 0xc3c9ca, grass: 0xd9dddc,
+  glass: 0xa9c7d0, glassTint: 0x7c9aa3, roof: 0x89969b, wallPanel: 0xe1e5e5,
+};
+const MATERIAL_THEME_COLORS = { day: DAY_MATERIAL_COLORS, night: NIGHT_MATERIAL_COLORS, engineering: ENGINEERING_MATERIAL_COLORS };
 export function applyWwtpTheme(mode = 'day') {
   const night = mode === 'night';
   const colors = night ? NIGHT_MATERIAL_COLORS : DAY_MATERIAL_COLORS;
   for (const [name, color] of Object.entries(colors)) M[name]?.color.setHex(color);
   return { mode: night ? 'night' : 'day', env: night ? NIGHT_ENV : DAY_ENV, look: night ? LOOK_NIGHT : LOOK_DAY };
+}
+export function applyWwtpModelPalette(root, mode = 'day') {
+  if (!root?.traverse) return;
+  const colors = MATERIAL_THEME_COLORS[mode] || DAY_MATERIAL_COLORS;
+  root.traverse(object => {
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      const key = material?.userData?.wwtpMaterialKey;
+      if (key && colors[key] != null) material.color.setHex(colors[key]);
+    }
+  });
 }
 export function lampMat(color) {
   return new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: LOOK.lampEmissive, roughness: 0.3, transparent: true, opacity: 0.95 });

@@ -220,7 +220,11 @@ export default function Overview() {
   </>
 
   return <HudStage bg={<div className="ck-stage-map" style={{ position: 'absolute', inset: 0 }}>
-    <PlantMap items={mapItems} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} /></div>}>
+    <PlantMap items={mapItems} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} />
+    <div className="ck-map-grid" aria-hidden="true" />
+    <div className="ck-map-orbit" aria-hidden="true" />
+  </div>}>
+    <div className="ck-overview-shell">
     <div className="ck-ov-kpis">
       <HudKpis>
         <HudKpi kind="dual" k="接入厂站 / 总设计规模" icon="factory" title={org?.name}
@@ -238,5 +242,6 @@ export default function Overview() {
     <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom="calc(var(--hud-copilot-safe-h, 60px) + 22px)" width={COL_W} left={left} right={right} /></div>
 
     <WaterChainBar variant="cockpit" />
+    </div>
   </HudStage>
 }

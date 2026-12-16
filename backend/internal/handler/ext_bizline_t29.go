@@ -62,6 +62,18 @@ type t29b01BizlineStage struct {
 	DataNote               string                `json:"dataNote"`
 }
 
+type t29b01BizlineEventLinkage struct {
+	Status                        string `json:"status"`
+	AlarmCount                    *int64 `json:"alarmCount,omitempty"`
+	WorkOrderCount                *int64 `json:"workOrderCount,omitempty"`
+	LinkedWorkOrderCount          *int64 `json:"linkedWorkOrderCount,omitempty"`
+	UnlinkedWorkOrderCount        *int64 `json:"unlinkedWorkOrderCount,omitempty"`
+	WorkOrdersWithoutAlarmIDCount *int64 `json:"workOrdersWithoutAlarmIdCount,omitempty"`
+	InvalidAlarmReferenceCount    *int64 `json:"invalidAlarmReferenceCount,omitempty"`
+	AssociationRule               string `json:"associationRule"`
+	DataNote                      string `json:"dataNote,omitempty"`
+}
+
 type t29b01BizlineDataMeta struct {
 	Source string     `json:"source"`
 	IsDemo bool       `json:"isDemo"`
@@ -116,8 +128,62 @@ func (h *H) t29b01BizlineOverview(c *gin.Context) {
 	resp.OK(c, gin.H{
 		"asOf": now, "scope": "mw.Get(c).PlantIDs", "scopePlantCount": len(ids),
 		"sampleWindowMinutes": 15, "sampleWindowPolicy": "max(15 分钟, 3×物模型采集周期)", "physicalStages": physical, "opsStages": ops,
-		"dataNote": "统计只读既有表，缺表、无记录、只有台账和近期时序分开标示。种子/人工/设备来源按各节点说明；代码无法证明现场真实性。",
+		"eventLinkage": t29b01BizlineEventLinkageSummary(h.DB, ids),
+		"dataNote":     "统计只读既有表，缺表、无记录、只有台账和近期时序分开标示。种子/人工/设备来源按各节点说明；代码无法证明现场真实性。",
 	})
+}
+
+func t29b01BizlineEventLinkageSummary(db *gorm.DB, plantIDs []uint) t29b01BizlineEventLinkage {
+	result := t29b01BizlineEventLinkage{
+		Status:          "unknown",
+		AssociationRule: "仅按 work_orders.alarm_id 且工单与告警属于同一厂站计为关联；不按时间或厂站相同推断。",
+	}
+	if len(plantIDs) == 0 {
+		result.Status = "scope_empty"
+		result.DataNote = "当前没有授权厂站范围，无法统计告警与工单关联。"
+		return result
+	}
+	if !db.Migrator().HasTable(&model.Alarm{}) || !db.Migrator().HasTable(&model.WorkOrder{}) {
+		result.DataNote = "alarms 或 work_orders 表不可用，关联覆盖未知。"
+		return result
+	}
+
+	var alarmCount, workOrderCount, linkedCount, withoutAlarmIDCount int64
+	if err := db.Model(&model.Alarm{}).Where("plant_id IN ?", plantIDs).Count(&alarmCount).Error; err != nil {
+		result.DataNote = "告警关联统计查询失败，覆盖未知。"
+		return result
+	}
+	if err := db.Model(&model.WorkOrder{}).Where("plant_id IN ?", plantIDs).Count(&workOrderCount).Error; err != nil {
+		result.DataNote = "工单关联统计查询失败，覆盖未知。"
+		return result
+	}
+	if err := db.Model(&model.WorkOrder{}).Where("plant_id IN ? AND alarm_id = 0", plantIDs).Count(&withoutAlarmIDCount).Error; err != nil {
+		result.DataNote = "未关联工单统计查询失败，覆盖未知。"
+		return result
+	}
+	if err := db.Table("work_orders AS wo").
+		Joins("JOIN alarms AS a ON a.id = wo.alarm_id AND a.plant_id = wo.plant_id").
+		Where("wo.plant_id IN ?", plantIDs).
+		Count(&linkedCount).Error; err != nil {
+		result.DataNote = "显式关联工单统计查询失败，覆盖未知。"
+		return result
+	}
+	if linkedCount > workOrderCount || withoutAlarmIDCount > workOrderCount-linkedCount {
+		result.DataNote = "工单关联统计口径不一致，覆盖未知。"
+		return result
+	}
+
+	unlinkedCount := workOrderCount - linkedCount
+	invalidReferenceCount := unlinkedCount - withoutAlarmIDCount
+	result.Status = "available"
+	result.AlarmCount = &alarmCount
+	result.WorkOrderCount = &workOrderCount
+	result.LinkedWorkOrderCount = &linkedCount
+	result.UnlinkedWorkOrderCount = &unlinkedCount
+	result.WorkOrdersWithoutAlarmIDCount = &withoutAlarmIDCount
+	result.InvalidAlarmReferenceCount = &invalidReferenceCount
+	result.DataNote = "未关联数包括无 alarm_id 的独立工单，以及 alarm_id 无法匹配同厂站告警的工单；有效零值与缺失表分开表示。"
+	return result
 }
 
 func t29b01BizlineBuildStages(db *gorm.DB, plantIDs []uint, now time.Time, defs []t29b01BizlineStageDef) []t29b01BizlineStage {

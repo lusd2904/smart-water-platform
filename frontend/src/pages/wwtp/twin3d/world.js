@@ -4,8 +4,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { makePlan, arrange, connections, ZONES, TYPE_NAME, DEFAULT_SIZE } from './layout.js'
-import { M, applyWwtpTheme } from './core/materials.js'
-import { buildSite, buildOffice, buildPowerRoom } from './site.js'
+import { M, applyWwtpTheme, applyWwtpModelPalette } from './core/materials.js'
+import { buildSite, buildOffice, buildPowerRoom, applySitePresentation } from './site.js'
 import { buildPlaceholder } from './placeholder.js'
 import { FlowLines, routeOf } from './flow.js'
 import { LabelLayer } from './labelLayer.js'
@@ -33,11 +33,12 @@ const DEV_ST = { running: 'run', stopped: 'idle', maintain: 'maint', fault: 'fau
 const yieldFrame = () => new Promise(r => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(r) : setTimeout(r, 0)))
 
 export class TwinWorld {
-  constructor(host, { plant, units, onEvent = () => {} }) {
+  constructor(host, { plant, units, presentationMode = 'operations', onEvent = () => {} }) {
     this.host = host; this.plant = plant; this.units = units; this.emit = onEvent
     this.items = []; this.byUnit = new Map(); this.unitStat = new Map(); this.labelsOn = true; this.flowOn = true
     this.hovered = null; this.selected = null; this.selEquip = null; this.t = 0; this.disposed = false
     this.tintCache = new Map(); this.panelInset = { unit: 350, equip: 470 }; this.unitLabels = new Map(); this.equipLabels = []; this.faultMarks = []
+    this.presentationMode = presentationMode === 'engineering' ? 'engineering' : 'operations'
     this.cams = []; this.camById = new Map(); this.camHits = []; this.camLayerOn = true; this.camHover = null; this.camActive = null; this.cameraList = null
     this.initRenderer()
     this.theme = this.readTheme()
@@ -70,19 +71,36 @@ export class TwinWorld {
     this.applyTheme(next, true)
     if (persist) window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: next } }))
   }
+  setPresentationMode(mode, persist = true) {
+    this.presentationMode = mode === 'engineering' ? 'engineering' : 'operations'
+    if (persist) {
+      try { sessionStorage.setItem('sw-platform:wwtp-presentation:v1', this.presentationMode) } catch { /* storage can be disabled */ }
+    }
+    this.applyTheme(this.theme, true)
+  }
   applyTheme(theme, refresh = true) {
     if (!this.scene || !this.sun) return
     const night = theme === 'night'
-    this.scene.background = night ? new THREE.Color(0x040b16) : this.skyTex
-    this.scene.environmentIntensity = night ? LOOK.envIntensity * 0.56 : LOOK.envIntensity
+    const engineering = this.presentationMode === 'engineering'
+    const bg = engineering ? 0xe8edee : night ? 0x040b16 : null
+    this.scene.background = engineering || night ? new THREE.Color(bg) : this.skyTex
+    this.scene.environmentIntensity = engineering ? 0.78 : night ? LOOK.envIntensity * 0.56 : LOOK.envIntensity
+    this.renderer.toneMappingExposure = engineering ? 1.0 : night ? 1.05 : LOOK.exposure
     this.scene.traverse(object => {
-      if (object.isHemisphereLight) object.intensity = night ? LOOK.hemi * 0.58 : LOOK.hemi
-      else if (object.isDirectionalLight && object !== this.sun) object.intensity = night ? LOOK.fill * 0.62 : LOOK.fill
+      if (object.isHemisphereLight) object.intensity = engineering ? 1.35 : night ? LOOK.hemi * 0.58 : LOOK.hemi
+      else if (object.isDirectionalLight && object !== this.sun) object.intensity = engineering ? 0.72 : night ? LOOK.fill * 0.62 : LOOK.fill
     })
-    this.sun.color.set(night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = night ? LOOK.sun * 0.42 : LOOK.sun
-    this.sun.castShadow = !night; this.renderer.shadowMap.enabled = !night || !this.lowGpu
-    this.scene.fog = this.L ? new THREE.Fog(night ? 0x040b16 : 0x0b1f38, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : this.scene.fog
-    try { applyWwtpTheme(night ? 'night' : 'day') } catch { /* optional site theme hook */ }
+    this.sun.color.set(engineering ? 0xfff8ed : night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = engineering ? 1.75 : night ? LOOK.sun * 0.42 : LOOK.sun
+    this.sun.castShadow = engineering || !night; this.renderer.shadowMap.enabled = engineering || !night || !this.lowGpu
+    const fogColor = engineering ? 0xe8edee : night ? 0x040b16 : 0x0b1f38
+    this.scene.fog = this.L ? new THREE.Fog(fogColor, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : null
+    const materialMode = engineering ? 'engineering' : night ? 'night' : 'day'
+    try {
+      applyWwtpTheme(engineering ? 'day' : night ? 'night' : 'day')
+      applyWwtpModelPalette(this.worldRoot, materialMode)
+      applySitePresentation(this.site, this.presentationMode)
+      this.labels?.el?.classList.toggle('is-engineering', engineering)
+    } catch { /* optional site theme hook */ }
     if (refresh) { this.renderer.shadowMap.needsUpdate = true; this.markActive?.() }
   }
   setWeatherState({ rainMmH = 0, durationH = 0, hydraulics = null } = {}) {
@@ -299,7 +317,8 @@ export class TwinWorld {
     s.shadow.camera.updateProjectionMatrix()
     this.center = new THREE.Vector3(cx, 0, cz); this.radius = R
     // 轻量线性雾：远处构筑物向 HUD 底色收敛，与地台渐隐一起消除硬边
-    this.scene.fog = new THREE.Fog(0x0b1f38, R * LOOK.fogNear, R * LOOK.fogFar)
+    const fog = this.presentationMode === 'engineering' ? 0xe8edee : this.theme === 'night' ? 0x040b16 : 0x0b1f38
+    this.scene.fog = new THREE.Fog(fog, R * LOOK.fogNear, R * LOOK.fogFar)
   }
 
   // ---------- 视角 ----------

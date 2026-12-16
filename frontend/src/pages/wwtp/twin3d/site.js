@@ -82,22 +82,48 @@ export function buildSite(L, plantName = '污水处理厂', opts = {}) {
   t293d02AddScaledInstances(g, new THREE.BoxGeometry(1, 1, 1), wallMat, [[gateX + 5.1, 1.1, z1 + 0.35, 0.48, 2.35, 1.18], [gateX + 18.9, 1.1, z1 + 0.35, 0.48, 2.35, 1.18]])
   const text = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.2), new THREE.MeshBasicMaterial({ map: textTexture(plantName || '污水处理厂', { w: 1024, h: 160, color: '#284a47', font: 'bold 88px sans-serif' }), transparent: true })); text.position.set(gateX + 12, 1.18, z1 + 0.92); g.add(text)
   // 树木、球灌木和路灯使用实例网格
-  const treeAt = [], shrubAt = [], lampAt = []
+  const treeAt = [], shrubAt = [], lampAt = [], landscape = new THREE.Group(); landscape.name = 'site-landscape'
   const step = lowGpu ? 30 : 22
   for (let x = x0 + 8; x < x1; x += step) { treeAt.push([x, z0 + 8]); if (Math.abs(x - gateX) > 20) treeAt.push([x, z1 - 8]) }
   for (let z = z0 + 15; z < z1 - 10; z += lowGpu ? 34 : 24) { treeAt.push([x0 + 8, z], [x1 - 8, z]); lampAt.push([x0 + 15, z], [x1 - 15, z]) }
   for (let x = x0 + 12; x < x1; x += lowGpu ? 26 : 18) shrubAt.push([x, z0 + 3], [x, z1 - 3])
   const treeSeg = lowGpu ? 6 : 9
-  addInstances(g, new THREE.CylinderGeometry(0.32, 0.48, 3.6, treeSeg), new THREE.MeshStandardMaterial({ color: 0x75624a, roughness: 0.98 }), treeAt, (p, q) => p.set(q[0], 1.65, q[1]))
-  addInstances(g, new THREE.ConeGeometry(2.2, 2.8, treeSeg), new THREE.MeshStandardMaterial({ color: 0x397242, roughness: 0.9 }), treeAt, (p, q) => p.set(q[0], 4.1, q[1]))
-  addInstances(g, new THREE.ConeGeometry(1.45, 1.6, treeSeg), new THREE.MeshStandardMaterial({ color: 0x4a8544, roughness: 0.92 }), treeAt, (p, q) => p.set(q[0], 5.65, q[1]))
-  addInstances(g, new THREE.ConeGeometry(0.78, 1.2, treeSeg), new THREE.MeshStandardMaterial({ color: 0x397242, roughness: 0.9 }), treeAt, (p, q) => p.set(q[0], 6.75, q[1]))
-  addInstances(g, new THREE.SphereGeometry(0.8, lowGpu ? 6 : 8, lowGpu ? 4 : 6), new THREE.MeshStandardMaterial({ color: 0x6d9a4b, roughness: 0.95 }), shrubAt, (p, q) => p.set(q[0], 0.65, q[1]), [1.25, 0.82, 1.25])
-  addInstances(g, new THREE.CylinderGeometry(0.09, 0.14, 7, lowGpu ? 5 : 7), new THREE.MeshStandardMaterial({ color: 0x59625f, metalness: 0.6, roughness: 0.45 }), lampAt, (p, q) => p.set(q[0], 3.5, q[1]))
-  t293d02AddScaledInstances(g, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x59625f, metalness: 0.6, roughness: 0.45 }), lampAt.map(([x, z]) => [x + 0.58, 6.45, z, 1.2, 0.11, 0.11, -0.12]))
-  addInstances(g, new THREE.BoxGeometry(1.5, 0.14, 0.32), new THREE.MeshStandardMaterial({ color: 0xf0e8cf, emissive: 0x5a523d, emissiveIntensity: 0.12, roughness: 0.4 }), lampAt, (p, q) => p.set(q[0] + 0.62, 6.95, q[1]))
+  addInstances(landscape, new THREE.CylinderGeometry(0.32, 0.48, 3.6, treeSeg), new THREE.MeshStandardMaterial({ color: 0x75624a, roughness: 0.98 }), treeAt, (p, q) => p.set(q[0], 1.65, q[1]))
+  addInstances(landscape, new THREE.ConeGeometry(2.2, 2.8, treeSeg), new THREE.MeshStandardMaterial({ color: 0x397242, roughness: 0.9 }), treeAt, (p, q) => p.set(q[0], 4.1, q[1]))
+  addInstances(landscape, new THREE.ConeGeometry(1.45, 1.6, treeSeg), new THREE.MeshStandardMaterial({ color: 0x4a8544, roughness: 0.92 }), treeAt, (p, q) => p.set(q[0], 5.65, q[1]))
+  addInstances(landscape, new THREE.ConeGeometry(0.78, 1.2, treeSeg), new THREE.MeshStandardMaterial({ color: 0x397242, roughness: 0.9 }), treeAt, (p, q) => p.set(q[0], 6.75, q[1]))
+  addInstances(landscape, new THREE.SphereGeometry(0.8, lowGpu ? 6 : 8, lowGpu ? 4 : 6), new THREE.MeshStandardMaterial({ color: 0x6d9a4b, roughness: 0.95 }), shrubAt, (p, q) => p.set(q[0], 0.65, q[1]), [1.25, 0.82, 1.25])
+  addInstances(landscape, new THREE.CylinderGeometry(0.09, 0.14, 7, lowGpu ? 5 : 7), new THREE.MeshStandardMaterial({ color: 0x59625f, metalness: 0.6, roughness: 0.45 }), lampAt, (p, q) => p.set(q[0], 3.5, q[1]))
+  t293d02AddScaledInstances(landscape, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x59625f, metalness: 0.6, roughness: 0.45 }), lampAt.map(([x, z]) => [x + 0.58, 6.45, z, 1.2, 0.11, 0.11, -0.12]))
+  addInstances(landscape, new THREE.BoxGeometry(1.5, 0.14, 0.32), new THREE.MeshStandardMaterial({ color: 0xf0e8cf, emissive: 0x5a523d, emissiveIntensity: 0.12, roughness: 0.4 }), lampAt, (p, q) => p.set(q[0] + 0.62, 6.95, q[1]))
+  g.add(landscape)
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(w + 180, d + 180), new THREE.ShadowMaterial({ color: P.shadow, opacity: 0.16, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.set(cx, -0.1, cz); shadow.receiveShadow = true; shadow.userData.noPick = true; g.add(shadow)
+  g.userData.presentation = {
+    landscape,
+    materials: [
+      { material: grassMat, color: 0x4a8544, map: grassMat.map, engineeringColor: 0xffffff, engineeringMap: proceduralTexture('cad-ground') },
+      { material: roadMat, color: 0x343a39, map: roadMat.map, engineeringColor: 0xffffff, engineeringMap: proceduralTexture('cad-road') },
+      { material: concreteMat, color: 0xc7cbc5, map: concreteMat.map, engineeringColor: 0xffffff, engineeringMap: proceduralTexture('cad-ground') },
+      { material: line, color: 0xf3f1e7, map: null, engineeringColor: 0x647177, engineeringMap: null },
+      { material: speedBumpMat, color: 0xe0c44d, map: null, engineeringColor: 0xaab2b4, engineeringMap: null },
+      { material: wallMat, color: 0xdfe2dd, map: null, engineeringColor: 0xb8c0c2, engineeringMap: null },
+    ],
+  }
   return g
+}
+
+export function applySitePresentation(site, mode = 'operations') {
+  const presentation = site?.userData?.presentation
+  if (!presentation) return
+  const engineering = mode === 'engineering'
+  presentation.landscape.visible = !engineering
+  for (const item of presentation.materials) {
+    item.material.color.setHex(engineering ? item.engineeringColor : item.color)
+    if (item.material.map !== (engineering ? item.engineeringMap : item.map)) {
+      item.material.map = engineering ? item.engineeringMap : item.map
+      item.material.needsUpdate = true
+    }
+  }
 }
 
 function addRoad(group, x, z, w, d, material, y = -0.115) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), material); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.receiveShadow = true; m.userData.noPick = true; group.add(m) }
@@ -129,7 +155,7 @@ function addSolarArray(parent, width, depth, y, cols, rows, centerX = 0, lowGpu 
   mesh.userData.noPick = true; parent.add(mesh)
 }
 function t293d02Seeded01(seed) { let x = (seed >>> 0) + 0x6d2b79f5; x = Math.imul(x ^ x >>> 15, x | 1); x ^= x + Math.imul(x ^ x >>> 7, x | 61); return ((x ^ x >>> 14) >>> 0) / 4294967296 }
-function proceduralTexture(kind) { if (textureCache.has(kind)) return textureCache.get(kind); const c = document.createElement('canvas'); c.width = c.height = 256; const ctx = c.getContext('2d'); const base = kind === 'grass' ? '#69935a' : kind === 'concrete' ? '#c6c9c3' : kind === 'solar' ? '#143b56' : '#363b3a'; ctx.fillStyle = base; ctx.fillRect(0, 0, 256, 256); for (let i = 0; i < (kind === 'solar' ? 0 : 1800); i++) { const v = t293d02Seeded01(i * 17 + kind.length * 31), a = kind === 'grass' ? 0.08 + v * 0.16 : 0.04 + v * 0.12; ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,' + a + ')' : 'rgba(15,20,18,' + a + ')'; const s = kind === 'asphalt' ? 1 + t293d02Seeded01(i * 29 + 7) * 2 : 2 + t293d02Seeded01(i * 37 + 11) * 8; ctx.fillRect(t293d02Seeded01(i * 43 + 13) * 256, t293d02Seeded01(i * 47 + 19) * 256, s, s) } if (kind === 'solar') { ctx.strokeStyle = 'rgba(112,190,220,.6)'; ctx.lineWidth = 2; for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(i * 32, 0); ctx.lineTo(i * 32, 256); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i * 32); ctx.lineTo(256, i * 32); ctx.stroke() } } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); textureCache.set(kind, t); return t }
+function proceduralTexture(kind) { if (textureCache.has(kind)) return textureCache.get(kind); const c = document.createElement('canvas'); c.width = c.height = 256; const ctx = c.getContext('2d'); const base = kind === 'grass' ? '#69935a' : kind === 'concrete' ? '#c6c9c3' : kind === 'cad-ground' ? '#dfe3e3' : kind === 'cad-road' ? '#c2c9ca' : kind === 'solar' ? '#143b56' : '#363b3a'; ctx.fillStyle = base; ctx.fillRect(0, 0, 256, 256); for (let i = 0; i < (kind === 'solar' ? 0 : 1800); i++) { const v = t293d02Seeded01(i * 17 + kind.length * 31), a = kind === 'grass' ? 0.08 + v * 0.16 : kind.startsWith('cad-') ? 0.015 + v * 0.025 : 0.04 + v * 0.12; ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,' + a + ')' : 'rgba(15,20,18,' + a + ')'; const s = kind === 'asphalt' ? 1 + t293d02Seeded01(i * 29 + 7) * 2 : kind.startsWith('cad-') ? 1 + t293d02Seeded01(i * 37 + 11) * 2 : 2 + t293d02Seeded01(i * 37 + 11) * 8; ctx.fillRect(t293d02Seeded01(i * 43 + 13) * 256, t293d02Seeded01(i * 47 + 19) * 256, s, s) } if (kind === 'solar') { ctx.strokeStyle = 'rgba(112,190,220,.6)'; ctx.lineWidth = 2; for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(i * 32, 0); ctx.lineTo(i * 32, 256); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i * 32); ctx.lineTo(256, i * 32); ctx.stroke() } } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); textureCache.set(kind, t); return t }
 
 // 地台透明度贴图：中心不透明，向四周平滑过渡到透明（宽高比 k 保证边距均匀）
 function fadeTexture(k) {

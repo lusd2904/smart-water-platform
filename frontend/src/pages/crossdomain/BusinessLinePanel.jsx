@@ -31,6 +31,69 @@ function StageButton({ stage, line, index, onClick }) {
   </button>
 }
 
+function ReadinessSummary({ overview }) {
+  const physical = overview?.physicalStages || []
+  const ops = overview?.opsStages || []
+  const measured = physical.filter(stage => stage.source === 'measured' && Number(stage.recentSampleCount) > 0).length
+  const unverified = physical.filter(stage => Number(stage.unverifiedSampleCount) > 0 || stage.status === 'unverified_samples').length
+  const ledger = physical.filter(stage => stage.status === 'asset_only').length
+  const unavailable = physical.filter(stage => ['no_records', 'unconnected', 'unknown'].includes(stage.status)).length
+  const noScope = overview?.scopePlantCount != null && Number(overview.scopePlantCount) === 0
+  const gapLabels = {
+    alarm: '跨域事件关联',
+    dispatch: '设备执行回执',
+    execution: '调度与工单关联',
+    review: '执行效果复盘',
+  }
+  const gaps = ops.filter(stage => gapLabels[stage.key] && stage.dataNote && stage.status !== 'scope_empty').map(stage => ({ label: gapLabels[stage.key], note: stage.dataNote }))
+
+  return <section className="cdb-readiness" aria-label="数据接入与闭环准备度">
+    <div className="cdb-readiness-stats">
+      <article><small>有近期实测样本的环节</small><b>{measured}<i>/{physical.length || '—'}</i></b><span>任一有效点位，不代表环节全量接入</span></article>
+      <article><small>未核验演示链路</small><b>{unverified}</b><span>不纳入现场成效核算</span></article>
+      <article><small>仅有资产台账</small><b>{ledger}</b><span>尚无近期有效测点</span></article>
+      <article><small>暂无记录、未接入或未知</small><b>{noScope ? '—' : unavailable}</b><span>{noScope ? '当前没有授权厂站范围，无法判断准备度' : '需核验接口、映射或查询状态'}</span></article>
+    </div>
+    {gaps.length > 0 && <div className="cdb-closure-gaps">
+      <h3>业务闭环待核验</h3>
+      {gaps.map(item => <div key={item.label}><b>{item.label}</b><span>{item.note}</span></div>)}
+    </div>}
+  </section>
+}
+
+function EventLinkageSummary({ overview }) {
+  const linkage = overview?.eventLinkage
+  if (!linkage) return null
+
+  const available = linkage.status === 'available'
+  const status = linkage.status === 'scope_empty'
+    ? ['无授权厂站范围', 'muted']
+    : available
+      ? ['统计可用', 'observed']
+      : ['覆盖未知', 'muted']
+  const count = value => available && typeof value === 'number' && Number.isFinite(value) ? value : '—'
+  const items = [
+    ['授权告警', linkage.alarmCount],
+    ['授权工单', linkage.workOrderCount],
+    ['有效关联工单', linkage.linkedWorkOrderCount],
+    ['未关联工单', linkage.unlinkedWorkOrderCount],
+    ['无 alarm_id', linkage.workOrdersWithoutAlarmIdCount],
+    ['无效/跨厂告警引用', linkage.invalidAlarmReferenceCount],
+  ]
+
+  return <section className="cdb-event-linkage" aria-label="告警与工单关联覆盖">
+    <div className="cdb-event-linkage-head">
+      <div><small>EXPLICIT ALARM LINKAGE</small><h3>告警与工单关联</h3></div>
+      <span className={'cdb-linkage-status ' + status[1]}>{status[0]}</span>
+    </div>
+    <div className="cdb-linkage-counts">
+      {items.map(([label, value]) => <article key={label}><small>{label}</small><b>{count(value)}</b></article>)}
+    </div>
+    <p className="cdb-linkage-rule"><b>关联口径</b>{linkage.associationRule || '接口未提供关联口径。'}</p>
+    {linkage.dataNote && <p className="cdb-linkage-note">{linkage.dataNote}</p>}
+  </section>
+}
+
 export default function BusinessLinePanel({ open, onClose, ver, initialScenario, initialStep }) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -127,6 +190,8 @@ export default function BusinessLinePanel({ open, onClose, ver, initialScenario,
     {loading && !overview && <p className="cdb-message" role="status">正在读取当前授权厂站范围…</p>}
     {error && <p className="cdb-message error" role="alert">业务线接口暂不可用：{error}</p>}
     {overview && <div className="cdb-chains">
+      <ReadinessSummary overview={overview} />
+      <EventLinkageSummary overview={overview} />
       {sourceLine.map(line => <section className="cdb-chain" key={line.key}>
         <h3>{line.label}<span>{overview.scopePlantCount ?? 0} 个授权厂站</span></h3>
         <div className="cdb-chain-flow">{line.stages.map((stage, index) => <StageButton key={stage.key} stage={stage} line={line.key} index={index} onClick={(item, source) => openRoute(item.route, { line: source, stageKey: item.key })} />)}</div>

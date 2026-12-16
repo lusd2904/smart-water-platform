@@ -25,6 +25,8 @@ const SERIES = [
   { code: 'bearing_temp', name: '轴承温度', unit: '℃', color: C.seriesTemp },
   { code: 'freq', name: '频率', unit: 'Hz', color: C.seriesFreq },
 ]
+const PRESENTATION_KEY = 'sw-platform:wwtp-presentation:v1'
+const readPresentationMode = () => { try { return sessionStorage.getItem(PRESENTATION_KEY) === 'engineering' ? 'engineering' : 'operations' } catch { return 'operations' } }
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
@@ -37,7 +39,8 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [patrol, setPatrol] = useState(null)
   const [opt, setOpt] = useState({ labels: true, flow: true, cams: true, cut: false })
   const [quality, setQuality] = useState('balanced')
-  const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') || 'day' } catch { return 'day' } })
+  const [presentationMode, setPresentationMode] = useState(readPresentationMode)
+  const presentationRef = useRef(presentationMode)
   const storm = useStormSim()
   const [hover, setHover] = useState(null)
   const [sel, setSel] = useState(null)          // unitId
@@ -93,7 +96,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     let w, alive = true
     try {
       w = new TwinWorld(hostRef.current, {
-        plant, units,
+        plant, units, presentationMode: presentationRef.current,
         onEvent: (ev, a) => {
           if (!alive) return
           if (ev === 'progress') setProg(a)
@@ -126,10 +129,9 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   useEffect(() => { if (ready) worldRef.current?.setCutAll(opt.cut) }, [ready])
   useEffect(() => { worldRef.current?.setWeatherState({ rainMmH: storm.state.rainMmH, durationH: storm.state.durationH, hydraulics: storm.hydraulics }) }, [storm.state.rainMmH, storm.state.durationH, storm.hydraulics])
   useEffect(() => {
-    const onTheme = event => setTheme(event.detail?.theme === 'night' ? 'night' : 'day')
-    window.addEventListener('sw:twin3d-theme', onTheme)
-    return () => window.removeEventListener('sw:twin3d-theme', onTheme)
-  }, [])
+    presentationRef.current = presentationMode
+    worldRef.current?.setPresentationMode(presentationMode, false)
+  }, [presentationMode])
 
   useEffect(() => { if (ready && worldRef.current) worldRef.current.setStats(stats || [], latest || {}) }, [ready, stats, latest])
   useEffect(() => { onUnit?.(sel) }, [sel])
@@ -205,6 +207,11 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   }, [breakdownPartId])
 
   const W = () => worldRef.current
+  const choosePresentation = mode => {
+    try { sessionStorage.setItem(PRESENTATION_KEY, mode) } catch { /* storage can be disabled */ }
+    setPresentationMode(mode)
+    W()?.setPresentationMode(mode)
+  }
   const goView = k => { setBreakdownOpen(false); W()?.selectUnit(null); W()?.setExplode(null); W()?.setView(k); setPatrol(null) }
   const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { setBreakdownOpen(false); w.setExplode(null); w.startPatrol() } }
   const closeCam = () => { W()?.setActiveCamera(null); setCam(null) }
@@ -225,14 +232,17 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   }
 
 
-  return <div className={'t3-stage' + (err ? ' has-error' : '')} >
+  return <div className={'t3-stage' + (presentationMode === 'engineering' ? ' is-engineering' : '') + (err ? ' has-error' : '')} >
     <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam,.t3-storm,.sw-exp-panel" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
     {err && <div className="t3-loading err" role="status"><div>三维场景初始化失败：{err}</div><small>可使用场景介绍；也可点击页面右上角“二维流程”</small></div>}
 
     <div className="t3-bar" role="toolbar" aria-label="三维场景工具条（可横向滚动）" tabIndex={0}>
       <SceneIntroButton scene="wwtp" />
-      <button type="button" className={'t3-btn t3-theme-btn' + (theme === 'day' ? ' on' : '')} aria-pressed={theme === 'day'} onClick={() => W()?.setTheme(theme === 'day' ? 'night' : 'day')}>{theme === 'day' ? '☀ 日景' : '🌙 夜景'}</button>
+      <span className="t3-presentation" role="group" aria-label="三维视图模式">
+        <button type="button" className={'t3-btn' + (presentationMode === 'operations' ? ' on' : '')} aria-pressed={presentationMode === 'operations'} onClick={() => choosePresentation('operations')}>运行态势</button>
+        <button type="button" className={'t3-btn' + (presentationMode === 'engineering' ? ' on' : '')} aria-pressed={presentationMode === 'engineering'} onClick={() => choosePresentation('engineering')}>工程模型</button>
+      </span>
       {Object.entries(VIEW_NAMES).map(([k, n]) => <button key={k} className={'t3-btn' + (view === k && !patrol && sel == null ? ' on' : '')} disabled={!ready} onClick={() => goView(k)}>{n}</button>)}
       <i className="sep" />
       <button className={'t3-btn' + (patrol ? ' on' : '')} disabled={!ready} onClick={togglePatrol}>{patrol ? '■ 停止巡检' : '▶ 虚拟巡检'}</button>

@@ -17,6 +17,9 @@
 .ck-rank.top{color:var(--hud-warn)}
 .ck-scroll{flex:1;min-height:0;overflow:auto}
 @media(max-height:960px){
+  .ck-overview-shell .hud-kpi{min-height:80px;padding:8px 11px}
+  .ck-overview-shell .hud-panel-h{height:36px}
+  .ck-overview-shell .hud-panel-b{padding:8px 11px}
   .ck-region{gap:10px}
   .ck-region .pro-water-balance{padding:8px 10px}
   .ck-region .pro-balance-flow{gap:6px;margin-top:5px}
@@ -36,11 +39,39 @@
 .ck-x:hover{background:rgba(148,195,240,.12);color:#fff}
 
 /* ---------- A 范式：全屏地图舞台上的浮层 ---------- */
+.ck-overview-shell{position:absolute;inset:0;pointer-events:none}
 .ck-float{position:absolute;pointer-events:auto;z-index:15}
 .ck-ov-kpis{position:absolute;left:0;right:0;top:0;pointer-events:auto;z-index:15}
+.ck-ov-kpis>.hud-kpis{gap:12px;padding:0 18px}
 .ck-overview-columns .hud-col{overflow-x:hidden;scrollbar-width:thin}
 .ck-overview-columns .hud-col.l>.hud-panel{min-height:0;max-height:calc((100vh - 280px)/4)}
 .ck-overview-columns .hud-col>.hud-panel>.hud-panel-b{min-height:0;overflow-y:auto}
+/* 总览参考图3：中轴地图、蓝色经纬网和细边 HUD 面板 */
+.ck-stage-map .ck-map-grid{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:.2;
+  background-image:linear-gradient(rgba(65,161,226,.22) 1px,transparent 1px),linear-gradient(90deg,rgba(65,161,226,.22) 1px,transparent 1px);
+  background-size:56px 56px;mask-image:radial-gradient(ellipse 76% 80% at 50% 52%,#000 15%,transparent 100%)}
+.ck-stage-map .ck-map-orbit{position:absolute;left:50%;top:52%;z-index:1;width:min(68%,1120px);height:min(62%,660px);transform:translate(-50%,-50%);
+  border:1px solid rgba(47,190,255,.42);border-radius:50%;pointer-events:none;
+  box-shadow:0 0 22px rgba(22,161,231,.18),inset 0 0 28px rgba(22,161,231,.12)}
+.ck-stage-map .ck-map-orbit::before,.ck-stage-map .ck-map-orbit::after{content:"";position:absolute;inset:5%;border:1px solid rgba(47,190,255,.22);border-radius:50%}
+.ck-stage-map .ck-map-orbit::after{inset:13%;border-color:rgba(75,170,220,.13);box-shadow:0 0 26px rgba(22,161,231,.08)}
+.screen-fit:has(.ck-overview-shell) .topbar{border-bottom:1px solid rgba(59,167,226,.2);background:linear-gradient(180deg,rgba(3,13,29,.96),rgba(4,18,39,.72) 72%,rgba(4,18,39,0))}
+.screen-fit:has(.ck-overview-shell) .subnav::after{background:linear-gradient(90deg,transparent,rgba(55,176,236,.32),transparent)}
+.ck-overview-shell .hud-panel{border-radius:5px;border-color:rgba(65,164,224,.34);
+  background:linear-gradient(155deg,rgba(5,24,52,.88),rgba(5,18,42,.82));
+  box-shadow:inset 0 0 0 1px rgba(30,116,179,.08),0 8px 24px rgba(0,8,22,.34)}
+.ck-overview-shell .hud-panel::before{content:"";position:absolute;left:0;top:0;width:34px;height:2px;z-index:2;background:linear-gradient(90deg,#22c7ff,rgba(34,199,255,0))}
+.ck-overview-shell .hud-panel-h{height:40px;padding:0 13px;background:linear-gradient(90deg,rgba(18,67,117,.46),rgba(7,26,54,.12));border-bottom-color:rgba(55,164,222,.2)}
+.ck-overview-shell .hud-panel-title{font-size:14px;letter-spacing:.25px}
+.ck-overview-shell .hud-panel-title svg{filter:drop-shadow(0 0 5px rgba(38,188,255,.38))}
+.ck-overview-shell .hud-panel-b{padding:10px 13px}
+.ck-overview-shell .hud-kpi{min-height:88px;padding:10px 13px;border-radius:5px;border-color:rgba(64,162,222,.38);
+  background:linear-gradient(150deg,rgba(5,25,55,.9),rgba(4,17,39,.84));
+  box-shadow:inset 0 0 0 1px rgba(31,116,179,.08),0 8px 24px rgba(0,8,22,.32)}
+.ck-overview-shell .hud-kpi::before{content:"";position:absolute;left:0;top:0;width:36px;height:2px;background:linear-gradient(90deg,#28c9ff,rgba(40,201,255,0))}
+.ck-overview-shell .hud-kpi-head{color:#a8c9e3}
+.ck-overview-shell .hud-kpi-val{color:#f1fbff;text-shadow:0 0 14px rgba(38,183,255,.2)}
+.ck-overview-shell .hud-kpi-sub{color:#89a9c6}
 .ck-legend{display:flex;flex-direction:column;gap:4px;padding:10px 14px;border-radius:12px;font-size:12px;color:#94b2d0;line-height:18px;
   background:var(--hud-glass);border:1px solid var(--hud-border);backdrop-filter:blur(16px)}
 .ck-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:0}

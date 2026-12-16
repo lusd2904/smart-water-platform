@@ -31,6 +31,34 @@
 .cdb-chain { padding: 11px; border: 1px solid rgba(125,211,252,.2); border-radius: 13px; background: rgba(9,29,48,.54); }
 .cdb-chain h3 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 9px; color: #d9f4ff; font-size: 13px; }
 .cdb-chain h3 span, .cdb-replay-head > span { margin-left: auto; color: #8caabc; font-size: 10px; font-weight: 400; }
+.cdb-readiness { display: grid; gap: 8px; }
+.cdb-readiness-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.cdb-readiness-stats article { min-width: 0; display: grid; gap: 3px; padding: 9px 11px; border: 1px solid rgba(125,211,252,.2); border-radius: 10px; background: rgba(13,42,60,.58); }
+.cdb-readiness-stats small, .cdb-readiness-stats span { color: #9db7c8; font-size: 10px; }
+.cdb-readiness-stats b { color: #f0fbff; font: 700 21px/1.15 var(--font-num, monospace); }
+.cdb-readiness-stats b i { color: #9db7c8; font-size: 12px; font-style: normal; }
+.cdb-readiness-stats article:first-child b { color: #5eead4; }
+.cdb-readiness-stats article:nth-child(2) b { color: #ffd17e; }
+.cdb-closure-gaps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 9px 10px; border: 1px solid rgba(251,191,36,.2); border-radius: 10px; background: rgba(65,45,14,.18); }
+.cdb-closure-gaps h3 { grid-column: 1 / -1; margin: 0; color: #ffd17e; font-size: 11px; }
+.cdb-closure-gaps > div { min-width: 0; display: grid; gap: 3px; }
+.cdb-closure-gaps b { color: #e6f5ff; font-size: 10px; }
+.cdb-closure-gaps span { color: #9db7c8; font-size: 9px; line-height: 1.45; }
+.cdb-event-linkage { display: grid; gap: 8px; padding: 10px; border: 1px solid rgba(45,212,191,.22); border-radius: 12px; background: rgba(7,34,48,.58); }
+.cdb-event-linkage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cdb-event-linkage-head small { color: #6edcf0; font-size: 8px; letter-spacing: .14em; }
+.cdb-event-linkage-head h3 { margin: 2px 0 0; color: #e4f8ff; font-size: 12px; }
+.cdb-linkage-status { flex: none; padding: 3px 7px; border-radius: 999px; color: #92e9d0; background: rgba(16,185,129,.13); font-size: 9px; }
+.cdb-linkage-status.muted { color: #c1d0dc; background: rgba(148,163,184,.14); }
+.cdb-linkage-counts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.cdb-linkage-counts article { min-width: 0; display: grid; gap: 3px; padding: 7px 8px; border: 1px solid rgba(125,211,252,.16); border-radius: 8px; background: rgba(13,42,60,.52); }
+.cdb-linkage-counts small { overflow-wrap: anywhere; color: #9db7c8; font-size: 9px; line-height: 1.3; }
+.cdb-linkage-counts b { color: #f0fbff; font: 700 17px/1.1 var(--font-num, monospace); font-variant-numeric: tabular-nums; }
+.cdb-linkage-counts article:nth-child(3) b { color: #5eead4; }
+.cdb-linkage-counts article:nth-child(n+4) b { color: #ffd17e; }
+.cdb-linkage-rule, .cdb-linkage-note { margin: 0; color: #a8c4d8; font-size: 9px; line-height: 1.45; }
+.cdb-linkage-rule b { margin-right: 6px; color: #d9f4ff; }
+.cdb-linkage-note { color: #8daabd; }
 .cdb-chain-flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
 .cdb-stage { min-width: 0; min-height: 82px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 9px; border: 1px solid rgba(125,211,252,.2); border-radius: 10px; background: rgba(13,42,60,.76); text-align: left; transition: border-color .15s, background .15s; }
 .cdb-stage:hover { border-color: rgba(94,234,212,.65); background: rgba(14,59,68,.78); }
@@ -193,6 +221,10 @@
 @media (max-width: 760px) {
   .cdb-line-panel { top: 70px; bottom: calc(var(--hud-copilot-safe-h, 60px) + 8px); max-height: calc(100% - var(--hud-copilot-safe-h, 60px) - 78px); width: calc(100vw - 16px); padding: 12px; }
   .cdb-chain-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cdb-linkage-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cdb-readiness-stats { grid-template-columns: 1fr; }
+  .cdb-closure-gaps { grid-template-columns: 1fr; }
+  .cdb-closure-gaps h3 { grid-column: auto; }
   .cdb-replay-head { align-items: flex-start; flex-direction: column; gap: 4px; }
   .cdb-replay-head > span { margin-left: 0; text-align: left; }
   .cdb-step-actions { flex-wrap: wrap; }

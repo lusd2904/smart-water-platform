@@ -157,7 +157,8 @@ func TestT29B01OverviewAndScenariosReturnEmptyScope(t *testing.T) {
 	h.t29b01BizlineOverview(c)
 	var overview struct {
 		Data struct {
-			PhysicalStages []t29b01BizlineStage `json:"physicalStages"`
+			PhysicalStages []t29b01BizlineStage      `json:"physicalStages"`
+			EventLinkage   t29b01BizlineEventLinkage `json:"eventLinkage"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &overview); err != nil {
@@ -170,6 +171,9 @@ func TestT29B01OverviewAndScenariosReturnEmptyScope(t *testing.T) {
 		if stage.Status != "scope_empty" || stage.RecordCount != nil {
 			t.Fatalf("empty PlantIDs leaked or implied data: %#v", stage)
 		}
+	}
+	if overview.Data.EventLinkage.Status != "scope_empty" || overview.Data.EventLinkage.AlarmCount != nil || overview.Data.EventLinkage.WorkOrderCount != nil {
+		t.Fatalf("empty PlantIDs must not produce linkage counts: %#v", overview.Data.EventLinkage)
 	}
 
 	c, recorder = t29b01BizlineTestContext(nil)
@@ -189,6 +193,68 @@ func TestT29B01OverviewAndScenariosReturnEmptyScope(t *testing.T) {
 		if len(scenario.Events) != 0 || scenario.Status != "rehearsal" {
 			t.Fatalf("empty scope must not include candidate events: %#v", scenario)
 		}
+	}
+}
+
+func TestT29B01EventLinkageCountsOnlyExplicitSamePlantLinks(t *testing.T) {
+	db := t29b01BizlineTestDB(t)
+	if err := db.AutoMigrate(&model.Alarm{}, &model.WorkOrder{}); err != nil {
+		t.Fatal(err)
+	}
+	alarms := []model.Alarm{
+		{PlantID: 7, Title: "授权厂告警", Status: "open"},
+		{PlantID: 8, Title: "越权厂告警", Status: "open"},
+	}
+	if err := db.Create(&alarms).Error; err != nil {
+		t.Fatal(err)
+	}
+	orders := []model.WorkOrder{
+		{Code: "EV-WO-linked", PlantID: 7, AlarmID: alarms[0].ID, Title: "明确关联"},
+		{Code: "EV-WO-unlinked", PlantID: 7, Title: "独立工单"},
+		{Code: "EV-WO-cross", PlantID: 7, AlarmID: alarms[1].ID, Title: "跨厂告警引用"},
+		{Code: "EV-WO-orphan", PlantID: 7, AlarmID: 9999, Title: "失效告警引用"},
+		{Code: "EV-WO-outscope", PlantID: 8, AlarmID: alarms[1].ID, Title: "范围外工单"},
+	}
+	if err := db.Create(&orders).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c, recorder := t29b01BizlineTestContext([]uint{7})
+	(&H{DB: db}).t29b01BizlineOverview(c)
+	var response struct {
+		Data struct {
+			EventLinkage t29b01BizlineEventLinkage `json:"eventLinkage"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	linkage := response.Data.EventLinkage
+	assertCount := func(name string, got *int64, want int64) {
+		t.Helper()
+		if got == nil || *got != want {
+			t.Fatalf("%s: want %d, got %#v", name, want, got)
+		}
+	}
+	if linkage.Status != "available" {
+		t.Fatalf("expected available linkage summary: %#v", linkage)
+	}
+	assertCount("alarm count", linkage.AlarmCount, 1)
+	assertCount("work order count", linkage.WorkOrderCount, 4)
+	assertCount("linked work orders", linkage.LinkedWorkOrderCount, 1)
+	assertCount("unlinked work orders", linkage.UnlinkedWorkOrderCount, 3)
+	assertCount("work orders without alarm_id", linkage.WorkOrdersWithoutAlarmIDCount, 1)
+	assertCount("invalid alarm references", linkage.InvalidAlarmReferenceCount, 2)
+	if !strings.Contains(linkage.AssociationRule, "同一厂站") || !strings.Contains(linkage.AssociationRule, "不按时间") {
+		t.Fatalf("association rule must state the explicit same-plant key: %q", linkage.AssociationRule)
+	}
+}
+
+func TestT29B01EventLinkageUnknownWhenTablesMissing(t *testing.T) {
+	db := t29b01BizlineTestDB(t)
+	linkage := t29b01BizlineEventLinkageSummary(db, []uint{7})
+	if linkage.Status != "unknown" || linkage.AlarmCount != nil || linkage.WorkOrderCount != nil || linkage.LinkedWorkOrderCount != nil {
+		t.Fatalf("missing tables must not be represented as zero linkage: %#v", linkage)
 	}
 }
 
