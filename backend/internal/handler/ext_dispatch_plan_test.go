@@ -324,7 +324,13 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 		t.Fatalf("驳回后编辑应回到 draft: %d %s", w.Code, w.Body.String())
 	}
 	_ = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/submit", nil)
-	_ = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/approve", map[string]any{"decision": "approve", "comment": "V2 审批通过"})
+	if rejSelf := t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/approve", map[string]any{"decision": "approve", "comment": "编辑者不得自审"}); rejSelf.Code != http.StatusForbidden {
+		t.Fatalf("编辑者 ra 自行审批应返回 403，实际=%d %s", rejSelf.Code, rejSelf.Body.String())
+	}
+	rc := t29d3NewRouter(h, "admin", 3, []uint{1})
+	if okApp := t29d3DoReq(rc, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/approve", map[string]any{"decision": "approve", "comment": "V2 独立审批通过"}); okApp.Code != http.StatusOK {
+		t.Fatalf("独立审批人 rc 审批 V2 应成功，实际=%d %s", okApp.Code, okApp.Body.String())
+	}
 	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/activate", map[string]any{"effectiveFrom": effFrom, "effectiveTo": effTo})
 	if w.Code != http.StatusOK {
 		t.Fatalf("V2 activate failed: %s", w.Body.String())
