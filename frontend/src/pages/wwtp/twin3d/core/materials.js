@@ -86,9 +86,9 @@ const NIGHT_MATERIAL_COLORS = {
 };
 const DAY_MATERIAL_COLORS = { white: 0xf4f5f2, ivory: 0xe7e8e3, gray: 0xbfc4c1, midGray: 0x777f7b, darkGray: 0x424947, graphite: 0x292f2d, black: 0x191d1c, concrete: 0xc8cbc6, concreteDark: 0x929892, concreteLight: 0xe0e1dc, concreteTop: 0xd9dad5, asphalt: 0x343a39, grass: 0x397b3f, glass: 0xb9dce4, glassTint: 0x64838b, roof: 0x4b6383, wallPanel: 0xe5e7e3 };
 const ENGINEERING_MATERIAL_COLORS = {
-  white: 0xf7f8f7, ivory: 0xe7e9e8, gray: 0xbfc5c7, midGray: 0x7c8589, darkGray: 0x545d61, graphite: 0x3b4448, black: 0x252c30,
-  concrete: 0xd0d4d4, concreteDark: 0xa2aaad, concreteLight: 0xe5e8e8, concreteTop: 0xd9dede, asphalt: 0xc3c9ca, grass: 0xd9dddc,
-  glass: 0xa9c7d0, glassTint: 0x7c9aa3, roof: 0x89969b, wallPanel: 0xe1e5e5,
+  white: 0xd8e5f2, ivory: 0xc4d4e3, gray: 0x8ea6bd, midGray: 0x5c768f, darkGray: 0x344a61, graphite: 0x223548, black: 0x132030,
+  concrete: 0x9ab0c4, concreteDark: 0x677e94, concreteLight: 0xc5d6e6, concreteTop: 0xb0c4d6, asphalt: 0x12263e, grass: 0x0a1c32,
+  glass: 0x8bc5de, glassTint: 0x4b7492, roof: 0x3b5d80, wallPanel: 0xb6cadb,
 };
 const MATERIAL_THEME_COLORS = { day: DAY_MATERIAL_COLORS, night: NIGHT_MATERIAL_COLORS, engineering: ENGINEERING_MATERIAL_COLORS };
 export function applyWwtpTheme(mode = 'day') {

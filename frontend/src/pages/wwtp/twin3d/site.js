@@ -103,10 +103,11 @@ export function buildSite(L, plantName = '污水处理厂', opts = {}) {
     materials: [
       { material: grassMat, color: 0x4a8544, map: grassMat.map, engineeringColor: 0xffffff, engineeringMap: proceduralTexture('cad-ground') },
       { material: roadMat, color: 0x343a39, map: roadMat.map, engineeringColor: 0xffffff, engineeringMap: proceduralTexture('cad-road') },
-      { material: concreteMat, color: 0xc7cbc5, map: concreteMat.map, engineeringColor: 0xffffff, engineeringMap: proceduralTexture('cad-ground') },
-      { material: line, color: 0xf3f1e7, map: null, engineeringColor: 0x647177, engineeringMap: null },
-      { material: speedBumpMat, color: 0xe0c44d, map: null, engineeringColor: 0xaab2b4, engineeringMap: null },
-      { material: wallMat, color: 0xdfe2dd, map: null, engineeringColor: 0xb8c0c2, engineeringMap: null },
+      { material: concreteMat, color: 0xc7cbc5, map: concreteMat.map, engineeringColor: 0x334d66, engineeringMap: null },
+      { material: line, color: 0xf3f1e7, map: null, engineeringColor: 0x38bdf8, engineeringMap: null },
+      { material: parkingMat, color: 0xf3f1e7, map: null, engineeringColor: 0x38bdf8, engineeringMap: null },
+      { material: speedBumpMat, color: 0xe0c44d, map: null, engineeringColor: 0x2b5070, engineeringMap: null },
+      { material: wallMat, color: 0xdfe2dd, map: null, engineeringColor: 0x24425e, engineeringMap: null },
     ],
   }
   return g
@@ -155,7 +156,30 @@ function addSolarArray(parent, width, depth, y, cols, rows, centerX = 0, lowGpu 
   mesh.userData.noPick = true; parent.add(mesh)
 }
 function t293d02Seeded01(seed) { let x = (seed >>> 0) + 0x6d2b79f5; x = Math.imul(x ^ x >>> 15, x | 1); x ^= x + Math.imul(x ^ x >>> 7, x | 61); return ((x ^ x >>> 14) >>> 0) / 4294967296 }
-function proceduralTexture(kind) { if (textureCache.has(kind)) return textureCache.get(kind); const c = document.createElement('canvas'); c.width = c.height = 256; const ctx = c.getContext('2d'); const base = kind === 'grass' ? '#69935a' : kind === 'concrete' ? '#c6c9c3' : kind === 'cad-ground' ? '#dfe3e3' : kind === 'cad-road' ? '#c2c9ca' : kind === 'solar' ? '#143b56' : '#363b3a'; ctx.fillStyle = base; ctx.fillRect(0, 0, 256, 256); for (let i = 0; i < (kind === 'solar' ? 0 : 1800); i++) { const v = t293d02Seeded01(i * 17 + kind.length * 31), a = kind === 'grass' ? 0.08 + v * 0.16 : kind.startsWith('cad-') ? 0.015 + v * 0.025 : 0.04 + v * 0.12; ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,' + a + ')' : 'rgba(15,20,18,' + a + ')'; const s = kind === 'asphalt' ? 1 + t293d02Seeded01(i * 29 + 7) * 2 : kind.startsWith('cad-') ? 1 + t293d02Seeded01(i * 37 + 11) * 2 : 2 + t293d02Seeded01(i * 37 + 11) * 8; ctx.fillRect(t293d02Seeded01(i * 43 + 13) * 256, t293d02Seeded01(i * 47 + 19) * 256, s, s) } if (kind === 'solar') { ctx.strokeStyle = 'rgba(112,190,220,.6)'; ctx.lineWidth = 2; for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(i * 32, 0); ctx.lineTo(i * 32, 256); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i * 32); ctx.lineTo(256, i * 32); ctx.stroke() } } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); textureCache.set(kind, t); return t }
+function proceduralTexture(kind) {
+  if (textureCache.has(kind)) return textureCache.get(kind)
+  const c = document.createElement('canvas'); c.width = c.height = 256; const ctx = c.getContext('2d')
+  const base = kind === 'grass' ? '#69935a' : kind === 'concrete' ? '#c6c9c3' : kind === 'cad-ground' ? '#08182e' : kind === 'cad-road' ? '#122742' : kind === 'solar' ? '#143b56' : '#363b3a'
+  ctx.fillStyle = base; ctx.fillRect(0, 0, 256, 256)
+  if (kind === 'cad-ground') {
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.13)'; ctx.lineWidth = 1
+    for (let i = 32; i < 256; i += 32) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke()
+    }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)'; ctx.lineWidth = 1.5
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(256, 0); ctx.moveTo(0, 0); ctx.lineTo(0, 256); ctx.stroke()
+  } else {
+    for (let i = 0; i < (kind === 'solar' ? 0 : 1800); i++) {
+      const v = t293d02Seeded01(i * 17 + kind.length * 31), a = kind === 'grass' ? 0.08 + v * 0.16 : kind.startsWith('cad-') ? 0.02 + v * 0.04 : 0.04 + v * 0.12
+      ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,' + a + ')' : 'rgba(15,20,18,' + a + ')'
+      const s = kind === 'asphalt' ? 1 + t293d02Seeded01(i * 29 + 7) * 2 : kind.startsWith('cad-') ? 1 + t293d02Seeded01(i * 37 + 11) * 2 : 2 + t293d02Seeded01(i * 37 + 11) * 8
+      ctx.fillRect(t293d02Seeded01(i * 43 + 13) * 256, t293d02Seeded01(i * 47 + 19) * 256, s, s)
+    }
+  }
+  if (kind === 'solar') { ctx.strokeStyle = 'rgba(112,190,220,.6)'; ctx.lineWidth = 2; for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(i * 32, 0); ctx.lineTo(i * 32, 256); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i * 32); ctx.lineTo(256, i * 32); ctx.stroke() } }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(8, 8); textureCache.set(kind, t); return t
+}
 
 // 地台透明度贴图：中心不透明，向四周平滑过渡到透明（宽高比 k 保证边距均匀）
 function fadeTexture(k) {

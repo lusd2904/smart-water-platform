@@ -1192,7 +1192,7 @@ export function createUndergroundNetScene(engine, { lines = [], manholes = [], s
   const themeState = { background: engine.scene?.background?.clone?.() || null, sunIntensity: engine.sun?.intensity ?? null, sunColor: engine.sun?.color?.clone?.() || null }
   const applyTheme = value => {
     const night = /night|dark/i.test(String(value || 'day'))
-    if (engine.scene?.background?.isColor) engine.scene.background.setHex(night ? 0x091522 : 0xc5dce7)
+    if (engine.scene?.background?.isColor) engine.scene.background.setHex(night ? 0x040b16 : 0x0b1f38)
     if (engine.sun) { engine.sun.intensity = night ? .48 : 1.55; engine.sun.color.setHex(night ? 0x91b9df : 0xfff2d8) }
     engine.markActive?.(100)
   }

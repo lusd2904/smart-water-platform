@@ -37,21 +37,21 @@
 .t3-btn:hover:not(:disabled){color:#fff;border-color:rgba(125,211,252,.5)}
 .t3-btn.on{color:#fff;background:linear-gradient(180deg,rgba(56,189,248,.7),rgba(0,80,180,.55));border-color:#7dd3fc;box-shadow:0 0 8px rgba(0,200,255,.45)}
 .t3-btn:disabled{opacity:.45;cursor:default}
-/* 浅色工程视图：中性模型底色配深色标注，工具栏仍保持清晰可读。 */
-.t3-stage.is-engineering{background:#e8edee}
-.t3-stage.is-engineering .t3-presentation{background:rgba(255,255,255,.88);border-color:#a9b5ba;box-shadow:0 1px 4px rgba(38,52,60,.12)}
-.t3-stage.is-engineering .t3-presentation .t3-btn{color:#526169}
-.t3-stage.is-engineering .t3-presentation .t3-btn:hover:not(:disabled){color:#20313a;border-color:#7c929b}
-.t3-stage.is-engineering .t3-presentation .t3-btn.on{color:#fff;background:linear-gradient(180deg,#4e9bc0,#23709b);border-color:#347f9f;box-shadow:0 0 5px rgba(42,117,151,.3)}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box{color:#243137;background:rgba(249,251,251,.92);border-color:rgba(85,105,114,.68);box-shadow:0 2px 6px rgba(32,46,52,.18);text-shadow:none;backdrop-filter:blur(3px)}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box b{color:#1c2a30}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box span,.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box small{color:#4c6068}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem{background:linear-gradient(180deg,rgba(56,78,87,.84),rgba(56,78,87,.2))}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem::after{background:#425b65;box-shadow:0 0 0 1px rgba(255,255,255,.9)}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2{color:#52666e}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2 b{color:#147ba4}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2 .dv{color:#64767d}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label.is-sel .t3-label-box{color:#102b36;background:rgba(191,229,243,.96);border-color:#2785a8;box-shadow:0 0 8px rgba(29,119,155,.32)}
+/* 深蓝工程蓝图视图：消除浅灰白底割裂感，与指挥大屏深海蓝舞台高度融合，同时保留无绿化、高对比工程模型质感 */
+.t3-stage.is-engineering{background:radial-gradient(ellipse at 50% 45%,#0b213d 0%,#061324 72%,#040d1a 100%)}
+.t3-stage.is-engineering .t3-presentation{background:rgba(5,22,46,.86);border-color:rgba(56,189,248,.48);box-shadow:0 2px 10px rgba(2,10,24,.45)}
+.t3-stage.is-engineering .t3-presentation .t3-btn{color:#9ecbf0}
+.t3-stage.is-engineering .t3-presentation .t3-btn:hover:not(:disabled){color:#ffffff;border-color:rgba(125,211,252,.6)}
+.t3-stage.is-engineering .t3-presentation .t3-btn.on{color:#ffffff;background:linear-gradient(180deg,rgba(56,189,248,.76),rgba(14,96,178,.68));border-color:#7dd3fc;box-shadow:0 0 10px rgba(56,189,248,.45)}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box{color:#eaf6ff;background:rgba(6,22,46,.9);border-color:rgba(56,189,248,.68);box-shadow:0 3px 12px rgba(2,10,24,.55);text-shadow:none;backdrop-filter:blur(6px)}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box b{color:#ffffff}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box span,.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box small{color:#9fd2f5}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem{background:linear-gradient(180deg,rgba(56,189,248,.92),rgba(56,189,248,.18))}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem::after{background:#38bdf8;box-shadow:0 0 6px rgba(56,189,248,.8)}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2{color:#9cc9f0}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2 b{color:#38bdf8}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2 .dv{color:#7fa6cc}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label.is-sel .t3-label-box{color:#ffffff;background:rgba(12,78,138,.94);border-color:#7dd3fc;box-shadow:0 0 14px rgba(56,189,248,.5)}
 
 .t3-patrol{position:absolute;left:50%;transform:translateX(-50%);top:56px;z-index:5;background:var(--hud-glass,rgba(3,30,70,.92));border:1px solid var(--hud-border-hi,rgba(56,189,248,.55));color:var(--hud-t1,#dff4ff);
   padding:5px 14px;font-size:13px;white-space:nowrap;box-shadow:0 0 16px rgba(56,189,248,.22)}
@@ -68,8 +68,8 @@
   border:1px solid rgba(125,211,252,.36);background:rgba(6,22,46,.82);color:#bae6fd;font-size:12px;font-family:inherit;cursor:pointer;
   box-shadow:0 4px 14px rgba(0,0,0,.35);backdrop-filter:blur(8px);transition:border-color .15s,color .15s,background .15s}
 .t3-legend-toggle:hover,.t3-legend-toggle.on{color:#fff;border-color:rgba(125,211,252,.72);background:rgba(12,48,90,.92)}
-.t3-stage.is-engineering .t3-legend-toggle{background:rgba(248,250,252,.92);border-color:#9bb0b9;color:#24343c;box-shadow:0 2px 8px rgba(32,46,52,.14)}
-.t3-stage.is-engineering .t3-legend-toggle:hover,.t3-stage.is-engineering .t3-legend-toggle.on{color:#0f2b38;border-color:#2c7e9f;background:#e4f1f6}
+.t3-stage.is-engineering .t3-legend-toggle{background:rgba(6,24,48,.88);border-color:rgba(56,189,248,.48);color:#bae6fd;box-shadow:0 4px 14px rgba(2,10,24,.4)}
+.t3-stage.is-engineering .t3-legend-toggle:hover,.t3-stage.is-engineering .t3-legend-toggle.on{color:#ffffff;border-color:rgba(125,211,252,.78);background:rgba(12,52,96,.94)}
 .t3-legend-dock .t3-legend{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;pointer-events:auto;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 .t3-legend{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:8px 10px;align-items:center;padding:5px 14px;font-size:12px;color:#cfe8ff;
   border-radius:999px;background:rgba(3,18,44,.88);border:1px solid rgba(125,211,252,.34);box-shadow:0 6px 22px rgba(0,0,0,.48);backdrop-filter:blur(8px);white-space:nowrap}

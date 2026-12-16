@@ -82,17 +82,17 @@ export class TwinWorld {
     if (!this.scene || !this.sun) return
     const night = theme === 'night'
     const engineering = this.presentationMode === 'engineering'
-    const bg = engineering ? 0xe8edee : night ? 0x040b16 : null
+    const bg = engineering ? 0x071526 : night ? 0x040b16 : null
     this.scene.background = engineering || night ? new THREE.Color(bg) : this.skyTex
-    this.scene.environmentIntensity = engineering ? 0.78 : night ? LOOK.envIntensity * 0.56 : LOOK.envIntensity
-    this.renderer.toneMappingExposure = engineering ? 1.0 : night ? 1.05 : LOOK.exposure
+    this.scene.environmentIntensity = engineering ? 0.92 : night ? LOOK.envIntensity * 0.56 : LOOK.envIntensity
+    this.renderer.toneMappingExposure = engineering ? 1.06 : night ? 1.05 : LOOK.exposure
     this.scene.traverse(object => {
-      if (object.isHemisphereLight) object.intensity = engineering ? 1.35 : night ? LOOK.hemi * 0.58 : LOOK.hemi
-      else if (object.isDirectionalLight && object !== this.sun) object.intensity = engineering ? 0.72 : night ? LOOK.fill * 0.62 : LOOK.fill
+      if (object.isHemisphereLight) object.intensity = engineering ? 1.05 : night ? LOOK.hemi * 0.58 : LOOK.hemi
+      else if (object.isDirectionalLight && object !== this.sun) object.intensity = engineering ? 0.68 : night ? LOOK.fill * 0.62 : LOOK.fill
     })
-    this.sun.color.set(engineering ? 0xfff8ed : night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = engineering ? 1.75 : night ? LOOK.sun * 0.42 : LOOK.sun
+    this.sun.color.set(engineering ? 0xeef6ff : night ? 0x86b9ee : 0xfff3d8); this.sun.intensity = engineering ? 1.65 : night ? LOOK.sun * 0.42 : LOOK.sun
     this.sun.castShadow = engineering || !night; this.renderer.shadowMap.enabled = engineering || !night || !this.lowGpu
-    const fogColor = engineering ? 0xe8edee : night ? 0x040b16 : 0x0b1f38
+    const fogColor = engineering ? 0x071526 : night ? 0x040b16 : 0x0b1f38
     this.scene.fog = this.L ? new THREE.Fog(fogColor, this.radius * LOOK.fogNear, this.radius * LOOK.fogFar) : null
     const materialMode = engineering ? 'engineering' : night ? 'night' : 'day'
     try {
@@ -316,8 +316,8 @@ export class TwinWorld {
     Object.assign(s.shadow.camera, { left: -R * 1.05, right: R * 1.05, top: R * 0.9, bottom: -R * 0.9, near: 10, far: R * 4 })
     s.shadow.camera.updateProjectionMatrix()
     this.center = new THREE.Vector3(cx, 0, cz); this.radius = R
-    // 轻量线性雾：远处构筑物向 HUD 底色收敛，与地台渐隐一起消除硬边
-    const fog = this.presentationMode === 'engineering' ? 0xe8edee : this.theme === 'night' ? 0x040b16 : 0x0b1f38
+    // 轻量线性雾：远处构筑物向 HUD 深蓝底色收敛，与地台渐隐一起消除硬边
+    const fog = this.presentationMode === 'engineering' ? 0x071526 : this.theme === 'night' ? 0x040b16 : 0x0b1f38
     this.scene.fog = new THREE.Fog(fog, R * LOOK.fogNear, R * LOOK.fogFar)
   }
 
