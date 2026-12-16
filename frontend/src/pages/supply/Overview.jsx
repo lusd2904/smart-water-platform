@@ -14,6 +14,8 @@ import {
 } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
+import { http } from '../../api'
+import { t29n02PipeFeatures, t29n02FacilityFeatures } from './overview/supplyNetLayers'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import EightMapsBar from './EightMapsBar'
@@ -66,7 +68,7 @@ export default function Overview() {
   const navigate = useNavigate()
   const ov = useApi(() => supApi.overview(), [])
   const t25 = useApi(() => supApi.t25Overview(), [])
-  const net = useApi(() => supApi.network(), [])
+  const net = useApi(() => http.get('/supply/v2/network').catch(() => supApi.network()), [])
   const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
   // 监测在线率统一读 /iot/overview 的供水类设备（后端 iotRates 同口径，已替换原 iotPlaceholder 占位值）
@@ -120,8 +122,8 @@ export default function Overview() {
       widthStops: [[600, 2.2], [1200, 3.6], [1800, 4.8]], opacity: 0.88, flow: true,
     })
     addLineLayer(map, 'ov-suppipe', {
-      data: EMPTY_FC, colors: { 高压区: '#f87171', 中压区: '#2dd4bf', 低压区: '#60a5fa' },
-      widthStops: [[200, 1.3], [500, 2.4], [900, 3.8]], opacity: 0.82, flow: true,
+      data: EMPTY_FC, colors: { 高压区: '#f87171', 中压区: '#2dd4bf', 低压区: '#60a5fa', raw: '#38bdf8', factory: '#fbbf24', distribution: '#2dd4bf' },
+      widthStops: [[100, 1.2], [200, 1.8], [400, 2.6], [800, 3.6], [1200, 4.8], [1400, 5.2]], opacity: 0.9, flow: true,
     })
     map.setPaintProperty('ov-rawpipe-base', 'line-gap-width', 3)
     map.setPaintProperty('ov-rawpipe-base', 'line-width', 1.8)
@@ -192,19 +194,11 @@ export default function Overview() {
     }))))
     setVisible(map, ['ov-rawpipe-base', 'ov-rawpipe-flow'], on.rawPipe)
 
-    const supPipes = on.supPipe ? (net.data?.pipes || []).filter(p => p.path?.length > 1) : []
-    setData(map, 'ov-suppipe', fc(supPipes.map(p => ({
-      type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-      properties: {
-        ftype: 'pipe', id: p.id, kind: p.pressZone || '中压区', d: p.diameter || 400, name: p.name, trunk: !!p.isTrunk,
-        diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa,
-        flowText: t29supfReadingText(p.readings?.flowM3h, 1, 'm³/h'), pressText: t29supfReadingText(p.readings?.pressMPa, 3, 'MPa'),
-      },
-    }))))
+    setData(map, 'ov-suppipe', on.supPipe ? t29n02PipeFeatures(net.data?.pipes || []) : EMPTY_FC)
     setVisible(map, ['ov-suppipe-base', 'ov-suppipe-flow'], on.supPipe)
 
-    const devs = []
-    if (on.valve) {
+    const devs = net.data?.facilities ? (on.valve ? t29n02FacilityFeatures(net.data.facilities, zoom).features : []) : []
+    if (!net.data?.facilities && on.valve) {
       for (const v of (zoom >= 11.8 ? (net.data?.valves || []) : (net.data?.valves || []).filter(x => x.status === 'fault'))) {
         if (v.lng && v.lat) devs.push(pointFeature(v.lng, v.lat, {
           name: v.name, info: `${v.kind} DN${v.diameter} · ${v.pressZone}`,
@@ -367,7 +361,7 @@ export default function Overview() {
           <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>
             <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
             <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: c }} />{n}</span></label>)}</div>
-          <div className="row sup-mute">连贯三维管网（原水管→水厂→压力分区供水干支管→DMA/泵房/阀门） · 产销差 ≠ CJJ 92 漏损率</div>
+          <div className="row sup-mute">水源→原水双线→水厂→环状配水干网→支管→DMA 总表→二供泵房 · 线宽按 DN100–1400 分级 · 高/中/低压分区着色</div><div className="row sup-mute">设施图例：阀门井紫 · 消火栓橙 · 测压点青 · DMA 总表黄 · 流量计金 · 水质点蓝 · 产销差 ≠ CJJ 92 漏损率</div>
         </SupFloat>
       </div>
     </div>
