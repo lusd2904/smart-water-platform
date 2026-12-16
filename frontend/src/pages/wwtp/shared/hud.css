@@ -11,8 +11,10 @@
 .ww-cap small{font-size:11px;color:#88a9ca}
 
 /* E 范式：顶部条 + KPI 行 + 最多 2 行卡片 */
-.ww-e{display:grid;gap:14px;height:100%;min-height:0}
+.ww-e{display:grid;gap:14px;height:100%;min-height:0;overflow:hidden}
 .ww-e>*{min-height:0;min-width:0}
+.ww-e>.ww-hudtop{min-height:40px}
+.ww-e>.hud-kpis{min-height:96px}
 .ww-span{grid-column:1/-1}
 
 /* 结果提示 */

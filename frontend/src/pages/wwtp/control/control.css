@@ -1,6 +1,6 @@
 /* 智能控制 /wwtp/control（C 范式，ctl- 前缀）
    布局：顶部厂站条 40px / 左侧回路态势主画布 + 底部控制日志时间轴 / 右侧 420px AI 指挥卡（跨两行） */
-.ctl-c{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:40px minmax(0,1fr) 236px;gap:14px;height:100%;min-height:0}
+.ctl-c{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:40px minmax(0,1fr) 236px;gap:14px;height:100%;min-height:0;overflow:hidden}
 .ctl-c>*{min-width:0;min-height:0}
 .ctl-top{grid-column:1/-1;grid-row:1}
 .ctl-main{grid-column:1;grid-row:2}

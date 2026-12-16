@@ -122,6 +122,40 @@ function readStoredTheme() {
   }
 }
 
+function copilotSafeBlocker(el, width, height) {
+  if (!(width > 0 && height > 0)) return null
+  let safeW = 200
+  let safeH = 60
+  if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
+    const cs = getComputedStyle(document.documentElement)
+    const w = parseFloat(cs.getPropertyValue('--hud-copilot-safe-w'))
+    const h = parseFloat(cs.getPropertyValue('--hud-copilot-safe-h'))
+    if (Number.isFinite(w) && w > 0) safeW = w
+    if (Number.isFinite(h) && h > 0) safeH = h
+    const bar = document.querySelector('.hud-copilot-bar')
+    if (bar && el) {
+      const br = bar.getBoundingClientRect()
+      const er = el.getBoundingClientRect()
+      if (br.width > 0 && br.height > 0 && er.width > 0 && er.height > 0) {
+        const scaleX = er.width / width || 1
+        const scaleY = er.height / height || 1
+        const bx = (br.left - er.left) / scaleX
+        const by = (br.top - er.top) / scaleY
+        const bw = br.width / scaleX
+        const bh = br.height / scaleY
+        const x = Math.max(0, Math.min(bx, (width - safeW) / 2))
+        const y = Math.max(0, Math.min(by, height - safeH))
+        const right = Math.max(bx + bw, (width + safeW) / 2)
+        const bottom = Math.max(by + bh, height)
+        return { x: Math.round(x), y: Math.round(y), w: Math.round(right - x), h: Math.round(bottom - y) }
+      }
+    }
+  }
+  const w = Math.min(width, safeW)
+  const h = Math.min(height, safeH)
+  return { x: Math.round((width - w) / 2), y: Math.max(0, Math.round(height - h)), w, h }
+}
+
 function ensureThemeStyle() {
   if (typeof document === 'undefined' || !document.head) return
   if (document.getElementById(STYLE_ID)) return
@@ -185,7 +219,8 @@ export class LabelLayer {
   update(camera, width, height, blockers = []) {
     if (!this.visible) { this.el.style.display = 'none'; return }
     this.el.style.display = ''
-    const placed = blockers.slice()
+    const copilotBox = copilotSafeBlocker(this.el, width, height)
+    const placed = copilotBox ? [...blockers, copilotBox] : blockers.slice()
     const protectedRects = [...new Set(this.items.flatMap(it => it.avoid))].map(box => _boxRect(box, camera, width, height)).filter(Boolean)
     const list = []
     for (const it of this.items) {

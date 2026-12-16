@@ -1,5 +1,5 @@
 /* 人员档案 /wwtp/staff（T23-C2 · E 范式 · HUD v2.0，st- 前缀，只放布局与私有元素） */
-.st{position:relative;grid-template-columns:420px minmax(0,1fr) 440px;grid-template-rows:40px auto minmax(0,1fr) minmax(0,1fr)}
+.st{position:relative;grid-template-columns:420px minmax(0,1fr) 440px;grid-template-rows:40px minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)}
 .st .tb td{padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
 .st .tb th{white-space:nowrap}
 .st-note{font-size:12px;white-space:nowrap}

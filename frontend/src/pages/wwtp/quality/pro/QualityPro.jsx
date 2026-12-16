@@ -68,7 +68,7 @@ export default function QualityPro({ pid, days, plantName }) {
     <div className="quality-pro-grid">
       <HudPanel title="八因子雷达 · 苏州特别限值对标" icon="activity" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         {!model ? <div className="hud-skel quality-pro-radar" /> : <>
-          <HudChart option={model.radar} height={290} />
+          <HudChart option={model.radar} height={220} />
           <div className="quality-pro-note">100% 为 GB 一级A参考边界；pH 按距 7.5 的偏离度归一化，6 或 9 对应 100%。缺测因子仅保留坐标轴。</div>
           <div className="quality-pro-table"><table aria-label="八因子日均值与限值"><thead><tr><th>因子</th><th>期间日均</th><th>GB 一级A</th><th>厂级许可</th></tr></thead><tbody>
             {FACTORS.map((f, i) => <tr key={f.key}><th scope="row" title={f.unit}>{f.name}</th><td>{display(model.values[i])}</td><td>{f.lower ? '6–9' : display(f.reference)}</td>
@@ -79,7 +79,7 @@ export default function QualityPro({ pid, days, plantName }) {
       </HudPanel>
       <HudPanel title="双轨达标日历热力图" icon="calendar" ext={<HudTag c="cyan">日均 / 瞬时分列</HudTag>} bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         {!model ? <div className="hud-skel quality-pro-heat" /> : <>
-          <HudChart option={model.heat} height={400} onClick={clickDay} />
+          <HudChart option={model.heat} height={240} onClick={clickDay} />
           <div className="quality-pro-selectors">
             <label>日期 <select aria-label="合规日期" value={date} onChange={e => setSelected(v => ({ ...v, day: e.target.value }))}>{state.dates.map(day => <option key={day} value={day}>{day}</option>)}</select></label>
             <label>因子 <select aria-label="合规因子" value={factor.key} onChange={e => setSelected(v => ({ ...v, factor: e.target.value }))}>{FACTORS.map(f => <option key={f.key} value={f.key}>{f.name}</option>)}</select></label>
@@ -94,7 +94,7 @@ export default function QualityPro({ pid, days, plantName }) {
         </>}
       </HudPanel>
       <HudPanel title="进出水削减率曲线" icon="chart" className="quality-pro-wide" ext={<span>COD / 氨氮 / 总氮 / 总磷</span>}>
-        {!model ? <div className="hud-skel quality-pro-trend" /> : model.reductions.some(row => row.values.some(v => v != null)) ? <HudChart height={230} option={model.reduction} /> : <div className="hud-empty quality-pro-trend">暂无同小时配对的进出水数据</div>}
+        {!model ? <div className="hud-skel quality-pro-trend" /> : model.reductions.some(row => row.values.some(v => v != null)) ? <HudChart option={model.reduction} /> : <div className="hud-empty quality-pro-trend">暂无同小时配对的进出水数据</div>}
         <div className="quality-pro-note">同小时进出水配对后按日计算（进水浓度合计 − 出水浓度合计）÷ 进水浓度合计；进水≤0或缺测不参与，负削减率保留。此处为浓度削减率，不等同污染负荷削减率。</div>
       </HudPanel>
     </div>

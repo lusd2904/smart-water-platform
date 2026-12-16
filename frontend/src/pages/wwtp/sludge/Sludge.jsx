@@ -84,7 +84,7 @@ export default function Sludge() {
   const noTrend = d && !d.t.dims.length
   const trend = key => !d ? <div className="hud-skel" style={{ flex: 1 }} /> : noTrend ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
-  return <div className="ww-e ww-pro-page" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto 300px minmax(240px,1fr) minmax(240px,1fr)' }}>
+  return <div className="ww-e ww-pro-page" style={{ gap: 12, gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px minmax(96px,auto) minmax(0,1.08fr) minmax(0,1fr) minmax(0,1fr)' }}>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={rows.length || '--'} unit="座污水厂" />
       <WwCap k="处理水量" v={s.inflow != null ? fmt(s.inflow / 1e4, 1) : null} unit="万m³" />

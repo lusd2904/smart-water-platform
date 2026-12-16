@@ -6,12 +6,12 @@
 .kv div{display:flex;gap:6px;min-width:0}.kv span{color:var(--muted);flex:none}.kv b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- 外框：顶部页签条 + 主体 ---- */
-.eq-w{display:grid;grid-template-rows:auto minmax(0,1fr);gap:12px;height:100%;min-height:0}
+.eq-w{display:grid;grid-template-rows:auto minmax(0,1fr);gap:12px;height:100%;min-height:0;overflow:hidden}
 .eq-tip{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .eq-body{min-height:0;position:relative}
 
 /* ---- 三个子页网格：KPI 一行 + 两行卡片 ---- */
-.eq-ledger,.eq-sp,.eq-ins{position:relative;grid-template-rows:auto minmax(0,1fr) minmax(0,1fr)}
+.eq-ledger,.eq-sp,.eq-ins{position:relative;grid-template-rows:minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)}
 .eq-ledger{grid-template-columns:420px minmax(0,1fr) 400px}
 .eq-sp{grid-template-columns:400px minmax(0,1fr) 440px}
 .eq-ins{grid-template-columns:480px minmax(0,1fr)}

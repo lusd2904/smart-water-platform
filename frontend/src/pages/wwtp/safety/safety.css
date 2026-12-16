@@ -1,5 +1,5 @@
 /* 安全应急 /wwtp/safety（T23-C2 · E 范式 · HUD v2.0，sf- 前缀，只放布局与私有元素） */
-.sf{position:relative;grid-template-columns:440px minmax(0,1fr) 440px;grid-template-rows:40px auto minmax(0,1fr) minmax(0,1fr)}
+.sf{position:relative;grid-template-columns:440px minmax(0,1fr) 440px;grid-template-rows:40px minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)}
 .sf-err{grid-column:1/-1;grid-row:3/5;display:flex}
 .sf-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle;flex:none}
 .sf-ttl{font-size:12px;font-weight:400}

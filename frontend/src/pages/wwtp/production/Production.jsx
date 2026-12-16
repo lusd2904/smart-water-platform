@@ -145,8 +145,8 @@ export default function Production() {
   const chart = (key, series) => fail ? <Empty text="数据加载失败" /> : !d ? <div className="hud-skel" style={{ flex: 1 }} />
     : !d[series]?.dims.length ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
-  return <div className={'ww-e' + (view === 'run' ? ' ww-pro-page' : '')} style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
-    gridTemplateRows: view === 'run' ? '40px auto 300px repeat(2,minmax(240px,1fr))' : '40px auto auto minmax(0,1fr) minmax(0,1fr)' }}>
+  return <div className={'ww-e' + (view === 'run' ? ' ww-pro-page' : '')} style={{ gap: 12, gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+    gridTemplateRows: view === 'run' ? '40px minmax(96px,auto) minmax(220px,1.08fr) minmax(0,1fr) minmax(0,1fr)' : '40px auto minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)' }}>
     <WwTop className="ww-span" style={{ gridColumn: '1/-1' }} left={<>
       <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
       <HudSeg value={view} onChange={setView} items={[{ k: 'run', t: '生产运行' }, { k: 'matrix', t: '测点矩阵与能耗' }, { k: 'predict', t: '预测与问数' }]} />

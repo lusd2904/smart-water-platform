@@ -22,9 +22,15 @@ const ago = t => {
 const heatVM = { dimension: 2, min: 0, max: 110, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 220, textStyle: { color: '#9ec5ea' },
   inRange: { color: ['#0c2a52', '#1e6fb8', '#2dd4bf', '#fbbf24', '#fb923c', '#f87171'] }, text: ['占限值110%', '0%'] }
 
-// 水质合规 /wwtp/quality（E 范式）：顶部范围条 + 5 张 KPI + 2 行 × 3 列卡片（热力 + 达标表 / 时段分布 + 时段明细 + 水质预警）
+// 水质合规 /wwtp/quality（E 范式）：顶部范围条 + 5 张 KPI + 页内三视图切换（合规总览 / 厂级合规研判 / 质控与许可），锁在 1080 舞台内
+const VIEWS = [{ k: 'overview', t: '合规总览' }, { k: 'pro', t: '厂级合规研判' }, { k: 'qc', t: '质控与许可' }]
+
 export default function Quality() {
-  const go = useNavigate(), { pathname } = useLocation()
+  const go = useNavigate(), { pathname, search } = useLocation()
+  const [view, setView] = useState(() => {
+    const tab = new URLSearchParams(search).get('tab')
+    return VIEWS.some(v => v.k === tab) ? tab : 'overview'
+  })
   const [rk, setRk] = useState('30d')
   const [hk, setHk] = useState('all')
   const [cp, setCp] = useState(null)
@@ -108,12 +114,14 @@ export default function Quality() {
   const rateKpi = (a, b) => [a, b].map(([k, n]) => { const s = sumOf(k); return { k: `${n}达标率`, v: s?.rate, n: 2, unit: '%', color: s && s.rate < 99.9 ? 'var(--hud-warn)' : undefined } })
 
   const qPlant = cp?.plants?.some(p => p.plantId === qPid) ? qPid : cp?.plants?.[0]?.plantId
-  return <div className="ww-e" style={{ position: 'relative', overflow: 'auto', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px auto auto auto auto' }}>
+  return <div className="ww-e ww-quality-page" style={{ position: 'relative', overflow: 'hidden', gap: 12, gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+    gridTemplateRows: view === 'overview' ? '40px minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)' : '40px minmax(96px,auto) minmax(0,1fr)' }}>
     <div style={{ position: 'absolute', left: 0, right: 0, top: 48, height: 0, zIndex: 80 }}><WwToast t={toast} /></div>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
+      <HudSeg value={view} onChange={setView} items={VIEWS} />
       <span className="t-muted" style={{ fontSize: 12 }}>达标率按日均判定；小时预警线为日均限值{(cp?.warn ?? .8) * 100}%，瞬时限值另行判定</span>
-      {cp?.plants?.length > 1 && <select value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, background: 'transparent', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
+      {cp?.plants?.length > 1 && <select aria-label="选择污水厂" value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, height: 30, padding: '0 8px', borderRadius: 6, background: '#0d1e38', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
         {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
       </select>}
     </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
@@ -130,8 +138,9 @@ export default function Quality() {
       <HudKpi k="预警时段" icon="clock" v={cp?.periodsTotal} n={0} unit="段" sub={`未关闭水质预警 ${alarms?.length ?? '--'} 条`} />
     </HudKpis>
 
-    {qPlant && <QualityPro key={qPlant + '/' + rk} pid={qPlant} days={r.days} plantName={cp?.plants?.find(p => p.plantId === qPlant)?.name} />}
-
+    {view === 'pro' ? (qPlant ? <QualityPro key={qPlant + '/' + rk} pid={qPlant} days={r.days} plantName={cp?.plants?.find(p => p.plantId === qPlant)?.name} /> : <Loading />)
+      : view === 'qc' ? (qPlant ? <T25Quality pid={qPlant} /> : <Loading />)
+      : <>
     <HudPanel title="限值占比热力图" icon="grid" style={{ gridColumn: '1/3' }}
       ext={<HudSeg items={[{ k: 'all', t: single ? '四项×日' : '厂×四项' }, ...ITEMS.map(([k, n]) => ({ k, t: n + (single ? '×日' : ' 厂×日') }))]} value={hk} onChange={setHk} />}>
       {heatOpt ? <HudChart key={hk + rk} option={heatOpt} /> : <Loading />}
@@ -184,6 +193,6 @@ export default function Quality() {
           <button className="hud-btn sm" disabled={busy} onClick={doAck}><Icon n="check" s={13} />{busy ? '提交中…' : '确认预警'}</button></div>
       </div>}
     </HudPanel>
-    {qPlant && <T25Quality pid={qPlant} />}
+    </>}
   </div>
 }

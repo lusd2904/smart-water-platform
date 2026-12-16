@@ -117,8 +117,8 @@ export default function Safety() {
     </HudKpis>
 
     {err ? <div className="sf-err"><Empty text={`加载失败：${err}`} /></div> : <>
-      <HudPanel title="有限空间四气体安全阈值" icon="wind" ext={<HudDeepLink inline to="/biz/safety/permits" params={{ plantId: pid, src: 'plant' }}>作业票闭环</HudDeepLink>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {!d ? <Loading /> : <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
+      <HudPanel title="有限空间四气体安全阈值" icon="wind" ext={<HudDeepLink inline to="/biz/safety/permits" params={{ plantId: pid, src: 'plant' }}>作业票闭环</HudDeepLink>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {!d ? <Loading /> : <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, flex: 'none' }}>
             {PERMIT_GASES.map(g => <PermitGasGauge key={g.key} gas={g} permit={permitSample} />)}
           </div>
@@ -230,7 +230,7 @@ function PermitGasGauge({ gas, permit }) {
     : gas.warn != null
       ? `linear-gradient(90deg, rgba(52,211,153,.35) 0 ${at(gas.warn)}%, rgba(251,191,36,.45) ${at(gas.warn)}% ${at(gas.alarm)}%, rgba(248,113,113,.45) ${at(gas.alarm)}% 100%)`
       : `linear-gradient(90deg, rgba(52,211,153,.35) 0 ${at(gas.alarm)}%, rgba(248,113,113,.45) ${at(gas.alarm)}% 100%)`
-  return <div style={{ minWidth: 0, padding: '9px 10px 8px', border: '1px solid rgba(148,195,240,.16)', borderRadius: 8, background: 'rgba(8,20,40,.55)' }}>
+  return <div style={{ minWidth: 0, padding: '7px 10px 6px', border: '1px solid rgba(148,195,240,.16)', borderRadius: 8, background: 'rgba(8,20,40,.55)' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
       <span style={{ color: '#cbd5e1', fontSize: 12, whiteSpace: 'nowrap' }}>{gas.name}</span>
       <HudTag c={!valid ? 'gray' : alarm ? 'red' : warn ? 'amber' : 'green'}>{!valid ? '待检测' : alarm ? '超限' : warn ? '预警' : '正常'}</HudTag>

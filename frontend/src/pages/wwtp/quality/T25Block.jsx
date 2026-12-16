@@ -25,9 +25,9 @@ export default function T25Quality({ pid }) {
   }, [d])
   if (d === null) return <div style={{ gridColumn: '1 / -1' }}><Loading text="加载质控与许可…" /></div>
   if (!d) return null
-  return <>
+  return <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: 'auto minmax(0,1fr) minmax(0,1fr)', gap: 12, height: '100%', minHeight: 0, overflow: 'hidden' }}>
     <div className="ck-note" style={{ gridColumn: '1 / -1' }}>{q?.basis}。日均限值 {q?.dailyLimit}，瞬时限值 {q?.instantLimit}。质控标记来源 {q?.dataSource}；许可执行见下表，标「待许可证核对」的限值不能当正式考核。</div>
-    <HudPanel title="HJ 356 质控标记" icon="activity" style={{ gridColumn: '1 / 3' }}>
+    <HudPanel title="HJ 356 质控标记" icon="activity" style={{ gridColumn: '1 / 3' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <HudKv cols={4} items={[
         { k: '应测', v: q?.totalPoints, n: 0 },
         { k: '收到', v: q?.receivedPoints, n: 0 },
@@ -39,7 +39,7 @@ export default function T25Quality({ pid }) {
       {opt ? <HudChart option={opt} /> : <div className="hud-empty">近 7 日无在线点</div>}
       <div className="ck-note">非正常时段 {(d.qBands || []).length} 段。{(d.qBands || []).slice(0, 3).map(b => `${b.label} ${b.start}–${b.end}`).join('；')}</div>
     </HudPanel>
-    <HudPanel title="在线与化验比对" icon="flask">
+    <HudPanel title="在线与化验比对" icon="flask" bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div className="ck-note">{d.labCompare?.pairs?.length ? `${d.labCompare?.basis}。比对合格率 ${fmt(d.labCompare?.passRate, 1)}%。数据来源：真实化验记录。` : '暂无真实 LIMS 化验与在线数据的同日对比，当前没有校验结论。'}{d.labCompare?.demoCount ? ` 已识别 ${d.labCompare.demoCount} 条演示化验样本，未参与判定。` : ''}</div>
       <div className="ww-scroll"><DataTable rows={(d.labCompare?.pairs || []).slice(0, 12)} rowKey={x => x.day + x.code} columns={[
         { k: 'day', t: '日期', w: 88 },
@@ -49,7 +49,7 @@ export default function T25Quality({ pid }) {
         { k: 'pass', t: '判定', w: 56, r: x => x.pass ? <HudTag c="green">通过</HudTag> : <HudTag c="red">超差</HudTag> },
       ]} /></div>
     </HudPanel>
-    <HudPanel title="排污许可执行" icon="shield" style={{ gridColumn: '1 / -1' }} bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
+    <HudPanel title="排污许可执行" icon="shield" style={{ gridColumn: '1 / -1' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div className="ck-note">{d.permitExec?.notice}</div>
       <div className="ww-scroll"><DataTable rows={d.permitExec?.list || []} rowKey="factor" columns={[
         { k: 'name', t: '因子' },
@@ -64,5 +64,5 @@ export default function T25Quality({ pid }) {
         { k: 'source', t: '限值来源' },
       ]} /></div>
     </HudPanel>
-  </>
+  </div>
 }
