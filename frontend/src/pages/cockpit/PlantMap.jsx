@@ -50,7 +50,7 @@ function PlantStormDock() {
   </div>
 }
 
-export default function PlantMap({ items, height = '100%', fitPad, showStorm = true }) {
+export default function PlantMap({ items, height = '100%', fitPad, showStorm = true, focusId }) {
   const m = useMap3D({ center: [120.65, 31.32], zoom: 10.5 })
   const { map, ml, ready } = m
   const itemsRef = useRef([]); itemsRef.current = items || []
@@ -93,8 +93,15 @@ export default function PlantMap({ items, height = '100%', fitPad, showStorm = t
     landmarkRef.current?.update(pts.map(it => ({ id: it.id, lng: it.lng, lat: it.lat, kind: 'wwtp', scale: 0.9 + (it.size || 0) * 1.1, color: it.color, state: it.color === '#ff4d4f' ? 'fault' : it.color === '#ffc53d' ? 'alert' : 'normal' })))
     if (pts.length > 1) m.fitPoints(pts.map(i => [i.lng, i.lat]), { pad: padOf(fitPad), maxZoom: 12 })
     else if (pts.length === 1) m.flyTo([pts[0].lng, pts[0].lat], 13)
+    const focused = focusId == null ? null : pts.find(i => String(i.id) === String(focusId))
+    if (focused) {
+      m.flyTo([focused.lng, focused.lat], 13)
+      const div = document.createElement('div'); div.className = 'ck-pop'; div.innerHTML = focused.popup || ''
+      const btn = div.querySelector('[data-enter]'); if (btn && focused.onEnter) btn.onclick = () => focused.onEnter()
+      popRef.current?.setLngLat([focused.lng, focused.lat]).setDOMContent(div).addTo(map)
+    }
     // eslint-disable-next-line
-  }, [ready, map, items])
+  }, [ready, map, items, focusId])
 
   return <div className='ck-map-wrap pm-gis' style={{ height }}><style>{PM_STYLE}</style><Map3D m={m} />{showStorm && <PlantStormDock />}</div>
 }

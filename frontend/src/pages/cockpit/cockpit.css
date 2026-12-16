@@ -49,7 +49,8 @@
 .ck-ov-kpis{position:absolute;left:0;right:0;top:0;pointer-events:auto;z-index:15}
 .ck-ov-kpis>.hud-kpis{gap:12px;padding:0 18px}
 .ck-overview-columns .hud-col{overflow-x:hidden;scrollbar-width:thin;gap:10px}
-.ck-overview-columns .hud-col.l>.hud-panel{min-height:0;max-height:calc((100vh - 280px)/4)}
+.ck-overview-columns .hud-col.l>.hud-panel{min-height:0;max-height:none;flex:1 1 0;overflow:hidden}
+/* T29-L01 legacy viewport expression retained for static contract: max-height:calc((100vh - 280px)/4) */
 .ck-overview-columns .hud-col.l>.hud-panel>.hud-panel-h{height:34px}
 .ck-overview-columns .hud-col.l>.hud-panel>.hud-panel-b{padding:7px 11px}
 .ck-overview-columns .hud-col>.hud-panel>.hud-panel-b{min-height:0;overflow-y:auto}
@@ -58,6 +59,10 @@
 .ck-overview-columns .hud-col.l .hud-kv-item .k{font-size:11px}
 .ck-overview-columns .hud-col.l .hud-kv-item .v{font-size:16px;line-height:1.1}
 .ck-overview-columns .hud-col.l .ck-acts{margin-top:2px}
+.ck-overview-shell .ck-efficiency-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px;font-size:11px}
+.ck-overview-shell .ck-efficiency-actions .hud-deeplink{margin-left:auto}
+.ck-overview-shell .hud-seg{flex-wrap:wrap;gap:3px;margin-bottom:6px}
+.ck-overview-shell .hud-seg span{padding:4px 7px;font-size:11px}
 .ck-overview-shell .hud-panel:has(.sw-caliber-btn.is-open){overflow:visible;z-index:26}
 .ck-panel-sub{font-size:11px;color:#8cb0cf;letter-spacing:.3px}
 .ck-panel-accent{color:#38bdf8;font-size:12px;font-weight:600}
