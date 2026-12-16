@@ -516,17 +516,18 @@
 .sup-pro-scada {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-rows: auto minmax(185px, 1fr) auto auto auto auto;
-  align-items: center;
-  gap: 8px 8px;
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto auto;
+  align-items: stretch;
+  gap: 6px 8px;
+  overflow: hidden !important;
 }
-.sup-pro-scada > .sup-pro-heading { grid-column: 1; grid-row: 1; justify-content: flex-start; gap: 10px; }
-.sup-pro-scada > .t29supf-meta { grid-column: 2; grid-row: 1; justify-self: end; }
-.sup-pro-scada > .t29supf-row-meta { grid-column: 3; grid-row: 1; justify-self: end; }
+.sup-pro-scada > .sup-pro-heading { grid-column: 1; grid-row: 1; justify-content: flex-start; gap: 10px; align-self: center; min-height: 22px; }
+.sup-pro-scada > .t29supf-meta { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; }
+.sup-pro-scada > .t29supf-row-meta { grid-column: 3; grid-row: 1; justify-self: end; align-self: center; }
 .sup-pro-scada > *:not(.sup-pro-heading):not(.t29supf-meta):not(.t29supf-row-meta) { grid-column: 1 / -1; }
+.sup-pro-scada > .sup-pro-scada-scroll { grid-row: 2; min-height: 0; height: 100%; overflow: auto; }
 .sup-pro-scada .sw-caliber-pop.align-left { left: auto; right: 0; }
-.sup-pro-scada .sup-pro-scada-scroll { min-height: 185px; }
-.sup-pro-scada svg { max-height: 360px; }
+.sup-pro-scada svg { min-height: 0; height: 100%; max-height: 100%; }
 
 /* 水厂运行列表：高信息密度紧凑卡片 */
 .sup-plant-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }

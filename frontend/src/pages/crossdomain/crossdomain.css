@@ -198,9 +198,10 @@
 .cd-compare .sw-caliber-btn { height: 24px; font-size: 11px; }
 .cd-legend-pop { position: absolute; left: 0; bottom: calc(100% + 8px); max-width: 100%; flex-wrap: wrap; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid rgba(166, 222, 255, .38); border-radius: 12px; color: #e7f3fb; background: rgba(6, 20, 38, .86); box-shadow: 0 10px 24px rgba(0,0,0,.32); font-size: 12px; white-space: nowrap; backdrop-filter: blur(16px); }
 .cd-legend-pop span { display: inline-flex; align-items: center; gap: 6px; }
-.cd-storm { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; }
+.cd-storm { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; }
 .cd-storm-callout { pointer-events: auto; max-width: min(880px, 100%); overflow: hidden; padding: 4px 12px; border-radius: 999px; color: #e7fbff; background: rgba(8, 40, 64, .78); border: 1px solid rgba(103, 232, 249, .38); font-size: 11.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; backdrop-filter: blur(14px); }
 .cd-storm .storm-sim-bar, .cd-storm .storm-sim-bar.is-compact { position: relative; left: auto; right: auto; bottom: auto; max-width: 100%; transform: none; }
+.cd-storm .storm-sim-bar.is-collapsed { width: fit-content !important; flex: none; }
 .cd-storm .storm-sim-bar:not(.is-collapsed) { width: min(880px, 100%); }
 @media (max-width: 1600px), (max-height: 900px) {
   .cd-page { --cd-side: 240px; --cd-gap: 12px; --cd-edge: 12px; }
