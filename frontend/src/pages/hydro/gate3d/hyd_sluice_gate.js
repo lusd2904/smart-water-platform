@@ -4,10 +4,12 @@ import { M } from '../../wwtp/twin3d/core/materials.js'
 
 export const meta = { type: 'hyd_sluice_gate', name: '三孔节制闸与海漫消能', size: { w: 42, d: 58, h: 21 }, refs: [] }
 const BAYS = [-7, 0, 7]
+const LOW_GPU_TRIANGLE_BUDGET = 20000
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const ratio = v => clamp(Number(v) > 1 ? Number(v) / 100 : Number(v) || 0, 0, 1)
 
 export function build(opts = {}) {
+  const lowGpu = !!opts.lowGpu
   const group = new THREE.Group()
   group.name = opts.id || meta.type
   group.userData.size = meta.size
@@ -43,8 +45,13 @@ export function build(opts = {}) {
   addBox('河底钢筋混凝土铺盖', [29, 0.8, 52], [0, -0.62, 0], M.concreteDark)
   addBox('闸前混凝土铺盖', [29, 0.45, 13], [-12, -0.18, 0], M.concreteLight)
   addBox('下游消力池底板', [27, 0.65, 15], [13, -0.28, 0], M.concrete)
+  addBox('消力池末端尾坎', [0.8, 0.85, 26], [25.6, 0.28, 0], M.concreteTop)
+  for (let z = -10; z <= 10; z += 4) {
+    addBox('消力池矩形消力墩', [0.72, 0.88, 0.72], [8.2, 0.48, z], M.concreteLight)
+    addBox('消力池二排消力墩', [0.72, 0.68, 0.72], [11.2, 0.38, z + 2], M.concreteTop)
+  }
   addBox('海漫抛石防冲槽', [25, 0.5, 10], [25, -0.36, 0], M.grass)
-  for (let i = 0; i < 56; i++) {
+  for (let i = 0; i < (lowGpu ? 24 : 56); i++) {
     const seed = (i * 9301 + 49297) % 233280, seed2 = (i * 17389 + 87131) % 233280, seed3 = (i * 2311 + 117) % 233280
     const x = 16 + seed / 233280 * 18, z = -12 + seed2 / 233280 * 24, s = 0.24 + seed3 / 233280 * 0.62
     const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), material(i % 3 ? M.concreteDark : M.concreteLight, '海漫块石'))
@@ -75,12 +82,26 @@ export function build(opts = {}) {
       joint.userData.noPick = true
     }
     for (const slotZ of [-0.48, 0.48]) addBox(`闸墩${i + 1}检修门槽`, [0.22, 6.3, 0.2], [0, 7.1, slotZ], M.steelBlue, pier)
+    for (const slotZ of [-0.62, 0.62]) {
+      addBox(`闸墩${i + 1}门槽不锈钢埋件`, [0.12, 6.5, 0.08], [0.02, 7.05, slotZ], M.stainless, pier)
+      addBox(`闸墩${i + 1}检修叠梁槽`, [0.2, 6.3, 0.16], [0.15, 7.05, slotZ * 0.68], M.steel, pier)
+    }
     group.add(pier)
   }
   addBox('交通工作桥桥面', [31.5, 0.7, 3.2], [0, 12.3, 0], M.concreteTop)
   for (let z of [-1.35, 1.35]) {
     addRail('工作桥黄色安全栏杆横杆', [-15.4, 13.3, z], [15.4, 13.3, z], 0.065, M.railing)
     for (let x = -15; x <= 15; x += 2.5) addRail('工作桥栏杆立柱', [x, 12.65, z], [x, 13.3, z], 0.055, M.railing)
+  }
+  for (const z of [-1.72, 1.72]) {
+    addBox('检修交通桥预制缘石', [31.5, 0.24, 0.18], [0, 12.77, z], M.concreteLight)
+    for (let x = -15; x <= 15; x += 1.25) addBox('检修桥预制栏杆立柱', [0.12, 0.78, 0.12], [x, 12.92, z], M.concreteTop)
+    addRail('检修桥预制栏杆扶手', [-15.4, 13.34, z], [15.4, 13.34, z], 0.055, M.concreteTop)
+  }
+  for (const x of [-12, 0, 12]) {
+    addRail('交通桥路灯灯杆', [x, 12.75, 0], [x, 15.1, 0], 0.075, M.steel)
+    addRail('交通桥路灯悬臂', [x, 15.05, 0], [x + 0.52, 15.05, 0], 0.045, M.steel)
+    addBox('交通桥LED灯具', [0.42, 0.12, 0.22], [x + 0.68, 14.99, 0], M.white)
   }
 
   // 钢结构启闭机房、百叶窗、排风和可剖切屋顶。
@@ -94,6 +115,10 @@ export function build(opts = {}) {
     for (let y = 0.65; y < 1.2; y += 0.16) addBox('机房通风百叶片', [1.9, 0.06, 0.24], [x, y, -1.6], M.chrome, house)
   }
   const roof = addBox('启闭机房屋顶', [31.5, 0.56, 4.5], [0, 4.8, 0], material(M.roof, '可剖切机房屋顶'), house); roof.userData.roof = true
+  for (const z of [-2.3, 2.3]) {
+    addBox('启闭机房女儿墙', [31.5, 0.42, 0.16], [0, 4.72, z], M.concreteTop, house)
+    addBox('启闭机房檐口压顶', [31.7, 0.12, 0.28], [0, 4.96, z], M.roofLight, house)
+  }
   addBox('机房内卷扬设备检修平台', [29.2, 0.16, 3.15], [0, 0.28, 0], M.concreteDark, house)
   for (const x of [-14.2, 14.2]) addBox('屋架端部钢柱', [0.22, 4.2, 0.22], [x, 2.2, 0.95], M.steel, house)
   for (let x = -13; x <= 13; x += 2.6) addBox('机房檐口雨棚', [2.4, 0.16, 1.35], [x, 4.08, -2.45], M.roofLight, house)
@@ -123,10 +148,15 @@ export function build(opts = {}) {
       const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 8), material(M.copper, '启闭滚筒固定螺栓'))
       anchor.rotation.x = Math.PI / 2; anchor.position.set(0, 4.4, z + bolt * 3.4); house.add(anchor)
     }
-    const rope = addRail('闸门启闭钢丝绳', [0, 17.1, z - 2.8], [0, 9.8, z - 2.8], 0.045, M.chrome); ropes.push(rope)
-    addRail('钢丝绳穿板导向套', [0, 15.35, z - 2.8], [0, 15.65, z - 2.8], 0.13, M.steelBlue, house)
+    const rope = addRail('闸门左吊点启闭钢丝绳', [0, 17.1, z - 2.8], [0, 9.8, z - 2.8], 0.045, M.chrome); ropes.push(rope)
+    const rope2 = addRail('闸门右吊点启闭钢丝绳', [0, 17.1, z + 2.8], [0, 9.8, z + 2.8], 0.045, M.chrome); ropes.push(rope2)
+    for (const dz of [-2.8, 2.8]) {
+      addRail('双吊点钢丝绳穿板导向套', [0, 15.35, z + dz], [0, 15.65, z + dz], 0.13, M.steelBlue, house)
+      const pulley = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.07, lowGpu ? 5 : 8, lowGpu ? 10 : 16), material(M.chrome, '双吊点导向滑轮'))
+      pulley.position.set(0, 16.15, z + dz); pulley.rotation.y = Math.PI / 2; group.add(pulley)
+    }
     addRail('闸门启闭吊杆', [0.2, 9.5, z + 2.8], [0.2, 7.7, z + 2.8], 0.09, M.steelBlue)
-    gates.push({ pivot, leaf, rope, target: 0 })
+    gates.push({ pivot, leaf, rope, rope2, target: 0 })
     group.userData.equip.push({ key: `hoist-${i + 1}`, category: '卷扬启闭机', label: `${i + 1}号卷扬机`, object: drum })
   }
   // 闸前、闸后电子水尺板及 0–4.40 m 开度机械标尺。
@@ -134,8 +164,13 @@ export function build(opts = {}) {
   const gaugeMat = new THREE.MeshBasicMaterial({ color: 0xdff8ff }), pointerMat = new THREE.MeshBasicMaterial({ color: 0xffca59 })
   const pointers = BAYS.map((z, index) => {
     const x = 1.15 + index * 0.08
-    addBox('上游闸前电子水尺牌', [0.18, 4.85, 2.5], [-16.2, 2.05, z], M.steelBlue)
-    addBox('下游闸后电子水尺牌', [0.18, 4.85, 2.5], [16.2, 2.05, z], M.steelBlue)
+    for (const [labelX, label] of [[-16.2, '上游闸前电子水尺牌'], [16.2, '下游闸后电子水尺牌']]) {
+      addBox(label, [0.18, 4.85, 2.5], [labelX, 2.05, z], M.steelBlue)
+      for (let tick = 0; tick <= 8; tick++) {
+        const mark = addBox('水位尺刻度线', [0.08, 0.045, tick % 2 ? 0.3 : 0.52], [labelX + (labelX < 0 ? 0.12 : -0.12), 0.2 + tick * 0.46, z - 0.8], tick % 2 ? M.concreteLight : M.white)
+        mark.userData.noPick = true
+      }
+    }
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.6, 0.08), gaugeMat); rail.position.set(x, 9, z + 4.45); gauge.add(rail)
     for (let tick = 0; tick <= 4; tick++) { const mark = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, tick % 2 ? 0.3 : 0.48), gaugeMat); mark.position.set(x, 6.8 + tick * 1.1, z + 4.45); gauge.add(mark) }
     const pointer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.58), pointerMat); pointer.name = `第${index + 1}孔开度指针`; pointer.position.set(x, 6.8, z + 4.45); gauge.add(pointer); return pointer
@@ -169,6 +204,7 @@ export function build(opts = {}) {
     gates.forEach((gate, i) => {
       gate.pivot.position.y += (gate.target - gate.pivot.position.y) * (1 - Math.exp(-Math.max(0, dt) * 2.8))
       gate.rope.scale.y = clamp(1 - gate.target / 15, 0.45, 1)
+      gate.rope2.scale.y = gate.rope.scale.y
       drums[i].rotation.z = t * (gate.target > 0.03 ? 1.1 : 0.06)
       gate.leaf.material.color.setHex(gate.target > 0.03 ? P.run : P.steel)
       pointers[i].position.y = 6.8 + gate.target

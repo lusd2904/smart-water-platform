@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 export const meta = { type: 'hyd_gate_discharge', name: '弧形闸门与泄洪', size: { w: 20, d: 34, h: 22 }, refs: ['hyd_dam_spillway'] }
 const BAY_Z = [-8, 0, 8]
+const LOW_GPU_TRIANGLE_BUDGET = 20000
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const yieldLowGpuSlice = () => new Promise(resolve => window.setTimeout(resolve, 0))
 
@@ -24,8 +25,8 @@ async function buildPartsSliced(builder, group, onBuildSlice) {
   builder.parts.clear()
 }
 
-function curtainGeometry(z, width = 5.1) {
-  const verts = [], uv = [], indices = [], rows = 18, cols = 4
+function curtainGeometry(z, width = 5.1, lowGpu = false) {
+  const verts = [], uv = [], indices = [], rows = lowGpu ? 9 : 18, cols = lowGpu ? 2 : 4
   for (let j = 0; j <= rows; j++) {
     const t = j / rows
     for (let i = 0; i <= cols; i++) {
@@ -47,8 +48,8 @@ function curtainGeometry(z, width = 5.1) {
   return geo
 }
 
-function radialGateGeometry(radius = 3.25, width = 5.05) {
-  const positions = [], indices = [], rows = 20
+function radialGateGeometry(radius = 3.25, width = 5.05, lowGpu = false) {
+  const positions = [], indices = [], rows = lowGpu ? 12 : 20
   for (let layer = 0; layer < 2; layer++) {
     const r = radius - layer * 0.16
     for (let row = 0; row <= rows; row++) {
@@ -124,7 +125,7 @@ export async function build(opts = {}) {
     pivot.name = ['左孔', '中孔', '右孔'][i] + '工作闸门'
     pivot.position.set(-1.45, 15.8, z)
     const leafMaterial = M.steel.clone(); leafMaterial.side = THREE.DoubleSide
-    const leaf = new THREE.Mesh(radialGateGeometry(), leafMaterial)
+    const leaf = new THREE.Mesh(radialGateGeometry(3.25, 5.05, lowGpu), leafMaterial)
     leaf.castShadow = true; leaf.name = pivot.name + '门叶'
     pivot.add(leaf); g.add(pivot)
     const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 5.35, 16), M.chrome)
@@ -146,6 +147,13 @@ export async function build(opts = {}) {
     }
     for (const side of [-1, 1]) {
       const zSide = side * 2.2
+      // Hydraulic cylinder barrel, polished piston rod, and pinned ear clevises.
+      pivot.add(betweenCylinder([-0.45, 2.8, zSide], [0.22, 0.82, zSide], 0.22, M.steelBlue, lowGpu ? 8 : 12))
+      pivot.add(betweenCylinder([0.22, 0.82, zSide], [0.62, -0.38, zSide], 0.095, M.chrome, lowGpu ? 8 : 12))
+      const clevis = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.34, lowGpu ? 8 : 12), M.stainless)
+      clevis.rotation.x = Math.PI / 2; clevis.position.set(0.62, -0.38, zSide); pivot.add(clevis)
+      const hose = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-0.42, 2.8, zSide), new THREE.Vector3(-0.82, 2.95, zSide), new THREE.Vector3(-0.95, 2.2, zSide)]), lowGpu ? 6 : 12, 0.045, lowGpu ? 5 : 7, false), M.rubber)
+      pivot.add(hose)
       pivot.add(betweenCylinder([-0.08, -0.1, zSide], [1.15, -2.35, zSide], 0.12, M.steel, 10))
       pivot.add(betweenCylinder([-0.25, 0.1, side * 2.75], [0.35, -1.75, side * 2.75], 0.18, M.stainless, 12))
       pivot.add(betweenCylinder([0.18, -0.6, side * 2.75], [0.34, -1.7, side * 2.75], 0.085, M.chrome, 10))
@@ -173,7 +181,7 @@ export async function build(opts = {}) {
       const sheave = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.18, 14), M.steel)
       sheave.rotation.x = Math.PI / 2; sheave.position.set(-2.8, 19.05, z + dz); sheave.name = '启闭滑轮'; g.add(sheave)
     }
-    const curtain = new THREE.Mesh(curtainGeometry(z), flowMaterial)
+    const curtain = new THREE.Mesh(curtainGeometry(z, 5.1, lowGpu), flowMaterial)
     curtain.name = '泄洪水幕 ' + (i + 1); curtain.visible = false; curtain.userData.noPick = true; g.add(curtain); flowMeshes.push(curtain)
     if (lowGpu) await yieldBuildSlice()
   }

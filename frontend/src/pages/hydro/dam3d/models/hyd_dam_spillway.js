@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 export const meta = { type: 'hyd_dam_spillway', name: '重力坝与溢洪道', size: { w: 26, d: 56, h: 18 }, refs: ['hyd_terrain_lake', 'hyd_gate_discharge'] }
 const centers = [-8, 0, 8]
+const LOW_GPU_TRIANGLE_BUDGET = 20000
 const yieldLowGpuSlice = () => new Promise(resolve => window.setTimeout(resolve, 0))
 
 async function buildPartsSliced(builder, group, onBuildSlice) {
@@ -24,8 +25,8 @@ async function buildPartsSliced(builder, group, onBuildSlice) {
   builder.parts.clear()
 }
 
-function chuteGeometry(centerZ, width = 5.2) {
-  const verts = [], indices = [], nx = 24
+function chuteGeometry(centerZ, width = 5.2, lowGpu = false) {
+  const verts = [], indices = [], nx = lowGpu ? 12 : 24
   for (let j = 0; j <= 2; j++) {
     const z = centerZ - width / 2 + width * j / 2
     for (let i = 0; i <= nx; i++) {
@@ -92,12 +93,12 @@ export async function build(opts = {}) {
 
   // Three independently legible WES overflow surfaces, rounded training walls and flip buckets.
   for (const [i, z] of centers.entries()) {
-    const chute = new THREE.Mesh(chuteGeometry(z), M.concreteLight.clone())
+    const chute = new THREE.Mesh(chuteGeometry(z, 5.2, !!opts.lowGpu), M.concreteLight.clone())
     chute.name = 'WES 溢流面 ' + (i + 1); chute.receiveShadow = true; chute.renderOrder = 1; g.add(chute)
     pb.boxC(0.3, 0.45, 5.5, 9.45, 8.25, z, M.concreteTop, 0, 0, -0.26)
     pb.boxC(0.55, 0.5, 5.55, 10.2, 7.92, z, M.concreteDark, 0, 0, 0.22)
     for (const side of [-1, 1]) {
-      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.86, 9.2, 12, 1), M.concreteLight)
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.86, 9.2, opts.lowGpu ? 8 : 12, 1), M.concreteLight)
       pier.position.set(-1.8, 11.2, z + side * 2.8); pier.scale.set(1.15, 1, 0.72); pier.name = '溢流中墩圆弧牛腿墩头'; g.add(pier)
       pb.box(0.34, 3.8, 0.48, -0.9, 13.1, z + side * 2.75, M.concreteTop)
     }
@@ -131,6 +132,21 @@ export async function build(opts = {}) {
   for (const z of [-20, -10, 0, 10, 20]) {
     pb.box(1.1, 0.16, 1.25, -3.35, 16.28, z, M.concreteDark)
     pb.box(0.3, 0.95, 0.35, -3.35, 16.8, z, M.steel)
+  }
+  // Paired runway rails, bogies, and cross travel beam for the crest service gantry.
+  for (const x of [-5.55, -3.9]) {
+    pb.box(0.16, 0.16, 54, x, 16.62, 0, M.steel)
+    for (let z = -24; z <= 24; z += 12) {
+      pb.box(0.58, 0.22, 0.42, x, 16.78, z, M.steelBlue)
+      for (const side of [-1, 1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.18, opts.lowGpu ? 8 : 12), M.chrome)
+        wheel.rotation.x = Math.PI / 2; wheel.position.set(x, 16.55, z + side * 0.2); wheel.name = '坝顶门机行走轮'; g.add(wheel)
+      }
+    }
+  }
+  for (const z of [-24, -12, 0, 12, 24]) {
+    pb.box(0.18, 0.12, 2.1, -4.72, 16.91, z, M.steel)
+    pb.box(0.1, 0.52, 0.1, -4.72, 17.2, z, M.steel)
   }
   // Portal bridge beams and cross bracing frame the gate hoists on every spillway bay.
   for (const z of [-12, -4, 4, 12]) {
