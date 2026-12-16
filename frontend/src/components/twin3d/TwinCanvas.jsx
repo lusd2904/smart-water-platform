@@ -1,15 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { TwinEngine } from './TwinEngine.js'
 import SceneIntroButton from './intro/SceneIntroButton.jsx'
 import { subscribeIntro } from './intro/introPause.js'
+import { ModelExploder, ModelBreakdownPanel, ModelBreakdownTrigger } from './explode/index.js'
 import './twin3d.css'
 
 const EMPTY_OPTIONS = Object.freeze({})
 
-export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, introScene, legend, hoverText, loading, error, onEngineReady, quality: qualityProp, onQualityChange, loadProgress, overlayBar, children }) {
-  const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null)
+export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, introScene, explodeScene, explodeTarget, explodeOpen, onExplodeOpenChange, disableExplode = false, legend, hoverText, loading, error, onEngineReady, quality: qualityProp, onQualityChange, loadProgress, overlayBar, children }) {
+  const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null), exploderRef = useRef(null)
   const [engine, setEngine] = useState(null), [initError, setInitError] = useState(null), [themeMode, setThemeMode] = useState('day')
   const [quality, setQuality] = useState(qualityProp || engineOpts.quality || 'balanced'), [progressVisible, setProgressVisible] = useState(false)
+  const [innerExplodeOpen, setInnerExplodeOpen] = useState(false)
+  const [explodeSnapshot, setExplodeSnapshot] = useState(null)
+  const [explodeRatio, setExplodeRatio] = useState(0.85)
+  const [explodePartId, setExplodePartId] = useState(null)
+  const [explodeIsolate, setExplodeIsolate] = useState(false)
+  const isExplodeOpen = explodeOpen !== undefined ? !!explodeOpen : innerExplodeOpen
+  const setExplodeOpen = useCallback(next => {
+    const val = typeof next === 'function' ? !!next(isExplodeOpen) : !!next
+    if (explodeOpen === undefined) setInnerExplodeOpen(val)
+    onExplodeOpenChange?.(val)
+  }, [explodeOpen, isExplodeOpen, onExplodeOpenChange])
   latest.current = { engineOpts, onEngineReady }
   useEffect(() => {
     let instance
@@ -18,8 +30,50 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
       engineRef.current = instance; setEngine(instance); setInitError(null)
       latest.current.onEngineReady?.(instance)
     } catch (cause) { instance?.dispose(); setInitError(cause.message || '三维场景初始化失败') }
-    return () => { instance?.dispose(); engineRef.current = null }
+    return () => { exploderRef.current?.dispose(); exploderRef.current = null; instance?.dispose(); engineRef.current = null }
   }, [])
+  // 按需挂载/释放三维拆解引擎：默认关闭时零资源创建、零性能开销
+  useEffect(() => {
+    if (disableExplode || !isExplodeOpen || !engine) {
+      if (exploderRef.current) {
+        exploderRef.current.reset()
+        exploderRef.current = null
+      }
+      setExplodeSnapshot(null)
+      setExplodePartId(null)
+      setExplodeIsolate(false)
+      return undefined
+    }
+    const targetObj = explodeTarget?.object || engine.root
+    const specKey = explodeTarget?.key || explodeScene || introScene || 'generic'
+    const title = explodeTarget?.title || ''
+    const exploder = new ModelExploder({ onUpdate: () => engine.markActive?.(1200) })
+    exploderRef.current = exploder
+    const snap = exploder.attach(targetObj, { specKey, title, scene: engine.scene })
+    const nextRatio = 0.85
+    exploder.setRatio(nextRatio)
+    setExplodeRatio(nextRatio)
+    setExplodePartId(null)
+    setExplodeIsolate(false)
+    setExplodeSnapshot(snap)
+    return () => {
+      exploder.dispose()
+      if (exploderRef.current === exploder) exploderRef.current = null
+    }
+  }, [disableExplode, isExplodeOpen, engine, explodeTarget?.object, explodeTarget?.key, explodeTarget?.title, explodeScene, introScene])
+  const handleExplodeRatio = useCallback(next => {
+    setExplodeRatio(next)
+    exploderRef.current?.setRatio(next)
+  }, [])
+  const handleExplodePart = useCallback(partId => {
+    setExplodePartId(partId)
+    if (!partId) setExplodeIsolate(false)
+    exploderRef.current?.highlightPart(partId, { isolate: partId ? explodeIsolate : false })
+  }, [explodeIsolate])
+  const handleExplodeIsolate = useCallback(next => {
+    setExplodeIsolate(next)
+    exploderRef.current?.highlightPart(explodePartId, { isolate: next })
+  }, [explodePartId])
   useEffect(() => { engine?.setViews(views || {}) }, [engine, views])
   useEffect(() => {
     if (!engine) return undefined
@@ -59,7 +113,7 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
       <button type="button" className="tw3-btn tw3-theme-btn" aria-pressed={themeMode === 'day'} aria-label={themeMode === 'day' ? '切换到夜景' : '切换到日景'} onClick={() => engineRef.current?.setThemeMode(themeMode === 'day' ? 'night' : 'day')}>{themeMode === 'day' ? '☀ 日景' : '🌙 夜景'}</button>
       {onLabelsOn && <button type="button" aria-pressed={labelsOn !== false} className={'tw3-btn' + (labelsOn !== false ? ' tw3-active' : '')} onClick={() => onLabelsOn(labelsOn === false)}>{labelsOn !== false ? '隐藏标牌' : '显示标牌'}</button>}
       <div className="tw3-quality" role="group" aria-label="清晰度">{[['ultra', '高清'], ['balanced', '均衡'], ['smooth', '流畅']].map(([mode, label]) => <button type="button" key={mode} aria-pressed={quality === mode} className={'tw3-quality-btn' + (quality === mode ? ' tw3-active' : '')} onClick={() => changeQuality(mode)}>{label}</button>)}</div>
-      {(extraTools || introScene) && <div className="tw3-extra">{introScene && <SceneIntroButton scene={introScene} engine={engine} />}{extraTools}</div>}
+      {(extraTools || introScene || !disableExplode) && <div className="tw3-extra">{introScene && <SceneIntroButton scene={introScene} engine={engine} />}{!disableExplode && <ModelBreakdownTrigger compact active={isExplodeOpen} label={isExplodeOpen ? '收起拆解' : (explodeTarget?.title ? '拆解当前模型' : '模型拆解')} onClick={() => setExplodeOpen(!isExplodeOpen)} />}{extraTools}</div>}
       {overlayBar && <div className="tw3-overlay-bar">{overlayBar}</div>}
     </div>
     {loadProgress != null && <div className={'tw3-progress' + (progressVisible ? ' tw3-progress-visible' : '')} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressPct * 100)} aria-label={progress?.currentName || '场景装配进度'}><span style={{ width: `${progressPct * 100}%` }} /><small>{progressPct < 1 ? (progress?.currentName || '场景装配中') : '场景就绪'}</small></div>}
@@ -67,6 +121,20 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
     {hoverText && <div className="tw3-hover" data-blockers="">{hoverText}</div>}
     {loading && <div className="tw3-loading" data-blockers="" role="status"><span className="tw3-spinner" />{typeof loading === 'string' ? loading : '场景加载中'}</div>}
     {problem && <div className="tw3-error" data-blockers="" role="alert">{typeof problem === 'string' ? problem : problem.message || '三维场景加载失败'}</div>}
+    {!disableExplode && isExplodeOpen && explodeSnapshot && (
+      <ModelBreakdownPanel
+        open={isExplodeOpen}
+        snapshot={explodeSnapshot}
+        ratio={explodeRatio}
+        onRatioChange={handleExplodeRatio}
+        activePartId={explodePartId}
+        isolate={explodeIsolate}
+        onSelectPart={handleExplodePart}
+        onToggleIsolate={handleExplodeIsolate}
+        onClose={() => setExplodeOpen(false)}
+        modeBadge={explodeTarget?.object ? `单体拆解 · ${explodeSnapshot.totalMeshes} 构件` : `全场景拆解 · ${explodeSnapshot.totalMeshes} 构件`}
+      />
+    )}
     {children && <div className="tw3-overlay">{children}</div>}
   </div>
 }
