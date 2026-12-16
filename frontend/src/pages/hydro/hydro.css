@@ -1,20 +1,167 @@
 /* 水利（T21）专用样式，类名前缀 hyd-；通用部件沿用 supply.css 的 sup-
-   T23 C4：配色对齐 --hud-* 令牌，去掉内发光；KPI / 分段 / AI 卡走 components/hud */
+   T23 C4：配色对齐 --hud-* 令牌，去掉内发光；KPI / 分段 / AI 卡走 components/hud
+   T29-L05：统一 5 屏侧栏宽度（404px）、间距、字号层级与 copilot 安全区避让 */
+
+:root { --hyd-col-w: 404px; }
+
+/* ===== 共享全屏舞台 HUD 层（水雨情 / 水库闸泵 / 堤防河湖 / 工程运行） ===== */
+.hyd-hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --hud-glass: rgba(8, 22, 44, .54);
+  --hud-glass-strong: rgba(9, 25, 50, .72);
+  --hud-border: rgba(125, 211, 252, .22);
+}
+.hyd-hud-layer .hud-panel,
+.hyd-hud-layer .hud-kpi,
+.hyd-hud-layer .sup-a-float {
+  background: linear-gradient(155deg, rgba(10, 27, 54, .58), rgba(6, 17, 36, .48));
+  border-color: rgba(125, 211, 252, .22);
+  backdrop-filter: blur(16px) saturate(1.16);
+  -webkit-backdrop-filter: blur(16px) saturate(1.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 26px rgba(2, 8, 20, .28);
+}
+.hyd-hud-layer .hud-panel-h { height: 38px; padding: 0 14px; }
+.hyd-hud-layer .hud-panel-title { font-size: 14px; }
+.hyd-hud-layer .hud-panel-b { padding: 10px 14px; }
+.hyd-hud-layer .hud-col { gap: 12px; width: var(--hyd-col-w); }
+.hyd-hud-layer .hud-kpis { gap: 14px; }
+.hyd-hud-layer .hud-kpi { padding: 11px 16px; min-height: 90px; }
+.hyd-hud-layer .hud-alert-row,
+.hyd-hud-layer .hyd-f1-layer { background: rgba(12, 32, 62, .44); }
+.hyd-hud-layer .sup-a-float.tl { transition: left .22s ease, top .22s ease; max-width: min(460px, calc(100% - 48px)); }
+.hyd-hud-layer .sup-a-pop { transition: right .22s ease, top .22s ease; max-height: calc(100% - 260px); overflow-y: auto; }
+.hyd-hud-layer .hud-col-toggle { z-index: 24; transition: left .22s ease, right .22s ease; background: rgba(9, 25, 50, .74); }
+
+.hyd-hud-collapse-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid rgba(125, 211, 252, .34); background: rgba(10, 32, 60, .66); color: #cbeafe;
+  font: 500 12px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: border-color .15s, background .15s;
+}
+.hyd-hud-collapse-btn:hover,
+.hyd-hud-collapse-btn.on { border-color: #38bdf8; background: rgba(14, 78, 120, .62); color: #fff; }
+
+/* 底部居中暴雨推演卡：避开底部居中 AI 副驾驶胶囊 */
+.hyd-storm-card {
+  position: absolute; left: 50%; bottom: calc(var(--hud-copilot-safe-h, 60px) + 14px); transform: translateX(-50%);
+  z-index: 21; pointer-events: auto; max-width: calc(100% - var(--hud-copilot-safe-w, 200px));
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid rgba(125, 211, 252, .26);
+  background: linear-gradient(145deg, rgba(8, 22, 44, .64), rgba(6, 17, 36, .56));
+  backdrop-filter: blur(18px) saturate(1.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 32px rgba(2, 8, 20, .36);
+  transition: width .22s ease;
+}
+.hyd-storm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.hyd-storm-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; color: #e2f2ff; white-space: nowrap; }
+.hyd-storm-dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, .85); }
+.hyd-storm-notice { font-size: 11px; color: #fde68a; background: rgba(251, 191, 36, .12); border: 1px solid rgba(251, 191, 36, .28); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.hyd-storm-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.hyd-storm-tiers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.hyd-storm-tier {
+  height: 25px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(148, 195, 240, .2);
+  background: rgba(14, 34, 62, .52); color: #a9c4df; font: 500 11.5px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: .15s;
+}
+.hyd-storm-tier:hover,
+.hyd-storm-tier.on { border-color: rgba(56, 189, 248, .65); background: rgba(14, 108, 142, .45); color: #f0f9ff; }
+.hyd-storm-tier.warn.on { border-color: rgba(251, 146, 60, .7); background: rgba(154, 52, 18, .48); }
+.hyd-storm-tier.danger.on { border-color: rgba(248, 113, 113, .75); background: rgba(127, 29, 29, .54); }
+.hyd-storm-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.hyd-storm-cell {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 9px; border-radius: 8px;
+  background: rgba(10, 26, 52, .46); border: 1px solid rgba(148, 195, 240, .12); min-width: 0;
+}
+.hyd-storm-cell.hi { border-color: rgba(56, 189, 248, .36); background: rgba(14, 48, 86, .48); }
+.hyd-storm-cell span { font-size: 11px; color: #8aa7c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hyd-storm-cell b { font: 700 15px/1.2 var(--font-num); font-variant-numeric: tabular-nums; color: #f8fafc; white-space: nowrap; }
+.hyd-storm-cell small { font-size: 10.5px; color: #7f9bb8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 3D 沉浸舞台：底部留出 AI 胶囊安全区 */
+.hyd-3d-stage {
+  position: fixed; top: 122px; left: 16px; right: 16px;
+  bottom: calc(var(--hud-copilot-safe-h, 60px) + 12px);
+  z-index: 32; border-radius: 12px; overflow: hidden;
+  background: #040b16; border: 1px solid rgba(56, 189, 248, .32);
+  box-shadow: 0 14px 42px rgba(0, 0, 0, .55);
+}
+
+/* 水库页内嵌 P5B 一库一档紧凑排版，四指标完整可见不截断 */
+.hyd-hud-layer .p5b-inline { flex: none; }
+.hyd-hud-layer .p5b-inline .hud-panel-h { height: 36px; }
+.hyd-hud-layer .p5b-inline .hud-panel-b { padding: 8px 12px; }
+.hyd-hud-layer .p5b-inline .p5b-content { gap: 6px; }
+.hyd-hud-layer .p5b-inline .p5b-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.hyd-hud-layer .p5b-inline .p5b-kpi { padding: 6px 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'k v' 'l l'; align-items: baseline; gap: 2px 6px; }
+.hyd-hud-layer .p5b-inline .p5b-kpi span { grid-area: k; font-size: 11px; }
+.hyd-hud-layer .p5b-inline .p5b-kpi b { grid-area: v; font-size: 16px; line-height: 1.1; }
+.hyd-hud-layer .p5b-inline .p5b-kpi .hud-deeplink { grid-area: l; justify-content: flex-start; padding-top: 2px; font-size: 11px; }
+.hyd-hud-layer .p5b-inline .p5b-note { font-size: 10.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 工程页底部 P5B 启动条避让 AI 胶囊 */
+.hud-stage-fg .p5b-launch { bottom: calc(var(--hud-copilot-safe-h, 60px) + 18px); }
+
+/* ===== 防汛调度（C 范式）统一样式与底部安全区 ===== */
+.hyd-flood-scope {
+  gap: 10px;
+  padding-bottom: var(--hud-copilot-safe-h, 60px);
+  overflow: hidden;
+  --hud-glass: rgba(8, 22, 44, .56);
+  --hud-border: rgba(125, 211, 252, .22);
+}
+.hyd-flood-scope .hud-panel,
+.hyd-flood-scope .hud-kpi {
+  background: linear-gradient(155deg, rgba(10, 27, 54, .58), rgba(6, 17, 36, .48));
+  border-color: rgba(125, 211, 252, .22);
+  backdrop-filter: blur(16px) saturate(1.16);
+  -webkit-backdrop-filter: blur(16px) saturate(1.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 26px rgba(2, 8, 20, .28);
+}
+.hyd-flood-scope .hud-panel.ai-glow {
+  background: linear-gradient(155deg, rgba(16, 36, 70, .64), rgba(30, 25, 68, .56));
+}
+.hyd-flood-scope .hud-panel-h { height: 38px; padding: 0 14px; }
+.hyd-flood-scope .hud-panel-title { font-size: 14px; }
+.hyd-flood-scope .hud-panel-b { padding: 10px 14px; }
+.hyd-flood-scope .hud-kpis { gap: 14px; }
+.hyd-flood-scope .hud-kpi { padding: 10px 16px; min-height: 86px; }
+.hyd-flood-scope .sup-grid,
+.hyd-flood-scope .sup-col { gap: 12px; }
+.hyd-flood-scope .hud-alert-row,
+.hyd-flood-scope .hyd-resp { background: rgba(12, 32, 62, .44); }
+.hyd-flood-tabs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hyd-flood-tabs-ops { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.hyd-flood-storm {
+  flex: none; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px 14px;
+  padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(125, 211, 252, .24);
+  background: linear-gradient(145deg, rgba(8, 22, 44, .64), rgba(6, 17, 36, .54));
+  backdrop-filter: blur(16px) saturate(1.18);
+  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 24px rgba(2, 8, 20, .28);
+}
+.hyd-flood-storm-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hyd-flood-storm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hyd-flood-storm-metrics { display: grid; grid-template-columns: repeat(4, minmax(100px, 1fr)); gap: 8px; min-width: 0; }
+.hyd-flood-storm-metrics .hyd-storm-cell { padding: 5px 9px; }
+.hyd-flood-storm-metrics .hyd-storm-cell b { font-size: 14.5px; }
+.hyd-flood-storm-metrics .hyd-storm-cell small { font-size: 10px; }
+.hyd-flood-storm-ops { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 
 /* ===== 防汛指挥卡（C 范式右侧强高亮卡内排版） ===== */
-.hyd-cur{display:flex;align-items:center;gap:16px;padding:4px 2px}
-.hyd-cur .lv{width:82px;height:82px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;border:2px solid currentColor;background:rgba(148,195,240,.06)}
+.hyd-cur{display:flex;align-items:center;gap:14px;padding:4px 2px}
+.hyd-cur .lv{width:74px;height:74px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;border:2px solid currentColor;background:rgba(148,195,240,.06)}
 .hyd-cur .lv span{color:#fff}
 .hyd-cur .tx{min-width:0;flex:1}
-.hyd-cur .tx b{display:block;font-size:20px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hyd-cur .tx b{display:block;font-size:18px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hyd-cur .tx span{display:block;font-size:12px;color:var(--hud-t3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .hyd-cur .tx b.hyd-rel,.hyd-cur .tx span.hyd-rel{white-space:normal;overflow:visible;text-overflow:unset;line-height:1.4}
-.hyd-sug{display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(167,139,250,.30);background:rgba(167,139,250,.08);font-size:12px;color:var(--hud-t2)}
+.hyd-sug{display:flex;flex-direction:column;gap:4px;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(167,139,250,.30);background:rgba(167,139,250,.08);font-size:12px;color:var(--hud-t2)}
 .hyd-sug>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:10px;position:relative}
 .hyd-sug>div::before{content:'';position:absolute;left:0;top:50%;width:4px;height:4px;margin-top:-2px;border-radius:50%;background:var(--hud-ai)}
 .hyd-sug:empty{display:none}
-.hyd-launch{display:flex;flex-direction:column;gap:8px;margin-top:10px;font-size:12px}
-.hyd-launch .row{display:flex;gap:8px;align-items:center;min-width:0}
+.hyd-launch{display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:12px}
+.hyd-launch .row{display:flex;gap:6px;align-items:center;min-width:0}
 .hyd-launch .row>span{color:var(--hud-t3);white-space:nowrap}
 .hyd-in{background:rgba(6,16,32,.8);border:1px solid var(--hud-border);border-radius:7px;color:#f1f5f9;padding:0 8px;font-size:12px;height:28px;outline:none;min-width:0;box-sizing:border-box;font-family:inherit}
 .hyd-in:focus{border-color:var(--hud-border-hi)}
@@ -36,15 +183,16 @@ input.hyd-in{flex:1}
 .hyd-log b{font-weight:500;margin-right:4px}
 .hyd-res-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 
-/* 工程安全监测：右侧默认 410px 里再劈两栏，饼图和超限列表会截断。加宽右列，折叠钮跟着移。 */
-.hud-stage-fg:has(.hyd-prj-wide) .hud-col.r { width: 760px !important; }
-.hud-stage-fg:has(.hyd-prj-wide) .hud-col-toggle.r { right: 760px !important; }
-.hyd-prj-wide { display: flex; flex-direction: column; gap: 14px; min-height: 0; flex: 1; height: 100%; }
-.hyd-prj-wide > .sup-row,
-.hyd-prj-wide > .hud-panel { min-height: 0; min-width: 0; }
-.hyd-prj-split { min-height: 168px; }
+/* 工程安全监测右侧栏：收敛至统一侧栏宽度（404px）并采用标签分页 */
+.hyd-prj-col { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1; height: 100%; }
+.hyd-prj-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 4px; border-radius: 10px; border: 1px solid rgba(125, 211, 252, .22); background: rgba(7, 19, 38, .72); backdrop-filter: blur(12px); flex: none; }
+.hyd-prj-tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--hud-t3); font: 500 12.5px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: .15s; }
+.hyd-prj-tab:hover { color: #e2f2ff; background: rgba(56, 189, 248, .12); }
+.hyd-prj-tab.on { color: #fff; font-weight: 600; border-color: rgba(56, 189, 248, .48); background: rgba(14, 78, 120, .58); }
+.hyd-prj-col > .hud-panel { min-height: 0; min-width: 0; }
+
 .hyd-hz-filter { margin: 0 0 6px; overflow: auto; }
-.hyd-hz-panel .hud-panel-h { height: auto; min-height: 44px; }
+.hyd-hz-panel .hud-panel-h { height: auto; min-height: 38px; }
 .hyd-hz-panel .hud-panel-title { white-space: normal; }
 .hyd-hz-panel .hud-panel-title span { overflow: visible !important; text-overflow: clip !important; white-space: normal !important; }
 .hyd-rain-rank .hud-bar-row .name { width: 146px; font-size: 12px; }
@@ -72,7 +220,7 @@ input.hyd-in{flex:1}
 .hyd-y11-risk-row>b { color: #f1f5f9; font-family: var(--font-num); text-align: right; }
 .hyd-y11-chart { width: 100%; height: 100%; min-height: 190px; }
 .hyd-y11-state { display: flex; min-height: 72px; align-items: center; justify-content: center; color: var(--hud-t3); font-size: 12px; text-align: center; }
-.hyd-y11-toolbar { position: absolute; z-index: 23; top: 114px; left: 50%; display: flex; align-items: center; justify-content: center; gap: 8px; max-width: calc(100vw - 850px); padding: 5px 8px; transform: translateX(-50%); border: 1px solid var(--hud-border); border-radius: 10px; background: rgba(7,19,36,.82); box-shadow: 0 8px 24px rgba(0,0,0,.26); backdrop-filter: blur(12px); pointer-events: auto; }
+.hyd-y11-toolbar { position: absolute; z-index: 23; top: 108px; left: 50%; display: flex; align-items: center; justify-content: center; gap: 8px; max-width: calc(100% - 850px); padding: 5px 8px; transform: translateX(-50%); border: 1px solid var(--hud-border); border-radius: 10px; background: rgba(7,19,36,.82); box-shadow: 0 8px 24px rgba(0,0,0,.26); backdrop-filter: blur(12px); pointer-events: auto; }
 .hyd-y11-toolbar .hud-btn { flex: none; white-space: nowrap; }
 .hyd-y11-toolbar .sup-mute { overflow: hidden; max-width: 300px; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1536px) { .hyd-y11-toolbar .sup-mute { display: none; } }

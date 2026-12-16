@@ -107,7 +107,7 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
 
   return <div className="f2-board">
     <F2Note note={f?.note || r?.note} />
-    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 400px' }}>
+    <div className="sup-grid" style={{ gridTemplateColumns: 'minmax(0,1.15fr) minmax(0,1fr) 404px' }}>
       <div className="sup-col">
         <HudPanel title="预报 · 未来洪量与峰值" icon="cloudRain" flex={0.9} ext={<HudTag c="yellow">公式演示口径</HudTag>}>
           {fc.error ? <div className="hud-empty">{fc.error}</div> : f ? <>

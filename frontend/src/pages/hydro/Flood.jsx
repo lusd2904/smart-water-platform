@@ -66,63 +66,6 @@ function stormDispatchReadout(hydraulics) {
   return { inflowMult, gateOpenPct, riverBackwaterM, seepageLiftM, channelRisk }
 }
 
-const FLOOD_HUD_CSS = `
-.hyd-flood-scope { gap: 10px; --hud-glass: rgba(8, 22, 44, .56); --hud-border: rgba(125, 211, 252, .22); }
-.hyd-flood-scope .hud-panel, .hyd-flood-scope .hud-kpi {
-  background: linear-gradient(155deg, rgba(10, 27, 54, .58), rgba(6, 17, 36, .48));
-  border-color: rgba(125, 211, 252, .22);
-  backdrop-filter: blur(16px) saturate(1.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 26px rgba(2, 8, 20, .28);
-}
-.hyd-flood-scope .hud-panel.ai-glow {
-  background: linear-gradient(155deg, rgba(16, 36, 70, .64), rgba(30, 25, 68, .56));
-}
-.hyd-flood-scope .hud-panel-h { height: 38px; padding: 0 14px; }
-.hyd-flood-scope .hud-panel-b { padding: 10px 14px; }
-.hyd-flood-scope .hud-kpis { gap: 14px; }
-.hyd-flood-scope .hud-kpi { padding: 10px 16px; min-height: 88px; }
-.hyd-flood-scope .sup-grid, .hyd-flood-scope .sup-col { gap: 12px; }
-.hyd-flood-scope .hud-alert-row, .hyd-flood-scope .hyd-resp { background: rgba(12, 32, 62, .44); }
-.hyd-flood-tabs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.hyd-flood-tabs-ops { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.hyd-hud-collapse-btn {
-  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px;
-  border: 1px solid rgba(125, 211, 252, .34); background: rgba(10, 32, 60, .66); color: #cbeafe;
-  font: 500 12px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: border-color .15s, background .15s;
-}
-.hyd-hud-collapse-btn:hover, .hyd-hud-collapse-btn.on { border-color: #38bdf8; background: rgba(14, 78, 120, .62); color: #fff; }
-.hyd-flood-storm {
-  flex: none; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px 14px;
-  padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(125, 211, 252, .24);
-  background: linear-gradient(145deg, rgba(8, 22, 44, .64), rgba(6, 17, 36, .54));
-  backdrop-filter: blur(16px) saturate(1.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 8px 24px rgba(2, 8, 20, .28);
-}
-.hyd-flood-storm-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.hyd-flood-storm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.hyd-storm-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; color: #e2f2ff; white-space: nowrap; }
-.hyd-storm-dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, .85); }
-.hyd-storm-notice { font-size: 11px; color: #fde68a; background: rgba(251, 191, 36, .12); border: 1px solid rgba(251, 191, 36, .28); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
-.hyd-storm-tiers { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.hyd-storm-tier {
-  height: 25px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(148, 195, 240, .2);
-  background: rgba(14, 34, 62, .52); color: #a9c4df; font: 500 11.5px/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: .15s;
-}
-.hyd-storm-tier:hover, .hyd-storm-tier.on { border-color: rgba(56, 189, 248, .65); background: rgba(14, 108, 142, .45); color: #f0f9ff; }
-.hyd-storm-tier.warn.on { border-color: rgba(251, 146, 60, .7); background: rgba(154, 52, 18, .48); }
-.hyd-storm-tier.danger.on { border-color: rgba(248, 113, 113, .75); background: rgba(127, 29, 29, .54); }
-.hyd-flood-storm-metrics { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 8px; min-width: 0; }
-.hyd-storm-cell {
-  display: flex; flex-direction: column; gap: 1px; padding: 5px 9px; border-radius: 8px;
-  background: rgba(10, 26, 52, .46); border: 1px solid rgba(148, 195, 240, .12); min-width: 0;
-}
-.hyd-storm-cell.hi { border-color: rgba(56, 189, 248, .36); background: rgba(14, 48, 86, .48); }
-.hyd-storm-cell span { font-size: 11px; color: #8aa7c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hyd-storm-cell b { font: 700 14.5px/1.2 var(--font-num); font-variant-numeric: tabular-nums; color: #f8fafc; white-space: nowrap; }
-.hyd-storm-cell small { font-size: 10px; color: #7f9bb8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hyd-flood-storm-ops { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-`
-
 function FloodMapStage({ sites, d, on, setOn, focusId, focusLng, focusLat }) {
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
@@ -366,15 +309,14 @@ export default function Flood() {
   const upg = op && op.action === 'adjust' && op.level < op.row.level
 
   const gridCols = midOpen && rightOpen
-    ? 'minmax(0,1.15fr) minmax(0,1fr) 460px'
+    ? 'minmax(0,1.15fr) minmax(0,1fr) 404px'
     : midOpen
       ? 'minmax(0,1.25fr) minmax(0,1fr)'
       : rightOpen
-        ? 'minmax(0,1.4fr) 460px'
+        ? 'minmax(0,1.4fr) 404px'
         : 'minmax(0,1fr)'
 
   return <div className="sup-ce hyd-flood-scope">
-    <style>{FLOOD_HUD_CSS}</style>
     {toast}
     <ChainBreadcrumb upstreamTo="/hydro/reservoir" downstreamTo="/drainage/network" upstreamLabel="水库水源" downstreamLabel="排水管网" style={{ margin: '2px 18px 4px' }} />
     <HudKpis>

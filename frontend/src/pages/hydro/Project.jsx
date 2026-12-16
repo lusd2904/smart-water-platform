@@ -1,11 +1,11 @@
 // 水利工程运行管理（T23 C4：A 范式）：全屏工程一张图（按安全类别着色，点击工程看档案气泡）+ 顶部 5 KPI
-// 左栏：工程风险排名（按类型筛选）/ 各单位巡检与资金执行 / 建成年代；右栏：安全类别与工程类型构成 / 安全鉴定到期
+// 左栏：暴雨工况推演摘要 / 工程风险排名（按类型筛选）/ 各单位巡检与资金执行；右栏：大坝鉴定与监测超极值标签分页
 // 工程台账、巡检记录深链业务系统（/biz/equip/ledger、/biz/equip/inspect），驾驶舱只读
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；工程为圆点图层（按安全类别 HYD_SAFE 着色，类别越高越靠上），选中另起描边环图层
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import P5BPanel from '../drainage/P5BPanel'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, HudStage, HudCols } from '../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, HudStage, Icon } from '../../components/hud'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -22,6 +22,7 @@ import { HYD_SAFE, hydLoading } from './common'
 import { Y11Kpis, Y11Left, Y11Right } from './Y11Dashboard'
 import { useStormSim } from '../../components/twin3d/stormSim'
 
+const HUD_COL_W = 404
 const STORM_BANDS = [[8, '小雨'], [18, '中雨'], [35, '大雨'], [50, '暴雨'], [70, '大暴雨'], [Infinity, '特大暴雨']]
 function stormGrade(rainMmH) {
   const rain = Number(rainMmH) || 0
@@ -49,7 +50,6 @@ const safeTag = s => <HudTag c={HYD_SAFE[s]?.[2] || 'gray'}>{HYD_SAFE[s]?.[0] ||
 const SAFE_LV = { 3: 1, 2: 2, 1: 4 }
 const rateC = v => v >= 90 ? SUP_C.ok : v >= 70 ? SUP_C.warn : SUP_C.danger
 const rateGlow = v => v == null || v >= 90 ? undefined : v >= 70 ? 'warn' : 'danger'
-// 圆点半径（对应 Leaflet 版 11 / 16 的图标直径）：普通 5.5，三类工程略大
 const safeR = c => c >= 3 ? 6.5 : 5.5
 const DamSafety3D = lazy(() => import('./safety3d/DamSafety3D'))
 
@@ -63,6 +63,9 @@ export default function Project() {
   const [skind, setSkind] = useState('')
   const [view, setView] = useState('map')
   const [mode, setMode] = useState('project')
+  const [rightTab, setRightTab] = useState('appraisal')
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(true)
   const storm = useStormSim()
   const d = ov.data
   const k = d?.kpi || {}
@@ -72,7 +75,7 @@ export default function Project() {
   const ps = useMemo(() => (d?.projects || []).filter(p => !kind || p.kind === kind), [d, kind])
   const cur = ps.find(p => p.id === sel) || ps[0]
   const dues = ps.filter(p => p.due)
-  const capped = (d?.projects?.length || 0) < (k.projects || 0) // 后端风险列表只返回前 40 项
+  const capped = (d?.projects?.length || 0) < (k.projects || 0)
   const curIr = cur ? (cur.inspectPlan ? cur.inspectDone / cur.inspectPlan * 100 : 100) : 0
   const spts = useMemo(() => (sf.data?.points || []).filter(p => !skind || p.kind === skind), [sf.data, skind])
   const curP = spts.find(p => p.id === pid) || spts.find(p => p.exceeded) || spts[0]
@@ -81,6 +84,12 @@ export default function Project() {
   const pick = id => { setSel(id); setPop(true) }
   const psRef = useRef([]); psRef.current = ps
   const pickRef = useRef(pick); pickRef.current = pick
+  const bothOpen = leftOpen && rightOpen
+  const toggleBothPanels = () => {
+    const next = !(leftOpen && rightOpen)
+    setLeftOpen(next)
+    setRightOpen(next)
+  }
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
@@ -102,10 +111,8 @@ export default function Project() {
     return () => layer.remove()
   }, [ready, map, ml, ps])
 
-  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 档案气泡）
   useEffect(() => {
     if (!ready || !map || !ml) return
-    // 选中高亮：圆点图层无选中态，另起一层只放选中工程的白色描边环（填充透明），置于圆点之下
     addPointLayer(map, 'prj-sel', { data: EMPTY_FC, color: '#ffffff', radius: ['get', 'r'], opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
     addPointLayer(map, 'prj-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.2, opacity: 1 })
     const off = bindInteraction(map, ml, ['prj-pt'], {
@@ -124,7 +131,6 @@ export default function Project() {
     return () => off()
   }, [ready, map, ml])
 
-  // 数据 / 类型筛选变化 → 只 setData；安全类别高的排在最后绘制（置顶）
   useEffect(() => {
     if (!ready || !map) return
     const ok = ps.filter(p => p.lat && p.lng)
@@ -142,8 +148,7 @@ export default function Project() {
     setData(map, 'prj-sel', fc(c ? [pointFeature(c.lng, c.lat, { r: safeR(c.safetyClass) + 4.5 })] : []))
   }, [ready, map, ps, cur?.id])
 
-  // 首次数据到达及切换类型时按当前点位适配视野
-  useSupFit3D(m, ps.map(p => [p.lng, p.lat]), d && ps.length && 'ok' + kind, { pad: [260, 820, 90, 470] })
+  useSupFit3D(m, ps.map(p => [p.lng, p.lat]), d && ps.length && 'ok' + kind, { pad: [200, 450, 100, 450] })
 
   const units = d?.byUnit || []
   const unitO = useMemo(() => d && {
@@ -162,6 +167,8 @@ export default function Project() {
     title: `${p.name} · ${p.kind} · ${p.unit}${p.due ? ' · 鉴定到期' : ''}${p.defects ? ` · 缺陷 ${p.defects}` : ''}`, time: `风险 ${fmt(p.score, 1)}`,
   }))
   const appr = sf.data?.appraisal
+  const exceeded = sf.data ? (sf.data.exceeded || []) : null
+  const exceedCount = exceeded?.length || 0
   const ic = k.inspectRate != null ? rateC(k.inspectRate) : undefined
   const uc = k.useRate != null ? rateC(k.useRate) : undefined
 
@@ -181,36 +188,45 @@ export default function Project() {
       sub={`${k.used != null ? fmt(k.used, 1) : '--'}/${k.budget != null ? fmt(k.budget, 1) : '--'} 万元`} glow={rateGlow(k.useRate)} />
   </HudKpis>
 
-  const rightHud = mode === 'project' ? 760 : 410
+  const leftW = leftOpen ? HUD_COL_W : 0
+  const rightW = rightOpen ? HUD_COL_W : 0
   const stageGap = {
-    left: `calc(410px + (100% - 410px - ${rightHud}px) / 2)`,
+    left: `calc(${leftW}px + (100% - ${leftW + rightW}px) / 2)`,
     transform: 'translateX(-50%)',
-    maxWidth: `calc(100% - 410px - ${rightHud}px - 28px)`,
-    top: 118,
+    maxWidth: `calc(100% - ${leftW + rightW}px - 28px)`,
+    top: 108,
     boxSizing: 'border-box',
   }
   const left = <>
-    {mode === 'project' && <HudPanel title="暴雨工况推演摘要" icon="cloudRain" flex="none" style={{ background: 'rgba(11,26,49,.56)' }} ext={<HudTag c="yellow">本地推演</HudTag>}>
+    <HudPanel title="暴雨工况推演摘要" icon="cloudRain" flex="none" style={{ background: 'rgba(11,26,49,.56)' }} ext={<HudTag c="yellow">本地推演</HudTag>}>
       <StormGateCard storm={storm} />
-    </HudPanel>}
-    <HudPanel title="工程风险排名" icon="list" flex={1.25} ext={<SupSeg value={kind} onChange={v => { setKind(v); setSel(null); setPop(false) }} options={KINDS} />}>
+    </HudPanel>
+    <HudPanel title="工程风险排名" icon="list" flex={1.2} ext={<SupSeg value={kind} onChange={v => { setKind(v); setSel(null); setPop(false) }} options={KINDS} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div> : <HudAlertList items={riskItems} empty="暂无工程" onItem={a => pick(a.id)} />}
     </HudPanel>
     <HudPanel title={`各${d?.groupBy || '单位'}巡检与资金执行`} icon="chart" flex={1} bodyStyle={{ padding: 4 }} ext={<SupRole perm={perm} />}>
       {unitO ? (units.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
     </HudPanel>
-    <F1SafetyChart point={curP} q={pser} kind={skind} onKind={v => { setSkind(v); setPid(null); setScenePointId(undefined) }} />
   </>
 
-  const right = <div className="hyd-prj-wide">
-    <div className="sup-row hyd-prj-split" style={{ gridTemplateColumns: 'minmax(0,0.92fr) minmax(0,1.2fr)', flex: 0.9 }}>
-      <F1DamPie appraisal={appr} loading={sf.loading} error={sf.error} />
-      <F1Exceed items={sf.data ? (sf.data.exceeded || []) : null} onPick={id => { pickPoint(id); setSkind('') }} />
+  const right = <div className="hyd-prj-col">
+    <div className="hyd-prj-tabs" role="tablist" aria-label="右侧工程安全与鉴定分页">
+      <button type="button" role="tab" aria-selected={rightTab === 'appraisal'} className={'hyd-prj-tab' + (rightTab === 'appraisal' ? ' on' : '')} onClick={() => setRightTab('appraisal')}>大坝安全鉴定</button>
+      <button type="button" role="tab" aria-selected={rightTab === 'safety'} className={'hyd-prj-tab' + (rightTab === 'safety' ? ' on' : '')} onClick={() => setRightTab('safety')}>
+        <span>监测与超极值</span>
+        {exceedCount > 0 && <HudTag c="red">{exceedCount}</HudTag>}
+      </button>
     </div>
-    <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
+    {rightTab === 'appraisal' ? <>
+      <F1DamPie appraisal={appr} loading={sf.loading} error={sf.error} />
+      <F1DamList appraisal={appr} loading={sf.loading} error={sf.error} legacyDue={k.due} />
+    </> : <>
+      <F1Exceed items={exceeded} flex={0.9} onPick={id => { pickPoint(id); setSkind('') }} />
+      <F1SafetyChart point={curP} q={pser} kind={skind} flex={1.1} onKind={v => { setSkind(v); setPid(null); setScenePointId(undefined) }} />
+    </>}
   </div>
 
-  if (mode === 'project' && view === '3d') return <div className="hyd-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }}>
+  if (mode === 'project' && view === '3d') return <div className="hyd-3d-stage">
     <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={scenePointId === undefined ? curP?.id : scenePointId} onPickPoint={pickPoint} /></Suspense>
     <div data-blockers="" style={{ position: 'absolute', zIndex: 40, left: 16, top: 168, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, maxWidth: 360 }}>
       <button type="button" className="hyd-3d-pill" style={{ boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
@@ -220,29 +236,41 @@ export default function Project() {
     </div>
   </div>
   return <HudStage bg={<Map3D m={m} />}>
-    <div className="sup-a-top">{mode === 'project' ? kpis : <Y11Kpis state={y11} />}</div>
-    <div className="hyd-y11-toolbar" role="group" aria-label="工程与河湖态势切换" style={stageGap}>
-      {[[ 'project', '工程运行' ], [ 'y11', '河湖四乱与河长问题' ]].map(([value, title]) => <button type="button" key={value} className={'hud-btn sm' + (mode === value ? ' primary' : '')} aria-pressed={mode === value} onClick={() => { setMode(value); setView('map'); setPop(false) }}>{title}</button>)}
-      {mode === 'y11' && <span className="sup-mute">只读态势 · 派单、整改与销号在业务系统办理</span>}
+    <div className="hyd-hud-layer">
+      <div className="sup-a-top">{mode === 'project' ? kpis : <Y11Kpis state={y11} />}</div>
+      <div className="hyd-y11-toolbar" role="group" aria-label="工程与河湖态势切换" style={stageGap}>
+        {[['project', '工程运行'], ['y11', '河湖四乱与河长问题']].map(([value, title]) => <button type="button" key={value} className={'hud-btn sm' + (mode === value ? ' primary' : '')} aria-pressed={mode === value} onClick={() => { setMode(value); setView('map'); setPop(false) }}>{title}</button>)}
+        {mode === 'y11' && <span className="sup-mute">只读态势 · 派单、整改与销号在业务系统办理</span>}
+      </div>
+      <div className="hud-cols" style={{ top: 106, bottom: 12 }}>
+        {leftOpen && <div className="hud-col l" style={{ width: HUD_COL_W }}>{mode === 'project' ? left : <Y11Left state={y11} />}</div>}
+        {rightOpen && <div className="hud-col r" style={{ width: HUD_COL_W }}>{mode === 'project' ? right : <Y11Right state={y11} />}</div>}
+        <span className="hud-col-toggle l" style={{ left: leftOpen ? HUD_COL_W : 0 }} onClick={() => setLeftOpen(v => !v)} title={leftOpen ? '收起左侧面板' : '展开左侧面板'}>
+          <Icon n={leftOpen ? 'chevLeft' : 'chevRight'} s={14} /></span>
+        <span className="hud-col-toggle r" style={{ right: rightOpen ? HUD_COL_W : 0 }} onClick={() => setRightOpen(v => !v)} title={rightOpen ? '收起右侧面板' : '展开右侧面板'}>
+          <Icon n={rightOpen ? 'chevRight' : 'chevLeft'} s={14} /></span>
+      </div>
+      {mode === 'project' && <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />}
+      {mode === 'project' && <SupFloat pos="tl" style={{ top: 116, left: leftOpen ? HUD_COL_W + 20 : 24, maxWidth: 280 }}>
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🔬 大坝安全 3D 监测' : '🗺️ 工程分布'}</button>
+          <button type="button" className={'hyd-hud-collapse-btn' + (!bothOpen ? ' on' : '')} onClick={toggleBothPanels}>{bothOpen ? '收起两侧 · 全屏三维' : '展开两侧面板'}</button>
+        </div>
+        <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
+        <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
+        <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 大坝类别与超期年数按《水库大坝安全鉴定办法》</div>
+      </SupFloat>}
+      {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
+        style={{ right: rightOpen ? HUD_COL_W + 20 : 24, top: 116 }}
+        onClose={() => setPop(false)} rows={[
+          ['安全类别 · 风险分', `${HYD_SAFE[cur.safetyClass]?.[0] || '--'} · ${fmt(cur.score, 1)}`, HYD_SAFE[cur.safetyClass]?.[1]],
+          ['建成年份', `${cur.builtYear} 年（${cur.age} 年）`],
+          ['最近鉴定', `${cur.appraisalYear} 年${cur.due ? ' · 已到期' : ''}`, cur.due ? SUP_C.warn : undefined],
+          ['未消缺陷', `${cur.defects ?? 0} 处`, cur.defects ? SUP_C.orange : undefined],
+          ['巡检完成', `${cur.inspectDone}/${cur.inspectPlan} 次 · ${fmt(curIr, 0)}%`, rateC(curIr)],
+          ['维养经费执行', `${fmt(cur.used, 1)} / ${fmt(cur.budget, 1)} 万元 · ${fmt(cur.useRate, 1)}%`, rateC(cur.useRate)],
+        ]}
+        foot={<HudDeepLink to="/biz/equip/inspect" params={{ id: cur.id }}>去业务系统查看巡检与缺陷</HudDeepLink>} />}
     </div>
-    <HudCols key={mode} left={mode === 'project' ? left : <Y11Left state={y11} />} right={mode === 'project' ? right : <Y11Right state={y11} />} top={156} />
-    {mode === 'project' && <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />}
-    {mode === 'project' && <SupFloat pos="tl" style={{ top: 176, left: 424, maxWidth: 280, background: 'rgba(11,26,49,.5)' }}>
-      <div className="row"><button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🔬 大坝安全 3D 监测' : '🗺️ 工程分布'}</button></div>
-      <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
-      <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
-      <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 大坝类别与超期年数按《水库大坝安全鉴定办法》</div>
-    </SupFloat>}
-    {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
-      style={{ right: 776, top: 176 }}
-      onClose={() => setPop(false)} rows={[
-        ['安全类别 · 风险分', `${HYD_SAFE[cur.safetyClass]?.[0] || '--'} · ${fmt(cur.score, 1)}`, HYD_SAFE[cur.safetyClass]?.[1]],
-        ['建成年份', `${cur.builtYear} 年（${cur.age} 年）`],
-        ['最近鉴定', `${cur.appraisalYear} 年${cur.due ? ' · 已到期' : ''}`, cur.due ? SUP_C.warn : undefined],
-        ['未消缺陷', `${cur.defects ?? 0} 处`, cur.defects ? SUP_C.orange : undefined],
-        ['巡检完成', `${cur.inspectDone}/${cur.inspectPlan} 次 · ${fmt(curIr, 0)}%`, rateC(curIr)],
-        ['维养经费执行', `${fmt(cur.used, 1)} / ${fmt(cur.budget, 1)} 万元 · ${fmt(cur.useRate, 1)}%`, rateC(cur.useRate)],
-      ]}
-      foot={<HudDeepLink to="/biz/equip/inspect" params={{ id: cur.id }}>去业务系统查看巡检与缺陷</HudDeepLink>} />}
   </HudStage>
 }
