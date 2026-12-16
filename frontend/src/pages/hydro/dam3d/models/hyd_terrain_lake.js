@@ -28,7 +28,11 @@ export function demHeight(x, z) {
   const slope = bank * 0.55 + Math.pow(bank, 1.23) * 0.12
   const relief = (Math.sin(x * 0.14 + z * 0.19) * 1.1 + Math.sin(x * 0.29 - z * 0.08) * 0.55) * Math.min(1, bank / 7)
   const bed = 0.2 + 0.15 * Math.sin(x * 0.13) + 0.18 * Math.cos(z * 0.3)
-  return clamp(bed + slope + relief, 0, 22)
+  // A tributary cuts into the northern bank; islands are part of the DEM so
+  // the existing shoreline shader and geometry clipping cover them at every level.
+  const tributary = x < -18 && z > 9 ? Math.exp(-Math.pow((x + 43 - (z - 14) * .34) / 3.8, 2)) * clamp((z - 9) / 9, 0, 1) : 0
+  const islands = 13.2 * Math.exp(-Math.pow((x + 47) / 3.6, 2) - Math.pow((z + 3) / 2.7, 2)) + 11.8 * Math.exp(-Math.pow((x + 30) / 2.8, 2) - Math.pow((z - 5) / 2, 2))
+  return clamp(bed + slope * (1 - tributary * .78) + relief + islands, 0, 22)
 }
 
 function terrainGeometry(segmentsX = 192, segmentsZ = 132) {
@@ -45,6 +49,10 @@ function terrainGeometry(segmentsX = 192, segmentsZ = 132) {
     const grade = Math.hypot(dx, dz)
     c.copy(rock).lerp(grass, clamp((h - 1.2) / 5.8, 0, 1)).lerp(ridge, clamp((h - 8) / 9, 0, 1))
     c.lerp(rock, clamp((grade - 0.72) * 0.62, 0, 0.72))
+    // Contour strata and exposed gravel retain continuous surface geometry.
+    const band = .5 + .5 * Math.sin(h * Math.PI * 1.1 + Math.sin(x * .2 + z * .15) * .24)
+    c.multiplyScalar(.91 + band * .15)
+    if (h > 4.7 && h < 12.6) c.lerp(shore, .2 + .24 * (1 - Math.abs(h - 8.6) / 4))
     if (h < 2.4) c.lerp(shore, 0.34)
     c.toArray(colors, i * 3)
   }
@@ -71,6 +79,10 @@ async function terrainGeometrySliced(onBuildSlice, segmentsX = 128, segmentsZ = 
       const grade = Math.hypot(dx, dz)
       c.copy(rock).lerp(grass, clamp((h - 1.2) / 5.8, 0, 1)).lerp(ridge, clamp((h - 8) / 9, 0, 1))
       c.lerp(rock, clamp((grade - 0.72) * 0.62, 0, 0.72))
+      // Contour strata and exposed gravel retain continuous surface geometry.
+      const band = .5 + .5 * Math.sin(h * Math.PI * 1.1 + Math.sin(x * .2 + z * .15) * .24)
+      c.multiplyScalar(.91 + band * .15)
+      if (h > 4.7 && h < 12.6) c.lerp(shore, .2 + .24 * (1 - Math.abs(h - 8.6) / 4))
       if (h < 2.4) c.lerp(shore, 0.34)
       c.toArray(colors, i * 3)
     }
@@ -150,8 +162,11 @@ async function waterSurfaceSliced(x0, x1, level, color, onBuildSlice, segments =
 }
 
 function shoreZ(x, height, side) {
-  let lo = 0, hi = 45
+  // Bracket the outer bank inward, keeping interior island crossings separate.
+  let hi = 45
   if (demHeight(x, side * hi) < height) return null
+  let lo = hi - .75
+  while (lo > 0 && demHeight(x, side * lo) >= height) { hi = lo; lo = Math.max(0, lo - .75) }
   for (let i = 0; i < 18; i++) {
     const m = (lo + hi) / 2
     if (demHeight(x, side * m) < height) lo = m
@@ -228,6 +243,63 @@ function setWaterLevel(surface, level) {
   surface.mesh.position.y = surface.uniforms.waterLevel.value = level
 }
 
+const terrainHash = (n, salt) => { const value = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453; return value - Math.floor(value) }
+
+function reservoirLandscape(group, lowGpu) {
+  const detail = new THREE.Group(); detail.name = '库岸消落带、盘山上坝公路与支流生态岛'; group.add(detail)
+  const roadVertices = [], roadIndices = [], rails = [], roadSegments = lowGpu ? 60 : 120
+  for (const side of [-1, 1]) {
+    let previous = null
+    for (let i = 0; i <= roadSegments; i++) {
+      const t = i / roadSegments, x = -63 + t * 57, z = clamp(shoreZ(x, 14.4 + Math.sin(t * Math.PI * 2) * 1.2, side) ?? side * 42, -42, 42)
+      const offset = roadVertices.length / 3
+      for (const edge of [-.8, .8]) roadVertices.push(x, demHeight(x, z + edge) + .16, z + edge)
+      if (i) roadIndices.push(offset - 2, offset, offset - 1, offset, offset + 1, offset - 1)
+      if (previous && i % 2 === 0) {
+        const px = previous[0], pz = previous[1], dx = x - px, dz = z - pz, length = Math.hypot(dx, dz)
+        for (const edge of [-1, 1]) rails.push({ x: (x + px) / 2, z: (z + pz) / 2 + edge, y: (demHeight(px, pz + edge) + demHeight(x, z + edge)) / 2 + .8, length, angle: -Math.atan2(dz, dx), slope: Math.atan2(demHeight(x, z + edge) - demHeight(px, pz + edge), length) })
+      }
+      if (i % 2 === 0) previous = [x, z]
+    }
+  }
+  const roadGeo = new THREE.BufferGeometry(); roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVertices, 3)); roadGeo.setIndex(roadIndices); roadGeo.computeVertexNormals()
+  const road = new THREE.Mesh(roadGeo, new THREE.MeshStandardMaterial({ color: 0x68706b, roughness: .97, side: THREE.DoubleSide })); road.name = '贴合 DEM 库周盘山上坝公路'; road.receiveShadow = true; detail.add(road)
+  const dummy = new THREE.Object3D(), color = new THREE.Color()
+  const guard = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xc3cbc1, roughness: .78 }), rails.length * 2)
+  guard.name = '上坝公路连续护栏与立柱'
+  rails.forEach((r, i) => {
+    dummy.position.set(r.x, r.y, r.z); dummy.rotation.set(0, r.angle, r.slope); dummy.scale.set(r.length + .07, .16, .08); dummy.updateMatrix(); guard.setMatrixAt(i * 2, dummy.matrix)
+    dummy.position.set(r.x, demHeight(r.x, r.z) + .43, r.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(.1, .72, .1); dummy.updateMatrix(); guard.setMatrixAt(i * 2 + 1, dummy.matrix)
+  })
+  guard.instanceMatrix.needsUpdate = true; guard.computeBoundingSphere(); detail.add(guard)
+  const gravelCount = lowGpu ? 140 : 560
+  const gravel = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), gravelCount)
+  gravel.name = '沿岸碎石消落带与块石护岸'; gravel.userData.noPick = true
+  for (let i = 0; i < gravelCount; i++) {
+    const x = -63 + terrainHash(i, 11) * 56, side = i % 2 ? 1 : -1, h = 5.2 + terrainHash(i, 12) * 8.2, z = shoreZ(x, h, side) ?? side * 43
+    const size = .13 + terrainHash(i, 13) * .25
+    dummy.position.set(x, demHeight(x, z) + size * .15, z); dummy.rotation.set(terrainHash(i, 14), terrainHash(i, 15) * 6.28, 0); dummy.scale.set(size * 1.6, size * .65, size); dummy.updateMatrix(); gravel.setMatrixAt(i, dummy.matrix)
+    gravel.setColorAt(i, color.setHex(i % 3 ? 0x9b947f : 0x6d7f79).multiplyScalar(.82 + terrainHash(i, 16) * .32))
+  }
+  gravel.instanceMatrix.needsUpdate = true; gravel.instanceColor.needsUpdate = true; gravel.computeBoundingSphere(); detail.add(gravel)
+  // Small groves sit on DEM island summits; the normal water clip can inundate them.
+  const grove = new THREE.InstancedMesh(new THREE.ConeGeometry(.38, 1.5, lowGpu ? 5 : 7).translate(0, .75, 0), new THREE.MeshStandardMaterial({ color: 0x54754c, roughness: 1 }), lowGpu ? 6 : 14)
+  grove.name = '支流汇口微缩生态孤岛植被'
+  for (let i = 0; i < grove.count; i++) {
+    const island = i % 2, x = (island ? -30 : -47) + Math.cos(i * 2.4) * .75, z = (island ? 5 : -3) + Math.sin(i * 2.4) * .5
+    dummy.position.set(x, demHeight(x, z) - .03, z); dummy.rotation.set(0, i, 0); dummy.scale.setScalar(.7 + terrainHash(i, 20) * .4); dummy.updateMatrix(); grove.setMatrixAt(i, dummy.matrix)
+  }
+  grove.instanceMatrix.needsUpdate = true; grove.computeBoundingSphere(); detail.add(grove)
+  const buoy = new THREE.Group(); buoy.name = '进库水文浮标站'; buoy.position.set(-57, 9, 3); detail.add(buoy)
+  const add = (geometry, hex, x, y, z) => { const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: hex, roughness: .65 })); mesh.position.set(x, y, z); buoy.add(mesh); return mesh }
+  add(new THREE.CylinderGeometry(.85, .7, .3, lowGpu ? 8 : 16), 0xe9b84b, 0, .05, 0)
+  add(new THREE.CylinderGeometry(.05, .07, 2.9, 6), 0xc3d1c9, 0, 1.55, 0)
+  add(new THREE.BoxGeometry(.52, .6, .32), 0xe4e8d8, 0, 1.3, 0)
+  const solar = add(new THREE.BoxGeometry(1.15, .06, .7), 0x245d86, 0, 2.2, 0); solar.rotation.z = .24
+  add(new THREE.SphereGeometry(.12, 6, 4), 0xd2523b, 0, 3.1, 0)
+  return buoy
+}
+
 function assembleModel(opts, terrainGeo, lake, river) {
   const g = new THREE.Group()
   g.name = opts.id || meta.type
@@ -235,6 +307,7 @@ function assembleModel(opts, terrainGeo, lake, river) {
   const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }))
   terrain.name = '程序化 DEM 峡谷'; terrain.receiveShadow = true; g.add(terrain)
   g.add(geologyBase(terrainGeo))
+  const buoy = reservoirLandscape(g, !!opts.lowGpu)
   const treeParts = [
     new THREE.CylinderGeometry(0.11, 0.17, 1.35, 5).translate(0, 0.675, 0),
     new THREE.ConeGeometry(0.67, 1.7, 6).translate(0, 1.6, 0),
@@ -248,11 +321,12 @@ function assembleModel(opts, terrainGeo, lake, river) {
   trees.name = '两岸常绿针阔混交林'; trees.castShadow = !opts.lowGpu; trees.receiveShadow = false; trees.userData.noPick = true
   const treeColors = [0x376b43, 0x477b49, 0x2f6041, 0x58824d, 0x3b714d].map(color => new THREE.Color(color))
   const dummy = new THREE.Object3D(), treeColor = new THREE.Color()
-  const hash = (n, salt) => { const value = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453; return value - Math.floor(value) }
+  const hash = terrainHash
   for (let i = 0; i < treeCount; i++) {
     const x = -62 + hash(i, 1) * 124, side = i % 2 ? 1 : -1
-    const shore = shoreZ(x, 1.15, side)
-    const z = side * (Math.abs(shore ?? 8) + 3.5 + hash(i, 2) * 28)
+    const shore = shoreZ(x, 18.5, side)
+    const inner = Math.min(42.8, Math.abs(shore ?? 42) + .4)
+    const z = side * (inner + hash(i, 2) * (43.8 - inner))
     const h = demHeight(x, z)
     dummy.position.set(x, h - 0.05, z)
     const scale = 0.68 + hash(i, 3) * 0.82
@@ -319,11 +393,14 @@ function assembleModel(opts, terrainGeo, lake, river) {
       material.color.setHex(marker.warning ? (state.level > high ? P.red : P.yellow) : marker.color)
       material.opacity = marker.warning ? 1 : 0.8
     })
+    buoy.position.y = state.level
     g.userData.level = state.level
   }
   function animate(t = 0, dt = 0, patch) {
     if (patch && typeof patch === 'object') updateState(patch)
     const time = finite(t) ? Number(t) : 0
+    buoy.rotation.z = Math.sin(time * .8) * .025
+    buoy.rotation.x = Math.cos(time * .65) * .018
     lake.uniforms.waterTime.value = time; river.uniforms.waterTime.value = time * 1.65
     markers.forEach(marker => {
       if (marker.warning) {
