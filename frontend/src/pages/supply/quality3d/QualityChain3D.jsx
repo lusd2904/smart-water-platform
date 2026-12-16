@@ -57,14 +57,14 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
   const stormLoad = THREE.MathUtils.clamp((rain / 100) * (0.55 + Math.min(6, Number(weather.durationH) || 0) / 12), 0, 1)
   const material = (base, props = {}) => { const result = base.clone(); Object.assign(result, props); materials.add(result); return result }
   const steel = material(M.steel), concrete = material(M.concreteDark), chrome = material(M.chrome)
-  const floor = material(M.grass), landscape = material(M.grass), road = material(M.graphite)
+  const floor = material(M.grass, { color: new THREE.Color(0x112b40) }), landscape = material(M.grass, { color: new THREE.Color(0x15374a) }), road = material(M.graphite, { color: new THREE.Color(0x192e44) })
   const waterMaterials = STAGES.map(stage => material(M.waterClear, { color: new THREE.Color(stage.color), opacity: 0.58 }))
   const palette = { concrete, steel, chrome,
     blue: material(M.blue, { color: new THREE.Color(0x4f91ba), roughness: 0.35 }),
     dark: material(M.graphite, { color: new THREE.Color(0x243746), metalness: 0.58 }),
-    grass: material(M.grass, { color: new THREE.Color(0x446b59), roughness: 0.95 }),
-    gravel: material(M.concreteDark, { color: new THREE.Color(0x82908c), roughness: 1 }),
-    soil: material(M.concreteDark, { color: new THREE.Color(0x6c5948), roughness: 1 }),
+    grass: material(M.grass, { color: new THREE.Color(0x15374a), roughness: 0.95 }),
+    gravel: material(M.concreteDark, { color: new THREE.Color(0x4a6378), roughness: 1 }),
+    soil: material(M.concreteDark, { color: new THREE.Color(0x23384a), roughness: 1 }),
     white: material(M.concreteDark, { color: new THREE.Color(0xc5d3d9), roughness: 0.76 }),
     glass: material(M.glass, { color: new THREE.Color(0x6fbbd4), transparent: true, opacity: 0.2, depthWrite: false, forceSinglePass: true }),
     amber: material(M.blue, { color: new THREE.Color(0xc5a160) }),

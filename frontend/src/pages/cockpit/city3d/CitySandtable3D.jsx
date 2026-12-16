@@ -119,11 +119,11 @@ function disposeWorld(world) {
 
 function addBoard(world, lowGpu = false) {
   const body = new PartBuilder()
-  const material = new THREE.MeshStandardMaterial({ color: 0x465f50, roughness: 0.92, metalness: 0.02 })
+  const material = new THREE.MeshStandardMaterial({ color: 0x162d42, roughness: 0.92, metalness: 0.02 })
   body.box(150, 2.2, 120, 0, -2.2, 0, material)
   body.build(world.base, { cloneMaterials: false })
   const terrain = new THREE.PlaneGeometry(148, 118, lowGpu ? 28 : 64, lowGpu ? 24 : 52), positions = terrain.attributes.position, colors = []
-  const lowland = new THREE.Color(0x91aa7c), hill = new THREE.Color(0xb7c58c), wetland = new THREE.Color(0x77977b)
+  const lowland = new THREE.Color(0x132f47), hill = new THREE.Color(0x1f4d66), wetland = new THREE.Color(0x143e50)
   for (let i = 0; i < positions.count; i++) {
     const x = positions.getX(i), z = positions.getY(i)
     const relief = 0.035 * Math.sin(x * 0.16) * Math.cos(z * 0.12) + 0.018 * Math.sin((x + z) * 0.29)
@@ -136,7 +136,7 @@ function addBoard(world, lowGpu = false) {
   const groundMaterial = lowGpu ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })
   const ground = new THREE.Mesh(terrain, groundMaterial)
   ground.rotation.x = -Math.PI / 2; ground.position.y = 0; ground.receiveShadow = true; world.base.add(ground)
-  addLoop(world.base, [[-75, 0.04, -60], [75, 0.04, -60], [75, 0.04, 60], [-75, 0.04, 60]].map(p => new THREE.Vector3(...p)), 0x627e70, 0.75)
+  addLoop(world.base, [[-75, 0.04, -60], [75, 0.04, -60], [75, 0.04, 60], [-75, 0.04, 60]].map(p => new THREE.Vector3(...p)), 0x285a75, 0.75)
 }
 
 // These are schematic water bodies; no map tiles, network assets or measured
@@ -270,12 +270,12 @@ function t293d04AddCityInfrastructure(world, lowGpu) {
       if (index % (lowGpu ? 3 : 2) === 0) riverWalks.push([x0 + nx * side * 1.8, z0 + nz * side * 1.8, Math.atan2(-dz, dx)])
     }
   }
-  t293d04AddRoadMesh(layer, secondary, 0x746e5f, lowGpu, 0.036)
-  t293d04AddRoadMesh(layer, primary, 0x625f56, lowGpu, 0.061)
-  t293d04AddRoadMesh(layer, elevated, 0x505760, lowGpu, 1.18)
-  t293d04AddRoadMesh(layer, bridgeDecks, 0x77766d, lowGpu, 0.55, 0.16)
-  t293d04AddRoadMesh(layer, riverbanks, 0x93a18c, lowGpu, 0.19, 0.18)
-  const pierMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x99978d }) : new THREE.MeshStandardMaterial({ color: 0x99978d, roughness: 0.86 })
+  t293d04AddRoadMesh(layer, secondary, 0x1c3349, lowGpu, 0.036)
+  t293d04AddRoadMesh(layer, primary, 0x182b3f, lowGpu, 0.061)
+  t293d04AddRoadMesh(layer, elevated, 0x253e56, lowGpu, 1.18)
+  t293d04AddRoadMesh(layer, bridgeDecks, 0x3b546a, lowGpu, 0.55, 0.16)
+  t293d04AddRoadMesh(layer, riverbanks, 0x24465e, lowGpu, 0.19, 0.18)
+  const pierMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x556f85 }) : new THREE.MeshStandardMaterial({ color: 0x556f85, roughness: 0.86 })
   const pierMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.48, 1, 0.58), pierMat, piers.length)
   const dummy = new THREE.Object3D()
   piers.forEach(([x, z, height], index) => { dummy.position.set(x, height / 2, z); dummy.scale.set(1, height, 1); dummy.updateMatrix(); pierMesh.setMatrixAt(index, dummy.matrix) })
@@ -289,14 +289,14 @@ function t293d04AddCityInfrastructure(world, lowGpu) {
       marking.push(x0 + dx * a, 0.09, z0 + dz * a, x0 + dx * b, 0.09, z0 + dz * b)
     }
   })
-  lineSegments(layer, marking, 0xe4d49f, 0.7)
+  lineSegments(layer, marking, 0x9bd6f5, 0.7)
 
   const parkMaterial = lowGpu
-    ? new THREE.MeshLambertMaterial({ color: 0x668b58, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: 0x668b58, roughness: 1, side: THREE.DoubleSide })
+    ? new THREE.MeshLambertMaterial({ color: 0x133c4d, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: 0x133c4d, roughness: 1, side: THREE.DoubleSide })
   const wetlandMaterial = lowGpu
-    ? new THREE.MeshLambertMaterial({ color: 0x729778, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: 0x729778, roughness: 1, side: THREE.DoubleSide })
+    ? new THREE.MeshLambertMaterial({ color: 0x154456, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: 0x154456, roughness: 1, side: THREE.DoubleSide })
   t293d04Parks.forEach((park, parkIndex) => {
     const shape = new THREE.Shape()
     const steps = 18
@@ -314,7 +314,7 @@ function t293d04AddCityInfrastructure(world, lowGpu) {
       const angle = index % steps / steps * Math.PI * 2, wave = 0.93
       edge.push(new THREE.Vector3(park.x + Math.cos(angle) * park.rx * wave, 0.042, park.z + Math.sin(angle) * park.rz * wave))
     }
-    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(edge), new THREE.LineBasicMaterial({ color: parkIndex === 3 ? 0x8eae88 : 0x9bb879, transparent: true, opacity: 0.72, depthWrite: false }))
+    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(edge), new THREE.LineBasicMaterial({ color: parkIndex === 3 ? 0x2e7d96 : 0x3895b0, transparent: true, opacity: 0.72, depthWrite: false }))
     layer.add(border)
   })
 
@@ -331,14 +331,14 @@ function t293d04AddCityInfrastructure(world, lowGpu) {
   const treeCount = Math.min(candidates.length, lowGpu ? 12 : 24), chosen = candidates.slice(0, treeCount)
   if (chosen.length) {
     const seg = lowGpu ? 4 : 6, dummy = new THREE.Object3D()
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.16, 1.45, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x735640 }) : new THREE.MeshStandardMaterial({ color: 0x735640, roughness: 0.95 }), chosen.length)
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.16, 1.45, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x364754 }) : new THREE.MeshStandardMaterial({ color: 0x364754, roughness: 0.95 }), chosen.length)
     const t293d04Conifers = chosen.filter(tree => !tree.broadleaf)
     const tiers = [
-      new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1.5, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x426b45 }) : new THREE.MeshStandardMaterial({ color: 0x426b45, roughness: 1 }), t293d04Conifers.length),
-      new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1.34, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x547c4b }) : new THREE.MeshStandardMaterial({ color: 0x547c4b, roughness: 1 }), t293d04Conifers.length),
+      new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1.5, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x194754 }) : new THREE.MeshStandardMaterial({ color: 0x194754, roughness: 1 }), t293d04Conifers.length),
+      new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1.34, seg), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x1f5561 }) : new THREE.MeshStandardMaterial({ color: 0x1f5561, roughness: 1 }), t293d04Conifers.length),
     ]
     const broadTrees = chosen.filter(tree => tree.broadleaf)
-    const broad = new THREE.InstancedMesh(new THREE.SphereGeometry(1, seg, lowGpu ? 3 : 4), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x5d824e }) : new THREE.MeshStandardMaterial({ color: 0x5d824e, roughness: 1 }), broadTrees.length)
+    const broad = new THREE.InstancedMesh(new THREE.SphereGeometry(1, seg, lowGpu ? 3 : 4), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x1b4d5a }) : new THREE.MeshStandardMaterial({ color: 0x1b4d5a, roughness: 1 }), broadTrees.length)
     chosen.forEach((tree, index) => {
       dummy.position.set(tree.x, 0.72 * tree.scale, tree.z); dummy.scale.setScalar(tree.scale); dummy.updateMatrix(); trunk.setMatrixAt(index, dummy.matrix)
     })
@@ -369,13 +369,13 @@ function t293d04AddCityInfrastructure(world, lowGpu) {
       const t293d04Next = points[(index + 1) % points.length]
       t293d04LakeBanks.push([point.x, point.z, t293d04Next.x, t293d04Next.z, 0.32, 0.19])
     })
-    const shoreline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0x9caa89, transparent: true, opacity: 0.68, depthWrite: false }))
+    const shoreline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0x264b63, transparent: true, opacity: 0.68, depthWrite: false }))
     layer.add(shoreline)
   })
-  const t293d04ShoreMesh = t293d04AddRoadMesh(layer, t293d04LakeBanks, 0x9caa89, lowGpu, 0.19, 0.18)
+  const t293d04ShoreMesh = t293d04AddRoadMesh(layer, t293d04LakeBanks, 0x264b63, lowGpu, 0.19, 0.18)
   t293d04ShoreMesh.name = 't293d04-lake-revetments'
   if (boardwalks.length) {
-    const deck = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x8b8066 }) : new THREE.MeshStandardMaterial({ color: 0x8b8066, roughness: 0.84 }), boardwalks.length)
+    const deck = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x365066 }) : new THREE.MeshStandardMaterial({ color: 0x365066, roughness: 0.84 }), boardwalks.length)
     const boardwalkDummy = new THREE.Object3D()
     boardwalks.forEach(([x, z, angle], index) => { boardwalkDummy.position.set(x, 0.32, z); boardwalkDummy.rotation.y = angle; boardwalkDummy.scale.set(2.4, 0.12, 0.75); boardwalkDummy.updateMatrix(); deck.setMatrixAt(index, boardwalkDummy.matrix) })
     deck.name = 't293d04-waterfront-boardwalks'

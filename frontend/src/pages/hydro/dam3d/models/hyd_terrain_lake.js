@@ -39,8 +39,8 @@ function terrainGeometry(segmentsX = 192, segmentsZ = 132) {
   const geo = new THREE.PlaneGeometry(130, 90, segmentsX, segmentsZ)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
-  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.32)
-  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green).lerp(new THREE.Color(0x27533b), 0.18), shore = new THREE.Color(0x8c795c), c = new THREE.Color()
+  const rock = new THREE.Color(0x283e52)
+  const grass = new THREE.Color(0x13344a), ridge = new THREE.Color(0x21546b), shore = new THREE.Color(0x2c4b61), c = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), h = demHeight(x, z)
     const dx = (demHeight(x + 0.35, z) - demHeight(x - 0.35, z)) / 0.7
@@ -65,8 +65,8 @@ async function terrainGeometrySliced(onBuildSlice, segmentsX = 128, segmentsZ = 
   const geo = new THREE.PlaneGeometry(130, 90, segmentsX, segmentsZ)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3)
-  const rock = new THREE.Color(P.brick).lerp(new THREE.Color(P.concreteDark), 0.32)
-  const grass = new THREE.Color(P.grass), ridge = new THREE.Color(P.green).lerp(new THREE.Color(0x27533b), 0.18), shore = new THREE.Color(0x8c795c), c = new THREE.Color()
+  const rock = new THREE.Color(0x283e52)
+  const grass = new THREE.Color(0x13344a), ridge = new THREE.Color(0x21546b), shore = new THREE.Color(0x2c4b61), c = new THREE.Color()
   const columns = segmentsX + 1, rowsPerSlice = 4
   let sliceStarted = performance.now()
   for (let row = 0; row <= segmentsZ; row++) {
@@ -207,7 +207,7 @@ function geologyBase(terrainGeo) {
     if (Math.abs(x) > 64.99 || Math.abs(z) > 44.99) perimeter.push([x, position.getY(i), z])
   }
   perimeter.sort((a, b) => Math.atan2(a[2], a[0]) - Math.atan2(b[2], b[0]))
-  const vertices = [], colors = [], indices = [], strata = [0x59615b, 0x454c50, 0x303b46, 0x252f3a]
+  const vertices = [], colors = [], indices = [], strata = [0x364a5d, 0x2c3f50, 0x243444, 0x1e2e3d]
   perimeter.forEach(([x, y, z], i) => {
     for (let layer = 0; layer < 4; layer++) {
       vertices.push(x, layer === 0 ? y : [-0.4, -2.3, -4.5][layer - 1], z)
@@ -225,7 +225,7 @@ function geologyBase(terrainGeo) {
   geometry.setIndex(indices); geometry.computeVertexNormals()
   const sides = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, side: THREE.DoubleSide }))
   sides.name = '四边 DEM 贴合地质裙边'; sides.receiveShadow = true
-  const bottom = new THREE.Mesh(new THREE.BoxGeometry(130, 0.12, 90), new THREE.MeshStandardMaterial({ color: 0x252f3a, roughness: 1 }))
+  const bottom = new THREE.Mesh(new THREE.BoxGeometry(130, 0.12, 90), new THREE.MeshStandardMaterial({ color: 0x1e2e3d, roughness: 1 }))
   bottom.position.y = -4.44; bottom.name = '岩质底板 -4.5m'
   group.add(sides, bottom); return group
 }
@@ -263,9 +263,9 @@ function reservoirLandscape(group, lowGpu) {
     }
   }
   const roadGeo = new THREE.BufferGeometry(); roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVertices, 3)); roadGeo.setIndex(roadIndices); roadGeo.computeVertexNormals()
-  const road = new THREE.Mesh(roadGeo, new THREE.MeshStandardMaterial({ color: 0x68706b, roughness: .97, side: THREE.DoubleSide })); road.name = '贴合 DEM 库周盘山上坝公路'; road.receiveShadow = true; detail.add(road)
+  const road = new THREE.Mesh(roadGeo, new THREE.MeshStandardMaterial({ color: 0x1c3247, roughness: .97, side: THREE.DoubleSide })); road.name = '贴合 DEM 库周盘山上坝公路'; road.receiveShadow = true; detail.add(road)
   const dummy = new THREE.Object3D(), color = new THREE.Color()
-  const guard = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xc3cbc1, roughness: .78 }), rails.length * 2)
+  const guard = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x9db7cc, roughness: .78 }), rails.length * 2)
   guard.name = '上坝公路连续护栏与立柱'
   rails.forEach((r, i) => {
     dummy.position.set(r.x, r.y, r.z); dummy.rotation.set(0, r.angle, r.slope); dummy.scale.set(r.length + .07, .16, .08); dummy.updateMatrix(); guard.setMatrixAt(i * 2, dummy.matrix)
@@ -279,11 +279,11 @@ function reservoirLandscape(group, lowGpu) {
     const x = -63 + terrainHash(i, 11) * 56, side = i % 2 ? 1 : -1, h = 5.2 + terrainHash(i, 12) * 8.2, z = shoreZ(x, h, side) ?? side * 43
     const size = .13 + terrainHash(i, 13) * .25
     dummy.position.set(x, demHeight(x, z) + size * .15, z); dummy.rotation.set(terrainHash(i, 14), terrainHash(i, 15) * 6.28, 0); dummy.scale.set(size * 1.6, size * .65, size); dummy.updateMatrix(); gravel.setMatrixAt(i, dummy.matrix)
-    gravel.setColorAt(i, color.setHex(i % 3 ? 0x9b947f : 0x6d7f79).multiplyScalar(.82 + terrainHash(i, 16) * .32))
+    gravel.setColorAt(i, color.setHex(i % 3 ? 0x355168 : 0x284156).multiplyScalar(.82 + terrainHash(i, 16) * .32))
   }
   gravel.instanceMatrix.needsUpdate = true; gravel.instanceColor.needsUpdate = true; gravel.computeBoundingSphere(); detail.add(gravel)
   // Small groves sit on DEM island summits; the normal water clip can inundate them.
-  const grove = new THREE.InstancedMesh(new THREE.ConeGeometry(.38, 1.5, lowGpu ? 5 : 7).translate(0, .75, 0), new THREE.MeshStandardMaterial({ color: 0x54754c, roughness: 1 }), lowGpu ? 6 : 14)
+  const grove = new THREE.InstancedMesh(new THREE.ConeGeometry(.38, 1.5, lowGpu ? 5 : 7).translate(0, .75, 0), new THREE.MeshStandardMaterial({ color: 0x1c4e5b, roughness: 1 }), lowGpu ? 6 : 14)
   grove.name = '支流汇口微缩生态孤岛植被'
   for (let i = 0; i < grove.count; i++) {
     const island = i % 2, x = (island ? -30 : -47) + Math.cos(i * 2.4) * .75, z = (island ? 5 : -3) + Math.sin(i * 2.4) * .5
@@ -319,7 +319,7 @@ function assembleModel(opts, terrainGeo, lake, river) {
   const treeCount = opts.lowGpu ? 220 : 980
   const trees = new THREE.InstancedMesh(treeGeometry, treeMaterial, treeCount)
   trees.name = '两岸常绿针阔混交林'; trees.castShadow = !opts.lowGpu; trees.receiveShadow = false; trees.userData.noPick = true
-  const treeColors = [0x376b43, 0x477b49, 0x2f6041, 0x58824d, 0x3b714d].map(color => new THREE.Color(color))
+  const treeColors = [0x174452, 0x1d4f5c, 0x143c4a, 0x245d68, 0x1a4a58].map(color => new THREE.Color(color))
   const dummy = new THREE.Object3D(), treeColor = new THREE.Color()
   const hash = terrainHash
   for (let i = 0; i < treeCount; i++) {

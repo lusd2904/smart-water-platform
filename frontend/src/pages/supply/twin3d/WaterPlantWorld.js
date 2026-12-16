@@ -145,22 +145,22 @@ function textTexture(text) {
 }
 function t293d06CreateSiteGround(lowGpu = false) {
   const group = new THREE.Group(); group.name = 'water-plant-site-ground'
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(320, 3.5, 120), mat(0x313a43, { roughness: .94 })); plinth.position.y = -2.05; plinth.receiveShadow = true; group.add(plinth)
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(320, 3.5, 120), mat(0x162b40, { roughness: .94 })); plinth.position.y = -2.05; plinth.receiveShadow = true; group.add(plinth)
   for (const [w, d, x, z] of [[320, .16, 0, -59.8], [320, .16, 0, 59.8], [.16, 120, -159.8, 0], [.16, 120, 159.8, 0]]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(w, .11, d), new THREE.MeshBasicMaterial({ color: 0x35c7df })); rail.position.set(x, -.25, z); group.add(rail) }
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(0x78a66a)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; group.add(ground)
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 120), mat(0x0f2840)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.3; ground.receiveShadow = true; group.add(ground)
   // Low, varied lawn panels give the plant a finished campus edge.
   for (let i = 0; i < (lowGpu ? 8 : 16); i++) {
-    const patch = new THREE.Mesh(new THREE.PlaneGeometry(15, 8), mat(i % 2 ? 0x84b574 : 0x719b62)); patch.rotation.x = -Math.PI / 2; patch.position.set(-135 + (i % 8) * 38, -.27, i < 8 ? -45 : 47); patch.receiveShadow = true; group.add(patch)
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(15, 8), mat(i % 2 ? 0x15394f : 0x123045)); patch.rotation.x = -Math.PI / 2; patch.position.set(-135 + (i % 8) * 38, -.27, i < 8 ? -45 : 47); patch.receiveShadow = true; group.add(patch)
   }
   // Instanced shade trees along the perimeter and the visitor parking bay.
   const trunkGeo = new THREE.CylinderGeometry(.22, .34, 3.2, lowGpu ? 5 : 8), coneGeo = new THREE.ConeGeometry(1, 1, lowGpu ? 6 : 10), crownGeo = new THREE.IcosahedronGeometry(1, 0)
-  const trunkMat = mat(0x75533b), crownMat = mat(0x397a45), trees = new THREE.Group(); trees.name = 'instanced-campus-trees'
+  const trunkMat = mat(0x364754), crownMat = mat(0x194854), trees = new THREE.Group(); trees.name = 'instanced-campus-trees'
   const positions = []
   for (let x = -136; x <= 136; x += lowGpu ? 26 : 17) { positions.push([x, -53], [x, 50]) }
   for (let z = -42; z <= 38; z += lowGpu ? 24 : 16) { positions.push([-143, z], [143, z]) }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length), conifers = [], broadleaf = [], dummy = new THREE.Object3D()
   positions.forEach(([x, z], i) => { dummy.position.set(x, 1.3, z); dummy.updateMatrix(); trunks.setMatrixAt(i, dummy.matrix); (i % 3 === 0 ? conifers : broadleaf).push([x, z, .86 + (i % 4) * .08]) })
-  const coniferCanopies = new THREE.InstancedMesh(coneGeo, crownMat, conifers.length * (lowGpu ? 2 : 3)), broadCanopies = new THREE.InstancedMesh(crownGeo, mat(0x4a8648), broadleaf.length * (lowGpu ? 2 : 3))
+  const coniferCanopies = new THREE.InstancedMesh(coneGeo, crownMat, conifers.length * (lowGpu ? 2 : 3)), broadCanopies = new THREE.InstancedMesh(crownGeo, mat(0x215863), broadleaf.length * (lowGpu ? 2 : 3))
   let coniferIndex = 0, broadIndex = 0
   for (const [x, z, scale] of conifers) for (const [width, height, y] of (lowGpu ? [[1.8, 2.5, 2.8], [1.25, 1.8, 3.8]] : [[2, 2.45, 2.7], [1.6, 2, 3.6], [1.15, 1.65, 4.45]])) { dummy.position.set(x, y, z); dummy.scale.set(width * scale, height * scale, width * scale); dummy.updateMatrix(); coniferCanopies.setMatrixAt(coniferIndex++, dummy.matrix) }
   for (const [x, z, scale] of broadleaf) for (const [dx, dy, dz, size] of (lowGpu ? [[0, 3.5, 0, 1.15], [-.58, 3.3, 0, .78]] : [[0, 3.5, 0, 1.15], [-.62, 3.3, .04, .78], [.62, 3.34, -.04, .8]])) { dummy.position.set(x + dx * scale, dy * scale, z + dz * scale); dummy.scale.setScalar(size * scale); dummy.updateMatrix(); broadCanopies.setMatrixAt(broadIndex++, dummy.matrix) }
@@ -197,8 +197,8 @@ function t293d06CreateSiteGround(lowGpu = false) {
   const kioskAwning = new THREE.Mesh(new THREE.BoxGeometry(7, .2, 2.2), mat(0x31556a)); kioskAwning.position.set(0, 3.35, 3.1); kioskAwning.castShadow = true; kiosk.add(kioskAwning)
   for (const x of [-3, 3]) { const support = new THREE.Mesh(new THREE.BoxGeometry(.16, 1.45, .16), boothFrame); support.position.set(x, 2.45, 3.9); kiosk.add(support) }
   const parking = new THREE.Group(); parking.name = '访客停车区'; parking.position.set(-78, -.12, -42); group.add(parking)
-  const parkingPad = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), mat(0x434c50)); parkingPad.rotation.x = -Math.PI / 2; parking.add(parkingPad)
-  for (let x = -16; x <= 16; x += 8) { const line = new THREE.Mesh(new THREE.PlaneGeometry(.18, 7), new THREE.MeshBasicMaterial({ color: 0xe6e7d9 })); line.rotation.x = -Math.PI / 2; line.position.set(x, .015, 0); parking.add(line) }
+  const parkingPad = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), mat(0x182d44)); parkingPad.rotation.x = -Math.PI / 2; parking.add(parkingPad)
+  for (let x = -16; x <= 16; x += 8) { const line = new THREE.Mesh(new THREE.PlaneGeometry(.18, 7), new THREE.MeshBasicMaterial({ color: 0x9bd6f5 })); line.rotation.x = -Math.PI / 2; line.position.set(x, .015, 0); parking.add(line) }
   const canopy = new THREE.Group(); canopy.name = 'photovoltaic-parking-canopy'; parking.add(canopy)
   const canopySteel = mat(0x59696e, { metalness: .58, roughness: .38 }), parkingFrames = []
   for (const x of [-16, 16]) for (const z of [-6.5, 6.5]) t293d06PushBox(parkingFrames, x, 1.7, z, .22, 3.4, .22)
@@ -210,26 +210,26 @@ function t293d06CreateSiteGround(lowGpu = false) {
   const cars = lowGpu ? [-8, 8] : [-12, 0, 12], carBodies = [], carRoofs = [], wheelPoses = [], wheelGeo = new THREE.CylinderGeometry(.34, .34, .18, lowGpu ? 8 : 12), wheelMat = mat(0x20292d, { metalness: .12, roughness: .75 })
   for (let i = 0; i < cars.length; i++) { const x = cars[i], z = i % 2 ? 2.2 : -2.2; t293d06PushBox(carBodies, x, .72, z, 4.6, .9, 2.15); t293d06PushBox(carRoofs, x, 1.42, z, 2.5, .55, 1.75); for (const wx of [x - 1.4, x + 1.4]) for (const wz of [z - 1.04, z + 1.04]) wheelPoses.push([wx, .42, wz, 1, 1, 1, Math.PI / 2, 0, 0]) }
   t293d06BoxBatch(parking, 'visitor-car-bodies', mat(0x4b7583), carBodies); t293d06BoxBatch(parking, 'visitor-car-cabins', mat(0xc7d1d0), carRoofs); t293d06InstanceBatch(parking, 'visitor-car-wheels', wheelGeo, wheelMat, wheelPoses)
-  const wheelStops = []; for (const x of cars) t293d06PushBox(wheelStops, x, .16, 4.9, 3.6, .28, .24); t293d06BoxBatch(parking, 'parking-wheel-stops', mat(0xd2cda7), wheelStops)
+  const wheelStops = []; for (const x of cars) t293d06PushBox(wheelStops, x, .16, 4.9, 3.6, .28, .24); t293d06BoxBatch(parking, 'parking-wheel-stops', mat(0x5b768f), wheelStops)
   return group
 }
 function t293d06CreateSiteRoads(lowGpu = false) {
   const group = new THREE.Group(); group.name = 'water-plant-site-roads'
   // One instanced asphalt material covers the perimeter loop and cross aisles.
   const t293d06Roads = [[28, 2, 0, -55], [292, 8, 0, -50], [292, 8, 0, 46], [8, 104, -146, -2], [8, 104, 146, -2], [250, 5, 0, 0], [6, 46, -118, -25], [6, 46, 118, 20]]
-  t293d06InstanceBatch(group, 'site-asphalt-road-network', new THREE.PlaneGeometry(1, 1), mat(0x41494d, { roughness: .95 }), t293d06Roads.map(([w, d, x, z]) => [x, -.18, z, w, d, 1, -Math.PI / 2, 0, 0]))
-  const marking = new THREE.MeshBasicMaterial({ color: 0xe4dfc8 })
+  t293d06InstanceBatch(group, 'site-asphalt-road-network', new THREE.PlaneGeometry(1, 1), mat(0x182d44, { roughness: .95 }), t293d06Roads.map(([w, d, x, z]) => [x, -.18, z, w, d, 1, -Math.PI / 2, 0, 0]))
+  const marking = new THREE.MeshBasicMaterial({ color: 0x9bd6f5 })
   for (const z of [-45.8, 41.8]) { const stripe = new THREE.Mesh(new THREE.PlaneGeometry(284, .18), marking); stripe.rotation.x = -Math.PI / 2; stripe.position.set(0, -.145, z); group.add(stripe) }
   const curbs = []
   for (const z of [-45.6, 41.6, 50.4]) t293d06PushBox(curbs, 0, -.02, z, 292, .36, .36)
   for (const x of [-87, 87]) t293d06PushBox(curbs, x, -.02, -54.4, 142, .36, .36)
   for (const x of [-150.4, -141.6, 141.6, 150.4]) t293d06PushBox(curbs, x, -.02, -2, .36, .36, 104)
   for (const z of [-2.8, 2.8]) t293d06PushBox(curbs, 0, -.02, z, 250, .36, .3)
-  t293d06BoxBatch(group, 'site-road-curbstones', mat(0xb6b7ae, { roughness: .9 }), curbs)
+  t293d06BoxBatch(group, 'site-road-curbstones', mat(0x5b768f, { roughness: .9 }), curbs)
   const crossingCount = lowGpu ? 9 : 15, crossings = new THREE.InstancedMesh(new THREE.BoxGeometry(1, .035, 2.7), marking, crossingCount), dummy = new THREE.Object3D()
   for (let i = 0; i < crossingCount; i++) { dummy.position.set(-6.3 + i * 12.6 / Math.max(1, crossingCount - 1), -.115, -52); dummy.updateMatrix(); crossings.setMatrixAt(i, dummy.matrix) }
   crossings.name = 'north-entry-zebra-crossing'; crossings.instanceMatrix.needsUpdate = true; group.add(crossings)
-  const walk = new THREE.Mesh(new THREE.PlaneGeometry(28, 2.2), mat(0xb7b8ae, { roughness: .96 })); walk.rotation.x = -Math.PI / 2; walk.position.set(0, -.105, -45); walk.receiveShadow = true; group.add(walk)
+  const walk = new THREE.Mesh(new THREE.PlaneGeometry(28, 2.2), mat(0x2d4860, { roughness: .96 })); walk.rotation.x = -Math.PI / 2; walk.position.set(0, -.105, -45); walk.receiveShadow = true; group.add(walk)
   return group
 }
 function t293d06CreateSiteFence(lowGpu = false) {
@@ -252,9 +252,9 @@ function t293d06CreateSiteFence(lowGpu = false) {
   }
   t293d06FenceSide([-158, -56], [-16, -56]); t293d06FenceSide([16, -56], [158, -56]); t293d06FenceSide([-158, 54], [158, 54])
   t293d06FenceSide([-158, -56], [-158, 54]); t293d06FenceSide([158, -56], [158, 54])
-  const dummy = new THREE.Object3D(), pierMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.8, 2.7, .8), mat(0xa29b86, { roughness: .92 }), piers.length)
+  const dummy = new THREE.Object3D(), pierMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.8, 2.7, .8), mat(0x465d73, { roughness: .92 }), piers.length)
   piers.forEach(([x, y, z], i) => { dummy.position.set(x, y, z); dummy.updateMatrix(); pierMesh.setMatrixAt(i, dummy.matrix) }); pierMesh.name = 'site-masonry-fence-piers'; pierMesh.castShadow = true; pierMesh.instanceMatrix.needsUpdate = true; group.add(pierMesh)
-  t293d06BoxBatch(group, 'site-masonry-wall-bays', mat(0x999689, { roughness: .94 }), masonry); t293d06BoxBatch(group, 'site-steel-fence-rails', mat(P.ivory, { metalness: .35 }), rails); t293d06BoxBatch(group, 'site-steel-fence-pickets', mat(P.steelBlue, { metalness: .45 }), bars)
+  t293d06BoxBatch(group, 'site-masonry-wall-bays', mat(0x344a5f, { roughness: .94 }), masonry); t293d06BoxBatch(group, 'site-steel-fence-rails', mat(P.ivory, { metalness: .35 }), rails); t293d06BoxBatch(group, 'site-steel-fence-pickets', mat(P.steelBlue, { metalness: .45 }), bars)
   return group
 }
 function t293d06CreateSiteEntrance(plant, lowGpu = false) {

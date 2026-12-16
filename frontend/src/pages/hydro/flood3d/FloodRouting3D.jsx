@@ -118,7 +118,7 @@ function addBank(group, xs, side, crests, base, scale, channelWidth, lowGpu = fa
     const x = lerp(xs[0], xs[xs.length - 1], i / rows), crestY = heightAt(sectionAt(xs, crests, x), base, scale)
     profile.forEach(([offset, fraction], j) => {
       positions.push(x, lerp(.52, crestY, fraction), riverCenterAt(x) + side * (channelWidth / 2 + offset))
-      const c = new THREE.Color(j < 7 ? (i % 2 ? 0x939b8c : 0xa3a694) : j < 9 ? 0x58656a : 0x718956)
+      const c = new THREE.Color(j < 7 ? (i % 2 ? 0x334f66 : 0x3d5b73) : j < 9 ? 0x1b3045 : 0x153b4d)
       colors.push(c.r, c.g, c.b)
       if (i && j) { const a = i * cols + j, b = a - cols; indices.push(a, b, a - 1, b, b - 1, a - 1) }
     })
@@ -130,14 +130,14 @@ function addBank(group, xs, side, crests, base, scale, channelWidth, lowGpu = fa
       const x = lerp(xs[0], xs[xs.length - 1], i / 120)
       return new THREE.Vector3(x, heightAt(sectionAt(xs, crests, x), base, scale) + .035, riverCenterAt(x) + side * (channelWidth / 2 + offset))
     })
-    addLine(group, points, 0xe9e4c9, .9)
+    addLine(group, points, 0x9bd6f5, .9)
   }
   const fittings = engineeringBatch(group, side < 0 ? '左岸阶梯浆砌石护岸与防汛步道' : '右岸阶梯浆砌石护岸与防汛步道', lowGpu)
   for (let i = 0; i <= (lowGpu ? 22 : 44); i++) {
     const x = lerp(xs[0], xs[xs.length - 1], i / (lowGpu ? 22 : 44)), y = heightAt(sectionAt(xs, crests, x), base, scale), center = riverCenterAt(x)
     fittings.box(.1, .72, .1, 0xd1d5bf, x, y + .36, center + side * (channelWidth / 2 + 8))
     if (i % 2 === 0) { fittings.cylinder(.09, 1.1, 0xeee6c9, x, .94, center + side * (channelWidth / 2 + .75)); fittings.cylinder(.1, .25, 0xc84f3b, x, 1.48, center + side * (channelWidth / 2 + .75)) }
-    for (const [offset, fraction] of [[1.7, .2], [3.1, .42], [4.7, .7]]) fittings.box(.055, .025, .75, 0x66766d, x, lerp(.52, y, fraction) + .025, center + side * (channelWidth / 2 + offset - .35))
+    for (const [offset, fraction] of [[1.7, .2], [3.1, .42], [4.7, .7]]) fittings.box(.055, .025, .75, 0x2b455a, x, lerp(.52, y, fraction) + .025, center + side * (channelWidth / 2 + offset - .35))
   }
   fittings.finish()
 }
@@ -183,26 +183,26 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
   const current = sorted.map(s => num(s.level, base)), crest = sorted.map(s => num(s.crest, top)), warn = sorted.map(s => num(s.warn, base)), flows = sorted.map(s => num(s.flow))
   const averageFlow = flows.reduce((sum, value) => sum + value, 0) / Math.max(1, flows.length)
 
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(145, 2.6, 108), material(0x748454)); floor.position.y = -1.78; floor.receiveShadow = true; initial.add(floor)
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(145, 2.6, 108), material(0x0f2840)); floor.position.y = -1.78; floor.receiveShadow = true; initial.add(floor)
   // Layered floodplain, distant foothills, town blocks, storage gate and two road bridges.
   for (const side of [-1, 1]) {
-    addTerrainTile(initial, 0, side * 38, 136, 34, side * 1.7, side < 0 ? 0x607a50 : 0x6b8052)
+    addTerrainTile(initial, 0, side * 38, 136, 34, side * 1.7, side < 0 ? 0x133248 : 0x173b52)
     // Layered toe berm and floodplain terraces follow the sinuous river alignment.
     for (let i = 0; i < xs.length; i++) {
       const x = xs[i], bankZ = center(x) + side * 18.4
-      const berm = new THREE.Mesh(new THREE.BoxGeometry(110 / (count - 1) + .25, 1.35, 2.1), material(0x8a816b)); berm.position.set(x, .12, bankZ); berm.rotation.y = Math.sin(x * .075) * .035; berm.receiveShadow = true; initial.add(berm)
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(110 / (count - 1) + .28, .16, 2.3), material(0x6d8154)); cap.position.set(x, .87, bankZ); initial.add(cap)
+      const berm = new THREE.Mesh(new THREE.BoxGeometry(110 / (count - 1) + .25, 1.35, 2.1), material(0x2d485e)); berm.position.set(x, .12, bankZ); berm.rotation.y = Math.sin(x * .075) * .035; berm.receiveShadow = true; initial.add(berm)
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(110 / (count - 1) + .28, .16, 2.3), material(0x1d4a5c)); cap.position.set(x, .87, bankZ); initial.add(cap)
     }
     for (let i = 0; i < 9; i += 1) {
       const x = -50 + i * 12.5, z = side * (24 + (i % 3) * 1.8) + center(x)
-      const terrace = new THREE.Mesh(new THREE.BoxGeometry(10, 0.28, 5.5), material(i % 2 ? 0x82965b : 0x657d4d)); terrace.position.set(x, 0.85 + (i % 3) * 0.18, z); terrace.castShadow = true; initial.add(terrace)
-      if (i % 2 === 0) { const tree = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 7), material(0x426b45)); tree.position.set(x, 1.6, z + side * 2.5); initial.add(tree) }
+      const terrace = new THREE.Mesh(new THREE.BoxGeometry(10, 0.28, 5.5), material(i % 2 ? 0x194359 : 0x133548)); terrace.position.set(x, 0.85 + (i % 3) * 0.18, z); terrace.castShadow = true; initial.add(terrace)
+      if (i % 2 === 0) { const tree = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.2, 7), material(0x1b4e5a)); tree.position.set(x, 1.6, z + side * 2.5); initial.add(tree) }
     }
   }
   for (let i = 0; i < 14; i += 1) {
     const x = -37 + i * 5.5, z = (i % 2 ? 1 : -1) * (32 + (i % 3) * 2), h = 2.2 + (i % 4) * 0.65
-    const house = new THREE.Mesh(new THREE.BoxGeometry(2.8, h, 2.6), material([0xc8b89b, 0xb7c4b1, 0xc8d0c7][i % 3])); house.position.set(x, h / 2, z); house.castShadow = true; initial.add(house)
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.05, 4), material(0x8f6550)); roof.position.set(x, h + 0.45, z); roof.rotation.y = Math.PI / 4; initial.add(roof)
+    const house = new THREE.Mesh(new THREE.BoxGeometry(2.8, h, 2.6), material([0xb2c4d4, 0xc2d2df, 0xd1dde6][i % 3])); house.position.set(x, h / 2, z); house.castShadow = true; initial.add(house)
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.05, 4), material(0x354d63)); roof.position.set(x, h + 0.45, z); roof.rotation.y = Math.PI / 4; initial.add(roof)
   }
   addBridge(initial, -20, center(-20), -0.24, Math.max(...crest.map(v => heightAt(v, base, scale))) + 1.7, engine.lowGpu); addBridge(initial, 27, center(27), .22, Math.max(...crest.map(v => heightAt(v, base, scale))) + 1.7, engine.lowGpu)
   addHydrometricStation(initial, -37, center(-37), heightAt(sectionAt(xs, crest, -37), base, scale), engine.lowGpu)
@@ -217,7 +217,7 @@ function makeScene(engine, sections, view, tasks, stormRefs) {
   addBank(initial, xs, -1, crest, base, scale, width, engine.lowGpu); addBank(initial, xs, 1, crest, base, scale, width, engine.lowGpu)
   const water = addWaterSurface(initial, xs, current, base, scale, P.clarified, 0.88, true, engine.lowGpu)
   // Narrow/deep thalweg with shallow margins follows section chainage and the meander centerline.
-  const channelEdge = new THREE.Mesh(new THREE.TubeGeometry(riverCurve, 180, .09, 6, false), material(0x66745e)); channelEdge.position.y = .67; initial.add(channelEdge)
+  const channelEdge = new THREE.Mesh(new THREE.TubeGeometry(riverCurve, 180, .09, 6, false), material(0x224b63)); channelEdge.position.y = .67; initial.add(channelEdge)
   const tint = water.mesh.geometry.getAttribute('color'), cool = new THREE.Color(0x287a95), warm = new THREE.Color(0xe4ae64), alert = new THREE.Color(0xd35b41), waterColor = new THREE.Color()
   // Longitudinal flood-crest gradient is derived exclusively from model sections.
   for (let i = 0; i < tint.count; i++) {
@@ -348,7 +348,7 @@ export default function FloodRouting3D({ profileData, hour, onHourChange, river 
     engine.scene.background = new THREE.Color(background)
     engine.scene.fog = new THREE.Fog(background, night ? 80 : 100, night ? 175 : 205)
     engine.sun.color.setHex(night ? 0x8da9d5 : 0xfff0d6); engine.sun.intensity = night ? 0.5 : 2.1
-    engine.hemi.color.setHex(night ? 0x809cc8 : 0xdaf2ff); engine.hemi.groundColor.setHex(night ? 0x172c42 : 0x728367); engine.hemi.intensity = night ? 0.6 : 1.35
+    engine.hemi.color.setHex(night ? 0x809cc8 : 0xdaf2ff); engine.hemi.groundColor.setHex(night ? 0x172c42 : 0x1b374e); engine.hemi.intensity = night ? 0.6 : 1.35
     engine.refreshShadow?.(); engine.markActive(100)
   }, [engine, theme])
   useEffect(() => {

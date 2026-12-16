@@ -81,9 +81,9 @@ export class PumpStationWorld {
   build() {
     const base = new THREE.Group(); base.name = 'pump-station-base'
     const lowGpu = !!this.engine.lowGpu
-    const groundMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.groundPlate }) : new THREE.MeshStandardMaterial({ color: P.groundPlate, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(84, 68), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
-    const roadMat = lowGpu ? new THREE.MeshLambertMaterial({ color: P.asphalt }) : new THREE.MeshStandardMaterial({ color: P.asphalt, roughness: .95 })
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(84, 2.6, 68), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x3d4851 }) : new THREE.MeshStandardMaterial({ color: 0x3d4851, roughness: .98 })); skirt.position.set(0, -1.42, 0); skirt.receiveShadow = true; base.add(skirt)
+    const groundMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x0f2840 }) : new THREE.MeshStandardMaterial({ color: 0x0f2840, roughness: .94 }), ground = new THREE.Mesh(new THREE.PlaneGeometry(84, 68), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; base.add(ground)
+    const roadMat = lowGpu ? new THREE.MeshLambertMaterial({ color: 0x172b40 }) : new THREE.MeshStandardMaterial({ color: 0x172b40, roughness: .95 })
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(84, 2.6, 68), lowGpu ? new THREE.MeshLambertMaterial({ color: 0x162b40 }) : new THREE.MeshStandardMaterial({ color: 0x162b40, roughness: .98 })); skirt.position.set(0, -1.42, 0); skirt.receiveShadow = true; base.add(skirt)
     const road = new THREE.Mesh(new THREE.PlaneGeometry(65, 24), roadMat); road.rotation.x = -Math.PI / 2; road.position.set(0, -.035, 18); base.add(road)
     const types = this.kind === 'storage' ? ['ps_wetwell', 'ps_storage_tank'] : this.kind === 'integrated' ? ['ps_prefab'] : ['ps_wetwell', 'ps_pumps_crane']
     const positions = this.kind === 'storage' ? [[-17, 0, -2], [9, 0, -1]] : this.kind === 'integrated' ? [[-1, 0, -2]] : [[-17, 0, -2], [7, 0, -2]]
@@ -160,7 +160,7 @@ export class PumpStationWorld {
     this.night = theme === 'night'
     this.engine.scene.background = new THREE.Color(this.night ? 0x040b16 : 0x0b1f38)
     if (!this.ambientLight) {
-      this.ambientLight = new THREE.HemisphereLight(0xd8edff, 0x627154, 1.25); this.ambientLight.name = 'pump-daylight'; this.root.add(this.ambientLight)
+      this.ambientLight = new THREE.HemisphereLight(0xd8edff, 0x1b374e, 1.25); this.ambientLight.name = 'pump-daylight'; this.root.add(this.ambientLight)
       this.sunLight = new THREE.DirectionalLight(0xfff2d5, 2.2); this.sunLight.position.set(-28, 46, 24); this.sunLight.name = 'pump-sunlight'; this.sunLight.castShadow = !this.engine.lowGpu; this.root.add(this.sunLight)
     }
     this.ambientLight.intensity = this.night ? .36 : 1.25; this.sunLight.intensity = this.night ? .18 : 2.2; this.sunLight.color.setHex(this.night ? 0x7296c7 : 0xfff2d5)
@@ -197,7 +197,7 @@ export class PumpStationWorld {
     }
     const low = !!this.engine.lowGpu
     const material = (color, roughness = .9) => low ? new THREE.MeshLambertMaterial({ color }) : new THREE.MeshStandardMaterial({ color, roughness })
-    const asphalt = material(0x343d45), stripe = material(0xf3e8bd), fence = material(0x62727b), turf = material(0x73a66b), trunk = material(0x72523b), leaf = material(0x4f8754), wall = material(0xd9d5c8), roof = material(0x677987), sign = material(0x173e55)
+    const asphalt = material(0x172b40), stripe = material(0x8ecdf0), fence = material(0x62727b), turf = material(0x123047), trunk = material(0x364754), leaf = material(0x1b4e5a), wall = material(0xb8cadb), roof = material(0x677987), sign = material(0x173e55)
     const block = (w, h, d, x, y, z, mat, name) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); mesh.position.set(x, y + h / 2, z); mesh.castShadow = !low; mesh.receiveShadow = true; if (name) mesh.name = name; this.root.add(mesh); return mesh }
     // Asphalt approach, painted parking bays, and the gated station entrance.
     const approach = new THREE.Mesh(new THREE.PlaneGeometry(7, 24), asphalt); approach.rotation.x = -Math.PI / 2; approach.position.set(0, -.015, 18); approach.receiveShadow = true; this.root.add(approach)

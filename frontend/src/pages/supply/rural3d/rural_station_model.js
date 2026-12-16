@@ -34,8 +34,8 @@ export function build(opts = {}) {
     quartz: material(0xb1c7ff, { transparent: true, opacity: 0.19, side: THREE.DoubleSide, depthWrite: false, roughness: 0.08, metalness: 0 }),
     uv: material(0x9977ff, { emissive: 0x593dff, emissiveIntensity: 1.5 }),
     signal: material(0x42daab, { emissive: 0x42daab, emissiveIntensity: 0.7 }),
-    hill: material(0x47764f, { roughness: 1, metalness: 0 }), pine: material(0x28583d, { roughness: 1, metalness: 0 }),
-    soil: material(0x514b42, { roughness: 1, metalness: 0 }), foliage: material(0x568653, { roughness: 1, metalness: 0 }), stream: material(0x4eabc0, { roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.84 }),
+    hill: material(0x153a4f, { roughness: 1, metalness: 0 }), pine: material(0x164250, { roughness: 1, metalness: 0 }),
+    soil: material(0x22374a, { roughness: 1, metalness: 0 }), foliage: material(0x1b4f5b, { roughness: 1, metalness: 0 }), stream: material(0x4eabc0, { roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.84 }),
     wall: material(0xe7e2d2, { roughness: 0.9, metalness: 0 }), roof: material(0x343b3b, { roughness: 0.84, metalness: 0 }),
     pipe: material(0x5c7278, { roughness: 0.62, metalness: 0.4 }),
   }

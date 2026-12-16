@@ -91,7 +91,8 @@ export async function build(opts = {}) {
   shellParts.box(64, 0.12, 5.2, 0, 0.38, -24.8, M.concreteDark)
   for (let i = 2; i < PROFILE.length - 1; i++) {
     const a = PROFILE[i], b = PROFILE[i + 1]
-    addShell(strip([a[0], a[1] + 0.04], [b[0], b[1] + 0.04], M.grass.clone()), a[1] === b[1] ? '背水侧马道草皮' : '背水草坡')
+    const turfMat = M.grass.clone(); turfMat.color.setHex(0x164254)
+    addShell(strip([a[0], a[1] + 0.04], [b[0], b[1] + 0.04], turfMat), a[1] === b[1] ? '背水侧马道草皮' : '背水草坡')
     sliceStarted = await yieldBuildSlice(opts, sliceStarted)
   }
   // Multi-level crest road, wave wall and drainage shoulders.
@@ -272,10 +273,10 @@ export async function build(opts = {}) {
   group.add(station);
   // Floodplain context: fields, village houses, tree rows and a service track.
   const scenery = new THREE.Group(); scenery.name = '堤防周边农田与村庄'
-  const fieldMat = new THREE.MeshStandardMaterial({ color: 0x78994d, roughness: 1 })
+  const fieldMat = new THREE.MeshStandardMaterial({ color: 0x14364a, roughness: 1 })
   const field = new THREE.Mesh(new THREE.PlaneGeometry(120, 44), fieldMat); field.rotation.x = -Math.PI / 2; field.position.set(0, -0.16, 39); field.receiveShadow = true; scenery.add(field)
   // Open longitudinal drain at the downstream toe, with gravel bedding and collector pipe.
-  const drainBed = new THREE.Mesh(new THREE.BoxGeometry(64, 0.18, 1.4), earthMaterial(0x68746a)); drainBed.position.set(0, 0.12, 31); scenery.add(drainBed)
+  const drainBed = new THREE.Mesh(new THREE.BoxGeometry(64, 0.18, 1.4), earthMaterial(0x2b4152)); drainBed.position.set(0, 0.12, 31); scenery.add(drainBed)
   const drainWater = new THREE.Mesh(new THREE.BoxGeometry(64, 0.08, 0.62), new THREE.MeshStandardMaterial({ color: 0x438c9a, roughness: 0.25, transparent: true, opacity: 0.72 })); drainWater.position.set(0, 0.24, 31); scenery.add(drainWater)
   const drainage = new PartBuilder();
   for (const z of [30.45, 31.55]) drainage.boxC(64, .32, .16, 0, .24, z, M.concreteLight);
@@ -287,10 +288,10 @@ export async function build(opts = {}) {
   const drainPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 64, 12), M.pipeGray.clone()); drainPipe.rotation.z = Math.PI / 2; drainPipe.position.set(0, 0.42, 30); scenery.add(drainPipe)
   const village = new PartBuilder()
   const wallMat = earthMaterial(0xe8e6dc), roofMat = earthMaterial(0x384b57), ridgeMat = earthMaterial(0x68797c)
-  const windowMat = earthMaterial(0x284352), timberMat = earthMaterial(0x645345), stoneMat = earthMaterial(0x929a8c)
-  const treeMats = [0x3d6c48, 0x507e4a, 0x679152].map(earthMaterial), trunkMat = earthMaterial(0x72533b)
-  const fieldMats = [0x8eaa59, 0x6b8d43].map(earthMaterial), ditchMat = earthMaterial(0x426b70)
-  const rockBase = earthMaterial(0x36434a), weatheredRock = earthMaterial(0x667064)
+  const windowMat = earthMaterial(0x284352), timberMat = earthMaterial(0x645345), stoneMat = earthMaterial(0x556c80)
+  const treeMats = [0x184754, 0x1e5360, 0x255f6b].map(earthMaterial), trunkMat = earthMaterial(0x364754)
+  const fieldMats = [0x173e52, 0x123044].map(earthMaterial), ditchMat = earthMaterial(0x1b4c60)
+  const rockBase = earthMaterial(0x1e2e3d), weatheredRock = earthMaterial(0x2c4052)
   // A continuous cutaway foundation supports both the levee and floodplain.
   parts.boxC(64, 1.2, 76, 0, -4.6, 0, rockBase)
   village.boxC(120, 0.8, 44, 0, -0.56, 39, weatheredRock)
@@ -345,7 +346,7 @@ export async function build(opts = {}) {
   // Daylight starts bright; the theme event updates these existing light objects.
   const daylight = new THREE.Group(); daylight.name = '堤防日照灯光';
   const sun = new THREE.DirectionalLight(0xffedc2, 2.1); sun.position.set(-32, 52, -24); sun.castShadow = true; daylight.add(sun)
-  const fill = new THREE.HemisphereLight(0xcce8ff, 0x71804c, 1.15); daylight.add(fill); scenery.add(daylight)
+  const fill = new THREE.HemisphereLight(0xcce8ff, 0x1b374e, 1.15); daylight.add(fill); scenery.add(daylight)
   scenery.userData.daylight = daylight
   group.add(scenery)
   if (opts.lowGpu) {
