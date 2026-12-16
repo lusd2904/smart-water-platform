@@ -301,48 +301,85 @@ func t29i3KeyVerifier(code, credential string) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// t29i3WriteDeviceKey 同步写入设备密钥目录（仅当 SW_IOT_DEVICE_KEY_DIR 已配置）并返回对应的派生 verifier。
-// 未配置密钥目录时返回空串与 nil，由调用方决定是否回退旧摘要存储。
-func t29i3WriteDeviceKey(code, rawSecret string) (string, error) {
+// t29i3StagedKey 表示已落盘同步但尚未原子替换正式路径的设备密钥句柄，用于与数据库事务协调。
+type t29i3StagedKey struct {
+	tmp       string
+	path      string
+	committed bool
+}
+
+func (s *t29i3StagedKey) Commit() error {
+	if s == nil || s.committed {
+		return nil
+	}
+	if err := os.Rename(s.tmp, s.path); err != nil {
+		return errors.New("cannot publish device key")
+	}
+	s.committed = true
+	return nil
+}
+
+func (s *t29i3StagedKey) Rollback() {
+	if s == nil || s.committed {
+		return
+	}
+	_ = os.Remove(s.tmp)
+}
+
+func (s *t29i3StagedKey) RemovePublished() {
+	if s == nil || !s.committed {
+		return
+	}
+	_ = os.Remove(s.path)
+	s.committed = false
+}
+
+// t29i3StageDeviceKey 准备写入设备密钥文件（仅当 SW_IOT_DEVICE_KEY_DIR 已配置）并返回句柄与派生 verifier。
+// 在调用 Commit 前不会覆盖既有正式密钥文件；未配置密钥目录时返回 (nil, "", nil)。
+func t29i3StageDeviceKey(code, rawSecret string) (*t29i3StagedKey, string, error) {
 	if strings.TrimSpace(os.Getenv("SW_IOT_DEVICE_KEY_DIR")) == "" {
-		return "", nil
+		return nil, "", nil
 	}
 	dir, err := t29i3KeyDir(true)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	path, err := t29i3KeyPath(dir, code)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	hexKey := strings.TrimSpace(rawSecret)
 	if decoded, decErr := hex.DecodeString(hexKey); decErr != nil || len(decoded) != sha256.Size {
 		sum := sha256.Sum256([]byte(rawSecret))
 		hexKey = hex.EncodeToString(sum[:])
 	}
+	verifier, err := t29i3KeyVerifier(code, hexKey)
+	if err != nil {
+		return nil, "", err
+	}
 	f, err := os.CreateTemp(dir, ".device-key-*")
 	if err != nil {
-		return "", errors.New("cannot create device key")
+		return nil, "", errors.New("cannot create device key")
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
 	if err := f.Chmod(0600); err != nil {
 		_ = f.Close()
-		return "", errors.New("cannot secure device key")
+		_ = os.Remove(tmp)
+		return nil, "", errors.New("cannot secure device key")
 	}
 	if _, err := f.WriteString(hexKey); err != nil {
 		_ = f.Close()
-		return "", errors.New("cannot write device key")
+		_ = os.Remove(tmp)
+		return nil, "", errors.New("cannot write device key")
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		return "", errors.New("cannot persist device key")
+		_ = os.Remove(tmp)
+		return nil, "", errors.New("cannot persist device key")
 	}
 	if err := f.Close(); err != nil {
-		return "", errors.New("cannot close device key")
+		_ = os.Remove(tmp)
+		return nil, "", errors.New("cannot close device key")
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return "", errors.New("cannot publish device key")
-	}
-	return t29i3KeyVerifier(code, hexKey)
+	return &t29i3StagedKey{tmp: tmp, path: path}, verifier, nil
 }

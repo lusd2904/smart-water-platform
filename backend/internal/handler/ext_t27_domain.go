@@ -94,7 +94,7 @@ func t27ScopeRequestAllowed(c *gin.Context, db *gorm.DB) bool {
 			return false
 		}
 	}
-	for _, key := range []string{"orgId", "plantId"} {
+	for _, key := range []string{"orgId", "regionId", "plantId"} {
 		raw := c.Query(key)
 		if raw == "" {
 			continue
@@ -108,7 +108,7 @@ func t27ScopeRequestAllowed(c *gin.Context, db *gorm.DB) bool {
 			resp.Fail(c, http.StatusNotFound, "厂站不存在或无权访问")
 			return false
 		}
-		if key == "orgId" {
+		if key == "orgId" || key == "regionId" {
 			var org model.Org
 			if db.Where("id = ?", id).Take(&org).Error != nil || !strings.HasPrefix(org.Path, sc.Org.Path) {
 				resp.Fail(c, http.StatusNotFound, "组织不存在或无权访问")
@@ -205,6 +205,53 @@ func (h *H) t27WaterBalance(c *gin.Context) {
 	ids := mw.Get(c).PlantIDs
 	now := time.Now()
 	scope := t27SupplyScope(c)
+	// 支持在已授权范围内按 regionId / orgId / plantId 收窄水量平衡汇总口径
+	if regionRaw := strings.TrimSpace(c.Query("regionId")); regionRaw != "" || strings.TrimSpace(c.Query("orgId")) != "" {
+		raw := regionRaw
+		if raw == "" {
+			raw = strings.TrimSpace(c.Query("orgId"))
+		}
+		if orgID, err := strconv.ParseUint(raw, 10, 32); err == nil && orgID > 0 {
+			var targetOrg model.Org
+			if h.DB.Where("id = ?", uint(orgID)).Take(&targetOrg).Error == nil && strings.HasPrefix(targetOrg.Path, mw.Get(c).Org.Path) {
+				var subOrgs []model.Org
+				h.DB.Select("id").Where("path LIKE ?", targetOrg.Path+"%").Find(&subOrgs)
+				orgSet := make([]uint, 0, len(subOrgs))
+				for _, o := range subOrgs {
+					orgSet = append(orgSet, o.ID)
+				}
+				if len(orgSet) > 0 && len(ids) > 0 && t27Has(h.DB, &model.Plant{}) {
+					var scopedPlants []model.Plant
+					h.DB.Select("id").Where("id IN ? AND org_id IN ?", ids, orgSet).Order("id").Find(&scopedPlants)
+					narrow := make([]uint, 0, len(scopedPlants))
+					for _, p := range scopedPlants {
+						narrow = append(narrow, p.ID)
+					}
+					ids = narrow
+				} else {
+					ids = nil
+				}
+				targetPath := targetOrg.Path
+				narrowIDs := ids
+				baseScope := scope
+				scope = func(db *gorm.DB) *gorm.DB {
+					if len(narrowIDs) == 0 {
+						return db.Where("1 = 0")
+					}
+					return baseScope(db).Where("plant_id IN ? AND org_path LIKE ?", narrowIDs, targetPath+"%")
+				}
+			}
+		}
+	}
+	if plantRaw := strings.TrimSpace(c.Query("plantId")); plantRaw != "" {
+		if pid, err := strconv.ParseUint(plantRaw, 10, 32); err == nil && pid > 0 && t27Allowed(ids, uint(pid)) {
+			ids = []uint{uint(pid)}
+			baseScope := scope
+			scope = func(db *gorm.DB) *gorm.DB {
+				return baseScope(db).Where("plant_id = ?", uint(pid))
+			}
+		}
+	}
 	supply, sales := t27Missing("m³/d"), t27Missing("m³/d")
 	supplyCapacity := t27Missing("m³/d")
 	var supPlants []SupPlant

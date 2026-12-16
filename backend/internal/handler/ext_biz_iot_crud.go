@@ -151,15 +151,15 @@ func t29i6SecretHash(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func t29i6StoreSecret(code, secret string) (string, error) {
-	verifier, err := t29i3WriteDeviceKey(code, secret)
+func t29i6StageSecret(code, secret string) (*t29i3StagedKey, string, error) {
+	staged, verifier, err := t29i3StageDeviceKey(code, secret)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if verifier != "" {
-		return verifier, nil
+		return staged, verifier, nil
 	}
-	return t29i6SecretHash(secret), nil
+	return nil, t29i6SecretHash(secret), nil
 }
 
 func t29i6NewSecret() (string, error) {
@@ -193,13 +193,20 @@ func (h *H) t29i6DeviceCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusConflict, "设备码已存在")
 		return
 	}
-	secretHash, err := t29i6StoreSecret(in.IotCode, in.Secret)
+	staged, secretHash, err := t29i6StageSecret(in.IotCode, in.Secret)
 	if err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "设备密钥写入失败")
 		return
 	}
+	defer staged.Rollback()
 	dev := IotDevice{IotCode: in.IotCode, Name: in.Name, ProductKey: in.ProductKey, PlantID: in.PlantID, TargetType: in.TargetType, TargetID: in.TargetID, Lng: in.Lng, Lat: in.Lat, Battery: in.Battery, SecretHash: secretHash}
-	if err := h.DB.Create(&dev).Error; err != nil {
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&dev).Error; err != nil {
+			return err
+		}
+		return staged.Commit()
+	}); err != nil {
+		staged.RemovePublished()
 		resp.Fail(c, http.StatusInternalServerError, "设备注册失败")
 		return
 	}
@@ -238,15 +245,24 @@ func (h *H) t29i6DeviceUpdate(c *gin.Context) {
 		return
 	}
 	updates := map[string]any{"name": in.Name, "target_type": in.TargetType, "target_id": in.TargetID, "lng": in.Lng, "lat": in.Lat, "battery": in.Battery}
+	var staged *t29i3StagedKey
 	if in.Secret != "" {
-		secretHash, err := t29i6StoreSecret(dev.IotCode, in.Secret)
+		var secretHash string
+		var err error
+		staged, secretHash, err = t29i6StageSecret(dev.IotCode, in.Secret)
 		if err != nil {
 			resp.Fail(c, http.StatusInternalServerError, "设备密钥更新失败")
 			return
 		}
+		defer staged.Rollback()
 		updates["secret_hash"] = secretHash
 	}
-	if err := h.DB.Model(&dev).Updates(updates).Error; err != nil {
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&dev).Updates(updates).Error; err != nil {
+			return err
+		}
+		return staged.Commit()
+	}); err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "设备信息保存失败")
 		return
 	}
@@ -404,25 +420,40 @@ func (h *H) t29i6DeviceImport(c *gin.Context) {
 		return
 	}
 	credentials := make([]gin.H, 0, len(inputs))
+	stagedKeys := make([]*t29i3StagedKey, 0, len(inputs))
+	defer func() {
+		for _, sk := range stagedKeys {
+			sk.Rollback()
+		}
+	}()
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		for _, in := range inputs {
 			secret, err := t29i6NewSecret()
 			if err != nil {
 				return err
 			}
-			secretHash, err := t29i6StoreSecret(in.IotCode, secret)
+			staged, secretHash, err := t29i6StageSecret(in.IotCode, secret)
 			if err != nil {
 				return err
 			}
+			stagedKeys = append(stagedKeys, staged)
 			dev := IotDevice{IotCode: in.IotCode, Name: in.Name, ProductKey: in.ProductKey, PlantID: in.PlantID, TargetType: in.TargetType, TargetID: in.TargetID, Lng: in.Lng, Lat: in.Lat, Battery: in.Battery, SecretHash: secretHash}
 			if err := tx.Create(&dev).Error; err != nil {
 				return err
 			}
 			credentials = append(credentials, gin.H{"iotCode": in.IotCode, "secret": secret})
 		}
+		for _, sk := range stagedKeys {
+			if err := sk.Commit(); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
+		for _, sk := range stagedKeys {
+			sk.RemovePublished()
+		}
 		resp.Fail(c, http.StatusInternalServerError, "设备批量导入失败，未写入部分数据")
 		return
 	}
