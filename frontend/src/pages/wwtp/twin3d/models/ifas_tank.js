@@ -76,6 +76,7 @@ function makeCarrierGeo() {
 
 export function build(opts = {}) {
   let sk, carriers, curStorm = 0
+  const detail = !opts.lowGpu
   const cfg = {
     type: meta.type, W: meta.size.w, D: meta.size.d, size: meta.size,
     fAna: 0.12, fAnox: 0.24, bubbles: 1450, dropStep: 5, foamK: 0.38, boilN: 160,
@@ -94,6 +95,53 @@ export function build(opts = {}) {
       }
       for (const x of [xA, xB]) {
         chamferCoping(pb, 2 * zIn - 0.6, tI + 0.18, 0.12, x, HT, 0, 'z', mats.concTop, 0.045)
+      }
+
+      // ---------- 1a. 跨廊道检修桥与 IFAS 泥膜复合设备 ----------
+      // 桥架跨越各廊道，双横杆安全护栏沿两侧连续布置。
+      const bx0 = xA + 0.95, bx1 = bx0 + 1.15, by = HT + 0.04, bz0 = -zIn + 0.42, bz1 = zIn - 0.42
+      walkway(pb, bx0, bz0, bx1, bz1, by, mats)
+      for (const x of [bx0, bx1]) {
+        for (const z of [bz0, bz1]) pb.boxC(0.09, 1.1, 0.09, x, by + 0.55, z, mats.rail)
+        pb.boxC(0.055, 0.055, Math.abs(bz1 - bz0), x, by + 1.1, 0, mats.rail)
+        pb.boxC(0.04, 0.04, Math.abs(bz1 - bz0), x, by + 0.58, 0, mats.rail)
+      }
+      for (let z = bz0 + 2; z < bz1; z += 4) {
+        pb.boxC(0.12, 0.28, 0.12, bx0, by - 0.12, z, mats.steel)
+        pb.boxC(0.12, 0.28, 0.12, bx1, by - 0.12, z, mats.steel)
+      }
+
+      // 每条廊道的潜水推流器：导杆、提升葫芦架、导流罩与三叶轮。
+      for (let i = 0; i < NL; i++) {
+        const z = laneZ[i], mx = xA - 2.1, my = 2.0
+        pb.boxC(0.08, HT - 0.55, 0.08, mx - 0.58, (HT + 0.55) / 2, z, mats.ss)
+        pb.boxC(0.08, HT - 0.55, 0.08, mx + 0.58, (HT + 0.55) / 2, z, mats.ss)
+        pb.boxC(1.45, 0.12, 0.18, mx, HT + 0.12, z, mats.steel)
+        pb.boxC(0.52, 0.42, 0.42, mx, HT + 0.4, z, mats.motor)
+        if (detail) {
+          pb.boxC(0.26, 0.16, 0.2, mx, HT + 0.69, z, mats.dark)
+          pb.cyl(0.035, 0.42, mx + 0.47, HT + 0.4, z, mats.ss, 8, 0, 0, Math.PI / 2)
+          pb.add(new THREE.TorusGeometry(0.12, 0.018, 6, 12), mats.yellow, mx, HT + 0.68, z, Math.PI / 2, 0, 0)
+        }
+        pb.add(new THREE.CylinderGeometry(0.34, 0.48, 0.72, detail ? 12 : 8, 1, true), mats.ss, mx, my, z, Math.PI / 2, 0, 0)
+        pb.add(new THREE.CylinderGeometry(0.055, 0.055, 0.46, 8), mats.steel, mx + 0.55, my, z, 0, 0, Math.PI / 2)
+        for (let k = 0; k < 3; k++) {
+          const a = k * Math.PI * 2 / 3
+          pb.add(new THREE.BoxGeometry(0.3, 0.035, 0.1), mats.steel, mx + 0.77, my + Math.sin(a) * 0.17, z + Math.cos(a) * 0.17, a, 0, 0)
+        }
+
+        // 硝化液内回流泵、出水止回阀与拍门，布置在好氧末端回流渠侧。
+        const rx = xs + 1.05, ry = 0.72, rz = z
+        pb.box(0.72, 0.18, 0.62, rx, 0.09, rz, mats.conc)
+        pb.add(new THREE.CylinderGeometry(0.24, 0.24, 0.46, 12), mats.steel, rx, ry, rz, 0, 0, Math.PI / 2)
+        pb.add(new THREE.CylinderGeometry(0.16, 0.16, 0.4, 12), mats.motor, rx - 0.4, ry, rz, 0, 0, Math.PI / 2)
+        pb.add(new THREE.CylinderGeometry(0.19, 0.19, 0.26, 12), mats.ss, rx + 0.34, ry, rz, 0, 0, Math.PI / 2)
+        pb.add(new THREE.TorusGeometry(0.22, 0.035, 6, 16), mats.ss, rx + 0.52, ry, rz, 0, Math.PI / 2, 0)
+        pb.boxC(0.07, 0.42, 0.36, rx + 0.84, ry + 0.05, rz, mats.ss)
+        if (detail) {
+          for (const dz of [-0.18, 0.18]) pb.cyl(0.022, 0.32, rx - 0.4, ry, rz + dz, mats.dark, 8)
+          pb.boxC(0.34, 0.06, 0.32, rx, 1.1, rz, mats.dark)
+        }
       }
       // 各廊道分区隔墙过水孔框 + 流化导流斜板 + 防填料倒流格栅
       for (let i = 0; i < NL; i++) {
@@ -141,6 +189,9 @@ export function build(opts = {}) {
         }
         // 筛网底部空气刀（Air Knife）反吹扫管 + 上引阀门
         pb.add(new THREE.CylinderGeometry(0.055, 0.055, laneW - 0.36, 8), mats.ss, xs - 0.28, 0.42, laneZ[i], Math.PI / 2, 0, 0)
+        if (detail) for (let z = lz0(i) + 0.38; z < lz1(i) - 0.25; z += 0.28) {
+          pb.add(new THREE.ConeGeometry(0.035, 0.09, 6), mats.ss, xs - 0.28, 0.42, z, Math.PI / 2, 0, 0)
+        }
         pipeRun(pb, [[xs - 0.28, 0.42, lz0(i) + 0.28], [xs - 0.28, HT + 0.45, lz0(i) + 0.28], [xs - 0.72, HT + 0.45, lz0(i) + 0.28]], 0.05, mats.air, { flanges: false })
         valve(pb, new THREE.Vector3(xs - 0.28, HT + 0.45, lz0(i) + 0.28), new THREE.Vector3(1, 0, 0), 0.07, mats, false)
       }
@@ -168,7 +219,7 @@ export function build(opts = {}) {
       }
 
       // ---------- 4. 大量悬浮随水流翻滚的生物填料颗粒（单 InstancedMesh，1 draw call） ----------
-      const R = rng(23), N = 4600
+      const R = rng(23), N = opts.lowGpu ? 720 : 4600
       const cg = makeCarrierGeo()
       const cm = new THREE.MeshStandardMaterial({
         color: 0xffffff, map: carrierTex(), roughness: 0.55, metalness: 0,

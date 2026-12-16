@@ -58,6 +58,7 @@ function elecButterflyValve(pb, p, axis, r) {
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = []
+  const detail = !opts.lowGpu
   const X1 = 22, Z1 = 11, T = 0.4, H = 7.0, FL = 0.3
   const WL = 5.0, WH = 6.2, PARK = 6.8, PY = 1.2, L = 6.5, CYCLE = 60
   const WY = H + 0.08, yd = WY + 0.06
@@ -149,8 +150,10 @@ export function build(opts = {}) {
     pb.box(CW - 0.6, 2.3, 0.22, xc, FL, -ZI + 1.15, M.concrete) // 厌氧进水稳流折流墙
 
     // 池内不锈钢检修爬梯（+Z 侧壁）
-    for (const dx of [-0.22, 0.22]) pb.cyl(0.022, H - 0.6, xa + 2.2 + dx, (H + 0.6) / 2, ZI - 0.12, SS, 8)
-    for (let y = 1.0; y < H; y += 0.42) pb.cyl(0.015, 0.44, xa + 2.2, y, ZI - 0.12, SS, 6, 0, 0, Math.PI / 2)
+    if (detail) {
+      for (const dx of [-0.22, 0.22]) pb.cyl(0.022, H - 0.6, xa + 2.2 + dx, (H + 0.6) / 2, ZI - 0.12, SS, 8)
+      for (let y = 1.0; y < H; y += 0.42) pb.cyl(0.015, 0.44, xa + 2.2, y, ZI - 0.12, SS, 6, 0, 0, Math.PI / 2)
+    }
   })
 
   // 进水总管（-Z）、出水总管（+Z），及管墩
@@ -158,6 +161,20 @@ export function build(opts = {}) {
   flange(pb, [-25.5, PY, FZ], 'x', 0.42, SS, 0.06)
   pipeRun(pb, [[XA[0] + CW - 0.7, PY, EZ], [23.2, PY, EZ], [23.2, 0.05, EZ]], 0.3, M.pipeGray, 16)
   for (let x = -21; x <= 21; x += 6) { pb.box(0.5, PY - 0.3, 0.5, x, 0, FZ, M.concreteLight); if (x > -11) pb.box(0.5, PY - 0.3, 0.5, x + 1, 0, EZ, M.concreteLight) }
+
+  // 排泥总管、池底集泥支管与手动闸阀（外包络内沿 -Z 池底布置）
+  const SY = 0.42, SLUDGE_Z = -ZI + 0.72
+  pipe(pb, [-21.4, SY, SLUDGE_Z], [21.4, SY, SLUDGE_Z], 0.14, M.pipeGray, 12)
+  for (const xc0 of cx) {
+    pipeRun(pb, [[xc0, SY, SLUDGE_Z], [xc0, SY, -ZI + 0.25], [xc0, 0.2, -ZI + 0.25]], 0.085, M.pipeGray, 8)
+    flange(pb, [xc0, SY, SLUDGE_Z], 'z', 0.19, SS, 0.045)
+    // 明杆闸阀：阀体、阀杆、手轮与支墩
+    pb.cyl(0.16, 0.24, xc0, SY, SLUDGE_Z, M.darkGray, 10, Math.PI / 2)
+    pb.cyl(0.025, 0.38, xc0, SY + 0.28, SLUDGE_Z, SS, 8)
+    pb.add(new THREE.TorusGeometry(0.14, 0.018, 6, 12), M.red, xc0, SY + 0.5, SLUDGE_Z, Math.PI / 2, 0, 0)
+    pb.box(0.38, 0.18, 0.38, xc0, 0.09, SLUDGE_Z, M.concreteLight)
+  }
+  pipeRun(pb, [[-22.5, SY, SLUDGE_Z], [-22.5, 0.2, SLUDGE_Z], [-25.3, 0.2, SLUDGE_Z]], 0.18, M.pipeGray, 12)
 
   // ── 池底微孔曝气盘阵列（单 InstancedMesh，1 draw call） ──
   {
@@ -216,7 +233,7 @@ export function build(opts = {}) {
       // 不锈钢锯齿堰槽 + 防浮渣挡板
       p.boxC(0.58, 0.42, 14.4, 0, 0.04, 0, SS)
       p.boxC(0.05, 0.46, 14.5, -0.36, -0.02, 0, SS)
-      for (let z = -6.8; z <= 6.8; z += 0.68) p.boxC(0.04, 0.09, 0.24, -0.27, 0.28, z, SS)
+      if (detail) for (let z = -6.8; z <= 6.8; z += 0.68) p.boxC(0.04, 0.09, 0.24, -0.27, 0.28, z, SS)
       // 双圆柱浮筒 + 不锈钢抱箍
       for (const s of [-1, 1]) {
         p.cyl(0.18, 13.4, s * 0.52, 0.1, 0, M.orange, 12, Math.PI / 2)
@@ -236,8 +253,20 @@ export function build(opts = {}) {
     { const p = new PartBuilder(), z0 = ZI + 0.15, zp = AZ - 0.45, ya = yd + 0.95
       p.cyl(0.04, 1.0, 0, yd + 0.5, z0, M.yellow, 8)
       p.box(0.3, 0.36, 0.16, 0, yd + 1.0, z0 + 0.1, M.yellow)
+      // 防雨变送器箱与 DO、MLSS、液位探头支架
+      p.boxC(0.38, 0.28, 0.3, 0.18, yd + 1.28, z0 + 0.14, M.ivory)
+      p.boxC(0.22, 0.035, 0.24, 0.18, yd + 1.45, z0 + 0.14, M.midGray)
+      p.cyl(0.026, 0.68, 0.32, yd + 0.38, z0 + 0.05, SS, 8)
       p.boxC(0.06, 0.06, z0 - zp, 0, ya, (z0 + zp) / 2, M.yellow)
       p.cyl(0.03, ya - 5.3, 0, (ya + 5.3) / 2, zp, M.yellow, 8)
+      if (detail) {
+        // 三支探头、带电缆夹的立管和仪表箱门铰链
+        for (const dx of [-0.1, 0, 0.1]) {
+          p.cyl(0.012, 0.62, dx, yd - 0.55, zp, SS, 6)
+          p.cyl(0.018, 0.08, dx, yd - 0.86, zp, M.darkGray, 8)
+        }
+        for (const yy of [yd + 0.6, yd + 0.9, yd + 1.2]) p.boxC(0.06, 0.035, 0.07, 0.07, yy, z0 + 0.12, SS)
+      }
       p.build(ins) }
     ins.position.set(xc + 2.5, 0, 0); group.add(ins)
     equip.push({ key: `inst-${i + 1}`, category: '仪表', object: ins, label: `${i + 1}#液位/DO 仪` })

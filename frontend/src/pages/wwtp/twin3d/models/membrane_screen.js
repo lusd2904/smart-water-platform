@@ -36,6 +36,7 @@ function chamferCoping(pb, len, w, h, x, y, z, axis, mat, ch = 0.05) {
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder()
+  const detail = !opts.lowGpu
   const H = 2.4, T = 0.4, FL = 0.3, WL = 1.8
   const X0 = -8, X1 = 8, ZI = 3.15, ZO = ZI + T, ZW = ZO + 1.0
   const CW = 1.8, ZC = [-2.1, 0, 2.1], XS = -0.9, TOP = 4.4
@@ -69,11 +70,18 @@ export function build(opts = {}) {
   const XG = -4.4
   for (const z of ZC) {
     for (const s of [-1, 1]) pb.box(0.14, H + 1.5 - FL, 0.16, XG, FL, z + s * (CW / 2 + 0.02), M.steel)
+    for (const s of [-1, 1]) pb.boxC(0.2, 0.08, 0.18, XG, 0.35, z + s * (CW / 2 + 0.16), M.darkGray)
     pb.boxC(0.22, 0.16, CW + 0.34, XG, H + 1.5, z, M.steel)
     pb.boxC(0.08, 1.1, CW - 0.06, XG, H + 0.5, z, M.pipeGray)
+    pb.boxC(0.18, 0.16, CW + 0.1, XG, H + 0.25, z, M.darkGray)
     pb.cyl(0.035, 1.0, XG, H + 2.0, z, SS, 8)
     pb.boxC(0.34, 0.36, 0.32, XG, H + 1.76, z, M.motorBlue)
     pb.add(new THREE.TorusGeometry(0.15, 0.02, 6, 16), M.darkGray, XG + 0.22, H + 1.76, z, 0, Math.PI / 2, 0)
+    if (detail) {
+      pb.boxC(0.12, 0.08, 0.12, XG, H + 2.25, z, M.ivory)
+      pb.cyl(0.022, 0.24, XG + 0.08, H + 2.0, z, M.steel, 8, 0, 0, Math.PI / 2)
+      for (let y = 0.55; y < H + 0.2; y += 0.5) pb.boxC(0.06, 0.035, 0.12, XG, y, z, M.yellow)
+    }
   }
 
   // ── 平台、走道、栏杆、楼梯 ──
@@ -107,6 +115,9 @@ export function build(opts = {}) {
     // 高压反冲洗电动电磁阀 + 压力表
     valve(pb, [XH, 4.75, z + 0.4], 'z', 0.045, M.steel, M.motorBlue, { act: 'box' })
     pb.cyl(0.045, 0.025, XH + 0.18, 4.95, z, M.ivory, 12, Math.PI / 2)
+    pb.cyl(0.078, 0.035, XH + 0.2, 5.0, z + 0.06, SS, 16, Math.PI / 2)
+    pb.cyl(0.052, 0.012, XH + 0.22, 5.0, z + 0.06, M.ivory, 16, Math.PI / 2)
+    if (detail) pb.boxC(0.012, 0.045, 0.012, XH + 0.23, 5.015, z + 0.06, M.red)
     // 反冲洗喷淋罩正面观察视窗（合入 pb，仅 1 draw call）
     pb.boxC(0.02, 0.52, CW * 0.58, XS - 0.68, 3.25, z, M.glassTint)
   }
@@ -150,7 +161,15 @@ export function build(opts = {}) {
     pb.cyl(0.025, 0.025, bx - 0.1, yd + 1.14, bz + 0.125, M.railing, 8, Math.PI / 2)
     pipeRun(pb, [[bx, yd + 1.0, bz - 0.08], [bx, yd + 0.1, bz - 0.18], [bx, yd + 0.1, ZI + 0.1]], 0.025, M.steel, 6)
   })
-  const lamps = cabinet(pb, group, 7.0, yd, ZO + 0.3, { face: '+z', w: 0.8, h: 1.7, d: 0.42 })
+  const lamps = cabinet(pb, group, 7.0, yd, ZO + 0.3, { face: '+z', w: 0.8, h: 1.7, d: 0.42, mat: SS })
+  // 现场 PLC 不锈钢柜防雨帽、底座和外露穿线管
+  pb.boxC(1.0, 0.08, 0.6, 7.0, yd + 1.88, ZO + 0.3, M.darkGray)
+  pb.boxC(0.88, 0.035, 0.54, 7.0, yd + 1.93, ZO + 0.3, SS)
+  if (detail) {
+    for (const x of [6.62, 7.38]) pb.boxC(0.035, 1.55, 0.025, x, yd + 0.92, ZO + 0.51, M.darkGray)
+    pipeRun(pb, [[7.36, yd + 0.15, ZO + 0.28], [7.55, yd + 0.15, ZO + 0.28], [7.55, yd + 0.02, 5.2]], 0.025, SS, 6)
+    pb.cyl(0.045, 0.06, 7.36, yd + 1.35, ZO + 0.54, M.red, 10, Math.PI / 2)
+  }
   plate(group, '膜格栅间', X1 + 0.012, 1.45, -1.9, 2.6, 0.7, Math.PI / 2)
   pb.build(group)
 
@@ -190,7 +209,8 @@ export function build(opts = {}) {
     p.box(1.56, 0.92, CW + 0.06, 0, TOP, 0, SS)
     p.box(1.62, 0.06, CW + 0.12, 0, TOP + 0.92, 0, M.steel)
     p.boxC(0.014, 0.44, CW * 0.56, 0.785, TOP + 0.46, 0, M.darkGray)                                          // 检修门
-    p.box(0.46, 0.32, 0.44, -0.25, TOP + 0.96, 0, M.darkGray)                                                // 减速箱
+    p.box(0.46, 0.32, 0.44, -0.25, TOP + 0.96, 0, M.darkGray)                                                // 摆线针轮减速箱
+    p.cyl(0.19, 0.09, -0.25, TOP + 0.96, -0.26, M.midGray, 16, Math.PI / 2)
     p.cyl(0.15, 0.5, -0.25, TOP + 1.12, 0.45, M.motorBlue, 16, Math.PI / 2)                                   // 驱动电机
     p.cyl(0.16, 0.05, -0.25, TOP + 1.12, 0.71, M.darkGray, 16, Math.PI / 2)
     // 顶部冲洗水与栅渣接料溜槽（接向回收渠与无轴螺旋输送机）
