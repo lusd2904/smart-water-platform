@@ -4,13 +4,21 @@
 
 .drh-meta-panel .hud-panel-b {
   min-width: 0;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.drh-meta-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .drh-meta-scroll {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 194px;
+  max-height: 196px;
   min-width: 0;
   overflow: auto;
   padding-right: 2px;
@@ -20,37 +28,38 @@
 .drh-meta-metrics {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
-.drh-meta-heading,
-.drh-meta-facts,
-.drh-meta-hits {
+.drh-meta-rule {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, .18);
+  background: linear-gradient(160deg, rgba(8, 25, 48, .72), rgba(4, 14, 29, .62));
+}
+
+.drh-meta-summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 9px;
+  gap: 4px 10px;
   min-width: 0;
   font-size: 11px;
-}
-
-.drh-meta-heading {
-  justify-content: space-between;
-  color: var(--hud-t1);
-}
-
-.drh-meta-facts {
   color: var(--hud-t2);
 }
 
-.drh-meta-facts b {
+.drh-meta-fact {
+  white-space: nowrap;
+}
+
+.drh-meta-fact b {
   color: var(--hud-t1);
   font-weight: 600;
 }
 
 .drh-meta-select select {
-  max-width: 132px;
+  max-width: 120px;
   height: 22px;
   border: 1px solid rgba(148, 195, 240, .32);
   border-radius: 5px;
@@ -69,60 +78,227 @@
   white-space: nowrap;
 }
 
-.drh-meta-caveat,
-.drh-meta-note,
-.drh-meta-origin {
-  color: #d6be8a;
-  font-size: 10px;
-  line-height: 1.35;
+.drh-meta-strategy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(148, 195, 240, .14);
+}
+
+.drh-meta-strategy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .drh-meta-label {
-  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e0f2fe;
+}
+
+.drh-meta-conds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 6px;
+}
+
+.drh-meta-cond {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(6, 18, 36, .68);
+  border: 1px solid rgba(148, 195, 240, .12);
+  font-size: 10.5px;
   color: var(--hud-t2);
 }
 
-.drh-meta-hit,
-.drh-meta-est,
-.drh-meta-muted {
-  min-width: 0;
-  color: #86efac;
-  font-size: 10px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
+.drh-meta-cond.is-hit {
+  border-color: rgba(248, 113, 113, .45);
+  background: rgba(127, 29, 29, .22);
+  color: #fecaca;
 }
 
-.drh-meta-est { color: #fcd34d; }
-.drh-meta-muted { color: var(--hud-t2); }
+.drh-meta-cond.is-miss {
+  color: #7c93ad;
+}
+
+.drh-meta-cond-k {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drh-meta-cond b {
+  flex: none;
+  color: var(--hud-t1);
+  font-weight: 600;
+}
+
+.drh-meta-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--hud-t1);
+}
+
+.drh-meta-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--hud-t3);
+}
+
+.drh-meta-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: #64748b;
+}
+
+.drh-meta-dot.is-measured {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, .55);
+}
+
+.drh-meta-dot.is-estimated {
+  background: #60a5fa;
+}
+
+.drh-meta-dot.is-seed {
+  background: #fbbf24;
+}
+
+.drh-meta-dot.is-missing {
+  background: #64748b;
+}
 
 .drh-meta-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 8px;
+  gap: 4px 6px;
   min-width: 0;
 }
 
 .drh-meta-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   min-width: 0;
-  padding: 4px 5px;
   border: 1px solid rgba(148, 195, 240, .12);
-  border-radius: 5px;
-  background: rgba(4, 14, 28, .42);
+  border-radius: 6px;
+  background: rgba(4, 14, 28, .46);
+  transition: border-color .15s;
 }
 
-.drh-meta-name,
-.drh-meta-value,
-.drh-meta-source {
+.drh-meta-row[open] {
+  grid-column: 1 / -1;
+  border-color: rgba(56, 189, 248, .34);
+  background: rgba(7, 22, 42, .72);
+}
+
+.drh-meta-row-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.drh-meta-row-sum::-webkit-details-marker {
+  display: none;
+}
+
+.drh-meta-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
+  flex: 1;
+}
+
+.drh-meta-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hud-t2);
+  font-size: 10.5px;
+}
+
+.drh-meta-value {
+  flex: none;
+  color: var(--hud-t1);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drh-meta-value small {
+  margin-left: 2px;
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--hud-t3);
+}
+
+.drh-meta-miss {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(100, 116, 139, .18);
+  border: 1px solid rgba(148, 163, 184, .2);
+  color: #94a3b8;
+  font-size: 9.5px;
+  line-height: 1.25;
+}
+
+.drh-meta-source {
+  padding: 0 6px 5px 17px;
+  color: #8ba7c4;
+  font-size: 9.5px;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.drh-meta-name { color: var(--hud-t2); font-size: 10px; }
-.drh-meta-value { color: var(--hud-t1); font-size: 11px; font-weight: 600; }
-.drh-meta-source { color: #8ba7c4; font-size: 9px; line-height: 1.3; }
+.drh-meta-pop-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.drh-meta-pop-sec + .drh-meta-pop-sec {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 195, 240, .16);
+}
+
+.drh-meta-pop-sec b {
+  color: #e0f2fe;
+  font-size: 11.5px;
+}
+
+.drh-meta-pop-sec p {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.drh-meta-pop-tech {
+  color: #8ba7c4 !important;
+  font-size: 10.5px !important;
+}
 
 @media (max-height: 920px) {
   .drh-meta-panel { max-height: 216px !important; }

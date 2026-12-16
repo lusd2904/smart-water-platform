@@ -19,7 +19,7 @@ function triggerText(t) {
   const v = t.value == null || t.value === '' ? '暂无' : `${t.value}${t.unit || ''}`
   const lim = t.limit == null || t.limit === '' ? '' : `（约束 ${t.limit}${t.unit || ''}）`
   const quality = QUALITY_TEXT[t.quality] || t.quality
-  return `${t.name} ${v}${lim}${quality ? ` · ${quality}` : ''}${t.source ? ` [${t.source}]` : ''}`
+  return `${t.name} ${v}${lim}${quality ? ` · ${quality}` : ''}`
 }
 
 function peakRows(base, draft) {
@@ -120,7 +120,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
           : sim.loading ? <div className="hud-skel" style={{ height: 72 }} />
             : sim.error ? <div className="hud-empty">{sim.error}</div>
               : <>
-                <NoteLine note={sim.data?.note} />
+                <NoteLine note={sim.data?.note} compact />
                 <div className="drh-hint">互联候选 {sim.data?.linkCount ?? 0} 条 · 曲线/水位：{sim.data?.curveSources?.length ? sim.data.curveSources.map(x => `${x.poolId}：${CURVE_TEXT[x.source] || x.source}（${QUALITY_TEXT[x.quality] || x.quality}），水位${x.levelLinked ? '已关联' : '未关联'}·${QUALITY_TEXT[x.levelQuality] || x.levelQuality || '缺测'}`).join('、') : '无可用曲线，使用公式推算'} · {QUALITY_TEXT[sim.data?.quality] || sim.data?.quality || '推算'}</div>
                 <div className="drh-hint">{sim.sent ? `已按建议套用 ${sim.data?.applied?.length ?? 0} / ${sim.sent} 项动作` : '当前建议没有可模拟动作，草稿与不调度相同'}</div>
                 {!!sim.data?.warnings?.length && <div className="drh-hint">提示：{sim.data.warnings.join('；')}</div>}

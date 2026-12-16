@@ -1,8 +1,8 @@
-// D1 规则版本只读摘要与 D4 指标来源展示。当前两项均不接入考核结论。
+// 调度规则版本只读摘要与运行指标溯源（不接入考核结论，缺测保持空值）。
 import React, { useEffect, useState } from 'react'
 import { http } from '../../../api'
 import { fmt } from '../../../components/ui'
-import { HudDeepLink, HudPanel, HudTag } from '../../../components/hud'
+import { CaliberPopover, HudDeepLink, HudPanel, HudTag } from '../../../components/hud'
 import './dispatch-meta.css'
 
 const METRIC_DEFS = [
@@ -10,7 +10,7 @@ const METRIC_DEFS = [
   ['load_rate', '负荷率', '%'],
   ['overflow_count', '溢流事件数', '次'],
   ['overflow_volume', '溢流量', 'm³'],
-  ['intercept_multiple', '截流倍数', '无量纲'],
+  ['intercept_multiple', '截流倍数', '倍'],
   ['intercept_rate', '截流率', '%'],
   ['pump_kwh_per_kt', '泵站千吨水电耗', 'kWh/千吨'],
   ['leak_rate_rwl', 'CJJ 92 RWL 漏损率', '%'],
@@ -19,7 +19,7 @@ const METRIC_DEFS = [
   ['quality_pass_rate', '水质合格率', '%'],
 ]
 
-const SOURCE_TEXT = { measured: '实测', estimated: '估算', seed: '种子', missing: '缺测' }
+const SOURCE_TEXT = { measured: '实测', estimated: '估算', seed: '演示', missing: '缺测' }
 const validNumber = value => typeof value === 'number' && Number.isFinite(value)
 const timeText = value => {
   if (!value) return '缺测'
@@ -52,9 +52,9 @@ function sourceForCondition(item) {
 function conditionState(item) {
   const source = sourceForCondition(item)
   if (source === 'missing') return '缺测'
-  if (item.quality === 'stale') return '过期，不计命中'
-  if (!item.exceeded) return source === 'measured' ? '未触线' : SOURCE_TEXT[source] + '，未触线'
-  return source === 'measured' ? '实测触线' : SOURCE_TEXT[source] + '触线，仅供研判'
+  if (item.quality === 'stale') return '过期'
+  if (!item.exceeded) return '未触线'
+  return source === 'measured' ? '实测触线' : SOURCE_TEXT[source] + '触线'
 }
 
 function conditionValue(item) {
@@ -82,6 +82,7 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
   const items = Array.isArray(check?.items) ? check.items : []
   const allMeasured = items.length > 0 && items.every(item => sourceForCondition(item) === 'measured' && item.quality !== 'stale')
   const conjunctionHit = check?.qualified === true && check?.estimated !== true && allMeasured && items.every(item => item.exceeded === true)
+  const anyExceeded = items.some(item => item.exceeded === true && sourceForCondition(item) !== 'missing' && item.quality !== 'stale')
 
   useEffect(() => {
     let alive = true
@@ -94,60 +95,119 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
 
   const active = ruleState.data?.rule
   const calcUnwired = active?.appliedToCalc === false
+  const hitTag = conjunctionHit
+    ? <HudTag c="red">四项联调命中</HudTag>
+    : anyExceeded
+      ? <HudTag c="amber">单项触线 · 关注研判</HudTag>
+      : !items.length
+        ? <HudTag c="gray">工况待接入</HudTag>
+        : <HudTag c="green">工况平稳</HudTag>
 
   return <HudPanel
     title="规则版本与调度指标"
     icon="gauge"
     className="drh-meta-panel"
-    style={{ flex: 'none', minHeight: 0, maxHeight: 246 }}
+    style={{ flex: 'none', minHeight: 0, maxHeight: 248 }}
     bodyStyle={{ minHeight: 0, overflow: 'hidden' }}
-    ext={<HudDeepLink to="/biz/config/dispatch-rules" inline>调度规则配置</HudDeepLink>}
+    ext={<span className="drh-meta-ext">
+      <CaliberPopover label="数据溯源" title="规则版本与指标数据溯源" width={400}>
+        <div className="drh-meta-pop-sec">
+          <b>调度规则版本溯源</b>
+          <p>
+            {ruleState.error
+              ? '规则版本接口暂不可读，按缺测展示。'
+              : calcUnwired
+                ? '当前规则版本尚未接入调度计算引擎，工况命中按现行线上规则执行。'
+                : '命中结果来自当前实时工况自动核查。'}
+          </p>
+          <p className="drh-meta-pop-tech">
+            source：{active?.source || 'missing'} · isDemo：{active ? (active.isDemo ? '是' : '否') : '未提供'} · asOf：{timeText(active?.asOf)}
+          </p>
+        </div>
+        <div className="drh-meta-pop-sec">
+          <b>工况约束技术明细</b>
+          {!items.length
+            ? <p>当前厂站暂无在线工况约束项。</p>
+            : items.map(item => {
+              const source = sourceForCondition(item)
+              return <p key={item.key || item.name} className="drh-meta-pop-tech">
+                {item.name}：{conditionValue(item)} {conditionRule(item)} · {conditionState(item)}；source：{source}（{item.source || 'missing'}） · isDemo：{item.isDemo == null ? '未提供' : item.isDemo ? '是' : '否'} · asOf：{timeText(item.dataTs)}
+              </p>
+            })}
+        </div>
+        <div className="drh-meta-pop-sec">
+          <b>调度指标口径说明</b>
+          <p>指标聚合值按真实采集来源展示，不作考核结论；未接入或缺测项保持「缺测」，不作 0 值填充。点击任意指标行可展开单条技术溯源。</p>
+        </div>
+      </CaliberPopover>
+      <HudDeepLink to="/biz/config/dispatch-rules" inline>规则配置</HudDeepLink>
+    </span>}
   >
     <div className="drh-meta-scroll">
       <div className="drh-meta-rule">
-        <div className="drh-meta-heading">
-          <b>当前生效规则</b>
+        <div className="drh-meta-summary">
           {availablePlants.length > 1 && <label className="drh-meta-select">
             <span className="drh-meta-sr">规则厂站</span>
             <select value={plantId} onChange={event => setSelectedPlantId(event.target.value)} aria-label="选择规则厂站">
               {availablePlants.map(item => <option key={item.id} value={String(item.id)}>{item.short || item.name || '厂站 ' + item.id}</option>)}
             </select>
           </label>}
+          <span className="drh-meta-fact">版本 <b>{ruleState.loading ? '读取中' : active?.version != null ? 'v' + active.version : '缺测'}</b></span>
+          <span className="drh-meta-fact">生效 <b>{timeText(active?.effectiveFrom)}</b></span>
+          <span className="drh-meta-fact">维护 <b>{active?.updater || '缺测'}</b></span>
         </div>
-        <div className="drh-meta-facts">
-          <span>版本 <b>{ruleState.loading ? '读取中' : active?.version != null ? 'v' + active.version : '缺测'}</b></span>
-          <span>生效 <b>{timeText(active?.effectiveFrom)}</b></span>
-          <span>维护人 <b>{active?.updater || '缺测'}</b></span>
-        </div>
-        <div className="drh-meta-origin">source：{active?.source || 'missing'} · isDemo：{active ? (active.isDemo ? '是' : '否') : '未提供'} · asOf：{timeText(active?.asOf)}</div>
-        <div className="drh-meta-caveat">
-          {ruleState.error ? '规则版本接口暂不可读，按缺测展示。' : calcUnwired ? 'D1 版本尚未接入调度计算；下列命中按现行代码口径。' : '命中项来自当前工况检查。'}
-        </div>
-        <div className="drh-meta-hits" aria-label="当前工况命中规则">
-          <span className="drh-meta-label">当前工况命中</span>
-          {conjunctionHit && <HudTag c="cyan">D01 四项实测命中</HudTag>}
-          {!items.length ? <span className="drh-meta-muted">工况缺测</span> : items.map(item => {
-            const source = sourceForCondition(item)
-            return <span key={item.key || item.name} className={source === 'measured' ? 'drh-meta-hit' : source === 'missing' ? 'drh-meta-muted' : 'drh-meta-est'}>
-              {item.name}：{conditionValue(item)} {conditionRule(item)} · {conditionState(item)}；source：{source}（{item.source || 'missing'}） · isDemo：{item.isDemo == null ? '未提供' : item.isDemo ? '是' : '否'} · asOf：{timeText(item.dataTs)}
-            </span>
-          })}
+
+        <div className="drh-meta-strategy" aria-label="当前工况命中规则">
+          <div className="drh-meta-strategy-head">
+            <span className="drh-meta-label">当前工况命中</span>
+            {hitTag}
+          </div>
+          {!!items.length && <div className="drh-meta-conds">
+            {items.map(item => {
+              const source = sourceForCondition(item)
+              const hit = item.exceeded === true && source !== 'missing' && item.quality !== 'stale'
+              return <span
+                key={item.key || item.name}
+                className={`drh-meta-cond${hit ? ' is-hit' : ''}${source === 'missing' ? ' is-miss' : ''}`}
+                title={`${item.name} ${conditionRule(item)} · ${conditionState(item)}`}
+              >
+                <i className={`drh-meta-dot is-${source}`} aria-hidden="true" />
+                <span className="drh-meta-cond-k">{item.name}</span>
+                <b className="num">{conditionValue(item)}</b>
+              </span>
+            })}
+          </div>}
         </div>
       </div>
 
       <div className="drh-meta-metrics">
-        <div className="drh-meta-heading"><b>D4 调度指标</b><HudTag c="yellow">不作考核结论</HudTag></div>
-        <div className="drh-meta-note">D4 聚合值按来源展示；缺测项保持空值。</div>
+        <div className="drh-meta-heading">
+          <b>运行调度指标</b>
+          <span className="drh-meta-legend">
+            <i className="drh-meta-dot is-measured" />实测
+            <i className="drh-meta-dot is-estimated" />估算
+            <i className="drh-meta-dot is-missing" />缺测
+          </span>
+        </div>
         <div className="drh-meta-list">
           {METRIC_DEFS.map(([key, label, unit]) => {
             const item = metrics[key]
             const missing = item.value == null || item.source === 'missing'
-            const value = missing ? '缺测' : fmt(item.value, 2) + ' ' + unit
-            return <div className="drh-meta-row" key={key}>
-              <span className="drh-meta-name">{label}</span>
-              <span className="drh-meta-value">{value}</span>
-              <span className="drh-meta-source">source：{item.source}（{SOURCE_TEXT[item.source] || '缺测'}）{item.origin ? ' · 来源：' + item.origin : ''} · isDemo：{item.isDemo == null ? '未提供' : item.isDemo ? '是' : '否'} · asOf：{timeText(item.asOf)}</span>
-            </div>
+            const srcKey = missing ? 'missing' : (item.source || 'missing')
+            return <details className="drh-meta-row" key={key}>
+              <summary className="drh-meta-row-sum">
+                <span className="drh-meta-name-wrap">
+                  <i className={`drh-meta-dot is-${srcKey}`} title={SOURCE_TEXT[srcKey] || '缺测'} aria-hidden="true" />
+                  <span className="drh-meta-name" title={label}>{label}</span>
+                </span>
+                {missing
+                  ? <span className="drh-meta-miss">缺测</span>
+                  : <span className="drh-meta-value num">{fmt(item.value, 2)}<small>{unit}</small></span>}
+              </summary>
+              <div className="drh-meta-source">
+                source：{item.source}（{SOURCE_TEXT[item.source] || '缺测'}）{item.origin ? ' · 来源：' + item.origin : ''} · isDemo：{item.isDemo == null ? '未提供' : item.isDemo ? '是' : '否'} · asOf：{timeText(item.asOf)}
+              </div>
+            </details>
           })}
         </div>
       </div>

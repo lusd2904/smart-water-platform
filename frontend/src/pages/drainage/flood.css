@@ -1,0 +1,254 @@
+/* 防汛排涝驾驶舱（/drainage/flood）布局与浮层收敛样式 */
+.drh-flood-layout .hud-panel:has(.sw-caliber-pop) {
+  overflow: visible;
+  z-index: 60;
+}
+
+.drh-flood-layout .hud-panel:has(.sw-caliber-pop) .hud-panel-h {
+  border-radius: var(--hud-radius) var(--hud-radius) 0 0;
+}
+
+.fl-panel-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fl-caliber-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fl-caliber-block + .fl-caliber-block {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 195, 240, .16);
+}
+
+.fl-caliber-block b {
+  color: #e0f2fe;
+  font-size: 11.5px;
+}
+
+.fl-caliber-block p {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.fl-palette-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+  flex: none;
+}
+
+.fl-palette-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* 中央地图顶条与推演态横幅 */
+.fl-map-bar {
+  position: relative;
+  z-index: 8;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: rgba(6, 19, 38, .76);
+  border-bottom: 1px solid rgba(125, 211, 252, .12);
+  pointer-events: auto;
+}
+
+.fl-map-bar-left,
+.fl-map-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fl-storm-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 6px 8px 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, .45);
+  background: linear-gradient(90deg, rgba(69, 36, 8, .66), rgba(45, 24, 6, .5));
+  color: #fde68a;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.fl-storm-banner b {
+  color: #fbbf24;
+}
+
+/* 地图内部极简顶边单行控制条 + 折叠弹出面板 */
+.fl-map-dock {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 620;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: rgba(7, 20, 40, .82);
+  border: 1px solid rgba(125, 211, 252, .24);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(2, 8, 22, .45);
+}
+
+.fl-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(125, 211, 252, .24);
+  background: rgba(11, 31, 58, .72);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .15s, color .15s, background .15s;
+}
+
+.fl-dock-btn:hover,
+.fl-dock-btn.is-open {
+  color: #f0f9ff;
+  border-color: rgba(56, 189, 248, .62);
+  background: rgba(14, 52, 88, .88);
+}
+
+.fl-map-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(360px, calc(100vw - 48px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(6, 20, 38, .97), rgba(4, 13, 27, .95));
+  border: 1px solid rgba(125, 211, 252, .3);
+  box-shadow: 0 14px 36px rgba(2, 8, 22, .62);
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #cbd5e1;
+  font-size: 11.5px;
+}
+
+.fl-map-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(148, 195, 240, .14);
+  font-size: 12px;
+  font-weight: 600;
+  color: #e0f2fe;
+}
+
+.fl-map-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.fl-map-pop-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.fl-map-pop-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(148, 195, 240, .14);
+}
+
+.fl-map-pop-note {
+  color: #94b2d0;
+  font-size: 11px;
+  line-height: 1.45;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(148, 195, 240, .14);
+}
+
+/* 外江顶托联排排版精修（覆盖 joint.css 紧凑布局） */
+.drh-flood-layout .drj {
+  gap: 7px;
+}
+
+.drh-flood-layout .drj-sum {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(6, 19, 38, .62);
+  border: 1px solid rgba(125, 211, 252, .16);
+  font-size: 11.5px;
+  color: #dbeafe;
+}
+
+.drh-flood-layout .drj-h {
+  font-size: 11px;
+  font-weight: 600;
+  color: #7dd3fc;
+  margin-top: 2px;
+}
+
+.drh-flood-layout .drj-table th {
+  color: #94b2d0;
+  padding: 4px 3px;
+  border-bottom-color: rgba(125, 211, 252, .18);
+}
+
+.drh-flood-layout .drj-table td {
+  padding: 4px 3px;
+}
+
+.drh-flood-layout .drj-draft {
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(125, 211, 252, .16);
+  background: rgba(6, 18, 36, .48);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.drh-flood-layout .drj .hud-empty {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  min-height: 0;
+}
+
+.drh-flood-layout .fl-typhoon-tip {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(251, 191, 36, .08);
+  border: 1px solid rgba(251, 191, 36, .24);
+  color: #fde68a;
+  font-size: 11.5px;
+  line-height: 1.45;
+}

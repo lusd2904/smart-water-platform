@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react'
 import * as echarts from 'echarts/core'
 import { SankeyChart } from 'echarts/charts'
 import { fmt } from '../../../components/ui'
-import { HudPanel, HudChart, HudTag } from '../../../components/hud'
+import { HudPanel, HudChart, HudTag, CaliberPopover, CompactEmpty } from '../../../components/hud'
 import { INFLOW_TOTAL, inflowLines, inflowPlantNames, isDemoNote } from './normalize'
 import { NoteLine } from './bits'
 import './dispatch.css'
@@ -268,34 +268,51 @@ export default function BottomBar({ bal, inflowFallback }) {
   const cobj = d?.closureObj
   const closureTip = [cobj?.note, cobj?.source, cobj?.coverage?.percent == null ? '' : `时间覆盖 ${fmt(cobj.coverage.percent, 0)}%`, closure == null ? '' : `闭合差 ${fmt(closure, 2)} 万m³`, cobj?.diffRate != null ? `${fmt(cobj.diffRate, 1)}%` : ''].filter(Boolean).join('；')
   const closureText = closure == null ? '闭合差 暂无' : `闭合差 ${fmt(closure, 2)}万${cobj?.diffRate != null ? ` ${fmt(cobj.diffRate, 1)}%` : ''}`
+  const hasBalCaliber = Boolean(note || d?.plants?.length || d?.profile?.length || closureTip)
   return <div className="drh-bot">
-    <HudPanel className="drh-panel-fit" title="水量平衡" icon="wave" ext={<span title={closureTip}>{closureText}</span>}>
+    <HudPanel className="drh-panel-fit" title="水量平衡" icon="wave" ext={
+      <span className="drh-bot-ext">
+        <span className="drh-bot-closure" title={closureTip}>{closureText}</span>
+        {hasBalCaliber && <CaliberPopover label="口径" title="水量平衡口径与逐厂时间覆盖率" width={420} direction="up" align="left">
+          {closureTip && <div className="drh-caliber-pop-block"><b>闭合差说明</b><p>{closureTip}</p></div>}
+          <NoteLine note={note} compact />
+          {!!d?.plants?.length && <div className="drh-caliber-pop-block">
+            <b>逐厂来源与时间覆盖率</b>
+            <div className="drh-caliber-list">
+              {d.plants.map(p => <div key={p.id}><b>{p.name}</b>：{p.measures.map(m => <span key={m.key}>{measureText(m.key)} {qualityText(m.quality)} {m.coverage?.percent == null ? '—' : `${m.coverage.percent}%`} · {m.source}；</span>)}</div>)}
+            </div>
+          </div>}
+          {d?.profile?.length > 0 && <div className="drh-caliber-pop-block">
+            <b>断面流量与水质口径</b>
+            <div className="drh-caliber-list">
+              {d.profile.map((p, idx) => <div key={p.label || idx}>{p.label}：流量{p.volumeQuality === 'missing' ? '缺测' : `${p.coverage?.percent ?? '—'}% 覆盖 ${p.volumeSource || ''}`}；COD {p.codQuality || '缺测'} {p.codSource || ''}；氨氮 {p.nh3Quality || '缺测'} {p.nh3Source || ''}</div>)}
+            </div>
+          </div>}
+        </CaliberPopover>}
+      </span>
+    }>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
         : bal.error ? <div className="hud-empty">{bal.error}</div>
-          : sankey ? <HudChart option={sankey} /> : <div className="hud-empty">暂无水量平衡</div>}
-      <NoteLine note={note} compact />
-      {!!d?.plants?.length && <details className="drh-hint">
-        <summary>逐厂来源与时间覆盖率</summary>
-        <div className="drh-scroll" style={{ maxHeight: 74 }}>
-          {d.plants.map(p => <div key={p.id}><b>{p.name}</b>：{p.measures.map(m => <span key={m.key}>{measureText(m.key)} {qualityText(m.quality)} {m.coverage?.percent ?? 0}% · {m.source}；</span>)}</div>)}
-        </div>
-      </details>}
-      {d?.profile?.length > 0 && <div className="drh-hint" style={{ maxHeight: 36, overflow: 'auto' }}>{d.profile.map(p => `${p.label}：流量${p.volumeQuality === 'missing' ? '缺测' : `${p.coverage?.percent ?? '—'}% 覆盖 ${p.volumeSource || ''}`}；COD ${p.codQuality || '缺测'} ${p.codSource || ''}；氨氮 ${p.nh3Quality || '缺测'} ${p.nh3Source || ''}`).join(' · ')}</div>}
+          : sankey ? <HudChart option={sankey} /> : <CompactEmpty title="暂无水量平衡数据" hint="厂站进出水数据接入后自动绘制" />}
     </HudPanel>
     <HudPanel className="drh-panel-fit" title="COD / 氨氮通量" icon="flask" ext={demo ? <HudTag c="yellow">推算 / 部分实测</HudTag> : null}>
       {bal.loading ? <div className="hud-skel" style={{ flex: 1 }} />
-        : profile ? <HudChart option={profile} /> : <div className="hud-empty">暂无沿程通量</div>}
+        : profile ? <HudChart option={profile} /> : <CompactEmpty title="暂无沿程通量数据" hint="在线水质与同步流量接入后展示" />}
     </HudPanel>
     <HudPanel className="drh-panel-fit" title="72 h 进厂水量" icon="trendUp" ext={
-      <select className="drh-ipt" style={{ width: 112, height: 24, padding: '0 6px', colorScheme: 'dark' }}
-        value={current} onChange={e => setPlant(e.target.value)} aria-label="选择厂" title="选择厂，默认合计">
-        <option value={INFLOW_TOTAL}>{INFLOW_TOTAL}</option>
-        {plants.map(n => <option key={n} value={n}>{n}</option>)}
-      </select>
+      <span className="drh-bot-ext">
+        {inflowNote && <CaliberPopover label="口径" title="72h 进厂水量口径说明" width={340} direction="up" align="right">
+          <NoteLine note={inflowNote} />
+        </CaliberPopover>}
+        <select className="drh-ipt" style={{ width: 108, height: 24, padding: '0 6px', colorScheme: 'dark' }}
+          value={current} onChange={e => setPlant(e.target.value)} aria-label="选择厂" title="选择厂，默认合计">
+          <option value={INFLOW_TOTAL}>{INFLOW_TOTAL}</option>
+          {plants.map(n => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </span>
     }>
       {bal.loading && !rows.length ? <div className="hud-skel" style={{ flex: 1 }} />
-        : inflow ? <HudChart option={inflow} /> : <div className="hud-empty">暂无进厂水量</div>}
-      <NoteLine note={inflowNote} compact />
+        : inflow ? <HudChart option={inflow} /> : <CompactEmpty title="暂无进厂水量" hint="进厂流量测点接入后展示" />}
     </HudPanel>
   </div>
 }

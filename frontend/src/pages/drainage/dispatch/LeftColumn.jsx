@@ -1,9 +1,8 @@
 // 左栏：约束总览。数值只展示接口归一化结果，缺了显示「暂无」。
 import React from 'react'
 import { fmt } from '../../../components/ui'
-import { HudPanel, HudKv, HudBar } from '../../../components/hud'
+import { HudPanel, HudKv, HudBar, CaliberPopover } from '../../../components/hud'
 import { sid } from './normalize'
-import { CaliberLine } from './bits'
 
 const txt = (v, n, unit) => (v == null ? '暂无' : `${fmt(v, n)}${unit || ''}`)
 const qualityText = q => ({ measured: '实测', estimated: '推算', demo: '演示数据', missing: '缺测', stale: '过期', partial: '部分覆盖', ledger: '设计台账', mixed: '混合口径' }[q] || q || '')
@@ -38,25 +37,28 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   }
   const riverText = riverBits.length ? `河道水位：${riverBits.join(' · ')}` : `河道水位：${rv.note || '未关联外江测站'}`
 
+  const hasOverviewMeta = Boolean(d.note || d.riverCoverage || coverage || d.storages?.length)
   return <>
-    <HudPanel title="约束总览" icon="gauge" flex={1.35}>
+    <HudPanel title="约束总览" icon="gauge" flex={1.35} ext={hasOverviewMeta ? <CaliberPopover label="测点口径" title="约束口径与测点覆盖明细" width={380} align="left">
+      {d.note && <div className="drh-caliber-pop-block"><b>调度总览口径</b><p>{d.note}</p></div>}
+      {d.riverCoverage && <div className="drh-caliber-pop-block"><b>河道测站覆盖</b><p>已关联 {d.riverCoverage.linked}/{d.riverCoverage.total}（{fmt(d.riverCoverage.percent, 0)}%） · {qualityText(d.riverCoverage.quality)}</p></div>}
+      {coverage && <div className="drh-caliber-pop-block"><b>调蓄水位覆盖</b><p>已关联 {coverage.linked}/{coverage.total}（{fmt(coverage.percent, 0)}%）；实测 {coverage.measured} · 推算 {coverage.estimated} · 过期 {coverage.stale} · 缺测 {coverage.missing}</p></div>}
+      {!!d.storages?.length && <div className="drh-caliber-pop-block"><b>调蓄池曲线与液位</b><div className="drh-caliber-list">{d.storages.map(s => <div key={s.id}>{s.name}：{curveText(s.curveSource)} · 水位{s.levelLinked ? '已关联' : '未关联'}（{qualityText(s.levelQuality)}）{qualityTag(s.quality)}</div>)}</div></div>}
+    </CaliberPopover> : null}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <CaliberLine note={d.note} error={ov.error} />
+        {ov.error && <div className="drh-note">{ov.error}</div>}
         <div className="drh-hint" style={rv.backed ? { color: 'var(--hud-danger)' } : null}>{riverText}{rv.caliber ? `（${rv.caliber}）` : ''}</div>
-        {d.riverCoverage && <div className="drh-hint">河道测站关联 {d.riverCoverage.linked}/{d.riverCoverage.total}（{fmt(d.riverCoverage.percent, 0)}%） · {qualityText(d.riverCoverage.quality)}</div>}
         <HudKv cols={2} items={[
           { k: '调蓄可用容积率', v: d.storageRate == null ? '暂无' : d.storageRate, n: 0, unit: d.storageRate == null ? '' : '%' },
           { k: '未来 6 h 降雨', v: d.rain6h == null ? '暂无' : d.rain6h, n: 1, unit: d.rain6h == null ? '' : 'mm' },
           { k: '溢流风险点', v: d.csoRisk == null ? '暂无' : d.csoRisk, n: 0, unit: d.csoRisk == null ? '' : '个', color: d.csoRisk ? 'var(--hud-danger)' : undefined },
           { k: '过去 1 h 降雨', v: d.rain1h == null ? '暂无' : d.rain1h, n: 1, unit: d.rain1h == null ? '' : 'mm' },
         ]} />
-        {!!d.constraintCheck?.length && <div className="drh-scroll" style={{ maxHeight: 92, display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {!!d.constraintCheck?.length && <div className="drh-scroll" style={{ maxHeight: 108, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {d.constraintCheck.map(check => <div key={check.plantId} className="drh-hint">
             <b>{check.plantName}</b>{check.qualified ? ' · 四项同时满足' : ' · 未同时满足'}：{check.items.map(item => `${item.name} ${item.value == null ? '缺测' : `${fmt(item.value, 1)}${item.unit || ''}`} (${statusText(item.status)}${qualityTag(item.quality)})`).join('；')}
           </div>)}
         </div>}
-        {coverage && <div className="drh-hint">调蓄水位关联 {coverage.linked}/{coverage.total}（{fmt(coverage.percent, 0)}%）；实测 {coverage.measured} · 推算 {coverage.estimated} · 过期 {coverage.stale} · 缺测 {coverage.missing}</div>}
-        {!!d.storages?.length && <div className="drh-scroll" style={{ maxHeight: 56 }}>{d.storages.map(s => <div key={s.id} className="drh-hint">{s.name}：{curveText(s.curveSource)} · 水位{s.levelLinked ? '已关联' : '未关联'}（{qualityText(s.levelQuality)}）{qualityTag(s.quality)}</div>)}</div>}
       </div>
     </HudPanel>
     <HudPanel title="厂负荷与剩余能力" icon="factory" ext={<span>{plants.length ? `${plants.length} 座` : '暂无'}</span>} flex={1.15}>

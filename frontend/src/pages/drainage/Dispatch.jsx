@@ -1,7 +1,7 @@
 // 厂站网调度（T25 2a + T28-54）：真实地理 Map3D / 全流程 3D 沙盘，悬浮 HUD 视野优化与 6 档暴雨情景隔离推演。
 import React, { forwardRef, lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudSeg, HudTag } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudSeg, HudTag, CaliberPopover } from '../../components/hud'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { useStormSim } from '../../components/twin3d/stormSim'
@@ -55,18 +55,19 @@ function StormSimLinkageCard({ storm }) {
   const risk = hydraulics?.pipe?.surchargeRisk || 'normal'
   const pickTier = item => (item.preset ? setPreset(item.preset) : setParams({ rainMmH: item.rainMmH, durationH: item.durationH }))
 
-  return <section aria-label="本地暴雨情景推演（非实测/非远控）" style={{
-    flex: 'none', borderRadius: 10, padding: '8px 10px',
-    border: active ? '1px dashed rgba(251, 191, 36, 0.56)' : '1px dashed rgba(148, 195, 240, 0.28)',
-    background: active ? 'linear-gradient(145deg, rgba(18, 38, 68, 0.9), rgba(58, 36, 12, 0.44))' : 'rgba(10, 24, 46, 0.78)',
-    backdropFilter: 'blur(14px)', display: 'flex', flexDirection: 'column', gap: 6,
-  }}>
+  return <section aria-label="暴雨情景推演" className={`drh-storm-card${active ? ' is-active' : ''}`}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-      <span style={{ fontSize: 12, fontWeight: 600, color: '#fde68a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        本地暴雨情景推演（非实测/非远控）
+      <span style={{ fontSize: 12, fontWeight: 600, color: active ? '#fde68a' : '#e0f2fe', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        暴雨情景推演
       </span>
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 'none' }}>
-        <HudTag c={active ? 'amber' : 'gray'}>{active ? `${tier.label} · ${Math.round(state.rainMmH)}mm/h` : '待机'}</HudTag>
+        <HudTag c={active ? 'amber' : 'gray'}>{active ? `${tier.label} · ${Math.round(state.rainMmH)}mm/h` : '晴天待命'}</HudTag>
+        <CaliberPopover label="口径" title="本地暴雨情景推演说明" tone={active ? 'warn' : 'muted'} width={310}>
+          <div className="drh-caliber-pop-block">
+            <b>情景隔离声明</b>
+            <p>本地暴雨情景推演（非实测/非远控），用于雨前负荷与泵站余量预演，与真实库监测、调度指令及预案口径严格隔离。</p>
+          </div>
+        </CaliberPopover>
         <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={togglePlay} aria-pressed={state.playing}>
           {state.playing ? '暂停' : '演进'}
         </button>
@@ -105,7 +106,7 @@ function StormSimLinkageCard({ storm }) {
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, color: '#d6be8a', gap: 6 }}>
-        <span>独立推演（历时 {state.durationH.toFixed(1)}h）· 与真实库监测/预案口径严格隔离</span>
+        <span>模拟历时 {state.durationH.toFixed(1)}h · 非真实监测与预案状态</span>
         <button type="button" className="hud-btn ghost sm" style={{ height: 20, padding: '0 6px', fontSize: 10.5 }} onClick={() => setPreset('clear')}>复位</button>
       </div>
     </>}
@@ -169,16 +170,44 @@ export default function Dispatch() {
     <RightColumn ov={data.ov} chain={chain} sel={sel} onPick={next => onSelect(next, stageMode === 'gis')} />
   </>
 
+  const topoPopover = (topo.data?.note || topo.error || topo.data?.interplant?.note || view.unlinked?.length) ? (
+    <CaliberPopover
+      label="拓扑口径"
+      title="厂站网河连通关系与数据说明"
+      badge={topo.error ? '异常' : topo.data?.interplant?.available ? `${topo.data.interplant.count ?? 0}条互联` : '无跨厂边'}
+      tone={topo.error ? 'warn' : 'info'}
+      width={420}
+    >
+      {(topo.data?.note || topo.error) && (
+        <div className="drh-caliber-pop-block">
+          <b>连通关系口径</b>
+          <p>{topo.error ? `拓扑加载异常：${topo.error}` : topo.data.note}</p>
+        </div>
+      )}
+      {topo.data?.interplant?.note && (
+        <div className="drh-caliber-pop-block">
+          <b>厂间互联状态</b>
+          <p>{topo.data.interplant.note}</p>
+        </div>
+      )}
+      {!!view.unlinked?.length && (
+        <div className="drh-caliber-pop-block">
+          <b>未关联设施（{view.unlinked.length}）</b>
+          <p>{view.unlinked.slice(0, 8).map(u => u.name).join('、')}{view.unlinked.length > 8 ? '…' : ''}。缺少管段台账时不绘制虚构连线。</p>
+        </div>
+      )}
+    </CaliberPopover>
+  ) : null
+
   if (stageMode === '3d') {
     return <div className="drh-dispatch-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
       {panelsOpen && <aside aria-label="调度左侧约束与导览面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>
-        <HudPanel title="全流程 3D 沙盘导览" icon="layers" style={{ flex: 'none' }}>
+        <HudPanel title="全流程 3D 沙盘导览" icon="layers" style={{ flex: 'none' }} ext={topoPopover}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--hud-t2)', lineHeight: 1.45 }}>
             <div><b className="t-cyan">写实污水厂群</b>：粗格栅/AAO生化池/双二沉池刮泥桥，色阶反映负荷率</div>
             <div><b className="t-aqua">泵站与调蓄池</b>：半剖湿井液位与 4 台潜污泵、四格调蓄实时蓄水量</div>
             <div><b style={{ color: '#ffd666' }}>街道与地下干管</b>：城市路面雨污水双干管流向及「厂间转输」调水飞线</div>
             <div><b className="t-danger">排口拍门与河道</b>：可开合箱涵拍门与 CSO 溢流羽流；支持 6 档暴雨联动</div>
-            {topo.data?.interplant?.note && <div className="drh-note" style={{ marginTop: 2 }}>厂间互联：{topo.data.interplant.note}</div>}
           </div>
         </HudPanel>
         {leftCols}
@@ -223,16 +252,13 @@ export default function Dispatch() {
             <span className="t-muted">雨量</span>
             <HudSeg items={[{ k: 'f6', t: '未来6h' }, { k: 'p1', t: '过去1h' }]} value={rainMode} onChange={setRainMode} />
             <span>{rainN ? <>站点 <b className="num t-cyan">{rainN}</b></> : '暂无雨量站'}</span>
-            <span className="t-muted">z <b className="num">{fmt(info.z, 1)}</b> · ≥DN{info.minD} · <b className="num">{fmt(info.n, 0)}</b>段{info.trunc ? '(截断)' : ''}{info.loading ? ' · 加载中' : ''}</span>
+            <span className="t-muted">≥DN{info.minD} · <b className="num">{fmt(info.n, 0)}</b>段{info.trunc ? '(截断)' : ''}{info.loading ? ' · 加载中' : ''}</span>
+            {topoPopover}
             <button type="button" className="hud-btn ghost sm" data-testid="map-legend" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
               {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
             </button>
           </div>
         </div>
-        {(topo.data?.note || topo.error || topo.data?.interplant?.note) && <div className="row" style={{ gap: 8 }}>
-          {(topo.data?.note || topo.error) && <div className="drh-note" style={{ padding: '3px 8px', flex: '1 1 240px' }}>{topo.error ? `拓扑 ${topo.error}` : topo.data.note}</div>}
-          {topo.data?.interplant?.note && <div className="drh-note" style={{ padding: '3px 8px', flex: '1 1 240px' }}>厂间互联：{topo.data.interplant.note}</div>}
-        </div>}
         {layersOpen && <>
           <div className="row" style={{ paddingTop: 4, borderTop: '1px solid rgba(148,195,240,.12)' }}>
             {TOGGLES.map(([k, n]) => <label key={k} className="drh-chk"><input type="checkbox" checked={!!show[k]} onChange={e => setShow(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}
@@ -247,7 +273,6 @@ export default function Dispatch() {
             <span className="drh-lg"><i style={{ background: '#3ff2ff' }} />调水</span>
             <span className="t-muted">柱高：厂=负荷率，调蓄=可用容积率 · 泵旁数字=运行泵数</span>
           </div>
-          {!!view.unlinked?.length && <div className="t-muted">未关联 {view.unlinked.length}：{view.unlinked.slice(0, 8).map(u => u.name).join('、')}{view.unlinked.length > 8 ? '…' : ''}。没有台账的边不画。</div>}
         </>}
       </div>
     </div>
