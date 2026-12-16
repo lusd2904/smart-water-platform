@@ -190,10 +190,10 @@ func polishReservoirs(tx *gorm.DB) error {
 	}
 	for i, r := range rs {
 		gap := .9 + float64(i%8)*.11
-		rise := .38 + float64(i%4)*.08
+		rise := .004 + float64(i%4)*.001
 		if i >= 10 {
 			gap = -(.18 + float64(i%3)*.06)
-			rise = .55
+			rise = .008
 		}
 		if err := tx.Model(&HydReservoir{}).Where("id = ?", r.ID).Updates(map[string]any{"base_lv": r.FloodLimit - gap, "rise": rise}).Error; err != nil {
 			return err
