@@ -54,10 +54,10 @@ export function EnergyMetrics({ energy }) {
   </div>
 }
 
-export function EnergyRank({ entries, stations, scada, onSelect }) {
-  const groups = energyGroups(entries, stations?.list, scada)
+export function EnergyRank({ entries, stations, scada, coverage, onSelect }) {
+  const groups = energyGroups(entries, stations?.list, scada, coverage)
   return <div className="dr4-records">
-    <div className="dr4-note">沿用 energyRank 返回顺序（扬程单耗降序），仅有效非演示实测项参与排名；接口返回项 {Array.isArray(entries) ? groups.ranked.length + '/' + groups.returned + ' 有值' : '缺测'}。数值高低不作为告警或考核结论。</div>
+    <div className="dr4-note">沿用 energyRank 返回顺序（扬程单耗降序），仅有效非演示实测项参与排名；{groups.coverage ? `候选站 ${groups.coverageSummary?.candidateCount == null ? '缺测' : groups.coverageSummary.candidateCount}，入榜 ${groups.coverageSummary?.rankedCount == null ? '缺测' : groups.coverageSummary.rankedCount}，未入榜有效 ${groups.coverageSummary?.eligibleCount == null ? '缺测' : groups.coverageSummary.eligibleCount}，无效 ${groups.coverageSummary?.invalidCount == null ? '缺测' : groups.coverageSummary.invalidCount}，缺测 ${groups.coverageSummary?.missingCount == null ? '缺测' : groups.coverageSummary.missingCount}` : `接口返回项 ${Array.isArray(entries) ? groups.ranked.length + '/' + groups.returned + ' 有值' : '缺测'}`}。数值高低不作为告警或考核结论。</div>
     {groups.ranked.length ? groups.ranked.map((record, index) => <button type="button" className="dr4-record dr4-station" key={record.id} onClick={() => onSelect?.(record)}>
       <div className="dr4-row"><strong>{index + 1}. {record.name}</strong><HudTag c="cyan">实测</HudTag></div>
       <div>扬程单耗 {metricText(record, 'headUnitKwh', 'kWh/(m³·m)', 6)}</div>
@@ -65,11 +65,11 @@ export function EnergyRank({ entries, stations, scada, onSelect }) {
       <div className="dr4-meta">{metaText(record)}</div>
     </button>) : <div className="hud-empty">{Array.isArray(entries) ? '暂无有效实测能耗排行' : '能耗排行缺测'}</div>}
     <strong>缺测站（不参与排名）</strong>
-    {groups.missing.map(record => <button type="button" className="dr4-record dr4-station" key={record.id} onClick={() => onSelect?.(record)}>{record.name} · 扬程单耗 {metricText(record, 'headUnitKwh', 'kWh/(m³·m)', 6)} · 体积单耗 {metricText(record, 'unitKwhPerKm3', 'kWh/千m³', 2)}<div className="dr4-meta">{metaText(record)}</div></button>)}
+    {groups.missing.map(record => <button type="button" className="dr4-record dr4-station" key={record.id} onClick={() => onSelect?.(record)}>{record.name} · 扬程单耗 {metricText(record, 'headUnitKwh', 'kWh/(m³·m)', 6)} · 体积单耗 {metricText(record, 'unitKwhPerKm3', 'kWh/千m³', 2)}<div className="dr4-meta">{record.reason || '原因未接入'} · {metaText(record)}</div></button>)}
     {!groups.missing.length && <div className="dr4-note">当前返回数据没有明确的缺测站记录。</div>}
-    {groups.reference.length > 0 && <><strong>未纳入排名的参考值</strong>{groups.reference.map(record => <div className="dr4-record" key={record.id}>{record.name} · {metaText(record)} · 有效性待核实</div>)}</>}
+    {groups.reference.length > 0 && <><strong>未纳入排名的参考值</strong>{groups.reference.map(record => <button type="button" className="dr4-record dr4-station" key={record.id} onClick={() => onSelect?.(record)}>{record.name} · {metaText(record)}<div className="dr4-meta">{record.reason || '有效性待核实'}</div></button>)}</>}
     <strong>未提供能耗明细的站点</strong>
-    <div className="dr4-note">{stations ? groups.unknown.length + ' 个候选站' : '缺测'}。后端 energyRank 截取前12名，未提供排除原因；未入榜不能直接判定为缺测。可点选站点读取单站计量结果。</div>
+    <div className="dr4-note">{groups.coverage ? '后端已返回候选站覆盖与排除原因。' : (stations ? groups.unknown.length + ' 个候选站' : '缺测') + '。后端 energyRank 截取前12名，未提供排除原因；未入榜不能直接判定为缺测。可点选站点读取单站计量结果。'}</div>
     {groups.unknown.map(record => <button type="button" className="dr4-record dr4-station" key={record.id} onClick={() => onSelect?.(record)}>{record.name} · 能耗明细未接入排行<div className="dr4-meta">source / valid / asOf 尚未由排行接口返回；请点选后查单站数据。</div></button>)}
   </div>
 }

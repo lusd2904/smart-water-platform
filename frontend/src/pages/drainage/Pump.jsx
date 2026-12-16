@@ -271,7 +271,7 @@ export default function Pump() {
         {scadaSeriesO ? <HudChart option={scadaSeriesO} height={145} /> : <div className="hud-empty">区间电耗缺测</div>}
         <CaliberNote text={sc?.caliber} />
       </div>}
-      {rightBotTab === 'rank' && <EnergyRank entries={ed?.energyRank} stations={all.data} scada={sc}
+      {rightBotTab === 'rank' && <EnergyRank entries={ed?.energyRank} coverage={ed?.energyCoverage} stations={all.data} scada={sc}
         onSelect={record => { const station = allRef.current.find(p => p.id === record.id); if (station) setSel(station) }} />}
       {rightBotTab === 'level' && <PointSeries points={levelPts} empty="该泵站未接入液位监测" />}
       {rightBotTab === 'gas' && <>

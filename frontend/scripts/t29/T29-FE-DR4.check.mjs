@@ -7,10 +7,10 @@ export default async ({ root, readFile, join }) => {
   const require = (condition, label) => { if (!condition) throw new Error('T29-FE-DR4 契约失败：' + label) }
   require(loader.includes('runT29Checks') && loader.includes("endsWith('.check.mjs')"), '检查器自动加载')
   require(page.includes("from './pump/DR4Panels'") && page.includes("from './pump/dr4'"), '本页接入契约组件')
-  for (const field of ['source', 'isDemo', 'asOf', 'valid', 'alarmGrade', 'totalCount', 'totalDurMin', 'totalVolM3', 'interceptionRatePct', 'headUnitKwh', 'unitKwhPerKm3']) {
+  for (const field of ['source', 'isDemo', 'asOf', 'valid', 'alarmGrade', 'totalCount', 'totalDurMin', 'totalVolM3', 'interceptionRatePct', 'headUnitKwh', 'unitKwhPerKm3', 'energyCoverage', 'candidateCount', 'eligible_not_ranked', 'invalidCount', 'missingCount', 'reason']) {
     require((page + panels + model).includes(field), '引用后端字段 ' + field)
   }
-  for (const label of ['缺测', '待核实', '同一采样时刻口径', 'kWh/(m³·m)', 'kWh/千m³', '不参与排名', '未入榜不能直接判定为缺测', '有值']) {
+  for (const label of ['缺测', '待核实', '同一采样时刻口径', 'kWh/(m³·m)', 'kWh/千m³', '不参与排名', '未入榜不能直接判定为缺测', '有值', '原因未接入']) {
     require(panels.includes(label), '页面契约文案 ' + label)
   }
   require(!/\|\|\s*0|\?\?\s*0|Math\.random|setInterval|TextureLoader/.test(panels + model), '不补零、不随机、不轮询')
@@ -38,6 +38,8 @@ export default async ({ root, readFile, join }) => {
   }
   const groups = contract.energyGroups([energy, { ...energy, id: 2, source: 'missing' }], [{ id: 3, kind: 'rain' }], null)
   require(groups.ranked.length === 1 && groups.missing.length === 1 && groups.unknown.length === 1, '缺测与未入返回榜单区分')
+  const covered = contract.energyGroups([energy], [{ id: 3, kind: 'rain' }], null, { candidateCount: 2, rankedCount: 1, items: [{ id: 2, name: '候选站', status: 'missing', reason: '无电表读数' }] })
+  require(covered.coverage && covered.missing.length === 1 && covered.missing[0].reason === '无电表读数' && covered.unknown.length === 0, 'energyCoverage 优先并展示原因')
   require(contract.metaText({ source: 'seed', isDemo: true, asOf: null }).includes('种子 · 演示'), '来源和演示标记')
   return 'T29-FE-DR4：溢流有效性、同期截流率、能耗单位与缺测排名契约通过'
 }

@@ -497,6 +497,111 @@ func (h *H) t29dr4PumpEnergy(station model.PumpStation, points map[string]t29dr4
 	return out
 }
 
+func t29dr4EnergyCoverageStatus(points map[string]t29dr4Point, energy gin.H) (string, string) {
+	if energy["valid"] == true {
+		return "eligible_not_ranked", "有效计量区间未进入前 12 名"
+	}
+	if len(points) == 0 {
+		return "missing", "无电表读数；非 mqtt、q≠0 或数据过期按缺测处理"
+	}
+	if _, ok := points["energy_total"]; !ok {
+		return "missing", "无电表读数"
+	}
+	if _, ok := points["volume_total"]; !ok {
+		return "missing", "IntervalM3 缺失"
+	}
+	if _, ok := points["head"]; !ok {
+		return "missing", "MeanHead 缺失"
+	}
+	if head := points["head"]; head.Value <= 0 {
+		return "invalid", "MeanHead 缺失或无效"
+	}
+	if volume := points["volume_total"]; volume.Value <= 0 {
+		return "invalid", "IntervalM3 为 0 或缺失"
+	}
+	if energy["totalVolM3"] == nil {
+		return "invalid", "IntervalM3 为 0 或缺失"
+	}
+	if _, ok := energy["totalVolM3"]; !ok || energy["totalVolM3"] == nil {
+		return "invalid", "IntervalM3 为 0 或缺失"
+	}
+	return "invalid", "电表、水量累计表及扬程未形成同期完整计量区间"
+}
+
+func t29dr4EnergyCoverageItem(station model.PumpStation, points map[string]t29dr4Point, energy gin.H) gin.H {
+	status, reason := t29dr4EnergyCoverageStatus(points, energy)
+	source := "missing"
+	isDemo := false
+	var asOf any
+	for _, point := range points {
+		if asOf == nil || point.At.After(asOf.(time.Time)) {
+			asOf = point.At
+		}
+	}
+	if len(points) > 0 {
+		source = "measured"
+	}
+	if energy["source"] == "seed" || energy["source"] == "estimated" {
+		source = energy["source"].(string)
+		isDemo = true
+		reason = "演示或种子数据"
+		status = "missing"
+	}
+	return gin.H{
+		"id": station.ID, "name": station.Name, "kind": station.Kind, "status": status,
+		"reason": reason, "source": source, "isDemo": isDemo, "asOf": asOf,
+	}
+}
+
+func t29dr4EnergyCoverage(candidates []model.PumpStation, energies map[uint]gin.H, points map[t29dr4Target]map[string]t29dr4Point, ranked []gin.H) gin.H {
+	rankedIDs := map[uint]bool{}
+	for _, item := range ranked {
+		if id, ok := item["id"].(uint); ok {
+			rankedIDs[id] = true
+		}
+	}
+	items := make([]gin.H, 0, len(candidates))
+	eligible, invalid, missing := 0, 0, 0
+	var asOf *time.Time
+	hasEvidence := false
+	for _, station := range candidates {
+		energy := energies[station.ID]
+		stationPoints := points[t29dr4Target{station.PlantID, "pump", station.ID}]
+		if len(stationPoints) > 0 {
+			hasEvidence = true
+		}
+		if rankedIDs[station.ID] {
+			continue
+		}
+		item := t29dr4EnergyCoverageItem(station, stationPoints, energy)
+		items = append(items, item)
+		switch item["status"] {
+		case "eligible_not_ranked":
+			eligible++
+		case "invalid":
+			invalid++
+		case "missing":
+			missing++
+		}
+		if value, ok := item["asOf"].(time.Time); ok && !value.IsZero() && (asOf == nil || value.After(*asOf)) {
+			copy := value
+			asOf = &copy
+		}
+	}
+	if !hasEvidence {
+		return gin.H{"candidateCount": nil, "rankedCount": nil, "eligibleCount": nil, "invalidCount": nil, "missingCount": nil, "items": items, "source": "missing", "isDemo": false, "asOf": nil}
+	}
+	source := "missing"
+	if len(ranked) > 0 || eligible > 0 || invalid > 0 {
+		source = "measured"
+	}
+	return gin.H{
+		"candidateCount": len(candidates), "rankedCount": len(ranked), "eligibleCount": eligible,
+		"invalidCount": invalid, "missingCount": missing, "items": items,
+		"source": source, "isDemo": false, "asOf": asOf,
+	}
+}
+
 func t29dr4Interception(outfalls []model.Outfall, points t29dr4Points) gin.H {
 	items := []gin.H{}
 	sumIntercept, sumOverflow := 0.0, 0.0
@@ -894,7 +999,7 @@ func (h *H) drPumpScada(c *gin.Context) {
 func (h *H) drPumpOverviewExt(c *gin.Context) {
 	ids := drScopePlantIDs(c)
 	if len(ids) == 0 {
-		resp.OK(c, gin.H{"storages": gin.H{}, "overflows": h.t29dr4OverflowSummary(nil, nil, false), "interceptionRatePct": nil, "energyRank": []gin.H{}, "prelower": gin.H{}, "tariffSummary": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
+		resp.OK(c, gin.H{"storages": gin.H{}, "overflows": h.t29dr4OverflowSummary(nil, nil, false), "interceptionRatePct": nil, "energyRank": []gin.H{}, "energyCoverage": gin.H{"candidateCount": nil, "rankedCount": nil, "eligibleCount": nil, "invalidCount": nil, "missingCount": nil, "items": []gin.H{}, "source": "missing", "isDemo": false, "asOf": nil}, "prelower": gin.H{}, "tariffSummary": gin.H{}, "rain_quality": drRainQuality{Source: "stale", Stale: true}})
 		return
 	}
 	var stations []model.PumpStation
@@ -988,12 +1093,16 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 
 	// 3) 只有电表、水表、扬程同一采样时刻且有完整区间才入榜。
 	energyRank := []gin.H{}
+	energyCandidates := make([]model.PumpStation, 0)
+	energyByStation := map[uint]gin.H{}
 	for _, station := range stations {
 		if station.Kind != "sewage" && station.Kind != "integrated" && station.Kind != "rain" {
 			continue
 		}
+		energyCandidates = append(energyCandidates, station)
 		energy := h.t29dr4PumpEnergy(station, measuredPoints[t29dr4Target{station.PlantID, "pump", station.ID}])
-		if energy["valid"] != true {
+		energyByStation[station.ID] = energy
+		if energy["valid"] != true || energy["source"] == "seed" || energy["source"] == "estimated" || energy["isDemo"] == true {
 			continue
 		}
 		energy["id"], energy["name"], energy["kind"], energy["plantId"], energy["plant"] = station.ID, station.Name, station.Kind, station.PlantID, names[station.PlantID]
@@ -1007,6 +1116,7 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 	if len(energyRank) > 12 {
 		energyRank = energyRank[:12]
 	}
+	energyCoverage := t29dr4EnergyCoverage(energyCandidates, energyByStation, measuredPoints, energyRank)
 
 	resp.OK(c, gin.H{
 		"rain_quality": rainQuality,
@@ -1022,6 +1132,7 @@ func (h *H) drPumpOverviewExt(c *gin.Context) {
 		"overflows":           overflows,
 		"interceptionRatePct": overflows["interceptionRatePct"],
 		"energyRank":          energyRank,
+		"energyCoverage":      energyCoverage,
 		"prelower": gin.H{
 			"forecast6hMm": rain.Forecast6h,
 			"note":         "联动未来 6h 降雨预报与调蓄库容曲线，一键生成调度草稿（POST /drainage/dispatch/orders）",

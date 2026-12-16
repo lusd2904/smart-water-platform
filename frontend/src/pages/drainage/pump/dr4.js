@@ -54,9 +54,15 @@ export function energyEligible(record) {
 
 // The backend returns at most 12 ranked stations. Absence from that list alone
 // does not establish missing data. Only a returned energy object can do so.
-export function energyGroups(entries, stations, selectedScada) {
+export function energyGroups(entries, stations, selectedScada, coverage) {
   const records = Array.isArray(entries) ? entries : []
   const ranked = records.filter(energyEligible)
+  const coverageItems = Array.isArray(coverage?.items) ? coverage.items : null
+  if (coverageItems) {
+    const missing = coverageItems.filter(item => item?.status === 'missing')
+    const reference = coverageItems.filter(item => item?.status === 'eligible_not_ranked' || item?.status === 'invalid')
+    return { ranked, missing, reference, unknown: [], returned: records.length, coverage: true, coverageSummary: coverage }
+  }
   const excluded = new Map(records.filter(item => !energyEligible(item)).map(item => [String(item.id), item]))
   const rankedIds = new Set(ranked.map(item => String(item.id)))
   if (selectedScada?.station && ['sewage', 'integrated', 'rain'].includes(selectedScada.station.kind) && selectedScada.energy && !rankedIds.has(String(selectedScada.station.id))) {
@@ -69,5 +75,5 @@ export function energyGroups(entries, stations, selectedScada) {
   }
   const unknown = (Array.isArray(stations) ? stations : []).filter(station =>
     ['sewage', 'integrated', 'rain'].includes(station.kind) && !rankedIds.has(String(station.id)) && !excluded.has(String(station.id)))
-  return { ranked, missing, reference, unknown, returned: records.length }
+  return { ranked, missing, reference, unknown, returned: records.length, coverage: false, coverageSummary: null }
 }
