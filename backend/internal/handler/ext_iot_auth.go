@@ -302,10 +302,14 @@ func t29i3KeyVerifier(code, credential string) (string, error) {
 }
 
 // t29i3StagedKey 表示已落盘同步但尚未原子替换正式路径的设备密钥句柄，用于与数据库事务协调。
+// 支持在 DB COMMIT 失败后无损还原旧密钥文件，或在新建/导入回滚时清理新文件。
 type t29i3StagedKey struct {
 	tmp       string
 	path      string
+	backup    string
+	hadOld    bool
 	committed bool
+	finalized bool
 }
 
 func (s *t29i3StagedKey) Commit() error {
@@ -319,23 +323,45 @@ func (s *t29i3StagedKey) Commit() error {
 	return nil
 }
 
-func (s *t29i3StagedKey) Rollback() {
-	if s == nil || s.committed {
+// Finalize 在外层数据库事务真正 COMMIT 成功后调用，释放旧密钥备份文件。
+func (s *t29i3StagedKey) Finalize() {
+	if s == nil || s.finalized {
 		return
 	}
-	_ = os.Remove(s.tmp)
+	s.finalized = true
+	if s.backup != "" {
+		_ = os.Remove(s.backup)
+		s.backup = ""
+	}
 }
 
-func (s *t29i3StagedKey) RemovePublished() {
-	if s == nil || !s.committed {
+// Rollback 在未 Finalize 时触发：
+// - 若尚未 Commit，则删除暂存与备份临时文件；
+// - 若已 Commit 但外层 DB COMMIT 失败，则将旧密钥备份原子还原回正式路径（新建设备则删除新文件）。
+func (s *t29i3StagedKey) Rollback() {
+	if s == nil || s.finalized {
 		return
 	}
-	_ = os.Remove(s.path)
+	if !s.committed {
+		if s.tmp != "" {
+			_ = os.Remove(s.tmp)
+		}
+		if s.backup != "" {
+			_ = os.Remove(s.backup)
+		}
+		return
+	}
+	if s.hadOld && s.backup != "" {
+		_ = os.Rename(s.backup, s.path)
+		s.backup = ""
+	} else {
+		_ = os.Remove(s.path)
+	}
 	s.committed = false
 }
 
 // t29i3StageDeviceKey 准备写入设备密钥文件（仅当 SW_IOT_DEVICE_KEY_DIR 已配置）并返回句柄与派生 verifier。
-// 在调用 Commit 前不会覆盖既有正式密钥文件；未配置密钥目录时返回 (nil, "", nil)。
+// 在调用 Commit 前不会覆盖既有正式密钥文件；若正式文件已存在则先落盘 0600 备份以便 DB COMMIT 失败时完整恢复。
 func t29i3StageDeviceKey(code, rawSecret string) (*t29i3StagedKey, string, error) {
 	if strings.TrimSpace(os.Getenv("SW_IOT_DEVICE_KEY_DIR")) == "" {
 		return nil, "", nil
@@ -357,29 +383,69 @@ func t29i3StageDeviceKey(code, rawSecret string) (*t29i3StagedKey, string, error
 	if err != nil {
 		return nil, "", err
 	}
+	var backupPath string
+	hadOld := false
+	if oldKey, readErr := t29i3ReadKey(path); readErr == nil {
+		bf, bErr := os.CreateTemp(dir, ".device-key-bak-*")
+		if bErr != nil {
+			return nil, "", errors.New("cannot backup device key")
+		}
+		backupPath = bf.Name()
+		if err := bf.Chmod(0600); err != nil {
+			_ = bf.Close()
+			_ = os.Remove(backupPath)
+			return nil, "", errors.New("cannot secure device key backup")
+		}
+		if _, err := bf.WriteString(oldKey); err != nil {
+			_ = bf.Close()
+			_ = os.Remove(backupPath)
+			return nil, "", errors.New("cannot write device key backup")
+		}
+		if err := bf.Sync(); err != nil {
+			_ = bf.Close()
+			_ = os.Remove(backupPath)
+			return nil, "", errors.New("cannot persist device key backup")
+		}
+		if err := bf.Close(); err != nil {
+			_ = os.Remove(backupPath)
+			return nil, "", errors.New("cannot close device key backup")
+		}
+		hadOld = true
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return nil, "", readErr
+	}
 	f, err := os.CreateTemp(dir, ".device-key-*")
 	if err != nil {
+		if backupPath != "" {
+			_ = os.Remove(backupPath)
+		}
 		return nil, "", errors.New("cannot create device key")
 	}
 	tmp := f.Name()
+	cleanup := func() {
+		_ = os.Remove(tmp)
+		if backupPath != "" {
+			_ = os.Remove(backupPath)
+		}
+	}
 	if err := f.Chmod(0600); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return nil, "", errors.New("cannot secure device key")
 	}
 	if _, err := f.WriteString(hexKey); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return nil, "", errors.New("cannot write device key")
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return nil, "", errors.New("cannot persist device key")
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
+		cleanup()
 		return nil, "", errors.New("cannot close device key")
 	}
-	return &t29i3StagedKey{tmp: tmp, path: path}, verifier, nil
+	return &t29i3StagedKey{tmp: tmp, path: path, backup: backupPath, hadOld: hadOld}, verifier, nil
 }

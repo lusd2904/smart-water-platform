@@ -206,10 +206,10 @@ func (h *H) t29i6DeviceCreate(c *gin.Context) {
 		}
 		return staged.Commit()
 	}); err != nil {
-		staged.RemovePublished()
 		resp.Fail(c, http.StatusInternalServerError, "设备注册失败")
 		return
 	}
+	staged.Finalize()
 	resp.OK(c, gin.H{"iotCode": dev.IotCode, "id": dev.ID, "credentialStored": true})
 }
 
@@ -266,6 +266,7 @@ func (h *H) t29i6DeviceUpdate(c *gin.Context) {
 		resp.Fail(c, http.StatusInternalServerError, "设备信息保存失败")
 		return
 	}
+	staged.Finalize()
 	resp.OK(c, gin.H{"iotCode": dev.IotCode})
 }
 
@@ -451,11 +452,11 @@ func (h *H) t29i6DeviceImport(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		for _, sk := range stagedKeys {
-			sk.RemovePublished()
-		}
 		resp.Fail(c, http.StatusInternalServerError, "设备批量导入失败，未写入部分数据")
 		return
+	}
+	for _, sk := range stagedKeys {
+		sk.Finalize()
 	}
 	resp.OK(c, gin.H{"imported": len(inputs), "credentials": credentials, "credentialNote": "设备密钥仅本次返回；导出文件不包含密钥，请先保存密钥清单并安全交付设备。"})
 }

@@ -448,8 +448,9 @@ func TestT29I6StagedKeyRollbackKeepsOldKeyAndLeavesNoOrphans(t *testing.T) {
 	if err := s1.Commit(); err != nil {
 		t.Fatalf("commit initial key failed: %v", err)
 	}
+	s1.Finalize()
 
-	// 2. 模拟改密时 DB 失败 -> Rollback 不得覆盖旧密钥文件，且清理临时文件
+	// 2. 模拟改密在 Commit 前 DB 失败 -> Rollback 不覆盖旧密钥文件，且清理临时/备份文件
 	s2, _, err := t29i3StageDeviceKey("rollback-dev-1", secNew)
 	if err != nil || s2 == nil {
 		t.Fatalf("stage rotated key failed: %v", err)
@@ -457,14 +458,32 @@ func TestT29I6StagedKeyRollbackKeepsOldKeyAndLeavesNoOrphans(t *testing.T) {
 	s2.Rollback()
 	got, err := t29i3DeviceKey("rollback-dev-1", false)
 	if err != nil || got != secOld {
-		t.Fatalf("rollback corrupted existing key: got=%q err=%v", got, err)
+		t.Fatalf("pre-commit rollback corrupted existing key: got=%q err=%v", got, err)
 	}
 	entries, err := os.ReadDir(keyDir)
 	if err != nil || len(entries) != 1 {
-		t.Fatalf("expected exactly 1 key file after rollback, got %d (err=%v)", len(entries), err)
+		t.Fatalf("expected exactly 1 key file after pre-commit rollback, got %d (err=%v)", len(entries), err)
 	}
 
-	// 3. 模拟批量导入回滚 -> 新建密钥被 RemovePublished / Rollback 清理，零孤立文件
+	// 3. 模拟改密在文件 Commit 发布后外层 DB COMMIT 失败（未 Finalize）-> Rollback 必须完整还原旧密钥文件
+	s2b, _, err := t29i3StageDeviceKey("rollback-dev-1", secNew)
+	if err != nil || s2b == nil {
+		t.Fatalf("stage rotated key 2 failed: %v", err)
+	}
+	if err := s2b.Commit(); err != nil {
+		t.Fatalf("commit rotated key 2 failed: %v", err)
+	}
+	s2b.Rollback()
+	got, err = t29i3DeviceKey("rollback-dev-1", false)
+	if err != nil || got != secOld {
+		t.Fatalf("post-commit rollback failed to restore old key: got=%q err=%v", got, err)
+	}
+	entries, err = os.ReadDir(keyDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected exactly 1 key file after post-commit rollback, got %d (err=%v)", len(entries), err)
+	}
+
+	// 4. 模拟新建/批量导入在文件 Commit 后外层 DB COMMIT 失败（未 Finalize）-> Rollback 必须删除新建文件，零孤立文件
 	s3, _, err := t29i3StageDeviceKey("orphan-dev-2", secNew)
 	if err != nil || s3 == nil {
 		t.Fatalf("stage import key failed: %v", err)
@@ -472,7 +491,7 @@ func TestT29I6StagedKeyRollbackKeepsOldKeyAndLeavesNoOrphans(t *testing.T) {
 	if err := s3.Commit(); err != nil {
 		t.Fatalf("commit import key failed: %v", err)
 	}
-	s3.RemovePublished()
+	s3.Rollback()
 	if _, err := t29i3DeviceKey("orphan-dev-2", false); err == nil {
 		t.Fatal("orphan key file must be removed on import rollback")
 	}
