@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api'
 import { Chart, Tag, statusTag, fmt } from '../../../components/ui'
 import { eqApi } from '../equipment/api'
@@ -14,6 +14,7 @@ import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.
 import { subscribeIntro } from '../../../components/twin3d/intro/introPause.js'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
+import { ModelExploder, ModelBreakdownPanel, ModelBreakdownTrigger } from '../../../components/twin3d/explode/index.js'
 import './twin3d.css'
 
 const healthColor = h => h >= 85 ? C.health : h >= 78 ? C.healthWarn : C.healthBad
@@ -28,7 +29,7 @@ const SERIES = [
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
 export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors }) {
-  const hostRef = useRef(null), worldRef = useRef(null), introActiveRef = useRef(false)
+  const hostRef = useRef(null), worldRef = useRef(null), introActiveRef = useRef(false), exploderRef = useRef(null)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
   const [err, setErr] = useState(null)
@@ -50,6 +51,11 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [camHover, setCamHover] = useState(null)
   const [bld, setBld] = useState(null)            // 分层展开中的建筑
   const [showAlm, setShowAlm] = useState(false)
+  const [breakdownOpen, setBreakdownOpen] = useState(false)
+  const [breakdownSnapshot, setBreakdownSnapshot] = useState(null)
+  const [breakdownRatio, setBreakdownRatio] = useState(0.85)
+  const [breakdownPartId, setBreakdownPartId] = useState(null)
+  const [breakdownIsolate, setBreakdownIsolate] = useState(false)
   const unitKey = (units || []).map(u => u.id + u.name).join(',')
   useEffect(() => {
     return subscribeIntro(active => {
@@ -83,7 +89,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
   useEffect(() => {
     if (!hostRef.current || !units?.length) return
-    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null); setBld(null)
+    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null); setBld(null); setBreakdownOpen(false)
     let w, alive = true
     try {
       w = new TwinWorld(hostRef.current, {
@@ -93,22 +99,28 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
           if (ev === 'progress') setProg(a)
           else if (ev === 'cut') setOpt(o => ({ ...o, cut: !!a }))
           else if (ev === 'ready') setReady(a)
-          else if (ev === 'select') { setSel(a); setEquip(null); setDevQ('all') }
+          else if (ev === 'select') { setSel(a); setEquip(null); setDevQ('all'); setBreakdownOpen(false) }
           else if (ev === 'equip') setEquip(a)
           else if (ev === 'hover') setHover(a)
-          else if (ev === 'patrol') setPatrol(a)
+          else if (ev === 'patrol') { setPatrol(a); if (a != null) setBreakdownOpen(false) }
           else if (ev === 'view') setView(a)
           else if (ev === 'camera') setCam(a)
           else if (ev === 'camHover') setCamHover(a)
-          else if (ev === 'explode') setBld(a)
-          else if (ev === 'blank') { w.selectUnit(null); }
+          else if (ev === 'explode') { setBld(a); if (a != null) setBreakdownOpen(false) }
+          else if (ev === 'blank') { setBreakdownOpen(false); w.selectUnit(null) }
         },
       })
       worldRef.current = w
       if (introActiveRef.current) w._introRunning = true
       w.build().catch(e => { if (alive) { console.error(e); setReady(null); setErr(e.message || String(e)) } })
     } catch (e) { setErr(e.message || String(e)) }
-    return () => { alive = false; w?.dispose(); worldRef.current = null }
+    return () => {
+      alive = false
+      exploderRef.current?.dispose()
+      exploderRef.current = null
+      w?.dispose()
+      worldRef.current = null
+    }
   }, [plant?.id, unitKey])
   // T23 去顶：场景重建后按工具栏开关恢复
   useEffect(() => { if (ready) worldRef.current?.setCutAll(opt.cut) }, [ready])
@@ -133,9 +145,68 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     return () => { alive = false }
   }, [sel, plant?.id])
 
+  // T30：构筑物三维拆解与模型组成面板联动（切换 sel / 关闭 / 巡检 / 切视角 / 卸载均 100% 无损 dispose 复原）
+  useEffect(() => {
+    const w = worldRef.current
+    if (!ready || !breakdownOpen || !w || w.disposed) {
+      if (exploderRef.current) {
+        exploderRef.current.dispose()
+        exploderRef.current = null
+      }
+      if (w && !w.disposed) w.setBreakdownMode?.(false)
+      setBreakdownSnapshot(null)
+      setBreakdownPartId(null)
+      setBreakdownIsolate(false)
+      return undefined
+    }
+    w.setBreakdownMode?.(true, sel)
+    setShowAlm(false)
+    const target = w.getUnitBreakdownTarget(sel)
+    if (!target?.object) {
+      w.setBreakdownMode?.(false)
+      setBreakdownSnapshot(null)
+      return undefined
+    }
+    const exploder = new ModelExploder({ onUpdate: () => worldRef.current?.requestRender?.() })
+    exploderRef.current = exploder
+    const snap = exploder.attach(target.object, { specKey: target.key, title: target.title, scene: w.scene })
+    const nextRatio = 0.85
+    exploder.setRatio(nextRatio)
+    setBreakdownRatio(nextRatio)
+    setBreakdownPartId(null)
+    setBreakdownIsolate(false)
+    setBreakdownSnapshot(snap)
+    return () => {
+      exploder.dispose()
+      if (exploderRef.current === exploder) exploderRef.current = null
+      if (worldRef.current && !worldRef.current.disposed) worldRef.current.setBreakdownMode?.(false)
+    }
+  }, [ready, breakdownOpen, sel])
+
+  const toggleBreakdown = useCallback(() => {
+    setBreakdownOpen(v => {
+      const next = !v
+      if (next) setShowAlm(false)
+      return next
+    })
+  }, [])
+  const handleBreakdownRatio = useCallback(next => {
+    setBreakdownRatio(next)
+    exploderRef.current?.setRatio(next)
+  }, [])
+  const handleBreakdownPart = useCallback(partId => {
+    setBreakdownPartId(partId)
+    if (!partId) setBreakdownIsolate(false)
+    exploderRef.current?.highlightPart(partId, { isolate: partId ? breakdownIsolate : false })
+  }, [breakdownIsolate])
+  const handleBreakdownIsolate = useCallback(next => {
+    setBreakdownIsolate(next)
+    exploderRef.current?.highlightPart(breakdownPartId, { isolate: next })
+  }, [breakdownPartId])
+
   const W = () => worldRef.current
-  const goView = k => { W()?.selectUnit(null); W()?.setExplode(null); W()?.setView(k); setPatrol(null) }
-  const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { w.setExplode(null); w.startPatrol() } }
+  const goView = k => { setBreakdownOpen(false); W()?.selectUnit(null); W()?.setExplode(null); W()?.setView(k); setPatrol(null) }
+  const togglePatrol = () => { const w = W(); if (!w) return; if (w.patrol) { w.stopPatrol(); setPatrol(null) } else { setBreakdownOpen(false); w.setExplode(null); w.startPatrol() } }
   const closeCam = () => { W()?.setActiveCamera(null); setCam(null) }
   const toggle = k => {
     const v = !opt[k]; setOpt({ ...opt, [k]: v })
@@ -155,7 +226,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
 
   return <div className={'t3-stage' + (err ? ' has-error' : '')} >
-    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam,.t3-storm" />
+    <div className="t3-host" ref={hostRef} data-blockers=".t3-bar,.t3-side,.t3-legend,.t3-patrol,.t3-cam,.t3-storm,.sw-exp-panel" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
     {err && <div className="t3-loading err" role="status"><div>三维场景初始化失败：{err}</div><small>可使用场景介绍；也可点击页面右上角“二维流程”</small></div>}
 
@@ -169,8 +240,15 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       <button className={'t3-btn' + (opt.flow ? ' on' : '')} onClick={() => toggle('flow')}>水流</button>
       <span className="t3-quality" aria-label="画质"><button className={'t3-btn' + (quality === 'ultra' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('ultra'); W()?.setQuality('ultra') }}>高清</button><button className={'t3-btn' + (quality === 'balanced' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('balanced'); W()?.setQuality('balanced') }}>自适应</button><button className={'t3-btn' + (quality === 'smooth' ? ' on' : '')} disabled={!ready} onClick={() => { setQuality('smooth'); W()?.setQuality('smooth') }}>流畅</button></span>
       <button className={'t3-btn' + (opt.cut ? ' on' : '')} disabled={!ready} title="隐藏厂房屋面、屋架与檐口以上墙体，露出室内设备（选中单元时自动去顶）" onClick={() => toggle('cut')}>去顶</button>
+      <ModelBreakdownTrigger
+        compact
+        disabled={!ready}
+        active={breakdownOpen}
+        label={breakdownOpen ? '收起拆解' : (sel != null ? '拆解当前构筑物' : '模型拆解')}
+        onClick={toggleBreakdown}
+      />
       {cams?.length > 0 && <button className={'t3-btn' + (opt.cams ? ' on' : '')} onClick={() => toggle('cams')}>摄像头 <span className="num">{cams.length}</span></button>}
-      <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => !v)}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
+      <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => { const next = !v; if (next) setBreakdownOpen(false); return next })}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
       {!ready && !err && prog.total > 0 && <span className="t3-load-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, opacity: 0.8 }}><i style={{ display: 'block', width: 56, height: 2, background: `linear-gradient(90deg, ${C.cyan} ${Math.min(100, Math.round(prog.done / prog.total * 100))}%, #20344b 0)` }} />{Math.round(prog.done / prog.total * 100)}%</span>}
     </div>
 
@@ -199,7 +277,22 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
     {sel != null && unit && <div className={'t3-side' + (equip ? ' wide' : '')}>
       {equip ? <DevicePanel equip={equip} plant={plant} stage={unit?.stage} onBack={() => { W()?.selectEquip(null); setEquip(null); W()?.flyToUnit(sel) }} onClose={() => { W()?.selectEquip(null); setEquip(null); W()?.selectUnit(null) }} /> : <>
-      <div className="hd"><b>{unit.name}</b><span className="muted">{unit.stage}</span>{(() => { const fi = W()?.byUnit.get(sel)?.find(it => it.obj.userData.floors); return fi ? <button className={'t3-btn' + (bld ? ' on' : '')} style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: 12 }} onClick={() => W()?.setExplode(bld ? null : fi)}>{bld ? '收起楼层' : '分层展开'}</button> : null })()}<button className="x" onClick={() => W()?.selectUnit(null)}><Icon n="x" s={14} /></button></div>
+      <div className="hd">
+        <div className="t3-hd-title">
+          <b>{unit.name}</b>
+          <span className="muted">{unit.stage}</span>
+        </div>
+        <div className="t3-hd-actions">
+          {(() => { const fi = W()?.byUnit.get(sel)?.find(it => it.obj.userData.floors); return fi ? <button className={'t3-btn' + (bld ? ' on' : '')} style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => { if (!bld) setBreakdownOpen(false); W()?.setExplode(bld ? null : fi) }}>{bld ? '收起楼层' : '分层展开'}</button> : null })()}
+          <ModelBreakdownTrigger
+            compact
+            active={breakdownOpen}
+            label={breakdownOpen ? '收起拆解' : '模型组成 / 拆解'}
+            onClick={() => setBreakdownOpen(v => !v)}
+          />
+          <button className="x" onClick={() => W()?.selectUnit(null)}><Icon n="x" s={14} /></button>
+        </div>
+      </div>
       <div className="kv">
         <div><span>设备</span><b>{ust?.total ?? '--'}</b></div>
         <div><span>运行</span><b style={{ color: C.run }}>{ust?.status?.running ?? 0}</b></div>
@@ -221,6 +314,22 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       <div className="ft">点击三维设备或列表定位 · 红色“!”为故障设备</div>
       </>}
     </div>}
+
+    {breakdownOpen && breakdownSnapshot && (
+      <ModelBreakdownPanel
+        open={breakdownOpen}
+        snapshot={breakdownSnapshot}
+        ratio={breakdownRatio}
+        onRatioChange={handleBreakdownRatio}
+        activePartId={breakdownPartId}
+        isolate={breakdownIsolate}
+        onSelectPart={handleBreakdownPart}
+        onToggleIsolate={handleBreakdownIsolate}
+        onClose={() => setBreakdownOpen(false)}
+        placement="left"
+        modeBadge={sel != null ? `构筑物拆解 · ${breakdownSnapshot.totalMeshes} 构件` : `全厂拆解 · ${breakdownSnapshot.totalMeshes} 构件`}
+      />
+    )}
 
     <div className="t3-legend">
       {[['run', '运行'], ['maint', '检修'], ['fault', '故障']].map(([k, n]) => <span key={k}><i className={'ring st-' + k} />{n}</span>)}

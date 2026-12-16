@@ -121,6 +121,9 @@ export class TwinWorld {
     // 静态阴影：场景装配后只烘一次（build 末尾 needsUpdate），结构变化时再手动刷新；软件渲染另外降帧
     r.shadowMap.autoUpdate = false
     const scene = this.scene = new THREE.Scene()
+    this.worldRoot = new THREE.Group()
+    this.worldRoot.name = 'wwtp_world_root'
+    scene.add(this.worldRoot)
     this.skyTex = this.makeDaySky(); scene.background = this.skyTex; scene.fog = null
     const pm = new THREE.PMREMGenerator(r); this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose()
     scene.environment = this.envTex; scene.environmentIntensity = LOOK.envIntensity
@@ -209,6 +212,8 @@ export class TwinWorld {
       it.obj = obj; it.fp = { w: Math.max(4, sz.x), d: Math.max(4, sz.z) }; it.off = c; it.h = box.max.y
       it.status = 'run'; it.roofs = roofs; it.enclosures = [...new Set(enclosures)]
       obj.userData.__item = it
+      obj.userData.modelKey = it.type
+      obj.userData.unitType = it.type === 'office' || it.type === 'power_room' ? 'building' : it.type
       this.emit('progress', { done: ++done, total: totalSteps })
       if (performance.now() - tSlice >= 12) {
         await yieldFrame()
@@ -246,7 +251,7 @@ export class TwinWorld {
     this.setView('all', true)
     // 首批核心构筑物立即可见并触发首帧渲染，其余单元按 12ms 帧预算渐进挂载
     const mountItem = it => {
-      this.scene.add(it.obj)
+      (this.worldRoot || this.scene).add(it.obj)
       it.obj.updateMatrixWorld(true)
       this.addRing(it)
       this.emit('progress', { done: ++done, total: totalSteps })
@@ -674,6 +679,7 @@ export class TwinWorld {
   }
   // 高亮：临时替换材质（缓存克隆），取消时只恢复我们替换过的材质，兼容模型自身的材质切换
   applyTint(p, on) {
+    if (on && this._breakdownActive) return
     const roots = p.equip ? [p.equip.object] : (this.byUnit.get(p.unitId) || []).map(it => it.obj)
     const k = p.equip ? 0.55 : (this.selected === p.unitId ? 0 : 0.18)
     for (const root of roots) root.traverse(o => {
@@ -742,8 +748,14 @@ export class TwinWorld {
   setCut(it, on, stale) {
     on = !!on
     const exploded = it === this.exploded || it.explodeK > 0
-    for (const o of [...(it.roofs || []), ...(it.enclosures || [])]) o.visible = exploded ? false : !(on || ((it.unitId != null && it.unitId === this.selected)))
-    if (exploded) on = false
+    const breakdownTarget = this._breakdownActive && (this._breakdownUnitId == null || it.unitId === this._breakdownUnitId)
+    if (breakdownTarget) {
+      for (const o of [...(it.roofs || []), ...(it.enclosures || [])]) o.visible = true
+      on = false
+    } else {
+      for (const o of [...(it.roofs || []), ...(it.enclosures || [])]) o.visible = exploded ? false : !(on || ((it.unitId != null && it.unitId === this.selected)))
+      if (exploded) on = false
+    }
     if (!!it.cutOn === on) return false
     const y = this.cutInfo(it); if (y == null) return false
     it.cutOn = on; this.renderer.localClippingEnabled = true
@@ -772,12 +784,58 @@ export class TwinWorld {
     if (hv && hv.unitId != null) this.applyTint(hv, 1)
   }
   setCutAll(on) { this.cutAll = !!on; this.syncCut(); this.markActive() }
+  getUnitBreakdownTarget(unitId) {
+    if (unitId == null) {
+      return {
+        object: this.worldRoot || this.scene,
+        key: 'wwtp',
+        title: (this.plant?.name || '污水处理厂') + ' · 全厂工艺',
+      }
+    }
+    const list = this.byUnit.get(unitId) || []
+    const main = list.find(it => !it.aux && it.obj) || list.find(it => it.obj) || null
+    const unitObj = main?.unit || this.units?.find(u => u.id === unitId) || null
+    const key = main?.obj?.userData?.modelKey || main?.type || unitObj?.code || unitObj?.name || 'wwtp'
+    const title = unitObj?.name || main?.name || TYPE_NAME[main?.type] || '构筑物'
+    return {
+      object: main?.obj || null,
+      key,
+      title,
+    }
+  }
+  requestRender() {
+    if (this.disposed) return
+    if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true
+    this.markActive()
+  }
+  setBreakdownMode(active, unitId = null) {
+    const on = !!active
+    if (on) {
+      if (this.hovered) { this.applyTint(this.hovered, 0); this.hovered = null; this._hoverKey = null }
+      if (this.selEquip) this.applyTint({ equip: this.selEquip }, 0)
+      if (this.exploded) this.setExplode(null, true)
+      this._breakdownActive = true
+      this._breakdownUnitId = unitId ?? null
+    } else {
+      if (!this._breakdownActive && this._breakdownUnitId == null) return
+      this._breakdownActive = false
+      this._breakdownUnitId = null
+    }
+    this.syncCut()
+    if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true
+    this.markActive()
+  }
   // T23：多层建筑分层展开（模型 userData.floors 为各楼层组）：去顶 + 楼层按层号上抬，主循环里插值动画
-  setExplode(it) {
+  setExplode(it, instant = false) {
     const prev = this.exploded || null; it = it || null
     if (prev === it) return
     if (prev) {
       prev.explodeTo = 0; this.floorTags(prev, false)
+      if (instant) {
+        prev.explodeK = 0
+        for (const fl of prev.obj.userData.floors || []) fl.position.y = 0
+        for (const e of prev.equip || []) e._box = null
+      }
       // 单元建筑仍处于选中时保持去顶
       for (const o of [...(prev.roofs || []), ...(prev.enclosures || [])]) o.visible = prev.unitId != null && prev.unitId === this.selected ? false : true
     }
@@ -988,6 +1046,7 @@ export class TwinWorld {
     tg.x = THREE.MathUtils.clamp(tg.x, B.x0 - 20, B.x1 + 20); tg.z = THREE.MathUtils.clamp(tg.z, B.z0 - 20, B.z1 + 20); tg.y = THREE.MathUtils.clamp(tg.y, 0, 25)
     this.controls.update()
     for (const it of this.items) {
+      if (this._breakdownActive && (this._breakdownUnitId == null || it.unitId === this._breakdownUnitId)) continue
       const f = it.obj.userData.animate
       if (f) try { f(t, dt, it.modelStatus || 'run', this.stormIntensity) } catch (e) { it.obj.userData.animate = null; console.warn('[twin3d] 动画异常已停用', it.type, e) }
     }
@@ -1097,7 +1156,7 @@ export class TwinWorld {
     this.flow?.dispose(); this.faultTex?.dispose(); this.bloom?.dispose(); this.outPass?.dispose?.(); this.composer?.dispose?.(); this.skyTex?.dispose(); this.envTex?.dispose()
     this.labels.clear(); this.labels.el.remove()
     this.renderer.dispose(); this.renderer.forceContextLoss(); dom.remove()
-    this.scene.clear(); this.items = []; this.byUnit.clear(); this.tintCache.clear(); this.cams = []; this.camById.clear(); this.camHits = []
+    this.scene.clear(); this.worldRoot = null; this._breakdownActive = false; this._breakdownUnitId = null; this.items = []; this.byUnit.clear(); this.tintCache.clear(); this.cams = []; this.camById.clear(); this.camHits = []
   }
 }
 

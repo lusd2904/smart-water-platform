@@ -83,8 +83,12 @@
 @keyframes t3in{from{transform:translateX(20px);opacity:0}}
 .t3-side .hd,.t3-dev .hd{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid rgba(56,189,248,.25);
   background:linear-gradient(90deg,rgba(56,189,248,.35),rgba(0,60,160,0))}
+.t3-side .hd{flex-wrap:wrap;gap:6px 8px}
+.t3-side .hd .t3-hd-title{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1 1 120px}
 .t3-side .hd b,.t3-dev .hd b{font-size:15px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t3-side .hd .muted{font-size:12px;color:#7fa6cc}
+.t3-side .hd .muted{font-size:12px;color:#7fa6cc;white-space:nowrap;flex:none}
+.t3-side .hd .t3-hd-actions{display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex:none}
+.t3-side .hd .t3-hd-actions .x{margin-left:2px}
 .x{margin-left:auto;background:none;border:0;color:#9cc9f0;font-size:14px;cursor:pointer}.x:hover{color:#fff}
 .t3-side .kv{display:grid;grid-template-columns:repeat(5,1fr);padding:8px 10px 4px;gap:4px;text-align:center}
 .t3-side .kv>div{display:block;min-width:0}
@@ -200,7 +204,13 @@ html.tw-noblur { --hud-glass: rgba(10, 24, 46, .9) }
 /* T23：运行曲线兜底来源说明 */
 .t3-dev .src{margin-top:4px;font-size:11px;line-height:1.5;color:var(--hud-t3)}
 
-@media(max-width:760px){.tw-bg .t3-bar{max-width:calc(100% - 16px);overflow-x:auto;justify-content:flex-start;left:8px;right:8px;bottom:126px;transform:none}.t3-bar{left:8px;right:8px;max-width:calc(100% - 16px);top:8px}}
+/* 三维模型拆解入口与左侧停靠面板：避让顶部图例、右侧详情卡、底部暴雨条与 AI 胶囊安全区（T29-L04） */
+.t3-bar .sw-exp-trigger{min-height:25px;font-size:12px}
+.t3-stage .sw-exp-panel--left{top:56px;left:12px;max-height:calc(100% - 140px - var(--hud-copilot-safe-h, 60px));z-index:12}
+.tw-bg .t3-stage .sw-exp-panel--left{top:228px;left:420px;max-height:calc(100% - 368px - var(--hud-copilot-safe-h, 60px))}
+.tw-bg.full .t3-stage .sw-exp-panel--left{left:40px}
+
+@media(max-width:760px){.tw-bg .t3-bar{max-width:calc(100% - 16px);overflow-x:auto;justify-content:flex-start;left:8px;right:8px;bottom:126px;transform:none}.t3-bar{left:8px;right:8px;max-width:calc(100% - 16px);top:8px}.t3-stage .sw-exp-panel--left,.tw-bg .t3-stage .sw-exp-panel--left,.tw-bg.full .t3-stage .sw-exp-panel--left{top:56px;left:8px;right:8px;width:auto;max-height:calc(100% - 168px - var(--hud-copilot-safe-h, 60px))}}
 /* 暴雨控件留在底部 HUD 上方，避免覆盖构筑物标签与工具条。 */
 .t3-storm .storm-sim-bar{bottom:56px;width:min(740px,calc(100% - 24px));z-index:5;padding:7px 10px 6px;border-radius:8px}
 .t3-storm .storm-sim-bar.is-compact .storm-sim-controls{gap:8px;margin-top:4px;padding-top:4px}
