@@ -10,7 +10,7 @@ export function build(opts = {}) {
   const M = sceneMaterials(STANDARD_M, opts.lowGpu)
   const root = new THREE.Group(); root.name = opts.id || meta.type
   const pb = new PartBuilder(), walls = new PartBuilder(), roof = new PartBuilder(), equip = []
-  const epoxy = sceneMaterial({ color: P.epoxy, roughness: .78, metalness: .06 }, opts.lowGpu)
+  const epoxy = sceneMaterial({ color: 0xb9c8cf, roughness: .82, metalness: .04 }, opts.lowGpu)
   let wallFinish
   if (opts.lowGpu) wallFinish = sceneMaterial({ color: 0xdce2e3, roughness: .92 }, true)
   else {
@@ -20,7 +20,12 @@ export function build(opts = {}) {
     const wallMap = new THREE.CanvasTexture(wallTextureCanvas); wallMap.wrapS = wallMap.wrapT = THREE.RepeatWrapping; wallMap.repeat.set(5, 2)
     wallFinish = sceneMaterial({ color: 0xffffff, map: wallMap, roughness: .92 }, false)
   }
-  pb.box(14, .16, 10, 0, -.16, 0, M.concreteDark); pb.boxC(13.8, .025, 9.8, 0, .006, 0, epoxy)
+  // Four slabs leave an actual 1.05 m opening for the sump instead of covering it.
+  for (const [x, z, w, d] of [[-.9875, 0, 12.025, 10], [6.5375, 0, .925, 10], [5.55, -1.0225, 1.05, 7.955], [5.55, 4.5025, 1.05, .995]]) {
+    pb.box(w, .16, d, x, -.16, z, M.concreteDark); pb.boxC(w - .01, .025, d - .01, x, .006, z, epoxy)
+  }
+  // Fine aggregate strips keep the epoxy finish visibly slip-resistant.
+  for (let x = -6.45; x <= 6.46; x += .3) pb.boxC(.012, .003, 9.6, x, .022, 0, M.white)
   // Epoxy traffic lanes: blue equipment clearances and a green walking route.
   const laneBlue = sceneMaterial({ color: 0x1676a8, roughness: .55 }, opts.lowGpu), laneGreen = sceneMaterial({ color: 0x28a879, roughness: .55 }, opts.lowGpu)
   for (const z of [-3.95, 2.6]) pb.boxC(12.3, .014, .055, 0, .03, z, laneBlue)
@@ -36,13 +41,49 @@ export function build(opts = {}) {
     for (let x = -6; x <= 6; x += .13) pb.boxC(.035, .032, .27, x, .05, z, M.steel)
     pb.boxC(12.2, .045, .02, 0, .06, z - .15, M.chrome); pb.boxC(12.2, .045, .02, 0, .06, z + .15, M.chrome)
   }
+  // Side runs join the rear and front trenches into one perimeter drain.
+  for (const x of [-6.1, 6.1]) {
+    pb.boxC(.28, .026, 8, x, .028, -.5, M.darkGray)
+    for (let k = 0; k < 56; k++) pb.boxC(.27, .032, .025, x, .055, -4.45 + k * .143, M.stainless)
+    for (const dx of [-.15, .15]) pb.boxC(.02, .04, 8, x + dx, .06, -.5, M.chrome)
+  }
   // Stainless trench covers and a second drainage run along the service wall.
   for (let x = -6.05; x <= 6.05; x += .3) { pb.boxC(.25, .022, .24, x, .052, 3.5, M.stainless); pb.boxC(.025, .024, .2, x, .065, 3.5, M.darkGray) }
-  pb.boxC(1.05, .18, 1.05, 5.55, -.04, 3.48, M.darkGray); pb.boxC(.86, .035, .86, 5.55, .07, 3.48, M.grating)
+  pb.boxC(1.05, .06, 1.05, 5.55, -.78, 3.48, M.concreteDark)
+  for (const x of [5.04, 6.06]) pb.boxC(.06, .78, 1.05, x, -.38, 3.48, M.concreteDark)
+  for (const z of [2.97, 3.99]) pb.boxC(1.05, .78, .06, 5.55, -.38, z, M.concreteDark)
   for (let n = 0; n < 7; n++) pb.boxC(.025, .04, .78, 5.22 + n * .11, .095, 3.48, M.chrome)
   const sumpWater = new THREE.Mesh(new THREE.CylinderGeometry(.34, .34, .7, 20), sceneMaterial({ color: 0x32b9cd, transparent: true, opacity: .55, roughness: .18 }, opts.lowGpu)); sumpWater.position.set(5.55, -.28, 3.48); sumpWater.userData.noPick = true; root.add(sumpWater)
   const drainPump = new THREE.Group(); drainPump.name = '集水坑潜污泵'
-  const sp = new PartBuilder(); sp.cyl(.19, .32, 5.55, .27, 3.48, M.stainless, 20); sp.cyl(.13, .16, 5.55, .51, 3.48, M.steel, 16); sp.cyl(.035, .78, 5.75, .72, 3.48, M.chrome, 12, Math.PI / 2); sp.build(drainPump); root.add(drainPump); equip.push({ key: 'sump-pump', category: '排涝设备', name: '集水坑潜污排涝泵', object: drainPump })
+  const sp = new PartBuilder(); sp.cyl(.19, .32, 5.55, -.5, 3.48, M.stainless, 20); sp.cyl(.13, .16, 5.55, -.23, 3.48, M.steel, 16); sp.cyl(.04, 1.02, 5.8, -.02, 3.48, M.chrome, 12); sp.cyl(.04, .65, 5.8, .49, 3.16, M.chrome, 12, Math.PI / 2); sp.build(drainPump); root.add(drainPump); equip.push({ key: 'sump-pump', category: '排涝设备', name: '集水坑潜污排涝泵', object: drainPump })
+  // UV chamber has flanged connections, supports, quartz sleeve and local controller.
+  const uvUnit = new THREE.Group(); uvUnit.name = '紫外线过流消毒器'
+  const uvb = new PartBuilder(), radialSegments = opts.lowGpu ? 10 : 24
+  uvb.cyl(.17, 1.3, .8, 1.15, -3.35, M.stainless, radialSegments, 0, 0, Math.PI / 2)
+  for (const x of [.12, 1.48]) {
+    uvb.cyl(.21, .055, x, 1.15, -3.35, M.chrome, radialSegments, 0, 0, Math.PI / 2)
+    uvb.cyl(.09, .4, x, 1.15, -3.35, M.stainless, radialSegments, 0, 0, Math.PI / 2)
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; uvb.cyl(.015, .08, x, 1.15 + Math.sin(a) * .17, -3.35 + Math.cos(a) * .17, M.steel, 6, 0, 0, Math.PI / 2) }
+  }
+  for (const x of [.4, 1.2]) { uvb.boxC(.09, .93, .14, x, .52, -3.35, M.steel); uvb.boxC(.26, .035, .35, x, .055, -3.35, M.steel) }
+  uvb.cyl(.065, .4, .8, 1.15, -3.2, M.glassTint, radialSegments, 0, 0, Math.PI / 2)
+  uvb.boxC(.34, .24, .18, .8, 1.48, -3.35, M.white); uvb.boxC(.22, .09, .018, .8, 1.5, -3.25, M.screen)
+  uvb.build(uvUnit); root.add(uvUnit); equip.push({ key: 'uv', category: '消毒设备', name: '紫外线过流消毒器', object: uvUnit })
+  // Online analyzer: five labeled channels show missing data until a source is bound.
+  const waterQuality = new THREE.Group(); waterQuality.name = '在线五参数水质监测柜'
+  const wqb = new PartBuilder()
+  wqb.boxC(1.25, 1.68, .4, -2.35, 1.18, -4.38, M.white)
+  wqb.boxC(1.08, .72, .035, -2.35, 1.5, -4.16, M.graphite)
+  for (let k = 0; k < 5; k++) {
+    const x = -2.72 + (k % 3) * .37, y = 1.67 - Math.floor(k / 3) * .31
+    wqb.boxC(.31, .24, .018, x, y, -4.135, M.screen)
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(.3, .23), new THREE.MeshBasicMaterial({ map: textTexture(['余氯 缺测', '浊度 缺测', 'pH 缺测', '电导率 缺测', '温度 缺测'][k], { w: 192, h: 96, font: 'bold 23px sans-serif', color: '#9be3ed', bg: '#112d40' }) }))
+    face.position.set(x, y, -4.122); waterQuality.add(face)
+  }
+  for (let k = 0; k < 6; k++) wqb.boxC(.82, .018, .02, -2.35, .65 + k * .055, -4.15, M.steel)
+  for (const x of [-2.72, -2.35, -1.98]) { wqb.cyl(.04, .25, x, .27, -4.38, M.stainless, 10); wqb.cyl(.055, .025, x, .14, -4.38, M.chrome, 10) }
+  wqb.boxC(.035, .24, .045, -1.81, 1.04, -4.14, M.chrome)
+  wqb.build(waterQuality); root.add(waterQuality); equip.push({ key: 'water-quality', category: '水质监测', name: '在线五参数水质监测柜（余氯/浊度/pH/电导率/温度）', object: waterQuality })
   const simAlarm = new THREE.Mesh(new THREE.SphereGeometry(.1, 12, 8), opts.lowGpu ? new THREE.MeshLambertMaterial({ color: P.yellow, emissive: P.yellow }) : lampMat(P.yellow)); simAlarm.position.set(5.55, .48, 3.48); simAlarm.userData.materialMutable = true; root.add(simAlarm)
   // 后 / 左实墙，前 / 右玻璃透视框；墙皮独立标记支持透明度
   walls.box(14, 4.8, .13, 0, 0, -4.92, wallFinish); walls.box(.13, 4.8, 10, -6.92, 0, 0, wallFinish)
@@ -106,11 +147,15 @@ export function build(opts = {}) {
   }
   cb.build(cabinets); root.add(cabinets); equip.push({ key: 'power', category: '配电柜', name: '变频配电柜矩阵', object: cabinets })
   // 水浸探头和地沟波纹，只有报警才显示
-  const flood = new THREE.Group(); flood.name = '水浸传感器'
+  const flood = new THREE.Group(); flood.name = '水浸探测线与传感器'
   const sensor = new THREE.Mesh(new THREE.CylinderGeometry(.12, .14, .07, 20), M.white); sensor.position.set(2.7, .1, 3.32); flood.add(sensor)
   const rings = []
+  const sensingCable = new PartBuilder()
+  for (const z of [3.22, 3.76]) sensingCable.cyl(.012, 12.2, 0, .09, z, M.yellow, 6, 0, 0, Math.PI / 2)
+  for (const x of [-6.1, 6.1]) sensingCable.cyl(.012, .54, x, .09, 3.49, M.yellow, 6, Math.PI / 2)
+  sensingCable.build(flood)
   for (let i = 0; i < 3; i++) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(.2, .24, 48), new THREE.MeshBasicMaterial({ color: P.fault, transparent: true, opacity: .7, depthWrite: false, side: THREE.DoubleSide }))
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.2, .24, opts.lowGpu ? 16 : 32), new THREE.MeshBasicMaterial({ color: P.fault, transparent: true, opacity: .7, depthWrite: false, side: THREE.DoubleSide }))
     ring.rotation.x = -Math.PI / 2; ring.position.set(2.7, .08 + i * .002, 3.5); ring.userData.noPick = true; ring.userData.materialMutable = true; rings.push(ring); flood.add(ring)
   }
   root.add(flood); equip.push({ key: 'flood', category: '水浸', name: '地沟水浸传感器', object: flood })
@@ -123,8 +168,8 @@ export function build(opts = {}) {
   const camera = new THREE.Group(); camera.name = '高清半球摄像机'
   const arm = new THREE.Mesh(new THREE.BoxGeometry(.42, .07, .07), M.steel); arm.position.set(5.48, 3.75, -4.67); camera.add(arm)
   const mount = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .09, 24), M.white); mount.position.set(5.7, 3.65, -4.65); camera.add(mount)
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(.16, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2), M.glassTint); dome.rotation.x = Math.PI; dome.position.set(5.7, 3.61, -4.65); camera.add(dome)
-  const lens = new THREE.Mesh(new THREE.SphereGeometry(.07, 16, 12), M.graphite); lens.position.set(5.7, 3.53, -4.57); camera.add(lens)
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(.16, opts.lowGpu ? 12 : 24, opts.lowGpu ? 8 : 16, 0, Math.PI * 2, 0, Math.PI / 2), M.glassTint); dome.rotation.x = Math.PI; dome.position.set(5.7, 3.61, -4.65); camera.add(dome)
+  const lens = new THREE.Mesh(new THREE.SphereGeometry(.07, opts.lowGpu ? 8 : 16, opts.lowGpu ? 6 : 12), M.graphite); lens.position.set(5.7, 3.53, -4.57); camera.add(lens)
   root.add(camera); equip.push({ key: 'camera', category: '摄像机', name: '高清半球摄像机', object: camera })
   // Ceiling smoke detector, sealed LED battens and a ducted exhaust louver.
   const ceilingDetails = new PartBuilder(), ceilingMeshes = new THREE.Group(); ceilingMeshes.name = '顶棚灯具与风管'
@@ -146,8 +191,8 @@ export function build(opts = {}) {
   equip.push({ key: 'environment-status', category: '环境监测', name: '环境状态指示灯', object: envLight })
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7, .46), new THREE.MeshBasicMaterial({ map: textTexture('二次供水泵房 · 非请勿入', { font: 'bold 34px sans-serif', bg: '#10253b', color: '#e0f2fe' }), side: THREE.DoubleSide }))
   sign.position.set(-.6, 3.65, -4.85); root.add(sign)
-  const rules = new THREE.Mesh(new THREE.PlaneGeometry(1.45, .42), new THREE.MeshBasicMaterial({ map: textTexture('巡检 · 清洁消毒 · 禁堆物', { font: 'bold 22px sans-serif', bg: '#f3f0dc', color: '#21403d' }), side: THREE.DoubleSide }))
-  rules.position.set(-4.7, 2.55, -4.85); root.add(rules)
+  const rules = new THREE.Mesh(new THREE.PlaneGeometry(2.4, .42), new THREE.MeshBasicMaterial({ map: textTexture('卫生制度 · 巡检 · 清洗消毒 · 禁堆物', { font: 'bold 22px sans-serif', bg: '#f3f0dc', color: '#21403d' }), side: THREE.DoubleSide }))
+  rules.position.set(-3.4, 2.55, -4.85); root.add(rules)
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })
   pb.build(root); root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0); root.userData.equip = equip
   let state = { doorOpen: false, floodAlarm: false, smokeAlarm: false, ...opts.state }
@@ -163,5 +208,5 @@ export function build(opts = {}) {
     const rise = THREE.MathUtils.clamp(Number(state.simSumpLevel) || 0, 0, .72); sumpWater.scale.y = Math.max(.04, rise / .7); sumpWater.position.y = -.4 + rise / 2
     const simAlarmOn = rise >= .45; simAlarm.visible = simAlarmOn; simAlarm.material.color.setHex(simAlarmOn && Math.sin(t * 7) > 0 ? P.fault : P.yellow); simAlarm.material.emissive.copy(simAlarm.material.color)
   }
-  return root
+  root.userData.animate(0, 0); return root
 }
