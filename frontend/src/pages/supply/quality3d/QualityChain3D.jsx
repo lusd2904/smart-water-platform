@@ -1,9 +1,9 @@
 import { t29supfScalar } from '../t29supf'
 import { t29supfReadingText } from '../t29supf'
 import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
@@ -21,6 +21,7 @@ const VIEWS = {
   tap: { label: '居民末梢', position: new THREE.Vector3(20, 13, 20), target: new THREE.Vector3(17, 1, 0) },
 }
 const EMPTY_POINTS = Object.freeze([]), EMPTY_LIMITS = Object.freeze({})
+const STAGE_SPEC_MAP = { source: 'quality', factory: 'waterplant', network: 'clear_water_tank', tank: 'secondary', tap: 'quality' }
 const LOW_GPU_FRAME_MS = 1000 / 12
 const display = value => valueOf(value) == null ? '--' : Number(value).toFixed(2)
 const readingText = (point, key) => t29supfReadingText(point?.readings?.[key] || { value: point?.[key], source: point?.source, isDemo: point?.isDemo, state: point?.state, q: point?.q, asOf: point?.asOf }, 2)
@@ -45,7 +46,7 @@ class CorridorBuilder extends PartBuilder {
 }
 
 function buildCorridor(engine, points, metric, limits, pickPoint, weather = { rainMmH: 0, durationH: 0 }) {
-  const root = new THREE.Group(), effects = [], materials = new Set(), markers = [], labels = [], tasks = []; let selectedValue = null
+  const root = new THREE.Group(), effects = [], materials = new Set(), markers = [], labels = [], tasks = [], stageGroups = new Map(); let selectedValue = null
   const lowGpu = !!engine.lowGpu, reducedMotion = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   let frameTimer = null, lastFrameAt = -Infinity, ready = false, disposed = false
   const groups = STAGES.map(stage => points.filter(point => stageOf(point) === stage.key))
@@ -85,6 +86,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
     const group = new THREE.Group(), builder = new CorridorBuilder()
     group.name = 'QualityStage-' + stage.key
     group.position.set(stage.x, stage.y, stage.z); root.add(group)
+    stageGroups.set(stage.key, group)
     const first = groups[i][0]
     if (first) group.userData.__pickMeta = first
     // 湖盆与岸线、山体、混凝土取水塔及格栅取水口。
@@ -185,7 +187,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
     engine.setLabels([...labels, ...selectedLabel])
   }
   const loader = engine.mountProgressive(tasks, { root, onePerFrame: true, onDone: () => { ready = true; showSelection(selectedValue); engine.refreshShadow() } })
-  return { showSelection, dispose() {
+  return { showSelection, getStageObject: key => stageGroups.get(key) || null, dispose() {
     disposed = true; if (frameTimer != null) window.clearTimeout(frameTimer)
     loader.cancel(); engine.setTick(null); engine.setLabels([]); engine.options.onSelect = null
     for (const { effect } of effects) { (effect.mesh || effect.group).removeFromParent(); effect.dispose() }
@@ -204,6 +206,8 @@ export default function QualityChain3D({ points = [], limits = {}, dataMeta, sel
   const durationBand = Math.min(6, Math.floor(durationH))
   const [engine, setEngine] = useState(null), [view, setView] = useState('all'), [labelsOn, setLabelsOn] = useState(true), [error, setError] = useState(null)
   const [theme, setTheme] = useState('day')
+  const [explodeOpen, setExplodeOpen] = useState(false)
+  const [sceneSeq, setSceneSeq] = useState(0)
   const sceneRef = useRef(null), latest = useRef(null)
   latest.current = { onPickPoint, selectedId }
   const pickPoint = useCallback(point => latest.current.onPickPoint?.(point), [])
@@ -211,7 +215,7 @@ export default function QualityChain3D({ points = [], limits = {}, dataMeta, sel
     if (!engine || engine.disposed) return
     try {
       const scene = buildCorridor(engine, data, activeMetric, thresholds, pickPoint, { rainMmH: rainBand, durationH: durationBand })
-      sceneRef.current = scene; scene.showSelection(latest.current.selectedId); setError(null)
+      sceneRef.current = scene; scene.showSelection(latest.current.selectedId); setSceneSeq(n => n + 1); setError(null)
       return () => { scene.dispose(); sceneRef.current = null }
     } catch (cause) { setError(cause.message || '水质剖面构建失败') }
   }, [engine, data, activeMetric, thresholds, pickPoint, rainBand, durationBand])
@@ -238,10 +242,21 @@ export default function QualityChain3D({ points = [], limits = {}, dataMeta, sel
     return () => window.removeEventListener('sw:twin3d-theme', onTheme)
   }, [engine, theme, rainBand, applyTheme])
   useEffect(() => { sceneRef.current?.showSelection(selectedId) }, [selectedId])
+  useEffect(() => { if (!selectedId) setExplodeOpen(false) }, [selectedId])
   useEffect(() => { if (!engine) return; return () => { engine.dispose(); engine.renderer.forceContextLoss() } }, [engine])
   const selected = data.find(point => String(point.id) === String(selectedId)), info = METRICS[activeMetric]
   const alerts = data.filter(point => alertOf(point, thresholds)).length
-  return <TwinCanvas introScene="quality" className="quality-chain3d" engineOpts={{ background: P.bg, shadowRadius: 35, far: 300 }} views={VIEWS} activeView={view} onView={setView}
+  const explodeTarget = useMemo(() => {
+    if (!selected) return null
+    const stageKey = stageOf(selected)
+    const stageInfo = STAGES.find(s => s.key === stageKey)
+    return {
+      object: sceneRef.current?.getStageObject?.(stageKey) || null,
+      key: STAGE_SPEC_MAP[stageKey] || 'quality',
+      title: (stageInfo ? stageInfo.name + ' · ' : '') + selected.name,
+    }
+  }, [selected, sceneSeq])
+  return <TwinCanvas introScene="quality" explodeScene="quality" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="quality-chain3d" engineOpts={{ background: P.bg, shadowRadius: 35, far: 300 }} views={VIEWS} activeView={view} onView={setView}
     onEngineReady={setEngine} labelsOn={labelsOn} onLabelsOn={setLabelsOn} error={error}
     extraTools={<><button type="button" aria-pressed={theme === 'day'} className="tw3-btn" onClick={() => window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: 'day' } }))}>白昼</button><button type="button" aria-pressed={theme === 'night'} className="tw3-btn" onClick={() => window.dispatchEvent(new CustomEvent('sw:twin3d-theme', { detail: { theme: 'night' } }))}>夜景</button>{onClose && <button type="button" className="tw3-btn" onClick={onClose}>返回 GIS</button>}</>}
     legend={<div className="q3d-legend"><b>供水五级全流程 · {info.name}</b>
@@ -250,7 +265,7 @@ export default function QualityChain3D({ points = [], limits = {}, dataMeta, sel
       <span><i className="q3d-temperature" />余氯色温：高 → 低（0.60 → 0.05 mg/L）</span>
       <span><i className="q3d-diamond" style={{ background: toneCss(QUALITY_TONES.low) }} />余氯超限 <i className="q3d-triangle" style={{ background: toneCss(QUALITY_TONES.turb) }} />浊度超限 <i style={{ background: toneCss(QUALITY_TONES.near) }} />pH / 待核查 <i style={{ background: toneCss(QUALITY_TONES.missing) }} />缺测段</span>
       <small>{data.length} 个监测点 · {alerts} 个可信实测告警 · 当前{rainMmH ? rainMmH + ' mm/h 降雨' : '晴天'} · 色温为实测均值示意</small><T29supfMeta meta={dataMeta} /></div>}>
-    {selected && <div className="q3d-selected" data-blockers=""><b>{selected.name}</b><T29supfRowMeta row={selected} /><span>余氯 {readingText(selected, 'cl')} mg/L · 浊度 {readingText(selected, 'turb')} NTU · pH {readingText(selected, 'ph')}</span>{alertText(selected, thresholds) && <small className="q3d-alert-text">{alertText(selected, thresholds)}</small>}{selected.issues?.length > 0 && <small>{Array.isArray(selected.issues) ? selected.issues.join('、') : selected.issues}</small>}</div>}
+    {selected && <div className="q3d-selected" data-blockers=""><b>{selected.name}</b><T29supfRowMeta row={selected} /><span>余氯 {readingText(selected, 'cl')} mg/L · 浊度 {readingText(selected, 'turb')} NTU · pH {readingText(selected, 'ph')}</span>{alertText(selected, thresholds) && <small className="q3d-alert-text">{alertText(selected, thresholds)}</small>}{selected.issues?.length > 0 && <small>{Array.isArray(selected.issues) ? selected.issues.join('、') : selected.issues}</small>}<div style={{ marginTop: 4 }}><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></div></div>}
     {!data.length && <div className="q3d-empty" role="status">暂无实测采样点 · 五级设施示意</div>}
     <label className="q3d-point-picker" data-blockers="">采样点<select aria-label="选择三维水质采样点" value={selected?.id ?? ''} onChange={event => { const point = data.find(item => String(item.id) === event.target.value); if (point) pickPoint(point) }}><option value="" disabled>选择实测点</option>{data.map(point => <option key={point.id} value={point.id}>{point.name}</option>)}</select></label>
     <div className="q3d-weather" data-blockers=""><StormSimBar scope="supply" compact /></div>

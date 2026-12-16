@@ -2,7 +2,7 @@ import { t29supfReadingText } from '../t29supf'
 import { T29supfRowMeta, T29supfMeta } from '../t29supf-ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import { build as buildRoom } from './sec_room.js'
@@ -45,11 +45,12 @@ function securitySignal(security, names) {
 const securityText = value => value == null ? '未知/未接入' : value ? '告警' : '正常'
 
 export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, security = null, onClose }) {
-  const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), weatherRef = useRef(null), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null), tourHostRef = useRef(null)
+  const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), partsRef = useRef({ sec_tank: null, sec_skid: null, sec_room: null, secondary: null }), effectsRef = useRef([]), weatherRef = useRef(null), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null), tourHostRef = useRef(null)
   const [activeView, setActiveView] = useState('all'), [shellAlpha, setShellAlpha] = useState(.22), [clipValue, setClipValue] = useState(null)
   const [selected, setSelected] = useState(null), [engineReady, setEngineReady] = useState(false), [roofCut, setRoofCut] = useState(true), [loadProgress, setLoadProgress] = useState(0)
   const [error, setError] = useState(null)
   const [daylight, setDaylight] = useState(true)
+  const [explodeOpen, setExplodeOpen] = useState(false)
   const storm = useStormSim({ scope: 'network' })
   const rain = Number(storm.state?.rainMmH) || 0
   const measuredPressure = num(pumphouse.outP); const simulatedPressure = measuredPressure == null ? null : Math.max(0, measuredPressure - rain / 1000 * (storm.hydraulics?.pipe?.pressureKpa || 0) / 165)
@@ -104,11 +105,15 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, secur
       }
       const stage = new THREE.Group(); stage.name = 'secondary-pumphouse'; stage.visible = false; engine.root.add(stage)
       modelsRef.current = { room: new THREE.Group(), skid: new THREE.Group(), tank: new THREE.Group(), stage }
+      partsRef.current = { sec_tank: null, sec_skid: null, sec_room: null, secondary: stage }
       const mountModel = (key, build, name, position) => ({ name, build: () => {
         const model = buildSafely(build, name); model.position?.set?.(...position)
         const allEquip = Array.isArray(model.userData?.equip) ? model.userData.equip : []
         allEquip.forEach(e => { if (e?.object?.userData) e.object.userData.__equip = e })
         modelsRef.current[key] = model
+        if (key === 'tank') partsRef.current.sec_tank = model
+        else if (key === 'skid') partsRef.current.sec_skid = model
+        else if (key === 'room') partsRef.current.sec_room = model
         return model
       } })
       const tasks = [
@@ -165,8 +170,26 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, secur
         weatherRef.current?.dispose?.(); weatherRef.current = null
         stopLowGpuAnimationRef.current?.(); stopLowGpuAnimationRef.current = null
     modelsRef.current?.stage?.removeFromParent?.()
-    modelsRef.current = null; engineRef.current = null
+    modelsRef.current = null; partsRef.current = { sec_tank: null, sec_skid: null, sec_room: null, secondary: null }; engineRef.current = null
   }, [])
+  useEffect(() => { if (!selected) setExplodeOpen(false) }, [selected])
+  useEffect(() => { setSelected(null); setExplodeOpen(false) }, [pumphouse?.id])
+
+  const explodeTarget = useMemo(() => {
+    if (!selected) return null
+    const parts = partsRef.current || {}
+    const hint = `${selected.category || ''} ${selected.name || ''} ${selected.label || ''}`
+    if (/水箱/.test(hint)) {
+      return { object: parts.sec_tank || null, key: 'sec_tank', title: selected.name || selected.label || 'SUS304 拼装不锈钢水箱' }
+    }
+    if (/水泵|泵组|泵撬|稳流|气压罐|总管|压力变送|配电柜|控制柜/.test(hint)) {
+      return { object: parts.sec_skid || null, key: 'sec_skid', title: selected.name || selected.label || '无负压变频供水泵撬' }
+    }
+    if (/机房|安防|门禁|水浸|烟感|摄像机|排涝|消毒|水质|环境|防淹/.test(hint)) {
+      return { object: parts.sec_room || null, key: 'sec_room', title: selected.name || selected.label || '二次供水洁净机房环境' }
+    }
+    return { object: parts.secondary || null, key: 'secondary', title: pumphouse.name || '标准化二次供水泵房' }
+  }, [selected, engineReady, pumphouse.name])
 
   const detail = selected || { category: '泵房', name: pumphouse.name || '二次供水泵房' }
   const rows = detail.category === '水箱' ? [
@@ -181,7 +204,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, secur
     ['余氯 / 浊度', readingText('cl', 2, 'mg/L') + ' · ' + readingText('turb', 2, 'NTU')], ['状态', pumphouse.status ?? '缺测（未接入）'],
   ]
   return <div className="sec3d" style={{ position: 'absolute', inset: 0, zIndex: 1 }} role="dialog" aria-label="二次供水泵房三维孪生"><T29supfMeta meta={dataMeta} /><T29supfRowMeta row={pumphouse} /><T29supfMeta meta={tank.energyMeta} />
-    <TwinCanvas introScene="secondary" className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
+    <TwinCanvas introScene="secondary" explodeScene="secondary" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
       views={VIEWS} activeView={activeView} onView={setActiveView} roofCut={roofCut} onRoofCut={setRoofCut}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} clipValue={clipValue} onClipChange={setClipValue} clipLabel="内部剖切" clipAxis="x"
       labelsOn hoverText loading={!engineReady} error={error} onEngineReady={onEngineReady}
@@ -193,7 +216,7 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, secur
       <div className="sec3d__metrics"><span>出水 <b>{readingText('outP', 3, 'MPa')}</b></span><span>水箱 <b>{readingText('tankPct', 1, '%')}</b></span><span>泵组 <b>{tank.pumpsRunning ?? '--'}/{tank.pumpsTotal ?? '--'}</b></span></div>
       <div className="sec3d__metrics" aria-label="P5 安防状态"><span>门禁 <b>{state.doorOpen == null ? '未知/未接入' : state.doorOpen ? '告警' : '正常'}</b></span><span>水浸 <b>{securityText(state.floodAlarm)}</b></span><span>烟感 <b>{securityText(state.smokeAlarm)}</b></span></div>
       <div className="sec3d__sim-readout"><span>推演来水压力 <b>{simulatedPressure == null ? '缺测（未接入压力）' : simulatedPressure.toFixed(3) + ' MPa'}</b></span><span>集水坑推演水位 <b>{Math.round(simulatedSump * 100)} cm</b></span><span>{simulatedSump >= .45 ? '推演水位告警' : '推演水位正常'}</span></div>
-      {selected && <aside className="sec3d__detail"><button type="button" aria-label="关闭设备详情" onClick={() => setSelected(null)}>×</button><small>{detail.category}</small><h3>{detail.name || detail.label || detail.key}</h3>{rows.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</aside>}
+      {selected && <aside className="sec3d__detail"><button type="button" aria-label="关闭设备详情" onClick={() => { setSelected(null); setExplodeOpen(false) }}>×</button><small>{detail.category}</small><h3>{detail.name || detail.label || detail.key}</h3><p style={{ margin: '0 0 10px' }}><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></p>{rows.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</aside>}
       <footer className="sec3d__note">实时只读 · {pumphouse.households == null ? '--' : pumphouse.households + ' 户'} · 清洗周期 180 天</footer>
     </TwinCanvas>
   </div>

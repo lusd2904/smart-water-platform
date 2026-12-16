@@ -443,6 +443,16 @@ export default class WaterPlantWorld {
     const u = this.units.get(type) || [...this.units.values()].find(x => x.name === hit?.name)
     this.onSelect?.(u ? { ...u, stageData: this.data?.stages?.[u.stage] || null } : null)
   }
+  getUnitObject(typeOrKey) {
+    if (!typeOrKey) return null
+    const direct = this.units.get(typeOrKey)
+    if (direct?.group) return direct.group
+    const key = String(typeOrKey)
+    for (const unit of this.units.values()) {
+      if (unit.type === key || unit.id === key || unit.name === key) return unit.group || null
+    }
+    return null
+  }
   applyData(data = {}) {
     this.data = data || {}; const stages = this.data.stages || []; const latest = this.data.proc || {}
     for (const u of this.units.values()) {

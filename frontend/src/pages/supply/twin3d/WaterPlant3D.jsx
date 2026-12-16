@@ -1,7 +1,7 @@
 import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
 import { t29supfState } from '../t29supf.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { TwinCanvas } from '../../../components/twin3d'
+import { TwinCanvas, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import WaterPlantWorld, { VIEWS } from './WaterPlantWorld.js'
@@ -28,7 +28,7 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
   const [theme, setTheme] = useState(() => { try { return sessionStorage.getItem('sw-platform:twin3d-theme:v1') || 'day' } catch { return 'day' } })
   const [roofCut, setRoofCut] = useState(false), [shellAlpha, setShellAlpha] = useState(.84)
   const [clipValue, setClipValue] = useState(null), [patrol, setPatrol] = useState(false), [labelsOn, setLabelsOn] = useState(true)
-  const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null)
+  const [backwash, setBackwash] = useState(false), [selected, setSelected] = useState(null), [hover, setHover] = useState(null), [explodeOpen, setExplodeOpen] = useState(false)
   const engineOptions = useMemo(() => ({ ...ENGINE_OPTIONS, onSelect: (hit, object) => worldRef.current?.select(hit, object), onHover: hit => { worldRef.current?.setHover(hit); setHover(hit?.name || null) } }), [])
   const intakeTurbidity = rawData?.sources?.find(source => String(source.id) === String(processData?.plant?.sourceId))?.readings?.turb
   const worldData = useMemo(() => processData ? { ...processData, intakeTurbidity } : processData, [processData, intakeTurbidity])
@@ -45,6 +45,7 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
       onProgress: setLoadProgress,
       onSelect: item => {
         setSelected(item)
+        if (!item) setExplodeOpen(false)
         const stage = item?.stageData || latestRef.current?.worldData?.stages?.[item?.stage] || null
         latestRef.current?.onSelectStage?.(stage || item)
       },
@@ -70,9 +71,9 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
     if (patrol) worldRef.current?.startPatrol()
     else worldRef.current?.stopPatrol()
   }, [patrol, engineReady])
-  useEffect(() => { setSelected(null); setPatrol(false); setBackwash(false) }, [plant?.id])
+  useEffect(() => { setSelected(null); setExplodeOpen(false); setPatrol(false); setBackwash(false) }, [plant?.id])
   useEffect(() => {
-    setView('all'); setPatrol(false); setSelected(null)
+    setView('all'); setPatrol(false); setSelected(null); setExplodeOpen(false)
     worldRef.current?.stopPatrol()
     worldRef.current?.goView('all', true)
   }, [immersive, plant?.id])
@@ -100,7 +101,16 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
     ]
   }, [selected, selectedStage, statusItem, gb.allPass, worldData, plant?.cl])
 
-  return <TwinCanvas introScene="waterplant" key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={views} activeView={view} onView={key => { worldRef.current?.stopPatrol(); worldRef.current?.setActiveView(key); setPatrol(false); setView(key) }}
+  const explodeTarget = useMemo(() => {
+    if (!selected) return null
+    return {
+      object: worldRef.current?.getUnitObject(selected.type) || null,
+      key: selected.type,
+      title: selected.name,
+    }
+  }, [selected, engineReady])
+
+  return <TwinCanvas introScene="waterplant" explodeScene="waterplant" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={views} activeView={view} onView={key => { worldRef.current?.stopPatrol(); worldRef.current?.setActiveView(key); setPatrol(false); setView(key) }}
     roofCut={roofCut} onRoofCut={setRoofCut} shellAlpha={shellAlpha} onShellAlpha={setShellAlpha}
     clipRange={{ min: .5, max: 7.5, step: .2 }} clipValue={clipValue} onClipChange={v => setClipValue(v >= 7.5 ? null : v)} clipLabel="剖切高度"
     patrol={patrol} onPatrol={setPatrol}
@@ -111,10 +121,13 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
     <div className="wp3-storm" data-blockers=""><StormSimBar scope="supply" compact /><div className="wp3-storm-status">本地推算 · 原水 {stormNtu} NTU　·　混凝加药 ×{(1 + stormLevel * .2).toFixed(1)}　·　{stormLevel >= 2 ? 'V滤池频繁自动反冲洗' : 'V滤池常规过滤'}</div></div>
     {selected && <aside className="wp3-card" data-blockers="" aria-label="工艺段实时信息">
       <header className="wp3-card-head"><div><span className="wp3-eyebrow">WATER TREATMENT · LIVE</span><h3>{selected.name}</h3></div>
-        <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => setSelected(null)}>×</button></header>
+        <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => { setSelected(null); setExplodeOpen(false) }}>×</button></header>
       <div className="wp3-stage-line"><span className={'wp3-state' + (selectedStage?.ok === false ? ' bad' : '')}><i />{selectedMissing ? '缺测（' + selectedReason + '）' : selectedStage?.ok === false ? '指标超限' : selectedStage ? '运行正常' : '缺测（未接入）'}</span>
         <span>{selectedStage?.step ? '阶段 ' + selectedStage.step : selected.metric || '工艺单元'}</span></div>
       <div className="wp3-reading"><b>{stageValueText(selectedStage)}</b><span>{selectedStage?.unit || selected.unit || ''}</span><small>{selectedStage?.metric || selected.metric || '当前测点'}</small></div>
+      <div style={{ marginBottom: 10 }}>
+        <ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} />
+      </div>
       <T29supfRowMeta row={selectedStage} /><dl className="wp3-info">{infoRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className={label === 'GB 5749-2022' && statusItem?.pass === false ? 'bad' : ''}>{value}</dd></div>)}</dl>
       <footer className="wp3-card-foot"><span>GB 5749 全项</span><b className={gb.fail ? 'bad' : gb.pass == null ? '' : 'good'}>{gb.pass ?? '--'} / {gb.total ?? '--'} 合格</b></footer>
     </aside>}

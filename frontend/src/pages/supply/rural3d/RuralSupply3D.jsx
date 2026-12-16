@@ -2,7 +2,7 @@ import { t29supfValue, t29supfUsable, t29supfReadingText } from '../t29supf'
 import { T29supfReading, T29supfMeta } from '../t29supf-ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import { build } from './rural_station_model.js'
@@ -35,6 +35,7 @@ export default function RuralSupply3D({ station = {}, series = [], dataMeta, onC
   const [engine, setEngine] = useState(null), [error, setError] = useState(null)
   const [view, setView] = useState('all'), [shellAlpha, setShellAlpha] = useState(0.45), [hideRoof, setHideRoof] = useState(false), [picked, setPicked] = useState('filter'), [loadProgress, setLoadProgress] = useState(0)
   const [night, setNight] = useState(twinTheme)
+  const [explodeOpen, setExplodeOpen] = useState(false)
   nightRef.current = night
   const storm = useStormSim()
   stormRef.current = storm
@@ -61,7 +62,14 @@ export default function RuralSupply3D({ station = {}, series = [], dataMeta, onC
     }, 15000)
     return () => clearTimeout(timer)
   }, [loadProgress])
-  const engineOpts = useMemo(() => ({ background: 0x0b1f38, shadowRadius: 25 }), [])
+  const engineOpts = useMemo(() => ({
+    background: 0x0b1f38,
+    shadowRadius: 25,
+    onSelect: data => {
+      const key = data?.key === 'booster' ? 'pump' : data?.key
+      if (key && DETAILS[key]) setPicked(key)
+    },
+  }), [])
   const onEngineReady = useCallback(instance => setEngine(instance), [])
   useEffect(() => {
     const sync = event => { const value = typeof event?.detail === 'string' ? event.detail : event?.detail?.theme || event?.detail?.value; setNight(value ? ['night', 'dark'].includes(value) : twinTheme()) }
@@ -128,6 +136,7 @@ export default function RuralSupply3D({ station = {}, series = [], dataMeta, onC
       model?.userData?.dispose?.(); model?.removeFromParent?.(); if (modelRef.current === model) modelRef.current = null
     }
   }, [engine, station.id, station.kind])
+  useEffect(() => { setExplodeOpen(false) }, [station.id, station.kind])
   useEffect(() => { modelRef.current?.userData.setState?.(state) }, [state])
   useEffect(() => { modelRef.current?.userData.setStormLevel?.(stormTier.turbidity) }, [stormTier.turbidity])
   useEffect(() => {
@@ -154,8 +163,19 @@ export default function RuralSupply3D({ station = {}, series = [], dataMeta, onC
   ]
   const rows = (Array.isArray(series) ? series : series?.series || []).filter(row => Object.values(row.readings || {}).some(t29supfUsable)), selected = DETAILS[picked] || DETAILS.filter
   const qualityAlert = (readingQuality(chlorine) === 'good' && Number(chlorine?.value) < 0.05) || (readingQuality(turbidity) === 'good' && Number(turbidity?.value) > 1)
+  const explodeTarget = useMemo(() => {
+    const equip = modelRef.current?.userData?.equip || []
+    const equipKey = picked === 'pump' ? 'booster' : picked
+    const obj = equip.find(item => item.key === equipKey)?.object || modelRef.current || null
+    const specMap = { filter: 'rural_supply', uv: 'uv_channel', pump: 'sec_skid', plc: 'rural_supply' }
+    return {
+      object: obj,
+      key: specMap[picked] || 'rural_supply',
+      title: selected[0],
+    }
+  }, [picked, selected, loadProgress, station.id, station.kind])
   return <div className="rural3d-shell">
-    <TwinCanvas className="rural3d-canvas" introScene="ruralSupply" engineOpts={engineOpts} views={VIEWS} activeView={view} onView={setView} shellAlpha={shellAlpha} roofCut={hideRoof} loadProgress={loadProgress} error={error} loading={!error && loadProgress < 1} onEngineReady={onEngineReady}>
+    <TwinCanvas className="rural3d-canvas" introScene="ruralSupply" explodeScene="rural_supply" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} engineOpts={engineOpts} views={VIEWS} activeView={view} onView={setView} shellAlpha={shellAlpha} roofCut={hideRoof} loadProgress={loadProgress} error={error} loading={!error && loadProgress < 1} onEngineReady={onEngineReady}>
       <div className="rural3d-overlay">
         <div className="rural3d-float-label rural3d-label-main"><b>{station.name || '农村供水水站'}</b><span>江南山村 · {station.kind || '单村水站'} · {station.town || '--'}</span></div>
         <div className="rural3d-float-label rural3d-label-quality"><span>出水水质 · 可信测点</span><b className={qualityAlert ? 'warning' : ''}>Cl {readingText(chlorine, 2, '')} · NTU {readingText(turbidity, 2, '')}</b></div>
@@ -165,6 +185,6 @@ export default function RuralSupply3D({ station = {}, series = [], dataMeta, onC
     <nav className="rural3d-toolbar" aria-label="场景视角">{Object.entries(VIEWS).map(([key, item]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{item.label}</button>)}<label className="rural3d-toggle"><input type="checkbox" checked={hideRoof} onChange={e => setHideRoof(e.target.checked)} />去顶剥离</label><label className="rural3d-alpha">外壳透视 <input type="range" min="0.15" max="1" step="0.05" value={shellAlpha} onChange={e => setShellAlpha(Number(e.target.value))} /><b>{Math.round(shellAlpha * 100)}%</b></label><span className="rural3d-theme">{night ? '夜景' : '白昼'}</span></nav>
     <section className="rural3d-data" aria-label="水站实时数据">{values.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}<small><T29supfReading reading={readings.pressMPa} digits={3} unit="MPa" /><T29supfReading reading={chlorine} unit="mg/L" /><T29supfReading reading={turbidity} unit="NTU" />{station.sourceType || '水源方式 --'} · {station.villages ?? '--'} 村 · {station.households ?? '--'} 户 · 设计 {station.designM3d ?? '--'} m³/d</small></section>
     <aside className="rural3d-storm" aria-label="本地降雨工况推演"><StormSimBar scope="supply" compact /><div><b>{stormRain.toFixed(0)} mm/h · {stormTier.label} · 原水浑浊度工况 {stormTier.turbidity + 1}/6</b><span>{stormRain > 0 ? '山溪原水转黄浑浊，混凝加药与过滤运行负荷升高' : '山溪原水清澈，混凝与过滤维持基准负荷'}</span><small>本地降雨工况推演 · 不代表现场实测读数</small></div></aside>
-    <aside className="rural3d-device-card"><div className="rural3d-card-head"><div><small>设备参数</small><b>{selected[0]}</b></div><select aria-label="选择设备" value={picked} onChange={e => setPicked(e.target.value)}><option value="filter">净水罐</option><option value="uv">紫外消毒</option><option value="pump">加压泵组</option><option value="plc">PLC测控箱</option></select></div><p>{selected[1]}</p><dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{rows.length > 0 ? <div className="rural3d-series"><span>监测序列</span><b>{rows.length} 个采样点</b></div> : <div className="sup-mute">暂无带来源的历史</div>}<T29supfMeta meta={dataMeta} /><T29supfMeta data={series} /></aside>
+    <aside className="rural3d-device-card"><div className="rural3d-card-head"><div><small>设备参数</small><b>{selected[0]}</b></div><select aria-label="选择设备" value={picked} onChange={e => setPicked(e.target.value)}><option value="filter">净水罐</option><option value="uv">紫外消毒</option><option value="pump">加压泵组</option><option value="plc">PLC测控箱</option></select></div><p>{selected[1]}</p><div style={{ marginBottom: 10 }}><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></div><dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{rows.length > 0 ? <div className="rural3d-series"><span>监测序列</span><b>{rows.length} 个采样点</b></div> : <div className="sup-mute">暂无带来源的历史</div>}<T29supfMeta meta={dataMeta} /><T29supfMeta data={series} /></aside>
   </div>
 }
