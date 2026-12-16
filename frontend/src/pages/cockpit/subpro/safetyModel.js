@@ -6,10 +6,10 @@ export const RISK_LEVELS = [
 ]
 
 export const RISK_SCENARIOS = [
-  { id: 'burst', name: '爆管抢修', pattern: /爆管|管道破裂|管网抢修|漏水抢修/, response: '现场警戒 → 抢修工单 → 修复复核 → 隐患验收', permit: '抢修涉及下井、动火等危险作业时，关联作业票。' },
-  { id: 'flood', name: '城市内涝', pattern: /内涝|积水|防汛|倒灌/, response: '风险排查 → 防汛调度 → 排涝处置 → 复盘销号', permit: '排涝涉及临时用电、下井等危险作业时，关联作业票。' },
-  { id: 'confined', name: '有限空间', pattern: /有限空间/, response: '风险辨识 → 作业审批 → 现场监护 → 完工验收', permit: '查看有限空间作业票、负责人、监护人及气体检测记录。' },
-  { id: 'chemical', name: '危化品', pattern: /危化品|危化|化学品/, response: '隐患排查 → 隔离整改 → 现场复核 → 闭环验收', permit: '检修、动火等关联危险作业须在作业票台账审批。' },
+  { id: 'burst', name: '爆管抢修', pattern: /burst|pipe|leak|爆管|抢修|漏水|管道|管网|破裂|渗漏/i, response: '现场警戒 → 抢修工单 → 修复复核 → 隐患验收', permit: '抢修涉及下井、动火等危险作业时，关联作业票。' },
+  { id: 'flood', name: '城市内涝', pattern: /flood|waterlog|rain|内涝|积水|防汛|排涝|泵站|倒灌/i, response: '风险排查 → 防汛调度 → 排涝处置 → 复盘销号', permit: '排涝涉及临时用电、下井等危险作业时，关联作业票。' },
+  { id: 'confined', name: '有限空间', pattern: /confined|\bspace\b|有限空间|浓缩池|检查井|湿井|化粪池|厌氧池|下井/i, response: '风险辨识 → 作业审批 → 现场监护 → 完工验收', permit: '查看有限空间作业票、负责人、监护人及气体检测记录。' },
+  { id: 'chemical', name: '危化品', pattern: /chemical|hazmat|危化|化学品|次氯酸钠|\bpac\b|液氧|加药/i, response: '隐患排查 → 隔离整改 → 现场复核 → 闭环验收', permit: '检修、动火等关联危险作业须在作业票台账审批。' },
 ]
 
 export const riskLevel = value => ({
@@ -19,11 +19,13 @@ export const riskLevel = value => ({
   低风险: 'blue', 低: 'blue', 四级: 'blue', 蓝色: 'blue',
 }[value] || null)
 
-const closed = status => ['已闭环', '已验收', '已关闭', 'closed'].includes(status)
+const closed = status => ['已闭环', '已验收', '已关闭', 'closed'].includes(String(status || '').toLowerCase())
+const searchableHazard = hazard => [hazard.category, hazard.title, hazard.location, hazard.description, hazard.measure, hazard.rectificationPlan].filter(Boolean).join(' ')
 export function riskScenario(hazard) {
-  const byCategory = RISK_SCENARIOS.find(s => s.pattern.test(hazard.category || ''))
-  if (byCategory) return byCategory.id
-  return RISK_SCENARIOS.find(s => s.pattern.test((hazard.title || '') + ' ' + (hazard.location || '')))?.id || null
+  const category = RISK_SCENARIOS.find(s => s.pattern.test(hazard.category || ''))
+  if (category) return category.id
+  const text = searchableHazard(hazard)
+  return RISK_SCENARIOS.find(s => s.pattern.test(text))?.id || null
 }
 
 export function buildRiskMatrix(hazards) {

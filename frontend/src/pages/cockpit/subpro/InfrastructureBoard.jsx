@@ -2,21 +2,24 @@ import React, { useMemo, useState } from 'react'
 import { http, useApi } from '../../../api'
 import { HudPanel, HudTag } from '../../../components/hud'
 import { Load, dstr } from '../widgets'
-import { DELIVERY_ITEMS, PRIORITIES, deliverySummary, priorityOf, timelinePosition, timelineRange } from './projectModel'
+import { DELIVERY_ITEMS, PRIORITIES, deliverySummary, lifecycleNodes, priorityOf, timelinePosition, timelineRange } from './projectModel'
 import './subpro.css'
 
 const milestoneColor = status => status === '完成' ? '#2ee6a6' : status === '滞后' ? '#ff6b6b' : '#ffcf66'
 const percentage = value => Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null
+const DELIVERY_COLORS = { network: '#42c9f5', equipment: '#64d7ad', bim: '#a99af7', documents: '#f3bd67' }
 
 export default function InfrastructureBoard({ list, st, data, ver, onProject }) {
   const [kind, setKind] = useState('all')
   const [selected, select] = useState(null)
+  const [deliveryScope, setDeliveryScope] = useState('all')
   const delivery = useApi(() => http.get('/p5/cockpit/projects'), [ver])
   const details = useMemo(() => new Map((delivery.data?.rows || []).map(p => [p.id, p])), [delivery.data])
   const priorities = list.filter(p => priorityOf(p))
   const rows = priorities.filter(p => kind === 'all' || priorityOf(p) === kind).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
   const current = rows.find(p => p.id === selected) || rows[0]
-  const nodes = details.get(current?.id)?.milestones || []
+  const nodes = current ? lifecycleNodes(current, details.get(current.id)) : []
+  const duplicateNames = new Set(priorities.filter(p => priorities.filter(other => other.name === p.name).length > 1).map(p => p.name))
   const range = timelineRange(rows)
   const today = range ? (Date.now() - range.min) / (range.max - range.min) * 100 : -1
   const ready = !st.loading && !st.error && data
@@ -31,9 +34,9 @@ export default function InfrastructureBoard({ list, st, data, ver, onProject }) 
         <small>{type.scope}</small>
       </button>)}
     </div>
-    <HudPanel title="水务重点基建 · 甘特图里程碑" icon="calendar" style={{ minHeight: 280, flex: '1 0 280px' }}
+    <HudPanel title="水务重点基建 · 甘特图里程碑" icon="calendar" style={{ minHeight: 0, flex: '1 1 280px' }}
       ext={<button type="button" className="t2713-action" aria-pressed={kind === 'all'} onClick={() => setKind('all')}>全部重点项目 · {ready ? priorities.length : '—'} 个</button>}
-      bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
       <Load st={st} data={ready ? rows : null} empty="当前筛选下暂无匹配的重点基建项目；请切换类型 / 状态或查看项目台账。">
         <div className="t2713-table-scroll">
           <table className="t2713-gantt">
@@ -44,7 +47,7 @@ export default function InfrastructureBoard({ list, st, data, ver, onProject }) 
               const progress = percentage(project.progress), color = PRIORITIES.find(t => t.id === priorityOf(project)).color
               return <tr key={project.id} className={current?.id === project.id ? 'selected' : ''}>
                 <th><button type="button" className="t2713-project-name" aria-pressed={current?.id === project.id} onClick={() => select(project.id)} title={project.name}>{project.name}</button>
-                  <small>{project.plantName} · {project.status} · {progress == null ? '待接入' : progress.toFixed(0) + '%'}</small></th>
+                  <small>{project.plantName} · {project.status} · {progress == null ? '待接入' : progress.toFixed(0) + '%'}{duplicateNames.has(project.name) ? ' · ' + (project.code || project.region || project.plantName || '历史项目') : ''}</small></th>
                 <td><div className="t2713-track">
                   {valid ? <><div className="t2713-plan" style={{ left: left + '%', width: right - left + '%', background: color + '30' }}>
                     <div className="t2713-actual" style={{ width: (progress ?? 0) + '%', background: color }} />
@@ -67,24 +70,26 @@ export default function InfrastructureBoard({ list, st, data, ver, onProject }) 
       <HudPanel title="选中项目 · 节点计划" icon="flag" ext={current && <button type="button" className="t2713-action" onClick={() => onProject(current)}>项目详情</button>}>
         <Load st={st} data={ready ? rows : null} empty="暂无可查看的项目节点">
           <div className="t2713-current">{current?.name}</div>
-          <Load st={delivery} data={delivery.loading ? null : delivery.data && nodes} empty="该项目尚无里程碑推演记录">
+          <Load st={delivery} data={delivery.loading ? null : delivery.data && nodes} empty="暂无项目节点信息">
             <ol className="t2713-nodes">{nodes.map(node => <li key={node.label}>
-              <i style={{ background: milestoneColor(node.status) }} /><b>{node.label}</b><time>{node.due}</time>
+              <i style={{ background: milestoneColor(node.status) }} /><b>{node.label}</b><span>计划 {node.planned ? dstr(node.planned) : '待补'} · 实际 {node.actual ? dstr(node.actual) : node.status === '完成' ? '已完成 · 日期未记录' : '未完成'}</span>
               <HudTag c={node.status === '完成' ? 'green' : node.status === '滞后' ? 'red' : 'yellow'}>{node.status}</HudTag>
+              {node.blocker && <small>{node.blocker}</small>}
             </li>)}</ol>
           </Load>
         </Load>
       </HudPanel>
-      <HudPanel title="管网 / 设备 / BIM / 文档 · 数字化移交进度卡" icon="folder" ext={<span>当前重点项目筛选范围 · 推演</span>}>
+      <HudPanel title="管网 / 设备 / BIM / 文档 · 数字化移交进度卡" icon="folder" ext={<div className="t2713-scope" role="group" aria-label="移交统计范围"><button type="button" aria-pressed={deliveryScope === 'all'} onClick={() => setDeliveryScope('all')}>全部重点项目聚合</button><button type="button" aria-pressed={deliveryScope === 'selected'} onClick={() => setDeliveryScope('selected')} disabled={!current}>当前选中项目</button></div>}>
         <Load st={st} data={ready ? rows : null} empty="当前筛选下暂无适用项目">
           <Load st={delivery} data={delivery.loading ? null : delivery.data}>
             <div className="t2713-delivery">{DELIVERY_ITEMS.map(item => {
-              const summary = deliverySummary(rows, details, item)
+              const scopedRows = deliveryScope === 'selected' && current ? [current] : rows
+              const summary = deliverySummary(scopedRows, details, item)
               return <div key={item.id} className="t2713-delivery-card">
                 <div><b>{item.name}</b><strong>{summary.percent == null ? '—' : summary.percent}<small>{summary.percent != null ? '%' : ''}</small></strong></div>
                 <div className="t2713-progress" role="progressbar" aria-label={item.name + '移交推演'} aria-valuemin={0} aria-valuemax={100}
                   aria-valuenow={summary.percent ?? undefined} aria-valuetext={summary.percent == null ? (summary.total ? '数据待补齐' : '暂无适用项目') : summary.percent + '% 已入库项目占比'}>
-                  <i style={{ width: (summary.percent ?? 0) + '%' }} />
+                  <i style={{ width: (summary.percent ?? 0) + '%', background: DELIVERY_COLORS[item.id] }} />
                 </div>
                 <small>{summary.total ? '已入库 ' + summary.received + '/' + summary.total + ' · 待验收 ' + summary.review + ' · 未移交 ' + summary.pending + (summary.unknown ? ' · 缺项 ' + summary.unknown : '') : '暂无适用项目'}</small>
                 <small>来源：{item.source}</small>

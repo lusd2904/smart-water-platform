@@ -30,6 +30,20 @@ export function deliverySummary(projects, details, item) {
   return { total: rows.length, received, review, pending, unknown, percent: rows.length && !unknown ? Math.round(received / rows.length * 100) : null }
 }
 
+export function lifecycleNodes(project, detail) {
+  const source = detail?.milestones || []
+  const stages = ['立项', '设计', '施工', '联调', '验收']
+  const byStage = new Map(source.map(node => [node.label, node]))
+  const start = Date.parse(project?.start), end = Date.parse(project?.planEnd)
+  return stages.map((label, index) => {
+    const node = byStage.get(label) || source[index]
+    const planned = node?.plannedAt || node?.planDate || node?.due || (Number.isFinite(start) && Number.isFinite(end) ? new Date(start + (end - start) * (index + 1) / stages.length).toISOString().slice(0, 10) : null)
+    const actual = node?.actualAt || node?.actualDate || node?.completedAt || null
+    const status = node?.status || (actual ? '完成' : Number.isFinite(Date.parse(planned)) && Date.parse(planned) < Date.now() ? '滞后' : '待完成')
+    return { label, planned, actual, status, blocker: node?.blocker || node?.lagReason || node?.reason || (status === '滞后' ? '节点已过计划日期，实际完成时间待补' : '') }
+  })
+}
+
 export function timelineRange(projects) {
   const dates = projects.flatMap(p => [Date.parse(p.start), Date.parse(p.planEnd)]).filter(Number.isFinite)
   if (!dates.length) return null

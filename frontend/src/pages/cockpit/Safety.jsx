@@ -18,7 +18,7 @@ const HZ_FLOW = ['待整改', '整改中', '待验收', '已闭环']
 const PERMIT_C = { 待审批: 'yellow', 作业中: 'blue', 已完成: 'green', 已作废: 'gray' }
 const ALM_ST = { open: ['red', '未处理'], ack: ['yellow', '已确认'], processing: ['blue', '处理中'], closed: ['gray', '已关闭'] }
 const almTag = s => { const x = ALM_ST[s] || ['gray', s]; return <HudTag c={x[0]}>{x[1]}</HudTag> }
-const gasOk = p => p.kind !== '有限空间' || (p.gasO2 >= GAS_OK.o2[0] && p.gasO2 <= GAS_OK.o2[1] && p.gasH2S < GAS_OK.h2s && p.gasCH4 < GAS_OK.ch4)
+const gasOk = p => p.kind !== '有限空间' || ([p.gasO2, p.gasH2S, p.gasCH4].every(v => Number.isFinite(Number(v)) && v !== null && v !== '') && p.gasO2 >= GAS_OK.o2[0] && p.gasO2 <= GAS_OK.o2[1] && p.gasH2S < GAS_OK.h2s && p.gasCH4 < GAS_OK.ch4)
 const LV_ORD = { 重大: 3, 较大: 2, 一般: 1 }
 
 export default function Safety() {
