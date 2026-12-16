@@ -412,5 +412,147 @@
   .sup-l02-stage .sup-pro-quality { padding: 8px; gap: 6px; }
   .sup-l02-stage .sup-pro-quality .sup-pro-chart { min-height: 150px; }
   .sup-l02-stage .sup-pro-dispatch .sup-pro-chart { min-height: 170px; }
-  .sup-l02-stage .sup-pro-scada svg { max-height: 210px; }
+  .sup-l02-stage .sup-pro-scada svg { max-height: 240px; }
 }
+
+/* ===== T31-BIZ-SUPPLY：供水总览与水源水厂业务化去乱精修 ===== */
+.t29supf-meta,
+.t29supf-row-meta { display: inline-flex; align-items: center; max-width: 100%; }
+.t29supf-reading.is-compact b { font-weight: 600; color: #e2e8f0; }
+
+.t29supf-pop-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11.5px; }
+.t29supf-pop-row span { color: var(--hud-t3); }
+.t29supf-pop-row b { color: #e2e8f0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.t29supf-pop-note {
+  padding: 6px 8px; border-radius: 6px; background: rgba(15, 34, 62, .65);
+  border: 1px solid rgba(125, 211, 252, .14); color: #9ec0da; font-size: 11px; line-height: 1.5;
+}
+.t29supf-pop-list { display: flex; flex-direction: column; gap: 4px; }
+.t29supf-pop-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  padding: 4px 6px; border-radius: 6px; background: rgba(12, 29, 54, .58); font-size: 11px;
+}
+.t29supf-pop-k { color: #cbd5e1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t29supf-pop-v { color: #94a3b8; white-space: nowrap; }
+.t29supf-pop-v.is-ok { color: #34d399; font-weight: 600; }
+.t29supf-pop-t { color: #64748b; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.t29supf-meta-stack { display: flex; flex-direction: column; gap: 7px; }
+.t29supf-meta-item {
+  padding: 6px 8px; border-radius: 7px; background: rgba(11, 28, 52, .62);
+  border: 1px solid rgba(125, 211, 252, .14); display: flex; flex-direction: column; gap: 3px;
+}
+.t29supf-meta-item-hd { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.t29supf-meta-name { color: #e2e8f0; font-weight: 600; }
+.t29supf-meta-time { margin-left: auto; color: #7e9bb5; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.t29supf-meta-item-note { color: #91abc0; font-size: 11px; line-height: 1.4; }
+
+.t29supf-empty-wrap {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
+  min-height: 64px; padding: 8px 12px; box-sizing: border-box;
+}
+.t29supf-empty-wrap .sw-compact-empty { width: 100%; justify-content: center; flex-wrap: wrap; padding: 12px 14px; }
+
+/* 供水总览 / 原水一张图：顶部单行悬浮紧凑工具条 */
+.sup-ov-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 5px 10px; border-radius: 10px; pointer-events: auto;
+  background: var(--hud-glass); border: 1px solid var(--hud-border); backdrop-filter: blur(14px);
+}
+.sup-ov-toolbar-l,
+.sup-ov-toolbar-r { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.sup-ov-quick-layers { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.sup-pill-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+
+.sup-layer-pop-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.sup-layer-pop-item { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11.5px; color: #cbd5e1; }
+.sup-layer-pop-item input { accent-color: var(--hud-primary); }
+
+.sup-legend-pop { display: flex; flex-direction: column; gap: 8px; }
+.sup-legend-pop-sec b { display: block; color: #e0f2fe; font-size: 11.5px; margin-bottom: 3px; }
+.sup-legend-pop-sec p { margin: 0; color: #94b3cc; font-size: 11px; line-height: 1.5; }
+.sup-legend-chips { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 4px 0; }
+.sup-legend-chips span { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #cbd5e1; }
+.sup-legend-chips i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+
+/* 供水总览左栏：供水资产总览饱满卡片 */
+.sup-asset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sup-asset-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(13, 33, 62, .62); border: 1px solid rgba(125, 211, 252, .15); min-width: 0;
+}
+.sup-asset-card.is-primary {
+  grid-column: span 2; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px;
+  background: linear-gradient(90deg, rgba(14, 58, 96, .58), rgba(11, 29, 56, .68));
+  border-color: rgba(56, 189, 248, .34);
+}
+.sup-asset-k { font-size: 11px; color: #8cb0ce; white-space: nowrap; }
+.sup-asset-v { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 17px; font-weight: 700; color: #f0f9ff; line-height: 1.25; white-space: nowrap; }
+.sup-asset-v small { font-size: 11px; font-weight: 500; color: #7dd3fc; }
+.sup-asset-sub { font-size: 10.5px; color: #7e9bb5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.sup-panel-compact-chart .hud-panel-b { display: flex; flex-direction: column; min-height: 120px; padding: 8px 10px; }
+.sup-rank-wrap { display: flex; flex-direction: column; gap: 6px; height: 100%; }
+.sup-rank-foot {
+  display: flex; justify-content: space-between; align-items: center; margin-top: auto;
+  padding-top: 6px; border-top: 1px dashed rgba(148, 195, 240, .14); font-size: 11px; color: #8cb0ce;
+}
+.sup-alarm-summary {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 9px; margin-bottom: 8px; border-radius: 7px;
+  background: rgba(12, 31, 58, .64); border: 1px solid rgba(125, 211, 252, .14);
+  font-size: 11px; color: #94b3cc;
+}
+.sup-alarm-summary b { color: #e0f2fe; font-variant-numeric: tabular-nums; }
+
+/* 水源水厂：单行顶部工具栏 & 2D SCADA 高程工艺舒展布局 */
+.sup-src-toolbar {
+  justify-content: space-between; padding: 5px 10px; border-radius: 10px;
+  background: var(--hud-glass); border: 1px solid var(--hud-border); backdrop-filter: blur(14px);
+}
+.sup-src-toolbar-l,
+.sup-src-toolbar-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
+.sup-pro-scada {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: auto minmax(185px, 1fr) auto auto auto auto;
+  align-items: center;
+  gap: 8px 8px;
+}
+.sup-pro-scada > .sup-pro-heading { grid-column: 1; grid-row: 1; justify-content: flex-start; gap: 10px; }
+.sup-pro-scada > .t29supf-meta { grid-column: 2; grid-row: 1; justify-self: end; }
+.sup-pro-scada > .t29supf-row-meta { grid-column: 3; grid-row: 1; justify-self: end; }
+.sup-pro-scada > *:not(.sup-pro-heading):not(.t29supf-meta):not(.t29supf-row-meta) { grid-column: 1 / -1; }
+.sup-pro-scada .sw-caliber-pop.align-left { left: auto; right: 0; }
+.sup-pro-scada .sup-pro-scada-scroll { min-height: 185px; }
+.sup-pro-scada svg { max-height: 360px; }
+
+/* 水厂运行列表：高信息密度紧凑卡片 */
+.sup-plant-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.sup-plant-card { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px !important; }
+.sup-plant-badges { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.sup-cap-chip,
+.sup-proc-chip {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 5px; white-space: nowrap;
+  background: rgba(56, 189, 248, .12); border: 1px solid rgba(56, 189, 248, .22); color: #bae6fd;
+}
+.sup-proc-chip { background: rgba(45, 212, 191, .1); border-color: rgba(45, 212, 191, .22); color: #99f6e4; max-width: 82px; overflow: hidden; text-overflow: ellipsis; }
+.sup-plant-sub { font-size: 11px; color: #7e9bb5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sup-plant-metrics {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  padding-top: 4px; border-top: 1px dashed rgba(148, 195, 240, .12);
+  font-size: 11px; color: #8cb0ce; font-variant-numeric: tabular-nums;
+}
+.sup-plant-metrics span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sup-plant-metrics b { color: #e2e8f0; font-weight: 600; }
+
+/* 原水在线四项紧凑格子 */
+.sup-kv-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.sup-kv-compact > div {
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  padding: 5px 8px; border-radius: 6px; background: rgba(13, 33, 62, .52);
+  border: 1px solid rgba(125, 211, 252, .12); font-size: 11.5px; min-width: 0;
+}
+.sup-kv-compact span { color: #8cb0ce; white-space: nowrap; }
+.sup-kv-compact b { color: #f0f9ff; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

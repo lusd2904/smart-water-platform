@@ -3,9 +3,10 @@ import { T29supfKpi as HudKpi } from './t29supf-ui'
 // 水利页面从 ../supply/common 引用；样式见 supply.css（前缀 sup-，只放页面布局与内容排版）
 // T23 C4：KPI / 分段 / AI 卡 / 预警列表统一由 components/hud 渲染，SupKpi / SupSeg / SupAi / SupAlarms 仅为薄封装（保留旧调用签名）
 import React, { useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
 import { useApi } from '../../api'
-import { HudSeg, HudAiCard, HudAlertList, HudTag, Icon } from '../../components/hud'
+import { HudSeg, HudAiCard, HudAlertList, HudTag, HudDropdown, Icon } from '../../components/hud'
 import './supply.css'
 
 // ===== HUD 配色（与 styles/hud-tokens.css 的 --hud-* 一致；ECharts / MapLibre 需要具体色值） =====
@@ -42,6 +43,36 @@ export function SupKpi({ k, v, unit, c, sub, icon, trend, glow, onClick }) {
 
 export function SupSeg({ value, options, onChange, style }) {
   return <HudSeg items={options.map(([k, t]) => ({ k, t }))} value={value} onChange={onChange} style={style} />
+}
+
+const SUP_CHAIN_ITEMS = [
+  { k: 'overview', t: '1.综合一张图', group: '全链态势', r: '总览', to: '/supply/overview' },
+  { k: 'raw', t: '2.原水一张图', group: '水源制水', r: '原水', to: '/supply/source?view=raw' },
+  { k: 'plant', t: '3.制水生产', group: '水源制水', r: '水厂', to: '/supply/source?view=plant' },
+  { k: 'network', t: '4.管网与关阀', group: '输配漏损', r: '管网', to: '/supply/leak?view=network' },
+  { k: 'leak', t: '5.漏损与五级分区', group: '输配漏损', r: 'DMA', to: '/supply/leak?view=cjj92' },
+  { k: 'secondary', t: '6.二次供水', group: '终端服务', r: '泵房', to: '/supply/secondary' },
+  { k: 'quality', t: '7.水质保障', group: '终端服务', r: '水质', to: '/supply/quality' },
+  { k: 'dispatch', t: '8.供水调度', group: '终端服务', r: '调度', to: '/supply/dispatch' },
+  { k: 'rural', t: '农村供水', group: '终端服务', r: '村镇', to: '/supply/rural-supply' },
+]
+
+export function SupChainMenu({ active, align = 'left' }) {
+  const go = useNavigate()
+  const { pathname, search } = useLocation()
+  const current = SUP_CHAIN_ITEMS.find(m => active ? m.k === active : (pathname + search).startsWith(m.to)) || SUP_CHAIN_ITEMS[0]
+  return (
+    <HudDropdown
+      value={current.k}
+      icon="layers"
+      align={align}
+      menuWidth={230}
+      label={`供水全链 · ${current.t}`}
+      title="供水业务全链快速切换（水源→制水→管网→DMA→二供→水质→调度）"
+      items={SUP_CHAIN_ITEMS}
+      onChange={(_, item) => { if (item?.to) go(item.to) }}
+    />
+  )
 }
 
 export function SupField({ label, children }) { return <div className="sup-field"><span>{label}</span><b>{children}</b></div> }

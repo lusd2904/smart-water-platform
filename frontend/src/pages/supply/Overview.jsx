@@ -1,27 +1,24 @@
-import { T29supfMeta } from './t29supf-ui'
-import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
+import { T29supfMeta, T29supfChart as Chart, T29supfKpi as HudKpi } from './t29supf-ui'
 import { t29supfQualityKnown, t29supfReadingDetail, t29supfReadingText, t29supfState, t29supfValue } from './t29supf'
 import P5BPanel from '../drainage/P5BPanel'
-// 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
-// 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
+// 供水总览（综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
+// 供水业务主线：水源→制水→管网→DMA→二供→水质
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudRankBar, HudTag } from '../../components/hud'
+import { HudPanel, HudKpis, HudRankBar, HudTag, CaliberPopover, CompactEmpty } from '../../components/hud'
 import {
   addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
   circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
 } from '../../components/map3d/layers'
-import { useApi } from '../../api'
+import { useApi, http } from '../../api'
 import { supApi } from './api'
-import { http } from '../../api'
 import { t29n02PipeFeatures, t29n02FacilityFeatures } from './overview/supplyNetLayers'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
-import EightMapsBar from './EightMapsBar'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import {
-  SupFloat, SupKpi, SupSeg, SupRole, usePerm, SupAlarms, SUP_C,
+  SupChainMenu, SupKpi, SupSeg, SupRole, usePerm, SupAlarms, SUP_C,
   supNrwColor, supRateColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
@@ -54,6 +51,7 @@ const LAYERS = [
   ['valve', '阀门/大口径', '#a78bfa'],
   ['quality', '水质点', '#60a5fa'],
 ]
+const QUICK_LAYERS = ['supPipe', 'dma', 'quality']
 
 const nrwCls = v => v == null ? 'muted' : v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
@@ -71,7 +69,6 @@ export default function Overview() {
   const net = useApi(() => http.get('/supply/v2/network').catch(() => supApi.network()), [])
   const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
-  // 监测在线率统一读 /iot/overview 的供水类设备（后端 iotRates 同口径，已替换原 iotPlaceholder 占位值）
   const iotS = iotPick(useApi(() => fetchIotOnline(), []).data, 'supply')
 
   const d = ov.data
@@ -89,8 +86,8 @@ export default function Overview() {
     rawPipe: true, supPipe: true, source: true, plant: true,
     dma: true, pumphouse: true, valve: true, quality: false,
   })
-  const [ltab, setLtab] = useState('trend') // trend | energy | hourly
-  const [rtab, setRtab] = useState('unit') // unit | energy
+  const [ltab, setLtab] = useState('trend') // trend | hourly | energy
+  const [rtab, setRtab] = useState('plants') // plants | unit | energy
   const [deepLink, setDeepLink] = useState(null)
   const [panelsOpen, setPanelsOpen] = useState(true)
   const [stormOpen, setStormOpen] = useState(false)
@@ -99,6 +96,7 @@ export default function Overview() {
   const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
   const stormTier = resolveStormTier(stormRain)
   const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
+
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const entry = ['dmaId', 'pipeId', 'stationId', 'plantId'].map(key => [key, params.get(key)]).find(([, value]) => value)
@@ -279,66 +277,181 @@ export default function Overview() {
   const loading = <div className={ov.error ? 'hud-empty' : 'loading'}>{ov.error || '加载中…'}</div>
   const grp = d?.scope?.groupBy || '下级单位'
   const units = d && (d.byUnit || []).map(x => ({ name: x.name, v: x.nrw, c: nrwCls(x.nrw) }))
+  const plantCapItems = useMemo(() => {
+    const list = (raw.data?.plants || []).filter(p => p.capacity != null)
+    return list
+      .slice()
+      .sort((a, b) => (Number(b.capacity) || 0) - (Number(a.capacity) || 0))
+      .map(p => ({ id: p.id, name: p.name, v: Number(p.capacity), c: 'ok' }))
+  }, [raw.data])
+
+  const pipeKm = net.data?.kpi?.pipeKm ?? k.pipeKm
+  const activeLayerCount = LAYERS.filter(([key]) => on[key]).length
 
   const kpis = <HudKpis>
     <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" c={SUP_C.aqua}
-      sub={`售水 ${k.salesY != null ? fmt(k.salesY, 2) : '--'} 万m³ · 负荷率 ${k.loadRate != null ? fmt(k.loadRate, 1) : '--'}%`} />
+      sub={k.salesY != null ? `售水 ${fmt(k.salesY, 2)} 万m³ · 负荷率 ${fmt(k.loadRate, 1)}%` : '未接入实测 · 待绑定SCADA'} />
     <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjj.rblPct != null ? fmt(cjj.rblPct, 2) : null} unit="%"
       c={cjj.rblPct != null ? (cjj.rblPct <= 10 ? SUP_C.ok : cjj.rblPct <= 12 ? SUP_C.warn : SUP_C.danger) : undefined}
-      sub={`RWL ${fmt(cjj.rwlPct, 1)}% · 产销差 ${fmt(k.nrw, 1)}% · ${cjj.grade || '--'}级`} />
-    <HudGaugeKpi k="服务压力合格率" v={k.pressRate} />
-    <HudGaugeKpi k="水质合格率" v={k.qualityRate} />
-    <SupKpi k="综合吨水电耗(S14/X02)" icon="zap" v={eng.totalUnit != null ? fmt(eng.totalUnit, 3) : null} unit="kWh/m³" c={SUP_C.primary}
-      sub={`取水 ${fmt(eng.intakeUnit, 2)} · 送水 ${fmt(eng.deliveryUnit, 2)} · 二供 ${fmt(eng.secUnit, 2)}`} />
+      sub={cjj.rwlPct != null ? `RWL ${fmt(cjj.rwlPct, 1)}% · 产销差 ${fmt(k.nrw, 1)}% · ${cjj.grade || '--'}级` : '未接入同日计量 · 不评定'} />
+    <HudGaugeKpi k="服务压力合格率" v={k.pressRate} sub={k.pressRate != null ? '≥99% 达标' : '未接入测压点 · 缺测'} />
+    <HudGaugeKpi k="水质合格率" v={k.qualityRate} sub={k.qualityKnown ? `${k.qualityKnown} 点实测 · ≥99% 达标` : '未接入在线水质 · 缺测'} />
+    <SupKpi k="综合吨水电耗" icon="zap" v={eng.totalUnit != null ? fmt(eng.totalUnit, 3) : null} unit="kWh/m³" c={SUP_C.primary}
+      sub={eng.totalUnit != null ? `取水 ${fmt(eng.intakeUnit, 2)} · 送水 ${fmt(eng.deliveryUnit, 2)} · 二供 ${fmt(eng.secUnit, 2)}` : '未接入分项电表 · 缺测'} />
   </HudKpis>
 
   const left = <>
-    <HudPanel title={ltab === 'trend' ? '近 30 日供售水与产销差' : ltab === 'energy' ? '分项吨水电耗趋势(S14)' : '今日 / 昨日逐时流量'}
-      icon="chart" flex={1.15} bodyStyle={{ padding: '6px 8px' }}
-      ext={<SupSeg value={ltab} onChange={setLtab} options={[['trend', '供售差'], ['energy', '吨水电耗'], ['hourly', '逐时']]} />}>
-      {ltab === 'trend' ? (trendO ? <Chart option={trendO} /> : loading)
-        : ltab === 'energy' ? (energyTrendO ? <Chart option={energyTrendO} /> : td ? <div className="hud-empty">暂无带来源的历史</div> : loading)
-          : (hourlyO ? <Chart option={hourlyO} /> : loading)}
+    <HudPanel title="供水资产总览" icon="grid" flex="none"
+      ext={<HudTag c={iotS ? 'cyan' : 'gray'}>{iotS ? `物联在线 ${iotS.online}/${iotS.devices}` : '物联未接入'}</HudTag>}>
+      <div className="sup-asset-grid">
+        <div className="sup-asset-card is-primary">
+          <span className="sup-asset-k">水厂 / 设计日供水</span>
+          <b className="sup-asset-v">{k.plants ?? '--'} <small>座</small> · {k.capacity != null ? fmt(k.capacity, 0) : '--'} <small>万m³/d</small></b>
+        </div>
+        <div className="sup-asset-card">
+          <span className="sup-asset-k">水源地</span>
+          <b className="sup-asset-v">{k.sources ?? '--'} <small>处</small></b>
+          <span className="sup-asset-sub">原水多源联供</span>
+        </div>
+        <div className="sup-asset-card">
+          <span className="sup-asset-k">DMA 分区</span>
+          <b className="sup-asset-v">{k.dmas ?? '--'} <small>个</small></b>
+          <span className="sup-asset-sub">阀门 {net.data?.kpi?.valveCount ?? '--'} 座</span>
+        </div>
+        <div className="sup-asset-card">
+          <span className="sup-asset-k">管网总长</span>
+          <b className="sup-asset-v">{pipeKm != null ? fmt(pipeKm, 1) : '--'} <small>km</small></b>
+          <span className="sup-asset-sub">服务 {k.users != null ? fmt(k.users / 10000, 1) + ' 万户' : '--'}</span>
+        </div>
+        <div className="sup-asset-card">
+          <span className="sup-asset-k">二供泵房</span>
+          <b className="sup-asset-v">{k.pumphouses ?? '--'} <small>座</small></b>
+          <span className="sup-asset-sub">{k.phRunning != null ? `运行 ${k.phRunning} 座` : '运行状态待接入'}</span>
+        </div>
+        <div className="sup-asset-card">
+          <span className="sup-asset-k">实时总流量 / 在线率</span>
+          <b className="sup-asset-v">{k.flowNow != null ? <>{fmt(k.flowNow, 0)} <small>m³/h</small></> : '待接入'}</b>
+          <span className="sup-asset-sub">物联在线 {iotS?.rate != null ? fmt(iotS.rate, 1) + '%' : '--'}</span>
+        </div>
+      </div>
     </HudPanel>
 
-    <HudPanel title="供水设施与物联口径" icon="grid" ext={<HudTag c="cyan">{iotS ? `在线率读物联网 ${iotS.online}/${iotS.devices}` : "缺测（未接入）"}</HudTag>} flex="none">
-      <HudKv cols={3} items={[
-        { k: '水厂 / 水源', v: `${k.plants ?? '--'} / ${k.sources ?? '--'}`, unit: '座/处' },
-        { k: '二供泵房', v: `${k.phRunning ?? '--'}/${k.pumphouses ?? '--'}`, unit: '运行' },
-        { k: 'DMA / 阀门', v: `${k.dmas ?? '--'} / ${net.data?.kpi?.valveCount ?? '--'}` },
-        { k: '管网总长', v: net.data?.kpi?.pipeKm ?? k.pipeKm, unit: 'km', n: 1 },
-        { k: '当前总流量', v: k.flowNow, unit: 'm³/h', n: 0, color: SUP_C.ok },
-        { k: '监测在线率', v: iotS?.rate, unit: '%', n: 1 },
-      ]} />
-    </HudPanel>
-
-    <HudPanel title="今日 / 昨日逐时总流量" icon="wave" flex={0.95} bodyStyle={{ padding: '6px 8px' }}>
-      {hourlyO ? <Chart option={hourlyO} /> : loading}
+    <HudPanel title={ltab === 'trend' ? '近 30 日供售水与产销差' : ltab === 'hourly' ? '今日 / 昨日逐时总流量' : '分项吨水电耗趋势'}
+      icon="chart" flex={1} className="sup-panel-compact-chart"
+      ext={<SupSeg value={ltab} onChange={setLtab} options={[['trend', '近30日供售水'], ['hourly', '逐时流量'], ['energy', '电耗']]} />}>
+      {ltab === 'trend' ? (trendO ? <Chart option={trendO} emptyHint="需接入日供水/售水计量总表后自动绘制近 30 日曲线" /> : loading)
+        : ltab === 'hourly' ? (hourlyO ? <Chart option={hourlyO} emptyHint="需接入出厂总流量瞬时测点后绘制逐时曲线" /> : loading)
+          : (energyTrendO ? <Chart option={energyTrendO} emptyHint="需接入取水/送水/二供分项电表后绘制吨水电耗" /> : td ? <Chart option={null} hasData={false} emptyHint="需接入取水/送水/二供分项电表后绘制吨水电耗" /> : loading)}
     </HudPanel>
   </>
 
   const right = <>
-    <HudPanel title={rtab === 'unit' ? `按${grp}昨日产销差` : '水厂分项吨水电耗排行(X02)'} icon="list"
-      ext={<><SupSeg value={rtab} onChange={setRtab} options={[['unit', '产销差'], ['energy', '电耗分项']]} /><SupRole perm={perm} /></>} flex={1}>
-      {rtab === 'unit'
-        ? <HudRankBar items={units} unit="%" n={1} avg limit={10} empty="暂无下级单位数据" />
-        : (energyRankO ? <Chart option={energyRankO} /> : td ? <div className="hud-empty">暂无带来源的历史</div> : loading)}
+    <HudPanel title={rtab === 'plants' ? '水厂设计产能排行' : rtab === 'unit' ? `按${grp}昨日产销差` : '水厂分项吨水电耗'} icon="list"
+      ext={<><SupSeg value={rtab} onChange={setRtab} options={[['plants', '水厂产能'], ['unit', '产销差'], ['energy', '电耗']]} /><SupRole perm={perm} /></>} flex={1.05}>
+      {rtab === 'plants' ? (
+        plantCapItems.length
+          ? <div className="sup-rank-wrap">
+              <HudRankBar items={plantCapItems} unit="万m³/d" n={1} avg limit={10} />
+              <div className="sup-rank-foot"><span>合计设计规模 {fmt(k.capacity, 0)} 万m³/d</span><span>共 {plantCapItems.length} 座净水厂</span></div>
+            </div>
+          : (raw.loading ? loading : <CompactEmpty title="暂无水厂设计产能台账" hint="接入水厂基础台账后自动展示" />)
+      ) : rtab === 'unit' ? (
+        units?.length
+          ? <HudRankBar items={units} unit="%" n={1} avg limit={10} />
+          : <CompactEmpty title="暂无下级实测产销差" hint="各分公司及 DMA 分区接入同日供售水计量后自动生成" />
+      ) : (
+        energyRankO ? <Chart option={energyRankO} /> : td ? <Chart option={null} hasData={false} emptyHint="分项电表与日供水量接入后展示水厂能耗对比" /> : loading
+      )}
     </HudPanel>
-    <HudPanel title="运行告警" icon="bell" ext={<span className="sup-ext">{d ? `${(d.alarms || []).length} 条 · 按等级排序` : ''}</span>} flex={1.15}>
-      <SupAlarms list={d?.alarms} empty="暂无可信实测告警；缺测不评定" deep={{ to: '/biz/work/alarms', text: '去业务系统处置预警' }} />
+
+    <HudPanel title="运行告警与工单态势" icon="bell"
+      ext={<div className="sup-ext">
+        {k.leakOpen != null && <HudTag c={k.leakOpen > 0 ? 'amber' : 'green'}>待处置工单 {k.leakOpen} 条</HudTag>}
+        <span>{d ? `${(d.alarms || []).length} 条告警` : ''}</span>
+      </div>} flex={0.95}>
+      <div className="sup-alarm-summary">
+        <span>水质实测点 <b>{k.qualityKnown ?? 0}</b> 处</span>
+        <span>待闭环漏损单 <b>{k.leakOpen ?? 0}</b> 项</span>
+        <span>缺测测点不触发误报</span>
+      </div>
+      <SupAlarms list={d?.alarms} empty="暂无可信实测超限告警（缺测测点不参与误报）" deep={{ to: '/biz/work/alarms', text: '去业务系统处置预警' }} />
     </HudPanel>
   </>
 
-  return <SupStage3D m={m} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null}>
-    <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" />
-    <EightMapsBar active="overview" stage />
-    <div style={{ position: 'absolute', top: 176, left: panelsOpen ? 440 : 20, right: panelsOpen ? 440 : 20, zIndex: 21, pointerEvents: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
+  return <SupStage3D m={m} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null} mapRight={panelsOpen ? 452 : 24} mapBottom={16} mapClassName="sup-safe-map">
+    <div className="sup-stage-mid sup-l02-stage">
+      <div className="sup-ov-toolbar">
+        <div className="sup-ov-toolbar-l">
+          <SupChainMenu active="overview" />
+          <div className="sup-ov-quick-layers" role="group" aria-label="常用图层开关">
+            {LAYERS.filter(([key]) => QUICK_LAYERS.includes(key)).map(([key, name, color]) => (
+              <button key={key} type="button" className={'sup-8pill' + (on[key] ? ' on' : '')}
+                onClick={() => setOn(x => ({ ...x, [key]: !x[key] }))}>
+                <i className="sup-pill-dot" style={{ background: color }} />{name}
+              </button>
+            ))}
+          </div>
+          <CaliberPopover label="图层" badge={`${activeLayerCount}/${LAYERS.length}`} align="left" width={310} title="供水管网全量图层控制">
+            <div className="sup-layer-pop-grid">
+              {LAYERS.map(([key, name, color]) => (
+                <label key={key} className="sup-layer-pop-item">
+                  <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
+                  <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: color }} />{name}</span>
+                </label>
+              ))}
+            </div>
+          </CaliberPopover>
+          {deepLink && <HudTag c="cyan">定位：{deepLink.name}<button type="button" onClick={clearDeepLink} aria-label="清除定位" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
+        </div>
+
+        <div className="sup-ov-toolbar-r">
+          <CaliberPopover label="图例" align="right" width={360} title="供水管网分级与设施图例">
+            <div className="sup-legend-pop">
+              <div className="sup-legend-pop-sec">
+                <b>管网拓扑链路（环状配水干网）</b>
+                <p>水源 → 原水双线 → 水厂 → 环状配水干网 → 支管 → DMA 总表 → 二供泵房；线宽按 DN100–1400 分级，按高/中/低压分区着色。</p>
+              </div>
+              <div className="sup-legend-pop-sec">
+                <b>管网设施与监测点图例</b>
+                <div className="sup-legend-chips">
+                  <span><i style={{ background: '#a78bfa' }} />阀门井</span>
+                  <span><i style={{ background: '#fb923c' }} />消火栓</span>
+                  <span><i style={{ background: '#2dd4bf' }} />测压点</span>
+                  <span><i style={{ background: '#fbbf24' }} />DMA 总表</span>
+                  <span><i style={{ background: '#eab308' }} />流量计</span>
+                  <span><i style={{ background: '#60a5fa' }} />水质点</span>
+                  <span><i style={{ background: SUP_C.muted }} />缺测测点</span>
+                </div>
+                <p className="sup-mute">口径提示：产销差 ≠ CJJ 92 漏损率；缺测测点灰色标示且不按正常着色。</p>
+              </div>
+            </div>
+          </CaliberPopover>
+
+          <CaliberPopover label="数据源与口径" badge="4源" align="right" width={390} title="供水总览多源数据口径">
+            <div className="t29supf-meta-stack">
+              <T29supfMeta data={d} label="总览运行" inline />
+              <T29supfMeta data={td} label="漏损 / 电耗" inline />
+              <T29supfMeta data={net.data} label="管网拓扑" inline />
+              <T29supfMeta data={raw.data} label="原水系统" inline />
+            </div>
+          </CaliberPopover>
+
+          <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" compact />
+          <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>
+            暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}
+          </button>
+          <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>
+            {panelsOpen ? '收起侧栏' : '展开侧栏'}
+          </button>
+        </div>
+      </div>
+
       {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
         <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
             <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
-            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}（不覆盖 NRW/RBL 实测）</span>
+            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
             {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
@@ -346,30 +459,12 @@ export default function Overview() {
           </div>
         </div>
       </div>}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
-        <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: panelsOpen ? 920 : '100%' }}>
-          <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <T29supfMeta data={d} /><T29supfMeta data={td} /><T29supfMeta data={net.data} /><T29supfMeta data={raw.data} />
-              {deepLink && <HudTag c="cyan">定位：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除定位" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
-              <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>{panelsOpen ? '收起两侧栏' : '展开两侧栏'}</button>
-            </div>
-          </div>
-          <div className="row">{LAYERS.map(([key, n, c]) => <label key={key}>
-            <input type="checkbox" checked={on[key]} onChange={e => setOn(x => ({ ...x, [key]: e.target.checked }))} />
-            <span className="sup-lg"><i className={key === 'plant' ? 'sq' : key.includes('Pipe') ? 'ln' : ''} style={{ background: c }} />{n}</span></label>)}</div>
-          <div className="row sup-mute">水源→原水双线→水厂→环状配水干网→支管→DMA 总表→二供泵房 · 线宽按 DN100–1400 分级 · 高/中/低压分区着色</div><div className="row sup-mute">设施图例：阀门井紫 · 消火栓橙 · 测压点青 · DMA 总表黄 · 流量计金 · 水质点蓝 · 产销差 ≠ CJJ 92 漏损率</div>
-        </SupFloat>
-      </div>
     </div>
     {profileTarget && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={net.data} onClose={() => setProfileTarget(null)} /></Suspense>}
   </SupStage3D>
 }
 
-function HudGaugeKpi({ k, v }) {
+function HudGaugeKpi({ k, v, sub }) {
   const c = v != null ? supRateColor(v) : undefined
-  return <HudKpi kind="gauge" k={k} v={v} unit="%" n={1} pct={v} ringColor={c} color={c} sub="≥99% 达标" glow={rateGlow(v)} />
+  return <HudKpi kind="gauge" k={k} v={v} unit="%" n={1} pct={v} ringColor={c} color={c} sub={sub || '≥99% 达标'} glow={rateGlow(v)} />
 }
