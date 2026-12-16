@@ -222,7 +222,9 @@ type t29d3Plan struct {
 	SeasonalRule     string               `gorm:"size:64" json:"seasonalRule"`
 	CountersignDepts string               `gorm:"size:255" json:"countersignDepts"`
 	CreatedBy        string               `gorm:"size:64" json:"createdBy"`
-	SubmittedByID    uint                 `gorm:"default:0" json:"submittedById"` // 0 表示历史版本提交人未知。
+	SubmittedByID    uint                 `gorm:"default:0" json:"submittedById"`  // 0 表示历史版本提交人未知。
+	LastEditedByID   uint                 `gorm:"default:0" json:"lastEditedById"` // 0 表示历史版本最近编辑人未知。
+	LastEditedBy     string               `gorm:"size:64" json:"lastEditedBy"`
 	UpdatedBy        string               `gorm:"size:64" json:"updatedBy"`
 	ApprovedBy       string               `gorm:"size:64" json:"approvedBy"`
 	ApprovedAt       *time.Time           `json:"approvedAt"`
@@ -1045,6 +1047,8 @@ func (h *H) t29d3PlanCreate(c *gin.Context) {
 		SeasonalRule:     strings.TrimSpace(in.SeasonalRule),
 		CountersignDepts: depts,
 		CreatedBy:        actor.name,
+		LastEditedByID:   actor.id,
+		LastEditedBy:     actor.name,
 		UpdatedBy:        actor.name,
 		Remark:           strings.TrimSpace(in.Remark),
 		Source:           t29d3SrcSeed,
@@ -1125,6 +1129,8 @@ func (h *H) t29d3PlanUpdate(c *gin.Context) {
 		"countersign_depts": strings.Join(t29d3SplitDepts(strings.Join(in.CountersignDepts, ",")), ","),
 		"approval_status":   t29d3StatusDraft,
 		"reject_reason":     "",
+		"last_edited_by_id": actor.id,
+		"last_edited_by":    actor.name,
 		"updated_by":        actor.name,
 		"source":            t29d3SrcSeed,
 		"origin":            "operator",
@@ -1166,7 +1172,7 @@ func (h *H) t29d3PlanRevise(c *gin.Context) {
 		TriggersJSON: base.TriggersJSON, TargetsJSON: base.TargetsJSON, ConstraintsJSON: base.ConstraintsJSON,
 		ApprovalStatus: t29d3StatusDraft, EffectiveFrom: base.EffectiveFrom, EffectiveTo: base.EffectiveTo,
 		SeasonalRule: base.SeasonalRule, CountersignDepts: base.CountersignDepts,
-		CreatedBy: actor.name, UpdatedBy: actor.name, Remark: base.Remark,
+		CreatedBy: actor.name, LastEditedByID: actor.id, LastEditedBy: actor.name, UpdatedBy: actor.name, Remark: base.Remark,
 		Source: base.Source, Origin: base.Origin, IsDemo: base.IsDemo, AsOf: &now,
 	}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
@@ -1237,6 +1243,11 @@ func t29d3ChangePlanEvent(tx *gorm.DB, plan *t29d3Plan, updates map[string]any, 
 			return err
 		}
 	}
+	if action == "approve" && decision == "agree" {
+		if err := t29d3sbCheckLastEditor(plan, actor.id); err != nil {
+			return err
+		}
+	}
 	from := plan.ApprovalStatus
 	to := from
 	if st, ok := updates["approval_status"].(string); ok {
@@ -1265,7 +1276,7 @@ func t29d3MutationFailed(c *gin.Context, err error) bool {
 	}
 	var invalid t29d3InputError
 	switch {
-	case errors.Is(err, t29d3saErrSelfApproval):
+	case errors.Is(err, t29d3saErrSelfApproval), errors.Is(err, t29d3sbErrSelfEditApproval):
 		resp.Fail(c, http.StatusForbidden, err.Error())
 	case errors.Is(err, t29d3ErrStateChanged):
 		resp.Fail(c, http.StatusConflict, err.Error())
@@ -1561,10 +1572,18 @@ type t29d3ActorInfo struct {
 }
 
 var t29d3saErrSelfApproval = errors.New("无操作权限：不能审批本人提交的方案")
+var t29d3sbErrSelfEditApproval = errors.New("无操作权限：不能审批本人最近编辑的方案")
 
 func t29d3saCheckSubmitter(plan *t29d3Plan, userID uint) error {
 	if plan.SubmittedByID != 0 && plan.SubmittedByID == userID {
 		return t29d3saErrSelfApproval
+	}
+	return nil
+}
+
+func t29d3sbCheckLastEditor(plan *t29d3Plan, userID uint) error {
+	if plan.LastEditedByID != 0 && plan.LastEditedByID == userID {
+		return t29d3sbErrSelfEditApproval
 	}
 	return nil
 }
