@@ -51,17 +51,63 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '"': '&quot;',
   "'": '&#39;'
 })[char]);
+// Visual head envelope (scene metres), not a substitute for measured design loads.
+// The heel, grout curtain, drain row and toe are fixed engineering control sections.
+function upliftHead(z, level, stress) {
+  const u = THREE.MathUtils.clamp((z + 4.2) / 9.1, 0, 1);
+  const upstream = Math.max(.05, level + 1.45), tail = .65 + stress * .6;
+  const residual = u < .1 ? 1 - u * 3.2 : u < .27 ? .68 - (u - .1) * 2.15 : .3145 * (1 - u) / .73;
+  return Math.max(.04, tail + (upstream - tail) * residual + stress * .48 * Math.sin(Math.PI * u));
+}
+function createUpliftEnvelope(lowGpu) {
+  const group = new THREE.Group(); group.name = '坝基动态扬压力包络与矢量';
+  const geometry = new THREE.PlaneGeometry(17.4, 9.1, lowGpu ? 6 : 18, lowGpu ? 12 : 36);
+  geometry.rotateX(-Math.PI / 2); geometry.translate(0, 0, .35);
+  const positions = geometry.attributes.position; positions.setUsage(THREE.DynamicDrawUsage);
+  const material = new THREE.MeshBasicMaterial({ color: 0x3d83e8, side: THREE.DoubleSide, transparent: true, opacity: .32, depthWrite: false });
+  const surface = new THREE.Mesh(geometry, material); surface.name = '帷幕与排水折减扬压力面'; group.add(surface);
+  const xRows = lowGpu ? 3 : 7, zRows = 5, count = xRows * zRows;
+  const arrowMaterial = mat(0x61e3ee, .88, { emissive: 0x12627a, emissiveIntensity: .7 });
+  const shafts = new THREE.InstancedMesh(new THREE.CylinderGeometry(.025, .025, 1, lowGpu ? 5 : 8), arrowMaterial, count);
+  const tips = new THREE.InstancedMesh(new THREE.ConeGeometry(.11, .23, lowGpu ? 5 : 8), arrowMaterial, count);
+  shafts.name = '扬压力向上矢量杆'; tips.name = '扬压力向上矢量头';
+  shafts.instanceMatrix.setUsage(THREE.DynamicDrawUsage); tips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // Conservative bounds are fixed: dynamic head changes never require per-frame bounds allocations.
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, .35), 12);
+  for (const mesh of [shafts, tips]) mesh.boundingSphere = geometry.boundingSphere.clone();
+  group.add(shafts, tips);
+  const dummy = new THREE.Object3D(), tint = new THREE.Color(), fault = new THREE.Color(0xff7251);
+  let lastLevel = NaN, lastStress = NaN;
+  group.userData.updatePressure = (level, stress) => {
+    if (Math.abs(level - lastLevel) < .002 && Math.abs(stress - lastStress) < .002) return;
+    lastLevel = level; lastStress = stress;
+    for (let i = 0; i < positions.count; i++) positions.setY(i, -1.44 + upliftHead(positions.getZ(i), level, stress) * .34);
+    positions.needsUpdate = true;
+    tint.setHex(0x3d83e8).lerp(fault, stress); material.color.copy(tint); arrowMaterial.color.copy(tint);
+    let index = 0;
+    for (let ix = 0; ix < xRows; ix++) for (let iz = 0; iz < zRows; iz++) {
+      const x = -7.5 + ix * 15 / (xRows - 1), z = -4.05 + iz * 8.65 / (zRows - 1);
+      const height = upliftHead(z, level, stress) * .34;
+      dummy.position.set(x, -1.44 + height / 2, z); dummy.scale.set(1, height, 1); dummy.updateMatrix(); shafts.setMatrixAt(index, dummy.matrix);
+      dummy.position.y = -1.44 + height + .115; dummy.scale.set(1, 1, 1); dummy.updateMatrix(); tips.setMatrixAt(index++, dummy.matrix);
+    }
+    shafts.instanceMatrix.needsUpdate = true; tips.instanceMatrix.needsUpdate = true;
+  };
+  group.userData.updatePressure(2.6, 0);
+  group.traverse(object => { object.userData.noPick = true });
+  return group;
+}
 function damParts(gate, pressureObjects) {
   const shell = mat(0x9fb6c6, .5), concrete = mat(0x91a7b4, .88), stone = mat(0x455e70), gallery = mat(0x142c3a)
   const cyan = mat(0x42d8e9, .8, { emissive: 0x0b8191, emissiveIntensity: .7 }); shell.userData.shell = true
   const unitBox = new THREE.BoxGeometry(1, 1, 1)
-  const boxes = build => () => {
+  const boxes = build => (lowGpu = false) => {
     const group = new THREE.Group(), batches = new Map()
     const box = (sx, sy, sz, x, y, z, material) => {
       let transforms = batches.get(material); if (!transforms) batches.set(material, transforms = [])
       transforms.push([sx, sy, sz, x, y, z])
     }
-    build(box, group)
+    build(box, group, lowGpu)
     for (const [material, transforms] of batches) {
       const mesh = new THREE.InstancedMesh(unitBox, material, transforms.length), object = new THREE.Object3D()
       for (let index = 0; index < transforms.length; index++) {
@@ -72,7 +118,8 @@ function damParts(gate, pressureObjects) {
     }
     return group
   }
-  const tasks = [{ name: '坝体主体首帧', build: boxes((box, group) => {
+  const strata = [mat(0x596d78), mat(0x485b69), mat(0x344b5b)], joints = mat(0x40535e), asphalt = mat(0x263c4b), lane = mat(0xe2cf95), steel = mat(0x526d7c);
+  const tasks = [{ name: '坝体主体首帧', build: boxes((box, group, lowGpu) => {
     box(32, 1.2, 22, 0, -2.6, 0, stone); box(10, 2.4, 24, -11, -1.8, 0, stone); box(10, 2.4, 24, 11, -1.8, 0, stone)
     for (const sign of [-1, 1]) {
       box(8, 1.1, 25, sign * 14, -2.2, 0, stone)
@@ -98,14 +145,29 @@ function damParts(gate, pressureObjects) {
       box(34, .18, 9.2, 0, 1.05, -8.8, mat(0x1684ad, .48, { depthWrite: false }))
       box(34, .18, 6.2, 0, -1.08, 8.3, mat(0x1684ad, .5, { depthWrite: false }))
       // Crest roadway, expansion joints and raised parapets.
-      box(17, .22, 2.2, 0, 5.48, -2.85, mat(0x354650))
-      for (let x = -7.5; x <= 7.5; x += 1.5) box(.05, .025, 1.9, x, 5.61, -2.85, mat(0xe6d18a))
+      box(17, .22, 2.2, 0, 5.48, -2.85, asphalt)
+      for (let x = -7.5; x <= 7.5; x += 1.5) box(.05, .025, 1.9, x, 5.61, -2.85, lane)
       for (const z of [-4.2, -1.5]) { box(17, .76, .2, 0, 5.88, z, concrete); box(17, .1, .28, 0, 6.31, z, mat(0xd5dfdf)) }
       // Instrument station cabin, glazing, roof coping and access door.
       box(2.5, 1.75, 2.0, 7.3, 6.45, -2.8, concrete)
       box(1.75, .8, .05, 7.3, 6.55, -1.77, mat(0x2b8da6, .8))
       box(2.8, .18, 2.3, 7.3, 7.42, -2.8, mat(0x405b68))
       box(.68, 1.25, .08, 6.5, 6.32, -1.76, mat(0x816d58))
+      // Upstream/downstream rock strata: alternating irregular benches remain legible
+      // through the transparent section shell without external image textures.
+      for (let row = 0, rows = lowGpu ? 3 : 5; row < rows; row++) {
+        const thickness = 3.4 / rows, y = -3.2 - (row + .5) * thickness, material = strata[row % strata.length];
+        box(33, thickness, 21.5, 0, y, .1, material);
+        for (const sign of [-1, 1]) {
+          box(5.4, .11, .34, sign * (7 + (row % 2) * .32), y + .27, -7.9 + row * .37, joints);
+          box(4.6, .11, .34, sign * (10.3 - (row % 2) * .28), y + .27, 7.2 - row * .31, joints);
+        }
+      }
+      // Distinct pressure-relief drain row downstream of the double grout curtain.
+      for (let x = -8; x <= 8; x += lowGpu ? 2.7 : 1.35) {
+        box(.15, 1.5, .16, x, -1.2, -2.35, steel);
+        box(.32, .06, .32, x, -.4, -2.35, lane);
+      }
     }
     return group
   }) }, { name: '纵横向检查廊道与交通桥', build: boxes(box => {
@@ -124,56 +186,55 @@ function damParts(gate, pressureObjects) {
       for (let x = 9.2; x <= 13.8; x += 1.1) box(.06, .7, .06, x, -.43, z, concrete)
     }
   }) }]
-  tasks.push({ name: '坝基双排灌浆帷幕', build: boxes(box => {
+  tasks.push({ name: '坝基双排灌浆帷幕', build: boxes((box, group, lowGpu) => {
     const curtain = mat(0x5cadb5, .26, { emissive: 0x14566a, emissiveIntensity: .25, depthWrite: false })
     for (const z of [-3.9, -3.35]) {
-      box(18, 3.4, .05, 0, -1.8, z, curtain)
-      for (let x = -8; x <= 8; x += 1.4) box(.06, 3.4, .06, x, -1.8, z, cyan)
+      box(18, 4.7, .1, 0, -3.6, z, curtain)
+      for (let x = -8; x <= 8; x += lowGpu ? 2.8 : 1.4) box(.06, 4.7, .06, x, -3.6, z, cyan)
     }
   }) })
-  const pipeGeo = new THREE.CylinderGeometry(.055, .07, 2.25, 10), casingGeo = new THREE.CylinderGeometry(.11, .11, 2.4, 12, 1, true), gaugeGeo = new THREE.TorusGeometry(.13, .025, 8, 16)
-  const pipeMats = [mat(0x36d5c7), mat(0xf0bd61)], casingMat = mat(0x9ce4ef, .22), gaugeMat = mat(0xf0bd61)
-  for (let start = -5; start <= 5; start += 3) tasks.push({ name: '坝基渗压仪器', build: () => {
-    const group = new THREE.Group()
-    for (let i = start; i < Math.min(6, start + 3); i++) {
-      const x = i * .86, z = i % 2 ? 1.85 : -1.85, pipe = new THREE.Mesh(pipeGeo, pipeMats[i % 2 ? 0 : 1])
-      pipe.position.set(x, -1.02, z); pipe.userData.pressure = true; pipe.userData.noPick = true; pressureObjects.push(pipe); group.add(pipe)
-      const casing = new THREE.Mesh(casingGeo, casingMat); casing.position.copy(pipe.position); casing.userData.noPick = true; group.add(casing)
-      const gauge = new THREE.Mesh(gaugeGeo, gaugeMat); gauge.position.set(x, .23, z); gauge.userData.noPick = true; group.add(gauge)
+  tasks.push({ name: '渗流场与测压流线', build: (lowGpu = false) => {
+    const group = createUpliftEnvelope(lowGpu); pressureObjects.push(group);
+    return group;
+  } })
+  tasks.push({ name: '消力池护坦与尾坎', build: boxes((box, group, lowGpu) => {
+    group.name = '消力池护坦与尾坎';
+    box(18.4, .46, 7.6, 0, -1.63, 8.5, concrete);
+    for (const x of [-9.3, 9.3]) {
+      box(.42, 1.22, 7.9, x, -.86, 8.5, concrete);
+      box(.52, .12, 7.95, x, -.2, 8.5, steel);
     }
-    return group
-  } })
-  tasks.push({ name: '渗流场与测压流线', build: () => {
-    const group = new THREE.Group(), geometry = new THREE.PlaneGeometry(19, 7.2, 28, 12); geometry.rotateX(-Math.PI / 2)
-    const positions = geometry.attributes.position
-    for (let i = 0; i < positions.count; i++) positions.setY(i, -.72 + .33 * Math.sin(positions.getX(i) * .33) + .22 * Math.cos(positions.getZ(i) * .7))
-    geometry.computeVertexNormals()
-    const seep = new THREE.Mesh(geometry, mat(0x3d83e8, .34, { emissive: 0x143d9d, depthWrite: false })); seep.position.set(0, -.7, .35); seep.userData.pressureSurface = true; seep.userData.pressure = true; seep.userData.noPick = true; pressureObjects.push(seep); group.add(seep)
-    const curve = new THREE.CatmullRomCurve3([[-6, -.35, -2], [-3, -.55, -.7], [0, -.7, .2], [3, -.94, 1.1], [6, -1.12, 2.1]].map(value => new THREE.Vector3(...value)))
-    const flow = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, .045, 8, false), mat(0x60b6ff, 1, { emissive: 0x1577ff, emissiveIntensity: 1.3 })); flow.userData.noPick = true; group.add(flow)
-    return group
-  } })
-  tasks.push({ name: '位移基准点与测量标靶', build: () => {
+    box(18, .52, .65, 0, -1.05, 12.05, concrete);
+    for (let x = -7.8; x <= 7.9; x += lowGpu ? 3.2 : 1.6) {
+      box(.62, .53, .75, x, -1.13, 6.15, concrete);
+      box(.055, .04, 6.8, x, -1.375, 8.45, joints);
+    }
+    for (const z of [7.4, 9.7, 11.2]) box(18, .04, .055, 0, -1.375, z, joints);
+  }) })
+  tasks.push({ name: '位移基准点与测量标靶', build: (lowGpu = false) => {
     const group = new THREE.Group()
     for (const [x, z] of [[-2.5, -2.4], [2.5, -2.4]]) {
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.27, .27, 6.4, 16, 1, true), mat(0x72c9de, .15)); shaft.position.set(x, 1.9, z); shaft.userData.noPick = true; group.add(shaft)
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.27, .27, 6.4, lowGpu ? 8 : 16, 1, true), mat(0x72c9de, .15)); shaft.position.set(x, 1.9, z); shaft.userData.noPick = true; group.add(shaft)
       const cord = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 6.25, 8), new THREE.MeshBasicMaterial({ color: 0x5affed })); cord.position.set(x, 1.9, z); cord.userData.noPick = true; group.add(cord)
       for (const y of [-1.1, 2.4, 5.0]) { const target = new THREE.Mesh(new THREE.TorusGeometry(.22, .035, 8, 24), mat(0xffdb73, .9)); target.position.set(x, y, z); target.userData.noPick = true; group.add(target) }
     }
     const laser = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 10, 8), new THREE.MeshBasicMaterial({ color: 0x4cff81 })); laser.position.set(0, 5.65, -2.75); laser.rotation.z = Math.PI / 2; laser.userData.noPick = true; group.add(laser)
     return group
   } })
-  tasks.push({ name: '纵横廊道拱顶与排水帷幕', build: () => {
+  tasks.push({ name: '纵横廊道拱顶与排水帷幕', build: (lowGpu = false) => {
     const group = new THREE.Group(), builder = new PartBuilder()
     const concreteDetail = mat(0x667c84), drain = mat(0x40b9ef, .92, { emissive: 0x155c8a, emissiveIntensity: .5 })
     for (const [z, y] of [[-2.5, -.85], [-2.85, 2.3]]) {
-      for (let x = -8; x <= 8; x += 2) {
-        const arch = new THREE.TorusGeometry(.48, .055, 7, 18, Math.PI)
+      for (let x = -8; x <= 8; x += lowGpu ? 4 : 2) {
+        const arch = new THREE.TorusGeometry(.48, .055, lowGpu ? 4 : 7, lowGpu ? 10 : 18, Math.PI)
         builder.add(arch, concreteDetail, x, y + .6, z, 0, Math.PI / 2, 0); arch.dispose()
         builder.boxC(.1, .6, .1, x, y + .3, z - .46, concreteDetail)
         builder.boxC(.1, .6, .1, x, y + .3, z + .46, concreteDetail)
       }
-      builder.boxC(17, .07, .08, 0, y + .12, z + .38, drain)
+      // Recessed side drain, curb and individually spaced protective grating bars.
+      builder.boxC(17, .1, .18, 0, y + .06, z + .34, gallery)
+      builder.boxC(17, .025, .065, 0, y + .085, z + .34, drain)
+      for (let x = -8; x <= 8; x += lowGpu ? .85 : .4) builder.boxC(.045, .025, .21, x, y + .13, z + .34, steel)
       for (let x = -8; x <= 8; x += 1.2) builder.cyl(.035, 1.5, x, y - .1, z, drain, 6)
     }
     for (const x of [-6, 0, 6]) builder.boxC(.08, .08, 4.8, x, -1.4, -.4, drain)
@@ -182,24 +243,57 @@ function damParts(gate, pressureObjects) {
     group.traverse(object => { object.userData.noPick = true })
     return group
   } })
-  tasks.push({ name: '多排扬压力孔与坐标仪井', build: () => {
-    const group = new THREE.Group(), builder = new PartBuilder()
-    const casing = mat(0x9de5ed, .2, { depthWrite: false }), brass = mat(0xf0c76b)
-    for (const z of [-2.2, -.7, 1.0]) for (let x = -7.2; x <= 7.3; x += 1.8) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(.05, .06, 2.2, 8), mat(0x398df0, 1, { emissive: 0x153c95, emissiveIntensity: .5 }))
-      pipe.position.set(x, -1.15, z); pipe.userData.pressure = true; pipe.userData.noPick = true; pressureObjects.push(pipe); group.add(pipe)
-      builder.cyl(.12, 2.35, x, -1.1, z, casing, 10)
-      builder.cyl(.18, .08, x, .08, z, brass, 12)
+  tasks.push({ name: '多排扬压力孔与孔隙水压力探头', build: (lowGpu = false) => {
+    const group = new THREE.Group(); group.name = '多排扬压力孔与孔隙水压力探头';
+    const builder = new PartBuilder(), casing = mat(0x9de5ed, .2, { depthWrite: false }), brass = mat(0xf0c76b);
+    const pipeGeometry = new THREE.CylinderGeometry(.045, .045, 1, lowGpu ? 6 : 10);
+    const waterMaterial = mat(0x398df0, .9, { emissive: 0x153c95, emissiveIntensity: .5 });
+    for (const z of [-2.2, -.7, 1.0]) for (let x = -7.2; x <= 7.3; x += lowGpu ? 3.6 : 1.8) {
+      const pipe = new THREE.Mesh(pipeGeometry, waterMaterial); pipe.userData.noPick = true;
+      pipe.userData.updatePressure = (level, stress) => {
+        const height = Math.min(2.25, .35 + upliftHead(z, level, stress) * .36);
+        pipe.scale.y = height; pipe.position.y = -2.45 + height / 2;
+      };
+      pipe.position.set(x, -1.15, z); pipe.userData.updatePressure(2.6, 0); pressureObjects.push(pipe); group.add(pipe);
+      builder.cyl(.12, 2.5, x, -1.2, z, casing, lowGpu ? 6 : 10);
+      builder.cyl(.18, .08, x, .08, z, brass, lowGpu ? 8 : 12);
+      // Vibrating-wire sensor at borehole tip with porous filter and armoured cable.
+      builder.cyl(.085, .28, x, -2.68, z, steel, 8);
+      builder.cyl(.095, .1, x, -2.76, z, brass, 8);
+      builder.cyl(.016, 2.55, x + .16, -1.4, z, steel, 5);
+      for (let mark = 0; mark < (lowGpu ? 3 : 6); mark++) builder.boxC(.09, .025, .035, x + .1, -2.2 + mark * (lowGpu ? .8 : .4), z + .12, brass);
     }
-    for (const x of [-4.5, 4.5]) {
-      builder.cyl(.26, 6.1, x, 1.8, -2.7, casing, 14)
-      builder.cyl(.018, 5.95, x, 1.8, -2.7, brass, 6)
-      for (const y of [-.8, 2.2, 4.9]) builder.cyl(.34, .1, x, y, -2.7, concrete, 14)
+    builder.boxC(16, .13, .16, 0, .18, -2.2, steel);
+    builder.build(group); casing.dispose(); brass.dispose();
+    group.traverse(object => { object.userData.noPick = true });
+    return group;
+  } })
+  tasks.push({ name: '正倒垂线观测房与视准线墩', build: (lowGpu = false) => {
+    const group = new THREE.Group(); group.name = '正倒垂线观测房与视准线墩';
+    const builder = new PartBuilder(), glass = mat(0x53a6bc, .35), warm = mat(0xffdba0, 1, { emissive: 0x7b5b2d, emissiveIntensity: .55 });
+    for (const [x, inverse] of [[-4.5, false], [4.5, true]]) {
+      // Open-sided crest instrument cabins reveal the upper suspension/float chamber.
+      builder.boxC(1.65, .12, 1.25, x, 5.72, -2.7, concrete);
+      builder.boxC(1.85, .16, 1.45, x, 7.18, -2.7, steel);
+      builder.boxC(1.65, 1.3, .12, x, 6.42, -3.32, concrete);
+      for (const dx of [-.77, .77]) builder.boxC(.12, 1.3, 1.2, x + dx, 6.42, -2.7, concrete);
+      builder.boxC(1.34, .65, .035, x, 6.62, -2.06, glass);
+      builder.cyl(.25, inverse ? .38 : .1, x, 6.1, -2.7, warm, lowGpu ? 8 : 14);
+      builder.cyl(.018, 10.1, x, .78, -2.7, cyan, 6);
+      builder.cyl(.15, .25, x, -4.27, -2.7, inverse ? concrete : warm, 10);
+      builder.cyl(.28, 1.4, x, -3.45, -2.7, glass, lowGpu ? 8 : 14);
+      builder.boxC(.5, .22, .38, x + .43, -.54, -2.7, steel);
+      builder.boxC(.22, .1, .04, x + .43, -.48, -2.49, cyan);
     }
-    builder.build(group)
-    casing.dispose(); brass.dispose()
-    group.traverse(object => { object.userData.noPick = true })
-    return group
+    for (const x of [-7.8, 0, 7.8]) {
+      builder.cyl(.23, .65, x, 5.97, -3.8, concrete, lowGpu ? 6 : 10);
+      builder.cyl(.28, .06, x, 6.33, -3.8, steel, 10);
+      builder.boxC(.18, .23, .06, x, 6.48, -3.8, warm);
+    }
+    builder.boxC(15.6, .015, .015, 0, 6.47, -3.8, cyan);
+    builder.build(group); glass.dispose(); warm.dispose();
+    group.traverse(object => { object.userData.noPick = true });
+    return group;
   } })
   return tasks
 }
@@ -270,13 +364,13 @@ export default function DamSafety3D({
     const poleGeo = new THREE.CylinderGeometry(.055, .1, .62, 10), headGeo = new THREE.SphereGeometry(.17, 14, 10), arrowRodGeo = new THREE.CylinderGeometry(.035, .035, 1, 8), arrowHeadGeo = new THREE.ConeGeometry(.13, .3, 8), arrowMats = new Map(), beaconGeo = new THREE.TorusGeometry(.6, .04, 6, 18), beaconMat = new THREE.MeshBasicMaterial({ color: 0xff514d, transparent: true, opacity: .72, depthWrite: false });
     const arrowMaterial = color => { const key = Number(color) >>> 0; let material = arrowMats.get(key); if (!material) { material = new THREE.MeshLambertMaterial({ color: key }); arrowMats.set(key, material) } return material };
 
-    const tasks = modelParts.map(part => ({ ...part, build: () => { const group = part.build(); objects.push(group); return group } }));
+    const tasks = modelParts.map(part => ({ ...part, build: () => { const group = part.build(engine.lowGpu); objects.push(group); return group } }));
     tasks.push({ name: '库区水面', build: () => {
-      water = WaterEffects.createWaterSurface({ width: 18, depth: 12, color: 0x148eb5, opacity: .65, segX: 36, segZ: 26, waveAmp: .1 });
+      water = WaterEffects.createWaterSurface({ width: 18, depth: 12, color: 0x148eb5, opacity: .65, segX: engine.lowGpu ? 18 : 36, segZ: engine.lowGpu ? 12 : 26, waveAmp: .1 });
       water.mesh.position.set(0, 2.6, -10.1); water.mesh.userData.noPick = true; return water.mesh;
     } });
     tasks.push({ name: '下游尾水与消能海漫', build: () => {
-      tailwater = WaterEffects.createWaterSurface({ width: 18, depth: 10, color: 0x348eaa, opacity: .7, segX: 24, segZ: 16, waveAmp: .045 });
+      tailwater = WaterEffects.createWaterSurface({ width: 18, depth: 10, color: 0x348eaa, opacity: .7, segX: engine.lowGpu ? 12 : 24, segZ: engine.lowGpu ? 8 : 16, waveAmp: .045 });
       tailwater.mesh.position.set(0, -.8, 10); tailwater.mesh.userData.noPick = true; return tailwater.mesh;
     } });
     tasks.push({ name: '暴雨粒子与反射氛围', build: () => {
@@ -320,7 +414,7 @@ export default function DamSafety3D({
       labels = createSceneLabels(engine, indexed.map(({ pt, i }) => ({
         id: 'dam-' + String(pt.id ?? i), dataId: pt.id,
         html: escapeHtml(pt.name || pt.kind || '测点') + ' · ' + escapeHtml(pt.value ?? '--') + ' ' + escapeHtml(pt.unit || ''),
-        anchor: () => { const p = new THREE.Vector3(); sensors.children[i]?.children[1]?.getWorldPosition(p); return p },
+        anchor: (() => { const position = new THREE.Vector3(); return () => { sensors.children[i]?.children[1]?.getWorldPosition(position); return position } })(),
         onClick: () => pickRef.current?.(pt.id), priority: pt.exceeded ? 9 : 1,
       })), () => [selectedRef.current, hoveredRef.current]);
       return null;
@@ -339,8 +433,8 @@ export default function DamSafety3D({
         shellAlpha += (opacityRef.current - shellAlpha) * Math.min(1, dt * 8); if (Math.abs(shellAlpha - opacityRef.current) < .001) shellAlpha = opacityRef.current; if (engine.shellAlpha !== shellAlpha) engine.setShellOpacity(shellAlpha);
         useAtmosphere ? rain?.update(t, dt, intensity) : rain?.update(dt, intensity);
         pressureObjects.forEach(object => {
-          object.material.color.set(0x3d83e8).lerp(faultTint, stress);
-          if (object.userData.pressureSurface) object.position.y = -.7 + stress * 1.15;
+          object.material?.color.set(0x3d83e8).lerp(faultTint, stress);
+          object.userData.updatePressure?.(level, stress);
         });
         sensors.children.forEach((group, i) => {
           const stormState = stormRef.current, rainLevel = stormState.state.rainMmH > 0 ? THREE.MathUtils.clamp(Math.round(stormState.hydraulics.rainIntensity * 5), 1, 5) / 5 : 0;
