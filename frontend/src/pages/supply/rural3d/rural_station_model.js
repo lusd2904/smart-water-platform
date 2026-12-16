@@ -140,6 +140,20 @@ export function build(opts = {}) {
           p.cyl(0.055, 1.8, x + radius + 0.95, 2.32, 0, mats.blue, 12)
           p.cyl(0.12, 0.09, x, 3.65, 0, mats.chrome || mats.steel, 12)
         })
+        // Gravity-filter internals, service gauge, and isolation valves remain inside the existing vessel envelope.
+        if (i === 0) {
+          const lamella = []
+          for (let row = 0; row < 6; row++) for (let col = 0; col < 5; col++) lamella.push([x - 0.48 + col * 0.19, 2.25 + row * 0.12, -0.32 + col * 0.13])
+          const lamellaMesh = instance(vessel, '斜管沉淀蜂窝组件', new THREE.CylinderGeometry(0.075, 0.075, 0.78, 6, 1, true), mats.ivory, lamella.map(([px, py, pz]) => [px, py, pz, 1, 1, 1]))
+          lamellaMesh.rotation.z = Math.PI / 7
+          batch(vessel, p => {
+            p.cyl(0.13, 0.07, x + 0.69, 2.4, 0, mats.ivory, 12, 0, 0, Math.PI / 2)
+            p.cyl(0.035, 0.2, x + 0.73, 2.4, 0, mats.dark, 6, 0, 0, Math.PI / 2)
+            p.cyl(0.055, 0.38, x + 0.93, 2.4, 0, mats.blue, 8, 0, 0, Math.PI / 2)
+            p.cyl(0.15, 0.075, x + 0.93, 2.61, 0, mats.steel, 12, 0, 0, Math.PI / 2)
+            p.cyl(0.025, 0.12, x + 0.93, 2.61, 0, mats.dark, 6, Math.PI / 2)
+          })
+        }
         if (i === 0) {
           batch(vessel, p => { for (const [j, mat] of [mats.gravel, mats.sand, mats.carbon].entries()) p.cyl(radius - 0.11, 0.36, x, 1.08 + j * 0.43, 0, mat, 24) })
           const pores = []; for (let k = 0; k < 44; k++) { const a = k * 2.4, r = Math.sqrt((k + 0.5) / 44) * (radius - 0.16); pores.push([x + Math.cos(a) * r, 2.18, Math.sin(a) * r]) }
@@ -186,10 +200,28 @@ export function build(opts = {}) {
       const shed = new THREE.Group(); shed.name = 'press-brake-roof-booster-pumphouse'; group.add(shed)
       batch(shed, p => { p.boxC(2.55, 0.18, 2.1, 2.25, 0.09, -2.05, mats.concrete); p.boxC(2.28, 1.9, 0.13, 2.25, 1.03, -3.02, mats.ivory); p.boxC(0.13, 1.9, 1.92, 1.18, 1.03, -2.05, mats.ivory); p.boxC(0.13, 1.9, 1.92, 3.32, 1.03, -2.05, mats.ivory); p.boxC(2.55, 0.12, 2.12, 2.25, 2.02, -2.05, mats.steel); p.boxC(2.72, 0.11, 2.25, 2.25, 2.13, -2.05, mats.roof); p.boxC(2.35, 0.09, 0.13, 2.25, 1.78, -3.09, mats.blue); for (const x of [1.65, 2.85]) { p.cyl(0.28, 0.58, x, 0.55, -2.45, mats.blue, 16); p.cyl(0.34, 0.12, x, 0.9, -2.45, mats.steel, 16); p.cyl(0.08, 0.52, x, 1.14, -2.45, mats.pipe, 8); p.cyl(0.1, 0.62, x, 0.55, -2.45, mats.outlet, 8, Math.PI / 2) } p.cyl(0.21, 0.16, 2.25, 2.25, -2.05, mats.dark, 12); p.cyl(0.13, 0.1, 2.25, 2.37, -2.05, mats.steel, 10) }, { roof: true, enclosure: true })
       const dosing = new THREE.Group(); dosing.name = 'sodium-hypochlorite-dosing-skid'; group.add(dosing)
+      const doseRoom = new THREE.Group(); doseRoom.name = '消毒加药百叶间'; group.add(doseRoom)
+      batch(doseRoom, p => {
+        p.boxC(2.25, 0.12, 1.42, -3.3, 0.05, -2.05, mats.concrete)
+        p.boxC(2.12, 1.75, 0.08, -3.3, 0.92, -2.74, mats.ivory)
+        p.boxC(0.08, 1.75, 1.35, -4.32, 0.92, -2.05, mats.ivory); p.boxC(0.08, 1.75, 1.35, -2.28, 0.92, -2.05, mats.ivory)
+        p.boxC(2.3, 0.12, 1.52, -3.3, 1.85, -2.05, mats.roof)
+        p.boxC(0.57, 1.28, 0.05, -3.83, 0.79, -2.68, mats.blue)
+        for (let louver = 0; louver < 7; louver++) p.boxC(0.49, 0.045, 0.08, -3.83, 0.34 + louver * 0.14, -2.63, mats.steel, 0, 0, -0.12)
+        p.boxC(0.35, 0.05, 0.08, -3.45, 0.79, -2.63, mats.dark)
+      }, { enclosure: true, roof: true })
       batch(dosing, p => { p.boxC(1.55, 0.12, 0.78, -3.3, 0.08, -2.05, mats.dark); p.cyl(0.34, 0.78, -3.65, 0.56, -2.05, mats.blue, 18); p.cyl(0.37, 0.09, -3.65, 0.98, -2.05, mats.steel, 18); p.boxC(0.34, 0.48, 0.3, -2.9, 0.39, -2.05, mats.ivory); p.cyl(0.12, 0.32, -2.9, 0.8, -2.05, mats.pipe, 10); p.cyl(0.06, 0.65, -3.2, 0.92, -2.05, mats.pipe, 8, 0, 0, Math.PI / 2); p.boxC(0.2, 0.08, 0.78, -3.3, 0.2, -2.05, mats.steel); for (const x of [-3.9, -2.7]) p.boxC(0.075, 0.62, 0.075, x, 0.42, -2.05, mats.steel) })
       const clearTank = new THREE.Group(); clearTank.name = 'SUS304-modular-panel-clear-water-tank'; group.add(clearTank)
       // Place the bolted clean-water tank on the clear east pad beside the booster set.
-      batch(clearTank, p => { p.boxC(1.72, 1.16, 1.52, 4.55, 0.66, -0.3, mats.steel);  for (const y of [0.2, 0.56, 0.92, 1.25]) for (const x of [3.67, 4.53, 5.39]) p.boxC(0.055, 0.055, 1.56, x, y, -0.3, mats.dark); for (const z of [-1.03, -0.3, 0.43]) for (const x of [3.67, 5.39]) p.boxC(0.055, 1.18, 0.055, x, 0.66, z, mats.dark); p.boxC(0.22, 0.08, 0.22, 4.55, 1.31, -0.3, mats.steel); p.cyl(0.035, 0.92, 5.52, 0.52, -0.23, mats.ivory, 8); p.cyl(0.075, 0.1, 5.52, 0.99, -0.23, mats.blue, 10); p.boxC(0.19, 0.07, 0.19, 5.52, 0.97, -0.23, mats.steel) })
+      batch(clearTank, p => {
+        // Recessed concrete cistern with sectional roof slab, hatch, vent, and a readable external level staff.
+        p.boxC(2.15, 0.18, 1.86, 4.55, -0.14, -0.3, mats.concrete); p.boxC(1.92, 0.12, 1.62, 4.55, -0.02, -0.3, mats.water)
+        for (const x of [3.57, 5.53]) p.boxC(0.12, 0.95, 1.82, x, -0.5, -0.3, mats.concrete)
+        for (const z of [-1.16, 0.56]) p.boxC(1.96, 0.95, 0.12, 4.55, -0.5, z, mats.concrete)
+        p.boxC(2.2, 0.16, 1.9, 4.55, 0.03, -0.3, mats.concrete); p.cyl(0.34, 0.09, 4.55, 0.16, -0.3, mats.steel, 16); p.cyl(0.2, 0.1, 4.55, 0.24, -0.3, mats.dark, 12)
+        p.cyl(0.055, 0.52, 5.38, 0.35, -0.8, mats.steel, 8); p.cyl(0.09, 0.1, 5.38, 0.64, -0.8, mats.blue, 10)
+        p.boxC(0.035, 0.9, 0.035, 5.62, 0.2, -0.3, mats.ivory); for (let mark = 0; mark < 6; mark++) p.boxC(0.16, 0.025, 0.04, 5.54, -0.18 + mark * 0.15, -0.3, mats.dark)
+      })
       const plc = new THREE.Group(); plc.name = 'PLC测控与光伏逆变器'; group.add(plc)
       batch(plc, p => { p.boxC(1, 1.45, 0.5, -1.5, 1, 2.65, mats.ivory); p.boxC(0.78, 0.5, 0.04, -1.5, 1.32, 2.92, mats.dark); p.boxC(0.7, 0.9, 0.35, -3, 0.85, 2.65, mats.ivory); for (let i = 0; i < 6; i++) p.boxC(0.5, 0.035, 0.03, -3, 0.6 + i * 0.08, 2.84, mats.dark); for (const [x, color] of [[-4.25, mats.blue], [-5.05, mats.ivory]]) { p.cyl(0.32, 0.95, x, 0.62, 1.9, color, 18); p.cyl(0.34, 0.08, x, 1.12, 1.9, mats.steel, 18); p.cyl(0.055, 0.7, x + 0.35, 1.38, 1.9, mats.pipe, 8) }; for (const x of [-2.25, -1.85, -1.45]) { p.cyl(0.055, 0.55, x, 2.3, 2.38, mats.steel, 10); p.cyl(0.08, 0.06, x, 2.59, 2.38, mats.signal, 12) } })
       const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256; const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace

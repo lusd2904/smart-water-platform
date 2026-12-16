@@ -75,6 +75,15 @@ export function build(opts = {}) {
           for(const dz of [-2.35,2.35]) for(const dx of [-1.05,1.05]) p.cyl(.035,.035,x+dx,3.16,dz,mats.steel,6)
           p.cyl(.12,.27,x,3.27,-1.7,mats.dark,10); p.cyl(.18,.045,x,3.42,-1.7,mats.steel,12)
         }
+        // Stainless access risers and vent stacks make the buried A2O/MBBR cover serviceable.
+        for (const [x, z] of [[-5.6, 1.55], [-2.8, 1.55], [0, 1.55], [2.8, 1.55], [5.6, 1.55]]) {
+          p.cyl(.24, .11, x, 3.22, z, mats.steel, 16); p.cyl(.16, .08, x, 3.31, z, mats.dark, 12)
+          for (let bolt = 0; bolt < 8; bolt++) { const a = bolt * Math.PI / 4; p.cyl(.018, .028, x + Math.cos(a) * .2, 3.29, z + Math.sin(a) * .2, mats.ivory, 6) }
+        }
+        for (const [x, z] of [[-4.2, -2.02], [1.4, -2.02]]) {
+          p.cyl(.075, .45, x, 3.37, z, mats.steel, 10); p.cyl(.12, .045, x, 3.6, z, mats.blue, 12)
+          p.cyl(.055, .3, x, 3.76, z, mats.steel, 10); p.boxC(.25, .045, .045, x, 3.89, z, mats.steel)
+        }
       }, { roof: true })
       for (let i = 0; i < 5; i++) {
         const water = new THREE.Mesh(new THREE.BoxGeometry(2.63, 0.055, 4.92), i === 0 ? mats.influent : i === 4 ? mats.clear : mats.bio)
@@ -156,6 +165,10 @@ export function build(opts = {}) {
         p.boxC(.16,.52,4.95,9.82,2.08,0,mats.stone); p.boxC(.16,.52,4.95,12.38,2.08,0,mats.stone)
         p.boxC(.3,.16,4.95,12.68,1.7,0,mats.concrete); p.boxC(1.9,.13,4.95,13.75,1.59,0,mats.stone)
         p.boxC(2.2,.08,.17,11.1,2.25,-2.52,mats.steel); p.boxC(2.2,.08,.17,11.1,2.25,2.52,mats.steel)
+        // Zoned inlet distribution headers and a triangular measuring weir in the outlet channel.
+        for (const z of [-1.72, -.58, .58, 1.72]) { p.cyl(.035, 2.12, 11.1, 2.12, z, mats.blue, 8, 0, 0, Math.PI / 2); for (let x = 10.18; x <= 12.02; x += .46) p.cyl(.018, .09, x, 2.08, z, mats.steel, 6) }
+        p.boxC(.075,.55,1.15,13.62,1.93,0,mats.ivory); p.boxC(.08,.3,.08,13.62,1.5,-.35,mats.steel); p.boxC(.08,.3,.08,13.62,1.5,.35,mats.steel)
+        p.boxC(.2,.08,1.3,13.62,2.22,0,mats.steel)
       })
       wetlandSurface = new THREE.Mesh(new THREE.PlaneGeometry(2.32, 4.72, simple ? 6 : 12, simple ? 8 : 16), mats.clear.clone())
       wetlandSurface.material.opacity = 0.36; wetlandSurface.rotation.x = -Math.PI / 2; wetlandSurface.position.set(11.1, 2.12, 0); wetlandSurface.name = 'dynamic-subsurface-wetland-water'; wetlandSurface.userData.noPick = true; group.add(wetlandSurface)
@@ -168,6 +181,17 @@ export function build(opts = {}) {
         stems: instances(group, 'aquatic-reed-stems', new THREE.CylinderGeometry(0.018, 0.035, 1, 5), mats.green, stems),
         heads: instances(group, 'reed-seed-heads', new THREE.CylinderGeometry(0.045, 0.035, 0.23, 6), mats.dark, heads),
         stemTransforms: stems, headTransforms: heads,
+      }
+      // Emergent canna clusters add a second wetland species; low GPU keeps fewer broad leaves.
+      if (!simple) {
+        const cannaStems = [], cannaLeaves = []
+        for (let i = 0; i < 10; i++) {
+          const x = 10.18 + (i % 5) * .43, z = -1.72 + Math.floor(i / 5) * 3.35, height = 1.05 + (i % 3) * .12
+          cannaStems.push([x, 2.18 + height / 2, z, 1, height, 1])
+          for (let leaf = 0; leaf < 3; leaf++) cannaLeaves.push([x + (leaf - 1) * .12, 2.48 + leaf * .2, z + (leaf % 2 ? .16 : -.16), .42, .72, .12, (leaf - 1) * .3])
+        }
+        instances(group, 'canna-emergent-wetland-stems', new THREE.CylinderGeometry(.025, .045, 1, 5), mats.green, cannaStems)
+        instances(group, 'canna-broad-leaves', new THREE.SphereGeometry(1, 7, 5), mats.teal, cannaLeaves)
       }
       return group
     } },
@@ -304,6 +328,9 @@ export function build(opts = {}) {
         p.boxC(1.72, 0.08, 1.8, -9.1, 0.44, 0, mats.influent)
         for (let i = 0; i < 8; i++) p.boxC(0.055, 1.25, 0.055, -9.65 + i * 0.16, 0.88, -0.1, mats.steel, 0, 0, -0.22)
         p.boxC(0.22, 0.22, 0.22, -9.1, 1.72, -0.1, mats.blue)
+        // Dedicated lift-pump guide rails descend through the inlet screen opening.
+        for (const x of [-9.48, -8.72]) { p.cyl(.035, 1.85, x, 1.3, .7, mats.steel, 8); p.cyl(.045, .12, x, .43, .7, mats.blue, 8) }
+        p.cyl(.16, .36, -9.1, .42, .7, mats.blue, 12); p.cyl(.12, .25, -9.1, .73, .7, mats.steel, 10)
         p.boxC(2.4, 0.65, 1.1, 9.1, 0.24, 0.1, mats.concrete)
         p.boxC(1.95, 0.055, 0.75, 9.1, 0.61, 0.1, mats.clear)
         p.boxC(0.22, 1.4, 0.22, 9.1, 1.1, 0.75, mats.steel)
