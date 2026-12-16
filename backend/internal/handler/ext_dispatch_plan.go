@@ -222,6 +222,7 @@ type t29d3Plan struct {
 	SeasonalRule     string               `gorm:"size:64" json:"seasonalRule"`
 	CountersignDepts string               `gorm:"size:255" json:"countersignDepts"`
 	CreatedBy        string               `gorm:"size:64" json:"createdBy"`
+	SubmittedByID    uint                 `gorm:"default:0" json:"submittedById"` // 0 表示历史版本提交人未知。
 	UpdatedBy        string               `gorm:"size:64" json:"updatedBy"`
 	ApprovedBy       string               `gorm:"size:64" json:"approvedBy"`
 	ApprovedAt       *time.Time           `json:"approvedAt"`
@@ -1231,6 +1232,11 @@ func t29d3CreatePlanEvent(db *gorm.DB, plan *t29d3Plan, action, decision string,
 }
 
 func t29d3ChangePlanEvent(tx *gorm.DB, plan *t29d3Plan, updates map[string]any, action, dept, decision string, actor t29d3ActorInfo, comment string) error {
+	if t29d3saApprovalAction(action) {
+		if err := t29d3saCheckSubmitter(plan, actor.id); err != nil {
+			return err
+		}
+	}
 	from := plan.ApprovalStatus
 	to := from
 	if st, ok := updates["approval_status"].(string); ok {
@@ -1259,6 +1265,8 @@ func t29d3MutationFailed(c *gin.Context, err error) bool {
 	}
 	var invalid t29d3InputError
 	switch {
+	case errors.Is(err, t29d3saErrSelfApproval):
+		resp.Fail(c, http.StatusForbidden, err.Error())
 	case errors.Is(err, t29d3ErrStateChanged):
 		resp.Fail(c, http.StatusConflict, err.Error())
 	case errors.As(err, &invalid):
@@ -1292,6 +1300,7 @@ func (h *H) t29d3PlanSubmit(c *gin.Context) {
 	err := t29d3WithPlanTx(h.DB, &plan, func(tx *gorm.DB, current *t29d3Plan) error {
 		return t29d3ChangePlanEvent(tx, current, map[string]any{
 			"approval_status": nextStatus, "reject_reason": "", "approved_by": "", "approved_at": nil,
+			"submitted_by_id": actor.id,
 		}, "submit", "", "submit", actor, t29d3FirstNonEmpty(body.Comment, "提交方案审批"))
 	})
 	if t29d3MutationFailed(c, err) {
@@ -1306,6 +1315,9 @@ func (h *H) t29d3PlanCountersign(c *gin.Context) {
 	var plan t29d3Plan
 	if err := h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&plan).Error; err != nil {
 		resp.Fail(c, http.StatusNotFound, "调度方案不存在或无权访问")
+		return
+	}
+	if t29d3MutationFailed(c, t29d3saCheckSubmitter(&plan, mw.Get(c).UserID)) {
 		return
 	}
 	if plan.ApprovalStatus != t29d3StatusCountersign {
@@ -1410,6 +1422,9 @@ func (h *H) t29d3PlanApprove(c *gin.Context) {
 		resp.Fail(c, http.StatusNotFound, "调度方案不存在或无权访问")
 		return
 	}
+	if t29d3MutationFailed(c, t29d3saCheckSubmitter(&plan, mw.Get(c).UserID)) {
+		return
+	}
 	if plan.ApprovalStatus != t29d3StatusPendingReview && plan.ApprovalStatus != t29d3StatusCountersign {
 		resp.Fail(c, http.StatusBadRequest, "仅待审批或会签中方案可执行审批")
 		return
@@ -1456,6 +1471,9 @@ func (h *H) t29d3PlanActivate(c *gin.Context) {
 	var plan t29d3Plan
 	if err := h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&plan).Error; err != nil {
 		resp.Fail(c, http.StatusNotFound, "调度方案不存在或无权访问")
+		return
+	}
+	if t29d3MutationFailed(c, t29d3saCheckSubmitter(&plan, mw.Get(c).UserID)) {
 		return
 	}
 	if plan.ApprovalStatus != t29d3StatusApproved && plan.ApprovalStatus != t29d3StatusActive {
@@ -1542,6 +1560,24 @@ type t29d3ActorInfo struct {
 	role string
 }
 
+var t29d3saErrSelfApproval = errors.New("无操作权限：不能审批本人提交的方案")
+
+func t29d3saCheckSubmitter(plan *t29d3Plan, userID uint) error {
+	if plan.SubmittedByID != 0 && plan.SubmittedByID == userID {
+		return t29d3saErrSelfApproval
+	}
+	return nil
+}
+
+func t29d3saApprovalAction(action string) bool {
+	switch action {
+	case "countersign", "approve", "reject", "activate":
+		return true
+	default:
+		return false
+	}
+}
+
 func t29d3Actor(h *H, c *gin.Context) t29d3ActorInfo {
 	sc := mw.Get(c)
 	info := t29d3ActorInfo{id: sc.UserID, name: fmt.Sprintf("user-%d", sc.UserID), role: sc.Role}
@@ -1561,6 +1597,14 @@ func t29d3Actor(h *H, c *gin.Context) t29d3ActorInfo {
 func t29d3LogApproval(db *gorm.DB, plan *t29d3Plan, action, dept, decision string, actor t29d3ActorInfo, comment, fromStatus, toStatus string) error {
 	if db == nil || plan == nil {
 		return errors.New("方案审批依赖不可用")
+	}
+	if plan.SubmittedByID == 0 && t29d3saApprovalAction(action) {
+		comment = strings.TrimSpace(comment)
+		if comment == "" {
+			comment = "提交人未知，未做职责分离校验"
+		} else {
+			comment += "；提交人未知，未做职责分离校验"
+		}
 	}
 	return db.Create(&t29d3PlanApproval{
 		PlanID:     plan.ID,

@@ -48,6 +48,7 @@ const time = value => {
 const statusName = value => STATUS_LABEL[value] || text(value)
 const statusTag = value => <Tag c={STATUS_COLOR[value] || 'gray'}>{statusName(value)}</Tag>
 const sourceName = plan => {
+  if (plan?.origin === 'operator') return '人工编制' + (plan?.isDemo ? ' · 演示' : '')
   const source = plan?.source
   const label = SOURCE_LABEL[source] || text(source)
   return label + (plan?.isDemo ? ' · 演示' : '')
@@ -199,7 +200,8 @@ function ValueList({ title, values }) {
 
 export default function DispatchPlans() {
   const plants = usePlants()
-  const { can } = useBiz()
+  const { can, me } = useBiz()
+  const currentUserID = me?.user?.id
   const canEdit = can(EDIT_PERMISSION)
   const canApprove = can(APPROVE_PERMISSION)
   const [run, busy] = useAct()
@@ -210,6 +212,7 @@ export default function DispatchPlans() {
   const [selectedId, setSelectedId] = useState('')
   const [editing, setEditing] = useState(null)
   const [action, setAction] = useState('')
+  const [actionError, setActionError] = useState('')
   const list = useLoad(() => biz.get('/order/dispatch/plans', { plantId, planType, approvalStatus, keyword }), [plantId, planType, approvalStatus, keyword])
   const detail = useLoad(() => selectedId ? biz.get('/order/dispatch/plans/' + selectedId) : Promise.resolve(null), [selectedId])
   const rows = list.data?.list || []
@@ -241,8 +244,11 @@ export default function DispatchPlans() {
   }
   const submitAction = async payload => {
     if (!selected || !action) return
-    // /api 的响应拦截器保留后端错误消息；403 的后端消息带「无操作权限：」前缀，由 useAct 展示。
-    const response = await run(() => biz.post('/order/dispatch/plans/' + selected.id + '/' + action, payload), '调度方案操作已完成')
+    setActionError('')
+    const response = await run(() => biz.post('/order/dispatch/plans/' + selected.id + '/' + action, payload).catch(error => {
+      setActionError(error.message || '调度方案操作失败')
+      throw error
+    }), '调度方案操作已完成')
     if (response) {
       setAction('')
       await refresh(response)
@@ -254,6 +260,9 @@ export default function DispatchPlans() {
     : plan.rejectReason ? '驳回：' + text(plan.rejectReason) : '查看详情记录'
   const typeLabel = plan => types.find(item => item.type === plan.planType)?.label || text(plan.planTypeLabel || plan.planType)
   const operationsDisabled = !selected || busy
+  const isSubmitter = selected?.submittedById != null && selected.submittedById !== 0 && selected.submittedById === currentUserID
+  const approvalBlocked = operationsDisabled || !canApprove || isSubmitter
+  const approvalBlockReason = isSubmitter ? '无操作权限：不能审批本人提交的方案' : actionTitle(APPROVE_PERMISSION)
 
   return <div className="dispatch-plans-t29">
     <div className="dispatch-plans-t29__header">
@@ -272,6 +281,7 @@ export default function DispatchPlans() {
       {!canApprove && <span>缺少 {APPROVE_PERMISSION}：会签、审批和启用按钮已置灰。</span>}
     </div>}
     {list.error && <div role="alert" className="biz-alert biz-err">读取方案失败：{list.error}</div>}
+    {actionError && <div role="alert" className="dispatch-plans-t29__action-error biz-alert biz-err">{actionError}</div>}
     <div className="dispatch-plans-t29__body">
       <section className="dispatch-plans-t29__list">
         <Card title="方案列表" sub={'共 ' + text(list.data?.total) + ' 项'} flush bodyStyle={{ minHeight: 0 }}>
@@ -283,6 +293,7 @@ export default function DispatchPlans() {
               { k: 'approvalStatus', t: '状态', w: 96, r: plan => statusTag(plan.approvalStatus) },
               { k: 'version', t: '版本', w: 72, r: plan => plan.version == null ? '缺测' : 'V' + number(plan.version) },
               { k: 'createdBy', t: '编制人', w: 120, r: plan => text(plan.createdBy) },
+              { k: 'submittedById', t: '提交人', w: 120, r: plan => plan.submittedById === 0 ? '提交人未知' : text(plan.submittedById) },
               { k: 'approval', t: '审批记录', w: 180, r: plan => <span className="dispatch-plans-t29__approval-brief">{approvalSummary(plan)}</span> },
               { k: 'op', t: '操作', w: 84, r: plan => <Btn sm kind="link" onClick={event => { event.stopPropagation(); setSelectedId(String(plan.id)) }}>查看</Btn> },
             ]} />}
@@ -295,6 +306,7 @@ export default function DispatchPlans() {
               <div><span>状态</span>{statusTag(selected.approvalStatus)}</div>
               <div><span>版本</span><b>{selected.version == null ? '缺测' : 'V' + number(selected.version)}</b></div>
               <div><span>编制人</span><b>{text(selected.createdBy)}</b></div>
+              <div><span>提交人</span><b>{selected.submittedById === 0 ? '提交人未知' : text(selected.submittedById)}</b></div>
               <div><span>审批人</span><b>{text(selected.approvedBy)}</b></div>
               <div><span>数据来源</span><b>{sourceName(selected)}</b></div>
               <div><span>数据时间（asOf）</span><b>{time(selected.asOf)}</b></div>
@@ -304,11 +316,12 @@ export default function DispatchPlans() {
               <Btn sm disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={() => setEditing(selected)}>编辑</Btn>
               <Btn sm disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={revise}>升版</Btn>
               <Btn sm kind="pri" disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={() => setAction('submit')}>提交</Btn>
-              <Btn sm disabled={operationsDisabled || !canApprove} title={actionTitle(APPROVE_PERMISSION)} onClick={() => setAction('countersign')}>会签</Btn>
-              <Btn sm kind="ok" disabled={operationsDisabled || !canApprove} title={actionTitle(APPROVE_PERMISSION)} onClick={() => setAction('approve')}>审批</Btn>
-              <Btn sm kind="ok" disabled={operationsDisabled || !canApprove} title={actionTitle(APPROVE_PERMISSION)} onClick={() => setAction('activate')}>启用</Btn>
+              <Btn sm disabled={approvalBlocked} title={approvalBlockReason} onClick={() => setAction('countersign')}>会签</Btn>
+              <Btn sm kind="ok" disabled={approvalBlocked} title={approvalBlockReason} onClick={() => setAction('approve')}>审批</Btn>
+              <Btn sm kind="ok" disabled={approvalBlocked} title={approvalBlockReason} onClick={() => setAction('activate')}>启用</Btn>
               <Btn sm kind="danger" disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={() => setAction('archive')}>归档</Btn>
             </div>
+            {isSubmitter && <div className="biz-alert biz-warn">不能审批本人提交的方案</div>}
             <ValueList title="触发条件" values={selected.triggers?.map(item => ({
               指标: item.label || item.metric, 比较: item.op,
               阈值: item.threshold == null ? item.textValue : number(item.threshold), 单位: item.unit,

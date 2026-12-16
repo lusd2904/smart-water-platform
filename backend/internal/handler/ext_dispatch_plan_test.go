@@ -224,6 +224,7 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 	t29d3SeedFixture(t, db)
 	h := &H{DB: db}
 	r := t29d3NewRouter(h, "admin", 1, []uint{1})
+	ra := t29d3NewRouter(h, "admin", 2, []uint{1})
 
 	// 创建带会签部门的方案
 	createReq := t29d3PlanWriteReq{
@@ -242,18 +243,18 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 
 	// 提交审批 -> 进入 countersigning
 	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/submit", map[string]any{"comment": "提请会签"})
-	if w.Code != http.StatusOK || t29d3DecodeData(t, w)["approvalStatus"] != t29d3StatusCountersign {
+	if w.Code != http.StatusOK || t29d3DecodeData(t, w)["approvalStatus"] != t29d3StatusCountersign || t29d3DecodeData(t, w)["submittedById"] != float64(1) {
 		t.Fatalf("submit 应进入 countersigning: %d %s", w.Code, w.Body.String())
 	}
 
 	// 会签未完成时直接审批通过应被拒绝
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/approve", map[string]any{"decision": "approve"})
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/approve", map[string]any{"decision": "approve"})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("未完成会签直接 approve 应返回 400，实际=%d", w.Code)
 	}
 
 	// 部门 1 会签同意
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/countersign", map[string]any{
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/countersign", map[string]any{
 		"department": "调度中心", "decision": "agree", "comment": "同意预降参数",
 	})
 	if w.Code != http.StatusOK {
@@ -265,7 +266,7 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 	}
 
 	// 部门 2 会签同意 -> 全部会签完成自动进入 approved
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/countersign", map[string]any{
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/countersign", map[string]any{
 		"department": "生产运行部", "decision": "agree", "comment": "工艺确认无误",
 	})
 	if w.Code != http.StatusOK {
@@ -279,7 +280,7 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 	// 启用生效时段
 	effFrom := time.Now().Add(-time.Hour)
 	effTo := time.Now().Add(48 * time.Hour)
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/activate", map[string]any{
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/activate", map[string]any{
 		"effectiveFrom": effFrom, "effectiveTo": effTo, "comment": "汛期启用",
 	})
 	if w.Code != http.StatusOK {
@@ -291,7 +292,7 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 	}
 
 	// 升版创建 V2
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/revise", nil)
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(planID)+"/revise", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("revise failed: %s", w.Body.String())
 	}
@@ -303,7 +304,7 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 
 	// V2 提交 -> 会签驳回 -> 编辑回草稿 -> 再会签通过并启用，应将 V1 置为非当前生效版本
 	_ = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/submit", nil)
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/countersign", map[string]any{
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/countersign", map[string]any{
 		"department": "调度中心", "decision": "reject", "comment": "需调低目标水位",
 	})
 	if w.Code != http.StatusOK {
@@ -318,13 +319,13 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 	editReq := createReq
 	editReq.TargetValues.TargetLevelM = t29d3F64Ptr(1.2)
 	editReq.CountersignDepts = nil
-	w = t29d3DoReq(r, http.MethodPut, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID), editReq)
+	w = t29d3DoReq(ra, http.MethodPut, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID), editReq)
 	if w.Code != http.StatusOK || t29d3DecodeData(t, w)["approvalStatus"] != t29d3StatusDraft {
 		t.Fatalf("驳回后编辑应回到 draft: %d %s", w.Code, w.Body.String())
 	}
 	_ = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/submit", nil)
-	_ = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/approve", map[string]any{"decision": "approve", "comment": "V2 审批通过"})
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/activate", map[string]any{"effectiveFrom": effFrom, "effectiveTo": effTo})
+	_ = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/approve", map[string]any{"decision": "approve", "comment": "V2 审批通过"})
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/activate", map[string]any{"effectiveFrom": effFrom, "effectiveTo": effTo})
 	if w.Code != http.StatusOK {
 		t.Fatalf("V2 activate failed: %s", w.Body.String())
 	}
@@ -335,7 +336,7 @@ func TestT29d3LifecycleCountersignVersionAndEffectiveWindow(t *testing.T) {
 	}
 
 	// 归档 V2
-	w = t29d3DoReq(r, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/archive", map[string]any{"comment": "汛末归档"})
+	w = t29d3DoReq(ra, http.MethodPost, "/api/biz/order/dispatch/plans/"+t29d3UintStr(v2ID)+"/archive", map[string]any{"comment": "汛末归档"})
 	if w.Code != http.StatusOK || t29d3DecodeData(t, w)["approvalStatus"] != t29d3StatusArchived {
 		t.Fatalf("archive failed: %d %s", w.Code, w.Body.String())
 	}
