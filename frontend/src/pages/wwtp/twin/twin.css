@@ -7,11 +7,11 @@
 
 /* 三维：Twin3D 底部垂直停靠栈（视角条 / 暴雨胶囊 / 厂站网联动条零重叠），图例默认收起于右上角，侧栏避开右侧浮层 */
 .tw-bg .t3-bottom-dock{left:50%;bottom:calc(var(--hud-copilot-safe-h, 60px) + 6px);transform:translateX(-50%);z-index:26;
-  width:min(1060px,calc(100% - 740px));max-width:calc(100% - 740px)}
-.tw-bg.full .t3-bottom-dock{width:min(1060px,calc(100% - 48px));max-width:calc(100% - 48px)}
-.tw-bg .t3-bottom-dock .t3-bar{height:34px;padding:0 5px;border-radius:10px;
+  width:min(1150px,calc(100% - 700px));max-width:calc(100% - 700px)}
+.tw-bg.full .t3-bottom-dock{width:min(1150px,calc(100% - 40px));max-width:calc(100% - 40px)}
+.tw-bg .t3-bottom-dock .t3-bar{height:34px;padding:0 5px;gap:3px;border-radius:10px;
   background:rgba(10,25,48,.86);border-color:rgba(56,189,248,.35);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
-.tw-bg .t3-bottom-dock .t3-bar .t3-btn{padding:3px 7px;font-size:12.5px}
+.tw-bg .t3-bottom-dock .t3-bar .t3-btn{padding:3px 6px;font-size:12px}
 .tw-bg .t3-bottom-dock .t3-bar .sep{margin:0 2px}
 .tw-bg .t3-btn{border-radius:6px}
 .tw-bg .t3-bottom-dock .t3-storm .storm-sim-bar.is-compact{width:min(860px,100%);padding:6px 9px}

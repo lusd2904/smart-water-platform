@@ -120,7 +120,7 @@ const HUD_STYLE_TEXT = `
   gap: 8px;
   width: fit-content !important;
   min-width: 0 !important;
-  max-width: calc(100% - 24px) !important;
+  max-width: 100% !important;
   height: 34px !important;
   min-height: 34px !important;
   max-height: 34px !important;
