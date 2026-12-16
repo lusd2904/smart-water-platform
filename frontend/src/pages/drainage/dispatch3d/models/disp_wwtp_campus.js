@@ -30,6 +30,16 @@ export function buildWwtpCampus(opts = {}) {
   staticParts.box(1.3, .06, 14, 12.25, .03, 0, M.grass)
   staticParts.box(1.2, .06, 14, -12.4, .03, 0, M.grass)
   staticParts.box(22, .06, .65, 0, .03, -6.55, M.grass)
+  // Perimeter wall, service road markings and a simple sliding entrance gate.
+  for (const z of [-6.72, 6.72]) {
+    staticParts.box(25.4, .62, .16, 0, .34, z, M.concrete)
+    for (let x = -12.35; x <= 12.35; x += 1.35) staticParts.box(.055, .82, .055, x, .45, z, M.steel)
+    staticParts.box(25.4, .055, .055, 0, .83, z, M.steel)
+  }
+  staticParts.box(.16, .62, 13.3, -12.72, .34, 0, M.concrete)
+  staticParts.box(.16, .62, 13.3, 12.72, .34, 0, M.concrete)
+  for (let x = -8.4; x <= 8.4; x += 3.2) staticParts.box(1.45, .025, .07, x, .045, 5.95, M.white)
+  staticParts.box(3.1, .1, .13, -10.1, .1, -5.8, M.yellow)
   staticParts.box(4.4, .42, 3.4, -8.45, .21, -.25, M.concreteDark)
   staticParts.box(8.8, .42, 5.2, -.35, .21, -.45, M.concreteDark)
   for (const z of [-3, 2.1]) staticParts.box(8.8, .5, .22, -.35, .25, z, M.concrete)
@@ -55,6 +65,19 @@ export function buildWwtpCampus(opts = {}) {
     staticParts.box(.09, 1.1, 4.85, x + width / 2, .67, -.45, M.concrete)
   }
   staticParts.box(8.2, .13, .52, -.35, 1.55, -3.42, M.grating)
+  // Aeration laterals and diffuser heads sit just below the moving process surface.
+  for (const z of [-1.65, -.75, .15, 1.05]) {
+    staticParts.box(2.08, .055, .055, 2.35, .63, z, M.pipeBlue)
+    for (let x = 1.55; x <= 3.15; x += .4) staticParts.cyl(.07, .055, x, .66, z, M.chrome, 8)
+  }
+  // Yellow access rails continue around the long sides of the biological basins.
+  for (const x of [-4.45, -.35, 3.75]) for (const z of [-2.72, 1.82]) {
+    staticParts.box(.055, .72, .055, x, 1.48, z, M.railing)
+  }
+  for (const z of [-2.72, 1.82]) {
+    staticParts.box(8.2, .055, .055, -.35, 1.82, z, M.railing)
+    staticParts.box(8.2, .055, .055, -.35, 1.48, z, M.railing)
+  }
   for (const x of [-4.35, -.35, 3.65]) for (const z of [-3.68, -3.16]) {
     staticParts.box(.055, .7, .055, x, 1.88, z, M.railing)
     staticParts.box(4, .055, .055, -.35, 2.17, z, M.railing)
@@ -64,8 +87,9 @@ export function buildWwtpCampus(opts = {}) {
 
   const clarifiers = []
   for (const z of [-3.55, 3.15]) {
-    staticParts.cyl(2.08, .82, 6.1, .55, z, M.concrete)
-    cylinder(group, 1.92, .045, 6.1, .99, z, mat(M.waterClear), 32)
+    const basinWall = new THREE.Mesh(new THREE.CylinderGeometry(2.08, 2.08, .82, opts.lowGpu ? 20 : 32, 1, true), M.concreteLight)
+    basinWall.position.set(6.1, .96, z); group.add(basinWall)
+    cylinder(group, 1.92, .045, 6.1, .94, z, mat(M.waterClear), 32)
     const rim = new THREE.Mesh(new THREE.TorusGeometry(1.85, .075, 6, opts.lowGpu ? 24 : 40), M.concreteLight)
     rim.rotation.x = Math.PI / 2; rim.position.set(6.1, 1.03, z); group.add(rim)
     for (let i = 0; i < 16; i++) {
@@ -73,9 +97,23 @@ export function buildWwtpCampus(opts = {}) {
       staticParts.box(.16, .12, .12, 6.1 + Math.cos(a) * 1.78, 1.1, z + Math.sin(a) * 1.78, M.white)
     }
     staticParts.cyl(.35, .5, 6.1, 1.25, z, M.steel, 16)
+    // Inner scum baffle and tooth-like overflow notches.
+    const baffle = new THREE.Mesh(new THREE.TorusGeometry(1.53, .035, 5, opts.lowGpu ? 20 : 32), M.steel)
+    baffle.rotation.x = Math.PI / 2; baffle.position.set(6.1, 1.06, z); group.add(baffle)
+    for (let i = 0; i < 24; i++) {
+      const a = i * Math.PI * 2 / 24
+      staticParts.box(.08, .11, .12, 6.1 + Math.cos(a) * 1.73, 1.14, z + Math.sin(a) * 1.73, M.white)
+    }
     const bridge = new THREE.Group(); bridge.position.set(6.1, 1.32, z); group.add(bridge)
     const bp = new PartBuilder()
     bp.box(3.72, .12, .13, 0, 0, 0, M.steel)
+    bp.boxC(3.55, .07, .07, 0, .32, -.06, M.steel)
+    bp.boxC(3.55, .07, .07, 0, .32, .06, M.steel)
+    for (const x of [-1.45, -.72, 0, .72, 1.45]) {
+      bp.boxC(.06, .5, .06, x, .22, -.06, M.steel, 0, 0, .42)
+      bp.boxC(.06, .5, .06, x, .22, .06, M.steel, 0, 0, -.42)
+    }
+    bp.box(1.35, .07, .1, 0, .18, 0, M.chrome)
     bp.box(.22, .22, .22, -1.72, .02, 0, M.chrome); bp.box(.22, .22, .22, 1.72, .02, 0, M.chrome)
     for (const x of [-1.72, 1.72]) { bp.box(.06, .62, .06, x, .34, 0, M.railing); bp.box(.06, .62, .06, x, .34, .24, M.railing) }
     bp.box(3.35, .045, .045, 0, .61, 0, M.railing)
@@ -92,6 +130,16 @@ export function buildWwtpCampus(opts = {}) {
   }
   staticParts.box(3.25, 2.05, 2.15, 10.1, 1.04, -.05, M.wallPanel)
   staticParts.box(3.4, .16, 2.3, 10.1, 2.14, -.05, M.roof)
+  // Blower-house acoustic louvers, exhaust cowls and a compact rooftop PV array.
+  for (let i = 0; i < 8; i++) staticParts.box(2.45, .045, .045, 10.1, .52 + i * .17, -1.16, M.steel)
+  for (const x of [9.45, 10.75]) {
+    staticParts.cyl(.16, .24, x, 2.34, -.72, M.pipeGray, 12)
+    staticParts.cyl(.25, .055, x, 2.48, -.72, M.chrome, 12)
+  }
+  for (let row = 0; row < 2; row++) for (let col = 0; col < 3; col++) {
+    staticParts.box(.62, .045, .58, 9.3 + col * .72, 2.25, -1.02 + row * .7, M.navy)
+    staticParts.box(.52, .018, .035, 9.3 + col * .72, 2.28, -1.02 + row * .7, M.cyan)
+  }
   for (let i = 0; i < 7; i++) staticParts.box(.62, .055, .055, 9.15 + (i % 4) * .58, .7 + Math.floor(i / 4) * .2, -1.145, M.steel)
   for (const x of [9.3, 10.2, 11.1]) {
     staticParts.cyl(.25, .42, x, .48, -.05, M.motorBlue, 16)

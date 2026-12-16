@@ -59,6 +59,10 @@ export function buildPipeRiver(opts = {}) {
   group.add(treeTrunk, treeCrown)
   // Street lamps
   for (const z of [-4.5, .5, 4.8]) { cyl(.055, 3.3, -6.8, 4.0, z, mat.steel, 8); box(.7, .1, .15, -7.12, 5.58, z, mat.yellow) }
+  for (const z of [-4.5, .5, 4.8]) {
+    box(.1, .24, .12, -7.48, 2.62, z, mat.steel)
+    box(.06, .08, .65, -7.25, 5.58, z, mat.white)
+  }
 
   // Cutaway soil strata and an exposed cross-section face.
   box(30, 2.7, 17, 0, .83, 0, mat.soilUpper)
@@ -71,27 +75,50 @@ export function buildPipeRiver(opts = {}) {
   const pipeY = -2.0, rainZ = -1.25, sewerZ = 1.35, pipeR = .68
   cylX(pipeR, 24, mat.rainShell, -.3, pipeY, rainZ)
   cylX(pipeR, 24, mat.sewerShell, -.3, pipeY, sewerZ)
+  // Compact flange collars and bolt heads mark service joints on both trunk mains.
+  for (const x of [-8.8, -1.7, 5.4]) for (const z of [rainZ, sewerZ]) {
+    cyl(.74, .09, x, pipeY, z, mat.stainless, 12, 0, 0, Math.PI / 2)
+    for (let bolt = 0; bolt < 8; bolt++) {
+      const a = bolt * Math.PI / 4
+      box(.055, .055, .055, x, pipeY + Math.cos(a) * .61, z + Math.sin(a) * .61, mat.chrome)
+    }
+  }
+  // Two lateral branches join the rain main from curb inlets and a building drain.
+  cyl(.19, 2.45, -5.18, .12, rainZ, mat.rainShell, 10)
+  cyl(.15, 2.1, -13.2, -1.05, sewerZ, mat.sewerShell, 10, 0, 0, Math.PI / 2)
   const rainFill = addMesh(new THREE.CylinderGeometry(pipeR * .77, pipeR * .77, 24, lowGpu ? 14 : 20), mat.rainWater, V(-.3, pipeY - pipeR * .36, rainZ), [0, 0, Math.PI / 2])
   const sewerFill = addMesh(new THREE.CylinderGeometry(pipeR * .7, pipeR * .7, 24, lowGpu ? 14 : 20), mat.sewerWater, V(-.3, pipeY - pipeR * .43, sewerZ), [0, 0, Math.PI / 2])
   rainFill.userData.fillMesh = true; sewerFill.userData.fillMesh = true
   // Five concrete inspection chambers, covers, ladders and short risers.
   const manholes = []
   for (const x of [-9.1, -4.2, .7, 5.0]) {
-    box(1.38, 3.3, 3.8, x, -1.35, .05, mat.concreteDark)
-    box(1.23, 3.05, 3.56, x, -1.28, .05, mat.soilLower)
-    box(1.7, .2, 4.05, x, .52, .05, mat.concreteLight)
-    cyl(.52, .12, x, .68, .05, mat.graphite, 16); cyl(.39, .08, x, .78, .05, mat.steel, 16)
+    // The front section stays open so the ladder, pipe branches and flow remain visible.
+    box(.16, 2.0, .16, x - .48, .45, .05, mat.concreteLight)
+    box(.16, 2.0, .16, x + .48, .45, .05, mat.concreteLight)
+    box(.16, 2.0, .8, x, .45, -.27, mat.concreteLight)
+    box(.16, 2.0, .8, x, .45, .37, mat.concreteLight)
+    box(1.28, .2, 1.0, x, 2.45, .05, mat.concreteLight)
+    cyl(.52, .12, x, 2.61, .05, mat.graphite, 16); cyl(.39, .08, x, 2.71, .05, mat.steel, 16)
     for (let rung = 0; rung < 5; rung++) box(.85, .045, .055, x + .43, -2.25 + rung * .52, -.2, mat.chrome)
     for (const z of [rainZ, sewerZ]) {
       cyl(.16, 1.45, x, -1.16, z, z === rainZ ? mat.rainShell : mat.sewerShell, 10)
     }
-    const halo = addMesh(new THREE.TorusGeometry(.8, .045, 6, lowGpu ? 14 : 24), mat.alarm, V(x, .92, .05), [Math.PI / 2, 0, 0]); halo.visible = false; manholes.push(halo)
+    const halo = addMesh(new THREE.TorusGeometry(.8, .045, 6, lowGpu ? 14 : 24), mat.alarm, V(x, 2.82, .05), [Math.PI / 2, 0, 0]); halo.visible = false; manholes.push(halo)
+  }
+  // Raised cover ribs remain visible above each inspection chamber.
+  for (const x of [-9.1, -4.2, .7, 5.0]) {
+    for (let rib = 0; rib < 5; rib++) box(.68, .025, .035, x, 2.76, -.2 + rib * .12, mat.chrome)
   }
   // River-side masonry wing walls, riprap toe, planted bank and yellow guardrail.
   box(2.5, 2.8, 13.6, 6.85, -.05, 0, mat.concreteDark)
   box(1.15, 1.5, 13.0, 7.45, -1.65, 0, mat.concreteLight, -.42)
   box(1.6, .25, 13.8, 6.85, 1.48, 0, mat.concreteTop)
   for (let i = 0; i < 18; i++) { const z = -6.2 + i * .73; box(.52, .27, .52, 7.55, -2.25 + (i % 2) * .1, z, i % 2 ? mat.concrete : mat.concreteDark, (i % 3 - 1) * .12) }
+  // Broad stepped benches make the planted bank descend gradually to the river.
+  for (let i = 0; i < 4; i++) {
+    box(.48, .18, 12.8, 7.95 + i * .46, 1.08 - i * .38, 0, i % 2 ? mat.concrete : mat.concreteLight)
+    box(.32, .035, 12.3, 8.02 + i * .46, 1.27 - i * .38, 0, mat.grass)
+  }
   box(1.05, .3, 13.8, 7.15, 1.75, 0, mat.grass)
   box(.1, .12, 13.6, 6.95, 2.25, 0, mat.yellow)
   for (let z = -6.4; z <= 6.5; z += 1.15) box(.075, .95, .075, 6.95, 1.75, z, mat.yellow)
@@ -105,6 +132,8 @@ export function buildPipeRiver(opts = {}) {
   const gateRib = new THREE.Mesh(new THREE.BoxGeometry(.11, 1.55, .1), mat.steel); gateRib.position.set(.17, -.9, 0); gate.add(gateRib)
   for (const z of [-.82, 0, .82]) { const bar = new THREE.Mesh(new THREE.BoxGeometry(.12, 1.6, .065), mat.chrome); bar.position.set(.18, -.9, z); gate.add(bar) }
   const hingeBar = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, 2.55, 12), mat.chrome); hingeBar.rotation.x = Math.PI / 2; hinge.add(hingeBar)
+  const counterArm = new THREE.Mesh(new THREE.BoxGeometry(.52, .09, .12), mat.steel); counterArm.position.set(-.34, .12, 0); hinge.add(counterArm)
+  const counterweight = new THREE.Mesh(new THREE.BoxGeometry(.34, .3, .42), mat.yellow); counterweight.position.set(-.64, .16, 0); hinge.add(counterweight)
   // Receiving river surface and three nested, translucent CSO plume sheets.
   const waterGeo = new THREE.PlaneGeometry(12.6, 15.8, lowGpu ? 12 : 24, lowGpu ? 12 : 20)
   waterGeo.rotateX(-Math.PI / 2)
@@ -120,6 +149,16 @@ export function buildPipeRiver(opts = {}) {
   for (let i = 0; i < 7; i++) { const x = 8.2 + i * .65; wavePoints.push(V(x, 0, -6.7), V(x, 0, -6.1)) }
   const waveGeo = new THREE.BufferGeometry().setFromPoints(wavePoints)
   const waves = new THREE.LineSegments(waveGeo, new THREE.LineBasicMaterial({ color: 0x9ce6ed, transparent: true, opacity: .48 })); group.add(waves)
+  // Raised pedestrian crossing with twin handrails over the receiving channel.
+  box(7.4, .2, 1.45, 13.1, 1.52, -5.55, mat.concreteLight)
+  for (const z of [-6.18, -4.92]) {
+    box(7.4, .065, .065, 13.1, 2.25, z, mat.yellow)
+    for (let x = 9.7; x <= 16.5; x += 1.35) box(.065, .78, .065, x, 1.9, z, mat.yellow)
+  }
+  for (let x = 9.7; x <= 16.5; x += 1.35) box(.065, .78, .065, x, 1.9, -6.18, mat.yellow)
+  // Graduated river staff on the near bank for visual water-level reference.
+  cyl(.065, 1.8, 8.25, -.05, 4.25, mat.stainless, 10)
+  for (let i = 0; i < 9; i++) box(.12, .06, .035, 8.25, -.78 + i * .18, 4.2, i % 2 ? mat.white : mat.orange)
   // Compact roadside tree/lamps and culvert labeling anchors.
   staticParts.build(group, { cloneMaterials: false, shadow: !lowGpu })
   group.userData.tourAnchors = [
@@ -164,7 +203,8 @@ export function buildPipeRiver(opts = {}) {
     for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, Math.sin(t * 1.7 + x * .75 + z * .32) * .032 + Math.sin(t * .83 - z * .7) * .018) }
     pos.needsUpdate = true; waterGeo.computeVertexNormals()
     waves.position.y = river.position.y + .035; waves.material.opacity = .35 + .2 * Math.sin(t * 2.3)
-    hinge.rotation.z += Math.sin(t * 2.4) * .006 * (1 - state.backwater)
+    const head = clamp(Math.max((river.position.y - pipeY) * .32, state.backwater * .72), 0, .72)
+    hinge.rotation.z = clamp(.05 + state.fillRatio * .5 + overflow * .28 - head, 0, .72) + Math.sin(t * 2.4) * .006 * (1 - state.backwater)
     plumes.forEach((p, i) => { p.position.y = river.position.y + .035 + i * .012; p.rotation.y = t * (.08 + i * .035); p.scale.x = (1.4 + i * .5) * (.5 + Math.max(state.plume, state.stormIntensity * .78)) * (1 + Math.sin(t * 1.4 + i) * .035) })
   }
   group.userData.dispose = () => {

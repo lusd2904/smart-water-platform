@@ -22,17 +22,17 @@ export function buildPumpStorage(opts = {}) {
 
   // Cutaway basin: front wall is low so the wet well, pump set and storage bays read clearly.
   shell.box(21.5, .38, 11.5, 0, -3.82, 0, M.concreteDark)
-  shell.box(.42, 4.9, 11.5, -10.55, -1.35, 0, M.concrete)
-  shell.box(.42, 4.9, 11.5, 10.55, -1.35, 0, M.concrete)
-  shell.box(21.5, 4.9, .42, 0, -1.35, -5.55, M.concrete)
+  shell.box(.42, 4.9, 11.5, -10.55, -3.82, 0, M.concrete)
+  shell.box(.42, 4.9, 11.5, 10.55, -3.82, 0, M.concrete)
+  shell.box(21.5, 4.9, .42, 0, -3.82, -5.55, M.concrete)
   shell.box(21.5, .35, .9, 0, -3.05, 5.1, M.concrete)
   // Pump wet well and neighboring four bay storage gallery.
-  shell.box(.34, 4.8, 5.1, -1.45, -1.35, 2.8, M.concreteDark)
-  for (const x of [1.2, 4.65, 8.1]) shell.box(.25, 4.75, 10.8, x, -1.4, 0, M.concreteDark)
+  shell.box(.34, 4.8, 5.1, -1.45, -3.82, 2.8, M.concreteDark)
+  for (const x of [1.2, 4.65, 8.1]) shell.box(.25, 4.75, 10.8, x, -3.82, 0, M.concreteDark)
   shell.box(12.7, .3, .25, 4.15, -1.4, 0, M.concreteDark)
   // Reinforced concrete columns, deck beams and washdown channel in each storage bay.
   for (const x of [2.2, 4.0, 5.8, 7.6, 9.4]) for (const z of [-4.45, -1.7, 1.05, 3.8]) {
-    shell.box(.2, 4.35, .2, x, -1.52, z, M.concreteLight)
+    shell.box(.2, 4.35, .2, x, -3.82, z, M.concreteLight)
   }
   for (const x of [2.4, 5.8, 9.2]) shell.box(2.7, .16, .28, x, .45, -2.8, M.steel)
   shell.box(11.9, .16, .48, 4.6, -3.35, .2, M.grating)
@@ -82,6 +82,20 @@ export function buildPumpStorage(opts = {}) {
     shell.box(1.12, .06, .06, x, 1.28, 3.72, M.railing)
   }
   shell.box(3.0, .12, .9, 5.2, .86, 5.2, M.grass)
+  // Yard electrical cabinets and a weather canopy at the service entrance.
+  shell.box(1.05, 1.25, .62, -1.9, .68, 4.45, M.steelBlue)
+  shell.box(.82, 1.0, .035, -1.9, .68, 4.78, M.wallPanel)
+  shell.box(1.3, .09, .88, -1.9, 1.34, 4.38, M.yellow)
+  shell.box(.42, .72, .38, -3.0, .45, 4.72, M.blue)
+  shell.box(.08, .36, .025, -3.0, .48, 4.93, M.white)
+  // Grade vents and access manholes above the underground storage bays.
+  for (const x of [3.0, 7.2]) {
+    shell.cyl(.18, 1.48, x, 1.7, 4.0, M.pipeGray, 12)
+    shell.cyl(.29, .12, x, 2.48, 4.0, M.steelBlue, 16)
+    shell.cyl(.37, .1, x, 1.12, 4.35, M.concreteDark, 16)
+    shell.cyl(.31, .055, x, 1.2, 4.35, M.graphite, 16)
+    for (let i = 0; i < 6; i++) shell.box(.035, .045, .28, x - .12 + i * .048, 1.235, 4.35, M.chrome)
+  }
   shell.build(group)
 
   // Keep transparent front cutaway panes separate from opaque concrete so the interior remains legible.
@@ -92,24 +106,29 @@ export function buildPumpStorage(opts = {}) {
   tankWindow.userData.shell = true
 
   // Four vertical submersible pumps with volute bases, risers, check valves and motors.
-  const pumps = [], pumpLamps = []
+  const pumps = [], pumpLamps = [], pumpAssembly = new PartBuilder()
   for (let i = 0; i < 4; i++) {
-    const x = -6.3 + i * .78, pump = new THREE.Group(); pump.position.set(x, 0, 1.45); group.add(pump)
-    const pb = new PartBuilder()
-    pb.cyl(.29, .65, 0, -2.73, 0, M.motorBlue, 16)
-    pb.cyl(.36, .18, 0, -3.08, 0, M.steel, 16)
-    pb.cyl(.21, .42, 0, -3.12, .14, M.pipeBlue, 14, Math.PI / 2)
-    pb.cyl(.095, 2.2, 0, -1.45, -.14, M.pipeBlue, 12)
-    pb.cyl(.15, .28, 0, -.63, -.14, M.steel, 12)
-    pb.cyl(.105, .52, 0, -.2, -.14, M.pipeBlue, 12)
-    pb.cyl(.16, .16, 0, -.46, -.14, M.orange, 12, 0, 0, Math.PI / 2)
-    pb.cyl(.24, .14, 0, .08, -.14, M.steel, 12)
-    pb.box(.13, .3, .13, 0, .33, -.14, M.steel)
-    pb.build(pump)
+    const x = -6.3 + i * .78, pump = new THREE.Group(); pump.position.set(x, -.58, 1.45); group.add(pump)
+    // Individual coupling feet, discharge bends and flange rings clarify the pump set.
+    pumpAssembly.cyl(.42, .12, x, -3.48, 1.45, M.concreteLight, 12)
+    pumpAssembly.cyl(.29, .65, x, -2.73, 1.45, M.motorBlue, 12)
+    pumpAssembly.cyl(.36, .18, x, -3.08, 1.45, M.steel, 12)
+    pumpAssembly.cyl(.21, .42, x, -3.12, 1.59, M.pipeBlue, 12, Math.PI / 2)
+    pumpAssembly.cyl(.095, 2.2, x, -1.45, 1.31, M.pipeBlue, 10)
+    for (const y of [-2.38, -.55]) {
+      pumpAssembly.cyl(.145, .09, x, y, 1.31, M.chrome, 10)
+      pumpAssembly.cyl(.16, .035, x, y, 1.31, M.steel, 10)
+    }
+    pumpAssembly.cyl(.15, .28, x, -.63, 1.31, M.steel, 10)
+    pumpAssembly.cyl(.105, .52, x, -.2, 1.31, M.pipeBlue, 10)
+    pumpAssembly.cyl(.16, .16, x, -.46, 1.31, M.orange, 10, 0, 0, Math.PI / 2)
+    pumpAssembly.cyl(.24, .14, x, .08, 1.31, M.steel, 10)
+    pumpAssembly.box(.13, .3, .13, x, .33, 1.31, M.steel)
     const lampMat = (opts.lowGpu ? new THREE.MeshLambertMaterial({ color: P.idle, emissive: P.idle, emissiveIntensity: 1 }) : new THREE.MeshStandardMaterial({ color: P.idle, emissive: P.idle, emissiveIntensity: 1, roughness: .35 })).clone()
-    const lamp = cyl(pump, .075, .13, .24, .53, .12, lampMat, 0, 0, 12); lamp.userData.materialMutable = true
+    const lamp = cyl(pump, .075, .13, .24, .53, .12, lampMat, 0, 0, 10); lamp.userData.materialMutable = true
     pumps.push(pump); pumpLamps.push(lamp)
   }
+  pumpAssembly.build(group, { shadow: !opts.lowGpu })
   // Slanted mechanical screen and level staff.
   const screen = new THREE.Group(); screen.position.set(-2.9, -1.65, 2.6); screen.rotation.z = -.38; group.add(screen)
   const screenBuilder = new PartBuilder()
@@ -124,6 +143,13 @@ export function buildPumpStorage(opts = {}) {
   }
   const alarmLine = box(group, 12.1, .055, .055, 4.6, .22, 4.45, M.heatGlow); alarmLine.userData.highLevelLine = true
   detail.box(.12, .12, 11.0, 4.6, -3.18, .2, M.grating)
+  // Three low-profile flushing gates and their operating arms along the sump floor.
+  for (const x of [2.6, 5.8, 9.0]) {
+    detail.box(1.1, .09, .58, x, -3.0, -4.05, M.steelBlue)
+    detail.box(.08, .48, .08, x, -2.74, -3.82, M.chrome)
+    detail.box(.72, .055, .055, x, -2.5, -3.82, M.yellow)
+    detail.cyl(.09, .1, x, -3.04, -3.7, M.chrome, 10)
+  }
   detail.build(group)
 
   // Dynamic clear water volumes use shallow boxes whose top follows the supplied levels.
