@@ -78,6 +78,55 @@
 .hyd-storm-cell b { font: 700 15px/1.2 var(--font-num); font-variant-numeric: tabular-nums; color: #f8fafc; white-space: nowrap; }
 .hyd-storm-cell small { font-size: 10.5px; color: #7f9bb8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* T31-BIZ-HYDRO：地图底部 StormSimBar 极简胶囊泊位（晴天 34px 零外壳遮挡，避让 AI 胶囊安全区） */
+.hyd-storm-dock {
+  position: absolute; left: 50%; bottom: calc(var(--hud-copilot-safe-h, 60px) + 14px); transform: translateX(-50%);
+  z-index: 21; pointer-events: auto; max-width: calc(100% - var(--hud-copilot-safe-w, 200px));
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.hyd-storm-dock .storm-sim-bar { width: auto; max-width: 100%; }
+.hyd-storm-readout-bar {
+  display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px 12px;
+  padding: 5px 12px; border-radius: 10px; border: 1px solid rgba(125, 211, 252, .26);
+  background: linear-gradient(145deg, rgba(8, 22, 44, .82), rgba(6, 17, 36, .76));
+  backdrop-filter: blur(16px) saturate(1.18); -webkit-backdrop-filter: blur(16px) saturate(1.18);
+  box-shadow: 0 8px 24px rgba(2, 8, 20, .34); font-size: 11.5px; color: var(--hud-t2);
+}
+.hyd-storm-readout-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.hyd-storm-readout-item span { color: var(--hud-t3); font-size: 11px; }
+.hyd-storm-readout-item b { font: 700 12.5px/1.2 var(--font-num); font-variant-numeric: tabular-nums; }
+
+/* Flood 页顶部紧凑暴雨推演泊位 */
+.hyd-flood-storm-dock {
+  flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+}
+.hyd-flood-storm-dock .storm-sim-bar { width: auto; max-width: 100%; }
+
+/* 水雨情业务列表：重点水库/河道水位态势 + 测站实时到报监控 */
+.hyd-monitor-list { display: flex; flex-direction: column; gap: 5px; min-height: 0; overflow-y: auto; }
+.hyd-monitor-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 6px 9px; border-radius: 8px; border: 1px solid rgba(125, 211, 252, .14);
+  background: rgba(12, 32, 62, .42); cursor: pointer; transition: border-color .15s, background .15s;
+}
+.hyd-monitor-row:hover { border-color: rgba(56, 189, 248, .44); background: rgba(16, 46, 84, .56); }
+.hyd-monitor-row.is-active { border-color: rgba(56, 189, 248, .68); background: rgba(14, 72, 114, .48); }
+.hyd-monitor-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hyd-monitor-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.hyd-monitor-name b { font-size: 12.5px; font-weight: 600; color: #e2f2ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hyd-monitor-name small { font-size: 10.5px; color: var(--hud-t3); white-space: nowrap; flex: none; }
+.hyd-monitor-sub { font-size: 11px; color: var(--hud-t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.hyd-monitor-val { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
+.hyd-monitor-val b { font: 700 13px/1.15 var(--font-num); font-variant-numeric: tabular-nums; color: #f8fafc; white-space: nowrap; }
+.hyd-monitor-val small { font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hyd-rain-chart-wrap { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+.hyd-rain-snap {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 5px 8px; border-radius: 7px; border: 1px solid rgba(125, 211, 252, .14);
+  background: rgba(10, 28, 54, .48); font-size: 11px; color: var(--hud-t2); font-variant-numeric: tabular-nums;
+}
+.hyd-rain-snap b { color: #e2f2ff; font-weight: 600; }
+
 /* 3D 沉浸舞台：底部留出 AI 胶囊安全区 */
 .hyd-3d-stage {
   position: fixed; top: 122px; left: 16px; right: 16px;

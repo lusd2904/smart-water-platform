@@ -1,11 +1,9 @@
-// 水雨情（T23 C4：A 范式）：全屏雨量分布一张图（1h/24h/72h/预报 24h，点击测站看气泡）+ 顶部 5 KPI
-// 左栏：面雨量实况+预报 / 单站逐时过程 / 24h 降雨等级；右栏：测站 24h 雨量排名 / 下级单位面雨量对比 / 暴雨预警（只读 + 深链）
-// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；测站为 extrusion 三维柱（柱高 = 所选时段雨量，颜色按 24h 等级折算口径 hydRainColor）
-//   雨量选 extrusion 而非 heat 热力图：热力图无命中图层，无法按测站 hover / 点击，且无法保持 hydRainColor 的等级配色口径；选中测站另起描边环图层
+// 水雨情驾驶舱：三道防线雨水情监测 → 重点水库/河道实时水位态势 → 流域防洪预演与调度响应
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudRankBar, HudStage, HudTag, Icon } from '../../components/hud'
+import { CaliberPopover, CompactEmpty, HudPanel, HudKpis, HudKpi, HudRankBar, HudStage, HudTag, Icon } from '../../components/hud'
 import { useStormSim } from '../../components/twin3d/stormSim'
+import StormSimBar from '../../components/twin3d/StormSimBar'
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -19,36 +17,18 @@ import {
 import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
 import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
-import { HYD_RAIN, HYD_RAIN_C, hydRainColor, hydMarks, hydNowMark, hydNow, HydAlarms, hydLoading } from './common'
+import { HYD_RAIN, HYD_RAIN_C, hydRainColor, hydStateTag, hydMarks, hydNowMark, hydNow, HydAlarms, hydLoading } from './common'
 
 const METRICS = [['h1', '1h'], ['h24', '24h'], ['h72', '72h'], ['f24', '预报24h']]
+const RAIN_TABS = [['area', '面雨量'], ['station', '单站逐时'], ['classes', '雨量等级']]
+const WATER_TABS = [['all', '全部'], ['reservoir', '水库'], ['river', '河道']]
 const FC_C = 'rgba(167,139,250,.7)'
 const rainCls = v => v >= 50 ? 'danger' : v >= 25 ? 'warn' : 'ok'
-// 柱高 = 雨量(mm) × 系数（米）；1h 量级小，系数更大以便与 24h 视觉可比
 const RAIN_H = { h1: 700, h24: 90, h72: 35, f24: 90 }
 const RAIN_R = 500
-// 颜色口径同原页面：1h ×8、72h ÷2、其余原值
 const metricColor = (metric, v) => hydRainColor(metric === 'h1' ? v * 8 : metric === 'h72' ? v / 2 : v)
 const RainField3D = lazy(() => import('./safety3d/RainField3D'))
 const HUD_COL_W = 404
-
-const STORM_TIERS = [
-  { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
-  { key: 'light', label: '小雨', rainMmH: 8, durationH: 1.0 },
-  { key: 'moderate', label: '中雨', rainMmH: 18, durationH: 1.5, preset: 'moderate' },
-  { key: 'large', label: '大雨', rainMmH: 32, durationH: 2.5 },
-  { key: 'heavy', label: '大暴雨', rainMmH: 50, durationH: 3.0, preset: 'heavy' },
-  { key: 'extreme', label: '特大暴雨', rainMmH: 90, durationH: 4.5, preset: 'extreme' },
-]
-
-function stormTierKey(rainMmH) {
-  if (rainMmH <= 0) return 'clear'
-  if (rainMmH < 13) return 'light'
-  if (rainMmH < 25) return 'moderate'
-  if (rainMmH < 42) return 'large'
-  if (rainMmH < 70) return 'heavy'
-  return 'extreme'
-}
 
 function stormDispatchReadout(hydraulics) {
   const rainIntensity = hydraulics?.rainIntensity ?? 0
@@ -66,9 +46,13 @@ function stormDispatchReadout(hydraulics) {
   return { inflowMult, gateOpenPct, riverBackwaterM, seepageLiftM, channelRisk }
 }
 
+const STATE_PRIORITY = { 超保证: 0, 超设计: 0, 超汛限: 1, 超警戒: 1, 临近汛限: 2, 接近警戒: 2, 正常: 3 }
+
 export default function Rain() {
   const ov = useApi(() => hydApi.rain(), [])
   const defense = useApi(() => hydF1Api.defense(), [])
+  const resOv = useApi(() => hydApi.reservoir(), [])
+  const leveeOv = useApi(() => hydApi.levee(), [])
   const perm = usePerm(hydApi.perm)
   const d = ov.data
   const k = d?.kpi || {}
@@ -77,23 +61,21 @@ export default function Rain() {
   const [pop, setPop] = useState(false)
   const [sceneStationId, setSceneStationId] = useState(undefined)
   const [metric, setMetric] = useState('h24')
+  const [rainTab, setRainTab] = useState('area')
+  const [waterTab, setWaterTab] = useState('all')
   const [view, setView] = useState('map')
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
-  const [stormOpen, setStormOpen] = useState(true)
   const storm = useStormSim()
+  const stormActive = Number(storm.state?.rainMmH) > 0 || Boolean(storm.state?.playing)
   const stormInfo = useMemo(() => stormDispatchReadout(storm.hydraulics), [storm.hydraulics])
-  const activeTier = stormTierKey(storm.state.rainMmH)
   const bothOpen = leftOpen && rightOpen
   const toggleBothPanels = () => {
     const next = !(leftOpen && rightOpen)
     setLeftOpen(next)
     setRightOpen(next)
   }
-  const applyStormTier = tier => {
-    if (tier.preset) storm.setPreset(tier.preset)
-    else storm.setParams({ rainMmH: tier.rainMmH, durationH: tier.durationH })
-  }
+
   const cur = sts.find(s => s.id === sel) || sts[0]
   const ser = useApi(() => cur ? hydApi.stationSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const pick = id => { setSel(id); setPop(id != null); setSceneStationId(id) }
@@ -111,11 +93,13 @@ export default function Rain() {
 
   useEffect(() => {
     if (!ready || !map || !ml) return
-    const layer = addThreeLandmarkLayer(map, ml, 'hyd-rain-stations-3d', { items: sts.filter(s => s.lat && s.lng).map(s => ({ id: s.id, name: s.name, lng: s.lng, lat: s.lat, kind: 'beacon', state: s.class || '' })) })
+    const layer = addThreeLandmarkLayer(map, ml, 'hyd-rain-stations-3d', {
+      items: sts.filter(s => s.lat && s.lng).map(s => ({ id: s.id, name: s.name, lng: s.lng, lat: s.lat, kind: 'beacon', state: s.class || '' })),
+    })
     return () => layer.remove()
   }, [ready, map, ml, sts])
 
-  // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
+  // 图层只建一次（数据为空），之后只 setData
   useEffect(() => {
     if (!ready || !map || !ml) return
     addPointLayer(map, 'rain-sel', { data: EMPTY_FC, color: '#ffffff', radius: 16, opacity: 0, strokeColor: '#ffffff', strokeWidth: 2.5 })
@@ -135,7 +119,6 @@ export default function Rain() {
     return () => off()
   }, [ready, map, ml])
 
-  // 数据 / 时段切换 → 只 setData（不重建图层）
   useEffect(() => {
     if (!ready || !map) return
     const ok = sts.filter(s => s.lat && s.lng && s[metric] != null && s.quality !== 'missing')
@@ -156,7 +139,8 @@ export default function Rain() {
 
   useSupFit3D(m, sts.map(s => [s.lng, s.lat]), d && 'ok', { pad: SUP_FIT_PAD })
 
-  const areaO = useMemo(() => d && {
+  const hasAreaSeries = Boolean(d?.trend?.some(r => r.rain != null || r.cum != null))
+  const areaO = useMemo(() => (d && hasAreaSeries) ? {
     grid: { left: 46, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
     xAxis: supTimeAxis('{dd}日{HH}时'),
     yAxis: [supValAxis('mm/h', { scale: false }), supValAxis('累计 mm', { position: 'right', splitLine: { show: false }, scale: false })],
@@ -165,11 +149,12 @@ export default function Rain() {
         { barMaxWidth: 8, markLine: hydMarks([hydNowMark(hydNow(d.trend))]) }),
       supLine('累计面雨量', (d.trend || []).map(r => [r.ts, r.cum]), SUP_C.warn, { yAxisIndex: 1 }),
     ],
-  }, [d])
+  } : null, [d, hasAreaSeries])
 
+  const hasStationSeries = Boolean(ser.data?.series?.some(r => r.rain != null || r.cum != null))
   const serO = useMemo(() => {
     const s = ser.data?.series
-    if (!s) return null
+    if (!s || !hasStationSeries) return null
     return {
       grid: { left: 44, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
       xAxis: supTimeAxis('{dd}日{HH}时'),
@@ -180,27 +165,70 @@ export default function Rain() {
         supLine('累计', s.map(r => [r.ts, r.cum]), SUP_C.aqua, { yAxisIndex: 1 }),
       ],
     }
-  }, [ser.data])
+  }, [ser.data, hasStationSeries])
 
   const cls = (d?.classes || []).filter(x => x.n)
-  const clsO = useMemo(() => d && supPie(cls.map(x => ({ name: x.k, value: x.n, itemStyle: { color: HYD_RAIN_C[x.k] } })),
-    { center: ['30%', '52%'], radius: ['42%', '68%'] }), [d])
+  const clsO = useMemo(() => (d && cls.length) ? supPie(cls.map(x => ({ name: x.k, value: x.n, itemStyle: { color: HYD_RAIN_C[x.k] } })),
+    { center: ['30%', '52%'], radius: ['42%', '68%'] }) : null, [d, cls.length])
 
   const units = d?.byUnit || []
-  const unitO = useMemo(() => d && {
+  const hasUnitRain = units.some(x => x.h24 != null || x.f24 != null)
+  const unitO = useMemo(() => (d && hasUnitRain) ? {
     grid: { left: 36, right: 8, top: 26, bottom: 36 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 4 ? 30 : 0 }),
     yAxis: supValAxis('mm', { scale: false }),
     series: [supBar('24h 实况', units.map(x => x.h24), SUP_C.primary, { barMaxWidth: 12 }), supBar('预报 24h', units.map(x => x.f24), SUP_C.ai, { barMaxWidth: 12 })],
-  }, [d])
+  } : null, [d, hasUnitRain, units])
 
-  const rank = d && sts.map(s => ({ id: s.id, name: s.name, v: s.h24, c: s.h24 == null ? undefined : rainCls(s.h24) }))
+  // 重点水库与河道实时水位态势（合并排序，超汛限/超警戒置顶）
+  const waterRows = useMemo(() => {
+    const resRows = (resOv.data?.reservoirs || []).map(r => ({
+      key: 'res-' + r.id,
+      kind: 'reservoir',
+      typeLabel: '水库',
+      name: r.name,
+      sub: `${r.scale || '水库'} · 蓄水率 ${r.rate != null ? fmt(r.rate, 1) + '%' : '--'} · 汛限 ${fmt(r.floodLimit, 2)} m`,
+      level: r.level,
+      gap: r.gap,
+      limitLabel: '汛限',
+      state: r.state || '正常',
+      lng: r.lng,
+      lat: r.lat,
+    }))
+    const riverRows = (leveeOv.data?.levees || []).map(l => ({
+      key: 'riv-' + l.id,
+      kind: 'river',
+      typeLabel: '河道',
+      name: l.name,
+      sub: `${l.river || '河道'} · 警戒 ${fmt(l.warn, 2)} · 保证 ${fmt(l.guard, 2)} m`,
+      level: l.level,
+      gap: l.gap,
+      limitLabel: '警戒',
+      state: l.state || '正常',
+      lng: l.lng,
+      lat: l.lat,
+    }))
+    return [...resRows, ...riverRows]
+      .filter(row => waterTab === 'all' || row.kind === waterTab)
+      .sort((a, b) => {
+        const pa = STATE_PRIORITY[a.state] ?? 9
+        const pb = STATE_PRIORITY[b.state] ?? 9
+        if (pa !== pb) return pa - pb
+        return (b.gap ?? -999) - (a.gap ?? -999)
+      })
+      .slice(0, 10)
+  }, [resOv.data, leveeOv.data, waterTab])
+
+  const hasMeasuredRain = sts.some(s => s.h24 != null)
+  const rank = d && hasMeasuredRain ? sts.map(s => ({ id: s.id, name: s.name, v: s.h24, c: s.h24 == null ? undefined : rainCls(s.h24) })) : null
   const alarms = d?.alarms
+
+  const rainTabHasChart = (rainTab === 'area' && hasAreaSeries) || (rainTab === 'station' && hasStationSeries) || (rainTab === 'classes' && cls.length > 0)
 
   const kpis = <HudKpis>
     <SupKpi k="雨量 / 水文站" icon="pin" v={k.stations} unit="个" sub={`正在降雨 ${k.raining ?? '--'} 站`} />
     <SupKpi k="24h 平均雨量" icon="cloudRain" v={k.avg24 != null ? fmt(k.avg24, 1) : null} unit="mm" c={k.avg24 != null ? hydRainColor(k.avg24) : undefined} />
-    <SupKpi k="24h 最大雨量" icon="drop" v={k.max24 != null ? fmt(k.max24, 1) : null} unit="mm" c={k.max24 != null ? hydRainColor(k.max24) : undefined} sub={k.maxName}
+    <SupKpi k="24h 最大雨量" icon="drop" v={k.max24 != null ? fmt(k.max24, 1) : null} unit="mm" c={k.max24 != null ? hydRainColor(k.max24) : undefined} sub={k.maxName || '全域晴天基准'}
       glow={k.max24 >= 50 ? 'danger' : k.max24 >= 25 ? 'warn' : undefined} />
     <HudKpi kind="dual" k="预报 24h 雨量" icon="wave" sv={[
       { k: '全域平均', v: k.avgF24, unit: 'mm', n: 1, color: SUP_C.ai },
@@ -212,28 +240,113 @@ export default function Rain() {
 
   const left = <>
     <F1Defense q={defense} />
-    <HudPanel title="面雨量 · 48h 实况与 24h 预报" icon="cloudRain" flex={0.85} bodyStyle={{ padding: '6px 8px' }} ext={<span className="sup-ext">蓝实况 · 紫预报</span>}>
-      {areaO ? (d.trend?.length ? <Chart option={areaO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
+    <HudPanel title="重点水库 / 河道实时水位态势" icon="drop" flex={1.1} bodyStyle={{ padding: '6px 8px' }}
+      ext={<>
+        <SupSeg value={waterTab} onChange={setWaterTab} options={WATER_TABS} />
+        <CaliberPopover label="口径" title="重点水库与河道水位监控口径" align="left">
+          <div>水库水位对照汛限水位，河道断面水位对照警戒/保证水位。</div>
+          <div>仅展示实时监测或台账在管对象，按超限风险优先排序。</div>
+        </CaliberPopover>
+      </>}>
+      {(resOv.error && leveeOv.error) ? <div className="hud-empty">{resOv.error}</div>
+        : (!resOv.data && !leveeOv.data) ? hydLoading(resOv)
+          : waterRows.length === 0 ? <CompactEmpty title="暂无重点水库或河道监测数据" hint="接入水库水位或堤防断面测站后展示" />
+            : <div className="hyd-monitor-list">
+              {waterRows.map(item => {
+                const over = item.gap != null && item.gap > 0
+                const gapText = item.gap == null ? '--' : `${item.gap > 0 ? '+' : ''}${fmt(item.gap, 2)} m`
+                return <div key={item.key} className="hyd-monitor-row"
+                  onClick={() => { if (item.lng && item.lat) m.flyTo([item.lng, item.lat], 12) }}>
+                  {hydStateTag(item.state)}
+                  <div className="hyd-monitor-main">
+                    <div className="hyd-monitor-name">
+                      <b title={item.name}>{item.name}</b>
+                      <small>{item.typeLabel}</small>
+                    </div>
+                    <div className="hyd-monitor-sub" title={item.sub}>{item.sub}</div>
+                  </div>
+                  <div className="hyd-monitor-val">
+                    <b>{item.level != null ? `${fmt(item.level, 2)} m` : '--'}</b>
+                    <small style={{ color: over ? SUP_C.orange : SUP_C.ok }}>距{item.limitLabel} {gapText}</small>
+                  </div>
+                </div>
+              })}
+            </div>}
     </HudPanel>
-    <HudPanel title={cur ? `${cur.name} · 逐时雨量` : '逐时雨量'} icon="activity" flex={0.85} bodyStyle={{ padding: '6px 8px' }}
-      ext={cur && <span className="sup-ext">72h {fmt(cur.h72, 1)} mm</span>}>
-      {!cur ? (d ? <div className="hud-empty">暂无测站</div> : hydLoading(ov)) : serO ? <Chart option={serO} /> : hydLoading(ser)}
-    </HudPanel>
-    <HudPanel title="24h 降雨等级（站）" icon="layers" flex={0.58} bodyStyle={{ padding: 4 }}>
-      {clsO ? (cls.length ? <Chart option={clsO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
+    <HudPanel title="雨情过程分析" icon="cloudRain" flex={rainTabHasChart ? 0.95 : 'none'} bodyStyle={{ padding: '6px 8px' }}
+      ext={<>
+        <SupSeg value={rainTab} onChange={setRainTab} options={RAIN_TABS} />
+        <CaliberPopover label="口径" title="雨情过程与等级统计口径" align="left">
+          <div>面雨量融合近 48h 实况与未来 24h 气象预报；无实测降雨历史时展示紧凑状态提示，避免空坐标轴占位。</div>
+          <div>降雨等级按 24h 累计雨量（mm）划分：小雨 &lt;10、中雨 10–25、大雨 25–50、暴雨 50–100、大暴雨 100–250、特大暴雨 ≥250。</div>
+        </CaliberPopover>
+      </>}>
+      {rainTab === 'area' && (
+        !d ? hydLoading(ov) : areaO ? <Chart option={areaO} />
+          : <CompactEmpty title="当前晴天 / 暂无实时面雨量历史" hint="测站上报降雨或预报报文接入后自动绘制 48h 过程线" />
+      )}
+      {rainTab === 'station' && (
+        !cur ? (d ? <CompactEmpty title="当前范围暂无雨量测站" /> : hydLoading(ov)) : (
+          <div className="hyd-rain-chart-wrap">
+            <div className="hyd-rain-snap">
+              <span><b>{cur.name}</b>（{cur.unit || cur.kind}）</span>
+              <span>1h {cur.h1 != null ? `${fmt(cur.h1, 1)} mm` : '无降雨/缺测'} · 24h {cur.h24 != null ? `${fmt(cur.h24, 1)} mm` : '--'}</span>
+            </div>
+            {serO ? <div style={{ flex: 1, minHeight: 118 }}><Chart option={serO} /></div>
+              : ser.loading ? hydLoading(ser)
+                : <CompactEmpty title={`${cur.name} 暂无逐时雨量历史`} hint="测站上报降雨脉冲后自动绘制逐时过程线" />}
+          </div>
+        )
+      )}
+      {rainTab === 'classes' && (
+        !d ? hydLoading(ov) : clsO ? <Chart option={clsO} />
+          : <CompactEmpty title="当前暂无 24h 降雨等级占比" hint="测站上报实测 24h 雨量后自动统计等级分布" />
+      )}
     </HudPanel>
   </>
 
   const right = <>
-    <HudPanel className="hyd-rain-rank" title="测站 24h 雨量排名" icon="list" flex={1.2} ext={<SupRole perm={perm} />}>
+    <HudPanel className="hyd-rain-rank" title={hasMeasuredRain ? '测站 24h 雨量排名' : '重点测站实时监测'} icon="list" flex={1.2}
+      ext={<><SupRole perm={perm} /><span className="sup-ext">{sts.length} 站</span></>}>
       {ov.error ? <div className="hud-empty">{ov.error}</div>
-        : <HudRankBar items={rank} unit="mm" n={1} avg onItem={x => { pick(x.id); const s = sts.find(y => y.id === x.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat]) }} empty="暂无测站数据" />}
+        : !d ? hydLoading(ov)
+          : hasMeasuredRain
+            ? <HudRankBar items={rank} unit="mm" n={1} avg onItem={x => { pick(x.id); const s = sts.find(y => y.id === x.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat]) }} empty="暂无测站数据" />
+            : sts.length === 0 ? <CompactEmpty title="当前范围暂无雨量/水文测站" />
+              : <div className="hyd-monitor-list">
+                {sts.map(s => {
+                  const active = cur?.id === s.id
+                  const qGood = s.quality === 'good' && s.source === 'measured'
+                  return <div key={s.id} className={'hyd-monitor-row' + (active ? ' is-active' : '')}
+                    onClick={() => { pick(s.id); if (s.lng && s.lat) m.flyTo([s.lng, s.lat]) }}>
+                    <HudTag c={qGood ? 'green' : 'gray'}>{qGood ? '在线' : '晴天/待报'}</HudTag>
+                    <div className="hyd-monitor-main">
+                      <div className="hyd-monitor-name">
+                        <b title={s.name}>{s.name}</b>
+                        <small>{s.kind}</small>
+                      </div>
+                      <div className="hyd-monitor-sub">{s.unit || '--'} · {s.code || '--'}</div>
+                    </div>
+                    <div className="hyd-monitor-val">
+                      <b>{s.h24 != null ? `${fmt(s.h24, 1)} mm` : '0.0 mm'}</b>
+                      <small style={{ color: SUP_C.t3 }}>1h {s.h1 != null ? fmt(s.h1, 1) : '0.0'} mm</small>
+                    </div>
+                  </div>
+                })}
+              </div>}
     </HudPanel>
-    <HudPanel title={`各${d?.groupBy || '单位'}面雨量`} icon="chart" flex={0.85} bodyStyle={{ padding: 4 }}>
-      {unitO ? (units.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
+    <HudPanel title={`各${d?.groupBy || '单位'}面雨量`} icon="chart" flex={hasUnitRain ? 0.85 : 'none'} bodyStyle={{ padding: hasUnitRain ? 4 : '8px 10px' }}>
+      {!d ? hydLoading(ov) : unitO ? <Chart option={unitO} />
+        : <CompactEmpty title="当前晴天 · 各单位暂无面雨量对比" hint="测站实测或预报雨量接入后自动对比" />}
     </HudPanel>
-    <HudPanel title="暴雨预警" icon="bell" flex={0.85}>
-      <HydAlarms list={alarms} empty="当前无暴雨预警" deep={{ to: '/biz/work/alarms', params: { kind: 'rain' }, text: '去业务系统处置暴雨预警' }} />
+    <HudPanel title="水文预警与调度响应" icon="bell" flex={0.9}>
+      <HydAlarms list={alarms} empty="当前无暴雨预警 · 各流域水势平稳" deep={{ to: '/biz/work/alarms', params: { kind: 'rain' }, text: '去业务系统处置暴雨预警' }} />
+      {stormActive && (
+        <div className="hyd-rain-snap" style={{ marginTop: 6, borderColor: 'rgba(251, 191, 36, .35)' }}>
+          <span>推演预案：<b>{stormInfo.channelRisk.label}</b> · 入库洪峰 <b>{stormInfo.inflowMult.toFixed(2)}×</b></span>
+          <span style={{ color: SUP_C.primary }}>建议闸门开度 {stormInfo.gateOpenPct}%</span>
+        </div>
+      )}
     </HudPanel>
   </>
 
@@ -257,14 +370,19 @@ export default function Rain() {
           <Icon n={rightOpen ? 'chevRight' : 'chevLeft'} s={14} /></span>
       </div>
       <SupFloat pos="tl" style={{ top: 116, left: leftOpen ? HUD_COL_W + 20 : 24 }}>
-        <div className="row"><HydroDataQuality value={d} /></div>
+        <div className="row" style={{ gap: 8 }}>
+          <HydroDataQuality value={d} />
+          <CaliberPopover label="图例口径" title="雨量柱图例与交互说明" align="left">
+            <div>三维柱高反映所选时段雨量，颜色按 24h 降雨等级折算口径统一着色。</div>
+            <div>点击地图测站柱体或右侧测站列表可查看详情并联动三维雨量场。</div>
+          </CaliberPopover>
+        </div>
         <div className="row" style={{ gap: 8 }}>
           <button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🌧️ IDW 三维等雨量场' : '🗺️ 雨情地图'}</button>
           <button type="button" className={'hyd-hud-collapse-btn' + (!bothOpen ? ' on' : '')} onClick={toggleBothPanels}>{bothOpen ? '收起两侧 · 全屏三维' : '展开两侧面板'}</button>
         </div>
         <div className="row"><span className="sup-mute">时段</span><SupSeg value={metric} onChange={setMetric} options={METRICS} /></div>
         <div className="row">{HYD_RAIN.map(([n, c]) => <span key={n} className="sup-lg"><i style={{ background: c }} />{n}</span>)}</div>
-        <div className="row sup-mute">三维柱高 = 所选时段雨量 · 颜色按 24h 等级折算 · 点击测站查看详情</div>
       </SupFloat>
       {pop && cur && <SupPop icon="cloudRain" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.kind || ''}`} color={hydRainColor(cur.h24)}
         style={{ top: 116, right: rightOpen ? HUD_COL_W + 20 : 24 }}
@@ -275,31 +393,20 @@ export default function Rain() {
           ['72h 雨量', fmt(cur.h72, 1) + ' mm'],
           ['预报 24h', fmt(cur.f24, 1) + ' mm', cur.f24 >= 25 ? SUP_C.warn : undefined],
         ]} />}
-      <section className="hyd-storm-card" style={{ width: stormWidth }} aria-label="流域暴雨防洪调度推演">
-        <div className="hyd-storm-head">
-          <span className="hyd-storm-title"><i className="hyd-storm-dot" />流域暴雨防御推演</span>
-          <span className="hyd-storm-notice">本地暴雨防洪推演，非实际水文测站报警</span>
-          <div className="hyd-storm-actions">
-            <span className="sup-mute num">{Math.round(storm.state.rainMmH)} mm/h · {storm.state.durationH.toFixed(1)}h</span>
-            <button type="button" className="hyd-hud-collapse-btn" onClick={storm.togglePlay}>{storm.state.playing ? 'Ⅱ 暂停' : '▶ 演进'}</button>
-            <button type="button" className="hyd-hud-collapse-btn" onClick={() => setStormOpen(v => !v)}>{stormOpen ? '收起' : '展开'}</button>
+      <div className="hyd-storm-dock" style={{ maxWidth: stormWidth }}>
+        {stormActive && (
+          <div className="hyd-storm-readout-bar" role="status" aria-label="流域暴雨防御联动推演">
+            <span className="hyd-storm-readout-item"><span>入库洪峰</span><b style={{ color: SUP_C.aqua }}>{stormInfo.inflowMult.toFixed(2)}×</b></span>
+            <span className="hyd-storm-readout-item"><span>建议闸门</span><b style={{ color: SUP_C.primary }}>{stormInfo.gateOpenPct}%</b></span>
+            <span className="hyd-storm-readout-item"><span>渗压抬升</span><b style={{ color: stormInfo.seepageLiftM >= 1 ? SUP_C.orange : SUP_C.t2 }}>+{stormInfo.seepageLiftM.toFixed(2)} m</b></span>
+            <span className="hyd-storm-readout-item"><span>河道演进</span><HudTag c={stormInfo.channelRisk.tone}>{stormInfo.channelRisk.label}</HudTag></span>
+            <CaliberPopover label="推演口径" title="流域暴雨防御推演说明" direction="up" align="right" tone="warn">
+              <div>本地暴雨防洪推演联动水库入库洪峰、水闸建议开度与堤防渗压抬升，不污染实测雨量口径，非实际水文测站报警。</div>
+            </CaliberPopover>
           </div>
-        </div>
-        {stormOpen && <>
-          <div className="hyd-storm-tiers" role="group" aria-label="6 档暴雨情景">
-            {STORM_TIERS.map(tier => {
-              const tone = tier.rainMmH >= 70 ? ' danger' : tier.rainMmH >= 32 ? ' warn' : ''
-              return <button key={tier.key} type="button" className={'hyd-storm-tier' + tone + (activeTier === tier.key ? ' on' : '')} onClick={() => applyStormTier(tier)}>{tier.label}</button>
-            })}
-          </div>
-          <div className="hyd-storm-grid">
-            <div className="hyd-storm-cell hi"><span>入库洪峰倍率</span><b style={{ color: SUP_C.aqua }}>{stormInfo.inflowMult.toFixed(2)}×</b><small>流域产流响应</small></div>
-            <div className="hyd-storm-cell"><span>推荐水闸开度</span><b style={{ color: SUP_C.primary }}>{stormInfo.gateOpenPct}%</b><small>防洪调度建议·只读</small></div>
-            <div className="hyd-storm-cell"><span>堤防浸润线渗压抬升</span><b style={{ color: stormInfo.seepageLiftM >= 1 ? SUP_C.orange : SUP_C.t2 }}>+{stormInfo.seepageLiftM.toFixed(2)} m</b><small>外江顶托 +{stormInfo.riverBackwaterM.toFixed(2)} m</small></div>
-            <div className="hyd-storm-cell hi"><span>河道断面演进风险</span><div><HudTag c={stormInfo.channelRisk.tone}>{stormInfo.channelRisk.label}</HudTag></div><small>不污染实测雨量口径</small></div>
-          </div>
-        </>}
-      </section>
+        )}
+        <StormSimBar scope="hydro" compact defaultCollapsed />
+      </div>
     </div>
   </HudStage>
 }

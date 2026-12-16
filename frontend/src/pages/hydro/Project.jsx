@@ -1,11 +1,10 @@
-// 水利工程运行管理（T23 C4：A 范式）：全屏工程一张图（按安全类别着色，点击工程看档案气泡）+ 顶部 5 KPI
-// 左栏：暴雨工况推演摘要 / 工程风险排名（按类型筛选）/ 各单位巡检与资金执行；右栏：大坝鉴定与监测超极值标签分页
+// 水利工程运行管理：全屏工程一张图（按安全类别着色，点击工程看档案气泡）+ 顶部 5 KPI
+// 左栏：工程风险排名（按类型筛选）/ 各单位巡检与资金执行；右栏：大坝鉴定与监测超极值标签分页
 // 工程台账、巡检记录深链业务系统（/biz/equip/ledger、/biz/equip/inspect），驾驶舱只读
-// T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；工程为圆点图层（按安全类别 HYD_SAFE 着色，类别越高越靠上），选中另起描边环图层
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import P5BPanel from '../drainage/P5BPanel'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, HudStage, Icon } from '../../components/hud'
+import { CaliberPopover, CompactEmpty, HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, HudStage, Icon } from '../../components/hud'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
@@ -21,6 +20,7 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import { HYD_SAFE, hydLoading } from './common'
 import { Y11Kpis, Y11Left, Y11Right } from './Y11Dashboard'
 import { useStormSim } from '../../components/twin3d/stormSim'
+import StormSimBar from '../../components/twin3d/StormSimBar'
 
 const HUD_COL_W = 404
 const STORM_BANDS = [[8, '小雨'], [18, '中雨'], [35, '大雨'], [50, '暴雨'], [70, '大暴雨'], [Infinity, '特大暴雨']]
@@ -67,6 +67,7 @@ export default function Project() {
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   const storm = useStormSim()
+  const stormActive = Number(storm.state?.rainMmH) > 0 || Boolean(storm.state?.playing)
   const d = ov.data
   const k = d?.kpi || {}
   const [kind, setKind] = useState('')
@@ -198,14 +199,16 @@ export default function Project() {
     boxSizing: 'border-box',
   }
   const left = <>
-    <HudPanel title="暴雨工况推演摘要" icon="cloudRain" flex="none" style={{ background: 'rgba(11,26,49,.56)' }} ext={<HudTag c="yellow">本地推演</HudTag>}>
-      <StormGateCard storm={storm} />
-    </HudPanel>
+    {stormActive && (
+      <HudPanel title="暴雨工况推演摘要" icon="cloudRain" flex="none" style={{ background: 'rgba(11,26,49,.56)' }} ext={<HudTag c="yellow">本地推演</HudTag>}>
+        <StormGateCard storm={storm} />
+      </HudPanel>
+    )}
     <HudPanel title="工程风险排名" icon="list" flex={1.2} ext={<SupSeg value={kind} onChange={v => { setKind(v); setSel(null); setPop(false) }} options={KINDS} />}>
       {ov.error ? <div className="hud-empty">{ov.error}</div> : <HudAlertList items={riskItems} empty="暂无工程" onItem={a => pick(a.id)} />}
     </HudPanel>
-    <HudPanel title={`各${d?.groupBy || '单位'}巡检与资金执行`} icon="chart" flex={1} bodyStyle={{ padding: 4 }} ext={<SupRole perm={perm} />}>
-      {unitO ? (units.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
+    <HudPanel title={`各${d?.groupBy || '单位'}巡检与资金执行`} icon="chart" flex={units.length ? 1 : 'none'} bodyStyle={{ padding: units.length ? 4 : '8px 10px' }} ext={<SupRole perm={perm} />}>
+      {unitO ? (units.length ? <Chart option={unitO} /> : <CompactEmpty title="暂无单位巡检与资金统计" />) : hydLoading(ov)}
     </HudPanel>
   </>
 
@@ -230,9 +233,11 @@ export default function Project() {
     <Suspense fallback={<div className="loading">大坝安全监测沙盘加载中…</div>}><DamSafety3D project={cur} safetyPoints={spts} selectedPointId={scenePointId === undefined ? curP?.id : scenePointId} onPickPoint={pickPoint} /></Suspense>
     <div data-blockers="" style={{ position: 'absolute', zIndex: 40, left: 16, top: 168, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, maxWidth: 360 }}>
       <button type="button" className="hyd-3d-pill" style={{ boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
-      <div style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid rgba(251,191,36,.4)', background: 'rgba(69,36,8,.72)', pointerEvents: 'none' }}>
-        <StormGateCard storm={storm} />
-      </div>
+      {stormActive && (
+        <div style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid rgba(251,191,36,.4)', background: 'rgba(69,36,8,.72)', pointerEvents: 'none' }}>
+          <StormGateCard storm={storm} />
+        </div>
+      )}
     </div>
   </div>
   return <HudStage bg={<Map3D m={m} />}>
@@ -251,15 +256,25 @@ export default function Project() {
           <Icon n={rightOpen ? 'chevRight' : 'chevLeft'} s={14} /></span>
       </div>
       {mode === 'project' && <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />}
-      {mode === 'project' && <SupFloat pos="tl" style={{ top: 116, left: leftOpen ? HUD_COL_W + 20 : 24, maxWidth: 280 }}>
+      {mode === 'project' && <SupFloat pos="tl" style={{ top: 116, left: leftOpen ? HUD_COL_W + 20 : 24, maxWidth: 300 }}>
         <div className="row" style={{ gap: 8 }}>
           <button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🔬 大坝安全 3D 监测' : '🗺️ 工程分布'}</button>
           <button type="button" className={'hyd-hud-collapse-btn' + (!bothOpen ? ' on' : '')} onClick={toggleBothPanels}>{bothOpen ? '收起两侧 · 全屏三维' : '展开两侧面板'}</button>
         </div>
-        <div className="row">{[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}</div>
+        <div className="row">
+          {[1, 2, 3].map(s => <span key={s} className="sup-lg"><i style={{ background: HYD_SAFE[s][1] }} />{HYD_SAFE[s][0]}工程</span>)}
+          <CaliberPopover label="口径" title="工程风险分与大坝安全鉴定口径" align="left">
+            <div>风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检与资金执行综合评分。</div>
+            <div>大坝类别与超期年数按《水库大坝安全鉴定办法》统计（水库/水闸 6 年、泵站/堤防 10 年）。</div>
+          </CaliberPopover>
+        </div>
         <div className="row sup-mute">{kind || '全部'}{capped && d ? `（风险前 ${d.projects.length} 项内）` : ''} <b className="num" style={{ color: SUP_C.aqua }}>{ps.length}</b> 处 · 鉴定到期 <b className="num" style={{ color: SUP_C.warn }}>{dues.length}</b> 处</div>
-        <div className="row sup-mute">风险分 = 安全类别 + 鉴定到期 + 缺陷 + 巡检/资金执行 · 大坝类别与超期年数按《水库大坝安全鉴定办法》</div>
       </SupFloat>}
+      {mode === 'project' && (
+        <div className="hyd-storm-dock">
+          <StormSimBar scope="hydro" compact defaultCollapsed />
+        </div>
+      )}
       {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
         style={{ right: rightOpen ? HUD_COL_W + 20 : 24, top: 116 }}
         onClose={() => setPop(false)} rows={[

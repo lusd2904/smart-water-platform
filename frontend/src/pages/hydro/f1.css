@@ -20,6 +20,7 @@
 .hyd-f1-forecast-line { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; line-height: 1.35; color: var(--hud-t2); font-variant-numeric: tabular-nums; }
 .hyd-f1-forecast-line span { white-space: nowrap; }
 .hyd-f1-forecast-line b { color: #e2e8f0; font-weight: 600; margin-right: 3px; }
+.hyd-f1-def-muted { font-size: 11px; color: var(--hud-t3); white-space: nowrap; }
 .hyd-f1-toggle {
   height: 22px; padding: 0 8px; border-radius: 999px;
   border: 1px solid rgba(125, 211, 252, .34); background: rgba(10, 32, 60, .68); color: #cbeafe;
