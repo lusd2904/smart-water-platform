@@ -57,3 +57,54 @@
   .water-hud-chain { gap: 5px; }
   .water-hud-chain-pill { min-height: 26px; padding: 0 8px; font-size: 11px; }
 }
+
+/* T31 业务口径折叠气泡 & 紧凑空态条 */
+.sw-caliber-wrap { position: relative; display: inline-flex; align-items: center; vertical-align: middle; }
+.sw-caliber-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 6px;
+  border: 1px solid rgba(125, 211, 252, .24); border-radius: 999px;
+  background: rgba(10, 28, 52, .76); color: #9ec8e4; font: 500 11px/1 var(--font-sans, "PingFang SC", sans-serif);
+  cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s, background .15s;
+}
+.sw-caliber-btn:hover, .sw-caliber-btn.is-open { color: #f0f9ff; border-color: rgba(56, 189, 248, .55); background: rgba(14, 48, 82, .88); }
+.sw-caliber-btn.tone-warn { border-color: rgba(251, 191, 36, .34); color: #fcd34d; background: rgba(66, 38, 8, .56); }
+.sw-caliber-btn.tone-warn:hover, .sw-caliber-btn.tone-warn.is-open { border-color: rgba(251, 191, 36, .68); color: #fef3c7; background: rgba(88, 52, 10, .78); }
+.sw-caliber-btn.tone-muted { border-color: rgba(148, 163, 184, .26); color: #94a3b8; }
+.sw-caliber-ico {
+  display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px;
+  border-radius: 50%; border: 1px solid currentColor; font: 700 9px/1 Georgia, serif; font-style: italic; opacity: .9;
+}
+.sw-caliber-badge { font-style: normal; padding: 1px 5px; border-radius: 999px; background: rgba(56, 189, 248, .16); color: #7dd3fc; font-size: 10px; }
+.sw-caliber-btn.tone-warn .sw-caliber-badge { background: rgba(251, 191, 36, .18); color: #fde68a; }
+.sw-caliber-pop {
+  position: absolute; z-index: 160; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid rgba(125, 211, 252, .3);
+  background: linear-gradient(155deg, rgba(6, 20, 38, .98), rgba(4, 13, 27, .96));
+  box-shadow: 0 14px 36px rgba(2, 8, 22, .62); backdrop-filter: blur(18px);
+  color: #cbd5e1; font: 11.5px/1.55 var(--font-sans, "PingFang SC", sans-serif); text-align: left; white-space: normal;
+}
+.sw-caliber-pop.align-right { right: 0; }
+.sw-caliber-pop.align-left { left: 0; }
+.sw-caliber-pop.align-center { left: 50%; transform: translateX(-50%); }
+.sw-caliber-pop.dir-down { top: calc(100% + 6px); }
+.sw-caliber-pop.dir-up { bottom: calc(100% + 6px); }
+.sw-caliber-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid rgba(148, 195, 240, .14);
+  font-size: 12px; font-weight: 600; color: #e0f2fe;
+}
+.sw-caliber-x {
+  width: 20px; height: 20px; border: 0; border-radius: 6px; background: transparent;
+  color: #94a3b8; font-size: 15px; line-height: 1; cursor: pointer;
+}
+.sw-caliber-x:hover { background: rgba(148, 195, 240, .14); color: #fff; }
+.sw-caliber-body { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
+
+.sw-compact-empty {
+  display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 8px;
+  border: 1px dashed rgba(125, 211, 252, .18); background: rgba(8, 22, 42, .45);
+  color: #94b3cc; font-size: 11.5px; line-height: 1.35;
+}
+.sw-compact-empty-dot { width: 6px; height: 6px; border-radius: 50%; background: #475569; flex: none; }
+.sw-compact-empty-title { color: #cbd5e1; font-weight: 500; white-space: nowrap; }
+.sw-compact-empty-hint { color: #7e9bb5; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

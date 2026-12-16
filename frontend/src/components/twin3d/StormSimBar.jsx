@@ -242,12 +242,18 @@ const scopeMetrics = {
 
 export function StormSimBar({ scope = 'flood', compact = false, defaultCollapsed = false, className = '' }) {
   const { state, hydraulics, setPreset, setParams, togglePlay } = useStormSim()
-  const [collapsed, setCollapsed] = useState(Boolean(defaultCollapsed))
+  const [collapsed, setCollapsed] = useState(() => Boolean(defaultCollapsed) && !(Number(state?.rainMmH) > 0))
+  const [userToggled, setUserToggled] = useState(false)
   const [isFloating, setIsFloating] = useState(false)
   const barRef = useRef(null)
   const metrics = scopeMetrics[scope] || scopeMetrics.flood
   const activePreset = STORM_PRESETS.find(preset => preset.key === state.preset)
   const presetLabel = activePreset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '暴雨' : state.rainMmH >= 8 ? '中雨' : state.rainMmH > 0 ? '小雨' : '晴天基准')
+
+  useEffect(() => {
+    if (!defaultCollapsed || userToggled) return
+    setCollapsed(!(Number(state?.rainMmH) > 0 || state?.playing))
+  }, [defaultCollapsed, userToggled, state?.rainMmH, state?.playing])
 
   useEffect(() => {
     ensureStormHudStyles()
@@ -312,7 +318,7 @@ export function StormSimBar({ scope = 'flood', compact = false, defaultCollapsed
           aria-expanded={!collapsed}
           aria-label={collapsed ? '展开暴雨推演条' : '收起暴雨推演条'}
           title={collapsed ? '展开暴雨推演控制' : '收起为小胶囊'}
-          onClick={() => setCollapsed(prev => !prev)}
+          onClick={() => { setUserToggled(true); setCollapsed(prev => !prev) }}
         >
           <span aria-hidden="true">{collapsed ? '▴' : '▾'}</span>
           <span>{collapsed ? '展开' : '收起'}</span>

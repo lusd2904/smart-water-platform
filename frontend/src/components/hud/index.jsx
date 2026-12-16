@@ -6,6 +6,7 @@ import { Chart, fmt } from '../ui'
 // T23 驾驶舱统一 HUD 组件：各板块只组合，不再自造 KPI / 分段 / AI 卡样式（样式在 styles/hud-tokens.css）
 export { Icon }
 export { PATHS } from './Icon'
+export { CaliberPopover, CompactEmpty } from './CaliberPopover'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
 const isNum = v => typeof v === 'number' && !isNaN(v)

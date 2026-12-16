@@ -332,8 +332,8 @@ export default function Layout({ children }) {
     </div>
     {first && <div className="subnav">{first.children?.map(c =>
       <NavLink key={c.code} to={c.path}>{c.name}{c.aiModels > 0 && <span className="n">AI·{c.aiModels}</span>}</NavLink>)}</div>}
-    {/* 全局业务主线位置：放在副导航行左侧、绝对定位，不占 .page 高度，避免挤压大屏网格 */}
-    <div className="layout-chain" style={{ position: 'absolute', left: 28, top: 81, zIndex: 26, maxWidth: 'min(300px, 20vw)' }}>
+    {/* 全局业务主线位置：精简下拉胶囊放在副导航行左侧，悬停/点击展开上下游全链路 */}
+    <div className="layout-chain" style={{ position: 'absolute', left: 24, top: 82, zIndex: 32, maxWidth: 'min(260px, 22vw)' }}>
       <GlobalChainBreadcrumb compact />
     </div>
     <div className="page" key={ver}>{children}</div>

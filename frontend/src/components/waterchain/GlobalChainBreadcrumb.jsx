@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import { http } from '../../api'
@@ -69,6 +69,8 @@ export function GlobalChainBreadcrumb({ compact = false, className = '', style, 
   const app = useApp() || {}
   const [data, setData] = useState(null)
   const [loadError, setLoadError] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const wrapRef = useRef(null)
   const requestedLine = new URLSearchParams(location.search).get('line')
   const requestedStage = new URLSearchParams(location.search).get('stageKey')
   const returnPath = safeChainReturnPath(new URLSearchParams(location.search).get('from'))
@@ -86,6 +88,20 @@ export function GlobalChainBreadcrumb({ compact = false, className = '', style, 
     return () => { alive = false; controller.abort() }
   }, [app.ver])
 
+  useEffect(() => { setMenuOpen(false) }, [location.pathname, location.search])
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+    const onDown = e => { if (!wrapRef.current?.contains(e.target)) setMenuOpen(false) }
+    const onKey = e => { if (e.key === 'Escape') setMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
+
   const stages = useMemo(() => {
     const key = activeLine === 'physical' ? 'physicalStages' : 'opsStages'
     return data?.[key]?.length ? data[key] : fallbackStages(activeLine)
@@ -96,18 +112,42 @@ export function GlobalChainBreadcrumb({ compact = false, className = '', style, 
   const previous = stages[currentIndex - 1]
   const next = stages[currentIndex + 1]
   const status = STATUS[current.status] || (loadError ? '接口暂不可用' : '状态未知')
-  const go = href => { if (href) navigate(href) }
+  const go = href => { if (href) { setMenuOpen(false); navigate(href) } }
   const crumb = item => <li key={item.key} className={item.key === current.key ? 'current' : ''}>{item.key === current.key ? <span aria-current="step">{item.name}<small>{STATUS[item.status] || status}</small></span> : <a href={stageHref(item, activeLine, location)} onClick={event => { event.preventDefault(); go(stageHref(item, activeLine, location)) }}>{item.name}</a>}</li>
 
-  return <nav className={('wc-global-chain ' + (compact ? 'compact ' : '') + className).trim()} style={style} aria-label="全局业务主线位置" data-line={activeLine} data-stage={current.key}>
-    <span className="wc-global-label">{activeLine === 'physical' ? '水循环' : '事件处置'}</span>
-    {compact ? <div className="wc-global-neighbors">
-      {previous ? <a href={stageHref(previous, activeLine, location)} onClick={event => { event.preventDefault(); go(stageHref(previous, activeLine, location)) }} aria-label={'上游：' + previous.name}>‹ {previous.name}</a> : <span className="wc-global-muted">起点</span>}
-      <strong title={current.dataNote || ''}>{current.name}<small>{status}</small></strong>
-      {next ? <a href={stageHref(next, activeLine, location)} onClick={event => { event.preventDefault(); go(stageHref(next, activeLine, location)) }} aria-label={'下游：' + next.name}>{next.name} ›</a> : <span className="wc-global-muted">终点</span>}
-    </div> : <ol>{stages.map(crumb)}</ol>}
-    {returnPath && <a className="wc-global-return" href={returnPath} onClick={event => { event.preventDefault(); go(returnPath) }}>返回来源</a>}
-    {loadError && <span className="wc-global-error">统计暂不可用</span>}
+  return <nav ref={wrapRef} className={('wc-global-chain ' + (compact ? 'compact ' : '') + (menuOpen ? 'is-open ' : '') + className).trim()} style={style} aria-label="全局业务主线位置" data-line={activeLine} data-stage={current.key}>
+    {compact ? <>
+      <button type="button" className="wc-compact-trigger" onClick={() => setMenuOpen(v => !v)} aria-expanded={menuOpen} aria-haspopup="true"
+        title={`${activeLine === 'physical' ? '水循环主线' : '事件处置闭环'} · ${current.name}（${status}）`}>
+        <span className="wc-global-label">{activeLine === 'physical' ? '水循环' : '事件闭环'}</span>
+        <strong className="wc-compact-cur">{current.name}</strong>
+        <span className="wc-compact-chev" aria-hidden="true">{menuOpen ? '▴' : '▾'}</span>
+      </button>
+      {returnPath && <a className="wc-global-return" href={returnPath} onClick={event => { event.preventDefault(); go(returnPath) }}>返回来源</a>}
+      {menuOpen && <div className="wc-compact-pop" role="dialog" aria-label="业务主线上下游导航">
+        <div className="wc-compact-head">
+          <span>{activeLine === 'physical' ? '城市水循环全链路' : '事件监测与处置闭环'}</span>
+          <small className="wc-compact-status">{status}</small>
+        </div>
+        <div className="wc-global-neighbors">
+          {previous ? <a href={stageHref(previous, activeLine, location)} onClick={event => { event.preventDefault(); go(stageHref(previous, activeLine, location)) }} aria-label={'上游：' + previous.name}>‹ {previous.name}</a> : <span className="wc-global-muted">起点</span>}
+          <strong title={current.dataNote || ''}>{current.name}</strong>
+          {next ? <a href={stageHref(next, activeLine, location)} onClick={event => { event.preventDefault(); go(stageHref(next, activeLine, location)) }} aria-label={'下游：' + next.name}>{next.name} ›</a> : <span className="wc-global-muted">终点</span>}
+        </div>
+        {current.dataNote && <p className="wc-compact-note">{current.dataNote}</p>}
+        <ol className="wc-compact-steps">{stages.map((item, idx) => <li key={item.key} className={item.key === current.key ? 'current' : ''}>
+          {item.key === current.key
+            ? <span aria-current="step"><i>{String(idx + 1).padStart(2, '0')}</i>{item.name}</span>
+            : <a href={stageHref(item, activeLine, location)} onClick={event => { event.preventDefault(); go(stageHref(item, activeLine, location)) }}><i>{String(idx + 1).padStart(2, '0')}</i>{item.name}</a>}
+        </li>)}</ol>
+        {loadError && <span className="wc-global-error">业务线统计暂不可用，已展示默认链路</span>}
+      </div>}
+    </> : <>
+      <span className="wc-global-label">{activeLine === 'physical' ? '水循环' : '事件处置'}</span>
+      <ol>{stages.map(crumb)}</ol>
+      {returnPath && <a className="wc-global-return" href={returnPath} onClick={event => { event.preventDefault(); go(returnPath) }}>返回来源</a>}
+      {loadError && <span className="wc-global-error">统计暂不可用</span>}
+    </>}
   </nav>
 }
 
