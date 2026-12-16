@@ -48,6 +48,7 @@ function controlTexture() {
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = [], pumps = []
+  const lowGpu = Boolean(opts.lowGpu || opts.engine?.lowGpu || opts.lowEnd), detail = !lowGpu
   const steelBlue = M.steel.clone(); steelBlue.color.setHex(P.steelBlue)
   const deck = 2.85, waterY = 1.75
   pb.box(22, 0.35, 14, 0, 0, 0, M.concreteDark)
@@ -65,7 +66,7 @@ export function build(opts = {}) {
   // 倾斜细格栅、各渠检修桥和栅渣提升箱。
   for (const z of [-3.9, 0, 3.9]) {
     for (const dz of [-1.55, 1.55]) pipe(pb, [[-8.9, 0.65, z + dz], [-7.9, 3.15, z + dz]], 0.065, M.steel)
-    for (let k = 0; k < 25; k++) pipe(pb, [[-8.9, 0.65, z - 1.5 + k * 0.125], [-7.9, 3.15, z - 1.5 + k * 0.125]], 0.016, M.chrome)
+    for (let k = 0; k < (detail ? 25 : 13); k++) pipe(pb, [[-8.9, 0.65, z - 1.5 + k * 3 / (detail ? 24 : 12)], [-7.9, 3.15, z - 1.5 + k * 3 / (detail ? 24 : 12)]], detail ? 0.016 : 0.024, M.chrome)
     pb.box(0.8, 0.45, 2.9, -7.85, 3.05, z, steelBlue)
     pb.cyl(0.13, 0.45, -7.85, 3.66, z, M.motorBlue, 16, Math.PI / 2)
   }
@@ -82,11 +83,11 @@ export function build(opts = {}) {
     for (const x of [-3.3, 0.1, 3.5, 6.9, 10.3]) pb.box(0.22, 4.4, 0.24, x, deck + 0.22, z, steelBlue)
     for (const y of [4.2, 5.8, 7.1]) pb.boxC(13.8, 0.07, 0.11, 3.5, y, z, steelBlue)
     // Tight standing seams make the insulated metal cladding read at facility scale.
-    for (let x = -3.15; x <= 10.2; x += 0.42) pb.boxC(0.035, 2.55, 0.045, x, 4.05, z + Math.sign(z) * 0.035, steelBlue)
+    if (detail) for (let x = -3.15; x <= 10.2; x += 0.42) pb.boxC(0.035, 2.55, 0.045, x, 4.05, z + Math.sign(z) * 0.035, steelBlue)
     // High-side clerestory glazing sits above the insulated wall panels.
     for (let x = -2.9; x <= 9.4; x += 1.55) {
       pb.boxC(1.34, 0.66, 0.035, x, 6.4, z + Math.sign(z) * 0.045, M.glass)
-      for (const dx of [-0.7, 0.7]) pb.boxC(0.045, 0.78, 0.08, x + dx, 6.4, z + Math.sign(z) * 0.08, steelBlue)
+    if (detail) for (const dx of [-0.7, 0.7]) pb.boxC(0.045, 0.78, 0.08, x + dx, 6.4, z + Math.sign(z) * 0.08, steelBlue)
     }
     for (const y of [6.02, 6.78]) pb.boxC(13.5, 0.055, 0.08, 3.4, y, z + Math.sign(z) * 0.08, steelBlue)
   }
@@ -108,17 +109,17 @@ export function build(opts = {}) {
   for (const z of [-6, -3, 0, 3, 6]) roofPB.boxC(14.1, 0.09, 0.09, 3.45, 7.83 - Math.abs(z) * 0.11, z, steelBlue)
   for (const s of [-1, 1]) roofPB.boxC(14.2, 0.04, 6.28, 3.5, 7.51, s * 3.1, M.roof, -s * 0.11)
   // Roof exhaust fans and raised curbs are part of the removable roof assembly.
-  for (const x of [-1.7, 4.8, 9.0]) {
+  for (const x of (detail ? [-1.7, 4.8, 9.0] : [4.8])) {
     roofPB.boxC(1.45, 0.18, 1.25, x, 7.47, 0, steelBlue)
     roofPB.cyl(0.42, 0.38, x, 7.78, 0, M.darkGray, 20)
     roofPB.cyl(0.34, 0.08, x, 7.99, 0, M.chrome, 20)
-    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; roofPB.boxC(0.07, 0.035, 0.58, x + Math.cos(a) * 0.13, 8.04, Math.sin(a) * 0.13, M.steel, 0, -a) }
+    for (let k = 0; k < (detail ? 6 : 3); k++) { const a = k * Math.PI / (detail ? 3 : 1.5); roofPB.boxC(0.07, 0.035, 0.58, x + Math.cos(a) * 0.13, 8.04, Math.sin(a) * 0.13, M.steel, 0, -a) }
     roofPB.boxC(1.65, 0.08, 1.45, x, 8.1, 0, M.roof)
   }
   for (const m of roofPB.build(group)) m.userData.roof = true
   // 高架双轨、横跨泵列的黄色桥梁、吊车和真实开放吊钩。
   for (const z of [-5.45, 5.45]) { pb.boxC(13.4, 0.26, 0.22, 3.5, 6.45, z, steelBlue); pb.boxC(13.4, 0.07, 0.1, 3.5, 6.62, z, M.chrome) }
-  const crane = new THREE.Group(); crane.name = '电动单梁桥式起重机'
+  const crane = new THREE.Group(); crane.name = lowGpu ? '电动葫芦桥式检修行车' : '电动双梁桥式起重机'
   const cp = new PartBuilder(); cp.boxC(0.42, 0.4, 11.4, -1.8, 6.85, 0, M.yellow)
   for (const z of [-5.45, 5.45]) { cp.boxC(1.1, 0.2, 0.45, -1.8, 6.72, z, steelBlue); cp.cyl(0.12, 0.35, -1.8, 6.65, z, M.chrome, 16, Math.PI / 2) }
   cp.boxC(0.75, 0.28, 0.8, -1.8, 7.12, 0, M.motorBlue)
@@ -150,7 +151,10 @@ export function build(opts = {}) {
     pp.cyl(0.43, 0.95, 0, 4.95, 0, M.motorBlue, 24)
     pp.cyl(0.47, 0.12, 0, 5.47, 0, M.darkGray, 24)
     pp.box(0.38, 0.25, 0.3, 0.5, 4.8, 0, M.motorBlue)
-    for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8; pp.boxC(0.035, 0.74, 0.06, Math.cos(a) * 0.43, 4.95, Math.sin(a) * 0.43, M.motorBlue, 0, -a, 0) }
+    for (let k = 0; k < (detail ? 16 : 8); k++) { const a = k * Math.PI / (detail ? 8 : 4); pp.boxC(0.035, 0.74, 0.06, Math.cos(a) * 0.43, 4.95, Math.sin(a) * 0.43, M.motorBlue, 0, -a, 0) }
+    // 联轴器护罩、橡胶软接头、微阻缓闭止回阀及出水电动蝶阀执行机构。
+    pp.cyl(0.25, 0.22, 0, 4.23, 0, M.yellow, detail ? 20 : 10)
+    pp.cyl(0.28, 0.24, 2.32, 4, 0, M.rubber, detail ? 20 : 10, 0, 0, Math.PI / 2)
     pipe(pp, [[0, 3.9, 0], [0.55, 4.0, 0], [6.5, 4.0, 0]], 0.2, M.pipeBlue)
     // 止回阀阀盖和双法兰、电动闸阀执行器。
     for (const x of [1.3, 1.85, 3.0, 3.45, 6.2]) pp.cyl(0.29, 0.09, x, 4.0, 0, M.chrome, 20, 0, 0, Math.PI / 2)
@@ -176,7 +180,6 @@ export function build(opts = {}) {
   equip.push({ key: 'intake-plc', category: '控制柜', name: '取水泵房配电控制柜', object: panel })
   for (let i = 0; i < 15; i++) pb.box(0.25, 0.045, 0.9, -5.7 + i * 0.24, (i + 1) * 3.07 / 15, 6.25, M.grating)
   pipe(pb, [[-5.8, 1.25, 6.7], [-2.1, 4.1, 6.7]], 0.025, M.railing)
-  pb.build(group)
   const waterMat = M.waterMixed.clone(); waterMat.color.setHex(P.white); waterMat.map = waterTexture(); waterMat.depthWrite = false
   const water = new THREE.Mesh(new THREE.PlaneGeometry(9.9, 11.2), waterMat); water.rotation.x = -Math.PI / 2; water.position.set(-5.3, waterY, 0); water.renderOrder = 1; group.add(water)
   // Exposed river forebay, sloped riprap bank and three screened intake mouths.
@@ -193,10 +196,11 @@ export function build(opts = {}) {
   const riverMat = M.waterMixed.clone(); riverMat.color.setHex(P.white); riverMat.map = waterTexture(); riverMat.depthWrite = false
   const river = new THREE.Mesh(new THREE.PlaneGeometry(7.1, 12.2), riverMat); river.rotation.x = -Math.PI / 2; river.position.set(-14.15, 1.82, 0); river.renderOrder = 1; group.add(river)
   const suctionArrows = new THREE.Group(); suctionArrows.name = '取水口吸入流线'
-  for (const z of [-3.9, 0, 3.9]) for (let j = 0; j < 3; j++) {
-    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), new THREE.MeshBasicMaterial({ color: P.bubbleGlow, transparent: true, opacity: 0.82 }))
-    bead.userData.flow = { z, phase: j / 3 }; suctionArrows.add(bead)
-  }
+  const flowCount = detail ? 9 : 3, flowGeo = new THREE.SphereGeometry(0.075, detail ? 8 : 5, detail ? 6 : 4)
+  const flowMat = new THREE.MeshBasicMaterial({ color: P.bubbleGlow, transparent: true, opacity: 0.82 })
+  const flowBeads = new THREE.InstancedMesh(flowGeo, flowMat, flowCount), flowDummy = new THREE.Object3D(), flowStates = []
+  flowBeads.name = '取水口吸入流线颗粒'; suctionArrows.add(flowBeads)
+  for (let i = 0; i < flowCount; i++) flowStates.push({ z: [-3.9, 0, 3.9][Math.floor(i / (detail ? 3 : 1))], phase: (i % (detail ? 3 : 1)) / (detail ? 3 : 1) })
   group.add(suctionArrows)
   // Vacuum priming vessels are visible beside the discharge manifold.
   for (const z of [-2.1, 2.1]) {
@@ -204,7 +208,6 @@ export function build(opts = {}) {
     pb.cyl(0.31, 0.12, 5.9, 4.58, z, M.darkGray, 18); pb.cyl(0.31, 0.12, 5.9, 5.92, z, M.darkGray, 18)
     pipe(pb, [[5.9, 4.6, z], [6.5, 4.0, z], [6.5, 4.0, 4.1]], 0.065, M.pipeBlue)
   }
-  pb.build(group)
   const ring = statusRing(21.3, 13.3); group.add(ring)
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1.0, 0)
@@ -228,8 +231,8 @@ export function build(opts = {}) {
     })
   }
   group.userData.updateState = updateState
-  group.userData.animate = (t, dt, state) => {
-    updateState(state)
+  group.userData.animate = (t, dt, status, stormIntensity = 0) => {
+    updateState(typeof status === 'object' ? { ...status, stormIntensity: status.stormIntensity ?? stormIntensity } : { status, stormIntensity })
     for (const p of pumps) if (p.status === 'run') p.rotor.rotation.y += Math.max(0, dt || 0) * 12
     if (current === 'run') waterMat.map.offset.x = -(t * 0.025) % 1
     water.position.y = waterY + Math.sin(t * 1.3) * 0.015
@@ -238,11 +241,12 @@ export function build(opts = {}) {
     waterMat.color.copy(raw); riverMat.color.copy(raw)
     waterMat.opacity = 0.78 + dirty * 0.14; riverMat.opacity = 0.73 + dirty * 0.2
     if (current === 'run') riverMat.map.offset.x = -(t * (0.04 + stormIntensity * 0.11)) % 1
-    suctionArrows.children.forEach((bead, i) => {
-      const phase = (t * (0.22 + stormIntensity * 0.3) + bead.userData.flow.phase) % 1
-      bead.position.set(-17.4 + phase * 4.5, 1.95 + Math.sin(t * 3 + i) * 0.07, bead.userData.flow.z)
-      bead.visible = current === 'run'
+    flowStates.forEach((flow, i) => {
+      const phase = (t * (0.22 + stormIntensity * 0.3) + flow.phase) % 1
+      flowDummy.position.set(-17.4 + phase * 4.5, 1.95 + Math.sin(t * 3 + i) * 0.07, flow.z)
+      flowDummy.updateMatrix(); flowBeads.setMatrixAt(i, flowDummy.matrix)
     })
+    flowBeads.instanceMatrix.needsUpdate = true; flowBeads.visible = current === 'run'
   }
   updateState(opts)
   return group

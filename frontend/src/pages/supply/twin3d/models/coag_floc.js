@@ -37,6 +37,8 @@ function waterTexture() {
 export function build(opts = {}) {
   const group = new THREE.Group(); group.name = opts.id || meta.type
   const pb = new PartBuilder(), equip = [], mixers = [], waters = []
+  const lowGpu = Boolean(opts.lowGpu || opts.engine?.lowGpu || opts.lowEnd), detail = !lowGpu
+  if (detail) group.userData.detailTier = 'industrial'
   const H = 4.65, WL = 4.08, bounds = [-13.15, -7.4, -0.8, 5.8, 13.15]
   const plate = M.steel.clone(); plate.color.setHex(P.steelBlue)
   const chem = M.pipeGray.clone(); chem.color.setHex(P.lineChem)
@@ -71,7 +73,7 @@ export function build(opts = {}) {
   // 明确可通行的 +Z 格栅走道、-Z 连廊以及四座搅拌桥。
   for (const z of [-6.2, 6.2]) {
     for (const dz of [-0.42, 0.42]) pb.box(26.5, 0.16, 0.08, 0, H, z + dz, M.steel)
-    for (let x = -13.1; x < 13.2; x += 0.17) pb.box(0.035, 0.04, 0.9, x, H + 0.16, z, M.grating)
+    for (let x = -13.1; x < 13.2; x += detail ? 0.17 : 0.42) pb.box(0.035, 0.04, 0.9, x, H + 0.16, z, M.grating)
     rail(pb, -13.1, z + Math.sign(z) * 0.45, 13.1, z + Math.sign(z) * 0.45, H + 0.2)
   }
   const centers = bounds.slice(0, -1).map((x, i) => (x + bounds[i + 1]) / 2)
@@ -80,25 +82,26 @@ export function build(opts = {}) {
   for (let step = 0; step < 12; step++) {
     const x = -12.2 + step * 0.34, y = 0.42 + step * 0.34
     pb.boxC(0.38, 0.08, 1.15, x, y, 6.05, M.grating)
-    pipe(pb, [[x - 0.14, y + 0.08, 5.48], [x + 0.2, y + 0.42, 5.48]], 0.035, M.steel)
-    pipe(pb, [[x - 0.14, y + 0.08, 6.62], [x + 0.2, y + 0.42, 6.62]], 0.035, M.steel)
+    pipe(pb, [x - 0.14, y + 0.08, 5.48], [x + 0.2, y + 0.42, 5.48], 0.035, M.steel)
+    pipe(pb, [x - 0.14, y + 0.08, 6.62], [x + 0.2, y + 0.42, 6.62], 0.035, M.steel)
   }
   for (const z of [5.46, 6.64]) {
-    pipe(pb, [[-12.3, 1.48, z], [-8.55, 5.18, z]], 0.035, M.yellow)
+    pipe(pb, [-12.3, 1.48, z], [-8.55, 5.18, z], 0.035, M.yellow)
     for (let step = 0; step < 12; step += 3) {
       const x = -12.2 + step * 0.34, y = 0.42 + step * 0.34
-      pipe(pb, [[x, y + 0.08, z], [x, y + 1.0, z]], 0.03, M.yellow)
+      pipe(pb, [x, y + 0.08, z], [x, y + 1.0, z], 0.03, M.yellow)
     }
   }
   // 搅拌机机架、电机散热片为静态；传动轴与两层桨叶独立旋转。
   centers.forEach((x, i) => {
-    const unit = new THREE.Group(); unit.position.x = x; unit.name = i ? i + '#渐减速絮凝搅拌机' : '快速机械混合搅拌机'
+    const unit = new THREE.Group(); unit.position.x = x; unit.name = (i ? i + '#变频框式絮凝搅拌机' : '变频桨叶快速混合搅拌机') + '（摆线针轮减速机）'
     const mp = new PartBuilder()
     mp.box(1.05, 0.1, 0.9, 0, 4.78, 0, M.darkGray)
     mp.add(roundedBoxGeo(0.52, 0.28, 0.5, 0.05), M.darkGray, 0, 5.03, 0)
+    mp.add(roundedBoxGeo(0.38, 0.34, 0.38, 0.04), M.steel, 0, 4.76, 0)
     mp.cyl(0.23, 0.47, 0, 5.38, 0, M.motorBlue, 20)
     mp.cyl(0.26, 0.08, 0, 5.68, 0, M.darkGray, 20)
-    for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6; mp.boxC(0.025, 0.36, 0.035, Math.cos(a) * 0.23, 5.38, Math.sin(a) * 0.23, M.motorBlue, 0, -a, 0) }
+    for (let k = 0; k < (detail ? 12 : 6); k++) { const a = k * Math.PI / (detail ? 6 : 3); mp.boxC(0.025, 0.36, 0.035, Math.cos(a) * 0.23, 5.38, Math.sin(a) * 0.23, M.motorBlue, 0, -a, 0) }
     mp.build(unit)
     const rotor = new THREE.Group(), rp = new PartBuilder()
     rp.cyl(i ? 0.065 : 0.05, 3.9, 0, 3.0, 0, M.steel, 12)
@@ -127,6 +130,10 @@ export function build(opts = {}) {
     dp.add(new THREE.TorusGeometry(0.07, 0.015, 6, 14), M.chrome, x, 5.53, 5.3, Math.PI / 2)
   }
   pipe(dp, [-12.1, 5.7, 5.3], [-9.0, 5.7, 5.3], 0.035, chem)
+  // PAC/PAM 支路电磁流量计与带显示表头的测量短管。
+  dp.cyl(0.105, 0.22, -10.05, 5.7, 5.3, M.chrome, detail ? 20 : 10, 0, 0, Math.PI / 2)
+  dp.boxC(0.2, 0.12, 0.16, -10.05, 5.9, 5.3, M.motorBlue)
+  dp.cyl(0.045, 0.035, -10.05, 5.98, 5.3, M.ivory, detail ? 16 : 8)
   pipe(dp, [-9, 5.7, 5.3], [-9, 5.7, 2], 0.035, chem)
   pipe(dp, [-9, 5.7, 2], [-9, 3.5, 2], 0.035, chem)
   // Separate blue PAM header and injection riser feed the final flocculation cells.
@@ -152,20 +159,21 @@ export function build(opts = {}) {
   const lamps = signalTower(group, 11.7, 5.6, 5.05, 0.12)
   equip.push({ key: 'turbidity-monitor', category: '在线仪表', name: analyzer.name, object: analyzer })
   // 连续色阶由微浊黄绿过渡至青绿；纹理独立滚动且不逐帧生成贴图。
-  const baseColors = [P.influent, P.influentTint, P.teal, P.clarified], tex = waterTexture(), flocs = new THREE.Group()
+  const baseColors = [P.influent, P.influentTint, P.teal, P.clarified], tex = waterTexture(), flocs = new THREE.Group(), flocBatches = [], flocDummy = new THREE.Object3D()
   for (let i = 0; i < 4; i++) {
     const map = tex.clone(); map.repeat.set(1.5, 2.5)
     const mat = new THREE.MeshStandardMaterial({ map, color: baseColors[i], roughness: 0.18, metalness: 0.05, transparent: true, opacity: i ? 0.72 : 0.85, depthWrite: false })
     const w = bounds[i + 1] - bounds[i] - 0.32
     const water = new THREE.Mesh(new THREE.PlaneGeometry(w, 11.9), mat); water.rotation.x = -Math.PI / 2; water.position.set(centers[i], WL, 0); water.renderOrder = 1; group.add(water); waters.push(water)
     // Suspended alum floc is dense at the inlet and progressively settles downstream.
-    const count = 34 - i * 5
-    for (let j = 0; j < count; j++) {
-      const size = 0.045 + (j % 4) * 0.018
-      const dot = new THREE.Mesh(new THREE.IcosahedronGeometry(size, 1), new THREE.MeshStandardMaterial({ color: i < 2 ? '#d6c8a4' : '#b9c7b7', roughness: 0.9, transparent: true, opacity: 0.8 }))
-      dot.userData.floc = { cell: i, phase: (j * 0.61803398875) % 1, z: -5.5 + (j * 1.73) % 11, drift: 0.35 + (j % 5) * 0.1 }
-      dot.position.set(centers[i] - w * 0.42 + dot.userData.floc.phase * w * 0.84, 1.15 + (j * 0.37) % 2.8, dot.userData.floc.z); flocs.add(dot)
-    }
+    const count = detail ? 34 - i * 5 : Math.ceil((34 - i * 5) / 4)
+    const particles = Array.from({ length: count }, (_, j) => ({
+      phase: (j * 0.61803398875) % 1, z: -5.5 + (j * 1.73) % 11, drift: 0.35 + (j % 5) * 0.1, size: 0.045 + (j % 4) * 0.018, settle: 0, yPhase: (j * 0.37) % 2.8,
+    }))
+    const geometry = new THREE.IcosahedronGeometry(detail ? 0.06 : 0.055, detail ? 1 : 0)
+    const material = new THREE.MeshStandardMaterial({ color: i < 2 ? '#d6c8a4' : '#b9c7b7', roughness: 0.9, transparent: true, opacity: 0.8 })
+    const instances = new THREE.InstancedMesh(geometry, material, count); instances.name = '第' + (i + 1) + '格絮体颗粒实例'; flocs.add(instances)
+    flocBatches.push({ instances, particles, cell: i, width: w })
   }
   group.add(flocs)
   pb.build(group)
@@ -177,17 +185,17 @@ export function build(opts = {}) {
   const updateState = (state = {}) => {
     const s = typeof state === 'string' ? { status: state } : state || {}
     if (s.status) current = s.status
+    if (s.stormIntensity != null) stormIntensity = THREE.MathUtils.clamp(Number(s.stormIntensity) || 0, 0, 1)
     if (s.mixers) mixers.forEach((m, i) => { const value = s.mixers[m.key] ?? s.mixers[i]; m.status = value === false ? 'idle' : typeof value === 'string' ? value : value?.status || 'run' })
     const value = s.turbidity == null || !Number.isFinite(Number(s.turbidity)) ? null : Math.max(0, Number(s.turbidity))
     if (value !== turbidity) {
       turbidity = value; warning = value > 15
       const amount = value == null ? 0 : THREE.MathUtils.clamp((value - 2) / 60, 0, 0.65), dirty = new THREE.Color(P.influent)
       waters.forEach((w, i) => w.material.color.setHex(baseColors[i]).lerp(dirty, amount))
-      flocs.children.forEach(dot => {
-        const stage = dot.userData.floc.cell, settle = value == null ? 0 : THREE.MathUtils.clamp(stage * 0.2 + value / 240, 0, 0.82)
-        dot.material.color.set(stage < 2 ? '#d6c8a4' : '#b9c7b7')
-        dot.material.opacity = 0.78 - stage * 0.12
-        dot.userData.settle = settle
+      flocBatches.forEach(batch => {
+        const stage = batch.cell, settle = value == null ? 0 : THREE.MathUtils.clamp(stage * 0.2 + value / 240, 0, 0.82)
+        batch.instances.material.opacity = 0.78 - stage * 0.12
+        batch.particles.forEach(particle => { particle.settle = settle })
       })
       const color = value == null ? P.offline : warning ? statusColor.idle : statusColor.run; indicator.material.color.setHex(color); indicator.material.emissive.setHex(color)
       const g = displayTex.image.getContext('2d'); g.fillStyle = C.labelBg; g.fillRect(0, 0, 512, 192); g.fillStyle = value == null ? C.idle : warning ? C.idle : C.labelText; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 44px sans-serif'; g.fillText(value == null ? '浊度 缺测' : '浊度 ' + value.toFixed(1) + ' NTU', 256, 96); displayTex.needsUpdate = true
@@ -199,15 +207,24 @@ export function build(opts = {}) {
     else { const color = current === 'missing' || current === 'offline' ? P.offline : warning ? P.idle : P.run; indicator.material.color.setHex(color); indicator.material.emissive.setHex(color) }
   }
   group.userData.updateState = updateState
-  group.userData.animate = (t, dt, state) => {
-    updateState(state)
+  let stormIntensity = 0
+  group.userData.animate = (t, dt, status, stormIntensity = 0) => {
+    updateState(typeof status === 'object' ? { ...status, stormIntensity: status.stormIntensity ?? stormIntensity } : { status, stormIntensity })
     if (current === 'run') mixers.forEach(m => { if (m.status === 'run') m.rotor.rotation.y += Math.max(0, dt || 0) * m.speed })
-    waters.forEach((w, i) => { w.position.y = WL + Math.sin(t * (2 - i * 0.35)) * (0.018 - i * 0.003); if (current === 'run') w.material.map.offset.x = -(t * (0.03 - i * 0.007)) % 1 })
-    flocs.children.forEach((dot, i) => {
-      const f = dot.userData.floc, spread = 0.7 + f.cell * 0.18
-      dot.position.y = 1.0 + ((2.9 - (dot.userData.settle || 0) * 1.45 + Math.sin(t * f.drift + i) * 0.18 + ((t * f.drift * 0.12 + f.phase) % 1) * 0.65) % 3.25)
-      dot.position.z = f.z + Math.sin(t * 0.3 + i) * spread
-      dot.visible = current !== 'fault'
+    waters.forEach((w, i) => {
+      const dirty = THREE.MathUtils.clamp(stormIntensity * 0.45, 0, 0.45)
+      w.material.color.setHex(baseColors[i]).lerp(new THREE.Color(P.influentDeep), dirty)
+      w.position.y = WL + Math.sin(t * (2 - i * 0.35)) * (0.018 - i * 0.003)
+      if (current === 'run') w.material.map.offset.x = -(t * (0.03 - i * 0.007)) % 1
+    })
+    flocBatches.forEach(batch => {
+      batch.particles.forEach((f, i) => {
+        const spread = 0.7 + batch.cell * 0.18
+        const x = bounds[batch.cell] + batch.width * (0.08 + f.phase * 0.84)
+        const y = 1.0 + ((2.9 - f.settle * 1.45 + Math.sin(t * f.drift + i) * 0.18 + ((t * f.drift * 0.12 + f.phase) % 1) * 0.65) % 3.25)
+        flocDummy.position.set(x, y, f.z + Math.sin(t * 0.3 + i) * spread); flocDummy.scale.setScalar(f.size / 0.06); flocDummy.updateMatrix(); batch.instances.setMatrixAt(i, flocDummy.matrix)
+      })
+      batch.instances.instanceMatrix.needsUpdate = true; batch.instances.visible = current !== 'fault'
     })
   }
   updateState(opts)
