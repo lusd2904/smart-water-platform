@@ -8,6 +8,11 @@ import './pro.css'
 
 const DIMENSIONS = ['供水产销差控制', '吨水全成本', '出水综合达标率', '单位绿电与低碳指数']
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const nrwValue = (...sources) => {
+  const value = sources.flatMap(source => [source?.nrwRate, source?.nrwPct, source?.nrwScore, source?.supplyNrw, source?.nrw, source?.nonRevenueWaterRate, source?.physicalLossPct]).map(number).find(value => value != null)
+  return value != null && value >= 0 && value <= 1 ? value * 100 : value
+}
+const nrwScoreValue = (...sources) => sources.map(source => number(source?.nrwScore)).find(value => value != null)
 export default function BenchmarkRadar({ rows, currentId, onSelect, costData, resources, regionData, supply, plants, flat, ext }) {
   const [level, setLevel] = useState('region')
   const [regionId, setRegionId] = useState(null)
@@ -34,9 +39,11 @@ export default function BenchmarkRadar({ rows, currentId, onSelect, costData, re
       const flow = hasCarbon ? sumKnown(carbon.map(r => r.inflow)) : null
       const green = hasCarbon ? sumKnown(carbon.map(r => (number(r.pv_gen) || 0) + (number(r.gen) || 0))) : null
       const supplyScope = supplyForRegion(supply, group.region)
+      const extEntity = (ext?.regions || ext?.groups || ext?.plants || []).find(row => String(row.regionId ?? row.plantId ?? row.id) === String(group.id))
+      const nrwSources = level === 'region' ? [supplyScope, group.region, extEntity] : [extEntity, group.members[0]]
       const rates = group.members.map(r => number(compliance.get(String(r.id))?.dailyCompRate))
       return { ...group, costTon: cost?.ton ?? null,
-        nrw: level === 'region' ? number(supplyScope?.nrw) : null,
+        nrw: nrwScoreValue(...nrwSources) == null ? nrwValue(...nrwSources) : 100 - nrwScoreValue(...nrwSources), nrwScore: nrwScoreValue(...nrwSources),
         dailyCompRate: rates.every(v => v != null) ? rates.reduce((s, rate, i) => s + rate * group.members[i].inflow, 0) / sum('inflow') : null,
         carbonIntensity: hasCarbon ? sumKnown(carbon.map(r => r.netKg)) / flow : null,
         greenShare: power > 0 ? Math.min(100, green / power * 100) : null,
@@ -50,9 +57,13 @@ export default function BenchmarkRadar({ rows, currentId, onSelect, costData, re
     const mean = DIMENSIONS.map((_, i) => { const values = entities.map(r => r.scores[i]).filter(v => v != null); return values.length ? values.reduce((s, v) => s + v, 0) / values.length : null })
     const best = DIMENSIONS.map((_, i) => { const values = entities.map(r => r.scores[i]).filter(v => v != null); return values.length ? Math.max(...values) : null })
     return {
-      tooltip: { trigger: 'item', confine: true, formatter: p => escape(p.name) + '<br/>' + DIMENSIONS.map((name, i) => name + '：' + (p.value[i] == null ? '待接入' : fmt(p.value[i], 1) + ' 分')).join('<br/>') },
+      tooltip: { trigger: 'item', confine: true, formatter: p => {
+        const scored = DIMENSIONS.map((name, i) => name + '：' + (p.value[i] == null ? '待接入' : fmt(p.value[i], 1) + ' 分')).join('<br/>')
+        const measured = p.seriesName === cur.name ? '<br/>实际指标：NRW ' + (cur.nrw == null ? '—' : fmt(cur.nrw, 1) + '%') + ' · 全成本 ' + (cur.costTon == null ? '—' : fmt(cur.costTon, 3) + ' 元/m³') + ' · 达标率 ' + (cur.dailyCompRate == null ? '—' : fmt(cur.dailyCompRate, 1) + '%') + ' · 绿电占比 ' + (cur.greenShare == null ? '—' : fmt(cur.greenShare, 1) + '%') : ''
+        return escape(p.name) + '<br/>' + scored + measured
+      } },
       legend: { bottom: 0, textStyle: { color: '#9cc9f0', fontSize: 10 }, itemWidth: 12 },
-      radar: { center: ['50%', '46%'], radius: '59%', indicator: DIMENSIONS.map((name, i) => ({ name: name + (cur.scores[i] == null ? '\n待关联数据' : ''), max: 100 })), splitNumber: 4, axisName: { color: '#a8d6f5', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(70,170,235,.24)' } }, splitArea: { areaStyle: { color: ['rgba(0,90,200,.04)', 'rgba(0,90,200,.1)'] } }, axisLine: { lineStyle: { color: 'rgba(70,170,235,.28)' } } },
+      radar: { center: ['50%', '45%'], radius: '64%', indicator: DIMENSIONS.map(name => ({ name, max: 100 })), splitNumber: 4, axisName: { color: '#a8d6f5', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(70,170,235,.24)' } }, splitArea: { areaStyle: { color: ['rgba(0,90,200,.04)', 'rgba(0,90,200,.1)'] } }, axisLine: { lineStyle: { color: 'rgba(70,170,235,.28)' } } },
       series: [{ type: 'radar', data: [
         { name: '集团均值', value: mean, lineStyle: { color: '#ffc53d', type: 'dashed' }, itemStyle: { color: '#ffc53d' } },
         { name: '最优标杆', value: best, lineStyle: { color: '#2ee6a6', type: 'dotted' }, itemStyle: { color: '#2ee6a6' } },

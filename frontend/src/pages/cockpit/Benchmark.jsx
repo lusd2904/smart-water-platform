@@ -31,6 +31,7 @@ export default function Benchmark() {
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('kwh_t')
   const [pane, setPane] = useState('run')
+  const [processFilter, setProcessFilter] = useState('全部')
   const [groupBy, setGroupBy] = useState('process')
   const extSt = useApi(() => ck.benchmarkExt({ preset, groupBy, metric: 'inflow' }), [ver, preset, groupBy])
   const costSt = useApi(() => ck.cost(preset), [ver, preset])
@@ -69,6 +70,16 @@ export default function Benchmark() {
 
   useEffect(() => { if (rows?.length && !rows.find(r => r.id === sel)) setSel(rows[0].id) }, [rows])
   const cur = rows?.find(r => r.id === sel)
+  const processOptions = ['全部', '改良AAO', 'AAO+MBR', 'AGS', 'MBBR']
+  const processOf = r => {
+    const raw = String(r.process || '').toUpperCase()
+    if (raw.includes('AGS')) return 'AGS'
+    if (raw.includes('MBBR') || raw.includes('IFAS')) return 'MBBR'
+    if (raw.includes('MBR')) return 'AAO+MBR'
+    if (raw.includes('AAO') || raw.includes('OXDITCH')) return '改良AAO'
+    return '其他工艺'
+  }
+  const visibleRows = processFilter === '全部' ? rows : rows?.filter(r => processOf(r) === processFilter)
   const avg = useMemo(() => {
     if (!rows?.length) return null
     const keys = ['kwh_t', 'drug_t', 'load', 'sludge_t', ...LIMITS_KEYS.map(x => 'r_' + x.k)], o = {}
@@ -183,7 +194,9 @@ export default function Benchmark() {
     {pane === 'run' && <><div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr)' }}>
       <HudPanel title="厂站对标考核表" icon="list" ext={<span>演示口径，非考核：综合得分 = 电耗30 + 药耗20 + 出水水质40 + 负荷率10</span>}
         bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="ck-scroll"><DataTable columns={cols} rows={rows} onRow={r => setSel(r.id)} selected={sel} /></div>
+        <div className="pro-benchmark-filter" role="group" aria-label="按工艺筛选厂站">{processOptions.map(p => <button type="button" key={p} className={processFilter === p ? 'active' : ''} aria-pressed={processFilter === p} onClick={() => setProcessFilter(p)}>{p}</button>)}</div>
+        <div className="pro-benchmark-guidance">工艺能耗参考：AGS ≤0.22 · 改良AAO ≤0.27 · AAO+MBR ≤0.33 · MBBR ≤0.29 kWh/m³（参考值）</div>
+        <div className="ck-scroll"><DataTable columns={cols} rows={visibleRows} onRow={r => setSel(r.id)} selected={sel} /></div>
         <div className="ck-note" style={{ flex: 'none' }}>口径：吨水电耗=用电量/处理水量；吨水药耗=(除磷剂+碳源)/处理水量；负荷率=日均处理水量/设计规模；出水指标为统计期均值与排放限值之比（&lt;80% 绿，80–100% 黄，≥100% 红）。</div>
       </HudPanel>
     </div>

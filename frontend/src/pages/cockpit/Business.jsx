@@ -133,7 +133,7 @@ export default function Business() {
         sv={[{ k: '收入 − 总成本', v: g ? w(g.profit) : null, unit: '万元', n: 1, color: g?.profit < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' },
           { k: '毛利率', v: g?.margin, unit: '%', n: 1, color: g?.margin < 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' }]} />
     </HudKpis>
-    {pane === 'decision' && <HudPanel title="吨水全成本 / 漏失损益 / 绿色创收" icon="chart" flex={1} bodyStyle={{ display: 'flex', overflow: 'auto' }}>
+    {pane === 'decision' && <HudPanel title="吨水全成本 / 漏失损益 / 绿色创收" icon="chart" flex={1} bodyStyle={{ display: 'flex', minHeight: 0, overflow: 'hidden' }}>
       <BusinessAnalysis total={g} preset={preset} loading={totSt.loading || costSt.loading} error={err} />
     </HudPanel>}
     {pane === 'settle' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)' }}>
