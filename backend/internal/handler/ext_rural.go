@@ -1826,10 +1826,12 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 			runRate = float64(a.NormDays) / float64(a.ExpDays) * 100
 		}
 		var passValue any
+		var compliantValue any
 		passRate := 0.0
 		if a.TestedStations > 0 {
 			passRate = float64(a.TestedPass) / float64(a.TestedStations) * 100
 			passValue = ruralRound(passRate, 1)
+			compliantValue = a.TestedPass
 		}
 		var inspectRate any
 		if a.InspectPlan > 0 {
@@ -1861,6 +1863,7 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 			"testedStations":    a.TestedStations,
 			"untestedStations":  a.UntestedStations,
 			"untestedCount":     a.UntestedStations,
+			"compliant":         compliantValue,
 			"runRate":           runValue,
 			"passRate":          passValue,
 			"inspectRate":       inspectRate,
@@ -1893,6 +1896,7 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		metricMeta := gin.H{
 			"runRate":     t29rurMeta("seed", a.RunAt, 15*time.Minute),
 			"passRate":    passMeta,
+			"compliant":   passMeta,
 			"inspectRate": t29rurMeta("seed", a.InspectAt, 90*24*time.Hour),
 			"avgRespH":    t29rurMeta("missing", time.Time{}, 0),
 			"avgFixH":     t29rurMeta("missing", time.Time{}, 0),

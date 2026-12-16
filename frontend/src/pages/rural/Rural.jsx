@@ -82,11 +82,12 @@ function RuralPassMetric({ row }) {
 function RuralVendorPassMetric({ row }) {
   const meta = row.metricMeta?.passRate || row
   const rateMissing = isMissingMetric(row.passRate, meta)
+  const numerator = row.compliant == null ? '缺测' : fmt(row.compliant, 0)
   const tested = row.testedStations == null ? '缺测' : fmt(row.testedStations, 0)
   const untested = row.untestedCount == null ? '缺测' : fmt(row.untestedCount, 0)
   return <span className="rr-metric rr-pass-metric">
     <span className="num">{rateMissing ? '缺测' : `${fmt(row.passRate, 1)}%`}</span>
-    <small>分子 缺测 / 分母 {tested} 站</small>
+    <small>{numerator}/{tested} 站</small>
     <small>未测 {untested} 站</small>
     <RuralMeta meta={meta} compact />
   </span>

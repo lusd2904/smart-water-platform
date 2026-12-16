@@ -22,9 +22,10 @@ export default async function ({ root, readFile, join }) {
   for (const field of ['testedStations', 'untestedCount']) {
     requireText(page, field, '运维单位分母字段未读取：' + field)
   }
-  for (const label of ['{numerator}/{denominator} 站', '未测 {untested} 站', '分子 缺测 / 分母 {tested} 站']) {
+  for (const label of ['{numerator}/{denominator} 站', '未测 {untested} 站']) {
     requireText(page, label, '达标分子/分母或未测站展示缺失')
   }
+  requireText(page, 'row.compliant == null', '运维单位达标分子未读取 compliant')
   for (const snippet of [
     'asOf ${timestamp}',
     "const missing = !meta || meta?.source == null || meta?.source === 'missing'",
