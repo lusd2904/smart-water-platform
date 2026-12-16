@@ -14,9 +14,16 @@ import './map3d.css'
 
 export default function Map3D({ m, controls = true, right = 452, bottom = 84, className = '', children }) {
   const { ref, mode, setMode, lowEnd, ready } = m
-  return <div className={'m3d-wrap ' + className}>
+  const navBottom = Math.max(12, bottom)
+  const ctlBottom = Math.max(navBottom + 104, bottom + 112)
+  const wrapStyle = {
+    '--m3d-right': `${right}px`,
+    '--m3d-bottom': `${navBottom}px`,
+    '--m3d-ctl-bottom': `${ctlBottom}px`,
+  }
+  return <div className={'m3d-wrap ' + className} data-auto-fit={right === 452 ? '1' : '0'} style={wrapStyle}>
     <div ref={ref} className="m3d-canvas" />
-    {controls && <div className="m3d-ctl" style={{ right, bottom: bottom + 112 }}>
+    {controls && <div className="m3d-ctl">
       <button className={mode === '3d' ? 'on' : ''} disabled={lowEnd} onClick={() => setMode('3d')} title={lowEnd ? '当前设备图形性能较低，已自动使用 2D' : '三维视角'}>3D</button>
       <button className={mode === '2d' ? 'on' : ''} onClick={() => setMode('2d')} title="二维俯视">2D</button>
     </div>}

@@ -18,7 +18,7 @@ import (
 
 func TestT29RurcSeedAndUnknownSamplesExcluded(t *testing.T) {
 	db := ruralT25TestDB(t)
-	if err := db.Model(&DrRuralSample{}).Update("source", "seed").Error; err != nil {
+	if err := db.Model(&DrRuralSample{}).Where("1 = 1").Update("source", "seed").Error; err != nil {
 		t.Fatal(err)
 	}
 	var unknownStation model.RuralStation

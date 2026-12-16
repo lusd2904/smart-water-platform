@@ -14,6 +14,7 @@ export default async function t293d06Check({ root, readFile, join }) {
   const t293d06Three = await import('three')
   const t293d06KitUrl = pathToFileURL(join(root, 'src/components/twin3d/realistic/siteKit.js')).href
   const t293d06PaletteUrl = pathToFileURL(join(root, 'src/pages/wwtp/twin3d/core/palette.js')).href
+  const t293d06SupfUrl = pathToFileURL(join(root, 'src/pages/supply/t29supf.js')).href
   const t293d06Kit = await import(t293d06KitUrl)
   const t293d06TextureApi = await import(pathToFileURL(join(root, 'src/components/twin3d/realistic/textures.js')).href)
   const t293d06Exports = ['buildCampusGroundAndRoads', 'buildCampusGateAndFence', 'buildInstancedTrees', 'buildBlueDosingTanks', 'buildIndustrialHall']
@@ -24,6 +25,7 @@ export default async function t293d06Check({ root, readFile, join }) {
     .replace("import { TwinEngine, WaterEffects } from '../../../components/twin3d'", 'const TwinEngine = class {}; const WaterEffects = {}')
     .replace("from '../../../components/twin3d/realistic/siteKit.js'", 'from ' + JSON.stringify(t293d06KitUrl))
     .replace("from '../../wwtp/twin3d/core/palette.js'", 'from ' + JSON.stringify(t293d06PaletteUrl))
+    .replace("from '../t29supf.js'", 'from ' + JSON.stringify(t293d06SupfUrl))
     .replace("import.meta.glob('./models/*.js')", '({})')
     + '\nexport { release as t293d06Release }\n'
   const t293d06World = await import('data:text/javascript;base64,' + Buffer.from(t293d06ModuleSource).toString('base64'))

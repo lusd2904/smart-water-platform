@@ -1,17 +1,19 @@
 /* map3d 底座样式：画布铺满父容器；与 HudStage 的 .hud-stage-bg 配合使用 */
-.m3d-wrap{position:absolute;inset:0;overflow:hidden;background:#021028}
+.m3d-wrap{position:absolute;inset:0;overflow:hidden;background:#021028;container-type:inline-size}
+.m3d-wrap[data-auto-fit="1"]{container-name:m3d-auto}
 .m3d-wrap .m3d-canvas{position:absolute;inset:0;width:100%;height:100%} /* 提高优先级：maplibre-gl.css 动态加载后会把 .maplibregl-map 设为 position:relative，导致容器高度为 0、画布退化为 300px 高 */
 .m3d-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#7fb0dd;font-size:13px;pointer-events:none}
 
 /* 2D/3D 切换 */
-.m3d-ctl{position:absolute;z-index:6;display:flex;flex-direction:column;border:1px solid rgba(56,189,248,.42);border-radius:8px;overflow:hidden;background:rgba(10,24,46,.82);backdrop-filter:blur(12px)}
+.m3d-ctl{position:absolute;right:var(--m3d-right,452px);bottom:var(--m3d-ctl-bottom,196px);z-index:6;display:flex;flex-direction:column;border:1px solid rgba(56,189,248,.42);border-radius:8px;overflow:hidden;background:rgba(10,24,46,.82);backdrop-filter:blur(12px)}
 .m3d-ctl button{width:34px;height:30px;border:0;background:transparent;color:#9cc9f0;font-size:12px;cursor:pointer}
 .m3d-ctl button+button{border-top:1px solid rgba(56,189,248,.25)}
 .m3d-ctl button.on{background:rgba(56,189,248,.28);color:#fff}
 .m3d-ctl button:disabled{opacity:.4;cursor:not-allowed}
 
-/* maplibre 自带控件：避开右侧 HUD 列（与 drainage-hud.css 里 Leaflet 的偏移保持一致） */
-.m3d-wrap .maplibregl-ctrl-bottom-right{right:452px;bottom:84px}
+/* maplibre 自带控件：与 2D/3D 切换键共享 --m3d-right / --m3d-bottom，随侧栏折叠或卡片容器自适应避让 */
+.m3d-wrap .maplibregl-ctrl-bottom-right{right:var(--m3d-right,452px);bottom:var(--m3d-bottom,84px)}
+@container m3d-auto (max-width:1180px){.maplibregl-ctrl-bottom-right{right:14px;bottom:14px}.m3d-ctl{right:14px;bottom:118px}}
 .m3d-wrap .maplibregl-ctrl-group{background:rgba(2,30,70,.9);border:1px solid rgba(0,170,255,.4);box-shadow:none}
 .m3d-wrap .maplibregl-ctrl-group button{background-color:transparent}
 .m3d-wrap .maplibregl-ctrl-group button+button{border-top:1px solid rgba(0,170,255,.3)}

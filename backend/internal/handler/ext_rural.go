@@ -2118,7 +2118,7 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 		"compliance":   complianceObj,
 		"iotLatest":    t29rurIotPayload(stIot),
 		"devices":      devs,
-	"samples":      t29rurcSamplePayloads(samples),
+		"samples":      t29rurcSamplePayloads(samples),
 		"faults":       faults,
 		"camera":       camPtr,
 		"videoPending": vPending,
