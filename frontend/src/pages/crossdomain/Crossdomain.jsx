@@ -81,7 +81,7 @@ function NetworkMap({ data, visible, onPick, fitKey }) {
     }
   }, [m.ready, data, fitKey])
 
-  return <Map3D m={m} right={304} bottom={28} />
+  return <Map3D m={m} right={304} bottom={20} />
 }
 
 function Metric({ label, value, unit, tone, note }) {
@@ -140,7 +140,7 @@ export default function Crossdomain() {
   const selectedNode = selected && nodes.find(node => node.id === selected.id)
   const selectedMetrics = selectedNode ? Object.entries(selectedNode.metrics || {}).filter(([key, value]) => METRICS[key] && value != null).slice(0, 3) : []
 
-  return <div className="cd-page">
+  return <div className="cd-page hud-stage">
     <NetworkMap data={data} visible={visible} onPick={setSelected} fitKey={ver} />
     <header className="cd-header">
       <div className="cd-title"><span className="cd-mark">水</span><div><h1>供排水全链态势</h1><p>水源 · 水厂 · 供水管网 · 用户 · 污水厂 · 排口</p></div></div>

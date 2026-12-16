@@ -268,7 +268,7 @@ export default function Rural() {
   }) : null
 
   const left = <>
-    <HudPanel title="运行 · 标准 · 修复时效" icon="activity" style={{ flex: 'none', height: ltab1 === 'sla' ? 300 : 218 }}
+    <HudPanel className={'rr-panel-top' + (ltab1 === 'sla' ? ' is-sla' : '')} title="运行 · 标准 · 修复时效" icon="activity"
       ext={<HudSeg items={[{ k: 'status', t: '状态' }, { k: 'std', t: '地方标准' }, { k: 'sla', t: '修复时效' }]} value={ltab1} onChange={setLtab1} />}>
       {ltab1 === 'status' && (stO ? <><RuralMeta meta={overviewMeta} /><HudChart option={stO} /></> : <div className="hud-empty">{ov.error || (ov.data ? '运行统计缺测' : '加载运行统计…')}</div>)}
       {ltab1 === 'std' && <div className="rr-scroll">
@@ -289,11 +289,11 @@ export default function Rural() {
             {(sla.data?.byVendor || []).map(row => <option key={'vendor:' + row.vendor} value={'vendor:' + row.vendor}>运维单位 · {row.vendor}</option>)}
           </select>}
         </div>
-        {slaO ? <HudChart option={slaO} /> : <div className="hud-empty">{sla.error || (sla.data ? '暂无已恢复工单时长样本' : '加载故障复盘…')}</div>}
+        {slaO ? <HudChart option={slaO} style={{ minHeight: 140 }} /> : <div className="hud-empty">{sla.error || (sla.data ? '暂无已恢复工单时长样本' : '加载故障复盘…')}</div>}
       </>}
     </HudPanel>
 
-    <HudPanel title={ltab2 === 'offline' ? '连续离线 Top10（R02）' : '零电量疑似停机（R02）'} icon="zap" style={{ flex: 'none', height: 210 }}
+    <HudPanel className="rr-panel-anom" title={ltab2 === 'offline' ? '连续离线 Top10（R02）' : '零电量疑似停机（R02）'} icon="zap"
       ext={<HudSeg items={[{ k: 'offline', t: '离线时长' }, { k: 'power', t: '零电量停机' }]} value={ltab2} onChange={setLtab2} />}>
       <div className="rr-scroll">
         <HudAlertList items={anomItems} empty={overviewMeta?.quality === 'missing' ? '统计缺测，无法判定站点异常' : overviewMeta?.quality === 'stale' ? '统计已过期，暂无可确认的当前异常' : ltab2 === 'offline' ? '暂无可确认的实测离线记录' : '暂无可确认的实测0电量记录'}
@@ -317,7 +317,7 @@ export default function Rural() {
   </>
 
   const right = <>
-    <HudPanel title={`站点列表${f.town ? ' · ' + f.town : ''}`} icon="list" ext={list.data && <span className="num">{fmt(list.data.total, 0)} 座</span>} flex={0.9}>
+    <HudPanel title={`站点列表${f.town ? ' · ' + f.town : ''}`} icon="list" ext={list.data && <span className="num">{fmt(list.data.total, 0)} 座</span>} flex={sel ? 0.88 : 1}>
       <div className="rr-bar">
         <HudSeg items={[{ k: '', t: '全部' }, { k: 'running', t: '运行' }, { k: 'offline', t: '离线' }, { k: 'fault', t: '故障' }]}
           value={f.status} onChange={v => set('status', v)} />
@@ -340,7 +340,7 @@ export default function Rural() {
   </>
 
   // 3D owns a real foreground stage. GIS HUDs and their charts must leave the render tree.
-  if (stageMode === '3d') return <div className="rr-3d-stage" style={{ position: 'fixed', inset: '122px 16px 68px', zIndex: 32, overflow: 'hidden' }} role="region" aria-label="一体化农污站三维舞台">
+  if (stageMode === '3d') return <div className="rr-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 8px)', zIndex: 32, overflow: 'hidden' }} role="region" aria-label="一体化农污站三维舞台">
     <Suspense fallback={<div className="loading">农污站三维透视舱加载中…</div>}><RuralStation3D station={stationFor3D} onClose={() => setStageMode('map')} /></Suspense>
   </div>
   const stageBg = <RuralGisBg geoData={geo.data} cameraMeta={ov.data?.videoMeta} selected={sel} mapMode={mapMode} only={only} showCam={showCam} onPick={pick} onCamera={setVideoId} />
@@ -351,15 +351,11 @@ export default function Rural() {
   const inflowMult = stormHydraulics?.pipe?.flowSpeedMult ?? 1
   const wetlandLoadMult = 1 + stormRunoff * 1.45
   const wetlandResponse = fillRatio > 0.76 ? '合流冲击·湿地滞留缓冲' : stormRunoff > 0.15 ? '降雨汇流·湿地负荷提升' : '晴天稳态生态净化'
-  const midStyle = panelsFolded ? { left: 20, right: 20, maxWidth: 1180, margin: '0 auto' } : { left: 428, right: 428 }
-  const blStyle = panelsFolded
-    ? { left: 20, maxWidth: sel && pop ? 'calc(100% - 356px)' : 'calc(100% - 40px)' }
-    : { left: 428, maxWidth: sel && pop ? 'calc(100% - 1168px)' : 'calc(100% - 856px)' }
-  const popStyle = { right: panelsFolded ? 20 : 428, maxHeight: 'calc(100% - 370px)' }
+  const foldedClass = panelsFolded ? ' is-folded' : ''
 
   return <HudStage bg={stageBg}>
     <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
-    <div className="rr-mid" style={midStyle}>
+    <div className={'rr-mid' + foldedClass}>
       <div className="rr-demo-banner" role="status" aria-label="数据来源">
         {overviewMeta?.isDemo === true && <HudTag c="orange">演示数据</HudTag>}
         <span>统计 <RuralMeta meta={overviewMeta} /></span>
@@ -402,7 +398,7 @@ export default function Rural() {
         </div></div>
       </div>
 
-      <div className="rr-float" role="region" aria-label="本地暴雨工况推演同步卡" style={{ padding: '6px 10px', gap: 5 }}>
+      <div className="rr-float rr-storm-card" role="region" aria-label="本地暴雨工况推演同步卡">
         <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, color: 'var(--hud-t1)', fontSize: 11.5 }}>
             <Icon n="cloudRain" s={13} c="var(--hud-primary)" />
@@ -424,7 +420,7 @@ export default function Rural() {
       </div>
     </div>
 
-    <div className="rr-bl rr-float" style={blStyle} aria-label="地图图例"><div className="row">
+    <div className={'rr-bl rr-float' + foldedClass} aria-label="地图图例"><div className="row">
       {mapMode === 'status' && <>
         <span className="rr-lg"><i className="dot" style={{ background: STATUS_COLOR.running }} />运行（实测）</span>
         <span className="rr-lg"><i className="dot" style={{ background: STATUS_COLOR.offline }} />离线（实测）</span>
@@ -446,7 +442,7 @@ export default function Rural() {
       {showCam && <span className="rr-lg"><i className="dot" style={{ background: '#38bdf8', border: '2px solid #a78bfa' }} />视频通道</span>}
     </div></div>
 
-    {sel && pop && <div className="hud-map-popup rr-pop" style={popStyle}>
+    {sel && pop && <div className={'hud-map-popup rr-pop' + foldedClass}>
       <div className="rr-pop-h"><span>{sel.name}</span>
         <span className="rr-x" onClick={() => setPop(false)} title="关闭"><Icon n="x" s={14} /></span></div>
       <div className="rr-bar" style={{ marginBottom: 0 }}>
@@ -735,7 +731,7 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
     {tab === 'series'
       ? (chartOpt ? <>
         <div className="rr-series-meta"><RuralMeta meta={sd?.dataMeta} /> <span>{sd?.caliber}</span></div>
-        <div style={{ flex: 1, minHeight: 0 }}><HudChart option={chartOpt} /></div>
+        <div style={{ flex: 1, minHeight: 155 }}><HudChart option={chartOpt} /></div>
         {sd?.limits && <div className="rr-hint" style={{ marginTop: 2 }}>
           执行标准 {sd.limits.stdLevel}：COD≤{sd.limits.cod} · 氨氮≤{sd.limits.nh3} · 总磷≤{sd.limits.tp} mg/L
         </div>}
