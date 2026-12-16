@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import * as THREE from 'three'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
 import { build } from './rural_wwtp_model.js'
@@ -20,7 +20,7 @@ const readTheme = () => { try { return localStorage.getItem(THEME_KEY) === 'nigh
 export default function RuralStation3D({ station = {}, detail, onClose }) {
   const engineRef = useRef(null), loaderRef = useRef(null), modelRef = useRef(null), fxRef = useRef([]), stormRef = useRef(null), currentRef = useRef(null), themeRef = useRef('day'), themeApplyRef = useRef(null)
   const [engine, setEngine] = useState(null), [error, setError] = useState(null)
-  const [view, setView] = useState('all'), [shellOpacity, setShellOpacity] = useState(1), [cut, setCut] = useState(false), [loadProgress, setLoadProgress] = useState(0)
+  const [view, setView] = useState('all'), [shellOpacity, setShellOpacity] = useState(1), [cut, setCut] = useState(false), [loadProgress, setLoadProgress] = useState(0), [explodeOpen, setExplodeOpen] = useState(false)
   const [theme, setTheme] = useState(readTheme)
   themeRef.current = theme
   const storm = useStormSim({ scope: 'rural' })
@@ -111,13 +111,22 @@ export default function RuralStation3D({ station = {}, detail, onClose }) {
   const rainRunoff = Math.max(0, Math.min(1, ((storm.hydraulics?.pipe?.fillRatio || 0.32) - 0.32) / 0.73))
   const rainTier = rainRunoff < 0.08 ? 1 : rainRunoff < 0.2 ? 2 : rainRunoff < 0.38 ? 3 : rainRunoff < 0.58 ? 4 : rainRunoff < 0.8 ? 5 : 6
   const equalizationLevel = Math.min(99, 46 + rainRunoff * 52)
+  const loaded = loadProgress >= 1
+  const explodeTarget = useMemo(() => {
+    const model = modelRef.current
+    if (!loaded || !model) return null
+    if (view === 'chambers') return { object: model.getObjectByName('five-chamber-platform') || model, key: 'rural_wwtp', title: '五室生物处理厢体' }
+    if (view === 'blower') return { object: model.getObjectByName('blower-pv-and-telemetry') || model, key: 'rural_wwtp', title: '风机、光伏与控制单元' }
+    if (view === 'wetland') return { object: model.getObjectByName('constructed-wetland') || model, key: 'rural_wwtp', title: '潜流生态人工湿地' }
+    return { object: model, key: 'rural_wwtp', title: current.name || '农村污水一体化处理站' }
+  }, [loaded, view, current.name])
   const data = [['负荷率', num(current.loadRate) + '%'], ['日耗电', num(current.dailyKwh) + ' kWh'], ['出水', current.compliant === false ? '超标' : current.compliant === true ? '达标' : '--'], ['连续零电量', num(current.zeroDays, 0) + ' 天']]
   return <section className="r3d-wrap" aria-label="农村污水处理站三维孪生">
-    <TwinCanvas className="r3d-canvas" engineOpts={engineOpts} views={CAMERAS} activeView={view} onView={setView} roofCut={cut}  shellAlpha={shellOpacity}  loadProgress={loadProgress} error={error} loading={loadProgress === 0} onEngineReady={onEngineReady}>
+    <TwinCanvas className="r3d-canvas" engineOpts={engineOpts} views={CAMERAS} activeView={view} onView={setView} roofCut={cut}  shellAlpha={shellOpacity} explodeScene="rural_wwtp" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} loadProgress={loadProgress} error={error} loading={loadProgress === 0} onEngineReady={onEngineReady}>
       <div className="r3d-overlay">
         <div className="r3d-demo-badge" role="status">演示数据 · {dataMeta?.source || 'ext_seed'} · {qualityName}<small>数据时间 {timestamp} · 暴雨面板为本地推演</small></div>
         <header className="r3d-head"><div className="r3d-title"><span className={'r3d-status ' + (current.status || 'offline')} /><div><strong>{current.name || '农村污水一体化处理站'}</strong><small>{current.code || current.id || '--'} · {current.town || '--'} · {current.process || '五室生物处理'}</small></div></div><div className="r3d-head-meta"><span>{current.capacity ?? '--'} m³/d</span><span className={'r3d-state ' + (current.status || 'offline')}>{statusName}</span>{onClose && <button type="button" className="r3d-close" onClick={onClose} aria-label="关闭三维孪生">×</button>}</div></header>
-        <nav className="r3d-views" aria-label="三维机位"><SceneIntroButton scene="ruralStation" />{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}</nav>
+        <nav className="r3d-views" aria-label="三维机位"><SceneIntroButton scene="ruralStation" />{Object.entries(CAMERAS).map(([key, camera]) => <button type="button" key={key} className={view === key ? 'active' : ''} onClick={() => setView(key)}>{camera.label}</button>)}<ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></nav>
         <aside className="r3d-controls"><label><span>厢体透明度</span><input aria-label="厢体透明度" type="range" min="0.15" max="1" step="0.02" value={shellOpacity} onChange={e => setShellOpacity(Number(e.target.value))} /></label><label><span>去顶剥离</span><input aria-label="去顶剥离" type="checkbox" checked={cut} onChange={e => setCut(e.target.checked)} /></label></aside>
         <aside className="r3d-data" aria-label="站点运行数据"><div className="r3d-data-title"><b>{current.code || '站点运行概览'}</b><span className={current.powerAnom ? 'warning' : ''}>{current.powerAnom ? '疑似停机 · ' + num(current.zeroDays, 0) + '日零电量' : '实时状态'}</span></div><div className="r3d-data-grid">{data.map(([label, value]) => <div key={label}><small>{label}</small><strong className={label === '出水' && current.compliant === false ? 'warning' : ''}>{value}</strong></div>)}</div><div className="r3d-storm-warning">雨情 {rainTier}/6 · 村落汇流 ×{(storm.hydraulics?.pipe?.flowSpeedMult || 1).toFixed(2)} · 调节池液位 {equalizationLevel.toFixed(0)}%</div>{rainTier >= 5 && <div className="r3d-storm-warning">调节池逼近溢流线 · 湿地高水位波动及尾水浑浊风险（推演）</div>}</aside>
         <div className="r3d-storm-bar"><StormSimBar scope="rural" compact /></div>

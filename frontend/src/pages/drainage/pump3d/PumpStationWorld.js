@@ -310,6 +310,60 @@ export class PumpStationWorld {
   }
   setSimulation({ rainOn = this.rainOn, flushOn = this.flushOn, level = this.levelOverride } = {}) { this.rainOn = rainOn; this.flushOn = flushOn; this.levelOverride = level; if (!rainOn) this.localRainRise = 0; this.engine.markActive?.(400) }
   pick(event) { const rect = this.renderer.domElement.getBoundingClientRect(); this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1); this.raycaster.setFromCamera(this.pointer, this.camera); const hits = this.raycaster.intersectObjects(this.root.children, true); const hit = hits.find(x => x.object.userData.deviceId || x.object.userData.device || /pump|motor|control/i.test(x.object.name)); if (hit) { const o = hit.object; this.selected = o; this.emit('device', { id: o.userData.deviceId || o.userData.device?.id, name: o.name || o.userData.device?.name || '泵组设备', object: o }) } }
+  getExplodeTarget(selectedKey) {
+    if (this.disposed) return null
+    const loadedItems = this.items.filter(item => item.obj?.isObject3D)
+    const findItemByType = type => loadedItems.find(item => item.type === type)
+    let matched = null
+    if (selectedKey && typeof selectedKey === 'object') {
+      const obj = selectedKey.isObject3D ? selectedKey : selectedKey.object
+      if (obj?.isObject3D) {
+        for (let cur = obj; cur && cur !== this.root; cur = cur.parent) {
+          matched = loadedItems.find(item => item.obj === cur)
+          if (matched) break
+        }
+      }
+    }
+    if (!matched) {
+      const keyStr = String(
+        typeof selectedKey === 'object' && selectedKey !== null
+          ? (selectedKey.key || selectedKey.type || selectedKey.name || selectedKey.id || '')
+          : (selectedKey || '')
+      ).trim().toLowerCase()
+      if (keyStr && keyStr !== 'all') {
+        matched = loadedItems.find(item => item.type === keyStr)
+        if (!matched) {
+          if (/wetwell|湿井|前池|screen|grate/.test(keyStr)) matched = findItemByType('ps_wetwell')
+          else if (/storage|调蓄|tank|drain-pump/.test(keyStr)) matched = findItemByType('ps_storage_tank')
+          else if (/prefab|预制|integrated/.test(keyStr)) matched = findItemByType('ps_prefab')
+          else if (/pump|motor|crane|泵房|泵组|机组/.test(keyStr)) {
+            matched = findItemByType('ps_pumps_crane') || findItemByType('ps_prefab') || findItemByType('ps_wetwell')
+          }
+        }
+      }
+    }
+    if (!matched) {
+      matched = findItemByType('ps_pumps_crane')
+        || findItemByType('ps_storage_tank')
+        || findItemByType('ps_prefab')
+        || findItemByType('ps_wetwell')
+    }
+    const metaByType = {
+      ps_wetwell: { key: 'pump_station', title: '前池湿井与格栅构筑物' },
+      ps_pumps_crane: { key: 'pump_station', title: '主泵房与起重机组' },
+      ps_storage_tank: { key: 'buffer_tank', title: '地下初雨调蓄池' },
+      ps_prefab: { key: 'pump_station', title: '一体化预制泵站' },
+    }
+    if (matched?.obj) {
+      const meta = metaByType[matched.type] || { key: 'pump_station', title: this.station?.name || '排水泵站构筑物' }
+      return { object: matched.obj, key: meta.key, title: meta.title }
+    }
+    return {
+      object: this.root,
+      key: this.kind === 'storage' ? 'buffer_tank' : 'pump_station',
+      title: this.station?.name || '市政排水泵站与调蓄池',
+    }
+  }
   tick(time, dt = .016) {
     if (this.disposed) return false
     this.time = time

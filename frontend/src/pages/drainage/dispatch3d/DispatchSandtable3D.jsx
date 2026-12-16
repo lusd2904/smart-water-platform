@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
+import { TwinCanvas, WaterEffects, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
 import { P } from '../../wwtp/twin3d/core/palette.js'
@@ -26,6 +26,7 @@ const rowX = (i, n) => n > 1 ? -8 + 16 * i / (n - 1) : 0
 const LOW_GPU_FRAME_MS = 1000 / 12
 const LOW_GPU_PROGRAM_BUDGET = 1
 const NODE_LIMITS = { plant: 8, pump: 10, storage: 8, cso: 8 }
+const DISPATCH_EXPLODE_KEY_MAP = { plant: 'wwtp', pump: 'pump_station', storage: 'buffer_tank', cso: 'outfall' }
 const pickSceneRecords = (records, selected) => records.flatMap(([kind, items, z]) => {
   const limit = NODE_LIMITS[kind] || items.length
   const chosen = items.slice(0, limit)
@@ -395,7 +396,26 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   const storm = useStormSim({ scope: 'network' })
   const rainMmH = Number(storm?.state?.rainMmH ?? 0)
   const [daylight, setDaylight] = useState(true)
-  const live = useRef(null), runtime = useRef(null)
+  const [explodeOpen, setExplodeOpen] = useState(false)
+  const [explodeTarget, setExplodeTarget] = useState(null)
+  const live = useRef(null), runtime = useRef(null), syncExplodeTargetRef = useRef(null)
+  const syncExplodeTarget = useCallback(() => {
+    const current = runtime.current
+    const picked = live.current?.selected
+    if (!current || !picked) {
+      setExplodeTarget(prev => (prev ? null : prev))
+      return
+    }
+    const node = current.nodes.find(n => n.kind === picked.kind && n.group.visible && keyOf(n.item) === keyOf(picked))
+    if (!node?.group) {
+      setExplodeTarget(prev => (prev ? null : prev))
+      return
+    }
+    const mappedKey = DISPATCH_EXPLODE_KEY_MAP[picked.kind] || 'dispatch'
+    const title = picked.name || node.item?.name || '调度节点'
+    setExplodeTarget(prev => (prev?.object === node.group && prev?.key === mappedKey && prev?.title === title ? prev : { object: node.group, key: mappedKey, title }))
+  }, [])
+  syncExplodeTargetRef.current = syncExplodeTarget
   live.current = { selected, onSelect, mode: MODES.find(m => m.id === modeId) || MODES[0], records: [['plant', plants, 10.2], ['pump', pumps, 7.2], ['storage', storages, 4.9], ['cso', csos, -25.7]], rainMmH, hydraulics: storm.hydraulics, daylight }
   useEffect(() => {
     const syncTheme = event => {
@@ -700,10 +720,10 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
         try {
           await prepareLowGpuProgramVariants(engine, sceneRoot, diagnostics, 'dispatch')
         } catch (error) { engine._recordTiming?.('program-prewarm-error', { scene: 'dispatch', message: String(error?.message || error) }) }
-        finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('dispatch-scene-assembly'); engine.markActive(100); engine._recordTiming?.('fix13g-dispatch-before-first-frame', { nodeCount: nodes.length, taskCount: tasks.length, readyMs: Math.round(performance.now() - assemblyStarted), programCount: engine.renderer.info?.programs?.length || 0 }) } }
+        finally { if (!engine.disposed) { sceneRoot.visible = true; engine.resume('dispatch-scene-assembly'); engine.markActive(100); engine._recordTiming?.('fix13g-dispatch-before-first-frame', { nodeCount: nodes.length, taskCount: tasks.length, readyMs: Math.round(performance.now() - assemblyStarted), programCount: engine.renderer.info?.programs?.length || 0 }); syncExplodeTargetRef.current?.() } }
       } }).start()
     } else {
-      loader = engine.mountProgressive(tasks, { onePerFrame: true, root: sceneRoot, onDone: () => syncData(live.current.records) })
+      loader = engine.mountProgressive(tasks, { onePerFrame: true, root: sceneRoot, onDone: () => { syncData(live.current.records); syncExplodeTargetRef.current?.() } })
     }
     // TwinCanvas 管理引擎生命周期；独立水效先移除并释放，避免重复释放纹理。
     const dispose = engine.dispose.bind(engine)
@@ -743,11 +763,12 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
     modules.forEach(model => { try { model.userData?.setHydraulic?.(storm.hydraulics) } catch {} })
     current.engine.markActive(0)
   }, [rainMmH, storm.state?.durationH, daylight, storm.hydraulics])
-  useEffect(() => { runtime.current?.syncData(live.current.records) }, [plants, pumps, storages, csos])
+  useEffect(() => { runtime.current?.syncData(live.current.records); syncExplodeTarget() }, [plants, pumps, storages, csos, syncExplodeTarget])
   useEffect(() => {
     const current = runtime.current
-    if (!current) return
+    if (!current) { syncExplodeTarget(); return }
     current.syncData(live.current.records)
+    syncExplodeTarget()
     const node = current.nodes.find(n => n.kind === selected?.kind && n.group.visible && keyOf(n.item) === keyOf(selected))
     const labels = [...current.defaultLabels]
     if (node?.label && !labels.some(label => label.id === node.label.id)) labels.push(node.label)
@@ -755,14 +776,14 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
     if (!node) return
     const target = node.group.position.clone()
     current.engine.flyTo(target.clone().add(new THREE.Vector3(9, 8, 12)), target, 0.6)
-  }, [selected])
+  }, [selected, syncExplodeTarget])
   const total = plants.length + pumps.length + storages.length + csos.length
   return <div className="drh3d-stage">
-    <TwinCanvas introScene="dispatch" className="drh3d-canvas" engineOpts={{ background: 0x0b1f38, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
+    <TwinCanvas introScene="dispatch" explodeScene="dispatch" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="drh3d-canvas" engineOpts={{ background: 0x0b1f38, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
       legend={<><div>街道雨污管网 → 提升泵站与调蓄池 → 污水厂处理 → 排口拍门入河</div><div>蓝色流带：雨水主干管 · 青色流带：厂间转输 · 入河羽流：暴雨超越</div><div>厂负荷、湿井液位、池容和排口状态绑定实时数据；缺测如实显示暂无</div><div>本地降雨与水力过程为联调推演，标牌显示实时值</div>{!total && <div>暂无厂站池口数据</div>}</>} />
     <div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>
     <div className="drh3d-readonly">本地只读高程联调推演，不直接下发自控</div>
     <div className="drh3d-storm" data-blockers=""><StormSimBar scope="network" compact /></div>
-    <div className="drh3d-selected">当前选中：{selected?.name || '无'} · {plants.length} 厂 / {pumps.length} 站 / {storages.length} 池 / {csos.length} 排口</div>
+    <div className="drh3d-selected" data-blockers="" style={{ pointerEvents: 'auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}><span>当前选中：{selected?.name || '无'} · {plants.length} 厂 / {pumps.length} 站 / {storages.length} 池 / {csos.length} 排口</span><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(v => !v)} /></div>
   </div>
 }

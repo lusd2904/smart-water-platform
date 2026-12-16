@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { TwinCanvas } from '../../../components/twin3d'
+import { TwinCanvas, ModelBreakdownTrigger } from '../../../components/twin3d'
 import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import { useStormSim } from '../../../components/twin3d/stormSim'
 import StormSimBar from '../../../components/twin3d/StormSimBar'
@@ -29,6 +29,7 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
   const [flushOn, setFlushOn] = useState(false)
   const [demoLevel, setDemoLevel] = useState(null)
   const [device, setDevice] = useState(null)
+  const [explodeOpen, setExplodeOpen] = useState(false)
   const [levelNow, setLevelNow] = useState(Number(station.level) || 0)
   const { hydraulics, state: stormState, setParams } = useStormSim()
   const isStorage = station.kind === 'storage'
@@ -78,6 +79,12 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
   const gas = latest(gasPts)
   const gasAlarm = Number.isFinite(gas) && gas > 10
   const displayedPumps = hydraulics.rainIntensity > .02 ? Math.round(hydraulics.pump.activePumpRatio * 4) : station.pumpsOn
+  const loaded = loadProgress >= 1
+  const explodeTarget = useMemo(() => {
+    if (!ready || !worldRef.current) return null
+    const selectedKey = device?.object || device?.name || device?.id || (view !== 'all' ? view : null)
+    return worldRef.current.getExplodeTarget?.(selectedKey) || null
+  }, [ready, loaded, device, view, station.id, station.kind])
   const card = device ? (
     <aside className="ps3d-device-card">
       <button className="ps3d-close" aria-label="关闭设备参数" onClick={() => setDevice(null)}>×</button>
@@ -87,13 +94,14 @@ export default function PumpStation3D({ station = EMPTY_STATION, scada = EMPTY_L
       <span>频率 <strong>{fmt(device.object?.userData?.frequency, ' Hz')}</strong></span>
       <span>警戒水位 <strong>{fmt(station.alertLevel, ' m')}</strong></span>
       <span>流量 <strong>{fmt(station.flowM3h, ' m³/h')}</strong></span>
+      <ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(value => !value)} />
     </aside>
   ) : null
 
   return <section className="ps3d-stage">
-    <TwinCanvas engineOpts={{ background: 0x0b1f38 }} className="ps3d-canvas" onEngineReady={handleEngineReady} loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError} aria-label={`${station.name || '排水泵站'}三维孪生`} />
+    <TwinCanvas engineOpts={{ background: 0x0b1f38 }} className="ps3d-canvas" explodeScene="pump_station" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} onEngineReady={handleEngineReady} loadProgress={loadProgress} loading={loadProgress < 1 && !loadError} error={loadError} aria-label={`${station.name || '排水泵站'}三维孪生`} />
     <header className="ps3d-header"><div><b>{station.name || '排水泵站三维孪生'}</b><small>{station.code || station.id || ''} · {station.kind === 'storage' ? '调蓄池' : station.kind === 'integrated' ? '一体化泵站' : '提升泵站'}</small></div>{onClose && <button onClick={onClose}>关闭</button>}</header>
-    <nav className="ps3d-toolbar" aria-label="三维场景工具"><SceneIntroButton scene="pump" />{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button></nav>
+    <nav className="ps3d-toolbar" aria-label="三维场景工具"><SceneIntroButton scene="pump" />{Object.entries(VIEWS).map(([key, text]) => <button key={key} className={view === key ? 'active' : ''} disabled={!ready} onClick={() => { worldRef.current?.goView(key); setView(key) }}>{text}</button>)}<i /><button className={cut ? 'active' : ''} onClick={() => setCut(value => !value)}>屋顶去顶</button><button className={labels ? 'active' : ''} onClick={() => setLabels(value => !value)}>标牌</button><ModelBreakdownTrigger compact active={explodeOpen} label={explodeOpen ? '收起拆解' : '模型组成 / 拆解'} onClick={() => setExplodeOpen(value => !value)} /></nav>
     <aside className="ps3d-tools">
       <label>湿井透视 <input type="range" min="12" max="100" value={Math.round(shellAlpha * 100)} onChange={event => setShellAlpha(Number(event.target.value) / 100)} /></label>
       <label>剖切高度 <input type="range" min="-5" max="8" step=".1" value={clipY} onChange={event => setClipY(Number(event.target.value))} /></label>
