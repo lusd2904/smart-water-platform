@@ -23,11 +23,11 @@ export function build(opts = {}) {
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 5.4, 0)
   const mats = {
     concrete: material(0x667b89, { roughness: 0.95, metalness: 0 }), steel: material(0xa3bac8, { metalness: 0.8 }),
-    dark: material(0x253b4b), blue: material(0x246d99), teal: material(0x6ba9a3), green: material(0x56844c),
-    gravel: material(0x9a9277, { roughness: 1, metalness: 0 }), ivory: material(0xc4d4d5), pv: material(0x173e6b, { emissive: 0x07192e, metalness: 0.6 }),
-    earth: material(0x4b352c, { roughness: 1, metalness: 0 }), soil: material(0x758653, { roughness: 1, metalness: 0 }), stone: material(0xb5b09e, { roughness: 0.95, metalness: 0 }),
-    plaster: material(0xe5dfcf, { roughness: 0.92, metalness: 0 }), tile: material(0x353e43, { roughness: 0.82, metalness: 0 }),
-    wood: material(0x76583c, { roughness: 0.95, metalness: 0 }), foliage: material(0x477b48, { roughness: 0.96, metalness: 0 }),
+    dark: material(0x253b4b), blue: material(0x246d99), teal: material(0x3a8d99), green: material(0x1e5360),
+    gravel: material(0x526a7d, { roughness: 1, metalness: 0 }), ivory: material(0xc4d4d5), pv: material(0x173e6b, { emissive: 0x07192e, metalness: 0.6 }),
+    earth: material(0x223648, { roughness: 1, metalness: 0 }), soil: material(0x15394c, { roughness: 1, metalness: 0 }), stone: material(0x6e8599, { roughness: 0.95, metalness: 0 }),
+    plaster: material(0xc8d8e6, { roughness: 0.92, metalness: 0 }), tile: material(0x2c4256, { roughness: 0.82, metalness: 0 }),
+    wood: material(0x364754, { roughness: 0.95, metalness: 0 }), foliage: material(0x1b4e5a, { roughness: 0.94, metalness: 0 }),
     shell: material(0x99b5c9, { transparent: true, opacity: opts.shellAlpha ?? 0.4, side: THREE.DoubleSide, depthWrite: false }),
     influent: material(0x999044, { transparent: true, opacity: 0.4, depthWrite: false }),
     bio: material(0x62847a, { transparent: true, opacity: 0.28, depthWrite: false }),

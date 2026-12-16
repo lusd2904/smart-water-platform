@@ -3,12 +3,12 @@
 :root {
   --hud-bg: #040b16;
   --hud-bg2: #071426;
-  --hud-glass: rgba(8, 20, 40, 0.84);
-  --hud-glass-strong: rgba(7, 18, 36, 0.93);
-  --hud-glass-soft: rgba(10, 25, 48, 0.72);
-  --hud-glass-grad: linear-gradient(158deg, rgba(8, 22, 44, 0.88) 0%, rgba(5, 14, 30, 0.82) 55%, rgba(7, 19, 38, 0.86) 100%);
-  --hud-border: rgba(148, 195, 240, 0.24);
-  --hud-border-hi: rgba(56, 189, 248, 0.56);
+  --hud-glass: rgba(5, 21, 46, 0.86);
+  --hud-glass-strong: rgba(5, 18, 39, 0.94);
+  --hud-glass-soft: rgba(7, 24, 50, 0.76);
+  --hud-glass-grad: linear-gradient(155deg, rgba(5, 24, 52, 0.89) 0%, rgba(5, 17, 39, 0.83) 56%, rgba(6, 20, 44, 0.87) 100%);
+  --hud-border: rgba(65, 164, 224, 0.34);
+  --hud-border-hi: rgba(56, 189, 248, 0.62);
   --hud-border-ai: rgba(167, 139, 250, 0.58);
   --hud-primary: #38bdf8;
   --hud-aqua: #2dd4bf;
@@ -20,8 +20,8 @@
   --hud-blue: #60a5fa;
   --hud-t1: #f8fafc;
   --hud-t2: #dbeafe;
-  --hud-t3: #9ab5d1;
-  --hud-radius: 12px;
+  --hud-t3: #92b2d0;
+  --hud-radius: 6px;
   /* 底部居中 AI 胶囊的保留区，供各页图例与控制条避让。 */
   --hud-copilot-safe-h: 60px;
   --hud-copilot-safe-w: 200px;
@@ -96,20 +96,25 @@
 /* 顶部 5 主 KPI 焦点条 */
 .hud-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
 .hud-kpi {
-  position: relative; border-radius: 12px; padding: 14px 18px; min-width: 0; min-height: 96px;
-  background: var(--hud-glass-grad); border: 1px solid var(--hud-border);
+  position: relative; border-radius: var(--hud-radius); padding: 14px 18px; min-width: 0; min-height: 96px;
+  background: linear-gradient(150deg, rgba(5, 25, 55, 0.90), rgba(4, 17, 39, 0.84));
+  border: 1px solid rgba(64, 162, 222, 0.38);
   backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), inset 0 0 0 1px rgba(4, 11, 22, 0.25), 0 10px 28px rgba(2, 8, 20, 0.36);
+  box-shadow: inset 0 0 0 1px rgba(31, 116, 179, 0.09), 0 8px 24px rgba(0, 8, 22, 0.34);
   display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
 }
+.hud-kpi::before {
+  content: ""; position: absolute; left: 0; top: 0; width: 36px; height: 2px; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, #28c9ff, rgba(40, 201, 255, 0));
+}
 .hud-kpi.click { cursor: pointer; } .hud-kpi.click:hover { border-color: var(--hud-border-hi); }
-.hud-kpi.warn-glow { border-color: rgba(251, 191, 36, 0.36); }
-.hud-kpi.ok-glow { border-color: rgba(52, 211, 153, 0.34); }
-.hud-kpi.danger-glow { border-color: rgba(248, 113, 113, 0.40); }
-.hud-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #aec8e2; }
+.hud-kpi.warn-glow { border-color: rgba(251, 191, 36, 0.42); }
+.hud-kpi.ok-glow { border-color: rgba(52, 211, 153, 0.38); }
+.hud-kpi.danger-glow { border-color: rgba(248, 113, 113, 0.44); }
+.hud-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #a8c9e3; }
 .hud-kpi-head .l { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-kpi-body { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.hud-kpi-val { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 32px; font-weight: 700; color: #fff; line-height: 1.05; letter-spacing: .3px; white-space: nowrap; text-shadow: 0 1px 3px rgba(2, 6, 16, 0.55); }
+.hud-kpi-val { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 32px; font-weight: 700; color: #f1fbff; line-height: 1.05; letter-spacing: .3px; white-space: nowrap; text-shadow: 0 0 14px rgba(38, 183, 255, 0.22); }
 .hud-kpi-val small { font-family: var(--font-sans); font-size: 14px; font-weight: 400; color: #adc7e0; margin-left: 4px; }
 .hud-kpi-sub { font-size: 12px; color: var(--hud-t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-kpi-split { display: flex; align-items: baseline; gap: 14px; }
@@ -127,34 +132,41 @@
 .hud-trend-chip.warn { background: rgba(251, 191, 36, 0.18); color: #fbbf24; border-color: rgba(251, 191, 36, 0.36); }
 .hud-trend-chip.danger { background: rgba(248, 113, 113, 0.18); color: #f87171; border-color: rgba(248, 113, 113, 0.36); }
 
-/* 通用悬浮毛玻璃面板 / 卡片 / 浮层（兼顾白昼晴空 3D 与深色夜景清晰对比度） */
+/* 通用悬浮毛玻璃面板 / 卡片 / 浮层（全站统一深海蓝细边科技 HUD 语言） */
 .hud-card,
 .hud-float,
 .hud-panel {
   position: relative; border-radius: var(--hud-radius);
   background: var(--hud-glass-grad); border: 1px solid var(--hud-border); color: var(--hud-t1);
   backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(4, 11, 22, 0.28), 0 12px 32px rgba(2, 8, 20, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(30, 116, 179, 0.09), 0 10px 28px rgba(0, 8, 22, 0.38);
 }
 .hud-panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden;
+}
+.hud-panel::before {
+  content: ""; position: absolute; left: 0; top: 0; width: 34px; height: 2px; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, #22c7ff, rgba(34, 199, 255, 0));
 }
 .hud-card.ai-glow,
 .hud-float.ai-glow,
 .hud-panel.ai-glow {
   border-color: var(--hud-border-ai);
-  background: linear-gradient(155deg, rgba(13, 32, 62, 0.90), rgba(26, 22, 64, 0.86));
-  box-shadow: inset 0 1px 0 rgba(196, 181, 253, 0.22), inset 0 0 0 1px rgba(4, 11, 22, 0.30), 0 12px 34px rgba(2, 8, 20, 0.45);
+  background: linear-gradient(155deg, rgba(11, 29, 58, 0.90), rgba(24, 21, 62, 0.86));
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.14), 0 10px 30px rgba(0, 8, 22, 0.42);
+}
+.hud-panel.ai-glow::before {
+  background: linear-gradient(90deg, #a78bfa, rgba(167, 139, 250, 0));
 }
 .hud-panel-h {
-  height: 44px; flex: none; padding: 0 16px;
+  height: 40px; flex: none; padding: 0 14px;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  background: linear-gradient(180deg, rgba(16, 40, 74, 0.36), rgba(8, 21, 42, 0.08));
-  border-bottom: 1px solid rgba(148, 195, 240, 0.16);
+  background: linear-gradient(90deg, rgba(18, 67, 117, 0.46), rgba(7, 26, 54, 0.12));
+  border-bottom: 1px solid rgba(55, 164, 222, 0.22);
 }
-.hud-panel-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; font-weight: 600; color: #f8fafc; letter-spacing: .4px; white-space: nowrap; text-shadow: 0 1px 2px rgba(2, 6, 16, 0.55); }
-.hud-panel-title svg { color: var(--hud-primary); flex: none; }
-.hud-panel.ai-glow .hud-panel-title svg { color: var(--hud-ai); }
+.hud-panel-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14.5px; font-weight: 600; color: #f8fafc; letter-spacing: .3px; white-space: nowrap; text-shadow: 0 1px 2px rgba(2, 6, 16, 0.55); }
+.hud-panel-title svg { color: var(--hud-primary); flex: none; filter: drop-shadow(0 0 5px rgba(38, 188, 255, 0.38)); }
+.hud-panel.ai-glow .hud-panel-title svg { color: var(--hud-ai); filter: drop-shadow(0 0 5px rgba(167, 139, 250, 0.42)); }
 .hud-panel-ext { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--hud-t3); white-space: nowrap; }
 .hud-panel-b { flex: 1; padding: 12px 16px; display: flex; flex-direction: column; min-height: 0; overflow: auto; position: relative; }
 
@@ -327,14 +339,14 @@
 .hud-skel { border-radius: 6px; background: linear-gradient(90deg, rgba(148, 195, 240, .06), rgba(148, 195, 240, .14), rgba(148, 195, 240, .06)); background-size: 200% 100%; animation: hudskel 1.2s infinite; }
 @keyframes hudskel { to { background-position: -200% 0; } }
 
-/* 白昼 3D 场景之上 HUD 对比度增强（轻盈毛玻璃 + 暗化渐变底，保持数字与标签锐利可读） */
+/* 日间 3D 场景之上 HUD 保持全站统一的深海蓝细边科技质感与高对比度 */
 :root[data-twin3d-theme="day"] .hud-card,
 :root[data-twin3d-theme="day"] .hud-float,
 :root[data-twin3d-theme="day"] .hud-panel,
 :root[data-twin3d-theme="day"] .hud-kpi {
-  background: linear-gradient(160deg, rgba(7, 19, 38, 0.90) 0%, rgba(4, 13, 28, 0.85) 55%, rgba(6, 17, 35, 0.89) 100%);
-  border-color: rgba(148, 195, 240, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(3, 9, 20, 0.36), 0 14px 36px rgba(2, 8, 20, 0.50);
+  background: linear-gradient(155deg, rgba(5, 24, 52, 0.90) 0%, rgba(4, 16, 37, 0.85) 56%, rgba(6, 20, 44, 0.89) 100%);
+  border-color: rgba(65, 164, 224, 0.38);
+  box-shadow: inset 0 0 0 1px rgba(30, 116, 179, 0.10), 0 12px 32px rgba(0, 8, 22, 0.44);
 }
 :root[data-twin3d-theme="day"] .hud-panel-title,
 :root[data-twin3d-theme="day"] .hud-kpi-val,

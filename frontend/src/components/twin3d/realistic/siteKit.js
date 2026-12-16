@@ -26,10 +26,10 @@ function t293d06BoxBatch(parent, name, material, transforms) { return t293d06Ins
 function t293d06PushBox(list, x, y, z, w, h, d, rx = 0, ry = 0, rz = 0) { list.push([x, y, z, w, h, d, rx, ry, rz]) }
 
 export function buildCampusGroundAndRoads({ lowGpu = false, width = 180, depth = 140 } = {}) {
-  const g = group('campus-ground-roads'); const ground = new THREE.Mesh(new THREE.BoxGeometry(width, 1.2, depth), standard(0x8d9289)); ground.position.y = -.6; ground.receiveShadow = true; g.add(ground)
+  const g = group('campus-ground-roads'); const ground = new THREE.Mesh(new THREE.BoxGeometry(width, 1.2, depth), standard(0x162c42)); ground.position.y = -.6; ground.receiveShadow = true; g.add(ground)
   const asphalt = standard(0xffffff, .96, 0, { map: asphaltRoadTex({ lowGpu }) }); asphalt.map.repeat.set(8, 5)
   plane(g, width * .78, 13, 0, 0, asphalt, .012); plane(g, 12, depth * .72, -38, 0, asphalt, .013); plane(g, 10, depth * .72, 38, 0, asphalt, .013)
-  const line = standard(0xf3edcc, .75); for (let i = 0; i < 8; i++) addBox(g, .14, .025, 7, -3.2 + i * .9, .025, -7, line)
+  const line = standard(0x7dd3fc, .75); for (let i = 0; i < 8; i++) addBox(g, .14, .025, 7, -3.2 + i * .9, .025, -7, line)
   const parking = standard(0xffffff, .75, 0, { map: parkingLotTex({ lowGpu }) }); parking.map.repeat.set(1, 1); plane(g, 22, 14, 54, -18, parking, .025)
   const cross = standard(0xffffff, .9, 0, { map: crosswalkTex({ lowGpu }) }); const cw = plane(g, 12, 3.2, 0, 11, cross, .03); cw.material.map.repeat.set(1, 1)
   const poleMat = standard(0x70787b, .34, .7), lampMat = new THREE.MeshStandardMaterial({ color: 0xffedc1, emissive: 0xffd889, emissiveIntensity: .18 })
@@ -46,7 +46,7 @@ export function buildCampusGateAndFence({ lowGpu = false, width = 96 } = {}) {
 export function buildInstancedTrees({ lowGpu = false, rows = 2, count = 18, spacing = 5, origin = [-58, 0, -48] } = {}) {
   const g = group('instanced-campus-landscape'), treeCount = Math.max(1, Math.floor(count * (lowGpu ? .58 : 1))), rowCount = Math.max(1, Math.floor(rows * (lowGpu ? .65 : 1))), total = treeCount * rowCount
   const trees = new THREE.Group(); trees.name = 'multi-layer-tree-instances'; const dummy = new THREE.Object3D(), trunkGeo = new THREE.CylinderGeometry(.16, .24, 2.4, lowGpu ? 5 : 9)
-  const trunk = new THREE.InstancedMesh(trunkGeo, standard(0x65513d), total), coneGeo = new THREE.ConeGeometry(1, 1, lowGpu ? 6 : 10), broadGeo = new THREE.IcosahedronGeometry(1, 0)
+  const trunk = new THREE.InstancedMesh(trunkGeo, standard(0x364754), total), coneGeo = new THREE.ConeGeometry(1, 1, lowGpu ? 6 : 10), broadGeo = new THREE.IcosahedronGeometry(1, 0)
   const coniferIndices = [], broadleafIndices = []
   for (let r = 0; r < rowCount; r++) for (let j = 0; j < treeCount; j++) {
     const i = r * treeCount + j, x = origin[0] + j * spacing, z = origin[2] + r * 7, style = (j * 5 + r * 3) % 3
@@ -54,12 +54,12 @@ export function buildInstancedTrees({ lowGpu = false, rows = 2, count = 18, spac
     ;(style === 0 ? coniferIndices : broadleafIndices).push([x, z, .86 + (i % 5) * .055])
   }
   trunk.instanceMatrix.needsUpdate = true; trees.add(trunk)
-  const conifer = new THREE.InstancedMesh(coneGeo, standard(0x416b3e, .94), coniferIndices.length * 3), broadleaf = new THREE.InstancedMesh(broadGeo, standard(0x4f7d45, .94), broadleafIndices.length * 3)
+  const conifer = new THREE.InstancedMesh(coneGeo, standard(0x184754, .92), coniferIndices.length * 3), broadleaf = new THREE.InstancedMesh(broadGeo, standard(0x205561, .92), broadleafIndices.length * 3)
   let ci = 0, bi = 0
   for (const [x, z, s] of coniferIndices) for (const [height, width, y] of [[1.8, 2.35, 2.55], [1.7, 1.85, 3.55], [1.55, 1.38, 4.48]]) { dummy.position.set(x, y, z); dummy.scale.set(width * s, height * s, width * s); dummy.updateMatrix(); conifer.setMatrixAt(ci++, dummy.matrix) }
   for (const [x, z, s] of broadleafIndices) for (const [dx, dy, dz, scale] of [[0, 3.4, 0, 1.14], [-.72, 3.12, .06, .78], [.7, 3.18, -.05, .82]]) { dummy.position.set(x + dx * s, dy * s, z + dz * s); dummy.scale.setScalar(scale * s); dummy.updateMatrix(); broadleaf.setMatrixAt(bi++, dummy.matrix) }
   conifer.instanceMatrix.needsUpdate = broadleaf.instanceMatrix.needsUpdate = true; trees.add(conifer, broadleaf); g.add(trees)
-  const shrubs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.48, lowGpu ? 0 : 1), standard(0x5c8044), lowGpu ? 14 : 32)
+  const shrubs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.48, lowGpu ? 0 : 1), standard(0x255f6b), lowGpu ? 14 : 32)
   for (let j = 0; j < shrubs.count; j++) { const x = origin[0] + (j % 14) * 3.2, z = origin[2] + 18 + Math.floor(j / 14) * 2.2; dummy.position.set(x, .43, z); dummy.scale.set(1, .8 + (j % 3) * .08, 1); dummy.updateMatrix(); shrubs.setMatrixAt(j, dummy.matrix) } shrubs.instanceMatrix.needsUpdate = true; g.add(shrubs)
   const lawn = standard(0xffffff, .96, 0, { map: grassTex({ lowGpu }) }); lawn.map.repeat.set(5, 5); plane(g, 90, 76, origin[0] + 34, origin[2] + 25, lawn, .012); return g
 }

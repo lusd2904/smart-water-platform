@@ -80,11 +80,15 @@ M.roof.userData.roof = true
 // 唯一一套设备状态色（world.ST_COLOR、信号灯塔、状态光环、各模型状态灯都引用这里）
 export const statusColor = { run: P.run, idle: P.idle, fault: P.fault, maint: P.maint };
 const NIGHT_MATERIAL_COLORS = {
-  white: 0xe9eff5, ivory: 0xd8e0e8, gray: 0xbcc7d3, midGray: 0x7e8a99, darkGray: 0x435064, graphite: 0x273141, black: 0x19202c,
-  concrete: 0xa9b3be, concreteDark: 0x7d8895, concreteLight: 0xc3ccd6, concreteTop: 0x9aa9b7, asphalt: 0x2c3544, grass: 0x4d735a,
-  glass: 0xa5d8f3, glassTint: 0x4b6886, roof: 0x4b6383, wallPanel: 0xdce4ed,
+  white: 0xe2ecf5, ivory: 0xcfdbe6, gray: 0x9eb2c7, midGray: 0x697f96, darkGray: 0x384c63, graphite: 0x213042, black: 0x131d2b,
+  concrete: 0x9bb0c4, concreteDark: 0x6c8196, concreteLight: 0xbcd0e2, concreteTop: 0x8fa6bc, asphalt: 0x13253a, grass: 0x102e3d,
+  glass: 0x8fd0f2, glassTint: 0x446888, roof: 0x3c597a, wallPanel: 0xcad9e8,
 };
-const DAY_MATERIAL_COLORS = { white: 0xf4f5f2, ivory: 0xe7e8e3, gray: 0xbfc4c1, midGray: 0x777f7b, darkGray: 0x424947, graphite: 0x292f2d, black: 0x191d1c, concrete: 0xc8cbc6, concreteDark: 0x929892, concreteLight: 0xe0e1dc, concreteTop: 0xd9dad5, asphalt: 0x343a39, grass: 0x397b3f, glass: 0xb9dce4, glassTint: 0x64838b, roof: 0x4b6383, wallPanel: 0xe5e7e3 };
+const DAY_MATERIAL_COLORS = {
+  white: 0xeaf2f9, ivory: 0xd8e4ef, gray: 0xa7b9cb, midGray: 0x6e8499, darkGray: 0x3c5064, graphite: 0x233345, black: 0x15202e,
+  concrete: 0xb6c5d4, concreteDark: 0x7c90a4, concreteLight: 0xd4e0ec, concreteTop: 0xc2d0de, asphalt: 0x162a42, grass: 0x153c4c,
+  glass: 0x98d4ef, glassTint: 0x4f7694, roof: 0x405e80, wallPanel: 0xd5e2ee,
+};
 const ENGINEERING_MATERIAL_COLORS = {
   white: 0xd8e5f2, ivory: 0xc4d4e3, gray: 0x8ea6bd, midGray: 0x5c768f, darkGray: 0x344a61, graphite: 0x223548, black: 0x132030,
   concrete: 0x9ab0c4, concreteDark: 0x677e94, concreteLight: 0xc5d6e6, concreteTop: 0xb0c4d6, asphalt: 0x12263e, grass: 0x0a1c32,

@@ -34,8 +34,8 @@ export const STRUCT = {
   gray: 0xbfc4c1, midGray: 0x777f7b, darkGray: 0x424947, graphite: 0x292f2d, black: 0x191d1c,
   metal: 0xadb8c5, steelLight: 0x98a4b3, steel: 0x8693a3, steelDark: 0x5a6677, stainless: 0xc4cdd7, chrome: 0xd8e0e8,
   grating: 0x5e6a7a,
-  concrete: 0xc8cbc6, concreteDark: 0x929892, concreteLight: 0xe0e1dc, concreteTop: 0xd9dad5, concreteTint: 0xe8e9e4,
-  asphalt: 0x343a39, grass: 0x397b3f, epoxy: 0x7b978f, brick: 0xb3aba1,
+  concrete: 0xb6c5d4, concreteDark: 0x7c90a4, concreteLight: 0xd4e0ec, concreteTop: 0xc2d0de, concreteTint: 0xdbe6f0,
+  asphalt: 0x162a42, grass: 0x153c4c, epoxy: 0x3b6378, brick: 0x7a8a99,
   roof: 0x4b6383, roofLight: 0x91a4b9, frame: 0x4d6889, steelBlue: 0x46607e, frpLight: 0x8396ab,
   pe: 0xd7dbd5, peWarm: 0xd4d0b6, frpPale: 0xc8cfcc, pvc: 0xccd4dd, media: 0xddd6b8, mediaGlow: 0x2b281c,
   lamella: 0xcddae5, lamellaLine: 0x7e96ac, sand: 0xa69172,
@@ -55,13 +55,13 @@ export const LABEL = {
   labelBg: 0x0d1f3a, labelText: 0xe0f2fe, labelGlow: 0x7dd3fc, labelChem: 0xc4b5fd,
   labelInk: 0x1e3a5f, ink: 0x1e293b,
 }
-// 环境：背景衔接 HUD #040b16，冷调灯光
+// 环境：背景衔接 HUD #040b16 / 深海蓝日间舞台 #0b1f38，冷调灯光
 export const DAY_ENV = {
-  bg: 0xc8d7d5, fog: 0xc8d7d5,
-  hemiSky: 0xd9efff, hemiGround: 0x75816b, sun: 0xfff1d6, fill: 0xd3e4ee,
+  bg: 0x0b1f38, fog: 0x0b1f38,
+  hemiSky: 0xc8e7ff, hemiGround: 0x18344c, sun: 0xeef6ff, fill: 0x6cb8e6,
   hoverEquip: 0x38bdf8, hoverUnit: 0x2563eb, hoverTint: 0x7dd3fc,
-  shadow: 0x343c3a, ground: 0x9ca49a, groundPlate: 0x929c91,
-  bWall: 0xe4e6e1, bWall2: 0xc8ccc7, bGlass: 0x98c6d0, bGlassGlow: 0x4b8794, bFrame: 0x738986, bRoof: 0x384d59, bSteel: 0x687c7c,
+  shadow: 0x040d1a, ground: 0x162d44, groundPlate: 0x0f243a,
+  bWall: 0xc2d4e6, bWall2: 0x8ea6be, bGlass: 0x62b4dc, bGlassGlow: 0x247bb0, bFrame: 0x4b6a87, bRoof: 0x28435e, bSteel: 0x5c7791,
   screen: 0x0d1f3a, screenGlow: 0x2b7fc9,
 }
 export const ENV = DAY_ENV
