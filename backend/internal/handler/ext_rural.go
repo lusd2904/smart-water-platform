@@ -873,7 +873,10 @@ func t29rurLatestSamplesMap(db *gorm.DB, plantIDs []uint) (map[uint]DrRuralSampl
 	db.Where("plant_id IN ?", plantIDs).Order("sampled_at desc, id desc").Find(&samples)
 	for _, s := range samples {
 		counts[s.StationID]++
-		if _, exists := latest[s.StationID]; !exists {
+		if s.Source == "lab" {
+			if _, exists := latest[s.StationID]; exists {
+				continue
+			}
 			latest[s.StationID] = s
 		}
 	}
@@ -939,7 +942,7 @@ func t29rurResolveCompliance(st model.RuralStation, rs *RuralRunStat, iot *t29ru
 		}
 	}
 
-	if sample != nil && sample.ID > 0 {
+	if sample != nil && sample.ID > 0 && sample.Source == "lab" {
 		cod, nh3, tp := sample.COD, sample.NH3, sample.TP
 		res.Tested = true
 		res.Pass = sample.Pass
@@ -953,6 +956,36 @@ func t29rurResolveCompliance(st model.RuralStation, rs *RuralRunStat, iot *t29ru
 	}
 
 	return res
+}
+
+func t29rurcSamplePayload(s DrRuralSample) gin.H {
+	source := t29rurcSampleSource(s.Source)
+	quality := "good"
+	isDemo := source == "seed"
+	if source != "lab" && source != "seed" {
+		quality = "missing"
+	}
+	return gin.H{
+		"id": s.ID, "sampledAt": s.SampledAt, "source": source, "sampleSource": source, "isDemo": isDemo, "quality": quality, "asOf": s.SampledAt,
+		"cod": s.COD, "nh3": s.NH3, "tp": s.TP, "pass": s.Pass, "agency": s.Agency,
+	}
+}
+
+func t29rurcSampleSource(source string) string {
+	switch source {
+	case "lab", "seed", "unknown":
+		return source
+	default:
+		return "unknown"
+	}
+}
+
+func t29rurcSamplePayloads(samples []DrRuralSample) []gin.H {
+	out := make([]gin.H, 0, len(samples))
+	for _, sample := range samples {
+		out = append(out, t29rurcSamplePayload(sample))
+	}
+	return out
 }
 
 func t29rurIotPayload(iot *t29rurStationIot) gin.H {
@@ -2028,8 +2061,12 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 		h.DB.Scopes(sc).Where("station_id = ?", st.ID).Order("sampled_at desc, id desc").Limit(12).Find(&samples)
 	}
 	var smpPtr *DrRuralSample
-	if len(samples) > 0 {
-		smpPtr = &samples[0]
+	var latestLab DrRuralSample
+	if h.DB.Migrator().HasTable(&DrRuralSample{}) {
+		h.DB.Scopes(sc).Where("station_id = ? AND source = ?", st.ID, "lab").Order("sampled_at desc, id desc").Limit(1).Find(&latestLab)
+	}
+	if latestLab.ID > 0 {
+		smpPtr = &latestLab
 	}
 	var rsPtr *RuralRunStat
 	if hasRunStat {
@@ -2081,7 +2118,7 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 		"compliance":   complianceObj,
 		"iotLatest":    t29rurIotPayload(stIot),
 		"devices":      devs,
-		"samples":      samples,
+	"samples":      t29rurcSamplePayloads(samples),
 		"faults":       faults,
 		"camera":       camPtr,
 		"videoPending": vPending,
@@ -2130,9 +2167,20 @@ func (h *H) ruralT25StationSeries(c *gin.Context) {
 	}
 	samplePts := make([]gin.H, 0, len(samples))
 	for _, s := range samples {
-		samplePts = append(samplePts, ruralAttachMeta(gin.H{
-			"ts": s.SampledAt.UnixMilli(), "cod": s.COD, "nh3": s.NH3, "tp": s.TP, "pass": s.Pass, "agency": s.Agency,
-		}, t29rurMeta("measured", s.SampledAt, 180*24*time.Hour)))
+		payload := t29rurcSamplePayload(s)
+		payload["ts"] = s.SampledAt.UnixMilli()
+		sampleSource := t29rurcSampleSource(s.Source)
+		source := "missing"
+		if sampleSource == "lab" {
+			source = "measured"
+		} else if sampleSource == "seed" {
+			source = "seed"
+		}
+		stale := time.Duration(0)
+		if source != "missing" {
+			stale = 180 * 24 * time.Hour
+		}
+		samplePts = append(samplePts, ruralAttachMeta(payload, t29rurMeta(source, s.SampledAt, stale)))
 	}
 	resp.OK(c, gin.H{
 		"station": st,

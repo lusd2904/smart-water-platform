@@ -18,8 +18,8 @@ import (
 // ============================================================================
 // T22-3 业务系统 · 运行填报（/api/biz/report/...）：农污抽检登记、农污站故障登记与响应/修复
 //
-// 来源：驾驶舱 排水 › 农村污水（抽检、故障记录只读展示）。表沿用 dr_rural_samples / dr_rural_faults，
-// 不新增模型字段。抽检合格按 COD≤60、氨氮≤8、总磷≤1.5（mg/L）计算；故障运维单位按 drVendorOf(镇街)。
+// 来源：驾驶舱 排水 › 农村污水（抽检、故障记录只读展示）。表沿用 dr_rural_samples / dr_rural_faults。
+// 人工登记的抽检来源标为 lab；抽检合格按 COD≤60、氨氮≤8、总磷≤1.5（mg/L）计算；故障运维单位按 drVendorOf(镇街)。
 // 数据一律按 mw.Get(c).PlantIDs 过滤（站点 plant_id 即运维归属厂）。原 /api/drainage/rural/* 保留不动。
 // ============================================================================
 
@@ -218,7 +218,7 @@ func (h *H) bizRuralSampleCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "抽检"+msg)
 		return
 	}
-	x := DrRuralSample{PlantID: st.PlantID, StationID: st.ID, SampledAt: t, COD: bizR1(in.COD), NH3: bizR1(in.NH3), TP: bizR1(in.TP), Agency: in.Agency}
+	x := DrRuralSample{PlantID: st.PlantID, StationID: st.ID, SampledAt: t, Source: "lab", COD: bizR1(in.COD), NH3: bizR1(in.NH3), TP: bizR1(in.TP), Agency: in.Agency}
 	x.Pass = bizRuralPass(x.COD, x.NH3, x.TP)
 	if err := h.DB.Create(&x).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, err.Error())

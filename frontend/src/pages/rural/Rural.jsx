@@ -31,6 +31,7 @@ const dateLabel = t => {
 }
 const QUALITY_LABEL = { good: '正常', stale: '已过期', missing: '缺测' }
 const SOURCE_LABEL = { measured: '实测', mqtt: '实测', estimated: '估算', simulated: '估算', seed: '种子', demo_feed: '种子', ext_seed: '种子', missing: '缺测', '推算': '估算' }
+const SAMPLE_SOURCE_LABEL = { lab: '化验', seed: '演示', unknown: '来源不明' }
 const metaTime = value => {
   if (value == null) return '缺测'
   const date = new Date(value)
@@ -43,6 +44,7 @@ const metricValue = (value, meta) => {
 }
 const metricText = (value, meta, digits = 1, unit = '') => isMissingMetric(value, meta) ? '缺测' : `${fmt(value, digits)}${unit}`
 const sourceText = source => SOURCE_LABEL[source] || '缺测'
+const sampleSourceText = source => SAMPLE_SOURCE_LABEL[source] || '来源不明'
 const measuredFreshPoint = point => point?.measured === true && point?.isDemo !== true && point?.source != null && point.source !== 'missing' && point?.quality === 'good' && typeof point?.value === 'number' && Number.isFinite(point.value)
 const stationHeartbeat = row => row?.iotLatest?.heartbeat
 const stationEnergy = row => row?.iotLatest?.energy
@@ -671,8 +673,10 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
     id: x.id, lv: x.status === 'fault' ? 1 : x.health < 75 ? 2 : 4, tag: devTag(x.status),
     title: `${x.name} · ${x.category} · ${x.powerKw ?? x.powerKW} kW`, time: `健康 ${fmt(x.health, 1)}`,
   })) : tab === 'sample' ? (d.data.samples || []).map(x => ({
-    id: x.id, lv: x.pass ? 4 : 1, tag: x.pass ? <HudTag c="green">合格</HudTag> : <HudTag c="red">超标</HudTag>,
-    title: `${dateLabel(x.sampledAt)} · COD ${x.cod} · 氨氮 ${x.nh3} · TP ${x.tp}`, time: x.agency,
+    id: x.id, lv: x.source === 'lab' ? (x.pass ? 4 : 1) : 2,
+    tag: x.source === 'lab' ? (x.pass ? <HudTag c="green">合格</HudTag> : <HudTag c="red">超标</HudTag>) : <HudTag c="gray">{sampleSourceText(x.source)}</HudTag>,
+    title: `${sampleSourceText(x.source)} · ${dateLabel(x.sampledAt)} · COD ${x.cod} · 氨氮 ${x.nh3} · TP ${x.tp}`,
+    time: `${x.agency || '来源不明'} · asOf ${metaTime(x.asOf ?? x.sampledAt)}`,
   })) : (d.data.faults || []).map(x => ({
     id: x.id, lv: x.fixedAt ? 4 : 1, tag: x.fixedAt ? <HudTag c="green">已修复</HudTag> : <HudTag c="red">处理中</HudTag>,
     title: `${dateLabel(x.reportedAt)} · ${x.kind}`, time: `响应 ${hh(x.reportedAt, x.respondedAt)} · 修复 ${hh(x.reportedAt, x.fixedAt)}`,

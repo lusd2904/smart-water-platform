@@ -467,6 +467,10 @@ func drMigrate(h *H) {
 		log.Printf("[drainage] automigrate: %v", err)
 		return
 	}
+	if err := t29rurcMigrateSampleSources(h); err != nil {
+		log.Printf("[drainage] rural sample source migration: %v", err)
+		return
+	}
 	drSeedExtra(h)
 	drDispatchSimMigrate(h)
 	var n int64
@@ -1540,6 +1544,7 @@ type DrRuralSample struct {
 	PlantID   uint      `gorm:"index" json:"plantId"`
 	StationID uint      `gorm:"index" json:"stationId"`
 	SampledAt time.Time `json:"sampledAt"`
+	Source    string    `gorm:"size:16" json:"source"`
 	COD       float64   `json:"cod"`
 	NH3       float64   `json:"nh3"`
 	TP        float64   `json:"tp"`
@@ -1548,6 +1553,15 @@ type DrRuralSample struct {
 }
 
 func (DrRuralSample) TableName() string { return "dr_rural_samples" }
+
+const t29rurcSampleSourceMigrationKey = "t29rurc_sample_source_v1"
+
+func t29rurcMigrateSampleSources(h *H) error {
+	_, err := h.migrateOnce(t29rurcSampleSourceMigrationKey, func(tx *gorm.DB) error {
+		return tx.Model(&DrRuralSample{}).Where("source IS NULL OR source = ?", "").Update("source", "unknown").Error
+	})
+	return err
+}
 
 // DrRuralFault 农污站故障与响应记录（运维单位考核）
 type DrRuralFault struct {
@@ -1668,7 +1682,7 @@ func drSeedExtra(h *H) {
 			if bad {
 				cod, nh3, tp = 62+r.Float64()*40, 9+r.Float64()*8, 1.6+r.Float64()*1.5
 			}
-			smp = append(smp, DrRuralSample{PlantID: s.PlantID, StationID: s.ID, SampledAt: now.AddDate(0, -m, -r.Intn(25)), COD: drRound2(cod), NH3: drRound2(nh3),
+			smp = append(smp, DrRuralSample{PlantID: s.PlantID, StationID: s.ID, SampledAt: now.AddDate(0, -m, -r.Intn(25)), Source: "seed", COD: drRound2(cod), NH3: drRound2(nh3),
 				TP: drRound2(tp), Pass: cod <= 60 && nh3 <= 8 && tp <= 1.5, Agency: []string{"区环境监测站", "第三方检测（演示）"}[r.Intn(2)]})
 		}
 		nf := 0

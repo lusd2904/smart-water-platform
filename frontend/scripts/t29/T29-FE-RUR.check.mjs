@@ -22,6 +22,9 @@ export default async function ({ root, readFile, join }) {
   for (const field of ['testedStations', 'untestedCount']) {
     requireText(page, field, '运维单位分母字段未读取：' + field)
   }
+  for (const label of ["lab: '化验'", "seed: '演示'", "unknown: '来源不明'", "x.source === 'lab'", 'sampleSourceText(x.source)', 'metaTime(x.asOf ?? x.sampledAt)']) {
+    requireText(page, label, '化验样本未区分人工化验、演示与未知来源：' + label)
+  }
   for (const label of ['{numerator}/{denominator} 站', '未测 {untested} 站']) {
     requireText(page, label, '达标分子/分母或未测站展示缺失')
   }

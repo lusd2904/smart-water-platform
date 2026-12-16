@@ -49,9 +49,9 @@ func ruralT25TestDB(t *testing.T) *gorm.DB {
 	}
 
 	// 抽检与故障记录
-	db.Create(&DrRuralSample{PlantID: 1, StationID: sts[0].ID, SampledAt: now.Add(-48 * time.Hour), COD: 38, NH3: 3.1, TP: 0.35, Pass: true, Agency: "区环境监测站"})
-	db.Create(&DrRuralSample{PlantID: 1, StationID: sts[1].ID, SampledAt: now.Add(-24 * time.Hour), COD: 78, NH3: 11.2, TP: 1.9, Pass: false, Agency: "第三方检测（演示）"})
-	db.Create(&DrRuralSample{PlantID: 2, StationID: sts[3].ID, SampledAt: now.Add(-24 * time.Hour), COD: 32, NH3: 2.5, TP: 0.28, Pass: true, Agency: "区环境监测站"})
+	db.Create(&DrRuralSample{PlantID: 1, StationID: sts[0].ID, SampledAt: now.Add(-48 * time.Hour), Source: "lab", COD: 38, NH3: 3.1, TP: 0.35, Pass: true, Agency: "区环境监测站"})
+	db.Create(&DrRuralSample{PlantID: 1, StationID: sts[1].ID, SampledAt: now.Add(-24 * time.Hour), Source: "lab", COD: 78, NH3: 11.2, TP: 1.9, Pass: false, Agency: "第三方检测（演示）"})
+	db.Create(&DrRuralSample{PlantID: 2, StationID: sts[3].ID, SampledAt: now.Add(-24 * time.Hour), Source: "lab", COD: 32, NH3: 2.5, TP: 0.28, Pass: true, Agency: "区环境监测站"})
 
 	respAt := now.Add(-38 * time.Hour)
 	fixAt := now.Add(-26 * time.Hour) // 接报 40h 前，修复耗时 14h (<=24h)
