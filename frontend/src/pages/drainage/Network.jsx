@@ -12,11 +12,12 @@ import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
-import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
-import { useNetLines, useManholes, drainageLod, minDiaOf, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter } from './geo3d'
+import { addLineLayer, addPointLayer, startFlow, bindInteraction, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { useManholes, drainageLod, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter } from './geo3d'
 import { NetTopDetail, NetBottomAnalysis, NetSensorPanel, QualityNodePopup } from './network/NetPanels'
 import './drainage.css'
 import './drainage-hud.css'
+import { useT29N01NetLines, t29n01LinesToFC, t29n01ManholesToFC, addT29N01DirectionLayer, t29n01Width, t29n01Color } from './network/drainageNetLayers'
 
 const COL_WIDTH = 376
 const PR_C = { P1: 'red', P2: 'orange', P3: 'yellow' }
@@ -122,7 +123,7 @@ function StormSimLinkageCard({ storm }) {
 function NetworkMapView({ onState, onViewport, ctlRight = 396 }) {
   const m = useMap3D({ zoom: 11, onViewport })
   useEffect(() => { onState(m) }, [m.map, m.ml, m.ready, m.lowEnd, m.mode, onState])
-  return <Map3D m={m} right={ctlRight} bottom={84} />
+  return <Map3D m={m} right={ctlRight} bottom={84} className="drh-safe-map" />
 }
 
 export default function Network() {
@@ -145,7 +146,7 @@ function distToSeg(px, py, x1, y1, x2, y2, k) {
 function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clearMapState, m, viewport, mapView }) {
   const focus = useChainFocus()
   const storm = useStormSim()
-  const { geo, info, load: loadNet } = useNetLines()
+  const { geo, info, load: loadNet } = useT29N01NetLines()
   const { list: mhList, truncated: mhTrunc, load: loadMh } = useManholes()
   useEffect(() => {
     if (stageMode === '3d' && viewport) {
@@ -203,6 +204,10 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     applyCity3DStyle(map, { rivers: true, buildings: true, sky: true, light: true })
     landmarkRef.current = addThreeLandmarkLayer(map, ml, 'drainage-network-landmarks', { items: [], lowEnd: m.lowEnd })
     const line = addLineLayer(map, 'net', { data: EMPTY_FC, flow: true })
+    addT29N01DirectionLayer(map)
+    ;['net-base', 'net-flow'].forEach(id => {
+      if (map.getLayer(id)) { map.setPaintProperty(id, 'line-width', t29n01Width); map.setPaintProperty(id, 'line-color', t29n01Color) }
+    })
     if (!map.getLayer('net-hit')) map.addLayer({ id: 'net-hit', type: 'line', source: 'net', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#000000', 'line-width': 12, 'line-opacity': 0.01 } })
     addPlainLine(map, 'diag-lines', { color: ['get', 'c'], width: 4.5, opacity: 0.9 })
     addPointLayer(map, 'zones', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], opacity: 0.28, strokeColor: ['get', 'color'], strokeWidth: ['get', 'w'] })
@@ -222,7 +227,10 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     popRef.current = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'm3d-tt', maxWidth: '320px' })
     const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
     const offs = [
-      bindInteraction(map, ml, ['net-hit'], { onClick: (f, ll) => act.current.pickAt?.(ll) }),
+      bindInteraction(map, ml, ['net-hit'], {
+        tip: f => { const p = f.properties || {}; return `<b>${escapeHtml(p.kind)} · DN${escapeHtml(p.diameter)}</b><br/>${escapeHtml(p.level)} · 坡度 ${escapeHtml(p.slope)}‰ · 流向 ${escapeHtml(p.flowTo)}<br/>${escapeHtml(p.material)} · 汇水分区 ${escapeHtml(p.zoneId)}` },
+        onClick: (f, ll) => act.current.pickAt?.(ll),
+      }),
       bindInteraction(map, ml, ['zones'], {
         tip: f => {
           const z = hdRef.current?.zones?.find(x => x.zoneId === f.properties.zoneId); if (!z) return null
@@ -260,9 +268,12 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   // 管网 + 泵站排口
   useEffect(() => {
     if (!ready || !map || !geo) return
-    setData(map, 'net', linesToFC(geo.lines))
+    const netFC = t29n01LinesToFC(geo.lines, viewport?.z || info.z)
+    setData(map, 'net', netFC)
+    setData(map, 'net-direction', netFC)
+    if (geo.manholes?.length) setData(map, 'manholes', (viewport?.z || info.z) >= MANHOLE_MIN_Z ? t29n01ManholesToFC(geo.manholes) : EMPTY_FC)
     setFac(f => f || { pumps: geo.pumps || [], outfalls: geo.outfalls || [] })
-  }, [ready, map, geo])
+  }, [ready, map, geo, viewport?.z, info.z])
 
   useEffect(() => {
     if (!ready || !map || !fac) return
@@ -278,8 +289,8 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
 
   useEffect(() => {
     if (!ready || !map) return
-    setData(map, 'manholes', manholesToFC(mhList))
-  }, [ready, map, mhList])
+    setData(map, 'manholes', geo?.manholes?.length ? ((viewport?.z || info.z) >= MANHOLE_MIN_Z ? t29n01ManholesToFC(geo.manholes) : EMPTY_FC) : manholesToFC(mhList))
+  }, [ready, map, mhList, geo, viewport?.z, info.z])
 
   // 混错接、管网感知(井盖/气体/水质/压力)、结构诊断异常段叠加
   useEffect(() => {
@@ -639,6 +650,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
               </div>
               <div className="row">
                 <span className="drh-lg"><i style={{ background: NET_COLOR.WS }} />污水</span><span className="drh-lg"><i style={{ background: NET_COLOR.YS }} />雨水</span>
+                <span className="drh-lg">主干 DN1000+</span><span className="drh-lg">干管 DN600–800</span><span className="drh-lg">支管 DN300–400</span>
                 <span className="drh-lg"><i style={{ background: '#3ff2ff' }} />环状/下游追溯</span><span className="drh-lg"><i style={{ background: '#ffb547' }} />上游支管</span>
                 <span className="drh-lg"><i className="dot" style={{ background: '#ff8a3d' }} />追溯排水户</span>
                 <span className="drh-lg"><i className="dot" style={{ background: '#b37feb' }} />气体/感知点</span>
