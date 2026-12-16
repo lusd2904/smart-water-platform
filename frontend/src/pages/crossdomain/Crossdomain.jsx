@@ -7,6 +7,7 @@ import { applyCity3DStyle } from '../../components/map3d/scene3d'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import StormSimBar from '../../components/twin3d/StormSimBar'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
+import { CaliberPopover } from '../../components/hud'
 import { crossdomainApi } from './api'
 import BusinessLinePanel from './BusinessLinePanel'
 import './crossdomain.css'
@@ -20,6 +21,7 @@ function stormReadout(state) {
 
 function StormCallout() {
   const { state } = useStormSim()
+  if (!(Number(state?.rainMmH) > 0)) return null
   return <div className="cd-storm-callout" role="status">本地暴雨推演 · {stormReadout(state)} · 不改写接口口径</div>
 }
 
@@ -154,16 +156,24 @@ export default function Crossdomain() {
     </header>
 
     <aside className="cd-left cd-panel">
-      <div className="cd-panel-head"><div><small>全链运行</small><h2>供排水负荷</h2></div><span className="cd-scope">{counts.total} 个节点</span></div>
+      <div className="cd-panel-head">
+        <div><small>全链运行</small><h2>供排水负荷</h2></div>
+        <div className="cd-panel-head-r">
+          <CaliberPopover label="口径" title="跨域数据口径与来源" width={224} align="right" tone="warn">
+            <p><b>比例口径：</b>{balance.note || '供水与污水统计范围和时间覆盖不同，比例仅作态势参考。'}（比例非闭合水量平衡）</p>
+            <p><b>数据来源：</b>供水为 ext_seed 演示数据；排水复用监测库、拓扑与既有估算，现场采集链路未核验。未关联的跨域关系不补画。</p>
+          </CaliberPopover>
+          <span className="cd-scope">{counts.total} 节点</span>
+        </div>
+      </div>
       <div className="cd-metrics">
         <Metric label="供水量" value={fmt(balance.supplyM3h)} unit="m³/h" tone="blue" note={'负荷 ' + fmt(balance.supplyLoadPct, 1) + '%'} />
         <Metric label="污水进水" value={fmt(balance.wastewaterM3h)} unit="m³/h" tone="orange" note={'厂网负荷 ' + fmt(balance.wastewaterLoadPct, 1) + '%'} />
         <Metric label="污水 / 供水" value={fmt(balance.wastewaterSupplyRatioPct, 1)} unit="%" tone="violet" note="跨域参考比例" />
-        <Metric label="在线状态" value={counts.known ? counts.online + '/' + counts.known : '—'} unit={counts.known ? '已知节点' : ''} tone="green" note="仅统计已提供状态的节点" />
+        <Metric label="在线状态" value={counts.known ? counts.online + '/' + counts.known : '—'} unit={counts.known ? '已知节点' : ''} tone="green" note="已接入状态节点" />
       </div>
-      <p className="cd-footnote">{balance.note || '供水与污水统计范围和时间覆盖不同，比例仅作态势参考。'}</p>
       <div className="cd-chain">{[['01', '水源与取水', 'source'], ['02', '制水与出厂', 'water_plant'], ['03', '管网与用户', 'user_zone'], ['04', '污水厂与排口', 'plant']].map(([step, label, type]) => <div className="cd-chain-row" key={step}><b>{step}</b><span>{label}</span><strong>{nodes.filter(n => n.type === type || (type === 'plant' && n.domain === 'drainage')).length}</strong><i /></div>)}</div>
-      <div className="cd-panel-foot"><span className="cd-demo">供水数据：演示</span><span>比例非闭合水量平衡</span><span className="cd-source-note">供水为 ext_seed 演示数据；排水复用监测库、拓扑与既有估算，现场采集链路未核验。未关联的跨域关系不补画。</span></div>
+      <div className="cd-panel-foot-slim"><span className="cd-demo">供水：演示</span><span>比例非闭合水量平衡</span></div>
     </aside>
 
     <aside className="cd-right cd-panel">
@@ -179,17 +189,22 @@ export default function Crossdomain() {
     {selectedNode && <div className="cd-node-card"><button aria-label="关闭节点信息" onClick={() => setSelected(null)}>×</button><small>{NODE_NAMES[selectedNode.type] || '厂站节点'}</small><b>{selectedNode.name}</b><StatusTag value={selectedNode.status} />{selectedMetrics.map(([key, value]) => <span key={key}>{METRICS[key][0]} {fmt(value, 1)} {METRICS[key][1]}</span>)}<span>{selectedNode.dataSource === 'demo' ? '演示数据' : selectedNode.dataSource === 'real' ? '数据库测点' : '数据源未标注'}</span><button onClick={() => navigate(selectedNode.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch')}>查看驾驶舱 ↗</button></div>}
     <BusinessLinePanel open={businessLineOpen} onClose={() => setBusinessLineOpen(false)} ver={ver} initialScenario={businessScenario} initialStep={businessStep} />
     <div className="cd-center-dock">
-      <div className="cd-compare" aria-label="供排水实况对比">
-        <span>供水<strong>{fmt(balance.supplyM3h)}</strong><small>m³/h</small></span>
-        <span>污水<strong>{fmt(balance.wastewaterM3h)}</strong><small>m³/h</small></span>
-        <span>污水/供水<strong>{fmt(balance.wastewaterSupplyRatioPct, 1)}</strong><small>%</small></span>
-        <em>接口实况</em>
-        <button type="button" className={'cd-legend-btn' + (legendOpen ? ' on' : '')} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
-        {legendOpen && <div className="cd-legend-pop" role="list"><span><i className="supply" />供水与用户</span><span><i className="drainage" />排水与厂站</span><span>点色区分设施类型</span></div>}
-      </div>
-      <div className="cd-storm">
-        <StormCallout />
-        <StormSimBar scope="city" compact />
+      <StormCallout />
+      <div className="cd-dock-row">
+        <div className="cd-compare" aria-label="供排水实况对比">
+          <span>供水<strong>{fmt(balance.supplyM3h)}</strong><small>m³/h</small></span>
+          <span>污水<strong>{fmt(balance.wastewaterM3h)}</strong><small>m³/h</small></span>
+          <span>污水/供水<strong>{fmt(balance.wastewaterSupplyRatioPct, 1)}</strong><small>%</small></span>
+          <em>接口实况</em>
+          <button type="button" className={'cd-legend-btn' + (legendOpen ? ' on' : '')} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
+          <CaliberPopover label="推演说明" title="本地暴雨推演说明" direction="up" align="center" width={320}>
+            <p>本地暴雨一体化推演（非现场远控）：切换暴雨档位仅联动三维地图光照与本地径流情景提示，不改写供排水接口实况口径。</p>
+          </CaliberPopover>
+          {legendOpen && <div className="cd-legend-pop" role="list"><span><i className="supply" />供水与用户</span><span><i className="drainage" />排水与厂站</span><span>点色区分设施类型</span></div>}
+        </div>
+        <div className="cd-storm">
+          <StormSimBar scope="city" compact defaultCollapsed />
+        </div>
       </div>
     </div>
   </div>

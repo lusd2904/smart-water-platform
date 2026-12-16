@@ -4,19 +4,69 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink } from '../../components/hud'
+import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink, CaliberPopover, CompactEmpty } from '../../components/hud'
 import PlantMap from './PlantMap'
 import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { LIMITS_KEYS, byPlantMap } from './common'
 import { mdhm } from './widgets'
 import { WaterChainBar } from '../../components/waterchain'
+import StormSimBar from '../../components/twin3d/StormSimBar'
+import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
 import './cockpit.css'
 
 // 综合驾驶舱（A 范式：全屏 GIS + 两侧浮层）
 // 数据：/dashboard/group、/network/stats、/devices/stats、/alarms、/metrics/defs（口径与 T12 一致）
 const KPI_H = 96, GAP = 14, COL_W = 410
 const C = { ok: '#3ff2ff', warn: '#ffc53d', bad: '#ff4d4f' }
+const PLANT_LEGEND = [['#3ff2ff', '常态'], ['#ffc53d', '关注'], ['#ff4d4f', '告警']]
+
+function stormReadout(state) {
+  const preset = STORM_PRESETS.find(item => item.key === state.preset)
+  const label = preset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '大暴雨' : state.rainMmH >= 8 ? '中雨' : '晴天基准')
+  const tip = state.rainMmH >= 70 ? '厂站联排情景，地图已切暴雨光照' : state.rainMmH >= 35 ? '暴雨光照为本地情景' : state.rainMmH >= 8 ? '地图转阴，负荷提示为本地情景' : '地图保持晴空，厂站指标仍来自接口'
+  return label + ' · ' + Math.round(state.rainMmH) + ' mm/h · ' + tip
+}
+
+function OverviewBottomDock() {
+  const { state } = useStormSim()
+  const [legendOpen, setLegendOpen] = useState(false)
+  const isRaining = Number(state?.rainMmH) > 0
+  return (
+    <div className={`ck-ov-dock${isRaining ? ' is-raining' : ''}`}>
+      {isRaining && (
+        <div className="ck-ov-storm-callout" role="status">
+          本地暴雨推演 · {stormReadout(state)} · 不改写接口口径
+        </div>
+      )}
+      <div className="ck-ov-dock-row">
+        <div className="ck-ov-legend" data-testid="map-legend">
+          <button
+            type="button"
+            className={'ck-ov-pill' + (legendOpen ? ' on' : '')}
+            aria-expanded={legendOpen}
+            onClick={() => setLegendOpen(open => !open)}
+          >
+            {legendOpen ? '收起图例' : '图例'}
+          </button>
+          {legendOpen && (
+            <div className="ck-ov-legend-pop ck-legend" role="list">
+              {PLANT_LEGEND.map(([color, label]) => (
+                <span key={label}><i style={{ background: color }} />{label}</span>
+              ))}
+              <span className="mu">圆点大小约等于规模</span>
+            </div>
+          )}
+        </div>
+        <StormSimBar scope="dispatch" compact defaultCollapsed />
+        <CaliberPopover label="推演说明" title="本地暴雨推演说明" align="center" direction="up" width={340}>
+          <p>本地暴雨一体化推演（非现场远控）：切换情景仅联动三维地图光照与本地预警提示，不改写大屏接口实况数据。</p>
+          <p>当前情景：{stormReadout(state)}。</p>
+        </CaliberPopover>
+      </div>
+    </div>
+  )
+}
 
 export default function Overview() {
   const { ver, setOrgId, org } = useApp()
@@ -139,7 +189,8 @@ export default function Overview() {
   const glowComp = comp == null ? null : comp >= 99 ? 'ok' : comp >= 95 ? 'warn' : 'danger'
   const toAlarms = extra => go(deepLink('/biz/work/alarms', { status: 'active', ...extra }, pathname))
 
-  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex={1} bodyStyle={{ overflow: 'auto' }}>
+  const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex={1} bodyStyle={{ overflow: 'auto' }}
+    ext={<span className="ck-panel-sub">药耗与碳排</span>}>
         {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
           <HudKv cols={2} items={[
             { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
@@ -154,8 +205,14 @@ export default function Overview() {
           </div>
         </>}
       </HudPanel>
-  const efficiencyPanel = <HudPanel title="提质增效与今日达标" icon="target" flex="none" bodyStyle={{ overflow: 'hidden' }}>
-        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : <>
+  const efficiencyPanel = <HudPanel className="ck-efficiency-panel" title="提质增效与今日达标" icon="target" flex="none" bodyStyle={{ overflow: 'hidden' }}
+    ext={ext ? <CaliberPopover label="口径" title="提质增效指标口径" width={360}>
+      <p><b>口径：</b>{ext.efficiency?.summary?.basis}。</p>
+      <p><b>预警：</b>{ext.alarmSla?.caliberNote}。</p>
+      <p><b>工单闭环率：</b>{fmt(ext.workOrders?.closeRate, 1)}%（数据来源：/cockpit/overview/ext，工单统计 X32）。</p>
+      <p><b>混错接线索：</b>{fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</p>
+    </CaliberPopover> : null}>
+        {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : (
           <HudKv cols={2} items={[
             { k: '收集率', v: ext.efficiency?.summary?.collectionRate, unit: '%', n: 1 },
             { k: 'BOD>100规模', v: ext.efficiency?.summary?.bodAbove100CapPct, unit: '%', n: 1 },
@@ -166,16 +223,16 @@ export default function Overview() {
             { k: '预警超时', v: ext.alarmSla?.overdueCount, unit: '条', n: 0 },
             { k: '工单 新/超期/闭环', v: `${fmt(ext.workOrders?.newToday, 0)}/${fmt(ext.workOrders?.overdue, 0)}/${fmt(ext.workOrders?.closed, 0)}` },
           ]} />
-          <div className="ck-note">口径：{ext.efficiency?.summary?.basis}。预警：{ext.alarmSla?.caliberNote}。工单闭环率 {fmt(ext.workOrders?.closeRate, 1)}%（X32，来源 /cockpit/overview/ext）。混错接线索 {fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</div>
-        </>}
+        )}
       </HudPanel>
 
   const left = <>
     {operationSupplement}
-    <HudPanel title="近30天处理水量与用电量" icon="chart" flex={1.15} bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '8px 10px' }}>
-      {!dash ? <div className="hud-skel" style={{ flex: 1 }} /> : !trendRows.length ? <div className="hud-empty">暂无趋势数据</div> : <HudChart option={trendOpt} />}
+    <HudPanel title="近30天量耗趋势" icon="chart" flex={1.15} ext={<span className="ck-panel-sub">水量与用电</span>}
+      bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '8px 10px' }}>
+      {!dash ? <div className="hud-skel" style={{ flex: 1 }} /> : !trendRows.length ? <CompactEmpty title="暂无趋势数据" hint="日累计水量与用电归档后展示" /> : <HudChart option={trendOpt} />}
     </HudPanel>
-    <HudPanel title="排水管网概况" icon="pipe" flex={1} ext={<span>来源：管网台账</span>}>
+    <HudPanel title="排水管网概况" icon="pipe" flex={1} ext={<span className="ck-panel-sub">管网台账</span>}>
       {!net ? <div className="hud-skel" style={{ height: 120 }} /> : <HudKv cols={3} items={[
         { k: '管网总长', v: segLen, unit: 'km', n: 0 },
         { k: '污水/雨水管', v: `${fmt(ws?.len, 0)} / ${fmt(ys?.len, 0)}`, unit: 'km' },
@@ -190,9 +247,9 @@ export default function Overview() {
         { k: '农污站点运行', v: `${fmt(net.rural?.find(r => r.k === 'running')?.n, 0)} / ${fmt(sum(net.rural), 0)}` },
       ]} />}
     </HudPanel>
-    <HudPanel title="设备运行完好率" icon="cpu" flex={1} ext={devTotal ? <span className="ck-num">完好率 {fmt((devTotal - devFault) / devTotal * 100, 1)}%</span> : null}
+    <HudPanel title="设备运行完好率" icon="cpu" flex={1} ext={devTotal ? <span className="ck-num ck-panel-accent">完好率 {fmt((devTotal - devFault) / devTotal * 100, 1)}%</span> : null}
       bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'auto' }}>
-      {!dev ? <div className="hud-skel" style={{ flex: 1 }} /> : !devTotal ? <div className="hud-empty">暂无设备数据</div> : <>
+      {!dev ? <div className="hud-skel" style={{ flex: 1 }} /> : !devTotal ? <CompactEmpty title="暂无设备数据" hint="设备台账接入后展示完好率" /> : <>
         <HudKv cols={4} items={[
           { k: '设备总数', v: devTotal, unit: '台', n: 0 },
           { k: '运行中', v: devRun, unit: '台', n: 0, color: 'var(--hud-ok)' },
@@ -206,12 +263,12 @@ export default function Overview() {
 
   const right = <>
     {efficiencyPanel}
-    <HudPanel title="各厂对标排行（昨日）" icon="target" flex={1}
+    <HudPanel className="ck-rank-panel" title="各厂对标排行（昨日）" icon="target" flex={1.25}
       ext={<HudSeg items={Object.entries(RANK).map(([k, r]) => ({ k, t: r.n }))} value={rankBy} onChange={setRankBy} />}>
-      {rank.R && <div className="ck-note" style={{ marginBottom: 6 }}>{rank.R.asc ? '越低越优' : '越高越优'} · 单位 {rank.R.u} · 竖线为均值{rank.avg != null ? ` ${fmt(rank.avg, rank.R.d)}` : ''}</div>}
+      {rank.R && <div className="ck-rank-meta"><span>{rank.R.asc ? '越低越优' : '越高越优'} · {rank.R.u}</span>{rank.avg != null && <span>均值 <b className="ck-num">{fmt(rank.avg, rank.R.d)}</b></span>}</div>}
       <HudRankBar items={rank.items} unit={rank.R?.u === '%' ? '%' : ''} n={rank.R?.d ?? 1} avg={rank.avg ?? undefined} limit={plants.length || 8} />
     </HudPanel>
-    <HudPanel title="实时分级预警" icon="alert" flex={1.1} bodyStyle={{ display: 'flex', flexDirection: 'column' }}
+    <HudPanel className="ck-alert-panel" title="实时分级预警" icon="alert" flex={1} bodyStyle={{ display: 'flex', flexDirection: 'column' }}
       ext={<span>未关闭 <b className="ck-num" style={{ color: dash?.openAlarms > 0 ? 'var(--hud-warn)' : undefined }}>{fmt(alarms?.total ?? dash?.openAlarms, 0)}</b> 条</span>}>
       <HudAlertList items={alarmItems} empty="暂无未关闭预警"
         act={a => a.src === 'ai' ? <HudTag c="ai">AI</HudTag> : a.src === 'video' ? <HudTag c="orange">视频</HudTag> : null}
@@ -220,7 +277,7 @@ export default function Overview() {
   </>
 
   return <HudStage bg={<div className="ck-stage-map" style={{ position: 'absolute', inset: 0 }}>
-    <PlantMap items={mapItems} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} />
+    <PlantMap items={mapItems} showStorm={false} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} />
     <div className="ck-map-grid" aria-hidden="true" />
     <div className="ck-map-orbit" aria-hidden="true" />
   </div>}>
@@ -242,6 +299,7 @@ export default function Overview() {
     <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom="calc(var(--hud-copilot-safe-h, 60px) + 22px)" width={COL_W} left={left} right={right} /></div>
 
     <WaterChainBar variant="cockpit" />
+    <OverviewBottomDock />
     </div>
   </HudStage>
 }
