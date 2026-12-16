@@ -1,3 +1,4 @@
+import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
 import React, { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fmt } from '../../../components/ui'
@@ -11,7 +12,7 @@ const stateName = ok => ok == null ? '待监测' : ok ? '正常' : '超限'
 export default function PlantScada({ plant, process, rawData }) {
   const [selected, setSelected] = useState(3)
   const id = useId().replace(/:/g, '')
-  const live = process?.series?.at(-1) || {}, baseline = process?.proc || {}
+  const baseline = process?.proc || {}, live = baseline
   const stages = process?.stages || []
   const pipe = (rawData?.rawPipes || []).find(p => Number(p.supPlantId ?? p.plantId) === Number(plant?.id))
   const sourceId = process?.plant?.sourceId ?? plant?.sourceId ?? pipe?.sourceId
@@ -20,7 +21,7 @@ export default function PlantScada({ plant, process, rawData }) {
   const sodiumDose = number(baseline.nacloDoseMgL ?? baseline.sodiumHypochloriteDoseMgL)
   const coag = removal(rawTurb, sediment), filter = removal(sediment, finished)
   const steps = [
-    { name: '原水进水', tag: '取水交接', metric: value(rawTurb, 'NTU'), removal: '去除率 · 原水基线', ok: source ? !(source.issues?.length) : null, detail: source ? source.name + ' · 原水不套用出厂水浊度限值' : '尚未匹配水源与水厂关系，原水浊度待接入' },
+    { name: '原水进水', tag: '取水交接', metric: value(rawTurb, 'NTU'), removal: '去除率 · 原水基线', ok: rawTurb == null ? null : source?.issues?.length ? false : null, detail: source ? source.name + ' · 原水不套用出厂水浊度限值' : '尚未匹配水源与水厂关系，原水浊度待接入' },
     { name: '混合絮凝', tag: 'PAC 加矾', metric: value(baseline.pacDoseMgL, 'g/m³', 1), removal: '去除率 · 缺少独立浊度测点', ok: null, detail: '加矾单耗 ' + value(baseline.pacDoseMgL, 'g/m³', 1) + '（mg/L 等值换算）；絮凝后浊度未接入' },
     { name: '沉淀池', tag: '固液分离', metric: value(sediment, 'NTU'), removal: '浊度去除 ' + percent(coag), ok: stages.find(s => s.step === 1)?.ok, detail: '原水→沉淀段去除率 ' + percent(coag) + '；运行控制浊度 ≤2.0 NTU' },
     { name: 'V型滤池', tag: '过滤 / 反冲洗', metric: '水损 ' + value(live.headLoss, 'm'), removal: '浊度去除 ' + percent(filter) + '（代理）', ok: stages.find(s => s.step === 2)?.ok, detail: '滤池水头损失 ≤2.2 m；运行 ' + value(baseline.filterRunHours, 'h', 1) + '。去除率采用出厂浊度代理滤后测点，非滤池独立采样' },
@@ -29,6 +30,7 @@ export default function PlantScada({ plant, process, rawData }) {
   ]
   const focus = steps[selected]
   return <section className="sup-pro sup-pro-scada" aria-label="净水厂2D SCADA高程工艺流图">
+    <T29supfMeta data={process} /><T29supfRowMeta row={baseline} />
     <div className="sup-pro-heading"><b>净水厂高程工艺 · 2D SCADA</b><span className="sup-pro-note">相对高程示意 / 点击工艺段诊断</span></div>
     <div className="sup-pro-scada-scroll">
       <svg viewBox="0 0 1240 218" role="group" aria-label="原水经混合絮凝、沉淀、V型滤池、清水池，由二级泵房送水">

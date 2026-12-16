@@ -1050,7 +1050,7 @@ async function checkT26Fix16c() {
       throw error
     }
   }
-  const [handler, api, common, page, scene, model, css] = await Promise.all([
+  const [handler, api, common, page, scene, model, css, supplyHelper, supplyUi, supplyCommon] = await Promise.all([
     readOptional('../backend/internal/handler/ext_supply_t25.go'),
     readOptional('../backend/internal/handler/ext_supply_t25_api.go'),
     readOptional('../backend/internal/handler/ext_supply_common.go'),
@@ -1058,6 +1058,9 @@ async function checkT26Fix16c() {
     read('src/pages/supply/rural3d/RuralSupply3D.jsx'),
     read('src/pages/supply/rural3d/rural_station_model.js'),
     read('src/pages/supply/rural3d/rural3d.css'),
+    read('src/pages/supply/t29supf.js'),
+    read('src/pages/supply/t29supf-ui.jsx'),
+    read('src/pages/supply/common.jsx'),
   ])
   const requireMatch = (text, pattern, label) => { if (!pattern.test(text)) throw new Error('T26-FIX-16c 不变量失败：' + label) }
   if (handler && api && common) {
@@ -1077,20 +1080,29 @@ async function checkT26Fix16c() {
   } else if (handler || api || common) {
     throw new Error('T26-FIX-16c 不变量失败：农村供水后端静态检查源文件未完整挂载')
   }
-  requireMatch(page, /reading\.quality === 'missing' \|\| reading\.value == null[\s\S]*?过期/, '页面缺测/过期读数不显示成零')
-  requireMatch(page, /ReadingCell[\s\S]*?reading\?\.collectedAt[\s\S]*?reading\?\.source/, '页面显示读数来源、质量和采集时间')
-  if ((page.match(/connectNulls: false/g) || []).length < 2) throw new Error('T26-FIX-16c 不变量失败：缺测曲线不连接插值')
-  requireMatch(page, /演示数据 · ext_seed \/ 推算/, '驾驶舱醒目标注演示数据')
+  requireMatch(supplyHelper, /t29supfUsable = reading =>[\s\S]*?source === 'measured'[\s\S]*?q === 0[\s\S]*?t29supfNumber\(reading\.value\) != null/, '仅 q=0 的可信实测进入前端读数')
+  requireMatch(supplyHelper, /quality_error: '坏质量'[\s\S]*?non_measured: '非实测'[\s\S]*?stale: '过期'[\s\S]*?missing: '未接入'[\s\S]*?ambiguous: '绑定重复'/, '缺测原因映射覆盖坏质量、非实测、过期、未接入和重复绑定')
+  requireMatch(supplyHelper, /t29supfReadingText[\s\S]*?缺测（'[\s\S]*?t29supfState/, '缺测保留状态原因且不格式化为零')
+  requireMatch(supplyHelper, /connectNulls: false/, '所有缺测折线断开空值')
+  requireMatch(supplyHelper, /t29supfSources[\s\S]*?measured: '实测'[\s\S]*?seed: '演示\/台账种子'[\s\S]*?estimated: '推算'[\s\S]*?missing: '缺测'/, '来源标签使用统一中文口径')
+  requireMatch(supplyUi, /t29supfTime\(meta\)[\s\S]*?meta\?\.note/, '页面元信息显示采集时间与 dataMeta.note')
+  requireMatch(supplyUi, /暂无带来源的历史/, '空历史显示明确空态')
+  requireMatch(supplyCommon, /connectNulls: false/, '供水通用折线不连接空值')
+  requireMatch(page, /const T29supfReadingCell = T29supfReading[\s\S]*?<T29supfReadingCell reading=\{cur\.readings\?\.pressMPa\}[\s\S]*?<T29supfMeta data=\{ser\.data\}/, '页面读数显示来源、状态与采集时间')
+  requireMatch(page, /暂无带来源的历史/, '农村空历史显示来源空态')
+  requireMatch(page, /农村站绑定进出水表差/, '农村漏损说明绑定站点同日进出水表口径')
+  if (/ext_seed|固定演示分区，非城市 DMA|RZ-[A-Z0-9-]+/.test(page)) throw new Error('T26-FIX-16c 不变量失败：农村页面不得标注已废弃的合成读数或固定分区')
+  if (!supplyUi.includes('t29supfSources[reading?.source]') || !supplyUi.includes('t29supfReadingText(reading') || !page.includes('<T29supfReadingCell reading={cur.readings?.pressMPa}') || !scene.includes('<T29supfReading reading={readings.pressMPa}') || !scene.includes('<T29supfMeta meta={dataMeta}')) throw new Error('T26-FIX-16c 不变量失败：农村页面与 3D 的非实测值必须显示演示/推算来源标签')
+  if (/type\s*:\s*['"]line['"]/.test(page)) throw new Error('T26-FIX-16c 不变量失败：农村页面折线必须使用 connectNulls: false 的 supLine 辅助函数')
   requireMatch(page, /一键巡检建议[\s\S]*?一键维修建议[\s\S]*?HudDeepLink to="\/biz\/order\/workorders" params=\{workParams\}/, '指挥动作只生成建议并跳转已筛选工单页')
-  requireMatch(page, /固定演示分区，非城市 DMA/, '农村漏损与城市 DMA 分开标注')
-  requireMatch(scene, /reading\.quality === 'missing'[\s\S]*?过期[\s\S]*?演示数据/, '3D 指标显示缺测/过期和演示标记')
-  requireMatch(scene, /numericReading\(readings\.pressMPa\)[\s\S]*?pressQuality: readingQuality/, '3D 模型只读取带质量状态的农村供水点')
-  requireMatch(model, /pressMPa: initial\.pressMPa, pressQuality: initial\.pressQuality \|\| 'missing'[\s\S]*?pivot\.visible = pressureFresh[\s\S]*?reading\(state\.pressMPa, state\.pressQuality/, '3D 仪表缺测时不回填默认数值')
+  requireMatch(scene, /numericReading = t29supfValue[\s\S]*?pressQuality: readingQuality\(readings\.pressMPa\)[\s\S]*?暂无带来源的历史/, '3D 使用带来源的测点并声明无可信历史')
+  requireMatch(model, /pressMPa: initial\.pressMPa, pressQuality: initial\.pressQuality \|\| 'missing'[\s\S]*?pivot\.visible = pressureFresh[\s\S]*?reading\(state\.pressMPa, state\.pressQuality/, '3D 缺测时隐藏压力仪表并显示缺测文本')
+  requireMatch(model, /const stopped = \(\) => state\.status !== 'running'[\s\S]*?state\.pressQuality !== 'good'[\s\S]*?state\.flowQuality !== 'good'/, '缺少可信压力或流量时停止运行态动画')
   requireMatch(css, /@media \(max-width: 1440px\), \(max-height: 900px\)[\s\S]*?@media \(max-width: 980px\)[\s\S]*?@media \(max-width: 600px\)/, '窄屏工具栏与设备卡分区排布')
   requireMatch(css, /\.rural3d-toolbar button \{[^}]*?min-height: 40px/, '工具栏按钮保持最小点击高度')
   requireMatch(css, /\.rural3d-header, \.rural3d-toolbar, \.rural3d-data, \.rural3d-device-card \{[^}]*?pointer-events: auto/, 'HUD 操作区域恢复指针事件')
   requireMatch(css, /@media \(max-width: 1440px\), \(max-height: 900px\)[\s\S]*?\.rural3d-toolbar \{[^}]*?overflow-x: auto/, '窄屏工具栏使用横向滚动')
-  return 'T26-FIX-16c：农村供水前端数据质量、消毒离线建议、漏损演示与 3D 窄屏检查通过' + (handler && api ? '（含后端源静态断言）' : '（后端源未挂载，已跳过后端源静态断言）')
+  return 'T26-FIX-16c：农村供水可信来源、缺测原因、绑定表差与 3D 缺测检查通过' + (handler && api ? '（含后端源静态断言）' : '（后端源未挂载，已跳过后端源静态断言）')
 }
 
 async function checkT26Fix17d() {

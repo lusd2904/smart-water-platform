@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { t29supfReadingText } from '../t29supf'
+import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
 import { TwinCanvas } from '../../../components/twin3d/index.js'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
 import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
@@ -8,7 +10,7 @@ import './dma3d.css'
 const EMPTY_PIPES = Object.freeze([])
 const MODES = [['normal', '正常工况'], ['burst', '爆管推演'], ['isolate', '关阀隔离']]
 
-export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, onPickPipe, onClose }) {
+export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, dataMeta, onPickPipe, onClose }) {
   const engineRef = useRef(null), worldRef = useRef(null), latest = useRef(null)
   const [engine, setEngine] = useState(null)
   const [mode, setMode] = useState('normal')
@@ -18,6 +20,8 @@ export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, onPi
   const [error, setError] = useState(null)
   const [info, setInfo] = useState(null)
   const storm = useStormSim({ scope: 'network' })
+  const pressText = t29supfReadingText(dma?.readings?.press || { value: dma?.press ?? dma?.pressureMPa ?? dma?.pressMPa, source: dma?.source, isDemo: dma?.isDemo, state: dma?.state, q: dma?.q, asOf: dma?.asOf }, 3, 'MPa')
+  const flowText = t29supfReadingText(dma?.readings?.flow || { value: dma?.flow ?? dma?.flowM3h, source: dma?.source, isDemo: dma?.isDemo, state: dma?.state, q: dma?.q, asOf: dma?.asOf }, 1, 'm³/h')
   latest.current = { mode, inletPressure, burst, onPickPipe, storm: storm.state }
   const onReady = useCallback(instance => { engineRef.current = instance; setEngine(instance) }, [])
   useEffect(() => {
@@ -57,13 +61,14 @@ export default function DmaLeak3D({ dma, pipes = EMPTY_PIPES, burst = null, onPi
   return <div className="dma3d-shell">
     <TwinCanvas introScene="dma" className="dma3d-canvas" engineOpts={{ background: 0x0b1f38, shadowRadius: 40 }} onEngineReady={onReady} extraTools={tools} error={error}>
       <div className="dma3d-caption" data-blockers=""><b>{dma?.name || 'DMA 典型分区'}</b><span>供水十字街区 · 浅层土壤剖面</span>
+        <T29supfRowMeta row={dma} /><T29supfMeta meta={dataMeta} />
         <span>{info?.isDemo ? '内置示意拓扑' : '分区管网示意'}{info?.total > info?.rendered ? ' · 展示 ' + info.rendered + '/' + info.total + ' 段' : ''}</span>
-        <span className="dma3d-metrics">压力 {dma?.pressureMPa ?? dma?.pressMPa ?? '--'} MPa · 流量 {dma?.flowM3h ?? '--'} m³/h · 夜间最小流量 {dma?.nightMinFlowM3h ?? dma?.nightFlowM3h ?? dma?.mnf ?? '--'} m³/h</span>
+        <span className="dma3d-metrics">压力 {pressText} · 流量 {flowText} · 夜间最小流量 缺测（未接入同日计量）</span>
         <span className="dma3d-readonly">本地只读水力推演，不控制现场阀门</span>
       </div>
       <div className="dma3d-status" data-blockers="" aria-live="polite"><b>{MODES.find(x => x[0] === mode)?.[1]}</b>
         <span>{mode === 'normal' ? '按节点压力显示 HGL 水头曲面' : mode === 'burst' ? '喷水与压力下降为本地示意' : '红闪为推演影响片区 · 隔离段停止流动'}</span>
-        <span>地下压力梯度与分区测点实时联动</span>
+        <span>缺测管段不显示水头曲面、不播放流动；滑杆为本地推算参数</span>
       </div>
       <div className="dma3d-legend" data-blockers=""><span><i className="cool" />0.15 MPa</span><span><i className="mid" />0.35 MPa</span><span><i className="hot" />0.55 MPa</span></div>
       <div className="dma3d-storm" data-blockers=""><StormSimBar scope="network" compact /><span>{storm.state.rainMmH === 0 ? '晴昼基准' : storm.state.rainMmH < 10 ? '天气 1/6 · 微雨' : storm.state.rainMmH < 25 ? '天气 2/6 · 小雨' : storm.state.rainMmH < 40 ? '天气 3/6 · 中雨' : storm.state.rainMmH < 60 ? '天气 4/6 · 大雨' : storm.state.rainMmH < 80 ? '天气 5/6 · 暴雨' : '天气 6/6 · 特大暴雨'}</span></div>

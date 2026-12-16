@@ -68,12 +68,22 @@ export function build(opts = {}) {
   equip.push({ key: 'chlorine-analyzer', category: '余氯分析仪', name: '在线余氯分析仪', object: root })
   pb.build(root)
   const annexRoof = new THREE.Mesh(new THREE.BoxGeometry(6.7, .18, 8.5), M.roof.clone()); annexRoof.position.set(annexX, 3.58, -4.25); annexRoof.userData.roof = true; root.add(annexRoof)
-  const lamps = signalTower(root, 16.6, 3.65, -.5, .25); applyLamps(lamps, opts.status || 'run')
+  const lamps = signalTower(root, 16.6, 3.65, -.5, .25); applyLamps(lamps, opts.status || 'missing')
   label(root, '清水池 / 蛇形折流廊道', -3, 5.85, -10.2, 5); label(root, '次氯酸钠消毒加氯间', annexX, 4.05, -8.65, 4.2)
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 6.4, 0); root.userData.equip = equip; root.userData.shell = true
-  let status = opts.status || 'run', pct = Number(opts.tankPct ?? .72)
-  const updateState = state => { if (!state) return; if (state.tankPct !== undefined) { const v = Number(state.tankPct); pct = THREE.MathUtils.clamp(v > 1 ? v / 100 : v, .08, .95) } if (state.status) { status = state.status; applyLamps(lamps, status) } }
+  let status = opts.status || 'missing', pct = null
+  const updateState = state => {
+    if (!state) return
+    pct = state.tankPct == null || !Number.isFinite(Number(state.tankPct)) ? null : THREE.MathUtils.clamp(Number(state.tankPct) / 100, 0, 1)
+    if (state.status) { status = state.status; applyLamps(lamps, status) }
+  }
   root.userData.updateState = updateState
-  root.userData.animate = (t, dt, state) => { if (state) updateState(state); water.scale.y = Math.max(.02, 4.0 * pct); water.position.y = .35 + water.scale.y / 2; waterMat.color.setHex(status === 'fault' ? P.foamDirty : P.effluent) }
+  root.userData.animate = (t, dt, state) => {
+    if (state) updateState(state)
+    water.visible = pct != null; waterWindow.visible = pct != null
+    if (pct == null) return
+    water.scale.y = 4.0 * pct; water.position.y = .35 + water.scale.y / 2
+    waterMat.color.setHex(status === 'fault' ? P.foamDirty : P.effluent)
+  }
   root.userData.animate(0, 0); return root
 }

@@ -156,17 +156,19 @@ export function build(opts = {}) {
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item })
   g.userData.size = meta.size; g.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0); g.userData.equip = equip; g.userData.shell = sidePanels
   g.userData.setOpacity = value => { for (const panel of sidePanels) panel.material.opacity = THREE.MathUtils.clamp(value, .08, .95) }
-  let current = { tankPct: opts.state?.tankPct ?? 72, cleanOverdue: !!opts.state?.cleanOverdue, qualityBad: !!opts.state?.qualityBad }
+  let current = { tankPct: opts.state?.tankPct ?? null, cleanOverdue: !!opts.state?.cleanOverdue, qualityBad: !!opts.state?.qualityBad }
   g.userData.updateState = next => { current = { ...current, ...next } }
   g.userData.animate = (t, dt = 1 / 60) => {
-    const target = THREE.MathUtils.clamp(Number(current.tankPct) || 0, 0, 100) / 100 * (wallH - .24)
+    const t29supfKnown = current.tankPct != null && Number.isFinite(Number(current.tankPct))
+    water.visible = t29supfKnown; surface.visible = t29supfKnown
+    const target = t29supfKnown ? THREE.MathUtils.clamp(Number(current.tankPct), 0, 100) / 100 * (wallH - .24) : 0
     const h = THREE.MathUtils.damp(water.scale.y, Math.max(.02, target), 3.2, dt)
     water.scale.y = h; water.position.y = bottom + .06 + h / 2; surface.position.y = bottom + .06 + h
     const positions = surface.geometry.attributes.position
-    for (let i = 0; i < positions.count; i++) { const x = surfaceBase[i * 3], y = surfaceBase[i * 3 + 1]; positions.setZ(i, .018 * Math.sin(x * 2.2 + t * 1.7) * Math.cos(y * 2.1 - t * 1.25)) }
+    for (let i = 0; t29supfKnown && i < positions.count; i++) { const x = surfaceBase[i * 3], y = surfaceBase[i * 3 + 1]; positions.setZ(i, .018 * Math.sin(x * 2.2 + t * 1.7) * Math.cos(y * 2.1 - t * 1.25)) }
     positions.needsUpdate = true; surface.geometry.computeVertexNormals()
     const alarmOn = current.cleanOverdue || current.qualityBad
-    alarm.material.color.setHex(alarmOn && Math.sin(t * 6) > 0 ? P.fault : P.run); alarm.material.emissive.copy(alarm.material.color)
+    alarm.material.color.setHex(alarmOn ? P.fault : t29supfKnown ? P.run : P.offline); alarm.material.emissive.copy(alarm.material.color)
   }
   g.userData.animate(0, 0); return g
 }

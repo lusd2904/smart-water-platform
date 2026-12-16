@@ -1,10 +1,13 @@
+import { T29supfMeta } from './t29supf-ui'
+import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
+import { t29supfQualityKnown, t29supfReadingDetail, t29supfReadingText, t29supfState, t29supfValue } from './t29supf'
 import P5BPanel from '../drainage/P5BPanel'
 // 供水总览（T25 综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
 // 八张图主链导览(X47) + CJJ 92 RBL漏损评定摘要(S04) + 供水吨水电耗分项(S14/X02: 取水/送水/二供)
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudKv, HudRankBar, HudTag } from '../../components/hud'
+import { fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudRankBar, HudTag } from '../../components/hud'
 import {
   addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
   circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -50,7 +53,7 @@ const LAYERS = [
   ['quality', '水质点', '#60a5fa'],
 ]
 
-const nrwCls = v => v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
+const nrwCls = v => v == null ? 'muted' : v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
 const PH_COLOR = { running: SUP_C.ok, standby: SUP_C.blue, fault: SUP_C.danger, offline: SUP_C.warn }
 const PLANT_R = 260, PLANT_H = 180
@@ -134,9 +137,9 @@ export default function Overview() {
     const off = bindInteraction(map, ml, ['ov-dev', 'sup-pt', 'sup-plant', 'sup-dma', 'ov-suppipe-base', 'ov-rawpipe-base'], {
       tip: f => {
         const p = f.properties || {}
-        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · 流量 ${fmt(+p.flowM3h, 1)} m³/h · 压力 ${fmt(+p.pressMPa, 3)} MPa`
-        if (p.ftype === 'rawpipe') return `<b>${escapeHtml(p.name)}</b><br/>原水管 DN${p.diameter} · 流量 ${fmt(+p.flowM3h, 0)} m³/h`
-        if (p.kind === 'dma') return `<b>${escapeHtml(p.name)}</b><br/>昨日供水 ${escapeHtml(fmt(+p.supply, 0))} m³ · 产销差 ${escapeHtml(fmt(+p.nrw, 1))}%<br/>用户 ${escapeHtml(fmt(+p.users, 0))} 户`
+        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · 流量 ${escapeHtml(p.flowText)} · 压力 ${escapeHtml(p.pressText)}`
+        if (p.ftype === 'rawpipe') return `<b>${escapeHtml(p.name)}</b><br/>原水管 DN${p.diameter} · 流量 ${escapeHtml(p.flowText)}`
+        if (p.kind === 'dma') return `<b>${escapeHtml(p.name)}</b><br/>昨日供水 ${escapeHtml(p.supply == null ? '缺测（未接入同日计量）' : fmt(p.supply, 0) + ' m³')} · 产销差 ${escapeHtml(p.nrw == null ? '缺测（未接入同日计量）' : fmt(p.nrw, 1) + '%')}<br/>用户 ${escapeHtml(fmt(p.users, 0))} 户`
         return `<b>${escapeHtml(p.name)}</b><br/>${escapeHtml(p.info || '')}`
       },
       onClick: f => {
@@ -162,21 +165,22 @@ export default function Overview() {
       })),
       ...rawPumps.map(p => ({
         lng: p.lng, lat: p.lat, kind: 'pump', name: p.name, state: p.status,
-        info: `原水泵站 · ${p.pumpsOn}/${p.pumpsTotal}台 · ${fmt(p.flowM3h, 0)} m³/h`,
+        info: `原水泵站 · ${t29supfReadingDetail(p.readings?.pumpsOn, 0, '台')} · ${t29supfReadingDetail(p.readings?.flowM3h, 0, 'm³/h')}`,
       })),
     ])
 
-    setData(map, 'sup-dma', fc(dmas.map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply) * 0.68,
-      { kind: 'dma', id: p.id, name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: (p.nrw || 0) * DMA_H_PER_PCT * 0.3 }))))
+    setData(map, 'sup-dma', fc(dmas.filter(p => p.nrw != null).map(p => circlePolygon(p.lng, p.lat, dmaRadius(p.supply) * 0.68,
+      { kind: 'dma', id: p.id, name: p.name, supply: p.supply, nrw: p.nrw, users: p.users, color: supNrwColor(p.nrw), h: p.nrw * DMA_H_PER_PCT * 0.3 }))))
     setData(map, 'sup-plant', fc(pts.filter(p => p.type === 'plant').map(p => circlePolygon(p.lng, p.lat, PLANT_R, { kind: 'plant', name: p.name, info: p.info, h: PLANT_H }))))
     setData(map, 'sup-pt', fc([
+      ...dmas.filter(p => p.nrw == null).map(p => pointFeature(p.lng, p.lat, { kind: 'dma', id: p.id, name: p.name, info: '漏损缺测（未接入同日计量）', color: SUP_C.muted, r: 6 })),
       ...pts.filter(p => p.type !== 'plant').map(p => pointFeature(p.lng, p.lat, {
         kind: p.type, name: p.name, info: p.info,
-        color: p.type === 'source' ? SUP_C.primary : (PH_COLOR[p.status || 'running'] || SUP_C.ok),
+        color: p.type === 'source' ? SUP_C.primary : (PH_COLOR[p.status] || SUP_C.muted),
         r: p.type === 'source' ? 8 : 5.5,
       })),
       ...rawPumps.map(p => pointFeature(p.lng, p.lat, {
-        kind: 'rawpump', name: p.name, info: `原水泵站 · ${p.pumpsOn}/${p.pumpsTotal}台 · ${fmt(p.flowM3h, 0)} m³/h`,
+        kind: 'rawpump', name: p.name, info: `原水泵站 · ${t29supfReadingDetail(p.readings?.pumpsOn, 0, '台')} · ${t29supfReadingDetail(p.readings?.flowM3h, 0, 'm³/h')}`,
         color: '#38bdf8', r: 5.5,
       })),
     ]))
@@ -184,7 +188,7 @@ export default function Overview() {
     const rawPipes = on.rawPipe ? (raw.data?.rawPipes || []).filter(p => p.path?.length > 1) : []
     setData(map, 'ov-rawpipe', fc(rawPipes.map(p => ({
       type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-      properties: { ftype: 'rawpipe', id: p.id, kind: p.status || 'normal', d: p.diameter || 1000, name: p.name, diameter: p.diameter, flowM3h: p.flowM3h },
+      properties: { ftype: 'rawpipe', id: p.id, kind: p.status || 'normal', d: p.diameter || 1000, name: p.name, diameter: p.diameter, flowM3h: p.flowM3h, flowText: t29supfReadingText(p.readings?.flowM3h, 0, 'm³/h') },
     }))))
     setVisible(map, ['ov-rawpipe-base', 'ov-rawpipe-flow'], on.rawPipe)
 
@@ -194,6 +198,7 @@ export default function Overview() {
       properties: {
         ftype: 'pipe', id: p.id, kind: p.pressZone || '中压区', d: p.diameter || 400, name: p.name, trunk: !!p.isTrunk,
         diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa,
+        flowText: t29supfReadingText(p.readings?.flowM3h, 1, 'm³/h'), pressText: t29supfReadingText(p.readings?.pressMPa, 3, 'MPa'),
       },
     }))))
     setVisible(map, ['ov-suppipe-base', 'ov-suppipe-flow'], on.supPipe)
@@ -208,17 +213,24 @@ export default function Overview() {
       }
       for (const b of (net.data?.bigMeters || [])) {
         if (b.lng && b.lat) devs.push(pointFeature(b.lng, b.lat, {
-          name: b.name, info: `大口径点 DN${b.diameter} · ${fmt(b.flowM3h, 0)} m³/h · ${fmt(b.pressMPa, 3)} MPa`,
-          color: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24', r: 4.5,
+          name: b.name, info: `大口径点 DN${b.diameter} · ${t29supfReadingText(b.readings?.flowM3h, 0, 'm³/h')} · ${t29supfReadingText(b.readings?.pressMPa, 3, 'MPa')}`,
+          color: b.pressMPa == null ? SUP_C.muted : b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24', r: 4.5,
         }))
       }
     }
     if (on.quality) {
       for (const q of (net.data?.qualityPoints || [])) {
-        if (q.lng && q.lat) devs.push(pointFeature(q.lng, q.lat, {
-          name: q.name, info: `余氯 ${fmt(q.cl, 2)} · 浊度 ${fmt(q.turb, 2)} NTU`,
-          color: q.issues?.length ? SUP_C.danger : '#60a5fa', r: 4,
-        }))
+        if (q.lng && q.lat) {
+          const missingMetric = ['cl', 'turb', 'ph'].find(key => t29supfValue(q.readings?.[key]) == null)
+          const info = missingMetric
+            ? `${missingMetric === 'cl' ? '余氯' : missingMetric === 'turb' ? '浊度' : 'pH'}缺测（${t29supfState(q.readings?.[missingMetric])}）`
+            : `余氯 ${t29supfReadingText(q.readings.cl, 2, 'mg/L')} · 浊度 ${t29supfReadingText(q.readings.turb, 2, 'NTU')} · pH ${t29supfReadingText(q.readings.ph)}`
+          const known = t29supfQualityKnown(q)
+          devs.push(pointFeature(q.lng, q.lat, {
+            name: q.name, info,
+            color: !known ? SUP_C.muted : q.qualityOk === false ? SUP_C.danger : q.qualityOk === true ? '#60a5fa' : SUP_C.muted, r: 4,
+          }))
+        }
       }
     }
     setData(map, 'ov-dev', fc(devs))
@@ -291,11 +303,11 @@ export default function Overview() {
       icon="chart" flex={1.15} bodyStyle={{ padding: '6px 8px' }}
       ext={<SupSeg value={ltab} onChange={setLtab} options={[['trend', '供售差'], ['energy', '吨水电耗'], ['hourly', '逐时']]} />}>
       {ltab === 'trend' ? (trendO ? <Chart option={trendO} /> : loading)
-        : ltab === 'energy' ? (energyTrendO ? <Chart option={energyTrendO} /> : td ? <div className="hud-empty">暂无电耗数据</div> : loading)
+        : ltab === 'energy' ? (energyTrendO ? <Chart option={energyTrendO} /> : td ? <div className="hud-empty">暂无带来源的历史</div> : loading)
           : (hourlyO ? <Chart option={hourlyO} /> : loading)}
     </HudPanel>
 
-    <HudPanel title="供水设施与物联口径" icon="grid" ext={<HudTag c="cyan">{iotS ? `在线率读物联网 ${iotS.online}/${iotS.devices}` : "ext种子"}</HudTag>} flex="none">
+    <HudPanel title="供水设施与物联口径" icon="grid" ext={<HudTag c="cyan">{iotS ? `在线率读物联网 ${iotS.online}/${iotS.devices}` : "缺测（未接入）"}</HudTag>} flex="none">
       <HudKv cols={3} items={[
         { k: '水厂 / 水源', v: `${k.plants ?? '--'} / ${k.sources ?? '--'}`, unit: '座/处' },
         { k: '二供泵房', v: `${k.phRunning ?? '--'}/${k.pumphouses ?? '--'}`, unit: '运行' },
@@ -316,10 +328,10 @@ export default function Overview() {
       ext={<><SupSeg value={rtab} onChange={setRtab} options={[['unit', '产销差'], ['energy', '电耗分项']]} /><SupRole perm={perm} /></>} flex={1}>
       {rtab === 'unit'
         ? <HudRankBar items={units} unit="%" n={1} avg limit={10} empty="暂无下级单位数据" />
-        : (energyRankO ? <Chart option={energyRankO} /> : td ? <div className="hud-empty">暂无电耗数据</div> : loading)}
+        : (energyRankO ? <Chart option={energyRankO} /> : td ? <div className="hud-empty">暂无带来源的历史</div> : loading)}
     </HudPanel>
     <HudPanel title="运行告警" icon="bell" ext={<span className="sup-ext">{d ? `${(d.alarms || []).length} 条 · 按等级排序` : ''}</span>} flex={1.15}>
-      <SupAlarms list={d?.alarms} empty="运行平稳，暂无告警" deep={{ to: '/biz/work/alarms', text: '去业务系统处置预警' }} />
+      <SupAlarms list={d?.alarms} empty="暂无可信实测告警；缺测不评定" deep={{ to: '/biz/work/alarms', text: '去业务系统处置预警' }} />
     </HudPanel>
   </>
 
@@ -344,7 +356,7 @@ export default function Overview() {
         <SupFloat pos="tl" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: panelsOpen ? 920 : '100%' }}>
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <HudTag c="yellow">ext_seed 演示口径 · 非考核</HudTag>
+              <T29supfMeta data={d} /><T29supfMeta data={td} /><T29supfMeta data={net.data} /><T29supfMeta data={raw.data} />
               {deepLink && <HudTag c="cyan">定位：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除定位" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

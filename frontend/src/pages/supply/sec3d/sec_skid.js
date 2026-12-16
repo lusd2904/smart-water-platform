@@ -114,22 +114,25 @@ export function build(opts = {}) {
   cb.build(cabinet); root.add(cabinet); equip.push({ key: 'vfd-cabinet', category: '配电柜', object: cabinet, label: '分体变频控制柜' })
   equip.forEach(item => { if (item.object) item.object.userData.__equip = item; item.name = item.name || item.label || item.key })
   pb.build(root); root.userData.size = meta.size; root.userData.equip = equip; root.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1, 0)
-  let state = { pumpsRunning: 0, pumpsTotal: 4, pumpsFault: 0, ...opts.state }
+  let state = { pumpsRunning: null, pumpsTotal: null, pumpsFault: null, outP: null, ...opts.state }
   root.userData.updateState = next => { state = { ...state, ...next } }
   root.userData.animate = (t, dt = 1 / 60) => {
-    const total = THREE.MathUtils.clamp(Number(state.pumpsTotal) || 0, 0, 4), faults = THREE.MathUtils.clamp(Number(state.pumpsFault) || 0, 0, total)
-    const running = THREE.MathUtils.clamp(Number(state.pumpsRunning) || 0, 0, total - faults)
+    const t29supfTotal = state.pumpsTotal == null ? null : THREE.MathUtils.clamp(Number(state.pumpsTotal), 0, 4)
+    const t29supfFaults = state.pumpsFault == null || t29supfTotal == null ? null : THREE.MathUtils.clamp(Number(state.pumpsFault), 0, t29supfTotal)
+    const t29supfRunning = state.pumpsRunning == null || t29supfTotal == null ? null : THREE.MathUtils.clamp(Number(state.pumpsRunning), 0, t29supfTotal - (t29supfFaults ?? 0))
     pumps.forEach(({ pump, shaft, light, index }) => {
-      pump.visible = index < total
-      const fault = index >= total - faults && index < total, active = index < running && !fault
-      pump.userData.status = fault ? 'fault' : active ? 'run' : 'idle'
+      pump.visible = t29supfTotal == null || index < t29supfTotal
+      const fault = t29supfFaults != null && index >= t29supfTotal - t29supfFaults && index < t29supfTotal
+      const t29supfUnknown = t29supfTotal == null || t29supfRunning == null
+      const active = state.outP != null && t29supfRunning != null && index < t29supfRunning && !fault
+      pump.userData.status = fault ? 'fault' : t29supfUnknown ? 'missing' : active ? 'run' : 'idle'
       if (active) shaft.rotation.y += dt * 18
-      light.material.color.setHex(fault ? (Math.sin(t * 7) > 0 ? P.fault : P.lampOff) : active ? P.run : P.idle); light.material.emissive.copy(light.material.color)
+      light.material.color.setHex(fault ? (Math.sin(t * 7) > 0 ? P.fault : P.lampOff) : active ? P.run : t29supfUnknown ? P.offline : P.idle); light.material.emissive.copy(light.material.color)
     })
-    arrowMesh.visible = running > 0
+    arrowMesh.visible = state.outP != null && t29supfRunning != null && t29supfRunning > 0
     for (let row = 0; row < 2; row++) for (let k = 0; k < 7; k++) { const { y, z } = arrowRows[row]; arrowDummy.position.set(-2.2 + ((k * .7 + t * .9) % 4.4), y, z + .06); arrowDummy.rotation.set(0, 0, -Math.PI / 2); arrowDummy.updateMatrix(); arrowMesh.setMatrixAt(row * 7 + k, arrowDummy.matrix) }
     arrowMesh.instanceMatrix.needsUpdate = true
-    needle.rotation.z = THREE.MathUtils.clamp(Number(state.outP) || 0, 0, 1) * -2.6 + 1.3
+    needle.visible = state.outP != null; if (state.outP != null) needle.rotation.z = THREE.MathUtils.clamp(Number(state.outP), 0, 1) * -2.6 + 1.3
   }
   root.userData.animate(0, 0); return root
 }

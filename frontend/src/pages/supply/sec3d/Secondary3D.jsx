@@ -1,3 +1,5 @@
+import { t29supfReadingText } from '../t29supf'
+import { T29supfRowMeta, T29supfMeta } from '../t29supf-ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
@@ -42,7 +44,7 @@ function securitySignal(security, names) {
 }
 const securityText = value => value == null ? '未知/未接入' : value ? '告警' : '正常'
 
-export default function Secondary3D({ pumphouse = {}, tank = {}, security = null, onClose }) {
+export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, security = null, onClose }) {
   const engineRef = useRef(null), loaderRef = useRef(null), modelsRef = useRef(null), effectsRef = useRef([]), weatherRef = useRef(null), stateRef = useRef(null), selectRef = useRef(null), stopLowGpuAnimationRef = useRef(null), tourHostRef = useRef(null)
   const [activeView, setActiveView] = useState('all'), [shellAlpha, setShellAlpha] = useState(.22), [clipValue, setClipValue] = useState(null)
   const [selected, setSelected] = useState(null), [engineReady, setEngineReady] = useState(false), [roofCut, setRoofCut] = useState(true), [loadProgress, setLoadProgress] = useState(0)
@@ -50,11 +52,12 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
   const [daylight, setDaylight] = useState(true)
   const storm = useStormSim({ scope: 'network' })
   const rain = Number(storm.state?.rainMmH) || 0
-  const simulatedPressure = Math.max(0, (num(pumphouse.outP) ?? 0.32) - rain / 1000 * (storm.hydraulics?.pipe?.pressureKpa || 0) / 165)
+  const measuredPressure = num(pumphouse.outP); const simulatedPressure = measuredPressure == null ? null : Math.max(0, measuredPressure - rain / 1000 * (storm.hydraulics?.pipe?.pressureKpa || 0) / 165)
+  const readingText = (key, digits = 2, unit = '') => t29supfReadingText(pumphouse.readings?.[key] || { value: pumphouse[key], source: pumphouse.source, isDemo: pumphouse.isDemo, state: pumphouse.state, q: pumphouse.q, asOf: pumphouse.asOf }, digits, unit)
   const simulatedSump = Math.min(0.72, (storm.hydraulics?.pump?.wetwellRiseM || 0) * 0.2)
   const state = useMemo(() => ({
-    tankPct: num(pumphouse.tank) ?? 0, pumpsRunning: num(tank.pumpsRunning) ?? 0, pumpsTotal: num(tank.pumpsTotal) ?? 4,
-    pumpsFault: num(tank.pumpsFault) ?? 0, outP: num(pumphouse.outP) ?? 0,
+    tankPct: num(pumphouse.tank), pumpsRunning: num(tank.pumpsRunning), pumpsTotal: num(tank.pumpsTotal),
+    pumpsFault: num(tank.pumpsFault), outP: num(pumphouse.outP),
     cleanOverdue: isOverdue(tank), qualityBad: isQualityBad(pumphouse),
     doorOpen: securitySignal(security, ['doorOpen', 'door', '门禁']) ?? (pumphouse.door == null ? null : signalOn(pumphouse.door)),
     floodAlarm: securitySignal(security, ['floodAlarm', 'flood', 'water', '水浸']),
@@ -116,9 +119,9 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
       engine.setViews(VIEWS); engine.goView('all', true); engine.setRoofCut?.(true, stage); engine.setShellOpacity?.(shellAlpha, stage)
       engine.setTick((t, dt) => {
         const live = stateRef.current, models = modelsRef.current
-        models?.room?.userData?.updateState?.(live); models?.skid?.userData?.updateState?.({ ...live, outP: live.simulatedPressure }); models?.tank?.userData?.updateState?.(live)
+        models?.room?.userData?.updateState?.(live); models?.skid?.userData?.updateState?.({ ...live, outP: live.simulatedPressure, status: live.outP == null ? 'missing' : live.status }); models?.tank?.userData?.updateState?.(live)
         models?.room?.userData?.animate?.(t, dt, live); models?.skid?.userData?.animate?.(t, dt, live); models?.tank?.userData?.animate?.(t, dt, live)
-        effectsRef.current.forEach(fx => { try { fx?.update?.(dt) } catch (_) {} })
+        effectsRef.current.forEach(fx => { const t29supfRunning = live.outP != null && live.pumpsRunning != null && live.pumpsRunning > 0; if (fx.mesh) fx.mesh.visible = t29supfRunning; try { if (t29supfRunning) fx?.update?.(dt) } catch (_) {} })
         weatherRef.current?.update?.(t, dt, Math.min(1, (live?.simRain || 0) / 100))
       })
       tasks.push({ name: '工艺流光', build: () => {
@@ -167,17 +170,17 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
 
   const detail = selected || { category: '泵房', name: pumphouse.name || '二次供水泵房' }
   const rows = detail.category === '水箱' ? [
-    ['液位', fmt(pumphouse.tank, 1) + '%'], ['水箱容积', tank.tankM3 == null ? '--' : fmt(tank.tankM3, 1) + ' m³'],
-    ['余氯', fmt(pumphouse.cl, 2) + ' mg/L'], ['浊度', fmt(pumphouse.turb, 2) + ' NTU'], ['清洗状态', tank.cleanState || '--'],
+    ['液位', readingText('tankPct', 1, '%')], ['水箱容积', tank.tankM3 == null ? '--' : fmt(tank.tankM3, 1) + ' m³'],
+    ['余氯', readingText('cl', 2, 'mg/L')], ['浊度', readingText('turb', 2, 'NTU')], ['清洗状态', '演示/台账种子 · ' + (tank.cleanState || '--')],
     ['剩余清洗天数', tank.remainDays == null ? '--' : tank.remainDays + ' 天'], ['吨水电耗', tank.kwhPerM3 == null ? '--' : fmt(tank.kwhPerM3, 3) + ' kWh/m³'],
   ] : detail.category === '水泵' ? [
     ['运行 / 总台数', (tank.pumpsRunning ?? '--') + ' / ' + (tank.pumpsTotal ?? '--')], ['故障台数', tank.pumpsFault ?? '--'],
-    ['出口压力', fmt(pumphouse.outP, 3) + ' MPa'], ['压力设定', fmt(pumphouse.setP, 2) + ' MPa'], ['泵房模式', pumphouse.mode || '--'],
+    ['出口压力', readingText('outP', 3, 'MPa')], ['压力设定', fmt(pumphouse.setP, 2) + ' MPa'], ['泵房模式', pumphouse.mode || '--'],
   ] : [
     ['门禁', state.doorOpen == null ? '未知/未接入' : state.doorOpen ? '已开启/告警' : '关闭/正常'], ['水浸', securityText(state.floodAlarm)], ['烟感', securityText(state.smokeAlarm)],
-    ['余氯 / 浊度', fmt(pumphouse.cl, 2) + ' mg/L · ' + fmt(pumphouse.turb, 2) + ' NTU'], ['状态', pumphouse.status || '--'],
+    ['余氯 / 浊度', readingText('cl', 2, 'mg/L') + ' · ' + readingText('turb', 2, 'NTU')], ['状态', pumphouse.status ?? '缺测（未接入）'],
   ]
-  return <div className="sec3d" style={{ position: 'absolute', inset: 0, zIndex: 1 }} role="dialog" aria-label="二次供水泵房三维孪生">
+  return <div className="sec3d" style={{ position: 'absolute', inset: 0, zIndex: 1 }} role="dialog" aria-label="二次供水泵房三维孪生"><T29supfMeta meta={dataMeta} /><T29supfRowMeta row={pumphouse} /><T29supfMeta meta={tank.energyMeta} />
     <TwinCanvas introScene="secondary" className="sec3d__canvas" engineOpts={{ clipping: true, onSelect: object => selectRef.current?.(object), onHover: object => { if (object) engineRef.current?.markActive?.() } }}
       views={VIEWS} activeView={activeView} onView={setActiveView} roofCut={roofCut} onRoofCut={setRoofCut}
       shellAlpha={shellAlpha} onShellAlpha={setShellAlpha} clipValue={clipValue} onClipChange={setClipValue} clipLabel="内部剖切" clipAxis="x"
@@ -187,9 +190,9 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, security = null
       <div className="sec3d__header"><div><b>{pumphouse.name || '二次供水泵房'}</b><small>{pumphouse.code || pumphouse.id || '--'} · {pumphouse.unit || '室内精细孪生'}</small></div><button type="button" aria-label="关闭" onClick={onClose}>×</button></div>
       <nav className="sec3d__views" aria-label="泵房视角">{Object.entries(VIEWS).map(([key, view]) => <button type="button" key={key} className={activeView === key ? 'active' : ''} onClick={() => setActiveView(key)}>{view.label}</button>)}</nav>
       <div className="sec3d__storm"><StormSimBar scope="network" compact /><small>本地暴雨情景推演 · 不修改真实硬件安防与水质数据</small></div>
-      <div className="sec3d__metrics"><span>出水 <b>{fmt(pumphouse.outP, 3)} MPa</b></span><span>水箱 <b>{fmt(pumphouse.tank, 1)}%</b></span><span>泵组 <b>{tank.pumpsRunning ?? '--'}/{tank.pumpsTotal ?? '--'}</b></span></div>
+      <div className="sec3d__metrics"><span>出水 <b>{readingText('outP', 3, 'MPa')}</b></span><span>水箱 <b>{readingText('tankPct', 1, '%')}</b></span><span>泵组 <b>{tank.pumpsRunning ?? '--'}/{tank.pumpsTotal ?? '--'}</b></span></div>
       <div className="sec3d__metrics" aria-label="P5 安防状态"><span>门禁 <b>{state.doorOpen == null ? '未知/未接入' : state.doorOpen ? '告警' : '正常'}</b></span><span>水浸 <b>{securityText(state.floodAlarm)}</b></span><span>烟感 <b>{securityText(state.smokeAlarm)}</b></span></div>
-      <div className="sec3d__sim-readout"><span>推演来水压力 <b>{simulatedPressure.toFixed(3)} MPa</b></span><span>集水坑推演水位 <b>{Math.round(simulatedSump * 100)} cm</b></span><span>{simulatedSump >= .45 ? '推演水位告警' : '推演水位正常'}</span></div>
+      <div className="sec3d__sim-readout"><span>推演来水压力 <b>{simulatedPressure == null ? '缺测（未接入压力）' : simulatedPressure.toFixed(3) + ' MPa'}</b></span><span>集水坑推演水位 <b>{Math.round(simulatedSump * 100)} cm</b></span><span>{simulatedSump >= .45 ? '推演水位告警' : '推演水位正常'}</span></div>
       {selected && <aside className="sec3d__detail"><button type="button" aria-label="关闭设备详情" onClick={() => setSelected(null)}>×</button><small>{detail.category}</small><h3>{detail.name || detail.label || detail.key}</h3>{rows.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</aside>}
       <footer className="sec3d__note">实时只读 · {pumphouse.households == null ? '--' : pumphouse.households + ' 户'} · 清洗周期 180 天</footer>
     </TwinCanvas>

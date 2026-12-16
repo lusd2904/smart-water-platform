@@ -87,12 +87,27 @@ export function build(opts = {}) {
     if (!root.userData.roofFans) root.userData.roofFans = []; root.userData.roofFans.push(rotor)
   }
   const front = new THREE.Mesh(new THREE.BoxGeometry(23.2, 4.8, .04), new THREE.MeshStandardMaterial({ color: P.glass, transparent: true, opacity: .12, depthWrite: false, side: THREE.DoubleSide })); front.position.set(0, 2.8, 6.43); front.userData.enclosure = true; front.userData.shell = true; root.add(front)
-  const tower = signalTower(root, 11, 6.9, -5.6, .25); applyLamps(tower, opts.ok === false ? 'fault' : 'run')
+  const tower = signalTower(root, 11, 6.9, -5.6, .25); applyLamps(tower, opts.status || 'missing')
   const signTex = textTexture('送水泵房 · 出厂水总管', { w: 768, h: 144, bg: C.labelBg, color: C.labelText, font: 'bold 48px sans-serif' }); const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.8, .65), new THREE.MeshBasicMaterial({ map: signTex })); sign.position.set(0, 8.05, -6.85); root.add(sign)
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 8.5, 0); root.userData.equip = equip
-  let ok = opts.ok !== false, running = THREE.MathUtils.clamp(Number(opts.running ?? 3), 0, 4)
-  const updateState = state => { if (!state) return; if (state.ok !== undefined) ok = !!state.ok; if (state.running !== undefined) running = THREE.MathUtils.clamp(Number(state.running) || 0, 0, 4); if (state.status) { ok = state.status === 'run'; applyLamps(tower, state.status) } }
+  let status = opts.status || 'missing', running = opts.running == null || !Number.isFinite(Number(opts.running)) ? null : THREE.MathUtils.clamp(Number(opts.running), 0, 4)
+  const updateState = state => {
+    if (!state) return
+    if (state.running !== undefined) running = state.running == null || !Number.isFinite(Number(state.running)) ? null : THREE.MathUtils.clamp(Number(state.running), 0, 4)
+    if (state.status) status = state.status
+    else if (state.ok != null) status = state.ok ? 'run' : 'fault'
+    applyLamps(tower, status)
+  }
   root.userData.updateState = updateState
-  root.userData.animate = (t, dt = 1 / 60, state) => { if (state) updateState(state); for (let i = 0; i < 4; i++) { const active = i < running; if (active) rotors[i].rotation.x += dt * 14; const color = ok && active ? P.run : ok ? P.idle : P.fault; lamps[i].material.color.setHex(color); lamps[i].material.emissive.setHex(color) } root.userData.roofFans?.forEach((rotor, i) => { rotor.rotation.y += dt * (1.5 + i % 2) }) }
+  root.userData.animate = (t, dt = 1 / 60, state) => {
+    if (state) updateState(state)
+    for (let i = 0; i < 4; i++) {
+      const active = status === 'run' && running != null && i < running
+      if (active) rotors[i].rotation.x += dt * 14
+      const color = status === 'fault' ? P.fault : status !== 'run' || running == null ? P.offline : active ? P.run : P.idle
+      lamps[i].material.color.setHex(color); lamps[i].material.emissive.setHex(color)
+    }
+    if (status === 'run' && running != null) root.userData.roofFans?.forEach((rotor, i) => { rotor.rotation.y += dt * (1.5 + i % 2) })
+  }
   return root
 }

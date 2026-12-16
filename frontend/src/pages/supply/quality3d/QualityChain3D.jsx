@@ -1,3 +1,6 @@
+import { t29supfScalar } from '../t29supf'
+import { t29supfReadingText } from '../t29supf'
+import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { TwinCanvas, WaterEffects } from '../../../components/twin3d'
@@ -20,12 +23,13 @@ const VIEWS = {
 const EMPTY_POINTS = Object.freeze([]), EMPTY_LIMITS = Object.freeze({})
 const LOW_GPU_FRAME_MS = 1000 / 12
 const display = value => valueOf(value) == null ? '--' : Number(value).toFixed(2)
+const readingText = (point, key) => t29supfReadingText(point?.readings?.[key] || { value: point?.[key], source: point?.source, isDemo: point?.isDemo, state: point?.state, q: point?.q, asOf: point?.asOf }, 2)
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
 const toneCss = tone => '#' + tone.toString(16).padStart(6, '0')
 const alertText = (point, limits) => Object.keys(METRICS).filter(key => outOfRange(point, key, limits)).map(key => METRICS[key].name + '超限').join(' · ')
 
 function waterColor(point, key, limits) {
-  const value = valueOf(point?.[key])
+  const value = t29supfScalar(point, key)
   if (value == null) return P.offline
   if (outOfRange(point, key, limits)) return P.fault
   const range = thresholds(point, limits)
@@ -90,7 +94,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
     // 居民楼群、社区直饮水亭和在线水质电子屏。
     buildQualityStage(builder, i, { lowGpu, palette: { ...palette, water: waterMaterials[i] } })
     builder.build(group, { cloneMaterials: false })
-    if (i === 0) {
+    if (i === 0 && means[i].turb != null) {
       const reading = means[i].turb, rainColor = new THREE.Color(0x39b9b0).lerp(new THREE.Color(0x9a7134), stormLoad)
       const measuredColor = reading == null ? rainColor : new THREE.Color(waterColor(means[i], 'turb', limits)).lerp(rainColor, stormLoad)
       const surface = addEffect(WaterEffects.createWaterSurface({ width: 5.25, depth: 3.8, color: measuredColor.getHex(), opacity: 0.76, segX: lowGpu ? 4 : 8, segZ: lowGpu ? 4 : 8, waveAmp: 0.035 }), group, 'surface')
@@ -102,19 +106,20 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
         fromMax: thresholds(means[i], limits).clMax, toMax: thresholds(means[i], limits).clMax, lowGpu, lift: 0, radius: 0.15, stormLoad,
       }), group, 'chlorine')
     }
-    const mean = means[i][metric], text = mean == null ? '暂无实测采样' : METRICS[metric].name + ' 均值 ' + display(mean) + ' ' + METRICS[metric].unit
+    const mean = means[i][metric], measuredCount = groups[i].filter(point => t29supfScalar(point, metric) != null).length
+    const text = mean == null ? '暂无带来源的历史' : METRICS[metric].name + ' 均值 ' + display(mean) + ' ' + METRICS[metric].unit
     const stormNote = i === 0 && rain >= 50 ? '<small class="q3d-dose-warning">暴雨原水浑浊加剧 · 加药量关注</small>' : i === 0 && rain >= 25 ? '<small class="q3d-dose-warning">雨水入湖 · 关注混凝加药</small>' : ''
-    labels.push({ id: 'stage-' + stage.key, anchor: new THREE.Vector3(stage.x, stage.y + 5.1, stage.z - 1.3), priority: 5, cls: 'q3d-stage-label', html: '<em>0' + (i + 1) + '</em><b>' + stage.name + '</b><small>' + text + '</small><small>' + groups[i].length + ' 个实测点' + (metric !== 'cl' ? ' · 余氯 ' + display(means[i].cl) + ' mg/L' : '') + '</small>' + stormNote, onClick: first ? () => pickPoint(first) : undefined })
+    labels.push({ id: 'stage-' + stage.key, anchor: new THREE.Vector3(stage.x, stage.y + 5.1, stage.z - 1.3), priority: 5, cls: 'q3d-stage-label', html: '<em>0' + (i + 1) + '</em><b>' + stage.name + '</b><small>' + text + '</small><small>' + measuredCount + ' 个可信实测点' + (metric !== 'cl' ? ' · 余氯 ' + display(means[i].cl) + ' mg/L' : '') + '</small>' + stormNote, onClick: first ? () => pickPoint(first) : undefined })
     showSelection(selectedValue); return group
   } }))
   STAGES.forEach((stage, i) => groups[i].forEach((point, index) => tasks.push({ name: '实测采样点 ' + (index + 1), build: () => {
       const x = stage.x - 3.1 + (index % 6) * 1.2, z = stage.z + 4.3 + Math.floor(index / 6) * 1.3
       const sample = new THREE.Group(); sample.name = 'QualitySample-' + point.id; sample.position.set(x, 0, z); sample.userData.__pickMeta = point; root.add(sample)
       for (const [j, key] of Object.keys(METRICS).entries()) {
-        const value = valueOf(point[key]), height = value == null ? 0.08 : key === 'ph' ? THREE.MathUtils.clamp(value / 4, 0.1, 3.2) : THREE.MathUtils.clamp(value * (key === 'cl' ? 4 : 1.3), 0.12, 3.2)
+        const value = t29supfScalar(point, key), height = value == null ? 0.08 : key === 'ph' ? THREE.MathUtils.clamp(value / 4, 0.1, 3.2) : THREE.MathUtils.clamp(value * (key === 'cl' ? 4 : 1.3), 0.12, 3.2)
         const color = value == null ? P.offline : outOfRange(point, key, limits) ? P.fault : METRICS[key].color
         const barMat = material(M.waterClear, { color: new THREE.Color(color), emissive: new THREE.Color(color), emissiveIntensity: key === metric ? 0.65 : 0.12, opacity: key === metric ? 0.94 : 0.32 })
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(key === metric ? 0.22 : 0.16, height, 0.3), barMat)
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(key === metric ? 0.22 : 0.16, height, 0.3), barMat); bar.visible = value != null
         bar.position.set((j - 1) * 0.26, height / 2 + 0.18, 0); sample.add(bar)
       }
       const halo = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.055, lowGpu ? 12 : 24), material(M.glass, { color: new THREE.Color(P.sel), emissive: new THREE.Color(P.sel), emissiveIntensity: 0.75, transparent: true, opacity: 0.82 })); halo.position.y = 0.07; halo.visible = false; halo.userData.noPick = true; sample.add(halo)
@@ -176,7 +181,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
     selectedValue = selectedId
     const selected = markers.find(item => String(item.point.id) === String(selectedId))
     for (const item of markers) { item.ring.visible = item === selected; item.halo.visible = item === selected }
-    const selectedLabel = selected ? [{ id: 'selected-point', anchor: selected.anchor, priority: 11, cls: 'q3d-point-label', html: '<b>' + escape(selected.point.name) + '</b><small>' + METRICS[metric].name + ' ' + display(selected.point[metric]) + ' ' + METRICS[metric].unit + '</small><small>' + alertText(selected.point, limits) + '</small>' }] : []
+    const selectedLabel = selected ? [{ id: 'selected-point', anchor: selected.anchor, priority: 11, cls: 'q3d-point-label', html: '<b>' + escape(selected.point.name) + '</b><small>' + METRICS[metric].name + ' ' + escape(readingText(selected.point, metric)) + ' ' + METRICS[metric].unit + '</small><small>' + alertText(selected.point, limits) + '</small>' }] : []
     engine.setLabels([...labels, ...selectedLabel])
   }
   const loader = engine.mountProgressive(tasks, { root, onePerFrame: true, onDone: () => { ready = true; showSelection(selectedValue); engine.refreshShadow() } })
@@ -191,7 +196,7 @@ function buildCorridor(engine, points, metric, limits, pickPoint, weather = { ra
   } }
 }
 
-export default function QualityChain3D({ points = [], limits = {}, selectedId, metric = 'cl', onPickPoint, onClose }) {
+export default function QualityChain3D({ points = [], limits = {}, dataMeta, selectedId, metric = 'cl', onPickPoint, onClose }) {
   const data = points.length ? points : EMPTY_POINTS, thresholds = Object.keys(limits).length ? limits : EMPTY_LIMITS
   const activeMetric = METRICS[metric] ? metric : 'cl'
   const storm = useStormSim(), rainMmH = Number(storm.state.rainMmH) || 0, durationH = Number(storm.state.durationH) || 0
@@ -244,8 +249,8 @@ export default function QualityChain3D({ points = [], limits = {}, selectedId, m
       <span>三柱：余氯 mg/L · 浊度 NTU · pH，当前指标高亮</span>
       <span><i className="q3d-temperature" />余氯色温：高 → 低（0.60 → 0.05 mg/L）</span>
       <span><i className="q3d-diamond" style={{ background: toneCss(QUALITY_TONES.low) }} />余氯超限 <i className="q3d-triangle" style={{ background: toneCss(QUALITY_TONES.turb) }} />浊度超限 <i style={{ background: toneCss(QUALITY_TONES.near) }} />pH / 待核查 <i style={{ background: toneCss(QUALITY_TONES.missing) }} />缺测段</span>
-      <small>{data.length} 个实测点 · {alerts} 个告警 · 当前{rainMmH ? rainMmH + ' mm/h 降雨' : '晴天'} · 色温为实测均值示意</small></div>}>
-    {selected && <div className="q3d-selected" data-blockers=""><b>{selected.name}</b><span>余氯 {display(selected.cl)} mg/L · 浊度 {display(selected.turb)} NTU · pH {display(selected.ph)}</span>{alertText(selected, thresholds) && <small className="q3d-alert-text">{alertText(selected, thresholds)}</small>}{selected.issues?.length > 0 && <small>{Array.isArray(selected.issues) ? selected.issues.join('、') : selected.issues}</small>}</div>}
+      <small>{data.length} 个监测点 · {alerts} 个可信实测告警 · 当前{rainMmH ? rainMmH + ' mm/h 降雨' : '晴天'} · 色温为实测均值示意</small><T29supfMeta meta={dataMeta} /></div>}>
+    {selected && <div className="q3d-selected" data-blockers=""><b>{selected.name}</b><T29supfRowMeta row={selected} /><span>余氯 {readingText(selected, 'cl')} mg/L · 浊度 {readingText(selected, 'turb')} NTU · pH {readingText(selected, 'ph')}</span>{alertText(selected, thresholds) && <small className="q3d-alert-text">{alertText(selected, thresholds)}</small>}{selected.issues?.length > 0 && <small>{Array.isArray(selected.issues) ? selected.issues.join('、') : selected.issues}</small>}</div>}
     {!data.length && <div className="q3d-empty" role="status">暂无实测采样点 · 五级设施示意</div>}
     <label className="q3d-point-picker" data-blockers="">采样点<select aria-label="选择三维水质采样点" value={selected?.id ?? ''} onChange={event => { const point = data.find(item => String(item.id) === event.target.value); if (point) pickPoint(point) }}><option value="" disabled>选择实测点</option>{data.map(point => <option key={point.id} value={point.id}>{point.name}</option>)}</select></label>
     <div className="q3d-weather" data-blockers=""><StormSimBar scope="supply" compact /></div>

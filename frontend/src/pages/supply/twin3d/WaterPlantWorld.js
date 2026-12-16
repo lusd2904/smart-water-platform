@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { TwinEngine, WaterEffects } from '../../../components/twin3d'
 import { buildBlueDosingTanks, buildIndustrialHall } from '../../../components/twin3d/realistic/siteKit.js'
 import { P, C, rgba } from '../../wwtp/twin3d/core/palette.js'
+import { t29supfState, t29supfValue } from '../t29supf.js'
 
 const modelModules = import.meta.glob('./models/*.js')
 export const MODEL_TYPES = ['intake_pump', 'coag_floc', 'adv_sediment', 'v_filter', 'ozone_bac', 'clear_water_tank', 'delivery_pump']
@@ -60,6 +61,7 @@ export function buildFallback(type, name, { lowGpu = false } = {}) {
   const seg = lowGpu ? 8 : 14
   const basin = new THREE.Mesh(new THREE.BoxGeometry(15, .55, 9), mat(P.concrete)); basin.position.y = .28; basin.receiveShadow = true; g.add(basin)
   const water = new THREE.Mesh(new THREE.BoxGeometry(14, .16, 8), mat(P.clarified, { transparent: true, opacity: .72, roughness: .16 })); water.name = type === 'intake_pump' ? 'raw-water-surface' : 'process-water-surface'; water.position.y = 2.45; g.add(water)
+  if (type === 'clear_water_tank') water.visible = false
   for (const z of [-4.45, 4.45]) { const w = new THREE.Mesh(new THREE.BoxGeometry(15, 3.2, .4), mat(P.concreteLight)); w.position.set(0, 1.9, z); g.add(w) }
   for (const x of [-7.3, 7.3]) { const w = new THREE.Mesh(new THREE.BoxGeometry(.4, 3.2, 9), mat(P.concreteLight)); w.position.set(x, 1.9, 0); g.add(w) }
   if (type === 'intake_pump' || type === 'coag_floc') {
@@ -106,15 +108,15 @@ export function buildFallback(type, name, { lowGpu = false } = {}) {
     for (let i = 0; i < (lowGpu ? 5 : 9); i++) { const drop = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, 1.2, 6), steel); drop.position.set(-5.6 + i * 1.4, 3.35, 3.8); g.add(drop) }
   } else if (type === 'clear_water_tank') {
     water.material.color.setHex(P.effluent)
-    g.userData.setTankLevel = pct => { water.position.y = .65 + Math.max(0, Math.min(100, num(pct) ?? 72)) / 100 * 3.1 }
+    g.userData.setTankLevel = pct => { const value = num(pct); water.visible = value != null; if (water.visible) water.position.y = .65 + Math.max(0, Math.min(100, value)) / 100 * 3.1 }
     const ladder = new THREE.Mesh(new THREE.BoxGeometry(.14, 3.5, .12), steel); ladder.position.set(6.9, 2.75, 4.25); g.add(ladder)
     for (let i = 0; i < (lowGpu ? 6 : 10); i++) { const rung = new THREE.Mesh(new THREE.BoxGeometry(.8, .065, .08), steel); rung.position.set(6.9, 1.2 + i * .34, 4.26); g.add(rung) }
     const outlet = new THREE.Mesh(new THREE.CylinderGeometry(.28, .28, 1.1, lowGpu ? 8 : 12), steel); outlet.rotation.z = Math.PI / 2; outlet.position.set(7.3, .9, 0); g.add(outlet)
   }
   const roof = new THREE.Mesh(new THREE.BoxGeometry(16.5, .3, 10.2), mat(P.roof, { transparent: true, opacity: .88 })); roof.position.y = 4.2; roof.userData.roof = true; roof.userData.shell = true; g.add(roof); g.userData.roof = roof
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(.26, lowGpu ? 8 : 12, lowGpu ? 5 : 8), new THREE.MeshStandardMaterial({ color: P.run, emissive: P.run, emissiveIntensity: 1.8 })); lamp.position.set(6.2, 4.8, 3.6); g.add(lamp)
-  const halo = new THREE.Mesh(new THREE.RingGeometry(8.2, 8.5, lowGpu ? 24 : 48), new THREE.MeshBasicMaterial({ color: P.lineWater, transparent: true, opacity: .42, side: THREE.DoubleSide })); halo.rotation.x = -Math.PI / 2; halo.position.y = .15; g.add(halo)
-  g.userData.updateState = state => { const bad = state?.ok === false || state?.status === 'fault' || state?.alarm; const c = bad ? P.fault : P.run; lamp.material.color.setHex(c); lamp.material.emissive.setHex(c); halo.material.color.setHex(bad ? P.fault : P.lineWater); halo.material.opacity = bad ? .95 : .42; if (state?.tankPct != null) g.userData.setTankLevel?.(state.tankPct) }
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(.26, lowGpu ? 8 : 12, lowGpu ? 5 : 8), new THREE.MeshStandardMaterial({ color: P.offline, emissive: P.offline, emissiveIntensity: 0.5 })); lamp.position.set(6.2, 4.8, 3.6); g.add(lamp)
+  const halo = new THREE.Mesh(new THREE.RingGeometry(8.2, 8.5, lowGpu ? 24 : 48), new THREE.MeshBasicMaterial({ color: P.offline, transparent: true, opacity: .42, side: THREE.DoubleSide })); halo.rotation.x = -Math.PI / 2; halo.position.y = .15; g.add(halo)
+  g.userData.updateState = state => { const bad = state?.ok === false || state?.status === 'fault' || state?.alarm; const c = state?.status === 'missing' ? P.offline : bad ? P.fault : P.run; lamp.material.color.setHex(c); lamp.material.emissive.setHex(c); halo.material.color.setHex(bad ? P.fault : P.lineWater); halo.material.opacity = bad ? .95 : .42; if (state?.tankPct != null) g.userData.setTankLevel?.(state.tankPct) }
   g.userData.labelName = name
   if (type === 'v_filter') {
     const bubbles = new THREE.Group(), count = lowGpu ? 12 : 24
@@ -130,7 +132,7 @@ async function loadModel(type, name, lowGpu = false) {
   if (!path) return buildFallback(type, name, { lowGpu })
   try {
     const mod = await modelModules[path](); const build = mod.build || mod.default?.build || mod.default
-    const g = typeof build === 'function' ? await build({ id: type, name, status: 'run', lowGpu }) : null
+    const g = typeof build === 'function' ? await build({ id: type, name, status: 'missing', lowGpu }) : null
     if (g?.isObject3D) { g.userData ||= {}; g.userData.fallback = false; return g }
   } catch (_) {}
   return buildFallback(type, name, { lowGpu })
@@ -337,8 +339,9 @@ export default class WaterPlantWorld {
       if (this.theme === 'night') { this.engine.scene.background?.setHex(0x040b16); this.engine.renderer?.setClearColor?.(0x040b16, 1) }
       this.setStormState(level)
       if (!this.manualBackwash) { const onTime = [0, 0, 0, 7, 5, 3][level], period = [1, 1, 1, 12, 8, 5][level], automaticWash = level >= 2 && (t % period) < onTime; if (automaticWash !== this.backwash) this.setBackwash(automaticWash) }
-      this.effects.forEach((effect, index) => { try { effect?.update?.(dt * (index === this.chemicalEffectIndex ? 1 + level * .2 : 1)) } catch (_) {} })
-      this.units.forEach(u => { try { u.group.userData.animate?.(t, dt * (u.type === 'v_filter' ? 1 + level * .42 : 1), u.state) } catch (_) {} })
+      const t29supfRunning = [...this.units.values()].every(u => u.state.status === 'run')
+      this.effects.forEach((effect, index) => { if (effect.mesh) effect.mesh.visible = t29supfRunning && (effect !== this.backwashRibbon || this.backwash); try { if (t29supfRunning) effect?.update?.(dt * (index === this.chemicalEffectIndex ? 1 + level * .2 : 1)) } catch (_) {} })
+      this.units.forEach(u => { try { u.group.userData.animate?.(u.state.status === 'missing' ? 0 : t, u.state.status === 'missing' ? 0 : dt * (u.type === 'v_filter' ? 1 + level * .42 : 1), u.state) } catch (_) {} })
     }); this.onReady?.(this.engine)
   }
   setTheme(theme, broadcast = true) {
@@ -441,17 +444,27 @@ export default class WaterPlantWorld {
     this.onSelect?.(u ? { ...u, stageData: this.data?.stages?.[u.stage] || null } : null)
   }
   applyData(data = {}) {
-    this.data = data || {}; const stages = this.data.stages || []; const latest = (this.data.series || []).at(-1) || {}
+    this.data = data || {}; const stages = this.data.stages || []; const latest = this.data.proc || {}
     for (const u of this.units.values()) {
       const st = { ...(stages[u.stage] || {}) }; let value = st.value, metric = st.metric || u.metric, unit = st.unit || u.unit
+      if (u.type === 'intake_pump') {
+        const reading = this.data?.intakeTurbidity
+        value = t29supfValue(reading); metric = u.metric; unit = u.unit
+        st.readings = { turb: reading || { value: null, source: 'missing', isDemo: false, state: 'missing', q: null, asOf: null } }
+        st.source = reading?.source || 'missing'; st.isDemo = reading?.isDemo === true; st.state = reading?.state || reading?.quality || 'missing'
+      }
+      if (u.type === 'coag_floc') st.turbidity = t29supfValue(st.readings?.coagTurb)
       if (u.type === 'clear_water_tank') { value = latest.tankPct ?? value; metric = '清水池液位'; unit = '%' }
-      if (u.type === 'ozone_bac') { value = this.data?.gb5749?.contactMin ?? latest.contactMin ?? value; metric = '接触时间'; unit = 'min' }
+      if (u.type === 'ozone_bac') { value = latest.contactMin ?? value; metric = '接触时间'; unit = 'min' }
       if (u.type === 'delivery_pump') { st.factoryOk = stages[5]?.ok; st.pumpFrequency = stages[4]?.value ?? latest.freqHz; st.pumpOk = stages[4]?.ok }
       const bad = st.ok === false || (u.type === 'delivery_pump' && st.pumpOk === false)
-      u.state = { ...st, value, metric, unit, ok: bad ? false : st.ok, status: bad ? 'fault' : 'run', backwash: u.type === 'v_filter' ? !!this.backwash : false, running: u.type === 'delivery_pump' ? (this.plant?.load > 0 ? 4 : 0) : undefined, cl: u.type === 'delivery_pump' ? ((this.data?.gb5749?.items || []).find(x => /余氯/.test(x.itemName || x.name || ''))?.value ?? this.plant?.cl) : undefined, tankPct: u.type === 'clear_water_tank' ? value : undefined, contactMin: u.type === 'ozone_bac' ? value : undefined }
+      const missing = value == null || st.source !== 'measured' || st.isDemo === true
+      const sourceReading = Object.values(st.readings || {})[0]
+      const missingReason = t29supfState(sourceReading || st)
+      u.state = { ...st, value, metric, unit, ok: missing ? null : (bad ? false : st.ok), status: missing ? 'missing' : (bad ? 'fault' : 'run'), backwash: u.type === 'v_filter' && !missing ? !!this.backwash : false, running: u.type === 'delivery_pump' && !missing ? num(this.data?.plant?.pumpsOn) : null, cl: u.type === 'delivery_pump' ? this.data?.plant?.cl : undefined, tankPct: u.type === 'clear_water_tank' ? value : undefined, contactMin: u.type === 'ozone_bac' ? value : undefined }
       try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}
-      u.halo.material.color.setHex(bad ? P.fault : P.lineWater); u.halo.material.opacity = bad ? .95 : .42
-      const running = u.type === 'v_filter' && u.state.backwash ? '反冲洗中' : bad ? '指标超限' : '运行正常'
+      u.halo.material.color.setHex(missing ? P.offline : bad ? P.fault : P.lineWater); u.halo.material.opacity = bad ? .95 : .42
+      const running = missing ? '缺测（' + missingReason + '）' : u.type === 'v_filter' && u.state.backwash ? '反冲洗中' : bad ? '指标超限' : '运行正常'
       const overview = this.activeView === 'all' && this.hoveredType !== u.type
       u.label = overview
         ? '<b>' + esc(u.name) + '</b><span>· ' + running + '</span>'
@@ -466,7 +479,7 @@ export default class WaterPlantWorld {
       anchor: u.group.userData.labelAnchor?.clone?.().multiply(u.group.scale).add(u.group.position) || new THREE.Vector3(u.pos[0] + (this.activeView === 'all' ? (MODEL_TYPES.indexOf(u.type) % 2 ? 2 : -2) : 0), this.activeView === 'all' ? 12 : 9, u.pos[2]),
       // Priorities below 10 let the shared label layer hide a label when no free slot exists.
       priority: u.state?.ok === false ? 9 : this.hoveredType === u.type ? 1 : this.activeView === 'all' ? 3 : 8,
-      cls: (u.state?.ok === false || u.state?.pumpOk === false ? 'wp3-alarm ' : '') + (this.activeView === 'all' && this.hoveredType !== u.type ? 'wp3-overview' : ''), onClick: () => this.select(u.type),
+      cls: (u.state?.ok === false ? 'wp3-alarm ' : u.state?.ok == null ? 'wp3-missing ' : '') + (this.activeView === 'all' && this.hoveredType !== u.type ? 'wp3-overview' : ''), onClick: () => this.select(u.type),
     })))
   }
   setHover(hit) {
@@ -492,7 +505,7 @@ export default class WaterPlantWorld {
   setLabelsVisible(v) { this.engine.setLabelsVisible(!!v) }
   startPatrol() { this.patrolling = true; this.engine.startPatrol([{ key: 'pre', position: new THREE.Vector3(-135, 20, 28), target: new THREE.Vector3(-72, 2, -20), title: '原水取水', note: '取水泵房→絮凝沉淀' }, { key: 'filter', position: new THREE.Vector3(5, 16, 32), target: new THREE.Vector3(0, 2, -20), title: '絮凝滤池', note: 'V滤与深度处理' }, { key: 'clear', position: new THREE.Vector3(135, 15, 30), target: new THREE.Vector3(90, 2, -20), title: '清水送水', note: '清水池→送水泵房' }]) }
   stopPatrol() { this.patrolling = false; this.engine.stopPatrol() }
-  setBackwash(on, manual = false) { if (manual) this.manualBackwash = !!on; this.backwash = !!on; if (this.backwashRibbon?.mesh) this.backwashRibbon.mesh.visible = this.backwash; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: this.backwash }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.applyData(this.data); this.engine.markActive() }
+  setBackwash(on, manual = false) { if (manual) this.manualBackwash = !!on; this.backwash = !!on; if (this.backwashRibbon?.mesh) this.backwashRibbon.mesh.visible = this.backwash && this.units.get('v_filter')?.state?.status === 'run'; const u = this.units.get('v_filter'); if (!u) return; u.state = { ...u.state, backwash: this.backwash }; try { u.group.userData.updateState?.(u.state); u.group.updateState?.(u.state) } catch (_) {}; u.halo.material.color.setHex(on ? P.airPipe : (u.state.ok === false ? P.fault : P.lineWater)); this.applyData(this.data); this.engine.markActive() }
   dispose() {
     if (this.disposed) return; this.disposed = true
     this.loader?.cancel()

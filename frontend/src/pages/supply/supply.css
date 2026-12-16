@@ -163,3 +163,6 @@
 .sup-sim-form{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:8px 10px;border-radius:9px;background:rgba(15,34,62,.55);border:1px solid var(--hud-border);font-size:12px}
 .sup-sim-form label{display:flex;flex-direction:column;gap:4px;color:var(--hud-t2)}
 
+.t29supf-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: #91abc0; font-size: 11px; line-height: 1.5; max-width: 100%; }
+.t29supf-reading { display: inline-flex; flex-direction: column; gap: 2px; color: #a8bfd1; }
+.t29supf-reading small { font-size: 10px; font-weight: 400; line-height: 1.4; }

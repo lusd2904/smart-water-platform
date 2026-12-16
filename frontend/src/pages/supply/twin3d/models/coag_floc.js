@@ -146,7 +146,7 @@ export function build(opts = {}) {
   vents(ap, 0, 5.08, 0.185, 0.42, 0.16, 4); handle(ap, 0.24, 5.3, 0.2, 0.12)
   pipe(ap, [0, 4.95, -0.3], [0, 3.35, -0.3], 0.024, M.chrome)
   ap.cyl(0.07, 0.3, 0, 3.25, -0.3, M.chrome, 12); ap.build(analyzer)
-  const displayTex = textTexture('浊度  2.0 NTU', { w: 512, h: 192, bg: C.labelBg, color: C.labelText, font: 'bold 44px sans-serif' })
+  const displayTex = textTexture('浊度 缺测', { w: 512, h: 192, bg: C.labelBg, color: C.labelText, font: 'bold 44px sans-serif' })
   const display = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.22), new THREE.MeshBasicMaterial({ map: displayTex })); display.position.set(0, 5.5, 0.19); analyzer.add(display)
   const indicator = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), lampMat(P.run)); indicator.position.set(-0.2, 5.28, 0.19); analyzer.add(indicator); group.add(analyzer)
   const lamps = signalTower(group, 11.7, 5.6, 5.05, 0.12)
@@ -173,30 +173,30 @@ export function build(opts = {}) {
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1.0, 0)
   group.userData.equip = equip
-  let current = 'run', turbidity = null, lampsStatus = '', warning = false
+  let current = opts.status || 'missing', turbidity = null, lampsStatus = '', warning = false
   const updateState = (state = {}) => {
     const s = typeof state === 'string' ? { status: state } : state || {}
     if (s.status) current = s.status
     if (s.mixers) mixers.forEach((m, i) => { const value = s.mixers[m.key] ?? s.mixers[i]; m.status = value === false ? 'idle' : typeof value === 'string' ? value : value?.status || 'run' })
-    const value = Number.isFinite(s.turbidity) ? Math.max(0, s.turbidity) : turbidity ?? 2
+    const value = s.turbidity == null || !Number.isFinite(Number(s.turbidity)) ? null : Math.max(0, Number(s.turbidity))
     if (value !== turbidity) {
       turbidity = value; warning = value > 15
-      const amount = THREE.MathUtils.clamp((value - 2) / 60, 0, 0.65), dirty = new THREE.Color(P.influent)
+      const amount = value == null ? 0 : THREE.MathUtils.clamp((value - 2) / 60, 0, 0.65), dirty = new THREE.Color(P.influent)
       waters.forEach((w, i) => w.material.color.setHex(baseColors[i]).lerp(dirty, amount))
       flocs.children.forEach(dot => {
-        const stage = dot.userData.floc.cell, settle = THREE.MathUtils.clamp(stage * 0.2 + value / 240, 0, 0.82)
+        const stage = dot.userData.floc.cell, settle = value == null ? 0 : THREE.MathUtils.clamp(stage * 0.2 + value / 240, 0, 0.82)
         dot.material.color.set(stage < 2 ? '#d6c8a4' : '#b9c7b7')
         dot.material.opacity = 0.78 - stage * 0.12
         dot.userData.settle = settle
       })
-      const color = warning ? statusColor.idle : statusColor.run; indicator.material.color.setHex(color); indicator.material.emissive.setHex(color)
-      const g = displayTex.image.getContext('2d'); g.fillStyle = C.labelBg; g.fillRect(0, 0, 512, 192); g.fillStyle = warning ? C.idle : C.labelText; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 44px sans-serif'; g.fillText('浊度 ' + value.toFixed(1) + ' NTU', 256, 96); displayTex.needsUpdate = true
+      const color = value == null ? P.offline : warning ? statusColor.idle : statusColor.run; indicator.material.color.setHex(color); indicator.material.emissive.setHex(color)
+      const g = displayTex.image.getContext('2d'); g.fillStyle = C.labelBg; g.fillRect(0, 0, 512, 192); g.fillStyle = value == null ? C.idle : warning ? C.idle : C.labelText; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 44px sans-serif'; g.fillText(value == null ? '浊度 缺测' : '浊度 ' + value.toFixed(1) + ' NTU', 256, 96); displayTex.needsUpdate = true
     }
     const st = current === 'run' && warning ? 'idle' : current
     if (st !== lampsStatus) { applyLamps(lamps, st); setRingStatus(ring, st); lampsStatus = st }
     indicator.material.emissiveIntensity = current === 'run' ? 0.9 : 0
     if (current === 'fault') { indicator.material.color.setHex(P.fault); indicator.material.emissive.setHex(P.fault); indicator.material.emissiveIntensity = 0.9 }
-    else { indicator.material.color.setHex(warning ? P.idle : P.run); indicator.material.emissive.setHex(warning ? P.idle : P.run) }
+    else { const color = current === 'missing' || current === 'offline' ? P.offline : warning ? P.idle : P.run; indicator.material.color.setHex(color); indicator.material.emissive.setHex(color) }
   }
   group.userData.updateState = updateState
   group.userData.animate = (t, dt, state) => {

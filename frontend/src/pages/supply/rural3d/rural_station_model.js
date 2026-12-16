@@ -16,9 +16,9 @@ function instance(group, name, geometry, mat, positions) {
 export function build(opts = {}) {
   const station = opts.station || opts, initial = opts.state || station
   const state = {
-    status: initial.status || 'running', pressMPa: initial.pressMPa, pressQuality: initial.pressQuality || 'missing',
+    status: initial.status || 'missing', pressMPa: initial.pressMPa, pressQuality: initial.pressQuality || 'missing',
     cl: initial.cl, clQuality: initial.clQuality || 'missing', turb: initial.turb, turbQuality: initial.turbQuality || 'missing',
-    flowM3h: initial.flowM3h, isMulti: initial.isMulti ?? station.kind === '联村水站',
+    flowM3h: initial.flowM3h, flowQuality: initial.flowQuality || 'missing', isMulti: initial.isMulti ?? station.kind === '联村水站',
   }
   const multi = opts.kind === '联村水站' || state.isMulti, root = new THREE.Group(); root.name = opts.id || station.id || meta.type
   root.userData.size = meta.size; root.userData.labelAnchor = new THREE.Vector3(0, 5.4, 0)
@@ -42,7 +42,7 @@ export function build(opts = {}) {
   const resources = new Set(Object.values(mats)), equip = [], animatedWater = [], rotors = [], gauges = [], lamps = {}
   let stormLevel = 0, rawWater, streamWater
   let disposed = false, shellAlpha = opts.shellAlpha ?? 0.45, roofCut = false, screen
-  const stopped = () => !!state.powerAnom || ['fault', 'offline', 'stopped', '停机'].includes(state.status)
+  const stopped = () => state.status !== 'running' || state.pressQuality !== 'good' || state.flowQuality !== 'good'
   const stages = [
     { name: '江南山村、溪流取水与站区外围', build: () => {
       const group = new THREE.Group(); group.name = 'jiangnan-village-watershed-and-intake'
@@ -109,7 +109,7 @@ export function build(opts = {}) {
       const raw = new THREE.Group(); raw.name = 'raw-water-xray-enclosure'; group.add(raw)
       batch(raw, p => { p.add(new THREE.CylinderGeometry(0.83, 0.83, 2.15, 24, 1, true), mats.shell, -4.05, 1.52, 0) }, { shell: true, enclosure: true, roof: true })
       batch(group, p => { p.cyl(0.045, 1.45, -4.05, 1.6, 0, mats.steel, 10); p.boxC(0.38, 0.3, 0.38, -4.05, 2.8, 0, mats.blue); p.boxC(0.9, 0.04, 0.14, -4.05, 0.96, 0, mats.steel); p.boxC(0.14, 0.04, 0.9, -4.05, 0.96, 0, mats.steel) })
-      rawWater = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.03, 24), mats.rawWater); rawWater.position.set(-4.05, 1.8, 0); rawWater.userData.baseY = 1.8; group.add(rawWater); animatedWater.push(rawWater)
+      rawWater = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.03, 24), mats.rawWater); rawWater.position.set(-4.05, 1.8, 0); rawWater.userData.baseY = 1.8; rawWater.visible = false; group.add(rawWater); animatedWater.push(rawWater)
       return group
     } },
     { name: '多介质与超滤一体化压力罐', build: () => {
@@ -149,7 +149,7 @@ export function build(opts = {}) {
           instance(vessel, 'hollow-fiber-ultrafiltration-bundle', new THREE.CylinderGeometry(0.017, 0.017, 1.9, 5), mats.membrane, fibers)
           batch(vessel, p => { for (const y of [0.97, 2.94]) p.cyl(radius - 0.12, 0.12, x, y, 0, mats.blue, 20); for (const z of [-0.6, 0.6]) p.boxC(1.3, 0.055, 0.07, x, 2.78, z, mats.steel) })
         }
-        const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.08, radius - 0.08, 0.025, 24), mats.water); water.position.set(x, 2.42, 0); water.userData.baseY = 2.42; vessel.add(water); animatedWater.push(water)
+        const water = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.08, radius - 0.08, 0.025, 24), mats.water); water.position.set(x, 2.42, 0); water.userData.baseY = 2.42; water.visible = false; vessel.add(water); animatedWater.push(water)
       }
       batch(group, p => { p.cyl(0.09, 1.8, -2.7, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2.1, -0.35, 2.95, 0, mats.blue, 10, 0, 0, Math.PI / 2); p.cyl(0.09, 2, 1.1, 2, 0, mats.blue, 10); p.cyl(0.11, 2.5, -2.6, 2.94, 0, mats.steel, 10, 0, 0, Math.PI / 2); for (const x of [-2.6, -1.5, -0.4, 0.7, 1.8]) p.cyl(0.035, 0.28, x, 2.95, 0, mats.steel, 8); for (const x of [-4.5, -3.8, 3.7, 4.4]) { p.cyl(0.38, 0.1, x, 0.12, 0, mats.concrete, 12); p.cyl(0.08, 1.05, x, 0.66, 0, mats.steel, 8) }; p.cyl(0.1, 0.72, 4.5, 0.62, 2.4, mats.blue, 8, 0, 0, Math.PI / 2); p.cyl(0.14, 0.08, 4.5, 1.02, 2.4, mats.steel, 10, 0, 0, Math.PI / 2) })
       equip.push({ key: 'filter', category: '膜组器', object: filters[0] }); return group
@@ -189,7 +189,7 @@ export function build(opts = {}) {
       batch(dosing, p => { p.boxC(1.55, 0.12, 0.78, -3.3, 0.08, -2.05, mats.dark); p.cyl(0.34, 0.78, -3.65, 0.56, -2.05, mats.blue, 18); p.cyl(0.37, 0.09, -3.65, 0.98, -2.05, mats.steel, 18); p.boxC(0.34, 0.48, 0.3, -2.9, 0.39, -2.05, mats.ivory); p.cyl(0.12, 0.32, -2.9, 0.8, -2.05, mats.pipe, 10); p.cyl(0.06, 0.65, -3.2, 0.92, -2.05, mats.pipe, 8, 0, 0, Math.PI / 2); p.boxC(0.2, 0.08, 0.78, -3.3, 0.2, -2.05, mats.steel); for (const x of [-3.9, -2.7]) p.boxC(0.075, 0.62, 0.075, x, 0.42, -2.05, mats.steel) })
       const clearTank = new THREE.Group(); clearTank.name = 'SUS304-modular-panel-clear-water-tank'; group.add(clearTank)
       // Place the bolted clean-water tank on the clear east pad beside the booster set.
-      batch(clearTank, p => { p.boxC(1.72, 1.16, 1.52, 4.55, 0.66, -0.3, mats.steel); p.boxC(1.56, 0.86, 1.36, 4.55, 0.68, -0.3, mats.water); for (const y of [0.2, 0.56, 0.92, 1.25]) for (const x of [3.67, 4.53, 5.39]) p.boxC(0.055, 0.055, 1.56, x, y, -0.3, mats.dark); for (const z of [-1.03, -0.3, 0.43]) for (const x of [3.67, 5.39]) p.boxC(0.055, 1.18, 0.055, x, 0.66, z, mats.dark); p.boxC(0.22, 0.08, 0.22, 4.55, 1.31, -0.3, mats.steel); p.cyl(0.035, 0.92, 5.52, 0.52, -0.23, mats.ivory, 8); p.cyl(0.075, 0.1, 5.52, 0.99, -0.23, mats.blue, 10); p.boxC(0.19, 0.07, 0.19, 5.52, 0.97, -0.23, mats.steel) })
+      batch(clearTank, p => { p.boxC(1.72, 1.16, 1.52, 4.55, 0.66, -0.3, mats.steel);  for (const y of [0.2, 0.56, 0.92, 1.25]) for (const x of [3.67, 4.53, 5.39]) p.boxC(0.055, 0.055, 1.56, x, y, -0.3, mats.dark); for (const z of [-1.03, -0.3, 0.43]) for (const x of [3.67, 5.39]) p.boxC(0.055, 1.18, 0.055, x, 0.66, z, mats.dark); p.boxC(0.22, 0.08, 0.22, 4.55, 1.31, -0.3, mats.steel); p.cyl(0.035, 0.92, 5.52, 0.52, -0.23, mats.ivory, 8); p.cyl(0.075, 0.1, 5.52, 0.99, -0.23, mats.blue, 10); p.boxC(0.19, 0.07, 0.19, 5.52, 0.97, -0.23, mats.steel) })
       const plc = new THREE.Group(); plc.name = 'PLC测控与光伏逆变器'; group.add(plc)
       batch(plc, p => { p.boxC(1, 1.45, 0.5, -1.5, 1, 2.65, mats.ivory); p.boxC(0.78, 0.5, 0.04, -1.5, 1.32, 2.92, mats.dark); p.boxC(0.7, 0.9, 0.35, -3, 0.85, 2.65, mats.ivory); for (let i = 0; i < 6; i++) p.boxC(0.5, 0.035, 0.03, -3, 0.6 + i * 0.08, 2.84, mats.dark); for (const [x, color] of [[-4.25, mats.blue], [-5.05, mats.ivory]]) { p.cyl(0.32, 0.95, x, 0.62, 1.9, color, 18); p.cyl(0.34, 0.08, x, 1.12, 1.9, mats.steel, 18); p.cyl(0.055, 0.7, x + 0.35, 1.38, 1.9, mats.pipe, 8) }; for (const x of [-2.25, -1.85, -1.45]) { p.cyl(0.055, 0.55, x, 2.3, 2.38, mats.steel, 10); p.cyl(0.08, 0.06, x, 2.59, 2.38, mats.signal, 12) } })
       const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256; const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace
@@ -211,30 +211,29 @@ export function build(opts = {}) {
   }
   root.userData.setState = next => {
     for (const [key, value] of Object.entries(next || {})) if (value !== undefined) state[key] = value
-    const fault = stopped()
+    const fault = ['fault', 'offline'].includes(state.status), t29supfRunning = !stopped()
     const qualityUnavailable = state.clQuality !== 'good' || state.turbQuality !== 'good'
-    const qualityAlert = qualityUnavailable || Number(state.cl) < 0.05 || Number(state.turb) > 1
-    mats.uv.emissiveIntensity = fault ? 0 : 1.5; mats.uv.color.setHex(fault ? 0x39414e : 0x9977ff); mats.signal.color.setHex(fault ? 0xff4b55 : 0x42daab); mats.signal.emissive.setHex(fault ? 0xff4b55 : 0x42daab)
-    mats.outlet.color.setHex(qualityAlert ? 0xc89b53 : 0x48cddc); mats.outlet.emissive.setHex(qualityAlert ? 0x875b31 : 0x208fbc)
+    const qualityAlert = !qualityUnavailable && (Number(state.cl) < 0.05 || Number(state.turb) > 1)
+    mats.uv.emissiveIntensity = t29supfRunning ? 1.5 : 0; mats.uv.color.setHex(fault ? 0x39414e : 0x9977ff); mats.signal.color.setHex(fault ? 0xff4b55 : 0x42daab); mats.signal.emissive.setHex(fault ? 0xff4b55 : 0x42daab)
+    mats.outlet.color.setHex(qualityUnavailable ? 0x667a90 : qualityAlert ? 0xc89b53 : 0x48cddc); mats.outlet.emissive.setHex(qualityAlert ? 0x875b31 : 0x208fbc)
     const pressureFresh = state.pressQuality === 'good' && Number.isFinite(state.pressMPa)
     gauges.forEach(pivot => {
       pivot.visible = pressureFresh
       if (pressureFresh) pivot.rotation.z = Math.PI * 0.65 - THREE.MathUtils.clamp(state.pressMPa, 0, 0.6) / 0.6 * Math.PI * 1.3
     })
-    for (const [key, lamp] of Object.entries(lamps)) { const active = key === (fault ? 'red' : 'green'); lamp.material.color.setHex(active ? lamp.userData.lampColor : 0x253949); lamp.material.emissive.setHex(active ? lamp.userData.lampColor : 0); lamp.material.emissiveIntensity = active ? 1.5 : 0 }
+    for (const [key, lamp] of Object.entries(lamps)) { const active = fault ? key === 'red' : t29supfRunning && key === 'green'; lamp.material.color.setHex(active ? lamp.userData.lampColor : 0x253949); lamp.material.emissive.setHex(active ? lamp.userData.lampColor : 0); lamp.material.emissiveIntensity = active ? 1.5 : 0 }
     const signature = [state.pressMPa, state.pressQuality, state.cl, state.clQuality, state.turb, state.turbQuality, state.status].join('|')
     if (screen && screen.signature !== signature) {
       const { ctx, canvas, texture } = screen
       const reading = (value, quality, digits, unit) => {
-        if (quality === 'missing' || value == null || !Number.isFinite(value)) return '缺测'
-        if (quality === 'stale') return '--'
-        return value.toFixed(digits) + unit + (quality === 'stale' ? '（过期）' : '')
+        if (quality !== 'good' || value == null || !Number.isFinite(value)) return '缺测'
+        return value.toFixed(digits) + unit
       }
-      ctx.fillStyle = '#07182a'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#68d7f4'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('一体化供水 PLC', 22, 42); ctx.font = '22px sans-serif'; ctx.fillStyle = '#e3f5ff'; ctx.fillText('压力 ' + reading(state.pressMPa, state.pressQuality, 3, ' MPa'), 22, 96); ctx.fillText('余氯 ' + reading(state.cl, state.clQuality, 2, ' mg/L'), 22, 145); ctx.fillText('浊度 ' + reading(state.turb, state.turbQuality, 2, ' NTU'), 22, 194); ctx.fillStyle = fault || qualityAlert ? '#ffc276' : '#79e3bd'; ctx.fillText(fault ? '设备停机' : qualityUnavailable ? '数据缺测 / 过期' : qualityAlert ? '出水水质预警' : '恒压供水 · 在线', 22, 235); texture.needsUpdate = true; screen.signature = signature
+      ctx.fillStyle = '#07182a'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = '#68d7f4'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('一体化供水 PLC', 22, 42); ctx.font = '22px sans-serif'; ctx.fillStyle = '#e3f5ff'; ctx.fillText('压力 ' + reading(state.pressMPa, state.pressQuality, 3, ' MPa'), 22, 96); ctx.fillText('余氯 ' + reading(state.cl, state.clQuality, 2, ' mg/L'), 22, 145); ctx.fillText('浊度 ' + reading(state.turb, state.turbQuality, 2, ' NTU'), 22, 194); ctx.fillStyle = fault || qualityAlert ? '#ffc276' : '#79e3bd'; ctx.fillText(fault ? '设备停机' : !t29supfRunning || qualityUnavailable ? '缺测 / 未接入' : qualityAlert ? '出水水质预警' : '恒压供水 · 在线', 22, 235); texture.needsUpdate = true; screen.signature = signature
     }
   }
   root.userData.updateState = root.userData.setState
-  root.userData.animate = (t, dt = 0) => { const running = !stopped(); if (running) rotors.forEach((rotor, i) => { rotor.rotation.x += Math.min(dt, 0.05) * (i ? -8 : 8) }); animatedWater.forEach((water, i) => { water.position.y = water.userData.baseY + (running ? Math.sin(t * 2 + i) * 0.025 : 0) }); mats.signal.emissiveIntensity = running ? 0.7 : Math.floor(t * 4) % 2 ? 1.5 : 0.05; if (lamps.red && !running) lamps.red.material.emissiveIntensity = mats.signal.emissiveIntensity }
+  root.userData.animate = (t, dt = 0) => { const running = !stopped(); if (running) rotors.forEach((rotor, i) => { rotor.rotation.x += Math.min(dt, 0.05) * (i ? -8 : 8) }); animatedWater.forEach(water => { water.visible = false }); mats.signal.emissiveIntensity = running ? 0.7 : 0; if (lamps.red && !running) lamps.red.material.emissiveIntensity = 0 }
   root.userData.setStatus = status => root.userData.setState({ status })
   root.userData.stages = stages.map(stage => ({ ...stage, build: () => { if (disposed) return null; const group = stage.build(); root.add(group); root.userData.setState(state); root.userData.setShellAlpha(shellAlpha); root.userData.setRoofCut(roofCut); root.userData.setStormLevel(stormLevel); for (const entry of equip) entry.object.userData.__equip = entry; return group } }))
   root.userData.dispose = () => { if (disposed) return; disposed = true; const geometries = new Set(), materials = new Set(resources), textures = new Set(); root.traverse(node => { if (node.geometry) geometries.add(node.geometry); if (node.material) materials.add(node.material) }); for (const mat of materials) { for (const value of Object.values(mat)) if (value?.isTexture) textures.add(value); mat.dispose() } geometries.forEach(geometry => geometry.dispose()); textures.forEach(texture => texture.dispose()); root.removeFromParent(); root.clear() }

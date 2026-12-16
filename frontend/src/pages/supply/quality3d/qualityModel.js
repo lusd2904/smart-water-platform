@@ -1,3 +1,4 @@
+import { t29supfScalar } from '../t29supf'
 import * as THREE from 'three'
 
 // 坐标与标高只表达工艺层次；颜色和告警只来自实测采样。
@@ -29,7 +30,8 @@ export function thresholds(point, limits) {
 }
 
 export function outOfRange(point, key, limits) {
-  const value = valueOf(point[key]), range = thresholds(point, limits)
+  if (point?.isDemo === true || (point?.source !== 'measured' && !point?.readings)) return false
+  const value = t29supfScalar(point, key), range = thresholds(point, limits)
   if (value == null) return false
   if (key === 'cl') return (range.clMin != null && value < range.clMin) || (range.clMax != null && value > range.clMax)
   if (key === 'turb') return range.turbMax != null && value > range.turbMax
@@ -37,13 +39,17 @@ export function outOfRange(point, key, limits) {
 }
 
 export function alertOf(point, limits) {
-  return ['cl', 'turb', 'ph'].some(key => outOfRange(point, key, limits)) ? 'bad' : point.issues?.length ? 'issue' : null
+  if (!point || point.isDemo === true) return null
+  const known = ['cl', 'turb', 'ph'].some(key => t29supfScalar(point, key) != null)
+  if (!known) return null
+  if (['cl', 'turb', 'ph'].some(key => outOfRange(point, key, limits))) return 'bad'
+  return point.source === 'measured' && point.issues?.length ? 'issue' : null
 }
 
 export function stageMean(points, stage) {
-  const average = { stage: stage.key }
+  const average = { stage: stage.key, source: 'measured', isDemo: false }
   for (const key of ['cl', 'turb', 'ph']) {
-    const values = points.map(point => valueOf(point[key])).filter(value => value != null)
+    const values = points.map(point => t29supfScalar(point, key)).filter(value => value != null)
     average[key] = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null
   }
   return average

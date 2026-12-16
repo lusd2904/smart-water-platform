@@ -1,6 +1,7 @@
+import { T29supfChart as Chart } from '../t29supf-ui'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Chart, fmt } from '../../../components/ui'
+import { fmt } from '../../../components/ui'
 import { http } from '../../../api'
 import { cleaningState, decodePumpQh, fitPumpCurve, normalizePumpQh, pumpInput } from './engineering'
 import './professional.css'

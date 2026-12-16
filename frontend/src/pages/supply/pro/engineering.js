@@ -1,3 +1,5 @@
+import { t29supfValue } from '../t29supf.js'
+
 // Pure engineering calculations. Missing telemetry stays unknown; scenarios are labelled by callers.
 export const number = value => value == null || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '') || !Number.isFinite(Number(value)) ? null : Number(value)
 export const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
@@ -45,9 +47,9 @@ export function normalizePumpQh(payload) {
 }
 
 export function stageStatistics(rows, clMin) {
-  const known = rows.filter(p => number(p.cl) != null && number(p.turb) != null && p.status !== 'offline')
-  const passing = known.filter(p => p.cl >= clMin && p.turb <= 1 && !(p.issues?.length))
-  const chlorine = known.map(p => Number(p.cl)), turbidity = known.map(p => Number(p.turb))
+  const known = rows.filter(p => p.isDemo !== true && t29supfValue(p.readings?.cl) != null && t29supfValue(p.readings?.turb) != null && p.status !== 'offline')
+  const passing = known.filter(p => t29supfValue(p.readings.cl) >= clMin && t29supfValue(p.readings.turb) <= 1 && !(p.issues?.length))
+  const chlorine = known.map(p => t29supfValue(p.readings.cl)), turbidity = known.map(p => t29supfValue(p.readings.turb))
   return { count: rows.length, known: known.length, passing: passing.length, rate: known.length ? passing.length / known.length * 100 : null,
     min: chlorine.length ? Math.min(...chlorine) : null, max: chlorine.length ? Math.max(...chlorine) : null,
     mean: chlorine.length ? chlorine.reduce((a, b) => a + b, 0) / chlorine.length : null,

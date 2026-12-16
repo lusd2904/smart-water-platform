@@ -1,11 +1,15 @@
+import { t29supfScalar, t29supfReadingDetail, t29supfReadingText } from './t29supf'
+import { T29supfMeta, T29supfReading, T29supfRowMeta, T29supfVerdict } from './t29supf-ui'
+import { t29supfNumber } from './t29supf'
+import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfBar as HudBar, T29supfKv as HudKv } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
 // 水源水厂（T25 双视图）：
 // 1. 原水一张图（?view=raw，X42+S01+X43）：A 范式全屏 Map3D「水源→连贯原水管→原水泵站→水厂」+ 取水许可余量与切换 + 水源在线四项
 // 2. 制水生产（?view=plant，S02+S03+X44）：6 阶段实时工艺剖面 + 过程曲线 + GB 5749-2022 出厂水 14 项全检合格灯
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Chart, DataTable, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudTag, HudBar, HudKv, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
+import { DataTable, fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudTag, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
 import {
   addLineLayer, addPointLayer, bindInteraction,
   setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -26,8 +30,9 @@ import PlantScada from './pro/PlantScada'
 const WaterPlant3D = React.lazy(() => import('./twin3d/WaterPlant3D'))
 
 const CLS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ']
-const loadCls = v => v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
+const loadCls = v => v == null ? 'muted' : v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
 const rateGlow = v => v == null ? undefined : v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
+const t29supfSeedText = (value, digits = 0, unit = '', reason = '许可台账缺失') => value == null ? '缺测（' + reason + '）' : fmt(value, digits) + (unit ? ' ' + unit : '')
 const PLANT_STAGE_STYLE = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 0, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
 const HUD_GLASS = { background: 'rgba(11,26,49,.56)' }
 const STORM_BANDS = [[8, '小雨'], [18, '中雨'], [35, '大雨'], [50, '暴雨'], [70, '大暴雨'], [Infinity, '特大暴雨']]
@@ -44,8 +49,8 @@ function supplyStormAdvice(rainMmH, durationH, measuredTurb) {
   const intensity = Math.min(1, rain / 100)
   const lag = 1 - Math.exp(-(hours || 0.2) / 1.35)
   const turbUp = rain <= 0 ? 0 : Math.round((8 + 92 * Math.pow(intensity, 1.05)) * (0.35 + 0.65 * Math.max(lag, 0.12)))
-  const measured = Number(measuredTurb)
-  const expect = Number.isFinite(measured) ? Math.round((measured + turbUp) * 10) / 10 : null
+  const measured = t29supfNumber(measuredTurb)
+  const expect = measured != null ? Math.round((measured + turbUp) * 10) / 10 : null
   const dose = rain <= 0 ? 0 : Math.round((0.3 + turbUp / 16) * 10) / 10
   const backwash = turbUp >= 48 || rain >= 50 ? '立即准备反冲洗，缩短滤程' : turbUp >= 16 || rain >= 18 ? '水损上升时启动反冲洗' : '维持常规反冲洗周期'
   return { turbUp, expect, dose, backwash }
@@ -108,10 +113,10 @@ function RawWaterView({ onSwitch }) {
     const off = bindInteraction(map, ml, ['raw-pt', 'raw-pipe-base'], {
       tip: f => {
         const p = f.properties || {}
-        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>管径 DN${p.diameter} · ${fmt(+p.lengthKm, 2)} km · 流量 ${fmt(+p.flowM3h, 0)} m³/h`
-        if (p.kind === 'plant') return `<b>${escapeHtml(p.name)}</b><br/>规模 ${fmt(+p.capacity, 0)} 万m³/d · 供水 ${fmt(+p.output, 0)} m³/h`
-        if (p.kind === 'pump') return `<b>${escapeHtml(p.name)}</b><br/>运行 ${p.pumpsOn}/${p.pumpsTotal} 台 · 扬程 ${fmt(+p.headM, 1)} m · ${fmt(+p.flowM3h, 0)} m³/h`
-        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.srcKind)}）<br/>许可余量 ${fmt(+p.remainWanM3, 0)} 万m³ (${fmt(+p.quotaPct, 1)}%)<br/>浊度 ${fmt(+p.turb, 1)} NTU · pH ${fmt(+p.ph, 2)} · 水温 ${fmt(+p.temp, 1)}℃`
+        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>管径 DN${p.diameter} · ${fmt(p.lengthKm, 2)} km · 流量 ${escapeHtml(p.flowText)}`
+        if (p.kind === 'plant') return `<b>${escapeHtml(p.name)}</b><br/>规模 ${fmt(p.capacity, 0)} 万m³/d · 供水 ${escapeHtml(p.outputText)}`
+        if (p.kind === 'pump') return `<b>${escapeHtml(p.name)}</b><br/>运行 ${escapeHtml(p.runningText)} · 出口压力 ${escapeHtml(p.headText)} · ${escapeHtml(p.flowText)}`
+        return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.srcKind)}）<br/>许可余量 ${escapeHtml(p.remainWanM3 == null ? '缺测（未接入同日计量）' : fmt(p.remainWanM3, 0) + ' 万m³')}<br/>浊度 ${escapeHtml(p.turbText)} · pH ${escapeHtml(p.phText)} · 水温 ${escapeHtml(p.tempText)}`
       },
       onClick: f => {
         const p = f.properties || {}
@@ -125,21 +130,23 @@ function RawWaterView({ onSwitch }) {
     if (!ready || !map || !d) return
     setData(map, 'raw-pipe', fc((d.rawPipes || []).filter(p => p.path?.length > 1).map(p => ({
       type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-      properties: { ftype: 'pipe', id: p.id, kind: p.status || 'normal', d: p.diameter, name: p.name, diameter: p.diameter, lengthKm: p.lengthKm, flowM3h: p.flowM3h },
+      properties: { ftype: 'pipe', id: p.id, kind: p.status || 'normal', d: p.diameter, name: p.name, diameter: p.diameter, lengthKm: p.lengthKm, flowM3h: p.flowM3h, flowText: t29supfReadingDetail(p.readings?.flowM3h, 0, 'm³/h') },
     }))))
     setData(map, 'raw-pt', fc([
       ...sources.filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
         kind: 'source', id: s.id, name: s.name, srcKind: s.kind, remainWanM3: s.remainWanM3, quotaPct: s.quotaPct,
         turb: s.turb, ph: s.ph, temp: s.temp,
+        turbText: t29supfReadingDetail(s.readings?.turb, 1, 'NTU'), phText: t29supfReadingDetail(s.readings?.ph, 2), tempText: t29supfReadingDetail(s.readings?.temp, 1, '℃'),
         c: s.issues?.length ? SUP_C.warn : (s.kind === '应急备用' ? SUP_C.orange : SUP_C.primary),
         r: s.kind === '应急备用' ? 7.5 : 9,
       })),
       ...(d.rawPumps || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, {
         kind: 'pump', name: p.name, pumpsOn: p.pumpsOn, pumpsTotal: p.pumpsTotal, headM: p.headM, flowM3h: p.flowM3h,
+        runningText: t29supfReadingDetail(p.readings?.pumpsOn, 0, '台'), headText: t29supfReadingDetail(p.readings?.outPressMPa, 3, 'MPa'), flowText: t29supfReadingDetail(p.readings?.flowM3h, 0, 'm³/h'),
         c: p.status === 'running' ? SUP_C.ok : SUP_C.muted, r: 6,
       })),
       ...(d.plants || []).filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, {
-        kind: 'plant', name: p.name, capacity: p.capacity, output: p.output, c: SUP_C.aqua, r: 7,
+        kind: 'plant', name: p.name, capacity: p.capacity, output: p.output, outputText: t29supfReadingDetail(p.readings?.output, 0, 'm³/h'), c: SUP_C.aqua, r: 7,
       })),
     ]))
     landmarkLayer.current?.update?.([
@@ -172,18 +179,18 @@ function RawWaterView({ onSwitch }) {
       xAxis: supTimeAxis(),
       yAxis: [supValAxis('浊度 NTU'), supValAxis('pH / 水温', { position: 'right', splitLine: { show: false } })],
       series: [
-        supLine('原水浊度', rows.map(r => [r.ts, r.turb]), SUP_C.warn, { areaStyle: { color: supGrad('251,191,36', 0.2) } }),
-        supLine('pH', rows.map(r => [r.ts, r.ph]), SUP_C.ai, { yAxisIndex: 1 }),
-        supLine('水温 ℃', rows.map(r => [r.ts, r.temp]), SUP_C.aqua, { yAxisIndex: 1 }),
+        supLine('原水浊度', rows.map(r => [r.ts, t29supfScalar(r, 'turb')]), SUP_C.warn, { areaStyle: { color: supGrad('251,191,36', 0.2) } }),
+        supLine('pH', rows.map(r => [r.ts, t29supfScalar(r, 'ph')]), SUP_C.ai, { yAxisIndex: 1 }),
+        supLine('水温 ℃', rows.map(r => [r.ts, t29supfScalar(r, 'temp')]), SUP_C.aqua, { yAxisIndex: 1 }),
       ],
     }
   }, [ser.data])
 
   const srcCols = [
     { k: 'name', t: '水源地', r: r => <span className="sup-ell" style={{ maxWidth: 110 }} title={r.permitNo}>{r.name}</span> },
-    { k: 'switchStatus', t: '切换', w: 62, r: r => <HudTag c={r.switchStatus === '主供' ? 'green' : r.switchStatus === '待命' ? 'gray' : 'cyan'}>{r.switchStatus}</HudTag> },
-    { k: 'quotaPct', t: '许可进度', w: 96, r: r => <span className="num">{fmt(r.ytdIntakeWanM3, 0)}/{fmt(r.annualQuotaWanM3, 0)}</span> },
-    { k: 'remainWanM3', t: '余量', w: 58, r: r => <span className="num t-aqua">{fmt(r.remainWanM3, 0)}</span> },
+    { k: 'switchStatus', t: '切换', w: 62, r: r => <HudTag c={r.switchStatus === '主供' ? 'green' : r.switchStatus === '待命' ? 'gray' : 'cyan'}>{r.switchStatus ?? '缺测（未接入）'}</HudTag> },
+    { k: 'quotaPct', t: '许可进度', w: 150, r: r => <span className="num">{r.ytdIntakeWanM3 == null ? '缺测（未接入同日计量）' : fmt(r.ytdIntakeWanM3, 0)} / {r.annualQuotaWanM3 == null ? '缺测（许可台账缺失）' : fmt(r.annualQuotaWanM3, 0)} {r.annualQuotaWanM3 != null && <HudTag c="yellow">演示/台账种子</HudTag>}</span> },
+    { k: 'remainWanM3', t: '余量', w: 120, r: r => <span className="num t-aqua">{r.remainWanM3 == null ? '缺测（未接入同日计量）' : fmt(r.remainWanM3, 0)}</span> },
   ]
 
   const kpis = <HudKpis>
@@ -203,8 +210,8 @@ function RawWaterView({ onSwitch }) {
     <HudPanel title="原水泵站运行(X42)" icon="pump" flex={0.9} style={HUD_GLASS}>
       <div className="sup-cards" style={{ gridTemplateColumns: '1fr' }}>
         {(d?.rawPumps || []).map(p => <div key={p.id} className="sup-card">
-          <div className="t"><b>{p.name}</b><HudTag c={p.status === 'running' ? 'green' : 'gray'}>{p.status === 'running' ? '运行' : '待命'}</HudTag></div>
-          <div className="d">运行 {p.pumpsOn}/{p.pumpsTotal} 台 · 流量 {fmt(p.flowM3h, 0)} m³/h · 压力 {fmt(p.outPressMPa, 3)} MPa · 功率 {fmt(p.powerKw, 0)} kW</div>
+          <div className="t"><b>{p.name}</b><HudTag c={p.status === 'running' ? 'green' : 'gray'}>{p.status == null ? '缺测（未接入）' : p.status === 'running' ? '运行' : '待命'}</HudTag></div>
+          <T29supfRowMeta row={p} /><div className="d">运行 {t29supfReadingText(p.readings?.pumpsOn, 0, '台')} / {p.pumpsTotal ?? '--'} 台 · 流量 {t29supfReadingText(p.readings?.flowM3h, 0, 'm³/h')} · 压力 {t29supfReadingText(p.readings?.outPressMPa, 3, 'MPa')} · 功率 {t29supfReadingText(p.readings?.powerKw, 0, 'kW')}</div>
         </div>)}
       </div>
     </HudPanel>
@@ -212,19 +219,19 @@ function RawWaterView({ onSwitch }) {
 
   const right = <>
     <HudPanel title={curSrc ? `${curSrc.name} · 在线四项(X43)` : '水源监测'} icon="flask" flex="none" style={HUD_GLASS}>
-      <div style={{ marginBottom: 6 }}><HudTag c="yellow">ext_seed 在线四项演示口径 · 非考核</HudTag></div>
+      <div style={{ marginBottom: 6 }}><T29supfMeta data={d} /></div>
       {curSrc ? <HudKv cols={3} items={[
-        { k: '原水浊度', v: curSrc.turb, unit: 'NTU', n: 2 },
-        { k: '前加氯/余氯', v: curSrc.cl, unit: 'mg/L', n: 2 },
-        { k: 'pH / 水温', v: `${fmt(curSrc.ph, 2)} / ${fmt(curSrc.temp, 1)}℃` },
-        { k: '氨氮 / CODMn', v: `${fmt(curSrc.nh3, 2)} / ${fmt(curSrc.codMn, 1)}` },
-        { k: '藻密度 / 嗅味', v: `${fmt(curSrc.algae, 0)} / ${curSrc.odorLevel}级` },
-        { k: '许可余量', v: curSrc.remainWanM3, unit: '万m³', n: 0, color: SUP_C.aqua },
+        { k: '原水浊度', v: t29supfReadingDetail(curSrc.readings?.turb, 2, 'NTU') },
+        { k: '前加氯/余氯', v: t29supfReadingDetail(curSrc.readings?.cl, 2, 'mg/L') },
+        { k: 'pH / 水温', v: `${t29supfReadingDetail(curSrc.readings?.ph, 2)} / ${t29supfReadingDetail(curSrc.readings?.temp, 1, '℃')}` },
+        { k: '氨氮 / CODMn', v: `${t29supfReadingDetail(curSrc.readings?.nh3, 2)} / ${t29supfReadingDetail(curSrc.readings?.codMn, 1)}` },
+        { k: '藻密度 / 嗅味', v: `${t29supfReadingDetail(curSrc.readings?.algae, 0)} / ${curSrc.odorLevel == null ? '缺测（未接入）' : curSrc.odorLevel + '级'}` },
+        { k: '许可余量', v: t29supfSeedText(curSrc.remainWanM3, 0, '万m³', '未接入同日计量'), color: SUP_C.aqua },
       ]} /> : <div className="hud-empty">暂无水源</div>}
-      <RawStormStrip storm={storm} measuredTurb={curSrc?.turb} />
+      <T29supfRowMeta row={curSrc} /><T29supfMeta data={ser.data} /><RawStormStrip storm={storm} measuredTurb={curSrc?.turb} />
     </HudPanel>
     <HudPanel title={curSrc ? `${curSrc.name} · 近 24h 水质趋势` : '24h 趋势'} icon="activity" flex={1} style={HUD_GLASS} bodyStyle={{ padding: '6px 8px' }}>
-      {serO ? <Chart option={serO} /> : <div className="hud-empty">{ser.error || '加载中…'}</div>}
+      {serO ? <Chart option={serO} /> : <div className="hud-empty">{ser.error || (ser.loading ? '加载中…' : '暂无带来源的历史')}</div>}
     </HudPanel>
   </>
 
@@ -239,12 +246,12 @@ function RawWaterView({ onSwitch }) {
         <span className="sup-lg"><i className="sq" style={{ background: SUP_C.aqua }} />自来水厂</span>
       </div>
     </SupFloat>
-    {pop && curSrc && <SupPop icon="drop" title={curSrc.name} sub={`${curSrc.permitNo || ''} · ${curSrc.switchStatus}`} color={SUP_C.primary}
+    {pop && curSrc && <SupPop icon="drop" title={curSrc.name} sub={`${curSrc.permitNo || ''} · ${curSrc.switchStatus || '缺测（未接入）'}`} color={SUP_C.primary}
       onClose={() => setPop(false)} rows={[
-        ['取水许可进度', `${fmt(curSrc.ytdIntakeWanM3, 0)} / ${fmt(curSrc.annualQuotaWanM3, 0)} 万m³ (${fmt(curSrc.quotaPct, 1)}%)`],
-        ['水位 / 警戒下限', `${fmt(curSrc.level, 2)} / ${fmt(curSrc.lowLevel, 1)} m`],
-        ['在线四项(X43)', `浊度 ${fmt(curSrc.turb, 1)} · 余氯 ${fmt(curSrc.cl, 2)} · pH ${fmt(curSrc.ph, 2)} · ${fmt(curSrc.temp, 1)}℃`],
-        ['类别 · 藻密度', `${CLS[curSrc.waterClass] || curSrc.waterClass}类 · ${fmt(curSrc.algae, 0)} 万个/L`],
+        ['取水许可进度', `${t29supfSeedText(curSrc.ytdIntakeWanM3, 0, '万m³', '未接入同日计量')} / ${t29supfSeedText(curSrc.annualQuotaWanM3, 0, '万m³')} (${t29supfSeedText(curSrc.quotaPct, 1, '%', '许可台账缺失')}) · 演示/台账种子`],
+        ['水位 / 警戒下限', `${t29supfReadingDetail(curSrc.readings?.level, 2, 'm')} / ${t29supfSeedText(curSrc.lowLevel, 1, 'm', '许可台账缺失')}`],
+        ['在线四项(X43)', `浊度 ${t29supfReadingDetail(curSrc.readings?.turb, 1, 'NTU')} · 余氯 ${t29supfReadingDetail(curSrc.readings?.cl, 2, 'mg/L')} · pH ${t29supfReadingDetail(curSrc.readings?.ph, 2)} · ${t29supfReadingDetail(curSrc.readings?.temp, 1, '℃')}`],
+        ['类别 · 藻密度', `${CLS[curSrc.waterClass] || curSrc.waterClass || '--'}类 · ${t29supfReadingDetail(curSrc.readings?.algae, 0, '万个/L')}`],
       ]} foot={<HudDeepLink to="/biz/work/alarms" params={{ kind: 'source', id: curSrc.id }}>去业务系统查看水源档案</HudDeepLink>} />}
   </SupStage3D>
 }
@@ -285,31 +292,31 @@ function PlantProcessView({ onSwitch }) {
         grid: { left: 48, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' }, xAxis: supTimeAxis(),
         yAxis: [supValAxis('浊度 / 水损'), supValAxis('接触(min) / 液位(%)', { position: 'right', splitLine: { show: false } })],
         series: [
-          supLine('沉淀浊度 NTU', x.map(r => [r.ts, r.coagTurb]), SUP_C.warn),
-          supLine('滤池水损 m', x.map(r => [r.ts, r.headLoss]), SUP_C.primary),
-          supLine('接触时间 min', x.map(r => [r.ts, r.contactMin]), SUP_C.ok, { yAxisIndex: 1, markLine: supLimit(30, '接触≥30min', SUP_C.ok) }),
-          supLine('清水池 %', x.map(r => [r.ts, r.tankPct]), SUP_C.ai, { yAxisIndex: 1 }),
+          supLine('沉淀浊度 NTU', x.map(r => [r.ts, t29supfScalar(r, 'coagTurb')]), SUP_C.warn),
+          supLine('滤池水损 m', x.map(r => [r.ts, t29supfScalar(r, 'headLoss')]), SUP_C.primary),
+          supLine('接触时间 min', x.map(r => [r.ts, t29supfScalar(r, 'contactMin')]), SUP_C.ok, { yAxisIndex: 1, markLine: supLimit(30, '接触≥30min', SUP_C.ok) }),
+          supLine('清水池 %', x.map(r => [r.ts, t29supfScalar(r, 'tankPct')]), SUP_C.ai, { yAxisIndex: 1 }),
         ],
       }
     }
     const s = ser.data
     if (!s) return null
-    const x = s.series
+    const x = s.series || []
     const base = { grid: { left: 52, right: 50, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' }, xAxis: supTimeAxis() }
     if (metric === 'output') return { ...base,
       yAxis: supValAxis('m³/h', { scale: false }),
-      series: [supLine('出水量', x.map(r => [r.ts, r.output]), SUP_C.aqua, { areaStyle: { color: supGrad('45,212,191') }, markLine: supLimit(s.capH, '设计能力 ' + fmt(s.capH, 0), SUP_C.orange) })] }
+      series: [supLine('出水量', x.map(r => [r.ts, t29supfScalar(r, 'output')]), SUP_C.aqua, { areaStyle: { color: supGrad('45,212,191') }, markLine: supLimit(s.capH, '设计能力 ' + fmt(s.capH, 0), SUP_C.orange) })] }
     return { ...base,
       yAxis: [supValAxis('余氯 mg/L'), supValAxis('浊度 NTU', { position: 'right', splitLine: { show: false } })],
-      series: [supLine('余氯', x.map(r => [r.ts, r.cl]), SUP_C.ok, { markLine: supLimit(0.3, '余氯≥0.3') }), supLine('浊度', x.map(r => [r.ts, r.turb]), SUP_C.warn, { yAxisIndex: 1 })] }
+      series: [supLine('余氯', x.map(r => [r.ts, t29supfScalar(r, 'cl')]), SUP_C.ok, { markLine: supLimit(0.3, '余氯≥0.3') }), supLine('浊度', x.map(r => [r.ts, t29supfScalar(r, 'turb')]), SUP_C.warn, { yAxisIndex: 1 })] }
   }, [pd, ser.data, metric])
 
   const gbCols = [
     { k: 'itemName', t: '检测项目(GB 5749)', r: r => <span>{r.itemName}</span> },
-    { k: 'sourceType', t: '来源', w: 54, r: r => <HudTag c={r.sourceType === 'online' ? 'cyan' : 'gray'}>{r.sourceType === 'online' ? 'SCADA' : '化验'}</HudTag> },
-    { k: 'value', t: '实测值', w: 74, r: r => <span className="num" style={{ color: r.pass ? undefined : SUP_C.danger }}>{fmt(r.value, 2)} {r.unit}</span> },
+    { k: 'sourceType', t: '来源', w: 54, r: r => <T29supfMeta meta={r} /> },
+    { k: 'value', t: '记录值', w: 74, r: r => <span className="num" style={{ color: r.source === 'measured' && r.pass === false ? SUP_C.danger : undefined }}>{fmt(r.value, 2)} {r.unit}</span> },
     { k: 'limitText', t: '国标限值', w: 92, r: r => <span className="num sup-mute">{r.limitText}</span> },
-    { k: 'pass', t: '判定', w: 54, r: r => r.pass ? <HudTag c="green">合格</HudTag> : <HudTag c="red">超标</HudTag> },
+    { k: 'pass', t: '判定', w: 54, r: r => <T29supfVerdict value={r.pass} row={r} /> },
   ]
 
   const lc = k.load != null ? supLoadColor(k.load) : undefined
@@ -317,7 +324,7 @@ function PlantProcessView({ onSwitch }) {
 
   const measuredRawTurb = raw.data?.sources?.[0]?.turb
   return <div className="sup-ce sup-source-page">
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><HudTag c="yellow">ext_seed / 估算过程值 · 演示口径 · 非考核</HudTag></div>
+    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><T29supfMeta data={d} /></div>
     <EightMapsBar active="plant" extra={<>
       <span className="sup-mute" style={{ marginLeft: 8 }}>切换视图</span>
       <SupSeg value="plant" onChange={onSwitch} options={[['raw', '原水一张图(X42)'], ['plant', '制水与GB 5749']]} />
@@ -331,11 +338,11 @@ function PlantProcessView({ onSwitch }) {
       <SupKpi k="水源与设计规模" icon="drop" v={k.sources} unit="处" sub={`水厂 ${k.plants ?? '--'} 座 · ${fmt(k.capacity, 0)} 万m³/d`} />
       <HudKpi kind="dual" k="水厂当前出水" icon="factory" sv={[
         { k: '折日出水', v: k.output, unit: '万m³/d', n: 2, color: SUP_C.aqua },
-        { k: '接触时间(≥30)', v: gb.contactMin, unit: 'min', n: 1, color: (gb.contactMin || 0) >= 30 ? SUP_C.ok : SUP_C.danger },
+        { k: '接触时间(≥30)', v: gb.contactMin, unit: 'min', n: 1, color: gb.contactMin == null ? SUP_C.muted : gb.contactMin >= 30 ? SUP_C.ok : SUP_C.danger },
       ]} />
       <HudKpi kind="gauge" k="综合负荷率" icon="gauge" v={k.load} unit="%" n={1} pct={k.load} ringColor={lc} color={lc} sub="出水 / 设计规模" />
       <HudKpi kind="gauge" k="出厂在线达标" icon="shield" v={k.qualityRate} unit="%" n={1} pct={k.qualityRate} ringColor={qc} color={qc} sub="GB 5749-2022 表4" glow={rateGlow(k.qualityRate)} />
-      <SupKpi k="GB 5749 全项检核(S03)" icon="flask" v={gb.total ? `${gb.pass}/${gb.total}` : '--'} unit="项"
+      <SupKpi k="GB 5749 全项检核(S03)" icon="flask" v={gb.pass != null && gb.testedCount > 0 ? `${gb.pass}/${gb.total}` : '--'} unit="项"
         c={gb.fail ? SUP_C.danger : gb.hasLabData || gb.testedCount > 0 ? SUP_C.ok : SUP_C.warn} glow={gb.fail ? 'danger' : undefined}
         sub={gb.fail ? `超标：${(gb.failedItems || []).join('、')}` : gb.hasLabData || gb.testedCount > 0 ? '全项达标 · 含微生物/毒理' : '待化验 · 无检测数据'} />
     </HudKpis>
@@ -353,31 +360,31 @@ function PlantProcessView({ onSwitch }) {
         {plantView !== '3d' && <RawStormStrip storm={storm} measuredTurb={measuredRawTurb ?? cur?.turb} />}
         {plantView === '3d' ? <div className="sup-3d-wrap">
           <Suspense fallback={<div className="loading">自来水厂三维孪生加载中…</div>}>
-            <WaterPlant3D plant={cur} processData={pd} loading={proc.loading} immersive={immersive} />
+            <WaterPlant3D plant={cur} processData={pd} rawData={raw.data} loading={proc.loading} immersive={immersive} />
           </Suspense>
         </div> : !pd ? loading : processTab === 'scada' ? <PlantScada key={cur?.id} plant={cur} process={pd} rawData={raw.data} /> : <>
           <div className="sup-proc">
-            {(pd.stages || []).map(st => <div key={st.step} className={'sup-proc-step' + (st.ok ? '' : ' bad')}>
-              <div className="hd"><span>{st.step}.{st.name}</span><HudTag c={st.ok ? 'green' : 'red'}>{st.ok ? '正常' : '超限'}</HudTag></div>
+            {(pd.stages || []).map(st => <div key={st.step} className={'sup-proc-step' + (st.ok === false ? ' bad' : '')}>
+              <div className="hd"><span>{st.step}.{st.name}</span><T29supfVerdict value={st.ok} row={st} good="正常" bad="超限" /></div>
               <div className="val">{fmt(st.value, 2)} <small style={{ fontSize: 11, color: '#94b2d0', fontWeight: 400 }}>{st.unit}</small></div>
               <div className="sub">{st.metric} · {st.limit}</div>
-              <div className="sub">{st.detail}</div>
+              <div className="sub">{st.detail}<T29supfRowMeta row={st} /></div>
             </div>)}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <SupSeg value={metric} onChange={setMetric} options={[['proc', 'S02 工艺过程(浊度/水损/接触/液位)'], ['output', '出水量'], ['quality', '余氯/浊度']]} />
             <span className="sup-mute" style={{ marginLeft: 'auto' }}>{pd.dataMeta?.note}</span>
           </div>
-          <div style={{ flex: 1, minHeight: 0, marginTop: 6 }}>{serO ? <Chart option={serO} /> : loading}</div>
+          <div style={{ flex: 1, minHeight: 0, marginTop: 6 }}>{serO ? <Chart option={serO} /> : <div className="hud-empty">暂无带来源的历史</div>}</div>
         </>}
       </HudPanel>
 
       <HudPanel title="水厂运行列表（点击切换）" icon="factory" ext={<SupRole perm={perm} />} style={HUD_GLASS}>
         {!d ? loading : <div className="sup-cards" style={{ gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}>
           {plants.map(p => <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
-            <div className="t"><b title={p.name}>{p.name}</b>{p.ok ? <HudTag c="green">达标</HudTag> : <HudTag c="red">超标</HudTag>}</div>
+            <div className="t"><b title={p.name}>{p.name}</b><T29supfVerdict value={p.ok} row={p} /></div>
             <HudBar v={p.load} max={100} unit="%" n={0} c={loadCls(p.load)} />
-            <div className="d">浊度 {fmt(p.turb, 2)} · 余氯 {fmt(p.cl, 2)} · 压力 {fmt(p.press, 3)} MPa</div>
+            <div className="d">浊度 <T29supfReading reading={p.readings?.turb} /> · 余氯 <T29supfReading reading={p.readings?.cl} /> · 压力 <T29supfReading reading={p.readings?.press} digits={3} /></div>
           </div>)}
         </div>}
       </HudPanel>
@@ -385,7 +392,7 @@ function PlantProcessView({ onSwitch }) {
       <HudPanel title={cur ? `${cur.name} · 出厂水 GB 5749-2022 全项(S03/X44)` : 'GB 5749 全项'} icon="flask" style={HUD_GLASS}
         ext={<HudTag c={gb.allPass ? 'green' : !gb.hasLabData && !gb.testedCount ? 'yellow' : 'red'}>{gb.allPass ? '全部合格' : !gb.hasLabData && !gb.testedCount ? '待化验 · 无检测数据' : `超标 ${gb.fail || 0} 项`}</HudTag>}>
         <div className="sup-tb"><DataTable columns={gbCols} rows={gb.items} rowKey="id" /></div>
-        <div className="sup-mute" style={{ marginTop: 4 }}>{gb.standard}</div>
+        <div className="sup-mute" style={{ marginTop: 4 }}>{gb.standard} · {gb.note}<T29supfMeta data={pd} /></div>
       </HudPanel>
     </div>
   </div>

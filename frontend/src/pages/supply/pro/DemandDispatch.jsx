@@ -1,6 +1,7 @@
+import { T29supfChart as Chart } from '../t29supf-ui'
 import React, { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Chart, fmt } from '../../../components/ui'
+import { fmt } from '../../../components/ui'
 import { number, planReservoir } from './engineering'
 import './professional.css'
 
@@ -10,10 +11,10 @@ export function DispatchNavigator() {
 
 export default function DemandDispatch({ plant, timestamps }) {
   const [scenario, setScenario] = useState({ plantId: null })
-  const defaults = { volume: number(plant?.tankM3) ?? (number(plant?.capH) || 0) * 2, depth: 6, low: 1.8, high: 5.4, strength: 0.6 }
+  const defaults = { volume: number(plant?.tankM3) ?? '', depth: 6, low: 1.8, high: 5.4, strength: 0.6 }
   const cfg = scenario.plantId === plant?.id ? scenario : defaults
   const update = (key, val) => setScenario({ ...cfg, plantId: plant.id, [key]: val === '' ? '' : Number(val) })
-  const hours = timestamps.map(number)
+  const hours = (timestamps || []).map(number)
   const validHours = hours.length === 24 && hours.every((ts, i) => ts != null && (i === 0 || ts - hours[i - 1] === 3600000))
   const plan = validHours ? planReservoir({ demand: plant?.forecast, capacity: number(plant?.capH), volume: number(cfg.volume), depth: number(cfg.depth), initialPct: number(plant?.tank), low: number(cfg.low), high: number(cfg.high), strength: number(cfg.strength) }) : null
   const option = useMemo(() => {

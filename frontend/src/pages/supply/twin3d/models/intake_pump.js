@@ -209,8 +209,8 @@ export function build(opts = {}) {
   group.userData.size = meta.size
   group.userData.labelAnchor = new THREE.Vector3(0, meta.size.h + 1.0, 0)
   group.userData.equip = equip
-  let current = 'run', towerStatus = '', pumpStates = ['run', 'run', 'run'], turbidity = Math.max(0, Number(opts.turbidity) || 2), stormIntensity = 0
-  const setTurbidity = ntu => { if (Number.isFinite(Number(ntu))) turbidity = THREE.MathUtils.clamp(Number(ntu), 0, 3000) }
+  let current = opts.status || 'missing', towerStatus = '', pumpStates = ['idle', 'idle', 'idle'], turbidity = opts.turbidity == null || !Number.isFinite(Number(opts.turbidity)) ? null : Math.max(0, Number(opts.turbidity)), stormIntensity = 0
+  const setTurbidity = ntu => { if (ntu != null && Number.isFinite(Number(ntu))) turbidity = THREE.MathUtils.clamp(Number(ntu), 0, 3000) }
   group.userData.setTurbidity = setTurbidity
   const updateState = (state = {}) => {
     const s = typeof state === 'string' ? { status: state } : state || {}
@@ -233,7 +233,7 @@ export function build(opts = {}) {
     for (const p of pumps) if (p.status === 'run') p.rotor.rotation.y += Math.max(0, dt || 0) * 12
     if (current === 'run') waterMat.map.offset.x = -(t * 0.025) % 1
     water.position.y = waterY + Math.sin(t * 1.3) * 0.015
-    const dirty = THREE.MathUtils.clamp((turbidity - 5) / 180 + stormIntensity * 0.72, 0, 1)
+    const dirty = THREE.MathUtils.clamp((turbidity == null ? 0 : (turbidity - 5) / 180) + stormIntensity * 0.72, 0, 1)
     const raw = new THREE.Color(P.influent).lerp(new THREE.Color('#a87832'), dirty)
     waterMat.color.copy(raw); riverMat.color.copy(raw)
     waterMat.opacity = 0.78 + dirty * 0.14; riverMat.opacity = 0.73 + dirty * 0.2

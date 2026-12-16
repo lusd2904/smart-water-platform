@@ -1,7 +1,11 @@
+import { t29supfReadingText } from './t29supf'
+import { t29supfValue } from './t29supf'
+import { T29supfMeta, T29supfReading, T29supfVerdict } from './t29supf-ui'
+import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
 // X46 农村供水视图（单村/联村水站）：A 范式全屏 Map3D + 供水主干叠加 + 单站水压/流量/余氯/浊度 24h 曲线
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudTag, HudAlertList, HudKv, HudDeepLink } from '../../components/hud'
+import { fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudTag, HudAlertList, HudDeepLink } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
@@ -35,24 +39,8 @@ const resolveStormTier = (rainMmH = 0) => {
 
 const ST_COLOR = { running: SUP_C.ok, warn: SUP_C.warn, offline: SUP_C.muted, fault: SUP_C.danger }
 const ST_TAG = { running: ['green', '正常'], warn: ['yellow', '预警'], offline: ['gray', '离线'], fault: ['red', '故障'] }
-const QUALITY_LABEL = { good: '正常', stale: '过期', missing: '缺测' }
-
-function displayReading(reading, digits = 2, unit = '') {
-  if (!reading || reading.quality === 'missing' || reading.value == null) return '缺测'
-  const value = typeof reading.value === 'number' ? fmt(reading.value, digits) : String(reading.value)
-  const suffix = typeof reading.value === 'number' && unit ? ' ' + unit : ''
-  return value + suffix + (reading.quality === 'stale' ? '（过期）' : '')
-}
-
-function ReadingCell({ reading, digits = 2, unit = '' }) {
-  const collectedAt = reading?.collectedAt ? new Date(reading.collectedAt).toLocaleString('zh-CN', { hour12: false }) : '--'
-  const label = QUALITY_LABEL[reading?.quality] || '状态未知'
-  const source = reading?.source === 'ext_seed' ? '演示种子' : reading?.source || '来源未知'
-  return <span title={source + ' · ' + label + ' · 采集时间 ' + collectedAt} style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
-    <b style={{ color: reading?.quality === 'missing' ? '#ffb3ad' : reading?.quality === 'stale' ? '#ffd17a' : undefined }}>{displayReading(reading, digits, unit)}</b>
-    <small style={{ color: '#86a8bb', fontSize: 10 }}>{label} · {source} · {collectedAt}</small>
-  </span>
-}
+const displayReading = t29supfReadingText
+const T29supfReadingCell = T29supfReading
 
 function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panelsOpen }) {
   const m = useSupMap3D({ zoom: 10 })
@@ -84,7 +72,7 @@ function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panel
     setData(map, 'rs-pt', fc(list.filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
       id: s.id, name: s.name, kind: s.kind, town: s.town, sourceType: s.sourceType,
       pressText: displayReading(s.readings?.pressMPa, 3, 'MPa'), clText: displayReading(s.readings?.cl, 2, 'mg/L'), turbText: displayReading(s.readings?.turb, 2, 'NTU'),
-      c: ST_COLOR[s.status] || SUP_C.primary, r: s.kind === '联村水站' ? 7 : 5,
+      c: ST_COLOR[s.status] || SUP_C.muted, r: s.kind === '联村水站' ? 7 : 5,
     }))))
   }, [ready, map, list])
   useEffect(() => {
@@ -145,8 +133,8 @@ export default function RuralSupply() {
       xAxis: supTimeAxis(),
       yAxis: [supValAxis('MPa'), supValAxis('余氯 mg/L', { position: 'right', splitLine: { show: false } })],
       series: [
-        supLine('水压', rows.map(r => [r.ts, r.readings?.pressMPa?.quality === 'good' ? r.readings.pressMPa.value : null]), SUP_C.aqua, { connectNulls: false, areaStyle: { color: supGrad('45,212,191', 0.22) }, markLine: supLimit(0.18, '农饮下限 0.18', SUP_C.orange) }),
-        supLine('余氯', rows.map(r => [r.ts, r.readings?.cl?.quality === 'good' ? r.readings.cl.value : null]), SUP_C.ok, { connectNulls: false, yAxisIndex: 1, markLine: supLimit(0.05, '末梢 ≥0.05') }),
+        supLine('水压', rows.map(r => [r.ts, t29supfValue(r.readings?.pressMPa)]), SUP_C.aqua, { connectNulls: false, areaStyle: { color: supGrad('45,212,191', 0.22) }, markLine: supLimit(0.18, '农饮下限 0.18', SUP_C.orange) }),
+        supLine('余氯', rows.map(r => [r.ts, t29supfValue(r.readings?.cl)]), SUP_C.ok, { connectNulls: false, yAxisIndex: 1, markLine: supLimit(0.05, '末梢 ≥0.05') }),
       ],
     }
   }, [ser.data])
@@ -154,16 +142,16 @@ export default function RuralSupply() {
   const kpis = <HudKpis>
     <SupKpi k="农村供水站" icon="drop" v={k.total} n={0} unit="座" sub={`单村 ${k.singleCount ?? '--'} · 联村 ${k.multiCount ?? '--'}`} />
     <SupKpi k="供水规模 / 户数" icon="users" v={k.capacityM3d != null ? fmt(k.capacityM3d, 0) : null} unit="m³/d" sub={`受益 ${fmt(k.households, 0)} 户`} />
-    <HudKpi kind="gauge" k="在线率" icon="activity" v={k.onlineRate} pct={k.onlineRate} n={1} unit="%" ringColor="var(--hud-ok)" sub="农村终端在线" />
-    <HudKpi kind="gauge" k="水质达标率" icon="shield" v={k.qualityRate} pct={k.qualityRate} n={1} unit="%" ringColor="var(--hud-primary)" sub={'可评估 ' + (k.qualityKnown ?? '--') + ' 座 · 缺测/过期不参与'} />
-    <SupKpi k="异常水站" icon="alert" v={k.issueCount} n={0} unit="座" c={k.issueCount ? SUP_C.warn : SUP_C.ok} glow={k.issueCount ? 'warn' : undefined} sub="告警 / 离线 / 缺测 / 过期" />
+    <HudKpi kind="gauge" k="在线率" icon="activity" v={k.onlineRate} pct={k.onlineRate} n={1} unit="%" ringColor={k.onlineRate == null ? SUP_C.muted : SUP_C.ok} sub="农村终端在线" />
+    <HudKpi kind="gauge" k="水质达标率" icon="shield" v={k.qualityRate} pct={k.qualityRate} n={1} unit="%" ringColor={k.qualityRate == null ? SUP_C.muted : 'var(--hud-primary)'} color={k.qualityRate == null ? SUP_C.muted : undefined} sub={'可评估 ' + (k.qualityKnown ?? '--') + ' 座 · 缺测/过期不参与'} />
+    <SupKpi k="异常水站" icon="alert" v={k.qualityKnown > 0 ? k.issueCount : null} n={0} unit="座" c={k.issueCount ? SUP_C.warn : SUP_C.ok} glow={k.issueCount ? 'warn' : undefined} sub={'已评估 ' + (k.qualityKnown ?? '--') + ' 座 · 仅可信实测越限告警'} />
   </HudKpis>
 
   const items = list.map(s => ({
     id: s.id, lv: s.status === 'fault' ? 1 : s.status === 'warn' ? 2 : 4,
-    tag: <HudTag c={ST_TAG[s.status]?.[0] || 'gray'}>{ST_TAG[s.status]?.[1] || s.status}</HudTag>,
+    tag: <HudTag c={ST_TAG[s.status]?.[0] || 'gray'}>{ST_TAG[s.status]?.[1] || '缺测（未接入）'}</HudTag>,
     title: `${s.name} · ${s.kind} · ${s.town}`,
-    time: displayReading(s.readings?.pressMPa, 2, 'MPa') + ' · Cl ' + displayReading(s.readings?.cl, 2) + (s.offline?.alertLevel !== 'none' ? ' · 离线' + s.offline?.alertLevel : ''),
+    time: displayReading(s.readings?.pressMPa, 2, 'MPa') + ' · Cl ' + displayReading(s.readings?.cl, 2) + (s.offline?.alertLevel != null && s.offline.alertLevel !== 'none' ? ' · 离线' + s.offline?.alertLevel : ''),
   }))
 
   const left = <>
@@ -186,16 +174,16 @@ export default function RuralSupply() {
       {cur ? <HudKv cols={2} items={[
         { k: '水站类型', v: cur.kind }, { k: '水源方式', v: cur.sourceType },
         { k: '覆盖村落 / 户', v: `${cur.villages} 村 / ${cur.households} 户` }, { k: '设计规模', v: cur.designM3d, unit: 'm³/d', n: 0 },
-        { k: '当前水压', v: <ReadingCell reading={cur.readings?.pressMPa} digits={3} unit="MPa" /> },
-        { k: '供水流量', v: <ReadingCell reading={cur.readings?.flowM3h} digits={1} unit="m³/h" /> },
-        { k: '余氯反馈', v: <ReadingCell reading={cur.disinfection?.residualMgL} unit="mg/L" /> },
-        { k: '浊度', v: <ReadingCell reading={cur.readings?.turb} unit="NTU" /> },
-        { k: '消毒设备状态', v: <ReadingCell reading={cur.disinfection?.equipmentStatus} /> },
-        { k: '消毒投加量', v: <ReadingCell reading={cur.disinfection?.doseMgL} unit="mg/L" /> },
-        { k: '连续离线', v: <ReadingCell reading={cur.offline?.duration} unit="h" /> },
+        { k: '当前水压', v: <T29supfReadingCell reading={cur.readings?.pressMPa} digits={3} unit="MPa" /> },
+        { k: '供水流量', v: <T29supfReadingCell reading={cur.readings?.flowM3h} digits={1} unit="m³/h" /> },
+        { k: '余氯反馈', v: <T29supfReadingCell reading={cur.disinfection?.residualMgL} unit="mg/L" /> },
+        { k: '浊度', v: <T29supfReadingCell reading={cur.readings?.turb} unit="NTU" /> },
+        { k: '消毒设备状态', v: <T29supfReadingCell reading={cur.disinfection?.equipmentStatus} /> },
+        { k: '消毒投加量', v: <T29supfReadingCell reading={cur.disinfection?.doseMgL} unit="mg/L" /> },
+        { k: '连续离线', v: <T29supfReadingCell reading={cur.offline?.duration} unit="h" /> },
         { k: '离线预警', v: cur.offline?.alertLevel === 'none' ? '在线' : cur.offline?.alertLevel || '--' },
       ]} /> : <div className="hud-empty">请选择农村供水站</div>}
-      <div className="sup-mute">演示离线分级：&lt;2h 关注、2–8h 预警、≥8h 紧急。读数时间为模拟采样时间。</div>
+      <div className="sup-mute">连续离线时长未接入，不分级告警；读数保留来源、质量及采集时间。</div>
       {cur && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
         <button className="sup-8pill" onClick={() => setAdviceKind('inspect')}>一键巡检建议</button>
         <button className="sup-8pill" onClick={() => setAdviceKind('repair')}>一键维修建议</button>
@@ -206,23 +194,23 @@ export default function RuralSupply() {
         <HudDeepLink to="/biz/order/workorders" params={workParams}>去业务系统查看巡检 / 维修工单</HudDeepLink>
       </div>}
     </HudPanel>
-    <HudPanel title="农村分区漏损 · 演示推算" icon="drop" flex="none">
+    <HudPanel title="农村站绑定进出水表差" icon="drop" flex="none">
       {cur?.leakZone ? <>
         <div className="sup-mute">{cur.leakZone.name} · {cur.leakZone.code}</div>
         <HudKv cols={2} items={[
-          { k: '分区进水量', v: <ReadingCell reading={cur.leakZone.inputM3d} digits={1} unit="m³/d" /> },
-          { k: '分区出水量', v: <ReadingCell reading={cur.leakZone.outputM3d} digits={1} unit="m³/d" /> },
-          { k: '漏损率（水量差）', v: <ReadingCell reading={cur.leakZone.lossRatePct} digits={1} unit="%" /> },
-          { k: '夜间最小流量', v: <ReadingCell reading={cur.leakZone.nightMinFlowM3h} unit="m³/h" /> },
+          { k: '分区进水量', v: <T29supfReadingCell reading={cur.leakZone.inputM3d} digits={1} unit="m³/d" /> },
+          { k: '分区出水量', v: <T29supfReadingCell reading={cur.leakZone.outputM3d} digits={1} unit="m³/d" /> },
+          { k: '漏损率（水量差）', v: <T29supfReadingCell reading={cur.leakZone.lossRatePct} digits={1} unit="%" /> },
+          { k: '夜间最小流量', v: <T29supfReadingCell reading={cur.leakZone.nightMinFlowM3h} unit="m³/h" /> },
         ]} />
-        <div className="sup-mute">漏损率=(进水−出水)/进水；≥10% 异常。固定演示分区，非城市 DMA；{cur.leakZone.caliber}</div>
-        <HudTag c={cur.leakZone.abnormal ? 'yellow' : 'green'}>{cur.leakZone.abnormal ? '水量差异常 · 建议核查' : '演示水量差正常'}</HudTag>
+        <div className="sup-mute">漏损率=(进水−出水)/进水；≥10% 异常。农村站绑定进出水表差；{cur.leakZone.caliber}</div>
+        <T29supfVerdict value={cur.leakZone.abnormal == null ? null : !cur.leakZone.abnormal} good="水量差正常" bad="水量差异常 · 建议核查" />
         <button className="sup-8pill" onClick={() => setAdviceKind('leak')} style={{ marginTop: 6 }}>一键漏损巡检建议</button>
       </> : <div className="hud-empty">暂无农村分区</div>}
     </HudPanel>
     <HudPanel title={cur ? `${cur.name} · 近 24h 水压与余氯` : '监测曲线'} icon="activity" flex={1} bodyStyle={{ padding: '6px 8px' }}>
-      {serO ? <Chart option={serO} /> : <div className="hud-empty">{ser.error || '加载中…'}</div>}
-      <div className="sup-mute" style={{ paddingTop: 4 }}>{d?.caliber}</div>
+      {serO ? <Chart option={serO} /> : <div className="hud-empty">{ser.error || (ser.loading ? '加载中…' : '暂无带来源的历史')}</div>}
+      <div className="sup-mute" style={{ paddingTop: 4 }}>{d?.caliber}<T29supfMeta data={ser.data} /></div>
     </HudPanel>
   </>
 
@@ -239,7 +227,7 @@ export default function RuralSupply() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
             <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
-            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 村镇{stormTier.rural} · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak}（绝不覆盖缺测/过期读数与演示分区口径）</span>
+            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 村镇{stormTier.rural} · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak}（绝不覆盖缺测/过期读数与进出水表差口径）</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
             {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
@@ -252,7 +240,7 @@ export default function RuralSupply() {
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {switchBtn}
-              <HudTag c="yellow">演示数据 · ext_seed / 推算</HudTag>
+              <T29supfMeta data={d} />
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
@@ -267,7 +255,7 @@ export default function RuralSupply() {
             <span className="sup-mute">大点=联村水站 · 小点=单村水站</span>
           </div>
         </SupFloat>
-        {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[cur.status] || SUP_C.primary}
+        {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[cur.status] || SUP_C.muted}
           style={{ position: 'relative', right: 'auto', top: 'auto', flex: 'none' }}
           onClose={() => setPop(false)} rows={[
             ['供水方式', cur.sourceType],
@@ -279,6 +267,6 @@ export default function RuralSupply() {
     </div>
     </>}
   </HudStage>
-    {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} onClose={() => setViewMode('map')} /></Suspense></div>}
+    {viewMode === '3d' && <div role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} dataMeta={d?.dataMeta} onClose={() => setViewMode('map')} /></Suspense></div>}
   </>
 }

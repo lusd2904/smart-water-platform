@@ -1,11 +1,14 @@
+import { t29supfScalar, t29supfReadingText } from './t29supf'
+import { T29supfMeta, T29supfRowMeta } from './t29supf-ui'
+import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
 // 管网漏损与压力控制（T25）：
 // S04 CJJ 92(RWL/RBL/四项修正/一级10%二级12%) + S05 MNF扣除合法用水 + S11/X03 水平衡瀑布图 +
 // X45 五级分区(二级宜<200m³/h) + S06 压力分区与爆管关阀只读分析 + X48 大口径流量压力监测
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Chart, DataTable, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudRankBar, HudAlertList, HudTag, HudKv, HudDeepLink, HudStage } from '../../components/hud'
+import { DataTable, fmt } from '../../components/ui'
+import { HudPanel, HudKpis, HudRankBar, HudAlertList, HudTag, HudDeepLink, HudStage } from '../../components/hud'
 import {
   addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
   circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -44,8 +47,9 @@ const HglProfileCard = lazy(() => import('./HglProfileCard'))
 const EMPTY_PIPE_LIST = Object.freeze([])
 
 export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue', '已确认'], repairing: ['orange', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
-const rblCls = v => v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
-const rblColor = v => v > 12 ? SUP_C.danger : v > 10 ? SUP_C.warn : SUP_C.ok
+const rblCls = v => v == null ? 'muted' : v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
+const rblColor = v => v == null ? SUP_C.muted : v > 12 ? SUP_C.danger : v > 10 ? SUP_C.warn : SUP_C.ok
+const t29supfDailyText = (value, digits, unit = '') => value == null ? '缺测（未接入同日计量）' : fmt(value, digits) + unit
 const KIND_LV = { 爆管: 1, 明漏: 2 }
 const KIND_C = { 爆管: 'red', 明漏: 'orange' }
 const dmaRadius = supply => 420 + Math.min(1100, Math.sqrt(supply || 0) * 5.2)
@@ -190,11 +194,11 @@ export default function Leak() {
     xAxis: supTimeAxis('{dd}日{HH}时'),
     yAxis: [supValAxis('m³/h', { scale: false }), supValAxis('MPa', { position: 'right', splitLine: { show: false } })],
     series: [
-      supLine('入口流量', dt.flow.map(r => [r.ts, r.flow]), SUP_C.aqua, {
+      supLine('入口流量', dt.flow.map(r => [r.ts, t29supfScalar(r, 'flow')]), SUP_C.aqua, {
         areaStyle: { color: supGrad('45,212,191', 0.3) },
         markLine: supLimit(cur?.nightLegitM3h ?? dt.nightLegit, '扣除合法夜间 ' + fmt(cur?.nightLegitM3h ?? dt.nightLegit, 1), SUP_C.ok),
       }),
-      supLine('平均压力', dt.flow.map(r => [r.ts, r.press]), SUP_C.ai, { yAxisIndex: 1, lineStyle: { color: SUP_C.ai, width: 1.5 } }),
+      supLine('平均压力', dt.flow.map(r => [r.ts, t29supfScalar(r, 'press')]), SUP_C.ai, { yAxisIndex: 1, lineStyle: { color: SUP_C.ai, width: 1.5 } }),
     ],
   }, [dt, cur?.nightLegitM3h])
 
@@ -208,8 +212,8 @@ export default function Leak() {
     ],
   }, [dt])
 
-  const loading = (q, t = '加载中…') => <div className={q.error ? 'hud-empty' : 'loading'}>{q.error || t}</div>
-  const rank = cjjDmas.map(x => ({ id: x.id, name: `${x.name}${x.mnfOver ? '(!)' : ''}`, v: x.rbl, c: rblCls(x.rbl) }))
+  const loading = (q, t = q.loading ? '加载中…' : '暂无带来源的历史') => <div className={q.error ? 'hud-empty' : 'loading'}>{q.error || t}</div>
+  const rank = cjjDmas.filter(x => x.rbl != null).map(x => ({ id: x.id, name: `${x.name}${x.mnfOver ? '(!)' : ''}`, v: x.rbl, c: rblCls(x.rbl) }))
   const orderItems = orders.data && (orders.data.list || []).map(r => ({
     id: r.id, lv: KIND_LV[r.kind] || 3, tag: <HudTag c={KIND_C[r.kind] || 'cyan'}>{r.kind}</HudTag>,
     title: `${r.dmaName} · ${fmt(r.loss, 1)} m³/h · ${r.code}`, time: supTs(r.createdAt), status: r.status,
@@ -220,13 +224,13 @@ export default function Leak() {
     { k: 'pipes', t: '管段', r: r => <span className="num">{r.pipes}</span> },
     { k: 'valves', t: '阀门', r: r => <span className="num">{r.valves}</span> },
     { k: 'avgPress', t: '均压', r: r => <span className="num">{fmt(r.avgPress, 3)}</span> },
-    { k: 'pressRate', t: '合格率', r: r => <span className="num" style={{ color: r.pressRate < 95 ? SUP_C.warn : SUP_C.ok }}>{fmt(r.pressRate, 1)}%</span> },
+    { k: 'pressRate', t: '合格率', r: r => <span className="num" style={{ color: r.pressRate == null ? SUP_C.muted : r.pressRate < 95 ? SUP_C.warn : SUP_C.ok }}>{fmt(r.pressRate, 1)}%</span> },
   ]
   const bmCols = [
     { k: 'name', t: '大口径监测(X48)', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}</span> },
     { k: 'diameter', t: '管径', r: r => <span className="num">DN{r.diameter}</span> },
     { k: 'flowM3h', t: '流量', r: r => <span className="num">{fmt(r.flowM3h, 0)}</span> },
-    { k: 'pressMPa', t: '压力', r: r => <span className="num" style={{ color: r.pressMPa < r.pressMinMPa ? SUP_C.danger : SUP_C.ok }}>{fmt(r.pressMPa, 3)}</span> },
+    { k: 'pressMPa', t: '压力', r: r => <span className="num" style={{ color: r.pressMPa == null ? SUP_C.muted : r.pressMPa < r.pressMinMPa ? SUP_C.danger : SUP_C.ok }}>{fmt(r.pressMPa, 3)}</span> },
   ]
 
   const kpis = <HudKpis>
@@ -236,7 +240,7 @@ export default function Leak() {
     <SupKpi k="综合产销差(口径对照)" icon="drop" v={summary.nrwPct != null ? fmt(summary.nrwPct, 2) : null} unit="%"
       sub={`真实漏失 ${fmt(summary.realLossM3d, 0)} m³/d · 产销差≠漏损`} />
     <SupKpi k="MNF 超阈分区(S05)" icon="activity" v={cd?.mnfSummary?.overCount} n={0} unit="个" c={cd?.mnfSummary?.overCount ? SUP_C.danger : SUP_C.ok}
-      sub={`噪声预警 ${cd?.mnfSummary?.noiseSuspects ?? 0} 处 · 扣合法夜间后`} glow={cd?.mnfSummary?.overCount ? 'danger' : undefined} />
+      sub={`噪声预警 ${cd?.mnfSummary?.noiseSuspects ?? '--'} 处 · 扣合法夜间后`} glow={cd?.mnfSummary?.overCount ? 'danger' : undefined} />
     <HudGaugeKpi k="服务压力合格率(S06)" v={nd?.kpi?.pressRate} />
     <SupKpi k="在办漏损工单" icon="wrench" v={d ? open : null} unit="单" c={open ? SUP_C.warn : SUP_C.ok} sub="待确认 / 抢修中" glow={open ? 'warn' : undefined} />
   </HudKpis>
@@ -252,7 +256,7 @@ export default function Leak() {
       ext={<SupSeg value={lchart} onChange={setLchart} options={[['waterfall', '水平衡瀑布'], ['flow', '48h/MNF'], ['day', '30日趋势']]} />}>
       {lchart === 'waterfall' && <>
         {cd?.correction && <div className="sup-mute" style={{ marginBottom: 4 }}>
-          修正分项：抄表到户 {cd.correction.meter}% + 管长 {cd.correction.len}% + 压力 {cd.correction.press}% + 冻土 {cd.correction.frost}% = <b className="t-cyan">{cd.correction.total}%</b>
+          修正分项：抄表到户 {fmt(cd.correction.meter, 1)}% + 管长 {fmt(cd.correction.len, 1)}% + 压力 {fmt(cd.correction.press, 1)}% + 冻土 {fmt(cd.correction.frost, 1)}% = <b className="t-cyan">{fmt(cd.correction.total, 1)}%</b>
         </div>}
         <div style={{ flex: 1, minHeight: 0 }}>{waterfallO ? <Chart option={waterfallO} /> : loading(cjj)}</div>
       </>}
@@ -342,7 +346,7 @@ export default function Leak() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <SupSeg value={scene} onChange={setScene} options={[['gis', 'GIS 地图'], ['dma3d', 'DMA 水力 3D']]} />
               <SupSeg value={view} onChange={setView} options={[['cjj92', '漏损与水平衡'], ['network', '管网压力与关阀']]} />
-              <HudTag c="yellow">ext_seed / 模型估算 · 演示口径 · 非考核</HudTag>
+              <T29supfMeta data={d} /><T29supfMeta data={cd} /><T29supfMeta data={nd} /><T29supfRowMeta row={dt?.dma} />
               {deepLink && <HudTag c="cyan">筛选：{deepLink.name} · {deepLink.key}<button type="button" onClick={clearDeepLink} aria-label="清除筛选" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -364,11 +368,11 @@ export default function Leak() {
         {scene === 'gis' && pop && cur && <SupPop icon="grid" title={cur.name} sub={`${cur.cjjGrade || '--'}级 · RBL ${fmt(cur.rbl, 2)}%`} color={rblColor(cur.rbl)}
           style={{ position: 'relative', right: 'auto', top: 'auto', flex: 'none' }}
           onClose={() => setPop(false)} rows={[
-            ['CJJ 92 RWL / RBL', `${fmt(cur.rwl, 2)}% / ${fmt(cur.rbl, 2)}%`, rblColor(cur.rbl)],
-            ['产销差 NRW(对照)', `${fmt(cur.nrw, 2)}%`],
-            ['MNF / 合法夜间', `${fmt(cur.mnf, 1)} / ${fmt(cur.nightLegitM3h, 1)} m³/h`],
-            ['净漏失(扣合法后)', `${fmt(cur.netLeakM3h, 1)} m³/h`, cur.mnfOver ? SUP_C.danger : SUP_C.ok],
-            ['真实/表观漏失(日)', `${fmt(cur.realLossM3d, 0)} / ${fmt(cur.apparentLossM3d, 0)} m³`],
+            ['CJJ 92 RWL / RBL', t29supfDailyText(cur.rwl, 2, '%') + ' / ' + t29supfDailyText(cur.rbl, 2, '%'), rblColor(cur.rbl)],
+            ['产销差 NRW(对照)', t29supfDailyText(cur.nrw, 2, '%')],
+            ['MNF / 合法夜间', t29supfDailyText(cur.mnf, 1) + ' / ' + t29supfDailyText(cur.nightLegitM3h, 1, ' m³/h')],
+            ['净漏失(扣合法后)', t29supfDailyText(cur.netLeakM3h, 1, ' m³/h'), cur.mnfOver ? SUP_C.danger : SUP_C.muted],
+            ['真实/表观漏失(日)', t29supfDailyText(cur.realLossM3d, 0) + ' / ' + t29supfDailyText(cur.apparentLossM3d, 0)],
           ]}
           foot={<HudDeepLink to="/biz/order/leak" params={{ id: cur.id, dmaId: cur.id }}>去业务系统派发漏损工单</HudDeepLink>} />}
       </div>
@@ -378,7 +382,7 @@ export default function Leak() {
   if (scene === 'dma3d') {
     const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
     return <><HudStage /><div role="dialog" aria-label="DMA 三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="dma3d-loading">DMA 三维场景加载中…</div>}>
-      <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null}
+      <DmaLeak3D key={cur?.id || 'default'} dma={cur} pipes={dmaPipes} burst={bd || null} dataMeta={cd?.dataMeta}
         onPickPipe={id => { if (id != null) { setPipeSel(Number(id) || id); setProfileTarget({ pipeId: Number(id) || id }); setView('network') } }} onClose={() => setScene('gis')} />
     </Suspense></div></>
   }
@@ -410,10 +414,10 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
     const off = bindInteraction(map, ml, ['leak-meter', 'leak-valve', 'leak-pipe-base', 'leak-dma'], {
       tip: f => {
         const p = f.properties || {}
-        if (p.ftype === 'meter') return `<b>[大口径] ${escapeHtml(p.name)}</b><br/>DN${p.diameter} · 流量 ${fmt(+p.flowM3h, 0)} m³/h · 压力 ${fmt(+p.pressMPa, 3)} MPa`
-        if (p.ftype === 'valve') return `<b>[阀门] ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.kind)} DN${p.diameter} · 状态 ${escapeHtml(p.status)}<br/>影响约 ${fmt(+p.hh, 0)} 户`
-        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · ${fmt(+p.flowM3h, 1)} m³/h · ${fmt(+p.pressMPa, 3)} MPa<br/><span style="opacity:.75">点击执行只读爆管关阀分析</span>`
-        return `<b>${escapeHtml(p.name)}</b><br/>RBL ${fmt(+p.rbl, 1)}%（${escapeHtml(p.cjjGrade)}） · 产销差 ${fmt(+p.nrw, 1)}%<br/>MNF ${fmt(+p.mnf, 1)} / 合法夜间 ${fmt(+p.nightLegitM3h, 1)} m³/h`
+        if (p.ftype === 'meter') return `<b>[大口径] ${escapeHtml(p.name)}</b><br/>DN${p.diameter} · 流量 ${escapeHtml(p.flowText)} · 压力 ${escapeHtml(p.pressText)}`
+        if (p.ftype === 'valve') return `<b>[阀门] ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.kind)} DN${p.diameter} · 状态 ${escapeHtml(p.status)}<br/>影响约 ${fmt(p.hh, 0)} 户`
+        if (p.ftype === 'pipe') return `<b>${escapeHtml(p.name)}</b><br/>DN${p.diameter} · ${escapeHtml(p.pressZone)} · 流量 ${escapeHtml(p.flowText)} · 压力 ${escapeHtml(p.pressText)}<br/><span style="opacity:.75">点击执行只读爆管关阀分析</span>`
+        return `<b>${escapeHtml(p.name)}</b><br/>RBL ${escapeHtml(t29supfDailyText(p.rbl, 1, '%'))}（${escapeHtml(p.cjjGrade || '--')}） · 产销差 ${escapeHtml(t29supfDailyText(p.nrw, 1, '%'))}<br/>MNF ${escapeHtml(t29supfDailyText(p.mnf, 1))} / 合法夜间 ${escapeHtml(t29supfDailyText(p.nightLegitM3h, 1, ' m³/h'))}`
       },
       onClick: f => {
         const p = f.properties || {}
@@ -435,7 +439,7 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
       ftype: 'dma', id: p.id, name: p.name, nrw: p.nrw, rbl: p.rbl, cjjGrade: p.cjjGrade,
       mnf: p.mnf, nightLegitM3h: p.nightLegitM3h,
       color: impactedDmaSet.has(String(p.id)) ? '#ef4444' : (p.mnfOver ? SUP_C.danger : rblColor(p.rbl)),
-      h: impactedDmaSet.has(String(p.id)) ? Math.max(420, (p.rbl || 0) * 95) : (p.rbl || 0) * 95,
+      h: p.rbl == null ? 2 : impactedDmaSet.has(String(p.id)) ? Math.max(420, p.rbl * 95) : p.rbl * 95,
     }))))
     setVisible(map, 'leak-dma', showDma)
 
@@ -450,7 +454,7 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
       }
       return {
         type: 'Feature', id: p.id, geometry: { type: 'LineString', coordinates: p.path },
-        properties: { ftype: 'pipe', id: p.id, kind, d: view === 'network' && String(p.id) === String(burstPipeId) ? 1000 : view === 'network' && affSet.has(String(p.id)) ? Math.max(700, p.diameter) : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa },
+        properties: { ftype: 'pipe', id: p.id, kind, d: view === 'network' && String(p.id) === String(burstPipeId) ? 1000 : view === 'network' && affSet.has(String(p.id)) ? Math.max(700, p.diameter) : p.diameter, name: p.name, diameter: p.diameter, pressZone: p.pressZone, flowM3h: p.flowM3h, pressMPa: p.pressMPa, flowText: t29supfReadingText(p.readings?.flowM3h, 1, 'm³/h'), pressText: t29supfReadingText(p.readings?.pressMPa, 3, 'MPa') },
       }
     })))
     setVisible(map, ['leak-pipe-base', 'leak-pipe-flow'], showPipe)
@@ -465,8 +469,8 @@ function LeakGisStage({ cjjDmas, cur, cd, nd, burst, view, showDma, showPipe, sh
     setVisible(map, 'leak-valve', showValve)
 
     setData(map, 'leak-meter', fc((nd?.bigMeters || []).filter(b => b.lng && b.lat).map(b => pointFeature(b.lng, b.lat, {
-      ftype: 'meter', id: b.id, name: b.name, diameter: b.diameter, flowM3h: b.flowM3h, pressMPa: b.pressMPa,
-      c: b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24',
+      ftype: 'meter', id: b.id, name: b.name, diameter: b.diameter, flowM3h: b.flowM3h, pressMPa: b.pressMPa, flowText: t29supfReadingText(b.readings?.flowM3h, 0, 'm³/h'), pressText: t29supfReadingText(b.readings?.pressMPa, 3, 'MPa'),
+      c: b.pressMPa == null ? SUP_C.muted : b.pressMPa < b.pressMinMPa ? SUP_C.danger : '#fbbf24',
     }))))
     setVisible(map, 'leak-meter', showValve)
 

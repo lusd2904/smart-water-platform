@@ -1,10 +1,11 @@
+import { T29supfKpi as HudKpi } from './t29supf-ui'
 // 供水（T20）/ 水利（T21）共用前端部件：地图悬浮件与点位气泡（MapLibre 三维底座与 A 范式舞台见 stage3d.jsx）、角色权限、告警列表、图表 option 构造
 // 水利页面从 ../supply/common 引用；样式见 supply.css（前缀 sup-，只放页面布局与内容排版）
 // T23 C4：KPI / 分段 / AI 卡 / 预警列表统一由 components/hud 渲染，SupKpi / SupSeg / SupAi / SupAlarms 仅为薄封装（保留旧调用签名）
 import React, { useEffect, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { useApi } from '../../api'
-import { HudKpi, HudSeg, HudAiCard, HudAlertList, HudTag, Icon } from '../../components/hud'
+import { HudSeg, HudAiCard, HudAlertList, HudTag, Icon } from '../../components/hud'
 import './supply.css'
 
 // ===== HUD 配色（与 styles/hud-tokens.css 的 --hud-* 一致；ECharts / MapLibre 需要具体色值） =====
@@ -35,7 +36,8 @@ export function SupPop({ icon = 'pin', title, sub, color = SUP_C.primary, rows =
 
 // ===== 小部件（薄封装 components/hud，不自造样式） =====
 export function SupKpi({ k, v, unit, c, sub, icon, trend, glow, onClick }) {
-  return <HudKpi k={k} v={v ?? '--'} unit={unit} color={c} sub={sub} icon={icon} trend={trend} glow={glow} onClick={onClick} />
+  const missing = v == null || v === '' || v === '--'
+  return <HudKpi k={k} v={missing ? null : v} unit={unit} color={missing ? SUP_C.muted : c} sub={sub} icon={icon} trend={missing ? undefined : trend} glow={missing ? undefined : glow} onClick={onClick} />
 }
 
 export function SupSeg({ value, options, onChange, style }) {
@@ -45,7 +47,8 @@ export function SupSeg({ value, options, onChange, style }) {
 export function SupField({ label, children }) { return <div className="sup-field"><span>{label}</span><b>{children}</b></div> }
 
 export function SupRate({ n, v, max = 100, c, text }) {
-  const w = Math.max(0, Math.min(100, (v || 0) / max * 100))
+  if (v == null) return <div className="sup-mute">{n} · 缺测（未接入）</div>
+  const w = Math.max(0, Math.min(100, v / max * 100))
   return <div className="sup-rate"><span className="n" title={n}>{n}</span>
     <div className="sup-bar"><i style={{ width: w + '%', ...(c ? { background: c } : {}) }} /></div>
     <span className="p">{text ?? fmt(v, 1) + '%'}</span></div>
@@ -78,7 +81,7 @@ export function SupRole({ perm }) {
 }
 
 // supStatusTag：dict = { 状态: [颜色, 名称] }
-export const supStatusTag = (dict, s) => <HudTag c={dict[s]?.[0] || 'gray'}>{dict[s]?.[1] || s}</HudTag>
+export const supStatusTag = (dict, s) => <HudTag c={dict[s]?.[0] || 'gray'}>{dict[s]?.[1] || s || '缺测（未接入）'}</HudTag>
 
 // ===== 告警列表（HudAlertList；字段 level / kind / object / text / unit） =====
 export const SUP_ALARM_LV = { 1: ['red', '严重'], 2: ['orange', '一般'], 3: ['yellow', '提示'] }
@@ -91,9 +94,9 @@ export function SupAlarms({ list, empty = '暂无告警', max, deep }) {
 }
 
 // ===== 颜色与格式 =====
-export const supNrwColor = v => v > 18 ? SUP_C.danger : v > 12 ? SUP_C.warn : SUP_C.ok
-export const supRateColor = v => v >= 99 ? SUP_C.ok : v >= 95 ? SUP_C.warn : SUP_C.danger
-export const supLoadColor = v => v > 100 ? SUP_C.danger : v > 90 ? SUP_C.orange : v > 75 ? SUP_C.warn : SUP_C.ok
+export const supNrwColor = v => v == null ? SUP_C.muted : v > 18 ? SUP_C.danger : v > 12 ? SUP_C.warn : SUP_C.ok
+export const supRateColor = v => v == null ? SUP_C.muted : v >= 99 ? SUP_C.ok : v >= 95 ? SUP_C.warn : SUP_C.danger
+export const supLoadColor = v => v == null ? SUP_C.muted : v > 100 ? SUP_C.danger : v > 90 ? SUP_C.orange : v > 75 ? SUP_C.warn : SUP_C.ok
 const pad2 = n => String(n).padStart(2, '0')
 export const supTs = t => { if (!t) return '--'; const d = new Date(t); return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` }
 export const supHH = t => { const d = new Date(t); return `${pad2(d.getHours())}:00` }
@@ -107,7 +110,7 @@ const AX = '#7f9bb8'
 export const supTimeAxis = (f = '{HH}:00') => ({ type: 'time', axisLabel: { color: AX, fontSize: 11, formatter: f, hideOverlap: true } })
 export const supCatAxis = (data, extra = {}) => ({ type: 'category', data, axisLabel: { color: AX, fontSize: 11, hideOverlap: true, ...extra } })
 export const supValAxis = (name, extra = {}) => ({ type: 'value', name, nameTextStyle: { color: AX, fontSize: 11 }, scale: true, axisLabel: { color: AX, fontSize: 11 }, ...extra })
-export const supLine = (name, data, color, extra = {}) => ({ name, type: 'line', smooth: true, showSymbol: false, data, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra })
+export const supLine = (name, data, color, extra = {}) => ({ name, type: 'line', smooth: true, showSymbol: false, data, lineStyle: { color, width: 2 }, itemStyle: { color }, ...extra, connectNulls: false })
 export const supBar = (name, data, color, extra = {}) => ({ name, type: 'bar', barMaxWidth: 14, data, itemStyle: { color, borderRadius: [3, 3, 0, 0] }, ...extra })
 export const supLimit = (v, text, color = SUP_C.danger) => ({ silent: true, symbol: 'none', lineStyle: { color, type: 'dashed' }, label: { color, formatter: text, position: 'insideEndTop', fontSize: 11 }, data: [{ yAxis: v }] })
 export const supPie = (data, { radius = ['50%', '74%'], center = ['32%', '52%'], colors } = {}) => ({

@@ -1,3 +1,4 @@
+import { t29supfScalar, t29supfReadingText } from '../t29supf'
 import * as THREE from 'three'
 import { P } from '../../wwtp/twin3d/core/palette.js'
 import { M } from '../../wwtp/twin3d/core/materials.js'
@@ -5,20 +6,6 @@ import { PartBuilder } from '../../wwtp/twin3d/core/builder.js'
 import { WaterEffects } from '../../../components/twin3d/index.js'
 
 const PIPE_LIMIT = 20 // 管件、街区按材质合批；导入的大型 GIS 网络保持固定管段预算。
-const FALLBACK = [
-  { id: 'demo-main-a', tier: 1, pressMPa: 0.45, path: [[-21, 0], [-8, 0]] },
-  { id: 'demo-main-b', tier: 1, pressMPa: 0.4, path: [[-8, 0], [7, 0]] },
-  { id: 'demo-main-c', tier: 1, pressMPa: 0.37, path: [[7, 0], [20, 0]] },
-  { id: 'demo-branch-n', tier: 2, pressMPa: 0.33, path: [[-8, 0], [-8, 12], [4, 12]] },
-  { id: 'demo-branch-s', tier: 2, pressMPa: 0.3, path: [[7, 0], [7, -12], [18, -12]] },
-  { id: 'demo-house-n1', tier: 3, pressMPa: 0.26, path: [[-5, 12], [-5, 17]] },
-  { id: 'demo-house-n2', tier: 3, pressMPa: 0.24, path: [[3, 12], [3, 17]] },
-  { id: 'demo-house-s1', tier: 3, pressMPa: 0.22, path: [[11, -12], [11, -17]] },
-  { id: 'demo-house-s2', tier: 3, pressMPa: 0.2, path: [[17, -12], [17, -17]] },
-  { id: 'demo-ring-n', tier: 2, pressMPa: 0.32, path: [[4, 12], [20, 12], [20, 0]] },
-  { id: 'demo-ring-s', tier: 2, pressMPa: 0.31, path: [[18, -12], [20, -12], [20, 0]] },
-  { id: 'demo-ring-west', tier: 2, pressMPa: 0.35, path: [[7, -12], [-21, -12], [-21, 0]] },
-]
 const clamp = (v, lo = 0.15, hi = 0.55) => THREE.MathUtils.clamp(v, lo, hi)
 const number = (v, fallback) => v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback
 const key = value => value == null ? '' : String(value)
@@ -26,6 +13,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&a
 const PRESSURE_STOPS = [new THREE.Color(0x2563eb), new THREE.Color(0x22d3ee), new THREE.Color(0xef4444)]
 const PRESSURE_COLOR = new THREE.Color()
 function pressureColor(p) {
+  if (p == null) return PRESSURE_COLOR.setHex(0x667a90)
   const scaled = clamp((p - 0.15) / 0.4, 0, 1) * 2, segment = Math.min(1, Math.floor(scaled))
   return PRESSURE_COLOR.copy(PRESSURE_STOPS[segment]).lerp(PRESSURE_STOPS[segment + 1], scaled - segment)
 }
@@ -35,7 +23,7 @@ function setPipePressureGradient(fx, inlet, outlet) {
   if (!colors) { colors = new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3); geometry.setAttribute('color', colors) }
   const radialSegments = geometry.parameters?.radialSegments || 10
   for (let i = 0; i <= segments; i++) {
-    const color = pressureColor(inlet + (outlet - inlet) * i / segments)
+    const color = pressureColor(inlet == null ? null : inlet + (outlet - inlet) * i / segments)
     for (let j = 0; j <= radialSegments; j++) colors.setXYZ(i * (radialSegments + 1) + j, color.r, color.g, color.b)
   }
   colors.needsUpdate = true; fx.mesh.material.vertexColors = true; fx.mesh.material.color.setHex(0xffffff); fx.mesh.material.needsUpdate = true
@@ -73,7 +61,7 @@ function topology(pipes, burst) {
   const valid = (Array.isArray(pipes) ? pipes : []).filter(p => p && Array.isArray(p.path)).map(p => ({ ...p,
     path: p.path.filter(c => Array.isArray(c) && c.length >= 2 && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))),
   })).filter(p => p.path.length > 1 && p.path.some(c => c[0] !== p.path[0][0] || c[1] !== p.path[0][1]))
-  const isDemo = !valid.length, source = isDemo ? FALLBACK : valid
+  const isDemo = false, source = valid
   const affected = new Set((burst?.affectedPipeIds || []).map(key)), selected = key(burst?.pipe?.id)
   // 优先保留选中管段与影响管段，再补充同分区相邻管段；大管网保持固定渲染预算。
   const ranked = source.map((p, i) => ({ p, i, priority: key(p.id) === selected ? 0 : affected.has(key(p.id)) ? 1 : 2 }))
@@ -87,7 +75,7 @@ function topology(pipes, burst) {
     id: p.id ?? 'local-' + i, pickable: !isDemo && p.id != null,
     name: p.name || ['DMA 干管', '分区支管', '入户监测管'][(p.tier || 2) - 1] || '监测管段',
     tier: p.tier || (number(p.diameter, 200) >= 400 ? 1 : number(p.diameter, 200) >= 150 ? 2 : 3),
-    pressure: clamp(number(p.pressMPa, [0.42, 0.34, 0.26][i % 3])),
+    pressure: t29supfScalar(p, 'pressMPa'),
     points: p.path.map(c => new THREE.Vector3(isDemo ? Number(c[0]) : (Number(c[0]) - (minX + maxX) / 2) * longitudeScale * scale, -1.45, isDemo ? Number(c[1]) : ((minZ + maxZ) / 2 - Number(c[1])) * scale)),
   })) }
 }
@@ -329,7 +317,8 @@ function makeHgl(root, pipes) {
   const samples = pipes.flatMap(pipe => pipe.points.map(point => ({ point, pipe })))
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true })
   const mesh = new THREE.Mesh(geometry, material); mesh.userData.noPick = true; mesh.name = 'HGL pressure head'; root.add(mesh)
-  const initial = pipes.length ? pipes.reduce((sum, pipe) => sum + pipe.pressure, 0) / pipes.length : 0.3, initialColor = setHglColor(initial)
+  const t29supfKnown = pipes.filter(pipe => pipe.pressure != null); mesh.visible = t29supfKnown.length > 0
+  const initial = t29supfKnown.length ? t29supfKnown.reduce((sum, pipe) => sum + pipe.pressure, 0) / t29supfKnown.length : 0, initialColor = setHglColor(initial)
   for (let i = 0; i < positions.count; i++) { positions.setY(i, -0.55 + initial * 1e6 / (1000 * 9.81) * 0.005); colors.setXYZ(i, initialColor.r, initialColor.g, initialColor.b) }
   let frame = 0, generation = 0
   const update = pressureOf => {
@@ -340,8 +329,8 @@ function makeHgl(root, pipes) {
       for (; row < stop; row++) for (let column = 0; column <= segmentsX; column++) {
         const i = row * (segmentsX + 1) + column, x = positions.getX(i), z = positions.getZ(i)
         let weights = 0, pressure = 0
-        for (const sample of samples) { const w = 1 / (0.3 + (sample.point.x - x) ** 2 + (sample.point.z - z) ** 2); pressure += pressureOf(sample.pipe) * w; weights += w }
-        const value = clamp(pressure / weights), color = setHglColor(value)
+        for (const sample of samples) { if (pressureOf(sample.pipe) == null) continue; const w = 1 / (0.3 + (sample.point.x - x) ** 2 + (sample.point.z - z) ** 2); pressure += pressureOf(sample.pipe) * w; weights += w }
+        const value = weights ? clamp(pressure / weights) : 0, color = weights ? setHglColor(value) : new THREE.Color(0x667a90)
         // p/(rho*g) 转水头米，再按沙盘竖向比例 0.16 展示。
         positions.setY(i, -0.55 + value * 1e6 / (1000 * 9.81) * 0.005); colors.setXYZ(i, color.r, color.g, color.b)
       }
@@ -384,7 +373,7 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
     tasks.push({ name: '球墨铸铁承插接口与混凝土支墩', build: () => { const group=new THREE.Group(); group.name='ductile-iron-network-fittings'; buildNetworkDetails(group,data,engine.lowGpu); world.add(group); return group } })
     data.forEach(pipe => tasks.push({ name: '分区管道 ' + pipe.name, build: () => {
       const fx = WaterEffects.createFlowPipe(pipe.points.map(p => p.toArray()), { radius: pipe.tier === 1 ? 0.3 : pipe.tier === 2 ? 0.2 : 0.12, color: 0xffffff, arrowColor: P.lineWaterArrow, speed: 1 })
-      setPipePressureGradient(fx, pipe.pressure, Math.max(0.15, pipe.pressure - 0.05))
+      setPipePressureGradient(fx, pipe.pressure, pipe.pressure)
       fx.mesh.userData.__pickMeta = pipe
       world.add(fx.mesh); effects.push(fx)
       const label = labels.length < 13 ? engine.labels.add({ id: 'dma-pipe-' + key(pipe.id), anchor: new THREE.LineCurve3(pipe.points[0], pipe.points.at(-1)).getPoint(0.5).setY(0.2), priority: 3,
@@ -436,11 +425,13 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       return null
     } })
     const pressureOf = pipe => {
+      if (pipe.pressure == null) return null
       const loss = state.mode === 'burst' ? (affected.has(key(pipe.id)) ? 0.13 : 0.04) : state.mode === 'isolate' && affected.has(key(pipe.id)) ? 0.25 : 0
       return clamp(pipe.pressure + number(state.inletPressure, 0.42) - 0.42 - loss)
     }
+    const pressureSource = () => state.mode === 'normal' && number(state.inletPressure, 0.42) === 0.42 ? '实测压力' : '推算压力'
     const applyScenario = () => {
-      if (!spray || !beacon || !alarmLabel || !updateHgl) return
+      if (!data.length || !spray || !beacon || !alarmLabel || !updateHgl) return
       incident = data.find(p => key(p.id) === key(state.burst?.pipe?.id)) || data.find(p => p.tier === 2) || data[0]
       affected = new Set((state.burst?.affectedPipeIds || []).map(key))
       // 空数据演示隔离支管及下游入户；有分析数据则严格采用分析返回的影响集。
@@ -462,11 +453,17 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       spray.points.visible = state.mode === 'burst'; beacon.group.visible = state.mode !== 'normal'
       valveWarnings.forEach(({ ring, marker, label }) => { const active = state.mode !== 'normal'; ring.visible = active; marker.visible = active; label.hidden = !active })
       flows.forEach(({ fx, pipe, label }) => {
-        const pressure = pressureOf(pipe), flow = Number(pipe.flowM3h)
-        const drop = Number.isFinite(flow) ? Math.min(0.08, Math.max(0.025, flow / 10000)) : 0.05
-        setPipePressureGradient(fx, pressure, Math.max(0.15, pressure - drop))
+        const pressure = pressureOf(pipe), flow = t29supfScalar(pipe, 'flowM3h')
+        fx.mesh.visible = true
+        if (pressure == null) setPipePressureGradient(fx, null, null)
+        else {
+          const drop = flow != null && flow > 0 ? Math.min(0.08, Math.max(0.025, flow / 10000)) : 0
+          setPipePressureGradient(fx, pressure, Math.max(0.15, pressure - drop))
+        }
         if (label) {
-          engine.labels.setHtml(label, '<b>' + escape(pipe.name) + '</b><span> ' + pressure.toFixed(3) + ' MPa · ' + (Number.isFinite(flow) ? flow.toFixed(1) : '--') + ' m³/h</span>')
+          const pressureText = pressure == null ? t29supfReadingText(pipe.readings?.pressMPa || pipe.readings?.press || { value: pipe.pressMPa, source: pipe.source, isDemo: pipe.isDemo, state: pipe.state, q: pipe.q, asOf: pipe.asOf }, 3, 'MPa') : pressure.toFixed(3) + ' MPa · ' + pressureSource()
+          const flowText = t29supfReadingText(pipe.readings?.flowM3h || pipe.readings?.flow || { value: pipe.flowM3h, source: pipe.source, isDemo: pipe.isDemo, state: pipe.state, q: pipe.q, asOf: pipe.asOf }, 1, 'm³/h')
+          engine.labels.setHtml(label, '<b>' + escape(pipe.name) + '</b><span>' + escape(pressureText) + ' · ' + escape(flowText) + '</span>')
           engine.labels.setClass(label, 'dma3d-isolated', state.mode === 'isolate' && affected.has(key(pipe.id)))
         }
       })
@@ -480,9 +477,12 @@ export function createDmaPipeWorld(engine, { pipes = [], burst = null, mode = 'n
       const flash = 0.5 + 0.5 * Math.sin(t * 6)
       flows.forEach(({ fx, pipe }) => {
         const closed = state.mode === 'isolate' && affected.has(key(pipe.id))
-        fx.update(closed ? 0 : dt)
-        fx.mesh.material.emissive.setHex(closed ? P.fault : P.lineWaterArrow)
-        fx.mesh.material.emissiveIntensity = closed ? 0.25 + flash * 0.8 : 0.48
+        const flow = t29supfScalar(pipe, 'flowM3h'), pressure = pressureOf(pipe)
+        const t29supfMoving = flow != null && flow > 0
+        fx.mesh.visible = true
+        if (t29supfMoving) fx.update(closed ? 0 : dt)
+        fx.mesh.material.emissive.setHex(!t29supfMoving ? 0x667a90 : closed ? P.fault : P.lineWaterArrow)
+        fx.mesh.material.emissiveIntensity = !t29supfMoving ? 0 : closed ? 0.25 + flash * 0.8 : pressure == null ? 0.2 : 0.48
       })
       valveWarnings.forEach(({ ring, marker }, index) => { if (ring.visible) { ring.material.opacity = 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4 + index)); marker.position.y = 0.16 + 0.08 * Math.sin(t * 3 + index) } })
       if (spray?.points.visible) spray.update(dt, clamp(state.inletPressure / 0.42, 0.4, 1.3))
