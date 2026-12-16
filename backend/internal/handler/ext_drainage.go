@@ -1406,15 +1406,16 @@ func (h *H) drDispatchUpdate(c *gin.Context) {
 // drHouseholdAI 偷排漏排识别（规则代理）：夜间（0–5 时）COD 相对日间突增、超限时段、许可与行业画像综合研判
 func (h *H) drHouseholdAI(c *gin.Context) {
 	ids := mw.Get(c).PlantIDs
-	var hh model.Household
-	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), ids).First(&hh).Error != nil {
+	var hh t29archbHousehold
+	if h.DB.Model(&model.Household{}).Select(t29archbHouseholdSelect).
+		Where("id = ? AND plant_id IN ?", c.Param("id"), ids).Scan(&hh).Error != nil || hh.ID == 0 {
 		resp.Fail(c, 404, "排水户不存在")
 		return
 	}
 	var pts []model.MonitorPoint
 	h.DB.Where("plant_id IN ? AND target = ? AND target_id = ?", ids, "household", hh.ID).Find(&pts)
 	acc := h.drModelAcc("排水户偷排风险画像模型", 80)
-	out := gin.H{"model": "排水户偷排风险画像模型", "confidence": acc, "monitored": len(pts) > 0}
+	out := gin.H{"model": "排水户偷排风险画像模型", "confidence": acc, "monitored": len(pts) > 0, "source": "estimated", "isDemo": false, "asOf": nil}
 	score := drIndW[hh.Industry]
 	if hh.Permit == "过期" || hh.Permit == "未办" {
 		score += 20
@@ -1425,7 +1426,11 @@ func (h *H) drHouseholdAI(c *gin.Context) {
 	if len(pts) == 0 {
 		out["score"] = math.Min(99, score)
 		out["conclusion"] = fmt.Sprintf("未安装在线监测，按行业与许可画像评估偷排风险 %.0f 分", math.Min(99, score))
-		out["evidence"] = fmt.Sprintf("%s类、%s户、排水许可%s、画像风险%s、日排水量 %.0f m³/d", hh.Industry, hh.Level, hh.Permit, hh.Risk, hh.DailyFlow)
+		dailyFlowEvidence := "日排水量缺测"
+		if hh.DailyFlow != nil {
+			dailyFlowEvidence = fmt.Sprintf("日排水量 %.0f m³/d", *hh.DailyFlow)
+		}
+		out["evidence"] = fmt.Sprintf("%s类、%s户、排水许可%s、画像风险%s、%s", hh.Industry, hh.Level, hh.Permit, hh.Risk, dailyFlowEvidence)
 		out["action"] = "建议纳入夜间巡查，重点户可加装出口 COD/电导率在线监测"
 		resp.OK(c, out)
 		return
@@ -1433,6 +1438,10 @@ func (h *H) drHouseholdAI(c *gin.Context) {
 	p := pts[0]
 	var rs []model.MonitorReading
 	h.DB.Where("point_id = ? AND ts >= ?", p.ID, time.Now().AddDate(0, 0, -7)).Order("ts").Find(&rs)
+	if len(rs) > 0 {
+		asOf := rs[len(rs)-1].TS
+		out["asOf"] = &asOf
+	}
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	if loc == nil {
 		loc = time.FixedZone("CST", 8*3600)
