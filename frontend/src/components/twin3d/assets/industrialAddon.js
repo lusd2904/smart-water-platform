@@ -75,6 +75,7 @@ function createKit(lowGpu, asset) {
         opacity: spec.opacity ?? 1,
         depthWrite: spec.depthWrite ?? !spec.transparent,
         side: spec.side ?? THREE.FrontSide,
+        forceSinglePass: true,
       }
       const material = kit.lowGpu
         ? new THREE.MeshLambertMaterial(common)
@@ -163,28 +164,25 @@ function finish(group, kit, opts) {
 }
 
 function pvCells() {
-  return paintTexture(128, 128, (g, w, h) => {
-    g.fillStyle = '#0c316e'
+  return paintTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#102642'
     g.fillRect(0, 0, w, h)
-    g.strokeStyle = '#8ec4ef'
-    g.lineWidth = 3
-    for (let i = 1; i < 4; i += 1) {
-      const p = (i / 4) * w
-      g.beginPath()
-      g.moveTo(p, 0)
-      g.lineTo(p, h)
-      g.stroke()
-      g.beginPath()
-      g.moveTo(0, p)
-      g.lineTo(w, p)
-      g.stroke()
+    // 电池片间隙、细栅线和汇流带均烘入单张贴图，不新增网格。
+    for (let row = 0; row < 6; row += 1) {
+      for (let col = 0; col < 4; col += 1) {
+        const x = col * w / 4
+        const y = row * h / 6
+        g.fillStyle = (row + col) % 3 ? '#153d72' : '#1b477d'
+        g.fillRect(x + 2, y + 2, w / 4 - 4, h / 6 - 4)
+        g.fillStyle = '#5483aa'
+        for (let line = 1; line < 9; line += 1) g.fillRect(x + 4, y + line * h / 54, w / 4 - 8, 0.5)
+        g.fillStyle = '#b3cadd'
+        for (const u of [0.3, 0.7]) g.fillRect(x + u * w / 4, y + 2, 1.1, h / 6 - 4)
+      }
     }
-    g.strokeStyle = '#e7f4ff'
-    g.lineWidth = 4
-    g.beginPath()
-    g.moveTo(0, h / 2)
-    g.lineTo(w, h / 2)
-    g.stroke()
+    g.strokeStyle = '#c6d6e2'
+    g.lineWidth = 3
+    g.strokeRect(1.5, 1.5, w - 3, h - 3)
   })
 }
 
@@ -237,8 +235,23 @@ export function buildSolarCarport(opts = {}) {
   const cols = lowGpu ? 3 : 4
   for (let c = 0; c < cols; c += 1) {
     const x = -length / 2 + 0.45 + c * ((length - 0.9) / (cols - 1))
-    for (const z of [z0, z1]) kit.box(0.16, yAt(z) - 0.05, 0.16, x, 0.08, z, aluminum)
+    for (const z of [z0, z1]) {
+      const h = yAt(z) - 0.05
+      // H 型钢双翼缘、腹板与柱脚，保留原来的双排支撑位置。
+      for (const dx of [-0.085, 0.085]) kit.box(0.025, h, 0.2, x + dx, 0.08, z, aluminum)
+      kit.box(0.17, h, 0.025, x, 0.08, z, aluminum)
+      kit.box(0.34, 0.045, 0.34, x, 0.08, z, aluminum)
+      const inward = z === z0 ? 1 : -1
+      kit.tube([[x, yAt(z) - 0.75, z], [x, yAt(z + inward * 0.68) - 0.1, z + inward * 0.68]], 0.035, aluminum, 4)
+      if (!lowGpu) for (const dx of [-0.12, 0.12]) for (const dz of [-0.12, 0.12]) kit.cyl(0.022, 0.022, 0.035, x + dx, 0.14, z + dz, tire, 0, 0, 0, 6)
+    }
   }
+  const inverterX = -length / 2 + 0.45
+  kit.box(0.42, 0.65, 0.2, inverterX, 1.05, z0 + 0.17, body)
+  kit.box(0.23, 0.15, 0.015, inverterX, 1.43, z0 + 0.28, tire)
+  kit.box(0.11, 0.035, 0.02, inverterX, 1.46, z0 + 0.29, accent)
+  kit.tube([[inverterX, 1.07, z0 + 0.17], [inverterX, 0.3, z0 + 0.17]], 0.018, tire, 4)
+  kit.tube([[inverterX, 1.68, z0 + 0.17], [inverterX, yAt(z0) - 0.17, z0 + 0.17]], 0.018, tire, 4)
   kit.box(length - 0.3, 0.12, 0.16, 0, yAt(z0) - 0.08, z0, aluminum)
   kit.box(length - 0.3, 0.12, 0.16, 0, yAt(z1) - 0.08, z1, aluminum)
   const purlins = lowGpu ? 4 : 6
@@ -255,6 +268,7 @@ export function buildSolarCarport(opts = {}) {
     for (let iz = 0; iz < nz; iz += 1) {
       const x = -length / 2 + 0.4 + pw / 2 + ix * (pw + 0.05)
       const z = z0 + pd / 2 + 0.04 + iz * (pd + 0.08)
+      kit.boxC(pw + 0.035, 0.035, pd + 0.035, x, yAt(z) + 0.055, z, aluminum, tilt, 0, 0)
       kit.boxC(pw, 0.045, pd, x, yAt(z) + 0.08, z, pv, tilt, 0, 0)
     }
   }
@@ -265,6 +279,12 @@ export function buildSolarCarport(opts = {}) {
     kit.box(0.08, 0.02, depth * 0.62, x, 0.08, 0.35, yellow)
   }
   kit.box(length - 1.3, 0.02, 0.08, 0, 0.08, z1 - 0.35, yellow)
+  for (let i = 0; i < stalls; i += 1) {
+    const x = -length / 2 + 0.55 + (i + 0.5) * stallW
+    kit.box(Math.min(1.25, stallW * 0.65), 0.12, 0.18, x, 0.08, z0 + 0.62, tire)
+    kit.box(0.2, 0.015, 0.19, x - 0.28, 0.2, z0 + 0.62, yellow)
+    kit.box(0.2, 0.015, 0.19, x + 0.28, 0.2, z0 + 0.62, yellow)
+  }
 
   const evX = -length / 2 + 0.55 + stallW * 1.5
   const evZ = 0.15
@@ -329,6 +349,15 @@ export function buildGuardhouseAndGate(opts = {}) {
   const concrete = kit.mat({ name: 'concrete', color: 0xc9cfd4, roughness: 0.92, metalness: 0 })
   const wood = kit.mat({ name: 'desk', color: 0x8d6a43, roughness: 0.8, metalness: 0 })
   const gateLamp = kit.mat({ name: 'gate-lamp', color: 0x3ddc86, emissive: 0x16a34a, emissiveIntensity: 0.8, roughness: 0.4 })
+  const ledMap = paintTexture(512, 80, (g, w, h) => {
+    g.fillStyle = '#071611'; g.fillRect(0, 0, w, h)
+    g.fillStyle = '#4de5a2'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+    g.fillText('欢迎进入 · 安全通行', w / 2, h / 2)
+    g.fillStyle = '#071611'
+    for (let x = 0; x < w; x += 4) g.fillRect(x, 0, 1, h)
+    for (let y = 0; y < h; y += 4) g.fillRect(0, y, w, 1)
+  })
+  const led = kit.mat({ name: 'welcome-led', color: ledMap ? 0xffffff : 0x246749, map: ledMap, emissive: 0x17663d, emissiveIntensity: 0.35, roughness: 0.65 })
 
   const group = new THREE.Group()
   group.name = opts.name || 'guardhouse-gate'
@@ -343,7 +372,12 @@ export function buildGuardhouseAndGate(opts = {}) {
   kit.box(0.1, 2.5, 2.35, -1.95, 0.24, 0, wall)
   kit.box(0.1, 1.05, 2.25, 1.25, 0.24, 0, wall)
   kit.boxC(0.04, 1.35, 2.1, 1.27, 1.72, 0, glass)
-  kit.boxC(0.04, 1.55, 3.05, -0.35, 1.55, 1.2, glass)
+  kit.boxC(3.05, 1.55, 0.04, -0.35, 1.55, 1.2, glass)
+  for (const x of [-1.86, -0.88, 0.2, 1.15]) kit.box(0.045, 2.18, 0.06, x, 0.24, 1.22, metal)
+  kit.box(3.1, 0.055, 0.065, -0.35, 1.03, 1.22, metal)
+  kit.box(3.1, 0.055, 0.065, -0.35, 2.32, 1.22, metal)
+  kit.boxC(3.5, 0.055, 1.51, -0.25, 2.62, 1.97, glass)
+  for (const x of [-1.8, 1.25]) kit.tube([[x, 2.16, 1.22], [x, 2.59, 2.6]], 0.023, metal, 4)
   kit.box(0.08, 2.05, 0.86, -2.02, 0.24, 0.2, roof)
   kit.box(1.15, 0.72, 0.48, -0.45, 0.24, -0.55, wood)
   kit.box(0.62, 0.38, 0.22, -0.85, 1.35, -1.32, metal)
@@ -353,6 +387,19 @@ export function buildGuardhouseAndGate(opts = {}) {
   kit.box(3.66, 0.06, 0.1, -0.2, 2.62, -1.72, gold)
   kit.box(0.06, 0.7, 0.1, -2.0, 2.95, -1.72, gold)
   kit.box(0.06, 0.7, 0.1, 1.6, 2.95, -1.72, gold)
+  kit.box(2.7, 0.33, 0.08, -0.3, 2.91, 1.38, roof)
+  kit.box(2.55, 0.23, 0.015, -0.3, 2.96, 1.43, led)
+  // 防撞柱的反光环与岗亭共用既有白/红材质。
+  for (const [x, z] of [[-2.22, 1.55], [1.28, 1.55], [2.48, -0.55]]) {
+    kit.cyl(0.09, 0.11, 0.74, x, 0.53, z, stripeRed)
+    for (const y of [0.55, 0.77]) kit.cyl(0.095, 0.095, 0.085, x, y, z, stripeWhite)
+    kit.cyl(0.16, 0.16, 0.055, x, 0.19, z, metal)
+  }
+  // 限速 5 标识以几何笔画构造，无浏览器字体时仍可读。
+  kit.cyl(0.025, 0.025, 1.75, 2.75, 1.03, -1.1, metal, 0, 0, 0, 6)
+  kit.cyl(0.3, 0.3, 0.035, 2.75, 1.97, -1.1, stripeRed, Math.PI / 2, 0, 0, 20)
+  kit.cyl(0.245, 0.245, 0.04, 2.75, 1.97, -1.1, stripeWhite, Math.PI / 2, 0, 0, 20)
+  kit.tube([[2.85, 2.12, -1.07], [2.66, 2.12, -1.07], [2.66, 1.99, -1.07], [2.83, 1.99, -1.07], [2.83, 1.83, -1.07], [2.65, 1.83, -1.07]], 0.018, roof, 4)
 
   const pivot = new THREE.Vector3(1.9, 0.98, 0)
   const angle = opts.open ? 1.2 : 0
@@ -362,6 +409,10 @@ export function buildGuardhouseAndGate(opts = {}) {
   kit.box(0.16, 0.9, 0.16, 7.55, 0.14, 0, metal)
   const sections = [[0.15, 2.2, 0.15], [2.2, 3.95, 0.12], [3.95, 5.6, 0.09]]
   const axis = new THREE.Vector3(0, 0, 1)
+  const counterQ = new THREE.Quaternion().setFromAxisAngle(axis, angle)
+  const counterP = new THREE.Vector3(-0.28, 0, 0).applyQuaternion(counterQ).add(pivot)
+  kit.addM(new THREE.BoxGeometry(0.42, 0.24, 0.24), roof, new THREE.Matrix4().compose(counterP, counterQ, new THREE.Vector3(1, 1, 1)))
+  kit.cyl(0.15, 0.15, 0.45, pivot.x, pivot.y, 0, metal, Math.PI / 2)
   for (const [a, b, height] of sections) {
     const stripes = lowGpu ? 4 : 6
     const len = (b - a) / stripes
@@ -388,6 +439,7 @@ export function buildDeodorTower(opts = {}) {
   const hazard = kit.mat({ name: 'stack-hazard', color: 0xd24b3a, roughness: 0.5, metalness: 0.05 })
   const media = kit.mat({ name: 'packing', color: 0x6a5134, roughness: 0.9, metalness: 0 })
   const motor = kit.mat({ name: 'fan-motor', color: 0x1f5f93, roughness: 0.42, metalness: 0.25 })
+  const sightGlass = kit.mat({ name: 'sight-glass', color: 0x8ecfd2, transparent: !lowGpu, opacity: lowGpu ? 1 : 0.42, roughness: 0.08, metalness: 0.05, depthWrite: !!lowGpu })
   const seg = lowGpu ? 8 : 16
   const group = new THREE.Group()
   group.name = opts.name || 'deodor-tower'
@@ -403,7 +455,17 @@ export function buildDeodorTower(opts = {}) {
   kit.cyl(towerR + 0.08, towerR + 0.08, 0.12, 0, towerY + 0.5, 0, band, 0, 0, 0, seg)
   kit.cyl(towerR + 0.08, towerR + 0.08, 0.12, 0, towerY + 3.1, 0, band, 0, 0, 0, seg)
   kit.cyl(towerR + 0.08, towerR + 0.08, 0.12, 0, towerY + towerH - 0.15, 0, band, 0, 0, 0, seg)
-  kit.cyl(towerR + 0.02, towerR + 0.02, 1.15, 0, towerY + 3.35, 0, media, 0, 0, 0, seg)
+  for (const y of [1.5, 2.3, 4.5, 5.3]) kit.add(new THREE.TorusGeometry(towerR + 0.015, 0.045, lowGpu ? 4 : 6, seg), band, 0, towerY + y, 0, Math.PI / 2)
+  // FRP 壳体保持连续，填料仅在视镜内显露。
+  for (const y of [2.4, 4.5]) {
+    kit.cyl(0.245, 0.245, 0.08, 0.65, y, 1.3, steel, Math.PI / 2)
+    kit.cyl(0.2, 0.2, 0.015, 0.65, y, 1.348, media, Math.PI / 2)
+    kit.cyl(0.19, 0.19, 0.015, 0.65, y, 1.365, sightGlass, Math.PI / 2)
+    if (!lowGpu) for (let i = 0; i < 6; i += 1) {
+      const a = i * Math.PI / 3
+      kit.cyl(0.018, 0.018, 0.035, 0.65 + Math.cos(a) * 0.222, y + Math.sin(a) * 0.222, 1.36, steel, Math.PI / 2, 0, 0, 6)
+    }
+  }
   kit.add(new THREE.ConeGeometry(towerR, 1.15, seg), frp, 0, towerY + towerH + 0.42, 0)
   kit.add(new THREE.TorusGeometry(towerR - 0.25, 0.06, lowGpu ? 4 : 6, seg), steel, 0, towerY + towerH - 0.35, 0, Math.PI / 2, 0, 0)
   kit.cyl(0.16, 0.16, 0.08, towerR * 0.2, towerY + 2.2, towerR - 0.02, steel, Math.PI / 2, 0, 0, 8)
@@ -414,6 +476,19 @@ export function buildDeodorTower(opts = {}) {
   }
   kit.box(0.04, towerH - 0.2, 0.04, -0.2, towerY + 0.3, towerR + 0.1, steel)
   kit.box(0.04, towerH - 0.2, 0.04, 0.2, towerY + 0.3, towerR + 0.1, steel)
+  // 直爬梯防坠护笼：开口朝向塔壁，留出攀爬空间。
+  for (let y = 2.4; y < 6.7; y += lowGpu ? 1.2 : 0.78) {
+    kit.add(new THREE.TorusGeometry(0.4, 0.022, 4, lowGpu ? 8 : 12, Math.PI * 1.5), steel, 0, y, 1.7, Math.PI / 2, 0, -Math.PI / 4)
+  }
+  for (const a of [0, Math.PI / 2, Math.PI]) kit.tube([[Math.cos(a) * 0.4, 2.4, 1.7 + Math.sin(a) * 0.4], [Math.cos(a) * 0.4, 6.6, 1.7 + Math.sin(a) * 0.4]], 0.018, steel, 4)
+
+  // 循环喷淋泵撬、联轴器、回流管与塔内喷淋接入口。
+  kit.box(1.8, 0.12, 1.0, -2.85, 0.22, -1.5, steel)
+  kit.cyl(0.24, 0.24, 0.42, -2.6, 0.61, -1.5, motor, 0, 0, Math.PI / 2)
+  kit.cyl(0.18, 0.18, 0.55, -3.18, 0.61, -1.5, motor, 0, 0, Math.PI / 2)
+  kit.cyl(0.09, 0.09, 0.22, -2.91, 0.61, -1.5, steel, 0, 0, Math.PI / 2)
+  kit.tube([[-2.55, 0.62, -1.5], [-1.8, 0.62, -1.5], [-1.8, 5.6, -1.5], [0, 5.6, -1.5], [0, 5.6, -1.3]], 0.065, band, lowGpu ? 6 : 8)
+  kit.tube([[-3.18, 0.62, -1.5], [-3.65, 0.62, -1.5], [-3.65, 0.9, -0.5], [-1.3, 0.9, -0.5]], 0.075, band, lowGpu ? 6 : 8)
 
   kit.tube([[-6.4, 1.55, 0], [-towerR - 0.02, 1.55, 0]], 0.4, frp, seg)
   kit.tube([[-6.4, 4.35, 1.15], [-1.7, 4.35, 1.15], [-1.7, 1.7, 1.15]], 0.34, frp, seg)
@@ -441,6 +516,10 @@ export function buildDeodorTower(opts = {}) {
   kit.cyl(0.5, 0.5, 0.36, stackX, 15.55, 0, hazard, 0, 0, 0, seg)
   kit.add(new THREE.ConeGeometry(0.5, 0.45, seg), frp, stackX, 16.35, 0)
   kit.add(new THREE.RingGeometry(0.5, 1.25, seg), steel, stackX, 10, 0, -Math.PI / 2, 0, 0)
+  for (const y of [10.4, 10.82]) kit.add(new THREE.TorusGeometry(1.2, 0.024, 4, seg), steel, stackX, y, 0, Math.PI / 2)
+  for (const z of [-0.72, 0.72]) kit.tube([[stackX - 0.5, 9.15, z * 0.5], [stackX - 0.95, 10, z]], 0.035, steel, 4)
+  kit.cyl(0.055, 0.055, 0.6, stackX, 10.28, 0.7, steel, Math.PI / 2, 0, 0, 6)
+  kit.box(0.22, 0.15, 0.18, stackX, 10.22, 1.03, motor)
   for (let i = 0; i < 4; i += 1) {
     const a = i * Math.PI / 2 + Math.PI / 4
     kit.box(0.06, 0.7, 0.06, stackX + Math.cos(a) * 1.05, 10, Math.sin(a) * 1.05, steel)
@@ -462,6 +541,7 @@ export function buildTankSkidBlue(opts = {}) {
   const pipe = kit.mat({ name: 'pipe', color: 0x667484, roughness: 0.42, metalness: 0.4 })
   const valve = kit.mat({ name: 'valve', color: 0xc6453c, roughness: 0.48, metalness: 0.12 })
   const white = kit.mat({ name: 'band', color: 0xf5f7fb, roughness: 0.4, metalness: 0.08 })
+  const safetyGreen = kit.mat({ name: 'eyewash', color: 0x329361, roughness: 0.48, metalness: 0.2 })
   const seg = lowGpu ? 8 : 14
   const group = new THREE.Group()
   group.name = opts.name || 'tank-skid-blue'
@@ -475,6 +555,10 @@ export function buildTankSkidBlue(opts = {}) {
   kit.box(0.14, 0.16, 2.7, -3.45, 0.22, 0, steel)
   kit.box(0.14, 0.16, 2.7, 3.45, 0.22, 0, steel)
   kit.box(7.1, 0.06, 2.85, 0, 0.4, 0, steel)
+  // 防泄漏围堰托盘与排液堵头，不改变撬装占地。
+  for (const z of [-1.4, 1.4]) kit.box(7.1, 0.19, 0.06, 0, 0.44, z, blue)
+  for (const x of [-3.52, 3.52]) kit.box(0.06, 0.19, 2.8, x, 0.44, 0, blue)
+  kit.cyl(0.06, 0.06, 0.08, 3.56, 0.5, -1.15, steel, 0, 0, Math.PI / 2, 6)
 
   const tanks = [
     { x: -2.35, z: -0.72, r: 0.74, h: 3.15 },
@@ -489,6 +573,12 @@ export function buildTankSkidBlue(opts = {}) {
     kit.cyl(tank.r + 0.02, tank.r + 0.02, 0.08, tank.x, deck + tank.h * 0.62, tank.z, white, 0, 0, 0, seg)
     kit.cyl(0.06, 0.08, 0.2, tank.x, deck + tank.h + tank.r * 0.28, tank.z, steel)
     kit.cyl(0.08, 0.08, 0.16, tank.x + tank.r * 0.55, deck + 0.28, tank.z, pipe, 0, 0, Math.PI / 2, 6)
+    // 磁翻板液位计：旁通筒、红白翻柱与上下连通弯头。
+    const gaugeZ = tank.z + tank.r + 0.035
+    kit.cyl(0.035, 0.035, tank.h * 0.74, tank.x, deck + tank.h * 0.49, gaugeZ, steel, 0, 0, 0, 6)
+    const flips = lowGpu ? 6 : 12
+    for (let i = 0; i < flips; i += 1) kit.box(0.055, tank.h * 0.65 / flips - 0.008, 0.025, tank.x, deck + tank.h * (0.16 + i * 0.65 / flips), gaugeZ + 0.031, i < flips * 0.6 ? valve : white)
+    for (const t of [0.13, 0.85]) kit.tube([[tank.x, deck + tank.h * t, tank.z + tank.r - 0.02], [tank.x, deck + tank.h * t, gaugeZ]], 0.025, steel, 5)
   }
   kit.tube([[-2.35, deck + 0.32, -0.72], [-2.35, deck + 0.32, 0.78], [0.2, deck + 0.32, 0.02], [2.3, deck + 0.32, 0]], 0.07, pipe, 7)
   for (const x of [-1.2, 1.15]) {
@@ -497,6 +587,24 @@ export function buildTankSkidBlue(opts = {}) {
   }
   kit.cyl(0.22, 0.22, 0.36, 1.15, deck + 0.2, -0.85, steel, 0, 0, Math.PI / 2, 8)
   kit.cyl(0.14, 0.14, 0.28, 1.45, deck + 0.2, -0.85, blue, 0, 0, Math.PI / 2, 8)
+  // 卸料快接口、凸轮锁耳和防尘盖。
+  kit.tube([[2.3, 0.78, 0], [3.18, 0.78, 0], [3.18, 0.78, 0.72]], 0.07, pipe, 6)
+  kit.cyl(0.11, 0.11, 0.2, 3.18, 0.78, 0.82, steel, Math.PI / 2, 0, 0, 8)
+  kit.cyl(0.095, 0.095, 0.025, 3.18, 0.78, 0.93, valve, Math.PI / 2, 0, 0, 8)
+  for (const dx of [-0.13, 0.13]) kit.boxC(0.04, 0.18, 0.035, 3.18 + dx, 0.79, 0.83, steel, 0, 0, dx > 0 ? -0.3 : 0.3)
+
+  // 立式安全洗眼淋浴柱，水盆和花洒仍在原撬装包络以内。
+  const showerX = 3.16
+  const showerZ = -0.92
+  kit.cyl(0.045, 0.045, 2.25, showerX, 1.59, showerZ, safetyGreen, 0, 0, 0, 8)
+  kit.box(0.3, 0.045, 0.3, showerX, deck, showerZ, steel)
+  kit.tube([[showerX, 2.7, showerZ], [showerX, 2.87, showerZ + 0.12], [showerX - 0.38, 2.87, showerZ + 0.12]], 0.04, safetyGreen, 6)
+  kit.cyl(0.18, 0.08, 0.1, showerX - 0.38, 2.78, showerZ + 0.12, safetyGreen)
+  kit.cyl(0.2, 0.08, 0.1, showerX - 0.12, 1.38, showerZ + 0.16, safetyGreen)
+  kit.tube([[showerX, 1.28, showerZ], [showerX - 0.12, 1.28, showerZ + 0.16]], 0.025, steel, 6)
+  for (const dx of [-0.08, 0.08]) kit.cyl(0.025, 0.035, 0.08, showerX - 0.12 + dx, 1.49, showerZ + 0.16, white, 0, 0, 0, 6)
+  kit.tube([[showerX - 0.3, 2.75, showerZ + 0.12], [showerX - 0.3, 1.88, showerZ + 0.12]], 0.012, steel, 4)
+  kit.box(0.17, 0.06, 0.09, showerX - 0.3, 1.82, showerZ + 0.12, yellow)
 
   const stepN = lowGpu ? 7 : 11
   const x0 = -3.55

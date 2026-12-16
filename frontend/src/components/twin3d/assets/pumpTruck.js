@@ -1,5 +1,5 @@
 // 橙黄色“龙吸水”应急排水抢险泵车。单位米，Y 轴向上，车头朝 +X。
-// 同色零件按材质合并，整车绘制批次（含水柱粒子）不超过 15。
+// 同色零件按材质合并，整车绘制批次（含水柱粒子）≤15，lowGpu ≤12。
 // lowGpu 使用 Lambert、更少分段和更少粒子，便于软件渲染。
 import * as THREE from 'three'
 
@@ -81,6 +81,7 @@ class Kit {
       opacity: spec.opacity ?? 1,
       depthWrite: spec.depthWrite ?? !spec.transparent,
       side: spec.side ?? THREE.FrontSide,
+      forceSinglePass: true,
     }
     const material = this.lowGpu
       ? new THREE.MeshLambertMaterial(common)
@@ -217,6 +218,8 @@ function buildSpray(lowGpu, muzzle, jetDir) {
   const life = new Float32Array(count)
   const lateral = new Float32Array(count)
   const vertical = new Float32Array(count)
+  const colors = new Float32Array(count * 3)
+  const color = new THREE.Color()
   for (let i = 0; i < count; i += 1) {
     life[i] = hash(i + 4)
     lateral[i] = (hash(i + 1) - 0.5) * 2
@@ -224,11 +227,16 @@ function buildSpray(lowGpu, muzzle, jetDir) {
     positions[i * 3] = muzzle.x
     positions[i * 3 + 1] = muzzle.y
     positions[i * 3 + 2] = muzzle.z
+    // 轴心白水、外缘蓝雾与离散水滴共享一个 Points，避免分层增加批次。
+    color.setHex(i % 4 === 0 ? 0x75bde8 : i % 4 === 1 ? 0xc8efff : 0xf4fcff)
+    color.toArray(colors, i * 3)
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   const mat = new THREE.PointsMaterial({
-    color: 0xb7e4ff,
+    color: 0xffffff,
+    vertexColors: true,
     size: lowGpu ? 0.22 : 0.14,
     transparent: true,
     opacity: 0.82,
@@ -267,7 +275,8 @@ export function buildEmergencyPumpTruck(opts = {}) {
   const yellow = kit.mat({ name: 'hazard', color: 0xf0c400, roughness: 0.5, metalness: 0.04 })
   const hoseMat = kit.mat({ name: 'hose', color: 0x2f6b32, roughness: 0.84, metalness: 0.02 })
   const lampGreen = kit.mat({ name: 'run-lamp', color: 0x37d67a, emissive: 0x16a34a, emissiveIntensity: 0.05, roughness: 0.4 })
-  const labelMap = truckLabel()
+  const timber = lowGpu ? dark : kit.mat({ name: 'outrigger-timber', color: 0x705036, roughness: 0.96, metalness: 0 })
+  const labelMap = lowGpu ? null : truckLabel()
   const decal = labelMap
     ? kit.mat({ name: 'decal', color: 0xffffff, roughness: 0.62, map: labelMap })
     : null
@@ -295,24 +304,46 @@ export function buildEmergencyPumpTruck(opts = {}) {
   kit.box(0.55, 0.16, 1.7, 3.55, 0.42, 0, metal)
   kit.box(0.7, 0.55, 0.42, -0.2, 0.7, -1.02, metal)
 
-  // 驾驶室、机盖、挡风玻璃、后视镜。
+  // 双排驾驶室：前后车门与侧窗沿 X 排列，车身仍在原有包络内。
   kit.box(1.85, 0.92, 2.2, 2.55, 0.95, 0, orange)
   kit.box(1.55, 0.92, 2.05, 2.35, 1.87, 0, orange)
   kit.add(rampGeo(2.05, 1.15, 0.72, 0.38), orange, 3.72, 0.95, 0)
   kit.box(0.9, 0.16, 2.15, 2.15, 2.75, 0, orange)
   kit.boxC(0.05, 0.78, 1.85, 3.22, 2.18, 0, glass, 0, 0, 0.46)
-  kit.boxC(0.04, 0.48, 0.72, 2.72, 2.22, 1.04, glass, 0, 0, 0.08)
-  kit.boxC(0.04, 0.48, 0.72, 2.72, 2.22, -1.04, glass, 0, 0, -0.08)
+  for (const side of [-1, 1]) {
+    const z = side * 1.04
+    for (const x of [1.94, 2.64]) {
+      kit.boxC(0.57, 0.52, 0.035, x, 2.24, z, glass)
+      kit.box(0.022, 1.22, 0.018, x - 0.32, 1.15, side * 1.11, dark)
+      kit.box(0.14, 0.035, 0.025, x, 1.83, side * 1.12, metal)
+      kit.box(0.62, 0.075, 0.035, x, 1.54, side * 1.12, yellow)
+    }
+    kit.box(1.36, 0.09, 0.2, 2.26, 0.84, side * 1.16, metal)
+    kit.box(0.65, 0.08, 0.2, 2.02, 0.62, side * 1.16, metal)
+    if (!lowGpu) {
+      for (let i = 0; i < 9; i += 1) kit.box(0.045, 0.012, 0.16, 1.67 + i * 0.14, 0.93, side * 1.16, dark)
+      kit.tube([[2.9, 2.16, side * 1.07], [2.96, 2.42, side * 1.34], [3.02, 2.28, side * 1.4]], 0.022, dark)
+      for (let i = 0; i < 3; i += 1) kit.boxC(0.08, 0.29, 0.026, 1.73 + i * 0.16, 1.33, side * 1.115, yellow, 0, 0, -0.45)
+    }
+  }
   kit.box(0.08, 0.22, 0.16, 2.95, 2.15, 1.28, metal)
   kit.box(0.08, 0.22, 0.16, 2.95, 2.15, -1.28, metal)
   kit.boxC(0.06, 0.18, 0.22, 3.02, 2.15, 1.4, glass)
   kit.boxC(0.06, 0.18, 0.22, 3.02, 2.15, -1.4, glass)
   kit.cyl(0.07, 0.09, 0.7, 2.05, 1.15, -0.85, metal)
+  if (!lowGpu) {
+    for (const z of [-0.43, 0.43]) {
+      kit.tube([[3.36, 1.88, z - 0.2], [3.28, 2.1, z + 0.12], [3.17, 2.42, z + 0.32]], 0.015, dark, 4)
+    }
+    kit.box(0.035, 0.28, 1.1, 4.31, 1.13, 0, dark)
+    for (let i = 0; i < 6; i += 1) kit.box(0.04, 0.022, 1.0, 4.335, 1.16 + i * 0.042, 0, metal)
+  }
 
   // 前大灯与转向灯。
   for (const z of [-0.78, 0.78]) {
     kit.box(0.08, 0.18, 0.32, 4.28, 0.95, z, lampWhite)
     kit.box(0.06, 0.1, 0.16, 4.28, 0.78, z, lampAmber)
+    kit.box(0.065, 0.12, 0.22, 4.385, 0.59, z, lampWhite)
   }
 
   // 车顶红蓝/琥珀工程爆闪灯。
@@ -322,13 +353,51 @@ export function buildEmergencyPumpTruck(opts = {}) {
   kit.box(0.28, 0.16, 0.32, 2.65, 3.02, 0, lampBlue)
   kit.box(0.1, 0.08, 0.1, 1.95, 3.08, 0.22, lampRed)
   kit.box(0.1, 0.08, 0.1, 2.75, 3.08, -0.22, lampBlue)
+  // 透明灯罩与金属底圈合批；旋转反光叶片仅高配单独绘制。
+  let rotor = null
+  if (!lowGpu) {
+    for (const x of [2.05, 2.65]) {
+      kit.cyl(0.22, 0.22, 0.035, x, 3.01, 0, metal)
+      kit.add(new THREE.SphereGeometry(0.22, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), glass, x, 3.03, 0, 0, 0, 0, 1, 0.9, 1)
+    }
+    const rotorKit = new Kit(false)
+    rotorKit.boxC(0.12, 0.11, 0.025, -0.05, 0, 0, metal, 0, 0.4, 0)
+    rotorKit.boxC(0.12, 0.11, 0.025, 0.05, 0, 0, metal, 0, -0.4, 0)
+    rotor = new THREE.Group()
+    rotor.name = 'beacon-rotor'
+    rotor.position.set(2.05, 3.17, 0)
+    rotorKit.build(rotor)
+    group.add(rotor)
+  }
+
+  // 四角伸缩液压支腿、活塞与枕木垫板，横向不超出原有吸水管。
+  for (const x of [-3.18, 1.25]) {
+    for (const side of [-1, 1]) {
+      const z = side * 1.3
+      kit.box(0.7, 0.09, 0.42, x, 0.035, z, timber)
+      kit.box(0.3, 0.055, 0.3, x, 0.125, z, metal)
+      kit.box(0.25, 0.16, 0.58, x, 0.76, side * 1.02, dark)
+      kit.box(0.18, 0.11, 0.47, x, 0.785, side * 1.18, orange)
+      kit.cyl(0.105, 0.105, 0.35, x, 0.66, z, orange)
+      kit.cyl(0.05, 0.05, 0.35, x, 0.345, z, metal)
+      if (!lowGpu) kit.tube([[x + 0.12, 0.88, side], [x + 0.16, 0.6, z], [x + 0.08, 0.54, z]], 0.018, dark, 4)
+    }
+  }
 
   // 防雨设备箱、格栅、黄黑警示条纹。
   kit.box(4.55, 1.55, 2.28, -1.15, 1.02, 0, orange)
   kit.box(4.7, 0.08, 2.42, -1.15, 2.57, 0, orange)
   kit.box(4.35, 0.06, 2.1, -1.15, 1.08, 0, metal)
   for (const z of [-1.16, 1.16]) {
-    for (let i = 0; i < 5; i += 1) kit.box(1.15, 0.06, 0.04, -1.7, 1.35 + i * 0.2, z, dark)
+    kit.box(1.15, 0.97, 0.025, -1.7, 1.3, z, dark)
+    const louvers = lowGpu ? 5 : 11
+    for (let i = 0; i < louvers; i += 1) kit.boxC(1.08, 0.034, 0.065, -1.7, 1.34 + i * 0.86 / (louvers - 1), z, metal, z > 0 ? -0.48 : 0.48)
+    if (!lowGpu) {
+      for (const x of [-3.12, -0.9, 0.42]) {
+        kit.box(0.022, 1.25, 0.018, x, 1.17, z, dark)
+        kit.box(0.08, 0.04, 0.028, x + 0.1, 1.81, z, metal)
+      }
+    }
   }
   for (let i = 0; i < 6; i += 1) {
     const mat = i % 2 === 0 ? yellow : dark
@@ -337,8 +406,10 @@ export function buildEmergencyPumpTruck(opts = {}) {
   }
   kit.box(0.46, 0.28, 0.04, -0.35, 1.85, 1.16, lampGreen)
   kit.box(0.7, 0.5, 0.05, 0.85, 1.45, 1.16, dark)
-  if (decal) kit.add(new THREE.PlaneGeometry(2.15, 0.68), decal, -1.55, 2.05, 1.17)
-  else kit.box(2.15, 0.42, 0.04, -1.55, 1.85, 1.15, yellow)
+  for (const side of [-1, 1]) {
+    if (decal) kit.add(new THREE.PlaneGeometry(1.5, 0.48), decal, -0.22, 2.18, side * 1.18, 0, side > 0 ? 0 : Math.PI)
+    else kit.box(1.5, 0.28, 0.035, -0.22, 2.04, side * 1.16, yellow)
+  }
 
   // 侧置软管卷盘与柔性吸水管。
   kit.cyl(0.62, 0.62, 0.08, -1.35, 1.72, 1.22, metal, Math.PI / 2, 0, 0, kit.seg)
@@ -353,7 +424,30 @@ export function buildEmergencyPumpTruck(opts = {}) {
     [2.55, 0.14, 1.45],
     [3.15, 0.18, 0.85],
   ], 0.11, hoseMat)
-  kit.cyl(0.16, 0.2, 0.22, 3.15, 0.22, 0.85, metal)
+  // 吸水管篮式滤网：暗色内芯与纵横格栅共用现有材质。
+  kit.cyl(0.16, 0.16, 0.025, 3.15, 0.345, 0.85, metal)
+  kit.cyl(0.17, 0.17, 0.025, 3.15, 0.095, 0.85, metal)
+  kit.cyl(0.13, 0.13, 0.25, 3.15, 0.22, 0.85, dark)
+  for (let i = 0; i < (lowGpu ? 4 : 8); i += 1) {
+    const a = i * Math.PI * 2 / (lowGpu ? 4 : 8)
+    kit.cyl(0.012, 0.012, 0.26, 3.15 + Math.cos(a) * 0.155, 0.22, 0.85 + Math.sin(a) * 0.155, metal, 0, 0, 0, 4)
+  }
+  for (const y of [0.12, 0.22, 0.32]) kit.add(new THREE.TorusGeometry(0.15, 0.012, 4, kit.seg), metal, 3.15, y, 0.85, Math.PI / 2)
+
+  // 后部集水分水器、三路快接与铺设的扁平消防水带。
+  kit.cyl(0.15, 0.15, 1.68, -3.63, 0.84, 0, metal, Math.PI / 2)
+  for (const z of [-0.63, 0, 0.63]) {
+    kit.cyl(0.11, 0.11, 0.26, -3.76, 0.84, z, metal, 0, 0, Math.PI / 2)
+    kit.cyl(0.145, 0.145, 0.065, -3.91, 0.84, z, metal, 0, 0, Math.PI / 2)
+    kit.cyl(0.09, 0.09, 0.015, -3.95, 0.84, z, dark, 0, 0, Math.PI / 2)
+    kit.add(new THREE.TorusGeometry(0.105, 0.019, 4, kit.seg), lampRed, -3.7, 1.07, z, Math.PI / 2)
+    if (!lowGpu) {
+      for (const dz of [-0.14, 0.14]) kit.box(0.06, 0.06, 0.045, -3.91, 0.82, z + dz, metal)
+    }
+  }
+  kit.tube([[-3.88, 0.84, 0.63], [-3.91, 0.35, 0.88], [-3.4, 0.16, 1.25]], 0.08, hoseMat)
+  kit.boxC(1.25, 0.045, 0.16, -2.85, 0.16, 1.43, lampWhite, 0, 0.28)
+  kit.boxC(0.95, 0.045, 0.16, -1.78, 0.16, 1.66, lampWhite, 0, 0.15)
 
   // 箱顶排水炮。
   const elev = 0.42
@@ -385,6 +479,7 @@ export function buildEmergencyPumpTruck(opts = {}) {
     lampRed.emissiveIntensity = 0.12 + blink * 1.55
     lampBlue.emissiveIntensity = 0.12 + (1 - blink) * 1.55
     lampAmber.emissiveIntensity = 0.18 + Math.abs(Math.sin(time * 16)) * 1.15
+    if (rotor) rotor.rotation.y = time * 8
     lampGreen.emissiveIntensity = state.active ? 0.45 + 0.5 * Math.abs(Math.sin(time * 6)) : 0.05
     if (!spray.visible) return
     const step = Math.min(Math.max(Number(dt) || 1 / 60, 0), 0.08)
@@ -396,7 +491,8 @@ export function buildEmergencyPumpTruck(opts = {}) {
       if (fx.life[i] > 1) fx.life[i] -= 1
       const u = fx.life[i]
       const along = u * reach
-      const spread = u * (0.18 + 0.42 * (1 - state.intensity))
+      const layer = i % 4 === 0 ? 1.5 : i % 4 === 1 ? 0.7 : 0.18
+      const spread = u * (0.18 + 0.42 * (1 - state.intensity)) * layer
       arr[i * 3] = fx.muzzle.x + fx.jetDir.x * along + fx.lateral[i] * spread
       arr[i * 3 + 1] = fx.muzzle.y + fx.jetDir.y * along + fx.vertical[i] * spread * 0.45 - u * u * 1.45
       arr[i * 3 + 2] = fx.muzzle.z + fx.jetDir.z * along
