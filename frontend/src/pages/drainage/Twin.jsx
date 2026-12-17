@@ -17,7 +17,7 @@ import { useMap3D } from '../../components/map3d/useMap3D'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import PipelineBalance from './pro/PipelineBalance'
-import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
+import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
 import { DrainageRuleMonitor, DrainageSourcePanel } from './twin-t29/DrainageDataPanels'
 import './drainage.css'
 import './drainage-hud.css'
@@ -27,6 +27,7 @@ const COL_WIDTH = 376
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
 const fullColor = f => f > 0.85 ? '#ff4d4f' : f > 0.7 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
 const pump3dColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
+const numberOrNull = value => value == null || value === '' || typeof value === 'boolean' || !Number.isFinite(Number(value)) ? null : Number(value)
 const nullableCount = (value, meta) => value == null || meta?.source === 'missing' ? '缺测' : fmt(value, 0)
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
 const DEFAULT_NET_VP = { w: 120.52, s: 31.23, e: 120.76, n: 31.38, z: 13 }
@@ -58,11 +59,17 @@ function StormSimLinkageCard({ storm }) {
   const { state, hydraulics, setPreset, setParams, togglePlay } = storm
   const tier = activeStormTier(state)
   const active = Boolean(state.playing || state.rainMmH > 0 || state.durationH > 0 || (state.preset && state.preset !== 'clear'))
-  const pipePct = Math.round((hydraulics?.pipe?.fillRatio || 0) * 100)
-  const pumpPct = Math.round((hydraulics?.pump?.activePumpRatio || 0) * 100)
-  const boostPct = Math.round(hydraulics?.dispatch?.plantLoadBoostPct || 0)
-  const transferOn = Boolean(hydraulics?.dispatch?.transferActive)
-  const risk = hydraulics?.pipe?.surchargeRisk || 'normal'
+  const pipeRatio = numberOrNull(hydraulics?.pipe?.fillRatio)
+  const pumpRatio = numberOrNull(hydraulics?.pump?.activePumpRatio)
+  const boost = numberOrNull(hydraulics?.dispatch?.plantLoadBoostPct)
+  const pipePct = pipeRatio == null ? null : Math.round(pipeRatio * 100)
+  const pumpPct = pumpRatio == null ? null : Math.round(pumpRatio * 100)
+  const boostPct = boost == null ? null : Math.round(boost)
+  const wetwellRiseM = numberOrNull(hydraulics?.pump?.wetwellRiseM)
+  const transferOn = typeof hydraulics?.dispatch?.transferActive === 'boolean' ? hydraulics.dispatch.transferActive : null
+  const risk = hydraulics?.pipe?.surchargeRisk
+  const riskLabel = RISK_LABEL[risk] || risk || '缺测'
+  const riskTagColor = RISK_COLOR[risk] || 'gray'
   const pickTier = item => (item.preset ? setPreset(item.preset) : setParams({ rainMmH: item.rainMmH, durationH: item.durationH }))
 
   return <section aria-label="本地暴雨情景推演（非实测/非远控）" style={{
@@ -97,25 +104,25 @@ function StormSimLinkageCard({ storm }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '5px 10px', padding: '6px 8px', borderRadius: 7, background: 'rgba(4, 14, 28, 0.68)', border: '1px solid rgba(251, 191, 36, 0.2)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
           <span style={{ color: '#9ab4cf' }}>厂进水增幅</span>
-          <b className="num" style={{ color: boostPct >= 25 ? '#fb923c' : '#7dd3fc' }}>+{boostPct}%</b>
+          <b className="num" style={{ color: boostPct == null ? '#94a3b8' : boostPct >= 25 ? '#fb923c' : '#7dd3fc' }}>{boostPct == null ? '--' : '+' + boostPct + '%'}</b>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
           <span style={{ color: '#9ab4cf' }}>管网充盈度</span>
-          <b className="num" style={{ color: risk === 'critical' || risk === 'high' ? '#f87171' : '#34d399' }}>
-            {pipePct}% <small style={{ fontWeight: 400, fontSize: 10 }}>({RISK_LABEL[risk]})</small>
+          <b className="num" style={{ color: pipePct == null ? '#94a3b8' : risk === 'critical' || risk === 'high' ? '#f87171' : '#34d399' }}>
+            {pipePct == null ? '--' : pipePct + '%'} <small style={{ fontWeight: 400, fontSize: 10 }}>({riskLabel})</small>
           </b>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
           <span style={{ color: '#9ab4cf' }}>建议开泵</span>
-          <b className="num" style={{ color: '#5eead4' }}>{pumpPct}% <small style={{ fontWeight: 400, fontSize: 10, color: '#9ab4cf' }}>+{hydraulics.pump.wetwellRiseM.toFixed(1)}m</small></b>
+          <b className="num" style={{ color: pumpPct == null ? '#94a3b8' : '#5eead4' }}>{pumpPct == null ? '--' : pumpPct + '%'} <small style={{ fontWeight: 400, fontSize: 10, color: '#9ab4cf' }}>{wetwellRiseM == null ? '--' : '+' + wetwellRiseM.toFixed(1) + ' m'}</small></b>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 11.5 }}>
           <span style={{ color: '#9ab4cf' }}>跨厂调水态势</span>
-          <HudTag c={transferOn ? 'orange' : RISK_COLOR[risk] === 'green' ? 'cyan' : 'yellow'}>{transferOn ? '已激活·跨厂分流' : '待命'}</HudTag>
+          <HudTag c={transferOn == null ? 'gray' : transferOn ? 'orange' : riskTagColor === 'green' ? 'cyan' : 'yellow'}>{transferOn == null ? '缺测' : transferOn ? '已激活·跨厂分流' : '待命'}</HudTag>
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, color: '#d6be8a', gap: 6 }}>
-        <span>独立推演（历时 {state.durationH.toFixed(1)}h）· 与真实库监测/预案口径严格隔离</span>
+        <span>独立推演（历时 {numberOrNull(state.durationH) == null ? '--' : state.durationH.toFixed(1) + 'h'}）· 与真实库监测/预案口径严格隔离</span>
         <button type="button" className="hud-btn ghost sm" style={{ height: 20, padding: '0 6px', fontSize: 10.5 }} onClick={() => setPreset('clear')}>复位</button>
       </div>
     </>}
@@ -169,6 +176,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const [balanceOpen, setBalanceOpen] = useState(false)
   const [zone, setZone] = useState(null)
   const [hhPop, setHhPop] = useState(null)
+  const [mapPick, setMapPick] = useState(null)
   const appliedFocus = useRef('')
   const fittedZonesRef = useRef(false)
 
@@ -221,41 +229,44 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
     const offs = [
       bindInteraction(map, ml, ['zones'], {
-        tip: f => {
-          const z = zonesRef.current.find(x => x.id === f.properties.id)
-          const fz = sitRef.current?.fullness?.zones?.find(x => x.zoneId === f.properties.id)
-          return z ? `<b>${escapeHtml(z.name)}</b>（${escapeHtml(z.district)}）<br/>管网 ${fmt(z.lengthKm, 1)} km · 充满度 <b>${fz ? fmt(fz.fullness * 100, 0) + '%' : '--'}</b><br/>高风险 ${z.highRisk} 段 · 排水户 ${z.households} · 泵站 ${z.pumps}` : null
+        onClick: f => {
+          const zone = zonesRef.current.find(item => String(item.id) === String(f.properties.id))
+          if (zone) { setHhPop(null); setMapPick(null); setZone(zone) }
         },
-        onClick: f => { const z = zonesRef.current.find(x => x.id === f.properties.id); if (z) { setHhPop(null); setZone(z) } },
       }),
       bindInteraction(map, ml, ['pumps-3d'], {
-        tip: f => {
-          const p = f.properties
-          return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.code)}）<br/>前池液位 ${escapeHtml(p.level)} m / 警戒 ${escapeHtml(p.alert)} m<br/>运行泵 ${escapeHtml(p.runningPumps)}/${escapeHtml(p.pumpCount)} 台 · 满负荷率 ${escapeHtml(p.fillRate)}%`
+        onClick: f => {
+          const pump = sitRef.current?.pumps3d?.find(item => String(item.id) === String(f.properties.id))
+          if (!pump) return
+          setZone(null); setHhPop(null); setMapPick({ title: pump.name || '泵站详情', fields: [
+            ['泵站编码', pump.code], ['运行状态', PUMP_STATUS[pump.status] || pump.status],
+            ['前池液位 / 警戒', pump.level == null || pump.alert == null ? '--' : fmt(pump.level, 2) + ' / ' + fmt(pump.alert, 2) + ' m'],
+            ['开机组合', pump.runningPumps == null || pump.pumpCount == null ? '--' : pump.runningPumps + '/' + pump.pumpCount + ' 台'],
+            ['前池充满率', pump.fillRate == null ? '--' : fmt(pump.fillRate, 0) + '%'],
+          ] })
         },
       }),
       bindInteraction(map, ml, ['cso-overflow'], {
-        tip: f => {
-          const o = f.properties
-          return `<b>溢流/CSO ${escapeHtml(o.code)}</b>（${escapeHtml(o.river)}）<br/>${o.active === true || o.active === 'true' ? `<b style="color:#ff4d4f">溢流中</b> · 已溢流 ${escapeHtml(o.dur)} min / ${escapeHtml(o.vol)} m³` : (o.dryFlow === true || o.dryFlow === 'true' ? '<b style="color:#ffc53d">晴天出流·高风险</b>' : '常规监控')}`
+        onClick: f => {
+          const overflow = sitRef.current?.overflows?.items?.find(item => String(item.id) === String(f.properties.id))
+          if (!overflow) return
+          const active = overflow.active === true || overflow.active === 'true'
+          const dryFlow = overflow.dryFlow === true || overflow.dryFlow === 'true'
+          setZone(null); setHhPop(null); setMapPick({ title: '溢流口 ' + (overflow.code || ''), fields: [
+            ['受纳河道', overflow.river], ['当前状态', active ? '溢流中' : dryFlow ? '晴天出流风险' : '常规监控'],
+            ['溢流量', active && overflow.volumeM3 != null ? fmt(overflow.volumeM3, 2) + ' m³' : '--'],
+            ['持续时间', active && overflow.durationMin != null ? fmt(overflow.durationMin, 0) + ' min' : '--'],
+          ] })
         },
       }),
       bindInteraction(map, ml, ['hh-hot'], {
-        tip: f => {
-          const p = f.properties
-          return `<b style="color:#ff8f91">偷排嫌疑 · ${escapeHtml(p.name)}</b><br/>规则：${escapeHtml(p.rules)} · 评分 ${escapeHtml(p.score)}<br/>${escapeHtml(p.evidence)}`
-        },
         onClick: f => {
-          const it = hhSitRef.current?.illegalHotspots?.items?.find(x => x.householdId === f.properties.id)
-          if (it) { setZone(null); setHhPop({ ...it, id: it.householdId }) }
+          const hotspot = hhSitRef.current?.illegalHotspots?.items?.find(item => String(item.householdId) === String(f.properties.id))
+          if (hotspot) { setZone(null); setMapPick(null); setHhPop({ ...hotspot, id: hotspot.householdId }) }
         },
       }),
       bindInteraction(map, ml, ['hh-permit'], {
-        tip: f => {
-          const p = f.properties
-          return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.industry)}）<br/>许可：<b style="color:${PERMIT_COLOR[p.permit] || '#ccc'}">${escapeHtml(p.permit)}</b> · 日排 ${escapeHtml(p.dailyFlow)} m³/d`
-        },
-        onClick: f => { setZone(null); setHhPop(f.properties) },
+        onClick: f => { setZone(null); setMapPick(null); setHhPop(f.properties) },
       }),
     ]
     return () => { stopFlow(); offs.forEach(x => x()); landmarkRef.current?.remove(); landmarkRef.current = null }
@@ -339,10 +350,11 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     if (!ready || !map || !zones.data) return
     const maxL = Math.max(...zones.data.map(z => z.lengthKm), 1)
     setData(map, 'zones', fc(zoneList.map(z => {
-      const f = zoneFullnessMap.get(String(z.id))?.fullness ?? 0.35
+      const fullness = numberOrNull(zoneFullnessMap.get(String(z.id))?.fullness)
+      const riskScore = numberOrNull(z.avgRisk)
       return pointFeature(z.lng, z.lat, {
         id: z.id,
-        color: rankTab === 'full' ? fullColor(f) : riskColor(z.avgRisk + 15),
+        color: rankTab === 'full' ? (fullness == null ? '#94a3b8' : fullColor(fullness)) : (riskScore == null ? '#94a3b8' : riskColor(riskScore + 15)),
         r: (zone?.id != null && String(z.id) === String(zone.id) ? 14 : 9) + 18 * Math.sqrt(z.lengthKm / maxL),
       })
     })))
@@ -392,12 +404,29 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const overList = Array.isArray(overDischarge?.items) ? overDischarge.items : []
   const permit = hs?.permit
   const permitList = Array.isArray(permit?.due30List) ? permit.due30List : []
-  const observationCount = observations?.length || null
-  const sumN = a => (a || []).reduce((x, y) => x + y.n, 0)
-  const segLen = (o?.segments || []).reduce((x, y) => x + y.v, 0)
+  const observationCount = observations == null ? null : observations.length
+  const sumN = rows => Array.isArray(rows) && rows.every(row => numberOrNull(row?.n) != null) ? rows.reduce((sum, row) => sum + Number(row.n), 0) : null
+  const segLen = Array.isArray(o?.segments) && o.segments.every(row => numberOrNull(row?.v) != null) ? o.segments.reduce((sum, row) => sum + Number(row.v), 0) : null
   const ptRate = iotD ? iotD.rate : sd?.onlineRate?.rate ?? null
-  const pumpN = k => o?.pumpStatus?.find(x => x.k === k)?.n || 0
-  const ruralN = k => o?.rural?.find(x => x.k === k)?.n || 0
+  const pumpN = k => o?.pumpStatus?.find(x => x.k === k)?.n ?? null
+  const ruralN = k => o?.rural?.find(x => x.k === k)?.n ?? null
+  const pipeFillPct = numberOrNull(sd?.fullness?.avg) == null ? null : Number(sd.fullness.avg) * 100
+  const forebayMargins = (sd?.pumps3d || []).map(p => {
+    const level = numberOrNull(p.level), alert = numberOrNull(p.alert)
+    return level == null || alert == null ? null : alert - level
+  }).filter(value => value != null)
+  const tightestForebayMargin = forebayMargins.length ? Math.min(...forebayMargins) : null
+  const permitCounts = ['valid', 'expiring', 'expired', 'unlicensed'].map(key => numberOrNull(permit?.[key]))
+  const permitTotal = permitCounts.every(value => value != null) ? permitCounts.reduce((sum, value) => sum + value, 0) : null
+  const permitRate = permitCounts[0] != null && permitTotal > 0 ? permitCounts[0] / permitTotal * 100 : null
+  const measuredRuleStates = observations == null ? null : observations.flatMap(observation =>
+    Object.values(observation?.ruleStates || {}).filter(state => state?.source === 'measured' && state?.status === '已监测' && typeof state?.hit === 'boolean')
+  )
+  const measuredRuleHits = measuredRuleStates == null ? null : measuredRuleStates.filter(state => state.hit).length
+  const plantInLoad = numberOrNull(balance.data?.profile?.find(item => item.stage === 'plant_in')?.volume)
+  const stormState = storm.state || {}
+  const stormHydraulics = storm.hydraulics || {}
+  const rainMode = numberOrNull(stormState.rainMmH) != null && Number(stormState.rainMmH) > 0
 
   const rainO = useMemo(() => {
     const s = rain.data?.series; if (!Array.isArray(s) || !s.length) return null
@@ -480,6 +509,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   }, [rankTab, zoneTableRows, sd])
 
   const focusPoint = (lng, lat, zObj, hhObj, layerKey) => {
+    setMapPick(null)
     if (zObj) {
       setHhPop(null); setZone(zObj)
       setLayers(prev => (prev.zones ? prev : { ...prev, zones: true }))
@@ -706,12 +736,25 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
       right={panelsOpen ? right : null} />
     <div className="drh-mid drh-layout-responsive" style={{ left: panelsOpen ? COL_WIDTH + 14 : 14, right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <HudKpis>
-        <HudKpi k="排水管网" icon="pipe" v={segLen || null} n={0} unit="km" sub={`${fmt(sumN(o?.segments), 0)} 段 · ${o?.zones ?? '--'} 片区`} />
-        <HudKpi k="泵站调蓄(3D)" icon="pump" v={o ? sumN(o.pumps) : null} n={0} unit="座" sub={`运行 ${pumpN('running')} · 故障 ${pumpN('fault')}`} glow={pumpN('fault') ? 'danger' : undefined} />
-        <HudKpi k="CSO 溢流 / 混接" icon="drop" v={sd?.overflows?.total ?? null} n={0} unit="个" sub={`溢流中 ${sd?.overflows?.activeCount ?? 0} · 风险 ${sd?.overflows?.riskCount ?? 0}`} glow={sd?.overflows?.activeCount ? 'danger' : undefined} />
+        <HudKpi k="排水管网" icon="pipe" v={segLen} n={0} unit="km" sub={`${fmt(sumN(o?.segments), 0)} 段 · ${o?.zones ?? '--'} 片区`} />
+        <HudKpi k="泵站调蓄" icon="pump" v={o ? sumN(o.pumps) : null} n={0} unit="座" sub={`运行 ${fmt(pumpN('running'), 0)} · 故障 ${fmt(pumpN('fault'), 0)}`} glow={pumpN('fault') ? 'danger' : undefined} />
+        <HudKpi k="CSO 溢流 / 混接" icon="drop" v={sd?.overflows?.total ?? null} n={0} unit="个" sub={`溢流中 ${sd?.overflows?.activeCount ?? '--'} · 风险 ${sd?.overflows?.riskCount ?? '--'}`} glow={sd?.overflows?.activeCount ? 'danger' : undefined} />
         <HudKpi k="排水户态势" icon="building" v={o?.households} n={0} unit="户" sub={`偷排热点 ${nullableCount(hs?.illegalHotspots?.total, hs?.illegalHotspots)} · 异常许可 ${fmt(o?.permitBad, 0)}`} glow={hs?.illegalHotspots?.total != null && hs.illegalHotspots.total > 0 ? 'warn' : undefined} />
         <HudKpi k="监测点在线率" kind="gauge" v={ptRate} pct={ptRate} unit="%" ringColor="var(--hud-ok)" sub={`超限 ${o?.pointsOver ?? '--'} 点 · 泵组故障 ${fmt(o?.pumpDevFault, 0)}`} />
       </HudKpis>
+      <section className="drh-float" aria-label="厂网统筹链条与晴雨工况" style={{ gap: 8 }}>
+        <div className="drh-bar" style={{ marginBottom: 0 }}>
+          <b style={{ color: 'var(--hud-t1)' }}>厂网统筹链条</b><span className="drh-sp" />
+          <HudTag c={rainMode ? 'amber' : 'cyan'}>{rainMode ? `雨天情景 · ${fmt(stormState.rainMmH, 0)} mm/h` : '晴天 / 无雨基线'}</HudTag>
+        </div>
+        <div className="drh-chain-summary">
+          <div className="drh-chain-node"><span>1 · 管网充满度分布</span><strong>{pipeFillPct == null ? '--' : `${fmt(pipeFillPct, 0)}%`}</strong><small>片区均值 · 高充满度片区 {sd?.fullness?.over80Zones ?? '--'}</small></div>
+          <div className="drh-chain-node"><span>2 · 泵站前池裕度</span><strong>{tightestForebayMargin == null ? '--' : `${tightestForebayMargin > 0 ? '+' : ''}${fmt(tightestForebayMargin, 2)} m`}</strong><small>{forebayMargins.length ? `已接入液位与警戒线 ${forebayMargins.length} 站 · 取最小余量` : '液位或警戒线缺测'}</small></div>
+          <div className="drh-chain-node"><span>3 · 排水户预处理合规</span><strong>{permitRate == null ? '--' : `${fmt(permitRate, 1)}%`}</strong><small>有效许可占比 · 预处理设施运行数据未接入</small><small>实测规则异常 {measuredRuleHits == null ? '--' : measuredRuleHits} / 已评估 {measuredRuleStates?.length ?? '--'}</small></div>
+          <div className="drh-chain-node"><span>4 · 末端入厂负荷</span><strong>{plantInLoad == null ? '--' : `${fmt(plantInLoad, 2)} ${balance.data?.window?.unit || '万m³'}`}</strong><small>{balance.data?.window?.hours == null ? '平衡窗口缺测' : `厂网负荷平衡 · ${balance.data.window.hours} h`}</small></div>
+        </div>
+        {rainMode && <div className="drh-chain-condition"><span>雨天本地推演 · 与实测告警分开</span><span>管网充盈 {numberOrNull(stormHydraulics.pipe?.fillRatio) == null ? '--' : `${fmt(Number(stormHydraulics.pipe.fillRatio) * 100, 0)}%`}</span><span>建议启泵 {numberOrNull(stormHydraulics.pump?.activePumpRatio) == null ? '--' : `${fmt(Number(stormHydraulics.pump.activePumpRatio) * 100, 0)}%`}</span><span>进厂负荷增幅 {numberOrNull(stormHydraulics.dispatch?.plantLoadBoostPct) == null ? '--' : `+${fmt(stormHydraulics.dispatch.plantLoadBoostPct, 0)}%`}</span></div>}
+      </section>
       <div className="drh-row">
         <div className="drh-float" style={{ flex: 1, padding: '6px 10px' }}>
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
@@ -753,9 +796,9 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
       </div>
       {balanceOpen && <PipelineBalance balance={balance.data} loading={balance.loading} error={balance.error} zoneCount={o?.zones} pumps={sd?.pumps3d} trunkLoad={sd?.fullness?.avg != null ? sd.fullness.avg * 100 : null} />}
     </div>
-    {zone && <div className="hud-map-popup drh-pop" style={{ right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
+    {zone && <div className="hud-map-popup drh-pop" role="dialog" aria-label="排水片区详情">
       <div className="drh-pop-h"><span>{zone.name} <span className="t-muted" style={{ fontSize: 12, fontWeight: 400 }}>{zone.district}</span></span>
-        <span className="drh-x" onClick={() => setZone(null)} title="关闭"><Icon n="x" s={14} /></span></div>
+        <button type="button" className="drh-x" onClick={() => setZone(null)} title="关闭" aria-label="关闭片区详情"><Icon n="x" s={14} /></button></div>
       <HudKv cols={3} items={[
         { k: '管网', v: zone.lengthKm, unit: 'km', n: 1 },
         { k: '高风险', v: zone.highRisk, unit: '段', n: 0, color: 'var(--hud-orange)' },
@@ -765,9 +808,9 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
         { k: '排口', v: zone.outfalls, unit: '个', n: 0 },
       ]} />
     </div>}
-    {hhPop && <div className="hud-map-popup drh-pop" style={{ right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
+    {hhPop && <div className="hud-map-popup drh-pop" role="dialog" aria-label="排水户详情">
       <div className="drh-pop-h"><span>{hhPop.name}</span>
-        <span className="drh-x" onClick={() => setHhPop(null)} title="关闭"><Icon n="x" s={14} /></span></div>
+        <button type="button" className="drh-x" onClick={() => setHhPop(null)} title="关闭" aria-label="关闭排水户详情"><Icon n="x" s={14} /></button></div>
       <div className="drh-bar" style={{ marginBottom: 4 }}>
         <span className="t-muted">{hhPop.industry} · {hhPop.level || '排水户'}</span>
         {hhPop.permit && permitTag(hhPop.permit)}
@@ -779,6 +822,10 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
         { k: '电导率', v: hhPop.conductivity, unit: 'μS/cm', n: 0 },
         { k: '瞬时排水', v: hhPop.flow ?? hhPop.dailyFlow, unit: hhPop.flow != null ? 'm³/h' : 'm³/d', n: 1 },
       ]} />
+    </div>}
+    {mapPick && <div className="hud-map-popup drh-pop" role="dialog" aria-label="排水地图详情">
+      <div className="drh-pop-h"><span>{mapPick.title}</span><button type="button" className="drh-x" onClick={() => setMapPick(null)} title="关闭" aria-label="关闭地图详情"><Icon n="x" s={14} /></button></div>
+      <div className="drh-selection-grid">{mapPick.fields.map(([label, value]) => <div className="drh-selection-cell" key={label}>{label}<b>{value == null || value === '' ? '--' : value}</b></div>)}</div>
     </div>}
   </HudStage>
 }

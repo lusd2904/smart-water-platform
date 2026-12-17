@@ -14,7 +14,7 @@ import { useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import ScadaDiagram from './pump/ScadaDiagram'
 import { EnergyMetrics, EnergyRank, OverflowEvents, OverflowSummary, PumpLedgerTable, resolvePumpLedgerRow } from './pump/DR4Panels'
-import { measuredValid, metaText, metricNumber, metricText, overflowCounts, overflowState } from './pump/dr4'
+import { energyEligible, measuredValid, metaText, metricNumber, metricText, overflowCounts, overflowState } from './pump/dr4'
 import PumpQHPanel from './pump/PumpQHPanel'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
 import './drainage.css'
@@ -26,11 +26,20 @@ const SIZE = 12
 const DEV_TAG = { running: ['green', '运行'], stopped: ['gray', '备用'], standby: ['gray', '待机'], fault: ['red', '故障'], maintain: ['yellow', '检修'], offline: ['gray', '离线'] }
 const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c={c}>{t}</HudTag> }
 const pumpColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
+const numberOrNull = value => value == null || value === '' || typeof value === 'boolean' || !Number.isFinite(Number(value)) ? null : Number(value)
+const firstNumber = (...values) => values.map(numberOrNull).find(value => value != null) ?? null
+const median = values => {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
+  if (!sorted.length) return null
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
 
 export default function Pump() {
   const [f, setF] = useState({ kind: '' })
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
+  const [mapPopup, setMapPopup] = useState(null)
   const [videoModal, setVideoModal] = useState(null)
   const [stageMode, setStageMode] = useState('map')
   const [panelsFolded, setPanelsFolded] = useState(false)
@@ -84,11 +93,10 @@ export default function Pump() {
     const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
     const offs = [
       bindInteraction(map, ml, ['pumps'], {
-        tip: f => { const p = f.properties; return `<b>${escapeHtml(p.code)} · ${escapeHtml(p.name)}</b><br/>${escapeHtml(PUMP_KIND[p.kind] || p.kind)} · ${escapeHtml(PUMP_STATUS[p.status] || p.status)} · 前池 ${escapeHtml(p.level)} m` },
-        onClick: f => { const p = allRef.current.find(x => x.id === f.properties.id); if (p) setSel(p) },
+        onClick: f => { const p = allRef.current.find(x => String(x.id) === String(f.properties.id)); if (p) { setSel(p); setMapPopup({ kind: 'station', station: p }) } },
       }),
       bindInteraction(map, ml, ['cso-wells'], {
-        tip: f => { const o = f.properties; return '<b>' + escapeHtml(o.well) + '</b>（' + escapeHtml(o.river) + '）<br/>' + escapeHtml(o.stateLabel) + ' · 体积 ' + escapeHtml(o.vol) + ' · 历时 ' + escapeHtml(o.dur) + '<br/>' + escapeHtml(o.meta) },
+        onClick: f => setMapPopup({ kind: 'overflow', event: f.properties }),
       }),
     ]
     return () => { stopFlow(); offs.forEach(x => x()) }
@@ -233,6 +241,17 @@ export default function Pump() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [stationSourceList, sc, scadaCacheVer, levelPtMap, unitDevsMap, storageMap, energyRankMap])
+  const selectedLedger = ledgerRows.find(row => String(row.id) === String(sel?.id))
+  const stationUnits = sc?.pumps?.length
+    ? sc.pumps
+    : (devs.data?.list || []).filter(device => /泵|pump/i.test([device.category, device.name].filter(Boolean).join(' ')))
+  const runningUnitCount = stationUnits.length ? stationUnits.filter(unit => unit.status === 'running').length : selectedLedger?.runningPumps
+  const totalUnitCount = stationUnits.length || selectedLedger?.totalPumps
+  const faultUnitCount = stationUnits.length ? stationUnits.filter(unit => unit.status === 'fault').length : null
+  const energyBenchmarkValues = (ed?.energyRank || []).filter(energyEligible).map(record => metricNumber(record, 'unitKwhPerKm3')).filter(Number.isFinite)
+  const energyBenchmark = median(energyBenchmarkValues)
+  const selectedEnergy = sc?.energy || energyRankMap.get(String(sel?.id))
+  const selectedUnitEnergy = energyEligible(selectedEnergy) ? metricNumber(selectedEnergy, 'unitKwhPerKm3') : null
 
   const filteredRows = useMemo(() => (
     f.kind ? ledgerRows.filter(row => row.kind === f.kind) : ledgerRows
@@ -274,7 +293,7 @@ export default function Pump() {
         }))} onItem={a => { const found = allRef.current.find(p => p.id === a.x.id); if (found) setSel(found) }} />
       </div>)}
     </HudPanel>
-    <HudPanel title={{ list: '泵站列表', overflow: '截流与溢流记录（B03）', prelower: '雨前预降建议（B05）' }[leftBotTab]} icon="list"
+    <HudPanel title={{ list: '泵站列表', overflow: '截流与溢流记录', prelower: '雨前预降建议' }[leftBotTab]} icon="list"
       ext={<HudSeg items={[{ k: 'list', t: '列表' }, { k: 'overflow', t: '溢流' }, { k: 'prelower', t: '预降' }]} value={leftBotTab} onChange={setLeftBotTab} />} flex={1}>
       {leftBotTab === 'list' && <>
         <div className="drh-bar" style={{ marginBottom: 6 }}>
@@ -301,11 +320,18 @@ export default function Pump() {
   </>
 
   const right = <>
-    <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 4 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} className="dr-pump-station-panel" style={{ flex: 'none' }}>
-      {sc && <div className="drh-bar"><HudTag c={sc.forebay?.isDemo ? 'orange' : 'green'}>{sc.forebay?.isDemo ? '演示/估算' : 'IoT 液位'}</HudTag><span className="drh-hint">source: {sc.forebay?.source || 'unknown'} · 非现场 SCADA 实测</span></div>}
+    <HudPanel title={sel ? `${sel.name} · 单站组态与安防` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 4 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} className="dr-pump-station-panel" style={{ flex: 'none' }}>
+      {sc && <div className="drh-bar"><HudTag c={sc.forebay?.isDemo ? 'orange' : 'cyan'}>{sc.forebay?.source === 'missing' ? '液位缺测' : sc.forebay?.isDemo ? '演示 / 估算' : ['iot', 'measured'].includes(sc.forebay?.source) ? 'IoT 液位' : '液位来源待核实'}</HudTag><span className="drh-hint">{sc.forebay?.asOf ? `截至 ${tsLabel(sc.forebay.asOf)}` : '采样时间缺测'}</span></div>}
       <ScadaDiagram sel={sel} scada={sc} gasPoint={gasPts[0]} onOpenVideo={setVideoModal} />
+      {sel && <div className="drh-selection-grid" aria-label="泵组运行与能耗核查" style={{ marginTop: 8 }}>
+        <div className="drh-selection-cell">泵组运行组合<b>{runningUnitCount == null && totalUnitCount == null ? '--' : (runningUnitCount == null ? '--' : runningUnitCount) + '/' + (totalUnitCount == null ? '--' : totalUnitCount) + ' 台'}</b></div>
+        <div className="drh-selection-cell">故障泵组<b>{faultUnitCount == null ? '--' : faultUnitCount + ' 台'}</b></div>
+        <div className="drh-selection-cell">前池安全裕度<b style={{ color: selectedLedger?.marginM == null ? 'var(--hud-t3)' : selectedLedger.marginM <= 0 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{selectedLedger?.marginM == null ? '--' : fmt(selectedLedger.marginM, 2) + ' m'}</b></div>
+        <div className="drh-selection-cell">吨水提升电耗 / 对标<b>{selectedUnitEnergy == null ? '--' : fmt(selectedUnitEnergy, 2) + ' / ' + (energyBenchmark == null ? '--' : fmt(energyBenchmark, 2))}</b></div>
+        <div className="drh-hint" style={{ gridColumn: '1 / -1' }}>裕度 = 警戒液位 − 当前液位；吨水电耗单位 kWh/千m³，对标为 {energyBenchmarkValues.length} 个有效实测返回项的中位数。当前来源：{selectedEnergy ? metaText(selectedEnergy) : '缺测'}</div>
+      </div>}
     </HudPanel>
-    <HudPanel title={{ ops: '扬程单耗与峰谷分析（B04·B06）', level: '前池液位（近72h）', rank: '扬程单耗排行（B04）', gas: 'H₂S 气体监测', dev: '泵组设备明细', qh: '启停控制与 Q-H 效率工况' }[rightBotTab]}
+    <HudPanel title={{ ops: '吨水提升电耗与峰谷分析', level: '前池液位（近72h）', rank: '扬程单耗排行', gas: 'H₂S 气体监测', dev: '泵组设备明细', qh: '泵组开停组合与 Q-H 工况' }[rightBotTab]}
       icon={rightBotTab === 'gas' ? 'flask' : rightBotTab === 'rank' ? 'chart' : rightBotTab === 'dev' ? 'wrench' : 'zap'}
       flex={1}>
       <div className="dr-pro-tabs">{[{ k: 'qh', t: 'Q-H启停' }, { k: 'ops', t: '单耗峰谷' }, { k: 'rank', t: '排行' }, { k: 'level', t: '液位' }, { k: 'gas', t: 'H₂S' }, { k: 'dev', t: '泵组' }].map(tab => <button key={tab.k} type="button" className={'hud-btn ghost sm' + (rightBotTab === tab.k ? ' dr-pro-tab-active' : '')} aria-pressed={rightBotTab === tab.k} onClick={() => setRightBotTab(tab.k)}>{tab.t}</button>)}</div>
@@ -330,6 +356,10 @@ export default function Pump() {
   </>
 
   const stageStation = sel || list.data?.list?.[0] || all.data?.list?.[0]
+  const popupStation = mapPopup?.kind === 'station' ? mapPopup.station : null
+  const popupLevel = firstNumber(popupStation?.levelM, popupStation?.level, popupStation?.forebayLevelM)
+  const popupAlert = firstNumber(popupStation?.alertLevelM, popupStation?.alertLevel, popupStation?.warnLevel)
+  const popupMargin = popupLevel == null || popupAlert == null ? null : popupAlert - popupLevel
   const pumpSuggestPct = Math.round((stormHydraulics?.pump?.activePumpRatio ?? 0.25) * 100)
   const wetwellRiseM = stormHydraulics?.pump?.wetwellRiseM ?? 0
   const storageFillPct = Math.round(stormHydraulics?.pump?.storageFillPct ?? 10)
@@ -392,6 +422,21 @@ export default function Pump() {
         <span className="drh-lg"><i className="dot" style={{ background: '#7a9ab8' }} />待机</span>
         <span className="drh-lg"><i className="dot" style={{ background: '#ff4d4f' }} />故障/溢流中</span>
       </div></div>
+      {mapPopup && <div className="hud-map-popup drh-pop" role="dialog" aria-label={popupStation ? '泵站地图详情' : '溢流事件地图详情'}>
+        <div className="drh-pop-h"><span>{popupStation?.name || mapPopup.event?.well || '截流与溢流事件'}</span><button type="button" className="drh-x" onClick={() => setMapPopup(null)} title="关闭" aria-label="关闭地图详情"><Icon n="x" s={14} /></button></div>
+        {popupStation ? <div className="drh-selection-grid">
+          <div className="drh-selection-cell">站点类型<b>{PUMP_KIND[popupStation.kind] || popupStation.kind || '--'}</b></div>
+          <div className="drh-selection-cell">运行状态<b>{PUMP_STATUS[popupStation.status] || popupStation.status || '--'}</b></div>
+          <div className="drh-selection-cell">前池液位<b>{popupLevel == null ? '--' : fmt(popupLevel, 2) + ' m'}</b></div>
+          <div className="drh-selection-cell">至警戒液位裕度<b>{popupMargin == null ? '--' : fmt(popupMargin, 2) + ' m'}</b></div>
+        </div> : <div className="drh-selection-grid">
+          <div className="drh-selection-cell">受纳水体<b>{mapPopup.event?.river || '--'}</b></div>
+          <div className="drh-selection-cell">事件状态<b>{mapPopup.event?.stateLabel || '--'}</b></div>
+          <div className="drh-selection-cell">观测体积<b>{mapPopup.event?.vol || '--'}</b></div>
+          <div className="drh-selection-cell">持续时间<b>{mapPopup.event?.dur || '--'}</b></div>
+        </div>}
+        {mapPopup.event?.meta && <div className="drh-hint">{mapPopup.event.meta}</div>}
+      </div>}
     </HudStage>
     {stageMode === '3d' && stageStation && <div className="dr4-safe-overlay">
       <Suspense fallback={<div className="hud-empty">站内 3D 孪生加载中…</div>}>

@@ -15,7 +15,7 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useManholes, drainageLod, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter, minDiaOf } from './geo3d'
 import {
-  NetTopDetail, NetBottomAnalysis, NetSensorPanel, NetHealthChart, QualityNodePopup,
+  NetTopDetail, NetBottomAnalysis, NetSensorPanel, NetHealthChart, QualityNodePopup, NetSegmentPopup,
 } from './network/NetPanels'
 import './drainage.css'
 import './drainage-hud.css'
@@ -177,6 +177,8 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const [fac, setFac] = useState(null)
   const [sel, setSel] = useState(null)
   const [selSensor, setSelSensor] = useState(null)
+  const [mapDetail, setMapDetail] = useState(null)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [riskPage, setRiskPage] = useState(1)
   const risk = useApi(() => api.segments({ sort: 'risk', page: 1, size: 500 }), [])
 
@@ -192,7 +194,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const focusedQuery = useRef('')
 
   const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show), perspectiveRef = useRef(perspective)
-  const pickCtl = useRef(null), popRef = useRef(null), fitted = useRef(false), sensorRef = useRef([]), landmarkRef = useRef(null)
+  const pickCtl = useRef(null), fitted = useRef(false), sensorRef = useRef([]), landmarkRef = useRef(null)
   lowRef.current = m.lowEnd; hdRef.current = health.data; showRef.current = show; sensorRef.current = sensors.data?.items || []
   perspectiveRef.current = perspective
 
@@ -222,38 +224,22 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     addPointLayer(map, 'trace-hh', { data: EMPTY_FC, color: '#ff8a3d', radius: 5, strokeColor: '#ffffff', strokeWidth: 1.2, opacity: 1 })
     addPointLayer(map, 'trace-pts', { data: EMPTY_FC, color: ['get', 'c'], radius: ['get', 'r'], strokeColor: ['get', 'sc'], strokeWidth: 2, opacity: 1 })
 
-    popRef.current = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'm3d-tt', maxWidth: '320px' })
     const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
     const offs = [
-      bindInteraction(map, ml, ['net-hit'], {
-        tip: f => { const p = f.properties || {}; return `<b>${escapeHtml(p.kind)} · DN${escapeHtml(p.diameter)}</b><br/>${escapeHtml(p.level)} · 坡度 ${escapeHtml(p.slope)}‰ · 流向 ${escapeHtml(p.flowTo)}<br/>${escapeHtml(p.material)} · 汇水分区 ${escapeHtml(p.zoneId)}` },
-        onClick: (f, ll) => act.current.pickAt?.(ll),
-      }),
-      bindInteraction(map, ml, ['zones'], {
-        tip: f => {
-          const z = hdRef.current?.zones?.find(x => x.zoneId === f.properties.zoneId); if (!z) return null
-          const gc = GRADE_COLOR[z.grade] || '#8aa'
-          return `<b>${escapeHtml(z.zone)}</b>（${escapeHtml(z.plant)}）<br/>健康指数 <b style="color:${gc}">${fmt(z.score, 0)} · ${escapeHtml(z.grade)}级</b><br/>缺陷密度 ${fmt(z.density, 1)} 处/km · 平均风险 ${fmt(z.avgRisk, 0)}`
-        },
-        onClick: f => { const z = hdRef.current?.zones?.find(x => x.zoneId === f.properties.zoneId); if (z) act.current.pickZone?.(z) },
-      }),
+      bindInteraction(map, ml, ['net-hit'], { onClick: (f, ll) => act.current.pickAt?.(ll) }),
+      bindInteraction(map, ml, ['zones'], { onClick: f => { const zone = hdRef.current?.zones?.find(item => String(item.zoneId) === String(f.properties.zoneId)); if (zone) act.current.pickZone?.(zone) } }),
       bindInteraction(map, ml, ['pipe-sensors'], {
-        tip: f => {
-          const p = f.properties
-          return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.subKind)}）<br/>${p.alarm === true || p.alarm === 'true' ? `<b style="color:#ff4d4f">${escapeHtml(p.alarmReason)}</b>` : '状态正常 · 点击查看详参'}`
-        },
-        onClick: f => { const s = sensorRef.current.find(x => x.id === f.properties.id); if (s) setSelSensor(s) },
+        onClick: f => { const s = sensorRef.current.find(x => x.id === f.properties.id); if (s) { setSel(null); setMapDetail(null); setProfileOpen(false); setSelSensor(s) } },
       }),
       bindInteraction(map, ml, ['cc-pts'], {
-        tip: f => { const p = f.properties; return `<b>混错接 ${escapeHtml(p.code)}</b>（${escapeHtml(p.status)}）<br/>${escapeHtml(p.kind)} · ${escapeHtml(p.trigger)}` },
+        onClick: f => { const p = f.properties || {}; setSel(null); setSelSensor(null); setProfileOpen(false); setMapDetail({ title: `混错接点 ${p.code || ''}`, fields: [['类型', p.kind], ['触发判据', p.trigger], ['整改状态', p.status]] }) },
       }),
-      bindInteraction(map, ml, ['pumps'], { tip: f => { const p = f.properties; return `${escapeHtml(p.name)}<br/>${escapeHtml(PUMP_KIND[p.kind] || p.kind)} · ${escapeHtml(PUMP_STATUS[p.status] || p.status)} · 前池 ${escapeHtml(p.level)}m` } }),
-      bindInteraction(map, ml, ['outs'], { tip: f => { const o = f.properties; return `${escapeHtml(o.code)} · ${escapeHtml(OUT_KIND[o.kind] || o.kind)}<br/>${escapeHtml(o.river)}${o.dryFlow === true || o.dryFlow === 'true' ? '<br/><b style="color:#ff4d4f">晴天出流·疑似混接</b>' : ''}` } }),
-      bindInteraction(map, ml, ['manholes'], { tip: f => { const h = f.properties; return `${escapeHtml(h.code)} · ${escapeHtml(h.kind)}<br/>${escapeHtml(MANHOLE_STATUS[h.status] || h.status)}${h.depth != null && h.depth !== 'null' ? ` · 井深 ${escapeHtml(h.depth)}m` : ''}` } }),
-      bindInteraction(map, ml, ['trace-hh'], { tip: f => `<b>上游排水户：${escapeHtml(f.properties.name)}</b><br/>${escapeHtml(f.properties.industry)} · 风险 ${escapeHtml(f.properties.risk)} · ${escapeHtml(f.properties.dailyFlow)} m³/d` }),
-      bindInteraction(map, ml, ['trace-pts'], { tip: f => f.properties.tip || null }),
+      bindInteraction(map, ml, ['pumps'], { onClick: f => { const p = f.properties || {}; setSel(null); setSelSensor(null); setProfileOpen(false); setMapDetail({ title: p.name || '泵站详情', fields: [['泵站类型', PUMP_KIND[p.kind] || p.kind], ['运行状态', PUMP_STATUS[p.status] || p.status], ['前池液位', p.level == null ? '--' : `${p.level} m`], ['运行组合', p.runningPumps == null || p.pumpCount == null ? '--' : `${p.runningPumps}/${p.pumpCount} 台`]] }) } }),
+      bindInteraction(map, ml, ['outs'], { onClick: f => { const o = f.properties || {}; setSel(null); setSelSensor(null); setProfileOpen(false); setMapDetail({ title: `排口 ${o.code || ''}`, fields: [['类型', OUT_KIND[o.kind] || o.kind], ['受纳水体', o.river], ['旱天出流', o.dryFlow == null ? '--' : o.dryFlow ? '有风险' : '未见'], ['核查建议', o.dryFlow ? '优先核查混接' : '常态监测']] }) } }),
+      bindInteraction(map, ml, ['manholes'], { onClick: f => { const h = f.properties || {}; setSel(null); setSelSensor(null); setProfileOpen(false); setMapDetail({ title: h.code || '检查井详情', fields: [['井型', h.kind], ['运行状态', MANHOLE_STATUS[h.status] || h.status], ['井深', h.depth == null || h.depth === 'null' ? '--' : `${h.depth} m`], ['管网定位', '已选中']] }) } }),
+      bindInteraction(map, ml, ['trace-hh'], { onClick: f => { const h = f.properties || {}; setSel(null); setSelSensor(null); setProfileOpen(false); setMapDetail({ title: `上游排水户 ${h.name || ''}`, fields: [['行业', h.industry], ['风险等级', h.risk], ['日排水量', h.dailyFlow == null ? '--' : `${h.dailyFlow} m³/d`]] }) } }),
     ]
-    return () => { stopFlow(); offs.forEach(f => f()); popRef.current?.remove(); popRef.current = null; pickCtl.current?.abort(); landmarkRef.current?.remove(); landmarkRef.current = null }
+    return () => { stopFlow(); offs.forEach(f => f()); pickCtl.current?.abort(); landmarkRef.current?.remove(); landmarkRef.current = null }
   }, [ready, map, ml])
 
   useEffect(() => {
@@ -275,8 +261,8 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
 
   useEffect(() => {
     if (!ready || !map || !fac) return
-    setData(map, 'pumps', fc(fac.pumps.filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, { c: pumpColor(p.status), name: p.name, kind: p.kind, status: p.status, level: p.level }))))
-    setData(map, 'outs', fc(fac.outfalls.filter(o => o.lng && o.lat).map(o => pointFeature(o.lng, o.lat, { c: o.dryFlow ? '#ff4d4f' : o.kind === 'plant' ? '#b37feb' : '#3ff2ff', sc: o.dryFlow ? '#ffffff' : '#021028', code: o.code, kind: o.kind, river: o.river, dryFlow: !!o.dryFlow }))))
+    setData(map, 'pumps', fc(fac.pumps.filter(p => p.lng && p.lat).map(p => pointFeature(p.lng, p.lat, { id: p.id, c: pumpColor(p.status), name: p.name, kind: p.kind, status: p.status, level: p.level, alertLevel: p.alertLevel, runningPumps: p.runningPumps, pumpCount: p.pumpCount }))))
+    setData(map, 'outs', fc(fac.outfalls.filter(o => o.lng && o.lat).map(o => pointFeature(o.lng, o.lat, { id: o.id, c: o.dryFlow ? '#ff4d4f' : o.kind === 'plant' ? '#b37feb' : '#3ff2ff', sc: o.dryFlow ? '#ffffff' : '#021028', code: o.code, kind: o.kind, river: o.river, dryFlow: o.dryFlow }))))
     if (!fitted.current) {
       fitted.current = true
       const pts = [...fac.pumps, ...fac.outfalls].filter(p => p.lng && p.lat).map(p => [p.lng, p.lat])
@@ -368,6 +354,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
 
   // 选中管段 → 调用 trace-ext（N08 + X39 水质指纹）
   const pick = useCallback((id, lngLat, segment = null) => {
+    setSelSensor(null); setMapDetail(null); setProfileOpen(false)
     setSel({ id, lngLat, segment, trace: null })
     dapi.netTraceExt(id).then(t => setSel(s => s?.id === id ? { ...s, trace: t } : s))
       .catch(e => setSel(s => s?.id === id ? { ...s, err: e.message } : s))
@@ -409,7 +396,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     if (!t) {
       ;['trace-glow', 'trace-line', 'trace-seg', 'trace-up', 'trace-hh-link'].forEach(i => setData(map, i, EMPTY_FC))
       ;['trace-pts', 'trace-hh'].forEach(i => setData(map, i, EMPTY_FC))
-      popRef.current?.remove(); return
+      return
     }
     const s = t.segment
     const path = [[s.lng1, s.lat1], [s.lng2, s.lat2], ...(t.downstream || []).map(x => [x.lng2, x.lat2])]
@@ -427,8 +414,6 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
       pointFeature(s.lng1, s.lat1, { c: '#ff8a3d', sc: '#ffffff', r: 6, tip: `起点 ${escapeHtml(s.code)}` }),
       pointFeature(end[0], end[1], { c: '#021028', sc: '#3ff2ff', r: 8, tip: endTip }),
     ]))
-    const html = `<b style="color:#38bdf8">${escapeHtml(s.code)}</b> ${escapeHtml(KIND_NET[s.kind] || s.kind)}管 DN${escapeHtml(s.diameter)}<br/>${escapeHtml(s.road)} · 风险 <b style="color:${riskColor(s.risk)}">${fmt(s.risk, 0)}</b><br/>上游井 <b>${fmt(t.upstreamManholes, 0)}</b> 座 · 排水户 <b>${fmt(t.upstreamHouseholds, 0)}</b> 户`
-    popRef.current?.setLngLat(sel.lngLat || [s.lng1, s.lat1]).setHTML(html).addTo(map)
   }, [ready, map, sel?.trace])
 
   const focusSeg = s => {
@@ -474,8 +459,8 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   }, [ready, map, geo, mhList, health.data, focus.householdId, focus.manholeId, focus.pipeId, focus.segmentId, focus.zoneId, focus.hasCoordinates, focus.lng, focus.lat])
 
   const st = stats.data, hd = health.data, an = analysis.data, dg = diagnose.data
-  const len = k => st?.segments?.find(x => x.k === k)?.len || 0
-  const totalLen = len('WS') + len('YS') + len('HL')
+  const len = k => st?.segments?.find(x => x.k === k)?.len ?? null
+  const totalLen = st?.segments ? ['WS', 'YS', 'HL'].reduce((sum, key) => sum + (Number(len(key)) || 0), 0) : null
   const cctv = st?.cctv || []
   const pieO = useMemo(() => st && ({ ...pieOpt(st.segments.map(x => ({ name: (KIND_NET[x.k] || x.k) + '管', value: +x.len.toFixed(1), itemStyle: { color: NET_COLOR[x.k] } })), { center: ['32%', '52%'], grid: { left: 12, right: 12, top: 18, bottom: 18, containLabel: true } }), animation: false }), [st])
   const cctvO = useMemo(() => st && ({ ...barOpt(cctv.map(x => x.k + '级'), [
@@ -498,7 +483,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
         <div style={{ flex: 1, minHeight: 0 }}>{chartO ? <HudChart option={chartO} /> : <div className="hud-skel" style={{ height: 170 }} />}</div>
       </> : <NetTopDetail tab={leftTopTab} analysis={an} diagnose={dg} onFocusSeg={focusSeg} onFocusPoint={focusPoint} />}
     </HudPanel>
-    <HudPanel title="管网运行分析（N01–N04）" icon="shield"
+    <HudPanel title="管网运行分析" icon="shield"
       ext={<HudSeg items={[{ k: 'health', t: '健康' }, { k: 'full', t: '充满度' }, { k: 'infil', t: '晴雨比' }, { k: 'cc', t: '混接' }, { k: 'silt', t: '淤积' }]} value={leftBotTab} onChange={setLeftBotTab} />} flex={1}>
       {leftBotTab === 'health' ? <>
         {hd?.ai && <HudAiCard {...aiProps(hd.ai)} style={{ flex: 'none', marginBottom: 8 }} />}
@@ -564,7 +549,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
       </>}
       {rightTab === 'sensors' && <NetSensorPanel sensors={sensors.data} sensorKind={sensorKind} setSensorKind={setSensorKind} onSelectSensor={setSelSensor} onFocusPoint={focusPoint} />}
     </HudPanel>
-    <HudPanel title="上下游追溯到户与指纹匹配（N08·X39）" icon="route"
+    <HudPanel title="上下游追溯到户与水质指纹" icon="route"
       ext={sg && riskTag(sg.risk)} flex={1}>
       {!sel && <div className="hud-empty">点击地图管段或上方高风险段，追溯至排水户与排口</div>}
       {sel && !t && !sel.err && <div className="hud-skel" style={{ height: 150 }} />}
@@ -579,7 +564,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
         ]} />
         <div className="drh-hint">去向：{t.outfall?.id ? <b className="t-cyan">排口 {t.outfall.code}（{OUT_KIND[t.outfall.kind]}，入 {t.outfall.river}）</b> : <b className="t-cyan">{sg.kind === 'WS' ? '汇入污水厂主干' : '追溯至末端'}</b>}</div>
         {t.fingerprintMatches?.length > 0 && <div style={{ fontSize: 11, color: 'var(--hud-t2)' }}>
-          <b>邻近水质节点 {t.nearestQualityNode?.code} 指纹匹配（X39）：</b>
+          <b>邻近水质节点 {t.nearestQualityNode?.code} 指纹匹配：</b>
           <div className="drh-bar" style={{ marginTop: 4, marginBottom: 2 }}>
             {t.fingerprintMatches.map(fp => <HudTag key={fp.code} c={fp.similarity >= 80 ? 'orange' : 'cyan'}>{fp.industry}·{fp.name} {fmt(fp.similarity, 0)}%</HudTag>)}
           </div>
@@ -605,7 +590,8 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
       </div>
       {panelsOpen && <aside aria-label="管网右侧风险追溯面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{right}</aside>}
     </div>
-    {sel && <Suspense fallback={null}><PipeProfileDrawer segment={{ id: sel.id, ...sel.segment, ...sel.trace?.segment }} manholes={mhList} onClose={() => setSel(null)} /></Suspense>}
+    <NetSegmentPopup selection={sel} onClose={() => { setSel(null); setProfileOpen(false) }} onOpenProfile={() => setProfileOpen(true)} />
+    {sel && profileOpen && <Suspense fallback={null}><PipeProfileDrawer segment={{ id: sel.id, ...sel.segment, ...sel.trace?.segment }} manholes={mhList} onClose={() => setProfileOpen(false)} /></Suspense>}
   </>
 
   return <>
@@ -622,9 +608,9 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
         <HudKpis>
           <HudKpi k="管网总长" icon="pipe" v={st ? totalLen : null} unit="km" sub={`检查井 ${fmt(st?.manholes, 0)} 座 · 平均充满度 ${an?.fullness?.avg != null ? fmt(an.fullness.avg * 100, 0) + '%' : '--'}`} />
           <HudKpi k="污水 / 雨水管" icon="cloudRain" kind="dual" sv={[{ k: '污水', v: st ? len('WS') : null, unit: 'km', color: NET_COLOR.WS }, { k: '雨水', v: st ? len('YS') : null, unit: 'km', color: NET_COLOR.YS }]} />
-          <HudKpi k="结构异常(N01·X35)" icon="alert" v={dg?.totalIssues} n={0} unit="处" color="var(--hud-orange)" glow="warn" sub={`环网 ${dg?.summary?.loop_ring ?? 0} · 流向 ${dg?.summary?.flow_anomaly ?? 0} · 逆坡 ${dg?.summary?.reverse_slope ?? 0}`} />
+          <HudKpi k="结构异常" icon="alert" v={dg?.totalIssues} n={0} unit="处" color="var(--hud-orange)" glow="warn" sub={`环网 ${dg?.summary?.loop_ring ?? '--'} · 流向 ${dg?.summary?.flow_anomaly ?? '--'} · 逆坡 ${dg?.summary?.reverse_slope ?? '--'}`} />
           <HudKpi k="混错接销号率" icon="checkSq" v={an?.crossConnect?.closeRate} n={1} unit="%" color="var(--hud-ok)" sub={`已销号 ${an?.crossConnect?.closed ?? '--'}/${an?.crossConnect?.total ?? '--'} 处`} />
-          <HudKpi k="感知告警(N06·N07)" icon="activity" v={(sensors.data?.summary?.cover?.alarm || 0) + (sensors.data?.summary?.gas?.alarm || 0) + (sensors.data?.summary?.quality?.alarm || 0)} n={0} unit="点" color="var(--hud-danger)" glow="danger" sub={`井盖 ${sensors.data?.summary?.cover?.alarm || 0} · 气体 ${sensors.data?.summary?.gas?.alarm || 0} · 水质 ${sensors.data?.summary?.quality?.alarm || 0}`} />
+          <HudKpi k="感知告警" icon="activity" v={sensors.data?.summary ? ['cover', 'gas', 'quality'].reduce((sum, kind) => sum + (Number(sensors.data.summary[kind]?.alarm) || 0), 0) : null} n={0} unit="点" color="var(--hud-danger)" glow="danger" sub={`井盖 ${sensors.data?.summary?.cover?.alarm ?? '--'} · 气体 ${sensors.data?.summary?.gas?.alarm ?? '--'} · 水质 ${sensors.data?.summary?.quality?.alarm ?? '--'}`} />
         </HudKpis>
         <div className="drh-row">
           <div className="drh-float" style={{ flex: 1, padding: '6px 10px' }}>
@@ -662,8 +648,13 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
           </div>
         </div>
       </div>
+      {mapDetail && <div className="hud-map-popup drh-pop drh-net-pop" role="dialog" aria-label="管网地图要素详情">
+        <div className="drh-pop-h"><span>{mapDetail.title}</span><button type="button" className="drh-x" aria-label="关闭详情" onClick={() => setMapDetail(null)}><Icon n="x" s={14} /></button></div>
+        <div className="drh-selection-grid">{mapDetail.fields.map(([label, value]) => <div className="drh-selection-cell" key={label}>{label}<b>{value == null || value === '' ? '--' : value}</b></div>)}</div>
+      </div>}
       <QualityNodePopup sensor={selSensor} onClose={() => setSelSensor(null)} />
-      {sel && <Suspense fallback={null}><PipeProfileDrawer segment={{ id: sel.id, ...sel.segment, ...sel.trace?.segment }} manholes={mhList} onClose={() => setSel(null)} /></Suspense>}
+      <NetSegmentPopup selection={sel} onClose={() => { setSel(null); setProfileOpen(false) }} onOpenProfile={() => setProfileOpen(true)} />
+      {sel && profileOpen && <Suspense fallback={null}><PipeProfileDrawer segment={{ id: sel.id, ...sel.segment, ...sel.trace?.segment }} manholes={mhList} onClose={() => setProfileOpen(false)} /></Suspense>}
     </HudStage>
   </>
 }

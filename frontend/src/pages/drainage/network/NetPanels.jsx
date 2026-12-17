@@ -35,15 +35,17 @@ export function NetTopDetail({ tab, analysis, diagnose, onFocusSeg, onFocusPoint
     return <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <HudKv cols={4} items={[
         { k: '缺陷段', v: cc.defectTotal, unit: '段', n: 0 },
-        { k: '结构性', v: cc.categories?.['结构性'] || 0, unit: '段', n: 0, color: 'var(--hud-orange)' },
-        { k: '功能性', v: cc.categories?.['功能性'] || 0, unit: '段', n: 0, color: 'var(--hud-primary)' },
-        { k: 'RI IV级', v: cc.riGrades?.IV || 0, unit: '段', n: 0, color: 'var(--hud-danger)' },
+        { k: '结构性缺陷', v: cc.categories?.['结构性'], unit: '段', n: 0, color: 'var(--hud-orange)' },
+        { k: '功能性缺陷', v: cc.categories?.['功能性'], unit: '段', n: 0, color: 'var(--hud-primary)' },
+        { k: '结构缺陷 IV 级', v: cc.riGrades?.IV, unit: '段', n: 0, color: 'var(--hud-danger)' },
       ]} />
+      <div className="drh-hint">结构性缺陷等级分布（RI · I–IV）</div>
       <div className="drh-bar" style={{ marginBottom: 2 }}>
-        {['IV', 'III', 'II', 'I'].map(g => <HudTag key={g} c={RI_TAG[g]}>RI {g}: {cc.riGrades?.[g] || 0}</HudTag>)}
+        {['IV', 'III', 'II', 'I'].map(g => <HudTag key={g} c={RI_TAG[g]}>RI {g}: {cc.riGrades?.[g] ?? '--'}</HudTag>)}
       </div>
+      <div className="drh-hint">功能性缺陷等级分布（MI · I–IV）</div>
       <div className="drh-bar" style={{ marginBottom: 2 }}>
-        {['IV', 'III', 'II', 'I'].map(g => <HudTag key={g} c={RI_TAG[g]}>MI {g}: {cc.miGrades?.[g] || 0}</HudTag>)}
+        {['IV', 'III', 'II', 'I'].map(g => <HudTag key={g} c={RI_TAG[g]}>MI {g}: {cc.miGrades?.[g] ?? '--'}</HudTag>)}
       </div>
       <HudAlertList items={(cc.topItems || []).slice(0, 12).map(s => ({
         id: s.id, s, lv: s.riGrade === 'IV' ? 1 : s.riGrade === 'III' ? 2 : 3,
@@ -74,7 +76,7 @@ export function NetTopDetail({ tab, analysis, diagnose, onFocusSeg, onFocusPoint
       <HudKv cols={3} items={[
         { k: '压力/倒虹节点', v: pr.total, unit: '处', n: 0 },
         { k: '超压告警', v: pr.alarmCount, unit: '处', n: 0, color: pr.alarmCount ? 'var(--hud-danger)' : 'var(--hud-ok)' },
-        { k: '标准', v: 'X38' },
+        { k: '单位', v: 'MPa / m/s' },
       ]} />
       <HudAlertList items={(pr.items || []).map(p => ({
         id: p.id, p, lv: p.alarm ? 1 : 4,
@@ -96,11 +98,11 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
     const highZones = zones.filter(z => z.high || Number(z.fullness) >= 0.8)
     return <>
       <HudKv cols={3} items={[
-        { k: '平均充满度', v: (f?.avg || 0) * 100, unit: '%', n: 0 },
+        { k: '平均充满度', v: f?.avg == null ? null : f.avg * 100, unit: '%', n: 0 },
         { k: '超0.8片区', v: f?.over80Zones ?? highZones.length, unit: '个', n: 0, color: 'var(--hud-danger)' },
         { k: '口径', v: '水深/管径' },
       ]} />
-      {diameterBands.some(b => zones.some(z => Number(z.diameter) >= b.min && Number(z.diameter) <= b.max)) && <div style={{ height: 102, flex: 'none', marginTop: 4 }}><HudChart option={{ ...chartBase, grid: { left: 56, right: 14, top: 12, bottom: 30, containLabel: true }, xAxis: { type: 'category', data: diameterBands.map(b => b.label), axisLabel: { ...axisLabel, rotate: 15 } }, yAxis: { type: 'value', min: 0, max: 1, axisLabel: { ...axisLabel, formatter: v => `${Math.round(v * 100)}%` }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, tooltip: { trigger: 'axis', valueFormatter: v => `${Math.round(v * 100)}%` }, series: [{ name: '平均充满度', type: 'bar', barMaxWidth: 22, data: diameterBands.map((b, i) => { const group = zones.filter(z => Number(z.diameter) >= b.min && Number(z.diameter) <= b.max); return { value: group.length ? group.reduce((sum, z) => sum + Number(z.fullness || 0), 0) / group.length : 0, itemStyle: { color: RANK_COLORS[i] } } }) }] }} /></div>}
+      {diameterBands.some(b => zones.some(z => Number(z.diameter) >= b.min && Number(z.diameter) <= b.max)) && <div style={{ height: 102, flex: 'none', marginTop: 4 }}><HudChart option={{ ...chartBase, grid: { left: 56, right: 14, top: 12, bottom: 30, containLabel: true }, xAxis: { type: 'category', data: diameterBands.map(b => b.label), axisLabel: { ...axisLabel, rotate: 15 } }, yAxis: { type: 'value', min: 0, max: 1, axisLabel: { ...axisLabel, formatter: v => `${Math.round(v * 100)}%` }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, tooltip: { trigger: 'axis', valueFormatter: v => `${Math.round(v * 100)}%` }, series: [{ name: '平均充满度', type: 'bar', barMaxWidth: 22, data: diameterBands.map((b, i) => { const group = zones.filter(z => Number(z.diameter) >= b.min && Number(z.diameter) <= b.max && z.fullness != null && Number.isFinite(Number(z.fullness))); return { value: group.length ? group.reduce((sum, z) => sum + Number(z.fullness), 0) / group.length : null, itemStyle: { color: RANK_COLORS[i] } } }) }] }} /></div>}
       <div className="drh-scroll" style={{ marginTop: 6 }}>
         <HudRankBar items={(f?.zones || []).map(z => ({ id: z.zoneId, name: z.zone, v: +(z.fullness * 100).toFixed(0), c: z.high ? 'danger' : 'ok', z }))}
           unit="%" n={0} limit={10} onItem={x => onFocusZone?.(x.z)} empty="暂无充满度数据" />
@@ -150,7 +152,7 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
     const siltItems = si?.items || []
     const bands = diameterBands.map((b, i) => { const group = siltItems.filter(s => Number(s.diameter) >= b.min && Number(s.diameter) <= b.max); return { value: group.length ? group.reduce((sum, s) => sum + Number(s.siltRatio || 0), 0) / group.length : 0, itemStyle: { color: RANK_COLORS[i] } } })
     return <>
-      <div className="drh-hint" style={{ marginBottom: 4 }}>低流速(&lt;0.6m/s) + 高淤积占比(≥20%) 清疏优先清单（N04）</div>
+      <div className="drh-hint" style={{ marginBottom: 4 }}>低流速（&lt;0.6 m/s）且淤积占比≥20% 的管段优先清疏</div>
       {siltItems.some(s => Number(s.diameter) > 0) && <div style={{ height: 102, flex: 'none', marginBottom: 4 }}><HudChart option={{ ...chartBase, grid: { left: 44, right: 12, top: 12, bottom: 30, containLabel: true }, xAxis: { type: 'category', data: diameterBands.map(b => b.label), axisLabel: { ...axisLabel, rotate: 15 } }, yAxis: { type: 'value', axisLabel: { ...axisLabel, formatter: v => `${v}%` }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, tooltip: { trigger: 'axis', valueFormatter: v => `${fmt(v, 0)}%` }, series: [{ name: '平均淤积率', type: 'bar', barMaxWidth: 22, data: bands }] }} /></div>}
       <div className="drh-scroll">
         <HudAlertList items={siltItems.map(s => ({
@@ -183,10 +185,10 @@ export function NetSensorPanel({ sensors, sensorKind, setSensorKind, onSelectSen
         const m = s.metrics || {}
         let desc = s.alarmReason || s.subKind
         if (!s.alarm) {
-          if (s.kind === 'cover') desc = `倾角 ${m.tiltDeg ?? 0}° · 电池 ${m.batteryV ?? '--'}V`
-          if (s.kind === 'gas') desc = `H2S ${m.h2s ?? 0}ppm · CH4 ${m.ch4 ?? 0}%LEL · CO ${m.co ?? 0}ppm · O2 ${m.o2 ?? 20}% · TVOC ${m.tvoc ?? 0}`
-          if (s.kind === 'quality') desc = `COD ${m.cod ?? 0} · NH3 ${m.nh3 ?? 0} · 电导 ${m.conductivity ?? 0} · pH ${m.ph ?? 7}`
-          if (s.kind === 'pressure') desc = `压力 ${m.pressureMpa ?? 0} MPa（限 ${m.limitMpa ?? '--'}）`
+          if (s.kind === 'cover') desc = `倾角 ${m.tiltDeg ?? '--'}° · 电池 ${m.batteryV ?? '--'}V`
+          if (s.kind === 'gas') desc = `H2S ${m.h2s ?? '--'} ppm · CH4 ${m.ch4 ?? '--'}%LEL · CO ${m.co ?? '--'} ppm · O2 ${m.o2 ?? '--'}% · TVOC ${m.tvoc ?? '--'}`
+          if (s.kind === 'quality') desc = `COD ${m.cod ?? '--'} · NH3 ${m.nh3 ?? '--'} · 电导 ${m.conductivity ?? '--'} · pH ${m.ph ?? '--'}`
+          if (s.kind === 'pressure') desc = `压力 ${m.pressureMpa ?? '--'} MPa（限 ${m.limitMpa ?? '--'}）`
         }
         return {
           id: s.id, s, lv: s.alarm ? 1 : 4,
@@ -219,10 +221,10 @@ export function QualityNodePopup({ sensor, onClose }) {
   }, [sensor])
   if (!sensor) return null
   const m = sensor.metrics || {}
-  return <div className="hud-map-popup drh-pop" style={{ width: 400 }}>
+  return <div className="hud-map-popup drh-pop drh-net-pop" role="dialog" aria-label="管网感知节点详情">
     <div className="drh-pop-h">
       <span>{sensor.name} <span className="t-muted" style={{ fontSize: 11 }}>{sensor.code}</span></span>
-      <span className="drh-x" onClick={onClose} title="关闭"><Icon n="x" s={14} /></span>
+      <button type="button" className="drh-x" onClick={onClose} aria-label="关闭节点详情" title="关闭"><Icon n="x" s={14} /></button>
     </div>
     {sensor.kind === 'quality' ? <>
       <HudKv cols={4} items={[
@@ -233,11 +235,40 @@ export function QualityNodePopup({ sensor, onClose }) {
       ]} />
       {opt && <HudChart option={opt} height={135} />}
       {sensor.fingerprintTop?.length > 0 && <div style={{ fontSize: 11, color: 'var(--hud-t2)' }}>
-        <b>指纹匹配（X39）：</b>
+        <b>水质指纹匹配：</b>
         {sensor.fingerprintTop.map(fp => <HudTag key={fp.code} c={fp.similarity >= 80 ? 'orange' : 'cyan'} style={{ marginLeft: 4 }}>
           {fp.industry}·{fp.name} {fmt(fp.similarity, 0)}%
         </HudTag>)}
       </div>}
     </> : <div className="drh-hint" style={{ color: 'var(--hud-t1)' }}>{sensor.alarmReason || JSON.stringify(m)}</div>}
+  </div>
+}
+
+export function NetSegmentPopup({ selection, onClose, onOpenProfile }) {
+  if (!selection) return null
+  const segment = selection.trace?.segment || selection.segment || {}
+  const trace = selection.trace
+  const kind = KIND_NET[segment.kind] || segment.kind || '管段'
+  const code = segment.code || selection.id || '管段详情'
+  const field = (label, value) => <div className="drh-selection-cell" key={label}>{label}<b>{value == null || value === '' ? '--' : value}</b></div>
+  return <div className="hud-map-popup drh-pop drh-net-pop" role="dialog" aria-label="管段追溯详情">
+    <div className="drh-pop-h"><span>{code} · {kind}管 DN{segment.diameter ?? '--'}</span>
+      <button type="button" className="drh-x" onClick={onClose} aria-label="关闭管段详情" title="关闭"><Icon n="x" s={14} /></button>
+    </div>
+    <div className="drh-selection-grid">
+      {field('道路 / 管材', [segment.road, segment.material].filter(Boolean).join(' · ') || '--')}
+      {field('结构缺陷（RI）', segment.riGrade || (segment.ri == null ? '--' : segment.ri))}
+      {field('功能缺陷（MI）', segment.miGrade || (segment.mi == null ? '--' : segment.mi))}
+      {field('CCTV 检测等级', segment.cctvGrade == null ? '--' : `${segment.cctvGrade} 级`)}
+      {field('坡度 / 淤积', `${segment.slope == null ? '--' : `${fmt(segment.slope, 2)}‰`} / ${segment.siltRatio == null ? '--' : `${fmt(segment.siltRatio, 0)}%`}`)}
+      {field('管段风险', segment.risk == null ? '--' : fmt(segment.risk, 0))}
+      {field('上游检查井', trace?.upstreamManholes == null ? '--' : `${fmt(trace.upstreamManholes, 0)} 座`)}
+      {field('关联排水户', trace?.upstreamHouseholds == null ? '--' : `${fmt(trace.upstreamHouseholds, 0)} 户`)}
+      {field('下游追溯', trace?.downstream == null ? '--' : `${trace.downstream.length} 段`)}
+    </div>
+    <div className="drh-hint">{selection.err ? `追溯暂不可用：${selection.err}` : trace ? `已追溯至${trace.outfall?.id ? `排口 ${trace.outfall.code || ''}（${trace.outfall.river || '受纳水体缺测'}）` : '下游末端'}；纵断面可查看沿程高程、埋深和水位。` : '正在读取上下游管网、检查井与排水户追溯信息…'}</div>
+    <div className="drh-bar" style={{ justifyContent: 'flex-end', marginBottom: 0 }}>
+      <button type="button" className="hud-btn ghost sm" onClick={onOpenProfile}>查看纵断面</button>
+    </div>
   </div>
 }

@@ -1,6 +1,6 @@
 import P5BPanel from './P5BPanel'
 // 排口溯源（T23 A 范式 + T24 Map3D + T25 第 2b 批 O01-O06、X39）：
-// 排查整治销号漏斗(O01) + 旱天排水(O02) + 排口视频与水量(O03) + GB3838含DO断面达标(O04) + 黑臭四指标(O05) + 断面逐级溯源(O06)
+// 排查整治销号漏斗 + 旱天排水 + 排口视频与水量 + GB3838含DO断面达标 + 黑臭四指标 + 断面逐级溯源
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDropdown, Icon } from '../../components/hud'
@@ -9,7 +9,7 @@ import { api, dapi } from './api'
 import { MiniPager, aiProps, OUT_KIND, OUT_STATUS, barOpt, grad, PointSeries, hhRiskTag, permitTag, CaliberNote, VideoPreviewModal, tsLabel } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
-import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
+import { addLineLayer, addPointLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, EMPTY_FC } from '../../components/map3d/layers'
 import { addPlainLine, lineFeature, useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import OutfallTraceCard from './pro/OutfallTraceCard'
@@ -51,6 +51,8 @@ function fmtMetricNum(v, digits = 2) {
   return Number(v).toFixed(digits)
 }
 
+const numberOrNull = value => value == null || value === '' || typeof value === 'boolean' || !Number.isFinite(Number(value)) ? null : Number(value)
+
 export default function Outfall() {
   const { geo, load: loadNet } = useNetLines()
   const onView = useCallback(v => loadNet(v), [loadNet])
@@ -63,6 +65,7 @@ export default function Outfall() {
   const [f, setF] = useState({ kind: '' })
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
+  const [mapPopup, setMapPopup] = useState(null)
   const list = useApi(() => api.outfalls({ kind: f.kind, page, size: SIZE }), [f.kind, page])
   useEffect(() => { if (!sel && list.data?.list?.length) setSel(list.data.list.find(x => x.dryFlow) || list.data.list[0]) }, [list.data, sel])
   const pts = useApi(() => sel ? dapi.pointsByTarget('outfall', sel.id) : Promise.resolve([]), [sel?.id])
@@ -79,7 +82,7 @@ export default function Outfall() {
     if (!sec && sections.length) setSec(sections.find(x => x.source === 'measured' && x.reach === false) || sections[0])
   }, [ext.data, sec])
   const [tr, setTr] = useState(null) // 排口溯源
-  const [secTr, setSecTr] = useState(null) // 断面逐级溯源 (O06)
+  const [secTr, setSecTr] = useState(null) // 断面逐级溯源
   const [sus, setSus] = useState(null)
   const [videoModal, setVideoModal] = useState(null)
   const [stageMode, setStageMode] = useState('map')
@@ -87,9 +90,10 @@ export default function Outfall() {
   const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
   const landmarkRef = useRef(null)
 
-  const allRef = useRef([]), riversRef = useRef([]), trRef = useRef(null), trIdRef = useRef(null), lowRef = useRef(false)
+  const allRef = useRef([]), riversRef = useRef([]), blackRef = useRef([]), trRef = useRef(null), trIdRef = useRef(null), lowRef = useRef(false)
   allRef.current = all.data?.list || []
   riversRef.current = ext.data?.sections?.list || []
+  blackRef.current = ext.data?.blackOdor?.items || []
   trRef.current = tr
   trIdRef.current = tr?.id
   lowRef.current = m.lowEnd
@@ -111,29 +115,28 @@ export default function Outfall() {
     const stopFlow = startFlow(map, line.flowId, { enabled: () => !lowRef.current })
     const offs = [
       bindInteraction(map, ml, ['outs'], {
-        tip: f => { const o = f.properties; return `${escapeHtml(o.code)} · ${escapeHtml(OUT_KIND[o.kind] || o.kind)}<br/>受纳水体：${escapeHtml(o.river)} · DN${escapeHtml(o.diameter)}${o.dryFlow === true || o.dryFlow === 'true' ? '<br/><b style="color:#ff4d4f">晴天出流 · 疑似混接</b>' : ''}` },
-        onClick: f => { const o = allRef.current.find(x => x.id === f.properties.id); if (o) setSel(o) },
+        onClick: f => {
+          const outfall = allRef.current.find(item => String(item.id) === String(f.properties.id))
+          if (outfall) { setSus(null); setSel(outfall); setMapPopup({ kind: 'outfall', outfall }) }
+        },
       }),
       bindInteraction(map, ml, ['secs'], {
-        tip: f => {
-          const p = f.properties
-          const isMissing = p.missing === true || p.missing === 'true'
-          const isReach = p.reach === true || p.reach === 'true'
-          const badge = isMissing
-            ? ' <b style="color:#94a3b8">缺测</b>'
-            : isReach
-              ? ' <b style="color:#2ee6a6">达标</b>'
-              : ` <b style="color:#ff4d4f">超标${p.over ? '：' + escapeHtml(p.over) : ''}</b>`
-          return `<b>${escapeHtml(p.name)}</b><br/>现状 ${escapeHtml(isMissing ? '缺测' : (p.className || '--'))}（目标 ${escapeHtml(p.targetName || '--')}）${badge}<br/>DO ${escapeHtml(p.do)} · COD ${escapeHtml(p.cod)} · NH3 ${escapeHtml(p.nh3)} · TP ${escapeHtml(p.tp)}`
+        onClick: f => {
+          const section = riversRef.current.find(item => String(item.id) === String(f.properties.id))
+          if (section) { setSus(null); setSec(section); setMapPopup({ kind: 'section', section }) }
         },
-        onClick: f => { const x = riversRef.current.find(v => v.id === f.properties.id); if (x) setSec(x) },
       }),
       bindInteraction(map, ml, ['bo-pts'], {
-        tip: f => { const p = f.properties; return `<b>${escapeHtml(p.water)}</b>（${escapeHtml(p.grade)}）<br/>透明度 ${escapeHtml(p.trans)}cm · DO ${escapeHtml(p.do)} · ORP ${escapeHtml(p.orp)}mV · NH3 ${escapeHtml(p.nh3)}` },
+        onClick: f => {
+          const water = blackRef.current.find(item => String(item.id) === String(f.properties.id))
+          if (water) { setSus(null); setMapPopup({ kind: 'water', water }) }
+        },
       }),
       bindInteraction(map, ml, ['sus'], {
-        tip: f => { const p = f.properties; return `<b>${escapeHtml(p.rank)}. ${escapeHtml(p.name)}</b><br/>${escapeHtml(p.industry)} · ${escapeHtml(p.reasons)}` },
-        onClick: f => { const x = trRef.current?.data?.suspects?.find(s => s.h.id === f.properties.hid); if (x) setSus(x) },
+        onClick: f => {
+          const suspect = trRef.current?.data?.suspects?.find(item => String(item.h.id) === String(f.properties.hid))
+          if (suspect) { setMapPopup(null); setSus(suspect) }
+        },
       }),
     ]
     return () => { stopFlow(); offs.forEach(o => o()) }
@@ -180,7 +183,7 @@ export default function Outfall() {
     })))
     const bos = ext.data.blackOdor?.items || []
     setData(map, 'bo-pts', fc(bos.filter(b => b.lng && b.lat).map(b => pointFeature(b.lng, b.lat, {
-      water: b.waterName, grade: { none: '不黑臭', mild: '轻度黑臭', severe: '重度黑臭' }[b.grade] || b.grade,
+      id: b.id, water: b.waterName, grade: { none: '不黑臭', mild: '轻度黑臭', severe: '重度黑臭' }[b.grade] || b.grade,
       trans: b.transparencyCm, do: b.do, orp: b.orp, nh3: b.nh3, c: BO_C[b.grade] || '#2ee6a6',
     }))))
   }, [ready, map, ext.data])
@@ -194,11 +197,11 @@ export default function Outfall() {
   }, [ready, map, showLayers])
 
   const runTrace = o => {
-    setSecTr(null); setTr({ loading: true, id: o.id }); setSus(null)
+    setSecTr(null); setTr({ loading: true, id: o.id }); setSus(null); setMapPopup(null)
     dapi.outfallTrace(o.id).then(d => setTr(t => t?.id === o.id ? { data: d, id: o.id } : t)).catch(e => setTr(t => t?.id === o.id ? { err: e.message, id: o.id } : t))
   }
   const runSectionTrace = s => {
-    setSec(s); setTr(null); setSus(null); setSecTr({ loading: true, id: s.id })
+    setSec(s); setTr(null); setSus(null); setMapPopup({ kind: 'section', section: s }); setSecTr({ loading: true, id: s.id })
     dapi.riverSectionTrace(s.id).then(d => setSecTr(x => x?.id === s.id ? { data: d, id: s.id } : x)).catch(e => setSecTr(x => x?.id === s.id ? { err: e.message, id: s.id } : x))
   }
 
@@ -243,7 +246,7 @@ export default function Outfall() {
   }, [sel, ready, map])
 
   const s = stats.data, ed = ext.data
-  const k = kk => s?.kind?.find(x => x.k === kk)?.n || 0
+  const k = kk => s?.kind?.find(x => x.k === kk)?.n ?? '--'
   const riverO = useMemo(() => s && barOpt(s.river.map(x => x.k), [
     { name: '排口数', data: s.river.map(x => x.n), stack: 'a', itemStyle: { color: grad('#2fb4ff', 'rgba(47,180,255,.15)') } },
     { name: '疑似混接', data: s.river.map(x => x.v), itemStyle: { color: '#ff4d4f' } }],
@@ -277,7 +280,7 @@ export default function Outfall() {
     }
   }, [secSer.data, sec])
 
-  const backToList = () => { setTr(null); setSecTr(null); setSus(null); all.data && m.fitPoints(all.data.list.filter(o => o.lng && o.lat).map(o => [o.lng, o.lat])) }
+  const backToList = () => { setTr(null); setSecTr(null); setSus(null); setMapPopup(null); all.data && m.fitPoints(all.data.list.filter(o => o.lng && o.lat).map(o => [o.lng, o.lat])) }
 
   const outItems = list.data ? list.data.list.map(r => ({
     id: r.id, r, lv: r.dryFlow ? 1 : r.status !== 'normal' ? 3 : 4,
@@ -286,9 +289,12 @@ export default function Outfall() {
   })) : null
 
   const allSections = useMemo(() => (Array.isArray(ed?.sections?.list) ? ed.sections.list : []), [ed])
+  const blackOdorBurden = numberOrNull(ed?.blackOdor?.counts?.mild) == null || numberOrNull(ed?.blackOdor?.counts?.severe) == null
+    ? null
+    : numberOrNull(ed.blackOdor.counts.mild) + numberOrNull(ed.blackOdor.counts.severe)
 
   const left = <>
-    <HudPanel title="整治漏斗 · 分布 · 黑臭（O01·O05）" icon="chart"
+    <HudPanel title="整治漏斗 · 排口分布 · 黑臭指标" icon="chart"
       ext={<HudSeg items={[{ k: 'funnel', t: '销号漏斗' }, { k: 'river', t: '河道' }, { k: 'black', t: '黑臭' }]} value={leftTopTab} onChange={setLeftTopTab} />}
       style={{ flex: 'none', height: 245 }}>
       {leftTopTab === 'funnel' && (!ed?.funnel ? <div className="hud-skel" style={{ height: 165 }} /> : <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -306,9 +312,9 @@ export default function Outfall() {
       {leftTopTab === 'river' && (riverO ? <HudChart option={riverO} /> : <div className="hud-skel" style={{ height: 165 }} />)}
       {leftTopTab === 'black' && (!ed?.blackOdor ? <div className="hud-skel" style={{ height: 165 }} /> : <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="drh-bar" style={{ marginBottom: 0 }}>
-          <HudTag c="green">不黑臭 {ed.blackOdor.counts?.none || 0}</HudTag>
-          <HudTag c="orange">轻度黑臭 {ed.blackOdor.counts?.mild || 0}</HudTag>
-          <HudTag c="red">重度黑臭 {ed.blackOdor.counts?.severe || 0}</HudTag>
+          <HudTag c="green">不黑臭 {ed.blackOdor.counts?.none ?? '--'}</HudTag>
+          <HudTag c="orange">轻度黑臭 {ed.blackOdor.counts?.mild ?? '--'}</HudTag>
+          <HudTag c="red">重度黑臭 {ed.blackOdor.counts?.severe ?? '--'}</HudTag>
         </div>
         <CaliberNote text={ed.blackOdor.standard} />
         <HudAlertList items={(ed.blackOdor.items || []).map(b => ({
@@ -318,7 +324,7 @@ export default function Outfall() {
         }))} onItem={a => map && m.flyTo([a.b.lng, a.b.lat], 14)} />
       </div>)}
     </HudPanel>
-    <HudPanel title="河道断面考核（O04 GB3838含DO）" icon="wave"
+    <HudPanel title="河道断面考核 · 地表水标准（含 DO）" icon="wave"
       ext={ed?.sections && <span className="num" style={{ fontSize: 11.5, color: 'var(--hud-t2)' }}>达标 {ed.sections.reach}/{ed.sections.measured ?? ed.sections.total} · 缺测 {ed.sections.unmeasured ?? 0}</span>} flex={1}>
       <div className="drh-scroll">
         {!ed?.sections ? (
@@ -332,14 +338,14 @@ export default function Outfall() {
               const selected = sec?.id === x.id
               const accent = missing ? 'rgba(148,163,184,0.45)' : reach ? 'rgba(46,230,166,0.55)' : 'rgba(255,77,79,0.75)'
               const metrics = [
-                { k: 'cod', lbl: 'COD', v: missing ? '--' : fmt(x.cod, 1) },
-                { k: 'nh3', lbl: '氨氮', v: missing ? '--' : fmt(x.nh3, 2) },
-                { k: 'do', lbl: 'DO', v: missing ? '--' : fmt(x.do, 2) },
-                { k: 'tp', lbl: '总磷', v: missing ? '--' : fmt(x.tp, 2) },
+                { k: 'cod', lbl: 'COD', v: missing || numberOrNull(x.cod) == null ? '--' : fmt(x.cod, 1) },
+                { k: 'nh3', lbl: '氨氮', v: missing || numberOrNull(x.nh3) == null ? '--' : fmt(x.nh3, 2) },
+                { k: 'do', lbl: 'DO', v: missing || numberOrNull(x.do) == null ? '--' : fmt(x.do, 2) },
+                { k: 'tp', lbl: '总磷', v: missing || numberOrNull(x.tp) == null ? '--' : fmt(x.tp, 2) },
               ]
               return <div
                 key={x.id}
-                onClick={() => { setSec(x); map && m.flyTo([x.lng, x.lat], Math.max(map.getZoom(), 13)) }}
+                onClick={() => { setSus(null); setSec(x); setMapPopup({ kind: 'section', section: x }); map && m.flyTo([x.lng, x.lat], Math.max(map.getZoom(), 13)) }}
                 style={{
                   padding: '6px 8px',
                   borderRadius: 8,
@@ -369,7 +375,7 @@ export default function Outfall() {
                     const overMetric = isSectionMetricOver(x, mt.k)
                     return <div key={mt.k} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', padding: '2px 5px', borderRadius: 4, background: overMetric ? 'rgba(255,77,79,0.14)' : 'rgba(15,34,62,0.5)' }}>
                       <span style={{ color: 'var(--hud-t3)', fontSize: 10 }}>{mt.lbl}</span>
-                      <b className="num" style={{ fontVariantNumeric: 'tabular-nums', color: missing ? 'var(--hud-t3)' : overMetric ? '#ff6b6d' : 'var(--hud-t1)' }}>{mt.v}</b>
+                      <b className="num" style={{ fontVariantNumeric: 'tabular-nums', color: missing || numberOrNull(x[mt.k]) == null ? 'var(--hud-t3)' : overMetric ? '#ff6b6d' : 'var(--hud-t1)' }}>{mt.v}</b>
                     </div>
                   })}
                 </div>
@@ -397,7 +403,7 @@ export default function Outfall() {
 
   const fingerprint = <OutfallTraceCard key={sel?.id} outfall={sel} detail={det} points={(pts.data || []).filter(p => p.targetId === sel?.id)} dryDay={ed?.dryFlow?.isDryDay} traceData={tr?.id === sel?.id ? tr?.data : null} />
   const right = (tr || secTr) ? <>
-    <HudPanel title={secTr ? `断面逐级溯源（O06）· ${secTr.data?.section?.name || sec?.name || ''}` : `排口污染溯源 · ${tr.data?.outfall?.code || sel?.code || ''}`}
+    <HudPanel title={secTr ? `断面逐级溯源· ${secTr.data?.section?.name || sec?.name || ''}` : `排口污染溯源 · ${tr.data?.outfall?.code || sel?.code || ''}`}
       icon="route" ext={<button className="hud-btn ghost sm" onClick={backToList}><Icon n="chevLeft" s={13} />返回清单</button>} flex={1}>
       {(tr?.loading || secTr?.loading) && <div className="hud-skel" style={{ height: 160 }} />}
       {secTr?.data && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -414,7 +420,7 @@ export default function Outfall() {
           { k: '关联户', v: secTr.data.householdsTotal, unit: '户', n: 0, color: 'var(--hud-warn)' },
         ]} />
         {secTr.data.fingerprintMatches?.length > 0 && <div style={{ fontSize: 11, color: 'var(--hud-t2)' }}>
-          <b>X39 水质指纹匹配：</b>
+          <b>水质指纹匹配：</b>
           {secTr.data.fingerprintMatches.map(fp => <HudTag key={fp.code} c="cyan" style={{ marginLeft: 4 }}>{fp.industry}·{fp.name} {fmt(fp.similarity, 0)}%</HudTag>)}
         </div>}
         <HudAlertList items={(secTr.data.suspects || []).map((x, i) => ({
@@ -441,7 +447,7 @@ export default function Outfall() {
       </div>}
     </HudPanel>
   </> : <>
-    <HudPanel title={rightListTab === 'dry' ? '旱天排水异常排口（O02）' : '排口排查整治清单（O01）'} icon="list"
+    <HudPanel title={rightListTab === 'dry' ? '旱天异常出流排口' : '排口排查整治清单'} icon="list"
       ext={<HudSeg items={[{ k: 'all', t: '全部排口' }, { k: 'dry', t: `旱天出流(${ed?.dryFlow?.count ?? 0})` }]} value={rightListTab} onChange={setRightListTab} />} flex={1}>
       {rightListTab === 'all' ? <>
         <div className="drh-bar" style={{ marginBottom: 6 }}>
@@ -450,14 +456,14 @@ export default function Outfall() {
         <div className="drh-scroll">
           <HudAlertList
             items={outItems}
-            onItem={a => setSel(a.r)}
+            onItem={a => { setSus(null); setSel(a.r); setMapPopup({ kind: 'outfall', outfall: a.r }) }}
             empty="无符合条件的排口"
           />
         </div>
         {list.data && <MiniPager page={page} size={SIZE} total={list.data.total} onChange={setPage} />}
       </> : (!ed?.dryFlow ? <div className="hud-skel" style={{ height: 140 }} /> : <>
-        <CaliberNote text={`近24h雨量 ${ed.dryFlow.rain24hMm}mm（${ed.dryFlow.isDryDay ? '旱天' : '非旱天'}）· 估日排 ${fmt(ed.dryFlow.estDailyM3, 0)}m³ · 实测告警 ${ed.dryFlow.realAlarmCount || 0} · 演示样本 ${ed.dryFlow.demoSampleCount || 0}`} style={{ marginBottom: 6 }} />
-        <div className="drh-bar"><HudTag c="red">实测告警 {ed.dryFlow.realAlarmCount || 0}</HudTag><HudTag c="orange">演示样本 {ed.dryFlow.demoSampleCount || 0}</HudTag></div>
+        <CaliberNote text={`近24h雨量 ${ed.dryFlow.rain24hMm}mm（${ed.dryFlow.isDryDay ? '旱天' : '非旱天'}）· 估日排 ${fmt(ed.dryFlow.estDailyM3, 0)}m³ · 实测告警 ${ed.dryFlow.realAlarmCount ?? '--'} · 演示样本 ${ed.dryFlow.demoSampleCount ?? '--'}`} style={{ marginBottom: 6 }} />
+        <div className="drh-bar"><HudTag c="red">实测告警 {ed.dryFlow.realAlarmCount ?? '--'}</HudTag><HudTag c="orange">演示样本 {ed.dryFlow.demoSampleCount ?? '--'}</HudTag></div>
         <div className="drh-scroll">
           <HudAlertList items={(ed.dryFlow.items || []).map(x => ({
             id: x.id, x, lv: 1,
@@ -465,14 +471,14 @@ export default function Outfall() {
             title: `${x.code}（${x.river}）· 流量 ${x.dryFlowM3h} m³/h · 持续 ${x.dryDurationH}h · ${x.owner}`,
             time: `${fmt(x.estDailyM3, 0)}m³`,
           }))}
-          onItem={a => setSel(a.x)} />
+          onItem={a => { setSus(null); setSel(a.x); setMapPopup({ kind: 'outfall', outfall: a.x }) }} />
         </div>
       </>)}
     </HudPanel>
-    <HudPanel title={sel ? `${sel.code} · 整治视频水量（O01–O03）` : '排口详情与监测'} icon="drop"
+    <HudPanel title={sel ? `${sel.code} · 整治视频水量` : '排口详情与监测'} icon="drop"
       ext={sel && <>
         {det?.meta?.cameraCode && <button className="hud-btn ghost sm" onClick={() => setVideoModal({
-          title: `${sel.code} · 排口监控视频（O03）`, code: det.meta.cameraCode, online: det.meta.cameraOnline,
+          title: `${sel.code} · 排口监控视频`, code: det.meta.cameraCode, online: det.meta.cameraOnline,
           metrics: `估算日水量 ${fmt(det.meta.estDailyM3, 0)} m³/d · 旱天流量 ${fmt(det.meta.dryFlowM3h, 1)} m³/h · 责任主体 ${det.meta.owner}`,
         })}><Icon n="video" s={12} />视频</button>}
         <button className="hud-btn sm" onClick={() => runTrace(sel)}><Icon n="route" s={13} />溯源</button>
@@ -501,15 +507,16 @@ export default function Outfall() {
     </div>
   </>
 
-  const riverBackwaterM = stormHydraulics?.flood?.riverBackwaterM ?? 0
-  const csoPlumePct = Math.round((stormHydraulics?.flood?.csoPlumeIntensity ?? 0.1) * 100)
-  const pipeFillPct = Math.round((stormHydraulics?.pipe?.fillRatio ?? 0.32) * 100)
-  const backwaterStatus = riverBackwaterM >= 1.1 ? '拍门受压/顶托风险' : riverBackwaterM >= 0.35 ? '外江水位抬升' : '自由出流'
+  const riverBackwaterM = numberOrNull(stormHydraulics?.flood?.riverBackwaterM)
+  const plumeIntensity = numberOrNull(stormHydraulics?.flood?.csoPlumeIntensity)
+  const pipeFillRatio = numberOrNull(stormHydraulics?.pipe?.fillRatio)
+  const csoPlumePct = plumeIntensity == null ? null : Math.round(plumeIntensity * 100)
+  const pipeFillPct = pipeFillRatio == null ? null : Math.round(pipeFillRatio * 100)
+  const backwaterStatus = riverBackwaterM == null ? '外江水位缺测' : riverBackwaterM >= 1.1 ? '拍门受压/顶托风险' : riverBackwaterM >= 0.35 ? '外江水位抬升' : '自由出流'
   const midStyle = panelsFolded ? { left: 20, right: 20, maxWidth: 1180, margin: '0 auto' } : { left: 428, right: 428 }
   const blStyle = panelsFolded
-    ? { left: 20, maxWidth: sus ? 'calc(100% - 356px)' : 'calc(100% - 40px)' }
-    : { left: 428, maxWidth: sus ? 'calc(100% - 1168px)' : 'calc(100% - 856px)' }
-  const popStyle = { right: panelsFolded ? 20 : 428, maxHeight: 'calc(100% - 370px)' }
+    ? { left: 20, maxWidth: 'calc(100% - 40px)' }
+    : { left: 428, maxWidth: 'calc(100% - 856px)' }
 
   return <>
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
@@ -528,11 +535,25 @@ export default function Outfall() {
         </div></div>
         <HudKpis>
           <HudKpi k="排口总数" icon="drop" v={s?.total} n={0} unit="个" sub={`雨水 ${k('rain')} · 溢流 ${k('cso')} · 厂区 ${k('plant')}`} />
-          <HudKpi k="整治销号率(O01)" icon="checkSq" v={ed?.funnel?.closeRate} n={1} unit="%" color="var(--hud-ok)" sub={`已销号 ${ed?.funnel?.closed ?? '--'} / 已整治 ${ed?.funnel?.rectified ?? '--'}`} />
-          <HudKpi k="旱天异常排水(O02)" icon="alert" v={ed?.dryFlow?.count} n={0} unit="个" color="var(--hud-danger)" glow={ed?.dryFlow?.count ? 'danger' : undefined} sub={`估日排 ${fmt(ed?.dryFlow?.estDailyM3, 0)} m³`} />
-          <HudKpi k="排口视频在线(O03)" icon="video" v={ed?.video?.onlineRate} n={1} unit="%" color="var(--hud-primary)" sub={`在线 ${ed?.video?.onlineCount ?? '--'}/${ed?.video?.boundCount ?? '--'} 路`} />
-          <HudKpi k="断面达标率(O04)" kind="gauge" v={ed?.sections?.reachRate} pct={ed?.sections?.reachRate} unit="%" ringColor="var(--hud-ok)" sub={`黑臭轻/重 ${(ed?.blackOdor?.counts?.mild || 0) + (ed?.blackOdor?.counts?.severe || 0)} 条`} />
+          <HudKpi k="整治销号率" icon="checkSq" v={ed?.funnel?.closeRate} n={1} unit="%" color="var(--hud-ok)" sub={`已销号 ${ed?.funnel?.closed ?? '--'} / 已整治 ${ed?.funnel?.rectified ?? '--'}`} />
+          <HudKpi k="旱天异常排水" icon="alert" v={ed?.dryFlow?.count} n={0} unit="个" color="var(--hud-danger)" glow={ed?.dryFlow?.count ? 'danger' : undefined} sub={`估日排 ${fmt(ed?.dryFlow?.estDailyM3, 0)} m³`} />
+          <HudKpi k="排口视频在线" icon="video" v={ed?.video?.onlineRate} n={1} unit="%" color="var(--hud-primary)" sub={`在线 ${ed?.video?.onlineCount ?? '--'}/${ed?.video?.boundCount ?? '--'} 路`} />
+          <HudKpi k="断面达标率" kind="gauge" v={ed?.sections?.reachRate} pct={ed?.sections?.reachRate} unit="%" ringColor="var(--hud-ok)" sub={'黑臭轻/重 ' + (blackOdorBurden == null ? '--' : blackOdorBurden) + ' 条'} />
         </HudKpis>
+        <div className="drh-outfall-attribution" aria-label="旱天异常出流与雨天溢流归因对照">
+          <div className="drh-attribution-case">
+            <b>旱天晴日 · 偷排 / 混接研判</b>
+            <span>雨量 {numberOrNull(ed?.dryFlow?.rain24hMm) == null ? '--' : fmt(ed.dryFlow.rain24hMm, 1) + ' mm / 24h'} · {ed?.dryFlow?.isDryDay == null ? '旱天判定缺测' : ed.dryFlow.isDryDay ? '判定为旱天' : '当前非旱天'}</span>
+            <span>实测告警 {ed?.dryFlow?.realAlarmCount ?? '--'} · 演示样本 {ed?.dryFlow?.demoSampleCount ?? '--'} · 估算日排 {fmt(ed?.dryFlow?.estDailyM3, 0)} m³</span>
+            <span>无有效降雨时仍持续出流，结合上游许可、管网混错接与水质指纹研判；估算及演示数据不作为实测告警。</span>
+          </div>
+          <div className="drh-attribution-case">
+            <b>雨天 · 合流制溢流（CSO）研判</b>
+            <span>本地情景雨强 {numberOrNull(stormState.rainMmH) == null ? '--' : fmt(stormState.rainMmH, 0) + ' mm/h'} · 管网推演充盈 {pipeFillPct == null ? '--' : pipeFillPct + '%'} · 河道顶托 {riverBackwaterM == null ? '--' : fmt(riverBackwaterM, 2) + ' m'}</span>
+            <span>CSO 推演强度 {csoPlumePct == null ? '--' : csoPlumePct + '%'} · {backwaterStatus}</span>
+            <span>对照降雨峰值、管网充满度、泵站调蓄能力和排口事件时序；本地推演与现场实测分开展示。</span>
+          </div>
+        </div>
         <div className="drh-row" style={{ flexWrap: 'wrap' }}>
           <div className="drh-float"><div className="row">
             {[['net', '连贯管网'], ['outs', '排口'], ['secs', '考核断面'], ['bo', '黑臭四指标']].map(([key, lbl]) =>
@@ -553,9 +574,9 @@ export default function Outfall() {
             </div>
             <div className="row" style={{ justifyContent: 'space-between', fontSize: 11.5, color: 'var(--hud-t2)' }}>
               <span>降雨 <b className="num t-cyan">{Math.round(stormState.rainMmH)}</b> mm/h · 历时 <b className="num">{stormState.durationH.toFixed(1)}</b>h</span>
-              <span>外江顶托 <b className="num" style={{ color: riverBackwaterM >= 1.1 ? 'var(--hud-danger)' : 'var(--hud-primary)' }}>+{riverBackwaterM.toFixed(2)} m</b>（{backwaterStatus}）</span>
-              <span>CSO 溢流推演 <b className="num" style={{ color: csoPlumePct >= 65 ? 'var(--hud-orange)' : 'var(--hud-aqua)' }}>{csoPlumePct}%</b></span>
-              <span>管网充盈 <b className="num">{pipeFillPct}%</b></span>
+              <span>外江顶托 <b className="num" style={{ color: riverBackwaterM == null ? 'var(--hud-t3)' : riverBackwaterM >= 1.1 ? 'var(--hud-danger)' : 'var(--hud-primary)' }}>{riverBackwaterM == null ? '--' : '+' + riverBackwaterM.toFixed(2) + ' m'}</b>（{backwaterStatus}）</span>
+              <span>CSO 溢流推演 <b className="num" style={{ color: csoPlumePct == null ? 'var(--hud-t3)' : csoPlumePct >= 65 ? 'var(--hud-orange)' : 'var(--hud-aqua)' }}>{csoPlumePct == null ? '--' : csoPlumePct + '%'}</b></span>
+              <span>管网充盈 <b className="num">{pipeFillPct == null ? '--' : pipeFillPct + '%'}</b></span>
             </div>
           </div>
         </div>
@@ -569,12 +590,62 @@ export default function Outfall() {
         <span className="drh-lg"><i className="dot" style={{ background: '#ff8a3d' }} />黑臭风险水体</span>
         {(tr?.data || secTr?.data) && <span className="drh-lg"><i style={{ background: 'linear-gradient(90deg,#3ff2ff,#ff7a37)' }} />溯源链</span>}
       </div></div>
-      {sus && <div className="hud-map-popup drh-pop" style={popStyle}>
+      {sus && <div className="hud-map-popup drh-pop" role="dialog" aria-label="上游排水户详情">
         <div className="drh-pop-h"><span>{sus.h.name}</span>
-          <span className="drh-x" onClick={() => setSus(null)} title="关闭"><Icon n="x" s={14} /></span></div>
+          <button type="button" className="drh-x" onClick={() => setSus(null)} title="关闭" aria-label="关闭排水户详情"><Icon n="x" s={14} /></button></div>
         <div className="drh-bar" style={{ marginBottom: 0 }}><span className="t-muted">{sus.h.industry} · {sus.h.level}</span>{hhRiskTag(sus.h.risk)}{permitTag(sus.h.permit)}
           <span className="drh-sp" /><b className="num" style={{ color: scoreC(sus.score), fontSize: 18 }}>{Math.round(sus.score)}</b></div>
         <div className="drh-bar" style={{ marginBottom: 0 }}>{sus.reasons.map(r => <HudTag key={r} c="orange">{r}</HudTag>)}</div>
+      </div>}
+      {mapPopup && <div className="hud-map-popup drh-pop drh-net-pop" role="dialog" aria-label="排口河道地图详情">
+        <div className="drh-pop-h"><span>{mapPopup.kind === 'section' ? mapPopup.section?.name : mapPopup.kind === 'water' ? mapPopup.water?.waterName : mapPopup.outfall?.code}</span>
+          <button type="button" className="drh-x" onClick={() => setMapPopup(null)} title="关闭" aria-label="关闭排口河道详情"><Icon n="x" s={14} /></button></div>
+        {mapPopup.kind === 'section' && (() => {
+          const section = mapPopup.section
+          const { missing, reach, label } = resolveSectionStatus(section)
+          return <>
+            <div className="drh-bar" style={{ marginBottom: 0 }}><HudTag c={missing ? 'gray' : reach ? 'green' : 'red'}>{label}</HudTag><span className="drh-hint">目标 {section.targetName || '--'} · {section.river || '河道信息缺测'}</span></div>
+            <div className="drh-selection-grid">
+              {['cod', 'do', 'nh3', 'tp'].map(key => {
+                const metricMissing = numberOrNull(section[key]) == null
+                return <div className="drh-selection-cell" key={key}>{({ cod: 'COD', do: 'DO', nh3: '氨氮', tp: '总磷' })[key]}<b style={{ color: missing || metricMissing ? 'var(--hud-t3)' : isSectionMetricOver(section, key) ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{missing || metricMissing ? '--' : fmtMetricNum(section[key], key === 'cod' ? 1 : 2)}</b></div>
+              })}
+            </div>
+            <div className="drh-hint">目标限值：COD ≤ {section.targetLimits?.cod ?? '--'} · DO ≥ {section.targetLimits?.do ?? '--'} · 氨氮 ≤ {section.targetLimits?.nh3 ?? '--'} · 总磷 ≤ {section.targetLimits?.tp ?? '--'}</div>
+            <div className="drh-bar" style={{ justifyContent: 'flex-end', marginBottom: 0 }}><button type="button" className="hud-btn ghost sm" onClick={() => runSectionTrace(section)}>查看逐级溯源</button><button type="button" className="hud-btn ghost sm" onClick={() => setStageMode('3d')}>查看河道 3D</button></div>
+          </>
+        })()}
+        {mapPopup.kind === 'outfall' && (() => {
+          const outfall = mapPopup.outfall
+          const sectionValues = allSections.filter(section => resolveSectionStatus(section).missing === false)
+          const overCount = sectionValues.filter(section => resolveSectionStatus(section).over).length
+          const dryDay = ed?.dryFlow?.isDryDay
+          return <>
+            <div className="drh-bar" style={{ marginBottom: 0 }}><HudTag c={outfall?.dryFlow ? 'red' : 'cyan'}>{outfall?.dryFlow ? '旱天持续出流风险' : (OUT_KIND[outfall?.kind] || outfall?.kind || '排口')}</HudTag><span className="drh-hint">受纳水体 {outfall?.river || '--'} · 管径 DN{outfall?.diameter ?? '--'}</span></div>
+            <div className="drh-selection-grid">
+              <div className="drh-selection-cell">现场旱天流量<b>{outfall?.dryFlow ? fmt(outfall.dryFlowM3h, 1) + ' m³/h' : '--'}</b></div>
+              <div className="drh-selection-cell">持续时间<b>{outfall?.dryFlow ? fmt(outfall.dryDurationH, 1) + ' h' : '--'}</b></div>
+              <div className="drh-selection-cell">旱天判定<b>{dryDay == null ? '--' : dryDay ? '旱天' : '非旱天'}</b></div>
+              <div className="drh-selection-cell">实测超标断面<b>{sectionValues.length ? overCount + '/' + sectionValues.length : '--'}</b></div>
+            </div>
+            <div className="drh-hint">旱天持续出流优先核对偷排、雨污混接和上游排水户特征；雨天则对照 CSO 事件、雨量与河道断面变化。当前片区降雨、事件时序或水质监测未接入时显示缺测。</div>
+            <div className="drh-bar" style={{ justifyContent: 'flex-end', marginBottom: 0 }}><button type="button" className="hud-btn ghost sm" onClick={() => runTrace(outfall)}>查看上游溯源</button></div>
+          </>
+        })()}
+        {mapPopup.kind === 'water' && (() => {
+          const water = mapPopup.water
+          const missing = water.source !== 'measured' || water.valid === false || water.isDemo === true
+          return <>
+            <div className="drh-bar" style={{ marginBottom: 0 }}><HudTag c={water.grade === 'severe' ? 'red' : water.grade === 'mild' ? 'orange' : 'green'}>{({ none: '不黑臭', mild: '轻度黑臭', severe: '重度黑臭' })[water.grade] || water.grade || '--'}</HudTag><span className="drh-hint">{water.river || '河段信息缺测'}</span></div>
+            <div className="drh-selection-grid">
+              <div className="drh-selection-cell">透明度<b>{missing ? '--' : fmtMetricNum(water.transparencyCm, 1) + ' cm'}</b></div>
+              <div className="drh-selection-cell">DO<b>{missing ? '--' : fmtMetricNum(water.do, 2) + ' mg/L'}</b></div>
+              <div className="drh-selection-cell">ORP<b>{missing ? '--' : fmtMetricNum(water.orp, 1) + ' mV'}</b></div>
+              <div className="drh-selection-cell">氨氮<b>{missing ? '--' : fmtMetricNum(water.nh3, 2) + ' mg/L'}</b></div>
+            </div>
+            <div className="drh-hint">{missing ? '监测来源缺测、演示或待核实，暂不作实测水质结论。' : '按透明度、溶解氧、氧化还原电位与氨氮联合识别河段黑臭风险。'}</div>
+          </>
+        })()}
       </div>}
     </HudStage>
   </>
