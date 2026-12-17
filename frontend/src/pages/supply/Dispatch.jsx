@@ -1,7 +1,5 @@
-import { t29supfScalar, t29supfReadingText } from './t29supf'
-import { T29supfMeta, T29supfVerdict } from './t29supf-ui'
-import { t29supfNumber, t29supfSum, t29supfMax } from './t29supf'
-import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfBar as HudBar, T29supfKv as HudKv } from './t29supf-ui'
+import { t29supfScalar, t29supfReadingText, t29supfNumber, t29supfSum, t29supfMax, t29supfValue } from './t29supf'
+import { T29supfMeta, T29supfVerdict, T29supfChart as Chart, T29supfKpi as HudKpi, T29supfBar as HudBar, T29supfKv as HudKv } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
 // 供水调度（T25）：X49 原水四类调度(指挥/日常/模拟/紧急) + S09 历史需水预测误差与多方案对比 +
 // S10 应急与备用水源 Map3D 联动；全页仅做只读方案模拟与调度态势展示（不写 PLC/不建单）
@@ -12,7 +10,6 @@ import { addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction, circle
 import { useApi } from '../../api'
 import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
-import EightMapsBar from './EightMapsBar'
 import DemandDispatch, { DispatchNavigator } from './pro/DemandDispatch'
 import { number as engNumber, planReservoir } from './pro/engineering'
 import {
@@ -97,7 +94,7 @@ function EmergencyMapPanel({ em, rawPipes }) {
   const emFitPts = useMemo(() => (em?.sources || []).map(s => [s.lng, s.lat]), [em])
   useSupFit3D(emMap, emFitPts, em ? 'ok' : '', { pad: SUP_FIT_PAD_PANEL })
 
-  return <HudPanel title="应急与备用水源一张图(S10 · X49 紧急调度)" icon="map" noPad style={{ gridColumn: 'span 2' }}>
+  return <HudPanel title="应急与备用水源一张图" icon="map" noPad style={{ gridColumn: 'span 2' }}>
     <SupPanelMap3D m={emMap}>
       <div className="sup-ovl bl"><div className="row">
         <span className="sup-lg"><i style={{ background: SUP_C.primary }} />主水源</span>
@@ -152,6 +149,14 @@ export default function Dispatch() {
   const fPeak = fVals.length ? t29supfMax(fVals) : null
   const peakRate = capH > 0 && fPeak != null ? fPeak / capH * 100 : null
   const minP = plants.filter(p => p.minPress != null).reduce((a, p) => (!a || p.minPress < a.minPress ? p : a), null)
+  const netBalance = useMemo(() => {
+    const surplusM3h = capH != null && fPeak != null ? capH - fPeak : null
+    const tankEntries = plants.map(p => ({ p, pct: t29supfValue(p.readings?.tankPct) })).filter(x => x.pct != null)
+    const lowTanks = tankEntries.filter(x => x.pct < 30)
+    const watchTanks = tankEntries.filter(x => x.pct >= 30 && x.pct < 40)
+    const highTanks = tankEntries.filter(x => x.pct > 85)
+    return { surplusM3h, measuredCount: tankEntries.length, lowTanks, watchTanks, highTanks }
+  }, [capH, fPeak, plants])
 
   const plantO = useMemo(() => cur && {
     animation: false, grid: { left: 52, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
@@ -244,7 +249,7 @@ export default function Dispatch() {
   ]
 
   const emCols = [
-    { k: 'name', t: '应急预案(S10)', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}<T29supfMeta meta={r} /></span> },
+    { k: 'name', t: '应急预案', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}<T29supfMeta meta={r} /></span> },
     { k: 'backupSourceName', t: '备用水源' },
     { k: 'availWanM3', t: '可用万m³', r: r => <span className="num t-aqua">{fmt(r.availWanM3, 0)}</span> },
     { k: 'supplyDays', t: '支撑天数', r: r => <span className="num">{fmt(r.supplyDays, 1)}天</span> },
@@ -253,39 +258,39 @@ export default function Dispatch() {
 
   return <div className="sup-ce sup-l02-stage sup-dispatch-page">
     {toast}
-    <EightMapsBar active="dispatch" extra={<>
-      <span className="sup-mute" style={{ marginLeft: 8 }}>原水四类调度(X49)</span>
-      <SupSeg value={rawMode} onChange={setRawMode} options={[['command', '调度指挥'], ['daily', '日常调度'], ['simulate', '模拟调度'], ['emergency', '紧急调度']]} />
-      <P5BPanel domain="supply" topic="dispatch" title="用水大户 · 经营效益 · 热线" compact />
-    </>} />
+    <div className="sup-fbar sup-src-toolbar">
+      <div className="sup-src-toolbar-l">
+        <span className="sup-mute">调度模式</span>
+        <SupSeg value={rawMode} onChange={setRawMode} options={[['command', '调度指挥'], ['daily', '日常调度'], ['simulate', '模拟调度'], ['emergency', '紧急调度']]} />
+        <DispatchNavigator />
+      </div>
+      <div className="sup-src-toolbar-r">
+        <P5BPanel domain="supply" topic="dispatch" title="用水大户 · 经营效益 · 热线" compact />
+        <T29supfMeta data={d} label="数据口径" />
+        <button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button>
+      </div>
+    </div>
 
     <HudKpis>
       <SupKpi k="总设计能力" icon="factory" v={d ? fmt(capH, 0) : null} unit="m³/h" sub={`${plants.length} 座水厂`} />
       <HudKpi kind="gauge" k="高峰预测负荷率" icon="gauge" v={peakRate} unit="%" n={1} pct={peakRate} ringColor={pc} color={pc}
         sub={`未来24h高峰 ${d ? fmt(fPeak, 0) : '--'} m³/h`} />
-      <SupKpi k="7日需水预测误差(S09)" icon="activity" v={fcEval.avgMapePct != null ? fmt(fcEval.avgMapePct, 2) : null} unit="%" c={SUP_C.aqua}
+      <SupKpi k="7日需水预测误差" icon="activity" v={fcEval.avgMapePct != null ? fmt(fcEval.avgMapePct, 2) : null} unit="%" c={SUP_C.aqua}
         sub={`平均偏差 MAE ${fmt(fcEval.avgMaeM3h, 1)} m³/h`} />
       <SupKpi k="最不利点预测压力" icon="gauge" v={minP ? fmt(minP.minPress, 3) : null} unit="MPa" c={minP ? (lowP ? SUP_C.danger : SUP_C.ok) : undefined}
         sub={minP ? `${minP.minPressDma || ''} ${minP.minPressAt || ''}` : ''} glow={lowP ? 'danger' : undefined} />
-      <SupKpi k="应急备用水源可用(S10)" icon="shield" v={em.totalAvailWanM3 != null ? fmt(em.totalAvailWanM3, 0) : null} unit="万m³" c={SUP_C.ok}
+      <SupKpi k="应急备用水源可用" icon="shield" v={em.totalAvailWanM3 != null ? fmt(em.totalAvailWanM3, 0) : null} unit="万m³" c={SUP_C.ok}
         sub={`预案 ${em.planCount ?? '--'} 项 · 可联动应急加压`} />
     </HudKpis>
 
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', flex: 'none' }}>
-      <DispatchNavigator />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <T29supfMeta data={d} label="数据口径" />
-        <button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button>
-      </div>
-    </div>
     <div className={'sup-grid sup-disp-grid' + (hideSide ? ' hide-side' : '')}>
       {rawMode === 'emergency' ? <>
         <EmergencyMapPanel em={ed?.emergency} rawPipes={raw.data?.rawPipes} />
-        <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}>
+        <HudPanel title="备用水源与应急加压预案台账" icon="shield" style={{ gridColumn: 'span 2' }}>
           <T29supfMeta meta={em} /><div className="sup-tb"><DataTable columns={emCols} rows={em.plans} rowKey="id" /></div>
         </HudPanel>
       </> : rawMode === 'simulate' ? <>
-        <HudPanel title="只读调度沙盘模拟(S09 · X49 模拟调度 · 不写PLC)" icon="sliders" style={{ gridColumn: 'span 2' }}
+        <HudPanel title="只读调度沙盘模拟（不写PLC）" icon="sliders" style={{ gridColumn: 'span 2' }}
           ext={<button className="hud-btn ai sm" disabled={simBusy} onClick={() => runSim(simCfg)}>{simBusy ? '推演中…' : '重新推演'}</button>}>
           <div className="sup-sim-form" style={{ marginBottom: 8 }}>
             <label>出厂压力调节 ({simCfg.pressDeltaMpa >= 0 ? '+' : ''}{simCfg.pressDeltaMpa.toFixed(2)} MPa)
@@ -311,7 +316,7 @@ export default function Dispatch() {
           {plantO ? <Chart option={plantO} /> : loading(ov)}
         </HudPanel>
       </> : <>
-        <HudPanel title={rawMode === 'daily' ? '需水预测误差评估(S09) · 全域 24h 负荷' : '需水预测削峰填谷 · 清水池安全蓄水窗'}
+        <HudPanel title={rawMode === 'daily' ? '需水预测误差评估 · 全域 24h 负荷' : '需水预测削峰填谷 · 清水池安全蓄水窗'}
           icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ flex: 1, minHeight: 0 }}>
             {rawMode === 'daily'
@@ -342,7 +347,17 @@ export default function Dispatch() {
           </div>}
         </HudPanel>
 
-        <HudPanel title="多方案压力与电耗对比(S09)" icon="layers" ext={<SupRole perm={perm} />}>
+        <HudPanel title="多厂联网调配与方案对比" icon="layers" ext={<SupRole perm={perm} />}>
+          <div className="sup-warn-grid" style={{ marginBottom: 6 }}>
+            <div className={'sup-warn-pill ' + (netBalance.surplusM3h == null ? 'muted' : netBalance.surplusM3h < 0 ? 'danger' : netBalance.surplusM3h < 500 ? 'warn' : 'ok')}>
+              <span>多水厂联网供需余缺</span>
+              <b>{netBalance.surplusM3h == null ? '--' : `${netBalance.surplusM3h >= 0 ? '余量 +' : '缺口 '}${fmt(netBalance.surplusM3h, 0)} m³/h`}</b>
+            </div>
+            <div className={'sup-warn-pill ' + (netBalance.lowTanks.length ? 'danger' : (netBalance.watchTanks.length || netBalance.highTanks.length) ? 'warn' : netBalance.measuredCount ? 'ok' : 'muted')}>
+              <span>清水池安全库容预警</span>
+              <b>{netBalance.lowTanks.length ? `低液位 ${netBalance.lowTanks.length} 座 (<30%)` : netBalance.watchTanks.length ? `偏低关注 ${netBalance.watchTanks.length} 座` : netBalance.highTanks.length ? `高液位 ${netBalance.highTanks.length} 座 (>85%)` : netBalance.measuredCount ? '全网 30%–85% 安全区间' : '待接入清水池液位'}</b>
+            </div>
+          </div>
           <div className="sup-plan-grid">
             {(ed?.plans || []).map((pl, idx) => {
               const saveColor = pl.savePct == null ? SUP_C.muted : pl.savePct <= 0 ? SUP_C.ok : SUP_C.warn
@@ -358,11 +373,15 @@ export default function Dispatch() {
             })}
           </div>
           <div className="sup-cards" style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))', marginTop: 8 }}>
-            {plants.slice(0, 4).map(p => <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
-              <div className="t"><b title={p.name}>{p.name}</b></div>
-              <HudBar v={p.peakRate} max={100} unit="%" n={0} c={loadCls(p.peakRate)} />
-              <div className="d">泵 {t29supfReadingText(p.readings?.pumpsOn, 0, '台')} · 清水池 {t29supfReadingText(p.readings?.tankPct, 0, '%')}</div>
-            </div>)}
+            {plants.slice(0, 4).map(p => {
+              const tankPct = t29supfValue(p.readings?.tankPct)
+              const tankWarn = tankPct == null ? null : tankPct < 30 ? ['red', '低液位'] : tankPct < 40 ? ['yellow', '偏低'] : tankPct > 85 ? ['orange', '高液位'] : null
+              return <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
+                <div className="t"><b title={p.name}>{p.name}</b>{tankWarn && <HudTag c={tankWarn[0]}>{tankWarn[1]}</HudTag>}</div>
+                <HudBar v={p.peakRate} max={100} unit="%" n={0} c={loadCls(p.peakRate)} />
+                <div className="d">泵 {t29supfReadingText(p.readings?.pumpsOn, 0, '台')} · 清水池 {t29supfReadingText(p.readings?.tankPct, 0, '%')}</div>
+              </div>
+            })}
           </div>
         </HudPanel>
 

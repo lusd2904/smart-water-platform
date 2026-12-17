@@ -3,12 +3,12 @@ import { T29supfMeta, T29supfReading, T29supfVerdict } from './t29supf-ui'
 import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
 // X46 农村供水视图（单村/联村水站）：A 范式全屏 Map3D + 供水主干叠加 + 单站水压/流量/余氯/浊度 24h 曲线
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudTag, HudAlertList } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
-import EightMapsBar from './EightMapsBar'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import { SupFloat, SupPop, SupKpi, SupSeg, SUP_C, SUP_LEGEND, supTimeAxis, supValAxis, supLine, supLimit, supGrad } from './common'
 import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
@@ -49,6 +49,20 @@ const stationStatus = station => {
 }
 const displayReading = t29supfReadingText
 const T29supfReadingCell = T29supfReading
+
+function safeFly(mObj, lngLat, zoom, panelsOpen = true) {
+  const mapInst = mObj?.map
+  if (!mapInst || !Array.isArray(lngLat) || lngLat[0] == null || lngLat[1] == null) return
+  const side = panelsOpen ? (typeof window !== 'undefined' && window.innerWidth <= 1600 ? 360 : 430) : 40
+  const padding = { top: 185, right: side, bottom: 240, left: side }
+  const targetZoom = zoom ?? Math.max(mapInst.getZoom?.() || 10, 12.8)
+  if (typeof mapInst.easeTo === 'function') {
+    if (mObj.lowEnd) mapInst.jumpTo({ center: lngLat, zoom: targetZoom, padding })
+    else mapInst.easeTo({ center: lngLat, zoom: targetZoom, padding, duration: 700 })
+  } else {
+    mObj.flyTo?.(lngLat, targetZoom)
+  }
+}
 
 function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panelsOpen }) {
   const m = useSupMap3D({ zoom: 10 })
@@ -97,6 +111,7 @@ function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panel
 }
 
 export default function RuralSupply() {
+  const navigate = useNavigate()
   const [kind, setKind] = useState('')
   const [town, setTown] = useState('')
   const [showPipe, setShowPipe] = useState(true)
@@ -129,8 +144,20 @@ export default function RuralSupply() {
   useEffect(() => { setAdviceKind('') }, [cur?.id])
 
   const mapRef = useRef(null)
-  const pick = id => { setSel(id); setPop(true) }
+  const pick = id => {
+    setSel(id)
+    setPop(true)
+    const s = list.find(x => x.id === id)
+    if (s?.lng && s?.lat) safeFly(mapRef.current, [s.lng, s.lat], 13, panelsOpen)
+  }
   const pickRef = useRef(pick); pickRef.current = pick
+
+  useEffect(() => {
+    if (!pop) return
+    const onKey = e => { if (e.key === 'Escape') setPop(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pop])
 
   const serO = useMemo(() => {
     const rows = ser.data?.series
@@ -171,8 +198,25 @@ export default function RuralSupply() {
         </div>
       </div>
     </HudPanel>
-    <HudPanel title="农村水站清单" icon="list" flex={1} ext={<span className="sup-ext num" style={{ fontVariantNumeric: 'tabular-nums' }}>{list.length} 座</span>}>
-      <HudAlertList items={items} onItem={a => { pick(a.id); const s = list.find(x => x.id === a.id); if (s?.lng && s?.lat) mapRef.current?.flyTo([s.lng, s.lat], 13) }} empty="暂无符合条件的农村供水站" />
+    <HudPanel title="农村供水三率实测与水站清单" icon="list" flex={1} ext={<span className="sup-ext num" style={{ fontVariantNumeric: 'tabular-nums' }}>{list.length} 座</span>}>
+      <div className="sup-3rate-grid" style={{ flex: 'none', marginBottom: 8 }}>
+        <div className="sup-3rate-card">
+          <span>农村集中供水率</span>
+          <b>{k.centralizedSupplyRate != null ? `${fmt(k.centralizedSupplyRate, 1)}%` : '--'}</b>
+          <small>{k.centralizedSupplyRate != null ? `受益 ${fmt(k.households, 0)} 户` : '待接入集中供水率'}</small>
+        </div>
+        <div className="sup-3rate-card">
+          <span>水质达标率</span>
+          <b style={{ color: k.qualityRate == null ? SUP_C.muted : k.qualityRate >= 95 ? SUP_C.ok : SUP_C.warn }}>{k.qualityRate != null ? `${fmt(k.qualityRate, 1)}%` : '--'}</b>
+          <small>{k.qualityKnown != null ? `可评估 ${k.qualityKnown} 座` : '缺测不参与'}</small>
+        </div>
+        <div className="sup-3rate-card">
+          <span>水费收缴率</span>
+          <b>{k.feeCollectionRate != null ? `${fmt(k.feeCollectionRate, 1)}%` : '--'}</b>
+          <small>{k.feeCollectionRate != null ? '农水收费实测' : '待接入收费台账'}</small>
+        </div>
+      </div>
+      <HudAlertList items={items} onItem={a => pick(a.id)} empty="暂无符合条件的农村供水站" />
     </HudPanel>
   </>
 
@@ -202,7 +246,7 @@ export default function RuralSupply() {
     </HudPanel>
     <HudPanel title="农村站绑定进出水表差" icon="drop" className="sup-rural-kv" flex={0.95}>
       {cur?.leakZone ? <>
-        <div className="sup-mute">{cur.leakZone.name} · {cur.leakZone.code}</div>
+        <div className="sup-mute">{cur.leakZone.name}</div>
         {(() => { const lossRate = t29supfValue(cur.leakZone.lossRatePct); return <HudTag c={lossRate == null ? 'gray' : lossRate >= 10 ? 'orange' : 'green'}>{lossRate == null ? '表差待接入' : lossRate >= 10 ? `表差异常 ${fmt(lossRate, 1)}%` : `表差正常 ${fmt(lossRate, 1)}%`}</HudTag> })()}
         <HudKv cols={2} items={[
           { k: '分区进水量', v: <T29supfReadingCell reading={cur.leakZone.inputM3d} digits={1} unit="m³/d" /> },
@@ -221,14 +265,13 @@ export default function RuralSupply() {
     </HudPanel>
   </>
 
-  const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 水站 3D 透视' : '返回城市地图'}</button>
+  const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '水站 3D 透视' : '返回城市地图'}</button>
   const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 8px)', zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
   return <><HudStage bg={viewMode === 'map' ? <RuralSupplyGisBg list={list} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} panelsOpen={panelsOpen} /> : null}>
     {viewMode === 'map' && <>
     {kpis && <div className="sup-a-top">{kpis}</div>}
     <HudCols left={panelsOpen ? left : null} right={panelsOpen ? right : null} top={112} />
     <div className="sup-stage-mid sup-l02-stage">
-      <EightMapsBar stage />
       {(stormActive || stormOpen) && <div className="sup-a-float" style={{ borderColor: 'rgba(56,189,248,.45)' }}>
         <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -243,9 +286,10 @@ export default function RuralSupply() {
         </div>
       </div>}
       <div className="sup-stage-mid-row">
-        <SupFloat pos="tl" style={{ flex: '1 1 360px', maxWidth: panelsOpen ? (pop && cur ? 620 : 940) : 1120 }}>
+        <SupFloat pos="tl" style={{ flex: '1 1 360px', maxWidth: panelsOpen ? 940 : 1120 }}>
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className="sup-8pill" onClick={() => navigate('/supply/overview')}>← 供水总览</button>
               {switchBtn}
               <T29supfMeta data={d} />
             </div>
@@ -262,16 +306,15 @@ export default function RuralSupply() {
             <span className="sup-mute">大点=联村水站 · 小点=单村水站</span>
           </div>
         </SupFloat>
-        {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[stationStatus(cur)] || SUP_C.muted}
-          style={{ flex: 'none' }}
-          onClose={() => setPop(false)} rows={[
-            ['供水方式', cur.sourceType],
-            ['覆盖规模', `${cur.villages} 村 · ${cur.households} 户 · ${fmt(cur.designM3d, 0)} m³/d`],
-            ['实时水压 / 流量', displayReading(cur.readings?.pressMPa, 3, 'MPa') + ' · ' + displayReading(cur.readings?.flowM3h, 1, 'm³/h')],
-            ['余氯 / 浊度', displayReading(cur.readings?.cl, 2, 'mg/L') + ' · ' + displayReading(cur.readings?.turb, 2, 'NTU')],
-          ]} foot={<button className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 水站 3D 透视</button>} />}
       </div>
     </div>
+    {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[stationStatus(cur)] || SUP_C.muted}
+      onClose={() => setPop(false)} rows={[
+        ['供水方式', cur.sourceType],
+        ['覆盖规模', `${cur.villages} 村 · ${cur.households} 户 · ${fmt(cur.designM3d, 0)} m³/d`],
+        ['实时水压 / 流量', displayReading(cur.readings?.pressMPa, 3, 'MPa') + ' · ' + displayReading(cur.readings?.flowM3h, 1, 'm³/h')],
+        ['余氯 / 浊度', displayReading(cur.readings?.cl, 2, 'mg/L') + ' · ' + displayReading(cur.readings?.turb, 2, 'NTU')],
+      ]} foot={<button className="sup-8pill on" onClick={() => setViewMode('3d')}>水站 3D 透视</button>} />}
     </>}
   </HudStage>
     {viewMode === '3d' && <div className="sup-l02-stage" role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">农村水站三维场景加载中…</div>}><RuralSupply3D station={cur} series={ser.data} dataMeta={d?.dataMeta} onClose={() => setViewMode('map')} /></Suspense></div>}

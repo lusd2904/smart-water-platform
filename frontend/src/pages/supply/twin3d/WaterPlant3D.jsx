@@ -1,5 +1,5 @@
 import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
-import { t29supfState } from '../t29supf.js'
+import { t29supfState, t29supfReadingText } from '../t29supf.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TwinCanvas, ModelBreakdownTrigger } from '../../../components/twin3d'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
@@ -96,10 +96,14 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
       ['监测指标', stage?.metric || selected.metric || '--'],
       ['限值要求', stage?.limit || '--'],
       ['现场说明', stage?.detail || '--'],
-      ...(selected.type === 'delivery_pump' ? [['送水机组频率', stageValueText(worldData?.stages?.[4]) + ' Hz'], ['出厂余氯', fmt(plant?.cl) + ' mg/L']] : []),
+      ...((selected.type === 'intake_pump' || selected.type === 'coag_floc') ? [['原水进水浊度', t29supfReadingText(intakeTurbidity, 2, 'NTU')]] : []),
+      ...(selected.type === 'delivery_pump' ? [
+        ['送水机组频率', stageValueText(worldData?.stages?.[4]) + ' Hz'],
+        ['出厂余氯 / 压力', `${t29supfReadingText(plant?.readings?.cl, 2, 'mg/L')} · ${t29supfReadingText(plant?.readings?.press, 3, 'MPa')}`],
+      ] : []),
       ['GB 5749-2022', statusItem ? (gbPass(statusItem) ? '合格' : '超限') + ' · ' + statusItem.itemName + ' ' + fmt(statusItem.value) + ' ' + (statusItem.unit || '') : (gb.allPass ? '全项合格' : '判定数据暂缺')],
     ]
-  }, [selected, selectedStage, statusItem, gb.allPass, worldData, plant?.cl])
+  }, [selected, selectedStage, statusItem, gb.allPass, worldData, intakeTurbidity, plant?.readings?.cl, plant?.readings?.press])
 
   const explodeTarget = useMemo(() => {
     if (!selected) return null
@@ -120,7 +124,7 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
     {engineReady && loading && <div className="wp3-data-status" role="status">正在同步工艺数据…</div>}
     <div className="wp3-storm" data-blockers=""><StormSimBar scope="supply" compact /><div className="wp3-storm-status">本地推算 · 原水 {stormNtu} NTU　·　混凝加药 ×{(1 + stormLevel * .2).toFixed(1)}　·　{stormLevel >= 2 ? 'V滤池频繁自动反冲洗' : 'V滤池常规过滤'}</div></div>
     {selected && <aside className="wp3-card" data-blockers="" aria-label="工艺段实时信息">
-      <header className="wp3-card-head"><div><span className="wp3-eyebrow">WATER TREATMENT · LIVE</span><h3>{selected.name}</h3></div>
+      <header className="wp3-card-head"><div><span className="wp3-eyebrow">净水厂数字孪生 · 实时工艺</span><h3>{selected.name}</h3></div>
         <button type="button" aria-label="关闭工艺段信息" className="wp3-close" onClick={() => { setSelected(null); setExplodeOpen(false) }}>×</button></header>
       <div className="wp3-stage-line"><span className={'wp3-state' + (selectedStage?.ok === false ? ' bad' : '')}><i />{selectedMissing ? '缺测（' + selectedReason + '）' : selectedStage?.ok === false ? '指标超限' : selectedStage ? '运行正常' : '缺测（未接入）'}</span>
         <span>{selectedStage?.step ? '阶段 ' + selectedStage.step : selected.metric || '工艺单元'}</span></div>

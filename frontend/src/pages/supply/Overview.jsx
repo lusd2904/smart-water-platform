@@ -1,5 +1,5 @@
 import { T29supfMeta, T29supfChart as Chart, T29supfKpi as HudKpi } from './t29supf-ui'
-import { t29supfQualityKnown, t29supfReadingDetail, t29supfReadingText, t29supfState, t29supfValue } from './t29supf'
+import { t29supfNumber, t29supfQualityKnown, t29supfReadingDetail, t29supfReadingText, t29supfState, t29supfSum, t29supfValue } from './t29supf'
 import P5BPanel from '../drainage/P5BPanel'
 // 供水总览（综合一张图）：三维连贯管网（原水管+供水主干/支管+阀门+大口径点+水质点+水厂/DMA 3D柱）
 // 供水业务主线：水源→制水→管网→DMA→二供→水质
@@ -17,8 +17,8 @@ import { t29n02PipeFeatures, t29n02FacilityFeatures } from './overview/supplyNet
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import {
-  SupChainMenu, SupKpi, SupSeg, SupRole, usePerm, supAlarmItems, SUP_C,
-  supNrwColor, supRateColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
+  SupPop, SupKpi, SupSeg, SupRole, usePerm, supAlarmItems, SUP_C,
+  supNrwColor, supRateColor, supLoadColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
 
@@ -42,6 +42,20 @@ const dmaRadius = supply => 450 + Math.min(1300, Math.sqrt(supply || 0) * 6)
 const DMA_H_PER_PCT = 90
 const HglProfileCard = lazy(() => import('./HglProfileCard'))
 
+function safeFly(mObj, lngLat, zoom, panelsOpen = true) {
+  const mapInst = mObj?.map
+  if (!mapInst || !Array.isArray(lngLat) || lngLat[0] == null || lngLat[1] == null) return
+  const side = panelsOpen ? (typeof window !== 'undefined' && window.innerWidth <= 1600 ? 360 : 430) : 40
+  const padding = { top: 185, right: side, bottom: 240, left: side }
+  const targetZoom = zoom ?? Math.max(mapInst.getZoom?.() || 10, 12)
+  if (typeof mapInst.easeTo === 'function') {
+    if (mObj.lowEnd) mapInst.jumpTo({ center: lngLat, zoom: targetZoom, padding })
+    else mapInst.easeTo({ center: lngLat, zoom: targetZoom, padding, duration: 700 })
+  } else {
+    mObj.flyTo?.(lngLat, targetZoom)
+  }
+}
+
 export default function Overview() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -62,6 +76,7 @@ export default function Overview() {
   const { map, ml, ready } = m
   const landmarkRef = useRef(null)
   const [profileTarget, setProfileTarget] = useState(null)
+  const [nodePop, setNodePop] = useState(null)
   const [zoom, setZoom] = useState(10)
   const [on, setOn] = useState({
     rawPipe: true, supPipe: true, source: true, plant: true,
@@ -72,6 +87,15 @@ export default function Overview() {
   const [deepLink, setDeepLink] = useState(null)
   const [focusPt, setFocusPt] = useState(null)
   const [panelsOpen, setPanelsOpen] = useState(true)
+  const panelsOpenRef = useRef(panelsOpen); panelsOpenRef.current = panelsOpen
+  const mapClickRef = useRef(null)
+
+  useEffect(() => {
+    if (!nodePop) return undefined
+    const onKey = e => { if (e.key === 'Escape') setNodePop(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [nodePop])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -85,10 +109,10 @@ export default function Overview() {
     if (key === 'dmaId' || key === 'pipeId') setProfileTarget({ [key]: entity.id, name: entity.name })
     if (entity.lng != null && entity.lat != null) {
       setFocusPt({ lng: entity.lng, lat: entity.lat, name })
-      if (map) map.flyTo({ center: [entity.lng, entity.lat], zoom: key === 'pipeId' ? 14 : 12, duration: 900 })
+      safeFly(m, [entity.lng, entity.lat], key === 'pipeId' ? 14 : 12, panelsOpenRef.current)
     }
   }, [location.search, d, net.data, raw.data, map])
-  const clearDeepLink = () => { navigate(location.pathname, { replace: true }); setDeepLink(null); setFocusPt(null); setProfileTarget(null) }
+  const clearDeepLink = () => { navigate(location.pathname, { replace: true }); setDeepLink(null); setFocusPt(null); setProfileTarget(null); setNodePop(null) }
 
   useEffect(() => {
     if (!ready || !map || !ml) return
@@ -125,8 +149,20 @@ export default function Overview() {
       },
       onClick: f => {
         const p = f.properties || {}
-        if (p.ftype === 'pipe') setProfileTarget({ pipeId: p.id, name: p.name })
-        else if (p.kind === 'dma' && p.id != null) setProfileTarget({ dmaId: p.id, name: p.name })
+        if (p.ftype === 'pipe') {
+          setNodePop(null)
+          setProfileTarget({ pipeId: p.id, name: p.name })
+          const coords = f.geometry?.coordinates
+          if (Array.isArray(coords) && coords.length) safeFly(m, coords[Math.floor(coords.length / 2)], 13, panelsOpenRef.current)
+          return
+        }
+        if (p.kind === 'dma' && p.id != null) {
+          setNodePop(null)
+          setProfileTarget({ dmaId: p.id, name: p.name })
+          mapClickRef.current?.({ kind: 'dma', id: p.id, name: p.name })
+          return
+        }
+        mapClickRef.current?.(p, f.geometry?.coordinates)
       },
     })
     const zoomed = () => setZoom(map.getZoom())
@@ -271,16 +307,85 @@ export default function Overview() {
     const list = (raw.data?.plants || []).filter(p => p.capacity != null)
     return list
       .slice()
-      .sort((a, b) => (Number(b.capacity) || 0) - (Number(a.capacity) || 0))
+      .sort((a, b) => Number(b.capacity) - Number(a.capacity))
       .map(p => ({ id: p.id, name: p.name, v: Number(p.capacity), c: 'ok' }))
   }, [raw.data])
 
-  const focusMapEntity = ({ id, name, preferType } = {}) => {
+  const openFacilityPop = (target) => {
+    if (!target) return
+    const kindLabels = {
+      plant: ['水厂设施', 'factory', SUP_C.aqua],
+      source: ['原水水源', 'drop', SUP_C.primary],
+      rawpump: ['原水泵站', 'pump', SUP_C.primary],
+      pumphouse: ['二供泵房', 'building', PH_COLOR[target.status] || SUP_C.ok],
+      valve: ['管网阀门', 'sliders', target.status === 'fault' ? SUP_C.danger : '#a78bfa'],
+      bigMeter: ['大口径监测', 'gauge', SUP_C.warn],
+      quality: ['水质监测点', 'flask', SUP_C.blue],
+      rawpipe: ['原水输水干管', 'route', SUP_C.primary],
+    }
+    const [kindText, icon, color] = kindLabels[target.type] || ['供水设施', 'pin', SUP_C.primary]
+    const rows = []
+    if (target.type === 'plant') {
+      rows.push(['设计规模', target.capacity != null ? `${fmt(target.capacity, 0)} 万m³/d` : '--'])
+      rows.push(['实时出水量', t29supfReadingText(target.readings?.output, 0, 'm³/h')])
+      rows.push(['出厂浊度 / 余氯', `${t29supfReadingText(target.readings?.turb, 2, 'NTU')} · ${t29supfReadingText(target.readings?.cl, 2, 'mg/L')}`])
+      rows.push(['出厂压力 / 清水池', `${t29supfReadingText(target.readings?.press, 3, 'MPa')} · ${t29supfReadingText(target.readings?.tankPct, 0, '%')}`])
+    } else if (target.type === 'source') {
+      rows.push(['水源类别', target.kind || target.sourceType || '--'])
+      rows.push(['切换状态', target.switchStatus || '待接入'])
+      rows.push(['原水浊度 / 水位', `${t29supfReadingText(target.readings?.turb, 1, 'NTU')} · ${t29supfReadingText(target.readings?.level, 2, 'm')}`])
+      rows.push(['许可余量', target.remainWanM3 != null ? `${fmt(target.remainWanM3, 0)} 万m³` : '待接入同日计量'])
+    } else if (target.type === 'rawpump') {
+      rows.push(['运行台数', `${t29supfReadingText(target.readings?.pumpsOn, 0, '台')} / ${target.pumpsTotal ?? '--'} 台`])
+      rows.push(['取水流量', t29supfReadingText(target.readings?.flowM3h, 0, 'm³/h')])
+      rows.push(['出口压力', t29supfReadingText(target.readings?.outPressMPa, 3, 'MPa')])
+    } else if (target.info) {
+      rows.push(['运行态势', target.info])
+    }
+    if (target.info && rows.length === 0) rows.push(['节点信息', target.info])
+    setProfileTarget(null)
+    setNodePop({ icon, title: target.name, sub: kindText, color, rows })
+  }
+
+  mapClickRef.current = (p, geomCoords) => {
+    if (!p) return
+    if (p.kind === 'dma' && p.id != null) {
+      const dma = (d?.dmaPoints || []).find(x => String(x.id) === String(p.id))
+      if (dma?.lng != null && dma?.lat != null) safeFly(m, [dma.lng, dma.lat], 12, panelsOpenRef.current)
+      return
+    }
     const pointPools = [
-      ...(d?.points || []),
       ...(raw.data?.plants || []).map(x => ({ ...x, type: 'plant' })),
       ...(raw.data?.sources || []).map(x => ({ ...x, type: 'source' })),
       ...(raw.data?.rawPumps || []).map(x => ({ ...x, type: 'rawpump' })),
+      ...(d?.points || []),
+    ]
+    const matched = pointPools.find(x => x.name === p.name)
+    if (matched) {
+      setFocusPt({ lng: matched.lng, lat: matched.lat, name: matched.name })
+      openFacilityPop(matched)
+      if (matched.lng != null && matched.lat != null) safeFly(m, [matched.lng, matched.lat], 12, panelsOpenRef.current)
+      return
+    }
+    const lngLat = Array.isArray(geomCoords) && typeof geomCoords[0] === 'number' ? geomCoords : null
+    if (lngLat) {
+      setFocusPt({ lng: lngLat[0], lat: lngLat[1], name: p.name })
+      safeFly(m, lngLat, 13, panelsOpenRef.current)
+    }
+    const kind = p.ftype === 'rawpipe' ? 'rawpipe' : (p.kind || 'valve')
+    const rows = p.ftype === 'rawpipe'
+      ? [['管径', p.diameter ? `DN${p.diameter}` : '--'], ['实时流量', p.flowText || '--']]
+      : [['节点明细', p.info || '暂无进一步明细']]
+    setProfileTarget(null)
+    setNodePop({ icon: 'pin', title: p.name, sub: p.ftype === 'rawpipe' ? '原水输水干管' : '供水监测设施', color: p.color || SUP_C.primary, rows })
+  }
+
+  const focusMapEntity = ({ id, name, preferType } = {}) => {
+    const pointPools = [
+      ...(raw.data?.plants || []).map(x => ({ ...x, type: 'plant' })),
+      ...(raw.data?.sources || []).map(x => ({ ...x, type: 'source' })),
+      ...(raw.data?.rawPumps || []).map(x => ({ ...x, type: 'rawpump' })),
+      ...(d?.points || []),
       ...(d?.dmaPoints || []).map(x => ({ ...x, type: 'dma' })),
       ...(net.data?.qualityPoints || []).map(x => ({ ...x, type: 'quality' })),
       ...(net.data?.bigMeters || []).map(x => ({ ...x, type: 'bigMeter' })),
@@ -299,9 +404,10 @@ export default function Overview() {
     }
     if (!target) return
     setFocusPt({ lng: target.lng, lat: target.lat, name: target.name || name })
-    if (target.type === 'dma' && target.id != null) setProfileTarget({ dmaId: target.id, name: target.name })
-    else if (target.type === 'pipe' && target.id != null) setProfileTarget({ pipeId: target.id, name: target.name })
-    m.flyTo([target.lng, target.lat], 13)
+    if (target.type === 'dma' && target.id != null) { setNodePop(null); setProfileTarget({ dmaId: target.id, name: target.name }) }
+    else if (target.type === 'pipe' && target.id != null) { setNodePop(null); setProfileTarget({ pipeId: target.id, name: target.name }) }
+    else openFacilityPop(target)
+    safeFly(m, [target.lng, target.lat], 13, panelsOpen)
   }
 
   const alarmItems = useMemo(() => {
@@ -312,52 +418,72 @@ export default function Overview() {
   const pipeKm = net.data?.kpi?.pipeKm ?? k.pipeKm
   const activeLayerCount = LAYERS.filter(([key]) => on[key]).length
   const supplyLoad = k.loadRate != null ? k.loadRate : k.supplyY != null && k.capacity > 0 ? k.supplyY / k.capacity * 100 : null
+  const rawPumpFlows = (raw.data?.rawPumps || []).map(p => t29supfValue(p.readings?.flowM3h))
+  const rawIntakeSum = t29supfSum(rawPumpFlows)
 
   const kpis = <HudKpis>
-    <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" c={SUP_C.aqua}
-      sub={k.supplyY != null ? `设计规模 ${k.capacity != null ? fmt(k.capacity, 0) : '—'} 万m³/d · 负荷 ${supplyLoad != null ? fmt(supplyLoad, 1) : '—'}%${k.salesY != null ? ` · 售水 ${fmt(k.salesY, 2)} 万m³` : ''}` : '未接入实测 · 待绑定SCADA'} />
+    <SupKpi k="昨日供水与负荷率" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" c={SUP_C.aqua}
+      sub={k.supplyY != null ? `设计 ${k.capacity != null ? fmt(k.capacity, 0) : '—'} 万m³/d · 负荷 ${supplyLoad != null ? fmt(supplyLoad, 1) : '—'}%${k.salesY != null ? ` · 售水 ${fmt(k.salesY, 2)} 万m³` : ''}` : '未接入实测 · 待绑定SCADA'} />
     <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjj.rblPct != null ? fmt(cjj.rblPct, 2) : null} unit="%"
       c={cjj.rblPct != null ? (cjj.rblPct <= 9 ? SUP_C.ok : SUP_C.warn) : undefined}
-      sub={cjj.rblPct != null ? `CJJ 92 一级标准 ≤9% · 产销差 ${k.nrw != null ? fmt(k.nrw, 1) : '—'}% · ${cjj.grade || '--'}级` : '未接入同日计量 · 不评定'} />
-    <HudGaugeKpi k="服务压力合格率" v={k.pressRate} sub={k.pressRate != null ? '≥99% 达标' : '未接入测压点 · 缺测'} />
-    <HudGaugeKpi k="水质合格率" v={k.qualityRate} sub={k.qualityRate != null ? `${k.qualityKnown || 0} 点实测 · ≥99% 达标` : '未接入在线水质 · 缺测'} />
+      sub={cjj.rblPct != null ? `CJJ 92 一级 ≤9% · 产销差 ${k.nrw != null ? fmt(k.nrw, 1) : '—'}% · ${cjj.grade || '--'}级` : '未接入同日计量 · 不评定'} />
+    <HudGaugeKpi k="管网末梢压力合格率" v={k.pressRate} sub={k.pressRate != null ? '≥99% 达标' : '未接入测压点 · 缺测'} />
+    <HudGaugeKpi k="全链水质合格率" v={k.qualityRate} sub={k.qualityRate != null ? `${k.qualityKnown ?? '--'} 点实测 · ≥99% 达标` : '未接入在线水质 · 缺测'} />
     <SupKpi k="综合吨水电耗" icon="zap" v={eng.totalUnit != null ? fmt(eng.totalUnit, 3) : null} unit="kWh/m³" c={SUP_C.primary}
       sub={eng.totalUnit != null ? `取水 ${eng.intakeUnit != null ? fmt(eng.intakeUnit, 2) : '—'} · 送水 ${eng.deliveryUnit != null ? fmt(eng.deliveryUnit, 2) : '—'} · 二供 ${eng.secUnit != null ? fmt(eng.secUnit, 2) : '—'}` : '未接入分项电表 · 缺测'} />
   </HudKpis>
 
   const left = <>
-    <HudPanel title="供水资产总览" icon="grid" flex="none"
+    <HudPanel title="全链供水负荷与资产总览" icon="grid" flex="none"
       ext={<HudTag c={iotS ? 'cyan' : 'gray'}>{iotS ? `物联在线 ${iotS.online}/${iotS.devices}` : '物联未接入'}</HudTag>}>
       <div className="sup-asset-grid">
         <div className="sup-asset-card is-primary">
-          <span className="sup-asset-k">水厂 / 设计日供水</span>
-          <b className="sup-asset-v">{k.plants ?? '--'} <small>座</small> · {k.capacity != null ? fmt(k.capacity, 0) : '--'} <small>万m³/d</small></b>
+          <span className="sup-asset-k">水厂设计规模 / 日负荷率</span>
+          <b className="sup-asset-v">{k.plants ?? '--'} <small>座</small> · {k.capacity != null ? fmt(k.capacity, 0) : '--'} <small>万m³/d</small> · <span style={{ color: supLoadColor(supplyLoad) }}>{supplyLoad != null ? fmt(supplyLoad, 1) + '%' : '--'}</span></b>
         </div>
         <div className="sup-asset-card">
-          <span className="sup-asset-k">水源地</span>
-          <b className="sup-asset-v">{k.sources ?? '--'} <small>处</small></b>
-          <span className="sup-asset-sub">原水多源联供</span>
+          <span className="sup-asset-k">水源地 / 原水泵站</span>
+          <b className="sup-asset-v">{k.sources ?? '--'} <small>处</small> · {raw.data?.rawPumps?.length ?? '--'} <small>座</small></b>
+          <span className="sup-asset-sub">取水流量 {rawIntakeSum != null ? fmt(rawIntakeSum, 0) + ' m³/h' : '待接入'}</span>
         </div>
         <div className="sup-asset-card">
-          <span className="sup-asset-k">DMA 分区</span>
-          <b className="sup-asset-v">{k.dmas ?? '--'} <small>个</small></b>
-          <span className="sup-asset-sub">阀门 {net.data?.kpi?.valveCount ?? '--'} 座</span>
+          <span className="sup-asset-k">管网与 DMA 分区</span>
+          <b className="sup-asset-v">{pipeKm != null ? fmt(pipeKm, 1) : '--'} <small>km</small> · {k.dmas ?? '--'} <small>区</small></b>
+          <span className="sup-asset-sub">阀门 {net.data?.kpi?.valveCount ?? net.data?.valves?.length ?? '--'} 座 · 服务 {k.users != null ? fmt(k.users / 10000, 1) + ' 万户' : '--'}</span>
         </div>
         <div className="sup-asset-card">
-          <span className="sup-asset-k">管网总长</span>
-          <b className="sup-asset-v">{pipeKm != null ? fmt(pipeKm, 1) : '--'} <small>km</small></b>
-          <span className="sup-asset-sub">服务 {k.users != null ? fmt(k.users / 10000, 1) + ' 万户' : '--'}</span>
-        </div>
-        <div className="sup-asset-card">
-          <span className="sup-asset-k">二供泵房</span>
-          <b className="sup-asset-v">{k.pumphouses ?? '--'} <small>座</small></b>
-          <span className="sup-asset-sub">{k.phRunning != null ? `运行 ${k.phRunning} 座` : '运行状态待接入'}</span>
+          <span className="sup-asset-k">二供泵房与加压</span>
+          <b className="sup-asset-v">{k.pumphouses ?? '--'} <small>座</small> · {k.phRunning != null ? k.phRunning : '--'} <small>运行</small></b>
+          <span className="sup-asset-sub">二供电耗 {eng.secUnit != null ? fmt(eng.secUnit, 3) + ' kWh/m³' : '待接入'}</span>
         </div>
         <div className="sup-asset-card">
           <span className="sup-asset-k">实时总流量 / 在线率</span>
-          <b className="sup-asset-v">{k.flowNow != null ? <>{fmt(k.flowNow, 0)} <small>m³/h</small></> : '待接入'}</b>
+          <b className="sup-asset-v">{k.flowNow != null ? <>{fmt(k.flowNow, 0)} <small>m³/h</small></> : '--'}</b>
           <span className="sup-asset-sub">物联在线 {iotS?.rate != null ? fmt(iotS.rate, 1) + '%' : '--'}</span>
         </div>
+      </div>
+
+      <div className="sup-chain-strip" aria-label="供水四级全链运行态势">
+        <div className="sup-chain-step">
+          <div className="sup-chain-step-hd"><span>原水采集</span><b>{k.sources ?? '--'} 处</b></div>
+          <div className="sup-chain-step-sub">原水泵站 {raw.data?.rawPumps?.length ?? '--'} 座 · {rawIntakeSum != null ? `${fmt(rawIntakeSum, 0)} m³/h` : '待接实测'}</div>
+        </div>
+        <div className="sup-chain-step">
+          <div className="sup-chain-step-hd"><span>水厂制水</span><b style={{ color: supLoadColor(supplyLoad) }}>{supplyLoad != null ? `${fmt(supplyLoad, 1)}%` : '--'}</b></div>
+          <div className="sup-chain-step-sub">日供 {k.supplyY != null ? `${fmt(k.supplyY, 2)} 万m³` : '--'} · 送水单耗 {eng.deliveryUnit != null ? `${fmt(eng.deliveryUnit, 2)}` : '--'}</div>
+        </div>
+        <div className="sup-chain-step">
+          <div className="sup-chain-step-hd"><span>管网输配</span><b style={{ color: supRateColor(k.pressRate) }}>{k.pressRate != null ? `${fmt(k.pressRate, 1)}%` : '--'}</b></div>
+          <div className="sup-chain-step-sub">RBL {cjj.rblPct != null ? `${fmt(cjj.rblPct, 2)}%` : '--'} · 产销差 {k.nrw != null ? `${fmt(k.nrw, 1)}%` : '--'}</div>
+        </div>
+        <div className="sup-chain-step">
+          <div className="sup-chain-step-hd"><span>二次加压</span><b>{k.phRunning ?? '--'}/{k.pumphouses ?? '--'}</b></div>
+          <div className="sup-chain-step-sub">末端保压 · 水质 {k.qualityRate != null ? `${fmt(k.qualityRate, 1)}%` : '--'}</div>
+        </div>
+      </div>
+
+      <div className="sup-insight-bar">
+        <span>全链洞察：日供负荷 <b>{supplyLoad != null ? `${fmt(supplyLoad, 1)}%` : '--'}</b> · 末梢压力达标 <b>{k.pressRate != null ? `${fmt(k.pressRate, 1)}%` : '--'}</b> · 漏损 RBL <b>{cjj.rblPct != null ? `${fmt(cjj.rblPct, 2)}%` : '--'}</b>{k.nrw != null && cjj.rblPct != null ? `（产销差与修正漏损差值 ${fmt(k.nrw - cjj.rblPct, 2)}pp）` : ''}</span>
       </div>
     </HudPanel>
 
@@ -395,8 +521,8 @@ export default function Overview() {
         <span>{d ? `${(d.alarms || []).length} 条告警` : ''}</span>
       </div>} flex={0.95}>
       <div className="sup-alarm-summary">
-        <span>水质实测点 <b>{k.qualityKnown ?? 0}</b> 处</span>
-        <span>待闭环漏损单 <b>{k.leakOpen ?? 0}</b> 项</span>
+        <span>水质实测点 <b>{k.qualityKnown ?? '--'}</b> 处</span>
+        <span>待闭环漏损单 <b>{k.leakOpen ?? '--'}</b> 项</span>
         <span>缺测测点不触发误报</span>
       </div>
       <HudAlertList items={alarmItems} empty="暂无可信实测超限告警（缺测测点不参与误报）" onItem={a => focusMapEntity({ name: a.raw?.object || a.raw?.unit })} />
@@ -407,7 +533,6 @@ export default function Overview() {
     <div className="sup-stage-mid sup-l02-stage">
       <div className="sup-ov-toolbar">
         <div className="sup-ov-toolbar-l">
-          <SupChainMenu active="overview" />
           <div className="sup-ov-quick-layers" role="group" aria-label="常用图层开关">
             {LAYERS.filter(([key]) => QUICK_LAYERS.includes(key)).map(([key, name, color]) => (
               <button key={key} type="button" className={'sup-8pill' + (on[key] ? ' on' : '')}
@@ -462,12 +587,14 @@ export default function Overview() {
           </CaliberPopover>
 
           <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" compact />
+          <button type="button" className="sup-8pill" onClick={() => navigate('/supply/rural-supply')}>农村供水</button>
           <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>
             {panelsOpen ? '收起侧栏' : '展开侧栏'}
           </button>
         </div>
       </div>
     </div>
+    {nodePop && <SupPop icon={nodePop.icon} title={nodePop.title} sub={nodePop.sub} color={nodePop.color} rows={nodePop.rows} onClose={() => setNodePop(null)} />}
     {profileTarget && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={net.data} onClose={() => setProfileTarget(null)} /></Suspense>}
   </SupStage3D>
 }

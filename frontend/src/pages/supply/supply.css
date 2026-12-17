@@ -26,13 +26,13 @@
 .sup-a-pop .ph b{display:block;font-size:16px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sup-a-pop .ph span{display:block;font-size:12px;color:var(--hud-t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sup-a-pop .pb{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--hud-t2);padding:10px 0;border-top:1px solid rgba(148,195,240,.12);border-bottom:1px solid rgba(148,195,240,.12)}
-.sup-a-pop .pb>div{display:flex;justify-content:space-between;gap:10px}
+.sup-a-pop .pb>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .sup-a-pop .pb>div>span{color:var(--hud-t3);white-space:nowrap}
-.sup-a-pop .pb>div>b{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-weight:600;color:#f8fafc;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sup-a-pop .pb>div>b{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-weight:600;color:#f8fafc;text-align:right;max-width:64%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sup-a-pop .pf{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
 .sup-a-pop .pf .hud-deeplink{margin-top:0;padding-top:0}
-.sup-a-pop .x{margin-left:auto;cursor:pointer;color:var(--hud-t3);display:inline-flex;flex:none}
-.sup-a-pop .x:hover{color:#fff}
+.sup-a-pop .x{margin-left:auto;width:26px;height:26px;border-radius:6px;border:1px solid rgba(148,195,240,.24);background:rgba(15,34,62,.72);color:#cbd5e1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none;transition:border-color .15s,background .15s,color .15s}
+.sup-a-pop .x:hover{border-color:rgba(56,189,248,.65);background:rgba(56,189,248,.22);color:#fff}
 
 /* ===== 地图 ===== */
 .sup-map{position:relative;width:100%;height:100%;overflow:hidden;background:var(--hud-bg2)}
@@ -218,8 +218,35 @@
   position: relative;
   right: auto;
   top: auto;
-  max-height: 420px;
+  z-index: 26;
+  max-width: min(380px, 100%);
+  max-height: calc(100% - 210px - var(--hud-copilot-safe-h, 60px));
   overflow-y: auto;
+}
+/* 供水 A 范式地图节点详情弹窗：中心安全区定位（避开左右 380–410px HUD 栏、顶栏 KPI 与底栏图例/AI 胶囊） */
+.hud-stage-fg:has(.sup-l02-stage) > .sup-a-pop {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  top: auto;
+  bottom: calc(var(--hud-copilot-safe-h, 60px) + 28px);
+  transform: translateX(-50%);
+  z-index: 26;
+  width: min(380px, calc(100% - 880px));
+  min-width: 280px;
+  max-width: min(380px, calc(100% - 48px));
+  max-height: calc(100% - 210px - var(--hud-copilot-safe-h, 60px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+  box-shadow: 0 20px 52px rgba(2, 8, 22, 0.72), 0 0 24px rgba(56, 189, 248, 0.16);
+}
+.hud-stage-fg:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.l))) > .sup-a-pop,
+.hud-stage-fg:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.r))) > .sup-a-pop {
+  width: min(380px, calc(100% - 480px));
+}
+.hud-stage-fg:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.l)):not(:has(.hud-col.r))) > .sup-a-pop {
+  width: min(400px, calc(100% - 48px));
 }
 .hud-stage-fg:has(.sup-l02-stage) .hud-cols:not(:has(.hud-col.l)) ~ .sup-stage-mid { left: 20px; }
 .hud-stage-fg:has(.sup-l02-stage) .hud-cols:not(:has(.hud-col.r)) ~ .sup-stage-mid { right: 20px; }
@@ -385,6 +412,18 @@
     top: 96px;
     max-height: calc(100% - 96px - var(--hud-copilot-safe-h, 60px) - 8px);
   }
+  .hud-stage-fg:has(.sup-l02-stage) > .sup-a-pop {
+    width: min(360px, calc(100% - 740px));
+    max-height: calc(100% - 180px - var(--hud-copilot-safe-h, 60px));
+    bottom: calc(var(--hud-copilot-safe-h, 60px) + 22px);
+  }
+  .hud-stage-fg:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.l))) > .sup-a-pop,
+  .hud-stage-fg:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.r))) > .sup-a-pop {
+    width: min(360px, calc(100% - 400px));
+  }
+  .hud-stage-fg:has(.sup-l02-stage):has(.hud-cols:not(:has(.hud-col.l)):not(:has(.hud-col.r))) > .sup-a-pop {
+    width: min(380px, calc(100% - 48px));
+  }
   .page:has(.sup-l02-stage):has(.hud-cols:has(.hud-col.r)) .m3d-wrap.sup-safe-map .m3d-ctl,
   .page:has(.sup-l02-stage):has(.hud-cols:has(.hud-col.r)) .m3d-wrap.sup-safe-map .maplibregl-ctrl-bottom-right {
     right: 374px !important;
@@ -476,10 +515,10 @@
 .sup-legend-chips i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 
 /* 供水总览左栏：供水资产总览饱满卡片 */
-.sup-asset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sup-asset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
 .sup-asset-card {
   display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px;
-  background: rgba(13, 33, 62, .62); border: 1px solid rgba(125, 211, 252, .15); min-width: 0;
+  background: rgba(13, 33, 62, .62); border: 1px solid rgba(125, 211, 252, .15); min-width: 0; font-variant-numeric: tabular-nums;
 }
 .sup-asset-card.is-primary {
   grid-column: span 2; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px;
@@ -489,19 +528,68 @@
 .sup-asset-k { font-size: 11px; color: #8cb0ce; white-space: nowrap; }
 .sup-asset-v { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 17px; font-weight: 700; color: #f0f9ff; line-height: 1.25; white-space: nowrap; }
 .sup-asset-v small { font-size: 11px; font-weight: 500; color: #7dd3fc; }
-.sup-asset-sub { font-size: 10.5px; color: #7e9bb5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sup-asset-sub { font-size: 10.5px; color: #7e9bb5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+.sup-chain-strip {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.sup-chain-step {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 7px;
+  background: rgba(9, 25, 48, .72); border: 1px solid rgba(56, 189, 248, .18); min-width: 0;
+}
+.sup-chain-step-hd { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #9ec5e6; }
+.sup-chain-step-hd b { color: #e0f2fe; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sup-chain-step-sub { font-size: 10.5px; color: #7f9bb8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+.sup-insight-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px;
+  margin-top: 8px; padding: 6px 9px; border-radius: 7px;
+  background: linear-gradient(90deg, rgba(14, 52, 92, .48), rgba(8, 25, 50, .72));
+  border: 1px solid rgba(56, 189, 248, .26); font-size: 11px; line-height: 1.45; color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+.sup-insight-bar b { color: #7dd3fc; font-weight: 600; }
+
+.sup-3rate-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px;
+  font-variant-numeric: tabular-nums; flex: none;
+}
+.sup-3rate-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 7px;
+  background: rgba(11, 29, 56, .66); border: 1px solid rgba(125, 211, 252, .18); min-width: 0;
+}
+.sup-3rate-card span { font-size: 10.5px; color: #8cb0ce; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sup-3rate-card b { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 700; color: #f0f9ff; line-height: 1.2; white-space: nowrap; }
+.sup-3rate-card small { font-size: 10px; color: #7f9bb8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.sup-warn-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 7px;
+  font-variant-numeric: tabular-nums; flex: none;
+}
+.sup-warn-cell {
+  display: flex; flex-direction: column; gap: 2px; padding: 5px 7px; border-radius: 7px;
+  background: rgba(10, 26, 52, .62); border: 1px solid rgba(125, 211, 252, .16); min-width: 0;
+}
+.sup-warn-cell.is-warn { border-color: rgba(251, 191, 36, .45); background: rgba(69, 44, 10, .32); }
+.sup-warn-cell.is-danger { border-color: rgba(248, 113, 113, .5); background: rgba(79, 20, 28, .34); }
+.sup-warn-cell.is-ok { border-color: rgba(52, 211, 153, .32); }
+.sup-warn-cell span { font-size: 10.5px; color: #8cb0ce; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sup-warn-cell b { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 700; color: #f0f9ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sup-warn-cell small { font-size: 10px; color: #94b3cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .sup-panel-compact-chart .hud-panel-b { display: flex; flex-direction: column; min-height: 120px; padding: 8px 10px; }
 .sup-rank-wrap { display: flex; flex-direction: column; gap: 6px; height: 100%; }
 .sup-rank-foot {
   display: flex; justify-content: space-between; align-items: center; margin-top: auto;
   padding-top: 6px; border-top: 1px dashed rgba(148, 195, 240, .14); font-size: 11px; color: #8cb0ce;
+  font-variant-numeric: tabular-nums;
 }
 .sup-alarm-summary {
   display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 6px 9px; margin-bottom: 8px; border-radius: 7px;
   background: rgba(12, 31, 58, .64); border: 1px solid rgba(125, 211, 252, .14);
-  font-size: 11px; color: #94b3cc;
+  font-size: 11px; color: #94b3cc; font-variant-numeric: tabular-nums;
 }
 .sup-alarm-summary b { color: #e0f2fe; font-variant-numeric: tabular-nums; }
 
@@ -548,8 +636,8 @@
 .sup-plant-metrics span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sup-plant-metrics b { color: #e2e8f0; font-weight: 600; }
 
-/* 原水在线四项紧凑格子 */
-.sup-kv-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+/* 原水在线监测紧凑格子 */
+.sup-kv-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; font-variant-numeric: tabular-nums; }
 .sup-kv-compact > div {
   display: flex; justify-content: space-between; align-items: center; gap: 6px;
   padding: 5px 8px; border-radius: 6px; background: rgba(13, 33, 62, .52);

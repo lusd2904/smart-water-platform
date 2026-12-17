@@ -1,4 +1,4 @@
-import { t29supfScalar, t29supfReadingText } from './t29supf'
+import { t29supfScalar, t29supfReadingText, t29supfNumber } from './t29supf'
 import { T29supfMeta, T29supfRowMeta } from './t29supf-ui'
 import { T29supfChart as Chart, T29supfKpi as HudKpi } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
@@ -10,7 +10,6 @@ import { HudPanel, HudKpis, HudAlertList, HudRankBar, HudTag } from '../../compo
 import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { supApi } from './api'
-import EightMapsBar from './EightMapsBar'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, supStatusTag, supRateColor, SUP_C,
@@ -46,6 +45,20 @@ export const SUP_PH_ST = { running: ['green', '运行'], standby: ['gray', '备�
 const ST_COLOR = { running: SUP_C.ok, standby: SUP_C.muted, fault: SUP_C.danger, offline: SUP_C.warn }
 const FILTERS = [['all', '全部'], ['issue', '有异常'], ['fault', '故障'], ['offline', '离线']]
 const ST_LV = { fault: 1, offline: 2 }
+
+function safeFly(mObj, lngLat, zoom, panelsOpen = true) {
+  const mapInst = mObj?.map
+  if (!mapInst || !Array.isArray(lngLat) || lngLat[0] == null || lngLat[1] == null) return
+  const side = panelsOpen ? (typeof window !== 'undefined' && window.innerWidth <= 1600 ? 360 : 430) : 40
+  const padding = { top: 185, right: side, bottom: 240, left: side }
+  const targetZoom = zoom ?? Math.max(mapInst.getZoom?.() || 10, 12.6)
+  if (typeof mapInst.easeTo === 'function') {
+    if (mObj.lowEnd) mapInst.jumpTo({ center: lngLat, zoom: targetZoom, padding })
+    else mapInst.easeTo({ center: lngLat, zoom: targetZoom, padding, duration: 700 })
+  } else {
+    mObj.flyTo?.(lngLat, targetZoom)
+  }
+}
 
 function SecondaryGisBg({ all, tankMap, netData, showPipe, cur, pickRef, mapRef, panelsOpen }) {
   const m = useSupMap3D({ zoom: 10 })
@@ -141,9 +154,30 @@ export default function Secondary() {
     setSel(id)
     setPop(true)
     const p = all.find(x => x.id === id)
-    if (p?.lng && p?.lat) mapRef.current?.flyTo([p.lng, p.lat])
+    if (p?.lng && p?.lat) safeFly(mapRef.current, [p.lng, p.lat], 12.6, panelsOpen)
   }
   const pickRef = useRef(pick); pickRef.current = pick
+
+  useEffect(() => {
+    if (!pop) return
+    const onKey = e => { if (e.key === 'Escape') setPop(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pop])
+
+  const secDiag = useMemo(() => {
+    const pts = ser.data?.series || []
+    const clVals = pts.map(r => t29supfScalar(r, 'cl')).filter(v => v != null)
+    const outVals = pts.map(r => t29supfScalar(r, 'outP')).filter(v => v != null)
+    const setP = t29supfNumber(cur?.setP)
+    const clMin = clVals.length ? Math.min(...clVals) : null
+    const clMax = clVals.length ? Math.max(...clVals) : null
+    const clDrop = clMin != null && clMax != null ? clMax - clMin : null
+    const pAmp = outVals.length ? Math.max(...outVals) - Math.min(...outVals) : null
+    const passPts = setP != null && outVals.length ? outVals.filter(v => v >= setP * 0.9 && v <= setP * 1.15).length : null
+    const holdRate = passPts != null ? (passPts / outVals.length) * 100 : null
+    return { clMin, clDrop, pAmp, holdRate }
+  }, [ser.data, cur?.setP])
 
   const modeO = useMemo(() => d && supPie(d.modes || [], { colors: [SUP_C.aqua, SUP_C.primary, SUP_C.ai], center: ['30%', '52%'], radius: ['46%', '70%'] }), [d])
   const unitO = useMemo(() => d && {
@@ -204,25 +238,25 @@ export default function Secondary() {
   const kpis = <HudKpis>
     <SupKpi k="二供泵房总数" icon="building" v={k.total} unit="座" sub={`运行 ${k.running ?? '--'} · 故障 ${k.fault ?? '--'} · ${k.households != null ? fmt(k.households / 1e4, 2) : '--'} 万户`} />
     <HudKpi kind="gauge" k="通讯在线率" icon="activity" v={k.online} unit="%" n={1} pct={k.online} ringColor={oc} color={oc} sub="SCADA/IoT 在线" />
-    <HudKpi kind="gauge" k="水箱水质合格率(S07)" icon="drop" v={tkKpi.tankQualityPct} unit="%" n={1} pct={tkKpi.tankQualityPct}
+    <HudKpi kind="gauge" k="水箱水质合格率" icon="drop" v={tkKpi.tankQualityPct} unit="%" n={1} pct={tkKpi.tankQualityPct}
       ringColor={supRateColor(tkKpi.tankQualityPct)} sub="余氯≥0.05 · 浊度≤1.0" />
-    <HudKpi kind="dual" k="水箱清洗到期(S07)" icon="clock" n={0} glow={tkKpi.overdueCount ? 'warn' : undefined} sv={[
+    <HudKpi kind="dual" k="水箱清洗消毒周期" icon="clock" n={0} glow={tkKpi.overdueCount ? 'warn' : undefined} sv={[
       { k: '已逾期', v: tkKpi.overdueCount, unit: '座', color: tkKpi.overdueCount ? SUP_C.danger : SUP_C.ok },
       { k: '30天临期', v: tkKpi.dueSoonCount, unit: '座', color: tkKpi.dueSoonCount ? SUP_C.warn : SUP_C.ok },
     ]} />
-    <SupKpi k="二供平均吨水电耗(S14)" icon="zap" v={tkKpi.avgKwhPerM3 != null ? fmt(tkKpi.avgKwhPerM3, 3) : null} unit="kWh/m³" c={SUP_C.primary}
+    <SupKpi k="二供平均吨水电耗" icon="zap" v={tkKpi.avgKwhPerM3 != null ? fmt(tkKpi.avgKwhPerM3, 3) : null} unit="kWh/m³" c={SUP_C.primary}
       sub={`门禁开启 ${k.door ?? '--'} · 清洗周期180天`} />
   </HudKpis>
 
   const left = <>
-    <HudPanel title={ltab === 'clean' ? '水箱清洗到期与水质(S07)' : ltab === 'unit' ? `按${grp}运行状态` : '加压模式构成'} icon="drop"
+    <HudPanel title={ltab === 'clean' ? '水箱定期清洗消毒与水质' : ltab === 'unit' ? `按${grp}运行状态` : '加压模式构成'} icon="drop"
       ext={<><SupSeg value={ltab} onChange={setLtab} options={[['clean', '水箱清洗'], ['unit', '运行分布'], ['mode', '模式']]} /><SupRole perm={perm} /></>} flex={1.25}>
       {ltab === 'clean' && <CleaningCountdown station={cur} tank={curTank} className="sup-pro-clean-panel num" />}
       {ltab === 'clean' && <HudAlertList items={cleanItems} empty="暂无水箱台账" onItem={a => pick(a.id)} style={{ fontVariantNumeric: 'tabular-nums' }} />}
       {ltab === 'unit' && (unitO ? <Chart option={unitO} /> : loading(ov))}
       {ltab === 'mode' && (modeO ? <Chart option={modeO} /> : loading(ov))}
     </HudPanel>
-    <HudPanel title="二供同日计量吨水电耗排行(S14)" icon="zap" flex={0.9}>
+    <HudPanel title="同日计量吨水电耗排行" icon="zap" flex={0.9}>
       <HudRankBar items={kwhRank} unit="kWh/m³" n={3} avg={groupKwhAvg} onItem={x => pick(x.id)} empty="暂无电耗数据" />
     </HudPanel>
   </>
@@ -234,20 +268,34 @@ export default function Secondary() {
           empty={flt === 'issue' ? '暂无已确认异常；缺测不评定' : '暂无泵房'}
           onItem={a => pick(a.id)} />}
     </HudPanel>
-    <HudPanel title={cur ? cur.name + ' · 工程诊断' : '泵房工程诊断'} icon="activity" flex={1.4} bodyStyle={{ padding: '6px 8px', fontVariantNumeric: 'tabular-nums' }}
+    <HudPanel title={cur ? cur.name + ' · 运行与保压诊断' : '泵房运行与保压诊断'} icon="activity" flex={1.4} bodyStyle={{ padding: '6px 8px', fontVariantNumeric: 'tabular-nums' }}
       ext={<SupSeg value={metric} onChange={setMetric} options={[['qh', 'Q-H诊断'], ['press', '压力'], ['tank', '液位/余氯']]} />}>
-      <T29supfRowMeta row={cur} /><T29supfMeta data={ser.data} />{metric === 'qh' ? <PumpDiagnostics station={cur} tank={curTank} /> : !cur ? (d ? <div className="hud-empty">暂无泵房</div> : loading(ov)) : serO ? <Chart option={serO} /> : loading(ser)}
+      <T29supfRowMeta row={cur} /><T29supfMeta data={ser.data} />
+      <div className="sup-warn-grid" style={{ marginBottom: 6 }}>
+        <div className={'sup-warn-pill ' + (secDiag.clMin == null ? 'muted' : secDiag.clMin < 0.05 ? 'danger' : 'ok')}>
+          <span>水箱余氯衰减</span>
+          <b>{secDiag.clDrop != null ? `降幅 ${fmt(secDiag.clDrop, 2)}` : '--'}{secDiag.clMin != null ? ` · 末 ${fmt(secDiag.clMin, 2)}mg/L` : ''}</b>
+        </div>
+        <div className={'sup-warn-pill ' + (secDiag.pAmp == null ? 'muted' : secDiag.pAmp > 0.12 ? 'warn' : 'ok')}>
+          <span>高峰压力波动</span>
+          <b>{secDiag.pAmp != null ? `Δ ${fmt(secDiag.pAmp, 3)} MPa` : '--'}</b>
+        </div>
+        <div className={'sup-warn-pill ' + (secDiag.holdRate == null ? 'muted' : secDiag.holdRate < 95 ? 'warn' : 'ok')}>
+          <span>居民端保压达标</span>
+          <b>{secDiag.holdRate != null ? `${fmt(secDiag.holdRate, 1)}%` : '--'}</b>
+        </div>
+      </div>
+      {metric === 'qh' ? <PumpDiagnostics station={cur} tank={curTank} /> : !cur ? (d ? <div className="hud-empty">暂无泵房</div> : loading(ov)) : serO ? <Chart option={serO} /> : loading(ser)}
     </HudPanel>
   </>
 
-  const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '🏗️ 泵房室内 3D 孪生' : '返回城市地图'}</button>
+  const switchBtn = <button className={'sup-8pill' + (viewMode === '3d' ? ' on' : '')} onClick={() => setViewMode(viewMode === 'map' ? '3d' : 'map')}>{viewMode === 'map' ? '泵房室内 3D 孪生' : '返回城市地图'}</button>
   const safeStageStyle = { position: 'fixed', top: 122, left: 16, right: 16, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 8px)', zIndex: 32, borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)' }
   return <><HudStage bg={viewMode === 'map' ? <SecondaryGisBg all={all} tankMap={tankMap} netData={net.data} showPipe={showPipe} cur={cur} pickRef={pickRef} mapRef={mapRef} panelsOpen={panelsOpen} /> : null}>
     {viewMode === 'map' && <>
     {kpis && <div className="sup-a-top">{kpis}</div>}
     <HudCols left={panelsOpen ? left : null} right={panelsOpen ? right : null} top={112} />
     <div className="sup-stage-mid sup-l02-stage" style={{ fontVariantNumeric: 'tabular-nums' }}>
-      <EightMapsBar active="secondary" stage />
       {(stormActive || stormOpen) && <div className="sup-a-float" style={{ borderColor: 'rgba(56,189,248,.45)' }}>
         <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -262,7 +310,7 @@ export default function Secondary() {
         </div>
       </div>}
       <div className="sup-stage-mid-row">
-        <SupFloat pos="tl" style={{ flex: '1 1 360px', maxWidth: panelsOpen ? (pop && cur ? 620 : 940) : 1120 }}>
+        <SupFloat pos="tl" style={{ flex: '1 1 360px', maxWidth: panelsOpen ? 940 : 1120 }}>
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {switchBtn}
@@ -279,19 +327,18 @@ export default function Secondary() {
             {Object.keys(SUP_PH_ST).map(s => <span key={s} className="sup-lg num"><i style={{ background: ST_COLOR[s] }} />{SUP_PH_ST[s][1]} {k[s] ?? ''}</span>)}
           </div>
         </SupFloat>
-        {pop && cur && <SupPop icon="pump" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''}`} color={ST_COLOR[cur.status] || SUP_C.muted}
-          style={{ flex: 'none' }}
-          onClose={() => setPop(false)} rows={[
-            ['状态 / 泵组运行', `${SUP_PH_ST[cur.status]?.[1] || cur.status || '缺测（未接入）'} · ${curTank ? `${curTank.pumpsRunning ?? '--'}/${curTank.pumpsTotal}台 (故障${curTank.pumpsFault ?? '--'})` : '--'}`, ST_COLOR[cur.status]],
-            ['出水 / 设定压力', off ? '--' : `${fmt(cur.outP, 3)} / ${fmt(cur.setP, 2)} MPa`],
-            ['水箱液位 / 容积', off ? '--' : `${fmt(cur.tank, 0)}% / ${curTank ? fmt(curTank.tankM3, 0) + ' m³' : '--'}`],
-            ['水箱余氯 / 浊度', off ? '--' : `${fmt(cur.cl, 2)} mg/L · ${fmt(cur.turb, 2)} NTU`, cur.cl != null && !off && cur.cl < 0.05 ? SUP_C.danger : undefined],
-            ['水箱清洗到期(S07)', curTank ? `${cur.lastClean}（${curTank.cleanState} · 剩${curTank.remainDays}天）` : `${cur.lastClean}`],
-            ['二供吨水电耗(S14)', curTank ? `${fmt(curTank.kwhPerM3, 3)} kWh/m³` : '--'],
-          ]}
-          foot={<button type="button" className="sup-8pill on" onClick={() => setViewMode('3d')}>🏗️ 泵房室内 3D 孪生</button>} />}
       </div>
     </div>
+    {pop && cur && <SupPop icon="pump" title={cur.name} sub={`${cur.unit || '二供泵房'} · ${cur.mode || '常规加压'}`} color={ST_COLOR[cur.status] || SUP_C.muted}
+      onClose={() => setPop(false)} rows={[
+        ['状态 / 泵组运行', `${SUP_PH_ST[cur.status]?.[1] || cur.status || '缺测（未接入）'} · ${curTank ? `${curTank.pumpsRunning ?? '--'}/${curTank.pumpsTotal}台 (故障${curTank.pumpsFault ?? '--'})` : '--'}`, ST_COLOR[cur.status]],
+        ['出水 / 设定压力', off ? '--' : `${fmt(cur.outP, 3)} / ${fmt(cur.setP, 2)} MPa`],
+        ['水箱液位 / 容积', off ? '--' : `${fmt(cur.tank, 0)}% / ${curTank ? fmt(curTank.tankM3, 0) + ' m³' : '--'}`],
+        ['水箱余氯 / 浊度', off ? '--' : `${fmt(cur.cl, 2)} mg/L · ${fmt(cur.turb, 2)} NTU`, cur.cl != null && !off && cur.cl < 0.05 ? SUP_C.danger : undefined],
+        ['水箱清洗消毒', curTank ? `${cur.lastClean || '--'}（${curTank.cleanState} · 剩${curTank.remainDays}天${curTank.cleanResult ? ' · ' + curTank.cleanResult : ''}）` : `${cur.lastClean || '--'}`],
+        ['二供吨水电耗', curTank && curTank.kwhPerM3 != null ? `${fmt(curTank.kwhPerM3, 3)} kWh/m³` : '--'],
+      ]}
+      foot={<button type="button" className="sup-8pill on" onClick={() => setViewMode('3d')}>泵房室内 3D 孪生</button>} />}
     </>}
   </HudStage>
     {viewMode === '3d' && <div className="sup-l02-stage" role="dialog" aria-label="供水三维安全舞台" style={safeStageStyle}><Suspense fallback={<div className="loading">二供泵房三维孪生加载中…</div>}><Secondary3D pumphouse={cur} tank={curTank} dataMeta={d?.dataMeta} security={{ points: [
