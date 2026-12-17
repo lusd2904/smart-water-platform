@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api, http } from '../../api'
 import { Chart } from '../../components/ui'
+import { exportCsv, NUM_STYLE } from './ReportMonthly'
 import './archive-t29.css'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
@@ -32,6 +33,7 @@ export default function Archive() {
     permit: '',
     risk: '',
     expire: '',
+    quick: '',
     kw: '',
   })
   return (
@@ -161,13 +163,134 @@ function householdProfile(h, demo = false, asOf = today()) {
   return { industry, approved, measured, deviation, excess, daysLeft, score, grade, deductions, clean, overdue, cycle, age, lastClean, nextClean, facility: facility.name || (demo ? FACILITIES[industry] : '') }
 }
 
+const CSV_EMPTY = '-'.repeat(2)
+const csvText = v => {
+  if (v == null) return CSV_EMPTY
+  const s = String(v).trim()
+  return s === '' || s === '—' || s === '缺测' ? CSV_EMPTY : s
+}
+const csvNumber = (v, digits = 0) => {
+  const n = finiteNumber(v)
+  return n == null ? CSV_EMPTY : Number(n).toFixed(digits)
+}
+const csvDate = v => {
+  if (v == null) return CSV_EMPTY
+  const s = String(v).trim().slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : CSV_EMPTY
+}
+const lastUpdatedOf = row => row?.updatedAt || row?.updated_at || row?.asOf || row?.as_of || row?.lastUpdate || row?.modifiedAt || ''
+const STATUS_LABELS = {
+  running: '运行', normal: '正常', active: '正常',
+  standby: '备用', building: '在建',
+  maintain: '检修', warning: '预警',
+  fault: '故障', offline: '离线', stopped: '停运',
+}
+const statusLabel = s => STATUS_LABELS[String(s || '').trim()] || csvText(s)
+
+function householdAlertReasons(h) {
+  const reasons = []
+  const p = h.profile || householdProfile(h, false)
+  if (h.permit === '未办') reasons.push('未办排水许可')
+  else if ((p.daysLeft != null && p.daysLeft < 0) || h.permit === '过期') reasons.push('许可已过期')
+  else if ((p.daysLeft != null && p.daysLeft <= 90) || h.permit === '临期') reasons.push(p.daysLeft != null ? `许可${p.daysLeft}天内到期` : '许可临期')
+  if (h.risk === '高') reasons.push('高风险')
+  if (p.clean === 'red') reasons.push(`清掏红色超期${p.overdue}天`)
+  else if (p.clean === 'yellow') reasons.push(`清掏黄色超期${p.overdue}天`)
+  if (p.excess != null && p.excess > 0) reasons.push('接入超核定')
+  return reasons
+}
+const isHouseholdAlert = h => householdAlertReasons(h).length > 0
+
+function plantAlertReasons(p) {
+  const reasons = []
+  if (p.status === 'fault') reasons.push('运行故障')
+  else if (p.status === 'warning') reasons.push('运行预警')
+  else if (p.status === 'maintain') reasons.push('检修中')
+  else if (p.status === 'offline' || p.status === 'stopped') reasons.push('停运/离线')
+  const exp = dateValue(p.permitTo || p.licenseExpiry)
+  const now = dateValue(today())
+  if (exp != null && now != null) {
+    const left = Math.floor((exp - now) / 86400000)
+    if (left < 0) reasons.push('排污许可已过期')
+    else if (left <= 90) reasons.push(`排污许可${left}天内到期`)
+  }
+  return reasons
+}
+
+function pumpAlertReasons(p) {
+  const reasons = []
+  if (p.status === 'fault') reasons.push('运行故障')
+  else if (p.status === 'warning') reasons.push('运行预警')
+  else if (p.status === 'maintain') reasons.push('检修中')
+  else if (p.status === 'offline' || p.status === 'stopped') reasons.push('停运/离线')
+  return reasons
+}
+
+function networkAlertReasons(z) {
+  const reasons = []
+  if (z.grade === 'C' || z.grade === 'D') reasons.push(`健康等级${z.grade}级`)
+  if (numberOrNull(z.highRisk) > 0) reasons.push(`高风险管段${z.highRisk}段`)
+  if (numberOrNull(z.cctv34) > 0) reasons.push(`CCTV 3/4级缺陷${z.cctv34}处`)
+  if (numberOrNull(z.risk) >= 70) reasons.push(`管段高风险(${z.risk})`)
+  return reasons
+}
+
+function supplyAlertReasons(d) {
+  const reasons = []
+  if (d.mnfOver) reasons.push('夜间最小流量偏高')
+  if (numberOrNull(d.nrw) > 12) reasons.push(`漏损率超12%(${fmtN(d.nrw, 1)}%)`)
+  return reasons
+}
+
+async function loadAllHouseholds(params) {
+  const first = await biz.get(A, { ...params, page: 1, size: 200 })
+  const list = [...(first?.list || [])]
+  const total = numberOrNull(first?.total)
+  if (total != null && total > list.length) {
+    const pages = Math.min(5, Math.ceil(total / 200))
+    for (let p = 2; p <= pages; p++) {
+      const next = await biz.get(A, { ...params, page: p, size: 200 })
+      const chunk = next?.list || []
+      if (!chunk.length) break
+      list.push(...chunk)
+      if (list.length >= total) break
+    }
+  }
+  return { list, total: total ?? list.length }
+}
+
+function QuickStatusFilter({ value, onChange, items }) {
+  return (
+    <div role="group" aria-label="快捷状态筛选" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+      {items.map(it => {
+        const on = value === it.k
+        return (
+          <button
+            key={it.k || 'all'}
+            type="button"
+            aria-pressed={on}
+            className={'biz-chip-f' + (on ? ' biz-on' : '')}
+            style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+            onClick={() => onChange(it.k)}
+          >
+            <span>{it.n}</span>
+            {it.count != null && <b style={{ ...NUM_STYLE, fontSize: 11.5 }}>{it.count}</b>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function CreditTag({ profile: p }) {
-  return p.grade ? <Tag c={CREDIT_C[p.grade]} title="规则画像，非正式信用评级">{p.grade} 级 · {p.score} 分</Tag> : <Tag c="gray">待评估</Tag>
+  return p.grade ? <Tag c={CREDIT_C[p.grade]} title="规则画像，非正式信用评级"><span style={NUM_STYLE}>{p.grade} 级 · {p.score} 分</span></Tag> : <Tag c="gray">待评估</Tag>
 }
 function CleanTag({ profile: p }) {
   const remaining = p.cycle - p.age
   return <Tag c={p.clean === 'red' ? 'red' : p.clean === 'yellow' ? 'orange' : p.clean === 'normal' ? 'green' : 'gray'}>
-    {p.clean === 'unknown' ? '清掏待补证' : p.clean === 'normal' ? remaining === 0 ? '今日到期' : '周期内 · ' + remaining + ' 天后到期' : (p.clean === 'red' ? '红色' : '黄色') + '预警 · 超期 ' + p.overdue + ' 天'}
+    <span style={NUM_STYLE}>
+      {p.clean === 'unknown' ? '清掏待补证' : p.clean === 'normal' ? remaining === 0 ? '今日到期' : '周期内 · ' + remaining + ' 天后到期' : (p.clean === 'red' ? '红色' : '黄色') + '预警 · 超期 ' + p.overdue + ' 天'}
+    </span>
   </Tag>
 }
 function NetworkLink({ h, compact = false }) {
@@ -182,7 +305,7 @@ function NetworkLink({ h, compact = false }) {
   </Link>
 }
 function LoadComparison({ profile: p }) {
-  return <div style={{ minWidth: 170 }}>
+  return <div style={{ minWidth: 170, ...NUM_STYLE }}>
     <div>核定 <b>{displayNumber(p.approved, 1)}</b> / 接入 <b>{displayNumber(p.measured, 1)}</b></div>
     <span className={p.excess > 0 ? 'biz-over' : 'biz-muted'} style={{ fontSize: 12 }}>
       {p.excess == null ? '核定量或实测日累计未接入' : p.excess > 0 ? '超核定 ' + displayNumber(p.excess, 1) + ' m³/d' + (p.deviation == null ? '' : '（+' + displayNumber(p.deviation, 1) + '%）') : '未超核定' + (p.deviation == null ? '' : '（' + displayNumber(p.deviation, 1) + '%）')}
@@ -225,7 +348,7 @@ function ProfileSummary({ rows, demo }) {
 const PermitTag = ({ p }) => <Tag c={PERMIT_C[p] || 'gray'}>{displayText(p)}</Tag>
 const RiskTag = ({ r }) => <Tag c={RISK_C[r] || 'gray'}>{r ? r + '风险' : '—'}</Tag>
 const DaysLeft = ({ d }) => d == null ? <span className="biz-muted">到期日待补证</span>
-  : <span className={d < 0 ? 'biz-over' : 'biz-muted'} style={{ fontSize: 12, color: d >= 0 && d <= 30 ? '#d97706' : undefined }}>{d < 0 ? `已过期 ${-d} 天` : `剩余 ${d} 天`}</span>
+  : <span className={d < 0 ? 'biz-over' : 'biz-muted'} style={{ ...NUM_STYLE, fontSize: 12, color: d >= 0 && d <= 30 ? '#d97706' : undefined }}>{d < 0 ? `已过期 ${-d} 天` : `剩余 ${d} 天`}</span>
 
 function DrawerLayer({ step, title, badge, children }) {
   return (
@@ -276,24 +399,95 @@ function Household({ entity, onSwitchEntity }) {
   const { can } = useBiz()
   const plants = usePlants()
   const [qs, setQs] = useQS()
-  const f = { plantId: qs('plantId'), industry: qs('industry'), level: qs('level'), permit: qs('permit'), risk: qs('risk'), kw: qs('kw'), expire: qs('expire') }
+  const f = { plantId: qs('plantId'), industry: qs('industry'), level: qs('level'), permit: qs('permit'), risk: qs('risk'), kw: qs('kw'), expire: qs('expire'), quick: qs('quick') }
   const id = qs('id')
   const [page, setPage] = useState(1)
   const [demo, setDemo] = useState(false)
   const [viewMode, setViewMode] = useState('table')
+  const [exporting, setExporting] = useState(false)
   const stats = useLoad(() => biz.get(A + '/stats'), [])
   const exp = useLoad(() => biz.get(A + '/expiring'), [])
-  const list = useLoad(() => biz.get(A, { ...f, sort: f.expire ? 'permitTo' : '', page, size: SIZE }),
-    [f.plantId, f.industry, f.level, f.permit, f.risk, f.kw, f.expire, page])
+  const queryParams = {
+    plantId: f.plantId, industry: f.industry, level: f.level, permit: f.permit, risk: f.risk, kw: f.kw, expire: f.expire,
+    sort: f.expire || f.quick === 'alert' ? 'permitTo' : '',
+  }
+  const serverPage = f.quick ? 0 : page
+  const list = useLoad(
+    () => f.quick ? loadAllHouseholds(queryParams) : biz.get(A, { ...queryParams, page, size: SIZE }),
+    [f.plantId, f.industry, f.level, f.permit, f.risk, f.kw, f.expire, f.quick, serverPage]
+  )
   const pick = p => { setPage(1); setQs(p) }
   const reload = () => { list.reload(); stats.reload(); exp.reload() }
   const s = stats.loading || stats.error ? null : stats.data, e = exp.loading || exp.error ? null : exp.data
   const d = list.loading || list.error ? null : list.data
   const asOf = today()
-  const rows = useMemo(() => (d?.list || []).map(h => ({ ...h, profile: householdProfile(h, demo, asOf) })), [d, demo, asOf])
+  const allRows = useMemo(() => (d?.list || []).map(h => ({ ...h, profile: householdProfile(h, demo, asOf) })), [d, demo, asOf])
+  const filteredRows = useMemo(() => {
+    if (f.quick === 'alert') return allRows.filter(isHouseholdAlert)
+    if (f.quick === 'normal') return allRows.filter(h => !isHouseholdAlert(h))
+    return allRows
+  }, [allRows, f.quick])
+  const rows = useMemo(
+    () => f.quick ? filteredRows.slice((page - 1) * SIZE, page * SIZE) : filteredRows,
+    [filteredRows, f.quick, page]
+  )
+  const displayTotal = f.quick ? filteredRows.length : numberOrNull(d?.total)
+  const quickAlertCount = useMemo(() => {
+    if (f.quick) return allRows.filter(isHouseholdAlert).length
+    if (displayTotal != null && displayTotal <= SIZE) return allRows.filter(isHouseholdAlert).length
+    return null
+  }, [allRows, f.quick, displayTotal])
   const totalCounts = sumCounts(s?.industry)
   const total = totalCounts.value
   const totalLabel = displayNumber(total)
+
+  const buildHouseholdCsvRows = items => items.map(h => {
+    const p = h.profile || householdProfile(h, demo, asOf)
+    const reasons = householdAlertReasons({ ...h, profile: p })
+    return [
+      csvText(h.code),
+      csvText(h.name),
+      csvText([h.plantName, h.zoneId ? '片区#' + h.zoneId : ''].filter(Boolean).join(' / ')),
+      csvText(['排水许可证', h.industry, h.level ? h.level + '排水户' : ''].filter(Boolean).join(' · ')),
+      csvText(h.permit),
+      h.permit === '未办' ? '未办证' : csvDate(h.permitTo),
+      h.permit === '未办' ? CSV_EMPTY : csvNumber(p.daysLeft),
+      csvNumber(h.dailyFlow, 1),
+      h.risk ? h.risk + '风险' : CSV_EMPTY,
+      p.grade ? `${p.grade}级(${p.score}分)` : CSV_EMPTY,
+      reasons.length ? reasons.join('；') : '正常',
+      csvDate(lastUpdatedOf(h)),
+    ]
+  })
+  const HOUSEHOLD_CSV_HEADERS = [
+    '编号', '实体名称', '厂站/区域', '证照/档案类别', '许可状态', '有效期',
+    '到期倒计时(天)', '档案日排量(m³/d)', '风险等级', '信用画像', '预警或异常状态', '末次更新日期',
+  ]
+  const handleExport = async () => {
+    if (!rows.length || exporting) return
+    setExporting(true)
+    try {
+      let target = f.quick ? filteredRows : rows
+      if (!f.quick && displayTotal != null && displayTotal > rows.length) {
+        try {
+          const all = await loadAllHouseholds(queryParams)
+          target = (all?.list || []).map(h => ({ ...h, profile: householdProfile(h, demo, asOf) }))
+        } catch {
+          target = rows
+        }
+      }
+      exportCsv(`排水户合规台账_${today()}.csv`, HOUSEHOLD_CSV_HEADERS, buildHouseholdCsvRows(target))
+      toast.ok(`已导出 ${target.length} 条排水户台账`)
+    } finally {
+      setExporting(false)
+    }
+  }
+  const handleExportExpiring = () => {
+    const items = (e?.list || []).map(h => ({ ...h, profile: householdProfile(h, false, asOf) }))
+    if (!items.length) return
+    exportCsv(`排污排水许可到期预警_${today()}.csv`, HOUSEHOLD_CSV_HEADERS, buildHouseholdCsvRows(items))
+    toast.ok(`已导出 ${items.length} 条许可到期预警`)
+  }
 
   const indO = useMemo(() => s?.industry && archiveChart({
     grid: { left: 64, right: 36, top: 8, bottom: 8 },
@@ -319,16 +513,21 @@ function Household({ entity, onSwitchEntity }) {
     <div className="t29-archive-primary">
       <EntityBar entity={entity} onSwitchEntity={onSwitchEntity} />
       <div className="biz-stats t29-archive-stats">
-        <Stat k="排水户" v={s ? totalLabel : stats.loading ? '加载中' : '缺测'} unit="户" sub={s ? `${totalCounts.known}/${totalCounts.total} 有值` : undefined} onClick={() => pick({ level: '', permit: '', risk: '', expire: '' })} />
+        <Stat k="排水户" v={s ? totalLabel : stats.loading ? '加载中' : '缺测'} unit="户" sub={s ? `${totalCounts.known}/${totalCounts.total} 有值` : undefined} onClick={() => pick({ level: '', permit: '', risk: '', expire: '', quick: '' })} />
         <Stat k="重点排水户" v={s ? displayNumber(cnt(s.level, '重点')) : stats.loading ? '加载中' : '缺测'} unit="户" color="#d97706" onClick={() => pick({ level: '重点' })} />
         <Stat k="高风险" v={s ? displayNumber(cnt(s.risk, '高')) : stats.loading ? '加载中' : '缺测'} unit="户" color="#dc2626" onClick={() => pick({ risk: '高' })} />
-        <Stat k="许可已过期" v={e ? displayNumber(e.expired) : exp.loading ? '加载中' : '缺测'} unit="户" color={numberOrNull(e?.expired) > 0 ? '#dc2626' : undefined} onClick={() => pick({ expire: 'expired', permit: '' })} />
-        <Stat k="30 天内到期" v={e ? displayNumber(e.in30) : exp.loading ? '加载中' : '缺测'} unit="户" color={numberOrNull(e?.in30) > 0 ? '#d97706' : undefined} onClick={() => pick({ expire: '30', permit: '' })} />
-        <Stat k="90 天内到期" v={e ? displayNumber(e.in90) : exp.loading ? '加载中' : '缺测'} unit="户" onClick={() => pick({ expire: '90', permit: '' })} />
-        <Stat k="未办许可" v={e ? displayNumber(e.none) : exp.loading ? '加载中' : '缺测'} unit="户" color={numberOrNull(e?.none) > 0 ? '#7c3aed' : undefined} onClick={() => pick({ permit: '未办', expire: '' })} />
+        <Stat k="许可已过期" v={e ? displayNumber(e.expired) : exp.loading ? '加载中' : '缺测'} unit="户" color={numberOrNull(e?.expired) > 0 ? '#dc2626' : undefined} onClick={() => pick({ expire: 'expired', permit: '', quick: '' })} />
+        <Stat k="30 天内到期" v={e ? displayNumber(e.in30) : exp.loading ? '加载中' : '缺测'} unit="户" color={numberOrNull(e?.in30) > 0 ? '#d97706' : undefined} onClick={() => pick({ expire: '30', permit: '', quick: '' })} />
+        <Stat k="90 天内到期" v={e ? displayNumber(e.in90) : exp.loading ? '加载中' : '缺测'} unit="户" onClick={() => pick({ expire: '90', permit: '', quick: '' })} />
+        <Stat k="未办许可" v={e ? displayNumber(e.none) : exp.loading ? '加载中' : '缺测'} unit="户" color={numberOrNull(e?.none) > 0 ? '#7c3aed' : undefined} onClick={() => pick({ permit: '未办', expire: '', quick: '' })} />
       </div>
       <Tabs value={f.expire} onChange={v => pick({ expire: v })} items={EXPIRE} />
       <Card flush title="排水户档案" className="t29-archive-table-card" ext={<>
+        <QuickStatusFilter value={f.quick} onChange={v => pick({ quick: v })} items={[
+          { k: '', n: '全部' },
+          { k: 'alert', n: '即将到期或异常', count: quickAlertCount },
+          { k: 'normal', n: '合规正常' },
+        ]} />
         <PlantSelect plants={plants} value={f.plantId} onChange={v => pick({ plantId: v })} />
         <Select value={f.industry} onChange={v => pick({ industry: v })} all="全部行业" options={(s?.industry || []).map(x => x.k)} />
         <Select value={f.level} onChange={v => pick({ level: v })} all="全部类别" options={LEVELS} />
@@ -337,6 +536,7 @@ function Household({ entity, onSwitchEntity }) {
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="编号/名称" />
         <Btn sm kind={viewMode === 'table' ? 'pri' : undefined} onClick={() => setViewMode('table')}>台账</Btn>
         <Btn sm kind={viewMode === 'cards' ? 'pri' : undefined} onClick={() => setViewMode('cards')}>一户一档卡</Btn>
+        <Btn sm icon="file" loading={exporting} disabled={!rows.length} onClick={handleExport}>导出 CSV</Btn>
         <Btn sm onClick={reload}>刷新</Btn>
       </>}>
         <div className="t29-archive-table-area">
@@ -346,7 +546,7 @@ function Household({ entity, onSwitchEntity }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayText(h.name)}</div>
-                    <div className="biz-muted" style={{ fontSize: 12 }}>{displayText(h.code)} · {displayText(h.plantName)}</div>
+                    <div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{displayText(h.code)} · {displayText(h.plantName)}</div>
                   </div>
                   <CreditTag profile={h.profile} />
                 </div>
@@ -357,8 +557,8 @@ function Household({ entity, onSwitchEntity }) {
                   <RiskTag r={h.risk} />
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12 }}>
-                  <div><div className="biz-muted">档案日排量</div><b>{displayNumber(h.dailyFlow, 1)} m³/d</b></div>
-                  <div><div className="biz-muted">许可到期</div><div>{h.permit === '未办' ? '未办证' : <DaysLeft d={h.profile.daysLeft} />}</div></div>
+                  <div><div className="biz-muted">档案日排量</div><b style={NUM_STYLE}>{displayNumber(h.dailyFlow, 1)} m³/d</b></div>
+                  <div><div className="biz-muted">许可到期</div><div style={NUM_STYLE}>{h.permit === '未办' ? '未办证' : <>{day(h.permitTo)} <DaysLeft d={h.profile.daysLeft} /></>}</div></div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <CleanTag profile={h.profile} />
@@ -367,7 +567,7 @@ function Household({ entity, onSwitchEntity }) {
               </>} />
             ) : (
               <Table rows={rows} maxH="100%" selected={Number(id)} onRow={h => setQs({ id: h.id })} rowClass={h => (h.profile.clean === 'red' || h.profile.daysLeft < 0) && 'biz-row-over'} columns={[
-                { k: 'code', t: '编号', w: 110, r: h => displayText(h.code) },
+                { k: 'code', t: '编号', w: 110, r: h => <span style={NUM_STYLE}>{displayText(h.code)}</span> },
                 { k: 'name', t: '排水户名称', r: h => <span title={displayText(h.name)}>{displayText(h.name)}</span> },
                 { k: 'plantName', t: '所属厂站', w: 140, r: h => displayText(h.plantName) },
                 { k: 'industry', t: '行业', w: 90, r: h => displayText(h.industry) },
@@ -377,13 +577,14 @@ function Household({ entity, onSwitchEntity }) {
                 { k: 'dailyFlow', t: '档案日排量 m³/d', w: 110, num: true, r: h => displayNumber(h.dailyFlow, 1) },
                 { k: 'load', t: '许可核定 / 实测接入 m³/d' + (demo ? '（演示）' : ''), w: 220, r: h => <LoadComparison profile={h.profile} /> },
                 { k: 'permit', t: '排水许可', w: 80, r: h => <PermitTag p={h.permit} /> },
-                { k: 'permitTo', t: '许可到期倒计时', w: 160, r: h => h.permit === '未办' ? <span className="biz-muted">未办证 · 请先办理</span> : <>{day(h.permitTo)} <DaysLeft d={h.profile.daysLeft} /></> },
+                { k: 'permitTo', t: '许可到期倒计时', w: 170, r: h => h.permit === '未办' ? <span className="biz-muted">未办证 · 请先办理</span> : <span style={NUM_STYLE}>{day(h.permitTo)} <DaysLeft d={h.profile.daysLeft} /></span> },
                 { k: 'risk', t: '风险', w: 80, r: h => <RiskTag r={h.risk} /> },
+                { k: 'updatedAt', t: '末次更新', w: 108, r: h => <span style={NUM_STYLE}>{day(lastUpdatedOf(h))}</span> },
                 { k: 'op', t: '纳污管网溯源', w: 150, r: h => <NetworkLink h={h} compact /> },
               ]} />
             )}
-            {numberOrNull(d.total) != null
-              ? <Pager page={page} size={SIZE} total={numberOrNull(d.total)} onChange={setPage} />
+            {displayTotal != null
+              ? <Pager page={page} size={SIZE} total={displayTotal} onChange={setPage} />
               : <div className="biz-muted t29-archive-total-missing">共 <b>缺测</b> 条</div>}
             <div className="biz-muted t29-archive-note">深链携带户 ID、厂站、片区、接入检查井与坐标直达管网，供核查下游管段及排口风险；到达管网后可据接入井 / 坐标手动选择分支。</div>
           </>}
@@ -400,15 +601,18 @@ function Household({ entity, onSwitchEntity }) {
             {demo ? '演示模式：缺失的核定量以档案日排水量作样例基线，接入负荷、设施周期及清掏日期为固定规则生成的演示值，仅供预览，非实际许可或监测记录。'
             : '档案模式：许可与风险来自台账；现有接口未提供许可核定日排水量、实测日累计及清掏凭证时显示待补证，关键项不齐不评级。规则画像仅供核查参考。'}
           </div>
-          <div className="biz-muted" style={{ marginTop: 8 }}>信用与清掏统计覆盖当前筛选的本页样本，翻页后同步变化；全量许可统计见上方。核查日期：{asOf}。</div>
+          <div className="biz-muted" style={{ marginTop: 8 }}>信用与清掏统计覆盖当前筛选的本页样本，翻页后同步变化；全量许可统计见上方。核查日期：<span style={NUM_STYLE}>{asOf}</span>。</div>
         </Card>
         {d && <ProfileSummary rows={rows} demo={demo} />}
         <div className="t29-archive-grid t29-archive-grid-two">
-          <Card flush title="许可到期提醒" ext={<span className="biz-muted">已过期与 90 天内到期，重点户优先，最多 50 条</span>}>
+          <Card flush title="许可到期提醒" ext={<>
+            <span className="biz-muted">已过期与 90 天内到期，重点户优先，最多 50 条</span>
+            <Btn sm icon="file" disabled={!e?.list?.length} onClick={handleExportExpiring}>导出到期 CSV</Btn>
+          </>}>
             {!e ? <Loading st={{ ...exp, data: null }} /> : <Table rows={e.list} maxH="260px" onRow={h => setQs({ id: h.id })} empty="90 天内无到期许可" columns={[
               { k: 'name', t: '排水户', r: h => <>{h.level === '重点' && <Tag c="orange">重点</Tag>} {displayText(h.name)}</> },
               { k: 'plantName', t: '厂站', w: 130, r: h => displayText(h.plantName) },
-              { k: 'permitTo', t: '到期日', w: 100, r: h => day(h.permitTo) },
+              { k: 'permitTo', t: '到期日', w: 108, r: h => <span style={NUM_STYLE}>{day(h.permitTo)}</span> },
               { k: 'daysLeft', t: '状态', w: 110, r: h => <DaysLeft d={householdProfile(h, false, asOf).daysLeft} /> },
             ]} />}
           </Card>
@@ -451,21 +655,21 @@ function HouseholdDetail({ id, demo, editable, onClose, onChanged }) {
       <DrawerLayer step="L1" title="身份标识与风险态势" badge={<CreditTag profile={p} />}>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
           <Tag c="blue">{displayText(h.industry)}</Tag>{h.level === '重点' && <Tag c="orange">重点排水户</Tag>}<PermitTag p={h.permit} /><RiskTag r={h.risk} /><CleanTag profile={p} />
-          <span className="biz-muted">{displayText(h.code)}</span>
+          <span className="biz-muted" style={NUM_STYLE}>{displayText(h.code)}</span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12.5 }}>
-          <div><div className="biz-muted">档案日排量</div><b>{displayNumber(h.dailyFlow, 1)} m³/d</b></div>
-          <div><div className="biz-muted">许可有效期</div><div>{h.permit === '未办' ? '未办证 · 请先办理' : <>{day(h.permitTo)} <DaysLeft d={p.daysLeft} /></>}</div></div>
-          <div><div className="biz-muted">在线监测点</div><b>{pts.length} 个</b></div>
+          <div><div className="biz-muted">档案日排量</div><b style={NUM_STYLE}>{displayNumber(h.dailyFlow, 1)} m³/d</b></div>
+          <div><div className="biz-muted">许可有效期</div><div style={NUM_STYLE}>{h.permit === '未办' ? '未办证 · 请先办理' : <>{day(h.permitTo)} <DaysLeft d={p.daysLeft} /></>}</div></div>
+          <div><div className="biz-muted">在线监测点</div><b style={NUM_STYLE}>{pts.length} 个</b></div>
         </div>
       </DrawerLayer>
       <DrawerLayer step="L2" title="基础台账与空间定位">
         <dl className="biz-desc" style={{ marginBottom: 0 }}>
           <div><dt>所属厂站</dt><dd>{displayText(h.plantName)}</dd></div><div><dt>行业</dt><dd>{displayText(h.industry)}</dd></div>
-          <div><dt>类别</dt><dd>{displayText(h.level)}</dd></div><div><dt>日排水量</dt><dd>{displayNumber(h.dailyFlow, 1)} m³/d</dd></div>
-          <div><dt>排水许可</dt><dd><PermitTag p={h.permit} /></dd></div><div><dt>许可到期</dt><dd>{h.permit === '未办' ? '未办证 · 请先办理' : <>{day(h.permitTo)} <DaysLeft d={p.daysLeft} /></>}</dd></div>
-          <div><dt>风险等级</dt><dd>{displayText(h.risk)}</dd></div><div><dt>接入检查井</dt><dd>{displayId(h.manholeId)}</dd></div>
-          <div><dt>所属片区</dt><dd>{displayId(h.zoneId)}</dd></div><div><dt>坐标</dt><dd>{displayCoordinate(h.lng)}, {displayCoordinate(h.lat)}</dd></div>
+          <div><dt>类别</dt><dd>{displayText(h.level)}</dd></div><div><dt>日排水量</dt><dd style={NUM_STYLE}>{displayNumber(h.dailyFlow, 1)} m³/d</dd></div>
+          <div><dt>排水许可</dt><dd><PermitTag p={h.permit} /></dd></div><div><dt>许可到期</dt><dd style={NUM_STYLE}>{h.permit === '未办' ? '未办证 · 请先办理' : <>{day(h.permitTo)} <DaysLeft d={p.daysLeft} /></>}</dd></div>
+          <div><dt>风险等级</dt><dd>{displayText(h.risk)}</dd></div><div><dt>接入检查井</dt><dd style={NUM_STYLE}>{displayId(h.manholeId)}</dd></div>
+          <div><dt>所属片区</dt><dd style={NUM_STYLE}>{displayId(h.zoneId)}</dd></div><div><dt>坐标</dt><dd style={NUM_STYLE}>{displayCoordinate(h.lng)}, {displayCoordinate(h.lat)}</dd></div>
         </dl>
       </DrawerLayer>
       <DrawerLayer step="L3" title={`许可合规、预处理清掏与负荷对比${demo ? '（演示）' : ''}`} badge={<CleanTag profile={p} />}>
@@ -475,8 +679,8 @@ function HouseholdDetail({ id, demo, editable, onClose, onChanged }) {
         <div style={{ marginBottom: 8 }}>{p.score == null ? '许可、风险、清掏凭证或日负荷资料不完整，暂不评分。' : p.deductions.length ? p.deductions.map(([reason, value]) => reason + ' −' + value).join('；') : '已核查项无扣分。'}{p.clean === 'unknown' || p.excess == null ? ' 清掏 / 负荷凭证未齐，需补证复核。' : ''}</div>
         <dl className="biz-desc">
           <div><dt>预处理设施</dt><dd>{displayText(p.facility || (FACILITIES[p.industry] ? '待核查（建议核查' + FACILITIES[p.industry] + '）' : null))}</dd></div>
-          <div><dt>清掏周期</dt><dd>{p.cycle == null ? '缺测' : p.cycle + ' 天'}</dd></div>
-          <div><dt>上次清掏</dt><dd>{day(p.lastClean)}</dd></div><div><dt>下次应清掏</dt><dd>{displayText(p.nextClean)}</dd></div>
+          <div><dt>清掏周期</dt><dd style={NUM_STYLE}>{p.cycle == null ? '缺测' : p.cycle + ' 天'}</dd></div>
+          <div><dt>上次清掏</dt><dd style={NUM_STYLE}>{day(p.lastClean)}</dd></div><div><dt>下次应清掏</dt><dd style={NUM_STYLE}>{displayText(p.nextClean)}</dd></div>
         </dl>
         <LoadComparison profile={p} />
         {loadChart ? <div style={{ height: 220 }}><Chart option={loadChart} /></div> : <div className="biz-muted" style={{ marginTop: 8 }}>待接入许可核定量及同口径实测日累计（m³/d）。档案日排量和瞬时流量不替代实测日累计。</div>}
@@ -489,14 +693,14 @@ function HouseholdDetail({ id, demo, editable, onClose, onChanged }) {
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
               <b>{displayText(ai.data.model)}</b>
               <span className="biz-muted">{metricProvenance(ai.data)}</span>
-              <div className="biz-sp" />{ai.data.confidence != null && <span className="biz-muted">置信度 <b>{displayNumber(ai.data.confidence, 0)}%</b></span>}
+              <div className="biz-sp" />{ai.data.confidence != null && <span className="biz-muted">置信度 <b style={NUM_STYLE}>{displayNumber(ai.data.confidence, 0)}%</b></span>}
             </div>
             <div>待人工核查的模型画像：{displayText(ai.data.conclusion)}</div>
             {ai.data.evidence && <div style={{ marginTop: 6 }}><span className="biz-muted">依据：</span>{ai.data.evidence}</div>}
             {ai.data.action && <div style={{ marginTop: 6 }}><span className="biz-muted">建议：</span>{ai.data.action}</div>}
           </div>}
         <Table rows={pts} maxH="240px" empty="该排水户未安装在线监测" columns={[
-          { k: 'name', t: '监测点', r: p => displayText(p.name) }, { k: 'code', t: '编号', w: 110, r: p => displayText(p.code) },
+          { k: 'name', t: '监测点', r: p => displayText(p.name) }, { k: 'code', t: '编号', w: 110, r: p => <span style={NUM_STYLE}>{displayText(p.code)}</span> },
           { k: 'last', t: '当前值', num: true, r: p => <><span className={monitorExceedsLimit(p) ? 'biz-over' : ''}>{displayMetric(p.last, p.source, 2)} {displayText(p.unit)}</span><div className="biz-muted" style={{ fontSize: 11 }}>{metricProvenance(p)}</div></> },
           { k: 'limit', t: '排放限值', num: true, r: p => numberOrNull(p.limit) == null ? '缺测' : p.limit > 0 ? `${displayNumber(p.limit, 2)} ${displayText(p.unit)}` : '—' },
           { k: 'online', t: '状态', w: 70, r: p => p.online == null ? '—' : p.online ? <Tag c="green">在线</Tag> : <Tag c="gray">离线</Tag> },
@@ -559,40 +763,76 @@ function StatusPill({ status }) {
 function PlantArchive({ entity, onSwitchEntity }) {
   const { menu } = useBiz()
   const [qs, setQs] = useQS()
-  const id = qs('id'), kw = qs('kw')
+  const id = qs('id'), kw = qs('kw'), quick = qs('quick')
   const [viewMode, setViewMode] = useState('cards')
   const hasEquip = menu('equip')
   const st = useLoad(() => api.plants(), [])
   const eqSt = useLoad(() => hasEquip ? biz.get('/equip/assets/plants', { keyword: kw, size: 200 }) : Promise.resolve(null), [hasEquip, kw])
-  const rows = useMemo(() => {
+  const baseRows = useMemo(() => {
     const eqMap = new Map((eqSt.data?.list || []).map(x => [x.id, x]))
     const base = (st.data || []).map(p => ({ ...p, ...(eqMap.get(p.id) || {}) }))
     if (!kw) return base
     const q = kw.toLowerCase()
-    return base.filter(x => [x.name, x.shortName, x.orgCode, x.district, x.process].some(v => String(v || '').toLowerCase().includes(q)))
+    return base.filter(x => [x.name, x.shortName, x.orgCode, x.district, x.process, x.standard, statusLabel(x.status)].some(v => String(v || '').toLowerCase().includes(q)))
   }, [st.data, eqSt.data, kw])
-  const totalCap = sumField(rows, x => x.capacity)
-  const runningN = rows.filter(x => x.status === 'running').length
-  const sel = rows.find(x => String(x.id) === String(id))
+  const alertCount = useMemo(() => baseRows.filter(x => plantAlertReasons(x).length > 0).length, [baseRows])
+  const rows = useMemo(() => {
+    if (quick === 'alert') return baseRows.filter(x => plantAlertReasons(x).length > 0)
+    if (quick === 'normal') return baseRows.filter(x => plantAlertReasons(x).length === 0)
+    return baseRows
+  }, [baseRows, quick])
+  const totalCap = sumField(baseRows, x => x.capacity)
+  const runningN = baseRows.filter(x => x.status === 'running').length
+  const sel = rows.find(x => String(x.id) === String(id)) || baseRows.find(x => String(x.id) === String(id))
+  const handleExport = () => {
+    if (!rows.length) return
+    exportCsv(
+      `水厂一厂一档台账_${today()}.csv`,
+      ['实体名称', '厂站/区域', '证照/档案类别', '工艺路线', '排放/出厂标准', '设计规模(万m³/d)', '投运年份', '有效期', '预警或异常状态', '末次更新日期'],
+      rows.map(p => {
+        const reasons = plantAlertReasons(p)
+        return [
+          csvText(p.name),
+          csvText([p.shortName, p.district].filter(Boolean).join(' / ')),
+          csvText(p.facilityName ? `水厂档案 · ${p.facilityName}` : '水厂一厂一档'),
+          csvText(p.process),
+          csvText(p.standard),
+          csvNumber(p.capacity, 1),
+          csvNumber(p.builtYear),
+          csvDate(p.permitTo || p.licenseExpiry),
+          reasons.length ? reasons.join('；') : statusLabel(p.status),
+          csvDate(lastUpdatedOf(p)),
+        ]
+      })
+    )
+    toast.ok(`已导出 ${rows.length} 条水厂档案`)
+  }
 
   return <div className="t29-archive-view">
     <div className="t29-archive-primary">
       <EntityBar entity={entity} onSwitchEntity={onSwitchEntity} />
       <div className="biz-stats t29-archive-stats">
-        <Stat k="水厂 / 厂站" v={st.loading ? '加载中' : displayNumber(rows.length)} unit="座" sub="权限范围内厂站" />
-        <Stat k="在运厂站" v={st.loading ? '加载中' : displayNumber(runningN)} unit="座" color="#16a34a" />
+        <Stat k="水厂 / 厂站" v={st.loading ? '加载中' : displayNumber(baseRows.length)} unit="座" sub="权限范围内厂站" onClick={() => setQs({ quick: '' })} />
+        <Stat k="在运厂站" v={st.loading ? '加载中' : displayNumber(runningN)} unit="座" color="#16a34a" onClick={() => setQs({ quick: 'normal' })} />
+        <Stat k="即将到期或异常" v={st.loading ? '加载中' : displayNumber(alertCount)} unit="座" color={alertCount > 0 ? '#dc2626' : '#16a34a'} onClick={() => setQs({ quick: quick === 'alert' ? '' : 'alert' })} />
         <Stat k="设计总规模" v={st.loading ? '加载中' : displayNumber(totalCap, 1)} unit="万m³/d" color="#1677ff" />
-        <Stat k="工艺路线覆盖" v={st.loading ? '加载中' : displayNumber(rows.filter(x => x.process).length)} unit="座" />
+        <Stat k="工艺路线覆盖" v={st.loading ? '加载中' : displayNumber(baseRows.filter(x => x.process).length)} unit="座" />
       </div>
       <Card flush title="水厂一厂一档" className="t29-archive-table-card" ext={<>
-        <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="名称/简称/行政区/工艺" />
+        <QuickStatusFilter value={quick} onChange={v => setQs({ quick: v })} items={[
+          { k: '', n: '全部', count: baseRows.length },
+          { k: 'alert', n: '即将到期或异常', count: alertCount },
+          { k: 'normal', n: '正常在运' },
+        ]} />
+        <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="名称/简称/行政区/工艺/标准" />
         <Btn sm kind={viewMode === 'cards' ? 'pri' : undefined} onClick={() => setViewMode('cards')}>一厂一档卡</Btn>
         <Btn sm kind={viewMode === 'table' ? 'pri' : undefined} onClick={() => setViewMode('table')}>台账</Btn>
+        <Btn sm icon="file" disabled={!rows.length} onClick={handleExport}>导出 CSV</Btn>
         <Btn sm onClick={() => { st.reload(); if (hasEquip) eqSt.reload() }}>刷新</Btn>
       </>}>
         <div className="t29-archive-table-area">
           {st.loading ? <Loading st={st} /> : viewMode === 'cards' ? (
-            <ArchiveCardGrid items={rows} selectedId={id} onSelect={p => setQs({ id: p.id })} empty="当前权限范围暂无水厂档案" renderCard={p => <>
+            <ArchiveCardGrid items={rows} selectedId={id} onSelect={p => setQs({ id: p.id })} empty="当前权限范围暂无符合条件的水厂档案" renderCard={p => <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>{displayText(p.name)}</div>
@@ -606,8 +846,8 @@ function PlantArchive({ entity, onSwitchEntity }) {
                 {p.modelRef && <Tag c="purple">3D: {p.modelRef}</Tag>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12 }}>
-                <div><div className="biz-muted">设计规模</div><b>{displayNumber(p.capacity, 1)} 万m³/d</b></div>
-                <div><div className="biz-muted">投运年份</div><b>{p.builtYear ? `${p.builtYear} 年` : '—'}</b></div>
+                <div><div className="biz-muted">设计规模</div><b style={NUM_STYLE}>{displayNumber(p.capacity, 1)} 万m³/d</b></div>
+                <div><div className="biz-muted">投运年份</div><b style={NUM_STYLE}>{p.builtYear ? `${p.builtYear} 年` : '—'}</b></div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
                 <span className="biz-muted">工艺：{displayText(p.process)}</span>
@@ -615,7 +855,7 @@ function PlantArchive({ entity, onSwitchEntity }) {
               </div>
             </>} />
           ) : (
-            <Table rows={rows} maxH="100%" selected={Number(id)} onRow={p => setQs({ id: p.id })} empty="暂无水厂档案" columns={[
+            <Table rows={rows} maxH="100%" selected={Number(id)} onRow={p => setQs({ id: p.id })} rowClass={p => plantAlertReasons(p).length > 0 && 'biz-row-over'} empty="暂无水厂档案" columns={[
               { k: 'name', t: '厂站全称', r: p => displayText(p.name) },
               { k: 'shortName', t: '简称', r: p => displayText(p.shortName) },
               { k: 'district', t: '行政区', r: p => displayText(p.district) },
@@ -624,6 +864,7 @@ function PlantArchive({ entity, onSwitchEntity }) {
               { k: 'standard', t: '排放/出厂标准', r: p => displayText(p.standard) },
               { k: 'builtYear', t: '投运年份', num: true, r: p => displayNumber(p.builtYear) },
               { k: 'status', t: '状态', r: p => <StatusPill status={p.status} /> },
+              { k: 'updatedAt', t: '末次更新', w: 108, r: p => <span style={NUM_STYLE}>{day(lastUpdatedOf(p))}</span> },
             ]} />
           )}
         </div>
@@ -647,9 +888,9 @@ function PlantDetailDrawer({ id, base, onClose }) {
     {!p && st.loading ? <Loading st={st} /> : !p ? <div className="biz-alert biz-err">{st.error || '无权查看该水厂档案'}</div> : <>
       <DrawerLayer step="L1" title="厂站身份与设计规模" badge={<StatusPill status={p.status} />}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12.5 }}>
-          <div><div className="biz-muted">设计规模</div><b>{displayNumber(p.capacity, 1)} 万m³/d</b></div>
+          <div><div className="biz-muted">设计规模</div><b style={NUM_STYLE}>{displayNumber(p.capacity, 1)} 万m³/d</b></div>
           <div><div className="biz-muted">工艺路线</div><b>{displayText(p.process)}</b></div>
-          <div><div className="biz-muted">投运年份</div><b>{p.builtYear ? `${p.builtYear} 年` : '—'}</b></div>
+          <div><div className="biz-muted">投运年份</div><b style={NUM_STYLE}>{p.builtYear ? `${p.builtYear} 年` : '—'}</b></div>
         </div>
       </DrawerLayer>
       <DrawerLayer step="L2" title="基础台账与空间属性">
@@ -667,12 +908,12 @@ function PlantDetailDrawer({ id, base, onClose }) {
           {[['进水流量', latest.inflow, 'm³/h'], ['出水 COD', latest.cod_out, 'mg/L'], ['出水氨氮', latest.nh3_out, 'mg/L'], ['出水总磷', latest.tp_out, 'mg/L']].map(([k, val, unit]) => (
             <div key={k} style={{ padding: '8px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #eef2f6' }}>
               <div className="biz-muted" style={{ fontSize: 11.5 }}>{k}</div>
-              <b style={{ fontSize: 14 }}>{displayNumber(val, 2)} <small className="biz-muted">{unit}</small></b>
+              <b style={{ fontSize: 14, ...NUM_STYLE }}>{displayNumber(val, 2)} <small className="biz-muted">{unit}</small></b>
             </div>
           ))}
         </div>
         {!!devStat.length && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-          {devStat.map(x => <span key={x.Status || x.status} style={{ fontSize: 12 }}><StatusPill status={x.Status || x.status} /> <b>{displayNumber(x.N ?? x.n)}</b> 台</span>)}
+          {devStat.map(x => <span key={x.Status || x.status} style={{ fontSize: 12 }}><StatusPill status={x.Status || x.status} /> <b style={NUM_STYLE}>{displayNumber(x.N ?? x.n)}</b> 台</span>)}
         </div>}
         <Table rows={alarms} maxH="200px" empty="当前无未闭环告警" columns={[
           { k: 'title', t: '告警标题', r: a => displayText(a.title || a.message) },
@@ -689,48 +930,83 @@ function PumpArchive({ entity, onSwitchEntity }) {
   const { menu } = useBiz()
   const plants = usePlants()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), kw = qs('kw'), id = qs('id')
+  const plantId = qs('plantId'), kw = qs('kw'), id = qs('id'), quick = qs('quick')
   const [viewMode, setViewMode] = useState('cards')
   const hasEquip = menu('equip')
   const st = useLoad(() => api.pumpStations({ plantId }), [plantId])
   const eqSt = useLoad(() => hasEquip ? biz.get('/equip/assets/pumps', { plantId, keyword: kw, size: 200 }) : Promise.resolve(null), [hasEquip, plantId, kw])
   const plantMap = useMemo(() => Object.fromEntries(plants.map(p => [p.id, p.shortName || p.name])), [plants])
-  const rows = useMemo(() => {
+  const kindLabel = { sewage: '污水提升', rain: '雨水排涝', integrated: '合流一体化', storage: '调蓄池' }
+  const baseRows = useMemo(() => {
     const eqMap = new Map((eqSt.data?.list || []).map(x => [x.id, x]))
     const base = (st.data || []).map(p => ({ ...p, ...(eqMap.get(p.id) || {}), plantName: eqMap.get(p.id)?.plantName || plantMap[p.plantId] }))
     if (!kw) return base
     const q = kw.toLowerCase()
-    return base.filter(x => [x.name, x.code, x.plantName].some(v => String(v || '').toLowerCase().includes(q)))
+    return base.filter(x => [x.name, x.code, x.plantName, kindLabel[x.kind], statusLabel(x.status)].some(v => String(v || '').toLowerCase().includes(q)))
   }, [st.data, eqSt.data, plantMap, kw])
-  const kindLabel = { sewage: '污水提升', rain: '雨水排涝', integrated: '合流一体化', storage: '调蓄池' }
-  const totalCap = sumField(rows, x => x.capacity)
-  const unmannedN = rows.filter(x => x.unmanned).length
-  const sel = rows.find(x => String(x.id) === String(id))
+  const alertCount = useMemo(() => baseRows.filter(x => pumpAlertReasons(x).length > 0).length, [baseRows])
+  const rows = useMemo(() => {
+    if (quick === 'alert') return baseRows.filter(x => pumpAlertReasons(x).length > 0)
+    if (quick === 'normal') return baseRows.filter(x => pumpAlertReasons(x).length === 0)
+    return baseRows
+  }, [baseRows, quick])
+  const totalCap = sumField(baseRows, x => x.capacity)
+  const unmannedN = baseRows.filter(x => x.unmanned).length
+  const sel = rows.find(x => String(x.id) === String(id)) || baseRows.find(x => String(x.id) === String(id))
+  const handleExport = () => {
+    if (!rows.length) return
+    exportCsv(
+      `泵站一泵一档台账_${today()}.csv`,
+      ['编码', '实体名称', '厂站/区域', '证照/档案类别', '设计能力(m³/h)', '水泵台数', '前池液位(m)', '有效期', '预警或异常状态', '末次更新日期'],
+      rows.map(p => {
+        const reasons = pumpAlertReasons(p)
+        return [
+          csvText(p.code),
+          csvText(p.name),
+          csvText(p.plantName),
+          csvText(['泵站一泵一档', kindLabel[p.kind] || p.kind, p.unmanned ? '无人值守' : '有人值守'].filter(Boolean).join(' · ')),
+          csvNumber(p.capacity),
+          csvNumber(p.pumpCount),
+          csvNumber(p.level, 2),
+          csvDate(p.permitTo || p.licenseExpiry),
+          reasons.length ? reasons.join('；') : statusLabel(p.status),
+          csvDate(lastUpdatedOf(p)),
+        ]
+      })
+    )
+    toast.ok(`已导出 ${rows.length} 条泵站档案`)
+  }
 
   return <div className="t29-archive-view">
     <div className="t29-archive-primary">
       <EntityBar entity={entity} onSwitchEntity={onSwitchEntity} />
       <div className="biz-stats t29-archive-stats">
-        <Stat k="泵站总数" v={st.loading ? '加载中' : displayNumber(rows.length)} unit="座" />
-        <Stat k="运行泵站" v={st.loading ? '加载中' : displayNumber(rows.filter(x => x.status === 'running').length)} unit="座" color="#16a34a" />
-        <Stat k="故障/异常" v={st.loading ? '加载中' : displayNumber(rows.filter(x => x.status === 'fault').length)} unit="座" color="#dc2626" />
+        <Stat k="泵站总数" v={st.loading ? '加载中' : displayNumber(baseRows.length)} unit="座" onClick={() => setQs({ quick: '' })} />
+        <Stat k="运行泵站" v={st.loading ? '加载中' : displayNumber(baseRows.filter(x => x.status === 'running').length)} unit="座" color="#16a34a" onClick={() => setQs({ quick: 'normal' })} />
+        <Stat k="故障/异常" v={st.loading ? '加载中' : displayNumber(alertCount)} unit="座" color={alertCount > 0 ? '#dc2626' : '#16a34a'} onClick={() => setQs({ quick: quick === 'alert' ? '' : 'alert' })} />
         <Stat k="无人值守" v={st.loading ? '加载中' : displayNumber(unmannedN)} unit="座" color="#1677ff" />
         <Stat k="总设计能力" v={st.loading ? '加载中' : displayNumber(totalCap)} unit="m³/h" />
       </div>
       <Card flush title="泵站一泵一档" className="t29-archive-table-card" ext={<>
+        <QuickStatusFilter value={quick} onChange={v => setQs({ quick: v })} items={[
+          { k: '', n: '全部', count: baseRows.length },
+          { k: 'alert', n: '即将到期或异常', count: alertCount },
+          { k: 'normal', n: '正常在运' },
+        ]} />
         <PlantSelect plants={plants} value={plantId} onChange={v => setQs({ plantId: v })} />
-        <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="编码/名称" />
+        <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="编码/名称/厂站/类型" />
         <Btn sm kind={viewMode === 'cards' ? 'pri' : undefined} onClick={() => setViewMode('cards')}>一泵一档卡</Btn>
         <Btn sm kind={viewMode === 'table' ? 'pri' : undefined} onClick={() => setViewMode('table')}>台账</Btn>
+        <Btn sm icon="file" disabled={!rows.length} onClick={handleExport}>导出 CSV</Btn>
         <Btn sm onClick={() => { st.reload(); if (hasEquip) eqSt.reload() }}>刷新</Btn>
       </>}>
         <div className="t29-archive-table-area">
           {st.loading ? <Loading st={st} /> : viewMode === 'cards' ? (
-            <ArchiveCardGrid items={rows} selectedId={id} onSelect={p => setQs({ id: p.id })} empty="当前权限范围暂无泵站档案" renderCard={p => <>
+            <ArchiveCardGrid items={rows} selectedId={id} onSelect={p => setQs({ id: p.id })} empty="当前权限范围暂无符合条件的泵站档案" renderCard={p => <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{displayText(p.name)}</div>
-                  <div className="biz-muted" style={{ fontSize: 12 }}>{displayText(p.code)} · {displayText(p.plantName)}</div>
+                  <div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{displayText(p.code)} · {displayText(p.plantName)}</div>
                 </div>
                 <StatusPill status={p.status} />
               </div>
@@ -740,14 +1016,14 @@ function PumpArchive({ entity, onSwitchEntity }) {
                 {p.modelRef && <Tag c="purple">3D: {p.modelRef}</Tag>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12 }}>
-                <div><div className="biz-muted">能力</div><b>{displayNumber(p.capacity)} m³/h</b></div>
-                <div><div className="biz-muted">泵组</div><b>{displayNumber(p.pumpCount)} 台</b></div>
-                <div><div className="biz-muted">前池液位</div><b>{displayNumber(p.level, 2)} m</b></div>
+                <div><div className="biz-muted">能力</div><b style={NUM_STYLE}>{displayNumber(p.capacity)} m³/h</b></div>
+                <div><div className="biz-muted">泵组</div><b style={NUM_STYLE}>{displayNumber(p.pumpCount)} 台</b></div>
+                <div><div className="biz-muted">前池液位</div><b style={NUM_STYLE}>{displayNumber(p.level, 2)} m</b></div>
               </div>
             </>} />
           ) : (
-            <Table rows={rows} maxH="100%" selected={Number(id)} onRow={p => setQs({ id: p.id })} empty="暂无泵站档案" columns={[
-              { k: 'code', t: '编码', r: p => displayText(p.code) },
+            <Table rows={rows} maxH="100%" selected={Number(id)} onRow={p => setQs({ id: p.id })} rowClass={p => pumpAlertReasons(p).length > 0 && 'biz-row-over'} empty="暂无泵站档案" columns={[
+              { k: 'code', t: '编码', r: p => <span style={NUM_STYLE}>{displayText(p.code)}</span> },
               { k: 'name', t: '泵站名称', r: p => displayText(p.name) },
               { k: 'plantName', t: '归属厂站', r: p => displayText(p.plantName) },
               { k: 'kind', t: '类型', r: p => kindLabel[p.kind] || displayText(p.kind) },
@@ -755,6 +1031,7 @@ function PumpArchive({ entity, onSwitchEntity }) {
               { k: 'pumpCount', t: '水泵台数', num: true, r: p => displayNumber(p.pumpCount) },
               { k: 'level', t: '前池液位 (m)', num: true, r: p => displayNumber(p.level, 2) },
               { k: 'status', t: '状态', r: p => <StatusPill status={p.status} /> },
+              { k: 'updatedAt', t: '末次更新', w: 108, r: p => <span style={NUM_STYLE}>{day(lastUpdatedOf(p))}</span> },
             ]} />
           )}
         </div>
@@ -777,24 +1054,24 @@ function PumpDetailDrawer({ id, base, onClose }) {
     {!p && ops.loading ? <Loading st={ops} /> : !p ? <div className="biz-alert biz-err">{ops.error || '无权查看该泵站档案'}</div> : <>
       <DrawerLayer step="L1" title="泵站核心参数与态势" badge={<StatusPill status={p.status} />}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12.5 }}>
-          <div><div className="biz-muted">设计提升能力</div><b>{displayNumber(p.capacity)} m³/h</b></div>
-          <div><div className="biz-muted">前池液位</div><b>{displayNumber(p.level, 2)} m</b></div>
-          <div><div className="biz-muted">配置水泵</div><b>{displayNumber(p.pumpCount)} 台</b></div>
+          <div><div className="biz-muted">设计提升能力</div><b style={NUM_STYLE}>{displayNumber(p.capacity)} m³/h</b></div>
+          <div><div className="biz-muted">前池液位</div><b style={NUM_STYLE}>{displayNumber(p.level, 2)} m</b></div>
+          <div><div className="biz-muted">配置水泵</div><b style={NUM_STYLE}>{displayNumber(p.pumpCount)} 台</b></div>
         </div>
       </DrawerLayer>
       <DrawerLayer step="L2" title="台账属性与空间定位">
         <dl className="biz-desc" style={{ marginBottom: 0 }}>
-          <div><dt>泵站编码</dt><dd>{displayText(p.code)}</dd></div>
+          <div><dt>泵站编码</dt><dd style={NUM_STYLE}>{displayText(p.code)}</dd></div>
           <div><dt>泵站类型</dt><dd>{kindLabel[p.kind] || displayText(p.kind)}</dd></div>
           <div><dt>归属厂站</dt><dd>{displayText(p.plantName)}</dd></div>
           <div><dt>值守模式</dt><dd>{p.unmanned ? '无人值守' : '有人值守'}</dd></div>
           <div><dt>3D / GIS</dt><dd>{displayText(p.modelRef)} / {displayText(p.gisObjectId)}</dd></div>
-          <div><dt>空间坐标</dt><dd>{displayCoordinate(p.lng)}, {displayCoordinate(p.lat)}</dd></div>
+          <div><dt>空间坐标</dt><dd style={NUM_STYLE}>{displayCoordinate(p.lng)}, {displayCoordinate(p.lat)}</dd></div>
         </dl>
       </DrawerLayer>
-      <DrawerLayer step="L3" title="站内机组设备快照" badge={<span className="biz-muted">共 {displayNumber(devs.length)} 台</span>}>
+      <DrawerLayer step="L3" title="站内机组设备快照" badge={<span className="biz-muted">共 <b style={NUM_STYLE}>{displayNumber(devs.length)}</b> 台</span>}>
         <Table rows={devs} maxH="220px" empty="暂未关联站内机组设备" columns={[
-          { k: 'code', t: '设备编码', r: d => displayText(d.code) },
+          { k: 'code', t: '设备编码', r: d => <span style={NUM_STYLE}>{displayText(d.code)}</span> },
           { k: 'name', t: '设备名称', r: d => displayText(d.name) },
           { k: 'powerKw', t: '功率 (kW)', num: true, r: d => displayNumber(d.powerKw, 1) },
           { k: 'health', t: '健康度', num: true, r: d => displayNumber(d.health, 1) },
@@ -809,12 +1086,12 @@ function PumpDetailDrawer({ id, base, onClose }) {
 function NetworkArchive({ entity, onSwitchEntity }) {
   const plants = usePlants()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), kw = qs('kw'), id = qs('id')
+  const plantId = qs('plantId'), kw = qs('kw'), id = qs('id'), quick = qs('quick')
   const [viewMode, setViewMode] = useState('cards')
   const healthSt = useLoad(() => http.get('/drainage/network/health'), [])
   const segSt = useLoad(() => api.segments({ plantId }), [plantId])
   const plantMap = useMemo(() => Object.fromEntries(plants.map(p => [p.id, p.shortName || p.name])), [plants])
-  const rows = useMemo(() => {
+  const baseRows = useMemo(() => {
     const zones = healthSt.data?.zones || []
     if (zones.length) {
       return zones.filter(z => {
@@ -830,58 +1107,96 @@ function NetworkArchive({ entity, onSwitchEntity }) {
       return [s.code, s.road, s.material, s.plantName].some(v => String(v || '').toLowerCase().includes(q))
     })
   }, [healthSt.data, segSt.data, plantId, kw, plantMap])
+  const alertCount = useMemo(() => baseRows.filter(z => networkAlertReasons(z).length > 0).length, [baseRows])
+  const rows = useMemo(() => {
+    if (quick === 'alert') return baseRows.filter(z => networkAlertReasons(z).length > 0)
+    if (quick === 'normal') return baseRows.filter(z => networkAlertReasons(z).length === 0)
+    return baseRows
+  }, [baseRows, quick])
   const gradeColor = { A: 'green', B: 'blue', C: 'orange', D: 'red' }
-  const totalLenKm = sumField(rows, x => x.lengthKm ?? (x.length != null ? Number(x.length) / 1000 : null))
-  const totalSegs = sumField(rows, x => x.pipeCount ?? x.count)
-  const highRiskN = sumField(rows, x => x.highRisk)
-  const sel = rows.find(x => String(x.id ?? x.zoneId) === String(id))
+  const totalLenKm = sumField(baseRows, x => x.lengthKm ?? (x.length != null ? Number(x.length) / 1000 : null))
+  const totalSegs = sumField(baseRows, x => x.pipeCount ?? x.count)
+  const highRiskN = sumField(baseRows, x => x.highRisk)
+  const sel = rows.find(x => String(x.id ?? x.zoneId) === String(id)) || baseRows.find(x => String(x.id ?? x.zoneId) === String(id))
+  const handleExport = () => {
+    if (!rows.length) return
+    exportCsv(
+      `管网一管一档台账_${today()}.csv`,
+      ['编码', '实体名称', '厂站/区域', '证照/档案类别', '管长(km)', '管段数', 'CCTV 3/4级缺陷', '高风险管段', '健康等级', '有效期', '预警或异常状态', '末次更新日期'],
+      rows.map(z => {
+        const reasons = networkAlertReasons(z)
+        return [
+          csvText(z.code),
+          csvText(z.name || z.road),
+          csvText(z.plantName),
+          csvText(z.road && !z.pipeCount ? '管网管段档案' : '管网分区健康档案'),
+          csvNumber(z.lengthKm ?? (z.length != null ? Number(z.length) / 1000 : null), 2),
+          csvNumber(z.pipeCount ?? z.count),
+          csvNumber(z.cctv34),
+          csvNumber(z.highRisk),
+          z.grade ? `${z.grade}级(${csvNumber(z.score, 1)}分)` : CSV_EMPTY,
+          csvDate(z.permitTo || z.nextInspectAt),
+          reasons.length ? reasons.join('；') : '正常',
+          csvDate(lastUpdatedOf(z)),
+        ]
+      })
+    )
+    toast.ok(`已导出 ${rows.length} 条管网档案`)
+  }
 
   return <div className="t29-archive-view">
     <div className="t29-archive-primary">
       <EntityBar entity={entity} onSwitchEntity={onSwitchEntity} />
       <div className="biz-stats t29-archive-stats">
-        <Stat k="管网分区/单元" v={healthSt.loading ? '加载中' : displayNumber(rows.length)} unit="个" />
+        <Stat k="管网分区/单元" v={healthSt.loading ? '加载中' : displayNumber(baseRows.length)} unit="个" onClick={() => setQs({ quick: '' })} />
         <Stat k="管网总长度" v={healthSt.loading ? '加载中' : displayNumber(totalLenKm, 2)} unit="km" color="#1677ff" />
         <Stat k="在册管段" v={healthSt.loading ? '加载中' : displayNumber(totalSegs)} unit="段" />
-        <Stat k="高风险管段" v={healthSt.loading ? '加载中' : displayNumber(highRiskN)} unit="段" color={highRiskN > 0 ? '#dc2626' : '#16a34a'} />
+        <Stat k="高风险管段" v={healthSt.loading ? '加载中' : displayNumber(highRiskN)} unit="段" color={highRiskN > 0 ? '#dc2626' : '#16a34a'} onClick={() => setQs({ quick: quick === 'alert' ? '' : 'alert' })} />
       </div>
       <Card flush title="管网一管一档（分区健康与缺陷档案）" className="t29-archive-table-card" ext={<>
+        <QuickStatusFilter value={quick} onChange={v => setQs({ quick: v })} items={[
+          { k: '', n: '全部', count: baseRows.length },
+          { k: 'alert', n: '即将到期或异常', count: alertCount },
+          { k: 'normal', n: '健康正常' },
+        ]} />
         <PlantSelect plants={plants} value={plantId} onChange={v => setQs({ plantId: v })} />
         <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="分区/编码/厂站/等级" />
         <Btn sm kind={viewMode === 'cards' ? 'pri' : undefined} onClick={() => setViewMode('cards')}>一管一档卡</Btn>
         <Btn sm kind={viewMode === 'table' ? 'pri' : undefined} onClick={() => setViewMode('table')}>台账</Btn>
+        <Btn sm icon="file" disabled={!rows.length} onClick={handleExport}>导出 CSV</Btn>
         <Btn sm onClick={() => { healthSt.reload(); segSt.reload() }}>刷新</Btn>
       </>}>
         <div className="t29-archive-table-area">
           {healthSt.loading && segSt.loading ? <Loading st={healthSt} /> : viewMode === 'cards' ? (
-            <ArchiveCardGrid items={rows} selectedId={id} onSelect={z => setQs({ id: z.id ?? z.zoneId })} empty="当前权限范围暂无管网档案" renderCard={z => <>
+            <ArchiveCardGrid items={rows} selectedId={id} onSelect={z => setQs({ id: z.id ?? z.zoneId })} empty="当前权限范围暂无符合条件的管网档案" renderCard={z => <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{displayText(z.name || z.code)}</div>
-                  <div className="biz-muted" style={{ fontSize: 12 }}>{displayText(z.code)} · {displayText(z.plantName)}</div>
+                  <div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{displayText(z.code)} · {displayText(z.plantName)}</div>
                 </div>
-                {z.grade ? <Tag c={gradeColor[z.grade] || 'gray'}>{z.grade} 级 · {displayNumber(z.score, 1)} 分</Tag> : <Tag c="gray">待评估</Tag>}
+                {z.grade ? <Tag c={gradeColor[z.grade] || 'gray'}><span style={NUM_STYLE}>{z.grade} 级 · {displayNumber(z.score, 1)} 分</span></Tag> : <Tag c="gray">待评估</Tag>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12 }}>
-                <div><div className="biz-muted">管长</div><b>{displayNumber(z.lengthKm, 2)} km</b></div>
-                <div><div className="biz-muted">3/4级缺陷</div><b className={z.cctv34 > 0 ? 'biz-over' : ''}>{displayNumber(z.cctv34)} 处</b></div>
-                <div><div className="biz-muted">平均淤积</div><b>{displayNumber(z.siltRatio, 1)}%</b></div>
+                <div><div className="biz-muted">管长</div><b style={NUM_STYLE}>{displayNumber(z.lengthKm, 2)} km</b></div>
+                <div><div className="biz-muted">3/4级缺陷</div><b className={z.cctv34 > 0 ? 'biz-over' : ''} style={NUM_STYLE}>{displayNumber(z.cctv34)} 处</b></div>
+                <div><div className="biz-muted">平均淤积</div><b style={NUM_STYLE}>{displayNumber(z.siltRatio, 1)}%</b></div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span className="biz-muted">平均管龄：{displayNumber(z.avgAge, 1)} 年</span>
+                <span className="biz-muted" style={NUM_STYLE}>平均管龄：{displayNumber(z.avgAge, 1)} 年</span>
                 <span style={{ color: '#1677ff', fontWeight: 500 }}>查看管网档案 ›</span>
               </div>
             </>} />
           ) : (
-            <Table rows={rows} maxH="100%" selected={Number(id)} onRow={z => setQs({ id: z.id ?? z.zoneId })} empty="暂无管网档案" columns={[
-              { k: 'code', t: '编码', r: z => displayText(z.code) },
+            <Table rows={rows} maxH="100%" selected={Number(id)} onRow={z => setQs({ id: z.id ?? z.zoneId })} rowClass={z => networkAlertReasons(z).length > 0 && 'biz-row-over'} empty="暂无管网档案" columns={[
+              { k: 'code', t: '编码', r: z => <span style={NUM_STYLE}>{displayText(z.code)}</span> },
               { k: 'name', t: '片区/管网名称', r: z => displayText(z.name || z.road) },
               { k: 'plantName', t: '归属厂站', r: z => displayText(z.plantName) },
               { k: 'lengthKm', t: '管长 (km)', num: true, r: z => displayNumber(z.lengthKm, 2) },
               { k: 'pipeCount', t: '管段数', num: true, r: z => displayNumber(z.pipeCount ?? z.count) },
               { k: 'cctv34', t: 'CCTV 3/4 级缺陷', num: true, r: z => displayNumber(z.cctv34) },
               { k: 'highRisk', t: '高风险管段', num: true, r: z => displayNumber(z.highRisk) },
-              { k: 'grade', t: '健康等级', r: z => z.grade ? <Tag c={gradeColor[z.grade] || 'gray'}>{z.grade} 级 ({displayNumber(z.score, 1)})</Tag> : '缺测' },
+              { k: 'grade', t: '健康等级', r: z => z.grade ? <Tag c={gradeColor[z.grade] || 'gray'}><span style={NUM_STYLE}>{z.grade} 级 ({displayNumber(z.score, 1)})</span></Tag> : '缺测' },
+              { k: 'updatedAt', t: '末次更新', w: 108, r: z => <span style={NUM_STYLE}>{day(lastUpdatedOf(z))}</span> },
             ]} />
           )}
         </div>
@@ -896,30 +1211,30 @@ function NetworkDetailDrawer({ item, segments, onClose }) {
   return <Drawer title={item ? displayText(item.name || item.code) : '管网一管一档'} sub={item ? `管网档案 · ${displayText(item.code)}` : undefined} width={720} onClose={onClose}
     footer={<Link className="biz-btn biz-pri" to="/drainage/network">前往管网一张图排查 ›</Link>}>
     {!item ? <div className="biz-empty">未找到该管网档案或无数据权限</div> : <>
-      <DrawerLayer step="L1" title="管网健康评估与风险概览" badge={item.grade ? <Tag c={gradeColor[item.grade] || 'gray'}>{item.grade} 级 · {displayNumber(item.score, 1)} 分</Tag> : <Tag c="gray">待评估</Tag>}>
+      <DrawerLayer step="L1" title="管网健康评估与风险概览" badge={item.grade ? <Tag c={gradeColor[item.grade] || 'gray'}><span style={NUM_STYLE}>{item.grade} 级 · {displayNumber(item.score, 1)} 分</span></Tag> : <Tag c="gray">待评估</Tag>}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12.5 }}>
-          <div><div className="biz-muted">总管长</div><b>{displayNumber(item.lengthKm, 2)} km</b></div>
-          <div><div className="biz-muted">管段数</div><b>{displayNumber(item.pipeCount)} 段</b></div>
-          <div><div className="biz-muted">3/4级缺陷</div><b className={item.cctv34 > 0 ? 'biz-over' : ''}>{displayNumber(item.cctv34)} 处</b></div>
-          <div><div className="biz-muted">待修复长度</div><b>{displayNumber(item.repairKm, 2)} km</b></div>
+          <div><div className="biz-muted">总管长</div><b style={NUM_STYLE}>{displayNumber(item.lengthKm, 2)} km</b></div>
+          <div><div className="biz-muted">管段数</div><b style={NUM_STYLE}>{displayNumber(item.pipeCount)} 段</b></div>
+          <div><div className="biz-muted">3/4级缺陷</div><b className={item.cctv34 > 0 ? 'biz-over' : ''} style={NUM_STYLE}>{displayNumber(item.cctv34)} 处</b></div>
+          <div><div className="biz-muted">待修复长度</div><b style={NUM_STYLE}>{displayNumber(item.repairKm, 2)} km</b></div>
         </div>
       </DrawerLayer>
       <DrawerLayer step="L2" title="片区管网指标">
         <dl className="biz-desc" style={{ marginBottom: 0 }}>
           <div><dt>归属厂站</dt><dd>{displayText(item.plantName)}</dd></div>
-          <div><dt>平均管龄</dt><dd>{displayNumber(item.avgAge, 1)} 年</dd></div>
-          <div><dt>平均淤积率</dt><dd>{displayNumber(item.siltRatio, 1)} %</dd></div>
-          <div><dt>高风险管段</dt><dd>{displayNumber(item.highRisk)} 段</dd></div>
+          <div><dt>平均管龄</dt><dd style={NUM_STYLE}>{displayNumber(item.avgAge, 1)} 年</dd></div>
+          <div><dt>平均淤积率</dt><dd style={NUM_STYLE}>{displayNumber(item.siltRatio, 1)} %</dd></div>
+          <div><dt>高风险管段</dt><dd style={NUM_STYLE}>{displayNumber(item.highRisk)} 段</dd></div>
         </dl>
       </DrawerLayer>
-      <DrawerLayer step="L3" title="本分区主要管段台账" badge={<span className="biz-muted">共 {displayNumber(segments.length)} 段</span>}>
+      <DrawerLayer step="L3" title="本分区主要管段台账" badge={<span className="biz-muted">共 <b style={NUM_STYLE}>{displayNumber(segments.length)}</b> 段</span>}>
         <Table rows={segments.slice(0, 50)} maxH="240px" empty="当前分区暂无管段明细" columns={[
-          { k: 'code', t: '管段编码', r: s => displayText(s.code) },
+          { k: 'code', t: '管段编码', r: s => <span style={NUM_STYLE}>{displayText(s.code)}</span> },
           { k: 'road', t: '所在道路', r: s => displayText(s.road) },
           { k: 'diameter', t: '管径 (mm)', num: true, r: s => displayNumber(s.diameter) },
           { k: 'length', t: '长度 (m)', num: true, r: s => displayNumber(s.length, 1) },
           { k: 'material', t: '管材', r: s => displayText(s.material) },
-          { k: 'risk', t: '风险分', num: true, r: s => <Tag c={s.risk >= 70 ? 'red' : s.risk >= 40 ? 'orange' : 'green'}>{displayNumber(s.risk)}</Tag> },
+          { k: 'risk', t: '风险分', num: true, r: s => <Tag c={s.risk >= 70 ? 'red' : s.risk >= 40 ? 'orange' : 'green'}><span style={NUM_STYLE}>{displayNumber(s.risk)}</span></Tag> },
         ]} />
       </DrawerLayer>
     </>}
@@ -930,63 +1245,99 @@ function NetworkDetailDrawer({ item, segments, onClose }) {
 function SupplyUserArchive({ entity, onSwitchEntity }) {
   const plants = usePlants()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), kw = qs('kw'), id = qs('id')
+  const plantId = qs('plantId'), kw = qs('kw'), id = qs('id'), quick = qs('quick')
   const [viewMode, setViewMode] = useState('cards')
   const leakSt = useLoad(() => http.get('/supply/leak/overview'), [])
   const plantMap = useMemo(() => Object.fromEntries(plants.map(p => [p.id, p.shortName || p.name])), [plants])
-  const rows = useMemo(() => {
+  const baseRows = useMemo(() => {
     const list = leakSt.data?.dmas || []
     return list.filter(x => {
       if (plantId && String(x.plantId) !== String(plantId)) return false
       if (!kw) return true
       const q = kw.toLowerCase()
-      return [x.name, x.code, plantMap[x.plantId]].some(v => String(v || '').toLowerCase().includes(q))
+      return [x.name, x.code, x.plantName, plantMap[x.plantId]].some(v => String(v || '').toLowerCase().includes(q))
     }).map(x => ({ ...x, plantName: x.plantName || plantMap[x.plantId] }))
   }, [leakSt.data, plantId, kw, plantMap])
-  const totalUsers = sumField(rows, x => x.users)
-  const totalSupply = sumField(rows, x => x.supply)
-  const sel = rows.find(x => String(x.id) === String(id))
+  const alertCount = useMemo(() => baseRows.filter(d => supplyAlertReasons(d).length > 0).length, [baseRows])
+  const rows = useMemo(() => {
+    if (quick === 'alert') return baseRows.filter(d => supplyAlertReasons(d).length > 0)
+    if (quick === 'normal') return baseRows.filter(d => supplyAlertReasons(d).length === 0)
+    return baseRows
+  }, [baseRows, quick])
+  const totalUsers = sumField(baseRows, x => x.users)
+  const totalSupply = sumField(baseRows, x => x.supply)
+  const sel = rows.find(x => String(x.id) === String(id)) || baseRows.find(x => String(x.id) === String(id))
+  const handleExport = () => {
+    if (!rows.length) return
+    exportCsv(
+      `供水户DMA一户一档台账_${today()}.csv`,
+      ['编码', '实体名称', '厂站/区域', '证照/档案类别', '供水户数', '日供水量(m³/d)', '综合漏损率(%)', '夜间最小流量(m³/h)', '有效期', '预警或异常状态', '末次更新日期'],
+      rows.map(d => {
+        const reasons = supplyAlertReasons(d)
+        return [
+          csvText(d.code),
+          csvText(d.name),
+          csvText(d.plantName),
+          '供水户 DMA 分区档案',
+          csvNumber(d.users),
+          csvNumber(d.supply, 0),
+          csvNumber(d.nrw, 1),
+          csvNumber(d.mnf, 1),
+          csvDate(d.permitTo || d.licenseExpiry),
+          reasons.length ? reasons.join('；') : '正常',
+          csvDate(lastUpdatedOf(d)),
+        ]
+      })
+    )
+    toast.ok(`已导出 ${rows.length} 条供水户档案`)
+  }
 
   return <div className="t29-archive-view">
     <div className="t29-archive-primary">
       <EntityBar entity={entity} onSwitchEntity={onSwitchEntity} />
       <div className="biz-stats t29-archive-stats">
-        <Stat k="供水 DMA 分区" v={leakSt.loading ? '加载中' : displayNumber(rows.length)} unit="个" />
+        <Stat k="供水 DMA 分区" v={leakSt.loading ? '加载中' : displayNumber(baseRows.length)} unit="个" onClick={() => setQs({ quick: '' })} />
         <Stat k="服务供水户数" v={leakSt.loading ? '加载中' : displayNumber(totalUsers)} unit="户" color="#1677ff" />
         <Stat k="日供水量合计" v={leakSt.loading ? '加载中' : displayNumber(totalSupply, 0)} unit="m³/d" />
-        <Stat k="漏损关注分区" v={leakSt.loading ? '加载中' : displayNumber(rows.filter(x => x.mnfOver || (x.nrw != null && x.nrw > 12)).length)} unit="个" color="#d97706" />
+        <Stat k="漏损关注分区" v={leakSt.loading ? '加载中' : displayNumber(alertCount)} unit="个" color={alertCount > 0 ? '#d97706' : '#16a34a'} onClick={() => setQs({ quick: quick === 'alert' ? '' : 'alert' })} />
       </div>
       <Card flush title="供水户一户一档（DMA 用水分区档案）" className="t29-archive-table-card" ext={<>
+        <QuickStatusFilter value={quick} onChange={v => setQs({ quick: v })} items={[
+          { k: '', n: '全部', count: baseRows.length },
+          { k: 'alert', n: '即将到期或异常', count: alertCount },
+          { k: 'normal', n: '运行正常' },
+        ]} />
         <PlantSelect plants={plants} value={plantId} onChange={v => setQs({ plantId: v })} />
-        <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="分区名称/编码" />
+        <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="分区名称/编码/水厂" />
         <Btn sm kind={viewMode === 'cards' ? 'pri' : undefined} onClick={() => setViewMode('cards')}>一户一档卡</Btn>
         <Btn sm kind={viewMode === 'table' ? 'pri' : undefined} onClick={() => setViewMode('table')}>台账</Btn>
+        <Btn sm icon="file" disabled={!rows.length} onClick={handleExport}>导出 CSV</Btn>
         <Btn sm onClick={leakSt.reload}>刷新</Btn>
       </>}>
         <div className="t29-archive-table-area">
           {leakSt.loading ? <Loading st={leakSt} /> : <>
             {viewMode === 'cards' ? (
-              <ArchiveCardGrid items={rows} selectedId={id} onSelect={d => setQs({ id: d.id })} empty="当前权限范围暂无供水户 DMA 档案" renderCard={d => <>
+              <ArchiveCardGrid items={rows} selectedId={id} onSelect={d => setQs({ id: d.id })} empty="当前权限范围暂无符合条件的供水户 DMA 档案" renderCard={d => <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>{displayText(d.name)}</div>
-                    <div className="biz-muted" style={{ fontSize: 12 }}>{displayText(d.code)} · {displayText(d.plantName)}</div>
+                    <div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{displayText(d.code)} · {displayText(d.plantName)}</div>
                   </div>
                   <Tag c={d.mnfOver ? 'orange' : 'green'}>{d.mnfOver ? '夜间流量偏高' : '运行正常'}</Tag>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12 }}>
-                  <div><div className="biz-muted">服务户数</div><b>{displayNumber(d.users)} 户</b></div>
-                  <div><div className="biz-muted">日供水量</div><b>{displayNumber(d.supply, 0)} m³/d</b></div>
-                  <div><div className="biz-muted">漏损率</div><b className={d.nrw != null && d.nrw > 12 ? 'biz-over' : ''}>{displayNumber(d.nrw, 1)}%</b></div>
+                  <div><div className="biz-muted">服务户数</div><b style={NUM_STYLE}>{displayNumber(d.users)} 户</b></div>
+                  <div><div className="biz-muted">日供水量</div><b style={NUM_STYLE}>{displayNumber(d.supply, 0)} m³/d</b></div>
+                  <div><div className="biz-muted">漏损率</div><b className={d.nrw != null && d.nrw > 12 ? 'biz-over' : ''} style={NUM_STYLE}>{displayNumber(d.nrw, 1)}%</b></div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                  <span className="biz-muted">MNF：{displayNumber(d.mnf, 1)} m³/h</span>
+                  <span className="biz-muted" style={NUM_STYLE}>MNF：{displayNumber(d.mnf, 1)} m³/h</span>
                   <span style={{ color: '#1677ff', fontWeight: 500 }}>查看供水档案 ›</span>
                 </div>
               </>} />
             ) : (
-              <Table rows={rows} maxH="100%" selected={Number(id)} onRow={d => setQs({ id: d.id })} empty="暂无供水户档案" columns={[
-                { k: 'code', t: '编码', r: d => displayText(d.code) },
+              <Table rows={rows} maxH="100%" selected={Number(id)} onRow={d => setQs({ id: d.id })} rowClass={d => supplyAlertReasons(d).length > 0 && 'biz-row-over'} empty="暂无供水户档案" columns={[
+                { k: 'code', t: '编码', r: d => <span style={NUM_STYLE}>{displayText(d.code)}</span> },
                 { k: 'name', t: '用水分区名称', r: d => displayText(d.name) },
                 { k: 'plantName', t: '所属水厂', r: d => displayText(d.plantName) },
                 { k: 'users', t: '供水户数', num: true, r: d => displayNumber(d.users) },
@@ -994,6 +1345,7 @@ function SupplyUserArchive({ entity, onSwitchEntity }) {
                 { k: 'nrw', t: '综合漏损率 (%)', num: true, r: d => displayNumber(d.nrw, 1) },
                 { k: 'mnf', t: '夜间最小流量 (m³/h)', num: true, r: d => displayNumber(d.mnf, 1) },
                 { k: 'status', t: '态势', r: d => <Tag c={d.mnfOver ? 'orange' : 'green'}>{d.mnfOver ? '关注' : '正常'}</Tag> },
+                { k: 'updatedAt', t: '末次更新', w: 108, r: d => <span style={NUM_STYLE}>{day(lastUpdatedOf(d))}</span> },
               ]} />
             )}
             <div className="biz-muted t29-archive-note">口径隔离：供水户 DMA 分区与排水户按各自台账独立统计，排水户不作为供水用户主数据；缺测指标保持「缺测」，不兜底为零。</div>
@@ -1024,18 +1376,18 @@ function SupplyUserDetailDrawer({ id, base, onClose }) {
     {!dma && st.loading ? <Loading st={st} /> : !dma ? <div className="biz-alert biz-err">{st.error || '无权查看该供水户档案'}</div> : <>
       <DrawerLayer step="L1" title="供水服务规模与漏损态势" badge={<Tag c={dma.mnfOver ? 'orange' : 'green'}>{dma.mnfOver ? '夜间最小流量超关注线' : '用水正常'}</Tag>}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', fontSize: 12.5 }}>
-          <div><div className="biz-muted">服务户数</div><b>{displayNumber(dma.users)} 户</b></div>
-          <div><div className="biz-muted">日供水量</div><b>{displayNumber(dma.supply, 0)} m³/d</b></div>
-          <div><div className="biz-muted">综合漏损率</div><b>{displayNumber(dma.nrw, 1)}%</b></div>
-          <div><div className="biz-muted">夜间最小流量</div><b>{displayNumber(dma.mnf, 1)} m³/h</b></div>
+          <div><div className="biz-muted">服务户数</div><b style={NUM_STYLE}>{displayNumber(dma.users)} 户</b></div>
+          <div><div className="biz-muted">日供水量</div><b style={NUM_STYLE}>{displayNumber(dma.supply, 0)} m³/d</b></div>
+          <div><div className="biz-muted">综合漏损率</div><b style={NUM_STYLE}>{displayNumber(dma.nrw, 1)}%</b></div>
+          <div><div className="biz-muted">夜间最小流量</div><b style={NUM_STYLE}>{displayNumber(dma.mnf, 1)} m³/h</b></div>
         </div>
       </DrawerLayer>
       <DrawerLayer step="L2" title="DMA 基础台账与口径说明">
         <dl className="biz-desc" style={{ marginBottom: 8 }}>
-          <div><dt>分区编码</dt><dd>{displayText(dma.code)}</dd></div>
+          <div><dt>分区编码</dt><dd style={NUM_STYLE}>{displayText(dma.code)}</dd></div>
           <div><dt>所属水厂</dt><dd>{displayText(dma.plantName)}</dd></div>
-          <div><dt>夜间流量占比</dt><dd>{displayNumber(dma.mnfRatio, 1)}%</dd></div>
-          <div><dt>关注阈值</dt><dd>{displayNumber(dma.mnfLimit, 1)}%</dd></div>
+          <div><dt>夜间流量占比</dt><dd style={NUM_STYLE}>{displayNumber(dma.mnfRatio, 1)}%</dd></div>
+          <div><dt>关注阈值</dt><dd style={NUM_STYLE}>{displayNumber(dma.mnfLimit, 1)}%</dd></div>
         </dl>
         <div className="biz-muted">供水 DMA 分区档案与排水户档案独立隔离，监测趋势未接入实测读数时显示缺测断线。</div>
       </DrawerLayer>
