@@ -19,6 +19,25 @@ const ago = t => {
   const m = Math.round((Date.now() - new Date(t)) / 60000)
   return m < 60 ? `${m}分钟前` : m < 1440 ? `${Math.floor(m / 60)}小时前` : `${Math.floor(m / 1440)}天前`
 }
+const IN_CODES = { cod_out: 'cod_in', nh3_out: 'nh3_in', tn_out: 'tn_in', tp_out: 'tp_in' }
+const STD_LABEL = '苏州特别排放限值 / GB 18918 一级A'
+const num = v => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)
+// 限值余量 % = (日均限值 − 实测均值) / 日均限值；任一缺失返回 null（显示 --，不补零），负值表示已超限值
+const marginOf = (avg, lim) => { const a = num(avg), l = num(lim); return a != null && l != null && l > 0 ? (l - a) / l * 100 : null }
+// 去除率 % = (进水 − 出水) / 进水；进水缺失或 ≤0 时无意义，返回 null
+const removalOf = (inV, outV) => { const i = num(inV), o = num(outV); return i != null && o != null && i > 0 ? (i - o) / i * 100 : null }
+const pct = (v, n = 1) => v == null ? '--' : (+v).toFixed(n) + '%'
+const marginColor = m => m == null ? undefined : m < 0 ? 'var(--hud-danger)' : m < 20 ? 'var(--hud-warn)' : 'var(--hud-ok)'
+const csvNum = (v, n) => num(v) == null ? '--' : num(v).toFixed(n)
+// 水质合规 CSV：UTF-8 BOM 便于 Excel 识别中文；缺值严格输出 --
+function downloadCsv(name, rows) {
+  const esc = v => { const t = v == null ? '' : String(v); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+  const text = '\uFEFF' + rows.map(r => r.map(esc).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 const heatVM = { dimension: 2, min: 0, max: 110, calculable: false, orient: 'horizontal', left: 'center', bottom: 2, itemWidth: 10, itemHeight: 200, textStyle: { color: '#9ec5ea', fontSize: 11 },
   inRange: { color: ['#0c2a52', '#1e6fb8', '#2dd4bf', '#fbbf24', '#fb923c', '#f87171'] }, text: ['占限值110%', '0%'] }
 
@@ -35,6 +54,7 @@ export default function Quality() {
   const [hk, setHk] = useState('all')
   const [cp, setCp] = useState(null)
   const [byPlant, setByPlant] = useState(null)
+  const [byIn, setByIn] = useState(null)   // 各厂进水四项期间均值（去除率口径）
   const [alarms, setAlarms] = useState(null)
   const [ackA, setAckA] = useState(null)
   const [qPid, setQPid] = useState(null)   // 预警确认气泡（白名单第 1 类）
@@ -44,10 +64,11 @@ export default function Quality() {
 
   useEffect(() => {
     let active = true
-    setCp(null); setByPlant(null)
+    setCp(null); setByPlant(null); setByIn(null)
     wapi.compliance({ days: r.days }).then(d => active && setCp(d)).catch(() => active && setCp({ plants: [], summary: [], periods: [], days: [], heat: {}, hourDist: {} }))
     // 限值占比（厂×指标）走指标语义层 DSL：各厂出水四项期间均值
     api.metricQuery({ metrics: ITEMS.map(i => i[0]), groupBy: 'plant', timeRange: { preset: r.preset } }).then(d => active && setByPlant(d)).catch(() => active && setByPlant({ rows: [] }))
+    api.metricQuery({ metrics: Object.values(IN_CODES), groupBy: 'plant', timeRange: { preset: r.preset } }).then(d => active && setByIn(d)).catch(() => active && setByIn({ rows: [] }))
     return () => { active = false }
   }, [rk])
   const loadAlarms = () => wapi.alarms({ category: '水质', status: 'active' }).then(d => setAlarms(d.list)).catch(() => setAlarms([]))
@@ -102,6 +123,25 @@ export default function Quality() {
   const totalNear = (cp?.summary || []).reduce((a, s) => a + s.near, 0)
   const measuredDays = (cp?.summary || []).reduce((a, s) => a + (s.measuredDays || 0), 0)
   const passDays = (cp?.summary || []).reduce((a, s) => a + (s.passDays || 0), 0)
+  // 进出水污染物逐厂汇总：出水均值/限值取合规接口（许可日均限值），进水均值取指标语义层，同厂按名称对齐
+  const inRows = Object.fromEntries((byIn?.rows || []).map(x => [x.dim, x]))
+  const qRows = (cp?.plants || []).flatMap(p => ITEMS.map(([k, n]) => {
+    const it = p.items?.[k], inV = num(inRows[p.name]?.[IN_CODES[k]]), outV = num(it?.avg)
+    return { plant: p.name, code: k, name: n, inV, outV, limit: num(it?.limit), max: num(it?.max), rate: num(it?.rate), removal: removalOf(inV, outV), margin: marginOf(outV, it?.limit) }
+  }))
+  const removalSum = Object.fromEntries(ITEMS.map(([k]) => {
+    const vs = qRows.filter(x => x.code === k && x.removal != null).map(x => x.removal)
+    return [k, vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null]
+  }))
+  const marginSum = Object.fromEntries(ITEMS.map(([k]) => { const s = sumOf(k); return [k, marginOf(s?.avg, s?.limit)] }))
+  const exportCsv = () => {
+    if (!cp) return
+    const head = ['厂站', '指标', '进水均值(mg/L)', '出水均值(mg/L)', '综合去除率(%)', '日均限值(mg/L)', '限值余量(%)', '出水最大值(mg/L)', '日均达标率(%)', '达标判定', '执行限值']
+    const body = qRows.map(x => [x.plant, x.code === 'tp_out' ? '总磷(TP)' : x.name, csvNum(x.inV, 3), csvNum(x.outV, 3), csvNum(x.removal, 1), csvNum(x.limit, 3), csvNum(x.margin, 1), csvNum(x.max, 3), csvNum(x.rate, 2),
+      x.outV == null || x.limit == null ? '--' : x.outV <= x.limit ? '达标' : '超标', STD_LABEL])
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    downloadCsv(`水质合规_${r.t}_${stamp}.csv`, [head, ...body, [], [`统计周期 ${r.t}；均值为期间均值；限值余量=(日均限值-出水均值)/日均限值，负值为超限；去除率=(进水-出水)/进水；缺值显示 --`]])
+  }
   const hourEmpty = cp && !ITEMS.some(([k]) => (cp.hourDist[k] || []).some(v => v > 0))
 
   const doAck = () => {
@@ -125,11 +165,14 @@ export default function Quality() {
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
       <HudSeg value={view} onChange={setView} items={VIEWS} />
-      <span className="t-muted" style={{ fontSize: 12 }}>对标 GB 18918 一级A / 苏州地标：达标率按日均判定；小时预警线为日均限值{(cp?.warn ?? .8) * 100}%，瞬时限值另行判定</span>
+      <span className="t-muted" style={{ fontSize: 12 }}>对标 苏州特别排放限值 / GB 18918 一级A：达标率按日均判定；小时预警线为日均限值{(cp?.warn ?? .8) * 100}%，瞬时限值另行判定</span>
       {cp?.plants?.length > 1 && <select aria-label="选择污水厂" value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, height: 30, padding: '0 8px', borderRadius: 6, background: '#0d1e38', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
         {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
       </select>}
-    </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
+    </>} right={<>
+      <HudRange value={rk} onChange={setRk} ranges={RANGES} />
+      <button className="hud-btn ghost sm" disabled={!cp} onClick={exportCsv} title="导出各厂 COD / 氨氮 / 总氮 / 总磷(TP) 进出水均值、去除率与达标判定（UTF-8 BOM，缺值显示 --）">导出水质合规 CSV</button>
+    </>} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="出水综合达标率（四项日均）" icon="checkSq" v={measuredDays ? passDays / measuredDays * 100 : null} n={2} unit="%" color="var(--hud-ok)"
@@ -158,13 +201,19 @@ export default function Quality() {
         { k: 'avg', t: '均值', r: x => <span className="num">{fmt(x.avg, 3)}</span> },
         { k: 'max', t: '最大值', r: x => <span className="num">{fmt(x.max, 3)} <small className="t-muted">({fmt(x.max / x.limit * 100, 0)}%)</small></span> },
         { k: 'limit', t: '限值', r: x => <span className="num t-muted">{x.limit}</span> },
+        { k: 'margin', t: '限值余量', r: x => { const m = marginOf(x.avg, x.limit); return <b className="num" style={{ color: marginColor(m) }}>{m == null ? '--' : m < 0 ? '超限 ' + pct(-m) : '余 ' + pct(m)}</b> } },
+        { k: 'removal', t: '去除率', r: x => <span className="num">{pct(qRows.find(y => y.code === x.code)?.removal)}</span> },
       ]} /> : <DataTable rows={cp.plants} rowKey="plantId" columns={[
         { k: 'name', t: '厂站', r: p => <span style={{ color: '#f1f5f9' }}>{p.name}</span> },
         ...ITEMS.map(([k, n]) => ({ k, t: n, r: p => { const it = p.items[k]; return it ? <span title={`预警 ${it.near} h · 最大 ${it.max}`}>
           <span className={'ww-rate ' + rateCls(it.rate)}>{fmt(it.rate, 1)}%</span>{it.near > 0 && <small style={{ color: 'var(--hud-warn)' }}> 警{it.near}h</small>}</span> : '--' } })),
         { k: 'rate', t: '综合', r: p => <b className={'ww-rate ' + rateCls(p.rate)}>{fmt(p.rate, 2)}%</b> },
       ]} />}</div>}
-      {!single && cp?.plants?.length > 0 && <div className="t-muted" style={{ fontSize: 12, marginTop: 6, flex: 'none' }}>警 n h：期间达到预警线（限值 80%）的小时数</div>}
+      {cp?.plants?.length > 0 && <div className="t-muted" style={{ fontSize: 12, marginTop: 6, flex: 'none' }} title={STD_LABEL}>
+        限值余量（{STD_LABEL}）：{ITEMS.map(([k, n]) => <span key={k} style={{ marginRight: 8 }}>{n} <b className="num" style={{ color: marginColor(marginSum[k]) }}>{marginSum[k] == null ? '--' : marginSum[k] < 0 ? '超' + pct(-marginSum[k]) : pct(marginSum[k])}</b></span>)}
+        <br />进出水综合去除率：{ITEMS.map(([k, n]) => <span key={k} style={{ marginRight: 8 }}>{n} <b className="num">{pct(removalSum[k])}</b></span>)}
+        {!single && <><br />警 n h：期间达到预警线（限值 80%）的小时数</>}
+      </div>}
     </HudPanel>
 
     <HudPanel title="超限/预警时段 · 按小时分布" icon="chart">

@@ -5,8 +5,31 @@ import { HudPanel, HudChart, HudKv, HudTag, HudKpis, HudKpi } from '../../../com
 import { wapi } from '../shared/wapi'
 import { Loading } from '../shared/hud'
 
+// 工艺吨水电耗行业对标基准（kWh/m³）：按工艺类型对标；AAO 按设计规模分大厂（≥10 万m³/d）/ 小厂。
+export const ENERGY_BENCH = [
+  { key: 'AGS', label: 'AGS', value: 0.212 },
+  { key: 'AAO_L', label: 'AAO大厂', value: 0.249 },
+  { key: 'MBBR', label: 'MBBR', value: 0.252 },
+  { key: 'AAO_S', label: 'AAO小厂', value: 0.297 },
+  { key: 'MBR', label: 'MBR', value: 0.315 },
+]
+export const BENCH_TEXT = ENERGY_BENCH.map(b => `${b.label} ${b.value.toFixed(3)}`).join(' / ') + ' kWh/m³'
+export function energyBenchmark(plant) {
+  const p = String(plant?.process || '').toUpperCase()
+  const cap = Number(plant?.capacity)
+  const key = /AGS|颗粒/.test(p) ? 'AGS' : /MBBR/.test(p) ? 'MBBR' : /MBR|膜/.test(p) ? 'MBR'
+    : /AAO|A2O|A\/A\/O|氧化沟/.test(p) ? (cap >= 10 ? 'AAO_L' : 'AAO_S') : null
+  return ENERGY_BENCH.find(b => b.key === key) || null
+}
+// 实测相对基准的偏差 %（实测或基准无效时返回 null，绝不补零）
+export const benchDeviation = (measured, base) => {
+  const m = measured == null || measured === '' ? NaN : Number(measured)
+  return Number.isFinite(m) && base > 0 ? (m - base) / base * 100 : null
+}
+const signed = v => v == null ? '--' : (v > 0 ? '+' : '') + v.toFixed(1) + '%'
+
 // 生产运行扩展：W01 矩阵、W02/X34 模板、W07 水量、W11 电量、W06 排泥、X33 SVI、A02 预测、A03 问数目录。
-export default function T25Block({ pid, predict }) {
+export default function T25Block({ pid, predict, plant }) {
   const go = useNavigate()
   const [d, setD] = useState(null)
   const [pred, setPred] = useState(null)
@@ -36,6 +59,12 @@ export default function T25Block({ pid, predict }) {
     yAxis: { type: 'value', name: 'm³', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, splitNumber: 3, axisLabel },
     series: [{ type: 'bar', name: '水量 m³', data: [wb.effluent, wb.reuse, wb.selfUse, wb.sludgeLoss, wb.residualM3], barMaxWidth: 32, itemStyle: { borderRadius: [3, 3, 0, 0] } }],
   }
+  // 实测吨水电耗 = 分时总表（峰+平+谷）电量 / 厂内水量平衡进水量；任一缺测则不计算
+  const tou = en?.measured?.tou
+  const touTotal = tou && [tou.peakKwh, tou.flatKwh, tou.valleyKwh].every(v => v != null) ? tou.peakKwh + tou.flatKwh + tou.valleyKwh : null
+  const kwhPerM3 = touTotal != null && wb?.inflow > 0 ? touTotal / wb.inflow : null
+  const bench = energyBenchmark(plant)
+  const benchDev = bench ? benchDeviation(kwhPerM3, bench.value) : null
   const sviOpt = useMemo(() => {
     const s = svi?.series
     if (!s?.t?.length) return null
@@ -112,6 +141,7 @@ export default function T25Block({ pid, predict }) {
     </HudPanel>
     <HudPanel title="分单元与峰谷电量" icon="zap">
       {enOpt && <HudChart option={enOpt} />}
+      <div className="ck-note" title={BENCH_TEXT} style={{ color: benchDev == null ? undefined : benchDev > 10 ? '#fbbf24' : '#34d399' }}>工艺电耗对标：{bench ? `${bench.label} 基准 ${bench.value.toFixed(3)} kWh/m³` : '当前工艺暂无行业基准'} · 实测吨水电耗 {kwhPerM3 == null ? '--' : kwhPerM3.toFixed(3)} kWh/m³ · 偏差 {signed(benchDev)}（行业基准：{BENCH_TEXT}）。</div>
       <div className="ck-note">峰 / 平 / 谷电量（实测总表）{fmt(en?.measured?.tou?.peakKwh, 0)} / {fmt(en?.measured?.tou?.flatKwh, 0)} / {fmt(en?.measured?.tou?.valleyKwh, 0)} kWh · 谷段占比 {fmt(en?.tou?.valleyPct, 1)}% · 覆盖率 {fmt(en?.quality?.measuredCoveragePct, 0)}%。</div>
       <div className="ck-note">时段口径：{en?.tou?.note} 电费按实测总表读数计算，费率为演示值。分项实测 {en?.measured?.items?.length || 0} 项；缺表/残差估算 {en?.estimated?.items?.map(x => `${x.name} ${fmt(x.kwh, 1)} kWh（估算）`).join('；') || '无'}。分时总表缺测时不补造峰平谷值。</div>
     </HudPanel>
