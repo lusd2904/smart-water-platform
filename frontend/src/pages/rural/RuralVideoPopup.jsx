@@ -1,6 +1,6 @@
 // 农污关键站只读视频弹窗（R04）：优先播放 streamUrl；无视频流时用 2D Canvas 渲染孪生模拟画面（不新开 WebGL 上下文）
 import React, { useEffect, useRef, useState } from 'react'
-import { HudTag, HudDeepLink, Icon } from '../../components/hud'
+import { HudTag, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { ruralApi } from './api'
 
@@ -134,8 +134,7 @@ export default function RuralVideoPopup({ stationId, onClose }) {
     </div>
 
     <div className="rr-vpop-ft">
-      <span>只读视频监控 · 告警核实处置请至业务系统</span>
-      <HudDeepLink to="/biz/work/alarms" params={{ kind: 'rural', stationId }} inline>去业务系统处置</HudDeepLink>
+      <span>只读视频监控 · 仅用于站点态势巡查与三维联动</span>
     </div>
   </div>
 }

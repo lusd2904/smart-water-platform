@@ -3,9 +3,8 @@
 // R03 运维单位合同三率（正常运行率/出水达标率/巡检到位率）；R04 关键站视频叠加与弹窗；
 // R05 单站 72h 进出水过程曲线与限值；R06 故障响应与修复时效。
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { DataTable, fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, Icon, CaliberPopover, CompactEmpty, deepLink } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, Icon, CaliberPopover, CompactEmpty } from '../../components/hud'
 import { useApi } from '../../api'
 import { ruralApi } from './api'
 import RuralVideoPopup from './RuralVideoPopup'
@@ -70,23 +69,6 @@ function resolveStationState(row, site) {
 
 function geoToStationRows(geoRows) {
   return geoRows.map(g => ({ id: g.id, code: g.code, name: g.name, town: g.town, capacity: g.cap, status: g.st, process: '' }))
-}
-
-function downloadRuralCsv(filename, headers, rows) {
-  const esc = v => {
-    const text = v == null ? '--' : String(v)
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-  }
-  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function describeMeta(meta) {
@@ -188,7 +170,6 @@ export default function Rural() {
   const sla = useApi(() => ruralApi.faultsSla(), [])
 
   const [f, setF] = useState({ town: '', status: '' })
-  const [kw, setKw] = useState('')
   const [quickFilter, setQuickFilter] = useState('all') // all | running | fault | fail | untested
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
@@ -206,11 +187,9 @@ export default function Rural() {
   const [stageMode, setStageMode] = useState('map') // map | 3d
   const [panelsFolded, setPanelsFolded] = useState(false)
   const [catalog, setCatalog] = useState(null)
-  const [exporting, setExporting] = useState(false)
   const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
   const didAutoSelect = useRef(false)
   const catalogPromiseRef = useRef(null)
-  const detailCacheRef = useRef(new Map())
 
   const list = useApi(() => ruralApi.stations({ town: f.town, status: f.status, page, size: SIZE }), [f.town, f.status, page])
   const geoRows = useMemo(() => (Array.isArray(geo.data) ? geo.data : []), [geo.data])
@@ -251,8 +230,7 @@ export default function Rural() {
     return task
   }, [catalog])
 
-  const trimmedKw = kw.trim().toLowerCase()
-  const isFiltered = trimmedKw !== '' || quickFilter !== 'all'
+  const isFiltered = quickFilter !== 'all'
 
   useEffect(() => {
     if (isFiltered && !catalog) {
@@ -268,12 +246,8 @@ export default function Rural() {
     if (quickFilter === 'fault' && displayStatus !== 'fault' && displayStatus !== 'offline') return false
     if (quickFilter === 'fail' && !compFailed) return false
     if (quickFilter === 'untested' && compMeasured) return false
-    if (trimmedKw) {
-      const hay = [row.name, row.code, row.town, row.process].filter(Boolean).join(' ').toLowerCase()
-      if (!hay.includes(trimmedKw)) return false
-    }
     return true
-  }), [f.town, quickFilter, trimmedKw, geoMap])
+  }), [f.town, quickFilter, geoMap])
 
   const catalogSourceRows = useMemo(() => {
     if (catalog && catalog.length) {
@@ -291,76 +265,6 @@ export default function Rural() {
 
   const displayTotal = isFiltered ? (filteredStations ? filteredStations.length : null) : list.data?.total
   const totalPages = Number.isFinite(displayTotal) ? Math.max(1, Math.ceil(displayTotal / SIZE)) : null
-
-  const handleExportCsv = async () => {
-    if (exporting) return
-    setExporting(true)
-    try {
-      const loadedCatalog = await ensureCatalog()
-      const baseRows = loadedCatalog && loadedCatalog.length
-        ? loadedCatalog
-        : (geoRows.length ? geoToStationRows(geoRows) : (list.data?.list || []))
-      const targetRows = filterStations(baseRows)
-      if (!targetRows.length) return
-
-      const needDetailIds = []
-      for (const row of targetRows) {
-        const site = geoMap.get(String(row.id))
-        if (!measuredCompliance(site)) continue
-        const hasCod = measuredFreshPoint(site?.iotLatest?.cod)
-        const hasNh3 = measuredFreshPoint(site?.iotLatest?.nh3)
-        if ((!hasCod || !hasNh3) && !detailCacheRef.current.has(String(row.id))) {
-          needDetailIds.push(row.id)
-        }
-      }
-      const BATCH = 8
-      for (let i = 0; i < needDetailIds.length; i += BATCH) {
-        await Promise.all(
-          needDetailIds.slice(i, i + BATCH).map(id =>
-            ruralApi.detail(id)
-              .then(d => { if (d) detailCacheRef.current.set(String(id), d) })
-              .catch(() => {})
-          )
-        )
-      }
-
-      const headers = ['站点名', '站点编号', '镇村片区', '设计规模(m³/d)', '工艺类型', '运行状态', 'COD实测值(mg/L)', 'NH₃-N实测值(mg/L)', '达标判定']
-      const csvRows = targetRows.map(row => {
-        const site = geoMap.get(String(row.id))
-        const detail = detailCacheRef.current.get(String(row.id))
-        const compObj = detail?.compliance
-        const { displayStatus, compMeasured } = resolveStationState(row, site)
-        const cap = row.capacity ?? site?.cap
-        const capText = typeof cap === 'number' && Number.isFinite(cap) ? fmt(cap, 0) : '--'
-        const statusText = displayStatus === 'running' ? '在运行' : (STATUS_NAME[displayStatus] || '--')
-
-        const codPoint = site?.iotLatest?.cod
-        const nh3Point = site?.iotLatest?.nh3
-        const codVal = measuredFreshPoint(codPoint) ? codPoint.value : metricValue(compObj?.cod, compObj)
-        const nh3Val = measuredFreshPoint(nh3Point) ? nh3Point.value : metricValue(compObj?.nh3, compObj)
-        const codText = codVal != null && Number.isFinite(codVal) ? fmt(codVal, 1) : '--'
-        const nh3Text = nh3Val != null && Number.isFinite(nh3Val) ? fmt(nh3Val, 2) : '--'
-        const passText = compMeasured ? (site.compStatus === 'pass' ? '达标' : '超标') : '--'
-
-        return [
-          row.name || site?.name || '--',
-          row.code || site?.code || '--',
-          row.town || site?.town || '--',
-          capText,
-          row.process || detail?.station?.process || '--',
-          statusText,
-          codText,
-          nh3Text,
-          passText,
-        ]
-      })
-
-      const scopeLabel = [f.town || '全区', quickFilter !== 'all' ? (STATION_FILTER_ITEMS.find(x => x.k === quickFilter)?.t || '') : ''].filter(Boolean).join('_')
-      downloadRuralCsv(`农污三率明细_${scopeLabel}_${new Date().toISOString().slice(0, 10)}.csv`, headers, csvRows)
-    } finally {
-      setExporting(false)
-    }
-  }
 
   // 加载站点列表后默认选中首站（优先运行或有实测数据的站点），但不弹出地图浮窗也不抢占全局视野
   useEffect(() => {
@@ -572,61 +476,11 @@ export default function Rural() {
     <HudPanel
       title={`站点列表${f.town ? ' · ' + f.town : ''}`}
       icon="list"
-      ext={<div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <button
-          type="button"
-          className="hud-btn ghost sm"
-          style={{ height: 22, padding: '0 8px', fontSize: 11 }}
-          disabled={exporting || (!stationRows?.length && !geoRows.length)}
-          onClick={handleExportCsv}
-          title="导出当前筛选范围内的农污三率明细 CSV（UTF-8 BOM）"
-        >
-          <Icon n="file" s={12} />{exporting ? '导出中…' : '导出三率明细 CSV'}
-        </button>
-        {displayTotal != null && <span className="num">{fmt(displayTotal, 0)} 座</span>}
-      </div>}
+      ext={displayTotal != null && <span className="num">{fmt(displayTotal, 0)} 座</span>}
       flex={0.85}
     >
-      <div className="rr-bar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6, marginBottom: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <div style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}>
-            <Icon n="search" s={13} c="var(--hud-t3)" style={{ position: 'absolute', left: 8, pointerEvents: 'none' }} />
-            <input
-              type="search"
-              value={kw}
-              onChange={e => { setKw(e.target.value); setPage(1) }}
-              placeholder="搜索站名 / 编号 / 镇村 / 工艺…"
-              aria-label="搜索农污站点关键字"
-              style={{
-                width: '100%',
-                height: 26,
-                padding: kw ? '0 24px 0 26px' : '0 8px 0 26px',
-                borderRadius: 6,
-                border: '1px solid rgba(148, 195, 240, 0.25)',
-                background: 'rgba(5, 14, 29, 0.78)',
-                color: 'var(--hud-t1)',
-                fontSize: 11.5,
-                outline: 'none',
-              }}
-            />
-            {kw && (
-              <button
-                type="button"
-                onClick={() => { setKw(''); setPage(1) }}
-                aria-label="清空搜索关键字"
-                style={{
-                  position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
-                  border: 'none', background: 'transparent', color: 'var(--hud-t3)',
-                  cursor: 'pointer', padding: 2, display: 'inline-flex', alignItems: 'center',
-                }}
-              >
-                <Icon n="x" s={12} />
-              </button>
-            )}
-          </div>
-          {f.town && <button type="button" className="hud-btn ghost sm" style={{ height: 26, padding: '0 8px', fontSize: 11 }} onClick={() => set('town', '')}>清除 {f.town}<Icon n="x" s={12} /></button>}
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} role="group" aria-label="站点状态与达标快筛">
+      <div className="rr-bar" style={{ flexWrap: 'wrap', alignItems: 'center', gap: 4, marginBottom: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, flex: 1 }} role="group" aria-label="站点状态与达标快筛">
           {STATION_FILTER_ITEMS.map(item => {
             const active = quickFilter === item.k
             return <button
@@ -651,6 +505,7 @@ export default function Rural() {
             </button>
           })}
         </div>
+        {f.town && <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 8px', fontSize: 11 }} onClick={() => set('town', '')}>清除 {f.town}<Icon n="x" s={12} /></button>}
       </div>
       <div className="rr-scroll">
         {!isFiltered && list.error ? <div className="hud-empty">{list.error}</div>
@@ -977,7 +832,6 @@ function RuralGisBg({ geoData, cameraMeta, selected, flySeq, mapMode, only, show
 }
 
 function RuralDetail({ id, onOpenVideo, onOpen3D }) {
-  const navigate = useNavigate()
   const d = useApi(() => ruralApi.detail(id), [id])
   const ser = useApi(() => ruralApi.series(id), [id])
   const [tab, setTab] = useState('series')
@@ -1073,10 +927,6 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
     { key: 'nh3', label: '氨氮', limit: compliance?.nh3Limit ?? sd?.limits?.nh3, digits: 2 },
     { key: 'tp', label: '总磷', limit: compliance?.tpLimit ?? sd?.limits?.tp, digits: 2 },
   ]
-  const isFaultOrOffline = detailStatus === 'fault' || detailStatus === 'offline'
-  const isSampleAnomaly = !complianceKnown || compliance?.compliant === false
-  const ruralSampleHref = deepLink('/biz/report/rural', { stationId: st.id }, '/drainage/rural')
-  const ruralFaultHref = deepLink('/biz/report/fault', { stationId: st.id }, '/drainage/rural')
 
   return <>
     <div className="rr-bar">
@@ -1146,24 +996,5 @@ function RuralDetail({ id, onOpenVideo, onOpen3D }) {
         <CompactEmpty title={ser.error || '72h 曲线暂无可用测点'} hint="物联网或化验测点接入后自动绘制" />
       </div>)
       : <div className="rr-scroll"><HudAlertList items={items} empty="暂无记录" /></div>}
-
-    <div className="rr-bar" style={{ margin: '6px 0 0', gap: 8 }}>
-      <a
-        href={ruralSampleHref}
-        className={isSampleAnomaly ? 'hud-btn ai sm' : 'hud-btn ghost sm'}
-        style={{ textDecoration: 'none', height: 26, padding: '0 10px', fontSize: 11.5 }}
-        onClick={e => { e.preventDefault(); e.stopPropagation(); navigate(ruralSampleHref) }}
-      >
-        <Icon n="flask" s={12} />去农污抽检<Icon n="arrowRight" s={12} />
-      </a>
-      <a
-        href={ruralFaultHref}
-        className={isFaultOrOffline ? 'hud-btn danger sm' : 'hud-btn ghost sm'}
-        style={{ textDecoration: 'none', height: 26, padding: '0 10px', fontSize: 11.5 }}
-        onClick={e => { e.preventDefault(); e.stopPropagation(); navigate(ruralFaultHref) }}
-      >
-        <Icon n="wrench" s={12} />登记故障工单<Icon n="arrowRight" s={12} />
-      </a>
-    </div>
   </>
 }
