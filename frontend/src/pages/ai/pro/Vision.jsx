@@ -1,7 +1,7 @@
 import React from 'react'
 import { HudDeepLink, HudTag } from '../../../components/hud'
 import { aiApi } from '../api'
-import { VISION_SCENES, visionAlarmParams, visionScene } from './domain'
+import { VISION_SCENES, visionScene } from './domain'
 import './pro.css'
 
 // 服务端只支持算法 / 状态；先收齐该筛选内的分页，再按专业场景筛选、分页。
@@ -27,17 +27,16 @@ export function VisionSceneFilter({ value, onChange, events }) {
       </button>)}
       <button type="button" aria-pressed={value === 'other'} className={value === 'other' ? 'is-selected' : ''} onClick={() => onChange('other')}>其他工艺 / 管网事件<b>{events == null ? '…' : counts.other}</b></button>
     </div>
-    <p className="ai-pro-note">厂区浮泥、井盖缺失和排口溢流保留在其他场景；未知算法不强制归入专业组。识别结果须人工复核后进入业务闭环。</p>
+    <p className="ai-pro-note">厂区浮泥、井盖缺失和排口溢流保留在其他场景；未知算法不强制归入专业组。本视图为纯只读视觉态势展示。</p>
   </section>
 }
 
 export function VisionEventLinks({ event, compact }) {
   const scene = VISION_SCENES.find(s => s.key === visionScene(event))
-  const params = visionAlarmParams(event)
+  if (!scene || !['river', 'flood', 'safety'].includes(scene.key)) return null
   return <div className={'ai-pro-event-links' + (compact ? ' compact' : '')}>
-    {scene && scene.route !== '/biz/work/alarms' && <HudDeepLink inline to={scene.route} params={{ cameraId: event.cameraId, visionEventId: event.id, plantId: event.plantId }}>
+    <HudDeepLink inline to={scene.route} params={{ cameraId: event.cameraId, visionEventId: event.id, plantId: event.plantId }}>
       {scene.key === 'river' ? '河湖态势核查' : scene.key === 'flood' ? '内涝态势核查' : '厂区安全核查'}
-    </HudDeepLink>}
-    <HudDeepLink inline to="/biz/work/alarms" params={params}>{event.alarmId > 0 ? '预警复核签发' : '识别事件复核'}</HudDeepLink>
+    </HudDeepLink>
   </div>
 }

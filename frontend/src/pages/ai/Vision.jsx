@@ -1,17 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { api } from '../../api'
 import { Pager, fmt } from '../../components/ui'
-import { HudChart, HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudRankBar, HudSeg, HudTag, Icon } from '../../components/hud'
+import { HudChart, HudKpi, HudKpis, HudKv, HudPanel, HudRankBar, HudSeg, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
 import { P5Overlay, P5Vision } from './P5Catalog'
 import { C, EngineBadge, LEG, PageAbility, Verdict, lvTag, tm } from './common'
-import { loadVisionEvents, VisionEventLinks } from './pro/Vision'
+import { loadVisionEvents } from './pro/Vision'
 import { VISION_SCENES, visionScene } from './pro/domain'
 import './ai.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 四大专业视觉场景筛选条 + 左栏识别事件队列 + 中央（视觉算法仓 / 事件研判）+ 右栏（识别趋势 / 厂站分布）
-// 写操作（均为原页面已有调用）：预警确认（visionEventUpdate confirmed/false，确认属实挂在 AI 卡「一键采纳」上）、
-// 一键派单（workorderCreate 草稿 + visionEventUpdate workorder）；其余办理深链业务系统
+// 纯只读态势展示：点击识别事件仅在屏内切换抓拍证据框与 AI 置信度详情卡
 const ST = { pending: ['amber', '待复核'], confirmed: ['green', '已确认'], false: ['gray', '误报'], workorder: ['cyan', '已转工单'] }
 const stTag = s => <HudTag c={ST[s]?.[0] || 'gray'}>{ST[s]?.[1] || s}</HudTag>
 const CAT_C = { 安全: 'red', 工艺: 'cyan', 管网: 'orange', 环境: 'amber', 河湖: 'cyan', 防汛: 'blue', 仪表: 'ai' }
@@ -97,64 +95,46 @@ function eventKind(e = {}) {
 const KIND_SPEC = {
   helmet: {
     tag: 'PPE-安全着装',
-    woType: '安全',
-    assignee: '安全员',
     basis: e => `YOLOv8 人员与头部安全帽双阶段识别：于${e.cameraName}视野内检出作业人员未规范佩戴安全帽/反光背心，持续越阈触发合规预警。`,
     advice: ['现场广播提醒并通知班组长到场纠正作业着装', '纳入班组安全考核，连续违规进入安全教育与门禁复核'],
   },
   intrusion: {
     tag: 'FENCE-围栏越界',
-    woType: '安全',
-    assignee: '安全员',
     basis: e => `电子围栏区域越界与有限空间监护判定：${e.cameraName}警戒线内检出未经授权人员轨迹停留，需核对作业票与气体检测状态。`,
     advice: ['立即调取前后 5 分钟录像核实人员身份与有限空间作业票', '无授权进入时通知安保/当班安全员到场，并复核门禁与围栏告警'],
   },
   fire: {
     tag: 'FIRE-烟火监测',
-    woType: '安全',
-    assignee: '安全员',
     basis: e => `烟雾/火焰双分支特征检测：在${e.cameraName}局部区域检出高温闪烁与烟羽扩散特征，已结合时序连续帧抑制水汽反光误报。`,
     advice: ['立即通知中控室与安全员现场核查，必要时启动消防应急预案', '确认为误报时检查镜头视野内蒸汽、反光或强光干扰源'],
   },
   cover: {
     tag: 'MH-井盖缺失',
-    woType: '巡检',
-    assignee: '管网养护班',
     basis: e => `道路检查井结构异常检测：${e.cameraName}路面井口呈现盖体缺失/移位裸露暗腔特征，周边未见合规施工围挡，存在坠落隐患。`,
     advice: ['派管网养护班 2 小时内设置安全围挡并核实井号补装防坠网与井盖', '同步上报市政道路协同处置，排查周边关联检查井盗失/沉降风险'],
   },
   overflow: {
     tag: 'OF-溢流预警',
-    woType: '巡检',
-    assignee: '管网养护班',
     basis: e => `水体越界语义分割与液位联判：${e.cameraName}井口/排口/前池水面像素突破正常边线并呈漫流扩展态势，需复核晴天溢流或外水顶托。`,
     advice: ['核查上游泵站运行负荷、拍门工况与近期降雨，必要时启动应急调蓄/抽排', '对溢流点位取样留证，复核管网淤堵与过流能力'],
   },
   river: {
     tag: 'RIVER-四乱/漂浮',
-    woType: '巡检',
-    assignee: '河湖巡查班',
     basis: e => `河湖岸线与水面语义分割：${e.cameraName}河道断面检出成片水面漂浮物聚集或岸线“四乱”侵占目标，覆盖比例异常需组织核查清理。`,
     advice: ['派河湖巡查与水面保洁力量核实具体桩号、漂浮物面积及岸线侵占情况', '联动河长办与上游排口监测，溯源垃圾/水草漂浮来向并形成闭环台账'],
   },
   float: {
     tag: 'SLUDGE-工艺浮泥',
-    woType: '工艺调整',
-    assignee: '工艺班组',
     basis: e => `工艺池水面语义分割：${e.cameraName}池面检出浮泥或异常泡沫片区，特征纹理与正常清水面差异显著，提示需核查泥水分离与排泥工况。`,
     advice: ['检查二沉池排泥阀、刮泥机运行与 SV30/DO 指标，排查反硝化浮泥', '持续异常时核查污泥膨胀风险，按工艺规程微调回流比或投加药剂'],
   },
   flood: {
     tag: 'FLOOD-积水尺识别',
-    woType: '防汛',
-    assignee: '防汛抢险班',
     basis: e => `内涝水面分割与水尺刻度联检：${e.cameraName}道路积水漫过基准水尺零点并触发淹没深度阈值，水尺刻度与倒影特征稳定，需联动防汛研判。`,
     advice: ['结合排水防汛驾驶舱核查立交/易涝点涨水速率与下游雨水管网水位', '积水超警戒深度时通知防汛抢险班前置移动泵车、设置交通警示并启动强排'],
   },
   meter: {
     tag: 'OCR-仪表/液位读取',
-    woType: '巡检',
-    assignee: '仪表运维班',
     basis: e => `表计目标定位与 OCR 读数校验：${e.cameraName}完成表盘/液位尺区域精确定位与刻度字符识别，读数超出预设稳态区间或与在线远传存在偏差。`,
     advice: ['核对视觉 OCR 读数与 SCADA 在线遥测值偏差，排查表计结垢、遮挡或指针卡涩', '确认为真实工况偏离时通知工艺/设备人员现场复核阀门与液位控制'],
   },
@@ -162,22 +142,6 @@ const KIND_SPEC = {
 
 const STATUS = [{ k: '', t: '全部' }, { k: 'pending', t: '待复核' }, { k: 'confirmed', t: '已确认' }, { k: 'false', t: '误报' }, { k: 'workorder', t: '转工单' }]
 const SIZE = 16
-const LV_NAME = { 1: '紧急', 2: '重要', 3: '一般' }
-
-const csvCell = v => {
-  const s = v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : String(v)
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-
-function downloadVisionCsv(headers, rows, prefix) {
-  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-}
 
 export default function Vision() {
   const [ov, setOv] = useState(null)
@@ -295,42 +259,8 @@ export default function Vision() {
     }
     setPage(1)
   }
-  const onUpdated = e => {
-    setCur(e)
-    setAllEvents(list => list?.map(y => y.id === e.id ? e : y) || list)
-    loadOv()
-  }
   const lv = ov?.levels || {}
   const activeAlgoName = algo ? (algos.find(a => a.code === algo)?.name || algo) : ''
-  const activeSceneName = scene ? (VISION_SCENES.find(s => s.key === scene)?.name || (scene === 'other' ? '其他工艺管网事件' : scene)) : '全部四大场景'
-
-  const exportLedgerCsv = () => {
-    if (!sceneEvents?.length) return
-    const headers = ['事件ID', '视觉场景', '场景编码', '算法名称', '算法编码', '厂站/区域', '位置分类', '摄像头', '告警等级', '复核状态', '识别置信度(%)', '识别时间', '复核人', '关联预警ID', '关联工单ID']
-    const rows = sceneEvents.map(e => {
-      const scKey = resolveVisionScene(e)
-      const scInfo = VISION_SCENES.find(s => s.key === scKey)
-      const scLabel = scInfo?.name || (scKey === 'other' ? '其他工艺/管网事件' : '--')
-      return [
-        e.id,
-        scLabel,
-        scKey,
-        e.algoName,
-        e.algo,
-        e.plantName,
-        e.location,
-        e.cameraName,
-        LV_NAME[e.level] || e.level,
-        ST[e.status]?.[1] || e.status,
-        e.confidence != null && Number.isFinite(e.confidence) ? Math.round(e.confidence * 100) : null,
-        tm(e.createdAt),
-        e.reviewer || '待人工复核',
-        e.alarmId > 0 ? e.alarmId : null,
-        e.woId > 0 ? e.woId : null,
-      ]
-    })
-    downloadVisionCsv(headers, rows, `AI视觉识别告警事件台账_${activeSceneName}`)
-  }
 
   return <><div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
@@ -338,7 +268,7 @@ export default function Vision() {
         sub={ov ? `在线率 ${fmt(ov.cameras.online / Math.max(1, ov.cameras.total) * 100, 1)}%` : '加载中…'} />
       <HudKpi k="识别事件" icon="eye" kind="dual" title={ov ? `近7天：紧急 ${lv[1] || 0} · 重要 ${lv[2] || 0} · 一般 ${lv[3] || 0}` : undefined}
         sv={[{ k: '今日', v: ov?.today, unit: '起', n: 0 }, { k: '近7天', v: ov?.week, unit: '起', n: 0 }]} />
-      <HudKpi k="待人工复核" icon="checkSq" v={ov?.pending} n={0} unit="起" sub="AI 识别结果需人工确认"
+      <HudKpi k="待人工复核" icon="checkSq" v={ov?.pending} n={0} unit="起" sub="AI 识别结果仅供态势研判"
         glow={ov?.pending ? 'warn' : undefined} color={ov?.pending ? 'var(--hud-warn)' : undefined} />
       <HudKpi k="算法平均准确率" icon="target" kind="gauge" v={avgAcc != null ? avgAcc * 100 : null} n={1} unit="%"
         pct={avgAcc != null ? avgAcc * 100 : 0} ringColor="var(--hud-ok)" sub={`${algos.length} 个算法在线`} />
@@ -353,11 +283,6 @@ export default function Vision() {
           <Icon n="x" s={12} />算法：{activeAlgoName}
         </button>}
         <span className="ai-pro-note ai-vision-scene-hint">计数实时联动当前复核状态；点击卡片过滤左侧事件队列</span>
-        <button type="button" className="hud-btn ghost sm" disabled={!sceneEvents?.length}
-          title={sceneEvents?.length ? `导出当前筛选「${activeSceneName}」告警事件台账（${sceneEvents.length} 条，UTF-8 CSV）` : '当前筛选下暂无识别事件可导出'}
-          onClick={exportLedgerCsv}>
-          <Icon n="file" s={13} />导出事件台账 CSV{sceneEvents?.length ? `（${sceneEvents.length}）` : ''}
-        </button>
       </div>
       <div className="ai-pro-scenes" role="group" aria-label="选择视觉场景">
         <button type="button" aria-pressed={!scene} className={!scene ? 'is-selected' : ''} onClick={() => pickScene('')}>
@@ -389,12 +314,7 @@ export default function Vision() {
     </section>
 
     <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px' }}>
-      <HudPanel title="识别事件队列" icon="list" ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <HudTag c="cyan"><span className="num">{sceneEvents?.length ?? 0}</span> 起</HudTag>
-        <button type="button" className="hud-btn ghost sm" disabled={!sceneEvents?.length}
-          title={sceneEvents?.length ? '导出当前队列告警事件台账 CSV' : '暂无可导出事件'}
-          onClick={exportLedgerCsv}><Icon n="file" s={12} />导出 CSV</button>
-      </div>}>
+      <HudPanel title="识别事件队列" icon="list" ext={<HudTag c="cyan"><span className="num">{sceneEvents?.length ?? 0}</span> 起</HudTag>}>
         <div style={{ marginBottom: 10 }}><HudSeg value={status} onChange={pickStatus} items={STATUS} /></div>
         <div className="ai-scroll">
           {!ev ? <div className="hud-empty">{err || '加载中…'}</div> : !ev.list.length ? <div className="hud-empty">没有符合条件的识别事件</div> :
@@ -405,7 +325,7 @@ export default function Vision() {
                 <div className="ai-qrow-b">
                   <div className="h"><i className="ai-dot" style={{ background: dotColor }} /><span className="hud-alert-title">{e.algoName}</span>{lvTag(e.level)}{stTag(e.status)}</div>
                   <div className="m"><span>{e.plantName}</span><span className="ell">{e.cameraName}</span><span className="num">{tm(e.createdAt)}</span><span className="num">{Math.round(e.confidence * 100)}%</span></div>
-                  <div className="ai-qrow-scene"><span className="ai-qscene-pill" style={{ '--sc-c': scMeta.color }}>{scMeta.short}</span><VisionEventLinks event={e} compact /></div>
+                  <div className="ai-qrow-scene"><span className="ai-qscene-pill" style={{ '--sc-c': scMeta.color }}>{scMeta.short}</span><span className="num" style={{ fontSize: 11, color: 'var(--hud-t3)' }}>#{e.id}</span></div>
                 </div>
               </div>
             })}</div>}
@@ -416,7 +336,7 @@ export default function Vision() {
       <div className="ai-col">
         <HudPanel ai title={<>视觉算法仓<EngineBadge suffix="视觉 AI" /></>} style={{ flex: '0 1 206px', minHeight: 0, maxHeight: 206 }}
           ext={<>{algo ? <button className="hud-btn ghost sm" onClick={() => pickAlgo('')}><Icon n="x" s={12} />全部算法</button> : <PageAbility nav2="视觉算法" />}
-            <button className="hud-btn ghost sm" onClick={() => setShowCatalog(true)}>完整场景目录</button><HudDeepLink inline to="/biz/config/ai-models">管理视觉算法</HudDeepLink></>}>
+            <button className="hud-btn ghost sm" onClick={() => setShowCatalog(true)}>完整场景目录</button></>}>
           {err && !ov ? <div className="hud-empty">{err}</div> : !ov ? <div className="hud-empty">加载中…</div> : !algos.length ? <div className="hud-empty">暂无接入的视觉算法</div> :
             <div className={'ai-algos' + (algos.length > 6 ? ' scroll-x' : '')}
               style={{ gridTemplateColumns: algos.length > 6 ? `repeat(${algos.length}, minmax(158px, 1fr))` : `repeat(${Math.max(algos.length, 1)}, minmax(0, 1fr))` }}>
@@ -425,7 +345,7 @@ export default function Vision() {
                 return <AlgoCard key={a.code} a={a} on={algo === a.code} dim={!matchScene} onClick={() => pickAlgo(algo === a.code ? '' : a.code)} />
               })}</div>}
         </HudPanel>
-        <EventDetail e={cur} algos={algos} onUpdated={onUpdated} />
+        <EventDetail e={cur} algos={algos} />
       </div>
 
       <div className="ai-col">
@@ -458,11 +378,7 @@ function AlgoCard({ a, on, dim, onClick }) {
   </div>
 }
 
-function EventDetail({ e, algos, onUpdated }) {
-  const [busy, setBusy] = useState(false)
-  const [draft, setDraft] = useState(null)
-  const [msg, setMsg] = useState(null)
-  useEffect(() => { setDraft(null); setMsg(null) }, [e?.id])
+function EventDetail({ e, algos }) {
   if (!e) return <HudPanel ai title="事件研判" icon="eye" flex={1}><div className="hud-empty">选择一条识别事件</div></HudPanel>
   const a = algos.find(x => x.code === e.algo)
   const kind = eventKind(e)
@@ -471,32 +387,6 @@ function EventDetail({ e, algos, onUpdated }) {
   const scInfo = VISION_SCENES.find(s => s.key === scKey)
   const scMeta = SCENE_META[scKey] || SCENE_META.other
 
-  // 预警确认：确认属实 / 标记误报（失败时抛出，供 HudAiCard 保持未采纳）
-  const review = async st => {
-    setBusy(true); setMsg(null)
-    try { onUpdated(await aiApi.visionEventUpdate(e.id, { status: st })) } catch (er) { setMsg({ ok: false, t: er.message }); throw er } finally { setBusy(false) }
-  }
-  const makeDraft = () => setDraft({
-    plantId: e.plantId,
-    type: spec.woType || '巡检',
-    priority: e.level,
-    status: 'draft',
-    fromAi: true,
-    assignee: spec.assignee || (e.location === '厂区' ? '安全员' : '管网养护班'),
-    title: `[视觉AI] ${e.plantName} ${e.cameraName} ${e.algoName}`,
-    content: `【场景】${scInfo?.name || '其他工艺/管网'}\n【识别】${e.algoName}，置信度 ${Math.round(e.confidence * 100)}%，${tm(e.createdAt)}\n【位置】${e.cameraName}\n【研判依据】${spec.basis(e)}\n【建议】${spec.advice.join('；')}\n【说明】AI 生成草稿，需人工确认后派发。`,
-  })
-  // 一键派单：生成工单草稿并关联事件
-  const createWo = async () => {
-    setBusy(true); setMsg(null)
-    try {
-      const wo = await api.workorderCreate(draft)
-      onUpdated(await aiApi.visionEventUpdate(e.id, { status: 'workorder', woId: wo.id }))
-      setDraft(null); setMsg({ ok: true, t: `已生成工单草稿 ${wo.code}，请到业务系统工单管理确认派发` })
-    } catch (er) { setMsg({ ok: false, t: er.message }) } finally { setBusy(false) }
-  }
-  const done = e.status === 'confirmed' || e.status === 'workorder'
-  const canReview = e.status !== 'false' && e.status !== 'workorder'
   const basisList = [
     `${a?.algorithm || e.algoName} ${a?.version || ''}（评估准确率 ${a ? (a.accuracy * 100).toFixed(1) : '--'}% · 分组：${scInfo?.name || '工艺/管网'}）`,
     spec.basis(e),
@@ -515,27 +405,15 @@ function EventDetail({ e, algos, onUpdated }) {
         <Verdict title={`AI 研判 · ${a?.name || e.algoName}`} conclusion={`${e.cameraName} 识别到「${e.algoName}」`} confidence={e.confidence} confLabel="识别置信度"
           basis={basisList}
           advice={spec.advice}
-          onAdopt={e.status === 'false' ? undefined : () => review('confirmed')} adoptText="确认属实" adopted={done}
-          extra={<>
-            {canReview && <button className="hud-btn ghost sm" disabled={busy} onClick={() => review('false').catch(() => {})}><Icon n="x" s={13} />标记误报</button>}
-            <HudDeepLink inline to="/biz/work/alarms" params={{ id: e.id, plantId: e.plantId }}>预警处置 · 去业务系统办理</HudDeepLink>
-          </>} />
-
+          draftNote="AI 视觉识别与置信度详情仅作只读态势参考" />
         <div className="ai-draft">
-          <div className="dh"><Icon n="clipboard" s={14} c="var(--hud-ai)" /><b>处置工单</b><HudTag c="ai">AI 生成 · 需人工确认</HudTag></div>
-          {e.woId > 0 ? <div className="ai-wo"><Icon n="check" s={14} c="var(--hud-ok)" />已关联工单 <b className="num">#{e.woId}</b>
-            <HudDeepLink inline to="/biz/order/workorders" params={{ id: e.woId, plantId: e.plantId }}>查看工单流转</HudDeepLink></div>
-            : e.status === 'false' ? <div className="ai-tip">已标记为误报，无需派单。</div>
-              : draft ? <div className="ai-wo draft">
-                <div className="dt">{draft.title}</div>
-                <div className="dm"><span>{draft.type}</span><span>优先级 <b className="num">{draft.priority}</b></span><span>处理人 {draft.assignee}</span></div>
-                <div className="da"><button className="hud-btn ghost sm" onClick={() => setDraft(null)}>取消</button>
-                  <button className="hud-btn sm" disabled={busy} onClick={createWo}><Icon n="dispatch" s={13} />确认生成草稿</button></div>
-              </div>
-                : <div className="da"><span className="ai-tip" style={{ margin: 0 }}>根据识别结果与处置建议预填工单，确认后进入业务系统待办。</span>
-                  <button className="hud-btn sm" disabled={busy} onClick={makeDraft}><Icon n="clipboard" s={13} />转工单草稿</button></div>}
-          {msg && <div className={msg.ok ? 'ai-okmsg' : 'ai-err'}><Icon n={msg.ok ? 'check' : 'alert'} s={13} />{msg.t}
-            {msg.ok && <HudDeepLink inline to="/biz/order/workorders" params={{ plantId: e.plantId }}>去业务系统办理</HudDeepLink>}</div>}
+          <div className="dh"><Icon n="eye" s={14} c="var(--hud-ai)" /><b>识别证据与状态摘要</b><HudTag c="gray">只读态势</HudTag></div>
+          <HudKv cols={2} items={[
+            { k: '场景分类', v: scInfo?.name || '其他工艺 / 管网' },
+            { k: '识别置信度', v: e.confidence != null ? `${Math.round(e.confidence * 100)}%` : '--' },
+            { k: '当前状态', v: ST[e.status]?.[1] || e.status || '--' },
+            { k: '关联记录', v: e.woId > 0 ? `工单 #${e.woId}` : e.alarmId > 0 ? `预警 #${e.alarmId}` : '暂无关联' },
+          ]} />
         </div>
       </div>
     </div>

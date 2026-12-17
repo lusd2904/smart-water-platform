@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api'
 import { fmt } from '../../components/ui'
-import { HudChart, HudDeepLink, HudKpi, HudKpis, HudPanel, HudTag, Icon } from '../../components/hud'
+import { HudChart, HudKpi, HudKpis, HudPanel, HudTag } from '../../components/hud'
 import { aiApi } from './api'
 import { P5Agent, P5Overlay } from './P5Catalog'
 import ScenarioMatrix from './pro/Predict'
@@ -10,26 +10,11 @@ import { C, EngineBadge, LEG, PageAbility, PlantSeg, Seg, Verdict, areaGrad, use
 import './ai.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 中央预测曲线（实际 + 预测 + 80% 区间）+ 右栏 AI 预测结论 + 底部回测与各厂准确率
-// 本页只读：控制下发 / 工单均需人工到业务系统确认，AI 只给建议
+// 纯只读态势展示：保留 72h 回测对比、24h 预测曲线、置信区间与优化建议参考
 const TARGETS = [['inflow', '进水水量'], ['cod_out', '出水COD'], ['tn_out', '出水总氮'], ['nh3_out', '出水氨氮'], ['tp_out', '出水总磷'], ['power', '电耗']]
 const WINDOWS = [['24h', '近24h+预测'], ['72h', '近72h+预测'], ['7d', '近7d+预测']]
 const BT = [['inflow', '进水水量'], ['cod_out', '出水COD'], ['power', '电耗']]
 const accC = v => v == null || !Number.isFinite(v) ? 'var(--hud-t3)' : v >= 0.9 ? 'var(--hud-ok)' : v >= 0.85 ? 'var(--hud-primary)' : 'var(--hud-warn)'
-
-const csvCell = v => {
-  const s = v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : String(v)
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-
-function downloadPredictCsv(headers, rows, prefix) {
-  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-}
 
 export default function Predict() {
   const context = useEntityContext()
@@ -134,7 +119,7 @@ export default function Predict() {
             `排放限值 ${tp.limit} mg/L，预警线为限值 80%`,
           ],
           advice: ratio >= 1
-            ? ['预测逼近或超标：核查除磷药剂（PAC）投加量并复核在线总磷仪', '生成工艺调整工单草稿（需人工确认）']
+            ? ['预测逼近或超标：核查除磷药剂（PAC）投加量并复核在线总磷仪', '建议由工艺值班人员现场复核工况并评估调整']
             : ratio >= 0.8
               ? [`进入预警区间：${pk.t} 前适当提高 PAC 投加并关注二沉池出水 SS`]
               : ['预测达标且有余量：可在保证总磷稳定达标前提下协同优化 PAC 药耗'],
@@ -169,60 +154,6 @@ export default function Predict() {
   const nm = TARGETS.find(t => t[0] === target)?.[1]
   const curErr = cur ? '' : (target === 'tp_out' && !extendedDone ? '' : err[target])
   const winDesc = win === '24h' ? '近24小时实际 + 未来24小时预测' : win === '7d' ? '近7天实际 + 未来24小时预测' : '近72小时实际 + 未来24小时预测'
-  const plantLabel = plant?.shortName || plant?.name || cur?.plant?.name || '--'
-  const unitLabel = cur?.target?.unit || '--'
-  const hasSeriesData = Boolean(cur && (cur.forecast?.length || cur.history?.length || cur.backtest?.length))
-
-  const exportSeriesCsv = () => {
-    if (!hasSeriesData) return
-    const headers = ['厂站', '预测对象', '指标单位', '时间点', '序列类型', '实测值', '预测值', '80%置信区间下界', '80%置信区间上界', '实测与预测绝对偏差', '排放限值']
-    const rows = []
-    ;(cur.backtest || []).forEach(p => {
-      const diff = p.actual != null && p.pred != null && Number.isFinite(p.actual) && Number.isFinite(p.pred)
-        ? +Math.abs(p.actual - p.pred).toFixed(4) : null
-      rows.push([plantLabel, nm, unitLabel, p.t, '72h回测对比', p.actual, p.pred, null, null, diff, lim])
-    })
-    ;(cur.history || []).forEach(p => {
-      rows.push([plantLabel, nm, unitLabel, p[0], '历史实测', p[1], null, null, null, null, lim])
-    })
-    ;(cur.forecast || []).forEach(p => {
-      rows.push([plantLabel, nm, unitLabel, p.t, '未来24h预测', null, p.yhat, p.lo, p.hi, null, lim])
-    })
-    downloadPredictCsv(headers, rows, `AI预测序列与实测对比_${plantLabel}_${nm}`)
-  }
-
-  const exportAdviceCsv = () => {
-    if (!cur) return
-    const headers = ['厂站', '预测对象', '预测模型', '时间视窗', '预测峰值', '峰值时刻', '单位', '排放限值', '峰值占限值(%)', '回测准确率(%)', 'MAPE(%)', 'MAE', '研判结论', '研判依据', '优化建议条目', '扩展风险与余寿摘要', '复核口径']
-    const extNotes = [
-      ...(extended?.effluent || []).map(x => `${x.name}提前${x.leadHours ?? '--'}h(MAE ${x.mae ?? '--'})`),
-      ...(extended?.overflowRisks || []).map(x => `溢流风险${x.code || ''}(${x.river || '--'}:${x.status || '--'})`),
-      ...(extended?.equipmentRul || []).slice(0, 4).map(x => `${x.name}余寿${x.remainYears ?? '--'}年/健康${x.health ?? '--'}%`),
-    ]
-    const extSummary = extNotes.length ? extNotes.join('；') : null
-    const basisTxt = cur.basis?.length ? cur.basis.join('；') : null
-    const adviceList = cur.advice?.length ? cur.advice : [null]
-    const rows = adviceList.map(adv => [
-      plantLabel,
-      nm,
-      cur.model?.name,
-      winDesc,
-      peak?.yhat != null && Number.isFinite(peak.yhat) ? +peak.yhat.toFixed(3) : null,
-      peak?.t,
-      unitLabel,
-      lim,
-      limPct != null && Number.isFinite(limPct) ? +limPct.toFixed(1) : null,
-      cur.accuracy != null && Number.isFinite(cur.accuracy) ? +(cur.accuracy * 100).toFixed(1) : null,
-      cur.mape != null && Number.isFinite(cur.mape) ? +(cur.mape * 100).toFixed(1) : null,
-      curMae != null && Number.isFinite(curMae) ? +curMae.toFixed(3) : null,
-      cur.conclusion,
-      basisTxt,
-      adv,
-      extSummary,
-      '控制下发与工单均需人工确认，AI 只给建议',
-    ])
-    downloadPredictCsv(headers, rows, `AI预测优化建议台账_${plantLabel}_${nm}`)
-  }
 
   return <><div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto minmax(0,1.15fr) minmax(0,0.7fr) minmax(0,0.85fr)' }}>
     <HudKpis>
@@ -245,12 +176,9 @@ export default function Predict() {
 
     <div className="grid ai-fill" style={{ gridTemplateColumns: 'minmax(0,1fr) 440px' }}>
       <HudPanel ai title={<>{cur?.target?.name || nm} · 未来24小时预测<EngineBadge suffix="预测模型" /></>}
-        ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {cur ? <><span>{winDesc}（阴影为 80% 区间）</span><HudTag c="green">MAPE <span className="num">{(cur.mape * 100).toFixed(1)}%</span></HudTag></> : <PageAbility nav2="预测优化" />}
-          <button type="button" className="hud-btn ghost sm" disabled={!hasSeriesData}
-            title={hasSeriesData ? '导出未来预测序列、80%置信区间与实测对比（UTF-8 CSV）' : '暂无预测序列数据可导出'}
-            onClick={exportSeriesCsv}><Icon n="file" s={12} />导出预测序列 CSV</button>
-        </div>}>
+        ext={cur ? <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span>{winDesc}（阴影为 80% 区间）</span><HudTag c="green">MAPE <span className="num">{(cur.mape * 100).toFixed(1)}%</span></HudTag>
+        </div> : <PageAbility nav2="预测优化" />}>
         <div className="ai-toolrow">
           <span className="lbl">厂站</span><PlantSeg plants={plants} pid={pid} setPid={setPid} />
           <span className="lbl">预测对象</span><Seg value={target} onChange={setTarget} items={TARGETS} />
@@ -261,18 +189,12 @@ export default function Predict() {
         </div>
       </HudPanel>
       <HudPanel ai title="AI 预测结论与建议" icon="bot" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'auto', minHeight: 0 }}
-        ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button type="button" className="hud-btn ghost sm" disabled={!cur}
-            title={cur ? '导出优化建议台账（UTF-8 CSV）' : '等待预测计算完成后可导出'}
-            onClick={exportAdviceCsv}><Icon n="file" s={12} />导出建议台账 CSV</button>
-          {cur && <button className="hud-btn ghost sm" onClick={() => setShowCases(true)}>模型版本与案例</button>}
-        </div>}>
+        ext={cur ? <button className="hud-btn ghost sm" onClick={() => setShowCases(true)}>模型版本与案例</button> : null}>
         {!cur ? <div className="hud-empty">{curErr || '计算中…'}</div> : <>
           {cur.model?.name && <div className="ck-note" style={{ marginBottom: 8 }}>预测模型：{cur.model.name}</div>}
           <Verdict title={`AI 预测 · ${plant?.shortName || plant?.name || ''} ${nm}`} conclusion={cur.conclusion} basis={cur.basis}
             confidence={cur.accuracy} confLabel="回测准确率" advice={cur.advice}
-            draftNote={cur.advice?.some(a => a.includes('下发') || a.includes('工单')) ? '控制下发与工单均需人工确认，AI 只给出建议' : null}
-            extra={<HudDeepLink inline to="/biz/order/workorders" params={{ plantId: pid }}>工艺调整 · 去业务系统办理</HudDeepLink>} />
+            draftNote="AI 预测与优化建议仅作只读研判参考，不直接下发控制指令" />
         </>}
         {extended && <div className="ai-pred-ext">
           <div className="ai-pred-exth"><b>出水提前量 / 溢流风险 / 设备寿命</b><HudTag c="gray">只读参考</HudTag></div>

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
-import { HudDeepLink, HudPanel, HudTag } from '../../../components/hud'
-import { DOMAINS, compareScenario, contextParams } from './domain'
+import { HudPanel, HudTag } from '../../../components/hud'
+import { DOMAINS, compareScenario } from './domain'
 import './pro.css'
 
 const PLANS = {
@@ -80,8 +80,7 @@ export default function ScenarioMatrix({ context, plantId, plantName, forecasts 
     </table></div>
     <div className={'ai-pro-boundary' + (boundaries.length ? ' is-risk' : '')} role="status">
       <strong>{boundaries.length ? '当前预案触及保护边界：' + boundaries.join('；') : '当前预案未触及以上输入保护线，仍需专业复核'}</strong>
-      <p>风险保护边界：核验调蓄容量、外江 / 上下游水位、末梢最低压力、出水许可限值、设备运行范围与联锁；任何一项不满足即停止采用。AI 仅生成预演建议，不直写 PLC、不下发泵阀或加药指令。</p>
-      <HudDeepLink inline to="/biz/work/alarms" params={contextParams(context, { plantId: domain === 'wwtp' ? plantId : undefined, scenario: choice.key, simulation: 'assumption', reviewRequired: true })}>携预案编号进入人工复核</HudDeepLink>
+      <p>风险保护边界：核验调蓄容量、外江 / 上下游水位、末梢最低压力、出水许可限值、设备运行范围与联锁；任何一项不满足即停止采用。AI 仅生成只读预演建议，不直写 PLC、不下发泵阀或加药指令。</p>
     </div>
   </HudPanel>
 }

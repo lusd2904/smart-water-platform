@@ -42,7 +42,7 @@ export function P5Vision() {
       <HudKpi k="复核通过率" v={n ? Math.round(items.reduce((a, x) => a + x.reviewRate, 0) / n * 100) : null} unit="%" />
       <HudKpi k="误报率" v={n ? Math.round(items.reduce((a, x) => a + x.falseRate, 0) / n * 100) : null} unit="%" />
     </HudKpis>
-    <HudPanel ai title="视觉算法目录" ext={<HudDeepLink inline to="/biz/work/alarms">复核与转单</HudDeepLink>}>
+    <HudPanel ai title="视觉算法目录" ext={<HudTag c="gray">只读目录</HudTag>}>
       <div className="p5c-grid">
         {items.map(x => <div className="p5c-card" key={x.code}>
           <b>{x.name}</b>
@@ -79,8 +79,8 @@ export function P5Agent() {
       <HudKpi k="已签发报告" v={c?.signedReports} unit="份" />
       <HudKpi k="案例引用" v={c?.citations ?? c?.items?.reduce((a, x) => a + x.citeCount, 0)} unit="次" />
     </HudKpis>
-    <HudPanel ai title="水务六大类专业 AI 算法" ext={<HudDeepLink inline to="/biz/config">模型配置</HudDeepLink>}>
-      <p className="p5c-note">六类能力说明与适用驾驶舱索引，具体部署、验证状态和适用厂站须到模型配置核对；本目录不宣称模型已上线或通过验收。</p>
+    <HudPanel ai title="水务六大类专业 AI 算法" ext={<HudTag c="gray">只读目录</HudTag>}>
+      <p className="p5c-note">六类能力说明与适用驾驶舱索引，本目录仅作能力态势参考，不宣称模型已上线或通过验收。</p>
       <div className="p5-domain-grid">
         {WATER_MODELS.map(x => <article className="p5-domain-card" key={x.code}>
           <div className="p5-domain-title"><b>{x.name}</b><HudTag c="cyan">{x.family}</HudTag></div>
