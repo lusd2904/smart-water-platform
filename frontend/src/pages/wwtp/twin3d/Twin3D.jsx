@@ -13,7 +13,6 @@ import { useTwinCameras } from './camApi.js'
 import SceneIntroButton from '../../../components/twin3d/intro/SceneIntroButton.jsx'
 import { subscribeIntro } from '../../../components/twin3d/intro/introPause.js'
 import { useStormSim } from '../../../components/twin3d/stormSim.js'
-import StormSimBar from '../../../components/twin3d/StormSimBar.jsx'
 import { ModelExploder, ModelBreakdownPanel, ModelBreakdownTrigger } from '../../../components/twin3d/explode/index.js'
 import './twin3d.css'
 
@@ -30,7 +29,7 @@ const readPresentationMode = () => { try { return sessionStorage.getItem(PRESENT
 
 // 三维孪生舞台：WebGL 场景 + 工具条 + 单元设备面板 + 设备详情（遥测曲线 + PHM AI 结论）
 // cameras：摄像头列表（GET /ai/vision/cameras）；未传时按厂站自行拉取，传 null / [] 表示不显示
-export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors, bottomSlot }) {
+export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, popupHost, anchors, focusUnitId }) {
   const hostRef = useRef(null), worldRef = useRef(null), introActiveRef = useRef(false), exploderRef = useRef(null)
   const [prog, setProg] = useState({ done: 0, total: 0 })
   const [ready, setReady] = useState(null)
@@ -136,6 +135,10 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
   useEffect(() => { if (ready && worldRef.current) worldRef.current.setStats(stats || [], latest || {}) }, [ready, stats, latest])
   useEffect(() => { onUnit?.(sel) }, [sel])
+  useEffect(() => {
+    if (!ready || focusUnitId == null) return
+    worldRef.current?.selectUnit(focusUnitId)
+  }, [ready, focusUnitId])
   useEffect(() => { if (ready && worldRef.current) worldRef.current.setCameras(cams || []) }, [ready, cams])
   // 列表刷新后同步弹窗里的摄像头数据；摄像头已不在列表中则关闭弹窗
   useEffect(() => { if (!cam) return; const c = (cams || []).find(x => x.id === cam.id); if (!c) setCam(null); else if (c !== cam) setCam(c) }, [cams])
@@ -234,7 +237,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 
 
   return <div className={'t3-stage' + (presentationMode === 'engineering' ? ' is-engineering' : '') + (err ? ' has-error' : '')} >
-    <div className="t3-host" ref={hostRef} data-blockers=".t3-bottom-dock,.t3-bar,.t3-side,.t3-legend-dock,.t3-legend,.t3-patrol,.t3-cam,.t3-storm,.sw-exp-panel" />
+    <div className="t3-host" ref={hostRef} data-blockers=".t3-bottom-dock,.t3-bar,.t3-side,.t3-legend-dock,.t3-legend,.t3-patrol,.t3-cam,.sw-exp-panel" />
     {!ready && !err && <div className="t3-loading"><div className="ring" /><div>三维孪生场景加载中… {prog.total ? `模型 ${prog.done}/${prog.total}` : ''}</div></div>}
     {err && <div className="t3-loading err" role="status"><div>三维场景初始化失败：{err}</div><small>可使用场景介绍；也可点击页面右上角“二维流程”</small></div>}
 
@@ -263,9 +266,6 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
         <button className={'t3-btn' + (showAlm ? ' on' : '')} disabled={!ready} onClick={() => setShowAlm(v => { const next = !v; if (next) setBreakdownOpen(false); return next })}>报警{anchors?.length ? ` ${anchors.length}` : ''}</button>
         {!ready && !err && prog.total > 0 && <span className="t3-load-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, opacity: 0.8 }}><i style={{ display: 'block', width: 56, height: 2, background: `linear-gradient(90deg, ${C.cyan} ${Math.min(100, Math.round(prog.done / prog.total * 100))}%, #20344b 0)` }} />{Math.round(prog.done / prog.total * 100)}%</span>}
       </div>
-
-      <div className="t3-storm" data-blockers=""><StormSimBar scope="dispatch" compact defaultCollapsed /></div>
-      {bottomSlot ? <div className="t3-bottom-slot">{bottomSlot}</div> : null}
     </div>
 
     {patrol && <PatrolBar world={W()} patrol={patrol} unit={units.find(u => u.id === patrol.unitId)}

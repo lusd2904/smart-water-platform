@@ -3,7 +3,6 @@
 // 无 streamUrl 时由 world.renderCamView 复用主 renderer 从镜头位置离屏渲染，约 15fps，不新开 WebGL 上下文。
 // OSD：编号、名称、实时时间、REC；待处理事件的 bbox（0–1 比例 [x,y,w,h]）叠加为识别框。不放任何写操作。
 import React, { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { Icon } from '../../../components/hud'
 import { C } from './core/palette.js'
 
@@ -21,7 +20,6 @@ function parseBox(s) {
     return w > 0 && h > 0 ? { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) } : null
   } catch (e) { return null }
 }
-export const alarmHref = e => (e?.alarmId ? `/biz/work/alarms?id=${e.alarmId}` : '/biz/work/alarms')
 
 export default function CameraPopup({ cam, getWorld, onClose }) {
   const ref = useRef(null), cvs = useRef(null)
@@ -61,7 +59,6 @@ export default function CameraPopup({ cam, getWorld, onClose }) {
 
   const recent = cam.recent || []
   const boxes = online ? recent.filter(e => e.status === 'pending').map(e => ({ e, b: parseBox(e.bbox) })).filter(x => x.b) : []
-  const todo = recent.find(e => e.status === 'pending' && e.alarmId) || recent.find(e => e.alarmId)
   const algos = (cam.algoNames?.length ? cam.algoNames : cam.algos) || []
   const conf = v => (v == null ? '' : (v * 100).toFixed(0) + '%')
 
@@ -101,6 +98,6 @@ export default function CameraPopup({ cam, getWorld, onClose }) {
         <span className="num tm">{shortTime(e.createdAt)}</span>
       </div>)}
     </div>
-    <div className="t3-cam-ft"><span>只读视图 · 处置请在业务系统完成</span><Link to={alarmHref(todo)}>去业务系统办理 →</Link></div>
+    <div className="t3-cam-ft"><span>只读监控视图 · 识别事件仅作态势参考</span></div>
   </div>
 }

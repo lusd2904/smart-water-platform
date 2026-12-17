@@ -1,5 +1,4 @@
 import React, { useEffect, useId, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { api, http } from '../../../api'
 import { display, loadKg, positive, POLLUTANTS } from './processModel'
 import './pro.css'
@@ -31,7 +30,7 @@ function Symbol({ type }) {
   return <><path d="M-45-22H45V24H-45ZM-33 6Q-20-6-7 6T19 6T40 6" /><path d="M0-20V-5" /></>
 }
 
-export default function ScadaPid({ pid, plant, units = [], stats = [], latest = {}, onDevices }) {
+export default function ScadaPid({ pid, plant, units = [], stats = [], latest = {}, onDevices, focusUnitId }) {
   const marker = useId().replace(/:/g, '')
   const [source, setSource] = useState({ plantId: pid, state: 'loading', data: null })
   const [selected, setSelected] = useState('bio')
@@ -59,6 +58,11 @@ export default function ScadaPid({ pid, plant, units = [], stats = [], latest = 
     return { key, name: remote ? nameOf(remote) || name : unit?.name || name, unit, remote, stat, x: 150 + col * 300, y: 85 + row * 145 }
   }), [currentSource.data, units, stats])
   const node = nodes.find(n => n.key === selected) || nodes[3]
+  useEffect(() => {
+    if (focusUnitId == null) return
+    const matched = nodes.find(n => String(n.unit?.id) === String(focusUnitId))
+    if (matched) setSelected(matched.key)
+  }, [focusUnitId, nodes])
   useEffect(() => {
     setDevices(null)
     if (!pid) return
@@ -116,7 +120,14 @@ export default function ScadaPid({ pid, plant, units = [], stats = [], latest = 
 
 export function PlantNetworkLinks({ pid, plant }) {
   const query = '?plantId=' + encodeURIComponent(pid || '') + '&from=' + encodeURIComponent('/wwtp/twin')
-  return <nav className="ww-pro-network" aria-label="厂站网河联动">
-    <Link to={'/drainage/dispatch' + query}>上游泵站管网</Link><span>→</span><Link to={'/wwtp/production' + query}>{plant?.shortName || '本污水厂'}</Link><span>→</span><Link to={'/drainage/outfall' + query}>下游排口</Link><span>→</span><Link to={'/hydro/levee' + query}>河湖 / 堤防</Link><small>厂站网联动</small>
-  </nav>
+  return <div className="ww-pro-network" role="status" aria-label="厂站网河拓扑状态">
+    <span className="ww-pro-network-tag" data-route={'/drainage/dispatch' + query}>上游泵站管网</span>
+    <span>→</span>
+    <span className="ww-pro-network-tag" data-route={'/wwtp/production' + query}>{plant?.shortName || '本污水厂'}</span>
+    <span>→</span>
+    <span className="ww-pro-network-tag" data-route={'/drainage/outfall' + query}>下游排口</span>
+    <span>→</span>
+    <span className="ww-pro-network-tag" data-route={'/hydro/levee' + query}>河湖 / 堤防</span>
+    <small>只读拓扑状态</small>
+  </div>
 }
