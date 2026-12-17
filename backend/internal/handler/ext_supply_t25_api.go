@@ -213,8 +213,9 @@ func (h *H) supT25PlantProcess(c *gin.Context) {
 	process["filterHeadLossM"] = process["headLoss"]
 	process["clearTankPct"] = process["tankPct"]
 	process["pumpFreqHz"] = process["freqHz"]
-	process["filterRunHours"] = nil
-	process["pacDoseMgL"] = nil
+	process["filterRunHours"] = t29supValue(r["filterRunHours"])
+	process["pacDoseMgL"] = t29supValue(r["pacDose"])
+	process["nacloDoseMgL"] = t29supValue(r["nacloDose"])
 	labRows := []gin.H{}
 	for _, lab := range labs {
 		row := t29supRow(lab, nil)

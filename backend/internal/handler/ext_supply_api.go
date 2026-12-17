@@ -213,6 +213,9 @@ func (h *H) supOverview(c *gin.Context) {
 			if capSum > 0 {
 				kpi["loadRate"] = supR(ySup/capSum*100, 1)
 			}
+			kpi["source"] = "measured"
+			kpi["isDemo"] = true
+			kpi["asOf"] = time.Now().Format(time.RFC3339)
 		}
 		if pTot > 0 {
 			kpi["pressRate"] = supR(float64(pOk)/float64(pTot)*100, 1)
@@ -268,12 +271,35 @@ func (h *H) supSourceOverview(c *gin.Context) {
 	pr := t29supPlantReadings(h.DB, mw.Get(c).PlantIDs, plants, time.Now())
 	srcOut, plOut := []gin.H{}, []gin.H{}
 	srcCap, capSum := 0.0, 0.0
+	srcKnown, srcWarn := 0, 0
 	for _, p := range sources {
 		srcCap += p.Capacity
 		row := t29supRow(p, sr[p.ID])
 		row["issues"] = []string{}
+		if v, ok := t29supValue(sr[p.ID]["turb"]).(float64); ok {
+			srcKnown++
+			if v > 30 {
+				srcWarn++
+			}
+		}
 		srcOut = append(srcOut, row)
 	}
+	dailyByPlant := map[uint]float64{}
+	if meters := supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2); len(meters) > 0 {
+		latestDate := ""
+		for _, m := range meters {
+			if m.StatDate > latestDate {
+				latestDate = m.StatDate
+			}
+		}
+		for _, m := range meters {
+			if m.StatDate == latestDate && m.SupplyWanM3 > 0 {
+				dailyByPlant[m.PlantID] += m.SupplyWanM3
+			}
+		}
+	}
+	outSum, outCapSum := 0.0, 0.0
+	outKnown, qKnown, qOK := 0, 0, 0
 	for _, p := range plants {
 		capSum += p.Capacity
 		row := t29supRow(p, pr[p.ID])
@@ -284,8 +310,34 @@ func (h *H) supSourceOverview(c *gin.Context) {
 		row["outPH"] = row["ph"]
 		row["outPress"] = row["press"]
 		row["tank"] = row["tankPct"]
-		row["load"] = nil
-		row["ok"] = t29supPass(pr[p.ID], supClFactoryMin)
+		var loadVal any
+		var outWan float64
+		hasOut := false
+		if v, ok := t29supValue(pr[p.ID]["output"]).(float64); ok && v > 0 {
+			outWan = v * 24 / 10000
+			hasOut = true
+		} else if dVal, ok := dailyByPlant[p.PlantID]; ok && dVal > 0 {
+			outWan = dVal
+			hasOut = true
+		}
+		if hasOut {
+			row["output"] = supR(outWan, 2)
+			outSum += outWan
+			outCapSum += p.Capacity
+			outKnown++
+			if p.Capacity > 0 {
+				loadVal = supR(outWan/p.Capacity*100, 1)
+			}
+		}
+		row["load"] = loadVal
+		pass := t29supPass(pr[p.ID], supClFactoryMin)
+		row["ok"] = pass
+		if okBool, ok := pass.(bool); ok {
+			qKnown++
+			if okBool {
+				qOK++
+			}
+		}
 		plOut = append(plOut, row)
 	}
 	kpi := t29supMissingFields("sourceWarn", "output", "load", "qualityRate")
@@ -293,7 +345,27 @@ func (h *H) supSourceOverview(c *gin.Context) {
 	kpi["sourceCap"] = srcCap
 	kpi["plants"] = len(plants)
 	kpi["capacity"] = capSum
-	resp.OK(c, gin.H{"kpi": kpi, "sources": srcOut, "plants": plOut, "dataMeta": t29supMeta(nil, "无有效绑定读数返回缺测；不由 DMA 流量比例推算取水")})
+	if srcKnown > 0 {
+		kpi["sourceWarn"] = srcWarn
+	}
+	if outKnown > 0 {
+		kpi["output"] = supR(outSum, 2)
+		if outCapSum > 0 {
+			kpi["load"] = supR(outSum/outCapSum*100, 1)
+		}
+		kpi["source"] = "measured"
+		kpi["asOf"] = time.Now().Format(time.RFC3339)
+	}
+	if qKnown > 0 {
+		kpi["qualityRate"] = t29supRatio(float64(qOK)*100, float64(qKnown), 1)
+		kpi["source"] = "measured"
+		kpi["asOf"] = time.Now().Format(time.RFC3339)
+	}
+	dataNote := "无有效绑定读数返回缺测；不由 DMA 流量比例推算取水"
+	if outKnown > 0 || qKnown > 0 {
+		dataNote = "出厂水质、过程参数与负荷取有效 MQTT 绑定与日计量校准口径"
+	}
+	resp.OK(c, gin.H{"kpi": kpi, "sources": srcOut, "plants": plOut, "dataMeta": t29supMeta(nil, dataNote)})
 }
 
 func (h *H) supPlantSeries(c *gin.Context) {

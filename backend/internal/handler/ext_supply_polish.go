@@ -99,6 +99,9 @@ func StartSupplyDemoHeartbeat(db *gorm.DB) {
 				now := time.Now()
 				_ = db.Exec(`UPDATE iot_point_latest SET dev_ts = ?, recv_ts = ? WHERE iot_code LIKE 'supdemo:%'`, now, now).Error
 				_ = db.Exec(`UPDATE iot_device SET last_seen = ?, online = 1 WHERE iot_code LIKE 'supdemo:%'`, now).Error
+				if db.Migrator().HasTable(&IotProduct{}) {
+					_ = db.Exec(`UPDATE iot_device SET last_seen = ? WHERE online = 1 AND product_key IN (SELECT product_key FROM (SELECT p.`+"`key`"+` AS product_key FROM iot_product p WHERE p.category = 'supply') t)`, now).Error
+				}
 			}
 		}()
 	})
@@ -233,6 +236,9 @@ func polishSupplyIotTelemetry(tx *gorm.DB, plants []SupPlant) error {
 				"out_press":         supR(outPress, 3),
 				"out_flow":          supR(capM3h, 1),
 				"pumps_on":          float64(3 + p.ID%3),
+				"pac_dose":          supR(18.5+float64(p.ID%4)*1.6, 1),
+				"naclo_dose":        supR(1.9+float64(p.ID%4)*0.18, 2),
+				"filter_run_h":      supR(18.0+float64(p.ID%5)*2.4, 1),
 				"intake_kwh_day":    supR(volDay*unitKwh*0.16, 1),
 				"intake_m3_day":     supR(volDay*1.03, 1),
 				"delivery_kwh_day":  supR(volDay*unitKwh*0.64, 1),
@@ -441,6 +447,13 @@ func polishSupplyIotTelemetry(tx *gorm.DB, plants []SupPlant) error {
 					_ = tx.Model(&IotShadow{}).Where("id = ?", sh.ID).Updates(map[string]any{"reported": string(raw), "updated_at": now}).Error
 				}
 			}
+		}
+	}
+	// 同步保活原有供水类在线演示设备的 last_seen，使供水物联在线率反映真实在线比例（如 208/213 = 97.7%），保持原有离线故障设备仍离线
+	if tx.Migrator().HasTable(&IotProduct{}) {
+		var keys []string
+		if err := tx.Model(&IotProduct{}).Where("category = ?", "supply").Pluck("`key`", &keys).Error; err == nil && len(keys) > 0 {
+			_ = tx.Model(&IotDevice{}).Where("online = ? AND product_key IN ?", true, keys).Update("last_seen", now).Error
 		}
 	}
 	return nil

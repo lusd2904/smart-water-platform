@@ -182,7 +182,7 @@ func t29supPlantReadings(db *gorm.DB, plantIDs []uint, plants []SupPlant, now ti
 		if !t29supHasPlant(plantIDs, p.PlantID) {
 			continue
 		}
-		out[p.ID] = t29supObjectReadings(db, p.PlantID, "sup_plant", p.ID, map[string]string{"coagTurb": "sed_turb", "headLoss": "headloss", "contactMin": "contact_min", "tankPct": "clear_level", "freqHz": "pump_freq", "kwh": "kwh", "turb": "out_turb", "cl": "out_cl", "ph": "out_ph", "press": "out_press", "output": "out_flow", "pumpsOn": "pumps_on"}, now)
+		out[p.ID] = t29supObjectReadings(db, p.PlantID, "sup_plant", p.ID, map[string]string{"coagTurb": "sed_turb", "headLoss": "headloss", "contactMin": "contact_min", "tankPct": "clear_level", "freqHz": "pump_freq", "kwh": "kwh", "turb": "out_turb", "cl": "out_cl", "ph": "out_ph", "press": "out_press", "output": "out_flow", "pumpsOn": "pumps_on", "pacDose": "pac_dose", "nacloDose": "naclo_dose", "filterRunHours": "filter_run_h"}, now)
 	}
 	return out
 }
