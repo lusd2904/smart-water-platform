@@ -4,6 +4,7 @@ import { useApp } from '../ctx'
 import { api } from '../api'
 import { Icon, HudDropdown, deepLink } from './hud'
 import { GlobalChainBreadcrumb } from './hud/ChainBreadcrumb'
+import CockpitCommandModal from './hud/CockpitCommandModal'
 import { STORM_PRESETS, useStormSim, setStormParams, setStormPreset } from './twin3d/stormSim'
 
 // 驾驶舱统一框架：顶栏（标题/板块切换/组织切换/AI 副驾驶/业务系统入口/用户）+ 二级导航 + 全局 AI 提问条与抽屉
@@ -295,8 +296,28 @@ export default function Layout({ children }) {
   const go = useNavigate(), loc = useLocation()
   const [todo, setTodo] = useState(0)
   const [ai, setAi] = useState(false)
+  const [cmdOpen, setCmdOpen] = useState(false)
   useEffect(() => { api.alarms({ status: 'open' }).then(r => setTodo(r.total)).catch(() => {}) }, [ver])
   useEffect(() => { try { sessionStorage.setItem(LAST_COCKPIT_KEY, loc.pathname + loc.search) } catch { /* 隐私模式忽略 */ } }, [loc.pathname, loc.search])
+  useEffect(() => { setCmdOpen(false) }, [loc.pathname, loc.search])
+  // 全局指挥快搜快捷键：Mac ⌘K 或 Win/Linux Alt+K（避让 AI 副驾驶 Ctrl+K 及可编辑输入框）
+  useEffect(() => {
+    const onKeyDown = e => {
+      if (e.defaultPrevented || e.isComposing || e.repeat) return
+      const key = e.key?.toLowerCase()
+      const isCmdK = e.metaKey && !e.ctrlKey && !e.altKey && key === 'k'
+      const isAltK = e.altKey && !e.metaKey && !e.ctrlKey && key === 'k'
+      if (!isCmdK && !isAltK) return
+      const target = e.target
+      const typing = target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '')
+      const inCmdModal = Boolean(target?.closest?.('.hud-cmd-dialog'))
+      if (typing && !inCmdModal) return
+      e.preventDefault()
+      setCmdOpen(v => !v)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
   const first = nav.find(n => n.code === nav1)
   // 顶栏标题：集团驾驶舱为“驾驶舱总览”，其余板块为“<板块>驾驶舱”（如 污水厂驾驶舱、排水驾驶舱）
   const isCockpit = first?.code === 'cockpit'
@@ -325,6 +346,11 @@ export default function Layout({ children }) {
         <HudDropdown value={org?.id || ''} items={orgItems} icon="building" align="right" menuWidth={260} title="切换组织（全站数据按该组织范围取数）"
           onChange={id => setOrgId(id)} />
         <BizEntry todo={todo} nav1={nav1} />
+        <button type="button" className={'hud-pill hud-cmd-trigger' + (cmdOpen ? ' active' : '')}
+          onClick={() => setCmdOpen(v => !v)} aria-expanded={cmdOpen} aria-haspopup="dialog"
+          aria-keyshortcuts="Meta+k Alt+k" title="全域快搜（Mac ⌘K / Win·Linux Alt+K）">
+          <Icon n="search" s={14} /><span>全域快搜</span><kbd className="hud-cmd-kbd">⌘K</kbd>
+        </button>
         <span className="hud-avatar" title={me?.user?.name}>{(me?.user?.name || '用')[0]}</span>
         <button className="hud-pill" style={{ padding: '0 10px' }} onClick={() => { localStorage.clear(); go('/login') }} title={`${me?.user?.name || '用户'} · 退出登录`}>
           {me?.user?.name || '用户'}<Icon n="logout" s={14} style={{ opacity: .75 }} /></button>
@@ -338,6 +364,7 @@ export default function Layout({ children }) {
     </div>
     <div className="page" key={ver}>{children}</div>
     <Copilot open={ai} setOpen={setAi} nav1={nav1} />
+    <CockpitCommandModal open={cmdOpen} onClose={() => setCmdOpen(false)} />
   </>
 }
 

@@ -1,0 +1,381 @@
+/* 驾驶舱全域 Cmd+K 指挥快搜与秒级跳转面板（T37-04） */
+
+/* 顶栏紧凑触发按钮与快捷键徽章（保持与 .hud-pill 一致的 34px 高度与单行不溢出） */
+.hud-cmd-trigger {
+  height: 34px;
+  padding: 0 10px;
+  gap: 6px;
+  flex: none;
+  font-size: 12.5px;
+  border-color: rgba(56, 189, 248, 0.36);
+}
+.hud-cmd-trigger:hover,
+.hud-cmd-trigger.active {
+  border-color: rgba(56, 189, 248, 0.68);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 16px rgba(56, 189, 248, 0.22);
+}
+.hud-cmd-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: #93c5fd;
+  background: rgba(11, 31, 61, 0.88);
+  border: 1px solid rgba(125, 211, 252, 0.30);
+  box-shadow: inset 0 -1px 0 rgba(2, 8, 20, 0.55);
+  white-space: nowrap;
+  flex: none;
+}
+
+/* 全屏半透明遮罩与居中模态框 */
+.hud-cmd-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 86px 20px 24px;
+  background: rgba(2, 8, 20, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: hudCmdFade .14s ease-out;
+}
+@keyframes hudCmdFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.hud-cmd-dialog {
+  position: relative;
+  width: min(740px, calc(100% - 24px));
+  max-height: min(680px, calc(100% - 110px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.46);
+  background: linear-gradient(160deg, rgba(6, 22, 48, 0.96) 0%, rgba(4, 14, 32, 0.94) 100%);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.14),
+    0 24px 64px rgba(0, 5, 16, 0.72),
+    0 0 38px rgba(56, 189, 248, 0.16);
+  color: var(--hud-t1, #f8fafc);
+  animation: hudCmdPop .16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.hud-cmd-dialog::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.85) 30%, rgba(45, 212, 191, 0.85) 70%, transparent);
+}
+@keyframes hudCmdPop {
+  from { opacity: 0; transform: translateY(-8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 搜索头部 */
+.hud-cmd-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  padding: 0 16px;
+  border-bottom: 1px solid rgba(65, 164, 224, 0.24);
+  background: linear-gradient(90deg, rgba(14, 48, 86, 0.42), rgba(6, 20, 44, 0.22));
+  flex: none;
+}
+.hud-cmd-hd-ico {
+  color: var(--hud-primary, #38bdf8);
+  flex: none;
+}
+.hud-cmd-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 15px;
+  font-family: inherit;
+}
+.hud-cmd-input::placeholder {
+  color: #6f91b5;
+}
+.hud-cmd-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(148, 195, 240, 0.12);
+  color: #9ec5ea;
+  cursor: pointer;
+  flex: none;
+}
+.hud-cmd-clear:hover {
+  background: rgba(56, 189, 248, 0.22);
+  color: #fff;
+}
+
+/* 分类快筛条 */
+.hud-cmd-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(148, 195, 240, 0.12);
+  background: rgba(4, 15, 34, 0.52);
+  overflow-x: auto;
+  flex: none;
+}
+.hud-cmd-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 195, 240, 0.18);
+  background: rgba(10, 28, 56, 0.66);
+  color: #9ec0e0;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.hud-cmd-tab:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+.hud-cmd-tab.on {
+  border-color: rgba(56, 189, 248, 0.68);
+  background: rgba(14, 116, 144, 0.34);
+  color: #fff;
+  font-weight: 600;
+}
+.hud-cmd-tab em {
+  font-style: normal;
+  font-family: var(--font-num);
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+/* 结果列表 */
+.hud-cmd-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+}
+.hud-cmd-grp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  color: #7ea8d1;
+}
+.hud-cmd-grp em {
+  font-style: normal;
+  font-family: var(--font-num);
+  font-size: 11px;
+  color: #5e86ad;
+}
+.hud-cmd-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  margin-bottom: 2px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e2effc;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.hud-cmd-item:hover {
+  background: rgba(56, 189, 248, 0.10);
+}
+.hud-cmd-item.is-active {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.22), rgba(45, 212, 191, 0.10));
+  border-color: rgba(56, 189, 248, 0.52);
+  color: #fff;
+}
+.hud-cmd-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #38bdf8, #2dd4bf);
+}
+
+.hud-cmd-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: rgba(13, 35, 68, 0.84);
+  border: 1px solid rgba(125, 211, 252, 0.20);
+  color: #7dd3fc;
+  flex: none;
+}
+.hud-cmd-item.is-active .hud-cmd-ic {
+  border-color: rgba(56, 189, 248, 0.52);
+  background: rgba(14, 72, 118, 0.65);
+  color: #e0f2fe;
+}
+.hud-cmd-ic.cat-org { color: #5eead4; }
+.hud-cmd-ic.cat-biz { color: #93c5fd; }
+.hud-cmd-ic.cat-open { color: #6ee7b7; }
+
+.hud-cmd-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hud-cmd-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.hud-cmd-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-cmd-sub {
+  font-size: 12px;
+  color: #88a9ca;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-cmd-item.is-active .hud-cmd-sub {
+  color: #b7d7f5;
+}
+
+.hud-cmd-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.hud-cmd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hud-cmd-badge.current {
+  background: rgba(52, 211, 153, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+.hud-cmd-badge.ai {
+  background: rgba(167, 139, 250, 0.20);
+  border: 1px solid rgba(167, 139, 250, 0.40);
+  color: #ddd6fe;
+  font-family: var(--font-num);
+}
+.hud-cmd-badge.recent {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.30);
+  color: #7dd3fc;
+}
+.hud-cmd-path {
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  color: #6f91b5;
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-cmd-item.is-active .hud-cmd-path {
+  color: #bae6fd;
+}
+
+.hud-cmd-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: #7ea3c7;
+  font-size: 13px;
+}
+
+/* 底部快捷键提示栏 */
+.hud-cmd-ft {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 16px;
+  border-top: 1px solid rgba(65, 164, 224, 0.20);
+  background: rgba(4, 14, 30, 0.72);
+  font-size: 11.5px;
+  color: #7ea8d1;
+  flex: none;
+}
+.hud-cmd-ft-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.hud-cmd-ft-org {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #93c5fd;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1366px) {
+  .hud-cmd-trigger {
+    padding: 0 8px;
+    gap: 5px;
+  }
+}
