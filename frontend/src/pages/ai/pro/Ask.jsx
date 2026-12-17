@@ -17,6 +17,7 @@ export function AskContext({ context, onAsk, busy }) {
     return () => clearTimeout(timer)
   }, [signature])
   const pending = loaded !== signature
+  const safeFrom = context.from && !context.from.startsWith('/biz/') ? context.from : ''
   const domains = context.domain ? [context.domain] : ['supply', 'drainage', 'wwtp']
   const focusedQuestions = [
     ['supply', 'CJJ 92 口径下近30天各 DMA 漏损率是多少？请结合夜间最小流量、压力突降和高危 DMA 溯源线索说明待核项。'],
@@ -32,8 +33,8 @@ export function AskContext({ context, onAsk, busy }) {
       {context.sector && <HudTag c="cyan">来源板块 · {context.sector}</HudTag>}
       {context.domain && <HudTag c="ai">{DOMAINS[context.domain].name}</HudTag>}
       <span className="ai-pro-spacer" />
-      <HudDeepLink inline to={context.from || DOMAINS[context.domain]?.route || '/cockpit/overview'}
-        params={context.from ? {} : contextParams(context)}>{context.from ? '返回来源页面' : '前往业务驾驶舱'}</HudDeepLink>
+      <HudDeepLink inline to={safeFrom || DOMAINS[context.domain]?.route || '/cockpit/overview'}
+        params={safeFrom ? {} : contextParams(context)}>{safeFrom ? '返回来源页面' : '前往业务驾驶舱'}</HudDeepLink>
     </div>
     <p className="ai-pro-note">{context.completeEntity
       ? '本次提问携带实体类型、编号与来源；资产身份、监测时效及数据权限须在业务页核验。'
@@ -61,7 +62,6 @@ export function KnowledgeReferences({ references = [], error, question }) {
         <div className="ai-pro-heading"><b>[{i + 1}] {ref.title}</b><HudTag c="cyan">{ref.code || '知识条目'}</HudTag></div>
         <p className="ai-pro-cite-source">出处：{ref.source || '未登记'} · 版本：{ref.version || '未登记'}</p>
         <p>{ref.content}</p>
-        <HudDeepLink inline to="/biz/config/ai-knowledge" params={{ q: ref.code || ref.title }}>查看原文与适用范围</HudDeepLink>
       </li>)}</ol>}
   </section>
 }

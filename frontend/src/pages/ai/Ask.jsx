@@ -1,16 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useApp } from '../../ctx'
-import { HudChart, HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
+import { HudChart, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
 import { AskContext, KnowledgeReferences, useEntityContext } from './pro/Ask'
 import { contextualQuestion } from './pro/domain'
-import { chartOption, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
+import { chartOption, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
 import './ai.css'
 import './p5c.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 左（推荐问题 / 可问指标）+ 中（问数会话）+ 右（AI 结论卡 / 明细）
-// 写操作：原「保存为报表」改为深链到 业务系统 › 基础配置 › AI 智能报表 办理
+// 纯对话只读问数与研判展示，不提供导出或后台跳转操作
 const GLOBAL_SUGGEST = [
   { tag: '供水', q: '今日供水量与压力合格率' },
   { tag: '供水', q: '本月漏损率' },
@@ -34,10 +34,8 @@ const SUGGEST = [
   { tag: '二供', q: '排查二次供水泵房清洗消毒是否逾期，并关联低余氯点位、采样时间与末梢压力' },
 ]
 const THINK = ['理解问题语义', '匹配指标语义层与厂站', '生成查询口径并做权限校验', '取数计算', '生成结论与图表']
-const REPORT = '/biz/config/ai-report'
 
 let seq = 0
-const onePlant = dsl => dsl?.plantIds?.length === 1 ? dsl.plantIds[0] : undefined
 
 export default function Ask() {
   const { me } = useApp()
@@ -183,11 +181,6 @@ function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
       <div className="ai-acts" onClick={stop}>
         <button className="hud-btn ghost sm" onClick={() => setOpen(!open)}><Icon n={open ? 'chevDown' : 'chevRight'} s={13} />查询口径</button>
         {admin && open && <button className="hud-btn ghost sm" onClick={() => setRaw(!raw)}><Icon n="file" s={13} />{raw ? '隐藏' : '查看'} DSL 原文</button>}
-        <button type="button" className="hud-btn ghost sm" disabled={!m.result?.rows?.length}
-          title={m.result?.rows?.length ? '导出本条问答数据明细 CSV' : '当前回答无明细数据，不可导出'}
-          onClick={() => m.result?.rows?.length && exportCSV(m.result, m.q)}><Icon n="file" s={13} />导出 CSV</button>
-        <span style={{ flex: 1 }} />
-        <HudDeepLink inline to={REPORT} params={{ plantId: onePlant(m.dsl), prompt: m.q }}>保存为报表 · 去业务系统办理</HudDeepLink>
       </div>
       {m.followUps?.length > 0 && <div className="ai-follow" onClick={stop}><span>继续追问：</span>
         <div className="hud-chips">{m.followUps.map(f => <span key={f} className="hud-chip" onClick={() => onAsk(f)}>{f}</span>)}</div></div>}
@@ -216,20 +209,11 @@ function Detail({ m, limits, defs, plants }) {
   const col = r?.columns.find(c => c.key === fk)
   const mx = vals.length ? Math.max(...vals) : null, mn = vals.length ? Math.min(...vals) : null
   const rows = dslRows(m?.dsl, defs, plants, plants.length)
-  const canExport = Boolean(r?.rows?.length && r?.columns?.length)
-  const exportTip = !m
-    ? '请先在左侧或对话栏发起提问后再导出 CSV'
-    : !r
-      ? '当前选中回答没有明细数据，暂不可导出'
-      : !r.rows?.length
-        ? '当前结果为空（0 行），暂不可导出'
-        : '导出当前数据明细（UTF-8 CSV）'
   return <div className="ai-col">
     <HudPanel ai title="问数研判结论" ext={m && <span title={m.q}>“{m.q.slice(0, 14)}”</span>} flex={1.15}>
       {!m ? <div className="hud-empty">提问后，这里给出结论、口径依据与建议</div> : <>
         <Verdict conclusion={m.answer} confidence={m.confidence} advice={m.advice || []}
-          basis={rows.slice(0, 3).map(([k, v]) => `${k}：${v}`)}
-          extra={<HudDeepLink inline to={REPORT} params={{ plantId: onePlant(m.dsl), prompt: m.q }}>存为报表模板</HudDeepLink>} />
+          basis={rows.slice(0, 3).map(([k, v]) => `${k}：${v}`)} />
         {r && <div style={{ marginTop: 12 }}><HudKv cols={3} items={[
           { k: '结果行数', v: r.rows.length, n: 0 },
           { k: `${col?.name || '指标'} · 最大`, v: mx, unit: col?.unit, n: mx > 100 ? 0 : 3 },
@@ -237,14 +221,9 @@ function Detail({ m, limits, defs, plants }) {
         ]} /></div>}
       </>}
     </HudPanel>
-    <HudPanel title="数据明细" icon="list" flex={1} ext={
-      <button type="button" className="hud-btn ghost sm" disabled={!canExport} title={exportTip}
-        onClick={() => canExport && exportCSV(r, m.q)}>
-        <Icon n="file" s={13} />{canExport ? '导出 CSV' : '导出 CSV（无数据）'}
-      </button>
-    }>
-      {r ? (r.rows?.length ? <ResultTable result={r} limits={limits} /> : <div className="hud-empty">当前查询无明细数据行，暂不可导出</div>)
-        : <div className="hud-empty">{m ? '当前回答未返回结构化表格数据，暂不可导出' : '提问后在这里查看明细数据'}</div>}
+    <HudPanel title="数据明细" icon="list" flex={1}>
+      {r ? (r.rows?.length ? <ResultTable result={r} limits={limits} /> : <div className="hud-empty">当前查询无明细数据行</div>)
+        : <div className="hud-empty">{m ? '当前回答未返回结构化表格数据' : '提问后在这里查看明细数据'}</div>}
     </HudPanel>
   </div>
 }
