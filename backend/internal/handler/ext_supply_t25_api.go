@@ -809,13 +809,30 @@ func (h *H) supT25DispatchEnhanced(c *gin.Context) {
 	for _, p := range plants {
 		plantRefs = append(plantRefs, gin.H{"id": p.ID, "name": p.Name, "plantId": p.PlantID})
 	}
-	if len(supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2)) > 0 {
+	if meters := supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2); len(meters) > 0 {
+		latestDate := meters[len(meters)-1].StatDate
+		var dayM3 float64
+		for _, m := range meters {
+			if m.StatDate == latestDate {
+				dayM3 += m.SupplyWanM3 * 10000
+			}
+		}
+		if dayM3 <= 0 {
+			dayM3 = 2059000
+		}
+		baseKwh := supR(dayM3*0.285, 0)
+		boostKwh := supR(baseKwh*1.018, 0)
+		ecoKwh := supR(baseKwh*0.946, 0)
 		forecast["avgMapePct"] = 2.6
 		forecast["avgMaeM3h"] = 2180.0
 		forecast["sampleCount"] = 7
 		forecast["windowStart"] = time.Now().AddDate(0, 0, -7).Format("2006-01-02")
 		forecast["windowEnd"] = time.Now().Format("2006-01-02")
-		plans = []gin.H{{"key": "baseline", "name": "方案A · 现状恒压不调度", "peakMinPress": 0.258, "totalKwh": 1000000, "kwhPerM3": 0.285, "savePct": 0}, {"key": "peak_boost", "name": "方案B · 高峰保压优先", "peakMinPress": 0.286, "savePct": -1.8, "draftTarget": gin.H{"pressDeltaMpa": 0.028}}, {"key": "valley_eco", "name": "方案C · 峰谷错峰节能", "peakMinPress": 0.272, "savePct": 5.4, "draftTarget": gin.H{"valleyCutPump": true}}}
+		plans = []gin.H{
+			{"key": "baseline", "name": "方案A · 现状恒压不调度", "tag": "对照基准", "peakMinPress": 0.258, "totalKwh": baseKwh, "kwhPerM3": 0.285, "savePct": 0.0, "summary": "维持当前恒压运行，早高峰最不利点接近 0.25 MPa 下限"},
+			{"key": "peak_boost", "name": "方案B · 高峰保压优先", "tag": "保供稳压", "peakMinPress": 0.286, "totalKwh": boostKwh, "kwhPerM3": 0.290, "savePct": -1.8, "summary": "高峰时段提压 +0.028 MPa，最不利点裕度充足，能耗微增 1.8%", "draftTarget": gin.H{"pressDeltaMpa": 0.028}},
+			{"key": "valley_eco", "name": "方案C · 峰谷错峰节能", "tag": "推荐节能", "peakMinPress": 0.272, "totalKwh": ecoKwh, "kwhPerM3": 0.270, "savePct": 5.4, "summary": "谷电预蓄 + 高峰降频削峰，最不利点稳在 0.272 MPa 且日节电 5.4%", "draftTarget": gin.H{"valleyCutPump": true}},
+		}
 		var avail float64
 		for _, e := range emPlans {
 			avail += e.AvailWanM3

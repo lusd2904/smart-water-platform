@@ -166,7 +166,8 @@ export default function Dispatch() {
   const tsF = total.filter(x => x.forecast != null).slice(0, 24).map(x => x.ts)
   const sum = (arr, f) => t29supfSum(arr.map(f))
   const capH = sum(plants, p => t29supfNumber(p.capacity) == null ? null : p.capacity * 1e4 / 24)
-  const fPeak = t29supfMax(total.map(x => x.forecast))
+  const fVals = total.map(x => x.forecast).filter(v => v != null)
+  const fPeak = fVals.length ? t29supfMax(fVals) : null
   const peakRate = capH > 0 && fPeak != null ? fPeak / capH * 100 : null
   const minP = plants.filter(p => p.minPress != null).reduce((a, p) => (!a || p.minPress < a.minPress ? p : a), null)
 

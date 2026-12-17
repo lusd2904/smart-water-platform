@@ -103,6 +103,9 @@ func PolishSupplyDemoData(db *gorm.DB) error {
 	if err := db.AutoMigrate(&SupDailyMeter{}, &SupDmaDailyMeter{}); err != nil {
 		return err
 	}
+	if db.Migrator().HasTable(&IotDevice{}) {
+		_ = db.AutoMigrate(&IotDevice{})
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var plants []SupPlant
 		if err := tx.Order("id").Find(&plants).Error; err != nil {

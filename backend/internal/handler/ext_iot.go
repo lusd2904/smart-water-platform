@@ -98,7 +98,7 @@ type IotDevice struct {
 	Name       string     `gorm:"size:96" json:"name"`
 	ProductKey string     `gorm:"size:32;index" json:"productKey"`
 	PlantID    uint       `gorm:"index" json:"plantId"`
-	TargetType string     `gorm:"size:16;index:idx_iot_dev_target,priority:1" json:"targetType"` // pump|storage|cso|manhole|pipe|outfall|household|rural|plant|plant_unit|plant_device|river|rain|waterlog|camera|sup_*|hyd_*
+	TargetType string     `gorm:"size:32;index:idx_iot_dev_target,priority:1" json:"targetType"` // pump|storage|cso|manhole|pipe|outfall|household|rural|plant|plant_unit|plant_device|river|rain|waterlog|camera|sup_*|hyd_*
 	TargetID   uint       `gorm:"index:idx_iot_dev_target,priority:2" json:"targetId"`
 	Lng        float64    `json:"lng"`
 	Lat        float64    `json:"lat"`
