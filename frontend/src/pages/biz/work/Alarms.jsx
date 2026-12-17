@@ -5,10 +5,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../../components/ui'
 import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Empty, Pager, Select, PlantSelect, Search, Modal, Field, Input, Area, Steps,
-  askText, fmtT, fmtN, prioName, woStatusColor, light, BizIcon } from '../kit'
+  askText, fmtT, fmtN, today, toast, prioName, woStatusColor, light, BizIcon } from '../kit'
+import { exportCsv } from '../ReportMonthly'
 import AgentSign from './AgentSign'
 import F4Linkage, { f4WoDraft } from './F4Linkage'
-import { ALARM_LEVELS, ALARM_SECTORS, AlarmLevelBadge, AlarmSlaBadge, SectorBadge, alarmMatchesSector, parseAlarmDeepLink, useAlarmClock } from './alarmMeta'
+import { ALARM_LEVELS, ALARM_SECTORS, AlarmLevelBadge, AlarmSlaBadge, SectorBadge, alarmLevelMeta, alarmMatchesSector, parseAlarmDeepLink, primaryAlarmSector, useAlarmClock } from './alarmMeta'
 import './work.css'
 
 const SRC = { ai: ['AI', 'blue'], rule: ['规则', 'orange'], video: ['视频', 'green'] }
@@ -17,11 +18,76 @@ const AST = { open: ['未处理', 'red'], ack: ['已确认', 'orange'], closed: 
 const EV = { metric: ['指标数据', 'chart'], model: ['AI 模型', 'bot'], doc: ['规程知识', 'book'], rule: ['规则引擎', 'settings'], video: ['视觉算法', 'video'] }
 const STATUS_OPTS = [['open', '未处理'], ['ack', '已确认跟踪中'], ['active', '未关闭（全部）'], ['closed', '已关闭'], ['all', '全部状态']]
 const WO_TYPES = ['维修', '巡检', '保养', '工艺调整', '安全', '养护', '溯源排查']
+const QUICK_LEVELS = [
+  ['1', '红 · L1 严重', '#ef4444', { background: '#fef2f2', borderColor: '#fca5a5', color: '#b91c1c' }],
+  ['2', '橙 · L2 重要', '#f97316', { background: '#fff7ed', borderColor: '#fdba74', color: '#c2410c' }],
+  ['3', '黄 · L3 一般', '#eab308', { background: '#fefce8', borderColor: '#fde047', color: '#a16207' }],
+]
 
 const SrcTag = ({ s }) => <Tag c={SRC[s]?.[1] || 'gray'}>{SRC[s]?.[0] || s}</Tag>
 const LvTag = ({ l }) => <AlarmLevelBadge level={l} />
 const AlarmSt = ({ s }) => <Tag c={AST[s]?.[1] || 'gray'}>{AST[s]?.[0] || s}</Tag>
 const kv = (arr, k) => (arr || []).find(x => x.k === String(k))?.n || 0
+
+function extractAlarmMetricInfo(a) {
+  let evItems = []
+  if (a?.evidence) {
+    if (Array.isArray(a.evidence)) {
+      evItems = a.evidence
+    } else if (typeof a.evidence === 'string') {
+      const s = a.evidence.trim()
+      if (s.startsWith('[') || s.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(s)
+          evItems = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : [])
+        } catch {
+          evItems = []
+        }
+      }
+    } else if (typeof a.evidence === 'object') {
+      evItems = [a.evidence]
+    }
+  }
+  const picked = evItems.find(x => x && x.type === 'metric')
+    || evItems.find(x => x && (x.latest != null || x.value != null || x.limit != null || x.name || x.ref))
+    || null
+  const unit = picked?.unit ? ` ${picked.unit}` : ''
+  let metric = picked
+    ? (picked.name && picked.ref && picked.name !== picked.ref ? `${picked.name}（${picked.ref}）` : (picked.name || picked.ref || picked.desc || ''))
+    : ''
+  let actual = picked?.latest ?? picked?.value ?? picked?.actual
+  let limit = picked?.limit ?? picked?.threshold
+
+  const content = String(a?.content || '')
+  if ((actual == null || limit == null) && content) {
+    const m = content.match(/(?:实测[值：:\s]*|值\s*)([-+]?\d+(?:\.\d+)?)\s*(?:超过|超|高于|低于|\/)?\s*(?:限值|阈值|标准)?[：:\s]*([-+]?\d+(?:\.\d+)?)?/)
+    if (m) {
+      if (actual == null && m[1] != null) actual = m[1]
+      if (limit == null && m[2] != null) limit = m[2]
+    }
+  }
+  if (!metric) {
+    const mName = content.match(/(?:监测点(?:超限)?\s*([^\s，。,]+)|([^\s，。,]{2,20})(?:超标|超限|偏高|偏低|异常))/)
+    metric = (mName?.[1] || mName?.[2] || a?.title || '--')
+  }
+  const actTxt = actual != null && actual !== '' ? `${actual}${unit}` : ''
+  const limTxt = limit != null && limit !== '' ? `${limit}${unit}` : ''
+  const reading = actTxt && limTxt ? `${actTxt} / ${limTxt}` : (actTxt || limTxt || '--')
+  return { metric: metric || '--', reading }
+}
+
+async function fetchAllFilteredAlarms(params, totalHint) {
+  const pageSize = 200
+  const maxPages = Math.min(5, Math.max(1, Math.ceil((totalHint || pageSize) / pageSize)))
+  const all = []
+  for (let p = 1; p <= maxPages; p++) {
+    const res = await biz.get('/work/alarms-enriched', { ...params, page: p, size: pageSize })
+    const chunk = res?.list || []
+    all.push(...chunk)
+    if (chunk.length < pageSize || all.length >= (res?.total || all.length)) break
+  }
+  return all
+}
 
 export default function Alarms() {
   const [qs, setQs] = useQS()
@@ -45,6 +111,7 @@ export default function Alarms() {
   }), [status, source, level, plantId, kw, fetchPage, fetchSize])
 
   const [ver, setVer] = useState(0)
+  const [exporting, setExporting] = useState(false)
   const targetRowRef = useRef(null)
   const d = st.data
   const rawList = d?.list || []
@@ -79,6 +146,56 @@ export default function Alarms() {
   const changed = () => { st.reload(); setVer(v => v + 1) }
   const activeSectorMeta = ALARM_SECTORS.find(s => s.key === sector)
 
+  const exportAlarmsCsv = async () => {
+    if (exporting) return
+    let rows = filteredList
+    const needFetchAll = (!sector && totalCount > filteredList.length) || (sector && (d?.total || 0) > rawList.length)
+    if (needFetchAll) {
+      setExporting(true)
+      try {
+        const all = await fetchAllFilteredAlarms({
+          status: status === 'all' ? '' : status,
+          source,
+          level,
+          plantId,
+          kw,
+        }, d?.total || totalCount)
+        rows = sector ? all.filter(a => alarmMatchesSector(a, sector)) : all
+      } catch (e) {
+        toast.err((e?.message || '拉取全量筛选清单失败') + '，已改用当前页数据')
+      } finally {
+        setExporting(false)
+      }
+    }
+    if (!rows.length) {
+      toast.err('当前筛选条件下无可导出的预警')
+      return
+    }
+    exportCsv(
+      `预警处置清单_${today()}.csv`,
+      ['预警ID', '级别', '标题', '类别', '板块', '来源', '站点', '触发指标', '实测/限值', '状态', '转工单编号', '触发时间'],
+      rows.map(a => {
+        const lvMeta = alarmLevelMeta(a.level)
+        const { metric, reading } = extractAlarmMetricInfo(a)
+        return [
+          a.id ?? '--',
+          a.level ? `${lvMeta.short} ${lvMeta.label}` : '--',
+          a.title || '--',
+          a.category || '--',
+          primaryAlarmSector(a)?.label || '--',
+          SRC[a.source]?.[0] || a.source || '--',
+          a.plantName || (a.plantId ? `站点 #${a.plantId}` : '--'),
+          metric || '--',
+          reading || '--',
+          AST[a.status]?.[1] || a.status || '--',
+          a.woCode || (a.woId ? `#${a.woId}` : '--'),
+          a.createdAt ? fmtT(a.createdAt, true) : '--',
+        ]
+      })
+    )
+    toast.ok(`已导出 ${rows.length} 条预警记录`)
+  }
+
   return <>
     <div className="biz-stats">
       <Stat k="未处理预警" v={d ? kv(d.alarmByStatus, 'open') : null} unit="条" color="#dc2626" onClick={() => f({ status: 'open', source: '', level: '', sector: '' })} />
@@ -107,13 +224,60 @@ export default function Alarms() {
     )}
 
     <div className="bw-split">
-      <Card flush title="预警列表" ext={<Btn sm onClick={st.reload}>刷新</Btn>}>
+      <Card flush title="预警列表" ext={<>
+        <Btn sm icon="file" loading={exporting} disabled={!totalCount && !filteredList.length} onClick={exportAlarmsCsv} title="导出当前筛选后的预警清单（UTF-8 BOM，缺值显示 --）">导出预警 CSV</Btn>
+        <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
+      </>}>
         <div className="bw-bar">
           <Select value={status} onChange={v => f({ status: v })} options={STATUS_OPTS.map(([v, n]) => ({ v, n }))} />
           <Select value={source} onChange={v => f({ source: v })} all="全部来源" options={Object.entries(SRC).map(([v, [n]]) => ({ v, n }))} />
           <Select value={level} onChange={v => f({ level: v })} all="全部级别" options={Object.entries(LVL).map(([v, [n]]) => ({ v, n: `${ALARM_LEVELS[v].short} ${n}` }))} />
           <PlantSelect value={plantId} onChange={v => f({ plantId: v })} />
           <Search value={kw} onChange={v => f({ kw: v })} placeholder="标题/内容/类别" />
+        </div>
+        <div className="bw-sector-chips" aria-label="级别与状态快速过滤">
+          <span className="bw-sector-lbl">级别快筛：</span>
+          <button type="button" className={'bw-sector-chip' + (!level ? ' bw-on' : '')} onClick={() => f({ level: '' })}>
+            全部级别
+          </button>
+          {QUICK_LEVELS.map(([lv, label, dotColor, toneStyle]) => {
+            const on = String(level) === lv
+            return (
+              <button
+                type="button"
+                key={lv}
+                className={'bw-sector-chip' + (on ? ' bw-on' : '')}
+                style={on ? toneStyle : undefined}
+                onClick={() => f({ level: on ? '' : lv })}
+                title={`按${label}快速过滤`}
+              >
+                <i className="bw-lv-dot" style={{ background: dotColor }} />
+                <span>{label}</span>
+                {d && status === 'open' && <b>{kv(d.openByLevel, lv)}</b>}
+              </button>
+            )
+          })}
+          <span className="bw-sector-lbl" style={{ marginLeft: 6 }}>状态快筛：</span>
+          {[
+            ['active', '未关闭（全部）', d ? kv(d.alarmByStatus, 'open') + kv(d.alarmByStatus, 'ack') : null],
+            ['open', '未处理', d ? kv(d.alarmByStatus, 'open') : null],
+            ['ack', '已确认', d ? kv(d.alarmByStatus, 'ack') : null],
+            ['all', '全部', null],
+          ].map(([stKey, stLabel, cntVal]) => {
+            const on = status === stKey
+            return (
+              <button
+                type="button"
+                key={stKey}
+                className={'bw-sector-chip' + (on ? ' bw-on' : '')}
+                onClick={() => f({ status: stKey })}
+                title={`快速切换为${stLabel}`}
+              >
+                <span>{stLabel}</span>
+                {cntVal != null && <b>{cntVal}</b>}
+              </button>
+            )
+          })}
         </div>
         <div className="bw-sector-chips" aria-label="来源板块筛选">
           <span className="bw-sector-lbl">来源板块：</span>

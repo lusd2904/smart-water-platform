@@ -2,12 +2,13 @@
 // T22-1：原驾驶舱「统一工作台」的预警研判处置、工单看板并入本组（biz/work/Alarms.jsx、biz/work/Board.jsx）
 import React, { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Pager, Select, fmtT, BizIcon, SlaBadge } from './kit'
+import { biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Pager, Select, fmtT, today, toast, prioName, BizIcon, SlaBadge } from './kit'
+import { exportCsv } from './ReportMonthly'
 import { bizSub } from './menu'
 import Alarms from './work/Alarms'
 import Board from './work/Board'
 import SectorHub from './work/SectorHub'
-import { ALARM_SECTORS, AlarmLevelBadge, AlarmSlaBadge, SectorBadge, alarmMatchesSector, useAlarmClock } from './work/alarmMeta'
+import { ALARM_SECTORS, AlarmLevelBadge, AlarmSlaBadge, SectorBadge, alarmLevelMeta, alarmMatchesSector, getAlarmSla, useAlarmClock } from './work/alarmMeta'
 
 // 预警待办：确认（work.alarm）、研判处置（到预警处置页看证据链、生成并派发工单），后端同样校验
 function AlarmActs({ a, onDone }) {
@@ -65,12 +66,57 @@ const QUICK = [
   ['safety', 'hazards', 'alert', '隐患上报', 'red'], ['equip', 'ledger', 'cpu', '设备台账', 'purple'], ['data', 'quality', 'db', '数据质量', 'green'],
 ]
 
+function isUrgentTodoItem(it, nowTs) {
+  if (!it) return false
+  if (it.overdue || it.level === 1) return true
+  if (it.kind === 'alarm') {
+    const sla = getAlarmSla({ ...it, createdAt: it.time }, nowTs)
+    return sla.state === 'overdue' || sla.state === 'near'
+  }
+  return false
+}
+
+function buildWorkCsvRow(it, isTodo, nowTs) {
+  const parts = String(it?.sub || '').split(' · ').map(s => s.trim()).filter(Boolean)
+  const code = it.code
+    || (it.kind === 'workorder' && parts[1] ? parts[1] : parts.find(p => /^(?:WO|PR|TK|AL|FL|CMD|[A-Z]{2,})[-_0-9]+/i.test(p)))
+    || (it.id ? `#${it.id}` : '--')
+  const type = it.type || kindName[it.kind] || it.kind || '--'
+  const plantName = it.plantName
+    || (it.kind === 'daily'
+      ? ((it.title || '').match(/^(.+?)\s+\d{4}-\d{2}-\d{2}/)?.[1] || '--')
+      : (parts[0] || '--'))
+  const urgency = it.level > 0
+    ? (it.kind === 'alarm' ? `${alarmLevelMeta(it.level).short} ${alarmLevelMeta(it.level).label}` : (prioName[it.level] || `L${it.level}`))
+    : '--'
+  const status = it.status || '--'
+  const ownerBase = [it.assignee, it.team].filter(Boolean).join(' / ')
+  const owner = ownerBase
+    || it.owner
+    || (it.kind === 'daily' && it.sub ? it.sub.replace(/^(填报人|审核人)\s*/, '').trim() : '')
+    || (it.kind === 'purchase' && parts.length >= 3 && !/^¥/.test(parts[1]) && !/^[A-Z]+-/.test(parts[1]) ? parts[1] : '')
+    || '--'
+  let dueAt = '--'
+  if (it.dueAt) {
+    dueAt = fmtT(it.dueAt)
+  } else if (isTodo && (it.kind === 'task' || it.action === '超时督办') && it.time) {
+    dueAt = fmtT(it.time)
+  } else if (isTodo && it.kind === 'alarm') {
+    const sla = getAlarmSla({ ...it, createdAt: it.time }, nowTs)
+    if (sla.deadline) dueAt = fmtT(new Date(sla.deadline).toISOString())
+  }
+  const createdAt = it.createdAt
+    ? fmtT(it.createdAt)
+    : (isTodo && it.kind === 'task' ? '--' : (it.time ? fmtT(it.time) : '--'))
+  return [code || '--', type || '--', it.title || '--', plantName || '--', urgency || '--', status || '--', owner || '--', dueAt || '--', createdAt || '--']
+}
+
 function Home() {
   const go = useNavigate()
   const { me, menu } = useBiz()
   const [qs, setQs] = useQS()
   const nowTs = useAlarmClock(15_000)
-  const tab = qs('tab') || 'todo', kind = qs('kind'), sector = qs('sector')
+  const tab = qs('tab') || 'todo', kind = qs('kind'), sector = qs('sector'), urgent = qs('urgent') === '1'
   const [kw, setKw] = useState('')
   const st = useLoad(() => biz.get('/work/home'), [])
   const stats = useLoad(() => biz.get('/work/stats'), [])
@@ -83,11 +129,14 @@ function Home() {
   const c = d.counts || {}
   const todo = d.todo || []
   const overdueN = todo.filter(x => x.overdue).length, urgentN = todo.filter(x => x.level === 1).length
+  const urgentTodoN = todo.filter(x => isUrgentTodoItem(x, nowTs)).length
+  const isTodo = tab === 'todo' || tab === 'alarm'
   const src = tab === 'alarm' ? todo.filter(x => x.kind === 'alarm') : d[tab] || []
   const k = kw.trim().toLowerCase()
   const list = src.filter(x =>
     (!kind || x.kind === kind) &&
     (!sector || alarmMatchesSector(x, sector)) &&
+    (!(urgent && isTodo) || isUrgentTodoItem(x, nowTs)) &&
     (!k || `${x.title} ${x.sub || ''} ${x.status || ''}`.toLowerCase().includes(k))
   )
   const kinds = kv(d.todoByKind).filter(([, n]) => n)
@@ -95,10 +144,22 @@ function Home() {
     if (!m.readAt) { await biz.post(`/work/messages/${m.id}/read`).catch(() => {}); window.dispatchEvent(new Event('biz-msg-changed')) }
     if (m.link) go(m.link); else st.reload()
   }
+  const exportListCsv = () => {
+    if (!list.length) {
+      toast.err('当前列表无可导出的记录')
+      return
+    }
+    const tabLabel = { todo: '全部待办', alarm: '预警处置', done: '已办', mine: '我发起的' }[tab] || tab
+    exportCsv(
+      `业务工作台_${tabLabel}_${today()}.csv`,
+      ['工单编号', '类型', '标题', '厂站', '紧急度', '当前状态', '责任人/班组', '期限', '创建时间'],
+      list.map(it => buildWorkCsvRow(it, isTodo, nowTs))
+    )
+    toast.ok(`已导出 ${list.length} 条工作台记录`)
+  }
   const quick = QUICK.filter(([g, sub]) => menu(g) && bizSub(g, sub))
   const name = me?.user?.name || me?.user?.username || ''
   const now = new Date()
-  const isTodo = tab === 'todo' || tab === 'alarm'
   return <>
     <div className="biz-greet">
       <div>
@@ -114,11 +175,11 @@ function Home() {
     </div>
 
     <div className="biz-kpis">
-      <Stat k="我的待办" v={c.todo} icon="calendar" tone="blue" spark={sparks.todo} onClick={() => setQs({ tab: 'todo', kind: '', sector: '' })}
+      <Stat k="我的待办" v={c.todo} icon="calendar" tone="blue" spark={sparks.todo} onClick={() => setQs({ tab: 'todo', kind: '', sector: '', urgent: '' })}
         sub={overdueN || urgentN ? `超时 ${overdueN} · 严重 ${urgentN}` : '暂无超时事项'} />
       <Stat k="待处置预警" v={s ? cnt(s.alarmByStatus, 'open') : null} unit="条" icon="alert" tone="red" color={s && cnt(s.alarmByStatus, 'open') ? '#dc2626' : undefined}
         spark={sparks.alarm} onClick={() => go('/biz/work/alarms?status=open')} sub={s ? `AI 研判未关闭 ${cnt(s.activeBySource, 'ai')} 条` : '加载中…'} />
-      <Stat k="近 30 天已办" v={c.done} icon="checkSq" tone="green" spark={sparks.done} onClick={() => setQs({ tab: 'done', kind: '', sector: '' })} sub={`我发起的 ${c.mine || 0} 项`} />
+      <Stat k="近 30 天已办" v={c.done} icon="checkSq" tone="green" spark={sparks.done} onClick={() => setQs({ tab: 'done', kind: '', sector: '', urgent: '' })} sub={`我发起的 ${c.mine || 0} 项`} />
       <Stat k="未读消息" v={c.unread} icon="bell" tone="purple" spark={sparks.msg} color={c.unread ? '#7c3aed' : undefined}
         onClick={() => go('/biz/work/messages?unread=1')} sub="点击进入消息中心" />
     </div>
@@ -126,19 +187,31 @@ function Home() {
     <SectorHub todos={todo} />
 
     <div className="biz-work-grid">
-      <Card flush title="待办与预警处置中心" icon="checkSq" ext={<Tabs value={tab} onChange={t => setQs({ tab: t, kind: '', sector: '' })} items={[
+      <Card flush title="待办与预警处置中心" icon="checkSq" ext={<Tabs value={tab} onChange={t => setQs({ tab: t, kind: '', sector: '', urgent: '' })} items={[
         { k: 'todo', n: '全部待办', c: c.todo }, { k: 'alarm', n: '预警处置', c: todo.filter(x => x.kind === 'alarm').length },
         { k: 'done', n: '已办' }, { k: 'mine', n: '我发起的', c: c.mine }]} />}>
         <div className="biz-todo-bar">
           {tab === 'todo' && <>
-            <button type="button" className={'biz-chip-f' + (!kind ? ' biz-on' : '')} onClick={() => setQs({ kind: '' })}>全部 <b>{c.todo || 0}</b></button>
+            <button type="button" className={'biz-chip-f' + (!kind && !urgent ? ' biz-on' : '')} onClick={() => setQs({ kind: '', urgent: '' })}>全部 <b>{c.todo || 0}</b></button>
             {kinds.map(([kk, n]) => <button type="button" key={kk} className={'biz-chip-f' + (kind === kk ? ' biz-on' : '')}
               onClick={() => setQs({ kind: kind === kk ? '' : kk })}>{kindName[kk] || kk} <b>{n}</b></button>)}
           </>}
-          {tab !== 'todo' && <span className="biz-muted" style={{ fontSize: 13 }}>共 {src.length} 项</span>}
+          <button
+            type="button"
+            className={'biz-chip-f' + (urgent && isTodo ? ' biz-on' : '')}
+            style={urgent && isTodo ? { background: '#fef2f2', borderColor: '#fca5a5', color: '#dc2626' } : undefined}
+            onClick={() => isTodo
+              ? setQs({ urgent: urgent ? '' : '1' })
+              : setQs({ tab: 'todo', kind: '', sector: '', urgent: '1' })}
+            title="一键快筛超期或高优待办"
+          >
+            超期/高优待办 <b>{urgentTodoN}</b>
+          </button>
+          {tab !== 'todo' && <span className="biz-muted" style={{ fontSize: 13 }}>共 {list.length} 项</span>}
           <span className="biz-sp" />
           <span className="biz-search"><BizIcon n="search" s={14} />
             <input className="biz-in" style={{ width: 200, height: 30 }} placeholder="筛选标题 / 内容" value={kw} onChange={e => setKw(e.target.value)} /></span>
+          <Btn sm icon="file" disabled={!list.length} onClick={exportListCsv} title="导出当前筛选后的工作台列表（UTF-8 BOM，缺值显示 --）">导出当前列表 CSV</Btn>
           {menu('order') && <Btn sm kind="soft" icon="grid" onClick={() => go('/biz/work/board')}>工单看板</Btn>}
         </div>
         {(tab === 'alarm' || kind === 'alarm') && (
@@ -156,7 +229,7 @@ function Home() {
             })}
           </div>
         )}
-        {!list.length && <Empty text={kw || kind || sector ? '没有符合筛选条件的事项' : isTodo ? '暂无待办，干得漂亮' : '暂无记录'} icon={isTodo ? 'checkCircle' : 'inbox'} />}
+        {!list.length && <Empty text={kw || kind || sector || (urgent && isTodo) ? '没有符合筛选条件的事项' : isTodo ? '暂无待办，干得漂亮' : '暂无记录'} icon={isTodo ? 'checkCircle' : 'inbox'} />}
         {list.map(it => <div className="biz-todo-item" key={it.kind + it.id}>
           <KindIcon k={it.kind} />
           <div className="biz-todo-main" onClick={() => it.link && go(it.link)}>

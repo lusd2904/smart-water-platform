@@ -6,10 +6,51 @@ import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   biz, useLoad, useQS, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Table, Pager, Drawer,
-  FilterBar, PlantSelect, Select, Search, fmtT, fmtN, BizIcon,
+  FilterBar, PlantSelect, Select, Search, fmtT, fmtN, today, toast, BizIcon,
 } from '../kit'
-import { AlarmLevelBadge } from './alarmMeta'
+import { exportCsv } from '../ReportMonthly'
+import { AlarmLevelBadge, alarmLevelMeta } from './alarmMeta'
 import './work.css'
+
+const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
+
+async function fetchAllCmdRows(endpoint, params, totalHint) {
+  const pageSize = 200
+  const maxPages = Math.min(5, Math.max(1, Math.ceil((totalHint || pageSize) / pageSize)))
+  const all = []
+  for (let p = 1; p <= maxPages; p++) {
+    const res = await biz.get(endpoint, { ...params, page: p, size: pageSize })
+    const chunk = res?.list || []
+    all.push(...chunk)
+    if (chunk.length < pageSize || all.length >= (res?.total || all.length)) break
+  }
+  return all
+}
+
+function useCmdCsvExport() {
+  const [exporting, setExporting] = useState(false)
+  const runExport = async ({ endpoint, params, currentList, total, filename, headers, mapRow }) => {
+    if (exporting) return
+    let rows = currentList || []
+    if ((total || 0) > rows.length) {
+      setExporting(true)
+      try {
+        rows = await fetchAllCmdRows(endpoint, params, total)
+      } catch (e) {
+        toast.err((e?.message || '拉取全量台账失败') + '，已改用当前页数据')
+      } finally {
+        setExporting(false)
+      }
+    }
+    if (!rows.length) {
+      toast.err('当前筛选条件下无可导出的指令记录')
+      return
+    }
+    exportCsv(filename, headers, rows.map(mapRow))
+    toast.ok(`已导出 ${rows.length} 条指令记录`)
+  }
+  return [exporting, runExport]
+}
 
 const LOOP_OPTS = [
   { v: 'aeration', n: '精准曝气' },
@@ -121,13 +162,49 @@ function ControlLogTab({ onRefreshSummary }) {
   const go = useNavigate()
   const [f, setF] = useState({ plantId: '', loop: '', mode: '', kw: '', page: 1 })
   const [sel, setSel] = useState(null)
+  const [exporting, runExport] = useCmdCsvExport()
   const st = useLoad(() => biz.get('/work/cockpit-cmds/controls', { ...f, size: 15 }), [f.plantId, f.loop, f.mode, f.kw, f.page])
   const d = st.data
   const pick = patch => setF(x => ({ ...x, ...patch, page: 1 }))
 
+  const onExport = () => runExport({
+    endpoint: '/work/cockpit-cmds/controls',
+    params: { plantId: f.plantId, loop: f.loop, mode: f.mode, kw: f.kw },
+    currentList: d?.list,
+    total: d?.total,
+    filename: `智能控制调控指令_${today()}.csv`,
+    headers: ['指令编号', '厂站', '来源建议/模型', '指令内容', '原设定', 'AI建议', '执行设定', '节能/节药(%)', '下发人', '执行回执状态', '时间'],
+    mapRow: r => {
+      const unit = r.unit ? ` ${r.unit}` : ''
+      const beforeTxt = r.before != null ? `${fmtN(r.before)}${unit}` : '--'
+      const suggestTxt = r.suggest != null ? `${fmtN(r.suggest)}${unit}` : '--'
+      const afterTxt = r.after != null ? `${fmtN(r.after)}${unit}` : '--'
+      const srcTxt = [
+        r.mode,
+        r.loopName || r.loop,
+        r.confidence ? `置信度 ${Math.round(r.confidence * 100)}%` : '',
+      ].filter(Boolean).join(' · ') || '--'
+      const cmdTxt = `${r.loopName || r.loop || '--'}${r.param ? `（${r.param}）` : ''}：${beforeTxt} → ${afterTxt}${r.reason ? `；${r.reason}` : ''}`
+      return [
+        r.code || (r.id ? `CTRL-${r.id}` : '--'),
+        r.plantName || (r.plantId ? `厂站 #${r.plantId}` : '--'),
+        srcTxt,
+        cmdTxt,
+        beforeTxt,
+        suggestTxt,
+        afterTxt,
+        r.savingPct ? fmtN(r.savingPct, 1) : '--',
+        r.user || '--',
+        r.status || '已记录',
+        r.createdAt ? fmtT(r.createdAt, true) : '--',
+      ]
+    },
+  })
+
   return <>
     <Card flush title="智能控制采纳日志" sub="污水厂数字孪生 / 工艺优化控制采纳留痕">
       <FilterBar right={<>
+        <Btn sm icon="file" loading={exporting} disabled={!d?.total && !(d?.list?.length)} onClick={onExport} title="导出当前筛选后的调控指令台账（UTF-8 BOM，缺值显示 --）">导出指令 CSV</Btn>
         <Btn sm icon="refresh" onClick={() => { st.reload(); onRefreshSummary?.() }}>刷新</Btn>
         <Btn sm kind="soft" onClick={() => go('/wwtp/twin')}>前往污水厂驾驶舱 ›</Btn>
       </>}>
@@ -136,20 +213,20 @@ function ControlLogTab({ onRefreshSummary }) {
         <Select value={f.mode} onChange={v => pick({ mode: v })} all="全部方式" options={MODE_OPTS} />
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="回路/参数/操作人/原因" />
       </FilterBar>
-      {!d ? <Loading st={st} /> : <div className="bw-table-fit">
+      {!d ? <Loading st={st} /> : <div className="bw-table-fit" style={NUM_STYLE}>
         <Table
           rows={d.list || []}
           selected={sel?.id}
           onRow={setSel}
           empty="暂无智能控制采纳记录"
           columns={[
-            { k: 'createdAt', t: '采纳时间', w: 132, r: r => fmtT(r.createdAt) },
-            { k: 'plantName', t: '厂站', w: 96, r: r => r.plantName || `#${r.plantId}` },
+            { k: 'createdAt', t: '采纳时间', w: 132, r: r => <span style={NUM_STYLE}>{fmtT(r.createdAt)}</span> },
+            { k: 'plantName', t: '厂站', w: 96, r: r => r.plantName || (r.plantId ? `#${r.plantId}` : '--') },
             { k: 'loopName', t: '控制回路', w: 120, r: r => <><b>{r.loopName}</b><div className="biz-muted" style={{ fontSize: 12 }}>{r.param}</div></> },
-            { k: 'before', t: '原设定', w: 86, num: true, r: r => `${fmtN(r.before)} ${r.unit || ''}` },
-            { k: 'suggest', t: 'AI 建议', w: 86, num: true, r: r => `${fmtN(r.suggest)} ${r.unit || ''}` },
-            { k: 'after', t: '执行设定', w: 90, num: true, r: r => <b>{fmtN(r.after)} {r.unit || ''}</b> },
-            { k: 'savingPct', t: '节能/药', w: 78, num: true, r: r => r.savingPct ? <Tag c="green">{fmtN(r.savingPct, 1)}%</Tag> : '--' },
+            { k: 'before', t: '原设定', w: 86, num: true, r: r => <span style={NUM_STYLE}>{`${fmtN(r.before)} ${r.unit || ''}`}</span> },
+            { k: 'suggest', t: 'AI 建议', w: 86, num: true, r: r => <span style={NUM_STYLE}>{`${fmtN(r.suggest)} ${r.unit || ''}`}</span> },
+            { k: 'after', t: '执行设定', w: 90, num: true, r: r => <b style={NUM_STYLE}>{fmtN(r.after)} {r.unit || ''}</b> },
+            { k: 'savingPct', t: '节能/药', w: 78, num: true, r: r => r.savingPct ? <Tag c="green"><span style={NUM_STYLE}>{fmtN(r.savingPct, 1)}%</span></Tag> : '--' },
             { k: 'mode', t: '方式', w: 88, r: r => <Tag c={r.mode === '采纳建议' ? 'blue' : 'orange'}>{r.mode}</Tag> },
             { k: 'user', t: '操作人', w: 76, r: r => r.user || '--' },
             { k: 'reason', t: '原因说明', r: r => r.reason || '--' },
@@ -167,7 +244,7 @@ function ControlLogTab({ onRefreshSummary }) {
       width={600}
       footer={<Btn kind="soft" onClick={() => go('/wwtp/twin')}>在污水厂孪生驾驶舱查看 ›</Btn>}
     >
-      <dl className="biz-desc">
+      <dl className="biz-desc" style={NUM_STYLE}>
         <div><dt>厂站</dt><dd>{sel.plantName || `#${sel.plantId}`}</dd></div>
         <div><dt>控制回路</dt><dd>{sel.loopName}（{sel.loop}）</dd></div>
         <div><dt>控制参数</dt><dd>{sel.param}</dd></div>
@@ -190,13 +267,35 @@ function FloodRespTab({ onRefreshSummary }) {
   const go = useNavigate()
   const [f, setF] = useState({ status: '', level: '', kw: '', page: 1 })
   const [sel, setSel] = useState(null)
+  const [exporting, runExport] = useCmdCsvExport()
   const st = useLoad(() => biz.get('/work/cockpit-cmds/floods', { ...f, size: 15 }), [f.status, f.level, f.kw, f.page])
   const d = st.data
   const pick = patch => setF(x => ({ ...x, ...patch, page: 1 }))
 
+  const onExport = () => runExport({
+    endpoint: '/work/cockpit-cmds/floods',
+    params: { status: f.status, level: f.level, kw: f.kw },
+    currentList: d?.list,
+    total: d?.total,
+    filename: `防汛应急响应指令_${today()}.csv`,
+    headers: ['指令编号', '厂站/覆盖组织', '来源建议/模型', '指令内容', '下发人', '执行回执状态', '时间', '解除人', '解除时间'],
+    mapRow: r => [
+      r.code || (r.id ? `FL-${r.id}` : '--'),
+      r.orgName || '--',
+      '防汛应急响应调度',
+      `${FLOOD_LV[r.level]?.[1] || (r.level ? `级别 ${r.level}` : '--')}${r.reason ? `：${r.reason}` : ''}`,
+      r.launcher || '--',
+      FLOOD_ST[r.status]?.[1] || r.status || '--',
+      r.createdAt ? fmtT(r.createdAt, true) : '--',
+      r.liftedBy || '--',
+      r.liftedAt ? fmtT(r.liftedAt, true) : '--',
+    ],
+  })
+
   return <>
     <Card flush title="防汛应急响应台账" sub="水利调度中心启动/升降级/解除响应与过程轨迹">
       <FilterBar right={<>
+        <Btn sm icon="file" loading={exporting} disabled={!d?.total && !(d?.list?.length)} onClick={onExport} title="导出当前筛选后的防汛应急指令（UTF-8 BOM，缺值显示 --）">导出指令 CSV</Btn>
         <Btn sm icon="refresh" onClick={() => { st.reload(); onRefreshSummary?.() }}>刷新</Btn>
         <Btn sm kind="soft" onClick={() => go('/hydro/reservoir')}>前往原水水利驾驶舱 ›</Btn>
       </>}>
@@ -204,21 +303,21 @@ function FloodRespTab({ onRefreshSummary }) {
         <Select value={f.level} onChange={v => pick({ level: v })} all="全部级别" options={Object.entries(FLOOD_LV).map(([v, [, n]]) => ({ v, n }))} />
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="编号/组织/启动人/依据" />
       </FilterBar>
-      {!d ? <Loading st={st} /> : <div className="bw-table-fit">
+      {!d ? <Loading st={st} /> : <div className="bw-table-fit" style={NUM_STYLE}>
         <Table
           rows={d.list || []}
           selected={sel?.id}
           onRow={setSel}
           empty="暂无防汛应急响应记录"
           columns={[
-            { k: 'code', t: '响应编号', w: 130 },
+            { k: 'code', t: '响应编号', w: 130, r: r => <span style={NUM_STYLE}>{r.code || '--'}</span> },
             { k: 'orgName', t: '覆盖组织', w: 118 },
             { k: 'level', t: '响应级别', w: 96, r: r => <Tag c={FLOOD_LV[r.level]?.[0] || 'gray'}>{FLOOD_LV[r.level]?.[1] || `级别 ${r.level}`}</Tag> },
             { k: 'status', t: '状态', w: 84, r: r => <Tag c={FLOOD_ST[r.status]?.[0] || 'gray'}>{FLOOD_ST[r.status]?.[1] || r.status}</Tag> },
             { k: 'launcher', t: '启动人', w: 88, r: r => r.launcher || '--' },
-            { k: 'createdAt', t: '启动时间', w: 134, r: r => fmtT(r.createdAt) },
+            { k: 'createdAt', t: '启动时间', w: 134, r: r => <span style={NUM_STYLE}>{fmtT(r.createdAt)}</span> },
             { k: 'reason', t: '启动依据', r: r => r.reason || '--' },
-            { k: 'liftedAt', t: '解除信息', w: 145, r: r => r.liftedAt ? <>{r.liftedBy || '--'}<div className="biz-muted" style={{ fontSize: 12 }}>{fmtT(r.liftedAt)}</div></> : <span className="biz-muted">尚未解除</span> },
+            { k: 'liftedAt', t: '解除信息', w: 145, r: r => r.liftedAt ? <>{r.liftedBy || '--'}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{fmtT(r.liftedAt)}</div></> : <span className="biz-muted">尚未解除</span> },
           ]}
         />
         <Pager page={f.page} size={15} total={d.total || 0} onChange={page => setF(x => ({ ...x, page }))} />
@@ -235,7 +334,7 @@ function FloodRespTab({ onRefreshSummary }) {
         <Btn kind="soft" onClick={() => go('/hydro/reservoir')}>前往原水水利驾驶舱 ›</Btn>
       </>}
     >
-      <dl className="biz-desc">
+      <dl className="biz-desc" style={NUM_STYLE}>
         <div><dt>响应编号</dt><dd>{sel.code}</dd></div>
         <div><dt>覆盖组织</dt><dd>{sel.orgName}</dd></div>
         <div><dt>响应级别</dt><dd><Tag c={FLOOD_LV[sel.level]?.[0] || 'gray'}>{FLOOD_LV[sel.level]?.[1] || sel.level}</Tag></dd></div>
@@ -257,7 +356,7 @@ function FloodRespTab({ onRefreshSummary }) {
               : `${FLOOD_LV[lg.fromLv]?.[1] || lg.fromLv} → ${FLOOD_LV[lg.toLv]?.[1] || lg.toLv}`
             return <div key={lg.id || idx} className="bw-ev-c">
               <div className="bw-ev-ty"><Tag c={c}>{lbl}</Tag><span>{lvTxt}</span></div>
-              <div className="bw-ev-rf">{lg.by || '--'} · {fmtT(lg.createdAt)}</div>
+              <div className="bw-ev-rf" style={NUM_STYLE}>{lg.by || '--'} · {fmtT(lg.createdAt)}</div>
               {lg.reason && <div className="bw-ev-ds">{lg.reason}</div>}
             </div>
           })}
@@ -271,13 +370,36 @@ function VisionEventTab({ onRefreshSummary }) {
   const go = useNavigate()
   const [f, setF] = useState({ plantId: '', algo: '', status: '', kw: '', page: 1 })
   const [sel, setSel] = useState(null)
+  const [exporting, runExport] = useCmdCsvExport()
   const st = useLoad(() => biz.get('/work/cockpit-cmds/vision', { ...f, size: 15 }), [f.plantId, f.algo, f.status, f.kw, f.page])
   const d = st.data
   const pick = patch => setF(x => ({ ...x, ...patch, page: 1 }))
 
+  const onExport = () => runExport({
+    endpoint: '/work/cockpit-cmds/vision',
+    params: { plantId: f.plantId, algo: f.algo, status: f.status, kw: f.kw },
+    currentList: d?.list,
+    total: d?.total,
+    filename: `AI视觉处置指令_${today()}.csv`,
+    headers: ['指令编号', '厂站', '来源建议/模型', '指令内容', '下发人', '执行回执状态', '时间'],
+    mapRow: r => {
+      const lvMeta = alarmLevelMeta(r.level)
+      return [
+        r.woCode || (r.woId > 0 ? `#${r.woId}` : (r.id ? `VIS-${r.id}` : '--')),
+        r.plantName || (r.plantId ? `厂站 #${r.plantId}` : '--'),
+        `${r.algoName || r.algo || '--'}${r.confidence ? `（置信度 ${Math.round(r.confidence * 100)}%）` : ''}`,
+        `${r.cameraName || '--'}${r.location ? `（${r.location}）` : ''} · ${lvMeta.short} ${lvMeta.label}`,
+        r.reviewer || '--',
+        VISION_ST[r.status]?.[1] || r.status || '--',
+        r.createdAt ? fmtT(r.createdAt, true) : '--',
+      ]
+    },
+  })
+
   return <>
     <Card flush title="AI 视觉事件处置台账" sub="驾驶舱 AI 视觉识别复核、误报标记与派单追溯">
       <FilterBar right={<>
+        <Btn sm icon="file" loading={exporting} disabled={!d?.total && !(d?.list?.length)} onClick={onExport} title="导出当前筛选后的 AI 视觉处置指令（UTF-8 BOM，缺值显示 --）">导出指令 CSV</Btn>
         <Btn sm icon="refresh" onClick={() => { st.reload(); onRefreshSummary?.() }}>刷新</Btn>
         <Btn sm kind="soft" onClick={() => go('/ai/vision')}>前往 AI 视觉驾驶舱 ›</Btn>
       </>}>
@@ -286,22 +408,22 @@ function VisionEventTab({ onRefreshSummary }) {
         <Select value={f.status} onChange={v => pick({ status: v })} all="全部状态" options={Object.entries(VISION_ST).map(([v, [, n]]) => ({ v, n }))} />
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="摄像头/算法/位置/复核人" />
       </FilterBar>
-      {!d ? <Loading st={st} /> : <div className="bw-table-fit">
+      {!d ? <Loading st={st} /> : <div className="bw-table-fit" style={NUM_STYLE}>
         <Table
           rows={d.list || []}
           selected={sel?.id}
           onRow={setSel}
           empty="暂无 AI 视觉处置记录"
           columns={[
-            { k: 'createdAt', t: '识别时间', w: 132, r: r => fmtT(r.createdAt) },
-            { k: 'plantName', t: '厂站', w: 98, r: r => r.plantName || `#${r.plantId}` },
+            { k: 'createdAt', t: '识别时间', w: 132, r: r => <span style={NUM_STYLE}>{fmtT(r.createdAt)}</span> },
+            { k: 'plantName', t: '厂站', w: 98, r: r => r.plantName || (r.plantId ? `#${r.plantId}` : '--') },
             { k: 'cameraName', t: '位置 / 摄像头', r: r => <><b>{r.cameraName}</b><div className="biz-muted" style={{ fontSize: 12 }}>{r.location || '--'}</div></> },
             { k: 'algoName', t: '识别算法', w: 124 },
             { k: 'level', t: '等级', w: 84, r: r => <AlarmLevelBadge level={r.level} compact /> },
-            { k: 'confidence', t: '置信度', w: 72, num: true, r: r => r.confidence ? `${Math.round(r.confidence * 100)}%` : '--' },
+            { k: 'confidence', t: '置信度', w: 72, num: true, r: r => <span style={NUM_STYLE}>{r.confidence ? `${Math.round(r.confidence * 100)}%` : '--'}</span> },
             { k: 'status', t: '处置状态', w: 100, r: r => <Tag c={VISION_ST[r.status]?.[0] || 'gray'}>{VISION_ST[r.status]?.[1] || r.status}</Tag> },
             { k: 'reviewer', t: '复核人', w: 82, r: r => r.reviewer || '--' },
-            { k: 'op', t: '联动单据', w: 145, r: r => <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} onClick={e => e.stopPropagation()}>
+            { k: 'op', t: '联动单据', w: 145, r: r => <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, ...NUM_STYLE }} onClick={e => e.stopPropagation()}>
               {r.woId > 0 && <Btn sm kind="link" onClick={() => go(`/biz/order/workorders?id=${r.woId}`)}>{r.woCode || `工单 #${r.woId}`}</Btn>}
               {r.alarmId > 0 && <Btn sm kind="link" onClick={() => go(`/biz/work/alarms?status=all&id=${r.alarmId}`)}>预警 #{r.alarmId}</Btn>}
               {!r.woId && !r.alarmId && <span className="biz-muted">--</span>}
@@ -323,7 +445,7 @@ function VisionEventTab({ onRefreshSummary }) {
         <Btn kind="soft" onClick={() => go('/ai/vision')}>前往 AI 视觉驾驶舱 ›</Btn>
       </>}
     >
-      <dl className="biz-desc">
+      <dl className="biz-desc" style={NUM_STYLE}>
         <div><dt>厂站</dt><dd>{sel.plantName || `#${sel.plantId}`}</dd></div>
         <div><dt>区域位置</dt><dd>{sel.location || '--'}</dd></div>
         <div><dt>摄像头</dt><dd>{sel.cameraName || '--'}</dd></div>
