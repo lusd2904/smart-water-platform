@@ -1,9 +1,8 @@
 import React, { useMemo, useState } from 'react'
-import { HudChart, HudDeepLink } from '../../../components/hud'
+import { HudChart } from '../../../components/hud'
 import { fmt } from '../../../components/ui'
 import { fullCost } from '../common'
 import { costBreakdown, number, scoreBenchmark, supplyForRegion, sumKnown } from './models'
-import PlantDrill from './PlantDrill'
 import './pro.css'
 
 const DIMENSIONS = ['供水产销差控制', '吨水全成本', '出水综合达标率', '单位绿电与低碳指数']
@@ -73,8 +72,7 @@ export default function BenchmarkRadar({ rows, currentId, onSelect, costData, re
   }, [cur, entities])
   return <div className="pro-benchmark-radar">
     <div className="pro-toolbar"><div className="pro-toggle">{[['region', '区域'], ['plant', '厂站']].map(([key, label]) => <button key={key} aria-pressed={level === key} onClick={() => setLevel(key)}>{label}</button>)}</div>
-      {cur && (level === 'plant' ? <PlantDrill plantId={cur.id}>厂站钻取</PlantDrill> : <HudDeepLink inline to="/cockpit/region" params={{ regionId: cur.id }}>区域钻取</HudDeepLink>)}
-      <HudDeepLink inline to="/biz/assess/score" params={cur ? level === 'plant' ? { plantId: cur.id } : { regionId: cur.id } : {}}>绩效办理</HudDeepLink>
+      {cur && <span>{level === 'region' ? '当前区域' : '当前厂站'}：<b style={{ color: '#55dff3' }}>{cur.name}</b></span>}
     </div>
     {option ? <HudChart option={option} style={{ minHeight: 160 }} /> : <div className="hud-empty">{rows ? '当前范围无可对标对象，可切换厂站视图' : '正在读取经营指标…'}</div>}
     <div className="pro-benchmark-select">{entities.map(r => <button key={r.id} className={r.id === cur?.id ? 'active' : ''} onClick={() => level === 'region' ? setRegionId(r.id) : onSelect(r.id)}>{r.name}</button>)}</div>

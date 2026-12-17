@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { api, http, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable } from '../../components/ui'
-import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv, HudDeepLink, HudTag } from '../../components/hud'
+import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv, HudTag } from '../../components/hud'
 import { ck } from './api'
 import { RANGES, rangeDays, LIMITS_KEYS, byPlantMap, todayStr } from './common'
 import { CtxBar } from './widgets'
@@ -25,22 +25,6 @@ const processOf = r => {
   if (raw.includes('MBR')) return 'AAO+MBR'
   if (raw.includes('AAO') || raw.includes('OXDITCH')) return '改良AAO'
   return '其他工艺'
-}
-
-function downloadCsv(filename, headers, bodyRows) {
-  const esc = v => {
-    const s = v == null ? '' : String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const lines = [headers.map(esc).join(','), ...bodyRows.map(r => r.map(esc).join(','))]
-  const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 // 对标考核（E 范式：上下文条 + KPI + 2 行面板）：各厂吨水电耗、吨水药耗、出水四项均值/限值占比、负荷率（/metrics/query groupBy=plant）
@@ -105,7 +89,6 @@ export default function Benchmark() {
   const cur = rows?.find(r => r.id === sel)
   const processOptions = ['全部', '改良AAO', 'AAO+MBR', 'AGS', 'MBBR']
   const visibleRows = processFilter === '全部' ? rows : rows?.filter(r => processOf(r) === processFilter)
-  const bxMap = useMemo(() => byPlantMap(bx?.plants), [bx])
   const avg = useMemo(() => {
     if (!rows?.length) return null
     const keys = ['kwh_t', 'drug_t', 'load', 'sludge_t', ...LIMITS_KEYS.map(x => 'r_' + x.k)], o = {}
@@ -169,45 +152,12 @@ export default function Benchmark() {
     { k: 'score', t: '综合得分', r: r => <span className="ck-rank" style={{ color: 'var(--hud-primary)' }}>{fmt(r.score, 1)}</span> },
   ]
   const top1 = rows?.[0]
-  const exportBenchmarkCsv = () => {
-    const list = visibleRows?.length ? visibleRows : rows
-    if (!list?.length) return
-    const rn = RANGES.find(r => r.v === preset)?.n || preset
-    downloadCsv(
-      `厂站对标考核_${rn}_${todayStr()}.csv`,
-      ['排名', '厂站', '统计范围', '工艺路线', '归类工艺', '规模(万m³/d)', '综合评分', '吨水电耗(kWh/m³)', '同工艺电耗行业均值(kWh/m³)', '吨水药耗(g/m³)', '同工艺药耗行业均值(g/m³)', '负荷率(%)', '出水达标率(%)', ...LIMITS_KEYS.map(x => `${x.n}/限值(%)`)],
-      list.map(r => {
-        const procKey = processOf(r)
-        const ref = PROCESS_BENCH[procKey] || INDUSTRY_REF
-        const compRate = bxMap[r.id]?.dailyCompRate
-        return [
-          r.rank ?? '',
-          r.full || r.name,
-          rn,
-          r.process || procKey,
-          procKey,
-          r.capacity ?? '',
-          r.score != null ? r.score.toFixed(1) : '',
-          r.kwh_t != null ? r.kwh_t.toFixed(3) : '',
-          ref.kwh.toFixed(2),
-          r.drug_t != null ? r.drug_t.toFixed(1) : '',
-          String(ref.drug),
-          r.load != null ? r.load.toFixed(1) : '',
-          compRate != null ? Number(compRate).toFixed(1) : '',
-          ...LIMITS_KEYS.map(({ k }) => r['r_' + k] != null ? (r['r_' + k] * 100).toFixed(1) : ''),
-        ]
-      })
-    )
-  }
 
   return <div className="ck-e">
     <CtxBar icon={<Icon n="target" s={15} />} title="厂站对标考核" note={bx?.caliber?.demoScoreNote || '综合得分是演示口径，非考核'}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
       <HudSeg items={[{ k: 'run', t: '运行对标' }, { k: 'group', t: '规模工艺' }, { k: 'yoy', t: '同环比' }, { k: 'assess', t: '正式考核' }]} value={pane} onChange={setPane} />
       <Insights preset={preset} />
-      <button type="button" className="hud-btn sm ghost" onClick={exportBenchmarkCsv} disabled={!rows?.length}>
-        <Icon n="file" s={13} />导出对标 CSV
-      </button>
     </CtxBar>
     <HudKpis>
       <HudKpi k="参评厂站" icon="factory" v={rows ? rows.length : null} n={0} unit="座" sub="统计期内有处理水量" />
@@ -282,7 +232,7 @@ export default function Benchmark() {
     </div>
     <div className="ck-row" style={{ flex: 1.25, gridTemplateColumns: '520px minmax(0,1fr) minmax(0,1fr)' }}>
       <HudPanel title="四维水务经营对标雷达" icon="target" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
-        ext={cur && <><span>综合得分 <b className="ck-num" style={{ color: 'var(--hud-primary)' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span><HudDeepLink inline to="/biz/assess/score" params={{ plantId: cur.id }}>考核明细</HudDeepLink></>}>
+        ext={cur && <span>综合得分 <b className="ck-num" style={{ color: 'var(--hud-primary)' }}>{fmt(cur.score, 1)}</b> · 第 {cur.rank} 名</span>}>
         {rows && !rows.length ? <div className="hud-empty">统计期内暂无数据</div> : rows ? <BenchmarkRadar rows={rows} currentId={sel} onSelect={setSel} costData={costSt.loading ? null : costSt.data} resources={resourcesSt.loading ? null : resourcesSt.data} regionData={regionsSt.loading ? null : regionsSt.data} supply={supplySt.loading ? null : supplySt.data} plants={plants} flat={flat} ext={extSt.loading ? null : bx} /> : <div className="hud-skel" style={{ flex: 1 }} />}
       </HudPanel>
       <HudPanel title="单项指标对比" icon="chart" bodyStyle={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}

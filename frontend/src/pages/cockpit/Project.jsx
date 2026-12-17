@@ -2,14 +2,13 @@ import { ProjectDelivery } from './P5Insights'
 import InfrastructureBoard from './subpro/InfrastructureBoard'
 import React, { useCallback, useMemo, useState } from 'react'
 import * as echarts from 'echarts/core' // 仅用 graphic 工具；图表注册见 components/ui.jsx
-import { http, useApi } from '../../api'
+import { useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, Drawer } from '../../components/ui'
 import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudDropdown, HudSeg, HudTag, HudAiCard } from '../../components/hud'
 import { ck } from './api'
 import { Load, CtxBar, dstr } from './widgets'
-import { PROJ_TYPES, PROJ_STATUS, PROJ_STATUS_C, todayStr } from './common'
-import { lifecycleNodes } from './subpro/projectModel'
+import { PROJ_TYPES, PROJ_STATUS, PROJ_STATUS_C } from './common'
 import './cockpit.css'
 
 // 项目建设（E 范式）：在建/拟建项目进度看板（详细设计 2.5）
@@ -18,27 +17,9 @@ const TYPE_C = { 提标改造: '#2fb4ff', 管网修复: '#ffb547', 泵站: '#2ee
 const riskC = r => r >= 40 ? '#ff4d4f' : r >= 20 ? '#ffc53d' : '#2ee6a6'
 const isRiskyProject = p => Boolean(p?.delayed || p?.delayRisk > 0)
 
-function downloadCsv(filename, headers, bodyRows) {
-  const esc = v => {
-    const s = v == null ? '' : String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const lines = [headers.map(esc).join(','), ...bodyRows.map(r => r.map(esc).join(','))]
-  const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
 export default function Project() {
   const { ver } = useApp()
   const st = useApi(() => ck.projects(), [ver]), d = st.data
-  const delivery = useApi(() => http.get('/p5/cockpit/projects'), [ver])
-  const details = useMemo(() => new Map((delivery.data?.rows || []).map(p => [p.id, p])), [delivery.data])
   const [view, setView] = useState('priority')
   const [tp, setTp] = useState('')
   const [ps, setPs] = useState('')
@@ -110,28 +91,6 @@ export default function Project() {
   const top = risky[0]
   const chartBody = { display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '6px 10px' }
   const ST_TAG = { 完工: 'green', 验收: 'yellow', 在建: 'blue', 招标: 'gray', 规划: 'gray' }
-  const exportProjectCsv = () => {
-    if (!list.length) return
-    downloadCsv(
-      `项目建设台账_${todayStr()}.csv`,
-      ['项目编号', '项目名称', '所属厂站', '类别', '项目状态', '计划进度(%)', '实际进度(%)', '延期风险分值', '节点状态', '进度判定', '计划完工', '总投资(万元)', '已完成投资(万元)'],
-      list.map(p => [
-        p.code || '',
-        p.name || '',
-        p.plantName || '',
-        p.type || '',
-        p.status || '',
-        p.planProgress != null ? Number(p.planProgress).toFixed(1) : '',
-        p.progress != null ? Number(p.progress).toFixed(1) : '',
-        p.delayRisk != null ? Number(p.delayRisk).toFixed(0) : '',
-        lifecycleNodes(p, details.get(p.id)).map(n => `${n.label}:${n.status}`).join(' / '),
-        p.delayed ? '滞后/超期' : p.delayRisk >= 40 ? '高延期风险' : p.delayRisk > 0 ? '关注风险' : '正常推进',
-        dstr(p.planEnd),
-        p.budget != null ? Number(p.budget).toFixed(1) : '',
-        p.spent != null ? Number(p.spent).toFixed(1) : '',
-      ])
-    )
-  }
 
   return <div className="ck-e ck-project">
     <CtxBar icon={<Icon n="building" s={15} />} title="项目建设" note="重点基建里程碑与移交推演 · 台账可查看项目详情">
@@ -154,9 +113,6 @@ export default function Project() {
         <Icon n="alert" s={13} />仅看滞后/延期风险项目 ({riskyFilterCount})
       </button>
       <ProjectDelivery list={list} />
-      <button type="button" className="hud-btn sm ghost" onClick={exportProjectCsv} disabled={!list.length}>
-        <Icon n="file" s={13} />导出项目台账 CSV
-      </button>
     </CtxBar>
     <HudKpis>
       <HudKpi k="项目总数" icon="folder" v={d ? s.count : null} n={0} unit="个" sub={d ? `在建 ${s.byStatus?.['在建'] || 0} · 规划/招标 ${(s.byStatus?.['规划'] || 0) + (s.byStatus?.['招标'] || 0)}` : ''} />
