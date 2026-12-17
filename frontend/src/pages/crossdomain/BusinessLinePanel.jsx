@@ -1,6 +1,80 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { deepLink } from '../../components/hud'
 import { crossdomainApi } from './api'
+
+const NODE_TWIN_ROUTES = {
+  water_plant: { path: '/supply/source', label: '供水制水孪生', view: 'plant' },
+  source: { path: '/supply/source', label: '水源取水孪生', view: 'raw' },
+  raw_pump: { path: '/supply/source', label: '原水泵站孪生', view: 'raw' },
+  user_zone: { path: '/supply/leak', label: '分区漏损孪生' },
+  pumphouse: { path: '/supply/secondary', label: '二供泵房孪生' },
+  plant: { path: '/wwtp/twin', label: '污水厂孪生' },
+  pump: { path: '/drainage/pump', label: '排水泵站孪生' },
+  storage: { path: '/drainage/pump', label: '调蓄设施孪生' },
+  outfall: { path: '/drainage/outfall', label: '排口河道孪生' },
+  cso: { path: '/drainage/outfall', label: '溢流口孪生' },
+}
+
+export function resolveNodeTwinTarget(node) {
+  if (!node) return null
+  const spec = NODE_TWIN_ROUTES[node.type]
+  const fallback = node.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch'
+  const path = spec?.path || fallback
+  const params = {
+    id: node.sourceId ?? node.id,
+    nodeId: node.id,
+    name: node.name,
+  }
+  if (spec?.view) params.view = spec.view
+  if (node.type === 'user_zone' && node.sourceId != null) params.dmaId = node.sourceId
+  if (node.plantId != null) params.plantId = node.plantId
+  else if (node.type === 'plant' && (node.sourceId ?? node.id) != null) params.plantId = node.sourceId ?? node.id
+  return {
+    path,
+    label: spec?.label || '专题孪生',
+    href: deepLink(path, params, '/cockpit/crossdomain'),
+  }
+}
+
+export function SelectedNodeDeepLinks({ node }) {
+  const navigate = useNavigate()
+  if (!node) return null
+  const twin = resolveNodeTwinTarget(node)
+  const dispatchHref = deepLink(
+    '/biz/order/dispatch',
+    {
+      domain: node.domain,
+      type: node.type,
+      nodeId: node.id,
+      plantId: node.plantId ?? node.sourceId,
+      targetName: node.name,
+    },
+    '/cockpit/crossdomain',
+  )
+  return (
+    <>
+      {twin && (
+        <button
+          type="button"
+          className="cd-node-deep-btn primary"
+          title={`跳转到 ${twin.label}（${twin.path}）`}
+          onClick={() => navigate(twin.href)}
+        >
+          进入该设施专题孪生 ↗
+        </button>
+      )}
+      <button
+        type="button"
+        className="cd-node-deep-btn"
+        title="下钻业务调度台账"
+        onClick={() => navigate(dispatchHref)}
+      >
+        下钻调度台账 ↗
+      </button>
+    </>
+  )
+}
 
 const STATUS = {
   recent_samples: ['近期有读数', 'observed'],
