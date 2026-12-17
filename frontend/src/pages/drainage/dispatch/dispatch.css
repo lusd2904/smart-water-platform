@@ -51,6 +51,22 @@
   white-space: nowrap;
 }
 
+.drh-dispatch-empty {
+  margin: auto 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(148, 163, 184, .22);
+  border-radius: 8px;
+  background: rgba(8, 20, 38, .56);
+  color: #b7cde3;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.drh-dispatch-empty.is-steady {
+  border-color: rgba(52, 211, 153, .28);
+  background: linear-gradient(135deg, rgba(6, 95, 70, .2), rgba(8, 32, 48, .5));
+  color: #c7f9e4;
+}
+
 .drh-caliber-pop-block {
   display: flex;
   flex-direction: column;

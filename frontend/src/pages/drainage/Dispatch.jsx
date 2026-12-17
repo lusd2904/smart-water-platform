@@ -165,7 +165,7 @@ export default function Dispatch() {
   const rainN = (view.rainPoints || []).filter(p => (rainMode === 'p1' ? p.w1 : p.w6) != null).length
   const leftCols = <LeftColumn ov={data.ov} plants={view.plants} pumps={view.pumps} sel={sel} onPick={next => onSelect(next, stageMode === 'gis')} />
   const rightCols = <>
-    <DispatchMetaPanel plants={view.plants} constraints={data.ov.data?.constraintCheck} />
+    <DispatchMetaPanel plants={view.plants} constraints={data.ov.data?.constraintCheck} overview={data.ov.data} />
     <StormSimLinkageCard storm={storm} />
     <RightColumn ov={data.ov} chain={chain} sel={sel} onPick={next => onSelect(next, stageMode === 'gis')} />
   </>

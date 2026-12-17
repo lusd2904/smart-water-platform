@@ -36,7 +36,7 @@ function wanTick(v) {
   return sign + trimFixed(Math.round(a * 10) / 10, 1)
 }
 
-const TICK_LABEL = { color: '#88a9ca', fontSize: 10, margin: 4, formatter: wanTick }
+const TICK_LABEL = { color: '#b7cde3', fontSize: 11, margin: 4, formatter: wanTick }
 const qualityText = q => ({ measured: '实测', estimated: '推算', missing: '缺测', stale: '过期', partial: '部分覆盖' }[q] || q || '缺测')
 const measureText = k => ({ zoneIn: '片区入流', lift: '泵站提升', gravity: '重力直入', plantIn: '进厂', plantOut: '出厂', storage: '调蓄', cso: '溢流', river: '排河' }[k] || k)
 
@@ -76,7 +76,7 @@ function sankeyOption(sk) {
   const raw = sk.nodes.filter(n => used.has(n.name)).map(n => ({ ...n, stage: sankeyStage(n) }))
   if (!raw.length) return null
   const crowded = raw.length > 14
-  const fontSize = raw.length > 28 ? 8 : crowded ? 9 : 10
+  const fontSize = raw.length > 28 ? 9 : crowded ? 10 : 11
   const nodes = raw.map(n => {
     const edge = n.stage === 'zone' || n.stage === 'river'
     const position = n.stage === 'zone' ? 'left' : 'right'
@@ -99,6 +99,7 @@ function sankeyOption(sk) {
     }
   })
   return {
+    animation: false,
     tooltip: {
       ...TIP,
       trigger: 'item',
@@ -149,7 +150,8 @@ function profileOption(cod, nh3) {
   const codData = names.map(n => point(cod || [], n))
   const nh3Data = names.map(n => point(nh3 || [], n))
   return {
-    grid: { left: 4, right: 4, top: 26, bottom: names.length > 5 ? 8 : 2, containLabel: true },
+    animation: false,
+    grid: { left: 34, right: 34, top: 30, bottom: names.length > 5 ? 30 : 18, containLabel: true },
     tooltip: { ...TIP, trigger: 'axis', formatter(params) {
       const list = Array.isArray(params) ? params : [params]
       const rows = list.map(p => {
@@ -161,8 +163,8 @@ function profileOption(cod, nh3) {
       })
       return [list[0]?.axisValueLabel || '', ...rows].filter(Boolean).join('<br/>')
     } },
-    legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
-    xAxis: { type: 'category', data: names, axisLabel: { fontSize: 10, color: '#88a9ca', interval: 0, rotate: names.length > 5 ? 28 : 0 } },
+    legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 6, textStyle: { fontSize: 11, color: '#b7cde3' } },
+    xAxis: { type: 'category', data: names, axisLabel: { fontSize: 11, color: '#b7cde3', interval: 0, rotate: names.length > 5 ? 28 : 0 } },
     yAxis: [
       { type: 'value', splitNumber: 4, axisLabel: TICK_LABEL },
       { type: 'value', splitNumber: 4, splitLine: { show: false }, axisLabel: TICK_LABEL },
@@ -243,10 +245,11 @@ function inflowOption(rows, plant) {
   }
   if (!series.length) return null
   return {
+    animation: false,
     grid: { left: 8, right: 10, top: 24, bottom: 2, containLabel: true },
     tooltip: { ...TIP, trigger: 'axis', confine: true, formatter: inflowTip },
-    legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 6, textStyle: { fontSize: 10, color: '#94b2d0' } },
-    xAxis: { type: 'category', data: cats.map(hourLabel), axisLabel: { fontSize: 10, color: '#88a9ca', hideOverlap: true, alignMinLabel: 'left', alignMaxLabel: 'right' } },
+    legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 6, textStyle: { fontSize: 11, color: '#b7cde3' } },
+    xAxis: { type: 'category', data: cats.map(hourLabel), axisLabel: { fontSize: 11, color: '#b7cde3', hideOverlap: true, alignMinLabel: 'left', alignMaxLabel: 'right' } },
     yAxis: { type: 'value', name: 'm³/h', nameGap: 6, nameTextStyle: { fontSize: 10, color: '#7f9bb8', align: 'left' }, splitNumber: 4, axisLabel: TICK_LABEL },
     series,
   }

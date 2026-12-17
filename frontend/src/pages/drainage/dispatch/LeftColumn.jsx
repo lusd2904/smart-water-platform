@@ -26,7 +26,15 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
   const modeMax = Math.max(1, ...d.modes.map(m => m.n || 0))
   const pumpAt = id => pumps.find(p => sid(p.id) === sid(id))
   const rv = d.riverLevel || {}
-  const qualityTag = q => q && q !== 'measured' ? ` · ${qualityText(q)}` : ''
+  const qualityTag = (q, status) => {
+    const quality = qualityText(q)
+    return quality && q !== 'measured' && quality !== statusText(status) ? ` · ${quality}` : ''
+  }
+  const itemStatusText = item => {
+    if (item.value == null) return '缺测'
+    const status = statusText(item.status)
+    return status === qualityText(item.quality) ? status : `${status}${qualityTag(item.quality)}`
+  }
   const coverage = d.storageInfo?.levelCoverage
   const riverBits = []
   if (rv.available && rv.value != null) {
@@ -56,7 +64,7 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
         ]} />
         {!!d.constraintCheck?.length && <div className="drh-scroll" style={{ maxHeight: 108, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {d.constraintCheck.map(check => <div key={check.plantId} className="drh-hint">
-            <b>{check.plantName}</b>{check.qualified ? ' · 四项同时满足' : ' · 未同时满足'}：{check.items.map(item => `${item.name} ${item.value == null ? '缺测' : `${fmt(item.value, 1)}${item.unit || ''}`} (${statusText(item.status)}${qualityTag(item.quality)})`).join('；')}
+            <b>{check.plantName}</b>{check.qualified ? ' · 四项同时满足' : ' · 未同时满足'}：{check.items.map(item => `${item.name} ${item.value == null ? '缺测' : `${fmt(item.value, 1)}${item.unit || ''}`} (${itemStatusText(item)})`).join('；')}
           </div>)}
         </div>}
       </div>

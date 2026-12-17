@@ -33,6 +33,8 @@ function peakRows(base, draft) {
 
 export default function RightColumn({ ov, chain, sel, onPick }) {
   const suggestions = ov.data?.suggestions || []
+  const checks = ov.data?.constraintCheck || []
+  const steady = checks.length > 0 && checks.every(check => check.qualified === true && check.items?.length > 0 && check.items.every(item => item.value != null && item.status === 'normal'))
   const [page, setPage] = useState(1)
   const [st, setSt] = useState('')
   const [ver, setVer] = useState(0)
@@ -100,7 +102,11 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
       <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {ov.loading ? <div className="hud-skel" style={{ height: 88 }} />
           : ov.error ? <div className="hud-empty">{ov.error}</div>
-            : !suggestions.length ? <div className="hud-empty">暂无。厂负荷、前池、调蓄、降雨同时超约束时，才给出减泵、分流、预降或调蓄建议。</div>
+            : !suggestions.length ? <div className={`drh-dispatch-empty${steady ? ' is-steady' : ''}`} role="status">
+              {steady
+                ? <>当前全网厂站网河运行平稳（无超约束触发），可切换上方暴雨情景开展预演调度；存在约束建议后可一键生成草稿。</>
+                : <>当前暂无可执行建议。请确认工况数据完整，或切换上方暴雨情景开展预演调度。</>}
+              </div>
               : suggestions.map((s, i) => <div key={s.id ?? i} className="drh-draft">
                 <div className="t">{s.conclusion || '暂无结论'}</div>
                 {s.action && <div className="drh-hint">建议：{s.action}</div>}

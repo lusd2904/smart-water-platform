@@ -58,6 +58,25 @@
   font-weight: 600;
 }
 
+.drh-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 1px 7px;
+  border: 1px solid rgba(56, 189, 248, .26);
+  border-radius: 999px;
+  background: rgba(14, 116, 144, .16);
+  color: #a5f3fc;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.drh-meta-pill b { color: #ecfeff; font-size: 11px; font-weight: 650; }
+.drh-meta-pill.is-live { border-color: rgba(52, 211, 153, .3); background: rgba(6, 95, 70, .2); color: #a7f3d0; }
+.drh-meta-pill.is-live b { color: #d1fae5; }
+.drh-meta-pill.is-muted { border-color: rgba(148, 163, 184, .2); background: rgba(51, 65, 85, .22); color: #a8bacd; }
+
 .drh-meta-select select {
   max-width: 120px;
   height: 22px;
@@ -205,6 +224,9 @@
   border-color: rgba(56, 189, 248, .34);
   background: rgba(7, 22, 42, .72);
 }
+
+.drh-meta-missing-group { grid-column: 1 / -1; }
+.drh-meta-missing-item { display: block; }
 
 .drh-meta-row-sum {
   display: flex;

@@ -69,7 +69,7 @@ function conditionRule(item) {
   return (item.key === 'storage' ? '≤ ' : '≥ ') + fmt(item.limit, 1) + (item.unit || '')
 }
 
-export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
+export default function DispatchMetaPanel({ plants = [], constraints = [], overview }) {
   const [selectedPlantId, setSelectedPlantId] = useState('')
   const [ruleState, setRuleState] = useState({ data: null, loading: false })
   const availablePlants = Array.isArray(ruleState.data?.plants) ? ruleState.data.plants : plants.filter(item => item?.id != null)
@@ -79,10 +79,18 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
     : responsePlantId || String(availablePlants[0]?.id ?? '')
   const check = constraints.find(item => String(item.plantId) === plantId)
   const metrics = dispatchMetrics(ruleState.data?.metrics)
+  const headlineMetrics = [
+    ['调蓄可用容积率', overview?.storageRate, '%'],
+    ['进厂小时水量', metrics.inlet_hourly.value, 'm³/h'],
+    ['负荷率', metrics.load_rate.value, '%'],
+  ].filter(([, value]) => validNumber(value))
+  const visibleMetrics = METRIC_DEFS.filter(([key]) => validNumber(metrics[key].value))
+  const missingMetrics = METRIC_DEFS.filter(([key]) => !validNumber(metrics[key].value))
   const items = Array.isArray(check?.items) ? check.items : []
   const allMeasured = items.length > 0 && items.every(item => sourceForCondition(item) === 'measured' && item.quality !== 'stale')
   const conjunctionHit = check?.qualified === true && check?.estimated !== true && allMeasured && items.every(item => item.exceeded === true)
   const anyExceeded = items.some(item => item.exceeded === true && sourceForCondition(item) !== 'missing' && item.quality !== 'stale')
+  const conditionStable = items.length > 0 && items.every(item => sourceForCondition(item) !== 'missing' && item.quality !== 'stale' && item.exceeded !== true)
 
   useEffect(() => {
     let alive = true
@@ -99,7 +107,7 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
     ? <HudTag c="red">四项联调命中</HudTag>
     : anyExceeded
       ? <HudTag c="amber">单项触线 · 关注研判</HudTag>
-      : !items.length
+      : !conditionStable
         ? <HudTag c="gray">工况待接入</HudTag>
         : <HudTag c="green">工况平稳</HudTag>
 
@@ -152,9 +160,16 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
               {availablePlants.map(item => <option key={item.id} value={String(item.id)}>{item.short || item.name || '厂站 ' + item.id}</option>)}
             </select>
           </label>}
-          <span className="drh-meta-fact">版本 <b>{ruleState.loading ? '读取中' : active?.version != null ? 'v' + active.version : '缺测'}</b></span>
-          <span className="drh-meta-fact">生效 <b>{timeText(active?.effectiveFrom)}</b></span>
-          <span className="drh-meta-fact">维护 <b>{active?.updater || '缺测'}</b></span>
+          <HudTag c={conditionStable ? 'green' : anyExceeded ? 'amber' : 'cyan'}>
+            当前工况 · {conditionStable ? '运行平稳' : anyExceeded ? '关注研判' : '待接入'}
+          </HudTag>
+          <span className={`drh-meta-pill${active?.version == null ? ' is-muted' : ''}`}
+            title={`生效时间：${timeText(active?.effectiveFrom)} · 维护人：${active?.updater || '未提供'}`}>
+            规则版本 <b>{ruleState.loading ? '读取中' : active?.version != null ? 'v' + active.version : '待接入'}</b>
+          </span>
+          {headlineMetrics.length ? headlineMetrics.map(([label, value, unit]) => <span className="drh-meta-pill is-live" key={label}>
+            {label} <b>{fmt(value, 1)}{unit}</b>
+          </span>) : <span className="drh-meta-pill is-muted">核心指标待接入</span>}
         </div>
 
         <div className="drh-meta-strategy" aria-label="当前工况命中规则">
@@ -190,25 +205,33 @@ export default function DispatchMetaPanel({ plants = [], constraints = [] }) {
           </span>
         </div>
         <div className="drh-meta-list">
-          {METRIC_DEFS.map(([key, label, unit]) => {
+          {visibleMetrics.map(([key, label, unit]) => {
             const item = metrics[key]
-            const missing = item.value == null || item.source === 'missing'
-            const srcKey = missing ? 'missing' : (item.source || 'missing')
+            const srcKey = item.source || 'missing'
             return <details className="drh-meta-row" key={key}>
               <summary className="drh-meta-row-sum">
                 <span className="drh-meta-name-wrap">
                   <i className={`drh-meta-dot is-${srcKey}`} title={SOURCE_TEXT[srcKey] || '缺测'} aria-hidden="true" />
                   <span className="drh-meta-name" title={label}>{label}</span>
                 </span>
-                {missing
-                  ? <span className="drh-meta-miss">缺测</span>
-                  : <span className="drh-meta-value num">{fmt(item.value, 2)}<small>{unit}</small></span>}
+                <span className="drh-meta-value num">{fmt(item.value, 2)}<small>{unit}</small></span>
               </summary>
               <div className="drh-meta-source">
                 source：{item.source}（{SOURCE_TEXT[item.source] || '缺测'}）{item.origin ? ' · 来源：' + item.origin : ''} · isDemo：{item.isDemo == null ? '未提供' : item.isDemo ? '是' : '否'} · asOf：{timeText(item.asOf)}
               </div>
             </details>
           })}
+          {!!missingMetrics.length && <details className="drh-meta-row drh-meta-missing-group">
+            <summary className="drh-meta-row-sum">
+              <span className="drh-meta-name-wrap"><i className="drh-meta-dot is-missing" aria-hidden="true" />
+                <span className="drh-meta-name">未接入 / 缺测指标</span></span>
+              <span className="drh-meta-miss">{missingMetrics.length} 项</span>
+            </summary>
+            <div className="drh-meta-source">{missingMetrics.map(([key, label]) => {
+              const item = metrics[key]
+              return <span key={key} className="drh-meta-missing-item">{label}：缺测 · source：{item.source} · asOf：{timeText(item.asOf)}</span>
+            })}</div>
+          </details>}
         </div>
       </div>
     </div>
