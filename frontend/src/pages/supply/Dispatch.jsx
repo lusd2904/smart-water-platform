@@ -4,7 +4,7 @@ import { t29supfNumber, t29supfSum, t29supfMax } from './t29supf'
 import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfBar as HudBar, T29supfKv as HudKv } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
 // 供水调度（T25）：X49 原水四类调度(指挥/日常/模拟/紧急) + S09 历史需水预测误差与多方案对比 +
-// S10 应急与备用水源 Map3D 联动；全页仅做只读方案模拟与调度指令草稿生成（不写 PLC）
+// S10 应急与备用水源 Map3D 联动；全页仅做只读方案模拟与调度态势展示（不写 PLC/不建单）
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { DataTable, Pager, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudTag, HudAlertList } from '../../components/hud'
@@ -15,30 +15,11 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import EightMapsBar from './EightMapsBar'
 import DemandDispatch, { DispatchNavigator } from './pro/DemandDispatch'
 import { number as engNumber, planReservoir } from './pro/engineering'
-import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supLoadColor, SUP_C,
   SUP_LEGEND, supGrad, supTimeAxis, supValAxis, supLine, supLimit, supTs,
 } from './common'
 import { SupPanelMap3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD_PANEL } from './stage3d'
-
-const STORM_TIERS = [
-  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
-  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
-  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
-  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
-  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
-  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
-]
-const resolveStormTier = (rainMmH = 0) => {
-  const r = Number(rainMmH) || 0
-  if (r <= 0) return STORM_TIERS[0]
-  if (r < 15) return STORM_TIERS[1]
-  if (r < 30) return STORM_TIERS[2]
-  if (r < 45) return STORM_TIERS[3]
-  if (r < 70) return STORM_TIERS[4]
-  return STORM_TIERS[5]
-}
 
 export const SUP_DISP_ST = { draft: ['gray', '草稿·待审核'], issued: ['blue', '已下发'], executing: ['orange', '执行中'], done: ['green', '已完成'], rejected: ['red', '已驳回'] }
 const DISP_LV = { draft: 3, issued: 2, executing: 2, rejected: 1 }
@@ -56,28 +37,6 @@ const touPeriod = hour => {
   if (hour >= 0 && hour < 8) return '谷电'
   if ((hour >= 8 && hour < 12) || (hour >= 17 && hour < 21)) return '峰电'
   return '平电'
-}
-const fmtHourSlot = (ts, fallbackHour) => {
-  if (ts == null) return `${String(fallbackHour).padStart(2, '0')}:00`
-  const dt = new Date(ts)
-  const pad = n => String(n).padStart(2, '0')
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:00`
-}
-const csvCell = value => {
-  const text = value == null ? '' : String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-const downloadCsv = (filename, headers, rows) => {
-  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function EmergencyMapPanel({ em, rawPipes }) {
@@ -151,13 +110,11 @@ function EmergencyMapPanel({ em, rawPipes }) {
 }
 
 export default function Dispatch() {
-  const [ver, setVer] = useState(0)
   const [rawMode, setRawMode] = useState('command') // command | daily | simulate | emergency
   const ov = useApi(() => supApi.dispatch(), [])
   const enh = useApi(() => supApi.dispatchEnhanced(), [])
   const raw = useApi(() => supApi.rawWater(), [])
   const perm = usePerm(supApi.perm)
-  const caps = perm.caps || {}
 
   const d = ov.data
   const ed = enh.data
@@ -167,25 +124,14 @@ export default function Dispatch() {
   const cur = plants.find(p => p.id === sel) || plants.at(0)
   const [st, setSt] = useState('')
   const [page, setPage] = useState(1)
-  const orders = useApi(() => supApi.dispOrders({ page, size: 6, status: st }), [page, st, ver])
+  const orders = useApi(() => supApi.dispOrders({ page, size: 6, status: st }), [page, st])
 
   // S09/X49 只读模拟参数
   const [simCfg, setSimCfg] = useState({ pressDeltaMpa: 0.02, valleyCutPump: true, useBackupSource: false, backupRatioPct: 20 })
   const [simRes, setSimRes] = useState(null)
   const [simBusy, setSimBusy] = useState(false)
 
-  const [busy, setBusy] = useState(false)
-  const [ask, setAsk] = useState(null)
-  const [confirmDraft, setConfirmDraft] = useState(null)
-  const [emergencyPlanId, setEmergencyPlanId] = useState(null)
-  const [drafted, setDrafted] = useState({})
   const [hideSide, setHideSide] = useState(false)
-  const [stormOpen, setStormOpen] = useState(false)
-  const storm = useStormSim()
-  const stormRain = Number(storm.state?.rainMmH) || 0
-  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
-  const stormTier = resolveStormTier(stormRain)
-  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
   const [toast, say] = useSupToast()
 
   const runSim = cfg => {
@@ -206,18 +152,6 @@ export default function Dispatch() {
   const fPeak = fVals.length ? t29supfMax(fVals) : null
   const peakRate = capH > 0 && fPeak != null ? fPeak / capH * 100 : null
   const minP = plants.filter(p => p.minPress != null).reduce((a, p) => (!a || p.minPress < a.minPress ? p : a), null)
-
-  const draftTargets = (reason, targets, key) => {
-    if (busy || !targets?.length) return
-    setBusy(true)
-    supApi.dispCreate({ reason, fromAi: true, targets })
-      .then(r => {
-        say(`已起草调度指令 ${(r || []).map(o => o.code).join('、')}，待集团审核下发`)
-        if (key != null) setDrafted(x => ({ ...x, [key]: (r || []).map(o => o.code).join('、') || true }))
-        setSt(''); setPage(1); setVer(v => v + 1)
-      })
-      .catch(e => say('起草失败：' + e.message, true)).finally(() => { setBusy(false); setAsk(null); setConfirmDraft(null) })
-  }
 
   const plantO = useMemo(() => cur && {
     animation: false, grid: { left: 52, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
@@ -254,10 +188,6 @@ export default function Dispatch() {
   const lowP = minP?.minPress != null && minP.minPress < PRESS_MIN
   const fcEval = ed?.forecastEval || {}
   const em = ed?.emergency || {}
-  const selectedEmergencyPlan = (em.plans || []).find(plan => String(plan.id) === String(emergencyPlanId))
-  useEffect(() => {
-    if (emergencyPlanId == null && em.plans?.length) setEmergencyPlanId(em.plans.at(0)?.id)
-  }, [emergencyPlanId, em.plans])
 
   const dispatchPlanInfo = useMemo(() => {
     const hours = tsF.map(asPlanTs)
@@ -305,37 +235,6 @@ export default function Dispatch() {
     }
   }, [cur, tsF, ed?.plans])
 
-  const exportDispatchCsv = () => {
-    if (!dispatchPlanInfo) { say('当前水厂缺少完整 24h 预测或液位参数，暂无法导出调度方案 CSV', true); return }
-    const headers = ['时段(0-23h)', '对应时刻', '电价时段(参考)', '逐时需水量(m³/h)', '优化供水量(m³/h)', '蓄放水变化(m³/h)', '清水池水位变化(m)', '小时末水位(m)', '清水池储量(m³)', '是否满足安全液位窗约束']
-    const rows = dispatchPlanInfo.rows.map(r => [
-      r.hour,
-      fmtHourSlot(r.ts, r.hour),
-      r.period,
-      r.demand.toFixed(1),
-      r.supply.toFixed(1),
-      r.delta.toFixed(1),
-      r.levelDelta.toFixed(3),
-      r.levelAfter.toFixed(3),
-      r.storage.toFixed(1),
-      r.unsafe ? '否(越限)' : '是',
-    ])
-    const day = new Date().toISOString().slice(0, 10)
-    const tag = String(cur?.code || cur?.name || 'plant').replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
-    downloadCsv(`dispatch_24h_plan_${tag}_${day}.csv`, headers, rows)
-    say(`已导出 ${cur?.name || '当前水厂'} 24h 调度方案 CSV（24 条逐时记录）`)
-  }
-
-  const op = (s, i) => {
-    if (drafted[i]) return <><HudTag c="green">已起草 · 待审核</HudTag><span className="sup-mute sup-ell" style={{ maxWidth: 160 }}>{drafted[i]}</span></>
-    if (!caps.dispCreate) return <span className="sup-hint">当前角色（{perm.levelName || '--'}）不可起草，需区域级及以上</span>
-    if (ask === i) return <>
-      <button className="hud-btn ai sm" disabled={busy} onClick={() => draftTargets(s.conclusion, s.targets.map(t => ({ type: t.type, id: t.id, command: t.command })), i)}>{busy ? '提交中…' : '确认生成草稿'}</button>
-      <button className="hud-btn ghost sm" disabled={busy} onClick={() => setAsk(null)}>取消</button>
-    </>
-    return <button className="hud-btn ai sm" disabled={busy} onClick={() => setAsk(i)}>采纳 · 生成草稿</button>
-  }
-
   const evalCols = [
     { k: 'statDate', t: '日期' },
     { k: 'forecastM3d', t: '预测 m³', r: r => <span className="num">{fmt(r.forecastM3d, 0)}</span> },
@@ -345,7 +244,6 @@ export default function Dispatch() {
   ]
 
   const emCols = [
-    { k: 'select', t: '选择', r: r => <button type="button" className={'hud-btn sm' + (String(r.id) === String(emergencyPlanId) ? ' on' : '')} onClick={() => setEmergencyPlanId(r.id)}>{String(r.id) === String(emergencyPlanId) ? '已选' : '选此预案'}</button> },
     { k: 'name', t: '应急预案(S10)', r: r => <span className="sup-ell" style={{ maxWidth: 130 }}>{r.name}<T29supfMeta meta={r} /></span> },
     { k: 'backupSourceName', t: '备用水源' },
     { k: 'availWanM3', t: '可用万m³', r: r => <span className="num t-aqua">{fmt(r.availWanM3, 0)}</span> },
@@ -377,29 +275,13 @@ export default function Dispatch() {
       <DispatchNavigator />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <T29supfMeta data={d} label="数据口径" />
-        <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
         <button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button>
       </div>
     </div>
-    {((stormActive && rawMode !== 'emergency') || stormOpen) && <div className="sup-8bar" style={{ flex: 'none', justifyContent: 'space-between', borderColor: 'rgba(56,189,248,.45)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
-        <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
-        <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · {stormTier.peak} · 厂负荷推演 +{Math.round(storm.hydraulics?.dispatch?.plantLoadBoostPct || 0)}% · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · 村镇{stormTier.rural}（不覆盖真实预测误差与调度指令）</span>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-        {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
-        {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
-      </div>
-    </div>}
     <div className={'sup-grid sup-disp-grid' + (hideSide ? ' hide-side' : '')}>
       {rawMode === 'emergency' ? <>
         <EmergencyMapPanel em={ed?.emergency} rawPipes={raw.data?.rawPipes} />
-        <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}
-          ext={caps.dispCreate && cur && selectedEmergencyPlan && <button className="hud-btn ai sm" disabled={busy}
-            onClick={() => setConfirmDraft({ key: 'em_0', title: '应急切换草稿', plantName: cur.name, sourceName: selectedEmergencyPlan.backupSourceName, reason: `应急调度启动：启用 ${selectedEmergencyPlan.backupSourceName}（可用 ${fmt(selectedEmergencyPlan.availWanM3, 0)} 万m³）`, targets: [{ type: 'plant', id: cur.id, command: `紧急切换至 ${selectedEmergencyPlan.backupSourceName} 并启动应急加压 ${selectedEmergencyPlan.emergencyBoosters} 套` }] })}>
-            {drafted.em_0 ? '已起草 ' + drafted.em_0 : '生成应急切换草稿'}
-          </button>}>
+        <HudPanel title="备用水源与应急加压预案台账(S10)" icon="shield" style={{ gridColumn: 'span 2' }}>
           <T29supfMeta meta={em} /><div className="sup-tb"><DataTable columns={emCols} rows={em.plans} rowKey="id" /></div>
         </HudPanel>
       </> : rawMode === 'simulate' ? <>
@@ -430,9 +312,7 @@ export default function Dispatch() {
         </HudPanel>
       </> : <>
         <HudPanel title={rawMode === 'daily' ? '需水预测误差评估(S09) · 全域 24h 负荷' : '需水预测削峰填谷 · 清水池安全蓄水窗'}
-          icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}
-          ext={<button type="button" className="hud-btn sm" disabled={!dispatchPlanInfo} onClick={exportDispatchCsv}
-            title={dispatchPlanInfo ? `导出 ${cur?.name || '当前水厂'} 0~23h 质量守恒调度方案` : '缺少完整 24h 预测或液位参数'}>导出 24h 调度方案 CSV</button>}>
+          icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ flex: 1, minHeight: 0 }}>
             {rawMode === 'daily'
               ? <div className="sup-tb"><DataTable columns={evalCols} rows={(fcEval.records || []).slice(0, 12)} rowKey="id" /></div>
@@ -474,10 +354,6 @@ export default function Dispatch() {
               <div>24h 总电耗：<b className="num">{fmt(pl.totalKwh, 0)} kWh</b>（{fmt(pl.kwhPerM3, 3)}/m³）</div>
               <div>较基准节电：<b className="num" style={{ color: saveColor }}>{fmt(pl.savePct, 1)}%</b></div>
               <div className="sup-mute">{pl.summary}</div>
-              {pl.draftTarget?.id && caps.dispCreate && <button className="hud-btn ai sm" disabled={busy}
-                onClick={() => draftTargets(pl.name + '：' + pl.summary, [{ type: pl.draftTarget.type, id: pl.draftTarget.id, command: pl.draftTarget.command }], 'plan_' + pl.key)}>
-                {drafted['plan_' + pl.key] ? '已起草 ' + drafted['plan_' + pl.key] : '采纳方案生成草稿'}
-              </button>}
             </div>
             })}
           </div>
@@ -497,30 +373,24 @@ export default function Dispatch() {
       </>}
 
       {!hideSide && <div className="sup-col" style={{ gridRow: '1 / span 2', gridColumn: 3 }}>
-        <HudPanel title="AI 调度指挥(仅生成草稿)" ai flex={1.2} ext={<span className="sup-ext">{d ? `${sugs.length} 条 · 起草后人工审核` : ''}</span>}>
+        <HudPanel title="AI 调度研判(只读)" ai flex={1.2} ext={<span className="sup-ext">{d ? `${sugs.length} 条建议` : ''}</span>}>
           {simRes && rawMode === 'simulate' && <div className="sup-card on" style={{ marginBottom: 8 }}>
             <div className="t"><b>当前模拟推演结果</b><T29supfVerdict value={simRes.safeCheck} good="安全通过" bad="压力越限" /></div>
             <div className="d">{simRes.suggestedCmd}</div>
             <div className="d">节电 {fmt(simRes.savePct, 1)}% · {simRes.safeDetail}</div>
-            {caps.dispCreate && cur && simRes.safeCheck === true && <button className="hud-btn ai sm" style={{ marginTop: 6 }} disabled={busy}
-              onClick={() => setConfirmDraft({ key: 'sim', title: '模拟调度草稿', plantName: cur.name, sourceName: simCfg.useBackupSource ? selectedEmergencyPlan?.backupSourceName || '未指定备用水源' : '当前水源', reason: '模拟调度推演采纳', targets: [{ type: 'plant', id: cur.id, command: simRes.suggestedCmd }] })}>
-              {drafted.sim ? '已起草 ' + drafted.sim : '采纳模拟参数生成草稿'}
-            </button>}
           </div>}
           {!d ? loading(ov, '研判中…') : !sugs.length ? <div className="hud-empty">缺少可信历史与预测模型，暂无调度建议</div>
             : sugs.map((s, i) => <SupAi key={i} ai={s} style={{ marginBottom: 8 }}
-              extra={<>{op(s, i)}<span className="sup-mute sup-ell" style={{ maxWidth: 180 }}>{(s.targets || []).map(t => t.name).join('、')}</span></>} />)}
+              extra={s.targets?.length ? <span className="sup-mute sup-ell" style={{ maxWidth: 220 }}>{s.targets.map(t => t.name).join('、')}</span> : null} />)}
         </HudPanel>
         <HudPanel title="调度指令（只读）" icon="dispatch" flex={1}
           ext={<SupSeg value={st} onChange={v => { setSt(v); setPage(1) }} options={[['', '全部'], ['draft', '待审核'], ['issued', '已下发'], ['executing', '执行中'], ['done', '已完成']]} />}>
           {orders.error ? <div className="hud-empty">{orders.error}</div> : <>
-            <HudAlertList items={orderItems} empty="暂无调度指令" act={a => supStatusTag(SUP_DISP_ST, a.status)}
-              deep={{ to: '/biz/order/dispatch', params: { status: st }, text: '去业务系统审核下发调度指令' }} />
+            <HudAlertList items={orderItems} empty="暂无调度指令" act={a => supStatusTag(SUP_DISP_ST, a.status)} />
             {orders.data?.total > 6 && <Pager page={page} size={6} total={orders.data.total} onChange={setPage} />}
           </>}
         </HudPanel>
       </div>}
     </div>
-    {confirmDraft && <div role="dialog" aria-modal="true" aria-label="确认生成调度草稿" style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'grid', placeItems: 'center', background: 'rgba(1,8,20,.76)' }}><div style={{ minWidth: 320, padding: 20, border: '1px solid rgba(56,189,248,.45)', borderRadius: 12, background: '#07172b', boxShadow: '0 18px 54px rgba(0,0,0,.55)' }}><b>{confirmDraft.title}</b><p>目标水厂：{confirmDraft.plantName}</p><p>备用源：{confirmDraft.sourceName}</p><div><button className="hud-btn ai sm" disabled={busy} onClick={() => draftTargets(confirmDraft.reason, confirmDraft.targets, confirmDraft.key)}>确认生成草稿</button><button className="hud-btn ghost sm" disabled={busy} onClick={() => setConfirmDraft(null)}>取消</button></div></div></div>}
   </div>
 }
