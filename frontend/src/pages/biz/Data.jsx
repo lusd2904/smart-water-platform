@@ -6,8 +6,9 @@ import React, { useMemo, useState } from 'react'
 import { http, api } from '../../api'
 import { Chart } from '../../components/ui'
 import GovernanceWorkbench from './data/GovernanceWorkbench'
+import { exportCsv, NUM_STYLE } from './ReportMonthly'
 import {
-  biz, useLoad, useQS, useAct, useBiz, Card, Tag, Btn, Loading, Empty, Table, Pager, Drawer, Select, Search, askText, fmtN, fmtT, light, BizIcon } from './kit'
+  biz, useLoad, useQS, useAct, useBiz, Card, Tag, Btn, Loading, Empty, Table, Pager, Drawer, Select, Search, askText, fmtN, fmtT, today, toast, light, BizIcon } from './kit'
 
 export default function Data({ sub }) {
   const pages = { asset: Asset, quality: Quality, metric: Metric, share: Share, ops: Ops }
@@ -38,8 +39,83 @@ const SEC_COLOR = { 公开: '#52c41a', 内部: '#1677ff', 敏感: '#fa8c16' }
 const SRC_KINDS = ['SCADA', 'IoT', '视频', '化验', '外部']
 const TOPICS = ['水质', '设备', '能耗', '安全', '运营', '气象']
 const DIMS = ['完整性', '准确性', '及时性', '一致性', '唯一性']
+const ANOMALY_RULES = ['缺测', '超量程', '跳变', '死数']
+const ANOMALY_RULE_FILTERS = [...ANOMALY_RULES, '其他']
+const ANOMALY_TAG_COLOR = { 缺测: 'red', 超量程: 'orange', 跳变: 'purple', 死数: 'blue', 其他: 'gray' }
 const JOB_KINDS = ['采集', '清洗', '计算', '同步', '上报', '备份']
 const AGG = { sum: '求和', avg: '平均', max: '最大', min: '最小' }
+
+const csvVal = v => (v == null || v === '' ? '--' : v)
+const numVal = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+
+function classifyAnomalyRule(row, rule) {
+  const explicit = row?.anomalyType || row?.ruleCategory || row?.ruleType
+  if (ANOMALY_RULES.includes(explicit)) return explicit
+  const q = numVal(row?.q ?? row?.qCode)
+  if (q === 1) return '缺测'
+  if (q === 2) return '超量程'
+  if (q === 3) return '死数'
+  if (q === 4) return '跳变'
+  const ruleText = [row?.ruleName, rule?.name, rule?.expr].filter(Boolean).join(' ')
+  if (/死数|恒值|零值|数值不变|卡死|冻结/i.test(ruleText)) return '死数'
+  if (/跳变|突变|毛刺|骤增|骤降/i.test(ruleText)) return '跳变'
+  if (/超量程|值域|越限|上下限|超标/i.test(ruleText)) return '超量程'
+  if (/缺测|缺数|非空|完整率|缺失|断报|丢失/i.test(ruleText)) return '缺测'
+  const titleText = String(row?.title || '')
+  if (/死数|恒值|零值/i.test(titleText)) return '死数'
+  if (/超量程/i.test(titleText)) return '超量程'
+  if (/跳变|突变/i.test(titleText) && !/超值域/.test(titleText)) return '跳变'
+  if (/缺测|缺数|缺失/i.test(titleText) || row?.dimension === '完整性') return '缺测'
+  return '其他'
+}
+
+async function loadPagedData(path, params = {}) {
+  const first = await get(path, { ...params, page: 1, size: 100 })
+  const total = Number(first?.total || 0)
+  const items = [...(first?.list || [])]
+  const pages = Math.min(20, Math.ceil(total / 100))
+  for (let p = 2; p <= pages && items.length < total; p++) {
+    const next = await get(path, { ...params, page: p, size: 100 })
+    const chunk = next?.list || []
+    if (!chunk.length) break
+    items.push(...chunk)
+  }
+  return { list: items, total: total || items.length }
+}
+
+function summarizePlantSources(sources) {
+  const byPlant = new Map()
+  ;(sources || []).forEach(src => {
+    const pid = src?.plantId
+    if (pid == null) return
+    let acc = byPlant.get(pid)
+    if (!acc) {
+      acc = { expected: 0, received: 0, delaySum: 0, delayCnt: 0, lastAt: null }
+      byPlant.set(pid, acc)
+    }
+    const exp = numVal(src.expected)
+    const rec = numVal(src.received)
+    if (exp != null && exp > 0) acc.expected += exp
+    if (rec != null && rec >= 0) acc.received += rec
+    const d = numVal(src.delay)
+    const hasActivity = src.lastAt != null || (rec != null && rec > 0) || (d != null && d > 0)
+    if (hasActivity && d != null && d >= 0) {
+      acc.delaySum += d
+      acc.delayCnt += 1
+    }
+    if (src.lastAt) {
+      const t = new Date(src.lastAt).getTime()
+      if (!Number.isNaN(t) && (!acc.lastAt || t > new Date(acc.lastAt).getTime())) acc.lastAt = src.lastAt
+    }
+  })
+  const out = new Map()
+  byPlant.forEach((acc, pid) => {
+    const completeness = acc.expected > 0 ? (acc.received / acc.expected) * 100 : null
+    const freshnessMin = acc.delayCnt > 0 ? (acc.delaySum / acc.delayCnt) / 60 : null
+    out.set(pid, { completeness, freshnessMin, lastAt: acc.lastAt })
+  })
+  return out
+}
 
 const stTag = (dict, s) => { const [t, c] = dict[s] || [s || '--', 'gray']; return <Tag c={c}>{t}</Tag> }
 const sourceTag = (s, idle) => idle ? <Tag c="gray">待机 / 未启用</Tag> : stTag(ST.src, s)
@@ -57,7 +133,7 @@ const scroll = h => ({ maxHeight: h, overflow: 'auto' })
 function S({ k, v, unit, color, sub, onClick }) {
   return <div className={'biz-stat' + (onClick ? ' biz-click' : '')} onClick={onClick}>
     <div className="biz-stat-k">{k}</div>
-    <div className="biz-stat-v" style={color ? { color } : null}>{v ?? '--'}{unit && <small>{unit}</small>}</div>
+    <div className="biz-stat-v" style={color ? { ...NUM_STYLE, color } : NUM_STYLE}>{v ?? '--'}{unit && <small>{unit}</small>}</div>
     {sub && <div className="biz-muted" style={{ fontSize: 12, marginTop: 2 }}>{sub}</div>}
   </div>
 }
@@ -80,7 +156,7 @@ function RateRow({ name, rate, extra, color, idle = false }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, padding: '2px 0' }}>
     <span style={{ width: 120, flex: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={name}>{name}</span>
     <Bar rate={rate} color={idle ? '#94a3b8' : color} />
-    <span style={{ width: 120, flex: 'none', textAlign: 'right', color: rateTextColor }}>{idle ? '待机' : `${fmtN(rate, 2)}%`}{extra && <span className="biz-muted"> · {extra}</span>}</span>
+    <span style={{ ...NUM_STYLE, width: 120, flex: 'none', textAlign: 'right', color: rateTextColor }}>{idle ? '待机' : `${fmtN(rate, 2)}%`}{extra && <span className="biz-muted"> · {extra}</span>}</span>
   </div>
 }
 function Ch({ option, h = 280, onClick }) {
@@ -161,7 +237,43 @@ function Integration() {
   const d = ov.data
   const iotIdle = d?.iotEnabled === false
   const p5i = useLoad(() => p5('/integration'), [])
-  const rate = r => r.expected ? r.received / r.expected * 100 : 0
+  const rate = r => r.expected ? r.received / r.expected * 100 : null
+  const [exporting, setExporting] = useState(false)
+  const exportSourcesCsv = async () => {
+    setExporting(true)
+    try {
+      const res = await loadPagedData('/integration/sources', { kind, status, keyword: kw })
+      const rows = res.list || []
+      if (!rows.length) return
+      exportCsv(
+        `数据接入源质量核查_${today()}.csv`,
+        ['监测点/数据集名称', '所属厂站', '接入类型', '协议', '数据鲜度(min)', '完整率(%)', '异常规则分类', '处理状态', '最后上报时间'],
+        rows.map(r => {
+          const hasData = r.lastAt != null || (numVal(r.received) ?? 0) > 0 || (numVal(r.delay) ?? 0) > 0
+          const freshMin = hasData && numVal(r.delay) != null ? (Number(r.delay) / 60).toFixed(1) : '--'
+          const comp = iotIdle ? '--' : rate(r) == null ? '--' : rate(r).toFixed(2)
+          const ruleCat = iotIdle ? '待机' : r.status === 'offline' || r.status === 'delay' ? '缺测' : '正常'
+          const stText = iotIdle ? '待机' : (ST.src[r.status]?.[0] || r.status || '--')
+          return [
+            csvVal(r.name),
+            csvVal(r.plantName || '集团'),
+            csvVal(r.kind),
+            csvVal(r.protocol),
+            freshMin,
+            comp,
+            ruleCat,
+            stText,
+            r.lastAt ? fmtT(r.lastAt, true) : '--',
+          ]
+        })
+      )
+      toast.ok(`已导出 ${rows.length} 条接入源核查记录`)
+    } catch (e) {
+      toast.err(e?.message || '导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return <>
     {!d ? <Loading st={ov} /> : <>
@@ -189,7 +301,7 @@ function Integration() {
           { k: 'plantName', t: '厂站' },
           { k: 'name', t: '外部源 / 感知类' },
           { k: 'status', t: '状态', r: r => <Tag c={r.status === '在线' ? 'green' : r.status === '延迟' ? 'orange' : 'red'}>{r.status}</Tag> },
-          { k: 'delaySec', t: '延迟(s)', r: r => fmtN(r.delaySec, 0) },
+          { k: 'delaySec', t: '延迟(s)', num: true, r: r => <span style={NUM_STYLE}>{fmtN(r.delaySec, 0)}</span> },
         ]} />
     </Card>
     <div className="biz-grid3">
@@ -198,14 +310,15 @@ function Integration() {
           <Select value={kind} onChange={v => pick({ kind: v })} all="全部类型" options={SRC_KINDS} />
           <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={opts(ST.src)} />
           <Search value={kw} onChange={v => pick({ kw: v })} placeholder="接入源名称" />
+          <Btn sm loading={exporting} disabled={!list.data?.total} onClick={exportSourcesCsv} title="导出当前筛选接入源（UTF-8 BOM，缺值显示 --）">导出 CSV</Btn>
         </>}>
           {!list.data ? <Loading st={list} /> : <>
             <Table rows={list.data.list} onRow={setSel} selected={sel?.id} empty="暂无接入源" columns={[
               { k: 'name', t: '接入源', r: r => <span title={`${r.plantName || ''} · ${r.name}`}>{r.name}</span> },
               { k: 'plantName', t: '厂站' }, { k: 'kind', t: '类型' }, { k: 'protocol', t: '协议' },
-              { k: 'points', t: '点位', num: true, r: r => fmtN(r.points, 0) },
-              { k: 'rate', t: '到报率', num: true, r: r => <span style={{ color: iotIdle ? '#64748b' : rateColor(rate(r)) }}>{iotIdle ? '待机' : `${fmtN(rate(r), 2)}%`}</span> },
-              { k: 'delay', t: '时延', num: true, r: r => sec(r.delay) },
+              { k: 'points', t: '点位', num: true, r: r => <span style={NUM_STYLE}>{fmtN(r.points, 0)}</span> },
+              { k: 'rate', t: '到报率', num: true, r: r => { const rv = rate(r); return <span style={{ ...NUM_STYLE, color: iotIdle || rv == null ? '#64748b' : rateColor(rv) }}>{iotIdle ? '待机' : rv == null ? '--' : `${fmtN(rv, 2)}%`}</span> } },
+              { k: 'delay', t: '时延', num: true, r: r => <span style={NUM_STYLE}>{sec(r.delay)}</span> },
               { k: 'status', t: '状态', r: r => sourceTag(r.status, iotIdle) },
             ]} />
             <Pager page={page} size={10} total={list.data.total} onChange={setPage} />
@@ -216,11 +329,11 @@ function Integration() {
         ], { horizontal: true })} /></Card>}
       </div>
       {d && <div style={col}>
-        <Card flush title="异常接入源" ext={<span className="biz-muted">{d.kpi.delay + d.kpi.offline} 个</span>}>
+        <Card flush title="异常接入源" ext={<span className="biz-muted" style={NUM_STYLE}>{d.kpi.delay + d.kpi.offline} 个</span>}>
           {d.abnormal.length ? <div style={scroll(360)}>{d.abnormal.map(s => <div key={s.id} className="biz-list-item">
             <div className="biz-li-main"><div className="biz-li-title" onClick={() => setSel(s)}>{s.name}</div>
-              <div className="biz-li-sub">{s.kind} · {s.protocol} · 最后到报 {ts(s.lastAt)}</div></div>
-            <div className="biz-li-side">{sourceTag(s.status, iotIdle)}<span>{iotIdle ? '链路待机' : `时延 ${sec(s.delay)}`}</span></div>
+              <div className="biz-li-sub" style={NUM_STYLE}>{s.kind} · {s.protocol} · 最后到报 {ts(s.lastAt)}</div></div>
+            <div className="biz-li-side">{sourceTag(s.status, iotIdle)}<span style={NUM_STYLE}>{iotIdle ? '链路待机' : `时延 ${sec(s.delay)}`}</span></div>
           </div>)}</div> : <Empty text="全部接入源在线" />}
         </Card>
         <Card title="厂站到报率（低 → 高）">
@@ -231,7 +344,7 @@ function Integration() {
     {sel && <Drawer title={`接入源 · ${sel.name}`} onClose={() => setSel(null)}>
       <Desc items={[['编码', sel.code], ['名称', sel.name], ['厂站', sel.plantName], ['类型', sel.kind], ['协议', sel.protocol], ['点位数', fmtN(sel.points, 0)],
         ['采集频率', sel.freq], ['状态', sourceTag(sel.status, iotIdle)], ['今日应到', fmtN(sel.expected, 0)], ['今日实到', fmtN(sel.received, 0)],
-        ['到报率', `${fmtN(rate(sel), 2)}%`], ['时延', sec(sel.delay)], ['最后到报', fmtT(sel.lastAt, true), true]]} />
+        ['到报率', rate(sel) == null ? '--' : `${fmtN(rate(sel), 2)}%`], ['时延', sec(sel.delay)], ['最后到报', fmtT(sel.lastAt, true), true]]} />
     </Drawer>}
   </>
 }
@@ -315,7 +428,7 @@ function Asset() {
         </>}
       </Card>
       {d && <div style={col}>
-        <Card title="空间与拓扑健康"><div className="biz-list-item"><span>端点坐标匹配率（代理）</span><b>{p5a.data?.spatial?.coordinateRate != null ? fmtN(p5a.data.spatial.coordinateRate, 1) + '%' : '--'}</b></div><div className="biz-list-item"><span>孤立管段</span><b>{p5a.data?.spatial?.isolatedCount ?? '--'} 条</b></div><div className="biz-list-item"><span>血缘绑定</span><b>{p5a.data?.lineage?.length ?? 0} 条</b></div><small className="biz-muted">{p5a.data?.spatial?.coordinateBasis}</small></Card>
+        <Card title="空间与拓扑健康"><div className="biz-list-item"><span>端点坐标匹配率（代理）</span><b style={NUM_STYLE}>{p5a.data?.spatial?.coordinateRate != null ? fmtN(p5a.data.spatial.coordinateRate, 1) + '%' : '--'}</b></div><div className="biz-list-item"><span>孤立管段</span><b style={NUM_STYLE}>{p5a.data?.spatial?.isolatedCount ?? '--'} 条</b></div><div className="biz-list-item"><span>血缘绑定</span><b style={NUM_STYLE}>{p5a.data?.lineage?.length ?? 0} 条</b></div><small className="biz-muted">{p5a.data?.spatial?.coordinateBasis}</small></Card>
         <Card title="设备读数与小时指标真实血缘"><div style={scroll(300)}>{(p5a.data?.lineage||[]).map((x,i)=><div className="biz-list-item" key={x.iotCode+'-'+x.property+'-'+i}><div className="biz-li-main"><b>{x.device} · {x.property}</b><div className="biz-li-sub">{x.origin} · 原始 {x.raw.map(r=>r.table+(r.hasData?' 有读数':' 无读数')).join(' / ')||'无原始绑定'} · 小时指标 {x.metrics.map(m=>m.code+(m.hasData?' 有数据':' 无数据')).join(' / ')||'无指标绑定'}</div></div></div>)}{!p5a.data?.lineage?.length&&<Empty text="当前权限范围没有匹配的已绑定读数链路"/>}</div></Card>
         <Card flush title="热点资产 TOP8（记录数）">
           {d.hot.length ? d.hot.map((a, i) => <div key={a.id} className="biz-list-item">
@@ -358,15 +471,75 @@ function Quality() {
   const { can } = useBiz()
   const canFix = can('data.quality.fix')
   const [qs, setQs] = useQS()
-  const status = qs('status') || 'todo', dimension = qs('dimension')
+  const status = qs('status') || 'todo', dimension = qs('dimension'), ruleKind = qs('ruleKind')
   const [page, setPage] = useState(1)
   const ov = useLoad(() => get('/quality/overview'), [])
-  const list = useLoad(() => get('/quality/issues', { status: status === 'all' ? '' : status, dimension, page, size: 10 }), [status, dimension, page])
+  const list = useLoad(() => loadPagedData('/quality/issues', { status: status === 'all' ? '' : status, dimension }), [status, dimension])
+  const srcSt = useLoad(() => loadPagedData('/integration/sources').catch(() => ({ list: [], total: 0 })), [])
   const pick = p => { setPage(1); setQs(p) }
-  const [id, row, open] = useDeep(list.data?.list, x => get('/quality/issues', { id: x, size: 1 }).then(r => r?.list?.[0] || null))
   const [run, busy] = useAct()
   const d = ov.data
   const dimValue = name => d?.dims?.find(x => x.k === name)?.v
+
+  const ruleById = useMemo(() => new Map((d?.rules || []).map(r => [r.id, r])), [d?.rules])
+  const plantSourceMap = useMemo(() => summarizePlantSources(srcSt.data?.list), [srcSt.data?.list])
+
+  const enrichIssue = r => {
+    const rule = ruleById.get(r.ruleId)
+    const plantSrc = plantSourceMap.get(r.plantId)
+    const directFreshMin = numVal(r.freshnessMin ?? r.delayMin)
+    const directDelaySec = numVal(r.delaySec)
+    return {
+      ...r,
+      _anomalyRule: classifyAnomalyRule(r, rule),
+      _freshnessMin: directFreshMin != null ? directFreshMin : directDelaySec != null ? directDelaySec / 60 : (plantSrc?.freshnessMin ?? null),
+      _completeness: numVal(r.completeness ?? r.completeRate ?? r.arrivalRate) ?? plantSrc?.completeness ?? null,
+      _lastReportAt: r.lastReportAt || r.lastReportedAt || r.lastAt || plantSrc?.lastAt || r.foundAt || null,
+      _targetName: r.pointName || r.datasetName || r.asset || r.title || '--',
+    }
+  }
+
+  const enrichedIssues = useMemo(() => (list.data?.list || []).map(enrichIssue), [list.data?.list, ruleById, plantSourceMap])
+
+  const ruleCounts = useMemo(() => {
+    const counts = {}
+    enrichedIssues.forEach(r => { counts[r._anomalyRule] = (counts[r._anomalyRule] || 0) + 1 })
+    return counts
+  }, [enrichedIssues])
+
+  const filteredIssues = useMemo(() => (
+    ruleKind ? enrichedIssues.filter(r => r._anomalyRule === ruleKind) : enrichedIssues
+  ), [enrichedIssues, ruleKind])
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredIssues.length / 10)))
+  const pageRows = useMemo(() => filteredIssues.slice((safePage - 1) * 10, safePage * 10), [filteredIssues, safePage])
+
+  const [id, rawRow, open] = useDeep(enrichedIssues, x => get('/quality/issues', { id: x, size: 1 }).then(r => r?.list?.[0] || null))
+  const row = useMemo(() => (rawRow ? (rawRow._anomalyRule ? rawRow : enrichIssue(rawRow)) : null), [rawRow, ruleById, plantSourceMap])
+
+  const exportIssuesCsv = () => {
+    if (!filteredIssues.length) return
+    const statusLabel = status === 'todo' ? '待核查' : status === 'all' ? '全部' : (ST.issue[status]?.[0] || status)
+    exportCsv(
+      `数据质量问题清单_${statusLabel}${ruleKind ? '_' + ruleKind : ''}_${today()}.csv`,
+      ['问题编号', '监测点/数据集名称', '问题描述', '所属厂站', '数据鲜度(min)', '完整率(%)', '异常规则分类', '质量维度', '处理状态', '最后上报时间', '责任人', '发现时间'],
+      filteredIssues.map(r => [
+        csvVal(r.code),
+        csvVal(r._targetName),
+        csvVal(r.title),
+        csvVal(r.plantName || '集团'),
+        r._freshnessMin == null ? '--' : Number(r._freshnessMin).toFixed(1),
+        r._completeness == null ? '--' : Number(r._completeness).toFixed(2),
+        csvVal(r._anomalyRule),
+        csvVal(r.dimension),
+        csvVal(ST.issue[r.status]?.[0] || r.status),
+        r._lastReportAt ? fmtT(r._lastReportAt, true) : '--',
+        csvVal(r.assignee),
+        r.foundAt ? fmtT(r.foundAt, true) : '--',
+      ])
+    )
+    toast.ok(`已导出 ${filteredIssues.length} 条质量问题记录`)
+  }
 
   const act = async (r, st) => {
     const body = { status: st }
@@ -401,20 +574,39 @@ function Quality() {
     </>}
     <div className="biz-grid3">
       <Card flush title="问题清单与整改" ext={<>
-        <Seg value={status} onChange={v => pick({ status: v })} options={[['todo', '未闭环'], ['open', '待整改'], ['fixing', '整改中'], ['closed', '已闭环'], ['all', '全部']]} />
+        <Seg value={status} onChange={v => pick({ status: v })} options={[['todo', '待核查'], ['open', '待整改'], ['fixing', '整改中'], ['closed', '已闭环'], ['all', '全部']]} />
         <Select value={dimension} onChange={v => pick({ dimension: v })} all="全部维度" options={DIMS} />
+        <Btn sm disabled={!filteredIssues.length} onClick={exportIssuesCsv} title="导出当前筛选结果（UTF-8 BOM，缺值显示 --）">导出 CSV</Btn>
         {!canFix && <span className="biz-muted">当前角色只读</span>}
       </>}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, padding: '10px 14px', borderBottom: '1px solid #eef2f6', background: '#fafcff' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <span className="biz-muted" style={{ fontSize: 12 }}>异常规则快筛：</span>
+            <Btn sm kind={!ruleKind ? 'pri' : undefined} onClick={() => pick({ ruleKind: '' })}><span style={NUM_STYLE}>全部规则 ({enrichedIssues.length})</span></Btn>
+            {ANOMALY_RULE_FILTERS.map(k => (
+              <Btn key={k} sm kind={ruleKind === k ? 'pri' : undefined} onClick={() => pick({ ruleKind: ruleKind === k ? '' : k })}>
+                <span style={NUM_STYLE}>{k} ({ruleCounts[k] || 0})</span>
+              </Btn>
+            ))}
+          </span>
+          {(ruleKind || dimension || status !== 'todo') && (
+            <Btn sm kind="link" onClick={() => pick({ status: 'todo', dimension: '', ruleKind: '' })}>重置筛选</Btn>
+          )}
+        </div>
         {!list.data ? <Loading st={list} /> : <>
-          <Table rows={list.data.list} onRow={open} selected={row?.id} empty="暂无问题" columns={[
+          <Table rows={pageRows} onRow={open} selected={row?.id} empty="暂无匹配的质量问题" columns={[
             { k: 'level', t: '级别', r: r => stTag(ST.level, r.level) },
-            { k: 'code', t: '编号' }, { k: 'title', t: '问题' }, { k: 'dimension', t: '维度' },
-            { k: 'asset', t: '资产', r: r => <code title={r.asset}>{r.asset}</code> }, { k: 'plantName', t: '厂站' },
-            { k: 'foundAt', t: '发现时间', r: r => ts(r.foundAt) },
+            { k: 'code', t: '编号', r: r => <code style={NUM_STYLE}>{r.code || '--'}</code> },
+            { k: 'asset', t: '监测点 / 数据集', r: r => <div title={r.title}><code style={{ fontWeight: 600 }}>{r._targetName}</code><div className="biz-muted" style={{ fontSize: 12, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title || '--'}</div></div> },
+            { k: 'plantName', t: '所属厂站', r: r => r.plantName || '集团' },
+            { k: 'anomalyRule', t: '异常规则', r: r => <Tag c={ANOMALY_TAG_COLOR[r._anomalyRule] || 'gray'}>{r._anomalyRule}</Tag> },
+            { k: 'freshness', t: '鲜度(min)', num: true, r: r => <span style={NUM_STYLE}>{r._freshnessMin == null ? '--' : fmtN(r._freshnessMin, 1)}</span> },
+            { k: 'completeness', t: '完整率(%)', num: true, r: r => <span style={{ ...NUM_STYLE, color: r._completeness == null ? '#64748b' : rateColor(r._completeness) }}>{r._completeness == null ? '--' : `${fmtN(r._completeness, 2)}%`}</span> },
+            { k: 'lastReportAt', t: '最后上报时间', r: r => <span style={NUM_STYLE}>{ts(r._lastReportAt)}</span> },
             { k: 'status', t: '状态', r: r => stTag(ST.issue, r.status) },
             { k: 'op', t: '操作', r: r => ops(r) || <span className="biz-muted">{r.assignee || '--'}</span> },
           ]} />
-          <Pager page={page} size={10} total={list.data.total} onChange={setPage} />
+          <Pager page={safePage} size={10} total={filteredIssues.length} onChange={setPage} />
         </>}
       </Card>
       {d && <div style={col}>
@@ -426,20 +618,23 @@ function Quality() {
         <Card title="厂站质量得分（高 → 低）">
           {d.plants.length ? <div style={scroll(320)}>{d.plants.map(p => <RateRow key={p.k} name={p.k} rate={p.v} color={scoreColor(p.v)} />)}</div> : <Empty text="暂无厂站" />}
         </Card>
-        <Card flush title="质量规则" ext={<span className="biz-muted">{d.rules.filter(r => r.enabled).length} 条启用</span>}>
+        <Card flush title="质量规则" ext={<span className="biz-muted" style={NUM_STYLE}>{d.rules.filter(r => r.enabled).length} 条启用</span>}>
           <div style={scroll(420)}>{d.rules.map(r => <div key={r.id} className="biz-list-item">
-            <code style={{ width: 48, flex: 'none' }}>{r.code}</code>
+            <code style={{ ...NUM_STYLE, width: 48, flex: 'none' }}>{r.code}</code>
             <div className="biz-li-main"><div style={{ fontWeight: 600 }}>{r.name}{!r.enabled && <span className="biz-muted">（停用）</span>}</div>
               <div className="biz-li-sub" title={r.expr}>{r.dimension} · {r.expr}</div></div>
-            <div className="biz-li-side"><b style={{ color: r.open ? ORANGE : GREEN }}>{r.open}</b><span>未闭环</span></div>
+            <div className="biz-li-side"><b style={{ ...NUM_STYLE, color: r.open ? ORANGE : GREEN }}>{r.open}</b><span>未闭环</span></div>
           </div>)}</div>
         </Card>
       </div>}
     </div>
     {id && <Drawer title={row ? `质量问题 ${row.code}` : '质量问题'} onClose={() => open(null)} footer={row && ops(row, false)}>
       {!row ? <Empty text="问题不存在或不在当前权限范围内" /> : <Desc items={[['编号', row.code], ['级别', stTag(ST.level, row.level)], ['问题', row.title, true],
-        ['维度', row.dimension], ['规则', row.ruleName], ['资产', row.asset], ['影响记录', fmtN(row.count, 0)], ['厂站', row.plantName || '集团'],
-        ['状态', stTag(ST.issue, row.status)], ['责任人', row.assignee], ['发现时间', fmtT(row.foundAt, true)], ['闭环时间', fmtT(row.closedAt, true)]]} />}
+        ['异常规则分类', <Tag c={ANOMALY_TAG_COLOR[row._anomalyRule] || 'gray'}>{row._anomalyRule}</Tag>], ['维度', row.dimension], ['规则', row.ruleName],
+        ['监测点 / 数据集', row._targetName], ['影响记录', fmtN(row.count, 0)], ['厂站', row.plantName || '集团'],
+        ['数据鲜度', row._freshnessMin == null ? '--' : `${fmtN(row._freshnessMin, 1)} min`],
+        ['完整率', row._completeness == null ? '--' : `${fmtN(row._completeness, 2)}%`],
+        ['状态', stTag(ST.issue, row.status)], ['责任人', row.assignee], ['最后上报时间', fmtT(row._lastReportAt, true)], ['发现时间', fmtT(row.foundAt, true)], ['闭环时间', fmtT(row.closedAt, true)]]} />}
     </Drawer>}
   </>
 }
@@ -603,9 +798,9 @@ function Share() {
           <Table rows={d.apis} onRow={setApiSel} selected={apiSel?.id} empty="暂无服务" columns={[
             { k: 'path', t: '接口', r: r => <span title={`${r.method} ${r.path}`}><Tag c={r.method === 'GET' ? 'green' : 'blue'}>{r.method}</Tag> <code>{r.path}</code></span> },
             { k: 'name', t: '服务名称' }, { k: 'topic', t: '主题' }, { k: 'auth', t: '鉴权' },
-            { k: 'calls', t: '调用量', num: true, r: r => big(r.calls) },
-            { k: 'errPct', t: '错误率', num: true, r: r => <span style={{ color: r.errPct >= 1 ? ORANGE : GREEN }}>{fmtN(r.errPct, 2)}%</span> },
-            { k: 'avgMs', t: '时延', num: true, r: r => `${fmtN(r.avgMs, 0)} ms` },
+            { k: 'calls', t: '调用量', num: true, r: r => <span style={NUM_STYLE}>{big(r.calls)}</span> },
+            { k: 'errPct', t: '错误率', num: true, r: r => <span style={{ ...NUM_STYLE, color: r.errPct >= 1 ? ORANGE : GREEN }}>{fmtN(r.errPct, 2)}%</span> },
+            { k: 'avgMs', t: '时延', num: true, r: r => <span style={NUM_STYLE}>{`${fmtN(r.avgMs, 0)} ms`}</span> },
             { k: 'status', t: '状态', r: r => r.status === 'online' ? <Tag c="green">在线</Tag> : <Tag c="red">下线</Tag> },
           ]} />
         </Card>
@@ -667,7 +862,7 @@ function Ops() {
       {d.caliber && <div className="biz-muted" style={{ margin: '-4px 0 12px', fontSize: 12 }}>{d.caliber}</div>}
       <Card title="物联网设备在线率（按板块）" style={{ marginBottom: 16 }}>
         {d.deviceTypes.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>{d.deviceTypes.map(x => <div key={x.k} style={{ border: '1px solid #e5eaf0', borderRadius: 6, padding: '10px 12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{x.k}</span><b style={{ color: iotIdle ? '#64748b' : rateColor(x.rate) }}>{iotIdle ? '待机' : `${fmtN(x.rate, 2)}%`}</b></div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{x.k}</span><b style={{ ...NUM_STYLE, color: iotIdle ? '#64748b' : rateColor(x.rate) }}>{iotIdle ? '待机' : `${fmtN(x.rate, 2)}%`}</b></div>
           <Bar rate={x.rate} color={iotIdle ? '#94a3b8' : undefined} />
           <div className="biz-muted" style={{ fontSize: 12 }}>设备 {x.n} · 在线 {x.online} · 运行 {x.running} · 故障 <span style={{ color: x.fault ? RED : undefined }}>{x.fault}</span></div>
         </div>)}</div> : <Empty text="暂无设备" />}
@@ -693,9 +888,9 @@ function Ops() {
         </>}>
           {!list.data ? <Loading st={list} /> : <>
             <Table rows={list.data.list} onRow={setSel} selected={sel?.id} empty="暂无任务" columns={[
-              { k: 'startAt', t: '开始时间', r: r => ts(r.startAt) }, { k: 'name', t: '任务' }, { k: 'kind', t: '类型' },
-              { k: 'plantName', t: '范围', r: r => r.plantName || '--' }, { k: 'seconds', t: '耗时', num: true, r: r => sec(r.seconds) },
-              { k: 'rows', t: '处理量', num: true, r: r => big(r.rows) }, { k: 'status', t: '状态', r: r => stTag(ST.job, r.status) },
+              { k: 'startAt', t: '开始时间', r: r => <span style={NUM_STYLE}>{ts(r.startAt)}</span> }, { k: 'name', t: '任务' }, { k: 'kind', t: '类型' },
+              { k: 'plantName', t: '范围', r: r => r.plantName || '--' }, { k: 'seconds', t: '耗时', num: true, r: r => <span style={NUM_STYLE}>{sec(r.seconds)}</span> },
+              { k: 'rows', t: '处理量', num: true, r: r => <span style={NUM_STYLE}>{big(r.rows)}</span> }, { k: 'status', t: '状态', r: r => stTag(ST.job, r.status) },
               { k: 'msg', t: '说明', r: r => <span className="biz-muted" title={r.msg}>{r.msg || '--'}</span> },
             ]} />
             <Pager page={page} size={10} total={list.data.total} onChange={setPage} />

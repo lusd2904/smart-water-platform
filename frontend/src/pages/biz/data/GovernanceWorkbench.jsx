@@ -2,11 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { http } from '../../../api'
 import { useApp } from '../../../ctx'
 import { Chart } from '../../../components/ui'
-import { Btn, Card, Tag } from '../kit'
+import { Btn, Card, Tag, fmtT, today, toast } from '../kit'
+import { exportCsv, NUM_STYLE } from '../ReportMonthly'
 import { STANDARDS, SEMANTICS, searchSemantics, LINEAGE_PATHS, QUALITY_CODES, normalizeAudit, fetchQualityAudit } from './governance'
 import './governance.css'
 
 const pct = value => value == null ? '—' : value.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%'
+const csvVal = v => (v == null || v === '' ? '--' : v)
+const ANOMALY_RULES = ['缺测', '超量程', '跳变', '死数']
+
+function classifyAuditRule(item) {
+  const text = [item?.name, item?.note, item?.message, item?.code].filter(Boolean).join(' ')
+  if (/死数|恒值|零值|冻结/i.test(text)) return '死数'
+  if (/跳变|突变|毛刺/i.test(text)) return '跳变'
+  if (/超量程|值域|越限/i.test(text) || (/有效率/.test(text) && item?.value != null && item.value < 95)) return '超量程'
+  if (item?.value == null || item.value < 95 || /缺测|缺失|missing/i.test(text)) return '缺测'
+  return '正常'
+}
 
 export default function GovernanceWorkbench() {
   const [path, setPath] = useState('supply')
@@ -79,6 +91,8 @@ function SemanticSearch({ onTrace }) {
 function QualityAudit() {
   const { ver = 0 } = useApp() || {}
   const [tick, setTick] = useState(0)
+  const [auditFilter, setAuditFilter] = useState('all')
+  const [ruleFilter, setRuleFilter] = useState('')
   const [state, setState] = useState({ loading: true, data: null, error: null, scopeVersion: ver })
   useEffect(() => {
     const controller = new AbortController()
@@ -96,16 +110,100 @@ function QualityAudit() {
   const missing = current.data?.auditUnavailable
   const hasValues = audit.metrics.some(item => item.value != null)
   const hasShares = audit.shares.some(item => item.value != null)
-  return <Card title="全网数据质量健康体检" icon="checkCircle" ext={<Btn sm loading={current.loading} onClick={() => setTick(n => n + 1)}>重新体检</Btn>}>
-    <div className="dg-audit-status" role="status"><Tag c={current.error ? 'red' : missing || !hasValues ? 'orange' : 'blue'}>{current.loading ? '体检中' : current.error ? '请求失败' : missing ? '待接入 / 推算' : hasValues ? '接口已返回 · 核验来源' : '待接入'}</Tag><span className="dg-muted">{audit.scope}</span></div>
+
+  const reportTimeRaw = audit.auditedAt || current.data?.asOf || null
+  const freshnessMin = useMemo(() => {
+    if (!reportTimeRaw) return null
+    const t = new Date(reportTimeRaw).getTime()
+    if (Number.isNaN(t)) return null
+    return Math.max(0, (Date.now() - t) / 60000)
+  }, [reportTimeRaw])
+
+  const enrichedMetrics = useMemo(() => audit.metrics.map(item => {
+    const anomalyRule = classifyAuditRule(item)
+    const needCheck = item.value == null || item.value < 95
+    const statusText = item.value == null ? '待核查' : item.value < 95 ? '待核查' : '正常'
+    return { ...item, anomalyRule, needCheck, statusText }
+  }), [audit.metrics])
+
+  const todoCount = useMemo(() => enrichedMetrics.filter(m => m.needCheck).length, [enrichedMetrics])
+  const visibleMetrics = useMemo(() => enrichedMetrics.filter(m => {
+    if (auditFilter === 'todo' && !m.needCheck) return false
+    if (ruleFilter && m.anomalyRule !== ruleFilter) return false
+    return true
+  }), [enrichedMetrics, auditFilter, ruleFilter])
+
+  const exportRows = useMemo(() => {
+    const reportedText = reportTimeRaw ? fmtT(reportTimeRaw, true) : '--'
+    const freshText = freshnessMin == null ? '--' : freshnessMin.toFixed(1)
+    const metricRows = visibleMetrics.map(item => [
+      csvVal(item.name),
+      csvVal(audit.scope),
+      freshText,
+      item.value == null ? '--' : Number(item.value).toFixed(2),
+      csvVal(item.anomalyRule),
+      csvVal(item.statusText),
+      reportedText,
+    ])
+    const extraIssues = Array.isArray(current.data?.issues) ? current.data.issues : []
+    const issueRows = extraIssues
+      .map(issue => {
+        const rule = classifyAuditRule(issue)
+        return {
+          name: issue.message || issue.code || '--',
+          rule,
+          row: [
+            csvVal(issue.message || issue.code),
+            csvVal(audit.scope),
+            freshText,
+            '--',
+            csvVal(rule),
+            '待核查',
+            reportedText,
+          ],
+        }
+      })
+      .filter(x => !ruleFilter || x.rule === ruleFilter)
+      .map(x => x.row)
+    return [...metricRows, ...issueRows]
+  }, [visibleMetrics, current.data, audit.scope, reportTimeRaw, freshnessMin, ruleFilter])
+
+  const handleExportAuditCsv = () => {
+    if (!exportRows.length) return
+    exportCsv(
+      `数据质量核查工作台_${today()}.csv`,
+      ['监测点/数据集名称', '所属厂站', '数据鲜度(min)', '完整率(%)', '异常规则分类', '处理状态', '最后上报时间'],
+      exportRows
+    )
+    toast.ok(`已导出 ${exportRows.length} 条质量核查记录`)
+  }
+
+  return <Card title="全网数据质量健康体检" icon="checkCircle" ext={<>
+    <Btn sm disabled={current.loading || !exportRows.length} onClick={handleExportAuditCsv} title="导出当前筛选结果（UTF-8 BOM，缺值显示 --）">导出核查 CSV</Btn>
+    <Btn sm loading={current.loading} onClick={() => setTick(n => n + 1)}>重新体检</Btn>
+  </>}>
+    <div className="dg-audit-status" role="status"><Tag c={current.error ? 'red' : missing || !hasValues ? 'orange' : 'blue'}>{current.loading ? '体检中' : current.error ? '请求失败' : missing ? '待接入 / 推算' : hasValues ? '接口已返回 · 核验来源' : '待接入'}</Tag><span className="dg-muted">{audit.scope}</span>{freshnessMin != null && <span className="dg-muted" style={NUM_STYLE}>鲜度 {freshnessMin.toFixed(1)} min</span>}</div>
     <p className={current.error ? 'dg-notice' : 'dg-muted'} role={current.error ? 'alert' : undefined}>{current.loading ? '正在读取当前组织的质量体检…' : current.error ? current.error + '；可重新体检，暂不展示旧值。' : missing ? '体检服务尚未接入（404），以下为结构化待接入项；推算仅在提供计数后启用。' : '统计范围仅含当前授权组织；实测、演示与推算来源分别列示。'}</p>
-    <div className="dg-health-grid">{audit.metrics.map(item => <div className="dg-health" key={item.key}><div><strong>{item.name}</strong><Tag c={item.source === '实测' ? 'green' : 'gray'}>{item.source}</Tag></div><b>{pct(item.value)}</b><small>{item.formula}</small>
-      {item.denominator != null ? <small>分子 {item.numerator ?? '待提供'} / 分母 {item.denominator}</small> : <small>统计分母待接口提供</small>}{item.note && <small>{item.note}</small>}</div>)}</div>
+    <div className="dg-toolbar" style={{ marginTop: 10 }}>
+      <div className="dg-actions" aria-label="核查状态快筛">
+        <button type="button" className="dg-pill" aria-pressed={auditFilter === 'todo'} onClick={() => setAuditFilter('todo')}>待核查 ({todoCount})</button>
+        <button type="button" className="dg-pill" aria-pressed={auditFilter === 'all'} onClick={() => setAuditFilter('all')}>全部 ({enrichedMetrics.length})</button>
+      </div>
+      <div className="dg-actions" aria-label="异常规则快筛">
+        <button type="button" className="dg-pill" aria-pressed={!ruleFilter} onClick={() => setRuleFilter('')}>全部规则</button>
+        {ANOMALY_RULES.map(rule => (
+          <button type="button" key={rule} className="dg-pill" aria-pressed={ruleFilter === rule} onClick={() => setRuleFilter(ruleFilter === rule ? '' : rule)}>{rule}</button>
+        ))}
+      </div>
+    </div>
+    {!visibleMetrics.length ? <div className="dg-empty">当前筛选条件下暂无待核查指标项。<Btn sm onClick={() => { setAuditFilter('all'); setRuleFilter('') }}>查看全部指标</Btn></div>
+      : <div className="dg-health-grid">{visibleMetrics.map(item => <div className="dg-health" key={item.key}><div><strong>{item.name}</strong><span style={{ display: 'inline-flex', gap: 4 }}>{item.needCheck && <Tag c="orange">{item.anomalyRule}</Tag>}<Tag c={item.source === '实测' ? 'green' : 'gray'}>{item.source}</Tag></span></div><b style={NUM_STYLE}>{pct(item.value)}</b><small>{item.formula}</small>
+        {item.denominator != null ? <small style={NUM_STYLE}>分子 {item.numerator ?? '待提供'} / 分母 {item.denominator}</small> : <small>统计分母待接口提供</small>}{item.note && <small>{item.note}</small>}</div>)}</div>}
     <div className="dg-composition"><h4>实测 / 演示数据占比<Tag c="gray">{hasShares ? '含来源核验' : '待接入'}</Tag></h4><p className="dg-muted">{hasShares ? audit.shareBasis : audit.shareBasis.includes('冲突') ? audit.shareBasis : '来源条数与分母未提供，不以演示数据替代实测。'}</p>
       {hasShares && <div className="dg-share-bar" aria-hidden="true">{audit.shares.map(item => <span key={item.key} className={'dg-share-' + item.key} style={{ width: (item.value || 0) + '%' }} />)}</div>}
-      <div className="dg-share-labels">{audit.shares.map(item => <span key={item.key}><i className={'dg-share-' + item.key} />{item.name}<strong>{pct(item.value)}</strong></span>)}</div>
+      <div className="dg-share-labels">{audit.shares.map(item => <span key={item.key}><i className={'dg-share-' + item.key} />{item.name}<strong style={NUM_STYLE}>{pct(item.value)}</strong></span>)}</div>
     </div>
-    <p className="dg-muted">{audit.window}{audit.auditedAt ? ' · 体检时间 ' + audit.auditedAt : ' · 体检时间待提供'}。三率按监测点 / 采样点计数；有效率采用 valid/received，不能混用 valid/expected。</p>
+    <p className="dg-muted" style={NUM_STYLE}>{audit.window}{audit.auditedAt ? ' · 体检时间 ' + audit.auditedAt : ' · 体检时间待提供'}。三率按监测点 / 采样点计数；有效率采用 valid/received，不能混用 valid/expected。</p>
     <p className="dg-notice">连通率是管网拓扑质量指标，三率是采集质量指标；缺少统计值或分母为 0 时显示「—」，不判为健康或故障。</p>
   </Card>
 }
