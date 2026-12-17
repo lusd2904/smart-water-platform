@@ -76,6 +76,16 @@ func main() {
 		} else {
 			handler.StartDrainageDemoHeartbeat(g)
 		}
+		if err := handler.PolishHydroDemoData(g); err != nil {
+			log.Printf("水利演示数据校准失败: %v", err)
+		} else {
+			handler.StartHydroDemoHeartbeat(g)
+		}
+		if err := handler.PolishIotOverviewDemoData(g); err != nil {
+			log.Printf("物联网演示统计保活失败: %v", err)
+		} else {
+			handler.StartIotDemoKeepalive(g)
+		}
 	}
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {
