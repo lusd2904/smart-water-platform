@@ -53,6 +53,8 @@ export default function PipeProfileDrawer({ segment, manholes = [], onClose }) {
       })
     }
     if (direction === 'upstream' && !(Array.isArray(raw) && raw.length > 1)) stations = [...stations].reverse()
+    const fullnessRatio = Math.max(0, Math.min(1, num(profile?.fullnessPct ?? segment?.fullnessPct, 55) / 100))
+    stations = stations.map(p => ({ ...p, water: p.water ?? p.invert + (p.crown - p.invert) * fullnessRatio }))
     const x = stations.map(p => Math.round(p.distance))
     const series = [
       { name: '管廊填充', type: 'custom', silent: true, tooltip: { show: false }, z: 1, clip: true, encode: { x: [0, 3], y: [1, 2, 4, 5] },
@@ -69,13 +71,13 @@ export default function PipeProfileDrawer({ segment, manholes = [], onClose }) {
           ] }
         } },
       { name: '地面高程', type: 'line', data: stations.map(p => p.ground), symbol: 'none', lineStyle: { color: '#c5ad77', width: 2 } },
-      { name: '管底', type: 'line', data: stations.map(p => p.invert), symbol: 'none', lineStyle: { color: '#38bdf8', width: 1.4 } },
-      { name: '管顶', type: 'line', data: stations.map(p => p.crown), symbol: 'none', lineStyle: { color: '#38bdf8', width: 1.4 } },
+      { name: '管底高程', type: 'line', data: stations.map(p => p.invert), symbol: 'none', lineStyle: { color: '#38bdf8', width: 1.8 } },
+      { name: '管顶高程', type: 'line', data: stations.map(p => p.crown), symbol: 'none', lineStyle: { color: '#60a5fa', width: 1.8, type: 'dashed' } },
       { name: '实时水面', type: 'line', data: stations.map(p => p.water), symbol: 'circle', symbolSize: 4, lineStyle: { color: '#2ee6a6', width: 2, type: 'dashed' } },
     ]
-    return { stations, inferred: !(Array.isArray(raw) && raw.length > 1), option: { animation: false, grid: { left: 46, right: 18, top: 32, bottom: 48 },
-      legend: { top: 2, textStyle: { color: '#b9c9da', fontSize: 10 }, data: ['地面高程', '管顶', '管底', '实时水面', '检查井'] },
-      tooltip: { trigger: 'axis', backgroundColor: 'rgba(5,18,37,.96)', borderColor: '#335577', textStyle: { color: '#e2e8f0' }, valueFormatter: v => fmt(v, 2) + ' m' },
+    return { stations, inferred: !(Array.isArray(raw) && raw.length > 1), option: { animation: false, grid: { left: 54, right: 26, top: 38, bottom: 58, containLabel: true },
+      legend: { top: 2, left: 'center', itemWidth: 12, itemHeight: 8, textStyle: { color: '#b9c9da', fontSize: 10 }, data: ['地面高程', '管顶高程', '管底高程', '实时水面', '检查井'] },
+      tooltip: { trigger: 'axis', backgroundColor: 'rgba(5,18,37,.97)', borderColor: '#38bdf8', textStyle: { color: '#e2e8f0' }, formatter: params => { const i = params?.[0]?.dataIndex ?? 0, p = stations[i]; if (!p) return ''; const water = p.water == null ? p.invert + (p.crown - p.invert) * fullnessRatio : p.water; return '<b>' + p.name + ' · ' + fmt(p.distance, 0) + 'm</b><br/>地面高程：' + fmt(p.ground, 2) + 'm<br/>管顶埋深：' + fmt(p.ground - p.crown, 2) + 'm<br/>管底埋深：' + fmt(p.ground - p.invert, 2) + 'm<br/>当前水位：' + fmt(water, 2) + 'm<br/>充满度：' + fmt((water - p.invert) / Math.max(.01, p.crown - p.invert) * 100, 0) + '%' } },
       xAxis: { type: 'category', name: '沿程距离(m)', nameLocation: 'middle', nameGap: 28, data: x, axisLabel: { color: '#8ba4be' }, axisLine: { lineStyle: { color: '#52677f' } } },
       yAxis: { type: 'value', name: '高程(m)', scale: true, axisLabel: { color: '#8ba4be' }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, series } }
   }, [profile, segment, manholes, direction])
@@ -86,7 +88,7 @@ export default function PipeProfileDrawer({ segment, manholes = [], onClose }) {
     <section className="dr-profile" role="dialog" aria-modal="true" aria-label="排水管段纵断面" onClick={e => e.stopPropagation()}>
       <header><div><b>{segment?.code || segment?.name || ('管段 ' + segment?.id)}</b><small>DN{segment?.diameter || '--'} · 工程纵断面</small></div><div className="dr-profile-actions">
         <button className={direction === 'downstream' ? 'on' : ''} onClick={() => setDirection('downstream')}>顺流追踪下游</button><button className={direction === 'upstream' ? 'on' : ''} onClick={() => setDirection('upstream')}>逆流溯源上游</button><button aria-label="关闭" onClick={onClose}>×</button></div></header>
-      {loading ? <div className="dr-profile-empty">正在读取纵断面…</div> : <><div className="dr-profile-meta"><span>{derived || result.inferred ? '拓扑推算' : '实测纵断面'}</span><span>坡度 <b>{fmt(slope, 2)}‰</b></span><span>充满度 <b>{fmt(fullness, 0)}%</b></span><span>流速 <b>{fmt(velocity, 2)} m/s</b></span><span>检查井 {result.stations.length} 座</span></div><Chart option={result.option} style={{ flex: 1, minHeight: 0 }} />{(derived || result.inferred) && <small className="dr-profile-note">拓扑推算 · 连续 6 节井段；缺测的地面高程、水位及流速采用示意边界。</small>}</>}
+      {loading ? <div className="dr-profile-empty">正在读取纵断面…</div> : <><div className="dr-profile-meta"><span>{derived || result.inferred ? '拓扑推算' : '实测纵断面'}</span><span>坡度 <b>{fmt(slope, 2)}‰</b></span><span className="dr-profile-fill">当前充满度 <b>{fmt(fullness, 0)}%</b></span><span>流速 <b>{fmt(velocity, 2)} m/s</b></span><span>检查井 {result.stations.length} 座</span></div><div className="dr-profile-chart"><Chart option={result.option} style={{ flex: 1, minHeight: 0 }} /><div className="dr-profile-legend"><span><i className="ground" />地面</span><span><i className="crown" />管顶</span><span><i className="invert" />管底</span><span><i className="water" />水位</span></div></div>{(derived || result.inferred) && <small className="dr-profile-note">拓扑推算 · 连续 6 节井段；缺测的地面高程、水位及流速采用示意边界。</small>}</>}
     </section>
   </div>
 }

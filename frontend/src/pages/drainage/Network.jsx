@@ -14,7 +14,7 @@ import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useManholes, drainageLod, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter, minDiaOf } from './geo3d'
-import { NetTopDetail, NetBottomAnalysis, NetSensorPanel, QualityNodePopup } from './network/NetPanels'
+import { NetTopDetail, NetBottomAnalysis, NetSensorPanel, NetHealthChart, QualityNodePopup } from './network/NetPanels'
 import './drainage.css'
 import './drainage-hud.css'
 import { useT29N01NetLines, t29n01LinesToFC, t29n01ManholesToFC, addT29N01DirectionLayer, t29n01Width, t29n01Color } from './network/drainageNetLayers'
@@ -483,12 +483,12 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const len = k => st?.segments?.find(x => x.k === k)?.len || 0
   const totalLen = len('WS') + len('YS') + len('HL')
   const cctv = st?.cctv || []
-  const pieO = useMemo(() => st && pieOpt(st.segments.map(x => ({ name: (KIND_NET[x.k] || x.k) + '管', value: +x.len.toFixed(1), itemStyle: { color: NET_COLOR[x.k] } })), { center: ['32%', '52%'] }), [st])
-  const cctvO = useMemo(() => st && barOpt(cctv.map(x => x.k + '级'), [
+  const pieO = useMemo(() => st && ({ ...pieOpt(st.segments.map(x => ({ name: (KIND_NET[x.k] || x.k) + '管', value: +x.len.toFixed(1), itemStyle: { color: NET_COLOR[x.k] } })), { center: ['32%', '52%'], grid: { left: 12, right: 12, top: 18, bottom: 18, containLabel: true } }), animation: false }), [st])
+  const cctvO = useMemo(() => st && ({ ...barOpt(cctv.map(x => x.k + '级'), [
     { name: '管段数', data: cctv.map(x => ({ value: x.n, itemStyle: { color: ['#34d399', '#38bdf8', '#fbbf24', '#fb923c', '#f87171'][+x.k] } })), barMaxWidth: 26, label: { show: true, position: 'top', color: '#cbd5e1', fontSize: 11 } }],
-    { grid: { left: 46, right: 10, top: 22, bottom: 24 } }), [st])
-  const ageO = useMemo(() => hd && barOpt(hd.age.map(x => x.k), [{ name: '管长(km)', data: hd.age.map((x, i) => ({ value: x.v, itemStyle: { color: ['#34d399', '#38bdf8', '#fbbf24', '#fb923c'][i] } })), barMaxWidth: 26, label: { show: true, position: 'top', color: '#cbd5e1', fontSize: 11 } }], { grid: { left: 46, right: 10, top: 22, bottom: 24 } }), [hd])
-  const matO = useMemo(() => hd && pieOpt(hd.material.map(x => ({ name: x.k, value: +x.v.toFixed(1) })), { center: ['32%', '52%'] }), [hd])
+    { grid: { left: 46, right: 14, top: 22, bottom: 30, containLabel: true } }), animation: false }), [st])
+  const ageO = useMemo(() => hd && ({ ...barOpt(hd.age.map(x => x.k), [{ name: '管长(km)', data: hd.age.map((x, i) => ({ value: x.v, itemStyle: { color: ['#34d399', '#38bdf8', '#fbbf24', '#fb923c'][i] } })), barMaxWidth: 26, label: { show: true, position: 'top', color: '#cbd5e1', fontSize: 11 } }], { grid: { left: 46, right: 14, top: 22, bottom: 30, containLabel: true } }), animation: false }), [hd])
+  const matO = useMemo(() => hd && ({ ...pieOpt(hd.material.map(x => ({ name: x.k, value: +x.v.toFixed(1) })), { center: ['32%', '52%'], grid: { left: 12, right: 12, top: 18, bottom: 18, containLabel: true } }), animation: false }), [hd])
   const chartO = { len: pieO, cctv: cctvO, age: ageO, mat: matO }[chartTab]
   const t = sel?.trace, sg = t?.segment
 
@@ -508,6 +508,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
       ext={<HudSeg items={[{ k: 'health', t: '健康' }, { k: 'full', t: '充满度' }, { k: 'infil', t: '晴雨比' }, { k: 'cc', t: '混接' }, { k: 'silt', t: '淤积' }]} value={leftBotTab} onChange={setLeftBotTab} />} flex={1}>
       {leftBotTab === 'health' ? <>
         {hd?.ai && <HudAiCard {...aiProps(hd.ai)} style={{ flex: 'none', marginBottom: 8 }} />}
+        <NetHealthChart health={hd} />
         <div className="drh-scroll">
           <HudAlertList items={hd ? hd.zones.map(z => ({
             id: z.zoneId, lv: GRADE_LV[z.grade] || 4, z,
@@ -626,17 +627,17 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
         </HudKpis>
         <div className="drh-row">
           <div className="drh-float" style={{ flex: 1, padding: '6px 10px' }}>
-            <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <button type="button" className="hud-btn sm" style={{ pointerEvents: 'auto' }} onClick={() => { clearMapState(); setStageMode('3d') }}>🕳️ 地下管网 3D 透视</button>
                 <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}>
                   {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
                 </button>
-                <div className="row" aria-label="雨污分流透视切换条"><span className="t-muted">分流</span><HudSeg items={[{ k: 'all', t: '全部' }, { k: 'WS', t: '污水' }, { k: 'YS', t: '雨水' }, { k: 'mixed', t: '混错接' }]} value={perspective} onChange={setPerspective} /></div>
+                <div className="row" aria-label="雨污分流透视切换条" style={{ gap: 6, flexWrap: 'wrap' }}><span className="t-muted">分流</span><HudSeg items={[{ k: 'all', t: '全部' }, { k: 'WS', t: '污水' }, { k: 'YS', t: '雨水' }, { k: 'mixed', t: '混错接' }]} value={perspective} onChange={setPerspective} /></div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div className="row"><span className="t-muted">着色</span><HudSeg items={[{ k: 'kind', t: '类型' }, { k: 'risk', t: '风险' }, { k: 'fullness', t: '充满度' }, { k: 'silt', t: '淤积' }, { k: 'health', t: '片区健康' }]} value={mode} onChange={setMode} /></div>
-                <span className="t-muted"><Icon n="layers" s={12} c="var(--hud-primary)" /> L{drainageLod(info.z)} · z<span className="num">{fmt(info.z, 1)}</span> · ≥DN<span className="num">{info.minD}</span> · <b className="num t-cyan">{fmt(info.n, 0)}</b>段{info.z >= MANHOLE_MIN_Z ? ` · 井${fmt(mhList.length, 0)}${mhTrunc ? '+' : ''}` : ''}</span>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap', minWidth: 0 }}><span className="t-muted">着色</span><HudSeg items={[{ k: 'kind', t: '类型' }, { k: 'risk', t: '风险' }, { k: 'fullness', t: '充满度' }, { k: 'silt', t: '淤积' }, { k: 'health', t: '片区健康' }]} value={mode} onChange={setMode} /></div>
+                <span className="t-muted" style={{ flex: '1 1 220px', minWidth: 180, whiteSpace: 'normal', lineHeight: 1.5 }}><Icon n="layers" s={12} c="var(--hud-primary)" /> L{drainageLod(info.z)} · z<span className="num">{fmt(info.z, 1)}</span> · ≥DN<span className="num">{info.minD}</span> · <b className="num t-cyan">{fmt(info.n, 0)}</b>段{info.z >= MANHOLE_MIN_Z ? ` · 井${fmt(mhList.length, 0)}${mhTrunc ? '+' : ''}` : ''}</span>
                 <P5BPanel domain="drainage" topic="network" title="水力情景 · 管网养护" compact />
                 <button type="button" className="hud-btn ghost sm" data-testid="map-legend" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
                   {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
@@ -644,11 +645,11 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
               </div>
             </div>
             {layersOpen && <>
-              <div className="row" style={{ paddingTop: 6, borderTop: '1px solid rgba(148,195,240,.12)' }}>
+              <div className="row" style={{ paddingTop: 6, borderTop: '1px solid rgba(148,195,240,.12)', gap: '6px 12px', flexWrap: 'wrap' }}>
                 {[['WS', '污水'], ['YS', '雨水'], ['pump', '泵站'], ['out', '排口'], ['mh', '检查井'], ['cc', '混错接'], ['sensor', '井盖气体水质'], ['diag', '结构诊断']].map(([k, n]) =>
                   <label key={k} className="drh-chk"><input type="checkbox" checked={show[k]} onChange={e => setShow(s => ({ ...s, [k]: e.target.checked }))} />{n}</label>)}
               </div>
-              <div className="row">
+              <div className="row" style={{ gap: '6px 12px', flexWrap: 'wrap' }}>
                 <span className="drh-lg"><i style={{ background: NET_COLOR.WS }} />污水</span><span className="drh-lg"><i style={{ background: NET_COLOR.YS }} />雨水</span>
                 <span className="drh-lg">主干 DN1000+</span><span className="drh-lg">干管 DN600–800</span><span className="drh-lg">支管 DN300–400</span>
                 <span className="drh-lg"><i style={{ background: '#3ff2ff' }} />环状/下游追溯</span><span className="drh-lg"><i style={{ background: '#ffb547' }} />上游支管</span>

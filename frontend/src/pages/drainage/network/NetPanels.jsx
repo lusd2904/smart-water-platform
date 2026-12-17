@@ -6,6 +6,26 @@ import { CaliberNote, KIND_NET } from '../common'
 
 const RI_TAG = { IV: 'red', III: 'orange', II: 'yellow', I: 'green' }
 const CC_TAG = { 待整改: 'red', 整改中: 'orange', 已销号: 'green' }
+const RANK_COLORS = ['#38bdf8', '#2ee6a6', '#fbbf24', '#fb923c', '#f87171']
+const chartBase = { animation: false, grid: { left: 42, right: 14, top: 18, bottom: 30, containLabel: true }, tooltip: { trigger: 'axis' } }
+const gradeOrder = ['A', 'B', 'C', 'D']
+const diameterBands = [
+  { label: 'DN300–400', min: 300, max: 400 }, { label: 'DN500–800', min: 500, max: 800 },
+  { label: 'DN900–1200', min: 900, max: 1200 }, { label: 'DN1400–1800', min: 1400, max: 1800 },
+  { label: 'DN2000–2400', min: 2000, max: 2400 },
+]
+const axisLabel = { color: '#8ba4be', fontSize: 9, hideOverlap: true }
+
+export function NetHealthChart({ health }) {
+  const zones = health?.zones || []
+  if (!zones.length) return null
+  const counts = gradeOrder.map(grade => zones.filter(zone => zone.grade === grade).length)
+  const option = { ...chartBase, grid: { ...chartBase.grid, left: 30, right: 10, top: 12, bottom: 22 },
+    xAxis: { type: 'category', data: gradeOrder, axisLabel, axisLine: { lineStyle: { color: '#52677f' } } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } },
+    series: [{ name: '片区数', type: 'bar', barMaxWidth: 24, data: counts.map((value, i) => ({ value, itemStyle: { color: ['#2ee6a6', '#38bdf8', '#fbbf24', '#f87171'][i] } })) }] }
+  return <div style={{ height: 94, flex: 'none', marginBottom: 6 }}><HudChart option={option} /></div>
+}
 
 // 左上：CCTV RI/MI(N05) / 结构诊断(N01+X35) / 管网压力(X38)
 export function NetTopDetail({ tab, analysis, diagnose, onFocusSeg, onFocusPoint }) {
@@ -72,12 +92,15 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
   if (!analysis) return <div className="hud-skel" style={{ height: 140 }} />
   if (tab === 'full') {
     const f = analysis.fullness
+    const zones = f?.zones || []
+    const highZones = zones.filter(z => z.high || Number(z.fullness) >= 0.8)
     return <>
       <HudKv cols={3} items={[
         { k: '平均充满度', v: (f?.avg || 0) * 100, unit: '%', n: 0 },
-        { k: '超0.8片区', v: f?.over80Zones, unit: '个', n: 0, color: 'var(--hud-danger)' },
+        { k: '超0.8片区', v: f?.over80Zones ?? highZones.length, unit: '个', n: 0, color: 'var(--hud-danger)' },
         { k: '口径', v: '水深/管径' },
       ]} />
+      {diameterBands.some(b => zones.some(z => Number(z.diameter) >= b.min && Number(z.diameter) <= b.max)) && <div style={{ height: 102, flex: 'none', marginTop: 4 }}><HudChart option={{ ...chartBase, grid: { left: 56, right: 14, top: 12, bottom: 30, containLabel: true }, xAxis: { type: 'category', data: diameterBands.map(b => b.label), axisLabel: { ...axisLabel, rotate: 15 } }, yAxis: { type: 'value', min: 0, max: 1, axisLabel: { ...axisLabel, formatter: v => `${Math.round(v * 100)}%` }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, tooltip: { trigger: 'axis', valueFormatter: v => `${Math.round(v * 100)}%` }, series: [{ name: '平均充满度', type: 'bar', barMaxWidth: 22, data: diameterBands.map((b, i) => { const group = zones.filter(z => Number(z.diameter) >= b.min && Number(z.diameter) <= b.max); return { value: group.length ? group.reduce((sum, z) => sum + Number(z.fullness || 0), 0) / group.length : 0, itemStyle: { color: RANK_COLORS[i] } } }) }] }} /></div>}
       <div className="drh-scroll" style={{ marginTop: 6 }}>
         <HudRankBar items={(f?.zones || []).map(z => ({ id: z.zoneId, name: z.zone, v: +(z.fullness * 100).toFixed(0), c: z.high ? 'danger' : 'ok', z }))}
           unit="%" n={0} limit={10} onItem={x => onFocusZone?.(x.z)} empty="暂无充满度数据" />
@@ -104,6 +127,7 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
   }
   if (tab === 'cc') {
     const cc = analysis.crossConnect
+    const statusCounts = [cc?.pending || 0, cc?.fixing || 0, cc?.closed || 0]
     return <>
       <HudKv cols={4} items={[
         { k: '总点数', v: cc?.total, unit: '处', n: 0 },
@@ -111,6 +135,7 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
         { k: '待/整改', v: (cc?.pending || 0) + (cc?.fixing || 0), unit: '处', n: 0, color: 'var(--hud-warn)' },
         { k: '销号率', v: cc?.closeRate, unit: '%', n: 1, color: 'var(--hud-primary)' },
       ]} />
+      {statusCounts.some(Boolean) && <div style={{ height: 92, flex: 'none', marginTop: 4 }}><HudChart option={{ animation: false, grid: { left: 48, right: 14, top: 8, bottom: 25, containLabel: true }, tooltip: { trigger: 'axis' }, xAxis: { type: 'category', data: ['待整改', '整改中', '已销号'], axisLabel }, yAxis: { type: 'value', minInterval: 1, axisLabel, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, series: [{ name: '混错接点', type: 'bar', barMaxWidth: 24, data: statusCounts.map((value, i) => ({ value, itemStyle: { color: ['#f87171', '#fb923c', '#2ee6a6'][i] } })) }] }} /></div>}
       <div className="drh-scroll" style={{ marginTop: 6 }}>
         <HudAlertList items={(cc?.items || []).slice(0, 20).map(x => ({
           id: x.id, x, lv: x.status === '待整改' ? 1 : x.status === '整改中' ? 2 : 4,
@@ -122,10 +147,13 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
   }
   if (tab === 'silt') {
     const si = analysis.siltation
+    const siltItems = si?.items || []
+    const bands = diameterBands.map((b, i) => { const group = siltItems.filter(s => Number(s.diameter) >= b.min && Number(s.diameter) <= b.max); return { value: group.length ? group.reduce((sum, s) => sum + Number(s.siltRatio || 0), 0) / group.length : 0, itemStyle: { color: RANK_COLORS[i] } } })
     return <>
       <div className="drh-hint" style={{ marginBottom: 4 }}>低流速(&lt;0.6m/s) + 高淤积占比(≥20%) 清疏优先清单（N04）</div>
+      {siltItems.some(s => Number(s.diameter) > 0) && <div style={{ height: 102, flex: 'none', marginBottom: 4 }}><HudChart option={{ ...chartBase, grid: { left: 44, right: 12, top: 12, bottom: 30, containLabel: true }, xAxis: { type: 'category', data: diameterBands.map(b => b.label), axisLabel: { ...axisLabel, rotate: 15 } }, yAxis: { type: 'value', axisLabel: { ...axisLabel, formatter: v => `${v}%` }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, tooltip: { trigger: 'axis', valueFormatter: v => `${fmt(v, 0)}%` }, series: [{ name: '平均淤积率', type: 'bar', barMaxWidth: 22, data: bands }] }} /></div>}
       <div className="drh-scroll">
-        <HudAlertList items={(si?.items || []).map(s => ({
+        <HudAlertList items={siltItems.map(s => ({
           id: s.id, s, lv: s.siltRatio >= 35 ? 1 : 2,
           tag: <HudTag c={s.siltRatio >= 35 ? 'red' : 'orange'}>淤积 {fmt(s.siltRatio, 0)}%</HudTag>,
           title: `${s.code} · ${s.road} · ${KIND_NET[s.kind] || s.kind} DN${s.diameter} · 淤厚 ${fmt(s.siltMm, 0)}mm`,
@@ -177,7 +205,8 @@ export function QualityNodePopup({ sensor, onClose }) {
     const ser = sensor?.metrics?.series
     if (!ser?.length) return null
     return {
-      grid: { left: 36, right: 40, top: 24, bottom: 22 }, tooltip: { trigger: 'axis' },
+      animation: false,
+      grid: { left: 48, right: 48, top: 30, bottom: 36, containLabel: true }, tooltip: { trigger: 'axis' },
       legend: { top: 0, left: 'center', itemWidth: 10, itemHeight: 7, textStyle: { fontSize: 10 } },
       xAxis: { type: 'category', data: ser.map(x => x.ts), axisLabel: { fontSize: 9 } },
       yAxis: [{ type: 'value', name: 'mg/L' }, { type: 'value', name: 'μS/cm', splitLine: { show: false } }],
