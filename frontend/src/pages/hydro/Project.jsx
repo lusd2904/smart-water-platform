@@ -153,16 +153,22 @@ export default function Project() {
 
   const units = d?.byUnit || []
   const unitO = useMemo(() => d && {
-    grid: { left: 36, right: 40, top: 30, bottom: 36 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 4 ? 30 : 0 }),
-    yAxis: [supValAxis('次', { scale: false }), supValAxis('%', { position: 'right', splitLine: { show: false }, scale: false, max: 100 })],
+    animation: false,
+    grid: { left: 10, right: 10, top: 30, bottom: 6, containLabel: true },
+    legend: SUP_LEGEND,
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 4 ? 24 : 0, width: 72, overflow: 'truncate' }),
+    yAxis: [
+      supValAxis('次', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+      supValAxis('%', { position: 'right', splitLine: { show: false }, scale: false, min: 0, max: 100, splitNumber: 3, nameGap: 8 }),
+    ],
     series: [
       supBar('计划巡检', units.map(x => x.plan || 0), 'rgba(56,189,248,.40)', { barMaxWidth: 12 }),
       supBar('完成巡检', units.map(x => x.done || 0), SUP_C.primary, { barMaxWidth: 12 }),
       supLine('巡检完成率', units.map(x => x.inspectRate || 0), SUP_C.ok, { yAxisIndex: 1, showSymbol: true, symbolSize: 5 }),
       supLine('资金执行率', units.map(x => x.useRate || 0), SUP_C.warn, { yAxisIndex: 1, showSymbol: true, symbolSize: 5, lineStyle: { color: SUP_C.warn, width: 1.5, type: 'dashed' } }),
     ],
-  }, [d])
+  }, [d, units])
   const riskItems = d && ps.map(p => ({
     id: p.id, lv: SAFE_LV[p.safetyClass] || (p.due ? 3 : 4), tag: safeTag(p.safetyClass),
     title: `${p.name} · ${p.kind} · ${p.unit}${p.due ? ' · 鉴定到期' : ''}${p.defects ? ` · 缺陷 ${p.defects}` : ''}`, time: `风险 ${fmt(p.score, 1)}`,
@@ -245,6 +251,11 @@ export default function Project() {
       <div className="sup-a-top">{mode === 'project' ? kpis : <Y11Kpis state={y11} />}</div>
       <div className="hyd-y11-toolbar" role="group" aria-label="工程与河湖态势切换" style={stageGap}>
         {[['project', '工程运行'], ['y11', '河湖四乱与河长问题']].map(([value, title]) => <button type="button" key={value} className={'hud-btn sm' + (mode === value ? ' primary' : '')} aria-pressed={mode === value} onClick={() => { setMode(value); setView('map'); setPop(false) }}>{title}</button>)}
+        {mode === 'project' && <>
+          <span className="hyd-toolbar-sep" aria-hidden="true" />
+          <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" compact />
+          <span className="hyd-toolbar-caliber" title="演示口径，非考核">演示口径 · 非考核</span>
+        </>}
         {mode === 'y11' && <span className="sup-mute">只读态势 · 派单、整改与销号在业务系统办理</span>}
       </div>
       <div className="hud-cols" style={{ top: 106, bottom: 12 }}>
@@ -255,8 +266,7 @@ export default function Project() {
         <span className="hud-col-toggle r" style={{ right: rightOpen ? HUD_COL_W : 0 }} onClick={() => setRightOpen(v => !v)} title={rightOpen ? '收起右侧面板' : '展开右侧面板'}>
           <Icon n={rightOpen ? 'chevRight' : 'chevLeft'} s={14} /></span>
       </div>
-      {mode === 'project' && <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" />}
-      {mode === 'project' && <SupFloat pos="tl" style={{ top: 116, left: leftOpen ? HUD_COL_W + 20 : 24, maxWidth: 300 }}>
+      {mode === 'project' && <SupFloat pos="tl" style={{ top: 156, left: leftOpen ? HUD_COL_W + 20 : 24, maxWidth: 300 }}>
         <div className="row" style={{ gap: 8 }}>
           <button type="button" className="hud-btn sm" onClick={() => setView(v => v === 'map' ? '3d' : 'map')}>{view === 'map' ? '🔬 大坝安全 3D 监测' : '🗺️ 工程分布'}</button>
           <button type="button" className={'hyd-hud-collapse-btn' + (!bothOpen ? ' on' : '')} onClick={toggleBothPanels}>{bothOpen ? '收起两侧 · 全屏三维' : '展开两侧面板'}</button>
@@ -276,7 +286,7 @@ export default function Project() {
         </div>
       )}
       {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
-        style={{ right: rightOpen ? HUD_COL_W + 20 : 24, top: 116 }}
+        style={{ right: rightOpen ? HUD_COL_W + 20 : 24, top: 156 }}
         onClose={() => setPop(false)} rows={[
           ['安全类别 · 风险分', `${HYD_SAFE[cur.safetyClass]?.[0] || '--'} · ${fmt(cur.score, 1)}`, HYD_SAFE[cur.safetyClass]?.[1]],
           ['建成年份', `${cur.builtYear} 年（${cur.age} 年）`],

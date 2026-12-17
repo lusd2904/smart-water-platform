@@ -145,6 +145,40 @@
   box-shadow: 0 14px 42px rgba(0, 0, 0, .55);
 }
 
+/* 水雨情三道防线收敛：紧致卡片排布，将质量/时间标签收敛为单行低干扰元信息条 */
+.hyd-hud-layer .hyd-f1-def-list { gap: 4px; }
+.hyd-hud-layer .hyd-f1-def-card {
+  padding: 5px 8px;
+  gap: 2px;
+  border-color: rgba(125, 211, 252, .16);
+  background: rgba(10, 28, 56, .38);
+}
+.hyd-hud-layer .hyd-f1-def-card .hyd-data-quality.compact {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 9.5px;
+  line-height: 1.25;
+  color: rgba(146, 178, 208, .72);
+}
+.hyd-hud-layer .hyd-f1-def-card .hyd-data-quality.compact .hud-tag {
+  padding: 0 5px;
+  font-size: 9.5px;
+  line-height: 15px;
+  border-radius: 3px;
+  font-weight: 500;
+  background: rgba(251, 191, 36, .11);
+  color: rgba(253, 230, 138, .84);
+}
+.hyd-hud-layer .hyd-f1-def-card .hyd-data-quality.compact > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 水库页内嵌 P5B 一库一档紧凑排版，四指标完整可见不截断 */
 .hyd-hud-layer .p5b-inline { flex: none; }
 .hyd-hud-layer .p5b-inline .hud-panel-h { height: 36px; }
@@ -184,6 +218,8 @@
 .hyd-flood-scope .hud-panel-b { padding: 10px 14px; }
 .hyd-flood-scope .hud-kpis { gap: 14px; }
 .hyd-flood-scope .hud-kpi { padding: 10px 16px; min-height: 86px; }
+.hyd-flood-scope .hud-kpi-split { gap: 10px; }
+.hyd-flood-scope .hud-alerts { gap: 6px; }
 .hyd-flood-scope .sup-grid,
 .hyd-flood-scope .sup-col { gap: 12px; }
 .hyd-flood-scope .hud-alert-row,
@@ -278,10 +314,14 @@ input.hyd-in{flex:1}
 .hyd-y11-risk-row>b { color: #f1f5f9; font-family: var(--font-num); text-align: right; }
 .hyd-y11-chart { width: 100%; height: 100%; min-height: 190px; }
 .hyd-y11-state { display: flex; min-height: 72px; align-items: center; justify-content: center; color: var(--hud-t3); font-size: 12px; text-align: center; }
-.hyd-y11-toolbar { position: absolute; z-index: 23; top: 108px; left: 50%; display: flex; align-items: center; justify-content: center; gap: 8px; max-width: calc(100% - 850px); padding: 5px 8px; transform: translateX(-50%); border: 1px solid var(--hud-border); border-radius: 10px; background: rgba(7,19,36,.82); box-shadow: 0 8px 24px rgba(0,0,0,.26); backdrop-filter: blur(12px); pointer-events: auto; }
+.hyd-y11-toolbar { position: absolute; z-index: 23; top: 108px; left: 50%; display: flex; align-items: center; justify-content: center; gap: 8px; max-width: calc(100% - 850px); padding: 5px 8px; transform: translateX(-50%); border: 1px solid var(--hud-border); border-radius: 10px; background: rgba(7,19,36,.82); box-shadow: 0 8px 24px rgba(0,0,0,.26); backdrop-filter: blur(12px); pointer-events: auto; white-space: nowrap; }
 .hyd-y11-toolbar .hud-btn { flex: none; white-space: nowrap; }
+.hyd-y11-toolbar .p5b-compact { height: 28px; padding: 0 11px; margin-left: 0; border-radius: 7px; border-color: rgba(56,189,248,.4); background: rgba(14,58,92,.66); color: #dbeafe; font-size: 12px; font-weight: 500; transition: border-color .15s, background .15s, color .15s; }
+.hyd-y11-toolbar .p5b-compact:hover { border-color: #38bdf8; background: rgba(14,90,138,.82); color: #fff; }
+.hyd-toolbar-sep { width: 1px; height: 16px; background: rgba(148,195,240,.24); flex: none; }
+.hyd-toolbar-caliber { font-size: 11px; color: #ffd789; padding: 2px 7px; border-radius: 5px; background: rgba(251,191,36,.10); border: 1px solid rgba(251,191,36,.24); white-space: nowrap; flex: none; }
 .hyd-y11-toolbar .sup-mute { overflow: hidden; max-width: 300px; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1536px) { .hyd-y11-toolbar .sup-mute { display: none; } }
+@media (max-width: 1536px) { .hyd-y11-toolbar .sup-mute, .hyd-toolbar-caliber { display: none; } }
 @media (max-height: 940px) { .hyd-y11-chart { min-height: 168px; } }
 
 /* GIS / 专项三维视图切换 */

@@ -23,7 +23,7 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 const ACT = { launch: ['启动', SUP_C.orange], upgrade: ['升级', SUP_C.danger], downgrade: ['降级', SUP_C.ok], lift: ['解除', SUP_C.muted] }
 const SITE = { 抢险队伍: ['hyd-team', SUP_C.primary], 物资仓库: ['hyd-store', SUP_C.warn], 移动泵车: ['hyd-pump', SUP_C.ai] }
 const REL = { self: '本级', upper: '上级', lower: '下级' }
-const FC_C = 'rgba(167,139,250,.7)'
+const FC_C = 'rgba(167,139,250,.82)'
 const lvName = l => HYD_LV[l]?.[0] || '--'
 const lvColor = l => HYD_LV[l]?.[1] || SUP_C.ok
 // 涉及Ⅱ级及以上（level ≤ 2）须集团级（floodHigh），与后端 hydFloodLaunch / hydFloodUpdate 规则一致
@@ -243,25 +243,60 @@ export default function Flood() {
 
   const trend = d?.trend || []
   const hasTrendData = trend.some(r => r.rain != null)
-  const trendO = useMemo(() => (d && hasTrendData) ? {
-    grid: { left: 44, right: 16, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
-    xAxis: supTimeAxis('{dd}日{HH}时'), yAxis: supValAxis('mm/h', { scale: false }),
-    series: [supBar('面雨量', trend.map(r => ({ value: [r.ts, r.rain], itemStyle: { color: r.fc ? FC_C : SUP_C.primary } })), SUP_C.primary,
-      { barMaxWidth: 9, markLine: hydMarks([hydNowMark(hydNow(trend))]) })],
-  } : null, [d, hasTrendData, trend])
+  const trendO = useMemo(() => {
+    if (!d || !hasTrendData) return null
+    const obsData = trend.filter(r => !r.fc && r.rain != null).map(r => [r.ts, r.rain])
+    const fcData = trend.filter(r => r.fc && r.rain != null).map(r => [r.ts, r.rain])
+    const nowTs = hydNow(trend)
+    const minTs = trend[0]?.ts
+    const maxTs = trend[trend.length - 1]?.ts
+    const series = []
+    if (obsData.length) {
+      series.push(supBar('24h 实况', obsData, SUP_C.primary, {
+        barMaxWidth: 9,
+        barGap: '-100%',
+        markLine: hydMarks([hydNowMark(nowTs)]),
+      }))
+    }
+    if (fcData.length) {
+      series.push(supBar('24h 预报', fcData, FC_C, {
+        barMaxWidth: 9,
+        barGap: '-100%',
+        ...(obsData.length ? {} : { markLine: hydMarks([hydNowMark(nowTs)]) }),
+      }))
+    }
+    return {
+      animation: false,
+      grid: { left: 10, right: 14, top: 30, bottom: 6, containLabel: true },
+      legend: SUP_LEGEND,
+      tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : `${fmt(v, 1)} mm/h` },
+      xAxis: { ...supTimeAxis('{dd}日{HH}时'), ...(minTs != null && maxTs != null ? { min: minTs, max: maxTs } : {}) },
+      yAxis: supValAxis('mm/h', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+      series,
+    }
+  }, [d, hasTrendData, trend])
 
   const units = d?.byUnit || []
   const hasUnitData = units.some(x => x.f24 != null || (x.risk != null && x.risk > 0))
   const unitO = useMemo(() => (d && hasUnitData) ? {
-    grid: { left: 36, right: 36, top: 28, bottom: 36 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 5 ? 30 : 0 }),
-    yAxis: [supValAxis('mm', { scale: false }), supValAxis('处', { position: 'right', splitLine: { show: false }, scale: false, minInterval: 1 })],
-    series: [supBar('预报 24h 均值', units.map(x => x.f24 || 0), SUP_C.ai, { barMaxWidth: 12 }),
-      supBar('风险对象', units.map(x => x.risk || 0), SUP_C.orange, { barMaxWidth: 12, yAxisIndex: 1 })],
+    animation: false,
+    grid: { left: 10, right: 10, top: 30, bottom: 6, containLabel: true },
+    legend: SUP_LEGEND,
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 4 ? 22 : 0, width: 72, overflow: 'truncate' }),
+    yAxis: [
+      supValAxis('mm', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+      supValAxis('处', { position: 'right', splitLine: { show: false }, scale: false, min: 0, minInterval: 1, splitNumber: 3, nameGap: 8 }),
+    ],
+    series: [
+      supBar('预报 24h 均值', units.map(x => x.f24 ?? null), SUP_C.ai, { barMaxWidth: 12 }),
+      supBar('风险对象', units.map(x => x.risk || 0), SUP_C.orange, { barMaxWidth: 12, yAxisIndex: 1 }),
+    ],
   } : null, [d, hasUnitData, units])
 
   const launchHint = v.selfActive ? '本级已有生效的应急响应，可在下方调整级别或解除'
-    : v.type === 'plant' ? '应急响应须在区域或集团视角启动' : '当前角色只读：启动应急响应须区域级及以上'
+    : v.type === 'plant' ? '应急响应须在区域或集团视角启动'
+      : (v.launchBlockReason || '当前角色只读：启动应急响应须区域级及以上')
 
   const respOps = r => {
     if (r.status !== 'active') return null
@@ -276,7 +311,7 @@ export default function Flood() {
   const hotItems = d && (d.hot || []).map((x, i) => ({
     id: i, lv: x.text === '超保证' ? 1 : 2,
     tag: <HudTag c={x.kind === '水库' ? 'blue' : 'orange'}>{x.kind}</HudTag>,
-    title: `${x.name} · 水位 ${fmt(x.v, 2)} m · ${x.kind === '水库' ? '汛限' : '警戒'} ${fmt(x.ref, 2)} m`,
+    title: `${x.name} · 水位 ${fmt(x.v, 2)}/${fmt(x.ref, 2)}m`,
     time: `+${fmt(x.gap, 2)} m`, text: x.text,
   }))
   const responses = d?.responses || []
@@ -301,7 +336,8 @@ export default function Flood() {
         sub={d ? `下级生效 ${k.lower ?? 0} 个` : ''} glow={k.curLv ? (k.curLv <= 2 ? 'danger' : 'warn') : undefined} />
       <SupKpi k="预报 24h 最大" icon="cloudRain" v={k.f24Max != null ? fmt(k.f24Max, 1) : null} unit="mm" c={k.f24Max != null ? hydRainColor(k.f24Max) : undefined}
         sub={`均值 ${k.f24Avg != null ? fmt(k.f24Avg, 1) : '--'} mm`} />
-      <SupKpi k="实况 24h 最大" icon="drop" v={k.h24Max != null ? fmt(k.h24Max, 1) : null} unit="mm" c={k.h24Max != null ? hydRainColor(k.h24Max) : undefined} />
+      <SupKpi k="实况 24h 最大" icon="drop" v={k.h24Max != null ? fmt(k.h24Max, 1) : null} unit="mm" c={k.h24Max != null ? hydRainColor(k.h24Max) : undefined}
+        sub={k.h12Max != null ? `12h 最大 ${fmt(k.h12Max, 1)} mm` : undefined} />
       <HudKpi kind="dual" k="超限对象" icon="alert" n={0} glow={upLv(k.overGuard)} sv={[
         { k: '水库超汛限', v: k.overLimit, unit: '座', color: k.overLimit ? SUP_C.orange : SUP_C.ok },
         { k: '堤防超警戒', v: k.overWarn, unit: '段', color: k.overWarn ? SUP_C.orange : SUP_C.ok },
@@ -348,13 +384,13 @@ export default function Flood() {
       </HudPanel>
 
       {midOpen && <div className="sup-col">
-        <HudPanel title="面雨量 · 24h 实况与 24h 预报" icon="cloudRain" flex={hasTrendData ? 1 : 'none'} bodyStyle={{ padding: hasTrendData ? '6px 8px' : '8px 10px' }} ext={<span className="sup-ext">蓝实况 · 紫预报</span>}>
+        <HudPanel title="面雨量 · 24h 实况与 24h 预报" icon="cloudRain" flex={hasTrendData ? 1.05 : 'none'} bodyStyle={{ padding: hasTrendData ? '6px 8px' : '8px 10px' }} ext={<span className="sup-ext">蓝实况 · 紫预报</span>}>
           {!d ? hydLoading(ov) : trendO ? <Chart option={trendO} /> : <CompactEmpty title="当前晴天 / 暂无实时面雨量过程" hint="测站实测或气象预报报文接入后自动绘制过程线" />}
         </HudPanel>
-        <HudPanel title={`各${d?.groupBy || '单位'}预报雨量与风险对象`} icon="chart" flex={hasUnitData ? 1 : 'none'} bodyStyle={{ padding: hasUnitData ? 4 : '8px 10px' }}>
+        <HudPanel title={`各${d?.groupBy || '单位'}预报雨量与风险对象`} icon="chart" flex={hasUnitData ? 1.05 : 'none'} bodyStyle={{ padding: hasUnitData ? '6px 8px' : '8px 10px' }}>
           {!d ? hydLoading(ov) : unitO ? <Chart option={unitO} /> : <CompactEmpty title="当前暂无预报雨量与超限风险对象" hint="出现强降雨预报或超汛限/超警戒对象时自动对比" />}
         </HudPanel>
-        <HudPanel title="过程记录" icon="clock" flex={1}>
+        <HudPanel title="过程记录" icon="clock" flex={0.85}>
           {!d ? hydLoading(ov) : !logs.length ? <div className="hud-empty">暂无记录</div>
             : logs.map(l => <div key={l.id} className="hyd-log"><em>{supTs(l.at)}</em>
               <div title={`${l.org} ${l.reason}`}><b style={{ color: ACT[l.action]?.[1] }}>{ACT[l.action]?.[0] || l.action}</b>
@@ -363,7 +399,7 @@ export default function Flood() {
       </div>}
 
       {rightOpen && <div className="sup-col">
-        <HudPanel title="防汛指挥 · 应急响应" ai flex={1.7} ext={<SupRole perm={perm} />}>
+        <HudPanel title="防汛指挥 · 应急响应" ai flex={1.55} ext={<SupRole perm={perm} />}>
           {!d ? hydLoading(ov, '研判中…') : <>
             <div className="hyd-cur">
               <div className="lv" style={{ color: lvColor(k.curLv) }}><span>{k.curLv ? lvName(k.curLv) : '无'}</span></div>
@@ -396,7 +432,7 @@ export default function Flood() {
             <HudDeepLink to="/biz/safety/plans" params={{ kind: 'flood' }}>去业务系统查看防汛应急预案</HudDeepLink>
           </>}
         </HudPanel>
-        <HudPanel title="风险对象（只读）" icon="alert" flex={0.9} ext={<span className="sup-ext">超汛限 / 超警戒 · 超出 m</span>}>
+        <HudPanel title="风险对象（只读）" icon="alert" flex={1} ext={<span className="sup-ext">超汛限 / 超警戒 · 超出 m</span>}>
           {ov.error ? <div className="hud-empty">{ov.error}</div>
             : <HudAlertList items={hotItems} empty="当前无超汛限、超警戒对象" act={a => <HudTag c={a.text === '超保证' ? 'red' : 'orange'}>{a.text}</HudTag>}
               deep={{ to: '/biz/safety/hazards', params: { kind: 'flood' }, text: '去业务系统处置风险隐患' }} />}

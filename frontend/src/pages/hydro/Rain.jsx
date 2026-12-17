@@ -22,7 +22,7 @@ import { HYD_RAIN, HYD_RAIN_C, hydRainColor, hydStateTag, hydMarks, hydNowMark, 
 const METRICS = [['h1', '1h'], ['h24', '24h'], ['h72', '72h'], ['f24', '预报24h']]
 const RAIN_TABS = [['area', '面雨量'], ['station', '单站逐时'], ['classes', '雨量等级']]
 const WATER_TABS = [['all', '全部'], ['reservoir', '水库'], ['river', '河道']]
-const FC_C = 'rgba(167,139,250,.7)'
+const FC_C = 'rgba(167,139,250,.82)'
 const rainCls = v => v >= 50 ? 'danger' : v >= 25 ? 'warn' : 'ok'
 const RAIN_H = { h1: 700, h24: 90, h72: 35, f24: 90 }
 const RAIN_R = 500
@@ -121,7 +121,7 @@ export default function Rain() {
 
   useEffect(() => {
     if (!ready || !map) return
-    const ok = sts.filter(s => s.lat && s.lng && s[metric] != null && s.quality !== 'missing')
+    const ok = sts.filter(s => s.lat && s.lng && s[metric] != null && (metric === 'f24' ? s.forecastQuality !== 'missing' : s.quality !== 'missing'))
     setData(map, 'rain-st', fc(ok.map(s => {
       const v = s[metric]
       return circlePolygon(s.lng, s.lat, RAIN_R, {
@@ -139,45 +139,133 @@ export default function Rain() {
 
   useSupFit3D(m, sts.map(s => [s.lng, s.lat]), d && 'ok', { pad: SUP_FIT_PAD })
 
-  const hasAreaSeries = Boolean(d?.trend?.some(r => r.rain != null || r.cum != null))
-  const areaO = useMemo(() => (d && hasAreaSeries) ? {
-    grid: { left: 46, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
-    xAxis: supTimeAxis('{dd}日{HH}时'),
-    yAxis: [supValAxis('mm/h', { scale: false }), supValAxis('累计 mm', { position: 'right', splitLine: { show: false }, scale: false })],
-    series: [
-      supBar('面雨量', (d.trend || []).map(r => ({ value: [r.ts, r.rain], itemStyle: { color: r.fc ? FC_C : SUP_C.primary } })), SUP_C.primary,
-        { barMaxWidth: 8, markLine: hydMarks([hydNowMark(hydNow(d.trend))]) }),
-      supLine('累计面雨量', (d.trend || []).map(r => [r.ts, r.cum]), SUP_C.warn, { yAxisIndex: 1 }),
-    ],
-  } : null, [d, hasAreaSeries])
-
-  const hasStationSeries = Boolean(ser.data?.series?.some(r => r.rain != null || r.cum != null))
-  const serO = useMemo(() => {
-    const s = ser.data?.series
-    if (!s || !hasStationSeries) return null
-    return {
-      grid: { left: 44, right: 52, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
-      xAxis: supTimeAxis('{dd}日{HH}时'),
-      yAxis: [supValAxis('mm', { scale: false }), supValAxis('累计 mm', { position: 'right', splitLine: { show: false }, scale: false })],
-      series: [
-        supBar('逐时雨量', s.map(r => ({ value: [r.ts, r.rain], itemStyle: { color: r.fc ? FC_C : hydRainColor(r.rain * 8) } })), SUP_C.primary,
-          { barMaxWidth: 6, markLine: hydMarks([hydNowMark(hydNow(s))]) }),
-        supLine('累计', s.map(r => [r.ts, r.cum]), SUP_C.aqua, { yAxisIndex: 1 }),
-      ],
+  const trend = d?.trend || []
+  const hasAreaSeries = Boolean(trend.some(r => r.rain != null || r.cum != null))
+  const hasAreaCum = Boolean(trend.some(r => r.cum != null))
+  const areaO = useMemo(() => {
+    if (!d || !hasAreaSeries) return null
+    const obsData = trend.filter(r => !r.fc && r.rain != null).map(r => [r.ts, r.rain])
+    const fcData = trend.filter(r => r.fc && r.rain != null).map(r => [r.ts, r.rain])
+    const nowTs = hydNow(trend)
+    const minTs = trend[0]?.ts
+    const maxTs = trend[trend.length - 1]?.ts
+    const series = []
+    if (obsData.length) {
+      series.push(supBar('实况面雨量', obsData, SUP_C.primary, {
+        barMaxWidth: 7,
+        barGap: '-100%',
+        markLine: hydMarks([hydNowMark(nowTs)]),
+      }))
     }
-  }, [ser.data, hasStationSeries])
+    if (fcData.length) {
+      series.push(supBar('预报面雨量', fcData, FC_C, {
+        barMaxWidth: 7,
+        barGap: '-100%',
+        ...(obsData.length ? {} : { markLine: hydMarks([hydNowMark(nowTs)]) }),
+      }))
+    }
+    if (hasAreaCum) {
+      series.push(supLine('累计面雨量', trend.map(r => [r.ts, r.cum]), SUP_C.warn, { yAxisIndex: 1 }))
+    }
+    return {
+      animation: false,
+      grid: { left: 10, right: 10, top: 30, bottom: 6, containLabel: true },
+      legend: SUP_LEGEND,
+      tooltip: { trigger: 'axis' },
+      xAxis: { ...supTimeAxis('{dd}日{HH}时'), ...(minTs != null && maxTs != null ? { min: minTs, max: maxTs } : {}) },
+      yAxis: hasAreaCum
+        ? [
+          supValAxis('mm/h', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+          supValAxis('累计 mm', { position: 'right', splitLine: { show: false }, scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+        ]
+        : supValAxis('mm/h', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+      series,
+    }
+  }, [d, hasAreaSeries, hasAreaCum, trend])
 
-  const cls = (d?.classes || []).filter(x => x.n)
-  const clsO = useMemo(() => (d && cls.length) ? supPie(cls.map(x => ({ name: x.k, value: x.n, itemStyle: { color: HYD_RAIN_C[x.k] } })),
-    { center: ['30%', '52%'], radius: ['42%', '68%'] }) : null, [d, cls.length])
+  const stationSeries = ser.data?.series || []
+  const hasStationSeries = Boolean(stationSeries.some(r => r.rain != null || r.cum != null))
+  const hasStationCum = Boolean(stationSeries.some(r => r.cum != null))
+  const serO = useMemo(() => {
+    if (!stationSeries.length || !hasStationSeries) return null
+    const obsData = stationSeries.filter(r => !r.fc && r.rain != null).map(r => ({
+      value: [r.ts, r.rain],
+      itemStyle: { color: hydRainColor((r.rain || 0) * 8), borderRadius: [3, 3, 0, 0] },
+    }))
+    const fcData = stationSeries.filter(r => r.fc && r.rain != null).map(r => [r.ts, r.rain])
+    const nowTs = hydNow(stationSeries)
+    const minTs = stationSeries[0]?.ts
+    const maxTs = stationSeries[stationSeries.length - 1]?.ts
+    const series = []
+    if (obsData.length) {
+      series.push(supBar('逐时实况', obsData, SUP_C.primary, {
+        barMaxWidth: 6,
+        barGap: '-100%',
+        markLine: hydMarks([hydNowMark(nowTs)]),
+      }))
+    }
+    if (fcData.length) {
+      series.push(supBar('逐时预报', fcData, FC_C, {
+        barMaxWidth: 6,
+        barGap: '-100%',
+        ...(obsData.length ? {} : { markLine: hydMarks([hydNowMark(nowTs)]) }),
+      }))
+    }
+    if (hasStationCum) {
+      series.push(supLine('累计', stationSeries.map(r => [r.ts, r.cum]), SUP_C.aqua, { yAxisIndex: 1 }))
+    }
+    return {
+      animation: false,
+      grid: { left: 10, right: 10, top: 30, bottom: 6, containLabel: true },
+      legend: SUP_LEGEND,
+      tooltip: { trigger: 'axis' },
+      xAxis: { ...supTimeAxis('{dd}日{HH}时'), ...(minTs != null && maxTs != null ? { min: minTs, max: maxTs } : {}) },
+      yAxis: hasStationCum
+        ? [
+          supValAxis('mm', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+          supValAxis('累计 mm', { position: 'right', splitLine: { show: false }, scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+        ]
+        : supValAxis('mm', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+      series,
+    }
+  }, [stationSeries, hasStationSeries, hasStationCum])
+
+  const cls = useMemo(() => (d?.classes || []).filter(x => x.n > 0), [d?.classes])
+  const clsO = useMemo(() => {
+    if (!d || !cls.length) return null
+    const opt = supPie(
+      cls.map(x => ({ name: x.k, value: x.n, itemStyle: { color: HYD_RAIN_C[x.k] || '#64748b' } })),
+      { center: ['31%', '52%'], radius: ['42%', '68%'] },
+    )
+    return {
+      ...opt,
+      animation: false,
+      legend: {
+        ...opt.legend,
+        right: 6,
+        itemGap: 7,
+        textStyle: { color: '#94b2d0', fontSize: 11.5 },
+        formatter: name => {
+          const hit = cls.find(x => x.k === name)
+          return hit ? `${name}  ${hit.n}站` : name
+        },
+      },
+    }
+  }, [d, cls])
 
   const units = d?.byUnit || []
   const hasUnitRain = units.some(x => x.h24 != null || x.f24 != null)
   const unitO = useMemo(() => (d && hasUnitRain) ? {
-    grid: { left: 36, right: 8, top: 26, bottom: 36 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 4 ? 30 : 0 }),
-    yAxis: supValAxis('mm', { scale: false }),
-    series: [supBar('24h 实况', units.map(x => x.h24), SUP_C.primary, { barMaxWidth: 12 }), supBar('预报 24h', units.map(x => x.f24), SUP_C.ai, { barMaxWidth: 12 })],
+    animation: false,
+    grid: { left: 10, right: 10, top: 30, bottom: 6, containLabel: true },
+    legend: SUP_LEGEND,
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    xAxis: supCatAxis(units.map(x => x.name), { interval: 0, rotate: units.length > 4 ? 24 : 0, width: 72, overflow: 'truncate' }),
+    yAxis: supValAxis('mm', { scale: false, min: 0, splitNumber: 3, nameGap: 8 }),
+    series: [
+      supBar('24h 实况', units.map(x => x.h24), SUP_C.primary, { barMaxWidth: 12 }),
+      supBar('预报 24h', units.map(x => x.f24), SUP_C.ai, { barMaxWidth: 12 }),
+    ],
   } : null, [d, hasUnitRain, units])
 
   // 重点水库与河道实时水位态势（合并排序，超汛限/超警戒置顶）
@@ -219,16 +307,21 @@ export default function Rain() {
       .slice(0, 10)
   }, [resOv.data, leveeOv.data, waterTab])
 
-  const hasMeasuredRain = sts.some(s => s.h24 != null)
-  const rank = d && hasMeasuredRain ? sts.map(s => ({ id: s.id, name: s.name, v: s.h24, c: s.h24 == null ? undefined : rainCls(s.h24) })) : null
+  const measured24Count = useMemo(() => sts.filter(s => s.h24 != null && s.quality !== 'missing').length, [sts])
+  const hasMeasuredRain = measured24Count > 0 || sts.some(s => s.h24 != null)
+  const rank = useMemo(() => (
+    d && hasMeasuredRain
+      ? sts.filter(s => s.h24 != null).map(s => ({ id: s.id, name: s.name, v: s.h24, c: rainCls(s.h24) }))
+      : null
+  ), [d, hasMeasuredRain, sts])
   const alarms = d?.alarms
 
   const rainTabHasChart = (rainTab === 'area' && hasAreaSeries) || (rainTab === 'station' && hasStationSeries) || (rainTab === 'classes' && cls.length > 0)
 
   const kpis = <HudKpis>
-    <SupKpi k="雨量 / 水文站" icon="pin" v={k.stations} unit="个" sub={`正在降雨 ${k.raining ?? '--'} 站`} />
-    <SupKpi k="24h 平均雨量" icon="cloudRain" v={k.avg24 != null ? fmt(k.avg24, 1) : null} unit="mm" c={k.avg24 != null ? hydRainColor(k.avg24) : undefined} />
-    <SupKpi k="24h 最大雨量" icon="drop" v={k.max24 != null ? fmt(k.max24, 1) : null} unit="mm" c={k.max24 != null ? hydRainColor(k.max24) : undefined} sub={k.maxName || '全域晴天基准'}
+    <SupKpi k="雨量 / 水文站" icon="pin" v={k.stations} unit="个" sub={measured24Count > 0 ? `实测 ${measured24Count}/${k.stations ?? sts.length} 站 · 降雨 ${k.raining ?? 0} 站` : `正在降雨 ${k.raining ?? '--'} 站`} />
+    <SupKpi k="24h 平均雨量" icon="cloudRain" v={k.avg24} unit="mm" c={k.avg24 != null ? hydRainColor(k.avg24) : undefined} sub={measured24Count > 0 ? `有效实测 ${measured24Count} 站均值` : undefined} />
+    <SupKpi k="24h 最大雨量" icon="drop" v={k.max24} unit="mm" c={k.max24 != null ? hydRainColor(k.max24) : undefined} sub={k.maxName || '全域晴天基准'}
       glow={k.max24 >= 50 ? 'danger' : k.max24 >= 25 ? 'warn' : undefined} />
     <HudKpi kind="dual" k="预报 24h 雨量" icon="wave" sv={[
       { k: '全域平均', v: k.avgF24, unit: 'mm', n: 1, color: SUP_C.ai },
@@ -273,7 +366,7 @@ export default function Rain() {
               })}
             </div>}
     </HudPanel>
-    <HudPanel title="雨情过程分析" icon="cloudRain" flex={rainTabHasChart ? 0.95 : 'none'} bodyStyle={{ padding: '6px 8px' }}
+    <HudPanel title="雨情过程分析" icon="cloudRain" flex={rainTabHasChart ? 1.05 : 'none'} bodyStyle={{ padding: '6px 8px' }}
       ext={<>
         <SupSeg value={rainTab} onChange={setRainTab} options={RAIN_TABS} />
         <CaliberPopover label="口径" title="雨情过程与等级统计口径" align="left">
@@ -311,7 +404,7 @@ export default function Rain() {
       {ov.error ? <div className="hud-empty">{ov.error}</div>
         : !d ? hydLoading(ov)
           : hasMeasuredRain
-            ? <HudRankBar items={rank} unit="mm" n={1} avg onItem={x => { pick(x.id); const s = sts.find(y => y.id === x.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat]) }} empty="暂无测站数据" />
+            ? <HudRankBar items={rank} unit="mm" n={1} avg={k.avg24 ?? true} onItem={x => { pick(x.id); const s = sts.find(y => y.id === x.id); if (s?.lng && s?.lat) m.flyTo([s.lng, s.lat]) }} empty="暂无测站数据" />
             : sts.length === 0 ? <CompactEmpty title="当前范围暂无雨量/水文测站" />
               : <div className="hyd-monitor-list">
                 {sts.map(s => {
@@ -335,7 +428,7 @@ export default function Rain() {
                 })}
               </div>}
     </HudPanel>
-    <HudPanel title={`各${d?.groupBy || '单位'}面雨量`} icon="chart" flex={hasUnitRain ? 0.85 : 'none'} bodyStyle={{ padding: hasUnitRain ? 4 : '8px 10px' }}>
+    <HudPanel title={`各${d?.groupBy || '单位'}面雨量`} icon="chart" flex={hasUnitRain ? 0.95 : 'none'} bodyStyle={{ padding: hasUnitRain ? '6px 8px' : '8px 10px' }}>
       {!d ? hydLoading(ov) : unitO ? <Chart option={unitO} />
         : <CompactEmpty title="当前晴天 · 各单位暂无面雨量对比" hint="测站实测或预报雨量接入后自动对比" />}
     </HudPanel>
