@@ -587,18 +587,7 @@ func (h *H) catalog(scope []uint) ai.Catalog {
 func (h *H) aiAsk(c *gin.Context) {
 	var in struct{ Question string }
 	c.ShouldBindJSON(&in)
-	sc := mw.Get(c)
-	q, _, err := h.AI.Parse(c, in.Question, h.catalog(sc.PlantIDs))
-	if err != nil {
-		resp.OK(c, gin.H{"answer": err.Error(), "engine": h.AI.DisplayName()})
-		return
-	}
-	r, err := h.run(q, sc.PlantIDs)
-	if err != nil {
-		resp.OK(c, gin.H{"answer": "查询未通过校验：" + err.Error(), "dsl": q, "engine": h.AI.DisplayName()})
-		return
-	}
-	resp.OK(c, gin.H{"answer": ai.Narrate(r), "dsl": r.Query, "result": r, "engine": h.AI.DisplayName()})
+	resp.OK(c, h.aiAskCore(c, in.Question))
 }
 
 func (h *H) reportList(c *gin.Context) {

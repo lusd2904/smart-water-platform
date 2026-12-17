@@ -595,13 +595,16 @@ func aiScopeNames(h *H, scope []uint) string {
 	return strings.Join(ns, "、")
 }
 
-// aiAskCore 问数核心：越权识别 → 解析（大模型/规则）→ 校验取数 → 结论 + 依据 + 置信度 + 建议
+// aiAskCore 问数核心：越权识别 → 跨域问数路由 → 解析（大模型/规则）→ 校验取数 → 结论 + 依据 + 置信度 + 建议
 func (h *H) aiAskCore(c *gin.Context, question string) gin.H {
 	sc := mw.Get(c)
 	full := h.aiFullCatalog()
 	if out := ai.OutOfScope(ai.MatchPlants(question, full), sc.PlantIDs, full); len(out) > 0 {
 		return gin.H{"answer": fmt.Sprintf("当前视角无权查看%s的数据（数据权限范围：%s）。如需查看请切换组织或联系管理员授权。", strings.Join(out, "、"), aiScopeNames(h, sc.PlantIDs)),
 			"denied": true, "engine": h.AI.DisplayName()}
+	}
+	if cross, ok := h.aiTryCrossDomainAsk(c, question); ok {
+		return cross
 	}
 	cat := ai.ScopeCatalog(full, sc.PlantIDs)
 	q, mode, err := h.AI.Parse(c, question, cat)
@@ -1597,6 +1600,9 @@ func (h *H) aiAssistant(c *gin.Context) {
 	cat := ai.ScopeCatalog(full, sc.PlantIDs)
 	names := h.plantNames(sc.PlantIDs)
 	it, mode := h.AI.Route(c, msg, cat)
+	if aiAssistantShouldCrossDomain(msg, it.Kind) {
+		it.Kind = "ask"
+	}
 	kindName := map[string]string{"ask": "智能问数", "device": "设备查询", "alarm": "预警查询", "workorder_list": "工单查询", "workorder_draft": "工单草稿",
 		"knowledge": "知识检索", "nav": "页面导航", "help": "能力介绍"}[it.Kind]
 	tr.step("intent", "意图识别", msg, fmt.Sprintf("%s（%s）", kindName, map[string]string{"llm": "大模型", "rule": "规则"}[mode]))
@@ -1634,15 +1640,16 @@ func (h *H) aiAssistant(c *gin.Context) {
 		conf = 1
 	case "ask":
 		r := h.aiAskCore(c, msg)
-		ok := r["result"] != nil
+		res, hasRes := r["result"].(*dsl.Result)
+		ok := hasRes && res != nil
 		sum := "未取到数据"
 		if ok {
-			sum = fmt.Sprintf("返回 %d 行", len(r["result"].(*dsl.Result).Rows))
+			sum = fmt.Sprintf("返回 %d 行", len(res.Rows))
 		}
 		tr.step("tool", "问数工具 ai.ask", msg, sum)
 		reply, _ = r["answer"].(string)
 		if ok {
-			cards = append(cards, gin.H{"type": "ask", "dsl": r["dsl"], "result": r["result"]})
+			cards = append(cards, gin.H{"type": "ask", "dsl": r["dsl"], "result": res})
 			if v, ok := r["confidence"].(float64); ok {
 				conf = v
 			}
@@ -1653,8 +1660,16 @@ func (h *H) aiAssistant(c *gin.Context) {
 				out["advice"] = adv
 			}
 		} else {
-			conf = 0.5
-			sugg = []string{"上周各厂处理水量排名", "本月吨水电耗最高的厂", "金湖厂近7天出水总氮趋势"}
+			if v, ok := r["confidence"].(float64); ok {
+				conf = v
+			} else {
+				conf = 0.5
+			}
+			if f, ok := r["followUps"].([]string); ok && len(f) > 0 {
+				sugg = f
+			} else {
+				sugg = []string{"上周各厂处理水量排名", "本月吨水电耗最高的厂", "金湖厂近7天出水总氮趋势"}
+			}
 		}
 	case "device":
 		args := plantWord + " " + it.No + it.Keyword

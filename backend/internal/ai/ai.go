@@ -160,6 +160,22 @@ func containsAny(s string, words ...string) bool {
 	return false
 }
 
+func hasCode(codes []string, target string) bool {
+	for _, c := range codes {
+		if c == target {
+			return true
+		}
+	}
+	return false
+}
+
+// isSupplyContext 判断是否处于供水/管网漏损语境，保护裸词“水量”不被误映射到污水 inflow
+func isSupplyContext(s string) bool {
+	ls := strings.ToLower(s)
+	return containsAny(s, "供水", "出厂水", "自来水", "管网", "漏损", "压力合格率", "产销差", "余氯", "浑浊度") ||
+		containsAny(ls, "cjj92", "mnf")
+}
+
 func addMetric(q *dsl.Query, code string) {
 	for _, m := range q.Metrics {
 		if m == code {
@@ -190,11 +206,18 @@ func RuleParseAt(s string, cat Catalog, now time.Time) (dsl.Query, error) {
 	} else {
 		// 语义层：名称 / 同义词，目录已按名称长度降序，长词优先
 		used := s
+		supplyCtx := isSupplyContext(s)
 		for _, m := range cat.Metrics {
 			words := append([]string{m.Name}, strings.Split(m.Synonyms, ",")...)
 			for _, w := range words {
 				w = strings.TrimSpace(w)
-				if w != "" && strings.Contains(used, w) {
+				if w == "" {
+					continue
+				}
+				if supplyCtx && m.Code == "inflow" && (w == "水量" || w == "处理量") {
+					continue
+				}
+				if strings.Contains(used, w) {
 					addMetric(&q, m.Code)
 					used = strings.ReplaceAll(used, w, "□") // 消费掉，避免“出水氨氮”再命中裸“氨氮”
 					break
@@ -212,9 +235,15 @@ func RuleParseAt(s string, cat Catalog, now time.Time) (dsl.Query, error) {
 		}
 		if len(q.Metrics) == 0 {
 			for _, e := range extraSyn {
-				if containsAny(used, e.words...) {
-					for _, c := range e.codes {
-						addMetric(&q, c)
+				for _, w := range e.words {
+					if supplyCtx && hasCode(e.codes, "inflow") && (w == "水量" || w == "处理量") {
+						continue
+					}
+					if w != "" && strings.Contains(used, w) {
+						for _, c := range e.codes {
+							addMetric(&q, c)
+						}
+						break
 					}
 				}
 			}
@@ -554,10 +583,38 @@ func narrate(r *dsl.Result) string {
 	return fmt.Sprintf("%s共 %d 条记录。", col.Name, len(r.Rows))
 }
 
+func isConcentrationLimitMetric(code, unit string) bool {
+	switch unit {
+	case "%", "kWh/m³", "‰", "m", "cm", "mm", "kWh", "m³", "万m³", "kg", "t", "次", "分", "无量纲", "个/L":
+		return false
+	case "mg/L":
+		return true
+	}
+	return code == "cod_out" || code == "nh3_out" || code == "tn_out" || code == "tp_out" ||
+		code == "ss_out" || code == "bod_out" || code == "cod_in" || code == "nh3_in" ||
+		code == "tn_in" || code == "tp_in" || code == "bod_in" || code == "do_avg" || code == "mlss"
+}
+
+func formatLimitWithUnit(lim float64, unit string) string {
+	v := FmtNum(lim)
+	switch unit {
+	case "", "无量纲":
+		return v
+	case "%", "‰":
+		return v + unit
+	default:
+		return v + " " + unit
+	}
+}
+
 // limitNote 若指标有标准限值，在结论后补充达标判断
 func limitNote(answer string, r *dsl.Result, limits map[string]float64) string {
 	if r == nil || len(r.Rows) == 0 || r.Query.Agg == "sum" {
 		return answer
+	}
+	colUnit := map[string]string{}
+	for _, c := range r.Columns {
+		colUnit[c.Key] = c.Unit
 	}
 	for _, m := range r.Query.Metrics {
 		lim := limits[m]
@@ -574,10 +631,20 @@ func limitNote(answer string, r *dsl.Result, limits map[string]float64) string {
 				}
 			}
 		}
-		if len(over) == 0 {
-			answer += fmt.Sprintf("对照排放限值 %s mg/L，均达标（最大值为限值的 %.0f%%）。", FmtNum(lim), mx/lim*100)
+		unit := colUnit[m]
+		if isConcentrationLimitMetric(m, unit) {
+			if len(over) == 0 {
+				answer += fmt.Sprintf("对照排放限值 %s mg/L，均达标（最大值为限值的 %.0f%%）。", FmtNum(lim), mx/lim*100)
+			} else {
+				answer += fmt.Sprintf("对照排放限值 %s mg/L，%d 项超限：%s。", FmtNum(lim), len(over), strings.Join(over, "、"))
+			}
 		} else {
-			answer += fmt.Sprintf("对照排放限值 %s mg/L，%d 项超限：%s。", FmtNum(lim), len(over), strings.Join(over, "、"))
+			limStr := formatLimitWithUnit(lim, unit)
+			if len(over) == 0 {
+				answer += fmt.Sprintf("对照标准限值 %s，均达标（最大值为限值的 %.0f%%）。", limStr, mx/lim*100)
+			} else {
+				answer += fmt.Sprintf("对照标准限值 %s，%d 项超限：%s。", limStr, len(over), strings.Join(over, "、"))
+			}
 		}
 		break
 	}
