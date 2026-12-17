@@ -19,6 +19,21 @@ export default function Assess({ sub }) {
 
 export const gradeColor = { 优秀: 'green', 良好: 'blue', 合格: 'orange', 不合格: 'red' }
 const GradeTag = ({ g }) => g && g !== '-' ? <Tag c={gradeColor[g] || 'gray'}>{g}</Tag> : <span className="biz-muted">--</span>
+const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
+const pctColor = p => p == null ? undefined : p >= 90 ? '#047857' : p >= 80 ? '#1677ff' : p >= 60 ? '#d97706' : '#dc2626'
+const pctTag = p => p == null ? 'gray' : p >= 90 ? 'green' : p >= 80 ? 'blue' : p >= 60 ? 'orange' : 'red'
+const pctBarColor = p => p >= 90 ? '#10b981' : p >= 80 ? '#1677ff' : p >= 60 ? '#f59e0b' : '#ef4444'
+
+function ScoreMeter({ pct, label }) {
+  const safe = Math.max(0, Math.min(100, Number(pct) || 0))
+  const c = pctBarColor(safe)
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <div style={{ flex: 1, height: 6, borderRadius: 3, background: '#eef2f6', overflow: 'hidden' }}>
+      <div style={{ width: `${safe}%`, height: '100%', background: c, borderRadius: 3 }} />
+    </div>
+    {label != null && <span style={{ ...NUM_STYLE, fontSize: 12, fontWeight: 600, color: pctColor(safe), minWidth: 48, textAlign: 'right' }}>{label}</span>}
+  </div>
+}
 
 // 合同状态：已终止 / 已到期 / 即将到期（30 天内）/ 履约中
 function ContractState({ c }) {
@@ -38,12 +53,15 @@ function Contracts() {
   const [edit, setEdit] = useState(null)
   const editable = can('assess.contract.edit')
   const d = st.data
+  const scoredContracts = (d?.list || []).filter(c => c.lastTotal != null)
+  const avgLast = scoredContracts.length ? scoredContracts.reduce((a, c) => a + Number(c.lastTotal || 0), 0) / scoredContracts.length : null
   return <>
     {d && <div className="biz-stats">
-      <Stat k="履约中合同" v={d.stats?.active} color="#1677ff" onClick={() => setQs({ status: 'active' })} />
-      <Stat k="30 天内到期" v={d.stats?.expiring} color={d.stats?.expiring ? '#ea580c' : undefined} />
-      <Stat k="履约中合同金额" v={fmtN(d.stats?.amount)} unit="万元" />
-      <Stat k="合同总数" v={d.list?.length} onClick={() => setQs({ status: '' })} />
+      <Stat k="履约中合同" v={d.stats?.active} unit="份" icon="clipboard" tone="blue" color="#1677ff" onClick={() => setQs({ status: 'active' })} />
+      <Stat k="30 天内到期" v={d.stats?.expiring} unit="份" icon="clock" tone={d.stats?.expiring ? 'orange' : 'green'} color={d.stats?.expiring ? '#ea580c' : '#16a34a'} />
+      <Stat k="履约中合同金额" v={fmtN(d.stats?.amount)} unit="万元" icon="chart" tone="aqua" />
+      <Stat k="最近考核均分" v={avgLast == null ? '--' : fmtN(avgLast, 1)} unit={avgLast == null ? '' : '分'} icon="checkCircle" tone={avgLast == null ? 'gray' : avgLast >= 80 ? 'green' : avgLast >= 60 ? 'orange' : 'red'} color={pctColor(avgLast)} />
+      <Stat k="合同总数" v={d.list?.length} unit="份" icon="folder" tone="gray" onClick={() => setQs({ status: '' })} />
     </div>}
     <Card flush title="外委运维合同" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
@@ -52,12 +70,15 @@ function Contracts() {
       {editable && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增合同</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <Table rows={d.list} empty="暂无合同" rowClass={c => c.status === 'active' && c.days < 0 && 'biz-row-over'} columns={[
-        { k: 'code', t: '合同编号', w: 140 }, { k: 'name', t: '合同名称' }, { k: 'plantName', t: '厂站' }, { k: 'vendor', t: '运维单位' },
-        { k: 'period', t: '合同期', r: c => `${c.startDay || '--'} ~ ${c.endDay || '--'}` },
-        { k: 'amount', t: '金额（万元）', num: true, r: c => fmtN(c.amount) },
-        { k: 'status', t: '状态', r: c => <ContractState c={c} /> },
-        { k: 'last', t: '最近考核', r: c => c.lastMonth ? <>{c.lastMonth} · {fmtN(c.lastTotal, 1)} 分 <GradeTag g={c.lastGrade} /></> : <span className="biz-muted">未考核</span> },
-        { k: 'op', t: '操作', r: c => <span style={{ display: 'flex', gap: 6 }}>
+        { k: 'code', t: '合同编号', w: 130, r: c => <span style={NUM_STYLE}>{c.code}</span> },
+        { k: 'name', t: '合同名称', w: 190 },
+        { k: 'plantName', t: '厂站', w: 130 },
+        { k: 'vendor', t: '运维单位', w: 150 },
+        { k: 'period', t: '合同期', w: 185, r: c => <span style={NUM_STYLE}>{c.startDay || '--'} ~ {c.endDay || '--'}</span> },
+        { k: 'amount', t: '金额（万元）', w: 115, num: true, r: c => fmtN(c.amount) },
+        { k: 'status', t: '状态', w: 110, r: c => <ContractState c={c} /> },
+        { k: 'last', t: '最近考核', w: 195, r: c => c.lastMonth ? <span style={NUM_STYLE}>{c.lastMonth} · <b style={{ color: c.lastGrade === '不合格' ? '#dc2626' : c.lastGrade === '优秀' ? '#047857' : undefined }}>{fmtN(c.lastTotal, 1)}</b> 分 <GradeTag g={c.lastGrade} /></span> : <span className="biz-muted">未考核</span> },
+        { k: 'op', t: '操作', w: 130, r: c => <span style={{ display: 'flex', gap: 6 }}>
           <Btn sm kind="link" onClick={() => setEdit({ ...c, _view: !editable })}>{editable ? '编辑' : '查看'}</Btn>
           <a onClick={() => go(`/biz/assess/score?contractId=${c.id}`)}>考核记录</a>
         </span> },
@@ -117,24 +138,44 @@ function Indicators() {
     const m = {}; (d?.list || []).filter(x => x.enabled).forEach(x => { m[x.category] = (m[x.category] || 0) + x.weight }); return Object.entries(m)
   }, [d])
   const cats = useMemo(() => [...new Set((d?.list || []).map(x => x.category).filter(Boolean))], [d])
+  const fullOk = d ? Math.abs(d.fullScore - 100) <= 0.001 : true
+  const catChart = useMemo(() => {
+    if (!byCat.length) return null
+    const sorted = [...byCat].sort((a, b) => a[1] - b[1])
+    return light({
+      animation: false,
+      grid: { left: 86, right: 48, top: 14, bottom: 24 },
+      xAxis: { type: 'value', name: '分', min: 0, max: Math.max(40, ...sorted.map(([, v]) => Math.ceil(v / 10) * 10)) },
+      yAxis: { type: 'category', data: sorted.map(([k]) => k) },
+      series: [{
+        name: '权重分值', type: 'bar', barMaxWidth: 18,
+        itemStyle: { borderRadius: [0, 4, 4, 0], color: fullOk ? '#1677ff' : '#f59e0b' },
+        label: { show: true, position: 'right', formatter: '{c} 分', fontFamily: 'DIN Alternate, Roboto Mono, monospace', color: '#0f172a' },
+        data: sorted.map(([, v]) => Number(v.toFixed(1))),
+      }],
+    })
+  }, [byCat, fullOk])
   return <>
     {d && <div className="biz-stats">
-      <Stat k="启用指标满分合计" v={fmtN(d.fullScore, 1)} unit="分" color={Math.abs(d.fullScore - 100) > 0.001 ? '#ea580c' : '#16a34a'} />
-      <Stat k="启用指标" v={(d.list || []).filter(x => x.enabled).length} unit="项" />
-      {byCat.slice(0, 4).map(([k, v]) => <Stat key={k} k={k} v={fmtN(v, 1)} unit="分" />)}
+      <Stat k="启用指标满分合计" v={fmtN(d.fullScore, 1)} unit="分" icon="checkCircle" tone={fullOk ? 'green' : 'red'} color={fullOk ? '#16a34a' : '#dc2626'} sub={fullOk ? '满分口径已对齐 100 分' : '建议调整权重至 100 分'} />
+      <Stat k="启用指标" v={(d.list || []).filter(x => x.enabled).length} unit="项" icon="clipboard" tone="blue" />
+      {byCat.slice(0, 4).map(([k, v]) => <Stat key={k} k={k} v={fmtN(v, 1)} unit="分" sub={`占比 ${d.fullScore > 0 ? fmtN(v * 100 / d.fullScore, 1) : 0}%`} />)}
     </div>}
-    {d && Math.abs(d.fullScore - 100) > 0.001 && <div className="biz-alert biz-warn">启用指标权重合计为 {fmtN(d.fullScore, 1)} 分，建议调整为 100 分，便于得分率与等级换算。</div>}
+    {d && !fullOk && <div className="biz-alert biz-warn">启用指标权重合计为 {fmtN(d.fullScore, 1)} 分，建议调整为 100 分，便于得分率与等级换算。</div>}
+    {catChart && <Card title="考核维度权重构成" sub="启用指标按维度汇总（满分基准 100 分）">
+      <div className="biz-chart" style={{ height: Math.max(150, byCat.length * 32 + 36) }}><Chart option={catChart} /></div>
+    </Card>}
     <Card flush title="考核指标" ext={<>
       <span className="biz-muted">月度考核按启用指标逐项打分；上级下发的指标只读</span>
       {editable && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增指标</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <Table rows={d.list} empty="尚未配置考核指标" columns={[
         { k: 'sort', t: '序号', w: 60, num: true }, { k: 'category', t: '类别', w: 110, r: x => <Tag c="blue">{x.category}</Tag> },
-        { k: 'name', t: '指标名称' }, { k: 'weight', t: '分值', w: 70, num: true, r: x => fmtN(x.weight, 1) },
+        { k: 'name', t: '指标名称', w: 190 }, { k: 'weight', t: '分值', w: 80, num: true, r: x => <b>{fmtN(x.weight, 1)}</b> },
         { k: 'method', t: '评分方法', r: x => <span style={{ whiteSpace: 'pre-wrap' }}>{x.method}</span> },
         { k: 'orgName', t: '维护组织', w: 140 },
-        { k: 'enabled', t: '状态', w: 70, r: x => x.enabled ? <Tag c="green">启用</Tag> : <Tag c="gray">停用</Tag> },
-        { k: 'op', t: '操作', w: 80, r: x => editable && (x.writable ? <Btn sm kind="link" onClick={() => setEdit(x)}>编辑</Btn> : <span className="biz-muted">上级下发</span>) },
+        { k: 'enabled', t: '状态', w: 76, r: x => x.enabled ? <Tag c="green">启用</Tag> : <Tag c="gray">停用</Tag> },
+        { k: 'op', t: '操作', w: 90, r: x => editable && (x.writable ? <Btn sm kind="link" onClick={() => setEdit(x)}>编辑</Btn> : <span className="biz-muted">上级下发</span>) },
       ]} />}
     </Card>
     {edit && <IndEdit x={edit} cats={cats} onClose={() => setEdit(null)} onDone={() => { setEdit(null); st.reload() }} />}
@@ -182,46 +223,161 @@ function Scores() {
     const t = tr.data
     if (!t?.months?.length) return null
     return light({
+      animation: false,
       legend: { data: ['得分率', '考核数'] },
-      grid: { left: 50, right: 50, top: 34, bottom: 28 },
+      grid: { left: 48, right: 44, top: 38, bottom: 28 },
       xAxis: { type: 'category', data: t.months },
       yAxis: [{ type: 'value', name: '%', min: 0, max: 100 }, { type: 'value', name: '份', minInterval: 1, splitLine: { show: false } }],
       series: [
-        { name: '得分率', type: 'line', smooth: true, connectNulls: true, data: t.avgPct, label: { show: true, color: '#1677ff', formatter: p => p.value == null ? '' : p.value } },
-        { name: '考核数', type: 'bar', yAxisIndex: 1, barWidth: 18, itemStyle: { color: '#bfd6f6' }, data: t.count },
+        {
+          name: '得分率', type: 'line', smooth: true, connectNulls: true, data: t.avgPct,
+          label: { show: true, color: '#1677ff', fontFamily: 'DIN Alternate, Roboto Mono, monospace', formatter: p => p.value == null ? '' : `${p.value}%` },
+          markLine: {
+            silent: true, symbol: 'none', label: { fontSize: 11 },
+            data: [
+              { yAxis: 80, lineStyle: { color: '#10b981', type: 'dashed' }, label: { formatter: '达标 80%', color: '#047857' } },
+              { yAxis: 60, lineStyle: { color: '#ef4444', type: 'dashed' }, label: { formatter: '合格 60%', color: '#dc2626' } },
+            ],
+          },
+        },
+        { name: '考核数', type: 'bar', yAxisIndex: 1, barWidth: 18, itemStyle: { color: '#bfd6f6', borderRadius: [4, 4, 0, 0] }, data: t.count },
       ],
     })
   }, [tr.data])
+
+  const plantCards = useMemo(() => {
+    const rows = d?.list || []
+    const map = new Map()
+    rows.forEach(x => {
+      if (!(x.fullScore > 0)) return
+      const key = String(x.plantId || x.plantName || x.id)
+      const pct = x.total * 100 / x.fullScore
+      const cur = map.get(key) || { plantId: x.plantId, plantName: x.plantName || '未命名厂站', count: 0, pctSum: 0, totalSum: 0, fullSum: 0, fail: 0, good: 0 }
+      cur.count += 1
+      cur.pctSum += pct
+      cur.totalSum += x.total
+      cur.fullSum += x.fullScore
+      if (pct >= 80) cur.good += 1
+      if (pct < 60) cur.fail += 1
+      map.set(key, cur)
+    })
+    if (!map.size && !month && contracts.length) {
+      contracts.filter(c => c.status === 'active' && c.lastTotal != null).forEach(c => {
+        const key = String(c.plantId || c.plantName || c.id)
+        const cur = map.get(key) || { plantId: c.plantId, plantName: c.plantName || '未命名厂站', count: 0, pctSum: 0, totalSum: 0, fullSum: 0, fail: 0, good: 0 }
+        cur.count += 1
+        cur.pctSum += Number(c.lastTotal || 0)
+        cur.totalSum += Number(c.lastTotal || 0)
+        cur.fullSum += 100
+        if (c.lastTotal >= 80) cur.good += 1
+        if (c.lastTotal < 60) cur.fail += 1
+        map.set(key, cur)
+      })
+    }
+    return [...map.values()].map(p => ({
+      ...p,
+      avgPct: Number((p.pctSum / p.count).toFixed(1)),
+      avgTotal: p.totalSum / p.count,
+      avgFull: p.fullSum / p.count,
+    })).sort((a, b) => b.avgPct - a.avgPct)
+  }, [d, month, contracts])
+
+  const rankChart = useMemo(() => {
+    if (!plantCards.length) return null
+    const asc = [...plantCards].slice(0, 10).reverse()
+    return light({
+      animation: false,
+      grid: { left: 112, right: 56, top: 18, bottom: 26 },
+      xAxis: { type: 'value', min: 0, max: 100, name: '%', axisLabel: { formatter: '{value}%' } },
+      yAxis: { type: 'category', data: asc.map(x => x.plantName) },
+      series: [{
+        name: '考核得分率', type: 'bar', barMaxWidth: 18,
+        data: asc.map(x => ({
+          value: x.avgPct,
+          itemStyle: { color: pctBarColor(x.avgPct), borderRadius: [0, 4, 4, 0] },
+        })),
+        label: { show: true, position: 'right', formatter: '{c}%', fontFamily: 'DIN Alternate, Roboto Mono, monospace', color: '#0f172a' },
+        markLine: {
+          silent: true, symbol: 'none', label: { fontSize: 11 },
+          data: [
+            { xAxis: 80, lineStyle: { color: '#10b981', type: 'dashed' }, label: { formatter: '80%', color: '#047857' } },
+            { xAxis: 60, lineStyle: { color: '#ef4444', type: 'dashed' }, label: { formatter: '60%', color: '#dc2626' } },
+          ],
+        },
+      }],
+    })
+  }, [plantCards])
+
+  const rowsList = d?.list || []
+  const passGoodN = rowsList.filter(x => x.fullScore > 0 && x.total / x.fullScore * 100 >= 80).length
+  const failN = rowsList.filter(x => x.fullScore > 0 && x.total / x.fullScore * 100 < 60).length
+  const unassessedN = contracts.filter(c => c.status === 'active' && (c.lastMonth || '') < prevMonth() && (c.startDay || '').slice(0, 7) <= prevMonth()).length
+  const avgPctVal = d?.total ? Number(d.stats?.avgPct) : null
+
   return <>
     {d && <div className="biz-stats">
-      <Stat k="考核记录" v={d.total} unit="份" />
-      <Stat k="平均得分率" v={d.total ? fmtN(d.stats?.avgPct, 1) : '--'} unit="%" color="#1677ff" />
-      <Stat k="履约中合同" v={contracts.filter(c => c.status === 'active').length} />
-      <Stat k={`${prevMonth()} 未考核`} v={contracts.filter(c => c.status === 'active' && (c.lastMonth || '') < prevMonth() && (c.startDay || '').slice(0, 7) <= prevMonth()).length}
-        color="#ea580c" onClick={() => pick({ month: prevMonth() })} />
+      <Stat k="考核记录" v={d.total} unit="份" icon="clipboard" tone="blue" />
+      <Stat k="平均得分率" v={avgPctVal == null ? '--' : fmtN(avgPctVal, 1)} unit={avgPctVal == null ? '' : '%'} icon="chart" tone={avgPctVal == null ? 'gray' : avgPctVal >= 80 ? 'green' : avgPctVal >= 60 ? 'orange' : 'red'} color={pctColor(avgPctVal)} sub="≥80% 良好达标 · ≥90% 优秀" />
+      <Stat k="优良达标占比" v={rowsList.length ? fmtN(passGoodN * 100 / rowsList.length, 1) : '--'} unit={rowsList.length ? '%' : ''} icon="checkCircle" tone={rowsList.length && passGoodN === rowsList.length ? 'green' : 'blue'} color={rowsList.length && passGoodN / rowsList.length >= 0.8 ? '#047857' : '#d97706'} sub={`当前页 ${passGoodN}/${rowsList.length} 份达优良`} />
+      <Stat k="不合格预警" v={failN} unit="份" icon="alert" tone={failN ? 'red' : 'green'} color={failN ? '#dc2626' : '#16a34a'} sub={failN ? '得分率 <60%，需督办整改' : '当前无不合格记录'} />
+      <Stat k="履约中合同" v={contracts.filter(c => c.status === 'active').length} unit="份" icon="folder" tone="aqua" />
+      <Stat k={`${prevMonth()} 未考核`} v={unassessedN} unit="份" icon="clock" tone={unassessedN ? 'orange' : 'green'} color={unassessedN ? '#ea580c' : '#16a34a'} onClick={() => pick({ month: prevMonth() })} />
     </div>}
+    {plantCards.length > 0 && <Card title="厂站 / 区域经营考核计分卡" sub="绿 ≥80% 达标 · 橙 60%–79.9% 待提升 · 红 <60% 不合格预警" ext={plantId && <Btn sm onClick={() => pick({ plantId: '' })}>查看全部厂站</Btn>}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+        {plantCards.map(p => {
+          const active = String(p.plantId) === String(plantId)
+          return <div key={p.plantId || p.plantName} onClick={() => p.plantId && pick({ plantId: active ? '' : String(p.plantId) })}
+            style={{ border: `1px solid ${active ? '#1677ff' : p.fail > 0 ? '#fecaca' : '#e6ecf5'}`, borderRadius: 10, padding: '12px 14px', background: active ? '#eff6ff' : p.fail > 0 ? '#fffafa' : '#fff', cursor: p.plantId ? 'pointer' : 'default' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <b style={{ fontSize: 13.5, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.plantName}</b>
+              <Tag c={pctTag(p.avgPct)}>{p.avgPct >= 90 ? '优秀' : p.avgPct >= 80 ? '达标' : p.avgPct >= 60 ? '合格' : '预警'}</Tag>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 6 }}>
+              <span style={{ ...NUM_STYLE, fontSize: 22, fontWeight: 700, color: pctColor(p.avgPct) }}>{fmtN(p.avgPct, 1)}%</span>
+              <span className="biz-muted" style={{ ...NUM_STYLE, fontSize: 12 }}>均分 {fmtN(p.avgTotal, 1)} / {fmtN(p.avgFull, 1)}</span>
+            </div>
+            <ScoreMeter pct={p.avgPct} />
+            <div className="biz-muted" style={{ ...NUM_STYLE, fontSize: 11.5, marginTop: 6, display: 'flex', justifyContent: 'space-between' }}>
+              <span>考核 {p.count} 份</span>
+              <span style={{ color: p.fail > 0 ? '#dc2626' : '#047857' }}>{p.fail > 0 ? `不合格 ${p.fail} 份` : `优良 ${p.good}/${p.count}`}</span>
+            </div>
+          </div>
+        })}
+      </div>
+    </Card>}
     <div className="biz-grid2">
-      <Card flush title="月度考核记录" ext={<>
-        <Input type="month" value={month} max={thisMonth()} onChange={v => pick({ month: v })} />
-        <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
-        <Select value={contractId} onChange={v => pick({ contractId: v })} all="全部合同" style={{ maxWidth: 200 }} options={contracts.map(c => ({ v: String(c.id), n: c.name }))} />
-        {can('assess.score') && <Btn kind="pri" onClick={() => setForm({ contractId, month: prevMonth() })}>+ 月度评分</Btn>}
-      </>}>
-        {!d ? <Loading st={st} /> : <>
-          <Table rows={d.list} empty="暂无考核记录" selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.grade === '不合格' && 'biz-row-over'} columns={[
-            { k: 'month', t: '月份', w: 80 }, { k: 'contractName', t: '合同' }, { k: 'plantName', t: '厂站' }, { k: 'vendor', t: '运维单位' },
-            { k: 'total', t: '得分', num: true, r: x => <b>{fmtN(x.total, 1)}</b> }, { k: 'fullScore', t: '满分', num: true, r: x => fmtN(x.fullScore, 1) },
-            { k: 'pct', t: '得分率', num: true, r: x => x.fullScore > 0 ? fmtN(x.total / x.fullScore * 100, 1) + '%' : '--' },
-            { k: 'grade', t: '等级', r: x => <GradeTag g={x.grade} /> }, { k: 'scorer', t: '评分人' },
-          ]} />
-          <Pager page={page} size={20} total={d.total} onChange={setPage} />
-        </>}
+      <Card title="厂站考核得分率排名" sub="按平均得分率降序（虚线为 60% 合格线 / 80% 达标线）">
+        {rankChart ? <div className="biz-chart" style={{ height: Math.max(240, Math.min(plantCards.length, 10) * 30 + 44) }}><Chart option={rankChart} /></div>
+          : d ? <div className="biz-empty">暂无考核排名数据</div> : <Loading st={st} />}
       </Card>
-      <Card title="近 6 个月得分率趋势">
-        {chart ? <div className="biz-chart" style={{ height: 320 }}><Chart option={chart} /></div> : tr.data ? <div className="biz-empty">暂无考核数据</div> : <Loading st={tr} />}
-        <div className="biz-muted" style={{ marginTop: 8 }}>等级：≥90% 优秀，≥80% 良好，≥60% 合格，其余不合格</div>
+      <Card title="近 6 个月得分率趋势" sub="虚线：≥80% 良好达标 · ≥60% 合格">
+        {chart ? <div className="biz-chart" style={{ height: Math.max(240, Math.min(plantCards.length, 10) * 30 + 44) }}><Chart option={chart} /></div>
+          : tr.data ? <div className="biz-empty">暂无考核数据</div> : <Loading st={tr} />}
       </Card>
     </div>
+    <Card flush title="月度考核记录" ext={<>
+      <Input type="month" value={month} max={thisMonth()} onChange={v => pick({ month: v })} />
+      <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
+      <Select value={contractId} onChange={v => pick({ contractId: v })} all="全部合同" style={{ maxWidth: 200 }} options={contracts.map(c => ({ v: String(c.id), n: c.name }))} />
+      {can('assess.score') && <Btn kind="pri" onClick={() => setForm({ contractId, month: prevMonth() })}>+ 月度评分</Btn>}
+    </>}>
+      {!d ? <Loading st={st} /> : <>
+        <Table rows={d.list} empty="暂无考核记录" selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.grade === '不合格' && 'biz-row-over'} columns={[
+          { k: 'month', t: '月份', w: 88, r: x => <span style={NUM_STYLE}>{x.month}</span> },
+          { k: 'contractName', t: '合同', w: 185 },
+          { k: 'plantName', t: '厂站', w: 130 },
+          { k: 'vendor', t: '运维单位', w: 150 },
+          { k: 'total', t: '得分', w: 82, num: true, r: x => { const p = x.fullScore > 0 ? x.total / x.fullScore * 100 : null; return <b style={{ color: pctColor(p) }}>{fmtN(x.total, 1)}</b> } },
+          { k: 'fullScore', t: '满分', w: 76, num: true, r: x => fmtN(x.fullScore, 1) },
+          { k: 'pct', t: '得分率', w: 92, num: true, r: x => { const p = x.fullScore > 0 ? x.total / x.fullScore * 100 : null; return p != null ? <b style={{ color: pctColor(p) }}>{fmtN(p, 1)}%</b> : '--' } },
+          { k: 'grade', t: '等级', w: 82, r: x => <GradeTag g={x.grade} /> },
+          { k: 'scorer', t: '评分人', w: 90 },
+        ]} />
+        <Pager page={page} size={20} total={d.total} onChange={setPage} />
+      </>}
+      <div className="biz-muted" style={{ padding: '0 18px 12px' }}>等级口径：≥90% 优秀，≥80% 良好，≥60% 合格，其余不合格</div>
+    </Card>
     {id && <ScoreDetail id={id} onClose={() => setQs({ id: '' })} onRescore={x => setForm(x)} />}
     {form && <ScoreForm init={form} contracts={contracts.filter(c => c.status === 'active')} onClose={() => setForm(null)}
       onDone={r => { setForm(null); reload(); if (r?.score?.id) setQs({ id: r.score.id }) }} />}
@@ -238,13 +394,16 @@ function ScoreDetail({ id, onClose, onRescore }) {
       <dl className="biz-desc">
         <div className="biz-full"><dt>合同</dt><dd><b>{d.contract?.name || s.contractName}</b> {d.contract?.code}</dd></div>
         <div><dt>厂站</dt><dd>{s.plantName || d.contract?.plantName}</dd></div><div><dt>运维单位</dt><dd>{s.vendor || d.contract?.vendor}</dd></div>
-        <div><dt>得分</dt><dd><b style={{ fontSize: 18 }}>{fmtN(s.total, 1)}</b> / {fmtN(s.fullScore, 1)}</dd></div><div><dt>等级</dt><dd><GradeTag g={s.grade} /></dd></div>
-        <div><dt>评分人</dt><dd>{s.scorer}</dd></div><div><dt>评分时间</dt><dd>{fmtT(s.updatedAt || s.createdAt)}</dd></div>
+        <div><dt>得分</dt><dd style={NUM_STYLE}><b style={{ fontSize: 18, color: pctColor(s.fullScore > 0 ? s.total * 100 / s.fullScore : null) }}>{fmtN(s.total, 1)}</b> / {fmtN(s.fullScore, 1)}（{s.fullScore > 0 ? fmtN(s.total * 100 / s.fullScore, 1) + '%' : '--'}）</dd></div><div><dt>等级</dt><dd><GradeTag g={s.grade} /></dd></div>
+        <div><dt>评分人</dt><dd>{s.scorer}</dd></div><div><dt>评分时间</dt><dd style={NUM_STYLE}>{fmtT(s.updatedAt || s.createdAt)}</dd></div>
         <div className="biz-full"><dt>总体评价</dt><dd>{s.remark || '--'}</dd></div>
       </dl>
       <Table rowKey="indicatorId" rows={d.items} rowClass={x => x.score < x.weight && 'biz-row-over'} columns={[
-        { k: 'category', t: '类别', w: 100 }, { k: 'name', t: '指标' }, { k: 'weight', t: '分值', num: true, w: 70, r: x => fmtN(x.weight, 1) },
-        { k: 'score', t: '得分', num: true, w: 70, r: x => <b className={x.score < x.weight ? 'biz-over' : ''}>{fmtN(x.score, 1)}</b> },
+        { k: 'category', t: '类别', w: 96 }, { k: 'name', t: '指标' },
+        { k: 'weight', t: '分值', num: true, w: 68, r: x => fmtN(x.weight, 1) },
+        { k: 'score', t: '得分', num: true, w: 72, r: x => <b style={{ color: x.score < x.weight ? '#dc2626' : '#047857' }}>{fmtN(x.score, 1)}</b> },
+        { k: 'deduct', t: '扣分', num: true, w: 72, r: x => x.score < x.weight ? <span className="biz-over">-{fmtN(x.weight - x.score, 1)}</span> : <span style={{ color: '#047857' }}>0.0</span> },
+        { k: 'st', t: '判定', w: 76, r: x => x.score < x.weight ? <Tag c="red">扣分</Tag> : <Tag c="green">满分</Tag> },
         { k: 'remark', t: '扣分说明' },
       ]} />
     </>}

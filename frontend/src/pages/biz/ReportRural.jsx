@@ -4,7 +4,9 @@
 // 接口走 /api/biz/report/rural/*、/api/biz/report/faults*，数据按 PlantIDs 过滤。驾驶舱「排水 › 农村污水」保留态势展示。
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { http } from '../../api'
 import { INDUSTRY_AVG, consumptionWarning, finiteValue } from './ReportStdRule'
+import { exportCsv, ReportPrintStyle, NUM_STYLE } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Modal, Field,
   Input, Select, PlantSelect, Search, toast, fmtN, fmtT, today, BizIcon } from './kit'
@@ -15,6 +17,82 @@ const p2 = n => String(n).padStart(2, '0')
 const localInput = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`
 const hrs = h => h == null ? '--' : `${fmtN(h, 1)} h`
 const useMeta = () => useLoad(() => biz.get('/report/rural/meta'), [])
+const targetColor = (v, target) => v == null ? undefined : v >= target ? '#047857' : '#dc2626'
+const avgNonNull = (rows, key, weightKey) => {
+  const valid = rows.filter(r => r[key] != null)
+  if (!valid.length) return null
+  if (weightKey) {
+    const wSum = valid.reduce((a, r) => a + (Number(r[weightKey]) || 0), 0)
+    if (wSum > 0) return Number((valid.reduce((a, r) => a + Number(r[key]) * (Number(r[weightKey]) || 0), 0) / wSum).toFixed(1))
+  }
+  return Number((valid.reduce((a, r) => a + Number(r[key]), 0) / valid.length).toFixed(1))
+}
+
+function RuralThreeRatesCard() {
+  const st = useLoad(() => http.get('/rural/vendors'), [])
+  const rows = st.data?.list || []
+  if (st.error) return null
+  const totalStations = rows.reduce((a, r) => a + (r.stations || 0), 0)
+  const testedStations = rows.reduce((a, r) => a + (r.testedStations || 0), 0)
+  const untestedStations = rows.reduce((a, r) => a + (r.untestedCount ?? r.untestedStations ?? 0), 0)
+  const avgRun = avgNonNull(rows, 'runRate', 'stations')
+  const avgPass = avgNonNull(rows, 'passRate', 'testedStations')
+  const avgInspect = avgNonNull(rows, 'inspectRate', 'stations')
+  const metN = rows.filter(r => r.allMet === true).length
+  const knownN = rows.filter(r => r.allMet != null).length
+
+  const exportRates = () => {
+    if (!rows.length) return
+    exportCsv(
+      `农污三率考核报表_${today()}.csv`,
+      ['运维单位', '纳管站点', '镇街数', '已测站', '未测站', '正常运行率(%)', '目标运行率(%)', '出水达标率(%)', '目标达标率(%)', '巡检到位率(%)', '目标巡检率(%)', '故障数', '未修复', '平均修复(h)', '三率考核'],
+      rows.map(r => [
+        r.vendor, r.stations, r.towns, r.testedStations, r.untestedCount ?? r.untestedStations ?? 0,
+        r.runRate ?? '缺测', r.targetRunRate ?? 95,
+        r.passRate ?? '缺测', r.targetPassRate ?? 92,
+        r.inspectRate ?? '缺测', r.targetInspectRate ?? 95,
+        r.faults ?? 0, r.openFaults ?? 0, r.avgFixH ?? '',
+        r.allMet === true ? '三率达标' : r.allMet === false ? '未全达标' : '部分缺测',
+      ])
+    )
+  }
+
+  return <>
+    {rows.length > 0 && <div className="biz-stats">
+      <Stat k="纳管农污站点" v={totalStations} unit="座" icon="factory" tone="blue" sub={`已测 ${testedStations} 座 · 未测 ${untestedStations} 座`} />
+      <Stat k="综合正常运行率" v={avgRun == null ? '缺测' : fmtN(avgRun, 1)} unit={avgRun == null ? '' : '%'} icon="activity"
+        tone={avgRun == null ? 'gray' : avgRun >= 95 ? 'green' : 'red'} color={targetColor(avgRun, 95)} sub="合同考核基准 ≥ 95.0%" />
+      <Stat k="综合出水达标率" v={avgPass == null ? '缺测' : fmtN(avgPass, 1)} unit={avgPass == null ? '' : '%'} icon="drop"
+        tone={avgPass == null ? 'gray' : avgPass >= 92 ? 'green' : 'red'} color={targetColor(avgPass, 92)} sub="合同基准 ≥ 92.0%（未测不进分母）" />
+      <Stat k="综合巡检到位率" v={avgInspect == null ? '缺测' : fmtN(avgInspect, 1)} unit={avgInspect == null ? '' : '%'} icon="checkSq"
+        tone={avgInspect == null ? 'gray' : avgInspect >= 95 ? 'green' : 'red'} color={targetColor(avgInspect, 95)} sub="合同考核基准 ≥ 95.0%" />
+      <Stat k="三率全达标单位" v={`${metN} / ${rows.length}`} unit="家" icon="checkCircle"
+        tone={knownN > 0 && metN === knownN ? 'green' : 'orange'} color={knownN > 0 && metN === knownN ? '#047857' : '#d97706'} sub="运行/达标/巡检三项同时达标" />
+    </div>}
+    <Card flush title="农村污水三率考核报表（运维单位对标）" sub="绿 ≥合同目标达标 · 红 低于目标 · 缺测不折算为 0" ext={<>
+      {rows.length > 0 && <>
+        <Btn sm icon="file" onClick={exportRates}>导出三率 CSV</Btn>
+        <Btn sm onClick={() => window.print()}>打印报表</Btn>
+      </>}
+      <Btn sm onClick={st.reload}>刷新</Btn>
+    </>}>
+      {!st.data ? <Loading st={st} /> : <>
+        <Table rowKey="vendor" rows={rows} empty="当前视角暂无运维单位三率台账" rowClass={r => r.allMet === false && 'biz-row-over'} columns={[
+          { k: 'vendor', t: '运维单位', w: 145, r: r => <b>{r.vendor}</b> },
+          { k: 'stations', t: '站点数 / 镇街', w: 110, num: true, r: r => `${r.stations ?? 0} / ${r.towns ?? 0}` },
+          { k: 'tested', t: '已测 / 未测', w: 108, num: true, r: r => <><span style={{ color: '#047857' }}>{r.testedStations ?? 0}</span> / <span className="biz-muted">{r.untestedCount ?? r.untestedStations ?? 0}</span></> },
+          { k: 'runRate', t: '正常运行率', w: 118, num: true, r: r => { const t = r.targetRunRate ?? 95; return r.runRate == null ? <span className="biz-muted">缺测</span> : <b style={{ color: targetColor(r.runRate, t) }}>{fmtN(r.runRate, 1)}%</b> } },
+          { k: 'passRate', t: '出水达标率', w: 118, num: true, r: r => { const t = r.targetPassRate ?? 92; return r.passRate == null ? <span className="biz-muted">缺测</span> : <b style={{ color: targetColor(r.passRate, t) }}>{fmtN(r.passRate, 1)}%</b> } },
+          { k: 'inspectRate', t: '巡检到位率', w: 118, num: true, r: r => { const t = r.targetInspectRate ?? 95; return r.inspectRate == null ? <span className="biz-muted">缺测</span> : <b style={{ color: targetColor(r.inspectRate, t) }}>{fmtN(r.inspectRate, 1)}%</b> } },
+          { k: 'faults', t: '故障 / 未修', w: 102, num: true, r: r => <>{r.faults ?? 0} / <span style={{ color: r.openFaults ? '#dc2626' : '#047857', fontWeight: 600 }}>{r.openFaults ?? 0}</span></> },
+          { k: 'avgFixH', t: '平均修复', w: 96, num: true, r: r => hrs(r.avgFixH) },
+          { k: 'allMet', t: '考核判定', w: 102, r: r => r.allMet === true ? <Tag c="green">三率达标</Tag> : r.allMet === false ? <Tag c="red">未全达标</Tag> : <Tag c="gray">部分缺测</Tag> },
+        ]} />
+        {st.data?.caliber && <div className="biz-muted" style={{ padding: '8px 18px 12px', fontSize: 12 }}>{st.data.caliber}</div>}
+      </>}
+    </Card>
+  </>
+}
 
 export function QualityLinks({ plantId, day, supply = false, both = false }) {
   const go = useNavigate()
@@ -79,14 +157,29 @@ export function Rural() {
   const d = list.data, lim = meta.data?.limits
   const pick = p => { setPage(1); setQs(p) }
   const rate = d?.all ? (d.passN * 100 / d.all).toFixed(1) : null
+  const rateNum = rate == null ? null : Number(rate)
   const over = (v, k) => lim && v > lim[k]
+  const exportSamples = () => {
+    if (!d?.list?.length) return
+    exportCsv(
+      `农污抽检记录_第${page}页_${today()}.csv`,
+      ['抽检时间', '站点名称', '站点编号', '镇街', '运维厂站', `COD(≤${lim?.cod ?? 60})`, `氨氮(≤${lim?.nh3 ?? 8})`, `总磷(≤${lim?.tp ?? 1.5})`, '判定', '检测机构'],
+      d.list.map(x => [ts(x.sampledAt), x.stationName, x.stationCode, x.town, x.plantName, x.cod, x.nh3, x.tp, x.pass ? '合格' : '不合格', x.agency])
+    )
+  }
   return <>
+    <ReportPrintStyle />
+    <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>农村污水三率考核与抽检报表</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>统计周期：{f.from || '不限'} 至 {f.to || today()} · 打印时间：{fmtT(new Date())}</div>
+    </div>
+    <RuralThreeRatesCard />
     <OperationReview plantId={f.plantId} day={f.to || today()} />
     <div className="biz-stats">
-      <Stat k="抽检次数" v={d?.all} unit="次" onClick={() => pick({ pass: '' })} />
-      <Stat k="合格" v={d?.passN} unit="次" color="#16a34a" onClick={() => pick({ pass: '1' })} />
-      <Stat k="不合格" v={d ? d.all - d.passN : null} unit="次" color={d && d.all - d.passN ? '#dc2626' : undefined} onClick={() => pick({ pass: '0' })} />
-      <Stat k="合格率" v={rate} unit="%" />
+      <Stat k="抽检次数" v={d?.all} unit="次" icon="flask" tone="blue" onClick={() => pick({ pass: '' })} />
+      <Stat k="合格" v={d?.passN} unit="次" icon="checkCircle" tone="green" color="#16a34a" onClick={() => pick({ pass: '1' })} />
+      <Stat k="不合格" v={d ? d.all - d.passN : null} unit="次" icon="xCircle" tone={d && d.all - d.passN ? 'red' : 'green'} color={d && d.all - d.passN ? '#dc2626' : '#16a34a'} onClick={() => pick({ pass: '0' })} />
+      <Stat k="抽检合格率" v={rate} unit="%" icon="chart" tone={rateNum == null ? 'gray' : rateNum >= 92 ? 'green' : rateNum >= 80 ? 'orange' : 'red'} color={rateNum == null ? undefined : rateNum >= 92 ? '#047857' : rateNum >= 80 ? '#d97706' : '#dc2626'} sub="农污出水水质对标基准 ≥ 92%" />
     </div>
     <Tabs value={f.pass} onChange={v => pick({ pass: v })} items={[{ k: '', n: '全部' }, { k: '1', n: '合格' }, { k: '0', n: '不合格' }]} />
     <Card flush title="农污抽检记录" ext={<>
@@ -95,18 +188,19 @@ export function Rural() {
       <Input type="date" value={f.from} max={today()} onChange={v => pick({ from: v })} />
       <span className="biz-muted">至</span>
       <Input type="date" value={f.to} max={today()} onChange={v => pick({ to: v })} />
+      {d?.list?.length > 0 && <Btn sm icon="file" onClick={exportSamples}>导出抽检 CSV</Btn>}
       <Btn sm onClick={list.reload}>刷新</Btn>
       {can('report.rural.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 抽检登记</Btn>}
     </>}>
       {!d ? <Loading st={list} /> : <>
         <Table rows={d.list} rowClass={x => !x.pass && 'biz-row-over'} columns={[
-          { k: 'sampledAt', t: '抽检时间', w: 150, r: x => ts(x.sampledAt) },
-          { k: 'stationName', t: '站点', r: x => <>{x.stationName}<div className="biz-muted" style={{ fontSize: 12 }}>{x.stationCode}</div></> },
-          { k: 'town', t: '镇街', w: 90 }, { k: 'plantName', t: '运维厂站', w: 130 },
-          { k: 'cod', t: `COD（≤${lim?.cod ?? 60}）`, num: true, w: 100, r: x => <span className={over(x.cod, 'cod') ? 'biz-over' : ''}>{fmtN(x.cod, 1)}</span> },
-          { k: 'nh3', t: `氨氮（≤${lim?.nh3 ?? 8}）`, num: true, w: 100, r: x => <span className={over(x.nh3, 'nh3') ? 'biz-over' : ''}>{fmtN(x.nh3, 2)}</span> },
-          { k: 'tp', t: `总磷（≤${lim?.tp ?? 1.5}）`, num: true, w: 100, r: x => <span className={over(x.tp, 'tp') ? 'biz-over' : ''}>{fmtN(x.tp, 2)}</span> },
-          { k: 'pass', t: '判定', w: 80, r: x => x.pass ? <Tag c="green">合格</Tag> : <Tag c="red">不合格</Tag> },
+          { k: 'sampledAt', t: '抽检时间', w: 148, r: x => <span style={NUM_STYLE}>{ts(x.sampledAt)}</span> },
+          { k: 'stationName', t: '站点', w: 175, r: x => <>{x.stationName}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{x.stationCode}</div></> },
+          { k: 'town', t: '镇街', w: 92 }, { k: 'plantName', t: '运维厂站', w: 132 },
+          { k: 'cod', t: `COD（≤${lim?.cod ?? 60}）`, num: true, w: 108, r: x => <span style={{ color: over(x.cod, 'cod') ? '#dc2626' : '#047857', fontWeight: over(x.cod, 'cod') ? 700 : 500 }}>{fmtN(x.cod, 1)}</span> },
+          { k: 'nh3', t: `氨氮（≤${lim?.nh3 ?? 8}）`, num: true, w: 106, r: x => <span style={{ color: over(x.nh3, 'nh3') ? '#dc2626' : '#047857', fontWeight: over(x.nh3, 'nh3') ? 700 : 500 }}>{fmtN(x.nh3, 2)}</span> },
+          { k: 'tp', t: `总磷（≤${lim?.tp ?? 1.5}）`, num: true, w: 106, r: x => <span style={{ color: over(x.tp, 'tp') ? '#dc2626' : '#047857', fontWeight: over(x.tp, 'tp') ? 700 : 500 }}>{fmtN(x.tp, 2)}</span> },
+          { k: 'pass', t: '判定', w: 84, r: x => x.pass ? <Tag c="green">合格</Tag> : <Tag c="red">不合格</Tag> },
           { k: 'agency', t: '检测机构', w: 140 },
         ]} />
         <Pager page={page} size={SIZE} total={d.total} onChange={setPage} />
@@ -169,13 +263,26 @@ export function Fault() {
   const pick = p => { setPage(1); setQs(p) }
   const step = (x, fix) => run(() => biz.post(`/report/faults/${x.id}/${fix ? 'fix' : 'respond'}`, {}),
     `${x.stationName} · ${x.kind} ${fix ? '已登记修复' : '已登记响应'}`).then(r => r && list.reload())
+  const exportFaults = () => {
+    if (!d?.list?.length) return
+    exportCsv(
+      `农污故障台账_第${page}页_${today()}.csv`,
+      ['报修时间', '站点名称', '站点编号', '镇街', '运维厂站', '运维单位', '故障类型', '状态', '响应用时(h)', '修复用时(h)'],
+      d.list.map(x => [ts(x.reportedAt), x.stationName, x.stationCode, x.town, x.plantName, x.vendor, x.kind, F_ST[x.state]?.[1] || x.state, x.respH ?? '', x.fixH ?? ''])
+    )
+  }
   return <>
+    <ReportPrintStyle />
+    <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>农村污水站故障处置台账</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>打印时间：{fmtT(new Date())}</div>
+    </div>
     <OperationReview plantId={f.plantId} day={f.to || today()} />
     <div className="biz-stats">
-      <Stat k="未修复" v={d ? (cn.open || 0) + (cn.responded || 0) : null} unit="起" color={cn.open || cn.responded ? '#d97706' : undefined} onClick={() => pick({ state: '' })} />
-      <Stat k="待响应" v={d ? cn.open || 0 : null} unit="起" color={cn.open ? '#dc2626' : undefined} onClick={() => pick({ state: 'open' })} />
-      <Stat k="处理中" v={d ? cn.responded || 0 : null} unit="起" onClick={() => pick({ state: 'responded' })} />
-      <Stat k="已修复" v={d ? cn.fixed || 0 : null} unit="起" color="#16a34a" onClick={() => pick({ state: 'fixed' })} />
+      <Stat k="未修复" v={d ? (cn.open || 0) + (cn.responded || 0) : null} unit="起" icon="alert" tone={cn.open || cn.responded ? 'orange' : 'green'} color={cn.open || cn.responded ? '#d97706' : '#16a34a'} onClick={() => pick({ state: '' })} />
+      <Stat k="待响应" v={d ? cn.open || 0 : null} unit="起" icon="clock" tone={cn.open ? 'red' : 'green'} color={cn.open ? '#dc2626' : '#16a34a'} onClick={() => pick({ state: 'open' })} />
+      <Stat k="处理中" v={d ? cn.responded || 0 : null} unit="起" icon="wrench" tone="blue" onClick={() => pick({ state: 'responded' })} />
+      <Stat k="已修复" v={d ? cn.fixed || 0 : null} unit="起" icon="checkCircle" tone="green" color="#16a34a" onClick={() => pick({ state: 'fixed' })} />
     </div>
     <Tabs value={state} onChange={v => pick({ state: v === 'active' ? '' : v })} items={F_TABS.map(([k, n]) => ({ k, n, c: k === 'open' ? cn.open : undefined }))} />
     <Card flush title="农污站故障登记" ext={<>
@@ -185,19 +292,23 @@ export function Fault() {
       <Input type="date" value={f.from} max={today()} onChange={v => pick({ from: v })} />
       <span className="biz-muted">至</span>
       <Input type="date" value={f.to} max={today()} onChange={v => pick({ to: v })} />
+      {d?.list?.length > 0 && <>
+        <Btn sm icon="file" onClick={exportFaults}>导出 CSV</Btn>
+        <Btn sm onClick={() => window.print()}>打印</Btn>
+      </>}
       <Btn sm onClick={list.reload}>刷新</Btn>
       {editable && <Btn kind="pri" onClick={() => setAdding(true)}>+ 故障登记</Btn>}
     </>}>
       {!d ? <Loading st={list} /> : <>
         <Table rows={d.list} rowClass={x => x.state === 'open' && 'biz-row-over'} columns={[
-          { k: 'reportedAt', t: '报修时间', w: 150, r: x => ts(x.reportedAt) },
-          { k: 'stationName', t: '站点', r: x => <>{x.stationName}<div className="biz-muted" style={{ fontSize: 12 }}>{x.stationCode} · {x.town}</div></> },
+          { k: 'reportedAt', t: '报修时间', w: 148, r: x => <span style={NUM_STYLE}>{ts(x.reportedAt)}</span> },
+          { k: 'stationName', t: '站点', w: 180, r: x => <>{x.stationName}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{x.stationCode} · {x.town}</div></> },
           { k: 'plantName', t: '运维厂站', w: 130 }, { k: 'vendor', t: '运维单位', w: 140 },
-          { k: 'kind', t: '故障类型', w: 100, r: x => <Tag c={x.kind === '出水超标' ? 'red' : 'blue'}>{x.kind}</Tag> },
-          { k: 'state', t: '状态', w: 80, r: x => <Tag c={F_ST[x.state]?.[0]}>{F_ST[x.state]?.[1] || x.state}</Tag> },
-          { k: 'respH', t: '响应用时', w: 90, num: true, r: x => <span title={ts(x.respondedAt)}>{hrs(x.respH)}</span> },
-          { k: 'fixH', t: '修复用时', w: 90, num: true, r: x => <span title={ts(x.fixedAt)}>{hrs(x.fixH)}</span> },
-          ...(editable ? [{ k: 'op', t: '操作', w: 140, r: x => x.state === 'fixed' ? '' : <span style={{ display: 'flex', gap: 6 }}>
+          { k: 'kind', t: '故障类型', w: 105, r: x => <Tag c={x.kind === '出水超标' ? 'red' : 'blue'}>{x.kind}</Tag> },
+          { k: 'state', t: '状态', w: 84, r: x => <Tag c={F_ST[x.state]?.[0]}>{F_ST[x.state]?.[1] || x.state}</Tag> },
+          { k: 'respH', t: '响应用时', w: 92, num: true, r: x => <span title={ts(x.respondedAt)} style={{ color: x.respH == null ? undefined : x.respH <= 4 ? '#047857' : '#dc2626', fontWeight: 600 }}>{hrs(x.respH)}</span> },
+          { k: 'fixH', t: '修复用时', w: 92, num: true, r: x => <span title={ts(x.fixedAt)} style={{ color: x.fixH == null ? undefined : x.fixH <= 24 ? '#047857' : '#dc2626', fontWeight: 600 }}>{hrs(x.fixH)}</span> },
+          ...(editable ? [{ k: 'op', t: '操作', w: 135, r: x => x.state === 'fixed' ? '' : <span style={{ display: 'flex', gap: 6 }}>
             {x.state === 'open' && <Btn sm kind="pri" disabled={busy} onClick={() => step(x, false)}>响应</Btn>}
             <Btn sm kind="ok" disabled={busy} onClick={() => step(x, true)}>修复</Btn></span> }] : []),
         ]} />

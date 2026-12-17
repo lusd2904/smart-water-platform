@@ -15,14 +15,42 @@ const usePlantName = () => {
   const ps = usePlants()
   return useMemo(() => { const m = {}; ps.forEach(p => { m[p.id] = p.shortName || p.name }); return m }, [ps])
 }
+const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
+const rateColor = r => r == null ? undefined : r >= 95 ? '#047857' : r >= 85 ? '#d97706' : '#dc2626'
+const rateBarColor = r => r >= 95 ? '#10b981' : r >= 85 ? '#f59e0b' : '#ef4444'
 // 统计分组兼容 [{k,n}] 与 {k:n} 两种形态
 const kv = a => Array.isArray(a) ? a.map(x => ({ k: x.k ?? x.name ?? x.post ?? x.team, n: x.n ?? x.value ?? x.count ?? 0 })) : Object.entries(a || {}).map(([k, n]) => ({ k, n }))
 const barOpt = (rows, name) => light({
-  tooltip: { trigger: 'axis' }, grid: { left: 40, right: 16, top: 20, bottom: 40 },
+  animation: false,
+  tooltip: { trigger: 'axis' }, grid: { left: 40, right: 16, top: 24, bottom: 40 },
   xAxis: { type: 'category', data: rows.map(x => x.k), axisLabel: { interval: 0, rotate: rows.length > 6 ? 30 : 0 } },
   yAxis: { type: 'value', minInterval: 1 },
-  series: [{ name, type: 'bar', barMaxWidth: 28, data: rows.map(x => x.n) }],
+  series: [{ name, type: 'bar', barMaxWidth: 28, itemStyle: { borderRadius: [4, 4, 0, 0] }, label: { show: true, position: 'top', fontFamily: 'DIN Alternate, Roboto Mono, monospace', color: '#334155' }, data: rows.map(x => x.n) }],
 })
+const rankBarOpt = (rows, { unit = '%', target = 95, maxVal } = {}) => {
+  if (!rows.length) return null
+  const asc = [...rows].reverse()
+  return light({
+    animation: false,
+    grid: { left: 78, right: 56, top: 18, bottom: 26 },
+    xAxis: { type: 'value', min: 0, max: maxVal ?? (unit === '%' ? 100 : undefined), axisLabel: { formatter: unit ? `{value}${unit}` : '{value}' } },
+    yAxis: { type: 'category', data: asc.map(x => x.label) },
+    series: [{
+      name: '指标值', type: 'bar', barMaxWidth: 18,
+      data: asc.map(x => ({
+        value: x.value,
+        itemStyle: { color: x.color || (unit === '%' ? rateBarColor(x.value) : '#1677ff'), borderRadius: [0, 4, 4, 0] },
+      })),
+      label: { show: true, position: 'right', formatter: `{c}${unit}`, fontFamily: 'DIN Alternate, Roboto Mono, monospace', color: '#0f172a' },
+      ...(target != null ? {
+        markLine: {
+          silent: true, symbol: 'none', label: { fontSize: 11 },
+          data: [{ xAxis: target, lineStyle: { color: '#10b981', type: 'dashed' }, label: { formatter: `达标 ${target}${unit}`, color: '#047857' } }],
+        },
+      } : {}),
+    }],
+  })
+}
 const certState = { expired: ['red', '已过期'], expiring: ['orange', '临期'], valid: ['green', '有效'] }
 const SPECIAL_CERTS = ['电工', '有限空间', '化学检验', '化验', '危险化学品', '危化']
 const isSpecialCert = value => SPECIAL_CERTS.some(name => String(value || '').includes(name))
@@ -37,28 +65,86 @@ export function Staff() {
   const plantId = qs('plantId'), post = qs('post'), team = qs('team'), kw = qs('kw'), cert = qs('cert'), id = qs('id')
   const [page, setPage] = useState(1)
   const sts = useLoad(() => biz.get('/assess/staff/stats', { plantId }), [plantId])
+  const certsSt = useLoad(() => biz.get('/assess/staff/certs', { plantId }), [plantId])
   const st = useLoad(() => biz.get('/assess/staff', { plantId, post, team, keyword: kw, cert, page, size: 20 }), [plantId, post, team, kw, cert, page])
   const s = sts.data, d = st.data
   const pick = p => { setPage(1); setQs(p) }
   const posts = kv(s?.byPost), teams = kv(s?.byTeam), ages = kv(s?.byAge)
   const sel = d?.list?.find(x => String(x.id) === id)
+  const specialSoon30 = s?.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) >= new Date() && new Date(x.certExpire) < new Date(Date.now() + 30 * 86400000)).length || 0
+  const specialExpired = s?.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) < new Date()).length || 0
+  const teamScoreRows = useMemo(() => {
+    const certList = certsSt.data?.list || []
+    const byT = new Map()
+    teams.forEach(t => {
+      if (!t.k) return
+      byT.set(t.k, { team: t.k, headcount: t.n, certTotal: 0, valid: 0, expiring: 0, soon30: 0, expired: 0 })
+    })
+    certList.forEach(c => {
+      const k = c.team || '未分班组'
+      const cur = byT.get(k) || { team: k, headcount: 0, certTotal: 0, valid: 0, expiring: 0, soon30: 0, expired: 0 }
+      cur.certTotal += 1
+      if (c.state === 'expired') cur.expired += 1
+      else if (c.state === 'expiring') {
+        cur.expiring += 1
+        if (c.daysLeft < 30) cur.soon30 += 1
+      } else cur.valid += 1
+      byT.set(k, cur)
+    })
+    return [...byT.values()].map(x => ({
+      ...x,
+      complianceRate: x.certTotal > 0 ? Number(((x.certTotal - x.expired) * 100 / x.certTotal).toFixed(1)) : null,
+      validRate: x.certTotal > 0 ? Number((x.valid * 100 / x.certTotal).toFixed(1)) : null,
+    })).sort((a, b) => (b.complianceRate ?? -1) - (a.complianceRate ?? -1) || b.headcount - a.headcount)
+  }, [teams, certsSt.data])
+  const teamRankChart = useMemo(() => {
+    const withCerts = teamScoreRows.filter(x => x.complianceRate != null)
+    if (withCerts.length) {
+      return rankBarOpt(withCerts.map(x => ({
+        label: x.team,
+        value: x.complianceRate,
+        color: x.expired > 0 ? '#ef4444' : x.soon30 > 0 ? '#f59e0b' : '#10b981',
+      })), { unit: '%', target: 100, maxVal: 100 })
+    }
+    if (teamScoreRows.length) {
+      return rankBarOpt(teamScoreRows.map(x => ({ label: x.team, value: x.headcount })), { unit: '人', target: null })
+    }
+    return null
+  }, [teamScoreRows])
   return <>
     {s && <div className="biz-stats">
-      <Stat k="在册人员" v={s.total} unit="人" onClick={() => pick({ post: '', team: '', cert: '' })} />
-      <Stat k="平均年龄" v={fmtN(s.avgAge, 1)} unit="岁" />
-      <Stat k="特种证 30 天内到期" v={s.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) >= new Date() && new Date(x.certExpire) < new Date(Date.now() + 30 * 86400000)).length || 0} color="#dc2626" onClick={() => go(certsTo({ state: 'soon30', kind: 'special', plantId }))} />
-      <Stat k="特种证已过期" v={s.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) < new Date()).length || 0} color="#dc2626" onClick={() => go(certsTo({ state: 'expired', kind: 'special', plantId }))} />
-      <Stat k="证书临期（60 天内）" v={s.certExpiring} color={s.certExpiring ? '#d97706' : '#16a34a'} onClick={() => pick({ cert: cert === 'expiring' ? '' : 'expiring' })} />
-      <Stat k="证书已过期" v={s.certExpired} color={s.certExpired ? '#dc2626' : '#16a34a'} onClick={() => go(certsTo({ state: 'expired', plantId }))} />
-      <Stat k="班组" v={teams.length} unit="个" onClick={() => go(`/biz/assess/shifts${plantId ? `?plantId=${plantId}` : ''}`)} />
-      <Stat k="应急救援队伍" v="值守力量" onClick={() => go(`/biz/assess/shifts?tab=teams${plantId ? `&plantId=${plantId}` : ''}`)} />
+      <Stat k="在册人员" v={s.total} unit="人" icon="users" tone="blue" onClick={() => pick({ post: '', team: '', cert: '' })} />
+      <Stat k="平均年龄" v={fmtN(s.avgAge, 1)} unit="岁" icon="user" tone="aqua" />
+      <Stat k="特种证 30 天内到期" v={specialSoon30} unit="人" icon="alert" tone={specialSoon30 ? 'red' : 'green'} color={specialSoon30 ? '#dc2626' : '#16a34a'} onClick={() => go(certsTo({ state: 'soon30', kind: 'special', plantId }))} />
+      <Stat k="特种证已过期" v={specialExpired} unit="人" icon="xCircle" tone={specialExpired ? 'red' : 'green'} color={specialExpired ? '#dc2626' : '#16a34a'} onClick={() => go(certsTo({ state: 'expired', kind: 'special', plantId }))} />
+      <Stat k="证书临期（60 天内）" v={s.certExpiring} unit="人" icon="clock" tone={s.certExpiring ? 'orange' : 'green'} color={s.certExpiring ? '#d97706' : '#16a34a'} onClick={() => pick({ cert: cert === 'expiring' ? '' : 'expiring' })} />
+      <Stat k="证书已过期" v={s.certExpired} unit="人" icon="alert" tone={s.certExpired ? 'red' : 'green'} color={s.certExpired ? '#dc2626' : '#16a34a'} onClick={() => go(certsTo({ state: 'expired', plantId }))} />
+      <Stat k="班组" v={teams.length} unit="个" icon="layers" tone="blue" onClick={() => go(`/biz/assess/shifts${plantId ? `?plantId=${plantId}` : ''}`)} />
+      <Stat k="应急救援队伍" v="值守力量" icon="shield" tone="purple" onClick={() => go(`/biz/assess/shifts?tab=teams${plantId ? `&plantId=${plantId}` : ''}`)} />
     </div>}
-    {s && <div className="biz-grid3">
+    {s && teamScoreRows.length > 0 && <div className="biz-grid2">
+      <Card title="班组持证合规率排名" sub="绿 100% 全部有效 · 橙 含30天内临期 · 红 存在过期证书">
+        {teamRankChart ? <div className="biz-chart" style={{ height: Math.max(210, teamScoreRows.length * 34 + 42) }}><Chart option={teamRankChart} /></div>
+          : <div className="biz-empty">暂无班组统计数据</div>}
+      </Card>
+      <Card flush title="班组人员与资质计分卡" ext={team && <Btn sm onClick={() => pick({ team: '' })}>全部班组</Btn>}>
+        <Table rowKey="team" rows={teamScoreRows} selected={team} onRow={x => pick({ team: team === x.team ? '' : x.team })} rowClass={x => x.expired > 0 && 'biz-row-over'} columns={[
+          { k: 'team', t: '班组', w: 92, r: x => <b>{x.team}</b> },
+          { k: 'headcount', t: '人数', w: 68, num: true },
+          { k: 'certTotal', t: '持证', w: 68, num: true },
+          { k: 'valid', t: '有效', w: 68, num: true, r: x => <span style={{ color: '#047857' }}>{x.valid}</span> },
+          { k: 'expiring', t: '临期', w: 68, num: true, r: x => <span style={{ color: x.expiring ? '#d97706' : undefined }}>{x.expiring}</span> },
+          { k: 'expired', t: '过期', w: 68, num: true, r: x => <span style={{ color: x.expired ? '#dc2626' : '#047857', fontWeight: x.expired ? 700 : 500 }}>{x.expired}</span> },
+          { k: 'complianceRate', t: '持证合规率', w: 108, num: true, r: x => x.complianceRate == null ? <span className="biz-muted">--</span> : <b style={{ color: rateColor(x.complianceRate) }}>{fmtN(x.complianceRate, 1)}%</b> },
+        ]} />
+      </Card>
+    </div>}
+    {s && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
       <Card title="岗位分布">{posts.length ? <div className="biz-chart" style={{ height: 220 }}><Chart option={barOpt(posts, '人数')} /></div> : <div className="biz-empty">暂无数据</div>}</Card>
       <Card title="年龄结构">{ages.length ? <div className="biz-chart" style={{ height: 220 }}><Chart option={barOpt(ages, '人数')} /></div> : <div className="biz-empty">暂无数据</div>}</Card>
       <Card title="证书临期提醒" ext={<Btn sm kind="link" onClick={() => go(certsTo({ state: 'expiring', plantId }))}>全部临期 ›</Btn>}>
         {s.expiringList?.length ? s.expiringList.slice(0, 6).map((x, i) => <div key={x.id ?? i} className="biz-list-item" style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
-          <span>{x.name} <span className="biz-muted">{x.post} · {x.cert}</span></span><span className="biz-over">{fmtD(x.certExpire)}</span></div>)
+          <span>{x.name} <span className="biz-muted">{x.post} · {x.cert}</span></span><span className="biz-over" style={NUM_STYLE}>{fmtD(x.certExpire)}</span></div>)
           : <div className="biz-empty">60 天内无到期证书</div>}
       </Card>
     </div>}
@@ -71,11 +157,15 @@ export function Staff() {
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} columns={[
-          { k: 'code', t: '工号' }, { k: 'name', t: '姓名' }, { k: 'gender', t: '性别' }, { k: 'age', t: '年龄', num: true },
-          { k: 'plantId', t: '厂站', r: x => pn[x.plantId] || '--' }, { k: 'post', t: '岗位' }, { k: 'title', t: '职称/职务' },
-          { k: 'team', t: '班组', r: x => x.team || '--' }, { k: 'cert', t: '证书', r: x => <>{x.cert || '--'}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> },
-          { k: 'certExpire', t: '证书有效期', r: x => { const days = x.certExpire ? Math.ceil((new Date(x.certExpire) - new Date()) / 86400000) : null; return <span className={days != null && days < 0 ? 'biz-over' : undefined}>{fmtD(x.certExpire)}{isSpecialCert(x.cert) && days != null && days < 30 && <Tag c="red">{days < 0 ? '已过期' : '30 天内到期'}</Tag>}</span> } },
-          { k: 'entryYear', t: '入职年份' }, { k: 'status', t: '状态', r: x => <Tag c={x.status === '在岗' ? 'green' : 'gray'}>{x.status || '--'}</Tag> },
+          { k: 'code', t: '工号', w: 95, r: x => <span style={NUM_STYLE}>{x.code}</span> },
+          { k: 'name', t: '姓名', w: 90 }, { k: 'gender', t: '性别', w: 60 }, { k: 'age', t: '年龄', w: 68, num: true },
+          { k: 'plantId', t: '厂站', w: 130, r: x => pn[x.plantId] || '--' },
+          { k: 'post', t: '岗位', w: 80 }, { k: 'title', t: '职称/职务', w: 100 },
+          { k: 'team', t: '班组', w: 80, r: x => x.team || '--' },
+          { k: 'cert', t: '证书', w: 150, r: x => <>{x.cert || '--'}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> },
+          { k: 'certExpire', t: '证书有效期', w: 165, r: x => { const days = x.certExpire ? Math.ceil((new Date(x.certExpire) - new Date()) / 86400000) : null; return <span style={NUM_STYLE} className={days != null && days < 0 ? 'biz-over' : days != null && days < 30 ? 'biz-over' : undefined}>{fmtD(x.certExpire)}{isSpecialCert(x.cert) && days != null && days < 30 && <Tag c="red">{days < 0 ? '已过期' : '30 天内到期'}</Tag>}</span> } },
+          { k: 'entryYear', t: '入职年份', w: 88, num: true },
+          { k: 'status', t: '状态', w: 76, r: x => <Tag c={x.status === '在岗' ? 'green' : 'gray'}>{x.status || '--'}</Tag> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
@@ -113,6 +203,21 @@ export function Shifts() {
   const d = st.data
   const cur = d?.start || start || today()
   const shiftTime = d?.shiftTime && typeof d.shiftTime === 'object' ? Object.entries(d.shiftTime) : []
+  const teamDutyRows = useMemo(() => (d?.teams || []).map(t => {
+    const members = t.members || []
+    const total = members.length
+    const onDuty = members.filter(m => !m.status || m.status === '在岗').length
+    const rate = total > 0 ? Number((onDuty * 100 / total).toFixed(1)) : 0
+    return { team: t.team, leader: t.leader || '--', total, onDuty, rate }
+  }).sort((a, b) => b.rate - a.rate || b.total - a.total), [d])
+  const totalRoster = teamDutyRows.reduce((a, x) => a + x.total, 0)
+  const totalOnDuty = teamDutyRows.reduce((a, x) => a + x.onDuty, 0)
+  const overallDutyRate = totalRoster > 0 ? Number((totalOnDuty * 100 / totalRoster).toFixed(1)) : null
+  const dutyRankChart = useMemo(() => rankBarOpt(teamDutyRows.map(x => ({
+    label: x.team,
+    value: x.rate,
+    color: x.rate >= 90 ? '#10b981' : x.rate >= 75 ? '#f59e0b' : '#ef4444',
+  })), { unit: '%', target: 90, maxVal: 100 }), [teamDutyRows])
   return <>
     <Tabs value={tab} onChange={k => setQs({ tab: k === 'roster' ? '' : k, teamId: '' })} items={[
       { k: 'roster', n: '日常倒班表' },
@@ -120,6 +225,12 @@ export function Shifts() {
     ]} />
     {tab === 'teams' ? <EmergencyTeams /> : <>
       {d?.rule && <div className="biz-alert">{d.rule}</div>}
+      {d && teamDutyRows.length > 0 && <div className="biz-stats">
+        <Stat k="运行班组" v={teamDutyRows.length} unit="个" icon="layers" tone="blue" />
+        <Stat k="班组编组人数" v={totalRoster} unit="人" icon="users" tone="aqua" />
+        <Stat k="在岗人员" v={totalOnDuty} unit="人" icon="checkCircle" tone="green" color="#047857" />
+        <Stat k="班组综合在岗率" v={overallDutyRate == null ? '--' : fmtN(overallDutyRate, 1)} unit={overallDutyRate == null ? '' : '%'} icon="chart" tone={overallDutyRate >= 90 ? 'green' : 'orange'} color={rateColor(overallDutyRate)} sub="在岗人数 ÷ 编组总人数" />
+      </div>}
       <Card flush title="班组排班（周视图）" ext={<>
         <PlantSelect value={plantId} all={false} onChange={v => setQs({ plantId: v })} />
         <Btn sm onClick={() => setQs({ start: addDays(cur, -7) })}>‹ 上一周</Btn>
@@ -128,23 +239,27 @@ export function Shifts() {
       </>}>
         {!plantId ? <div className="biz-empty">请选择厂站</div> : !d ? <Loading st={st} /> : !d.teams?.length ? <div className="biz-empty">该厂站暂无班组人员</div> :
           <div className="biz-table-wrap"><table className="biz-table">
-            <thead><tr><th>班组</th><th>班长</th><th>人数</th>
+            <thead><tr><th style={{ width: 90 }}>班组</th><th style={{ width: 90 }}>班长</th><th className="biz-num" style={{ width: 72, textAlign: 'right' }}>在岗/人数</th>
               {d.days.map(x => <th key={x.date} style={x.today ? { color: '#1677ff' } : undefined}>{x.label || x.date.slice(5)}<div className="biz-muted">{x.week}{x.today ? ' · 今天' : ''}</div></th>)}</tr></thead>
-            <tbody>{d.teams.map(t => <tr key={t.team}>
-              <td><b>{t.team}</b></td><td>{t.leader || '--'}</td>
-              <td title={(t.members || []).map(m => `${m.name}（${m.post || m.title || ''}）`).join('、')}>{(t.members || []).length}</td>
-              {(t.shifts || []).map((v, i) => <td key={i} style={d.days[i]?.today ? { background: '#f0f7ff' } : undefined}><Tag c={shiftColor(v)}>{v || '--'}</Tag></td>)}
-            </tr>)}</tbody>
+            <tbody>{d.teams.map(t => {
+              const ms = t.members || [], on = ms.filter(m => !m.status || m.status === '在岗').length
+              return <tr key={t.team}>
+                <td><b>{t.team}</b></td><td>{t.leader || '--'}</td>
+                <td className="biz-num" title={ms.map(m => `${m.name}（${m.post || m.title || ''}）`).join('、')}><span style={{ color: on === ms.length ? '#047857' : '#d97706' }}>{on}</span>/{ms.length}</td>
+                {(t.shifts || []).map((v, i) => <td key={i} style={d.days[i]?.today ? { background: '#f0f7ff' } : undefined}><Tag c={shiftColor(v)}>{v || '--'}</Tag></td>)}
+              </tr>
+            })}</tbody>
           </table></div>}
       </Card>
       {d && <div className="biz-grid2">
-        <Card title="班次时间">
-          {shiftTime.length ? <dl className="biz-desc">{shiftTime.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>
-            : <div className="biz-muted">{typeof d.shiftTime === 'string' ? d.shiftTime : '--'}</div>}
-          {d.dayShift && <div className="biz-muted" style={{ marginTop: 8 }}>今日当班：{typeof d.dayShift === 'object' ? Object.entries(d.dayShift).map(([k, v]) => `${k} ${v}`).join('，') : String(d.dayShift)}</div>}
+        <Card title="班组在岗率排名" sub="虚线为 90% 在岗达标线">
+          {dutyRankChart ? <div className="biz-chart" style={{ height: Math.max(180, teamDutyRows.length * 34 + 40) }}><Chart option={dutyRankChart} /></div> : <div className="biz-empty">暂无排班数据</div>}
         </Card>
-        <Card title="班组成员">
-          {(d.teams || []).map(t => <div key={t.team} style={{ marginBottom: 8 }}><b>{t.team}</b>{t.leader ? `（班长 ${t.leader}）` : ''}：
+        <Card title="班次时间与班组成员">
+          {shiftTime.length ? <dl className="biz-desc">{shiftTime.map(([k, v]) => <div key={k}><dt>{k}</dt><dd style={NUM_STYLE}>{String(v)}</dd></div>)}</dl>
+            : <div className="biz-muted">{typeof d.shiftTime === 'string' ? d.shiftTime : '--'}</div>}
+          {d.dayShift && <div className="biz-muted" style={{ marginBottom: 10 }}>今日当班：{typeof d.dayShift === 'object' ? Object.entries(d.dayShift).map(([k, v]) => `${k} ${v}`).join('，') : String(d.dayShift)}</div>}
+          {(d.teams || []).map(t => <div key={t.team} style={{ marginBottom: 6 }}><b>{t.team}</b>{t.leader ? `（班长 ${t.leader}）` : ''}：
             <span className="biz-muted">{(t.members || []).map(m => `${m.name}${m.status && m.status !== '在岗' ? `[${m.status}]` : ''}`).join('、') || '--'}</span></div>)}
         </Card>
       </div>}
@@ -193,8 +308,8 @@ function EmergencyTeams() {
         { k: 'leader', t: '队长 / 电话', r: t => <>{t.leader} <span className="biz-muted">{t.leaderPhone || ''}</span></> },
         { k: 'dutyPhone', t: '24h 值守电话', r: t => t.dutyPhone || '--' },
         { k: 'shiftWindow', t: '值守时段', r: t => t.shiftWindow || '--' },
-        { k: 'assemblyMinutes', t: '集结响应', num: true, r: t => `${t.assemblyMinutes || 20} 分钟` },
-        { k: 'cnt', t: '队员 / 装备', r: t => `${t.memberCount || 0} 人 / ${t.equipCount || 0} 项` },
+        { k: 'assemblyMinutes', t: '集结响应', w: 96, num: true, r: t => { const m = t.assemblyMinutes || 20; return <span style={{ color: m <= 20 ? '#047857' : m <= 30 ? '#d97706' : '#dc2626', fontWeight: 600 }}>{m} 分钟</span> } },
+        { k: 'cnt', t: '队员 / 装备', w: 112, num: true, r: t => `${t.memberCount || 0} 人 / ${t.equipCount || 0} 项` },
         { k: 'dutyStatus', t: '值守状态', r: t => <Tag c={dutyColor[t.dutyStatus] || 'gray'}>{t.dutyStatus}</Tag> },
         { k: 'op', t: '操作', r: t => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
           <Btn sm kind="link" onClick={() => setQs({ teamId: t.id })}>详情</Btn>
@@ -377,17 +492,37 @@ export function Certs() {
   const expired = records.filter(x => x.state === 'expired')
   const shown = state === 'soon30' ? soon30 : state === 'expired' ? expired : state === 'expiring' ? records.filter(x => x.state === 'expiring') : state === 'valid' ? records.filter(x => x.state === 'valid') : records
   const toggle = k => setQs({ state: state === k ? '' : k })
+  const certRankOpt = useMemo(() => {
+    if (!records.length) return null
+    const byTeam = new Map()
+    records.forEach(x => {
+      const k = x.team || '未分班组'
+      const cur = byTeam.get(k) || { team: k, total: 0, expired: 0 }
+      cur.total += 1
+      if (x.state === 'expired') cur.expired += 1
+      byTeam.set(k, cur)
+    })
+    const rows = [...byTeam.values()].map(x => ({
+      label: x.team,
+      value: Number(((x.total - x.expired) * 100 / x.total).toFixed(1)),
+      color: x.expired > 0 ? '#ef4444' : '#10b981',
+    })).sort((a, b) => b.value - a.value)
+    return rankBarOpt(rows, { unit: '%', target: 100, maxVal: 100 })
+  }, [records])
   return <>
     {d && <div className="biz-stats">
-      <Stat k="持证人员" v={records.length} unit="人" onClick={() => setQs({ state: '' })} />
-      <Stat k={kind === 'special' ? '特种证已过期' : '已过期'} v={kind === 'special' ? expired.length : ss.expired} color={(kind === 'special' ? expired.length : ss.expired) ? '#dc2626' : '#16a34a'} onClick={() => setQs({ state: 'expired' })} />
-      <Stat k={kind === 'special' ? '特种证 30 天内到期' : '30 天内到期'} v={soon30.length} color={soon30.length ? '#dc2626' : '#16a34a'} onClick={() => setQs({ state: 'soon30' })} />
-      <Stat k={`临期（${d.warnDays} 天内）`} v={kind === 'special' ? records.filter(x => x.state === 'expiring').length : ss.expiring} color="#d97706" onClick={() => toggle('expiring')} />
-      <Stat k="有效" v={kind === 'special' ? records.filter(x => x.state === 'valid').length : ss.valid} color="#16a34a" onClick={() => toggle('valid')} />
+      <Stat k="持证人员" v={records.length} unit="人" icon="users" tone="blue" onClick={() => setQs({ state: '' })} />
+      <Stat k={kind === 'special' ? '特种证已过期' : '已过期'} v={kind === 'special' ? expired.length : ss.expired} unit="人" icon="xCircle" tone={(kind === 'special' ? expired.length : ss.expired) ? 'red' : 'green'} color={(kind === 'special' ? expired.length : ss.expired) ? '#dc2626' : '#16a34a'} onClick={() => setQs({ state: 'expired' })} />
+      <Stat k={kind === 'special' ? '特种证 30 天内到期' : '30 天内到期'} v={soon30.length} unit="人" icon="alert" tone={soon30.length ? 'red' : 'green'} color={soon30.length ? '#dc2626' : '#16a34a'} onClick={() => setQs({ state: 'soon30' })} />
+      <Stat k={`临期（${d.warnDays} 天内）`} v={kind === 'special' ? records.filter(x => x.state === 'expiring').length : ss.expiring} unit="人" icon="clock" tone="orange" color="#d97706" onClick={() => toggle('expiring')} />
+      <Stat k="有效" v={kind === 'special' ? records.filter(x => x.state === 'valid').length : ss.valid} unit="人" icon="checkCircle" tone="green" color="#16a34a" onClick={() => toggle('valid')} />
     </div>}
     {d?.rule && <div className="biz-alert">{d.rule}</div>}
     {d?.byCert && Object.keys(d.byCert).length > 0 && <div className="biz-chips" style={{ marginBottom: 8 }}>
-      {Object.entries(d.byCert).map(([k, n]) => <span key={k} className="biz-tag gray">{k} {n}</span>)}</div>}
+      {Object.entries(d.byCert).map(([k, n]) => <span key={k} className="biz-tag gray" style={NUM_STYLE}>{k} {n}</span>)}</div>}
+    {certRankOpt && <Card title="各班组持证有效率排名" sub="含已过期证书扣减（100% 为全部在期达标）">
+      <div className="biz-chart" style={{ height: Math.max(170, (new Set(records.map(x => x.team || '未分班组'))).size * 32 + 38) }}><Chart option={certRankOpt} /></div>
+    </Card>}
     <Card flush title="证书台账" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
       <Select value={kind} onChange={v => setQs({ kind: v })} all="全部证书类型" options={[{ v: 'special', n: '特种作业证' }]} />
@@ -395,10 +530,12 @@ export function Certs() {
       <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="姓名/工号/证书" />
     </>}>
       {!d ? <Loading st={st} /> : <Table rows={shown} empty="暂无持证人员" rowClass={x => (x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30)) && 'biz-row-over'} columns={[
-        { k: 'code', t: '工号' }, { k: 'name', t: '姓名' }, { k: 'plantName', t: '厂站' }, { k: 'post', t: '岗位' }, { k: 'team', t: '班组', r: x => x.team || '--' },
-        { k: 'cert', t: '证书', r: x => <>{x.cert}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> }, { k: 'certExpire', t: '有效期至', r: x => <span className={x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30) ? 'biz-over' : ''}>{fmtD(x.certExpire)}</span> },
-        { k: 'state', t: '状态', r: x => x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30) ? <Tag c="red">{x.state === 'expired' ? `已过期 ${-x.daysLeft} 天` : `${x.daysLeft} 天内到期`}</Tag> : <CertTag st={x.state} d={x.daysLeft} /> },
-        { k: 'op', t: '操作', r: x => can('assess.staff.edit') && <Btn sm kind="link" onClick={() => setRenew(x)}>复审换证</Btn> },
+        { k: 'code', t: '工号', w: 95, r: x => <span style={NUM_STYLE}>{x.code}</span> },
+        { k: 'name', t: '姓名', w: 90 }, { k: 'plantName', t: '厂站', w: 130 }, { k: 'post', t: '岗位', w: 80 }, { k: 'team', t: '班组', w: 80, r: x => x.team || '--' },
+        { k: 'cert', t: '证书', w: 160, r: x => <>{x.cert}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> },
+        { k: 'certExpire', t: '有效期至', w: 115, r: x => <span style={NUM_STYLE} className={x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30) ? 'biz-over' : undefined}>{fmtD(x.certExpire)}</span> },
+        { k: 'state', t: '状态', w: 120, r: x => x.state === 'expired' || (x.state === 'expiring' && x.daysLeft < 30) ? <Tag c="red">{x.state === 'expired' ? `已过期 ${-x.daysLeft} 天` : `${x.daysLeft} 天内到期`}</Tag> : <CertTag st={x.state} d={x.daysLeft} /> },
+        { k: 'op', t: '操作', w: 100, r: x => can('assess.staff.edit') && <Btn sm kind="link" onClick={() => setRenew(x)}>复审换证</Btn> },
       ]} />}
     </Card>
     {renew && <CertRenew s={renew} onClose={() => setRenew(null)} onDone={() => { setRenew(null); st.reload() }} />}

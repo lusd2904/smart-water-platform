@@ -8,8 +8,9 @@ import {
   Input, Area, Select, PlantSelect, askText, fmtN, fmtT, today, light,
 } from './kit'
 import { Rural, Fault, ConsumptionBar, QualityLinks } from './ReportRural' // T22-3
-import { standardFor, exceeds, limitText, finiteValue } from './ReportStdRule'
+import { standardFor, exceeds, limitText, finiteValue, INDUSTRY_AVG, consumptionWarning } from './ReportStdRule'
 import ReportMonthly from './ReportMonthly'
+import { exportCsv, ReportPrintStyle, NUM_STYLE } from './ReportMonthly'
 import MaintPlanPanel from './MaintPlanPanel'
 
 export default function Report({ sub }) {
@@ -78,7 +79,22 @@ function Lab() {
     return { avg, ratio, warn: avg === 0 ? lab > 0 : ratio > 0.2 }
   }
   const overN = (d?.items || []).filter(isOver).length
+  const checkedN = (d?.items || []).filter(i => finiteValue(vals[i.code]) != null && rule(i)).length
+  const passRate = checkedN > 0 ? Number(((checkedN - overN) * 100 / checkedN).toFixed(1)) : null
   const deviationN = (d?.items || []).filter(i => deviation(i)?.warn).length
+  const plantName = plants.find(p => String(p.id) === String(plantId))?.name || ''
+  const exportLab = () => {
+    if (!d?.items?.length) return
+    exportCsv(
+      `化验报表_${plantName || plantId}_${day}.csv`,
+      ['厂站', '日期', '项目', '单位', '适用限值', '检测值', '判定', '在线日均', '偏差(%)'],
+      d.items.map(i => {
+        const v = deviation(i)
+        const stTxt = finiteValue(vals[i.code]) == null ? '未填/无效' : !rule(i) ? '仅记录' : isOver(i) ? '超限' : '达标'
+        return [plantName, day, i.name, i.unit, limitText(rule(i)), vals[i.code] ?? '', stTxt, v ? fmtN(v.avg, 3) : '', v?.ratio != null ? (v.ratio * 100).toFixed(1) : '']
+      })
+    )
+  }
   const save = () => {
     const values = {}
     for (const i of d.items) {
@@ -98,6 +114,7 @@ function Lab() {
     if (!d?.history?.length) return null
     const codes = (d.items || []).filter(i => i.hasMax || i.limit > 0).slice(0, 5)
     return light({
+      animation: false,
       legend: { data: codes.map(c => c.name), top: 0, right: 10, textStyle: { color: '#4b5b70' } },
       xAxis: { type: 'category', data: d.history.map(h => h.day.slice(5)) }, yAxis: { type: 'value', name: sector === 'supply' ? '检测值' : 'mg/L' },
       series: codes.map(c => ({ name: c.name, type: 'line', smooth: true, connectNulls: true, data: d.history.map(h => h.values?.[c.code] ?? null) })),
@@ -105,16 +122,24 @@ function Lab() {
   }, [d, sector])
   if (!plants.length) return <div className="biz-alert biz-warn">当前组织下没有可填报的厂站，请在顶栏切换到具体厂站或其上级组织。</div>
   return <>
+    <ReportPrintStyle />
+    <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>水质化验检测报表（{plantName || '--'} · {day}）</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>执行标准：{standard === 'supply' ? '供水 GB 5749-2022' : standard === 'gb' ? '污水 GB 18918 一级A' : '污水 苏州特别排放限值'} · 录入人：{d?.operator || '--'}</div>
+    </div>
     <PlantDayBar plants={plants} plantId={plantId} day={day} setQs={setQs}>
       <QualityLinks plantId={plantId} day={day} supply={standard === 'supply'} />
+      {d && <><Btn sm icon="file" onClick={exportLab}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印报表</Btn></>}
       {editable && <Btn kind="pri" disabled={busy || !d} onClick={save}>保存化验数据</Btn>}
     </PlantDayBar>
     {!d ? <Loading st={st} /> : <>
       <div className="biz-stats">
-        <Stat k="化验项目" v={d.items?.length} />
-        <Stat k="已填报" v={d.filled} />
-        <Stat k="超限项目" v={overN} color={overN ? '#dc2626' : '#16a34a'} />
-        <Stat k="最后录入" v={<span style={{ fontSize: 15 }}>{d.operator || '--'} {d.updatedAt ? fmtT(d.updatedAt) : ''}</span>} />
+        <Stat k="化验项目" v={d.items?.length} unit="项" icon="flask" tone="blue" />
+        <Stat k="已填报" v={d.filled} unit="项" icon="clipboard" tone="aqua" />
+        <Stat k="项目达标率" v={passRate == null ? '--' : fmtN(passRate, 1)} unit={passRate == null ? '' : '%'} icon="checkCircle" tone={overN ? 'red' : 'green'} color={overN ? '#dc2626' : '#047857'} sub={`判定 ${checkedN} 项`} />
+        <Stat k="超限项目" v={overN} unit="项" icon="alert" tone={overN ? 'red' : 'green'} color={overN ? '#dc2626' : '#16a34a'} />
+        <Stat k="在线偏差待核验" v={deviationN} unit="项" icon="activity" tone={deviationN ? 'orange' : 'green'} color={deviationN ? '#d97706' : '#16a34a'} sub="偏差 > 20% 提醒复测" />
+        <Stat k="最后录入" v={<span style={{ fontSize: 15, ...NUM_STYLE }}>{d.operator || '--'} {d.updatedAt ? fmtT(d.updatedAt) : ''}</span>} icon="user" tone="gray" />
       </div>
       <div className="biz-alert" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         <b>业态与标准</b><Select value={standard} onChange={setStandard} options={[{ v: 'suzhou', n: '污水 · 苏州特别排放限值' }, { v: 'gb', n: '污水 · GB 18918 一级A' }, { v: 'supply', n: '供水 · GB 5749-2022' }]} />
@@ -127,13 +152,13 @@ function Lab() {
       <div className="biz-grid2">
         <Card flush title={`化验数据 · ${day}`}>
           <Table rowKey="code" rowClass={i => isOver(i) && 'biz-row-over'} rows={d.items} columns={[
-            { k: 'name', t: '项目' }, { k: 'unit', t: '单位', w: 80 },
-            { k: 'limit', t: '适用限值', w: 110, num: true, r: i => <span title={rule(i)?.label}>{limitText(rule(i))}</span> },
-            { k: 'value', t: '检测值', w: 160, r: i => editable
-              ? <Input type="number" min="0" step="any" bad={isOver(i)} value={vals[i.code]} onChange={v => setVals(x => ({ ...x, [i.code]: v }))} style={{ width: 130 }} />
-              : <span className={isOver(i) ? 'biz-over' : ''}>{i.value ?? '--'}</span> },
-            { k: 'st', t: '判定', w: 80, r: i => finiteValue(vals[i.code]) == null ? <Tag c="gray">未填/无效</Tag> : !rule(i) ? <Tag c="gray">仅记录</Tag> : isOver(i) ? <Tag c="red">超限</Tag> : <Tag c="green">达标</Tag> },
-            { k: 'online', t: '在线日均 / 偏差', w: 160, r: i => { const v = deviation(i); return !v ? <span className="biz-muted">{online.loading ? '读取中' : '无可比数据'}</span> : <span className={v.warn ? 'biz-over' : ''}>{fmtN(v.avg, 3)} / {v.ratio == null ? '零均值待核验' : `${(v.ratio * 100).toFixed(1)}%`}{v.warn && ' · 复核'}</span> } },
+            { k: 'name', t: '项目', w: 155 }, { k: 'unit', t: '单位', w: 80 },
+            { k: 'limit', t: '适用限值', w: 108, num: true, r: i => <span title={rule(i)?.label}>{limitText(rule(i))}</span> },
+            { k: 'value', t: '检测值', w: 145, r: i => editable
+              ? <Input type="number" min="0" step="any" bad={isOver(i)} value={vals[i.code]} onChange={v => setVals(x => ({ ...x, [i.code]: v }))} style={{ width: 120, ...NUM_STYLE }} />
+              : <span style={{ ...NUM_STYLE, color: isOver(i) ? '#dc2626' : rule(i) && finiteValue(vals[i.code]) != null ? '#047857' : undefined, fontWeight: 600 }}>{i.value ?? '--'}</span> },
+            { k: 'st', t: '判定', w: 88, r: i => finiteValue(vals[i.code]) == null ? <Tag c="gray">未填/无效</Tag> : !rule(i) ? <Tag c="gray">仅记录</Tag> : isOver(i) ? <Tag c="red">超限</Tag> : <Tag c="green">达标</Tag> },
+            { k: 'online', t: '在线日均 / 偏差', w: 165, num: true, r: i => { const v = deviation(i); return !v ? <span className="biz-muted">{online.loading ? '读取中' : '无可比数据'}</span> : <span style={{ color: v.warn ? '#dc2626' : '#047857', fontWeight: v.warn ? 600 : 500 }}>{fmtN(v.avg, 3)} / {v.ratio == null ? '零均值待核验' : `${(v.ratio * 100).toFixed(1)}%`}{v.warn && ' · 复核'}</span> } },
           ]} />
         </Card>
         <Card title="近 14 天出水关键指标">
@@ -191,8 +216,14 @@ function DailyFill({ onChanged }) {
   const inflow = Number(f.inflow) || 0
   const load = inflow > 0 && d?.capacity ? inflow / (d.capacity * 10000) * 100 : null
   return <>
+    <ReportPrintStyle />
+    {r && <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>水务生产运行日报（{r.plantName} · {day}）</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>状态：{r.statusName} · 填报人：{r.submitter || '--'} · 审核人：{r.approver || '--'}</div>
+    </div>}
     <PlantDayBar plants={plants} plantId={plantId} day={day} setQs={setQs}>
       <QualityLinks plantId={plantId} day={day} both />
+      {d && <Btn sm onClick={() => window.print()}>打印日报</Btn>}
       {d?.editable && <><Btn disabled={busy} onClick={() => save('save')}>保存草稿</Btn><Btn disabled={busy} onClick={() => save('submit', true)}>提交并核查趋势</Btn><Btn kind="pri" disabled={busy} onClick={() => save('submit')}>提交审核</Btn></>}
       {d?.approvable && <><Btn kind="danger" disabled={busy} onClick={() => approve(false)}>退回</Btn><Btn kind="ok" disabled={busy} onClick={() => approve(true)}>审核通过</Btn></>}
     </PlantDayBar>
@@ -209,19 +240,20 @@ function DailyFill({ onChanged }) {
           <Field label="设备情况" full><Area disabled={!d.editable} value={f.equipNote} onChange={v => setF(x => ({ ...x, equipNote: v }))} placeholder="设备运行、故障与检修情况" /></Field>
           <Field label="备注" full><Input disabled={!d.editable} value={f.remark} onChange={v => setF(x => ({ ...x, remark: v }))} /></Field>
         </div>
-        {r.submitter && <div className="biz-muted" style={{ marginTop: 12 }}>填报人：{r.submitter}　提交时间：{fmtT(r.submittedAt)}</div>}
+        {r.submitter && <div className="biz-muted" style={{ marginTop: 12, ...NUM_STYLE }}>填报人：{r.submitter}　提交时间：{fmtT(r.submittedAt)}</div>}
       </Card>
       <div>
         <Card title="当日化验">
           {Object.keys(d.lab || {}).length ? <div className="biz-desc" style={{ gridTemplateColumns: '1fr', marginBottom: 0 }}>
-            {Object.entries(d.lab).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{fmtN(v, 3)}</dd></div>)}</div>
+            {Object.entries(d.lab).map(([k, v]) => <div key={k}><dt>{k}</dt><dd style={NUM_STYLE}>{fmtN(v, 3)}</dd></div>)}</div>
             : <div className="biz-muted">当日未录入化验数据</div>}
-          {load != null && <div style={{ marginTop: 10 }}>负荷率：<b>{load.toFixed(1)}%</b> <span className="biz-muted">（设计 {d.capacity} 万m³/d）</span></div>}
+          {load != null && <div style={{ marginTop: 10, ...NUM_STYLE }}>负荷率：<b style={{ color: load > 100 ? '#dc2626' : load >= 60 ? '#047857' : '#d97706' }}>{load.toFixed(1)}%</b> <span className="biz-muted">（设计 {d.capacity} 万m³/d）</span></div>}
         </Card>
         <Card flush title="近 14 天日报">
           <Table rows={d.recent} onRow={x => setQs({ day: x.day })} columns={[
-            { k: 'day', t: '日期' }, { k: 'inflow', t: '水量 m³', num: true, r: x => fmtN(x.inflow, 0) },
-            { k: 'statusName', t: '状态', r: x => <Tag c={dailyColor[x.status] || 'gray'}>{x.statusName}</Tag> }]} />
+            { k: 'day', t: '日期', w: 100, r: x => <span style={NUM_STYLE}>{x.day}</span> },
+            { k: 'inflow', t: '水量 m³', w: 96, num: true, r: x => fmtN(x.inflow, 0) },
+            { k: 'statusName', t: '状态', w: 78, r: x => <Tag c={dailyColor[x.status] || 'gray'}>{x.statusName}</Tag> }]} />
         </Card>
       </div>
     </div>}
@@ -235,22 +267,38 @@ function DailyList({ onChanged }) {
   const [page, setPage] = useState(1)
   const st = useLoad(() => biz.get('/report/daily/list', { status, plantId, page, size: 20 }), [status, plantId, page])
   const d = st.data
-  return <Card flush title="日报列表" ext={<>
-    <PlantSelect value={plantId} onChange={v => { setPage(1); setPlantId(v) }} />
-    <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={[{ v: 'draft', n: '草稿' }, { v: 'submitted', n: '待审核' }, { v: 'approved', n: '已审核' }, { v: 'rejected', n: '已退回' }]} />
-  </>}>
-    {!d ? <Loading st={st} /> : <>
-      <Table rows={d.list} onRow={x => go(`/biz/report/daily?plantId=${x.plantId}&day=${x.day}`)} columns={[
-        { k: 'day', t: '日期' }, { k: 'plantName', t: '厂站' },
-        { k: 'inflow', t: '处理水量 m³', num: true, r: x => fmtN(x.inflow, 0) }, { k: 'power', t: '电耗 kWh', num: true, r: x => fmtN(x.power, 0) },
-        { k: 'per', t: '吨水电耗', num: true, r: x => x.inflow > 0 ? (x.power / x.inflow).toFixed(3) : '--' },
-        { k: 'submitter', t: '填报人' }, { k: 'submittedAt', t: '提交时间', r: x => fmtT(x.submittedAt) },
-        { k: 'statusName', t: '状态', r: x => <Tag c={dailyColor[x.status] || 'gray'}>{x.statusName}</Tag> },
-        { k: 'approver', t: '审核人' },
-      ]} />
-      <Pager page={page} size={20} total={d.total} onChange={setPage} />
-    </>}
-  </Card>
+  const exportDaily = () => {
+    if (!d?.list?.length) return
+    exportCsv(
+      `运行日报台账_第${page}页_${today()}.csv`,
+      ['日期', '厂站', '处理水量(m³)', '电耗(kWh)', '吨水电耗(kWh/m³)', '填报人', '提交时间', '状态', '审核人'],
+      d.list.map(x => [x.day, x.plantName, x.inflow, x.power, x.inflow > 0 ? (x.power / x.inflow).toFixed(3) : '', x.submitter || '', fmtT(x.submittedAt), x.statusName, x.approver || ''])
+    )
+  }
+  return <>
+    <ReportPrintStyle />
+    <div className="biz-print-only"><h2 style={{ margin: 0, fontSize: 18 }}>水务生产运行日报台账</h2></div>
+    <Card flush title="日报列表" ext={<>
+      <PlantSelect value={plantId} onChange={v => { setPage(1); setPlantId(v) }} />
+      <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={[{ v: 'draft', n: '草稿' }, { v: 'submitted', n: '待审核' }, { v: 'approved', n: '已审核' }, { v: 'rejected', n: '已退回' }]} />
+      {d?.list?.length > 0 && <><Btn sm icon="file" onClick={exportDaily}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印</Btn></>}
+    </>}>
+      {!d ? <Loading st={st} /> : <>
+        <Table rows={d.list} onRow={x => go(`/biz/report/daily?plantId=${x.plantId}&day=${x.day}`)} columns={[
+          { k: 'day', t: '日期', w: 105, r: x => <span style={NUM_STYLE}>{x.day}</span> },
+          { k: 'plantName', t: '厂站', w: 145 },
+          { k: 'inflow', t: '处理水量 m³', w: 115, num: true, r: x => fmtN(x.inflow, 0) },
+          { k: 'power', t: '电耗 kWh', w: 105, num: true, r: x => fmtN(x.power, 0) },
+          { k: 'per', t: '吨水电耗', w: 96, num: true, r: x => { if (!(x.inflow > 0)) return '--'; const v = x.power / x.inflow; const w = consumptionWarning(v, INDUSTRY_AVG.kwh); return <span style={{ color: w === 'biz-err' ? '#dc2626' : w === 'biz-warn' ? '#d97706' : '#047857', fontWeight: 600 }}>{v.toFixed(3)}</span> } },
+          { k: 'submitter', t: '填报人', w: 90 },
+          { k: 'submittedAt', t: '提交时间', w: 145, r: x => <span style={NUM_STYLE}>{fmtT(x.submittedAt)}</span> },
+          { k: 'statusName', t: '状态', w: 86, r: x => <Tag c={dailyColor[x.status] || 'gray'}>{x.statusName}</Tag> },
+          { k: 'approver', t: '审核人', w: 90 },
+        ]} />
+        <Pager page={page} size={20} total={d.total} onChange={setPage} />
+      </>}
+    </Card>
+  </>
 }
 
 // ---------------------------------------------------------------- 统一巡检记录、计划与闭环验收
@@ -292,13 +340,14 @@ function InspectRecords() {
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} columns={[
-          { k: 'day', t: '日期' }, { k: 'shift', t: '班次' }, { k: 'plantName', t: '厂站' },
-          { k: 'planName', t: '关联计划', r: x => x.planName || <span className="biz-muted">通用巡检</span> },
-          { k: 'route', t: '巡检路线' },
-          { k: 'inspector', t: '巡检人' }, { k: 'total', t: '巡检点', num: true },
-          { k: 'abnormal', t: '异常', num: true, r: x => x.abnormal ? <span className="biz-over">{x.abnormal}</span> : 0 },
-          { k: 'acceptStatusName', t: '闭环验收', r: x => <Tag c={acceptColor[x.acceptStatus] || 'gray'}>{x.acceptStatusName || '无需验收'}</Tag> },
-          { k: 'createdAt', t: '登记时间', r: x => fmtT(x.createdAt) },
+          { k: 'day', t: '日期', w: 102, r: x => <span style={NUM_STYLE}>{x.day}</span> },
+          { k: 'shift', t: '班次', w: 68 }, { k: 'plantName', t: '厂站', w: 130 },
+          { k: 'planName', t: '关联计划', w: 145, r: x => x.planName || <span className="biz-muted">通用巡检</span> },
+          { k: 'route', t: '巡检路线', w: 140 },
+          { k: 'inspector', t: '巡检人', w: 85 }, { k: 'total', t: '巡检点', w: 72, num: true },
+          { k: 'abnormal', t: '异常', w: 68, num: true, r: x => x.abnormal ? <span className="biz-over">{x.abnormal}</span> : <span style={{ color: '#047857' }}>0</span> },
+          { k: 'acceptStatusName', t: '闭环验收', w: 112, r: x => <Tag c={acceptColor[x.acceptStatus] || 'gray'}>{x.acceptStatusName || '无需验收'}</Tag> },
+          { k: 'createdAt', t: '登记时间', w: 145, r: x => <span style={NUM_STYLE}>{fmtT(x.createdAt)}</span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
@@ -423,12 +472,13 @@ function InspectPlans() {
       {can('equip.inspect.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建巡检计划</Btn>}
     </>}>
       {!st.data ? <Loading st={st} /> : <Table rows={st.data} rowClass={p => p.status !== 'enabled' && 'biz-muted'} empty="暂无巡检计划" columns={[
-        { k: 'code', t: '编号' }, { k: 'plantName', t: '厂站' }, { k: 'name', t: '计划名称' }, { k: 'kind', t: '类型' },
-        { k: 'route', t: '路线' }, { k: 'cycle', t: '周期' }, { k: 'points', t: '点位数', num: true },
-        { k: 'owner', t: '负责人' },
-        { k: 'rate14', t: '近14天执行率', num: true, r: p => `${fmtN(p.rate14, 1)}% (${p.count14}次)` },
-        { k: 'status', t: '状态', r: p => p.status === 'enabled' ? <Tag c="green">启用</Tag> : <Tag c="gray">已暂停</Tag> },
-        { k: 'op', t: '操作', r: p => can('equip.inspect.edit') ? <Btn sm kind="link" disabled={busy} onClick={() => toggle(p)}>{p.status === 'enabled' ? '暂停' : '启用'}</Btn> : '--' },
+        { k: 'code', t: '编号', w: 115, r: p => <span style={NUM_STYLE}>{p.code}</span> },
+        { k: 'plantName', t: '厂站', w: 130 }, { k: 'name', t: '计划名称', w: 165 }, { k: 'kind', t: '类型', w: 88 },
+        { k: 'route', t: '路线', w: 140 }, { k: 'cycle', t: '周期', w: 68 }, { k: 'points', t: '点位数', w: 74, num: true },
+        { k: 'owner', t: '负责人', w: 84 },
+        { k: 'rate14', t: '近14天执行率', w: 145, num: true, r: p => <span style={{ color: p.rate14 >= 95 ? '#047857' : p.rate14 >= 80 ? '#d97706' : '#dc2626', fontWeight: 600 }}>{fmtN(p.rate14, 1)}% <span className="biz-muted">({p.count14}次)</span></span> },
+        { k: 'status', t: '状态', w: 80, r: p => p.status === 'enabled' ? <Tag c="green">启用</Tag> : <Tag c="gray">已暂停</Tag> },
+        { k: 'op', t: '操作', w: 76, r: p => can('equip.inspect.edit') ? <Btn sm kind="link" disabled={busy} onClick={() => toggle(p)}>{p.status === 'enabled' ? '暂停' : '启用'}</Btn> : '--' },
       ]} />}
     </Card>
     {adding && <InspectPlanCreate onClose={() => setAdding(false)} onDone={() => { setAdding(false); st.reload() }} />}

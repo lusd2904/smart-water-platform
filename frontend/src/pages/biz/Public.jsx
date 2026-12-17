@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, Search, Check, askText, toast, fmtN, fmtT, light, BizIcon, Stars } from './kit'
+  Input, Area, Select, Search, Check, SlaBadge, askText, toast, fmtN, fmtT, light, BizIcon, Stars } from './kit'
 
 export default function Public({ sub }) {
   if (sub === 'disclose') return <Disclose />
@@ -14,6 +14,8 @@ export default function Public({ sub }) {
 }
 
 const P = '/public'
+const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
+const rateColor = (v, good = 90, warn = 75) => v == null ? undefined : v >= good ? '#047857' : v >= warn ? '#d97706' : '#dc2626'
 const len = s => [...(s || '')].length
 const PHONE_RE = /^1[3-9]\d{9}$/
 const NAME_RE = /^[\p{Script=Han}A-Za-z·]{1,20}$/u
@@ -58,11 +60,16 @@ function Appeal() {
   const pick = p => { setPage(1); setQs(p) }
   const reload = () => { list.reload(); stats.reload() }
   const trendO = useMemo(() => s?.trend && light({
+    animation: false,
     legend: { data: ['受理', '办结'] },
+    grid: { left: 42, right: 18, top: 34, bottom: 26 },
     xAxis: { type: 'category', data: s.trend.map(x => x.d) }, yAxis: { type: 'value', minInterval: 1 },
-    series: [{ name: '受理', type: 'bar', barMaxWidth: 12, data: s.trend.map(x => x.n) },
-      { name: '办结', type: 'line', smooth: true, symbol: 'none', data: s.trend.map(x => x.done) }],
+    series: [
+      { name: '受理', type: 'bar', barMaxWidth: 12, itemStyle: { color: '#1677ff', borderRadius: [3, 3, 0, 0] }, data: s.trend.map(x => x.n) },
+      { name: '办结', type: 'line', smooth: true, symbol: 'none', itemStyle: { color: '#10b981' }, lineStyle: { width: 2.2, color: '#10b981' }, data: s.trend.map(x => x.done) },
+    ],
   }), [s])
+  const srcTotal = (s?.bySource || []).reduce((a, x) => a + (x.n || 0), 0)
 
   return <>
     <div className="biz-bar">
@@ -72,15 +79,51 @@ function Appeal() {
       <span className="biz-muted">诉求分布热力图在驾驶舱「公众服务 › 公众诉求」查看</span>{openLink}
     </div>
     <div className="biz-stats">
-      <Stat k={`近${days}天受理`} v={fmtN(k?.total, 0)} unit="件" />
-      <Stat k="在办积压" v={k ? k.accepted + k.dispatched + k.handled : null} unit="件" color="#d97706" onClick={() => pick({ status: '' })} />
-      <Stat k="待转办" v={k?.accepted} unit="件" onClick={() => pick({ status: 'accepted' })} />
-      <Stat k="超时未处置" v={k?.overdue} unit="件" color={k?.overdue ? '#dc2626' : undefined} onClick={() => pick({ status: 'overdue' })} />
-      <Stat k="待回访" v={k?.handled} unit="件" onClick={() => pick({ status: 'handled' })} />
-      <Stat k="按时处置率" v={k?.onTimeRate} unit="%" color="#16a34a" />
-      <Stat k="回访满意率" v={k?.satisfiedRate} unit="%" color="#16a34a" />
+      <Stat k={`近${days}天受理`} v={fmtN(k?.total, 0)} unit="件" icon="inbox" tone="blue" sub={k ? `今日新增 ${fmtN(k.today, 0)} 件` : undefined} />
+      <Stat k="在办积压" v={k ? k.accepted + k.dispatched + k.handled : null} unit="件" icon="clock" tone="orange" color="#d97706"
+        sub={k ? `待转办 ${k.accepted} · 处置中 ${k.dispatched} · 待回访 ${k.handled}` : undefined} onClick={() => pick({ status: '' })} />
+      <Stat k="超时未处置" v={k?.overdue} unit="件" icon="alert" tone={k?.overdue ? 'red' : 'green'} color={k?.overdue ? '#dc2626' : '#16a34a'}
+        sub={k ? (k.overdue ? '点击筛选超时工单' : '当前无超时工单') : undefined} onClick={() => pick({ status: 'overdue' })} />
+      <Stat k="工单办结率" v={k ? fmtN(k.doneRate, 1) : null} unit="%" icon="checkCircle" tone={k?.doneRate >= 90 ? 'green' : 'orange'} color={rateColor(k?.doneRate, 90, 75)}
+        sub={k ? `按时处置率 ${fmtN(k.onTimeRate, 1)}%` : undefined} />
+      <Stat k="平均响应 / 办结" v={k ? hoursFmt(k.avgDispatchHours) : '--'} icon="activity" tone="aqua"
+        sub={k ? `转办响应 · 办结均耗 ${hoursFmt(k.avgHandleHours)}` : undefined} />
+      <Stat k="回访满意率" v={k ? fmtN(k.satisfiedRate, 1) : null} unit="%" icon="headset" tone={k?.satisfiedRate >= 95 ? 'green' : 'orange'} color={rateColor(k?.satisfiedRate, 95, 85)}
+        sub={k ? `综合评分 ${fmtN(k.avgScore, 1)} / 5.0 分` : undefined} />
     </div>
-    <Tabs value={status} onChange={v => pick({ status: v })} items={A_FILTERS.map(([k2, n]) => ({ k: k2, n }))} />
+    {s && <Card title="12345 / 水务热线响应时效与满意度看板" sub={`统计窗口：近 ${days} 天`} ext={k && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, ...NUM_STYLE }}>
+      <Stars n={k.avgScore} /> <b>{fmtN(k.avgScore, 1)}</b><span className="biz-muted">/ 5.0 分</span>
+    </span>}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+        {(s.bySource || []).map(src => {
+          const share = srcTotal > 0 ? Number((src.n * 100 / srcTotal).toFixed(1)) : 0
+          return <div key={src.k} style={{ border: '1px solid #e6ecf5', borderRadius: 10, padding: '10px 14px', background: '#f8fafc' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
+              <span style={{ fontWeight: 600, fontSize: 13 }}>{src.name}</span>
+              <span style={{ ...NUM_STYLE, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{fmtN(src.n, 0)} <small style={{ fontWeight: 400, color: '#64748b' }}>件 ({share}%)</small></span>
+            </div>
+            <div style={{ height: 6, borderRadius: 3, background: '#e2e8f0', overflow: 'hidden' }}>
+              <div style={{ width: `${share}%`, height: '100%', background: src.k === '12345' ? '#1677ff' : src.k === 'hotline' ? '#0ea5e9' : '#10b981', borderRadius: 3 }} />
+            </div>
+          </div>
+        })}
+        <div style={{ border: '1px solid #e6ecf5', borderRadius: 10, padding: '10px 14px', background: '#f8fafc', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+            <span className="biz-muted">按时处置达标率</span>
+            <b style={{ ...NUM_STYLE, color: rateColor(k?.onTimeRate, 95, 85) }}>{k ? fmtN(k.onTimeRate, 1) + '%' : '--'}</b>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+            <span className="biz-muted">平均转办 / 办结时长</span>
+            <b style={NUM_STYLE}>{k ? `${hoursFmt(k.avgDispatchHours)} / ${hoursFmt(k.avgHandleHours)}` : '--'}</b>
+          </div>
+        </div>
+      </div>
+      {s.byPlant?.length > 0 && <div className="biz-chips" style={{ marginTop: 10, alignItems: 'center' }}>
+        <span className="biz-muted" style={{ fontSize: 12 }}>厂站受理分布：</span>
+        {s.byPlant.map(p => <span key={p.name} className="biz-tag gray" style={NUM_STYLE}>{p.name} {p.n}</span>)}
+      </div>}
+    </Card>}
+    <Tabs value={status} onChange={v => pick({ status: v })} items={A_FILTERS.map(([k2, n]) => ({ k: k2, n, c: k2 === 'overdue' ? k?.overdue : k2 === 'accepted' ? k?.accepted : k2 === 'handled' ? k?.handled : undefined }))} />
     <div className="biz-alert biz-warn">闭环导引：已受理 → 转工单（选择处置厂站、工单类型与班组）→ 工单中心派发处置 → 登记反馈 → 回访办结。转单后可从诉求详情打开关联工单。</div>
     <Card flush title="诉求工单" ext={<>
       <Select value={category} onChange={v => pick({ category: v })} all="全部分类" options={cats.map(c => c.name)} />
@@ -90,11 +133,16 @@ function Appeal() {
     </>}>
       {!d ? <Loading st={list} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={a => setQs({ id: a.id })} rowClass={a => a.overdue && (a.status === 'accepted' || a.status === 'dispatched') && 'biz-row-over'} columns={[
-          { k: 'code', t: '受理编号', w: 140 }, { k: 'sourceName', t: '来源', w: 100 }, { k: 'category', t: '分类', w: 90 },
-          { k: 'location', t: '问题位置', r: a => <>{a.urgent && <Tag c="red">急</Tag>} {a.location}</> },
-          { k: 'plantName', t: '处置厂站', r: a => a.plantName || <span className="biz-muted">待分派</span> },
-          { k: 'status', t: '状态', w: 130, r: a => <><STag map={APPEAL_ST} s={a.status} />{a.overdue && (a.status === 'accepted' || a.status === 'dispatched') && <Tag c="red">超时</Tag>}</> },
-          { k: 'acceptedAt', t: '受理时间', w: 140, r: a => ts(a.acceptedAt) }, { k: 'deadlineAt', t: '办理时限', w: 140, r: a => ts(a.deadlineAt) },
+          { k: 'code', t: '受理编号', w: 142, r: a => <span style={NUM_STYLE}>{a.code}</span> },
+          { k: 'sourceName', t: '来源', w: 105 }, { k: 'category', t: '分类', w: 92 },
+          { k: 'location', t: '问题位置', w: 195, r: a => <>{a.urgent && <Tag c="red">急</Tag>} {a.location}</> },
+          { k: 'plantName', t: '处置厂站', w: 130, r: a => a.plantName || <span className="biz-muted">待分派</span> },
+          { k: 'status', t: '状态', w: 128, r: a => <><STag map={APPEAL_ST} s={a.status} />{a.overdue && (a.status === 'accepted' || a.status === 'dispatched') && <Tag c="red">超时</Tag>}</> },
+          { k: 'acceptedAt', t: '受理时间', w: 142, r: a => <span style={NUM_STYLE}>{ts(a.acceptedAt)}</span> },
+          { k: 'deadlineAt', t: '办理时限 / SLA', w: 175, r: a => <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+            <SlaBadge dueAt={a.deadlineAt} overdue={a.overdue} done={a.status === 'handled' || a.status === 'visited'} />
+            <span className="biz-muted" style={{ fontSize: 11.5, ...NUM_STYLE }}>{ts(a.deadlineAt)}</span>
+          </div> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
@@ -102,9 +150,13 @@ function Appeal() {
     <div style={grid2}>
       <Card flush title="分类统计与处置时效">
         {!s ? <Loading st={stats} /> : <Table rowKey="name" rows={s.byCategory} columns={[
-          { k: 'name', t: '分类' }, { k: 'n', t: '受理', num: true }, { k: 'handled', t: '已处置', num: true },
-          { k: 'onTimeRate', t: '按时率', num: true, r: x => x.handled ? x.onTimeRate + '%' : '--' },
-          { k: 'avgHours', t: '平均办结', num: true, r: x => hoursFmt(x.avgHours) }, { k: 'limitHours', t: '时限', num: true, r: x => `${x.limitHours} 小时` },
+          { k: 'name', t: '分类', w: 105 },
+          { k: 'n', t: '受理', w: 66, num: true },
+          { k: 'handled', t: '已处置', w: 72, num: true },
+          { k: 'donePct', t: '办结率', w: 76, num: true, r: x => x.n ? <span style={{ color: rateColor(x.handled * 100 / x.n, 90, 75), fontWeight: 600 }}>{fmtN(x.handled * 100 / x.n, 1)}%</span> : '--' },
+          { k: 'onTimeRate', t: '按时率', w: 76, num: true, r: x => x.handled ? <b style={{ color: rateColor(x.onTimeRate, 95, 85) }}>{x.onTimeRate}%</b> : '--' },
+          { k: 'avgHours', t: '平均办结', w: 88, num: true, r: x => <span style={{ color: x.handled && x.limitHours ? (x.avgHours <= x.limitHours ? '#047857' : '#dc2626') : undefined, fontWeight: 600 }}>{hoursFmt(x.avgHours)}</span> },
+          { k: 'limitHours', t: '承诺时限', w: 84, num: true, r: x => `${x.limitHours} 小时` },
         ]} />}
       </Card>
       <Card title={`受理与办结趋势（近${days}天）`}>
@@ -365,6 +417,7 @@ function Openday() {
   const stats = useLoad(() => biz.get(P + '/openday/stats'), [])
   const k = stats.data?.kpi
   const monO = useMemo(() => stats.data?.monthly && light({
+    animation: false,
     legend: { data: ['参观人数', '场次'] }, grid: { left: 44, right: 40, top: 34, bottom: 28 },
     xAxis: { type: 'category', data: stats.data.monthly.map(x => x.m.slice(2).replace('-', '/')) },
     yAxis: [{ type: 'value', minInterval: 1, name: '人' }, { type: 'value', minInterval: 1, splitLine: { show: false } }],
