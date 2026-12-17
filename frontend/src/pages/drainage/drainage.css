@@ -1,4 +1,31 @@
 /* 排水模块样式（T09） */
+/* 排水孪生总览：压缩在线率说明并保持态势列表在侧栏内可滚动。 */
+.drh-online-panel .hud-panel-b{gap:5px}
+.drh-online-panel .hud-bars{gap:5px}
+.drh-online-panel .hud-bar-row{gap:7px;font-size:11px}
+.drh-online-panel .hud-bar-row .name{width:100px;font-size:11px}
+.drh-online-panel .hud-bar-row .val{min-width:45px;font-size:12px}
+.drh-online-note{min-width:0;max-height:24px;overflow:hidden}
+.drh-online-note .dr2-note{min-height:20px;align-items:center;gap:4px;margin-top:0!important;padding:1px 5px;border:0;background:transparent;font-size:9px;line-height:1.2;white-space:nowrap}
+.drh-online-note .dr2-note svg{margin:0;flex:none}
+.drh-online-note .dr2-note span{overflow:hidden;text-overflow:ellipsis}
+.drh-household-panel{min-height:180px}
+.drh-household-panel>.hud-panel-b{gap:6px;overflow:hidden}
+.drh-household-panel .dr2-tabs{gap:3px;margin:0}
+.drh-household-panel .dr2-tab{padding:2px 5px;font-size:10px}
+.drh-household-panel .t29-dtwin-monitor,.drh-household-panel .hud-alerts,.drh-household-panel .drh-scroll{flex:1;min-height:0;overflow:auto}
+.drh-household-panel .hud-kv-grid.cols-3{gap:4px 8px}
+.drh-household-panel .hud-kv-item .v{font-size:16px}
+.drh-household-panel .hud-alert-row{gap:6px;padding:5px 7px 5px 10px}
+.drh-household-panel .hud-alert-title{font-size:11px}
+.drh-household-panel .hud-alert-time{font-size:10px}
+.drh-household-panel .hud-deeplink{flex:none;margin-top:2px;font-size:10px}
+.drh-source-panel>.hud-panel-b{padding-top:7px;padding-bottom:7px}
+.drh-rank-panel .hud-panel-b{padding-top:8px;padding-bottom:8px}
+.drh-rank-panel .hud-bars{gap:6px}
+.drh-rank-panel .hud-bar-row{gap:7px;font-size:11px}
+.drh-rank-panel .hud-bar-row .name{width:80px;font-size:11px}
+.drh-rank-panel .hud-bar-row .val{min-width:48px;font-size:12px}
 .dr-grid{display:grid;gap:14px;height:100%;min-height:0}
 .dr-col{display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0}
 .dr-col>.panel{min-height:0}

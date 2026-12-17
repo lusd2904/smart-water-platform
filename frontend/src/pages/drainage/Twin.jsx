@@ -25,7 +25,7 @@ import './drainage-hud.css'
 const OVER_SIZE = 6
 const COL_WIDTH = 376
 const minDiaOf = z => z < 11.5 ? 1200 : z < 12.5 ? 800 : z < 13.5 ? 400 : 0
-const fullColor = f => f >= 0.8 ? '#ff4d4f' : f >= 0.6 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
+const fullColor = f => f > 0.85 ? '#ff4d4f' : f > 0.7 ? '#ff8a3d' : f >= 0.4 ? '#ffc53d' : '#2ee6a6'
 const pump3dColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
 const nullableCount = (value, meta) => value == null || meta?.source === 'missing' ? '缺测' : fmt(value, 0)
 const UndergroundNet3D = lazy(() => import('./net3d/UndergroundNet3D'))
@@ -365,6 +365,14 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const o = ov.data
   const sd = sit.data
   const hs = hhSit.data
+  const observations = Array.isArray(hs?.observations) ? hs.observations : null
+  const illegalHotspots = hs?.illegalHotspots
+  const illegalItems = Array.isArray(illegalHotspots?.items) ? illegalHotspots.items : []
+  const overDischarge = hs?.overDischarge
+  const overList = Array.isArray(overDischarge?.items) ? overDischarge.items : []
+  const permit = hs?.permit
+  const permitList = Array.isArray(permit?.due30List) ? permit.due30List : []
+  const observationCount = observations?.length || null
   const sumN = a => (a || []).reduce((x, y) => x + y.n, 0)
   const segLen = (o?.segments || []).reduce((x, y) => x + y.v, 0)
   const ptRate = iotD ? iotD.rate : sd?.onlineRate?.rate ?? null
@@ -372,22 +380,24 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const ruralN = k => o?.rural?.find(x => x.k === k)?.n || 0
 
   const rainO = useMemo(() => {
-    const s = rain.data?.series; if (!s) return null
+    const s = rain.data?.series; if (!Array.isArray(s) || !s.length) return null
     return {
-      grid: { left: 40, right: 44, top: 28, bottom: 24 }, tooltip: { trigger: 'axis' },
+      animation: false,
+      grid: { left: 40, right: 58, top: 36, bottom: 24 }, tooltip: { trigger: 'axis' },
+      legend: { top: 2, left: 8, right: 8, itemGap: 10, itemWidth: 10, itemHeight: 7, textStyle: { color: '#9cc9f0', fontSize: 10 } },
       xAxis: { type: 'category', data: s.map(x => tsLabel(x.ts)), axisLabel: { fontSize: 10 } },
-      yAxis: [{ type: 'value', name: 'mm/h' }, { type: 'value', name: '累计mm', splitLine: { show: false } }],
+      yAxis: [{ type: 'value', name: 'mm/h', nameGap: 10, nameTextStyle: { fontSize: 10 } }, { type: 'value', name: 'mm', nameGap: 24, nameLocation: 'end', nameTextStyle: { fontSize: 10 }, splitLine: { show: false } }],
       series: [
         { name: '面均雨强', type: 'bar', data: s.map(x => x.avg), barMaxWidth: 6, itemStyle: { color: grad('#38bdf8', 'rgba(56,189,248,.2)') } },
         { name: '最大站雨强', type: 'line', data: s.map(x => x.max), showSymbol: false, lineStyle: { width: 1, color: '#fbbf24' } },
-        { name: '面均累计', type: 'line', yAxisIndex: 1, data: s.map(x => x.cum), showSymbol: false, smooth: true, lineStyle: { color: '#34d399' }, areaStyle: { color: grad('rgba(52,211,153,.25)', 'rgba(52,211,153,0)') } },
+        { name: '累计', type: 'line', yAxisIndex: 1, data: s.map(x => x.cum), showSymbol: false, smooth: true, lineStyle: { color: '#34d399' }, areaStyle: { color: grad('rgba(52,211,153,.25)', 'rgba(52,211,153,0)') } },
       ],
     }
   }, [rain.data])
 
   const topZones = useMemo(() => {
     if (rankTab === 'full' && sd?.fullness?.zones) {
-      return sd.fullness.zones.slice(0, 7).map(z => ({ id: z.zoneId, name: z.zoneName, v: +(z.fullness * 100).toFixed(0), c: z.over80 ? 'danger' : 'ok', lng: z.lng, lat: z.lat }))
+      return sd.fullness.zones.slice(0, 7).map(z => ({ id: z.zoneId, name: z.zoneName, v: +(z.fullness * 100).toFixed(0), c: z.fullness > 0.85 ? 'danger' : z.fullness > 0.7 ? 'warn' : 'ok', lng: z.lng, lat: z.lat }))
     }
     return (zones.data || []).slice().sort((a, b) => b.highRisk - a.highRisk).slice(0, 7).map(z => ({ id: z.id, name: z.name, v: z.highRisk, c: 'danger', z }))
   }, [rankTab, sd, zones.data])
@@ -417,55 +427,56 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
         { k: '农污达标率', v: o && o.ruralTotal ? o.ruralCompliant / o.ruralTotal * 100 : null, unit: '%', n: 1, color: 'var(--hud-ok)' },
       ]} />
     </HudPanel>
-    <HudPanel title="监测点在线率" icon="activity" ext={<span className="num">{iotD ? `物联网 ${fmt(iotD.online, 0)}/${fmt(iotD.devices, 0)} · ${fmt(iotD.rate, 1)}%` : `${fmt(sd?.onlineRate?.total, 0)} 点`}</span>} style={{ flex: 'none' }}>
+    <HudPanel className="drh-online-panel" title="监测点在线率" icon="activity" ext={<span className="num">{iotD ? `物联网 ${fmt(iotD.online, 0)}/${fmt(iotD.devices, 0)} · ${fmt(iotD.rate, 1)}%` : `${fmt(sd?.onlineRate?.total, 0)} 点`}</span>} style={{ flex: 'none' }}>
       {!sd?.onlineRate ? <div className="hud-skel" style={{ height: 95 }} /> : <>
         <div className="hud-bars">{(sd.onlineRate.byKind || []).map(p => {
           const r = p.n ? p.v / p.n * 100 : 0
           return <HudBar key={p.k} name={`${PT_KIND[p.k] || p.k} ${p.v}/${p.n}`} v={r} max={100} unit="%" c={r < 93 ? 'warn' : 'ok'} />
         })}</div>
-        <CaliberNote text={iotD ? "分项条仍按 monitor_points.online；总在线率读 /api/iot/overview 的排水类设备（超过 3 个采集周期无报文记离线）" : sd.onlineRate.note} style={{ marginTop: 6 }} />
+        <div className="drh-online-note"><CaliberNote text={iotD ? "分项条按 monitor_points.online；总在线率读物联网排水类设备" : sd.onlineRate.note} style={{ marginTop: 6 }} /></div>
       </>}
     </HudPanel>
-    <HudPanel title="排水户态势（H01·H02·H03·X37）" icon="building"
+    <HudPanel className="drh-household-panel" title="排水户态势监控" icon="building"
       ext={<HudSeg items={[{ k: 'illegal', t: '偷排' }, { k: 'over', t: '超排' }, { k: 'permit', t: '许可' }]} value={hhTab} onChange={setHhTab} />} flex={1}>
       {!hs ? <div className="hud-skel" style={{ height: 140 }} /> : <>
         {hhTab === 'illegal' && <>
           <div className="dr2-tabs">
-            {[['all', `全部 ${nullableCount(hs.illegalHotspots.total, hs.illegalHotspots)}`], ['quality_spike', `水质突变 ${nullableCount(hs.illegalHotspots.byRule.quality_spike, hs.illegalHotspots)}`],
-              ['cond_spike', `电导突变 ${nullableCount(hs.illegalHotspots.byRule.cond_spike, hs.illegalHotspots)}`], ['flow_anomaly', `水量异常 ${nullableCount(hs.illegalHotspots.byRule.flow_anomaly, hs.illegalHotspots)}`]].map(([k, t]) =>
+            {[['all', `全部 ${nullableCount(illegalHotspots?.total, illegalHotspots)}`], ['quality_spike', `水质突变 ${nullableCount(illegalHotspots?.byRule?.quality_spike, illegalHotspots)}`],
+              ['cond_spike', `电导突变 ${nullableCount(illegalHotspots?.byRule?.cond_spike, illegalHotspots)}`], ['flow_anomaly', `水量异常 ${nullableCount(illegalHotspots?.byRule?.flow_anomaly, illegalHotspots)}`]].map(([k, t]) =>
               <span key={k} className={'dr2-tab' + (ruleFilt === k ? ' on' : '')} onClick={() => setRuleFilt(k)}>{t}</span>)}
           </div>
-          <DrainageRuleMonitor data={hs} onSelect={x => focusPoint(x.lng, x.lat, null, { ...x, id: x.householdId })} />
+          {observations?.length ? <DrainageRuleMonitor data={hs} onSelect={x => focusPoint(x.lng, x.lat, null, { ...x, id: x.householdId })} /> :
+            <HudAlertList items={illegalItems.map(x => ({ id: x.householdId, lv: 1, tag: <HudTag c="red">偷排</HudTag>, title: x.name || x.code || '偷排热点', time: x.score != null ? `评分 ${fmt(x.score, 0)}` : '待核查', x }))} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })} empty={illegalHotspots ? '暂无偷排热点' : '偷排数据缺测'} />}
         </>}
         {hhTab === 'over' && <>
           <HudKv cols={3} items={[
-            { k: '监测户数', v: hs.overDischarge.monitoredCount, unit: '户', n: 0 },
-            { k: '在线超排', v: nullableCount(hs.overDischarge.overCount, hs.overDischarge), unit: hs.overDischarge.overCount == null ? null : '户', n: 0, color: hs.overDischarge.overCount == null ? undefined : 'var(--hud-danger)' },
-            { k: '累计超标', v: nullableCount(hs.overDischarge.totalOverHours, hs.overDischarge), unit: hs.overDischarge.totalOverHours == null ? null : 'h', n: 0, color: hs.overDischarge.totalOverHours == null ? undefined : 'var(--hud-warn)' },
+            { k: '监测户数', v: overDischarge?.monitoredCount ?? observationCount, unit: '户', n: 0 },
+            { k: '在线超排', v: nullableCount(overDischarge?.overCount, overDischarge), unit: overDischarge?.overCount == null ? null : '户', n: 0, color: overDischarge?.overCount == null ? undefined : 'var(--hud-danger)' },
+            { k: '累计超标', v: nullableCount(overDischarge?.totalOverHours, overDischarge), unit: overDischarge?.totalOverHours == null ? null : 'h', n: 0, color: overDischarge?.totalOverHours == null ? undefined : 'var(--hud-warn)' },
           ]} />
           <div className="drh-scroll" style={{ marginTop: 8 }}>
-            <HudAlertList items={hs.overDischarge.items.map(x => ({
+            <HudAlertList items={overDischarge ? overList.map(x => ({
               id: x.householdId, x, lv: 1,
               tag: <HudTag c="red">超排</HudTag>,
               title: `${x.name} · ${x.overFactors}`,
               time: `${x.codOverHours + x.nh3OverHours}h`,
-            }))} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })} empty="当前无在线超排排水户" />
+            })) : null} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })} empty={overDischarge ? '当前无在线超排排水户' : '超排数据缺测'} />
           </div>
         </>}
         {hhTab === 'permit' && <>
           <div className="drh-bar" style={{ marginBottom: 6 }}>
-            <HudTag c="green">有效 {hs.permit.valid || 0}</HudTag>
-            <HudTag c="yellow">临期 {hs.permit.expiring || 0}</HudTag>
-            <HudTag c="red">过期 {hs.permit.expired || 0}</HudTag>
-            <HudTag c="orange">未办 {hs.permit.unlicensed || 0}</HudTag>
+            <HudTag c="green">有效 {permit?.valid ?? '缺测'}</HudTag>
+            <HudTag c="yellow">临期 {permit?.expiring ?? '缺测'}</HudTag>
+            <HudTag c="red">过期 {permit?.expired ?? '缺测'}</HudTag>
+            <HudTag c="orange">未办 {permit?.unlicensed ?? '缺测'}</HudTag>
           </div>
           <div className="drh-scroll">
-            <HudAlertList items={hs.permit.due30List.map(x => ({
+            <HudAlertList items={permit ? permitList.map(x => ({
               id: x.id, x, lv: x.permit === '过期' ? 1 : 2,
               tag: permitTag(x.permit),
               title: `${x.name} · ${x.industry} · 日排 ${fmt(x.dailyFlow, 0)}m³/d`,
               time: x.permit === '未办' ? '待办' : `${x.daysLeft}天`,
-            }))} onItem={a => focusPoint(a.x.lng, a.x.lat, null, a.x)} empty="暂无临期或异常许可排水户" />
+            })) : null} onItem={a => focusPoint(a.x.lng, a.x.lat, null, a.x)} empty={permit ? '暂无临期或异常许可排水户' : '许可数据缺测'} />
           </div>
         </>}
         <HudDeepLink to="/biz/archive/household">排水户许可与研判 · 去业务系统办理</HudDeepLink>
@@ -478,10 +489,10 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     <HudPanel title="降雨过程（近72小时）" icon="cloudRain" ext={<span>{rain.data?.stations ?? '--'} 站 · 累计 <b className="num t-ok">{fmt(rain.data?.series?.at(-1)?.cum, 1)}</b> mm</span>} style={{ flex: 'none', height: 192 }}>
       {rainO ? <HudChart option={rainO} /> : rain.data ? <div className="hud-empty">暂无降雨数据</div> : <div className="hud-skel" style={{ flex: 1 }} />}
     </HudPanel>
-    <HudPanel title="入渗估算与易涝点水深" icon="drop" style={{ flex: 'none', maxHeight: 178 }}>
+    <HudPanel className="drh-source-panel" title="入渗估算与易涝点水深" icon="drop" style={{ flex: 'none', maxHeight: 178 }}>
       <DrainageSourcePanel infiltration={netAnalysis.data?.infiltration} waterlog={waterlog.data} loading={netAnalysis.loading || waterlog.loading} />
     </HudPanel>
-    <HudPanel title={rankTab === 'full' ? '片区充满度排行' : '片区高风险管段排行'} icon="chart"
+    <HudPanel className="drh-rank-panel" title={rankTab === 'full' ? '片区充满度排行' : '片区高风险管段排行'} icon="chart"
       ext={<><HudSeg items={[{ k: 'full', t: '充满度' }, { k: 'risk', t: '高风险' }]} value={rankTab} onChange={setRankTab} />
         <span className="hud-chip" onClick={() => go('/drainage/network')}>管网 <Icon n="arrowRight" s={12} /></span></>} flex={1}>
       <HudRankBar items={topZones} unit={rankTab === 'full' ? '%' : '段'} n={0} limit={7}
