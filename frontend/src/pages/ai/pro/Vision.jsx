@@ -1,5 +1,5 @@
 import React from 'react'
-import { HudDeepLink, HudTag } from '../../../components/hud'
+import { HudTag } from '../../../components/hud'
 import { aiApi } from '../api'
 import { VISION_SCENES, visionScene } from './domain'
 import './pro.css'
@@ -35,8 +35,8 @@ export function VisionEventLinks({ event, compact }) {
   const scene = VISION_SCENES.find(s => s.key === visionScene(event))
   if (!scene || !['river', 'flood', 'safety'].includes(scene.key)) return null
   return <div className={'ai-pro-event-links' + (compact ? ' compact' : '')}>
-    <HudDeepLink inline to={scene.route} params={{ cameraId: event.cameraId, visionEventId: event.id, plantId: event.plantId }}>
+    <HudTag c="cyan">
       {scene.key === 'river' ? '河湖态势核查' : scene.key === 'flood' ? '内涝态势核查' : '厂区安全核查'}
-    </HudDeepLink>
+    </HudTag>
   </div>
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { HudDeepLink, HudTag, Icon } from '../../../components/hud'
-import { DOMAINS, contextParams, readContext } from './domain'
+import { HudTag, Icon } from '../../../components/hud'
+import { DOMAINS, readContext } from './domain'
 import './pro.css'
 
 export function useEntityContext() {
@@ -17,7 +17,6 @@ export function AskContext({ context, onAsk, busy }) {
     return () => clearTimeout(timer)
   }, [signature])
   const pending = loaded !== signature
-  const safeFrom = context.from && !context.from.startsWith('/biz/') ? context.from : ''
   const domains = context.domain ? [context.domain] : ['supply', 'drainage', 'wwtp']
   const focusedQuestions = [
     ['supply', 'CJJ 92 口径下近30天各 DMA 漏损率是多少？请结合夜间最小流量、压力突降和高危 DMA 溯源线索说明待核项。'],
@@ -28,13 +27,11 @@ export function AskContext({ context, onAsk, busy }) {
   return <section className="ai-pro-context" aria-label="水务实体上下文">
     <div className="ai-pro-heading">
       <Icon n="compass" s={18} />
-      <strong role="status" aria-live="polite">{pending ? '正在研判实体上下文' : context.hasEntity ? '实体上下文已载入 · 待业务核验' : '水务专业问诊 · 请选择业务问题'}</strong>
+      <strong role="status" aria-live="polite">{pending ? '正在研判实体上下文' : context.hasEntity ? '实体上下文已载入 · 只读问诊' : '水务专业问诊 · 请选择问题'}</strong>
       {context.hasEntity && <HudTag c="cyan">{context.entityType || '实体'}{context.entityId ? ' · ' + context.entityId : ''}</HudTag>}
       {context.sector && <HudTag c="cyan">来源板块 · {context.sector}</HudTag>}
       {context.domain && <HudTag c="ai">{DOMAINS[context.domain].name}</HudTag>}
       <span className="ai-pro-spacer" />
-      <HudDeepLink inline to={safeFrom || DOMAINS[context.domain]?.route || '/cockpit/overview'}
-        params={safeFrom ? {} : contextParams(context)}>{safeFrom ? '返回来源页面' : '前往业务驾驶舱'}</HudDeepLink>
     </div>
     <p className="ai-pro-note">{context.completeEntity
       ? '本次提问携带实体类型、编号与来源；资产身份、监测时效及数据权限须在业务页核验。'

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { HudKpi, HudKpis, HudPanel, HudTag, HudDeepLink } from '../../components/hud'
+import { HudKpi, HudKpis, HudPanel, HudTag } from '../../components/hud'
 import { aiApi } from './api'
 import { useApp } from '../../ctx'
 import './subpro/subpro.css'
@@ -87,7 +87,7 @@ export function P5Agent() {
           <p>{x.scene}</p>
           <div className="p5-domain-meta"><span><b>所需数据：</b>{x.input}</span></div>
           <div className="p5-boundary"><b>可信边界：</b>{x.boundary}</div>
-          <div className="p5-model-link"><HudDeepLink inline to={x.to}>{x.board} · 直达</HudDeepLink></div>
+          <div className="p5-model-link"><HudTag c="gray">适用：{x.board}</HudTag></div>
         </article>)}
       </div>
       <details className="p5-legacy-models"><summary>L0–L3 模型资产与案例 · 演示口径</summary>

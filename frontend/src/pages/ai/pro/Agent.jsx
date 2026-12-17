@@ -1,6 +1,6 @@
 import React from 'react'
-import { HudDeepLink, HudPanel, HudTag } from '../../../components/hud'
-import { DOMAINS, alarmDomain, contextParams } from './domain'
+import { HudPanel, HudTag } from '../../../components/hud'
+import { DOMAINS, alarmDomain } from './domain'
 import './pro.css'
 
 const CHAINS = {
@@ -34,17 +34,16 @@ export default function CausalChain({ analysis, alarm, context }) {
   const current = analysis?.alarm || alarm
   const domain = current ? alarmDomain(current, context) : context.domain
   const chain = CHAINS[domain]
-  const params = contextParams(context, { alarmId: current?.id, plantId: current?.plantId })
   return <HudPanel ai title="水务事件因果溯源链条" className="ai-pro-chain-panel"
     ext={<HudTag c="amber">待核查假设链 · 非已证实因果</HudTag>}>
     <div className="ai-pro-heading"><b>{current?.title || '选择预警以关联事件'}</b>
       {domain && <HudTag c="cyan">{DOMAINS[domain].name}</HudTag>}
       <span className="ai-pro-note">{current ? '事件 #' + current.id + ' · ' + (current.plantName || '设施待核验') : '暂无关联事件'}</span></div>
     {!chain ? <p className="ai-pro-note">尚未识别水务专业，请先选择可核验的预警事件。</p> : <ol className="ai-pro-chain" aria-label="事件因果核查链条">
-      {chain.map(([stage, title, note, to], i) => <li key={stage}>
+      {chain.map(([stage, title, note], i) => <li key={stage}>
         <span className="ai-pro-stage">{String(i + 1).padStart(2, '0')} · {stage}</span>
         <strong>{title}</strong><p>{note}</p>
-        {to ? <HudDeepLink inline to={to} params={params}>进入驾驶舱核查</HudDeepLink> : <HudTag c="gray">只读研判建议</HudTag>}
+        <HudTag c="gray">只读研判参考</HudTag>
       </li>)}</ol>}
     <details className="ai-pro-note">
       <summary>展开证据关联与核查来源</summary>

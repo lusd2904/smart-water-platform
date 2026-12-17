@@ -6,7 +6,7 @@ import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, HudDropdown, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
-import { MiniPager, PUMP_KIND, PUMP_STATUS, pieOpt, PointSeries, grad, tsLabel, useToast, CaliberNote, VideoPreviewModal } from './common'
+import { MiniPager, PUMP_KIND, PUMP_STATUS, pieOpt, PointSeries, grad, tsLabel, CaliberNote, VideoPreviewModal } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -31,9 +31,7 @@ export default function Pump() {
   const [f, setF] = useState({ kind: '' })
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
-  const [toast, say] = useToast()
   const [videoModal, setVideoModal] = useState(null)
-  const [draftBusy, setDraftBusy] = useState(false)
   const [stageMode, setStageMode] = useState('map')
   const [panelsFolded, setPanelsFolded] = useState(false)
   const [scadaCacheVer, setScadaCacheVer] = useState(0)
@@ -162,18 +160,6 @@ export default function Pump() {
     m.flyTo([sel.lng, sel.lat], Math.max(map.getZoom(), 13))
     // eslint-disable-next-line
   }, [sel, ready, map])
-
-  // 一键生成调度指令草稿（B01/B05，不直接控制 PLC）
-  const createDraft = (st, cmd, reason) => {
-    setDraftBusy(true)
-    dapi.dispatchCreate({
-      reason: reason || `泵站组态与雨前预降建议（${st.name}）`,
-      fromAi: true,
-      targets: [{ type: st.kind === 'storage' ? 'storage' : 'pump', id: st.id, command: cmd }],
-    }).then(ws => say(`已生成调度指令草稿 ${ws.map(w => w.code).join('、')}，请至调度中心或业务系统确认`))
-      .catch(e => say('生成失败：' + e.message, true))
-      .finally(() => setDraftBusy(false))
-  }
 
   const s = stats.data, ed = ext.data, sc = scada.data?.station?.id === sel?.id ? scada.data : null
   const overflowSummary = ed?.overflows
@@ -308,7 +294,7 @@ export default function Pump() {
             id: `${x.targetType}-${x.targetId}`, x, lv: 2,
             tag: <HudTag c={x.targetType === 'storage' ? 'cyan' : 'amber'}>{x.targetType === 'storage' ? '调蓄池' : '泵站'}</HudTag>,
             title: `${x.name} · 现 ${x.levelM}m → 目标 ${x.targetLevelM}m · 可腾 ${fmt(x.releaseM3, 0)}m³`,
-          }))} act={a => <button className="hud-btn sm" disabled={draftBusy} onClick={() => createDraft({ id: a.x.targetId, name: a.x.name, kind: a.x.kind }, a.x.command, a.x.reason)}>生成草稿</button>} empty="当前无需雨前预降的站点" />
+          }))} empty="当前无需雨前预降的站点" />
         </div>
       </>)}
     </HudPanel>
@@ -317,8 +303,7 @@ export default function Pump() {
   const right = <>
     <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 4 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} className="dr-pump-station-panel" style={{ flex: 'none' }}>
       {sc && <div className="drh-bar"><HudTag c={sc.forebay?.isDemo ? 'orange' : 'green'}>{sc.forebay?.isDemo ? '演示/估算' : 'IoT 液位'}</HudTag><span className="drh-hint">source: {sc.forebay?.source || 'unknown'} · 非现场 SCADA 实测</span></div>}
-      <ScadaDiagram sel={sel} scada={sc} gasPoint={gasPts[0]} onOpenVideo={setVideoModal} draftBusy={draftBusy}
-        onCreateDraft={(st, fb) => createDraft(st, st.kind === 'storage' ? '雨前放空预排至 0.9m（保留低位蓄容空间）' : `前池液位按 ${Math.max(1.2, (fb.alertM || 3.5) - 1.5).toFixed(1)}m 经济恒液位调度`)} />
+      <ScadaDiagram sel={sel} scada={sc} gasPoint={gasPts[0]} onOpenVideo={setVideoModal} />
     </HudPanel>
     <HudPanel title={{ ops: '扬程单耗与峰谷分析（B04·B06）', level: '前池液位（近72h）', rank: '扬程单耗排行（B04）', gas: 'H₂S 气体监测', dev: '泵组设备明细', qh: '启停控制与 Q-H 效率工况' }[rightBotTab]}
       icon={rightBotTab === 'gas' ? 'flask' : rightBotTab === 'rank' ? 'chart' : rightBotTab === 'dev' ? 'wrench' : 'zap'}
@@ -353,7 +338,6 @@ export default function Pump() {
   const blStyle = panelsFolded ? { left: 20, maxWidth: 'calc(100% - 40px)' } : { left: 428, maxWidth: 'calc(100% - 856px)' }
 
   return <>
-    {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={stageMode === 'map' ? <Map3D m={m} className="drh-safe-map" /> : null}>
       <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />

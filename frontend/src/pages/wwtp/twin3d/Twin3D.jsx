@@ -375,7 +375,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
 // 设备详情：基本信息 + 苏水智脑 PHM 结论卡 + 遥测曲线
 function DevicePanel({ equip, plant, stage, onBack, onClose }) {
   const d0 = equip.device
-  const [tele, setTele] = useState(null), [phm, setPhm] = useState(null), [tab, setTab] = useState('vibration'), [toast, setToast] = useState(null)
+  const [tele, setTele] = useState(null), [phm, setPhm] = useState(null), [tab, setTab] = useState('vibration')
   useEffect(() => {
     if (!d0) return
     let alive = true; setTele(null); setPhm(null)
@@ -383,7 +383,6 @@ function DevicePanel({ equip, plant, stage, onBack, onClose }) {
     eqApi.phm(d0.id).then(r => alive && setPhm(r)).catch(e => alive && setPhm({ error: e.message }))
     return () => { alive = false }
   }, [d0?.id])
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
 
   const d = tele?.device || d0
   const series = tele?.series || {}
@@ -444,16 +443,8 @@ function DevicePanel({ equip, plant, stage, onBack, onClose }) {
     action: (phm.advice || []).join('；'),
     level: phm.level,
   } : null
-  const draftWo = () => {
-    const pri = { danger: 1, warning: 2 }[phm?.level] || 3
-    const content = [`设备：${d.code} ${d.name}（${plant?.name || ''} · ${d.category}）`, `健康度：${fmt(d.health, 1)}；状态：${ST_N[d.status] || d.status}`,
-      ai ? `苏水智脑结论：${ai.conclusion}` : '', ai ? `依据：${ai.evidence}` : '', ai ? `建议：${ai.action}` : ''].filter(Boolean).join('\n')
-    api.workorderCreate({ plantId: d.plantId, type: '维修', priority: pri, title: `【预测性维护】${d.name}（${d.code}）`, content, fromAi: true, status: 'draft' })
-      .then(w => setToast({ ok: true, msg: `已生成工单草稿 ${w.code || ''}，需人工确认后派发` })).catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
-  }
   return <div className="t3-dev">
     <div className="hd"><button className="back" onClick={onBack}><Icon n="chevLeft" s={13} />设备列表</button><span className="cat">{equip.category}</span><b>{d ? d.name : '未绑定台账设备'}</b>{onClose && <button className="x" title="关闭" onClick={onClose}><Icon n="x" s={14} /></button>}</div>
-    {toast && <div className={'t3-toast' + (toast.ok ? '' : ' err')}>{toast.msg}</div>}
     {!d ? <div className="empty">该部件在设备台账中暂无对应记录</div> : <div className="bd">
       <div className="kv">
         <div><span>编号</span><b className="num">{d.code}</b></div>
@@ -472,7 +463,6 @@ function DevicePanel({ equip, plant, stage, onBack, onClose }) {
           <div className="c"><span>结论</span>{ai.conclusion}</div>
           <div className="e"><span>依据</span>{ai.evidence}</div>
           <div className="a"><span>建议</span>{ai.action}</div>
-          <div className="ops"><button className="btn" onClick={draftWo}>生成维修工单草稿</button><span className="hint">需人工确认后派发</span></div>
         </div>}
       <div className="sec-t">{showProc ? '所属单元工艺曲线' : '运行曲线'} · 近7天 {(showProc ? pser : avail).length > 0 && <span className="tabs">{(showProc ? pser : avail).map(s => <button key={s.code} className={(showProc ? pcur : cur)?.code === s.code ? 'on' : ''} onClick={() => setTab(s.code)}>{s.name}</button>)}</span>}</div>
       <div className="chart">{!tele || (noTele && !proc) ? <div className="loading">加载中…</div> : chartOpt ? <Chart option={chartOpt} /> : procOpt ? <Chart option={procOpt} /> : <div className="empty">该设备未接入在线监测，所属单元近 7 天亦无工艺数据</div>}</div>
