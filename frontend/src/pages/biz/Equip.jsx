@@ -9,6 +9,7 @@ import {
   Input, Select, PlantSelect, Search, fmtN, fmtT, light, BizIcon } from './kit'
 import {
   FACILITIES, FACILITY_NAME, bizDel,
+  classifyDeviceStandard, getHealthTier, HealthScaleCell,
   DeviceEditModal, AssetBindingModal, AssetCsvModal, AssetLedgerDrawer,
   SpareEditModal, SpareToPurchaseModal, AvailabilityStatsCard,
 } from './EquipAssetsModal'
@@ -46,11 +47,41 @@ export default function Equip({ sub }) {
 const devStatus = { running: ['运行', 'green'], stopped: ['停机', 'gray'], fault: ['故障', 'red'], maintain: ['检修', 'orange'] }
 const stTag = s => { const [n, c] = devStatus[s] || [s || '--', 'gray']; return <Tag c={c}>{n}</Tag> }
 const stationName = { plant: '厂内', pump: '泵站', rural: '农污站' }
-const healthColor = v => v == null ? undefined : v < 60 ? '#dc2626' : v < 75 ? '#d97706' : '#16a34a'
 const yuan = v => '¥ ' + fmtN(v, 2)
 const usePlantName = () => {
   const ps = usePlants()
   return useMemo(() => Object.fromEntries(ps.map(p => [p.id, p.shortName || p.name])), [ps])
+}
+
+function SpareRedlineBar({ stock, safeStock, unit = '' }) {
+  const cur = Number(stock), safe = Number(safeStock)
+  if (!Number.isFinite(cur) || !Number.isFinite(safe) || safe <= 0) {
+    return <div><b>{fmtN(stock)} {unit}</b><div className="biz-muted" style={{ fontSize: 11 }}>未设安全红线</div></div>
+  }
+  const scaleMax = Math.max(cur, safe * 1.6, 1)
+  const fillPct = Math.min(100, Math.max(cur > 0 ? 5 : 0, (cur / scaleMax) * 100))
+  const safeLinePct = Math.min(92, Math.max(12, (safe / scaleMax) * 100))
+  const isZero = cur <= 0
+  const isBelow = cur < safe
+  const isNear = !isBelow && cur < safe * 1.25
+  const barColor = isZero ? '#dc2626' : isBelow ? 'linear-gradient(90deg, #dc2626, #f97316)' : isNear ? '#f59e0b' : '#10b981'
+  const gap = Math.max(0, safe - cur)
+  return (
+    <div style={{ minWidth: 148 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, fontSize: 12 }}>
+        <span className={isBelow ? 'biz-over' : ''}><b>{fmtN(cur)}</b> / {fmtN(safe)} {unit}</span>
+        <span style={{ fontSize: 11, fontWeight: 600, color: isBelow ? '#dc2626' : isNear ? '#d97706' : '#059669' }}>
+          {isZero ? '缺货' : isBelow ? `缺 ${fmtN(gap)}` : `${Math.round((cur / safe) * 100)}%`}
+        </span>
+      </div>
+      <div style={{ position: 'relative', height: 6, borderRadius: 99, background: '#e2e8f0', marginTop: 4 }}>
+        <div style={{ width: `${fillPct}%`, height: '100%', borderRadius: 99, background: barColor }} />
+        <span title={`安全库存红线：${fmtN(safe)} ${unit}`} style={{
+          position: 'absolute', left: `${safeLinePct}%`, top: -2, bottom: -2, width: 2, background: '#dc2626', borderRadius: 1,
+        }} />
+      </div>
+    </div>
+  )
 }
 
 function SpareWarning({ stats, plantId, onFilter, onToPurchase }) {
@@ -62,10 +93,15 @@ function SpareWarning({ stats, plantId, onFilter, onToPurchase }) {
       {onFilter ? <Btn sm onClick={onFilter}>查看全部低库存备件 ›</Btn> : <Link to={to}>查看全部低库存备件 ›</Link>}
     </div>}>
     <div role="status" className="biz-alert biz-warn">当前{plantId ? '厂站' : '权限范围内'}有 {stats.low} 类备件低于安全库存，零库存共 {stats.zero || 0} 类；请结合采购周期及时补货。</div>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{(stats.lowList || []).slice(0, 3).map(p => <div key={p.id}>
-      <Tag c={p.stock <= 0 ? 'red' : 'orange'}>{p.stock <= 0 ? '缺货' : '低库存'}</Tag> {p.name}（{p.code}） · 库存 {fmtN(p.stock)} / 安全库存 {fmtN(p.safeStock)} {p.unit}
-      <span className="biz-over"> · 缺口 {fmtN(Math.max(0, p.safeStock - p.stock))} {p.unit}</span>{p.leadDays > 0 && ` · 采购周期 ${p.leadDays} 天`}
-    </div>)}</div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>{(stats.lowList || []).slice(0, 3).map(p => (
+      <div key={p.id} style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid #fecaca', background: '#fffaf9' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+          <span style={{ fontWeight: 600, fontSize: 13 }}><Tag c={p.stock <= 0 ? 'red' : 'orange'}>{p.stock <= 0 ? '缺货' : '低库存'}</Tag> {p.name}</span>
+          <span className="biz-muted" style={{ fontSize: 11 }}>{p.code}{p.leadDays > 0 ? ` · 周期 ${p.leadDays}天` : ''}</span>
+        </div>
+        <SpareRedlineBar stock={p.stock} safeStock={p.safeStock} unit={p.unit} />
+      </div>
+    ))}</div>
   </Card>
 }
 
@@ -163,19 +199,43 @@ function Ledger({ initialStationId = '' }) {
     })
   }
 
+  const stdSummary = useMemo(() => {
+    const cats = s?.byCategory || []
+    const rotating = [], nonRotating = []
+    let rotTotal = 0, nonRotTotal = 0
+    for (const c of cats) {
+      const meta = classifyDeviceStandard({ category: c.category, powerKw: 30 })
+      if (meta.isRotating) {
+        rotating.push(c)
+        rotTotal += Number(c.n || 0)
+      } else {
+        nonRotating.push(c)
+        nonRotTotal += Number(c.n || 0)
+      }
+    }
+    return { rotating, nonRotating, rotTotal, nonRotTotal }
+  }, [s])
+
   return <>
     {deepLinkNotice && <div role="status" className="biz-alert biz-warn">{T29B5_NOT_FOUND}</div>}
-    {availSt.data && <AvailabilityStatsCard data={availSt.data} onFilterStatus={v => pick({ status: v })} />}
-    {s && <div className="biz-stats">
+    {availSt.data ? (
+      <AvailabilityStatsCard
+        data={availSt.data}
+        ledgerStats={s}
+        onFilterStatus={v => pick({ status: v })}
+        onToggleCritical={() => toggle('critical', '1')}
+        onToggleLow={() => toggle('low', '1')}
+      />
+    ) : s && <div className="biz-stats">
       <Stat k="设备总数" v={s.total} unit="台" onClick={() => pick({ status: '', critical: '', low: '' })} />
       <Stat k="检修中" v={s.byStatus?.maintain || 0} color={s.byStatus?.maintain ? '#d97706' : undefined} onClick={() => toggle('status', 'maintain')} />
       <Stat k="关键设备" v={s.critical} unit={s.criticalFault ? `台 · 故障 ${s.criticalFault}` : '台'} onClick={() => toggle('critical', '1')} />
       <Stat k="健康度低于 60" v={s.low} color={s.low ? '#dc2626' : '#16a34a'} onClick={() => toggle('low', '1')} />
-      <Stat k="平均健康度" v={fmtN(s.avgHealth, 1)} color={healthColor(s.avgHealth)} />
+      <Stat k="平均健康度" v={fmtN(s.avgHealth, 1)} color={getHealthTier(s.avgHealth).color} />
       <Stat k="近 30 天维保" v={s.maint30} unit="次" />
     </div>}
     <SpareWarning stats={!spares.loading && !spares.error ? spares.data : null} plantId={plantId} />
-    <Card title="设备所属分类" ext={<div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+    <Card title="设备所属分类 · 旋转振动标准与非旋转点检类别" ext={<div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
       <Btn sm icon="layers" onClick={() => setAssetsOpen(true)}>全要素资产管理（厂站/泵站/管网/3D-GIS）</Btn>
       <Link to="/wwtp/equipment">PHM 振动健康研判 ›</Link>
     </div>}>
@@ -183,6 +243,42 @@ function Ledger({ initialStationId = '' }) {
         {[['', '全部设备'], ...FACILITIES].map(([v, n]) => <button key={v} type="button" className={'biz-chip-f' + (facility === v ? ' biz-on' : '')}
           aria-pressed={facility === v} onClick={() => pick({ facility: v, kind: '', id: '' })}>{n}</button>)}
       </div>
+      {!!(stdSummary.rotating.length || stdSummary.nonRotating.length) && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10, marginTop: 12 }}>
+          <div style={{ padding: '10px 12px', borderRadius: 10, background: '#f8fbff', border: '1px solid #dbeafe' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: '#1e40af' }}>
+                <Tag c="blue" dot>旋转机械振动标准</Tag> ISO 10816-3 / GB/T 6075.3
+              </span>
+              <span className="biz-muted" style={{ fontSize: 12 }}>共 <b>{stdSummary.rotTotal}</b> 台（≥15kW 套用第1/2组区界）</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {stdSummary.rotating.map(c => (
+                <button key={c.category} type="button" className={'biz-chip-f' + (category === c.category ? ' biz-on' : '')}
+                  onClick={() => toggle('category', c.category)} title={`均健 ${fmtN(c.health, 1)} · 故障 ${c.fault || 0}`}>
+                  {c.category} <b>{c.n}</b>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ padding: '10px 12px', borderRadius: 10, background: '#faf8ff', border: '1px solid #e9d5ff' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: '#6b21a8' }}>
+                <Tag c="purple" dot>非旋转设备点检类别</Tag> 机械传动 / 阀门 / 仪表 / 工艺
+              </span>
+              <span className="biz-muted" style={{ fontSize: 12 }}>共 <b>{stdSummary.nonRotTotal}</b> 台（按专项清单点检）</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {stdSummary.nonRotating.map(c => (
+                <button key={c.category} type="button" className={'biz-chip-f' + (category === c.category ? ' biz-on' : '')}
+                  onClick={() => toggle('category', c.category)} title={`均健 ${fmtN(c.health, 1)} · 故障 ${c.fault || 0}`}>
+                  {c.category} <b>{c.n}</b>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </Card>
     <Card flush title="设备台账" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
@@ -191,7 +287,7 @@ function Ledger({ initialStationId = '' }) {
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={Object.entries(devStatus).map(([v, [n]]) => ({ v, n }))} />
       <Select value={bound} onChange={v => pick({ bound: v })} all="3D/GIS 全部" options={[{ v: '1', n: '已关联 3D/GIS' }, { v: '0', n: '未关联 3D/GIS' }]} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/型号/3D节点/GIS ID" />
-      {(critical || low) && <Btn sm onClick={() => pick({ critical: '', low: '' })}>清除快捷筛选 ×</Btn>}
+      {(critical || low || category) && <Btn sm onClick={() => pick({ critical: '', low: '', category: '' })}>清除快捷筛选 ×</Btn>}
       {unitId && <Btn sm onClick={() => pick({ unitId: '', id: '' })}>工艺单元 #{unitId} ×</Btn>}
       <Btn icon="file" onClick={() => setCsvOpen(true)}>导入 / 导出</Btn>
       {canEdit && <Btn kind="pri" icon="plus" onClick={() => setEditDev({})}>新增设备</Btn>}
@@ -209,8 +305,8 @@ function Ledger({ initialStationId = '' }) {
           </div> },
           { k: 'powerKw', t: '功率', num: true, r: x => `${fmtN(x.powerKw, 1)} kW` },
           { k: 'status', t: '状态', r: x => stTag(x.status) },
-          { k: 'health', t: '健康度', num: true, r: x => <b style={{ color: healthColor(x.health) }}>{fmtN(x.health, 1)}</b> },
-          { k: 'phm', t: 'PHM 振动健康', r: x => <PhmBadge id={x.id} /> },
+          { k: 'health', t: '健康度色阶', r: x => <HealthScaleCell health={x.health} critical={x.critical} compact /> },
+          { k: 'phm', t: '振动标准 / 点检类别', r: x => <DeviceStandardCell device={x} /> },
           { k: 'runHours', t: '累计运行', num: true, r: x => `${fmtN(x.runHours, 0)} h` },
           { k: 'op', t: '操作', r: x => <span style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
             {canEdit && <>
@@ -248,18 +344,78 @@ function PhmBadge({ id }) {
   </Link>
 }
 
+function DeviceStandardCell({ device }) {
+  const std = classifyDeviceStandard(device)
+  if (!std.isRotating) {
+    return (
+      <div style={{ minWidth: 165 }}>
+        <div><Tag c={std.badgeColor}>{std.badge}</Tag></div>
+        <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 2 }} title={std.standardText}>{std.checkpoints.split('、').slice(0, 2).join(' · ')}</div>
+      </div>
+    )
+  }
+  if (!std.standardApplied) {
+    return (
+      <div style={{ minWidth: 165 }}>
+        <div><Tag c={std.badgeColor}>{std.badge}</Tag></div>
+        <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 2 }}>温升 · 电流 · 机封点检</div>
+      </div>
+    )
+  }
+  return (
+    <div style={{ minWidth: 175 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+        <Tag c="blue" title={std.standardText}>{std.badge}</Tag>
+        <PhmBadge id={device.id} />
+      </div>
+      <div className="biz-muted" style={{ fontSize: 11, marginTop: 2 }}>
+        A≤{std.thresholds.aMax} · B≤{std.thresholds.bMax} · C≤{std.thresholds.cMax} mm/s
+      </div>
+    </div>
+  )
+}
+
 function DeviceDrawer({ id, row, canEdit, onEdit, onBind, onClose }) {
   const nav = useNavigate()
   const st = useLoad(() => biz.get(`/equip/devices/${id}`), [id])
   const bom = useLoad(() => biz.get(`/equip/devices/${id}/bom`), [id])
   const d = st.data, dv = d?.device ? { ...(row || {}), ...d.device } : row, phm = d?.phm
   const [ln, lc] = phmLv[phm?.level] || ['--', 'gray']
+  const std = dv ? classifyDeviceStandard(dv) : null
+  const tier = dv ? getHealthTier(dv.health) : null
+  const serviceYears = dv?.installYear > 1970 ? Math.max(0, new Date().getFullYear() - Number(dv.installYear)) : null
   return <Drawer title={dv ? `${dv.name}（${dv.code}）` : '设备详情'} width={860} onClose={onClose}
     footer={dv && <div style={{ display: 'flex', gap: 8 }}>
       {canEdit && <><Btn onClick={() => onBind?.(dv)}>维护 3D/GIS 关联</Btn><Btn onClick={() => onEdit?.(dv)}>编辑设备</Btn></>}
       <Btn kind="pri" onClick={() => nav(`/biz/equip/spares?plantId=${dv.plantId}&deviceCat=${encodeURIComponent(dv.category || '')}`)}>查看本类备件 ›</Btn>
     </div>}>
     {!d ? <Loading st={st} /> : <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, marginBottom: 14 }}>
+        <div style={{ padding: '12px 14px', borderRadius: 10, background: tier.bg, border: `1px solid ${tier.border}` }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: tier.color }}>设备健康度色阶</span>
+            {dv.critical && <Tag c="purple">关键核心设备</Tag>}
+          </div>
+          <HealthScaleCell health={dv.health} critical={dv.critical} />
+          <div className="biz-muted" style={{ fontSize: 12, marginTop: 6 }}>
+            累计运行 {fmtN(dv.runHours, 0)} h{serviceYears != null ? ` · 已服役 ${serviceYears} 年（${dv.installYear} 年投运）` : ''}
+          </div>
+        </div>
+        {std && (
+          <div style={{
+            padding: '12px 14px', borderRadius: 10,
+            background: std.isRotating ? '#eff6ff' : '#f5f3ff',
+            border: `1px solid ${std.isRotating ? '#bfdbfe' : '#ddd6fe'}`,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+              <Tag c={std.badgeColor} dot>{std.inspectType}</Tag>
+              <b style={{ fontSize: 13 }}>{std.badge}</b>
+            </div>
+            <div style={{ fontSize: 12, color: '#334155' }}>{std.standardText}</div>
+            <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 4 }}>点检重点：{std.checkpoints}</div>
+          </div>
+        )}
+      </div>
       <dl className="biz-desc">
         <div><dt>厂站</dt><dd>{dv.plantName}</dd></div>
         <div><dt>所属分类</dt><dd>{FACILITY_NAME[dv.facilityType] || '未分类'}</dd></div>
@@ -270,8 +426,8 @@ function DeviceDrawer({ id, row, canEdit, onEdit, onBind, onClose }) {
         <div><dt>型号</dt><dd>{dv.model || '--'}</dd></div>
         <div><dt>厂家</dt><dd>{dv.maker || '--'}</dd></div>
         <div><dt>功率</dt><dd>{fmtN(dv.powerKw, 1)} kW</dd></div>
-        <div><dt>投运年份</dt><dd>{dv.installYear || '--'}</dd></div>
-        <div><dt>健康度</dt><dd><b style={{ color: healthColor(dv.health) }}>{fmtN(dv.health, 1)}</b></dd></div>
+        <div><dt>投运年份</dt><dd>{dv.installYear ? `${dv.installYear} 年${serviceYears != null ? `（已服役 ${serviceYears} 年）` : ''}` : '--'}</dd></div>
+        <div><dt>健康度</dt><dd><b style={{ color: tier.color }}>{fmtN(dv.health, 1)}（{tier.label}）</b></dd></div>
         <div><dt>累计运行</dt><dd>{fmtN(dv.runHours, 0)} h</dd></div>
         <div><dt>3D 模型节点</dt><dd>{dv.modelRef ? <code>{dv.modelRef}</code> : '--'}{dv.sceneCode ? ` (${dv.sceneCode})` : ''}</dd></div>
         <div><dt>GIS 对象</dt><dd>{dv.gisObjectId ? <code>{dv.gisObjectId}</code> : '--'}{dv.gisLayer ? ` (${dv.gisLayer})` : ''}</dd></div>
@@ -290,7 +446,17 @@ function DeviceDrawer({ id, row, canEdit, onEdit, onBind, onClose }) {
           { k: 'qty', t: '用量', num: true, r: x => `${fmtN(x.item?.qty)} ${x.item?.unit || ''}` },
           { k: 'life', t: '更换周期', num: true, r: x => x.item?.lifeHours ? `${fmtN(x.item.lifeHours, 0)} h` : '按状态' },
           { k: 'used', t: '已运行', num: true, r: x => x.item?.lifeHours ? `${fmtN(x.usedHours, 0)} h` : '--' },
-          { k: 'remain', t: '剩余寿命', num: true, r: x => x.item?.lifeHours ? <span className={x.due ? 'biz-over' : ''}>{fmtN(x.remainHours, 0)} h（{fmtN(x.remainPct, 1)}%）</span> : '--' },
+          { k: 'remain', t: '剩余寿命', num: true, r: x => {
+            if (!x.item?.lifeHours) return '--'
+            const pct = Math.max(0, Math.min(100, Number(x.remainPct) || 0))
+            const barC = x.due || pct < 20 ? '#dc2626' : pct < 45 ? '#f59e0b' : '#10b981'
+            return <div style={{ minWidth: 120 }}>
+              <span className={x.due ? 'biz-over' : ''}>{fmtN(x.remainHours, 0)} h（{fmtN(x.remainPct, 1)}%）</span>
+              <div style={{ height: 4, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden', marginTop: 3 }}>
+                <div style={{ width: `${pct}%`, height: '100%', background: barC }} />
+              </div>
+            </div>
+          } },
           { k: 'spare', t: '对应备件', r: x => x.spare?.id
             ? <span className={x.spare.stock < x.spare.safeStock ? 'biz-over' : ''}>{x.spare.code} · 库存 {fmtN(x.spare.stock)} {x.spare.unit}{x.spare.location ? ` · ${x.spare.location}` : ''}</span>
             : <span className="biz-muted">未建备件档案</span> },
@@ -371,8 +537,7 @@ function Spares() {
           { k: 'name', t: '名称', r: p => <>{isLow(p) && <Tag c="red">{p.stock <= 0 ? '缺货' : '预警'}</Tag>} {p.name}</> },
           { k: 'spec', t: '规格' }, { k: 'category', t: '类别' }, { k: 'deviceCat', t: '适用设备' },
           { k: 'plant', t: '厂站', r: p => pn[p.plantId] || '--' },
-          { k: 'stock', t: '库存', num: true, r: p => <span className={isLow(p) ? 'biz-over' : ''}>{fmtN(p.stock)} {p.unit}</span> },
-          { k: 'safeStock', t: '安全库存', num: true, r: p => `${fmtN(p.safeStock)} ${p.unit}` },
+          { k: 'stock', t: '库存 / 安全红线', r: p => <SpareRedlineBar stock={p.stock} safeStock={p.safeStock} unit={p.unit} /> },
           { k: 'price', t: '单价', num: true, r: p => yuan(p.price) }, { k: 'location', t: '库位' },
           { k: 'supplier', t: '供应商' }, { k: 'leadDays', t: '采购周期', num: true, r: p => p.leadDays ? `${p.leadDays} 天` : '--' },
           { k: 'op', t: '操作', r: p => <span style={{ display: 'flex', gap: 4 }}>
@@ -424,15 +589,33 @@ function SpareTxnDlg({ p, kind, onClose, onDone }) {
 
 function SpareFlow({ p, onClose }) {
   const st = useLoad(() => biz.get(`/equip/spares/${p.id}/txns`), [p.id])
-  return <Drawer title={`出入库流水：${p.name}（${p.code}）`} width={720} onClose={onClose}>
+  const list = st.data?.list || []
+  const inCount = list.filter(x => x.kind === 'in').length
+  const outCount = list.filter(x => x.kind !== 'in').length
+  return <Drawer title={`出入库与领用流水：${p.name}（${p.code}）`} width={760} onClose={onClose}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1.2fr) 1fr 1fr', gap: 10, marginBottom: 14 }}>
+      <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid #e6ecf5', background: '#f8fafc' }}>
+        <div className="biz-muted" style={{ fontSize: 12, marginBottom: 4 }}>当前库存与安全红线</div>
+        <SpareRedlineBar stock={p.stock} safeStock={p.safeStock} unit={p.unit} />
+      </div>
+      <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid #e6ecf5', background: '#fff' }}>
+        <div className="biz-muted" style={{ fontSize: 12 }}>库位 / 适用设备</div>
+        <div style={{ fontWeight: 600, marginTop: 4 }}>{p.location || '--'} · {p.deviceCat || '--'}</div>
+        <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 2 }}>{p.supplier || '未登记供应商'}{p.leadDays ? ` · 采购 ${p.leadDays}天` : ''}</div>
+      </div>
+      <div style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid #e6ecf5', background: '#fff' }}>
+        <div className="biz-muted" style={{ fontSize: 12 }}>最近 100 条流水</div>
+        <div style={{ fontWeight: 600, marginTop: 4 }}>入库 <span style={{ color: '#059669' }}>{inCount}</span> 笔 · 领用 <span style={{ color: '#d97706' }}>{outCount}</span> 笔</div>
+        <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 2 }}>参考单价 {yuan(p.price)}</div>
+      </div>
+    </div>
     {!st.data ? <Loading st={st} /> : <>
-      <div className="biz-muted" style={{ marginBottom: 8 }}>最近 100 条</div>
-      <Table rows={st.data.list} empty="暂无出入库记录" columns={[
-        { k: 'ts', t: '时间', r: x => fmtT(x.ts) },
-        { k: 'kind', t: '类型', r: x => x.kind === 'in' ? <Tag c="green">入库</Tag> : <Tag c="orange">领用</Tag> },
-        { k: 'qty', t: '数量', num: true, r: x => `${fmtN(x.qty)} ${p.unit}` },
-        { k: 'deviceId', t: '领用设备', r: x => x.deviceId ? `#${x.deviceId}` : '--' },
-        { k: 'operator', t: '经办人' }, { k: 'remark', t: '说明' },
+      <Table rows={list} empty="暂无出入库记录" columns={[
+        { k: 'ts', t: '时间 / 经办人', r: x => <div><div>{fmtT(x.ts)}</div><div className="biz-muted" style={{ fontSize: 11.5 }}>经办：{x.operator || '--'}</div></div> },
+        { k: 'kind', t: '方向', w: 80, r: x => x.kind === 'in' ? <Tag c="green">入库</Tag> : <Tag c="orange">领用</Tag> },
+        { k: 'qty', t: '数量', num: true, r: x => <b style={{ color: x.kind === 'in' ? '#059669' : '#d97706' }}>{x.kind === 'in' ? '+' : '−'}{fmtN(x.qty)} {p.unit}</b> },
+        { k: 'deviceId', t: '领用设备', r: x => x.deviceId ? <Tag c="blue">设备 #{x.deviceId}</Tag> : <span className="biz-muted">--</span> },
+        { k: 'remark', t: '用途 / 来源说明', r: x => x.remark || <span className="biz-muted">--</span> },
       ]} />
     </>}
   </Drawer>
@@ -456,6 +639,7 @@ function Inspect() {
     recordsRef.current?.focus({ preventScroll: true })
   }, [tab, plantId, status, planId, sts.loading])
   const chart = s?.byDay?.length ? light({
+    animation: false,
     tooltip: { trigger: 'axis' }, legend: { data: ['完成', '异常', '漏检', '进行中'] },
     xAxis: { type: 'category', data: s.byDay.map(x => String(x.date).slice(5)) }, yAxis: { type: 'value', minInterval: 1 },
     series: [['完成', 'done', '#52c41a'], ['异常', 'abnormal', '#f5222d'], ['漏检', 'missed', '#faad14'], ['进行中', 'doing', '#1677ff']]

@@ -45,6 +45,37 @@ function RiskTags({ m }) {
   const days = expiryDays(m)
   return <>{lowStock(m) && <Tag c="red">低于安全库存</Tag>}{days < 0 ? <Tag c="red">已过期</Tag> : days <= 30 ? <Tag c="orange">临期 {days} 天</Tag> : null}</>
 }
+function StockRedlineBar({ stock, safeStock, unit = '' }) {
+  const cur = Number(stock), safe = safeStock == null || safeStock === '' ? NaN : Number(safeStock)
+  if (!Number.isFinite(cur)) return <span className="biz-muted">--</span>
+  if (!Number.isFinite(safe) || safe <= 0) {
+    return <div style={{ minWidth: 120 }}><b>{fmtN(cur)} {unit}</b><div className="biz-muted" style={{ fontSize: 11 }}>未设安全红线</div></div>
+  }
+  const scaleMax = Math.max(cur, safe * 1.6, 1)
+  const fillPct = Math.min(100, Math.max(cur > 0 ? 5 : 0, (cur / scaleMax) * 100))
+  const safeLinePct = Math.min(92, Math.max(12, (safe / scaleMax) * 100))
+  const isZero = cur <= 0
+  const isBelow = cur < safe
+  const isNear = !isBelow && cur < safe * 1.25
+  const barColor = isZero ? '#dc2626' : isBelow ? 'linear-gradient(90deg, #dc2626, #f97316)' : isNear ? '#f59e0b' : '#10b981'
+  const gap = Math.max(0, safe - cur)
+  return (
+    <div style={{ minWidth: 150 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, fontSize: 12 }}>
+        <span className={isBelow ? 'biz-over' : ''}><b>{fmtN(cur)}</b> / {fmtN(safe)} {unit}</span>
+        <span style={{ fontSize: 11, fontWeight: 600, color: isBelow ? '#dc2626' : isNear ? '#d97706' : '#059669' }}>
+          {isZero ? '缺货' : isBelow ? `缺 ${fmtN(gap)}` : `${Math.round((cur / safe) * 100)}%`}
+        </span>
+      </div>
+      <div style={{ position: 'relative', height: 6, borderRadius: 99, background: '#e2e8f0', marginTop: 4 }}>
+        <div style={{ width: `${fillPct}%`, height: '100%', borderRadius: 99, background: barColor }} />
+        <span title={`安全库存红线：${fmtN(safe)} ${unit}`} style={{
+          position: 'absolute', left: `${safeLinePct}%`, top: -2, bottom: -2, width: 2, background: '#dc2626', borderRadius: 1,
+        }} />
+      </div>
+    </div>
+  )
+}
 function SceneSwitch({ value, onChange }) {
   return <div role="group" aria-label="物资场景" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
     {scenes.map(s => <Btn key={s.k || 'all'} aria-pressed={value === s.k} kind={value === s.k ? 'pri' : undefined} style={{ borderRadius: 22 }} onClick={() => onChange(s.k)}>{s.n}</Btn>)}
@@ -89,14 +120,14 @@ function Stock() {
     ]} />
     {tab === 'transfers' ? <TransfersPanel trSt={trSt} plantId={plantId} setQs={setQs} qs={qs} onChanged={reloadAll} /> : <>
       {d && <div className="biz-stats">
-        <Stat k="物资品类" v={rows.length} />
-        <Stat k="低于安全库存" v={redlines} color={redlines ? '#dc2626' : '#16a34a'} onClick={() => pick({ warn: warn ? '' : '1' })} />
-        <Stat k="临期30天 / 已过期" v={nearExpiry} color={nearExpiry ? '#d97706' : '#16a34a'} />
-        <Stat k="在途调拨单" v={trStats.in_transit || 0} color={trStats.todoReceive ? '#2563eb' : undefined} onClick={() => setQs({ tab: 'transfers', trStatus: 'in_transit' })} />
-        <Stat k="库存金额" v={fmtN(rows.reduce((sum, m) => sum + m.stock * m.price, 0), 0)} unit="元" />
+        <Stat k="物资品类" icon="box" tone="blue" v={rows.length} sub="当前筛选范围" />
+        <Stat k="低于安全库存" icon="alert" tone={redlines ? 'red' : 'green'} v={redlines} color={redlines ? '#dc2626' : '#16a34a'} sub="点击筛选红线预警" onClick={() => pick({ warn: warn ? '' : '1' })} />
+        <Stat k="临期30天 / 已过期" icon="clock" tone={nearExpiry ? 'orange' : 'green'} v={nearExpiry} color={nearExpiry ? '#d97706' : '#16a34a'} sub="按当前登记有效期" />
+        <Stat k="在途调拨单" icon="layers" tone="aqua" v={trStats.in_transit || 0} color={trStats.todoReceive ? '#2563eb' : undefined} sub="点击查看调拨单" onClick={() => setQs({ tab: 'transfers', trStatus: 'in_transit' })} />
+        <Stat k="库存金额" icon="file" tone="purple" v={fmtN(rows.reduce((sum, m) => sum + m.stock * m.price, 0), 0)} unit="元" />
       </div>}
       <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
-      <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于安全库存，或有效期在30天内；跨厂站应急调拨请通过「跨站调拨」生成标准调拨单（调出出库 → 在途 → 调入确认入库）。<WaterLinks /></div>
+      <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于安全库存（红色竖线标尺），或有效期在30天内；跨厂站应急调拨请通过「跨站调拨」生成标准调拨单（调出出库 → 在途 → 调入确认入库）。<WaterLinks /></div>
       <Card flush title="库存台账" ext={<>
         <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
         <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={d?.categories || defaultCats} />
@@ -110,8 +141,7 @@ function Stock() {
             { k: 'code', t: '编码' }, { k: 'name', t: '名称', r: m => <><RiskTags m={m} /> {m.name}</> }, { k: 'spec', t: '规格' },
             { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' },
             { k: 'expiry', t: '有效期', r: m => expiryOf(m) ? String(expiryOf(m)).slice(0, 10) : '未登记' },
-            { k: 'stock', t: '库存', num: true, r: m => <span className={lowStock(m) ? 'biz-over' : ''}>{fmtN(m.stock)} {m.unit}</span> },
-            { k: 'safeStock', t: '安全库存', num: true, r: m => `${fmtN(m.safeStock)} ${m.unit}` },
+            { k: 'stock', t: '库存 / 安全红线预警', r: m => <StockRedlineBar stock={m.stock} safeStock={m.safeStock} unit={m.unit} /> },
             { k: 'price', t: '参考单价', num: true, r: m => yuan(m.price) }, { k: 'location', t: '库位' },
             { k: 'dispatch', t: '最近应急调拨', r: m => {
               const tr = trList.find(x => x.fromMaterialId === m.id || x.toMaterialId === m.id)
@@ -356,32 +386,61 @@ function Txns() {
     const m = items.get(x.materialId)
     return { ...x, material: m ? { ...m, stock: x.after, warn: false } : x, transfer: trByTxn.get(x.id) }
   }).filter(x => matchesScene(x, scene) && (!warn || atRisk(x.material)))
+  const inRows = rows.filter(x => x.kind === 'in')
+  const outRows = rows.filter(x => x.kind !== 'in')
+  const inAmt = inRows.reduce((s, x) => s + (Number(x.amount) || 0), 0)
+  const outAmt = outRows.reduce((s, x) => s + (Number(x.amount) || 0), 0)
+  const riskCount = rows.filter(x => atRisk(x.material)).length
   const pick = p => { setPage(1); setQs(p) }
   return <>
     <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
+    {d && <div className="biz-stats">
+      <Stat k="出入库流水" icon="list" tone="blue" v={rows.length} unit="笔" sub={`入库 ${inRows.length} 笔 · 领用出库 ${outRows.length} 笔`} />
+      <Stat k="入库累计金额" icon="arrowDown" tone="green" v={fmtN(inAmt, 0)} unit="元" sub={`共 ${inRows.length} 笔入库`} />
+      <Stat k="领用出库金额" icon="arrowUp" tone="orange" v={fmtN(outAmt, 0)} unit="元" sub={`共 ${outRows.length} 笔领用`} />
+      <Stat k="触及红线 / 临期" icon="alert" tone={riskCount ? 'red' : 'green'} v={riskCount} unit="笔" color={riskCount ? '#dc2626' : '#16a34a'}
+        sub="点击只看红线记录" onClick={() => pick({ warn: warn ? '' : '1' })} />
+    </div>}
     {trTodo > 0 && <div className="biz-alert biz-warn" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
       <span>当前有 <b>{trTodo}</b> 笔跨厂站应急调拨物资正在途中待确认收货入库。</span>
       <Btn sm kind="pri" onClick={() => go('/biz/material/stock?tab=transfers')}>前往确认收货 ›</Btn>
     </div>}
-    <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>流水红线按变动后库存对比当前安全库存；有效期取当前物资档案。<WaterLinks /></div>
-    <Card flush title="出入库流水" ext={<>
+    <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>流水红线按变动后库存对比当前安全库存（红色竖线标尺）；有效期取当前物资档案。<WaterLinks /></div>
+    <Card flush title="出入库与领用记录" ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
-      <Select value={kind} onChange={v => pick({ kind: v })} all="出库/入库" options={[{ v: 'in', n: '入库' }, { v: 'out', n: '出库' }]} />
+      <Select value={kind} onChange={v => pick({ kind: v })} all="出库/入库" options={[{ v: 'in', n: '入库' }, { v: 'out', n: '领用出库' }]} />
       <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看红线 / 临期</Btn>
       {materialId && <Btn sm onClick={() => pick({ materialId: '' })}>清除物资筛选 ×</Btn>}
     </>}>
       {!d || st.loading || st.error || mats.loading || mats.error ? <Loading st={{ ...((mats.error || mats.loading) ? mats : st), data: null }} /> : <>
         <Table rows={rows.slice((page - 1) * 20, page * 20)} rowClass={x => atRisk(x.material) && 'biz-row-over'} columns={[
-          { k: 'createdAt', t: '时间', r: x => fmtT(x.createdAt) }, { k: 'plantName', t: '厂站' },
-          { k: 'name', t: '物资', r: x => <><RiskTags m={x.material} /><a onClick={() => pick({ materialId: x.materialId })}>{x.name}</a></> },
-          { k: 'kind', t: '类型', r: x => x.kind === 'in' ? <Tag c="green">入库</Tag> : <Tag c="orange">出库</Tag> },
-          { k: 'qty', t: '数量', num: true, r: x => fmtN(x.qty) + ' ' + x.unit }, { k: 'price', t: '单价', num: true, r: x => yuan(x.price) },
-          { k: 'amount', t: '金额', num: true, r: x => yuan(x.amount) },
-          { k: 'after', t: '变动后库存 / 安全线', num: true, r: x => <span className={lowStock(x.material) ? 'biz-over' : ''}>{fmtN(x.after)} / {x.material.safeStock == null ? '未登记' : fmtN(x.material.safeStock)} {x.unit}</span> },
-          { k: 'expiry', t: '有效期', r: x => expiryOf(x.material) ? String(expiryOf(x.material)).slice(0, 10) : '未登记' },
-          { k: 'purpose', t: '用途/来源', r: x => <>{x.purchaseId > 0 && <Tag c="blue">采购到货</Tag>} {x.transfer && <Tag c="purple">调拨单 {x.transfer.code}</Tag>} {x.purpose}</> },
-          { k: 'dispatch', t: '跨厂站应急调拨', r: x => <div>{x.transfer ? <><a onClick={() => go(`/biz/material/stock?tab=transfers&trId=${x.transfer.id}`)}>{x.transfer.fromPlantName} → {x.transfer.toPlantName}</a> <Tag c={trColor[x.transfer.status] || 'gray'}>{x.transfer.statusName}</Tag></> : dispatchTo(x) ? x.plantName + ' → ' + dispatchTo(x) : '--'}<div><WaterLinks m={x} /></div></div> },
-          { k: 'operator', t: '经办人' },
+          { k: 'createdAt', t: '时间 / 经办人', r: x => <div style={{ minWidth: 130 }}><div>{fmtT(x.createdAt)}</div><div className="biz-muted" style={{ fontSize: 11.5 }}>{x.plantName} · 经办：{x.operator || '--'}</div></div> },
+          { k: 'name', t: '物资档案', r: x => <div style={{ minWidth: 150 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}><RiskTags m={x.material} /><a onClick={() => pick({ materialId: x.materialId })} style={{ fontWeight: 600 }}>{x.name}</a></div>
+            <div className="biz-muted" style={{ fontSize: 11.5 }}>{x.material?.spec || '--'} · 效期 {expiryOf(x.material) ? String(expiryOf(x.material)).slice(0, 10) : '未登记'}</div>
+          </div> },
+          { k: 'kind', t: '类型 / 数量金额', r: x => <div style={{ minWidth: 135 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {x.kind === 'in' ? <Tag c="green">入库</Tag> : <Tag c="orange">领用出库</Tag>}
+              <b style={{ color: x.kind === 'in' ? '#059669' : '#d97706', fontVariantNumeric: 'tabular-nums' }}>
+                {x.kind === 'in' ? '+' : '−'}{fmtN(x.qty)} {x.unit}
+              </b>
+            </div>
+            <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 2 }}>单价 {yuan(x.price)} · 合计 {yuan(x.amount)}</div>
+          </div> },
+          { k: 'after', t: '变动后库存 / 安全红线', r: x => <StockRedlineBar stock={x.after} safeStock={x.material?.safeStock} unit={x.unit} /> },
+          { k: 'purpose', t: '领用用途 / 来源与关联', r: x => <div style={{ minWidth: 200 }}>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+              {x.purchaseId > 0 && <Tag c="blue">采购到货</Tag>}
+              {x.transfer && <Tag c="purple">调拨单 {x.transfer.code}</Tag>}
+              <span style={{ color: '#0f172a' }}>{x.purpose || '--'}</span>
+            </div>
+            <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 3, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              {x.transfer ? <a onClick={() => go(`/biz/material/stock?tab=transfers&trId=${x.transfer.id}`)}>{x.transfer.fromPlantName} → {x.transfer.toPlantName} ({x.transfer.statusName})</a>
+                : dispatchTo(x) ? <span>{x.plantName} → {dispatchTo(x)}</span> : null}
+              <WaterLinks m={x} />
+            </div>
+          </div> },
         ]} />
         <Pager page={page} size={20} total={rows.length} onChange={setPage} />
       </>}

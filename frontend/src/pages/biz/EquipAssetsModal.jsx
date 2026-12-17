@@ -89,6 +89,191 @@ const bindCell = x => (
   </div>
 )
 
+// ---------------------------------------------------------------- 旋转机械振动标准与非旋转设备点检分类 + 健康度色阶
+export const DEVICE_CATEGORY_PRESETS = [
+  '水泵', '鼓风机', '风机', '搅拌器', '离心机', '脱水机', '格栅机',
+  '加药泵', '加药装置', '阀门', '仪表', '紫外模块', '膜组器', '刮泥机', '吸泥机', '螺旋输送机', '气体检测',
+]
+
+export function classifyDeviceStandard(device) {
+  const cat = String(device?.category || '').trim()
+  const name = String(device?.name || '').trim()
+  const text = `${cat} ${name}`.toLowerCase()
+  const powerKw = Number(device?.powerKw)
+  const validPower = Number.isFinite(powerKw) && powerKw >= 0
+
+  const isRotating = /blower|鼓风|centrifuge|离心|pump|泵|mixer|搅拌|风机/.test(text)
+  if (isRotating) {
+    if (validPower && powerKw > 300) {
+      return {
+        isRotating: true,
+        standardApplied: true,
+        groupKey: 'rotating_g1',
+        inspectType: '旋转机械振动标准',
+        badge: 'ISO 10816-3 第1组',
+        badgeColor: 'blue',
+        subBadge: '>300 kW · 刚性支承',
+        standardText: 'GB/T 6075.3 第1组 · A≤2.3 / B≤4.5 / C≤7.1 mm/s',
+        thresholds: { aMax: 2.3, bMax: 4.5, cMax: 7.1 },
+        checkpoints: '非旋转部件振动速度有效值 (mm/s)、轴承温度、轴系对中',
+      }
+    }
+    if (validPower && powerKw >= 15) {
+      return {
+        isRotating: true,
+        standardApplied: true,
+        groupKey: 'rotating_g2',
+        inspectType: '旋转机械振动标准',
+        badge: 'ISO 10816-3 第2组',
+        badgeColor: 'blue',
+        subBadge: '15–300 kW · 刚性支承',
+        standardText: 'GB/T 6075.3 第2组 · A≤1.4 / B≤2.8 / C≤4.5 mm/s',
+        thresholds: { aMax: 1.4, bMax: 2.8, cMax: 4.5 },
+        checkpoints: '非旋转部件振动速度有效值 (mm/s)、轴承温升、机械密封',
+      }
+    }
+    return {
+      isRotating: true,
+      standardApplied: false,
+      groupKey: 'rotating_small',
+      inspectType: '小功率旋转机械点检',
+      badge: '小功率旋转 (<15kW)',
+      badgeColor: 'aqua',
+      subBadge: '不套用 ISO 10816-3 大机组区界',
+      standardText: '常规旋转点检 · 侧重轴承温升、电流平衡与机封渗漏',
+      thresholds: null,
+      checkpoints: '轴承温升、运行异响、三相电流、机封渗漏点检',
+    }
+  }
+
+  if (/格栅|螺旋|砂水|刮泥|吸泥|吸砂|脱水/.test(text)) {
+    return {
+      isRotating: false,
+      standardApplied: false,
+      groupKey: 'nonrot_drive',
+      inspectType: '非旋转 · 机械传动点检',
+      badge: '机械传动点检类',
+      badgeColor: 'purple',
+      subBadge: '非旋转/低速传动装置',
+      standardText: '重点点检链条张紧、耙齿/刮板磨损、减速机油位与滤布状态',
+      thresholds: null,
+      checkpoints: '耙齿/刮板磨损、链条张紧度、减速机润滑油位、限位保护',
+    }
+  }
+  if (/阀|闸/.test(text)) {
+    return {
+      isRotating: false,
+      standardApplied: false,
+      groupKey: 'nonrot_valve',
+      inspectType: '非旋转 · 阀门执行器点检',
+      badge: '阀门执行机构点检',
+      badgeColor: 'purple',
+      subBadge: '开关行程与密封专项',
+      standardText: '重点点检电动执行器力矩、开度反馈、阀板密封及手自切换',
+      thresholds: null,
+      checkpoints: '开度反馈精度、行程限位、阀杆密封、接线盒防潮',
+    }
+  }
+  if (/仪表|传感器|气体|分析|监测|探头/.test(text)) {
+    return {
+      isRotating: false,
+      standardApplied: false,
+      groupKey: 'nonrot_instrument',
+      inspectType: '非旋转 · 在线仪表校验',
+      badge: '仪表校验点检类',
+      badgeColor: 'green',
+      subBadge: '定期标定与耗材效期',
+      standardText: '重点点检电极探头清洁、零点/跨度校准、试剂及标定气效期',
+      thresholds: null,
+      checkpoints: '电极漂移比对、标准液/标定气有效期、中控通讯一致',
+    }
+  }
+  if (/紫外|膜|uv/.test(text)) {
+    return {
+      isRotating: false,
+      standardApplied: false,
+      groupKey: 'nonrot_process',
+      inspectType: '非旋转 · 膜/紫外耗材点检',
+      badge: '工艺组件点检类',
+      badgeColor: 'orange',
+      subBadge: '透光率 / TMP 跨膜压差',
+      standardText: '重点点检紫外灯管累计寿命与石英套管清洗、膜组器压差与反洗',
+      thresholds: null,
+      checkpoints: '灯管运行时长、石英套管透光率、跨膜压差、密封圈完好',
+    }
+  }
+  return {
+    isRotating: false,
+    standardApplied: false,
+    groupKey: 'nonrot_static',
+    inspectType: '非旋转 · 静设备/工艺点检',
+    badge: '静态工艺点检类',
+    badgeColor: 'gray',
+    subBadge: '跑冒滴漏与安全防护',
+    standardText: '按工艺巡检清单点检箱体密封、防腐涂层、液位计与安全标识',
+    thresholds: null,
+    checkpoints: '跑冒滴漏、防腐与紧固件、安全防护与现场标识',
+  }
+}
+
+export function getHealthTier(health) {
+  const v = health == null || health === '' ? NaN : Number(health)
+  if (!Number.isFinite(v)) {
+    return {
+      score: null, label: '缺测', color: '#64748b', bg: '#f1f5f9', border: '#e2e8f0',
+      bar: '#cbd5e1', tag: 'gray',
+    }
+  }
+  if (v >= 90) {
+    return {
+      score: v, label: '优秀', color: '#047857', bg: '#ecfdf5', border: '#a7f3d0',
+      bar: 'linear-gradient(90deg, #10b981, #34d399)', tag: 'green',
+    }
+  }
+  if (v >= 75) {
+    return {
+      score: v, label: '良好', color: '#1d4ed8', bg: '#eff6ff', border: '#bfdbfe',
+      bar: 'linear-gradient(90deg, #1677ff, #38bdf8)', tag: 'blue',
+    }
+  }
+  if (v >= 60) {
+    return {
+      score: v, label: '关注', color: '#b45309', bg: '#fffbeb', border: '#fde68a',
+      bar: 'linear-gradient(90deg, #f59e0b, #fbbf24)', tag: 'orange',
+    }
+  }
+  return {
+    score: v, label: '预警', color: '#b91c1c', bg: '#fef2f2', border: '#fecaca',
+    bar: 'linear-gradient(90deg, #dc2626, #f87171)', tag: 'red',
+  }
+}
+
+export function HealthScaleCell({ health, critical = false, compact = false }) {
+  const t = getHealthTier(health)
+  if (t.score == null) return <span className="biz-muted">缺测</span>
+  const pct = Math.max(4, Math.min(100, t.score))
+  return (
+    <div style={{
+      minWidth: compact ? 96 : 116,
+      padding: critical ? '4px 7px' : '2px 0',
+      borderRadius: 7,
+      background: critical ? t.bg : 'transparent',
+      border: critical ? `1px solid ${t.border}` : 'none',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+        <b style={{ color: t.color, fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>{fmtN(t.score, 1)}</b>
+        <span style={{
+          fontSize: 11, fontWeight: 600, padding: '0 6px', lineHeight: '16px', borderRadius: 4,
+          color: t.color, background: critical ? '#fff' : t.bg, border: `1px solid ${t.border}`,
+        }}>{t.label}</span>
+      </div>
+      <div style={{ height: 5, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden', position: 'relative' }}>
+        <div style={{ width: `${pct}%`, height: '100%', borderRadius: 99, background: t.bar }} />
+      </div>
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- 主设备新增/编辑弹窗
 export function DeviceEditModal({ device, units = [], onClose, onDone }) {
   const plants = usePlants()
@@ -123,6 +308,8 @@ export function DeviceEditModal({ device, units = [], onClose, onDone }) {
 
   const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
   const plantUnits = useMemo(() => units.filter(u => String(u.plantId) === String(f.plantId)), [units, f.plantId])
+  const stdMeta = useMemo(() => classifyDeviceStandard({ category: f.category, name: f.name, powerKw: f.powerKw }), [f.category, f.name, f.powerKw])
+  const healthMeta = useMemo(() => getHealthTier(f.health), [f.health])
 
   const submit = () => {
     if (!f.plantId) return toast.err('请选择所属厂站')
@@ -160,8 +347,27 @@ export function DeviceEditModal({ device, units = [], onClose, onDone }) {
       .then(r => r && onDone())
   }
 
-  return <Modal title={isEdit ? `编辑设备：${device.name}` : '新增主设备'} width={720} onClose={onClose}
+  return <Modal title={isEdit ? `编辑设备：${device.name}` : '新增主设备'} width={740} onClose={onClose}
     footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" loading={busy} onClick={submit}>保存</Btn></>}>
+    <div style={{
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+      padding: '10px 14px', marginBottom: 14, borderRadius: 10,
+      background: stdMeta.isRotating ? '#eff6ff' : '#f5f3ff',
+      border: `1px solid ${stdMeta.isRotating ? '#bfdbfe' : '#ddd6fe'}`,
+    }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Tag c={stdMeta.badgeColor} dot>{stdMeta.inspectType}</Tag>
+          <b style={{ fontSize: 13, color: '#0f172a' }}>{stdMeta.badge}</b>
+          <span className="biz-muted" style={{ fontSize: 12 }}>{stdMeta.subBadge}</span>
+        </div>
+        <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>{stdMeta.standardText}</div>
+      </div>
+      <div style={{ fontSize: 11.5, color: '#64748b', maxWidth: 260 }}>重点：{stdMeta.checkpoints}</div>
+    </div>
+    <datalist id="biz-dev-cat-presets">
+      {DEVICE_CATEGORY_PRESETS.map(c => <option key={c} value={c} />)}
+    </datalist>
     <div className="biz-form">
       <Field label="所属厂站" req><PlantSelect plants={plants} all={false} {...b('plantId')} /></Field>
       <Field label="所属设施分类" req hint="显式落库分类，替代名称猜测">
@@ -169,7 +375,9 @@ export function DeviceEditModal({ device, units = [], onClose, onDone }) {
       </Field>
       <Field label="设备编码" hint="留空自动生成"><Input {...b('code')} placeholder="如 D-101" /></Field>
       <Field label="设备名称" req><Input {...b('name')} placeholder="如 1# 罗茨鼓风机" /></Field>
-      <Field label="设备类别" req><Input {...b('category')} placeholder="鼓风机 / 水泵 / 搅拌器 / 仪表" /></Field>
+      <Field label="设备类别" req hint="支持旋转机械（水泵/鼓风机/搅拌器）与非旋转点检类（格栅/阀门/仪表）">
+        <Input list="biz-dev-cat-presets" {...b('category')} placeholder="鼓风机 / 水泵 / 格栅机 / 阀门 / 仪表" />
+      </Field>
       <Field label="所在场所">
         <Select {...b('stationType')} options={[{ v: 'plant', n: '厂内' }, { v: 'pump', n: '泵站' }, { v: 'rural', n: '农污站' }]} />
       </Field>
@@ -181,9 +389,11 @@ export function DeviceEditModal({ device, units = [], onClose, onDone }) {
       </Field>
       <Field label="型号"><Input {...b('model')} /></Field>
       <Field label="厂家"><Input {...b('maker')} /></Field>
-      <Field label="功率 (kW)"><Input type="number" min="0" step="0.1" {...b('powerKw')} /></Field>
+      <Field label="功率 (kW)" hint={stdMeta.isRotating ? '≥15 kW 自动匹配 ISO 10816-3 第1/2组区界' : '非旋转设备仅作台账功率记录'}><Input type="number" min="0" step="0.1" {...b('powerKw')} /></Field>
       <Field label="投运年份"><Input type="number" min="1980" max="2099" {...b('installYear')} /></Field>
-      <Field label="健康度 (0-100)"><Input type="number" min="0" max="100" step="0.1" {...b('health')} /></Field>
+      <Field label="健康度 (0-100)" hint={<span style={{ color: healthMeta.color }}>当前色阶：{healthMeta.label}（90+优秀 / 75+良好 / 60+关注 / &lt;60预警）</span>}>
+        <Input type="number" min="0" max="100" step="0.1" {...b('health')} />
+      </Field>
       <Field label="累计运行 (h)"><Input type="number" min="0" step="1" {...b('runHours')} /></Field>
       <Field label="关键设备" full><Check checked={f.critical} onChange={v => setF(x => ({ ...x, critical: v }))}>标记为关键核心设备（纳入关键设备完好率考核）</Check></Field>
       <Field label="3D 模型节点 (modelRef)" hint="如 unit_04/B-01"><Input {...b('modelRef')} placeholder="glTF / Three.js 对象节点键" /></Field>
@@ -766,25 +976,146 @@ export function SpareToPurchaseModal({ spares = [], plantId = '', onClose, onDon
   </Modal>
 }
 
-// ---------------------------------------------------------------- 设备完好率统计卡片组
-export function AvailabilityStatsCard({ data, onFilterStatus }) {
+// ---------------------------------------------------------------- 设备完好率与全生命周期统计卡片组
+function MiniMeterBar({ pct, color = '#1677ff', markPct }) {
+  const w = Math.max(0, Math.min(100, Number(pct) || 0))
+  return (
+    <div style={{ position: 'relative', height: 6, borderRadius: 99, background: '#e2e8f0', marginTop: 8, overflow: 'visible' }}>
+      <div style={{ width: `${w}%`, height: '100%', borderRadius: 99, background: color, transition: 'width .2s ease' }} />
+      {markPct != null && (
+        <span title={`考核达标线 ${markPct}%`} style={{
+          position: 'absolute', left: `${markPct}%`, top: -2, bottom: -2, width: 2, background: '#64748b', borderRadius: 1,
+        }} />
+      )}
+    </div>
+  )
+}
+
+export function AvailabilityStatsCard({ data, ledgerStats, onFilterStatus, onToggleCritical, onToggleLow }) {
   if (!data) return null
-  const availColor = data.availabilityPct == null ? undefined : data.availabilityPct >= 95 ? '#16a34a' : data.availabilityPct >= 85 ? '#d97706' : '#dc2626'
-  return <div className="biz-stats">
-    <Stat k="设备完好率" v={data.availabilityPct != null ? fmtN(data.availabilityPct, 1) : '--'} unit={data.availabilityPct != null ? '%' : undefined}
-      color={availColor} sub={data.source === 'missing' ? '暂无设备台账' : `完好 ${data.intact} / ${data.total} 台`}
-      onClick={() => onFilterStatus?.('')} />
-    <Stat k="关键设备完好率" v={data.criticalAvailabilityPct != null ? fmtN(data.criticalAvailabilityPct, 1) : '--'}
-      unit={data.criticalAvailabilityPct != null ? '%' : undefined}
-      sub={`关键设备 ${data.criticalIntact ?? 0} / ${data.criticalTotal ?? 0} 台`} />
-    <Stat k="故障 / 检修中" v={`${data.fault ?? 0} / ${data.maintain ?? 0}`} color={data.fault ? '#dc2626' : undefined}
-      sub="点击筛选故障设备" onClick={() => onFilterStatus?.('fault')} />
-    <Stat k="平均无故障运行 (MTBF)" v={data.mtbfHours != null ? fmtN(data.mtbfHours, 0) : '--'}
-      unit={data.mtbfHours != null ? 'h' : undefined}
-      sub={data.mtbfSource === 'missing' ? '缺维修记录' : `近维修 ${data.repairCount} 次 · 估算`} />
-    <Stat k="平均修复耗时 (MTTR)" v={data.mttrHours != null ? fmtN(data.mttrHours, 1) : '--'}
-      sub={data.mttrSource === 'missing' ? '未采集停机时长' : undefined} />
-    <Stat k="3D / GIS 关联覆盖" v={`${fmtN(data.bound3dPct, 0)}% / ${fmtN(data.boundGisPct, 0)}%`}
-      sub={`3D ${data.bound3d ?? 0} · GIS ${data.boundGis ?? 0}`} />
-  </div>
+  const availColor = data.availabilityPct == null ? undefined : data.availabilityPct >= 95 ? '#059669' : data.availabilityPct >= 85 ? '#d97706' : '#dc2626'
+  const critAvailColor = data.criticalAvailabilityPct == null ? undefined : data.criticalAvailabilityPct >= 95 ? '#059669' : data.criticalAvailabilityPct >= 85 ? '#d97706' : '#dc2626'
+  const avgTier = getHealthTier(ledgerStats?.avgHealth)
+  const totalDev = Number(data.total || 0)
+  const runCount = Number(data.running ?? ledgerStats?.byStatus?.running ?? 0)
+  const stopCount = Number(data.stopped ?? ledgerStats?.byStatus?.stopped ?? 0)
+  const maintCount = Number(data.maintain ?? ledgerStats?.byStatus?.maintain ?? 0)
+  const faultCount = Number(data.fault ?? ledgerStats?.byStatus?.fault ?? 0)
+  const denom = totalDev > 0 ? totalDev : 1
+
+  return (
+    <div style={{
+      display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16,
+    }}>
+      <div className="biz-stat biz-click" onClick={() => onFilterStatus?.('')}>
+        <div className="biz-stat-top">
+          <span className="biz-stat-k">在册设备完好率</span>
+          <span className="biz-stat-ico" style={{ background: '#ecfdf5', color: '#059669' }}><BizIcon n="checkCircle" s={17} /></span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+          <div className="biz-stat-v" style={availColor ? { color: availColor } : null}>
+            {data.availabilityPct != null ? fmtN(data.availabilityPct, 1) : '--'}
+            {data.availabilityPct != null && <small>%</small>}
+          </div>
+          <span className="biz-muted" style={{ fontSize: 12 }}>{data.source === 'missing' ? '暂无台账' : `${data.intact} / ${data.total} 台`}</span>
+        </div>
+        <MiniMeterBar pct={data.availabilityPct} color={availColor || '#94a3b8'} markPct={95} />
+        <div className="biz-stat-sub" style={{ marginTop: 6 }}>
+          运行 {runCount} · 停机 {stopCount} · 检修 {maintCount} · 故障 {faultCount}
+        </div>
+      </div>
+
+      <div className={'biz-stat' + (onToggleCritical ? ' biz-click' : '')} onClick={() => onToggleCritical?.()}>
+        <div className="biz-stat-top">
+          <span className="biz-stat-k">关键核心设备完好率</span>
+          <span className="biz-stat-ico" style={{ background: '#f5f3ff', color: '#7c3aed' }}><BizIcon n="shield" s={17} /></span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+          <div className="biz-stat-v" style={critAvailColor ? { color: critAvailColor } : null}>
+            {data.criticalAvailabilityPct != null ? fmtN(data.criticalAvailabilityPct, 1) : '--'}
+            {data.criticalAvailabilityPct != null && <small>%</small>}
+          </div>
+          <span className="biz-muted" style={{ fontSize: 12 }}>关键 {data.criticalIntact ?? 0} / {data.criticalTotal ?? 0} 台</span>
+        </div>
+        <MiniMeterBar pct={data.criticalAvailabilityPct} color={critAvailColor || '#94a3b8'} markPct={95} />
+        <div className="biz-stat-sub" style={{ marginTop: 6 }}>
+          {ledgerStats?.criticalFault ? <span className="biz-over">关键设备故障 {ledgerStats.criticalFault} 台</span> : '关键核心设备无故障 · 点击筛选'}
+        </div>
+      </div>
+
+      <div className="biz-stat">
+        <div className="biz-stat-top">
+          <span className="biz-stat-k">全生命周期健康度色阶</span>
+          <span className="biz-stat-ico" style={{ background: avgTier.bg, color: avgTier.color }}><BizIcon n="gauge" s={17} /></span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+          <div className="biz-stat-v" style={{ color: avgTier.color }}>
+            {ledgerStats?.avgHealth != null ? fmtN(ledgerStats.avgHealth, 1) : '--'}
+            {ledgerStats?.avgHealth != null && <small>分</small>}
+          </div>
+          <Tag c={avgTier.tag}>{avgTier.label}</Tag>
+        </div>
+        <MiniMeterBar pct={ledgerStats?.avgHealth ?? data.availabilityPct} color={avgTier.bar} />
+        <div className="biz-stat-sub" style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+          <span onClick={e => { if (onToggleLow) { e.stopPropagation(); onToggleLow() } }} style={onToggleLow ? { cursor: 'pointer', color: ledgerStats?.low ? '#dc2626' : undefined, fontWeight: ledgerStats?.low ? 600 : 400 } : undefined}>
+            &lt;60 预警 {ledgerStats?.low ?? 0} 台
+          </span>
+          <span>30天维保 {ledgerStats?.maint30 ?? 0} 次</span>
+        </div>
+      </div>
+
+      <div className="biz-stat">
+        <div className="biz-stat-top">
+          <span className="biz-stat-k">生命周期可靠性 (MTBF / MTTR)</span>
+          <span className="biz-stat-ico" style={{ background: '#eff6ff', color: '#1677ff' }}><BizIcon n="activity" s={17} /></span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginTop: 4 }}>
+          <div className="biz-stat-v" style={{ fontSize: 22 }}>
+            {data.mtbfHours != null ? fmtN(data.mtbfHours, 0) : '--'}
+            {data.mtbfHours != null && <small>h</small>}
+          </div>
+          <span className="biz-muted" style={{ fontSize: 12 }}>/</span>
+          <div className="biz-stat-v" style={{ fontSize: 20, color: '#475569' }}>
+            {data.mttrHours != null ? fmtN(data.mttrHours, 1) : '--'}
+            {data.mttrHours != null && <small>h</small>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', height: 6, borderRadius: 99, overflow: 'hidden', background: '#e2e8f0', marginTop: 8 }}>
+          <div title={`运行 ${runCount} 台`} style={{ width: `${(runCount / denom) * 100}%`, background: '#10b981' }} />
+          <div title={`停机 ${stopCount} 台`} style={{ width: `${(stopCount / denom) * 100}%`, background: '#94a3b8' }} />
+          <div title={`检修 ${maintCount} 台`} style={{ width: `${(maintCount / denom) * 100}%`, background: '#f59e0b' }} />
+          <div title={`故障 ${faultCount} 台`} style={{ width: `${(faultCount / denom) * 100}%`, background: '#ef4444' }} />
+        </div>
+        <div className="biz-stat-sub" style={{ marginTop: 6 }}>
+          {data.mtbfSource === 'missing' ? '缺维修记录' : `近维修 ${data.repairCount} 次 · 估算`} · {data.mttrSource === 'missing' ? '未采停机时长' : 'MTTR 已采集'}
+        </div>
+      </div>
+
+      <div className={'biz-stat' + (data.fault ? ' biz-click' : '')} onClick={() => onFilterStatus?.('fault')}>
+        <div className="biz-stat-top">
+          <span className="biz-stat-k">空间孪生与异常处置</span>
+          <span className="biz-stat-ico" style={{ background: data.fault ? '#fef2f2' : '#ecfeff', color: data.fault ? '#dc2626' : '#0891b2' }}><BizIcon n="layers" s={17} /></span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+          <div className="biz-stat-v" style={data.fault ? { color: '#dc2626' } : null}>
+            {data.fault ?? 0} <small>/ {data.maintain ?? 0}</small>
+          </div>
+          <span className="biz-muted" style={{ fontSize: 12 }}>故障 / 检修</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 8 }}>
+          <div>
+            <div style={{ fontSize: 11, color: '#64748b', display: 'flex', justifyContent: 'space-between' }}><span>3D</span><b>{fmtN(data.bound3dPct, 0)}%</b></div>
+            <div style={{ height: 4, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden', marginTop: 2 }}><div style={{ width: `${Math.min(100, Number(data.bound3dPct) || 0)}%`, height: '100%', background: '#1677ff' }} /></div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, color: '#64748b', display: 'flex', justifyContent: 'space-between' }}><span>GIS</span><b>{fmtN(data.boundGisPct, 0)}%</b></div>
+            <div style={{ height: 4, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden', marginTop: 2 }}><div style={{ width: `${Math.min(100, Number(data.boundGisPct) || 0)}%`, height: '100%', background: '#10b981' }} /></div>
+          </div>
+        </div>
+        <div className="biz-stat-sub" style={{ marginTop: 6 }}>
+          3D {data.bound3d ?? 0} · GIS {data.boundGis ?? 0} · 点击筛选故障
+        </div>
+      </div>
+    </div>
+  )
 }

@@ -8,6 +8,56 @@ import {
 
 const sevColor = { 紧急: 'red', 重要: 'orange', 一般: 'gray' }
 
+function planDueMeta(p) {
+  if (p.status !== 'enabled') {
+    return { state: 'paused', diffDays: null, label: '已暂停', tagColor: 'gray', accent: '#cbd5e1', bg: '#f8fafc', border: '#e2e8f0', pct: 0 }
+  }
+  const dueStr = p.nextDueAt ? String(p.nextDueAt).slice(0, 10) : ''
+  const dueMs = /^\d{4}-\d{2}-\d{2}$/.test(dueStr) ? Date.parse(dueStr + 'T00:00:00') : Date.parse(p.nextDueAt || '')
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayMs = Date.parse(todayStr + 'T00:00:00')
+  const diffDays = Number.isFinite(dueMs) ? Math.round((dueMs - todayMs) / 86400000) : null
+  const cycle = Math.max(1, Number(p.cycleDays) || 30)
+
+  if (p.overdue || (diffDays != null && diffDays < 0)) {
+    const overDays = diffDays != null && diffDays < 0 ? Math.abs(diffDays) : null
+    return {
+      state: 'overdue',
+      diffDays,
+      label: overDays != null ? `已逾期 ${overDays} 天` : '已逾期',
+      tagColor: 'red',
+      accent: '#dc2626',
+      bg: '#fef2f2',
+      border: '#fecaca',
+      pct: 100,
+    }
+  }
+  if (p.dueSoon || (diffDays != null && diffDays <= 7)) {
+    const pct = diffDays != null ? Math.min(98, Math.max(70, Math.round(((cycle - diffDays) / cycle) * 100))) : 85
+    return {
+      state: 'dueSoon',
+      diffDays,
+      label: diffDays === 0 ? '今日到期' : diffDays != null ? `临期 · 剩 ${diffDays} 天` : '临期',
+      tagColor: 'orange',
+      accent: '#f59e0b',
+      bg: '#fffbeb',
+      border: '#fde68a',
+      pct,
+    }
+  }
+  const pct = diffDays != null ? Math.min(92, Math.max(8, Math.round(((cycle - Math.min(cycle, diffDays)) / cycle) * 100))) : 25
+  return {
+    state: 'normal',
+    diffDays,
+    label: diffDays != null ? `剩 ${diffDays} 天` : '周期内',
+    tagColor: 'green',
+    accent: '#10b981',
+    bg: '#f0fdf4',
+    border: '#bbf7d0',
+    pct,
+  }
+}
+
 export default function MaintPlanPanel() {
   const [qs, setQs] = useQS()
   const subTab = ['plans', 'faults', 'records'].includes(qs('mtab')) ? qs('mtab') : 'plans'
@@ -17,15 +67,19 @@ export default function MaintPlanPanel() {
 
   return <>
     {av && <div className="biz-stats">
-      <Stat k="设备完好率" v={av.availabilityPct == null ? '缺测' : fmtN(av.availabilityPct, 1)} unit={av.availabilityPct == null ? '' : '%'}
+      <Stat k="设备完好率" icon="checkCircle" tone={av.availabilityPct != null && av.availabilityPct < 95 ? 'red' : 'green'}
+        v={av.availabilityPct == null ? '缺测' : fmtN(av.availabilityPct, 1)} unit={av.availabilityPct == null ? '' : '%'}
         color={av.availabilityPct != null && av.availabilityPct < 95 ? '#dc2626' : '#16a34a'}
         sub={`在册 ${av.total ?? 0} 台 · 故障 ${av.fault ?? 0} · 维保 ${av.maintain ?? 0}`} />
-      <Stat k="MTBF (平均无故障)" v={av.mtbfHours == null ? '暂无故障折算' : fmtN(av.mtbfHours, 1)} unit={av.mtbfHours == null ? '' : 'h'}
+      <Stat k="MTBF (平均无故障)" icon="activity" tone="blue"
+        v={av.mtbfHours == null ? '暂无故障折算' : fmtN(av.mtbfHours, 1)} unit={av.mtbfHours == null ? '' : 'h'}
         sub={`实测累计运行 ÷ 维修次数 (${av.repairCount ?? 0})`} />
-      <Stat k="MTTR (平均修复)" v={av.mttrHours == null ? '缺测' : fmtN(av.mttrHours, 2)} unit={av.mttrHours == null ? '' : 'h'}
+      <Stat k="MTTR (平均修复)" icon="clock" tone="orange"
+        v={av.mttrHours == null ? '缺测' : fmtN(av.mttrHours, 2)} unit={av.mttrHours == null ? '' : 'h'}
         sub={`已闭环报修 ${av.resolvedFaultCount ?? 0} 单`} />
-      <Stat k="未闭环故障单" v={av.openFaultOrders ?? 0} unit="单" color={av.openFaultOrders ? '#dc2626' : '#16a34a'}
-        onClick={() => setQs({ mtab: 'faults' })} />
+      <Stat k="未闭环故障单" icon="alert" tone={av.openFaultOrders ? 'red' : 'green'}
+        v={av.openFaultOrders ?? 0} unit="单" color={av.openFaultOrders ? '#dc2626' : '#16a34a'}
+        sub="点击查看故障报修台账" onClick={() => setQs({ mtab: 'faults' })} />
     </div>}
 
     <Tabs value={subTab} onChange={k => setQs({ mtab: k })} items={[
@@ -63,25 +117,73 @@ function MaintPlansTab({ onChanged }) {
       .then(w => { if (w) { st.reload(); onChanged() } })
   }
 
+  const overdueN = d?.stats?.overdue || 0
+  const dueSoonN = d?.stats?.dueSoon || 0
+  const activeWoN = d?.stats?.activeOrder || 0
+
   return <>
+    {d?.stats && (overdueN > 0 || dueSoonN > 0) && (
+      <div className={'biz-alert ' + (overdueN > 0 ? 'biz-err' : 'biz-warn')}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <b>维保到期高亮预警：</b>
+          {overdueN > 0 && <Tag c="red" dot>已逾期 {overdueN} 项</Tag>}
+          {dueSoonN > 0 && <Tag c="orange" dot>7 天内临期 {dueSoonN} 项</Tag>}
+          {activeWoN > 0 && <Tag c="blue">已派维保单 {activeWoN} 项</Tag>}
+          <span>请优先触发逾期/临期设备维保工单或完成回写。</span>
+        </div>
+        <Btn sm kind={due ? undefined : 'pri'} onClick={() => { setPage(1); setQs({ due: due ? '' : '1' }) }}>
+          {due ? '显示全部计划' : `聚焦逾期/临期 (${overdueN + dueSoonN})`}
+        </Btn>
+      </div>
+    )}
     <Card flush title="设备定期维保计划" ext={<>
       <PlantSelect value={plantId} onChange={v => { setPage(1); setQs({ plantId: v }) }} />
       <Btn kind={due ? 'pri' : undefined} onClick={() => { setPage(1); setQs({ due: due ? '' : '1' }) }}>
-        仅看逾期/7天到期 {d?.stats ? `(${(d.stats.overdue || 0) + (d.stats.dueSoon || 0)})` : ''}
+        仅看逾期/7天到期 {d?.stats ? `(${overdueN + dueSoonN})` : ''}
       </Btn>
       {can('equip.inspect.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建维保计划</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <>
-        <Table rows={d.list} rowClass={p => p.overdue && 'biz-row-over'} empty="暂无定期维保计划" columns={[
-          { k: 'code', t: '计划编号' },
+        <Table rows={d.list} rowClass={p => p.overdue ? 'biz-row-over' : p.status !== 'enabled' ? 'biz-muted' : undefined} empty="暂无定期维保计划" columns={[
+          { k: 'code', t: '计划编号', r: p => {
+            const dm = planDueMeta(p)
+            return <div style={{ borderLeft: `3px solid ${dm.accent}`, paddingLeft: 8, fontWeight: 600 }}>{p.code}</div>
+          } },
           { k: 'plantName', t: '厂站' },
           { k: 'device', t: '设备', r: p => <>{p.deviceName}<div className="biz-muted" style={{ fontSize: 12 }}>{p.deviceCode}</div></> },
-          { k: 'title', t: '维保项目' },
-          { k: 'kind', t: '类型', w: 70 },
+          { k: 'title', t: '维保项目', r: p => {
+            const dm = planDueMeta(p)
+            return <div>
+              <span style={{ fontWeight: dm.state === 'overdue' || dm.state === 'dueSoon' ? 600 : 400 }}>{p.title}</span>
+              {dm.state === 'overdue' && <span style={{ marginLeft: 6 }}><Tag c="red">紧急待办</Tag></span>}
+              {dm.state === 'dueSoon' && <span style={{ marginLeft: 6 }}><Tag c="orange">即将到期</Tag></span>}
+            </div>
+          } },
+          { k: 'kind', t: '类型', w: 74, r: p => <Tag c={p.kind === '大修' ? 'red' : p.kind === '维修' ? 'orange' : p.kind === '保养' ? 'green' : 'blue'}>{p.kind}</Tag> },
           { k: 'cycleDays', t: '周期', num: true, r: p => `${p.cycleDays} 天` },
-          { k: 'nextDueAt', t: '下次到期', r: p => <>
-            {fmtT(p.nextDueAt).slice(0, 10)} {p.overdue ? <Tag c="red">已逾期</Tag> : p.dueSoon ? <Tag c="orange">临期</Tag> : null}
-          </> },
+          { k: 'nextDueAt', t: '下次到期 / 预警倒计时', r: p => {
+            const dm = planDueMeta(p)
+            return (
+              <div style={{
+                minWidth: 165, padding: '4px 8px', borderRadius: 7,
+                background: dm.state === 'overdue' || dm.state === 'dueSoon' ? dm.bg : 'transparent',
+                border: dm.state === 'overdue' || dm.state === 'dueSoon' ? `1px solid ${dm.border}` : 'none',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: dm.state === 'overdue' || dm.state === 'dueSoon' ? 600 : 400 }}>
+                    {fmtT(p.nextDueAt).slice(0, 10)}
+                  </span>
+                  <Tag c={dm.tagColor} dot={dm.state === 'overdue' || dm.state === 'dueSoon'}>{dm.label}</Tag>
+                </div>
+                {p.status === 'enabled' && (
+                  <div style={{ height: 4, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden', marginTop: 4 }}>
+                    <div style={{ width: `${dm.pct}%`, height: '100%', background: dm.accent }} />
+                  </div>
+                )}
+              </div>
+            )
+          } },
           { k: 'wo', t: '关联维保工单', r: p => p.activeOrderId
             ? <a onClick={() => go(`/biz/order/workorders?id=${p.activeOrderId}`)}>{p.woCode || `#${p.activeOrderId}`} <Tag c={woStatusColor[p.woStatus] || 'gray'}>{p.woStatusName || p.woStatus}</Tag></a>
             : <span className="biz-muted">未触发</span> },
@@ -98,7 +200,7 @@ function MaintPlansTab({ onChanged }) {
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
     </Card>
-    <div className="biz-muted" style={{ marginTop: 8 }}>说明：触发的维保工单在工单中心流转至「已结案」后，系统将自动回写设备维保台账（MaintRecord）并顺延下一周期到期日。</div>
+    <div className="biz-muted" style={{ marginTop: 8 }}>说明：红标为已逾期计划，橙标为 7 天内临期计划；触发的维保工单在工单中心流转至「已结案」后，系统将自动回写设备维保台账（MaintRecord）并顺延下一周期到期日。</div>
     {adding && <MaintPlanModal onClose={() => setAdding(false)} onDone={() => { setAdding(false); st.reload(); onChanged() }} />}
     {completing && <MaintCompleteModal plan={completing} onClose={() => setCompleting(null)} onDone={() => { setCompleting(null); st.reload(); onChanged() }} />}
   </>
