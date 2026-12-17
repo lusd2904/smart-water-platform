@@ -49,6 +49,21 @@ const CITY_GIS_STYLE = `
 .ck-gis-legend-pop i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .ck-storm-callout { overflow: hidden; padding: 5px 10px; border-radius: 10px; color: #e7fbff; background: rgba(8, 40, 64, .72); border: 1px solid rgba(103, 232, 249, .35); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .ck-storm-dock .storm-sim-bar, .ck-storm-dock .storm-sim-bar.is-compact { position: relative; left: auto; right: auto; bottom: auto; width: 100%; max-width: 100%; transform: none; }
+.ck-gis-tune .ck-scene-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; flex: none; height: 28px; max-height: 36px; align-items: center; }
+.ck-gis-tune .ck-scene-btn { height: 26px; padding: 0 4px; border-radius: 999px; border: 1px solid rgba(148, 195, 240, .28); background: rgba(7, 22, 44, .72); color: #9ec3e6; font: 500 11px/1 var(--font-sans, "PingFang SC", sans-serif); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: border-color .15s, background .15s, color .15s; }
+.ck-gis-tune .ck-scene-btn:hover { border-color: rgba(103, 232, 249, .55); color: #e8f7ff; }
+.ck-gis-tune .ck-scene-btn.on { border-color: rgba(63, 242, 255, .75); background: linear-gradient(135deg, rgba(14, 165, 233, .34), rgba(56, 189, 248, .2)); color: #f0fbff; font-weight: 600; box-shadow: 0 0 10px rgba(63, 242, 255, .2); }
+.ck-gis-tune .ck-tree { flex: 1; min-height: 0; overflow-y: auto; padding-right: 2px; }
+.ck-gis-tune .ck-tl-ctl { gap: 8px; }
+.ck-gis-tune .ck-tl-t { font-size: 11.5px; }
+.ck-gis-tune .ck-tl-t b { font-size: 12.5px; margin-left: 4px; }
+.ck-gis-tune .ck-range { min-width: 72px; }
+.ck-gis-tune .ck-tl-speed span { padding: 2px 6px; font-size: 11px; }
+.ck-gis-tune .ck-tl-peak { height: 24px; padding: 0 8px; font-size: 11px; border-radius: 6px; gap: 4px; }
+.ck-gis-tune .ck-tl-peak.on { border-color: rgba(255, 77, 79, .65); color: #ffd6d6; background: rgba(255, 77, 79, .18); }
+.ck-gis-tune .ck-csv-btn { height: 24px; padding: 0 8px; font-size: 11px; border-radius: 6px; gap: 4px; }
+.ck-gis-tune .ck-zone-focus { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding: 4px 8px; border-radius: 7px; border: 1px solid rgba(63, 242, 255, .45); background: rgba(14, 58, 92, .45); color: #dff8ff; font-size: 11.5px; flex: none; }
+.ck-gis-tune .ck-zone-focus b { color: #3ff2ff; font-weight: 600; }
 `
 function stormReadout(state) {
   const preset = STORM_PRESETS.find(item => item.key === state.preset)
@@ -81,6 +96,15 @@ const LAYERS = [
   { g: '分析', k: 'event', n: '关联事件', c: '#ff6b81' },
 ]
 const DEF_ON = { plant: 1, WS: 1, YS: 0, pump: 1, storage: 1, outfall: 0, rural: 0, river: 1, monitor: 0, household: 0, zone: 1, replay: 1, event: 1 }
+const ALL_OFF = { plant: 0, WS: 0, YS: 0, pump: 0, storage: 0, outfall: 0, rural: 0, river: 0, monitor: 0, household: 0, zone: 0, replay: 0, event: 0 }
+const mkPreset = (...keys) => keys.reduce((acc, k) => ({ ...acc, [k]: 1 }), { ...ALL_OFF })
+const SCENE_PRESETS = [
+  { key: 'overview', label: '全城总览', on: DEF_ON },
+  { key: 'flood', label: '防汛内涝联防', on: mkPreset('YS', 'pump', 'storage', 'zone', 'replay', 'event', 'monitor') },
+  { key: 'source', label: '排污溯源核查', on: mkPreset('WS', 'plant', 'outfall', 'river', 'household') },
+  { key: 'load', label: '厂网负荷态势', on: mkPreset('plant', 'WS', 'pump', 'rural', 'monitor') },
+]
+const REPLAY_SPEEDS = [1, 2, 4]
 const POINT_LAYERS = ['pump', 'storage', 'outfall', 'rural', 'river', 'monitor', 'household']
 const HH_MAX = 3000 // 排水户单次最多 3000
 const PT_PREFIX = 'pt-'
@@ -142,6 +166,7 @@ export default function CityTwin() {
   const [plantHL, setPlantHL] = useState(null) // twinPlant 返回
   const [frame, setFrame] = useState(null)
   const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState(1)
   const [mapView, setMapView] = useState('gis')
   const [mapM, setMapM] = useState(null)
   const [chainLayer, setChainLayer] = useState('drain')
@@ -307,34 +332,64 @@ export default function CityTwin() {
     setData(map, 'ev', fc((evts || []).filter(e => e.lng && e.lat).map(e => pointFeature(e.lng, e.lat, { id: e.id, color: color(e.eventType) }))))
   }, [ready, map, evts])
 
-  // ---------- 选厂高亮绘制 ----------
+  // ---------- 选厂 / 选片区高亮绘制 ----------
   useEffect(() => {
     if (!ready || !map) return
-    if (!plantHL || plantHL.error) { setData(map, 'hlz', EMPTY_FC); setData(map, 'hl', EMPTY_FC); return }
-    const bounds = [[plantHL.geo.lng, plantHL.geo.lat]]
-    const rings = []
-    plantHL.zones.forEach(z => {
-      const r = Math.sqrt((z.areaKm2 || 4) / Math.PI) * 1000
-      rings.push(circlePolygon(z.lng, z.lat, r * 1.15, { id: z.id, name: z.name }, 32))
-      bounds.push([z.lng, z.lat + r / 111000], [z.lng, z.lat - r / 111000])
-    })
-    setData(map, 'hlz', fc(rings))
-    setData(map, 'hl', linesToFC(plantHL.lines.map(([id, d, c], i) => [id ?? i, 'WS', d, 0, [[c[0], c[1]], [c[2], c[3]]]])))
-    let w = 180, s = 90, e = -180, n = -90
-    bounds.forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y) })
-    map.fitBounds([[w, s], [e, n]], { padding: { top: MAP_PAD[0], right: MAP_PAD[1], bottom: MAP_PAD[2], left: MAP_PAD[3] }, maxZoom: 14, duration: lowRef.current ? 0 : 600 })
-  }, [ready, map, plantHL])
+    if (plantHL && !plantHL.error) {
+      const bounds = [[plantHL.geo.lng, plantHL.geo.lat]]
+      const rings = []
+      plantHL.zones.forEach(z => {
+        const r = Math.sqrt((z.areaKm2 || 4) / Math.PI) * 1000
+        rings.push(circlePolygon(z.lng, z.lat, r * 1.15, { id: z.id, name: z.name }, 32))
+        bounds.push([z.lng, z.lat + r / 111000], [z.lng, z.lat - r / 111000])
+      })
+      setData(map, 'hlz', fc(rings))
+      setData(map, 'hl', linesToFC(plantHL.lines.map(([id, d, c], i) => [id ?? i, 'WS', d, 0, [[c[0], c[1]], [c[2], c[3]]]])))
+      let w = 180, s = 90, e = -180, n = -90
+      bounds.forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y) })
+      map.fitBounds([[w, s], [e, n]], { padding: { top: MAP_PAD[0], right: MAP_PAD[1], bottom: MAP_PAD[2], left: MAP_PAD[3] }, maxZoom: 14, duration: lowRef.current ? 0 : 600 })
+      return
+    }
+    if (sel?.type === 'zone' && sel.data?.lng && sel.data?.lat) {
+      const z = sel.data
+      const r = Math.sqrt((z.areaKm2 || 4) / Math.PI) * 1000 * 1.2
+      setData(map, 'hlz', fc([circlePolygon(z.lng, z.lat, r, { id: z.id, name: z.name }, 32)]))
+      setData(map, 'hl', EMPTY_FC)
+      return
+    }
+    setData(map, 'hlz', EMPTY_FC)
+    setData(map, 'hl', EMPTY_FC)
+  }, [ready, map, plantHL, sel])
 
   // ---------- 72h 回放 ----------
   const nF = rep?.frames?.length || 0
   // 默认定位到最近一个有数据的整点（当前小时数据可能尚未入库）
   const lastF = useMemo(() => { const f = rep?.frames || []; for (let i = f.length - 1; i >= 0; i--) if (f[i].level > 0 || f[i].over.length || f[i].warn.length) return i; return f.length - 1 }, [rep])
+  // 峰值帧：优先超限数最多，其次液位/限值比最高，再其次预警数最多
+  const peakF = useMemo(() => {
+    const f = rep?.frames || []
+    if (!f.length) return -1
+    let best = 0
+    for (let i = 1; i < f.length; i++) {
+      const a = f[i], b = f[best]
+      const ao = a.over?.length || 0, bo = b.over?.length || 0
+      const al = +(a.level || 0), bl = +(b.level || 0)
+      const aw = a.warn?.length || 0, bw = b.warn?.length || 0
+      if (ao > bo || (ao === bo && (al > bl || (al === bl && aw > bw)))) best = i
+    }
+    return best
+  }, [rep])
+  const jumpPeak = () => {
+    if (peakF < 0) return
+    setPlaying(false)
+    setFrame(peakF)
+  }
   useEffect(() => { if (nF) setFrame(lastF) }, [rep])
   useEffect(() => {
     if (!playing || !nF) return
-    const t = setInterval(() => setFrame(f => (f == null || f >= nF - 1) ? 0 : f + 1), 700)
+    const t = setInterval(() => setFrame(f => (f == null || f >= nF - 1) ? 0 : f + 1), Math.round(700 / speed))
     return () => clearInterval(t)
-  }, [playing, nF])
+  }, [playing, nF, speed])
   useEffect(() => {
     if (!ready || !map) return
     const fr = rep && on.replay && frame != null ? rep.frames[frame] : null
@@ -379,7 +434,58 @@ export default function CityTwin() {
   const hi = zones.filter(z => z.grade === '高')
   const zoneById = useMemo(() => Object.fromEntries(zones.map(z => [z.id, z])), [sum])
   const pipeKm = k => sum?.counts?.pipes?.[k]?.km
-  const flyZone = z => { select('zone', z); m.flyTo?.([z.lng, z.lat], 13.5) }
+  const overByZone = useMemo(() => {
+    const counts = {}
+    if (!zones.length || !rep?.points?.length) return counts
+    const overIdx = fr?.over || (peakF >= 0 ? rep.frames?.[peakF]?.over : null) || []
+    overIdx.forEach(idx => {
+      const p = rep.points[idx]
+      if (!p) return
+      if (p.zoneId && zoneById[p.zoneId]) { counts[p.zoneId] = (counts[p.zoneId] || 0) + 1; return }
+      if (p.lng == null || p.lat == null) return
+      let bestId = null, bestD = Infinity
+      zones.forEach(z => {
+        if (z.lng == null || z.lat == null) return
+        const cosLat = Math.cos(z.lat * Math.PI / 180)
+        const d = Math.hypot((p.lng - z.lng) * 111000 * cosLat, (p.lat - z.lat) * 111000)
+        if (d < bestD) { bestD = d; bestId = z.id }
+      })
+      if (bestId != null) counts[bestId] = (counts[bestId] || 0) + 1
+    })
+    return counts
+  }, [zones, zoneById, rep, fr, peakF])
+  const flyZone = z => {
+    if (!z) return
+    setPlantHL(null)
+    select('zone', z)
+    setOn(o => (o.zone ? o : { ...o, zone: 1 }))
+    if (z.lng != null && z.lat != null) {
+      if (m.flyTo) m.flyTo([z.lng, z.lat], 13.5)
+      else m.map?.flyTo?.({ center: [z.lng, z.lat], zoom: 13.5 })
+    }
+  }
+  const csvCell = v => {
+    const s = String(v ?? '')
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const exportZonesCsv = () => {
+    if (!zones.length) return
+    const header = ['片区名', '风险分值', '高风险管段占比', '超限测点数', '关联污水厂']
+    const rows = zones.map(z => {
+      const highRatio = z.segments > 0 ? `${((z.highRisk || 0) / z.segments * 100).toFixed(1)}%` : '0.0%'
+      const overCnt = z.overCount ?? z.overPoints ?? overByZone[z.id] ?? 0
+      return [z.name || '--', z.score != null ? Number(z.score).toFixed(1) : '0.0', highRatio, overCnt, z.plantName || '--']
+    })
+    const lines = [header, ...rows].map(row => row.map(csvCell).join(','))
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `片区热力风险评估-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  const activePreset = useMemo(() => SCENE_PRESETS.find(p => LAYERS.every(l => !!on[l.k] === !!p.on[l.k]))?.key || '', [on])
   const errBox = t => <div className='hud-empty' style={{ color: 'var(--hud-danger)' }}>{t}</div>
   const total = POINT_LAYERS.reduce((a, k) => a + (pts[k]?.length || 0), 0) + (geo?.lines?.length || 0)
   const chooseChainLayer = key => {
@@ -396,7 +502,15 @@ export default function CityTwin() {
   const chain = <CityChain counts={sum ? s : null} supply={supplySt.loading ? null : supplySt.data} raw={rawSt.loading ? null : rawSt.data} network={networkSt.loading ? null : networkSt.data} regions={regionSt.loading ? [] : regionSt.data?.regions} summary={sum} rivers={pts.river} active={chainLayer} onSelect={chooseChainLayer} sandtable={mapView === 'sandtable'} error={supplySt.error || rawSt.error || networkSt.error} />
   const left = <>
     {chain}
-    <HudPanel title='图层' icon='layers' flex={1.5} ext={<span>点位按视窗加载 ≤ {BUDGET}</span>}>
+    <HudPanel title='图层' icon='layers' flex={1.5} ext={<span>点位按视窗加载 ≤ {BUDGET}</span>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden' }}>
+      <div className='ck-scene-presets' role='group' aria-label='孪生场景预设'>
+        {SCENE_PRESETS.map(p => (
+          <button key={p.key} type='button' className={'ck-scene-btn' + (activePreset === p.key ? ' on' : '')}
+            aria-pressed={activePreset === p.key} onClick={() => setOn({ ...p.on })} title={`切换场景：${p.label}`}>
+            {p.label}
+          </button>
+        ))}
+      </div>
       {sumSt.error ? errBox('加载失败：' + sumSt.error) : !sum ? <div className='hud-skel' style={{ height: 200 }} /> :
         <div className='ck-tree'>
           {[...new Set(LAYERS.map(l => l.g))].map(g => <div key={g} className='ck-tree-g'><div className='gt'>{g}</div>
@@ -407,7 +521,8 @@ export default function CityTwin() {
             </label>)}</div>)}
         </div>}
     </HudPanel>
-    <HudPanel title='片区内涝风险 Top' icon='cloudRain' flex={1} ext={<span>点击定位</span>}>
+    <HudPanel title='片区热力风险排行' icon='cloudRain' flex={1} ext={<button type='button' className='hud-btn ghost sm ck-csv-btn' onClick={exportZonesCsv} disabled={!zones.length} title='点击列表项飞往定位，点击导出片区热力风险评估 CSV'><Icon n='file' s={12} />导出 CSV</button>}>
+      {sel?.type === 'zone' && sel.data && <div className='ck-zone-focus' role='status'><span>已高亮：<b>{sel.data.name}</b></span><span>{fmt(sel.data.score, 1)} 分 · {sel.data.grade}风险</span></div>}
       <HudRankBar items={sum ? zones.slice(0, 6).map(z => ({ id: z.id, name: z.name, v: z.score, c: heatCls(z.heat) })) : null}
         n={1} limit={6} empty='暂无片区' onItem={x => zoneById[x.id] && flyZone(zoneById[x.id])} />
     </HudPanel>
@@ -471,7 +586,19 @@ export default function CityTwin() {
     {mapView === 'gis' && <div className='ck-float ck-city-timeline ck-city-bottom-control' style={{ left: COL_W + 24, right: COL_W + 64, bottom: TL_BOTTOM, height: TL_H }}>
       <HudPanel style={{ height: '100%' }} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden', padding: '10px 14px' }}>
         <div className='ck-tl-ctl'>
-          <button className='hud-btn sm' onClick={() => setPlaying(p => !p)} disabled={!nF}><Icon n={playing ? 'pause' : 'play'} s={13} />{playing ? '暂停' : '播放'}</button>
+          <button type='button' className='hud-btn sm' onClick={() => setPlaying(p => !p)} disabled={!nF}><Icon n={playing ? 'pause' : 'play'} s={13} />{playing ? '暂停' : '播放'}</button>
+          <div className='hud-seg ck-tl-speed' role='group' aria-label='回放倍速'>
+            {REPLAY_SPEEDS.map(sp => (
+              <span key={sp} role='button' tabIndex={0} aria-pressed={speed === sp} className={speed === sp ? 'on' : ''}
+                onClick={() => setSpeed(sp)} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setSpeed(sp))}>
+                {sp}x
+              </span>
+            ))}
+          </div>
+          <button type='button' className={'hud-btn ghost sm ck-tl-peak' + (peakF >= 0 && frame === peakF ? ' on' : '')}
+            onClick={jumpPeak} disabled={peakF < 0} title={peakF >= 0 ? `跳至峰值帧：${rep?.frames?.[peakF]?.t || ''}` : '暂无峰值数据'}>
+            <Icon n='zap' s={12} />峰值时刻
+          </button>
           <div className='ck-tl-t'>回放时刻<b>{fr?.t || '--'}</b></div>
           <div className='ck-tl-t'>超限 / 预警<b><em style={{ color: 'var(--hud-danger)' }}>{fr ? fr.over.length : '--'}</em> / <em style={{ color: 'var(--hud-warn)' }}>{fr ? fr.warn.length : '--'}</em></b></div>
           <div className='ck-tl-t'>降雨 · 液位/限值<b>{fr ? `${fmt(fr.rain, 2)} mm · ${fmt(fr.level * 100, 0)}%` : '--'}</b></div>
