@@ -261,7 +261,12 @@ func hydF1SafetyAt(id uint, kind string, base, amp float64, t time.Time) float64
 }
 
 // hydF1LastSeen 最近一条数据的演示时刻。同一对象、同一天内稳定；约 16% 落在 2h 与 6h 之间，约 14% 超过 6h。
-func hydF1LastSeen(id uint, salt uint64, now time.Time) time.Time {
+func hydF1LastSeen(id uint, salt uint64, now time.Time, persisted ...map[uint]time.Time) time.Time {
+	// An explicitly supplied scoped snapshot also preserves absent/maintenance
+	// records as missing; without it retain the legacy deterministic behavior.
+	if len(persisted) > 0 && persisted[0] != nil {
+		return persisted[0][id]
+	}
 	t := now.Truncate(time.Hour)
 	day := uint64(supDayIdx(t))
 	u := supU01(uint64(id)+salt, day)

@@ -92,6 +92,7 @@ func (h *H) hydF1RainDefense(c *gin.Context) {
 	out["meteo"] = hydF1Meteo(sts, now)
 	out["hydro"] = hydF1StationReport(sts, now)
 	out["eng"] = hydF1PointReport(pts, now)
+	hydDemoApplyF1(h.DB, sts, pts, now, out)
 	quality, collectedAt := hydQualityGood, &now
 	if len(sts)+len(pts) == 0 {
 		quality, collectedAt = hydQualityMissing, nil
@@ -120,14 +121,14 @@ func hydF1Meteo(sts []HydStation, now time.Time) gin.H {
 	return out
 }
 
-func hydF1StationReport(sts []HydStation, now time.Time) gin.H {
+func hydF1StationReport(sts []HydStation, now time.Time, persisted ...map[uint]time.Time) gin.H {
 	items := make([]gin.H, 0, len(sts))
 	misses := make([]gin.H, 0)
 	arrived := 0
 	stale, missing := 0, 0
 	var latest time.Time
 	for _, s := range sts {
-		last := hydF1LastSeen(s.ID, hydF1StaSalt, now)
+		last := hydF1LastSeen(s.ID, hydF1StaSalt, now, persisted...)
 		ok := hydF1Arrived(last, now, hydF1HydroLimit)
 		if ok {
 			arrived++
@@ -149,6 +150,12 @@ func hydF1StationReport(sts []HydStation, now time.Time) gin.H {
 		for key, value := range meta {
 			row[key] = value
 		}
+		if len(persisted) > 0 && persisted[0] != nil {
+			if last.IsZero() {
+				row["lastTs"], row["lagMin"] = nil, 0
+			}
+			t29hy1Stamp(row, true, &last)
+		}
 		items = append(items, row)
 		if !ok {
 			misses = append(misses, row)
@@ -167,14 +174,14 @@ func hydF1StationReport(sts []HydStation, now time.Time) gin.H {
 	return out
 }
 
-func hydF1PointReport(pts []HydSafetyPoint, now time.Time) gin.H {
+func hydF1PointReport(pts []HydSafetyPoint, now time.Time, persisted ...map[uint]time.Time) gin.H {
 	items := make([]gin.H, 0, len(pts))
 	misses := make([]gin.H, 0)
 	arrived := 0
 	stale, missing := 0, 0
 	var latest time.Time
 	for _, p := range pts {
-		last := hydF1LastSeen(p.ID, hydF1PtSalt, now)
+		last := hydF1LastSeen(p.ID, hydF1PtSalt, now, persisted...)
 		ok := hydF1Arrived(last, now, hydF1EngLimit)
 		if ok {
 			arrived++
@@ -196,6 +203,12 @@ func hydF1PointReport(pts []HydSafetyPoint, now time.Time) gin.H {
 		}
 		for key, value := range meta {
 			row[key] = value
+		}
+		if len(persisted) > 0 && persisted[0] != nil {
+			if last.IsZero() {
+				row["lastTs"], row["lagMin"] = nil, 0
+			}
+			t29hy1Stamp(row, true, &last)
 		}
 		items = append(items, row)
 		if !ok {

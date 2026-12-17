@@ -301,6 +301,7 @@ func (h *H) hydRainOverview(c *gin.Context) {
 		"byUnit": byUnit, "groupBy": supGroupLabel(sc.Org), "rainStandard": hydRainStandard, "rainColors": hydRainColor,
 	}
 	t29hy1Mark(out, src, quality, collectedAt, false)
+	hydDemoApplyRainOverview(h.DB, sts, now, out)
 	resp.OK(c, out)
 }
 
@@ -486,6 +487,7 @@ func (h *H) hydReservoirOverview(c *gin.Context) {
 			t29hy1Stamp(point, true, &now)
 		}
 	}
+	hydDemoApplyReservoirOverview(h.DB, rs, gs, now, out)
 	resp.OK(c, out)
 }
 
@@ -624,6 +626,7 @@ func (h *H) hydLeveeOverview(c *gin.Context) {
 	demo := quality != hydQualityMissing
 	t29hy1Stamp(out, demo, collectedAt)
 	t29hy1Stamp(kpi, demo, collectedAt)
+	hydDemoApplyLeveeOverview(h.DB, ls, now, out)
 	resp.OK(c, out)
 }
 
@@ -1104,6 +1107,7 @@ func (h *H) hydFloodOverview(c *gin.Context) {
 		hydSetQuality(out, hydSourceSimulated, hydQualityGood, &now)
 		t29hy1Stamp(out, true, &now)
 	}
+	hydDemoApplyFlood(h.DB, sts, rs, ls, gs, now, child, out)
 	resp.OK(c, out)
 }
 
