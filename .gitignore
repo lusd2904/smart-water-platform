@@ -2,8 +2,13 @@ node_modules/
 frontend/dist/
 *.db
 *.db-journal
+*.log
 backend/sw-server
+backend/sw-seed
 .env
+.env.local
+.env.*.local
+!.env.example
 .DS_Store
 __MACOSX/
 __pycache__/

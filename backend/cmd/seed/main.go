@@ -1,5 +1,5 @@
 // sw-seed：把苏州演示数据导入 MySQL。密码在终端提示输入，不经命令行参数、不落盘。
-// 用法：./sw-seed -h 100.123.98.52 -P 3306 -u sw -d sw
+// 用法：./sw-seed -h 127.0.0.1 -P 13306 -u root -d sw_platform
 package main
 
 import (

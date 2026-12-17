@@ -1,0 +1,41 @@
+name: Read-Only Repository PR Guard
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close-external-pr:
+    if: github.event.pull_request.user.login != github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comment and close external pull request
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = [
+              '感谢关注本项目！',
+              '',
+              '本仓库为 **公开只读（Read-Only Public）** 仓库，仅由维护者本人维护，**不接受外部代码提交与 Pull Request**。',
+              '',
+              '- 如需学习、二次开发或交由 AI 代理自主部署，请直接 **Fork** 本仓库到您自己的账号下进行操作；',
+              '- AI 一键部署步骤请参阅 `docs/AI_DEPLOY.md`；',
+              '- 水务行业数据生成标准与跨城市定制请参阅 `docs/DATA_GENERATION_STANDARD.md`。'
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              body,
+            });
+
+            await github.rest.pulls.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              state: 'closed',
+            });

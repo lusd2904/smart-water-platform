@@ -95,7 +95,7 @@ services:
       SW_DB_DRIVER: mysql
       SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
       SW_JWT_SECRET: ${SW_JWT_SECRET:?请在 .env 设置 SW_JWT_SECRET}
-      SW_SEED_DEMO: "true"
+      SW_SEED_DEMO: "${SW_SEED_DEMO:-true}"
       # T29-I1 停用演示数据续写；种子数据仅启动时生成一次。
       SW_DEMO_FEED: ${SW_DEMO_FEED:-false}
       SW_DEMO_FEED_KEEP_DAYS: ${SW_DEMO_FEED_KEEP_DAYS:-45}
