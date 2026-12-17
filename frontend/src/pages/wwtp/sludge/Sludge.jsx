@@ -2,13 +2,12 @@ import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
 import { api, http } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudDropdown, Icon } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg } from '../../../components/hud'
 import { toSeries, LEG } from '../shared/common'
 import { shortDim } from '../shared/wapi'
 import { HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import '../shared/wwtp.css'
 import SludgeBalance from './SludgeBalance'
-import { sludgeBalance } from '../pro/processModel'
 
 const RANGES = [{ k: '7d', t: '近7天', preset: 'last_7d' }, { k: '30d', t: '近30天', preset: 'last_30d' }, { k: 'tm', t: '本月', preset: 'this_month' }]
 const EF = 0.5703 // 全国电网平均排放因子 tCO2/MWh（生态环境部 2022 年度），用于电耗间接碳排估算
@@ -34,49 +33,13 @@ const per = r => {
 const CMP = [
   ['kwh', '吨水电耗', 'kWh/m³', 3], ['c', '吨水碳源', 'g/m³', 1], ['p', '吨水PAC', 'g/m³', 1], ['sl', '吨水泥量', 't/万m³', 2], ['sludge', '污泥产量', 't', 1], ['pvr', '自发自用率', '%', 1],
 ]
-const sumRows = list => {
-  if (!list.length) return {}
-  const out = {}
-  for (const k of M) {
-    let acc = 0, has = false
-    for (const r of list) {
-      const v = nz(r[k])
-      if (v != null) { acc += v; has = true }
-    }
-    out[k] = has ? acc : null
-  }
-  return out
-}
-const csvCell = v => {
-  if (v == null || v === '') return '--'
-  const s = String(v)
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-const csvNum = (v, n = 1) => {
-  const x = nz(v)
-  return x == null ? '--' : x.toFixed(n)
-}
-function downloadCsv(filename, rows) {
-  const text = '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8;' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 // 污泥能源 /wwtp/sludge（E 范式）：顶部范围条 + 5 张 KPI + 2 行 × 3 列卡片（3 趋势图 + 按厂对比 + 指标表）
 export default function Sludge() {
   const [rk, setRk] = useState('30d')
   const [ck, setCk] = useState('kwh')
-  const [plantFilter, setPlantFilter] = useState('all')
-  const [routeFilter, setRouteFilter] = useState('all')
   const [d, setD] = useState(null)
   const [p5Rows, setP5Rows] = useState([])
-  const [filteredT, setFilteredT] = useState(null)
   const [plants, setPlants] = useState([])
   const r = RANGES.find(x => x.k === rk)
   useEffect(() => { api.plants().then(setPlants).catch(() => {}) }, [])
@@ -99,7 +62,7 @@ export default function Sludge() {
   }, [rk])
 
   const p5Map = useMemo(() => new Map(p5Rows.map(x => [String(x.plantId), x])), [p5Rows])
-  const rowsAll = useMemo(() => (d?.p || []).map(x => {
+  const rows = useMemo(() => (d?.p || []).map(x => {
     const pl = plants.find(p => p.id === x.plantId)
     const p5 = p5Map.get(String(x.plantId))
     const route = pl?.sludgeRoute || p5?.sludgeRoute || ''
@@ -109,46 +72,10 @@ export default function Sludge() {
       route,
       moisture: nz(p5?.moisture),
       yieldKg: nz(p5?.yield),
-      dry: nz(p5?.dry),
-      gas: nz(p5?.gas),
-      gen: nz(p5?.gen),
-      closed: nz(p5?.closed),
-      bal: sludgeBalance(x, true),
     }
   }), [d, plants, p5Map])
 
-  const plantOptions = useMemo(() => [
-    { k: 'all', t: '全部厂站' },
-    ...rowsAll.map(x => ({ k: String(x.plantId), t: x.dim })),
-  ], [rowsAll])
-  const routeOptions = useMemo(() => {
-    const set = new Set()
-    rowsAll.forEach(x => set.add(x.route || '未配置'))
-    return [{ k: 'all', t: '全部处置路径' }, ...Array.from(set).map(rt => ({ k: rt, t: rt }))]
-  }, [rowsAll])
-
-  const isFiltered = plantFilter !== 'all' || routeFilter !== 'all'
-  const rows = useMemo(() => rowsAll.filter(x => {
-    const matchPlant = plantFilter === 'all' || String(x.plantId) === String(plantFilter)
-    const matchRoute = routeFilter === 'all' || (x.route || '未配置') === routeFilter
-    return matchPlant && matchRoute
-  }), [rowsAll, plantFilter, routeFilter])
-
-  const filteredPlantIds = useMemo(() => rows.map(x => Number(x.plantId)).filter(id => Number.isFinite(id) && id > 0), [rows])
-  const filterIdsKey = filteredPlantIds.join(',')
-
-  useEffect(() => {
-    if (!d || !isFiltered) { setFilteredT(null); return }
-    if (!filteredPlantIds.length) { setFilteredT(toSeries(null)); return }
-    let active = true
-    setFilteredT(null)
-    api.metricQuery({ metrics: M, groupBy: 'time', granularity: 'day', timeRange: { preset: r.preset }, plantIds: filteredPlantIds })
-      .then(t => { if (active) setFilteredT(toSeries(t)) })
-      .catch(() => { if (active) setFilteredT(toSeries(null)) })
-    return () => { active = false }
-  }, [d, isFiltered, rk, filterIdsKey])
-
-  const trendSeries = isFiltered ? filteredT : d?.t
+  const trendSeries = d?.t
   const opts = useMemo(() => {
     if (!trendSeries) return {}
     const t = trendSeries, x = { type: 'category', data: t.dims.map(shortDim), axisLabel: { color: '#7f9bb8', hideOverlap: true } }
@@ -187,64 +114,17 @@ export default function Sludge() {
     }
   }, [rows, ck])
 
-  const s = useMemo(() => (isFiltered ? sumRows(rows) : (d?.s || {})), [isFiltered, rows, d])
+  const s = d?.s || {}
   const ps = per(s)
   const noTrend = trendSeries && !trendSeries.dims.length
-  const trend = key => !trendSeries ? <div className="hud-skel" style={{ flex: 1 }} /> : noTrend ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk + filterIdsKey} option={opts[key]} />
-
-  const exportCsv = () => {
-    if (!d) return
-    const header = [
-      '统计周期', '厂站', '污泥处置路径', '处理水量(万m³)', '脱水泥饼产量(t)', '吨水泥量(t/万m³)',
-      '干泥产泥率(kgDS/m³)', '折算干固体量(tDS)', '实测含水率(%)', '核算湿泥含水率(%)', '核算泥饼含水率(%)',
-      '污泥减量化-消化降解(tDS)', '污泥减量化率(%)', '残余外运泥饼(t)', '脱水液回流(t)',
-      '实测沼气产量(Nm³)', '推算沼气产量(Nm³)', '实测沼气发电量(kWh)', '推算热电联产绿电(kWh)',
-      '沼气低位热值输入(kWh)', '可回收热量(kWh)', '热量转换损失(kWh)', '电力自给率(%)',
-      '厂用电量(万kWh)', '吨水电耗(kWh/m³)', '光伏发电量(万kWh)', '自发自用率(%)',
-      '电耗间接碳排(tCO₂e)', '光伏减排(tCO₂e)', '联单闭环率(%)',
-    ]
-    const csvRows = [header]
-    for (const x of rows) {
-      const b = x.bal
-      const redPct = b && b.ds > 0 && b.destroyed != null ? b.destroyed / b.ds * 100 : null
-      csvRows.push([
-        r.t, x.dim, x.route || '--',
-        csvNum(divN(x.inflow, 1e4), 1), csvNum(x.sludge, 1), csvNum(x.sl, 2),
-        csvNum(x.yieldKg, 3), csvNum(b?.ds, 2), csvNum(x.moisture, 1),
-        b ? '96.0' : '--', b ? '80.0' : '--',
-        csvNum(b?.destroyed, 2), csvNum(redPct, 1), csvNum(b?.residualCake, 1), csvNum(b?.filtrate, 1),
-        csvNum(x.gas, 0), csvNum(b?.biogas, 0), csvNum(x.gen, 0), csvNum(b?.electricity, 0),
-        csvNum(b?.fuel, 0), csvNum(b?.heat, 0), csvNum(b?.losses, 0), csvNum(b?.selfSupply, 1),
-        csvNum(divN(x.power, 1e4), 1), csvNum(x.kwh, 3), csvNum(divN(x.pv_gen, 1e4), 1), csvNum(x.pvr, 1),
-        csvNum(nz(x.power) != null ? nz(x.power) / 1000 * EF : null, 0), csvNum(x.pvco2, 0), csvNum(x.closed, 1),
-      ])
-    }
-    const sb = sludgeBalance(s, true)
-    const sRedPct = sb && sb.ds > 0 && sb.destroyed != null ? sb.destroyed / sb.ds * 100 : null
-    csvRows.push([
-      r.t, isFiltered ? '当前筛选汇总' : '全部厂站汇总', routeFilter === 'all' ? '全部路径' : routeFilter,
-      csvNum(divN(s.inflow, 1e4), 1), csvNum(s.sludge, 1), csvNum(ps.sl, 2),
-      '--', csvNum(sb?.ds, 2), '--',
-      sb ? '96.0' : '--', sb ? '80.0' : '--',
-      csvNum(sb?.destroyed, 2), csvNum(sRedPct, 1), csvNum(sb?.residualCake, 1), csvNum(sb?.filtrate, 1),
-      '--', csvNum(sb?.biogas, 0), '--', csvNum(sb?.electricity, 0),
-      csvNum(sb?.fuel, 0), csvNum(sb?.heat, 0), csvNum(sb?.losses, 0), csvNum(sb?.selfSupply, 1),
-      csvNum(divN(s.power, 1e4), 1), csvNum(ps.kwh, 3), csvNum(divN(s.pv_gen, 1e4), 1), csvNum(ps.pvr, 1),
-      csvNum(nz(s.power) != null ? nz(s.power) / 1000 * EF : null, 0), csvNum(ps.pvco2, 0), '--',
-    ])
-    const dateTag = new Date().toISOString().slice(0, 10)
-    downloadCsv(`污泥能源与热量平衡_${r.t}_${dateTag}.csv`, csvRows)
-  }
+  const trend = key => !trendSeries ? <div className="hud-skel" style={{ flex: 1 }} /> : noTrend ? <Empty text="所选周期暂无数据" /> : <HudChart key={key + rk} option={opts[key]} />
 
   return <div className="ww-e ww-pro-page" style={{ gap: 12, gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: '40px minmax(96px,auto) minmax(0,1.08fr) minmax(0,1fr) minmax(0,1fr)' }}>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={d ? rows.length : '--'} unit="座污水厂" />
       <WwCap k="处理水量" v={nz(s.inflow) != null ? fmt(nz(s.inflow) / 1e4, 1) : null} unit="万m³" />
-      <HudDropdown icon="factory" value={plantFilter} items={plantOptions} onChange={k => setPlantFilter(k)} menuWidth={220} title="按厂站快筛" />
-      <HudDropdown icon="route" value={routeFilter} items={routeOptions} onChange={k => setRouteFilter(k)} menuWidth={240} title="按污泥处置路径快筛" />
-      {isFiltered && <button className="hud-pill" onClick={() => { setPlantFilter('all'); setRouteFilter('all') }} title="清除筛选"><Icon n="x" s={14} />重置</button>}
       <span className="t-muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>吨水指标 = 期间累计量 / 期间处理水量 · 碳排因子 <span className="num" style={NUM_STYLE}>{EF}</span> tCO₂/MWh</span>
-    </>} right={<><PlantDetail kind="sludge" pid={plantFilter !== 'all' ? Number(plantFilter) : undefined} preset={r.preset} /><button className="hud-pill" onClick={exportCsv} disabled={!d} title="导出污泥减量化/产泥率、含水率、沼气发电与热量平衡 CSV"><Icon n="file" s={15} />导出 CSV</button><HudRange value={rk} onChange={setRk} ranges={RANGES} /></>} />
+    </>} right={<><PlantDetail kind="sludge" preset={r.preset} /><HudRange value={rk} onChange={setRk} ranges={RANGES} /></>} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="污泥产量" icon="box" v={nz(s.sludge)} n={1} unit="t" color="var(--hud-orange)"
@@ -270,10 +150,10 @@ export default function Sludge() {
     <HudPanel title={`电耗 / 光伏趋势 · ${r.t}`} icon="zap">{trend('power')}</HudPanel>
     <HudPanel title={`碳源 / PAC 药耗趋势 · ${r.t}`} icon="flask">{trend('chem')}</HudPanel>
     <HudPanel title="按厂对比" icon="chart" ext={<HudSeg items={CMP.map(([k, n]) => ({ k, t: n }))} value={ck} onChange={setCk} />}>
-      {!d ? <div className="hud-skel" style={{ flex: 1 }} /> : cmpOpt ? <HudChart key={ck + rk + filterIdsKey} option={cmpOpt} /> : <Empty text="暂无厂站数据" />}
+      {!d ? <div className="hud-skel" style={{ flex: 1 }} /> : cmpOpt ? <HudChart key={ck + rk} option={cmpOpt} /> : <Empty text="暂无厂站数据" />}
     </HudPanel>
     <HudPanel title="各厂污泥能源指标" icon="list" style={{ gridColumn: '2/4' }} bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}>
-      {!d ? <Loading /> : !rows.length ? <Empty text="暂无匹配厂站数据" /> : <div className="ww-scroll"><DataTable rows={rows} rowKey="plantId" columns={[
+      {!d ? <Loading /> : !rows.length ? <Empty text="暂无厂站数据" /> : <div className="ww-scroll"><DataTable rows={rows} rowKey="plantId" columns={[
         { k: 'dim', t: '厂站', r: x => <span style={{ color: '#f1f5f9' }}>{x.dim}</span> },
         { k: 'inflow', t: '水量 万m³', r: x => <span className="num" style={NUM_STYLE}>{fmt(divN(x.inflow, 1e4), 1)}</span> },
         { k: 'sludge', t: '污泥 t', r: x => <span className="num" style={{ ...NUM_STYLE, color: 'var(--hud-orange)' }}>{fmt(x.sludge, 1)}</span> },

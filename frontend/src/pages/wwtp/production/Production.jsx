@@ -2,10 +2,10 @@ import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudDeepLink } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg } from '../../../components/hud'
 import { usePlants, NoPlant, toSeries, LEG } from '../shared/common'
 import { wapi, rangeOf, shortDim } from '../shared/wapi'
-import { w2api, tfmt, dfmt } from '../control/api'
+import { w2api } from '../control/api'
 import { HudPlantPicker, HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import T25Block, { energyBenchmark, benchDeviation, BENCH_TEXT } from './T25Block'
 import ProductionBalance from '../pro/ProductionBalance'
@@ -19,16 +19,6 @@ const C = { primary: '#38bdf8', aqua: '#2dd4bf', ok: '#34d399', ai: '#a78bfa', w
 const loadBand = v => v == null ? null : v > 100 ? { t: '超负荷警示', c: 'var(--hud-danger)' } : v >= 95 ? { t: '接近满载', c: 'var(--hud-warn)' }
   : v >= 80 ? { t: '高效区', c: 'var(--hud-ok)' } : { t: '负荷偏低', c: 'var(--hud-primary)' }
 const signed = v => v == null ? '--' : (v > 0 ? '+' : '') + v.toFixed(1) + '%'
-const cell = (v, n = 3) => v == null || v === '' || !Number.isFinite(Number(v)) ? '--' : Number(v).toFixed(n)
-// 生产日报 CSV：UTF-8 BOM 便于 Excel 直接识别中文；缺值严格输出 --，不补零
-function downloadCsv(name, rows) {
-  const esc = v => { const t = v == null ? '' : String(v); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
-  const text = '\uFEFF' + rows.map(r => r.map(esc).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 // 工艺单元关联的在线指标（按单元名称语义挂接）
 function unitParam(u, L, sum, gas) {
@@ -208,32 +198,6 @@ export default function Production() {
   const benchDev = bench ? benchDeviation(kwhMeasured, bench.value) : null
   const benchColor = benchDev == null ? undefined : benchDev > 10 ? '#fbbf24' : '#34d399'
   const gPerM3 = v => v != null && s.inflow > 0 ? v * 1000 / s.inflow : null  // kg → g/m³
-  const exportCsv = () => {
-    if (!d) return
-    const idx = (ser, k) => new Map(ser.dims.map((dim, i) => [dim, ser.col(k)[i]]))
-    const m = { inflow: idx(d.a, 'inflow'), power: idx(d.a, 'power'), kwh: idx(d.a, 'kwh_t'), pac: idx(d.a, 'pac'), carbon: idx(d.a, 'carbon'), sludge: idx(d.a, 'sludge'),
-      codIn: idx(d.b, 'cod_in'), nh3In: idx(d.b, 'nh3_in'), tnIn: idx(d.b, 'tn_in'), tpIn: idx(d.b, 'tp_in'),
-      codOut: idx(d.c, 'cod_out'), nh3Out: idx(d.c, 'nh3_out'), tnOut: idx(d.c, 'tn_out'), tpOut: idx(d.c, 'tp_out'), doAvg: idx(d.e, 'do_avg'), mlss: idx(d.e, 'mlss') }
-    const cap = Number(plant?.capacity) * 10000 / (per === 'h' ? 24 : 1)
-    const head = ['厂站', '时间', `处理水量(m³/${per})`, '负荷率(%)', '负荷区间', '用电量(kWh)', '吨水电耗(kWh/m³)', '电耗基准(kWh/m³)', '电耗偏差(%)', 'PAC(kg)', '碳源(kg)', '污泥量(t)',
-      '进水COD(mg/L)', '进水氨氮(mg/L)', '进水总氮(mg/L)', '进水总磷(mg/L)', '出水COD(mg/L)', '出水氨氮(mg/L)', '出水总氮(mg/L)', '出水总磷(mg/L)', '平均DO(mg/L)', 'MLSS(mg/L)']
-    const dims = [...new Set([...d.a.dims, ...d.b.dims, ...d.c.dims, ...d.e.dims])].sort()
-    const body = dims.map(t => {
-      const inflow = m.inflow.get(t) ?? null, power = m.power.get(t) ?? null
-      const load = inflow != null && cap > 0 ? inflow / cap * 100 : null
-      const kwh = m.kwh.get(t) ?? (power != null && inflow > 0 ? power / inflow : null)
-      const dv = bench ? benchDeviation(kwh, bench.value) : null
-      return [plant?.name || '--', t, cell(inflow, 0), cell(load, 1), loadBand(load)?.t || '--', cell(power, 0), cell(kwh, 3), bench ? cell(bench.value, 3) : '--', cell(dv, 1),
-        cell(m.pac.get(t), 1), cell(m.carbon.get(t), 1), cell(m.sludge.get(t), 2),
-        cell(m.codIn.get(t), 1), cell(m.nh3In.get(t), 2), cell(m.tnIn.get(t), 2), cell(m.tpIn.get(t), 3),
-        cell(m.codOut.get(t), 1), cell(m.nh3Out.get(t), 2), cell(m.tnOut.get(t), 2), cell(m.tpOut.get(t), 3), cell(m.doAvg.get(t), 2), cell(m.mlss.get(t), 0)]
-    })
-    const total = [plant?.name || '--', `期间合计/均值(${r.t})`, cell(s.inflow, 0), cell(loadAvg, 1), band?.t || '--', cell(s.power, 0), cell(kwhMeasured, 3), bench ? cell(bench.value, 3) : '--', cell(benchDev, 1),
-      cell(s.pac, 1), cell(s.carbon, 1), cell(s.sludge, 2), '--', '--', '--', '--', '--', '--', '--', '--', cell(s.do_avg, 2), '--']
-    const note = [`工艺 ${plant?.process || '--'}；${bench ? `对标 ${bench.label} ${bench.value.toFixed(3)} kWh/m³` : '当前工艺暂无电耗行业基准'}；行业基准：${BENCH_TEXT}；负荷率高效区 80%~95%，>100% 为超负荷`]
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-    downloadCsv(`生产日报_${plant?.shortName || plant?.name || pid}_${rk}_${stamp}.csv`, [head, ...body, total, [], note])
-  }
   const rows = units?.map(u => {
     const st = ust.find(x => x.unitId === u.id) || { total: 0, status: {} }
     const [pn, pv, pu] = unitParam(u, L, s, gas)
@@ -258,7 +222,6 @@ export default function Production() {
     </>} right={view !== 'run' ? <WwCap k="工艺态势" v="近 24 小时" /> : <>
       <span className="t-muted" style={{ fontSize: 12 }}>{r.gran === 'hour' ? '小时粒度' : '日粒度'}</span>
       <HudRange value={rk} onChange={setRk} />
-      <button className="hud-btn ghost sm" disabled={!d} onClick={exportCsv} title="导出当前厂站、当前周期的生产日报（UTF-8 BOM，缺值显示 --）">导出生产日报 CSV</button>
     </>} />
 
     {view !== 'run' ? <T25Block key={pid} pid={pid} plant={plant} predict={view === 'predict'} /> : <>
@@ -289,7 +252,7 @@ export default function Production() {
     <HudPanel title={`电耗药耗 · ${r.t}`} icon="zap" ext={<span title={`行业基准：${BENCH_TEXT}；药耗 PAC ${fmt(gPerM3(s.pac), 1)} / 碳源 ${fmt(gPerM3(s.carbon), 1)} g/m³（暂无行业基准）`} style={{ color: benchColor }}>
       {bench ? `${bench.label} ${bench.value.toFixed(3)} · 实测 ${kwhMeasured == null ? '--' : kwhMeasured.toFixed(3)} · ${signed(benchDev)}` : '暂无电耗基准'}</span>}>{chart('energy', 'a')}</HudPanel>
     <HudPanel title="工艺单元运行参数" icon="layers" className="ww-nowrap" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
-      ext={<HudDeepLink inline to="/biz/equip/ledger" params={{ plantId: pid }}>设备台账</HudDeepLink>}>
+      ext={rows ? <span>共 <b className="num">{rows.length}</b> 个工艺单元</span> : null}>
       {!rows ? <Loading /> : !rows.length ? <Empty text="暂无工艺单元" /> : <div className="ww-scroll"><DataTable rows={rows} columns={[
         { k: 'name', t: '工艺单元', r: u => <span style={{ color: '#f1f5f9' }}>{u.name}</span> },
         { k: 'stage', t: '工艺段', w: 70, r: u => <span className="t-muted">{u.stage}</span> },

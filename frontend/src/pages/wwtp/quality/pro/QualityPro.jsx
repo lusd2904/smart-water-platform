@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../api'
-import { HudChart, HudDeepLink, HudPanel, HudTag } from '../../../../components/hud'
+import { HudChart, HudPanel, HudTag } from '../../../../components/hud'
 import { wapi } from '../../shared/wapi'
 import { FACTORS, CODES, aggregate, assess, calendarDays, display, periodMean, reductionRows } from './data'
 import { heatOption, radarOption, reductionOption } from './options'
@@ -59,8 +59,6 @@ export default function QualityPro({ pid, days, plantName }) {
     <div className="quality-pro-bar">
       <div><strong>{plantName || '当前厂站'} · 水质合规研判</strong><span>{days} 天滚动窗口 · GB 18918-2002 / 苏州特别排放限值</span></div>
       <div className="quality-pro-links">
-        <HudDeepLink inline to="/drainage/outfall" params={{ plantId: pid }}>下游排口</HudDeepLink>
-        <HudDeepLink inline to="/biz/report/lab" params={{ plantId: pid, day: date }}>化验台账</HudDeepLink>
         <button type="button" className="hud-btn ghost sm" onClick={() => setAttempt(v => v + 1)} disabled={!state}>刷新</button>
       </div>
     </div>
@@ -89,7 +87,6 @@ export default function QualityPro({ pid, days, plantName }) {
             <div><strong>{date} · {factor.name}</strong><HudTag c={statusColor[result.status]}>{result.label}</HudTag></div>
             <span>{selected.track === 'daily' ? '日均' : '小时峰值'} {display(result.value)} {factor.unit} · {factor.lower ? '下限 6 / ' : ''}上限 {display(result.limit)} · 可用 {bucket?.count || 0}/24 小时{bucket?.invalid ? ' · 质控剔除 ' + bucket.invalid + ' 小时' : ''}</span>
             <span>限值来源：{permit?.source || '未配置许可证'}{state.failedQuality.includes(factor.key) ? '；质控接口读取失败，本因子暂停判定' : ''}</span>
-            <HudDeepLink inline to="/biz/report/lab" params={{ plantId: pid, day: date }}>核对当日化验记录</HudDeepLink>
           </div>
         </>}
       </HudPanel>

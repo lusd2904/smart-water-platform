@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { api } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAlertList, Icon, deepLink } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAlertList } from '../../../components/hud'
 import { LEG } from '../shared/common'
 import { wapi } from '../shared/wapi'
-import { HudRange, WwTop, WwCap, WwToast, Loading, Empty } from '../shared/hud'
+import { HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import T25Quality from './T25Block'
 import QualityPro from './pro/QualityPro'
 import '../shared/wwtp.css'
@@ -28,16 +28,6 @@ const marginOf = (avg, lim) => { const a = num(avg), l = num(lim); return a != n
 const removalOf = (inV, outV) => { const i = num(inV), o = num(outV); return i != null && o != null && i > 0 ? (i - o) / i * 100 : null }
 const pct = (v, n = 1) => v == null ? '--' : (+v).toFixed(n) + '%'
 const marginColor = m => m == null ? undefined : m < 0 ? 'var(--hud-danger)' : m < 20 ? 'var(--hud-warn)' : 'var(--hud-ok)'
-const csvNum = (v, n) => num(v) == null ? '--' : num(v).toFixed(n)
-// 水质合规 CSV：UTF-8 BOM 便于 Excel 识别中文；缺值严格输出 --
-function downloadCsv(name, rows) {
-  const esc = v => { const t = v == null ? '' : String(v); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
-  const text = '\uFEFF' + rows.map(r => r.map(esc).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 const heatVM = { dimension: 2, min: 0, max: 110, calculable: false, orient: 'horizontal', left: 'center', bottom: 2, itemWidth: 10, itemHeight: 200, textStyle: { color: '#9ec5ea', fontSize: 11 },
   inRange: { color: ['#0c2a52', '#1e6fb8', '#2dd4bf', '#fbbf24', '#fb923c', '#f87171'] }, text: ['占限值110%', '0%'] }
 
@@ -45,7 +35,7 @@ const heatVM = { dimension: 2, min: 0, max: 110, calculable: false, orient: 'hor
 const VIEWS = [{ k: 'overview', t: '合规总览' }, { k: 'pro', t: '厂级合规研判' }, { k: 'qc', t: '质控与许可' }]
 
 export default function Quality() {
-  const go = useNavigate(), { pathname, search } = useLocation()
+  const { search } = useLocation()
   const [view, setView] = useState(() => {
     const tab = new URLSearchParams(search).get('tab')
     return VIEWS.some(v => v.k === tab) ? tab : 'overview'
@@ -56,10 +46,7 @@ export default function Quality() {
   const [byPlant, setByPlant] = useState(null)
   const [byIn, setByIn] = useState(null)   // 各厂进水四项期间均值（去除率口径）
   const [alarms, setAlarms] = useState(null)
-  const [ackA, setAckA] = useState(null)
-  const [qPid, setQPid] = useState(null)   // 预警确认气泡（白名单第 1 类）
-  const [busy, setBusy] = useState(false)
-  const [toast, setToast] = useState(null)
+  const [qPid, setQPid] = useState(null)   // 页内选中厂站 ID
   const r = RANGES.find(x => x.k === rk)
 
   useEffect(() => {
@@ -71,9 +58,11 @@ export default function Quality() {
     api.metricQuery({ metrics: Object.values(IN_CODES), groupBy: 'plant', timeRange: { preset: r.preset } }).then(d => active && setByIn(d)).catch(() => active && setByIn({ rows: [] }))
     return () => { active = false }
   }, [rk])
-  const loadAlarms = () => wapi.alarms({ category: '水质', status: 'active' }).then(d => setAlarms(d.list)).catch(() => setAlarms([]))
-  useEffect(() => { loadAlarms() }, [])
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
+  useEffect(() => {
+    let active = true
+    wapi.alarms({ category: '水质', status: 'active' }).then(d => active && setAlarms(d.list)).catch(() => active && setAlarms([]))
+    return () => { active = false }
+  }, [])
 
   const single = cp?.plants?.length === 1
   const limit = Object.fromEntries((cp?.summary || []).map(s => [s.code, s.limit]))
@@ -134,23 +123,7 @@ export default function Quality() {
     return [k, vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null]
   }))
   const marginSum = Object.fromEntries(ITEMS.map(([k]) => { const s = sumOf(k); return [k, marginOf(s?.avg, s?.limit)] }))
-  const exportCsv = () => {
-    if (!cp) return
-    const head = ['厂站', '指标', '进水均值(mg/L)', '出水均值(mg/L)', '综合去除率(%)', '日均限值(mg/L)', '限值余量(%)', '出水最大值(mg/L)', '日均达标率(%)', '达标判定', '执行限值']
-    const body = qRows.map(x => [x.plant, x.code === 'tp_out' ? '总磷(TP)' : x.name, csvNum(x.inV, 3), csvNum(x.outV, 3), csvNum(x.removal, 1), csvNum(x.limit, 3), csvNum(x.margin, 1), csvNum(x.max, 3), csvNum(x.rate, 2),
-      x.outV == null || x.limit == null ? '--' : x.outV <= x.limit ? '达标' : '超标', STD_LABEL])
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-    downloadCsv(`水质合规_${r.t}_${stamp}.csv`, [head, ...body, [], [`统计周期 ${r.t}；均值为期间均值；限值余量=(日均限值-出水均值)/日均限值，负值为超限；去除率=(进水-出水)/进水；缺值显示 --`]])
-  }
   const hourEmpty = cp && !ITEMS.some(([k]) => (cp.hourDist[k] || []).some(v => v > 0))
-
-  const doAck = () => {
-    const a = ackA
-    setBusy(true)
-    api.alarmUpdate(a.id, 'ack').then(() => { setToast({ ok: true, msg: `已确认预警：${a.plantName} · ${a.title}` }); setAckA(null); loadAlarms() })
-      .catch(e => setToast({ ok: false, msg: '确认失败：' + e.message }))
-      .finally(() => setBusy(false))
-  }
   const alarmItems = alarms?.map(a => ({
     id: a.id, lv: a.level, raw: a, time: ago(a.createdAt),
     tag: <HudTag c={LV[a.level]?.[0] || 'cyan'}>{LV[a.level]?.[1] || '提示'}</HudTag>,
@@ -159,9 +132,13 @@ export default function Quality() {
   const rateKpi = (a, b) => [a, b].map(([k, n]) => { const s = sumOf(k); return { k: `${n}达标率`, v: s?.rate, n: 2, unit: '%', color: s && s.rate < 99.9 ? 'var(--hud-warn)' : undefined } })
 
   const qPlant = cp?.plants?.some(p => p.plantId === qPid) ? qPid : cp?.plants?.[0]?.plantId
+  const qPlantName = cp?.plants?.find(p => p.plantId === qPlant)?.name
+  const selectPlant = (plantId, plantName) => {
+    const id = plantId ?? cp?.plants?.find(p => p.name === plantName)?.plantId
+    if (id != null) setQPid(id)
+  }
   return <div className="ww-e ww-quality-page" style={{ position: 'relative', overflow: 'hidden', gap: 12, gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
     gridTemplateRows: view === 'overview' ? '40px minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)' : '40px minmax(96px,auto) minmax(0,1fr)' }}>
-    <div style={{ position: 'absolute', left: 0, right: 0, top: 48, height: 0, zIndex: 80 }}><WwToast t={toast} /></div>
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
       <HudSeg value={view} onChange={setView} items={VIEWS} />
@@ -169,10 +146,7 @@ export default function Quality() {
       {cp?.plants?.length > 1 && <select aria-label="选择污水厂" value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, height: 30, padding: '0 8px', borderRadius: 6, background: '#0d1e38', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
         {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
       </select>}
-    </>} right={<>
-      <HudRange value={rk} onChange={setRk} ranges={RANGES} />
-      <button className="hud-btn ghost sm" disabled={!cp} onClick={exportCsv} title="导出各厂 COD / 氨氮 / 总氮 / 总磷(TP) 进出水均值、去除率与达标判定（UTF-8 BOM，缺值显示 --）">导出水质合规 CSV</button>
-    </>} />
+    </>} right={<HudRange value={rk} onChange={setRk} ranges={RANGES} />} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="出水综合达标率（四项日均）" icon="checkSq" v={measuredDays ? passDays / measuredDays * 100 : null} n={2} unit="%" color="var(--hud-ok)"
@@ -193,7 +167,8 @@ export default function Quality() {
       ext={<HudSeg items={[{ k: 'all', t: single ? '四项×日' : '厂×四项' }, ...ITEMS.map(([k, n]) => ({ k, t: n + (single ? '×日' : ' 厂×日') }))]} value={hk} onChange={setHk} />}>
       {heatOpt ? <HudChart key={hk + rk} option={heatOpt} /> : <Loading />}
     </HudPanel>
-    <HudPanel title={single ? `${cp.plants[0].name} · 出水四项合规明细` : '各厂出水四项达标率'} icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}>
+    <HudPanel title={single ? `${cp.plants[0].name} · 出水四项合规明细` : '各厂出水四项达标率'} icon="list" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
+      ext={!single && qPlantName ? <span style={{ color: 'var(--hud-primary)' }}>选中：{qPlantName}</span> : null}>
       {!cp ? <Loading /> : !(single ? cp.summary : cp.plants).length ? <Empty /> : <div className="ww-scroll">{single ? <DataTable rows={cp.summary} rowKey="code" columns={[
         { k: 'name', t: '指标', r: x => <span style={{ color: '#f1f5f9' }}>{x.name}</span> },
         { k: 'rate', t: '达标率', r: x => <b className={'ww-rate ' + rateCls(x.rate)}>{fmt(x.rate, 2)}%</b> },
@@ -203,8 +178,8 @@ export default function Quality() {
         { k: 'limit', t: '限值', r: x => <span className="num t-muted">{x.limit}</span> },
         { k: 'margin', t: '限值余量', r: x => { const m = marginOf(x.avg, x.limit); return <b className="num" style={{ color: marginColor(m) }}>{m == null ? '--' : m < 0 ? '超限 ' + pct(-m) : '余 ' + pct(m)}</b> } },
         { k: 'removal', t: '去除率', r: x => <span className="num">{pct(qRows.find(y => y.code === x.code)?.removal)}</span> },
-      ]} /> : <DataTable rows={cp.plants} rowKey="plantId" columns={[
-        { k: 'name', t: '厂站', r: p => <span style={{ color: '#f1f5f9' }}>{p.name}</span> },
+      ]} /> : <DataTable rows={cp.plants} rowKey="plantId" selected={qPlant} onRow={p => setQPid(p.plantId)} columns={[
+        { k: 'name', t: '厂站', r: p => <span style={{ color: p.plantId === qPlant ? 'var(--hud-primary)' : '#f1f5f9', fontWeight: p.plantId === qPlant ? 600 : 400 }}>{p.name}</span> },
         ...ITEMS.map(([k, n]) => ({ k, t: n, r: p => { const it = p.items[k]; return it ? <span title={`预警 ${it.near} h · 最大 ${it.max}`}>
           <span className={'ww-rate ' + rateCls(it.rate)}>{fmt(it.rate, 1)}%</span>{it.near > 0 && <small style={{ color: 'var(--hud-warn)' }}> 警{it.near}h</small>}</span> : '--' } })),
         { k: 'rate', t: '综合', r: p => <b className={'ww-rate ' + rateCls(p.rate)}>{fmt(p.rate, 2)}%</b> },
@@ -221,8 +196,8 @@ export default function Quality() {
     </HudPanel>
     <HudPanel title="超限/预警时段明细" icon="clock" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
       ext={<span>共 {cp?.periodsTotal ?? 0} 段{cp?.periodsTotal > (cp?.periods?.length || 0) ? `，显示最新 ${cp.periods.length} 段` : '，最新在前'}</span>}>
-      {!cp ? <Loading /> : !cp.periods?.length ? <Empty text="期间无超限/预警时段" /> : <div className="ww-scroll"><DataTable rows={cp.periods.map((p, i) => ({ ...p, id: i }))} columns={[
-        { k: 'plantName', t: '厂站', w: 64 },
+      {!cp ? <Loading /> : !cp.periods?.length ? <Empty text="期间无超限/预警时段" /> : <div className="ww-scroll"><DataTable rows={cp.periods.map((p, i) => ({ ...p, id: i }))} onRow={p => selectPlant(p.plantId, p.plantName)} columns={[
+        { k: 'plantName', t: '厂站', w: 64, r: p => <span style={{ color: p.plantName === qPlantName ? 'var(--hud-primary)' : undefined, fontWeight: p.plantName === qPlantName ? 600 : 400 }}>{p.plantName}</span> },
         { k: 'name', t: '指标', w: 72 },
         { k: 'start', t: '开始时间', r: p => <span className="num">{p.start.slice(5)}</span> },
         { k: 'hours', t: '时长', w: 44, r: p => <span className="num">{p.hours}h</span> },
@@ -234,18 +209,12 @@ export default function Quality() {
       bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
       <div className="ww-scroll">
         <HudAlertList items={alarmItems} empty="暂无水质预警"
-          onItem={a => go(deepLink('/biz/work/alarms', { id: a.id, plantId: a.raw.plantId }, pathname))}
-          act={a => a.raw.status === 'open'
-            ? <button className="hud-btn ghost sm" disabled={!!ackA} onClick={() => setAckA(a.raw)}>确认</button>
-            : <HudTag c="green">已确认</HudTag>}
-          deep={{ to: '/biz/work/alarms', params: {}, text: '去业务系统「预警中心」处置' }} />
+          onItem={a => selectPlant(a.raw?.plantId, a.raw?.plantName)}
+          act={a => <>
+            {(a.raw.plantId === qPlant || (!a.raw.plantId && a.raw.plantName === qPlantName)) && <HudTag c="cyan">已选中</HudTag>}
+            <HudTag c={a.raw.status === 'open' ? 'amber' : 'green'}>{a.raw.status === 'open' ? '未确认' : '已确认'}</HudTag>
+          </>} />
       </div>
-      {ackA && <div className="ww-confirm" style={{ left: 12, right: 12, bottom: 12, width: 'auto' }}>
-        <div className="t">确认预警 · {LV[ackA.level]?.[1] || '提示'}</div>
-        <div className="m">{ackA.plantName} · {ackA.title}<br />确认后该预警进入「已确认」状态，后续处置与关闭请到业务系统预警中心办理。</div>
-        <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={() => setAckA(null)}>取消</button>
-          <button className="hud-btn sm" disabled={busy} onClick={doAck}><Icon n="check" s={13} />{busy ? '提交中…' : '确认预警'}</button></div>
-      </div>}
     </HudPanel>
     </>}
   </div>
