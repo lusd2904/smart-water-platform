@@ -4,8 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, BizChart, askText, fmtT, prioTag, woStatusColor, BizIcon } from './kit'
-import { Leak, Dispatch } from './OrderOps' // T22-3
+  Input, Area, Select, PlantSelect, Search, Check, BizChart, askText, fmtT, today, prioName, prioTag, woStatusColor, BizIcon } from './kit'
+import { Leak, Dispatch, SlaDeadlinePill, evalSlaDeadline, exportLedgerCsv, isUrgentSlaOrHighPrio, useOrderClock } from './OrderOps' // T22-3
 import {
   ORDER_CATEGORIES, OrderCategoryTag, OrderScopedStyles, OrderTimeline, buildBarDistOption, classifyOrder,
   orderRule, orderSla, slaMatches, SlaBadges, EntityBadges as EntityLinks,
@@ -86,14 +86,6 @@ const actName = { create: '发起工单', confirm: '确认派发', accept: '接�
 const actKind = { approve: 'ok', reject: 'danger', supervise: 'danger', accept: 'pri', submit: 'pri', confirm: 'pri' }
 const WoTag = ({ w }) => <Tag c={woStatusColor[w.status] || 'gray'}>{w.statusName || w.status}</Tag>
 const due = w => w.dueAt ? <span className={w.overdue ? 'biz-over' : ''}>{fmtT(w.dueAt)}{w.overdue ? ' 超时' : ''}</span> : '--'
-function useOrderClock() {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000)
-    return () => clearInterval(timer)
-  }, [])
-  return now
-}
 const slaLate = (w, now) => orderSla(w, now).some(s => s.state === 'overdue')
 function EntityBadges({ w }) {
   // 污水厂驾驶舱使用既有厂站记忆；其余驾驶舱保留实体查询参数供现场核对。
@@ -117,7 +109,7 @@ function WorkOrders() {
   const now = useOrderClock()
   const go = useNavigate()
   const { can } = useBiz()
-  const status = qs('status'), plantId = qs('plantId'), kw = qs('kw'), overdue = qs('overdue') === '1', id = qs('id'), sla = qs('sla'), category = qs('category')
+  const status = qs('status'), plantId = qs('plantId'), kw = qs('kw'), overdue = qs('overdue') === '1', id = qs('id'), sla = qs('sla'), category = qs('category'), urgent = qs('urgent') === '1'
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const st = useLoad(() => biz.get('/order/workorders', { status, plantId, kw, overdue, page, size: 20 }), [status, plantId, kw, overdue, page])
@@ -131,7 +123,35 @@ function WorkOrders() {
     ORDER_CATEGORIES.forEach(c => { m[c.key] = baseRows.filter(w => classifyOrder(w).key === c.key).length })
     return m
   }, [baseRows])
-  const rows = baseRows.filter(w => slaMatches(w, now, sla) && (!category || classifyOrder(w).key === category))
+  const isWoUrgent = w => isUrgentSlaOrHighPrio(w, now, {
+    closedStatuses: ['done'],
+    extraAlert: orderSla(w, now).some(s => s.state === 'near' || s.state === 'overdue'),
+  })
+  const urgentCount = baseRows.filter(isWoUrgent).length
+  const rows = baseRows.filter(w => slaMatches(w, now, sla) && (!category || classifyOrder(w).key === category) && (!urgent || isWoUrgent(w)))
+
+  const exportWorkOrdersCsv = () => {
+    exportLedgerCsv(
+      `工单台账_${today()}.csv`,
+      ['工单编号', '标题', '业务单型', '工单类型', '厂站', '优先级', '状态', '处理人', '创建人', '创建时间', '处理时限', 'SLA时效', '督办次数', '内容'],
+      rows.map(w => [
+        w.code,
+        w.title || '',
+        classifyOrder(w).label,
+        w.type || '',
+        w.plantName || '',
+        prioName[w.priority] || '一般',
+        w.statusName || statusN(w.status) || w.status || '',
+        w.assignee || '未指派',
+        w.creator || '',
+        fmtT(w.createdAt),
+        w.dueAt ? fmtT(w.dueAt) : '--',
+        evalSlaDeadline(w, now, { closedStatuses: ['done'] }).label,
+        w.supervise || 0,
+        w.content || '',
+      ]),
+    )
+  }
 
   const statusChartOpt = useMemo(() => {
     if (!d) return null
@@ -174,9 +194,28 @@ function WorkOrders() {
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编号/标题/处理人" />
       <Select value={sla} onChange={v => setQs({ sla: v })} all="本页 SLA 全部" options={[{ v: 'near', n: '本页 SLA 临期' }, { v: 'overdue', n: '本页 SLA 超时待核实' }]} />
+      <Btn sm icon="file" disabled={!rows.length} onClick={exportWorkOrdersCsv}>导出当前台账 CSV</Btn>
       <Btn sm onClick={st.reload}>刷新</Btn>
       {can('order.create') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建工单</Btn>}
     </>}>
+      <div className="bo-chips" aria-label="快捷状态与高优过滤">
+        <span className="bo-chip-lbl">快捷状态：</span>
+        <button type="button" className={'bo-chip' + (!status && !overdue ? ' bo-on' : '')} onClick={() => pick({ status: '', overdue: '' })}>
+          <span>全部</span>
+        </button>
+        {[['pending', '待接单'], ['processing', '处理中'], ['review', '待审核']].map(([k, n]) => (
+          <button type="button" key={k} className={'bo-chip' + (!overdue && status === k ? ' bo-on' : '')} onClick={() => pick({ status: k, overdue: '' })}>
+            <span>{n}</span>{d && <b>{cnt[k] || 0}</b>}
+          </button>
+        ))}
+        <button type="button" className={'bo-chip' + (overdue ? ' bo-on' : '')} onClick={() => pick({ overdue: overdue ? '' : '1', status: '' })}>
+          <span>系统已超时</span>{d && <b>{d.overdue || 0}</b>}
+        </button>
+        <span className="bo-chip-lbl" style={{ marginLeft: 6 }}>聚焦：</span>
+        <button type="button" className={'bo-chip' + (urgent ? ' bo-on' : '')} onClick={() => setQs({ urgent: urgent ? '' : '1' })}>
+          <span>仅看高优或临期逾期</span>{d && <b>{urgentCount}</b>}
+        </button>
+      </div>
       <div className="bo-chips" aria-label="业务单型筛选">
         <span className="bo-chip-lbl">业务单型：</span>
         <button type="button" className={'bo-chip' + (!category ? ' bo-on' : '')} onClick={() => setQs({ category: '' })}>
@@ -190,13 +229,16 @@ function WorkOrders() {
         ))}
       </div>
       {!d ? <Loading st={st} /> : <div className="bo-table-fit">
-        {(sla || category) && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>仅筛选当前页 {d.list.length} 单，命中 {rows.length} 单；翻页可检查其余工单。{sla ? 'SLA 超时请先核实到场 / 处置回执，再在详情中督办。' : ''}</div>}
-        <Table rows={rows} empty={sla || category ? '当前页无匹配工单，可切换页码或清除筛选' : undefined} selected={Number(id)} onRow={w => setQs({ id: w.id })} rowClass={w => (w.overdue || slaLate(w, now)) && 'biz-row-over'} columns={[
+        {(sla || category || urgent) && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>仅筛选当前页 {d.list.length} 单，命中 {rows.length} 单；翻页可检查其余工单。{sla ? 'SLA 超时请先核实到场 / 处置回执，再在详情中督办。' : ''}</div>}
+        <Table rows={rows}
+          empty={sla || category || urgent ? '当前页无匹配工单，可切换页码或清除筛选' : undefined}
+          emptyAct={sla || category || urgent ? <Btn sm onClick={() => setQs({ sla: '', category: '', urgent: '' })}>清除快捷过滤</Btn> : undefined}
+          selected={Number(id)} onRow={w => setQs({ id: w.id })} rowClass={w => (w.overdue || slaLate(w, now)) && 'biz-row-over'} columns={[
           { k: 'code', t: '编号 / 创建', w: 138, r: w => <><b>{w.code}</b><div className="biz-muted" style={{ fontSize: 11.5 }}>{fmtT(w.createdAt).slice(5)}</div></> },
           { k: 'title', t: '标题 / 单型', r: w => <><div>{w.fromAi && <Tag c="purple">AI</Tag>} {w.alarmId > 0 && <Tag c="red">预警</Tag>} <b>{w.title}</b></div><div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}><OrderCategoryTag w={w} /><Tag c="gray">{w.type}</Tag></div></> },
           { k: 'entities', t: '实体 · 驾驶舱', w: 162, r: w => <EntityBadges w={w} /> },
           { k: 'priority', t: '级别', w: 72, r: w => prioTag(w.priority) },
-          { k: 'sla', t: '抢修 SLA / 时限', w: 158, r: w => <><SlaBadges w={w} now={now} /><div style={{ fontSize: 11.5, marginTop: 3 }}>{due(w)}</div></> },
+          { k: 'sla', t: 'SLA 时效 / 抢修时限', w: 176, r: w => <><div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}><SlaDeadlinePill item={w} now={now} closedStatuses={['done']} /><SlaBadges w={w} now={now} /></div><div style={{ fontSize: 11.5, marginTop: 3 }}>{due(w)}</div></> },
           { k: 'status', t: '状态', w: 96, r: w => <><WoTag w={w} />{w.supervise > 0 && <div style={{ marginTop: 3 }}><Tag c="red">督办 {w.supervise}</Tag></div>}</> },
           { k: 'assignee', t: '处理人', w: 86, r: w => w.assignee || <span className="biz-muted">未指派</span> },
         ]} />
@@ -315,7 +357,7 @@ export function WoDetail({ id, onClose, onChanged }) {
         <div><dt>状态</dt><dd><WoTag w={w} /> {w.supervise > 0 && <Tag c="red">督办 {w.supervise} 次</Tag>}</dd></div><div><dt>优先级</dt><dd>{prioTag(w.priority)}</dd></div>
         <div><dt>厂站</dt><dd>{w.plantName}</dd></div><div><dt>类型</dt><dd>{w.type}</dd></div>
         <div><dt>处理人</dt><dd>{w.assignee || '未指派'}</dd></div><div><dt>创建人</dt><dd>{w.creator}</dd></div>
-        <div><dt>创建时间</dt><dd>{fmtT(w.createdAt)}</dd></div><div><dt>处理时限</dt><dd>{due(w)}</dd></div>
+        <div><dt>创建时间</dt><dd>{fmtT(w.createdAt)}</dd></div><div><dt>处理时限</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}><SlaDeadlinePill item={w} now={now} closedStatuses={['done']} />{due(w)}</dd></div>
         <div className="biz-full"><dt>抢修 SLA</dt><dd><SlaBadges w={w} now={now} logs={d.logs} /></dd></div>
         <div className="biz-full"><dt>现场态势</dt><dd><EntityBadges w={w} /><span className="biz-muted">打开对应驾驶舱后，请按实体编号核对现场。</span></dd></div>
         <div className="biz-full"><dt>内容</dt><dd>{w.content || '--'}</dd></div>
@@ -457,8 +499,9 @@ function WoCreate({ onClose, onDone, init }) {
 const taskKinds = ['化验', '巡检', '保养', '安全', '加药']
 function Tasks() {
   const { can } = useBiz()
+  const now = useOrderClock()
   const [qs, setQs] = useQS()
-  const status = qs('status') || 'todo', plantId = qs('plantId'), kind = qs('kind')
+  const status = qs('status') || 'todo', plantId = qs('plantId'), kind = qs('kind'), urgent = qs('urgent') === '1'
   const [page, setPage] = useState(1)
   const [doneTarget, setDoneTarget] = useState(null)
   const [flowTarget, setFlowTarget] = useState(null)
@@ -468,12 +511,35 @@ function Tasks() {
   const d = st.data
   const taskFlow = schemaSt.data?.flow
   const boundForm = schemaSt.data?.form
+  const baseRows = d?.list || []
+  const urgentCount = useMemo(() => baseRows.filter(t => isUrgentSlaOrHighPrio(t, now, { closedStatuses: ['done'] })).length, [baseRows, now])
+  const rows = useMemo(() => urgent ? baseRows.filter(t => isUrgentSlaOrHighPrio(t, now, { closedStatuses: ['done'] })) : baseRows, [baseRows, urgent, now])
   const sup = async t => {
     const r = await askText(`督办：${t.title}`, { required: true, placeholder: '督办要求', okText: '发送督办', danger: true })
     if (r == null) return
     run(() => biz.post('/wf/instances/advance', { bizType: 'task', bizId: t.id, action: 'supervise', opinion: r }), '已督办').then(x => x && st.reload())
   }
   const pick = p => { setPage(1); setQs(p) }
+  const exportTasksCsv = () => {
+    exportLedgerCsv(
+      `周期任务台账_${today()}.csv`,
+      ['任务名称', '类别', '厂站', '周期', '截止时间', 'SLA时效', '状态', '执行人', '督办次数', '完成人', '完成时间', '执行结果'],
+      rows.map(t => [
+        t.title || '',
+        t.kind || '',
+        t.plantName || '',
+        t.period || '',
+        fmtT(t.dueAt),
+        evalSlaDeadline(t, now, { closedStatuses: ['done'] }).label,
+        t.status === 'done' ? '已完成' : t.overdue ? '已超时' : '待完成',
+        t.assignee || '',
+        t.supervise || 0,
+        t.doneBy || '',
+        t.doneAt ? fmtT(t.doneAt) : '',
+        t.result || '',
+      ]),
+    )
+  }
   return <>
     <OrderScopedStyles />
     {taskFlow?.nodes?.length > 0 && <div className="biz-alert" style={{ marginBottom: 12 }}>
@@ -489,11 +555,30 @@ function Tasks() {
       <Select value={status} onChange={v => pick({ status: v })} options={[{ v: 'todo', n: '待完成' }, { v: 'overdue', n: '已超时' }, { v: 'done', n: '已完成' }, { v: 'all', n: '全部' }]} />
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={kind} onChange={v => pick({ kind: v })} all="全部类别" options={taskKinds} />
+      <Btn sm icon="file" disabled={!rows.length} onClick={exportTasksCsv}>导出当前台账 CSV</Btn>
+      <Btn sm onClick={st.reload}>刷新</Btn>
     </>}>
+      <div className="bo-chips" aria-label="快捷状态与高优过滤">
+        <span className="bo-chip-lbl">快捷状态：</span>
+        {[['todo', '待完成'], ['overdue', '已超时'], ['done', '已完成'], ['all', '全部']].map(([k, n]) => (
+          <button type="button" key={k} className={'bo-chip' + (status === k ? ' bo-on' : '')} onClick={() => pick({ status: k })}>
+            <span>{n}</span>
+          </button>
+        ))}
+        <span className="bo-chip-lbl" style={{ marginLeft: 6 }}>聚焦：</span>
+        <button type="button" className={'bo-chip' + (urgent ? ' bo-on' : '')} onClick={() => setQs({ urgent: urgent ? '' : '1' })}>
+          <span>仅看高优或临期逾期</span>{d && <b>{urgentCount}</b>}
+        </button>
+      </div>
       {!d ? <Loading st={st} /> : <div className="bo-table-fit">
-        <Table rows={d.list} rowClass={t => t.overdue && 'biz-row-over'} columns={[
+        {urgent && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>已开启「仅看高优或临期逾期」过滤：当前页 {baseRows.length} 项，命中 {rows.length} 项。</div>}
+        <Table rows={rows}
+          empty={urgent ? '当前页暂无高优或临期逾期周期任务，可切换页码或取消过滤' : undefined}
+          emptyAct={urgent ? <Btn sm onClick={() => setQs({ urgent: '' })}>取消快捷过滤</Btn> : undefined}
+          rowClass={t => t.overdue && 'biz-row-over'} columns={[
           { k: 'title', t: '任务' }, { k: 'kind', t: '类别', w: 72, r: t => <Tag c="blue">{t.kind}</Tag> }, { k: 'plantName', t: '厂站', w: 108 },
-          { k: 'period', t: '周期', w: 86 }, { k: 'dueAt', t: '截止', w: 126, r: t => <span className={t.overdue ? 'biz-over' : ''}>{fmtT(t.dueAt)}</span> },
+          { k: 'period', t: '周期', w: 86 },
+          { k: 'dueAt', t: 'SLA 时效 / 截止', w: 148, r: t => <><SlaDeadlinePill item={t} now={now} closedStatuses={['done']} /><div className={t.overdue ? 'biz-over' : 'biz-muted'} style={{ fontSize: 11.5, marginTop: 3 }}>{fmtT(t.dueAt)}</div></> },
           { k: 'status', t: '状态', w: 80, r: t => t.status === 'done' ? <Tag c="green">已完成</Tag> : t.overdue ? <Tag c="red">已超时</Tag> : <Tag c="orange">待完成</Tag> },
           { k: 'supervise', t: '督办', w: 66, r: t => t.supervise ? <Tag c="red">{t.supervise} 次</Tag> : '' },
           { k: 'doneBy', t: '完成人', w: 124, r: t => t.doneBy ? `${t.doneBy} ${fmtT(t.doneAt).slice(5)}` : '' },
@@ -597,7 +682,24 @@ function Overdue() {
   const st = useLoad(() => biz.get('/order/overdue'), [])
   const [run, busy] = useAct()
   const [id, setId] = useState('')
+  const [quickFilter, setQuickFilter] = useState('all')
   const d = st.data
+  const woBase = d?.workorders || []
+  const taskBase = d?.tasks || []
+  const woUrgentCount = useMemo(() => woBase.filter(w => isUrgentSlaOrHighPrio(w, now, { closedStatuses: ['done'], extraAlert: orderSla(w, now).some(s => s.state === 'near' || s.state === 'overdue') })).length, [woBase, now])
+  const woP1Count = useMemo(() => woBase.filter(w => w.priority === 1).length, [woBase])
+  const woUnsupCount = useMemo(() => woBase.filter(w => !w.supervise).length, [woBase])
+  const woRows = useMemo(() => {
+    if (quickFilter === 'urgent') return woBase.filter(w => isUrgentSlaOrHighPrio(w, now, { closedStatuses: ['done'], extraAlert: orderSla(w, now).some(s => s.state === 'near' || s.state === 'overdue') }))
+    if (quickFilter === 'p1') return woBase.filter(w => w.priority === 1)
+    if (quickFilter === 'unsupervised') return woBase.filter(w => !w.supervise)
+    return woBase
+  }, [woBase, quickFilter, now])
+  const taskRows = useMemo(() => {
+    if (quickFilter === 'unsupervised') return taskBase.filter(t => !t.supervise)
+    if (quickFilter === 'urgent') return taskBase.filter(t => isUrgentSlaOrHighPrio(t, now, { closedStatuses: ['done'] }))
+    return taskBase
+  }, [taskBase, quickFilter, now])
   const supWo = async w => {
     const r = await askText(`督办工单 ${w.code}`, { required: true, placeholder: '督办要求', okText: '发送督办', danger: true })
     if (r == null) return
@@ -608,32 +710,92 @@ function Overdue() {
     if (r == null) return
     run(() => biz.post(`/order/tasks/${t.id}/supervise`, { opinion: r }), '已督办').then(x => x && st.reload())
   }
+  const exportOverdueWoCsv = () => {
+    exportLedgerCsv(
+      `超时督办工单台账_${today()}.csv`,
+      ['工单编号', '标题', '业务单型', '厂站', '优先级', '状态', '处理人', '处理时限', 'SLA时效', '已督办次数'],
+      woRows.map(w => [
+        w.code,
+        w.title || '',
+        classifyOrder(w).label,
+        w.plantName || '',
+        prioName[w.priority] || '一般',
+        w.statusName || statusN(w.status) || w.status || '',
+        w.assignee || '未指派',
+        w.dueAt ? fmtT(w.dueAt) : '--',
+        evalSlaDeadline(w, now, { closedStatuses: ['done'] }).label,
+        w.supervise || 0,
+      ]),
+    )
+  }
+  const exportOverdueTaskCsv = () => {
+    exportLedgerCsv(
+      `超时督办任务台账_${today()}.csv`,
+      ['任务名称', '类别', '厂站', '周期', '执行人', '截止时间', 'SLA时效', '已督办次数'],
+      taskRows.map(t => [
+        t.title || '',
+        t.kind || '',
+        t.plantName || '',
+        t.period || '',
+        t.assignee || '',
+        fmtT(t.dueAt),
+        evalSlaDeadline(t, now, { closedStatuses: ['done'] }).label,
+        t.supervise || 0,
+      ]),
+    )
+  }
   if (!d) return <Loading st={st} />
   return <>
     <OrderScopedStyles />
     <SlaGuide><Btn sm onClick={() => go('/biz/order/workorders?sla=overdue')}>核查工单 SLA 超时</Btn><span className="biz-muted">此页列出系统处理时限超时项；核实责任人和现场回执后督办。</span></SlaGuide>
     <div className="biz-stats">
-      <Stat k="超时工单" v={d.workorders?.length} color={d.workorders?.length ? '#dc2626' : undefined} />
-      <Stat k="超时任务" v={d.tasks?.length} color={d.tasks?.length ? '#dc2626' : undefined} />
+      <Stat k="超时工单" v={woBase.length} color={woBase.length ? '#dc2626' : undefined} />
+      <Stat k="超时任务" v={taskBase.length} color={taskBase.length ? '#dc2626' : undefined} />
     </div>
-    <Card flush title="超时工单" ext={<Btn sm onClick={st.reload}>刷新</Btn>}>
+    <Card flush title="超时工单" ext={<>
+      <Btn sm icon="file" disabled={!woRows.length} onClick={exportOverdueWoCsv}>导出当前台账 CSV</Btn>
+      <Btn sm onClick={st.reload}>刷新</Btn>
+    </>}>
+      <div className="bo-chips" aria-label="超时督办快捷过滤">
+        <span className="bo-chip-lbl">快捷过滤：</span>
+        <button type="button" className={'bo-chip' + (quickFilter === 'all' ? ' bo-on' : '')} onClick={() => setQuickFilter('all')}>
+          <span>全部超时</span><b>{woBase.length}</b>
+        </button>
+        <button type="button" className={'bo-chip' + (quickFilter === 'urgent' ? ' bo-on' : '')} onClick={() => setQuickFilter(quickFilter === 'urgent' ? 'all' : 'urgent')}>
+          <span>仅看高优或临期逾期</span><b>{woUrgentCount}</b>
+        </button>
+        <button type="button" className={'bo-chip' + (quickFilter === 'p1' ? ' bo-on' : '')} onClick={() => setQuickFilter(quickFilter === 'p1' ? 'all' : 'p1')}>
+          <span>仅看紧急(P1)</span><b>{woP1Count}</b>
+        </button>
+        <button type="button" className={'bo-chip' + (quickFilter === 'unsupervised' ? ' bo-on' : '')} onClick={() => setQuickFilter(quickFilter === 'unsupervised' ? 'all' : 'unsupervised')}>
+          <span>尚未督办</span><b>{woUnsupCount}</b>
+        </button>
+      </div>
       <div className="bo-table-fit">
-        <Table rows={d.workorders} empty="没有超时工单" onRow={w => setId(w.id)} columns={[
+        <Table rows={woRows}
+          empty={quickFilter !== 'all' ? '当前筛选下没有超时工单' : '没有超时工单'}
+          emptyAct={quickFilter !== 'all' ? <Btn sm onClick={() => setQuickFilter('all')}>查看全部超时</Btn> : undefined}
+          onRow={w => setId(w.id)} columns={[
           { k: 'code', t: '编号', w: 126 }, { k: 'title', t: '标题' },
           { k: 'entities', t: '实体 · 驾驶舱', w: 158, r: w => <EntityBadges w={w} /> },
+          { k: 'priority', t: '级别', w: 68, r: w => prioTag(w.priority) },
           { k: 'status', t: '状态', w: 88, r: w => <WoTag w={w} /> },
-          { k: 'sla', t: '抢修 SLA', w: 154, r: w => <SlaBadges w={w} now={now} /> },
+          { k: 'sla', t: 'SLA 时效 / 抢修', w: 174, r: w => <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}><SlaDeadlinePill item={w} now={now} closedStatuses={['done']} /><SlaBadges w={w} now={now} /></div> },
           { k: 'assignee', t: '处理人', w: 82 }, { k: 'dueAt', t: '时限', w: 126, r: w => <span className="biz-over">{fmtT(w.dueAt)}</span> },
           { k: 'supervise', t: '已督办', w: 72, r: w => w.supervise ? `${w.supervise} 次` : '' },
           { k: 'op', t: '操作', w: 76, r: w => can('order.supervise') && <Btn sm kind="danger" disabled={busy} onClick={e => { e.stopPropagation(); supWo(w) }}>督办</Btn> },
         ]} />
       </div>
     </Card>
-    <Card flush title="超时任务" ext={<a onClick={() => go('/biz/order/tasks?status=overdue')}>任务中心<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>}>
+    <Card flush title="超时任务" ext={<>
+      <Btn sm icon="file" disabled={!taskRows.length} onClick={exportOverdueTaskCsv}>导出当前台账 CSV</Btn>
+      <a onClick={() => go('/biz/order/tasks?status=overdue')}>任务中心<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>
+    </>}>
       <div className="bo-table-fit">
-        <Table rows={d.tasks} empty="没有超时任务" columns={[
+        <Table rows={taskRows} empty={quickFilter !== 'all' ? '当前筛选下没有超时任务' : '没有超时任务'} columns={[
           { k: 'title', t: '任务' }, { k: 'kind', t: '类别', w: 80 }, { k: 'plantName', t: '厂站', w: 120 }, { k: 'assignee', t: '执行人', w: 96 },
-          { k: 'dueAt', t: '截止', w: 136, r: t => <span className="biz-over">{fmtT(t.dueAt)}</span> }, { k: 'supervise', t: '已督办', w: 76, r: t => t.supervise ? `${t.supervise} 次` : '' },
+          { k: 'dueAt', t: 'SLA 时效 / 截止', w: 152, r: t => <><SlaDeadlinePill item={t} now={now} closedStatuses={['done']} /><div className="biz-over" style={{ fontSize: 11.5, marginTop: 3 }}>{fmtT(t.dueAt)}</div></> },
+          { k: 'supervise', t: '已督办', w: 76, r: t => t.supervise ? `${t.supervise} 次` : '' },
           { k: 'op', t: '操作', w: 80, r: t => can('task.supervise') && <Btn sm kind="danger" disabled={busy} onClick={() => supTask(t)}>督办</Btn> },
         ]} />
       </div>

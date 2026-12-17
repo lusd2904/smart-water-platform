@@ -2,15 +2,150 @@
 //   leak     漏损工单：驾驶舱「供水 › 管网漏损」AI 研判发起，业务端确认/驳回/抢修/修复（order.leak.handle）与核销（order.leak.verify，核销扣减分区漏失）
 //   dispatch 调度指令台账：合并供水调度与排水一体化调度指令，业务端驳回（order.dispatch.edit）与下达/执行/完成（order.dispatch.exec）
 // 指令起草、漏损研判仍在驾驶舱；接口走 /api/biz/order/*，数据按 PlantIDs 过滤。
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field, Input, Area, Select, PlantSelect, Search, Steps, BizChart,
-  toast, fmtN, fmtT, BizIcon } from './kit'
+  toast, fmtN, fmtT, today, BizIcon } from './kit'
 import { OrderScopedStyles, OrderTimeline, buildBarDistOption } from './OrderProHelper'
 
 const SIZE = 20
 const ts = t => { if (!t) return '--'; const d = new Date(t); return isNaN(d) || d.getFullYear() < 1971 ? '--' : fmtT(t) }
 const STag = ({ map, s }) => <Tag c={map[s]?.[0] || 'gray'}>{map[s]?.[1] || s || '--'}</Tag>
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+export function useOrderClock() {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(timer)
+  }, [])
+  return now
+}
+
+export function parseOrderTs(value) {
+  if (!value || /^0001-/.test(String(value))) return null
+  const d = new Date(value)
+  const t = d.getTime()
+  return Number.isFinite(t) && d.getFullYear() >= 1971 ? t : null
+}
+
+function fmtClosedSpan(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  const mins = Math.max(1, Math.round(ms / 60_000))
+  if (mins < 60) return `${mins}分钟`
+  if (mins < 1440) {
+    const h = Math.floor(mins / 60)
+    const m = mins % 60
+    return m ? `${h}h${m}m` : `${h}h`
+  }
+  const d = Math.floor(mins / 1440)
+  const h = Math.floor((mins % 1440) / 60)
+  return h ? `${d}天${h}h` : `${d}天`
+}
+
+function fmtOverdueSpan(ms) {
+  const abs = Math.abs(ms)
+  if (abs < HOUR_MS) return `${Math.max(1, Math.ceil(abs / 60_000))}分钟`
+  if (abs < DAY_MS) return `${(abs / HOUR_MS).toFixed(1).replace(/\.0$/, '')}小时`
+  const d = Math.floor(abs / DAY_MS)
+  const h = Math.floor((abs % DAY_MS) / HOUR_MS)
+  return h ? `${d}天${h}小时` : `${d}天`
+}
+
+function fmtNearSpan(ms) {
+  if (ms < HOUR_MS) return `${Math.max(1, Math.ceil(ms / 60_000))}m`
+  return `${(ms / HOUR_MS).toFixed(1).replace(/\.0$/, '')}h`
+}
+
+function fmtRemainSpan(ms) {
+  if (ms < 48 * HOUR_MS) return `${Math.floor(ms / HOUR_MS)}小时`
+  const d = Math.floor(ms / DAY_MS)
+  const h = Math.floor((ms % DAY_MS) / HOUR_MS)
+  return h ? `${d}天${h}小时` : `${d}天`
+}
+
+export function evalSlaDeadline(item, now, opts = {}) {
+  const closedStatuses = opts.closedStatuses || ['done', 'closed', 'rejected']
+  const warnHours = opts.warnHours ?? 4
+  const isClosed = opts.closed ?? closedStatuses.includes(item?.status)
+  if (isClosed) {
+    const startMs = parseOrderTs(item?.createdAt)
+    const endMs = parseOrderTs(item?.closedAt ?? item?.doneAt ?? item?.repairedAt ?? item?.lastAt ?? item?.updatedAt)
+    const elapsed = startMs != null && endMs != null && endMs >= startMs ? fmtClosedSpan(endMs - startMs) : ''
+    return {
+      state: 'closed',
+      color: 'gray',
+      label: elapsed ? `已闭环 · ${elapsed}` : '已闭环',
+      title: elapsed ? `工单已完结，实际耗时 ${elapsed}` : '工单已完结闭环',
+    }
+  }
+  const dueMs = parseOrderTs(item?.dueAt ?? item?.deadline)
+  if (dueMs != null) {
+    const diff = dueMs - now
+    const dueText = fmtT(new Date(dueMs).toISOString())
+    if (diff < 0) {
+      const span = fmtOverdueSpan(-diff)
+      return { state: 'overdue', color: 'red', label: `逾期 ${span}`, title: `截止时间：${dueText}（已逾期 ${span}）` }
+    }
+    if (diff <= warnHours * HOUR_MS) {
+      const span = fmtNearSpan(diff)
+      return { state: 'near', color: 'orange', label: `剩 ${span} 临期`, title: `截止时间：${dueText}（距截止 ≤${warnHours} 小时）` }
+    }
+    const span = fmtRemainSpan(diff)
+    return { state: 'normal', color: 'green', label: `余 ${span}`, title: `截止时间：${dueText}（剩余 ${span}）` }
+  }
+  if (item?.overdue) {
+    return { state: 'overdue', color: 'red', label: '已逾期', title: '系统标记已超时，未记录具体截止时间' }
+  }
+  const p = item?.priority
+  if (p === 1 || p === '1' || p === '紧急') {
+    return { state: 'default', color: 'gray', label: '默认SLA · 紧急', title: '未配置明确截止时间，按紧急优先级优先处置' }
+  }
+  if (p === 2 || p === '2' || p === '重要') {
+    return { state: 'default', color: 'gray', label: '默认SLA · 重要', title: '未配置明确截止时间，按重要优先级处置' }
+  }
+  if (p === 3 || p === '3' || p === '一般') {
+    return { state: 'default', color: 'gray', label: '默认SLA · 一般', title: '未配置明确截止时间，按一般优先级处置' }
+  }
+  return { state: 'none', color: 'gray', label: '--', title: '未配置处置时限' }
+}
+
+export function SlaDeadlinePill({ item, now, closedStatuses, closed }) {
+  const info = evalSlaDeadline(item, now, { closedStatuses, closed })
+  if (info.state === 'none') return <span className="biz-muted" title={info.title}>--</span>
+  return <Tag c={info.color} title={info.title}>{info.label}</Tag>
+}
+
+export function isUrgentSlaOrHighPrio(item, now, opts = {}) {
+  const sla = evalSlaDeadline(item, now, opts)
+  const highPrio = item?.priority === 1 || item?.priority === '1' || item?.kind === '爆管'
+  if (sla.state === 'closed') return false
+  return highPrio || Boolean(item?.overdue) || sla.state === 'overdue' || sla.state === 'near' || Boolean(opts.extraAlert)
+}
+
+export function exportLedgerCsv(filename, headers, rows) {
+  if (!rows?.length) {
+    toast.err('当前无可导出的台账记录')
+    return
+  }
+  const esc = v => {
+    const s = v == null ? '' : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  toast.ok(`已导出 ${rows.length} 条台账记录`)
+}
 
 // ================================================================ 漏损工单
 const LEAK_ST = { pending: ['orange', '待确认'], confirmed: ['blue', '已确认'], repairing: ['purple', '抢修中'], done: ['green', '已修复·待核销'], closed: ['gray', '已核销'], rejected: ['red', '已驳回'] }
@@ -97,9 +232,10 @@ function buildLeakTimeline(o) {
 export function Leak() {
   const { can } = useBiz()
   const plants = usePlants()
+  const now = useOrderClock()
   const [qs, setQs] = useQS()
   // 缺省为「在办」；「全部」在 URL 里记为 status=all
-  const st0 = qs('status') || 'open', kind = qs('kind'), kw = qs('kw'), plantId = qs('plantId'), id = qs('id')
+  const st0 = qs('status') || 'open', kind = qs('kind'), kw = qs('kw'), plantId = qs('plantId'), id = qs('id'), urgent = qs('urgent') === '1'
   const [page, setPage] = useState(1)
   const [modalAction, setModalAction] = useState(null)
   const list = useLoad(() => biz.get('/order/leaks', { status: st0 === 'all' ? '' : st0, kind, kw, plantId, page, size: SIZE }), [st0, kind, kw, plantId, page])
@@ -108,7 +244,34 @@ export function Leak() {
   const cnt = {}; (d?.status || []).forEach(x => { cnt[x.k] = x.n })
   const open = ['pending', 'confirmed', 'repairing', 'done'].reduce((a, k) => a + (cnt[k] || 0), 0)
   const pick = p => { setPage(1); setQs(p) }
-  const sel = d?.list?.find(o => o.id === Number(id))
+  const baseRows = d?.list || []
+  const urgentCount = useMemo(() => baseRows.filter(o => isUrgentSlaOrHighPrio(o, now, { closedStatuses: ['closed', 'rejected'] })).length, [baseRows, now])
+  const rows = useMemo(() => urgent ? baseRows.filter(o => isUrgentSlaOrHighPrio(o, now, { closedStatuses: ['closed', 'rejected'] })) : baseRows, [baseRows, urgent, now])
+  const sel = baseRows.find(o => o.id === Number(id))
+
+  const exportLeakCsv = () => {
+    exportLedgerCsv(
+      `漏损工单台账_${today()}.csv`,
+      ['工单号', '厂站', 'DMA分区', '位置', '漏损类型', '估算漏失(m³/h)', '发现方式', '状态', 'SLA时效', '发现人', '处理人', '发起时间', '最近处理人', '最近处理时间', '备注'],
+      rows.map(o => [
+        o.code,
+        o.plantName || '',
+        o.dmaName || '',
+        o.location || '',
+        o.kind || '',
+        o.loss ?? '',
+        o.source || '',
+        LEAK_ST[o.status]?.[1] || o.status || '',
+        evalSlaDeadline(o, now, { closedStatuses: ['closed', 'rejected'] }).label,
+        o.finder || '',
+        o.handler || '',
+        ts(o.createdAt),
+        o.lastBy || '',
+        ts(o.lastAt),
+        o.remark || '',
+      ]),
+    )
+  }
 
   const statusChartOpt = useMemo(() => {
     if (!d) return null
@@ -177,10 +340,26 @@ export function Leak() {
       <PlantSelect plants={plants} value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={kind} onChange={v => pick({ kind: v })} all="全部类型" options={LEAK_KINDS} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="工单号/分区/位置" />
+      <Btn sm icon="file" disabled={!rows.length} onClick={exportLeakCsv}>导出当前台账 CSV</Btn>
       <Btn sm onClick={list.reload}>刷新</Btn>
     </>}>
+      <div className="bo-chips" aria-label="快捷状态与高优过滤">
+        <span className="bo-chip-lbl">快捷状态：</span>
+        {[['open', '在办'], ['pending', '待确认'], ['repairing', '抢修中'], ['done', '待核销'], ['all', '全部']].map(([k, n]) => (
+          <button type="button" key={k} className={'bo-chip' + (st0 === k ? ' bo-on' : '')} onClick={() => pick({ status: k })}>
+            <span>{n}</span>
+          </button>
+        ))}
+        <span className="bo-chip-lbl" style={{ marginLeft: 6 }}>聚焦：</span>
+        <button type="button" className={'bo-chip' + (urgent ? ' bo-on' : '')} onClick={() => setQs({ urgent: urgent ? '' : '1' })}>
+          <span>仅看高优或临期逾期</span>{d && <b>{urgentCount}</b>}
+        </button>
+      </div>
       {!d ? <Loading st={list} /> : <div className="bo-table-fit">
-        <Table rows={d.list} selected={Number(id)} onRow={o => setQs({ id: o.id })} columns={[
+        {urgent && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>已开启「仅看高优或临期逾期」过滤：当前页 {baseRows.length} 单，命中 {rows.length} 单。</div>}
+        <Table rows={rows} empty={urgent ? '当前页暂无高优或临期逾期漏损工单，可切换页码或取消过滤' : undefined}
+          emptyAct={urgent ? <Btn sm onClick={() => setQs({ urgent: '' })}>取消快捷过滤</Btn> : undefined}
+          selected={Number(id)} onRow={o => setQs({ id: o.id })} columns={[
           { k: 'code', t: '工单号', w: 126 },
           { k: 'plantName', t: '厂站', w: 110 },
           { k: 'dmaName', t: '分区 / 位置', r: o => <><div className="bo-ell" title={o.dmaName}><b>{o.dmaName}</b></div><div className="biz-muted bo-ell" style={{ fontSize: 12 }} title={o.location || ''}>{o.location || '--'}</div></> },
@@ -188,6 +367,7 @@ export function Leak() {
           { k: 'loss', t: '漏失 m³/h', w: 94, num: true, r: o => fmtN(o.loss, 1) },
           { k: 'source', t: '发现方式', w: 92 },
           { k: 'status', t: '状态', w: 118, r: o => <STag map={LEAK_ST} s={o.status} /> },
+          { k: 'sla', t: 'SLA 时效', w: 130, r: o => <SlaDeadlinePill item={o} now={now} closedStatuses={['closed', 'rejected']} /> },
           { k: 'lastAt', t: '最近处理', w: 132, r: o => o.lastBy ? <>{o.lastBy}<div className="biz-muted" style={{ fontSize: 12 }}>{ts(o.lastAt)}</div></> : <span className="biz-muted">{ts(o.createdAt)}</span> },
           { k: 'op', t: '操作', w: 136, r: o => <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} onClick={e => e.stopPropagation()}>
             {ops(o).map(([to, n, , kd]) => <Btn key={to} sm kind={kd} disabled={busy} onClick={() => move(o, to, n)}>{n}</Btn>)}</span> },
@@ -217,6 +397,7 @@ export function Leak() {
         <div><dt>估算漏失</dt><dd>{fmtN(sel.loss, 1)} m³/h</dd></div><div><dt>发现方式</dt><dd>{sel.source || '--'}</dd></div>
         <div><dt>发现人</dt><dd>{sel.finder || '--'}</dd></div><div><dt>处理人</dt><dd>{sel.handler || '--'}</dd></div>
         <div><dt>发起时间</dt><dd>{ts(sel.createdAt)}</dd></div><div><dt>最近处理</dt><dd>{sel.lastBy ? `${sel.lastBy} · ${ts(sel.lastAt)}` : '--'}</dd></div>
+        <div className="biz-full"><dt>SLA 时效</dt><dd><SlaDeadlinePill item={sel} now={now} closedStatuses={['closed', 'rejected']} /></dd></div>
         <div className="biz-full"><dt>位置</dt><dd>{sel.location || '--'}</dd></div>
         <div className="biz-full"><dt>备注</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{sel.remark || '--'}</dd></div>
       </dl>
@@ -290,9 +471,10 @@ const DISP_STEP_IDX = { draft: 0, issued: 1, executing: 2, done: 3, rejected: 0 
 export function Dispatch() {
   const { can } = useBiz()
   const plants = usePlants()
+  const now = useOrderClock()
   const commandChannel = useLoad(() => biz.get('/order/dispatch/command-channel'), [])
   const [qs, setQs] = useQS()
-  const status = qs('status'), source = qs('source'), kw = qs('kw'), plantId = qs('plantId'), key = qs('id')
+  const status = qs('status'), source = qs('source'), kw = qs('kw'), plantId = qs('plantId'), key = qs('id'), urgent = qs('urgent') === '1'
   const [page, setPage] = useState(1)
   const [showReviews, setShowReviews] = useState(false)
   const [reviewPage, setReviewPage] = useState(1)
@@ -308,13 +490,55 @@ export function Dispatch() {
   const pick = p => { setPage(1); setQs(p) }
   const rk = o => `${o.source}-${o.id}`
   // 供水与排水两表 id 可能重复，行主键用 source-id
-  const rows = (d?.list || []).map(o => ({ ...o, _k: rk(o) }))
+  const baseRows = useMemo(() => (d?.list || []).map(o => ({ ...o, _k: rk(o) })), [d?.list])
+  const urgentCount = useMemo(() => baseRows.filter(o => isUrgentSlaOrHighPrio(o, now, { closedStatuses: ['done', 'rejected'] })).length, [baseRows, now])
+  const rows = useMemo(() => urgent ? baseRows.filter(o => isUrgentSlaOrHighPrio(o, now, { closedStatuses: ['done', 'rejected'] })) : baseRows, [baseRows, urgent, now])
   const reviewRows = (reviews.data?.list || []).map(o => ({ ...o, _k: rk(o) }))
-  const sel = rows.find(o => o._k === key) || reviewRows.find(o => o._k === key)
+  const sel = baseRows.find(o => o._k === key) || reviewRows.find(o => o._k === key)
   const review = useLoad(() => sel ? biz.get('/order/dispatch/' + sel.source + '/' + sel.id + '/review') : Promise.resolve(null), [sel?._k])
   const commandLog = useLoad(() => sel ? biz.get(`/order/dispatch/${sel.source}/${sel.id}/commands`) : Promise.resolve({ events: [] }), [sel?._k])
   const ops = o => (DISP_NEXT[o.status] || []).filter(x => can(x[2]))
   const dateRangeInvalid = Boolean(from && to && from > to)
+
+  const exportDispatchCsv = () => {
+    exportLedgerCsv(
+      `调度指令台账_${today()}.csv`,
+      ['指令号', '来源', '厂站', '调度对象', '对象类型', '指令内容', '状态', 'SLA时效', '起草人', '审核人', '执行人', '起草时间', '更新时间', '调度依据'],
+      rows.map(o => [
+        o.code,
+        SRC[o.source]?.[1] || o.source || '',
+        o.plantName || '',
+        o.targetName || '',
+        o.targetType || '',
+        o.command || '',
+        DISP_ST[o.status]?.[1] || o.status || '',
+        evalSlaDeadline(o, now, { closedStatuses: ['done', 'rejected'] }).label,
+        o.issuer || '',
+        o.approver || '',
+        o.executor || '',
+        ts(o.createdAt),
+        ts(o.updatedAt),
+        o.reason || '',
+      ]),
+    )
+  }
+
+  const exportReviewCsv = () => {
+    exportLedgerCsv(
+      `调度场次复盘_${today()}.csv`,
+      ['指令号', '来源', '厂站', '调度对象', '状态', '命令状态', '开始执行', '归档时间'],
+      reviewRows.map(o => [
+        o.code,
+        SRC[o.source]?.[1] || o.source || '',
+        o.plantName || '',
+        o.targetName || '',
+        DISP_ST[o.status]?.[1] || o.status || '',
+        o.commandStatus || '--',
+        ts(o.executionAt),
+        o.archivedAt ? ts(o.archivedAt) : '待归档',
+      ]),
+    )
+  }
 
   const dispStatusOpt = useMemo(() => {
     if (!d) return null
@@ -330,9 +554,9 @@ export function Dispatch() {
   }, [d, cnt.draft, cnt.issued, cnt.executing, cnt.done, cnt.rejected])
 
   const dispSourceOpt = useMemo(() => {
-    if (!rows.length) return null
-    const supN = rows.filter(r => r.source === 'supply').length
-    const drnN = rows.filter(r => r.source === 'drainage').length
+    if (!baseRows.length) return null
+    const supN = baseRows.filter(r => r.source === 'supply').length
+    const drnN = baseRows.filter(r => r.source === 'drainage').length
     return buildBarDistOption({
       horizontal: true,
       items: [
@@ -340,7 +564,7 @@ export function Dispatch() {
         { name: '排水调度', value: drnN, color: '#8b5cf6' },
       ],
     })
-  }, [rows])
+  }, [baseRows])
 
   const move = async (o, toStatus, name) => {
     if (toStatus === 'issued') {
@@ -416,6 +640,7 @@ export function Dispatch() {
       <PlantSelect plants={plants} value={plantId} onChange={v => { setReviewPage(1); pick({ plantId: v }) }} />
       <label>起始 <input aria-label="复盘起始日期" type="date" value={from} onChange={e => { setFrom(e.target.value); setReviewPage(1) }} /></label>
       <label>截至 <input aria-label="复盘截至日期" type="date" value={to} onChange={e => { setTo(e.target.value); setReviewPage(1) }} /></label>
+      <Btn sm icon="file" disabled={!reviewRows.length} onClick={exportReviewCsv}>导出当前台账 CSV</Btn>
     </>}>
       {dateRangeInvalid && <div className="biz-alert biz-err" style={{ margin: '10px 16px 0' }}>起始日期不能晚于截至日期，请调整复盘筛选区间。</div>}
       {!reviews.data ? <Loading st={reviews} /> : <div className="bo-table-fit">
@@ -455,16 +680,34 @@ export function Dispatch() {
       <Select value={source} onChange={v => pick({ source: v })} all="供水 + 排水" options={[{ v: 'supply', n: '供水调度' }, { v: 'drainage', n: '排水调度' }]} />
       <PlantSelect plants={plants} value={plantId} onChange={v => pick({ plantId: v })} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="指令号/对象/指令内容" />
+      <Btn sm icon="file" disabled={!rows.length} onClick={exportDispatchCsv}>导出当前台账 CSV</Btn>
       <Btn sm onClick={refresh}>刷新</Btn>
     </>}>
+      <div className="bo-chips" aria-label="快捷状态与高优过滤">
+        <span className="bo-chip-lbl">快捷状态：</span>
+        {[['', '全部'], ['draft', '待下达'], ['issued', '已下达'], ['executing', '执行中'], ['done', '已完成']].map(([k, n]) => (
+          <button type="button" key={k || 'all'} className={'bo-chip' + (status === k ? ' bo-on' : '')} onClick={() => pick({ status: k })}>
+            <span>{n}</span>
+          </button>
+        ))}
+        <span className="bo-chip-lbl" style={{ marginLeft: 6 }}>聚焦：</span>
+        <button type="button" className={'bo-chip' + (urgent ? ' bo-on' : '')} onClick={() => setQs({ urgent: urgent ? '' : '1' })}>
+          <span>仅看高优或临期逾期</span>{d && <b>{urgentCount}</b>}
+        </button>
+      </div>
       {!d ? <Loading st={list} /> : <div className="bo-table-fit">
-        <Table rows={rows} rowKey="_k" selected={key} onRow={o => setQs({ id: o._k })} columns={[
+        {urgent && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>已开启「仅看高优或临期逾期」过滤：当前页 {baseRows.length} 条，命中 {rows.length} 条。</div>}
+        <Table rows={rows} rowKey="_k" selected={key}
+          empty={urgent ? '当前页暂无高优或临期逾期调度指令，可切换页码或取消过滤' : undefined}
+          emptyAct={urgent ? <Btn sm onClick={() => setQs({ urgent: '' })}>取消快捷过滤</Btn> : undefined}
+          onRow={o => setQs({ id: o._k })} columns={[
           { k: 'code', t: '指令号', w: 128 },
           { k: 'source', t: '来源', w: 90, r: o => <STag map={SRC} s={o.source} /> },
           { k: 'plantName', t: '厂站', w: 110 },
           { k: 'targetName', t: '调度对象', w: 132, r: o => <><div className="bo-ell" title={o.targetName}><b>{o.targetName}</b></div><div className="biz-muted bo-ell" style={{ fontSize: 12 }}>{o.targetType}</div></> },
           { k: 'command', t: '指令内容', r: o => <>{o.fromAi && <Tag c="purple">AI</Tag>} {o.command}</> },
           { k: 'status', t: '状态', w: 102, r: o => <STag map={DISP_ST} s={o.status} /> },
+          { k: 'sla', t: 'SLA 时效', w: 130, r: o => <SlaDeadlinePill item={o} now={now} closedStatuses={['done', 'rejected']} /> },
           { k: 'createdAt', t: '起草时间', w: 132, r: o => ts(o.createdAt) },
           { k: 'op', t: '操作', w: 136, r: o => <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} onClick={e => e.stopPropagation()}>
             {ops(o).map(([toStatus, n, , kd]) => <Btn key={toStatus} sm kind={kd} disabled={busy || (toStatus === 'issued' && commandChannel.data?.available !== true)} title={toStatus === 'issued' && commandChannel.data?.available !== true ? '命令通道未启用或尚未连接' : undefined} onClick={() => move(o, toStatus, n)}>{n}</Btn>)}</span> },
@@ -493,6 +736,7 @@ export function Dispatch() {
         <div><dt>厂站</dt><dd>{sel.plantName || '--'}</dd></div><div><dt>调度对象</dt><dd>{sel.targetName}（{sel.targetType || '--'}）</dd></div>
         <div><dt>起草人</dt><dd>{sel.issuer || '--'}</dd></div><div><dt>审核人</dt><dd>{sel.approver || '--'}</dd></div>
         <div><dt>执行人</dt><dd>{sel.executor || '--'}</dd></div><div><dt>更新时间</dt><dd>{ts(sel.updatedAt)}</dd></div>
+        <div className="biz-full"><dt>SLA 时效</dt><dd><SlaDeadlinePill item={sel} now={now} closedStatuses={['done', 'rejected']} /></dd></div>
         <div className="biz-full"><dt>指令内容</dt><dd>{sel.command}</dd></div>
         <div className="biz-full"><dt>调度依据</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{sel.reason || '--'}</dd></div>
       </dl>
