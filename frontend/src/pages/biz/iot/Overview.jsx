@@ -1,6 +1,7 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { http } from '../../../api'
-import { useLoad, Card, Tag, Btn, Loading, Empty, Table, Stat, BizChart, fmtT } from '../kit'
+import { useLoad, Card, Tag, Btn, Select, Loading, Empty, Table, Stat, BizChart, fmtT, toast, today } from '../kit'
+import { exportCsv, NUM_STYLE } from '../ReportMonthly'
 import { rateColor, pct, offlineText, LINK } from './format'
 import F4TsCard from './F4TsCard'
 import F4LinkStats from './F4LinkStats'
@@ -24,6 +25,10 @@ const rateNum = v => {
   const n = Number(v)
   return Number.isFinite(n) ? n : 0
 }
+
+const csvVal = v => (v == null || v === '' ? '--' : v)
+const csvRate = (v, idle = false) => (idle || v == null || v === '' || Number.isNaN(Number(v)) ? '--' : Number(v).toFixed(2))
+const adapterValidRate = r => (r?.received > 0 && r?.valid != null ? (Number(r.valid) / Number(r.received)) * 100 : null)
 
 // 三个率已是 0–100 的百分数。全为 0 时不画空坐标轴。
 const ratesAllZero = rows => (rows || []).every(x => rateNum(x.onlineRate) === 0 && rateNum(x.arrivalRate) === 0 && rateNum(x.validRate) === 0)
@@ -74,11 +79,11 @@ function CategoryDiagnostics({ rows, idle }) {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 12 }}>
           {metrics.map(({ label, value, denominator, basis }) => <div key={label} title={basis}>
-            <div className="biz-muted">{label}</div><b style={{ color: idle || !denominator || value == null ? '#64748b' : rateColor(value) }}>{idle ? '待机' : denominator && value != null ? pct(value) + '%' : '--'}</b>
-            <div className="biz-muted" style={{ marginTop: 4 }}>{basis}</div>
+            <div className="biz-muted">{label}</div><b style={{ ...NUM_STYLE, color: idle || !denominator || value == null ? '#64748b' : rateColor(value) }}>{idle ? '待机' : denominator && value != null ? pct(value) + '%' : '--'}</b>
+            <div className="biz-muted" style={{ ...NUM_STYLE, marginTop: 4 }}>{basis}</div>
           </div>)}
         </div>
-        <div className="biz-muted" style={{ marginTop: 10 }}>{!row ? '暂无该板块分类数据，请核对设备所属板块' : idle ? '实时链路未启用，暂不判定故障' : '离线 ' + Math.max(0, row.devices - row.online) + ' 台 · 缺报 ' + Math.max(0, row.expected - row.received) + ' 条 · 无效 ' + Math.max(0, row.received - row.valid) + ' 条'}</div>
+        <div className="biz-muted" style={{ ...NUM_STYLE, marginTop: 10 }}>{!row ? '暂无该板块分类数据，请核对设备所属板块' : idle ? '实时链路未启用，暂不判定故障' : '离线 ' + Math.max(0, row.devices - row.online) + ' 台 · 缺报 ' + Math.max(0, row.expected - row.received) + ' 条 · 无效 ' + Math.max(0, row.received - row.valid) + ' 条'}</div>
       </a>
     })}
   </div>
@@ -91,14 +96,112 @@ const linkTag = (s, idle = false) => {
 }
 
 export default function Overview() {
-  const ov = useLoad(() => http.get('/iot/overview', { params: { top: 24 } }), [])
+  const [win, setWin] = useState('day')
+  const [exporting, setExporting] = useState(false)
+  const ov = useLoad(() => http.get('/iot/overview', { params: win === '24h' ? { top: 24, window: '24h' } : { top: 24 } }), [win])
   const d = ov.data
   const iotIdle = d?.iotEnabled === false
   const offline = d?.offlineTop || []
+
+  const exportOverviewCsv = async () => {
+    if (!d || exporting) return
+    setExporting(true)
+    try {
+      const d24 = d.window === '24h' ? d : await http.get('/iot/overview', { params: { top: 50, window: '24h' } })
+      const idle24 = d24?.iotEnabled === false
+      const csvRows = [
+        [
+          '全网汇总(24h)',
+          '全部接入设备',
+          '--',
+          '--',
+          idle24 ? '待机' : '在线统计',
+          csvVal(d24.devices),
+          csvVal(d24.online),
+          csvVal(d24.expected),
+          csvVal(d24.received),
+          csvVal(d24.valid),
+          csvRate(d24.onlineRate, idle24),
+          csvRate(d24.arrivalRate, idle24),
+          csvRate(d24.validRate, idle24),
+          '--',
+          '--',
+        ],
+        ...(d24.adapters || []).map(a => {
+          const linkLabel = idle24 ? '待机' : (LINK[a.linkStatus]?.[0] || csvVal(a.linkStatus))
+          const validPct = adapterValidRate(a)
+          return [
+            '协议网关',
+            csvVal(a.name),
+            csvVal(a.plantName),
+            csvVal(a.protocol),
+            linkLabel,
+            csvVal(a.pointCount),
+            '--',
+            csvVal(a.expected),
+            csvVal(a.received),
+            csvVal(a.valid),
+            '--',
+            csvRate(a.arrivalRate, idle24 || !a.expected),
+            csvRate(validPct, idle24 || !a.received),
+            fmtT(a.lastHeartbeatAt || a.lastAt, true) || '--',
+            a.delaySec != null ? a.delaySec : '--',
+          ]
+        }),
+        ...(d24.byProduct || []).map(p => [
+          '按产品(24h)',
+          csvVal(p.name || p.k),
+          '--',
+          csvVal(p.k),
+          idle24 ? '待机' : '统计',
+          csvVal(p.devices),
+          csvVal(p.online),
+          csvVal(p.expected),
+          csvVal(p.received),
+          csvVal(p.valid),
+          csvRate(p.onlineRate, idle24),
+          csvRate(p.arrivalRate, idle24),
+          csvRate(p.validRate, idle24),
+          '--',
+          '--',
+        ]),
+        ...(d24.byCategory || []).map(c => [
+          '按板块(24h)',
+          csvVal(c.name || c.k),
+          csvVal(c.name),
+          csvVal(c.k),
+          idle24 ? '待机' : '统计',
+          csvVal(c.devices),
+          csvVal(c.online),
+          csvVal(c.expected),
+          csvVal(c.received),
+          csvVal(c.valid),
+          csvRate(c.onlineRate, idle24),
+          csvRate(c.arrivalRate, idle24),
+          csvRate(c.validRate, idle24),
+          '--',
+          '--',
+        ]),
+      ]
+      exportCsv(
+        `IoT协议网关与24h采集明细_${today()}.csv`,
+        ['明细类型', '名称', '所属厂站/板块', '协议/编码', '链路/状态', '设备/点位数', '在线数', '24h应到条数', '24h实收条数', '24h有效条数', '在线率(%)', '到达率(%)', '有效率(%)', '最后心跳', '延迟(秒)'],
+        csvRows,
+      )
+      toast.ok(`已导出 ${csvRows.length} 条协议网关与近 24h 明细`)
+    } catch (e) {
+      toast.err(e?.message || '导出近 24h 明细失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return <>
     <div className="iot-ov-hd">
       <h2 className="biz-page-t">接入总览</h2>
       <DemoTip text={d?.basis?.note || DEMO_FALLBACK} />
+      <Select value={win} onChange={setWin} aria-label="统计窗口" options={[{ v: 'day', n: '今日自然日' }, { v: '24h', n: '近 24 小时' }]} />
+      <Btn sm icon="file" loading={exporting} disabled={!d} onClick={exportOverviewCsv}>导出 CSV</Btn>
       <Btn sm icon="refresh" onClick={ov.reload}>刷新</Btn>
     </div>
     {!d ? <Loading st={ov} /> : <>
@@ -115,9 +218,9 @@ export default function Overview() {
             { k: 'name', t: '产品' },
             { k: 'devices', t: '设备', num: true },
             { k: 'online', t: '在线', num: true },
-            { k: 'onlineRate', t: '在线率', num: true, r: r => <span style={{ color: iotIdle ? '#64748b' : rateColor(r.onlineRate) }}>{iotIdle ? '待机' : `${pct(r.onlineRate)}%`}</span> },
-            { k: 'arrivalRate', t: '到报率', num: true, r: r => iotIdle ? '待机' : `${pct(r.arrivalRate)}%` },
-            { k: 'validRate', t: '有效率', num: true, r: r => iotIdle ? '待机' : `${pct(r.validRate)}%` },
+            { k: 'onlineRate', t: '在线率', num: true, r: r => <span style={{ ...NUM_STYLE, color: iotIdle ? '#64748b' : rateColor(r.onlineRate) }}>{iotIdle ? '待机' : `${pct(r.onlineRate)}%`}</span> },
+            { k: 'arrivalRate', t: '到报率', num: true, r: r => <span style={NUM_STYLE}>{iotIdle ? '待机' : `${pct(r.arrivalRate)}%`}</span> },
+            { k: 'validRate', t: '有效率', num: true, r: r => <span style={NUM_STYLE}>{iotIdle ? '待机' : `${pct(r.validRate)}%`}</span> },
           ]} />
         </Card>
         <Card title="按板块">
@@ -131,14 +234,14 @@ export default function Overview() {
       <div className="biz-grid2 iot-fit">
         <Card flush title="离线 Top" ext={<span className="biz-muted">从未上报在前，超出 8 条可滚动</span>}>
           {offline.length ? <Table rows={offline} rowKey="iotCode" maxH={TABLE_MAX} columns={[
-            { k: 'iotCode', t: '设备码' },
+            { k: 'iotCode', t: '设备码', r: r => <span style={NUM_STYLE}>{r.iotCode}</span> },
             { k: 'productName', t: '产品', r: r => r.productName || r.productKey },
             { k: 'plantName', t: '厂站', r: r => r.plantName || '--' },
-            { k: 'lastSeen', t: '最后上报', r: r => fmtT(r.lastSeen) },
-            { k: 'offlineSec', t: '离线时长', r: r => offlineText(r.offlineSec) },
+            { k: 'lastSeen', t: '最后上报', r: r => <span style={NUM_STYLE}>{fmtT(r.lastSeen)}</span> },
+            { k: 'offlineSec', t: '离线时长', num: true, r: r => <span style={NUM_STYLE}>{offlineText(r.offlineSec)}</span> },
           ]} /> : <Empty text="当前无离线设备" />}
         </Card>
-        <Card flush title="适配器状态">
+        <Card flush title="适配器状态" ext={<span className="biz-muted" style={NUM_STYLE}>共 {d.adapters.length} 条</span>}>
           <div className="iot-protocol-grid" aria-label="协议接入网关状态">{Object.entries((d.adapters || []).reduce((acc, item) => {
             const key = item.protocol || '未标注'
             const group = acc[key] || { total: 0, online: 0, latest: null }
@@ -146,15 +249,17 @@ export default function Overview() {
             if (!group.latest || String(item.lastHeartbeatAt || '') > String(group.latest)) group.latest = item.lastHeartbeatAt
             acc[key] = group; return acc
           }, {})).map(([protocol, item]) => <div className="iot-protocol-card" key={protocol} title={protocol + ' · ' + item.online + '/' + item.total + ' 在线'}>
-            <div><b>{protocol}</b><span className={item.online === item.total ? 'ok' : item.online ? 'warn' : 'bad'}>{iotIdle ? '待机' : item.online + '/' + item.total}</span></div>
-            <small>{iotIdle ? '实时链路未启用' : item.online === item.total ? '链路正常' : '需检查网关'} · {item.latest ? fmtT(item.latest, true) : '无心跳'}</small>
+            <div><b>{protocol}</b><span className={item.online === item.total ? 'ok' : item.online ? 'warn' : 'bad'} style={NUM_STYLE}>{iotIdle ? '待机' : item.online + '/' + item.total}</span></div>
+            <small style={NUM_STYLE}>{iotIdle ? '实时链路未启用' : item.online === item.total ? '链路正常' : '需检查网关'} · {item.latest ? fmtT(item.latest, true) : '无心跳'}</small>
           </div>)}</div>
           <Table rows={d.adapters} maxH={TABLE_MAX} empty="暂无适配器" columns={[
             { k: 'name', t: '适配器', r: r => <span className="iot-cell-clip" title={r.name}>{r.name || '--'}</span> },
             { k: 'plantName', t: '厂站', r: r => <span className="iot-cell-clip" title={r.plantName || '--'}>{r.plantName || '--'}</span> },
             { k: 'protocol', t: '协议' },
             { k: 'linkStatus', t: '链路', r: r => linkTag(r.linkStatus, iotIdle) },
-            { k: 'lastHeartbeatAt', t: '最后心跳', r: r => fmtT(r.lastHeartbeatAt, true) },
+            { k: 'arrivalRate', t: '到报率', num: true, r: r => <span style={NUM_STYLE}>{iotIdle || !r.expected ? '--' : `${pct(r.arrivalRate)}%`}</span> },
+            { k: 'validRate', t: '有效率', num: true, r: r => { const v = adapterValidRate(r); return <span style={NUM_STYLE}>{iotIdle || v == null ? '--' : `${pct(v)}%`}</span> } },
+            { k: 'lastHeartbeatAt', t: '最后心跳', r: r => <span style={NUM_STYLE}>{fmtT(r.lastHeartbeatAt, true)}</span> },
           ]} />
         </Card>
       </div>
