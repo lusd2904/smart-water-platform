@@ -1,120 +1,104 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import Map3D from '../../components/map3d/Map3D'
 import { addLineLayer, addPointLayer, bindInteraction, EMPTY_FC, escapeHtml, fc, pointFeature, setData, setVisible } from '../../components/map3d/layers'
 import { applyCity3DStyle } from '../../components/map3d/scene3d'
 import { useMap3D } from '../../components/map3d/useMap3D'
-import StormSimBar from '../../components/twin3d/StormSimBar'
-import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
 import { CaliberPopover } from '../../components/hud'
 import { crossdomainApi } from './api'
-import BusinessLinePanel, { SelectedNodeDeepLinks } from './BusinessLinePanel'
 import './crossdomain.css'
-
-function stormReadout(state) {
-  const preset = STORM_PRESETS.find(item => item.key === state.preset)
-  const label = preset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '大暴雨' : state.rainMmH >= 8 ? '中雨' : '晴天基准')
-  const tip = state.rainMmH >= 70 ? '全城联排情景，地图已切暴雨光照' : state.rainMmH >= 35 ? '暴雨光照与径流为本地情景' : state.rainMmH >= 8 ? '地图转阴，径流提示为本地情景' : '地图保持晴空，实况指标仍来自接口'
-  return label + ' · ' + Math.round(state.rainMmH) + ' mm/h · ' + tip
-}
-
-function StormCallout() {
-  const { state } = useStormSim()
-  if (!(Number(state?.rainMmH) > 0)) return null
-  return <div className="cd-storm-callout" role="status">本地暴雨推演 · {stormReadout(state)} · 不改写接口口径</div>
-}
 
 const NODE_COLORS = ['match', ['get', 'type'], 'source', '#58a6ff', 'raw_pump', '#38bdf8', 'water_plant', '#2dd4bf', 'user_zone', '#a78bfa', 'pumphouse', '#fbbf24', 'plant', '#22d3a6', 'pump', '#fb923c', 'storage', '#c084fc', 'cso', '#fb7185', 'outfall', '#f472b6', '#94a3b8']
 const NODE_NAMES = { source: '水源', raw_pump: '原水泵站', water_plant: '水厂', user_zone: '供水分区', pumphouse: '二供泵房', plant: '污水厂', pump: '排水泵站', storage: '调蓄池', cso: '溢流口', outfall: '排口' }
 const DOMAIN_NAMES = { supply: '供水', drainage: '排水' }
 const STATUS_NAMES = { normal: '正常', ok: '正常', running: '运行', standby: '备用', warn: '关注', warning: '告警', over: '超负荷', fault: '故障', offline: '离线', nodata: '无数据', unknown: '状态未接入', draft: '草稿', issued: '已下达', executing: '执行中', done: '已完成', rejected: '已驳回' }
 const ABNORMAL_STATES = new Set(['warning', 'warn', 'fault', 'over', 'offline'])
-const METRICS = { outputM3h: ['出厂流量', 'm³/h'], capacityM3h: ['设计能力', 'm³/h'], loadPct: ['负荷', '%'], intakeM3h: ['取水流量', 'm³/h'], levelM: ['水位', 'm'], supplyM3d: ['日供水', 'm³'], nightFlowM3h: ['夜间流量', 'm³/h'], users: ['用户', '户'], flowM3h: ['流量', 'm³/h'], tankPct: ['水箱液位', '%'], chlorineMgL: ['余氯', 'mg/L'], turbidityNTU: ['浊度', 'NTU'], inflowM3h: ['进水流量', 'm³/h'], pressureMPa: ['压力', 'MPa'], outputPressureMPa: ['出水压力', 'MPa'], lossRatePct: ['产销差', '%'] }
+const CHAIN_STAGES = [
+  { key: 'source', step: '01', label: '水源与取水', match: node => node.type === 'source' || node.type === 'raw_pump' },
+  { key: 'water_plant', step: '02', label: '制水与出厂', match: node => node.type === 'water_plant' },
+  { key: 'user_zone', step: '03', label: '管网与用户', match: node => node.type === 'user_zone' || node.type === 'pumphouse' },
+  { key: 'drainage', step: '04', label: '污水厂与排口', match: node => node.domain === 'drainage' },
+]
+const METRICS = {
+  outputM3h: ['出厂流量', 'm³/h'],
+  capacityM3h: ['设计能力', 'm³/h'],
+  loadPct: ['实时负荷', '%'],
+  intakeM3h: ['取水流量', 'm³/h'],
+  levelM: ['液位/水位', 'm'],
+  supplyM3d: ['日供水量', 'm³'],
+  nightFlowM3h: ['夜间流量', 'm³/h'],
+  users: ['服务用户', '户'],
+  flowM3h: ['实时流量', 'm³/h'],
+  tankPct: ['水箱液位', '%'],
+  chlorineMgL: ['余氯', 'mg/L'],
+  turbidityNTU: ['浊度', 'NTU'],
+  inflowM3h: ['进水流量', 'm³/h'],
+  pressureMPa: ['压力', 'MPa'],
+  outputPressureMPa: ['出水压力', 'MPa'],
+  lossRatePct: ['产销差', '%'],
+}
 const fmt = (value, digits = 0) => value != null && Number.isFinite(Number(value)) ? Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '—'
-const hasCoord = node => Number.isFinite(Number(node.lng)) && Number.isFinite(Number(node.lat)) && Math.abs(Number(node.lng)) <= 180 && Math.abs(Number(node.lat)) <= 90 && Number(node.lng) !== 0 && Number(node.lat) !== 0
+const hasCoord = node => Number.isFinite(Number(node?.lng)) && Number.isFinite(Number(node?.lat)) && Math.abs(Number(node.lng)) <= 180 && Math.abs(Number(node.lat)) <= 90 && Number(node.lng) !== 0 && Number(node.lat) !== 0
 const isAbnormalNode = (node, alertNames) => {
   const state = String(node?.status || '').toLowerCase()
-  return ABNORMAL_STATES.has(state) || node?.online === false || (alertNames?.has(node?.name) ?? false)
+  return ABNORMAL_STATES.has(state) || node?.online === false || (alertNames?.has(node?.name) ?? false) || (alertNames?.has(node?.code) ?? false)
 }
-const csvCell = value => {
-  const raw = value == null ? '' : String(value)
-  return /[",\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw
+const normalizeKey = value => String(value || '').trim().toLowerCase()
+
+function nodeSourceLabel(source) {
+  if (source === 'demo') return '演示数据'
+  if (source === 'real') return '数据库测点'
+  return source || '数据源未标注'
 }
-const formatNodeMetrics = node => Object.entries(node?.metrics || {})
-  .filter(([, value]) => value != null && value !== '')
-  .map(([key, value]) => {
-    const meta = METRICS[key]
-    const label = meta ? meta[0] : key
-    const unit = meta?.[1] ? ` ${meta[1]}` : ''
-    const rendered = typeof value === 'number' && Number.isFinite(value) ? Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : String(value)
-    return `${label}: ${rendered}${unit}`
-  }).join('；')
 
-function downloadCrossdomainCsv({ data, nodes, balance, counts, visible, onlyAbnormal, alerts, alertNames }) {
-  const activeDomains = ['supply', 'drainage'].filter(d => visible[d])
-  const domainLabel = activeDomains.length === 2 ? '供水+排水' : activeDomains.length === 1 ? DOMAIN_NAMES[activeDomains[0]] : '全部隐藏（导出全量）'
-  const domainNodes = activeDomains.length ? nodes.filter(n => visible[n.domain]) : nodes
-  const scopedNodes = onlyAbnormal ? domainNodes.filter(n => isAbnormalNode(n, alertNames)) : domainNodes
-  const scopedAlerts = activeDomains.length ? alerts.filter(a => visible[a.domain]) : alerts
-  const lines = []
-  const pushRow = cols => lines.push(cols.map(csvCell).join(','))
+function nodePrimarySummary(node) {
+  const metrics = node?.metrics || {}
+  if (Number.isFinite(Number(metrics.loadPct))) return `负荷 ${fmt(metrics.loadPct, 1)}%`
+  if (Number.isFinite(Number(metrics.outputM3h))) return `出厂 ${fmt(metrics.outputM3h, 0)} m³/h`
+  if (Number.isFinite(Number(metrics.inflowM3h))) return `进水 ${fmt(metrics.inflowM3h, 0)} m³/h`
+  if (Number.isFinite(Number(metrics.tankPct))) return `水箱 ${fmt(metrics.tankPct, 0)}%`
+  if (Number.isFinite(Number(metrics.levelM))) return `水位 ${fmt(metrics.levelM, 2)} m`
+  if (Number.isFinite(Number(metrics.intakeM3h))) return `取水 ${fmt(metrics.intakeM3h, 0)} m³/h`
+  if (Number.isFinite(Number(metrics.supplyM3d))) return `日供 ${fmt(metrics.supplyM3d, 0)} m³`
+  return NODE_NAMES[node?.type] || '厂站节点'
+}
 
-  pushRow(['# 区块一：水量平衡与全链态势汇总'])
-  pushRow(['指标项', '数值', '单位', '口径与备注'])
-  pushRow(['数据更新时间', data?.asOf ? new Date(data.asOf).toLocaleString('zh-CN') : '—', '', '跨域只读态势'])
-  pushRow(['当前导出域范围', domainLabel, '', onlyAbnormal ? '已开启「仅看告警/异常」过滤' : '全部状态节点'])
-  pushRow(['供水量', balance.supplyM3h ?? '', 'm³/h', `供水负荷 ${fmt(balance.supplyLoadPct, 1)}%`])
-  pushRow(['供水设计能力', balance.supplyCapacityM3h ?? '', 'm³/h', '供水厂设计能力折算'])
-  pushRow(['污水进水量', balance.wastewaterM3h ?? '', 'm³/h', `厂网负荷 ${fmt(balance.wastewaterLoadPct, 1)}%`])
-  pushRow(['污水设计能力', balance.wastewaterCapacityM3h ?? '', 'm³/h', '污水厂设计能力'])
-  pushRow(['污水/供水参考比例', balance.wastewaterSupplyRatioPct ?? '', '%', balance.note || '比例非闭合水量平衡'])
-  pushRow(['在线状态节点', counts.known ? `${counts.online}/${counts.known}` : '—', '个', `范围总节点 ${counts.total} 个`])
-  lines.push('')
+function findLinkedNode(nodes, { domain, targetName, kind }) {
+  if (!nodes.length) return { node: null, exact: false }
+  const scoped = domain ? nodes.filter(node => node.domain === domain) : nodes
+  const pool = scoped.length ? scoped : nodes
+  const needle = normalizeKey(targetName)
 
-  pushRow(['# 区块二：当前域内节点态势明细'])
-  pushRow(['节点ID', '节点名称', '节点类型', '所属域', '运行状态', '在线状态', '数据来源', '实测关键指标', '经度', '纬度', '数据时间'])
-  for (const node of scopedNodes) {
-    const statusKey = String(node.status || 'unknown').toLowerCase()
-    const onlineLabel = node.online === true ? '在线' : node.online === false ? '离线' : '未接入'
-    const sourceLabel = node.dataSource === 'demo' ? '演示数据' : node.dataSource === 'real' ? '数据库测点' : (node.dataSource || '未标注')
-    pushRow([
-      node.id,
-      node.name || '未命名节点',
-      NODE_NAMES[node.type] || node.type || '厂站节点',
-      DOMAIN_NAMES[node.domain] || node.domain || '—',
-      STATUS_NAMES[statusKey] || node.status || '状态未接入',
-      onlineLabel,
-      sourceLabel,
-      formatNodeMetrics(node) || '—',
-      hasCoord(node) ? node.lng : '',
-      hasCoord(node) ? node.lat : '',
-      node.dataTs || '',
-    ])
-  }
-  lines.push('')
-
-  pushRow(['# 区块三：当前域内告警摘要'])
-  pushRow(['所属域', '告警类别', '对象名称', '告警描述', '数据来源'])
-  for (const item of scopedAlerts) {
-    pushRow([
-      DOMAIN_NAMES[item.domain] || item.domain || '—',
-      item.kind || '—',
-      item.object || '—',
-      item.text || '—',
-      item.source === 'demo' ? '演示' : '测点',
-    ])
+  if (needle) {
+    const exact = pool.find(node => [node.name, node.code, node.id, node.sourceId].some(v => normalizeKey(v) === needle))
+    if (exact) return { node: exact, exact: true }
+    const fuzzy = pool.find(node => {
+      const hay = [node.name, node.code, node.id].map(normalizeKey).filter(Boolean)
+      return hay.some(item => item.includes(needle) || needle.includes(item))
+    })
+    if (fuzzy) return { node: fuzzy, exact: true }
   }
 
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `跨域水循环态势_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const preferredTypes = kind === '溢流风险'
+    ? ['cso', 'outfall', 'pump', 'plant']
+    : kind === '厂站负荷'
+      ? ['plant', 'pump', 'storage']
+      : kind === '水源'
+        ? ['source', 'raw_pump', 'water_plant']
+        : kind === '二供泵房'
+          ? ['pumphouse', 'water_plant']
+          : kind === '漏损关注'
+            ? ['user_zone', 'water_plant']
+            : domain === 'supply'
+              ? ['water_plant', 'source', 'pumphouse', 'user_zone']
+              : ['plant', 'pump', 'storage', 'cso', 'outfall']
+
+  for (const type of preferredTypes) {
+    const candidate = pool.find(node => node.type === type && hasCoord(node)) || pool.find(node => node.type === type)
+    if (candidate) return { node: candidate, exact: false }
+  }
+  const fallback = pool.find(hasCoord) || pool[0] || null
+  return { node: fallback, exact: false }
 }
 
 function pointCollection(nodes, domain, alertNames) {
@@ -189,7 +173,7 @@ function NetworkMap({ data, visible, onlyAbnormal, alertNames, selectedId, onPic
     if (!m.ready || !data?.nodes?.length || fittedRef.current === fitKey) return
     const coords = data.nodes.filter(hasCoord).map(node => [Number(node.lng), Number(node.lat)])
     if (coords.length) {
-      m.fitPoints(coords, { pad: [96, 310, 188, 310], maxZoom: 11.5 })
+      m.fitPoints(coords, { pad: [96, 310, 148, 310], maxZoom: 11.5 })
       fittedRef.current = fitKey
     }
   }, [m.ready, data, fitKey])
@@ -208,8 +192,6 @@ function StatusTag({ value }) {
 }
 
 export default function Crossdomain() {
-  const navigate = useNavigate()
-  const location = useLocation()
   const { ver } = useApp()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -217,23 +199,17 @@ export default function Crossdomain() {
   const [refresh, setRefresh] = useState(0)
   const [visible, setVisible] = useState({ supply: true, drainage: true })
   const [selected, setSelected] = useState(null)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [focusContext, setFocusContext] = useState(null)
+  const [nodeDomainFilter, setNodeDomainFilter] = useState('all')
+  const [activeStage, setActiveStage] = useState(null)
   const [onlyAbnormal, setOnlyAbnormal] = useState(false)
   const [legendOpen, setLegendOpen] = useState(false)
-  const [businessLineOpen, setBusinessLineOpen] = useState(() => new URLSearchParams(location.search).get('bizline') === '1')
-  const [businessScenario, setBusinessScenario] = useState(() => new URLSearchParams(location.search).get('scenario') || 'storm')
-  const [businessStep, setBusinessStep] = useState(() => Math.max(0, Number(new URLSearchParams(location.search).get('step') || 1) - 1))
   const mapFocusRef = useRef(null)
-  useEffect(() => {
-    const params = new URLSearchParams(location.search)
-    if (params.get('bizline') === '1') setBusinessLineOpen(true)
-    if (params.get('scenario')) setBusinessScenario(params.get('scenario'))
-    if (params.get('step')) setBusinessStep(Math.max(0, Number(params.get('step')) - 1))
-  }, [location.search])
+
   useEffect(() => {
     const controller = new AbortController()
     let active = true, pending = false
-    setData(null); setSelected(null); setLoading(true); setError('')
+    setData(null); setSelected(null); setFocusContext(null); setLoading(true); setError('')
     const load = async () => {
       if (pending) return
       pending = true
@@ -252,42 +228,101 @@ export default function Crossdomain() {
   const alerts = data?.alerts || []
   const orders = data?.dispatchOrders || []
   const balance = data?.balance || {}
-  const counts = useMemo(() => ({ total: nodes.length, known: nodes.filter(n => n.online !== null && n.online !== undefined).length, online: nodes.filter(n => n.online === true).length }), [nodes])
+  const counts = useMemo(() => ({
+    total: nodes.length,
+    known: nodes.filter(n => n.online !== null && n.online !== undefined).length,
+    online: nodes.filter(n => n.online === true).length,
+  }), [nodes])
   const alertNames = useMemo(() => new Set(alerts.map(a => a.object).filter(Boolean)), [alerts])
   const abnormalNodes = useMemo(() => nodes.filter(n => isAbnormalNode(n, alertNames)), [nodes, alertNames])
-  const trimmedQuery = searchQuery.trim().toLowerCase()
-  const jumpNodes = useMemo(() => {
-    const base = onlyAbnormal ? abnormalNodes : nodes
-    if (!trimmedQuery) return onlyAbnormal ? base : []
-    return base.filter(node => {
-      const hay = [
-        node.name,
-        node.type,
-        NODE_NAMES[node.type],
-        node.domain,
-        DOMAIN_NAMES[node.domain],
-        node.code,
-        node.id,
-      ].filter(Boolean).join(' ').toLowerCase()
-      return hay.includes(trimmedQuery)
-    })
-  }, [nodes, abnormalNodes, onlyAbnormal, trimmedQuery])
-  const showJumpList = Boolean(trimmedQuery) || onlyAbnormal
-  const selectedNode = selected && nodes.find(node => node.id === selected.id)
-  const selectedMetrics = selectedNode ? Object.entries(selectedNode.metrics || {}).filter(([key, value]) => METRICS[key] && value != null).slice(0, 3) : []
 
-  const focusNode = node => {
+  const filteredNodes = useMemo(() => {
+    const stageRule = activeStage ? CHAIN_STAGES.find(item => item.key === activeStage) : null
+    return nodes.filter(node => {
+      if (nodeDomainFilter !== 'all' && node.domain !== nodeDomainFilter) return false
+      if (stageRule && !stageRule.match(node)) return false
+      if (onlyAbnormal && !isAbnormalNode(node, alertNames)) return false
+      return true
+    })
+  }, [nodes, nodeDomainFilter, activeStage, onlyAbnormal, alertNames])
+
+  const selectedNode = selected && nodes.find(node => node.id === selected.id)
+  const selectedMetrics = selectedNode
+    ? Object.entries(selectedNode.metrics || {}).filter(([key, value]) => METRICS[key] && value != null && value !== '')
+    : []
+  const selectedLoadPct = selectedNode && Number.isFinite(Number(selectedNode.metrics?.loadPct))
+    ? Number(selectedNode.metrics.loadPct)
+    : selectedNode && Number.isFinite(Number(selectedNode.metrics?.tankPct))
+      ? Number(selectedNode.metrics.tankPct)
+      : null
+  const selectedLoadLabel = selectedNode && Number.isFinite(Number(selectedNode.metrics?.loadPct))
+    ? '节点实时负荷'
+    : '水箱实时液位'
+  const domainLoadPct = selectedNode?.domain === 'supply'
+    ? balance.supplyLoadPct
+    : selectedNode?.domain === 'drainage'
+      ? balance.wastewaterLoadPct
+      : null
+
+  const focusNode = (node, context = null) => {
     if (!node) return
     setSelected(node)
+    setFocusContext(context)
     if (node.domain && !visible[node.domain]) {
       setVisible(v => ({ ...v, [node.domain]: true }))
+    }
+    if (onlyAbnormal && !isAbnormalNode(node, alertNames)) {
+      setOnlyAbnormal(false)
     }
     mapFocusRef.current?.(node)
   }
 
-  const handleExportCsv = () => {
-    if (!data) return
-    downloadCrossdomainCsv({ data, nodes, balance, counts, visible, onlyAbnormal, alerts, alertNames })
+  const handleMapPick = props => {
+    const matched = nodes.find(node => node.id === props?.id)
+    if (matched) focusNode(matched, null)
+  }
+
+  const handleStageClick = stage => {
+    const next = activeStage === stage.key ? null : stage.key
+    setActiveStage(next)
+    if (next) {
+      setNodeDomainFilter('all')
+      const stageNodes = nodes.filter(stage.match)
+      const target = stageNodes.find(hasCoord) || stageNodes[0]
+      if (target) {
+        focusNode(target, {
+          key: `stage:${stage.key}`,
+          badge: `${stage.step} ${stage.label}`,
+          summary: `当前环节共 ${stageNodes.length} 个厂站与设施节点`,
+        })
+      }
+    }
+  }
+
+  const handleAlertClick = (item, index) => {
+    const { node, exact } = findLinkedNode(nodes, { domain: item.domain, targetName: item.object, kind: item.kind })
+    if (!node) return
+    focusNode(node, {
+      key: `alert:${index}`,
+      tone: 'alert',
+      badge: `告警聚焦 · ${item.kind || '异常'}`,
+      summary: exact
+        ? `${item.object ? `${item.object}：` : ''}${item.text || '需要关注'}`
+        : `未找到同名坐标点，已聚焦同域代表厂站（原告警：${item.object || item.kind} · ${item.text || '需要关注'}）`,
+    })
+  }
+
+  const handleOrderClick = (order, index) => {
+    const { node, exact } = findLinkedNode(nodes, { domain: order.domain, targetName: order.name || order.code })
+    if (!node) return
+    focusNode(node, {
+      key: `order:${index}`,
+      tone: 'order',
+      badge: `调度聚焦 · ${DOMAIN_NAMES[order.domain] || '跨域'}`,
+      summary: exact
+        ? `${order.name || order.code || '调度任务'}：${order.command || '只读调度摘要'}`
+        : `未找到同名坐标点，已聚焦同域代表厂站（调度单：${order.name || order.code || '调度任务'} · ${order.command || '只读摘要'}）`,
+    })
   }
 
   return <div className="cd-page hud-stage">
@@ -297,19 +332,15 @@ export default function Crossdomain() {
       onlyAbnormal={onlyAbnormal}
       alertNames={alertNames}
       selectedId={selectedNode?.id || null}
-      onPick={setSelected}
+      onPick={handleMapPick}
       fitKey={ver}
       mapFocusRef={mapFocusRef}
     />
     <header className="cd-header">
       <div className="cd-title"><span className="cd-mark">水</span><div><h1>供排水全链态势</h1><p>水源 · 水厂 · 供水管网 · 用户 · 污水厂 · 排口</p></div></div>
       <div className="cd-meta"><span className="cd-live"><i />跨域只读态势</span><span className="cd-demo">供水演示</span><span className="cd-mixed">排水测点 / 估算混合</span><span className="cd-time">更新于 {data?.asOf ? new Date(data.asOf).toLocaleTimeString('zh-CN') : '—'}</span></div>
-      <nav className="cd-actions" aria-label="驾驶舱快捷入口">
+      <nav className="cd-actions" aria-label="全城图层切换">
         <div className="cd-layers">{[['supply', '供水'], ['drainage', '排水']].map(([key, label]) => <button type="button" key={key} className={visible[key] ? 'active' : ''} aria-pressed={visible[key]} onClick={() => setVisible(v => ({ ...v, [key]: !v[key] }))}><i className={key} />{label}</button>)}</div>
-        <button type="button" className="cd-link-btn cd-export-btn" disabled={!data} onClick={handleExportCsv}>导出跨域态势 CSV</button>
-        <button type="button" className="cd-link-btn" onClick={() => setBusinessLineOpen(true)}>全平台业务线</button>
-        <button className="cd-link-btn" onClick={() => navigate('/supply/dispatch')}>供水调度 ↗</button>
-        <button className="cd-link-btn" onClick={() => navigate('/drainage/dispatch')}>排水调度 ↗</button>
       </nav>
     </header>
 
@@ -319,58 +350,10 @@ export default function Crossdomain() {
         <div className="cd-panel-head-r">
           <CaliberPopover label="口径" title="跨域数据口径与来源" width={224} align="right" tone="warn">
             <p><b>比例口径：</b>{balance.note || '供水与污水统计范围和时间覆盖不同，比例仅作态势参考。'}（比例非闭合水量平衡）</p>
-            <p><b>数据来源：</b>供水为 ext_seed 演示数据；排水复用监测库、拓扑与既有估算，现场采集链路未核验。未关联的跨域关系不补画。</p>
+            <p><b>数据源：</b>供水为 ext_seed 演示数据；排水复用监测库、拓扑与既有估算，现场采集链路未核验。未关联的跨域关系不补画。</p>
           </CaliberPopover>
           <span className="cd-scope">{counts.total} 节点</span>
         </div>
-      </div>
-      <div className="cd-search-box" role="search" aria-label="厂站与设施节点快搜">
-        <div className="cd-search-row">
-          <input
-            type="search"
-            className="cd-search-input"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="搜厂站/设施/类型/供排水…"
-            aria-label="搜索厂站或设施节点"
-          />
-          {searchQuery && (
-            <button type="button" className="cd-search-clear" aria-label="清空搜索" onClick={() => setSearchQuery('')}>×</button>
-          )}
-        </div>
-        <div className="cd-filter-row">
-          <button
-            type="button"
-            className={'cd-filter-pill' + (onlyAbnormal ? ' active' : '')}
-            aria-pressed={onlyAbnormal}
-            onClick={() => setOnlyAbnormal(v => !v)}
-          >
-            <i />仅看告警/异常 <b>{abnormalNodes.length}</b>
-          </button>
-          {showJumpList && <span className="cd-jump-count">命中 {jumpNodes.length}</span>}
-        </div>
-        {showJumpList && (
-          <div className="cd-search-results" role="list" aria-label={onlyAbnormal ? '异常节点快跳列表' : '节点搜索结果'}>
-            {jumpNodes.length ? jumpNodes.slice(0, 24).map(node => (
-              <button
-                type="button"
-                role="listitem"
-                key={node.id}
-                className={'cd-jump-item' + (selectedNode?.id === node.id ? ' active' : '')}
-                onClick={() => focusNode(node)}
-              >
-                <i className={node.domain === 'supply' ? 'supply' : 'drainage'} />
-                <span>
-                  <b>{node.name}</b>
-                  <small>{NODE_NAMES[node.type] || node.type || '节点'} · {DOMAIN_NAMES[node.domain] || node.domain}</small>
-                </span>
-                <StatusTag value={node.status} />
-              </button>
-            )) : (
-              <div className="cd-jump-empty">{onlyAbnormal ? '当前范围暂无异常节点' : '未匹配到厂站或设施节点'}</div>
-            )}
-          </div>
-        )}
       </div>
       <div className="cd-metrics">
         <Metric label="供水量" value={fmt(balance.supplyM3h)} unit="m³/h" tone="blue" note={'负荷 ' + fmt(balance.supplyLoadPct, 1) + '%'} />
@@ -378,39 +361,187 @@ export default function Crossdomain() {
         <Metric label="污水 / 供水" value={fmt(balance.wastewaterSupplyRatioPct, 1)} unit="%" tone="violet" note="跨域参考比例" />
         <Metric label="在线状态" value={counts.known ? counts.online + '/' + counts.known : '—'} unit={counts.known ? '已知节点' : ''} tone="green" note="已接入状态节点" />
       </div>
-      <div className="cd-chain">{[['01', '水源与取水', 'source'], ['02', '制水与出厂', 'water_plant'], ['03', '管网与用户', 'user_zone'], ['04', '污水厂与排口', 'plant']].map(([step, label, type]) => <div className="cd-chain-row" key={step}><b>{step}</b><span>{label}</span><strong>{nodes.filter(n => n.type === type || (type === 'plant' && n.domain === 'drainage')).length}</strong><i /></div>)}</div>
+      <div className="cd-chain" role="group" aria-label="全链环节聚焦">
+        {CHAIN_STAGES.map(stage => {
+          const count = nodes.filter(stage.match).length
+          const isActive = activeStage === stage.key
+          return (
+            <button
+              type="button"
+              className={'cd-chain-row' + (isActive ? ' active' : '')}
+              key={stage.step}
+              aria-pressed={isActive}
+              onClick={() => handleStageClick(stage)}
+            >
+              <b>{stage.step}</b>
+              <span>{stage.label}</span>
+              <strong>{count}</strong>
+              <i />
+            </button>
+          )
+        })}
+      </div>
+      <div className="cd-node-directory">
+        <div className="cd-filter-row">
+          <div className="cd-domain-tabs" role="tablist" aria-label="节点域筛选">
+            {[['all', '全部'], ['supply', '供水'], ['drainage', '污水/排水']].map(([key, label]) => (
+              <button
+                type="button"
+                role="tab"
+                key={key}
+                aria-selected={nodeDomainFilter === key}
+                className={nodeDomainFilter === key ? 'active' : ''}
+                onClick={() => { setNodeDomainFilter(key); setActiveStage(null) }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={'cd-filter-pill' + (onlyAbnormal ? ' active' : '')}
+            aria-pressed={onlyAbnormal}
+            onClick={() => setOnlyAbnormal(v => !v)}
+          >
+            <i />异常 <b>{abnormalNodes.length}</b>
+          </button>
+        </div>
+        <div className="cd-node-list" role="list" aria-label="厂站与设施空间联动列表">
+          {filteredNodes.length ? filteredNodes.slice(0, 36).map(node => (
+            <button
+              type="button"
+              role="listitem"
+              key={node.id}
+              className={'cd-jump-item' + (selectedNode?.id === node.id ? ' active' : '')}
+              onClick={() => focusNode(node, null)}
+            >
+              <i className={node.domain === 'supply' ? 'supply' : 'drainage'} />
+              <span>
+                <b>{node.name}</b>
+                <small>{NODE_NAMES[node.type] || node.type || '节点'} · {nodePrimarySummary(node)}</small>
+              </span>
+              <StatusTag value={node.status} />
+            </button>
+          )) : (
+            <div className="cd-jump-empty">{onlyAbnormal ? '当前筛选范围暂无异常节点' : '当前筛选范围暂无厂站节点'}</div>
+          )}
+        </div>
+      </div>
       <div className="cd-panel-foot-slim"><span className="cd-demo">供水：演示</span><span>比例非闭合水量平衡</span></div>
     </aside>
 
     <aside className="cd-right cd-panel">
       <div className="cd-panel-head"><div><small>当前关注</small><h2>告警摘要</h2></div><span className={alerts.length ? 'cd-count alert' : 'cd-count'}>{alerts.length}</span></div>
-      {loading && !data ? <div className="cd-empty compact">正在读取当前组织范围…</div> : error && !data ? <div className="cd-empty compact"><b>暂时无法加载</b><span>{error}</span><button onClick={() => setRefresh(v => v + 1)}>重新加载</button></div> : alerts.length ? <div className="cd-list">{alerts.slice(0, 6).map((item, index) => <button type="button" className="cd-alert" key={item.domain + item.kind + index} onClick={() => navigate(item.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch')}><i className={item.domain === 'supply' ? 'supply' : 'drainage'} /><span><b>{item.object || item.kind}</b><small>{item.text}</small></span><em>{item.source === 'demo' ? '演示' : '测点'}</em></button>)}</div> : <div className="cd-empty compact"><b>当前范围暂无告警</b><span>告警由供水与排水只读接口汇总</span></div>}
+      {loading && !data ? (
+        <div className="cd-empty compact">正在读取当前组织范围…</div>
+      ) : error && !data ? (
+        <div className="cd-empty compact"><b>暂时无法加载</b><span>{error}</span><button type="button" onClick={() => setRefresh(v => v + 1)}>重新加载</button></div>
+      ) : alerts.length ? (
+        <div className="cd-list">
+          {alerts.slice(0, 6).map((item, index) => (
+            <button
+              type="button"
+              className={'cd-alert' + (focusContext?.key === `alert:${index}` ? ' active' : '')}
+              key={item.domain + item.kind + index}
+              onClick={() => handleAlertClick(item, index)}
+            >
+              <i className={item.domain === 'supply' ? 'supply' : 'drainage'} />
+              <span><b>{item.object || item.kind}</b><small>{item.text}</small></span>
+              <em>{item.source === 'demo' ? '演示' : '测点'}</em>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="cd-empty compact"><b>当前范围暂无告警</b><span>告警由供水与排水只读接口汇总</span></div>
+      )}
       {error && data && <p className="cd-footnote" role="status">刷新失败，保留上次态势：{error}</p>}
       <div className="cd-divider" />
       <div className="cd-panel-head"><div><small>运行指挥</small><h2>调度单摘要</h2></div><span className="cd-count">{orders.length}</span></div>
-      {orders.length ? <div className="cd-list cd-orders">{orders.slice(0, 5).map((order, index) => <button type="button" className="cd-order" key={order.domain + order.id + index} onClick={() => navigate(order.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch')}><span className={'cd-order-domain ' + order.domain}>{order.domain === 'supply' ? '供' : '排'}</span><span className="cd-order-main"><b>{order.name || order.code || '调度任务'}</b><small>{order.command || order.code || '只读摘要'}</small></span><StatusTag value={order.status} /></button>)}</div> : <div className="cd-empty compact"><b>暂无调度单</b><span>供水与排水驾驶舱可查看调度态势</span></div>}
+      {orders.length ? (
+        <div className="cd-list cd-orders">
+          {orders.slice(0, 5).map((order, index) => (
+            <button
+              type="button"
+              className={'cd-order' + (focusContext?.key === `order:${index}` ? ' active' : '')}
+              key={order.domain + order.id + index}
+              onClick={() => handleOrderClick(order, index)}
+            >
+              <span className={'cd-order-domain ' + order.domain}>{order.domain === 'supply' ? '供' : '排'}</span>
+              <span className="cd-order-main"><b>{order.name || order.code || '调度任务'}</b><small>{order.command || order.code || '只读摘要'}</small></span>
+              <StatusTag value={order.status} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="cd-empty compact"><b>暂无调度单</b><span>当前组织范围暂无运行调度单</span></div>
+      )}
     </aside>
 
     {data && nodes.length === 0 && <div className="cd-empty-map"><b>当前组织范围暂无厂站或管网数据</b><span>切换组织范围，或稍后刷新态势数据。</span></div>}
+
     {selectedNode && (
-      <div className="cd-node-card">
+      <section className="cd-node-card" aria-label="节点只读详情与实时负荷">
         <div className="cd-node-head">
-          <button type="button" aria-label="关闭节点信息" onClick={() => setSelected(null)}>×</button>
-          <small>{NODE_NAMES[selectedNode.type] || '厂站节点'}</small>
-          <b>{selectedNode.name}</b>
-          <StatusTag value={selectedNode.status} />
-          {selectedMetrics.map(([key, value]) => <span key={key}>{METRICS[key][0]} {fmt(value, 1)} {METRICS[key][1]}</span>)}
-          <span>{selectedNode.dataSource === 'demo' ? '演示数据' : selectedNode.dataSource === 'real' ? '数据库测点' : '数据源未标注'}</span>
+          <div className="cd-node-title">
+            <span className={'cd-node-domain ' + (selectedNode.domain === 'supply' ? 'supply' : 'drainage')}>
+              {DOMAIN_NAMES[selectedNode.domain] || '跨域'}
+            </span>
+            <small>{NODE_NAMES[selectedNode.type] || '厂站节点'}</small>
+            <b>{selectedNode.name}</b>
+          </div>
+          <div className="cd-node-head-r">
+            <StatusTag value={selectedNode.status} />
+            <button type="button" aria-label="关闭节点信息" onClick={() => { setSelected(null); setFocusContext(null) }}>×</button>
+          </div>
         </div>
-        <div className="cd-node-actions">
-          <SelectedNodeDeepLinks node={selectedNode} />
-          <button type="button" className="cd-node-cockpit-btn" onClick={() => navigate(selectedNode.domain === 'supply' ? '/supply/dispatch' : '/drainage/dispatch')}>查看驾驶舱 ↗</button>
+
+        {focusContext?.summary && (
+          <div className={'cd-node-context ' + (focusContext.tone || '')}>
+            <strong>{focusContext.badge}</strong>
+            <span>{focusContext.summary}</span>
+          </div>
+        )}
+
+        <div className="cd-node-load">
+          <div className="cd-node-load-row">
+            <span>{selectedLoadPct != null ? selectedLoadLabel : `${DOMAIN_NAMES[selectedNode.domain] || '系统'}域整体负荷参考`}</span>
+            <strong>
+              {selectedLoadPct != null
+                ? `${fmt(selectedLoadPct, 1)}%`
+                : domainLoadPct != null
+                  ? `${fmt(domainLoadPct, 1)}%`
+                  : '—'}
+            </strong>
+          </div>
+          <div className="cd-load-track" role="presentation">
+            <i
+              className={(selectedLoadPct ?? domainLoadPct ?? 0) >= 85 ? 'warn' : selectedNode.domain === 'supply' ? 'supply' : 'drainage'}
+              style={{ width: `${Math.max(0, Math.min(100, Number(selectedLoadPct ?? domainLoadPct ?? 0)))}%` }}
+            />
+          </div>
         </div>
-      </div>
+
+        {selectedMetrics.length > 0 && (
+          <div className="cd-node-metrics">
+            {selectedMetrics.slice(0, 6).map(([key, value]) => (
+              <div className="cd-node-metric" key={key}>
+                <span>{METRICS[key][0]}</span>
+                <strong>{fmt(value, key.includes('Pct') || key.includes('MPa') || key.includes('MgL') || key.includes('NTU') ? 2 : 1)}<small>{METRICS[key][1]}</small></strong>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="cd-node-meta">
+          <span>数据源：{nodeSourceLabel(selectedNode.dataSource)}</span>
+          <span>在线：{selectedNode.online === true ? '在线' : selectedNode.online === false ? '离线' : '未接入'}</span>
+          {selectedNode.dataTs && <span>时间：{new Date(selectedNode.dataTs).toLocaleTimeString('zh-CN')}</span>}
+          {!hasCoord(selectedNode) && <span className="warn">暂无空间坐标</span>}
+        </div>
+      </section>
     )}
-    <BusinessLinePanel open={businessLineOpen} onClose={() => setBusinessLineOpen(false)} ver={ver} initialScenario={businessScenario} initialStep={businessStep} />
+
     <div className="cd-center-dock">
-      <StormCallout />
       <div className="cd-dock-row">
         <div className="cd-compare" aria-label="供排水实况对比">
           <span>供水<strong>{fmt(balance.supplyM3h)}</strong><small>m³/h</small></span>
@@ -418,13 +549,7 @@ export default function Crossdomain() {
           <span>污水/供水<strong>{fmt(balance.wastewaterSupplyRatioPct, 1)}</strong><small>%</small></span>
           <em>接口实况</em>
           <button type="button" className={'cd-legend-btn' + (legendOpen ? ' on' : '')} aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{legendOpen ? '收起图例' : '图例'}</button>
-          <CaliberPopover label="推演说明" title="本地暴雨推演说明" direction="up" align="center" width={320}>
-            <p>本地暴雨一体化推演（非现场远控）：切换暴雨档位仅联动三维地图光照与本地径流情景提示，不改写供排水接口实况口径。</p>
-          </CaliberPopover>
           {legendOpen && <div className="cd-legend-pop" role="list"><span><i className="supply" />供水与用户</span><span><i className="drainage" />排水与厂站</span><span>点色区分设施类型</span></div>}
-        </div>
-        <div className="cd-storm">
-          <StormSimBar scope="city" compact defaultCollapsed />
         </div>
       </div>
     </div>
