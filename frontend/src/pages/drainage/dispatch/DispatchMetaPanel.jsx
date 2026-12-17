@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react'
 import { http } from '../../../api'
 import { fmt } from '../../../components/ui'
-import { CaliberPopover, HudDeepLink, HudPanel, HudTag } from '../../../components/hud'
+import { CaliberPopover, HudPanel, HudTag } from '../../../components/hud'
 import './dispatch-meta.css'
 
 const METRIC_DEFS = [
@@ -148,7 +148,6 @@ export default function DispatchMetaPanel({ plants = [], constraints = [], overv
           <p>指标聚合值按真实采集来源展示，不作考核结论；未接入或缺测项保持「缺测」，不作 0 值填充。点击任意指标行可展开单条技术溯源。</p>
         </div>
       </CaliberPopover>
-      <HudDeepLink to="/biz/config/dispatch-rules" inline>规则配置</HudDeepLink>
     </span>}
   >
     <div className="drh-meta-scroll">

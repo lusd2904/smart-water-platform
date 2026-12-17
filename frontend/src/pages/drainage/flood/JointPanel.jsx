@@ -1,22 +1,9 @@
 // 外江顶托联排（Y10）：同时超阈点位、顶托余量、预计顶托时刻、联排建议草稿。点击点位沿用页面定位。
-import React, { useState } from 'react'
+import React from 'react'
 import { fmt } from '../../../components/ui'
 import { HudTag } from '../../../components/hud'
-import { FLOOD_DEPTH_CM } from './waterlog'
 import { CaliberNote, tsLabel } from '../common'
 import './joint.css'
-
-const JOINT_FILTERS = [
-  { k: 'all', t: '全部' },
-  { k: 'depthOver', t: '仅积水超警' },
-  { k: 'backwater', t: '顶托风险' },
-]
-
-const isJointDepthOver = p => Boolean(p && (p.depthOver || (p.depthCm != null && Number(p.depthCm) > FLOOD_DEPTH_CM.yellow)))
-const isJointBackwater = p => Boolean(p && (
-  p.simultaneous || p.backed || p.startStatus === 'already' || p.startStatus === 'forecast'
-  || (p.linked && p.marginM != null && Number(p.marginM) <= 0.3)
-))
 
 const TABULAR_STYLE = { fontVariantNumeric: 'tabular-nums' }
 
@@ -76,25 +63,14 @@ function JointTable({ rows, onFocus, activeId }) {
   </div>
 }
 
-export function JointPanel({ data, loading, error, onFocus, activeId, filter, onFilterChange, filterCounts }) {
-  const [innerFilter, setInnerFilter] = useState('all')
-  const activeFilter = filter ?? innerFilter
-  const setFilter = onFilterChange ?? setInnerFilter
-
+export function JointPanel({ data, loading, error, onFocus, activeId }) {
   if (loading && !data) return <div className="hud-skel" style={{ flex: 1 }} />
   if (error) return <div className="hud-empty">{error}</div>
   if (!data) return <div className="hud-empty">暂无联排数据</div>
 
   const allPoints = data.points || []
-  const matchFilter = p => activeFilter === 'depthOver' ? isJointDepthOver(p) : activeFilter === 'backwater' ? isJointBackwater(p) : true
-  const counts = filterCounts || {
-    all: allPoints.length,
-    depthOver: allPoints.filter(isJointDepthOver).length,
-    backwater: allPoints.filter(isJointBackwater).length,
-  }
-  const sim = (data.simultaneous || []).filter(matchFilter)
-  const margins = allPoints.filter(p => p.linked && p.marginM != null && matchFilter(p)).slice(0, 8)
-  const unlinkedMatched = activeFilter === 'all' ? [] : allPoints.filter(p => (!p.linked || p.marginM == null) && matchFilter(p)).slice(0, 8)
+  const sim = data.simultaneous || []
+  const margins = allPoints.filter(p => p.linked && p.marginM != null).slice(0, 8)
   const drafts = data.drafts || []
   const sum = data.summary || {}
 
@@ -103,28 +79,10 @@ export function JointPanel({ data, loading, error, onFocus, activeId, filter, on
       同时超阈 {sum.simultaneous ?? 0} 处 · 已顶托 {sum.backed ?? 0} · 未关联 {sum.unlinked ?? 0}
       {sum.unlinked ? '（未关联外江测站，不编水位）' : ''}
     </div>
-    <div className="dr2-tabs" role="group" aria-label="顶托与积水风险快捷过滤" style={{ marginBottom: 2 }}>
-      {JOINT_FILTERS.map(item => (
-        <button
-          key={item.k}
-          type="button"
-          className={'dr2-tab num' + (activeFilter === item.k ? ' on' : '')}
-          style={TABULAR_STYLE}
-          aria-pressed={activeFilter === item.k}
-          onClick={() => setFilter(item.k)}
-        >
-          {item.t} ({counts[item.k] ?? 0})
-        </button>
-      ))}
-    </div>
     <div className="drj-h">同时超阈（外江顶托 + 积水 &gt; {fmt(data.thresholds?.depthCm, 0)}cm + 降雨超阈）</div>
-    {sim.length === 0 ? <div className="hud-empty">{activeFilter === 'all' ? '当前没有三条件同时超阈的点，城市侧尚未被外江顶死' : '当前筛选条件下无同时超阈点位'}</div> : <JointTable rows={sim} onFocus={onFocus} activeId={activeId} />}
+    {sim.length === 0 ? <div className="hud-empty">当前没有三条件同时超阈的点，城市侧尚未被外江顶死</div> : <JointTable rows={sim} onFocus={onFocus} activeId={activeId} />}
     <div className="drj-h">顶托余量（停排水位 − 外江水位，负值表示已经排不出）</div>
-    {margins.length === 0 ? <div className="hud-empty">{activeFilter === 'all' ? '没有关联上外江测站的易涝点' : '当前筛选条件下无已关联外江点位'}</div> : <JointTable rows={margins} onFocus={onFocus} activeId={activeId} />}
-    {unlinkedMatched.length > 0 && <>
-      <div className="drj-h">筛选命中（未关联外江或无停排水位）</div>
-      <JointTable rows={unlinkedMatched} onFocus={onFocus} activeId={activeId} />
-    </>}
+    {margins.length === 0 ? <div className="hud-empty">没有关联上外江测站的易涝点</div> : <JointTable rows={margins} onFocus={onFocus} activeId={activeId} />}
     <div className="drj-h">联排建议草稿（只展示，不写库）</div>
     {drafts.length === 0 ? <div className="hud-empty">当前不用生成联排草稿</div> : drafts.map(d => <div key={d.id} className="drj-draft">
       <HudTag c={d.kind === 'joint' ? 'red' : d.kind === 'prelower' ? 'orange' : 'cyan'}>{d.title || '草稿'}</HudTag>

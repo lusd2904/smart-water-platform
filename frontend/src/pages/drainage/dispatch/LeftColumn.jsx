@@ -1,7 +1,7 @@
 // 左栏：约束总览。数值只展示接口归一化结果，缺了显示「暂无」。
-import React, { useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 import { fmt } from '../../../components/ui'
-import { HudPanel, HudKv, HudBar, HudSeg, CaliberPopover } from '../../../components/hud'
+import { HudPanel, HudKv, HudBar, CaliberPopover } from '../../../components/hud'
 import { sid } from './normalize'
 
 const txt = (v, n, unit) => (v == null ? '暂无' : `${fmt(v, n)}${unit || ''}`)
@@ -12,57 +12,18 @@ const curveText = s => ({ measured: '测量曲线', design: '设计曲线', form
 const modeSourceText = s => ({ monitor_readings: '设备上报', monitor_points_snapshot: '点位快照推算', 'rule:status+level+rain': '规则推算' }[s] || s || '来源缺测')
 
 export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
-  const [siteFilter, setSiteFilter] = useState('all')
   const d = ov.data
-  const siteView = useMemo(() => {
-    const sortedForebays = [...(d?.forebays || [])].sort((a, b) => {
-      if (a.gap == null && b.gap == null) return 0
-      if (a.gap == null) return 1
-      if (b.gap == null) return -1
-      return a.gap - b.gap
-    })
-    const checkByPlant = new Map((d?.constraintCheck || []).map(c => [sid(c.plantId), c]))
-    const suggestPlantIds = new Set()
-    const suggestPumpIds = new Set()
-    ;(d?.suggestions || []).forEach(s => {
-      if (s.plantId != null) suggestPlantIds.add(sid(s.plantId))
-      ;(s.targets || []).forEach(t => {
-        if (t.type === 'plant' || t.type === 'wwtp' || t.type === 'factory') suggestPlantIds.add(sid(t.id))
-        if (t.type === 'pump' || t.type === 'sewage' || t.type === 'rain' || t.type === 'integrated') suggestPumpIds.add(sid(t.id))
-      })
-    })
-    const isPlantWarn = p => {
-      if (p.load != null && p.load >= 90) return true
-      const ck = checkByPlant.get(sid(p.id))
-      if (ck?.items?.some(it => it.status === 'exceeded' || it.exceeded === true)) return true
-      return suggestPlantIds.has(sid(p.id))
-    }
-    const isPlantHigh = p => (p.load != null && p.load >= 85) || isPlantWarn(p)
-    const isForebayWarn = f => (f.gap != null && f.gap <= 0.3) || suggestPumpIds.has(sid(f.id))
-    const isForebayHigh = f => (f.gap != null && f.gap <= 0.8) || isForebayWarn(f)
-
-    const highPlants = plants.filter(isPlantHigh)
-    const warnPlants = plants.filter(isPlantWarn)
-    const highForebays = sortedForebays.filter(isForebayHigh)
-    const warnForebays = sortedForebays.filter(isForebayWarn)
-
-    const filteredPlants = siteFilter === 'warn' ? warnPlants : siteFilter === 'high' ? highPlants : plants
-    const filteredTop = (siteFilter === 'warn' ? warnForebays : siteFilter === 'high' ? highForebays : sortedForebays).slice(0, 10)
-    return {
-      sortedForebays,
-      filteredPlants,
-      filteredTop,
-      allCount: plants.length + sortedForebays.length,
-      highCount: highPlants.length + highForebays.length,
-      warnCount: warnPlants.length + warnForebays.length,
-    }
-  }, [d, plants, siteFilter])
+  const top = useMemo(() => [...(d?.forebays || [])].sort((a, b) => {
+    if (a.gap == null && b.gap == null) return 0
+    if (a.gap == null) return 1
+    if (b.gap == null) return -1
+    return a.gap - b.gap
+  }).slice(0, 10), [d])
 
   if (ov.loading || !d) return <>
     <HudPanel title="约束总览" icon="gauge" flex={1.35}><div className="hud-skel" style={{ height: 120 }} /></HudPanel>
     <HudPanel title="厂负荷与剩余能力" icon="factory" flex={1}><div className="hud-skel" style={{ flex: 1 }} /></HudPanel>
   </>
-  const { sortedForebays, filteredPlants, filteredTop, allCount, highCount, warnCount } = siteView
   const modeMax = Math.max(1, ...d.modes.map(m => m.n || 0))
   const pumpAt = id => pumps.find(p => sid(p.id) === sid(id))
   const rv = d.riverLevel || {}
@@ -109,25 +70,9 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
         </div>}
       </div>
     </HudPanel>
-    <HudPanel title="厂负荷与剩余能力" icon="factory" ext={<span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>{plants.length ? (siteFilter === 'all' ? `${plants.length} 座` : `${filteredPlants.length}/${plants.length} 座`) : '暂无'}</span>} flex={1.15}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, flex: 'none', flexWrap: 'wrap' }}>
-        <HudSeg
-          items={[
-            { k: 'all', t: <span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>全部 {allCount}</span> },
-            { k: 'high', t: <span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>高负荷 {highCount}</span> },
-            { k: 'warn', t: <span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>预警站点 {warnCount}</span> },
-          ]}
-          value={siteFilter}
-          onChange={setSiteFilter}
-        />
-        {siteFilter !== 'all' && (
-          <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={() => setSiteFilter('all')}>
-            重置
-          </button>
-        )}
-      </div>
+    <HudPanel title="厂负荷与剩余能力" icon="factory" ext={<span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>{plants.length ? `${plants.length} 座` : '暂无'}</span>} flex={1.15}>
       <div className="drh-scroll" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        {!filteredPlants.length ? <div className="hud-empty">{plants.length ? `当前筛选下暂无${siteFilter === 'warn' ? '预警' : '高负荷'}厂站` : '暂无厂站负荷'}</div> : filteredPlants.map(p => {
+        {!plants.length ? <div className="hud-empty">暂无厂站负荷</div> : plants.map(p => {
           const remain = p.remain == null ? '剩余暂无' : `余 ${fmt(p.remain, 2)} ${p.remainUnit || ''}${p.remainDerived ? '（折算）' : ''}`
           return <HudBar key={p.id ?? p.short} name={`${p.short || p.name || '厂'} · ${remain}${qualityTag(p.quality)}`}
             v={p.load == null ? '暂无' : p.load} limit={100} max={120} n={0} unit={p.load == null ? '' : '%'}
@@ -136,9 +81,9 @@ export default function LeftColumn({ ov, plants, pumps, sel, onPick }) {
         })}
       </div>
     </HudPanel>
-    <HudPanel title="前池距警戒" icon="alert" ext={<span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>{siteFilter === 'all' ? 'Top 10 · 小=更接近警戒' : `${filteredTop.length}/${sortedForebays.length} 站`}</span>} flex={1}>
+    <HudPanel title="前池距警戒" icon="alert" ext={<span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>Top 10 · 小=更接近警戒</span>} flex={1}>
       <div className="drh-scroll" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        {!filteredTop.length ? <div className="hud-empty">{sortedForebays.length ? `当前筛选下暂无${siteFilter === 'warn' ? '预警' : '高负荷'}前池站点` : '暂无前池液位'}</div> : filteredTop.map((f, i) => {
+        {!top.length ? <div className="hud-empty">暂无前池液位</div> : top.map((f, i) => {
           const g = pumpAt(f.id)
           const on = sel?.kind === 'pump' && sid(sel.id) === sid(f.id)
           return <div key={f.id ?? i} className="hud-bar-row click" style={on ? { outline: '1px solid var(--hud-border-hi)', borderRadius: 6 } : null}

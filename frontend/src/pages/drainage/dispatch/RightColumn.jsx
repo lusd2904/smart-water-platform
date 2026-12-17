@@ -1,10 +1,10 @@
-// 右栏：约束草稿（只生成草稿）、方案对比、只读指令与执行效果。链上对象来自拓扑，不补边。
+// 右栏：约束调度建议（只读展示）、方案对比、只读指令与执行效果。链上对象来自拓扑，不补边。
 import React, { useState } from 'react'
 import { DataTable, fmt } from '../../../components/ui'
-import { HudPanel, HudKv, HudSeg, HudTag, HudDeepLink } from '../../../components/hud'
+import { HudPanel, HudKv, HudSeg, HudTag } from '../../../components/hud'
 import { useApi } from '../../../api'
 import { dapi } from '../api'
-import { MiniPager, useToast } from '../common'
+import { MiniPager } from '../common'
 import { TYPE_NAME, normalizeEffect, normalizeSimulate, sid } from './normalize'
 import { NoteLine } from './bits'
 
@@ -31,19 +31,16 @@ function peakRows(base, draft) {
   return names.map(n => ({ n, a: find(base?.plants, n)?.peak ?? null, b: find(draft?.plants, n)?.peak ?? null }))
 }
 
-export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, exportDisabled }) {
+export default function RightColumn({ ov, chain, sel, onPick }) {
   const suggestions = ov.data?.suggestions || []
   const checks = ov.data?.constraintCheck || []
   const steady = checks.length > 0 && checks.every(check => check.qualified === true && check.items?.length > 0 && check.items.every(item => item.value != null && item.status === 'normal'))
   const [page, setPage] = useState(1)
   const [st, setSt] = useState('')
-  const [ver, setVer] = useState(0)
   const [simOpen, setSimOpen] = useState(false)
-  const orders = useApi(() => dapi.dispatchOrders({ page, size: SIZE, status: st }), [page, st, ver])
+  const orders = useApi(() => dapi.dispatchOrders({ page, size: SIZE, status: st }), [page, st])
   const [effect, setEffect] = useState(null)
   const [sim, setSim] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [toast, say] = useToast()
 
   const openEffect = row => {
     setEffect({ id: row.id, loading: true, data: null, error: null })
@@ -58,22 +55,6 @@ export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, expor
     dapi.dispatchSimulate({ actions }).then(d => setSim({ data: normalizeSimulate(d), sent: actions.length }))
       .catch(e => setSim({ error: e.message || '请求失败' }))
   }
-  const issue = async () => {
-    const targets = suggestions.flatMap(s => s.targets.map(t => ({ type: t.type, id: Number(t.id), command: t.command })))
-    if (!targets.length) { say('当前建议没有可生成草稿的调度对象', true); return }
-    setBusy(true)
-    try {
-      const reason = suggestions.map(s => s.conclusion).filter(Boolean).join('；').slice(0, 240) || '约束调度草稿'
-      let n = 0
-      for (let i = 0; i < targets.length; i += 20) {
-        const r = await dapi.dispatchCreate({ reason, fromAi: true, targets: targets.slice(i, i + 20) })
-        n += Array.isArray(r) ? r.length : 1
-      }
-      say(`已生成 ${n} 条调度指令草稿，请在业务系统确认下发`)
-      setVer(v => v + 1); setSt(''); setPage(1)
-    } catch (e) { say('生成失败：' + (e.message || ''), true) }
-    finally { setBusy(false) }
-  }
 
   const chainNodes = (chain?.nodes || []).filter(n => CHAIN_TYPES.has(n.type))
   const base = sim?.data?.baseline, draft = sim?.data?.draft
@@ -86,7 +67,6 @@ export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, expor
   const dev = effect?.data?.deviation
 
   return <>
-    {toast}
     {sel && <HudPanel title="上下游链" icon="route" style={{ flex: 'none', maxHeight: 188 }} ext={<span>{chain?.root?.name || sel.name || '已选'}</span>}>
       <div className="drh-scroll">
         {!chain?.root ? <div className="hud-empty">拓扑未包含该对象，链上清单暂无</div>
@@ -97,14 +77,13 @@ export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, expor
             </div>)}
       </div>
     </HudPanel>}
-    <HudPanel title="约束调度草稿" icon="spark" flex={1.05}
-      ext={<button className="hud-btn ai sm" disabled={busy || !suggestions.some(s => s.targets?.length)} onClick={issue}>{busy ? '生成中…' : '一键生成草稿'}</button>}>
+    <HudPanel title="约束调度建议" icon="spark" flex={1.05}>
       <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontVariantNumeric: 'tabular-nums' }}>
         {ov.loading ? <div className="hud-skel" style={{ height: 88 }} />
           : ov.error ? <div className="hud-empty">{ov.error}</div>
             : !suggestions.length ? <div className={`drh-dispatch-empty${steady ? ' is-steady' : ''}`} role="status">
               {steady
-                ? <>当前全网厂站网河运行平稳（无超约束触发），可切换上方暴雨情景开展预演调度；存在约束建议后可一键生成草稿。</>
+                ? <>当前全网厂站网河运行平稳（无超约束触发），可切换上方暴雨情景开展预演调度。</>
                 : <>当前暂无可执行建议。请确认工况数据完整，或切换上方暴雨情景开展预演调度。</>}
               </div>
               : suggestions.map((s, i) => <div key={s.id ?? i} className="drh-draft">
@@ -114,17 +93,6 @@ export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, expor
                 {!!s.conditions?.length && <div className="drh-hint">D01 四项核对：{s.conditions.map(triggerText).join('；')}</div>}
                 <div className="drh-hint">对象 {s.targets.length ? s.targets.map(t => t.name || t.command).join('、') : '暂无'}{s.actions?.length ? `；可模拟动作 ${s.actions.length} 项` : ''}</div>
               </div>)}
-      </div>
-      <div className="drh-bar" style={{ margin: '8px 0 0', justifyContent: 'space-between', gap: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <HudDeepLink to="/biz/order/dispatch-plans" params={sel?.kind === 'plant' ? { plantId: sel.id } : undefined} inline>调度方案会签下达</HudDeepLink>
-          <HudDeepLink to="/biz/config/dispatch-rules" params={sel?.kind === 'plant' ? { plantId: sel.id } : undefined} inline>调度规则维护</HudDeepLink>
-        </div>
-        {onExportCsv && (
-          <button type="button" className="hud-btn ghost sm" style={{ height: 24, padding: '0 8px', fontSize: 11 }} disabled={exportDisabled} onClick={onExportCsv} title="导出厂站网河联调运行台账（UTF-8 BOM CSV）">
-            导出联调 CSV
-          </button>
-        )}
       </div>
     </HudPanel>
     <HudPanel title="方案对比 · 未来 6 h" icon="chart" className={simOpen ? 'drh-compare-panel' : 'drh-compare-panel is-collapsed'} style={{ flex: 'none', height: simOpen ? 230 : 44 }}
@@ -176,11 +144,9 @@ export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, expor
           ]} />
         </div>}
       </div>
-      <div className="drh-bar" style={{ margin: '8px 0 0' }}>
-        <HudDeepLink to="/biz/order/dispatch" inline>调度指令台账 · 确认下发</HudDeepLink>
-        <span className="drh-sp" />
-        {orders.data && <MiniPager page={page} size={SIZE} total={orders.data.total} onChange={setPage} />}
-      </div>
+      {orders.data && <div className="drh-bar" style={{ margin: '8px 0 0', justifyContent: 'flex-end' }}>
+        <MiniPager page={page} size={SIZE} total={orders.data.total} onChange={setPage} />
+      </div>}
     </HudPanel>
   </>
 }

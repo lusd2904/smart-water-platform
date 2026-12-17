@@ -2,12 +2,11 @@ import P5BPanel from './P5BPanel'
 // 防汛排涝（T23 C 范式 + T24 Map3D + T25 第 2b 批 F01-F07、X36、X41）：
 // 标准降雨等级(GB/T 28592) + 易涝点分级与视频 + 窨井液位关联 + 预计算内涝网格推演 + 雷达短临格点 + 雨前预排空 + 布防签到 + 积水事件闭环 + 台风路径
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, HudDeepLink, Icon, CaliberPopover, CompactEmpty, deepLink } from '../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, Icon, CaliberPopover, CompactEmpty } from '../../components/hud'
 import { useApi } from '../../api'
 import { dapi } from './api'
-import { grad, aiProps, useToast, tsLabel, DEPTH_COLOR, LEVEL_NAME, LEVEL_COLOR, VideoPreviewModal } from './common'
+import { grad, aiProps, tsLabel, DEPTH_COLOR, LEVEL_NAME, LEVEL_COLOR, VideoPreviewModal } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { addPointLayer, addExtrusionLayer, addPolygonLayer, addHeatLayer, bindInteraction, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -46,48 +45,7 @@ const cellPoly = (lng, lat, dlng, dlat, props) => ({
 })
 const kmCircle = (lng, lat, km, props) => circlePolygon(lng, lat, km * 1000, props, 36)
 
-const RISK_FILTERS = [
-  { k: 'all', t: '全部' },
-  { k: 'depthOver', t: '仅积水超警' },
-  { k: 'backwater', t: '顶托风险' },
-]
-
-const csvCell = v => {
-  const s = v == null ? '--' : String(v)
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-
-const downloadFloodCsv = (filename, rows) => {
-  const lines = rows.map(r => r.map(csvCell).join(','))
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-const backwaterLabel = jp => {
-  if (!jp) return '--'
-  if (!jp.linked) return jp.linkNote || '未关联外江测站'
-  if (jp.startStatus === 'no_stop' || !(jp.stopDrainLevelM > 0)) return '已关联（未登记停排水位）'
-  const marginTxt = jp.marginM == null ? '--' : fmt(jp.marginM, 2)
-  if (jp.simultaneous) return `已顶托·同时超阈（余量 ${marginTxt}m）`
-  if (jp.backed || jp.startStatus === 'already') return `已顶托（外江 ${jp.outerLevelM == null ? '--' : fmt(jp.outerLevelM, 2)}m/停排 ${fmt(jp.stopDrainLevelM, 2)}m，余量 ${marginTxt}m）`
-  if (jp.startStatus === 'forecast' && jp.startAt) return `预计 ${tsLabel(jp.startAt)} 顶托（余量 ${marginTxt}m）`
-  return `未顶托（余量 ${marginTxt}m）`
-}
-
-const isBackwaterRiskPoint = jp => Boolean(jp && (
-  jp.simultaneous || jp.backed || jp.startStatus === 'already' || jp.startStatus === 'forecast'
-  || (jp.linked && jp.marginM != null && Number(jp.marginM) <= 0.3)
-))
-
 export default function Flood() {
-  const navigate = useNavigate()
   const [snapshotClock, setSnapshotClock] = useState(() => Date.now())
   const ov = useApi(() => dapi.floodOverview(), [])
   const rp = useApi(() => dapi.floodReplay(168), [])
@@ -114,12 +72,9 @@ export default function Flood() {
   const [rtMidTab, setRtMidTab] = useState('deploy') // deploy | res
   const [rtBotTab, setRtBotTab] = useState('warn') // warn | events
   const [videoModal, setVideoModal] = useState(null)
-  const [draftBusy, setDraftBusy] = useState(false)
   const [stageMode, setStageMode] = useState('map')
-  const [riskFilter, setRiskFilter] = useState('all') // all | depthOver | backwater
   const [mapOverlay, setMapOverlay] = useState(null) // null | 'layers' | 'legend'
   const dockRef = useRef(null)
-  const [toast, say] = useToast()
   const storm = useStormSim()
 
   useEffect(() => {
@@ -360,23 +315,6 @@ export default function Flood() {
   }, [o, mode, pred, depthOf, curRain, displayPts])
 
   const modeTxt = { now: '实时', replay: curTs ? '回放 ' + tsLabel(curTs) : '回放', predict: '网格推演' }[mode]
-  const t29fluLaunchParams = lv => {
-    const t29fluReason = mode === 'predict' && pred?.data?.ai?.conclusion
-      ? pred.data.ai.conclusion
-      : modeTxt + '：面雨量 ' + fmt(curRain, 1) + ' mm/h，实时积水>' + FLOOD_DEPTH_CM.red + 'cm ' + cntL('red') + ' 处'
-    const t29fluScenarioMatches = mode === 'predict' && inund?.data?.scenario?.rainMm === SCEN[scen][0] && inund?.data?.scenario?.hours === SCEN[scen][1]
-    return { from: '/drainage/flood', level: lv, reason: t29fluReason.slice(0, 255),
-      ...(mode === 'predict' ? { rainMm: SCEN[scen][0], hours: SCEN[scen][1],
-        gridRunId: t29fluScenarioMatches ? inund.data.gridResult?.runId : undefined } : {}) }
-  }
-  const createPreEmptyDraft = item => {
-    setDraftBusy(true)
-    dapi.dispatchCreate({
-      reason: item.reason, fromAi: true,
-      targets: [{ type: item.targetType, id: item.targetId, command: item.command }],
-    }).then(ws => say(`已生成雨前预排空草稿 ${ws.map(w => w.code).join('、')}`))
-      .catch(e => say('生成失败：' + e.message, true)).finally(() => setDraftBusy(false))
-  }
 
   const rgSum = rg.data?.summary || {}
   const rainQuality = rg.data?.rain_quality
@@ -422,130 +360,9 @@ export default function Flood() {
     })
     return { byId, byName }
   }, [ops.data])
-  const eventsByPoint = useMemo(() => {
-    const byId = new Map()
-    const byName = new Map()
-    ;(ops.data?.events?.items || []).forEach(ev => {
-      if (ev.waterlogPointId) {
-        const prev = byId.get(ev.waterlogPointId)
-        if (!prev || (prev.status !== 'drained' && ev.status === 'drained')) byId.set(ev.waterlogPointId, ev)
-      }
-      if (ev.pointName) {
-        const prev = byName.get(ev.pointName)
-        if (!prev || (prev.status !== 'drained' && ev.status === 'drained')) byName.set(ev.pointName, ev)
-      }
-    })
-    return { byId, byName }
-  }, [ops.data])
-
   const getDeploysFor = p => deploysByPoint.byId.get(p?.id) || deploysByPoint.byName.get(p?.name) || []
-  const getEventFor = p => eventsByPoint.byId.get(p?.id) || eventsByPoint.byName.get(p?.name) || null
-  const isPointDepthOver = p => isFreshIot(p) && ((depthOf[p.id] ?? p.depthCm ?? 0) > FLOOD_DEPTH_CM.yellow || Boolean(p.manhole?.warnAhead))
-  const isPointBackwater = p => isBackwaterRiskPoint(jointById.get(p.id))
-
-  const riskCounts = useMemo(() => ({
-    all: displayPts.length,
-    depthOver: displayPts.filter(isPointDepthOver).length,
-    backwater: displayPts.filter(isPointBackwater).length,
-  }), [displayPts, depthOf, jointById])
-
-  const filteredRealtimeList = useMemo(() => {
-    if (riskFilter === 'depthOver') return alerts
-    if (riskFilter === 'backwater') {
-      return displayPts
-        .map(p => ({ ...p, d: depthOf[p.id] || 0 }))
-        .filter(p => isFreshIot(p) && isPointBackwater(p))
-        .sort((a, b) => b.d - a.d)
-    }
-    return alerts
-  }, [riskFilter, alerts, displayPts, depthOf, jointById])
-
-  const filteredNonRealtime = useMemo(() => {
-    if (riskFilter === 'depthOver') return []
-    if (riskFilter === 'backwater') return nonRealtimePoints.filter(isPointBackwater)
-    return nonRealtimePoints
-  }, [riskFilter, nonRealtimePoints, jointById])
-
-  const exportFloodCsv = () => {
-    if (!displayPts.length) return
-    const exportPts = riskFilter === 'depthOver'
-      ? displayPts.filter(isPointDepthOver)
-      : riskFilter === 'backwater'
-        ? displayPts.filter(isPointBackwater)
-        : displayPts
-    if (!exportPts.length) {
-      say('当前筛选条件下暂无可导出的积水点记录', true)
-      return
-    }
-    const filterLabel = RISK_FILTERS.find(x => x.k === riskFilter)?.t || '全部'
-    const nowStr = new Date().toLocaleString('zh-CN', { hour12: false })
-    const rainNote = rainLive ? `实时在线（有效率 ${rainRate}）` : `${rainSource}${rainQuality?.stale ? '·陈旧数据' : ''}（有效率 ${rainRate}）`
-    const demoNote = deployDemo
-      ? '含演示热备数据（布防签到/积水事件 source=demo，及非实时演示/陈旧积水点不计真实预警）'
-      : '现场实测/签到口径（非实时点位标注实际来源且不计预警）'
-    const banner = `导出时间：${nowStr}；模式：${modeTxt}；筛选：${filterLabel}；降雨：${rainNote}；是否演示热备：${demoNote}；缺测或非实时有效观测输出 --`
-    const headers = [
-      '点位名称',
-      '所属厂站/片区',
-      '实时积水深度(cm)',
-      '预警阈值',
-      '退水历时',
-      '外河顶托状态',
-      '责任抢险单元',
-      '数据口径（是否演示热备）',
-    ]
-    const rows = exportPts.map(p => {
-      const live = mode === 'now' && isFreshIot(p)
-      const rawDepth = depthOf[p.id] ?? p.depthCm
-      const hasNumDepth = rawDepth != null && rawDepth !== '' && Number.isFinite(Number(rawDepth))
-      const liveDepthCell = live && hasNumDepth ? Number(rawDepth).toFixed(1) : '--'
-      const thresholdParts = [`积水 黄>${FLOOD_DEPTH_CM.yellow}cm/红>${FLOOD_DEPTH_CM.red}cm`]
-      if (p.manhole?.limitM > 0) thresholdParts.push(`井液位限${fmt(p.manhole.limitM, 2)}m`)
-      if (p.stopDrainLevelM > 0) thresholdParts.push(`停排水位${fmt(p.stopDrainLevelM, 2)}m`)
-      const ev = getEventFor(p)
-      const drainCell = ev && ev.durationMin != null && Number.isFinite(Number(ev.durationMin)) && Number(ev.durationMin) > 0
-        ? `${ev.durationMin} min（${ev.status === 'drained' ? '已排干' : '处置中'}${ev.source === 'demo' ? '·演示热备' : ''}）`
-        : '--'
-      const jp = jointById.get(p.id)
-      const backwaterCell = backwaterLabel(jp)
-      const deps = getDeploysFor(p)
-      const unitCell = deps.length
-        ? deps.map(d => `${d.resourceName || '--'}（${d.status || '待命'}${d.source === 'demo' ? '·演示热备' : ''}）`).join('；')
-        : (ev?.teamName ? `${ev.teamName}${ev.source === 'demo' ? '（演示热备）' : ''}` : '--')
-      const pointCaliber = mode !== 'now'
-        ? `${modeTxt}（演示参考，非实时实测${hasNumDepth ? `，参考 ${Number(rawDepth).toFixed(1)}cm` : ''}，不计预警）`
-        : live
-          ? `实时IoT（${p.freshnessMinutes ?? 0}分钟内有效，计入预警）`
-          : p.source === 'stale'
-            ? '陈旧数据（超过30分钟，不计真实预警）'
-            : `演示热备数据（source=seed，非实时实测${hasNumDepth ? `，参考 ${Number(rawDepth).toFixed(1)}cm` : ''}，不计真实预警）`
-      const deployCaliber = deps.some(d => d.source === 'demo') || deployDemo
-        ? '布防:演示热备(source=demo)'
-        : deployLive
-          ? '布防:现场签到'
-          : '布防:待载入'
-      return [
-        p.name || p.code || '--',
-        p.plant || '--',
-        liveDepthCell,
-        thresholdParts.join('；'),
-        drainCell,
-        backwaterCell,
-        unitCell,
-        `${pointCaliber}；${deployCaliber}`,
-      ]
-    })
-    const stamp = new Date().toISOString().slice(0, 10)
-    downloadFloodCsv(`防汛积水与顶托风险台账_${filterLabel}_${stamp}.csv`, [
-      ['# 口径说明（含演示热备标识）', banner],
-      headers,
-      ...rows,
-    ])
-    say(`已导出 ${exportPts.length} 条防汛风险台账 CSV（${filterLabel}）`)
-  }
 
   return <div className='drh-c drh-flood-layout'>
-    {toast}
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudKpis>
       <HudKpi k='24h 降雨等级' icon='cloudRain' v={rgSum.grade24h || '--'} color={rgSum.color24h} sub={`1h ${fmt(rgSum.rain1h, 1)}mm · 12h ${fmt(rgSum.cum12h, 1)}mm(${rgSum.grade12h || '--'})`} />
@@ -600,8 +417,6 @@ export default function Flood() {
             loading={joint.loading}
             error={joint.error}
             activeId={selPt?.id}
-            filter={riskFilter}
-            onFilterChange={setRiskFilter}
             onFocus={p => {
               const hit = mergedPts.find(x => x.id === p.id)
               if (hit) setSelPt(hit)
@@ -648,31 +463,6 @@ export default function Flood() {
                   </div>
                 </CaliberPopover>
               </>}
-              <button
-                type='button'
-                className='hud-btn ghost sm'
-                disabled={!displayPts.length}
-                onClick={exportFloodCsv}
-                title='导出积水点与外江顶托风险台账（UTF-8 BOM CSV，缺测输出 --，标注是否演示热备）'
-              >
-                <Icon n='file' s={12} />导出台账 CSV
-              </button>
-              <button
-                type='button'
-                className='hud-btn ai sm'
-                onClick={() => navigate(deepLink('/biz/safety/flood-launch', t29fluLaunchParams(sugLevel || 4), '/drainage/flood'))}
-                title='直达防汛应急启动与会签台账（/biz/safety/flood-launch）'
-              >
-                <Icon n='shield' s={12} />应急启动会签
-              </button>
-              <button
-                type='button'
-                className='hud-btn sm'
-                onClick={() => navigate(deepLink('/biz/work', { from: '/drainage/flood' }, '/drainage/flood'))}
-                title='直达防汛应急调度工作台（/biz/work）'
-              >
-                <Icon n='dispatch' s={12} />调度工作台
-              </button>
             </div>
           </div>
           {stormRain > 0 && <div role='status' aria-label='本地暴雨推演（非实测）' className='fl-storm-banner'>
@@ -751,7 +541,7 @@ export default function Flood() {
       </HudPanel>
 
       <div className='drh-col'>
-        <HudPanel title={rtTopTab === 'plan' ? '预案建议与待办' : '雨前预排空联动'} icon='shield'
+        <HudPanel title={rtTopTab === 'plan' ? '预案建议与启动记录' : '雨前预排空联动'} icon='shield'
           ext={<span className='fl-panel-ext'>
             {rtTopTab === 'preEmpty' && ops.data?.preEmpty?.note && <CaliberPopover label='口径' title='雨前预排空联动口径' width={320}>
               <div className='fl-caliber-block'><p>{ops.data.preEmpty.note}</p></div>
@@ -759,16 +549,15 @@ export default function Flood() {
             <HudSeg items={[{ k: 'plan', t: '预案' }, { k: 'preEmpty', t: `预排空(${ops.data?.preEmpty?.items?.length || 0})` }]} value={rtTopTab} onChange={setRtTopTab} />
           </span>} flex={1.05}>
           {rtTopTab === 'plan' ? <div className='drh-scroll'>
-            <HudAlertList items={planItems} act={a => <HudDeepLink to='/biz/safety/flood-launch' params={t29fluLaunchParams(a.p.level)} inline>生成待办</HudDeepLink>} />
+            <HudAlertList items={planItems} />
             <div className='drh-hint' style={{ margin: '6px 0 4px' }}>启动记录（含演示演练场次）：</div>
             <HudAlertList items={launchItems} empty='暂无启动记录' />
-            <HudDeepLink to='/biz/safety/flood-launch' params={{ from: '/drainage/flood' }}>启动单办理 · 去业务系统</HudDeepLink>
           </div> : <div className='drh-scroll'>
             <HudAlertList items={(ops.data?.preEmpty?.items || []).map(x => ({
               id: `${x.targetType}-${x.targetId}`, x, lv: 2,
               tag: <HudTag c='cyan'>{x.targetType === 'storage' ? '调蓄' : '泵站'}</HudTag>,
               title: `${x.name} · 现${x.currentLevelM}m → 目标${x.targetLevelM}m · 腾容 ${fmt(x.releaseM3, 0)}m³`,
-            }))} act={a => <button className='hud-btn sm' disabled={draftBusy} onClick={() => createPreEmptyDraft(a.x)}>调度草稿</button>} empty='暂无建议预排站池' />
+            }))} empty='暂无建议预排站池' />
           </div>}
         </HudPanel>
         <HudPanel title={rtMidTab === 'deploy' ? '应急布防签到' : '防汛物资统计'} icon='box'
@@ -797,33 +586,8 @@ export default function Flood() {
               onOpenVideo={setVideoModal}
               onClose={() => setSelPt(null)}
             />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginBottom: 6, flex: 'none' }}>
-              <div className='dr2-tabs' role='group' aria-label='易涝点风险状态快捷过滤' style={{ marginBottom: 0 }}>
-                {RISK_FILTERS.map(item => (
-                  <button
-                    key={item.k}
-                    type='button'
-                    className={'dr2-tab num' + (riskFilter === item.k ? ' on' : '')}
-                    style={{ fontVariantNumeric: 'tabular-nums' }}
-                    aria-pressed={riskFilter === item.k}
-                    onClick={() => setRiskFilter(item.k)}
-                  >
-                    {item.t} ({riskCounts[item.k] ?? 0})
-                  </button>
-                ))}
-              </div>
-              <button
-                type='button'
-                className='hud-btn ghost sm'
-                disabled={!displayPts.length}
-                onClick={exportFloodCsv}
-                title='按当前筛选口径导出积水点/防汛风险台账 CSV（UTF-8 BOM，缺测输出 --）'
-              >
-                <Icon n='file' s={12} />CSV
-              </button>
-            </div>
             <div className='drh-scroll num' style={{ fontVariantNumeric: 'tabular-nums' }}>
-              <HudAlertList items={filteredRealtimeList.map(p => {
+              <HudAlertList items={alerts.map(p => {
                 const jp = jointById.get(p.id)
                 const bwTag = jp && (jp.backed || jp.startStatus === 'already') ? ' · 已顶托' : jp?.startStatus === 'forecast' ? ' · 预顶托' : ''
                 const tagColor = p.d > FLOOD_DEPTH_CM.red ? 'red' : p.d > FLOOD_DEPTH_CM.yellow ? 'yellow' : p.manhole?.warnAhead ? 'orange' : 'cyan'
@@ -834,10 +598,9 @@ export default function Flood() {
                   title: `${p.name} · 泵 ${p.pumpName || '--'} · 停排 ${fmt(p.stopDrainLevelM, 2)}m${bwTag}`,
                   time: `${fmt(p.d, 1)} cm`,
                 }
-              })} onItem={a => { setSelPt(a.p); map && m.flyTo([a.p.lng, a.p.lat], 14) }} empty={riskFilter === 'backwater' ? '暂无实时顶托风险易涝点' : '暂无积水超 15cm 或窨井预警易涝点'} />
-              {riskFilter === 'depthOver' && nonRealtimePoints.length > 0 && <div className='drh-hint' style={{ marginTop: 4 }}>已过滤 {nonRealtimePoints.length} 处演示 / 陈旧点位（不计真实预警）</div>}
-              {filteredNonRealtime.length > 0 && <><div className='drh-hint'>演示 / 陈旧数据（不计实时预警）</div>
-                <HudAlertList items={filteredNonRealtime.map(p => {
+              })} onItem={a => { setSelPt(a.p); map && m.flyTo([a.p.lng, a.p.lat], 14) }} empty='暂无积水超 15cm 或窨井预警易涝点' />
+              {nonRealtimePoints.length > 0 && <><div className='drh-hint'>演示 / 陈旧数据（不计实时预警）</div>
+                <HudAlertList items={nonRealtimePoints.map(p => {
                   const jp = jointById.get(p.id)
                   const bwText = jp && (jp.backed || jp.startStatus === 'already') ? ' · 已顶托' : jp?.startStatus === 'forecast' ? ' · 预顶托' : ''
                   return {
@@ -847,27 +610,6 @@ export default function Flood() {
                   }
                 })} onItem={a => { setSelPt(a.p); map && m.flyTo([a.p.lng, a.p.lat], 14) }} />
               </>}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginTop: 4, flex: 'none' }}>
-              <HudDeepLink to='/biz/work/alarms'>预警处置 · 去业务系统办理</HudDeepLink>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <button
-                  type='button'
-                  className='hud-btn ghost sm'
-                  onClick={() => navigate(deepLink('/biz/safety/flood-launch', t29fluLaunchParams(sugLevel || 4), '/drainage/flood'))}
-                  title='直达防汛应急启动与会签台账'
-                >
-                  应急启动单
-                </button>
-                <button
-                  type='button'
-                  className='hud-btn ghost sm'
-                  onClick={() => navigate(deepLink('/biz/work', { from: '/drainage/flood' }, '/drainage/flood'))}
-                  title='直达业务系统工作台'
-                >
-                  工作台
-                </button>
-              </span>
             </div>
           </> : <FloodEventsPanel events={ops.data?.events} pts={mergedPts} onFocusPoint={(lng, lat, p) => { setSelPt(p); setRtBotTab('warn'); map && m.flyTo([lng, lat], 14) }} />}
         </HudPanel>
