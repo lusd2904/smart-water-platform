@@ -20,7 +20,9 @@
 .st-roster td b{font-weight:500;color:#f1f5f9}
 .st-roster .today{background:rgba(56,189,248,.1)}
 .st-roster th.today{color:#f1f5f9;box-shadow:inset 0 -2px 0 var(--hud-primary)}
-.st-roster .sh{display:inline-block;min-width:44px;padding:1px 6px;border:1px solid;border-radius:6px;font-size:12px;background:rgba(8,20,40,.4)}
+.st-today-pill{display:inline-block;margin-left:4px;padding:0 5px;border-radius:999px;font-style:normal;font-size:10px;line-height:15px;color:#38bdf8;background:rgba(56,189,248,.18);border:1px solid rgba(56,189,248,.45);vertical-align:1px}
+.st-roster .sh{display:inline-block;min-width:44px;padding:1px 6px;border:1px solid;border-radius:6px;font-size:12px;font-weight:600;line-height:1.35}
+.st-roster .sh.rest{font-weight:400;opacity:.75}
 .st-legend{display:flex;gap:14px;font-size:12px;color:#cbd5e1;margin-top:8px;flex:none;min-width:0}
 .st-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:middle}
 

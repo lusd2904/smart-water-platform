@@ -8,7 +8,7 @@
 
 /* 气体检测仪列表 */
 .sf-gas{display:flex;flex-direction:column;gap:6px;padding-right:2px}
-.sf-gas .it{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 10px;cursor:pointer;flex:none;
+.sf-gas .it{display:grid;grid-template-columns:12px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:6px 10px;cursor:pointer;flex:none;
   border:1px solid rgba(148,163,184,.12);border-radius:8px;background:rgba(15,30,55,.42);transition:border-color .15s,background .15s}
 .sf-gas .it:hover{border-color:rgba(56,189,248,.4)}
 .sf-gas .it.sel{border-color:rgba(56,189,248,.6);background:rgba(56,189,248,.1)}

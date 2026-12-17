@@ -19,7 +19,7 @@ const ago = t => {
   const m = Math.round((Date.now() - new Date(t)) / 60000)
   return m < 60 ? `${m}分钟前` : m < 1440 ? `${Math.floor(m / 60)}小时前` : `${Math.floor(m / 1440)}天前`
 }
-const heatVM = { dimension: 2, min: 0, max: 110, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 220, textStyle: { color: '#9ec5ea' },
+const heatVM = { dimension: 2, min: 0, max: 110, calculable: false, orient: 'horizontal', left: 'center', bottom: 2, itemWidth: 10, itemHeight: 200, textStyle: { color: '#9ec5ea', fontSize: 11 },
   inRange: { color: ['#0c2a52', '#1e6fb8', '#2dd4bf', '#fbbf24', '#fb923c', '#f87171'] }, text: ['占限值110%', '0%'] }
 
 // 水质合规 /wwtp/quality（E 范式）：顶部范围条 + 5 张 KPI + 页内三视图切换（合规总览 / 厂级合规研判 / 质控与许可），锁在 1080 舞台内
@@ -58,14 +58,15 @@ export default function Quality() {
   const limit = Object.fromEntries((cp?.summary || []).map(s => [s.code, s.limit]))
   const heatOpt = useMemo(() => {
     if (!cp || !byPlant) return null
-    const base = { tooltip: { trigger: 'item', confine: true }, visualMap: heatVM, grid: { left: 70, right: 16, top: 10, bottom: 56 } }
+    const base = { animation: false, tooltip: { trigger: 'item', confine: true }, visualMap: heatVM, grid: { left: 10, right: 16, top: 10, bottom: 56, containLabel: true } }
     if (hk === 'all' && !single) {
       const plants = byPlant.rows.map(x => x.dim)
       const data = []
       byPlant.rows.forEach((row, y) => ITEMS.forEach(([k], x) => { if (row[k] != null && limit[k]) data.push([x, y, +(row[k] / limit[k] * 100).toFixed(1), row[k]]) }))
       return { ...base,
-        tooltip: { trigger: 'item', formatter: p => `${plants[p.value[1]]} · 出水${ITEMS[p.value[0]][1]}<br/>期间均值 ${p.value[3]} mg/L（限值 ${limit[ITEMS[p.value[0]][0]]}）<br/>占限值 <b>${p.value[2]}%</b>` },
-        xAxis: { type: 'category', data: ITEMS.map(i => '出水' + i[1]), splitArea: { show: true } }, yAxis: { type: 'category', data: plants },
+        tooltip: { trigger: 'item', confine: true, formatter: p => `${plants[p.value[1]]} · 出水${ITEMS[p.value[0]][1]}<br/>期间均值 ${p.value[3]} mg/L（限值 ${limit[ITEMS[p.value[0]][0]]}）<br/>占限值 <b>${p.value[2]}%</b>` },
+        xAxis: { type: 'category', data: ITEMS.map(i => '出水' + i[1]), splitArea: { show: true }, axisLabel: { color: '#9ec5ea', interval: 0 } },
+        yAxis: { type: 'category', data: plants, axisLabel: { color: '#cbd5e1' } },
         series: [{ type: 'heatmap', data, label: { show: true, color: '#fff', formatter: p => p.value[2] + '%' }, itemStyle: { borderColor: '#071426', borderWidth: 2, borderRadius: 3 } }] }
     }
     // 厂×日（单项）或 单厂时 指标×日：日最大值占限值
@@ -80,15 +81,19 @@ export default function Quality() {
     const data = []
     rows.forEach((_, y) => days.forEach((d, x) => { const v = cell(y, d); if (v != null) data.push([x, y, +(v * 100).toFixed(1)]) }))
     return { ...base,
-      tooltip: { trigger: 'item', formatter: p => `${rows[p.value[1]]} · ${days[p.value[0]]}<br/>日最大值占限值 <b>${p.value[2]}%</b>` },
-      xAxis: { type: 'category', data: days, splitArea: { show: true }, axisLabel: { color: '#7f9bb8', hideOverlap: true } }, yAxis: { type: 'category', data: rows },
+      tooltip: { trigger: 'item', confine: true, formatter: p => `${rows[p.value[1]]} · ${days[p.value[0]]}<br/>日最大值占限值 <b>${p.value[2]}%</b>` },
+      xAxis: { type: 'category', data: days, splitArea: { show: true }, axisLabel: { color: '#7f9bb8', hideOverlap: true, formatter: v => String(v).length === 10 ? String(v).slice(5) : v } },
+      yAxis: { type: 'category', data: rows, axisLabel: { color: '#cbd5e1' } },
       series: [{ type: 'heatmap', data, itemStyle: { borderColor: '#071426', borderWidth: 1 } }] }
   }, [cp, byPlant, hk])
 
   const hourOpt = useMemo(() => cp && {
-    grid: { left: 36, right: 10, top: 40, bottom: 24 }, legend: { ...LEG, top: 0, left: 'center' }, tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, i) => i + '时'), axisLabel: { color: '#7f9bb8', interval: 2 } },
-    yAxis: { type: 'value', name: '小时数', minInterval: 1 },
+    animation: false,
+    grid: { left: 10, right: 14, top: 42, bottom: 10, containLabel: true },
+    legend: { ...LEG, top: 0, left: 'center', type: 'scroll', itemGap: 10 },
+    tooltip: { trigger: 'axis', confine: true },
+    xAxis: { type: 'category', data: Array.from({ length: 24 }, (_, i) => i + '时'), axisLabel: { color: '#7f9bb8', interval: 2, hideOverlap: true, margin: 8 } },
+    yAxis: { type: 'value', name: '小时数', minInterval: 1, nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, axisLabel: { color: '#7f9bb8', margin: 8 } },
     series: ITEMS.map(([k, n], i) => ({ name: n, type: 'bar', stack: 'h', data: cp.hourDist[k] || [], barMaxWidth: 16, itemStyle: { color: ['#38bdf8', '#2dd4bf', '#fbbf24', '#fb923c'][i] } })),
   }, [cp])
 
@@ -120,7 +125,7 @@ export default function Quality() {
     <WwTop style={{ gridColumn: '1/-1' }} left={<>
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
       <HudSeg value={view} onChange={setView} items={VIEWS} />
-      <span className="t-muted" style={{ fontSize: 12 }}>达标率按日均判定；小时预警线为日均限值{(cp?.warn ?? .8) * 100}%，瞬时限值另行判定</span>
+      <span className="t-muted" style={{ fontSize: 12 }}>对标 GB 18918 一级A / 苏州地标：达标率按日均判定；小时预警线为日均限值{(cp?.warn ?? .8) * 100}%，瞬时限值另行判定</span>
       {cp?.plants?.length > 1 && <select aria-label="选择污水厂" value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, height: 30, padding: '0 8px', borderRadius: 6, background: '#0d1e38', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
         {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
       </select>}

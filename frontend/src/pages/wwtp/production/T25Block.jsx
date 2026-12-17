@@ -29,20 +29,20 @@ export default function T25Block({ pid, predict }) {
   const svi = d?.svi
   // 复用已注册的柱图；水量分配不依赖首屏未加载的桑基图模块。
   const axisLabel = { hideOverlap: true, color: '#9ec1df' }
-  const grid = { containLabel: true, left: 4, right: 8, top: 32, bottom: 4 }
+  const grid = { containLabel: true, left: 10, right: 14, top: 36, bottom: 8 }
   const balance = wb && {
-    grid, tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: ['出水', '回用', '自用', '污泥带走', '闭合差'], axisLabel },
-    yAxis: { type: 'value', splitNumber: 3, axisLabel },
-    series: [{ type: 'bar', name: '水量 m³', data: [wb.effluent, wb.reuse, wb.selfUse, wb.sludgeLoss, wb.residualM3], barMaxWidth: 32 }],
+    animation: false, grid, tooltip: { trigger: 'axis', confine: true },
+    xAxis: { type: 'category', data: ['出水', '回用', '自用', '污泥带走', '闭合差'], axisLabel: { ...axisLabel, interval: 0 } },
+    yAxis: { type: 'value', name: 'm³', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, splitNumber: 3, axisLabel },
+    series: [{ type: 'bar', name: '水量 m³', data: [wb.effluent, wb.reuse, wb.selfUse, wb.sludgeLoss, wb.residualM3], barMaxWidth: 32, itemStyle: { borderRadius: [3, 3, 0, 0] } }],
   }
   const sviOpt = useMemo(() => {
     const s = svi?.series
     if (!s?.t?.length) return null
     return {
-      grid, tooltip: { trigger: 'axis' }, legend: { top: 0, textStyle: { fontSize: 11 } },
+      animation: false, grid: { ...grid, top: 40 }, tooltip: { trigger: 'axis', confine: true }, legend: { top: 0, left: 'center', textStyle: { color: '#9cc9f0', fontSize: 11 } },
       xAxis: { type: 'category', data: s.t, axisLabel },
-      yAxis: { type: 'value', name: 'mL/g', splitNumber: 3, axisLabel },
+      yAxis: { type: 'value', name: 'mL/g', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, splitNumber: 3, axisLabel },
       series: [
         { name: 'SVI', type: 'line', smooth: true, symbol: 'none', data: s.svi, lineStyle: { color: '#38bdf8' } },
         { name: '阈值150', type: 'line', symbol: 'none', data: s.t.map(() => 150), lineStyle: { color: '#f87171', type: 'dashed' } },
@@ -57,10 +57,10 @@ export default function T25Block({ pid, predict }) {
       ['峰段 · 实测', null, en.measured.tou?.peakKwh, 'measured'], ['平段 · 实测', null, en.measured.tou?.flatKwh, 'measured'], ['谷段 · 实测', null, en.measured.tou?.valleyKwh, 'measured'],
     ]
     return {
-      grid: { ...grid, top: 54 }, tooltip: { trigger: 'axis', confine: true },
-      legend: { top: 0, itemWidth: 10, itemHeight: 7, textStyle: { fontSize: 11, color: '#a5cbe8' } },
-      xAxis: { type: 'category', data: ['分单元 kWh', '分时段 kWh'], axisLabel },
-      yAxis: { type: 'value', splitNumber: 3, axisLabel },
+      animation: false, grid: { ...grid, top: 46 }, tooltip: { trigger: 'axis', confine: true },
+      legend: { top: 0, left: 'center', type: 'scroll', itemWidth: 10, itemHeight: 7, textStyle: { fontSize: 11, color: '#a5cbe8' } },
+      xAxis: { type: 'category', data: ['分单元 kWh', '分时段 kWh'], axisLabel: { ...axisLabel, interval: 0 } },
+      yAxis: { type: 'value', name: 'kWh', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, splitNumber: 3, axisLabel },
       series: parts.map(([name, unit, tou, quality]) => ({ name, type: 'bar', stack: quality, barMaxWidth: 70, data: [unit, tou] })),
     }
   }, [en])
@@ -87,15 +87,15 @@ export default function T25Block({ pid, predict }) {
         { k: 'name', t: '测点' },
         { k: 'value', t: '当前值', r: x => <span className="num">{fmt(x.value, 2)} {x.unit}</span> },
         { k: 'status', t: '状态', w: 76, r: x => <HudTag c={x.source === 'demo' ? 'amber' : x.status === 'offline' ? 'red' : x.status === 'warn' ? 'amber' : 'green'}>{x.source === 'demo' ? '演示' : x.status === 'offline' ? '离线' : '实测'}</HudTag> },
-        { k: 'source', t: '来源', w: 110, r: x => <span>{sourceName(x.source)}{x.source === 'iot_live' ? ` · q=${x.q}` : ''}</span> },
+        { k: 'source', t: '来源', w: 110, r: x => <span>{sourceName(x.source)}{x.source === 'iot_live' ? (x.q === 0 ? ' · 质控良' : ` · 质控码 ${x.q}`) : ''}</span> },
       ]} /></div>
     </HudPanel>
     <HudPanel title="工艺模板" icon="layers" ext={<select value={tpl} onChange={e => setTpl(e.target.value)} style={{ background: 'transparent', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
       {(d.processPanel?.templates || []).map(t => <option key={t.key} value={t.key}>{t.name}</option>)}
     </select>}>
       <div className="ck-note">{active?.desc}</div>
-      {(active?.sensors || []).map(s => <div key={s.code} className="ck-f"><span>{s.name} · {s.source === 'demo' ? '演示' : s.status === 'offline' ? '离线' : '实测'}{s.source === 'iot_live' ? ` · q=${s.q}` : ''}</span><b>{fmt(s.value, 2)} {s.unit}</b></div>)}
-      <div className="ck-note">X34 已含氧化沟、气浮、转盘滤池。当前厂工艺高亮项：{d.processPanel?.activeTemplate || '--'}。</div>
+      {(active?.sensors || []).map(s => <div key={s.code} className="ck-f"><span>{s.name} · {s.source === 'demo' ? '演示' : s.status === 'offline' ? '离线' : '实测'}{s.source === 'iot_live' ? (s.q === 0 ? ' · 质控良' : ` · 质控码 ${s.q}`) : ''}</span><b>{fmt(s.value, 2)} {s.unit}</b></div>)}
+      <div className="ck-note">已适配氧化沟、气浮、转盘滤池等工艺模板，当前默认工艺：{active?.name || d.processPanel?.activeTemplate || '--'}。</div>
     </HudPanel>
     <HudPanel title="厂内水量平衡" icon="drop" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
       <HudKv cols={3} items={[

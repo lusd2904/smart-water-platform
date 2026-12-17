@@ -75,25 +75,50 @@ export default function Production() {
   const r = rangeOf(rk)
   const per = r.gran === 'hour' ? 'h' : 'd'
   const limits = useMemo(() => Object.fromEntries((ov?.metricDefs || []).map(x => [x.code, x.limit])), [ov])
-  const x = s => ({ type: 'category', data: s.dims.map(shortDim), axisLabel: { color: '#7f9bb8', hideOverlap: true } })
+  const stdLabel = plant?.standard?.includes('苏州') ? '苏州地标' : plant?.standard?.includes('一级') ? 'GB 18918 一级A' : (plant?.standard || '排放限值')
+  const removalAvg = useMemo(() => {
+    if (!d) return {}
+    const calc = (inK, outK) => {
+      const ins = d.b.col(inK), outs = d.c.col(outK)
+      let sIn = 0, sOut = 0, n = 0
+      for (let i = 0; i < ins.length; i++) {
+        if (ins[i] != null && ins[i] > 0 && outs[i] != null && outs[i] >= 0) {
+          sIn += ins[i]; sOut += outs[i]; n++
+        }
+      }
+      return n ? +((1 - sOut / sIn) * 100).toFixed(1) : null
+    }
+    return { cod: calc('cod_in', 'cod_out'), nh3: calc('nh3_in', 'nh3_out'), tn: calc('tn_in', 'tn_out'), tp: calc('tp_in', 'tp_out') }
+  }, [d])
+  const x = s => ({ type: 'category', data: s.dims.map(shortDim), axisLabel: { color: '#7f9bb8', hideOverlap: true, margin: 8 } })
   const dz = rk === '7d' ? { dataZoom: [{ type: 'inside' }] } : {}
-  const leg = { ...LEG, top: 0, left: 'center' }
+  const leg = { ...LEG, top: 0, left: 'center', type: 'scroll', itemGap: 10 }
+  const axN = { color: '#7f9bb8', fontSize: 11 }
 
   const opts = useMemo(() => {
     if (!d) return {}
     const { a, b, c, e } = d
+    const kwhSeries = a.col('kwh_t')
+    const kwhPerM3 = kwhSeries.some(v => v != null) ? kwhSeries
+      : a.col('power').map((p, i) => p != null && a.col('inflow')[i] > 0 ? +(p / a.col('inflow')[i]).toFixed(3) : null)
     return {
       flow: {
-        ...dz, grid: { left: 60, right: 50, top: 40, bottom: 26 }, legend: leg, tooltip: { trigger: 'axis' }, xAxis: x(a),
-        yAxis: [{ type: 'value', name: `m³/${per}` }, { type: 'value', name: '负荷率%', splitLine: { show: false } }],
+        animation: false, ...dz, grid: { left: 12, right: 14, top: 44, bottom: 10, containLabel: true }, legend: leg, tooltip: { trigger: 'axis', confine: true }, xAxis: x(a),
+        yAxis: [
+          { type: 'value', name: `m³/${per}`, nameTextStyle: axN, axisLabel: { color: '#7f9bb8', margin: 8 } },
+          { type: 'value', name: '负荷率%', nameTextStyle: axN, splitLine: { show: false }, axisLabel: { color: '#7f9bb8', margin: 8 } },
+        ],
         series: [
           { name: '处理水量', type: 'bar', data: a.col('inflow'), barMaxWidth: 14, itemStyle: { borderRadius: [3, 3, 0, 0], color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: C.primary }, { offset: 1, color: C.primary + '26' }] } } },
           line('负荷率', a.col('inflow').map(v => v == null ? null : +(v / ((plant?.capacity || 1) * 10000 / (per === 'h' ? 24 : 1)) * 100).toFixed(1)), { yAxisIndex: 1, lineStyle: { color: C.warn }, itemStyle: { color: C.warn } }),
         ],
       },
       inq: {
-        ...dz, grid: { left: 46, right: 46, top: 40, bottom: 26 }, legend: leg, tooltip: { trigger: 'axis' }, xAxis: x(b),
-        yAxis: [{ type: 'value', name: 'COD' }, { type: 'value', name: '氮磷', splitLine: { show: false } }],
+        animation: false, ...dz, grid: { left: 12, right: 14, top: 44, bottom: 10, containLabel: true }, legend: leg, tooltip: { trigger: 'axis', confine: true }, xAxis: x(b),
+        yAxis: [
+          { type: 'value', name: 'COD', nameTextStyle: axN, axisLabel: { color: '#7f9bb8', margin: 8 } },
+          { type: 'value', name: '氮磷', nameTextStyle: axN, splitLine: { show: false }, axisLabel: { color: '#7f9bb8', margin: 8 } },
+        ],
         series: [
           line('COD', b.col('cod_in'), { lineStyle: { color: C.primary }, itemStyle: { color: C.primary }, areaStyle: area(C.primary) }),
           line('氨氮', b.col('nh3_in'), { yAxisIndex: 1, lineStyle: { color: C.aqua }, itemStyle: { color: C.aqua } }),
@@ -102,33 +127,54 @@ export default function Production() {
         ],
       },
       outq: {
-        ...dz, grid: { left: 46, right: 16, top: 40, bottom: 26 }, legend: leg, xAxis: x(c),
-        tooltip: { trigger: 'axis', formatter: ps => ps[0].axisValue + '<br/>' + ps.map(p => `${p.marker}${p.seriesName} ${p.data?.raw ?? '--'} mg/L（${p.value ?? '--'}%）`).join('<br/>') },
-        yAxis: { type: 'value', name: '占限值%', max: v => Math.max(100, Math.ceil(v.max / 10) * 10) },
+        animation: false, ...dz, grid: { left: 12, right: 18, top: 44, bottom: 10, containLabel: true }, legend: leg, xAxis: x(c),
+        tooltip: {
+          trigger: 'axis', confine: true,
+          formatter: ps => ps[0].axisValue + '<br/>' + ps.map(p => {
+            const lim = p.data?.limit
+            return `${p.marker}${p.seriesName} ${p.data?.raw ?? '--'} mg/L${lim ? ` / 限值 ${lim}` : ''}（${p.value ?? '--'}%）`
+          }).join('<br/>'),
+        },
+        yAxis: { type: 'value', name: '占限值%', nameTextStyle: axN, max: v => Math.max(110, Math.ceil((v.max || 100) / 10) * 10), axisLabel: { color: '#7f9bb8', margin: 8 } },
         series: [['cod_out', 'COD', C.primary], ['nh3_out', '氨氮', C.aqua], ['tn_out', '总氮', C.ok], ['tp_out', '总磷', C.ai]].map(([k, n, col], i) =>
-          line(n, c.col(k).map(v => ({ value: v == null || !limits[k] ? null : +(v / limits[k] * 100).toFixed(1), raw: v })), {
+          line(n, c.col(k).map(v => ({ value: v == null || !limits[k] ? null : +(v / limits[k] * 100).toFixed(1), raw: v, limit: limits[k] })), {
             lineStyle: { color: col }, itemStyle: { color: col },
-            ...(i ? {} : { markLine: { silent: true, symbol: 'none', data: [{ yAxis: 100 }, { yAxis: 80 }], lineStyle: { type: 'dashed', color: C.orange }, label: { color: C.warn, position: 'insideEndTop', formatter: p => p.value == 100 ? '限值' : '预警80%' } } }),
+            ...(i ? {} : {
+              markLine: {
+                silent: true, symbol: 'none',
+                data: [
+                  { yAxis: 100, lineStyle: { type: 'solid', width: 1.5, color: '#f87171' }, label: { color: '#fca5a5', position: 'insideEndTop', fontWeight: 600, formatter: `${stdLabel} 100%` } },
+                  { yAxis: 80, lineStyle: { type: 'dashed', width: 1, color: C.warn }, label: { color: C.warn, position: 'insideStartTop', formatter: '预警线 80%' } },
+                ],
+              },
+            }),
           })),
       },
       bio: {
-        ...dz, grid: { left: 46, right: 56, top: 40, bottom: 26 }, legend: leg, tooltip: { trigger: 'axis' }, xAxis: x(e),
-        yAxis: [{ type: 'value', name: 'DO mg/L' }, { type: 'value', name: 'MLSS mg/L', splitLine: { show: false }, min: v => Math.floor(v.min / 500) * 500 }],
+        animation: false, ...dz, grid: { left: 12, right: 14, top: 44, bottom: 10, containLabel: true }, legend: leg, tooltip: { trigger: 'axis', confine: true }, xAxis: x(e),
+        yAxis: [
+          { type: 'value', name: 'DO mg/L', nameTextStyle: axN, axisLabel: { color: '#7f9bb8', margin: 8 } },
+          { type: 'value', name: 'MLSS mg/L', nameTextStyle: axN, splitLine: { show: false }, min: v => Math.floor(v.min / 500) * 500, axisLabel: { color: '#7f9bb8', margin: 8 } },
+        ],
         series: [line('平均DO', e.col('do_avg'), { lineStyle: { color: C.ok }, itemStyle: { color: C.ok }, areaStyle: area(C.ok) }),
           line('MLSS', e.col('mlss'), { yAxisIndex: 1, lineStyle: { color: C.ai }, itemStyle: { color: C.ai } })],
       },
       energy: {
-        ...dz, grid: { left: 60, right: 96, top: 40, bottom: 26 }, legend: leg, tooltip: { trigger: 'axis' }, xAxis: x(a),
-        yAxis: [{ type: 'value', name: 'kWh' }, { type: 'value', name: '药剂kg', splitLine: { show: false } }, { type: 'value', name: 'kWh/m³', offset: 46, splitLine: { show: false } }],
+        animation: false, ...dz, grid: { left: 12, right: 62, top: 44, bottom: 10, containLabel: true }, legend: leg, tooltip: { trigger: 'axis', confine: true }, xAxis: x(a),
+        yAxis: [
+          { type: 'value', name: 'kWh', nameTextStyle: axN, axisLabel: { color: '#7f9bb8', margin: 8 } },
+          { type: 'value', name: '药剂kg', nameTextStyle: axN, splitLine: { show: false }, axisLabel: { color: '#7f9bb8', margin: 8 } },
+          { type: 'value', name: 'kWh/m³', nameTextStyle: { ...axN, align: 'right' }, offset: 48, splitLine: { show: false }, axisLabel: { color: '#7f9bb8', margin: 6 } },
+        ],
         series: [
           { name: '用电量', type: 'bar', stack: 'e', data: a.col('power'), barMaxWidth: 14, itemStyle: { color: C.blue, borderRadius: [3, 3, 0, 0] } },
           line('PAC', a.col('pac'), { yAxisIndex: 1, lineStyle: { color: C.warn }, itemStyle: { color: C.warn } }),
           line('碳源', a.col('carbon'), { yAxisIndex: 1, lineStyle: { color: C.orange }, itemStyle: { color: C.orange } }),
-          line('吨水电耗', a.col('kwh_t'), { yAxisIndex: 2, lineStyle: { color: C.primary, width: 2 }, itemStyle: { color: C.primary } }),
+          line('吨水电耗', kwhPerM3, { yAxisIndex: 2, lineStyle: { color: C.primary, width: 2 }, itemStyle: { color: C.primary } }),
         ],
       },
     }
-  }, [d, limits, plant])
+  }, [d, limits, plant, stdLabel, per])
 
   if (plants && !plants.length) return <NoPlant />
   const s = d?.sum || {}
@@ -180,8 +226,11 @@ export default function Production() {
     <ProductionBalance latest={L} summary={s} period={r.t} plantName={plant?.shortName || plant?.name} />
 
     <HudPanel title={`处理水量与负荷率 · ${r.t}`} icon="chart">{chart('flow', 'a')}</HudPanel>
-    <HudPanel title={`进水水质 · ${r.t}`} icon="drop" ext={<span>mg/L</span>}>{chart('inq', 'b')}</HudPanel>
-    <HudPanel title={`出水水质（限值占比）· ${r.t}`} icon="checkSq">{chart('outq', 'c')}</HudPanel>
+    <HudPanel title={`进水水质 · ${r.t}`} icon="drop"
+      ext={<span>mg/L · 去除率 COD {removalAvg.cod ?? '--'}% / NH₃ {removalAvg.nh3 ?? '--'}% / TN {removalAvg.tn ?? '--'}% / TP {removalAvg.tp ?? '--'}%</span>}>
+      {chart('inq', 'b')}
+    </HudPanel>
+    <HudPanel title={`出水水质（限值占比）· ${r.t}`} icon="checkSq" ext={<span style={{ color: '#fbbf24' }}>{stdLabel}</span>}>{chart('outq', 'c')}</HudPanel>
     <HudPanel title={`生物池 DO / MLSS · ${r.t}`} icon="activity">{chart('bio', 'e')}</HudPanel>
     <HudPanel title={`电耗药耗 · ${r.t}`} icon="zap">{chart('energy', 'a')}</HudPanel>
     <HudPanel title="工艺单元运行参数" icon="layers" className="ww-nowrap" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}

@@ -61,19 +61,26 @@ export default function Safety() {
     const keys = Object.keys(gs.series).sort()
     if (!keys.length) return null
     const t = gs.series[keys[0]].map(p => p[0].slice(6))
+    const axN = { color: '#7f9bb8', fontSize: 11 }
     return {
-      grid: { left: 40, right: 40, top: 34, bottom: 22 }, legend: { ...LEG, top: 0, left: 'center' },
-      tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: t, axisLabel: { color: '#7f9bb8', interval: 3 } },
-      yAxis: [{ type: 'value', name: 'ppm', nameTextStyle: { color: '#7f9bb8' } }, { type: 'value', name: keys.includes('ch4') ? '%LEL' : '', splitLine: { show: false }, nameTextStyle: { color: '#7f9bb8' } }],
+      animation: false,
+      grid: { left: 12, right: 14, top: 44, bottom: 10, containLabel: true },
+      legend: { ...LEG, top: 0, left: 'center', type: 'scroll', itemGap: 10 },
+      tooltip: { trigger: 'axis', confine: true },
+      xAxis: { type: 'category', data: t, axisLabel: { color: '#7f9bb8', hideOverlap: true, margin: 8 } },
+      yAxis: [
+        { type: 'value', name: 'ppm', nameTextStyle: axN, axisLabel: { color: '#7f9bb8', margin: 8 } },
+        { type: 'value', name: keys.includes('ch4') ? '%LEL' : '', nameTextStyle: axN, splitLine: { show: false }, axisLabel: { color: '#7f9bb8', margin: 8 } },
+      ],
       series: keys.map(k => {
         const lim = gs.limits[k]
+        const pos = k === 'h2s' ? 'insideEndTop' : 'insideStartTop'
         return {
           name: `${lim[0]}（${gs.units[k]}）`, type: 'line', smooth: true, symbol: 'none', yAxisIndex: k === 'ch4' ? 1 : 0, data: gs.series[k].map(p => p[1]),
           lineStyle: { color: GAS_C[k], width: 2 }, itemStyle: { color: GAS_C[k] },
-          markLine: k === 'ch4' ? undefined : { symbol: 'none', silent: true, data: [
-            { yAxis: lim[1], lineStyle: { color: '#fbbf24', type: 'dashed' }, label: { formatter: `${lim[0]}预警 ${lim[1]}`, color: '#fbbf24', position: 'insideEndTop' } },
-            { yAxis: lim[2], lineStyle: { color: '#f87171', type: 'dashed' }, label: { formatter: `${lim[0]}报警 ${lim[2]}`, color: '#f87171', position: 'insideEndTop' } }] },
+          markLine: { symbol: 'none', silent: true, data: [
+            { yAxis: lim[1], lineStyle: { color: '#fbbf24', type: 'dashed' }, label: { formatter: `${lim[0]}预警 ${lim[1]}`, color: '#fbbf24', position: pos } },
+            { yAxis: lim[2], lineStyle: { color: '#f87171', type: 'dashed' }, label: { formatter: `${lim[0]}报警 ${lim[2]}`, color: '#f87171', position: pos } }] },
         }
       }),
     }
@@ -130,13 +137,15 @@ export default function Safety() {
             <div className="ww-scroll sf-gas">{d.gas.map(g => <div key={g.deviceId} className={'it' + (g.deviceId === gasSel ? ' sel' : '')} onClick={() => setGasSel(g.deviceId)}>
               <i className="sf-dot" style={{ background: LV[g.level][0] }} />
               <div className="nm"><div title={g.name}>{g.name.replace(g.unit, '')}</div><small>{g.unit} · <span className="num">{g.code}</span></small></div>
-              {g.level === 'offline' ? <div className="vals">{tagOf(DEV_ST, g.status)}</div> :
-                <div className="vals">{g.gases.map(x => <span key={x.gas} style={{ color: LV[x.level][0] }}>{x.name}<b className="num">{fmt(x.value, 1)}</b><small>{x.unit}</small></span>)}</div>}
+              {g.level === 'offline' ? <div className="vals">{tagOf(DEV_ST, g.status)}</div> : <>
+                <div className="vals">{g.gases.map(x => <span key={x.gas} style={{ color: LV[x.level][0] }}>{x.name}<b className="num">{fmt(x.value, 1)}</b><small>{x.unit}</small></span>)}</div>
+                <HudTag c={g.level === 'alarm' ? 'red' : g.level === 'warn' ? 'amber' : 'green'}>{LV[g.level][1]}</HudTag>
+              </>}
             </div>)}</div>}
         </div>}
       </HudPanel>
 
-      <HudPanel title="隐患排查治理" icon="shield" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
+      <HudPanel title={<>隐患排查治理{d && <span className="t-muted sf-ttl"> · 闭环 {(st.hazardTotal || 0) - (st.hazardOpen || 0)}/{st.hazardTotal || 0}</span>}</>} icon="shield" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
         ext={<span className="ww-row"><HudSeg items={HZ_SEG} value={hzF} onChange={setHzF} />
           <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant' }}>办理</HudDeepLink></span>}>
         {!d ? <Loading /> : !hz.length ? <Empty text="暂无符合条件的隐患" /> : <div className="ww-scroll"><DataTable rows={hz} columns={[
@@ -144,10 +153,10 @@ export default function Safety() {
           { k: 'level', t: '等级', w: 50, r: x => <HudTag c={x.level === '一般' ? 'amber' : 'red'}>{x.level}</HudTag> },
           { k: 'category', t: '类别', w: 66 },
           { k: 'desc', t: '隐患描述', r: x => <span title={x.desc}><span className="t-muted">{x.location}：</span>{x.desc}</span> },
-          { k: 'deadline', t: '整改期限', w: 76, r: x => <span className="num" style={{ color: x.status !== '已验收' && x.status !== '已整改' && new Date(x.deadline).getTime() < now ? 'var(--hud-danger)' : undefined }}>{dfmt(x.deadline).slice(5)}</span> },
+          { k: 'deadline', t: '整改期限', w: 92, r: x => { const late = x.status !== '已验收' && x.status !== '已整改' && new Date(x.deadline).getTime() < now; return <span className="num" style={{ color: late ? 'var(--hud-danger)' : undefined }}>{dfmt(x.deadline).slice(5)}{late && <small style={{ marginLeft: 4, color: 'var(--hud-danger)' }}>超期</small>}</span> } },
           { k: 'rectifier', t: '责任人', w: 58 },
-          { k: 'status', t: '状态', w: 64, r: x => <HudTag c={HZ_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
-          { k: 'op', t: '办理', w: 64, r: x => x.status !== '已验收' ? <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant', id: x.id }}>办理</HudDeepLink> : <span className="t-muted">--</span> },
+          { k: 'status', t: '状态', w: 66, r: x => <HudTag c={HZ_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
+          { k: 'op', t: '办理', w: 60, r: x => x.status !== '已验收' ? <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant', id: x.id }}>办理</HudDeepLink> : <span className="t-muted">闭环</span> },
         ]} /></div>}
       </HudPanel>
 
@@ -173,7 +182,15 @@ export default function Safety() {
           { k: 'code', t: '票号', w: 112, r: x => <span className="num">{x.code}</span> },
           { k: 'place', t: '作业地点', r: x => <span>{x.place} <span className="t-muted">· {x.workType}</span></span> },
           { k: 'people', t: '作业/监护', w: 120, r: x => <span>{x.applicant}<span className="t-muted"> 等{x.workers}人 / </span>{x.guardian}</span> },
-          { k: 'gas', t: 'O₂% / H₂S / CH₄ / CO', w: 154, r: x => x.status === '待审批' ? <span className="t-muted">待检测</span> : <span className="num"><span style={{ color: x.o2 < 19.5 || x.o2 > 23.5 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{x.o2}</span> / {x.h2s} / {x.ch4} / {x.co}</span> },
+          { k: 'gas', t: 'O₂% / H₂S / CH₄ / CO', w: 162, r: x => x.status === '待审批' ? <span className="t-muted">待检测</span> : <span className="num">
+            <span style={{ color: x.o2 < 19.5 || x.o2 > 23.5 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{x.o2}</span>
+            {' / '}
+            <span style={{ color: x.h2s >= 10 ? 'var(--hud-danger)' : x.h2s >= 5 ? 'var(--hud-warn)' : 'var(--hud-ok)' }}>{x.h2s}</span>
+            {' / '}
+            <span style={{ color: x.ch4 >= 10 ? 'var(--hud-danger)' : 'var(--hud-ok)' }}>{x.ch4}</span>
+            {' / '}
+            <span>{x.co}</span>
+          </span> },
           { k: 'startAt', t: '开始时间', w: 96, r: x => <span className="num">{tfmt(x.startAt)}</span> },
           { k: 'status', t: '状态', w: 64, r: x => <HudTag c={PM_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
         ]} /></div>}
@@ -237,7 +254,8 @@ function PermitGasGauge({ gas, permit }) {
     </div>
     <div className="num" style={{ marginTop: 3, color, fontSize: 21, lineHeight: 1.2 }}>{valid ? fmt(value, 1) : '--'}<small style={{ marginLeft: 4, color: '#7f9bb8', fontSize: 11 }}>{gas.unit}</small></div>
     <div style={{ position: 'relative', height: 8, margin: '8px 0 5px', borderRadius: 99, background: band }}>
-      {gas.safe ? gas.safe.map(v => <i key={v} style={{ position: 'absolute', left: `${at(v)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(226,232,240,.8)' }} />) : <i style={{ position: 'absolute', left: `${at(gas.alarm)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(226,232,240,.8)' }} />}
+      {gas.warn != null && <i style={{ position: 'absolute', left: `${at(gas.warn)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(251,191,36,.85)' }} />}
+      {gas.safe ? gas.safe.map(v => <i key={v} style={{ position: 'absolute', left: `${at(v)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(226,232,240,.8)' }} />) : <i style={{ position: 'absolute', left: `${at(gas.alarm)}%`, top: -2, height: 12, borderLeft: '1px dashed rgba(248,113,113,.9)' }} />}
       {valid && <i style={{ position: 'absolute', left: `${pct}%`, top: -3, width: 3, height: 14, borderRadius: 2, background: '#f8fafc', boxShadow: `0 0 8px ${color}`, transform: 'translateX(-50%)' }} />}
     </div>
     <div style={{ color: '#8ea5c2', fontSize: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{gas.limit}</div>

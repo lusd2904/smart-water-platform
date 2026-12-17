@@ -13,6 +13,7 @@ const POSTS = ['厂长', '工艺', '中控', '设备', '化验', '安全']
 const TEAMS = ['甲班', '乙班', '丙班', '丁班', '常日班']
 const SHIFT = { 早: ['#34d399', '早班'], 中: ['#fbbf24', '中班'], 夜: ['#38bdf8', '夜班'], 休: ['#64748b', '休'] }
 const POST_C = { 厂长: 'red', 工艺: 'blue', 中控: 'green', 设备: 'orange', 化验: 'amber', 安全: 'red' }
+const STAFF_ST_C = { 在岗: 'green', 休假: 'gray', 培训: 'blue', 出差: 'cyan', 离岗: 'amber' }
 const PIE_C = ['#38bdf8', '#2dd4bf', '#34d399', '#fbbf24', '#fb923c', '#a78bfa', '#f87171']
 const kv = (arr, k) => arr?.find(x => x.k === k)?.n || 0
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -49,27 +50,36 @@ export default function Staff() {
     base.setDate(base.getDate() + n * 7); setWeek(iso(base))
   }
 
+  const axN = { color: '#7f9bb8', fontSize: 11 }
   const postOpt = useMemo(() => st?.byPost?.length ? {
-    color: PIE_C, tooltip: { trigger: 'item' }, legend: { show: false },
-    series: [{ type: 'pie', radius: ['40%', '64%'], center: ['50%', '52%'], minShowLabelAngle: 0, label: { color: '#cbd5e1', formatter: '{b} {c}人', overflow: 'none' }, labelLine: { length: 8, length2: 6 },
+    animation: false,
+    color: PIE_C, tooltip: { trigger: 'item', confine: true, formatter: '{b}：{c}人（{d}%）' }, legend: { show: false },
+    series: [{ type: 'pie', radius: ['38%', '56%'], center: ['50%', '52%'], avoidLabelOverlap: true, minShowLabelAngle: 0,
+      label: { color: '#cbd5e1', fontSize: 11, formatter: '{b} {c}人' }, labelLine: { length: 6, length2: 6 },
       itemStyle: { borderColor: '#0a1830', borderWidth: 2 }, data: st.byPost.map(x => ({ name: x.k, value: x.n })) }],
   } : null, [st])
   const ageOpt = useMemo(() => st?.byAge?.length ? {
-    grid: { left: 40, right: 16, top: 28, bottom: 24 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'category', data: st.byAge.map(x => x.k) }, yAxis: { type: 'value', name: '人', minInterval: 1 },
+    animation: false,
+    grid: { left: 12, right: 16, top: 36, bottom: 10, containLabel: true }, tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' } },
+    xAxis: { type: 'category', data: st.byAge.map(x => x.k), axisLabel: { color: '#7f9bb8', interval: 0, hideOverlap: true, margin: 8 } },
+    yAxis: { type: 'value', name: '人', minInterval: 1, nameTextStyle: axN, max: v => Math.ceil((v.max || 1) * 1.18), axisLabel: { color: '#7f9bb8', margin: 8 } },
     series: [{ type: 'bar', barWidth: 26, data: st.byAge.map(x => x.n), label: { show: true, position: 'top', color: '#cbd5e1', fontFamily: 'var(--font-num)' },
       itemStyle: { borderRadius: [3, 3, 0, 0], color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#38bdf8' }, { offset: 1, color: 'rgba(56,189,248,.15)' }] } } }],
   } : null, [st])
   const single = scope && scope.byPlant.length <= 1
   const teamOpt = useMemo(() => st?.byTeam?.length ? {
-    grid: { left: 40, right: 16, top: 28, bottom: 24 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'category', data: st.byTeam.map(x => x.k) }, yAxis: { type: 'value', name: '人', minInterval: 1 },
+    animation: false,
+    grid: { left: 12, right: 16, top: 36, bottom: 10, containLabel: true }, tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' } },
+    xAxis: { type: 'category', data: st.byTeam.map(x => x.k), axisLabel: { color: '#7f9bb8', interval: 0, hideOverlap: true, margin: 8 } },
+    yAxis: { type: 'value', name: '人', minInterval: 1, nameTextStyle: axN, max: v => Math.ceil((v.max || 1) * 1.18), axisLabel: { color: '#7f9bb8', margin: 8 } },
     series: [{ type: 'bar', barWidth: 26, data: st.byTeam.map(x => ({ value: x.n, itemStyle: { borderRadius: [3, 3, 0, 0], color: x.k === '常日班' ? '#fbbf24' : '#34d399' } })),
       label: { show: true, position: 'top', color: '#cbd5e1', fontFamily: 'var(--font-num)' } }],
   } : null, [st])
   const plantOpt = useMemo(() => scope?.byPlant?.length ? {
-    grid: { left: 60, right: 30, top: 8, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'value', minInterval: 1 }, yAxis: { type: 'category', data: scope.byPlant.map(x => x.name).reverse() },
+    animation: false,
+    grid: { left: 10, right: 36, top: 10, bottom: 8, containLabel: true }, tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' } },
+    xAxis: { type: 'value', minInterval: 1, max: v => Math.ceil((v.max || 1) * 1.16), axisLabel: { color: '#7f9bb8' } },
+    yAxis: { type: 'category', data: scope.byPlant.map(x => x.name).reverse(), axisLabel: { color: '#cbd5e1' } },
     series: [{ type: 'bar', barWidth: 12, label: { show: true, position: 'right', color: '#cbd5e1', fontFamily: 'var(--font-num)' },
       data: scope.byPlant.map(x => ({ value: x.n, itemStyle: { borderRadius: [0, 3, 3, 0], color: x.plantId === pid ? '#fbbf24' : '#38bdf8' } })).reverse() }],
   } : null, [scope, pid])
@@ -111,10 +121,10 @@ export default function Staff() {
       <button className="hud-btn ghost sm" onClick={() => shiftWeek(1)}>下周<Icon n="chevRight" s={13} /></button>
       <HudDeepLink inline to="/biz/assess/shifts" params={{ plantId: pid }}>调班</HudDeepLink></span>}>
       {!ro ? <Loading /> : !ro.teams.length ? <Empty text="暂无排班" /> : <>
-        <div className="ww-scroll"><table className="st-roster"><thead><tr><th style={{ width: 150 }}>班组 / 值班长</th>{ro.days.map(d => <th key={d.date} className={d.today ? 'today' : ''}>{d.week}<small>{d.label}</small></th>)}</tr></thead>
+        <div className="ww-scroll"><table className="st-roster"><thead><tr><th style={{ width: 150 }}>班组 / 值班长</th>{ro.days.map(d => <th key={d.date} className={d.today ? 'today' : ''}>{d.week}{d.today && <em className="st-today-pill">今日</em>}<small>{d.label}</small></th>)}</tr></thead>
           <tbody>{ro.teams.map(t => <tr key={t.team}>
             <td><b>{t.team}</b> <span className="t-muted">{t.leader} · {t.members.length}人</span></td>
-            {t.shifts.map((s, i) => <td key={i} className={ro.days[i].today ? 'today' : ''}><span className="sh" style={{ color: SHIFT[s]?.[0], borderColor: SHIFT[s]?.[0] }}>{SHIFT[s]?.[1] || s}</span></td>)}
+            {t.shifts.map((s, i) => <td key={i} className={ro.days[i].today ? 'today' : ''}><span className={'sh' + (s === '休' ? ' rest' : '')} style={{ color: SHIFT[s]?.[0], borderColor: SHIFT[s]?.[0], background: (SHIFT[s]?.[0] || '#64748b') + '1a' }}>{SHIFT[s]?.[1] || s}</span></td>)}
           </tr>)}
             <tr><td><b>常日班</b> <span className="t-muted">{ro.dayShift}人</span></td>{ro.days.map((d, i) => <td key={i} className={d.today ? 'today' : ''}>
               <span className="t-muted num" style={{ fontSize: 12 }}>{['周六', '周日'].includes(d.week) ? '休' : '08:30–17:00'}</span></td>)}</tr>
@@ -158,7 +168,7 @@ export default function Staff() {
           { k: 'cert', t: '持证', r: s => <span title={s.cert}>{s.cert}</span> },
           { k: 'certExpire', t: '证书到期', w: 92, r: s => { const dd = (new Date(s.certExpire).getTime() - now) / 86400000; return <span className="num" style={{ color: dd < 0 ? 'var(--hud-danger)' : dd < 60 ? 'var(--hud-warn)' : undefined }}>{dfmt(s.certExpire)}</span> } },
           { k: 'phone', t: '手机', w: 104, r: s => <span className="num">{s.phone}</span> },
-          { k: 'status', t: '状态', w: 56, r: s => <HudTag c={s.status === '在岗' ? 'green' : s.status === '休假' ? 'gray' : 'blue'}>{s.status}</HudTag> },
+          { k: 'status', t: '状态', w: 68, r: s => <HudTag c={STAFF_ST_C[s.status] || 'gray'}>{s.status}</HudTag> },
         ]} />
         {list.list && !list.list.length && <Empty text="没有符合条件的人员" />}
       </div>

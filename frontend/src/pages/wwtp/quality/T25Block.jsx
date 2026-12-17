@@ -16,13 +16,22 @@ export default function T25Quality({ pid }) {
   const opt = useMemo(() => {
     const s = d?.qSeries || []
     if (!s.length) return null
+    const daily = Number(q?.dailyLimit)
+    const instant = Number(q?.instantLimit)
+    const marks = []
+    if (daily > 0) marks.push({ yAxis: daily, lineStyle: { color: '#fbbf24', type: 'dashed', width: 1.5 }, label: { color: '#fbbf24', position: 'insideStartTop', formatter: `日均限值 ${daily}` } })
+    if (instant > 0) marks.push({ yAxis: instant, lineStyle: { color: '#f87171', type: 'solid', width: 1.5 }, label: { color: '#fca5a5', position: 'insideEndTop', formatter: `瞬时限值 ${instant}` } })
     return {
-      grid: { left: 42, right: 16, top: 28, bottom: 22 }, tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: s.map(p => p.t) },
-      yAxis: { type: 'value', name: 'mg/L' },
-      series: [{ name: '在线值', type: 'line', smooth: true, symbol: 'none', data: s.map(p => p.value), lineStyle: { color: '#38bdf8' } }],
+      animation: false,
+      grid: { left: 12, right: 18, top: 40, bottom: 10, containLabel: true },
+      legend: { top: 0, left: 'center', textStyle: { color: '#9cc9f0', fontSize: 11 } },
+      tooltip: { trigger: 'axis', confine: true },
+      xAxis: { type: 'category', data: s.map(p => p.t), axisLabel: { color: '#7f9bb8', hideOverlap: true, margin: 8 } },
+      yAxis: { type: 'value', name: 'mg/L', nameTextStyle: { color: '#7f9bb8', fontSize: 11 }, max: v => Math.ceil(Math.max(v.max || 0, daily > 0 ? daily * 1.15 : 0) * 1.05), axisLabel: { color: '#7f9bb8', margin: 8 } },
+      series: [{ name: '在线值', type: 'line', smooth: true, symbol: 'none', data: s.map(p => p.value), lineStyle: { color: '#38bdf8', width: 2 }, itemStyle: { color: '#38bdf8' },
+        ...(marks.length ? { markLine: { silent: true, symbol: 'none', data: marks } } : {}) }],
     }
-  }, [d])
+  }, [d, q])
   if (d === null) return <div style={{ gridColumn: '1 / -1' }}><Loading text="加载质控与许可…" /></div>
   if (!d) return null
   return <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gridTemplateRows: 'auto minmax(0,1fr) minmax(0,1fr)', gap: 12, height: '100%', minHeight: 0, overflow: 'hidden' }}>
