@@ -6,7 +6,7 @@ import { useChainFocus } from '../../components/waterchain/useChainFocus'
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudBar, HudRankBar, HudAlertList, HudChart, HudTag, HudSeg, HudDeepLink, Icon } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudBar, HudRankBar, HudAlertList, HudChart, HudTag, HudSeg, HudDeepLink, Icon, deepLink } from '../../components/hud'
 import { useApi, http } from '../../api'
 import { dapi } from './api'
 import { useManholes, MANHOLE_MIN_Z } from './geo3d'
@@ -18,7 +18,7 @@ import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import PipelineBalance from './pro/PipelineBalance'
 import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteraction, linesToFC, setData, setVisible, fc, pointFeature, circlePolygon, escapeHtml, EMPTY_FC, NET_COLOR } from '../../components/map3d/layers'
-import { DrainageRuleMonitor, DrainageSourcePanel } from './twin-t29/DrainageDataPanels'
+import { DrainageRuleMonitor, DrainageSourcePanel, exportDrainageCsv, csvNum, csvTime, hasRuleAnomaly, drainageSourceLabel } from './twin-t29/DrainageDataPanels'
 import './drainage.css'
 import './drainage-hud.css'
 
@@ -162,12 +162,17 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
   const [hhGeo, setHhGeo] = useState(null)
   const [netMode, setNetMode] = useState('kind') // kind | fullness
   const [rankTab, setRankTab] = useState('full') // full | risk
+  const [rankView, setRankView] = useState('bar') // bar | table
+  const [alarmTab, setAlarmTab] = useState('over') // over | level | overflow
+  const [anomalyOnly, setAnomalyOnly] = useState(false)
+  const [zoneFilterId, setZoneFilterId] = useState('')
   const [layers, setLayers] = useState({ net: true, pump3d: true, overflow: true, hhPermit: false, hhHot: false, zones: false })
   const [layersOpen, setLayersOpen] = useState(false)
   const [balanceOpen, setBalanceOpen] = useState(false)
   const [zone, setZone] = useState(null)
   const [hhPop, setHhPop] = useState(null)
   const appliedFocus = useRef('')
+  const fittedZonesRef = useRef(false)
 
   const geoCtl = useRef(null)
   const hhCtl = useRef(null)
@@ -258,12 +263,57 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     return () => { stopFlow(); offs.forEach(x => x()); landmarkRef.current?.remove(); landmarkRef.current = null }
   }, [ready, map, ml])
 
+  const selectedZone = useMemo(
+    () => (zones.data || []).find(z => String(z.id) === String(zoneFilterId)) || null,
+    [zones.data, zoneFilterId]
+  )
+  const zoneFullnessMap = useMemo(
+    () => new Map((sit.data?.fullness?.zones || []).map(z => [String(z.zoneId), z])),
+    [sit.data?.fullness?.zones]
+  )
+  const isPumpAnomaly = useCallback(
+    p => p?.status === 'fault'
+      || (p?.fillRate != null && Number(p.fillRate) >= 80)
+      || (p?.alert != null && p?.level != null && Number(p.level) >= Number(p.alert)),
+    []
+  )
+  const isZoneAnomaly = useCallback(z => {
+    const f = zoneFullnessMap.get(String(z.id))?.fullness
+    return (f != null && f >= 0.7) || (z.highRisk != null && z.highRisk > 0) || (z.avgRisk != null && z.avgRisk >= 70)
+  }, [zoneFullnessMap])
+
+  const filteredZones = useMemo(() => {
+    const list = zones.data || []
+    return list.filter(z => {
+      if (zoneFilterId && String(z.id) !== String(zoneFilterId)) return false
+      if (anomalyOnly && !isZoneAnomaly(z)) return false
+      return true
+    })
+  }, [zones.data, zoneFilterId, anomalyOnly, isZoneAnomaly])
+
+  const filteredPumps3d = useMemo(() => {
+    const list = sit.data?.pumps3d || []
+    return list.filter(p => {
+      if (selectedZone?.plantId != null && p.plantId != null && String(p.plantId) !== String(selectedZone.plantId)) return false
+      if (anomalyOnly && !isPumpAnomaly(p)) return false
+      return true
+    })
+  }, [sit.data?.pumps3d, selectedZone, anomalyOnly, isPumpAnomaly])
+
+  const filteredOverflows = useMemo(() => {
+    const list = sit.data?.overflows?.items || []
+    return list.filter(o => {
+      if (anomalyOnly && !o.active && !o.dryFlow) return false
+      return true
+    })
+  }, [sit.data?.overflows?.items, anomalyOnly])
+
   useEffect(() => {
     if (!ready || !map || !landmarkRef.current) return
-    const pumps = layers.pump3d ? (sit.data?.pumps3d || []).filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pump3dColor(p) })) : []
-    const hotspots = layers.hhHot ? (hhSit.data?.illegalHotspots?.items || []).filter(x => x.lng && x.lat).map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.name || '偷排热点' })) : []
+    const pumps = layers.pump3d ? filteredPumps3d.filter(p => p.lng && p.lat).map(p => ({ ...p, kind: 'pump', state: p.status, color: pump3dColor(p) })) : []
+    const hotspots = layers.hhHot ? (hhSit.data?.illegalHotspots?.items || []).filter(x => x.lng && x.lat && (!selectedZone?.plantId || x.plantId == null || String(x.plantId) === String(selectedZone.plantId))).map(x => ({ ...x, kind: 'beacon', state: 'alert', name: x.name || '偷排热点' })) : []
     landmarkRef.current.update([...pumps, ...hotspots])
-  }, [ready, map, sit.data, hhSit.data, layers.pump3d, layers.hhHot])
+  }, [ready, map, filteredPumps3d, hhSit.data, layers.pump3d, layers.hhHot, selectedZone])
 
   // 管网底图更新
   useEffect(() => {
@@ -298,40 +348,42 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     }))))
   }, [ready, map, hhSit.data])
 
-  // 三维泵站柱 + CSO 溢流点更新
+  // 三维泵站柱 + CSO 溢流点更新（联动异常/片区筛选）
   useEffect(() => {
     if (!ready || !map || !sit.data) return
-    const ps = (sit.data.pumps3d || []).filter(p => p.lng && p.lat)
+    const ps = filteredPumps3d.filter(p => p.lng && p.lat)
     setData(map, 'pumps-3d', fc(ps.map(p => circlePolygon(p.lng, p.lat, p.kind === 'storage' ? 95 : 70, {
       id: p.id, code: p.code, name: p.name, kind: p.kind, status: p.status,
       level: p.level, alert: p.alert, fillRate: p.fillRate, pumpCount: p.pumpCount, runningPumps: p.runningPumps,
       h: p.height, c: pump3dColor(p),
     }))))
-    const ovs = (sit.data.overflows?.items || []).filter(o => o.lng && o.lat)
+    const ovs = filteredOverflows.filter(o => o.lng && o.lat)
     setData(map, 'cso-overflow', fc(ovs.map(o => pointFeature(o.lng, o.lat, {
       id: o.id, code: o.code, river: o.river, active: o.active, dryFlow: o.dryFlow,
       dur: o.durationMin, vol: o.volumeM3,
       c: o.active ? '#ff4d4f' : o.dryFlow ? '#ffc53d' : '#ff8a3d',
       r: o.active ? 7.5 : 4.5,
     }))))
-  }, [ready, map, sit.data])
+  }, [ready, map, sit.data, filteredPumps3d, filteredOverflows])
 
-  // 片区态势气泡更新（支持按充满度或高风险着色）
+  // 片区态势气泡更新（支持按充满度或高风险着色，并与快捷筛选联动）
   useEffect(() => {
     if (!ready || !map || !zones.data) return
-    const fMap = Object.fromEntries((sit.data?.fullness?.zones || []).map(z => [z.zoneId, z.fullness]))
     const maxL = Math.max(...zones.data.map(z => z.lengthKm), 1)
-    setData(map, 'zones', fc(zones.data.map(z => {
-      const f = fMap[z.id] ?? 0.35
+    setData(map, 'zones', fc(filteredZones.map(z => {
+      const f = zoneFullnessMap.get(String(z.id))?.fullness ?? 0.35
       return pointFeature(z.lng, z.lat, {
         id: z.id,
         color: rankTab === 'full' ? fullColor(f) : riskColor(z.avgRisk + 15),
-        r: 9 + 18 * Math.sqrt(z.lengthKm / maxL),
+        r: (zoneFilterId && String(z.id) === String(zoneFilterId) ? 14 : 9) + 18 * Math.sqrt(z.lengthKm / maxL),
       })
     })))
-    m.fitPoints(zones.data.map(z => [z.lng, z.lat]))
+    if (!fittedZonesRef.current && zones.data.length > 0) {
+      fittedZonesRef.current = true
+      m.fitPoints(zones.data.map(z => [z.lng, z.lat]))
+    }
     // eslint-disable-next-line
-  }, [ready, map, zones.data, sit.data, rankTab])
+  }, [ready, map, zones.data, filteredZones, zoneFullnessMap, rankTab, zoneFilterId])
 
   useEffect(() => {
     if (!ready || !map || (!focus.entityId && !focus.plantId && !focus.hasCoordinates)) return
@@ -395,12 +447,70 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     }
   }, [rain.data])
 
+  const zoneTableRows = useMemo(() => {
+    const base = filteredZones.length ? filteredZones : []
+    const rows = base.map(z => {
+      const fz = zoneFullnessMap.get(String(z.id))
+      const fullnessPct = fz?.fullness != null && Number.isFinite(Number(fz.fullness)) ? Number(fz.fullness) * 100 : null
+      return {
+        id: z.id,
+        plantId: z.plantId ?? fz?.plantId,
+        code: z.code,
+        name: z.name,
+        district: z.district,
+        plant: fz?.plant || null,
+        lengthKm: z.lengthKm,
+        fullnessPct,
+        highRisk: z.highRisk,
+        avgRisk: z.avgRisk,
+        avgDiamMm: fz?.avgDiamMm ?? null,
+        households: z.households,
+        pumps: z.pumps,
+        outfalls: z.outfalls,
+        lng: z.lng,
+        lat: z.lat,
+        source: fz?.source ?? 'missing',
+        asOf: fz?.asOf ?? null,
+        raw: z,
+      }
+    })
+    return rows.sort((a, b) => {
+      if (rankTab === 'full') {
+        if (a.fullnessPct == null && b.fullnessPct == null) return (b.highRisk ?? -1) - (a.highRisk ?? -1)
+        if (a.fullnessPct == null) return 1
+        if (b.fullnessPct == null) return -1
+        return b.fullnessPct - a.fullnessPct
+      }
+      return (b.highRisk ?? -1) - (a.highRisk ?? -1)
+    })
+  }, [filteredZones, zoneFullnessMap, rankTab])
+
   const topZones = useMemo(() => {
-    if (rankTab === 'full' && sd?.fullness?.zones) {
-      return sd.fullness.zones.slice(0, 7).map(z => ({ id: z.zoneId, name: z.zoneName, v: +(z.fullness * 100).toFixed(0), c: z.fullness > 0.85 ? 'danger' : z.fullness > 0.7 ? 'warn' : 'ok', lng: z.lng, lat: z.lat }))
+    if (rankTab === 'full') {
+      if (zoneTableRows.length) {
+        const measured = zoneTableRows.filter(r => r.fullnessPct != null)
+        if (measured.length) {
+          return measured.slice(0, 7).map(r => ({
+            id: r.id, name: r.name, v: +r.fullnessPct.toFixed(0),
+            c: r.fullnessPct > 85 ? 'danger' : r.fullnessPct > 70 ? 'warn' : 'ok',
+            lng: r.lng, lat: r.lat, z: r.raw,
+          }))
+        }
+      }
+      if (sd?.fullness?.zones) {
+        return sd.fullness.zones
+          .filter(z => z.fullness != null && (!zoneFilterId || String(z.zoneId) === String(zoneFilterId)) && (!anomalyOnly || z.fullness >= 0.7))
+          .slice(0, 7)
+          .map(z => ({ id: z.zoneId, name: z.zoneName, v: +(z.fullness * 100).toFixed(0), c: z.fullness > 0.85 ? 'danger' : z.fullness > 0.7 ? 'warn' : 'ok', lng: z.lng, lat: z.lat }))
+      }
+      return []
     }
-    return (zones.data || []).slice().sort((a, b) => b.highRisk - a.highRisk).slice(0, 7).map(z => ({ id: z.id, name: z.name, v: z.highRisk, c: 'danger', z }))
-  }, [rankTab, sd, zones.data])
+    return zoneTableRows.slice(0, 7).map(r => ({
+      id: r.id, name: r.name, v: r.highRisk,
+      c: (r.highRisk != null && r.highRisk > 0) ? 'danger' : 'ok',
+      lng: r.lng, lat: r.lat, z: r.raw,
+    }))
+  }, [rankTab, zoneTableRows, sd, zoneFilterId, anomalyOnly])
 
   const focusPoint = (lng, lat, zObj, hhObj) => {
     if (zObj) { setHhPop(null); setZone(zObj) }
@@ -408,12 +518,184 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
     if (lng && lat) m.flyTo([lng, lat], Math.max(map ? map.getZoom() : 13, 13.5))
   }
 
-  const overItems = over.data ? over.data.list.map(p => ({
+  const applyZoneFilter = useCallback(nextId => {
+    setZoneFilterId(nextId)
+    if (!nextId) {
+      if (zones.data?.length && m.fitPoints) m.fitPoints(zones.data.map(z => [z.lng, z.lat]))
+      return
+    }
+    const target = (zones.data || []).find(z => String(z.id) === String(nextId))
+    if (target?.lng && target?.lat) {
+      setLayers(prev => (prev.zones ? prev : { ...prev, zones: true }))
+      m.flyTo([target.lng, target.lat], Math.max(map ? map.getZoom() : 13, 13.5))
+    }
+  }, [zones.data, m, map])
+
+  const activePlantId = selectedZone?.plantId ?? zone?.plantId ?? hhPop?.plantId
+
+  const filteredObservations = useMemo(() => {
+    if (!observations) return []
+    return observations.filter(item => {
+      if (selectedZone?.plantId != null && item?.plantId != null && String(item.plantId) !== String(selectedZone.plantId)) return false
+      if (anomalyOnly && !hasRuleAnomaly(item)) return false
+      return true
+    })
+  }, [observations, selectedZone, anomalyOnly])
+
+  const filteredIllegalItems = useMemo(() => illegalItems.filter(x => {
+    if (selectedZone?.plantId != null && x.plantId != null && String(x.plantId) !== String(selectedZone.plantId)) return false
+    if (anomalyOnly && !(Array.isArray(x.rules) && x.rules.length > 0) && !(x.score != null && Number(x.score) > 0)) return false
+    return true
+  }), [illegalItems, selectedZone, anomalyOnly])
+
+  const filteredOverListHH = useMemo(() => overList.filter(x => {
+    if (selectedZone?.plantId != null && x.plantId != null && String(x.plantId) !== String(selectedZone.plantId)) return false
+    return true
+  }), [overList, selectedZone])
+
+  const filteredPermitList = useMemo(() => permitList.filter(x => {
+    if (selectedZone?.plantId != null && x.plantId != null && String(x.plantId) !== String(selectedZone.plantId)) return false
+    if (anomalyOnly && x.permit !== '过期' && x.permit !== '未办') return false
+    return true
+  }), [permitList, selectedZone, anomalyOnly])
+
+  const filteredOverList = useMemo(() => {
+    if (!over.data?.list) return null
+    return over.data.list.filter(p => {
+      if (selectedZone?.plantId != null && p.plantId != null && String(p.plantId) !== String(selectedZone.plantId)) return false
+      return true
+    })
+  }, [over.data?.list, selectedZone])
+
+  const overItems = filteredOverList ? filteredOverList.map(p => ({
     id: p.id, lv: p.kind === 'gas' ? 1 : p.kind === 'quality' ? 2 : 3,
+    plantId: p.plantId, kw: p.name || p.code,
     tag: <HudTag c={p.kind === 'gas' ? 'red' : p.kind === 'quality' ? 'orange' : 'yellow'}>{PT_KIND[p.kind] || p.kind}</HudTag>,
-    title: `${p.name} · ${p.last} ${p.unit}（限值 ${p.limit}）`,
-    time: `×${fmt(p.last / p.limit, 2)}`,
+    title: `${p.name} · ${p.last != null ? p.last : '--'} ${p.unit || ''}（限值 ${p.limit != null ? p.limit : '--'}）`,
+    time: p.last != null && p.limit ? `×${fmt(p.last / p.limit, 2)}` : '--',
   })) : null
+
+  const overflowAlertItems = sit.data ? filteredOverflows.map(oItem => ({
+    id: oItem.id, lv: oItem.active ? 1 : 2,
+    plantId: oItem.plantId, kw: oItem.code || oItem.river,
+    tag: <HudTag c={oItem.active ? 'red' : oItem.dryFlow ? 'yellow' : 'orange'}>{oItem.active ? '溢流中' : oItem.dryFlow ? '晴天出流' : '监控'}</HudTag>,
+    title: `${oItem.code || '--'} · ${oItem.river || '--'}`,
+    time: oItem.volumeM3 != null && oItem.active ? `${fmt(oItem.volumeM3, 0)}m³` : (oItem.durationMin != null && oItem.active ? `${oItem.durationMin}m` : '--'),
+    oItem,
+  })) : null
+
+  const hasHouseholdExportRows = hhTab === 'illegal'
+    ? (observations?.length ? filteredObservations.length > 0 : filteredIllegalItems.length > 0)
+    : hhTab === 'over'
+      ? filteredOverListHH.length > 0
+      : filteredPermitList.length > 0
+
+  const exportHouseholdCsv = () => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    const ruleText = state => {
+      if (state?.source === 'measured' && state?.status === '已监测') {
+        return state.hit === true ? '命中' : state.hit === false ? '未命中' : '已监测'
+      }
+      return state?.status || '未监测'
+    }
+    if (hhTab === 'illegal') {
+      const headers = ['排水户名称', '编码', '行业', '许可状态', 'COD(mg/L)', '电导率(μS/cm)', '瞬时流量(m³/h)', '水质突变', '电导突变', '水量异常', '异常评分', '数据来源', '采集时间']
+      const rows = observations?.length
+        ? filteredObservations.map(x => [
+            x.name, x.code, x.industry || x.level, x.permit,
+            csvNum(x.cod, 1), csvNum(x.conductivity, 0), csvNum(x.flow, 1),
+            ruleText(x.ruleStates?.quality_spike), ruleText(x.ruleStates?.cond_spike), ruleText(x.ruleStates?.flow_anomaly),
+            csvNum(x.score, 0), drainageSourceLabel(x.source ?? 'missing'), csvTime(x.asOf),
+          ])
+        : filteredIllegalItems.map(x => [
+            x.name, x.code, x.industry || x.level, x.permit,
+            csvNum(x.cod, 1), csvNum(x.conductivity, 0), csvNum(x.flow, 1),
+            x.rules?.includes('quality_spike') ? '命中' : '--',
+            x.rules?.includes('cond_spike') ? '命中' : '--',
+            x.rules?.includes('flow_anomaly') ? '命中' : '--',
+            csvNum(x.score, 0), drainageSourceLabel(x.source ?? 'missing'), csvTime(x.asOf),
+          ])
+      exportDrainageCsv(`排水户偷排与规则研判_${stamp}.csv`, headers, rows)
+      return
+    }
+    if (hhTab === 'over') {
+      const headers = ['排水户名称', '超排因子', 'COD超标(h)', '氨氮超标(h)', '累计超标(h)', '数据来源', '采集时间']
+      const rows = filteredOverListHH.map(x => {
+        const hasTotal = x.codOverHours != null && x.nh3OverHours != null
+        return [
+          x.name, x.overFactors,
+          csvNum(x.codOverHours, 1), csvNum(x.nh3OverHours, 1),
+          hasTotal ? csvNum(Number(x.codOverHours) + Number(x.nh3OverHours), 1) : '--',
+          drainageSourceLabel(x.source ?? 'missing'), csvTime(x.asOf),
+        ]
+      })
+      exportDrainageCsv(`排水户在线超排明细_${stamp}.csv`, headers, rows)
+      return
+    }
+    const headers = ['排水户名称', '行业', '许可状态', '日排水量(m³/d)', '剩余天数(天)', '数据来源']
+    const rows = filteredPermitList.map(x => [
+      x.name, x.industry, x.permit, csvNum(x.dailyFlow, 1),
+      x.permit === '未办' ? '待办' : csvNum(x.daysLeft, 0),
+      drainageSourceLabel(x.source ?? 'measured'),
+    ])
+    exportDrainageCsv(`排水户许可异常台账_${stamp}.csv`, headers, rows)
+  }
+
+  const exportZonesCsv = () => {
+    if (!zoneTableRows.length) return
+    const stamp = new Date().toISOString().slice(0, 10)
+    const headers = ['片区名称', '片区编码', '所属行政区', '关联厂站', '管网长度(km)', '充满度(%)', '高风险管段(段)', '平均风险分', '平均管径(mm)', '排水户(户)', '泵站(座)', '排口(个)', '数据来源', '采集时间']
+    const rows = zoneTableRows.map(r => [
+      r.name, r.code, r.district, r.plant,
+      csvNum(r.lengthKm, 2), csvNum(r.fullnessPct, 1),
+      csvNum(r.highRisk, 0), csvNum(r.avgRisk, 1), csvNum(r.avgDiamMm, 0),
+      csvNum(r.households, 0), csvNum(r.pumps, 0), csvNum(r.outfalls, 0),
+      drainageSourceLabel(r.source), csvTime(r.asOf),
+    ])
+    exportDrainageCsv(`排水片区运行与充满度_${stamp}.csv`, headers, rows)
+  }
+
+  const hasAlarmExportRows = alarmTab === 'over'
+    ? Boolean(filteredOverList?.length)
+    : alarmTab === 'level'
+      ? filteredPumps3d.length > 0
+      : filteredOverflows.length > 0
+
+  const exportLevelAlarmCsv = () => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    if (alarmTab === 'level') {
+      const headers = ['站点名称', '站点编码', '设施类型', '运行状态', '所属厂站', '前池液位(m)', '警戒液位(m)', '充满度/负荷(%)', '运行泵数', '总泵数', '数据来源', '采集时间']
+      const rows = filteredPumps3d.map(p => [
+        p.name, p.code, p.kind === 'storage' ? '调蓄池' : '泵站',
+        PUMP_STATUS[p.status] || p.status, p.plant,
+        csvNum(p.level, 2), csvNum(p.alert, 2), csvNum(p.fillRate, 1),
+        csvNum(p.runningPumps, 0), csvNum(p.pumpCount, 0),
+        drainageSourceLabel(p.source ?? 'missing'), csvTime(p.asOf),
+      ])
+      exportDrainageCsv(`排水重点液位与调蓄监测_${stamp}.csv`, headers, rows)
+      return
+    }
+    if (alarmTab === 'overflow') {
+      const headers = ['溢流口编码', '受纳水体', '类型', '溢流状态', '晴天出流', '持续时长(min)', '溢流体积(m³)', '数据来源', '采集时间']
+      const rows = filteredOverflows.map(oItem => [
+        oItem.code, oItem.river, oItem.kind,
+        oItem.active ? '溢流中' : '未溢流', oItem.dryFlow ? '是' : '否',
+        oItem.active ? csvNum(oItem.durationMin, 0) : '--',
+        oItem.active ? csvNum(oItem.volumeM3, 1) : '--',
+        drainageSourceLabel(oItem.source ?? 'missing'), csvTime(oItem.asOf),
+      ])
+      exportDrainageCsv(`排水CSO溢流监测_${stamp}.csv`, headers, rows)
+      return
+    }
+    const headers = ['测点名称', '测点编码', '监测类型', '实测值', '限值', '单位', '超限倍数', '目标类型', '所属厂站ID']
+    const rows = (filteredOverList || []).map(p => [
+      p.name, p.code, PT_KIND[p.kind] || p.kind,
+      csvNum(p.last, 2), csvNum(p.limit, 2), p.unit,
+      p.last != null && p.limit ? csvNum(Number(p.last) / Number(p.limit), 2) : '--',
+      p.target, p.plantId != null ? String(p.plantId) : '--',
+    ])
+    exportDrainageCsv(`排水监测超限告警_${stamp}.csv`, headers, rows)
+  }
 
   const left = <>
     <ChainBreadcrumb upstreamTo="/drainage/network" downstreamTo="/wwtp/twin" upstreamLabel="排水管网" downstreamLabel="污水厂孪生" />
@@ -437,7 +719,8 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
       </>}
     </HudPanel>
     <HudPanel className="drh-household-panel" title="排水户态势监控" icon="building"
-      ext={<HudSeg items={[{ k: 'illegal', t: '偷排' }, { k: 'over', t: '超排' }, { k: 'permit', t: '许可' }]} value={hhTab} onChange={setHhTab} />} flex={1}>
+      ext={<><HudSeg items={[{ k: 'illegal', t: '偷排' }, { k: 'over', t: '超排' }, { k: 'permit', t: '许可' }]} value={hhTab} onChange={setHhTab} />
+        <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={exportHouseholdCsv} disabled={!hasHouseholdExportRows} title="导出当前排水户态势 CSV（UTF-8 BOM）"><Icon n="file" s={11} />导出 CSV</button></>} flex={1}>
       {!hs ? <div className="hud-skel" style={{ height: 140 }} /> : <>
         {hhTab === 'illegal' && <>
           <div className="dr2-tabs">
@@ -445,8 +728,11 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
               ['cond_spike', `电导突变 ${nullableCount(illegalHotspots?.byRule?.cond_spike, illegalHotspots)}`], ['flow_anomaly', `水量异常 ${nullableCount(illegalHotspots?.byRule?.flow_anomaly, illegalHotspots)}`]].map(([k, t]) =>
               <span key={k} className={'dr2-tab' + (ruleFilt === k ? ' on' : '')} onClick={() => setRuleFilt(k)}>{t}</span>)}
           </div>
-          {observations?.length ? <DrainageRuleMonitor data={hs} onSelect={x => focusPoint(x.lng, x.lat, null, { ...x, id: x.householdId })} /> :
-            <HudAlertList items={illegalItems.map(x => ({ id: x.householdId, lv: 1, tag: <HudTag c="red">偷排</HudTag>, title: x.name || x.code || '偷排热点', time: x.score != null ? `评分 ${fmt(x.score, 0)}` : '待核查', x }))} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })} empty={illegalHotspots ? '暂无偷排热点' : '偷排数据缺测'} />}
+          {observations?.length ? <DrainageRuleMonitor data={hs} onlyAnomaly={anomalyOnly} plantId={selectedZone?.plantId ? String(selectedZone.plantId) : ''} onSelect={x => focusPoint(x.lng, x.lat, null, { ...x, id: x.householdId })} /> :
+            <HudAlertList items={filteredIllegalItems.map(x => ({ id: x.householdId, lv: 1, tag: <HudTag c="red">偷排</HudTag>, title: x.name || x.code || '偷排热点', time: x.score != null ? `评分 ${fmt(x.score, 0)}` : '待核查', x }))}
+              onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })}
+              act={a => <button type="button" className="hud-btn ghost sm" style={{ height: 19, padding: '0 6px', fontSize: 10 }} onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: a.x?.plantId, kw: a.x?.name || a.x?.code }, '/drainage/twin'))}>处置</button>}
+              empty={illegalHotspots ? (anomalyOnly || zoneFilterId ? '当前筛选暂无偷排热点' : '暂无偷排热点') : '偷排数据缺测'} />}
         </>}
         {hhTab === 'over' && <>
           <HudKv cols={3} items={[
@@ -455,12 +741,14 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
             { k: '累计超标', v: nullableCount(overDischarge?.totalOverHours, overDischarge), unit: overDischarge?.totalOverHours == null ? null : 'h', n: 0, color: overDischarge?.totalOverHours == null ? undefined : 'var(--hud-warn)' },
           ]} />
           <div className="drh-scroll" style={{ marginTop: 8 }}>
-            <HudAlertList items={overDischarge ? overList.map(x => ({
+            <HudAlertList items={overDischarge ? filteredOverListHH.map(x => ({
               id: x.householdId, x, lv: 1,
               tag: <HudTag c="red">超排</HudTag>,
               title: `${x.name} · ${x.overFactors}`,
-              time: `${x.codOverHours + x.nh3OverHours}h`,
-            })) : null} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })} empty={overDischarge ? '当前无在线超排排水户' : '超排数据缺测'} />
+              time: x.codOverHours != null && x.nh3OverHours != null ? `${Number(x.codOverHours) + Number(x.nh3OverHours)}h` : '--',
+            })) : null} onItem={a => focusPoint(a.x.lng, a.x.lat, null, { ...a.x, id: a.x.householdId })}
+              act={a => <button type="button" className="hud-btn ghost sm" style={{ height: 19, padding: '0 6px', fontSize: 10 }} onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: a.x?.plantId, kw: a.x?.name }, '/drainage/twin'))}>处置</button>}
+              empty={overDischarge ? '当前无在线超排排水户' : '超排数据缺测'} />
           </div>
         </>}
         {hhTab === 'permit' && <>
@@ -471,15 +759,20 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
             <HudTag c="orange">未办 {permit?.unlicensed ?? '缺测'}</HudTag>
           </div>
           <div className="drh-scroll">
-            <HudAlertList items={permit ? permitList.map(x => ({
+            <HudAlertList items={permit ? filteredPermitList.map(x => ({
               id: x.id, x, lv: x.permit === '过期' ? 1 : 2,
               tag: permitTag(x.permit),
               title: `${x.name} · ${x.industry} · 日排 ${fmt(x.dailyFlow, 0)}m³/d`,
               time: x.permit === '未办' ? '待办' : `${x.daysLeft}天`,
-            })) : null} onItem={a => focusPoint(a.x.lng, a.x.lat, null, a.x)} empty={permit ? '暂无临期或异常许可排水户' : '许可数据缺测'} />
+            })) : null} onItem={a => focusPoint(a.x.lng, a.x.lat, null, a.x)}
+              act={a => <button type="button" className="hud-btn ghost sm" style={{ height: 19, padding: '0 6px', fontSize: 10 }} onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: a.x?.plantId, kw: a.x?.name }, '/drainage/twin'))}>处置</button>}
+              empty={permit ? (anomalyOnly ? '当前筛选无过期/未办许可排水户' : '暂无临期或异常许可排水户') : '许可数据缺测'} />
           </div>
         </>}
-        <HudDeepLink to="/biz/archive/household">排水户许可与研判 · 去业务系统办理</HudDeepLink>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <HudDeepLink inline to="/biz/archive/household" params={{ zoneId: selectedZone?.id }}>排水户许可与研判</HudDeepLink>
+          <HudDeepLink inline to="/biz/work/alarms" params={{ sector: 'drainage', plantId: activePlantId }}>预警处置</HudDeepLink>
+        </div>
       </>}
     </HudPanel>
   </>
@@ -490,22 +783,116 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
       {rainO ? <HudChart option={rainO} /> : rain.data ? <div className="hud-empty">暂无降雨数据</div> : <div className="hud-skel" style={{ flex: 1 }} />}
     </HudPanel>
     <HudPanel className="drh-source-panel" title="入渗估算与易涝点水深" icon="drop" style={{ flex: 'none', maxHeight: 178 }}>
-      <DrainageSourcePanel infiltration={netAnalysis.data?.infiltration} waterlog={waterlog.data} loading={netAnalysis.loading || waterlog.loading} />
+      <DrainageSourcePanel infiltration={netAnalysis.data?.infiltration} waterlog={waterlog.data} loading={netAnalysis.loading || waterlog.loading} onlyAnomaly={anomalyOnly} plantId={selectedZone?.plantId ? String(selectedZone.plantId) : ''} />
     </HudPanel>
-    <HudPanel className="drh-rank-panel" title={rankTab === 'full' ? '片区充满度排行' : '片区高风险管段排行'} icon="chart"
+    <HudPanel className="drh-rank-panel" title={rankTab === 'full' ? '片区充满度' : '片区高风险'} icon="chart"
       ext={<><HudSeg items={[{ k: 'full', t: '充满度' }, { k: 'risk', t: '高风险' }]} value={rankTab} onChange={setRankTab} />
-        <span className="hud-chip" onClick={() => go('/drainage/network')}>管网 <Icon n="arrowRight" s={12} /></span></>} flex={1}>
-      <HudRankBar items={topZones} unit={rankTab === 'full' ? '%' : '段'} n={0} limit={7}
-        onItem={x => {
-          const z = x.z || (zones.data || []).find(zz => zz.id === x.id)
-          focusPoint(z?.lng ?? x.lng, z?.lat ?? x.lat, z, null)
-        }} empty="暂无片区数据" />
+        <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={exportZonesCsv} disabled={!zoneTableRows.length} title="导出当前片区运行与充满度 CSV（UTF-8 BOM）"><Icon n="file" s={11} />导出 CSV</button></>} flex={1}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flex: 'none', marginBottom: 4 }}>
+        <HudSeg items={[{ k: 'bar', t: '排行条' }, { k: 'table', t: '数据表' }]} value={rankView} onChange={setRankView} />
+        <span className="num" style={{ fontSize: 11, color: 'var(--hud-t3)' }}>共 {zoneTableRows.length} 个片区</span>
+      </div>
+      <div className="drh-scroll">
+        {rankView === 'bar'
+          ? <HudRankBar items={topZones} unit={rankTab === 'full' ? '%' : '段'} n={0} limit={7}
+              onItem={x => {
+                const z = x.z || (zones.data || []).find(zz => zz.id === x.id)
+                focusPoint(z?.lng ?? x.lng, z?.lat ?? x.lat, z, null)
+              }} empty={anomalyOnly || zoneFilterId ? '当前筛选暂无匹配片区' : '暂无片区数据'} />
+          : !zoneTableRows.length
+            ? <div className="hud-empty">{anomalyOnly || zoneFilterId ? '当前筛选暂无匹配片区' : '暂无片区数据'}</div>
+            : <table className="tb" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                <thead>
+                  <tr>
+                    <th style={{ padding: '4px 5px', color: 'var(--hud-t3)', fontWeight: 500 }}>片区</th>
+                    <th className="num" style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>充满(%)</th>
+                    <th className="num" style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>高风险</th>
+                    <th className="num" style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>均险分</th>
+                    <th style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {zoneTableRows.slice(0, 12).map(r => (
+                    <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => focusPoint(r.lng, r.lat, r.raw, null)}>
+                      <td style={{ padding: '4px 5px', maxWidth: 108, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.name}>{r.name}</td>
+                      <td className="num" style={{ padding: '4px 5px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: r.fullnessPct != null && r.fullnessPct >= 80 ? 'var(--hud-danger)' : undefined }}>
+                        {r.fullnessPct != null ? fmt(r.fullnessPct, 0) : '--'}
+                      </td>
+                      <td className="num" style={{ padding: '4px 5px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: r.highRisk > 0 ? 'var(--hud-orange)' : undefined }}>
+                        {r.highRisk != null ? fmt(r.highRisk, 0) : '--'}
+                      </td>
+                      <td className="num" style={{ padding: '4px 5px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        {r.avgRisk != null ? fmt(r.avgRisk, 1) : '--'}
+                      </td>
+                      <td style={{ padding: '4px 5px', textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
+                        <button type="button" className="hud-btn ghost sm" style={{ height: 18, padding: '0 5px', fontSize: 10 }}
+                          onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: r.plantId, kw: r.name }, '/drainage/twin'))}>处置</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+        <HudDeepLink inline to="/biz/order/dispatch-plans" params={{ plantId: activePlantId, zoneId: selectedZone?.id }}>调度方案管理</HudDeepLink>
+        <span className="hud-chip" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => go('/drainage/network')}>管网 <Icon n="arrowRight" s={11} /></span>
+      </div>
     </HudPanel>
-    <HudPanel title="监测超限与溢流告警" icon="alert"
-      ext={<><HudTag c="orange">溢流中 {sd?.overflows?.activeCount ?? 0}</HudTag><HudTag c="red">{over.data?.total ?? '--'} 点超限</HudTag></>} flex={1}>
-      <div className="drh-scroll"><HudAlertList items={overItems} empty="当前无超限监测点" /></div>
-      {over.data && over.data.total > OVER_SIZE && <MiniPager page={op} size={OVER_SIZE} total={over.data.total} onChange={setOp} />}
-      <HudDeepLink to="/biz/work/alarms">预警处置 · 去业务系统办理</HudDeepLink>
+    <HudPanel title={alarmTab === 'level' ? '重点液位监测' : '超限与溢流告警'} icon="alert"
+      ext={<><HudTag c={alarmTab === 'overflow' ? 'orange' : 'red'}>
+          {alarmTab === 'over' ? `${filteredOverList ? filteredOverList.length : (over.data?.total ?? '--')} 点` : alarmTab === 'level' ? `${filteredPumps3d.length} 站` : `${filteredOverflows.length} 口`}
+        </HudTag>
+        <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={exportLevelAlarmCsv} disabled={!hasAlarmExportRows} title="导出当前重点液位或告警明细 CSV（UTF-8 BOM）"><Icon n="file" s={11} />导出 CSV</button></>} flex={1}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flex: 'none', marginBottom: 4 }}>
+        <HudSeg items={[{ k: 'over', t: '超限告警' }, { k: 'level', t: '重点液位/调蓄' }, { k: 'overflow', t: '溢流CSO' }]} value={alarmTab} onChange={setAlarmTab} />
+      </div>
+      <div className="drh-scroll">
+        {alarmTab === 'over' && <HudAlertList items={overItems}
+          act={a => <button type="button" className="hud-btn ghost sm" style={{ height: 19, padding: '0 6px', fontSize: 10 }} onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: a.plantId, kw: a.kw }, '/drainage/twin'))}>处置</button>}
+          empty="当前无超限监测点" />}
+        {alarmTab === 'level' && (!sit.data ? <div className="hud-skel" style={{ height: 90 }} /> : !filteredPumps3d.length ? <div className="hud-empty">{anomalyOnly || zoneFilterId ? '当前筛选无异常液位泵站/调蓄设施' : '暂无泵站与调蓄液位数据'}</div> :
+          <table className="tb" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+            <thead>
+              <tr>
+                <th style={{ padding: '4px 5px', color: 'var(--hud-t3)', fontWeight: 500 }}>设施</th>
+                <th className="num" style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>液位(m)</th>
+                <th className="num" style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>充满(%)</th>
+                <th style={{ padding: '4px 5px', textAlign: 'right', color: 'var(--hud-t3)', fontWeight: 500 }}>闭环</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredPumps3d.map(p => {
+                const alertPump = isPumpAnomaly(p)
+                return (
+                  <tr key={p.id} style={{ cursor: p.lng && p.lat ? 'pointer' : 'default' }} onClick={() => p.lng && p.lat && focusPoint(p.lng, p.lat, null, null)}>
+                    <td style={{ padding: '4px 5px', maxWidth: 118, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${p.name} (${PUMP_STATUS[p.status] || p.status})`}>
+                      <span style={{ color: alertPump ? '#fca5a5' : 'var(--hud-t1)' }}>{p.name}</span>
+                    </td>
+                    <td className="num" style={{ padding: '4px 5px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {p.level != null ? fmt(p.level, 2) : '--'}
+                    </td>
+                    <td className="num" style={{ padding: '4px 5px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: p.fillRate != null && p.fillRate >= 80 ? 'var(--hud-danger)' : undefined }}>
+                      {p.fillRate != null ? fmt(p.fillRate, 0) : '--'}
+                    </td>
+                    <td style={{ padding: '4px 5px', textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
+                      <button type="button" className="hud-btn ghost sm" style={{ height: 18, padding: '0 5px', fontSize: 10 }}
+                        onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: p.plantId, kw: p.name }, '/drainage/twin'))}>处置</button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>)}
+        {alarmTab === 'overflow' && <HudAlertList items={overflowAlertItems}
+          onItem={a => a.oItem?.lng && a.oItem?.lat && focusPoint(a.oItem.lng, a.oItem.lat, null, null)}
+          act={a => <button type="button" className="hud-btn ghost sm" style={{ height: 19, padding: '0 6px', fontSize: 10 }} onClick={() => go(deepLink('/biz/work/alarms', { sector: 'drainage', plantId: a.plantId, kw: a.kw }, '/drainage/twin'))}>处置</button>}
+          empty={anomalyOnly ? '当前筛选无溢流或晴天出流点' : '当前无 CSO 溢流告警'} />}
+      </div>
+      {alarmTab === 'over' && over.data && over.data.total > OVER_SIZE && <MiniPager page={op} size={OVER_SIZE} total={over.data.total} onChange={setOp} />}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <HudDeepLink inline to="/biz/work/alarms" params={{ sector: 'drainage', plantId: activePlantId }}>预警处置 · 去业务系统办理</HudDeepLink>
+        <HudDeepLink inline to="/biz/order/dispatch-plans" params={{ plantId: activePlantId, zoneId: selectedZone?.id }}>调度方案</HudDeepLink>
+      </div>
     </HudPanel>
   </>
 
@@ -516,6 +903,10 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
       <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}
         style={{ position: 'absolute', top: 52, left: 12, zIndex: 10, pointerEvents: 'auto' }}>
         {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
+      </button>
+      <button type="button" className="hud-btn ghost sm" onClick={() => setAnomalyOnly(v => !v)} aria-pressed={anomalyOnly}
+        style={{ position: 'absolute', top: 52, left: 122, zIndex: 10, pointerEvents: 'auto', borderColor: anomalyOnly ? 'rgba(248,113,113,.6)' : undefined, color: anomalyOnly ? '#fca5a5' : undefined }}>
+        {anomalyOnly ? '仅看超限/高风险' : '全部节点'}
       </button>
     </div>
     {panelsOpen && <aside aria-label="孪生右侧推演与告警面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{right}</aside>}
@@ -554,6 +945,25 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
               </button>
             </div>
           </div>
+          <div className="row" style={{ justifyContent: 'space-between', gap: 8, paddingTop: 5, borderTop: '1px solid rgba(148,195,240,.12)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="t-muted">快筛</span>
+              <HudSeg items={[{ k: 'all', t: '全部' }, { k: 'anomaly', t: '仅看超限或高风险' }]} value={anomalyOnly ? 'anomaly' : 'all'} onChange={v => setAnomalyOnly(v === 'anomaly')} />
+              <select aria-label="关键片区快筛" className="dr-sel" style={{ height: 24, borderRadius: 6, fontSize: 11.5 }} value={zoneFilterId} onChange={e => applyZoneFilter(e.target.value)}>
+                <option value="">全部片区（{zones.data?.length ?? '--'}）</option>
+                {(zones.data || []).map(z => {
+                  const fz = zoneFullnessMap.get(String(z.id))
+                  const fLabel = fz?.fullness != null ? ` · ${fmt(fz.fullness * 100, 0)}%` : ''
+                  return <option key={z.id} value={String(z.id)}>{z.name}{fLabel}</option>
+                })}
+              </select>
+              {(anomalyOnly || zoneFilterId) && <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }} onClick={() => { setAnomalyOnly(false); applyZoneFilter('') }}>重置</button>}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <HudDeepLink inline to="/biz/work/alarms" params={{ sector: 'drainage', plantId: activePlantId }}>预警处置</HudDeepLink>
+              <HudDeepLink inline to="/biz/order/dispatch-plans" params={{ plantId: activePlantId, zoneId: selectedZone?.id }}>调度方案</HudDeepLink>
+            </div>
+          </div>
           {layersOpen && <>
             <div className="row" style={{ paddingTop: 6, borderTop: '1px solid rgba(148,195,240,.12)' }}>
               {[['net', '连贯管网'], ['pump3d', '泵站3D'], ['overflow', '溢流点'], ['hhPermit', '排水户(许可)'], ['hhHot', '偷排热点'], ['zones', '片区态势']].map(([k, n]) =>
@@ -585,7 +995,11 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
         { k: '泵站', v: zone.pumps, unit: '座', n: 0 },
         { k: '排口', v: zone.outfalls, unit: '个', n: 0 },
       ]} />
-      <HudDeepLink to="/biz/archive/household" params={{ zoneId: zone.id }}>排水户档案 · 去业务系统办理</HudDeepLink>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <HudDeepLink inline to="/biz/archive/household" params={{ zoneId: zone.id }}>排水户档案</HudDeepLink>
+        <HudDeepLink inline to="/biz/work/alarms" params={{ sector: 'drainage', plantId: zone.plantId, kw: zone.name }}>预警处置</HudDeepLink>
+        <HudDeepLink inline to="/biz/order/dispatch-plans" params={{ plantId: zone.plantId, zoneId: zone.id }}>调度方案</HudDeepLink>
+      </div>
     </div>}
     {hhPop && <div className="hud-map-popup drh-pop" style={{ right: panelsOpen ? COL_WIDTH + 14 : 14 }}>
       <div className="drh-pop-h"><span>{hhPop.name}</span>
@@ -601,7 +1015,10 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
         { k: '电导率', v: hhPop.conductivity, unit: 'μS/cm', n: 0 },
         { k: '瞬时排水', v: hhPop.flow ?? hhPop.dailyFlow, unit: hhPop.flow != null ? 'm³/h' : 'm³/d', n: 1 },
       ]} />
-      <HudDeepLink to="/biz/archive/household" params={{ id: hhPop.id }}>排水户档案与核查 · 去业务系统办理</HudDeepLink>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <HudDeepLink inline to="/biz/archive/household" params={{ id: hhPop.id }}>排水户档案与核查</HudDeepLink>
+        <HudDeepLink inline to="/biz/work/alarms" params={{ sector: 'drainage', plantId: hhPop.plantId, kw: hhPop.name }}>异常预警处置</HudDeepLink>
+      </div>
     </div>}
   </HudStage>
 }
