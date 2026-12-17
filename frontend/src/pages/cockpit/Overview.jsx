@@ -1,10 +1,10 @@
 import { CarbonBrief } from './P5Insights'
 import React, { useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { api, useApi } from '../../api'
+import { api, http, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink, CaliberPopover, CompactEmpty } from '../../components/hud'
+import { Icon, HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink, CaliberPopover, CompactEmpty } from '../../components/hud'
 import PlantMap from './PlantMap'
 import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
@@ -13,6 +13,7 @@ import { mdhm } from './widgets'
 import { WaterChainBar } from '../../components/waterchain'
 import StormSimBar from '../../components/twin3d/StormSimBar'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
+import BriefingModal from './BriefingModal'
 import './cockpit.css'
 
 // 综合驾驶舱（A 范式：全屏 GIS + 两侧浮层）
@@ -85,9 +86,12 @@ export default function Overview() {
   const defs = useApi(() => api.metricDefs(), []).data
   const ext = useApi(() => ck.overviewExt(), [ver]).data
   // 监测点在线率统一读 /iot/overview（全量）；无物联网设备时回退 /network/stats 原口径
-  const iotM = iotPick(useApi(() => fetchIotOnline(), [ver]).data)
+  const iotRaw = useApi(() => fetchIotOnline(), [ver]).data
+  const iotM = iotPick(iotRaw)
+  const supply = useApi(() => http.get('/supply/overview').catch(() => null), [ver]).data
   const [rankBy, setRankBy] = useState('kwh_t')
   const [focusPlant, setFocusPlant] = useState(null)
+  const [briefOpen, setBriefOpen] = useState(false)
 
   const limits = useMemo(() => Object.fromEntries((defs || []).map(d => [d.code, d.limit])), [defs])
   const plants = dash?.plants || []
@@ -223,12 +227,24 @@ export default function Overview() {
   const permitDailyRate = firstNumber(complianceSummary.permitDailyRate, complianceSummary.dailyCompRate, complianceSummary.validRateToday)
   const closeRate = firstNumber(workOrderSummary.closeRate)
   const efficiencyPanel = <HudPanel className="ck-efficiency-panel" title="提质增效与今日达标" icon="target" flex="none" bodyStyle={{ overflow: 'hidden' }}
-    ext={ext ? <CaliberPopover label="口径" title="提质增效指标口径" width={360}>
-      <p><b>口径：</b>{ext.efficiency?.summary?.basis}。</p>
-      <p><b>预警：</b>{ext.alarmSla?.caliberNote}。</p>
-      <p><b>工单闭环率：</b>{fmt(ext.workOrders?.closeRate, 1)}%（数据来源：/cockpit/overview/ext，工单统计 X32）。</p>
-      <p><b>混错接线索：</b>{fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</p>
-    </CaliberPopover> : null}>
+    ext={<div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {ext ? <CaliberPopover label="口径" title="提质增效指标口径" width={360}>
+        <p><b>口径：</b>{ext.efficiency?.summary?.basis}。</p>
+        <p><b>预警：</b>{ext.alarmSla?.caliberNote}。</p>
+        <p><b>工单闭环率：</b>{fmt(ext.workOrders?.closeRate, 1)}%（数据来源：/cockpit/overview/ext，工单统计 X32）。</p>
+        <p><b>混错接线索：</b>{fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</p>
+      </CaliberPopover> : null}
+      <button
+        type="button"
+        className="sw-caliber-btn"
+        style={{ borderColor: 'rgba(56, 189, 248, 0.48)', color: '#7dd3fc', background: 'rgba(14, 52, 92, 0.78)' }}
+        onClick={() => setBriefOpen(true)}
+        title="查看并导出《水务集团运营简报》"
+      >
+        <Icon n="file" s={11} />
+        <span>运营简报</span>
+      </button>
+    </div>}>
         {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : (<>
           <HudKv cols={2} items={[
             { k: '进水 BOD₅浓度', v: bod5, unit: 'mg/L', n: 1, color: bod5 != null && bod5 < 100 ? 'var(--hud-warn)' : undefined },
@@ -300,6 +316,28 @@ export default function Overview() {
     </HudPanel>
   </>
 
+  const fallbackSummary = useMemo(() => ({
+    generatedAt: new Date().toISOString(),
+    orgName: org?.name || '集团总览',
+    dash,
+    net,
+    dev,
+    alarms,
+    defs,
+    ext,
+    iot: iotRaw,
+    iotPick: iotM,
+    supply,
+    comp,
+    loadPct,
+    drug,
+    devTotal,
+    devRun,
+    devFault,
+    devHealth,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [briefOpen, org?.name, dash, net, dev, alarms, defs, ext, iotRaw, iotM, supply, comp, loadPct, drug, devTotal, devRun, devFault, devHealth])
+
   return <HudStage bg={<div className="ck-stage-map" style={{ position: 'absolute', inset: 0 }}>
     <PlantMap items={mapItems} focusId={focusPlant} showStorm={false} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} />
     <div className="ck-map-grid" aria-hidden="true" />
@@ -324,6 +362,7 @@ export default function Overview() {
 
     <WaterChainBar variant="cockpit" />
     <OverviewBottomDock />
+    <BriefingModal open={briefOpen} onClose={() => setBriefOpen(false)} fallbackSummary={fallbackSummary} />
     </div>
   </HudStage>
 }
