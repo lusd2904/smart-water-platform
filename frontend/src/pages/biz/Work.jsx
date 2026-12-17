@@ -7,6 +7,7 @@ import { bizSub } from './menu'
 import Alarms from './work/Alarms'
 import Board from './work/Board'
 import SectorHub from './work/SectorHub'
+import { ALARM_SECTORS, AlarmLevelBadge, AlarmSlaBadge, SectorBadge, alarmMatchesSector, useAlarmClock } from './work/alarmMeta'
 
 // 预警待办：确认（work.alarm）、研判处置（到预警处置页看证据链、生成并派发工单），后端同样校验
 function AlarmActs({ a, onDone }) {
@@ -68,7 +69,8 @@ function Home() {
   const go = useNavigate()
   const { me, menu } = useBiz()
   const [qs, setQs] = useQS()
-  const tab = qs('tab') || 'todo', kind = qs('kind')
+  const nowTs = useAlarmClock(15_000)
+  const tab = qs('tab') || 'todo', kind = qs('kind'), sector = qs('sector')
   const [kw, setKw] = useState('')
   const st = useLoad(() => biz.get('/work/home'), [])
   const stats = useLoad(() => biz.get('/work/stats'), [])
@@ -83,7 +85,11 @@ function Home() {
   const overdueN = todo.filter(x => x.overdue).length, urgentN = todo.filter(x => x.level === 1).length
   const src = tab === 'alarm' ? todo.filter(x => x.kind === 'alarm') : d[tab] || []
   const k = kw.trim().toLowerCase()
-  const list = src.filter(x => (!kind || x.kind === kind) && (!k || `${x.title} ${x.sub || ''} ${x.status || ''}`.toLowerCase().includes(k)))
+  const list = src.filter(x =>
+    (!kind || x.kind === kind) &&
+    (!sector || alarmMatchesSector(x, sector)) &&
+    (!k || `${x.title} ${x.sub || ''} ${x.status || ''}`.toLowerCase().includes(k))
+  )
   const kinds = kv(d.todoByKind).filter(([, n]) => n)
   const read = async m => {
     if (!m.readAt) { await biz.post(`/work/messages/${m.id}/read`).catch(() => {}); window.dispatchEvent(new Event('biz-msg-changed')) }
@@ -108,11 +114,11 @@ function Home() {
     </div>
 
     <div className="biz-kpis">
-      <Stat k="我的待办" v={c.todo} icon="calendar" tone="blue" spark={sparks.todo} onClick={() => setQs({ tab: 'todo', kind: '' })}
-        sub={overdueN || urgentN ? `超时 ${overdueN} · 紧急 ${urgentN}` : '暂无超时事项'} />
+      <Stat k="我的待办" v={c.todo} icon="calendar" tone="blue" spark={sparks.todo} onClick={() => setQs({ tab: 'todo', kind: '', sector: '' })}
+        sub={overdueN || urgentN ? `超时 ${overdueN} · 严重 ${urgentN}` : '暂无超时事项'} />
       <Stat k="待处置预警" v={s ? cnt(s.alarmByStatus, 'open') : null} unit="条" icon="alert" tone="red" color={s && cnt(s.alarmByStatus, 'open') ? '#dc2626' : undefined}
         spark={sparks.alarm} onClick={() => go('/biz/work/alarms?status=open')} sub={s ? `AI 研判未关闭 ${cnt(s.activeBySource, 'ai')} 条` : '加载中…'} />
-      <Stat k="近 30 天已办" v={c.done} icon="checkSq" tone="green" spark={sparks.done} onClick={() => setQs({ tab: 'done', kind: '' })} sub={`我发起的 ${c.mine || 0} 项`} />
+      <Stat k="近 30 天已办" v={c.done} icon="checkSq" tone="green" spark={sparks.done} onClick={() => setQs({ tab: 'done', kind: '', sector: '' })} sub={`我发起的 ${c.mine || 0} 项`} />
       <Stat k="未读消息" v={c.unread} icon="bell" tone="purple" spark={sparks.msg} color={c.unread ? '#7c3aed' : undefined}
         onClick={() => go('/biz/work/messages?unread=1')} sub="点击进入消息中心" />
     </div>
@@ -120,7 +126,7 @@ function Home() {
     <SectorHub todos={todo} />
 
     <div className="biz-work-grid">
-      <Card flush title="待办与预警处置中心" icon="checkSq" ext={<Tabs value={tab} onChange={t => setQs({ tab: t, kind: '' })} items={[
+      <Card flush title="待办与预警处置中心" icon="checkSq" ext={<Tabs value={tab} onChange={t => setQs({ tab: t, kind: '', sector: '' })} items={[
         { k: 'todo', n: '全部待办', c: c.todo }, { k: 'alarm', n: '预警处置', c: todo.filter(x => x.kind === 'alarm').length },
         { k: 'done', n: '已办' }, { k: 'mine', n: '我发起的', c: c.mine }]} />}>
         <div className="biz-todo-bar">
@@ -135,18 +141,39 @@ function Home() {
             <input className="biz-in" style={{ width: 200, height: 30 }} placeholder="筛选标题 / 内容" value={kw} onChange={e => setKw(e.target.value)} /></span>
           {menu('order') && <Btn sm kind="soft" icon="grid" onClick={() => go('/biz/work/board')}>工单看板</Btn>}
         </div>
-        {!list.length && <Empty text={kw || kind ? '没有符合筛选条件的事项' : isTodo ? '暂无待办，干得漂亮' : '暂无记录'} icon={isTodo ? 'checkCircle' : 'inbox'} />}
+        {(tab === 'alarm' || kind === 'alarm') && (
+          <div className="bw-sector-chips" style={{ padding: '8px 18px' }}>
+            <span className="bw-sector-lbl">来源板块：</span>
+            <button type="button" className={'bw-sector-chip' + (!sector ? ' bw-on' : '')} onClick={() => setQs({ sector: '' })}>全部 <b>{src.length}</b></button>
+            {ALARM_SECTORS.map(sc => {
+              const n = src.filter(x => alarmMatchesSector(x, sc.key)).length
+              return (
+                <button type="button" key={sc.key} className={'bw-sector-chip' + (sector === sc.key ? ' bw-on' : '')}
+                  onClick={() => setQs({ sector: sector === sc.key ? '' : sc.key })}>
+                  <BizIcon n={sc.icon} s={12} /><span>{sc.label}</span><b>{n}</b>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {!list.length && <Empty text={kw || kind || sector ? '没有符合筛选条件的事项' : isTodo ? '暂无待办，干得漂亮' : '暂无记录'} icon={isTodo ? 'checkCircle' : 'inbox'} />}
         {list.map(it => <div className="biz-todo-item" key={it.kind + it.id}>
           <KindIcon k={it.kind} />
           <div className="biz-todo-main" onClick={() => it.link && go(it.link)}>
             <div className="biz-todo-t"><span>{it.title}</span>
-              {it.overdue && <Tag c="red">超时</Tag>}{it.level === 1 && <Tag c="red" dot>紧急</Tag>}</div>
-            <div className="biz-todo-s"><Tag c={kindColor[it.kind] || 'gray'}>{kindName[it.kind] || it.kind}</Tag> {it.status && <>{it.status} · </>}{it.sub}</div>
+              {it.level > 0 && <AlarmLevelBadge level={it.level} compact />}
+              {it.overdue && <Tag c="red">超时</Tag>}</div>
+            <div className="biz-todo-s" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+              <Tag c={kindColor[it.kind] || 'gray'}>{kindName[it.kind] || it.kind}</Tag>
+              {it.kind === 'alarm' && <SectorBadge alarm={it} />}
+              <span>{it.status && <>{it.status} · </>}{it.sub}</span>
+            </div>
           </div>
           <div className="biz-todo-side">
-            {isTodo && it.kind === 'task' ? <SlaBadge dueAt={it.time} overdue={it.overdue} />
-              : isTodo && it.overdue ? <SlaBadge overdue />
-                : <span className="biz-todo-time">{fmtT(it.time)}</span>}
+            {isTodo && it.kind === 'alarm' ? <AlarmSlaBadge alarm={{ ...it, createdAt: it.time }} now={nowTs} compact />
+              : isTodo && it.kind === 'task' ? <SlaBadge dueAt={it.time} overdue={it.overdue} />
+                : isTodo && it.overdue ? <SlaBadge overdue />
+                  : <span className="biz-todo-time">{fmtT(it.time)}</span>}
             {it.kind === 'alarm' && isTodo ? <AlarmActs a={it} onDone={() => { st.reload(); stats.reload() }} />
               : it.link && <Btn sm kind={isTodo ? 'pri' : undefined} onClick={() => go(it.link)}>{isTodo ? (it.action || '去办理') : '查看'}</Btn>}
           </div>

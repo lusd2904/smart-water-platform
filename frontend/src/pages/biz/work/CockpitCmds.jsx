@@ -8,6 +8,8 @@ import {
   biz, useLoad, useQS, Card, Stat, Tag, Btn, Tabs, Loading, Empty, Table, Pager, Drawer,
   FilterBar, PlantSelect, Select, Search, fmtT, fmtN, BizIcon,
 } from '../kit'
+import { AlarmLevelBadge } from './alarmMeta'
+import './work.css'
 
 const LOOP_OPTS = [
   { v: 'aeration', n: '精准曝气' },
@@ -134,28 +136,28 @@ function ControlLogTab({ onRefreshSummary }) {
         <Select value={f.mode} onChange={v => pick({ mode: v })} all="全部方式" options={MODE_OPTS} />
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="回路/参数/操作人/原因" />
       </FilterBar>
-      {!d ? <Loading st={st} /> : <>
+      {!d ? <Loading st={st} /> : <div className="bw-table-fit">
         <Table
           rows={d.list || []}
           selected={sel?.id}
           onRow={setSel}
           empty="暂无智能控制采纳记录"
           columns={[
-            { k: 'createdAt', t: '采纳时间', w: 148, r: r => fmtT(r.createdAt) },
-            { k: 'plantName', t: '厂站', w: 110, r: r => r.plantName || `#${r.plantId}` },
-            { k: 'loopName', t: '控制回路', w: 130, r: r => <><b>{r.loopName}</b><div className="biz-muted" style={{ fontSize: 12 }}>{r.param}</div></> },
-            { k: 'before', t: '原设定', w: 96, num: true, r: r => `${fmtN(r.before)} ${r.unit || ''}` },
-            { k: 'suggest', t: 'AI 建议', w: 96, num: true, r: r => `${fmtN(r.suggest)} ${r.unit || ''}` },
-            { k: 'after', t: '执行设定', w: 100, num: true, r: r => <b>{fmtN(r.after)} {r.unit || ''}</b> },
-            { k: 'savingPct', t: '预计节能/药', w: 100, num: true, r: r => r.savingPct ? <Tag c="green">{fmtN(r.savingPct, 1)}%</Tag> : '--' },
-            { k: 'mode', t: '方式', w: 96, r: r => <Tag c={r.mode === '采纳建议' ? 'blue' : 'orange'}>{r.mode}</Tag> },
-            { k: 'user', t: '操作人', w: 90, r: r => r.user || '--' },
+            { k: 'createdAt', t: '采纳时间', w: 132, r: r => fmtT(r.createdAt) },
+            { k: 'plantName', t: '厂站', w: 96, r: r => r.plantName || `#${r.plantId}` },
+            { k: 'loopName', t: '控制回路', w: 120, r: r => <><b>{r.loopName}</b><div className="biz-muted" style={{ fontSize: 12 }}>{r.param}</div></> },
+            { k: 'before', t: '原设定', w: 86, num: true, r: r => `${fmtN(r.before)} ${r.unit || ''}` },
+            { k: 'suggest', t: 'AI 建议', w: 86, num: true, r: r => `${fmtN(r.suggest)} ${r.unit || ''}` },
+            { k: 'after', t: '执行设定', w: 90, num: true, r: r => <b>{fmtN(r.after)} {r.unit || ''}</b> },
+            { k: 'savingPct', t: '节能/药', w: 78, num: true, r: r => r.savingPct ? <Tag c="green">{fmtN(r.savingPct, 1)}%</Tag> : '--' },
+            { k: 'mode', t: '方式', w: 88, r: r => <Tag c={r.mode === '采纳建议' ? 'blue' : 'orange'}>{r.mode}</Tag> },
+            { k: 'user', t: '操作人', w: 76, r: r => r.user || '--' },
             { k: 'reason', t: '原因说明', r: r => r.reason || '--' },
-            { k: 'status', t: '状态', w: 140, r: r => <Tag c="gray">{r.status || '已记录'}</Tag> },
+            { k: 'status', t: '状态', w: 96, r: r => <Tag c="gray">{r.status || '已记录'}</Tag> },
           ]}
         />
         <Pager page={f.page} size={15} total={d.total || 0} onChange={page => setF(x => ({ ...x, page }))} />
-      </>}
+      </div>}
     </Card>
 
     {sel && <Drawer
@@ -202,25 +204,25 @@ function FloodRespTab({ onRefreshSummary }) {
         <Select value={f.level} onChange={v => pick({ level: v })} all="全部级别" options={Object.entries(FLOOD_LV).map(([v, [, n]]) => ({ v, n }))} />
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="编号/组织/启动人/依据" />
       </FilterBar>
-      {!d ? <Loading st={st} /> : <>
+      {!d ? <Loading st={st} /> : <div className="bw-table-fit">
         <Table
           rows={d.list || []}
           selected={sel?.id}
           onRow={setSel}
           empty="暂无防汛应急响应记录"
           columns={[
-            { k: 'code', t: '响应编号', w: 140 },
-            { k: 'orgName', t: '覆盖组织', w: 130 },
-            { k: 'level', t: '响应级别', w: 100, r: r => <Tag c={FLOOD_LV[r.level]?.[0] || 'gray'}>{FLOOD_LV[r.level]?.[1] || `级别 ${r.level}`}</Tag> },
-            { k: 'status', t: '状态', w: 90, r: r => <Tag c={FLOOD_ST[r.status]?.[0] || 'gray'}>{FLOOD_ST[r.status]?.[1] || r.status}</Tag> },
-            { k: 'launcher', t: '启动人', w: 96, r: r => r.launcher || '--' },
-            { k: 'createdAt', t: '启动时间', w: 148, r: r => fmtT(r.createdAt) },
+            { k: 'code', t: '响应编号', w: 130 },
+            { k: 'orgName', t: '覆盖组织', w: 118 },
+            { k: 'level', t: '响应级别', w: 96, r: r => <Tag c={FLOOD_LV[r.level]?.[0] || 'gray'}>{FLOOD_LV[r.level]?.[1] || `级别 ${r.level}`}</Tag> },
+            { k: 'status', t: '状态', w: 84, r: r => <Tag c={FLOOD_ST[r.status]?.[0] || 'gray'}>{FLOOD_ST[r.status]?.[1] || r.status}</Tag> },
+            { k: 'launcher', t: '启动人', w: 88, r: r => r.launcher || '--' },
+            { k: 'createdAt', t: '启动时间', w: 134, r: r => fmtT(r.createdAt) },
             { k: 'reason', t: '启动依据', r: r => r.reason || '--' },
-            { k: 'liftedAt', t: '解除信息', w: 165, r: r => r.liftedAt ? <>{r.liftedBy || '--'}<div className="biz-muted" style={{ fontSize: 12 }}>{fmtT(r.liftedAt)}</div></> : <span className="biz-muted">尚未解除</span> },
+            { k: 'liftedAt', t: '解除信息', w: 145, r: r => r.liftedAt ? <>{r.liftedBy || '--'}<div className="biz-muted" style={{ fontSize: 12 }}>{fmtT(r.liftedAt)}</div></> : <span className="biz-muted">尚未解除</span> },
           ]}
         />
         <Pager page={f.page} size={15} total={d.total || 0} onChange={page => setF(x => ({ ...x, page }))} />
-      </>}
+      </div>}
     </Card>
 
     {sel && <Drawer
@@ -284,22 +286,22 @@ function VisionEventTab({ onRefreshSummary }) {
         <Select value={f.status} onChange={v => pick({ status: v })} all="全部状态" options={Object.entries(VISION_ST).map(([v, [, n]]) => ({ v, n }))} />
         <Search value={f.kw} onChange={v => pick({ kw: v })} placeholder="摄像头/算法/位置/复核人" />
       </FilterBar>
-      {!d ? <Loading st={st} /> : <>
+      {!d ? <Loading st={st} /> : <div className="bw-table-fit">
         <Table
           rows={d.list || []}
           selected={sel?.id}
           onRow={setSel}
           empty="暂无 AI 视觉处置记录"
           columns={[
-            { k: 'createdAt', t: '识别时间', w: 148, r: r => fmtT(r.createdAt) },
-            { k: 'plantName', t: '厂站', w: 110, r: r => r.plantName || `#${r.plantId}` },
+            { k: 'createdAt', t: '识别时间', w: 132, r: r => fmtT(r.createdAt) },
+            { k: 'plantName', t: '厂站', w: 98, r: r => r.plantName || `#${r.plantId}` },
             { k: 'cameraName', t: '位置 / 摄像头', r: r => <><b>{r.cameraName}</b><div className="biz-muted" style={{ fontSize: 12 }}>{r.location || '--'}</div></> },
-            { k: 'algoName', t: '识别算法', w: 140 },
-            { k: 'level', t: '等级', w: 72, r: r => <Tag c={LV_TAG[r.level]?.[0] || 'gray'}>{LV_TAG[r.level]?.[1] || r.level}</Tag> },
-            { k: 'confidence', t: '置信度', w: 80, num: true, r: r => r.confidence ? `${Math.round(r.confidence * 100)}%` : '--' },
-            { k: 'status', t: '处置状态', w: 108, r: r => <Tag c={VISION_ST[r.status]?.[0] || 'gray'}>{VISION_ST[r.status]?.[1] || r.status}</Tag> },
-            { k: 'reviewer', t: '复核人', w: 90, r: r => r.reviewer || '--' },
-            { k: 'op', t: '联动单据', w: 160, r: r => <span style={{ display: 'flex', gap: 6 }} onClick={e => e.stopPropagation()}>
+            { k: 'algoName', t: '识别算法', w: 124 },
+            { k: 'level', t: '等级', w: 84, r: r => <AlarmLevelBadge level={r.level} compact /> },
+            { k: 'confidence', t: '置信度', w: 72, num: true, r: r => r.confidence ? `${Math.round(r.confidence * 100)}%` : '--' },
+            { k: 'status', t: '处置状态', w: 100, r: r => <Tag c={VISION_ST[r.status]?.[0] || 'gray'}>{VISION_ST[r.status]?.[1] || r.status}</Tag> },
+            { k: 'reviewer', t: '复核人', w: 82, r: r => r.reviewer || '--' },
+            { k: 'op', t: '联动单据', w: 145, r: r => <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} onClick={e => e.stopPropagation()}>
               {r.woId > 0 && <Btn sm kind="link" onClick={() => go(`/biz/order/workorders?id=${r.woId}`)}>{r.woCode || `工单 #${r.woId}`}</Btn>}
               {r.alarmId > 0 && <Btn sm kind="link" onClick={() => go(`/biz/work/alarms?status=all&id=${r.alarmId}`)}>预警 #{r.alarmId}</Btn>}
               {!r.woId && !r.alarmId && <span className="biz-muted">--</span>}
@@ -307,7 +309,7 @@ function VisionEventTab({ onRefreshSummary }) {
           ]}
         />
         <Pager page={f.page} size={15} total={d.total || 0} onChange={page => setF(x => ({ ...x, page }))} />
-      </>}
+      </div>}
     </Card>
 
     {sel && <Drawer
@@ -326,7 +328,7 @@ function VisionEventTab({ onRefreshSummary }) {
         <div><dt>区域位置</dt><dd>{sel.location || '--'}</dd></div>
         <div><dt>摄像头</dt><dd>{sel.cameraName || '--'}</dd></div>
         <div><dt>识别算法</dt><dd>{sel.algoName}（{sel.algo}）</dd></div>
-        <div><dt>告警等级</dt><dd><Tag c={LV_TAG[sel.level]?.[0] || 'gray'}>{LV_TAG[sel.level]?.[1] || sel.level}</Tag></dd></div>
+        <div><dt>告警等级</dt><dd><AlarmLevelBadge level={sel.level} /></dd></div>
         <div><dt>置信度</dt><dd>{sel.confidence ? `${Math.round(sel.confidence * 100)}%` : '--'}</dd></div>
         <div><dt>处置状态</dt><dd><Tag c={VISION_ST[sel.status]?.[0] || 'gray'}>{VISION_ST[sel.status]?.[1] || sel.status}</Tag></dd></div>
         <div><dt>复核人</dt><dd>{sel.reviewer || '--'}</dd></div>

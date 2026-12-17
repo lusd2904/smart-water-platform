@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { http } from '../../../api'
 import { biz, Card, Tag, Btn, Empty, Drawer, fmtT, BizIcon } from '../kit'
 import CockpitCmds from './CockpitCmds'
+import { AlarmLevelBadge, AlarmSlaBadge, useAlarmClock } from './alarmMeta'
 import './work.css'
 
 const SECTORS = [
@@ -86,6 +87,7 @@ const contextOf = (s, x) => [s.name, titleOf(x), x.content, x.plantName && `厂�
 
 export default function SectorHub({ todos = [] }) {
   const go = useNavigate()
+  const now = useAlarmClock(15_000)
   const [state, setState] = useState({ events: [], alarms: [], loading: true })
   const [cmdsOpen, setCmdsOpen] = useState(false)
 
@@ -146,8 +148,11 @@ export default function SectorHub({ todos = [] }) {
             const meta = ENTITY_META[etype]
             const act = resolveBizAction(ev)
             return <div className="bw-sector-alarm" key={`${etype}-${entityId(ev) ?? i}-${i}`}>
-              <div className="bw-sector-title">{meta && <Tag c={meta.color}>{meta.tag}</Tag>} {titleOf(ev)}</div>
-              <div className="bw-sector-meta">{ev.plantName || ev.entityName || ev.category || ev.source || '待核实'}{ev.createdAt || ev.time ? ` · ${fmtT(ev.createdAt || ev.time)}` : ''}</div>
+              <div className="bw-sector-title">{ev.level > 0 && <AlarmLevelBadge level={ev.level} compact />}{meta && <Tag c={meta.color}>{meta.tag}</Tag>}<span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{titleOf(ev)}</span></div>
+              <div className="bw-sector-meta" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>{ev.plantName || ev.entityName || ev.category || ev.source || '待核实'}{ev.createdAt || ev.time ? ` · ${fmtT(ev.createdAt || ev.time)}` : ''}</span>
+                {(ev.createdAt || ev.time) && <AlarmSlaBadge alarm={ev} now={now} compact />}
+              </div>
               <div className="bw-sector-actions">
                 <Btn sm onClick={() => jump(sector, ev)}>定位驾驶舱</Btn>
                 <Btn sm kind="pri" onClick={() => ask(sector, ev)}>AI 研判</Btn>

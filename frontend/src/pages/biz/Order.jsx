@@ -1,15 +1,18 @@
 // 工单任务：工单中心（配置化审批流 + 动态扩展表单 + biz_wo_logs 留痕）、任务中心、超时督办、周期任务模板
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, askText, fmtT, prioTag, woStatusColor, BizIcon } from './kit'
+  Input, Area, Select, PlantSelect, Search, Check, BizChart, askText, fmtT, prioTag, woStatusColor, BizIcon } from './kit'
 import { Leak, Dispatch } from './OrderOps' // T22-3
-import { orderRule, orderSla, slaMatches, SlaBadges, EntityBadges as EntityLinks } from './OrderProHelper'
+import {
+  ORDER_CATEGORIES, OrderCategoryTag, OrderScopedStyles, OrderTimeline, buildBarDistOption, classifyOrder,
+  orderRule, orderSla, slaMatches, SlaBadges, EntityBadges as EntityLinks,
+} from './OrderProHelper'
 
 // ---------------------------------------------------------------- 动态表单渲染与校验工具
-function DynamicFormFields({ fields, values, onChange }) {
+function DynamicFormFields({ fields, values, errors = {}, onChange }) {
   if (!fields?.length) return null
   const set = (k, v) => onChange({ ...values, [k]: v })
   return <>
@@ -18,33 +21,38 @@ function DynamicFormFields({ fields, values, onChange }) {
       const n = Number(val)
       const out = f.type === 'number' && val !== '' && ((f.min != null && n < f.min) || (f.max != null && n > f.max))
       const label = f.label + (f.type === 'number' && f.unit ? `（${f.unit}）` : '')
-      const hint = f.type === 'number' && (f.min != null || f.max != null) ? `范围 ${f.min ?? '-∞'} ~ ${f.max ?? '+∞'}` : undefined
-      return <Field key={f.key} label={label} req={f.required} full={f.type === 'textarea'} hint={out ? '超出允许范围' : hint}>
-        {f.type === 'select' ? <Select value={val} onChange={v => set(f.key, v)} all="请选择" options={f.options || []} />
-          : f.type === 'textarea' ? <Area value={val} onChange={v => set(f.key, v)} placeholder={f.placeholder} />
-            : <Input type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} bad={out} value={val} onChange={v => set(f.key, v)} placeholder={f.placeholder} />}
+      const baseHint = f.type === 'number' && (f.min != null || f.max != null) ? `范围 ${f.min ?? '-∞'} ~ ${f.max ?? '+∞'}` : undefined
+      const errMsg = errors[f.key] || (out ? '超出允许范围' : '')
+      return <Field key={f.key} label={label} req={f.required} full={f.type === 'textarea'}
+        hint={errMsg ? <span className="bo-field-err">{errMsg}</span> : baseHint}>
+        {f.type === 'select' ? <Select value={val} onChange={v => set(f.key, v)} all="请选择" options={f.options || []} style={errMsg ? { borderColor: '#ef4444' } : undefined} />
+          : f.type === 'textarea' ? <Area value={val} onChange={v => set(f.key, v)} placeholder={f.placeholder} style={errMsg ? { borderColor: '#ef4444' } : undefined} />
+            : <Input type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} bad={Boolean(errMsg)} value={val} onChange={v => set(f.key, v)} placeholder={f.placeholder} />}
       </Field>
     })}
   </>
 }
 
-function validateDynamicForm(fields, values) {
+function validateDynamicFormErrors(fields, values) {
+  const errs = {}
   for (const f of fields || []) {
     const raw = values?.[f.key]
     const s = raw == null ? '' : String(raw).trim()
-    if (f.required && !s) return `扩展字段「${f.label}」为必填项`
+    if (f.required && !s) {
+      errs[f.key] = `请填写${f.label}`
+      continue
+    }
     if (!s) continue
     if (f.type === 'number') {
       const n = Number(s)
-      if (isNaN(n)) return `扩展字段「${f.label}」须填写数字`
-      if (f.min != null && n < f.min) return `扩展字段「${f.label}」不能小于 ${f.min}`
-      if (f.max != null && n > f.max) return `扩展字段「${f.label}」不能大于 ${f.max}`
-    }
-    if (f.type === 'select' && (f.options || []).length && !f.options.includes(s)) {
-      return `扩展字段「${f.label}」选项无效`
+      if (isNaN(n)) errs[f.key] = `${f.label}须填写有效数字`
+      else if (f.min != null && n < f.min) errs[f.key] = `${f.label}不能小于 ${f.min}`
+      else if (f.max != null && n > f.max) errs[f.key] = `${f.label}不能大于 ${f.max}`
+    } else if (f.type === 'select' && (f.options || []).length && !f.options.includes(s)) {
+      errs[f.key] = `${f.label}选项无效`
     }
   }
-  return null
+  return errs
 }
 
 function DynamicFormView({ sub }) {
@@ -74,7 +82,7 @@ export default function Order({ sub }) {
 
 const woStatuses = [['draft', '待确认'], ['pending', '待接单'], ['processing', '处理中'], ['review', '待审核'], ['done', '已结案']]
 const woTypes = ['供水爆管', '管网溢流', '内涝积水', '常规巡检消缺', '维修', '巡检', '保养', '工艺调整', '安全', '养护', '执法检查', '溯源排查']
-const actName = { confirm: '确认派发', accept: '接单', submit: '提交审核', approve: '审核结案', reject: '退回重办', assign: '改派', supervise: '督办', comment: '处理意见' }
+const actName = { create: '发起工单', confirm: '确认派发', accept: '接单', submit: '提交审核', approve: '审核结案', reject: '退回重办', assign: '改派', supervise: '督办', comment: '处理意见', alarm: '预警转工单', towo: '巡检转工单' }
 const actKind = { approve: 'ok', reject: 'danger', supervise: 'danger', accept: 'pri', submit: 'pri', confirm: 'pri' }
 const WoTag = ({ w }) => <Tag c={woStatusColor[w.status] || 'gray'}>{w.statusName || w.status}</Tag>
 const due = w => w.dueAt ? <span className={w.overdue ? 'biz-over' : ''}>{fmtT(w.dueAt)}{w.overdue ? ' 超时' : ''}</span> : '--'
@@ -109,7 +117,7 @@ function WorkOrders() {
   const now = useOrderClock()
   const go = useNavigate()
   const { can } = useBiz()
-  const status = qs('status'), plantId = qs('plantId'), kw = qs('kw'), overdue = qs('overdue') === '1', id = qs('id'), sla = qs('sla')
+  const status = qs('status'), plantId = qs('plantId'), kw = qs('kw'), overdue = qs('overdue') === '1', id = qs('id'), sla = qs('sla'), category = qs('category')
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const st = useLoad(() => biz.get('/order/workorders', { status, plantId, kw, overdue, page, size: 20 }), [status, plantId, kw, overdue, page])
@@ -117,12 +125,49 @@ function WorkOrders() {
   const cnt = {}; (d?.statusCount || []).forEach(x => { cnt[x.k] = x.n })
   const all = Object.values(cnt).reduce((a, b) => a + b, 0)
   const pick = patch => { setPage(1); setQs(patch) }
-  const rows = (d?.list || []).filter(w => slaMatches(w, now, sla))
+  const baseRows = d?.list || []
+  const catCounts = useMemo(() => {
+    const m = {}
+    ORDER_CATEGORIES.forEach(c => { m[c.key] = baseRows.filter(w => classifyOrder(w).key === c.key).length })
+    return m
+  }, [baseRows])
+  const rows = baseRows.filter(w => slaMatches(w, now, sla) && (!category || classifyOrder(w).key === category))
+
+  const statusChartOpt = useMemo(() => {
+    if (!d) return null
+    const palette = { draft: '#64748b', pending: '#f59e0b', processing: '#1677ff', review: '#8b5cf6', done: '#10b981' }
+    return buildBarDistOption({
+      items: woStatuses.map(([k, n]) => ({ name: n, value: cnt[k] || 0, color: palette[k] })),
+    })
+  }, [d, cnt.draft, cnt.pending, cnt.processing, cnt.review, cnt.done])
+
+  const catChartOpt = useMemo(() => {
+    if (!baseRows.length) return null
+    const palette = { leak: '#f59e0b', dispatch: '#8b5cf6', equip: '#1677ff', quality: '#10b981', general: '#64748b' }
+    return buildBarDistOption({
+      horizontal: true,
+      items: ORDER_CATEGORIES.map(c => ({ name: c.label, value: catCounts[c.key] || 0, color: palette[c.key] })),
+    })
+  }, [baseRows.length, catCounts])
+
   return <>
+    <OrderScopedStyles />
     <SlaGuide>
       <Btn sm kind={overdue ? 'danger' : undefined} onClick={() => pick({ overdue: overdue ? '' : '1', status: '', sla: '', id: '' })}>{overdue ? '退出系统超时筛选' : '筛选系统超时工单'}</Btn>
       <Btn sm onClick={() => go('/biz/order/overdue')}>进入超时督办</Btn>
     </SlaGuide>
+    {d && (
+      <div className="bo-charts">
+        <div className="bo-chart-box">
+          <div className="bo-chart-hd"><span>工单全流程状态分布</span><span className="bo-chart-sub">总计 {all} 单 · 系统超时 {d.overdue || 0} 单</span></div>
+          <BizChart option={statusChartOpt} height={150} />
+        </div>
+        <div className="bo-chart-box">
+          <div className="bo-chart-hd"><span>本页业务单型分布</span><span className="bo-chart-sub">漏损抢修 / 调度指令 / 设备维修 / 水质闭环</span></div>
+          <BizChart option={catChartOpt} height={150} />
+        </div>
+      </div>
+    )}
     <Tabs value={overdue ? 'overdue' : status} onChange={k => pick(k === 'overdue' ? { overdue: '1', status: '' } : { status: k, overdue: '' })}
       items={[{ k: '', n: `全部 ${all || ''}` }, ...woStatuses.map(([k, n]) => ({ k, n: `${n} ${cnt[k] || 0}` })), { k: 'overdue', n: '系统已超时', c: d?.overdue }]} />
     <Card flush title="工单列表" ext={<>
@@ -132,18 +177,31 @@ function WorkOrders() {
       <Btn sm onClick={st.reload}>刷新</Btn>
       {can('order.create') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建工单</Btn>}
     </>}>
-      {!d ? <Loading st={st} /> : <>
-        {sla && <div className="biz-alert biz-warn">仅筛选当前页 {d.list.length} 单，命中 {rows.length} 单；翻页可检查其余工单。SLA 超时请先核实到场 / 处置回执，再在详情中督办。</div>}
-        <Table rows={rows} empty={sla ? '当前页无匹配 SLA 工单，可切换页码或清除筛选' : undefined} selected={Number(id)} onRow={w => setQs({ id: w.id })} rowClass={w => (w.overdue || slaLate(w, now)) && 'biz-row-over'} columns={[
-          { k: 'code', t: '编号', w: 150 }, { k: 'title', t: '标题', r: w => <>{w.fromAi && <Tag c="purple">AI</Tag>} {w.alarmId > 0 && <Tag c="red">预警</Tag>} {w.title}</> },
-          { k: 'entities', t: '实体 · 驾驶舱', r: w => <EntityBadges w={w} /> }, { k: 'type', t: '类型' }, { k: 'priority', t: '优先级', r: w => prioTag(w.priority) },
-          { k: 'sla', t: '抢修 SLA', r: w => <SlaBadges w={w} now={now} /> },
-          { k: 'status', t: '状态', r: w => <WoTag w={w} /> }, { k: 'assignee', t: '处理人', r: w => w.assignee || <span className="biz-muted">未指派</span> },
-          { k: 'dueAt', t: '时限', r: due }, { k: 'supervise', t: '督办', num: true, r: w => w.supervise ? <Tag c="red">{w.supervise} 次</Tag> : '' },
-          { k: 'createdAt', t: '创建', r: w => fmtT(w.createdAt) },
+      <div className="bo-chips" aria-label="业务单型筛选">
+        <span className="bo-chip-lbl">业务单型：</span>
+        <button type="button" className={'bo-chip' + (!category ? ' bo-on' : '')} onClick={() => setQs({ category: '' })}>
+          全部单型{d ? <b>{baseRows.length}</b> : null}
+        </button>
+        {ORDER_CATEGORIES.map(c => (
+          <button type="button" key={c.key} className={'bo-chip' + (category === c.key ? ' bo-on' : '')}
+            onClick={() => setQs({ category: category === c.key ? '' : c.key })} title={c.guide}>
+            <span>{c.label}</span>{d && <b>{catCounts[c.key] || 0}</b>}
+          </button>
+        ))}
+      </div>
+      {!d ? <Loading st={st} /> : <div className="bo-table-fit">
+        {(sla || category) && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>仅筛选当前页 {d.list.length} 单，命中 {rows.length} 单；翻页可检查其余工单。{sla ? 'SLA 超时请先核实到场 / 处置回执，再在详情中督办。' : ''}</div>}
+        <Table rows={rows} empty={sla || category ? '当前页无匹配工单，可切换页码或清除筛选' : undefined} selected={Number(id)} onRow={w => setQs({ id: w.id })} rowClass={w => (w.overdue || slaLate(w, now)) && 'biz-row-over'} columns={[
+          { k: 'code', t: '编号 / 创建', w: 138, r: w => <><b>{w.code}</b><div className="biz-muted" style={{ fontSize: 11.5 }}>{fmtT(w.createdAt).slice(5)}</div></> },
+          { k: 'title', t: '标题 / 单型', r: w => <><div>{w.fromAi && <Tag c="purple">AI</Tag>} {w.alarmId > 0 && <Tag c="red">预警</Tag>} <b>{w.title}</b></div><div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}><OrderCategoryTag w={w} /><Tag c="gray">{w.type}</Tag></div></> },
+          { k: 'entities', t: '实体 · 驾驶舱', w: 162, r: w => <EntityBadges w={w} /> },
+          { k: 'priority', t: '级别', w: 72, r: w => prioTag(w.priority) },
+          { k: 'sla', t: '抢修 SLA / 时限', w: 158, r: w => <><SlaBadges w={w} now={now} /><div style={{ fontSize: 11.5, marginTop: 3 }}>{due(w)}</div></> },
+          { k: 'status', t: '状态', w: 96, r: w => <><WoTag w={w} />{w.supervise > 0 && <div style={{ marginTop: 3 }}><Tag c="red">督办 {w.supervise}</Tag></div>}</> },
+          { k: 'assignee', t: '处理人', w: 86, r: w => w.assignee || <span className="biz-muted">未指派</span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
-      </>}
+      </div>}
     </Card>
     {id && <WoDetail id={id} onClose={() => setQs({ id: '' })} onChanged={st.reload} />}
     {adding && <WoCreate onClose={() => setAdding(false)} onDone={w => { setAdding(false); st.reload(); setQs({ id: w.id }) }} />}
@@ -160,6 +218,7 @@ export function WoDetail({ id, onClose, onChanged }) {
   const [assign, setAssign] = useState(false)
   const [fillExt, setFillExt] = useState(false)
   const [extVals, setExtVals] = useState({})
+  const [extErrs, setExtErrs] = useState({})
   const d = st.data, w = d?.workorder
   const inst = instSt.data?.instance, canActNode = instSt.data?.canAct
   const wfLogs = instSt.data?.logs || []
@@ -185,16 +244,53 @@ export function WoDetail({ id, onClose, onChanged }) {
       action === 'reject' ? '已退回' : '节点已通过').then(r => r && done())
   }
   const saveExt = () => {
-    const err = validateDynamicForm(boundForm?.fields, extVals)
-    if (err) return window.alert(err)
+    const errs = validateDynamicFormErrors(boundForm?.fields, extVals)
+    setExtErrs(errs)
+    if (Object.keys(errs).length) return
     run(() => biz.post('/wf/submissions', { bizType: 'workorder', bizId: Number(id), subType: w?.type || '', values: extVals }), '扩展表单已保存')
-      .then(r => { if (r) { setFillExt(false); done() } })
+      .then(r => { if (r) { setFillExt(false); setExtErrs({}); done() } })
   }
   const nodes = inst?.nodes?.length ? inst.nodes : (d?.flow || [])
   const flowIdx = inst ? inst.currentStep : (w ? ['pending', 'processing', 'review', 'done'].indexOf(w.status === 'draft' ? 'pending' : w.status) : -1)
   const auxActions = (d?.actions || []).filter(a => ['assign', 'supervise', 'comment'].includes(a))
   const legacyActions = inst?.status === 'active' ? [] : (d?.actions || []).filter(a => !['assign', 'supervise', 'comment'].includes(a))
-  return <Drawer title={w ? `工单 ${w.code}` : '工单详情'} onClose={onClose} width={780}
+  const catMeta = w ? classifyOrder(w) : null
+
+  const timelineItems = useMemo(() => {
+    const woItems = (d?.logs || []).map(l => {
+      const transition = l.fromStatus && l.toStatus && l.fromStatus !== l.toStatus ? `${statusN(l.fromStatus)} → ${statusN(l.toStatus)}` : ''
+      const tone = l.action === 'reject' || l.action === 'supervise' ? 'danger'
+        : l.action === 'approve' ? 'success'
+        : l.action === 'assign' ? 'warn' : 'info'
+      return {
+        key: 'wo-' + l.id,
+        title: actName[l.action] || l.action,
+        transition,
+        badge: '工单流转',
+        badgeColor: 'blue',
+        actor: l.actor,
+        opinion: l.opinion,
+        at: l.createdAt,
+        tone,
+        highlight: l.action === 'reject' || l.action === 'supervise',
+      }
+    })
+    const wfItems = wfLogs.map(l => ({
+      key: 'wf-' + l.id,
+      title: `节点「${l.nodeName}」`,
+      transition: l.action === 'reject' ? '退回' : l.action === 'pass' ? '通过' : l.action,
+      badge: '审批流',
+      badgeColor: 'purple',
+      actor: l.actor,
+      opinion: l.opinion,
+      at: l.createdAt,
+      tone: l.action === 'reject' ? 'danger' : 'success',
+      highlight: l.action === 'reject',
+    }))
+    return [...woItems, ...wfItems]
+  }, [d?.logs, wfLogs])
+
+  return <Drawer title={w ? `工单 ${w.code}` : '工单详情'} sub={catMeta ? `${catMeta.label} · ${catMeta.guide}` : undefined} onClose={onClose} width={780}
     footer={<>
       {inst?.status === 'active' && canActNode && <>
         <Btn kind="pri" disabled={busy} onClick={() => advanceNode('pass')}>通过：{inst.currentName}</Btn>
@@ -215,7 +311,7 @@ export function WoDetail({ id, onClose, onChanged }) {
         {inst.status === 'active' && !canActNode && instSt.data?.actReason && <span className="biz-muted"> · {instSt.data.actReason}</span>}
       </div>}
       <dl className="biz-desc">
-        <div className="biz-full"><dt>标题</dt><dd><b>{w.title}</b></dd></div>
+        <div className="biz-full"><dt>标题</dt><dd><b>{w.title}</b> {catMeta && <OrderCategoryTag w={w} />}</dd></div>
         <div><dt>状态</dt><dd><WoTag w={w} /> {w.supervise > 0 && <Tag c="red">督办 {w.supervise} 次</Tag>}</dd></div><div><dt>优先级</dt><dd>{prioTag(w.priority)}</dd></div>
         <div><dt>厂站</dt><dd>{w.plantName}</dd></div><div><dt>类型</dt><dd>{w.type}</dd></div>
         <div><dt>处理人</dt><dd>{w.assignee || '未指派'}</dd></div><div><dt>创建人</dt><dd>{w.creator}</dd></div>
@@ -226,26 +322,19 @@ export function WoDetail({ id, onClose, onChanged }) {
       </dl>
       {sub && <DynamicFormView sub={sub} />}
       {!sub && boundForm && <Card title={`扩展表单 · ${boundForm.name}`} ext={<Btn sm kind="pri" onClick={() => setFillExt(v => !v)}>{fillExt ? '收起' : '补充填写'}</Btn>}>
-        {fillExt ? <div className="biz-form">
-          <DynamicFormFields fields={boundForm.fields} values={extVals} onChange={setExtVals} />
-          <div className="biz-full"><Btn kind="pri" disabled={busy} onClick={saveExt}>提交扩展表单</Btn></div>
-        </div> : <span className="biz-muted">已绑定动态表单「{boundForm.name}」，可点击右上角补充填写。</span>}
+        {fillExt ? <>
+          {Object.keys(extErrs).length > 0 && <div className="biz-alert biz-err" style={{ marginBottom: 10 }}>{Object.values(extErrs)[0]}</div>}
+          <div className="biz-form">
+            <DynamicFormFields fields={boundForm.fields} values={extVals} errors={extErrs} onChange={v => { setExtVals(v); if (Object.keys(extErrs).length) setExtErrs(validateDynamicFormErrors(boundForm.fields, v)) }} />
+            <div className="biz-full"><Btn kind="pri" disabled={busy} onClick={saveExt}>提交扩展表单</Btn></div>
+          </div>
+        </> : <span className="biz-muted">已绑定动态表单「{boundForm.name}」，可点击右上角补充填写。</span>}
       </Card>}
       {orderRule(w) && <SlaGuide>{slaLate(w, now) && <span className="biz-over">请核实现场回执；有督办权限时可通过底部“督办”记录要求。</span>}</SlaGuide>}
       {d.alarm?.id > 0 && <div className="biz-alert biz-warn">关联预警：{d.alarm.title}（{d.alarm.category}，{fmtT(d.alarm.createdAt)}）</div>}
       {!d.actions?.length && !(inst?.status === 'active' && canActNode) && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
-      <h4 style={{ margin: '8px 0 12px' }}>流转记录</h4>
-      {!d.logs?.length && !wfLogs.length ? <div className="biz-muted">暂无流转记录</div> : <div className="biz-timeline">
-        {d.logs.map(l => <div className="biz-tl-item" key={'wo-' + l.id}>
-          <div className="biz-tl-hd">{l.actor} · {actName[l.action] || l.action}
-            {l.fromStatus && l.toStatus && l.fromStatus !== l.toStatus && <span>{statusN(l.fromStatus)} → {statusN(l.toStatus)}</span>}<span>{fmtT(l.createdAt)}</span></div>
-          {l.opinion && <div className="biz-tl-bd">{l.opinion}</div>}
-        </div>)}
-        {wfLogs.map(l => <div className="biz-tl-item" key={'wf-' + l.id}>
-          <div className="biz-tl-hd">{l.actor} · 节点「{l.nodeName}」（{l.action}）<span>{fmtT(l.createdAt)}</span></div>
-          {l.opinion && <div className="biz-tl-bd">{l.opinion}</div>}
-        </div>)}
-      </div>}
+      <h4 style={{ margin: '10px 0 12px' }}>状态流转时间线</h4>
+      <OrderTimeline items={timelineItems} />
     </>}
     {assign && w && <AssignDlg w={w} onClose={() => setAssign(false)} onDone={() => { setAssign(false); done() }} />}
   </Drawer>
@@ -256,12 +345,21 @@ function AssignDlg({ w, onClose, onDone }) {
   const ns = useLoad(() => biz.get('/order/assignees', { plantId: w.plantId }), [w.plantId])
   const [who, setWho] = useState(w.assignee || '')
   const [op, setOp] = useState('')
+  const [err, setErr] = useState('')
   const [run, busy] = useAct()
   const names = (ns.data || []).map(x => typeof x === 'string' ? x : x.name)
+  const submit = () => {
+    if (!who) return setErr('请选择处理人')
+    setErr('')
+    run(() => biz.post(`/order/workorders/${w.id}/action`, { action: 'assign', assignee: who, opinion: op }), '已改派').then(r => r && onDone())
+  }
   return <Modal title="改派处理人" width={440} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn>
-    <Btn kind="pri" disabled={busy || !who} onClick={() => run(() => biz.post(`/order/workorders/${w.id}/action`, { action: 'assign', assignee: who, opinion: op }), '已改派').then(r => r && onDone())}>确定</Btn></>}>
+    <Btn kind="pri" disabled={busy} onClick={submit}>确定</Btn></>}>
+    {err && <div className="biz-alert biz-err" style={{ marginBottom: 10 }}>{err}</div>}
     <div className="biz-form biz-one">
-      <Field label="处理人" req><Select value={who} onChange={setWho} all="请选择" options={names} /></Field>
+      <Field label="处理人" req hint={err ? <span className="bo-field-err">{err}</span> : undefined}>
+        <Select value={who} onChange={v => { setWho(v); setErr('') }} all="请选择" options={names} />
+      </Field>
       <Field label="说明"><Area value={op} onChange={setOp} placeholder="选填" /></Field>
     </div>
   </Modal>
@@ -271,44 +369,85 @@ function WoCreate({ onClose, onDone, init }) {
   const plants = usePlants()
   const [f, setF] = useState({ plantId: '', type: '维修', title: '', content: '', priority: '2', assignee: '', dueHours: '', ...init })
   const [formValues, setFormValues] = useState({})
+  const [errors, setErrors] = useState({})
   const ns = useLoad(() => f.plantId ? biz.get('/order/assignees', { plantId: f.plantId }) : Promise.resolve([]), [f.plantId])
   const schemaSt = useLoad(() => biz.get('/wf/schema', { bizType: 'workorder', subType: f.type }), [f.type])
   const [run, busy] = useAct()
   useEffect(() => { if (!f.plantId && plants[0]) setF(x => ({ ...x, plantId: String(plants[0].id) })) }, [plants])
-  const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
+  const b = k => ({
+    value: f[k],
+    onChange: v => {
+      setF(x => ({ ...x, [k]: v }))
+      if (errors[k]) setErrors(e => ({ ...e, [k]: '' }))
+    },
+  })
   const names = (ns.data || []).map(x => typeof x === 'string' ? x : x.name)
   const boundForm = schemaSt.data?.form
   const flowNodes = schemaSt.data?.flow?.nodes || []
+  const catMeta = classifyOrder(f)
+  const validate = () => {
+    const next = {}
+    if (!f.plantId) next.plantId = '请选择厂站'
+    if (!f.title.trim()) next.title = '请输入工单标题'
+    else if ([...f.title.trim()].length > 120) next.title = '工单标题不能超过 120 字'
+    if (f.dueHours !== '' && (Number.isNaN(Number(f.dueHours)) || Number(f.dueHours) < 0 || Number(f.dueHours) > 8760)) {
+      next.dueHours = '处理时限须在 0 ~ 8760 小时之间'
+    }
+    const extErrs = validateDynamicFormErrors(boundForm?.fields, formValues)
+    Object.entries(extErrs).forEach(([k, v]) => { next['ext:' + k] = v })
+    setErrors(next)
+    return Object.keys(next).length === 0
+  }
   const submit = () => {
-    if (!f.title.trim()) return window.alert('工单标题必填')
-    const err = validateDynamicForm(boundForm?.fields, formValues)
-    if (err) return window.alert(err)
+    if (!validate()) return
     run(() => biz.post('/wf/workorders', {
       ...f,
+      title: f.title.trim(),
       plantId: Number(f.plantId),
       priority: Number(f.priority),
       dueHours: f.dueHours === '' ? 0 : Number(f.dueHours),
       formValues,
     }), '工单已创建').then(r => r && onDone(r.workorder || r))
   }
+  const extErrors = {}
+  Object.entries(errors).forEach(([k, v]) => { if (k.startsWith('ext:') && v) extErrors[k.slice(4)] = v })
+  const errorList = Object.values(errors).filter(Boolean)
+
   return <Modal title="新建工单" width={680} onClose={onClose} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>创建</Btn></>}>
-    {flowNodes.length > 0 && <div className="biz-alert" style={{ marginBottom: 12 }}>
-      当前审批流：<b>{flowNodes.map(n => `${n.name}(${n.hours}h)`).join(' → ')}</b>
+    {flowNodes.length > 0 && <div className="biz-alert" style={{ marginBottom: 10 }}>
+      当前审批流：<b>{flowNodes.map(n => `${n.name}(${n.hours}h)`).join(' → ')}</b> · 归类为 <OrderCategoryTag w={f} />（{catMeta.guide}）
+    </div>}
+    {errorList.length > 0 && <div className="biz-alert biz-err" style={{ marginBottom: 10 }}>
+      请检查以下必填或格式错误：{errorList.slice(0, 3).join('；')}{errorList.length > 3 ? ` 等 ${errorList.length} 项` : ''}
     </div>}
     <div className="biz-form">
-      <Field label="厂站" req><PlantSelect plants={plants} all={false} {...b('plantId')} /></Field>
+      <Field label="厂站" req hint={errors.plantId ? <span className="bo-field-err">{errors.plantId}</span> : undefined}><PlantSelect plants={plants} all={false} {...b('plantId')} /></Field>
       <Field label="类型" req><Select {...b('type')} options={woTypes} /></Field>
-      <Field label="标题" req full><Input {...b('title')} placeholder="简要描述问题" /></Field>
+      <Field label="标题" req full hint={errors.title ? <span className="bo-field-err">{errors.title}</span> : undefined}>
+        <Input bad={!!errors.title} {...b('title')} placeholder="简要描述设备故障、水质异常或抢修问题" />
+      </Field>
       {orderRule(f) && <div className="biz-full"><SlaGuide /><span className="biz-muted">创建后自动展示 SLA；工单处理时限仍由下方配置单独确定。</span></div>}
       <Field label="优先级"><Select {...b('priority')} options={[{ v: '1', n: '紧急' }, { v: '2', n: '重要' }, { v: '3', n: '一般' }]} /></Field>
       <Field label="处理人" hint="不指派则进入待接单池"><Select {...b('assignee')} all="暂不指派" options={names} /></Field>
-      <Field label="处理时限（小时）" hint="留空按流程配置节点时限 × 优先级系数"><Input type="number" min="0" {...b('dueHours')} /></Field>
-      <Field label="详细内容" full><Area {...b('content')} /></Field>
+      <Field label="处理时限（小时）" hint={errors.dueHours ? <span className="bo-field-err">{errors.dueHours}</span> : '留空按流程配置节点时限 × 优先级系数'}>
+        <Input type="number" min="0" bad={!!errors.dueHours} {...b('dueHours')} />
+      </Field>
+      <Field label="详细内容" full><Area {...b('content')} placeholder={catMeta.key === 'quality' ? '建议写明超标指标、测点、工艺调整及采样复测要求' : catMeta.key === 'equip' ? '建议写明设备编号、异常现象及备件需求' : '现场情况与处置要求'} /></Field>
       {boundForm && <>
         <div className="biz-full" style={{ borderTop: '1px solid #eef2f6', paddingTop: 10, marginTop: 4 }}>
           <b>扩展表单 · {boundForm.name}</b> <span className="biz-muted">（来自基础配置-表单绑定 v{boundForm.version}）</span>
         </div>
-        <DynamicFormFields fields={boundForm.fields} values={formValues} onChange={setFormValues} />
+        <DynamicFormFields fields={boundForm.fields} values={formValues} errors={extErrors} onChange={v => {
+          setFormValues(v)
+          if (Object.keys(extErrors).length) {
+            const nextExt = validateDynamicFormErrors(boundForm.fields, v)
+            setErrors(prev => {
+              const cleaned = Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith('ext:')))
+              Object.entries(nextExt).forEach(([k, msg]) => { cleaned['ext:' + k] = msg })
+              return cleaned
+            })
+          }
+        }} />
       </>}
     </div>
   </Modal>
@@ -336,6 +475,7 @@ function Tasks() {
   }
   const pick = p => { setPage(1); setQs(p) }
   return <>
+    <OrderScopedStyles />
     {taskFlow?.nodes?.length > 0 && <div className="biz-alert" style={{ marginBottom: 12 }}>
       周期任务流程：<b>{taskFlow.nodes.map(n => `${n.name}(${n.hours}h)`).join(' → ')}</b>
       {boundForm && <> · 已挂载动态回执表单：<Tag c="blue">{boundForm.name}</Tag></>}
@@ -350,22 +490,22 @@ function Tasks() {
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={kind} onChange={v => pick({ kind: v })} all="全部类别" options={taskKinds} />
     </>}>
-      {!d ? <Loading st={st} /> : <>
+      {!d ? <Loading st={st} /> : <div className="bo-table-fit">
         <Table rows={d.list} rowClass={t => t.overdue && 'biz-row-over'} columns={[
-          { k: 'title', t: '任务' }, { k: 'kind', t: '类别', r: t => <Tag c="blue">{t.kind}</Tag> }, { k: 'plantName', t: '厂站' },
-          { k: 'period', t: '周期' }, { k: 'dueAt', t: '截止', r: t => <span className={t.overdue ? 'biz-over' : ''}>{fmtT(t.dueAt)}</span> },
-          { k: 'status', t: '状态', r: t => t.status === 'done' ? <Tag c="green">已完成</Tag> : t.overdue ? <Tag c="red">已超时</Tag> : <Tag c="orange">待完成</Tag> },
-          { k: 'supervise', t: '督办', r: t => t.supervise ? <Tag c="red">{t.supervise} 次</Tag> : '' },
-          { k: 'doneBy', t: '完成人', r: t => t.doneBy ? `${t.doneBy} ${fmtT(t.doneAt)}` : '' },
-          { k: 'result', t: '结果' },
-          { k: 'op', t: '操作', r: t => <span style={{ display: 'flex', gap: 6 }}>
+          { k: 'title', t: '任务' }, { k: 'kind', t: '类别', w: 72, r: t => <Tag c="blue">{t.kind}</Tag> }, { k: 'plantName', t: '厂站', w: 108 },
+          { k: 'period', t: '周期', w: 86 }, { k: 'dueAt', t: '截止', w: 126, r: t => <span className={t.overdue ? 'biz-over' : ''}>{fmtT(t.dueAt)}</span> },
+          { k: 'status', t: '状态', w: 80, r: t => t.status === 'done' ? <Tag c="green">已完成</Tag> : t.overdue ? <Tag c="red">已超时</Tag> : <Tag c="orange">待完成</Tag> },
+          { k: 'supervise', t: '督办', w: 66, r: t => t.supervise ? <Tag c="red">{t.supervise} 次</Tag> : '' },
+          { k: 'doneBy', t: '完成人', w: 124, r: t => t.doneBy ? `${t.doneBy} ${fmtT(t.doneAt).slice(5)}` : '' },
+          { k: 'result', t: '结果', w: 120 },
+          { k: 'op', t: '操作', w: 148, r: t => <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             <Btn sm onClick={() => setFlowTarget(t)}>流程/回执</Btn>
             {t.status !== 'done' && can('task.done') && <Btn sm kind="pri" disabled={busy} onClick={() => setDoneTarget(t)}>完成</Btn>}
             {t.status !== 'done' && can('task.supervise') && t.overdue && <Btn sm kind="danger" disabled={busy} onClick={() => sup(t)}>督办</Btn>}
           </span> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
-      </>}
+      </div>}
     </Card>
     {doneTarget && <TaskDoneModal task={doneTarget} form={boundForm} onClose={() => setDoneTarget(null)} onDone={() => { setDoneTarget(null); st.reload() }} />}
     {flowTarget && <TaskFlowDrawer task={flowTarget} onClose={() => setFlowTarget(null)} onChanged={st.reload} />}
@@ -375,22 +515,28 @@ function Tasks() {
 function TaskDoneModal({ task, form, onClose, onDone }) {
   const [result, setResult] = useState('')
   const [formValues, setFormValues] = useState({})
+  const [errors, setErrors] = useState({})
   const [run, busy] = useAct()
   const submit = () => {
-    const err = validateDynamicForm(form?.fields, formValues)
-    if (err) return window.alert(err)
+    const errs = validateDynamicFormErrors(form?.fields, formValues)
+    setErrors(errs)
+    if (Object.keys(errs).length) return
     run(() => biz.post(`/wf/tasks/${task.id}/done`, { result, formValues }), '任务已提交流转').then(r => r && onDone())
   }
   return <Modal title={`完成任务 · ${task.title}`} width={580} onClose={onClose} footer={<>
     <Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>确认提交</Btn>
   </>}>
+    {Object.keys(errors).length > 0 && <div className="biz-alert biz-err" style={{ marginBottom: 10 }}>{Object.values(errors)[0]}</div>}
     <div className="biz-form biz-one">
       <Field label="执行结果"><Area value={result} onChange={setResult} placeholder="执行情况与说明（选填，留空默认已按要求完成）" /></Field>
       {form && <>
         <div style={{ borderTop: '1px solid #eef2f6', paddingTop: 8 }}>
           <b>扩展回执表单 · {form.name}</b> <span className="biz-muted">（v{form.version}）</span>
         </div>
-        <DynamicFormFields fields={form.fields} values={formValues} onChange={setFormValues} />
+        <DynamicFormFields fields={form.fields} values={formValues} errors={errors} onChange={v => {
+          setFormValues(v)
+          if (Object.keys(errors).length) setErrors(validateDynamicFormErrors(form.fields, v))
+        }} />
       </>}
     </div>
   </Modal>
@@ -411,6 +557,15 @@ function TaskFlowDrawer({ task, onClose, onChanged }) {
     run(() => biz.post('/wf/instances/advance', { bizType: 'task', bizId: task.id, action, opinion: op }), '已处理')
       .then(r => { if (r) { instSt.reload(); onChanged?.() } })
   }
+  const tlItems = logs.map(l => ({
+    key: l.id,
+    title: `节点「${l.nodeName}」`,
+    transition: l.action,
+    actor: l.actor,
+    opinion: l.opinion,
+    at: l.createdAt,
+    tone: l.action === 'reject' ? 'danger' : 'success',
+  }))
   return <Drawer title={`任务流程与回执 · ${task.title}`} width={660} onClose={onClose}
     footer={inst?.status === 'active' && canAct ? <>
       <Btn kind="pri" disabled={busy} onClick={() => advance('pass')}>通过：{inst.currentName}</Btn>
@@ -429,12 +584,7 @@ function TaskFlowDrawer({ task, onClose, onChanged }) {
       </dl>
       {subSt.data && <DynamicFormView sub={subSt.data} />}
       <h4 style={{ margin: '12px 0' }}>节点留痕</h4>
-      {!logs.length ? <div className="biz-muted">暂无留痕</div> : <div className="biz-timeline">
-        {logs.map(l => <div className="biz-tl-item" key={l.id}>
-          <div className="biz-tl-hd">{l.actor} · {l.nodeName}（{l.action}）<span>{fmtT(l.createdAt)}</span></div>
-          {l.opinion && <div className="biz-tl-bd">{l.opinion}</div>}
-        </div>)}
-      </div>}
+      <OrderTimeline items={tlItems} emptyText="暂无留痕" />
     </>}
   </Drawer>
 }
@@ -460,26 +610,33 @@ function Overdue() {
   }
   if (!d) return <Loading st={st} />
   return <>
+    <OrderScopedStyles />
     <SlaGuide><Btn sm onClick={() => go('/biz/order/workorders?sla=overdue')}>核查工单 SLA 超时</Btn><span className="biz-muted">此页列出系统处理时限超时项；核实责任人和现场回执后督办。</span></SlaGuide>
     <div className="biz-stats">
       <Stat k="超时工单" v={d.workorders?.length} color={d.workorders?.length ? '#dc2626' : undefined} />
       <Stat k="超时任务" v={d.tasks?.length} color={d.tasks?.length ? '#dc2626' : undefined} />
     </div>
     <Card flush title="超时工单" ext={<Btn sm onClick={st.reload}>刷新</Btn>}>
-      <Table rows={d.workorders} empty="没有超时工单" onRow={w => setId(w.id)} columns={[
-        { k: 'code', t: '编号' }, { k: 'title', t: '标题' }, { k: 'entities', t: '实体 · 驾驶舱', r: w => <EntityBadges w={w} /> }, { k: 'status', t: '状态', r: w => <WoTag w={w} /> },
-        { k: 'sla', t: '抢修 SLA', r: w => <SlaBadges w={w} now={now} /> },
-        { k: 'assignee', t: '处理人' }, { k: 'dueAt', t: '时限', r: w => <span className="biz-over">{fmtT(w.dueAt)}</span> },
-        { k: 'supervise', t: '已督办', r: w => w.supervise ? `${w.supervise} 次` : '' },
-        { k: 'op', t: '操作', r: w => can('order.supervise') && <Btn sm kind="danger" disabled={busy} onClick={e => { e.stopPropagation(); supWo(w) }}>督办</Btn> },
-      ]} />
+      <div className="bo-table-fit">
+        <Table rows={d.workorders} empty="没有超时工单" onRow={w => setId(w.id)} columns={[
+          { k: 'code', t: '编号', w: 126 }, { k: 'title', t: '标题' },
+          { k: 'entities', t: '实体 · 驾驶舱', w: 158, r: w => <EntityBadges w={w} /> },
+          { k: 'status', t: '状态', w: 88, r: w => <WoTag w={w} /> },
+          { k: 'sla', t: '抢修 SLA', w: 154, r: w => <SlaBadges w={w} now={now} /> },
+          { k: 'assignee', t: '处理人', w: 82 }, { k: 'dueAt', t: '时限', w: 126, r: w => <span className="biz-over">{fmtT(w.dueAt)}</span> },
+          { k: 'supervise', t: '已督办', w: 72, r: w => w.supervise ? `${w.supervise} 次` : '' },
+          { k: 'op', t: '操作', w: 76, r: w => can('order.supervise') && <Btn sm kind="danger" disabled={busy} onClick={e => { e.stopPropagation(); supWo(w) }}>督办</Btn> },
+        ]} />
+      </div>
     </Card>
     <Card flush title="超时任务" ext={<a onClick={() => go('/biz/order/tasks?status=overdue')}>任务中心<BizIcon n="chevRight" s={12} style={{ verticalAlign: '-2px' }} /></a>}>
-      <Table rows={d.tasks} empty="没有超时任务" columns={[
-        { k: 'title', t: '任务' }, { k: 'kind', t: '类别' }, { k: 'plantName', t: '厂站' }, { k: 'assignee', t: '执行人' },
-        { k: 'dueAt', t: '截止', r: t => <span className="biz-over">{fmtT(t.dueAt)}</span> }, { k: 'supervise', t: '已督办', r: t => t.supervise ? `${t.supervise} 次` : '' },
-        { k: 'op', t: '操作', r: t => can('task.supervise') && <Btn sm kind="danger" disabled={busy} onClick={() => supTask(t)}>督办</Btn> },
-      ]} />
+      <div className="bo-table-fit">
+        <Table rows={d.tasks} empty="没有超时任务" columns={[
+          { k: 'title', t: '任务' }, { k: 'kind', t: '类别', w: 80 }, { k: 'plantName', t: '厂站', w: 120 }, { k: 'assignee', t: '执行人', w: 96 },
+          { k: 'dueAt', t: '截止', w: 136, r: t => <span className="biz-over">{fmtT(t.dueAt)}</span> }, { k: 'supervise', t: '已督办', w: 76, r: t => t.supervise ? `${t.supervise} 次` : '' },
+          { k: 'op', t: '操作', w: 80, r: t => can('task.supervise') && <Btn sm kind="danger" disabled={busy} onClick={() => supTask(t)}>督办</Btn> },
+        ]} />
+      </div>
     </Card>
     {id && <WoDetail id={id} onClose={() => setId('')} onChanged={st.reload} />}
   </>
@@ -495,29 +652,36 @@ function Templates() {
   return <Card flush title="周期任务模板" ext={<>
     <span className="biz-muted">按模板周期自动生成到适用组织下各厂站；上级下发的模板只读</span>
     {editable && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增模板</Btn>}</>}>
-    {!st.data ? <Loading st={st} /> : <Table rows={st.data} columns={[
-      { k: 'title', t: '任务名称' }, { k: 'kind', t: '类别', r: t => <Tag c="blue">{t.kind}</Tag> }, { k: 'cycle', t: '周期', r: t => cycleName[t.cycle] || t.cycle },
-      { k: 'dueHour', t: '截止钟点', r: t => `${t.dueHour}:00` }, { k: 'orgName', t: '适用组织' }, { k: 'plants', t: '覆盖厂站', num: true },
-      { k: 'enabled', t: '状态', r: t => t.enabled ? <Tag c="green">启用</Tag> : <Tag c="gray">停用</Tag> },
-      { k: 'creator', t: '维护人' }, { k: 'updatedAt', t: '更新', r: t => fmtT(t.updatedAt) },
-      { k: 'op', t: '操作', r: t => editable && (t.writable ? <Btn sm kind="link" onClick={() => setEdit(t)}>编辑</Btn> : <span className="biz-muted">上级下发</span>) },
-    ]} />}
+    <OrderScopedStyles />
+    {!st.data ? <Loading st={st} /> : <div className="bo-table-fit">
+      <Table rows={st.data} columns={[
+        { k: 'title', t: '任务名称' }, { k: 'kind', t: '类别', w: 76, r: t => <Tag c="blue">{t.kind}</Tag> }, { k: 'cycle', t: '周期', w: 72, r: t => cycleName[t.cycle] || t.cycle },
+        { k: 'dueHour', t: '截止钟点', w: 84, r: t => `${t.dueHour}:00` }, { k: 'orgName', t: '适用组织', w: 120 }, { k: 'plants', t: '覆盖厂站', w: 80, num: true },
+        { k: 'enabled', t: '状态', w: 74, r: t => t.enabled ? <Tag c="green">启用</Tag> : <Tag c="gray">停用</Tag> },
+        { k: 'creator', t: '维护人', w: 86 }, { k: 'updatedAt', t: '更新', w: 126, r: t => fmtT(t.updatedAt) },
+        { k: 'op', t: '操作', w: 84, r: t => editable && (t.writable ? <Btn sm kind="link" onClick={() => setEdit(t)}>编辑</Btn> : <span className="biz-muted">上级下发</span>) },
+      ]} />
+    </div>}
     {edit && <TplEdit t={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); st.reload() }} />}
   </Card>
 }
 function TplEdit({ t, onClose, onDone }) {
   const { flat, orgId } = useApp() || {}
   const [f, setF] = useState({ title: t.title || '', kind: t.kind || '巡检', cycle: t.cycle || 'daily', dueHour: String(t.dueHour ?? 17), detail: t.detail || '', enabled: t.enabled ?? true, orgId: String(orgId || '') })
+  const [err, setErr] = useState('')
   const [run, busy] = useAct()
-  const b = k => ({ value: f[k], onChange: v => setF(x => ({ ...x, [k]: v })) })
+  const b = k => ({ value: f[k], onChange: v => { setF(x => ({ ...x, [k]: v })); if (err) setErr('') } })
   const submit = () => {
-    if (!f.title.trim()) return window.alert('任务名称必填')
-    const body = { ...f, dueHour: Number(f.dueHour), orgId: Number(f.orgId) }
+    if (!f.title.trim()) return setErr('请输入任务名称')
+    if ([...f.title.trim()].length > 100) return setErr('任务名称不能超过 100 字')
+    setErr('')
+    const body = { ...f, title: f.title.trim(), dueHour: Number(f.dueHour), orgId: Number(f.orgId) }
     run(() => t.id ? biz.put(`/order/templates/${t.id}`, body) : biz.post('/order/templates', body), '模板已保存').then(r => r && onDone())
   }
   return <Modal title={t.id ? '编辑任务模板' : '新增任务模板'} onClose={onClose} width={600} footer={<><Btn onClick={onClose}>取消</Btn><Btn kind="pri" disabled={busy} onClick={submit}>保存</Btn></>}>
+    {err && <div className="biz-alert biz-err" style={{ marginBottom: 10 }}>{err}</div>}
     <div className="biz-form">
-      <Field label="任务名称" req full><Input {...b('title')} /></Field>
+      <Field label="任务名称" req full hint={err ? <span className="bo-field-err">{err}</span> : undefined}><Input bad={!!err} {...b('title')} /></Field>
       <Field label="类别"><Select {...b('kind')} options={taskKinds} /></Field>
       <Field label="周期"><Select {...b('cycle')} options={Object.entries(cycleName).map(([v, n]) => ({ v, n }))} /></Field>
       <Field label="截止钟点" hint="周期首日的该钟点前完成"><Select {...b('dueHour')} options={Array.from({ length: 24 }, (_, i) => ({ v: String(i), n: `${i}:00` }))} /></Field>
