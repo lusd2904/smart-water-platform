@@ -3,9 +3,10 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { http } from '../../api'
 import {
-  biz, useLoad, useAct, useBiz, Card, Stat, Tag, Btn, Loading, Table, Field,
-  Input, Area, Select, Drawer, Steps, fmtT,
+  biz, useLoad, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Table, Field,
+  Input, Area, Select, Drawer, Steps, fmtT, today,
 } from './kit'
+import { exportCsv, NUM_STYLE } from './ReportMonthly'
 
 const STATUS = {
   draft: ['orange', '待确认'], confirmed: ['red', '已启动'],
@@ -16,6 +17,14 @@ const NEXT = {
   confirmed: [['closed', '解除预案', 'soft']],
 }
 const ts = value => value ? fmtT(value) : '--'
+const csvVal = value => (value == null || value === '' ? '--' : value)
+const archiveStatusLabel = status => (
+  status === 'closed' ? '已解除（已归档）'
+    : status === 'cancelled' ? '已撤销（已归档）'
+      : status === 'confirmed' ? '已启动（响应中）'
+        : status === 'draft' ? '待确认（未归档）'
+          : csvVal(status)
+)
 const LEVEL = { 1: 'Ⅰ级', 2: 'Ⅱ级', 3: 'Ⅲ级', 4: 'Ⅳ级' }
 const RESPONSE_GRADES = [
   {
@@ -71,6 +80,10 @@ export default function FloodLaunchOps() {
   const [t29fluCheck, t29fluSetCheck] = useState({ deployId: '', eventId: '', qty: '', lng: '', lat: '' })
   const [auditBatch, setAuditBatch] = useState('')
   const [sessionEvents, setSessionEvents] = useState([])
+  const [statusFilter, setStatusFilter] = useState('')
+  const [deployStatusFilter, setDeployStatusFilter] = useState('')
+  const plants = usePlants()
+  const plantMap = useMemo(() => Object.fromEntries(plants.map(p => [String(p.id), p.shortName || p.name])), [plants])
   useEffect(() => {
     t29fluSetDraft(t29fluPrefill(new URLSearchParams(t29fluQuery)))
     t29fluSetGridRequest(null)
@@ -152,12 +165,85 @@ export default function FloodLaunchOps() {
     return logs.filter(log => String(log.path || '').includes(auditItem.batch))
   }, [auditQuery.data, auditItem])
 
+  const filteredRows = useMemo(() => {
+    if (!statusFilter) return rows
+    if (statusFilter === 'archived') return rows.filter(item => item.status === 'closed' || item.status === 'cancelled')
+    return rows.filter(item => item.status === statusFilter)
+  }, [rows, statusFilter])
+  const deployStatusOptions = useMemo(() => Array.from(new Set(t29fluDeploys.map(item => item.status).filter(Boolean))), [t29fluDeploys])
+  const filteredDeploys = useMemo(() => (
+    deployStatusFilter ? t29fluDeploys.filter(item => item.status === deployStatusFilter) : t29fluDeploys
+  ), [t29fluDeploys, deployStatusFilter])
+
+  const exportLaunchesCsv = () => {
+    if (!filteredRows.length) return
+    exportCsv(
+      `防汛应急响应启动记录_${today()}.csv`,
+      ['启动单号', '响应等级', '启动时间', '涉及区域/厂站', '应签到', '已签到', '处置措施', '归档状态', '发起人', '启动依据', '网格场次', '来源'],
+      filteredRows.map(item => {
+        const grade = GRADE_BY_LEVEL[Number(item.level)]
+        const evPlantIds = Array.from(new Set((item.evidence || []).map(ev => String(ev.plantId)).filter(Boolean)))
+        const areaList = evPlantIds.map(pid => plantMap[pid] || `厂站 ${pid}`)
+        const areaText = areaList.length
+          ? `${item.plants ?? areaList.length} 座厂站（${areaList.join('、')}）`
+          : (item.plants != null ? `${item.plants} 座厂站` : '--')
+        const evPidSet = new Set(evPlantIds)
+        const matchedDeploys = evPidSet.size ? t29fluDeploys.filter(d => evPidSet.has(String(d.plantId))) : t29fluDeploys
+        const assignedTotal = matchedDeploys.reduce((sum, d) => sum + (Number(d.assignedQty) || 0), 0)
+        const checkedTotal = matchedDeploys.reduce((sum, d) => sum + (Number(d.checkedInQty) || 0), 0)
+        const checkedTeams = matchedDeploys.filter(d => d.checkedInAt || d.status === '已到岗' || d.status === '抽排中').length
+        return [
+          csvVal(item.batch),
+          csvVal(grade?.label || LEVEL[item.level] || item.level),
+          ts(item.createdAt),
+          csvVal(areaText),
+          matchedDeploys.length ? `${matchedDeploys.length} 队 / 应到 ${assignedTotal}` : '--',
+          matchedDeploys.length ? `${checkedTeams} 队 / 已到 ${checkedTotal}` : '--',
+          csvVal(grade?.action),
+          archiveStatusLabel(item.status),
+          csvVal(item.issuer),
+          csvVal(item.reason),
+          csvVal(item.gridRunId),
+          t29fluSource(item),
+        ]
+      })
+    )
+  }
+
+  const exportDeploysCsv = () => {
+    if (!filteredDeploys.length) return
+    const fallbackLaunch = rows.find(r => r.status === 'confirmed') || rows[0]
+    exportCsv(
+      `各厂站防汛值班点名签收明细_${today()}.csv`,
+      ['响应等级', '启动时间', '涉及区域/厂站', '队伍/资源', '布防地点', '应签到', '已签到', '签收状态', '签到时间', '签到事件', '签到坐标', '处置措施', '归档状态'],
+      filteredDeploys.map(item => {
+        const relLaunch = rows.find(r => (r.evidence || []).some(ev => String(ev.plantId) === String(item.plantId))) || fallbackLaunch
+        const relGrade = relLaunch ? GRADE_BY_LEVEL[Number(relLaunch.level)] : null
+        return [
+          csvVal(relGrade?.label || (relLaunch ? (LEVEL[relLaunch.level] || relLaunch.level) : '')),
+          relLaunch ? ts(relLaunch.createdAt) : '--',
+          csvVal(plantMap[String(item.plantId)] || (item.plantId ? `厂站 ${item.plantId}` : '')),
+          csvVal(item.resourceName),
+          csvVal(item.targetPointName),
+          item.assignedQty != null ? String(item.assignedQty) : '--',
+          item.checkedInQty != null ? String(item.checkedInQty) : '--',
+          csvVal(item.status),
+          ts(item.checkedInAt),
+          item.eventId ? String(item.eventId) : '--',
+          item.location?.source === 'measured' ? `${item.location.lng}, ${item.location.lat}` : '缺测',
+          csvVal(relGrade?.action),
+          relLaunch ? archiveStatusLabel(relLaunch.status) : '--',
+        ]
+      })
+    )
+  }
+
   return <>
     <div className="biz-stats">
-      <Stat k="启动单总数" v={list.data ? rows.length : null} unit="单" />
-      <Stat k="待确认" v={list.data ? counts.draft || 0 : null} unit="单" />
-      <Stat k="已启动" v={list.data ? counts.confirmed || 0 : null} unit="单" color={counts.confirmed ? '#dc2626' : undefined} />
-      <Stat k="已解除 / 撤销" v={list.data ? (counts.closed || 0) + (counts.cancelled || 0) : null} unit="单" />
+      <Stat k="启动单总数" v={list.data ? rows.length : null} unit="单" onClick={() => setStatusFilter('')} />
+      <Stat k="待确认" v={list.data ? counts.draft || 0 : null} unit="单" onClick={() => setStatusFilter(s => s === 'draft' ? '' : 'draft')} />
+      <Stat k="已启动" v={list.data ? counts.confirmed || 0 : null} unit="单" color={counts.confirmed ? '#dc2626' : undefined} onClick={() => setStatusFilter(s => s === 'confirmed' ? '' : 'confirmed')} />
+      <Stat k="已解除 / 撤销" v={list.data ? (counts.closed || 0) + (counts.cancelled || 0) : null} unit="单" onClick={() => setStatusFilter(s => s === 'archived' ? '' : 'archived')} />
     </div>
 
     <Card title="应急响应分级（Ⅰ / Ⅱ / Ⅲ / Ⅳ 级）响应条件对比" sub="雨强达到阈值或积水超深易涝点数达到阈值即触发对应级别（就高判定）；点击等级卡可切换拟启动级别">
@@ -224,9 +310,20 @@ export default function FloodLaunchOps() {
       <div className="biz-muted" style={{ marginTop: 8 }}>只有当前范围完整、实测、已校准且未降级的有效网格可创建启动单；演示和缺测建议不能创建真实预案。</div>
     </Card>
     {list.data && list.error && <div className="biz-alert biz-err">刷新失败：{list.error}，请刷新后办理。</div>}
-    <Card flush title="防汛预案启动单" sub="确认、撤销与解除；点击行或「审计轨迹」可查看完整审签与网格留痕" ext={<Btn sm loading={list.loading} disabled={busy} onClick={list.reload}>刷新</Btn>}>
-      {!list.data ? <Loading st={list} /> : <Table rows={rows} rowKey="batch" selected={auditBatch || undefined} onRow={item => setAuditBatch(item.batch)} columns={[
-        { k: 'batch', t: '启动单号', w: 185, r: item => <div><b>{item.batch}</b><div className="biz-muted" style={{ fontSize: 11.5 }}>{item.plants ?? '--'} 座厂站</div></div> },
+    <Card flush title="防汛预案启动单" sub="确认、撤销与解除；点击行或「审计轨迹」可查看完整审签与网格留痕" ext={<>
+      <Select value={statusFilter} onChange={setStatusFilter} all="全部状态" options={[
+        { v: 'draft', n: '待确认' },
+        { v: 'confirmed', n: '已启动' },
+        { v: 'closed', n: '已解除' },
+        { v: 'cancelled', n: '已撤销' },
+        { v: 'archived', n: '已解除 / 撤销' },
+      ]} />
+      <Btn sm icon="file" disabled={!filteredRows.length} onClick={exportLaunchesCsv}>导出 CSV</Btn>
+      <Btn sm loading={list.loading} disabled={busy} onClick={list.reload}>刷新</Btn>
+    </>}>
+      {!list.data ? <Loading st={list} /> : <Table rows={filteredRows} rowKey="batch" selected={auditBatch || undefined} onRow={item => setAuditBatch(item.batch)} columns={[
+        { k: 'batch', t: '启动单号', w: 185, r: item => <div style={NUM_STYLE}><b>{item.batch}</b></div> },
+        { k: 'plants', t: '涉及厂站', num: true, w: 92, r: item => <span style={NUM_STYLE}>{item.plants ?? '--'} 座</span> },
         { k: 'level', t: '响应级别', w: 116, r: item => {
           const g = GRADE_BY_LEVEL[Number(item.level)]
           return <Tag c={g?.tagColor || 'gray'} dot>{g?.label || LEVEL[item.level] || item.level}</Tag>
@@ -234,7 +331,7 @@ export default function FloodLaunchOps() {
         { k: 'status', t: '状态', w: 100, r: item => <Tag c={STATUS[item.status]?.[0] || 'gray'} dot>{STATUS[item.status]?.[1] || item.status}</Tag> },
         { k: 'auditTrace', t: '启动 / 解除审计痕迹', w: 230, r: item => (
           <div style={{ fontSize: 12, lineHeight: 1.55 }}>
-            <div><b>发起：</b>{item.issuer || '--'} · {ts(item.createdAt)}</div>
+            <div><b>发起：</b>{item.issuer || '--'} · <span style={NUM_STYLE}>{ts(item.createdAt)}</span></div>
             <div className="biz-muted">
               <b>环节：</b>{item.status === 'draft' ? '待审签确认（未启动）'
                 : item.status === 'confirmed' ? '已核验启动并处于响应中'
@@ -244,14 +341,18 @@ export default function FloodLaunchOps() {
           </div>
         ) },
         { k: 'reason', t: '建议依据', r: item => item.reason || '--' },
-        { k: 'evidence', t: '网格证据', r: item => <div><Tag c={item.isDemo ? 'orange' : 'blue'}>{t29fluSource(item)}</Tag>{(item.evidence || []).map(evidence => <div key={evidence.plantId} style={{ fontSize: 12 }}>厂站 {evidence.plantId} · {evidence.gridRunId} · {evidence.rainMm}mm / {evidence.hours}h · {ts(evidence.asOf)}</div>)}{!item.evidence?.length && <div className="biz-muted" style={{ fontSize: 12 }}>缺少真实网格证据，不能确认</div>}</div> },
+        { k: 'evidence', t: '网格证据', r: item => <div><Tag c={item.isDemo ? 'orange' : 'blue'}>{t29fluSource(item)}</Tag>{(item.evidence || []).map(evidence => <div key={evidence.plantId} style={{ fontSize: 12, ...NUM_STYLE }}>{plantMap[String(evidence.plantId)] || `厂站 ${evidence.plantId}`} · {evidence.gridRunId} · {evidence.rainMm}mm / {evidence.hours}h · {ts(evidence.asOf)}</div>)}{!item.evidence?.length && <div className="biz-muted" style={{ fontSize: 12 }}>缺少真实网格证据，不能确认</div>}</div> },
         { k: 'op', t: '办理', w: 220, r: item => <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={event => event.stopPropagation()}>
           <Btn sm onClick={() => setAuditBatch(item.batch)}>审计轨迹</Btn>
           {actions(item).map(([status, label, kind]) => <Btn key={status} sm kind={kind} disabled={busy || list.loading || !!list.error} onClick={() => move(item, status, label)}>{label}</Btn>)}
         </span> },
       ]} empty="暂无防汛启动单" />}
     </Card>
-    <Card title="布防事件签到" sub="坐标仅记录本次人工签到，演示布防不计考核" ext={<Btn sm loading={t29fluOps.loading} disabled={busy} onClick={t29fluOps.reload}>刷新</Btn>}>
+    <Card title="布防事件签到" sub="坐标仅记录本次人工签到，演示布防不计考核" ext={<>
+      <Select value={deployStatusFilter} onChange={setDeployStatusFilter} all="全部签收状态" options={deployStatusOptions} />
+      <Btn sm icon="file" disabled={!filteredDeploys.length} onClick={exportDeploysCsv}>导出 CSV</Btn>
+      <Btn sm loading={t29fluOps.loading} disabled={busy} onClick={t29fluOps.reload}>刷新</Btn>
+    </>}>
       {!t29fluOps.data ? <Loading st={t29fluOps} /> : <>
         {t29fluOps.error && <div className="biz-alert biz-err">刷新失败：{t29fluOps.error}</div>}
         <fieldset disabled={!allowed || busy || t29fluOps.loading || !!t29fluOps.error} style={{ border: 0, padding: 0, margin: 0 }}>
@@ -264,12 +365,15 @@ export default function FloodLaunchOps() {
           </div>
           <Btn kind="pri" loading={busy} disabled={!t29fluCanCheckIn} onClick={t29fluCheckIn}>记录布防签到</Btn>
         </fieldset>
-        <Table rows={t29fluDeploys} columns={[
+        <Table rows={filteredDeploys} columns={[
+          { k: 'plantId', t: '厂站', r: item => plantMap[String(item.plantId)] || (item.plantId ? `厂站 ${item.plantId}` : '--') },
           { k: 'resourceName', t: '队伍 / 资源' }, { k: 'targetPointName', t: '布防地点' },
-          { k: 'assignedQty', t: '布防数量' }, { k: 'checkedInQty', t: '本次到岗数量' },
-          { k: 'eventId', t: '签到事件', r: item => item.eventId || '--' },
-          { k: 'checkedInAt', t: '签到时间', r: item => ts(item.checkedInAt) },
-          { k: 'location', t: '本次签到位置', r: item => item.location?.source === 'measured' ? item.location.lng + ', ' + item.location.lat : '缺测' },
+          { k: 'assignedQty', t: '布防数量', num: true, r: item => <span style={NUM_STYLE}>{item.assignedQty ?? '--'}</span> },
+          { k: 'checkedInQty', t: '本次到岗数量', num: true, r: item => <span style={NUM_STYLE}>{item.checkedInQty ?? '--'}</span> },
+          { k: 'status', t: '签收状态', r: item => <Tag c={item.status === '已到岗' || item.status === '抽排中' ? 'green' : 'orange'} dot>{item.status || '--'}</Tag> },
+          { k: 'eventId', t: '签到事件', num: true, r: item => <span style={NUM_STYLE}>{item.eventId || '--'}</span> },
+          { k: 'checkedInAt', t: '签到时间', r: item => <span style={NUM_STYLE}>{ts(item.checkedInAt)}</span> },
+          { k: 'location', t: '本次签到位置', r: item => <span style={NUM_STYLE}>{item.location?.source === 'measured' ? item.location.lng + ', ' + item.location.lat : '缺测'}</span> },
           { k: 'source', t: '来源', r: item => t29fluSource(item) },
         ]} empty="当前范围暂无布防任务" />
       </>}
@@ -299,11 +403,11 @@ export default function FloodLaunchOps() {
 
       <h4 style={{ margin: '14px 0 8px' }}>分厂站网格证据留痕</h4>
       <Table rowKey="plantId" rows={auditItem.evidence || []} empty="无真实网格证据（演示场次禁止确认启动）" columns={[
-        { k: 'plantId', t: '厂站 ID', w: 90 },
+        { k: 'plantId', t: '厂站 ID', num: true, w: 90, r: ev => <span style={NUM_STYLE}>{ev.plantId ?? '--'}</span> },
         { k: 'gridRunId', t: '网格场次' },
-        { k: 'rain', t: '降雨情景', r: ev => `${ev.rainMm} mm / ${ev.hours} h` },
+        { k: 'rain', t: '降雨情景', num: true, r: ev => <span style={NUM_STYLE}>{ev.rainMm} mm / {ev.hours} h</span> },
         { k: 'source', t: '来源', r: ev => <Tag c={ev.isDemo ? 'orange' : 'blue'}>{t29fluSource(ev)}</Tag> },
-        { k: 'asOf', t: '计算时刻', r: ev => ts(ev.asOf) },
+        { k: 'asOf', t: '计算时刻', r: ev => <span style={NUM_STYLE}>{ts(ev.asOf)}</span> },
       ]} />
 
       <h4 style={{ margin: '16px 0 8px' }}>启动 / 解除审计时间线</h4>

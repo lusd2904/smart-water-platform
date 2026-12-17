@@ -5,7 +5,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { http } from '../../api'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, BizChart, askText, fmtN, fmtT, today, BizIcon } from './kit'
+  Input, Area, Select, PlantSelect, Search, Check, BizChart, askText, fmtN, fmtT, today, toast, BizIcon } from './kit'
+import { exportCsv } from './ReportMonthly'
 import { T29B5_NOT_FOUND, t29b5FindLeveeHazard } from './t29b5DeepLinks'
 import './t29b5-deep-link.css'
 
@@ -37,6 +38,29 @@ const levelColor = { 重大: 'red', 较大: 'orange', 一般: 'blue' }
 const levelBarColor = { 重大: '#ef4444', 较大: '#f59e0b', 一般: '#1677ff' }
 const hzColor = { 待整改: 'red', 整改中: 'orange', 已整改: 'purple', 待验收: 'purple', 已验收: 'green', 已闭环: 'green' }
 const fmtD = t => (t ? fmtT(t).slice(0, 10) : '--')
+const csvVal = v => (v == null || v === '' ? '--' : v)
+const capsuleStyle = (active, danger) => ({
+  display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 12px',
+  borderRadius: 999, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap',
+  border: `1px solid ${active ? (danger ? '#dc2626' : '#1677ff') : '#e2e8f0'}`,
+  background: active ? (danger ? '#fef2f2' : '#eff6ff') : '#fff',
+  color: active ? (danger ? '#b91c1c' : '#1d4ed8') : '#475569',
+  fontWeight: active ? 600 : 500,
+})
+async function fetchAllPages(path, params, current) {
+  const list = current?.list || []
+  const total = current?.total || list.length
+  if (total <= list.length) return list
+  const size = 200
+  const pages = Math.ceil(total / size)
+  const all = []
+  for (let p = 1; p <= pages; p++) {
+    const res = await biz.get(path, { ...params, page: p, size })
+    if (res?.list?.length) all.push(...res.list)
+    if (!res?.list?.length || res.list.length < size) break
+  }
+  return all.length ? all : list
+}
 const hoursLeft = t => {
   const left = t ? new Date(t).getTime() - Date.now() : NaN
   return Number.isFinite(left) ? left / 3600000 : NaN
@@ -55,12 +79,42 @@ function Hazards() {
   const src = qs('src') === 'group' ? 'group' : 'plant'
   const plantId = qs('plantId'), status = qs('status'), level = qs('level'), category = qs('category'), kw = qs('kw'), id = qs('id')
   const [page, setPage] = useState(1)
+  const [csvBusy, setCsvBusy] = useState(false)
   const sts = useLoad(() => biz.get('/safety/hazards/stats', { src, plantId }), [src, plantId])
   const st = useLoad(() => biz.get('/safety/hazards', { src, plantId, status, level, category, keyword: kw, page, size: 20 }), [src, plantId, status, level, category, kw, page])
   const s = sts.data, d = st.data
   const pick = p => { setPage(1); setQs(p) }
   const toggle = v => pick({ status: status === v ? '' : v })
   const reload = () => { st.reload(); sts.reload() }
+  const exportHazardsCsv = async () => {
+    if (!d?.list?.length || csvBusy) return
+    setCsvBusy(true)
+    try {
+      const rows = await fetchAllPages('/safety/hazards', { src, plantId, status, level, category, keyword: kw }, d)
+      exportCsv(
+        `隐患整改台账_${src === 'group' ? '集团督办' : '厂站隐患'}_${today()}.csv`,
+        ['编号', '厂站', '风险等级', '风险类别', '隐患描述', '位置', '责任人', '发现时间', '整改时限', '是否逾期', '当前闭环状态', '整改措施'],
+        rows.map(x => [
+          csvVal(x.code),
+          csvVal(x.plantName),
+          csvVal(x.level),
+          csvVal(x.category),
+          csvVal(x.title),
+          csvVal(x.location),
+          csvVal(x.owner),
+          fmtD(x.foundAt),
+          fmtD(x.deadline),
+          x.overdue ? '是' : '否',
+          csvVal(x.status),
+          csvVal(x.measure),
+        ])
+      )
+    } catch (e) {
+      toast.err(e?.message || '导出隐患台账失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
 
   const levelChartOpt = useMemo(() => {
     if (!s) return null
@@ -185,7 +239,20 @@ function Hazards() {
       <Select value={level} onChange={v => pick({ level: v })} all="全部等级" options={['重大', '较大', '一般']} />
       <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={Object.keys(s?.openByCategory || {})} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编号/标题/位置" />
+      <Btn sm icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportHazardsCsv}>导出 CSV</Btn>
     </>}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '10px 16px', borderBottom: '1px solid #eef2f6', background: '#fafcff' }} aria-label="隐患督办快筛">
+        <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>督办快筛：</span>
+        <button type="button" style={capsuleStyle(!status && !level && !category, false)} onClick={() => pick({ status: '', level: '', category: '' })}>
+          全部{s && <b style={{ fontVariantNumeric: 'tabular-nums' }}>{s.total}</b>}
+        </button>
+        <button type="button" style={capsuleStyle(level === '重大' && status !== 'overdue', true)} onClick={() => pick({ level: level === '重大' && status !== 'overdue' ? '' : '重大', status: '' })}>
+          重大隐患
+        </button>
+        <button type="button" style={capsuleStyle(status === 'overdue', true)} onClick={() => pick({ status: status === 'overdue' ? '' : 'overdue', level: '' })}>
+          逾期未闭环{s && <b style={{ fontVariantNumeric: 'tabular-nums' }}>{s.overdue}</b>}
+        </button>
+      </div>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.overdue && 'biz-row-over'} columns={[
           { k: 'code', t: '编号', r: x => x.overdue ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 4, height: 16, borderRadius: 2, background: '#dc2626', display: 'inline-block' }} /><b>{x.code}</b></span> : x.code },
@@ -289,10 +356,40 @@ function Permits() {
   const src = qs('src') === 'group' ? 'group' : 'plant'
   const plantId = qs('plantId'), status = qs('status'), kind = qs('kind'), kw = qs('kw')
   const [page, setPage] = useState(1)
+  const [csvBusy, setCsvBusy] = useState(false)
   const st = useLoad(() => biz.get('/safety/permits', { src, plantId, status, kind: src === 'group' ? kind : '', keyword: kw, page, size: 20 }), [src, plantId, status, kind, kw, page])
   const [run, busy] = useAct()
   const d = st.data
   const pick = p => { setPage(1); setQs(p) }
+  const exportPermitsCsv = async () => {
+    if (!d?.list?.length || csvBusy) return
+    setCsvBusy(true)
+    try {
+      const rows = await fetchAllPages('/safety/permits', { src, plantId, status, kind: src === 'group' ? kind : '', keyword: kw }, d)
+      exportCsv(
+        `安全作业票台账_${src === 'group' ? '集团危险作业' : '厂站有限空间'}_${today()}.csv`,
+        ['编号', '厂站', '作业类型', '作业地点', '负责人', '监护人', '作业人数', '气体检测状态', '开始时间', '结束时间', '审批人', '当前状态'],
+        rows.map(p => [
+          csvVal(p.code),
+          csvVal(p.plantName),
+          csvVal([p.kind || '有限空间', p.workType].filter(Boolean).join(' · ')),
+          csvVal(p.location),
+          csvVal(p.leader),
+          csvVal(p.guardian),
+          p.workers ?? '--',
+          !p.confined ? '--' : (permitGasOK(p) ? '合格' : '不合格/待核验'),
+          fmtT(p.startAt),
+          fmtT(p.endAt),
+          csvVal(p.approver),
+          csvVal(p.status),
+        ])
+      )
+    } catch (e) {
+      toast.err(e?.message || '导出作业票台账失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
   const approve = p => permitGasOK(p) && window.confirm(`审批作业票 ${p.code}（${p.location}）？确认已落实先通风、再检测、后作业及现场监护。`) &&
     run(() => biz.post(`/safety/permits/${p.id}/approve`, { src: p.src }), '已审批，作业中').then(r => r && st.reload())
   const close = (p, a) => {
@@ -314,6 +411,7 @@ function Permits() {
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={pmStatus[src]} />
       {src === 'group' && <Select value={kind} onChange={v => pick({ kind: v })} all="全部作业类型" options={['有限空间', '动火', '高处', '临时用电', '吊装']} />}
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编号/位置/负责人" />
+      <Btn sm icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportPermitsCsv}>导出 CSV</Btn>
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} rowClass={p => p.status === '待审批' && p.confined && !permitGasOK(p) && 'biz-row-over'} columns={[
@@ -345,6 +443,27 @@ function Chemicals() {
   const st = useLoad(() => biz.get('/safety/chemicals', { plantId, keyword: kw, flag }), [plantId, kw, flag])
   const [chk, setChk] = useState(null)
   const d = st.data
+  const exportChemicalsCsv = () => {
+    if (!d?.list?.length) return
+    exportCsv(
+      `危化品重大危险源台账_${today()}.csv`,
+      ['名称', '危险类别', '厂站', '库存', '储存上限', '单位', '储量占比(%)', '安全红线状态', '库位', '保管人', '最近盘点', '是否超期'],
+      d.list.map(c => [
+        csvVal(c.name),
+        csvVal(c.hazard),
+        csvVal(c.plantName),
+        c.stock ?? '--',
+        c.maxStock ?? '--',
+        csvVal(c.unit),
+        c.maxStock > 0 && Number.isFinite(Number(c.ratio)) ? Number(c.ratio).toFixed(1) : '--',
+        c.maxStock > 0 ? (c.ratio >= 100 ? '达到红线' : c.ratio > 90 ? '接近红线' : '储量正常') : '上限待确认',
+        csvVal(c.location),
+        csvVal(c.keeper),
+        fmtD(c.checkedAt),
+        c.stale ? '是' : '否',
+      ])
+    )
+  }
   return <>
     {d && <div className="biz-stats">
       <Stat k="危化品品种" v={d.stats?.kinds} onClick={() => setQs({ flag: '' })} />
@@ -357,6 +476,7 @@ function Chemicals() {
       <a className="biz-btn biz-soft" href={plantId ? `/wwtp/safety?plantId=${encodeURIComponent(plantId)}` : '/wwtp/safety'}>查看污水厂安全实时态势</a>
       <Select value={flag} onChange={v => setQs({ flag: v })} all="全部" options={[{ v: 'high', n: '库存偏高' }, { v: 'stale', n: '盘点超期' }]} />
       <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="名称/危险类别/库位" />
+      <Btn sm icon="file" disabled={!d?.list?.length} onClick={exportChemicalsCsv}>导出 CSV</Btn>
     </>}>
       {!d ? <Loading st={st} /> : <Table rows={d.list} rowClass={c => (c.ratio > 90 || c.stale) && 'biz-row-over'} columns={[
         { k: 'name', t: '名称' }, { k: 'hazard', t: '危险类别', r: c => <Tag c="orange">{c.hazard}</Tag> }, { k: 'plantName', t: '厂站' },
@@ -433,6 +553,56 @@ function Plans() {
     if (!window.confirm(`确认删除演练记录「${dr.name}」？`)) return
     run(() => http.delete(`/biz/safety/drills/${dr.id}`), '演练记录已删除').then(r => { if (r) { setDrillDetailId(null); reload() } })
   }
+  const exportPlansCsv = () => {
+    if (!d?.plans?.length) return
+    exportCsv(
+      `应急预案台账_${today()}.csv`,
+      ['编号', '预案名称', '类型', '响应级别', '厂站', '责任人', '当前版本', '发布状态', '修订日期', '演练次数', '最近演练'],
+      d.plans.map(x => {
+        const p = x.plan || {}
+        const meta = ext.planMeta?.[p.id]
+        const stTxt = !meta ? '已生效下发' : meta.status === 'draft' ? '草稿' : meta.status === 'archived' ? '已归档' : '已生效下发'
+        return [
+          csvVal(p.code),
+          csvVal(p.name),
+          csvVal(p.kind),
+          csvVal(p.level),
+          csvVal(x.plantName),
+          csvVal(p.owner),
+          csvVal(meta?.version || 'V1.0'),
+          stTxt,
+          fmtD(p.revisedAt),
+          x.drills ?? 0,
+          x.lastDrill ? fmtD(x.lastDrill) : '未演练',
+        ]
+      })
+    )
+  }
+  const exportDrillsCsv = () => {
+    if (!d?.drills?.length) return
+    exportCsv(
+      `培训演练台账_${today()}.csv`,
+      ['演练日期', '演练名称', '演练形式', '对应预案', '厂站', '计划参演人数', '已签到人数', '总指挥', '演练地点', '评分', '发现问题', '当前闭环状态'],
+      d.drills.map(x => {
+        const dr = x.drill || {}
+        const dm = ext.drillMeta?.[dr.id]
+        return [
+          fmtD(dr.date),
+          csvVal(dr.name),
+          csvVal(dr.kind),
+          csvVal(x.planName || '通用演练'),
+          csvVal(x.plantName),
+          dr.participants ?? '--',
+          dm?.signIns?.length ?? 0,
+          csvVal(dm?.leader),
+          csvVal(dm?.location),
+          dr.status === '已完成' && Number.isFinite(Number(dr.score)) ? Number(dr.score).toFixed(1) : '--',
+          csvVal(dr.issues),
+          csvVal(dr.status),
+        ]
+      })
+    )
+  }
 
   return <>
     {d && <div className="biz-stats">
@@ -445,6 +615,7 @@ function Plans() {
     <Card flush title="应急预案库" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v, id: '' })} />
       <Select value={kind} onChange={v => setQs({ kind: v, id: '' })} all="全部类型" options={planKinds} />
+      <Btn sm icon="file" disabled={!d?.plans?.length} onClick={exportPlansCsv}>导出 CSV</Btn>
       {canPlan && <Btn kind="pri" onClick={() => setPlanDlg({ mode: 'create', plantId })}>+ 新增预案</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <Table rows={d.plans.map(x => ({ ...x.plan, plantName: x.plantName, nDrills: x.drills, lastDrill: x.lastDrill, reviseDue: x.reviseDue, meta: ext.planMeta?.[x.plan.id] }))}
@@ -465,6 +636,7 @@ function Plans() {
         ]} />}
     </Card>
     {d && <Card flush title="演练计划与记录" ext={<>
+      <Btn sm icon="file" disabled={!d?.drills?.length} onClick={exportDrillsCsv}>导出 CSV</Btn>
       {canDrill && <Btn kind="pri" onClick={() => setDrillDlg({ mode: 'create', plantId })}>+ 制定演练计划</Btn>}
     </>}>
       <Table rowKey="k" rows={d.drills.map((x, i) => {
@@ -758,6 +930,7 @@ function Levee() {
   const [deepLinkNotice, setDeepLinkNotice] = useState(false)
   const userChanged = useRef(false)
   const [adding, setAdding] = useState(false)
+  const [csvBusy, setCsvBusy] = useState(false)
   const meta = useLoad(() => biz.get('/safety/levee/meta'), [])
   const st = useLoad(() => biz.get('/safety/levee/hazards', { status: status === 'all' ? '' : status, leveeId, page, size: 10 }), [status, leveeId, page])
   const [run, busy] = useAct()
@@ -813,6 +986,32 @@ function Levee() {
     if (remark == null) return
     run(() => biz.post(`/safety/levee/hazards/${x.id}/${to}`, { remark }), to === 'handle' ? '已转入处置' : '已销号').then(r => r && reload())
   }
+  const exportLeveeCsv = async () => {
+    if (!d?.list?.length || csvBusy) return
+    setCsvBusy(true)
+    try {
+      const rows = await fetchAllPages('/safety/levee/hazards', { status: status === 'all' ? '' : status, leveeId }, d)
+      exportCsv(
+        `堤防险情台账_${today()}.csv`,
+        ['编号', '堤段', '桩号', '险情类型', '等级', '上报人', '上报时间', '当前闭环状态', '情况说明'],
+        rows.map(x => [
+          csvVal(x.code),
+          csvVal(x.leveeName),
+          csvVal(x.location),
+          csvVal(x.kind),
+          csvVal(x.grade),
+          csvVal(x.reporter),
+          fmtT(x.createdAt),
+          csvVal(sn[x.status] || x.status),
+          csvVal(x.remark),
+        ])
+      )
+    } catch (e) {
+      toast.err(e?.message || '导出堤防险情台账失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
   return <>
     {deepLinkNotice && <div role="status" className="biz-alert biz-warn">{T29B5_NOT_FOUND}</div>}
     {m && <div className="biz-stats">
@@ -827,6 +1026,7 @@ function Levee() {
         <Select value={status} onChange={v => pick({ status: v })} options={[{ v: 'open', n: '未销号' }, { v: 'reported', n: sn.reported }, { v: 'handling', n: sn.handling }, { v: 'closed', n: sn.closed }, { v: 'all', n: '全部' }]} />
         <Select value={leveeId} onChange={v => pick({ leveeId: v })} all="全部堤段" options={(m?.levees || []).map(l => ({ v: String(l.id), n: l.name }))} />
         <a className="biz-btn biz-soft" href="/hydro/levee">查看水利堤防实时态势</a>
+        <Btn sm icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportLeveeCsv}>导出 CSV</Btn>
         {canReport && <Btn kind="pri" onClick={() => setAdding(true)}>+ 上报险情</Btn>}
       </>}>
         {!d ? <Loading st={st} /> : <>
