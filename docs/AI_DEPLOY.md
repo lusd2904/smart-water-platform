@@ -183,6 +183,14 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${BASE}/api/supply/overview" | he
 
 全部命令退出码为 `0` 且 JSON 返回 `code: 0`，即判定部署验收通过！
 
+也可直接运行仓库自带的一键全链路自检脚本，自动核验 `.env` 关键配置、Docker 容器与 10+ 核心板块接口：
+
+```bash
+bash scripts/doctor.sh
+```
+
+> 本仓库已在 `.github/workflows/ci.yml` 配置全栈 CI 门禁（Go 1.26 `vet/test/build` + Node 20 `check/build/check:dist` + 全部独立模块校验脚本）。
+
 ---
 
 ## 5. 本地源码开发与全量质检命令（模式 D）

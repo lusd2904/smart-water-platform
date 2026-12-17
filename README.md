@@ -51,6 +51,8 @@ docker compose up -d --build
 
 - **访问地址**：`http://127.0.0.1:8088`（或您在 `.env` 中自定义的 `WEB_PORT`）
 - **健康检查**：`http://127.0.0.1:8088/api/healthz`（返回 `{"code":0,"data":{"status":"ok"}}`）
+- **一键诊断**：`bash scripts/doctor.sh`（一键核验 `.env`、容器健康、登录鉴权与全流域 API 连通性）
+- **全站快捷操作**：驾驶舱支持 `⌘K / Alt+K` 全域指挥快搜与一键水务运营简报导出，支持 `ErrorBoundary` 模块异常隔离与 3D WebGL 上下文自愈。
 
 ### 默认演示账号（仅 `SW_SEED_DEMO=true` 时初始化）
 

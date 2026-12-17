@@ -48,8 +48,8 @@ function HealthBar({ m }) {
     ['在线时长', fmtUptime(up)],
     ['Goroutines', pickNum(m, ['goroutines', 'goroutineCount', 'numGoroutine']) ?? '--'],
     ['内存占用', memMb == null ? '--' : memMb.toFixed(1) + ' MB'],
-    ['DB 连接数', pickNum(m, ['dbConns', 'dbConnections', 'dbOpenConns', 'dbOpen']) ?? '--'],
-    ['近 15 分钟 IoT 鲜活点位', pickNum(m, ['iotFreshPoints', 'iotFresh15m', 'iotFresh', 'iotLivePoints']) ?? '--'],
+    ['DB 连接数', pickNum(m, ['dbConns', 'dbConnections', 'dbOpenConns', 'dbOpen']) ?? num(m?.dbStats?.openConnections) ?? '--'],
+    ['近 15 分钟 IoT 鲜活点位', pickNum(m, ['iotFresh15mCount', 'iotFreshPoints', 'iotFresh15m', 'iotFresh', 'iotLivePoints']) ?? '--'],
   ]
   return <div className="biz-alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 18px', background: '#f4f9ff', borderColor: '#d6e6fb', color: '#334155', marginBottom: 12 }}>
     <b>系统运行可观测</b>
