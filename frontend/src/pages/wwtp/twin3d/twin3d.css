@@ -244,7 +244,7 @@ html.tw-noblur { --hud-glass: rgba(10, 24, 46, .9) }
 .t3-stage .sw-exp-panel--left{top:56px;left:12px;max-height:calc(100% - 140px - var(--hud-copilot-safe-h, 60px));z-index:12}
 .tw-bg .t3-stage .sw-exp-panel--left{top:228px;left:420px;max-height:calc(100% - 368px - var(--hud-copilot-safe-h, 60px))}
 .tw-bg.full .t3-stage .sw-exp-panel--left{left:40px}
-html[data-sw-explode-open="1"] .tw-bg .t3-stage .sw-exp-panel--left{top:72px;left:16px;width:min(320px,calc(100% - 32px));max-height:calc(100% - 148px - var(--hud-copilot-safe-h,60px));z-index:30}
+html[data-sw-explode-open="1"] .tw-bg .t3-stage .sw-exp-panel--left{top:130px;left:16px;width:min(320px,calc(100% - 32px));max-height:calc(100% - 206px - var(--hud-copilot-safe-h,60px));z-index:30}
 html[data-sw-explode-open="1"] .tw-bg .t3-stage .t3-side,
 html[data-sw-explode-open="1"] .tw-bg .t3-stage .t3-legend-dock,
 html[data-sw-explode-open="1"] .tw-bg .t3-stage .t3-patrol,
