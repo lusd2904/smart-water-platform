@@ -25,8 +25,8 @@
 .drh-bl{position:absolute;left:424px;bottom:64px;pointer-events:auto}
 .hud-stage-fg:has(.drh-layout-responsive) .drh-bl{bottom:calc(var(--hud-copilot-safe-h,60px) + 8px)}
 .drh-br{position:absolute;right:424px;bottom:64px;pointer-events:auto}
-.drh-pop,.drh-net-pop{position:absolute;z-index:26;top:88px;left:50%;right:auto;bottom:auto;transform:translateX(-50%);width:min(520px,calc(100vw - 736px));max-width:520px;max-height:min(560px,calc(100% - 168px));overflow:auto;box-sizing:border-box;pointer-events:auto;display:flex;flex-direction:column;gap:10px}
-.drh-net-pop{width:min(560px,calc(100vw - 736px));max-width:560px}
+.drh-pop,.drh-net-pop{position:absolute;z-index:26;top:auto;left:50%;right:auto;bottom:calc(var(--hud-copilot-safe-h,60px) + 56px);transform:translateX(-50%);width:min(520px,calc(100vw - 880px));max-width:520px;max-height:min(430px,calc(100% - 410px));overflow:auto;box-sizing:border-box;pointer-events:auto;display:flex;flex-direction:column;gap:10px}
+.drh-net-pop{width:min(560px,calc(100vw - 880px));max-width:560px}
 .drh-pop-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:600;color:var(--hud-t1)}
 .drh-x{cursor:pointer;color:var(--hud-t3);display:inline-flex;align-items:center;justify-content:center;flex:none;padding:3px;border:0;background:transparent}
 .drh-x:hover{color:var(--hud-t1)}
@@ -143,7 +143,7 @@
   .hud-stage-fg:has(:is(.drh-layout-responsive,.drh-dispatch-responsive)) .hud-cols:has(.hud-col.l)~:is(.drh-layout-responsive,.drh-dispatch-responsive,.drh-bot){left:354px!important}
   .hud-stage-fg:has(:is(.drh-layout-responsive,.drh-dispatch-responsive)) .hud-cols:has(.hud-col.r)~:is(.drh-layout-responsive,.drh-dispatch-responsive,.drh-bot){right:354px!important}
   .hud-stage-fg:has(.drh-layout-responsive) .hud-cols:has(.hud-col.l)~.drh-bl{left:354px!important}
-  .drh-pop,.drh-net-pop{top:88px;max-height:min(520px,calc(100% - 156px))}
+  .drh-pop,.drh-net-pop{top:auto;bottom:calc(var(--hud-copilot-safe-h,60px) + 56px);width:min(520px,calc(100vw - 736px));max-height:min(420px,calc(100% - 410px))}
   .drh-mid.drh-layout-responsive{gap:8px}
   .drh-layout-responsive .hud-kpis{gap:8px}
   .drh-layout-responsive .hud-kpi{padding:10px 9px;min-height:82px}

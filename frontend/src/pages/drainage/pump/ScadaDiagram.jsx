@@ -49,9 +49,6 @@ export default function ScadaDiagram({ sel, scada, gasPoint, onOpenVideo, onCrea
         title: `${st.name} · 站内安防视频`, code: env.cameraCode, online: env.cameraOnline,
         metrics: `温度 ${fmt(env.tempC, 1)}℃ · 湿度 ${fmt(env.humidityPct, 0)}% · 门禁 ${env.doorStatus || 'closed'} · 水淹 ${env.floodAlarm ? '告警' : '正常'}`,
       })}><Icon n="video" s={12} />视频</button>
-      <button className="hud-btn sm" disabled={draftBusy} onClick={() => onCreateDraft?.(st, fb)}>
-        <Icon n="dispatch" s={12} />{draftBusy ? '提交中…' : '调度草稿'}
-      </button>
     </div>
 
     {/* B01 组态 SVG（只读态势：进水闸门 -> 前池液位 -> 泵组电流/频率/流量 -> 出水闸门） */}

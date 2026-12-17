@@ -298,7 +298,7 @@ export default function Reservoir() {
   const serO = useMemo(() => {
     const s = ser.data
     if (!s) return null
-    const r = s.reservoir
+    const r = s.reservoir || {}
     const lv = curF?.levels || {}
     const fl = lv.floodLimit ?? r.floodLimit
     const ds = lv.design ?? r.design
@@ -351,7 +351,7 @@ export default function Reservoir() {
   const resSafeCount = Math.max(0, res.length - resOverCount)
   const resTone = r => r.state === '超设计' ? SUP_C.danger : (r.state === '超汛限' || reservoirMargin(r) < 0) ? SUP_C.orange : r.state === '临近汛限' ? SUP_C.warn : SUP_C.ok
   const rc = k.rate != null ? (k.rate > 100 ? SUP_C.orange : SUP_C.aqua) : undefined
-  const serRes = ser.data?.reservoir?.id === cur?.id ? ser.data.reservoir : null
+  const serRes = cur?.id != null && ser.data?.reservoir?.id === cur.id ? ser.data.reservoir : null
   const curLevels = cur ? {
     dead: curF?.levels?.dead ?? serRes?.dead,
     floodLimit: curF?.levels?.floodLimit ?? serRes?.floodLimit ?? cur.floodLimit,
