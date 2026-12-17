@@ -6,7 +6,8 @@ import { http } from '../../api'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Select, PlantSelect, Search, fmtN, fmtT, light, BizIcon } from './kit'
+  Input, Select, PlantSelect, Search, toast, fmtN, fmtT, today, light, BizIcon } from './kit'
+import { exportCsv } from './ReportMonthly'
 import {
   FACILITIES, FACILITY_NAME, bizDel,
   classifyDeviceStandard, getHealthTier, HealthScaleCell,
@@ -105,14 +106,42 @@ function SpareWarning({ stats, plantId, onFilter, onToPurchase }) {
   </Card>
 }
 
+const csvVal = v => (v === null || v === undefined || String(v).trim() === '' ? '--' : String(v))
+const fmtCsvDate = v => {
+  const s = fmtT(v)
+  return s === '--' ? '--' : s.slice(0, 10)
+}
+const isFaultOrSubhealth = x => {
+  if (x?.status === 'fault') return true
+  const h = x?.health == null || x?.health === '' ? NaN : Number(x.health)
+  return Number.isFinite(h) && h < 70
+}
+async function fetchAllPages(path, params, pageSize = 200) {
+  const first = await biz.get(path, { ...params, page: 1, size: pageSize })
+  const firstList = first?.list || []
+  const total = Number(first?.total ?? firstList.length)
+  if (!firstList.length || firstList.length >= total || firstList.length < pageSize) {
+    return { ...first, list: firstList, total }
+  }
+  const pages = Math.min(50, Math.ceil(total / pageSize))
+  const rest = await Promise.all(
+    Array.from({ length: pages - 1 }, (_, i) => biz.get(path, { ...params, page: i + 2, size: pageSize }))
+  )
+  const list = [...firstList]
+  for (const r of rest) {
+    if (r?.list?.length) list.push(...r.list)
+  }
+  return { ...first, list, total }
+}
+
 // ---------------------------------------------------------------- 设备台账
 function Ledger({ initialStationId = '' }) {
-  const { can } = useBiz()
+  const { can, menu } = useBiz()
   const canEdit = can('equip.asset.edit') || can('equip.inspect.edit')
   const [qs, setQs] = useQS()
   const plantId = qs('plantId'), category = qs('category'), status = qs('status'), stationType = qs('stationType'), kw = qs('kw'), id = qs('id')
   const facility = qs('facility') || (qs('kind') === 'gate' ? 'reservoir' : ''), unitId = qs('unitId'), bound = qs('bound')
-  const critical = qs('critical') === '1', low = qs('low') === '1'
+  const critical = qs('critical') === '1', low = qs('low') === '1', risk = qs('risk') === '1'
   const [page, setPage] = useState(() => {
     const deepPage = Number(qs('t29b5Page'))
     return Number.isInteger(deepPage) && deepPage > 0 ? deepPage : 1
@@ -122,6 +151,7 @@ function Ledger({ initialStationId = '' }) {
   const [editDev, setEditDev] = useState(null)
   const [bindDev, setBindDev] = useState(null)
   const [csvOpen, setCsvOpen] = useState(false)
+  const [csvBusy, setCsvBusy] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [run, busy] = useAct()
 
@@ -129,11 +159,23 @@ function Ledger({ initialStationId = '' }) {
   const availSt = useLoad(() => biz.get('/equip/assets/availability', { plantId, facilityType: facility }), [plantId, facility])
   const spares = useLoad(() => biz.get('/equip/spares/stats', { plantId }), [plantId])
   const unitsSt = useLoad(() => biz.get('/equip/assets/units', { plantId }), [plantId])
-  const st = useLoad(() => biz.get('/equip/assets/devices', {
-    plantId, facilityType: facility, unitId, category, status, stationType, keyword: kw, critical, low, bound, page, size: 20,
-  }), [plantId, facility, unitId, category, status, stationType, kw, critical, low, bound, page])
+  const st = useLoad(() => {
+    const base = { plantId, facilityType: facility, unitId, category, status, stationType, keyword: kw, critical, low, bound }
+    if (!risk) return biz.get('/equip/assets/devices', { ...base, page, size: 20 })
+    return fetchAllPages('/equip/assets/devices', base).then(res => {
+      const filtered = (res.list || []).filter(isFaultOrSubhealth)
+      return { list: filtered, total: filtered.length, _clientPaged: true }
+    })
+  }, [plantId, facility, unitId, category, status, stationType, kw, critical, low, risk, bound, risk ? 0 : page])
 
-  const s = sts.data, d = st.data
+  const rawD = st.data
+  const d = useMemo(() => {
+    if (!rawD) return null
+    if (!rawD._clientPaged) return rawD
+    const start = (page - 1) * 20
+    return { ...rawD, list: rawD.list.slice(start, start + 20) }
+  }, [rawD, page])
+  const s = sts.data
   const pick = p => {
     userChanged.current = true
     setDeepLinkNotice(false)
@@ -169,7 +211,7 @@ function Ledger({ initialStationId = '' }) {
         setDeepLinkNotice(false)
         setQsRef.current({
           id: String(found.device.id), stationType: 'pump', facility: 'drainage', stationId: '', plantId: '', kind: '',
-          category: '', status: '', kw: '', critical: '', low: '', bound: '', unitId: '',
+          category: '', status: '', kw: '', critical: '', low: '', risk: '', bound: '', unitId: '',
           t29b5Page: String(targetPage),
         })
       })
@@ -215,6 +257,59 @@ function Ledger({ initialStationId = '' }) {
     }
     return { rotating, nonRotating, rotTotal, nonRotTotal }
   }, [s])
+
+  const exportDevicesCsv = async () => {
+    if (csvBusy || !d?.list?.length) return
+    setCsvBusy(true)
+    try {
+      const base = { plantId, facilityType: facility, unitId, category, status, stationType, keyword: kw, critical, low, bound }
+      const allRes = rawD?._clientPaged
+        ? rawD
+        : (rawD && rawD.total <= rawD.list.length ? rawD : await fetchAllPages('/equip/assets/devices', base))
+      const rows = risk && !rawD?._clientPaged ? (allRes?.list || []).filter(isFaultOrSubhealth) : (allRes?.list || [])
+      if (!rows.length) return toast.err('当前筛选条件下暂无可导出的设备')
+      const maintDueMap = {}
+      if (menu?.('report')) {
+        const planRes = await fetchAllPages('/report/ops/maint/plans', { plantId, status: 'enabled' }).catch(() => null)
+        for (const p of (planRes?.list || [])) {
+          if (p.status !== 'enabled' || !p.deviceId || !p.nextDueAt) continue
+          const dueMs = Date.parse(p.nextDueAt)
+          if (!Number.isFinite(dueMs)) continue
+          const prev = maintDueMap[p.deviceId]
+          if (!prev || dueMs < prev.ms) maintDueMap[p.deviceId] = { ms: dueMs, val: p.nextDueAt }
+        }
+      }
+      const hasFilter = Boolean(plantId || facility || unitId || category || status || stationType || kw || critical || low || risk || bound)
+      exportCsv(
+        `设备资产台账_${hasFilter ? '筛选清单' : '全量'}_${today()}.csv`,
+        ['设备编号', '名称', '所属厂站', '标准分类', '型号', '健康度', '累计运行小时', '在线/故障状态', '临近维保日期'],
+        rows.map(x => {
+          const std = classifyDeviceStandard(x)
+          const stdText = (x.category || x.name) ? (x.category ? `${std.badge} (${x.category})` : std.badge) : '--'
+          const healthNum = x.health != null && x.health !== '' && Number.isFinite(Number(x.health)) ? Number(x.health).toFixed(1) : '--'
+          const runHoursNum = x.runHours != null && x.runHours !== '' && Number.isFinite(Number(x.runHours)) ? String(Math.round(Number(x.runHours))) : '--'
+          const statusLabel = devStatus[x.status]?.[0] || csvVal(x.status)
+          const dueDate = fmtCsvDate(x.nextDueAt || x.nextMaintAt || maintDueMap[x.id]?.val)
+          return [
+            csvVal(x.code),
+            csvVal(x.name),
+            csvVal(x.plantName),
+            stdText,
+            csvVal(x.model),
+            healthNum,
+            runHoursNum,
+            statusLabel,
+            dueDate,
+          ]
+        })
+      )
+      toast.ok(`已导出 ${rows.length} 条设备资产清单`)
+    } catch (e) {
+      toast.err(e?.message || '导出设备清单失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
 
   return <>
     {deepLinkNotice && <div role="status" className="biz-alert biz-warn">{T29B5_NOT_FOUND}</div>}
@@ -287,11 +382,31 @@ function Ledger({ initialStationId = '' }) {
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={Object.entries(devStatus).map(([v, [n]]) => ({ v, n }))} />
       <Select value={bound} onChange={v => pick({ bound: v })} all="3D/GIS 全部" options={[{ v: '1', n: '已关联 3D/GIS' }, { v: '0', n: '未关联 3D/GIS' }]} />
       <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/型号/3D节点/GIS ID" />
-      {(critical || low || category) && <Btn sm onClick={() => pick({ critical: '', low: '', category: '' })}>清除快捷筛选 ×</Btn>}
+      {(critical || low || risk || category) && <Btn sm onClick={() => pick({ critical: '', low: '', risk: '', category: '' })}>清除快捷筛选 ×</Btn>}
       {unitId && <Btn sm onClick={() => pick({ unitId: '', id: '' })}>工艺单元 #{unitId} ×</Btn>}
+      <Btn icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportDevicesCsv}>导出 CSV</Btn>
       <Btn icon="file" onClick={() => setCsvOpen(true)}>导入 / 导出</Btn>
       {canEdit && <Btn kind="pri" icon="plus" onClick={() => setEditDev({})}>新增设备</Btn>}
     </>}>
+      <div role="group" aria-label="设备状态与健康快速筛选" style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8,
+        padding: '10px 16px', borderBottom: '1px solid var(--biz-border, #e6ecf5)', background: '#fafcff',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span className="biz-muted" style={{ fontSize: 12.5 }}>快速筛选：</span>
+          {[
+            ['all', '全部', !risk && !critical && !low, () => pick({ risk: '', critical: '', low: '' })],
+            ['risk', '故障与亚健康(<70)', risk, () => pick({ risk: risk ? '' : '1', critical: '', low: '' })],
+            ['critical', '关键设备', critical && !risk, () => pick({ critical: critical ? '' : '1', risk: '', low: '' })],
+          ].map(([k, label, active, onClick]) => (
+            <button key={k} type="button" className={'biz-chip-f' + (active ? ' biz-on' : '')}
+              aria-pressed={active} onClick={onClick}>{label}</button>
+          ))}
+        </div>
+        {d && <span className="biz-muted" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+          共 {fmtN(d.total, 0)} 台设备{risk ? '（已按故障或健康度 < 70 筛选）' : ''}
+        </span>}
+      </div>
       {st.loading || !d ? <Loading st={st} /> : st.error ? <div className="biz-alert biz-err">加载失败：{st.error}</div> : <>
         <Table rows={d.list} empty={facility ? `当前筛选范围暂无${FACILITY_NAME[facility] || '该分类'}设备档案` : '暂无符合条件的设备'} selected={Number(id)} onRow={x => { userChanged.current = true; setQs({ id: x.id, stationId: '' }) }} rowClass={x => x.status === 'fault' && 'biz-row-over'} columns={[
           { k: 'code', t: '编码' },
@@ -645,6 +760,7 @@ function Inspect() {
     series: [['完成', 'done', '#52c41a'], ['异常', 'abnormal', '#f5222d'], ['漏检', 'missed', '#faad14'], ['进行中', 'doing', '#1677ff']]
       .map(([name, k, color]) => ({ name, type: 'bar', stack: 'a', barMaxWidth: 22, itemStyle: { color }, data: s.byDay.map(x => x[k] || 0) })),
   }) : null
+
   return <>
     {s && <div className="biz-stats">
       <Stat k="巡检计划" v={s.plans} unit={`个 · 启用 ${s.enabled ?? '--'}`} onClick={() => setQs({ tab: 'plans', status: '', planId: '' })} />

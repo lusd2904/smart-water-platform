@@ -1,10 +1,34 @@
 // T29-B4：设备定期维保计划（到期触发工单 + 完工自动回写 MaintRecord）、主厂站/管网设备故障报修、设备完好率与 MTBF/MTTR 统计
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Modal, Field,
-  Input, Area, Select, Check, PlantSelect, fmtN, fmtT, woStatusColor,
+  Input, Area, Select, Check, PlantSelect, toast, fmtN, fmtT, today, woStatusColor,
 } from './kit'
+import { exportCsv, NUM_STYLE } from './ReportMonthly'
+
+const csvVal = v => (v === null || v === undefined || String(v).trim() === '' ? '--' : String(v))
+const fmtCsvDate = v => {
+  const s = fmtT(v)
+  return s === '--' ? '--' : s.slice(0, 10)
+}
+async function fetchAllPages(path, params, pageSize = 200) {
+  const first = await biz.get(path, { ...params, page: 1, size: pageSize })
+  const firstList = first?.list || []
+  const total = Number(first?.total ?? firstList.length)
+  if (!firstList.length || firstList.length >= total || firstList.length < pageSize) {
+    return { ...first, list: firstList, total }
+  }
+  const pages = Math.min(50, Math.ceil(total / pageSize))
+  const rest = await Promise.all(
+    Array.from({ length: pages - 1 }, (_, i) => biz.get(path, { ...params, page: i + 2, size: pageSize }))
+  )
+  const list = [...firstList]
+  for (const r of rest) {
+    if (r?.list?.length) list.push(...r.list)
+  }
+  return { ...first, list, total }
+}
 
 const sevColor = { 紧急: 'red', 重要: 'orange', 一般: 'gray' }
 
@@ -98,13 +122,32 @@ function MaintPlansTab({ onChanged }) {
   const go = useNavigate()
   const { can } = useBiz()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), due = qs('due') === '1'
+  const plantId = qs('plantId')
+  const dueParam = qs('due')
+  const dueState = dueParam === 'overdue' || dueParam === 'soon' || dueParam === '1' ? dueParam : ''
+  const isDueFiltered = Boolean(dueState)
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const [completing, setCompleting] = useState(null)
-  const st = useLoad(() => biz.get('/report/ops/maint/plans', { plantId, due, page, size: 20 }), [plantId, due, page])
+  const [csvBusy, setCsvBusy] = useState(false)
+  const st = useLoad(() => {
+    if (dueState === 'overdue' || dueState === 'soon') {
+      const targetState = dueState === 'overdue' ? 'overdue' : 'dueSoon'
+      return fetchAllPages('/report/ops/maint/plans', { plantId, due: 1 }).then(res => {
+        const filtered = (res.list || []).filter(p => planDueMeta(p).state === targetState)
+        return { ...res, list: filtered, total: filtered.length, _clientPaged: true }
+      })
+    }
+    return biz.get('/report/ops/maint/plans', { plantId, due: dueState === '1', page, size: 20 })
+  }, [plantId, dueState, dueState === 'overdue' || dueState === 'soon' ? 0 : page])
   const [run, busy] = useAct()
-  const d = st.data
+  const rawD = st.data
+  const d = useMemo(() => {
+    if (!rawD) return null
+    if (!rawD._clientPaged) return rawD
+    const start = (page - 1) * 20
+    return { ...rawD, list: rawD.list.slice(start, start + 20) }
+  }, [rawD, page])
 
   const toggle = p => {
     const to = p.status === 'enabled' ? 'paused' : 'enabled'
@@ -121,6 +164,55 @@ function MaintPlansTab({ onChanged }) {
   const dueSoonN = d?.stats?.dueSoon || 0
   const activeWoN = d?.stats?.activeOrder || 0
 
+  const exportPlansCsv = async () => {
+    if (csvBusy || !d?.list?.length) return
+    setCsvBusy(true)
+    try {
+      const allRes = rawD?._clientPaged
+        ? rawD
+        : (rawD && rawD.total <= rawD.list.length
+          ? rawD
+          : await fetchAllPages('/report/ops/maint/plans', { plantId, due: dueState === '1' }))
+      const rows = allRes?.list || []
+      if (!rows.length) return toast.err('当前筛选条件下暂无可导出的维保计划')
+      const scopeTag = dueState === 'overdue' ? '已逾期' : dueState === 'soon' ? '7天内到期' : dueState === '1' ? '逾期及临期' : '全量'
+      exportCsv(
+        `设备定期维保计划_${scopeTag}_${today()}.csv`,
+        ['计划编号', '计划名称', '所属厂站', '设备', '周期', '上次维保', '下次到期', '逾期天数', '执行状态'],
+        rows.map(p => {
+          const dm = planDueMeta(p)
+          const deviceLabel = p.deviceName
+            ? (p.deviceCode ? `${p.deviceName} (${p.deviceCode})` : p.deviceName)
+            : csvVal(p.deviceCode)
+          const cycleLabel = p.cycleDays != null && Number(p.cycleDays) > 0 ? `${p.cycleDays} 天` : '--'
+          const overdueDays = dm.state === 'overdue'
+            ? (dm.diffDays != null && dm.diffDays < 0 ? String(Math.abs(dm.diffDays)) : '--')
+            : (p.status === 'enabled' && dm.diffDays != null ? '0' : '--')
+          const woPart = p.activeOrderId
+            ? ` · 工单 ${p.woCode || '#' + p.activeOrderId} (${p.woStatusName || p.woStatus || '处理中'})`
+            : ''
+          const execStatus = p.status === 'enabled' ? `启用 · ${dm.label}${woPart}` : p.status ? '已暂停' : '--'
+          return [
+            csvVal(p.code),
+            csvVal(p.title),
+            csvVal(p.plantName),
+            deviceLabel,
+            cycleLabel,
+            fmtCsvDate(p.lastDoneAt),
+            fmtCsvDate(p.nextDueAt),
+            overdueDays,
+            execStatus,
+          ]
+        })
+      )
+      toast.ok(`已导出 ${rows.length} 条定期维保计划`)
+    } catch (e) {
+      toast.err(e?.message || '导出维保计划失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
+
   return <>
     {d?.stats && (overdueN > 0 || dueSoonN > 0) && (
       <div className={'biz-alert ' + (overdueN > 0 ? 'biz-err' : 'biz-warn')}
@@ -132,26 +224,49 @@ function MaintPlansTab({ onChanged }) {
           {activeWoN > 0 && <Tag c="blue">已派维保单 {activeWoN} 项</Tag>}
           <span>请优先触发逾期/临期设备维保工单或完成回写。</span>
         </div>
-        <Btn sm kind={due ? undefined : 'pri'} onClick={() => { setPage(1); setQs({ due: due ? '' : '1' }) }}>
-          {due ? '显示全部计划' : `聚焦逾期/临期 (${overdueN + dueSoonN})`}
+        <Btn sm kind={isDueFiltered ? undefined : 'pri'} onClick={() => { setPage(1); setQs({ due: isDueFiltered ? '' : '1' }) }}>
+          {isDueFiltered ? '显示全部计划' : `聚焦逾期/临期 (${overdueN + dueSoonN})`}
         </Btn>
       </div>
     )}
     <Card flush title="设备定期维保计划" ext={<>
       <PlantSelect value={plantId} onChange={v => { setPage(1); setQs({ plantId: v }) }} />
-      <Btn kind={due ? 'pri' : undefined} onClick={() => { setPage(1); setQs({ due: due ? '' : '1' }) }}>
-        仅看逾期/7天到期 {d?.stats ? `(${overdueN + dueSoonN})` : ''}
-      </Btn>
+      <Btn icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportPlansCsv}>导出 CSV</Btn>
       {can('equip.inspect.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建维保计划</Btn>}
     </>}>
+      <div role="group" aria-label="维保计划状态快捷筛选" style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8,
+        padding: '10px 16px', borderBottom: '1px solid var(--biz-border, #e6ecf5)', background: '#fafcff',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span className="biz-muted" style={{ fontSize: 12.5 }}>状态筛选：</span>
+          {[
+            ['', '全部', null],
+            ['overdue', '已逾期', d?.stats ? overdueN : null],
+            ['soon', '7天内到期', d?.stats ? dueSoonN : null],
+          ].map(([val, label, cnt]) => {
+            const active = dueState === val
+            return (
+              <button key={val || 'all'} type="button" className={'biz-chip-f' + (active ? ' biz-on' : '')}
+                aria-pressed={active} onClick={() => { setPage(1); setQs({ due: val && active ? '' : val }) }}>
+                {label}{cnt != null && <b style={NUM_STYLE}>{cnt}</b>}
+              </button>
+            )
+          })}
+          {dueState === '1' && (
+            <Btn sm onClick={() => { setPage(1); setQs({ due: '' }) }}>清除逾期/临期筛选 ×</Btn>
+          )}
+        </div>
+        {d && <span className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>共 {fmtN(d.total, 0)} 项计划</span>}
+      </div>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} rowClass={p => p.overdue ? 'biz-row-over' : p.status !== 'enabled' ? 'biz-muted' : undefined} empty="暂无定期维保计划" columns={[
           { k: 'code', t: '计划编号', r: p => {
             const dm = planDueMeta(p)
-            return <div style={{ borderLeft: `3px solid ${dm.accent}`, paddingLeft: 8, fontWeight: 600 }}>{p.code}</div>
+            return <div style={{ borderLeft: `3px solid ${dm.accent}`, paddingLeft: 8, fontWeight: 600, ...NUM_STYLE }}>{p.code}</div>
           } },
           { k: 'plantName', t: '厂站' },
-          { k: 'device', t: '设备', r: p => <>{p.deviceName}<div className="biz-muted" style={{ fontSize: 12 }}>{p.deviceCode}</div></> },
+          { k: 'device', t: '设备', r: p => <>{p.deviceName}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{p.deviceCode}</div></> },
           { k: 'title', t: '维保项目', r: p => {
             const dm = planDueMeta(p)
             return <div>
@@ -161,7 +276,7 @@ function MaintPlansTab({ onChanged }) {
             </div>
           } },
           { k: 'kind', t: '类型', w: 74, r: p => <Tag c={p.kind === '大修' ? 'red' : p.kind === '维修' ? 'orange' : p.kind === '保养' ? 'green' : 'blue'}>{p.kind}</Tag> },
-          { k: 'cycleDays', t: '周期', num: true, r: p => `${p.cycleDays} 天` },
+          { k: 'cycleDays', t: '周期', num: true, r: p => <span style={NUM_STYLE}>{p.cycleDays ? `${p.cycleDays} 天` : '--'}</span> },
           { k: 'nextDueAt', t: '下次到期 / 预警倒计时', r: p => {
             const dm = planDueMeta(p)
             return (
@@ -171,10 +286,13 @@ function MaintPlansTab({ onChanged }) {
                 border: dm.state === 'overdue' || dm.state === 'dueSoon' ? `1px solid ${dm.border}` : 'none',
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: dm.state === 'overdue' || dm.state === 'dueSoon' ? 600 : 400 }}>
-                    {fmtT(p.nextDueAt).slice(0, 10)}
+                  <span style={{ ...NUM_STYLE, fontWeight: dm.state === 'overdue' || dm.state === 'dueSoon' ? 600 : 400 }}>
+                    {fmtCsvDate(p.nextDueAt)}
                   </span>
-                  <Tag c={dm.tagColor} dot={dm.state === 'overdue' || dm.state === 'dueSoon'}>{dm.label}</Tag>
+                  <Tag c={dm.tagColor} dot={dm.state === 'overdue' || dm.state === 'dueSoon'}><span style={NUM_STYLE}>{dm.label}</span></Tag>
+                </div>
+                <div className="biz-muted" style={{ fontSize: 11, marginTop: 3, ...NUM_STYLE }}>
+                  上次维保：{fmtCsvDate(p.lastDoneAt)}
                 </div>
                 {p.status === 'enabled' && (
                   <div style={{ height: 4, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden', marginTop: 4 }}>
@@ -283,9 +401,9 @@ function DeviceFaultsTab({ onChanged }) {
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} rowClass={x => !x.maintSynced && x.faultSeverity === '紧急' && 'biz-row-over'} empty="暂无主厂设备报修记录" columns={[
-          { k: 'reportedAt', t: '报修时间', r: x => fmtT(x.reportedAt) },
+          { k: 'reportedAt', t: '报修时间', r: x => <span style={NUM_STYLE}>{fmtT(x.reportedAt)}</span> },
           { k: 'plantName', t: '厂站' },
-          { k: 'device', t: '故障设备', r: x => <>{x.deviceName}<div className="biz-muted" style={{ fontSize: 12 }}>{x.deviceCode} · {x.stationType || 'plant'}</div></> },
+          { k: 'device', t: '故障设备', r: x => <>{x.deviceName}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{x.deviceCode} · {x.stationType || 'plant'}</div></> },
           { k: 'faultSeverity', t: '级别', w: 70, r: x => <Tag c={sevColor[x.faultSeverity] || 'gray'}>{x.faultSeverity}</Tag> },
           { k: 'faultSymptom', t: '故障现象' },
           { k: 'wo', t: '维修工单', r: x => <a onClick={() => go(`/biz/order/workorders?id=${x.workOrderId}`)}>{x.woCode} <Tag c={woStatusColor[x.woStatus] || 'gray'}>{x.woStatusName || x.woStatus}</Tag></a> },
@@ -335,18 +453,59 @@ function MaintRecordsTab() {
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
   const [page, setPage] = useState(1)
+  const [csvBusy, setCsvBusy] = useState(false)
   const st = useLoad(() => biz.get('/report/ops/maint/records', { plantId, page, size: 20 }), [plantId, page])
   const d = st.data
-  return <Card flush title="设备维保执行台账（MaintRecord）" ext={<PlantSelect value={plantId} onChange={v => { setPage(1); setQs({ plantId: v }) }} />}>
+
+  const exportRecordsCsv = async () => {
+    if (csvBusy || !d?.list?.length) return
+    setCsvBusy(true)
+    try {
+      const allRes = d.total <= d.list.length ? d : await fetchAllPages('/report/ops/maint/records', { plantId })
+      const rows = allRes?.list || []
+      if (!rows.length) return toast.err('暂无可导出的维保执行记录')
+      exportCsv(
+        `设备维保执行记录_${today()}.csv`,
+        ['完成时间', '厂站', '设备', '维保类型', '维保/维修内容', '执行人', '费用(元)'],
+        rows.map(x => {
+          const deviceLabel = x.deviceName
+            ? (x.deviceCode ? `${x.deviceName} (${x.deviceCode})` : x.deviceName)
+            : (x.deviceCode || (x.deviceId ? `#${x.deviceId}` : '--'))
+          const costVal = x.cost != null && x.cost !== '' && Number.isFinite(Number(x.cost))
+            ? Number(x.cost).toFixed(2)
+            : '--'
+          return [
+            fmtT(x.doneAt),
+            csvVal(x.plantName),
+            deviceLabel,
+            csvVal(x.kind),
+            csvVal(x.content),
+            csvVal(x.operator),
+            costVal,
+          ]
+        })
+      )
+      toast.ok(`已导出 ${rows.length} 条维保执行记录`)
+    } catch (e) {
+      toast.err(e?.message || '导出维保执行记录失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
+
+  return <Card flush title="设备维保执行台账（MaintRecord）" ext={<>
+    <PlantSelect value={plantId} onChange={v => { setPage(1); setQs({ plantId: v }) }} />
+    <Btn icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportRecordsCsv}>导出 CSV</Btn>
+  </>}>
     {!d ? <Loading st={st} /> : <>
       <Table rows={d.list} empty="暂无设备维保台账记录" columns={[
-        { k: 'doneAt', t: '完成时间', r: x => fmtT(x.doneAt) },
+        { k: 'doneAt', t: '完成时间', r: x => <span style={NUM_STYLE}>{fmtT(x.doneAt)}</span> },
         { k: 'plantName', t: '厂站' },
-        { k: 'device', t: '设备', r: x => <>{x.deviceName || `#${x.deviceId}`}<div className="biz-muted" style={{ fontSize: 12 }}>{x.deviceCode}</div></> },
+        { k: 'device', t: '设备', r: x => <>{x.deviceName || `#${x.deviceId}`}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{x.deviceCode}</div></> },
         { k: 'kind', t: '类型', w: 70, r: x => <Tag c={x.kind === '维修' || x.kind === '大修' ? 'orange' : 'green'}>{x.kind}</Tag> },
         { k: 'content', t: '维保/维修内容' },
         { k: 'operator', t: '执行人' },
-        { k: 'cost', t: '费用', num: true, r: x => x.cost ? `${fmtN(x.cost, 2)} 元` : '--' },
+        { k: 'cost', t: '费用', num: true, r: x => x.cost ? <span style={NUM_STYLE}>{fmtN(x.cost, 2)} 元</span> : '--' },
       ]} />
       <Pager page={page} size={20} total={d.total} onChange={setPage} />
     </>}
