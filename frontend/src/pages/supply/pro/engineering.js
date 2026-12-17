@@ -47,9 +47,14 @@ export function normalizePumpQh(payload) {
 }
 
 export function stageStatistics(rows, clMin) {
-  const known = rows.filter(p => p.isDemo !== true && t29supfValue(p.readings?.cl) != null && t29supfValue(p.readings?.turb) != null && p.status !== 'offline')
-  const passing = known.filter(p => t29supfValue(p.readings.cl) >= clMin && t29supfValue(p.readings.turb) <= 1 && !(p.issues?.length))
-  const chlorine = known.map(p => t29supfValue(p.readings.cl)), turbidity = known.map(p => t29supfValue(p.readings.turb))
+  const valueOf = (row, key) => {
+    const reading = row?.readings?.[key]
+    if (reading != null) return t29supfValue(reading) ?? (typeof reading === 'object' ? null : number(reading))
+    return number(row?.[key])
+  }
+  const known = rows.filter(p => p.isDemo !== true && valueOf(p, 'cl') != null && valueOf(p, 'turb') != null && p.status !== 'offline')
+  const passing = known.filter(p => valueOf(p, 'cl') >= clMin && valueOf(p, 'turb') <= 1 && !(p.issues?.length))
+  const chlorine = known.map(p => valueOf(p, 'cl')), turbidity = known.map(p => valueOf(p, 'turb'))
   return { count: rows.length, known: known.length, passing: passing.length, rate: known.length ? passing.length / known.length * 100 : null,
     min: chlorine.length ? Math.min(...chlorine) : null, max: chlorine.length ? Math.max(...chlorine) : null,
     mean: chlorine.length ? chlorine.reduce((a, b) => a + b, 0) / chlorine.length : null,

@@ -9,20 +9,22 @@ import * as model from './qualityModel.js'
 import { chlorineColor, createChlorineFlow, createQualityBuoy } from './qualityFx.js'
 
 const limits = { clFactory: 0.3, clTap: 0.05, turb: 1, phMin: 6.5, phMax: 8.5 }
+const measured = value => ({ value, source: 'measured', isDemo: false, state: 'measured', q: 0, asOf: '2026-12-16T03:04:05Z' })
+const point = (kind, values, extra = {}) => ({ kind, source: 'measured', isDemo: false, q: 0, readings: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, measured(value)])), ...extra })
 for (const missing of [undefined, null, '', '  ', NaN, Infinity, 'invalid']) assert.equal(model.valueOf(missing), null)
 assert.equal(model.valueOf(0), 0)
 for (const [kind, stage] of [['raw', 'source'], ['intake', 'source'], ['secondary_supply', 'tank'], ['secondary', 'tank'], ['unknown', 'network']]) assert.equal(model.stageOf({ kind }), stage)
-assert.equal(model.outOfRange({ kind: 'raw', cl: 0 }, 'cl', limits), false)
-assert.equal(model.outOfRange({ kind: 'factory', cl: 0.2 }, 'cl', limits), true)
-assert.equal(model.outOfRange({ kind: 'tap', cl: 0.05 }, 'cl', limits), false)
-assert.equal(model.outOfRange({ kind: 'tap', cl: 0.1, clMin: 0.2 }, 'cl', limits), true)
-assert.equal(model.outOfRange({ kind: 'tap', cl: 1, clMax: 0.8 }, 'cl', limits), true)
-assert.equal(model.outOfRange({ turb: 1 }, 'turb', limits), false)
-assert.equal(model.outOfRange({ turb: 1.01 }, 'turb', limits), true)
-assert.equal(model.outOfRange({ ph: 8.6 }, 'ph', limits), true)
+assert.equal(model.outOfRange(point('raw', { cl: 0 }), 'cl', limits), false)
+assert.equal(model.outOfRange(point('factory', { cl: 0.2 }), 'cl', limits), true)
+assert.equal(model.outOfRange(point('tap', { cl: 0.05 }), 'cl', limits), false)
+assert.equal(model.outOfRange(point('tap', { cl: 0.1 }, { clMin: 0.2 }), 'cl', limits), true)
+assert.equal(model.outOfRange(point('tap', { cl: 1 }, { clMax: 0.8 }), 'cl', limits), true)
+assert.equal(model.outOfRange(point('network', { turb: 1 }), 'turb', limits), false)
+assert.equal(model.outOfRange(point('network', { turb: 1.01 }), 'turb', limits), true)
+assert.equal(model.outOfRange(point('network', { ph: 8.6 }), 'ph', limits), true)
 assert.equal(model.alertOf({ cl: null, turb: '', ph: undefined }, limits), null)
-assert.equal(model.alertOf({ issues: ['复核'] }, limits), 'issue')
-const factoryMean = model.stageMean([{ cl: '0.4', turb: 0 }, { cl: 0.1 }, { cl: '' }], model.STAGES[1])
+assert.equal(model.alertOf(point('factory', { cl: 0.4 }, { issues: ['复核'] }), limits), 'issue')
+const factoryMean = model.stageMean([point('factory', { cl: '0.4', turb: 0 }), point('factory', { cl: 0.1 }), point('factory', { cl: null })], model.STAGES[1])
 assert.equal(factoryMean.cl, 0.25); assert.equal(factoryMean.turb, 0); assert.equal(factoryMean.ph, null)
 assert.deepEqual(model.STAGES.map(stage => stage.name), ['水源原水', '净水厂制水', '清水池调蓄', '市政环网与二供', '居民末梢'])
 assert.equal(model.outOfRange(factoryMean, 'cl', limits), true, '出厂均值保留工段限值')
@@ -49,7 +51,7 @@ for (const lowGpu of [false, true]) {
   const missing = createChlorineFlow([0, 1, 0], [11, 2, 1], { fromValue: 0.6, toValue: null, lowGpu })
   assert.equal(missing.hasReadings, false); assert.equal(missing.pulseCount, 0); assert.equal(missing.group.children.length, 1)
   const dual = createQualityBuoy({ chlorineBad: true, turbidityBad: true, state: 'bad', lowGpu })
-  assert.equal(dual.group.children.length, 1)
+  assert.equal(dual.group.children.length, 2)
   const colors = dual.group.children[0].geometry.attributes.color, tones = new Set()
   for (let i = 0; i < colors.count; i++) tones.add(new THREE.Color().fromBufferAttribute(colors, i).getHex())
   assert.ok(tones.has(model.QUALITY_TONES.low)); assert.ok(tones.has(model.QUALITY_TONES.turb))
@@ -70,16 +72,16 @@ for (const [label, pattern] of [
 ]) assert.match(component, pattern, label + '场景要素缺失')
 const sceneSource = component.slice(0, component.indexOf('export default function')).replace(/^import .*$/gm, '')
 const fixtures = [
-  { id: 'raw', kind: 'raw', name: '水源', cl: 0, turb: 0.2, ph: 7 },
-  { id: 'factory', kind: 'factory', name: '出厂', cl: 0.45, turb: 0.2, ph: 7.2 },
-  { id: 'network', kind: 'network', name: '管网', cl: 0.12, turb: 2, ph: 7.2 },
-  { id: 'tank', kind: 'secondary', name: '<二供>', cl: 0.02, turb: 3, ph: 7.2 },
-  { id: 'tap', kind: 'tap', name: '缺测', cl: null, turb: null, ph: null },
+  { ...point('raw', { cl: 0, turb: 0.2, ph: 7 }), id: 'raw', name: '水源' },
+  { ...point('factory', { cl: 0.45, turb: 0.2, ph: 7.2 }), id: 'factory', name: '出厂' },
+  { ...point('network', { cl: 0.12, turb: 2, ph: 7.2 }), id: 'network', name: '管网' },
+  { ...point('secondary', { cl: 0.02, turb: 3, ph: 7.2 }), id: 'tank', name: '<二供>' },
+  { ...point('tap', { cl: null, turb: null, ph: null }), id: 'tap', name: '缺测' },
 ]
 for (const lowGpu of [false, true]) for (const reducedMotion of [false, true]) {
   const timers = new Map(); let serial = 0, now = 1000, cancelled = false, tick, tickOptions, tasks, options, labels = []
   const window = { matchMedia: () => ({ matches: reducedMotion }), setTimeout: fn => { timers.set(++serial, fn); return serial }, clearTimeout: id => timers.delete(id) }
-  const bindings = { THREE, PartBuilder, M, P, WaterEffects, ...model, createChlorineFlow, createQualityBuoy, window, performance: { now: () => now } }
+  const bindings = { THREE, PartBuilder, M, P, WaterEffects, ...model, t29supfScalar: (row, key) => model.valueOf(row?.readings?.[key]?.value), t29supfReadingText: reading => reading?.value == null ? '缺测（未接入）' : String(reading.value), createChlorineFlow, createQualityBuoy, window, performance: { now: () => now } }
   const build = new Function(...Object.keys(bindings), sceneSource + '\nreturn buildCorridor')(...Object.values(bindings))
   const engine = { root: new THREE.Group(), lowGpu, controls: {}, options: {}, disposed: false, refreshShadow() {}, markActive() {}, setLabels(items) { labels = items }, setTick(fn, opts) { tick = fn; tickOptions = opts }, mountProgressive(items, opts) { tasks = items; options = opts; return { cancel() { cancelled = true } } } }
   let picked = null

@@ -1,5 +1,5 @@
-import { t29supfScalar } from '../t29supf'
-import { t29supfReadingText } from '../t29supf'
+import { t29supfScalar } from '../t29supf.js'
+import { t29supfReadingText } from '../t29supf.js'
 import { T29supfMeta, T29supfRowMeta } from '../t29supf-ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'

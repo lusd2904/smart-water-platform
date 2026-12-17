@@ -1,4 +1,4 @@
-import { t29supfScalar } from '../t29supf'
+import { t29supfScalar } from '../t29supf.js'
 import * as THREE from 'three'
 
 // 坐标与标高只表达工艺层次；颜色和告警只来自实测采样。
@@ -47,7 +47,7 @@ export function alertOf(point, limits) {
 }
 
 export function stageMean(points, stage) {
-  const average = { stage: stage.key, source: 'measured', isDemo: false }
+  const average = { stage: stage.key, source: 'measured', isDemo: false, q: 0 }
   for (const key of ['cl', 'turb', 'ph']) {
     const values = points.map(point => t29supfScalar(point, key)).filter(value => value != null)
     average[key] = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null
