@@ -192,7 +192,7 @@ func t29supPumphouseReadings(db *gorm.DB, plantIDs []uint, houses []SupPumphouse
 		if !t29supHasPlant(plantIDs, p.PlantID) {
 			continue
 		}
-		out[p.ID] = t29supObjectReadings(db, p.PlantID, "sup_pumphouse", p.ID, map[string]string{"tankPct": "level", "cl": "cl", "turb": "turb", "outP": "out_press", "inP": "in_press", "door": "door", "status": "status", "kwhDay": "kwh_day", "volumeDay": "volume_day"}, now)
+		out[p.ID] = t29supObjectReadings(db, p.PlantID, "sup_pumphouse", p.ID, map[string]string{"tankPct": "level", "cl": "cl", "turb": "turb", "outP": "out_press", "inP": "in_press", "door": "door", "status": "status", "pumpsOn": "pumps_on", "pumpsFault": "pumps_fault", "flow": "flow_m3h", "head": "head_m", "flood": "flood", "smoke": "smoke", "kwhDay": "kwh_day", "volumeDay": "volume_day"}, now)
 	}
 	return out
 }

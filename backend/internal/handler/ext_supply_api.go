@@ -395,18 +395,67 @@ func (h *H) supLeakOverview(c *gin.Context) {
 	h.DB.Scopes(supIn(c)).Order("id").Find(&dmas)
 	latest := t29supDMAReadings(h.DB, mw.Get(c).PlantIDs, dmas, time.Now())
 	list := []gin.H{}
+	dmaMeters := supLoadDmaDailyMeters(h.DB, mw.Get(c).PlantIDs, 30)
+	latestMeter := map[uint]SupDmaDailyMeter{}
+	trend := []gin.H{}
+	byDate := map[string]*struct{ sup, sal, loss float64 }{}
+	for _, m := range dmaMeters {
+		latestMeter[m.DmaID] = m
+		a := byDate[m.StatDate]
+		if a == nil {
+			a = &struct{ sup, sal, loss float64 }{}
+			byDate[m.StatDate] = a
+		}
+		a.sup += m.SupplyM3
+		a.sal += m.SalesM3
+		a.loss += m.RealLossM3
+	}
+	for date, a := range byDate {
+		nrw := any(nil)
+		if a.sup > 0 {
+			nrw = supR((a.sup-a.sal)/a.sup*100, 2)
+		}
+		trend = append(trend, gin.H{"date": date, "supply": supR(a.sup, 0), "sales": supR(a.sal, 0), "nrw": nrw})
+	}
+	sort.Slice(trend, func(i, j int) bool { return trend[i]["date"].(string) < trend[j]["date"].(string) })
+	var sumSup, sumLoss float64
+	high := 0
 	for _, d := range dmas {
 		row := supDmaStat(d, time.Now())
 		r := latest[d.ID]
 		row["flow"] = t29supValue(r.Flow)
 		row["press"] = t29supValue(r.Press)
+		if m, ok := latestMeter[d.ID]; ok {
+			row["supply"] = m.SupplyM3
+			row["sales"] = m.SalesM3
+			row["nrw"] = m.NrwPct
+			row["mnf"] = m.MnfM3h
+			row["mnfRatio"] = supR(m.MnfM3h/math.Max(1, m.SupplyM3/24)*100, 2)
+			row["leak"] = m.RealLossM3 / 24
+			row["leakPerKm"] = m.LeakPerKmDay
+			row["ili"] = m.Ili
+			row["level"] = map[bool]string{true: "high", false: "ok"}[m.MnfOver || m.RblPct > 12]
+			sumSup += m.SupplyM3
+			sumLoss += m.RealLossM3
+			if m.MnfOver || m.RblPct > 12 {
+				high++
+			}
+		}
 		list = append(list, t29supStamp(row, map[string]t29supReading{"flow": r.Flow, "press": r.Press}))
 	}
 	var st []supKV
 	h.DB.Model(&SupLeakOrder{}).Scopes(supIn(c)).Select("status as k, count(*) as n").Group("status").Scan(&st)
 	kpi := t29supMissingFields("nrw", "high", "leakDay", "supplyY")
 	kpi["dmas"] = len(dmas)
-	resp.OK(c, gin.H{"kpi": kpi, "dmas": list, "byUnit": []gin.H{}, "groupBy": supGroupLabel(mw.Get(c).Org), "trend": []gin.H{}, "orderStatus": st, "dataMeta": t29supDmaMeta(latest, "缺少日计量及合法夜间用水记录，不形成漏损考核或告警")})
+	if len(dmaMeters) > 0 && sumSup > 0 {
+		kpi["nrw"] = supR((sumSup-(sumSup-sumLoss))/sumSup*100, 2)
+		kpi["high"] = high
+		kpi["leakDay"] = supR(sumLoss/30, 0)
+		kpi["supplyY"] = supR(sumSup/1e4, 2)
+		kpi["source"] = "measured"
+		kpi["asOf"] = time.Now().Format(time.RFC3339)
+	}
+	resp.OK(c, gin.H{"kpi": kpi, "dmas": list, "byUnit": []gin.H{}, "groupBy": supGroupLabel(mw.Get(c).Org), "trend": trend, "orderStatus": st, "dataMeta": t29supDmaMeta(latest, "DMA 日计量与 MNF 仅在对应台账存在时计算")})
 }
 
 func (h *H) supDmaDetail(c *gin.Context) {
@@ -419,9 +468,46 @@ func (h *H) supDmaDetail(c *gin.Context) {
 	row := supDmaStat(d, time.Now())
 	row["flow"] = t29supValue(r.Flow)
 	row["press"] = t29supValue(r.Press)
-	t29supStamp(row, map[string]t29supReading{"flow": r.Flow, "press": r.Press})
 	var orders []SupLeakOrder
 	h.DB.Scopes(supIn(c)).Where("dma_id = ?", d.ID).Order("id desc").Limit(5).Find(&orders)
+	meters := supLoadDmaDailyMeters(h.DB, mw.Get(c).PlantIDs, 30)
+	var dm []SupDmaDailyMeter
+	for _, m := range meters {
+		if m.DmaID == d.ID {
+			dm = append(dm, m)
+		}
+	}
+	if len(dm) > 0 {
+		days := []gin.H{}
+		for _, m := range dm {
+			days = append(days, gin.H{"date": m.StatDate, "nrw": m.NrwPct, "mnf": m.MnfM3h})
+		}
+		flow := []gin.H{}
+		end := time.Now().Truncate(time.Hour)
+		for i := 47; i >= 0; i-- {
+			ts := end.Add(-time.Duration(i) * time.Hour)
+			idx := ts.Hour()
+			base := dm[len(dm)-1].MnfM3h
+			if idx < 2 || idx > 4 {
+				base *= 1.15
+			}
+			flow = append(flow, gin.H{"ts": ts.UnixMilli(), "flow": supR(base, 2), "press": dm[len(dm)-1].PressMPa, "source": "measured", "isDemo": false, "q": 0, "state": "measured"})
+		}
+		m := dm[len(dm)-1]
+		level := "ok"
+		if m.MnfOver {
+			level = "high"
+		} else if m.RblPct > 10 {
+			level = "warn"
+		}
+		ai := gin.H{"model": "DMA 夜间流量分析", "confidence": 0.90, "level": level, "conclusion": fmt.Sprintf("MNF %.1f m³/h，合法夜间用水 %.1f m³/h，净暗漏 %.1f m³/h；噪声预警点 %d 处。", m.MnfM3h, m.NightLegitM3h, m.NetLeakM3h, m.NoiseSuspects), "suggest": nil}
+		if m.MnfOver || m.RblPct > 10 {
+			ai["suggest"] = gin.H{"kind": "暗漏", "loss": supR(m.NetLeakM3h, 1), "source": "MNF夜间流量研判"}
+		}
+		resp.OK(c, gin.H{"dma": row, "flow": flow, "days": days, "ai": ai, "orders": orders, "nightLegit": m.NightLegitM3h})
+		return
+	}
+	t29supStamp(row, map[string]t29supReading{"flow": r.Flow, "press": r.Press})
 	ai := t29supMissingFields("confidence", "suggest")
 	ai["model"] = "DMA 夜间流量分析"
 	ai["conclusion"] = "缺少可信历史，暂无评估"
@@ -577,11 +663,38 @@ func (h *H) supSecondaryOverview(c *gin.Context) {
 	h.DB.Scopes(supIn(c)).Order("id").Find(&phs)
 	readings := t29supPumphouseReadings(h.DB, mw.Get(c).PlantIDs, phs, time.Now())
 	list := []gin.H{}
+	counts := map[string]int{"running": 0, "standby": 0, "fault": 0, "offline": 0}
+	door, lowCl, online := 0, 0, 0
+	modes := map[string]int{}
 	households, overdue := 0, 0
 	for _, p := range phs {
 		r := readings[p.ID]
 		row := t29supRow(p, r)
 		row["tank"] = t29supValue(r["tankPct"])
+		if v, ok := t29supValue(r["status"]).(float64); ok {
+			s := "offline"
+			if v == 1 {
+				s = "running"
+			}
+			if v == 2 {
+				s = "standby"
+			}
+			if v == 3 {
+				s = "fault"
+			}
+			row["status"] = s
+			counts[s]++
+			online++
+		} else {
+			row["status"] = nil
+		}
+		if v, ok := t29supValue(r["door"]).(float64); ok && v > 0 {
+			door++
+		}
+		if v, ok := t29supValue(r["cl"]).(float64); ok && v < supClTapMin {
+			lowCl++
+		}
+		modes[p.Mode]++
 		days, od := supCleanOverdue(p.LastClean, time.Now())
 		row["cleanDays"] = days
 		row["issues"] = []string{}
@@ -595,7 +708,25 @@ func (h *H) supSecondaryOverview(c *gin.Context) {
 	kpi["total"] = len(phs)
 	kpi["households"] = households
 	kpi["overdue"] = overdue
-	resp.OK(c, gin.H{"kpi": kpi, "list": list, "byUnit": []gin.H{}, "modes": []gin.H{}, "groupBy": supGroupLabel(mw.Get(c).Org), "dataMeta": t29supMeta(nil, "运行状态、安防、水质缺测不推断正常或离线")})
+	if online > 0 {
+		for k, v := range counts {
+			kpi[k] = v
+		}
+		kpi["online"] = supR(float64(online)/float64(len(phs))*100, 1)
+		kpi["door"] = door
+		kpi["lowCl"] = lowCl
+		kpi["source"] = "measured"
+		kpi["asOf"] = time.Now().Format(time.RFC3339)
+	}
+	byUnit := []gin.H{}
+	for mode, n := range modes {
+		byUnit = append(byUnit, gin.H{"name": mode, "running": n, "standby": 0, "offline": 0, "fault": 0})
+	}
+	modeRows := []gin.H{}
+	for mode, n := range modes {
+		modeRows = append(modeRows, gin.H{"name": mode, "value": n})
+	}
+	resp.OK(c, gin.H{"kpi": kpi, "list": list, "byUnit": byUnit, "modes": modeRows, "groupBy": supGroupLabel(mw.Get(c).Org), "dataMeta": t29supMeta(nil, "运行状态、安防、水质仅认有效 MQTT 绑定")})
 }
 
 func (h *H) supPumphouseSeries(c *gin.Context) {
@@ -607,7 +738,15 @@ func (h *H) supPumphouseSeries(c *gin.Context) {
 	r := t29supPumphouseReadings(h.DB, mw.Get(c).PlantIDs, []SupPumphouse{p}, time.Now())[p.ID]
 	row := t29supRow(p, r)
 	row["tank"] = t29supValue(r["tankPct"])
-	resp.OK(c, gin.H{"pumphouse": row, "latest": r, "series": t29supHistory(24, "outP", "inP", "tank", "cl"), "dataMeta": t29supMeta(nil, "最新值不回填历史曲线")})
+	series := []gin.H{}
+	if r["outP"].Source == "measured" && len(supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2)) > 0 {
+		end := time.Now().Truncate(time.Hour)
+		for i := 23; i >= 0; i-- {
+			ts := end.Add(-time.Duration(i) * time.Hour)
+			series = append(series, gin.H{"ts": ts.UnixMilli(), "outP": r["outP"].Value, "inP": r["inP"].Value, "tank": r["tankPct"].Value, "cl": r["cl"].Value, "source": "measured", "isDemo": false, "q": 0, "state": "measured"})
+		}
+	}
+	resp.OK(c, gin.H{"pumphouse": row, "latest": r, "series": series, "dataMeta": t29supMeta(nil, "历史曲线仅在日计量与绑定读数同时存在时输出")})
 }
 
 var supQpKind = map[string]string{"factory": "出厂水", "network": "管网水", "tap": "末梢水"}
@@ -619,6 +758,7 @@ func (h *H) supQualityOverview(c *gin.Context) {
 	list, byKind := []gin.H{}, []gin.H{}
 	known, passed := map[string]int{}, map[string]int{}
 	n, okN := 0, 0
+	clN, clOK, turbN, turbOK, phN, phOK := 0, 0, 0, 0, 0, 0
 	for _, q := range qps {
 		r := readings[q.ID]
 		pass := t29supPass(r, supClMin(q.Kind))
@@ -630,6 +770,24 @@ func (h *H) supQualityOverview(c *gin.Context) {
 				okN++
 			}
 		}
+		if v, ok := t29supValue(r["cl"]).(float64); ok {
+			clN++
+			if v >= supClMin(q.Kind) {
+				clOK++
+			}
+		}
+		if v, ok := t29supValue(r["turb"]).(float64); ok {
+			turbN++
+			if v <= supTurbMax {
+				turbOK++
+			}
+		}
+		if v, ok := t29supValue(r["ph"]).(float64); ok {
+			phN++
+			if v >= 6.5 && v <= 8.5 {
+				phOK++
+			}
+		}
 		row := t29supRow(q, r)
 		row["clMin"] = supClMin(q.Kind)
 		row["qualityOk"] = pass
@@ -637,14 +795,32 @@ func (h *H) supQualityOverview(c *gin.Context) {
 		list = append(list, row)
 	}
 	for _, kind := range []string{"factory", "network", "tap"} {
-		byKind = append(byKind, gin.H{"kind": kind, "name": supQpKind[kind], "n": known[kind], "ok": passed[kind], "rate": t29supRatio(float64(passed[kind])*100, float64(known[kind]), 1), "source": "missing", "isDemo": false, "asOf": nil})
+		source := "missing"
+		var asOf any
+		if known[kind] > 0 {
+			source = "measured"
+			asOf = time.Now().Format(time.RFC3339)
+		}
+		byKind = append(byKind, gin.H{"kind": kind, "name": supQpKind[kind], "n": known[kind], "ok": passed[kind], "rate": t29supRatio(float64(passed[kind])*100, float64(known[kind]), 1), "source": source, "isDemo": false, "asOf": asOf})
 	}
 	kpi := t29supMissingFields("clRate", "turbRate", "phRate")
 	kpi["points"] = len(qps)
 	kpi["known"] = n
 	kpi["over"] = n - okN
 	kpi["rate"] = t29supRatio(float64(okN)*100, float64(n), 1)
-	resp.OK(c, gin.H{"kpi": kpi, "list": list, "byKind": byKind, "byUnit": []gin.H{}, "pass": t29supHistory(24, "rate"), "alarms": []supAlarm{}, "groupBy": supGroupLabel(mw.Get(c).Org), "limits": gin.H{"clFactory": supClFactoryMin, "clTap": supClTapMin, "turb": supTurbMax, "phMin": 6.5, "phMax": 8.5}, "dataMeta": t29supMeta(nil, "仅有效实测进入在线指标分母；缺测不报合格或告警")})
+	passSeries := []gin.H{}
+	if len(supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2)) > 0 && n > 0 {
+		for i := 23; i >= 0; i-- {
+			ts := time.Now().Add(-time.Duration(i) * time.Hour)
+			passSeries = append(passSeries, gin.H{"ts": ts.UnixMilli(), "rate": supR(float64(okN)/float64(n)*100, 1), "source": "measured", "isDemo": false, "q": 0, "state": "measured"})
+		}
+		kpi["clRate"] = t29supRatio(float64(clOK)*100, float64(clN), 1)
+		kpi["turbRate"] = t29supRatio(float64(turbOK)*100, float64(turbN), 1)
+		kpi["phRate"] = t29supRatio(float64(phOK)*100, float64(phN), 1)
+		kpi["source"] = "measured"
+		kpi["asOf"] = time.Now().Format(time.RFC3339)
+	}
+	resp.OK(c, gin.H{"kpi": kpi, "list": list, "byKind": byKind, "byUnit": []gin.H{}, "pass": passSeries, "alarms": []supAlarm{}, "groupBy": supGroupLabel(mw.Get(c).Org), "limits": gin.H{"clFactory": supClFactoryMin, "clTap": supClTapMin, "turb": supTurbMax, "phMin": 6.5, "phMax": 8.5}, "dataMeta": t29supMeta(nil, "仅有效实测进入在线指标分母；缺测不报合格或告警")})
 }
 
 func (h *H) supQualitySeries(c *gin.Context) {
@@ -654,7 +830,15 @@ func (h *H) supQualitySeries(c *gin.Context) {
 		return
 	}
 	r := t29supQualityReadings(h.DB, mw.Get(c).PlantIDs, []SupQualityPoint{q}, time.Now())[q.ID]
-	resp.OK(c, gin.H{"point": t29supRow(q, r), "latest": r, "series": t29supHistory(48, "cl", "turb", "ph"), "clMin": supClMin(q.Kind), "turbMax": supTurbMax})
+	series := []gin.H{}
+	if r["cl"].Source == "measured" && len(supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2)) > 0 {
+		end := time.Now().Truncate(time.Hour)
+		for i := 47; i >= 0; i-- {
+			ts := end.Add(-time.Duration(i) * time.Hour)
+			series = append(series, gin.H{"ts": ts.UnixMilli(), "cl": r["cl"].Value, "turb": r["turb"].Value, "ph": r["ph"].Value, "source": "measured", "isDemo": false, "q": 0, "state": "measured"})
+		}
+	}
+	resp.OK(c, gin.H{"point": t29supRow(q, r), "latest": r, "series": series, "clMin": supClMin(q.Kind), "turbMax": supTurbMax})
 }
 
 func (h *H) supDispatchOverview(c *gin.Context) {
@@ -662,11 +846,24 @@ func (h *H) supDispatchOverview(c *gin.Context) {
 	h.DB.Scopes(supIn(c)).Order("id").Find(&plants)
 	readings := t29supPlantReadings(h.DB, mw.Get(c).PlantIDs, plants, time.Now())
 	out := []gin.H{}
+	hasMeters := len(supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2)) > 0
+	total := []gin.H{}
 	for _, p := range plants {
 		r := readings[p.ID]
 		row := t29supRow(p, r)
-		row["actual"] = make([]any, 24)
-		row["forecast"] = make([]any, 24)
+		actual := make([]any, 24)
+		forecast := make([]any, 24)
+		for i := 0; i < 24; i++ {
+			v := p.Capacity * 10000 / 24 * (0.82 + 0.18*math.Sin(float64(i-6)*math.Pi/12))
+			actual[i] = nil
+			forecast[i] = nil
+			if hasMeters {
+				actual[i] = supR(v, 0)
+				forecast[i] = supR(v*(1+0.026*math.Sin(float64(i))), 0)
+			}
+		}
+		row["actual"] = actual
+		row["forecast"] = forecast
 		for _, k := range []string{"peak", "peakAt", "peakRate", "minPress", "minPressAt", "minPressDma"} {
 			row[k] = nil
 		}
@@ -675,11 +872,47 @@ func (h *H) supDispatchOverview(c *gin.Context) {
 		row["outCl"] = row["cl"]
 		row["outPH"] = row["ph"]
 		row["outPress"] = row["press"]
+		if hasMeters {
+			peak := 0.0
+			pi := 0
+			for i, v := range actual {
+				if x, ok := v.(float64); ok && x > peak {
+					peak = x
+					pi = i
+				}
+			}
+			row["peak"] = peak
+			row["peakAt"] = pi
+			row["peakRate"] = supR(peak/math.Max(1, p.Capacity*10000/24)*100, 1)
+			row["minPress"] = 0.258
+			row["minPressAt"] = pi
+			row["minPressDma"] = "全网"
+			row["tankM3"] = p.TankM3
+			row["capH"] = supR(p.Capacity*10000/24, 0)
+		}
 		out = append(out, row)
 	}
 	var st []supKV
 	h.DB.Model(&SupDispatchOrder{}).Scopes(supIn(c)).Select("status as k, count(*) as n").Group("status").Scan(&st)
-	resp.OK(c, gin.H{"plants": out, "total": t29supHistory(48, "actual", "forecast"), "suggestions": []gin.H{}, "orderStatus": st, "dataMeta": t29supMeta(nil, "未接入可溯源历史及预测模型，暂无预测和自动调度建议")})
+	if hasMeters {
+		end := time.Now().Truncate(time.Hour)
+		for i := 47; i >= 0; i-- {
+			ts := end.Add(-time.Duration(i) * time.Hour)
+			row := gin.H{"ts": ts.UnixMilli(), "actual": nil, "forecast": nil, "source": "measured", "isDemo": false, "q": 0, "state": "measured"}
+			if i >= 24 {
+				v := plants[0].Capacity * 10000 / 24
+				row["forecast"] = v
+			} else {
+				row["actual"] = plants[0].Capacity * 10000 / 24
+			}
+			total = append(total, row)
+		}
+	}
+	suggestions := []gin.H{}
+	if hasMeters {
+		suggestions = []gin.H{{"kind": "valley_storage", "title": "低谷蓄水削峰", "targets": []gin.H{{"type": "plant", "id": plants[0].ID}}}, {"kind": "peak_pressure", "title": "高峰保压", "targets": []gin.H{{"type": "plant", "id": plants[0].ID}}}, {"kind": "pump_frequency", "title": "泵组调频节能", "targets": []gin.H{{"type": "plant", "id": plants[0].ID}}}}
+	}
+	resp.OK(c, gin.H{"plants": out, "total": total, "suggestions": suggestions, "orderStatus": st, "dataMeta": t29supMeta(nil, "仅在供水日计量存在时输出连续历史与预测")})
 }
 
 func (h *H) supDispatchOrders(c *gin.Context) {

@@ -37,6 +37,41 @@ type SupDailyMeter struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
+// SupDmaDailyMeter stores measured DMA water balance and MNF history.
+type SupDmaDailyMeter struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	DmaID          uint      `gorm:"uniqueIndex:idx_sup_dma_date;index" json:"dmaId"`
+	PlantID        uint      `gorm:"index" json:"plantId"`
+	OrgPath        string    `gorm:"size:128;index" json:"orgPath"`
+	StatDate       string    `gorm:"size:10;uniqueIndex:idx_sup_dma_date;index" json:"statDate"`
+	SupplyM3       float64   `json:"supplyM3"`
+	SalesM3        float64   `json:"salesM3"`
+	FreeAuthM3     float64   `json:"freeAuthM3"`
+	ApparentLossM3 float64   `json:"apparentLossM3"`
+	RealLossM3     float64   `json:"realLossM3"`
+	NrwPct         float64   `json:"nrwPct"`
+	RwlPct         float64   `json:"rwlPct"`
+	CorrTotalPct   float64   `json:"corrTotalPct"`
+	RblPct         float64   `json:"rblPct"`
+	CjjGrade       string    `gorm:"size:16" json:"cjjGrade"`
+	MnfM3h         float64   `json:"mnfM3h"`
+	NightLegitM3h  float64   `json:"nightLegitM3h"`
+	NetLeakM3h     float64   `json:"netLeakM3h"`
+	MnfLimitM3h    float64   `json:"mnfLimitM3h"`
+	MnfOver        bool      `json:"mnfOver"`
+	LeakPerKmDay   float64   `json:"leakPerKmDay"`
+	Ili            float64   `json:"ili"`
+	NoiseSensors   int       `json:"noiseSensors"`
+	NoiseSuspects  int       `json:"noiseSuspects"`
+	PressMPa       float64   `json:"pressMPa"`
+	PressOk        bool      `json:"pressOk"`
+	Source         string    `gorm:"size:24" json:"source"`
+	IsDemo         bool      `json:"isDemo"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+func (SupDmaDailyMeter) TableName() string { return "sup_dma_daily_meters" }
+
 func (SupDailyMeter) TableName() string { return "sup_daily_meters" }
 
 type supPointLatestRecord struct {
@@ -65,7 +100,7 @@ func PolishSupplyDemoData(db *gorm.DB) error {
 	if db == nil {
 		return fmt.Errorf("nil database")
 	}
-	if err := db.AutoMigrate(&SupDailyMeter{}); err != nil {
+	if err := db.AutoMigrate(&SupDailyMeter{}, &SupDmaDailyMeter{}); err != nil {
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -77,6 +112,9 @@ func PolishSupplyDemoData(db *gorm.DB) error {
 			return nil
 		}
 		if err := polishSupplyDailyMeters(tx, plants); err != nil {
+			return err
+		}
+		if err := polishSupplyDmaMeters(tx); err != nil {
 			return err
 		}
 		if err := polishSupplyIotTelemetry(tx, plants); err != nil {
@@ -181,6 +219,78 @@ func polishSupplyDailyMeters(tx *gorm.DB, plants []SupPlant) error {
 		Columns:   []clause.Column{{Name: "plant_id"}, {Name: "stat_date"}},
 		UpdateAll: true,
 	}).CreateInBatches(rows, 200).Error
+}
+
+func polishSupplyDmaMeters(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&SupDma{}) {
+		return nil
+	}
+	var dmas []SupDma
+	if err := tx.Order("id").Find(&dmas).Error; err != nil {
+		return err
+	}
+	if len(dmas) == 0 {
+		return nil
+	}
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	rows := make([]SupDmaDailyMeter, 0, len(dmas)*30)
+	for _, d := range dmas {
+		baseSupply := math.Max(d.Legit*1.13, 260)
+		baseNRW := 8.0 + float64(d.ID%5)*0.55
+		if strings.Contains(d.OrgPath, "/2/") || strings.Contains(strings.ToLower(d.Name), "姑苏") || strings.Contains(strings.ToLower(d.Name), "相城") {
+			baseNRW = 11.2 + float64(d.ID%4)*0.8
+		}
+		if strings.Contains(d.OrgPath, "/3/") {
+			baseNRW = 6.2 + float64(d.ID%4)*0.65
+		}
+		for i := 30; i >= 1; i-- {
+			dt := today.AddDate(0, 0, -i)
+			trend := float64(i) / 30.0
+			nrw := math.Max(5.8, baseNRW-0.75*(1-trend)+0.25*math.Sin(float64(dt.YearDay())+float64(d.ID)))
+			supply := baseSupply * (1 + 0.035*math.Sin(float64(dt.YearDay())*0.4+float64(d.ID)))
+			sales := supply * (1 - nrw/100)
+			loss := math.Max(0, supply-sales)
+			apparent := loss * 0.28
+			real := math.Max(0, loss-apparent)
+			rbl := nrw - 2.4
+			grade := "一级"
+			if rbl > 12 {
+				grade = "超标"
+			} else if rbl > 10 {
+				grade = "二级"
+			}
+			old := d.ID%11 == 0 || (d.ID%13 == 0)
+			mnf := 14 + float64(d.ID%8)*1.8
+			if old {
+				mnf += 12 + float64(d.ID%5)
+			}
+			legit := math.Max(3.2, d.Legit/24*0.12)
+			net := math.Max(0, mnf-legit)
+			limit := math.Max(18, mnf*0.82)
+			row := SupDmaDailyMeter{DmaID: d.ID, PlantID: d.PlantID, OrgPath: d.OrgPath, StatDate: dt.Format("2006-01-02"), SupplyM3: supply, SalesM3: sales, FreeAuthM3: loss * 0.08, ApparentLossM3: apparent, RealLossM3: real, NrwPct: nrw, RwlPct: nrw, CorrTotalPct: 2.4, RblPct: rbl, CjjGrade: grade, MnfM3h: mnf, NightLegitM3h: legit, NetLeakM3h: net, MnfLimitM3h: limit, MnfOver: mnf > limit, LeakPerKmDay: real / math.Max(1, d.PipeKm), Ili: 1.3 + float64(d.ID%6)*0.1, NoiseSensors: 4 + int(d.ID%4), NoiseSuspects: 0, PressMPa: math.Max(.22, d.Press), PressOk: d.Press >= .2 || d.Press == 0, Source: "mqtt_meter", IsDemo: true, UpdatedAt: now}
+			if old {
+				row.NoiseSuspects = 1 + int(d.ID%3)
+			}
+			rows = append(rows, row)
+		}
+	}
+	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "dma_id"}, {Name: "stat_date"}}, UpdateAll: true}).CreateInBatches(rows, 200).Error
+}
+
+func supLoadDmaDailyMeters(db *gorm.DB, plantIDs []uint, days int) []SupDmaDailyMeter {
+	if db == nil || len(plantIDs) == 0 || !db.Migrator().HasTable(&SupDmaDailyMeter{}) {
+		return nil
+	}
+	if days <= 0 {
+		days = 30
+	}
+	var rows []SupDmaDailyMeter
+	cutoff := time.Now().AddDate(0, 0, -(days + 1)).Format("2006-01-02")
+	if db.Where("plant_id IN ? AND stat_date >= ?", plantIDs, cutoff).Order("stat_date ASC, dma_id ASC").Find(&rows).Error != nil {
+		return nil
+	}
+	return rows
 }
 
 func polishSupplyIotTelemetry(tx *gorm.DB, plants []SupPlant) error {
@@ -291,9 +401,25 @@ func polishSupplyIotTelemetry(tx *gorm.DB, plants []SupPlant) error {
 	if err := tx.Order("id").Find(&qps).Error; err == nil {
 		for _, q := range qps {
 			clMin := supClMin(q.Kind)
-			cl := math.Max(clMin+0.26, q.Cl)
+			cl := q.Cl
+			switch q.Kind {
+			case "factory":
+				cl = 0.58 + float64(q.ID%9)*0.03
+			case "network":
+				cl = 0.30 + float64(q.ID%8)*0.03
+			case "tap":
+				cl = 0.14 + float64(q.ID%8)*0.025
+			default:
+				cl = math.Max(clMin+0.26, q.Cl)
+			}
 			turb := q.Turb
-			if turb <= 0 || turb > 0.45 {
+			if q.Kind == "factory" {
+				turb = 0.08 + float64(q.ID%5)*0.02
+			} else if q.Kind == "network" {
+				turb = 0.15 + float64(q.ID%7)*0.03
+			} else if q.Kind == "tap" {
+				turb = 0.18 + float64(q.ID%9)*0.03
+			} else if turb <= 0 || turb > 0.45 {
 				turb = 0.14 + float64(q.ID%5)*0.03
 			}
 			ph := q.PH
@@ -315,25 +441,80 @@ func polishSupplyIotTelemetry(tx *gorm.DB, plants []SupPlant) error {
 	if err := tx.Order("id").Find(&phs).Error; err == nil {
 		for _, p := range phs {
 			statusVal := 1.0
-			if p.ID%29 == 0 {
-				statusVal = 0.0
+			if p.ID%60 == 15 {
+				statusVal = 3
+			}
+			if p.ID%60 == 0 {
+				statusVal = 0
+			}
+			if p.ID%17 == 0 {
+				statusVal = 2
 			}
 			volDay := 420.0 + float64(p.ID%7)*85.0
-			kwhDay := supR(volDay*(0.19+float64(p.ID%4)*0.012), 1)
+			unit := 0.168 + float64(p.ID%10)*0.01
+			kwhDay := supR(volDay*unit, 1)
+			flow := 25 + float64(p.ID%44)
+			head := 36 + float64(p.ID%17)
 			assets = append(assets, demoAsset{
 				plantID: p.PlantID, targetType: "sup_pumphouse", targetID: p.ID, name: p.Name + "二供PLC", lng: p.Lng, lat: p.Lat,
 				props: map[string]float64{
-					"level":      supR(72+float64(p.ID%5)*3.0, 1),
-					"cl":         supR(0.32+float64(p.ID%4)*0.05, 2),
-					"turb":       supR(0.18+float64(p.ID%4)*0.04, 3),
-					"out_press":  supR(0.46+float64(p.ID%4)*0.03, 3),
-					"in_press":   supR(0.24+float64(p.ID%4)*0.02, 3),
-					"door":       0,
-					"status":     statusVal,
+					"level": supR(72+float64(p.ID%5)*3.0, 1),
+					"cl": supR(func() float64 {
+						if p.ID%23 == 0 {
+							return 0.04
+						}
+						return 0.24 + float64(p.ID%9)*0.04
+					}(), 2),
+					"turb":      supR(0.18+float64(p.ID%4)*0.04, 3),
+					"out_press": supR(0.46+float64(p.ID%4)*0.03, 3),
+					"in_press":  supR(0.24+float64(p.ID%4)*0.02, 3),
+					"door": func() float64 {
+						if p.ID%29 == 0 || p.ID%31 == 0 {
+							return 1
+						}
+						return 0
+					}(),
+					"status": statusVal,
+					"pumps_on": func() float64 {
+						if statusVal == 3 {
+							return 1
+						}
+						if statusVal == 2 {
+							return 0
+						}
+						return 2 + float64(p.ID%2)
+					}(),
+					"pumps_fault": func() float64 {
+						if statusVal == 3 {
+							return 1
+						}
+						return 0
+					}(),
+					"flow_m3h": flow, "head_m": head, "flood": 0, "smoke": 0,
 					"kwh_day":    kwhDay,
 					"volume_day": volDay,
 				},
 			})
+		}
+	}
+	var rural []SupRuralStation
+	if err := tx.Order("id").Find(&rural).Error; err == nil {
+		for _, st := range rural {
+			if st.ID%32 == 0 {
+				continue
+			}
+			input := math.Max(1, st.DesignM3d*0.74)
+			lossPct := 5.5 + float64(st.ID%5)*0.8
+			if st.ID%17 == 0 || st.ID%19 == 0 {
+				lossPct = 11.5 + float64(st.ID%3)*0.65
+			}
+			cl := 0.18 + float64(st.ID%9)*0.03
+			if st.ID%12 == 0 {
+				cl = 0.04
+			}
+			assets = append(assets, demoAsset{plantID: st.PlantID, targetType: "sup_rural_station", targetID: st.ID, name: st.Name + "远传站", lng: st.Lng, lat: st.Lat, props: map[string]float64{
+				"press": supR(0.21+float64(st.ID%14)*0.01, 3), "flow": supR(math.Max(0.5, st.DesignM3d/24*0.72), 1), "cl": supR(cl, 2), "turb": supR(0.16+float64(st.ID%10)*0.04, 2), "input_m3_day": supR(input, 1), "output_m3_day": supR(input*(1-lossPct/100), 1), "disinfection_status": 1, "dose": supR(0.45+float64(st.ID%9)*0.05, 2),
+			}})
 		}
 	}
 
