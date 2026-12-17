@@ -140,7 +140,113 @@ func (h *H) supOverview(c *gin.Context) {
 	for k, v := range (gin.H{"plants": len(plants), "sources": len(sources), "capacity": capSum, "flowNow": t29supSumDMA(latest, true), "qualityRate": t29supRatio(float64(qOK)*100, float64(qKnown), 1), "qualityKnown": qKnown, "pumphouses": len(phs), "dmas": len(dmas), "pipeKm": pipeKm, "users": users, "leakOpen": pending}) {
 		kpi[k] = v
 	}
-	resp.OK(c, gin.H{"scope": gin.H{"org": sc.Org.Name, "type": sc.Org.Type, "groupBy": supGroupLabel(sc.Org)}, "kpi": kpi, "byUnit": []gin.H{}, "trend": []gin.H{}, "hourly": t29supHistory(24, "today", "yesterday"), "points": points, "dmaPoints": dmaPoints, "alarms": []supAlarm{}, "dataMeta": t29supDmaMeta(latest, "实时量仅认有效 MQTT；日计量及测点时数历史缺失，考核指标不出数")})
+	byUnit := []gin.H{}
+	trend := []gin.H{}
+	dataNote := "实时量仅认有效 MQTT；日计量及测点时数历史缺失，考核指标不出数"
+	if meters := supLoadDailyMeters(h.DB, sc.PlantIDs, 30); len(meters) > 0 {
+		byDate := map[string]*struct{ sup, sal float64 }{}
+		dates := []string{}
+		latestDate := ""
+		for _, m := range meters {
+			if m.StatDate > latestDate {
+				latestDate = m.StatDate
+			}
+			agg := byDate[m.StatDate]
+			if agg == nil {
+				agg = &struct{ sup, sal float64 }{}
+				byDate[m.StatDate] = agg
+				dates = append(dates, m.StatDate)
+			}
+			agg.sup += m.SupplyWanM3
+			agg.sal += m.SalesWanM3
+		}
+		for _, dt := range dates {
+			agg := byDate[dt]
+			var nrw any
+			if agg.sup > 0 {
+				nrw = supR((agg.sup-agg.sal)/agg.sup*100, 2)
+			}
+			trend = append(trend, gin.H{"date": dt, "supply": supR(agg.sup, 2), "sales": supR(agg.sal, 2), "nrw": nrw})
+		}
+		var ySup, ySal float64
+		var pOk, pTot int
+		regions := supRegionNameMap(h.DB)
+		regAgg := map[string]*struct {
+			id       uint
+			name     string
+			sup, sal float64
+			cap      float64
+		}{}
+		plantCap := map[uint]float64{}
+		for _, p := range plants {
+			plantCap[p.PlantID] += p.Capacity
+		}
+		regOrder := []string{}
+		for _, m := range meters {
+			if m.StatDate != latestDate {
+				continue
+			}
+			ySup += m.SupplyWanM3
+			ySal += m.SalesWanM3
+			pOk += m.PressOkCount
+			pTot += m.PressTotalCount
+			rid, rname := supMatchRegion(m.OrgPath, regions)
+			ra := regAgg[rname]
+			if ra == nil {
+				ra = &struct {
+					id       uint
+					name     string
+					sup, sal float64
+					cap      float64
+				}{id: rid, name: rname}
+				regAgg[rname] = ra
+				regOrder = append(regOrder, rname)
+			}
+			ra.sup += m.SupplyWanM3
+			ra.sal += m.SalesWanM3
+			ra.cap += plantCap[m.PlantID]
+		}
+		if ySup > 0 {
+			kpi["supplyY"] = supR(ySup, 2)
+			kpi["salesY"] = supR(ySal, 2)
+			kpi["nrw"] = supR((ySup-ySal)/ySup*100, 2)
+			if capSum > 0 {
+				kpi["loadRate"] = supR(ySup/capSum*100, 1)
+			}
+		}
+		if pTot > 0 {
+			kpi["pressRate"] = supR(float64(pOk)/float64(pTot)*100, 1)
+		}
+		if len(phs) > 0 {
+			phRead := t29supPumphouseReadings(h.DB, sc.PlantIDs, phs, now)
+			running := 0
+			knownPh := 0
+			for _, ph := range phs {
+				if v, ok := phRead[ph.ID]["status"].Value.(float64); ok {
+					knownPh++
+					if v > 0 {
+						running++
+					}
+				}
+			}
+			if knownPh > 0 {
+				kpi["phRunning"] = running
+			}
+		}
+		for _, rname := range regOrder {
+			ra := regAgg[rname]
+			var nrw, load any
+			if ra.sup > 0 {
+				nrw = supR((ra.sup-ra.sal)/ra.sup*100, 2)
+			}
+			if ra.cap > 0 {
+				load = supR(ra.sup/ra.cap*100, 1)
+			}
+			byUnit = append(byUnit, gin.H{"id": ra.id, "regionId": ra.id, "name": ra.name, "supply": supR(ra.sup, 2), "sales": supR(ra.sal, 2), "nrw": nrw, "loadRate": load})
+		}
+		dataNote = "实时量来自有效 MQTT 绑定；日供售水与压力合格率来自供水日计量台账（含演示校准口径）"
+	}
+	resp.OK(c, gin.H{"scope": gin.H{"org": sc.Org.Name, "type": sc.Org.Type, "groupBy": supGroupLabel(sc.Org)}, "kpi": kpi, "byUnit": byUnit, "trend": trend, "hourly": t29supHistory(24, "today", "yesterday"), "points": points, "dmaPoints": dmaPoints, "alarms": []supAlarm{}, "dataMeta": t29supDmaMeta(latest, dataNote)})
 }
 
 func supPlantNow(p SupPlant, t time.Time) (turb, cl, ph, press, tank float64) {

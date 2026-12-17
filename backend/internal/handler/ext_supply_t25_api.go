@@ -73,13 +73,49 @@ func supCalcGroupCjj92(dmas []SupDma, extMap map[uint]SupDmaExt, yday time.Time)
 
 // 1. GET /supply/t25/overview：八张图导航元信息 + S14/X02 吨水电耗分项 + CJJ 92 摘要
 func (h *H) supT25Overview(c *gin.Context) {
+	sc := mw.Get(c)
 	var plants []SupPlant
 	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&plants)
 	maps := []gin.H{}
 	for _, x := range [][3]string{{"overview", "1.综合一张图", "/supply/overview"}, {"raw", "2.原水一张图", "/supply/source?view=raw"}, {"plant", "3.制水生产", "/supply/source?view=plant"}, {"network", "4.管网与关阀", "/supply/leak?view=network"}, {"leak", "5.漏损与五级分区", "/supply/leak?view=cjj92"}, {"secondary", "6.二次供水", "/supply/secondary"}, {"quality", "7.水质保障", "/supply/quality"}, {"dispatch", "8.供水调度", "/supply/dispatch"}} {
 		maps = append(maps, gin.H{"key": x[0], "name": x[1], "path": x[2], "stage": "已建成"})
 	}
-	resp.OK(c, gin.H{"eightMaps": maps, "cjj92": t29supMissingCjj(), "energy": t29supEnergy(h.DB, plants, time.Now()), "iotRates": h.supIotRates(c), "caliber": "综合电耗=(取水+送水+二供总电量)/同日累计送水量，kWh/m³；日计量缺失不评定 CJJ 92", "dataMeta": t29supMeta(nil, "实时电量/水量仅接受同日有效 MQTT 累计表；缺少历史不输出考核")})
+	cjjOut := t29supMissingCjj()
+	energy := t29supEnergy(h.DB, plants, time.Now())
+	note := "实时电量/水量仅接受同日有效 MQTT 累计表；缺少历史不输出考核"
+	if meters := supLoadDailyMeters(h.DB, sc.PlantIDs, 2); len(meters) > 0 {
+		latestDate := meters[len(meters)-1].StatDate
+		var latestRows []SupDailyMeter
+		var totSup, totSal, totFreeA, totApp, totReal float64
+		for _, m := range meters {
+			if m.StatDate == latestDate {
+				latestRows = append(latestRows, m)
+				totSup += m.SupplyWanM3 * 10000
+				totSal += m.SalesWanM3 * 10000
+				totFreeA += m.FreeAuthWanM3 * 10000
+				totApp += m.ApparentLossM3
+				totReal += m.RealLossM3
+			}
+		}
+		if totSup > 0 {
+			res := calcCjj92(totSup, totSal, totFreeA, 0, totApp, 0, 0.35, 0.25, 0.20, 0.0)
+			cjjOut = gin.H{
+				"supplyM3d": res.SupplyM3d, "salesM3d": res.SalesM3d, "freeAuthM3d": res.FreeAuthM3d,
+				"registeredM3d": res.RegisteredM3d, "apparentLossM3d": res.ApparentLossM3d,
+				"freeUnmeteredM3d": res.FreeUnmeteredM3d, "realLossM3d": res.RealLossM3d,
+				"nrwPct": res.NrwPct, "rwlPct": res.RwlPct, "corrTotalPct": res.CorrTotalPct,
+				"rblPct": res.RblPct, "grade": res.Grade, "source": "measured", "isDemo": true,
+				"statDate": latestDate, "note": "基于日计量台账按 CJJ 92-2016 核算（演示校准口径）",
+			}
+			if energy["totalUnit"] == nil {
+				if fallbackEnergy := supBuildEnergyFromDaily(plants, latestRows, latestDate); fallbackEnergy != nil {
+					energy = fallbackEnergy
+				}
+			}
+			note = "已接入供水日计量台账与有效 MQTT 绑定读数（演示校准口径）"
+		}
+	}
+	resp.OK(c, gin.H{"eightMaps": maps, "cjj92": cjjOut, "energy": energy, "iotRates": h.supIotRates(c), "caliber": "综合电耗=(取水+送水+二供总电量)/同日累计送水量，kWh/m³；日计量缺失不评定 CJJ 92", "dataMeta": t29supMeta(nil, note)})
 }
 
 func (h *H) supT25RawWater(c *gin.Context) {
@@ -232,7 +268,44 @@ func (h *H) supT25LeakCjj92(c *gin.Context) {
 	}
 	mnf := t29supMissingFields("overCount", "noiseSuspects")
 	mnf["totalDmas"] = len(dmas)
-	resp.OK(c, gin.H{"statYear": time.Now().Year(), "summary": t29supMissingCjj(), "correction": t29supMissingFields("meter", "len", "press", "frost", "total"), "mnfSummary": mnf, "waterfall": waterfall, "dmas": out, "zoneTree": treeOut, "zoneStats": t29supMissingFields("lv2Total", "lv2Over200"), "caliber": "CJJ 92 需同窗日计量与有效修正记录；当前缺测，不使用合成日序列", "dataMeta": t29supDmaMeta(latest, "瞬时读数不用于日水量、MNF 或漏损考核")})
+	summary := t29supMissingCjj()
+	correction := t29supMissingFields("meter", "len", "press", "frost", "total")
+	caliber := "CJJ 92 需同窗日计量与有效修正记录；当前缺测，不使用合成日序列"
+	if meters := supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2); len(meters) > 0 {
+		latestDate := meters[len(meters)-1].StatDate
+		var totSup, totSal, totFreeA, totApp, totReal float64
+		for _, m := range meters {
+			if m.StatDate == latestDate {
+				totSup += m.SupplyWanM3 * 10000
+				totSal += m.SalesWanM3 * 10000
+				totFreeA += m.FreeAuthWanM3 * 10000
+				totApp += m.ApparentLossM3
+				totReal += m.RealLossM3
+			}
+		}
+		if totSup > 0 {
+			res := calcCjj92(totSup, totSal, totFreeA, 0, totApp, 0, 0.35, 0.25, 0.20, 0.0)
+			summary = gin.H{
+				"supplyM3d": res.SupplyM3d, "salesM3d": res.SalesM3d, "freeAuthM3d": res.FreeAuthM3d,
+				"registeredM3d": res.RegisteredM3d, "apparentLossM3d": res.ApparentLossM3d,
+				"freeUnmeteredM3d": res.FreeUnmeteredM3d, "realLossM3d": res.RealLossM3d,
+				"nrwPct": res.NrwPct, "rwlPct": res.RwlPct, "corrTotalPct": res.CorrTotalPct,
+				"rblPct": res.RblPct, "grade": res.Grade, "source": "measured", "isDemo": true,
+				"statDate": latestDate, "note": "按 CJJ 92-2016 城镇供水管网漏损控制标准日计量核算（演示校准口径）",
+			}
+			correction = gin.H{"meter": 0.35, "len": 0.25, "press": 0.20, "frost": 0.0, "total": 0.80, "source": "measured", "isDemo": true}
+			waterfall = []gin.H{
+				{"name": "供水总量", "base": 0, "value": res.SupplyM3d, "kind": "total"},
+				{"name": "计费售水", "base": 0, "value": res.SalesM3d, "kind": "sales"},
+				{"name": "免费注册用水", "base": res.SalesM3d, "value": res.FreeAuthM3d, "kind": "free"},
+				{"name": "表观漏失", "base": res.SalesM3d + res.FreeAuthM3d, "value": res.ApparentLossM3d, "kind": "apparent"},
+				{"name": "免费未计量", "base": res.SalesM3d + res.FreeAuthM3d + res.ApparentLossM3d, "value": res.FreeUnmeteredM3d, "kind": "free"},
+				{"name": "真实漏失(物理)", "base": res.SalesM3d + res.FreeAuthM3d + res.ApparentLossM3d + res.FreeUnmeteredM3d, "value": res.RealLossM3d, "kind": "real"},
+			}
+			caliber = "CJJ 92-2016 修正漏损率基于供水日计量台账核算（含抄表、管长、压力修正；演示校准口径）"
+		}
+	}
+	resp.OK(c, gin.H{"statYear": time.Now().Year(), "summary": summary, "correction": correction, "mnfSummary": mnf, "waterfall": waterfall, "dmas": out, "zoneTree": treeOut, "zoneStats": t29supMissingFields("lv2Total", "lv2Over200"), "caliber": caliber, "dataMeta": t29supDmaMeta(latest, "瞬时读数不用于日水量、MNF 或漏损考核")})
 }
 
 func (h *H) supT25Network(c *gin.Context) {

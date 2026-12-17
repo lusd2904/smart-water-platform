@@ -39,6 +39,11 @@ func main() {
 		if err := handler.PolishCockpitDemoData(g); err != nil {
 			log.Fatalf("驾驶舱演示数据校准失败: %v", err)
 		}
+		if err := handler.PolishSupplyDemoData(g); err != nil {
+			log.Printf("供水演示数据校准失败: %v", err)
+		} else {
+			handler.StartSupplyDemoHeartbeat(g)
+		}
 	}
 	r := gin.New()
 	// 只信任本机与私有网段（Docker 内网的 nginx）转发的客户端 IP，防止伪造 X-Forwarded-For 绕过 /api/open 限流；可用 SW_TRUSTED_PROXIES 覆盖（逗号分隔）
