@@ -1,9 +1,10 @@
 import { PlantDetail } from '../shared/P5Plant'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api, http } from '../../../api'
 import { useApp } from '../../../ctx'
 import { DataTable, Pager, Drawer, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDropdown, HudDeepLink, Icon } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDropdown, HudDeepLink, Icon, deepLink } from '../../../components/hud'
 import { LEG } from '../shared/common'
 import { WwTop, Loading, Empty } from '../shared/hud'
 import { eqApi } from './api'
@@ -140,10 +141,76 @@ function HealthTierLegend() {
 }
 const tfmt = s => s ? new Date(s).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '--'
 const KIND_C = { 维修: 'orange', 大修: 'red', 保养: 'blue', 巡检: 'green' }
+const TAB_NUM = { fontVariantNumeric: 'tabular-nums' }
+const QUICK_FILTERS = [
+  { k: 'all', t: '全部', icon: 'list' },
+  { k: 'abnormal', t: '故障与低健康(<70)', icon: 'alert' },
+  { k: 'critical', t: '关键设备', icon: 'shield' },
+]
+const isFiniteNum = v => v != null && v !== '' && Number.isFinite(Number(v))
+const isAbnormalDevice = r => r?.status === 'fault' || (isFiniteNum(r?.health) && Number(r.health) < 70)
+const equipLinkParams = d => ({
+  id: d?.id,
+  plantId: d?.plantId,
+  device: d?.code || d?.name,
+  kw: d?.code || d?.name,
+})
+const workLinkParams = d => ({
+  plantId: d?.plantId,
+  device: d?.code ? `${d.name}（${d.code}）` : d?.name,
+  deviceId: d?.id,
+  code: d?.code,
+  kind: 'workorder',
+})
+function resolveAlertReason(r, phmItem) {
+  const reasons = []
+  if (r?.status === 'fault') reasons.push('设备故障')
+  else if (r?.status === 'maintain') reasons.push('检修维护中')
+  if (isFiniteNum(r?.health)) {
+    const h = Number(r.health)
+    if (h < 70) reasons.push(`健康度红危(${h.toFixed(1)}<70)`)
+    else if (h < 85) reasons.push(`健康度橙警(${h.toFixed(1)})`)
+  }
+  if (phmItem) {
+    if (phmItem.zone === 'D' || phmItem.zone === 'C') {
+      const cur = isFiniteNum(phmItem.current) ? ` ${Number(phmItem.current).toFixed(2)}mm/s` : ''
+      reasons.push(`振动烈度${phmItem.zone}区${cur}`)
+    }
+    if (isFiniteNum(phmItem.daysToTrip) && Number(phmItem.daysToTrip) >= 0 && Number(phmItem.daysToTrip) < 30 && isFiniteNum(phmItem.rulDays)) {
+      reasons.push(`外推${fmt(phmItem.rulDays, 1)}天触及停机阈值`)
+    }
+  }
+  return reasons.length ? reasons.join('；') : '--'
+}
+const csvCell = v => {
+  if (v == null || v === '') return '--'
+  if (typeof v === 'number' && !Number.isFinite(v)) return '--'
+  const text = String(v).trim()
+  return text === '' ? '--' : text
+}
+const csvNum = (v, digits = 1) => (isFiniteNum(v) ? Number(v).toFixed(digits) : '--')
+function downloadEquipmentCsv(filename, headers, rows) {
+  const esc = v => {
+    const text = csvCell(v)
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  }
+  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function HBar({ v }) {
-  return <span className="eq-hbar"><i><b style={{ width: `${Math.max(0, Math.min(100, v || 0))}%`, background: hColor(v) }} /></i>
-    <span className="num" style={{ color: hColor(v) }}>{fmt(v, 1)}</span></span>
+  const valid = isFiniteNum(v)
+  const pct = valid ? Math.max(0, Math.min(100, Number(v))) : 0
+  return <span className="eq-hbar"><i><b style={{ width: `${pct}%`, background: hColor(v) }} /></i>
+    <span className="num" style={{ color: valid ? hColor(v) : '#7f9bb8', ...TAB_NUM }}>{valid ? fmt(v, 1) : '--'}</span></span>
 }
 
 // 页签：设备台账/PHM | 备品备件 | 巡检管理
@@ -163,50 +230,233 @@ export default function Equipment() {
   </div>
 }
 
-const F0 = { station_type: '', category: '', status: '', critical: false, keyword: '', sort: '' }
+const F0 = { station_type: '', category: '', status: '', critical: false, sort: '' }
 
 function Ledger() {
   const { ver } = useApp()
+  const go = useNavigate(), { pathname } = useLocation()
   const [stats, setStats] = useState(null)
   const [crit, setCrit] = useState({})
   const [plants, setPlants] = useState({})
+  const [unitsById, setUnitsById] = useState({})
   const [f, setF] = useState(F0)
+  const [quick, setQuick] = useState('all') // all | abnormal | critical
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [list, setList] = useState({ list: null, total: 0 })
+  const [catalog, setCatalog] = useState(null)
+  const [catalogFailed, setCatalogFailed] = useState(false)
   const [vibrationProfiles, setVibrationProfiles] = useState({})
+  const [exporting, setExporting] = useState(false)
   const [sel, setSel] = useState(null)
   const [tab, setTab] = useState('health')
   const [rank, setRank] = useState(null)
+  const catalogPromiseRef = useRef(null)
+  const profileCacheRef = useRef({})
+  const verRef = useRef(ver)
+  verRef.current = ver
   const size = 17
 
+  const fetchProfilesForIds = useCallback(async ids => {
+    const uniq = [...new Set((ids || []).filter(id => id != null))]
+    const missing = uniq.filter(id => !(id in profileCacheRef.current))
+    if (!missing.length) return profileCacheRef.current
+    const reqVer = verRef.current
+    const CHUNK = 200
+    for (let i = 0; i < missing.length; i += CHUNK) {
+      const slice = missing.slice(i, i + CHUNK)
+      try {
+        const result = await http.get('/devices/vibration-profiles', { params: { ids: slice.join(',') } })
+        if (verRef.current !== reqVer) return profileCacheRef.current
+        const seen = new Set()
+        for (const profile of [...(result?.unconfigured || []), ...(result?.list || [])]) {
+          if (profile?.deviceId != null) {
+            profileCacheRef.current[profile.deviceId] = profile
+            seen.add(profile.deviceId)
+          }
+        }
+        slice.forEach(id => { if (!seen.has(id)) profileCacheRef.current[id] = null })
+      } catch {
+        // 拉取失败不缓存为 null，便于后续重试
+      }
+    }
+    if (verRef.current === reqVer) setVibrationProfiles({ ...profileCacheRef.current })
+    return profileCacheRef.current
+  }, [])
+
+  const ensureCatalog = useCallback(async () => {
+    if (catalog) return catalog
+    if (catalogPromiseRef.current) return catalogPromiseRef.current
+    const reqVer = verRef.current
+    setCatalogFailed(false)
+    const task = (async () => {
+      try {
+        const PAGE_SIZE = 500
+        const first = await api.devices({ page: 1, size: PAGE_SIZE })
+        const firstList = Array.isArray(first?.list) ? first.list : []
+        const total = Number.isFinite(first?.total) ? first.total : firstList.length
+        let full = firstList
+        if (total > PAGE_SIZE && firstList.length) {
+          const totalPgs = Math.ceil(total / PAGE_SIZE)
+          const rest = await Promise.all(
+            Array.from({ length: totalPgs - 1 }, (_, i) => api.devices({ page: i + 2, size: PAGE_SIZE }))
+          )
+          full = [...firstList, ...rest.flatMap(res => (Array.isArray(res?.list) ? res.list : []))]
+        }
+        if (verRef.current === reqVer) setCatalog(full)
+        return full
+      } catch {
+        if (verRef.current === reqVer) setCatalogFailed(true)
+        return null
+      } finally {
+        catalogPromiseRef.current = null
+      }
+    })()
+    catalogPromiseRef.current = task
+    return task
+  }, [catalog])
+
   useEffect(() => {
-    api.deviceStats().then(setStats).catch(() => setStats({ byStatus: [], byCategory: [], lowestHealth: [] }))
-    api.plants().then(ps => setPlants(Object.fromEntries(ps.map(p => [p.id, p.shortName || p.name])))).catch(() => {})
-    setRank(null); eqApi.phmRank(20).then(setRank).catch(() => setRank({ list: [], monitored: 0 }))
-    Promise.all([eqApi.criticalCount(), eqApi.criticalFault()]).then(([a, b]) => setCrit({ total: a.total, fault: b.total })).catch(() => {})
+    let active = true
+    setCatalog(null)
+    setCatalogFailed(false)
+    catalogPromiseRef.current = null
+    profileCacheRef.current = {}
+    setVibrationProfiles({})
+    api.deviceStats().then(d => active && setStats(d)).catch(() => active && setStats({ byStatus: [], byCategory: [], lowestHealth: [] }))
+    api.plants().then(async ps => {
+      if (!active) return
+      const arr = Array.isArray(ps) ? ps : []
+      setPlants(Object.fromEntries(arr.map(p => [p.id, p.shortName || p.name])))
+      const unitPairs = await Promise.all(arr.map(p => api.plantUnits(p.id).then(us => (Array.isArray(us) ? us : us?.list || us?.items || [])).catch(() => [])))
+      if (!active) return
+      const nextUnits = {}
+      unitPairs.flat().forEach(u => { if (u?.id != null) nextUnits[u.id] = u.name || u.stage || '' })
+      setUnitsById(nextUnits)
+    }).catch(() => {})
+    setRank(null); eqApi.phmRank(20).then(d => active && setRank(d)).catch(() => active && setRank({ list: [], monitored: 0 }))
+    Promise.all([eqApi.criticalCount(), eqApi.criticalFault()]).then(([a, b]) => active && setCrit({ total: a.total, fault: b.total })).catch(() => {})
+    return () => { active = false }
   }, [ver])
 
+  const trimmedKw = kw.trim().toLowerCase()
+  const useLocalFilter = quick === 'abnormal' || trimmedKw !== ''
+
   useEffect(() => {
+    if (useLocalFilter && !catalog && !catalogFailed) ensureCatalog()
+  }, [useLocalFilter, catalog, catalogFailed, ensureCatalog])
+
+  const filterDevices = useCallback(rows => {
+    const filtered = (rows || []).filter(r => {
+      if (f.station_type && r.stationType !== f.station_type) return false
+      if (f.category && r.category !== f.category) return false
+      if (f.status && r.status !== f.status) return false
+      if ((quick === 'critical' || f.critical) && !r.critical) return false
+      if (quick === 'abnormal' && !isAbnormalDevice(r)) return false
+      if (trimmedKw) {
+        const hay = [r.name, r.code, plants[r.plantId], r.category, unitsById[r.unitId]].filter(Boolean).join(' ').toLowerCase()
+        if (!hay.includes(trimmedKw)) return false
+      }
+      return true
+    })
+    if (f.sort === 'health') {
+      return [...filtered].sort((a, b) => (isFiniteNum(a.health) ? Number(a.health) : 999) - (isFiniteNum(b.health) ? Number(b.health) : 999))
+    }
+    return filtered
+  }, [f, quick, trimmedKw, plants, unitsById])
+
+  useEffect(() => {
+    if (useLocalFilter) return
+    let active = true
     setList(l => ({ ...l, list: null }))
     const p = { page, size }
-    Object.entries(f).forEach(([k, v]) => { if (v) p[k] = k === 'critical' ? 1 : v })
+    if (f.station_type) p.station_type = f.station_type
+    if (f.category) p.category = f.category
+    if (f.status) p.status = f.status
+    if (quick === 'critical' || f.critical) p.critical = 1
+    if (f.sort) p.sort = f.sort
     api.devices(p).then(async pageData => {
+      if (!active) return
       setList(pageData)
       const ids = (pageData.list || []).map(d => d.id)
-      if (!ids.length) { setVibrationProfiles({}); return }
-      try {
-        const result = await http.get('/devices/vibration-profiles', { params: { ids: ids.join(',') } })
-        const next = {}
-        for (const profile of [...(result?.unconfigured || []), ...(result?.list || [])]) {
-          if (profile?.deviceId != null) next[profile.deviceId] = profile
-        }
-        setVibrationProfiles(next)
-      } catch { setVibrationProfiles({}) }
-    }).catch(() => setList({ list: [], total: 0 }))
-  }, [f, page, ver])
+      if (ids.length) await fetchProfilesForIds(ids)
+    }).catch(() => active && setList({ list: [], total: 0 }))
+    return () => { active = false }
+  }, [useLocalFilter, f, quick, page, ver, fetchProfilesForIds])
 
-  const setFilter = (k, v) => { setPage(1); setF(o => ({ ...o, [k]: v })) }
+  const localSource = catalog || (catalogFailed ? (list.list || []) : null)
+  const localFiltered = useMemo(() => (useLocalFilter && localSource ? filterDevices(localSource) : null), [useLocalFilter, localSource, filterDevices])
+  const localPageRows = useMemo(() => {
+    if (!localFiltered) return null
+    const maxP = Math.max(1, Math.ceil(localFiltered.length / size))
+    const curP = Math.min(page, maxP)
+    return localFiltered.slice((curP - 1) * size, curP * size)
+  }, [localFiltered, page, size])
+
+  useEffect(() => {
+    if (useLocalFilter && localPageRows?.length) {
+      fetchProfilesForIds(localPageRows.map(d => d.id))
+    }
+  }, [useLocalFilter, localPageRows, fetchProfilesForIds])
+
+  const displayRows = useLocalFilter ? localPageRows : list.list
+  const displayTotal = useLocalFilter ? (localFiltered ? localFiltered.length : 0) : list.total
+
+  const setFilter = (k, v) => {
+    setPage(1)
+    setF(o => ({ ...o, [k]: v }))
+    if (k === 'critical') setQuick(v ? 'critical' : 'all')
+  }
+  const onQuickChange = k => {
+    setPage(1)
+    setQuick(k)
+    setF(o => ({ ...o, critical: k === 'critical' }))
+  }
+  const resetFilters = () => {
+    setKw('')
+    setQuick('all')
+    setPage(1)
+    setF(F0)
+  }
+
+  const phmMap = useMemo(() => Object.fromEntries((rank?.list || []).map(r => [r.deviceId, r])), [rank])
+  const abnormalCount = useMemo(() => (catalog ? catalog.filter(isAbnormalDevice).length : null), [catalog])
+
+  const exportCsv = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const full = catalog || await ensureCatalog()
+      const rows = full ? filterDevices(full) : (displayRows || [])
+      const profiles = await fetchProfilesForIds(rows.map(r => r.id))
+      const headers = ['设备编码', '设备名称', '所属厂站', '归属类型', '工艺单元', '设备分类', '振动/点检标准档', '关键设备', '健康度评分', '健康梯次', '累计运行时数(h)', '当前运行/故障状态', '预警原因']
+      const body = rows.map(r => {
+        const std = resolveStandardBadge(r, profiles[r.id])
+        const tier = isFiniteNum(r.health) ? `${healthTier(Number(r.health)).label}(${healthTier(Number(r.health)).range})` : '--'
+        const unitLabel = r.unitId ? (unitsById[r.unitId] || '--') : '--'
+        return [
+          r.code,
+          r.name,
+          plants[r.plantId] || (r.plantId ? `#${r.plantId}` : '--'),
+          ST[r.stationType] || r.stationType,
+          unitLabel,
+          r.category,
+          `${std.badge} · ${std.title}`,
+          r.critical ? '是' : '否',
+          csvNum(r.health, 1),
+          tier,
+          csvNum(r.runHours, 0),
+          STATUS[r.status] || r.status,
+          resolveAlertReason(r, phmMap[r.id]),
+        ]
+      })
+      const quickTag = quick === 'abnormal' ? '故障与低健康' : quick === 'critical' ? '关键设备' : '全量'
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+      downloadEquipmentCsv(`污水厂设备健康态势台账_${quickTag}_${stamp}.csv`, headers, body)
+    } finally {
+      setExporting(false)
+    }
+  }
 
   // 汇总统计
   const agg = useMemo(() => {
@@ -255,23 +505,33 @@ function Ledger() {
 
   const onCatClick = useMemo(() => p => p?.name && setFilter('category', p.name), [])
 
+  const rowBtnStyle = { height: 22, padding: '0 7px', fontSize: 11, borderRadius: 5 }
   const cols = [
-    { k: 'code', t: '设备编码', r: r => <span className="num" style={{ color: 'var(--hud-primary)' }}>{r.code}</span> },
-    { k: 'name', t: '设备名称', r: r => <span title={r.name} className="eq-ell" style={{ maxWidth: 230 }}>{r.name}</span> },
-    { k: 'stationType', t: '归属', r: r => <HudTag c={r.stationType === 'plant' ? 'blue' : r.stationType === 'pump' ? 'orange' : 'green'}>{ST[r.stationType]}</HudTag> },
-    { k: 'plantId', t: '所属厂站', r: r => plants[r.plantId] || r.plantId },
+    { k: 'code', t: '设备编码', r: r => <span className="num" style={{ color: 'var(--hud-primary)', ...TAB_NUM }}>{r.code || '--'}</span> },
+    { k: 'name', t: '设备名称', r: r => <span title={r.name} className="eq-ell" style={{ maxWidth: 210 }}>{r.name || '--'}</span> },
+    { k: 'stationType', t: '归属', r: r => <HudTag c={r.stationType === 'plant' ? 'blue' : r.stationType === 'pump' ? 'orange' : 'green'}>{ST[r.stationType] || '--'}</HudTag> },
+    { k: 'plantId', t: '所属厂站', r: r => plants[r.plantId] || r.plantId || '--' },
     { k: 'category', t: '类别' },
-    { k: 'powerKw', t: '功率kW', r: r => <span className="num">{fmt(r.powerKw, 1)}</span> },
-    { k: 'vibrationProfile', t: '振动 / 点检标准', w: 250, r: r => {
+    { k: 'powerKw', t: '功率kW', r: r => <span className="num" style={TAB_NUM}>{isFiniteNum(r.powerKw) ? fmt(r.powerKw, 1) : '--'}</span> },
+    { k: 'runHours', t: '运行(h)', r: r => <span className="num" style={TAB_NUM}>{isFiniteNum(r.runHours) ? fmt(r.runHours, 0) : '--'}</span> },
+    { k: 'vibrationProfile', t: '振动 / 点检标准', w: 235, r: r => {
       const s = resolveStandardBadge(r, vibrationProfiles[r.id])
       return <span title={s.tooltip}>
         <HudTag c={s.tag}>{s.badge}</HudTag> <span>{s.title}</span><br/><small className="t-muted">{s.sub}</small>
       </span>
     } },
-    { k: 'installYear', t: '投运', r: r => <span className="num">{r.installYear}</span> },
+    { k: 'installYear', t: '投运', r: r => <span className="num" style={TAB_NUM}>{isFiniteNum(r.installYear) ? r.installYear : '--'}</span> },
     { k: 'critical', t: '关键', r: r => r.critical ? <HudTag c="red">关键</HudTag> : <span className="t-muted">--</span> },
     { k: 'status', t: '状态', r: r => stTag(r.status) },
     { k: 'health', t: '健康度', r: r => <HBar v={r.health} /> },
+    { k: 'ops', t: '维保直达', w: 112, r: r => (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={e => e.stopPropagation()}>
+        <button type="button" className="hud-btn ghost sm" style={rowBtnStyle} title="跳转业务系统查看设备台账"
+          onClick={() => go(deepLink('/biz/equip', equipLinkParams(r), pathname))}>台账</button>
+        <button type="button" className="hud-btn sm" style={rowBtnStyle} title="携厂站与设备信息一键发起维保工单"
+          onClick={() => go(deepLink('/biz/work', workLinkParams(r), pathname))}>报修</button>
+      </span>
+    ) },
   ]
 
   const typeItems = [{ k: '', t: '全部归属' }, ...Object.entries(ST).map(([k, t]) => ({ k, t }))]
@@ -303,26 +563,50 @@ function Ledger() {
       {!stats ? <div className="hud-skel" style={{ flex: 1 }} /> : catOpt ? <HudChart option={catOpt} onClick={onCatClick} /> : <Empty text="暂无设备类别" />}
     </HudPanel>
 
-    <HudPanel className="eq-mid" title="设备台账" icon="list" ext={<span>点击行查看详情 · 预测性维护</span>}
-      bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 12px' }}>
-      <div className="eq-bar">
+    <HudPanel className="eq-mid" title="设备台账" icon="list" ext={
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+        <span>共 <b className="num" style={{ color: '#f1f5f9', ...TAB_NUM }}>{fmt(displayTotal, 0)}</b> 台 · 点击行看详情</span>
+        <button type="button" className="hud-btn ghost sm" disabled={exporting} onClick={exportCsv} title="导出当前筛选结果 UTF-8 BOM CSV 台账">
+          <Icon n="file" s={13} />{exporting ? '导出中…' : '导出 CSV'}
+        </button>
+      </span>
+    }
+      bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 12px' }}>
+      <div className="eq-bar" style={{ flexWrap: 'wrap', gap: 6 }}>
+        {QUICK_FILTERS.map(q => {
+          const badge = q.k === 'abnormal' && abnormalCount != null ? abnormalCount
+            : q.k === 'critical' && crit.total != null ? crit.total
+            : q.k === 'all' && agg?.total != null ? agg.total : null
+          return <button key={q.k} type="button" className={'hud-pill' + (quick === q.k ? ' active' : '')}
+            style={q.k === 'abnormal' && quick === q.k ? { borderColor: 'rgba(248,113,113,.65)', color: '#fecaca' } : undefined}
+            onClick={() => onQuickChange(q.k)}>
+            <Icon n={q.icon} s={13} c={q.k === 'abnormal' ? '#f87171' : undefined} />
+            {q.t}
+            {badge != null && <span className="num" style={{ opacity: .82, fontSize: 11, ...TAB_NUM }}>({fmt(badge, 0)})</span>}
+          </button>
+        })}
+        <input className="eq-ipt" style={{ width: 200, marginLeft: 'auto' }} placeholder="按设备名称 / 编码搜索" value={kw}
+          onChange={e => { setKw(e.target.value); setPage(1) }}
+          onKeyDown={e => { if (e.key === 'Enter') { setPage(1); if (!catalog) ensureCatalog() } }} />
+        <button type="button" className="hud-btn sm" onClick={() => { setPage(1); if (kw.trim() && !catalog) ensureCatalog() }}><Icon n="search" s={13} />查询</button>
+        <button type="button" className="hud-btn ghost sm" onClick={resetFilters}>重置</button>
+      </div>
+      <div className="eq-bar" style={{ flexWrap: 'wrap', gap: 6 }}>
         <HudDropdown value={f.station_type} items={typeItems} onChange={k => setFilter('station_type', k)} />
         <HudDropdown value={f.category} items={catItems} onChange={k => setFilter('category', k)} menuWidth={200} />
         <HudDropdown value={f.status} items={stItems} onChange={k => setFilter('status', k)} />
-        <button className={'hud-pill' + (f.critical ? ' active' : '')} onClick={() => setFilter('critical', !f.critical)}>
-          <Icon n={f.critical ? 'checkSq' : 'shield'} s={14} />仅关键设备</button>
-        <button className={'hud-pill' + (f.sort === 'health' ? ' active' : '')} onClick={() => setFilter('sort', f.sort === 'health' ? '' : 'health')}>
+        <button type="button" className={'hud-pill' + (f.sort === 'health' ? ' active' : '')} onClick={() => setFilter('sort', f.sort === 'health' ? '' : 'health')}>
           <Icon n={f.sort === 'health' ? 'checkSq' : 'trendUp'} s={14} />健康度升序</button>
-        <input className="eq-ipt" style={{ width: 180, marginLeft: 'auto' }} placeholder="设备编码，如 P01-U04" value={kw}
-          onChange={e => setKw(e.target.value)} onKeyDown={e => e.key === 'Enter' && setFilter('keyword', kw.trim())} />
-        <button className="hud-btn sm" onClick={() => setFilter('keyword', kw.trim())}><Icon n="search" s={13} />查询</button>
-        <button className="hud-btn ghost sm" onClick={() => { setKw(''); setPage(1); setF(F0) }}>重置</button>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <HudDeepLink inline to="/biz/equip" params={sel ? equipLinkParams(sel) : (f.category ? { category: f.category } : undefined)}>设备台账</HudDeepLink>
+          <HudDeepLink inline to="/biz/work" params={sel ? workLinkParams(sel) : { kind: 'workorder' }}>维保报修</HudDeepLink>
+        </span>
       </div>
       <div className="ww-scroll">
-        <DataTable columns={cols} rows={list.list} onRow={r => setSel(r)} selected={sel?.id} />
-        {list.list && !list.list.length && <Empty text="没有符合条件的设备" />}
+        <DataTable columns={cols} rows={displayRows} onRow={r => setSel(r)} selected={sel?.id} />
+        {displayRows && !displayRows.length && <Empty text="没有符合条件的设备" />}
       </div>
-      <Pager page={page} size={size} total={list.total} onChange={setPage} />
+      <Pager page={page} size={size} total={displayTotal} onChange={setPage} />
     </HudPanel>
 
     <HudPanel className="eq-r" title={tab === 'health' ? '健康度最低 · 关键设备 Top20' : '振动趋势预警 · PHM Top20'} icon={tab === 'health' ? 'gauge' : 'activity'}
@@ -337,28 +621,28 @@ function Ledger() {
             <span className={'rk' + (i < 3 ? ' top' : '')} style={i < 3 ? { color: t.color, background: t.bg, borderColor: t.border } : undefined}>{i + 1}</span>
             <div style={{ minWidth: 0 }}>
               <div className="nm" title={d.name}>{d.name}</div>
-              <div className="sub"><span className="num">{d.code}</span> · {plants[d.plantId] || ''} · {ST[d.stationType]} · {STATUS[d.status] || d.status}</div>
+              <div className="sub"><span className="num" style={TAB_NUM}>{d.code}</span> · {plants[d.plantId] || ''} · {ST[d.stationType]} · {STATUS[d.status] || d.status}</div>
             </div>
             <div className="eq-hv-col">
-              <div className="hv num" style={{ color: t.color }}>{fmt(d.health, 1)}</div>
+              <div className="hv num" style={{ color: t.color, ...TAB_NUM }}>{fmt(d.health, 1)}</div>
               <span className="eq-tier-pill" style={{ color: t.color, borderColor: t.border, background: t.bg }}>{t.label}</span>
             </div>
           </div>
         })}</div>)
       : (!rank ? <Loading text="振动趋势外推计算中…" /> : !rank.list.length ? <Empty text="无振动在线监测设备" /> : <>
-        <div className="t-muted" style={{ fontSize: 12, marginBottom: 8, flex: 'none' }}>在线振动监测 <b className="num" style={{ color: '#f1f5f9' }}>{rank.monitored}</b> 台，按外推至 7.1 mm/s 排序 · 寿命仅供参考</div>
+        <div className="t-muted" style={{ fontSize: 12, marginBottom: 8, flex: 'none' }}>在线振动监测 <b className="num" style={{ color: '#f1f5f9', ...TAB_NUM }}>{rank.monitored}</b> 台，按外推至 7.1 mm/s 排序 · 寿命仅供参考</div>
         <div className="ww-scroll eq-rank">{rank.list.map((r, i) => <div key={r.deviceId} className="it" onClick={() => setSel(r.device)}>
           <span className={'rk' + (i < 3 ? ' top' : '')}>{i + 1}</span>
           <div style={{ minWidth: 0 }}>
             <div className="nm" title={r.name}>{r.name}</div>
-            <div className="sub"><span className="num">{r.code}</span> · {plants[r.device.plantId] || ''} · {r.machineGroup} · {r.standardCode} · 振动 <span className="num">{r.current}</span> mm/s · {r.zone}区</div>
+            <div className="sub"><span className="num" style={TAB_NUM}>{r.code}</span> · {plants[r.device.plantId] || ''} · {r.machineGroup} · {r.standardCode} · 振动 <span className="num" style={TAB_NUM}>{r.current}</span> mm/s · {r.zone}区</div>
           </div>
-          <div className="hv num" style={{ color: r.daysToTrip >= 0 && r.daysToTrip < 7 ? 'var(--hud-danger)' : r.daysToTrip >= 0 && r.daysToTrip < 30 ? 'var(--hud-orange)' : 'var(--hud-warn)' }}>
+          <div className="hv num" style={{ color: r.daysToTrip >= 0 && r.daysToTrip < 7 ? 'var(--hud-danger)' : r.daysToTrip >= 0 && r.daysToTrip < 30 ? 'var(--hud-orange)' : 'var(--hud-warn)', ...TAB_NUM }}>
             {r.daysToTrip < 0 || r.rulDays >= 365 ? '>365' : fmt(r.rulDays, 1)}<small>天</small></div>
         </div>)}</div></>)}
     </HudPanel>
 
-    {sel && <DeviceDrawer dev={sel} plantName={plants[sel.plantId]} onClose={() => setSel(null)} />}
+    {sel && <DeviceDrawer dev={sel} plantName={plants[sel.plantId]} unitName={sel.unitId ? unitsById[sel.unitId] : ''} onClose={() => setSel(null)} />}
   </div>
 }
 
@@ -369,7 +653,7 @@ const SERIES = [
   { code: 'freq', name: '运行频率', unit: 'Hz', color: '#34d399' },
 ]
 
-export function DeviceDrawer({ dev, plantName, onClose }) {
+export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
   const [tele, setTele] = useState(null)
   const [maint, setMaint] = useState(null)
   const [phm, setPhm] = useState(null)
@@ -378,7 +662,21 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
   const [toast, setToast] = useState(null)
   const [mtab, setMtab] = useState('maint')
   const [bom, setBom] = useState(null)
+  const [resolvedUnit, setResolvedUnit] = useState(unitName || '')
   const d = tele?.device || dev
+
+  useEffect(() => {
+    setResolvedUnit(unitName || '')
+    if (unitName || !d.unitId || !d.plantId) return
+    let active = true
+    api.plantUnits(d.plantId).then(us => {
+      if (!active) return
+      const arr = Array.isArray(us) ? us : us?.list || us?.items || []
+      const hit = arr.find(u => u.id === d.unitId)
+      if (hit) setResolvedUnit(hit.name || hit.stage || '')
+    }).catch(() => {})
+    return () => { active = false }
+  }, [unitName, d.unitId, d.plantId])
 
   useEffect(() => {
     let active = true
@@ -448,25 +746,29 @@ export function DeviceDrawer({ dev, plantName, onClose }) {
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t) } }, [toast])
   const lv = LV[phm?.level]
 
-  return <Drawer title={<>设备详情 · <span className="num" style={{ color: 'var(--hud-aqua)' }}>{d.code}</span> {d.name}</>} onClose={onClose} width={1180}>
+  return <Drawer title={<>设备详情 · <span className="num" style={{ color: 'var(--hud-aqua)', ...TAB_NUM }}>{d.code}</span> {d.name}</>} onClose={onClose} width={1180}>
     {toast && <div className="eq-toastwrap"><div className={'ww-hudtoast' + (toast.ok ? '' : ' err')}><Icon n={toast.ok ? 'check' : 'alert'} s={15} />{toast.msg}
-      {toast.ok && <HudDeepLink inline to="/biz/equip/ledger" params={{ id: d.id, plantId: d.plantId }}>去业务系统确认</HudDeepLink>}</div></div>}
+      {toast.ok && <HudDeepLink inline to="/biz/work" params={workLinkParams(d)}>去业务系统确认</HudDeepLink>}</div></div>}
     <div className="eq-d">
       <div className="col">
         <div className="sec"><h4><Icon n="info" s={14} />基本信息</h4>
           <div className="kv">
-            <div><span>所属</span><b>{plantName || d.plantId}</b></div>
-            <div><span>归属</span><b>{ST[d.stationType]}{d.stationId ? ` #${d.stationId}` : ''}</b></div>
-            <div><span>类别</span><b>{d.category}</b></div>
-            <div><span>型号</span><b className="num">{d.model}</b></div>
-            <div><span>厂家</span><b>{d.maker}</b></div>
-            <div><span>功率</span><b className="num">{fmt(d.powerKw, 1)} kW</b></div>
-            <div><span>投运</span><b className="num">{d.installYear} 年</b></div>
-            <div><span>累计运行</span><b className="num">{fmt(d.runHours, 0)} h</b></div>
+            <div><span>所属</span><b>{plantName || d.plantId || '--'}</b></div>
+            <div><span>归属</span><b>{ST[d.stationType] || '--'}{d.stationId ? ` #${d.stationId}` : ''}</b></div>
+            <div><span>工艺单元</span><b>{resolvedUnit || '--'}</b></div>
+            <div><span>类别</span><b>{d.category || '--'}</b></div>
+            <div><span>型号</span><b className="num" style={TAB_NUM}>{d.model || '--'}</b></div>
+            <div><span>厂家</span><b>{d.maker || '--'}</b></div>
+            <div><span>功率</span><b className="num" style={TAB_NUM}>{isFiniteNum(d.powerKw) ? `${fmt(d.powerKw, 1)} kW` : '--'}</b></div>
+            <div><span>投运</span><b className="num" style={TAB_NUM}>{isFiniteNum(d.installYear) ? `${d.installYear} 年` : '--'}</b></div>
+            <div><span>累计运行</span><b className="num" style={TAB_NUM}>{isFiniteNum(d.runHours) ? `${fmt(d.runHours, 0)} h` : '--'}</b></div>
             <div><span>状态</span><b>{stTag(d.status)} {d.critical && <HudTag c="red">关键设备</HudTag>}</b></div>
             <div><span>健康度</span><b><HBar v={d.health} /></b></div>
           </div>
-          <div style={{ marginTop: 8 }}><HudDeepLink inline to="/biz/equip/ledger" params={{ id: d.id, plantId: d.plantId }}>设备台账：去业务系统办理</HudDeepLink></div>
+          <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            <HudDeepLink inline to="/biz/equip" params={equipLinkParams(d)}>查看设备台账</HudDeepLink>
+            <HudDeepLink inline to="/biz/work" params={workLinkParams(d)}>发起维保工单</HudDeepLink>
+          </div>
         </div>
         <div className="sec phm"><h4><Icon n="spark" s={14} />预测性维护（PHM）</h4>
           {!phm ? <Loading text="模型计算中…" /> : phm.error ? <Empty text={phm.error} /> : <>
