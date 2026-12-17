@@ -1,0 +1,108 @@
+/* body portal 使用真实视口坐标；只有数字人与问答气泡接受指针，不占驾驶舱布局。 */
+.digital-human {
+  --dh-light: #54cfff;
+  --dh-glow: rgba(61, 182, 255, .38);
+  position: fixed; inset: 0; z-index: 1200; pointer-events: none;
+  color: #e2f5ff; font: 13px/1.55 var(--font-sans, sans-serif);
+}
+.digital-human[data-state="thinking"] { --dh-light: #bcadff; --dh-glow: rgba(125, 109, 255, .48); }
+.digital-human[data-state="alert"] { --dh-light: #ff9d8b; --dh-glow: rgba(248, 113, 113, .48); }
+.digital-human[data-state="done"] { --dh-light: #72efdc; --dh-glow: rgba(45, 212, 191, .38); }
+.digital-human button, .digital-human input { font: inherit; }
+.digital-human button { cursor: pointer; }
+.digital-human button:disabled { cursor: not-allowed; opacity: .5; }
+.digital-human button:focus-visible, .digital-human summary:focus-visible { outline: 2px solid #82e9ff; outline-offset: 3px; }
+.dh-anchor { position: absolute; width: 60px; height: 60px; pointer-events: none; }
+.dh-avatar {
+  position: relative; display: grid; place-items: center; width: 60px; height: 60px; padding: 0;
+  border: 1px solid rgba(90, 214, 255, .45); border-radius: 50%; pointer-events: auto;
+  background: radial-gradient(ellipse at 50% 70%, rgba(25, 123, 172, .52), rgba(4, 21, 44, .96) 72%);
+  box-shadow: 0 0 24px var(--dh-glow), inset 0 0 16px rgba(39, 160, 230, .28), 0 8px 22px rgba(0, 6, 21, .55);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.dh-avatar:hover { border-color: var(--dh-light); }
+.dh-anchor.is-dragging .dh-avatar { cursor: grabbing; box-shadow: 0 0 32px var(--dh-glow); }
+.dh-orbit { position: absolute; border-radius: 50%; pointer-events: none; border: 1px solid var(--dh-light); }
+.dh-orbit-outer { inset: -6px; border-style: dashed; opacity: .6; animation: dh-orbit 15s linear infinite, dh-pulse 3s ease-in-out infinite; }
+.dh-orbit-inner { inset: 4px; border-color: transparent var(--dh-light); opacity: .75; animation: dh-orbit 8s linear infinite reverse; }
+.dh-hologram { position: relative; width: 44px; height: 54px; overflow: visible; filter: drop-shadow(0 0 4px var(--dh-light)); animation: dh-breathe 3.6s ease-in-out infinite; }
+.dh-scan { animation: dh-scan 3s ease-in-out infinite; }
+.dh-status-light { position: absolute; bottom: 1px; right: 3px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #06213b; background: var(--dh-light); box-shadow: 0 0 8px var(--dh-light); }
+.digital-human[data-state="thinking"] .dh-orbit-outer { animation-duration: 2s, 1.2s; }
+.digital-human[data-state="thinking"] .dh-avatar { background: conic-gradient(from 30deg, #10384e, #29255d, #08506a, #10384e); }
+.digital-human[data-state="alert"] .dh-status-light { animation: dh-pulse .7s ease-in-out infinite; }
+.dh-tooltip {
+  position: fixed; padding: 5px 8px; text-align: center; border: 1px solid rgba(91, 203, 255, .4); border-radius: 6px;
+  background: rgba(3, 19, 40, .96); color: #c1edff; font-size: 11px; opacity: 0; visibility: hidden; pointer-events: none;
+}
+.dh-anchor:hover .dh-tooltip, .dh-anchor:focus-within .dh-tooltip { opacity: 1; visibility: visible; }
+.dh-anchor.is-dragging .dh-tooltip { visibility: hidden; }
+.dh-panel {
+  position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; pointer-events: auto;
+  border: 1px solid rgba(91, 205, 255, .48); border-radius: 16px; overflow: auto; overscroll-behavior: contain;
+  background: linear-gradient(150deg, rgba(7, 35, 65, .96), rgba(3, 17, 39, .94) 62%, rgba(14, 26, 58, .95));
+  backdrop-filter: blur(22px) saturate(135%); -webkit-backdrop-filter: blur(22px) saturate(135%);
+  box-shadow: 0 18px 60px rgba(0, 7, 24, .6), 0 0 26px rgba(31, 160, 226, .13), inset 0 1px 0 rgba(177, 237, 255, .15);
+  animation: dh-reveal .18s ease-out;
+}
+.dh-panel[data-direction="left-up"] { transform-origin: bottom right; }
+.dh-panel[data-direction="right-up"] { transform-origin: bottom left; }
+.dh-panel[data-direction="left-down"] { transform-origin: top right; }
+.dh-panel[data-direction="right-down"] { transform-origin: top left; }
+.dh-header { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid rgba(67, 156, 218, .2); background: linear-gradient(90deg, rgba(25, 107, 161, .2), transparent); }
+.dh-header small { color: #6fb6d8; letter-spacing: 2px; font-size: 9px; }
+.dh-header h2 { margin: 2px 0; font-size: 16px; font-weight: 600; color: #ecfbff; }
+.dh-header h2 span { color: #9fd9f4; font-size: 12px; font-weight: 400; }
+.dh-header p { display: flex; align-items: center; gap: 5px; margin: 4px 0 0; font-size: 10px; color: var(--dh-light); }
+.dh-header p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; color: #7da6c2; }
+.dh-header p i { width: 5px; height: 5px; border-radius: 50%; background: var(--dh-light); box-shadow: 0 0 6px var(--dh-light); }
+.dh-icon-button { flex: none; width: 26px; height: 26px; border: 1px solid rgba(87, 166, 219, .25); border-radius: 7px; background: rgba(16, 50, 80, .55); color: #9ad9f2; font-size: 20px !important; line-height: 20px !important; }
+.dh-history { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.dh-welcome { margin: auto 0; padding: 10px 4px; }
+.dh-welcome strong { display: block; color: #b3efff; font-size: 15px; font-weight: 500; letter-spacing: 1px; }
+.dh-welcome p { color: #8eb4ce; line-height: 1.85; margin: 8px 0 0; }
+.dh-message { flex: none; max-width: 95%; min-width: 0; padding: 8px 11px; border: 1px solid rgba(79, 158, 214, .22); border-radius: 10px; background: rgba(12, 40, 71, .75); align-self: flex-start; }
+.dh-message.question { align-self: flex-end; border-color: rgba(68, 195, 231, .3); background: rgba(19, 106, 141, .28); }
+.dh-message.is-error { border-color: rgba(248, 113, 113, .45); color: #ffc1b4; }
+.dh-message > small { color: #80b8d7; font-size: 10px; }
+.dh-message > p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 3px 0; line-height: 1.75; }
+.dh-thinking { flex: none; color: #b9b3ed; font-size: 12px; }
+.dh-thinking i { display: inline-block; width: 4px; height: 4px; border-radius: 50%; margin-right: 3px; background: #91e7ff; animation: dh-pulse 1.1s ease-in-out infinite; }
+.dh-thinking i:nth-child(2) { animation-delay: .2s; }.dh-thinking i:nth-child(3) { animation-delay: .4s; }
+.dh-hints { flex: none; min-width: 0; padding: 6px 14px 8px; border-top: 1px solid rgba(67, 156, 218, .14); }
+.dh-hint-tabs { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+.dh-hint-tabs button { padding: 0; border: 0; background: none; color: #7a9fbb; font-size: 10px; }
+.dh-hint-tabs button[aria-pressed="true"] { color: #89e5ff; }
+.dh-hint-tabs .dh-clear { margin-left: auto; }
+.dh-hint-list { display: flex; gap: 6px; overflow-x: auto; padding: 2px 1px 5px; }
+.dh-hint-list button, .dh-suggestions button { flex: none; border: 1px solid rgba(81, 174, 223, .3); border-radius: 99px; background: rgba(18, 61, 92, .45); color: #b3daee; padding: 4px 9px; font-size: 11px; text-align: left; }
+.dh-hint-list button:hover, .dh-suggestions button:hover { border-color: #64cde9; color: #e2faff; }
+.dh-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.dh-suggestions button { max-width: 100%; overflow-wrap: anywhere; }
+.dh-composer { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 14px; padding: 5px; border: 1px solid rgba(74, 176, 228, .38); border-radius: 10px; background: rgba(2, 15, 33, .72); }
+.dh-composer:focus-within { border-color: #58d0f3; box-shadow: 0 0 0 2px rgba(56, 189, 248, .08); }
+.dh-composer input { flex: 1; min-width: 0; height: 28px; padding: 0 5px; border: 0; outline: none; background: none; color: #ecfaff; font-size: 12px; }
+.dh-composer input::placeholder { color: #668ba6; }
+.dh-composer button { flex: none; width: 28px; height: 28px; border: 1px solid rgba(95, 219, 255, .5); border-radius: 7px; background: linear-gradient(135deg, #157eb3, #3264b8); color: #ecfcff; font-size: 20px; }
+.dh-footer { flex: none; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; padding: 8px 14px 11px; font-size: 9px; color: #638ba7; }
+.dh-footer button { border: 0; background: none; color: #7ac8ef; font-size: 10px; padding: 0; }
+.dh-data { margin-top: 8px; font-size: 11px; }
+.dh-data summary { color: #8cdcf2; cursor: pointer; }
+.dh-table-scroll { max-width: 100%; overflow: auto; margin-top: 6px; }
+.dh-data table { border-collapse: collapse; font-size: 10px; min-width: 100%; }
+.dh-data th, .dh-data td { padding: 5px 7px; border-bottom: 1px solid rgba(79, 158, 214, .2); text-align: left; white-space: nowrap; }
+.dh-data th { color: #82bddc; font-weight: 500; }
+.dh-data small, .dh-chart small { color: #8aaac4; font-size: 10px; }
+.dh-chart { margin: 10px 0 0; }
+.dh-chart figcaption { color: #8cdcf2; font-size: 11px; margin-bottom: 6px; }
+.dh-chart-row { position: relative; display: flex; align-items: center; justify-content: space-between; height: 22px; margin: 3px 0; padding: 0 5px; isolation: isolate; font-size: 10px; }
+.dh-chart-row i { position: absolute; left: 0; top: 0; bottom: 0; z-index: -1; background: linear-gradient(90deg, rgba(36, 143, 191, .55), rgba(45, 212, 191, .22)); border-radius: 3px; }
+.dh-chart-row span { max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dh-chart-row b { font-weight: 500; font-variant-numeric: tabular-nums; }
+@keyframes dh-orbit { to { transform: rotate(360deg); } }
+@keyframes dh-pulse { 50% { opacity: .3; } }
+@keyframes dh-breathe { 50% { transform: translateY(-2px); } }
+@keyframes dh-scan { 50% { transform: translateY(12px); opacity: .25; } }
+@keyframes dh-reveal { from { opacity: 0; transform: scale(.96); } }
+@media (max-height: 480px) { .dh-header { padding: 8px 12px; }.dh-header small { display: none; }.dh-hints { padding-top: 4px; }.dh-footer { padding-bottom: 6px; } }
+@media (prefers-reduced-motion: reduce) { .digital-human *, .digital-human *::before, .digital-human *::after { animation: none !important; transition: none !important; } }

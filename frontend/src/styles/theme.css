@@ -105,7 +105,3 @@ input.ipt:focus,textarea.ipt:focus,select.ipt:focus{border-color:var(--line2)}
 .drawer .panel-h{height:56px;font-size:16px}
 @keyframes slidein{from{transform:translateX(40px);opacity:0}}
 .mask{position:absolute;inset:0;background:rgba(2,6,14,.35);z-index:49}
-
-/* 全局 AI 胶囊与展开输入框共用可见性：只在全屏舞台页（含 .hud-stage）出现；其余页从顶栏打开抽屉 */
-.hud-copilot-bar{display:none}
-.screen-fit:has(.hud-stage) .hud-copilot-bar{display:flex}

@@ -22,9 +22,9 @@
   --hud-t2: #dbeafe;
   --hud-t3: #92b2d0;
   --hud-radius: 6px;
-  /* 底部居中 AI 胶囊的保留区，供各页图例与控制条避让。 */
-  --hud-copilot-safe-h: 60px;
-  --hud-copilot-safe-w: 200px;
+  /* 悬浮数字人的最小安全边距；保留旧变量名，兼容各页图例与控制条。 */
+  --hud-copilot-safe-h: 10px;
+  --hud-copilot-safe-w: 10px;
   --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Zen Hei", -apple-system, sans-serif;
 }
 
@@ -289,30 +289,6 @@
 /* 底部居中控件上移一个保留区高度；独立 translate 保留原有 translateX 居中。 */
 .hud-avoid-copilot { translate: 0 calc(0px - var(--hud-copilot-safe-h)); }
 
-/* 全局 AI 提问胶囊 + 展开输入框 + 右侧抽屉；交互只占实际胶囊边界。 */
-.hud-copilot-bar {
-  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 40;
-  width: 128px; max-width: 168px; height: 36px; border-radius: 999px; padding: 0; box-sizing: border-box; pointer-events: auto;
-  background: linear-gradient(160deg, rgba(7, 19, 38, 0.90), rgba(5, 14, 30, 0.86));
-  border: 1px solid rgba(56, 189, 248, 0.42); backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 30px rgba(0, 0, 0, 0.48), 0 0 20px rgba(56, 189, 248, 0.14);
-  display: flex; align-items: center; justify-content: center; gap: 8px; color: #b7d7f5; font-size: 13.5px;
-}
-.hud-copilot-bar.is-expanded { width: 520px; max-width: 60%; padding: 0 4px 0 12px; }
-.hud-copilot-bar:focus-within { border-color: var(--hud-border-ai); }
-.hud-copilot-bar > svg { flex: none; }
-.hud-copilot-trigger {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%;
-  border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; cursor: pointer;
-}
-.hud-copilot-trigger:focus-visible { outline: 2px solid var(--hud-border-ai); outline-offset: 2px; }
-.hud-copilot-bar input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: #f1f5f9; font-size: 13.5px; font-family: inherit; }
-.hud-copilot-bar input::placeholder { color: #6f8fb2; }
-.hud-copilot-bar .send {
-  flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; cursor: pointer;
-  background: linear-gradient(135deg, #38bdf8, #6366f1); color: #fff; display: flex; align-items: center; justify-content: center;
-}
-.hud-copilot-bar .send:disabled { opacity: .5; cursor: not-allowed; }
 .hud-drawer-mask { position: absolute; inset: 0; z-index: 70; background: rgba(2, 6, 14, 0.35); }
 .hud-drawer {
   position: absolute; top: 0; right: 0; bottom: 0; width: 480px; z-index: 71;
