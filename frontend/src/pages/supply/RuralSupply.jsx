@@ -1,4 +1,4 @@
-import { t29supfReadingText, t29supfScalar, t29supfValue } from './t29supf'
+import { t29supfNumber, t29supfReadingText, t29supfScalar, t29supfSources, t29supfTime, t29supfUsable, t29supfValue } from './t29supf'
 import { T29supfMeta, T29supfReading, T29supfVerdict } from './t29supf-ui'
 import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
 // X46 农村供水视图（单村/联村水站）：A 范式全屏 Map3D + 供水主干叠加 + 单站水压/流量/余氯/浊度 24h 曲线
@@ -40,11 +40,45 @@ const ST_COLOR = { running: SUP_C.ok, warn: SUP_C.warn, offline: SUP_C.muted, ma
 const ST_TAG = { running: ['green', '在线'], warn: ['yellow', '预警'], offline: ['gray', '离线'], maintain: ['gray', '维护'], fault: ['red', '故障'] }
 const stationStatus = station => {
   const raw = String(station?.status || '').toLowerCase()
-  if (raw === 'offline' || raw === 'disconnected') return 'offline'
+  if (raw === 'offline' || raw === 'disconnected' || station?.online === false) return 'offline'
   if (raw === 'maintain' || raw === 'maintenance') return 'maintain'
   if (raw === 'fault' || raw === 'error') return 'fault'
   if (raw === 'warn' || raw === 'warning' || station?.qualityOk === false || station?.leakZone?.abnormal === true) return 'warn'
+  if (!raw && (station?.source === 'missing' || station?.online == null)) return 'offline'
   return 'running'
+}
+const isStationOffline = station => {
+  const st = stationStatus(station)
+  return st === 'offline' || st === 'maintain' || (station?.offline?.alertLevel != null && station.offline.alertLevel !== 'none')
+}
+const isStationAbnormal = station => {
+  const st = stationStatus(station)
+  if (st === 'warn' || st === 'fault') return true
+  if (station?.qualityOk === false || station?.leakZone?.abnormal === true) return true
+  const pr = t29supfValue(station?.readings?.pressMPa)
+  const cl = t29supfValue(station?.readings?.cl)
+  const tb = t29supfValue(station?.readings?.turb)
+  return (pr != null && pr < 0.18) || (cl != null && cl < 0.05) || (tb != null && tb > 1.0)
+}
+const csvCell = value => {
+  const text = value == null || value === '' ? '--' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+const fmtCsvNum = (value, digits = 2) => {
+  const n = t29supfNumber(value)
+  return n == null ? '--' : n.toFixed(digits)
+}
+const downloadCsv = (filename, headers, rows) => {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 const displayReading = t29supfReadingText
 const T29supfReadingCell = T29supfReading
@@ -98,6 +132,8 @@ function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panel
 export default function RuralSupply() {
   const [kind, setKind] = useState('')
   const [town, setTown] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all') // all | abnormal | offline
+  const [kw, setKw] = useState('')
   const [showPipe, setShowPipe] = useState(true)
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
@@ -115,7 +151,18 @@ export default function RuralSupply() {
   const net = useApi(() => supApi.network(), [])
   const d = res.data
   const k = d?.kpi || {}
-  const list = d?.stations || []
+  const rawList = d?.stations || []
+  const abnormalCount = useMemo(() => rawList.filter(isStationAbnormal).length, [rawList])
+  const offlineCount = useMemo(() => rawList.filter(isStationOffline).length, [rawList])
+  const list = useMemo(() => {
+    const q = kw.trim().toLowerCase()
+    return rawList.filter(s => {
+      if (statusFilter === 'abnormal' && !isStationAbnormal(s)) return false
+      if (statusFilter === 'offline' && !isStationOffline(s)) return false
+      if (!q) return true
+      return [s.name, s.code, s.town, s.kind, s.sourceType].some(v => String(v || '').toLowerCase().includes(q))
+    })
+  }, [rawList, statusFilter, kw])
   const cur = list.find(x => x.id === sel) || list[0]
   const ser = useApi(() => cur ? supApi.ruralSupplySeries(cur.id) : Promise.resolve(null), [cur?.id])
   const advice = cur && adviceKind ? {
@@ -126,7 +173,72 @@ export default function RuralSupply() {
       : '先核查通讯、电源、消毒设备与投加记录，再现场复测余氯；由业务系统审核安排巡检或维修。',
   } : null
   const workParams = { plantId: cur?.plantId, kw: cur?.name, status: 'pending' }
+  const ruralWorkParams = { kind: 'rural-supply', plantId: cur?.plantId, kw: cur?.name }
   useEffect(() => { setAdviceKind('') }, [cur?.id])
+
+  const exportRuralCsv = () => {
+    const rowsToExport = list.length ? list : rawList
+    if (!rowsToExport.length) return
+    const headers = [
+      '站点名称', '站点编码', '水站类型', '所属镇街', '水源方式',
+      '覆盖村落(个)', '受益户数(户)', '日供水能力(m³/d)', '实测供水量(m³/d)',
+      '实时流量(m³/h)', '实时水压(MPa)', '余氯(mg/L)', '余氯达标',
+      '浊度(NTU)', '浊度达标', '水质综合达标', '在线/预警状态',
+      '连续离线时长(h)', '消毒设备状态', '表差漏损率(%)',
+      '三率参考(在线率/达标率)', '巡检建议', '数据来源', '采集时间',
+    ]
+    const threeRatesRef = `${k.onlineRate != null ? fmtCsvNum(k.onlineRate, 1) + '%' : '--'} / ${k.qualityRate != null ? fmtCsvNum(k.qualityRate, 1) + '%' : '--'}`
+    const csvRows = rowsToExport.map(s => {
+      const st = stationStatus(s)
+      const stBase = ST_TAG[st]?.[1] || '--'
+      const alertLv = s.offline?.alertLevel != null && s.offline.alertLevel !== 'none' ? ` · 离线${s.offline.alertLevel}` : ''
+      const statusText = `${stBase}${alertLv}`
+      const pr = t29supfValue(s.readings?.pressMPa)
+      const fl = t29supfValue(s.readings?.flowM3h)
+      const cl = t29supfValue(s.readings?.cl) ?? t29supfValue(s.disinfection?.residualMgL)
+      const tb = t29supfValue(s.readings?.turb)
+      const outM3d = t29supfValue(s.leakZone?.outputM3d) ?? t29supfValue(s.leakZone?.inputM3d)
+      const lossRate = t29supfValue(s.leakZone?.lossRatePct)
+      const offlineH = t29supfValue(s.offline?.duration)
+      const equipStatus = t29supfUsable(s.disinfection?.equipmentStatus) ? String(s.disinfection.equipmentStatus.value) : '--'
+      const clOk = cl == null ? '--' : cl >= 0.05 ? '达标' : '超标'
+      const tbOk = tb == null ? '--' : tb <= 1.0 ? '达标' : '超标'
+      const qualityVerdict = s.qualityEvaluable ? (isStationAbnormal(s) ? '异常' : '达标') : '--'
+      const inspectHint = isStationAbnormal(s)
+        ? '建议开展水质/水压或表差复核'
+        : isStationOffline(s)
+          ? '建议核查通讯与供电状态'
+          : '常规巡检'
+      return [
+        s.name || '--',
+        s.code || '--',
+        s.kind || '--',
+        s.town || '--',
+        s.sourceType || '--',
+        s.villages ?? '--',
+        s.households ?? '--',
+        fmtCsvNum(s.designM3d, 0),
+        fmtCsvNum(outM3d, 1),
+        fmtCsvNum(fl, 1),
+        fmtCsvNum(pr, 3),
+        fmtCsvNum(cl, 2),
+        clOk,
+        fmtCsvNum(tb, 2),
+        tbOk,
+        qualityVerdict,
+        statusText,
+        fmtCsvNum(offlineH, 1),
+        equipStatus,
+        fmtCsvNum(lossRate, 1),
+        threeRatesRef,
+        inspectHint,
+        t29supfSources[s.source] || '缺测',
+        t29supfTime(s.readings?.pressMPa || s),
+      ]
+    })
+    const scopeTag = statusFilter === 'all' ? '全部' : statusFilter === 'abnormal' ? '告警异常' : '离线'
+    downloadCsv(`农村供水台账_${scopeTag}_${new Date().toISOString().slice(0, 10)}.csv`, headers, csvRows)
+  }
 
   const mapRef = useRef(null)
   const pick = id => { setSel(id); setPop(true) }
@@ -158,7 +270,7 @@ export default function RuralSupply() {
     id: s.id, lv: stationStatus(s) === 'fault' ? 1 : stationStatus(s) === 'warn' ? 2 : 4,
     tag: <HudTag c={ST_TAG[stationStatus(s)]?.[0] || 'gray'}>{ST_TAG[stationStatus(s)]?.[1] || '在线'}</HudTag>,
     title: `${s.name} · ${s.kind} · ${s.town}`,
-    time: displayReading(s.readings?.pressMPa, 2, 'MPa') + ' · Cl ' + displayReading(s.readings?.cl, 2) + (s.offline?.alertLevel != null && s.offline.alertLevel !== 'none' ? ' · 离线' + s.offline?.alertLevel : ''),
+    time: <span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>{displayReading(s.readings?.pressMPa, 2, 'MPa') + ' · Cl ' + displayReading(s.readings?.cl, 2) + (s.offline?.alertLevel != null && s.offline.alertLevel !== 'none' ? ' · 离线' + s.offline?.alertLevel : '')}</span>,
   }))
 
   const left = <>
@@ -171,8 +283,23 @@ export default function RuralSupply() {
         </div>
       </div>
     </HudPanel>
-    <HudPanel title="农村水站清单" icon="list" flex={1} ext={<span className="sup-ext">{list.length} 座</span>}>
-      <HudAlertList items={items} onItem={a => { pick(a.id); const s = list.find(x => x.id === a.id); if (s?.lng && s?.lat) mapRef.current?.flyTo([s.lng, s.lat], 13) }} empty="暂无农村供水站" />
+    <HudPanel title="农村水站清单" icon="list" flex={1} ext={<span className="sup-ext num" style={{ fontVariantNumeric: 'tabular-nums' }}>{list.length} / {rawList.length} 座</span>}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8, flex: 'none' }}>
+        <SupSeg value={statusFilter} onChange={setStatusFilter} options={[
+          ['all', `全部 ${rawList.length}`],
+          ['abnormal', `告警异常 ${abnormalCount}`],
+          ['offline', `离线 ${offlineCount}`],
+        ]} />
+        <input
+          type="search"
+          className="sup-in"
+          value={kw}
+          onChange={e => setKw(e.target.value)}
+          placeholder="搜索站点名称 / 编码 / 镇街…"
+          aria-label="搜索农村水站"
+        />
+      </div>
+      <HudAlertList items={items} onItem={a => { pick(a.id); const s = list.find(x => x.id === a.id); if (s?.lng && s?.lat) mapRef.current?.flyTo([s.lng, s.lat], 13) }} empty="暂无符合条件的农村供水站" />
     </HudPanel>
   </>
 
@@ -180,7 +307,7 @@ export default function RuralSupply() {
     <HudPanel title={cur ? `${cur.name} · 档案与指标` : '站点详情'} icon="drop" className="sup-rural-kv" flex={1.35}>
       {cur ? <HudKv cols={2} items={[
         { k: '水站类型', v: cur.kind }, { k: '水源方式', v: cur.sourceType },
-        { k: '覆盖村落 / 户', v: `${cur.villages} 村 / ${cur.households} 户` }, { k: '设计规模', v: cur.designM3d, unit: 'm³/d', n: 0 },
+        { k: '覆盖村落 / 户', v: <span className="num" style={{ fontVariantNumeric: 'tabular-nums' }}>{cur.villages} 村 / {cur.households} 户</span> }, { k: '设计规模', v: cur.designM3d, unit: 'm³/d', n: 0 },
         { k: '当前水压', v: <T29supfReadingCell reading={cur.readings?.pressMPa} digits={3} unit="MPa" /> },
         { k: '供水流量', v: <T29supfReadingCell reading={cur.readings?.flowM3h} digits={1} unit="m³/h" /> },
         { k: '余氯反馈', v: <T29supfReadingCell reading={cur.disinfection?.residualMgL} unit="mg/L" /> },
@@ -191,9 +318,10 @@ export default function RuralSupply() {
         { k: '离线预警', v: cur.offline?.alertLevel === 'none' ? '在线' : cur.offline?.alertLevel || '--' },
       ]} /> : <div className="hud-empty">请选择农村供水站</div>}
       <div className="sup-mute">连续离线时长未接入，不分级告警；读数保留来源、质量及采集时间。</div>
-      {cur && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+      {cur && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 }}>
         <button className="sup-8pill" onClick={() => setAdviceKind('inspect')}>一键巡检建议</button>
         <button className="sup-8pill" onClick={() => setAdviceKind('repair')}>一键维修建议</button>
+        <HudDeepLink inline to="/biz/work" params={ruralWorkParams}>直达工作台处理</HudDeepLink>
       </div>}
       {advice && <div role="status" style={{ marginTop: 8, padding: 8, border: '1px solid #8e703f', borderRadius: 6 }}>
         <b>{advice.title}</b><p>{advice.content}</p>
@@ -248,6 +376,8 @@ export default function RuralSupply() {
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {switchBtn}
+              <button type="button" className="sup-8pill" onClick={exportRuralCsv} disabled={!rawList.length}>导出台账 CSV</button>
+              <HudDeepLink inline to="/biz/work" params={ruralWorkParams}>巡检派单/工作台</HudDeepLink>
               <T29supfMeta data={d} />
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -263,7 +393,7 @@ export default function RuralSupply() {
             <span className="sup-mute">大点=联村水站 · 小点=单村水站</span>
           </div>
         </SupFloat>
-        {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[cur.status] || SUP_C.muted}
+        {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.kind} · ${cur.town}`} color={ST_COLOR[stationStatus(cur)] || SUP_C.muted}
           style={{ flex: 'none' }}
           onClose={() => setPop(false)} rows={[
             ['供水方式', cur.sourceType],

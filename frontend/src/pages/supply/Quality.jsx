@@ -1,4 +1,4 @@
-import { t29supfNumber, t29supfScalar, t29supfReadingText, t29supfState, t29supfValue } from './t29supf'
+import { t29supfNumber, t29supfScalar, t29supfReadingText, t29supfSources, t29supfState, t29supfTime, t29supfValue } from './t29supf'
 import { T29supfMeta, T29supfRowMeta, T29supfVerdict } from './t29supf-ui'
 import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfBar as HudBar } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
@@ -37,12 +37,33 @@ const resolveStormTier = (rainMmH = 0) => {
   return STORM_TIERS[5]
 }
 
-const KIND = { factory: ['blue', '出厂水'], network: ['green', '管网水'], tap: ['gray', '末梢水'] }
-const KIND_R = { factory: 6.5, network: 5, tap: 4.2 }
+const KIND = { source: ['cyan', '水源地'], factory: ['blue', '出厂水'], network: ['green', '管网水'], tap: ['gray', '末梢水'] }
+const KIND_R = { source: 6.8, factory: 6.5, network: 5, tap: 4.2 }
 const CLOSURE_ST = { open: ['red', '待处理'], flushing: ['orange', '冲洗中'], retesting: ['yellow', '待复测'], closed: ['green', '已闭环'] }
 const rateCls = v => v == null ? 'muted' : v >= 99 ? 'ok' : v >= 95 ? 'warn' : 'danger'
 const rateGlow = v => v == null || v >= 99 ? undefined : v >= 95 ? 'warn' : 'danger'
 const QualityChain3D = lazy(() => import('./quality3d/QualityChain3D'))
+
+const csvCell = value => {
+  const text = value == null || value === '' ? '--' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+const fmtCsvNum = (value, digits = 2) => {
+  const n = t29supfNumber(value)
+  return n == null ? '--' : n.toFixed(digits)
+}
+const downloadCsv = (filename, headers, rows) => {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function QualityGisMap({ all, netData, kind, cur, setSel, d }) {
   const m = useSupMap3D({ zoom: 10 })
@@ -72,9 +93,9 @@ function QualityGisMap({ all, netData, kind, cur, setSel, d }) {
     if (!ready || !map) return
     const ok = all.filter(p => p.lat && p.lng && (!kind || p.kind === kind)), rank = p => p.issues?.length ? 1 : 0
     setData(map, 'q-pt', fc([...ok].sort((a, b) => rank(a) - rank(b)).map(p => {
-      const missingMetric = ['cl', 'turb', 'ph'].find(key => t29supfValue(p.readings?.[key]) == null)
+      const missingMetric = (p.isSource ? ['turb', 'ph'] : ['cl', 'turb', 'ph']).find(key => t29supfValue(p.readings?.[key]) == null)
       const statusText = p.qualityOk == null ? '缺测（' + t29supfState(p.readings?.[missingMetric]) + '）' : p.qualityOk ? '合格' : '超标'
-      return pointFeature(p.lng, p.lat, { id: p.id, name: p.name, kindText: KIND[p.kind]?.[1] || p.kind, cl: p.cl, turb: p.turb, ph: p.ph, clText: t29supfReadingText(p.readings?.cl, 2, 'mg/L'), turbText: t29supfReadingText(p.readings?.turb, 2, 'NTU'), phText: t29supfReadingText(p.readings?.ph, 2), statusText, issues: (p.issues || []).join('、'), color: p.qualityOk == null ? SUP_C.muted : p.qualityOk ? SUP_C.ok : SUP_C.danger, r: KIND_R[p.kind] || 4.5 })
+      return pointFeature(p.lng, p.lat, { id: p.id, name: p.name, kindText: KIND[p.kind]?.[1] || p.kind, cl: p.cl, turb: p.turb, ph: p.ph, clText: p.isSource ? '原水不适用' : t29supfReadingText(p.readings?.cl, 2, 'mg/L'), turbText: t29supfReadingText(p.readings?.turb, 2, 'NTU'), phText: t29supfReadingText(p.readings?.ph, 2), statusText, issues: (p.issues || []).join('、'), color: p.qualityOk == null ? SUP_C.muted : p.qualityOk ? SUP_C.ok : SUP_C.danger, r: KIND_R[p.kind] || 4.5 })
     })))
     landmarkRef.current?.update([...ok.filter(p => p.kind === 'factory').map(p => ({ lng: p.lng, lat: p.lat, kind: 'waterplant', name: p.plantName || p.name, state: p.qualityOk == null ? 'missing' : p.qualityOk ? 'normal' : 'alert', info: '出厂水 · 余氯 ' + t29supfReadingText(p.readings?.cl, 2, 'mg/L') + ' · 浊度 ' + t29supfReadingText(p.readings?.turb, 2, 'NTU') })), ...ok.filter(p => p.qualityOk === false).map(p => ({ lng: p.lng, lat: p.lat, kind: 'beacon', state: 'alert', name: p.name, info: p.issues.join('、') }))])
   }, [ready, map, all, d, kind])
@@ -105,9 +126,38 @@ export default function Quality() {
     turb: t29supfNumber(lim.turb) ?? 1.0,
   }
   const all = d?.list || []
+  const closures = cd?.closures || []
+
+  const sourceRows = useMemo(() => (raw.data?.sources || []).map(s => {
+    const wc = t29supfNumber(s.waterClass)
+    const known = s.source === 'measured' && s.isDemo !== true && wc != null
+    const pass = known ? (wc >= 1 && wc <= 3 && !(s.issues?.length)) : null
+    return {
+      ...s,
+      id: `source-${s.id}`,
+      rawId: s.id,
+      kind: 'source',
+      unit: s.unit || s.river || s.sourceType || '原水水源',
+      clMin: null,
+      qualityOk: pass,
+      isSource: true,
+    }
+  }), [raw.data?.sources])
+
+  const allChain = useMemo(() => [...sourceRows, ...all], [sourceRows, all])
+
+  const closureMap = useMemo(() => {
+    const map = new Map()
+    for (const c of closures) {
+      if (c?.pointId == null) continue
+      const prev = map.get(c.pointId)
+      if (!prev || (prev.status === 'closed' && c.status !== 'closed')) map.set(c.pointId, c)
+    }
+    return map
+  }, [closures])
 
   const [kind, setKind] = useState('')
-  const [onlyBad, setOnlyBad] = useState(false)
+  const [quickFilter, setQuickFilter] = useState('all') // all | attention | bad | recheck | missing
   const [rtab, setRtab] = useState('points') // points | closure | gb5749
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('cl')
@@ -121,9 +171,120 @@ export default function Quality() {
   const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
   const pickQualityPoint = useCallback(point => setSel(point.id), [])
 
-  const list = useMemo(() => all.filter(p => (!kind || p.kind === kind) && (!onlyBad || p.qualityOk === false)), [all, kind, onlyBad])
-  const cur = all.find(p => p.id === sel) || list[0] || all[0]
-  const ser = useApi(() => cur ? supApi.qpSeries(cur.id) : Promise.resolve(null), [cur?.id])
+  const isPointBad = useCallback(p => p?.qualityOk === false, [])
+  const isPointRecheck = useCallback(p => {
+    if (!p) return false
+    const cl = p.isSource ? null : closureMap.get(p.id)
+    return Boolean((cl && cl.status !== 'closed') || p.issues?.length)
+  }, [closureMap])
+  const isPointMissing = useCallback(p => {
+    if (!p) return false
+    if (p.qualityOk == null) return true
+    const keys = p.isSource ? ['turb', 'ph'] : ['cl', 'turb', 'ph']
+    return keys.some(key => t29supfValue(p.readings?.[key]) == null)
+  }, [])
+  const matchesQuickFilter = useCallback((p, f) => {
+    if (f === 'bad') return isPointBad(p)
+    if (f === 'recheck') return isPointRecheck(p)
+    if (f === 'missing') return isPointMissing(p)
+    if (f === 'attention') return isPointBad(p) || isPointRecheck(p) || isPointMissing(p)
+    return true
+  }, [isPointBad, isPointRecheck, isPointMissing])
+
+  const stageScoped = useMemo(() => {
+    if (!kind) return allChain
+    return allChain.filter(p => p.kind === kind)
+  }, [allChain, kind])
+  const badCount = useMemo(() => stageScoped.filter(isPointBad).length, [stageScoped, isPointBad])
+  const recheckCount = useMemo(() => stageScoped.filter(isPointRecheck).length, [stageScoped, isPointRecheck])
+  const missingCount = useMemo(() => stageScoped.filter(isPointMissing).length, [stageScoped, isPointMissing])
+  const attentionCount = useMemo(() => stageScoped.filter(p => matchesQuickFilter(p, 'attention')).length, [stageScoped, matchesQuickFilter])
+
+  const list = useMemo(() => stageScoped.filter(p => matchesQuickFilter(p, quickFilter)), [stageScoped, matchesQuickFilter, quickFilter])
+  const mapPoints = useMemo(() => (kind === 'source' ? sourceRows : kind === '' ? allChain : all), [kind, sourceRows, allChain, all])
+  const cur = allChain.find(p => p.id === sel) || list[0] || all[0] || sourceRows[0]
+  const ser = useApi(() => {
+    if (!cur) return Promise.resolve(null)
+    return cur.isSource ? supApi.sourceSeries(cur.rawId) : supApi.qpSeries(cur.id)
+  }, [cur?.id, cur?.isSource, cur?.rawId])
+
+  const exportRows = list.length ? list : allChain
+  const exportQualityCsv = () => {
+    if (!exportRows.length) return
+    const headers = [
+      '环节', '点位名称', '点位编码', '所属单位/水厂',
+      '余氯(mg/L)', '浑浊度(NTU)', 'pH', '菌落/复核状态',
+      '国标限值', '国标限值判定', '综合评价', '数据来源', '采集时间',
+    ]
+    const csvRows = exportRows.map(r => {
+      const stageName = KIND[r.kind]?.[1] || r.kind || '--'
+      const clVal = r.isSource ? null : t29supfValue(r.readings?.cl)
+      const turbVal = t29supfValue(r.readings?.turb)
+      const phVal = t29supfValue(r.readings?.ph)
+      const clMin = r.isSource ? null : (t29supfNumber(r.clMin) ?? (r.kind === 'factory' ? qualityLimits.clFactory : qualityLimits.clTap))
+      const closure = r.isSource ? null : closureMap.get(r.id)
+      const colonyVal = t29supfNumber(r.colony) ?? t29supfNumber(r.readings?.colony?.value)
+      const recheckText = closure
+        ? `复核(${CLOSURE_ST[closure.status]?.[1] || closure.status})`
+        : r.issues?.length
+          ? `复核(${r.issues.join('、')})`
+          : colonyVal != null
+            ? `菌落 ${colonyVal} CFU/mL`
+            : '--'
+      const limitText = r.isSource
+        ? 'GB 3838 Ⅰ-Ⅲ类 (pH 6.0-9.0 参考)'
+        : `余氯≥${clMin}mg/L · 浊度≤${qualityLimits.turb}NTU · pH 6.5-8.5`
+      const verdictText = r.isDemo || r.source !== 'measured' || r.qualityOk == null
+        ? '--'
+        : r.qualityOk
+          ? '合格'
+          : '超标'
+      const reasons = []
+      if (!r.isSource) {
+        if (clVal != null && clMin != null && clVal < clMin) reasons.push('余氯偏低')
+        if (turbVal != null && turbVal > qualityLimits.turb) reasons.push('浊度超限')
+        if (phVal != null && (phVal < 6.5 || phVal > 8.5)) reasons.push('pH越限')
+      } else if (r.qualityOk === false) {
+        reasons.push('水质类别超Ⅲ类或存在预警')
+      }
+      if (r.issues?.length) reasons.push(...r.issues)
+      const summaryText = r.isDemo
+        ? '演示种子(不评定)'
+        : r.qualityOk == null
+          ? '缺测(待监测)'
+          : r.qualityOk === false
+            ? `超标待复核${reasons.length ? '：' + reasons.join('、') : ''}`
+            : closure && closure.status !== 'closed'
+              ? '指标达标·复核销号中'
+              : '全项达标'
+      const timeSource = r.readings?.cl || r.readings?.turb || r.readings?.ph || r
+      return [
+        stageName,
+        r.name || '--',
+        r.code || '--',
+        r.plantName || r.unit || '--',
+        fmtCsvNum(clVal, 2),
+        fmtCsvNum(turbVal, 2),
+        fmtCsvNum(phVal, 2),
+        recheckText,
+        limitText,
+        verdictText,
+        summaryText,
+        t29supfSources[r.source] || '缺测',
+        t29supfTime(timeSource),
+      ]
+    })
+    const scopeTag = kind ? (KIND[kind]?.[1] || kind) : '全链'
+    const filterTag = quickFilter === 'all' ? '全部' : quickFilter === 'attention' ? '超标复核缺测' : quickFilter === 'bad' ? '超标' : quickFilter === 'recheck' ? '复核' : '缺测'
+    downloadCsv(`全链水质监测_${scopeTag}_${filterTag}_${new Date().toISOString().slice(0, 10)}.csv`, headers, csvRows)
+  }
+
+  const recheckWorkParams = {
+    kind: 'quality-recheck',
+    id: cur?.isSource ? cur.rawId : cur?.id,
+    plantId: cur?.plantId,
+    kw: cur?.name,
+  }
 
 
   const passO = useMemo(() => d && {
@@ -172,10 +333,10 @@ export default function Quality() {
 
   const cols = [
     { k: 'name', t: '监测点', r: r => <span className="sup-ell" style={{ maxWidth: 130 }} title={`${r.code} · ${r.unit}`}>{r.name}</span> },
-    { k: 'kind', t: '类型', w: 58, r: r => <HudTag c={KIND[r.kind]?.[0]}>{KIND[r.kind]?.[1] || r.kind}</HudTag> },
-    { k: 'cl', t: '余氯', w: 46, r: r => <span className="num" style={{ color: r.cl != null && r.cl < r.clMin ? SUP_C.danger : undefined }}>{fmt(r.cl, 2)}</span> },
+    { k: 'kind', t: '环节', w: 58, r: r => <HudTag c={KIND[r.kind]?.[0]}>{KIND[r.kind]?.[1] || r.kind}</HudTag> },
+    { k: 'cl', t: '余氯', w: 46, r: r => <span className="num" style={{ color: r.cl != null && r.clMin != null && r.cl < r.clMin ? SUP_C.danger : undefined }}>{r.isSource ? '--' : fmt(r.cl, 2)}</span> },
     { k: 'turb', t: '浊度', w: 46, r: r => <span className="num" style={{ color: r.turb != null && r.turb > lim.turb ? SUP_C.danger : undefined }}>{fmt(r.turb, 2)}</span> },
-    { k: 'issues', t: '判定', r: r => { const state = pointState(r); return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}><T29supfVerdict value={r.qualityOk} row={r} /><span title="测点采集状态" style={{ color: state.color, fontSize: 11 }}>● {state.text}</span></span> } },
+    { k: 'issues', t: '判定', r: r => { const state = pointState(r); const recheck = isPointRecheck(r); return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}><T29supfVerdict value={r.qualityOk} row={r} />{recheck && <HudTag c="amber">复核</HudTag>}<span title="测点采集状态" style={{ color: state.color, fontSize: 11 }}>● {state.text}</span></span> } },
   ]
 
   const clCols = [
@@ -200,9 +361,11 @@ export default function Quality() {
 
   return <div className="sup-ce sup-l02-stage sup-quality-page">
     <EightMapsBar active="quality" extra={<>
-      <span className="sup-mute" style={{ marginLeft: 8 }}>点位</span>
-      <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
-      <SupSeg value={onlyBad ? 'bad' : 'all'} onChange={v => setOnlyBad(v === 'bad')} options={[['all', '全部'], ['bad', `超标 ${k.over ?? '--'}`]]} />
+      <span className="sup-mute" style={{ marginLeft: 8 }}>环节</span>
+      <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['source', '水源'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
+      <SupSeg value={quickFilter} onChange={setQuickFilter} options={[['all', '全部'], ['attention', `仅看超标/复核/缺测 ${attentionCount}`], ['bad', `超标 ${badCount}`], ['recheck', `复核 ${recheckCount}`], ['missing', `缺测 ${missingCount}`]]} />
+      <button type="button" className="sup-8pill" onClick={exportQualityCsv} disabled={!exportRows.length}>导出全链 CSV</button>
+      <HudDeepLink inline to="/biz/work" params={recheckWorkParams}>水质复核派单</HudDeepLink>
       <P5BPanel domain="supply" topic="quality" title="水质投诉热力 · 低余氯对照" compact />
       <T29supfMeta data={d} label="数据口径" />
       <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
@@ -238,15 +401,18 @@ export default function Quality() {
 
     <div className={'sup-grid sup-quality-grid' + (hideSide ? ' hide-side' : '')}>
       <HudPanel title={sceneMode === 'gis' ? '水质点位与管网' : sceneMode === 'pro' ? '四级水质保障链' : '全流程水质剖面'} icon="map" ext={<><SupSeg value={sceneMode} onChange={setSceneMode} options={[["pro", "达标漏斗"], ["gis", "GIS"], ["chain", "水质链 3D"]]} /><button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button></>} noPad style={{ gridRow: hideSide ? 'span 1' : 'span 2' }}>
-        {sceneMode === 'pro' ? <QualityJourney points={all} rawData={raw.data} rawError={raw.error} onStage={kind => { setKind(kind); setOnlyBad(false); setSel(null); setRtab('points') }} /> : sceneMode === 'gis' ? <QualityGisMap all={all} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} dataMeta={d?.dataMeta} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('pro')} /></Suspense>}
+        {sceneMode === 'pro' ? <QualityJourney points={all} rawData={raw.data} rawError={raw.error} onStage={stageKind => { setKind(stageKind); setQuickFilter('all'); setSel(null); setRtab('points') }} /> : sceneMode === 'gis' ? <QualityGisMap all={mapPoints} netData={net.data} kind={kind} cur={cur} setSel={setSel} d={d} /> : <Suspense fallback={<div className="quality-chain-loading">三维场景加载中…</div>}><QualityChain3D points={all} limits={lim} dataMeta={d?.dataMeta} selectedId={cur?.id} metric={metric} onPickPoint={pickQualityPoint} onClose={() => setSceneMode('pro')} /></Suspense>}
       </HudPanel>
 
       {!hideSide && <>
       <HudPanel title={rtab === 'points' ? '监测点判定' : rtab === 'closure' ? '末梢不合格闭环台账(S08)' : '出厂水 GB 5749 全项(S03/X44)'} icon="list"
-        ext={<SupSeg value={rtab} onChange={setRtab} options={[['points', '点位判定'], ['closure', `闭环(${ck.openClosures ?? '--'})`], ['gb5749', 'GB 5749']]} />}>
+        ext={<SupSeg value={rtab} onChange={setRtab} options={[['points', `点位判定(${list.length})`], ['closure', `闭环(${ck.openClosures ?? '--'})`], ['gb5749', 'GB 5749']]} />}>
         {rtab === 'points' && <>
           <div className="sup-tb"><DataTable columns={cols} rows={d ? list : undefined} onRow={r => setSel(r.id)} selected={cur?.id} /></div>
-          {cur?.qualityOk === false && <HudDeepLink to="/biz/work/alarms" params={{ id: cur.id }}>去业务系统处置水质超标</HudDeepLink>}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', paddingTop: 6 }}>
+            <HudDeepLink inline to="/biz/work" params={recheckWorkParams}>水质复核派单</HudDeepLink>
+            {cur?.qualityOk === false && !cur?.isSource && <HudDeepLink inline to="/biz/work/alarms" params={{ id: cur.id }}>去业务系统处置水质超标</HudDeepLink>}
+          </div>
         </>}
         {rtab === 'closure' && <>
           <div className="sup-tb"><DataTable columns={clCols} rows={cd?.closures} rowKey="id" onRow={r => setSel(r.pointId)} /></div>
