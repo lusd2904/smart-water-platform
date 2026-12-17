@@ -36,13 +36,61 @@ function StormGateCard({ storm }) {
   const grade = stormGrade(rain)
   const inflow = Number(storm.hydraulics?.hydro?.reservoirInflowMult) || 1
   const gate = Number(storm.hydraulics?.hydro?.gateOpenSuggest) || 0
-  return <div role="status" aria-label="本地暴雨工况推演" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'center', color: '#fde68a', fontSize: 12, lineHeight: 1.45 }}>
+  return <div role="status" aria-label="本地暴雨工况推演" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'center', color: '#fde68a', fontSize: 12, lineHeight: 1.45, fontVariantNumeric: 'tabular-nums' }}>
     <b style={{ color: '#fbbf24' }}>本地暴雨推演</b>
     <span>{rain > 0 ? `${grade.level}/6 档 · ${grade.name}` : '晴天基准'} · {Math.round(rain)} mm/h · 历时 {(Number(storm.state?.durationH) || 0).toFixed(1)}/6.0 h</span>
     <span>来水洪峰 {inflow.toFixed(2)}×</span>
     <span>水闸泄流建议开度 {Math.round(gate * 100)}%</span>
     <span>不替代实测水情，不远控现场闸门</span>
   </div>
+}
+
+const csvVal = (v, digits) => {
+  if (v == null || v === '') return '--'
+  if (digits != null) {
+    const num = Number(v)
+    return Number.isFinite(num) ? num.toFixed(digits) : '--'
+  }
+  return String(v)
+}
+const csvTime = v => {
+  if (v == null || v === '') return '--'
+  const dt = new Date(v)
+  return Number.isNaN(dt.getTime()) ? String(v) : dt.toLocaleString('zh-CN', { hour12: false })
+}
+function downloadProjectCsv(filename, headers, rows) {
+  const esc = v => {
+    const s = v == null || v === '' ? '--' : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+const isBuildingOrHazard = p => Boolean(
+  p && (
+    (p.defects || 0) > 0
+    || p.due
+    || (p.safetyClass || 1) >= 2
+    || /在建|建设|施工/.test(String(p.status || p.state || p.stage || ''))
+    || (p.builtYear != null && Number(p.builtYear) >= new Date().getFullYear())
+  )
+)
+const projectStatusLabel = p => {
+  if (!p) return '--'
+  if (/在建|建设|施工/.test(String(p.status || p.state || p.stage || '')) || (p.builtYear != null && Number(p.builtYear) >= new Date().getFullYear())) return '在建'
+  const tags = []
+  if ((p.safetyClass || 1) >= 2) tags.push(`${HYD_SAFE[p.safetyClass]?.[0] || ''}工程`)
+  if ((p.defects || 0) > 0) tags.push(`带隐患(${p.defects})`)
+  if (p.due) tags.push('鉴定到期')
+  return tags.length ? tags.join(' · ') : '正常在运'
 }
 
 const KINDS = [['', '全部'], ['水库', '水库'], ['水闸', '水闸'], ['泵站', '泵站'], ['堤防', '堤防']]
@@ -57,6 +105,8 @@ export default function Project() {
   const ov = useApi(() => hydApi.project(), [])
   const y11 = useApi(() => hydApi.y11(), [])
   const sf = useApi(() => hydF1Api.safety(), [])
+  const gatesQ = useApi(() => hydF1Api.gates(), [])
+  const hzQ = useApi(() => hydApi.hazards({ status: 'open', size: 100 }), [])
   const perm = usePerm(hydApi.perm)
   const [pid, setPid] = useState(null)
   const [scenePointId, setScenePointId] = useState(undefined)
@@ -71,9 +121,22 @@ export default function Project() {
   const d = ov.data
   const k = d?.kpi || {}
   const [kind, setKind] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [prjQuery, setPrjQuery] = useState('')
   const [sel, setSel] = useState(null)
   const [pop, setPop] = useState(false)
-  const ps = useMemo(() => (d?.projects || []).filter(p => !kind || p.kind === kind), [d, kind])
+  const basePs = useMemo(() => (d?.projects || []).filter(p => !kind || p.kind === kind), [d, kind])
+  const hazardCount = useMemo(() => basePs.filter(isBuildingOrHazard).length, [basePs])
+  const ps = useMemo(() => {
+    const q = prjQuery.trim().toLowerCase()
+    return basePs.filter(p => {
+      if (statusFilter === 'hazard' && !isBuildingOrHazard(p)) return false
+      if (statusFilter === 'normal' && isBuildingOrHazard(p)) return false
+      if (!q) return true
+      return [p.name, p.code, p.unit, p.kind, p.grade]
+        .some(x => x && String(x).toLowerCase().includes(q))
+    })
+  }, [basePs, statusFilter, prjQuery])
   const cur = ps.find(p => p.id === sel) || ps[0]
   const dues = ps.filter(p => p.due)
   const capped = (d?.projects?.length || 0) < (k.projects || 0)
@@ -179,6 +242,104 @@ export default function Project() {
   const ic = k.inspectRate != null ? rateC(k.inspectRate) : undefined
   const uc = k.useRate != null ? rateC(k.useRate) : undefined
 
+  const exportProjectsCsv = () => {
+    const rows = ps.map(p => {
+      const ir = p.inspectPlan ? (p.inspectDone / p.inspectPlan) * 100 : null
+      return [
+        csvVal(p.code),
+        csvVal(p.name),
+        csvVal(p.kind),
+        csvVal(p.grade),
+        csvVal(p.unit),
+        projectStatusLabel(p),
+        csvVal(p.builtYear),
+        csvVal(p.age),
+        HYD_SAFE[p.safetyClass]?.[0] || '--',
+        csvVal(p.appraisalYear),
+        p.due ? '已到期' : '正常',
+        csvVal(p.defects),
+        csvVal(p.inspectDone),
+        csvVal(p.inspectPlan),
+        csvVal(ir, 1),
+        csvVal(p.budget, 1),
+        csvVal(p.used, 1),
+        csvVal(p.useRate, 1),
+        csvVal(p.score, 1),
+      ]
+    })
+    const day = new Date().toISOString().slice(0, 10)
+    downloadProjectCsv(
+      `水利工程运行台账_${statusFilter === 'hazard' ? '在建与带隐患_' : ''}${day}.csv`,
+      ['工程编码', '工程名称', '工程类型', '工程等别', '所属单位', '工程状态', '建成年份', '运行年限(年)', '安全类别', '最近鉴定年份', '鉴定到期', '未消缺陷(处)', '完成巡检(次)', '计划巡检(次)', '巡检完成率(%)', '年度预算(万元)', '已执行经费(万元)', '资金执行率(%)', '风险评分'],
+      rows,
+    )
+  }
+
+  const exportSafetyAndHazardsCsv = () => {
+    const pointRows = spts.map(pt => [
+      '安全监测点位',
+      csvVal(pt.code),
+      csvVal(pt.name),
+      csvVal(pt.objectName),
+      csvVal(pt.kind),
+      pt.quality === 'missing' ? '--' : csvVal(pt.value, 3),
+      csvVal(pt.unit),
+      csvVal(pt.histMax, 3),
+      csvVal(pt.histMin, 3),
+      pt.exceeded ? `超历史极值(峰值 ${csvVal(pt.peak, 3)})` : '正常',
+      `${csvVal(pt.source)} / ${csvVal(pt.quality)}`,
+      csvTime(pt.collectedAt),
+    ])
+    const gateRows = (gatesQ.data?.gates || []).map(g => [
+      '闸泵安全监测',
+      csvVal(g.code),
+      csvVal(g.name),
+      csvVal(g.river),
+      csvVal(g.kind),
+      csvVal(g.actualPct, 1),
+      '%',
+      csvVal(g.cmdPct, 1),
+      csvVal(g.flow, 1),
+      `${csvVal(g.state)} · 开机 ${csvVal(g.on)}/${csvVal(g.units)}`,
+      `${csvVal(g.source)} / ${csvVal(g.quality)}`,
+      `上游水位 ${csvVal(g.upLevel, 2)} m · 采集 ${csvTime(g.collectedAt)}`,
+    ])
+    const hzRows = (hzQ.data?.list || []).map(h => [
+      '险情隐患台账',
+      csvVal(h.code),
+      csvVal(h.leveeName),
+      csvVal(h.location),
+      csvVal(h.kind),
+      csvVal(h.grade),
+      '--',
+      '--',
+      '--',
+      csvVal(h.status === 'reported' ? '已上报' : h.status === 'handling' ? '处置中' : h.status === 'closed' ? '已销号' : h.status),
+      '业务台账',
+      `${csvVal(h.remark)} (${csvTime(h.createdAt)})`,
+    ])
+    const defectRows = basePs.filter(isBuildingOrHazard).map(p => [
+      '工程缺陷/超期台账',
+      csvVal(p.code),
+      csvVal(p.name),
+      csvVal(p.unit),
+      csvVal(p.kind),
+      csvVal(p.defects),
+      '处',
+      csvVal(p.appraisalYear),
+      csvVal(p.score, 1),
+      projectStatusLabel(p),
+      HYD_SAFE[p.safetyClass]?.[0] || '--',
+      `巡检 ${csvVal(p.inspectDone)}/${csvVal(p.inspectPlan)}`,
+    ])
+    const day = new Date().toISOString().slice(0, 10)
+    downloadProjectCsv(
+      `闸泵安全监测与隐患台账_${day}.csv`,
+      ['台账类别', '编码', '点位/闸泵/工程名称', '所属工程/河道/位置', '类型', '测值/实际开度/缺陷数', '单位', '历史极大/指令开度/鉴定年', '历史极小/泄量/风险分', '安全状态', '数据来源/类别', '备注/采集时间'],
+      [...pointRows, ...gateRows, ...hzRows, ...defectRows],
+    )
+  }
+
   const kpis = <HudKpis>
     <SupKpi k="水利工程" icon="building" v={k.projects} unit="处" sub={`未消缺陷 ${k.defects ?? '--'} 处`} />
     <HudKpi kind="dual" k="安全类别" icon="shield" n={0} glow={k.class3 ? 'danger' : undefined} sv={[
@@ -210,8 +371,30 @@ export default function Project() {
         <StormGateCard storm={storm} />
       </HudPanel>
     )}
-    <HudPanel title="工程风险排名" icon="list" flex={1.2} ext={<SupSeg value={kind} onChange={v => { setKind(v); setSel(null); setPop(false) }} options={KINDS} />}>
-      {ov.error ? <div className="hud-empty">{ov.error}</div> : <HudAlertList items={riskItems} empty="暂无工程" onItem={a => pick(a.id)} />}
+    <HudPanel title="工程风险排名" icon="list" flex={1.2}
+      bodyStyle={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', minHeight: 0 }}
+      ext={<SupSeg value={kind} onChange={v => { setKind(v); setSel(null); setPop(false) }} options={KINDS} />}>
+      {ov.error ? <div className="hud-empty">{ov.error}</div>
+        : <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 6, flexWrap: 'wrap', flex: 'none' }}>
+            <button type="button" className={'hyd-hud-collapse-btn num' + (statusFilter === 'hazard' ? ' on' : '')}
+              aria-pressed={statusFilter === 'hazard'}
+              onClick={() => { setStatusFilter(s => s === 'hazard' ? 'all' : 'hazard'); setSel(null); setPop(false) }}
+              style={{ height: 24, padding: '0 8px', fontSize: 11 }}>
+              在建/带隐患工程 ({hazardCount})
+            </button>
+            <input type="search" className="hyd-in" value={prjQuery} onChange={e => setPrjQuery(e.target.value)}
+              placeholder="检索工程/编码/单位" aria-label="检索水利工程"
+              style={{ height: 24, fontSize: 11, minWidth: 88 }} />
+            <button type="button" className="hyd-hud-collapse-btn" onClick={exportProjectsCsv} disabled={!ps.length}
+              style={{ height: 24, padding: '0 8px', fontSize: 11 }} title="导出在运水利工程台账 CSV（UTF-8 BOM，缺测输出 --）">
+              <Icon n="file" s={12} />导出工程
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+            <HudAlertList items={riskItems} empty={statusFilter === 'hazard' ? '当前无在建或带隐患工程' : '暂无工程'} onItem={a => pick(a.id)} />
+          </div>
+        </>}
     </HudPanel>
     <HudPanel title={`各${d?.groupBy || '单位'}巡检与资金执行`} icon="chart" flex={units.length ? 1 : 'none'} bodyStyle={{ padding: units.length ? 4 : '8px 10px' }} ext={<SupRole perm={perm} />}>
       {unitO ? (units.length ? <Chart option={unitO} /> : <CompactEmpty title="暂无单位巡检与资金统计" />) : hydLoading(ov)}
@@ -225,6 +408,14 @@ export default function Project() {
         <span>监测与超极值</span>
         {exceedCount > 0 && <HudTag c="red">{exceedCount}</HudTag>}
       </button>
+    </div>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flex: 'none', flexWrap: 'wrap', padding: '0 2px' }}>
+      <button type="button" className="hyd-hud-collapse-btn" onClick={exportSafetyAndHazardsCsv}
+        disabled={!spts.length && !(gatesQ.data?.gates?.length) && !(hzQ.data?.list?.length) && !basePs.some(isBuildingOrHazard)}
+        style={{ height: 24, padding: '0 9px', fontSize: 11 }} title="导出闸泵安全监测点位与隐患台账 CSV（UTF-8 BOM，缺测输出 --）">
+        <Icon n="file" s={12} />导出监测与隐患 CSV
+      </button>
+      <HudDeepLink inline to="/biz/safety" params={{ from: '/hydro/project' }}>安全台账</HudDeepLink>
     </div>
     {rightTab === 'appraisal' ? <>
       <F1DamPie appraisal={appr} loading={sf.loading} error={sf.error} />
@@ -254,6 +445,7 @@ export default function Project() {
         {mode === 'project' && <>
           <span className="hyd-toolbar-sep" aria-hidden="true" />
           <P5BPanel domain="hydro" topic="project" title="河湖四乱 · 视觉闭环 · 会商文书" compact />
+          <HudDeepLink inline to="/biz/safety" params={{ from: '/hydro/project' }}>安全台账</HudDeepLink>
           <span className="hyd-toolbar-caliber" title="演示口径，非考核">演示口径 · 非考核</span>
         </>}
         {mode === 'y11' && <span className="sup-mute">只读态势 · 派单、整改与销号在业务系统办理</span>}
@@ -288,14 +480,17 @@ export default function Project() {
       {pop && cur && <SupPop icon="building" title={cur.name} sub={`${cur.code || ''} · ${cur.kind} · ${cur.grade || ''} · ${cur.unit || ''}`} color={HYD_SAFE[cur.safetyClass]?.[1] || SUP_C.primary}
         style={{ right: rightOpen ? HUD_COL_W + 20 : 24, top: 156 }}
         onClose={() => setPop(false)} rows={[
-          ['安全类别 · 风险分', `${HYD_SAFE[cur.safetyClass]?.[0] || '--'} · ${fmt(cur.score, 1)}`, HYD_SAFE[cur.safetyClass]?.[1]],
-          ['建成年份', `${cur.builtYear} 年（${cur.age} 年）`],
-          ['最近鉴定', `${cur.appraisalYear} 年${cur.due ? ' · 已到期' : ''}`, cur.due ? SUP_C.warn : undefined],
-          ['未消缺陷', `${cur.defects ?? 0} 处`, cur.defects ? SUP_C.orange : undefined],
-          ['巡检完成', `${cur.inspectDone}/${cur.inspectPlan} 次 · ${fmt(curIr, 0)}%`, rateC(curIr)],
-          ['维养经费执行', `${fmt(cur.used, 1)} / ${fmt(cur.budget, 1)} 万元 · ${fmt(cur.useRate, 1)}%`, rateC(cur.useRate)],
+          ['安全类别 · 风险分', <span className="num">{HYD_SAFE[cur.safetyClass]?.[0] || '--'} · {fmt(cur.score, 1)}</span>, HYD_SAFE[cur.safetyClass]?.[1]],
+          ['建成年份', <span className="num">{cur.builtYear} 年（{cur.age} 年）</span>],
+          ['最近鉴定', <span className="num">{cur.appraisalYear} 年{cur.due ? ' · 已到期' : ''}</span>, cur.due ? SUP_C.warn : undefined],
+          ['未消缺陷', <span className="num">{cur.defects ?? 0} 处</span>, cur.defects ? SUP_C.orange : undefined],
+          ['巡检完成', <span className="num">{cur.inspectDone}/{cur.inspectPlan} 次 · {fmt(curIr, 0)}%</span>, rateC(curIr)],
+          ['维养经费执行', <span className="num">{fmt(cur.used, 1)} / {fmt(cur.budget, 1)} 万元 · {fmt(cur.useRate, 1)}%</span>, rateC(cur.useRate)],
         ]}
-        foot={<HudDeepLink to="/biz/equip/inspect" params={{ id: cur.id }}>去业务系统查看巡检与缺陷</HudDeepLink>} />}
+        foot={<div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+          <HudDeepLink to="/biz/equip/inspect" params={{ id: cur.id }}>去业务系统查看巡检与缺陷</HudDeepLink>
+          <HudDeepLink to="/biz/safety" params={{ id: cur.id, from: '/hydro/project' }}>安全台账</HudDeepLink>
+        </div>} />}
     </div>
   </HudStage>
 }

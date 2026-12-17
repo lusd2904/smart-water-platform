@@ -4,12 +4,14 @@ import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 防汛调度驾驶舱：抢险队伍物资一张图 / 面雨量实况+预报 / 各单位预报雨量与风险对象 / 应急响应与联合预演
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Chart, Drawer, fmt } from '../../components/ui'
-import { CaliberPopover, CompactEmpty, HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { CaliberPopover, CompactEmpty, HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudDeepLink, Icon } from '../../components/hud'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import StormSimBar from '../../components/twin3d/StormSimBar'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
 import { hydApi } from './api'
+import { hydF1Api } from './api_f1'
+import { hydF2 } from './api_f2'
 import F2FloodBoard from './F2Flood'
 import './f2.css'
 import {
@@ -29,6 +31,46 @@ const lvColor = l => HYD_LV[l]?.[1] || SUP_C.ok
 // 涉及Ⅱ级及以上（level ≤ 2）须集团级（floodHigh），与后端 hydFloodLaunch / hydFloodUpdate 规则一致
 const high = (...lvs) => lvs.some(l => l <= 2)
 const SluiceGate3D = lazy(() => import('./gate3d/SluiceGate3D'))
+
+const csvVal = (v, digits) => {
+  if (v == null || v === '') return '--'
+  if (digits != null) {
+    const num = Number(v)
+    return Number.isFinite(num) ? num.toFixed(digits) : '--'
+  }
+  return String(v)
+}
+const csvTime = v => {
+  if (v == null || v === '') return '--'
+  const dt = new Date(v)
+  return Number.isNaN(dt.getTime()) ? String(v) : dt.toLocaleString('zh-CN', { hour12: false })
+}
+function downloadFloodCsv(filename, headers, rows) {
+  const esc = v => {
+    const s = v == null || v === '' ? '--' : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+const isOverReservoir = r => Boolean(
+  r && (r.state === '超设计' || r.state === '超汛限' || r.state === '临近汛限' || (r.gap != null && Number(r.gap) > 0))
+)
+const isWarnGate = g => Boolean(
+  g && (
+    g.status === 'fault' || g.state === '故障' || g.state === '检修'
+    || (g.target != null && g.upLevel != null && Number(g.upLevel) > Number(g.target))
+    || Math.abs(Number(g.diffPct) || 0) >= 2
+  )
+)
 
 function stormDispatchReadout(hydraulics) {
   const rainIntensity = hydraulics?.rainIntensity ?? 0
@@ -134,7 +176,7 @@ function HydroJointBoard() {
     <HudPanel title="外江、排涝泵站与易涝点" icon="alert" flex={1} bodyStyle={{ overflow: 'auto', padding: '8px 10px' }}
       ext={<span className="sup-ext">已顶托或余量≤{number(data?.nearMarginM)}m 高亮</span>}>
       {loading ? <div className="hud-empty">联排态势加载中…</div> : error ? <div className="hud-empty">{error}</div> : !data?.points?.length ? <div className="hud-empty">当前权限范围内暂无易涝点联排数据</div> : <>
-        <div className="y10-meta-line">
+        <div className="y10-meta-line num">
           <span>计算时刻 {y10Time(data.asOf)}</span>
           <span>已关联 {summary.linked || 0} · 未关联 {summary.unlinked || 0}</span>
           <span>已顶托 {summary.backed || 0} · 临近 {summary.near || 0} · 中/重度积水 {summary.flooded || 0}</span>
@@ -173,7 +215,7 @@ function HydroJointBoard() {
       {previewError && <div className="y10-error">{previewError}</div>}
       {preview && <div className="y10-preview">
         <div className="y10-preview-head"><b>预演结果</b><Y10Provenance meta={{ source: preview.source, quality: preview.quality }} asOf={preview.asOf} /></div>
-        <div className="y10-summary">
+        <div className="y10-summary num">
           <span>预演点位 <b>{preview.summary?.points || 0}</b></span>
           <span>预计顶托 <b className="danger-text">{preview.summary?.backed || 0}</b></span>
           <span>临近/超警戒 <b className="warn-text">{(preview.summary?.near || 0) + (preview.summary?.riverWarning || 0)}</b></span>
@@ -182,8 +224,8 @@ function HydroJointBoard() {
           const risk = Y10_RISK[row.risk] || Y10_RISK.unknown
           return <div className="y10-preview-row" key={row.id}>
             <div><b>{row.name}</b><span>{row.river || '未关联外江'} · {risk[0]}</span></div>
-            <span>最高 {number(row.maxForecastLevelM)} m · 余量 {row.marginM == null ? '--' : number(row.marginM) + ' m'}</span>
-            <small>{row.firstRiskAt ? '首次风险 ' + y10Time(row.firstRiskAt) : '未来 6 小时未触发顶托/警戒阈值'}</small>
+            <span className="num">最高 {number(row.maxForecastLevelM)} m · 余量 {row.marginM == null ? '--' : number(row.marginM) + ' m'}</span>
+            <small className="num">{row.firstRiskAt ? '首次风险 ' + y10Time(row.firstRiskAt) : '未来 6 小时未触发顶托/警戒阈值'}</small>
           </div>
         })}
         <div className="y10-preview-note">{preview.note}</div>
@@ -197,6 +239,9 @@ export default function Flood() {
   const [ver, setVer] = useState(0)
   const [tab, setTab] = useState('dispatch')
   const ov = useApi(() => hydApi.flood(), [ver])
+  const resOv = useApi(() => hydApi.reservoir(), [ver])
+  const gatesQ = useApi(() => hydF1Api.gates(), [ver])
+  const rehQ = useApi(() => hydF2.rehearsal(), [])
   const perm = usePerm(hydApi.perm)
   const d = ov.data
   const k = d?.kpi || {}
@@ -211,6 +256,7 @@ export default function Flood() {
   const [on, setOn] = useState({ 抢险队伍: true, 物资仓库: true, 移动泵车: true })
   const [dispatchStage, setDispatchStage] = useState('map')
   const [selectedGate, setSelectedGate] = useState(null)
+  const [riskFilter, setRiskFilter] = useState('all')
   const [midOpen, setMidOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   const storm = useStormSim()
@@ -308,14 +354,141 @@ export default function Flood() {
     </div>
   }
 
-  const hotItems = d && (d.hot || []).map((x, i) => ({
-    id: i, lv: x.text === '超保证' ? 1 : 2,
+  const hotItems = useMemo(() => d && (d.hot || []).map((x, i) => ({
+    id: 'hot-' + i, lv: x.text === '超保证' ? 1 : 2,
     tag: <HudTag c={x.kind === '水库' ? 'blue' : 'orange'}>{x.kind}</HudTag>,
     title: `${x.name} · 水位 ${fmt(x.v, 2)}/${fmt(x.ref, 2)}m`,
     time: `+${fmt(x.gap, 2)} m`, text: x.text,
-  }))
+  })), [d])
+  const reservoirs = resOv.data?.reservoirs || []
+  const gates = gatesQ.data?.gates || []
+  const schemes = rehQ.data?.schemes || []
+  const overResItems = useMemo(() => {
+    const matched = reservoirs.filter(isOverReservoir).map(r => ({
+      id: 'res-' + r.id,
+      lv: r.state === '超设计' ? 1 : r.state === '超汛限' ? 2 : 3,
+      tag: <HudTag c="blue">超限水库</HudTag>,
+      title: `${r.name} · 水位 ${r.level != null ? fmt(r.level, 2) : '--'}/${r.floodLimit != null ? fmt(r.floodLimit, 2) : '--'}m`,
+      time: r.gap != null ? `${r.gap > 0 ? '+' : ''}${fmt(r.gap, 2)} m` : '--',
+      text: r.state || '超汛限',
+    }))
+    if (matched.length) return matched
+    return (hotItems || []).filter(x => x.text === '超汛限')
+  }, [reservoirs, hotItems])
+  const warnGateItems = useMemo(() => gates.filter(isWarnGate).map(g => {
+    const overTarget = g.target != null && g.upLevel != null && Number(g.upLevel) > Number(g.target)
+    const statusText = g.state === '故障' ? '故障' : g.state === '检修' ? '检修' : overTarget ? '超目标水位' : '开度偏差'
+    return {
+      id: 'gate-' + g.id,
+      gateObj: g,
+      lv: g.state === '故障' ? 1 : 2,
+      tag: <HudTag c={g.state === '故障' ? 'red' : 'orange'}>预警闸站</HudTag>,
+      title: `${g.name} · 开度 ${g.actualPct != null ? fmt(g.actualPct, 1) : '--'}% / 指令 ${g.cmdPct != null ? fmt(g.cmdPct, 1) : '--'}%`,
+      time: g.flow != null ? `${fmt(g.flow, 1)} m³/s` : '--',
+      text: statusText,
+      onClick: () => { setSelectedGate(g); setDispatchStage('gate3d') },
+    }
+  }), [gates])
+  const filteredRiskItems = useMemo(() => {
+    if (!d && !resOv.data && !gatesQ.data) return null
+    if (riskFilter === 'reservoir') return overResItems
+    if (riskFilter === 'gate') return warnGateItems
+    if (riskFilter === 'alert') return [...overResItems, ...warnGateItems]
+    return hotItems || []
+  }, [d, resOv.data, gatesQ.data, riskFilter, overResItems, warnGateItems, hotItems])
   const responses = d?.responses || []
   const logs = d?.logs || []
+
+  const exportJointSchemesCsv = () => {
+    const keyName = rehQ.data?.keySection?.name || '--'
+    const warnName = rehQ.data?.warningName || (k.curLv ? lvName(k.curLv) : '--')
+    const schemeRows = schemes.map(s => [
+      '预演联调方案',
+      csvVal(s.code),
+      csvVal(s.name),
+      csvVal(warnName),
+      csvVal(keyName),
+      csvVal(s.maxLevel, 2),
+      csvVal(s.overWarnHours, 1),
+      s.code === 'keep' ? '0.00' : csvVal(s.belowKeep, 2),
+      csvVal((s.works || []).join('；')),
+      csvVal((s.clauses || []).map(c => `${c.no}${c.title}`).join('；')),
+      csvVal(rehQ.data?.caliber || '公式演示口径'),
+    ])
+    const respRows = responses.map(r => [
+      '应急响应联调',
+      csvVal(r.code),
+      csvVal(r.orgName),
+      csvVal(r.levelName),
+      csvVal(REL[r.rel] || r.rel),
+      '--',
+      '--',
+      '--',
+      csvVal(r.reason),
+      csvVal(r.status === 'active' ? '生效中' : '已解除'),
+      `启动 ${csvVal(r.launcher)} (${csvTime(r.createdAt)})`,
+    ])
+    const day = new Date().toISOString().slice(0, 10)
+    downloadFloodCsv(
+      `防汛联调方案_${day}.csv`,
+      ['类别', '方案/响应编号', '方案名称/机构', '研判/响应级别', '控制断面/层级', '最高水位(m)', '超警时长(h)', '较维持现状降幅(m)', '启用工程/响应事由', '匹配条款/状态', '口径/启动信息'],
+      [...schemeRows, ...respRows],
+    )
+  }
+
+  const exportDispatchRecordsCsv = () => {
+    const resRows = reservoirs.map(r => [
+      '水库调度',
+      csvVal(r.code),
+      csvVal(r.name),
+      csvVal(r.unit),
+      csvVal(r.state),
+      r.quality === 'missing' ? '--' : csvVal(r.level, 2),
+      csvVal(r.floodLimit, 2),
+      r.quality === 'missing' ? '--' : csvVal(r.gap, 2),
+      csvVal(r.inflow, 1),
+      csvVal(r.outflow, 1),
+      `库容 ${csvVal(r.storage, 1)}/${csvVal(r.capacity, 1)} 万m³`,
+      csvTime(r.collectedAt),
+    ])
+    const gateRows = gates.flatMap(g => {
+      const ops = g.ops?.length ? g.ops : [null]
+      return ops.map(o => [
+        '闸站调度',
+        csvVal(g.code),
+        csvVal(g.name),
+        csvVal(g.unit),
+        o ? csvVal(o.action) : csvVal(g.state),
+        csvVal(o ? o.actualPct : g.actualPct, 1),
+        csvVal(o ? o.cmdPct : g.cmdPct, 1),
+        csvVal(o ? o.diffPct : g.diffPct, 1),
+        csvVal(g.upLevel, 2),
+        csvVal(g.flow, 1),
+        o ? `${csvVal(o.by)} · ${csvVal(o.result)}` : `开孔/机组 ${csvVal(g.on)}/${csvVal(g.units)}`,
+        o ? csvTime(o.ts) : csvTime(g.collectedAt),
+      ])
+    })
+    const logRows = logs.map(l => [
+      '应急响应日志',
+      csvVal(l.id),
+      csvVal(l.org),
+      csvVal(v.org),
+      csvVal(ACT[l.action]?.[0] || l.action),
+      csvVal(l.fromLv ? lvName(l.fromLv) : '--'),
+      csvVal(l.toLv ? lvName(l.toLv) : '--'),
+      '--',
+      '--',
+      '--',
+      `${csvVal(l.by)} · ${csvVal(l.reason)}`,
+      csvTime(l.at),
+    ])
+    const day = new Date().toISOString().slice(0, 10)
+    downloadFloodCsv(
+      `水库闸站调度记录_${day}.csv`,
+      ['记录类型', '编码/编号', '工程/单位名称', '所属单位', '状态/调度动作', '实时水位(m)/实际开度(%)', '汛限(m)/指令开度(%)', '超限(m)/偏差(%)', '入库(m³/s)/上游水位(m)', '出库/泄量(m³/s)', '调度详情/责任人', '时间'],
+      [...resRows, ...gateRows, ...logRows],
+    )
+  }
   const upCnt = (k.overLimit || 0) + (k.overWarn || 0) + (k.overGuard || 0)
   const upLv = upUp => upUp ? 'danger' : upCnt ? 'warn' : undefined
   const upg = op && op.action === 'adjust' && op.level < op.row.level
@@ -350,6 +523,15 @@ export default function Flood() {
       {[['dispatch', '调度'], ['loop', '四预'], ['profile', '演进剖面'], ['eco', '生态流量'], ['model', '模型说明'], ['joint', '外江顶托与城市联排'], ['p5b', '灌区与调拨']].map(([k, name]) =>
         <button key={k} type="button" role="tab" aria-selected={tab === k} className={'hud-btn sm' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{name}</button>)}
       <div className="hyd-flood-tabs-ops">
+        <button type="button" className="hyd-hud-collapse-btn" onClick={exportJointSchemesCsv} disabled={!schemes.length && !responses.length}
+          title="导出防汛联调方案与应急响应 CSV（UTF-8 BOM，缺测输出 --）">
+          <Icon n="file" s={12} />导出联调方案 CSV
+        </button>
+        <button type="button" className="hyd-hud-collapse-btn" onClick={exportDispatchRecordsCsv} disabled={!reservoirs.length && !gates.length && !logs.length}
+          title="导出水库与闸站调度记录 CSV（UTF-8 BOM，缺测输出 --）">
+          <Icon n="file" s={12} />导出水库/闸站调度 CSV
+        </button>
+        <HudDeepLink inline to="/biz/safety/flood-launch" params={{ from: '/hydro/flood', level: launchLv, reason: reason.trim() || sg?.action }}>防汛会签启动</HudDeepLink>
         {tab === 'dispatch' && <>
           <button type="button" className={'hyd-hud-collapse-btn' + (!midOpen ? ' on' : '')} onClick={() => setMidOpen(v => !v)}>{midOpen ? '收起中栏' : '展开中栏'}</button>
           <button type="button" className={'hyd-hud-collapse-btn' + (!rightOpen ? ' on' : '')} onClick={() => setRightOpen(v => !v)}>{rightOpen ? '收起指挥栏' : '展开指挥栏'}</button>
@@ -380,7 +562,7 @@ export default function Flood() {
           <button type="button" role="tab" aria-selected={dispatchStage === 'map'} className={dispatchStage === 'map' ? 'active' : ''} onClick={() => setDispatchStage('map')}>防汛态势地图</button>
           <button type="button" role="tab" aria-selected={dispatchStage === 'gate3d'} className={dispatchStage === 'gate3d' ? 'active' : ''} onClick={() => setDispatchStage('gate3d')}>水闸生态泄流 3D</button>
         </div>
-        {dispatchStage === 'map' ? <FloodMapStage sites={sites} d={d} on={on} setOn={setOn} focusId={focus.stationId || focus.entityId} focusLng={focus.lng} focusLat={focus.lat} /> : <Suspense fallback={<div className="hud-empty">水闸三维场景加载中…</div>}><SluiceGate3D gate={selectedGate} gates={[]} onSelectGate={setSelectedGate} onClose={() => setDispatchStage('map')} /></Suspense>}
+        {dispatchStage === 'map' ? <FloodMapStage sites={sites} d={d} on={on} setOn={setOn} focusId={focus.stationId || focus.entityId} focusLng={focus.lng} focusLat={focus.lat} /> : <Suspense fallback={<div className="hud-empty">水闸三维场景加载中…</div>}><SluiceGate3D gate={selectedGate} gates={gates} onSelectGate={setSelectedGate} onClose={() => setDispatchStage('map')} /></Suspense>}
       </HudPanel>
 
       {midOpen && <div className="sup-col">
@@ -390,10 +572,13 @@ export default function Flood() {
         <HudPanel title={`各${d?.groupBy || '单位'}预报雨量与风险对象`} icon="chart" flex={hasUnitData ? 1.05 : 'none'} bodyStyle={{ padding: hasUnitData ? '6px 8px' : '8px 10px' }}>
           {!d ? hydLoading(ov) : unitO ? <Chart option={unitO} /> : <CompactEmpty title="当前暂无预报雨量与超限风险对象" hint="出现强降雨预报或超汛限/超警戒对象时自动对比" />}
         </HudPanel>
-        <HudPanel title="过程记录" icon="clock" flex={0.85}>
+        <HudPanel title="过程记录" icon="clock" flex={0.85}
+          ext={<button type="button" className="hyd-hud-collapse-btn" onClick={exportDispatchRecordsCsv} disabled={!reservoirs.length && !gates.length && !logs.length} style={{ height: 24, padding: '0 8px', fontSize: 11 }}>
+            <Icon n="file" s={12} />导出调度 CSV
+          </button>}>
           {!d ? hydLoading(ov) : !logs.length ? <div className="hud-empty">暂无记录</div>
             : logs.map(l => <div key={l.id} className="hyd-log"><em>{supTs(l.at)}</em>
-              <div title={`${l.org} ${l.reason}`}><b style={{ color: ACT[l.action]?.[1] }}>{ACT[l.action]?.[0] || l.action}</b>
+              <div className="num" title={`${l.org} ${l.reason}`}><b style={{ color: ACT[l.action]?.[1] }}>{ACT[l.action]?.[0] || l.action}</b>
                 {l.org} {l.action === 'launch' ? lvName(l.toLv) : l.action === 'lift' ? lvName(l.fromLv) : `由 ${lvName(l.fromLv)} 调整为 ${lvName(l.toLv)}`} · {l.by} · {l.reason}</div></div>)}
         </HudPanel>
       </div>}
@@ -429,12 +614,31 @@ export default function Flood() {
                 {respOps(r)}
               </div>
             })}
-            <HudDeepLink to="/biz/safety/plans" params={{ kind: 'flood' }}>去业务系统查看防汛应急预案</HudDeepLink>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'center' }}>
+              <HudDeepLink to="/biz/safety/plans" params={{ kind: 'flood' }}>去业务系统查看防汛应急预案</HudDeepLink>
+              <HudDeepLink to="/biz/safety/flood-launch" params={{ from: '/hydro/flood', level: launchLv, reason: reason.trim() || sg?.action }}>防汛会签启动（启动单）</HudDeepLink>
+            </div>
           </>}
         </HudPanel>
-        <HudPanel title="风险对象（只读）" icon="alert" flex={1} ext={<span className="sup-ext">超汛限 / 超警戒 · 超出 m</span>}>
+        <HudPanel title="风险对象（只读）" icon="alert" flex={1} ext={<span className="sup-ext">超汛限 / 超警戒 · 闸站预警</span>}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 6, flexWrap: 'wrap' }}>
+            {[
+              ['all', `全部 (${hotItems?.length ?? 0})`],
+              ['alert', `超限水库/预警闸站 (${overResItems.length + warnGateItems.length})`],
+              ['reservoir', `超限水库 (${overResItems.length})`],
+              ['gate', `预警闸站 (${warnGateItems.length})`],
+            ].map(([kFilter, label]) => (
+              <button key={kFilter} type="button"
+                className={'hyd-hud-collapse-btn num' + (riskFilter === kFilter ? ' on' : '')}
+                aria-pressed={riskFilter === kFilter}
+                onClick={() => setRiskFilter(kFilter)}
+                style={{ height: 24, padding: '0 8px', fontSize: 11 }}>
+                {label}
+              </button>
+            ))}
+          </div>
           {ov.error ? <div className="hud-empty">{ov.error}</div>
-            : <HudAlertList items={hotItems} empty="当前无超汛限、超警戒对象" act={a => <HudTag c={a.text === '超保证' ? 'red' : 'orange'}>{a.text}</HudTag>}
+            : <HudAlertList items={filteredRiskItems} empty={riskFilter === 'gate' ? '当前无故障或超标预警闸站' : riskFilter === 'reservoir' ? '当前无超汛限/临近汛限水库' : '当前无超汛限、超警戒对象'} act={a => <HudTag c={a.text === '超保证' || a.text === '故障' ? 'red' : 'orange'}>{a.text}</HudTag>}
               deep={{ to: '/biz/safety/hazards', params: { kind: 'flood' }, text: '去业务系统处置风险隐患' }} />}
         </HudPanel>
       </div>}
