@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+base_url='http://127.0.0.1:8088'
+pass_count=0; warn_count=0; fail_count=0
+show_help() {
+  cat <<'EOF'
+用法：scripts/doctor.sh [--url <基础地址>] [-h|--help]
+检查项目配置、Docker Compose 服务状态及核心 HTTP 接口。
+默认探测地址：http://127.0.0.1:8088
+EOF
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --url) [ "$#" -ge 2 ] && [ -n "$2" ] || { echo '错误：--url 需要一个非空地址。' >&2; exit 2; }; base_url=$2; shift 2 ;;
+    -h|--help) show_help; exit 0 ;;
+    *) echo "错误：未知参数：$1" >&2; show_help >&2; exit 2 ;;
+  esac
+done
+base_url=$(printf '%s' "$base_url" | sed 's:/*$::')
+[ -n "$base_url" ] || { echo '错误：基础地址不能为空。' >&2; exit 2; }
+root=$(cd "$(dirname "$0")/.." && pwd)
+report() {
+  printf '%s  %s：%s\n' "$1" "$2" "$3"
+  case "$1" in PASS) pass_count=$((pass_count+1));; WARN) warn_count=$((warn_count+1));; FAIL) fail_count=$((fail_count+1));; esac
+}
+env_nonempty() {
+  local wanted=$1 line name value quote rest
+  [ -f "$root/.env" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
+    name=${BASH_REMATCH[2]}
+    [ "$name" = "$wanted" ] || continue
+    value=${BASH_REMATCH[3]}
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    if [ "${value:0:1}" = '"' ] || [ "${value:0:1}" = "'" ]; then
+      quote=${value:0:1}
+      rest=${value:1}
+      value=${rest%%"$quote"*}
+    else
+      [[ "$value" == \#* ]] && value=''
+      value=${value%% \#*}
+    fi
+    value=${value%"${value##*[![:space:]]}"}
+    [ -n "$value" ] && return 0
+  done < "$root/.env"
+  return 1
+}
+json_code_zero() { printf '%s' "$1" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("code")==0 else 1)' >/dev/null 2>&1; }
+json_token() { printf '%s' "$1" | python3 -c 'import json,sys; d=json.load(sys.stdin).get("data") or {}; t=d.get("token", "") if isinstance(d,dict) else ""; sys.stdout.write(t if isinstance(t,str) else "")' 2>/dev/null; }
+request() {
+  local url=$1 token=$2 response
+  response=$(if [ -n "$token" ]; then curl -sS --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $token" -w $'\n%{http_code}' "$url" 2>/dev/null; else curl -sS --connect-timeout 3 --max-time 10 -w $'\n%{http_code}' "$url" 2>/dev/null; fi)
+  [ "$?" -eq 0 ] || { http_status=000; http_body=''; return 1; }
+  http_status=$(printf '%s\n' "$response" | tail -n1)
+  http_body=$(printf '%s\n' "$response" | sed '$d')
+}
+login_request() {
+  local payload response
+  payload=$(SW_DOCTOR_USER="$doctor_user" SW_DOCTOR_PASS="$doctor_pass" python3 -c 'import json,os; print(json.dumps({"username":os.environ["SW_DOCTOR_USER"],"password":os.environ["SW_DOCTOR_PASS"]}))' 2>/dev/null) || return 1
+  response=$(printf '%s' "$payload" | curl -sS --connect-timeout 3 --max-time 10 -H 'Content-Type: application/json' -X POST --data-binary @- -w $'\n%{http_code}' "$base_url/api/auth/login" 2>/dev/null)
+  [ "$?" -eq 0 ] || { http_status=000; http_body=''; return 1; }
+  http_status=$(printf '%s\n' "$response" | tail -n1)
+  http_body=$(printf '%s\n' "$response" | sed '$d')
+}
+
+printf '项目自检：%s\n探测地址：%s\n\n' "$root" "$base_url"
+[ -f "$root/.env" ] && report PASS '.env 文件' '已找到' || report FAIL '.env 文件' '未找到项目根目录下的 .env'
+for key in MYSQL_ROOT_PASSWORD SW_DB_PASSWORD SW_JWT_SECRET WEB_PORT; do env_nonempty "$key" && report PASS "配置 $key" '已配置非空值' || report FAIL "配置 $key" '未配置或值为空'; done
+if command -v docker >/dev/null 2>&1; then
+  services=$(cd "$root" && docker compose ps --services --filter status=running 2>/dev/null)
+  if [ "$?" -eq 0 ]; then for service in mysql backend web; do printf '%s\n' "$services" | grep -Fxq "$service" && report PASS "Docker 服务 $service" '运行中' || report FAIL "Docker 服务 $service" '未运行'; done; else report WARN 'Docker Compose 状态' '无法读取服务状态'; fi
+else report WARN 'Docker Compose 状态' '未安装 Docker，已跳过容器状态检查'; fi
+printf '\nHTTP 端到端探活：\n'
+if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 curl'; else
+  request "$base_url/" '' && [ "$http_status" = 200 ] && report PASS '首页 /' 'HTTP 200' || report FAIL '首页 /' "HTTP $http_status"
+  if request "$base_url/api/healthz" '' && [ "$http_status" = 200 ] && json_code_zero "$http_body"; then report PASS '健康接口 /api/healthz' 'HTTP 200，code=0'; else report FAIL '健康接口 /api/healthz' "HTTP $http_status，响应异常或 code 非 0"; fi
+  doctor_user=${SW_DOCTOR_USER:-admin}; doctor_pass=${SW_DOCTOR_PASS:-Sw@2026}; token=''
+  if login_request && [ "$http_status" = 200 ] && json_code_zero "$http_body"; then token=$(json_token "$http_body"); [ -n "$token" ] && report PASS '登录接口 /api/auth/login' 'HTTP 200，code=0，已取得令牌' || report FAIL '登录接口 /api/auth/login' '响应中未包含令牌'; else report FAIL '登录接口 /api/auth/login' "HTTP $http_status，登录失败或响应异常"; fi
+  endpoints='/api/dashboard/group
+/api/cockpit/overview/ext
+/api/supply/overview
+/api/drainage/twin/situation
+/api/drainage/pumps/overview-ext
+/api/ai/vision/overview
+/api/biz/work/home
+/api/open/quality'
+  while IFS= read -r endpoint; do
+    [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
+    if request "$base_url$endpoint" "$token"; then
+      if [ "$http_status" = 200 ] && json_code_zero "$http_body"; then report PASS "$endpoint" 'HTTP 200，code=0'; elif [ "$http_status" = 404 ] || [ "$http_status" = 501 ]; then report WARN "$endpoint" "HTTP $http_status，接口可能未部署或未配置"; elif [ "$http_status" = 200 ]; then report WARN "$endpoint" 'HTTP 200，但响应 code 非 0 或 JSON 无效'; else report FAIL "$endpoint" "HTTP $http_status"; fi
+    else report FAIL "$endpoint" '连接失败或请求超时'; fi
+  done <<< "$endpoints"
+fi
+printf '\n汇总：PASS %d，WARN %d，FAIL %d\n' "$pass_count" "$warn_count" "$fail_count"
+[ "$fail_count" -eq 0 ]
