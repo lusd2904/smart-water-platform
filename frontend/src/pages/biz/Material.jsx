@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, Steps, askText, fmtN, fmtT, BizIcon, Stars } from './kit'
+  Input, Area, Select, PlantSelect, Search, Check, Steps, askText, fmtN, fmtT, today, toast, BizIcon, Stars } from './kit'
 
 export default function Material({ sub }) {
   if (sub === 'txns') return <Txns />
@@ -27,9 +27,45 @@ const expiryDays = m => {
   const value = expiryOf(m)
   return value ? Math.round((new Date(value).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000) : Infinity
 }
-const lowStock = m => m.warn || (m.safeStock != null && Number(m.stock) < Number(m.safeStock))
-const atRisk = m => lowStock(m) || expiryDays(m) <= 30
+const numOrNaN = v => (v == null || v === '' ? NaN : Number(v))
+const stockQtyOf = m => numOrNaN(m?.stock ?? m?.qty)
+const safeMinOf = m => numOrNaN(m?.safeStock ?? m?.minQty)
+const lowStock = m => {
+  if (m?.warn) return true
+  const qty = stockQtyOf(m), minQty = safeMinOf(m)
+  return Number.isFinite(qty) && Number.isFinite(minQty) && qty < minQty
+}
+const isSafetyWarn = m => {
+  if (lowStock(m)) return true
+  const qty = stockQtyOf(m), minQty = safeMinOf(m)
+  if (Number.isFinite(qty) && qty <= 0) return true
+  return Number.isFinite(qty) && Number.isFinite(minQty) && minQty > 0 && qty <= minQty
+}
+const suggestReplenishQty = m => {
+  const qty = stockQtyOf(m), minQty = safeMinOf(m)
+  if (!Number.isFinite(qty) || !Number.isFinite(minQty) || minQty <= 0 || !(qty < minQty)) return 0
+  return Math.max(0, Math.ceil(Math.max(minQty * 1.5 - qty, minQty - qty)))
+}
+const atRisk = m => isSafetyWarn(m) || expiryDays(m) <= 30
 const dispatchTo = x => x.toPlantName || x.transferTo || x.destination || /(?:调往|调拨至|送往|支援)[：:]?\s*([^，,；;]+)/.exec(x.purpose || '')?.[1] || ''
+function escapeCsvCell(v) {
+  if (v == null) return ''
+  const s = String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+function downloadCsv(filename, headers, rows) {
+  const lines = [headers.map(escapeCsvCell).join(','), ...rows.map(r => r.map(escapeCsvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  toast.ok(`已导出 ${rows.length} 条记录`)
+}
 // 现有接口不支持场景筛选，按接口上限完整取数后筛选和分页。
 async function loadMaterialRows(path, params = {}) {
   const first = await biz.get(path, { ...params, page: 1, size: 200 })
@@ -43,7 +79,14 @@ async function loadMaterialRows(path, params = {}) {
 }
 function RiskTags({ m }) {
   const days = expiryDays(m)
-  return <>{lowStock(m) && <Tag c="red">低于安全库存</Tag>}{days < 0 ? <Tag c="red">已过期</Tag> : days <= 30 ? <Tag c="orange">临期 {days} 天</Tag> : null}</>
+  const qty = stockQtyOf(m), minQty = safeMinOf(m)
+  const isOut = Number.isFinite(qty) && qty <= 0
+  const isLow = lowStock(m)
+  const isAtLine = !isLow && !isOut && Number.isFinite(qty) && Number.isFinite(minQty) && minQty > 0 && qty <= minQty
+  return <>
+    {isOut ? <Tag c="red">缺货</Tag> : isLow ? <Tag c="red">低于安全库存</Tag> : isAtLine ? <Tag c="orange">触及安全线</Tag> : null}
+    {days < 0 ? <Tag c="red">已过期</Tag> : days <= 30 ? <Tag c="orange">临期 {days} 天</Tag> : null}
+  </>
 }
 function StockRedlineBar({ stock, safeStock, unit = '' }) {
   const cur = Number(stock), safe = safeStock == null || safeStock === '' ? NaN : Number(safeStock)
@@ -106,12 +149,53 @@ function Stock() {
   const trSt = useLoad(() => biz.get('/material/transfers', { plantId }), [plantId])
   const trList = trSt.data?.list || []
   const trStats = trSt.data?.stats || {}
-  const rows = (d?.list || []).filter(m => matchesScene(m, scene) && (!warn || atRisk(m)))
+  const baseRows = (d?.list || []).filter(m => matchesScene(m, scene))
+  const rows = baseRows.filter(m => !warn || isSafetyWarn(m))
+  const baseSafetyWarnCount = baseRows.filter(isSafetyWarn).length
+  const totalCategories = new Set(rows.map(m => m.category).filter(Boolean)).size
+  const safetyWarnCount = rows.filter(isSafetyWarn).length
+  const outOfStockCount = rows.filter(m => Number.isFinite(stockQtyOf(m)) && stockQtyOf(m) <= 0).length
   const redlines = rows.filter(lowStock).length
   const nearExpiry = rows.filter(m => expiryDays(m) <= 30).length
+  const pricedRows = rows.filter(m => Number(m.price) > 0)
+  const stockValue = pricedRows.reduce((sum, m) => sum + Math.max(0, stockQtyOf(m) || 0) * Number(m.price), 0)
   const pick = p => { setPage(1); setQs(p) }
   const canTransfer = can('material.transfer.edit')
   const reloadAll = () => { st.reload(); moves.reload(); trSt.reload() }
+  const exportStockCsv = () => {
+    if (!rows.length) return
+    downloadCsv(
+      `物资库存台账_${today()}.csv`,
+      ['编码', '名称', '规格', '类别', '厂站', '当前库存', '单位', '安全库存', '建议补货量', '预警状态', '参考单价(元)', '库存估算价值(元)', '有效期', '库位', '备注'],
+      rows.map(m => {
+        const qty = stockQtyOf(m), minQty = safeMinOf(m), suggest = suggestReplenishQty(m), days = expiryDays(m)
+        const price = Number(m.price)
+        const statusParts = []
+        if (Number.isFinite(qty) && qty <= 0) statusParts.push('缺货')
+        else if (lowStock(m)) statusParts.push('低于安全库存')
+        else if (isSafetyWarn(m)) statusParts.push('触及安全线')
+        if (days < 0) statusParts.push('已过期')
+        else if (days <= 30) statusParts.push(`临期${days}天`)
+        return [
+          m.code || '',
+          m.name || '',
+          m.spec || '',
+          m.category || '',
+          m.plantName || '',
+          Number.isFinite(qty) ? qty : '',
+          m.unit || '',
+          Number.isFinite(minQty) ? minQty : '',
+          suggest > 0 ? suggest : '',
+          statusParts.length ? statusParts.join('；') : '正常',
+          price > 0 ? price.toFixed(2) : '',
+          price > 0 && Number.isFinite(qty) ? (qty * price).toFixed(2) : '',
+          expiryOf(m) ? String(expiryOf(m)).slice(0, 10) : '',
+          m.location || '',
+          m.remark || '',
+        ]
+      })
+    )
+  }
 
   return <>
     <Tabs value={tab} onChange={k => setQs({ tab: k === 'stock' ? '' : k, trId: '' })} items={[
@@ -120,19 +204,24 @@ function Stock() {
     ]} />
     {tab === 'transfers' ? <TransfersPanel trSt={trSt} plantId={plantId} setQs={setQs} qs={qs} onChanged={reloadAll} /> : <>
       {d && <div className="biz-stats">
-        <Stat k="物资品类" icon="box" tone="blue" v={rows.length} sub="当前筛选范围" />
-        <Stat k="低于安全库存" icon="alert" tone={redlines ? 'red' : 'green'} v={redlines} color={redlines ? '#dc2626' : '#16a34a'} sub="点击筛选红线预警" onClick={() => pick({ warn: warn ? '' : '1' })} />
-        <Stat k="临期30天 / 已过期" icon="clock" tone={nearExpiry ? 'orange' : 'green'} v={nearExpiry} color={nearExpiry ? '#d97706' : '#16a34a'} sub="按当前登记有效期" />
-        <Stat k="在途调拨单" icon="layers" tone="aqua" v={trStats.in_transit || 0} color={trStats.todoReceive ? '#2563eb' : undefined} sub="点击查看调拨单" onClick={() => setQs({ tab: 'transfers', trStatus: 'in_transit' })} />
-        <Stat k="库存金额" icon="file" tone="purple" v={fmtN(rows.reduce((sum, m) => sum + m.stock * m.price, 0), 0)} unit="元" />
+        <Stat k="总品类数" icon="box" tone="blue" v={rows.length} unit="种" sub={warn ? `全库 ${baseRows.length} 种 · 含 ${totalCategories} 个大类` : `涵盖 ${totalCategories} 个大类`} />
+        <Stat k="低库存 / 缺货预警" icon="alert" tone={safetyWarnCount ? 'red' : 'green'} v={safetyWarnCount} unit="项" color={safetyWarnCount ? '#dc2626' : '#16a34a'}
+          sub={outOfStockCount ? `含缺货 ${outOfStockCount} 项 · 低于红线 ${redlines} 项` : `低于红线 ${redlines} 项 · 点击快筛`} onClick={() => pick({ warn: warn ? '' : '1' })} />
+        <Stat k="库存总价值估算" icon="file" tone="purple" v={pricedRows.length ? fmtN(stockValue, 0) : '--'} unit={pricedRows.length ? '元' : ''}
+          sub={pricedRows.length ? (pricedRows.length === rows.length ? `已按 ${pricedRows.length} 项参考单价估算` : `含 ${pricedRows.length}/${rows.length} 项有单价物资`) : '暂无参考单价'} />
+        <Stat k="临期30天 / 已过期" icon="clock" tone={nearExpiry ? 'orange' : 'green'} v={nearExpiry} unit="项" color={nearExpiry ? '#d97706' : '#16a34a'} sub="按当前登记有效期" />
+        <Stat k="在途调拨单" icon="layers" tone="aqua" v={trStats.in_transit || 0} unit="单" color={trStats.todoReceive ? '#2563eb' : undefined} sub="点击查看调拨单" onClick={() => setQs({ tab: 'transfers', trStatus: 'in_transit' })} />
       </div>}
       <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
-      <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于安全库存（红色竖线标尺），或有效期在30天内；跨厂站应急调拨请通过「跨站调拨」生成标准调拨单（调出出库 → 在途 → 调入确认入库）。<WaterLinks /></div>
+      <div className="biz-alert" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>红线：库存低于或触及安全库存（红色竖线标尺），或有效期在30天内；跨厂站应急调拨请通过「跨站调拨」生成标准调拨单（调出出库 → 在途 → 调入确认入库）。<WaterLinks /></div>
       <Card flush title="库存台账" ext={<>
         <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
         <Select value={category} onChange={v => pick({ category: v })} all="全部类别" options={d?.categories || defaultCats} />
         <Search value={kw} onChange={v => pick({ kw: v })} placeholder="编码/名称/规格" />
-        <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看预警</Btn>
+        <Btn kind={warn ? 'pri' : undefined} icon="alert" aria-pressed={warn} onClick={() => pick({ warn: warn ? '' : '1' })}>
+          仅看安全库存预警{baseSafetyWarnCount ? ` (${baseSafetyWarnCount})` : ''}
+        </Btn>
+        <Btn icon="file" disabled={!rows.length} onClick={exportStockCsv}>导出 CSV</Btn>
         {canTransfer && <Btn onClick={() => setTransferInit({})}>+ 跨站调拨</Btn>}
         {can('material.item.edit') && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增物资</Btn>}
       </>}>
@@ -142,6 +231,16 @@ function Stock() {
             { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' },
             { k: 'expiry', t: '有效期', r: m => expiryOf(m) ? String(expiryOf(m)).slice(0, 10) : '未登记' },
             { k: 'stock', t: '库存 / 安全红线预警', r: m => <StockRedlineBar stock={m.stock} safeStock={m.safeStock} unit={m.unit} /> },
+            { k: 'replenish', t: '建议补货量', r: m => {
+              const suggest = suggestReplenishQty(m)
+              if (!(suggest > 0)) return <span className="biz-muted">--</span>
+              const qty = stockQtyOf(m)
+              const isOut = Number.isFinite(qty) && qty <= 0
+              return <span className="biz-tag" title={`安全库存 ${fmtN(safeMinOf(m))} ${m.unit}，当前 ${fmtN(qty)} ${m.unit}，建议补足至 1.5 倍安全线`}
+                style={{ background: isOut ? '#fef2f2' : '#fff7ed', color: isOut ? '#b91c1c' : '#c2410c', border: `1px solid ${isOut ? '#fecaca' : '#fdba74'}`, fontWeight: 600 }}>
+                <i className="biz-tag-dot" />建议补 +{fmtN(suggest, 0)} {m.unit}
+              </span>
+            } },
             { k: 'price', t: '参考单价', num: true, r: m => yuan(m.price) }, { k: 'location', t: '库位' },
             { k: 'dispatch', t: '最近应急调拨', r: m => {
               const tr = trList.find(x => x.fromMaterialId === m.id || x.toMaterialId === m.id)
@@ -392,6 +491,42 @@ function Txns() {
   const outAmt = outRows.reduce((s, x) => s + (Number(x.amount) || 0), 0)
   const riskCount = rows.filter(x => atRisk(x.material)).length
   const pick = p => { setPage(1); setQs(p) }
+  const exportTxnsCsv = () => {
+    if (!rows.length) return
+    downloadCsv(
+      `物资出入库流水_${today()}.csv`,
+      ['时间', '厂站', '经办人', '物资名称', '规格', '类型', '数量', '单位', '单价(元)', '金额(元)', '变动后库存', '安全库存', '预警状态', '用途/来源', '关联调拨'],
+      rows.map(x => {
+        const days = expiryDays(x.material)
+        const riskParts = []
+        if (Number.isFinite(stockQtyOf(x.material)) && stockQtyOf(x.material) <= 0) riskParts.push('缺货')
+        else if (lowStock(x.material)) riskParts.push('低于安全库存')
+        else if (isSafetyWarn(x.material)) riskParts.push('触及安全线')
+        if (days < 0) riskParts.push('已过期')
+        else if (days <= 30) riskParts.push(`临期${days}天`)
+        const rel = x.transfer
+          ? `${x.transfer.code} (${x.transfer.fromPlantName}→${x.transfer.toPlantName})`
+          : dispatchTo(x) ? `${x.plantName}→${dispatchTo(x)}` : ''
+        return [
+          fmtT(x.createdAt),
+          x.plantName || '',
+          x.operator || '',
+          x.name || '',
+          x.material?.spec || '',
+          x.kind === 'in' ? '入库' : '领用出库',
+          x.qty ?? '',
+          x.unit || '',
+          Number.isFinite(Number(x.price)) ? Number(x.price).toFixed(2) : '',
+          Number.isFinite(Number(x.amount)) ? Number(x.amount).toFixed(2) : '',
+          x.after ?? '',
+          x.material?.safeStock ?? '',
+          riskParts.length ? riskParts.join('；') : '正常',
+          x.purpose || '',
+          rel,
+        ]
+      })
+    )
+  }
   return <>
     <SceneSwitch value={scene} onChange={v => pick({ scene: v })} />
     {d && <div className="biz-stats">
@@ -410,6 +545,7 @@ function Txns() {
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={kind} onChange={v => pick({ kind: v })} all="出库/入库" options={[{ v: 'in', n: '入库' }, { v: 'out', n: '领用出库' }]} />
       <Btn kind={warn ? 'pri' : undefined} onClick={() => pick({ warn: warn ? '' : '1' })}>只看红线 / 临期</Btn>
+      <Btn icon="file" disabled={!rows.length} onClick={exportTxnsCsv}>导出 CSV</Btn>
       {materialId && <Btn sm onClick={() => pick({ materialId: '' })}>清除物资筛选 ×</Btn>}
     </>}>
       {!d || st.loading || st.error || mats.loading || mats.error ? <Loading st={{ ...((mats.error || mats.loading) ? mats : st), data: null }} /> : <>
@@ -457,16 +593,45 @@ function Purchases() {
   const status = qs('status'), plantId = qs('plantId'), id = qs('id')
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
+  const [csvBusy, setCsvBusy] = useState(false)
   const st = useLoad(() => biz.get('/material/purchases', { status, plantId, page, size: 20 }), [status, plantId, page])
   const todo = useLoad(() => can('material.purchase.approve') ? biz.get('/material/purchases', { status: 'todo', size: 1 }) : Promise.resolve(null), [])
   const d = st.data
   const pick = p => { setPage(1); setQs(p) }
   const reload = () => { st.reload(); todo.reload() }
+  const exportPurchasesCsv = async () => {
+    if (!d?.list?.length || csvBusy) return
+    setCsvBusy(true)
+    try {
+      const all = d.total > d.list.length ? (await loadMaterialRows('/material/purchases', { status, plantId })).list : d.list
+      const threshold = Number(d.threshold || 0)
+      downloadCsv(
+        `物资采购申请_${today()}.csv`,
+        ['单号', '事由', '厂站', '申请人', '金额(元)', '审批级别', '状态', '申请时间', '申请理由'],
+        all.map(p => [
+          p.code || '',
+          p.title || '',
+          p.plantName || '',
+          p.applicant || '',
+          Number.isFinite(Number(p.amount)) ? Number(p.amount).toFixed(2) : '',
+          threshold > 0 && Number(p.amount) >= threshold ? '区域+集团审批' : '区域审批',
+          p.statusName || p.status || '',
+          fmtT(p.createdAt),
+          p.reason || '',
+        ])
+      )
+    } catch (e) {
+      toast.err(e?.message || '导出采购申请失败')
+    } finally {
+      setCsvBusy(false)
+    }
+  }
   return <>
     <Tabs value={status} onChange={k => pick({ status: k })} items={prTabs.filter(([k]) => k !== 'todo' || can('material.purchase.approve')).map(([k, n]) => ({ k, n, c: k === 'todo' ? todo.data?.total : 0 }))} />
     <Card flush title="采购申请" ext={<>
       {d && <span className="biz-muted">金额 ≥ {fmtN(d.threshold, 0)} 元需集团审批</span>}
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
+      <Btn icon="file" loading={csvBusy} disabled={!d?.list?.length} onClick={exportPurchasesCsv}>导出 CSV</Btn>
       {can('material.purchase.apply') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 采购申请</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <>
@@ -585,10 +750,30 @@ function Suppliers() {
   const [edit, setEdit] = useState(null)
   const st = useLoad(() => biz.get('/material/suppliers', { category, kw, status }), [category, kw, status])
   const editable = can('material.supplier.edit')
+  const list = st.data || []
+  const exportSuppliersCsv = () => {
+    if (!list.length) return
+    downloadCsv(
+      `供应商档案_${today()}.csv`,
+      ['名称', '类别', '联系人', '电话', '地址', '评级(星)', '状态', '维护组织', '备注'],
+      list.map(s => [
+        s.name || '',
+        s.category || '',
+        s.contact || '',
+        s.phone || '',
+        s.address || '',
+        s.rating ?? '',
+        s.status === 'active' ? '合作中' : '已停用',
+        s.orgName || '',
+        s.remark || '',
+      ])
+    )
+  }
   return <Card flush title="供应商档案" ext={<>
     <Select value={category} onChange={v => setQs({ category: v })} all="全部类别" options={supCats} />
     <Select value={status} onChange={v => setQs({ status: v })} all="全部状态" options={[{ v: 'active', n: '合作中' }, { v: 'disabled', n: '已停用' }]} />
     <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="名称/联系人" />
+    <Btn icon="file" disabled={!list.length} onClick={exportSuppliersCsv}>导出 CSV</Btn>
     {editable ? <Btn kind="pri" onClick={() => setEdit({})}>+ 新增供应商</Btn> : <span className="biz-muted">供应商由集团统一维护</span>}
   </>}>
     {!st.data ? <Loading st={st} /> : <Table rows={st.data} columns={[
