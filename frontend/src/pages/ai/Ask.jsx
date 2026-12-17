@@ -33,6 +33,16 @@ const SUGGEST = [
   { tag: '联排', q: '预演未来暴雨情景下厂站网河联排，比较泵站启停、调蓄与河道水位约束' },
   { tag: '二供', q: '排查二次供水泵房清洗消毒是否逾期，并关联低余氯点位、采样时间与末梢压力' },
 ]
+const SUGGEST_GROUPS = [
+  { title: '跨域态势', tags: ['供水', '排水', '水利', '集团'] },
+  { title: '运行分析', tags: ['排名', '趋势', '能耗', '水质', '药耗', '实时', '对比', '汇总'] },
+  { title: '专业研判', tags: ['漏损', '达标', '联排', '二供'] },
+]
+const metricDomain = metric => {
+  const domain = [metric.domainName, metric.domainLabel, metric.domain, metric.categoryName, metric.category, metric.moduleName, metric.module]
+    .find(value => typeof value === 'string' && value.trim())
+  return domain || '综合指标'
+}
 const THINK = ['理解问题语义', '匹配指标语义层与厂站', '生成查询口径并做权限校验', '取数计算', '生成结论与图表']
 
 let seq = 0
@@ -88,6 +98,15 @@ export default function Ask() {
   const asked = msgs.filter(m => m.role === 'user')
   const answered = msgs.filter(m => m.role === 'ai' && m.result).length
   const history = asked.slice(-6).reverse()
+  const metricGroups = useMemo(() => {
+    const groups = new Map()
+    for (const metric of (catalog.length ? catalog : defs)) {
+      const domain = metricDomain(metric)
+      if (!groups.has(domain)) groups.set(domain, [])
+      groups.get(domain).push(metric)
+    }
+    return [...groups].sort(([a], [b]) => a.localeCompare(b, 'zh-CN'))
+  }, [catalog, defs])
   return <div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="语义层指标" icon="db" v={catalog.length || defs.length} unit="项" sub="全板块扩展指标目录" />
@@ -103,13 +122,19 @@ export default function Ask() {
     <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px' }}>
       <div className="ai-col">
         <HudPanel title="推荐问题" icon="compass" ext="点击即问" flex={1}>
-          <div className="ai-sugg">{SUGGEST.map(s => <div key={s.q} className="it" onClick={() => ask(s.q)}>
-            <HudTag c="cyan">{s.tag}</HudTag><span className="t">{s.q}</span><Icon n="chevRight" s={14} /></div>)}</div>
+          <div className="ai-sugg">{SUGGEST_GROUPS.map(group => <section key={group.title} style={{ marginBottom: 8 }}>
+            <div className="ai-sub" style={{ margin: '4px 2px' }}>{group.title}</div>
+            {SUGGEST.filter(s => group.tags.includes(s.tag)).map(s => <div key={s.q} className="it" role="button" tabIndex={0} onClick={() => !busy && ask(s.q)} onKeyDown={event => event.key === 'Enter' && !busy && ask(s.q)}>
+              <HudTag c="cyan">{s.tag}</HudTag><span className="t">{s.q}</span><Icon n="chevRight" s={14} /></div>)}
+          </section>)}</div>
         </HudPanel>
         <HudPanel title="可问指标" icon="db" ext={<span>语义层 <b className="num">{catalog.length || defs.length}</b> 项</span>} flex={1}>
           {!(catalog.length||defs.length) ? <div className="hud-empty">暂无已登记指标</div> :
-            <div className="hud-chips">{(catalog.length?catalog:defs).map(d => <span key={d.code} className="hud-chip" title={d.synonyms ? '也可说：' + d.synonyms : ''}
-              onClick={() => setInput(v => v + d.name)}>{d.name}</span>)}</div>}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{metricGroups.map(([domain, metrics]) => <section key={domain}>
+              <div style={{ marginBottom: 5 }}><HudTag c="ai">{domain}</HudTag><span className="t-muted" style={{ marginLeft: 6 }}>{metrics.length} 项</span></div>
+              <div className="hud-chips">{metrics.map(metric => <span key={metric.code} className="hud-chip" title={metric.synonyms ? '也可说：' + metric.synonyms : ''}
+                onClick={() => setInput(v => v + metric.name)}>{metric.name}</span>)}</div>
+            </section>)}</div>}
           {spatial && <div className="p5c-list"><b>空间 / 业务检索 · {spatial.total ?? spatial.items?.length ?? 0} 条</b>{spatial.note&&<small>{spatial.note}</small>}{spatial.items?.slice(0,12).map(x=><div key={x.type+"-"+x.id}><b>{x.type} · {x.name}</b><span>{x.location||"--"}</span></div>)}<small>{spatial.caliber}</small></div>}
           {history.length > 0 && <><div className="ai-sub">最近提问</div>
             {history.map(h => <div key={h.id} className="ai-hist" onClick={() => ask(h.text)}><Icon n="refresh" s={12} />{h.text}</div>)}</>}
@@ -123,18 +148,6 @@ export default function Ask() {
             : m.welcome ? <ChatRow key={m.id}><Welcome name={engine} onAsk={ask} busy={busy} /></ChatRow>
               : <Answer key={m.id} m={m} active={sel?.id === m.id} onSelect={() => setSel(m)} defs={defs} plants={plants} limits={limits} admin={isAdmin(me)} onAsk={ask} />)}
           {busy && <ChatRow busy><ThinkSteps steps={THINK} cur={think} /></ChatRow>}
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '8px 16px 0', borderTop: '1px solid rgba(0,170,255,.15)' }}>
-          <span style={{ fontSize: 11, color: 'var(--hud-t3)', flexShrink: 0 }}>全域快捷问句：</span>
-          <div className="hud-chips" style={{ flex: 1, minWidth: 0 }}>
-            {GLOBAL_SUGGEST.map(s => (
-              <button key={s.q} type="button" className="hud-chip" disabled={busy}
-                style={{ cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.55 : 1 }}
-                onClick={() => ask(s.q)} title={`点击即查：${s.q}`}>
-                <b style={{ color: 'var(--hud-primary)', marginRight: 4 }}>{s.tag}</b>{s.q}
-              </button>
-            ))}
-          </div>
         </div>
         <div className="ai-input">
           <input className="ipt" value={input} placeholder="输入你的问题，例如：今日供水量与压力合格率" disabled={busy}
@@ -151,8 +164,7 @@ export default function Ask() {
 function Welcome({ name, onAsk, busy }) {
   return <>
     <div>你好，我是 <b className="t-ai">{name}</b>。用一句话描述你想看的指标，我会自动理解问题、生成查询口径、在你的数据权限范围内取数，并给出结论和图表。</div>
-    <div className="ai-sub">全域快捷问句（点击即查）：</div>
-    <div className="hud-chips">{GLOBAL_SUGGEST.map(s => <span key={s.q} className="hud-chip" onClick={() => !busy && onAsk(s.q)}><b style={{ color: 'var(--hud-primary)', marginRight: 4 }}>{s.tag}</b>{s.q}</span>)}</div>
+    <div className="ai-sub">左侧按业务域提供快捷问句与可问指标；结论区保留口径、数据依据与可信度。</div>
   </>
 }
 

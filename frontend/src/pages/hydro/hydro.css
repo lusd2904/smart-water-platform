@@ -34,6 +34,35 @@
 .hyd-hud-layer .sup-a-pop { transition: right .22s ease, top .22s ease; max-height: calc(100% - 260px); overflow-y: auto; }
 .hyd-hud-layer .hud-col-toggle { z-index: 24; transition: left .22s ease, right .22s ease; background: rgba(9, 25, 50, .74); }
 
+/* Map and 3D selections share a centered detail card between the side HUDs. */
+.hyd-hud-layer .sup-a-pop.hyd-safe-popup,
+.hyd-3d-stage .sup-a-pop.hyd-safe-popup {
+  position: absolute; left: 50%; right: auto; top: 50%; bottom: auto; transform: translate(-50%, -50%);
+  z-index: 90; width: min(392px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  max-height: min(680px, calc(100% - 152px - var(--hud-copilot-safe-h, 60px))); overflow-y: auto;
+  pointer-events: auto;
+}
+.hyd-safe-popup .pb > div { align-items: flex-start; }
+.hyd-safe-popup .pb > div > b { white-space: normal; }
+.hyd-safety-posture { padding: 8px 10px; border: 1px solid rgba(125,211,252,.2); border-radius: 8px; background: rgba(8,22,44,.54); }
+.hyd-safety-posture-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.hyd-safety-posture-head b { color: #e2f2ff; font-size: 12px; }
+.hyd-safety-posture-head span, .hyd-safety-posture-item small, .hyd-business-note { color: var(--hud-t3); font-size: 10.5px; }
+.hyd-safety-posture-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.hyd-safety-posture-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px; border-radius: 6px; background: rgba(15,34,62,.56); }
+.hyd-safety-posture-item > span { color: var(--hud-t3); font-size: 10.5px; }
+.hyd-safety-posture-item b { color: #f8fafc; font: 650 12px/1.2 var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hyd-safety-posture-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hyd-business-note { display: block; margin-top: 7px; line-height: 1.4; }
+.hyd-3d-stage .dam3-safety-lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 8px 0; }
+.hyd-3d-stage .dam3-safety-lines > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 7px; border-radius: 7px; border: 1px solid rgba(89,169,211,.2); background: rgba(6,22,38,.72); }
+.hyd-3d-stage .dam3-safety-lines span, .hyd-3d-stage .dam3-safety-lines small { color: #9fc5df; font-size: 10.5px; }
+.hyd-3d-stage .dam3-safety-lines b { color: #f8fafc; font: 650 12px/1.2 var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 680px) {
+  .hyd-hud-layer .sup-a-pop.hyd-safe-popup, .hyd-3d-stage .sup-a-pop.hyd-safe-popup { max-height: calc(100% - 116px - var(--hud-copilot-safe-h, 60px)); }
+  .hyd-safety-posture-grid, .hyd-3d-stage .dam3-safety-lines { gap: 4px; }
+}
+
 .hyd-hud-collapse-btn {
   display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px;
   border: 1px solid rgba(125, 211, 252, .34); background: rgba(10, 32, 60, .66); color: #cbeafe;

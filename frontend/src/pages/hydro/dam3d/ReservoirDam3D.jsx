@@ -71,7 +71,7 @@ function applyLowGpuRenderBudget(engine, maxPixels = 1_000_000) {
   return () => { cancelResize?.(); cancelResize = null; engine.resume('reservoir-buffer-resize') }
 }
 
-export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}, series, onClose }) {
+export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}, series, safety = [], onClose }) {
   const componentRenderStarted = performance.now()
   const engineRef = useRef(null)
   const themeRef = useRef('day')
@@ -113,6 +113,15 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
   const previewMax = Math.max(dead + 0.1, num(levels.check, num(levels.design, num(levels.floodHigh, num(reservoir.design, dead + 10)))))
   const floodLimit = num(levels.floodLimit, num(reservoir.floodLimit, 0))
   const actualLevel = num(reservoir.level, dead)
+  const safetyMetric = pattern => {
+    const point = (Array.isArray(safety) ? safety : []).find(item => new RegExp(pattern, 'i').test(String(item.kind || item.metric || item.name || '')))
+    const raw = point?.value ?? point?.current ?? point?.latest ?? point?.reading
+    return raw == null || raw === '' || !Number.isFinite(Number(raw)) ? '--' : `${fmt(Number(raw), 2)}${point.unit ? ` ${point.unit}` : ''}`
+  }
+  const safetyStatus = pattern => {
+    const point = (Array.isArray(safety) ? safety : []).find(item => new RegExp(pattern, 'i').test(String(item.kind || item.metric || item.name || '')))
+    return point ? (point.status || point.state || (point.exceeded ? '超历史极值' : '已到报')) : '缺测'
+  }
   const inflowMult = num(storm.hydraulics?.hydro?.reservoirInflowMult, 1)
   const stormRise = Math.min(3, Math.max(0, inflowMult - 1) * 0.7)
   const shownLevel = (previewLevel == null ? actualLevel : previewLevel) + stormRise
@@ -331,10 +340,15 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
 
   const floatText = <div className="dam3-float" aria-live="polite">
     <div className="dam3-float-head"><span>水库特征水位</span>{onClose && <button type="button" aria-label="返回水库地图" onClick={onClose}>×</button>}</div>
-    <div className="dam3-waterline"><span>当前水位</span><b className={'is-' + waterlineColor}>{fmt(shownLevel)} m</b><i>汛限 {fmt(floodLimit)} m</i></div>
+    <div className="dam3-waterline"><span>当前水位</span><b className={'is-' + waterlineColor}>{Number.isFinite(Number(reservoir.level)) ? `${fmt(shownLevel)} m` : '--'}</b><i>汛限 {levels.floodLimit != null || reservoir.floodLimit != null ? `${fmt(floodLimit)} m` : '汛限 --'}</i></div>
+    <div className="dam3-safety-lines" aria-label="大坝实测安全监测">
+      {[['渗压', '渗压|seepage|pore'], ['扬压力', '扬压|uplift|pressure'], ['位移', '位移|displacement|deform']].map(([label, pattern]) =>
+        <div key={label}><span>{label}</span><b>{safetyMetric(pattern)}</b><small>{safetyStatus(pattern)}</small></div>
+      )}
+    </div>
     <div className="dam3-float-grid">
-      <div><span>可纳雨</span><b>{fmt(feature.rainCapAvailMm, 1)} <small>mm</small></b></div>
-      <div><span>闸门指令差</span><b>{fmt(gate.diffPct, 1)} <small>%</small></b></div>
+      <div><span>可纳雨</span><b>{feature.rainCapAvailMm == null ? '--' : <>{fmt(feature.rainCapAvailMm, 1)} <small>mm</small></>}</b></div>
+      <div><span>闸门指令差</span><b>{gate.diffPct == null ? '--' : <>{fmt(gate.diffPct, 1)} <small>%</small></>}</b></div>
       <div><span>闸门开度</span><b>{fmt(shownOpening, 1)} <small>%</small></b></div>
       <div><span>{previewOpening == null && !stormRise ? '曲线泄量' : '预演泄量'}</span><b>{fmt(previewOpening == null && !stormRise ? liveSeriesFlow : shownOutflow, 1)} <small>m³/s</small></b></div>
     </div>

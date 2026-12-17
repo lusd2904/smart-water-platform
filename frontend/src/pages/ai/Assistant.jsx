@@ -26,12 +26,10 @@ const CROSS_COMMANDS = [
   { tag: '预警', q: '今天有哪些未处理的预警' },
 ]
 const EXAMPLES = [
-  ...CROSS_COMMANDS.map(c => c.q),
   '金湖厂2号鼓风机状态',
   '上周各厂处理水量排名',
-  '出水总氮超标怎么处理',
   '我的待办工单',
-  '你能做什么',
+  '出水总氮超标怎么处理',
 ]
 const THINK = ['识别意图', '权限校验并调用工具', '组织回答']
 let seq = 0
@@ -103,20 +101,10 @@ export default function Assistant() {
       <HudKpi k="工具调用" icon="bot" kind="dual" sv={[{ k: '步数', v: sel ? sel.trace?.length || 0 : null, unit: '步', n: 0 }, { k: '耗时', v: sel?.elapsedMs, unit: 'ms', n: 0 }]} />
     </HudKpis>
 
-    <div className="subp-workspace-tabs" role="group" aria-label="助手工作区与跨域快捷指令">
+    <div className="subp-workspace-tabs" role="group" aria-label="助手工作区">
       <button type="button" aria-pressed={workspace === 'duty'} onClick={() => setWorkspace('duty')}>全水循环异常排查向导</button>
       <button type="button" aria-pressed={workspace === 'chat'} onClick={() => setWorkspace('chat')}>智能问答 · {asked} 次提问</button>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginLeft: 8 }} role="group" aria-label="顶部跨域快捷指令">
-        <span style={{ fontSize: 11, color: 'var(--hud-t3)' }}>快捷指令：</span>
-        {CROSS_COMMANDS.map(cmd => (
-          <button key={cmd.q} type="button" disabled={busy}
-            style={{ padding: '4px 9px', fontSize: 11.5 }}
-            onClick={() => send(cmd.q)} title={`点击即问：${cmd.q}`}>
-            <b style={{ color: 'var(--hud-primary)', marginRight: 4 }}>{cmd.tag}</b>{cmd.q}
-          </button>
-        ))}
-      </div>
-      <span>只读排查向导 · 跨班次态势参考</span>
+      <span>{workspace === 'duty' ? '异常排查与交接研判' : '只读查询 · 结论可溯源'}</span>
     </div>
     <div className="subp-workspace" hidden={workspace !== 'duty'}>
       {me?.user?.id != null && org?.id != null ? <DutyWorkbench key={JSON.stringify([me.user.id, org.id])} operator={me.user.name || ''} organization={org.name || '当前组织'} /> : <div className="hud-empty">正在载入当前账户与组织…</div>}

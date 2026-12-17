@@ -31,9 +31,12 @@ const HUD_COL_W = 404
 
 const MARGIN_TONE_COLOR = { red: SUP_C.danger, orange: SUP_C.orange, green: SUP_C.ok }
 
-const isAbnormalLevee = l => Boolean(
-  l && ((l.open || 0) > 0 || l.state === '超保证' || l.state === '超警戒' || l.state === '接近警戒' || l.state === '超设计' || (l.gap != null && Number(l.gap) > 0))
-)
+const isAbnormalLevee = l => {
+  const level = l?.level != null && l.level !== '' ? Number(l.level) : NaN
+  const warn = l?.warn != null && l.warn !== '' ? Number(l.warn) : NaN
+  const overWarn = Number.isFinite(level) && Number.isFinite(warn) && level > warn
+  return Boolean(l && ((l.open != null && Number(l.open) > 0) || l.state === '超保证' || l.state === '超警戒' || l.state === '接近警戒' || l.state === '超设计' || overWarn))
+}
 
 function getLeveeMargins(l, seg) {
   const level = l?.level != null && l.level !== '' ? Number(l.level) : NaN
@@ -46,7 +49,7 @@ function getLeveeMargins(l, seg) {
 
   const warnValMargin = seg?.marginWarn != null
     ? Number(seg.marginWarn)
-    : (Number.isFinite(warnNum) && Number.isFinite(level) ? warnNum - level : (l?.gap != null ? -Number(l.gap) : null))
+    : (Number.isFinite(warnNum) && Number.isFinite(level) ? warnNum - level : null)
   const guardValMargin = seg?.marginGuard != null
     ? Number(seg.marginGuard)
     : (Number.isFinite(guardNum) && Number.isFinite(level) ? guardNum - level : null)
@@ -330,12 +333,12 @@ export default function Levee() {
                   const lo = Number.isFinite(warn) ? warn - 1.0 : 0
                   const hi = Number.isFinite(guard) ? guard + 0.35 : lo + 2.0
                   const span = Math.max(0.5, hi - lo)
-                  const pct = Number.isFinite(level) ? Math.max(0, Math.min(100, (level - lo) / span * 100)) : 0
+                  const pct = Number.isFinite(level) ? Math.max(0, Math.min(100, (level - lo) / span * 100)) : null
                   const warnPct = Number.isFinite(warn) ? Math.max(0, Math.min(100, (warn - lo) / span * 100)) : null
                   const guardPct = Number.isFinite(guard) ? Math.max(0, Math.min(100, (guard - lo) / span * 100)) : null
                   const overGuard = Number.isFinite(guard) && Number.isFinite(level) && level > guard
-                  const overWarn = l.gap != null && l.gap > 0
                   const margins = getLeveeMargins(l, segMap[String(l.id)])
+                  const overWarn = margins.warn.value != null && margins.warn.value < 0
                   return <div key={l.id} className={'hyd-monitor-row' + (l.id === cur?.id ? ' is-active' : '')}
                     style={overGuard ? { borderColor: 'rgba(248,113,113,.5)', background: 'rgba(248,113,113,.09)' } : overWarn ? { borderColor: 'rgba(251,146,60,.45)', background: 'rgba(251,146,60,.08)' } : undefined}
                     onClick={() => pick(l.id)}>
@@ -349,7 +352,7 @@ export default function Levee() {
                         警戒 {fmt(l.warn, 2)} m · 保证 {fmt(l.guard, 2)} m · 堤顶 {fmt(l.crest, 2)} m
                       </div>
                       <div style={{ position: 'relative', height: 5, borderRadius: 99, background: 'rgba(148,195,240,.14)', marginTop: 3 }}>
-                        <div style={{ width: `${pct}%`, height: '100%', background: tone, borderRadius: 99 }} />
+                        {pct != null && <div style={{ width: `${pct}%`, height: '100%', background: tone, borderRadius: 99 }} />}
                         {warnPct != null && <i title={`警戒 ${fmt(warn, 2)} m`} style={{ position: 'absolute', left: `${warnPct}%`, top: -2, width: 2, height: 9, background: SUP_C.orange, borderRadius: 1 }} />}
                         {guardPct != null && <i title={`保证 ${fmt(guard, 2)} m`} style={{ position: 'absolute', left: `${guardPct}%`, top: -2, width: 2, height: 9, background: SUP_C.danger, borderRadius: 1 }} />}
                       </div>
@@ -361,7 +364,7 @@ export default function Levee() {
                     </div>
                     <div className="hyd-monitor-val">
                       <b>{fmt(l.level, 2)} m</b>
-                      <small style={{ color: tone }}>{overGuard ? `超保证 +${fmt(level - guard, 2)} m` : overWarn ? `超警戒 +${fmt(l.gap, 2)} m` : `距警戒 ${fmt(l.gap, 2)} m`}</small>
+                      <small style={{ color: tone }}>{overGuard ? `超保证 +${fmt(level - guard, 2)} m` : margins.warn.value == null ? '距警戒 --' : overWarn ? `超警戒 +${fmt(-margins.warn.value, 2)} m` : `距警戒 +${fmt(margins.warn.value, 2)} m`}</small>
                     </div>
                   </div>
                 })}
@@ -428,8 +431,8 @@ export default function Levee() {
         </div>
         <div className="row sup-mute">点击堤段查看详情 · 堤线为两端点连线示意</div>
       </SupFloat>
-      {pop && cur && <SupPop icon="shield" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.grade} 级 · ${fmt(cur.lengthKm, 1)} km`} color={HYD_STATE_C[cur.state] || SUP_C.ok}
-        style={{ top: 116, right: rightOpen ? HUD_COL_W + 20 : 24, width: 344, maxHeight: 'calc(100% - 160px - var(--hud-copilot-safe-h, 60px))' }}
+      {pop && cur && <SupPop icon="shield" title={cur.name} sub={`${cur.unit || ''} · ${cur.grade} 级 · ${fmt(cur.lengthKm, 1)} km`} color={HYD_STATE_C[cur.state] || SUP_C.ok}
+        className="hyd-safe-popup" style={{ width: 372 }}
         onClose={() => setPop(false)} rows={[
           ['数据来源 / 质量', <HydroDataQuality value={cur} compact />],
           ['状态', cur.state, HYD_STATE_C[cur.state]],
@@ -438,7 +441,8 @@ export default function Levee() {
           ['距保证水位余量', <HudTag c={curMargins.guard.tag}>{curMargins.guard.text}</HudTag>],
           ['堤顶安全超高', <HudTag c={curMargins.crest.tag}>{curMargins.crest.text}</HudTag>],
           ['堤顶高程', `${fmt(curMargins.crestVal, 2)} m`],
-          ['险工险段 · 未销号险情', `${cur.riskPoints ?? '--'} 处 · ${cur.open ?? 0} 起`, cur.open ? SUP_C.danger : undefined],
+          ['险工险段 · 未销号险情', `${cur.riskPoints ?? '--'} 处 · ${cur.open ?? '--'} 起`, cur.open > 0 ? SUP_C.danger : undefined],
+          ['巡查备汛状态', cur.patrolDays == null ? '--' : cur.patrolDays > 7 ? '巡查超期 · 需备汛复核' : '7 日内已巡查', cur.patrolDays > 7 ? SUP_C.warn : undefined],
           ['最近巡查', `${cur.lastPatrol || '--'}（${cur.patrolDays ?? '--'} 天前）`, cur.patrolDays > 7 ? SUP_C.warn : undefined],
         ]}
         foot={<div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>

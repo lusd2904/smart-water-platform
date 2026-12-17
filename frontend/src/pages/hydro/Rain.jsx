@@ -29,6 +29,38 @@ const RainField3D = lazy(() => import('./safety3d/RainField3D'))
 const HUD_COL_W = 404
 
 const STATE_PRIORITY = { 超保证: 0, 超设计: 0, 超汛限: 1, 超警戒: 1, 临近汛限: 2, 接近警戒: 2, 正常: 3 }
+const RAIN_GRADE_BANDS = {
+  h1: [2.5, 8, 16, 30],
+  h3: [5, 15, 30, 60],
+  h24: [10, 25, 50, 100],
+}
+const RAIN_GRADE_NAMES = ['小雨', '中雨', '大雨', '暴雨', '大暴雨']
+const rainGrade = (metric, value) => {
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return '--'
+  const bands = RAIN_GRADE_BANDS[metric]
+  return RAIN_GRADE_NAMES[bands.findIndex(limit => Number(value) < limit) < 0 ? bands.length : bands.findIndex(limit => Number(value) < limit)]
+}
+const metricThreshold = (station, metric) => {
+  const candidates = [station?.thresholds?.[metric], station?.warningThresholds?.[metric], station?.[`warn${metric.slice(1)}`], station?.[`${metric}Warn`], station?.warnThreshold]
+  const value = candidates.find(candidate => candidate != null && candidate !== '' && Number.isFinite(Number(candidate)))
+  return value == null ? null : Number(value)
+}
+const measuredThreeHourRain = series => {
+  const measured = (series || []).filter(row => !row.fc && row.rain != null && Number.isFinite(Number(row.rain)) && row.ts != null)
+    .map(row => ({ time: new Date(row.ts).getTime(), rain: Number(row.rain) }))
+    .filter(row => Number.isFinite(row.time)).sort((a, b) => a.time - b.time)
+  if (measured.length < 3) return null
+  const latest = measured.at(-1).time
+  const window = measured.filter(row => row.time > latest - 3 * 60 * 60 * 1000 && row.time <= latest)
+  if (window.length < 3 || window.at(-1).time - window[0].time < 2 * 60 * 60 * 1000) return null
+  return window.reduce((sum, row) => sum + row.rain, 0)
+}
+const rainReading = (metric, value, threshold) => ({
+  value: value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value),
+  grade: rainGrade(metric, value),
+  threshold,
+  ratio: threshold == null || value == null || Number(threshold) <= 0 ? null : Number(value) / Number(threshold),
+})
 
 export default function Rain() {
   const ov = useApi(() => hydApi.rain(), [])
@@ -171,6 +203,12 @@ export default function Rain() {
   }, [d, hasAreaSeries, hasAreaCum, trend])
 
   const stationSeries = ser.data?.series || []
+  const stationH3 = measuredThreeHourRain(stationSeries)
+  const rainPeriods = useMemo(() => ({
+    h1: rainReading('h1', cur?.h1, metricThreshold(cur, 'h1')),
+    h3: rainReading('h3', stationH3, metricThreshold(cur, 'h3')),
+    h24: rainReading('h24', cur?.h24, metricThreshold(cur, 'h24')),
+  }), [cur, stationH3])
   const hasStationSeries = Boolean(stationSeries.some(r => r.rain != null || r.cum != null))
   const hasStationCum = Boolean(stationSeries.some(r => r.cum != null))
   const serO = useMemo(() => {
@@ -364,7 +402,7 @@ export default function Rain() {
                     </div>
                     <div className="hyd-monitor-sub num" title={item.sub}>{item.sub}</div>
                   </div>
-                  <div className="hyd-monitor-val">
+                    <div className="hyd-monitor-val">
                     <b className="num">{item.level != null ? `${fmt(item.level, 2)} m` : '--'}</b>
                     <small className="num" style={{ color: over ? SUP_C.orange : SUP_C.ok }}>距{item.limitLabel} {gapText}</small>
                   </div>
@@ -427,11 +465,11 @@ export default function Rain() {
                         <b title={s.name}>{s.name}</b>
                         <small>{s.kind}</small>
                       </div>
-                      <div className="hyd-monitor-sub num">{s.unit || '--'} · {s.code || '--'}</div>
+                      <div className="hyd-monitor-sub num">{s.unit || '--'} · {s.kind || '雨量站'}</div>
                     </div>
                     <div className="hyd-monitor-val">
-                      <b className="num">{s.h24 != null ? `${fmt(s.h24, 1)} mm` : '0.0 mm'}</b>
-                      <small className="num" style={{ color: SUP_C.t3 }}>1h {s.h1 != null ? fmt(s.h1, 1) : '0.0'} mm</small>
+                      <b className="num">{s.h24 != null ? `${fmt(s.h24, 1)} mm` : '--'}</b>
+                      <small className="num" style={{ color: SUP_C.t3 }}>1h {s.h1 != null ? `${fmt(s.h1, 1)} mm` : '--'}</small>
                     </div>
                   </div>
                 })}
@@ -452,6 +490,16 @@ export default function Rain() {
       <button type="button" className="hyd-3d-pill" style={{ minHeight: 26, padding: '3px 10px', fontSize: 11.5 }} onClick={() => setView('map')}>🗺️ 返回 GIS 地图</button>
     </div>
     <Suspense fallback={<div className="loading">IDW 三维等雨量场加载中…</div>}><RainField3D stations={sts} metric={metric} selectedStationId={sceneStationId === undefined ? cur?.id : sceneStationId} onPickStation={pick} /></Suspense>
+    {pop && cur && <SupPop icon="cloudRain" title={cur.name} sub={`${cur.unit || cur.kind || '雨量站'} · 实测`} color={hydRainColor(cur.h24)} className="hyd-safe-popup" style={{ width: 372 }} onClose={() => setPop(false)} rows={[
+      ['1h 雨量 · 等级', `${rainPeriods.h1.value == null ? '--' : `${fmt(rainPeriods.h1.value, 1)} mm`} · ${rainPeriods.h1.grade}`, rainPeriods.h1.ratio != null && rainPeriods.h1.ratio >= 1 ? SUP_C.danger : undefined],
+      ['3h 雨量 · 等级', `${rainPeriods.h3.value == null ? '--' : `${fmt(rainPeriods.h3.value, 1)} mm`} · ${rainPeriods.h3.grade}`, rainPeriods.h3.ratio != null && rainPeriods.h3.ratio >= 1 ? SUP_C.danger : undefined],
+      ['24h 雨量 · 等级', `${rainPeriods.h24.value == null ? '--' : `${fmt(rainPeriods.h24.value, 1)} mm`} · ${rainPeriods.h24.grade}`, rainPeriods.h24.ratio != null && rainPeriods.h24.ratio >= 1 ? SUP_C.danger : undefined],
+      ...[['1h', rainPeriods.h1], ['3h', rainPeriods.h3], ['24h', rainPeriods.h24]].map(([label, reading]) => [
+        `${label} 超警比`, reading.ratio == null ? '阈值未接入' : `${fmt(reading.ratio * 100, 0)}%（阈值 ${fmt(reading.threshold, 1)} mm）`,
+        reading.ratio != null && reading.ratio >= 1 ? SUP_C.danger : undefined,
+      ]),
+      ['站点 / 流域', `${cur.unit || '--'} · ${cur.basin || cur.watershed || '--'}`],
+    ]} />}
   </div>
   return <HudStage bg={<Map3D m={m} />}>
     <div className="hyd-hud-layer">
@@ -479,14 +527,19 @@ export default function Rain() {
         <div className="row"><span className="sup-mute">时段</span><SupSeg value={metric} onChange={setMetric} options={METRICS} /></div>
         <div className="row">{HYD_RAIN.map(([n, c]) => <span key={n} className="sup-lg"><i style={{ background: c }} />{n}</span>)}</div>
       </SupFloat>
-      {pop && cur && <SupPop icon="cloudRain" title={cur.name} sub={`${cur.code || ''} · ${cur.unit || ''} · ${cur.kind || ''}`} color={hydRainColor(cur.h24)}
-        style={{ top: 116, right: rightOpen ? HUD_COL_W + 20 : 24 }}
+      {pop && cur && <SupPop icon="cloudRain" title={cur.name} sub={`${cur.unit || ''} · ${cur.kind || ''}`} color={hydRainColor(cur.h24)}
+        className="hyd-safe-popup" style={{ width: 372 }}
         onClose={() => setPop(false)} rows={[
           ['数据来源 / 质量', <HydroDataQuality value={cur} compact />],
-          ['1h 雨量', <span className="num">{fmt(cur.h1, 1)} mm</span>],
-          ['24h 雨量 · 等级', <span className="num">{fmt(cur.h24, 1)} mm · {cur.class || '--'}</span>, hydRainColor(cur.h24)],
-          ['72h 雨量', <span className="num">{fmt(cur.h72, 1)} mm</span>],
-          ['预报 24h', <span className="num">{fmt(cur.f24, 1)} mm</span>, cur.f24 >= 25 ? SUP_C.warn : undefined],
+          ['1h 雨量 · 等级', <span className="num">{rainPeriods.h1.value == null ? '--' : `${fmt(rainPeriods.h1.value, 1)} mm`} · {rainPeriods.h1.grade}</span>, hydRainColor(rainPeriods.h1.value)],
+          ['3h 雨量 · 等级', <span className="num">{rainPeriods.h3.value == null ? '--' : `${fmt(rainPeriods.h3.value, 1)} mm`} · {rainPeriods.h3.grade}</span>, hydRainColor(rainPeriods.h3.value)],
+          ['24h 雨量 · 等级', <span className="num">{rainPeriods.h24.value == null ? '--' : `${fmt(rainPeriods.h24.value, 1)} mm`} · {rainPeriods.h24.grade}</span>, hydRainColor(rainPeriods.h24.value)],
+          ...[['1h', rainPeriods.h1], ['3h', rainPeriods.h3], ['24h', rainPeriods.h24]].map(([label, reading]) => [
+            `${label} 超警比`, reading.ratio == null ? '阈值未接入' : `${fmt(reading.ratio * 100, 0)}%（阈值 ${fmt(reading.threshold, 1)} mm）`,
+            reading.ratio != null && reading.ratio >= 1 ? SUP_C.danger : undefined,
+          ]),
+          ['72h 累计', cur.h72 == null ? '--' : `${fmt(cur.h72, 1)} mm`],
+          ['预报 24h', cur.f24 == null ? '--' : `${fmt(cur.f24, 1)} mm`, cur.f24 >= 25 ? SUP_C.warn : undefined],
         ]} />}
     </div>
   </HudStage>
