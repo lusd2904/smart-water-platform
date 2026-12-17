@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 
@@ -91,5 +94,51 @@ func TestCrossDomainFilterPlantOrders(t *testing.T) {
 	orders := crossDomainList(data["list"])
 	if len(orders) != 1 || crossDomainNumber(crossDomainObject(orders[0])["plantId"]) != 7 {
 		t.Fatalf("orders outside PlantIDs must be removed: %#v", orders)
+	}
+}
+
+func TestCrossDomainRealtimeFlowsUsesScopedMeasurements(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, ddl := range []string{
+		`CREATE TABLE iot_device (iot_code TEXT PRIMARY KEY, plant_id INTEGER, target_type TEXT, target_id INTEGER)`,
+		`CREATE TABLE iot_shadow (iot_code TEXT PRIMARY KEY, reported TEXT, updated_at DATETIME)`,
+		`CREATE TABLE metric_points (id INTEGER PRIMARY KEY, plant_id INTEGER, code TEXT, ts DATETIME, value REAL)`,
+	} {
+		if err := db.Exec(ddl).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO iot_device (iot_code, plant_id, target_type, target_id) VALUES (?,?,?,?), (?,?,?,?)`, "w7", 7, "sup_plant", 70, "w8", 8, "sup_plant", 80).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO iot_shadow (iot_code, reported, updated_at) VALUES (?,?,?), (?,?,?)`, "w7", `{"out_flow":12000}`, now, "w8", `{"out_flow":99000}`, now).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, value := range []float64{28000, 29600} {
+		if err := db.Exec(`INSERT INTO metric_points (plant_id, code, ts, value) VALUES (?,?,?,?)`, 7, "inflow", now.Add(-time.Duration(i)*time.Hour), value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO metric_points (plant_id, code, ts, value) VALUES (?,?,?,?)`, 8, "inflow", now, 99000).Error; err != nil {
+		t.Fatal(err)
+	}
+	flows := crossDomainLoadRealtimeFlows(db, []uint{7}, now)
+	if crossDomainNumber(flows["supplyM3h"]) != 12000 || crossDomainNumber(flows["drainM3h"]) != 28800 {
+		t.Fatalf("scoped realtime flow mismatch: %#v", flows)
+	}
+}
+
+func TestCrossDomainRealtimeFlowsNoOptionalTablesKeepsZero(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flows := crossDomainLoadRealtimeFlows(db, []uint{7}, time.Now())
+	if len(flows) != 0 {
+		t.Fatalf("missing optional tables must keep zero data: %#v", flows)
 	}
 }

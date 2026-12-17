@@ -49,29 +49,45 @@ export default function BusinessAnalysis({ total, preset, loading, error }) {
   }, [model])
   const price = number(salesPrice), reuseUnitPrice = number(reusePrice)
   const kpi = supply.loading ? null : supply.data?.kpi
-  const flowRows = supply.loading ? [] : supply.data?.trend || []
+  const flowRows = supply.loading ? [] : Array.isArray(supply.data?.trend) ? supply.data.trend : []
   const scopedFlow = useMemo(() => {
-    if (preset === 'yesterday') return number(kpi?.supplyY) == null || number(kpi?.salesY) == null ? null : { supply: number(kpi.supplyY), sales: number(kpi.salesY) }
-    const now = new Date(), month = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'), prior = new Date(now.getFullYear(), now.getMonth() - 1, 1), priorMonth = prior.getFullYear() + '-' + String(prior.getMonth() + 1).padStart(2, '0')
-    let days = flowRows
-    if (preset === 'last_7d') days = flowRows.slice(-7)
-    if (preset === 'this_month') days = flowRows.filter(r => String(r.date || '').startsWith(month))
-    if (preset === 'last_month') days = flowRows.filter(r => String(r.date || '').startsWith(priorMonth))
+    const numericRow = row => ({ supply: number(row?.supply), sales: number(row?.sales) })
+    if (preset === 'yesterday') {
+      const direct = numericRow({ supply: kpi?.supplyY, sales: kpi?.salesY })
+      if (direct.supply != null && direct.sales != null) return direct
+      const fallback = flowRows.slice(-1).map(numericRow)[0]
+      return fallback?.supply != null && fallback?.sales != null ? fallback : null
+    }
+    const now = new Date()
+    const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    const prior = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    const priorKey = `${prior.getFullYear()}-${String(prior.getMonth() + 1).padStart(2, '0')}`
+    let days = Array.isArray(flowRows) ? flowRows : []
+    if (preset === 'last_7d') days = days.slice(-7)
+    if (preset === 'last_30d') days = days.slice(-30)
+    if (preset === 'this_month') days = days.filter(row => String(row?.date || '').slice(0, 7) === monthKey)
+    if (preset === 'last_month') days = days.filter(row => String(row?.date || '').slice(0, 7) === priorKey)
     if (!days.length) return null
-    return { supply: sumKnown(days.map(r => r.supply)), sales: sumKnown(days.map(r => r.sales)) }
+    const supply = sumKnown(days.map(row => row?.supply))
+    const sales = sumKnown(days.map(row => row?.sales))
+    return supply == null || sales == null ? null : { supply, sales, days: days.length }
   }, [preset, kpi, flowRows])
   const supplied = number(scopedFlow?.supply), sold = number(scopedFlow?.sales)
   const gap = supplied != null && sold != null ? Math.max(0, (supplied - sold) * 1e4) : null
   const cjj = leak.loading ? null : leak.data?.summary
   const realLossM3d = number(cjj?.realLossM3d), apparentM3d = number(cjj?.apparentLossM3d)
-  const days = preset === 'yesterday' ? 1 : preset === 'last_7d' ? 7 : preset === 'last_30d' ? 30 : preset === 'last_month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 0).getDate() : Math.max(new Date().getDate() - 1, 1)
-  const realLoss = realLossM3d == null ? null : realLossM3d * days
-  const apparent = apparentM3d == null ? null : apparentM3d * days
   const period = periodName(preset), daysInScope = periodDays(preset)
+  const days = scopedFlow?.days ?? daysInScope
+  const realLoss = realLossM3d == null || days == null ? null : realLossM3d * days
+  const apparent = apparentM3d == null || days == null ? null : apparentM3d * days
+  const periodNrw = supplied != null && sold != null && supplied > 0 ? (supplied - sold) / supplied * 100 : null
+  const currentRbl = number(cjj?.rblPct ?? cjj?.nrwPct)
+  const currentNrw = number(cjj?.nrwPct ?? cjj?.nrw ?? kpi?.nrw) ?? periodNrw
+  const lossBasisDays = scopedFlow?.days != null ? `按可用 ${scopedFlow.days} 天` : '按统计期'
   const lossRows = [
     ['产销差', gap, preset === 'yesterday' ? '昨日供水减计费售水' : '供水接口统计期汇总×10,000 m³'],
-    ['真实漏失', realLoss, 'CJJ昨日真实漏失×测算天数，情景外推'],
-    ['表观漏失', apparent, 'CJJ昨日表观漏失×测算天数，情景外推'],
+    ['真实漏失', realLoss, `CJJ昨日真实漏失×${lossBasisDays}，情景外推`],
+    ['表观漏失', apparent, `CJJ昨日表观漏失×${lossBasisDays}，情景外推`],
   ]
   const resourceRows = resources.loading ? [] : resources.data?.rows || []
   const hasGreen = resourceRows.length > 0 && resourceRows.some(r => number(r.power) != null)
@@ -84,7 +100,9 @@ export default function BusinessAnalysis({ total, preset, loading, error }) {
   const scenarioCost = model && total?.inflow > 0 ? model.ton * total.inflow : null
   const scenarioProfit = salesRevenue != null && scenarioCost != null ? salesRevenue - scenarioCost : null
   const scenarioMargin = salesRevenue > 0 && scenarioProfit != null ? scenarioProfit / salesRevenue * 100 : null
-  const recoverable = gap != null && price != null && price >= 0 ? gap * price : null
+  const excessLoss = supplied != null && currentNrw != null && supplied > 0 ? supplied * 1e4 * Math.max(0, (currentNrw - 9) / 100) : null
+  const recoverableVolume = realLoss != null ? realLoss : excessLoss != null ? excessLoss : gap
+  const recoverable = recoverableVolume != null && price != null && price >= 0 ? recoverableVolume * price : null
   return <div className="pro-business-decision">
     <div className="pro-business-chart">
       <div className="pro-toolbar"><b>吨水全成本 · 六项瀑布拆解</b><label className="pro-input">折旧测算 <input aria-label="吨水折旧测算单价" type="number" min="0" max="5" step="0.01" value={depreciation} onChange={e => setDepreciation(e.target.value)} /> 元/m³</label></div>
@@ -98,9 +116,9 @@ export default function BusinessAnalysis({ total, preset, loading, error }) {
       <div className="pro-business-period">当前统计期：<b>{period}</b></div>
       <label className="pro-input">售水测算单价 <input aria-label="售水测算单价" type="number" min="0" max="50" step="0.1" value={salesPrice} onChange={e => setSalesPrice(e.target.value)} /> 元/m³</label>
       <div className="pro-scenario-kpis"><span>情景毛利率 <b>{show(scenarioMargin, 1)}%</b></span><span>情景毛利 <b>{show(scenarioProfit == null ? null : scenarioProfit / 1e4, 2)} 万元</b></span><span>可挽回售水收益 <b>{show(recoverable == null ? null : recoverable / 1e4, 2)} 万元</b></span></div>
-      <div className="pro-leak-target">CJJ 92 管网漏损控制目标：<b>≤ 9.0%</b></div>
+      <div className="pro-leak-target">CJJ 92 管网漏损控制目标：<b>≤ 9.0%</b>{currentRbl != null && <span className={currentRbl <= 9 ? 'is-ok' : 'is-warn'}>当前修正漏损率 {show(currentRbl, 1)}%</span>}{currentNrw != null && <span>当前产销差率 {show(currentNrw, 1)}%</span>}</div>
       <table className="pro-financial-table"><thead><tr><th>项目 / 水量口径</th><th>{period}水量 m³</th><th>理论万元</th></tr></thead><tbody>{lossRows.map(([label, volume, basis]) => <tr key={label}><td>{label}<small>{basis}</small></td><td>{show(volume, 0)}</td><td className="pro-loss">{show(volume != null && price != null && price >= 0 ? volume * price / 1e4 : null)}</td></tr>)}</tbody></table>
-      <div className="pro-note">金额=水量×测算售价；未扣回收成本与供水能力约束。产销差包含合法免费用水、表观及真实漏失；三行口径与期间不同，不能相加。</div>
+      <div className="pro-note">金额=水量×测算售价；可挽回收益优先按真实漏失，缺失时按超过 9% 基准线的超额漏损估算。产销差包含合法免费用水、表观及真实漏失，三行口径与期间不同，不能相加。</div>
       <div className="pro-source-note">{supply.error || leak.error || leak.data?.dataMeta?.note || '供售水：供水接口日序列；物理/表观漏失：按昨日 CJJ 92 结构外推，统计年 ' + (leak.data?.statYear || '—')}</div>
       <div className="pro-drills"><HudDeepLink inline to="/biz/order/leak">漏损工单</HudDeepLink><HudDeepLink inline to="/biz/assess/contracts">经营合同</HudDeepLink></div>
     </div>

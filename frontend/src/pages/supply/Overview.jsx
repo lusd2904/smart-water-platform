@@ -231,15 +231,19 @@ export default function Overview() {
   const fitPts = useMemo(() => d ? [...(d.points || []), ...(d.dmaPoints || [])].map(p => [p.lng, p.lat]) : [], [d])
   useSupFit3D(m, fitPts, d && 'ok', { pad: SUP_FIT_PAD })
 
-  const trendO = useMemo(() => d && {
+  const trendO = useMemo(() => {
+    const rows = Array.isArray(d?.trend) ? d.trend : []
+    if (!rows.length) return null
+    return {
     grid: { left: 44, right: 44, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
-    xAxis: supCatAxis(d.trend.map(x => x.date)),
+    xAxis: supCatAxis(rows.map(x => x.date)),
     yAxis: [supValAxis('万m³'), supValAxis('%', { position: 'right', splitLine: { show: false } })],
     series: [
-      supBar('供水量', d.trend.map(x => x.supply), SUP_C.primary, { barMaxWidth: 8 }),
-      supBar('售水量', d.trend.map(x => x.sales), SUP_C.ok, { barMaxWidth: 8 }),
-      supLine('产销差率', d.trend.map(x => x.nrw), SUP_C.warn, { yAxisIndex: 1 }),
+      supBar('供水量', rows.map(x => x.supply ?? null), SUP_C.primary, { barMaxWidth: 8 }),
+      supBar('售水量', rows.map(x => x.sales ?? null), SUP_C.ok, { barMaxWidth: 8 }),
+      supLine('产销差率', rows.map(x => x.nrw ?? null), SUP_C.warn, { yAxisIndex: 1 }),
     ],
+    }
   }, [d])
 
   const energyTrendO = useMemo(() => eng.trend?.length && {
@@ -287,17 +291,19 @@ export default function Overview() {
 
   const pipeKm = net.data?.kpi?.pipeKm ?? k.pipeKm
   const activeLayerCount = LAYERS.filter(([key]) => on[key]).length
+  const supplyLoad = k.loadRate != null ? k.loadRate : k.supplyY != null && k.capacity > 0 ? k.supplyY / k.capacity * 100 : null
+  const cjjRate = cjj.rblPct ?? cjj.nrwPct ?? cjj.nrw
 
   const kpis = <HudKpis>
     <SupKpi k="昨日供水" icon="drop" v={k.supplyY != null ? fmt(k.supplyY, 2) : null} unit="万m³" c={SUP_C.aqua}
-      sub={k.salesY != null ? `售水 ${fmt(k.salesY, 2)} 万m³ · 负荷率 ${fmt(k.loadRate, 1)}%` : '未接入实测 · 待绑定SCADA'} />
-    <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjj.rblPct != null ? fmt(cjj.rblPct, 2) : null} unit="%"
-      c={cjj.rblPct != null ? (cjj.rblPct <= 10 ? SUP_C.ok : cjj.rblPct <= 12 ? SUP_C.warn : SUP_C.danger) : undefined}
-      sub={cjj.rwlPct != null ? `RWL ${fmt(cjj.rwlPct, 1)}% · 产销差 ${fmt(k.nrw, 1)}% · ${cjj.grade || '--'}级` : '未接入同日计量 · 不评定'} />
+      sub={k.supplyY != null ? `设计规模 ${k.capacity != null ? fmt(k.capacity, 0) : '—'} 万m³/d · 负荷 ${supplyLoad != null ? fmt(supplyLoad, 1) : '—'}%${k.salesY != null ? ` · 售水 ${fmt(k.salesY, 2)} 万m³` : ''}` : '未接入实测 · 待绑定SCADA'} />
+    <SupKpi k="CJJ 92 修正漏损率 RBL" icon="trendUp" v={cjjRate != null ? fmt(cjjRate, 2) : null} unit="%"
+      c={cjjRate != null ? (cjjRate <= 9 ? SUP_C.ok : SUP_C.warn) : undefined}
+      sub={cjjRate != null ? `CJJ 92 一级标准 ≤9% · 产销差 ${k.nrw != null ? fmt(k.nrw, 1) : '—'}% · ${cjj.grade || '--'}级` : '未接入同日计量 · 不评定'} />
     <HudGaugeKpi k="服务压力合格率" v={k.pressRate} sub={k.pressRate != null ? '≥99% 达标' : '未接入测压点 · 缺测'} />
-    <HudGaugeKpi k="水质合格率" v={k.qualityRate} sub={k.qualityKnown ? `${k.qualityKnown} 点实测 · ≥99% 达标` : '未接入在线水质 · 缺测'} />
+    <HudGaugeKpi k="水质合格率" v={k.qualityRate} sub={k.qualityRate != null ? `${k.qualityKnown || 0} 点实测 · ≥99% 达标` : '未接入在线水质 · 缺测'} />
     <SupKpi k="综合吨水电耗" icon="zap" v={eng.totalUnit != null ? fmt(eng.totalUnit, 3) : null} unit="kWh/m³" c={SUP_C.primary}
-      sub={eng.totalUnit != null ? `取水 ${fmt(eng.intakeUnit, 2)} · 送水 ${fmt(eng.deliveryUnit, 2)} · 二供 ${fmt(eng.secUnit, 2)}` : '未接入分项电表 · 缺测'} />
+      sub={eng.totalUnit != null ? `取水 ${eng.intakeUnit != null ? fmt(eng.intakeUnit, 2) : '—'} · 送水 ${eng.deliveryUnit != null ? fmt(eng.deliveryUnit, 2) : '—'} · 二供 ${eng.secUnit != null ? fmt(eng.secUnit, 2) : '—'}` : '未接入分项电表 · 缺测'} />
   </HudKpis>
 
   const left = <>

@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"time"
 
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func init() {
@@ -81,12 +84,183 @@ func (h *H) crossDomainOverview(c *gin.Context) {
 			crossDomainFilterPlantOrders(value, mw.Get(c).PlantIDs)
 		}
 	}
+	data["realtimeFlows"] = crossDomainLoadRealtimeFlows(h.DB, mw.Get(c).PlantIDs, time.Now())
 	levels := make(map[string]any)
 	for id, point := range h.dispLevelPoints(mw.Get(c).PlantIDs) {
 		levels[fmt.Sprint(id)] = gin.H{"online": point.Online, "source": "monitor_points", "dataTs": nil}
 	}
 	data["drainageLevels"] = levels
 	resp.OK(c, crossDomainAggregate(data, time.Now()))
+}
+
+// crossDomainLoadRealtimeFlows supplements the dashboard handlers with the
+// latest plant-level measurements. Every query is scoped by PlantIDs and every
+// optional table is treated as absent data, so a test or deployment without a
+// T34-A table keeps the existing zero-value contract.
+func crossDomainLoadRealtimeFlows(db *gorm.DB, plantIDs []uint, now time.Time) map[string]any {
+	out := map[string]any{}
+	if db == nil || len(plantIDs) == 0 {
+		return out
+	}
+	type shadowRow struct {
+		PlantID    uint      `gorm:"column:plant_id"`
+		TargetType string    `gorm:"column:target_type"`
+		TargetID   uint      `gorm:"column:target_id"`
+		IotCode    string    `gorm:"column:iot_code"`
+		Reported   string    `gorm:"column:reported"`
+		UpdatedAt  time.Time `gorm:"column:updated_at"`
+	}
+	var shadows []shadowRow
+	if db.Migrator().HasTable("iot_shadow") && db.Migrator().HasTable("iot_device") {
+		_ = db.Raw(`SELECT d.plant_id, d.target_type, d.target_id, s.iot_code, s.reported, s.updated_at
+			FROM iot_shadow s JOIN iot_device d ON d.iot_code = s.iot_code
+			WHERE d.plant_id IN ? AND s.updated_at >= ?`, plantIDs, now.Add(-24*time.Hour)).Scan(&shadows).Error
+	}
+	seenTargets := map[string]bool{}
+	var shadowSupply float64
+	for _, row := range shadows {
+		if row.TargetType != "sup_plant" {
+			continue
+		}
+		flow, ok := crossDomainShadowFlow(row.Reported)
+		if !ok || flow < 0 {
+			continue
+		}
+		key := fmt.Sprintf("%d:%d", row.PlantID, row.TargetID)
+		if row.TargetID == 0 {
+			key = fmt.Sprintf("%d:%s", row.PlantID, row.IotCode)
+		}
+		if seenTargets[key] {
+			continue
+		}
+		seenTargets[key] = true
+		shadowSupply += flow
+	}
+	if shadowSupply > 0 {
+		out["supplyM3h"] = shadowSupply
+		out["supplySource"] = "iot_shadow"
+	}
+	if _, ok := out["supplyM3h"]; !ok && db.Migrator().HasTable("sup_daily_meters") {
+		if flow, ok := crossDomainLatestDailySupply(db, plantIDs); ok {
+			out["supplyM3h"] = flow
+			out["supplySource"] = "sup_daily_meters"
+		}
+	}
+	if db.Migrator().HasTable("metric_points") {
+		type inflowRow struct {
+			PlantID uint      `gorm:"column:plant_id"`
+			Value   float64   `gorm:"column:value"`
+			TS      time.Time `gorm:"column:ts"`
+		}
+		var rows []inflowRow
+		if err := db.Table("metric_points").Select("plant_id, value, ts").Where("plant_id IN ? AND code = ? AND ts >= ? AND ts <= ?", plantIDs, "inflow", now.Add(-24*time.Hour), now).Order("ts DESC").Find(&rows).Error; err == nil {
+			byPlant := map[uint]struct {
+				total float64
+				count int
+			}{}
+			latest := time.Time{}
+			for _, row := range rows {
+				point := byPlant[row.PlantID]
+				point.total += row.Value
+				point.count++
+				byPlant[row.PlantID] = point
+				if row.TS.After(latest) {
+					latest = row.TS
+				}
+			}
+			if len(rows) > 0 {
+				var total float64
+				for _, point := range byPlant {
+					total += point.total / float64(point.count)
+				}
+				out["drainM3h"] = total
+				out["drainSource"] = "metric_points:inflow"
+				out["drainDataTs"] = latest
+			}
+		}
+	}
+	return out
+}
+
+func crossDomainShadowFlow(raw string) (float64, bool) {
+	var payload map[string]any
+	if json.Unmarshal([]byte(raw), &payload) != nil {
+		return 0, false
+	}
+	keys := []string{"out_flow", "flow_m3h", "flowM3h", "output_m3h", "outputM3h", "supply_m3h", "supplyM3h", "flow", "output", "supply"}
+	var find func(map[string]any) (float64, bool)
+	find = func(values map[string]any) (float64, bool) {
+		for _, key := range keys {
+			for actual, rawValue := range values {
+				if strings.EqualFold(actual, key) {
+					if n, ok := crossDomainFlowNumber(rawValue); ok {
+						return n, true
+					}
+					if nested, ok := rawValue.(map[string]any); ok {
+						if n, ok := crossDomainFlowNumber(nested["value"]); ok {
+							return n, true
+						}
+						if n, ok := find(nested); ok {
+							return n, true
+						}
+					}
+				}
+			}
+		}
+		return 0, false
+	}
+	return find(payload)
+}
+
+func crossDomainLatestDailySupply(db *gorm.DB, plantIDs []uint) (float64, bool) {
+	columns, err := db.Migrator().ColumnTypes("sup_daily_meters")
+	if err != nil {
+		return 0, false
+	}
+	available := map[string]string{}
+	for _, column := range columns {
+		available[strings.ToLower(column.Name())] = column.Name()
+	}
+	plantColumn := available["plant_id"]
+	valueColumn := ""
+	for _, candidate := range []string{"supply_wan_m3", "supplywanm3", "supply_m3", "supply"} {
+		if name := available[candidate]; name != "" {
+			valueColumn = name
+			break
+		}
+	}
+	if plantColumn == "" || valueColumn == "" {
+		return 0, false
+	}
+	orderColumn := ""
+	for _, candidate := range []string{"meter_date", "date", "day", "stat_date", "created_at", "id"} {
+		if name := available[candidate]; name != "" {
+			orderColumn = name
+			break
+		}
+	}
+	selectSQL := fmt.Sprintf("%s AS plant_id, %s AS supply_wan_m3", plantColumn, valueColumn)
+	query := db.Table("sup_daily_meters").Select(selectSQL).Where(fmt.Sprintf("%s IN ?", plantColumn), plantIDs)
+	if orderColumn != "" {
+		query = query.Order(orderColumn + " DESC")
+	}
+	var rows []struct {
+		PlantID     uint    `gorm:"column:plant_id"`
+		SupplyWanM3 float64 `gorm:"column:supply_wan_m3"`
+	}
+	if query.Find(&rows).Error != nil {
+		return 0, false
+	}
+	seen := map[uint]bool{}
+	var total float64
+	for _, row := range rows {
+		if seen[row.PlantID] || row.SupplyWanM3 < 0 {
+			continue
+		}
+		seen[row.PlantID] = true
+		total += row.SupplyWanM3 * 10000 / 24
+	}
+	return total, total > 0
 }
 
 func crossDomainObject(value any) map[string]any {
@@ -433,6 +607,10 @@ func crossDomainAggregate(data map[string]map[string]any, now time.Time) gin.H {
 		supplyOutput += crossDomainNumber(plant["output"])
 	}
 	supplyFlow := supplyOutput
+	realtime := data["realtimeFlows"]
+	if measured := crossDomainNumber(realtime["supplyM3h"]); measured > 0 {
+		supplyFlow = measured
+	}
 	drainFlow, drainCapacity := 0.0, 0.0
 	var latestDrainTS any
 	for _, plantValue := range crossDomainList(drainOverview["plants"]) {
@@ -441,6 +619,12 @@ func crossDomainAggregate(data map[string]map[string]any, now time.Time) gin.H {
 		if crossDomainBool(plant["hasData"]) {
 			drainFlow += crossDomainNumber(plant["inflow"])
 			latestDrainTS = plant["dataTs"]
+		}
+	}
+	if measured := crossDomainNumber(realtime["drainM3h"]); measured > 0 {
+		drainFlow = measured
+		if realtime["drainDataTs"] != nil {
+			latestDrainTS = realtime["drainDataTs"]
 		}
 	}
 	supplyLoad, drainLoad, recoveryRate := 0.0, 0.0, 0.0
@@ -454,6 +638,10 @@ func crossDomainAggregate(data map[string]map[string]any, now time.Time) gin.H {
 		recoveryRate = drainFlow / supplyFlow * 100
 	}
 	closure := crossDomainObject(drainBalance["closure"])
+	supplyMetaMode, supplyMetaNote := "demo", "供水驾驶舱当前使用扩展种子和确定性曲线。"
+	if crossDomainString(realtime["supplySource"]) != "" {
+		supplyMetaMode, supplyMetaNote = "measured", "供水量优先采用水厂实时影子或最新日计量折算小时量。"
+	}
 	return gin.H{
 		"asOf":  now,
 		"nodes": nodes,
@@ -463,14 +651,14 @@ func crossDomainAggregate(data map[string]map[string]any, now time.Time) gin.H {
 			"supplyM3h": supplyFlow, "supplyCapacityM3h": supplyCapacity, "supplyLoadPct": supplyLoad,
 			"wastewaterM3h": drainFlow, "wastewaterCapacityM3h": drainCapacity, "wastewaterLoadPct": drainLoad,
 			"wastewaterSupplyRatioPct": recoveryRate, "wastewaterDataTs": latestDrainTS,
-			"dispatchClosure": closure, "window": "供水当前模型小时量 / 污水厂最近监测小时量",
+			"dispatchClosure": closure, "window": "供水实时影子或最新日计量折算小时量 / 污水近24小时 inflow 均值或最新小时量",
 			"note": "供水与污水统计边界及时间覆盖不同；跨域比例用于态势参考，不是闭合水量平衡。排水平衡中的估算项沿用调度接口口径。",
 		},
 		"alerts":         alerts,
 		"dispatchOrders": dispatchOrders,
 		"dataMeta": gin.H{
 			"asOf":     now,
-			"supply":   gin.H{"mode": "demo", "source": crossDomainObject(supplyRaw["dataMeta"])["source"], "note": "供水驾驶舱当前使用扩展种子和确定性曲线。"},
+			"supply":   gin.H{"mode": supplyMetaMode, "source": crossDomainObject(supplyRaw["dataMeta"])["source"], "realtimeSource": realtime["supplySource"], "note": supplyMetaNote},
 			"drainage": gin.H{"mode": "mixed", "measuredSource": "metric_points / monitor_points", "estimatedSource": "调度规则与模型估算", "note": "数据库监测读数的现场来源未在本接口链路核实；估算字段沿用既有接口口径。"},
 			"scope":    "当前登录视角 mw.Get(c).PlantIDs",
 		},
@@ -483,4 +671,23 @@ func crossDomainSource(plant map[string]any) string {
 		return "real"
 	}
 	return "demo"
+}
+func crossDomainFlowNumber(value any) (float64, bool) {
+	switch number := value.(type) {
+	case float64:
+		return number, number >= 0
+	case float32:
+		return float64(number), number >= 0
+	case int:
+		return float64(number), number >= 0
+	case int64:
+		return float64(number), number >= 0
+	case uint:
+		return float64(number), true
+	case string:
+		n, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+		return n, err == nil && n >= 0
+	default:
+		return 0, false
+	}
 }
