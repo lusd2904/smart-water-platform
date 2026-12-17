@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import { useApp } from '../../ctx'
-import { HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
+import { HudChart, HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
 import { AskContext, KnowledgeReferences, useEntityContext } from './pro/Ask'
 import { contextualQuestion } from './pro/domain'
-import { AutoChart, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
+import { chartOption, ChatRow, ConfBar, DslView, EngineBadge, PageAbility, ResultTable, ThinkSteps, Verdict, dslRows, exportCSV, focusKey, isAdmin, limitMap, rangeText, useEngine } from './common'
 import './ai.css'
 import './p5c.css'
 
@@ -20,6 +20,10 @@ const SUGGEST = [
   { tag: '实时', q: '今天平江厂进水氨氮变化' },
   { tag: '对比', q: '近14天各厂药耗对比' },
   { tag: '汇总', q: '东湖厂昨天出水氨氮' },
+  { tag: '漏损', q: '按 CJJ 92 口径计算近30天各 DMA 漏损率，并溯源高危 DMA 的夜间最小流量、压力突降与疑似漏点' },
+  { tag: '达标', q: '按 GB 18918 对标近30天各污水厂进出水水质、达标率与吨水电耗，列出偏离项' },
+  { tag: '联排', q: '预演未来暴雨情景下厂站网河联排，比较泵站启停、调蓄与河道水位约束' },
+  { tag: '二供', q: '排查二次供水泵房清洗消毒是否逾期，并关联低余氯点位、采样时间与末梢压力' },
 ]
 const THINK = ['理解问题语义', '匹配指标语义层与厂站', '生成查询口径并做权限校验', '取数计算', '生成结论与图表']
 const REPORT = '/biz/config/ai-report'
@@ -155,7 +159,7 @@ function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
       <div className="ai-meta"><HudTag c="cyan" icon="calendar">{rangeText(m.dsl?.timeRange)}</HudTag>
         <span><b className="num">{m.result.rows.length}</b> 条结果</span><span>耗时 <b className="num">{(m.ms / 1000).toFixed(1)}</b>s</span>
         {m.confidence != null && <ConfBar v={m.confidence} label="口径置信度" w={200} />}</div>
-      <div className="ai-chartbox"><AutoChart result={m.result} limits={limits} height={230} /></div>
+      <div className="ai-chartbox"><AskChart result={m.result} limits={limits} height={230} /></div>
       <div className="ai-acts" onClick={stop}>
         <button className="hud-btn ghost sm" onClick={() => setOpen(!open)}><Icon n={open ? 'chevDown' : 'chevRight'} s={13} />查询口径</button>
         {admin && open && <button className="hud-btn ghost sm" onClick={() => setRaw(!raw)}><Icon n="file" s={13} />{raw ? '隐藏' : '查看'} DSL 原文</button>}
@@ -170,6 +174,16 @@ function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
     </>}
     {!m.result && m.dsl && <div className="ai-tip">（已识别口径，但未通过校验）</div>}
   </ChatRow>
+}
+
+function AskChart({ result, limits, height }) {
+  const option = useMemo(() => {
+    const base = chartOption(result, limits)
+    return base ? { ...base, animation: false, animationDuration: 0, animationDurationUpdate: 0 } : null
+  }, [result, limits])
+  if (!result?.rows?.length) return <div className="hud-empty">该时间范围内没有数据</div>
+  if (result.query?.chart === 'kpi' || !option) return <HudKv cols={Math.min(3, result.columns.length)} items={result.columns.map(c => ({ k: c.name, v: result.rows[0]?.[c.key], unit: c.unit, n: 2 }))} />
+  return <HudChart option={option} height={height} />
 }
 
 function Detail({ m, limits, defs, plants }) {

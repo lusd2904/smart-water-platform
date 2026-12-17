@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../../api'
 import { useApp } from '../../ctx'
 import { statusTag } from '../../components/ui'
-import { HudDeepLink, HudKpi, HudKpis, HudPanel, HudTag, Icon } from '../../components/hud'
+import { HudChart, HudDeepLink, HudKpi, HudKpis, HudKv, HudPanel, HudTag, Icon } from '../../components/hud'
 import { aiApi } from './api'
-import { AutoChart, ChatRow, ConfBar, EngineBadge, PageAbility, ThinkSteps, limitMap, lvTag, tm, Trace, useEngine } from './common'
+import { chartOption, ChatRow, ConfBar, EngineBadge, PageAbility, ThinkSteps, limitMap, lvTag, tm, Trace, useEngine } from './common'
 import DutyWorkbench from './subpro/DutyWorkbench'
 import './ai.css'
 
@@ -138,7 +138,7 @@ export default function Assistant() {
 function Card({ c, limits, go }) {
   const stop = e => e.stopPropagation()
   if (c.type === 'ask') return <div className="ai-card" onClick={stop}><div className="ct"><span>问数结果</span><span>{c.result?.rows?.length} 行</span></div>
-    <AutoChart result={c.result} limits={limits} height={220} /></div>
+    <AssistantChart result={c.result} limits={limits} height={220} /></div>
   if (c.type === 'devices') return <div className="ai-card" onClick={stop}><div className="ct"><span>设备台账</span><span>共 {c.total} 台{c.total > c.list.length ? `，显示健康度最低 ${c.list.length} 台` : ''}</span></div>
     {c.list.map(d => <div key={d.id} className="ai-dev"><b title={d.name}>{d.plant} · {d.name}</b><span>{statusTag(d.status)}</span>
       <div><div className="hud-bar-track"><div className={'hud-bar-fill ' + (d.health < 60 ? 'danger' : d.health < 75 ? 'warn' : 'ok')} style={{ width: d.health + '%' }} /></div></div>
@@ -156,6 +156,16 @@ function Card({ c, limits, go }) {
     <button className="hud-btn sm" onClick={() => go(c.path)}>打开页面<Icon n="chevRight" s={13} /></button></div></div>
   if (c.type === 'draft') return <DraftCard c={c} />
   return null
+}
+
+function AssistantChart({ result, limits, height }) {
+  const option = useMemo(() => {
+    const base = chartOption(result, limits)
+    return base ? { ...base, animation: false, animationDuration: 0, animationDurationUpdate: 0 } : null
+  }, [result, limits])
+  if (!result?.rows?.length) return <div className="hud-empty">该时间范围内没有数据</div>
+  if (result.query?.chart === 'kpi' || !option) return <HudKv cols={Math.min(3, result.columns.length)} items={result.columns.map(c => ({ k: c.name, v: result.rows[0]?.[c.key], unit: c.unit, n: 2 }))} />
+  return <HudChart option={option} height={height} />
 }
 
 function DraftCard({ c }) {

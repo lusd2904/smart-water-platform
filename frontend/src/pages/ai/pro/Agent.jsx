@@ -47,6 +47,11 @@ export default function CausalChain({ analysis, alarm, context }) {
         <HudDeepLink inline to={to} params={to === '/biz/work/alarms'
           ? { ...params, id: current?.id, status: 'all' } : params}>{i === 3 ? '打开预警复核签发' : '进入驾驶舱核查'}</HudDeepLink>
       </li>)}</ol>}
-    <p className="ai-pro-note">{analysis ? '已关联 ' + (analysis.evidence?.length || 0) + ' 条研判证据；' : ''}链条描述专业核查方向，具体上下游资产与连通关系以业务拓扑和现场核验为准。复核签发 → 工单执行 → 复测销警。</p>
+    <details className="ai-pro-note">
+      <summary>展开证据关联与核查来源</summary>
+      <p>{analysis ? '当前研判关联 ' + (analysis.evidence?.length || 0) + ' 条证据。' : '选择预警后关联研判证据。'}指标、设备、规程与案例须回到原始业务记录核验时间、版本和适用范围；证据相关性不能单独证明因果。</p>
+      <p>实际资产拓扑以业务系统登记和现场核验为准；完成现场复核、责任人签发与工单复测后，再更新事件状态。</p>
+    </details>
+    <p className="ai-pro-note" role="note">安全复核：本链条提供核查方向与待验证假设，现场处置和指令下发须由值班责任人确认。</p>
   </HudPanel>
 }

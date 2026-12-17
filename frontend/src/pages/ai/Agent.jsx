@@ -14,7 +14,7 @@ import './ai.css'
 // 其余办理（预警处置、工单流转、模型管理）一律深链业务系统
 const EV = { metric: ['指标', 'cyan'], model: ['模型', 'green'], doc: ['知识', 'amber'], device: ['设备', 'orange'], case: ['案例', 'red'] }
 const VERDICT = [['agree', '同意签发'], ['revise', '修改后签发'], ['reject', '驳回']]
-const STEPS = [['observe', '异常感知', 'OBSERVE'], ['evidence', '多源取证', 'EVIDENCE'], ['reasoning', '根因推理', 'REASONING'], ['advice', '处置建议', 'ADVICE']]
+const STEPS = [['observe', '异常感知', 'PERCEPTION'], ['evidence', '证据诊断', 'DIAGNOSIS'], ['reasoning', '影响推演', 'SIMULATION'], ['advice', '指令草稿', 'DRAFT']]
 
 export default function Agent() {
   const context = useEntityContext()
@@ -109,11 +109,12 @@ export default function Agent() {
         <HudPanel ai title={<>AI 智能体推理轨迹{ana && <EngineBadge suffix={ana.agent} />}</>} style={{ flex: '0 1 186px', minHeight: 0, maxHeight: 186 }}
           ext={ana ? <span>工具调用 <b className="num t-ai">{nTrace}</b> 步 · 总耗时 <b className="num t-ai">{ana.elapsedMs}</b> ms · {Math.min(step, 4)}/4 完成</span> : <PageAbility nav2="智能体研判" />}>
           {!ana ? <div className="hud-empty">{err || (cur ? '智能体规划中…' : '请选择一条预警')}</div> :
-            <div className="ai-steps">{STEPS.map(([k, t, sub], i) => {
+            <div className="ai-steps" aria-label="感知、诊断、推演与指令草稿协同研判流程">{STEPS.map(([k, t, sub], i) => {
               const tools = stepTools(i), ms = tools.reduce((s, x) => s + (x.ms || 0), 0)
               const on = step >= i + 1
+              const state = on ? '已完成' : step === i ? '进行中' : '待执行'
               return <div key={k} className={'ai-step' + (on ? ' on' : '')} title={tools.map(x => `${x.name}：${x.summary || ''}`).join('\n')}>
-                <div className="sh"><span className="no num">{i + 1}</span><b>{t}</b><i>{sub}</i><span className="ms num">{on ? `${ms} ms` : '等待'}</span></div>
+                <div className="sh"><span className="no num">{i + 1}</span><b>{t}</b><i>{sub}</i><HudTag c={on ? 'green' : step === i ? 'cyan' : 'gray'}>{state}</HudTag><span className="ms num">{on ? ms + ' ms' : '等待'}</span></div>
                 <div className="sb">{!on ? <span className="t-muted">等待中…</span> : <StepBody k={k} ana={ana} />}</div>
               </div>
             })}</div>}
@@ -137,18 +138,19 @@ export default function Agent() {
               extra={<>
                 {wo?.status === 'draft' && <button className="hud-btn sm" disabled={busy} onClick={confirm}><Icon n="dispatch" s={13} />一键派单</button>}
                 <HudDeepLink inline to="/biz/order/workorders" params={{ id: wo?.id, plantId }}>在业务系统查看工单流转</HudDeepLink>
-              </>} />}
+              </>}><div className="ai-tip" role="note">安全复核：AI 结论与指令仅供研判参考；请核验现场、数据时效和影响范围。工单草稿须由值班人员复核后生成，派发前仍需人工确认。</div></Verdict>}
         </HudPanel>
       </div>
 
       <div className="ai-col">
         <HudPanel title="证据链与评分" icon="layers" flex={1} ext={ana && <span><b className="num">{ana.evidence.length}</b> 条证据</span>}>
           {!ana ? <div className="hud-empty">研判完成后展示证据链</div> : <>
-            <div className="ai-evs">{ana.evidence.map((e, i) => <div key={i} className="ev">
-              <div className="eh"><HudTag c={EV[e.type]?.[1] || 'gray'}>{EV[e.type]?.[0] || e.type}</HudTag><b title={e.name || e.ref}>{e.name || e.ref}</b>
-                {e.score != null && <span className="num sc">{Math.round(e.score * 100)}{e.type === 'device' ? '分' : '%'}</span>}</div>
-              <div className="ed">{e.type === 'model' || e.type === 'device' ? `${e.ref} · ` : ''}{e.detail || e.desc}</div>
-            </div>)}</div>
+            <div className="ai-evs">{ana.evidence.map((e, i) => <details key={i} className="ev">
+              <summary className="eh"><HudTag c={EV[e.type]?.[1] || 'gray'}>{EV[e.type]?.[0] || e.type}</HudTag><b title={e.name || e.ref}>{e.name || e.ref}</b>
+                {e.score != null && <span className="num sc">{Math.round(e.score * 100)}{e.type === 'device' ? '分' : '%'}</span>}</summary>
+              <div className="ed">{e.type === 'model' || e.type === 'device' ? e.ref + ' · ' : ''}{e.detail || e.desc || '暂无摘要'}</div>
+              <div className="ai-tip">溯源编号：{e.ref || '未提供'} · 来源类型：{EV[e.type]?.[0] || e.type} · {e.desc || e.detail || '未提供来源说明'}。请回到业务台账核验原始记录、时间和适用范围。</div>
+            </details>)}</div>
             {ana.scores?.length > 0 && <><div className="ai-sub">研判评分</div>
               <HudRankBar items={ana.scores.map(s => ({ name: s.name, v: s.score }))} max={100} n={0} limit={6} /></>}
           </>}

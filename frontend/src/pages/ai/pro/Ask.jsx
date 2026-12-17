@@ -18,6 +18,12 @@ export function AskContext({ context, onAsk, busy }) {
   }, [signature])
   const pending = loaded !== signature
   const domains = context.domain ? [context.domain] : ['supply', 'drainage', 'wwtp']
+  const focusedQuestions = [
+    ['supply', 'CJJ 92 口径下近30天各 DMA 漏损率是多少？请结合夜间最小流量、压力突降和高危 DMA 溯源线索说明待核项。'],
+    ['wwtp', '按 GB 18918 对标各污水厂进出水水质、达标率与吨水电耗，列出偏离项及需复核数据。'],
+    ['drainage', '预演暴雨情景下厂站网河联排，比较泵站启停、调蓄能力和河道水位约束。'],
+    ['supply', '筛查二次供水泵房清洗消毒逾期情况，并关联低余氯点位、采样时间与末梢压力。'],
+  ].filter(([domain]) => domains.includes(domain)).map(([, question]) => question)
   return <section className="ai-pro-context" aria-label="水务实体上下文">
     <div className="ai-pro-heading">
       <Icon n="compass" s={18} />
@@ -38,6 +44,10 @@ export function AskContext({ context, onAsk, busy }) {
       <span>{DOMAINS[key].name}</span><div className="ai-pro-chips">{DOMAINS[key].questions.map(q =>
         <button type="button" className="hud-btn ghost sm" key={q} disabled={busy} onClick={() => onAsk(q)}>{q}</button>)}</div>
     </div>)}</div>
+    {focusedQuestions.length > 0 && <div className="ai-pro-question-group">
+      <span>水务专项核查</span><div className="ai-pro-chips">{focusedQuestions.map(q =>
+        <button type="button" className="hud-btn ghost sm" key={q} disabled={busy} onClick={() => onAsk(q)}>{q}</button>)}</div>
+    </div>}
   </section>
 }
 
