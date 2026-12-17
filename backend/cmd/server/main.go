@@ -70,6 +70,13 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": "ok"}})
 	})
 	h.Register(r)
+	if cfg.SeedDemo {
+		if err := handler.PolishDrainageDemoData(g); err != nil {
+			log.Printf("排水演示数据校准失败: %v", err)
+		} else {
+			handler.StartDrainageDemoHeartbeat(g)
+		}
+	}
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {
 		r.Static("/assets", dir+"/assets")
