@@ -305,7 +305,7 @@ export default function Layout({ children }) {
     const onKeyDown = e => {
       if (e.defaultPrevented || e.isComposing || e.repeat) return
       const key = e.key?.toLowerCase()
-      const isCmdK = e.metaKey && !e.ctrlKey && !e.altKey && key === 'k'
+      const isCmdK = e.metaKey && !e.altKey && key === 'k'
       const isAltK = e.altKey && !e.metaKey && !e.ctrlKey && key === 'k'
       if (!isCmdK && !isAltK) return
       const target = e.target
@@ -315,8 +315,8 @@ export default function Layout({ children }) {
       e.preventDefault()
       setCmdOpen(v => !v)
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
   const first = nav.find(n => n.code === nav1)
   // 顶栏标题：集团驾驶舱为“驾驶舱总览”，其余板块为“<板块>驾驶舱”（如 污水厂驾驶舱、排水驾驶舱）
@@ -338,7 +338,14 @@ export default function Layout({ children }) {
         {/* 板块较多，平铺按钮会压到居中标题，用玻璃下拉切换 */}
         <HudDropdown value={nav1 || ''} items={boardItems} icon="grid" label={first ? undefined : '切换板块'} title="切换板块" menuWidth={200}
           onChange={code => { const c = nav.find(n => n.code === code)?.children?.[0]; c && go(c.path) }} />
-        <button className={'hud-pill ai-btn' + (ai ? ' active' : '')} onClick={() => setAi(!ai)} title="AI 副驾驶"><Icon n="spark" s={15} c="#c4b5fd" />AI 副驾驶</button>
+        <button className={'hud-pill ai-btn' + (ai ? ' active' : '')} onClick={() => setAi(!ai)}
+          title="AI 副驾驶（大屏内按 / 或 Ctrl+K 唤起底部提问条，Esc 收起）">
+          <Icon n="spark" s={15} c="#c4b5fd" /><span>AI 副驾驶</span><kbd className="hud-cmd-kbd">/</kbd>
+        </button>
+        <button type="button" className="hud-pill" onClick={() => go('/open')}
+          title="跳转市民公众门户（/open · 免登录水质公开与便民服务）">
+          <Icon n="eye" s={14} c="#6ee7b7" /><span>公众门户</span>
+        </button>
       </div>
       <div className="right" style={{ gap: 8 }}>
         <TopWeatherTwin />
@@ -348,8 +355,9 @@ export default function Layout({ children }) {
         <BizEntry todo={todo} nav1={nav1} />
         <button type="button" className={'hud-pill hud-cmd-trigger' + (cmdOpen ? ' active' : '')}
           onClick={() => setCmdOpen(v => !v)} aria-expanded={cmdOpen} aria-haspopup="dialog"
-          aria-keyshortcuts="Meta+k Alt+k" title="全域快搜（Mac ⌘K / Win·Linux Alt+K）">
-          <Icon n="search" s={14} /><span>全域快搜</span><kbd className="hud-cmd-kbd">⌘K</kbd>
+          aria-keyshortcuts="Meta+k Alt+k" title="全域快搜（Mac ⌘K / Win·Linux Alt+K · 跨大屏/组织/业务/公众门户秒级直达）"
+          data-testid="layout-cmd-trigger">
+          <Icon n="search" s={14} /><kbd className="hud-cmd-kbd">⌘K</kbd><span>快搜</span>
         </button>
         <span className="hud-avatar" title={me?.user?.name}>{(me?.user?.name || '用')[0]}</span>
         <button className="hud-pill" style={{ padding: '0 10px' }} onClick={() => { localStorage.clear(); go('/login') }} title={`${me?.user?.name || '用户'} · 退出登录`}>
