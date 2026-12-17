@@ -263,16 +263,27 @@ func polishSupplyDmaMeters(tx *gorm.DB) error {
 			} else if rbl > 10 {
 				grade = "二级"
 			}
-			old := d.ID%11 == 0 || (d.ID%13 == 0)
-			mnf := 14 + float64(d.ID%8)*1.8
+			old := d.ID%6 == 1 || d.ID%11 == 0
+			legit := supR(math.Max(6.5, math.Min(36.0, d.Legit/24*0.032)), 1)
+			net := supR(math.Max(3.2, math.Min(16.0, real/24*0.08+float64(d.ID%5)*0.9)), 1)
 			if old {
-				mnf += 12 + float64(d.ID%5)
+				net = supR(18.5+float64(d.ID%5)*3.4, 1)
 			}
-			legit := math.Max(3.2, d.Legit/24*0.12)
-			net := math.Max(0, mnf-legit)
-			limit := math.Max(18, mnf*0.82)
-			row := SupDmaDailyMeter{DmaID: d.ID, PlantID: d.PlantID, OrgPath: d.OrgPath, StatDate: dt.Format("2006-01-02"), SupplyM3: supply, SalesM3: sales, FreeAuthM3: loss * 0.08, ApparentLossM3: apparent, RealLossM3: real, NrwPct: nrw, RwlPct: nrw, CorrTotalPct: 2.4, RblPct: rbl, CjjGrade: grade, MnfM3h: mnf, NightLegitM3h: legit, NetLeakM3h: net, MnfLimitM3h: limit, MnfOver: mnf > limit, LeakPerKmDay: real / math.Max(1, d.PipeKm), Ili: 1.3 + float64(d.ID%6)*0.1, NoiseSensors: 4 + int(d.ID%4), NoiseSuspects: 0, PressMPa: math.Max(.22, d.Press), PressOk: d.Press >= .2 || d.Press == 0, Source: "mqtt_meter", IsDemo: true, UpdatedAt: now}
-			if old {
+			mnf := supR(legit+net, 1)
+			limit := supR(legit+17.5, 1)
+			mnfOver := mnf > limit
+			row := SupDmaDailyMeter{
+				DmaID: d.ID, PlantID: d.PlantID, OrgPath: d.OrgPath, StatDate: dt.Format("2006-01-02"),
+				SupplyM3: supR(supply, 1), SalesM3: supR(sales, 1), FreeAuthM3: supR(loss*0.08, 1),
+				ApparentLossM3: supR(apparent, 1), RealLossM3: supR(real, 1),
+				NrwPct: supR(nrw, 2), RwlPct: supR(nrw, 2), CorrTotalPct: 2.4, RblPct: supR(rbl, 2), CjjGrade: grade,
+				MnfM3h: mnf, NightLegitM3h: legit, NetLeakM3h: net, MnfLimitM3h: limit, MnfOver: mnfOver,
+				LeakPerKmDay: supR(real/math.Max(1, d.PipeKm), 1), Ili: supR(1.25+float64(d.ID%6)*0.14, 2),
+				NoiseSensors: 4 + int(d.ID%4), NoiseSuspects: 0,
+				PressMPa: supR(math.Max(.22, d.Press), 3), PressOk: d.Press >= .2 || d.Press == 0,
+				Source: "mqtt_meter", IsDemo: true, UpdatedAt: now,
+			}
+			if mnfOver {
 				row.NoiseSuspects = 1 + int(d.ID%3)
 			}
 			rows = append(rows, row)

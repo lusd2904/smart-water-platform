@@ -133,7 +133,7 @@ export default function Quality() {
   }, [d])
 
   const unitO = useMemo(() => d && {
-    animation: false, grid: { left: 76, right: 46, top: 22, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    animation: false, grid: { left: 96, right: 46, top: 22, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     xAxis: supValAxis('', { scale: false }),
     yAxis: { ...supCatAxis((d.byUnit || []).map(x => x.name)), inverse: true },
     series: [supBar('末梢平均余氯', (d.byUnit || []).map(x => { const value = t29supfNumber(x.tapCl) ?? t29supfValue(x.tapCl); return { value, itemStyle: { borderRadius: [0, 3, 3, 0], color: value == null ? SUP_C.muted : value < qualityLimits.clTap ? SUP_C.danger : value < qualityLimits.clTap * 2 ? SUP_C.warn : SUP_C.ok } } }), SUP_C.ok,

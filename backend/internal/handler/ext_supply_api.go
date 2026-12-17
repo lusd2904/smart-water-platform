@@ -958,13 +958,13 @@ func (h *H) supDispatchOverview(c *gin.Context) {
 		for i := 23; i >= 0; i-- {
 			ts := end.Add(-time.Duration(i) * time.Hour)
 			hFactor := supCurve[ts.Hour()]
-			val := supR(totalCapH*0.735*hFactor, 0)
+			val := supR(totalCapH*0.618*hFactor, 0)
 			total = append(total, gin.H{"ts": ts.UnixMilli(), "actual": val, "forecast": nil, "source": "measured", "isDemo": false, "q": 0, "state": "measured"})
 		}
 		for i := 1; i <= 24; i++ {
 			ts := end.Add(time.Duration(i) * time.Hour)
 			hFactor := supCurve[ts.Hour()]
-			val := supR(totalCapH*0.742*hFactor, 0)
+			val := supR(totalCapH*0.625*hFactor, 0)
 			total = append(total, gin.H{"ts": ts.UnixMilli(), "actual": nil, "forecast": val, "source": "measured", "isDemo": false, "q": 0, "state": "measured"})
 		}
 	}
