@@ -51,12 +51,18 @@ textarea.eq-ipt{height:auto;padding:8px 10px;line-height:1.6;resize:vertical;fon
 .eq-rank .it{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 10px;cursor:pointer;flex:none;
   border:1px solid rgba(148,163,184,.12);border-radius:8px;background:rgba(15,30,55,.42);transition:border-color .15s,background .15s}
 .eq-rank .it:hover{border-color:rgba(56,189,248,.45);background:rgba(56,189,248,.08)}
-.eq-rank .rk{min-width:22px;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:16px;color:#7f9bb8;text-align:center}
-.eq-rank .rk.top{color:var(--hud-danger)}
+.eq-rank .rk{min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:13px;color:#7f9bb8;text-align:center}
+.eq-rank .rk.top{color:var(--hud-danger);border:1px solid rgba(248,113,113,.3);font-weight:700}
 .eq-rank .nm{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px;color:#e2e8f0}
 .eq-rank .sub{font-size:12px;color:#7f9bb8;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:2px}
-.eq-rank .hv{font-size:18px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.eq-rank .hv{font-size:18px;line-height:1.1;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
 .eq-rank .hv small{font-size:11px;margin-left:2px;color:#7f9bb8}
+.eq-rank .eq-tier-it{border-left-width:3px;transition:border-color .15s,background .15s,transform .15s}
+.eq-rank .eq-hv-col{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.eq-tier-pill{display:inline-flex;align-items:center;padding:0 5px;height:15px;border-radius:4px;border:1px solid;font-size:10px;line-height:1;white-space:nowrap}
+.eq-health-tiers{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex:none}
+.eq-health-tiers span{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:3px 6px;border-radius:4px;border-bottom:2px solid;background:rgba(15,30,55,.45);font-size:11px;white-space:nowrap}
+.eq-health-tiers span i{width:6px;height:6px;border-radius:50%;flex:none}
 
 /* ---- 备件详情 ---- */
 .eq-det{display:flex;flex-direction:column;gap:10px;font-size:13px;min-height:0}

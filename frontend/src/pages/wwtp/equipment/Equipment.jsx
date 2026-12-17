@@ -21,7 +21,123 @@ const STATUS_COLOR = { running: '#34d399', stopped: '#7f9bb8', fault: '#f87171',
 const STATUS_TAG = { running: 'green', stopped: 'gray', fault: 'red', maintain: 'amber' }
 const stTag = s => <HudTag c={STATUS_TAG[s] || 'gray'}>{STATUS[s] || s || '--'}</HudTag>
 const LV = { normal: ['green', '良好'], attention: ['amber', '关注'], warning: ['orange', '预警'], danger: ['red', '危险'] }
-export const hColor = h => h < 75 ? '#f87171' : h < 85 ? '#fbbf24' : '#34d399'
+// 健康度四级色阶：<70 红危、70–84 橙警、85–92 蓝良、>92 绿优
+const HEALTH_TIERS = [
+  { key: 'danger', label: '红危', range: '<70', color: '#f87171', bg: 'rgba(248,113,113,.11)', border: 'rgba(248,113,113,.34)' },
+  { key: 'warn', label: '橙警', range: '70–84', color: '#fb923c', bg: 'rgba(251,146,60,.10)', border: 'rgba(251,146,60,.30)' },
+  { key: 'good', label: '蓝良', range: '85–92', color: '#38bdf8', bg: 'rgba(56,189,248,.09)', border: 'rgba(56,189,248,.26)' },
+  { key: 'great', label: '绿优', range: '>92', color: '#34d399', bg: 'rgba(52,211,153,.09)', border: 'rgba(52,211,153,.26)' },
+]
+export function healthTier(h) {
+  if (h == null || isNaN(h)) return HEALTH_TIERS[2]
+  if (h < 70) return HEALTH_TIERS[0]
+  if (h < 85) return HEALTH_TIERS[1]
+  if (h <= 92) return HEALTH_TIERS[2]
+  return HEALTH_TIERS[3]
+}
+export const hColor = h => healthTier(h).color
+
+const isUnclassifiedText = s => !s || /unclassified|no standard|missing/i.test(String(s))
+const tagForCategoryText = text => {
+  if (/(仪表|在线仪|监测|传感器|流量计|液位计|加药泵)/.test(text)) return 'green'
+  if (/(气体|报警)/.test(text)) return 'orange'
+  if (/(阀|闸)/.test(text)) return 'amber'
+  if (/(紫外|uv)/i.test(text)) return 'ai'
+  return 'cyan'
+}
+function fallbackStandardBadge(r) {
+  const cat = String(r?.category || '')
+  const name = String(r?.name || '')
+  const kw = Number(r?.powerKw) || 0
+  const text = `${cat} ${name}`
+  if (/(泵|鼓风|风机|离心|搅拌)/.test(text) && kw >= 15) {
+    return {
+      tag: 'blue',
+      badge: 'ISO 10816-3',
+      title: kw > 300 ? '第1组 (>300kW) 刚性支承' : '第2组 (15–300kW) 刚性支承',
+      sub: '振动烈度 A/B/C/D 分区 · 刚性基础',
+    }
+  }
+  if (cat === '气体检测' || /(H2S|NH3|气体检测)/i.test(text)) {
+    return { tag: 'orange', badge: '气体监测', title: '标气/报警校验', sub: '探头零点漂移 · 声光报警联动校验' }
+  }
+  if (cat === '仪表' || /(液位计|流量计|在线仪|变送器|检测仪|溶解氧|余氯|浊度|透光率|泥位计|ORP|MLSS)/i.test(text)) {
+    return { tag: 'green', badge: '在线仪表', title: '零点/量程校准', sub: '定期标液比对 · 零点与量程漂移校准' }
+  }
+  if (cat === '阀门' || /(阀|闸门)/.test(text)) {
+    return { tag: 'amber', badge: '阀门电控', title: '动作响应点检', sub: '开度反馈偏差 · 限位力矩与行程响应' }
+  }
+  if (cat === '膜组器' || /膜组/.test(text)) {
+    return { tag: 'cyan', badge: '膜组件', title: '跨膜压差监测', sub: 'TMP 压差趋势 · 气洗与化学清洗周期' }
+  }
+  if (cat === '紫外模块' || /紫外/.test(text)) {
+    return { tag: 'ai', badge: '紫外消毒', title: '光强/灯管点检', sub: 'UVT 透光率 · 灯管累计时与套管清洗' }
+  }
+  if (cat === '脱水机' || /压滤/.test(text)) {
+    return { tag: 'cyan', badge: '压滤脱水', title: '油压/行程巡检', sub: '液压系统压力 · 滤布冲洗与泥饼含水率' }
+  }
+  if (cat === '加药装置' || /制备/.test(text)) {
+    return { tag: 'cyan', badge: '配药系统', title: '液位/搅拌巡检', sub: '溶药箱液位 · 干粉给料与搅拌电流' }
+  }
+  if (/(格栅|输送|吸砂|砂水|刮泥|吸泥|储泥)/.test(text)) {
+    return { tag: 'cyan', badge: '低速传动', title: '电流/扭矩巡检', sub: '链条张紧度 · 驱动电流/扭矩与异响点检' }
+  }
+  if (cat === '搅拌器' || /搅拌/.test(text)) {
+    return { tag: 'cyan', badge: '低速搅拌', title: '电流/密封点检', sub: '<15 kW 潜水推流 · 绕组绝缘与电流巡检' }
+  }
+  if (cat === '加药泵' || /加药/.test(text)) {
+    return { tag: 'green', badge: '计量加药', title: '冲程/流量标定', sub: '泵头背压 · 隔膜冲程与管路排气点检' }
+  }
+  if (/(泵|风机|鼓风|离心)/.test(text)) {
+    return { tag: 'gray', badge: '辅机转机', title: '电流/温升巡检', sub: '<15 kW 非 10816-3 档 · 电流与机封点检' }
+  }
+  return { tag: 'gray', badge: '常规点检', title: '工况巡检标准', sub: '运行电流 · 温升异响与紧固件点检' }
+}
+function resolveStandardBadge(r, p) {
+  if (p && p.configured !== false && p.zoneThresholds?.aMax != null) {
+    return {
+      tag: 'blue',
+      badge: p.standardCode || 'ISO 10816-3',
+      title: p.machineGroup,
+      sub: `A/B/C/D 边界 · ${p.thresholdSource}${p.isDemo ? ' · 演示数据' : ''}`,
+      tooltip: `${p.standardCode} · ${p.machineGroup} · A≤${p.zoneThresholds.aMax} / B≤${p.zoneThresholds.bMax} / C≤${p.zoneThresholds.cMax} mm/s`,
+    }
+  }
+  const fb = fallbackStandardBadge(r)
+  if (p) {
+    const backendBadge = !isUnclassifiedText(p.inspectionCategory) ? p.inspectionCategory
+      : !isUnclassifiedText(p.inspectionGroup) ? p.inspectionGroup
+      : !isUnclassifiedText(p.standardCode) ? p.standardCode : ''
+    const backendTitle = !isUnclassifiedText(p.inspectionStandard) ? p.inspectionStandard
+      : !isUnclassifiedText(p.inspectionMode) ? p.inspectionMode
+      : !isUnclassifiedText(p.checkStandard) ? p.checkStandard
+      : !isUnclassifiedText(p.machineGroup) ? p.machineGroup : ''
+    const backendSub = !isUnclassifiedText(p.inspectionItems) ? p.inspectionItems
+      : !isUnclassifiedText(p.inspectionMethod) ? p.inspectionMethod
+      : !isUnclassifiedText(p.inspectionBasis) ? p.inspectionBasis
+      : !isUnclassifiedText(p.note) ? p.note : ''
+    if (backendBadge || backendTitle || backendSub) {
+      const badge = backendBadge || fb.badge
+      const title = backendTitle || fb.title
+      const sub = backendSub || fb.sub
+      return {
+        tag: tagForCategoryText(`${badge} ${title} ${r?.category || ''}`),
+        badge,
+        title,
+        sub,
+        tooltip: `${badge} · ${title} · ${sub}`,
+      }
+    }
+  }
+  return { ...fb, tooltip: `${fb.badge} · ${fb.title} · ${fb.sub}` }
+}
+function HealthTierLegend() {
+  return <div className="eq-health-tiers" aria-label="设备健康度四级色阶">
+    {HEALTH_TIERS.map(t => <span key={t.key} style={{ borderColor: t.color, color: t.color }}>
+      <i style={{ background: t.color }} />{t.range} {t.label}
+    </span>)}
+  </div>
+}
 const tfmt = s => s ? new Date(s).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '--'
 const KIND_C = { 维修: 'orange', 大修: 'red', 保养: 'blue', 巡检: 'green' }
 
@@ -81,7 +197,11 @@ function Ledger() {
       if (!ids.length) { setVibrationProfiles({}); return }
       try {
         const result = await http.get('/devices/vibration-profiles', { params: { ids: ids.join(',') } })
-        setVibrationProfiles(Object.fromEntries((result.list || []).map(profile => [profile.deviceId, profile])))
+        const next = {}
+        for (const profile of [...(result?.unconfigured || []), ...(result?.list || [])]) {
+          if (profile?.deviceId != null) next[profile.deviceId] = profile
+        }
+        setVibrationProfiles(next)
       } catch { setVibrationProfiles({}) }
     }).catch(() => setList({ list: [], total: 0 }))
   }, [f, page, ver])
@@ -142,11 +262,11 @@ function Ledger() {
     { k: 'plantId', t: '所属厂站', r: r => plants[r.plantId] || r.plantId },
     { k: 'category', t: '类别' },
     { k: 'powerKw', t: '功率kW', r: r => <span className="num">{fmt(r.powerKw, 1)}</span> },
-    { k: 'vibrationProfile', t: '振动标准 / 分区', w: 250, r: r => {
-      const p = vibrationProfiles[r.id]
-      return p ? <span title={`${p.standardCode} · ${p.machineGroup} · A≤${p.zoneThresholds.aMax} / B≤${p.zoneThresholds.bMax} / C≤${p.zoneThresholds.cMax} mm/s`}>
-        <HudTag c="blue">{p.standardCode}</HudTag> <span>{p.machineGroup}</span><br/><small className="t-muted">A/B/C/D 边界 · {p.thresholdSource}{p.isDemo ? ' · 演示数据' : ''}</small>
-      </span> : <span className="t-muted">标准档加载中 / 未分类</span>
+    { k: 'vibrationProfile', t: '振动 / 点检标准', w: 250, r: r => {
+      const s = resolveStandardBadge(r, vibrationProfiles[r.id])
+      return <span title={s.tooltip}>
+        <HudTag c={s.tag}>{s.badge}</HudTag> <span>{s.title}</span><br/><small className="t-muted">{s.sub}</small>
+      </span>
     } },
     { k: 'installYear', t: '投运', r: r => <span className="num">{r.installYear}</span> },
     { k: 'critical', t: '关键', r: r => r.critical ? <HudTag c="red">关键</HudTag> : <span className="t-muted">--</span> },
@@ -173,7 +293,7 @@ function Ledger() {
         { k: '关键设备', v: crit.total, n: 0, unit: '台' },
         { k: '其中故障', v: crit.fault, n: 0, unit: '台', color: crit.fault ? 'var(--hud-danger)' : 'var(--hud-ok)' },
       ]} />
-      <HudKpi k="平均健康度" icon="gauge" v={agg?.health} n={1} unit="分" color={agg?.health != null ? hColor(agg.health) : undefined} sub="低于 75 预警 · 低于 85 关注" />
+      <HudKpi k="平均健康度" icon="gauge" v={agg?.health} n={1} unit="分" color={agg?.health != null ? hColor(agg.health) : undefined} sub="<70 红危 · 70–84 橙警 · 85–92 蓝良 · >92 绿优" />
     </HudKpis>
 
     <HudPanel className="eq-l1" title="归属类型 · 状态与健康度" icon="chart">
@@ -208,16 +328,23 @@ function Ledger() {
     <HudPanel className="eq-r" title={tab === 'health' ? '健康度最低 · 关键设备 Top20' : '振动趋势预警 · PHM Top20'} icon={tab === 'health' ? 'gauge' : 'activity'}
       ext={<HudSeg items={[{ k: 'health', t: '健康度' }, { k: 'phm', t: '剩余寿命' }]} value={tab} onChange={setTab} />}
       bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
-      <IsoZoneLegend />
+      {tab === 'health' ? <HealthTierLegend /> : <IsoZoneLegend />}
       {tab === 'health' ? (!stats ? <Loading /> : !stats.lowestHealth?.length ? <Empty text="暂无关键设备" /> :
-        <div className="ww-scroll eq-rank">{stats.lowestHealth.map((d, i) => <div key={d.id} className="it" onClick={() => setSel(d)}>
-          <span className={'rk' + (i < 3 ? ' top' : '')}>{i + 1}</span>
-          <div style={{ minWidth: 0 }}>
-            <div className="nm" title={d.name}>{d.name}</div>
-            <div className="sub"><span className="num">{d.code}</span> · {plants[d.plantId] || ''} · {ST[d.stationType]} · {STATUS[d.status] || d.status}</div>
+        <div className="ww-scroll eq-rank">{stats.lowestHealth.map((d, i) => {
+          const t = healthTier(d.health)
+          return <div key={d.id} className="it eq-tier-it" onClick={() => setSel(d)}
+            style={{ borderLeftColor: t.color, background: `linear-gradient(90deg, ${t.bg}, rgba(15,30,55,.42) 72%)` }}>
+            <span className={'rk' + (i < 3 ? ' top' : '')} style={i < 3 ? { color: t.color, background: t.bg, borderColor: t.border } : undefined}>{i + 1}</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="nm" title={d.name}>{d.name}</div>
+              <div className="sub"><span className="num">{d.code}</span> · {plants[d.plantId] || ''} · {ST[d.stationType]} · {STATUS[d.status] || d.status}</div>
+            </div>
+            <div className="eq-hv-col">
+              <div className="hv num" style={{ color: t.color }}>{fmt(d.health, 1)}</div>
+              <span className="eq-tier-pill" style={{ color: t.color, borderColor: t.border, background: t.bg }}>{t.label}</span>
+            </div>
           </div>
-          <div className="hv num" style={{ color: hColor(d.health) }}>{fmt(d.health, 1)}</div>
-        </div>)}</div>)
+        })}</div>)
       : (!rank ? <Loading text="振动趋势外推计算中…" /> : !rank.list.length ? <Empty text="无振动在线监测设备" /> : <>
         <div className="t-muted" style={{ fontSize: 12, marginBottom: 8, flex: 'none' }}>在线振动监测 <b className="num" style={{ color: '#f1f5f9' }}>{rank.monitored}</b> 台，按外推至 7.1 mm/s 排序 · 寿命仅供参考</div>
         <div className="ww-scroll eq-rank">{rank.list.map((r, i) => <div key={r.deviceId} className="it" onClick={() => setSel(r.device)}>

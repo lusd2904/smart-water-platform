@@ -7,7 +7,7 @@ import { toSeries, LEG } from '../shared/common'
 import { shortDim } from '../shared/wapi'
 import { HudRange, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import '../shared/wwtp.css'
-import SludgeBalance from '../pro/SludgeBalance'
+import SludgeBalance from './SludgeBalance'
 
 const RANGES = [{ k: '7d', t: '近7天', preset: 'last_7d' }, { k: '30d', t: '近30天', preset: 'last_30d' }, { k: 'tm', t: '本月', preset: 'this_month' }]
 const EF = 0.5703 // 全国电网平均排放因子 tCO2/MWh（生态环境部 2022 年度），用于电耗间接碳排估算
@@ -47,7 +47,7 @@ export default function Sludge() {
     if (!d) return {}
     const t = d.t, x = { type: 'category', data: t.dims.map(shortDim), axisLabel: { color: '#7f9bb8', hideOverlap: true } }
     const pr = t.rows.map(per)
-    const g = { grid: { left: 54, right: 54, top: 40, bottom: 26 }, legend: { ...LEG, top: 0, left: 'center' }, tooltip: { trigger: 'axis' }, xAxis: x }
+    const g = { animation: false, grid: { left: 54, right: 54, top: 40, bottom: 26 }, legend: { ...LEG, top: 0, left: 'center' }, tooltip: { trigger: 'axis' }, xAxis: x }
     const grad = (a, b) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: a }, { offset: 1, color: b }] })
     return {
       sludge: { ...g, yAxis: [{ type: 'value', name: 't' }, { type: 'value', name: 't/万m³', splitLine: { show: false } }],
@@ -70,13 +70,15 @@ export default function Sludge() {
     const [k, n, u, dg] = CMP.find(c => c[0] === ck)
     const sorted = [...rows].sort((a, b) => (b[k] || 0) - (a[k] || 0))
     return {
-      grid: { left: 64, right: 56, top: 26, bottom: 22 }, legend: { show: false },
-      tooltip: { trigger: 'axis', valueFormatter: v => `${v} ${u}` },
-      xAxis: { type: 'value' }, yAxis: { type: 'category', inverse: true, data: sorted.map(x => x.dim) },
+      animation: false,
+      grid: { left: 16, right: 64, top: 28, bottom: 10, containLabel: true }, legend: { show: false },
+      tooltip: { trigger: 'axis', valueFormatter: v => `${fmt(v, dg)} ${u}` },
+      xAxis: { type: 'value', splitNumber: 4, max: v => v.max > 0 ? +(v.max * 1.12).toPrecision(3) : undefined },
+      yAxis: { type: 'category', inverse: true, data: sorted.map(x => x.dim), axisLabel: { color: '#cbd5e1', margin: 10 } },
       series: [{ name: n, type: 'bar', barMaxWidth: 16, data: sorted.map(x => x[k] == null ? null : +x[k].toFixed(dg)),
-        label: { show: true, position: 'right', color: '#cbd5e1', fontFamily: 'var(--font-num)' },
+        label: { show: true, position: 'right', distance: 6, color: '#cbd5e1', fontFamily: 'var(--font-num)', formatter: p => p.value == null ? '' : fmt(p.value, dg) },
         itemStyle: { borderRadius: [0, 3, 3, 0], color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: 'rgba(56,189,248,.25)' }, { offset: 1, color: '#38bdf8' }] } },
-        markLine: sorted.length > 1 ? { silent: true, symbol: 'none', data: [{ type: 'average', name: '均值' }], lineStyle: { color: '#fbbf24', type: 'dashed' }, label: { color: '#fbbf24', position: 'start', formatter: p => `均值 ${p.value} ${u}` } } : undefined }],
+        markLine: sorted.length > 1 ? { silent: true, symbol: 'none', data: [{ type: 'average', name: '均值' }], lineStyle: { color: '#fbbf24', type: 'dashed' }, label: { color: '#fbbf24', position: 'end', distance: 4, formatter: p => `均值 ${fmt(p.value, dg)} ${u}` } } : undefined }],
     }
   }, [rows, ck])
 

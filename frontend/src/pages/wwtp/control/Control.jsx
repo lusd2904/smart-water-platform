@@ -18,7 +18,8 @@ const LOOP_UI = {
   carbon: { meas: '出水总氮 TN', measUnit: 'mg/L', color: '#fbbf24' },
 }
 const MODEL_ST = { online: ['green', '在线'], training: ['amber', '训练中'], planned: ['cyan', '规划'] }
-const saveColor = v => v >= 0 ? 'var(--hud-ok)' : 'var(--hud-orange)'
+const SAVE_HI = '#2dd4bf'
+const saveColor = v => v > 0 ? SAVE_HI : v < 0 ? 'var(--hud-orange)' : '#94b2d0'
 
 export default function Control() {
   const { me } = useApp()
@@ -195,6 +196,7 @@ function LoopView({ l }) {
       ln(l.loop === 'pac' ? '出水TP' : '出水TN', s.measured, '#fb923c', { yAxisIndex: 1, lineStyle: { color: '#fb923c', width: 1 } }),
     ]
     return {
+      animation: false,
       grid: { left: 48, right: 52, top: 36, bottom: 26 }, legend: { ...LEG, top: 0, left: 'center' },
       tooltip: { trigger: 'axis' },
       xAxis: { type: 'category', data: s.t || [], axisLabel: { color: '#7f9bb8', interval: 3 } },
@@ -206,19 +208,52 @@ function LoopView({ l }) {
     }
   }, [l])
   const diff = l.suggest - l.current
+  const hasSaving = Number(l.savingPct) > 0
+  const hasSavingAmt = Number(l.savingAmount) > 0
+  const savingUnit = l.loop === 'aeration' ? 'kWh/d' : l.loop === 'sludge' ? 'm³/d' : 'kg/d'
+  const savingVerb = l.loop === 'aeration' ? '预计节电' : l.loop === 'sludge' ? '预计减排' : '预计节省'
+  const savingSub = l.savingAmount != null
+    ? <span className={'ctl-save-sub' + (hasSavingAmt ? ' hi' : '')}>
+        {Number(l.savingAmount) >= 0 ? savingVerb : (l.loop === 'aeration' ? '预计增加电耗' : '预计增加')}
+        {' '}<b className="num">{fmt(Math.abs(l.savingAmount), 0)}</b> {savingUnit}
+      </span>
+    : l.savingText
   return <>
     <HudKpis>
       <HudKpi k={ui.meas} icon="gauge" v={l.measured} n={l.loop === 'pac' ? 3 : 2} unit={ui.measUnit} color={ui.color} />
       <HudKpi k={l.loop === 'aeration' ? '当前设定' : '当前投加率'} icon="sliders" v={l.current} n={2} unit={l.unit} sub={l.currentFromLog ? '刚调整（来自控制日志）' : '现场运行值'} />
       <HudKpi k="AI 建议" icon="spark" v={l.suggest} n={2} unit={l.unit} color="var(--hud-ai)" glow="ai"
         sub={Math.abs(diff) < 0.005 ? '与当前一致' : `较当前 ${diff > 0 ? '上调' : '下调'} ${fmt(Math.abs(diff), 2)}`} />
-      <HudKpi k="预计节省" icon="leaf" v={l.savingPct} n={1} unit="%" color={saveColor(l.savingPct)} sub={l.savingText} />
+      <HudKpi k="预计节省" icon="leaf" v={l.savingPct} n={1} unit="%" color={saveColor(l.savingPct)}
+        glow={hasSaving ? 'ok' : Number(l.savingPct) < 0 ? 'warn' : undefined}
+        trend={hasSavingAmt && l.loop === 'aeration' ? { t: `+${fmt(l.savingAmount, 0)} kWh/d`, c: 'ok' } : hasSaving ? { t: '可节降', c: 'ok' } : undefined}
+        sub={savingSub} />
       <HudKpi k="模型准确率" icon="target" v={l.accuracy != null ? l.accuracy * 100 : null} n={0} unit="%" sub={l.model || '控制模型'} />
     </HudKpis>
     <div className="ctl-sub">
-      {l.loop === 'aeration' && <>在运鼓风机 <b className="num">{l.blowers ?? '--'}</b> 台 · 平均频率 <b className="num">{l.blowerFreq ? fmt(l.blowerFreq, 1) : '--'}</b> Hz · 出水氨氮 <b className="num">{fmt(l.aux, 2)}</b> mg/L</>}
-      {l.loop === 'pac' && <>TP 限值 <b className="num">{l.aux}</b> mg/L · 控制目标为限值的 60% · 单次调整幅度 ≤30%</>}
-      {l.loop === 'carbon' && <>硝态氮估算 <b className="num">{fmt(l.aux, 2)}</b> mg/L · TN 控制目标 = 限值 × 80%</>}
+      {l.loop === 'aeration' && <>
+        <span className="ctl-chip">在运鼓风机 <b className="num">{l.blowers ?? '--'}</b> 台</span>
+        <span className={'ctl-chip' + (l.blowerFreq > 0 ? ' hi-cyan' : '')}>
+          平均频率 <b className="num">{l.blowerFreq > 0 ? fmt(l.blowerFreq, 1) : '--'}</b> Hz
+        </span>
+        <span className={'ctl-chip' + (hasSavingAmt ? ' hi-aqua' : '')}>
+          日节电量 <b className="num">{l.savingAmount != null ? `${l.savingAmount > 0 ? '+' : ''}${fmt(l.savingAmount, 0)}` : '--'}</b> kWh/d
+        </span>
+        <span className="ctl-chip">出水氨氮 <b className="num">{fmt(l.aux, 2)}</b> mg/L</span>
+        {l.blowerRatio != null && <span className="ctl-chip mut">曝气占比 <b className="num">{fmt(l.blowerRatio, 0)}%</b></span>}
+      </>}
+      {l.loop === 'pac' && <>
+        <span className="ctl-chip">TP 限值 <b className="num">{l.aux}</b> mg/L</span>
+        <span className="ctl-chip mut">控制目标为限值的 60% · 单次调整幅度 ≤30%</span>
+      </>}
+      {l.loop === 'carbon' && <>
+        <span className="ctl-chip">硝态氮估算 <b className="num">{fmt(l.aux, 2)}</b> mg/L</span>
+        <span className="ctl-chip mut">TN 控制目标 = 限值 × 80%</span>
+      </>}
+      {l.loop === 'sludge' && <>
+        <span className="ctl-chip">排泥阀开度 <b className="num">{fmt(l.aux, 0)}%</b></span>
+        <span className="ctl-chip mut">单次调节 0.75–1.25 倍 · 安全范围 50–2500 m³/d</span>
+      </>}
     </div>
     {!s.t?.length ? <Empty text="暂无 24h 曲线数据" /> : <HudChart key={l.loop} option={opt} />}
   </>
