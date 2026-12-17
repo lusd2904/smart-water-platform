@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { HudDeepLink, HudKv } from '../../../components/hud'
+import { HudKv } from '../../../components/hud'
 import { fmt } from '../../../components/ui'
 import { dapi } from '../api'
 import { useDomainModel, number, firstNumber, rows, clamp, flag } from './useDomainModel'
@@ -17,10 +17,10 @@ function rank(items, relative) {
   return sorted.slice(0, 3).map(x => ({ ...x, probability: x.score == null ? null : relative ? sum > 0 ? x.score / sum * 100 : null : x.score * (x.fractional ? 100 : 1) }))
 }
 
-function Ranking({ title, items, empty, inferred, onParams }) {
+function Ranking({ title, items, empty, inferred }) {
   return <div className="dr-pro-ranking"><div className="dr-pro-caption">{title}<small>{inferred ? '相对研判概率' : '模型概率'}</small></div>
     {items.length ? items.map((x, i) => <div className="dr-pro-rank" key={x.id || x.code || i}>
-      <b>{String(i + 1).padStart(2, '0')}</b><div><HudDeepLink inline to="/drainage/network" params={onParams(x)}>{x.name || x.code || '待核验对象'}</HudDeepLink>
+      <b>{String(i + 1).padStart(2, '0')}</b><div><span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--hud-t1)', fontSize: 11 }}>{x.name || x.code || '待核验对象'}</span>
         <small>{describe(x.reasons || x.reason) || x.industry || '沿上游连通路径核查'}</small></div>
       <strong className="t-warn">{fmt(x.probability, 0)}%</strong>
     </div>) : <div className="drh-hint">{empty}</div>}
@@ -58,7 +58,6 @@ export default function OutfallTraceCard({ outfall, detail, points = [], dryDay,
       households: rank(remote ? rows(remote.suspectHouseholds || remote.households || remote.suspects).map(x => ({ ...x.h, ...x })) : legacyHouseholds, !remote),
     }
   }, [result.state, result.data, fallback, outfall, detail, points, dryDay, traceData])
-  const params = { outfallId: outfall?.id, plantId: outfall?.plantId, zoneId: outfall?.zoneId, river: outfall?.river }
 
   if (!outfall) return <div className="hud-empty">选择排口查看晴天指纹与上游嫌疑排序。</div>
   if (result.state === 'loading') return <div className="hud-skel" style={{ height: 160 }} />
@@ -67,14 +66,9 @@ export default function OutfallTraceCard({ outfall, detail, points = [], dryDay,
     {result.state === 'error' ? <div className="drh-hint" role="status">专业溯源服务请求失败：{result.error}</div> : <>
       <HudKv cols={3} items={[{ k: 'COD', v: model.cod, unit: 'mg/L', n: 1 }, { k: '氨氮', v: model.nh3, unit: 'mg/L', n: 2 }, { k: '出流', v: model.flow, unit: 'm³/h', n: 1 }]} />
       <div className="dr-pro-diagnosis"><span className={'hud-tag ' + (model.dry ? 'red' : 'gray')}>{model.dry ? '晴天出流' : '旱天证据待核'}</span>{model.reason}</div>
-      <Ranking title="上游嫌疑管段" items={model.segments} inferred={result.state === 'fallback'} empty={fallback.state === 'loading' ? '正在查询既有上游连通档案…' : '暂无可核验上游管段，建议先核实接入井与流向。'} onParams={x => ({ ...params, id: x.id, segmentId: x.id, direction: 'upstream' })} />
-      <Ranking title="关联排水户" items={model.households} inferred={result.state === 'fallback'} empty={fallback.state === 'loading' ? '正在匹配既有排水户…' : '暂无匹配排水户档案，不生成虚构对象。'} onParams={x => ({ ...params, householdId: x.householdId || x.id, direction: 'upstream' })} />
+      <Ranking title="上游嫌疑管段" items={model.segments} inferred={result.state === 'fallback'} empty={fallback.state === 'loading' ? '正在查询既有上游连通档案…' : '暂无可核验上游管段，建议先核实接入井与流向。'} />
+      <Ranking title="关联排水户" items={model.households} inferred={result.state === 'fallback'} empty={fallback.state === 'loading' ? '正在匹配既有排水户…' : '暂无匹配排水户档案，不生成虚构对象。'} />
       <div className="drh-hint">{result.state === 'fallback' ? '规则研判：COD 30、氨氮 1.5 mg/L 仅作指纹筛查参考线，非排放限值；排序结合现有上游连通和排水户风险分归一化。' : '专业模型返回概率仅供核查排序。'} 缺失指标保留为空，核验前不作定责。{fallback.id === outfall.id && fallback.state === 'error' ? ' 既有上游溯源档案暂不可用。' : ''}</div>
     </>}
-    <div className="dr-pro-links">
-      <HudDeepLink inline to="/drainage/network" params={{ ...params, direction: 'upstream' }}>上游管网</HudDeepLink>
-      <HudDeepLink inline to="/hydro/levee" params={params}>受纳水体</HudDeepLink>
-      <HudDeepLink inline to="/biz/order/workorders" params={{ ...params, targetType: 'outfall', targetId: outfall.id, reason: '晴天出流指纹核查' }}>派发核查</HudDeepLink>
-    </div>
   </div>
 }

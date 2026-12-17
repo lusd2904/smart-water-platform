@@ -2,9 +2,8 @@ import P5BPanel from './P5BPanel'
 // 排口溯源（T23 A 范式 + T24 Map3D + T25 第 2b 批 O01-O06、X39）：
 // 排查整治销号漏斗(O01) + 旱天排水(O02) + 排口视频与水量(O03) + GB3838含DO断面达标(O04) + 黑臭四指标(O05) + 断面逐级溯源(O06)
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDropdown, HudDeepLink, Icon, deepLink } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDropdown, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
 import { MiniPager, aiProps, OUT_KIND, OUT_STATUS, barOpt, grad, PointSeries, hhRiskTag, permitTag, CaliberNote, VideoPreviewModal, tsLabel } from './common'
@@ -24,15 +23,8 @@ const SIZE = 8
 const CLS_C = { 1: '#2ee6a6', 2: '#2ee6a6', 3: '#3ff2ff', 4: '#ffc53d', 5: '#ff8a3d', 6: '#ff4d4f' }
 const BO_C = { none: '#2ee6a6', mild: '#ff8a3d', severe: '#ff4d4f' }
 const STAGE_TAG = { pending: ['gray', '待排查'], investigated: ['cyan', '已排查'], monitored: ['amber', '已监测'], rectified: ['blue', '已整治'], closed: ['green', '已销号'] }
-const SECTION_FILTERS = [
-  { k: 'all', t: '全部' },
-  { k: 'over', t: '仅超标' },
-  { k: 'measured', t: '仅实测' },
-  { k: 'missing', t: '缺测' },
-]
 const scoreC = v => v >= 60 ? '#ff4d4f' : v >= 40 ? '#ff8a3d' : '#ffc53d'
 const outColor = o => o.dryFlow ? '#ff4d4f' : o.kind === 'plant' ? '#b37feb' : '#3ff2ff'
-const isOutfallAbnormal = o => !!(o && (o.dryFlow || (o.status && o.status !== 'normal')))
 
 function resolveSectionStatus(x) {
   const missing = !x || x.source !== 'measured' || x.valid === false || x.isDemo === true
@@ -54,67 +46,12 @@ function isSectionMetricOver(x, key) {
   return key === 'do' ? Number(val) < Number(lim) : Number(val) > Number(lim)
 }
 
-function fmtCsvNum(v, digits = 2) {
+function fmtMetricNum(v, digits = 2) {
   if (v == null || v === '' || !Number.isFinite(Number(v))) return '--'
   return Number(v).toFixed(digits)
 }
 
-function fmtSampleTime(ts) {
-  if (!ts) return '--'
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return String(ts)
-  const p = n => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
-function csvCell(v) {
-  const text = v == null || v === '' ? '--' : String(v)
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
-function downloadOutfallCsv(filename, headers, rows) {
-  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-function latestPointMetric(points, pattern) {
-  if (!Array.isArray(points) || !points.length) return null
-  const hit = points.find(p => p && p.online !== false && p.last != null && pattern.test([p.kind, p.name, p.code].filter(Boolean).join(' ')))
-  return hit ? { value: hit.last, ts: hit.lastAt || hit.updatedAt || hit.ts || null } : null
-}
-
-function buildWorkCheckHref({ kind, targetId, kw, river, reason }) {
-  return deepLink('/biz/work/alarms', {
-    sector: 'drainage',
-    status: 'all',
-    kind,
-    targetId,
-    kw,
-    river,
-    reason,
-  }, '/drainage/outfall')
-}
-
-function buildDispatchPlanHref({ targetType, targetId, kw, river, reason }) {
-  return deepLink('/biz/order/dispatch-plans', {
-    targetType,
-    targetId,
-    kw,
-    river,
-    reason,
-  }, '/drainage/outfall')
-}
-
 export default function Outfall() {
-  const navigate = useNavigate()
   const { geo, load: loadNet } = useNetLines()
   const onView = useCallback(v => loadNet(v), [loadNet])
   const m = useMap3D({ zoom: 11, onViewport: onView })
@@ -123,14 +60,10 @@ export default function Outfall() {
   const stats = useApi(() => dapi.outfallStats(), [])
   const ext = useApi(() => dapi.outfallOverviewExt(), [])
   const all = useApi(() => api.outfalls({ size: 500 }), [])
-  const [f, setF] = useState({ kind: '', dry_flow: '' })
-  const [outKw, setOutKw] = useState('')
-  const [secKw, setSecKw] = useState('')
-  const [secFilter, setSecFilter] = useState('all') // all | over | measured | missing
-  const [exportTip, setExportTip] = useState('')
+  const [f, setF] = useState({ kind: '' })
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
-  const list = useApi(() => api.outfalls({ ...f, page, size: SIZE }), [f.kind, f.dry_flow, page])
+  const list = useApi(() => api.outfalls({ kind: f.kind, page, size: SIZE }), [f.kind, page])
   useEffect(() => { if (!sel && list.data?.list?.length) setSel(list.data.list.find(x => x.dryFlow) || list.data.list[0]) }, [list.data, sel])
   const pts = useApi(() => sel ? dapi.pointsByTarget('outfall', sel.id) : Promise.resolve([]), [sel?.id])
   const detail = useApi(() => sel ? dapi.outfallDetail(sel.id) : Promise.resolve(null), [sel?.id])
@@ -153,9 +86,6 @@ export default function Outfall() {
   const [panelsFolded, setPanelsFolded] = useState(false)
   const { state: stormState, hydraulics: stormHydraulics, setPreset: setStormPreset, togglePlay: toggleStormPlay } = useStormSim()
   const landmarkRef = useRef(null)
-  const exportTimerRef = useRef(null)
-
-  useEffect(() => () => { if (exportTimerRef.current) clearTimeout(exportTimerRef.current) }, [])
 
   const allRef = useRef([]), riversRef = useRef([]), trRef = useRef(null), trIdRef = useRef(null), lowRef = useRef(false)
   allRef.current = all.data?.list || []
@@ -243,8 +173,8 @@ export default function Outfall() {
       return pointFeature(x.lng, x.lat, {
         id: x.id, name: x.name, className: missing ? '缺测' : (x.className || '--'), targetName: x.targetName || '--',
         reach, missing, over: missing ? '' : (x.overFactors || []).join('、'),
-        cod: missing ? '--' : fmtCsvNum(x.cod, 1), nh3: missing ? '--' : fmtCsvNum(x.nh3, 2),
-        tp: missing ? '--' : fmtCsvNum(x.tp, 2), do: missing ? '--' : fmtCsvNum(x.do, 2),
+        cod: missing ? '--' : fmtMetricNum(x.cod, 1), nh3: missing ? '--' : fmtMetricNum(x.nh3, 2),
+        tp: missing ? '--' : fmtMetricNum(x.tp, 2), do: missing ? '--' : fmtMetricNum(x.do, 2),
         c: missing ? '#94a3b8' : reach ? '#2ee6a6' : (CLS_C[x.cls] || '#ff4d4f'),
       })
     })))
@@ -306,7 +236,7 @@ export default function Outfall() {
 
   useEffect(() => {
     if (!ready || !map) return
-    if (!sel) { setData(map, 'sel-ring', EMPTY_FC); return }
+    if (!sel || sel.lng == null || sel.lat == null) { setData(map, 'sel-ring', EMPTY_FC); return }
     setData(map, 'sel-ring', fc([pointFeature(sel.lng, sel.lat, {})]))
     if (!trIdRef.current || trIdRef.current !== sel.id) m.flyTo([sel.lng, sel.lat], Math.max(map.getZoom(), 14))
     // eslint-disable-next-line
@@ -349,175 +279,13 @@ export default function Outfall() {
 
   const backToList = () => { setTr(null); setSecTr(null); setSus(null); all.data && m.fitPoints(all.data.list.filter(o => o.lng && o.lat).map(o => [o.lng, o.lat])) }
 
-  const openHref = useCallback((href, e) => {
-    if (e) { e.preventDefault(); e.stopPropagation() }
-    navigate(href)
-  }, [navigate])
-
-  const trimmedOutKw = outKw.trim().toLowerCase()
-  const allOutfalls = useMemo(() => (Array.isArray(all.data?.list) ? all.data.list : []), [all.data])
-  const dryFlowMap = useMemo(() => new Map((ed?.dryFlow?.items || []).map(item => [String(item.id), item])), [ed])
-
-  const filteredOutfalls = useMemo(() => {
-    if (!trimmedOutKw) return null
-    return allOutfalls.filter(o => {
-      if (f.kind && o.kind !== f.kind) return false
-      if (f.dry_flow === '1' && !o.dryFlow) return false
-      const hay = [o.code, OUT_KIND[o.kind] || o.kind, o.river, OUT_STATUS[o.status] || o.status, `DN${o.diameter}`].filter(Boolean).join(' ').toLowerCase()
-      return hay.includes(trimmedOutKw)
-    })
-  }, [allOutfalls, trimmedOutKw, f.kind, f.dry_flow])
-
-  const outPageRows = useMemo(() => {
-    if (trimmedOutKw) {
-      const start = (page - 1) * SIZE
-      return (filteredOutfalls || []).slice(start, start + SIZE)
-    }
-    return list.data?.list || null
-  }, [trimmedOutKw, filteredOutfalls, page, list.data])
-
-  const outTotal = trimmedOutKw ? (filteredOutfalls?.length ?? 0) : (list.data?.total ?? 0)
-
-  const outItems = outPageRows ? outPageRows.map(r => ({
+  const outItems = list.data ? list.data.list.map(r => ({
     id: r.id, r, lv: r.dryFlow ? 1 : r.status !== 'normal' ? 3 : 4,
     tag: r.dryFlow ? <HudTag c="red">晴天出流</HudTag> : r.status === 'normal' ? <HudTag c="green">正常</HudTag> : <HudTag c="yellow">{OUT_STATUS[r.status] || r.status}</HudTag>,
     title: `${r.code} · ${OUT_KIND[r.kind] || r.kind} · ${r.river} · DN${r.diameter}`,
   })) : null
 
   const allSections = useMemo(() => (Array.isArray(ed?.sections?.list) ? ed.sections.list : []), [ed])
-  const trimmedSecKw = secKw.trim().toLowerCase()
-
-  const searchedSections = useMemo(() => {
-    if (!trimmedSecKw) return allSections
-    return allSections.filter(x => {
-      const { label } = resolveSectionStatus(x)
-      const hay = [x.name, x.code, x.river, x.plant, x.targetName, x.className, label, ...(x.overFactors || [])].filter(Boolean).join(' ').toLowerCase()
-      return hay.includes(trimmedSecKw)
-    })
-  }, [allSections, trimmedSecKw])
-
-  const secCounts = useMemo(() => {
-    let over = 0, measured = 0, missing = 0
-    searchedSections.forEach(x => {
-      const st = resolveSectionStatus(x)
-      if (st.missing) missing += 1
-      else {
-        measured += 1
-        if (st.over) over += 1
-      }
-    })
-    return { all: searchedSections.length, over, measured, missing }
-  }, [searchedSections])
-
-  const filteredSections = useMemo(() => searchedSections.filter(x => {
-    const st = resolveSectionStatus(x)
-    if (secFilter === 'over') return st.over
-    if (secFilter === 'measured') return !st.missing
-    if (secFilter === 'missing') return st.missing
-    return true
-  }), [searchedSections, secFilter])
-
-  const riverTargetMap = useMemo(() => {
-    const mp = new Map()
-    allSections.forEach(x => { if (x.river && x.targetName && !mp.has(x.river)) mp.set(x.river, x.targetName) })
-    return mp
-  }, [allSections])
-
-  const exportLedgerCsv = useCallback(() => {
-    const headers = [
-      '台账类别', '排口/断面名称', '所属水体', '水质目标类别',
-      'COD实测值(mg/L)', '氨氮实测值(mg/L)', 'DO实测值(mg/L)', '总磷实测值(mg/L)',
-      '达标结论', '末次采样时间',
-    ]
-    const sectionRows = filteredSections.map(x => {
-      const { missing, reach } = resolveSectionStatus(x)
-      const overText = Array.isArray(x.overFactors) && x.overFactors.length ? `超标（${x.overFactors.join('；')}）` : '超标'
-      return [
-        '河道断面',
-        x.name || x.code || '--',
-        x.river || '--',
-        x.targetName || '--',
-        missing ? '--' : fmtCsvNum(x.cod, 1),
-        missing ? '--' : fmtCsvNum(x.nh3, 2),
-        missing ? '--' : fmtCsvNum(x.do, 2),
-        missing ? '--' : fmtCsvNum(x.tp, 2),
-        missing ? '缺测' : reach ? '达标' : overText,
-        missing ? '--' : fmtSampleTime(x.ts || x.asOf),
-      ]
-    })
-
-    const outBase = allOutfalls.length ? allOutfalls : (list.data?.list || [])
-    const matchedOutfalls = outBase.filter(o => {
-      if (f.kind && o.kind !== f.kind) return false
-      if (f.dry_flow === '1' && !o.dryFlow) return false
-      const dryInfo = dryFlowMap.get(String(o.id))
-      const hasSelPts = sel?.id === o.id && Array.isArray(pts.data) && pts.data.some(p => p.online !== false && p.last != null)
-      const hasMeasuredFlow = dryInfo?.flow?.valid === true
-      const isMeasured = hasSelPts || hasMeasuredFlow
-      if (secFilter === 'over' && !isOutfallAbnormal(o)) return false
-      if (secFilter === 'measured' && !isMeasured) return false
-      if (secFilter === 'missing' && isMeasured) return false
-      const activeKw = trimmedOutKw || trimmedSecKw
-      if (activeKw) {
-        const hay = [o.code, OUT_KIND[o.kind] || o.kind, o.river, OUT_STATUS[o.status] || o.status].filter(Boolean).join(' ').toLowerCase()
-        if (!hay.includes(activeKw)) return false
-      }
-      return true
-    })
-
-    const selPoints = Array.isArray(pts.data) ? pts.data.filter(p => p.targetId === sel?.id) : []
-    const outfallRows = matchedOutfalls.map(o => {
-      const dryInfo = dryFlowMap.get(String(o.id))
-      const oPts = sel?.id === o.id ? selPoints : []
-      const codPt = latestPointMetric(oPts, /cod|化学需氧/i)
-      const nh3Pt = latestPointMetric(oPts, /nh3|氨氮/i)
-      const doPt = latestPointMetric(oPts, /\bdo\b|溶解氧/i)
-      const tpPt = latestPointMetric(oPts, /\btp\b|总磷/i)
-      const sampleTs = codPt?.ts || nh3Pt?.ts || doPt?.ts || tpPt?.ts || (dryInfo?.flow?.valid ? dryInfo.flow.asOf : null)
-      const conclusion = o.dryFlow
-        ? '超标（晴天出流异常）'
-        : o.status && o.status !== 'normal'
-          ? `异常（${OUT_STATUS[o.status] || o.status}）`
-          : '正常'
-      return [
-        '入河排口',
-        `${o.code || '--'}（${OUT_KIND[o.kind] || o.kind || '排口'}）`,
-        o.river || '--',
-        riverTargetMap.get(o.river) || '--',
-        codPt ? fmtCsvNum(codPt.value, 1) : '--',
-        nh3Pt ? fmtCsvNum(nh3Pt.value, 2) : '--',
-        doPt ? fmtCsvNum(doPt.value, 2) : '--',
-        tpPt ? fmtCsvNum(tpPt.value, 2) : '--',
-        conclusion,
-        fmtSampleTime(sampleTs),
-      ]
-    })
-
-    const rows = [...sectionRows, ...outfallRows]
-    const now = new Date()
-    const p = n => String(n).padStart(2, '0')
-    const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}`
-    downloadOutfallCsv(`排口河道监测台账_${stamp}.csv`, headers, rows)
-    setExportTip(`已导出 ${rows.length} 条`)
-    if (exportTimerRef.current) clearTimeout(exportTimerRef.current)
-    exportTimerRef.current = setTimeout(() => setExportTip(''), 2400)
-  }, [filteredSections, allOutfalls, list.data, f.kind, f.dry_flow, dryFlowMap, sel?.id, pts.data, secFilter, trimmedOutKw, trimmedSecKw, riverTargetMap])
-
-  const secStatus = sec ? resolveSectionStatus(sec) : null
-  const secWorkHref = sec ? buildWorkCheckHref({
-    kind: 'river-section',
-    targetId: sec.id,
-    kw: sec.name,
-    river: sec.river,
-    reason: `断面${sec.name}水质超标核查${sec.overFactors?.length ? `（${sec.overFactors.join('、')}）` : ''}`,
-  }) : ''
-  const secDispatchHref = sec ? buildDispatchPlanHref({
-    targetType: 'river-section',
-    targetId: sec.id,
-    kw: sec.name,
-    river: sec.river,
-    reason: `断面${sec.name}超标联排调度`,
-  }) : ''
 
   const left = <>
     <HudPanel title="整治漏斗 · 分布 · 黑臭（O01·O05）" icon="chart"
@@ -551,97 +319,17 @@ export default function Outfall() {
       </div>)}
     </HudPanel>
     <HudPanel title="河道断面考核（O04 GB3838含DO）" icon="wave"
-      ext={<div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        {ed?.sections && <span className="num" style={{ fontSize: 11.5, color: 'var(--hud-t2)' }}>达标 {ed.sections.reach}/{ed.sections.measured ?? ed.sections.total} · 缺测 {ed.sections.unmeasured ?? 0}</span>}
-        <button type="button" className="hud-btn ghost sm" style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-          onClick={exportLedgerCsv} disabled={!allSections.length && !allOutfalls.length}
-          title="导出排口与河道断面监测台账 CSV（UTF-8 BOM）">
-          <Icon n="file" s={12} />{exportTip || '导出CSV'}
-        </button>
-      </div>} flex={1}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', marginBottom: 6 }}>
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <Icon n="search" s={13} c="var(--hud-t3)" style={{ position: 'absolute', left: 8, pointerEvents: 'none' }} />
-          <input
-            type="search"
-            value={secKw}
-            onChange={e => setSecKw(e.target.value)}
-            placeholder="搜索断面 / 所属水体 / 目标类 / 超标因子…"
-            aria-label="搜索河道断面"
-            style={{
-              width: '100%',
-              height: 26,
-              padding: secKw ? '0 24px 0 26px' : '0 8px 0 26px',
-              borderRadius: 6,
-              border: '1px solid rgba(148, 195, 240, 0.25)',
-              background: 'rgba(5, 14, 29, 0.78)',
-              color: 'var(--hud-t1)',
-              fontSize: 11.5,
-              outline: 'none',
-            }}
-          />
-          {secKw && (
-            <button type="button" onClick={() => setSecKw('')} aria-label="清空断面搜索"
-              style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: 'var(--hud-t3)', cursor: 'pointer', padding: 2, display: 'inline-flex', alignItems: 'center' }}>
-              <Icon n="x" s={12} />
-            </button>
-          )}
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} role="group" aria-label="河道断面异常快捷筛选">
-          {SECTION_FILTERS.map(item => {
-            const active = secFilter === item.k
-            const count = secCounts[item.k] ?? 0
-            const border = active
-              ? item.k === 'over' ? '1px solid rgba(255, 77, 79, 0.8)' : item.k === 'missing' ? '1px solid rgba(148, 163, 184, 0.75)' : '1px solid rgba(56, 189, 248, 0.78)'
-              : item.k === 'over' && count > 0 ? '1px solid rgba(255, 77, 79, 0.35)' : '1px solid rgba(148, 195, 240, 0.22)'
-            const bg = active
-              ? item.k === 'over' ? 'rgba(255, 77, 79, 0.24)' : item.k === 'missing' ? 'rgba(148, 163, 184, 0.22)' : 'rgba(56, 189, 248, 0.24)'
-              : 'rgba(5, 14, 29, 0.72)'
-            return <button
-              key={item.k}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setSecFilter(item.k)}
-              style={{
-                height: 22,
-                padding: '0 8px',
-                borderRadius: 999,
-                border,
-                background: bg,
-                color: active ? '#fff' : item.k === 'over' && count > 0 ? '#fca5a5' : '#9dbad6',
-                fontSize: 11,
-                fontWeight: active ? 600 : 400,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              <span>{item.t}</span>
-              <span className="num" style={{ opacity: active ? 1 : 0.82 }}>{count}</span>
-            </button>
-          })}
-        </div>
-      </div>
+      ext={ed?.sections && <span className="num" style={{ fontSize: 11.5, color: 'var(--hud-t2)' }}>达标 {ed.sections.reach}/{ed.sections.measured ?? ed.sections.total} · 缺测 {ed.sections.unmeasured ?? 0}</span>} flex={1}>
       <div className="drh-scroll">
         {!ed?.sections ? (
           <div className="hud-alerts">{[0, 1, 2].map(i => <div key={i} className="hud-skel" style={{ height: 48 }} />)}</div>
-        ) : !filteredSections.length ? (
-          <div className="hud-empty">{secKw || secFilter !== 'all' ? '无符合筛选条件的河道断面' : '暂无河道断面'}</div>
+        ) : !allSections.length ? (
+          <div className="hud-empty">暂无河道断面</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {filteredSections.map(x => {
+            {allSections.map(x => {
               const { missing, reach, over, label } = resolveSectionStatus(x)
               const selected = sec?.id === x.id
-              const checkHref = buildWorkCheckHref({
-                kind: 'river-section',
-                targetId: x.id,
-                kw: x.name,
-                river: x.river,
-                reason: `断面${x.name}水质超标核查${x.overFactors?.length ? `（${x.overFactors.join('、')}）` : ''}`,
-              })
               const accent = missing ? 'rgba(148,163,184,0.45)' : reach ? 'rgba(46,230,166,0.55)' : 'rgba(255,77,79,0.75)'
               const metrics = [
                 { k: 'cod', lbl: 'COD', v: missing ? '--' : fmt(x.cod, 1) },
@@ -670,12 +358,6 @@ export default function Outfall() {
                     {x.name}{x.river ? <small style={{ fontWeight: 400, color: 'var(--hud-t3)', marginLeft: 4 }}>{x.river}</small> : null}
                   </span>
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' }} onClick={e => e.stopPropagation()}>
-                    {over && (
-                      <a href={checkHref} className="hud-btn danger sm" style={{ height: 22, padding: '0 7px', fontSize: 11, textDecoration: 'none' }}
-                        onClick={e => openHref(checkHref, e)} title="针对超标断面跳转业务系统发起核查">
-                        核查
-                      </a>
-                    )}
                     <button type="button" className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11 }}
                       onClick={() => runSectionTrace(x)}>
                       溯源
@@ -706,54 +388,12 @@ export default function Outfall() {
       </div>
     </HudPanel>
     <HudPanel title={sec ? `${sec.name} · 7日趋势（目标${sec.targetName}）` : '断面水质趋势'} icon="flask"
-      ext={secStatus?.over && <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-        <a href={secWorkHref} className="hud-btn danger sm" style={{ height: 22, padding: '0 7px', fontSize: 11, textDecoration: 'none' }}
-          onClick={e => openHref(secWorkHref, e)} title="发起超标断面溯源核查工单">
-          <Icon n="wrench" s={11} />核查
-        </a>
-        <a href={secDispatchHref} className="hud-btn ghost sm" style={{ height: 22, padding: '0 7px', fontSize: 11, textDecoration: 'none' }}
-          onClick={e => openHref(secDispatchHref, e)} title="前往调度方案管理联动处置">
-          <Icon n="dispatch" s={11} />调度
-        </a>
-      </div>}
       style={{ flex: 'none', height: sec ? 210 : 96, minHeight: sec ? 210 : 96 }}>
       {!sec ? <div className="hud-empty">选择断面查看近 7 天水质</div> : secO ? <HudChart option={secO} /> : <div className="hud-skel" style={{ height: 150 }} />}
     </HudPanel>
   </>
 
   const det = detail.data?.outfall?.id === sel?.id ? detail.data : null
-  const selAbnormal = isOutfallAbnormal(sel)
-  const selWorkHref = sel ? buildWorkCheckHref({
-    kind: 'outfall',
-    targetId: sel.id,
-    kw: sel.code,
-    river: sel.river,
-    reason: sel.dryFlow ? `排口${sel.code}晴天出流异常溯源核查` : `排口${sel.code}状态异常核查`,
-  }) : ''
-  const selDispatchHref = sel ? buildDispatchPlanHref({
-    targetType: 'outfall',
-    targetId: sel.id,
-    kw: sel.code,
-    river: sel.river,
-    reason: `排口${sel.code}异常联排调度`,
-  }) : ''
-
-  const traceTargetCode = secTr ? (secTr.data?.section?.name || sec?.name || '') : (tr?.data?.outfall?.code || sel?.code || '')
-  const traceTargetRiver = secTr ? (secTr.data?.section?.river || sec?.river || '') : (tr?.data?.outfall?.river || sel?.river || '')
-  const traceWorkHref = buildWorkCheckHref({
-    kind: secTr ? 'river-section' : 'outfall',
-    targetId: secTr ? (secTr.data?.section?.id || sec?.id) : (tr?.data?.outfall?.id || sel?.id),
-    kw: traceTargetCode,
-    river: traceTargetRiver,
-    reason: secTr ? `断面${traceTargetCode}逐级溯源核查` : `排口${traceTargetCode}污染溯源核查`,
-  })
-  const traceDispatchHref = buildDispatchPlanHref({
-    targetType: secTr ? 'river-section' : 'outfall',
-    targetId: secTr ? (secTr.data?.section?.id || sec?.id) : (tr?.data?.outfall?.id || sel?.id),
-    kw: traceTargetCode,
-    river: traceTargetRiver,
-    reason: secTr ? `断面${traceTargetCode}溯源联排调度` : `排口${traceTargetCode}溯源联排调度`,
-  })
 
   const fingerprint = <OutfallTraceCard key={sel?.id} outfall={sel} detail={det} points={(pts.data || []).filter(p => p.targetId === sel?.id)} dryDay={ed?.dryFlow?.isDryDay} traceData={tr?.id === sel?.id ? tr?.data : null} />
   const right = (tr || secTr) ? <>
@@ -761,16 +401,6 @@ export default function Outfall() {
       icon="route" ext={<button className="hud-btn ghost sm" onClick={backToList}><Icon n="chevLeft" s={13} />返回清单</button>} flex={1}>
       {(tr?.loading || secTr?.loading) && <div className="hud-skel" style={{ height: 160 }} />}
       {secTr?.data && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <a href={traceWorkHref} className="hud-btn danger sm" style={{ height: 26, padding: '0 10px', fontSize: 11.5, textDecoration: 'none' }}
-            onClick={e => openHref(traceWorkHref, e)}>
-            <Icon n="wrench" s={12} />发起溯源核查<Icon n="arrowRight" s={12} />
-          </a>
-          <a href={traceDispatchHref} className="hud-btn ghost sm" style={{ height: 26, padding: '0 10px', fontSize: 11.5, textDecoration: 'none' }}
-            onClick={e => openHref(traceDispatchHref, e)}>
-            <Icon n="dispatch" s={12} />联动调度方案<Icon n="arrowRight" s={12} />
-          </a>
-        </div>
         <div className="dr2-chain">
           {(secTr.data.profile || []).map((p, idx) => <React.Fragment key={p.stage}>
             <div className="dr2-chain-node"><b>{p.label}</b><span className="t-muted num">COD {p.cod} · NH3 {p.nh3}</span></div>
@@ -794,16 +424,6 @@ export default function Outfall() {
         }))} onItem={a => map && m.flyTo([a.x.lng, a.x.lat], 16)} empty="上游暂无重点排水户" />
       </div>}
       {tr?.data && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <a href={traceWorkHref} className="hud-btn danger sm" style={{ height: 26, padding: '0 10px', fontSize: 11.5, textDecoration: 'none' }}
-            onClick={e => openHref(traceWorkHref, e)}>
-            <Icon n="wrench" s={12} />发起溯源核查<Icon n="arrowRight" s={12} />
-          </a>
-          <a href={traceDispatchHref} className="hud-btn ghost sm" style={{ height: 26, padding: '0 10px', fontSize: 11.5, textDecoration: 'none' }}
-            onClick={e => openHref(traceDispatchHref, e)}>
-            <Icon n="dispatch" s={12} />联动调度方案<Icon n="arrowRight" s={12} />
-          </a>
-        </div>
         {fingerprint}
         <HudAiCard {...aiProps(tr.data.ai)} style={{ flex: 'none' }} />
         <HudKv cols={4} items={[
@@ -824,56 +444,17 @@ export default function Outfall() {
     <HudPanel title={rightListTab === 'dry' ? '旱天排水异常排口（O02）' : '排口排查整治清单（O01）'} icon="list"
       ext={<HudSeg items={[{ k: 'all', t: '全部排口' }, { k: 'dry', t: `旱天出流(${ed?.dryFlow?.count ?? 0})` }]} value={rightListTab} onChange={setRightListTab} />} flex={1}>
       {rightListTab === 'all' ? <>
-        <div className="drh-bar" style={{ gap: 6, marginBottom: 6 }}>
+        <div className="drh-bar" style={{ marginBottom: 6 }}>
           <HudDropdown value={f.kind} onChange={v => set('kind', v)} items={[{ k: '', t: '全部类型' }, ...Object.entries(OUT_KIND).map(([k, t]) => ({ k, t }))]} />
-          <HudSeg items={[{ k: '', t: '全部' }, { k: '1', t: '仅看晴天出流' }]} value={f.dry_flow} onChange={v => set('dry_flow', v)} />
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 130px', minWidth: 120 }}>
-            <Icon n="search" s={12} c="var(--hud-t3)" style={{ position: 'absolute', left: 7, pointerEvents: 'none' }} />
-            <input
-              type="search"
-              value={outKw}
-              onChange={e => { setOutKw(e.target.value); setPage(1) }}
-              placeholder="搜排口编码 / 水体…"
-              aria-label="搜索排口"
-              style={{
-                width: '100%',
-                height: 26,
-                padding: outKw ? '0 22px 0 24px' : '0 8px 0 24px',
-                borderRadius: 6,
-                border: '1px solid rgba(148, 195, 240, 0.25)',
-                background: 'rgba(5, 14, 29, 0.78)',
-                color: 'var(--hud-t1)',
-                fontSize: 11.5,
-                outline: 'none',
-              }}
-            />
-            {outKw && (
-              <button type="button" onClick={() => { setOutKw(''); setPage(1) }} aria-label="清空排口搜索"
-                style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: 'var(--hud-t3)', cursor: 'pointer', padding: 2, display: 'inline-flex', alignItems: 'center' }}>
-                <Icon n="x" s={12} />
-              </button>
-            )}
-          </div>
         </div>
         <div className="drh-scroll">
           <HudAlertList
             items={outItems}
             onItem={a => setSel(a.r)}
-            act={a => isOutfallAbnormal(a.r) ? (() => {
-              const href = buildWorkCheckHref({
-                kind: 'outfall',
-                targetId: a.r.id,
-                kw: a.r.code,
-                river: a.r.river,
-                reason: a.r.dryFlow ? `排口${a.r.code}晴天出流异常核查` : `排口${a.r.code}状态异常核查`,
-              })
-              return <a href={href} className="hud-btn danger sm" style={{ height: 22, padding: '0 7px', fontSize: 11, textDecoration: 'none' }}
-                onClick={e => openHref(href, e)} title="跳转业务系统发起排口核查">核查</a>
-            })() : null}
             empty="无符合条件的排口"
           />
         </div>
-        {(trimmedOutKw || list.data) && <MiniPager page={page} size={SIZE} total={outTotal} onChange={setPage} />}
+        {list.data && <MiniPager page={page} size={SIZE} total={list.data.total} onChange={setPage} />}
       </> : (!ed?.dryFlow ? <div className="hud-skel" style={{ height: 140 }} /> : <>
         <CaliberNote text={`近24h雨量 ${ed.dryFlow.rain24hMm}mm（${ed.dryFlow.isDryDay ? '旱天' : '非旱天'}）· 估日排 ${fmt(ed.dryFlow.estDailyM3, 0)}m³ · 实测告警 ${ed.dryFlow.realAlarmCount || 0} · 演示样本 ${ed.dryFlow.demoSampleCount || 0}`} style={{ marginBottom: 6 }} />
         <div className="drh-bar"><HudTag c="red">实测告警 {ed.dryFlow.realAlarmCount || 0}</HudTag><HudTag c="orange">演示样本 {ed.dryFlow.demoSampleCount || 0}</HudTag></div>
@@ -884,17 +465,6 @@ export default function Outfall() {
             title: `${x.code}（${x.river}）· 流量 ${x.dryFlowM3h} m³/h · 持续 ${x.dryDurationH}h · ${x.owner}`,
             time: `${fmt(x.estDailyM3, 0)}m³`,
           }))}
-          act={a => {
-            const href = buildWorkCheckHref({
-              kind: 'outfall',
-              targetId: a.x.id,
-              kw: a.x.code,
-              river: a.x.river,
-              reason: `旱天异常排口${a.x.code}溯源核查`,
-            })
-            return <a href={href} className="hud-btn danger sm" style={{ height: 22, padding: '0 7px', fontSize: 11, textDecoration: 'none' }}
-              onClick={e => openHref(href, e)} title="跳转业务系统发起核查">核查</a>
-          }}
           onItem={a => setSel(a.x)} />
         </div>
       </>)}
@@ -905,16 +475,6 @@ export default function Outfall() {
           title: `${sel.code} · 排口监控视频（O03）`, code: det.meta.cameraCode, online: det.meta.cameraOnline,
           metrics: `估算日水量 ${fmt(det.meta.estDailyM3, 0)} m³/d · 旱天流量 ${fmt(det.meta.dryFlowM3h, 1)} m³/h · 责任主体 ${det.meta.owner}`,
         })}><Icon n="video" s={12} />视频</button>}
-        {selAbnormal && <>
-          <a href={selWorkHref} className="hud-btn danger sm" style={{ textDecoration: 'none' }}
-            onClick={e => openHref(selWorkHref, e)} title="针对超标/异常排口发起溯源核查">
-            <Icon n="wrench" s={12} />核查
-          </a>
-          <a href={selDispatchHref} className="hud-btn ghost sm" style={{ textDecoration: 'none' }}
-            onClick={e => openHref(selDispatchHref, e)} title="联动排水调度方案">
-            <Icon n="dispatch" s={12} />调度
-          </a>
-        </>}
         <button className="hud-btn sm" onClick={() => runTrace(sel)}><Icon n="route" s={13} />溯源</button>
       </>} flex={1.3}>
       <div className="dr-pro-tabs">{[{ k: 'trace', t: '晴天出流指纹' }, { k: 'monitor', t: '排口监测与整治' }].map(tab => <button key={tab.k} type="button" className={'hud-btn ghost sm' + (detailTab === tab.k ? ' dr-pro-tab-active' : '')} aria-pressed={detailTab === tab.k} onClick={() => setDetailTab(tab.k)}>{tab.t}</button>)}</div>
@@ -960,11 +520,6 @@ export default function Outfall() {
           <HudSeg items={[{ k: 'map', t: '🗺️ 排口溯源图' }, { k: '3d', t: '🌊 排口河道 3D 断面' }]} value={stageMode} onChange={setStageMode} />
           <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>排口演示样本与 IoT 实测告警分开统计；种子/估算数据不计入实测超标告警</span>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
-            <button type="button" className="hud-btn ghost sm" onClick={exportLedgerCsv}
-              disabled={!allSections.length && !allOutfalls.length}
-              title="导出排口与河道断面监测台账 CSV（UTF-8 BOM）">
-              <Icon n="file" s={13} />{exportTip || '导出台账CSV'}
-            </button>
             <P5BPanel domain="drainage" topic="outfall" title="生态补水 · 河道巡查" compact />
             <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
               <Icon n="panelToggle" s={13} />{panelsFolded ? '展开侧栏' : '收起侧栏'}
@@ -1020,7 +575,6 @@ export default function Outfall() {
         <div className="drh-bar" style={{ marginBottom: 0 }}><span className="t-muted">{sus.h.industry} · {sus.h.level}</span>{hhRiskTag(sus.h.risk)}{permitTag(sus.h.permit)}
           <span className="drh-sp" /><b className="num" style={{ color: scoreC(sus.score), fontSize: 18 }}>{Math.round(sus.score)}</b></div>
         <div className="drh-bar" style={{ marginBottom: 0 }}>{sus.reasons.map(r => <HudTag key={r} c="orange">{r}</HudTag>)}</div>
-        <HudDeepLink to="/biz/archive/household" params={{ id: sus.h.id }}>排水户档案 · 去业务系统办理</HudDeepLink>
       </div>}
     </HudStage>
   </>

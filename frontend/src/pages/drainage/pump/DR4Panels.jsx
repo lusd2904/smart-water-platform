@@ -14,16 +14,6 @@ function finiteNum(value) {
   return Number.isFinite(n) ? n : null
 }
 
-function csvCell(value) {
-  if (value == null || value === '') return '--'
-  const text = String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
-function csvNum(value, digits = 2) {
-  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '--'
-}
-
 export function resolvePumpLedgerRow(station, context = {}) {
   const { scada, levelPoint, units, storageItem, energyRecord, envAlarm } = context
   const fb = scada?.forebay
@@ -100,53 +90,6 @@ export function resolvePumpLedgerRow(station, context = {}) {
     abnormal,
     alarmLabel: reasons.length ? reasons.join(' · ') : '正常',
   }
-}
-
-export function downloadPumpLedgerCsv(filename, ledgerRows) {
-  const headers = [
-    '泵站编号',
-    '泵站名称',
-    '站点类型',
-    '运行状态',
-    '异常/告警定位',
-    '设计排涝能力/库容',
-    '能力单位',
-    '前池实时液位(m)',
-    '预警水位(m)',
-    '水位预警余量(m)',
-    '开机台数/总台数',
-    '扬程单耗(kWh/(m³·m))',
-    '体积单耗(kWh/千m³)',
-    '区间电耗(kWh)',
-    '能耗口径',
-  ]
-  const body = (ledgerRows || []).map(row => [
-    row.code,
-    row.name,
-    row.kindLabel,
-    row.statusLabel,
-    row.alarmLabel,
-    csvNum(row.capacity, 0),
-    row.capacityUnit,
-    csvNum(row.levelM, 2),
-    csvNum(row.alertM, 2),
-    csvNum(row.marginM, 2),
-    row.pumpRatioText,
-    csvNum(row.headUnitKwh, 6),
-    csvNum(row.unitKwhPerKm3, 2),
-    csvNum(row.totalKwh, 2),
-    row.energySource,
-  ])
-  const lines = [headers.map(csvCell).join(','), ...body.map(r => r.map(csvCell).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function PumpLedgerTable({ rows, selectedId, onSelect }) {

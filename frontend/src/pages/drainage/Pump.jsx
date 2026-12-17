@@ -3,7 +3,7 @@ import P5BPanel from './P5BPanel'
 // 单站组态 + 调蓄池库容曲线与冲洗放空 + 截流溢流记录 + 扬程单耗 + 雨前预降联动 + 峰谷启停建议 + 环境安防
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, HudDropdown, HudDeepLink, Icon } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudChart, HudDropdown, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
 import { MiniPager, PUMP_KIND, PUMP_STATUS, pieOpt, PointSeries, grad, tsLabel, useToast, CaliberNote, VideoPreviewModal } from './common'
@@ -13,7 +13,7 @@ import { addLineLayer, addPointLayer, addExtrusionLayer, startFlow, bindInteract
 import { useNetLines } from './geo3d'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import ScadaDiagram from './pump/ScadaDiagram'
-import { EnergyMetrics, EnergyRank, OverflowEvents, OverflowSummary, PumpLedgerTable, downloadPumpLedgerCsv, resolvePumpLedgerRow } from './pump/DR4Panels'
+import { EnergyMetrics, EnergyRank, OverflowEvents, OverflowSummary, PumpLedgerTable, resolvePumpLedgerRow } from './pump/DR4Panels'
 import { measuredValid, metaText, metricNumber, metricText, overflowCounts, overflowState } from './pump/dr4'
 import PumpQHPanel from './pump/PumpQHPanel'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
@@ -28,14 +28,12 @@ const devTag = s => { const [c, t] = DEV_TAG[s] || ['gray', s]; return <HudTag c
 const pumpColor = p => p.kind === 'storage' ? '#b37feb' : p.status === 'fault' ? '#ff4d4f' : p.status === 'standby' ? '#7a9ab8' : '#2ee6a6'
 
 export default function Pump() {
-  const [f, setF] = useState({ kind: '', status: '', keyword: '' })
-  const [quickFilter, setQuickFilter] = useState('all') // all | running | abnormal
+  const [f, setF] = useState({ kind: '' })
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
   const [toast, say] = useToast()
   const [videoModal, setVideoModal] = useState(null)
   const [draftBusy, setDraftBusy] = useState(false)
-  const [exportBusy, setExportBusy] = useState(false)
   const [stageMode, setStageMode] = useState('map')
   const [panelsFolded, setPanelsFolded] = useState(false)
   const [scadaCacheVer, setScadaCacheVer] = useState(0)
@@ -44,13 +42,12 @@ export default function Pump() {
 
   const stats = useApi(() => dapi.pumpStats(), [])
   const ext = useApi(() => dapi.pumpOverviewExt(), [])
-  const list = useApi(() => api.pumpStations({ kind: f.kind, status: f.status, page, size: SIZE }), [f.kind, f.status, page])
+  const list = useApi(() => api.pumpStations({ kind: f.kind, page, size: SIZE }), [f.kind, page])
   const all = useApi(() => api.pumpStations({ size: 500 }), [])
   const pumpLevelPts = useApi(() => api.monitorPoints({ kind: 'level', target: 'pump', size: 500 }), [])
   const pumpUnitDevs = useApi(() => api.devices({ station_type: 'pump', category: '水泵', size: 500 }), [])
   useEffect(() => { if (!sel) { const first = list.data?.list?.[0] || all.data?.list?.[0]; if (first) setSel(first) } }, [list.data, all.data, sel])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
-  const setQuick = next => { setQuickFilter(next); setPage(1) }
 
   const devs = useApi(() => sel ? api.devices({ station_type: 'pump', station_id: sel.id, size: 50 }) : Promise.resolve(null), [sel?.id])
   const pts = useApi(() => sel ? dapi.pointsByTarget('pump', sel.id) : Promise.resolve([]), [sel?.id])
@@ -251,94 +248,13 @@ export default function Pump() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [stationSourceList, sc, scadaCacheVer, levelPtMap, unitDevsMap, storageMap, energyRankMap])
 
-  const baseFilteredRows = useMemo(() => {
-    const kw = f.keyword.trim().toLowerCase()
-    return ledgerRows.filter(row => {
-      if (f.kind && row.kind !== f.kind) return false
-      if (kw) {
-        const hay = [row.name, row.code, row.kindLabel, row.statusLabel].filter(Boolean).join(' ').toLowerCase()
-        if (!hay.includes(kw)) return false
-      }
-      return true
-    })
-  }, [ledgerRows, f.kind, f.keyword])
-
-  const quickCounts = useMemo(() => ({
-    all: baseFilteredRows.length,
-    running: baseFilteredRows.filter(r => r.status === 'running').length,
-    abnormal: baseFilteredRows.filter(r => r.abnormal).length,
-  }), [baseFilteredRows])
-
-  const filteredRows = useMemo(() => {
-    if (quickFilter === 'running') return baseFilteredRows.filter(r => r.status === 'running')
-    if (quickFilter === 'abnormal') return baseFilteredRows.filter(r => r.abnormal)
-    return baseFilteredRows
-  }, [baseFilteredRows, quickFilter])
+  const filteredRows = useMemo(() => (
+    f.kind ? ledgerRows.filter(row => row.kind === f.kind) : ledgerRows
+  ), [ledgerRows, f.kind])
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / SIZE))
   const safePage = Math.min(page, totalPages)
   const pagedRows = useMemo(() => filteredRows.slice((safePage - 1) * SIZE, safePage * SIZE), [filteredRows, safePage])
-
-  const exportLedgerCsv = useCallback(async () => {
-    if (!filteredRows.length || exportBusy) return
-    setExportBusy(true)
-    try {
-      let targetStations = filteredRows.map(r => r.station)
-      if (all.data?.total > stationSourceList.length && quickFilter === 'all' && !f.kind && !f.keyword.trim()) {
-        const extraPages = Math.ceil(all.data.total / 500)
-        const extraResults = await Promise.all(
-          Array.from({ length: extraPages - 1 }, (_, i) => api.pumpStations({ page: i + 2, size: 500 }).catch(() => null)),
-        )
-        const merged = [...stationSourceList, ...extraResults.flatMap(res => res?.list || [])]
-        if (merged.length) targetStations = merged
-      }
-
-      const missingIds = targetStations
-        .map(st => st.id)
-        .filter(id => id != null && !scadaCacheRef.current.has(String(id)))
-
-      if (missingIds.length) {
-        for (let i = 0; i < missingIds.length; i += 6) {
-          const batch = missingIds.slice(i, i + 6)
-          const resList = await Promise.all(batch.map(id => dapi.pumpScada(id).catch(() => null)))
-          resList.forEach((data, idx) => {
-            if (data?.station?.id) scadaCacheRef.current.set(String(data.station.id), data)
-            else if (data) scadaCacheRef.current.set(String(batch[idx]), data)
-          })
-        }
-        setScadaCacheVer(v => v + 1)
-      }
-
-      const exportRows = targetStations.map(station => {
-        const key = String(station.id)
-        const stationScada = sc?.station?.id === station.id ? sc : scadaCacheRef.current.get(key)
-        return resolvePumpLedgerRow(station, {
-          scada: stationScada,
-          levelPoint: levelPtMap.get(key),
-          units: unitDevsMap.get(key),
-          storageItem: storageMap.get(key),
-          energyRecord: energyRankMap.get(key),
-        })
-      })
-      const scopeTag = quickFilter === 'running' ? '在运_' : quickFilter === 'abnormal' ? '异常告警_' : ''
-      const day = new Date().toISOString().slice(0, 10)
-      downloadPumpLedgerCsv(`排水泵站运行台账_${scopeTag}${day}.csv`, exportRows)
-      say(`已导出 ${exportRows.length} 座泵站运行台账 CSV`)
-    } catch (err) {
-      say('导出失败：' + (err?.message || '未知错误'), true)
-    } finally {
-      setExportBusy(false)
-    }
-  }, [filteredRows, exportBusy, all.data, stationSourceList, quickFilter, f.kind, f.keyword, sc, levelPtMap, unitDevsMap, storageMap, energyRankMap, say])
-
-  const quickChipStyle = active => ({
-    display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 8px',
-    borderRadius: 99, fontSize: 11, fontFamily: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap',
-    fontVariantNumeric: 'tabular-nums',
-    border: active ? '1px solid rgba(56, 189, 248, .72)' : '1px solid rgba(148, 195, 240, .24)',
-    background: active ? 'rgba(14, 116, 175, .42)' : 'rgba(6, 16, 32, .58)',
-    color: active ? '#f0f9ff' : 'var(--hud-t2)', fontWeight: active ? 600 : 400,
-  })
 
   const left = <>
     <HudPanel title="站池构成 · 调蓄 · 峰谷" icon="pump"
@@ -375,36 +291,8 @@ export default function Pump() {
     <HudPanel title={{ list: '泵站列表', overflow: '截流与溢流记录（B03）', prelower: '雨前预降建议（B05）' }[leftBotTab]} icon="list"
       ext={<HudSeg items={[{ k: 'list', t: '列表' }, { k: 'overflow', t: '溢流' }, { k: 'prelower', t: '预降' }]} value={leftBotTab} onChange={setLeftBotTab} />} flex={1}>
       {leftBotTab === 'list' && <>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, flexWrap: 'wrap', flex: 'none', marginBottom: 6 }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            {[
-              { k: 'all', t: '全部', c: quickCounts.all },
-              { k: 'running', t: '在运', c: quickCounts.running },
-              { k: 'abnormal', t: '异常/告警', c: quickCounts.abnormal },
-            ].map(item => (
-              <button key={item.k} type="button" style={quickChipStyle(quickFilter === item.k)} aria-pressed={quickFilter === item.k} onClick={() => setQuick(item.k)}>
-                <span>{item.t}</span>
-                <span style={{ opacity: 0.85 }}>{item.c}</span>
-              </button>
-            ))}
-          </div>
-          <button type="button" className="hud-btn ghost sm" style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-            disabled={exportBusy || !filteredRows.length} onClick={exportLedgerCsv} title="导出当前筛选范围内的泵站运行台账（UTF-8 BOM CSV）">
-            <Icon n="file" s={12} />{exportBusy ? '导出中…' : '导出 CSV'}
-          </button>
-        </div>
-        <div className="drh-bar" style={{ marginBottom: 6, gap: 6 }}>
+        <div className="drh-bar" style={{ marginBottom: 6 }}>
           <HudDropdown value={f.kind} onChange={v => set('kind', v)} items={[{ k: '', t: '全部类型' }, ...Object.entries(PUMP_KIND).map(([k, t]) => ({ k, t }))]} />
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 120px', minWidth: 96 }}>
-            <input className="drh-ipt" style={{ width: '100%', paddingRight: f.keyword ? 24 : 8 }} value={f.keyword}
-              placeholder="检索泵站名称/编号" onChange={e => set('keyword', e.target.value)} />
-            {f.keyword && (
-              <button type="button" aria-label="清空检索" onClick={() => set('keyword', '')}
-                style={{ position: 'absolute', right: 5, background: 'none', border: 0, color: 'var(--hud-t3)', cursor: 'pointer', display: 'inline-flex', padding: 2 }}>
-                <Icon n="x" s={12} />
-              </button>
-            )}
-          </div>
         </div>
         <div className="drh-scroll"><PumpLedgerTable rows={all.loading && !stationSourceList.length ? null : pagedRows} selectedId={sel?.id} onSelect={row => setSel(row.station)} /></div>
         <MiniPager page={safePage} size={SIZE} total={filteredRows.length} onChange={setPage} />
@@ -431,17 +319,6 @@ export default function Pump() {
       {sc && <div className="drh-bar"><HudTag c={sc.forebay?.isDemo ? 'orange' : 'green'}>{sc.forebay?.isDemo ? '演示/估算' : 'IoT 液位'}</HudTag><span className="drh-hint">source: {sc.forebay?.source || 'unknown'} · 非现场 SCADA 实测</span></div>}
       <ScadaDiagram sel={sel} scada={sc} gasPoint={gasPts[0]} onOpenVideo={setVideoModal} draftBusy={draftBusy}
         onCreateDraft={(st, fb) => createDraft(st, st.kind === 'storage' ? '雨前放空预排至 0.9m（保留低位蓄容空间）' : `前池液位按 ${Math.max(1.2, (fb.alertM || 3.5) - 1.5).toFixed(1)}m 经济恒液位调度`)} />
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', paddingTop: 6, marginTop: 2, borderTop: '1px solid rgba(148,195,240,.14)' }}>
-        <HudDeepLink inline to="/biz/equip/ledger" params={{ stationId: sel?.id, stationType: 'pump', facility: 'drainage', plantId: sel?.plantId }}>
-          泵组设备档案
-        </HudDeepLink>
-        <HudDeepLink inline to="/biz/work/board" params={{ plantId: sel?.plantId, kw: sel?.name }}>
-          维保工单看板
-        </HudDeepLink>
-        <HudDeepLink inline to="/biz/work/alarms" params={{ status: 'all', sector: 'drainage', plantId: sel?.plantId, stationId: sel?.id, kw: sel?.name }}>
-          告警处置
-        </HudDeepLink>
-      </div>
     </HudPanel>
     <HudPanel title={{ ops: '扬程单耗与峰谷分析（B04·B06）', level: '前池液位（近72h）', rank: '扬程单耗排行（B04）', gas: 'H₂S 气体监测', dev: '泵组设备明细', qh: '启停控制与 Q-H 效率工况' }[rightBotTab]}
       icon={rightBotTab === 'gas' ? 'flask' : rightBotTab === 'rank' ? 'chart' : rightBotTab === 'dev' ? 'wrench' : 'zap'}
@@ -459,16 +336,10 @@ export default function Pump() {
         {gasPts[0] && <div className="drh-hint" style={{ flex: 'none' }}>限值 <span className="num">{gasPts[0].limit}</span> ppm · 当前 <b className={'num ' + (gasPts[0].last > gasPts[0].limit ? 't-danger' : 't-ok')}>{gasPts[0].last}</b> ppm</div>}
         <div style={{ flex: 1, minHeight: 0 }}><PointSeries points={gasPts} empty="该泵站未接入气体监测" /></div>
       </>}
-      {rightBotTab === 'dev' && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minHeight: 0 }}>
-        <div className="drh-scroll"><HudAlertList items={devs.data ? devs.data.list.map(d => ({
-          id: d.id, lv: d.status === 'fault' ? 1 : d.health < 75 ? 2 : 4, tag: devTag(d.status),
-          title: `${d.name} · ${d.category} · ${d.powerKw}kW · 累计 ${fmt(d.runHours, 0)}h`, time: `健康 ${fmt(d.health, 1)}`,
-        })) : sel ? null : []} empty="暂无泵组设备" /></div>
-        {sel && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', flex: 'none', paddingTop: 4, borderTop: '1px solid rgba(148,195,240,.12)' }}>
-          <HudDeepLink inline to="/biz/equip/ledger" params={{ stationId: sel.id, stationType: 'pump', facility: 'drainage', plantId: sel.plantId }}>查看泵组设备档案</HudDeepLink>
-          <HudDeepLink inline to="/biz/work/board" params={{ plantId: sel.plantId, kw: sel.name }}>查看维保工单</HudDeepLink>
-        </div>}
-      </div>}
+      {rightBotTab === 'dev' && <div className="drh-scroll"><HudAlertList items={devs.data ? devs.data.list.map(d => ({
+        id: d.id, lv: d.status === 'fault' ? 1 : d.health < 75 ? 2 : 4, tag: devTag(d.status),
+        title: `${d.name} · ${d.category} · ${d.powerKw}kW · 累计 ${fmt(d.runHours, 0)}h`, time: `健康 ${fmt(d.health, 1)}`,
+      })) : sel ? null : []} empty="暂无泵组设备" /></div>}
       {rightBotTab === 'qh' && <div className="drh-scroll dr-pump-qh-scroll"><PumpQHPanel key={sel?.id} station={sel} scada={sc?.station?.id === sel?.id ? sc : null} /></div>}
     </HudPanel>
   </>
