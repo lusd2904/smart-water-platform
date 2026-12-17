@@ -1,9 +1,8 @@
-// Y05 四预、Y06 演进剖面、Y09 生态流量、X51 模型说明。确认启动仍走已有应急响应接口。
+// Y05 四预、Y06 演进剖面、Y09 生态流量、X51 模型说明（纯只读演示与研判展示）。
 import React, { lazy, Suspense, useMemo, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
 import { HudPanel, HudTag } from '../../components/hud'
 import { http, useApi } from '../../api'
-import { hydApi } from './api'
 import { hydF2 } from './api_f2'
 import {
   SUP_C, SUP_LEGEND, supCatAxis, supTimeAxis, supValAxis, supLine, supBar, supLimit,
@@ -57,12 +56,10 @@ function SchemeTable({ schemes, scheme, onPick }) {
   </table>
 }
 
-function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
+function F2Loop({ curLv }) {
   const fc = useApi(() => hydF2.forecast(), [])
   const rh = useApi(() => hydF2.rehearsal(), [])
   const [scheme, setScheme] = useState('pre')
-  const [draft, setDraft] = useState(null)
-  const [busy, setBusy] = useState(false)
   const f = fc.data
   const r = rh.data
   const h24 = f?.h24 || {}
@@ -86,24 +83,6 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
       supBar('超警时长', schemes.map(s => s.overWarnHours), SUP_C.orange, { yAxisIndex: 1, barMaxWidth: 18 }),
     ],
   } : null, [r])
-
-  const gen = () => {
-    const code = cur?.code || scheme
-    setBusy(true)
-    hydF2.draft(code)
-      .then(d => { setDraft(d?.draft || null); setScheme(code) })
-      .catch(e => say?.('草稿失败：' + e.message, true))
-      .finally(() => setBusy(false))
-  }
-  const launch = () => {
-    if (!draft?.level) return
-    setBusy(true)
-    hydApi.floodLaunch({ level: Number(draft.level), reason: draft.reason || '' })
-      .then(o => onLaunched?.(`已启动 ${o.orgName || ''} ${lvName(o.level)}应急响应（${o.code || ''}）`))
-      .catch(e => say?.('启动失败：' + e.message, true))
-      .finally(() => setBusy(false))
-  }
-  const blocked = draft && draft.level <= 2 && !canHigh
 
   return <div className="f2-board">
     <F2Note note={f?.note || r?.note} />
@@ -156,26 +135,19 @@ function F2Loop({ canLaunch, canHigh, launchHint, say, onLaunched, curLv }) {
             : cur.clauses.map(c => <div key={c.no} className="f2-clause"><b>{c.no} {c.title}</b><p>{c.body}</p></div>)}
         </HudPanel>
       </div>
-      <HudPanel title="响应草稿" ai flex={1} ext={<span className="f2-row"><HudTag c="yellow">公式演示口径</HudTag><HudTag c="yellow">不写库</HudTag></span>}>
+      <HudPanel title="方案研判摘要（只读）" ai flex={1} ext={<span className="f2-row"><HudTag c="yellow">公式演示口径</HudTag><HudTag c="gray">只读展示</HudTag></span>}>
         <div className="f2-draft">
           <div className="f2-row">
             <span>选定方案</span>
-            <select className="hyd-in" value={cur?.code || scheme} onChange={e => { setScheme(e.target.value); setDraft(null) }}>
+            <select className="hyd-in" value={cur?.code || scheme} onChange={e => setScheme(e.target.value)}>
               {schemes.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}
             </select>
-            <button type="button" className="hud-btn sm" disabled={busy || !cur} onClick={gen}>{busy ? '生成中…' : '生成响应草稿'}</button>
           </div>
-          <div className="f2-rule">草稿只返回响应级别、措施、涉及工程和责任单位。确认启动沿用已有应急响应接口，不会在这一步写库。险情上报仍在业务系统。</div>
-          {!draft ? <div className="hud-empty">选定方案后生成草稿</div> : <>
-            <div><HudTag c={HYD_LV[draft.level]?.[2] || 'gray'}>{draft.levelName}</HudTag> {draft.schemeName}</div>
-            <div><span className="f2-k">措施</span><ul>{(draft.measures || []).map(x => <li key={x}>{x}</li>)}</ul></div>
-            <div><span className="f2-k">涉及工程</span><ul>{(draft.works || []).map(x => <li key={x}>{x}</li>)}</ul></div>
-            <div><span className="f2-k">责任单位</span> {(draft.duty || []).join('、')}</div>
-            <div><span className="f2-k">匹配条款</span><ul>{(draft.clauses || []).map(c => <li key={c.no}>{c.no} {c.title}：{c.body}</li>)}</ul></div>
-            {!draft.level ? <div className="sup-mute">研判为不启动，不必确认启动应急响应。</div>
-              : !canLaunch ? <div className="sup-mute">{launchHint}</div>
-                : blocked ? <div className="sup-hint">Ⅱ级及以上须集团级，与现有启动规则一致。</div>
-                  : <button type="button" className="hud-btn danger sm" disabled={busy} onClick={launch}>{busy ? '提交中…' : '确认启动'}</button>}
+          <div className="f2-rule">只读展示所选预演方案的水位、超警时长、涉及工程及匹配条款，不写入应急响应台账。</div>
+          {!cur ? hydLoading(rh) : <>
+            <div><HudTag c={HYD_LV[w.level]?.[2] || 'gray'}>{lvName(w.level)}</HudTag> {cur.name} · 最高水位 {fmt(cur.maxLevel, 2)} m · 超警 {cur.overWarnHours ?? '--'} h</div>
+            <div><span className="f2-k">启用工程</span><ul>{(cur.works || []).length ? cur.works.map(x => <li key={x}>{x}</li>) : <li>暂无启用工程</li>}</ul></div>
+            <div><span className="f2-k">匹配条款</span><ul>{(cur.clauses || []).length ? cur.clauses.map(c => <li key={c.no}>{c.no} {c.title}：{c.body}</li>) : <li>暂无匹配条款</li>}</ul></div>
           </>}
         </div>
       </HudPanel>

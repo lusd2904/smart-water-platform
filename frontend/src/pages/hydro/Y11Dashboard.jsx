@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react'
 import { Chart } from '../../components/ui'
-import { HudDeepLink, HudKpi, HudKpis, HudPanel, HudTag } from '../../components/hud'
+import { HudKpi, HudKpis, HudPanel, HudTag } from '../../components/hud'
 import { SUP_C } from '../supply/common'
 import './hydro.css'
 
@@ -35,7 +35,7 @@ export function Y11Left({ state }) {
       })}</div> : <div className="hyd-y11-state">{stateMessage(state)}</div>}
       {data?.note && <div className="hyd-y11-note">{data.note}</div>}
     </HudPanel>
-    <HudPanel title="逾期未销号清单" icon="alert" flex={1.2} ext={<>{badge(data)}{data && <HudDeepLink inline to={data.businessLink || '/biz/safety/hazards'} params={{ src: 'group', status: 'overdue' }}>一键跳转 · 隐患治理</HudDeepLink>}</>} bodyStyle={{ padding: '6px 8px' }}>
+    <HudPanel title="逾期未销号清单" icon="alert" flex={1.2} ext={badge(data)} bodyStyle={{ padding: '6px 8px' }}>
       {data ? overdue.length ? <div className="hyd-y11-overdue">{overdue.map(item => <div className="hyd-y11-overdue-row" key={item.id}>
         <div className="hyd-y11-overdue-head"><b>{item.section} · {item.type}</b><HudTag c="red">逾期 {item.overdueDays} 天</HudTag></div>
         <div className="hyd-y11-overdue-meta">{item.ownerTitle} {item.owner} · 限期 {String(item.deadline).slice(0, 10)} · {item.status}</div>
