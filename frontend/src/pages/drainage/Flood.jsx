@@ -283,9 +283,10 @@ export default function Flood() {
     const ser = rg.data?.series
     if (!ser?.length) return null
     return {
+      animation: false,
       grid: { left: 32, right: 36, top: 34, bottom: 20 }, tooltip: { trigger: 'axis' },
       legend: { top: 0, right: 4, itemWidth: 10, itemHeight: 6, itemGap: 8, textStyle: { fontSize: 10, color: '#94b2d0' } },
-      xAxis: { type: 'category', data: ser.map(x => tsLabel(x.ts)), axisLabel: { fontSize: 10, color: '#88a9ca', hideOverlap: true, alignMinLabel: 'left', alignMaxLabel: 'right', formatter: v => v.slice(0, 5) } },
+      xAxis: { type: 'category', data: ser.map(x => tsLabel(x.ts)), axisLabel: { fontSize: 10, color: '#88a9ca', hideOverlap: true, alignMinLabel: 'left', alignMaxLabel: 'right', formatter: v => v.endsWith('00:00') ? v.slice(0, 5) : v.slice(-5) } },
       yAxis: [
         { type: 'value', name: 'mm/h', nameGap: 8, nameTextStyle: { fontSize: 10, color: '#7f9bb8' }, axisLabel: { fontSize: 10, color: '#88a9ca' }, splitNumber: 3 },
         { type: 'value', name: '24h累计', nameGap: 8, nameTextStyle: { fontSize: 10, color: '#7f9bb8' }, axisLabel: { fontSize: 10, color: '#88a9ca' }, splitNumber: 3, splitLine: { show: false } },
@@ -337,7 +338,12 @@ export default function Flood() {
   const rgSum = rg.data?.summary || {}
   const rainQuality = rg.data?.rain_quality
   const rainRate = Number.isFinite(rainQuality?.valid_rate) ? rainQuality.valid_rate.toFixed(1) + '%' : '--'
-  const rainSource = { iot: '物联网', seed: '种子回退', stale: '陈旧' }[rainQuality?.source] || '未知'
+  const rainLive = rainQuality?.source === 'iot' && !rainQuality?.stale
+  const rainSource = { iot: '物联网', seed: '种子回退', stale: '雨量站' }[rainQuality?.source] || '未知'
+  const deploy = ops.data?.deploy
+  const deployDemo = deploy?.source === 'demo'
+  const deployLive = Boolean(deploy && !deployDemo)
+  const openEvents = ops.data?.events?.openCount ?? 0
   const radFrame = rad.data?.frames?.[radIdx]
   const res = o?.resSum || {}
   const sourceCounts = displayPts.reduce((counts, p) => { counts[p.source] = (counts[p.source] || 0) + 1; return counts }, {})
@@ -362,7 +368,7 @@ export default function Flood() {
       <HudKpi k='24h 降雨等级' icon='cloudRain' v={rgSum.grade24h || '--'} color={rgSum.color24h} sub={`1h ${fmt(rgSum.rain1h, 1)}mm · 12h ${fmt(rgSum.cum12h, 1)}mm(${rgSum.grade12h || '--'})`} />
       <HudKpi k='24h / 72h 累计雨量' icon='drop' kind='dual' sv={[{ k: '24h累计', v: rgSum.cum24h, unit: 'mm' }, { k: '72h累计', v: rgSum.cum72h, unit: 'mm' }]} />
       <HudKpi k='易涝点实时预警' icon='alert' v={o ? cntL('red') : null} n={0} unit='红' color={cntL('red') ? 'var(--hud-danger)' : 'var(--hud-t1)'} glow={cntL('red') ? 'danger' : undefined} sub={`黄 ${cntL('yellow')} · 窨井超前 ${manholeAhead} 处`} />
-      <HudKpi k='布防签到 / 积水事件' icon='box' v={ops.data?.deploy?.source === 'demo' ? '--' : ops.data?.deploy?.checkRatePct} n={1} unit={ops.data?.deploy?.source === 'demo' ? '' : '%'} color='var(--hud-t1)' sub={`演示数据 · 到岗 ${ops.data?.deploy?.checkedIn ?? '--'}/${ops.data?.deploy?.total ?? '--'} · 未闭环 ${ops.data?.events?.openCount ?? 0}起`} />
+      <HudKpi k='布防签到 / 积水事件' icon='box' v={deployDemo ? (deploy?.total ?? '--') : deployLive ? deploy.checkRatePct : '--'} n={1} unit={deployDemo ? '组待命' : deployLive ? '%' : ''} color={deployDemo ? '#c4b5fd' : 'var(--hud-t1)'} sub={deployDemo ? `演示数据 · 常态热备 · ${openEvents}起演示事件待闭环` : deployLive ? `现场签到 · 到岗 ${deploy.checkedIn ?? '--'}/${deploy.total ?? '--'} · 未闭环 ${openEvents}起` : '布防数据待载入'} />
       <HudKpi k='建议响应预案' icon='shield' v={o ? (sugLevel ? LEVEL_NAME[sugLevel] : '未达条件') : null} color={sugLevel ? LEVEL_COLOR[sugLevel] : 'var(--hud-ok)'} glow={sugLevel && sugLevel <= 2 ? 'danger' : undefined} sub={typ.data ? `${typ.data.stormName?.slice(0, 9)} 距${fmt(typ.data.distKm, 0)}km` : modeTxt} />
     </HudKpis>
 
@@ -370,13 +376,13 @@ export default function Flood() {
       <div className='drh-col'>
         <HudPanel title='降雨过程' icon='cloudRain' ext={
           <span className='fl-panel-ext'>
-            <HudTag c={rainQuality?.stale ? 'amber' : 'green'} title='雨量数据有效率与来源'>
-              有效率 {rainRate} · {rainSource}{rainQuality?.stale ? ' · 陈旧' : ''}
+            <HudTag c={rainLive ? 'green' : 'amber'} title='雨量数据有效率与来源'>
+              {rainLive ? '实时在线' : rainQuality?.stale ? '陈旧数据' : rainSource} · 有效率 {rainRate}
             </HudTag>
             <CaliberPopover label='口径' title={`降雨等级与质量口径（${rg.data?.standard || 'GB/T 28592-2012'}）`} width={290} align='left'>
               <div className='fl-caliber-block'>
                 <b>雨量数据质量</b>
-                <p>有效率 {rainRate} · 数据来源：{rainSource}{rainQuality?.stale ? '（当前数据已陈旧，仅作过程参考）' : ''}</p>
+                <p>{rainLive ? '实时在线' : `${rainSource}${rainQuality?.stale ? '，当前数据已陈旧，仅作过程参考' : ''}`} · 有效率 {rainRate}</p>
               </div>
               {!!rg.data?.palette?.length && <div className='fl-caliber-block'>
                 <b>降雨强度色标</b>
@@ -413,7 +419,7 @@ export default function Flood() {
           }} />
         </HudPanel>
         <HudPanel title='内涝网格推演' icon='layers' ext={<span>情景模拟</span>} flex={0.75}>
-          <div className='drh-bar' style={{ marginBottom: mode === 'predict' ? 8 : 6 }}>
+          <div className='drh-bar fl-scenario-control' style={{ marginBottom: mode === 'predict' ? 8 : 6 }}>
             <HudSeg items={SCEN.map(([a, b], i) => ({ k: i, t: `${a}mm/${b}h` }))} value={mode === 'predict' ? scen : -1} onChange={k => { setMode('predict'); setPlay(false); runPred(k) }} />
           </div>
           {mode !== 'predict' && <CompactEmpty title='请选择降雨情景' hint='点击上方情景切换 3D 淹没网格与风险片区' />}

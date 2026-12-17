@@ -35,8 +35,8 @@ function Row({ p, onFocus, active }) {
     <td title={outerStop}>{outerStop}</td>
     <td className={p.depthOver ? 'drj-bad' : ''}>{fmt(p.depthCm, 1)}</td>
     <td className={p.rainOver ? 'drj-bad' : ''}>{rainText(p)}</td>
-    <td className={bad ? 'drj-bad' : ''}>{p.marginM == null ? '--' : fmt(p.marginM, 2)}</td>
-    <td title={startTitle(p)}>{startText(p)}</td>
+    <td className={p.marginM < 0 ? 'drj-negative' : bad ? 'drj-warn' : ''}>{p.marginM == null ? '--' : fmt(p.marginM, 2)}</td>
+    <td className={p.startStatus === 'already' ? 'drj-bad' : ''} title={startTitle(p)}>{startText(p)}</td>
   </tr>
 }
 

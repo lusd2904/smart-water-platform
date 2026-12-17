@@ -56,14 +56,21 @@ export function WaterlogManholePanel({ selPt, mhSeries, depthOf, mode = 'now', o
 // F06 布防签到面板
 export function FloodDeployPanel({ deploy, onFocusPoint }) {
   if (!deploy) return <div className='hud-skel' style={{ height: 100 }} />
+  const demo = deploy.source === 'demo'
   return <>
-    <div className='drh-hint' style={{ marginBottom: 5 }}><HudTag c='purple'>演示来源 · source=demo</HudTag></div>
-    <HudKv cols={4} items={[
+    <div className='drh-hint' style={{ marginBottom: 5 }}><HudTag c={demo ? 'purple' : 'green'}>{demo ? '演示来源 · source=demo' : '现场数据 · 签到记录'}</HudTag></div>
+    {demo ? <HudKv cols={4} items={[
+      { k: '常态编组', v: deploy.total, unit: '组', n: 0, color: '#c4b5fd' },
+      { k: '签到记录', v: '未采集' },
+      { k: '抽排记录', v: '未采集' },
+      { k: '布防状态', v: '常态热备', color: '#c4b5fd' },
+    ]} /> : <HudKv cols={4} items={[
       { k: '应到点位', v: deploy.total, unit: '组', n: 0 },
-      { k: '已签到', v: deploy.checkedIn, unit: '组', n: 0, color: deploy.source === 'demo' ? undefined : 'var(--hud-ok)' },
-      { k: '抽排中', v: deploy.pumping, unit: '组', n: 0, color: deploy.source === 'demo' ? undefined : 'var(--hud-danger)' },
-      { k: '到岗率', v: deploy.checkRatePct, unit: '%', n: 1, color: deploy.source === 'demo' ? undefined : 'var(--hud-primary)' },
-    ]} />
+      { k: '已签到', v: deploy.checkedIn, unit: '组', n: 0, color: 'var(--hud-ok)' },
+      { k: '抽排中', v: deploy.pumping, unit: '组', n: 0, color: 'var(--hud-danger)' },
+      { k: '到岗率', v: deploy.checkRatePct, unit: '%', n: 1, color: 'var(--hud-primary)' },
+    ]} />}
+    {demo && <div className='drh-hint'>演示编组规模仅作热备参考，不代表现场签到或实际抽排。</div>}
     <div className='drh-scroll' style={{ marginTop: 6 }}>
       <HudAlertList items={(deploy.items || []).map(x => ({
         id: x.id, x, lv: x.source === 'demo' ? 4 : x.status === '抽排中' ? 1 : x.status === '待命' ? 3 : 4,
