@@ -28,6 +28,123 @@ const stColor = s => HYD_STATE_C[s] || SUP_C.primary
 const ReservoirDam3D = lazy(() => import('./dam3d/ReservoirDam3D'))
 const HUD_COL_W = 404
 
+const isReservoirFocus = r => Boolean(
+  r && (r.state === '超设计' || r.state === '超汛限' || r.state === '临近汛限' || (r.gap != null && Number(r.gap) > -0.3))
+)
+
+const RESERVOIR_STATE_RANK = { 超设计: 4, 超汛限: 3, 临近汛限: 2, 正常: 1 }
+
+function downloadReservoirCsv(filename, headers, rows) {
+  const esc = v => {
+    const s = v == null ? '' : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function ReservoirLevelProfile({ cur, levels }) {
+  const dead = levels?.dead
+  const level = cur?.level
+  const floodLimit = levels?.floodLimit ?? cur?.floodLimit
+  const design = levels?.design ?? cur?.design
+  const check = levels?.check
+  const margin = Number.isFinite(Number(floodLimit)) && Number.isFinite(Number(level))
+    ? Number(floodLimit) - Number(level)
+    : (cur?.gap != null ? -Number(cur.gap) : null)
+
+  const nums = [dead, level, floodLimit, design, check]
+    .map(v => (v == null || v === '' ? NaN : Number(v)))
+    .filter(Number.isFinite)
+  const rawMin = nums.length ? Math.min(...nums) : 0
+  const rawMax = nums.length ? Math.max(...nums) : 10
+  const span = Math.max(0.5, rawMax - rawMin)
+  const lo = rawMin - span * 0.08
+  const hi = rawMax + span * 0.08
+  const pos = v => {
+    const n = v == null || v === '' ? NaN : Number(v)
+    return Number.isFinite(n) ? Math.max(2, Math.min(98, ((n - lo) / (hi - lo)) * 100)) : null
+  }
+
+  const levelPct = pos(level) ?? 0
+  const overDesign = Number.isFinite(Number(design)) && Number.isFinite(Number(level)) && Number(level) > Number(design)
+  const overLimit = margin != null && margin < 0
+  const nearLimit = margin != null && margin >= 0 && (margin <= 0.3 || cur?.state === '临近汛限')
+  const marginTagC = (overDesign || cur?.state === '超设计') ? 'red' : overLimit ? 'orange' : nearLimit ? 'amber' : 'green'
+  const fillColor = marginTagC === 'red' ? SUP_C.danger : marginTagC === 'orange' ? SUP_C.orange : marginTagC === 'amber' ? SUP_C.warn : SUP_C.aqua
+  const marginText = margin == null
+    ? '距汛限 --'
+    : margin < 0
+      ? `超汛限 +${fmt(-margin, 2)} m`
+      : `距汛限余量 +${fmt(margin, 2)} m`
+
+  const markers = [
+    { key: 'dead', label: '死水位', short: '死水位', val: dead, color: '#94a3b8' },
+    { key: 'level', label: '当前实测水位', short: '实测', val: level, color: fillColor, active: true },
+    { key: 'floodLimit', label: '汛限水位', short: '汛限', val: floodLimit, color: SUP_C.orange },
+    { key: 'design', label: '设计洪水位', short: '设计', val: design, color: SUP_C.danger },
+    { key: 'check', label: '校核洪水位', short: '校核', val: check, color: '#fda4af' },
+  ]
+
+  return (
+    <div style={{
+      padding: '8px 10px', borderRadius: 8,
+      border: '1px solid rgba(125, 211, 252, .22)',
+      background: 'rgba(8, 22, 44, .58)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 600, color: '#cbd5e1' }}>特征水位剖面条</span>
+        <HudTag c={marginTagC}>{marginText}</HudTag>
+      </div>
+      <div style={{
+        position: 'relative', height: 12, borderRadius: 99,
+        background: 'rgba(148,195,240,.12)', border: '1px solid rgba(148,195,240,.18)',
+        margin: '8px 0 7px',
+      }}>
+        <div style={{
+          width: `${levelPct}%`, height: '100%', borderRadius: 99,
+          background: `linear-gradient(90deg, rgba(56,189,248,.45), ${fillColor})`,
+        }} />
+        {markers.filter(m => !m.active).map(m => {
+          const p = pos(m.val)
+          if (p == null) return null
+          return <i key={m.key} title={`${m.label} ${fmt(m.val, 2)} m`} style={{
+            position: 'absolute', left: `${p}%`, top: -2, width: 2, height: 14,
+            background: m.color, borderRadius: 1, transform: 'translateX(-50%)',
+          }} />
+        })}
+        {pos(level) != null && <i title={`当前实测水位 ${fmt(level, 2)} m`} style={{
+          position: 'absolute', left: `${levelPct}%`, top: '50%', width: 10, height: 10,
+          borderRadius: '50%', background: fillColor, border: '2px solid #ffffff',
+          boxShadow: '0 0 8px rgba(56,189,248,.8)', transform: 'translate(-50%, -50%)',
+        }} />}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 4 }}>
+        {markers.map(m => (
+          <div key={m.key} title={`${m.label}：${m.val != null ? fmt(m.val, 2) + ' m' : '--'}`} style={{
+            padding: '3px 4px', borderRadius: 5, textAlign: 'center',
+            background: m.active ? 'rgba(56,189,248,.14)' : 'rgba(15,34,62,.5)',
+            border: m.active ? `1px solid ${fillColor}88` : '1px solid rgba(148,195,240,.10)',
+          }}>
+            <div style={{ fontSize: 10, color: m.color, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.short}</div>
+            <div style={{ fontSize: 11, fontWeight: 650, color: '#f8fafc', fontFamily: 'var(--font-num)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+              {m.val != null ? fmt(m.val, 2) : '--'}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 const STORM_TIERS = [
   { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
   { key: 'light', label: '小雨', rainMmH: 8, durationH: 1.0 },
@@ -93,6 +210,7 @@ export default function Reservoir() {
   const [rightOpen, setRightOpen] = useState(true)
   const [stormOpen, setStormOpen] = useState(true)
   const [chartTab, setChartTab] = useState('reservoir')
+  const [focusOnly, setFocusOnly] = useState(false)
   const [on, setOn] = useState({ res: true, gate: true })
   const storm = useStormSim()
   const stormInfo = useMemo(() => stormDispatchReadout(storm.hydraulics), [storm.hydraulics])
@@ -107,7 +225,15 @@ export default function Reservoir() {
     if (tier.preset) storm.setPreset(tier.preset)
     else storm.setParams({ rainMmH: tier.rainMmH, durationH: tier.durationH })
   }
-  const cur = res.find(r => r.id === sel) || res[0]
+  const displayRes = useMemo(() => {
+    const base = focusOnly ? res.filter(isReservoirFocus) : res
+    return [...base].sort((a, b) => {
+      const rankDiff = (RESERVOIR_STATE_RANK[b.state] || 0) - (RESERVOIR_STATE_RANK[a.state] || 0)
+      if (rankDiff !== 0) return rankDiff
+      return (Number(b.gap) || -999) - (Number(a.gap) || -999)
+    })
+  }, [res, focusOnly])
+  const cur = res.find(r => r.id === sel) || displayRes[0] || res[0]
   const ser = useApi(() => cur ? hydApi.resSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const ft = useApi(() => hydF1Api.features(), [])
   const gf = useApi(() => hydF1Api.gates(), [])
@@ -207,8 +333,8 @@ export default function Reservoir() {
       grid: { left: 12, right: 14, top: 44, bottom: 10, containLabel: true }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', confine: true },
       xAxis: supTimeAxis('{dd}日{HH}时'),
       yAxis: [supValAxis('水位 m', {
-        min: v => Math.floor(Math.min(v.min, fl, lv.dead ?? v.min) - 0.4),
-        max: v => Math.ceil(Math.max(v.max, ds, lv.check ?? ds, lv.floodHigh ?? ds) + 0.4),
+        min: v => Math.floor(Math.min(v.min, fl ?? v.min, lv.dead ?? v.min) - 0.4),
+        max: v => Math.ceil(Math.max(v.max, ds ?? v.max, lv.check ?? v.max, lv.floodHigh ?? v.max) + 0.4),
       }),
         supValAxis('m³/s', { position: 'right', splitLine: { show: false }, scale: false })],
       series: [
@@ -236,9 +362,56 @@ export default function Reservoir() {
   }, [d])
 
   const resOverCount = res.filter(r => r.state === '超汛限' || r.state === '超设计' || (r.gap != null && r.gap > 0)).length
+  const resFocusCount = res.filter(isReservoirFocus).length
   const resSafeCount = Math.max(0, res.length - resOverCount)
   const resTone = r => r.state === '超设计' ? SUP_C.danger : (r.state === '超汛限' || (r.gap != null && r.gap > 0)) ? SUP_C.orange : r.state === '临近汛限' ? SUP_C.warn : SUP_C.ok
   const rc = k.rate != null ? (k.rate > 100 ? SUP_C.orange : SUP_C.aqua) : undefined
+  const serRes = ser.data?.reservoir?.id === cur?.id ? ser.data.reservoir : null
+  const curLevels = cur ? {
+    dead: curF?.levels?.dead ?? serRes?.dead,
+    floodLimit: curF?.levels?.floodLimit ?? serRes?.floodLimit ?? cur.floodLimit,
+    normal: curF?.levels?.normal ?? serRes?.normal ?? cur.normal,
+    design: curF?.levels?.design ?? serRes?.design ?? cur.design,
+    check: curF?.levels?.check ?? serRes?.check,
+    floodHigh: curF?.levels?.floodHigh,
+  } : null
+
+  const exportReservoirCsv = () => {
+    const rows = displayRes.map(r => {
+      const f = fmap[r.id]
+      const lv = f?.levels || {}
+      const margin = r.floodLimit != null && r.level != null
+        ? (Number(r.floodLimit) - Number(r.level)).toFixed(2)
+        : (r.gap != null ? (-Number(r.gap)).toFixed(2) : '')
+      return [
+        r.code || '',
+        r.name || '',
+        r.scale || '',
+        r.unit || '',
+        r.state || '',
+        r.level != null ? Number(r.level).toFixed(2) : '',
+        lv.dead != null ? Number(lv.dead).toFixed(2) : '',
+        r.floodLimit != null ? Number(r.floodLimit).toFixed(2) : '',
+        (lv.normal ?? r.normal) != null ? Number(lv.normal ?? r.normal).toFixed(2) : '',
+        (lv.design ?? r.design) != null ? Number(lv.design ?? r.design).toFixed(2) : '',
+        lv.check != null ? Number(lv.check).toFixed(2) : '',
+        margin,
+        r.storage != null ? Number(r.storage).toFixed(1) : '',
+        r.capacity != null ? Number(r.capacity).toFixed(1) : '',
+        r.rate != null ? Number(r.rate).toFixed(1) : '',
+        r.inflow != null ? Number(r.inflow).toFixed(1) : '',
+        r.outflow != null ? Number(r.outflow).toFixed(1) : '',
+        f?.rainCapAvailMm != null ? Number(f.rainCapAvailMm).toFixed(1) : '',
+        r.source === '实测' ? '实测数据' : '演示数据',
+      ]
+    })
+    const day = new Date().toISOString().slice(0, 10)
+    downloadReservoirCsv(
+      `水库台账_${focusOnly ? '重点关注_' : ''}${day}.csv`,
+      ['编码', '水库名称', '规模', '所属单位', '运行状态', '当前实测水位(m)', '死水位(m)', '汛限水位(m)', '正常蓄水位(m)', '设计洪水位(m)', '校核洪水位(m)', '距汛限安全余量(m)', '当前蓄水(万m³)', '总库容(万m³)', '蓄水率(%)', '入库流量(m³/s)', '出库流量(m³/s)', '可纳雨能力(mm)', '数据口径'],
+      rows
+    )
+  }
 
   const kpis = <HudKpis>
     <SupKpi k="水库" icon="drop" v={k.reservoirs} unit="座" sub={`正常 ${k.reservoirs != null && k.overLimit != null ? Math.max(0, k.reservoirs - k.overLimit) : '--'} · 超汛限 ${k.overLimit ?? '--'}`} c={k.overLimit ? SUP_C.orange : SUP_C.ok} glow={k.overLimit ? 'warn' : undefined} />
@@ -266,35 +439,48 @@ export default function Reservoir() {
       {ov.error ? <div className="hud-empty">{ov.error}</div>
         : !d ? hydLoading(ov)
           : !res.length ? <div className="hud-empty">暂无水库</div>
-            : <div className="hyd-monitor-list">
-              {res.map(r => {
-                const f = fmap[r.id]
-                const tone = resTone(r)
-                const over = r.gap != null && r.gap > 0
-                const pct = Math.max(0, Math.min(100, Number(r.rate) || 0))
-                return <div key={r.id} className={'hyd-monitor-row' + (r.id === cur?.id ? ' is-active' : '')}
-                  style={over ? { borderColor: 'rgba(251,146,60,.48)', background: 'rgba(251,146,60,.10)' } : undefined}
-                  onClick={() => pick(r.id)}>
-                  {hydStateTag(r.state)}
-                  <div className="hyd-monitor-main">
-                    <div className="hyd-monitor-name">
-                      <b title={r.name}>{r.name}</b>
-                      <small>{r.scale || ''} · 蓄水 {fmt(r.rate, 1)}%</small>
+            : <>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                <button type="button" className={'hyd-hud-collapse-btn' + (focusOnly ? ' on' : '')} aria-pressed={focusOnly}
+                  onClick={() => setFocusOnly(v => !v)}
+                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}>
+                  超汛限/重点关注优先 ({resFocusCount})
+                </button>
+                <button type="button" className="hyd-hud-collapse-btn" onClick={exportReservoirCsv} disabled={!displayRes.length}
+                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}>
+                  <Icon n="file" s={12} />导出水库台账 CSV
+                </button>
+              </div>
+              {!displayRes.length ? <div className="hud-empty">当前无超汛限或重点关注水库</div> : <div className="hyd-monitor-list">
+                {displayRes.map(r => {
+                  const f = fmap[r.id]
+                  const tone = resTone(r)
+                  const over = r.gap != null && r.gap > 0
+                  const pct = Math.max(0, Math.min(100, Number(r.rate) || 0))
+                  return <div key={r.id} className={'hyd-monitor-row' + (r.id === cur?.id ? ' is-active' : '')}
+                    style={over ? { borderColor: 'rgba(251,146,60,.48)', background: 'rgba(251,146,60,.10)' } : undefined}
+                    onClick={() => pick(r.id)}>
+                    {hydStateTag(r.state)}
+                    <div className="hyd-monitor-main">
+                      <div className="hyd-monitor-name">
+                        <b title={r.name}>{r.name}</b>
+                        <small>{r.scale || ''} · 蓄水 {fmt(r.rate, 1)}%</small>
+                      </div>
+                      <div className="hyd-monitor-sub">
+                        库容 {fmt(r.storage, 0)}/{fmt(r.capacity, 0)} 万m³ · 汛限 {fmt(r.floodLimit, 2)} m{f ? ` · 纳雨 ${fmt(f.rainCapAvailMm, 1)} mm` : ''}
+                      </div>
+                      <div style={{ height: 3, borderRadius: 99, background: 'rgba(148,195,240,.14)', overflow: 'hidden', marginTop: 2 }}>
+                        <div style={{ width: `${pct}%`, height: '100%', background: tone, borderRadius: 99 }} />
+                      </div>
                     </div>
-                    <div className="hyd-monitor-sub">
-                      库容 {fmt(r.storage, 0)}/{fmt(r.capacity, 0)} 万m³ · 汛限 {fmt(r.floodLimit, 2)} m{f ? ` · 纳雨 ${fmt(f.rainCapAvailMm, 1)} mm` : ''}
-                    </div>
-                    <div style={{ height: 3, borderRadius: 99, background: 'rgba(148,195,240,.14)', overflow: 'hidden', marginTop: 2 }}>
-                      <div style={{ width: `${pct}%`, height: '100%', background: tone, borderRadius: 99 }} />
+                    <div className="hyd-monitor-val">
+                      <b>{fmt(r.level, 2)} m</b>
+                      <small style={{ color: tone, fontWeight: over ? 600 : 400 }}>{over ? `超汛限 +${fmt(r.gap, 2)} m` : `余量 ${fmt(Math.abs(r.gap || 0), 2)} m`}</small>
                     </div>
                   </div>
-                  <div className="hyd-monitor-val">
-                    <b>{fmt(r.level, 2)} m</b>
-                    <small style={{ color: tone, fontWeight: over ? 600 : 400 }}>{over ? `超汛限 +${fmt(r.gap, 2)} m` : `余量 ${fmt(Math.abs(r.gap || 0), 2)} m`}</small>
-                  </div>
-                </div>
-              })}
-            </div>}
+                })}
+              </div>}
+            </>}
     </HudPanel>
     <F1Storage feat={curF} loading={ft.loading} error={ft.error} rule={ft.data?.rule} />
     <P5BPanel domain="hydro" topic="reservoir" title="一库一档态势 · 巡查与隐患" inline />
@@ -352,7 +538,7 @@ export default function Reservoir() {
         <div className="row sup-mute">闸门远控只读，不下发。纳雨能力按防洪高库容与库容曲线插值。</div>
       </SupFloat>
       {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.code || ''} · ${cur.scale || ''} · ${cur.unit || ''}`} color={HYD_STATE_C[cur.state] || SUP_C.primary}
-        style={{ top: 156, right: rightOpen ? HUD_COL_W + 20 : 24, maxHeight: 'calc(100% - 200px - var(--hud-copilot-safe-h, 60px))' }}
+        style={{ top: 156, right: rightOpen ? HUD_COL_W + 20 : 24, width: 344, maxHeight: 'calc(100% - 200px - var(--hud-copilot-safe-h, 60px))' }}
         onClose={() => setPop(false)} rows={[
           ['状态', cur.state, HYD_STATE_C[cur.state]],
           ['库水位 / 汛限', `${fmt(cur.level, 2)} / ${fmt(cur.floodLimit, 2)} m`],
@@ -366,7 +552,14 @@ export default function Reservoir() {
             ['可纳雨', fmt(curF.rainCapAvailMm, 1) + ' mm', curF.rainCapMm < 0 ? SUP_C.danger : SUP_C.aqua],
           ] : []),
         ]}
-        foot={<div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🏞️ 水库大坝 3D 枢纽</button><HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink><HudDeepLink to="/biz/equip/inspect" params={{ tab: 'records' }}>去业务系统办理巡查</HudDeepLink></div>} />}
+        foot={<div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <ReservoirLevelProfile cur={cur} levels={curLevels} />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🏞️ 水库大坝 3D 枢纽</button>
+            <HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink>
+            <HudDeepLink to="/biz/equip/inspect" params={{ tab: 'records' }}>去业务系统办理巡查</HudDeepLink>
+          </div>
+        </div>} />}
       <section className="hyd-storm-card" style={{ width: stormWidth, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 16px)' }} aria-label="流域暴雨防洪调度推演">
         <div className="hyd-storm-head">
           <span className="hyd-storm-title"><i className="hyd-storm-dot" />流域暴雨防御推演</span>
