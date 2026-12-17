@@ -1,37 +1,66 @@
-/* 人员档案 /wwtp/staff（T23-C2 · E 范式 · HUD v2.0，st- 前缀，只放布局与私有元素） */
-.st{position:relative;grid-template-columns:420px minmax(0,1fr) 440px;grid-template-rows:40px minmax(96px,auto) minmax(0,1fr) minmax(0,1fr)}
-.st .tb td{padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+/* 人员调度与班组能效 /wwtp/staff（T23-C2 · E 范式 · HUD v2.0，st- 前缀，只放布局与私有元素） */
+.st{position:relative;grid-template-columns:448px minmax(0,1fr) 444px;grid-template-rows:40px minmax(96px,auto) minmax(0,0.96fr) minmax(0,1.04fr)}
+.st .tb td{padding:5px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .st .tb th{white-space:nowrap}
+.st .tb td.st-cert-cell{white-space:normal;line-height:1.35;max-width:260px;overflow:visible;text-overflow:clip}
 .st-note{font-size:12px;white-space:nowrap}
 
 /* 工具条 */
-.st-bar{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+.st-bar{display:flex;align-items:center;gap:8px;flex:none;min-width:0;flex-wrap:wrap}
 .st-ipt{height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(148,163,184,.22);background:rgba(8,20,40,.6);
   color:#e2e8f0;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s;min-width:0}
 .st-ipt::placeholder{color:#64748b}
 .st-ipt:focus{border-color:var(--hud-primary);box-shadow:0 0 0 2px rgba(56,189,248,.18)}
 
+/* 今日当班在岗实态条 */
+.st-duty-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:8px;flex:none}
+.st-duty-card{min-width:0;padding:6px 9px;border-radius:8px;border:1px solid rgba(148,163,184,.16);background:rgba(12,28,54,.55);display:flex;flex-direction:column;gap:2px;font-variant-numeric:tabular-nums}
+.st-duty-card.live{border-color:rgba(52,211,153,.52);background:linear-gradient(145deg,rgba(12,48,46,.52),rgba(10,26,50,.65))}
+.st-duty-top{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11.5px;color:#9ec5ea}
+.st-duty-top b{color:#f8fafc;font-weight:600}
+.st-duty-mid{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-top:1px}
+.st-duty-mid strong{font-size:14px;color:#f1f5f9;font-weight:600;white-space:nowrap}
+.st-duty-mid span{font-size:12px;font-family:var(--font-num);color:#34d399;white-space:nowrap}
+.st-duty-sub{font-size:11px;color:#8fb0cf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
 /* 周排班表 */
-.st-roster{width:100%;border-collapse:collapse;font-size:13px}
-.st-roster th,.st-roster td{border:1px solid rgba(148,163,184,.12);padding:5px 6px;text-align:center}
+.st-roster{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.st-roster th,.st-roster td{border:1px solid rgba(148,163,184,.12);padding:4px 5px;text-align:center}
 .st-roster th{color:#cbd5e1;font-weight:500;background:rgba(15,30,55,.55)}
 .st-roster th small{display:block;font-size:11px;color:#7f9bb8;font-family:var(--font-num);font-variant-numeric:tabular-nums}
-.st-roster td:first-child{text-align:left;white-space:nowrap}
+.st-roster td:first-child{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .st-roster td b{font-weight:500;color:#f1f5f9}
 .st-roster .today{background:rgba(56,189,248,.1)}
 .st-roster th.today{color:#f1f5f9;box-shadow:inset 0 -2px 0 var(--hud-primary)}
 .st-today-pill{display:inline-block;margin-left:4px;padding:0 5px;border-radius:999px;font-style:normal;font-size:10px;line-height:15px;color:#38bdf8;background:rgba(56,189,248,.18);border:1px solid rgba(56,189,248,.45);vertical-align:1px}
-.st-roster .sh{display:inline-block;min-width:44px;padding:1px 6px;border:1px solid;border-radius:6px;font-size:12px;font-weight:600;line-height:1.35}
+.st-roster .sh{display:inline-block;min-width:42px;padding:1px 5px;border:1px solid;border-radius:6px;font-size:11.5px;font-weight:600;line-height:1.35}
 .st-roster .sh.rest{font-weight:400;opacity:.75}
-.st-legend{display:flex;gap:14px;font-size:12px;color:#cbd5e1;margin-top:8px;flex:none;min-width:0}
-.st-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:middle}
+.st-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11.5px;color:#cbd5e1;margin-top:6px;flex:none;min-width:0}
+.st-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px;vertical-align:middle}
 
-/* 证书临期列表 */
+/* 证书与安全资质列表（消除长证书名截断） */
+.st-cert-sum{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;margin-bottom:6px;border-radius:7px;border:1px solid rgba(148,163,184,.15);background:rgba(10,24,46,.52);font-size:11.5px;color:#cbd5e1;flex:none;font-variant-numeric:tabular-nums}
 .st-cert{display:flex;flex-direction:column;gap:6px;padding-right:2px}
-.st-cert .it{display:grid;grid-template-columns:58px minmax(0,1fr);gap:10px;align-items:center;padding:6px 10px;flex:none;
+.st-cert .it{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;align-items:center;padding:7px 10px;flex:none;
   border-radius:8px;border:1px solid rgba(148,163,184,.12);background:rgba(15,30,55,.42)}
-.st-cert .d{font-size:22px;text-align:center;line-height:1}
+.st-cert .d{font-size:20px;text-align:center;line-height:1;font-variant-numeric:tabular-nums}
 .st-cert .d small{display:block;font-size:11px;color:#7f9bb8;margin-top:3px}
-.st-cert .t{min-width:0;font-size:13px;color:#cbd5e1}
+.st-cert .t{min-width:0;font-size:12.5px;color:#cbd5e1}
 .st-cert .t b{font-weight:500;color:#f1f5f9}
-.st-cert .c{font-size:12px;color:#7f9bb8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.st-cert .c{font-size:11.5px;color:#94b2d0;line-height:1.38;margin-top:3px;word-break:break-word}
+
+/* 专项安全资质有效率分布 */
+.st-qual-list{display:flex;flex-direction:column;gap:6px;padding-right:2px}
+.st-qual-row{padding:6px 9px;border-radius:7px;border:1px solid rgba(148,163,184,.12);background:rgba(12,28,54,.44);font-variant-numeric:tabular-nums}
+.st-qual-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#e2e8f0}
+.st-qual-bar{height:5px;border-radius:99px;background:rgba(148,163,184,.16);margin:4px 0 3px;overflow:hidden}
+.st-qual-fill{height:100%;border-radius:99px}
+.st-qual-sub{display:flex;justify-content:space-between;font-size:11px;color:#8fb0cf}
+
+/* 班组能效与巡检协同列表 */
+.st-perf-grid{display:flex;flex-direction:column;gap:5px;flex:none;margin-top:4px}
+.st-perf-row{display:grid;grid-template-columns:52px 1fr 78px 66px;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;border:1px solid rgba(148,163,184,.12);background:rgba(12,28,54,.46);font-size:11.5px;font-variant-numeric:tabular-nums}
+.st-perf-row b{color:#f1f5f9;font-weight:600}
+.st-perf-row .meta{color:#8fb0cf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-perf-row .val{text-align:right;font-family:var(--font-num);color:#38bdf8;font-weight:600}
+.st-perf-row .dev{text-align:right;font-family:var(--font-num)}
