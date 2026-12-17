@@ -50,6 +50,44 @@ export const SUP_LEAK_ST = { pending: ['yellow', '待确认'], confirmed: ['blue
 const rblCls = v => v == null ? 'muted' : v > 12 ? 'danger' : v > 10 ? 'warn' : 'ok'
 const rblColor = v => v == null ? SUP_C.muted : v > 12 ? SUP_C.danger : v > 10 ? SUP_C.warn : SUP_C.ok
 const t29supfDailyText = (value, digits, unit = '') => value == null ? '缺测（未接入同日计量）' : fmt(value, digits) + unit
+const DMA_FILTERS = [
+  ['all', '全部'],
+  ['mnf', 'MNF超限'],
+  ['ili', 'ILI>3重点'],
+  ['cjj', 'CJJ超标'],
+]
+const csvCell = value => {
+  const text = value == null ? '' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+const csvNum = (value, digits) => {
+  if (value == null || typeof value === 'boolean' || value === '') return ''
+  const num = Number(value)
+  return Number.isFinite(num) ? num.toFixed(digits) : ''
+}
+const dmaStatusText = (dma, leg) => {
+  const ili = dma.ili ?? leg?.ili
+  const flags = []
+  if (dma.mnfOver) flags.push('MNF超限')
+  if (dma.rbl != null && Number(dma.rbl) > 12) flags.push('CJJ二级超标')
+  else if (dma.rbl != null && Number(dma.rbl) > 10) flags.push('CJJ一级超标')
+  if (ili != null && Number(ili) > 3) flags.push('ILI>3重点')
+  if (flags.length) return flags.join(' / ')
+  if (dma.rbl == null && dma.mnf == null && ili == null) return '缺测'
+  return dma.cjjGrade && dma.cjjGrade !== '--' ? `正常(${dma.cjjGrade}级)` : '正常'
+}
+const downloadCsv = (filename, headers, rows) => {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 const KIND_LV = { 爆管: 1, 明漏: 2 }
 const KIND_C = { 爆管: 'red', 明漏: 'orange' }
 const dmaRadius = supply => 420 + Math.min(1100, Math.sqrt(supply || 0) * 5.2)
@@ -103,6 +141,8 @@ export default function Leak() {
   const [profileTarget, setProfileTarget] = useState(null)
   const [lchart, setLchart] = useState('waterfall') // waterfall | flow | day
   const [rtab, setRtab] = useState('rank') // rank | tree
+  const [dmaFilter, setDmaFilter] = useState('all') // all | mnf | ili | cjj
+  const [dmaQuery, setDmaQuery] = useState('')
   const [st, setSt] = useState('open')
   const [showDma, setShowDma] = useState(true)
   const [showPipe, setShowPipe] = useState(true)
@@ -217,7 +257,71 @@ export default function Leak() {
   }, [dt])
 
   const loading = (q, t = q.loading ? '加载中…' : '暂无带来源的历史') => <div className={q.error ? 'hud-empty' : 'loading'}>{q.error || t}</div>
-  const rank = cjjDmas.filter(x => x.rbl != null).sort((a, b) => Number(b.rbl) - Number(a.rbl)).map(x => ({ id: x.id, name: `${x.name}${x.mnfOver ? '(!)' : ''}`, v: x.rbl, c: rblCls(x.rbl) }))
+  const legDmaMap = useMemo(() => new Map(legDmas.map(x => [String(x.id), x])), [legDmas])
+  const dmaList = cjjDmas.length ? cjjDmas : legDmas
+  const dmaCounts = useMemo(() => {
+    let mnf = 0, ili = 0, cjjOver = 0
+    for (const x of dmaList) {
+      const leg = legDmaMap.get(String(x.id))
+      const iliVal = x.ili ?? leg?.ili
+      if (x.mnfOver) mnf++
+      if (iliVal != null && Number(iliVal) > 3) ili++
+      if (x.rbl != null && Number(x.rbl) > 10) cjjOver++
+    }
+    return { all: dmaList.length, mnf, ili, cjj: cjjOver }
+  }, [dmaList, legDmaMap])
+  const filteredDmas = useMemo(() => {
+    const kw = dmaQuery.trim().toLowerCase()
+    return dmaList.filter(x => {
+      const leg = legDmaMap.get(String(x.id))
+      const iliVal = x.ili ?? leg?.ili
+      if (dmaFilter === 'mnf' && !x.mnfOver) return false
+      if (dmaFilter === 'ili' && !(iliVal != null && Number(iliVal) > 3)) return false
+      if (dmaFilter === 'cjj' && !(x.rbl != null && Number(x.rbl) > 10)) return false
+      if (kw) {
+        const name = String(x.name || leg?.name || '').toLowerCase()
+        const code = String(x.code || leg?.code || '').toLowerCase()
+        if (!name.includes(kw) && !code.includes(kw)) return false
+      }
+      return true
+    })
+  }, [dmaList, legDmaMap, dmaFilter, dmaQuery])
+  const filteredZoneTree = useMemo(() => {
+    const rows = cd?.zoneTree || []
+    const kw = dmaQuery.trim().toLowerCase()
+    const matched = kw ? rows.filter(n => String(n.name || '').toLowerCase().includes(kw) || String(n.code || '').toLowerCase().includes(kw)) : rows
+    return matched.slice(0, 40)
+  }, [cd?.zoneTree, dmaQuery])
+  const exportDmaCsv = () => {
+    if (!filteredDmas.length) { say('当前筛选条件下暂无可导出的 DMA 数据', true); return }
+    const headers = ['分区编码', '分区名称', '供水量(m³/d)', '产销差率(%)', 'CJJ 92修正漏损率(%)', 'MNF(m³/h)', '合法夜间用水(m³/h)', '净暗漏量(m³/h)', 'ILI指数', '压力均值(MPa)', '状态']
+    const rows = filteredDmas.map(x => {
+      const leg = legDmaMap.get(String(x.id))
+      const supply = x.supply ?? leg?.supply ?? x.registered
+      const nrw = x.nrw ?? leg?.nrw
+      const mnf = x.mnf ?? leg?.mnf
+      const ili = x.ili ?? leg?.ili
+      const press = t29supfScalar(x, 'press') ?? x.press ?? leg?.press
+      return [
+        x.code ?? leg?.code ?? '',
+        x.name ?? leg?.name ?? '',
+        csvNum(supply, 1),
+        csvNum(nrw, 2),
+        csvNum(x.rbl, 2),
+        csvNum(mnf, 1),
+        csvNum(x.nightLegitM3h, 1),
+        csvNum(x.netLeakM3h, 1),
+        csvNum(ili, 2),
+        csvNum(press, 3),
+        dmaStatusText(x, leg),
+      ]
+    })
+    const day = new Date().toISOString().slice(0, 10)
+    downloadCsv(`dma_water_balance_${day}.csv`, headers, rows)
+    const filteredTag = dmaFilter !== 'all' || dmaQuery.trim() ? '（当前筛选）' : ''
+    say(`已导出 ${rows.length} 条 DMA 水平衡 CSV${filteredTag}`)
+  }
+  const rank = filteredDmas.filter(x => x.rbl != null).sort((a, b) => Number(b.rbl) - Number(a.rbl)).map(x => ({ id: x.id, name: `${x.name}${x.mnfOver ? '(!)' : ''}`, v: x.rbl, c: rblCls(x.rbl) }))
   const rankRisk = useMemo(() => {
     const withIli = cjjDmas.filter(x => x.ili != null)
     const ili = withIli.length ? withIli.reduce((sum, x) => sum + Number(x.ili), 0) / withIli.length : null
@@ -316,20 +420,38 @@ export default function Leak() {
   const right = <>
     <HudPanel title={rtab === 'rank' ? 'DMA CJJ 92 漏损排行(一级≤10% · 二级≤12%)' : '五级分区层级树(X45 · 二级宜<200m³/h)'} icon="list"
       ext={<><SupSeg value={rtab} onChange={setRtab} options={[['rank', '漏损排行'], ['tree', '五级分区']]} /><SupRole perm={perm} /></>} flex={1.1}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <input className="sup-in" type="search" aria-label="搜索DMA分区名称" value={dmaQuery}
+            onChange={e => setDmaQuery(e.target.value)} placeholder="搜索分区名称/编码…"
+            style={{ flex: '1 1 130px', height: 26, fontSize: 11.5 }} />
+          <button type="button" className="hud-btn sm" disabled={!filteredDmas.length} onClick={exportDmaCsv}
+            style={{ whiteSpace: 'nowrap', flex: 'none' }}>导出 DMA 水平衡 CSV</button>
+        </div>
+        {rtab === 'rank' && <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="DMA漏损快筛">
+          {DMA_FILTERS.map(([key, label]) => <button key={key} type="button"
+            className={'sup-8pill' + (dmaFilter === key ? ' on' : '')}
+            style={{ fontSize: 11, padding: '2px 7px' }}
+            onClick={() => setDmaFilter(key)}>{label}({dmaCounts[key]})</button>)}
+          {(dmaFilter !== 'all' || dmaQuery.trim()) && <button type="button" className="sup-8pill"
+            style={{ fontSize: 11, padding: '2px 6px' }}
+            onClick={() => { setDmaFilter('all'); setDmaQuery('') }}>重置</button>}
+        </div>}
+      </div>
       {rtab === 'rank'
         ? <><div className="sup-mnf-strip" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, marginBottom: 8, padding: '6px 8px', border: '1px solid rgba(56,189,248,.18)', borderRadius: 7, background: 'rgba(8,27,50,.6)' }}>
           <span><b style={{ color: SUP_C.danger }}>{rankRisk.over}</b><small> 超阈分区</small></span>
           <span><b style={{ color: SUP_C.warn }}>{rankRisk.noise}</b><small> 声学预警点</small></span>
           <span><b style={{ color: SUP_C.aqua }}>{fmt(rankRisk.ili, 2)}</b><small> 平均 ILI</small></span>
-        </div><HudRankBar items={rank} unit="%" n={1} avg limit={10} onItem={x => pick(x.id)} empty="暂无分区数据" /></>
+        </div><HudRankBar items={rank} unit="%" n={1} avg limit={10} onItem={x => pick(x.id)} empty={dmaFilter !== 'all' || dmaQuery.trim() ? (filteredDmas.length ? `匹配 ${filteredDmas.length} 个分区（CJJ 92 漏损率缺测）` : '当前筛选条件下暂无匹配 DMA 分区') : '暂无分区数据'} /></>
         : <div className="sup-tree">
-          {(cd?.zoneTree || []).slice(0, 40).map(n => <div key={n.id} className={`sup-tree-row lv${n.level} ${n.over200Flag ? 'over200' : ''}`}
+          {filteredZoneTree.length ? filteredZoneTree.map(n => <div key={n.id} className={`sup-tree-row lv${n.level} ${n.over200Flag ? 'over200' : ''}`}
             style={{ marginLeft: (n.level - 1) * 12 }}>
             <span className="sup-ell" title={n.name}>{n.name}</span>
             <span className="num" style={{ color: n.over200Flag ? SUP_C.orange : undefined }}>{fmt(n.avgFlowM3h, 0)} m³/h</span>
             <span className="num">RBL {fmt(n.rblPct, 1)}%</span>
             {n.over200Flag ? <HudTag c="orange">&gt;200</HudTag> : <HudTag c="cyan">L{n.level}</HudTag>}
-          </div>)}
+          </div>) : <div className="hud-empty">{dmaQuery.trim() ? '无匹配五级分区' : '暂无分区树数据'}</div>}
         </div>}
     </HudPanel>
     <HudPanel title="夜间流量研判(S05 扣除合法用水)" ai className="sup-panel-cap" flex="none" bodyStyle={{ padding: '10px 12px' }}>

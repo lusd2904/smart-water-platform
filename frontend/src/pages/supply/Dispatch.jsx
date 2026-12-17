@@ -14,6 +14,7 @@ import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import EightMapsBar from './EightMapsBar'
 import DemandDispatch, { DispatchNavigator } from './pro/DemandDispatch'
+import { number as engNumber, planReservoir } from './pro/engineering'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import {
   SupKpi, SupSeg, SupAi, SupRole, usePerm, useSupToast, supStatusTag, supLoadColor, SUP_C,
@@ -43,6 +44,41 @@ export const SUP_DISP_ST = { draft: ['gray', '草稿·待审核'], issued: ['blu
 const DISP_LV = { draft: 3, issued: 2, executing: 2, rejected: 1 }
 const loadCls = v => v == null ? 'muted' : v > 100 ? 'danger' : v > 75 ? 'warn' : 'ok'
 const PRESS_MIN = 0.28
+const DISP_PLAN_CFG = { depth: 6, low: 1.8, high: 5.4, strength: 0.6 }
+const asPlanNum = value => engNumber(value) ?? engNumber(value?.value)
+const asPlanTs = value => {
+  const numeric = asPlanNum(value)
+  if (numeric != null) return numeric
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+const touPeriod = hour => {
+  if (hour >= 0 && hour < 8) return '谷电'
+  if ((hour >= 8 && hour < 12) || (hour >= 17 && hour < 21)) return '峰电'
+  return '平电'
+}
+const fmtHourSlot = (ts, fallbackHour) => {
+  if (ts == null) return `${String(fallbackHour).padStart(2, '0')}:00`
+  const dt = new Date(ts)
+  const pad = n => String(n).padStart(2, '0')
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:00`
+}
+const csvCell = value => {
+  const text = value == null ? '' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+const downloadCsv = (filename, headers, rows) => {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function EmergencyMapPanel({ em, rawPipes }) {
   const emMap = useSupMap3D({ zoom: 10 })
@@ -223,6 +259,73 @@ export default function Dispatch() {
     if (emergencyPlanId == null && em.plans?.length) setEmergencyPlanId(em.plans.at(0)?.id)
   }, [emergencyPlanId, em.plans])
 
+  const dispatchPlanInfo = useMemo(() => {
+    const hours = tsF.map(asPlanTs)
+    const validHours = hours.length === 24 && hours.every((ts, i) => ts != null && (i === 0 || ts - hours[i - 1] === 3600000))
+    if (!validHours || !cur) return null
+    const demand = (cur.forecast || []).map(asPlanNum)
+    const capacity = asPlanNum(cur.capH)
+    const volume = asPlanNum(cur.tankM3)
+    const initialPct = asPlanNum(cur.tank)
+    const plan = planReservoir({ demand, capacity, volume, initialPct, ...DISP_PLAN_CFG })
+    if (!plan) return null
+    const peakDemand = Math.max(...plan.rows.map(r => r.demand))
+    const peakSupply = Math.max(...plan.rows.map(r => r.supply))
+    const peakReductionPct = peakDemand > 0 ? (plan.peakReduction / peakDemand) * 100 : 0
+    let valleyStoreM3 = 0
+    let peakShaveM3 = 0
+    const rows = plan.rows.map((r, i) => {
+      const ts = hours[i]
+      const clockHour = ts != null ? new Date(ts).getHours() : r.hour
+      const period = touPeriod(clockHour)
+      const levelBefore = plan.levels[i]
+      const levelAfter = plan.levels[i + 1]
+      const levelDelta = levelAfter - levelBefore
+      if (period === '谷电') valleyStoreM3 += r.delta
+      if (period === '峰电') peakShaveM3 -= r.delta
+      return { ...r, ts, clockHour, period, levelBefore, levelAfter, levelDelta }
+    })
+    const ecoPlan = (ed?.plans || []).find(p => p.key === 'valley_eco')
+    const basePlan = (ed?.plans || []).find(p => p.key === 'baseline')
+    const ecoSavePct = engNumber(ecoPlan?.savePct)
+    const ecoSaveKwh = engNumber(basePlan?.totalKwh) != null && engNumber(ecoPlan?.totalKwh) != null
+      ? Math.max(0, Number(basePlan.totalKwh) - Number(ecoPlan.totalKwh))
+      : null
+    return {
+      plan,
+      rows,
+      peakDemand,
+      peakSupply,
+      peakReduction: plan.peakReduction,
+      peakReductionPct,
+      valleyStoreM3: Math.max(0, valleyStoreM3),
+      peakShaveM3: Math.max(0, peakShaveM3),
+      ecoSavePct,
+      ecoSaveKwh,
+    }
+  }, [cur, tsF, ed?.plans])
+
+  const exportDispatchCsv = () => {
+    if (!dispatchPlanInfo) { say('当前水厂缺少完整 24h 预测或液位参数，暂无法导出调度方案 CSV', true); return }
+    const headers = ['时段(0-23h)', '对应时刻', '电价时段(参考)', '逐时需水量(m³/h)', '优化供水量(m³/h)', '蓄放水变化(m³/h)', '清水池水位变化(m)', '小时末水位(m)', '清水池储量(m³)', '是否满足安全液位窗约束']
+    const rows = dispatchPlanInfo.rows.map(r => [
+      r.hour,
+      fmtHourSlot(r.ts, r.hour),
+      r.period,
+      r.demand.toFixed(1),
+      r.supply.toFixed(1),
+      r.delta.toFixed(1),
+      r.levelDelta.toFixed(3),
+      r.levelAfter.toFixed(3),
+      r.storage.toFixed(1),
+      r.unsafe ? '否(越限)' : '是',
+    ])
+    const day = new Date().toISOString().slice(0, 10)
+    const tag = String(cur?.code || cur?.name || 'plant').replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
+    downloadCsv(`dispatch_24h_plan_${tag}_${day}.csv`, headers, rows)
+    say(`已导出 ${cur?.name || '当前水厂'} 24h 调度方案 CSV（24 条逐时记录）`)
+  }
+
   const op = (s, i) => {
     if (drafted[i]) return <><HudTag c="green">已起草 · 待审核</HudTag><span className="sup-mute sup-ell" style={{ maxWidth: 160 }}>{drafted[i]}</span></>
     if (!caps.dispCreate) return <span className="sup-hint">当前角色（{perm.levelName || '--'}）不可起草，需区域级及以上</span>
@@ -327,10 +430,36 @@ export default function Dispatch() {
         </HudPanel>
       </> : <>
         <HudPanel title={rawMode === 'daily' ? '需水预测误差评估(S09) · 全域 24h 负荷' : '需水预测削峰填谷 · 清水池安全蓄水窗'}
-          icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px' }}>
-          {rawMode === 'daily'
-            ? <div className="sup-tb"><DataTable columns={evalCols} rows={(fcEval.records || []).slice(0, 12)} rowKey="id" /></div>
-            : (d ? <DemandDispatch plant={cur} timestamps={tsF} /> : loading(ov))}
+          icon="activity" style={{ gridColumn: 'span 2' }} bodyStyle={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}
+          ext={<button type="button" className="hud-btn sm" disabled={!dispatchPlanInfo} onClick={exportDispatchCsv}
+            title={dispatchPlanInfo ? `导出 ${cur?.name || '当前水厂'} 0~23h 质量守恒调度方案` : '缺少完整 24h 预测或液位参数'}>导出 24h 调度方案 CSV</button>}>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            {rawMode === 'daily'
+              ? <div className="sup-tb"><DataTable columns={evalCols} rows={(fcEval.records || []).slice(0, 12)} rowKey="id" /></div>
+              : (d ? <DemandDispatch plant={cur} timestamps={tsF} /> : loading(ov))}
+          </div>
+          {dispatchPlanInfo && <div style={{
+            flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 12px',
+            padding: '6px 10px', borderRadius: 7, fontSize: 11.5, lineHeight: 1.45,
+            border: dispatchPlanInfo.plan.violations ? '1px solid rgba(251,191,36,.48)' : '1px solid rgba(45,212,191,.42)',
+            background: dispatchPlanInfo.plan.violations ? 'linear-gradient(90deg, rgba(113,80,15,.22), rgba(8,27,50,.72))' : 'linear-gradient(90deg, rgba(13,75,77,.32), rgba(8,27,50,.72))',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <HudTag c={dispatchPlanInfo.plan.violations ? 'yellow' : 'green'}>
+                {dispatchPlanInfo.plan.violations ? `安全窗越限 ${dispatchPlanInfo.plan.violations} 时点` : '安全液位窗全满足(1.8–5.4m)'}
+              </HudTag>
+              <span>本轮削峰量 <b className="num" style={{ color: SUP_C.aqua, fontSize: 13 }}>{fmt(dispatchPlanInfo.peakReduction, 1)} m³/h</b>
+                <small style={{ color: '#94b2d0', marginLeft: 4 }}>（降幅 {fmt(dispatchPlanInfo.peakReductionPct, 1)}% · 峰需 {fmt(dispatchPlanInfo.peakDemand, 0)} → 优化 {fmt(dispatchPlanInfo.peakSupply, 0)}）</small>
+              </span>
+            </div>
+            <div style={{ color: '#cbd5e1' }}>
+              <b style={{ color: SUP_C.warn }}>峰谷平套利/节能提示：</b>
+              <span>谷电(00–07时)预蓄 <b className="num" style={{ color: SUP_C.primary }}>{fmt(dispatchPlanInfo.valleyStoreM3, 0)} m³</b>，峰电(08–11/17–20时)放水削峰 <b className="num" style={{ color: SUP_C.ok }}>{fmt(dispatchPlanInfo.peakShaveM3, 0)} m³</b></span>
+              {dispatchPlanInfo.ecoSavePct != null
+                ? <span> · 峰谷错峰预计节电 <b className="num" style={{ color: SUP_C.ok }}>{fmt(dispatchPlanInfo.ecoSavePct, 1)}%</b>{dispatchPlanInfo.ecoSaveKwh != null ? `（约 ${fmt(dispatchPlanInfo.ecoSaveKwh, 0)} kWh/d）` : ''}</span>
+                : <span> · 建议谷段满蓄、峰段降频错峰套利</span>}
+            </div>
+          </div>}
         </HudPanel>
 
         <HudPanel title="多方案压力与电耗对比(S09)" icon="layers" ext={<SupRole perm={perm} />}>
