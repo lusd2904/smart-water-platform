@@ -1,8 +1,224 @@
 // 管网一张图辅助面板与弹窗组件（N01-N08、X35、X38、X39）
 import React, { useMemo } from 'react'
 import { fmt } from '../../../components/ui'
-import { HudKv, HudTag, HudAlertList, HudChart, HudRankBar, Icon } from '../../../components/hud'
+import { HudKv, HudTag, HudAlertList, HudChart, HudRankBar, HudDeepLink, Icon } from '../../../components/hud'
 import { CaliberNote, KIND_NET } from '../common'
+import { MANHOLE_STATUS } from '../geo3d'
+
+export const RISK_FILTER_OPTS = [
+  ['all', '全部'],
+  ['high', '高风险'],
+  ['defect', '病害隐患'],
+  ['normal', '低中风险'],
+]
+
+export const isHighRiskOrDefectSeg = seg => {
+  if (!seg) return false
+  const risk = Number(seg.risk)
+  const cctv = Number(seg.cctvGrade)
+  const silt = Number(seg.siltRatio)
+  return (Number.isFinite(risk) && risk >= 70)
+    || (Number.isFinite(cctv) && cctv >= 3)
+    || (Number.isFinite(silt) && silt >= 20)
+    || Boolean(seg.defect)
+    || Boolean(seg.typeLabel)
+    || seg.riGrade === 'III'
+    || seg.riGrade === 'IV'
+}
+
+export const segRiskGrade = seg => {
+  const risk = Number(seg?.risk)
+  const cctv = Number(seg?.cctvGrade)
+  const silt = Number(seg?.siltRatio)
+  if ((Number.isFinite(risk) && risk >= 85) || (Number.isFinite(cctv) && cctv >= 4) || seg?.riGrade === 'IV') {
+    return { key: 'high', label: '高风险', tag: 'red' }
+  }
+  if ((Number.isFinite(risk) && risk >= 70) || (Number.isFinite(cctv) && cctv >= 3) || (Number.isFinite(silt) && silt >= 20) || Boolean(seg?.defect) || Boolean(seg?.typeLabel) || seg?.riGrade === 'III') {
+    return { key: 'defect', label: '病害隐患', tag: 'orange' }
+  }
+  if (Number.isFinite(risk) && risk >= 40) return { key: 'medium', label: '中风险', tag: 'yellow' }
+  if (Number.isFinite(risk)) return { key: 'low', label: '低风险', tag: 'green' }
+  return { key: 'unknown', label: '--', tag: 'gray' }
+}
+
+export const matchesSegRiskFilter = (seg, filterKey) => {
+  if (filterKey === 'all') return true
+  if (filterKey === 'high') return segRiskGrade(seg).key === 'high'
+  if (filterKey === 'defect') return isHighRiskOrDefectSeg(seg)
+  if (filterKey === 'normal') return !isHighRiskOrDefectSeg(seg)
+  return true
+}
+
+export const matchesSegQuery = (seg, query, zoneMap) => {
+  const q = String(query || '').trim().toLowerCase()
+  if (!q) return true
+  const zone = zoneMap?.get(String(seg.zoneId))
+  const zoneName = zone?.zone || zone?.name || ''
+  const kindName = KIND_NET[seg.kind] || seg.kind || ''
+  const dia = Number(seg.diameter)
+  const haystack = [
+    seg.code, seg.road, seg.name, seg.material, seg.defect, seg.kind, kindName,
+    zoneName, Number.isFinite(dia) && dia > 0 ? `dn${dia} ${dia}` : '',
+  ].filter(Boolean).join(' ').toLowerCase()
+  const tokens = q.split(/\s+/).filter(Boolean)
+  return tokens.every(tok => {
+    const geMatch = tok.match(/^(?:dn)?(?:>=|≥)(\d+)$/)
+    if (geMatch) return Number.isFinite(dia) && dia >= Number(geMatch[1])
+    const leMatch = tok.match(/^(?:dn)?(?:<=|≤)(\d+)$/)
+    if (leMatch) return Number.isFinite(dia) && dia <= Number(leMatch[1])
+    return haystack.includes(tok)
+  })
+}
+
+export function buildPipeWorkParams(seg = {}, extra = {}) {
+  const grade = segRiskGrade(seg)
+  const pipeName = [seg.code, seg.road, seg.diameter ? `DN${seg.diameter}` : ''].filter(Boolean).join(' · ')
+  const defectDesc = extra.defect || seg.defect || seg.typeLabel
+    || (Number(seg.cctvGrade) >= 3 ? `CCTV ${seg.cctvGrade}级` : '')
+    || (Number(seg.siltRatio) >= 20 ? `淤积 ${fmt(seg.siltRatio, 0)}%` : '')
+  return {
+    tab: 'todo',
+    sector: 'drainage',
+    plantId: seg.plantId,
+    segmentId: seg.id || seg.segmentId,
+    pipeCode: seg.code,
+    pipeName: pipeName || undefined,
+    road: seg.road,
+    diameter: seg.diameter,
+    risk: seg.risk != null && Number.isFinite(Number(seg.risk)) ? Math.round(Number(seg.risk)) : undefined,
+    riskLevel: grade.label !== '--' ? grade.label : undefined,
+    defect: defectDesc || undefined,
+    kw: seg.code || seg.road,
+    ...extra,
+  }
+}
+
+export function PipeWorkLink({ seg, extra, label = '派单/查单' }) {
+  return <HudDeepLink inline to="/biz/work" params={buildPipeWorkParams(seg, extra)} style={{ fontSize: 11 }}>{label}</HudDeepLink>
+}
+
+export const csvCell = value => {
+  if (value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value))) return '--'
+  const text = String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+const csvNum = (value, digits = 2, { positiveOnly = false } = {}) => {
+  if (value == null || typeof value === 'boolean' || value === '') return '--'
+  const n = Number(value)
+  if (!Number.isFinite(n) || (positiveOnly && n <= 0)) return '--'
+  return digits === 0 ? String(Math.round(n)) : n.toFixed(digits)
+}
+
+const pickFiniteNum = (obj, keys) => {
+  if (!obj) return null
+  for (const k of keys) {
+    const v = obj[k]
+    if (v != null && typeof v !== 'boolean' && v !== '' && Number.isFinite(Number(v))) return Number(v)
+  }
+  return null
+}
+
+export function exportNetworkInventoryCsv({ segments = [], manholes = [], allManholes = [], zoneMap = new Map(), sensorList = [] }) {
+  const manholeById = new Map()
+  for (const m of [...allManholes, ...manholes]) {
+    if (m?.id != null && !manholeById.has(String(m.id))) manholeById.set(String(m.id), m)
+  }
+  const sensorBySegId = new Map()
+  const sensorByMhId = new Map()
+  for (const s of sensorList) {
+    if (s?.segmentId != null && !sensorBySegId.has(String(s.segmentId))) sensorBySegId.set(String(s.segmentId), s)
+    if (s?.manholeId != null && !sensorByMhId.has(String(s.manholeId))) sensorByMhId.set(String(s.manholeId), s)
+  }
+
+  const headers = ['类型', '管段/检查井编号', '所属片区', '管网分类', '道路/位置', '管径(mm)', '管长(m)', '材质', '埋深(m)', '高程(m)', '水位(m)', '充满度(%)', '风险评分', '风险等级', '健康状态']
+  const rows = []
+
+  for (const s of segments) {
+    const zone = zoneMap.get(String(s.zoneId))
+    const zoneName = zone?.zone || zone?.name || (s.zoneId ? `片区#${s.zoneId}` : '--')
+    const upMh = s.upId != null ? manholeById.get(String(s.upId)) : null
+    const downMh = s.downId != null ? manholeById.get(String(s.downId)) : null
+    const depths = [s.depthM, s.depth, upMh?.depth, downMh?.depth].map(Number).filter(v => Number.isFinite(v) && v > 0)
+    const depthVal = depths.length ? depths.reduce((a, b) => a + b, 0) / depths.length : null
+    const elevs = [s.groundElevation, s.groundEl, upMh?.groundEl, downMh?.groundEl].map(Number).filter(v => Number.isFinite(v))
+    const elevVal = elevs.length ? elevs.reduce((a, b) => a + b, 0) / elevs.length : null
+    const sensor = s.id != null ? sensorBySegId.get(String(s.id)) : null
+    const waterVal = pickFiniteNum(s, ['waterLevel', 'waterEl']) ?? pickFiniteNum(sensor?.metrics, ['waterLevelM', 'waterEl', 'levelM', 'level'])
+    const fullnessVal = pickFiniteNum(s, ['fullnessPct'])
+      ?? pickFiniteNum(sensor?.metrics, ['fullnessPct'])
+      ?? (pickFiniteNum(sensor?.metrics, ['fullness']) != null ? pickFiniteNum(sensor?.metrics, ['fullness']) * 100 : null)
+    const grade = segRiskGrade(s)
+    const healthParts = []
+    if (Number(s.cctvGrade) > 0) healthParts.push(`CCTV ${s.cctvGrade}级`)
+    if (s.defect) healthParts.push(s.defect)
+    if (Number(s.siltRatio) > 0) healthParts.push(`淤积${Math.round(Number(s.siltRatio))}%`)
+    if (zone?.grade) healthParts.push(`片区${zone.grade}级`)
+    if (!healthParts.length && Number.isFinite(Number(s.risk))) {
+      healthParts.push(Number(s.risk) >= 70 ? '隐患待查' : '运行正常')
+    }
+    rows.push([
+      '管段',
+      s.code || '--',
+      zoneName,
+      KIND_NET[s.kind] ? `${KIND_NET[s.kind]}管` : (s.kind || '--'),
+      s.road || '--',
+      csvNum(s.diameter, 0, { positiveOnly: true }),
+      csvNum(s.length, 1, { positiveOnly: true }),
+      s.material || '--',
+      csvNum(depthVal, 2, { positiveOnly: true }),
+      csvNum(elevVal, 2),
+      csvNum(waterVal, 2),
+      csvNum(fullnessVal, 0),
+      csvNum(s.risk, 0),
+      grade.label,
+      healthParts.length ? healthParts.join(' / ') : '--',
+    ])
+  }
+
+  for (const m of manholes) {
+    const zone = zoneMap.get(String(m.zoneId))
+    const zoneName = zone?.zone || zone?.name || (m.zoneId ? `片区#${m.zoneId}` : '--')
+    const sensor = m.id != null ? sensorByMhId.get(String(m.id)) : null
+    const waterVal = pickFiniteNum(m, ['waterLevel', 'waterEl']) ?? pickFiniteNum(sensor?.metrics, ['waterLevelM', 'waterEl', 'levelM', 'level'])
+    const fullnessVal = pickFiniteNum(m, ['fullnessPct'])
+      ?? pickFiniteNum(sensor?.metrics, ['fullnessPct'])
+      ?? (pickFiniteNum(sensor?.metrics, ['fullness']) != null ? pickFiniteNum(sensor?.metrics, ['fullness']) * 100 : null)
+    const mhRisk = m.status === 'missing_cover' || m.status === 'damaged' ? '高风险' : m.status === 'silted' ? '病害隐患' : m.status === 'normal' ? '低风险' : '--'
+    const mhStatusText = MANHOLE_STATUS[m.status] || m.status || '--'
+    const healthText = zone?.grade && mhStatusText !== '--' ? `${mhStatusText} / 片区${zone.grade}级` : mhStatusText
+    rows.push([
+      '检查井',
+      m.code || '--',
+      zoneName,
+      KIND_NET[m.kind] ? `${KIND_NET[m.kind]}井` : (m.kind || '--'),
+      m.road || '--',
+      '--',
+      '--',
+      m.material || '--',
+      csvNum(m.depth, 2, { positiveOnly: true }),
+      csvNum(m.groundEl, 2),
+      csvNum(waterVal, 2),
+      csvNum(fullnessVal, 0),
+      '--',
+      mhRisk,
+      healthText,
+    ])
+  }
+
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const day = new Date().toISOString().slice(0, 10)
+  link.href = url
+  link.download = `排水管网及检查井清单_${day}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return { segmentCount: segments.length, manholeCount: manholes.length, totalCount: rows.length }
+}
 
 const RI_TAG = { IV: 'red', III: 'orange', II: 'yellow', I: 'green' }
 const CC_TAG = { 待整改: 'red', 整改中: 'orange', 已销号: 'green' }
@@ -50,21 +266,21 @@ export function NetTopDetail({ tab, analysis, diagnose, onFocusSeg, onFocusPoint
         tag: <HudTag c={RI_TAG[s.riGrade] || 'gray'}>RI {s.ri}</HudTag>,
         title: `${s.code} · ${s.road} · ${s.defectCode || ''}${s.defect || ''} · MI ${s.mi}(${s.miGrade})`,
         time: `DN${s.diameter}`,
-      }))} onItem={a => onFocusSeg?.(a.s)} empty="暂无缺陷管段" />
+      }))} onItem={a => onFocusSeg?.(a.s)} act={a => isHighRiskOrDefectSeg(a.s) ? <PipeWorkLink seg={a.s} label="派单" /> : null} empty="暂无缺陷管段" />
     </div>
   }
   if (tab === 'diag') {
     if (!diagnose) return <div className="hud-skel" style={{ height: 150 }} />
     return <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div className="drh-bar" style={{ marginBottom: 2 }}>
-        {(diagnose.byType || []).map(x => <HudTag key={x.type} c={x.count > 0 ? 'orange' : 'gray'}>{x.label} {x.count}</HudTag>)}
+        {(diagnose.byType || []).map(x => <HudTag key={x.type} c={x.count > 0 ? 'orange' : 'gray'} style={{ fontVariantNumeric: 'tabular-nums' }}>{x.label} {x.count}</HudTag>)}
       </div>
       <HudAlertList items={(diagnose.items || []).slice(0, 20).map((it, idx) => ({
         id: `${it.segmentId}-${it.type}-${idx}`, it, lv: it.type === 'flow_anomaly' || it.type === 'reverse_slope' ? 1 : 2,
         tag: <HudTag c={it.type === 'loop_ring' ? 'cyan' : 'orange'}>{it.typeLabel}</HudTag>,
         title: `${it.code} · ${it.road} · ${it.detail}`,
         time: `DN${it.diameter}`,
-      }))} onItem={a => onFocusSeg?.(a.it)} empty="暂无结构诊断异常" />
+      }))} onItem={a => onFocusSeg?.(a.it)} act={a => <PipeWorkLink seg={a.it} extra={{ defect: `${a.it.typeLabel}${a.it.detail ? '：' + a.it.detail : ''}` }} label="派单" />} empty="暂无结构诊断异常" />
     </div>
   }
   if (tab === 'press') {
@@ -141,7 +357,12 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
           id: x.id, x, lv: x.status === '待整改' ? 1 : x.status === '整改中' ? 2 : 4,
           tag: <HudTag c={CC_TAG[x.status] || 'gray'}>{x.status}</HudTag>,
           title: `${x.code} · ${x.road} · ${x.kind}（${x.trigger}）`,
-        }))} onItem={a => onFocusPoint?.(a.x.lng, a.x.lat)} empty="暂无混错接记录" />
+        }))} onItem={a => onFocusPoint?.(a.x.lng, a.x.lat)} act={a => a.x.status !== '已销号' ? <HudDeepLink inline to="/biz/work" params={{
+          tab: 'todo', sector: 'drainage', plantId: a.x.plantId, pipeCode: a.x.code,
+          pipeName: [a.x.code, a.x.road].filter(Boolean).join(' · '), road: a.x.road,
+          riskLevel: a.x.status === '待整改' ? '高风险' : '病害隐患',
+          defect: `${a.x.kind || '混错接'}${a.x.trigger ? '（' + a.x.trigger + '）' : ''}`, kw: a.x.code,
+        }} style={{ fontSize: 11 }}>派单</HudDeepLink> : null} empty="暂无混错接记录" />
       </div>
     </>
   }
@@ -155,10 +376,10 @@ export function NetBottomAnalysis({ tab, analysis, onFocusZone, onFocusPoint, on
       <div className="drh-scroll">
         <HudAlertList items={siltItems.map(s => ({
           id: s.id, s, lv: s.siltRatio >= 35 ? 1 : 2,
-          tag: <HudTag c={s.siltRatio >= 35 ? 'red' : 'orange'}>淤积 {fmt(s.siltRatio, 0)}%</HudTag>,
+          tag: <HudTag c={s.siltRatio >= 35 ? 'red' : 'orange'} style={{ fontVariantNumeric: 'tabular-nums' }}>淤积 {fmt(s.siltRatio, 0)}%</HudTag>,
           title: `${s.code} · ${s.road} · ${KIND_NET[s.kind] || s.kind} DN${s.diameter} · 淤厚 ${fmt(s.siltMm, 0)}mm`,
           time: `${s.flowVelMs}m/s`,
-        }))} onItem={a => onFocusSeg?.(a.s)} empty="暂无高淤积管段" />
+        }))} onItem={a => onFocusSeg?.(a.s)} act={a => <PipeWorkLink seg={a.s} extra={{ defect: `淤积 ${fmt(a.s.siltRatio, 0)}%` }} label="派单" />} empty="暂无高淤积管段" />
       </div>
     </>
   }
@@ -175,7 +396,7 @@ export function NetSensorPanel({ sensors, sensorKind, setSensorKind, onSelectSen
     <div className="dr2-tabs">
       {[['all', '全部'], ['cover', `井盖 ${sum.cover?.alarm || 0}/${sum.cover?.total || 0}`],
         ['gas', `气体 ${sum.gas?.alarm || 0}/${sum.gas?.total || 0}`], ['quality', `水质 ${sum.quality?.alarm || 0}/${sum.quality?.total || 0}`]].map(([k, t]) =>
-        <span key={k} className={'dr2-tab' + (sensorKind === k ? ' on' : '')} onClick={() => setSensorKind(k)}>{t}</span>)}
+        <span key={k} className={'dr2-tab num' + (sensorKind === k ? ' on' : '')} onClick={() => setSensorKind(k)}>{t}</span>)}
     </div>
     {sensorKind === 'gas' && <CaliberNote text={sensors.gasThresholdNote} style={{ marginBottom: 6 }} />}
     <div className="drh-scroll">
@@ -194,7 +415,11 @@ export function NetSensorPanel({ sensors, sensorKind, setSensorKind, onSelectSen
           title: `${s.name} · ${desc}`,
           time: s.alarm ? '告警' : s.online ? '在线' : '离线',
         }
-      })} onItem={a => { onFocusPoint?.(a.s.lng, a.s.lat); onSelectSensor?.(a.s) }} empty="暂无管网感知节点" />
+      })} onItem={a => { onFocusPoint?.(a.s.lng, a.s.lat); onSelectSensor?.(a.s) }} act={a => a.s.alarm ? <HudDeepLink inline to="/biz/work" params={{
+        tab: 'alarm', sector: 'drainage', plantId: a.s.plantId, segmentId: a.s.segmentId,
+        pipeCode: a.s.code, pipeName: a.s.name, road: a.s.road, riskLevel: '高风险',
+        defect: a.s.alarmReason || a.s.subKind, kw: a.s.name,
+      }} style={{ fontSize: 11 }}>处置</HudDeepLink> : null} empty="暂无管网感知节点" />
     </div>
   </>
 }

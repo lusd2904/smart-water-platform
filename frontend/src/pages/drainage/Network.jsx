@@ -14,7 +14,11 @@ import { useStormSim } from '../../components/twin3d/stormSim'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, startFlow, bindInteraction, setData, setVisible, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useManholes, drainageLod, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter, minDiaOf } from './geo3d'
-import { NetTopDetail, NetBottomAnalysis, NetSensorPanel, NetHealthChart, QualityNodePopup } from './network/NetPanels'
+import {
+  NetTopDetail, NetBottomAnalysis, NetSensorPanel, NetHealthChart, QualityNodePopup,
+  RISK_FILTER_OPTS, isHighRiskOrDefectSeg, segRiskGrade, matchesSegRiskFilter, matchesSegQuery,
+  PipeWorkLink, exportNetworkInventoryCsv,
+} from './network/NetPanels'
 import './drainage.css'
 import './drainage-hud.css'
 import { useT29N01NetLines, t29n01LinesToFC, t29n01ManholesToFC, addT29N01DirectionLayer, t29n01Width, t29n01Color } from './network/drainageNetLayers'
@@ -176,7 +180,11 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const [sel, setSel] = useState(null)
   const [selSensor, setSelSensor] = useState(null)
   const [riskPage, setRiskPage] = useState(1)
-  const risk = useApi(() => api.segments({ sort: 'risk', page: riskPage, size: 7 }), [riskPage])
+  const [riskFilter, setRiskFilter] = useState('all') // all | high | defect | normal
+  const [segQuery, setSegQuery] = useState('')
+  const risk = useApi(() => api.segments({ sort: 'risk', page: 1, size: 500 }), [])
+  const manholesAll = useApi(() => api.manholes({ page: 1, size: 500 }), [])
+  const zonesAll = useApi(() => api.zones({ page: 1, size: 200 }), [])
 
   const [leftTopTab, setLeftTopTab] = useState('struct') // struct | cctv | diag | press
   const [chartTab, setChartTab] = useState('len')
@@ -521,20 +529,164 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     </HudPanel>
   </>
 
-  const riskItems = risk.data ? risk.data.list.map((s, i) => ({
+  const zoneMap = useMemo(() => {
+    const map = new Map()
+    ;(zonesAll.data?.list || []).forEach(z => map.set(String(z.id), z))
+    ;(hd?.zones || []).forEach(z => {
+      const prev = map.get(String(z.zoneId)) || {}
+      map.set(String(z.zoneId), { ...prev, ...z })
+    })
+    return map
+  }, [zonesAll.data, hd])
+
+  const allManholes = useMemo(() => {
+    const map = new Map()
+    const push = item => {
+      if (!item || item.id == null) return
+      const key = String(item.id)
+      const prev = map.get(key)
+      map.set(key, prev ? { ...item, ...prev } : item)
+    }
+    ;(manholesAll.data?.list || []).forEach(push)
+    ;(mhList || []).forEach(([id, code, kind, lng, lat, status, depth]) => push({ id, code, kind, lng, lat, status, depth }))
+    if (!map.size) (geo?.manholes || []).forEach(push)
+    return [...map.values()]
+  }, [manholesAll.data, mhList, geo?.manholes])
+
+  const segPool = risk.data?.list || []
+  const kwFilteredSegs = useMemo(
+    () => segPool.filter(s => matchesSegQuery(s, segQuery, zoneMap)),
+    [segPool, segQuery, zoneMap],
+  )
+  const riskCounts = useMemo(() => {
+    let high = 0, defect = 0, normal = 0
+    for (const s of kwFilteredSegs) {
+      if (segRiskGrade(s).key === 'high') high++
+      if (isHighRiskOrDefectSeg(s)) defect++
+      else normal++
+    }
+    return { all: kwFilteredSegs.length, high, defect, normal }
+  }, [kwFilteredSegs])
+
+  const filteredSegs = useMemo(
+    () => kwFilteredSegs.filter(s => matchesSegRiskFilter(s, riskFilter)),
+    [kwFilteredSegs, riskFilter],
+  )
+  const filteredSummary = useMemo(() => {
+    let highCount = 0, defectCount = 0, lenM = 0, riskSum = 0, riskN = 0
+    for (const s of filteredSegs) {
+      if (segRiskGrade(s).key === 'high') highCount++
+      if (isHighRiskOrDefectSeg(s)) defectCount++
+      if (Number.isFinite(Number(s.length))) lenM += Number(s.length)
+      if (s.risk != null && Number.isFinite(Number(s.risk))) { riskSum += Number(s.risk); riskN++ }
+    }
+    return {
+      count: filteredSegs.length,
+      highCount,
+      defectCount,
+      lengthKm: lenM / 1000,
+      avgRisk: riskN ? riskSum / riskN : null,
+    }
+  }, [filteredSegs])
+
+  const filteredManholes = useMemo(() => {
+    const q = segQuery.trim().toLowerCase()
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : []
+    return allManholes.filter(m => {
+      if (riskFilter === 'high' && m.status !== 'missing_cover' && m.status !== 'damaged') return false
+      if (riskFilter === 'defect' && (!m.status || m.status === 'normal')) return false
+      if (riskFilter === 'normal' && m.status && m.status !== 'normal') return false
+      if (!tokens.length) return true
+      const zone = zoneMap.get(String(m.zoneId))
+      const zoneName = zone?.zone || zone?.name || ''
+      const haystack = [m.code, m.road, m.material, m.kind, KIND_NET[m.kind], zoneName, MANHOLE_STATUS[m.status]].filter(Boolean).join(' ').toLowerCase()
+      return tokens.every(tok => haystack.includes(tok))
+    })
+  }, [allManholes, segQuery, riskFilter, zoneMap])
+
+  const RISK_PAGE_SIZE = 7
+  const totalPages = Math.max(1, Math.ceil(filteredSegs.length / RISK_PAGE_SIZE))
+  const safeRiskPage = Math.min(riskPage, totalPages)
+  const pagedRiskSegs = filteredSegs.slice((safeRiskPage - 1) * RISK_PAGE_SIZE, safeRiskPage * RISK_PAGE_SIZE)
+
+  const handleExportCsv = () => {
+    if (!filteredSegs.length && !filteredManholes.length) return
+    const res = exportNetworkInventoryCsv({
+      segments: filteredSegs,
+      manholes: filteredManholes,
+      allManholes,
+      zoneMap,
+      sensorList: sensors.data?.items || [],
+    })
+    const filterTag = riskFilter !== 'all' || segQuery.trim() ? '（当前筛选）' : ''
+    say(`已导出 ${res.segmentCount} 段管段、${res.manholeCount} 座检查井清单 CSV${filterTag}`)
+  }
+
+  const riskItems = risk.data ? pagedRiskSegs.map((s, i) => ({
     id: s.id, lv: s.risk >= 85 ? 1 : s.risk >= 70 ? 2 : 3, tag: riskTag(s.risk), s,
-    title: `${(riskPage - 1) * 7 + i + 1}. ${s.code} · ${s.road} · ${KIND_NET[s.kind]}管 DN${s.diameter} · CCTV ${s.cctvGrade}级`,
+    title: `${(safeRiskPage - 1) * RISK_PAGE_SIZE + i + 1}. ${s.code} · ${s.road} · ${KIND_NET[s.kind]}管 DN${s.diameter} · CCTV ${s.cctvGrade}级`,
     time: `淤积 ${fmt(s.siltRatio, 0)}%`,
   })) : null
 
   const right = <>
     <StormSimLinkageCard storm={storm} />
-    <HudPanel title={{ top: '高风险管段 Top', plan: '修复计划生成', sensors: '井盖 · 气体 · 水质节点' }[rightTab]}
+    <HudPanel title={{ top: '风险管段与清单', plan: '修复计划生成', sensors: '井盖 · 气体 · 水质节点' }[rightTab]}
       icon={rightTab === 'sensors' ? 'flask' : rightTab === 'plan' ? 'wrench' : 'alert'}
       ext={<HudSeg items={[{ k: 'top', t: '风险' }, { k: 'plan', t: '计划' }, { k: 'sensors', t: '感知' }]} value={rightTab} onChange={setRightTab} />} flex={1.15}>
       {rightTab === 'top' && <>
-        <div className="drh-scroll"><HudAlertList items={riskItems} onItem={a => focusSeg(a.s)} empty="暂无风险管段" /></div>
-        {risk.data && <MiniPager page={riskPage} size={7} total={risk.data.total} onChange={setRiskPage} />}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="search"
+              className="drh-ipt"
+              style={{ flex: 1, minWidth: 0, width: 'auto', height: 26, fontSize: 11.5 }}
+              aria-label="按管段名称、编号、片区或管径搜索"
+              value={segQuery}
+              onChange={e => { setSegQuery(e.target.value); setRiskPage(1) }}
+              placeholder="搜编号/道路/片区/管径(如DN800)…"
+            />
+            <button
+              type="button"
+              className="hud-btn sm"
+              style={{ flex: 'none', height: 26, padding: '0 8px', fontSize: 11 }}
+              disabled={!filteredSegs.length && !filteredManholes.length}
+              onClick={handleExportCsv}
+              title="导出管网/检查井 UTF-8 BOM CSV 清单"
+            >
+              <Icon n="file" s={12} />导出 CSV
+            </button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="管网风险分级快筛">
+            {RISK_FILTER_OPTS.map(([k, lbl]) => {
+              const on = riskFilter === k
+              return <button key={k} type="button" onClick={() => { setRiskFilter(k); setRiskPage(1) }} aria-pressed={on}
+                className={'dr2-tab num' + (on ? ' on' : '')} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {lbl}({riskCounts[k] ?? 0})
+              </button>
+            })}
+            {(riskFilter !== 'all' || segQuery.trim()) && (
+              <button type="button" className="dr2-tab" onClick={() => { setRiskFilter('all'); setSegQuery(''); setRiskPage(1) }}>重置</button>
+            )}
+          </div>
+          <div style={{
+            display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '2px 8px',
+            padding: '4px 8px', borderRadius: 6, background: 'rgba(6, 16, 32, 0.56)',
+            border: '1px solid rgba(148, 195, 240, 0.16)', fontSize: 11, color: '#9dbad6',
+          }}>
+            <span>命中 <b className="num t-cyan" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(filteredSummary.count, 0)}</b> 段</span>
+            <span>高危/病害 <b className="num" style={{ color: 'var(--hud-orange)', fontVariantNumeric: 'tabular-nums' }}>{fmt(filteredSummary.highCount, 0)}/{fmt(filteredSummary.defectCount, 0)}</b></span>
+            <span>管长 <b className="num" style={{ color: '#e2effc', fontVariantNumeric: 'tabular-nums' }}>{fmt(filteredSummary.lengthKm, 2)}</b> km</span>
+          </div>
+        </div>
+        <div className="drh-scroll">
+          <HudAlertList
+            items={riskItems}
+            onItem={a => focusSeg(a.s)}
+            act={a => isHighRiskOrDefectSeg(a.s) ? <PipeWorkLink seg={a.s} label="派单" /> : null}
+            empty={riskFilter !== 'all' || segQuery.trim() ? '当前筛选条件下暂无匹配管段' : '暂无风险管段'}
+          />
+        </div>
+        {risk.data && <MiniPager page={safeRiskPage} size={RISK_PAGE_SIZE} total={filteredSegs.length} onChange={setRiskPage} />}
       </>}
       {rightTab === 'plan' && <>
         {rep.data && <div style={{ flex: 'none', marginBottom: 8 }}>
@@ -549,11 +701,12 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
           {zoneSel && <span className="hud-chip" onClick={() => { setZoneSel(null); setRepPage(1) }}>片区 {zoneSel.zone} <Icon n="x" s={11} /></span>}
         </div>
         <div className="drh-scroll">
-          {repList.map(s => <div key={s.id} className="dr-chk">
+          {repList.map(s => <div key={s.id} className="dr-chk" style={{ gridTemplateColumns: '18px 30px 1fr auto auto' }}>
             <input type="checkbox" checked={!!checked[s.id]} onChange={e => setChecked(c => ({ ...c, [s.id]: e.target.checked }))} />
             <HudTag c={PR_C[s.priority] || 'gray'}>{s.priority}</HudTag>
             <div className="m" style={{ cursor: 'pointer' }} onClick={() => focusSeg(s)}><b>{s.code} · {s.road} · DN{s.diameter}</b><span>CCTV {s.cctvGrade}级 · {s.method}</span></div>
-            <span className="cost num">{fmt(s.cost, 1)}万</span></div>)}
+            <span className="cost num" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(s.cost, 1)}万</span>
+            <PipeWorkLink seg={s} extra={{ defect: `CCTV ${s.cctvGrade}级 · ${s.method}` }} label="派单" /></div>)}
         </div>
         {rep.data && <MiniPager page={repPage} size={6} total={rep.data.total} onChange={setRepPage} />}
         <div className="drh-bar" style={{ marginTop: 6, marginBottom: 0 }}>
@@ -566,7 +719,8 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
       </>}
       {rightTab === 'sensors' && <NetSensorPanel sensors={sensors.data} sensorKind={sensorKind} setSensorKind={setSensorKind} onSelectSensor={setSelSensor} onFocusPoint={focusPoint} />}
     </HudPanel>
-    <HudPanel title="上下游追溯到户与指纹匹配（N08·X39）" icon="route" ext={sg && riskTag(sg.risk)} flex={1}>
+    <HudPanel title="上下游追溯到户与指纹匹配（N08·X39）" icon="route"
+      ext={sg && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{riskTag(sg.risk)}<PipeWorkLink seg={sg} label={isHighRiskOrDefectSeg(sg) ? '病害派单/查单' : '工单查单'} /></span>} flex={1}>
       {!sel && <div className="hud-empty">点击地图管段或上方高风险段，追溯至排水户与排口</div>}
       {sel && !t && !sel.err && <div className="hud-skel" style={{ height: 150 }} />}
       {sel?.err && <div className="hud-empty">{sel.err}</div>}
