@@ -1,11 +1,11 @@
 // T22-2 安全应急：隐患排查治理（厂站隐患 / 集团督办两条闭环）、有限空间/危险作业票、危化品台账（盘点）、应急预案库（含演练）、堤防险情（上报 / 处置 / 销号）
 // 来源：驾驶舱 污水厂 › 安全应急、集团 › 安全监管、水利 › 堤防河湖 的台账与办理部分；驾驶舱侧保留态势、气体监测与指挥类操作
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { http } from '../../api'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, askText, fmtN, fmtT, today, BizIcon } from './kit'
+  Input, Area, Select, PlantSelect, Search, Check, BizChart, askText, fmtN, fmtT, today, BizIcon } from './kit'
 import { T29B5_NOT_FOUND, t29b5FindLeveeHazard } from './t29b5DeepLinks'
 import './t29b5-deep-link.css'
 
@@ -34,8 +34,13 @@ export default function Safety({ sub }) {
 
 const srcTabs = [{ k: 'plant', n: '厂站隐患' }, { k: 'group', n: '集团督办' }]
 const levelColor = { 重大: 'red', 较大: 'orange', 一般: 'blue' }
+const levelBarColor = { 重大: '#ef4444', 较大: '#f59e0b', 一般: '#1677ff' }
 const hzColor = { 待整改: 'red', 整改中: 'orange', 已整改: 'purple', 待验收: 'purple', 已验收: 'green', 已闭环: 'green' }
 const fmtD = t => (t ? fmtT(t).slice(0, 10) : '--')
+const hoursLeft = t => {
+  const left = t ? new Date(t).getTime() - Date.now() : NaN
+  return Number.isFinite(left) ? left / 3600000 : NaN
+}
 const deadlineLeft = t => {
   const left = t ? new Date(t).getTime() - Date.now() : NaN
   if (!Number.isFinite(left)) return '期限待确认'
@@ -44,7 +49,7 @@ const deadlineLeft = t => {
   return left < 0 ? `已超期 ${duration}` : `剩余 ${duration}`
 }
 
-// ---------------------------------------------------------------- 隐患排查治理
+// ---------------------------------------------------------------- 隐患排查治理（双重预防机制）
 function Hazards() {
   const [qs, setQs] = useQS()
   const src = qs('src') === 'group' ? 'group' : 'plant'
@@ -56,17 +61,123 @@ function Hazards() {
   const pick = p => { setPage(1); setQs(p) }
   const toggle = v => pick({ status: status === v ? '' : v })
   const reload = () => { st.reload(); sts.reload() }
+
+  const levelChartOpt = useMemo(() => {
+    if (!s) return null
+    const levels = ['重大', '较大', '一般']
+    const steps = s.steps || ['待整改', '整改中', '已整改', '已验收']
+    const labels = [...levels, ...steps]
+    const values = [
+      ...levels.map(lv => ({ value: s.openByLevel?.[lv] || 0, itemStyle: { color: levelBarColor[lv] } })),
+      ...steps.map(step => ({
+        value: s.byStatus?.[step] || 0,
+        itemStyle: {
+          color: step === '待整改' ? '#ef4444'
+            : step === '整改中' ? '#f59e0b'
+              : (step === '已整改' || step === '待验收') ? '#8b5cf6'
+                : '#10b981',
+        },
+      })),
+    ]
+    return {
+      animation: false,
+      grid: { left: 40, right: 16, top: 24, bottom: 44 },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        axisLabel: { interval: 0, fontSize: 11, formatter: v => levels.includes(v) ? `${v}风险` : v },
+      },
+      yAxis: { type: 'value', minInterval: 1 },
+      series: [{
+        name: '隐患数',
+        type: 'bar',
+        barMaxWidth: 28,
+        data: values,
+        label: { show: true, position: 'top', fontSize: 11, color: '#475569' },
+      }],
+    }
+  }, [s])
+
+  const categoryChartOpt = useMemo(() => {
+    if (!s) return null
+    const entries = Object.entries(s.openByCategory || {}).sort((a, b) => b[1] - a[1])
+    if (!entries.length) return null
+    return {
+      animation: false,
+      grid: { left: 86, right: 28, top: 18, bottom: 26 },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      xAxis: { type: 'value', minInterval: 1 },
+      yAxis: { type: 'category', data: entries.map(([k]) => k).reverse(), axisLabel: { fontSize: 11 } },
+      series: [{
+        name: '未闭环数',
+        type: 'bar',
+        barMaxWidth: 20,
+        data: entries.map(([, v]) => v).reverse(),
+        itemStyle: { color: '#0ea5e9', borderRadius: [0, 4, 4, 0] },
+        label: { show: true, position: 'right', fontSize: 11, color: '#475569' },
+      }],
+    }
+  }, [s])
+
   return <>
     <Tabs value={src} onChange={k => pick({ src: k, status: '', category: '', id: '' })} items={srcTabs} />
     {s && <div className="biz-stats">
-      <Stat k="隐患总数" v={s.total} onClick={() => pick({ status: '' })} />
+      <Stat k="隐患总数" v={s.total} onClick={() => pick({ status: '', level: '' })} />
       <Stat k="未整改完成" v={s.open} color={s.open ? '#d97706' : '#16a34a'} onClick={() => toggle('open')} />
       <Stat k="待验收" v={s.check} color={s.check ? '#7c3aed' : undefined} onClick={() => toggle('check')} />
-      <Stat k="已超期" v={s.overdue} color={s.overdue ? '#dc2626' : '#16a34a'} onClick={() => toggle('overdue')} />
+      <Stat k="已超期督办" v={s.overdue} color={s.overdue ? '#dc2626' : '#16a34a'} tone={s.overdue ? 'red' : 'green'} onClick={() => toggle('overdue')} />
       <Stat k="重大隐患（未闭环）" v={s.major} color={s.major ? '#dc2626' : undefined} onClick={() => pick({ level: level === '重大' ? '' : '重大', status: 'open' })} />
       <Stat k="整改闭环率" v={fmtN(s.rate, 1)} unit="%" />
     </div>}
-    {s?.steps && <div className="biz-muted" style={{ margin: '0 0 8px' }}>闭环流程：{s.steps.join(' → ')}{src === 'plant' ? '（已整改可退回整改中）' : '（待验收可退回整改中）'}</div>}
+
+    {s && s.overdue > 0 && (
+      <div role="alert" className="biz-alert biz-err" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', borderColor: '#fca5a5', background: '#fef2f2' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Tag c="red" dot>超期督办红标预警</Tag>
+          <span>当前共有 <b>{s.overdue}</b> 项隐患已超过整改期限且未完成闭环，请立即督办责任人落实整改与验收销号。</span>
+        </div>
+        <Btn sm kind={status === 'overdue' ? 'pri' : 'danger'} onClick={() => toggle('overdue')}>
+          {status === 'overdue' ? '显示全部隐患' : `仅看超期督办 (${s.overdue})`}
+        </Btn>
+      </div>
+    )}
+
+    {s && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div>
+          <b>双重预防机制（风险分级管控 + 隐患排查治理）：</b>
+          <span>第一道防线按风险等级管控（</span>
+          {['重大', '较大', '一般'].map(lv => (
+            <span key={lv} style={{ marginRight: 6, cursor: 'pointer' }} onClick={() => pick({ level: level === lv ? '' : lv, status: level === lv ? '' : 'open' })}>
+              <Tag c={levelColor[lv]} dot>{lv}：{s.openByLevel?.[lv] || 0}</Tag>
+            </span>
+          ))}
+          <span>）；第二道防线闭环流程：{s.steps?.join(' → ')}{src === 'plant' ? '（已整改可退回整改中）' : '（待验收可退回整改中）'}。</span>
+        </div>
+        {(status || level || category) && <Btn sm onClick={() => pick({ status: '', level: '', category: '' })}>清除筛选</Btn>}
+      </div>
+    )}
+
+    {s && (
+      <div className="biz-grid2" style={{ marginBottom: 16 }}>
+        <Card title="双重预防 · 风险分级与闭环状态统计" sub="点击柱条可联动筛选隐患等级" ext={level && <Tag c={levelColor[level] || 'blue'}>已筛：{level}</Tag>}>
+          <BizChart height={210} option={levelChartOpt} onClick={params => {
+            if (['重大', '较大', '一般'].includes(params?.name)) {
+              pick({ level: level === params.name ? '' : params.name, status: level === params.name ? '' : 'open' })
+            } else if ((s.steps || []).includes(params?.name)) {
+              toggle(params.name)
+            }
+          }} />
+        </Card>
+        <Card title="风险辨识类别 · 未闭环隐患分布" sub="按未闭环隐患类别排序，点击柱条筛选" ext={category && <Tag c="blue">已筛：{category}</Tag>}>
+          <BizChart height={210} option={categoryChartOpt} onClick={params => {
+            if (params?.name) pick({ category: category === params.name ? '' : params.name })
+          }} />
+        </Card>
+      </div>
+    )}
+
     <Card flush title={src === 'group' ? '集团督办隐患' : '厂站隐患'} ext={<>
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={status} onChange={v => pick({ status: v })} all="全部状态" options={[{ v: 'open', n: '未整改完成' }, { v: 'check', n: '待验收' }, { v: 'overdue', n: '已超期' }, { v: 'closed', n: '已闭环/已验收' },
@@ -77,14 +188,25 @@ function Hazards() {
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.overdue && 'biz-row-over'} columns={[
-          { k: 'code', t: '编号' },
-          { k: 'title', t: '隐患', r: x => <>{x.overdue && <Tag c="red">超期</Tag>} {x.title}</> },
-          { k: 'level', t: '等级', r: x => <Tag c={levelColor[x.level] || 'gray'}>{x.level}</Tag> },
+          { k: 'code', t: '编号', r: x => x.overdue ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 4, height: 16, borderRadius: 2, background: '#dc2626', display: 'inline-block' }} /><b>{x.code}</b></span> : x.code },
+          { k: 'title', t: '隐患', r: x => <>{x.overdue && <Tag c="red" dot>超期督办</Tag>} <span className={x.overdue ? 'biz-over' : undefined}>{x.title}</span></> },
+          { k: 'level', t: '等级', r: x => <Tag c={levelColor[x.level] || 'gray'} dot>{x.level}</Tag> },
           { k: 'category', t: '类别' }, { k: 'plantName', t: '厂站' }, { k: 'location', t: '位置' },
           { k: 'owner', t: '整改责任人' },
           { k: 'foundAt', t: '发现', r: x => fmtD(x.foundAt) },
-          { k: 'deadline', t: '整改期限 / 销号倒计时', r: x => <span className={x.overdue ? 'biz-over' : ''}>{fmtD(x.deadline)} · {x.closed ? '已销号' : deadlineLeft(x.deadline)}</span> },
-          { k: 'status', t: '状态', r: x => <Tag c={hzColor[x.status] || 'gray'}>{x.status}</Tag> },
+          { k: 'deadline', t: '整改期限 / 销号倒计时', r: x => {
+            if (x.overdue) {
+              return <span className="biz-over" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 6, background: '#fef2f2', border: '1px solid #fecaca', fontSize: 12 }}>
+                {fmtD(x.deadline)} · {deadlineLeft(x.deadline)}
+              </span>
+            }
+            const leftH = hoursLeft(x.deadline)
+            const nearDue = !x.closed && Number.isFinite(leftH) && leftH >= 0 && leftH < 48
+            return <span style={nearDue ? { color: '#b45309', fontWeight: 600 } : undefined}>
+              {fmtD(x.deadline)} · {x.closed ? '已销号' : deadlineLeft(x.deadline)}
+            </span>
+          } },
+          { k: 'status', t: '状态', r: x => <Tag c={hzColor[x.status] || 'gray'} dot>{x.status}</Tag> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
       </>}
@@ -127,19 +249,22 @@ function HazardDrawer({ id, src, onClose, onChanged }) {
     {!x ? <Loading st={st} /> : <>
       <div className="biz-steps">{x.steps.map((n, i) => <div key={n} className={'biz-step' + (i < cur || x.closed ? ' biz-done' : i === cur ? ' biz-cur' : '')}>
         <div className="biz-step-dot">{i < cur || x.closed ? <BizIcon n="check" s={14} w={2.4} /> : i + 1}</div>{n}</div>)}</div>
-      {!x.closed && <div className={`biz-alert ${x.overdue ? 'biz-err' : ''}`}>闭环销号倒计时：{deadlineLeft(x.deadline)}；整改期限 {fmtD(x.deadline)}，请落实整改并提交验收。</div>}
+      {!x.closed && <div className={`biz-alert ${x.overdue ? 'biz-err' : ''}`} style={x.overdue ? { borderColor: '#fca5a5', background: '#fef2f2' } : undefined}>
+        {x.overdue && <><Tag c="red" dot>超期督办</Tag>{' '}</>}
+        闭环销号倒计时：<b>{deadlineLeft(x.deadline)}</b>；整改期限 {fmtD(x.deadline)}，请落实整改并提交验收。
+      </div>}
       <dl className="biz-desc">
         <div className="biz-full"><dt>隐患</dt><dd><b>{x.title}</b></dd></div>
         <div><dt>来源</dt><dd>{x.src === 'group' ? '集团督办' : '厂站排查'}</dd></div>
-        <div><dt>状态</dt><dd><Tag c={hzColor[x.status] || 'gray'}>{x.status}</Tag></dd></div>
-        <div><dt>等级</dt><dd><Tag c={levelColor[x.level] || 'gray'}>{x.level}</Tag></dd></div>
+        <div><dt>状态</dt><dd><Tag c={hzColor[x.status] || 'gray'} dot>{x.status}</Tag></dd></div>
+        <div><dt>等级</dt><dd><Tag c={levelColor[x.level] || 'gray'} dot>{x.level}</Tag></dd></div>
         <div><dt>类别</dt><dd>{x.category}</dd></div>
         <div><dt>厂站</dt><dd>{x.plantName}</dd></div>
         <div><dt>位置</dt><dd>{x.location || '--'}</dd></div>
         <div><dt>发现人</dt><dd>{x.finder || '--'}</dd></div>
         <div><dt>整改责任人</dt><dd>{x.owner || '--'}</dd></div>
         <div><dt>发现时间</dt><dd>{fmtT(x.foundAt)}</dd></div>
-        <div><dt>整改期限</dt><dd className={x.overdue ? 'biz-over' : ''}>{fmtD(x.deadline)}</dd></div>
+        <div><dt>整改期限</dt><dd className={x.overdue ? 'biz-over' : ''}>{fmtD(x.deadline)}{x.overdue && <> <Tag c="red">超期</Tag></>}</dd></div>
         <div><dt>{x.src === 'group' ? '闭环时间' : '整改完成'}</dt><dd>{fmtT(x.doneAt)}</dd></div>
         <div className="biz-full"><dt>整改措施</dt><dd>{x.measure || '--'}</dd></div>
       </dl>

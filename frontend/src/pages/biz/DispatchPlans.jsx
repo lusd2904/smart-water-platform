@@ -1,18 +1,18 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, useBiz, usePlants, Card, Tag, Btn, Loading, Table,
-  Field, Input, Area, Select, PlantSelect, Modal,
+  Field, Input, Area, Select, PlantSelect, Modal, Steps, Check,
 } from './kit'
 import './dispatch-plans-t29.css'
 
 const EDIT_PERMISSION = 'order.plan.edit'
 const APPROVE_PERMISSION = 'order.plan.approve'
 const STATUS_LABEL = {
-  draft: '草稿', pending_review: '待审批', countersigning: '会签中', approved: '已审批',
-  active: '启用中', rejected: '已驳回', archived: '已归档',
+  draft: '草稿', pending_review: '待审批', countersigning: '待会签', approved: '已审批',
+  active: '已生效', rejected: '已驳回', archived: '已归档',
 }
 const STATUS_COLOR = {
-  draft: 'orange', pending_review: 'blue', countersigning: 'purple', approved: 'green',
+  draft: 'orange', pending_review: 'blue', countersigning: 'purple', approved: 'aqua',
   active: 'green', rejected: 'red', archived: 'gray',
 }
 const ACTION_LABEL = {
@@ -46,7 +46,7 @@ const time = value => {
   return Number.isNaN(parsed.valueOf()) ? text(value) : parsed.toLocaleString()
 }
 const statusName = value => STATUS_LABEL[value] || text(value)
-const statusTag = value => <Tag c={STATUS_COLOR[value] || 'gray'}>{statusName(value)}</Tag>
+const statusTag = value => <Tag c={STATUS_COLOR[value] || 'gray'} dot>{statusName(value)}</Tag>
 const sourceName = plan => {
   if (plan?.origin === 'operator') return '人工编制' + (plan?.isDemo ? ' · 演示' : '')
   const source = plan?.source
@@ -60,6 +60,98 @@ const asLocalInput = value => {
   return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 const asRFC3339 = value => value ? new Date(value).toISOString() : null
+
+const formatValue = value => {
+  if (value == null) return '缺测'
+  if (typeof value === 'number') return number(value)
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'string') return text(value)
+  return JSON.stringify(value, (_k, item) => item == null ? '缺测' : item, 2)
+}
+
+const formatWindow = plan => {
+  if (!plan?.effectiveFrom && !plan?.effectiveTo) return '未设置生效窗口'
+  return `${time(plan?.effectiveFrom)} 至 ${plan?.effectiveTo ? time(plan.effectiveTo) : '长期有效'}`
+}
+
+function buildCountersignState(plan, approvals) {
+  const required = plan?.countersignList || []
+  const deptRecords = {}
+  for (const record of approvals || []) {
+    if (record.action === 'submit' || record.action === 'create' || record.action === 'revise') {
+      for (const key of Object.keys(deptRecords)) delete deptRecords[key]
+    }
+    if (record.action === 'countersign' && record.department) {
+      deptRecords[record.department] = record
+    }
+  }
+  const items = required.map(dept => {
+    const rec = deptRecords[dept]
+    if (!rec) return { dept, state: 'pending', label: '待会签', color: 'purple', rec: null }
+    if (rec.decision === 'agree') return { dept, state: 'agree', label: '已同意', color: 'green', rec }
+    return { dept, state: 'reject', label: '已驳回', color: 'red', rec }
+  })
+  const agreedCount = items.filter(item => item.state === 'agree').length
+  const rejectedCount = items.filter(item => item.state === 'reject').length
+  return { items, agreedCount, rejectedCount, total: items.length }
+}
+
+function buildWorkflowStep(plan) {
+  const hasCountersign = (plan?.countersignList?.length ?? 0) > 0
+  const items = hasCountersign
+    ? [{ n: '编制草稿' }, { n: '部门会签' }, { n: '审批核准' }, { n: '启用生效' }]
+    : [{ n: '编制草稿' }, { n: '审批核准' }, { n: '启用生效' }]
+  const status = plan?.approvalStatus
+  if (status === 'active') return { items, cur: items.length, finished: true }
+  if (status === 'approved') return { items, cur: items.length - 1, finished: false }
+  if (status === 'pending_review') return { items, cur: hasCountersign ? 2 : 1, finished: false }
+  if (status === 'countersigning') return { items, cur: 1, finished: false }
+  return { items, cur: 0, finished: false }
+}
+
+function buildVersionDiff(currentPlan, basePlan) {
+  if (!currentPlan || !basePlan) return []
+  const rows = []
+  const pushPair = (group, key, label, curRaw, baseRaw) => {
+    const curVal = formatValue(curRaw)
+    const baseVal = formatValue(baseRaw)
+    const changed = curVal !== baseVal
+    rows.push({ id: `${group}:${key}`, group, label, curVal, baseVal, changed })
+  }
+
+  const curTriggers = currentPlan.triggers || []
+  const baseTriggers = basePlan.triggers || []
+  const triggerLen = Math.max(curTriggers.length, baseTriggers.length)
+  for (let idx = 0; idx < triggerLen; idx += 1) {
+    const ct = curTriggers[idx]
+    const bt = baseTriggers[idx]
+    const label = ct?.label || ct?.metric || bt?.label || bt?.metric || `条件 ${idx + 1}`
+    const fmtTrigger = item => item ? `${item.op || ''} ${item.threshold == null ? text(item.textValue) : number(item.threshold)} ${item.unit || ''}`.trim() : '—（未配置）'
+    pushPair('触发条件', `trigger-${idx}`, label, ct ? fmtTrigger(ct) : null, bt ? fmtTrigger(bt) : null)
+  }
+
+  const targetKeys = Array.from(new Set([
+    ...Object.keys(currentPlan.targetValues || {}),
+    ...Object.keys(basePlan.targetValues || {}),
+  ]))
+  for (const key of targetKeys) {
+    pushPair('目标值', key, VALUE_LABEL[key] || key, currentPlan.targetValues?.[key], basePlan.targetValues?.[key])
+  }
+
+  const constraintKeys = Array.from(new Set([
+    ...Object.keys(currentPlan.constraints || {}),
+    ...Object.keys(basePlan.constraints || {}),
+  ]))
+  for (const key of constraintKeys) {
+    pushPair('约束条件', key, VALUE_LABEL[key] || key, currentPlan.constraints?.[key], basePlan.constraints?.[key])
+  }
+
+  pushPair('生效配置', 'effectiveFrom', '生效开始', currentPlan.effectiveFrom ? time(currentPlan.effectiveFrom) : null, basePlan.effectiveFrom ? time(basePlan.effectiveFrom) : null)
+  pushPair('生效配置', 'effectiveTo', '生效结束', currentPlan.effectiveTo ? time(currentPlan.effectiveTo) : null, basePlan.effectiveTo ? time(basePlan.effectiveTo) : null)
+  pushPair('生效配置', 'seasonalRule', '季节规则', currentPlan.seasonalRule || null, basePlan.seasonalRule || null)
+  pushPair('生效配置', 'countersignList', '会签部门', (currentPlan.countersignList || []).join('、') || null, (basePlan.countersignList || []).join('、') || null)
+  return rows
+}
 
 function PlanEditor({ plan, plants, types, busy, onClose, onSave }) {
   const [form, setForm] = useState(() => ({
@@ -100,6 +192,9 @@ function PlanEditor({ plan, plants, types, busy, onClose, onSave }) {
       if (!form.planType) throw new Error('方案类型尚未从后端加载')
       const targetId = form.targetId.trim() === '' ? null : Number(form.targetId)
       if (targetId !== null && (!Number.isInteger(targetId) || targetId < 0)) throw new Error('目标对象 ID 须为非负整数')
+      if (form.effectiveFrom && form.effectiveTo && new Date(form.effectiveTo) <= new Date(form.effectiveFrom)) {
+        throw new Error('生效结束时间必须晚于开始时间')
+      }
       onSave({
         plantId: Number(form.plantId), name: form.name.trim(), planType: form.planType,
         targetType: form.targetType, targetId: targetId ?? 0, targetCode: form.targetCode.trim(),
@@ -144,9 +239,10 @@ function PlanEditor({ plan, plants, types, busy, onClose, onSave }) {
   </Modal>
 }
 
-function ActionEditor({ action, plan, busy, onClose, onSubmit }) {
+function ActionEditor({ action, plan, countersignSummary, busy, onClose, onSubmit }) {
+  const pendingDept = countersignSummary?.items?.find(item => item.state !== 'agree')?.dept
   const [decision, setDecision] = useState(action === 'countersign' ? 'agree' : 'approve')
-  const [department, setDepartment] = useState(plan?.countersignList?.[0] || '')
+  const [department, setDepartment] = useState(pendingDept || plan?.countersignList?.[0] || '')
   const [comment, setComment] = useState('')
   const [effectiveFrom, setEffectiveFrom] = useState(asLocalInput(plan?.effectiveFrom))
   const [effectiveTo, setEffectiveTo] = useState(asLocalInput(plan?.effectiveTo))
@@ -169,6 +265,9 @@ function ActionEditor({ action, plan, busy, onClose, onSubmit }) {
     <Btn kind={decision === 'reject' ? 'danger' : 'pri'} loading={busy} disabled={action === 'countersign' && !department} onClick={confirm}>确认{title}</Btn>
   </>}>
     {action === 'countersign' && <>
+      {countersignSummary?.total > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+        {countersignSummary.items.map(item => <Tag key={item.dept} c={item.color} dot>{item.dept} · {item.label}</Tag>)}
+      </div>}
       <Field label="会签部门" req>
         {plan?.countersignList?.length
           ? <Select value={department} options={plan.countersignList.map(value => ({ v: value, n: value }))} onChange={setDepartment} />
@@ -192,7 +291,7 @@ function ValueList({ title, values }) {
   return <div className="dispatch-plans-t29__value-block">
     <h4>{title}</h4>
     {!entries.length ? <div className="biz-muted">—</div> : <dl>{entries.map(([key, value]) => {
-      const display = value == null ? '缺测' : typeof value === 'number' ? number(value) : typeof value === 'boolean' ? (value ? '是' : '否') : typeof value === 'string' ? text(value) : JSON.stringify(value, (_k, item) => item == null ? '缺测' : item, 2)
+      const display = formatValue(value)
       return <div key={key}><dt>{VALUE_LABEL[key] || key}</dt><dd>{display}</dd></div>
     })}</dl>}
   </div>
@@ -213,14 +312,34 @@ export default function DispatchPlans() {
   const [editing, setEditing] = useState(null)
   const [action, setAction] = useState('')
   const [actionError, setActionError] = useState('')
+  const [compareId, setCompareId] = useState('')
+  const [onlyDiff, setOnlyDiff] = useState(false)
   const list = useLoad(() => biz.get('/order/dispatch/plans', { plantId, planType, approvalStatus, keyword }), [plantId, planType, approvalStatus, keyword])
   const detail = useLoad(() => selectedId ? biz.get('/order/dispatch/plans/' + selectedId) : Promise.resolve(null), [selectedId])
   const rows = list.data?.list || []
   const types = list.data?.types || []
   const selected = detail.data?.plan || null
+  const versions = detail.data?.versions || []
+  const approvals = detail.data?.approvals || []
+
   useEffect(() => {
     if (!selectedId && rows.length) setSelectedId(String(rows[0].id))
   }, [selectedId, rows])
+
+  useEffect(() => {
+    if (!selected || !versions.length) {
+      setCompareId('')
+      return
+    }
+    const candidates = versions.filter(item => String(item.id) !== String(selected.id))
+    if (!candidates.length) {
+      setCompareId('')
+      return
+    }
+    if (candidates.some(item => String(item.id) === compareId)) return
+    const activeOther = candidates.find(item => item.isActiveVersion || item.approvalStatus === 'active')
+    setCompareId(String((activeOther || candidates[0]).id))
+  }, [selected?.id, versions])
 
   const refresh = async response => {
     const changedPlan = response?.plan || (response?.id != null ? response : null)
@@ -261,12 +380,27 @@ export default function DispatchPlans() {
   const typeLabel = plan => types.find(item => item.type === plan.planType)?.label || text(plan.planTypeLabel || plan.planType)
   const operationsDisabled = !selected || busy
   const isSubmitter = selected?.submittedById != null && selected.submittedById !== 0 && selected.submittedById === currentUserID
+  const isLastEditor = selected?.lastEditedById != null && selected.lastEditedById !== 0 && selected.lastEditedById === currentUserID
   const approvalBlocked = operationsDisabled || !canApprove || isSubmitter
   const approvalBlockReason = isSubmitter ? '无操作权限：不能审批本人提交的方案' : actionTitle(APPROVE_PERMISSION)
+  const approveActionBlocked = approvalBlocked || isLastEditor
+  const approveActionReason = isSubmitter
+    ? '无操作权限：不能审批本人提交的方案'
+    : isLastEditor
+      ? '无操作权限：不能审批本人最近编辑的方案'
+      : actionTitle(APPROVE_PERMISSION)
+
+  const countersignSummary = useMemo(() => buildCountersignState(selected, approvals), [selected, approvals])
+  const workflowStep = useMemo(() => buildWorkflowStep(selected), [selected])
+  const compareCandidates = useMemo(() => versions.filter(item => String(item.id) !== String(selected?.id || '')), [versions, selected?.id])
+  const comparePlan = useMemo(() => compareCandidates.find(item => String(item.id) === compareId) || null, [compareCandidates, compareId])
+  const diffRows = useMemo(() => buildVersionDiff(selected, comparePlan), [selected, comparePlan])
+  const changedDiffCount = useMemo(() => diffRows.filter(item => item.changed).length, [diffRows])
+  const visibleDiffRows = useMemo(() => onlyDiff ? diffRows.filter(item => item.changed) : diffRows, [diffRows, onlyDiff])
 
   return <div className="dispatch-plans-t29">
     <div className="dispatch-plans-t29__header">
-      <div><h2>调度方案管理</h2><p>方案状态、审批进度和版本以服务端返回为准。</p></div>
+      <div><h2>调度方案管理</h2><p>方案状态、会签进度、审批职责分离与版本对照以服务端返回为准。</p></div>
       <div className="dispatch-plans-t29__toolbar">
         <PlantSelect value={plantId} onChange={setPlantId} plants={plants} />
         <Select value={planType} all="全部方案类型" options={types.map(item => ({ v: item.type, n: item.label }))} onChange={setPlanType} />
@@ -289,11 +423,11 @@ export default function DispatchPlans() {
             empty="当前筛选条件下没有调度方案" selected={selectedId ? Number(selectedId) : undefined} onRow={plan => setSelectedId(String(plan.id))}
             columns={[
               { k: 'code', t: '方案编号', w: 150 },
-              { k: 'name', t: '方案名称', w: 180, r: plan => <><b>{text(plan.name)}</b><div className="dispatch-plans-t29__subtext">{typeLabel(plan)}</div></> },
-              { k: 'approvalStatus', t: '状态', w: 96, r: plan => statusTag(plan.approvalStatus) },
+              { k: 'name', t: '方案名称', w: 190, r: plan => <><b>{text(plan.name)}</b><div className="dispatch-plans-t29__subtext">{typeLabel(plan)}{plan.isActiveVersion ? ' · 当前生效版本' : ''}</div></> },
+              { k: 'approvalStatus', t: '会签审批状态', w: 112, r: plan => statusTag(plan.approvalStatus) },
               { k: 'version', t: '版本', w: 72, r: plan => plan.version == null ? '缺测' : 'V' + number(plan.version) },
-              { k: 'createdBy', t: '编制人', w: 120, r: plan => text(plan.createdBy) },
-              { k: 'submittedById', t: '提交人', w: 120, r: plan => plan.submittedById === 0 ? '提交人未知' : text(plan.submittedById) },
+              { k: 'createdBy', t: '编制人', w: 110, r: plan => text(plan.createdBy) },
+              { k: 'submittedById', t: '提交人', w: 110, r: plan => plan.submittedById === 0 ? '提交人未知' : text(plan.submittedById) },
               { k: 'approval', t: '审批记录', w: 180, r: plan => <span className="dispatch-plans-t29__approval-brief">{approvalSummary(plan)}</span> },
               { k: 'op', t: '操作', w: 84, r: plan => <Btn sm kind="link" onClick={event => { event.stopPropagation(); setSelectedId(String(plan.id)) }}>查看</Btn> },
             ]} />}
@@ -302,26 +436,96 @@ export default function DispatchPlans() {
       <section className="dispatch-plans-t29__detail">
         <Card title={selected ? text(selected.name) : '方案详情'} sub={selected ? text(selected.code) : '选择一项方案查看版本与审批记录'} flush bodyStyle={{ minHeight: 0 }}>
           {selectedId && detail.loading && !detail.data ? <Loading st={detail} /> : detail.error ? <div role="alert" className="biz-alert biz-err">读取方案详情失败：{detail.error}</div> : !selected ? <div className="dispatch-plans-t29__empty">请选择方案查看详情。</div> : <div className="dispatch-plans-t29__detail-scroll">
+            <div style={{ padding: '10px 12px', border: '1px solid #e2eaf2', borderRadius: 10, background: '#f8fbfe' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {statusTag(selected.approvalStatus)}
+                  <Tag c={selected.isActiveVersion ? 'green' : 'blue'}>V{selected.version == null ? '缺测' : number(selected.version)}{selected.isActiveVersion ? ' · 现行生效' : ''}</Tag>
+                  <Tag c="gray">{typeLabel(selected)}</Tag>
+                </div>
+                <span style={{ fontSize: 12, color: '#64748b' }}>生效窗口：{formatWindow(selected)}</span>
+              </div>
+              <Steps items={workflowStep.items} cur={workflowStep.cur} finished={workflowStep.finished} />
+              {countersignSummary.total > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 6, borderTop: '1px dashed #dbe5f0' }}>
+                <span style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>
+                  部门会签进度（{countersignSummary.agreedCount}/{countersignSummary.total} 同意）：
+                </span>
+                {countersignSummary.items.map(item => <Tag key={item.dept} c={item.color} dot title={item.rec ? `${item.rec.actorName} · ${time(item.rec.createdAt)}` : '待该部门会签'}>
+                  {item.dept} · {item.label}
+                </Tag>)}
+              </div>}
+            </div>
             <div className="dispatch-plans-t29__facts">
               <div><span>状态</span>{statusTag(selected.approvalStatus)}</div>
               <div><span>版本</span><b>{selected.version == null ? '缺测' : 'V' + number(selected.version)}</b></div>
               <div><span>编制人</span><b>{text(selected.createdBy)}</b></div>
               <div><span>提交人</span><b>{selected.submittedById === 0 ? '提交人未知' : text(selected.submittedById)}</b></div>
+              <div><span>最近编辑人</span><b>{text(selected.lastEditedBy)}</b></div>
               <div><span>审批人</span><b>{text(selected.approvedBy)}</b></div>
               <div><span>数据来源</span><b>{sourceName(selected)}</b></div>
               <div><span>数据时间（asOf）</span><b>{time(selected.asOf)}</b></div>
             </div>
-            {selected.rejectReason && <div className="biz-alert biz-warn">驳回原因：{text(selected.rejectReason)}</div>}
+            {selected.rejectReason && <div className="biz-alert biz-err">驳回原因：{text(selected.rejectReason)}</div>}
             <div className="dispatch-plans-t29__actions">
               <Btn sm disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={() => setEditing(selected)}>编辑</Btn>
               <Btn sm disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={revise}>升版</Btn>
               <Btn sm kind="pri" disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={() => setAction('submit')}>提交</Btn>
               <Btn sm disabled={approvalBlocked} title={approvalBlockReason} onClick={() => setAction('countersign')}>会签</Btn>
-              <Btn sm kind="ok" disabled={approvalBlocked} title={approvalBlockReason} onClick={() => setAction('approve')}>审批</Btn>
+              <Btn sm kind="ok" disabled={approveActionBlocked} title={approveActionReason} onClick={() => setAction('approve')}>审批</Btn>
               <Btn sm kind="ok" disabled={approvalBlocked} title={approvalBlockReason} onClick={() => setAction('activate')}>启用</Btn>
               <Btn sm kind="danger" disabled={operationsDisabled || !canEdit} title={actionTitle(EDIT_PERMISSION)} onClick={() => setAction('archive')}>归档</Btn>
             </div>
-            {isSubmitter && <div className="biz-alert biz-warn">不能审批本人提交的方案</div>}
+            {isSubmitter && <div className="biz-alert biz-warn">职责分离：不能审批本人提交的方案（提交人 ID {selected.submittedById}）。</div>}
+            {!isSubmitter && isLastEditor && <div className="biz-alert biz-warn">职责分离：不能审批本人最近编辑的方案（最近编辑人 {text(selected.lastEditedBy)}）。</div>}
+
+            <div className="dispatch-plans-t29__section" style={{ border: '1px solid #dbe5f0', borderRadius: 10, padding: 10, background: '#fff' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <h4 style={{ margin: 0 }}>版本对照卡片</h4>
+                  {comparePlan && <Tag c={changedDiffCount > 0 ? 'orange' : 'green'}>
+                    {changedDiffCount > 0 ? `${changedDiffCount} 项参数变化` : '参数完全一致'}
+                  </Tag>}
+                </div>
+                {compareCandidates.length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Check checked={onlyDiff} onChange={setOnlyDiff}>仅看差异项</Check>
+                  <Select value={compareId} onChange={setCompareId} options={compareCandidates.map(item => ({
+                    v: String(item.id),
+                    n: `对照 V${item.version == null ? '缺测' : number(item.version)}（${statusName(item.approvalStatus)}${item.isActiveVersion ? ' · 现行' : ''}）`,
+                  }))} />
+                </div>}
+              </div>
+              {!comparePlan ? <div className="biz-muted" style={{ fontSize: 12 }}>当前方案仅有 1 个版本（V{selected.version == null ? '缺测' : number(selected.version)}）；点击“升版”创建新版本后，可在此进行跨版本对照。</div> : <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginBottom: 8 }}>
+                  <div style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #bfdbfe', background: '#eff6ff', fontSize: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+                      <b>当前查看：V{selected.version == null ? '缺测' : number(selected.version)}</b>
+                      {statusTag(selected.approvalStatus)}
+                    </div>
+                    <div className="biz-muted">编制：{text(selected.createdBy)} · 审批：{text(selected.approvedBy)}</div>
+                    <div className="biz-muted">窗口：{formatWindow(selected)}</div>
+                  </div>
+                  <div style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#f8fafc', fontSize: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+                      <b>对照基准：V{comparePlan.version == null ? '缺测' : number(comparePlan.version)}</b>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {statusTag(comparePlan.approvalStatus)}
+                        <Btn sm kind="link" onClick={() => setSelectedId(String(comparePlan.id))}>切换</Btn>
+                      </div>
+                    </div>
+                    <div className="biz-muted">编制：{text(comparePlan.createdBy)} · 审批：{text(comparePlan.approvedBy)}</div>
+                    <div className="biz-muted">窗口：{formatWindow(comparePlan)}</div>
+                  </div>
+                </div>
+                <Table rowKey="id" rows={visibleDiffRows} maxH="210px" empty={onlyDiff ? '当前版本与对照版本参数无差异' : '暂无可对照参数'} columns={[
+                  { k: 'group', t: '维度', w: 80 },
+                  { k: 'label', t: '指标 / 约束项', w: 128 },
+                  { k: 'baseVal', t: `V${comparePlan.version == null ? '缺测' : number(comparePlan.version)} 值` },
+                  { k: 'curVal', t: `V${selected.version == null ? '缺测' : number(selected.version)} 值`, r: item => <span style={item.changed ? { color: '#b45309', fontWeight: 600 } : undefined}>{item.curVal}</span> },
+                  { k: 'changed', t: '变化', w: 72, r: item => item.changed ? <Tag c="orange">已变更</Tag> : <Tag c="gray">一致</Tag> },
+                ]} />
+              </>}
+            </div>
+
             <ValueList title="触发条件" values={selected.triggers?.map(item => ({
               指标: item.label || item.metric, 比较: item.op,
               阈值: item.threshold == null ? item.textValue : number(item.threshold), 单位: item.unit,
@@ -330,23 +534,27 @@ export default function DispatchPlans() {
             <ValueList title="约束条件" values={selected.constraints} />
             <div className="dispatch-plans-t29__section">
               <h4>版本记录</h4>
-              <Table rows={detail.data?.versions || []} maxH="170px" empty="暂无版本记录" columns={[
-                { k: 'version', t: '版本', w: 64, r: version => version.version == null ? '缺测' : 'V' + number(version.version) },
+              <Table rows={versions} maxH="170px" empty="暂无版本记录" columns={[
+                { k: 'version', t: '版本', w: 86, r: version => <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <b>{version.version == null ? '缺测' : 'V' + number(version.version)}</b>
+                  {String(version.id) === String(selected.id) && <Tag c="blue">当前</Tag>}
+                  {version.isActiveVersion && <Tag c="green">现行</Tag>}
+                </span> },
                 { k: 'approvalStatus', t: '状态', w: 88, r: version => statusTag(version.approvalStatus) },
-                { k: 'createdBy', t: '编制人', w: 100, r: version => text(version.createdBy) },
+                { k: 'createdBy', t: '编制人', w: 96, r: version => text(version.createdBy) },
                 { k: 'createdAt', t: '创建时间', w: 145, r: version => time(version.createdAt) },
                 { k: 'id', t: '打开', w: 60, r: version => <Btn sm kind="link" onClick={() => setSelectedId(String(version.id))}>查看</Btn> },
               ]} />
             </div>
             <div className="dispatch-plans-t29__section">
               <h4>审批记录</h4>
-              <Table rows={detail.data?.approvals || []} maxH="190px" empty="暂无审批记录" columns={[
+              <Table rows={approvals} maxH="190px" empty="暂无审批记录" columns={[
                 { k: 'createdAt', t: '时间', w: 145, r: record => time(record.createdAt) },
                 { k: 'action', t: '动作', w: 78, r: record => ACTION_LABEL[record.action] || text(record.action) },
                 { k: 'department', t: '部门', w: 90, r: record => text(record.department) },
                 { k: 'decision', t: '结论', w: 72, r: record => DECISION_LABEL[record.decision] || text(record.decision) },
                 { k: 'actorName', t: '办理人', w: 100, r: record => text(record.actorName) },
-                { k: 'status', t: '状态变化', w: 155, r: record => text(record.fromStatus) + ' → ' + text(record.toStatus) },
+                { k: 'status', t: '状态变化', w: 155, r: record => `${statusName(record.fromStatus)} → ${statusName(record.toStatus)}` },
                 { k: 'comment', t: '办理意见', w: 200, r: record => text(record.comment) },
               ]} />
             </div>
@@ -355,6 +563,6 @@ export default function DispatchPlans() {
       </section>
     </div>
     {editing && <PlanEditor key={editing.id || 'new'} plan={editing.id ? editing : null} plants={plants} types={types} busy={busy} onClose={() => setEditing(null)} onSave={savePlan} />}
-    {action && selected && <ActionEditor key={action + ':' + selected.id} action={action} plan={selected} busy={busy} onClose={() => setAction('')} onSubmit={submitAction} />}
+    {action && selected && <ActionEditor key={action + ':' + selected.id} action={action} plan={selected} countersignSummary={countersignSummary} busy={busy} onClose={() => setAction('')} onSubmit={submitAction} />}
   </div>
 }
