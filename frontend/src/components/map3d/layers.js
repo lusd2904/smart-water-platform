@@ -1,5 +1,6 @@
 // map3d 图层辅助函数：数据一律用 GeoJSON source，setData 式更新，不逐个建 DOM marker。
 // 所有 addXxx 都是幂等的：图层已存在时只更新数据，不会重复增删图层。
+import { attachPopupToSafeLayer, safePopupPlacement } from './safePopup'
 
 // CityTwin 的 kind 协议：WS 雨水、YS 污水、HL 合流/供水主干；未知 kind 仍由调用方覆盖。
 export const NET_COLOR = { WS: '#45e6a8', YS: '#ffb54a', HL: '#48cfff' }
@@ -185,17 +186,27 @@ export function bindInteraction(map, maplibre, layerIds, { tip, onClick, onHover
   const me = { ids, hover: !!(tip || onHover), click: !!onClick, any: !!(cursor && (tip || onHover || onClick)) }
   const reg = map.__m3dBind || (map.__m3dBind = new Set())
   reg.add(me)
-  const popup = new maplibre.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'm3d-tt', maxWidth: '320px' })
+  let popup = null, popupAnchor = null, detachPopup = null
+  const clearPopup = () => { popup?.remove(); detachPopup?.(); popup = null; popupAnchor = null; detachPopup = null }
   const mine = f => (f && own.has(f.layer?.id) ? f : null)
   const move = e => {
     if (cursor) map.getCanvas().style.cursor = topHit(map, e, 'any') ? 'pointer' : ''
     const f = me.hover ? mine(topHit(map, e, 'hover')) : null
     onHover?.(f, e)
     const html = f && tip ? tip(f) : null
-    if (html) popup.setLngLat(e.lngLat).setHTML(html).addTo(map); else popup.remove()
+    if (html) {
+      const placement = safePopupPlacement(map, e.lngLat, map.getContainer(), { width: 320, height: 160, offset: 12 })
+      if (!popup || placement.anchor !== popupAnchor) {
+        clearPopup()
+        popupAnchor = placement.anchor
+        popup = new maplibre.Popup({ closeButton: false, closeOnClick: false, anchor: placement.anchor, offset: placement.offset, className: 'm3d-tt', maxWidth: '320px' })
+      }
+      popup.setLngLat(e.lngLat).setHTML(html).addTo(map)
+      if (!detachPopup) detachPopup = attachPopupToSafeLayer(map, popup, map.getContainer())
+    } else clearPopup()
   }
-  const leave = () => { popup.remove(); onHover?.(null); if (cursor) map.getCanvas().style.cursor = '' }
+  const leave = () => { clearPopup(); onHover?.(null); if (cursor) map.getCanvas().style.cursor = '' }
   const click = e => { const f = me.click ? mine(topHit(map, e, 'click')) : null; if (f) onClick(f, e.lngLat, e) }
   map.on('mousemove', move); map.on('mouseout', leave); map.on('click', click)
-  return () => { reg.delete(me); map.off('mousemove', move); map.off('mouseout', leave); map.off('click', click); popup.remove() }
+  return () => { reg.delete(me); map.off('mousemove', move); map.off('mouseout', leave); map.off('click', click); clearPopup() }
 }

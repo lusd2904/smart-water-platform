@@ -5,14 +5,14 @@
 .m3d-loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#7fb0dd;font-size:13px;pointer-events:none}
 
 /* 2D/3D 切换 */
-.m3d-ctl{position:absolute;right:var(--m3d-right,452px);bottom:var(--m3d-ctl-bottom,196px);z-index:6;display:flex;flex-direction:column;border:1px solid rgba(56,189,248,.42);border-radius:8px;overflow:hidden;background:rgba(10,24,46,.82);backdrop-filter:blur(12px)}
+.m3d-ctl{position:absolute;right:var(--m3d-right,452px);bottom:var(--m3d-ctl-bottom,196px);z-index:12;display:flex;flex-direction:column;border:1px solid rgba(56,189,248,.42);border-radius:8px;overflow:hidden;background:rgba(10,24,46,.9);backdrop-filter:blur(12px)}
 .m3d-ctl button{width:34px;height:30px;border:0;background:transparent;color:#9cc9f0;font-size:12px;cursor:pointer}
 .m3d-ctl button+button{border-top:1px solid rgba(56,189,248,.25)}
 .m3d-ctl button.on{background:rgba(56,189,248,.28);color:#fff}
 .m3d-ctl button:disabled{opacity:.4;cursor:not-allowed}
 
 /* maplibre 自带控件：与 2D/3D 切换键共享 --m3d-right / --m3d-bottom，随侧栏折叠或卡片容器自适应避让 */
-.m3d-wrap .maplibregl-ctrl-bottom-right{right:var(--m3d-right,452px);bottom:var(--m3d-bottom,84px)}
+.m3d-wrap .maplibregl-ctrl-bottom-right{right:max(var(--m3d-right,452px),var(--m3d-safe-right,452px));bottom:max(var(--m3d-bottom,84px),var(--m3d-safe-bottom,84px));z-index:12}
 @container m3d-auto (max-width:1180px){.m3d-canvas .maplibregl-ctrl-bottom-right{right:14px;bottom:14px}div.m3d-ctl{right:14px;bottom:118px}}
 .m3d-wrap .maplibregl-ctrl-group{background:rgba(2,30,70,.9);border:1px solid rgba(0,170,255,.4);box-shadow:none}
 .m3d-wrap .maplibregl-ctrl-group button{background-color:transparent}
@@ -31,7 +31,15 @@
 .m3d-weather strong{color:#e5f8ff;font-variant-numeric:tabular-nums}
 @media(max-width:900px){.m3d-wrap .maplibregl-ctrl-bottom-right{right:12px;bottom:68px}.m3d-legend{left:10px;bottom:10px;gap:8px;max-width:calc(100% - 20px);flex-wrap:wrap}.m3d-weather{left:10px;top:10px}}
 
+/* 弹窗通过 body-level 安全层提升到 HUD 之上；尺寸与毛玻璃风格统一。 */
+.m3d-popup-layer{position:fixed;left:0;top:0;z-index:10000;overflow:visible;pointer-events:none;transform-origin:0 0}
+.m3d-popup-layer .maplibregl-popup{z-index:10001;max-width:var(--m3d-popup-max-width,min(340px,42vw))!important;pointer-events:auto}
+.m3d-popup-layer .maplibregl-popup.m3d-popup-detached .maplibregl-popup-tip{display:none}
+.maplibregl-popup{color:#d8edff;font-family:inherit}
+.maplibregl-popup-content{box-sizing:border-box;max-width:var(--m3d-popup-max-width,min(340px,42vw));max-height:var(--m3d-popup-max-height,min(62vh,560px));overflow:auto;padding:12px 14px;color:#d8edff;background:rgba(4,22,46,.96);border:1px solid rgba(63,189,255,.5);border-radius:10px;box-shadow:0 14px 38px rgba(0,0,0,.45),0 0 22px rgba(36,154,220,.18);backdrop-filter:blur(16px)}
+.maplibregl-popup-close-button{z-index:2;width:30px;height:30px;border-radius:0 9px 0 7px;color:#d8edff;background:rgba(14,54,88,.82);font-size:21px;line-height:28px;cursor:pointer}
+.maplibregl-popup-close-button:hover{color:#fff;background:rgba(33,105,151,.92)}
 /* hover 提示 */
-.m3d-tt.maplibregl-popup{pointer-events:none;z-index:8}
-.m3d-tt .maplibregl-popup-content{background:rgba(2,24,60,.95);color:#cfe8ff;border:1px solid #2fb4ff;border-radius:6px;padding:6px 10px;font-size:12px;line-height:1.6;box-shadow:none}
+.m3d-tt.maplibregl-popup{pointer-events:none;z-index:10002;max-width:min(340px,42vw)!important}
+.m3d-tt .maplibregl-popup-content{max-width:min(340px,42vw);padding:7px 11px;font-size:12px;line-height:1.6;box-shadow:0 10px 28px rgba(0,0,0,.38);pointer-events:none}
 .m3d-tt .maplibregl-popup-tip{display:none}

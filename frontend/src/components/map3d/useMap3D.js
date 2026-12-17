@@ -2,6 +2,7 @@
 // 每个页面只保留一个 WebGL 上下文：卸载时 map.remove()。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TILE_URL } from '../../api'
+import { measureMapSafePadding, observeMapSafeControls } from './safePopup'
 
 export const SUZHOU_LNGLAT = [120.66, 31.3]
 export const DEFAULT_PITCH = 50
@@ -68,7 +69,7 @@ export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PI
   const lowRef = useRef(false)
 
   useEffect(() => {
-    let m, dead = false, ro, timer, probe = 0
+    let m, dead = false, ro, stopSafeControls, timer, probe = 0
     loadMapLibre().then(maplibre => {
       if (dead || !ref.current) return
       m = new maplibre.Map({
@@ -78,6 +79,7 @@ export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PI
         fadeDuration: 0, attributionControl: false, antialias: false, maxTileCacheSize: 80,
       })
       m.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right')
+      stopSafeControls = observeMapSafeControls(m, ref.current)
       setMl(maplibre)
       const emit = () => {
         const b = m.getBounds(), v = { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth(), z: m.getZoom() }
@@ -111,7 +113,7 @@ export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PI
       lowRef.current = true; setLowEnd(true); setModeState('2d')
       map.setMaxPitch(0); map.jumpTo({ pitch: 0, bearing: 0 })
     }
-    return () => { dead = true; cancelAnimationFrame(probe); clearTimeout(timer); ro?.disconnect(); m?.remove(); setMap(null); setReady(false) }
+    return () => { dead = true; cancelAnimationFrame(probe); clearTimeout(timer); ro?.disconnect(); stopSafeControls?.(); m?.remove(); setMap(null); setReady(false) }
     // eslint-disable-next-line
   }, [])
 
@@ -122,15 +124,20 @@ export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PI
     map.easeTo({ pitch: next === '3d' ? pitch : 0, bearing: next === '3d' ? bearing : 0, duration: lowRef.current ? 0 : 600 })
   }, [map, pitch, bearing])
 
-  const flyTo = useCallback((lngLat, z) => map?.[lowRef.current ? 'jumpTo' : 'easeTo']({ center: lngLat, zoom: z ?? Math.max(map.getZoom(), 12), ...(lowRef.current ? {} : { duration: 700 }) }), [map])
+  const flyTo = useCallback((lngLat, z, extraOpts = {}) => map?.[lowRef.current ? 'jumpTo' : 'easeTo']({
+    center: lngLat, zoom: z ?? Math.max(map.getZoom(), 12), padding: measureMapSafePadding(ref.current),
+    retainPadding: false, ...(lowRef.current ? {} : { duration: 700 }), ...extraOpts,
+  }), [map])
 
   // pts: [[lng,lat],...]；padding 默认让开左右 410 浮层、顶部 KPI、底部 AI 提问条（与 drainage fitStage 同值）
-  const fitPoints = useCallback((pts, { pad = [250, 470, 110, 470], maxZoom: mz = 15 } = {}) => {
+  const fitPoints = useCallback((pts, extraOpts = {}) => {
+    const { pad, maxZoom: mz = 15, ...fitOpts } = extraOpts
     const ok = (pts || []).filter(p => p && p[0] && p[1])
     if (!map || !ok.length) return
     let w = 180, s = 90, e = -180, n = -90
     ok.forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y) })
-    map.fitBounds([[w, s], [e, n]], { animate: false, padding: { top: pad[0], right: pad[1], bottom: pad[2], left: pad[3] }, maxZoom: mz })
+    const padding = fitOpts.padding ?? (pad ? { top: pad[0], right: pad[1], bottom: pad[2], left: pad[3] } : measureMapSafePadding(ref.current))
+    map.fitBounds([[w, s], [e, n]], { animate: false, ...fitOpts, padding, maxZoom: mz, retainPadding: fitOpts.retainPadding ?? false })
   }, [map])
 
   return { ref, map, ml, ready, mode, setMode, lowEnd, bbox, flyTo, fitPoints }
