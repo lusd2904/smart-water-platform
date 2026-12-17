@@ -6,7 +6,7 @@ import P5BPanel from '../drainage/P5BPanel'
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudRankBar, HudTag, CaliberPopover, CompactEmpty } from '../../components/hud'
+import { HudPanel, HudKpis, HudAlertList, HudRankBar, HudTag, CaliberPopover, CompactEmpty } from '../../components/hud'
 import {
   addExtrusionLayer, addLineLayer, addPointLayer, bindInteraction,
   circlePolygon, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -16,30 +16,11 @@ import { supApi } from './api'
 import { t29n02PipeFeatures, t29n02FacilityFeatures } from './overview/supplyNetLayers'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
-import { useStormSim } from '../../components/twin3d/stormSim'
 import {
-  SupChainMenu, SupKpi, SupSeg, SupRole, usePerm, SupAlarms, SUP_C,
+  SupChainMenu, SupKpi, SupSeg, SupRole, usePerm, supAlarmItems, SUP_C,
   supNrwColor, supRateColor, SUP_LEGEND, supGrad, supCatAxis, supValAxis, supLine, supBar,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
-
-const STORM_TIERS = [
-  { tier: 1, key: 'clear', label: '1档·晴天基准', rainMmH: 0, durationH: 0, tag: 'green', turb: '1.0× 常规', flush: '24h 常规', peak: '常规稳压', rural: '常规巡检' },
-  { tier: 2, key: 'light', label: '2档·小雨关注', rainMmH: 10, durationH: 1.0, tag: 'cyan', turb: '1.35× 预升投药', flush: '20h 预加速', peak: '末梢稳压 +0.01MPa', rural: '取水口拦截巡检' },
-  { tier: 3, key: 'moderate', label: '3档·中雨警戒', rainMmH: 18, durationH: 1.5, tag: 'blue', turb: '1.85× 强化混凝', flush: '16h 反冲加密', peak: '清水池预蓄削峰 12%', rural: '村镇加氯 +15%' },
-  { tier: 4, key: 'heavy', label: '4档·大雨响应', rainMmH: 38, durationH: 2.5, tag: 'yellow', turb: '2.60× 高浊拦截', flush: '12h 双倍反冲', peak: '高需水削峰调压 22%', rural: '山溪浅井防浊溢流' },
-  { tier: 5, key: 'storm', label: '5档·暴雨应急', rainMmH: 50, durationH: 3.0, tag: 'orange', turb: '3.40× 应急投加', flush: '9h 轮冲加速', peak: '削峰 32%·备源待命', rural: '联村转供+强消毒' },
-  { tier: 6, key: 'extreme', label: '6档·特大暴雨', rainMmH: 90, durationH: 4.5, tag: 'red', turb: '4.50× 极限降浊', flush: '6h 极速反冲', peak: '全链削峰 42%·切备源', rural: '村镇封源防汛保供' },
-]
-const resolveStormTier = (rainMmH = 0) => {
-  const r = Number(rainMmH) || 0
-  if (r <= 0) return STORM_TIERS[0]
-  if (r < 15) return STORM_TIERS[1]
-  if (r < 30) return STORM_TIERS[2]
-  if (r < 45) return STORM_TIERS[3]
-  if (r < 70) return STORM_TIERS[4]
-  return STORM_TIERS[5]
-}
 
 const LAYERS = [
   ['rawPipe', '原水管线', '#38bdf8'],
@@ -89,13 +70,8 @@ export default function Overview() {
   const [ltab, setLtab] = useState('trend') // trend | hourly | energy
   const [rtab, setRtab] = useState('plants') // plants | unit | energy
   const [deepLink, setDeepLink] = useState(null)
+  const [focusPt, setFocusPt] = useState(null)
   const [panelsOpen, setPanelsOpen] = useState(true)
-  const [stormOpen, setStormOpen] = useState(false)
-  const storm = useStormSim()
-  const stormRain = Number(storm.state?.rainMmH) || 0
-  const stormActive = stormRain > 0 || Boolean(storm.state?.playing)
-  const stormTier = resolveStormTier(stormRain)
-  const applyStormTier = t => storm.setParams({ rainMmH: t.rainMmH, durationH: t.durationH, playing: t.rainMmH > 0 ? storm.state.playing : false })
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -104,11 +80,15 @@ export default function Overview() {
     const [key, id] = entry
     const entity = key === 'dmaId' ? (d?.dmaPoints || []).find(x => String(x.id) === id) : key === 'pipeId' ? (net.data?.pipes || []).find(x => String(x.id) === id) : [...(d?.points || []), ...(raw.data?.rawPumps || [])].find(x => String(x.id) === id)
     if (!entity) return
-    setDeepLink({ key, id, name: entity.name || entity.code || id })
+    const name = entity.name || entity.code || id
+    setDeepLink({ key, id, name })
     if (key === 'dmaId' || key === 'pipeId') setProfileTarget({ [key]: entity.id, name: entity.name })
-    if (entity.lng != null && entity.lat != null && map) map.flyTo({ center: [entity.lng, entity.lat], zoom: key === 'pipeId' ? 14 : 12, duration: 900 })
+    if (entity.lng != null && entity.lat != null) {
+      setFocusPt({ lng: entity.lng, lat: entity.lat, name })
+      if (map) map.flyTo({ center: [entity.lng, entity.lat], zoom: key === 'pipeId' ? 14 : 12, duration: 900 })
+    }
   }, [location.search, d, net.data, raw.data, map])
-  const clearDeepLink = () => { navigate(location.pathname, { replace: true }); setDeepLink(null); setProfileTarget(null) }
+  const clearDeepLink = () => { navigate(location.pathname, { replace: true }); setDeepLink(null); setFocusPt(null); setProfileTarget(null) }
 
   useEffect(() => {
     if (!ready || !map || !ml) return
@@ -131,6 +111,7 @@ export default function Overview() {
     addExtrusionLayer(map, 'sup-plant', { data: EMPTY_FC, heightProp: 'h', color: SUP_C.aqua, opacity: 0.24 })
     addPointLayer(map, 'sup-pt', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1.4, opacity: 1 })
     addPointLayer(map, 'ov-dev', { data: EMPTY_FC, color: ['get', 'color'], radius: ['get', 'r'], strokeColor: '#021028', strokeWidth: 1, opacity: 0.92 })
+    addPointLayer(map, 'ov-sel', { data: EMPTY_FC, color: '#ffffff', radius: 16, opacity: 0, strokeColor: '#38bdf8', strokeWidth: 2.5 })
 
     const s1 = startFlow(map, 'ov-rawpipe-flow')
     const s2 = startFlow(map, 'ov-suppipe-flow')
@@ -228,6 +209,11 @@ export default function Overview() {
     setData(map, 'ov-dev', fc(devs))
   }, [ready, map, d, net.data, raw.data, on, zoom])
 
+  useEffect(() => {
+    if (!ready || !map) return
+    setData(map, 'ov-sel', fc(focusPt?.lng != null && focusPt?.lat != null ? [pointFeature(focusPt.lng, focusPt.lat, {})] : []))
+  }, [ready, map, focusPt])
+
   const fitPts = useMemo(() => d ? [...(d.points || []), ...(d.dmaPoints || [])].map(p => [p.lng, p.lat]) : [], [d])
   useSupFit3D(m, fitPts, d && 'ok', { pad: SUP_FIT_PAD })
 
@@ -288,6 +274,40 @@ export default function Overview() {
       .sort((a, b) => (Number(b.capacity) || 0) - (Number(a.capacity) || 0))
       .map(p => ({ id: p.id, name: p.name, v: Number(p.capacity), c: 'ok' }))
   }, [raw.data])
+
+  const focusMapEntity = ({ id, name, preferType } = {}) => {
+    const pointPools = [
+      ...(d?.points || []),
+      ...(raw.data?.plants || []).map(x => ({ ...x, type: 'plant' })),
+      ...(raw.data?.sources || []).map(x => ({ ...x, type: 'source' })),
+      ...(raw.data?.rawPumps || []).map(x => ({ ...x, type: 'rawpump' })),
+      ...(d?.dmaPoints || []).map(x => ({ ...x, type: 'dma' })),
+      ...(net.data?.qualityPoints || []).map(x => ({ ...x, type: 'quality' })),
+      ...(net.data?.bigMeters || []).map(x => ({ ...x, type: 'bigMeter' })),
+      ...(net.data?.valves || []).map(x => ({ ...x, type: 'valve' })),
+    ].filter(x => x?.lng != null && x?.lat != null)
+    const matchBy = x => (id != null && x.id != null && String(x.id) === String(id) && (!preferType || x.type === preferType))
+      || (name && (x.name === name || x.code === name))
+      || (name && x.name && (name.includes(x.name) || x.name.includes(name)))
+    let target = pointPools.find(matchBy)
+    if (!target && name) {
+      const pipe = (net.data?.pipes || []).find(p => p.path?.length > 1 && (p.name === name || name.includes(p.name) || p.name?.includes(name)))
+      if (pipe) {
+        const mid = pipe.path[Math.floor(pipe.path.length / 2)]
+        target = { id: pipe.id, name: pipe.name, lng: mid[0], lat: mid[1], type: 'pipe' }
+      }
+    }
+    if (!target) return
+    setFocusPt({ lng: target.lng, lat: target.lat, name: target.name || name })
+    if (target.type === 'dma' && target.id != null) setProfileTarget({ dmaId: target.id, name: target.name })
+    else if (target.type === 'pipe' && target.id != null) setProfileTarget({ pipeId: target.id, name: target.name })
+    m.flyTo([target.lng, target.lat], 13)
+  }
+
+  const alarmItems = useMemo(() => {
+    const rawAlarms = d?.alarms || []
+    return supAlarmItems(d?.alarms)?.map((item, idx) => ({ ...item, raw: rawAlarms[idx] }))
+  }, [d?.alarms])
 
   const pipeKm = net.data?.kpi?.pipeKm ?? k.pipeKm
   const activeLayerCount = LAYERS.filter(([key]) => on[key]).length
@@ -356,7 +376,7 @@ export default function Overview() {
       {rtab === 'plants' ? (
         plantCapItems.length
           ? <div className="sup-rank-wrap">
-              <HudRankBar items={plantCapItems} unit="万m³/d" n={1} avg limit={10} />
+              <HudRankBar items={plantCapItems} unit="万m³/d" n={1} avg limit={10} onItem={x => focusMapEntity({ id: x.id, name: x.name, preferType: 'plant' })} />
               <div className="sup-rank-foot"><span>合计设计规模 {fmt(k.capacity, 0)} 万m³/d</span><span>共 {plantCapItems.length} 座净水厂</span></div>
             </div>
           : (raw.loading ? loading : <CompactEmpty title="暂无水厂设计产能台账" hint="接入水厂基础台账后自动展示" />)
@@ -379,7 +399,7 @@ export default function Overview() {
         <span>待闭环漏损单 <b>{k.leakOpen ?? 0}</b> 项</span>
         <span>缺测测点不触发误报</span>
       </div>
-      <SupAlarms list={d?.alarms} empty="暂无可信实测超限告警（缺测测点不参与误报）" deep={{ to: '/biz/work/alarms', text: '去业务系统处置预警' }} />
+      <HudAlertList items={alarmItems} empty="暂无可信实测超限告警（缺测测点不参与误报）" onItem={a => focusMapEntity({ name: a.raw?.object || a.raw?.unit })} />
     </HudPanel>
   </>
 
@@ -406,7 +426,7 @@ export default function Overview() {
               ))}
             </div>
           </CaliberPopover>
-          {deepLink && <HudTag c="cyan">定位：{deepLink.name}<button type="button" onClick={clearDeepLink} aria-label="清除定位" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
+          {(deepLink || focusPt) && <HudTag c="cyan">定位：{(deepLink || focusPt).name}<button type="button" onClick={clearDeepLink} aria-label="清除定位" style={{ marginLeft: 4, background: 'none', border: 0, color: 'inherit', cursor: 'pointer' }}>×</button></HudTag>}
         </div>
 
         <div className="sup-ov-toolbar-r">
@@ -442,28 +462,11 @@ export default function Overview() {
           </CaliberPopover>
 
           <P5BPanel domain="supply" topic="overview" title="消火栓 · 表务 · 安全" compact />
-          <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>
-            暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}
-          </button>
           <button type="button" className={'sup-8pill' + (!panelsOpen ? ' on' : '')} onClick={() => setPanelsOpen(v => !v)}>
             {panelsOpen ? '收起侧栏' : '展开侧栏'}
           </button>
         </div>
       </div>
-
-      {(stormActive || stormOpen) && <div className="sup-a-float" style={{ position: 'relative', left: 'auto', top: 'auto', maxWidth: '100%', borderColor: 'rgba(56,189,248,.45)' }}>
-        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <HudTag c={stormTier.tag}>{stormTier.label}</HudTag>
-            <b style={{ color: '#e0f2fe' }}>本地暴雨供水保障推演（非实测）</b>
-            <span className="sup-mute">降雨 {Math.round(stormRain)} mm/h · 历时 {(storm.state?.durationH || 0).toFixed(1)}h · 原水浊度{stormTier.turb} · 滤池反冲洗{stormTier.flush} · {stormTier.peak} · 村镇{stormTier.rural}</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            {STORM_TIERS.map(t => <button key={t.key} type="button" className={'sup-8pill' + (stormTier.tier === t.tier ? ' on' : '')} onClick={() => applyStormTier(t)}>{t.tier}档</button>)}
-            {!stormActive && <button type="button" className="sup-8pill" onClick={() => setStormOpen(false)}>收起</button>}
-          </div>
-        </div>
-      </div>}
     </div>
     {profileTarget && <Suspense fallback={null}><HglProfileCard target={profileTarget} network={net.data} onClose={() => setProfileTarget(null)} /></Suspense>}
   </SupStage3D>

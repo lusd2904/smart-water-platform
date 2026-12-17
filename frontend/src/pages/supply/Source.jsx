@@ -7,7 +7,7 @@ import P5BPanel from '../drainage/P5BPanel'
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { DataTable, fmt } from '../../components/ui'
-import { HudPanel, HudKpis, HudTag, HudBar, HudDropdown, HudDeepLink, CaliberPopover, deepLink } from '../../components/hud'
+import { HudPanel, HudKpis, HudTag, HudBar, HudDropdown, CaliberPopover } from '../../components/hud'
 import {
   addLineLayer, addPointLayer, bindInteraction,
   setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC,
@@ -17,7 +17,7 @@ import { useApi } from '../../api'
 import { supApi } from './api'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import {
-  SupChainMenu, SupFloat, SupPop, SupKpi, SupSeg, SupRole, usePerm, useSupToast, supLoadColor, supRateColor, SUP_LEGEND, supGrad, SUP_C,
+  SupChainMenu, SupPop, SupKpi, SupSeg, SupRole, usePerm, supLoadColor, supRateColor, SUP_LEGEND, supGrad, SUP_C,
   supTimeAxis, supValAxis, supLine, supLimit,
 } from './common'
 import { SupStage3D, useSupMap3D, useSupFit3D, SUP_FIT_PAD } from './stage3d'
@@ -41,99 +41,6 @@ const readingShort = (reading, digits = 2, unit = '') => {
 const readingTip = reading => {
   const src = t29supfSources[reading?.source] || '缺测'
   return `${src} · ${t29supfState(reading)} · 采集 ${t29supfTime(reading)}`
-}
-
-const SOURCE_FILTERS = [
-  ['all', '全部'],
-  ['alert', '告警异常'],
-]
-const csvCell = value => {
-  const text = value == null || value === '' ? '--' : String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-const csvNum = (value, digits = 2) => {
-  if (value == null || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '')) return '--'
-  const num = Number(value)
-  return Number.isFinite(num) ? num.toFixed(digits) : '--'
-}
-const downloadCsv = (filename, headers, rows) => {
-  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-const latestReadingTime = (row, fallbackMeta) => {
-  let latest = -Infinity
-  for (const reading of Object.values(row?.readings || {})) {
-    const raw = reading?.asOf || reading?.collectedAt
-    const parsed = raw ? Date.parse(raw) : NaN
-    if (Number.isFinite(parsed) && parsed > latest) latest = parsed
-  }
-  if (Number.isFinite(latest)) return new Date(latest).toLocaleString('zh-CN', { hour12: false })
-  const rowTs = t29supfTime(row)
-  if (rowTs !== '--') return rowTs
-  return t29supfTime(fallbackMeta)
-}
-const sourceAlertReasons = src => {
-  if (!src) return []
-  const reasons = Array.isArray(src.issues) ? [...src.issues] : []
-  const turb = t29supfScalar(src, 'turb')
-  const level = t29supfScalar(src, 'level')
-  const nh3 = t29supfScalar(src, 'nh3')
-  const codMn = t29supfScalar(src, 'codMn')
-  const ph = t29supfScalar(src, 'ph')
-  if (turb != null && turb > 30) reasons.push('浊度偏高')
-  if (level != null && src.lowLevel != null && level < src.lowLevel) reasons.push('低于警戒水位')
-  if (nh3 != null && nh3 > 1.0) reasons.push('氨氮超限')
-  if (codMn != null && codMn > 6.0) reasons.push('高锰酸盐超限')
-  if (ph != null && (ph < 6.5 || ph > 8.5)) reasons.push('pH异常')
-  if (src.quotaPct != null && src.quotaPct > 85) reasons.push('许可额度预警')
-  return reasons
-}
-const isSourceAlert = src => sourceAlertReasons(src).length > 0
-const sourceComplianceText = src => {
-  const reasons = sourceAlertReasons(src)
-  if (reasons.length) return `告警异常（${reasons.join('、')}）`
-  const hasMeasured = ['intake', 'intakeM3h', 'turb', 'nh3', 'cl', 'codMn', 'ph', 'level'].some(k => t29supfScalar(src, k) != null)
-  return hasMeasured ? '正常达标' : '待监测（缺测）'
-}
-const isPlantAlert = plant => {
-  if (!plant) return false
-  if (plant.ok === false || (plant.load != null && plant.load > 100)) return true
-  const turb = t29supfScalar(plant, 'turb')
-  const cl = t29supfScalar(plant, 'cl')
-  const ph = t29supfScalar(plant, 'ph')
-  return (turb != null && turb > 1.0) || (cl != null && cl < 0.3) || (ph != null && (ph < 6.5 || ph > 8.5))
-}
-const exportSourcesCsv = (rows, fallbackMeta, say) => {
-  if (!rows.length) {
-    say('当前筛选条件下暂无可导出的水源取水数据', true)
-    return
-  }
-  const headers = ['水源编码', '水源名称', '水源类型', '切换状态', '取水量(m³/h)', '浊度(NTU)', '氨氮(mg/L)', '前加氯/余氯(mg/L)', '高锰酸盐指数(mg/L)', 'pH', '达标状态', '更新时间']
-  const body = rows.map(s => [
-    s.code || '--',
-    s.name || '--',
-    s.kind || '--',
-    s.switchStatus || '--',
-    csvNum(t29supfScalar(s, 'intake') ?? t29supfScalar(s, 'intakeM3h'), 1),
-    csvNum(t29supfScalar(s, 'turb'), 2),
-    csvNum(t29supfScalar(s, 'nh3'), 2),
-    csvNum(t29supfScalar(s, 'cl'), 2),
-    csvNum(t29supfScalar(s, 'codMn'), 1),
-    csvNum(t29supfScalar(s, 'ph'), 2),
-    sourceComplianceText(s),
-    latestReadingTime(s, fallbackMeta),
-  ])
-  const day = new Date().toISOString().slice(0, 10)
-  downloadCsv(`source_intake_quality_${day}.csv`, headers, body)
-  say(`已导出 ${body.length} 条水源取水监测 CSV`)
 }
 
 function stormGrade(rainMmH) {
@@ -181,42 +88,27 @@ export default function Source() {
 
 // ---------------- 视图一：原水一张图 ----------------
 function RawWaterView({ onSwitch }) {
-  const go = useNavigate()
-  const { pathname } = useLocation()
   const raw = useApi(() => supApi.rawWater(), [])
   const storm = useStormSim()
   const perm = usePerm(supApi.perm)
-  const [toast, say] = useSupToast()
   const d = raw.data
   const k = d?.kpi || {}
   const sources = d?.sources || []
   const [selSrc, setSelSrc] = useState(null)
   const [pop, setPop] = useState(false)
   const [panelsOpen, setPanelsOpen] = useState(true)
-  const [srcFilter, setSrcFilter] = useState('all') // all | alert
-  const [srcQuery, setSrcQuery] = useState('')
-  const srcCounts = useMemo(() => ({
-    all: sources.length,
-    alert: sources.filter(isSourceAlert).length,
-  }), [sources])
-  const filteredSources = useMemo(() => {
-    const kw = srcQuery.trim().toLowerCase()
-    return sources.filter(s => {
-      if (srcFilter === 'alert' && !isSourceAlert(s)) return false
-      if (kw) {
-        const hay = `${s.name || ''} ${s.code || ''} ${s.permitNo || ''} ${s.kind || ''}`.toLowerCase()
-        if (!hay.includes(kw)) return false
-      }
-      return true
-    })
-  }, [sources, srcFilter, srcQuery])
-  const curSrc = sources.find(s => s.id === selSrc) || filteredSources[0] || sources[0]
+  const curSrc = sources.find(s => s.id === selSrc) || sources[0]
   const ser = useApi(() => curSrc ? supApi.sourceSeries(curSrc.id) : Promise.resolve(null), [curSrc?.id])
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
   const landmarkLayer = useRef(null)
-  const pick = id => { setSelSrc(id); setPop(true) }
+  const pick = id => {
+    setSelSrc(id)
+    setPop(true)
+    const src = sources.find(s => s.id === id)
+    if (src?.lng && src?.lat) m.flyTo([src.lng, src.lat], 12)
+  }
   const pickRef = useRef(pick); pickRef.current = pick
 
   useEffect(() => {
@@ -326,29 +218,7 @@ function RawWaterView({ onSwitch }) {
   const left = <>
     <HudPanel title="取水许可台账与切换状态" icon="clipboard" flex={1.1} data-code="S01"
       ext={<><CaliberPopover label="台账口径" align="right" title="取水许可台账说明"><span>年取水许可额度来自「演示/台账种子」，累计已用与余量需接入原水取水流量计同日计量后自动核销。</span></CaliberPopover><SupRole perm={perm} /></>} style={HUD_GLASS}>
-      <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <input className="sup-in" type="search" aria-label="搜索水源名称" value={srcQuery}
-            onChange={e => setSrcQuery(e.target.value)} placeholder="搜索水源名称/编码…"
-            style={{ flex: '1 1 120px', height: 26, fontSize: 11.5 }} />
-          <button type="button" className="hud-btn sm" disabled={!filteredSources.length}
-            onClick={() => exportSourcesCsv(filteredSources, d?.dataMeta, say)}
-            style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}>导出 CSV</button>
-          <button type="button" className="hud-btn sm ghost"
-            onClick={() => go(deepLink('/biz/work', { tab: 'alarm', sector: 'supply', id: curSrc?.id }, pathname))}
-            style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}>巡检/异常处置</button>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="水源告警快筛">
-          {SOURCE_FILTERS.map(([key, label]) => <button key={key} type="button"
-            className={'sup-8pill' + (srcFilter === key ? ' on' : '')}
-            style={{ fontSize: 11, padding: '2px 7px' }}
-            onClick={() => setSrcFilter(key)}>{label}({srcCounts[key]})</button>)}
-          {(srcFilter !== 'all' || srcQuery.trim()) && <button type="button" className="sup-8pill"
-            style={{ fontSize: 11, padding: '2px 6px' }}
-            onClick={() => { setSrcFilter('all'); setSrcQuery('') }}>重置</button>}
-        </div>
-      </div>
-      <div className="sup-tb"><DataTable columns={srcCols} rows={filteredSources} selected={curSrc?.id} onRow={r => pick(r.id)} /></div>
+      <div className="sup-tb"><DataTable columns={srcCols} rows={sources} selected={curSrc?.id} onRow={r => pick(r.id)} /></div>
     </HudPanel>
     <HudPanel title="原水泵站运行" icon="pump" flex={0.9} data-code="X42" style={HUD_GLASS}>
       <div className="sup-cards" style={{ gridTemplateColumns: '1fr' }}>
@@ -388,7 +258,6 @@ function RawWaterView({ onSwitch }) {
   </>
 
   return <SupStage3D m={m} kpis={kpis} left={panelsOpen ? left : null} right={panelsOpen ? right : null} mapRight={panelsOpen ? 452 : 24} mapBottom={16} mapClassName="sup-safe-map">
-    {toast}
     <div className="sup-stage-mid sup-l02-stage">
       <div className="sup-ov-toolbar">
         <div className="sup-ov-toolbar-l">
@@ -417,7 +286,7 @@ function RawWaterView({ onSwitch }) {
             ['水位 / 警戒下限', `${t29supfReadingDetail(curSrc.readings?.level, 2, 'm')} / ${t29supfSeedText(curSrc.lowLevel, 1, 'm', '许可台账缺失')}`],
             ['在线四项', `浊度 ${t29supfReadingDetail(curSrc.readings?.turb, 1, 'NTU')} · 余氯 ${t29supfReadingDetail(curSrc.readings?.cl, 2, 'mg/L')} · pH ${t29supfReadingDetail(curSrc.readings?.ph, 2)} · ${t29supfReadingDetail(curSrc.readings?.temp, 1, '℃')}`],
             ['类别 · 藻密度', `${CLS[curSrc.waterClass] || curSrc.waterClass || '--'}类 · ${t29supfReadingDetail(curSrc.readings?.algae, 0, '万个/L')}`],
-          ]} foot={<HudDeepLink to="/biz/work/alarms" params={{ kind: 'source', id: curSrc.id }}>去业务系统查看水源档案</HudDeepLink>} />}
+          ]} />}
       </div>
     </div>
   </SupStage3D>
@@ -425,58 +294,25 @@ function RawWaterView({ onSwitch }) {
 
 // ---------------- 视图二：制水生产与出厂全项 ----------------
 function PlantProcessView({ onSwitch }) {
-  const go = useNavigate()
-  const { pathname } = useLocation()
   const sv = useApi(() => supApi.source(), [])
   const raw = useApi(() => supApi.rawWater(), [])
   const storm = useStormSim()
   const perm = usePerm(supApi.perm)
-  const [toast, say] = useSupToast()
   const d = sv.data
   const k = d?.kpi || {}
   const plants = d?.plants || []
-  const rawSources = raw.data?.sources || d?.sources || []
   const [sel, setSel] = useState(null)
   const [metric, setMetric] = useState('proc') // proc | output | quality
   const [plantView, setPlantView] = useState('2d')
   const [processTab, setProcessTab] = useState('scada')
   const [immersive, setImmersive] = useState(false)
-  const [plantFilter, setPlantFilter] = useState('all') // all | alert
-  const [plantQuery, setPlantQuery] = useState('')
-  const plantCounts = useMemo(() => ({
-    all: plants.length,
-    alert: plants.filter(isPlantAlert).length,
-  }), [plants])
-  const filteredPlants = useMemo(() => {
-    const kw = plantQuery.trim().toLowerCase()
-    return plants.filter(p => {
-      if (plantFilter === 'alert' && !isPlantAlert(p)) return false
-      if (kw) {
-        const hay = `${p.name || ''} ${p.code || ''} ${p.sourceName || ''}`.toLowerCase()
-        if (!hay.includes(kw)) return false
-      }
-      return true
-    })
-  }, [plants, plantFilter, plantQuery])
-  const filteredExportSources = useMemo(() => {
-    const kw = plantQuery.trim().toLowerCase()
-    return rawSources.filter(s => {
-      if (plantFilter === 'alert' && !isSourceAlert(s)) return false
-      if (kw) {
-        const hay = `${s.name || ''} ${s.code || ''} ${s.permitNo || ''} ${s.kind || ''}`.toLowerCase()
-        const linkedPlant = filteredPlants.some(p => Number(p.sourceId) === Number(s.id) || (p.sourceName && p.sourceName === s.name))
-        if (!hay.includes(kw) && !linkedPlant) return false
-      }
-      return true
-    })
-  }, [rawSources, filteredPlants, plantFilter, plantQuery])
   useEffect(() => {
     if (!immersive) return
     const close = event => { if (event.key === 'Escape') setImmersive(false) }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [immersive])
-  const cur = plants.find(p => p.id === sel) || filteredPlants[0] || plants[0]
+  const cur = plants.find(p => p.id === sel) || plants[0]
   const ser = useApi(() => cur ? supApi.plantSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const proc = useApi(() => cur ? supApi.plantProcess(cur.id) : Promise.resolve(null), [cur?.id])
   const loading = <div className={sv.error ? 'hud-empty' : 'loading'}>{sv.error || '加载中…'}</div>
@@ -527,7 +363,6 @@ function PlantProcessView({ onSwitch }) {
   const measuredRawTurb = raw.data?.sources?.[0]?.turb
 
   return <div className="sup-ce sup-source-page sup-l02-stage">
-    {toast}
     <div className="sup-fbar sup-src-toolbar">
       <div className="sup-src-toolbar-l">
         <SupChainMenu active="plant" />
@@ -536,12 +371,6 @@ function PlantProcessView({ onSwitch }) {
           items={plants.map(p => ({ k: p.id, t: p.name, r: `${fmt(p.capacity, 0)} 万m³/d` }))} />
       </div>
       <div className="sup-src-toolbar-r">
-        <button type="button" className="hud-btn sm" disabled={!filteredExportSources.length}
-          onClick={() => exportSourcesCsv(filteredExportSources, raw.data?.dataMeta || d?.dataMeta, say)}
-          style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}>导出水源 CSV</button>
-        <button type="button" className="hud-btn sm ghost"
-          onClick={() => go(deepLink('/biz/work', { tab: 'alarm', sector: 'supply', id: cur?.id }, pathname))}
-          style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}>巡检/异常处置</button>
         <P5BPanel domain="supply" topic="source" title="加药 · 反冲洗 · 排泥 · 矾花" compact />
         <T29supfMeta data={d} align="right" />
       </div>
@@ -594,23 +423,9 @@ function PlantProcessView({ onSwitch }) {
         </>}
       </HudPanel>
 
-      <HudPanel title={`水厂运行列表（${filteredPlants.length}/${plants.length} 座）`} icon="factory" ext={<SupRole perm={perm} />} style={HUD_GLASS}>
-        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-          <input className="sup-in" type="search" aria-label="搜索水厂或水源名称" value={plantQuery}
-            onChange={e => setPlantQuery(e.target.value)} placeholder="搜索水厂/水源名称…"
-            style={{ flex: '1 1 130px', height: 26, fontSize: 11.5 }} />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="水厂告警快筛">
-            {SOURCE_FILTERS.map(([key, label]) => <button key={key} type="button"
-              className={'sup-8pill' + (plantFilter === key ? ' on' : '')}
-              style={{ fontSize: 11, padding: '2px 7px' }}
-              onClick={() => setPlantFilter(key)}>{label}({plantCounts[key]})</button>)}
-            {(plantFilter !== 'all' || plantQuery.trim()) && <button type="button" className="sup-8pill"
-              style={{ fontSize: 11, padding: '2px 6px' }}
-              onClick={() => { setPlantFilter('all'); setPlantQuery('') }}>重置</button>}
-          </div>
-        </div>
-        {!d ? loading : !filteredPlants.length ? <div className="hud-empty">{plantFilter === 'alert' ? '暂无告警异常水厂（缺测不误报）' : '暂无匹配水厂'}</div> : <div className="sup-cards sup-plant-list">
-          {filteredPlants.map(p => <div key={p.id} className={'sup-card sup-plant-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
+      <HudPanel title={`水厂运行列表（${plants.length} 座）`} icon="factory" ext={<SupRole perm={perm} />} style={HUD_GLASS}>
+        {!d ? loading : !plants.length ? <div className="hud-empty">暂无水厂</div> : <div className="sup-cards sup-plant-list">
+          {plants.map(p => <div key={p.id} className={'sup-card sup-plant-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
             <div className="t">
               <b title={p.name}>{p.name}</b>
               <div className="sup-plant-badges">

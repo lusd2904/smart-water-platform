@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fmt } from '../../../components/ui'
 import { http } from '../../../api'
-import { cleaningState, decodePumpQh, fitPumpCurve, normalizePumpQh, pumpInput } from './engineering'
+import { cleaningState, decodePumpQh, fitPumpCurve, normalizePumpQh, number, pumpInput } from './engineering'
 import './professional.css'
 
 export function CleaningCountdown({ tank, station, className = '' }) {
@@ -20,8 +20,6 @@ export function CleaningCountdown({ tank, station, className = '' }) {
 export default function PumpDiagnostics({ station, tank }) {
   const [request, setRequest] = useState({ id: null, state: 'idle' })
   const [version, setVersion] = useState(0)
-  const [flow, setFlow] = useState(''), [reference, setReference] = useState('')
-  useEffect(() => { setFlow(''); setReference('') }, [station?.id])
   useEffect(() => {
     if (station?.id == null) return
     let active = true
@@ -37,12 +35,17 @@ export default function PumpDiagnostics({ station, tank }) {
     return () => { active = false }
   }, [station?.id, version])
   const current = request.id === station?.id ? request : { state: 'loading' }
-  const input = pumpInput(station, tank, flow, reference)
+  const input = pumpInput(station, tank, '', '')
   const curve = current.state === 'ready' ? current.curve : current.state === 'estimated' ? fitPumpCurve(input) : null
   const online = station?.status === 'running'
   const telemetryPoint = input.q > 0 && input.h > 0 ? [input.q, input.h] : null
   const point = online ? (curve?.operating || telemetryPoint) : null
   const inside = point && curve?.zone ? point[0] >= curve.zone.qMin && point[0] <= curve.zone.qMax : null
+  const actualQ = point ? point[0] : (online && input.q > 0 ? input.q : null)
+  const optimalQ = curve?.referenceQ ?? number(station?.ratedFlowM3h ?? tank?.ratedFlowM3h) ?? (curve?.zone ? (curve.zone.qMin + curve.zone.qMax) / 2 : null)
+  const deltaQ = actualQ != null && optimalQ != null && optimalQ > 0 ? actualQ - optimalQ : null
+  const deltaPct = deltaQ != null && optimalQ > 0 ? (deltaQ / optimalQ) * 100 : null
+  const deviationCls = !online || deltaQ == null ? 'unknown' : inside === false ? 'alarm' : inside === true ? 'ok' : Math.abs(deltaPct) > 15 ? 'alarm' : 'ok'
   const signal = value => {
     if (value == null || /^(unknown|offline|unavailable|未接入|未知|离线)$/i.test(String(value).trim())) return { text: '未知', state: 'unknown' }
     const alarm = value === true || value === 1 || /^(true|1|open|alarm|告警|开启|异常)$/i.test(String(value).trim())
@@ -75,16 +78,17 @@ export default function PumpDiagnostics({ station, tank }) {
       {security.map(([name, item]) => <span key={name} className={item.state}>{name} <b>{item.text}</b></span>)}
     </div>}
     {station && (current.state === 'loading' || current.state === 'idle') ? <div className="sup-pro-empty">读取泵组特性曲线…</div> : station && current.state === 'error' ? <div className="sup-pro-empty">{current.error}<button className="hud-btn sm" onClick={() => setVersion(v => v + 1)}>重试</button></div> : station && <>
-      {current.state === 'estimated' && <div className="sup-pro-inputs">
-        <label>现场 Q <input aria-label="现场泵组流量" type="number" min="0.1" step="0.1" placeholder={fmt(input.q, 1)} value={flow} onChange={e => setFlow(e.target.value)} /> m³/h</label>
-        <label>参考 Q* <input aria-label="参考最佳工况流量" type="number" min="0.1" step="0.1" placeholder={fmt(input.referenceQ, 1)} value={reference} onChange={e => setReference(e.target.value)} /> m³/h</label>
-      </div>}
+      <div className="sup-pro-micro" aria-label="现场流量与最佳工况点偏移分析">
+        <span>现场 Q <b>{actualQ != null ? `${fmt(actualQ, 1)} m³/h` : '--'}</b></span>
+        <span>最佳工况点 Q* <b>{optimalQ != null && optimalQ > 0 ? `${fmt(optimalQ, 1)} m³/h` : '--'}</b></span>
+        <span className={deviationCls}>Q vs Q* 偏移 <b>{!online ? '非运行态' : deltaQ == null ? '待接入' : `${deltaQ >= 0 ? '+' : ''}${fmt(deltaQ, 1)} m³/h (${deltaPct >= 0 ? '+' : ''}${fmt(deltaPct, 1)}%)`}</b></span>
+      </div>
       <div className="sup-pro-chart">{option ? <Chart option={option} /> : <div className="sup-pro-empty">流量或正扬程不足，无法拟合 Q-H 曲线</div>}</div>
       <div className={'sup-pro-result ' + (inside === false ? 'warn' : '')}>
         <b>{!online ? '非运行状态 · 暂停实时工况判定' : !point ? '工况遥测未接入' : inside == null ? '接口未提供高效区边界' : inside ? curve.estimated ? '位于参考区间 · 待厂家曲线复核' : '位于接口高效区间' : '偏离高效区 · 建议复核频率/并泵'}</b>
         <span>{point ? 'Q ' + fmt(point[0], 1) + ' m³/h · H ' + fmt(point[1], 1) + ' m' : station?.status === 'offline' ? '通讯离线，保留特性曲线供查阅' : '仅展示特性曲线'}{curve?.zone ? ' · 区间 ' + fmt(curve.zone.qMin, 1) + '–' + fmt(curve.zone.qMax, 1) + ' m³/h' : ''}</span>
       </div>
-      {curve?.estimated && <p className="sup-pro-note">404 降级：H=1.25H₀−0.25H₀(Q/Q₀)²；{input.flowSource}，{input.headSource}。{input.assumedFlow ? 'Q₀按户均0.45m³/d÷24折算，并非实时流量；' : ''}{input.assumedReference ? 'Q*暂取Q₀；' : ''}0.8–1.1Q*为可调参考区，非实测效率。</p>}
+      {curve?.estimated && <p className="sup-pro-note">404 降级：H=1.25H₀−0.25H₀(Q/Q₀)²；{input.flowSource}，{input.headSource}。{input.assumedFlow ? 'Q₀按户均0.45m³/d÷24折算，并非实时流量；' : ''}{input.assumedReference ? 'Q*暂取Q₀；' : ''}0.8–1.1Q*为参考高效区，非实测效率。</p>}
       <nav className="sup-pro-links" aria-label="泵房上下游联动"><Link to="/supply/quality">来水水质</Link><Link to="/supply/dispatch">供水调度 →</Link></nav>
     </>}
   </div>
