@@ -1,7 +1,7 @@
 // 水利监测与安全辅助面板：三道防线、库容纳雨、闸门泄流只读、安全监测与大坝鉴定。
 import React, { useMemo, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { CaliberPopover, CompactEmpty, HudPanel, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { CaliberPopover, CompactEmpty, HudPanel, HudAlertList, HudTag } from '../../components/hud'
 import { SUP_C, SUP_LEGEND, SupSeg, supTimeAxis, supValAxis, supLine, supPie } from '../supply/common'
 import { HYD_SAFE, hydMarks, hydLoading } from './common'
 import { HydroDataQuality } from './hydro_quality'
@@ -179,7 +179,6 @@ export function F1GatePanel({ rows, cur, onPick, error, rule }) {
         {opt ? <div style={{ height: 140 }}><Chart option={opt} /></div> : <CompactEmpty title="泵站按开机流量计泄量" hint="无孔流开度-泄量关系曲线" />}
         {(g.ops || []).map((o, i) => <div key={i} className="hyd-f1-miss">{f1Time(o.ts)} {o.action} · 指令 {fmt(o.cmdPct, 1)}% → 实际 {fmt(o.actualPct, 1)}% · {o.by} · {o.result}</div>)}
       </>}
-      <HudDeepLink to="/biz/equip/ledger" params={{ kind: 'gate' }}>去业务系统查看闸站泵站台账</HudDeepLink>
     </div>}
   </HudPanel>
 }

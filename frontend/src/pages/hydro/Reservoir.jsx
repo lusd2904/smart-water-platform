@@ -1,19 +1,15 @@
 import P5BPanel from '../drainage/P5BPanel'
-import ChainBreadcrumb from '../../components/hud/ChainBreadcrumb'
 import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 水库闸泵（T23 C4：A 范式）：全屏水库闸泵一张图（点击水库看气泡）+ 顶部 5 KPI
-// 左栏：水库水位与汛限清单 / 合计入出库流量推演 / 水库规模构成；右栏：单库水位-流量过程 / 闸站泵站运行清单（只读）
-// 水库、闸站台账深链业务系统（/biz/equip/ledger）
+// 左栏：水库水位与汛限清单 / 合计入出库流量推演；右栏：单库水位-流量过程 / 闸站泵站运行清单（只读）
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；水库为 extrusion 三维柱（柱高 = 蓄水率 rate，颜色按 HYD_STATE_C 状态），闸站泵站为圆点图层；选中水库另起描边环图层
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudStage, HudPanel, HudKpis, HudKpi, HudTag, HudDeepLink, Icon } from '../../components/hud'
-import { useStormSim } from '../../components/twin3d/stormSim'
+import { HudStage, HudPanel, HudKpis, HudKpi, HudTag, Icon } from '../../components/hud'
 import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
 import { useApi } from '../../api'
-import { SUP_KPI_H } from '../supply/common'
 import { hydApi } from './api'
 import { hydF1Api } from './api_f1'
 import { F1Storage, F1GatePanel } from './f1'
@@ -33,23 +29,6 @@ const isReservoirFocus = r => Boolean(
 )
 
 const RESERVOIR_STATE_RANK = { 超设计: 4, 超汛限: 3, 临近汛限: 2, 正常: 1 }
-
-function downloadReservoirCsv(filename, headers, rows) {
-  const esc = v => {
-    const s = v == null ? '' : String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 function ReservoirLevelProfile({ cur, levels }) {
   const dead = levels?.dead
@@ -145,40 +124,6 @@ function ReservoirLevelProfile({ cur, levels }) {
   )
 }
 
-const STORM_TIERS = [
-  { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
-  { key: 'light', label: '小雨', rainMmH: 8, durationH: 1.0 },
-  { key: 'moderate', label: '中雨', rainMmH: 18, durationH: 1.5, preset: 'moderate' },
-  { key: 'large', label: '大雨', rainMmH: 32, durationH: 2.5 },
-  { key: 'heavy', label: '大暴雨', rainMmH: 50, durationH: 3.0, preset: 'heavy' },
-  { key: 'extreme', label: '特大暴雨', rainMmH: 90, durationH: 4.5, preset: 'extreme' },
-]
-
-function stormTierKey(rainMmH) {
-  if (rainMmH <= 0) return 'clear'
-  if (rainMmH < 13) return 'light'
-  if (rainMmH < 25) return 'moderate'
-  if (rainMmH < 42) return 'large'
-  if (rainMmH < 70) return 'heavy'
-  return 'extreme'
-}
-
-function stormDispatchReadout(hydraulics) {
-  const rainIntensity = hydraulics?.rainIntensity ?? 0
-  const inflowMult = hydraulics?.hydro?.reservoirInflowMult ?? 1
-  const gateOpenPct = rainIntensity > 0 ? Math.round((hydraulics?.hydro?.gateOpenSuggest ?? 0.05) * 100) : 0
-  const riverBackwaterM = hydraulics?.flood?.riverBackwaterM ?? 0
-  const seepageLiftM = Number((rainIntensity * 1.4 + riverBackwaterM * 0.45).toFixed(2))
-  const channelRisk = rainIntensity >= 0.72 || riverBackwaterM >= 1.5
-    ? { label: '漫溢高危', tone: 'red', color: SUP_C.danger }
-    : rainIntensity >= 0.45 || riverBackwaterM >= 0.75
-      ? { label: '超警演进', tone: 'orange', color: SUP_C.orange }
-      : rainIntensity >= 0.15 || riverBackwaterM >= 0.2
-        ? { label: '水位抬升', tone: 'amber', color: SUP_C.warn }
-        : { label: '平稳可控', tone: 'green', color: SUP_C.ok }
-  return { inflowMult, gateOpenPct, riverBackwaterM, seepageLiftM, channelRisk }
-}
-
 function ReservoirGisBg({ m, res, gates, on }) {
   const { map, ml, ready } = m
   useEffect(() => {
@@ -208,22 +153,14 @@ export default function Reservoir() {
   const [stageMode, setStageMode] = useState('map')
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
-  const [stormOpen, setStormOpen] = useState(true)
   const [chartTab, setChartTab] = useState('reservoir')
   const [focusOnly, setFocusOnly] = useState(false)
   const [on, setOn] = useState({ res: true, gate: true })
-  const storm = useStormSim()
-  const stormInfo = useMemo(() => stormDispatchReadout(storm.hydraulics), [storm.hydraulics])
-  const activeTier = stormTierKey(storm.state.rainMmH)
   const bothOpen = leftOpen && rightOpen
   const toggleBothPanels = () => {
     const next = !(leftOpen && rightOpen)
     setLeftOpen(next)
     setRightOpen(next)
-  }
-  const applyStormTier = tier => {
-    if (tier.preset) storm.setPreset(tier.preset)
-    else storm.setParams({ rainMmH: tier.rainMmH, durationH: tier.durationH })
   }
   const displayRes = useMemo(() => {
     const base = focusOnly ? res.filter(isReservoirFocus) : res
@@ -244,12 +181,17 @@ export default function Reservoir() {
   const gateRows = d && gates.map(g => ({ ...g, f1: gmap[g.id] }))
   const curG = gateRows && (gateRows.find(g => g.id === gid) || gateRows.find(g => g.kind === '节制闸') || gateRows[0])
   const demoData = [d, ser.data, ft.data, gf.data].some(payload => !payload || payload.source !== '实测')
-  const pick = id => { setSel(id); setPop(true) }
-  const resRef = useRef([]); resRef.current = res
-  const pickRef = useRef(pick); pickRef.current = pick
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+  const resRef = useRef([]); resRef.current = res
+  const pick = id => {
+    setSel(id)
+    setPop(true)
+    const r = resRef.current.find(x => String(x.id) === String(id))
+    if (ready && map && r?.lng != null && r?.lat != null) m.flyTo([r.lng, r.lat], 12)
+  }
+  const pickRef = useRef(pick); pickRef.current = pick
   const appliedFocus = useRef('')
   useEffect(() => {
     const id = focus.reservoirId || focus.entityId
@@ -376,43 +318,6 @@ export default function Reservoir() {
     floodHigh: curF?.levels?.floodHigh,
   } : null
 
-  const exportReservoirCsv = () => {
-    const rows = displayRes.map(r => {
-      const f = fmap[r.id]
-      const lv = f?.levels || {}
-      const margin = r.floodLimit != null && r.level != null
-        ? (Number(r.floodLimit) - Number(r.level)).toFixed(2)
-        : (r.gap != null ? (-Number(r.gap)).toFixed(2) : '')
-      return [
-        r.code || '',
-        r.name || '',
-        r.scale || '',
-        r.unit || '',
-        r.state || '',
-        r.level != null ? Number(r.level).toFixed(2) : '',
-        lv.dead != null ? Number(lv.dead).toFixed(2) : '',
-        r.floodLimit != null ? Number(r.floodLimit).toFixed(2) : '',
-        (lv.normal ?? r.normal) != null ? Number(lv.normal ?? r.normal).toFixed(2) : '',
-        (lv.design ?? r.design) != null ? Number(lv.design ?? r.design).toFixed(2) : '',
-        lv.check != null ? Number(lv.check).toFixed(2) : '',
-        margin,
-        r.storage != null ? Number(r.storage).toFixed(1) : '',
-        r.capacity != null ? Number(r.capacity).toFixed(1) : '',
-        r.rate != null ? Number(r.rate).toFixed(1) : '',
-        r.inflow != null ? Number(r.inflow).toFixed(1) : '',
-        r.outflow != null ? Number(r.outflow).toFixed(1) : '',
-        f?.rainCapAvailMm != null ? Number(f.rainCapAvailMm).toFixed(1) : '',
-        r.source === '实测' ? '实测数据' : '演示数据',
-      ]
-    })
-    const day = new Date().toISOString().slice(0, 10)
-    downloadReservoirCsv(
-      `水库台账_${focusOnly ? '重点关注_' : ''}${day}.csv`,
-      ['编码', '水库名称', '规模', '所属单位', '运行状态', '当前实测水位(m)', '死水位(m)', '汛限水位(m)', '正常蓄水位(m)', '设计洪水位(m)', '校核洪水位(m)', '距汛限安全余量(m)', '当前蓄水(万m³)', '总库容(万m³)', '蓄水率(%)', '入库流量(m³/s)', '出库流量(m³/s)', '可纳雨能力(mm)', '数据口径'],
-      rows
-    )
-  }
-
   const kpis = <HudKpis>
     <SupKpi k="水库" icon="drop" v={k.reservoirs} unit="座" sub={`正常 ${k.reservoirs != null && k.overLimit != null ? Math.max(0, k.reservoirs - k.overLimit) : '--'} · 超汛限 ${k.overLimit ?? '--'}`} c={k.overLimit ? SUP_C.orange : SUP_C.ok} glow={k.overLimit ? 'warn' : undefined} />
     <HudKpi kind="dual" k="当前蓄水 / 总库容" icon="db" n={0} sv={[
@@ -445,10 +350,6 @@ export default function Reservoir() {
                   onClick={() => setFocusOnly(v => !v)}
                   style={{ height: 24, padding: '0 9px', fontSize: 11 }}>
                   超汛限/重点关注优先 ({resFocusCount})
-                </button>
-                <button type="button" className="hyd-hud-collapse-btn" onClick={exportReservoirCsv} disabled={!displayRes.length}
-                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}>
-                  <Icon n="file" s={12} />导出水库台账 CSV
                 </button>
               </div>
               {!displayRes.length ? <div className="hud-empty">当前无超汛限或重点关注水库</div> : <div className="hyd-monitor-list">
@@ -502,12 +403,10 @@ export default function Reservoir() {
     <button type="button" className="hyd-3d-pill" style={{ position: 'absolute', zIndex: 40, left: 16, top: 56, boxShadow: '0 4px 18px rgba(0,0,0,.65)' }} onClick={() => setStageMode('map')}>🗺️ 返回 GIS 地图</button>
   </div>
   const stageBg = <ReservoirGisBg m={m} res={res} gates={gates} on={on} />
-  const stormWidth = (leftOpen || rightOpen) ? 'min(820px, calc(100% - 864px))' : 'min(920px, calc(100% - 64px))'
   return <HudStage bg={stageBg}>
     <div className="hyd-hud-layer">
-      <ChainBreadcrumb upstreamTo="/hydro/flood" downstreamTo="/drainage/network" upstreamLabel="防汛调度" downstreamLabel="排水管网" style={{ position: 'absolute', zIndex: 25, top: 0, left: 0, pointerEvents: 'auto' }} />
-      <div className="sup-a-top" style={{ top: 34 }}>{kpis}</div>
-      <div className="hud-cols" style={{ top: SUP_KPI_H + 34, bottom: 12 }}>
+      <div className="sup-a-top">{kpis}</div>
+      <div className="hud-cols" style={{ top: 106, bottom: 12 }}>
         {leftOpen && <div className="hud-col l" style={{ width: HUD_COL_W }}>{left}</div>}
         {rightOpen && <div className="hud-col r" style={{ width: HUD_COL_W }}>{right}</div>}
         <span className="hud-col-toggle l" style={{ left: leftOpen ? HUD_COL_W : 0 }} onClick={() => setLeftOpen(v => !v)} title={leftOpen ? '收起左侧面板' : '展开左侧面板'}>
@@ -515,7 +414,7 @@ export default function Reservoir() {
         <span className="hud-col-toggle r" style={{ right: rightOpen ? HUD_COL_W : 0 }} onClick={() => setRightOpen(v => !v)} title={rightOpen ? '收起右侧面板' : '展开右侧面板'}>
           <Icon n={rightOpen ? 'chevRight' : 'chevLeft'} s={14} /></span>
       </div>
-      <SupFloat pos="tl" style={{ top: 156, left: leftOpen ? HUD_COL_W + 20 : 24 }}>
+      <SupFloat pos="tl" style={{ top: 116, left: leftOpen ? HUD_COL_W + 20 : 24 }}>
         <div className="hyd-3d-switch" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button className={stageMode === '3d' ? 'hyd-3d-pill active' : 'hyd-3d-pill'} onClick={() => setStageMode(stageMode === '3d' ? 'map' : '3d')}>{stageMode === '3d' ? '🗺️ GIS 地图' : '🏞️ 水库大坝 3D 枢纽'}</button>
           <button type="button" className={'hyd-hud-collapse-btn' + (!bothOpen ? ' on' : '')} onClick={toggleBothPanels}>{bothOpen ? '收起两侧 · 全屏三维' : '展开两侧面板'}</button>
@@ -538,7 +437,7 @@ export default function Reservoir() {
         <div className="row sup-mute">闸门远控只读，不下发。纳雨能力按防洪高库容与库容曲线插值。</div>
       </SupFloat>
       {pop && cur && <SupPop icon="drop" title={cur.name} sub={`${cur.code || ''} · ${cur.scale || ''} · ${cur.unit || ''}`} color={HYD_STATE_C[cur.state] || SUP_C.primary}
-        style={{ top: 156, right: rightOpen ? HUD_COL_W + 20 : 24, width: 344, maxHeight: 'calc(100% - 200px - var(--hud-copilot-safe-h, 60px))' }}
+        style={{ top: 116, right: rightOpen ? HUD_COL_W + 20 : 24, width: 344, maxHeight: 'calc(100% - 160px - var(--hud-copilot-safe-h, 60px))' }}
         onClose={() => setPop(false)} rows={[
           ['状态', cur.state, HYD_STATE_C[cur.state]],
           ['库水位 / 汛限', `${fmt(cur.level, 2)} / ${fmt(cur.floodLimit, 2)} m`],
@@ -556,35 +455,8 @@ export default function Reservoir() {
           <ReservoirLevelProfile cur={cur} levels={curLevels} />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🏞️ 水库大坝 3D 枢纽</button>
-            <HudDeepLink to="/biz/equip/ledger" params={{ id: cur.id }}>去业务系统查看水库台账</HudDeepLink>
-            <HudDeepLink to="/biz/equip/inspect" params={{ tab: 'records' }}>去业务系统办理巡查</HudDeepLink>
           </div>
         </div>} />}
-      <section className="hyd-storm-card" style={{ width: stormWidth, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 16px)' }} aria-label="流域暴雨防洪调度推演">
-        <div className="hyd-storm-head">
-          <span className="hyd-storm-title"><i className="hyd-storm-dot" />流域暴雨防御推演</span>
-          <span className="hyd-storm-notice">本地暴雨防洪推演，非实际水文测站报警</span>
-          <div className="hyd-storm-actions">
-            <span className="sup-mute num">{Math.round(storm.state.rainMmH)} mm/h · {storm.state.durationH.toFixed(1)}h</span>
-            <button type="button" className="hyd-hud-collapse-btn" onClick={storm.togglePlay}>{storm.state.playing ? 'Ⅱ 暂停' : '▶ 演进'}</button>
-            <button type="button" className="hyd-hud-collapse-btn" onClick={() => setStormOpen(v => !v)}>{stormOpen ? '收起' : '展开'}</button>
-          </div>
-        </div>
-        {stormOpen && <>
-          <div className="hyd-storm-tiers" role="group" aria-label="6 档暴雨情景">
-            {STORM_TIERS.map(tier => {
-              const tone = tier.rainMmH >= 70 ? ' danger' : tier.rainMmH >= 32 ? ' warn' : ''
-              return <button key={tier.key} type="button" className={'hyd-storm-tier' + tone + (activeTier === tier.key ? ' on' : '')} onClick={() => applyStormTier(tier)}>{tier.label}</button>
-            })}
-          </div>
-          <div className="hyd-storm-grid">
-            <div className="hyd-storm-cell hi"><span>入库洪峰倍率</span><b style={{ color: SUP_C.aqua }}>{stormInfo.inflowMult.toFixed(2)}×</b><small>流域产流响应</small></div>
-            <div className="hyd-storm-cell hi"><span>推荐水闸开度</span><b style={{ color: SUP_C.primary }}>{stormInfo.gateOpenPct}%</b><small>防洪调度建议·只读</small></div>
-            <div className="hyd-storm-cell"><span>堤防浸润线渗压抬升</span><b style={{ color: stormInfo.seepageLiftM >= 1 ? SUP_C.orange : SUP_C.t2 }}>+{stormInfo.seepageLiftM.toFixed(2)} m</b><small>外江顶托 +{stormInfo.riverBackwaterM.toFixed(2)} m</small></div>
-            <div className="hyd-storm-cell"><span>河道断面演进风险</span><div><HudTag c={stormInfo.channelRisk.tone}>{stormInfo.channelRisk.label}</HudTag></div><small>不污染实测水位与流量</small></div>
-          </div>
-        </>}
-      </section>
     </div>
   </HudStage>
 }

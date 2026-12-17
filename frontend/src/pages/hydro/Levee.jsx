@@ -1,13 +1,10 @@
 // 堤防河湖（T23 C4：A 范式·瘦身）：全屏堤防河湖一张图（颜色=水位状态，点击堤段看气泡）+ 顶部 5 KPI
 // 左栏：堤段水位清单（距警戒）/ 单段水位过程（72h + 预报 24h）；右栏：险情台账（只读）/ 近 30 日险情发现
-// T22-2：险情上报 → 处置 → 销号在业务系统 › 安全应急 › 堤防险情办理（/biz/safety/levee），此处只读 + 深链
 // T24-F：地图由 Leaflet 迁移到 MapLibre 三维底座（Map3D）；堤段接口只有两端点坐标，故以两端点连线示意堤线（非真实堤线走向），
 //   颜色按 HYD_STATE_C 状态；选中堤段另起一个描边线图层；有未销号险情的堤段在连线中点画红点
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { Chart, fmt } from '../../components/ui'
-import { HudStage, HudPanel, HudKpis, HudAlertList, HudTag, Icon, deepLink } from '../../components/hud'
-import { useStormSim } from '../../components/twin3d/stormSim'
+import { HudStage, HudPanel, HudKpis, HudAlertList, HudTag, Icon } from '../../components/hud'
 import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addLineLayer, addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
@@ -22,7 +19,6 @@ import {
   supTimeAxis, supCatAxis, supValAxis, supLine, supBar, supTs,
 } from '../supply/common'
 import { useSupMap3D, useSupFit3D, SUP_FIT_PAD } from '../supply/stage3d'
-import { SUP_KPI_H } from '../supply/common'
 import { HYD_STATE_C, hydStateTag, hydNowMark, hydNow, hydLoading } from './common'
 
 export const HYD_HAZ_ST = { reported: ['yellow', '已上报'], handling: ['orange', '处置中'], closed: ['gray', '已销号'] }
@@ -89,23 +85,6 @@ function getLeveeMargins(l, seg) {
   }
 }
 
-function downloadLeveeCsv(filename, headers, rows) {
-  const esc = v => {
-    const s = v == null ? '' : String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
 function LeveeSectionProfile({ margins }) {
   const { level, warnVal, guardVal, crestVal, warn, guard, crest } = margins
   const nums = [level, warnVal, guardVal, crestVal].filter(v => v != null && Number.isFinite(v))
@@ -164,40 +143,6 @@ function LeveeSectionProfile({ margins }) {
   )
 }
 
-const STORM_TIERS = [
-  { key: 'clear', label: '晴天基准', rainMmH: 0, durationH: 0, preset: 'clear' },
-  { key: 'light', label: '小雨', rainMmH: 8, durationH: 1.0 },
-  { key: 'moderate', label: '中雨', rainMmH: 18, durationH: 1.5, preset: 'moderate' },
-  { key: 'large', label: '大雨', rainMmH: 32, durationH: 2.5 },
-  { key: 'heavy', label: '大暴雨', rainMmH: 50, durationH: 3.0, preset: 'heavy' },
-  { key: 'extreme', label: '特大暴雨', rainMmH: 90, durationH: 4.5, preset: 'extreme' },
-]
-
-function stormTierKey(rainMmH) {
-  if (rainMmH <= 0) return 'clear'
-  if (rainMmH < 13) return 'light'
-  if (rainMmH < 25) return 'moderate'
-  if (rainMmH < 42) return 'large'
-  if (rainMmH < 70) return 'heavy'
-  return 'extreme'
-}
-
-function stormDispatchReadout(hydraulics) {
-  const rainIntensity = hydraulics?.rainIntensity ?? 0
-  const inflowMult = hydraulics?.hydro?.reservoirInflowMult ?? 1
-  const gateOpenPct = rainIntensity > 0 ? Math.round((hydraulics?.hydro?.gateOpenSuggest ?? 0.05) * 100) : 0
-  const riverBackwaterM = hydraulics?.flood?.riverBackwaterM ?? 0
-  const seepageLiftM = Number((rainIntensity * 1.4 + riverBackwaterM * 0.45).toFixed(2))
-  const channelRisk = rainIntensity >= 0.72 || riverBackwaterM >= 1.5
-    ? { label: '漫溢高危', tone: 'red' }
-    : rainIntensity >= 0.45 || riverBackwaterM >= 0.75
-      ? { label: '超警演进', tone: 'orange' }
-      : rainIntensity >= 0.15 || riverBackwaterM >= 0.2
-        ? { label: '水位抬升', tone: 'amber' }
-        : { label: '平稳可控', tone: 'green' }
-  return { inflowMult, gateOpenPct, riverBackwaterM, seepageLiftM, channelRisk }
-}
-
 function LeveeGisBg({ m, ls, hazards }) {
   const { map, ml, ready } = m
   useEffect(() => {
@@ -214,13 +159,10 @@ function LeveeGisBg({ m, ls, hazards }) {
 }
 
 export default function Levee() {
-  const go = useNavigate()
   const ov = useApi(() => hydApi.levee(), [])
   const [view, setView] = useState('live')
   const defQ = useApi(() => hydF2.leveeDefense(), [])
   const perm = usePerm(hydApi.perm)
-  const caps = perm.caps || {}
-  const canBiz = caps.hazReport || caps.hazHandle || caps.hazClose
   const d = ov.data
   const k = d?.kpi || {}
   const ls = d?.levees || []
@@ -229,30 +171,33 @@ export default function Levee() {
   const [stageMode, setStageMode] = useState('map')
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
-  const [stormOpen, setStormOpen] = useState(true)
-  const storm = useStormSim()
-  const stormInfo = useMemo(() => stormDispatchReadout(storm.hydraulics), [storm.hydraulics])
-  const activeTier = stormTierKey(storm.state.rainMmH)
   const bothOpen = leftOpen && rightOpen
   const toggleBothPanels = () => {
     const next = !(leftOpen && rightOpen)
     setLeftOpen(next)
     setRightOpen(next)
   }
-  const applyStormTier = tier => {
-    if (tier.preset) storm.setPreset(tier.preset)
-    else storm.setParams({ rainMmH: tier.rainMmH, durationH: tier.durationH })
-  }
   const cur = ls.find(x => x.id === sel) || ls[0]
   const ser = useApi(() => cur ? hydApi.leveeSeries(cur.id) : Promise.resolve(null), [cur?.id])
   const [st, setSt] = useState('open')
   const hz = useApi(() => hydApi.hazards({ page: 1, size: 8, status: st }), [st])
-  const pick = id => { setSel(id); setPop(true) }
-  const lsRef = useRef([]); lsRef.current = ls
-  const pickRef = useRef(pick); pickRef.current = pick
 
   const m = useSupMap3D({ zoom: 10 })
   const { map, ml, ready } = m
+  const lsRef = useRef([]); lsRef.current = ls
+  const pick = id => {
+    setSel(id)
+    setPop(true)
+    const l = lsRef.current.find(x => String(x.id) === String(id))
+    if (ready && map && l) {
+      if (l.lng && l.lat && l.lng2 && l.lat2) {
+        m.flyTo([(Number(l.lng) + Number(l.lng2)) / 2, (Number(l.lat) + Number(l.lat2)) / 2], 12)
+      } else if (l.lng && l.lat) {
+        m.flyTo([Number(l.lng), Number(l.lat)], 12)
+      }
+    }
+  }
+  const pickRef = useRef(pick); pickRef.current = pick
 
   // 图层只建一次（数据为空），之后只 setData；tip 的 HTML 先 escapeHtml；点击沿用原 pick（选中 + 气泡）
   useEffect(() => {
@@ -351,37 +296,6 @@ export default function Levee() {
 
   const segMap = useMemo(() => Object.fromEntries((defQ.data?.segments || []).map(s => [String(s.leveeId), s])), [defQ.data])
   const abnormalCount = ls.filter(isAbnormalLevee).length
-  const exportLeveeCsv = () => {
-    const rows = ls.map(l => {
-      const m = getLeveeMargins(l, segMap[String(l.id)])
-      return [
-        l.code || '',
-        l.name || '',
-        l.river || '',
-        l.grade != null ? `${l.grade}级` : '',
-        l.lengthKm != null ? Number(l.lengthKm).toFixed(1) : '',
-        l.unit || '',
-        l.state || '',
-        m.level != null ? m.level.toFixed(2) : '',
-        m.warnVal != null ? m.warnVal.toFixed(2) : '',
-        m.guardVal != null ? m.guardVal.toFixed(2) : '',
-        m.crestVal != null ? m.crestVal.toFixed(2) : '',
-        m.warn.value != null ? m.warn.value.toFixed(2) : '',
-        m.guard.value != null ? m.guard.value.toFixed(2) : '',
-        m.crest.value != null ? m.crest.value.toFixed(2) : '',
-        l.riskPoints ?? '',
-        l.open ?? 0,
-        l.lastPatrol || '',
-        l.patrolDays ?? '',
-      ]
-    })
-    const day = new Date().toISOString().slice(0, 10)
-    downloadLeveeCsv(
-      `堤防台账_${day}.csv`,
-      ['编码', '堤段名称', '所在河道', '堤防级别', '长度(km)', '所属单位', '运行状态', '当前实测水位(m)', '警戒水位(m)', '保证水位(m)', '堤顶高程(m)', '距警戒水位余量(m)', '距保证水位余量(m)', '堤顶安全超高(m)', '险工险段(处)', '未销号险情(起)', '最近巡查日期', '巡查距今(天)'],
-      rows
-    )
-  }
 
   const leveeTone = l => l.state === '超保证' || l.state === '超设计' ? SUP_C.danger : l.state === '超警戒' ? SUP_C.orange : l.state === '接近警戒' ? SUP_C.warn : SUP_C.ok
   const hzItems = hz.data && (hz.data.list || []).map(r => ({
@@ -408,10 +322,6 @@ export default function Levee() {
                 <span style={{ fontSize: 11, color: 'var(--hud-t3)' }}>
                   共 <b style={{ color: '#e2f2ff' }}>{ls.length}</b> 段 · 险情/异常 <b style={{ color: abnormalCount ? SUP_C.orange : SUP_C.ok }}>{abnormalCount}</b> 段
                 </span>
-                <button type="button" className="hyd-hud-collapse-btn" onClick={exportLeveeCsv} disabled={!ls.length}
-                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}>
-                  <Icon n="file" s={12} />导出堤防台账 CSV
-                </button>
               </div>
               <div className="hyd-monitor-list">
                 {ls.map(l => {
@@ -426,8 +336,6 @@ export default function Levee() {
                   const overGuard = Number.isFinite(guard) && Number.isFinite(level) && level > guard
                   const overWarn = l.gap != null && l.gap > 0
                   const margins = getLeveeMargins(l, segMap[String(l.id)])
-                  const abnormal = isAbnormalLevee(l)
-                  const hazHref = deepLink('/biz/safety/levee', { leveeId: l.id, from: '/hydro/levee' })
                   return <div key={l.id} className={'hyd-monitor-row' + (l.id === cur?.id ? ' is-active' : '')}
                     style={overGuard ? { borderColor: 'rgba(248,113,113,.5)', background: 'rgba(248,113,113,.09)' } : overWarn ? { borderColor: 'rgba(251,146,60,.45)', background: 'rgba(251,146,60,.08)' } : undefined}
                     onClick={() => pick(l.id)}>
@@ -449,14 +357,6 @@ export default function Levee() {
                         <HudTag c={margins.warn.tag} style={{ fontSize: 10, padding: '0 5px', lineHeight: '15px' }} title="距警戒水位余量">{margins.warn.short}</HudTag>
                         <HudTag c={margins.guard.tag} style={{ fontSize: 10, padding: '0 5px', lineHeight: '15px' }} title="距保证水位余量">{margins.guard.short}</HudTag>
                         <HudTag c={margins.crest.tag} style={{ fontSize: 10, padding: '0 5px', lineHeight: '15px' }} title="堤顶安全超高">{margins.crest.short}</HudTag>
-                        {abnormal && (
-                          <a href={hazHref} onClick={e => { e.preventDefault(); e.stopPropagation(); go(hazHref) }}
-                            className="hyd-hud-collapse-btn"
-                            style={{ height: 18, padding: '0 6px', fontSize: 10, marginLeft: 'auto', borderColor: 'rgba(248,113,113,.5)', background: 'rgba(127,29,29,.38)', color: '#fecaca' }}
-                            title="一键跳转业务系统堤防险情台账">
-                            堤防险情台账<Icon n="arrowRight" s={10} />
-                          </a>
-                        )}
                       </div>
                     </div>
                     <div className="hyd-monitor-val">
@@ -480,8 +380,7 @@ export default function Levee() {
         <SupSeg value={st} onChange={setSt} options={[['open', '未销号'], ['reported', '已上报'], ['handling', '处置中'], ['closed', '已销号'], ['', '全部']]} />
       </div>
       {hz.error ? <div className="hud-empty">{hz.error}</div>
-        : <HudAlertList items={hzItems} empty="暂无险情" act={a => supStatusTag(HYD_HAZ_ST, a.status)} onItem={a => a.leveeId && pick(a.leveeId)}
-          deep={{ to: '/biz/safety/levee', params: { status: st, from: '/hydro/levee' }, text: canBiz ? '去业务系统上报 / 处置险情' : '去业务系统查看堤防险情' }} />}
+        : <HudAlertList items={hzItems} empty="暂无险情" act={a => supStatusTag(HYD_HAZ_ST, a.status)} onItem={a => a.leveeId && pick(a.leveeId)} />}
     </HudPanel>
     <HudPanel title="近 30 日险情发现" icon="chart" flex={0.7} bodyStyle={{ padding: 4 }}>
       {dailyO ? (daily.length ? <Chart option={dailyO} /> : <div className="hud-empty">暂无数据</div>) : hydLoading(ov)}
@@ -490,7 +389,6 @@ export default function Levee() {
 
   const seg = cur ? segMap[String(cur.id)] : undefined
   const curMargins = cur ? getLeveeMargins(cur, seg) : null
-  const curHazHref = cur ? deepLink('/biz/safety/levee', { id: cur.id, leveeId: cur.id }, '/hydro/levee') : ''
   const left = view === 'defense' ? <F2DefenseLeft q={defQ} onPick={pick} /> : liveLeft
   const right = view === 'defense' ? <F2DefenseRight q={defQ} /> : liveRight
 
@@ -502,7 +400,6 @@ export default function Levee() {
     <Suspense fallback={<div className="m3d-loading">堤防渗压模型加载中…</div>}><Levee3D levee={cur} hazards={hz.data?.list} defense={defQ.data} onClose={() => setStageMode('map')} /></Suspense>
   </div>
   const stageBg = <LeveeGisBg m={m} ls={ls} hazards={hz.data?.list} />
-  const stormWidth = (leftOpen || rightOpen) ? 'min(820px, calc(100% - 864px))' : 'min(920px, calc(100% - 64px))'
   return <HudStage bg={stageBg}>
     <div className="hyd-hud-layer">
       <div className="sup-a-top">{kpis}</div>
@@ -548,36 +445,8 @@ export default function Levee() {
           <LeveeSectionProfile margins={curMargins} />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" className="hyd-3d-pill" onClick={() => setStageMode('3d')}>🧱 堤防渗压剖切 3D</button>
-            <a className="hud-deeplink inline" href={curHazHref} onClick={e => { e.preventDefault(); e.stopPropagation(); go(curHazHref) }}>
-              {canBiz ? '堤防险情台账 · 上报 / 处置' : '堤防险情台账'}<Icon n="arrowRight" s={13} />
-            </a>
           </div>
         </div>} />}
-      <section className="hyd-storm-card" style={{ width: stormWidth, bottom: 'calc(var(--hud-copilot-safe-h, 60px) + 16px)' }} aria-label="流域暴雨防洪调度推演">
-        <div className="hyd-storm-head">
-          <span className="hyd-storm-title"><i className="hyd-storm-dot" />流域暴雨防御推演</span>
-          <span className="hyd-storm-notice">本地暴雨防洪推演，非实际水文测站报警</span>
-          <div className="hyd-storm-actions">
-            <span className="sup-mute num">{Math.round(storm.state.rainMmH)} mm/h · {storm.state.durationH.toFixed(1)}h</span>
-            <button type="button" className="hyd-hud-collapse-btn" onClick={storm.togglePlay}>{storm.state.playing ? 'Ⅱ 暂停' : '▶ 演进'}</button>
-            <button type="button" className="hyd-hud-collapse-btn" onClick={() => setStormOpen(v => !v)}>{stormOpen ? '收起' : '展开'}</button>
-          </div>
-        </div>
-        {stormOpen && <>
-          <div className="hyd-storm-tiers" role="group" aria-label="6 档暴雨情景">
-            {STORM_TIERS.map(tier => {
-              const tone = tier.rainMmH >= 70 ? ' danger' : tier.rainMmH >= 32 ? ' warn' : ''
-              return <button key={tier.key} type="button" className={'hyd-storm-tier' + tone + (activeTier === tier.key ? ' on' : '')} onClick={() => applyStormTier(tier)}>{tier.label}</button>
-            })}
-          </div>
-          <div className="hyd-storm-grid">
-            <div className="hyd-storm-cell"><span>入库洪峰倍率</span><b style={{ color: SUP_C.aqua }}>{stormInfo.inflowMult.toFixed(2)}×</b><small>流域产流响应</small></div>
-            <div className="hyd-storm-cell"><span>推荐水闸开度</span><b style={{ color: SUP_C.primary }}>{stormInfo.gateOpenPct}%</b><small>防洪调度建议·只读</small></div>
-            <div className="hyd-storm-cell hi"><span>堤防浸润线渗压抬升</span><b style={{ color: stormInfo.seepageLiftM >= 1 ? SUP_C.orange : SUP_C.warn }}>+{stormInfo.seepageLiftM.toFixed(2)} m</b><small>外江顶托 +{stormInfo.riverBackwaterM.toFixed(2)} m</small></div>
-            <div className="hyd-storm-cell hi"><span>河道断面演进风险</span><div><HudTag c={stormInfo.channelRisk.tone}>{stormInfo.channelRisk.label}</HudTag></div><small>不污染实测水位口径</small></div>
-          </div>
-        </>}
-      </section>
     </div>
   </HudStage>
 }

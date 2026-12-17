@@ -1,7 +1,7 @@
-// Y04 堤防警戒与保证。险情只看类型和分布，上报仍去业务系统。
+// Y04 堤防警戒与保证。险情只看类型和分布。
 import { useMemo } from 'react'
 import { Chart, fmt } from '../../components/ui'
-import { HudPanel, HudAlertList, HudTag, HudDeepLink } from '../../components/hud'
+import { HudPanel, HudAlertList, HudTag } from '../../components/hud'
 import { SUP_C, SUP_LEGEND, supCatAxis, supValAxis, supBar } from '../supply/common'
 import { hydStateTag, hydLoading } from './common'
 
@@ -66,7 +66,7 @@ export function F2DefenseRight({ q }) {
     </HudPanel>
     <HudPanel title="险情分布" icon="list" flex={0.85}>
       {q?.error ? <div className="hud-empty">{q.error}</div>
-        : <HudAlertList items={dist} empty="当前范围没有这六类险情" deep={{ to: '/biz/safety/levee', text: '险情上报在业务系统，这里只看态势' }} />}
+        : <HudAlertList items={dist} empty="当前范围没有这六类险情" />}
     </HudPanel>
     <HudPanel title="超警戒 / 超保证" icon="alert" flex={1.05}>
       {q?.error ? <div className="hud-empty">{q.error}</div> : <div className="f2-split">
@@ -79,7 +79,6 @@ export function F2DefenseRight({ q }) {
           <HudAlertList items={overGuard} empty="没有超过保证的堤段" />
         </div>
       </div>}
-      {d && <HudDeepLink to="/biz/safety/levee">去业务系统办理险情</HudDeepLink>}
     </HudPanel>
   </>
 }
