@@ -10,6 +10,7 @@ const EMPTY_OPTIONS = Object.freeze({})
 export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, introScene, explodeScene, explodeTarget, explodeOpen, onExplodeOpenChange, disableExplode = false, legend, hoverText, loading, error, onEngineReady, quality: qualityProp, onQualityChange, loadProgress, overlayBar, children }) {
   const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null), exploderRef = useRef(null)
   const [engine, setEngine] = useState(null), [initError, setInitError] = useState(null), [themeMode, setThemeMode] = useState('day')
+  const [webglLost, setWebglLost] = useState(false), [sceneEpoch, setSceneEpoch] = useState(0)
   const [quality, setQuality] = useState(qualityProp || engineOpts.quality || 'balanced'), [progressVisible, setProgressVisible] = useState(false)
   const [innerExplodeOpen, setInnerExplodeOpen] = useState(false)
   const [explodeSnapshot, setExplodeSnapshot] = useState(null)
@@ -22,16 +23,58 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
     if (explodeOpen === undefined) setInnerExplodeOpen(val)
     onExplodeOpenChange?.(val)
   }, [explodeOpen, isExplodeOpen, onExplodeOpenChange])
+  const handleReinitScene = useCallback(() => {
+    // 递增重建序号以释放旧渲染器并重新初始化 WebGL 上下文
+    setWebglLost(false)
+    setInitError(null)
+    setSceneEpoch(epoch => epoch + 1)
+  }, [])
   latest.current = { engineOpts, onEngineReady }
   useEffect(() => {
+    let active = true
     let instance
+    let canvas = null
+    const onContextLost = event => {
+      event.preventDefault()
+      if (!active) return
+      setWebglLost(true)
+      instance?.pause?.('webgl-context-lost')
+    }
+    const onContextRestored = () => {
+      if (!active) return
+      // 上下文恢复后自动清理错误态并递增重建 key，确保材质/环境贴图/场景完整刷新
+      setWebglLost(false)
+      setInitError(null)
+      setSceneEpoch(epoch => epoch + 1)
+    }
+    setWebglLost(false)
     try {
       instance = new TwinEngine(hostRef.current, latest.current.engineOpts)
       engineRef.current = instance; setEngine(instance); setInitError(null)
+      canvas = instance.renderer?.domElement || hostRef.current?.querySelector('canvas') || null
+      if (canvas) {
+        canvas.addEventListener('webglcontextlost', onContextLost, false)
+        canvas.addEventListener('webglcontextrestored', onContextRestored, false)
+      }
       latest.current.onEngineReady?.(instance)
-    } catch (cause) { instance?.dispose(); setInitError(cause.message || '三维场景初始化失败') }
-    return () => { exploderRef.current?.dispose(); exploderRef.current = null; instance?.dispose(); engineRef.current = null }
-  }, [])
+    } catch (cause) {
+      instance?.dispose()
+      if (active) {
+        setEngine(null)
+        setInitError(cause?.message || '三维场景初始化失败')
+      }
+    }
+    return () => {
+      active = false
+      if (canvas) {
+        canvas.removeEventListener('webglcontextlost', onContextLost, false)
+        canvas.removeEventListener('webglcontextrestored', onContextRestored, false)
+      }
+      exploderRef.current?.dispose(); exploderRef.current = null
+      instance?.dispose()
+      if (engineRef.current === instance) engineRef.current = null
+    }
+  }, [sceneEpoch])
   // 按需挂载/释放三维拆解引擎：默认关闭时零资源创建、零性能开销
   useEffect(() => {
     if (disableExplode || !isExplodeOpen || !engine) {
@@ -120,7 +163,52 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
     {legend && <div className="tw3-legend" data-blockers="">{legend}</div>}
     {hoverText && <div className="tw3-hover" data-blockers="">{hoverText}</div>}
     {loading && <div className="tw3-loading" data-blockers="" role="status"><span className="tw3-spinner" />{typeof loading === 'string' ? loading : '场景加载中'}</div>}
-    {problem && <div className="tw3-error" data-blockers="" role="alert">{typeof problem === 'string' ? problem : problem.message || '三维场景加载失败'}</div>}
+    {problem && !webglLost && <div className="tw3-error" data-blockers="" role="alert">{typeof problem === 'string' ? problem : problem.message || '三维场景加载失败'}</div>}
+    {webglLost && (
+      <div
+        className="tw3-context-lost"
+        data-blockers=""
+        role="alert"
+        aria-live="assertive"
+        style={{
+          position: 'absolute',
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          zIndex: 10,
+          width: 'min(360px, calc(100% - 32px))',
+          padding: '16px 18px',
+          borderRadius: 10,
+          border: '1px solid rgba(56, 189, 248, 0.45)',
+          background: 'linear-gradient(155deg, rgba(8, 25, 50, 0.9), rgba(5, 16, 34, 0.92))',
+          boxShadow: 'inset 0 0 0 1px rgba(56, 189, 248, 0.1), 0 14px 36px rgba(2, 8, 22, 0.58)',
+          backdropFilter: 'blur(12px)',
+          color: '#e0f2fe',
+          textAlign: 'center',
+          boxSizing: 'border-box',
+        }}
+      >
+        <div style={{ fontSize: 13.5, fontWeight: 600, color: '#bae6fd', marginBottom: 6 }}>
+          三维渲染上下文异常
+        </div>
+        <div style={{ fontSize: 12.5, lineHeight: 1.55, color: '#cbd5e1', marginBottom: 12 }}>
+          WebGL 3D 渲染上下文已挂起或被浏览器回收
+        </div>
+        <button
+          type="button"
+          className="tw3-btn tw3-active"
+          style={{
+            padding: '5px 14px',
+            borderRadius: 6,
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+          onClick={handleReinitScene}
+        >
+          重新初始化三维场景
+        </button>
+      </div>
+    )}
     {!disableExplode && isExplodeOpen && explodeSnapshot && (
       <ModelBreakdownPanel
         open={isExplodeOpen}
