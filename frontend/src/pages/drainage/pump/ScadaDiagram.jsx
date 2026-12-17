@@ -6,20 +6,40 @@ import { PUMP_KIND, PUMP_STATUS, pumpTag } from '../common'
 
 const STOR_TAG = { standby: ['gray', '待命蓄空'], filling: ['cyan', '进水蓄存'], flushing: ['amber', '冲洗清淤'], emptying: ['green', '雨后放空'], full: ['red', '满容警戒'] }
 
-export default function ScadaDiagram({ sel, scada, onOpenVideo, onCreateDraft, draftBusy }) {
+export default function ScadaDiagram({ sel, scada, gasPoint, onOpenVideo, onCreateDraft, draftBusy }) {
   if (!sel) return <div className="hud-empty">请在地图或列表中选择泵站/调蓄池</div>
-  if (!scada) return <div className="hud-skel" style={{ height: 220 }} />
 
-  const fb = scada.forebay || {}
-  const st = scada.station || sel
-  const env = scada.env || {}
-  const pumps = scada.pumps || []
-  const stor = scada.storage
-  const lvPct = Math.max(4, Math.min(100, (fb.levelM || 0) / Math.max(1, fb.highAlertM || 4.5) * 100))
-  const alertPct = Math.max(0, Math.min(100, (fb.alertM || 3.8) / Math.max(1, fb.highAlertM || 4.5) * 100))
+  const fb = scada?.forebay || {}
+  const st = scada?.station || sel
+  const env = scada?.env || {}
+  const pumps = scada?.pumps || []
+  const stor = scada?.storage
+  const levelM = fb.levelM ?? st.level
+  const alertM = fb.alertM ?? st.alertLevelM ?? st.alertLevel ?? st.warnLevel
+  const highAlertM = fb.highAlertM ?? st.highAlertM ?? (alertM != null ? alertM * 1.15 : null)
+  const lvPct = levelM == null || highAlertM == null ? 0 : Math.max(0, Math.min(100, levelM / Math.max(0.1, highAlertM) * 100))
+  const alertPct = alertM == null || highAlertM == null ? 0 : Math.max(0, Math.min(100, alertM / Math.max(0.1, highAlertM) * 100))
   const isStorage = st.kind === 'storage' && stor
+  const runningPumps = pumps.length ? pumps.filter(p => p.status === 'running').length : st.runningPumps
+  const totalPumps = pumps.length || st.pumpCount
+  const measuredFlow = fb.instFlowM3h ?? st.instFlowM3h ?? st.flowM3h
+  const designFlow = st.designFlowM3h ?? (st.kind !== 'storage' ? st.capacity : null)
 
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="dr-pump-overview">
+      <div className="dr-pump-overview-head">{pumpTag(st.status)}<span className="drh-hint">{scada ? '单站实时工况' : '站点台账概要 · 实时 SCADA 加载中'}</span></div>
+      <div className="dr-pump-level">
+        <div className="dr-pump-level-label"><span>{isStorage ? '池内液位' : '前池液位'} <b>{fmt(levelM, 2)} m</b></span><span>启泵 {fmt(fb.startLevelM ?? st.startLevelM, 2)} m · 警戒 {fmt(alertM, 2)} m</span></div>
+        <div className="dr-pump-level-track"><i style={{ width: `${lvPct}%` }} /><b style={{ left: `${alertPct}%` }} title="警戒液位" /></div>
+      </div>
+      <div className="dr-pump-overview-metrics">
+        <span>运行泵 <b>{runningPumps == null ? '暂无' : `${runningPumps}/${totalPumps ?? '—'} 台`}</b></span>
+        <span>流量 <b>{fmt(measuredFlow, 0)} / {fmt(designFlow, 0)} m³/h</b></span>
+        <span>H₂S <b>{gasPoint ? `${fmt(gasPoint.last, 1)} ppm` : '未接入'}</b></span>
+        <span>水浸 <b>{env.floodAlarm == null ? '未接入' : env.floodAlarm ? '告警' : '正常'}</b></span>
+        <span>门禁 <b>{env.doorStatus == null ? '未接入' : ({ closed: '关闭', open: '开启', alarm: '异常' }[env.doorStatus] || '正常')}</b></span>
+      </div>
+    </div>
     <div className="drh-bar" style={{ marginBottom: 0 }}>
       {pumpTag(st.status)}
       <HudTag c="cyan">{PUMP_KIND[st.kind] || st.kind}</HudTag>
@@ -45,11 +65,11 @@ export default function ScadaDiagram({ sel, scada, onOpenVideo, onCreateDraft, d
 
         {/* 前池/调蓄池池体 */}
         <rect x="74" y="24" width="76" height="72" rx="4" fill="#041022" stroke="#2fb4ff" strokeWidth="1.2" />
-        <rect x="76" y={94 - lvPct * 0.66} width="72" height={lvPct * 0.66} rx="2" fill={fb.levelM >= fb.alertM ? 'rgba(255,77,79,.45)' : 'rgba(47,180,255,.38)'} />
+        <rect x="76" y={94 - lvPct * 0.66} width="72" height={lvPct * 0.66} rx="2" fill={levelM != null && alertM != null && levelM >= alertM ? 'rgba(255,77,79,.45)' : 'rgba(47,180,255,.38)'} />
         {/* 警戒水位虚线 */}
         <line x1="74" y1={94 - alertPct * 0.66} x2="150" y2={94 - alertPct * 0.66} stroke="#ff4d4f" strokeWidth="1" strokeDasharray="3 2" />
-        <text x="112" y="18" textAnchor="middle" fill="#9cc9f0" fontSize="9">{isStorage ? '池内水位' : '前池液位'} {fmt(fb.levelM, 2)}m</text>
-        <text x="112" y="64" textAnchor="middle" fill="#e7f6ff" fontSize="11" fontWeight="700">{isStorage ? `${fmt(stor.fillRatePct, 0)}%` : `警 ${fmt(fb.alertM, 1)}m`}</text>
+        <text x="112" y="18" textAnchor="middle" fill="#9cc9f0" fontSize="9">{isStorage ? '池内水位' : '前池液位'} {fmt(levelM, 2)}m</text>
+        <text x="112" y="64" textAnchor="middle" fill="#e7f6ff" fontSize="11" fontWeight="700">{isStorage ? `${fmt(stor.fillRatePct, 0)}%` : `警 ${fmt(alertM, 1)}m`}</text>
 
         {/* 集水管到并联泵组 */}
         <path d="M150 58 H172" stroke="#2fb4ff" strokeWidth="4" opacity="0.7" />

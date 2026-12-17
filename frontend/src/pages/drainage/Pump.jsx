@@ -15,7 +15,7 @@ import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/
 import ScadaDiagram from './pump/ScadaDiagram'
 import { EnergyMetrics, EnergyRank, OverflowEvents, OverflowSummary } from './pump/DR4Panels'
 import { measuredValid, metaText, metricNumber, metricText, overflowCounts, overflowState } from './pump/dr4'
-import PumpQHPanel from './pro/PumpQHPanel'
+import PumpQHPanel from './pump/PumpQHPanel'
 import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim'
 import './drainage.css'
 import './drainage-hud.css'
@@ -42,7 +42,7 @@ export default function Pump() {
   const ext = useApi(() => dapi.pumpOverviewExt(), [])
   const list = useApi(() => api.pumpStations({ ...f, page, size: SIZE }), [f.kind, f.status, f.keyword, page])
   const all = useApi(() => api.pumpStations({ size: 500 }), [])
-  useEffect(() => { if (!sel && list.data?.list?.length) setSel(list.data.list[0]) }, [list.data])
+  useEffect(() => { if (!sel) { const first = list.data?.list?.[0] || all.data?.list?.[0]; if (first) setSel(first) } }, [list.data, all.data, sel])
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setPage(1) }
 
   const devs = useApi(() => sel ? api.devices({ station_type: 'pump', station_id: sel.id, size: 50 }) : Promise.resolve(null), [sel?.id])
@@ -172,7 +172,19 @@ export default function Pump() {
   const n = k => s?.status?.find(x => x.k === k)?.n || 0
   const total = (s?.status || []).reduce((a, b) => a + b.n, 0)
 
-  const kindO = useMemo(() => s && pieOpt(s.kind.map(x => ({ name: PUMP_KIND[x.k] || x.k, value: x.n })), { center: ['30%', '52%'] }), [s])
+  const kindO = useMemo(() => {
+    const kindCounts = s?.kind?.length ? s.kind : Object.entries((all.data?.list || []).reduce((counts, station) => {
+      counts[station.kind] = (counts[station.kind] || 0) + 1
+      return counts
+    }, {})).map(([k, n]) => ({ k, n }))
+    if (!kindCounts.length) return null
+    const count = kindCounts.reduce((sum, item) => sum + (Number(item.n) || 0), 0)
+    return {
+      ...pieOpt(kindCounts.map(x => ({ name: PUMP_KIND[x.k] || x.k, value: x.n })), { center: ['30%', '52%'] }),
+      animation: false,
+      graphic: [{ type: 'text', left: '30%', top: '46%', style: { text: `${count}\n座`, textAlign: 'center', fill: '#e7f6ff', fontSize: 16, fontWeight: 600, lineHeight: 22 } }],
+    }
+  }, [s, all.data])
   const devO = useMemo(() => s && pieOpt(s.devices.map(x => ({ name: ({ running: '运行', stopped: '备用', fault: '故障', maintain: '检修' })[x.k] || x.k, value: x.n })),
     { center: ['30%', '52%'], colors: s.devices.map(x => ({ running: '#34d399', stopped: '#60a5fa', fault: '#f87171', maintain: '#fbbf24' })[x.k] || '#8aa') }), [s])
 
@@ -198,8 +210,8 @@ export default function Pump() {
   const left = <>
     <HudPanel title="站池构成 · 调蓄 · 峰谷" icon="pump"
       ext={<HudSeg items={[{ k: 'kind', t: '类型' }, { k: 'dev', t: '泵组' }, { k: 'storage', t: '调蓄池' }, { k: 'tariff', t: '峰谷' }]} value={leftTopTab} onChange={setLeftTopTab} />}
-      style={{ flex: 'none', height: 245 }}>
-      {(leftTopTab === 'kind' || leftTopTab === 'dev') && ((leftTopTab === 'kind' ? kindO : devO) ? <HudChart option={leftTopTab === 'kind' ? kindO : devO} /> : <div className="hud-skel" style={{ height: 170 }} />)}
+      className="dr-pump-kind-panel" style={{ flex: 'none', height: 245 }}>
+      {(leftTopTab === 'kind' || leftTopTab === 'dev') && ((leftTopTab === 'kind' ? kindO : devO) ? <HudChart option={leftTopTab === 'kind' ? kindO : devO} style={{ minHeight: 170, width: '100%' }} /> : <div className="hud-skel" style={{ height: 170 }} />)}
       {leftTopTab === 'storage' && (!ed?.storages ? <div className="hud-skel" style={{ height: 170 }} /> : <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <HudKv cols={3} items={[
           { k: '调蓄池', v: ed.storages.count, unit: '座', n: 0 },
@@ -256,9 +268,9 @@ export default function Pump() {
   </>
 
   const right = <>
-    <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 6 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} style={{ flex: 'none' }}>
+    <HudPanel title={sel ? `${sel.name} · 单站组态与安防（B01·X40）` : '单站组态'} icon="cpu" ext={sel && <><span className="num">{sel.code}</span><button className="hud-btn sm" style={{ marginLeft: 4 }} onClick={() => setStageMode('3d')}>🏗️ 站内 3D 剖面孪生</button></>} className="dr-pump-station-panel" style={{ flex: 'none' }}>
       {sc && <div className="drh-bar"><HudTag c={sc.forebay?.isDemo ? 'orange' : 'green'}>{sc.forebay?.isDemo ? '演示/估算' : 'IoT 液位'}</HudTag><span className="drh-hint">source: {sc.forebay?.source || 'unknown'} · 非现场 SCADA 实测</span></div>}
-      <ScadaDiagram sel={sel} scada={sc} onOpenVideo={setVideoModal} draftBusy={draftBusy}
+      <ScadaDiagram sel={sel} scada={sc} gasPoint={gasPts[0]} onOpenVideo={setVideoModal} draftBusy={draftBusy}
         onCreateDraft={(st, fb) => createDraft(st, st.kind === 'storage' ? '雨前放空预排至 0.9m（保留低位蓄容空间）' : `前池液位按 ${Math.max(1.2, (fb.alertM || 3.5) - 1.5).toFixed(1)}m 经济恒液位调度`)} />
       <HudDeepLink to="/biz/equip/ledger" params={{ id: sel?.id }}>设备台账与检修 · 去业务系统办理</HudDeepLink>
     </HudPanel>
@@ -282,7 +294,7 @@ export default function Pump() {
         id: d.id, lv: d.status === 'fault' ? 1 : d.health < 75 ? 2 : 4, tag: devTag(d.status),
         title: `${d.name} · ${d.category} · ${d.powerKw}kW · 累计 ${fmt(d.runHours, 0)}h`, time: `健康 ${fmt(d.health, 1)}`,
       })) : sel ? null : []} empty="暂无泵组设备" /></div>}
-      {rightBotTab === 'qh' && <div className="drh-scroll"><PumpQHPanel key={sel?.id} station={sel} scada={sc?.station?.id === sel?.id ? sc : null} /></div>}
+      {rightBotTab === 'qh' && <div className="drh-scroll dr-pump-qh-scroll"><PumpQHPanel key={sel?.id} station={sel} scada={sc?.station?.id === sel?.id ? sc : null} /></div>}
     </HudPanel>
   </>
 
@@ -299,11 +311,11 @@ export default function Pump() {
     <VideoPreviewModal video={videoModal} onClose={() => setVideoModal(null)} />
     <HudStage bg={stageMode === 'map' ? <Map3D m={m} className="drh-safe-map" /> : null}>
       <HudCols width={392} left={panelsFolded ? null : left} right={panelsFolded ? null : right} />
-      <div className="drh-mid drh-layout-responsive" style={midStyle}>
-        <div className="drh-float" style={{ padding: '6px 10px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+      <div className="drh-mid drh-layout-responsive dr-pump-mid" style={midStyle}>
+        <div className="drh-float" style={{ padding: '5px 8px' }}><div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
           <HudSeg items={[{ k: 'map', t: '🗺️ 泵站调蓄图' }, { k: '3d', t: '🏗️ 站内 3D 剖面孪生' }]} value={stageMode} onChange={setStageMode} />
           <span className="drh-hint" style={{ color: 'var(--hud-warn)', flex: '1 1 220px', minWidth: 0 }}>实测 / 估算 / 演示按各项来源标识；缺测不补零，演示与估算不形成告警事实</span>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' }}>
             <P5BPanel domain="drainage" topic="pump" title="无人值守 · 预制泵站" mapState={m} compact />
             <button type="button" className={panelsFolded ? 'hud-btn ai sm' : 'hud-btn ghost sm'} onClick={() => setPanelsFolded(v => !v)} title={panelsFolded ? '展开两侧悬浮面板' : '轻量化折叠侧栏以欣赏实景 3D'}>
               <Icon n="panelToggle" s={13} />{panelsFolded ? '展开侧栏' : '收起侧栏'}
