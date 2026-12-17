@@ -365,7 +365,7 @@
 }
 
 /* Hide only foreground blocker siblings while preserving the stage, top bar, and explode controls. */
-html[data-sw-explode-open="1"] :is(.hud-cols, .tw-cols-shell, .hud-stage-fg > .hud-kpis, .hud-stage-fg .hud-kpis, .hud-stage-fg > .sup-a-top, .hud-stage-fg > .drh-mid, .hud-stage-fg > .rr-mid, .tw-top, .wp3-storm, .wp3-card, .wp3-footnote, .ps3d-tools, .ps3d-device-card, .ps3d-storm-bar, .dam3-storm-controls, .dam3-name-tag, .dam3-readonly-tag) {
+html[data-sw-explode-open="1"] :is(.hud-cols, .tw-cols-shell, .hud-stage-fg > .hud-kpis, .hud-stage-fg .hud-kpis, .hud-stage-fg > .sup-a-top, .hud-stage-fg > .drh-mid, .hud-stage-fg > .rr-mid, .tw-top, .sup-source-page > .hud-kpis, .sup-src-toolbar, .wp3-storm, .wp3-card, .wp3-footnote, .ps3d-tools, .ps3d-device-card, .ps3d-storm-bar, .dam3-storm-controls, .dam3-name-tag, .dam3-readonly-tag) {
   opacity: 0 !important;
   visibility: hidden !important;
   transition: opacity 0.18s ease, visibility 0s linear 0.18s !important;

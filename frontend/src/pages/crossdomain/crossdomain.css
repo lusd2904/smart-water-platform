@@ -217,10 +217,10 @@
 .cd-empty-map b { font-size: 14px; }
 .cd-empty-map span { color: #c5d7e6; font-size: 12px; }
 .cd-node-card {
-  position: absolute; z-index: 26; top: 84px; left: 50%; transform: translateX(-50%);
+  position: absolute; z-index: 26; top: 128px; left: 50%; transform: translateX(-50%);
   width: clamp(300px, 42vw, 520px);
   max-width: calc(100% - 2 * var(--cd-side) - 2 * var(--cd-gap) - 2 * var(--cd-edge) - 16px);
-  max-height: calc(100% - var(--hud-copilot-safe-h, 60px) - 108px);
+  max-height: calc(100% - var(--hud-copilot-safe-h, 60px) - 196px);
   overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
   display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 14px;
   border: 1px solid rgba(103, 232, 249, .52); border-radius: 12px;
@@ -297,7 +297,7 @@
   .cd-title h1 { font-size: 16px; }
   .cd-meta { gap: 5px; font-size: 11px; }
   .cd-panel { top: 68px; max-height: calc(100% - 80px); padding: 10px; }
-  .cd-node-card { top: 72px; max-height: calc(100% - var(--hud-copilot-safe-h, 60px) - 132px); }
+  .cd-node-card { top: 124px; max-height: calc(100% - var(--hud-copilot-safe-h, 60px) - 192px); }
   .cd-metric { min-height: 68px; }
   .cd-metric strong { font-size: 20px; }
   .cd-dock-row { width: min(840px, 100%); }
