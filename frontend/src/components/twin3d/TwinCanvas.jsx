@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import * as THREE from 'three'
 import { TwinEngine } from './TwinEngine.js'
 import SceneIntroButton from './intro/SceneIntroButton.jsx'
 import { subscribeIntro } from './intro/introPause.js'
@@ -7,8 +8,8 @@ import './twin3d.css'
 
 const EMPTY_OPTIONS = Object.freeze({})
 
-export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, introScene, explodeScene, explodeTarget, explodeOpen, onExplodeOpenChange, disableExplode = false, legend, hoverText, loading, error, onEngineReady, quality: qualityProp, onQualityChange, loadProgress, overlayBar, children }) {
-  const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null), exploderRef = useRef(null)
+export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, views, activeView, onView, roofCut, onRoofCut, shellAlpha, onShellAlpha, clipRange, clipValue, onClipChange, clipLabel = '剖切', clipAxis = 'y', patrol, onPatrol, labelsOn, onLabelsOn, extraTools, introScene, explodeScene, explodeTarget, explodeOpen, onExplodeOpenChange, explodeTargets, activeExplodeTargetId, onSelectExplodeTarget, disableExplode = false, legend, hoverText, loading, error, onEngineReady, quality: qualityProp, onQualityChange, loadProgress, overlayBar, children }) {
+  const hostRef = useRef(null), engineRef = useRef(null), latest = useRef(null), exploderRef = useRef(null), explodeCameraRef = useRef(null), explodeLabelsRef = useRef(null)
   const [engine, setEngine] = useState(null), [initError, setInitError] = useState(null), [themeMode, setThemeMode] = useState('day')
   const [webglLost, setWebglLost] = useState(false), [sceneEpoch, setSceneEpoch] = useState(0)
   const [quality, setQuality] = useState(qualityProp || engineOpts.quality || 'balanced'), [progressVisible, setProgressVisible] = useState(false)
@@ -30,6 +31,23 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
     setSceneEpoch(epoch => epoch + 1)
   }, [])
   latest.current = { engineOpts, onEngineReady }
+  useEffect(() => {
+    if (!engine) return undefined
+    if (!disableExplode && isExplodeOpen) {
+      if (!explodeCameraRef.current && engine.camera && engine.controls) {
+        explodeCameraRef.current = { position: engine.camera.position.clone(), target: engine.controls.target.clone() }
+        explodeLabelsRef.current = engine.labelsOn ?? labelsOn ?? true
+      }
+      engine.setLabelsVisible?.(false)
+      return undefined
+    }
+    if (explodeLabelsRef.current != null) engine.setLabelsVisible?.(explodeLabelsRef.current)
+    const saved = explodeCameraRef.current
+    explodeLabelsRef.current = null
+    explodeCameraRef.current = null
+    if (saved && engine.camera && engine.controls) engine.flyTo?.(saved.position, saved.target, 1.1)
+    return undefined
+  }, [disableExplode, isExplodeOpen, engine])
   useEffect(() => {
     let active = true
     let instance
@@ -92,13 +110,30 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
     const title = explodeTarget?.title || ''
     const exploder = new ModelExploder({ onUpdate: () => engine.markActive?.(1200) })
     exploderRef.current = exploder
-    const snap = exploder.attach(targetObj, { specKey, title, scene: engine.scene })
+    exploder.attach(targetObj, { specKey, title, scene: engine.scene })
     const nextRatio = 0.85
     exploder.setRatio(nextRatio)
+    const bounds = exploder.getExplodedBounds?.()
+    if (bounds && !bounds.isEmpty() && engine.camera && engine.controls) {
+      const sphere = bounds.getBoundingSphere(new THREE.Sphere())
+      const cameraDirection = engine.camera.position.clone().sub(engine.controls.target)
+      if (cameraDirection.lengthSq() < 1e-5) cameraDirection.set(0.42, 0.72, 1)
+      cameraDirection.normalize()
+      const distance = Math.max(sphere.radius * 1.18 / Math.sin(THREE.MathUtils.degToRad(engine.camera.fov) / 2), 8)
+      const target = sphere.center.clone()
+      const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), cameraDirection).normalize()
+      const hostWidth = hostRef.current?.clientWidth || 1280
+      const panelWidth = Math.min(320, hostWidth * 0.25)
+      const viewWidth = 2 * distance * Math.tan(THREE.MathUtils.degToRad(engine.camera.fov) / 2) * engine.camera.aspect
+      const padding = panelWidth / 2 / hostWidth * viewWidth
+      target.addScaledVector(right, -padding)
+      const position = target.clone().addScaledVector(cameraDirection, distance)
+      engine.flyTo?.(position, target, 1.25)
+    }
     setExplodeRatio(nextRatio)
     setExplodePartId(null)
     setExplodeIsolate(false)
-    setExplodeSnapshot(snap)
+    setExplodeSnapshot(exploder.getSnapshot())
     return () => {
       exploder.dispose()
       if (exploderRef.current === exploder) exploderRef.current = null
@@ -139,7 +174,14 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
   useEffect(() => { if (roofCut != null) engine?.setRoofCut(roofCut) }, [engine, roofCut])
   useEffect(() => { if (shellAlpha != null) engine?.setShellOpacity(shellAlpha) }, [engine, shellAlpha])
   useEffect(() => { if (!engine) return; engine.setClipX(null); engine.setClipY(null); if (clipRange && clipValue != null) clipAxis === 'x' ? engine.setClipX(clipValue) : engine.setClipY(clipValue) }, [engine, clipRange, clipValue, clipAxis])
-  useEffect(() => { if (labelsOn != null) engine?.setLabelsVisible(labelsOn) }, [engine, labelsOn])
+  useEffect(() => {
+    if (labelsOn == null) return
+    if (isExplodeOpen) {
+      explodeLabelsRef.current = !!labelsOn
+      return
+    }
+    engine?.setLabelsVisible(labelsOn)
+  }, [engine, labelsOn, isExplodeOpen])
   useEffect(() => { if (!engine) return; if (patrol) engine.startPatrol(Object.keys(views || {})); else engine.stopPatrol(); return () => engine.stopPatrol() }, [engine, patrol, views])
   const min = Array.isArray(clipRange) ? clipRange[0] : clipRange?.min
   const max = Array.isArray(clipRange) ? clipRange[1] : clipRange?.max
@@ -220,6 +262,9 @@ export function TwinCanvas({ className = '', style, engineOpts = EMPTY_OPTIONS, 
         onSelectPart={handleExplodePart}
         onToggleIsolate={handleExplodeIsolate}
         onClose={() => setExplodeOpen(false)}
+        targets={explodeTargets}
+        activeTargetId={activeExplodeTargetId}
+        onSelectTarget={onSelectExplodeTarget}
         modeBadge={explodeTarget?.object ? `单体拆解 · ${explodeSnapshot.totalMeshes} 构件` : `全场景拆解 · ${explodeSnapshot.totalMeshes} 构件`}
       />
     )}

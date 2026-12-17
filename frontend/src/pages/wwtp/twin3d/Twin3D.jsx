@@ -57,6 +57,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [breakdownSnapshot, setBreakdownSnapshot] = useState(null)
   const [breakdownRatio, setBreakdownRatio] = useState(0.85)
+  const [breakdownTargetId, setBreakdownTargetId] = useState(null)
   const [breakdownPartId, setBreakdownPartId] = useState(null)
   const [breakdownIsolate, setBreakdownIsolate] = useState(false)
   const unitKey = (units || []).map(u => u.id + u.name).join(',')
@@ -92,7 +93,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   // 构建/销毁（厂站或单元变化时重建，卸载时完整 dispose）
   useEffect(() => {
     if (!hostRef.current || !units?.length) return
-    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null); setBld(null); setBreakdownOpen(false)
+    setReady(null); setErr(null); setSel(null); setEquip(null); setPatrol(null); setView('all'); setCam(null); setCamHover(null); setBld(null); setBreakdownOpen(false); setBreakdownTargetId(null)
     let w, alive = true
     try {
       w = new TwinWorld(hostRef.current, {
@@ -151,7 +152,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     return () => { alive = false }
   }, [sel, plant?.id])
 
-  // T30：构筑物三维拆解与模型组成面板联动（切换 sel / 关闭 / 巡检 / 切视角 / 卸载均 100% 无损 dispose 复原）
+  // T30：构筑物三维拆解只接受真实单体目标；未选中时默认定位 AAO 核心生物池。
   useEffect(() => {
     const w = worldRef.current
     if (!ready || !breakdownOpen || !w || w.disposed) {
@@ -165,9 +166,19 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
       setBreakdownIsolate(false)
       return undefined
     }
-    w.setBreakdownMode?.(true, sel)
+    const targets = w.getBreakdownTargets?.() || []
+    const selectedTargetId = targets.some(target => target.id === breakdownTargetId)
+      ? breakdownTargetId
+      : targets.some(target => target.id === sel) ? sel : targets[0]?.id
+    if (selectedTargetId == null) {
+      w.setBreakdownMode?.(false)
+      setBreakdownSnapshot(null)
+      return undefined
+    }
+    if (selectedTargetId !== breakdownTargetId) setBreakdownTargetId(selectedTargetId)
+    w.setBreakdownMode?.(true, selectedTargetId)
     setShowAlm(false)
-    const target = w.getUnitBreakdownTarget(sel)
+    const target = w.getUnitBreakdownTarget(selectedTargetId)
     if (!target?.object) {
       w.setBreakdownMode?.(false)
       setBreakdownSnapshot(null)
@@ -178,23 +189,38 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
     const snap = exploder.attach(target.object, { specKey: target.key, title: target.title, scene: w.scene })
     const nextRatio = 0.85
     exploder.setRatio(nextRatio)
+    w.flyToBreakdownBounds?.(exploder.getExplodedBounds?.())
     setBreakdownRatio(nextRatio)
     setBreakdownPartId(null)
     setBreakdownIsolate(false)
-    setBreakdownSnapshot(snap)
+    setBreakdownSnapshot({ ...snap, diagnostics: exploder.getDiagnostics?.() || snap.diagnostics })
     return () => {
       exploder.dispose()
       if (exploderRef.current === exploder) exploderRef.current = null
-      if (worldRef.current && !worldRef.current.disposed) worldRef.current.setBreakdownMode?.(false)
     }
-  }, [ready, breakdownOpen, sel])
+  }, [ready, breakdownOpen, breakdownTargetId, sel])
 
   const toggleBreakdown = useCallback(() => {
-    setBreakdownOpen(v => {
-      const next = !v
-      if (next) setShowAlm(false)
-      return next
-    })
+    if (breakdownOpen) {
+      setBreakdownOpen(false)
+      return
+    }
+    setShowAlm(false)
+    const targets = worldRef.current?.getBreakdownTargets?.() || []
+    const selected = targets.find(target => target.id === sel) || targets[0]
+    setBreakdownTargetId(selected?.id ?? null)
+    if (selected) {
+      setSel(selected.id)
+      worldRef.current?.selectUnit(selected.id, { fly: false, silent: true })
+    }
+    setBreakdownOpen(true)
+  }, [breakdownOpen, sel])
+  const selectBreakdownTarget = useCallback(targetId => {
+    setBreakdownTargetId(targetId)
+    setBreakdownPartId(null)
+    setBreakdownIsolate(false)
+    setSel(targetId)
+    worldRef.current?.selectUnit(targetId, { fly: false, silent: true })
   }, [])
   const handleBreakdownRatio = useCallback(next => {
     setBreakdownRatio(next)
@@ -211,6 +237,7 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
   }, [breakdownPartId])
 
   const W = () => worldRef.current
+  const breakdownTargets = breakdownOpen ? (W()?.getBreakdownTargets?.() || []) : []
   const choosePresentation = mode => {
     try { sessionStorage.setItem(PRESENTATION_KEY, mode) } catch { /* storage can be disabled */ }
     setPresentationMode(mode)
@@ -341,7 +368,10 @@ export default function Twin3D({ plant, units, stats, latest, onUnit, cameras, p
         onToggleIsolate={handleBreakdownIsolate}
         onClose={() => setBreakdownOpen(false)}
         placement="left"
-        modeBadge={sel != null ? `构筑物拆解 · ${breakdownSnapshot.totalMeshes} 构件` : `全厂拆解 · ${breakdownSnapshot.totalMeshes} 构件`}
+        targets={breakdownTargets}
+        activeTargetId={breakdownTargetId}
+        onSelectTarget={selectBreakdownTarget}
+        modeBadge={'构筑物拆解 · ' + breakdownSnapshot.totalMeshes + ' 构件'}
       />
     )}
 

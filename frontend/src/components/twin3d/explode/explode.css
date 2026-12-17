@@ -66,6 +66,41 @@
 .sw-exp-panel--left { left: 14px; }
 .sw-exp-panel--right { right: 14px; }
 
+.sw-exp-targets {
+  display: flex;
+  flex: none;
+  gap: 5px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 1px 0 4px;
+  scrollbar-width: thin;
+}
+.sw-exp-target {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 9px;
+  border: 1px solid rgba(86, 150, 194, 0.32);
+  border-radius: 999px;
+  background: rgba(11, 31, 54, 0.78);
+  color: #a9cce3;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.sw-exp-target:hover,
+.sw-exp-target.is-active {
+  border-color: rgba(56, 189, 248, 0.78);
+  background: rgba(20, 88, 128, 0.72);
+  color: #ffffff;
+}
+.sw-exp-target:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
 .sw-exp-head {
   display: flex;
   align-items: flex-start;
@@ -327,4 +362,27 @@
     width: auto;
     max-height: calc(100% - 120px);
   }
+}
+
+/* Hide only foreground blocker siblings while preserving the stage, top bar, and explode controls. */
+html[data-sw-explode-open="1"] :is(.hud-cols, .tw-cols-shell, .hud-stage-fg > .hud-kpis, .hud-stage-fg > .sup-a-top, .hud-stage-fg > .drh-mid, .hud-stage-fg > .rr-mid) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: opacity 0.18s ease, visibility 0s linear 0.18s !important;
+  pointer-events: none !important;
+}
+html[data-sw-explode-open="1"] .sw-exp-panel {
+  top: 56px;
+  left: 16px;
+  right: auto;
+  width: min(320px, calc(100% - 32px));
+  max-height: calc(100% - 76px - var(--hud-copilot-safe-h, 60px));
+  opacity: 1;
+  z-index: 30;
+  visibility: visible;
+  pointer-events: auto;
+}
+html[data-sw-explode-open="1"] .sw-exp-trigger {
+  visibility: visible;
+  pointer-events: auto;
 }

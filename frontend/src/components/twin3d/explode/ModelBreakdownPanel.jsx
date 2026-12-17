@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo } from 'react'
 import './explode.css'
 
 export function ModelBreakdownTrigger({ active = false, label, onClick, className = '', compact = false, disabled = false, title }) {
@@ -31,9 +31,18 @@ export function ModelBreakdownPanel({
   modeBadge,
   placement = 'left',
   className = '',
+  targets = [],
+  activeTargetId = null,
+  onSelectTarget,
 }) {
   const parts = snapshot?.parts || []
+  const targetList = Array.isArray(targets) ? targets : []
   const activePart = useMemo(() => parts.find(p => p.id === activePartId) || null, [parts, activePartId])
+  useEffect(() => {
+    if (open) document.documentElement.dataset.swExplodeOpen = '1'
+    else delete document.documentElement.dataset.swExplodeOpen
+    return () => { delete document.documentElement.dataset.swExplodeOpen }
+  }, [open])
   if (!open || !snapshot) return null
 
   const pct = Math.round((Number(ratio) || 0) * 100)
@@ -55,6 +64,23 @@ export function ModelBreakdownPanel({
         </div>
         <button type="button" className="sw-exp-close" aria-label="关闭模型拆解并合拢复位" onClick={onClose}>×</button>
       </header>
+
+      {targetList.length > 0 && (
+        <nav className="sw-exp-targets" aria-label="切换拆解构筑物">
+          {targetList.map(target => (
+            <button
+              type="button"
+              key={target.id}
+              className={'sw-exp-target' + (target.id === activeTargetId ? ' is-active' : '')}
+              aria-pressed={target.id === activeTargetId}
+              title={target.category || target.label}
+              onClick={() => onSelectTarget?.(target.id)}
+            >
+              {target.label}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {snapshot.summary && <p className="sw-exp-summary">{snapshot.summary}</p>}
 

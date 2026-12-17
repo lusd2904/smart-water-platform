@@ -38,6 +38,7 @@ export class TwinWorld {
     this.items = []; this.byUnit = new Map(); this.unitStat = new Map(); this.labelsOn = true; this.flowOn = true
     this.hovered = null; this.selected = null; this.selEquip = null; this.t = 0; this.disposed = false
     this.tintCache = new Map(); this.panelInset = { unit: 350, equip: 470 }; this.unitLabels = new Map(); this.equipLabels = []; this.faultMarks = []
+    this._breakdownFade = []; this._breakdownCameraState = null; this._breakdownTargetObject = null; this._breakdownActive = false; this._breakdownUnitId = null
     this.presentationMode = presentationMode === 'engineering' ? 'engineering' : 'operations'
     this.cams = []; this.camById = new Map(); this.camHits = []; this.camLayerOn = true; this.camHover = null; this.camActive = null; this.cameraList = null
     this.initRenderer()
@@ -476,7 +477,7 @@ export class TwinWorld {
       it.ring.scale.setScalar(1); it.ringMat.opacity = sel || hov ? 0.95 : 0.55
     }
   }
-  setLabels(on) { this.labelsOn = on; this.labels.visible = on; this.markActive() }
+  setLabels(on) { this.labelsOn = !!on; this.labels.visible = this._breakdownActive ? false : this.labelsOn; this.markActive() }
   setFlow(on) { this.flowOn = on; this.flow?.setVisible(on); this.markActive() }
 
   // ---------- 摄像头（T23-T） ----------
@@ -803,21 +804,37 @@ export class TwinWorld {
     if (hv && hv.unitId != null) this.applyTint(hv, 1)
   }
   setCutAll(on) { this.cutAll = !!on; this.syncCut(); this.markActive() }
-  getUnitBreakdownTarget(unitId) {
-    if (unitId == null) {
-      return {
-        object: this.worldRoot || this.scene,
-        key: 'wwtp',
-        title: (this.plant?.name || '污水处理厂') + ' · 全厂工艺',
-      }
+  getBreakdownTargets() {
+    const targets = []
+    for (const [id, list] of this.byUnit) {
+      const item = list.find(entry => !entry.aux && entry.obj)
+      if (!item) continue
+      const unit = item.unit || this.units?.find(entry => entry.id === id)
+      targets.push({
+        id,
+        label: unit?.name || item.name || TYPE_NAME[item.type] || '构筑物',
+        category: unit?.stage || TYPE_NAME[item.type] || item.type,
+        key: item.obj.userData?.modelKey || item.type,
+      })
     }
-    const list = this.byUnit.get(unitId) || []
+    targets.sort((a, b) => {
+      const aaoA = a.key === 'aao_tank' || /AAO|生物池/i.test(a.label) ? 0 : 1
+      const aaoB = b.key === 'aao_tank' || /AAO|生物池/i.test(b.label) ? 0 : 1
+      return aaoA - aaoB || (this.byUnit.get(a.id)?.[0]?.order ?? 0) - (this.byUnit.get(b.id)?.[0]?.order ?? 0)
+    })
+    return targets
+  }
+  getUnitBreakdownTarget(unitId) {
+    const sceneRoot = this.worldRoot || this.scene
+    const list = unitId == null ? [] : this.byUnit.get(unitId) || []
     const main = list.find(it => !it.aux && it.obj) || list.find(it => it.obj) || null
     const unitObj = main?.unit || this.units?.find(u => u.id === unitId) || null
     const key = main?.obj?.userData?.modelKey || main?.type || unitObj?.code || unitObj?.name || 'wwtp'
     const title = unitObj?.name || main?.name || TYPE_NAME[main?.type] || '构筑物'
     return {
       object: main?.obj || null,
+      root: main?.obj || sceneRoot,
+      id: unitId,
       key,
       title,
     }
@@ -830,19 +847,78 @@ export class TwinWorld {
   setBreakdownMode(active, unitId = null) {
     const on = !!active
     if (on) {
+      const resolvedUnitId = unitId ?? this.getBreakdownTargets()[0]?.id ?? null
+      const target = this.getUnitBreakdownTarget(resolvedUnitId)
+      if (!this._breakdownActive) {
+        this._breakdownCameraState = this.controls ? {
+          position: this.camera.position.clone(),
+          target: this.controls.target.clone(),
+        } : null
+      }
       if (this.hovered) { this.applyTint(this.hovered, 0); this.hovered = null; this._hoverKey = null }
       if (this.selEquip) this.applyTint({ equip: this.selEquip }, 0)
       if (this.exploded) this.setExplode(null, true)
       this._breakdownActive = true
-      this._breakdownUnitId = unitId ?? null
+      this._breakdownUnitId = resolvedUnitId
+      this._breakdownTargetObject = target?.object || null
+      this.clearBreakdownFade()
+      this.applyBreakdownFade(this._breakdownTargetObject)
+      if (this.labels) this.labels.visible = false
     } else {
       if (!this._breakdownActive && this._breakdownUnitId == null) return
+      this.clearBreakdownFade()
       this._breakdownActive = false
       this._breakdownUnitId = null
+      this._breakdownTargetObject = null
+      if (this.labels) this.labels.visible = this.labelsOn
+      const saved = this._breakdownCameraState
+      this._breakdownCameraState = null
+      if (saved && !this.disposed) this.flyTo(saved.position, saved.target, 1.15)
     }
     this.syncCut()
     if (this.renderer?.shadowMap) this.renderer.shadowMap.needsUpdate = true
     this.markActive()
+  }
+  clearBreakdownFade() {
+    for (const entry of this._breakdownFade) {
+      entry.object.material = entry.original
+      for (const material of entry.clones) material.dispose()
+    }
+    this._breakdownFade = []
+  }
+  applyBreakdownFade(targetObject) {
+    if (!targetObject) return
+    const roots = new Set(this.items.map(item => item.obj).filter(object => object && object !== targetObject))
+    for (const root of roots) root.traverse(object => {
+      if (!object.isMesh || !object.material || object.userData?.noExplode) return
+      const original = object.material
+      const sources = Array.isArray(original) ? original : [original]
+      const clones = sources.map(material => {
+        const clone = material.clone()
+        clone.transparent = true
+        clone.opacity = Math.min(Number.isFinite(material.opacity) ? material.opacity : 1, 0.18)
+        clone.depthWrite = false
+        clone.needsUpdate = true
+        return clone
+      })
+      object.material = Array.isArray(original) ? clones : clones[0]
+      this._breakdownFade.push({ object, original, clones })
+    })
+  }
+  flyToBreakdownBounds(bounds) {
+    if (!bounds?.isBox3 || bounds.isEmpty()) return false
+    const { pos, target } = this.camFor(bounds, { k: 0.95, dir: [0.42, 0.72, 1], minDist: 24 })
+    const direction = pos.clone().sub(target).normalize()
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize()
+    const distance = pos.distanceTo(target)
+    const aspect = this.size ? this.size.w / this.size.h : 1.6
+    const viewWidth = 2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * aspect
+    const inset = Math.min(320, (this.size?.w || 1280) * 0.25)
+    const pan = inset / 2 / (this.size?.w || 1280) * viewWidth
+    target.addScaledVector(right, -pan)
+    pos.addScaledVector(right, -pan)
+    this.flyTo(pos, target, 1.4)
+    return true
   }
   // T23：多层建筑分层展开（模型 userData.floors 为各楼层组）：去顶 + 楼层按层号上抬，主循环里插值动画
   setExplode(it, instant = false) {
@@ -1162,6 +1238,7 @@ export class TwinWorld {
     // 摄像头：私有材质先释放，组留在场景里让下面的遍历一并回收共享几何体 / 材质；再释放模拟画面离屏目标
     for (const r of this.cams) try { r.obj.userData.dispose?.() } catch (e) { /* ignore */ }
     this.disposeCamView()
+    this.clearBreakdownFade()
     const mats = new Set(), geos = new Set(), texs = new Set()
     this.scene.traverse(o => {
       if (o.geometry) geos.add(o.geometry)
@@ -1175,7 +1252,8 @@ export class TwinWorld {
     this.flow?.dispose(); this.faultTex?.dispose(); this.bloom?.dispose(); this.outPass?.dispose?.(); this.composer?.dispose?.(); this.skyTex?.dispose(); this.envTex?.dispose()
     this.labels.clear(); this.labels.el.remove()
     this.renderer.dispose(); this.renderer.forceContextLoss(); dom.remove()
-    this.scene.clear(); this.worldRoot = null; this._breakdownActive = false; this._breakdownUnitId = null; this.items = []; this.byUnit.clear(); this.tintCache.clear(); this.cams = []; this.camById.clear(); this.camHits = []
+    this._breakdownCameraState = null
+    this.scene.clear(); this.worldRoot = null; this._breakdownActive = false; this._breakdownUnitId = null; this._breakdownTargetObject = null; this.items = []; this.byUnit.clear(); this.tintCache.clear(); this.cams = []; this.camById.clear(); this.camHits = []
   }
 }
 

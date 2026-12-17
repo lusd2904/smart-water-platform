@@ -7,7 +7,6 @@ const _itemBox = new THREE.Box3()
 const _size = new THREE.Vector3()
 const _center = new THREE.Vector3()
 const _itemCenter = new THREE.Vector3()
-const _worldPos = new THREE.Vector3()
 const _parentInv = new THREE.Matrix4()
 const _rootInv = new THREE.Matrix4()
 const _rootMat = new THREE.Matrix4()
@@ -38,16 +37,17 @@ function collectTextSignature(node, root) {
   return tokens.join(' ').toLowerCase()
 }
 
-function isStaticBackdrop(node, rootBox, rootSpan) {
-  const sig = (node.name || '').toLowerCase()
-  if (/(?:^|[\s_-])(sky|skydome|dome|backdrop|fog|atmosphere|raindrop|raindrops|rain_fx|cloud)(?:$|[\s_-])/.test(sig)) return true
-  if (node.userData?.isExplodeGuide || node.userData?.noExplode) return true
-  _itemBox.setFromObject(node)
-  if (_itemBox.isEmpty()) return false
-  _itemBox.getSize(_size)
-  // 超大且极薄的底面（如整幅园区草坪/水域平面）保持基准静止，避免拆解时整张地板遮挡视线
-  const isFlatGround = _size.y < Math.max(0.45, rootSpan * 0.015) && Math.max(_size.x, _size.z) > rootSpan * 0.85
-  if (isFlatGround && /(?:^|[\s_-])(ground|grass|lawn|plane|sea|ocean|site_base)(?:$|[\s_-])/.test(sig)) return true
+function isStaticBackdrop(node, root) {
+  const tokens = []
+  for (let cur = node; cur; cur = cur.parent) {
+    if (cur.name) tokens.push(cur.name)
+    const data = cur.userData || {}
+    if (data.isExplodeGuide || data.noExplode || data.isTerrain || data.isBackdrop || data.staticBackdrop) return true
+    if (cur === root) break
+  }
+  const sig = tokens.join(' ').toLowerCase()
+  if (/(?:^|[\s_-])(sky|skybox|skydome|backdrop|background|fog|atmosphere|raindrop|raindrops|rain_fx|cloud|terrain|landscape|mountain|road|roadway|pavement|asphalt|grass|lawn|tree|trees|fence|wall_fence|retaining_wall|site_base|ground|ground_plane|water_base|waterbody|water_surface|pipeline_background)(?:$|[\s_-])/.test(sig)) return true
+  if (/(天空|天幕|背景|地形|山体|道路|路面|地坪|绿地|草坪|树木|围墙|管廊背景|水体基底)/.test(sig)) return true
   return false
 }
 
@@ -71,16 +71,12 @@ function classifyPartIndex(node, root, parts, ny, nx, nz) {
   }
   if (bestIdx >= 0) return bestIdx
 
-  // 2. 未显式命中时，按构筑物归一化高度 ny ∈ [0, 1] 与水平径向分布确定性分层
+  // 2. 未显式命中时，仅按构筑物归一化高度确定性分层；同层保持同一工艺层序。
   const count = parts.length
   if (count <= 1) return 0
   const clampedY = Math.max(0, Math.min(0.9999, ny))
   // 顶部对应 parts[0]，底部对应 parts[count - 1]
   let idx = Math.floor((1 - clampedY) * count)
-  // 若中间层同时覆盖左右侧工艺，按水平方位微调避免所有构件挤在同一层
-  if (count >= 4 && idx > 0 && idx < count - 1 && Math.abs(nx) + Math.abs(nz) > 0.72) {
-    idx = nx >= 0 ? Math.max(1, Math.min(count - 2, idx)) : Math.min(count - 2, idx + 1)
-  }
   return Math.max(0, Math.min(count - 1, idx))
 }
 
@@ -120,6 +116,7 @@ export class ModelExploder {
     this.guideMat = null
     this._clonedMaterials = new Set()
     this._materialCache = new Map() // origMat -> { highlight, ghost }
+    this.diagnostics = null
   }
 
   attach(rootObject, { specKey, title, scene } = {}) {
@@ -137,7 +134,17 @@ export class ModelExploder {
     this.guideHost = rootObject
     this.spec = spec
 
-    _box.setFromObject(rootObject)
+    const candidates = []
+    _box.makeEmpty()
+    let ignoredStatic = 0
+    rootObject.traverse(node => {
+      if (node === rootObject || node.name === GUIDE_NAME) return
+      if (!isRenderable(node)) return
+      if (isStaticBackdrop(node, rootObject)) { ignoredStatic += 1; return }
+      candidates.push(node)
+      _itemBox.setFromObject(node)
+      if (!_itemBox.isEmpty()) _box.union(_itemBox)
+    })
     if (_box.isEmpty()) {
       _box.min.set(-5, 0, -5)
       _box.max.set(5, 8, 5)
@@ -148,20 +155,14 @@ export class ModelExploder {
     const spanY = Math.max(0.5, _size.y)
     const spanZ = Math.max(0.5, _size.z)
     const maxSpan = Math.max(spanX, spanY, spanZ)
-    // 自适应拆解基准步幅：小模型放大比例更直观，大型厂区克制收敛不飞出视野
-    const baseLift = Math.max(1.2, Math.min(maxSpan * 0.24, Math.max(spanY * 0.72, 2.2)))
-    const baseSpread = Math.max(0.9, Math.min(maxSpan * 0.18, 12))
+    // Specs are ordered from the upper works down to the foundation. Separate those layers
+    // vertically with a size-aware step and use only a small normalized horizontal reveal.
+    const layerStep = Math.max(0.55, Math.min(maxSpan * 0.075, spanY * 0.28, 2.4))
+    const radialScale = 0.06
+    const maxRadialOffset = Math.min(maxSpan * 0.08, 1.25)
 
     _rootMat.copy(rootObject.matrixWorld)
     _rootInv.copy(_rootMat).invert()
-
-    const candidates = []
-    rootObject.traverse(node => {
-      if (node === rootObject || node.name === GUIDE_NAME) return
-      if (!isRenderable(node)) return
-      if (isStaticBackdrop(node, _box, maxSpan)) return
-      candidates.push(node)
-    })
 
     const partBuckets = spec.parts.map(() => [])
     for (let i = 0; i < candidates.length; i++) {
@@ -184,31 +185,29 @@ export class ModelExploder {
     for (let pIdx = 0; pIdx < spec.parts.length; pIdx++) {
       const part = spec.parts[pIdx]
       const list = partBuckets[pIdx]
-      const axis = Array.isArray(part.axis) && part.axis.length === 3 ? part.axis : [0, (spec.parts.length - 1 - pIdx) * 0.35, 0]
       for (let k = 0; k < list.length; k++) {
         const entry = list[k]
         const node = entry.node
-        // 世界坐标系目标拆解向量：主轴 + 轻微径向舒展
-        const radialScale = 0.22
-        _deltaWorld.set(
-          axis[0] * baseSpread + entry.nx * baseSpread * radialScale * Math.sign(Math.abs(axis[0]) + 0.1),
-          axis[1] * baseLift,
-          axis[2] * baseSpread + entry.nz * baseSpread * radialScale * Math.sign(Math.abs(axis[2]) + 0.1),
-        )
+        // Each part group shares the same upward layer offset. Radial reveal is normalized
+        // to the root bounds and capped, so matching components stay aligned.
+        const layerLift = (spec.parts.length - 1 - pIdx) * layerStep
+        const radialX = entry.nx * spanX * 0.5
+        const radialZ = entry.nz * spanZ * 0.5
+        const radialLength = Math.hypot(radialX, radialZ)
+        const radialFactor = radialLength > 1e-5 ? Math.min(radialScale, maxRadialOffset / radialLength) : 0
+        _deltaWorld.set(radialX * radialFactor, layerLift, radialZ * radialFactor)
         // 转换到 node.parent 的局部坐标系，防止父节点缩放/旋转导致错位
         if (node.parent) {
           node.parent.updateWorldMatrix(true, false)
+          // Transform the world-space lift through the full inverse parent matrix,
+          // including rotation and non-uniform scale, without applying translation.
           _parentInv.copy(node.parent.matrixWorld).invert()
-          _deltaLocal.copy(_deltaWorld).transformDirection(_parentInv)
-          // 还原缩放幅度
-          _worldPos.setFromMatrixScale(node.parent.matrixWorld)
-          const sx = Math.abs(_worldPos.x) > 1e-5 ? _worldPos.x : 1
-          const sy = Math.abs(_worldPos.y) > 1e-5 ? _worldPos.y : 1
-          const sz = Math.abs(_worldPos.z) > 1e-5 ? _worldPos.z : 1
-          _deltaLocal.set(_deltaWorld.x / sx, _deltaWorld.y / sy, _deltaWorld.z / sz)
-          // 若父节点有旋转则仅提取纯旋转逆矩阵
-          _parentInv.extractRotation(node.parent.matrixWorld).transpose()
-          _deltaLocal.applyMatrix4(_parentInv)
+          const m = _parentInv.elements
+          _deltaLocal.set(
+            m[0] * _deltaWorld.x + m[4] * _deltaWorld.y + m[8] * _deltaWorld.z,
+            m[1] * _deltaWorld.x + m[5] * _deltaWorld.y + m[9] * _deltaWorld.z,
+            m[2] * _deltaWorld.x + m[6] * _deltaWorld.y + m[10] * _deltaWorld.z,
+          )
         } else {
           _deltaLocal.copy(_deltaWorld)
         }
@@ -236,6 +235,14 @@ export class ModelExploder {
       meshCount: partBuckets[idx].length,
       hasNodes: partBuckets[idx].length > 0,
     }))
+    this.diagnostics = {
+      candidateCount: candidates.length,
+      ignoredStatic,
+      includedCount: this.items.length,
+      layerStep,
+      radialScale,
+      maxRadialOffset,
+    }
 
     this._buildGuides()
     this.ratio = 0
@@ -378,7 +385,36 @@ export class ModelExploder {
       activePartId: this.activePartId,
       isolate: this.isolate,
       parts: this.parts,
+      diagnostics: this.getDiagnostics(),
     }
+  }
+
+  getExplodedBounds() {
+    if (!this.root || !this.items.length) return null
+    this.root.updateWorldMatrix(true, true)
+    const bounds = new THREE.Box3()
+    for (const item of this.items) {
+      if (!item.node?.visible) continue
+      let visible = true
+      for (let parent = item.node.parent; parent; parent = parent.parent) {
+        if (!parent.visible) { visible = false; break }
+      }
+      if (!visible) continue
+      _itemBox.setFromObject(item.node)
+      if (!_itemBox.isEmpty()) bounds.union(_itemBox)
+    }
+    return bounds.isEmpty() ? null : bounds.clone()
+  }
+
+  getDiagnostics() {
+    const visibleCount = this.items.reduce((count, item) => {
+      if (!item.node?.visible) return count
+      for (let parent = item.node.parent; parent; parent = parent.parent) {
+        if (!parent.visible) return count
+      }
+      return count + 1
+    }, 0)
+    return { ...(this.diagnostics || {}), visibleCount, bounds: this.getExplodedBounds() }
   }
 
   reset() {
@@ -413,6 +449,7 @@ export class ModelExploder {
     this.ratio = 0
     this.activePartId = null
     this.isolate = false
+    this.diagnostics = null
     this.onUpdate?.()
   }
 
