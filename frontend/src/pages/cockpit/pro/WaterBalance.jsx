@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { http } from '../../../api'
 import { useApp } from '../../../ctx'
 import { fmt } from '../../../components/ui'
-import { HudDeepLink, HudTag } from '../../../components/hud'
+import { HudTag } from '../../../components/hud'
 import { balanceFallback } from './models'
 import { loadBalance } from './loadBalance'
 import './pro.css'
@@ -36,10 +36,10 @@ export default function WaterBalance({ regionId, summary, plants }) {
       : current.state === 'ready' ? sourceLabel(b.source)
         : regionId == null ? '暂无区域' : '读取中…'
   const nodes = [
-    { title: '总供水量', path: '/supply/overview', rows: [['供水', 'supply']] },
-    { title: '产销差 / 合法用水', path: '/supply/leak', rows: [['产销差', 'gap'], ['合法用水', 'legal']] },
-    { title: '污水收集与处理', path: '/drainage/network', rows: [['收集', 'collection'], ['处理', 'treatment']] },
-    { title: '再生回用 / 尾水排放', path: '/wwtp/production', rows: [['回用', 'reuse'], ['排放', 'discharge']] },
+    { title: '总供水量', rows: [['供水', 'supply']] },
+    { title: '产销差 / 合法用水', rows: [['产销差', 'gap'], ['合法用水', 'legal']] },
+    { title: '污水收集与处理', rows: [['收集', 'collection'], ['处理', 'treatment']] },
+    { title: '再生回用 / 尾水排放', rows: [['回用', 'reuse'], ['排放', 'discharge']] },
   ]
   const periodRange = b.periodRange?.from && b.periodRange?.to ? b.periodRange.from + ' 至 ' + b.periodRange.to : b.period
   const note = b.note || '供水侧：总供水 = 合法用水 + 产销差；处理侧：处理 = 回用 + 排放 + 厂内用水等。缺项不强制配平。'
@@ -53,7 +53,7 @@ export default function WaterBalance({ regionId, summary, plants }) {
     {current.state === 'error' ? <div className="pro-note" role="alert">{current.error}<button className="hud-btn sm" onClick={() => setRetry(v => v + 1)}>重试</button></div> : <>
       <div className="pro-balance-flow" style={{ alignItems: 'stretch' }}>{nodes.map((x, i) => <React.Fragment key={x.title}>
         <div className="pro-balance-node">
-          <div className="pro-balance-node-head" style={{ overflow: 'hidden' }}><small>0{i + 1}</small><HudDeepLink inline to={x.path} params={{ regionId }}>{x.title}</HudDeepLink></div>
+          <div className="pro-balance-node-head" style={{ overflow: 'hidden' }}><small>0{i + 1}</small><span style={{ fontSize: 11, fontWeight: 600, color: '#cfe9ff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.title}</span></div>
           {x.rows.map(([label, field]) => <div className="pro-balance-reading" key={field} style={{ flexWrap: 'wrap' }}>
             <span title={sourceLabel(b.sources?.[field])}>{label}</span>
             <strong title={[sourceLabel(b.sources?.[field]), b.basis?.[field]].filter(Boolean).join(' · ')} style={{ minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{amount(b[field])}<em>{unitFor(field)}</em></strong>
