@@ -19,6 +19,22 @@ const w = v => v / 1e4 // 元 → 万元
 const rateC = r => r == null ? undefined : r > 105 ? '#f87171' : r > 100 ? '#fbbf24' : '#34d399'
 const rateCls = r => r == null ? '' : r > 105 ? 'danger' : r > 100 ? 'warn' : 'ok'
 
+function downloadCsv(filename, headers, bodyRows) {
+  const esc = v => {
+    const s = v == null ? '' : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const lines = [headers.map(esc).join(','), ...bodyRows.map(r => r.map(esc).join(','))]
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export default function Business() {
   const { ver } = useApp()
   const [preset, setPreset] = useState('this_month')
@@ -116,12 +132,47 @@ export default function Business() {
   const skel = <div className="hud-skel" style={{ flex: 1 }} />
   const records = mc?.byPlant?.reduce((s, x) => s + x.records, 0)
   const chartBody = { display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+  const exportProfitCsv = () => {
+    if (!rows?.length) return
+    const rawMap = byPlantMap(bp?.rows)
+    const rawTot = tot?.rows?.[0]
+    const toRow = (name, c, raw) => {
+      const drugKg = raw?.pac != null || raw?.carbon != null ? ((raw?.pac || 0) + (raw?.carbon || 0)).toFixed(1) : ''
+      return [
+        name,
+        rn || preset,
+        c.inflow != null ? (c.inflow / 1e4).toFixed(2) : '',
+        raw?.power != null ? Number(raw.power).toFixed(1) : '',
+        drugKg,
+        w(c.power).toFixed(2),
+        w(c.drug).toFixed(2),
+        w(c.sludge).toFixed(2),
+        w(c.labor + c.repair).toFixed(2),
+        w(c.total).toFixed(2),
+        w(c.revenue).toFixed(2),
+        w(c.profit).toFixed(2),
+        c.margin != null ? c.margin.toFixed(1) : '',
+        c.ton != null ? c.ton.toFixed(3) : '',
+        c.exec != null ? c.exec.toFixed(1) : '',
+      ]
+    }
+    const dataRows = rows.map(r => toRow(r.name, r, rawMap[r.id]))
+    if (g) dataRows.push(toRow('集团汇总', g, rawTot))
+    downloadCsv(
+      `集团经营损益明细_${rn || preset}_${todayStr()}.csv`,
+      ['厂站', '统计范围', '水量(万m³)', '电耗(kWh)', '药耗(kg)', '电费(万元)', '药剂费(万元)', '污泥处置费(万元)', '人工维修费(万元)', '运行成本(万元)', '水费收入估算(万元)', '毛利(万元)', '毛利率(%)', '吨水成本(元/m³)', '预算执行率(%)'],
+      dataRows
+    )
+  }
 
   return <div className="ck-e">
     <CtxBar icon={<Icon n="money" s={15} />} title="经营管理" note={PRICE_TEXT}>
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
       <HudSeg items={[{ k: 'decision', t: '全成本决策' }, { k: 'cost', t: '费用分析' }, { k: 'settle', t: '结算与故障' }]} value={pane} onChange={setPane} />
       <Insights preset={preset} /><Insights preset={preset} carbon />
+      <button type="button" className="hud-btn sm ghost" onClick={exportProfitCsv} disabled={!rows?.length}>
+        <Icon n="file" s={13} />导出损益 CSV
+      </button>
     </CtxBar>
     <HudKpis>
       <HudKpi k="处理水量" icon="drop" v={g ? g.inflow / 1e4 : null} n={1} unit="万m³" sub={rn} />

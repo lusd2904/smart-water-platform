@@ -6,7 +6,7 @@ import { fmt, DataTable, Drawer } from '../../components/ui'
 import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudTag, HudAiCard, HudDeepLink, levelTag, deepLink } from '../../components/hud'
 import { ck } from './api'
 import { Load, CtxBar, dstr, mdhm } from './widgets'
-import { HZ_LEVEL_C, HZ_STATUS_C, GAS_OK } from './common'
+import { HZ_LEVEL_C, HZ_STATUS_C, GAS_OK, todayStr } from './common'
 import PlantMap from './PlantMap'
 import SafetyRiskMatrix from './subpro/SafetyRiskMatrix'
 import './cockpit.css'
@@ -20,6 +20,29 @@ const ALM_ST = { open: ['red', '未处理'], ack: ['yellow', '已确认'], proce
 const almTag = s => { const x = ALM_ST[s] || ['gray', s]; return <HudTag c={x[0]}>{x[1]}</HudTag> }
 const gasOk = p => p.kind !== '有限空间' || ([p.gasO2, p.gasH2S, p.gasCH4].every(v => Number.isFinite(Number(v)) && v !== null && v !== '') && p.gasO2 >= GAS_OK.o2[0] && p.gasO2 <= GAS_OK.o2[1] && p.gasH2S < GAS_OK.h2s && p.gasCH4 < GAS_OK.ch4)
 const LV_ORD = { 重大: 3, 较大: 2, 一般: 1 }
+const isCriticalHazard = h => Boolean(h?.overdue) || (LV_ORD[h?.level] || 0) >= 2 || ['一级', '二级', '红色', '橙色'].includes(h?.level)
+const overdueDays = h => {
+  const due = Date.parse(h?.deadline)
+  const isOver = Boolean(h?.overdue) || (h?.status !== '已闭环' && Number.isFinite(due) && due < Date.now())
+  if (!isOver || !Number.isFinite(due)) return 0
+  return Math.max(1, Math.ceil((Date.now() - due) / 86400000))
+}
+
+function downloadCsv(filename, headers, bodyRows) {
+  const esc = v => {
+    const s = v == null ? '' : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const lines = [headers.map(esc).join(','), ...bodyRows.map(r => r.map(esc).join(','))]
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 export default function Safety() {
   const { ver } = useApp()
@@ -28,6 +51,7 @@ export default function Safety() {
   const mapSt = useApi(() => ck.safetyMap(), [ver]), sm = mapSt.data
   const [pane, setPane] = useState('risk')
   const [hs, setHs] = useState('open')
+  const [onlyCritical, setOnlyCritical] = useState(false)
   const [chartBy, setChartBy] = useState('cat')
   const [cur, setCur] = useState(null)
 
@@ -42,21 +66,24 @@ export default function Safety() {
     return { open, overdue, major, active, conf7, highStock, stale, gasOver, gasWarn, closeRate: hz.length ? (hz.length - open.length) / hz.length * 100 : null }
   }, [d])
 
-  const hzRows = useMemo(() => hz.filter(h => hs === 'all' ? true : hs === 'open' ? h.status !== '已闭环' : hs === 'overdue' ? h.overdue : h.status === '已闭环')
-    .sort((a, b) => (b.overdue - a.overdue) || (LV_ORD[b.level] - LV_ORD[a.level]) || new Date(a.deadline) - new Date(b.deadline)), [d, hs])
+  const criticalCount = useMemo(() => hz.filter(isCriticalHazard).length, [hz])
+  const baseHz = useMemo(() => onlyCritical ? hz.filter(isCriticalHazard) : hz, [hz, onlyCritical])
+  const matrixData = useMemo(() => d ? (onlyCritical ? { ...d, hazards: baseHz } : d) : d, [d, onlyCritical, baseHz])
+  const hzRows = useMemo(() => baseHz.filter(h => hs === 'all' ? true : hs === 'open' ? h.status !== '已闭环' : hs === 'overdue' ? h.overdue : h.status === '已闭环')
+    .sort((a, b) => (b.overdue - a.overdue) || ((LV_ORD[b.level] || 0) - (LV_ORD[a.level] || 0)) || new Date(a.deadline) - new Date(b.deadline)), [baseHz, hs])
 
   const catOpt = useMemo(() => {
-    const cats = [...new Set(hz.map(h => h.category))]
+    const cats = [...new Set(baseHz.map(h => h.category))]
     return {
       grid: { left: 64, right: 14, top: 26, bottom: 8 }, legend: { top: 0, right: 6, textStyle: { color: '#9cc9f0', fontSize: 11 }, itemWidth: 10, itemHeight: 6 },
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } }, xAxis: { type: 'value', show: false, minInterval: 1 },
       yAxis: { type: 'category', inverse: true, data: cats, axisTick: { show: false }, axisLabel: { color: '#cfe8ff', fontSize: 11, interval: 0 } },
       series: [['重大', '#ff4d4f'], ['较大', '#ff8a3d'], ['一般', '#ffc53d']].map(([lv, c]) => ({ name: lv, type: 'bar', stack: 'a', barWidth: 10, itemStyle: { color: c },
-        data: cats.map(x => hz.filter(h => h.category === x && h.level === lv).length) })),
+        data: cats.map(x => baseHz.filter(h => h.category === x && h.level === lv).length) })),
     }
-  }, [d])
+  }, [baseHz])
   const plantOpt = useMemo(() => {
-    const m = {}; hz.forEach(h => { const x = m[h.plantName] = m[h.plantName] || { n: 0, c: 0, o: 0 }; x.n++; if (h.status === '已闭环') x.c++; if (h.overdue) x.o++ })
+    const m = {}; baseHz.forEach(h => { const x = m[h.plantName] = m[h.plantName] || { n: 0, c: 0, o: 0 }; x.n++; if (h.status === '已闭环') x.c++; if (h.overdue) x.o++ })
     const ps = Object.keys(m)
     return {
       grid: { left: 36, right: 36, top: 28, bottom: 22 }, legend: { top: 0, right: 6, textStyle: { color: '#9cc9f0', fontSize: 11 }, itemWidth: 10, itemHeight: 6 },
@@ -115,10 +142,52 @@ export default function Safety() {
     popup: `<b>${h.name}</b><br/>${h.plantName} · ${h.kind} · ${h.level}<br/>${h.location || ''} · ${h.status}<br/><span>演示口径，非考核。整改在业务系统。</span>`,
   }))
   const kindN = { biogas: '沼气', chemical: '危化品', confined: '有限空间' }
+  const exportSafetyCsv = () => {
+    const list = pane === 'ledger'
+      ? hzRows
+      : [...baseHz].sort((a, b) => (b.overdue - a.overdue) || ((LV_ORD[b.level] || 0) - (LV_ORD[a.level] || 0)) || new Date(a.deadline) - new Date(b.deadline))
+    if (!list.length) return
+    downloadCsv(
+      `安全监管台账_${todayStr()}.csv`,
+      ['隐患编号', '隐患名称', '所属厂站', '隐患类别', '点位', '等级', '整改期限', '逾期天数', '处置状态', '发现人', '整改责任人', '整改措施'],
+      list.map(h => [
+        h.code || h.id || '',
+        h.title || h.description || '',
+        h.plantName || '',
+        h.category || '',
+        h.location || '',
+        h.level || '',
+        dstr(h.deadline),
+        overdueDays(h),
+        h.status || '',
+        h.finder || '',
+        h.owner || '',
+        h.measure || '',
+      ])
+    )
+  }
 
   return <div className="ck-e">
     <CtxBar icon={<Icon n="shield" s={15} />} title="安全监管" note="隐患近 60 天排查 · 气体为近 24h 峰值/限值 · 整改流转、作业票审批、危化品盘点在业务系统办理">
       <HudSeg items={[{ k: 'risk', t: '四色风险矩阵' }, { k: 'ledger', t: '台账' }, { k: 'map', t: '重大危险源' }]} value={pane} onChange={setPane} />
+      <button
+        type="button"
+        className={'hud-pill' + (onlyCritical ? ' active' : '')}
+        aria-pressed={onlyCritical}
+        onClick={() => setOnlyCritical(v => !v)}
+        style={{
+          height: 28,
+          padding: '0 12px',
+          borderRadius: 999,
+          fontSize: 12,
+          ...(onlyCritical ? { borderColor: 'rgba(248, 113, 113, 0.72)', background: 'rgba(248, 113, 113, 0.2)', color: '#fecaca' } : null),
+        }}
+      >
+        <Icon n="alert" s={13} />仅看逾期/高等级隐患 ({criticalCount})
+      </button>
+      <button type="button" className="hud-btn sm ghost" onClick={exportSafetyCsv} disabled={!hz.length}>
+        <Icon n="file" s={13} />导出安全台账 CSV
+      </button>
     </CtxBar>
     <HudKpis>
       <HudKpi k="未闭环隐患" icon="clipboard" v={cnt(k.open.length)} n={0} unit="项" glow={k.major.length ? 'warn' : null}
@@ -135,7 +204,7 @@ export default function Safety() {
           { k: '视频AI事件', v: cnt(video.length), unit: '起', n: 0, color: 'var(--hud-ai)' }]} />
     </HudKpis>
 
-    {pane === 'risk' && <SafetyRiskMatrix st={st} data={d} />}
+    {pane === 'risk' && <SafetyRiskMatrix st={st} data={matrixData} />}
     {pane === 'map' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)' }}>
       <HudPanel title="重大危险源一张图" icon="pin" bodyStyle={{ padding: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div className="ck-note" style={{ flex: 'none', margin: '8px 12px 0' }}>演示口径，非考核。点位来自重大危险源台账，已按当前组织厂站过滤。气体峰值 = 近 24h 峰值 / 限值。本页只看态势。</div>
