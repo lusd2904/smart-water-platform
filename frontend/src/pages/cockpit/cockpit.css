@@ -1,4 +1,4 @@
-/* 驾驶舱总览模块私有样式（T23-C1）：只保留页面布局与地图专属元素；KPI / 分段 / AI 卡 / 面板统一用 components/hud */
+/* 驾驶舱总览与城市全息私有样式（T23-C1 + T40-04）：只保留页面布局、四水统筹卡、节点浮层与地图专属元素 */
 
 /* ---------- E 范式：顶部上下文条 + KPI + ≤2 行面板栅格 ---------- */
 .ck-e{display:flex;flex-direction:column;gap:14px;height:100%;min-height:0;overflow:hidden}
@@ -18,13 +18,10 @@
 .ck-scroll{flex:1;min-height:0;overflow:auto}
 @media(max-height:960px){
   .ck-overview-shell .hud-kpi{min-height:80px;padding:8px 11px}
-  .ck-overview-shell .hud-panel-h{height:36px}
-  .ck-overview-shell .hud-panel-b{padding:8px 11px}
-  .ck-overview-shell .ck-efficiency-panel .hud-panel-b{padding:7px 11px}
-  .ck-overview-shell .ck-efficiency-panel .hud-kv-grid{gap:5px 12px}
-  .ck-overview-shell .ck-efficiency-panel .hud-kv-item .v{font-size:16px}
+  .ck-overview-shell .hud-panel-h{height:34px}
+  .ck-overview-shell .hud-panel-b{padding:7px 11px}
   .ck-overview-shell .hud-bars{gap:6px}
-  .ck-ov-dock{bottom:calc(var(--hud-copilot-safe-h, 60px) + 2px)}
+  .ck-ov-dock{bottom:calc(var(--hud-copilot-safe-h, 60px) + 4px)}
   .ck-region{gap:10px}
   .ck-region .pro-water-balance{padding:8px 10px}
   .ck-region .pro-balance-flow{gap:6px;margin-top:5px}
@@ -35,54 +32,72 @@
 }
 
 /* 详情字段行（抽屉 / 浮层详情） */
-.ck-f{display:flex;justify-content:space-between;gap:10px;font-size:13px;line-height:28px;border-bottom:1px solid rgba(148,195,240,.08)}
+.ck-f{display:flex;justify-content:space-between;gap:10px;font-size:13px;line-height:26px;border-bottom:1px solid rgba(148,195,240,.08)}
 .ck-f span{color:#88a9ca;white-space:nowrap}
 .ck-f b{font-weight:400;color:#e2e8f0;text-align:right;font-variant-numeric:tabular-nums}
-.ck-sub{font-size:13px;font-weight:600;color:#e2e8f0;margin:12px 0 6px;padding-left:8px;border-left:3px solid var(--hud-primary);line-height:14px}
+.ck-sub{font-size:13px;font-weight:600;color:#e2e8f0;margin:10px 0 5px;padding-left:8px;border-left:3px solid var(--hud-primary);line-height:14px}
 .ck-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
-.ck-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;cursor:pointer;color:#94b2d0}
-.ck-x:hover{background:rgba(148,195,240,.12);color:#fff}
+.ck-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:#94b2d0}
+.ck-x:hover{background:rgba(148,195,240,.14);color:#fff}
 
-/* ---------- A 范式：全屏地图舞台上的浮层 ---------- */
+/* ---------- 集团总览（A 范式：全屏地图舞台上的浮层） ---------- */
 .ck-overview-shell{position:absolute;inset:0;pointer-events:none}
 .ck-float{position:absolute;pointer-events:auto;z-index:15}
 .ck-ov-kpis{position:absolute;left:0;right:0;top:0;pointer-events:auto;z-index:15}
 .ck-ov-kpis>.hud-kpis{gap:12px;padding:0 18px}
 .ck-overview-columns .hud-col{overflow-x:hidden;scrollbar-width:thin;gap:10px}
-.ck-overview-columns .hud-col.l>.hud-panel{min-height:0;max-height:none;flex:1 1 0;overflow:hidden}
+.ck-overview-columns .hud-col>.hud-panel{min-height:0;max-height:none;flex:1 1 0;overflow:hidden}
 /* T29-L01 legacy viewport expression retained for static contract: max-height:calc((100vh - 280px)/4) */
-.ck-overview-columns .hud-col.l>.hud-panel>.hud-panel-h{height:34px}
-.ck-overview-columns .hud-col.l>.hud-panel>.hud-panel-b{padding:7px 11px}
-.ck-overview-columns .hud-col>.hud-panel>.hud-panel-b{min-height:0;overflow-y:auto}
-.ck-overview-columns .hud-col.l .hud-kv-grid{gap:3px 10px}
-.ck-overview-columns .hud-col.l .hud-kv-item{gap:1px}
-.ck-overview-columns .hud-col.l .hud-kv-item .k{font-size:11px}
-.ck-overview-columns .hud-col.l .hud-kv-item .v{font-size:16px;line-height:1.1}
-.ck-overview-shell .ck-efficiency-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px;font-size:11px}
-.ck-overview-shell .hud-seg{flex-wrap:wrap;gap:3px;margin-bottom:6px}
-.ck-overview-shell .hud-seg span{padding:4px 7px;font-size:11px}
+.ck-overview-columns .hud-col>.hud-panel>.hud-panel-h{height:36px}
+.ck-overview-columns .hud-col>.hud-panel>.hud-panel-b{min-height:0;overflow-y:auto;padding:8px 12px}
+.ck-overview-columns .hud-kv-grid{gap:6px 12px}
+.ck-overview-columns .hud-kv-item{gap:2px}
+.ck-overview-columns .hud-kv-item .k{font-size:11.5px;color:#96b8d6}
+.ck-overview-columns .hud-kv-item .v{font-size:17px;line-height:1.15}
+.ck-overview-shell .hud-seg{flex-wrap:wrap;gap:3px}
+.ck-overview-shell .hud-seg span{padding:3px 8px;font-size:11px}
 .ck-overview-shell .hud-panel:has(.sw-caliber-btn.is-open){overflow:visible;z-index:26}
 .ck-panel-sub{font-size:11px;color:#8cb0cf;letter-spacing:.3px}
 .ck-panel-accent{color:#38bdf8;font-size:12px;font-weight:600}
-.ck-overview-shell .ck-efficiency-panel .hud-panel-b{padding:8px 13px;overflow:hidden}
-.ck-overview-shell .ck-efficiency-panel .hud-kv-grid{gap:6px 14px}
-.ck-overview-shell .ck-efficiency-panel .hud-kv-item{gap:2px}
-.ck-overview-shell .ck-efficiency-panel .hud-kv-item .k{font-size:11.5px;color:#99b9d6}
-.ck-overview-shell .ck-efficiency-panel .hud-kv-item .v{font-size:17px;line-height:1.15}
 .ck-overview-shell .ck-rank-meta{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--hud-t3);margin-bottom:6px}
 .ck-overview-shell .ck-rank-meta b{color:#e2f4ff}
 .ck-overview-shell .hud-bars{gap:7px}
 .ck-overview-shell .hud-bar-row{font-size:12.5px;gap:10px}
 .ck-overview-shell .hud-alerts{gap:6px}
 .ck-overview-shell .hud-alert-row{padding:6px 10px 6px 12px}
-.ck-ov-dock{position:absolute;z-index:22;left:432px;right:432px;bottom:calc(var(--hud-copilot-safe-h, 60px) + 4px);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+
+/* 总览业务明细子块：出水水质分项、运行摘要条与分级预警分布 */
+.ck-ov-subgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ck-ov-chip{display:flex;flex-direction:column;gap:2px;padding:5px 7px;border-radius:6px;border:1px solid rgba(125,211,252,.16);background:rgba(9,30,54,.56)}
+.ck-ov-chip span{font-size:11px;color:#92b2d0}
+.ck-ov-chip b{font-size:14px;line-height:1.15}
+.ck-ov-chip small{font-size:10px;color:#7e9fb9}
+.ck-ov-strip{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 8px;padding:5px 8px;border-radius:6px;border:1px solid rgba(125,211,252,.15);background:rgba(8,26,48,.52);font-size:11px;color:#9cbdd8}
+.ck-ov-strip b{color:#e8f6ff;font-family:var(--font-num);font-variant-numeric:tabular-nums;margin-left:2px}
+.ck-ov-foot-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:#7e9fb9;padding-top:2px;border-top:1px dashed rgba(148,195,240,.14)}
+.ck-ov-alarm-dist{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;flex:none}
+.ck-ov-alarm-dist>span{display:flex;align-items:center;justify-content:center;gap:4px;padding:4px 5px;border-radius:6px;font-size:11px;color:#bcd5ea;background:rgba(9,28,52,.6);border:1px solid rgba(148,195,240,.14);white-space:nowrap}
+.ck-ov-alarm-dist>span b{font-family:var(--font-num);font-variant-numeric:tabular-nums;font-size:12.5px;color:#f1f9ff}
+.ck-ov-alarm-dist>.lv1{border-color:rgba(248,113,113,.32)}
+.ck-ov-alarm-dist>.lv1 b{color:#fca5a5}
+.ck-ov-alarm-dist>.lv2{border-color:rgba(251,146,60,.3)}
+.ck-ov-alarm-dist>.lv2 b{color:#fdba74}
+.ck-ov-alarm-dist>.lv3{border-color:rgba(251,191,36,.28)}
+.ck-ov-alarm-dist>.lv3 b{color:#fde68a}
+.ck-ov-alarm-dist>.ovd b{color:#fda4af}
+.ck-ov-alarm-dist>.ai{border-color:rgba(167,139,250,.32)}
+.ck-ov-alarm-dist>.ai b{color:#ddd6fe}
+
+/* 总览底部精简交互坞 */
+.ck-ov-dock{position:absolute;z-index:22;left:432px;right:432px;bottom:calc(var(--hud-copilot-safe-h, 60px) + 8px);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
 .ck-ov-dock>*{pointer-events:auto}
-.ck-ov-dock-row{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%}
+.ck-ov-dock-row{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%;flex-wrap:wrap}
 .ck-ov-legend{position:relative;display:inline-flex;align-items:center}
-.ck-ov-pill{height:34px;padding:0 12px;border-radius:999px;border:1px solid rgba(148,195,240,.28);background:rgba(6,20,40,.84);color:#dbeafe;font:500 12px/1 var(--font-sans,"PingFang SC",sans-serif);cursor:pointer;backdrop-filter:blur(14px);transition:border-color .15s,background .15s,color .15s;white-space:nowrap}
+.ck-ov-pill{height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(148,195,240,.28);background:rgba(6,20,40,.82);color:#dbeafe;font:500 12px/1 var(--font-sans,"PingFang SC",sans-serif);cursor:pointer;backdrop-filter:blur(14px);transition:border-color .15s,background .15s,color .15s;white-space:nowrap}
 .ck-ov-pill:hover,.ck-ov-pill.on{border-color:rgba(56,189,248,.62);background:rgba(14,48,82,.9);color:#fff}
 .ck-ov-legend-pop{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);flex-direction:row;align-items:center;gap:12px;padding:8px 12px;white-space:nowrap;z-index:30}
-/* 总览参考图3：中轴地图、蓝色经纬网和细边 HUD 面板 */
+
+/* 总览中轴地图科技网格与光环 */
 .ck-stage-map .ck-map-grid{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:.2;
   background-image:linear-gradient(rgba(65,161,226,.22) 1px,transparent 1px),linear-gradient(90deg,rgba(65,161,226,.22) 1px,transparent 1px);
   background-size:56px 56px;mask-image:radial-gradient(ellipse 76% 80% at 50% 52%,#000 15%,transparent 100%)}
@@ -97,10 +112,10 @@
   background:linear-gradient(155deg,rgba(5,24,52,.88),rgba(5,18,42,.82));
   box-shadow:inset 0 0 0 1px rgba(30,116,179,.08),0 8px 24px rgba(0,8,22,.34)}
 .ck-overview-shell .hud-panel::before{content:"";position:absolute;left:0;top:0;width:34px;height:2px;z-index:2;background:linear-gradient(90deg,#22c7ff,rgba(34,199,255,0))}
-.ck-overview-shell .hud-panel-h{height:40px;padding:0 13px;background:linear-gradient(90deg,rgba(18,67,117,.46),rgba(7,26,54,.12));border-bottom-color:rgba(55,164,222,.2)}
+.ck-overview-shell .hud-panel-h{height:38px;padding:0 13px;background:linear-gradient(90deg,rgba(18,67,117,.46),rgba(7,26,54,.12));border-bottom-color:rgba(55,164,222,.2)}
 .ck-overview-shell .hud-panel-title{font-size:14px;letter-spacing:.25px}
 .ck-overview-shell .hud-panel-title svg{filter:drop-shadow(0 0 5px rgba(38,188,255,.38))}
-.ck-overview-shell .hud-panel-b{padding:10px 13px}
+.ck-overview-shell .hud-panel-b{padding:9px 12px}
 .ck-overview-shell .hud-kpi{min-height:88px;padding:10px 13px;border-radius:5px;border-color:rgba(64,162,222,.38);
   background:linear-gradient(150deg,rgba(5,25,55,.9),rgba(4,17,39,.84));
   box-shadow:inset 0 0 0 1px rgba(31,116,179,.08),0 8px 24px rgba(0,8,22,.32)}
@@ -129,33 +144,97 @@
 .ck-pop .acts{display:flex;gap:8px;margin-top:10px}
 .ck-zlbl{color:#2dd4bf;font-size:12px;text-align:center;text-shadow:0 0 4px #040b16,0 0 4px #040b16;white-space:nowrap}
 
-/* ---------- 城市孪生 ---------- */
-.ck-tw-status{display:flex;gap:16px;align-items:center;padding:7px 16px;border-radius:999px;font-size:12px;color:#94b2d0;white-space:nowrap;
-  background:var(--hud-glass);border:1px solid var(--hud-border);backdrop-filter:blur(16px)}
-.ck-tw-status b{color:#fff;margin:0 2px;font-family:var(--font-num);font-variant-numeric:tabular-nums}
-.ck-tw-status .er{color:var(--hud-danger)}
-.ck-view-switch{position:absolute;z-index:36;top:154px;left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:4px;border:1px solid var(--hud-border);border-radius:12px;background:rgba(4,16,35,.88);backdrop-filter:blur(16px);box-shadow:0 8px 28px rgba(0,0,0,.28);white-space:nowrap;pointer-events:auto}
-.ck-view-switch button{border:0;border-radius:8px;padding:8px 16px;background:transparent;color:#9bb7d4;font-size:13px;cursor:pointer;transition:background .18s,color .18s}
+/* ---------- 城市全息孪生（CityTwin） ---------- */
+.ck-gis-tune .hud-panel{background:linear-gradient(180deg,rgba(255,255,255,.06),transparent 22%),linear-gradient(165deg,rgba(8,24,44,.72),rgba(4,14,28,.58));border-color:rgba(166,222,255,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 14px 32px rgba(0,0,0,.32)}
+.ck-gis-tune .hud-panel:has(.sw-caliber-btn.is-open){overflow:visible;z-index:28}
+.ck-gis-tune .hud-kpi{background:linear-gradient(180deg,rgba(255,255,255,.08),transparent 40%),linear-gradient(160deg,rgba(8,26,48,.76),rgba(5,16,32,.56));border-color:rgba(166,222,255,.34)}
+.ck-gis-tune .hud-kpi-val,.ck-gis-tune .hud-kv-item .v,.ck-gis-tune .ck-tl-t b{text-shadow:0 0 14px rgba(103,232,249,.26)}
+.ck-gis-tune .hud-panel-h{height:38px;padding:0 12px}
+.ck-gis-tune .hud-panel-b{padding:8px 11px}
+
+/* 四水统筹态势卡 */
+.ck-fw-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ck-fw-card{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:7px 8px;border-radius:7px;border:1px solid rgba(148,195,240,.22);background:rgba(7,23,44,.64);color:#d7ebfc;text-align:left;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.ck-fw-card:hover{border-color:rgba(103,232,249,.5);background:rgba(11,35,64,.76)}
+.ck-fw-card.on{border-color:rgba(63,242,255,.72);background:linear-gradient(150deg,rgba(14,68,104,.55),rgba(8,28,54,.82));box-shadow:0 0 14px rgba(56,189,248,.18)}
+.ck-fw-top{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#9cc3e3;font-weight:600}
+.ck-fw-top i{width:7px;height:7px;border-radius:50%;flex:none}
+.ck-fw-card b{font-size:13.5px;color:#f4fbff;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ck-fw-card small{font-size:10px;color:#84a7c5;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ck-fw-hubs{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed rgba(148,195,240,.16)}
+.ck-fw-hubs>span{font-size:10.5px;color:#82a5c4;flex:none}
+.ck-fw-hubs>small{font-size:10.5px;color:#6f90ad}
+.ck-fw-hub{height:22px;padding:0 7px;border-radius:5px;border:1px solid rgba(103,232,249,.32);background:rgba(12,44,72,.58);color:#dff6ff;font-size:11px;cursor:pointer;white-space:nowrap}
+.ck-fw-hub:hover{border-color:rgba(63,242,255,.75);background:rgba(16,74,112,.72);color:#fff}
+
+/* 孪生视图切换 / 精简图例 / 场景预设 / 紧凑图层树 */
+.ck-view-switch{position:absolute;z-index:36;top:102px;left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:4px;border:1px solid var(--hud-border);border-radius:10px;background:rgba(4,16,35,.88);backdrop-filter:blur(16px);box-shadow:0 8px 24px rgba(0,0,0,.3);white-space:nowrap;pointer-events:auto}
+.ck-view-switch button{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:6px 14px;background:transparent;color:#9bb7d4;font-size:12.5px;font-weight:500;cursor:pointer;transition:background .18s,color .18s}
 .ck-view-switch button:hover{background:rgba(56,189,248,.12);color:#e8f7ff}
-.ck-view-switch button.on{background:linear-gradient(135deg,rgba(34,211,238,.24),rgba(59,130,246,.22));color:#e8fbff;box-shadow:inset 0 0 0 1px rgba(56,189,248,.35)}
-.ck-city-copilot-safe{position:absolute;z-index:14;left:50%;bottom:0;transform:translateX(-50%);width:var(--hud-copilot-safe-w, 200px);height:var(--hud-copilot-safe-h, 60px);pointer-events:none}
-.ck-city-bottom-control{z-index:16}
-.ck-tree-g .gt{font-size:12px;color:var(--hud-t3);margin:6px 0 2px}
+.ck-view-switch button.on{background:linear-gradient(135deg,rgba(34,211,238,.24),rgba(59,130,246,.22));color:#e8fbff;box-shadow:inset 0 0 0 1px rgba(56,189,248,.38)}
+
+.ck-gis-legend{display:flex;flex-direction:column;align-items:flex-start;gap:6px;z-index:24}
+.ck-gis-bar-row{display:inline-flex;align-items:center;gap:6px}
+.ck-gis-legend button{border:1px solid rgba(166,222,255,.38);border-radius:8px;padding:4px 10px;background:rgba(6,22,40,.78);color:#e7f7ff;font:inherit;font-size:11.5px;cursor:pointer;backdrop-filter:blur(14px)}
+.ck-gis-legend button.on{border-color:rgba(103,232,249,.75)}
+.ck-gis-mini-stat{padding:4px 9px;border-radius:8px;border:1px solid rgba(148,195,240,.22);background:rgba(6,20,38,.72);color:#9cc0de;font-size:11px;white-space:nowrap;backdrop-filter:blur(12px)}
+.ck-gis-mini-stat b{color:#f0fbff;font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.ck-gis-mini-stat .er{color:var(--hud-danger);font-style:normal}
+.ck-gis-legend-pop{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;min-width:196px;padding:8px 10px;border-radius:10px;border:1px solid rgba(166,222,255,.36);background:rgba(6,20,38,.88);color:#e7f3fb;font-size:11.5px;backdrop-filter:blur(16px)}
+.ck-gis-legend-pop span{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.ck-gis-legend-pop i{width:8px;height:8px;border-radius:50%;flex:none}
+
+.ck-gis-tune .ck-scene-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;flex:none;height:28px}
+.ck-gis-tune .ck-scene-btn{height:26px;padding:0 4px;border-radius:999px;border:1px solid rgba(148,195,240,.28);background:rgba(7,22,44,.72);color:#9ec3e6;font:500 11px/1 var(--font-sans,"PingFang SC",sans-serif);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color .15s,background .15s,color .15s}
+.ck-gis-tune .ck-scene-btn:hover{border-color:rgba(103,232,249,.55);color:#e8f7ff}
+.ck-gis-tune .ck-scene-btn.on{border-color:rgba(63,242,255,.75);background:linear-gradient(135deg,rgba(14,165,233,.34),rgba(56,189,248,.2));color:#f0fbff;font-weight:600;box-shadow:0 0 10px rgba(63,242,255,.2)}
+.ck-gis-tune .ck-tree{flex:1;min-height:0;overflow-y:auto;padding-right:2px}
+.ck-tree-g .gt{font-size:11px;color:var(--hud-t3);margin:5px 0 2px}
 .ck-tree-g:first-child .gt{margin-top:0}
-.ck-tree-i{display:flex;align-items:center;gap:8px;font-size:13px;line-height:26px;cursor:pointer;color:#7f9bb8;padding:0 6px;border-radius:6px}
+.ck-tree-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px}
+.ck-tree-i{display:flex;align-items:center;gap:5px;font-size:11.5px;line-height:22px;cursor:pointer;color:#7f9bb8;padding:0 4px;border-radius:5px;min-width:0}
 .ck-tree-i:hover{background:rgba(148,195,240,.08)}
 .ck-tree-i.on{color:#e2e8f0}
-.ck-tree-i input{accent-color:var(--hud-primary);margin:0}
-.ck-tree-i i{width:9px;height:9px;border-radius:50%;flex:none;opacity:.35}
+.ck-tree-i input{accent-color:var(--hud-primary);margin:0;flex:none}
+.ck-tree-i i{width:8px;height:8px;border-radius:50%;flex:none;opacity:.35}
 .ck-tree-i.on i{opacity:1}
-.ck-tree-i i.ln{border-radius:1px;height:3px;width:14px}
-.ck-tree-i span{flex:1;display:inline-flex;align-items:center;gap:6px}
-.ck-tree-i b{font-size:12px;color:#94b2d0;font-weight:400;font-family:var(--font-num);font-variant-numeric:tabular-nums}
-.ck-tl-ctl{display:flex;align-items:center;gap:18px;flex:none}
-.ck-tl-t{font-size:12px;color:#88a9ca;white-space:nowrap}
-.ck-tl-t b{color:#fff;margin-left:6px;font-size:14px;font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.ck-tree-i i.ln{border-radius:1px;height:3px;width:11px}
+.ck-tree-i span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ck-tree-i b{font-size:10.5px;color:#94b2d0;font-weight:400;font-family:var(--font-num);font-variant-numeric:tabular-nums;flex:none}
+.ck-zone-focus{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:4px 8px;border-radius:7px;border:1px solid rgba(63,242,255,.45);background:rgba(14,58,92,.45);color:#dff8ff;font-size:11.5px;flex:none}
+.ck-zone-focus b{color:#3ff2ff;font-weight:600}
+
+/* 城市全息中央清晰安全区节点悬浮卡（避开左右栏 .hud-col.l/.r） */
+.ck-city-node-float{
+  position:absolute;z-index:38;top:154px;left:50%;transform:translateX(-50%);
+  width:clamp(320px,calc(100% - 696px),460px);
+  max-height:calc(100% - var(--hud-copilot-safe-h, 60px) - 336px);
+  overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;
+  display:flex;flex-direction:column;gap:8px;padding:11px 14px;
+  border-radius:10px;border:1px solid rgba(103,232,249,.52);
+  background:linear-gradient(155deg,rgba(5,24,52,.94),rgba(4,16,36,.92));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 18px 40px rgba(0,6,20,.56);
+  backdrop-filter:blur(20px);pointer-events:auto;color:#eaf6ff;
+}
+.ck-city-node-float.is-sandtable{
+  position:fixed;z-index:42;top:136px;left:calc(370px + (100% - 386px)/2);
+  width:min(460px,calc(100% - 410px));max-height:calc(100% - 220px);
+}
+.ck-city-float-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ck-city-float-title{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.ck-city-float-title b{font-size:14px;color:#f8fcff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ck-city-float-note{font-size:11.5px;color:#9fc2df;line-height:1.45;padding-top:5px;border-top:1px solid rgba(148,195,240,.14)}
+
+.ck-city-copilot-safe{position:absolute;z-index:14;left:50%;bottom:0;transform:translateX(-50%);width:var(--hud-copilot-safe-w, 200px);height:var(--hud-copilot-safe-h, 60px);pointer-events:none}
+.ck-city-bottom-control{z-index:16}
+.ck-tl-ctl{display:flex;align-items:center;gap:8px;flex:none}
+.ck-tl-t{font-size:11.5px;color:#88a9ca;white-space:nowrap}
+.ck-tl-t b{color:#fff;margin-left:4px;font-size:12.5px;font-family:var(--font-num);font-variant-numeric:tabular-nums}
 .ck-tl-t em{font-style:normal}
-.ck-range{flex:1;accent-color:var(--hud-primary);min-width:120px}
+.ck-range{flex:1;accent-color:var(--hud-primary);min-width:72px}
+.ck-gis-tune .ck-tl-speed span{padding:2px 6px;font-size:11px}
+.ck-gis-tune .ck-tl-peak{height:24px;padding:0 8px;font-size:11px;border-radius:6px;gap:4px}
+.ck-gis-tune .ck-tl-peak.on{border-color:rgba(255,77,79,.65);color:#ffd6d6;background:rgba(255,77,79,.18)}
 
 /* ---------- 项目建设 ---------- */
 .ck-gl{flex:none;display:flex;gap:14px;align-items:center;font-size:12px;color:#94b2d0;padding-top:6px;white-space:nowrap}
