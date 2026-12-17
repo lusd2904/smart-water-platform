@@ -93,13 +93,21 @@ func PolishIotOverviewDemoData(db *gorm.DB) error {
 	if len(rows) == 0 {
 		return nil
 	}
+	updates := clause.Assignments(map[string]any{
+		"expected": gorm.Expr("MAX(iot_stats_hour.expected, excluded.expected)"),
+		"received": gorm.Expr("MAX(iot_stats_hour.received, excluded.received)"),
+		"valid":    gorm.Expr("MAX(iot_stats_hour.valid, excluded.valid)"),
+	})
+	if db.Dialector.Name() == "mysql" {
+		updates = clause.Assignments(map[string]any{
+			"expected": gorm.Expr("GREATEST(expected, VALUES(expected))"),
+			"received": gorm.Expr("GREATEST(received, VALUES(received))"),
+			"valid":    gorm.Expr("GREATEST(valid, VALUES(valid))"),
+		})
+	}
 	return db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "iot_code"}, {Name: "hour"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"expected": gorm.Expr("MAX(iot_stats_hour.expected, excluded.expected)"),
-			"received": gorm.Expr("MAX(iot_stats_hour.received, excluded.received)"),
-			"valid":    gorm.Expr("MAX(iot_stats_hour.valid, excluded.valid)"),
-		}),
+		Columns:   []clause.Column{{Name: "iot_code"}, {Name: "hour"}},
+		DoUpdates: updates,
 	}).CreateInBatches(&rows, 200).Error
 }
 

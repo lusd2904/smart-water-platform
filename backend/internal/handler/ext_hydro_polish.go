@@ -42,7 +42,7 @@ func (HydDemoForecast24h) TableName() string { return "hyd_demo_forecast_24h" }
 // objects. Kind is station or safety_point.
 type HydDemoHeartbeat struct {
 	ID        uint   `gorm:"primaryKey"`
-	Kind      string `gorm:"uniqueIndex:ux_hyd_demo_heartbeat"`
+	Kind      string `gorm:"size:32;uniqueIndex:ux_hyd_demo_heartbeat"`
 	ObjectID  uint   `gorm:"uniqueIndex:ux_hyd_demo_heartbeat"`
 	PlantID   uint   `gorm:"index"`
 	OrgPath   string `gorm:"size:128;index"`
@@ -55,7 +55,7 @@ func (HydDemoHeartbeat) TableName() string { return "hyd_demo_heartbeats" }
 
 type HydDemoAssetReading struct {
 	ID        uint   `gorm:"primaryKey"`
-	Kind      string `gorm:"uniqueIndex:ux_hyd_demo_asset"`
+	Kind      string `gorm:"size:32;uniqueIndex:ux_hyd_demo_asset"`
 	ObjectID  uint   `gorm:"uniqueIndex:ux_hyd_demo_asset"`
 	PlantID   uint   `gorm:"index"`
 	OrgPath   string `gorm:"size:128;index"`

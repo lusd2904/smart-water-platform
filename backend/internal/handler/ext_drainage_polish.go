@@ -24,10 +24,16 @@ func PolishDrainageDemoData(db *gorm.DB) error {
 	now := time.Now()
 	return db.Transaction(func(tx *gorm.DB) error {
 		if tx.Migrator().HasTable(&IotDevice{}) && tx.Migrator().HasTable(&IotProduct{}) {
-			if err := tx.Model(&IotDevice{}).
-				Where("online = ? AND product_key IN (SELECT product_key FROM iot_product WHERE category IN ?)", true, []string{"drainage", "rural", "hydro", "wwtp"}).
-				Update("last_seen", now).Error; err != nil {
+			var pkeys []string
+			if err := tx.Model(&IotProduct{}).Where("category IN ?", []string{"drainage", "rural", "hydro", "wwtp"}).Pluck("`key`", &pkeys).Error; err != nil {
 				return err
+			}
+			if len(pkeys) > 0 {
+				if err := tx.Model(&IotDevice{}).
+					Where("online = ? AND product_key IN ?", true, pkeys).
+					Update("last_seen", now).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if tx.Migrator().HasTable(&model.MonitorPoint{}) {
@@ -41,13 +47,17 @@ func PolishDrainageDemoData(db *gorm.DB) error {
 			}
 		}
 		if tx.Migrator().HasTable("iot_point_latest") && tx.Migrator().HasTable("iot_device") && tx.Migrator().HasTable("iot_product") {
-			if err := tx.Exec(`UPDATE iot_point_latest SET dev_ts = ?, recv_ts = ?
-WHERE source = 'mqtt' AND q = 0 AND iot_code IN (
-  SELECT iot_code FROM iot_device WHERE online = 1 AND product_key IN (
-  SELECT product_key FROM iot_product WHERE category IN ('drainage', 'rural', 'hydro', 'wwtp')
-  )
-)`, now, now).Error; err != nil {
+			var pkeys []string
+			if err := tx.Model(&IotProduct{}).Where("category IN ?", []string{"drainage", "rural", "hydro", "wwtp"}).Pluck("`key`", &pkeys).Error; err != nil {
 				return err
+			}
+			if len(pkeys) > 0 {
+				if err := tx.Exec(`UPDATE iot_point_latest SET dev_ts = ?, recv_ts = ?
+WHERE source = 'mqtt' AND q = 0 AND iot_code IN (
+  SELECT iot_code FROM iot_device WHERE online = 1 AND product_key IN ?
+)`, now, now, pkeys).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if tx.Migrator().HasTable(&DrRiverReading{}) {
@@ -55,17 +65,28 @@ WHERE source = 'mqtt' AND q = 0 AND iot_code IN (
 			var newest DrRiverReading
 			if err := tx.Order("ts DESC").First(&newest).Error; err == nil {
 				delta := now.Sub(newest.TS)
-				if delta > 0 {
-					var rows []DrRiverReading
-					if err := tx.Find(&rows).Error; err != nil {
-						return err
-					}
-					for i := range rows {
-						rows[i].TS = rows[i].TS.Add(delta)
-					}
-					if len(rows) > 0 {
-						if err := tx.Save(&rows).Error; err != nil {
+				if delta > time.Minute {
+					if tx.Dialector.Name() == "mysql" {
+						if err := tx.Exec(`UPDATE dr_river_readings SET ts = DATE_ADD(ts, INTERVAL ? SECOND)`, int64(delta.Seconds())).Error; err != nil {
 							return err
+						}
+					} else {
+						var rows []DrRiverReading
+						if err := tx.Find(&rows).Error; err != nil {
+							return err
+						}
+						for i := range rows {
+							rows[i].TS = rows[i].TS.Add(delta)
+						}
+						for start := 0; start < len(rows); start += 200 {
+							end := start + 200
+							if end > len(rows) {
+								end = len(rows)
+							}
+							batch := rows[start:end]
+							if err := tx.Save(&batch).Error; err != nil {
+								return err
+							}
 						}
 					}
 				}
@@ -75,17 +96,28 @@ WHERE source = 'mqtt' AND q = 0 AND iot_code IN (
 			var newest DrWaterlogReading
 			if err := tx.Order("ts DESC").First(&newest).Error; err == nil {
 				delta := now.Sub(newest.TS)
-				if delta > 0 {
-					var rows []DrWaterlogReading
-					if err := tx.Find(&rows).Error; err != nil {
-						return err
-					}
-					for i := range rows {
-						rows[i].TS = rows[i].TS.Add(delta)
-					}
-					if len(rows) > 0 {
-						if err := tx.Save(&rows).Error; err != nil {
+				if delta > time.Minute {
+					if tx.Dialector.Name() == "mysql" {
+						if err := tx.Exec(`UPDATE dr_waterlog_readings SET ts = DATE_ADD(ts, INTERVAL ? SECOND)`, int64(delta.Seconds())).Error; err != nil {
 							return err
+						}
+					} else {
+						var rows []DrWaterlogReading
+						if err := tx.Find(&rows).Error; err != nil {
+							return err
+						}
+						for i := range rows {
+							rows[i].TS = rows[i].TS.Add(delta)
+						}
+						for start := 0; start < len(rows); start += 200 {
+							end := start + 200
+							if end > len(rows) {
+								end = len(rows)
+							}
+							batch := rows[start:end]
+							if err := tx.Save(&batch).Error; err != nil {
+								return err
+							}
 						}
 					}
 				}
