@@ -1,4 +1,4 @@
-import { t29supfScalar, t29supfReadingText, t29supfState, t29supfValue } from './t29supf'
+import { t29supfNumber, t29supfScalar, t29supfReadingText, t29supfState, t29supfValue } from './t29supf'
 import { T29supfMeta, T29supfRowMeta, T29supfVerdict } from './t29supf-ui'
 import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfBar as HudBar } from './t29supf-ui'
 import P5BPanel from '../drainage/P5BPanel'
@@ -99,6 +99,11 @@ export default function Quality() {
   const k = d?.kpi || {}
   const ck = cd?.kpi || {}
   const lim = d?.limits || {}
+  const qualityLimits = {
+    clTap: t29supfNumber(lim.clTap) ?? 0.05,
+    clFactory: t29supfNumber(lim.clFactory) ?? 0.3,
+    turb: t29supfNumber(lim.turb) ?? 1.0,
+  }
   const all = d?.list || []
 
   const [kind, setKind] = useState('')
@@ -122,45 +127,55 @@ export default function Quality() {
 
 
   const passO = useMemo(() => d && {
-    grid: { left: 40, right: 14, top: 22, bottom: 22 }, tooltip: { trigger: 'axis', valueFormatter: v => fmt(v, 1) + '%' }, legend: { show: false },
+    animation: false, grid: { left: 40, right: 14, top: 22, bottom: 22 }, tooltip: { trigger: 'axis', valueFormatter: v => fmt(v, 1) + '%' }, legend: { show: false },
     xAxis: supTimeAxis(), yAxis: supValAxis('%', { max: 100 }),
     series: [supLine('综合合格率', (d.pass || []).map(r => [r.ts, t29supfScalar(r, 'rate')]), SUP_C.ok, { areaStyle: { color: supGrad('52,211,153', 0.25) } })],
   }, [d])
 
   const unitO = useMemo(() => d && {
-    grid: { left: 76, right: 46, top: 22, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    animation: false, grid: { left: 76, right: 46, top: 22, bottom: 20 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     xAxis: supValAxis('', { scale: false }),
     yAxis: { ...supCatAxis((d.byUnit || []).map(x => x.name)), inverse: true },
-    series: [supBar('末梢平均余氯', (d.byUnit || []).map(x => ({ value: x.tapCl, itemStyle: { borderRadius: [0, 3, 3, 0], color: x.tapCl == null ? SUP_C.muted : x.tapCl < lim.clTap ? SUP_C.danger : x.tapCl < lim.clTap * 2 ? SUP_C.warn : SUP_C.ok } })), SUP_C.ok,
-      { barMaxWidth: 12, label: { show: true, position: 'right', color: SUP_C.t2, fontSize: 11, formatter: p => fmt(p.value, 2) }, markLine: { ...supLimit(lim.clTap, '下限 ' + lim.clTap), data: [{ xAxis: lim.clTap }],
-        label: { color: SUP_C.danger, formatter: '下限 ' + lim.clTap, position: 'start', fontSize: 11 } } })],
-  }, [d])
+    series: [supBar('末梢平均余氯', (d.byUnit || []).map(x => { const value = t29supfNumber(x.tapCl) ?? t29supfValue(x.tapCl); return { value, itemStyle: { borderRadius: [0, 3, 3, 0], color: value == null ? SUP_C.muted : value < qualityLimits.clTap ? SUP_C.danger : value < qualityLimits.clTap * 2 ? SUP_C.warn : SUP_C.ok } } }), SUP_C.ok,
+      { barMaxWidth: 12, label: { show: true, position: 'right', color: SUP_C.t2, fontSize: 11, formatter: p => fmt(p.value, 2) }, markLine: { ...supLimit(qualityLimits.clTap, '下限 ' + qualityLimits.clTap), data: [{ xAxis: qualityLimits.clTap }],
+        label: { color: SUP_C.danger, formatter: '下限 ' + qualityLimits.clTap, position: 'start', fontSize: 11 } } })],
+  }, [d, qualityLimits.clTap])
 
   const serO = useMemo(() => {
     const s = ser.data
     if (!s) return null
     const x = s.series || []
-    const base = { grid: { left: 48, right: 50, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' }, xAxis: supTimeAxis('{dd}日{HH}时') }
+    const base = { animation: false, grid: { left: 48, right: 50, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' }, xAxis: supTimeAxis('{dd}日{HH}时') }
+    const clMin = t29supfNumber(s.clMin) ?? qualityLimits.clTap
+    const turbMax = t29supfNumber(s.turbMax) ?? qualityLimits.turb
     if (metric === 'ph') return { ...base,
       yAxis: supValAxis('pH', { min: 6, max: 9, scale: false }),
       series: [supLine('pH', x.map(r => [r.ts, t29supfScalar(r, 'ph')]), SUP_C.ai, { markLine: { ...supLimit(6.5, '6.5'), data: [{ yAxis: 6.5 }, { yAxis: 8.5 }], label: { color: SUP_C.danger, fontSize: 11, position: 'insideEndTop' } } })] }
     if (metric === 'turb') return { ...base,
       yAxis: supValAxis('浊度 NTU'),
-      series: [supLine('浊度', x.map(r => [r.ts, t29supfScalar(r, 'turb')]), SUP_C.warn, { markLine: supLimit(s.turbMax, '浊度上限 ' + s.turbMax, SUP_C.orange) })] }
+      series: [supLine('浊度', x.map(r => [r.ts, t29supfScalar(r, 'turb')]), SUP_C.warn, { markLine: supLimit(turbMax, '浊度上限 ' + turbMax, SUP_C.orange) })] }
     return { ...base,
       yAxis: [supValAxis('余氯 mg/L'), supValAxis('浊度 NTU', { position: 'right', splitLine: { show: false } })],
       series: [
-        supLine('余氯', x.map(r => [r.ts, t29supfScalar(r, 'cl')]), SUP_C.ok, { areaStyle: { color: supGrad('52,211,153', 0.2) }, markLine: supLimit(s.clMin, '余氯下限 ' + s.clMin) }),
-        supLine('浊度', x.map(r => [r.ts, t29supfScalar(r, 'turb')]), SUP_C.warn, { yAxisIndex: 1, markLine: supLimit(s.turbMax, '浊度上限 ' + s.turbMax, SUP_C.orange) }),
+        supLine('余氯', x.map(r => [r.ts, t29supfScalar(r, 'cl')]), SUP_C.ok, { areaStyle: { color: supGrad('52,211,153', 0.2) }, markLine: supLimit(clMin, '余氯下限 ' + clMin) }),
+        supLine('浊度', x.map(r => [r.ts, t29supfScalar(r, 'turb')]), SUP_C.warn, { yAxisIndex: 1, markLine: supLimit(turbMax, '浊度上限 ' + turbMax, SUP_C.orange) }),
       ] }
-  }, [ser.data, metric])
+  }, [ser.data, metric, qualityLimits.clTap, qualityLimits.turb])
+
+  const pointState = row => {
+    const readings = Object.values(row?.readings || {})
+    const measured = readings.filter(reading => t29supfValue(reading) != null).length
+    if (row?.qualityOk == null) return { text: '待监测', color: SUP_C.muted }
+    if (!readings.length || measured === readings.length) return { text: '实测', color: row.qualityOk ? SUP_C.ok : SUP_C.danger }
+    return { text: `${measured}/${readings.length}实测`, color: SUP_C.warn }
+  }
 
   const cols = [
     { k: 'name', t: '监测点', r: r => <span className="sup-ell" style={{ maxWidth: 130 }} title={`${r.code} · ${r.unit}`}>{r.name}</span> },
     { k: 'kind', t: '类型', w: 58, r: r => <HudTag c={KIND[r.kind]?.[0]}>{KIND[r.kind]?.[1] || r.kind}</HudTag> },
     { k: 'cl', t: '余氯', w: 46, r: r => <span className="num" style={{ color: r.cl != null && r.cl < r.clMin ? SUP_C.danger : undefined }}>{fmt(r.cl, 2)}</span> },
     { k: 'turb', t: '浊度', w: 46, r: r => <span className="num" style={{ color: r.turb != null && r.turb > lim.turb ? SUP_C.danger : undefined }}>{fmt(r.turb, 2)}</span> },
-    { k: 'issues', t: '判定', r: r => <><T29supfVerdict value={r.qualityOk} row={r} /><T29supfRowMeta row={r} /></> },
+    { k: 'issues', t: '判定', r: r => { const state = pointState(r); return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}><T29supfVerdict value={r.qualityOk} row={r} /><span title="测点采集状态" style={{ color: state.color, fontSize: 11 }}>● {state.text}</span></span> } },
   ]
 
   const clCols = [
@@ -189,7 +204,7 @@ export default function Quality() {
       <SupSeg value={kind} onChange={setKind} options={[['', '全部'], ['factory', '出厂'], ['network', '管网'], ['tap', '末梢']]} />
       <SupSeg value={onlyBad ? 'bad' : 'all'} onChange={v => setOnlyBad(v === 'bad')} options={[['all', '全部'], ['bad', `超标 ${k.over ?? '--'}`]]} />
       <P5BPanel domain="supply" topic="quality" title="水质投诉热力 · 低余氯对照" compact />
-      <T29supfMeta data={d} /><T29supfMeta data={cd} />
+      <T29supfMeta data={d} label="数据口径" />
       <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
     </>} />
 
@@ -251,7 +266,7 @@ export default function Quality() {
         ext={<SupSeg value={metric} onChange={setMetric} options={[['cl', '余氯'], ['turb', '浊度'], ['ph', 'pH']]} />}>
         <T29supfRowMeta row={ser.data?.point || cur} />{!cur ? (d ? <div className="hud-empty">暂无监测点</div> : loading(ov)) : serO ? <Chart option={serO} /> : loading(ser)}
       </HudPanel>
-      <HudPanel title={`按${grp}末梢平均余氯`} icon="drop" ext={<span className="sup-ext">≥0.05 mg/L</span>} bodyStyle={{ padding: '6px 8px' }}>
+      <HudPanel title={`按${grp}末梢平均余氯`} icon="drop" ext={<span className="sup-ext">末梢≥0.05 · 出厂≥0.3 · 浊度≤1.0</span>} bodyStyle={{ padding: '6px 8px' }}>
         {unitO ? (d.byUnit?.length ? <Chart option={unitO} /> : <div className="hud-empty">暂无带来源的历史</div>) : loading(ov)}
       </HudPanel>
       </>}

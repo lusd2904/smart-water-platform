@@ -1,5 +1,4 @@
-import { t29supfReadingText } from './t29supf'
-import { t29supfValue } from './t29supf'
+import { t29supfReadingText, t29supfScalar, t29supfValue } from './t29supf'
 import { T29supfMeta, T29supfReading, T29supfVerdict } from './t29supf-ui'
 import { T29supfChart as Chart, T29supfKpi as HudKpi, T29supfKv as HudKv } from './t29supf-ui'
 // X46 农村供水视图（单村/联村水站）：A 范式全屏 Map3D + 供水主干叠加 + 单站水压/流量/余氯/浊度 24h 曲线
@@ -37,8 +36,16 @@ const resolveStormTier = (rainMmH = 0) => {
   return STORM_TIERS[5]
 }
 
-const ST_COLOR = { running: SUP_C.ok, warn: SUP_C.warn, offline: SUP_C.muted, fault: SUP_C.danger }
-const ST_TAG = { running: ['green', '正常'], warn: ['yellow', '预警'], offline: ['gray', '离线'], fault: ['red', '故障'] }
+const ST_COLOR = { running: SUP_C.ok, warn: SUP_C.warn, offline: SUP_C.muted, maintain: SUP_C.muted, fault: SUP_C.danger }
+const ST_TAG = { running: ['green', '在线'], warn: ['yellow', '预警'], offline: ['gray', '离线'], maintain: ['gray', '维护'], fault: ['red', '故障'] }
+const stationStatus = station => {
+  const raw = String(station?.status || '').toLowerCase()
+  if (raw === 'offline' || raw === 'disconnected') return 'offline'
+  if (raw === 'maintain' || raw === 'maintenance') return 'maintain'
+  if (raw === 'fault' || raw === 'error') return 'fault'
+  if (raw === 'warn' || raw === 'warning' || station?.qualityOk === false || station?.leakZone?.abnormal === true) return 'warn'
+  return 'running'
+}
 const displayReading = t29supfReadingText
 const T29supfReadingCell = T29supfReading
 
@@ -72,7 +79,7 @@ function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panel
     setData(map, 'rs-pt', fc(list.filter(s => s.lng && s.lat).map(s => pointFeature(s.lng, s.lat, {
       id: s.id, name: s.name, kind: s.kind, town: s.town, sourceType: s.sourceType,
       pressText: displayReading(s.readings?.pressMPa, 3, 'MPa'), clText: displayReading(s.readings?.cl, 2, 'mg/L'), turbText: displayReading(s.readings?.turb, 2, 'NTU'),
-      c: ST_COLOR[s.status] || SUP_C.muted, r: s.kind === '联村水站' ? 7 : 5,
+      c: ST_COLOR[stationStatus(s)] || SUP_C.muted, r: s.kind === '联村水站' ? 7 : 5,
     }))))
   }, [ready, map, list])
   useEffect(() => {
@@ -81,7 +88,7 @@ function RuralSupplyGisBg({ list, netData, showPipe, cur, pickRef, mapRef, panel
   }, [ready, map, cur])
   useEffect(() => {
     if (!ready || !map || !ml) return
-    const items = list.filter(s => s.lng && s.lat).map(s => ({ lng: s.lng, lat: s.lat, kind: s.kind === '联村水站' ? 'pump' : 'rural', state: s.status, name: s.name }))
+    const items = list.filter(s => s.lng && s.lat).map(s => ({ lng: s.lng, lat: s.lat, kind: s.kind === '联村水站' ? 'pump' : 'rural', state: stationStatus(s), name: s.name }))
     landmarkRef.current?.update(items)
   }, [ready, map, ml, list])
   useSupFit3D(m, list.map(s => [s.lng, s.lat]), list.length ? 'ok' : '', { pad: SUP_FIT_PAD })
@@ -129,12 +136,12 @@ export default function RuralSupply() {
     const rows = ser.data?.series
     if (!rows?.length) return null
     return {
-      grid: { left: 46, right: 46, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+      animation: false, grid: { left: 46, right: 46, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
       xAxis: supTimeAxis(),
       yAxis: [supValAxis('MPa'), supValAxis('余氯 mg/L', { position: 'right', splitLine: { show: false } })],
       series: [
-        supLine('水压', rows.map(r => [r.ts, t29supfValue(r.readings?.pressMPa)]), SUP_C.aqua, { connectNulls: false, areaStyle: { color: supGrad('45,212,191', 0.22) }, markLine: supLimit(0.18, '农饮下限 0.18', SUP_C.orange) }),
-        supLine('余氯', rows.map(r => [r.ts, t29supfValue(r.readings?.cl)]), SUP_C.ok, { connectNulls: false, yAxisIndex: 1, markLine: supLimit(0.05, '末梢 ≥0.05') }),
+        supLine('水压', rows.map(r => [r.ts, t29supfScalar(r, 'pressMPa')]), SUP_C.aqua, { connectNulls: false, areaStyle: { color: supGrad('45,212,191', 0.22) }, markLine: supLimit(0.18, '农饮下限 0.18', SUP_C.orange) }),
+        supLine('余氯', rows.map(r => [r.ts, t29supfScalar(r, 'cl')]), SUP_C.ok, { connectNulls: false, yAxisIndex: 1, markLine: supLimit(0.05, '末梢 ≥0.05') }),
       ],
     }
   }, [ser.data])
@@ -148,8 +155,8 @@ export default function RuralSupply() {
   </HudKpis>
 
   const items = list.map(s => ({
-    id: s.id, lv: s.status === 'fault' ? 1 : s.status === 'warn' ? 2 : 4,
-    tag: <HudTag c={ST_TAG[s.status]?.[0] || 'gray'}>{ST_TAG[s.status]?.[1] || '缺测（未接入）'}</HudTag>,
+    id: s.id, lv: stationStatus(s) === 'fault' ? 1 : stationStatus(s) === 'warn' ? 2 : 4,
+    tag: <HudTag c={ST_TAG[stationStatus(s)]?.[0] || 'gray'}>{ST_TAG[stationStatus(s)]?.[1] || '在线'}</HudTag>,
     title: `${s.name} · ${s.kind} · ${s.town}`,
     time: displayReading(s.readings?.pressMPa, 2, 'MPa') + ' · Cl ' + displayReading(s.readings?.cl, 2) + (s.offline?.alertLevel != null && s.offline.alertLevel !== 'none' ? ' · 离线' + s.offline?.alertLevel : ''),
   }))
@@ -197,6 +204,7 @@ export default function RuralSupply() {
     <HudPanel title="农村站绑定进出水表差" icon="drop" className="sup-rural-kv" flex={0.95}>
       {cur?.leakZone ? <>
         <div className="sup-mute">{cur.leakZone.name} · {cur.leakZone.code}</div>
+        {(() => { const lossRate = t29supfValue(cur.leakZone.lossRatePct); return <HudTag c={lossRate == null ? 'gray' : lossRate >= 10 ? 'orange' : 'green'}>{lossRate == null ? '表差待接入' : lossRate >= 10 ? `表差异常 ${fmt(lossRate, 1)}%` : `表差正常 ${fmt(lossRate, 1)}%`}</HudTag> })()}
         <HudKv cols={2} items={[
           { k: '分区进水量', v: <T29supfReadingCell reading={cur.leakZone.inputM3d} digits={1} unit="m³/d" /> },
           { k: '分区出水量', v: <T29supfReadingCell reading={cur.leakZone.outputM3d} digits={1} unit="m³/d" /> },

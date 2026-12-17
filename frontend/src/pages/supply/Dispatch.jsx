@@ -163,7 +163,7 @@ export default function Dispatch() {
 
   const total = d?.total || []
   const tsA = total.filter(x => x.actual != null).map(x => x.ts)
-  const tsF = total.filter(x => x.forecast != null).map(x => x.ts)
+  const tsF = total.filter(x => x.forecast != null).slice(0, 24).map(x => x.ts)
   const sum = (arr, f) => t29supfSum(arr.map(f))
   const capH = sum(plants, p => t29supfNumber(p.capacity) == null ? null : p.capacity * 1e4 / 24)
   const fPeak = t29supfMax(total.map(x => x.forecast))
@@ -183,7 +183,7 @@ export default function Dispatch() {
   }
 
   const plantO = useMemo(() => cur && {
-    grid: { left: 52, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
+    animation: false, grid: { left: 52, right: 20, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis', valueFormatter: v => v == null ? '--' : fmt(v, 0) + ' m³/h' },
     xAxis: supTimeAxis('{dd}日{HH}时'), yAxis: supValAxis('m³/h'),
     series: [
       supLine('实际', (cur.actual || []).map((v, i) => [tsA[i], v]), SUP_C.primary, { areaStyle: { color: supGrad('56,189,248', 0.25) } }),
@@ -196,7 +196,7 @@ export default function Dispatch() {
     const rows = simRes?.series
     if (!rows?.length) return null
     return {
-      grid: { left: 48, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
+      animation: false, grid: { left: 48, right: 48, top: 30, bottom: 24 }, legend: SUP_LEGEND, tooltip: { trigger: 'axis' },
       xAxis: supTimeAxis('{dd}日{HH}时'),
       yAxis: [supValAxis('MPa'), supValAxis('电耗 kWh', { position: 'right', splitLine: { show: false } })],
       series: [
@@ -272,7 +272,7 @@ export default function Dispatch() {
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', flex: 'none' }}>
       <DispatchNavigator />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <T29supfMeta data={d} /><T29supfMeta data={ed} />
+        <T29supfMeta data={d} label="数据口径" />
         <button type="button" className={'sup-8pill' + (stormActive || stormOpen ? ' on' : '')} onClick={() => setStormOpen(v => !v)}>暴雨推演{stormActive ? `(${stormTier.tier}档)` : ''}</button>
         <button type="button" className={'sup-8pill' + (hideSide ? ' on' : '')} onClick={() => setHideSide(v => !v)}>{hideSide ? '展开右侧栏' : '收起右侧栏'}</button>
       </div>
@@ -334,19 +334,22 @@ export default function Dispatch() {
 
         <HudPanel title="多方案压力与电耗对比(S09)" icon="layers" ext={<SupRole perm={perm} />}>
           <div className="sup-plan-grid">
-            {(ed?.plans || []).map((pl, idx) => <div key={pl.key} className={'sup-plan' + (idx === 1 ? ' hi' : '')}>
+            {(ed?.plans || []).map((pl, idx) => {
+              const saveColor = pl.savePct == null ? SUP_C.muted : pl.savePct <= 0 ? SUP_C.ok : SUP_C.warn
+              return <div key={pl.key} className={'sup-plan' + (idx === 1 ? ' hi' : '')}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <b>{pl.name}</b><HudTag c={idx === 2 ? 'green' : idx === 1 ? 'cyan' : 'gray'}>{pl.tag}</HudTag>
+                <b>{pl.name}</b><span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><b className="num" style={{ color: saveColor }}>{fmt(pl.savePct, 1)}%</b><HudTag c={saveColor === SUP_C.ok ? 'green' : idx === 1 ? 'cyan' : 'gray'}>{pl.tag}</HudTag></span>
               </div>
               <div>高峰最不利压力：<b className="num" style={{ color: pl.peakMinPress == null ? SUP_C.muted : pl.peakMinPress < PRESS_MIN ? SUP_C.danger : SUP_C.ok }}>{fmt(pl.peakMinPress, 3)} MPa</b></div>
               <div>24h 总电耗：<b className="num">{fmt(pl.totalKwh, 0)} kWh</b>（{fmt(pl.kwhPerM3, 3)}/m³）</div>
-              <div>较基准节电：<b className="num" style={{ color: pl.savePct > 0 ? SUP_C.ok : undefined }}>{pl.savePct > 0 ? '+' : ''}{fmt(pl.savePct, 1)}%</b></div>
+              <div>较基准节电：<b className="num" style={{ color: saveColor }}>{fmt(pl.savePct, 1)}%</b></div>
               <div className="sup-mute">{pl.summary}</div>
               {pl.draftTarget?.id && caps.dispCreate && <button className="hud-btn ai sm" disabled={busy}
                 onClick={() => draftTargets(pl.name + '：' + pl.summary, [{ type: pl.draftTarget.type, id: pl.draftTarget.id, command: pl.draftTarget.command }], 'plan_' + pl.key)}>
                 {drafted['plan_' + pl.key] ? '已起草 ' + drafted['plan_' + pl.key] : '采纳方案生成草稿'}
               </button>}
-            </div>)}
+            </div>
+            })}
           </div>
           <div className="sup-cards" style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))', marginTop: 8 }}>
             {plants.slice(0, 4).map(p => <div key={p.id} className={'sup-card' + (cur?.id === p.id ? ' on' : '')} onClick={() => setSel(p.id)}>
