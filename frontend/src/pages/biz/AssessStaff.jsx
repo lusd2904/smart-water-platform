@@ -2,11 +2,12 @@
 // 来源：驾驶舱 污水厂 › 人员档案；接口 /biz/assess/staff*（数据按可见厂站过滤）
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { http } from '../../api'
+import { api, http } from '../../api'
 import { Chart } from '../../components/ui'
+import { exportCsv } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, fmtN, fmtT, today, light,
+  Input, Area, Select, PlantSelect, Search, fmtN, fmtT, today, toast, light,
 } from './kit'
 
 const fmtD = t => (t ? fmtT(t).slice(0, 10) : '--')
@@ -17,7 +18,34 @@ const usePlantName = () => {
 }
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
 const rateColor = r => r == null ? undefined : r >= 95 ? '#047857' : r >= 85 ? '#d97706' : '#dc2626'
+const scoreColor = s => s == null ? undefined : s >= 90 ? '#047857' : s >= 80 ? '#1677ff' : s >= 60 ? '#d97706' : '#dc2626'
 const rateBarColor = r => r >= 95 ? '#10b981' : r >= 85 ? '#f59e0b' : '#ef4444'
+const csvVal = v => (v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : v)
+const csvNum = (v, n = 1) => (v == null || v === '' || !Number.isFinite(Number(v)) ? '--' : Number(v).toFixed(n))
+const perfGrade = s => s == null ? '--' : s >= 90 ? '优秀' : s >= 80 ? '良好' : s >= 60 ? '合格' : '不合格'
+const gradeTagColor = { 优秀: 'green', 良好: 'blue', 合格: 'orange', 不合格: 'red' }
+const calcWeightedScore = pairs => {
+  let num = 0, den = 0
+  pairs.forEach(([v, w]) => {
+    if (v != null && Number.isFinite(Number(v))) {
+      num += Number(v) * w
+      den += w
+    }
+  })
+  return den > 0 ? Number((num / den).toFixed(1)) : null
+}
+async function loadAllStaff(params = {}) {
+  const first = await biz.get('/assess/staff', { ...params, page: 1, size: 200 })
+  const list = [...(first?.list || [])]
+  const total = Number(first?.total || list.length)
+  for (let p = 2; list.length < total && p <= 10; p += 1) {
+    const next = await biz.get('/assess/staff', { ...params, page: p, size: 200 })
+    const rows = next?.list || []
+    if (!rows.length) break
+    list.push(...rows)
+  }
+  return list
+}
 // 统计分组兼容 [{k,n}] 与 {k:n} 两种形态
 const kv = a => Array.isArray(a) ? a.map(x => ({ k: x.k ?? x.name ?? x.post ?? x.team, n: x.n ?? x.value ?? x.count ?? 0 })) : Object.entries(a || {}).map(([k, n]) => ({ k, n }))
 const barOpt = (rows, name) => light({
@@ -64,15 +92,66 @@ export function Staff() {
   const [qs, setQs] = useQS()
   const plantId = qs('plantId'), post = qs('post'), team = qs('team'), kw = qs('kw'), cert = qs('cert'), id = qs('id')
   const [page, setPage] = useState(1)
+  const [perfMode, setPerfMode] = useState('team')
+  const [perfPage, setPerfPage] = useState(1)
   const sts = useLoad(() => biz.get('/assess/staff/stats', { plantId }), [plantId])
   const certsSt = useLoad(() => biz.get('/assess/staff/certs', { plantId }), [plantId])
+  const allStaffSt = useLoad(() => loadAllStaff({ plantId }), [plantId])
+  const woSt = useLoad(() => api.workorders({ size: 200 }).catch(() => ({ list: [] })), [])
+  const inspSt = useLoad(() => http.get('/equipment/inspect/stats', { params: { days: 14 } }).catch(() => null), [])
+  const inspRecSt = useLoad(() => http.get('/equipment/inspect/records', { params: { size: 200 } }).catch(() => ({ list: [] })), [])
   const st = useLoad(() => biz.get('/assess/staff', { plantId, post, team, keyword: kw, cert, page, size: 20 }), [plantId, post, team, kw, cert, page])
   const s = sts.data, d = st.data
-  const pick = p => { setPage(1); setQs(p) }
+  const pick = p => { setPage(1); setPerfPage(1); setQs(p) }
   const posts = kv(s?.byPost), teams = kv(s?.byTeam), ages = kv(s?.byAge)
-  const sel = d?.list?.find(x => String(x.id) === id)
+  const sel = d?.list?.find(x => String(x.id) === id) || (allStaffSt.data || []).find(x => String(x.id) === id)
   const specialSoon30 = s?.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) >= new Date() && new Date(x.certExpire) < new Date(Date.now() + 30 * 86400000)).length || 0
   const specialExpired = s?.expiringList?.filter(x => isSpecialCert(x.cert) && x.certExpire && new Date(x.certExpire) < new Date()).length || 0
+
+  const woAgg = useMemo(() => {
+    const byPlant = new Map(), byPerson = new Map()
+    const now = Date.now()
+    ;(woSt.data?.list || []).forEach(w => {
+      const dueMs = w.dueAt ? new Date(w.dueAt).getTime() : NaN
+      const endMs = w.status === 'done' && w.updatedAt ? new Date(w.updatedAt).getTime() : now
+      const overdue = w.overdue === true || (Number.isFinite(dueMs) && endMs > dueMs)
+      const add = (map, key) => {
+        if (key == null || key === '') return
+        const cur = map.get(key) || { total: 0, timely: 0 }
+        cur.total += 1
+        if (!overdue) cur.timely += 1
+        map.set(key, cur)
+      }
+      add(byPlant, String(w.plantId))
+      if (w.assignee) add(byPerson, String(w.assignee).trim())
+    })
+    const toRate = x => x && x.total > 0 ? Number((x.timely * 100 / x.total).toFixed(1)) : null
+    return { byPlant, byPerson, toRate }
+  }, [woSt.data])
+
+  const inspAgg = useMemo(() => {
+    const byPlant = new Map(), byPerson = new Map()
+    ;(inspSt.data?.byPlant || []).forEach(p => {
+      const done = Number(p.done || 0), missed = Number(p.missed || 0)
+      const rate = p.rate != null ? Number(Number(p.rate).toFixed(1)) : (done + missed > 0 ? Number((done * 100 / (done + missed)).toFixed(1)) : null)
+      byPlant.set(String(p.plantId), { done, missed, rate })
+    })
+    ;(inspRecSt.data?.list || []).forEach(r => {
+      if (!r.executor || r.status === 'doing') return
+      const key = String(r.executor).trim()
+      const cur = byPerson.get(key) || { done: 0, missed: 0 }
+      if (r.status === 'done' || r.status === 'abnormal') cur.done += 1
+      else if (r.status === 'missed') cur.missed += 1
+      byPerson.set(key, cur)
+    })
+    const personRate = name => {
+      const cur = byPerson.get(String(name || '').trim())
+      if (!cur || cur.done + cur.missed <= 0) return null
+      return Number((cur.done * 100 / (cur.done + cur.missed)).toFixed(1))
+    }
+    return { byPlant, personRate }
+  }, [inspSt.data, inspRecSt.data])
+
   const teamScoreRows = useMemo(() => {
     const certList = certsSt.data?.list || []
     const byT = new Map()
@@ -97,6 +176,98 @@ export function Staff() {
       validRate: x.certTotal > 0 ? Number((x.valid * 100 / x.certTotal).toFixed(1)) : null,
     })).sort((a, b) => (b.complianceRate ?? -1) - (a.complianceRate ?? -1) || b.headcount - a.headcount)
   }, [teams, certsSt.data])
+
+  const teamPerfRows = useMemo(() => {
+    const allList = allStaffSt.data || []
+    return teamScoreRows.map(t => {
+      const members = allList.filter(m => (m.team || '未分班组') === t.team)
+      const plantNames = [...new Set(members.map(m => pn[m.plantId]).filter(Boolean))]
+      const plantLabel = plantNames.length ? plantNames.join('、') : (plantId ? (pn[plantId] || '--') : '--')
+      const onDutyRate = members.length ? Number((members.filter(m => !m.status || m.status === '在岗').length * 100 / members.length).toFixed(1)) : null
+      const woRates = members.map(m => woAgg.toRate(woAgg.byPerson.get(m.name)) ?? woAgg.toRate(woAgg.byPlant.get(String(m.plantId)))).filter(v => v != null)
+      const woTimelyRate = woRates.length ? Number((woRates.reduce((a, b) => a + b, 0) / woRates.length).toFixed(1)) : null
+      const inspRates = members.map(m => inspAgg.personRate(m.name) ?? inspAgg.byPlant.get(String(m.plantId))?.rate ?? null).filter(v => v != null)
+      const inspectRate = inspRates.length ? Number((inspRates.reduce((a, b) => a + b, 0) / inspRates.length).toFixed(1)) : null
+      const qualScore = calcWeightedScore([[t.complianceRate, 0.6], [onDutyRate, 0.4]])
+      const perfScore = calcWeightedScore([[woTimelyRate, 0.35], [inspectRate, 0.35], [qualScore, 0.30]])
+      return {
+        ...t,
+        plantLabel,
+        onDutyRate,
+        woTimelyRate,
+        inspectRate,
+        perfScore,
+        grade: perfGrade(perfScore),
+      }
+    }).sort((a, b) => (b.perfScore ?? -1) - (a.perfScore ?? -1) || (b.complianceRate ?? -1) - (a.complianceRate ?? -1) || b.headcount - a.headcount)
+      .map((x, idx) => ({ ...x, rank: idx + 1 }))
+  }, [teamScoreRows, allStaffSt.data, pn, plantId, woAgg, inspAgg])
+
+  const staffPerfRows = useMemo(() => {
+    const base = allStaffSt.data || d?.list || []
+    const now = Date.now(), soon60 = now + 60 * 86400000
+    const q = kw.trim().toLowerCase()
+    const filtered = base.filter(x => {
+      if (post && x.post !== post) return false
+      if (team && x.team !== team) return false
+      if (cert === 'expiring') {
+        const t = x.certExpire ? new Date(x.certExpire).getTime() : NaN
+        if (!Number.isFinite(t) || t < now || t >= soon60) return false
+      }
+      if (q && ![x.name, x.code, x.cert, x.phone].some(v => String(v || '').toLowerCase().includes(q))) return false
+      return true
+    })
+    return filtered.map(x => {
+      const plantName = pn[x.plantId] || '--'
+      const woTimelyRate = woAgg.toRate(woAgg.byPerson.get(x.name)) ?? woAgg.toRate(woAgg.byPlant.get(String(x.plantId)))
+      const inspectRate = inspAgg.personRate(x.name) ?? inspAgg.byPlant.get(String(x.plantId))?.rate ?? null
+      const daysLeft = x.certExpire ? Math.ceil((new Date(x.certExpire) - now) / 86400000) : null
+      const certScore = !x.cert ? null : daysLeft == null ? 100 : daysLeft < 0 ? 0 : daysLeft < 30 ? 85 : daysLeft < 60 ? 92 : 100
+      const dutyScore = x.status === '在岗' ? 100 : x.status === '培训' ? 90 : x.status ? 75 : null
+      const qualScore = calcWeightedScore([[certScore, 0.6], [dutyScore, 0.4]])
+      const perfScore = calcWeightedScore([[woTimelyRate, 0.35], [inspectRate, 0.35], [qualScore, 0.30]])
+      return {
+        ...x,
+        plantName,
+        woTimelyRate,
+        inspectRate,
+        certScore,
+        perfScore,
+        grade: perfGrade(perfScore),
+      }
+    }).sort((a, b) => (b.perfScore ?? -1) - (a.perfScore ?? -1) || (b.woTimelyRate ?? -1) - (a.woTimelyRate ?? -1) || String(a.code || '').localeCompare(String(b.code || '')))
+      .map((x, idx) => ({ ...x, rank: idx + 1 }))
+  }, [allStaffSt.data, d, post, team, kw, cert, pn, woAgg, inspAgg])
+
+  const exportPerfCsv = () => {
+    const scope = plantId ? `${pn[plantId] || plantId}_` : ''
+    if (perfMode === 'team') {
+      if (!teamPerfRows.length) return
+      exportCsv(
+        `班组绩效考核台账_${scope}${today()}.csv`,
+        ['排名', '姓名/班组', '所属厂站', '人数', '持证合规率(%)', '在岗率(%)', '工单响应及时率(%)', '巡检完成率(%)', '综合绩效分', '评级'],
+        teamPerfRows.map(x => [
+          x.rank, csvVal(x.team), csvVal(x.plantLabel), csvVal(x.headcount),
+          csvNum(x.complianceRate, 1), csvNum(x.onDutyRate, 1),
+          csvNum(x.woTimelyRate, 1), csvNum(x.inspectRate, 1),
+          csvNum(x.perfScore, 1), csvVal(x.grade),
+        ])
+      )
+      toast.ok(`已导出 ${teamPerfRows.length} 条班组绩效台账`)
+      return
+    }
+    if (!staffPerfRows.length) return
+    exportCsv(
+      `员工绩效考核台账_${scope}${today()}.csv`,
+      ['排名', '姓名/班组', '工号', '班组', '岗位', '所属厂站', '工单响应及时率(%)', '巡检完成率(%)', '持证合规分', '综合绩效分', '评级'],
+      staffPerfRows.map(x => [
+        x.rank, csvVal(x.name), csvVal(x.code), csvVal(x.team), csvVal(x.post), csvVal(x.plantName),
+        csvNum(x.woTimelyRate, 1), csvNum(x.inspectRate, 1), csvNum(x.certScore, 1),
+        csvNum(x.perfScore, 1), csvVal(x.grade),
+      ])
+    )
+    toast.ok(`已导出 ${staffPerfRows.length} 条员工绩效台账`)
+  }
   const teamRankChart = useMemo(() => {
     const withCerts = teamScoreRows.filter(x => x.complianceRate != null)
     if (withCerts.length) {
@@ -130,15 +301,51 @@ export function Staff() {
       <Card flush title="班组人员与资质计分卡" ext={team && <Btn sm onClick={() => pick({ team: '' })}>全部班组</Btn>}>
         <Table rowKey="team" rows={teamScoreRows} selected={team} onRow={x => pick({ team: team === x.team ? '' : x.team })} rowClass={x => x.expired > 0 && 'biz-row-over'} columns={[
           { k: 'team', t: '班组', w: 92, r: x => <b>{x.team}</b> },
-          { k: 'headcount', t: '人数', w: 68, num: true },
-          { k: 'certTotal', t: '持证', w: 68, num: true },
-          { k: 'valid', t: '有效', w: 68, num: true, r: x => <span style={{ color: '#047857' }}>{x.valid}</span> },
-          { k: 'expiring', t: '临期', w: 68, num: true, r: x => <span style={{ color: x.expiring ? '#d97706' : undefined }}>{x.expiring}</span> },
-          { k: 'expired', t: '过期', w: 68, num: true, r: x => <span style={{ color: x.expired ? '#dc2626' : '#047857', fontWeight: x.expired ? 700 : 500 }}>{x.expired}</span> },
-          { k: 'complianceRate', t: '持证合规率', w: 108, num: true, r: x => x.complianceRate == null ? <span className="biz-muted">--</span> : <b style={{ color: rateColor(x.complianceRate) }}>{fmtN(x.complianceRate, 1)}%</b> },
+          { k: 'headcount', t: '人数', w: 68, num: true, r: x => <span style={NUM_STYLE}>{x.headcount ?? '--'}</span> },
+          { k: 'certTotal', t: '持证', w: 68, num: true, r: x => <span style={NUM_STYLE}>{x.certTotal ?? '--'}</span> },
+          { k: 'valid', t: '有效', w: 68, num: true, r: x => <span style={{ ...NUM_STYLE, color: '#047857' }}>{x.valid}</span> },
+          { k: 'expiring', t: '临期', w: 68, num: true, r: x => <span style={{ ...NUM_STYLE, color: x.expiring ? '#d97706' : undefined }}>{x.expiring}</span> },
+          { k: 'expired', t: '过期', w: 68, num: true, r: x => <span style={{ ...NUM_STYLE, color: x.expired ? '#dc2626' : '#047857', fontWeight: x.expired ? 700 : 500 }}>{x.expired}</span> },
+          { k: 'complianceRate', t: '持证合规率', w: 108, num: true, r: x => x.complianceRate == null ? <span className="biz-muted">--</span> : <b style={{ ...NUM_STYLE, color: rateColor(x.complianceRate) }}>{fmtN(x.complianceRate, 1)}%</b> },
         ]} />
       </Card>
     </div>}
+    {s && <Card flush title="班组及员工绩效排名" sub="综合绩效分 = 工单响应及时率×35% + 巡检完成率×35% + 资质在岗×30%（缺项按有效项折算）" ext={<>
+      <Btn sm kind={perfMode === 'team' ? 'pri' : undefined} onClick={() => { setPerfMode('team'); setPerfPage(1) }}>班组排名 ({teamPerfRows.length})</Btn>
+      <Btn sm kind={perfMode === 'staff' ? 'pri' : undefined} onClick={() => { setPerfMode('staff'); setPerfPage(1) }}>员工排名 ({staffPerfRows.length})</Btn>
+      <Btn sm icon="file" disabled={!(perfMode === 'team' ? teamPerfRows.length : staffPerfRows.length)} onClick={exportPerfCsv}>导出绩效台账 CSV</Btn>
+    </>}>
+      {perfMode === 'team' ? (
+        <Table rowKey="team" rows={teamPerfRows} empty="暂无班组绩效数据" selected={team} onRow={x => pick({ team: team === x.team ? '' : x.team })} rowClass={x => x.grade === '不合格' && 'biz-row-over'} columns={[
+          { k: 'rank', t: '排名', w: 64, num: true, r: x => <b style={{ ...NUM_STYLE, color: x.rank <= 3 ? '#1677ff' : undefined }}>{x.rank}</b> },
+          { k: 'team', t: '班组', w: 96, r: x => <b>{x.team}</b> },
+          { k: 'plantLabel', t: '所属厂站', w: 200, r: x => <span title={x.plantLabel}>{x.plantLabel}</span> },
+          { k: 'headcount', t: '人数', w: 68, num: true, r: x => <span style={NUM_STYLE}>{x.headcount ?? '--'}</span> },
+          { k: 'complianceRate', t: '持证合规率', w: 102, num: true, r: x => x.complianceRate == null ? <span className="biz-muted">--</span> : <span style={{ ...NUM_STYLE, color: rateColor(x.complianceRate) }}>{fmtN(x.complianceRate, 1)}%</span> },
+          { k: 'onDutyRate', t: '在岗率', w: 86, num: true, r: x => x.onDutyRate == null ? <span className="biz-muted">--</span> : <span style={NUM_STYLE}>{fmtN(x.onDutyRate, 1)}%</span> },
+          { k: 'woTimelyRate', t: '工单响应及时率', w: 122, num: true, r: x => x.woTimelyRate == null ? <span className="biz-muted">--</span> : <span style={{ ...NUM_STYLE, color: rateColor(x.woTimelyRate) }}>{fmtN(x.woTimelyRate, 1)}%</span> },
+          { k: 'inspectRate', t: '巡检完成率', w: 104, num: true, r: x => x.inspectRate == null ? <span className="biz-muted">--</span> : <span style={{ ...NUM_STYLE, color: rateColor(x.inspectRate) }}>{fmtN(x.inspectRate, 1)}%</span> },
+          { k: 'perfScore', t: '综合绩效分', w: 104, num: true, r: x => x.perfScore == null ? <span className="biz-muted">--</span> : <b style={{ ...NUM_STYLE, color: scoreColor(x.perfScore) }}>{fmtN(x.perfScore, 1)}</b> },
+          { k: 'grade', t: '评级', w: 82, r: x => x.grade && x.grade !== '--' ? <Tag c={gradeTagColor[x.grade] || 'gray'}>{x.grade}</Tag> : <span className="biz-muted">--</span> },
+        ]} />
+      ) : (
+        <>
+          <Table rowKey="id" rows={staffPerfRows.slice((perfPage - 1) * 15, perfPage * 15)} empty="暂无员工绩效数据" selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.grade === '不合格' && 'biz-row-over'} columns={[
+            { k: 'rank', t: '排名', w: 64, num: true, r: x => <b style={{ ...NUM_STYLE, color: x.rank <= 3 ? '#1677ff' : undefined }}>{x.rank}</b> },
+            { k: 'code', t: '工号', w: 92, r: x => <span style={NUM_STYLE}>{x.code || '--'}</span> },
+            { k: 'name', t: '姓名', w: 90, r: x => <b>{x.name}</b> },
+            { k: 'team', t: '班组', w: 82, r: x => x.team || '--' },
+            { k: 'post', t: '岗位', w: 76, r: x => x.post || '--' },
+            { k: 'plantName', t: '所属厂站', w: 130 },
+            { k: 'woTimelyRate', t: '工单响应及时率', w: 122, num: true, r: x => x.woTimelyRate == null ? <span className="biz-muted">--</span> : <span style={{ ...NUM_STYLE, color: rateColor(x.woTimelyRate) }}>{fmtN(x.woTimelyRate, 1)}%</span> },
+            { k: 'inspectRate', t: '巡检完成率', w: 104, num: true, r: x => x.inspectRate == null ? <span className="biz-muted">--</span> : <span style={{ ...NUM_STYLE, color: rateColor(x.inspectRate) }}>{fmtN(x.inspectRate, 1)}%</span> },
+            { k: 'perfScore', t: '综合绩效分', w: 104, num: true, r: x => x.perfScore == null ? <span className="biz-muted">--</span> : <b style={{ ...NUM_STYLE, color: scoreColor(x.perfScore) }}>{fmtN(x.perfScore, 1)}</b> },
+            { k: 'grade', t: '评级', w: 82, r: x => x.grade && x.grade !== '--' ? <Tag c={gradeTagColor[x.grade] || 'gray'}>{x.grade}</Tag> : <span className="biz-muted">--</span> },
+          ]} />
+          <Pager page={perfPage} size={15} total={staffPerfRows.length} onChange={setPerfPage} />
+        </>
+      )}
+    </Card>}
     {s && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
       <Card title="岗位分布">{posts.length ? <div className="biz-chart" style={{ height: 220 }}><Chart option={barOpt(posts, '人数')} /></div> : <div className="biz-empty">暂无数据</div>}</Card>
       <Card title="年龄结构">{ages.length ? <div className="biz-chart" style={{ height: 220 }}><Chart option={barOpt(ages, '人数')} /></div> : <div className="biz-empty">暂无数据</div>}</Card>
@@ -158,13 +365,14 @@ export function Staff() {
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} selected={Number(id)} onRow={x => setQs({ id: x.id })} columns={[
           { k: 'code', t: '工号', w: 95, r: x => <span style={NUM_STYLE}>{x.code}</span> },
-          { k: 'name', t: '姓名', w: 90 }, { k: 'gender', t: '性别', w: 60 }, { k: 'age', t: '年龄', w: 68, num: true },
+          { k: 'name', t: '姓名', w: 90 }, { k: 'gender', t: '性别', w: 60 },
+          { k: 'age', t: '年龄', w: 68, num: true, r: x => <span style={NUM_STYLE}>{x.age ?? '--'}</span> },
           { k: 'plantId', t: '厂站', w: 130, r: x => pn[x.plantId] || '--' },
           { k: 'post', t: '岗位', w: 80 }, { k: 'title', t: '职称/职务', w: 100 },
           { k: 'team', t: '班组', w: 80, r: x => x.team || '--' },
           { k: 'cert', t: '证书', w: 150, r: x => <>{x.cert || '--'}{isSpecialCert(x.cert) && <Tag c="blue">特种作业</Tag>}</> },
           { k: 'certExpire', t: '证书有效期', w: 165, r: x => { const days = x.certExpire ? Math.ceil((new Date(x.certExpire) - new Date()) / 86400000) : null; return <span style={NUM_STYLE} className={days != null && days < 0 ? 'biz-over' : days != null && days < 30 ? 'biz-over' : undefined}>{fmtD(x.certExpire)}{isSpecialCert(x.cert) && days != null && days < 30 && <Tag c="red">{days < 0 ? '已过期' : '30 天内到期'}</Tag>}</span> } },
-          { k: 'entryYear', t: '入职年份', w: 88, num: true },
+          { k: 'entryYear', t: '入职年份', w: 88, num: true, r: x => <span style={NUM_STYLE}>{x.entryYear ?? '--'}</span> },
           { k: 'status', t: '状态', w: 76, r: x => <Tag c={x.status === '在岗' ? 'green' : 'gray'}>{x.status || '--'}</Tag> },
         ]} />
         <Pager page={page} size={20} total={d.total} onChange={setPage} />
@@ -245,7 +453,7 @@ export function Shifts() {
               const ms = t.members || [], on = ms.filter(m => !m.status || m.status === '在岗').length
               return <tr key={t.team}>
                 <td><b>{t.team}</b></td><td>{t.leader || '--'}</td>
-                <td className="biz-num" title={ms.map(m => `${m.name}（${m.post || m.title || ''}）`).join('、')}><span style={{ color: on === ms.length ? '#047857' : '#d97706' }}>{on}</span>/{ms.length}</td>
+                <td className="biz-num" style={NUM_STYLE} title={ms.map(m => `${m.name}（${m.post || m.title || ''}）`).join('、')}><span style={{ color: on === ms.length ? '#047857' : '#d97706' }}>{on}</span>/{ms.length}</td>
                 {(t.shifts || []).map((v, i) => <td key={i} style={d.days[i]?.today ? { background: '#f0f7ff' } : undefined}><Tag c={shiftColor(v)}>{v || '--'}</Tag></td>)}
               </tr>
             })}</tbody>

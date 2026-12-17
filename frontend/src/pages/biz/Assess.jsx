@@ -2,9 +2,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Chart } from '../../components/ui'
+import { exportCsv } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, PlantSelect, Search, Check, fmtN, fmtT, thisMonth, prevMonth, light,
+  Input, Area, Select, PlantSelect, Search, Check, fmtN, fmtT, today, thisMonth, prevMonth, toast, light,
 } from './kit'
 import { Staff, Shifts, Certs } from './AssessStaff'
 
@@ -23,6 +24,27 @@ const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
 const pctColor = p => p == null ? undefined : p >= 90 ? '#047857' : p >= 80 ? '#1677ff' : p >= 60 ? '#d97706' : '#dc2626'
 const pctTag = p => p == null ? 'gray' : p >= 90 ? 'green' : p >= 80 ? 'blue' : p >= 60 ? 'orange' : 'red'
 const pctBarColor = p => p >= 90 ? '#10b981' : p >= 80 ? '#1677ff' : p >= 60 ? '#f59e0b' : '#ef4444'
+const csvVal = v => (v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : v)
+const csvNum = (v, n = 1) => (v == null || v === '' || !Number.isFinite(Number(v)) ? '--' : Number(v).toFixed(n))
+const contractStateLabel = c => c.status !== 'active' ? (c.statusName || '已终止') : c.days < 0 ? '已到期' : c.days <= 30 ? `${c.days}天后到期` : (c.statusName || '履约中')
+const isUnmetScore = x => {
+  const full = Number(x?.fullScore), total = Number(x?.total)
+  if (!(full > 0) || !Number.isFinite(total)) return false
+  return total * 100 / full < 85 || total < full
+}
+
+async function loadAllAssessScores(params = {}) {
+  const first = await biz.get('/assess/scores', { ...params, page: 1, size: 200 })
+  const list = [...(first?.list || [])]
+  const total = Number(first?.total || list.length)
+  for (let p = 2; list.length < total && p <= 10; p += 1) {
+    const next = await biz.get('/assess/scores', { ...params, page: p, size: 200 })
+    const rows = next?.list || []
+    if (!rows.length) break
+    list.push(...rows)
+  }
+  return list
+}
 
 function ScoreMeter({ pct, label }) {
   const safe = Math.max(0, Math.min(100, Number(pct) || 0))
@@ -48,34 +70,56 @@ function Contracts() {
   const go = useNavigate()
   const { can } = useBiz()
   const [qs, setQs] = useQS()
-  const plantId = qs('plantId'), status = qs('status'), kw = qs('kw')
+  const plantId = qs('plantId'), status = qs('status'), kw = qs('kw'), qual = qs('qual')
   const st = useLoad(() => biz.get('/assess/contracts', { plantId, status, kw }), [plantId, status, kw])
   const [edit, setEdit] = useState(null)
   const editable = can('assess.contract.edit')
   const d = st.data
-  const scoredContracts = (d?.list || []).filter(c => c.lastTotal != null)
+  const allContracts = d?.list || []
+  const scoredContracts = allContracts.filter(c => c.lastTotal != null)
   const avgLast = scoredContracts.length ? scoredContracts.reduce((a, c) => a + Number(c.lastTotal || 0), 0) / scoredContracts.length : null
+  const unmetContracts = allContracts.filter(c => c.lastTotal != null && Number(c.lastTotal) < 85)
+  const shown = qual === 'unmet' ? unmetContracts : allContracts
+  const exportContracts = () => {
+    if (!shown.length) return
+    exportCsv(
+      `外委运维合同台账_${today()}.csv`,
+      ['合同编号', '合同名称', '厂站', '运维单位', '联系人', '联系电话', '开始日期', '结束日期', '金额(万元)', '距到期天数', '状态', '最近考核月份', '最近考核得分', '最近考核等级', '运维范围', '备注'],
+      shown.map(c => [
+        csvVal(c.code), csvVal(c.name), csvVal(c.plantName), csvVal(c.vendor), csvVal(c.contact), csvVal(c.phone),
+        csvVal(c.startDay), csvVal(c.endDay), csvNum(c.amount, 2),
+        c.status === 'active' && c.endDay ? c.days : '--',
+        contractStateLabel(c),
+        csvVal(c.lastMonth), csvNum(c.lastTotal, 1), csvVal(c.lastGrade),
+        csvVal(c.scope), csvVal(c.remark),
+      ])
+    )
+    toast.ok(`已导出 ${shown.length} 条外委合同`)
+  }
   return <>
     {d && <div className="biz-stats">
       <Stat k="履约中合同" v={d.stats?.active} unit="份" icon="clipboard" tone="blue" color="#1677ff" onClick={() => setQs({ status: 'active' })} />
       <Stat k="30 天内到期" v={d.stats?.expiring} unit="份" icon="clock" tone={d.stats?.expiring ? 'orange' : 'green'} color={d.stats?.expiring ? '#ea580c' : '#16a34a'} />
       <Stat k="履约中合同金额" v={fmtN(d.stats?.amount)} unit="万元" icon="chart" tone="aqua" />
       <Stat k="最近考核均分" v={avgLast == null ? '--' : fmtN(avgLast, 1)} unit={avgLast == null ? '' : '分'} icon="checkCircle" tone={avgLast == null ? 'gray' : avgLast >= 80 ? 'green' : avgLast >= 60 ? 'orange' : 'red'} color={pctColor(avgLast)} />
-      <Stat k="合同总数" v={d.list?.length} unit="份" icon="folder" tone="gray" onClick={() => setQs({ status: '' })} />
+      <Stat k="合同总数" v={d.list?.length} unit="份" icon="folder" tone="gray" onClick={() => setQs({ status: '', qual: '' })} />
     </div>}
     <Card flush title="外委运维合同" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
       <Select value={status} onChange={v => setQs({ status: v })} all="全部状态" options={[{ v: 'active', n: '履约中' }, { v: 'terminated', n: '已终止' }]} />
+      <Btn sm kind={qual !== 'unmet' ? 'pri' : undefined} onClick={() => setQs({ qual: '' })}>全部 ({allContracts.length})</Btn>
+      <Btn sm kind={qual === 'unmet' ? 'pri' : undefined} onClick={() => setQs({ qual: 'unmet' })}>未达标(&lt;85) ({unmetContracts.length})</Btn>
       <Search value={kw} onChange={v => setQs({ kw: v })} placeholder="编号/名称/单位" />
+      <Btn sm icon="file" disabled={!shown.length} onClick={exportContracts}>导出 CSV</Btn>
       {editable && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增合同</Btn>}
     </>}>
-      {!d ? <Loading st={st} /> : <Table rows={d.list} empty="暂无合同" rowClass={c => c.status === 'active' && c.days < 0 && 'biz-row-over'} columns={[
+      {!d ? <Loading st={st} /> : <Table rows={shown} empty="暂无合同" rowClass={c => c.status === 'active' && c.days < 0 && 'biz-row-over'} columns={[
         { k: 'code', t: '合同编号', w: 130, r: c => <span style={NUM_STYLE}>{c.code}</span> },
         { k: 'name', t: '合同名称', w: 190 },
         { k: 'plantName', t: '厂站', w: 130 },
         { k: 'vendor', t: '运维单位', w: 150 },
         { k: 'period', t: '合同期', w: 185, r: c => <span style={NUM_STYLE}>{c.startDay || '--'} ~ {c.endDay || '--'}</span> },
-        { k: 'amount', t: '金额（万元）', w: 115, num: true, r: c => fmtN(c.amount) },
+        { k: 'amount', t: '金额（万元）', w: 115, num: true, r: c => <span style={NUM_STYLE}>{fmtN(c.amount)}</span> },
         { k: 'status', t: '状态', w: 110, r: c => <ContractState c={c} /> },
         { k: 'last', t: '最近考核', w: 195, r: c => c.lastMonth ? <span style={NUM_STYLE}>{c.lastMonth} · <b style={{ color: c.lastGrade === '不合格' ? '#dc2626' : c.lastGrade === '优秀' ? '#047857' : undefined }}>{fmtN(c.lastTotal, 1)}</b> 分 <GradeTag g={c.lastGrade} /></span> : <span className="biz-muted">未考核</span> },
         { k: 'op', t: '操作', w: 130, r: c => <span style={{ display: 'flex', gap: 6 }}>
@@ -155,6 +199,27 @@ function Indicators() {
       }],
     })
   }, [byCat, fullOk])
+  const exportIndicators = () => {
+    const list = d?.list || []
+    if (!list.length) return
+    const full = Number(d?.fullScore || 0)
+    exportCsv(
+      `考核指标权重台账_${today()}.csv`,
+      ['序号', '类别', '指标名称', '分值', '占启用满分比(%)', '评分方法', '维护组织', '状态', '权限'],
+      list.map(x => [
+        csvVal(x.sort),
+        csvVal(x.category),
+        csvVal(x.name),
+        csvNum(x.weight, 1),
+        x.enabled && full > 0 ? (Number(x.weight) * 100 / full).toFixed(1) : '--',
+        csvVal(x.method),
+        csvVal(x.orgName),
+        x.enabled ? '启用' : '停用',
+        x.writable ? '可编辑' : '上级下发',
+      ])
+    )
+    toast.ok(`已导出 ${list.length} 条考核指标`)
+  }
   return <>
     {d && <div className="biz-stats">
       <Stat k="启用指标满分合计" v={fmtN(d.fullScore, 1)} unit="分" icon="checkCircle" tone={fullOk ? 'green' : 'red'} color={fullOk ? '#16a34a' : '#dc2626'} sub={fullOk ? '满分口径已对齐 100 分' : '建议调整权重至 100 分'} />
@@ -167,11 +232,14 @@ function Indicators() {
     </Card>}
     <Card flush title="考核指标" ext={<>
       <span className="biz-muted">月度考核按启用指标逐项打分；上级下发的指标只读</span>
+      <Btn sm icon="file" disabled={!d?.list?.length} onClick={exportIndicators}>导出 CSV</Btn>
       {editable && <Btn kind="pri" onClick={() => setEdit({})}>+ 新增指标</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <Table rows={d.list} empty="尚未配置考核指标" columns={[
-        { k: 'sort', t: '序号', w: 60, num: true }, { k: 'category', t: '类别', w: 110, r: x => <Tag c="blue">{x.category}</Tag> },
-        { k: 'name', t: '指标名称', w: 190 }, { k: 'weight', t: '分值', w: 80, num: true, r: x => <b>{fmtN(x.weight, 1)}</b> },
+        { k: 'sort', t: '序号', w: 60, num: true, r: x => <span style={NUM_STYLE}>{x.sort ?? '--'}</span> },
+        { k: 'category', t: '类别', w: 110, r: x => <Tag c="blue">{x.category}</Tag> },
+        { k: 'name', t: '指标名称', w: 190 },
+        { k: 'weight', t: '分值', w: 80, num: true, r: x => <b style={NUM_STYLE}>{fmtN(x.weight, 1)}</b> },
         { k: 'method', t: '评分方法', r: x => <span style={{ whiteSpace: 'pre-wrap' }}>{x.method}</span> },
         { k: 'orgName', t: '维护组织', w: 140 },
         { k: 'enabled', t: '状态', w: 76, r: x => x.enabled ? <Tag c="green">启用</Tag> : <Tag c="gray">停用</Tag> },
@@ -209,16 +277,18 @@ function IndEdit({ x, cats, onClose, onDone }) {
 function Scores() {
   const { can } = useBiz()
   const [qs, setQs] = useQS()
-  const month = qs('month'), plantId = qs('plantId'), contractId = qs('contractId'), id = qs('id')
+  const month = qs('month'), plantId = qs('plantId'), contractId = qs('contractId'), id = qs('id'), qual = qs('qual')
   const [page, setPage] = useState(1)
   const [form, setForm] = useState(null)
+  const [exporting, setExporting] = useState(false)
   const cts = useLoad(() => biz.get('/assess/contracts'), [])
   const st = useLoad(() => biz.get('/assess/scores', { month, plantId, contractId, page, size: 20 }), [month, plantId, contractId, page])
+  const allSt = useLoad(() => loadAllAssessScores({ month, plantId, contractId }), [month, plantId, contractId])
   const tr = useLoad(() => biz.get('/assess/scores/trend', { plantId, contractId }), [plantId, contractId])
   const d = st.data
   const contracts = cts.data?.list || []
   const pick = p => { setPage(1); setQs(p) }
-  const reload = () => { st.reload(); tr.reload(); cts.reload() }
+  const reload = () => { st.reload(); allSt.reload(); tr.reload(); cts.reload() }
   const chart = useMemo(() => {
     const t = tr.data
     if (!t?.months?.length) return null
@@ -309,10 +379,53 @@ function Scores() {
   }, [plantCards])
 
   const rowsList = d?.list || []
+  const allRows = allSt.data || rowsList
+  const unmetRows = useMemo(() => allRows.filter(isUnmetScore), [allRows])
+  const shownRows = qual === 'unmet' ? unmetRows.slice((page - 1) * 20, page * 20) : rowsList
+  const shownTotal = qual === 'unmet' ? unmetRows.length : (d?.total || 0)
   const passGoodN = rowsList.filter(x => x.fullScore > 0 && x.total / x.fullScore * 100 >= 80).length
   const failN = rowsList.filter(x => x.fullScore > 0 && x.total / x.fullScore * 100 < 60).length
   const unassessedN = contracts.filter(c => c.status === 'active' && (c.lastMonth || '') < prevMonth() && (c.startDay || '').slice(0, 7) <= prevMonth()).length
   const avgPctVal = d?.total ? Number(d.stats?.avgPct) : null
+
+  const exportScores = async () => {
+    const targetRows = qual === 'unmet' ? unmetRows : allRows
+    if (!targetRows.length || exporting) return
+    setExporting(true)
+    try {
+      const detailMap = new Map()
+      for (let i = 0; i < targetRows.length; i += 8) {
+        const batch = targetRows.slice(i, i + 8)
+        const settled = await Promise.all(batch.map(x => biz.get(`/assess/scores/${x.id}`).catch(() => null)))
+        batch.forEach((x, idx) => { if (settled[idx]?.items) detailMap.set(x.id, settled[idx].items) })
+      }
+      exportCsv(
+        `月度考核结果_${month || '全部月份'}_${qual === 'unmet' ? '未达标及扣分项_' : ''}${today()}.csv`,
+        ['考核月份', '厂站', '承包方(运维单位)', '合同名称', '得分', '满分', '得分率(%)', '扣分合计', '扣分项数', '扣分项明细', '等级', '评分人', '总体评价'],
+        targetRows.map(x => {
+          const full = Number(x.fullScore), total = Number(x.total)
+          const pct = full > 0 && Number.isFinite(total) ? (total * 100 / full).toFixed(1) : '--'
+          const deductTotal = full > 0 && Number.isFinite(total) ? Math.max(0, full - total).toFixed(1) : '--'
+          const items = detailMap.get(x.id)
+          const deducts = Array.isArray(items) ? items.filter(it => Number(it.score) < Number(it.weight)) : null
+          const deductCount = deducts ? deducts.length : (full > 0 && total < full ? '有扣分' : 0)
+          const deductText = deducts
+            ? (deducts.length
+              ? deducts.map(it => `${it.name}(-${csvNum(Number(it.weight) - Number(it.score), 1)}分${it.remark ? ': ' + it.remark : ''})`).join('；')
+              : '无扣分')
+            : (full > 0 && total < full ? '存在扣分项' : '--')
+          return [
+            csvVal(x.month), csvVal(x.plantName), csvVal(x.vendor), csvVal(x.contractName),
+            csvNum(x.total, 1), csvNum(x.fullScore, 1), pct, deductTotal, deductCount, deductText,
+            csvVal(x.grade && x.grade !== '-' ? x.grade : null), csvVal(x.scorer), csvVal(x.remark),
+          ]
+        })
+      )
+      toast.ok(`已导出 ${targetRows.length} 条月度考核记录`)
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return <>
     {d && <div className="biz-stats">
@@ -360,23 +473,27 @@ function Scores() {
       <Input type="month" value={month} max={thisMonth()} onChange={v => pick({ month: v })} />
       <PlantSelect value={plantId} onChange={v => pick({ plantId: v })} />
       <Select value={contractId} onChange={v => pick({ contractId: v })} all="全部合同" style={{ maxWidth: 200 }} options={contracts.map(c => ({ v: String(c.id), n: c.name }))} />
+      <Btn sm kind={qual !== 'unmet' ? 'pri' : undefined} onClick={() => pick({ qual: '' })}>全部 ({allSt.data ? allRows.length : (d?.total ?? 0)})</Btn>
+      <Btn sm kind={qual === 'unmet' ? 'pri' : undefined} onClick={() => pick({ qual: 'unmet' })}>未达标(&lt;85或扣分项) ({unmetRows.length})</Btn>
+      <Btn sm icon="file" loading={exporting} disabled={exporting || !(qual === 'unmet' ? unmetRows.length : allRows.length)} onClick={exportScores}>导出 CSV</Btn>
       {can('assess.score') && <Btn kind="pri" onClick={() => setForm({ contractId, month: prevMonth() })}>+ 月度评分</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <>
-        <Table rows={d.list} empty="暂无考核记录" selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.grade === '不合格' && 'biz-row-over'} columns={[
+        <Table rows={shownRows} empty="暂无考核记录" selected={Number(id)} onRow={x => setQs({ id: x.id })} rowClass={x => x.grade === '不合格' && 'biz-row-over'} columns={[
           { k: 'month', t: '月份', w: 88, r: x => <span style={NUM_STYLE}>{x.month}</span> },
           { k: 'contractName', t: '合同', w: 185 },
           { k: 'plantName', t: '厂站', w: 130 },
           { k: 'vendor', t: '运维单位', w: 150 },
-          { k: 'total', t: '得分', w: 82, num: true, r: x => { const p = x.fullScore > 0 ? x.total / x.fullScore * 100 : null; return <b style={{ color: pctColor(p) }}>{fmtN(x.total, 1)}</b> } },
-          { k: 'fullScore', t: '满分', w: 76, num: true, r: x => fmtN(x.fullScore, 1) },
-          { k: 'pct', t: '得分率', w: 92, num: true, r: x => { const p = x.fullScore > 0 ? x.total / x.fullScore * 100 : null; return p != null ? <b style={{ color: pctColor(p) }}>{fmtN(p, 1)}%</b> : '--' } },
+          { k: 'total', t: '得分', w: 82, num: true, r: x => { const p = x.fullScore > 0 ? x.total / x.fullScore * 100 : null; return <b style={{ ...NUM_STYLE, color: pctColor(p) }}>{fmtN(x.total, 1)}</b> } },
+          { k: 'fullScore', t: '满分', w: 76, num: true, r: x => <span style={NUM_STYLE}>{fmtN(x.fullScore, 1)}</span> },
+          { k: 'pct', t: '得分率', w: 92, num: true, r: x => { const p = x.fullScore > 0 ? x.total / x.fullScore * 100 : null; return p != null ? <b style={{ ...NUM_STYLE, color: pctColor(p) }}>{fmtN(p, 1)}%</b> : '--' } },
+          { k: 'deduct', t: '扣分', w: 82, num: true, r: x => x.fullScore > 0 && x.total < x.fullScore ? <span className="biz-over" style={NUM_STYLE}>-{fmtN(x.fullScore - x.total, 1)}</span> : <span className="biz-muted" style={NUM_STYLE}>0.0</span> },
           { k: 'grade', t: '等级', w: 82, r: x => <GradeTag g={x.grade} /> },
           { k: 'scorer', t: '评分人', w: 90 },
         ]} />
-        <Pager page={page} size={20} total={d.total} onChange={setPage} />
+        <Pager page={page} size={20} total={shownTotal} onChange={setPage} />
       </>}
-      <div className="biz-muted" style={{ padding: '0 18px 12px' }}>等级口径：≥90% 优秀，≥80% 良好，≥60% 合格，其余不合格</div>
+      <div className="biz-muted" style={{ padding: '0 18px 12px' }}>等级口径：≥90% 优秀，≥80% 良好，≥60% 合格，其余不合格；未达标过滤涵盖得分率 &lt;85% 或存在扣分项记录</div>
     </Card>
     {id && <ScoreDetail id={id} onClose={() => setQs({ id: '' })} onRescore={x => setForm(x)} />}
     {form && <ScoreForm init={form} contracts={contracts.filter(c => c.status === 'active')} onClose={() => setForm(null)}
@@ -388,8 +505,27 @@ function ScoreDetail({ id, onClose, onRescore }) {
   const { can } = useBiz()
   const st = useLoad(() => biz.get(`/assess/scores/${id}`), [id])
   const d = st.data, s = d?.score
+  const exportDetail = () => {
+    if (!s || !d?.items?.length) return
+    exportCsv(
+      `考核评分明细_${s.plantName || d.contract?.plantName || ''}_${s.month}.csv`,
+      ['月份', '厂站', '运维单位', '合同', '类别', '指标', '分值', '得分', '扣分', '判定', '扣分说明'],
+      d.items.map(x => [
+        csvVal(s.month), csvVal(s.plantName || d.contract?.plantName), csvVal(s.vendor || d.contract?.vendor),
+        csvVal(d.contract?.name || s.contractName), csvVal(x.category), csvVal(x.name),
+        csvNum(x.weight, 1), csvNum(x.score, 1),
+        x.score < x.weight ? `-${csvNum(Number(x.weight) - Number(x.score), 1)}` : '0.0',
+        x.score < x.weight ? '扣分' : '满分',
+        csvVal(x.remark),
+      ])
+    )
+    toast.ok(`已导出 ${d.items.length} 项评分明细`)
+  }
   return <Drawer title={s ? `考核评分 · ${s.month}` : '考核评分'} onClose={onClose} width={760}
-    footer={s && can('assess.score') && d.contract?.status === 'active' ? <Btn kind="pri" onClick={() => { onClose(); onRescore({ contractId: String(s.contractId), month: s.month }) }}>重新评分</Btn> : null}>
+    footer={s ? <>
+      <Btn icon="file" disabled={!d?.items?.length} onClick={exportDetail}>导出 CSV</Btn>
+      {can('assess.score') && d.contract?.status === 'active' && <Btn kind="pri" onClick={() => { onClose(); onRescore({ contractId: String(s.contractId), month: s.month }) }}>重新评分</Btn>}
+    </> : null}>
     {!d ? <Loading st={st} /> : <>
       <dl className="biz-desc">
         <div className="biz-full"><dt>合同</dt><dd><b>{d.contract?.name || s.contractName}</b> {d.contract?.code}</dd></div>
@@ -400,9 +536,9 @@ function ScoreDetail({ id, onClose, onRescore }) {
       </dl>
       <Table rowKey="indicatorId" rows={d.items} rowClass={x => x.score < x.weight && 'biz-row-over'} columns={[
         { k: 'category', t: '类别', w: 96 }, { k: 'name', t: '指标' },
-        { k: 'weight', t: '分值', num: true, w: 68, r: x => fmtN(x.weight, 1) },
-        { k: 'score', t: '得分', num: true, w: 72, r: x => <b style={{ color: x.score < x.weight ? '#dc2626' : '#047857' }}>{fmtN(x.score, 1)}</b> },
-        { k: 'deduct', t: '扣分', num: true, w: 72, r: x => x.score < x.weight ? <span className="biz-over">-{fmtN(x.weight - x.score, 1)}</span> : <span style={{ color: '#047857' }}>0.0</span> },
+        { k: 'weight', t: '分值', num: true, w: 68, r: x => <span style={NUM_STYLE}>{fmtN(x.weight, 1)}</span> },
+        { k: 'score', t: '得分', num: true, w: 72, r: x => <b style={{ ...NUM_STYLE, color: x.score < x.weight ? '#dc2626' : '#047857' }}>{fmtN(x.score, 1)}</b> },
+        { k: 'deduct', t: '扣分', num: true, w: 72, r: x => x.score < x.weight ? <span className="biz-over" style={NUM_STYLE}>-{fmtN(x.weight - x.score, 1)}</span> : <span style={{ ...NUM_STYLE, color: '#047857' }}>0.0</span> },
         { k: 'st', t: '判定', w: 76, r: x => x.score < x.weight ? <Tag c="red">扣分</Tag> : <Tag c="green">满分</Tag> },
         { k: 'remark', t: '扣分说明' },
       ]} />
