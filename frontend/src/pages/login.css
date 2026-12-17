@@ -61,26 +61,37 @@
 /* 右侧玻璃登录卡 */
 .lg-root .lg-card {
   position: absolute; right: 152px; top: 50%; transform: translateY(-50%); z-index: 4;
-  width: 620px; padding: 52px 54px 48px; border-radius: 16px;
+  width: 620px; padding: 40px 48px 36px; border-radius: 16px;
   display: flex; flex-direction: column;
-  background: linear-gradient(160deg, rgba(16, 36, 66, 0.80), rgba(9, 22, 43, 0.86));
-  border: 1px solid rgba(96, 175, 245, 0.34);
-  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(160deg, rgba(16, 36, 66, 0.82), rgba(8, 20, 40, 0.90));
+  border: 1px solid rgba(96, 175, 245, 0.36);
+  -webkit-backdrop-filter: blur(20px) saturate(135%); backdrop-filter: blur(20px) saturate(135%);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.16),
+    inset 0 0 28px rgba(14, 165, 233, 0.06),
+    0 24px 64px rgba(0, 4, 14, 0.56);
 }
-.lg-root .lg-card-h { margin-bottom: 30px; }
+.lg-root .lg-card::before {
+  content: ""; position: absolute; left: 28px; right: 28px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.72), rgba(45, 212, 191, 0.48), transparent);
+}
+.lg-root .lg-card-h { margin-bottom: 24px; }
 .lg-root .lg-card-h b { display: block; font-size: 30px; font-weight: 700; letter-spacing: 2px; color: #fff; }
 .lg-root .lg-card-h span { display: block; margin-top: 8px; font-size: 14px; color: var(--hud-t3, #7f9bb8); }
 
-.lg-root .lg-field { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
+.lg-root .lg-field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .lg-root .lg-label { font-size: 14px; color: var(--hud-t2, #cbd5e1); }
 .lg-root .lg-ipt {
-  height: 52px; padding: 0 14px 0 16px; border-radius: 10px;
+  height: 50px; padding: 0 14px 0 16px; border-radius: 10px;
   display: flex; align-items: center; gap: 12px;
-  background: rgba(6, 16, 32, 0.72); border: 1px solid rgba(148, 195, 240, 0.22);
-  transition: border-color .15s, box-shadow .15s;
+  background: rgba(6, 16, 32, 0.74); border: 1px solid rgba(148, 195, 240, 0.22);
+  transition: border-color .15s, box-shadow .15s, background .15s;
 }
-.lg-root .lg-ipt:focus-within { border-color: rgba(56, 189, 248, 0.6); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14); }
+.lg-root .lg-ipt:focus-within {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(6, 18, 38, 0.88);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
 .lg-root .lg-ipt input {
   flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent;
   color: #fff; font-size: 16px; font-family: inherit;
@@ -94,41 +105,129 @@
   flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent;
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--hud-t3, #7f9bb8); cursor: pointer;
+  transition: color .15s, background .15s, box-shadow .15s;
 }
-.lg-root .lg-eye:hover { color: #e0f2fe; background: rgba(56, 189, 248, 0.10); }
+.lg-root .lg-eye:hover { color: #e0f2fe; background: rgba(56, 189, 248, 0.12); }
+.lg-root .lg-eye:focus-visible { outline: 2px solid rgba(56, 189, 248, 0.9); outline-offset: 2px; color: #e0f2fe; }
 
 .lg-root .lg-err {
-  min-height: 22px; margin: -6px 0 8px;
+  min-height: 20px; margin: -4px 0 8px;
   display: flex; align-items: center; gap: 6px;
   font-size: 13.5px; color: var(--hud-danger, #f87171);
 }
 
 .lg-root .lg-submit {
-  height: 54px; border: 0; border-radius: 10px; cursor: pointer;
+  height: 52px; border: 0; border-radius: 10px; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   font-size: 18px; font-weight: 600; letter-spacing: 4px; color: #fff;
   background: linear-gradient(90deg, #38bdf8, #0ea5e9, #0284c7);
-  box-shadow: 0 10px 26px rgba(14, 165, 233, 0.30);
-  transition: filter .15s, transform .15s;
+  box-shadow: 0 10px 26px rgba(14, 165, 233, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: filter .15s, transform .15s, box-shadow .15s;
 }
-.lg-root .lg-submit:hover { filter: brightness(1.08); }
+.lg-root .lg-submit:hover { filter: brightness(1.08); box-shadow: 0 12px 30px rgba(14, 165, 233, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
 .lg-root .lg-submit:active { transform: translateY(1px); }
+.lg-root .lg-submit:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
 .lg-root .lg-submit:disabled { cursor: default; filter: saturate(.6) brightness(.85); }
 
-.lg-root .lg-div { display: flex; align-items: center; gap: 14px; margin: 28px 0 16px; }
+.lg-root .lg-div { display: flex; align-items: center; gap: 14px; margin: 22px 0 14px; }
 .lg-root .lg-div i { flex: 1; height: 1px; background: rgba(148, 195, 240, 0.18); }
 .lg-root .lg-div span { font-size: 13px; color: var(--hud-t3, #7f9bb8); white-space: nowrap; }
 
-.lg-root .lg-roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.lg-root .lg-role {
-  height: 40px; padding: 0 12px; border-radius: 999px; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  font-size: 14px; color: var(--hud-t2, #cbd5e1);
-  background: rgba(13, 31, 58, 0.62); border: 1px solid rgba(148, 195, 240, 0.20);
-  transition: border-color .15s, background .15s, color .15s;
+/* 5 角色快切胶囊：桌面端 3+2 整齐两行 */
+.lg-root .lg-roles {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px;
 }
-.lg-root .lg-role em { font-style: normal; font-size: 12px; color: var(--hud-t3, #7f9bb8); }
-.lg-root .lg-role:hover { border-color: rgba(56, 189, 248, 0.45); color: #fff; }
-.lg-root .lg-role.on { border-color: rgba(56, 189, 248, 0.6); background: rgba(16, 44, 82, 0.82); color: #fff; }
+.lg-root .lg-role {
+  min-width: 0; height: 40px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13.5px; color: var(--hud-t2, #cbd5e1); white-space: nowrap; overflow: hidden;
+  background: rgba(13, 31, 58, 0.62); border: 1px solid rgba(148, 195, 240, 0.22);
+  box-shadow: inset 0 1px 0 rgba(148, 195, 240, 0.06);
+  transition: border-color .15s, background .15s, color .15s, box-shadow .15s;
+}
+.lg-root .lg-role:nth-child(-n+3) { grid-column: span 2; }
+.lg-root .lg-role:nth-child(n+4) { grid-column: span 3; }
+.lg-root .lg-role span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-root .lg-role em { flex: none; font-style: normal; font-size: 12px; color: var(--hud-t3, #7f9bb8); }
+.lg-root .lg-role:hover {
+  border-color: rgba(56, 189, 248, 0.52); color: #fff;
+  background: rgba(16, 40, 74, 0.78);
+}
+.lg-root .lg-role:focus-visible {
+  outline: 2px solid rgba(56, 189, 248, 0.9); outline-offset: 2px;
+  border-color: rgba(56, 189, 248, 0.78); color: #fff;
+}
+.lg-root .lg-role.on {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: linear-gradient(135deg, rgba(14, 58, 108, 0.88), rgba(16, 44, 82, 0.84));
+  color: #fff;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.22), inset 0 1px 0 rgba(186, 230, 253, 0.20);
+}
 .lg-root .lg-role.on em { color: #7dd3fc; }
-.lg-root .lg-tip { margin-top: 14px; text-align: center; font-size: 12.5px; color: #5f7a96; }
+
+/* 当前选中角色视角说明条 */
+.lg-root .lg-role-desc {
+  margin-top: 12px; padding: 10px 14px; border-radius: 10px;
+  background: rgba(6, 18, 36, 0.62); border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow: inset 0 1px 0 rgba(148, 195, 240, 0.08);
+}
+.lg-root .lg-role-desc-h { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.lg-root .lg-role-desc-h b { font-size: 13.5px; font-weight: 600; color: #e0f2fe; }
+.lg-root .lg-role-scope {
+  margin-left: auto; font-size: 12px; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
+  color: #7dd3fc; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.26);
+}
+.lg-root .lg-role-desc p { margin-top: 5px; font-size: 12.5px; line-height: 1.45; color: #94b2d0; }
+
+.lg-root .lg-tip { margin-top: 10px; text-align: center; font-size: 12.5px; color: #6c88a6; }
+
+/* 公众信息公开门户免登录直达入口 */
+.lg-root .lg-open-wrap {
+  margin-top: 14px; padding-top: 14px;
+  border-top: 1px solid rgba(148, 195, 240, 0.14);
+}
+.lg-root .lg-open-link {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 14px; border-radius: 10px; text-decoration: none;
+  background: linear-gradient(135deg, rgba(11, 34, 58, 0.68), rgba(8, 28, 48, 0.72));
+  border: 1px solid rgba(45, 212, 191, 0.30); color: #e0f2fe;
+  box-shadow: inset 0 1px 0 rgba(153, 246, 228, 0.10);
+  transition: border-color .15s, background .15s, box-shadow .15s, color .15s;
+}
+.lg-root .lg-open-link:hover {
+  border-color: rgba(45, 212, 191, 0.64); color: #fff;
+  background: linear-gradient(135deg, rgba(13, 46, 74, 0.84), rgba(10, 38, 62, 0.88));
+  box-shadow: 0 0 20px rgba(45, 212, 191, 0.18), inset 0 1px 0 rgba(153, 246, 228, 0.16);
+}
+.lg-root .lg-open-link:focus-visible {
+  outline: 2px solid rgba(45, 212, 191, 0.9); outline-offset: 2px;
+  border-color: rgba(45, 212, 191, 0.75); color: #fff;
+}
+.lg-root .lg-open-main { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.lg-root .lg-open-sub { font-size: 12px; color: #84a5c4; white-space: nowrap; }
+
+/* 窄屏与移动端适配（不影响 1440×900 / 1920×1080 桌面舞台） */
+@media (max-width: 960px) {
+  .lg-root .lg-hero,
+  .lg-root .lg-art,
+  .lg-root .lg-copy { display: none; }
+  .lg-root .lg-brand { left: 50%; top: 44px; transform: translateX(-50%); }
+  .lg-root .lg-card {
+    left: 50%; right: auto; top: 54%; transform: translate(-50%, -50%);
+    width: min(620px, calc(100% - 48px)); max-height: calc(100% - 160px);
+    overflow-y: auto; padding: 34px 34px 30px;
+  }
+}
+
+@media (max-width: 560px) {
+  .lg-root .lg-brand { top: 24px; }
+  .lg-root .lg-card {
+    top: 53%; width: calc(100% - 28px); max-height: calc(100% - 120px);
+    padding: 26px 20px 22px;
+  }
+  .lg-root .lg-roles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lg-root .lg-role:nth-child(-n+3),
+  .lg-root .lg-role:nth-child(n+4) { grid-column: auto; }
+  .lg-root .lg-role:last-child { grid-column: 1 / -1; }
+  .lg-root .lg-open-link { flex-direction: column; align-items: flex-start; gap: 4px; }
+}

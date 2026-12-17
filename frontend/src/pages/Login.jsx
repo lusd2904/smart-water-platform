@@ -1,6 +1,7 @@
 // T23 登录页：左品牌区 + 右玻璃登录卡（样式见 ./login.css，全部限定在 .lg-root 下）
 // 登录逻辑与旧版一致：api.login → 写 sw_token / sw_org → 跳转 '/'
 import React, { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { Icon } from '../components/hud'
 import loginArt from './portal/assets/login-art.jpg'
@@ -8,9 +9,46 @@ import './login.css'
 
 // 演示角色：只填入账号并聚焦密码框，不保存、不自动提交任何密码
 const ROLES = [
-  { u: 'jituan', t: '集团', icon: 'building' },
-  { u: 'quyu', t: '区域', icon: 'map' },
-  { u: 'jinhu', t: '厂长', icon: 'factory' },
+  {
+    u: 'admin',
+    short: '管理员',
+    t: '系统管理员',
+    icon: 'settings',
+    scope: '全域配置/运维审计',
+    desc: '具备全平台账号角色配置、运维审计日志与跨模块全局参数管理权限',
+  },
+  {
+    u: 'jituan',
+    short: '集团',
+    t: '集团调度中心',
+    icon: 'building',
+    scope: '集团全局视角',
+    desc: '统筹全集团 3 大区域、8 座厂站实时运行态势，支持跨厂调度与全局研判',
+  },
+  {
+    u: 'quyu',
+    short: '区域',
+    t: '园区-吴中区域经理',
+    icon: 'map',
+    scope: '区域统筹视角',
+    desc: '聚焦园区-吴中片区厂网协同与巡检督办，查看并统筹辖区下属厂站数据',
+  },
+  {
+    u: 'jinhu',
+    short: '厂长',
+    t: '金湖厂厂长',
+    icon: 'factory',
+    scope: '厂站生产/审批视角',
+    desc: '专注金湖水质净化厂单厂数据隔离，负责工艺运行监控、工单审批与生产台账',
+  },
+  {
+    u: 'banzu',
+    short: '班组',
+    t: '运行班组',
+    icon: 'wrench',
+    scope: '巡检/值班实操视角',
+    desc: '面向一线值班巡检、设备点检与工单闭环处置，聚焦现场实操与告警响应',
+  },
 ]
 
 const BADGES = [
@@ -58,6 +96,7 @@ export default function Login() {
     } catch (x) { setErr(x.message); setBusy(false) }
   }
   const pick = r => { setU(r.u); setErr(''); pRef.current?.focus() }
+  const activeRole = ROLES.find(r => r.u === u)
 
   return <div className="lg-root">
     <div className="lg-bg" />
@@ -113,12 +152,48 @@ export default function Login() {
       </button>
 
       <div className="lg-div"><i /><span>演示角色快捷登录</span><i /></div>
-      <div className="lg-roles">
-        {ROLES.map(r => <button type="button" key={r.u} className={'lg-role' + (u === r.u ? ' on' : '')} onClick={() => pick(r)}>
-          <Icon n={r.icon} s={16} /><span>{r.t}</span><em className="num">{r.u}</em>
+      <div className="lg-roles" role="group" aria-label="演示角色快切">
+        {ROLES.map(r => <button
+          type="button"
+          key={r.u}
+          className={'lg-role' + (u === r.u ? ' on' : '')}
+          aria-pressed={u === r.u}
+          title={`${r.t} · ${r.scope}`}
+          onClick={() => pick(r)}
+        >
+          <Icon n={r.icon} s={15} /><span>{r.short}</span><em className="num">{r.u}</em>
         </button>)}
       </div>
-      <div className="lg-tip">选择角色将自动填入演示账号，输入密码后登录</div>
+
+      <div className="lg-role-desc" aria-live="polite">
+        {activeRole ? <>
+          <div className="lg-role-desc-h">
+            <Icon n={activeRole.icon} s={14} c="#38bdf8" />
+            <b>{activeRole.t}</b>
+            <span className="lg-role-scope">{activeRole.scope}</span>
+          </div>
+          <p>{activeRole.desc}</p>
+        </> : <>
+          <div className="lg-role-desc-h">
+            <Icon n="user" s={14} c="#7f9bb8" />
+            <b>自定义账号登录</b>
+            <span className="lg-role-scope">服务端权限校验</span>
+          </div>
+          <p>当前为自定义账号输入，登录后将按服务端配置的角色与组织范围加载对应视图</p>
+        </>}
+      </div>
+
+      <div className="lg-tip">选择角色仅自动回填演示账号，请输入密码后登录</div>
+
+      <div className="lg-open-wrap">
+        <Link to="/open" className="lg-open-link">
+          <span className="lg-open-main">
+            <Icon n="eye" s={16} c="#2dd4bf" />
+            <span>市民公众服务门户（无需登录）→</span>
+          </span>
+          <span className="lg-open-sub">饮用水月报 · 停水公告 · 随手拍</span>
+        </Link>
+      </div>
     </form>
   </div>
 }
