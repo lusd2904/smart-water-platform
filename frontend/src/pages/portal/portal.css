@@ -111,7 +111,7 @@
 
 /* ---------- 驾驶舱：6 张玻璃卡 ---------- */
 .pt .pt-node {
-  position: absolute; z-index: 12; width: 326px; height: 108px; padding: 0 20px 0 22px;
+  position: absolute; z-index: 12; width: 326px; height: 108px; padding: 0 20px 0 22px; overflow: hidden;
   border-radius: 12px; cursor: pointer; text-align: left;
   display: flex; align-items: center; gap: 16px;
   background: linear-gradient(155deg, rgba(18, 38, 68, 0.86), rgba(11, 25, 48, 0.90));
@@ -120,6 +120,14 @@
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.40);
   transition: border-color .15s, transform .15s, background .15s;
 }
+.pt .pt-node::before,
+.pt .pt-card::before {
+  content: ''; position: absolute; top: 0; left: 18px; width: 54px; height: 2px;
+  background: linear-gradient(90deg, #5eead4, rgba(56, 189, 248, .72), transparent);
+  opacity: .82; pointer-events: none;
+}
+.pt .pt-node:focus-visible,
+.pt .pt-card:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; }
 .pt .pt-node:hover { border-color: rgba(56, 189, 248, 0.55); transform: translateY(-2px); }
 .pt .pt-node .ico {
   width: 56px; height: 56px; border-radius: 12px; flex: none; color: #5ec3f8;
@@ -128,7 +136,7 @@
   border: 1px solid rgba(56, 189, 248, 0.32);
 }
 .pt .pt-node .tx { flex: 1; min-width: 0; }
-.pt .pt-node .tx b { display: block; font-size: 20px; font-weight: 700; letter-spacing: .8px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt .pt-node .tx b { display: block; font-size: 19px; line-height: 1.25; font-weight: 700; letter-spacing: .5px; color: #fff; white-space: nowrap; }
 .pt .pt-node .meta { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 13px; color: #9ec5ea; min-width: 0; }
 .pt .pt-node .meta em { font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pt .pt-node .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--hud-ok, #34d399); }
@@ -174,7 +182,7 @@
 .pt .pt-grid.solo .pt-card { height: 150px; }
 
 .pt .pt-card {
-  min-width: 0; min-height: 0; padding: 0 18px 0 20px; border-radius: 12px; cursor: pointer; text-align: left; color: inherit;
+  position: relative; min-width: 0; min-height: 0; padding: 0 18px 0 20px; border-radius: 12px; cursor: pointer; text-align: left; color: inherit; overflow: hidden;
   display: flex; align-items: center; gap: 16px;
   background: linear-gradient(155deg, rgba(18, 38, 68, 0.80), rgba(11, 25, 48, 0.86));
   border: 1px solid rgba(148, 195, 240, 0.20);
@@ -189,7 +197,7 @@
 }
 .pt .pt-card .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .pt .pt-card .nm { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pt .pt-card .nm b { font-size: 17px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt .pt-card .nm b { min-width: 0; font-size: 16px; line-height: 1.3; font-weight: 700; color: #fff; white-space: normal; }
 .pt .pt-card .tg {
   flex: none; height: 20px; padding: 0 7px; border-radius: 6px;
   display: inline-flex; align-items: center; gap: 3px;
@@ -205,6 +213,13 @@
 .pt .pt-card:hover .arr { color: #7dd3fc; transform: translateX(2px); }
 .pt .pt-card.off { cursor: not-allowed; opacity: .5; filter: saturate(.3); }
 .pt .pt-card.off:hover { border-color: rgba(148, 195, 240, 0.20); background: linear-gradient(155deg, rgba(18, 38, 68, 0.80), rgba(11, 25, 48, 0.86)); }
+
+.pt .pt-card:hover::before { width: 88px; opacity: 1; }
+.pt .pt-node:hover::before { width: 88px; opacity: 1; }
+.pt .pt-secs { gap: 12px; }
+.pt .pt-sec { padding: 12px 14px; gap: 14px; border-color: rgba(125, 211, 252, .16); }
+.pt .pt-card { gap: 13px; border-color: rgba(125, 211, 252, .23); }
+.pt .pt-card .ds { line-height: 1.45; }
 
 .pt .pt-empty { margin: auto; color: var(--hud-t3, #7f9bb8); font-size: 14px; letter-spacing: 1px; }
 .pt .pt-empty.sm { margin: 0; display: flex; align-items: center; justify-content: center; border: 1px dashed rgba(148, 195, 240, 0.18); border-radius: 12px; font-size: 13px; }

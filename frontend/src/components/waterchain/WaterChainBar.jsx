@@ -72,7 +72,7 @@ export default function WaterChainBar({ variant = 'portal' }) {
           <button type="button" role="tab" aria-selected={line === 'ops'} className={line === 'ops' ? 'on' : ''} onClick={() => setLine('ops')}>运营闭环</button>
         </div>
         <div className="wc-drawer-steps">{currentItems.map((item, i) => <button type="button" key={item.key || i} onClick={() => navigate(item)} title={'进入' + item.name}>
-          <i>{String(i + 1).padStart(2, '0')}</i><span>{item.name}</span><b>{item.count ?? '—'}<small>{item.count == null ? '' : ' ' + (item.metricLabel || '项')}</small></b>
+          <i>{String(i + 1).padStart(2, '0')}</i><span>{item.name}</span><b>{item.count == null ? '查看业务' : item.count}<small>{item.count == null ? '' : ' ' + (item.metricLabel || '项')}</small></b>
         </button>)}</div>
         <div className="wc-drawer-scenarios">
           <div className="wc-drawer-scenarios-title"><b>端到端示范链路</b><span>选择步骤进入业务页面</span></div>
