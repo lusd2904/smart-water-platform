@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Chart } from '../../components/ui'
 import {
   biz, useLoad, useQS, useAct, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
-  Input, Area, Select, Search, Check, SlaBadge, askText, toast, fmtN, fmtT, light, BizIcon, Stars } from './kit'
+  Input, Area, Select, Search, Check, SlaBadge, askText, toast, fmtN, fmtT, light, BizIcon, Stars, prevMonth } from './kit'
 
 export default function Public({ sub }) {
   if (sub === 'disclose') return <Disclose />
@@ -171,9 +171,29 @@ function Appeal() {
 function AppealDetail({ id, meta, onClose, onChanged }) {
   const { can } = useBiz()
   const st = useLoad(() => biz.get(`${P}/appeals/${id}`), [id])
+  const [photos, setPhotos] = useState([])
+  const [previewIdx, setPreviewIdx] = useState(-1)
   const [dlg, setDlg] = useState('')
   const [run, busy] = useAct()
   const a = st.data
+
+  useEffect(() => {
+    let alive = true
+    setPhotos([])
+    setPreviewIdx(-1)
+    if (!id) return undefined
+    biz.get(`${P}/appeals/${id}/photos`)
+      .then(res => {
+        if (!alive) return
+        const list = Array.isArray(res?.list) ? res.list : Array.isArray(res) ? res : []
+        setPhotos(list.filter(p => p?.dataUrl))
+      })
+      .catch(() => {
+        if (alive) setPhotos([])
+      })
+    return () => { alive = false }
+  }, [id])
+
   const done = () => { setDlg(''); st.reload(); onChanged() }
   const handle = async () => {
     const v = await askText(`处置反馈 · ${a.code}`, { required: true, placeholder: '到场时间、处置措施、现场复核情况（2–300 字）', okText: '提交' })
@@ -189,6 +209,7 @@ function AppealDetail({ id, meta, onClose, onChanged }) {
     {a.status === 'dispatched' && can('public.appeal.handle') && <Btn kind="pri" disabled={busy} onClick={handle}>处置反馈</Btn>}
     {a.status === 'handled' && can('public.appeal.visit') && <Btn kind="pri" disabled={busy} onClick={() => setDlg('visit')}>回访</Btn>}
   </>
+  const previewPhoto = previewIdx >= 0 ? photos[previewIdx] : null
   return <Drawer title={a ? `诉求 ${a.code}` : '诉求详情'} onClose={onClose} width={720} footer={footer}>
     {!a ? <Loading st={st} /> : <>
       <div className="biz-steps">
@@ -210,8 +231,36 @@ function AppealDetail({ id, meta, onClose, onChanged }) {
         {a.feedback && <div className="biz-full"><dt>处置结果</dt><dd>{a.feedback}</dd></div>}
         {a.status === 'visited' && <div className="biz-full"><dt>回访</dt><dd><Stars n={a.satisfaction || 0} /> {a.visitNote}</dd></div>}
       </dl>
+      {photos.length > 0 && <div style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+          <h4 style={{ margin: 0, fontSize: 14 }}>市民随手拍现场照片（{photos.length} 张）</h4>
+          <span className="biz-muted" style={{ fontSize: 12 }}>点击缩略图查看大图</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+          {photos.map((p, idx) => <button key={p.id || idx} type="button" onClick={() => setPreviewIdx(idx)}
+            style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 6, background: '#f8fafc', cursor: 'pointer', textAlign: 'left' }}>
+            <img src={p.dataUrl} alt={`现场照片 ${p.seq || idx + 1}`}
+              style={{ width: '100%', height: 120, objectFit: 'cover', borderRadius: 6, display: 'block', background: '#fff' }} />
+            <div className="biz-muted" style={{ fontSize: 11.5, marginTop: 5, ...NUM_STYLE }}>
+              第 {p.seq || idx + 1} 张{p.createdAt ? ` · ${ts(p.createdAt)}` : ''}
+            </div>
+          </button>)}
+        </div>
+      </div>}
       {!footer?.props?.children?.some?.(Boolean) && a.status !== 'visited' && <div className="biz-alert">当前状态下你没有可执行的操作。</div>}
     </>}
+    {previewPhoto && <Modal title={`现场照片 ${previewPhoto.seq || previewIdx + 1} / ${photos.length} · ${a?.code || ''}`} width={780} onClose={() => setPreviewIdx(-1)}
+      footer={<>
+        {photos.length > 1 && <Btn disabled={previewIdx <= 0} onClick={() => setPreviewIdx(i => Math.max(0, i - 1))}>上一张</Btn>}
+        {photos.length > 1 && <Btn disabled={previewIdx >= photos.length - 1} onClick={() => setPreviewIdx(i => Math.min(photos.length - 1, i + 1))}>下一张</Btn>}
+        <Btn kind="pri" onClick={() => setPreviewIdx(-1)}>关闭</Btn>
+      </>}>
+      <div style={{ textAlign: 'center', background: '#f8fafc', borderRadius: 10, padding: 12, border: '1px solid #e6ecf5' }}>
+        <img src={previewPhoto.dataUrl} alt={`现场照片 ${previewPhoto.seq || previewIdx + 1}`}
+          style={{ maxWidth: '100%', maxHeight: '62vh', objectFit: 'contain', borderRadius: 6 }} />
+      </div>
+      {previewPhoto.createdAt && <div className="biz-muted" style={{ marginTop: 8, fontSize: 12, ...NUM_STYLE }}>上传时间：{ts(previewPhoto.createdAt)}</div>}
+    </Modal>}
     {dlg === 'dispatch' && a && <AppealDispatch a={a} meta={meta} onClose={() => setDlg('')} onDone={x => { done(); toast.ok(`已转工单 ${x.woCode}，进入工单中心待派发`) }} />}
     {dlg === 'visit' && a && <AppealVisit a={a} onClose={() => setDlg('')} onDone={() => { done(); toast.ok('回访已登记，诉求办结') }} />}
   </Drawer>
@@ -297,11 +346,47 @@ function AppealVisit({ a, onClose, onDone }) {
 const FREQ = [{ v: 'hourly', n: '每小时' }, { v: 'daily', n: '每日' }]
 const FREQ_S = { hourly: '每小时', daily: '每日' }
 const over = v => v && v.value != null && v.limit > 0 && v.value > v.limit
+const p2 = n => String(n).padStart(2, '0')
+const localInput = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`
+
+const DW_CHECKS = {
+  turbidityFactory: v => v <= 1,
+  freeClFactory: v => v >= 0.3 && v <= 2,
+  turbidityTap: v => v <= 1,
+  freeClTap: v => v >= 0.05,
+  bacteriaCfu: v => v <= 100,
+}
+
+const isNoticeRestored = n => {
+  const s = String(n?.status || '').toLowerCase()
+  return s === 'restored' || s === 'resolved' || s === 'done' || s === 'completed' || s.includes('恢复')
+}
+const isNoticeRepair = n => {
+  const k = String(n?.kind || '').toLowerCase()
+  const s = String(n?.status || '').toLowerCase()
+  return k === 'repair' || k === 'emergency' || k === 'urgent' || k.includes('抢修') || s === 'repairing'
+}
 
 function Disclose() {
   const { can } = useBiz()
   const editable = can('public.disclose.edit')
+  const [qs, setQs] = useQS()
+  const tab = qs('tab') || 'ledger'
   const meta = useMeta()
+
+  return <>
+    <Tabs value={tab} onChange={v => setQs({ tab: v === 'ledger' ? '' : v })} items={[
+      { k: 'ledger', n: '公开台账' },
+      { k: 'drinking', n: '饮用水月报发布' },
+      { k: 'notices', n: '停水抢修公告管理' },
+    ]} />
+    {tab === 'ledger' && <DiscloseLedger meta={meta} editable={editable} />}
+    {tab === 'drinking' && <DrinkingWaterAdmin meta={meta.data} editable={editable} />}
+    {tab === 'notices' && <NoticeAdmin editable={editable} />}
+  </>
+}
+
+function DiscloseLedger({ meta, editable }) {
   const items = useLoad(() => biz.get(P + '/disclose/items'), [])
   const [recPlant, setRecPlant] = useState('')
   const recs = useLoad(() => biz.get(P + '/disclose/records', recPlant ? { plantId: recPlant } : {}), [recPlant])
@@ -401,12 +486,233 @@ function Disclose() {
   </>
 }
 
+function DrinkingWaterAdmin({ meta, editable }) {
+  const st = useLoad(() => biz.get(P + '/drinking-water'), [])
+  const [kw, setKw] = useState('')
+  const [page, setPage] = useState(1)
+  const [adding, setAdding] = useState(false)
+  const rawList = Array.isArray(st.data?.list) ? st.data.list : Array.isArray(st.data) ? st.data : []
+  const list = rawList.filter(r => !kw || [r.period, r.plantName, r.labName].some(x => (x || '').includes(kw)))
+  useEffect(() => setPage(1), [kw])
+
+  const cellNum = (val, key, unit, digits = 2) => {
+    if (val == null || val === '') return '--'
+    const n = Number(val)
+    if (isNaN(n)) return '--'
+    const bad = DW_CHECKS[key] ? !DW_CHECKS[key](n) : false
+    return <span className={bad ? 'biz-over' : ''} style={NUM_STYLE}>{fmtN(n, digits)} {unit}</span>
+  }
+
+  return <>
+    <div className="biz-alert">对照 GB 5749-2022《生活饮用水卫生标准》发布出厂水及管网末梢水月报；发布后同步展示于公众门户 /open 首页。</div>
+    {st.error && !st.data && <div className="biz-alert biz-warn">当前未能加载饮用水月报列表（{st.error}），您仍可尝试新增发布。</div>}
+    <Card flush title="饮用水水质月报" ext={<>
+      <a href="/open" target="_blank" rel="noreferrer">预览公众公示 /open ›</a>
+      <Search value={kw} onChange={setKw} placeholder="期次/厂站/检测单位" />
+      <Btn sm onClick={st.reload}>刷新</Btn>
+      {editable && <Btn kind="pri" onClick={() => setAdding(true)}>+ 发布月报</Btn>}
+    </>}>
+      {st.loading && !st.data ? <Loading st={st} /> : <>
+        <Table rows={list.slice((page - 1) * 15, page * 15)} empty="暂无已发布的饮用水月报" columns={[
+          { k: 'period', t: '期次', w: 92, r: r => <Tag c="blue">{r.period || '--'}</Tag> },
+          { k: 'plantName', t: '供水厂站', w: 150, r: r => <b>{r.plantName || '--'}</b> },
+          { k: 'turbidityFactory', t: '出厂浊度(≤1)', w: 112, num: true, r: r => cellNum(r.turbidityFactory, 'turbidityFactory', 'NTU') },
+          { k: 'freeClFactory', t: '出厂余氯(0.3–2)', w: 124, num: true, r: r => cellNum(r.freeClFactory, 'freeClFactory', 'mg/L') },
+          { k: 'turbidityTap', t: '末梢浊度(≤1)', w: 112, num: true, r: r => cellNum(r.turbidityTap, 'turbidityTap', 'NTU') },
+          { k: 'freeClTap', t: '末梢余氯(≥0.05)', w: 124, num: true, r: r => cellNum(r.freeClTap, 'freeClTap', 'mg/L') },
+          { k: 'bacteriaCfu', t: '菌落(≤100)', w: 105, num: true, r: r => cellNum(r.bacteriaCfu, 'bacteriaCfu', 'CFU/mL', 0) },
+          { k: 'coliformText', t: '总大肠菌群', w: 100, r: r => r.coliformText || '--' },
+          { k: 'sampleCount', t: '样本数', w: 74, num: true, r: r => r.sampleCount ?? '--' },
+          { k: 'passRatePct', t: '合格率', w: 84, num: true, r: r => r.passRatePct != null ? <b style={{ color: rateColor(Number(r.passRatePct), 100, 95) }}>{fmtN(r.passRatePct, 1)}%</b> : '--' },
+          { k: 'labName', t: '检测单位', w: 150 },
+          { k: 'publishedAt', t: '发布时间', w: 144, r: r => <span style={NUM_STYLE}>{ts(r.publishedAt)}</span> },
+        ]} />
+        <Pager page={page} size={15} total={list.length} onChange={setPage} />
+      </>}
+    </Card>
+    {adding && <DrinkingWaterCreate meta={meta} onClose={() => setAdding(false)} onDone={() => { setAdding(false); st.reload(); toast.ok('饮用水月报已发布') }} />}
+  </>
+}
+
+function DrinkingWaterCreate({ meta, onClose, onDone }) {
+  const [v, setV] = useState({
+    period: prevMonth(),
+    plantName: '',
+    turbidityFactory: '0.18',
+    freeClFactory: '0.62',
+    turbidityTap: '0.24',
+    freeClTap: '0.32',
+    bacteriaCfu: '8',
+    coliformText: '未检出',
+    sampleCount: '30',
+    passRatePct: '100',
+    labName: '苏水环境水质检测中心',
+  })
+  const [run, busy] = useAct()
+  const b = k => ({ value: v[k], onChange: x => setV(o => ({ ...o, [k]: x })) })
+  const plantHints = (meta?.plants || []).map(p => p.name).filter(Boolean).slice(0, 6)
+
+  const ok = () => {
+    const period = v.period.trim(), plantName = v.plantName.trim(), labName = v.labName.trim(), coliformText = v.coliformText.trim()
+    const tf = Number(v.turbidityFactory), cf = Number(v.freeClFactory), tt = Number(v.turbidityTap), ct = Number(v.freeClTap)
+    const bac = Number(v.bacteriaCfu), sc = Number(v.sampleCount), pr = Number(v.passRatePct)
+    const numOk = x => Number.isFinite(x) && x >= 0
+    const msg = !/^\d{4}-\d{2}$/.test(period) ? '期次格式需为 YYYY-MM'
+      : len(plantName) < 2 || len(plantName) > 40 ? '供水厂站名称需 2–40 字'
+      : !(numOk(tf) && numOk(cf) && numOk(tt) && numOk(ct) && numOk(bac)) ? '请填写有效的 5 项检测数值（非负数）'
+      : !(Number.isInteger(sc) && sc >= 1 && sc <= 10000) ? '样本数需为 1–10000 的整数'
+      : !(Number.isFinite(pr) && pr >= 0 && pr <= 100) ? '综合合格率需在 0–100 之间'
+      : len(labName) < 2 || len(labName) > 60 ? '检测单位需 2–60 字' : ''
+    if (msg) return toast.err(msg)
+    run(() => biz.post(P + '/drinking-water', {
+      period, plantName,
+      turbidityFactory: tf, freeClFactory: cf, turbidityTap: tt, freeClTap: ct, bacteriaCfu: bac,
+      coliformText: coliformText || '未检出', sampleCount: sc, passRatePct: pr, labName,
+    })).then(x => x && onDone(x))
+  }
+
+  return <Modal title="发布 GB 5749-2022 饮用水月报" width={720} onClose={onClose} footer={<>
+    <Btn onClick={onClose}>取消</Btn>
+    <Btn kind="pri" disabled={busy} onClick={ok}>发布月报</Btn>
+  </>}>
+    <div className="biz-form">
+      <Field label="公示期次" req hint="格式如 2026-11"><Input {...b('period')} maxLength={10} placeholder="YYYY-MM" /></Field>
+      <Field label="供水厂站名称" req hint={plantHints.length ? '可直接输入供水厂站名，或点击下方快速填入' : '如：城南自来水厂'}>
+        <Input {...b('plantName')} maxLength={40} placeholder="如：城南自来水厂" />
+        {plantHints.length > 0 && <div className="biz-chips" style={{ marginTop: 4 }}>
+          {plantHints.map(name => <button key={name} type="button" className="biz-btn biz-sm" onClick={() => setV(o => ({ ...o, plantName: name }))}>{name}</button>)}
+        </div>}
+      </Field>
+      <Field label="出厂水浊度 (NTU)" req hint="国标限值 ≤ 1 NTU"><Input type="number" step="0.01" min="0" {...b('turbidityFactory')} /></Field>
+      <Field label="出厂水游离氯 (mg/L)" req hint="国标限值 0.3–2 mg/L"><Input type="number" step="0.01" min="0" {...b('freeClFactory')} /></Field>
+      <Field label="末梢水浊度 (NTU)" req hint="国标限值 ≤ 1 NTU"><Input type="number" step="0.01" min="0" {...b('turbidityTap')} /></Field>
+      <Field label="末梢水游离氯 (mg/L)" req hint="国标限值 ≥ 0.05 mg/L"><Input type="number" step="0.01" min="0" {...b('freeClTap')} /></Field>
+      <Field label="菌落总数 (CFU/mL)" req hint="国标限值 ≤ 100 CFU/mL"><Input type="number" step="1" min="0" {...b('bacteriaCfu')} /></Field>
+      <Field label="总大肠菌群" hint="如：未检出 / 不得检出"><Input {...b('coliformText')} maxLength={30} /></Field>
+      <Field label="检测样本数" req><Input type="number" step="1" min="1" {...b('sampleCount')} /></Field>
+      <Field label="综合合格率 (%)" req><Input type="number" step="0.1" min="0" max="100" {...b('passRatePct')} /></Field>
+      <Field label="检测单位" req full><Input {...b('labName')} maxLength={60} /></Field>
+    </div>
+  </Modal>
+}
+
+function NoticeAdmin({ editable }) {
+  const st = useLoad(() => biz.get(P + '/notices'), [])
+  const [sf, setSf] = useState('')
+  const [kw, setKw] = useState('')
+  const [page, setPage] = useState(1)
+  const [adding, setAdding] = useState(false)
+  const [run, busy] = useAct()
+  const rawList = Array.isArray(st.data?.list) ? st.data.list : Array.isArray(st.data) ? st.data : []
+  const list = rawList.filter(n => {
+    const restored = isNoticeRestored(n)
+    if (sf === 'ongoing' && restored) return false
+    if (sf === 'restored' && !restored) return false
+    if (kw && ![n.code, n.title, n.areas, n.waterGuarantee].some(x => (x || '').includes(kw))) return false
+    return true
+  })
+  useEffect(() => setPage(1), [sf, kw])
+
+  const restore = async n => {
+    const note = await askText(`切换状态为「已恢复通水」· ${n.title}`, { placeholder: '恢复说明（选填，≤100 字）', okText: '确认已恢复通水' })
+    if (note == null) return
+    if (len(note) > 100) return toast.err('恢复说明不超过 100 字')
+    run(() => biz.post(`${P}/notices/${n.id}/status`, { status: 'restored', ...(note ? { note } : {}) }), '已标记为已恢复通水')
+      .then(x => x && st.reload())
+  }
+
+  return <>
+    <div className="biz-alert">发布停水与管网抢修公告，公众门户 /open 首页实时同步展示；现场抢修完成后可一键切换为「已恢复通水」。</div>
+    {st.error && !st.data && <div className="biz-alert biz-warn">当前未能加载停水抢修公告（{st.error}），您仍可尝试新建公告。</div>}
+    <Card flush title="停水抢修公告" ext={<>
+      <Select value={sf} onChange={setSf} options={[{ v: '', n: '全部状态' }, { v: 'ongoing', n: '进行中 / 抢修中' }, { v: 'restored', n: '已恢复通水' }]} />
+      <Search value={kw} onChange={setKw} placeholder="编号/标题/片区" />
+      <Btn sm onClick={st.reload}>刷新</Btn>
+      {editable && <Btn kind="pri" onClick={() => setAdding(true)}>+ 发布公告</Btn>}
+    </>}>
+      {st.loading && !st.data ? <Loading st={st} /> : <>
+        <Table rows={list.slice((page - 1) * 15, page * 15)} empty="暂无停水或抢修公告" columns={[
+          { k: 'code', t: '公告编号', w: 132, r: r => <span style={NUM_STYLE}>{r.code || '--'}</span> },
+          { k: 'title', t: '标题 / 类型', w: 230, r: r => {
+            const repair = isNoticeRepair(r)
+            return <>
+              <div style={{ fontWeight: 600 }}>{r.title}</div>
+              <div style={{ marginTop: 3 }}><Tag c={repair ? 'red' : 'orange'}>{repair ? '突发抢修' : '计划停水'}</Tag></div>
+            </>
+          } },
+          { k: 'areas', t: '影响片区', w: 190 },
+          { k: 'time', t: '起止 / 恢复时间', w: 220, r: r => <div style={{ fontSize: 12.5, ...NUM_STYLE }}>
+            <div>开始：{ts(r.startAt)}</div>
+            <div className="biz-muted">{isNoticeRestored(r) && r.actualEndAt ? `实复：${ts(r.actualEndAt)}` : `预计：${ts(r.estimatedEndAt)}`}</div>
+          </div> },
+          { k: 'waterGuarantee', t: '临时供水保障', w: 170, r: r => r.waterGuarantee || '--' },
+          { k: 'hotline', t: '服务热线', w: 112, r: r => <span style={NUM_STYLE}>{r.hotline || '--'}</span> },
+          { k: 'status', t: '状态', w: 108, r: r => {
+            if (isNoticeRestored(r)) return <Tag c="green" dot>已恢复通水</Tag>
+            return isNoticeRepair(r) ? <Tag c="red" dot>抢修中</Tag> : <Tag c="orange" dot>计划停水</Tag>
+          } },
+          ...(editable ? [{ k: 'op', t: '操作', w: 118, r: r => isNoticeRestored(r)
+            ? <span className="biz-muted" style={{ fontSize: 12 }}>已办结</span>
+            : <Btn sm kind="ok" disabled={busy} onClick={() => restore(r)}>恢复通水</Btn> }] : []),
+        ]} />
+        <Pager page={page} size={15} total={list.length} onChange={setPage} />
+      </>}
+    </Card>
+    {adding && <NoticeCreate onClose={() => setAdding(false)} onDone={() => { setAdding(false); st.reload(); toast.ok('停水抢修公告已发布') }} />}
+  </>
+}
+
+function NoticeCreate({ onClose, onDone }) {
+  const now = new Date()
+  const est = new Date(now.getTime() + 4 * 3600 * 1000)
+  const [v, setV] = useState({
+    title: '',
+    kind: 'repair',
+    areas: '',
+    startAt: localInput(now),
+    estimatedEndAt: localInput(est),
+    waterGuarantee: '已调派应急送水车至受影响小区主入口定点保障',
+    hotline: '96390',
+  })
+  const [run, busy] = useAct()
+  const b = k => ({ value: v[k], onChange: x => setV(o => ({ ...o, [k]: x })) })
+
+  const ok = () => {
+    const title = v.title.trim(), areas = v.areas.trim()
+    const waterGuarantee = v.waterGuarantee.trim(), hotline = v.hotline.trim()
+    const sAt = new Date(v.startAt), eAt = new Date(v.estimatedEndAt)
+    const msg = len(title) < 2 || len(title) > 60 ? '公告标题需 2–60 字'
+      : len(areas) < 2 || len(areas) > 120 ? '影响片区需 2–120 字'
+      : isNaN(sAt) || isNaN(eAt) ? '请填写有效的开始与预计恢复时间'
+      : eAt <= sAt ? '预计恢复时间须晚于开始时间'
+      : len(waterGuarantee) > 120 ? '供水保障措施不超过 120 字'
+      : len(hotline) > 32 ? '客服热线不超过 32 字' : ''
+    if (msg) return toast.err(msg)
+    run(() => biz.post(P + '/notices', {
+      title, kind: v.kind, areas, startAt: v.startAt, estimatedEndAt: v.estimatedEndAt, waterGuarantee, hotline,
+    })).then(x => x && onDone(x))
+  }
+
+  return <Modal title="发布停水 / 管网抢修公告" width={680} onClose={onClose} footer={<>
+    <Btn onClick={onClose}>取消</Btn>
+    <Btn kind="pri" disabled={busy} onClick={ok}>发布公告</Btn>
+  </>}>
+    <div className="biz-form">
+      <Field label="公告标题" req hint={`${len(v.title.trim())} / 60 字`}><Input {...b('title')} maxLength={64} placeholder="如：城南大道 DN400 主管突发爆管抢修停水" /></Field>
+      <Field label="公告类型" req><Select {...b('kind')} options={[{ v: 'repair', n: '突发抢修（红色标识）' }, { v: 'planned', n: '计划停水（橙色标识）' }]} /></Field>
+      <Field label="影响片区" req full hint={`${len(v.areas.trim())} / 120 字`}><Input {...b('areas')} maxLength={130} placeholder="如：碧水苑一期、二期及周边商铺" /></Field>
+      <Field label="开始时间" req><Input type="datetime-local" {...b('startAt')} /></Field>
+      <Field label="预计恢复时间" req><Input type="datetime-local" {...b('estimatedEndAt')} /></Field>
+      <Field label="临时供水保障措施" full hint={`${len(v.waterGuarantee.trim())} / 120 字`}><Input {...b('waterGuarantee')} maxLength={130} /></Field>
+      <Field label="服务热线" hint="如 96390 / 12345"><Input {...b('hotline')} maxLength={32} /></Field>
+    </div>
+  </Modal>
+}
+
 // ================================================================ 开放日
 const S_FILTERS = [['', '全部'], ['open', '报名中'], ['closed', '已截止'], ['done', '已结束'], ['cancelled', '已取消']]
 const B_FILTERS = [['pending', '待审核'], ['approved', '已通过'], ['rejected', '未通过'], ['', '全部']]
 const sessMatch = (s, f) => !f || (f === 'done' ? s.finished && s.status !== 'cancelled' : s.status === f && (f === 'cancelled' || !s.finished))
-const p2 = n => String(n).padStart(2, '0')
-const localInput = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`
 
 function Openday() {
   const { can } = useBiz()

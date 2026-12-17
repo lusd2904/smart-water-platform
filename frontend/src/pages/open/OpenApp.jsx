@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Routes, Route, NavLink, Link, Navigate, useLocation } from 'react-router-dom'
 import { Chart, fmt } from '../../components/ui'
 import { Icon } from '../../components/hud'
-import { oapi, useOpen, PHONE_RE, NAME_RE, PHONE4_RE, codeRe, len, tsFmt, weekday } from './api'
+import { oapi, useOpen, compressPhoto, PHONE_RE, NAME_RE, PHONE4_RE, codeRe, len, tsFmt, weekday } from './api'
 import heroArt from './assets/open-hero.jpg'
 import './open.css'
 import { DrinkingWaterReport, ServiceNoticeBoard, OpenDayGuide, SnapPhotoFields } from './pro/PublicBoards'
@@ -29,8 +29,8 @@ export default function OpenApp() {
   useEffect(() => { const t = document.title; document.title = '公众服务'; return () => { document.title = t } }, [])
   return <div className="open-app" ref={ref}>
     <header className="open-top"><div className="open-top-in">
-      <Link to="/open" className="open-logo"><OpenLogo /><span>苏水环境 · 污水处理公众服务</span></Link>
-      <span className="open-sub-badge">城镇污水处理信息公开与便民服务平台</span>
+      <Link to="/open" className="open-logo"><OpenLogo /><span>苏水环境 · 城乡供排水公众服务</span></Link>
+      <span className="open-sub-badge">供水水质、停水公告与排水便民服务平台</span>
       <nav className="open-nav">{NAV.map(([to, t, end]) => <NavLink key={to} to={to} end={!!end}>{t}</NavLink>)}</nav>
     </div></header>
     <main className="open-main">
@@ -399,17 +399,65 @@ function Complaint() {
   const cats = meta.data?.categories || []
   const [v, setV] = useState(EMPTY_C)
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [res, setRes] = useState(null)
+  const [receiptDlg, setReceiptDlg] = useState(null)
+  const [copied, setCopied] = useState(false)
   const [qCode, setQCode] = useState('')
   const [photoFiles, setPhotoFiles] = useState([])
   const set = (k, x) => setV(o => ({ ...o, [k]: x }))
-  const ok = () => {
+
+  const copyCode = async code => {
+    if (!code) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code)
+      } else {
+        const el = document.createElement('textarea')
+        el.value = code
+        el.style.position = 'fixed'
+        el.style.opacity = '0'
+        document.body.appendChild(el)
+        el.select()
+        document.execCommand('copy')
+        document.body.removeChild(el)
+      }
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      /* 剪贴板权限受限时静默忽略 */
+    }
+  }
+
+  const ok = async () => {
     const b = { category: v.category, location: v.location.trim(), content: v.content.trim(), name: v.name.trim(), phone: v.phone.trim() }
     const msg = !cats.some(c => c.name === b.category) ? '请选择问题类别' : len(b.location) < 2 || len(b.location) > 100 ? '问题位置需 2–100 字'
       : len(b.content) < 10 || len(b.content) > 500 ? '问题描述需 10–500 字' : b.name && !NAME_RE.test(b.name) ? '称呼需为 1–20 个汉字或字母'
       : !PHONE_RE.test(b.phone) ? '请填写正确的 11 位手机号' : ''
     if (msg) return setErr(msg)
-    setBusy(true); setErr('')
-    oapi.complain(b).then(r => { setRes(r); setV(EMPTY_C) }).catch(e => setErr(e.message)).finally(() => setBusy(false))
+    setBusy(true); setErr(''); setCopied(false)
+    try {
+      const r = await oapi.complain(b)
+      const phoneLast4 = b.phone.slice(-4)
+      let photoNote = null
+      if (photoFiles.length > 0) {
+        try {
+          const compressed = await Promise.all(photoFiles.slice(0, 3).map(f => compressPhoto(f)))
+          const photos = compressed.map(dataUrl => ({ dataUrl }))
+          await oapi.uploadComplaintPhotos(r.code, phoneLast4, photos)
+          photoNote = { ok: true, msg: `已随案上传 ${photos.length} 张压缩现场照片` }
+          setPhotoFiles([])
+        } catch (pe) {
+          photoNote = { ok: false, msg: `诉求已受理，但现场照片上传失败：${pe?.message || '请记下受理编号后联系客服补充'}` }
+        }
+      }
+      const receipt = { ...r, photoNote }
+      setRes(receipt)
+      setReceiptDlg(receipt)
+      setV(EMPTY_C)
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
   }
   const cur = cats.find(c => c.name === v.category)
   return <>
@@ -427,21 +475,25 @@ function Complaint() {
           <FR label="称呼" hint="可空"><input className="open-ipt" maxLength={20} placeholder="如：王先生" value={v.name} onChange={e => set('name', e.target.value)} /></FR>
           <FR label="手机号" req hint="用于回访与进度查询，不会对外公开"><input className="open-ipt open-num" maxLength={11} inputMode="numeric" value={v.phone} onChange={e => set('phone', e.target.value.replace(/\D/g, ''))} /></FR>
         </div>
-        <div className="open-actions"><button className="open-btn" disabled={busy || !cats.length} onClick={ok}>{busy ? '提交中…' : '提交'}</button>{err && <span className="open-err">{err}</span>}</div>
+        <div className="open-actions"><button className="open-btn" disabled={busy || !cats.length} onClick={ok}>{busy ? (photoFiles.length ? '提交并上传照片中…' : '提交中…') : '提交'}</button>{err && <span className="open-err">{err}</span>}</div>
         <div className="open-tip" style={{ marginTop: 8 }}>如遇人身安全或严重冒溢等紧急情况，请同时拨打 12345 热线。</div>
       </div>
       <div>
         {res ? <div className="open-receipt">
           <div className="t">提交成功，已受理</div>
           <div className="open-muted" style={{ fontSize: 13 }}>受理编号（请截图或记下，查询时需要）</div>
-          <div className="code open-num">{res.code}</div>
+          <div className="open-receipt-code-row">
+            <div className="code open-num">{res.code}</div>
+            <button type="button" className="open-btn ghost sm" onClick={() => copyCode(res.code)}>{copied ? '已复制 ✓' : '复制受理编号'}</button>
+          </div>
+          {res.photoNote && <div className={'open-note' + (res.photoNote.ok ? '' : ' warn')} style={{ margin: '8px 0 10px' }}>{res.photoNote.msg}</div>}
           <KV k="问题类别">{res.category}</KV>
           <KV k="当前状态"><Tag c={APPEAL_C[res.status]}>{res.statusName}</Tag></KV>
           <KV k="受理时间"><span className="open-num">{tsFmt(res.acceptedAt)}</span></KV>
           <KV k="承诺处置"><span className="open-num">{res.hours} 小时内（{tsFmt(res.deadlineAt)} 前）</span></KV>
           <div className="open-actions">
             <button className="open-btn ghost sm" onClick={() => { setQCode(res.code); document.getElementById('open-cq')?.scrollIntoView({ behavior: 'smooth' }) }}>查询处置进度</button>
-            <button className="open-btn ghost sm" onClick={() => setRes(null)}>继续反映</button>
+            <button className="open-btn ghost sm" onClick={() => { setRes(null); setReceiptDlg(null) }}>继续反映</button>
           </div>
         </div> : <div className="open-card">
           <div style={{ fontWeight: 600, marginBottom: 8 }}>办理时限</div>
@@ -450,6 +502,24 @@ function Complaint() {
         </div>}
       </div>
     </div>
+    {receiptDlg && <Dlg title="投诉受理成功" width={520} onClose={() => setReceiptDlg(null)}>
+      <div className="open-receipt" style={{ marginBottom: 12 }}>
+        <div className="t">您的诉求已正式受理</div>
+        <div className="open-muted" style={{ fontSize: 13 }}>请保存下方受理编号，凭编号与手机号后 4 位查询处置进度</div>
+        <div className="open-receipt-code-row">
+          <div className="code open-num">{receiptDlg.code}</div>
+          <button type="button" className="open-btn sm" onClick={() => copyCode(receiptDlg.code)}>{copied ? '已复制 ✓' : '复制受理编号'}</button>
+        </div>
+        {receiptDlg.photoNote && <div className={'open-note' + (receiptDlg.photoNote.ok ? '' : ' warn')} style={{ margin: '8px 0 10px' }}>{receiptDlg.photoNote.msg}</div>}
+        <KV k="问题类别">{receiptDlg.category}</KV>
+        <KV k="受理时间"><span className="open-num">{tsFmt(receiptDlg.acceptedAt)}</span></KV>
+        <KV k="承诺处置"><span className="open-num">{receiptDlg.hours} 小时内（{tsFmt(receiptDlg.deadlineAt)} 前）</span></KV>
+      </div>
+      <div className="open-actions" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+        <button type="button" className="open-btn ghost sm" onClick={() => { setQCode(receiptDlg.code); setReceiptDlg(null); document.getElementById('open-cq')?.scrollIntoView({ behavior: 'smooth' }) }}>查询处置进度</button>
+        <button type="button" className="open-btn sm" onClick={() => setReceiptDlg(null)}>我知道了</button>
+      </div>
+    </Dlg>}
 
     <section className="open-sec" id="open-cq">
       <div className="open-sec-h"><h2>进度查询</h2><span className="open-muted" style={{ fontSize: 13 }}>凭受理编号与手机号后 4 位查询</span></div>

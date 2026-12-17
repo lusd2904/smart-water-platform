@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 
 const BASE = '/api/open'
 
-async function req(path, { method = 'GET', params, body } = {}) {
+async function req(path, { method = 'GET', params, body, allow404 = false } = {}) {
   const qs = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString() : ''
   let r
   try {
@@ -15,6 +15,7 @@ async function req(path, { method = 'GET', params, body } = {}) {
   } catch {
     throw new Error('网络异常，请检查网络后重试')
   }
+  if (r.status === 404 && allow404) return null
   let j = null
   try { j = await r.json() } catch { /* 非 JSON 响应 */ }
   if (r.status === 429) {
@@ -31,13 +32,81 @@ export const oapi = {
   overview: () => req('/overview'),
   quality: () => req('/quality'),
   trend: (plantId, code) => req(`/quality/${encodeURIComponent(plantId)}/trend`, { params: { code } }),
+  drinkingWater: () => req('/drinking-water', { allow404: true }).then(d => d || { period: '', standard: 'GB 5749-2022', list: [], updatedAt: null }),
+  notices: () => req('/notices', { allow404: true }).then(d => d || { list: [], counts: {} }),
   sessions: () => req('/sessions'),
   book: body => req('/bookings', { method: 'POST', body }),
   bookQuery: (code, phone4) => req('/bookings/query', { params: { code, phone4 } }),
   complain: body => req('/complaints', { method: 'POST', body }),
+  uploadComplaintPhotos: (code, phoneLast4, photos) => req(`/complaints/${encodeURIComponent(code)}/photos`, {
+    method: 'POST',
+    body: { phoneLast4, photos: (photos || []).slice(0, 3).map(p => (typeof p === 'string' ? { dataUrl: p } : { dataUrl: p.dataUrl })) },
+  }),
   complainQuery: (code, phone4) => req('/complaints/query', { params: { code, phone4 } }),
   science: category => req('/science', { params: { category } }),
   scienceOne: id => req(`/science/${encodeURIComponent(id)}`),
+}
+
+// 估算 DataURL 字节数
+function dataUrlBytes(dataUrl) {
+  const idx = dataUrl.indexOf(',')
+  const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl
+  const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0
+  return Math.max(0, Math.floor(b64.length * 3 / 4) - pad)
+}
+
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img) }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片解码失败，请更换有效图片')) }
+    img.src = url
+  })
+}
+
+function renderJpeg(img, w, h, quality) {
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('浏览器不支持图片压缩处理')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, w, h)
+  ctx.drawImage(img, 0, 0, w, h)
+  return canvas.toDataURL('image/jpeg', quality)
+}
+
+// 将图片 File 压缩至长边 <= 960px、JPEG quality=0.76（必要时降档至 <= 180KB），输出 dataUrl
+export async function compressPhoto(file, { maxSide = 960, quality = 0.76, maxBytes = 180 * 1024 } = {}) {
+  if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) {
+    throw new Error('仅支持压缩图片文件')
+  }
+  const img = await loadImageFile(file)
+  const srcW = img.naturalWidth || img.width || 1
+  const srcH = img.naturalHeight || img.height || 1
+  const initScale = Math.min(1, maxSide / Math.max(srcW, srcH))
+  let w = Math.max(1, Math.round(srcW * initScale))
+  let h = Math.max(1, Math.round(srcH * initScale))
+
+  let dataUrl = renderJpeg(img, w, h, quality)
+  if (dataUrlBytes(dataUrl) <= maxBytes) return dataUrl
+
+  const qualities = [0.66, 0.56, 0.46, 0.36].filter(q => q < quality)
+  for (const q of qualities) {
+    dataUrl = renderJpeg(img, w, h, q)
+    if (dataUrlBytes(dataUrl) <= maxBytes) return dataUrl
+  }
+
+  for (let step = 0; step < 4 && Math.max(w, h) > 320; step++) {
+    w = Math.max(1, Math.round(w * 0.8))
+    h = Math.max(1, Math.round(h * 0.8))
+    for (const q of [0.56, 0.42]) {
+      dataUrl = renderJpeg(img, w, h, q)
+      if (dataUrlBytes(dataUrl) <= maxBytes) return dataUrl
+    }
+  }
+  return dataUrl
 }
 
 export function useOpen(fn, deps = []) {
