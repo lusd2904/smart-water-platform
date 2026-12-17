@@ -9,7 +9,7 @@ const EV_ST = { discovered: ['red', '已发现'], dispatched: ['orange', '已派
 const DEP_ST = { 抽排中: 'red', 已到岗: 'green', 赴援中: 'amber', 待命: 'gray' }
 
 // 积水点关联窨井 72h 对比曲线（X36）
-export function WaterlogManholePanel({ selPt, mhSeries, depthOf, mode = 'now', observedAt, onOpenVideo, onClose }) {
+export function WaterlogManholePanel({ selPt, mhSeries, depthOf, mode = 'now', observedAt, jointPoint, deployItems, onOpenVideo, onClose }) {
   const opt = useMemo(() => {
     const ser = mhSeries?.series
     if (!ser?.length) return null
@@ -29,6 +29,18 @@ export function WaterlogManholePanel({ selPt, mhSeries, depthOf, mode = 'now', o
   const d = depthOf[selPt.id] ?? selPt.depthCm ?? 0
   const source = mode === 'now' ? pointSourceMeta(selPt) : { label: mode === 'replay' ? '演示回放' : '演示推演', hud: 'purple' }
   const live = mode === 'now' && isFreshIot(selPt)
+  const backwaterSummary = jointPoint
+    ? (!jointPoint.linked
+        ? (jointPoint.linkNote || '未关联外江测站')
+        : jointPoint.backed || jointPoint.startStatus === 'already'
+          ? `已顶托（余量 ${jointPoint.marginM == null ? '--' : fmt(jointPoint.marginM, 2)}m）`
+          : jointPoint.startStatus === 'forecast' && jointPoint.startAt
+            ? `预计 ${tsLabel(jointPoint.startAt)} 顶托（余量 ${jointPoint.marginM == null ? '--' : fmt(jointPoint.marginM, 2)}m）`
+            : `未顶托（余量 ${jointPoint.marginM == null ? '--' : fmt(jointPoint.marginM, 2)}m）`)
+    : null
+  const deploySummary = deployItems?.length
+    ? deployItems.map(x => `${x.resourceName}（${x.status}${x.source === 'demo' ? '·演示热备' : ''}）`).join('、')
+    : null
   return <div style={{ flex: 'none', marginBottom: 8, paddingBottom: 8, borderBottom: '1px solid var(--hud-border)' }}>
     <div className='drh-pop-h' style={{ marginBottom: 4 }}>
       <span>{selPt.name} <HudTag c={source.hud}>{source.label}{mode === 'now' && selPt.freshnessMinutes != null ? ` · ${selPt.freshnessMinutes} 分钟前` : ''}</HudTag> <HudTag c={selPt.policyStatus === '已完成' ? 'green' : 'amber'}>{selPt.policyStatus || '一点一策'}</HudTag></span>
@@ -46,7 +58,12 @@ export function WaterlogManholePanel({ selPt, mhSeries, depthOf, mode = 'now', o
       { k: '关联窨井', v: selPt.manhole?.levelM, unit: `m/${fmt(selPt.manhole?.limitM, 1)}`, n: 2, color: live && selPt.manhole?.over ? 'var(--hud-danger)' : undefined },
       { k: '外江停排水位', v: selPt.stopDrainLevelM, unit: 'm', n: 2 },
     ]} />
-    <div className='drh-hint'>观测时刻：{mode === 'now' ? selPt.observedAt ? new Date(selPt.observedAt).toLocaleString('zh-CN') : '无观测记录' : observedAt ? tsLabel(observedAt) : '情景模拟'}{!live ? ' · 不计实时预警' : ''}</div>
+    <div className='drh-hint num'>观测时刻：{mode === 'now' ? selPt.observedAt ? new Date(selPt.observedAt).toLocaleString('zh-CN') : '无观测记录' : observedAt ? tsLabel(observedAt) : '情景模拟'}{!live ? ' · 不计实时预警' : ''}</div>
+    {(backwaterSummary || deploySummary) && <div className='drh-hint num' style={{ marginTop: 3 }}>
+      {backwaterSummary ? `外河顶托：${backwaterSummary}` : ''}
+      {backwaterSummary && deploySummary ? ' · ' : ''}
+      {deploySummary ? `责任抢险：${deploySummary}` : ''}
+    </div>}
     {selPt.onePointPolicy && <div className='drh-hint' style={{ marginTop: 4 }}>一点一策：{selPt.onePointPolicy}（受纳：{selPt.river || '--'}）</div>}
     {mhSeries?.note && <CaliberNote text={mhSeries.note} style={{ marginTop: 4 }} />}
     {opt && <HudChart option={opt} height={115} />}
