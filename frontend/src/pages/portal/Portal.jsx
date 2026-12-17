@@ -3,11 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useApp } from '../../ctx'
 import { api, http } from '../../api'
 import { Icon, HudDropdown } from '../../components/hud'
-import CockpitCommandModal from '../../components/hud/CockpitCommandModal'
 import { LAST_COCKPIT_KEY } from '../../components/Layout'
 import { groupNav } from '../../navGroups'
 import { cockpitIcon, picIcon } from './iconMap'
-import { WaterChainBar } from '../../components/waterchain'
 import coreArt from './assets/portal-core.jpg'
 import './portal.css'
 
@@ -69,7 +67,7 @@ function UserMenu({ me, go }) {
   </div>
 }
 
-function Header({ groups, cur, onTab, cmdOpen, onOpenCmd }) {
+function Header({ groups, cur, onTab }) {
   const { me, flat, org, setOrgId, ver } = useApp()
   const go = useNavigate()
   const [todo, setTodo] = useState(0)
@@ -89,16 +87,6 @@ function Header({ groups, cur, onTab, cmdOpen, onOpenCmd }) {
       </button>)}
     </nav>
     <div className="pt-right">
-      <button type="button" className={'hud-pill hud-cmd-trigger pt-cmd-btn' + (cmdOpen ? ' active' : '')}
-        onClick={onOpenCmd} aria-expanded={cmdOpen} aria-haspopup="dialog"
-        aria-keyshortcuts="Meta+k Control+k Alt+k"
-        title="全局指挥快搜（⌘K / Ctrl+K / Alt+K）">
-        <Icon n="search" s={14} /><span>全局指挥快搜</span><kbd className="hud-cmd-kbd">⌘K</kbd>
-      </button>
-      <button type="button" className="hud-pill pt-open-btn" onClick={() => go('/open')}
-        title="进入免登录市民公众门户（/open）：出水水质公开、开放日预约、投诉建议">
-        <Icon n="eye" s={14} c="#6ee7b7" /><span>市民公众门户</span>
-      </button>
       <HudDropdown value={org?.id ?? ''} items={orgItems} onChange={k => setOrgId(String(k))}
         icon="building" align="right" menuWidth={260} title="切换组织视角" label={org?.name} />
       <button className="hud-pill ai-btn" onClick={() => go('/ai/assistant')}><Icon n="spark" s={15} c="#7dd3fc" /><span>AI 助手</span></button>
@@ -121,24 +109,6 @@ export default function Portal() {
   const go = useNavigate()
   const [sp, setSp] = useSearchParams()
   const [plants, setPlants] = useState(null)
-  const [cmdOpen, setCmdOpen] = useState(false)
-
-  // 门户全局指挥快搜快捷键（监听 window，兼容真实按键与合成 KeyboardEvent）
-  useEffect(() => {
-    const onKeyDown = e => {
-      if (e.defaultPrevented || e.isComposing || e.repeat) return
-      if (e.key?.toLowerCase() !== 'k') return
-      if (!e.metaKey && !e.ctrlKey && !e.altKey) return
-      const target = e.target
-      const typing = target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '')
-      const inCmdModal = Boolean(target?.closest?.('.hud-cmd-dialog'))
-      if (typing && !inCmdModal) return
-      e.preventDefault()
-      setCmdOpen(v => !v)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
 
   useEffect(() => {
     let alive = true
@@ -187,10 +157,9 @@ export default function Portal() {
 
   return <div className="pt">
     <div className="pt-bg" />
-    <Header groups={groups} cur={cur} onTab={onTab} cmdOpen={cmdOpen} onOpenCmd={() => setCmdOpen(v => !v)} />
+    <Header groups={groups} cur={cur} onTab={onTab} />
 
     {isCockpit ? <>
-      <WaterChainBar variant="drawer" />
       {lastLabel && <button className="pt-resume" onClick={() => go(last)} title={last}>
         <Icon n="clock" s={15} c="#7dd3fc" /><span>继续上次驾驶舱</span><b>{lastLabel}</b><Icon n="arrowRight" s={15} />
       </button>}
@@ -224,38 +193,6 @@ export default function Portal() {
 
       <div className="pt-core-label"><b>数据与 AI 孪生引擎</b><span>DATA · TWIN · AI ENGINE</span></div>
     </> : <Panel g={cur} go={go} />}
-
-    <div className="pt-guide" role="region" aria-label="快捷导航与快捷键提示">
-      <button type="button" className="pt-guide-chip is-cmd" onClick={() => setCmdOpen(true)}
-        title="打开全局指挥快搜面板（⌘K / Ctrl+K / Alt+K）">
-        <Icon n="search" s={12} c="#7dd3fc" />
-        <kbd className="hud-cmd-kbd">⌘K</kbd>
-        <span>全局指挥快搜 · 跨屏秒级直达</span>
-      </button>
-      <span className="pt-guide-sep" aria-hidden="true" />
-      <span className="pt-guide-item" title="进入驾驶舱大屏后，按 / 或 Ctrl+K 唤起底部 AI 副驾驶提问条">
-        <kbd className="hud-cmd-kbd">/</kbd>
-        <span>大屏内呼出 AI 副驾驶</span>
-      </span>
-      <span className="pt-guide-sep" aria-hidden="true" />
-      <span className="pt-guide-item">
-        <kbd className="hud-cmd-kbd">Esc</kbd>
-        <span>关闭弹窗 / 抽屉</span>
-      </span>
-      <span className="pt-guide-sep" aria-hidden="true" />
-      <button type="button" className="pt-guide-chip" onClick={() => go('/cockpit/crossdomain')}
-        title="直达跨域一张图联合态势大屏">
-        <Icon n="map" s={12} c="#5eead4" />
-        <span>跨域一张图</span>
-      </button>
-      <button type="button" className="pt-guide-chip" onClick={() => go('/open')}
-        title="进入免登录市民公众门户（/open）">
-        <Icon n="eye" s={12} c="#6ee7b7" />
-        <span>市民公众门户 (/open)</span>
-      </button>
-    </div>
-
-    <CockpitCommandModal open={cmdOpen} onClose={() => setCmdOpen(false)} />
   </div>
 }
 
