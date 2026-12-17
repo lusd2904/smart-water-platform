@@ -95,6 +95,9 @@ func main() {
 		if err := handler.PolishBizWorkDemoData(g); err != nil {
 			log.Printf("业务工作台演示台账校准失败: %v", err)
 		}
+		if err := handler.PolishDemoRoleAccounts(g); err != nil {
+			log.Printf("演示角色账号口令校准失败: %v", err)
+		}
 	}
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {
