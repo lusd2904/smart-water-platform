@@ -6,11 +6,11 @@ import { http } from '../../../api'
 import { cleaningState, decodePumpQh, fitPumpCurve, normalizePumpQh, pumpInput } from './engineering'
 import './professional.css'
 
-export function CleaningCountdown({ tank, station }) {
+export function CleaningCountdown({ tank, station, className = '' }) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 60000); return () => window.clearInterval(timer) }, [])
   const state = cleaningState(tank, station, now)
-  return <div className={'sup-pro-clean ' + state.level} role="status">
+  return <div className={'sup-pro-clean ' + state.level + (className ? ' ' + className : '')} role="status">
     <div><b>水箱清洗周期</b><span>{station?.name || '请选择泵房'} · {state.cycle > 0 ? state.cycle + '天周期' : '周期待核验'}</span></div>
     <strong>{state.remaining == null ? '待接入' : state.remaining < 0 ? '逾期 ' + Math.abs(state.remaining) + ' 天' : state.remaining === 0 ? '今日到期' : '剩余 ' + state.remaining + ' 天'}</strong>
     <small>{state.due ? '下次清洗 ' + state.due : '暂无有效清洗日期'}{state.level === 'warn' || state.level === 'danger' ? ' · 请安排清洗与复测' : ''}</small>
@@ -40,8 +40,17 @@ export default function PumpDiagnostics({ station, tank }) {
   const input = pumpInput(station, tank, flow, reference)
   const curve = current.state === 'ready' ? current.curve : current.state === 'estimated' ? fitPumpCurve(input) : null
   const online = station?.status === 'running'
-  const point = online ? curve?.operating : null
+  const telemetryPoint = input.q > 0 && input.h > 0 ? [input.q, input.h] : null
+  const point = online ? (curve?.operating || telemetryPoint) : null
   const inside = point && curve?.zone ? point[0] >= curve.zone.qMin && point[0] <= curve.zone.qMax : null
+  const signal = value => {
+    if (value == null || /^(unknown|offline|unavailable|未接入|未知|离线)$/i.test(String(value).trim())) return { text: '未知', state: 'unknown' }
+    const alarm = value === true || value === 1 || /^(true|1|open|alarm|告警|开启|异常)$/i.test(String(value).trim())
+    return { text: alarm ? '告警' : '正常', state: alarm ? 'alarm' : 'ok' }
+  }
+  const security = [
+    ['门禁', signal(station?.door)], ['水浸', signal(station?.flood)], ['烟感', signal(station?.smoke)],
+  ]
   const option = useMemo(() => {
     if (!curve) return null
     const maxH = Math.max(...curve.points.map(p => p[1]), point?.[1] || 0) * 1.18
@@ -51,8 +60,8 @@ export default function PumpDiagnostics({ station, tank }) {
       legend: { top: 0, left: 'center', textStyle: { color: '#9cbbd7', fontSize: 10 }, data: ['Q-H 特性', '工况点'] },
       tooltip: { trigger: 'axis' }, xAxis: { type: 'value', name: 'Q · m³/h', nameLocation: 'middle', nameGap: 21, min: 0 }, yAxis: { type: 'value', name: 'H · m', min: 0, max: maxH },
       series: [
-        ...(zone ? [{ type: 'line', name: '高效工况参考区', silent: true, data: [[zone.qMin, maxH], [zone.qMax, maxH]], symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: 'rgba(45,212,191,.13)' }, tooltip: { show: false } }] : []),
         { name: 'Q-H 特性', type: 'line', data: curve.points, symbol: 'none', smooth: false, lineStyle: { width: 2.5, color: '#38bdf8', type: curve.estimated ? 'dashed' : 'solid' },
+          markArea: zone ? { silent: true, itemStyle: { color: 'rgba(45,212,191,.14)', borderColor: 'rgba(45,212,191,.35)' }, data: [[{ xAxis: zone.qMin }, { xAxis: zone.qMax }]] } : undefined,
           markLine: zone ? { symbol: 'none', label: { show: false }, lineStyle: { color: '#2dd4bf', type: 'dashed' }, data: [{ xAxis: zone.qMin }, { xAxis: zone.qMax }] } : undefined },
         { name: '工况点', type: 'line', data: point ? [point] : [], symbol: 'circle', symbolSize: 12, itemStyle: { color: inside === false ? '#f87171' : '#fbbf24', borderColor: '#fff', borderWidth: 1.5 } },
       ],
@@ -60,7 +69,12 @@ export default function PumpDiagnostics({ station, tank }) {
   }, [curve, point?.[0], point?.[1], inside])
   return <div className="sup-pro sup-pro-pump">
     <div className="sup-pro-heading"><b>水泵 Q-H · 高效工况诊断</b><span className={'sup-pro-badge ' + (curve?.estimated ? 'warn' : '')}>{current.state === 'estimated' ? '水力推算' : current.state === 'ready' ? '接口特性曲线' : '特性曲线'}</span></div>
-    {!station ? <div className="sup-pro-empty">请选择二供泵房</div> : current.state === 'loading' || current.state === 'idle' ? <div className="sup-pro-empty">读取泵组特性曲线…</div> : current.state === 'error' ? <div className="sup-pro-empty">{current.error}<button className="hud-btn sm" onClick={() => setVersion(v => v + 1)}>重试</button></div> : <>
+    {!station ? <div className="sup-pro-empty">请选择二供泵房</div> : <div className="sup-pro-micro" aria-label="泵房四遥微状态">
+      <span>进水压 <b>{fmt(station.inP, 3)} MPa</b></span><span>出水压 <b>{fmt(station.outP, 3)} MPa</b></span>
+      <span>运行泵 <b>{tank?.pumpsRunning ?? station.pumpsOn ?? '--'}/{tank?.pumpsTotal ?? '--'} 台</b></span>
+      {security.map(([name, item]) => <span key={name} className={item.state}>{name} <b>{item.text}</b></span>)}
+    </div>}
+    {station && (current.state === 'loading' || current.state === 'idle') ? <div className="sup-pro-empty">读取泵组特性曲线…</div> : station && current.state === 'error' ? <div className="sup-pro-empty">{current.error}<button className="hud-btn sm" onClick={() => setVersion(v => v + 1)}>重试</button></div> : station && <>
       {current.state === 'estimated' && <div className="sup-pro-inputs">
         <label>现场 Q <input aria-label="现场泵组流量" type="number" min="0.1" step="0.1" placeholder={fmt(input.q, 1)} value={flow} onChange={e => setFlow(e.target.value)} /> m³/h</label>
         <label>参考 Q* <input aria-label="参考最佳工况流量" type="number" min="0.1" step="0.1" placeholder={fmt(input.referenceQ, 1)} value={reference} onChange={e => setReference(e.target.value)} /> m³/h</label>

@@ -183,7 +183,11 @@ export default function Secondary() {
     title: `${t.name} · 容积 ${fmt(t.tankM3, 0)} m³ · Cl ${t29supfReadingText(t.readings?.cl, 2, 'mg/L')} · 浊 ${t29supfReadingText(t.readings?.turb, 2, 'NTU')}`,
     time: t.remainDays == null ? '缺测（未接入清洗日期）' : t.remainDays < 0 ? `超${Math.abs(t.remainDays)}天` : `余${t.remainDays}天`,
   }))
-  const kwhRank = tanks.filter(t => t.kwhPerM3 != null && t.energyMeta?.source === 'measured').sort((a, b) => b.kwhPerM3 - a.kwhPerM3).slice(0, 8).map(t => ({ id: t.id, name: t.name, v: t.kwhPerM3, c: t.kwhPerM3 > 0.24 ? 'warn' : 'ok' }))
+  const groupKwhAvg = tkKpi.avgKwhPerM3
+  const kwhRank = tanks.filter(t => t.kwhPerM3 != null && t.energyMeta?.source === 'measured').sort((a, b) => b.kwhPerM3 - a.kwhPerM3).slice(0, 8).map(t => {
+    const delta = groupKwhAvg == null ? null : t.kwhPerM3 - groupKwhAvg
+    return { id: t.id, name: `${t.name}${delta == null ? '' : ` · ${delta >= 0 ? '+' : ''}${fmt(delta, 3)} 对均值`}`, v: t.kwhPerM3, c: t.kwhPerM3 > 0.24 ? 'warn' : 'ok' }
+  })
 
   const grp = d?.groupBy || '下级单位'
   const oc = k.online != null ? supRateColor(k.online) : undefined
@@ -203,15 +207,15 @@ export default function Secondary() {
   </HudKpis>
 
   const left = <>
-    <CleaningCountdown station={cur} tank={curTank} />
     <HudPanel title={ltab === 'clean' ? '水箱清洗到期与水质(S07)' : ltab === 'unit' ? `按${grp}运行状态` : '加压模式构成'} icon="drop"
       ext={<><SupSeg value={ltab} onChange={setLtab} options={[['clean', '水箱清洗'], ['unit', '运行分布'], ['mode', '模式']]} /><SupRole perm={perm} /></>} flex={1.25}>
+      {ltab === 'clean' && <CleaningCountdown station={cur} tank={curTank} className="sup-pro-clean-panel" />}
       {ltab === 'clean' && <HudAlertList items={cleanItems} empty="暂无水箱台账" onItem={a => pick(a.id)} />}
       {ltab === 'unit' && (unitO ? <Chart option={unitO} /> : loading(ov))}
       {ltab === 'mode' && (modeO ? <Chart option={modeO} /> : loading(ov))}
     </HudPanel>
     <HudPanel title="二供同日计量吨水电耗排行(S14)" icon="zap" flex={0.9}>
-      <HudRankBar items={kwhRank} unit="kWh/m³" n={3} avg onItem={x => pick(x.id)} empty="暂无电耗数据" />
+      <HudRankBar items={kwhRank} unit="kWh/m³" n={3} avg={groupKwhAvg} onItem={x => pick(x.id)} empty="暂无电耗数据" />
     </HudPanel>
   </>
 
@@ -253,7 +257,7 @@ export default function Secondary() {
           <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {switchBtn}
-              <T29supfMeta data={d} /><T29supfMeta data={td} />
+              <T29supfMeta data={d} />
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <P5BPanel domain="supply" topic="secondary" title="二供安防 · 门禁 / 水浸 / 烟感" compact />
