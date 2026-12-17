@@ -184,19 +184,66 @@ function Daily() {
 }
 
 const dailyNums = [['inflow', '处理水量', 'm³'], ['power', '电耗', 'kWh'], ['pac', 'PAC 投加量', 'kg'], ['carbon', '碳源投加量', 'kg'], ['sludge', '脱水污泥', 't']]
+const LAB_CONC_PAIRS = [['cod_in', 'cod_out', 'COD'], ['nh3_in', 'nh3_out', '氨氮'], ['tn_in', 'tn_out', '总氮'], ['tp_in', 'tp_out', '总磷']]
+
+function buildPhysicsWarnings({ inflow, power, lab, onlineValues, day }) {
+  const warnings = []
+  const inflowVal = finiteValue(inflow)
+  const powerVal = finiteValue(power)
+  if (inflowVal > 0 && powerVal != null) {
+    const kwh = powerVal / inflowVal
+    if (kwh < 0.12 || kwh > 0.60) {
+      warnings.push(`折算吨水电耗为 ${kwh.toFixed(3)} kWh/m³（${kwh < 0.12 ? '低于 0.12' : '高于 0.60'} kWh/m³ 常规区间），请核对电表与进水量计量读数。`)
+    }
+  }
+  const meterInflow = finiteValue(lab?.inflow) ?? finiteValue(onlineValues?.inflow)
+  if (meterInflow > 0 && inflowVal != null) {
+    const ratio = inflowVal / meterInflow
+    if (ratio > 1.15 || ratio < 0.75) {
+      warnings.push(`水量平衡提醒：填报处理水量（${fmtN(inflowVal, 0)} m³）为进水量（${fmtN(meterInflow, 0)} m³）的 ${(ratio * 100).toFixed(1)}%（${ratio > 1.15 ? '超出 115%' : '低于 75%'}），请核对水量平衡与计量表读数${day === today() ? '（今日在线水量仅统计至当前时刻）' : ''}。`)
+    }
+  }
+  for (const [inK, outK, label] of LAB_CONC_PAIRS) {
+    const inV = finiteValue(lab?.[inK]) ?? finiteValue(onlineValues?.[inK])
+    const outV = finiteValue(lab?.[outK]) ?? finiteValue(onlineValues?.[outK])
+    if (inV != null && outV != null && outV > inV) {
+      warnings.push(`出水浓度不得高于进水：${label}出水（${fmtN(outV, 2)} mg/L）大于进水（${fmtN(inV, 2)} mg/L），请复核化验或在线监测数据。`)
+    }
+  }
+  return warnings
+}
+
 function DailyFill({ onChanged }) {
   const go = useNavigate()
   const plants = usePlants()
   const [plantId, day, setQs] = usePlantDay(plants)
   const st = useLoad(() => plantId ? biz.get('/report/daily', { plantId, day }) : Promise.resolve(null), [plantId, day])
+  const online = useLoad(async () => {
+    if (!plantId || !day) return null
+    const tr = { start: `${day}T00:00:00+08:00`, end: `${day}T23:59:59+08:00` }
+    const groups = [['inflow', 'power', 'cod_in', 'cod_out', 'nh3_in', 'nh3_out'], ['tn_in', 'tn_out', 'tp_in', 'tp_out']]
+    const results = await Promise.all(groups.map(metrics => api.metricQuery({
+      metrics, plantIds: [Number(plantId)], groupBy: 'none', timeRange: tr,
+    })))
+    return { plantId, day, values: Object.assign({}, ...results.map(x => x.rows?.[0] || {})) }
+  }, [plantId, day])
   const [f, setF] = useState({})
   const [run, busy] = useAct()
   const d = String(st.data?.report?.plantId) === String(plantId) && st.data?.report?.day === day ? st.data : null, r = d?.report
+  const onlineValues = !online.loading && !online.error && online.data?.plantId === plantId && online.data?.day === day ? online.data.values : {}
   useEffect(() => {
     if (!r) return
     const x = {}; dailyNums.forEach(([k]) => { x[k] = r.id ? String(r[k] ?? '') : '' })
     ;['runNote', 'equipNote', 'remark'].forEach(k => { x[k] = r[k] || '' }); setF(x)
   }, [r])
+  const inflowVal = finiteValue(f.inflow), powerVal = finiteValue(f.power)
+  const pacVal = finiteValue(f.pac), carbonVal = finiteValue(f.carbon)
+  const unitPower = inflowVal > 0 && powerVal != null ? powerVal / inflowVal : null
+  const unitDrug = inflowVal > 0 && pacVal != null && carbonVal != null ? (pacVal + carbonVal) * 1000 / inflowVal : null
+  const load = inflowVal > 0 && d?.capacity ? inflowVal / (d.capacity * 10000) * 100 : null
+  const physicsWarnings = useMemo(() => d ? buildPhysicsWarnings({
+    inflow: f.inflow, power: f.power, lab: d.lab, onlineValues, day,
+  }) : [], [d, f.inflow, f.power, onlineValues, day])
   if (!plants.length) return <div className="biz-alert biz-warn">当前组织下没有厂站。</div>
   const save = (action, trend = false) => {
     const body = { plantId: Number(plantId), day, action, runNote: f.runNote, equipNote: f.equipNote, remark: f.remark }
@@ -213,17 +260,32 @@ function DailyFill({ onChanged }) {
     if (op == null) return
     run(() => biz.post(`/report/daily/${r.id}/approve`, { pass, opinion: op }), pass ? '审核通过' : '已退回').then(x => { if (x) { st.reload(); onChanged() } })
   }
-  const inflow = Number(f.inflow) || 0
-  const load = inflow > 0 && d?.capacity ? inflow / (d.capacity * 10000) * 100 : null
+  const exportDailyFill = () => {
+    if (!r) return
+    exportCsv(
+      `运行日报_${r.plantName || plantId}_${day}.csv`,
+      ['厂站', '日期', '状态', '项目', '单位', '填报/核验值'],
+      [
+        ...dailyNums.map(([k, n, u]) => [r.plantName || '', day, r.statusName || '', n, u, f[k] ?? '']),
+        [r.plantName || '', day, r.statusName || '', '折算吨水电耗', 'kWh/m³', unitPower != null ? unitPower.toFixed(3) : ''],
+        [r.plantName || '', day, r.statusName || '', '折算吨水药耗', 'g/m³', unitDrug != null ? unitDrug.toFixed(1) : ''],
+        [r.plantName || '', day, r.statusName || '', '设计负荷率', '%', load != null ? load.toFixed(1) : ''],
+        ...Object.entries(d?.lab || {}).map(([k, v]) => [r.plantName || '', day, r.statusName || '', `当日化验(${k})`, '', v ?? '']),
+        [r.plantName || '', day, r.statusName || '', '运行情况', '-', f.runNote || ''],
+        [r.plantName || '', day, r.statusName || '', '设备情况', '-', f.equipNote || ''],
+        [r.plantName || '', day, r.statusName || '', '备注', '-', f.remark || ''],
+      ]
+    )
+  }
   return <>
     <ReportPrintStyle />
     {r && <div className="biz-print-only">
       <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>水务生产运行日报（{r.plantName} · {day}）</h2>
-      <div style={{ fontSize: 12, color: '#475569' }}>状态：{r.statusName} · 填报人：{r.submitter || '--'} · 审核人：{r.approver || '--'}</div>
+      <div style={{ fontSize: 12, color: '#475569' }}>状态：{r.statusName} · 设计规模：{d?.capacity ?? '--'} 万m³/d · 填报人：{r.submitter || '--'} · 审核人：{r.approver || '--'} · 打印时间：{fmtT(new Date())}</div>
     </div>}
     <PlantDayBar plants={plants} plantId={plantId} day={day} setQs={setQs}>
       <QualityLinks plantId={plantId} day={day} both />
-      {d && <Btn sm onClick={() => window.print()}>打印日报</Btn>}
+      {d && <><Btn sm icon="file" onClick={exportDailyFill}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印报表</Btn></>}
       {d?.editable && <><Btn disabled={busy} onClick={() => save('save')}>保存草稿</Btn><Btn disabled={busy} onClick={() => save('submit', true)}>提交并核查趋势</Btn><Btn kind="pri" disabled={busy} onClick={() => save('submit')}>提交审核</Btn></>}
       {d?.approvable && <><Btn kind="danger" disabled={busy} onClick={() => approve(false)}>退回</Btn><Btn kind="ok" disabled={busy} onClick={() => approve(true)}>审核通过</Btn></>}
     </PlantDayBar>
@@ -232,6 +294,12 @@ function DailyFill({ onChanged }) {
         {r.status === 'rejected' && r.opinion && <div className="biz-alert biz-err">退回意见：{r.opinion}（{r.approver}）</div>}
         {r.status === 'approved' && <div className="biz-alert">已由 {r.approver} 于 {fmtT(r.approvedAt)} 审核通过{r.opinion ? '：' + r.opinion : ''}</div>}
         {!d.editable && r.status !== 'approved' && r.status !== 'rejected' && r.status !== 'submitted' && <div className="biz-alert biz-warn">当前角色无日报填报权限，只能查看。</div>}
+        {physicsWarnings.length > 0 && <div className="biz-alert biz-warn" role="status" aria-live="polite" style={{ borderLeft: '4px solid #f59e0b' }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>水务物理守恒合理性软提示（仅提示复核，不阻塞正常提交）</div>
+          <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.65 }}>
+            {physicsWarnings.map((w, idx) => <li key={idx}>{w}</li>)}
+          </ul>
+        </div>}
         <div className="biz-form biz-three">
           {dailyNums.map(([k, n, u]) => <Field key={k} label={`${n}（${u}）`} req={k === 'inflow'}>
             <Input type="number" min="0" step="any" disabled={!d.editable} value={f[k]} onChange={v => setF(x => ({ ...x, [k]: v }))} /></Field>)}
@@ -262,11 +330,14 @@ function DailyFill({ onChanged }) {
 
 function DailyList({ onChanged }) {
   const go = useNavigate()
+  const plants = usePlants()
   const [status, setStatus] = useState('')
   const [plantId, setPlantId] = useState('')
   const [page, setPage] = useState(1)
   const st = useLoad(() => biz.get('/report/daily/list', { status, plantId, page, size: 20 }), [status, plantId, page])
   const d = st.data
+  const plantName = plants.find(p => String(p.id) === String(plantId))?.name || '全部厂站'
+  const statusLabel = { '': '全部状态', draft: '草稿', submitted: '待审核', approved: '已审核', rejected: '已退回' }[status] || status
   const exportDaily = () => {
     if (!d?.list?.length) return
     exportCsv(
@@ -277,11 +348,14 @@ function DailyList({ onChanged }) {
   }
   return <>
     <ReportPrintStyle />
-    <div className="biz-print-only"><h2 style={{ margin: 0, fontSize: 18 }}>水务生产运行日报台账</h2></div>
+    <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>水务生产运行日报台账</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>厂站：{plantName} · 状态：{statusLabel} · 第 {page} 页 · 打印时间：{fmtT(new Date())}</div>
+    </div>
     <Card flush title="日报列表" ext={<>
       <PlantSelect value={plantId} onChange={v => { setPage(1); setPlantId(v) }} />
       <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={[{ v: 'draft', n: '草稿' }, { v: 'submitted', n: '待审核' }, { v: 'approved', n: '已审核' }, { v: 'rejected', n: '已退回' }]} />
-      {d?.list?.length > 0 && <><Btn sm icon="file" onClick={exportDaily}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印</Btn></>}
+      {d?.list?.length > 0 && <><Btn sm icon="file" onClick={exportDaily}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印报表</Btn></>}
     </>}>
       {!d ? <Loading st={st} /> : <>
         <Table rows={d.list} onRow={x => go(`/biz/report/daily?plantId=${x.plantId}&day=${x.day}`)} columns={[
@@ -320,12 +394,31 @@ function Inspect() {
 function InspectRecords() {
   const [qs, setQs] = useQS()
   const { can } = useBiz()
+  const plants = usePlants()
   const plantId = qs('plantId'), day = qs('day'), abnormal = qs('abnormal') === '1', id = qs('id')
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const st = useLoad(() => biz.get('/report/ops/inspect/records', { plantId, day, abnormal, page, size: 20 }), [plantId, day, abnormal, page])
   const d = st.data
+  const plantName = plants.find(p => String(p.id) === String(plantId))?.name || '全部厂站'
+  const exportInspectRecords = () => {
+    if (!d?.list?.length) return
+    exportCsv(
+      `巡检记录台账_第${page}页_${today()}.csv`,
+      ['日期', '班次', '厂站', '关联计划', '巡检路线', '巡检人', '巡检点数', '异常数', '闭环验收状态', '登记时间', '备注'],
+      d.list.map(x => [
+        x.day, x.shift, x.plantName, x.planName || '通用巡检', x.route,
+        x.inspector, x.total, x.abnormal ?? 0, x.acceptStatusName || '无需验收',
+        fmtT(x.createdAt), x.remark || '',
+      ])
+    )
+  }
   return <>
+    <ReportPrintStyle />
+    <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>巡检执行与闭环验收记录台账</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>厂站：{plantName} · 日期：{day || '全部'} · 范围：{abnormal ? '仅异常记录' : '全部记录'} · 第 {page} 页 · 打印时间：{fmtT(new Date())}</div>
+    </div>
     {d && <div className="biz-stats">
       <Stat k="今日巡检" v={d.stats?.today} unit="次" />
       <Stat k="异常待转工单" v={d.stats?.pendingAbnormal} color={d.stats?.pendingAbnormal ? '#dc2626' : undefined} onClick={() => setQs({ abnormal: '1' })} />
@@ -336,6 +429,7 @@ function InspectRecords() {
       <PlantSelect value={plantId} onChange={v => { setPage(1); setQs({ plantId: v }) }} />
       <Input type="date" value={day} onChange={v => { setPage(1); setQs({ day: v }) }} />
       <Btn kind={abnormal ? 'pri' : undefined} onClick={() => { setPage(1); setQs({ abnormal: abnormal ? '' : '1' }) }}>只看异常</Btn>
+      {d?.list?.length > 0 && <><Btn sm icon="file" onClick={exportInspectRecords}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印报表</Btn></>}
       {can('report.inspect.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 巡检登记</Btn>}
     </>}>
       {!d ? <Loading st={st} /> : <>
@@ -456,19 +550,35 @@ function InspAdd({ onClose, onDone }) {
 
 function InspectPlans() {
   const { can } = useBiz()
+  const plants = usePlants()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
   const [adding, setAdding] = useState(false)
   const st = useLoad(() => biz.get('/report/ops/inspect/plans', { plantId }), [plantId])
   const [run, busy] = useAct()
+  const plantName = plants.find(p => String(p.id) === String(plantId))?.name || '全部厂站'
   const toggle = p => {
     const to = p.status === 'enabled' ? 'paused' : 'enabled'
     run(() => biz.post(`/report/ops/inspect/plans/${p.id}/status`, { status: to }), to === 'paused' ? '计划已暂停' : '计划已启用')
       .then(r => r && st.reload())
   }
+  const exportInspectPlans = () => {
+    if (!st.data?.length) return
+    exportCsv(
+      `巡检计划台账_${today()}.csv`,
+      ['编号', '厂站', '计划名称', '类型', '路线', '周期', '点位数', '负责人', '近14天执行率(%)', '近14天次数', '状态'],
+      st.data.map(p => [p.code, p.plantName, p.name, p.kind, p.route, p.cycle, p.points, p.owner || '', fmtN(p.rate14, 1), p.count14 ?? 0, p.status === 'enabled' ? '启用' : '已暂停'])
+    )
+  }
   return <>
+    <ReportPrintStyle />
+    <div className="biz-print-only">
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>统一巡检计划管理台账</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>厂站：{plantName} · 打印时间：{fmtT(new Date())}</div>
+    </div>
     <Card flush title="统一巡检计划（EqInspectPlan）" ext={<>
       <PlantSelect value={plantId} onChange={v => setQs({ plantId: v })} />
+      {st.data?.length > 0 && <><Btn sm icon="file" onClick={exportInspectPlans}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印报表</Btn></>}
       {can('equip.inspect.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新建巡检计划</Btn>}
     </>}>
       {!st.data ? <Loading st={st} /> : <Table rows={st.data} rowClass={p => p.status !== 'enabled' && 'biz-muted'} empty="暂无巡检计划" columns={[

@@ -144,25 +144,35 @@ function StationPick({ value, onChange }) {
   </>
 }
 
+function useStationOptions(plantId) {
+  const st = useLoad(() => biz.get('/report/rural/stations', { plantId }), [plantId])
+  return (st.data || []).map(s => ({ v: String(s.id), n: `${s.code} ${s.name}` }))
+}
+
 // ================================================================ 农污抽检
 export function Rural() {
   const { can } = useBiz()
   const plants = usePlants()
   const [qs, setQs] = useQS()
-  const f = { plantId: qs('plantId'), pass: qs('pass'), agency: qs('agency'), from: qs('from'), to: qs('to') }
+  const f = { plantId: qs('plantId'), stationId: qs('stationId'), pass: qs('pass'), agency: qs('agency'), from: qs('from'), to: qs('to') }
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const meta = useMeta()
-  const list = useLoad(() => biz.get('/report/rural/samples', { ...f, page, size: SIZE }), [f.plantId, f.pass, f.agency, f.from, f.to, page])
+  const stationOpts = useStationOptions(f.plantId)
+  const list = useLoad(() => biz.get('/report/rural/samples', { ...f, page, size: SIZE }), [f.plantId, f.stationId, f.pass, f.agency, f.from, f.to, page])
   const d = list.data, lim = meta.data?.limits
   const pick = p => { setPage(1); setQs(p) }
   const rate = d?.all ? (d.passN * 100 / d.all).toFixed(1) : null
   const rateNum = rate == null ? null : Number(rate)
   const over = (v, k) => lim && v > lim[k]
+  const plantName = plants.find(p => String(p.id) === String(f.plantId))?.name || '全部厂站'
+  const stationName = stationOpts.find(s => s.v === String(f.stationId))?.n || '全部站点'
+  const passLabel = f.pass === '1' ? '合格' : f.pass === '0' ? '不合格' : '全部'
+  const hasFilter = !!(f.plantId || f.stationId || f.pass || f.agency || f.from || f.to)
   const exportSamples = () => {
     if (!d?.list?.length) return
     exportCsv(
-      `农污抽检记录_第${page}页_${today()}.csv`,
+      `农污抽检台账_第${page}页_${today()}.csv`,
       ['抽检时间', '站点名称', '站点编号', '镇街', '运维厂站', `COD(≤${lim?.cod ?? 60})`, `氨氮(≤${lim?.nh3 ?? 8})`, `总磷(≤${lim?.tp ?? 1.5})`, '判定', '检测机构'],
       d.list.map(x => [ts(x.sampledAt), x.stationName, x.stationCode, x.town, x.plantName, x.cod, x.nh3, x.tp, x.pass ? '合格' : '不合格', x.agency])
     )
@@ -170,8 +180,8 @@ export function Rural() {
   return <>
     <ReportPrintStyle />
     <div className="biz-print-only">
-      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>农村污水三率考核与抽检报表</h2>
-      <div style={{ fontSize: 12, color: '#475569' }}>统计周期：{f.from || '不限'} 至 {f.to || today()} · 打印时间：{fmtT(new Date())}</div>
+      <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>农村污水三率考核与抽检台账</h2>
+      <div style={{ fontSize: 12, color: '#475569' }}>厂站：{plantName} · 站点：{stationName} · 达标状态：{passLabel} · 机构：{f.agency || '全部'} · 统计周期：{f.from || '不限'} 至 {f.to || today()} · 打印时间：{fmtT(new Date())}</div>
     </div>
     <RuralThreeRatesCard />
     <OperationReview plantId={f.plantId} day={f.to || today()} />
@@ -183,12 +193,15 @@ export function Rural() {
     </div>
     <Tabs value={f.pass} onChange={v => pick({ pass: v })} items={[{ k: '', n: '全部' }, { k: '1', n: '合格' }, { k: '0', n: '不合格' }]} />
     <Card flush title="农污抽检记录" ext={<>
-      <PlantSelect plants={plants} value={f.plantId} onChange={v => pick({ plantId: v })} />
+      <PlantSelect plants={plants} value={f.plantId} onChange={v => pick({ plantId: v, stationId: '' })} />
+      <Select value={f.stationId} onChange={v => pick({ stationId: v })} all="全部农污站点" options={stationOpts} />
+      <Select value={f.pass} onChange={v => pick({ pass: v })} all="全部达标状态" options={[{ v: '1', n: '合格（达标）' }, { v: '0', n: '不合格（超标）' }]} />
       <Select value={f.agency} onChange={v => pick({ agency: v })} all="全部检测机构" options={meta.data?.agencies || []} />
       <Input type="date" value={f.from} max={today()} onChange={v => pick({ from: v })} />
       <span className="biz-muted">至</span>
       <Input type="date" value={f.to} max={today()} onChange={v => pick({ to: v })} />
-      {d?.list?.length > 0 && <Btn sm icon="file" onClick={exportSamples}>导出抽检 CSV</Btn>}
+      {hasFilter && <Btn sm onClick={() => pick({ plantId: '', stationId: '', pass: '', agency: '', from: '', to: '' })}>重置</Btn>}
+      {d?.list?.length > 0 && <><Btn sm icon="file" onClick={exportSamples}>导出 CSV</Btn><Btn sm onClick={() => window.print()}>打印台账</Btn></>}
       <Btn sm onClick={list.reload}>刷新</Btn>
       {can('report.rural.edit') && <Btn kind="pri" onClick={() => setAdding(true)}>+ 抽检登记</Btn>}
     </>}>
@@ -246,6 +259,14 @@ function SampleCreate({ meta, onClose, onDone }) {
 // ================================================================ 故障登记
 const F_ST = { open: ['red', '待响应'], responded: ['orange', '处理中'], fixed: ['green', '已修复'] }
 const F_TABS = [['active', '未修复'], ['open', '待响应'], ['responded', '处理中'], ['fixed', '已修复'], ['all', '全部']]
+const F_SEV = { high: ['red', '紧急'], mid: ['orange', '重要'], low: ['gray', '一般'] }
+
+function faultSeverity(x) {
+  const elapsedH = x.reportedAt ? (Date.now() - new Date(x.reportedAt).getTime()) / 3600000 : 0
+  if (x.kind === '出水超标' || (x.fixH != null && x.fixH > 24) || (x.state !== 'fixed' && elapsedH > 24)) return 'high'
+  if (x.kind === '通讯中断' || x.kind === '提升泵故障' || x.kind === '电控故障' || (x.respH != null && x.respH > 4) || (x.state === 'open' && elapsedH > 4)) return 'mid'
+  return 'low'
+}
 
 export function Fault() {
   const { can } = useBiz()
@@ -253,29 +274,37 @@ export function Fault() {
   const plants = usePlants()
   const [qs, setQs] = useQS()
   const state = qs('state') || 'active'
-  const f = { plantId: qs('plantId'), vendor: qs('vendor'), kind: qs('kind'), from: qs('from'), to: qs('to') }
+  const severity = qs('severity')
+  const f = { plantId: qs('plantId'), stationId: qs('stationId'), vendor: qs('vendor'), kind: qs('kind'), from: qs('from'), to: qs('to') }
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const meta = useMeta()
-  const list = useLoad(() => biz.get('/report/faults', { ...f, state: state === 'all' ? '' : state, page, size: SIZE }), [state, f.plantId, f.vendor, f.kind, f.from, f.to, page])
+  const stationOpts = useStationOptions(f.plantId)
+  const list = useLoad(() => biz.get('/report/faults', { ...f, state: state === 'all' ? '' : state, page, size: SIZE }), [state, f.plantId, f.stationId, f.vendor, f.kind, f.from, f.to, page])
   const [run, busy] = useAct()
   const d = list.data, cn = d?.counts || {}
+  const rows = (d?.list || []).filter(x => !severity || faultSeverity(x) === severity)
   const pick = p => { setPage(1); setQs(p) }
   const step = (x, fix) => run(() => biz.post(`/report/faults/${x.id}/${fix ? 'fix' : 'respond'}`, {}),
     `${x.stationName} · ${x.kind} ${fix ? '已登记修复' : '已登记响应'}`).then(r => r && list.reload())
+  const plantName = plants.find(p => String(p.id) === String(f.plantId))?.name || '全部厂站'
+  const stationName = stationOpts.find(s => s.v === String(f.stationId))?.n || '全部站点'
+  const stateLabel = F_TABS.find(([k]) => k === state)?.[1] || state
+  const sevLabel = F_SEV[severity]?.[1] || '全部'
+  const hasFilter = !!(f.plantId || f.stationId || f.vendor || f.kind || severity || f.from || f.to || state !== 'active')
   const exportFaults = () => {
-    if (!d?.list?.length) return
+    if (!rows.length) return
     exportCsv(
       `农污故障台账_第${page}页_${today()}.csv`,
-      ['报修时间', '站点名称', '站点编号', '镇街', '运维厂站', '运维单位', '故障类型', '状态', '响应用时(h)', '修复用时(h)'],
-      d.list.map(x => [ts(x.reportedAt), x.stationName, x.stationCode, x.town, x.plantName, x.vendor, x.kind, F_ST[x.state]?.[1] || x.state, x.respH ?? '', x.fixH ?? ''])
+      ['报修时间', '站点名称', '站点编号', '镇街', '运维厂站', '运维单位', '故障类型', '严重度', '状态', '响应用时(h)', '修复用时(h)'],
+      rows.map(x => [ts(x.reportedAt), x.stationName, x.stationCode, x.town, x.plantName, x.vendor, x.kind, F_SEV[faultSeverity(x)][1], F_ST[x.state]?.[1] || x.state, x.respH ?? '', x.fixH ?? ''])
     )
   }
   return <>
     <ReportPrintStyle />
     <div className="biz-print-only">
       <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>农村污水站故障处置台账</h2>
-      <div style={{ fontSize: 12, color: '#475569' }}>打印时间：{fmtT(new Date())}</div>
+      <div style={{ fontSize: 12, color: '#475569' }}>厂站：{plantName} · 站点：{stationName} · 状态：{stateLabel} · 严重度：{sevLabel} · 运维单位：{f.vendor || '全部'} · 故障类型：{f.kind || '全部'} · 周期：{f.from || '不限'} 至 {f.to || today()} · 打印时间：{fmtT(new Date())}</div>
     </div>
     <OperationReview plantId={f.plantId} day={f.to || today()} />
     <div className="biz-stats">
@@ -286,25 +315,30 @@ export function Fault() {
     </div>
     <Tabs value={state} onChange={v => pick({ state: v === 'active' ? '' : v })} items={F_TABS.map(([k, n]) => ({ k, n, c: k === 'open' ? cn.open : undefined }))} />
     <Card flush title="农污站故障登记" ext={<>
-      <PlantSelect plants={plants} value={f.plantId} onChange={v => pick({ plantId: v })} />
+      <PlantSelect plants={plants} value={f.plantId} onChange={v => pick({ plantId: v, stationId: '' })} />
+      <Select value={f.stationId} onChange={v => pick({ stationId: v })} all="全部农污站点" options={stationOpts} />
       <Select value={f.vendor} onChange={v => pick({ vendor: v })} all="全部运维单位" options={meta.data?.vendors || []} />
       <Select value={f.kind} onChange={v => pick({ kind: v })} all="全部故障类型" options={meta.data?.kinds || []} />
+      <Select value={severity} onChange={v => pick({ severity: v })} all="全部严重度" options={[{ v: 'high', n: '紧急（超标/超24h）' }, { v: 'mid', n: '重要（关键设备/超4h）' }, { v: 'low', n: '一般' }]} />
       <Input type="date" value={f.from} max={today()} onChange={v => pick({ from: v })} />
       <span className="biz-muted">至</span>
       <Input type="date" value={f.to} max={today()} onChange={v => pick({ to: v })} />
-      {d?.list?.length > 0 && <>
+      {hasFilter && <Btn sm onClick={() => pick({ plantId: '', stationId: '', vendor: '', kind: '', severity: '', from: '', to: '', state: '' })}>重置</Btn>}
+      {rows.length > 0 && <>
         <Btn sm icon="file" onClick={exportFaults}>导出 CSV</Btn>
-        <Btn sm onClick={() => window.print()}>打印</Btn>
+        <Btn sm onClick={() => window.print()}>打印台账</Btn>
       </>}
       <Btn sm onClick={list.reload}>刷新</Btn>
       {editable && <Btn kind="pri" onClick={() => setAdding(true)}>+ 故障登记</Btn>}
     </>}>
       {!d ? <Loading st={list} /> : <>
-        <Table rows={d.list} rowClass={x => x.state === 'open' && 'biz-row-over'} columns={[
+        {severity && d.total > SIZE && <div className="biz-alert biz-warn" style={{ margin: '10px 16px' }}>严重度仅筛选当前页 {d.list.length} 条记录中的 {rows.length} 条；翻页可检查其余故障。</div>}
+        <Table rows={rows} rowClass={x => x.state === 'open' && 'biz-row-over'} columns={[
           { k: 'reportedAt', t: '报修时间', w: 148, r: x => <span style={NUM_STYLE}>{ts(x.reportedAt)}</span> },
           { k: 'stationName', t: '站点', w: 180, r: x => <>{x.stationName}<div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{x.stationCode} · {x.town}</div></> },
           { k: 'plantName', t: '运维厂站', w: 130 }, { k: 'vendor', t: '运维单位', w: 140 },
           { k: 'kind', t: '故障类型', w: 105, r: x => <Tag c={x.kind === '出水超标' ? 'red' : 'blue'}>{x.kind}</Tag> },
+          { k: 'severity', t: '严重度', w: 80, r: x => { const sv = faultSeverity(x); return <Tag c={F_SEV[sv][0]}>{F_SEV[sv][1]}</Tag> } },
           { k: 'state', t: '状态', w: 84, r: x => <Tag c={F_ST[x.state]?.[0]}>{F_ST[x.state]?.[1] || x.state}</Tag> },
           { k: 'respH', t: '响应用时', w: 92, num: true, r: x => <span title={ts(x.respondedAt)} style={{ color: x.respH == null ? undefined : x.respH <= 4 ? '#047857' : '#dc2626', fontWeight: 600 }}>{hrs(x.respH)}</span> },
           { k: 'fixH', t: '修复用时', w: 92, num: true, r: x => <span title={ts(x.fixedAt)} style={{ color: x.fixH == null ? undefined : x.fixH <= 24 ? '#047857' : '#dc2626', fontWeight: 600 }}>{hrs(x.fixH)}</span> },
