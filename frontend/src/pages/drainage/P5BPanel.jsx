@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { http } from '../../api'
-import { HudPanel, HudChart, HudDeepLink } from '../../components/hud'
+import { HudPanel, HudChart } from '../../components/hud'
 import { addPointLayer, setData, fc, pointFeature, EMPTY_FC } from '../../components/map3d/layers'
 import './p5b.css'
 
@@ -41,10 +41,10 @@ function reservoirMetrics(data) {
   }
   const options = data?.options || []
   return [
-    { label: '建档数', value: valueFor(/建档|档案总|水库总数/, options.length), unit: '座', to: '/biz/equip/ledger' },
-    { label: '待巡查数', value: valueFor(/待巡查|待巡检|巡查待复核/, rows.filter(row => row.inspection === '巡查待复核' || row.inspection === '待巡查').length), unit: '座', to: '/biz/equip/inspect?tab=records' },
-    { label: '逾期巡查数', value: valueFor(/逾期.*巡查|逾期.*巡检|巡查.*逾期|巡检.*逾期/, countField(['overduePatrols', 'overdueCount', 'overdue'])), unit: '座', to: '/biz/equip/inspect?tab=records&status=missed' },
-    { label: '隐患数', value: valueFor(/隐患|险情/, countField(['hazards', 'hazardCount', 'issues', 'riskCount']) ?? rows.filter(row => row.inspection === '隐患跟踪中').length), unit: '项', to: '/biz/safety/hazards?src=plant' },
+    { label: '建档数', value: valueFor(/建档|档案总|水库总数/, options.length), unit: '座' },
+    { label: '待巡查数', value: valueFor(/待巡查|待巡检|巡查待复核/, rows.filter(row => row.inspection === '巡查待复核' || row.inspection === '待巡查').length), unit: '座' },
+    { label: '逾期巡查数', value: valueFor(/逾期.*巡查|逾期.*巡检|巡查.*逾期|巡检.*逾期/, countField(['overduePatrols', 'overdueCount', 'overdue'])), unit: '座' },
+    { label: '隐患数', value: valueFor(/隐患|险情/, countField(['hazards', 'hazardCount', 'issues', 'riskCount']) ?? rows.filter(row => row.inspection === '隐患跟踪中').length), unit: '项' },
   ]
 }
 
@@ -103,14 +103,13 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
     return <div className="p5b-content">
       <div className="p5b-toolbar"><strong className="p5b-caliber">{data?.source === '实测' ? '实测数据' : '演示数据'}</strong><span>态势汇总</span><button type="button" className="p5b-button" onClick={q.retry}>刷新</button></div>
       {q.loading ? <div className="p5b-state" role="status">正在读取当前权限范围…</div> : q.error ? <div className="p5b-state" role="alert">{q.error}<button className="p5b-button" onClick={q.retry}>重试</button></div> : <>
-        <div className="p5b-kpis">{metrics.map(metric => <div key={metric.label} className="p5b-kpi"><span>{metric.label}</span><b>{text(metric.value)} <small>{metric.unit}</small></b><HudDeepLink to={metric.to}>去业务系统办理</HudDeepLink></div>)}</div>
-        <p className="p5b-note">详细水库档案与巡查记录请在业务系统办理。待巡查包含待复核；隐患按跟踪状态汇总。{metrics[2].value == null && '接口未提供逾期巡查数，暂以“—”显示。'}{data?.note}</p>
+        <div className="p5b-kpis">{metrics.map(metric => <div key={metric.label} className="p5b-kpi"><span>{metric.label}</span><b>{text(metric.value)} <small>{metric.unit}</small></b></div>)}</div>
+        <p className="p5b-note">待巡查包含待复核；隐患按跟踪状态汇总。{metrics[2].value == null && '接口未提供逾期巡查数，暂以“—”显示。'}{data?.note}</p>
       </>}
     </div>
   }
   const group = data?.groups?.find(g => g.key === tab) || data?.groups?.[0]
   const rows = group?.items || []
-  const businessLink = data?.businessLinks?.[group?.key] || data?.businessLink || '/biz/equip/ledger'
   const chart = data?.series?.length ? {
     grid: { left: 18, right: 24, top: 48, bottom: 12, containLabel: true },
     legend: { top: 4, textStyle: { color: '#b9d6e8' } }, tooltip: { trigger: 'axis' },
@@ -131,7 +130,7 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
       {!!data?.kpis?.length && <div className="p5b-kpis">{data.kpis.map(k => <div key={k.label} className="p5b-kpi"><span>{k.label}</span><b>{text(k.value)} <small>{k.unit}</small></b><Provenance meta={k.provenance} /></div>)}</div>}
       <div className="p5b-tabs" role="tablist" aria-label="深度态势分类">{data?.groups?.map(g => <button key={g.key} type="button" role="tab" aria-selected={g.key === group?.key} className="p5b-button" onClick={() => setTab(g.key)}>{g.title}</button>)}</div>
       <div className="p5b-scroll" role="tabpanel" aria-label={group?.title}>
-        {!rows.length ? <div className="p5b-state">{topic === 'flood' && domain === 'hydro' && group?.key === 'allocation' ? <>当前权限范围暂无已登记的防汛物资业务记录。<HudDeepLink to={businessLink}>前往物资台账与办理</HudDeepLink></> : '当前权限范围暂无数据'}</div> : <>
+        {!rows.length ? <div className="p5b-state">{topic === 'flood' && domain === 'hydro' && group?.key === 'allocation' ? '当前权限范围暂无已登记的防汛物资业务记录。' : '当前权限范围暂无数据'}</div> : <>
           {topic === 'quality' && <P5Heat rows={rows} quality lowOn={lowOn} />}
           {topic === 'outfall' && group?.key === 'patrol' && <P5Heat rows={rows} />}
           {topic === 'outfall' && group?.key === 'ecology' && chart && <div className="p5b-chart"><HudChart option={chart} /></div>}
@@ -139,7 +138,7 @@ export function P5BContent({ domain, topic, focusId, overlay, onOverlay, onData 
         </>}
       </div>
       <p className="p5b-note">{data?.note}</p>
-      <HudDeepLink to={businessLink}>{topic === 'flood' && domain === 'drainage' ? '复盘报告 · 前往业务系统' : topic === 'flood' && domain === 'hydro' && group?.key === 'allocation' ? '物资台账与办理 · 前往业务系统' : topic === 'flood' && domain === 'hydro' && ['irrigation', 'agriculture'].includes(group?.key) ? '灌区台账待接入 · 前往业务系统' : topic === 'flood' && domain === 'hydro' ? '业务系统入口 · 前往业务系统' : '档案与办理 · 前往业务系统'}</HudDeepLink>
+      {topic === 'flood' && domain === 'hydro' && ['irrigation', 'agriculture'].includes(group?.key) && <p className="p5b-note">灌区台账待接入（当前仅展示态势参考口径）</p>}
     </>}
   </div>
 }

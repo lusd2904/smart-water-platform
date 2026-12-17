@@ -4,10 +4,10 @@ import { useChainFocus } from '../../components/waterchain/useChainFocus'
 // 悬浮 HUD 通透布局 + 6 档暴雨情景隔离推演 + 3D 透视/纵断面/深链聚焦
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
-import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, HudDeepLink, Icon } from '../../components/hud'
+import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, Icon } from '../../components/hud'
 import { useApi } from '../../api'
 import { api, dapi } from './api'
-import { MiniPager, aiProps, NET_COLOR, KIND_NET, PUMP_KIND, PUMP_STATUS, OUT_KIND, riskColor, riskTag, pieOpt, barOpt, dateLabel, useToast, GRADE_COLOR, CaliberNote } from './common'
+import { MiniPager, aiProps, NET_COLOR, KIND_NET, PUMP_KIND, PUMP_STATUS, OUT_KIND, riskColor, riskTag, pieOpt, barOpt, GRADE_COLOR, CaliberNote } from './common'
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { useStormSim } from '../../components/twin3d/stormSim'
@@ -16,8 +16,6 @@ import { addLineLayer, addPointLayer, startFlow, bindInteraction, setData, setVi
 import { useManholes, drainageLod, MANHOLE_MIN_Z, MANHOLE_STATUS, manholesToFC, addPlainLine, lineFeature, kindFilter, minDiaOf } from './geo3d'
 import {
   NetTopDetail, NetBottomAnalysis, NetSensorPanel, NetHealthChart, QualityNodePopup,
-  RISK_FILTER_OPTS, isHighRiskOrDefectSeg, segRiskGrade, matchesSegRiskFilter, matchesSegQuery,
-  PipeWorkLink, exportNetworkInventoryCsv,
 } from './network/NetPanels'
 import './drainage.css'
 import './drainage-hud.css'
@@ -180,11 +178,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const [sel, setSel] = useState(null)
   const [selSensor, setSelSensor] = useState(null)
   const [riskPage, setRiskPage] = useState(1)
-  const [riskFilter, setRiskFilter] = useState('all') // all | high | defect | normal
-  const [segQuery, setSegQuery] = useState('')
   const risk = useApi(() => api.segments({ sort: 'risk', page: 1, size: 500 }), [])
-  const manholesAll = useApi(() => api.manholes({ page: 1, size: 500 }), [])
-  const zonesAll = useApi(() => api.zones({ page: 1, size: 200 }), [])
 
   const [leftTopTab, setLeftTopTab] = useState('struct') // struct | cctv | diag | press
   const [chartTab, setChartTab] = useState('len')
@@ -194,11 +188,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
 
   const [zoneSel, setZoneSel] = useState(null)
   const [repPage, setRepPage] = useState(1)
-  const [repVer, setRepVer] = useState(0)
-  const rep = useApi(() => dapi.repairCandidates({ page: repPage, size: 6, zoneId: zoneSel?.zoneId || '' }), [repPage, zoneSel?.zoneId, repVer])
-  const [checked, setChecked] = useState({})
-  const [busy, setBusy] = useState(false)
-  const [toast, say] = useToast()
+  const rep = useApi(() => dapi.repairCandidates({ page: repPage, size: 6, zoneId: zoneSel?.zoneId || '' }), [repPage, zoneSel?.zoneId])
   const focusedQuery = useRef('')
 
   const act = useRef({}), lowRef = useRef(false), hdRef = useRef(null), showRef = useRef(show), perspectiveRef = useRef(perspective)
@@ -371,18 +361,10 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   }, [ready, map, mode, health.data, analysis.data, zoneSel?.zoneId])
 
   const pickZone = z => {
-    setZoneSel(s => s?.zoneId === z.zoneId ? null : z); setRepPage(1); setChecked({}); setRightTab('plan')
+    setZoneSel(s => s?.zoneId === z.zoneId ? null : z); setRepPage(1); setRightTab('plan')
     if (map && z.lng && z.lat) m.flyTo([z.lng, z.lat], Math.max(map.getZoom(), 12.5))
   }
   const repList = rep.data?.list || []
-  const nChecked = Object.values(checked).filter(Boolean).length
-  const genPlan = () => {
-    const ids = Object.entries(checked).filter(([, v]) => v).map(([k]) => +k)
-    if (!ids.length) return
-    setBusy(true)
-    dapi.repairPlan(ids).then(ws => { say(`已生成 ${ws.length} 张修复工单草稿（${ws.map(w => w.code).join('、')}），请在业务系统「我的工作」人工确认`); setChecked({}); setRepVer(v => v + 1) })
-      .catch(e => say('生成失败：' + e.message, true)).finally(() => setBusy(false))
-  }
 
   // 选中管段 → 调用 trace-ext（N08 + X39 水质指纹）
   const pick = useCallback((id, lngLat, segment = null) => {
@@ -390,6 +372,9 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     dapi.netTraceExt(id).then(t => setSel(s => s?.id === id ? { ...s, trace: t } : s))
       .catch(e => setSel(s => s?.id === id ? { ...s, err: e.message } : s))
   }, [])
+  const handlePick3DPipe = useCallback(pipe => {
+    if (pipe?.id) pick(pipe.id, null, pipe)
+  }, [pick])
 
   const pickAt = useCallback(async ll => {
     if (!map) return
@@ -447,10 +432,11 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   }, [ready, map, sel?.trace])
 
   const focusSeg = s => {
-    if (!map) return
     const id = s.id || s.segmentId
-    const c = [(s.lng1 + s.lng2) / 2, (s.lat1 + s.lat2) / 2]
-    if (c[0] && c[1]) m.flyTo(c, 15)
+    const c = s.lng1 != null && s.lat1 != null && s.lng2 != null && s.lat2 != null
+      ? [(s.lng1 + s.lng2) / 2, (s.lat1 + s.lat2) / 2]
+      : null
+    if (map && c?.[0] && c?.[1]) m.flyTo(c, 15)
     if (id) pick(id, c, s)
   }
   const focusPoint = (lng, lat) => {
@@ -529,98 +515,11 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     </HudPanel>
   </>
 
-  const zoneMap = useMemo(() => {
-    const map = new Map()
-    ;(zonesAll.data?.list || []).forEach(z => map.set(String(z.id), z))
-    ;(hd?.zones || []).forEach(z => {
-      const prev = map.get(String(z.zoneId)) || {}
-      map.set(String(z.zoneId), { ...prev, ...z })
-    })
-    return map
-  }, [zonesAll.data, hd])
-
-  const allManholes = useMemo(() => {
-    const map = new Map()
-    const push = item => {
-      if (!item || item.id == null) return
-      const key = String(item.id)
-      const prev = map.get(key)
-      map.set(key, prev ? { ...item, ...prev } : item)
-    }
-    ;(manholesAll.data?.list || []).forEach(push)
-    ;(mhList || []).forEach(([id, code, kind, lng, lat, status, depth]) => push({ id, code, kind, lng, lat, status, depth }))
-    if (!map.size) (geo?.manholes || []).forEach(push)
-    return [...map.values()]
-  }, [manholesAll.data, mhList, geo?.manholes])
-
   const segPool = risk.data?.list || []
-  const kwFilteredSegs = useMemo(
-    () => segPool.filter(s => matchesSegQuery(s, segQuery, zoneMap)),
-    [segPool, segQuery, zoneMap],
-  )
-  const riskCounts = useMemo(() => {
-    let high = 0, defect = 0, normal = 0
-    for (const s of kwFilteredSegs) {
-      if (segRiskGrade(s).key === 'high') high++
-      if (isHighRiskOrDefectSeg(s)) defect++
-      else normal++
-    }
-    return { all: kwFilteredSegs.length, high, defect, normal }
-  }, [kwFilteredSegs])
-
-  const filteredSegs = useMemo(
-    () => kwFilteredSegs.filter(s => matchesSegRiskFilter(s, riskFilter)),
-    [kwFilteredSegs, riskFilter],
-  )
-  const filteredSummary = useMemo(() => {
-    let highCount = 0, defectCount = 0, lenM = 0, riskSum = 0, riskN = 0
-    for (const s of filteredSegs) {
-      if (segRiskGrade(s).key === 'high') highCount++
-      if (isHighRiskOrDefectSeg(s)) defectCount++
-      if (Number.isFinite(Number(s.length))) lenM += Number(s.length)
-      if (s.risk != null && Number.isFinite(Number(s.risk))) { riskSum += Number(s.risk); riskN++ }
-    }
-    return {
-      count: filteredSegs.length,
-      highCount,
-      defectCount,
-      lengthKm: lenM / 1000,
-      avgRisk: riskN ? riskSum / riskN : null,
-    }
-  }, [filteredSegs])
-
-  const filteredManholes = useMemo(() => {
-    const q = segQuery.trim().toLowerCase()
-    const tokens = q ? q.split(/\s+/).filter(Boolean) : []
-    return allManholes.filter(m => {
-      if (riskFilter === 'high' && m.status !== 'missing_cover' && m.status !== 'damaged') return false
-      if (riskFilter === 'defect' && (!m.status || m.status === 'normal')) return false
-      if (riskFilter === 'normal' && m.status && m.status !== 'normal') return false
-      if (!tokens.length) return true
-      const zone = zoneMap.get(String(m.zoneId))
-      const zoneName = zone?.zone || zone?.name || ''
-      const haystack = [m.code, m.road, m.material, m.kind, KIND_NET[m.kind], zoneName, MANHOLE_STATUS[m.status]].filter(Boolean).join(' ').toLowerCase()
-      return tokens.every(tok => haystack.includes(tok))
-    })
-  }, [allManholes, segQuery, riskFilter, zoneMap])
-
   const RISK_PAGE_SIZE = 7
-  const totalPages = Math.max(1, Math.ceil(filteredSegs.length / RISK_PAGE_SIZE))
+  const totalPages = Math.max(1, Math.ceil(segPool.length / RISK_PAGE_SIZE))
   const safeRiskPage = Math.min(riskPage, totalPages)
-  const pagedRiskSegs = filteredSegs.slice((safeRiskPage - 1) * RISK_PAGE_SIZE, safeRiskPage * RISK_PAGE_SIZE)
-
-  const handleExportCsv = () => {
-    if (!filteredSegs.length && !filteredManholes.length) return
-    const res = exportNetworkInventoryCsv({
-      segments: filteredSegs,
-      manholes: filteredManholes,
-      allManholes,
-      zoneMap,
-      sensorList: sensors.data?.items || [],
-    })
-    const filterTag = riskFilter !== 'all' || segQuery.trim() ? '（当前筛选）' : ''
-    say(`已导出 ${res.segmentCount} 段管段、${res.manholeCount} 座检查井清单 CSV${filterTag}`)
-  }
+  const pagedRiskSegs = segPool.slice((safeRiskPage - 1) * RISK_PAGE_SIZE, safeRiskPage * RISK_PAGE_SIZE)
 
   const riskItems = risk.data ? pagedRiskSegs.map((s, i) => ({
     id: s.id, lv: s.risk >= 85 ? 1 : s.risk >= 70 ? 2 : 3, tag: riskTag(s.risk), s,
@@ -630,63 +529,18 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
 
   const right = <>
     <StormSimLinkageCard storm={storm} />
-    <HudPanel title={{ top: '风险管段与清单', plan: '修复计划生成', sensors: '井盖 · 气体 · 水质节点' }[rightTab]}
+    <HudPanel title={{ top: '风险管段与清单', plan: '待修评估候选', sensors: '井盖 · 气体 · 水质节点' }[rightTab]}
       icon={rightTab === 'sensors' ? 'flask' : rightTab === 'plan' ? 'wrench' : 'alert'}
-      ext={<HudSeg items={[{ k: 'top', t: '风险' }, { k: 'plan', t: '计划' }, { k: 'sensors', t: '感知' }]} value={rightTab} onChange={setRightTab} />} flex={1.15}>
+      ext={<HudSeg items={[{ k: 'top', t: '风险' }, { k: 'plan', t: '待修' }, { k: 'sensors', t: '感知' }]} value={rightTab} onChange={setRightTab} />} flex={1.15}>
       {rightTab === 'top' && <>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', marginBottom: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="search"
-              className="drh-ipt"
-              style={{ flex: 1, minWidth: 0, width: 'auto', height: 26, fontSize: 11.5 }}
-              aria-label="按管段名称、编号、片区或管径搜索"
-              value={segQuery}
-              onChange={e => { setSegQuery(e.target.value); setRiskPage(1) }}
-              placeholder="搜编号/道路/片区/管径(如DN800)…"
-            />
-            <button
-              type="button"
-              className="hud-btn sm"
-              style={{ flex: 'none', height: 26, padding: '0 8px', fontSize: 11 }}
-              disabled={!filteredSegs.length && !filteredManholes.length}
-              onClick={handleExportCsv}
-              title="导出管网/检查井 UTF-8 BOM CSV 清单"
-            >
-              <Icon n="file" s={12} />导出 CSV
-            </button>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="管网风险分级快筛">
-            {RISK_FILTER_OPTS.map(([k, lbl]) => {
-              const on = riskFilter === k
-              return <button key={k} type="button" onClick={() => { setRiskFilter(k); setRiskPage(1) }} aria-pressed={on}
-                className={'dr2-tab num' + (on ? ' on' : '')} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {lbl}({riskCounts[k] ?? 0})
-              </button>
-            })}
-            {(riskFilter !== 'all' || segQuery.trim()) && (
-              <button type="button" className="dr2-tab" onClick={() => { setRiskFilter('all'); setSegQuery(''); setRiskPage(1) }}>重置</button>
-            )}
-          </div>
-          <div style={{
-            display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '2px 8px',
-            padding: '4px 8px', borderRadius: 6, background: 'rgba(6, 16, 32, 0.56)',
-            border: '1px solid rgba(148, 195, 240, 0.16)', fontSize: 11, color: '#9dbad6',
-          }}>
-            <span>命中 <b className="num t-cyan" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(filteredSummary.count, 0)}</b> 段</span>
-            <span>高危/病害 <b className="num" style={{ color: 'var(--hud-orange)', fontVariantNumeric: 'tabular-nums' }}>{fmt(filteredSummary.highCount, 0)}/{fmt(filteredSummary.defectCount, 0)}</b></span>
-            <span>管长 <b className="num" style={{ color: '#e2effc', fontVariantNumeric: 'tabular-nums' }}>{fmt(filteredSummary.lengthKm, 2)}</b> km</span>
-          </div>
-        </div>
         <div className="drh-scroll">
           <HudAlertList
             items={riskItems}
             onItem={a => focusSeg(a.s)}
-            act={a => isHighRiskOrDefectSeg(a.s) ? <PipeWorkLink seg={a.s} label="派单" /> : null}
-            empty={riskFilter !== 'all' || segQuery.trim() ? '当前筛选条件下暂无匹配管段' : '暂无风险管段'}
+            empty="暂无风险管段"
           />
         </div>
-        {risk.data && <MiniPager page={safeRiskPage} size={RISK_PAGE_SIZE} total={filteredSegs.length} onChange={setRiskPage} />}
+        {risk.data && <MiniPager page={safeRiskPage} size={RISK_PAGE_SIZE} total={segPool.length} onChange={setRiskPage} />}
       </>}
       {rightTab === 'plan' && <>
         {rep.data && <div style={{ flex: 'none', marginBottom: 8 }}>
@@ -701,26 +555,17 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
           {zoneSel && <span className="hud-chip" onClick={() => { setZoneSel(null); setRepPage(1) }}>片区 {zoneSel.zone} <Icon n="x" s={11} /></span>}
         </div>
         <div className="drh-scroll">
-          {repList.map(s => <div key={s.id} className="dr-chk" style={{ gridTemplateColumns: '18px 30px 1fr auto auto' }}>
-            <input type="checkbox" checked={!!checked[s.id]} onChange={e => setChecked(c => ({ ...c, [s.id]: e.target.checked }))} />
+          {repList.map(s => <div key={s.id} className="dr-chk" style={{ gridTemplateColumns: '30px 1fr auto', cursor: 'pointer' }} onClick={() => focusSeg(s)}>
             <HudTag c={PR_C[s.priority] || 'gray'}>{s.priority}</HudTag>
-            <div className="m" style={{ cursor: 'pointer' }} onClick={() => focusSeg(s)}><b>{s.code} · {s.road} · DN{s.diameter}</b><span>CCTV {s.cctvGrade}级 · {s.method}</span></div>
-            <span className="cost num" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(s.cost, 1)}万</span>
-            <PipeWorkLink seg={s} extra={{ defect: `CCTV ${s.cctvGrade}级 · ${s.method}` }} label="派单" /></div>)}
+            <div className="m"><b>{s.code} · {s.road} · DN{s.diameter}</b><span>CCTV {s.cctvGrade}级 · {s.method}</span></div>
+            <span className="cost num" style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt(s.cost, 1)}万</span></div>)}
         </div>
         {rep.data && <MiniPager page={repPage} size={6} total={rep.data.total} onChange={setRepPage} />}
-        <div className="drh-bar" style={{ marginTop: 6, marginBottom: 0 }}>
-          <button className="hud-btn ghost sm" onClick={() => setChecked(c => { const n = { ...c }; repList.forEach(s => n[s.id] = true); return n })}>全选</button>
-          <button className="hud-btn ghost sm" onClick={() => setChecked({})}>清空</button>
-          <span className="drh-sp" />
-          <button className="hud-btn sm" disabled={!nChecked || busy} onClick={genPlan}><Icon n="dispatch" s={13} />{busy ? '生成中…' : `生成工单草稿（${nChecked}）`}</button>
-        </div>
-        <HudDeepLink to="/biz/order/workorders">工单确认 · 去业务系统办理</HudDeepLink>
       </>}
       {rightTab === 'sensors' && <NetSensorPanel sensors={sensors.data} sensorKind={sensorKind} setSensorKind={setSensorKind} onSelectSensor={setSelSensor} onFocusPoint={focusPoint} />}
     </HudPanel>
     <HudPanel title="上下游追溯到户与指纹匹配（N08·X39）" icon="route"
-      ext={sg && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{riskTag(sg.risk)}<PipeWorkLink seg={sg} label={isHighRiskOrDefectSeg(sg) ? '病害派单/查单' : '工单查单'} /></span>} flex={1}>
+      ext={sg && riskTag(sg.risk)} flex={1}>
       {!sel && <div className="hud-empty">点击地图管段或上方高风险段，追溯至排水户与排口</div>}
       {sel && !t && !sel.err && <div className="hud-skel" style={{ height: 150 }} />}
       {sel?.err && <div className="hud-empty">{sel.err}</div>}
@@ -748,20 +593,22 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
     </HudPanel>
   </>
 
-  if (stageMode === '3d') return <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
-    {panelsOpen && <aside aria-label="管网左侧诊断分析面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{left}</aside>}
-    <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
-      <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} sensors={sensors.data?.items} crossConnects={analysis.data?.crossConnect?.items} trace={sel?.trace} colorMode={mode} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
-      <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}
-        style={{ position: 'absolute', top: 52, left: 12, zIndex: 10, pointerEvents: 'auto' }}>
-        {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
-      </button>
+  if (stageMode === '3d') return <>
+    <div style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
+      {panelsOpen && <aside aria-label="管网左侧诊断分析面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{left}</aside>}
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', display: 'flex', borderRadius: 12, overflow: 'hidden', background: '#040b16', border: '1px solid rgba(56,189,248,.32)', boxShadow: '0 14px 42px rgba(0,0,0,.55)', pointerEvents: 'auto' }}>
+        <Suspense fallback={<div className="loading">地下管网三维剖面加载中…</div>}><UndergroundNet3D lines={geo?.lines} manholes={mhList} sensors={sensors.data?.items} crossConnects={analysis.data?.crossConnect?.items} trace={sel?.trace} colorMode={mode} onPickPipe={handlePick3DPipe} onBack={() => { clearMapState(); setStageMode('map') }} /></Suspense>
+        <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}
+          style={{ position: 'absolute', top: 52, left: 12, zIndex: 10, pointerEvents: 'auto' }}>
+          {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
+        </button>
+      </div>
+      {panelsOpen && <aside aria-label="管网右侧风险追溯面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{right}</aside>}
     </div>
-    {panelsOpen && <aside aria-label="管网右侧风险追溯面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>{right}</aside>}
-  </div>
+    {sel && <Suspense fallback={null}><PipeProfileDrawer segment={{ id: sel.id, ...sel.segment, ...sel.trace?.segment }} manholes={mhList} onClose={() => setSel(null)} /></Suspense>}
+  </>
 
   return <>
-    {toast}
     {focus.hasFocus && <div role="status" style={{ position: 'fixed', zIndex: 90, top: 78, left: 18, display: 'flex', gap: 10, alignItems: 'center', padding: '8px 12px', borderRadius: 8, color: '#dff6ff', background: 'rgba(4,22,40,.94)', border: '1px solid rgba(56,189,248,.45)' }}>
       <span>来自 {focus.from ? new URL(focus.from, window.location.origin).pathname : focus.sector || '业务链路'} 的定位焦点{focus.householdId ? ' · 排水户 #' + focus.householdId : ''}{focus.manholeId ? ' · 检查井 #' + focus.manholeId : ''}{focus.segmentId || focus.pipeId ? ' · 管段 #' + (focus.segmentId || focus.pipeId) : ''}{focus.zoneId ? ' · 片区 #' + focus.zoneId : ''}</span>
       {focus.from && <button type="button" className="hud-btn ghost sm" onClick={focus.returnToFrom}>返回原页面</button>}
