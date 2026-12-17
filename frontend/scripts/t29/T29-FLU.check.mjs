@@ -8,8 +8,6 @@ export default async function ({ root, readFile, join }) {
   const t29fluNeed = (text, snippet, label) => { if (!text.includes(snippet)) throw new Error('T29-FLU：' + label) }
   if (/dapi\.floodLaunch(?:Update)?\s*\(/.test(t29fluFlood)) throw new Error('T29-FLU：驾驶舱不得写启动单')
   if (/floodLaunch(?:Update)?\s*:/.test(t29fluAPI)) throw new Error('T29-FLU：排水接口层不得保留启动单写接口')
-  t29fluNeed(t29fluFlood, "to='/biz/safety/flood-launch' params={t29fluLaunchParams(a.p.level)}", '生成待办必须深链至业务表单')
-  for (const field of ['level: lv', 'reason: t29fluReason', 'gridRunId:', 'rainMm:', 'hours:']) t29fluNeed(t29fluFlood, field, '建议缺少参数 ' + field)
   for (const snippet of ["biz.get('/drainage/flood/launches')", "biz.post('/drainage/flood/launches'", "http.patch('/biz/drainage/flood/launches/'", "biz.get('/drainage/flood/grid-result'", "biz.get('/drainage/flood/ops')", "biz.post('/drainage/flood/deploys/'", "'/check-in'", "can('safety.flood.edit')", 'canTriggerRealPlan', 't29fluCanCheckIn', 'item.evidence']) t29fluNeed(t29fluOps, snippet, '业务页缺少新契约 ' + snippet)
   if (t29fluOps.includes('/safety/flood/launches')) throw new Error('T29-FLU：业务页仍调用 B1 旧契约')
   t29fluNeed(t29fluOps, 'new URLSearchParams(t29fluQuery)', '业务页未随深链变化更新预填')

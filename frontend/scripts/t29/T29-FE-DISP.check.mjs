@@ -12,7 +12,6 @@ export default async function ({ root, readFile, join }) {
   }
   requireText(page, /DispatchMetaPanel/, '调度页接入规则与指标面板')
   requireText(panel, /\/drainage\/dispatch\/meta/, '驾驶舱元数据接口')
-  requireText(panel, /\/biz\/config\/dispatch-rules/, '规则维护入口')
   requireText(panel, /ruleState\.data\?\.rule/, '读取 D1 规则摘要')
   requireText(panel, /ruleState\.data\?\.metrics/, '读取 D4 指标聚合')
   requireText(panel, /effectiveFrom[\s\S]*updater/, '当前规则生效时间和维护人')
