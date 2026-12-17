@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../api'
 import { useApp } from '../../../ctx'
 import { DataTable, Pager, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudTag, HudDropdown, HudDeepLink, Icon } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudTag, HudDropdown, Icon } from '../../../components/hud'
 import { Loading, Empty } from '../shared/hud'
 import { eqApi, tfmt, dfmt } from './api'
 
-// 备品备件（E 范式，驾驶舱只读）：4 张 KPI + 2 行卡片（分类库存 / 安全库存预警 / 台账 / 详情 / 出入库流水）；领用出库、采购入库深链业务系统办理
+// 备品备件（E 范式，纯展示）：4 张 KPI + 2 行卡片（分类库存 / 安全库存预警 / 台账 / 详情 / 出入库流水）
 const CAT_C = { 密封件: 'blue', 轴承: 'orange', 易损件: 'yellow', 电气: 'red', 仪表耗材: 'green', '膜/灯管': 'blue', 润滑油品: 'gray' }
 
 function StockBar({ s }) {
@@ -28,8 +28,7 @@ export default function Spares() {
   const [plants, setPlants] = useState(null)
   const [pf, setPf] = useState('')
   const [stats, setStats] = useState(null)
-  const [f, setF] = useState({ category: '', keyword: '', low: '' })
-  const [kw, setKw] = useState('')
+  const [f, setF] = useState({ category: '', low: '' })
   const [page, setPage] = useState(1)
   const [list, setList] = useState({ list: null, total: 0 })
   const [sel, setSel] = useState(null)
@@ -96,8 +95,6 @@ export default function Spares() {
           onChange={k => setFilter('category', k)} menuWidth={180} />
         <button className={'hud-pill' + (f.low ? ' active' : '')} onClick={() => setFilter('low', f.low ? '' : '1')}>
           <Icon n={f.low ? 'checkSq' : 'alert'} s={14} />仅低于安全库存</button>
-        <input className="eq-ipt" style={{ width: 180, marginLeft: 'auto' }} placeholder="名称 / 编码 / 规格" value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => e.key === 'Enter' && setFilter('keyword', kw.trim())} />
-        <button className="hud-btn sm" onClick={() => setFilter('keyword', kw.trim())}><Icon n="search" s={13} />查询</button>
       </div>
       <div className="ww-scroll">
         <DataTable rows={list.list} onRow={setSel} selected={sel?.id} columns={[
@@ -126,8 +123,6 @@ export default function Spares() {
         </div>
         <div className="big"><StockBar s={sel} /><span className="t-muted">库存金额 ¥{fmt(sel.stock * sel.price, 0)}</span></div>
         {sel.stock < sel.safeStock && <div className="eq-warn"><Icon n="alert" s={14} />低于安全库存，建议补货 {fmt(sel.safeStock * 2 - sel.stock, 0)} {sel.unit}（采购周期 {sel.leadDays} 天）</div>}
-        <div className="ft"><span className="t-muted">领用出库、采购入库请到业务系统办理</span>
-          <HudDeepLink inline to="/biz/equip/spares" params={{ id: sel.id, plantId: sel.plantId }} style={{ marginLeft: 'auto' }} /></div>
       </div>}
     </HudPanel>
     <HudPanel className="eq-r2" title={sel ? `出入库流水 · ${sel.name}` : '最近出入库'} icon="clock" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}>

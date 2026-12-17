@@ -1,8 +1,7 @@
 import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
 import { DataTable, Drawer, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDeepLink, Icon, deepLink } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, Icon } from '../../../components/hud'
 import { usePlants, NoPlant, LEG } from '../shared/common'
 import { HudPlantPicker, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import { wapi } from '../shared/wapi'
@@ -10,8 +9,7 @@ import { w2api, tfmt, dfmt } from '../control/api'
 import '../shared/wwtp.css'
 import './safety.css'
 
-// 安全应急 /wwtp/safety（E 范式，驾驶舱只读）：顶部厂站条 + 5 张 KPI + 2 行 × 3 列卡片
-// 隐患流转、作业票审批、预案台账在业务系统（安全应急）办理，驾驶舱只提供带 plantId / from 的深链
+// 安全应急 /wwtp/safety（E 范式，纯展示）：顶部厂站条 + 5 张 KPI + 2 行 × 3 列卡片
 const LV = { normal: ['#34d399', '正常'], warn: ['#fbbf24', '预警'], alarm: ['#f87171', '报警'], offline: ['#7f9bb8', '离线/检修'] }
 const HZ_TAG = { 待整改: 'red', 整改中: 'orange', 已整改: 'blue', 已验收: 'green' }
 const PM_TAG = { 作业中: 'orange', 待审批: 'amber', 已关闭: 'gray' }
@@ -98,8 +96,7 @@ function gasMarginState(gas, value) {
 }
 
 export default function Safety() {
-  const { plants, pid, plant, setPid } = usePlants()
-  const go = useNavigate(), { pathname } = useLocation()
+  const { plants, pid, setPid } = usePlants()
   const [d, setD] = useState(null)
   const [err, setErr] = useState(null)
   const [gasSel, setGasSel] = useState(null)
@@ -177,53 +174,12 @@ export default function Safety() {
   const permitSample = d?.permits?.find(p => p.status === '作业中' && hasPermitReading(p)) || d?.permits?.find(p => p.status !== '待审批' && hasPermitReading(p))
   const drillsOf = p => (d?.drills || []).filter(x => x.planId === p.id)
 
-  const exportHazardsCsv = () => {
-    if (!hz.length) return
-    const esc = v => {
-      const s = v == null ? '' : String(v)
-      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-    }
-    const plantName = plant?.name || plant?.shortName || (pid != null ? `厂站#${pid}` : '污水厂')
-    const headers = ['厂站', '隐患编号', '隐患等级', '隐患类别', '隐患位置', '隐患描述', '发现人', '整改责任人', '发现日期', '整改期限', '是否超期', '当前状态', '整改完成时间']
-    const rows = hz.map(x => [
-      plantName,
-      x.code || '--',
-      x.level || '--',
-      x.category || '--',
-      x.location || '--',
-      x.desc || '--',
-      x.finder || '--',
-      x.rectifier || '--',
-      dfmt(x.foundAt),
-      dfmt(x.deadline),
-      isHazardOverdue(x, now) ? '超期' : '未超期',
-      x.status || '--',
-      x.doneAt ? tfmt(x.doneAt, true) : '--',
-    ])
-    const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${plant?.shortName || '污水厂'}_安全隐患_${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
   const chipStyle = active => ({
     display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 9px',
     borderRadius: 99, fontSize: 11.5, fontFamily: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap',
     border: active ? '1px solid rgba(248, 113, 113, .65)' : '1px solid rgba(148, 195, 240, .24)',
     background: active ? 'rgba(248, 113, 113, .2)' : 'rgba(8, 20, 40, .62)',
     color: active ? '#fecaca' : '#cbd5e1',
-  })
-  const actionBtnStyle = disabled => ({
-    display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 9px',
-    borderRadius: 6, fontSize: 11.5, fontFamily: 'inherit', cursor: disabled ? 'not-allowed' : 'pointer',
-    whiteSpace: 'nowrap', opacity: disabled ? 0.45 : 1,
-    border: '1px solid rgba(56, 189, 248, .32)', background: 'rgba(13, 30, 56, .75)', color: '#bae6fd',
   })
 
   return <div className="ww-e sf">
@@ -233,7 +189,7 @@ export default function Safety() {
       {d && <>{['alarm', 'warn', 'normal', 'offline'].map(k => <WwCap key={k} k={<><i className="sf-dot" style={{ background: LV[k][0] }} />{LV[k][1]}</>} v={gst[k] || 0} unit="台" color={k === 'alarm' && gst[k] ? LV.alarm[0] : undefined} />)}
         <WwCap k="安全管理人员" v={st.safetyStaff ?? '--'} unit="人" />
         <WwCap k="安全类预警（未关闭）" v={st.safetyAlarmOpen ?? '--'} unit="条" color={st.safetyAlarmOpen ? 'var(--hud-warn)' : undefined} /></>}
-    </>} right={<HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant' }}>隐患 / 作业票 / 预案：去业务系统办理</HudDeepLink>} />
+    </>} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="有毒有害气体监测" icon="wind" kind="dual" sv={[
@@ -254,7 +210,7 @@ export default function Safety() {
     </HudKpis>
 
     {err ? <div className="sf-err"><Empty text={`加载失败：${err}`} /></div> : <>
-      <HudPanel title="有限空间气体余量与国标阈值" icon="wind" ext={<HudDeepLink inline to="/biz/safety/permits" params={{ plantId: pid, src: 'plant' }}>作业票闭环</HudDeepLink>} bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <HudPanel title="有限空间气体余量与国标阈值" icon="wind" bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {!d ? <Loading /> : <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7, flex: 'none' }}>
             {CORE_GASES.map(g => <CoreGasGauge key={g.key} gas={g} resolved={resolveCoreGas(g, d.gas, permitSample)} />)}
@@ -285,30 +241,16 @@ export default function Safety() {
       </HudPanel>
 
       <HudPanel title={<>隐患排查治理{d && <span className="t-muted sf-ttl"> · 闭环 {(st.hazardTotal || 0) - (st.hazardOpen || 0)}/{st.hazardTotal || 0}</span>}</>} icon="shield" bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
-        ext={<span className="ww-row"><HudSeg items={HZ_SEG} value={hzF} onChange={setHzF} />
-          <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant' }}>办理</HudDeepLink></span>}>
-        {d && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginBottom: 6, flex: 'none' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" style={chipStyle(hzOnlyOverdue)} aria-pressed={hzOnlyOverdue} onClick={() => setHzOnlyOverdue(v => !v)}>
-              <Icon n="clock" s={12} c={hzOnlyOverdue ? '#f87171' : '#92b2d0'} />仅看逾期 <span className="num">({overdueCount})</span>
-            </button>
-            <button type="button" style={chipStyle(hzOnlyMajor)} aria-pressed={hzOnlyMajor} onClick={() => setHzOnlyMajor(v => !v)}>
-              <Icon n="alert" s={12} c={hzOnlyMajor ? '#f87171' : '#92b2d0'} />重大隐患 <span className="num">({majorCount})</span>
-            </button>
-            {(hzOnlyOverdue || hzOnlyMajor) && <button type="button" onClick={() => { setHzOnlyOverdue(false); setHzOnlyMajor(false) }}
-              style={{ border: 0, background: 'none', color: '#7dd3fc', fontSize: 11.5, cursor: 'pointer', padding: '0 4px', fontFamily: 'inherit' }}>重置</button>}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" style={actionBtnStyle(false)} onClick={() => go(deepLink('/biz/safety/permits', { plantId: pid, src: 'plant' }, pathname))}>
-              <Icon n="clipboard" s={12} />危险作业票
-            </button>
-            <button type="button" style={actionBtnStyle(false)} onClick={() => go(deepLink('/biz/safety/plans', { plantId: pid }, pathname))}>
-              <Icon n="book" s={12} />应急预案库
-            </button>
-            <button type="button" style={actionBtnStyle(!hz.length)} disabled={!hz.length} onClick={exportHazardsCsv} title={hz.length ? `导出当前 ${hz.length} 条隐患台账 CSV` : '当前无可导出隐患'}>
-              <Icon n="file" s={12} />导出安全隐患 CSV
-            </button>
-          </div>
+        ext={<HudSeg items={HZ_SEG} value={hzF} onChange={setHzF} />}>
+        {d && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6, flex: 'none' }}>
+          <button type="button" style={chipStyle(hzOnlyOverdue)} aria-pressed={hzOnlyOverdue} onClick={() => setHzOnlyOverdue(v => !v)}>
+            <Icon n="clock" s={12} c={hzOnlyOverdue ? '#f87171' : '#92b2d0'} />仅看逾期 <span className="num">({overdueCount})</span>
+          </button>
+          <button type="button" style={chipStyle(hzOnlyMajor)} aria-pressed={hzOnlyMajor} onClick={() => setHzOnlyMajor(v => !v)}>
+            <Icon n="alert" s={12} c={hzOnlyMajor ? '#f87171' : '#92b2d0'} />重大隐患 <span className="num">({majorCount})</span>
+          </button>
+          {(hzOnlyOverdue || hzOnlyMajor) && <button type="button" onClick={() => { setHzOnlyOverdue(false); setHzOnlyMajor(false) }}
+            style={{ border: 0, background: 'none', color: '#7dd3fc', fontSize: 11.5, cursor: 'pointer', padding: '0 4px', fontFamily: 'inherit' }}>重置</button>}
         </div>}
         {!d ? <Loading /> : !hz.length ? <Empty text={hzOnlyOverdue || hzOnlyMajor ? '当前快筛条件下暂无隐患' : '暂无符合条件的隐患'} /> : <div className="ww-scroll"><DataTable rows={hz} columns={[
           { k: 'code', t: '编号', w: 76, r: x => <span className="num">{x.code}</span> },
@@ -318,12 +260,10 @@ export default function Safety() {
           { k: 'deadline', t: '整改期限', w: 92, r: x => { const late = isHazardOverdue(x, now); return <span className="num" style={{ color: late ? 'var(--hud-danger)' : undefined }}>{dfmt(x.deadline).slice(5)}{late && <small style={{ marginLeft: 4, color: 'var(--hud-danger)' }}>超期</small>}</span> } },
           { k: 'rectifier', t: '责任人', w: 58 },
           { k: 'status', t: '状态', w: 66, r: x => <HudTag c={HZ_TAG[x.status] || 'gray'}>{x.status}</HudTag> },
-          { k: 'op', t: '办理', w: 60, r: x => x.status !== '已验收' ? <HudDeepLink inline to="/biz/safety/hazards" params={{ plantId: pid, src: 'plant', id: x.id }}>办理</HudDeepLink> : <span className="t-muted">闭环</span> },
         ]} /></div>}
       </HudPanel>
 
-      <HudPanel title="应急预案库" icon="book" bodyStyle={{ display: 'flex', flexDirection: 'column' }}
-        ext={<HudDeepLink inline to="/biz/safety/plans" params={{ plantId: pid }}>预案台账</HudDeepLink>}>
+      <HudPanel title="应急预案库" icon="book" bodyStyle={{ display: 'flex', flexDirection: 'column' }}>
         {!d ? <Loading /> : !d.plans?.length ? <Empty text="暂无应急预案" /> :
           <div className="ww-scroll"><div className="sf-plans">{d.plans.map(p => <div key={p.id} className="it" onClick={() => setPlan(p)} title="点击查看处置流程">
             <div className="hd"><HudTag c={PLAN_TAG[p.kind] || 'green'}>{p.kind}</HudTag><span className="lvl">{p.level} 级响应</span></div>
@@ -338,8 +278,7 @@ export default function Safety() {
 
       <HudPanel title={<>有限空间作业票{st.permit30d != null && <span className="t-muted sf-ttl"> · 近 30 天 <span className="num">{st.permit30d}</span> 张</span>}</>} icon="clipboard"
         bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 10px' }}
-        ext={<span className="ww-row"><span>作业前检测：O₂ 19.5–23.5% · H₂S &lt; 10ppm · CH₄ &lt; 10%LEL</span>
-          <HudDeepLink inline to="/biz/safety/permits" params={{ plantId: pid, src: 'plant' }}>审批办理</HudDeepLink></span>}>
+        ext={<span>作业前检测：O₂ 19.5–23.5% · H₂S &lt; 10ppm · CH₄ &lt; 10%LEL</span>}>
         {!d ? <Loading /> : !d.permits?.length ? <Empty text="暂无作业票" /> : <div className="ww-scroll"><DataTable rows={d.permits} columns={[
           { k: 'code', t: '票号', w: 112, r: x => <span className="num">{x.code}</span> },
           { k: 'place', t: '作业地点', r: x => <span>{x.place} <span className="t-muted">· {x.workType}</span></span> },
@@ -372,8 +311,7 @@ export default function Safety() {
             <div className="shot"><Icon n={a.source === 'video' ? 'camera' : a.source === 'ai' ? 'bot' : 'sliders'} s={18} /><span>{SRC[a.source] || a.source}</span></div>
             <div className="t"><div>{tagOf(AL_LV, a.level)} {a.title}</div>
               <div className="c" title={a.content}>{a.content}</div>
-              <div className="c"><span className="num">{tfmt(a.createdAt)}</span> · {tagOf(AL_ST, a.status)}
-                <HudDeepLink inline to="/biz/work/alarms" params={{ id: a.id, plantId: pid }} style={{ marginLeft: 8 }}>去业务系统处置</HudDeepLink></div></div>
+              <div className="c"><span className="num">{tfmt(a.createdAt)}</span> · {tagOf(AL_ST, a.status)}</div></div>
           </div>)}</div>}
       </HudPanel>
     </>}
@@ -388,7 +326,6 @@ export default function Safety() {
         <h4><Icon n="flag" s={14} />演练情况</h4>
         {drillsOf(plan).length ? <ul>{drillsOf(plan).map(x =>
           <li key={x.id}><span className="num">{dfmt(x.date)}</span> {x.kind}，{x.participants} 人参加，评分 {fmt(x.score, 1)}；发现问题：{x.issues}</li>)}</ul> : <p className="t-muted">近一年未组织该预案演练</p>}
-        <div className="ft"><HudDeepLink inline to="/biz/safety/plans" params={{ id: plan.id, plantId: pid }}>预案修订：去业务系统办理</HudDeepLink></div>
       </div>
     </Drawer>}
   </div>

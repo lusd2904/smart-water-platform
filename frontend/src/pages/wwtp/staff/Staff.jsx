@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { DataTable, Pager, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudTag, HudDropdown, HudDeepLink, Icon } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudTag, HudDropdown, Icon } from '../../../components/hud'
 import { usePlants, NoPlant } from '../shared/common'
 import { HudPlantPicker, WwTop, WwCap, Loading, Empty } from '../shared/hud'
 import { w2api, dfmt } from '../control/api'
 import '../shared/wwtp.css'
 import './staff.css'
 
-// 人员档案 /wwtp/staff（E 范式，驾驶舱只读）：岗位构成、班组周排班（四班三运转）、证书临期提醒、年龄结构、人员列表（手机号脱敏）、班组 / 各厂对比
-// 档案维护、排班调整、证书更新在业务系统（人员考核）办理
+// 人员档案 /wwtp/staff（E 范式，纯展示）：岗位构成、班组周排班（四班三运转）、证书临期提醒、年龄结构、人员列表（手机号脱敏）、班组 / 各厂对比
 const POSTS = ['厂长', '工艺', '中控', '设备', '化验', '安全']
 const TEAMS = ['甲班', '乙班', '丙班', '丁班', '常日班']
 const SHIFT = { 早: ['#34d399', '早班'], 中: ['#fbbf24', '中班'], 夜: ['#38bdf8', '夜班'], 休: ['#64748b', '休'] }
@@ -24,8 +23,7 @@ export default function Staff() {
   const [scope, setScope] = useState(null)
   const [ro, setRo] = useState(null)
   const [week, setWeek] = useState('')
-  const [f, setF] = useState({ post: '', team: '', cert: '', keyword: '' })
-  const [kw, setKw] = useState('')
+  const [f, setF] = useState({ post: '', team: '', cert: '' })
   const [page, setPage] = useState(1)
   const [list, setList] = useState({ list: null, total: 0 })
   const size = 6
@@ -97,7 +95,7 @@ export default function Staff() {
         <WwCap k="证书临期（60 天）" v={scope.certExpiring} unit="人" color="var(--hud-warn)" />
         <WwCap k="证书过期" v={scope.certExpired} unit="人" color={scope.certExpired ? 'var(--hud-danger)' : undefined} />
         <span className="t-muted st-note">手机号已脱敏 · 姓名为虚构演示数据</span></>}
-    </>} right={<HudDeepLink inline to="/biz/assess/staff" params={{ plantId: pid }}>人员档案：去业务系统办理</HudDeepLink>} />
+    </>} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k={`${plant?.shortName || ''}在册人数`} icon="users" v={st?.total} n={0} unit="人" color="var(--hud-aqua)" sub={st ? `平均年龄 ${fmt(st.avgAge, 1)} 岁` : null} />
@@ -119,7 +117,7 @@ export default function Staff() {
       <button className="hud-btn ghost sm" onClick={() => shiftWeek(-1)}><Icon n="chevLeft" s={13} />上周</button>
       <button className="hud-btn ghost sm" onClick={() => setWeek('')}>本周</button>
       <button className="hud-btn ghost sm" onClick={() => shiftWeek(1)}>下周<Icon n="chevRight" s={13} /></button>
-      <HudDeepLink inline to="/biz/assess/shifts" params={{ plantId: pid }}>调班</HudDeepLink></span>}>
+    </span>}>
       {!ro ? <Loading /> : !ro.teams.length ? <Empty text="暂无排班" /> : <>
         <div className="ww-scroll"><table className="st-roster"><thead><tr><th style={{ width: 150 }}>班组 / 值班长</th>{ro.days.map(d => <th key={d.date} className={d.today ? 'today' : ''}>{d.week}{d.today && <em className="st-today-pill">今日</em>}<small>{d.label}</small></th>)}</tr></thead>
           <tbody>{ro.teams.map(t => <tr key={t.team}>
@@ -135,7 +133,7 @@ export default function Staff() {
     </HudPanel>
 
     <HudPanel title="证书临期提醒" icon="calendar" bodyStyle={{ display: 'flex', flexDirection: 'column' }}
-      ext={<span className="ww-row"><span>60 天内到期及已过期</span><HudDeepLink inline to="/biz/assess/certs" params={{ plantId: pid }}>证书管理</HudDeepLink></span>}>
+      ext={<span>60 天内到期及已过期</span>}>
       {!st ? <Loading /> : !st.expiringList?.length ? <Empty text="无临期证书" /> :
         <div className="ww-scroll st-cert">{st.expiringList.map(s => {
           const days = Math.ceil((new Date(s.certExpire).getTime() - now) / 86400000)
@@ -154,8 +152,6 @@ export default function Staff() {
         <HudDropdown value={f.post} items={[{ k: '', t: '全部岗位' }, ...POSTS.map(p => ({ k: p, t: p }))]} onChange={k => setFilter('post', k)} />
         <HudDropdown value={f.team} items={[{ k: '', t: '全部班组' }, ...TEAMS.map(p => ({ k: p, t: p }))]} onChange={k => setFilter('team', k)} />
         <HudDropdown value={f.cert} items={[{ k: '', t: '全部证书状态' }, { k: 'expiring', t: '60 天内到期' }, { k: 'expired', t: '已过期' }]} onChange={k => setFilter('cert', k)} menuWidth={160} />
-        <input className="st-ipt" style={{ width: 170, marginLeft: 'auto' }} placeholder="姓名 / 工号 / 证书" value={kw} onChange={e => setKw(e.target.value)} onKeyDown={e => e.key === 'Enter' && setFilter('keyword', kw.trim())} />
-        <button className="hud-btn sm" onClick={() => setFilter('keyword', kw.trim())}><Icon n="search" s={13} />查询</button>
       </div>
       <div className="ww-scroll">
         <DataTable rows={list.list} columns={[

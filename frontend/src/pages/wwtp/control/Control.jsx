@@ -1,18 +1,15 @@
 import { PlantDetail } from '../shared/P5Plant'
-import React, { useEffect, useMemo, useState } from 'react'
-import { useApp } from '../../../ctx'
+import React, { useEffect, useState, useMemo } from 'react'
 import { DataTable, Pager, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAiCard, HudDeepLink, Icon } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudAiCard, Icon } from '../../../components/hud'
 import { usePlants, NoPlant, LEG } from '../shared/common'
-import { HudPlantPicker, WwTop, WwCap, WwToast, Loading, Empty } from '../shared/hud'
-import { wapi } from '../shared/wapi'
-import { w2api, hasPerm, tfmt } from './api'
+import { HudPlantPicker, WwTop, WwCap, Loading, Empty } from '../shared/hud'
+import { w2api, tfmt } from './api'
 import EvalPanel from './EvalPanel'
 import '../shared/wwtp.css'
 import './control.css'
 
-// 智能控制 /wwtp/control（C 范式）：回路态势主画布 + 底部控制日志时间轴 + 右侧 AI 指挥卡
-// 精确曝气 / 精确加药 / 碳源投加 三个回路「建议—确认—记录」闭环（白名单第 4 类：采纳 AI 建议；演示不下发 PLC）
+// 智能控制 /wwtp/control（C 范式，纯展示）：回路态势主画布 + 底部控制日志/效果评估 + 右侧 AI 建议卡
 const LOOP_UI = {
   aeration: { meas: '好氧段 DO 实测', measUnit: 'mg/L', color: '#38bdf8' },
   pac: { meas: '出水总磷 TP', measUnit: 'mg/L', color: '#2dd4bf' },
@@ -21,68 +18,18 @@ const LOOP_UI = {
 const MODEL_ST = { online: ['green', '在线'], training: ['amber', '训练中'], planned: ['cyan', '规划'] }
 const SAVE_HI = '#2dd4bf'
 const saveColor = v => v > 0 ? SAVE_HI : v < 0 ? 'var(--hud-orange)' : '#94b2d0'
-const LOOP_FILTERS = [
-  { k: 'all', t: '全部回路' },
-  { k: 'aeration', t: '精准曝气' },
-  { k: 'pac', t: '除磷加药' },
-  { k: 'carbon', t: '碳源投加' },
-  { k: 'sludge', t: '污泥回流' },
-]
-const STATUS_FILTERS = [
-  { k: 'all', t: '全部状态' },
-  { k: '采纳建议', t: '采纳建议' },
-  { k: '人工修改', t: '人工修改' },
-  { k: '已记录（演示未下发）', t: '已记录' },
-]
-const SAVING_UNIT = { aeration: 'kWh/d', pac: 'kg/d', carbon: 'kg/d', sludge: 'm³/d' }
-const EVAL_SAVED_KEY = {
-  aeration: ['savedPowerKwh', 'kWh'],
-  pac: ['savedPacKg', 'kg'],
-  carbon: ['savedCarbonKg', 'kg'],
-  sludge: ['savedSludgeT', 't'],
-}
-const csvCell = v => {
-  if (v == null || v === '') return '--'
-  const s = String(v)
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-const csvNum = (v, n = 2) => {
-  if (v === null || v === undefined || v === '') return '--'
-  const x = Number(v)
-  return Number.isFinite(x) ? x.toFixed(n) : '--'
-}
-function downloadCsv(filename, rows) {
-  const text = '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8;' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 export default function Control() {
-  const { me } = useApp()
   const { plants, pid, setPid } = usePlants()
   const [d, setD] = useState(null)
   const [err, setErr] = useState(null)
   const [logs, setLogs] = useState({ list: null, total: 0 })
   const [page, setPage] = useState(1)
   const [tlTab, setTlTab] = useState('log')
-  const [loopFilter, setLoopFilter] = useState('all')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [exporting, setExporting] = useState(false)
   const [tick, setTick] = useState(0)
   const [lk, setLk] = useState(null)        // 当前查看的回路
-  const [cfm, setCfm] = useState(null)      // 采纳确认气泡 {after, reason}
-  const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState({})      // 本次会话已采纳回路 {loop: {after, unit, mode}}
-  const [toast, setToast] = useState(null)
-  const canIssue = hasPerm(me, 'control.issue')
 
-  useEffect(() => { if (!pid) return; setD(null); setErr(null); setCfm(null); setDone({}) }, [pid])
+  useEffect(() => { if (!pid) return; setD(null); setErr(null); setPage(1) }, [pid])
   useEffect(() => {
     if (!pid) return
     let alive = true
@@ -94,150 +41,17 @@ export default function Control() {
     if (!pid) return
     let alive = true
     setLogs(l => ({ ...l, list: null }))
-    const filtered = loopFilter !== 'all' || statusFilter !== 'all'
-    if (!filtered) {
-      w2api.controlLogs({ plantId: pid, page, size: 4 })
-        .then(res => { if (alive) setLogs(res) })
-        .catch(() => { if (alive) setLogs({ list: [], total: 0 }) })
-    } else {
-      w2api.controlLogs({ plantId: pid, loop: loopFilter !== 'all' ? loopFilter : undefined, page: 1, size: 200 })
-        .then(res => {
-          if (!alive) return
-          const all = (res?.list || []).filter(r => {
-            const matchLoop = loopFilter === 'all' || r.loop === loopFilter
-            const matchStatus = statusFilter === 'all' || r.status === statusFilter || r.mode === statusFilter
-            return matchLoop && matchStatus
-          })
-          setLogs({ list: all.slice((page - 1) * 4, page * 4), total: all.length })
-        })
-        .catch(() => { if (alive) setLogs({ list: [], total: 0 }) })
-    }
+    w2api.controlLogs({ plantId: pid, page, size: 4 })
+      .then(res => { if (alive) setLogs(res) })
+      .catch(() => { if (alive) setLogs({ list: [], total: 0 }) })
     return () => { alive = false }
-  }, [pid, page, tick, loopFilter, statusFilter])
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) } }, [toast])
-
-  const plantNameMap = useMemo(() => {
-    const map = new Map()
-    ;(plants || []).forEach(p => map.set(String(p.id), p.name || p.shortName))
-    return map
-  }, [plants])
+  }, [pid, page, tick])
 
   if (plants && !plants.length) return <NoPlant />
 
   const loops = d?.loops || []
   const loop = loops.find(x => x.loop === lk) || loops[0]
-  const pick = k => { setLk(k); setCfm(null) }
-  const currentPlantName = plantNameMap.get(String(pid)) || d?.plant?.name || '--'
-
-  const exportCsv = async () => {
-    if (!pid || !d || exporting) return
-    setExporting(true)
-    try {
-      const [logRes, evalRes] = await Promise.all([
-        w2api.controlLogs({ plantId: pid, loop: loopFilter !== 'all' ? loopFilter : undefined, page: 1, size: 200 }).catch(() => ({ list: logs.list || [] })),
-        wapi.controlEval(pid).catch(() => null),
-      ])
-      const evalByLoop = new Map((evalRes?.byLoop || []).map(x => [x.loop, x]))
-      const evalSummary = evalRes?.summary || {}
-      const activeLoops = loops.filter(x => {
-        if (loopFilter !== 'all' && x.loop !== loopFilter) return false
-        if (statusFilter === 'all') return true
-        const doneItem = done[x.loop]
-        const curStatus = doneItem ? '已记录（演示未下发）' : '待人工确认（演示不下发）'
-        return curStatus === statusFilter || doneItem?.mode === statusFilter
-      })
-      const filteredLogRows = (logRes?.list || []).filter(r => {
-        const matchLoop = loopFilter === 'all' || r.loop === loopFilter
-        const matchStatus = statusFilter === 'all' || r.status === statusFilter || r.mode === statusFilter
-        return matchLoop && matchStatus
-      })
-      const header = [
-        '数据类别', '时间', '厂站', '控制回路', '控制参数',
-        '实测值(DO/出水/泥位)', '调整前/当前设定', '目标/AI建议值', '执行设定值', '单位',
-        '指令状态', '执行方式', '预计节能降耗(%)', '预计节能降耗量',
-        '实测跟随率(%)', '实测节省(%)', '实测节能降耗量', '确认人', '说明/依据',
-      ]
-      const rows = [header]
-      for (const l of activeLoops) {
-        const ev = evalByLoop.get(l.loop)
-        const [savedKey, savedUnit] = EVAL_SAVED_KEY[l.loop] || []
-        const actualSavedVal = savedKey ? evalSummary[savedKey] : null
-        const doneItem = done[l.loop]
-        const cmdStatus = doneItem ? '已记录（演示未下发）' : '待人工确认（演示不下发）'
-        const execMode = doneItem ? doneItem.mode : (l.currentFromLog ? '沿用日志设定' : 'AI建议待确认')
-        const savingUnit = SAVING_UNIT[l.loop] || '--'
-        rows.push([
-          '实时控制指令',
-          '--',
-          currentPlantName,
-          l.name,
-          l.param,
-          csvNum(l.measured, l.loop === 'pac' ? 3 : 2),
-          csvNum(l.current, 2),
-          csvNum(l.suggest, 2),
-          doneItem ? csvNum(doneItem.after, 2) : '--',
-          l.unit,
-          cmdStatus,
-          execMode,
-          csvNum(l.savingPct, 1),
-          l.savingAmount != null && Number.isFinite(Number(l.savingAmount)) ? `${csvNum(l.savingAmount, 0)} ${savingUnit}` : '--',
-          csvNum(ev?.followRate, 1),
-          csvNum(ev?.savePct, 1),
-          actualSavedVal != null && Number.isFinite(Number(actualSavedVal)) ? `${csvNum(actualSavedVal, l.loop === 'aeration' ? 0 : 1)} ${savedUnit}` : '--',
-          '--',
-          l.action || l.savingText || '--',
-        ])
-      }
-      for (const r of filteredLogRows) {
-        const ev = evalByLoop.get(r.loop)
-        const [savedKey, savedUnit] = EVAL_SAVED_KEY[r.loop] || []
-        const actualSavedVal = savedKey ? evalSummary[savedKey] : null
-        const pName = plantNameMap.get(String(r.plantId)) || currentPlantName
-        rows.push([
-          '控制执行日志',
-          tfmt(r.createdAt, true),
-          pName,
-          r.loopName,
-          r.param,
-          '--',
-          csvNum(r.before, 2),
-          csvNum(r.suggest, 2),
-          csvNum(r.after, 2),
-          r.unit,
-          r.status || '--',
-          r.mode || '--',
-          csvNum(r.savingPct, 1),
-          '--',
-          csvNum(ev?.followRate, 1),
-          csvNum(ev?.savePct, 1),
-          actualSavedVal != null && Number.isFinite(Number(actualSavedVal)) ? `${csvNum(actualSavedVal, r.loop === 'aeration' ? 0 : 1)} ${savedUnit}` : '--',
-          r.user || '--',
-          r.reason || '--',
-        ])
-      }
-      const dateTag = new Date().toISOString().slice(0, 10)
-      downloadCsv(`智能控制指令与效果_${currentPlantName}_${dateTag}.csv`, rows)
-      setToast({ ok: true, msg: `已导出 ${rows.length - 1} 条控制指令与效果记录（UTF-8 CSV）` })
-    } catch (e) {
-      setToast({ ok: false, msg: '导出失败：' + (e?.message || '未知错误') })
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const submit = () => {
-    const l = loop, c = cfm
-    setBusy(true)
-    w2api.adopt(pid, { loop: l.loop, before: l.current, after: +c.after, suggest: l.suggest, savingPct: l.savingPct, confidence: l.confidence, reason: c.reason })
-      .then(r => {
-        setCfm(null)
-        setDone(m => ({ ...m, [l.loop]: { after: r.after, unit: r.unit, mode: r.mode } }))
-        setToast({ ok: true, msg: `${r.loopName}：${r.param} 由 ${r.before} 调整为 ${r.after} ${r.unit} 已记录（${r.mode}，演示环境未下发 PLC）` })
-        setPage(1); setTick(x => x + 1)
-      })
-      .catch(e => setToast({ ok: false, msg: '提交失败：' + e.message }))
-      .finally(() => setBusy(false))
-  }
+  const pick = k => setLk(k)
 
   const top = <WwTop left={<>
     <HudPlantPicker plants={plants} pid={pid} setPid={setPid} />
@@ -250,18 +64,14 @@ export default function Control() {
       <WwCap k="24h 用电" v={d.power24h != null ? fmt(d.power24h, 0) : null} unit="kWh" />
     </>}
   </>} right={<>
-    <HudDeepLink inline to="/biz/config/dispatch-rules" params={{ plantId: pid }}>调度控制规则</HudDeepLink>
-    <HudDeepLink inline to="/biz/work" params={{ plantId: pid }}>工单与工作台</HudDeepLink>
-    <HudTag c="amber" icon="lock">建议需人工确认 · 演示不下发</HudTag>
-    <button className="hud-pill" onClick={exportCsv} disabled={!d || exporting} title="导出精密曝气与智能加药控制指令与执行效果 CSV"><Icon n="file" s={15} />{exporting ? '导出中…' : '导出 CSV'}</button>
-    <button className="hud-pill" onClick={() => setTick(x => x + 1)} title="重新计算控制建议"><Icon n="refresh" s={15} />刷新</button>
+    <HudTag c="cyan" icon="lock">态势只读 · 仅展示建议与历史评估</HudTag>
+    <button className="hud-pill" onClick={() => setTick(x => x + 1)} title="刷新控制建议与历史记录"><Icon n="refresh" s={15} />刷新</button>
   </>} />
 
   const state = err ? <Empty text={'加载失败：' + err} /> : !d ? <Loading text="苏水智脑·水务大模型 计算控制建议中…" />
     : !loop ? <Empty text={d.error || '暂无在线数据'} /> : null
 
   return <div className="ctl-c">
-    <div className="ctl-toastwrap"><WwToast t={toast} /></div>
     <div className="ctl-top">{top}</div>
 
     {/* 主画布：回路态势 */}
@@ -271,15 +81,9 @@ export default function Control() {
       {state || <LoopView l={loop} />}
     </HudPanel>
 
-    {/* 底部时间轴：控制日志 */}
+    {/* 底部时间轴：控制日志 / 效果评估 */}
     <HudPanel className="ctl-tl" title={tlTab === 'eval' ? '控制效果评估' : '控制日志 · 时间轴'} icon="clock"
-      ext={<div className="ww-row" style={{ gap: 6 }}>
-        {tlTab === 'log' && <>
-          <HudSeg items={LOOP_FILTERS} value={loopFilter} onChange={k => { setLoopFilter(k); setPage(1) }} />
-          <HudSeg items={STATUS_FILTERS} value={statusFilter} onChange={k => { setStatusFilter(k); setPage(1) }} />
-        </>}
-        <HudSeg items={[{ k: 'log', t: '日志' }, { k: 'eval', t: '效果评估' }]} value={tlTab} onChange={setTlTab} />
-      </div>}
+      ext={<HudSeg items={[{ k: 'log', t: '日志' }, { k: 'eval', t: '效果评估' }]} value={tlTab} onChange={setTlTab} />}
       bodyStyle={{ display: 'flex', flexDirection: 'column', padding: '6px 12px' }}>
       {tlTab === 'eval' ? <EvalPanel pid={pid} /> : <>
       <div className="ww-scroll">
@@ -300,13 +104,13 @@ export default function Control() {
       </>}
     </HudPanel>
 
-    {/* 右侧指挥卡：集中承载白名单动作（采纳 AI 建议），带确认气泡与状态反馈 */}
+    {/* 右侧指挥卡：纯展示各回路当前设定 vs AI 建议及模型依据 */}
     <div className="ctl-side">
       <HudPanel className="ctl-cmd" title="AI 控制指挥卡" ai flex={1} ext={loop && <HudTag c="ai">置信度 {fmt(loop.confidence * 100, 0)}%</HudTag>}
         bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {state || <>
           <div className="ctl-loops">{loops.map(x => <button key={x.loop} className={'it' + (x.loop === loop.loop ? ' on' : '')} onClick={() => pick(x.loop)}>
-            <span className="nm">{x.name}{done[x.loop] && <Icon n="check" s={13} c="var(--hud-ok)" />}</span>
+            <span className="nm">{x.name}</span>
             <span className="num cv">{fmt(x.current, 2)} <Icon n="arrowRight" s={12} /> <b>{fmt(x.suggest, 2)}</b><small>{x.unit}</small></span>
             <span className="num sv" style={{ color: saveColor(x.savingPct) }}>{fmt(x.savingPct, 1)}%</span>
           </button>)}</div>
@@ -314,27 +118,9 @@ export default function Control() {
             <HudAiCard title={`${loop.name} · ${loop.model || '控制模型'}`} conf={loop.confidence}
               conclusion={`${loop.action}，${loop.savingText}`}
               basis={`近 24h 在线数据 · 模型准确率 ${fmt(loop.accuracy * 100, 0)}%`}
-              tips={loop.reasons || []}
-              extra={<>
-                {done[loop.loop] && <span className="ctl-done"><Icon n="check" s={13} />已记录 {done[loop.loop].after} {done[loop.loop].unit} · {done[loop.loop].mode}</span>}
-                {canIssue
-                  ? <button className="hud-btn ai sm" disabled={!!cfm} onClick={() => setCfm({ after: loop.suggest, reason: '' })}><Icon n="check" s={13} />{cfm ? '待确认…' : '采纳建议'}</button>
-                  : <span className="t-muted" style={{ fontSize: 12 }}>只读：采纳需「控制下发」权限（厂长）</span>}
-              </>} />
+              tips={loop.reasons || []} />
           </div>
         </>}
-        {cfm && loop && <div className="ww-confirm ctl-confirm">
-          <div className="t">确认采纳 · {loop.name} <HudTag c="ai">AI 建议</HudTag></div>
-          <div className="m">{loop.param}：<b className="num">{loop.current}</b> <Icon n="arrowRight" s={12} /> <b className="num t-ai">{loop.suggest}</b> {loop.unit} · {loop.savingText}<br />
-            控制指令须人工确认。演示环境仅写入控制日志，不向 PLC/DCS 下发；正式上线后经厂长权限审批下发。</div>
-          <label className="ctl-f"><span>下发设定值</span>
-            <input className="ctl-ipt num" type="number" step="0.01" value={cfm.after} onChange={e => setCfm({ ...cfm, after: e.target.value })} />
-            <small>{Math.abs(+cfm.after - loop.suggest) > 0.005 ? '已人工修改，将记录为「人工修改」' : '与 AI 建议一致'}</small></label>
-          <label className="ctl-f"><span>确认说明</span>
-            <textarea className="ctl-ipt" rows={2} placeholder="如：值班长现场确认，进水平稳" value={cfm.reason} onChange={e => setCfm({ ...cfm, reason: e.target.value })} /></label>
-          <div className="acts"><button className="hud-btn ghost sm" disabled={busy} onClick={() => setCfm(null)}>取消</button>
-            <button className="hud-btn ai sm" disabled={busy || !(+cfm.after > 0)} onClick={submit}><Icon n="check" s={13} />{busy ? '提交中…' : '确认采纳'}</button></div>
-        </div>}
       </HudPanel>
 
       <HudPanel title="本页 AI 能力" icon="bot" flex="none" ext={<span>苏水智脑·水务大模型</span>}>

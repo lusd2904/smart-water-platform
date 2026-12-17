@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { HudDeepLink, HudKv, HudPanel, HudTag } from '../../../components/hud'
+import { HudKv, HudPanel, HudTag } from '../../../components/hud'
 import { fmt } from '../../../components/ui'
 import { Detail, Grid, Plot, Readout, useP5 } from './P5Kit'
 
@@ -52,7 +52,7 @@ function Safety({ plant: p }) {
   return <>
     <div className="p5a-line">厂界 H₂S <b>{current.h2s}</b> NH₃ <b>{current.nh3}</b> mg/m³　除臭风机 <HudTag c="green">{p.fan}</HudTag></div>
     <Plot title="厂界除臭监测 · 近 60 分钟 · mg/m³" line labels={p.points.map(x => x.time)} series={[['H₂S', p.points.map(x => x.h2s)], ['NH₃', p.points.map(x => x.nh3)]]} />
-    <HudPanel title="有限空间作业票 · 人员定位与电子围栏" icon="shield" ext={<HudDeepLink inline to="/biz/safety/permits" params={{ plantId: p.plantId }}>去业务系统开票</HudDeepLink>}>
+    <HudPanel title="有限空间作业票 · 人员定位与电子围栏" icon="shield">
       <div className="p5a-line"><HudTag c="amber">60 天内证书临期 {p.expiring}</HudTag><HudTag c="red">越界告警 {tickets.filter(t => t.fence === '越界告警').length}</HudTag></div>
       <Grid heads={['作业票', '状态', '许可区域', '申请人 / 监护人', '人员位置', '围栏']} rows={tickets.map(t => [t.code, t.status, t.place, `${t.worker} / ${t.guardian}`, t.zone, <HudTag c={t.fence === '越界告警' ? 'red' : 'cyan'}>{t.fence}</HudTag>])} />
     </HudPanel>
@@ -101,7 +101,6 @@ function Control({ plant }) {
     {draft && <HudPanel title="控制日志草稿" icon="clipboard">
       <div className="p5a-line">{plant.name} · {draft.name} <b>{draft.suggest} {draft.unit}</b> <HudTag c="amber">{draft.persisted === false && '未保存'}</HudTag></div>
       <div className="p5a-note">{draft.note}</div>
-      <HudDeepLink inline to="/biz/work/home" params={{ plantId: plant.plantId }}>去业务系统复核</HudDeepLink>
     </HudPanel>}
   </>
 }

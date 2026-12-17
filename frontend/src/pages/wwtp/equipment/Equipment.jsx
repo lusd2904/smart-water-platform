@@ -1,10 +1,9 @@
 import { PlantDetail } from '../shared/P5Plant'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
 import { api, http } from '../../../api'
 import { useApp } from '../../../ctx'
 import { DataTable, Pager, Drawer, fmt } from '../../../components/ui'
-import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDropdown, HudDeepLink, Icon, deepLink } from '../../../components/hud'
+import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag, HudDropdown, Icon } from '../../../components/hud'
 import { LEG } from '../shared/common'
 import { WwTop, Loading, Empty } from '../shared/hud'
 import { eqApi } from './api'
@@ -15,7 +14,7 @@ import '../shared/wwtp.css'
 import './equipment.css'
 import PhmAnalysis, { IsoZoneLegend } from '../pro/PhmAnalysis'
 
-// 设备运维 /wwtp/equipment（E 范式）：顶部页签条 + 各页签「5 张 KPI + 2 行卡片」；台账与办理一律深链业务系统
+// 设备运维 /wwtp/equipment（E 范式，纯展示）：顶部页签条 + 各页签「5 张 KPI + 2 行卡片」；点击设备行在右侧抽屉查看 PHM 曲线与标准档诊断
 export const ST = { plant: '厂内', pump: '泵站', rural: '农污' }
 const STATUS = { running: '运行', stopped: '备用/停机', fault: '故障', maintain: '检修' }
 const STATUS_COLOR = { running: '#34d399', stopped: '#7f9bb8', fault: '#f87171', maintain: '#fbbf24' }
@@ -149,62 +148,6 @@ const QUICK_FILTERS = [
 ]
 const isFiniteNum = v => v != null && v !== '' && Number.isFinite(Number(v))
 const isAbnormalDevice = r => r?.status === 'fault' || (isFiniteNum(r?.health) && Number(r.health) < 70)
-const equipLinkParams = d => ({
-  id: d?.id,
-  plantId: d?.plantId,
-  device: d?.code || d?.name,
-  kw: d?.code || d?.name,
-})
-const workLinkParams = d => ({
-  plantId: d?.plantId,
-  device: d?.code ? `${d.name}（${d.code}）` : d?.name,
-  deviceId: d?.id,
-  code: d?.code,
-  kind: 'workorder',
-})
-function resolveAlertReason(r, phmItem) {
-  const reasons = []
-  if (r?.status === 'fault') reasons.push('设备故障')
-  else if (r?.status === 'maintain') reasons.push('检修维护中')
-  if (isFiniteNum(r?.health)) {
-    const h = Number(r.health)
-    if (h < 70) reasons.push(`健康度红危(${h.toFixed(1)}<70)`)
-    else if (h < 85) reasons.push(`健康度橙警(${h.toFixed(1)})`)
-  }
-  if (phmItem) {
-    if (phmItem.zone === 'D' || phmItem.zone === 'C') {
-      const cur = isFiniteNum(phmItem.current) ? ` ${Number(phmItem.current).toFixed(2)}mm/s` : ''
-      reasons.push(`振动烈度${phmItem.zone}区${cur}`)
-    }
-    if (isFiniteNum(phmItem.daysToTrip) && Number(phmItem.daysToTrip) >= 0 && Number(phmItem.daysToTrip) < 30 && isFiniteNum(phmItem.rulDays)) {
-      reasons.push(`外推${fmt(phmItem.rulDays, 1)}天触及停机阈值`)
-    }
-  }
-  return reasons.length ? reasons.join('；') : '--'
-}
-const csvCell = v => {
-  if (v == null || v === '') return '--'
-  if (typeof v === 'number' && !Number.isFinite(v)) return '--'
-  const text = String(v).trim()
-  return text === '' ? '--' : text
-}
-const csvNum = (v, digits = 1) => (isFiniteNum(v) ? Number(v).toFixed(digits) : '--')
-function downloadEquipmentCsv(filename, headers, rows) {
-  const esc = v => {
-    const text = csvCell(v)
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-  }
-  const lines = [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))]
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 function HBar({ v }) {
   const valid = isFiniteNum(v)
@@ -216,16 +159,15 @@ function HBar({ v }) {
 // 页签：设备台账/PHM | 备品备件 | 巡检管理
 const TABS = [{ k: 'ledger', t: '设备台账 · 预测性维护' }, { k: 'spares', t: '备品备件' }, { k: 'inspect', t: '巡检管理' }]
 const TIPS = {
-  ledger: '设备资产台账、健康度、振动趋势外推剩余寿命，一键生成维修工单（需人工确认）',
-  spares: '备件库存、安全库存预警、出入库流水；领用出库 / 采购入库到业务系统办理',
-  inspect: '巡检计划（路线 / 周期）、巡检执行记录，异常一键转维修工单',
+  ledger: '设备资产台账、健康度评分、PHM 振动趋势外推剩余寿命与标准档诊断态势',
+  spares: '备件库存、安全库存预警与出入库流水态势',
+  inspect: '巡检计划（路线 / 周期）与巡检执行记录态势',
 }
 export default function Equipment() {
   const [tab, setTabState] = useState(() => TABS.some(t => t.k === localStorage.getItem('sw_eq_tab')) ? localStorage.getItem('sw_eq_tab') : 'ledger')
   const setTab = t => { localStorage.setItem('sw_eq_tab', t); setTabState(t) }
   return <div className="eq-w">
-    <WwTop left={<><HudSeg items={TABS} value={tab} onChange={setTab} /><PlantDetail kind="equipment" /><span className="t-muted eq-tip">{TIPS[tab]}</span></>}
-      right={<HudDeepLink inline to={`/biz/equip/${tab}`}>台账与办理：去业务系统办理</HudDeepLink>} />
+    <WwTop left={<><HudSeg items={TABS} value={tab} onChange={setTab} /><PlantDetail kind="equipment" /><span className="t-muted eq-tip">{TIPS[tab]}</span></>} />
     <div className="eq-body">{tab === 'ledger' ? <Ledger /> : tab === 'spares' ? <Spares /> : <Inspect />}</div>
   </div>
 }
@@ -234,20 +176,17 @@ const F0 = { station_type: '', category: '', status: '', critical: false, sort: 
 
 function Ledger() {
   const { ver } = useApp()
-  const go = useNavigate(), { pathname } = useLocation()
   const [stats, setStats] = useState(null)
   const [crit, setCrit] = useState({})
   const [plants, setPlants] = useState({})
   const [unitsById, setUnitsById] = useState({})
   const [f, setF] = useState(F0)
   const [quick, setQuick] = useState('all') // all | abnormal | critical
-  const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [list, setList] = useState({ list: null, total: 0 })
   const [catalog, setCatalog] = useState(null)
   const [catalogFailed, setCatalogFailed] = useState(false)
   const [vibrationProfiles, setVibrationProfiles] = useState({})
-  const [exporting, setExporting] = useState(false)
   const [sel, setSel] = useState(null)
   const [tab, setTab] = useState('health')
   const [rank, setRank] = useState(null)
@@ -339,8 +278,7 @@ function Ledger() {
     return () => { active = false }
   }, [ver])
 
-  const trimmedKw = kw.trim().toLowerCase()
-  const useLocalFilter = quick === 'abnormal' || trimmedKw !== ''
+  const useLocalFilter = quick === 'abnormal'
 
   useEffect(() => {
     if (useLocalFilter && !catalog && !catalogFailed) ensureCatalog()
@@ -353,17 +291,13 @@ function Ledger() {
       if (f.status && r.status !== f.status) return false
       if ((quick === 'critical' || f.critical) && !r.critical) return false
       if (quick === 'abnormal' && !isAbnormalDevice(r)) return false
-      if (trimmedKw) {
-        const hay = [r.name, r.code, plants[r.plantId], r.category, unitsById[r.unitId]].filter(Boolean).join(' ').toLowerCase()
-        if (!hay.includes(trimmedKw)) return false
-      }
       return true
     })
     if (f.sort === 'health') {
       return [...filtered].sort((a, b) => (isFiniteNum(a.health) ? Number(a.health) : 999) - (isFiniteNum(b.health) ? Number(b.health) : 999))
     }
     return filtered
-  }, [f, quick, trimmedKw, plants, unitsById])
+  }, [f, quick])
 
   useEffect(() => {
     if (useLocalFilter) return
@@ -413,50 +347,12 @@ function Ledger() {
     setF(o => ({ ...o, critical: k === 'critical' }))
   }
   const resetFilters = () => {
-    setKw('')
     setQuick('all')
     setPage(1)
     setF(F0)
   }
 
-  const phmMap = useMemo(() => Object.fromEntries((rank?.list || []).map(r => [r.deviceId, r])), [rank])
   const abnormalCount = useMemo(() => (catalog ? catalog.filter(isAbnormalDevice).length : null), [catalog])
-
-  const exportCsv = async () => {
-    if (exporting) return
-    setExporting(true)
-    try {
-      const full = catalog || await ensureCatalog()
-      const rows = full ? filterDevices(full) : (displayRows || [])
-      const profiles = await fetchProfilesForIds(rows.map(r => r.id))
-      const headers = ['设备编码', '设备名称', '所属厂站', '归属类型', '工艺单元', '设备分类', '振动/点检标准档', '关键设备', '健康度评分', '健康梯次', '累计运行时数(h)', '当前运行/故障状态', '预警原因']
-      const body = rows.map(r => {
-        const std = resolveStandardBadge(r, profiles[r.id])
-        const tier = isFiniteNum(r.health) ? `${healthTier(Number(r.health)).label}(${healthTier(Number(r.health)).range})` : '--'
-        const unitLabel = r.unitId ? (unitsById[r.unitId] || '--') : '--'
-        return [
-          r.code,
-          r.name,
-          plants[r.plantId] || (r.plantId ? `#${r.plantId}` : '--'),
-          ST[r.stationType] || r.stationType,
-          unitLabel,
-          r.category,
-          `${std.badge} · ${std.title}`,
-          r.critical ? '是' : '否',
-          csvNum(r.health, 1),
-          tier,
-          csvNum(r.runHours, 0),
-          STATUS[r.status] || r.status,
-          resolveAlertReason(r, phmMap[r.id]),
-        ]
-      })
-      const quickTag = quick === 'abnormal' ? '故障与低健康' : quick === 'critical' ? '关键设备' : '全量'
-      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-      downloadEquipmentCsv(`污水厂设备健康态势台账_${quickTag}_${stamp}.csv`, headers, body)
-    } finally {
-      setExporting(false)
-    }
-  }
 
   // 汇总统计
   const agg = useMemo(() => {
@@ -505,7 +401,6 @@ function Ledger() {
 
   const onCatClick = useMemo(() => p => p?.name && setFilter('category', p.name), [])
 
-  const rowBtnStyle = { height: 22, padding: '0 7px', fontSize: 11, borderRadius: 5 }
   const cols = [
     { k: 'code', t: '设备编码', r: r => <span className="num" style={{ color: 'var(--hud-primary)', ...TAB_NUM }}>{r.code || '--'}</span> },
     { k: 'name', t: '设备名称', r: r => <span title={r.name} className="eq-ell" style={{ maxWidth: 210 }}>{r.name || '--'}</span> },
@@ -524,14 +419,6 @@ function Ledger() {
     { k: 'critical', t: '关键', r: r => r.critical ? <HudTag c="red">关键</HudTag> : <span className="t-muted">--</span> },
     { k: 'status', t: '状态', r: r => stTag(r.status) },
     { k: 'health', t: '健康度', r: r => <HBar v={r.health} /> },
-    { k: 'ops', t: '维保直达', w: 112, r: r => (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={e => e.stopPropagation()}>
-        <button type="button" className="hud-btn ghost sm" style={rowBtnStyle} title="跳转业务系统查看设备台账"
-          onClick={() => go(deepLink('/biz/equip', equipLinkParams(r), pathname))}>台账</button>
-        <button type="button" className="hud-btn sm" style={rowBtnStyle} title="携厂站与设备信息一键发起维保工单"
-          onClick={() => go(deepLink('/biz/work', workLinkParams(r), pathname))}>报修</button>
-      </span>
-    ) },
   ]
 
   const typeItems = [{ k: '', t: '全部归属' }, ...Object.entries(ST).map(([k, t]) => ({ k, t }))]
@@ -564,12 +451,7 @@ function Ledger() {
     </HudPanel>
 
     <HudPanel className="eq-mid" title="设备台账" icon="list" ext={
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-        <span>共 <b className="num" style={{ color: '#f1f5f9', ...TAB_NUM }}>{fmt(displayTotal, 0)}</b> 台 · 点击行看详情</span>
-        <button type="button" className="hud-btn ghost sm" disabled={exporting} onClick={exportCsv} title="导出当前筛选结果 UTF-8 BOM CSV 台账">
-          <Icon n="file" s={13} />{exporting ? '导出中…' : '导出 CSV'}
-        </button>
-      </span>
+      <span>共 <b className="num" style={{ color: '#f1f5f9', ...TAB_NUM }}>{fmt(displayTotal, 0)}</b> 台 · 点击行查看 PHM 诊断详情</span>
     }
       bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 12px' }}>
       <div className="eq-bar" style={{ flexWrap: 'wrap', gap: 6 }}>
@@ -585,11 +467,7 @@ function Ledger() {
             {badge != null && <span className="num" style={{ opacity: .82, fontSize: 11, ...TAB_NUM }}>({fmt(badge, 0)})</span>}
           </button>
         })}
-        <input className="eq-ipt" style={{ width: 200, marginLeft: 'auto' }} placeholder="按设备名称 / 编码搜索" value={kw}
-          onChange={e => { setKw(e.target.value); setPage(1) }}
-          onKeyDown={e => { if (e.key === 'Enter') { setPage(1); if (!catalog) ensureCatalog() } }} />
-        <button type="button" className="hud-btn sm" onClick={() => { setPage(1); if (kw.trim() && !catalog) ensureCatalog() }}><Icon n="search" s={13} />查询</button>
-        <button type="button" className="hud-btn ghost sm" onClick={resetFilters}>重置</button>
+        <button type="button" className="hud-btn ghost sm" style={{ marginLeft: 'auto' }} onClick={resetFilters}>重置</button>
       </div>
       <div className="eq-bar" style={{ flexWrap: 'wrap', gap: 6 }}>
         <HudDropdown value={f.station_type} items={typeItems} onChange={k => setFilter('station_type', k)} />
@@ -597,10 +475,6 @@ function Ledger() {
         <HudDropdown value={f.status} items={stItems} onChange={k => setFilter('status', k)} />
         <button type="button" className={'hud-pill' + (f.sort === 'health' ? ' active' : '')} onClick={() => setFilter('sort', f.sort === 'health' ? '' : 'health')}>
           <Icon n={f.sort === 'health' ? 'checkSq' : 'trendUp'} s={14} />健康度升序</button>
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <HudDeepLink inline to="/biz/equip" params={sel ? equipLinkParams(sel) : (f.category ? { category: f.category } : undefined)}>设备台账</HudDeepLink>
-          <HudDeepLink inline to="/biz/work" params={sel ? workLinkParams(sel) : { kind: 'workorder' }}>维保报修</HudDeepLink>
-        </span>
       </div>
       <div className="ww-scroll">
         <DataTable columns={cols} rows={displayRows} onRow={r => setSel(r)} selected={sel?.id} />
@@ -657,9 +531,6 @@ export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
   const [tele, setTele] = useState(null)
   const [maint, setMaint] = useState(null)
   const [phm, setPhm] = useState(null)
-  const [wo, setWo] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [toast, setToast] = useState(null)
   const [mtab, setMtab] = useState('maint')
   const [bom, setBom] = useState(null)
   const [resolvedUnit, setResolvedUnit] = useState(unitName || '')
@@ -724,31 +595,9 @@ export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
   const pOpts = useMemo(() => proc ? procSeries(proc.codes).map(s => lineOpt({ ...s, name: s.name + ' · 工艺' }, proc.series?.[s.code])) : [], [proc])
   const showProc = !!tele && !hasTele && pOpts.some(Boolean)
   const waitP = !tele || (!hasTele && !proc)
-
-  // 白名单第 2 类：一键派单（生成维修工单草稿，需人工确认后派发）
-  const openWo = () => {
-    const pri = { danger: 1, warning: 2 }[phm?.level] || 3
-    const lines = [`设备：${d.code} ${d.name}（${plantName || ''} · ${ST[d.stationType]} · ${d.category}）`,
-      `健康度：${fmt(d.health, 1)}；当前状态：${STATUS[d.status] || d.status}`]
-    if (phm && !phm.error) {
-      lines.push(`预测性维护结论：${phm.conclusion}`)
-      if (phm.hasData) lines.push(`振动 ${phm.current} mm/s，趋势 ${phm.slopePerDay > 0 ? '+' : ''}${phm.slopePerDay} mm/s/天，R²=${phm.r2}；轴承温度 ${phm.tempNow}℃`)
-      lines.push('处置建议：' + (phm.advice || []).map((a, i) => `${i + 1}.${a}`).join('；'))
-    }
-    setWo({ plantId: d.plantId, type: '维修', priority: pri, title: `【预测性维护】${d.name}（${d.code}）`, content: lines.join('\n'), fromAi: true, status: 'draft' })
-  }
-  const submitWo = () => {
-    setBusy(true)
-    api.workorderCreate(wo).then(w => { setWo(null); setToast({ ok: true, msg: `已生成维修工单 ${w.code}（草稿，待人工确认）` }) })
-      .catch(e => setToast({ ok: false, msg: '生成失败：' + e.message }))
-      .finally(() => setBusy(false))
-  }
-  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t) } }, [toast])
   const lv = LV[phm?.level]
 
   return <Drawer title={<>设备详情 · <span className="num" style={{ color: 'var(--hud-aqua)', ...TAB_NUM }}>{d.code}</span> {d.name}</>} onClose={onClose} width={1180}>
-    {toast && <div className="eq-toastwrap"><div className={'ww-hudtoast' + (toast.ok ? '' : ' err')}><Icon n={toast.ok ? 'check' : 'alert'} s={15} />{toast.msg}
-      {toast.ok && <HudDeepLink inline to="/biz/work" params={workLinkParams(d)}>去业务系统确认</HudDeepLink>}</div></div>}
     <div className="eq-d">
       <div className="col">
         <div className="sec"><h4><Icon n="info" s={14} />基本信息</h4>
@@ -765,10 +614,6 @@ export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
             <div><span>状态</span><b>{stTag(d.status)} {d.critical && <HudTag c="red">关键设备</HudTag>}</b></div>
             <div><span>健康度</span><b><HBar v={d.health} /></b></div>
           </div>
-          <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-            <HudDeepLink inline to="/biz/equip" params={equipLinkParams(d)}>查看设备台账</HudDeepLink>
-            <HudDeepLink inline to="/biz/work" params={workLinkParams(d)}>发起维保工单</HudDeepLink>
-          </div>
         </div>
         <div className="sec phm"><h4><Icon n="spark" s={14} />预测性维护（PHM）</h4>
           {!phm ? <Loading text="模型计算中…" /> : phm.error ? <Empty text={phm.error} /> : <>
@@ -777,7 +622,6 @@ export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
                 {phm.hasData ? (phm.daysToTrip === 0 ? '0' : phm.daysToTrip < 0 || phm.rulDays >= 365 ? '>365' : fmt(phm.rulDays, 0)) : '--'}<small>天</small></div>
               <div><div className="t-muted" style={{ fontSize: 12, marginBottom: 4 }}>剩余寿命（外推仅供参考）</div>
                 {lv && <HudTag c={lv[0]}>{lv[1]}</HudTag>}</div>
-              <button className="hud-btn ai sm" style={{ marginLeft: 'auto' }} disabled={!!wo} onClick={openWo}><Icon n="dispatch" s={13} />一键生成维修工单</button>
             </div>
             <div className="concl">{phm.conclusion}</div>
             {phm.hasData && <div className="p5a-note"><HudTag c={phm.zone === 'D' ? 'red' : phm.zone === 'C' ? 'amber' : 'cyan'}>振动烈度 {phm.zone} 区</HudTag>　{phm.standardCode} · {phm.machineGroup} · A≤{phm.zoneThresholds?.aMax} / B≤{phm.zoneThresholds?.bMax} / C≤{phm.zoneThresholds?.cMax} mm/s；来源 {phm.thresholdSource}{phm.isDemo ? ' · 演示数据' : ''}。按设备功率映射的标准配置档，基础条件暂按刚性支承。</div>}
@@ -790,7 +634,7 @@ export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
               <div><span>距报警阈值</span><b>{phm.daysToAlarm < 0 ? '无趋势' : phm.daysToAlarm === 0 ? '已超' : fmt(phm.daysToAlarm, 1) + '天'}</b></div>
             </div>}
             <ul>{phm.advice?.map((a, i) => <li key={i}>{a}</li>)}</ul>
-            <div className="ft">方法：{phm.method}{phm.samples ? `，样本 ${phm.samples} 点` : ''}。结论由 AI 推算，工单需人工确认后派发。</div>
+            <div className="ft">方法：{phm.method}{phm.samples ? `，样本 ${phm.samples} 点` : ''}。结论由 AI 推算，仅供设备健康诊断参考。</div>
           </>}
         </div>
       </div>
@@ -831,17 +675,5 @@ export function DeviceDrawer({ dev, plantName, unitName, onClose }) {
         </div>
       </div>
     </div>
-    {wo && <div className="eq-modal-mask"><div className="eq-modal">
-      <div className="hd"><Icon n="dispatch" s={16} />生成维修工单 <HudTag c="ai">AI 生成</HudTag></div>
-      <div className="bd">
-        <div className="warn"><Icon n="alert" s={14} />该工单由 AI 根据预测性维护结论自动生成，将以「草稿」状态提交，需在业务系统人工确认后才会派发执行。</div>
-        <div className="row"><span>标题</span><input className="eq-ipt" value={wo.title} onChange={e => setWo({ ...wo, title: e.target.value })} /></div>
-        <div className="row"><span>类型</span><HudDropdown value={wo.type} items={['维修', '保养', '巡检'].map(x => ({ k: x, t: x }))} onChange={k => setWo({ ...wo, type: k })} width={160} /></div>
-        <div className="row"><span>优先级</span><HudDropdown value={wo.priority} items={[{ k: 1, t: '1 紧急' }, { k: 2, t: '2 重要' }, { k: 3, t: '3 一般' }]} onChange={k => setWo({ ...wo, priority: +k })} width={160} /></div>
-        <div className="row"><span>内容</span><textarea className="eq-ipt" rows={8} value={wo.content} onChange={e => setWo({ ...wo, content: e.target.value })} /></div>
-      </div>
-      <div className="ops"><button className="hud-btn ghost sm" disabled={busy} onClick={() => setWo(null)}>取消</button>
-        <button className="hud-btn ai sm" disabled={busy} onClick={submitWo}><Icon n="check" s={13} />{busy ? '提交中…' : '确认提交草稿'}</button></div>
-    </div></div>}
   </Drawer>
 }
