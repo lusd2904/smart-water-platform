@@ -5,7 +5,7 @@ import { HudStage, HudCols, HudPanel, HudSeg, HudTag, CaliberPopover } from '../
 import Map3D from '../../components/map3d/Map3D'
 import { useMap3D } from '../../components/map3d/useMap3D'
 import { useStormSim } from '../../components/twin3d/stormSim'
-import { NET_COLOR } from './common'
+import { NET_COLOR, useToast } from './common'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { useDispatchData } from './dispatch/useDispatchData'
 import { useDispatchMap } from './dispatch/useDispatchMap'
@@ -32,6 +32,231 @@ const STORM_TIERS = [
 
 const RISK_LABEL = { normal: '正常', warn: '警戒', high: '高满管', critical: '满管溢流' }
 const RISK_COLOR = { normal: 'green', warn: 'yellow', high: 'orange', critical: 'red' }
+const CSV_QUALITY_LABEL = {
+  measured: '实测',
+  estimated: '推算',
+  demo: '演示数据',
+  missing: '缺测',
+  stale: '过期',
+  partial: '部分覆盖',
+  ledger: '设计台账',
+  mixed: '混合口径',
+}
+
+function csvCell(value) {
+  if (value == null || value === '') return '--'
+  const text = String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+function csvNum(value, digits = 1) {
+  if (value == null || value === '') return '--'
+  const n = Number(value)
+  return Number.isFinite(n) ? n.toFixed(digits) : '--'
+}
+
+function downloadCsv(filename, headers, rows) {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(row => row.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function buildJointLedgerRows(ovData, view) {
+  const headers = ['节点类型', '厂站/节点名称', '所属厂站', '当前负荷率(%)', '关键液位/流量', '余量/距警戒', '建议调度动作', '状态说明', '数据口径']
+  const d = ovData || {}
+  const plants = view?.plants?.length ? view.plants : (d.plants || [])
+  const plantNameById = new Map(plants.map(p => [sid(p.id), p.short || p.name || '--']))
+  const checkByPlant = new Map((d.constraintCheck || []).map(c => [sid(c.plantId), c]))
+  const suggestions = d.suggestions || []
+  const rows = []
+
+  const actionsFor = (kindList, id, plantId) => {
+    const matched = []
+    suggestions.forEach(s => {
+      const targetHits = (s.targets || []).filter(t => kindList.includes(t.type) && sid(t.id) === sid(id))
+      if (targetHits.length) {
+        targetHits.forEach(t => { if (t.command) matched.push(t.command) })
+        if (!targetHits.some(t => t.command) && s.action) matched.push(s.action)
+      } else if (kindList.includes('plant') && plantId != null && sid(s.plantId) === sid(plantId)) {
+        if (s.action) matched.push(s.action)
+        else if (s.conclusion) matched.push(s.conclusion)
+      }
+    })
+    return matched.length ? [...new Set(matched)].join('；') : '--'
+  }
+
+  plants.forEach(p => {
+    const check = checkByPlant.get(sid(p.id))
+    const flowBits = []
+    if (p.inflow != null) flowBits.push(`进水 ${csvNum(p.inflow, 2)} 万m³/d`)
+    if (p.capacity != null) flowBits.push(`规模 ${csvNum(p.capacity, 2)} 万m³/d`)
+    const loadStatus = p.load == null
+      ? '负荷缺测'
+      : p.load >= 100
+        ? '超负荷'
+        : p.load >= 90
+          ? '高负荷预警'
+          : p.load >= 85
+            ? '高负荷关注'
+            : '运行正常'
+    const checkStatus = check ? (check.qualified ? '四项约束满足' : '存在约束未同时满足') : ''
+    const statusText = [loadStatus, checkStatus].filter(Boolean).join(' · ') || '--'
+    const caliberText = [CSV_QUALITY_LABEL[p.quality] || p.quality, p.source].filter(Boolean).join(' / ') || '--'
+    rows.push([
+      '污水厂',
+      p.name || p.short || '--',
+      p.short || p.name || '--',
+      csvNum(p.load, 1),
+      flowBits.length ? flowBits.join(' / ') : '--',
+      p.remain != null ? `余 ${csvNum(p.remain, 2)} ${p.remainUnit || '万m³/d'}${p.remainDerived ? '(折算)' : ''}` : '--',
+      actionsFor(['plant', 'wwtp', 'factory'], p.id, p.id),
+      statusText,
+      caliberText,
+    ])
+  })
+
+  const pumpMap = new Map()
+  ;[...(d.forebays || []), ...(d.pumps || []), ...(view?.pumps || [])].forEach(item => {
+    if (item?.id == null) return
+    const key = sid(item.id)
+    const prev = pumpMap.get(key) || {}
+    pumpMap.set(key, {
+      ...prev,
+      ...item,
+      name: item.name || prev.name || '',
+      plantId: item.plantId ?? prev.plantId ?? null,
+      plantName: item.plantName || prev.plantName || '',
+      level: item.level ?? prev.level ?? null,
+      warn: item.warn ?? prev.warn ?? null,
+      gap: item.gap ?? prev.gap ?? null,
+      running: item.running ?? prev.running ?? null,
+      mode: item.mode || prev.mode || '',
+      quality: item.quality || prev.quality || '',
+      source: item.source || prev.source || '',
+    })
+  })
+  pumpMap.forEach(f => {
+    const levelBits = []
+    if (f.level != null) levelBits.push(`液位 ${csvNum(f.level, 2)} m`)
+    if (f.warn != null) levelBits.push(`警戒 ${csvNum(f.warn, 2)} m`)
+    if (f.running != null) levelBits.push(`运行 ${csvNum(f.running, 0)} 台`)
+    const gapStatus = f.gap == null
+      ? '液位缺测'
+      : f.gap <= 0
+        ? '已到或超过警戒'
+        : f.gap <= 0.3
+          ? '临近警戒预警'
+          : f.gap <= 0.8
+            ? '接近警戒关注'
+            : '运行正常'
+    const statusText = [gapStatus, f.mode ? `模式:${f.mode}` : ''].filter(Boolean).join(' · ')
+    const caliberText = [CSV_QUALITY_LABEL[f.quality] || f.quality, f.source].filter(Boolean).join(' / ') || '--'
+    rows.push([
+      '泵站/前池',
+      f.name || '--',
+      f.plantName || plantNameById.get(sid(f.plantId)) || '--',
+      '--',
+      levelBits.length ? levelBits.join(' / ') : '--',
+      f.gap != null ? `距警戒 ${csvNum(f.gap, 2)} m` : '--',
+      actionsFor(['pump', 'sewage', 'rain', 'integrated'], f.id, null),
+      statusText,
+      caliberText,
+    ])
+  })
+
+  const storageMap = new Map()
+  ;[...(d.storages || []), ...(view?.storages || [])].forEach(item => {
+    if (item?.id == null) return
+    const key = sid(item.id)
+    const prev = storageMap.get(key) || {}
+    storageMap.set(key, {
+      ...prev,
+      ...item,
+      name: item.name || prev.name || '',
+      plantId: item.plantId ?? prev.plantId ?? null,
+      level: item.level ?? prev.level ?? null,
+      volume: item.volume ?? prev.volume ?? null,
+      capacity: item.capacity ?? prev.capacity ?? null,
+      rate: item.rate ?? prev.rate ?? null,
+      quality: item.quality || prev.quality || '',
+      levelQuality: item.levelQuality || prev.levelQuality || '',
+      curveSource: item.curveSource || prev.curveSource || '',
+      levelLinked: item.levelLinked ?? prev.levelLinked,
+    })
+  })
+  storageMap.forEach(s => {
+    const bits = []
+    if (s.level != null) bits.push(`液位 ${csvNum(s.level, 2)} m`)
+    if (s.volume != null) bits.push(`蓄水 ${csvNum(s.volume, 2)} 万m³`)
+    if (s.capacity != null) bits.push(`容积 ${csvNum(s.capacity, 2)} 万m³`)
+    const statusText = s.rate == null ? '容积率缺测' : s.rate <= 20 ? '调蓄余量低预警' : '可用余量充足'
+    const caliberText = [
+      CSV_QUALITY_LABEL[s.quality] || s.quality,
+      s.levelLinked ? `水位:${CSV_QUALITY_LABEL[s.levelQuality] || s.levelQuality || '已关联'}` : '',
+      s.curveSource,
+    ].filter(Boolean).join(' / ') || '--'
+    rows.push([
+      '调蓄池',
+      s.name || '--',
+      plantNameById.get(sid(s.plantId)) || '--',
+      '--',
+      bits.length ? bits.join(' / ') : '--',
+      s.rate != null ? `可用容积率 ${csvNum(s.rate, 1)}%` : '--',
+      actionsFor(['storage', 'tank'], s.id, null),
+      statusText,
+      caliberText,
+    ])
+  })
+
+  const csoMap = new Map()
+  ;[...(d.csos || []), ...(view?.csos || [])].forEach(item => {
+    if (item?.id == null) return
+    const key = sid(item.id)
+    const prev = csoMap.get(key) || {}
+    csoMap.set(key, { ...prev, ...item })
+  })
+  csoMap.forEach(c => {
+    const statusText = `${c.overflowing === true ? '溢流中' : c.overflowing === false ? '未溢流' : '溢流状态缺测'}${c.reason ? `（${c.reason}）` : ''}`
+    rows.push([
+      '溢流口/排口',
+      c.name || '--',
+      plantNameById.get(sid(c.plantId)) || '--',
+      '--',
+      c.river ? `受纳河道 ${c.river}` : '--',
+      '--',
+      actionsFor(['cso', 'outfall'], c.id, null),
+      statusText,
+      '--',
+    ])
+  })
+
+  if (d.riverLevel) {
+    const rv = d.riverLevel
+    const levelBits = []
+    if (rv.value != null) levelBits.push(`河道水位 ${csvNum(rv.value, 2)} m`)
+    if (rv.limit != null) levelBits.push(`停排 ${csvNum(rv.limit, 2)} m`)
+    rows.push([
+      '受纳河道',
+      rv.river || rv.station || '受纳河道',
+      '全网受纳水体',
+      '--',
+      levelBits.length ? levelBits.join(' / ') : '--',
+      rv.margin != null ? `安全余量 ${csvNum(rv.margin, 2)} m` : '--',
+      rv.backed ? '河道已顶托，暂停直排并启用调蓄/转输' : '--',
+      rv.backed ? '已顶托预警' : rv.available && rv.value != null ? '水位正常' : (rv.note || '未关联外江测站'),
+      rv.caliber || '--',
+    ])
+  }
+
+  return { headers, rows }
+}
 
 function activeStormTier(state) {
   const rain = Number(state?.rainMmH) || 0
@@ -144,6 +369,7 @@ export default function Dispatch() {
   const data = useDispatchData()
   const { net, topo, view } = data
   const storm = useStormSim()
+  const [toast, say] = useToast()
   const gisRef = useRef(null)
   const [show, setShow] = useState(SHOW0)
   const [rainMode, setRainMode] = useState('f6')
@@ -161,13 +387,24 @@ export default function Dispatch() {
     if (!off && fly && next.lng != null && next.lat != null) gisRef.current?.flyTo([next.lng, next.lat], 13)
   }
 
+  const exportJointLedgerCsv = () => {
+    const { headers, rows } = buildJointLedgerRows(data.ov.data, view)
+    if (!rows.length) {
+      say('当前暂无可导出的厂站网河联调运行台账数据', true)
+      return
+    }
+    const day = new Date().toISOString().slice(0, 10)
+    downloadCsv(`drainage_joint_dispatch_${day}.csv`, headers, rows)
+    say(`已导出厂站网河联调运行台账 CSV（共 ${rows.length} 条记录）`)
+  }
+
   const info = net.info
   const rainN = (view.rainPoints || []).filter(p => (rainMode === 'p1' ? p.w1 : p.w6) != null).length
   const leftCols = <LeftColumn ov={data.ov} plants={view.plants} pumps={view.pumps} sel={sel} onPick={next => onSelect(next, stageMode === 'gis')} />
   const rightCols = <>
     <DispatchMetaPanel plants={view.plants} constraints={data.ov.data?.constraintCheck} overview={data.ov.data} />
     <StormSimLinkageCard storm={storm} />
-    <RightColumn ov={data.ov} chain={chain} sel={sel} onPick={next => onSelect(next, stageMode === 'gis')} />
+    <RightColumn ov={data.ov} chain={chain} sel={sel} onPick={next => onSelect(next, stageMode === 'gis')} onExportCsv={exportJointLedgerCsv} exportDisabled={data.ov.loading} />
   </>
 
   const topoPopover = (topo.data?.note || topo.error || topo.data?.interplant?.note || view.unlinked?.length) ? (
@@ -201,6 +438,7 @@ export default function Dispatch() {
 
   if (stageMode === '3d') {
     return <div className="drh-dispatch-3d-stage" style={{ position: 'fixed', top: 122, left: 16, right: 16, bottom: 68, zIndex: 32, display: 'flex', gap: 12, minHeight: 0, minWidth: 0, pointerEvents: 'none' }}>
+      {toast}
       {panelsOpen && <aside aria-label="调度左侧约束与导览面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>
         <HudPanel title="全流程 3D 沙盘导览" icon="layers" style={{ flex: 'none' }} ext={topoPopover}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--hud-t2)', lineHeight: 1.45 }}>
@@ -221,6 +459,9 @@ export default function Dispatch() {
           <button type="button" className="hud-btn ghost sm" onClick={() => setPanelsOpen(v => !v)} aria-pressed={!panelsOpen}>
             {panelsOpen ? '收起两侧面板' : '展开两侧面板'}
           </button>
+          <button type="button" className="hud-btn ghost sm" onClick={exportJointLedgerCsv} disabled={data.ov.loading}>
+            导出联调 CSV
+          </button>
         </div>
       </div>
       {panelsOpen && <aside aria-label="调度右侧推演与指令面板" style={{ width: 368, flex: 'none', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, height: '100%', pointerEvents: 'auto' }}>
@@ -230,6 +471,7 @@ export default function Dispatch() {
   }
 
   return <HudStage bg={<DispatchGISStage ref={gisRef} view={view} net={net} show={show} rainMode={rainMode} sel={sel} chain={chain} onSelect={onSelect} ctlRight={panelsOpen ? COL_WIDTH + 18 : 24} ctlBottom={bottomOpen ? 210 : 72} />}>
+    {toast}
     <HudCols key={panelsOpen ? 'open' : 'closed'} width={COL_WIDTH}
       left={panelsOpen ? leftCols : null}
       right={panelsOpen ? rightCols : null} />
@@ -251,9 +493,12 @@ export default function Dispatch() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className="t-muted">雨量</span>
             <HudSeg items={[{ k: 'f6', t: '未来6h' }, { k: 'p1', t: '过去1h' }]} value={rainMode} onChange={setRainMode} />
-            <span>{rainN ? <>站点 <b className="num t-cyan">{rainN}</b></> : '暂无雨量站'}</span>
-            <span className="t-muted">≥DN{info.minD} · <b className="num">{fmt(info.n, 0)}</b>段{info.trunc ? '(截断)' : ''}{info.loading ? ' · 加载中' : ''}</span>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{rainN ? <>站点 <b className="num t-cyan">{rainN}</b></> : '暂无雨量站'}</span>
+            <span className="t-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>≥DN{info.minD} · <b className="num">{fmt(info.n, 0)}</b>段{info.trunc ? '(截断)' : ''}{info.loading ? ' · 加载中' : ''}</span>
             {topoPopover}
+            <button type="button" className="hud-btn ghost sm" onClick={exportJointLedgerCsv} disabled={data.ov.loading} title="导出厂站网河联调运行台账（UTF-8 BOM CSV）">
+              导出联调 CSV
+            </button>
             <button type="button" className="hud-btn ghost sm" data-testid="map-legend" onClick={() => setLayersOpen(v => !v)} aria-expanded={layersOpen}>
               {layersOpen ? '收起图层图例 ▴' : '图层与图例 ▾'}
             </button>

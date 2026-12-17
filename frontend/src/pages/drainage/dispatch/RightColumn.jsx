@@ -31,7 +31,7 @@ function peakRows(base, draft) {
   return names.map(n => ({ n, a: find(base?.plants, n)?.peak ?? null, b: find(draft?.plants, n)?.peak ?? null }))
 }
 
-export default function RightColumn({ ov, chain, sel, onPick }) {
+export default function RightColumn({ ov, chain, sel, onPick, onExportCsv, exportDisabled }) {
   const suggestions = ov.data?.suggestions || []
   const checks = ov.data?.constraintCheck || []
   const steady = checks.length > 0 && checks.every(check => check.qualified === true && check.items?.length > 0 && check.items.every(item => item.value != null && item.status === 'normal'))
@@ -99,7 +99,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
     </HudPanel>}
     <HudPanel title="约束调度草稿" icon="spark" flex={1.05}
       ext={<button className="hud-btn ai sm" disabled={busy || !suggestions.some(s => s.targets?.length)} onClick={issue}>{busy ? '生成中…' : '一键生成草稿'}</button>}>
-      <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontVariantNumeric: 'tabular-nums' }}>
         {ov.loading ? <div className="hud-skel" style={{ height: 88 }} />
           : ov.error ? <div className="hud-empty">{ov.error}</div>
             : !suggestions.length ? <div className={`drh-dispatch-empty${steady ? ' is-steady' : ''}`} role="status">
@@ -115,13 +115,24 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
                 <div className="drh-hint">对象 {s.targets.length ? s.targets.map(t => t.name || t.command).join('、') : '暂无'}{s.actions?.length ? `；可模拟动作 ${s.actions.length} 项` : ''}</div>
               </div>)}
       </div>
+      <div className="drh-bar" style={{ margin: '8px 0 0', justifyContent: 'space-between', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <HudDeepLink to="/biz/order/dispatch-plans" params={sel?.kind === 'plant' ? { plantId: sel.id } : undefined} inline>调度方案会签下达</HudDeepLink>
+          <HudDeepLink to="/biz/config/dispatch-rules" params={sel?.kind === 'plant' ? { plantId: sel.id } : undefined} inline>调度规则维护</HudDeepLink>
+        </div>
+        {onExportCsv && (
+          <button type="button" className="hud-btn ghost sm" style={{ height: 24, padding: '0 8px', fontSize: 11 }} disabled={exportDisabled} onClick={onExportCsv} title="导出厂站网河联调运行台账（UTF-8 BOM CSV）">
+            导出联调 CSV
+          </button>
+        )}
+      </div>
     </HudPanel>
     <HudPanel title="方案对比 · 未来 6 h" icon="chart" className={simOpen ? 'drh-compare-panel' : 'drh-compare-panel is-collapsed'} style={{ flex: 'none', height: simOpen ? 230 : 44 }}
       ext={<>
         <button className="hud-btn sm" disabled={!!sim?.loading} onClick={() => { setSimOpen(true); runSim() }}>{sim?.loading ? '计算中…' : '对比'}</button>
         {simOpen && <button type="button" className="hud-btn ghost sm" onClick={() => setSimOpen(false)} aria-label="收起方案对比">收起</button>}
       </>}>
-      {simOpen && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {simOpen && <div className="drh-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6, fontVariantNumeric: 'tabular-nums' }}>
         {!sim ? <div className="hud-empty">对比不调度与当前草稿。初雨以溢流次数和溢流量表示。</div>
           : sim.loading ? <div className="hud-skel" style={{ height: 72 }} />
             : sim.error ? <div className="hud-empty">{sim.error}</div>
@@ -130,7 +141,7 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
                 <div className="drh-hint">互联候选 {sim.data?.linkCount ?? 0} 条 · 曲线/水位：{sim.data?.curveSources?.length ? sim.data.curveSources.map(x => `${x.poolId}：${CURVE_TEXT[x.source] || x.source}（${QUALITY_TEXT[x.quality] || x.quality}），水位${x.levelLinked ? '已关联' : '未关联'}·${QUALITY_TEXT[x.levelQuality] || x.levelQuality || '缺测'}`).join('、') : '无可用曲线，使用公式推算'} · {QUALITY_TEXT[sim.data?.quality] || sim.data?.quality || '推算'}</div>
                 <div className="drh-hint">{sim.sent ? `已按建议套用 ${sim.data?.applied?.length ?? 0} / ${sim.sent} 项动作` : '当前建议没有可模拟动作，草稿与不调度相同'}</div>
                 {!!sim.data?.warnings?.length && <div className="drh-hint">提示：{sim.data.warnings.join('；')}</div>}
-                <div className="drh-cmp">
+                <div className="drh-cmp" style={{ fontVariantNumeric: 'tabular-nums' }}>
                   <span /><span className="h">不调度</span><span className="h">草稿</span>
                   <span>溢流次数</span><span className="num">{cell(base?.overflowCount, 0, ' 次')}</span><span className="num">{cell(draft?.overflowCount, 0, ' 次')}</span>
                   <span>溢流量</span><span className="num">{cell(base?.overflowVolume, 0, ' m³')}</span><span className="num">{cell(draft?.overflowVolume, 0, ' m³')}</span>
@@ -145,13 +156,13 @@ export default function RightColumn({ ov, chain, sel, onPick }) {
     </HudPanel>
     <HudPanel title="调度指令" icon="dispatch" flex={1.15}
       ext={<HudSeg items={[{ k: '', t: '全部' }, { k: 'draft', t: '待确认' }, { k: 'executing', t: '执行中' }, { k: 'done', t: '已完成' }]} value={st} onChange={v => { setSt(v); setPage(1) }} />}>
-      <div className="drh-scroll">
+      <div className="drh-scroll" style={{ fontVariantNumeric: 'tabular-nums' }}>
         {orders.error ? <div className="hud-empty">{orders.error}</div>
           : orders.data && !orders.data.list?.length ? <div className="hud-empty">暂无调度指令</div>
             : <DataTable columns={cols} rows={orders.data?.list} onRow={openEffect} selected={effect?.id} />}
         {effect?.loading && <div className="hud-skel" style={{ height: 48, marginTop: 8 }} />}
         {effect?.error && <div className="drh-note" style={{ marginTop: 8 }}>执行效果：{effect.error}</div>}
-        {effect?.data && <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {effect?.data && <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, fontVariantNumeric: 'tabular-nums' }}>
           <NoteLine note={effect.data.note} />
           <div className="drh-hint">执行偏差：{dev?.text || (dev?.delta == null && dev?.suggested == null ? '暂无' : `建议 ${cell(dev?.suggested, 1, '')} / 实际 ${cell(dev?.actual, 1, '')} / 差 ${cell(dev?.delta, 1, '')}`)}</div>
           {!!dev?.items?.length && dev.items.map((it, i) => <div key={i} className="drh-hint">{it.name || '对象'}：建议 {it.suggested || '暂无'}，实际 {it.actual || '暂无'}</div>)}
