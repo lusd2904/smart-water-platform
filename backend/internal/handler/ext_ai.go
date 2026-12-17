@@ -958,6 +958,9 @@ var aiVisionSeed = []AIVisionAlgo{
 	{Code: "intrusion", Name: "人员闯入识别", Category: "安全", Algorithm: "YOLOv8 + 电子围栏越界判定", Scene: "厂区周界、无人值守泵站、危险区域人员闯入", Accuracy: 0.948, Level: 2, Version: "v2.1", Status: "online", Sort: 2},
 	{Code: "fire", Name: "烟火识别", Category: "安全", Algorithm: "烟雾/火焰双分支检测 + 时序确认", Scene: "污泥料仓、除臭系统、配电间烟火早期发现", Accuracy: 0.931, Level: 1, Version: "v1.8", Status: "online", Sort: 3},
 	{Code: "float", Name: "漂浮物/浮泥识别", Category: "工艺", Algorithm: "语义分割（水面浮泥/泡沫占比）", Scene: "二沉池、生物池水面浮泥、泡沫异常", Accuracy: 0.907, Level: 3, Version: "v1.5", Status: "online", Sort: 4},
+	{Code: "river_four", Name: "河湖“四乱”与水面漂浮物识别", Category: "河湖", Algorithm: "目标检测 + 水面语义分割", Scene: "河湖乱占、乱采、乱堆、乱建及水面漂浮物", Accuracy: 0.918, Level: 2, Version: "v1.0", Status: "online", Sort: 5},
+	{Code: "flood_level", Name: "城市内涝积水尺读取", Category: "防汛", Algorithm: "水尺 OCR + 水面边界识别", Scene: "道路、下穿通道及易涝点积水深度识别", Accuracy: 0.936, Level: 2, Version: "v1.0", Status: "online", Sort: 6},
+	{Code: "meter_ocr", Name: "仪表OCR与液位读取", Category: "工艺", Algorithm: "仪表盘检测 + OCR/指针读数融合", Scene: "压力表、流量计、液位计与设备状态仪表读数", Accuracy: 0.943, Level: 3, Version: "v1.0", Status: "online", Sort: 7},
 	{Code: "cover", Name: "井盖缺失识别", Category: "管网", Algorithm: "目标检测 + 井盖状态分类", Scene: "道路检查井井盖缺失、移位、破损", Accuracy: 0.915, Level: 2, Version: "v1.2", Status: "online", Sort: 5},
 	{Code: "overflow", Name: "溢流识别", Category: "管网", Algorithm: "水面区域分割 + 液位标尺读数", Scene: "检查井冒溢、排口溢流、泵站前池漫溢", Accuracy: 0.924, Level: 2, Version: "v1.4", Status: "online", Sort: 6},
 }
@@ -973,19 +976,41 @@ func aiHash(s string) uint32 {
 
 // aiEnsureCameras 首次访问时按厂站工艺单元 / 泵站 / 缺陷井 / 排口生成摄像头台账（幂等）
 func (h *H) aiEnsureCameras() {
-	var n int64
-	h.DB.Model(&AICamera{}).Count(&n)
-	if n > 0 {
-		return
-	}
 	var plants []model.Plant
 	h.DB.Order("id").Find(&plants)
-	var cams []AICamera
+	var existingCams, cams []AICamera
+	h.DB.Find(&existingCams)
 	add := func(p model.Plant, name, loc, algos string) {
-		code := fmt.Sprintf("CAM-%02d-%03d", p.ID, len(cams)+1)
+		code := fmt.Sprintf("CAM-%02d-%03d", p.ID, len(existingCams)+len(cams)+1)
 		cams = append(cams, AICamera{PlantID: p.ID, Code: code, Name: name, Location: loc, Algos: algos, Online: aiHash(code)%100 < 93})
 	}
 	for _, p := range plants {
+		hasPlantCamera := false
+		for _, cm := range existingCams {
+			if cm.PlantID == p.ID {
+				hasPlantCamera = true
+				break
+			}
+		}
+		for _, scene := range []struct{ code, name, location string }{
+			{"river_four", p.ShortName + "·河湖巡查", "河湖"},
+			{"flood_level", p.ShortName + "·城市易涝点", "管网"},
+			{"meter_ocr", p.ShortName + "·仪表与液位", "厂区"},
+		} {
+			exists := false
+			for _, cm := range append(existingCams, cams...) {
+				if cm.PlantID == p.ID && strings.Contains(cm.Algos, scene.code) {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				add(p, scene.name, scene.location, scene.code)
+			}
+		}
+		if hasPlantCamera {
+			continue
+		}
 		var units []model.ProcessUnit
 		h.DB.Where("plant_id = ?", p.ID).Order("sort").Find(&units)
 		for _, u := range units {
@@ -1077,6 +1102,15 @@ func (h *H) aiEnsureVisionEvents() {
 			cm := pc[r.Intn(len(pc))]
 			al := strings.Split(cm.Algos, ",")
 			code := al[r.Intn(len(al))]
+			// Reserve an hourly slot for each professional water scenario so all
+			// scenes produce reviewable events even when legacy cameras were seeded.
+			sceneCode := []string{"river_four", "flood_level", "helmet", "intrusion", "meter_ocr"}[int(t.Unix()/3600)%5]
+			for _, candidate := range pc {
+				if strings.Contains(","+candidate.Algos+",", ","+sceneCode+",") {
+					cm, code = candidate, sceneCode
+					break
+				}
+			}
 			a, ok := am[code]
 			if !ok {
 				continue

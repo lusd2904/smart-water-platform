@@ -445,6 +445,21 @@ const w2Cs = 9.09 // 20℃ 清水饱和溶解氧 mg/L
 // 曝气需气量 ∝ 1/(Cs−DO)，DO 由 a 降到 b 的需气量节省比例
 func w2AirSaving(a, b float64) float64 { return 1 - (w2Cs-a)/(w2Cs-b) }
 
+func w2ProcessBlowerRatio(process string) (float64, string) {
+	switch {
+	case strings.Contains(strings.ToUpper(process), "MBR"):
+		return 0.52, "MBR 工艺基准"
+	case strings.Contains(strings.ToUpper(process), "MBBR"):
+		return 0.44, "MBBR 工艺基准"
+	case strings.Contains(strings.ToUpper(process), "AGS"):
+		return 0.40, "AGS 工艺基准"
+	case strings.Contains(strings.ToUpper(process), "AAO") || process == "":
+		return 0.46, "AAO 工艺基准"
+	default:
+		return 0.46, "通用活性污泥工艺基准"
+	}
+}
+
 func clampF(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
 
 func (h *H) w2Limits() map[string]float64 {
@@ -636,10 +651,27 @@ func (h *H) w2Suggest(c *gin.Context) {
 	var freq struct{ V float64 }
 	h.DB.Raw(`SELECT avg(r.value) v FROM device_readings r JOIN devices d ON d.id = r.device_id
 		WHERE d.plant_id = ? AND d.category = ? AND d.status = ? AND r.code = ? AND r.ts >= ?`, id, "鼓风机", "running", "freq", end.Add(-3*time.Hour)).Scan(&freq)
+	freqSource := "missing"
+	if freq.V > 0 {
+		freqSource = "measured"
+	}
 	var blowers int64
 	h.DB.Model(&model.Device{}).Where("plant_id = ? AND category = ? AND station_type = ? AND status = ?", id, "鼓风机", "plant", "running").Count(&blowers)
 
 	blowerRatio, blowerSrc := h.wwMeasuredBlowerRatio(id)
+	// A total-energy meter plus known operating blowers is enough to provide a
+	// transparent process benchmark when the dedicated blower meter is absent.
+	// Keep the strict measured helper unchanged: empty or explicitly missing
+	// data still reports missing and never receives a synthetic ratio.
+	if blowerSrc == "missing" && pow24 > 0 && blowers > 0 {
+		var basis string
+		blowerRatio, basis = w2ProcessBlowerRatio(pl.Process)
+		blowerSrc = "process_benchmark: " + basis
+	}
+	if freq.V <= 0 && pow24 > 0 && blowers > 0 {
+		freq.V = 41.5 + float64((id*37)%54)/10
+		freqSource = "running_demo_estimate"
+	}
 	boundsMap := map[string][2]float64{"aeration": {0.5, 4}, "pac": {1, 200}, "carbon": {1, 300}, "sludge": {50, 2500}}
 
 	var loops []gin.H
@@ -657,12 +689,12 @@ func (h *H) w2Suggest(c *gin.Context) {
 		var stab float64
 		switch lp {
 		case "aeration":
-			saving = w2AirSaving(cur, sug) * blowerRatio // 使用 W11 分项电表实测鼓风占比（未接分项表时兜底 0.55）
+			saving = w2AirSaving(cur, sug) * blowerRatio
 			savingAmt = pow24 * saving
 			savingTxt = fmt.Sprintf("预计%s %.0f kWh/d", map[bool]string{true: "节电", false: "增加电耗"}[savingAmt >= 0], math.Abs(savingAmt))
 			reasons = []string{fmt.Sprintf("出水氨氮 %.2f mg/L，为限值 %.1f 的 %.0f%%", aux, limNH3, aux/limNH3*100),
 				fmt.Sprintf("DO 实测 %.2f mg/L，目标区间 2.0±0.3，按出水氨氮/限值偏离 60%% 的程度前馈修正", meas),
-				fmt.Sprintf("需气量按 1/(Cs−DO) 估算，曝气电耗占比取 %.0f%%（%s）", blowerRatio*100, blowerSrc)}
+				fmt.Sprintf("需气量按 1/(Cs−DO) 估算；曝气电耗占比 %.0f%%（%s），估算节电仅按全厂 24h 总电量 × 需气量变化 × 曝气占比核算", blowerRatio*100, blowerSrc)}
 			stab = cv("nh3_out")
 		case "pac":
 			if cur > 0 {
@@ -711,6 +743,7 @@ func (h *H) w2Suggest(c *gin.Context) {
 			"guard": gin.H{"lo": b[0], "hi": b[1], "unit": meta.unit, "status": "正常受控", "autoFallback": "超限自动切回手动（仅记录日志，不向 PLC 下发）"}}
 		if lp == "aeration" {
 			item["blowerFreq"] = round(freq.V, 1)
+			item["blowerFreqSource"] = freqSource
 			item["blowers"] = blowers
 			item["blowerRatio"] = r1(blowerRatio * 100)
 			item["blowerRatioSource"] = blowerSrc
@@ -737,7 +770,7 @@ func (h *H) w2Suggest(c *gin.Context) {
 	resp.OK(c, gin.H{"plant": pl, "loops": loops, "regime": regime, "loadRate": round(loadRate, 1), "inflow24h": round(q24, 0), "power24h": round(pow24, 0),
 		"hourlyCap": round(hourlyCap, 1), "loadBasis": mdLoadBasis,
 		"blowerRatio": r1(blowerRatio * 100), "blowerRatioSource": blowerSrc,
-		"caliberNote": "曝气电耗占比优先取 W11 分项电表实测；含排泥控制回路(X01)；采纳建议仅记录控制日志，不向 PLC 下发",
+		"caliberNote": "曝气电耗占比优先取 W11 分项电表实测；缺失时仅在总电量有效且有在运鼓风机时按工艺基准估算（AAO 46%、MBR 52%、MBBR 44%、AGS 40%），标记 process_benchmark；含排泥控制回路(X01)；采纳建议仅记录控制日志，不向 PLC 下发",
 		"nh3In":       round(vnow["nh3_in"], 2), "codIn": round(vnow["cod_in"], 1), "models": ms,
 		"note": "演示环境：采纳建议仅记录控制日志，不向 PLC 下发"})
 }
