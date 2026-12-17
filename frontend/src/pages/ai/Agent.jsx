@@ -5,6 +5,7 @@ import { HudChart, HudDeepLink, HudKpi, HudKpis, HudPanel, HudRankBar, HudTag, I
 import { aiApi } from './api'
 import { P5Agent, P5Overlay } from './P5Catalog'
 import CausalChain from './pro/Agent'
+import { alarmDomain } from './pro/domain'
 import { useEntityContext } from './pro/Ask'
 import { C, EngineBadge, PageAbility, Seg, Verdict, areaGrad, lvTag, tm } from './common'
 import './ai.css'
@@ -15,11 +16,41 @@ import './ai.css'
 const EV = { metric: ['指标', 'cyan'], model: ['模型', 'green'], doc: ['知识', 'amber'], device: ['设备', 'orange'], case: ['案例', 'red'] }
 const VERDICT = [['agree', '同意签发'], ['revise', '修改后签发'], ['reject', '驳回']]
 const STEPS = [['observe', '异常感知', 'PERCEPTION'], ['evidence', '证据诊断', 'DIAGNOSIS'], ['reasoning', '影响推演', 'SIMULATION'], ['advice', '指令草稿', 'DRAFT']]
+const DOMAIN_FILTERS = [['all', '全部域'], ['wwtp', '污水'], ['supply', '供水'], ['drainage', '排水'], ['hydro', '水利']]
+const DOMAIN_NAME = { wwtp: '污水', supply: '供水', drainage: '排水', hydro: '水利' }
+const STATUS_FILTERS = [['active', '待处置'], ['open', '未处理'], ['ack', '已确认'], ['closed', '已关闭'], ['all', '全部']]
+const STATUS_NAME = { open: '未处理', ack: '已确认', closed: '已关闭' }
+const LV_NAME = { 1: '紧急', 2: '重要', 3: '一般' }
+
+function resolveAgentDomain(alarm = {}, context = {}) {
+  const text = [alarm.title, alarm.content, alarm.category, alarm.plantName].join(' ')
+  if (/水库|汛限|河湖|堤防|河道|四乱|闸门/.test(text)) return 'hydro'
+  if (/爆管|MNF|DMA|供水|漏损|末梢压力|二次供水|余氯|浊度|水厂/i.test(text)) return 'supply'
+  if (/溢流|顶托|排口|积水|内涝|排水|雨污|淤堵|检查井/.test(text)) return 'drainage'
+  if (/COD|总氮|总磷|氨氮|污水|曝气|污泥|生物池|鼓风机|碳源/i.test(text)) return 'wwtp'
+  return alarmDomain(alarm, context) || 'wwtp'
+}
+
+const csvCell = v => {
+  const s = v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function downloadCsv(headers, rows, prefix) {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
 
 export default function Agent() {
   const context = useEntityContext()
   const [alarms, setAlarms] = useState(null)
   const [flt, setFlt] = useState('active')
+  const [domainFlt, setDomainFlt] = useState('all')
   const [cur, setCur] = useState(null)
   const [ana, setAna] = useState(null)
   const [step, setStep] = useState(0)
@@ -68,13 +99,82 @@ export default function Agent() {
   }
 
   const all = alarms || []
-  const list = all.filter(a => flt === 'all' || (flt === 'active' ? a.status !== 'closed' : a.status === flt))
+  const statusList = useMemo(() => all.filter(a => (
+    flt === 'all' || (flt === 'active' ? a.status !== 'closed' : flt === 'closed' ? a.status === 'closed' : a.status === flt)
+  )), [all, flt])
+  const list = useMemo(() => statusList.filter(a => (
+    domainFlt === 'all' || resolveAgentDomain(a, context) === domainFlt
+  )), [statusList, domainFlt, context])
+  const domainCounts = useMemo(() => {
+    const out = { all: statusList.length, wwtp: 0, supply: 0, drainage: 0, hydro: 0 }
+    statusList.forEach(a => { const d = resolveAgentDomain(a, context); out[d] = (out[d] || 0) + 1 })
+    return out
+  }, [statusList, context])
   const nActive = all.filter(a => a.status !== 'closed').length
   const nOpen = all.filter(a => a.status === 'open').length
   const nAck = all.filter(a => a.status === 'ack').length
   const nTrace = ana?.trace?.length || 0
   const plantId = ana?.alarm?.plantId ?? cur?.plantId
+  const curDomain = cur ? resolveAgentDomain(cur, context) : ''
   const stepTools = i => (ana?.trace || []).filter((_, j) => Math.ceil((j + 1) * 4 / Math.max(1, nTrace)) === i + 1)
+
+  const exportArchiveCsv = () => {
+    if (!list.length) return
+    const headers = ['预警ID', '所属域', '预警标题', '厂站', '类别', '告警等级', '处置状态', '触发时间', '研判智能体', '研判置信度(%)', '综合研判结论', '推理依据', '处置建议', '关联证据数', '工单草稿/编号', '复核签发摘要']
+    const rows = list.map(a => {
+      const dom = DOMAIN_NAME[resolveAgentDomain(a, context)] || '--'
+      const matched = ana?.alarm?.id === a.id ? ana : null
+      const signSummary = matched && reports.length
+        ? reports.slice(0, 3).map(r => `${tm(r.createdAt)} ${r.reviewer || '--'}「${VERDICT.find(v => v[0] === r.verdict)?.[1] || r.verdict || '--'}」${r.opinion ? ':' + r.opinion : ''}`).join('；')
+        : '--'
+      return [
+        a.id,
+        dom,
+        a.title,
+        a.plantName,
+        a.category,
+        LV_NAME[a.level] || a.level,
+        STATUS_NAME[a.status] || a.status,
+        tm(a.createdAt),
+        matched?.agent,
+        matched?.confidence != null ? Math.round(matched.confidence * 100) : null,
+        matched?.conclusion || a.content,
+        matched?.reasoning?.length ? matched.reasoning.join('；') : null,
+        matched?.advice?.length ? matched.advice.join('；') : null,
+        matched?.evidence?.length ?? null,
+        matched ? (wo?.code || form?.title) : null,
+        signSummary,
+      ]
+    })
+    downloadCsv(headers, rows, '智能体研判与运行档案清单')
+  }
+
+  const exportVerdictCsv = () => {
+    if (!ana) return
+    const headers = ['预警ID', '所属域', '厂站', '预警标题', '类别', '研判智能体', '置信度(%)', '工具步数', '总耗时(ms)', '综合研判结论', '推理依据', '处置建议', '工单草稿标题', '建议处理人', '工单状态/编号', '复核签发记录']
+    const signSummary = reports.length
+      ? reports.map(r => `${tm(r.createdAt)} ${r.reviewer || '--'}「${VERDICT.find(v => v[0] === r.verdict)?.[1] || r.verdict || '--'}」${r.opinion ? ':' + r.opinion : ''}`).join('；')
+      : '--'
+    const row = [
+      ana.alarm?.id,
+      DOMAIN_NAME[resolveAgentDomain(ana.alarm, context)] || '--',
+      ana.alarm?.plantName,
+      ana.alarm?.title,
+      ana.alarm?.category,
+      ana.agent,
+      ana.confidence != null ? Math.round(ana.confidence * 100) : null,
+      nTrace,
+      ana.elapsedMs,
+      ana.conclusion,
+      ana.reasoning?.length ? ana.reasoning.join('；') : null,
+      ana.advice?.length ? ana.advice.join('；') : null,
+      form?.title,
+      form?.assignee,
+      wo ? `${wo.code}(${STATUS_NAME[wo.status] || wo.status})` : (form ? '待生成草稿' : '--'),
+      signSummary,
+    ]
+    downloadCsv(headers, [row], `智能体研判结论_${ana.alarm?.id || '当前'}`)
+  }
 
   return <><div className="grid ai-stage" style={{ gridTemplateRows: 'auto minmax(0,1fr)' }}>
     <HudKpis>
@@ -87,19 +187,39 @@ export default function Agent() {
     </HudKpis>
 
     <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px' }}>
-      <HudPanel title="实时异常研判队列" icon="alert" ext={<HudTag c="cyan"><span className="num">{list.length}</span> 条</HudTag>}>
-        <div style={{ marginBottom: 10 }}><Seg value={flt} onChange={setFlt} items={[['active', '待处置'], ['open', '未处理'], ['ack', '已确认'], ['all', '全部']]} /></div>
+      <HudPanel title="实时异常研判队列" icon="alert" ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <HudTag c="cyan"><span className="num">{list.length}</span> 条</HudTag>
+        <button type="button" className="hud-btn ghost sm" disabled={!list.length}
+          title={list.length ? '导出当前筛选的研判运行档案清单（UTF-8 CSV）' : '当前无符合条件的研判档案'}
+          onClick={exportArchiveCsv}><Icon n="file" s={12} />导出档案</button>
+      </div>}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} role="group" aria-label="按业务域快筛">
+            {DOMAIN_FILTERS.map(([k, label]) => (
+              <button key={k} type="button"
+                className={'hud-btn sm ' + (domainFlt === k ? '' : 'ghost')}
+                style={{ padding: '2px 7px', fontSize: 11, height: 22 }}
+                onClick={() => setDomainFlt(k)}>
+                {label} <span className="num" style={{ opacity: 0.8 }}>{domainCounts[k] ?? 0}</span>
+              </button>
+            ))}
+          </div>
+          <Seg value={flt} onChange={setFlt} items={STATUS_FILTERS} />
+        </div>
         <div className="ai-scroll">
           {!alarms ? <div className="hud-empty">{err || '加载中…'}</div> : !list.length ? <div className="hud-empty">没有符合条件的 AI 预警</div> :
-            <div className="hud-alerts">{list.map(a =>
-              <div key={a.id} className={`hud-alert-row click lv${a.level || 4} ai-qrow${cur?.id === a.id ? ' on' : ''}`} onClick={() => pick(a)} title={a.content}>
+            <div className="hud-alerts">{list.map(a => {
+              const dom = resolveAgentDomain(a, context)
+              return <div key={a.id} className={`hud-alert-row click lv${a.level || 4} ai-qrow${cur?.id === a.id ? ' on' : ''}`} onClick={() => pick(a)} title={a.content}>
                 <div className="ai-qrow-b">
-                  <div className="h">{lvTag(a.level)}<span className="hud-alert-title">{a.title}</span>{statusTag(a.status)}</div>
-                  <div className="m"><span>{a.plantName}</span><span>{a.category}</span><span className="num">{tm(a.createdAt)}</span></div>
+                  <div className="h">{lvTag(a.level)}<HudTag c="gray">{DOMAIN_NAME[dom] || '--'}</HudTag><span className="hud-alert-title">{a.title}</span>{statusTag(a.status)}</div>
+                  <div className="m"><span>{a.plantName || '--'}</span><span>{a.category || '--'}</span><span className="num">{tm(a.createdAt)}</span></div>
                 </div>
-              </div>)}</div>}
+              </div>
+            })}</div>}
         </div>
         <div className="ai-foot">
+          <HudDeepLink to="/biz/work" params={{ id: cur?.id, plantId: cur?.plantId, domain: curDomain || undefined }}>前往工作台转办工单</HudDeepLink>
           <HudDeepLink to="/biz/work/alarms" params={{ id: cur?.id, plantId: cur?.plantId }}>预警处置 · 去业务系统办理</HudDeepLink>
           <button className="hud-btn ghost sm" onClick={()=>setShowCatalog(true)}>四级模型与案例</button><HudDeepLink inline to="/biz/config/ai-models" params={{ plantId: cur?.plantId }}>管理 AI 模型与知识</HudDeepLink>
         </div>
@@ -130,13 +250,19 @@ export default function Agent() {
         </HudPanel>
 
         <HudPanel ai title={`${ana?.agent || '智能体'} · 综合研判结论`} icon="bot" style={{ flex: '1 1 0', minHeight: 0 }}
-          ext={ana && <HudTag c="ai">预警 #{ana.alarm.id} · {ana.alarm.category}</HudTag>}>
+          ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {ana && <HudTag c="ai">预警 #{ana.alarm.id} · {ana.alarm.category}</HudTag>}
+            <button type="button" className="hud-btn ghost sm" disabled={!ana}
+              title={ana ? '导出当前研判结论与运行档案（UTF-8 CSV）' : '请先选择并等待智能体研判完成'}
+              onClick={exportVerdictCsv}><Icon n="file" s={12} />导出研判 CSV</button>
+          </div>}>
           {!ana ? <div className="hud-empty">选择预警后自动生成研判结论与处置工单草稿</div> :
             <Verdict title={`AI 研判 · ${ana.agent}`} conclusion={ana.conclusion} confidence={ana.confidence}
               basis={(ana.reasoning || []).slice(0, 2)} advice={(ana.advice || []).slice(0, 3)}
               onAdopt={form ? create : undefined} adopted={!!wo} adoptText="采纳建议 · 生成处置工单草稿"
               extra={<>
                 {wo?.status === 'draft' && <button className="hud-btn sm" disabled={busy} onClick={confirm}><Icon n="dispatch" s={13} />一键派单</button>}
+                <HudDeepLink inline to="/biz/work" params={{ id: cur?.id, plantId, domain: curDomain || undefined, woId: wo?.id }}>跳转工作台转办工单</HudDeepLink>
                 <HudDeepLink inline to="/biz/order/workorders" params={{ id: wo?.id, plantId }}>在业务系统查看工单流转</HudDeepLink>
               </>}><div className="ai-tip" role="note">安全复核：AI 结论与指令仅供研判参考；请核验现场、数据时效和影响范围。工单草稿须由值班人员复核后生成，派发前仍需人工确认。</div></Verdict>}
         </HudPanel>

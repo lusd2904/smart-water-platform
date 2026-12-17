@@ -11,7 +11,15 @@ import './p5c.css'
 
 // T23 · D AI 研判范式：顶部 KPI + 左（推荐问题 / 可问指标）+ 中（问数会话）+ 右（AI 结论卡 / 明细）
 // 写操作：原「保存为报表」改为深链到 业务系统 › 基础配置 › AI 智能报表 办理
+const GLOBAL_SUGGEST = [
+  { tag: '供水', q: '今日供水量与压力合格率' },
+  { tag: '供水', q: '本月漏损率' },
+  { tag: '排水', q: '当前积水点与超警戒液位' },
+  { tag: '水利', q: '当前超汛限水库有哪些' },
+  { tag: '集团', q: '最近未关闭告警有几条' },
+]
 const SUGGEST = [
+  ...GLOBAL_SUGGEST,
   { tag: '排名', q: '上周各厂处理水量排名' },
   { tag: '趋势', q: '金湖厂近7天出水总氮趋势' },
   { tag: '能耗', q: '本月吨水电耗最高的厂' },
@@ -114,12 +122,24 @@ export default function Ask() {
         <div className="ai-chat" ref={listRef}>
           {msgs.map(m => m.role === 'user'
             ? <ChatRow key={m.id} me>{m.text}</ChatRow>
-            : m.welcome ? <ChatRow key={m.id}><Welcome name={engine} onAsk={ask} /></ChatRow>
+            : m.welcome ? <ChatRow key={m.id}><Welcome name={engine} onAsk={ask} busy={busy} /></ChatRow>
               : <Answer key={m.id} m={m} active={sel?.id === m.id} onSelect={() => setSel(m)} defs={defs} plants={plants} limits={limits} admin={isAdmin(me)} onAsk={ask} />)}
           {busy && <ChatRow busy><ThinkSteps steps={THINK} cur={think} /></ChatRow>}
         </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '8px 16px 0', borderTop: '1px solid rgba(0,170,255,.15)' }}>
+          <span style={{ fontSize: 11, color: 'var(--hud-t3)', flexShrink: 0 }}>全域快捷问句：</span>
+          <div className="hud-chips" style={{ flex: 1, minWidth: 0 }}>
+            {GLOBAL_SUGGEST.map(s => (
+              <button key={s.q} type="button" className="hud-chip" disabled={busy}
+                style={{ cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.55 : 1 }}
+                onClick={() => ask(s.q)} title={`点击即查：${s.q}`}>
+                <b style={{ color: 'var(--hud-primary)', marginRight: 4 }}>{s.tag}</b>{s.q}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="ai-input">
-          <input className="ipt" value={input} placeholder="输入你的问题，例如：上周各厂处理水量排名" disabled={busy}
+          <input className="ipt" value={input} placeholder="输入你的问题，例如：今日供水量与压力合格率" disabled={busy}
             onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} />
           <button className="hud-btn" disabled={busy || !input.trim()} onClick={() => ask()}><Icon n="send" s={14} />{busy ? '分析中…' : '发送'}</button>
         </div>
@@ -130,11 +150,11 @@ export default function Ask() {
   </div>
 }
 
-function Welcome({ name, onAsk }) {
+function Welcome({ name, onAsk, busy }) {
   return <>
     <div>你好，我是 <b className="t-ai">{name}</b>。用一句话描述你想看的指标，我会自动理解问题、生成查询口径、在你的数据权限范围内取数，并给出结论和图表。</div>
-    <div className="ai-sub">可以这样问：</div>
-    <div className="hud-chips">{SUGGEST.slice(0, 3).map(s => <span key={s.q} className="hud-chip" onClick={() => onAsk(s.q)}>{s.q}</span>)}</div>
+    <div className="ai-sub">全域快捷问句（点击即查）：</div>
+    <div className="hud-chips">{GLOBAL_SUGGEST.map(s => <span key={s.q} className="hud-chip" onClick={() => !busy && onAsk(s.q)}><b style={{ color: 'var(--hud-primary)', marginRight: 4 }}>{s.tag}</b>{s.q}</span>)}</div>
   </>
 }
 
@@ -163,6 +183,9 @@ function Answer({ m, active, onSelect, defs, plants, limits, admin, onAsk }) {
       <div className="ai-acts" onClick={stop}>
         <button className="hud-btn ghost sm" onClick={() => setOpen(!open)}><Icon n={open ? 'chevDown' : 'chevRight'} s={13} />查询口径</button>
         {admin && open && <button className="hud-btn ghost sm" onClick={() => setRaw(!raw)}><Icon n="file" s={13} />{raw ? '隐藏' : '查看'} DSL 原文</button>}
+        <button type="button" className="hud-btn ghost sm" disabled={!m.result?.rows?.length}
+          title={m.result?.rows?.length ? '导出本条问答数据明细 CSV' : '当前回答无明细数据，不可导出'}
+          onClick={() => m.result?.rows?.length && exportCSV(m.result, m.q)}><Icon n="file" s={13} />导出 CSV</button>
         <span style={{ flex: 1 }} />
         <HudDeepLink inline to={REPORT} params={{ plantId: onePlant(m.dsl), prompt: m.q }}>保存为报表 · 去业务系统办理</HudDeepLink>
       </div>
@@ -193,6 +216,14 @@ function Detail({ m, limits, defs, plants }) {
   const col = r?.columns.find(c => c.key === fk)
   const mx = vals.length ? Math.max(...vals) : null, mn = vals.length ? Math.min(...vals) : null
   const rows = dslRows(m?.dsl, defs, plants, plants.length)
+  const canExport = Boolean(r?.rows?.length && r?.columns?.length)
+  const exportTip = !m
+    ? '请先在左侧或对话栏发起提问后再导出 CSV'
+    : !r
+      ? '当前选中回答没有明细数据，暂不可导出'
+      : !r.rows?.length
+        ? '当前结果为空（0 行），暂不可导出'
+        : '导出当前数据明细（UTF-8 CSV）'
   return <div className="ai-col">
     <HudPanel ai title="问数研判结论" ext={m && <span title={m.q}>“{m.q.slice(0, 14)}”</span>} flex={1.15}>
       {!m ? <div className="hud-empty">提问后，这里给出结论、口径依据与建议</div> : <>
@@ -206,8 +237,14 @@ function Detail({ m, limits, defs, plants }) {
         ]} /></div>}
       </>}
     </HudPanel>
-    <HudPanel title="数据明细" icon="list" flex={1} ext={r && <button className="hud-btn ghost sm" onClick={() => exportCSV(r, m.q)}><Icon n="file" s={13} />导出 CSV</button>}>
-      {r ? <ResultTable result={r} limits={limits} /> : <div className="hud-empty">提问后在这里查看明细数据</div>}
+    <HudPanel title="数据明细" icon="list" flex={1} ext={
+      <button type="button" className="hud-btn ghost sm" disabled={!canExport} title={exportTip}
+        onClick={() => canExport && exportCSV(r, m.q)}>
+        <Icon n="file" s={13} />{canExport ? '导出 CSV' : '导出 CSV（无数据）'}
+      </button>
+    }>
+      {r ? (r.rows?.length ? <ResultTable result={r} limits={limits} /> : <div className="hud-empty">当前查询无明细数据行，暂不可导出</div>)
+        : <div className="hud-empty">{m ? '当前回答未返回结构化表格数据，暂不可导出' : '提问后在这里查看明细数据'}</div>}
     </HudPanel>
   </div>
 }

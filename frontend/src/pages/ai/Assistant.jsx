@@ -20,9 +20,53 @@ const TOOLS = [
   ['compass', '页面导航', '一句话打开平台页面'],
   ['file', '工单草稿', '写操作只生成草稿，必须人工确认', 'w'],
 ]
-const EXAMPLES = ['金湖厂2号鼓风机状态', '有哪些未处理的预警', '上周各厂处理水量排名', '给金湖厂2#鼓风机生成维修工单', '出水总氮超标怎么处理', '我的待办工单', '打开视觉算法', '你能做什么']
+const CROSS_COMMANDS = [
+  { tag: '交接', q: '帮我生成今日交接班简报' },
+  { tag: '水利', q: '当前超汛限水库有哪些' },
+  { tag: '供水', q: '供水CJJ92漏损和MNF情况' },
+  { tag: '预警', q: '今天有哪些未处理的预警' },
+]
+const EXAMPLES = [
+  ...CROSS_COMMANDS.map(c => c.q),
+  '金湖厂2号鼓风机状态',
+  '上周各厂处理水量排名',
+  '给金湖厂2#鼓风机生成维修工单',
+  '出水总氮超标怎么处理',
+  '我的待办工单',
+  '打开视觉算法',
+  '你能做什么',
+]
 const THINK = ['识别意图', '权限校验并调用工具', '组织回答']
 let seq = 0
+
+const CARD_LABEL = { ask: '问数结果', devices: '设备台账', alarms: '预警列表', workorders: '工单列表', docs: '知识库', nav: '页面导航', draft: '工单草稿' }
+
+const csvCell = v => {
+  const s = v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+function cardSummaryText(cards = []) {
+  if (!cards?.length) return '--'
+  return cards.map(c => {
+    const label = CARD_LABEL[c.type] || c.type || '卡片'
+    if (c.type === 'ask') return `${label}(${c.result?.rows?.length ?? 0}行)`
+    if (c.total != null) return `${label}(${c.total}条)`
+    if (c.list) return `${label}(${c.list.length}条)`
+    if (c.type === 'draft') return `${label}(${c.draft?.title || '草稿'})`
+    if (c.type === 'nav') return `${label}(${c.name || c.path || '--'})`
+    return label
+  }).join('；')
+}
 
 export default function Assistant() {
   const { me, org } = useApp()
@@ -50,19 +94,116 @@ export default function Assistant() {
   const send = async t => {
     const q = (t ?? input).trim()
     if (!q || busy) return
-    setInput(''); setMsgs(m => [...m, { id: ++seq, me: true, text: q }]); setBusy(true)
+    if (workspace !== 'chat') setWorkspace('chat')
+    const at = new Date().toISOString()
+    setInput(''); setMsgs(m => [...m, { id: ++seq, me: true, text: q, at }]); setBusy(true)
     const t0 = Date.now()
     try {
       const r = await aiApi.assistant(q, '/ai/assistant')
       await new Promise(ok => setTimeout(ok, Math.max(0, 700 - (Date.now() - t0))))
-      const m = { id: ++seq, q, ...r }
+      const m = { id: ++seq, q, at: new Date().toISOString(), ...r }
       setMsgs(x => [...x, m]); setSel(m)
-    } catch (e) { setMsgs(x => [...x, { id: ++seq, q, reply: '请求失败：' + e.message, cards: [], trace: [] }]) } finally { setBusy(false) }
+    } catch (e) { setMsgs(x => [...x, { id: ++seq, q, at: new Date().toISOString(), reply: '请求失败：' + e.message, cards: [], trace: [] }]) } finally { setBusy(false) }
   }
 
   const asked = msgs.filter(m => m.me).length
   const denied = msgs.filter(m => m.trace?.some(t => t.kind === 'guard')).length
   const drafts = msgs.filter(m => !m.me).reduce((n,m)=>n+(m.cards||[]).filter(c=>c.type==='draft').length,0)
+
+  const qaPairs = useMemo(() => {
+    const pairs = []
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i]
+      if (!m.me) continue
+      const next = msgs[i + 1] && !msgs[i + 1].me ? msgs[i + 1] : null
+      pairs.push({ idx: pairs.length + 1, qMsg: m, aMsg: next })
+    }
+    return pairs
+  }, [msgs])
+
+  const chatSummary = useMemo(() => {
+    const answers = msgs.filter(m => !m.me)
+    const intents = [...new Set(answers.map(a => a.intentName).filter(Boolean))]
+    const advices = [...new Set(answers.flatMap(a => a.advice || []).filter(Boolean))]
+    const latest = answers[answers.length - 1] || null
+    const cardTotal = answers.reduce((n, a) => n + (a.cards?.length || 0), 0)
+    return {
+      rounds: qaPairs.length,
+      answered: answers.length,
+      intents,
+      advices,
+      latestReply: latest?.reply || '',
+      cardTotal,
+      drafts,
+      denied,
+    }
+  }, [msgs, qaPairs.length, drafts, denied])
+
+  const canExport = qaPairs.length > 0
+  const exportTip = canExport ? '导出当前会话问答记录' : '暂无问答记录，请先发送提问'
+
+  const exportChatCsv = () => {
+    if (!canExport) return
+    const headers = ['轮次', '提问时间', '提问内容', '识别意图', '意图置信度(%)', '耗时(ms)', '工具步数', '助手回复', '建议措施', '关联卡片', '是否越权拦截']
+    const rows = qaPairs.map(({ idx, qMsg, aMsg }) => {
+      const guarded = aMsg?.trace?.some(t => t.kind === 'guard')
+      return [
+        idx,
+        tm(qMsg.at),
+        qMsg.text,
+        aMsg?.intentName,
+        aMsg?.confidence != null && Number.isFinite(aMsg.confidence) ? Math.round(aMsg.confidence * 100) : null,
+        aMsg?.elapsedMs,
+        aMsg ? (aMsg.trace?.length ?? 0) : null,
+        aMsg?.reply,
+        aMsg?.advice?.length ? aMsg.advice.join('；') : null,
+        aMsg ? cardSummaryText(aMsg.cards) : null,
+        aMsg ? (guarded ? '是' : '否') : null,
+      ]
+    })
+    const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+    downloadBlob('\uFEFF' + lines.join('\n'), `值班AI助手问答记录_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8')
+  }
+
+  const exportChatMarkdown = () => {
+    if (!canExport) return
+    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ')
+    const lines = [
+      '# 值班 AI 助手交接与问答纪要',
+      '',
+      `- 导出时间：${nowStr}`,
+      `- 值班人员：${me?.user?.name || '--'}`,
+      `- 组织视角：${org?.name || '--'}（覆盖 ${plants.length} 座厂站）`,
+      `- 智能引擎：${engine.name}`,
+      '',
+      '## 对话结构化摘要',
+      `- 提问轮次：${chatSummary.rounds} 次（已回复 ${chatSummary.answered} 条）`,
+      `- 涉及意图：${chatSummary.intents.length ? chatSummary.intents.join('、') : '--'}`,
+      `- 关联卡片：${chatSummary.cardTotal} 项 · 工单草稿：${chatSummary.drafts} 份 · 越权拦截：${chatSummary.denied} 次`,
+      `- 关键建议：${chatSummary.advices.length ? chatSummary.advices.join('；') : '--'}`,
+      '',
+      '## 问答记录明细',
+      '',
+      ...qaPairs.flatMap(({ idx, qMsg, aMsg }) => {
+        const block = [
+          `### Q${idx}（${tm(qMsg.at)}）：${qMsg.text}`,
+          aMsg
+            ? [
+                `- **识别意图**：${aMsg.intentName || '--'}（置信度 ${aMsg.confidence != null ? Math.round(aMsg.confidence * 100) + '%' : '--'}，耗时 ${aMsg.elapsedMs ?? '--'} ms）`,
+                `- **助手回复**：${aMsg.reply || '--'}`,
+                `- **关联卡片**：${cardSummaryText(aMsg.cards)}`,
+                `- **处理建议**：${aMsg.advice?.length ? aMsg.advice.join('；') : '--'}`,
+                aMsg.trace?.length ? `- **工具轨迹**：${aMsg.trace.map(t => `${t.name}(${t.ms ?? 0}ms)`).join(' → ')}` : '- **工具轨迹**：--',
+              ].join('\n')
+            : '- **状态**：处理中或未返回回复（--）',
+          '',
+        ]
+        return block
+      }),
+    ]
+    downloadBlob(lines.join('\n'), `值班AI助手问答纪要_${new Date().toISOString().slice(0, 10)}.md`, 'text/markdown;charset=utf-8')
+  }
+
   return <div className="grid ai-stage" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
       <HudKpi k="可调用能力" icon="cpu" v={TOOLS.length} n={0} unit="项" sub="查询类直接执行，写操作只出草稿" />
@@ -73,9 +214,19 @@ export default function Assistant() {
       <HudKpi k="工具调用" icon="bot" kind="dual" sv={[{ k: '步数', v: sel ? sel.trace?.length || 0 : null, unit: '步', n: 0 }, { k: '耗时', v: sel?.elapsedMs, unit: 'ms', n: 0 }]} />
     </HudKpis>
 
-    <div className="subp-workspace-tabs" role="group" aria-label="助手工作区">
+    <div className="subp-workspace-tabs" role="group" aria-label="助手工作区与跨域快捷指令">
       <button type="button" aria-pressed={workspace === 'duty'} onClick={() => setWorkspace('duty')}>全水循环异常排查向导</button>
       <button type="button" aria-pressed={workspace === 'chat'} onClick={() => setWorkspace('chat')}>智能问答 · {asked} 次提问</button>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginLeft: 8 }} role="group" aria-label="顶部跨域快捷指令">
+        <span style={{ fontSize: 11, color: 'var(--hud-t3)' }}>快捷指令：</span>
+        {CROSS_COMMANDS.map(cmd => (
+          <button key={cmd.q} type="button" disabled={busy}
+            style={{ padding: '4px 9px', fontSize: 11.5 }}
+            onClick={() => send(cmd.q)} title={`点击即问：${cmd.q}`}>
+            <b style={{ color: 'var(--hud-primary)', marginRight: 4 }}>{cmd.tag}</b>{cmd.q}
+          </button>
+        ))}
+      </div>
       <span>排查记录 → 人工复核 → 跨班次交接</span>
     </div>
     <div className="subp-workspace" hidden={workspace !== 'duty'}>
@@ -88,13 +239,28 @@ export default function Assistant() {
             <span>数据范围</span><b>{plants.length} 座厂{plants.length > 0 && plants.length <= 3 ? `（${plants.map(p => p.shortName).join('、')}）` : ''}</b>
             <span>模型</span><b>{engine.name}</b><span>本会话草稿</span><b>{drafts} · persisted: false</b><span>写操作保护</span><b>仅出草稿，须人工确认</b></div>
         </HudPanel>
+        <HudPanel title="跨域快捷追问" icon="compass" ext="点击即问" style={{ flex: 'none' }}>
+          <div className="ai-sugg">
+            {CROSS_COMMANDS.map(cmd => (
+              <div key={cmd.q} className="it" onClick={() => !busy && send(cmd.q)} title={cmd.q}>
+                <HudTag c="cyan">{cmd.tag}</HudTag><span className="t">{cmd.q}</span><Icon n="chevRight" s={14} />
+              </div>
+            ))}
+          </div>
+        </HudPanel>
         <HudPanel title="可调用能力" icon="layers" ext={<span><b className="num">{TOOLS.length}</b> 项</span>} flex={1}>
           <div className="ai-tools">{TOOLS.map(([ic, n, d, w]) => <div key={n} className={'ai-tool' + (w ? ' w' : '')}>
             <span className="ic"><Icon n={ic} s={15} /></span><div><b>{n}</b><span>{d}</span></div></div>)}</div>
         </HudPanel>
       </div>
 
-      <HudPanel ai title={<>AI 助手<EngineBadge /></>} ext={<PageAbility nav2="AI助手" />} noPad bodyStyle={{ overflow: 'hidden' }}>
+      <HudPanel ai title={<>AI 助手<EngineBadge /></>} ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <PageAbility nav2="AI助手" />
+        <button type="button" className="hud-btn ghost sm" disabled={!canExport} title={canExport ? '导出当前问答记录（UTF-8 CSV）' : exportTip}
+          onClick={exportChatCsv}><Icon n="file" s={12} />导出 CSV</button>
+        <button type="button" className="hud-btn ghost sm" disabled={!canExport} title={canExport ? '导出当前问答纪要（Markdown）' : exportTip}
+          onClick={exportChatMarkdown}><Icon n="book" s={12} />导出 Markdown</button>
+      </div>} noPad bodyStyle={{ overflow: 'hidden' }}>
         <div className="ai-chat" ref={ref}>
           <ChatRow>
             <div>你好{me?.user?.name ? `，${me.user.name}` : ''}。我是 <b className="t-ai">{engine.name}</b>，可以在你的数据权限范围内帮你查数据、查设备、查预警，或起草工单（只生成草稿，需你确认）。</div>
@@ -114,12 +280,44 @@ export default function Assistant() {
           {busy && <ChatRow busy><ThinkSteps steps={THINK} cur={think} /></ChatRow>}
         </div>
         <div className="ai-input">
-          <input className="ipt" value={input} disabled={busy} placeholder="说点什么，例如：金湖厂2号鼓风机状态 / 给金湖厂2#鼓风机生成维修工单" onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+          <input className="ipt" value={input} disabled={busy} placeholder="说点什么，例如：帮我生成今日交接班简报 / 当前超汛限水库有哪些" onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
           <button className="hud-btn" disabled={busy || !input.trim()} onClick={() => send()}><Icon n="send" s={14} />{busy ? '处理中…' : '发送'}</button>
         </div>
       </HudPanel>
 
       <div className="ai-col">
+        <HudPanel ai title="对话结构化摘要" icon="list" style={{ flex: 'none', maxHeight: 230 }}
+          ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="hud-btn ghost sm" disabled={!canExport} title={canExport ? '导出 CSV' : exportTip} onClick={exportChatCsv}><Icon n="file" s={12} />CSV</button>
+            <button type="button" className="hud-btn ghost sm" disabled={!canExport} title={canExport ? '导出 Markdown' : exportTip} onClick={exportChatMarkdown}><Icon n="book" s={12} />MD</button>
+          </div>}>
+          {!canExport ? <div className="hud-empty" style={{ padding: '10px 0' }}>提问后自动提炼对话意图、关键结论与建议摘要</div> : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <HudTag c="cyan">问答 {chatSummary.rounds} 轮</HudTag>
+                <HudTag c="ai">卡片 {chatSummary.cardTotal} 项</HudTag>
+                <HudTag c={chatSummary.drafts ? 'amber' : 'gray'}>草稿 {chatSummary.drafts}</HudTag>
+                {chatSummary.denied > 0 && <HudTag c="red">拦截 {chatSummary.denied}</HudTag>}
+              </div>
+              {chatSummary.intents.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                  <span style={{ color: 'var(--hud-t3)' }}>涉及意图：</span>
+                  {chatSummary.intents.map(it => <HudTag key={it} c="cyan">{it}</HudTag>)}
+                </div>
+              )}
+              {chatSummary.latestReply && (
+                <div style={{ color: 'var(--hud-t1)', lineHeight: 1.5, borderLeft: '2px solid var(--hud-primary)', paddingLeft: 8 }}>
+                  <span style={{ color: 'var(--hud-t3)' }}>最新回复：</span>{chatSummary.latestReply}
+                </div>
+              )}
+              {chatSummary.advices.length > 0 && (
+                <div className="ai-adv" style={{ marginTop: 2 }}>
+                  {chatSummary.advices.slice(0, 3).map((adv, idx) => <div key={idx}>{adv}</div>)}
+                </div>
+              )}
+            </div>
+          )}
+        </HudPanel>
         <HudPanel ai title="工具调用轨迹" icon="route" flex={1} ext={sel && <span title={sel.q}>“{sel.q?.slice(0, 14)}”</span>}>
           {!sel ? <div className="hud-empty">发送消息后，这里展示助手的意图识别与工具调用过程（含耗时）</div> : <Trace steps={sel.trace || []} total={sel.elapsedMs} />}
         </HudPanel>

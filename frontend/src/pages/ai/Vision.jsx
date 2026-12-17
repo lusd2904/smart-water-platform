@@ -162,6 +162,22 @@ const KIND_SPEC = {
 
 const STATUS = [{ k: '', t: '全部' }, { k: 'pending', t: '待复核' }, { k: 'confirmed', t: '已确认' }, { k: 'false', t: '误报' }, { k: 'workorder', t: '转工单' }]
 const SIZE = 16
+const LV_NAME = { 1: '紧急', 2: '重要', 3: '一般' }
+
+const csvCell = v => {
+  const s = v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '--' : String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function downloadVisionCsv(headers, rows, prefix) {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
 
 export default function Vision() {
   const [ov, setOv] = useState(null)
@@ -286,6 +302,35 @@ export default function Vision() {
   }
   const lv = ov?.levels || {}
   const activeAlgoName = algo ? (algos.find(a => a.code === algo)?.name || algo) : ''
+  const activeSceneName = scene ? (VISION_SCENES.find(s => s.key === scene)?.name || (scene === 'other' ? '其他工艺管网事件' : scene)) : '全部四大场景'
+
+  const exportLedgerCsv = () => {
+    if (!sceneEvents?.length) return
+    const headers = ['事件ID', '视觉场景', '场景编码', '算法名称', '算法编码', '厂站/区域', '位置分类', '摄像头', '告警等级', '复核状态', '识别置信度(%)', '识别时间', '复核人', '关联预警ID', '关联工单ID']
+    const rows = sceneEvents.map(e => {
+      const scKey = resolveVisionScene(e)
+      const scInfo = VISION_SCENES.find(s => s.key === scKey)
+      const scLabel = scInfo?.name || (scKey === 'other' ? '其他工艺/管网事件' : '--')
+      return [
+        e.id,
+        scLabel,
+        scKey,
+        e.algoName,
+        e.algo,
+        e.plantName,
+        e.location,
+        e.cameraName,
+        LV_NAME[e.level] || e.level,
+        ST[e.status]?.[1] || e.status,
+        e.confidence != null && Number.isFinite(e.confidence) ? Math.round(e.confidence * 100) : null,
+        tm(e.createdAt),
+        e.reviewer || '待人工复核',
+        e.alarmId > 0 ? e.alarmId : null,
+        e.woId > 0 ? e.woId : null,
+      ]
+    })
+    downloadVisionCsv(headers, rows, `AI视觉识别告警事件台账_${activeSceneName}`)
+  }
 
   return <><div className="grid ai-stage ai-pro-page" style={{ gridTemplateRows: 'auto auto minmax(0,1fr)' }}>
     <HudKpis>
@@ -308,6 +353,11 @@ export default function Vision() {
           <Icon n="x" s={12} />算法：{activeAlgoName}
         </button>}
         <span className="ai-pro-note ai-vision-scene-hint">计数实时联动当前复核状态；点击卡片过滤左侧事件队列</span>
+        <button type="button" className="hud-btn ghost sm" disabled={!sceneEvents?.length}
+          title={sceneEvents?.length ? `导出当前筛选「${activeSceneName}」告警事件台账（${sceneEvents.length} 条，UTF-8 CSV）` : '当前筛选下暂无识别事件可导出'}
+          onClick={exportLedgerCsv}>
+          <Icon n="file" s={13} />导出事件台账 CSV{sceneEvents?.length ? `（${sceneEvents.length}）` : ''}
+        </button>
       </div>
       <div className="ai-pro-scenes" role="group" aria-label="选择视觉场景">
         <button type="button" aria-pressed={!scene} className={!scene ? 'is-selected' : ''} onClick={() => pickScene('')}>
@@ -339,7 +389,12 @@ export default function Vision() {
     </section>
 
     <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 380px' }}>
-      <HudPanel title="识别事件队列" icon="list" ext={<HudTag c="cyan"><span className="num">{sceneEvents?.length ?? 0}</span> 起</HudTag>}>
+      <HudPanel title="识别事件队列" icon="list" ext={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <HudTag c="cyan"><span className="num">{sceneEvents?.length ?? 0}</span> 起</HudTag>
+        <button type="button" className="hud-btn ghost sm" disabled={!sceneEvents?.length}
+          title={sceneEvents?.length ? '导出当前队列告警事件台账 CSV' : '暂无可导出事件'}
+          onClick={exportLedgerCsv}><Icon n="file" s={12} />导出 CSV</button>
+      </div>}>
         <div style={{ marginBottom: 10 }}><HudSeg value={status} onChange={pickStatus} items={STATUS} /></div>
         <div className="ai-scroll">
           {!ev ? <div className="hud-empty">{err || '加载中…'}</div> : !ev.list.length ? <div className="hud-empty">没有符合条件的识别事件</div> :
